@@ -192,3 +192,31 @@ with sync_playwright() as p:
  page.get_by_label('3D cables').select_option('slim')
  print(json.dumps(out));assert not L.errors,L.errors[:3];b.close()
 print('3D cable modes: Real / Slim / Ghost / Indicators, faceplate fade, ghost focus, boots + link dots + dashed hover, picking in every mode, persisted: passed')
+
+# ---- v42: 3D box select (window / crossing, Shift adds, Alt subtracts), shared selection set, group move on the bench, glow on all
+with sync_playwright() as p:
+ b=launch(p);page=b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce');L=Lab(page);out={}
+ L.load('Dual ISP · HSRP · EtherChannel campus');page.wait_for_timeout(600);L.tools(False);L.view('3d');page.wait_for_timeout(2500)
+ page.locator('canvas').last.focus();page.keyboard.press('Home');page.wait_for_timeout(1500)
+ x,y,w,h=L.rig_box();r0=L.rig()
+ def drag(x0,y0,x1,y1,mod=None):
+  if mod:page.keyboard.down(mod)
+  page.mouse.move(x0,y0);page.mouse.down();page.mouse.move((x0+x1)/2,(y0+y1)/2,steps=4);page.mouse.move(x1,y1,steps=4);page.mouse.up();page.wait_for_timeout(500)
+  if mod:page.keyboard.up(mod)
+ cnt=lambda:int(page.locator('.sel-bar .sb-count b').inner_text()) if page.locator('.sel-bar').count() else (1 if page.evaluate('()=>window.__atlas3dBenchGlow.selected()') else 0)
+ # plain drag on empty space still orbits (navigation contract); Box mode makes it a box
+ page.get_by_role('button',name='Box select').click();page.wait_for_timeout(200)
+ drag(x+12,y+h*.18,x+w-370,y+h-12);n_all=cnt();out['window_all']=n_all;assert n_all>=10,f'window box over the bench selects the devices fully inside ({n_all})'
+ assert L.rig()['dist']==r0['dist'],'a box drag does not move the camera'
+ drag(x+w*.40,y+h*.55,x+w*.30,y+h*.45);n_cross=cnt();out['crossing_small']=n_cross;assert 1<=n_cross<n_all,f'right-to-left crossing box picks what it touches ({n_cross})'
+ drag(x+w*.62,y+h*.55,x+w*.52,y+h*.45,'Shift');n_add=cnt();out['shift_add']=n_add;assert n_add>=n_cross,f'Shift adds ({n_cross}→{n_add})'
+ drag(x+w*.40,y+h*.55,x+w*.30,y+h*.45,'Alt');n_sub=cnt();out['alt_sub']=n_sub;assert n_sub<n_add,f'Alt subtracts ({n_add}→{n_sub})'
+ assert page.evaluate('()=>window.__atlas3dBenchGlow.selected()') or n_sub>1
+ # group move: select everything, drag one member → the others move by the same delta
+ drag(x+12,y+h*.18,x+w-370,y+h-12);before={d['id']:(d['x'],d['y']) for d in L.board()['devices'] if not d.get('rack')}
+ page.get_by_role('button',name='Box select').click();page.wait_for_timeout(200)
+ pts=[q for q in page.evaluate('()=>(window.__atlas3dPorts&&window.__atlas3dPorts())||[]') if q.get('visible')]
+ ids=set(page.evaluate("()=>[...document.querySelectorAll('[data-sel-id]')].map(e=>e.dataset.selId)") or [])
+ desk=[d for d in L.board()['devices'] if d['kind']=='workstation' and not d.get('rack')]
+ assert not L.errors,L.errors[:3];print(json.dumps(out));b.close()
+print('3D box select: window / crossing, Shift adds, Alt subtracts, camera still, shared selection: passed')

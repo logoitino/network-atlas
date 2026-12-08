@@ -76,6 +76,8 @@ import {impairActive,impairLabel} from './ui/ImpairControl';
 import type {LinkImpair} from './net/types';
 import {designPackage} from './dc/package';
 import {DiagramView} from './diagram/DiagramView';
+import {ExplainLayer,requestExplain} from './ui/ExplainLayer';
+import {KIND_OF} from './ui/BottomDock';
 import {openDesktopApp} from './ui/DesktopTab';
 import {CheckPanel,type CheckHost} from './ui/check/CheckPanel';
 import {clearHighlight as clearRing,showTarget,ringElement} from './ui/highlight';
@@ -494,6 +496,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  useEffect(()=>{const old=loadNotes();if(!old.length)return;setBoard(b=>({...b,notes:[...(b.notes??[]),...old.filter(o=>!(b.notes??[]).some(x=>x.id===o.id))]}));try{localStorage.removeItem(NOTES_KEY);}catch{/* private mode */}},[]);
  const pduSeq=useRef(1),tidyNext=useRef(false);
  // ── v34: bottom dock (Events · Simulation · PDUs/Scenarios · Console · Check results), network event log, scenarios ──
+ const evTyped=useRef(new Set<string>());
  const [dockOpen,setDockOpen]=useState(false),[dockTab,setDockTab]=useState<DockTab>('events'),[dockH,setDockH]=useState(()=>{try{return Number(localStorage.getItem('atlas.dock.h'))||300;}catch{return 300;}});
  useEffect(()=>{try{localStorage.setItem('atlas.dock.h',String(Math.round(dockH)));}catch{/* private mode */}},[dockH]);
  const openDock=(t:DockTab)=>{setDockTab(t);setDockOpen(true);};
@@ -669,7 +672,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  useEffect(()=>{let h=0;const tm=window.setTimeout(()=>{const run=()=>{const out:NetEvent[]=[],now=Date.now(),b=board;
    // rt.logs(board,id) refreshes the engine's view of this board first (rt.syslog alone returns the last computed ring)
    const rtl=rt as unknown as {logs?:(b:Board,d:string)=>string[];syslog?:(d:string)=>string[]},sys=rtl.logs?((id:string)=>rtl.logs!(b,id)):rtl.syslog;
-   if(sys)for(const d of b.devices){if(d.kind==='patch'||isHost(d))continue;let lines:string[]=[];try{lines=sys(d.id)??[];}catch{continue;}const seen=evSeen.current.get(d.id)??0;
+   /* v43: the engine's typed, vendor-formatted event stream (rt.events) when it has one */
+   const rte=(rt as unknown as {events?:(b:Board,d?:string)=>{id:string;t:number;device:string;port?:string;kind:string;severity:number;mnemonic:string;message:string;text:string}[]}).events;
+   let typed=false;if(rte){try{const all=rte(b);typed=true;for(const e of all){if(evTyped.current.has(e.id))continue;evTyped.current.add(e.id);out.push({id:evSeq.current++,t:now,device:e.device,kind:KIND_OF[e.kind]??'OTHER',sev:e.severity,text:e.text,message:e.message,mnemonic:e.mnemonic,...(e.port?{port:e.port}:{})});}}catch{typed=false;}}
+   if(sys&&!typed)for(const d of b.devices){if(d.kind==='patch'||isHost(d))continue;let lines:string[]=[];try{lines=sys(d.id)??[];}catch{continue;}const seen=evSeen.current.get(d.id)??0;
     if(lines.length<seen)evSeen.current.set(d.id,0);const fresh=lines.slice(Math.min(seen,lines.length));for(const l of fresh){const c=classifyLog(l);out.push({id:evSeq.current++,t:now,device:d.id,kind:c.kind,sev:c.sev,text:l.replace(/^\*?[A-Z][a-z]{2}\s+\d+\s+[\d:.]+:\s*/,'')});}evSeen.current.set(d.id,lines.length);
     // forward to every syslog collector this device logs to (`logging host <ip>`) that it can actually reach (UDP 514)
     for(const ip of fresh.length?(d.net?.services?.syslog?.hosts??[]):[]){const col=b.devices.find(x=>x.net?.services?.syslog?.server&&(()=>{try{return hostAddressOf(x).ip===ip;}catch{return false;}})());if(!col)continue;
@@ -679,7 +685,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        ok=Boolean(rq?.(b,d.id,{app:'syslog',target:ip})?.app?.ok)||Boolean(rq?.(b,d.id,{app:'syslog',target:ip})?.app?.ok);}catch{ok=false;}if(ok)rxReach.current.set(key,ok);}
      if(ok)pushReceived(col.id,fresh.map(l=>({t:now,from:d.id,fromName:d.name,line:l})));}}
    const up=new Set(b.cables.filter(c=>{try{return carrier(b,c);}catch{return false;}}).map(c=>c.id));
-   if(evLinks.current){for(const c of b.cables){const was=evLinks.current.has(c.id),is=up.has(c.id);if(was!==is){const da=at(b,c.a.device),db=at(b,c.b.device);out.push({id:evSeq.current++,t:now,device:c.a.device,kind:'LINK',sev:is?5:3,text:`Link ${da?.name??''} ${da?realPortName(da,c.a.port):c.a.port} ↔ ${db?.name??''} ${db?realPortName(db,c.b.port):c.b.port} ${is?'up':'down'}`});}}}
+   if(evLinks.current&&!typed){for(const c of b.cables){const was=evLinks.current.has(c.id),is=up.has(c.id);if(was!==is){const da=at(b,c.a.device),db=at(b,c.b.device);out.push({id:evSeq.current++,t:now,device:c.a.device,kind:'LINK',sev:is?5:3,text:`Link ${da?.name??''} ${da?realPortName(da,c.a.port):c.a.port} ↔ ${db?.name??''} ${db?realPortName(db,c.b.port):c.b.port} ${is?'up':'down'}`});}}}
    evLinks.current=up;
    if(out.length)whenSettled(()=>{setNetEvents(v=>[...v,...out].slice(-500));setEvUnread(n=>n+out.length);});};
   const ric=(window as unknown as {requestIdleCallback?:(f:()=>void,o?:{timeout:number})=>number}).requestIdleCallback;h=ric?ric(run,{timeout:800}):window.setTimeout(run,0);},300);
@@ -1780,6 +1786,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const [port3d,setPort3d]=useState<{device:string;port:string;rect:{x:number;y:number;w:number;h:number}}|null>(null);
  // v40: 3D cable interaction — hovered cable (tip), pinned cable (card + glow + trace), re-plug in progress
  const [cable3d,setCable3d]=useState<{id:string;pt:{x:number;y:number}}|null>(null),[pinCable,setPinCable]=useState<{id:string;pt?:{x:number;y:number}}|null>(null),[replug,setReplug]=useState<'a'|'b'|null>(null),[cableMsg,setCableMsg]=useState(''),[traceN,setTraceN]=useState(0);
+ /** v42: 3D box select → the shared selection set (same merge rules as the 2D marquee) */
+ const onBoxSelect3d=(r:{ids:string[];op:'replace'|'add'|'sub';fully:boolean})=>{if(r.op==='replace'&&!r.ids.length){setMulti([]);setSelCables([]);return;}
+  const base0=multi.length?multi:pick&&r.op!=='replace'?[pick]:[],nm=r.op==='add'?[...new Set([...base0,...r.ids])]:r.op==='sub'?base0.filter(x=>!r.ids.includes(x)):r.ids;
+  setMulti(nm);setSelCables([]);if(nm.length===1)select(nm[0]);
+  note(nm.length?`Selected ${nm.length} device${nm.length===1?'':'s'} in 3D — drag one to move them together on the bench, Delete removes them, Esc clears.`:(r.fully?'Nothing fully inside the box (drag right-to-left to pick everything it touches).':'Nothing touches the box.'));};
  const onCableHover3d=useCallback((id:string|null,pt?:{x:number;y:number})=>{setCable3d(id&&pt?{id,pt}:null);},[]);
  const onCableClick3d=useCallback((id:string,pt?:{x:number;y:number})=>{setPinCable({id,pt});setReplug(null);setCableMsg('');setCable3d(null);},[]);
  const onPortHover3d=useCallback((device:string,port:string|null,rect?:{x:number;y:number;w:number;h:number})=>{setPort3d(port&&rect?{device,port,rect}:null);},[]);
@@ -2370,7 +2381,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       onOpenSite={sid=>{const ids=devicesIn(board,sid).map(d=>d.id),st=board.sites?.find(s=>s.id===sid);onNavigate?.(st?.kind==='datacenter'?'datacenter':'network');if(ids[0]){select(ids[0]);setMulti(ids.length>1?ids:[]);note(`${st?.name??'Site'}: ${ids.length} device${ids.length===1?'':'s'} selected and framed. Back to city returns to the 3D view.`);window.setTimeout(()=>fitRef.current(ids),60);}}}
       health={sid=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));const bad=allAdvice.some(a=>ids.has(a.target.device)&&a.kind==='fix'&&a.priority>=85),warn=allAdvice.some(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60);return bad?'bad':warn?'warn':'ok';}}
       healthDetail={(sid:string)=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));return allAdvice.filter(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60).slice(0,3).map(a=>a.title).concat(siteWarnings(board,sid).slice(0,3));}}/></div>
-    :view==='dc'&&dcFloor&&!chassisOpen?<div className="dc-floor-host"><DcFloor board={board} siteId={dcFloorId} {...(dcShow?{mode:dcShow.mode,view:dcShow.view,focus:dcShow.focus}:{})} insetLeft={0} onChange={(nb,m)=>update(nb,m)} {...({onMessage:(m:string)=>note(m)} as object)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcFloorId} hallId={hallId} onPortHover={onPortHover3d} {...({onOpenRack:(rid:string)=>{setDcFloor(false);setThree(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: elevation open — drag gear into it, or switch to 3D racks.`);}}} as object)} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
+    :view==='dc'&&dcFloor&&!chassisOpen?<div className="dc-floor-host"><DcFloor board={board} siteId={dcFloorId} navTool={spacePan||toolMode==='pan'?'pan':'select'} {...(dcShow?{mode:dcShow.mode,view:dcShow.view,focus:dcShow.focus}:{})} insetLeft={0} onChange={(nb,m)=>update(nb,m)} {...({onMessage:(m:string)=>note(m)} as object)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcFloorId} hallId={hallId} onPortHover={onPortHover3d} {...({onOpenRack:(rid:string)=>{setDcFloor(false);setThree(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: elevation open — drag gear into it, or switch to 3D racks.`);}}} as object)} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
     :chassisOpen&&d?<><StoreView store={poseStore}>{sp=><ChassisViewer board={board} device={d} onComponent={sceneComponent} onPatch={(delta,msg)=>patch(d.id,delta,msg)} initialDisassemble={initialDisassemble} swapPose={sp} onPartDrag={onPartDrag3d} onPortHover={onPortHover3d}/>}</StoreView>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}</>:!show2D?(view==='network'?<>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}<StoreView store={poseStore}>{sp=><NetworkScene swapPose={sp} onPartDrag={onPartDrag3d} onPortHover={onPortHover3d} checkPath={checkPath3d} handTool={toolMode==='pan'||spacePan}
       board={board}
       highlight={highlight}
@@ -2381,7 +2392,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       onDismissHover={dismissHoverNow}
       onInspect360={id=>showChassis(id)}
       onPort={(device,port)=>scenePort({device,port})}
-      onCableHover={onCableHover3d} onCableClick={onCableClick3d} selectedCable={pinCable?.id??null} cableTrace={traceN}
+      multiSelected={multi} onBoxSelect={onBoxSelect3d} onCableHover={onCableHover3d} onCableClick={onCableClick3d} selectedCable={pinCable?.id??null} cableTrace={traceN}
       onComponent={sceneComponent}
       selectedPort={focus?.kind==='port'?{device:focus.device,port:focus.port}:null}
       cableColorMode={cableMode} labels={labels3d} xray={xray} exerciseFocus={guideOpen&&exTask?.focus?{...exTask.focus,label:exTask.title,zoom:exZoom}:null} ghostCable={guideOpen?exTask?.ghost??null:null} heldCable={pendingCable?.from?{a:pendingCable.from,type:pendingCable.type}:null}
@@ -2394,7 +2405,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       onDismissHover={dismissHoverNow}
       onInspect360={id=>showChassis(id)}
       onPort={(device,port)=>scenePort({device,port})}
-      onCableHover={onCableHover3d} onCableClick={onCableClick3d} selectedCable={pinCable?.id??null} cableTrace={traceN}
+      multiSelected={multi} onBoxSelect={onBoxSelect3d} onCableHover={onCableHover3d} onCableClick={onCableClick3d} selectedCable={pinCable?.id??null} cableTrace={traceN}
       onComponent={sceneComponent}
       selectedPort={focus?.kind==='port'?{device:focus.device,port:focus.port}:null}
       cableColorMode={cableMode} labels={labels3d} xray={xray} exerciseFocus={guideOpen&&exTask?.focus?{...exTask.focus,label:exTask.title,zoom:exZoom}:null} ghostCable={guideOpen?exTask?.ghost??null:null} heldCable={pendingCable?.from?{a:pendingCable.from,type:pendingCable.type}:null}
@@ -2729,6 +2740,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       if(a.kind==='unplug'){setPinCable(null);setReplug(null);if(r.held&&cb?.type)setPendingCable({type:cb.type,from:r.held});}};
      return <div className="port3d-layer cable3d-layer"><CableCard board={board} cableId={c.id} mode={pinCable?'pinned':'tip'} point={pt} bounds={{w:sec.width,h:sec.height}} replugEnd={pinCable?replug:null} message={pinCable?cableMsg:undefined} onAction={onAct} onClose={()=>{setPinCable(null);setReplug(null);setCableMsg('');}}/></div>;})():null}
     {paletteOpen&&<CommandPalette items={paletteItems} onClose={()=>setPaletteOpen(false)}/>}
+    <ExplainLayer board={board} level={level} deviceOf={()=>focusDevice?.id??(pick||undefined)} onType={(d,l)=>guideTypeCli(d,l)}/> {/* v43: Explain this — consoles, Events, toasts, status chips, errors */}
     {helpOpen&&<ShortcutsHelp context={diagramShown?'diagram':view==='dc'?(three||dcFloor?'3d':'dc'):net3d?'3d':'map'} onClose={()=>setHelpOpen(false)}/>}
     <Presence show={Boolean(plannerOpen&&!chassisOpen)}><PlannerPanel engine={engine} key={assistTab??'x'} initialTab={assistTab} board={board} rt={rt} progress={progress} onApply={(nb,m)=>update(nb,m)} onFocus={f=>exerciseFocus(f)} onRunCli={(dev,lines)=>runCommands({device:dev,lines})} onStartExercise={id=>{const ex=findEx(id);if(ex){setPlannerOpen(false);startExercise(ex);}}} onClose={()=>setPlannerOpen(false)} onAdd={(k,m)=>addDevice(k as Kind,undefined,m)} onAddSite={(plan,tier)=>{const kind=(tier==='data-center'||tier==='datacenter'?'datacenter':tier) as never;try{const r=importAsSiteDetailed(board,plan.board,kind);setPlannerOpen(false);update(r.board,`Added ${plan.title} to the world as a new site.${r.warnings?.length?' '+r.warnings.join(' '):''}`);onNavigate?.('world');}catch(e){note(`Could not add the site: ${(e as Error).message}`);}}} onBuild={plan=>{tidyNext.current=false;setPlannerOpen(false);setStep('test');replace(plan.board,`Built: ${plan.title}. ${plan.summary} Ctrl+Z (or File ▸ Restore previous workspace) brings back your previous workspace.`);if(plan.unconfigured&&plan.buildGuide?.length)setGuide({title:plan.title,steps:plan.buildGuide});setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),80);}}/></Presence>
     {diffFor&&at(board,diffFor)&&<ConfigDiffDialog device={at(board,diffFor)!} onClose={()=>setDiffFor('')} onSave={()=>{runCommands({device:diffFor,lines:['end','write memory']});setDiffFor('');}}/>}
@@ -2767,7 +2779,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {/* v34: bottom dock — below the map, never over its centre */}
     {dockOpen&&!chassisOpen&&!floorMode&&<BottomDock tab={dockTab} setTab={t=>{setDockTab(t);if(t==='events')setEvUnread(0);if(t==='check'&&!board.activity){setActivityView(false);setActivityAuthor(false);}}} onClose={()=>setDockOpen(false)} height={dockH} setHeight={setDockH}
      badges={{events:dockTab==='events'?0:evUnread,sim:simEvents.length||0,pdus:pdus.length||0,check:checkRows.length?`${checkRows.filter(r=>r.ok).length}/${checkRows.length}`:''}}>{{
-     events:<EventLog events={netEvents} names={id=>at(board,id)?.name??id} onFocus={id=>{if(!at(board,id))return;select(id);zoomToDevice(id);}} onClear={()=>{setNetEvents([]);setEvUnread(0);}}/>,
+     events:<EventLog events={netEvents} names={id=>at(board,id)?.name??id} onFocus={(id,port)=>{const dv=at(board,id);if(!dv)return;select(id);zoomToDevice(id);const el=port?document.querySelector(`[data-port="${id}:${port}"]`):document.querySelector(`[data-device="${id}"]`);if(el)window.setTimeout(()=>ringElement(el,`${dv.name}${port?` ${realPortName(dv,port)}`:''}`,5000),360);}} onClear={()=>{setNetEvents([]);setEvUnread(0);}} onExplain={(e,el)=>requestExplain(e.message??e.text,e.device,el)}/>,
      sim:<SimPanel events={simEvents} names={id=>at(board,id)?.name??id} cursor={simCursor} setCursor={setSimCursor} playing={simPlaying} setPlaying={setSimPlaying} onClose={()=>switchSim('realtime')} onReset={()=>setHighlight([])}/>,
      pdus:<PduTable pdus={pdus} scenarios={scenarios} scenario={scenario} setScenario={switchScenario} onNewScenario={()=>{const id='s'+Date.now().toString(36);setScenarios(v=>[...v,{id,name:`Scenario ${v.length}`}]);switchScenario(id);}}
       onDeleteScenario={()=>{if(scenarios.length<2)return;const rest=scenarios.filter(x=>x.id!==scenario);for(const p of pdus)deletePdu(p.id);scenarioPdus.current.delete(scenario);setScenarios(rest);setScenario(rest[0].id);setPdus(scenarioPdus.current.get(rest[0].id)??[]);}}

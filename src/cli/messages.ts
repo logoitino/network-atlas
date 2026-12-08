@@ -82,7 +82,7 @@ export const MESSAGES:MsgEntry[]=[
  E('ospf-adj',['ios','nxos','eos'],/%OSPF-5-ADJCH(G|ANGE)\b/,5,'OSPF neighbor state changed','An OSPF neighbor came up (FULL) or went down.','Adjacency transitions: to DOWN after dead-timer expiry or interface down; stuck in EXSTART/EXCHANGE = MTU mismatch; never past INIT/2WAY = hello/area/auth/network-type mismatch.',['link down','hello/dead timer, area or authentication mismatch','MTU mismatch (EXSTART)','passive interface'],c=>uniq(ver(c,'ospf')),'ospf'),
  E('eigrp-adj',['ios'],/%DUAL-5-NBRCHANGE\b/,5,'EIGRP neighbor changed','An EIGRP neighbor came up or went down.','DUAL neighbor event; down reasons include hold time expired, K-value or AS mismatch, interface down.',['AS number or K-value mismatch','hold timer expired','authentication mismatch'],c=>uniq(ver(c,'eigrp')),'eigrp'),
  E('bgp-adj',['ios','nxos','eos'],/%BGP-5-ADJCHANGE\b/,5,'BGP session changed','A BGP peer session came up or went down.','Session state change; Down reasons: hold timer expired, peer closed, wrong remote-as, unreachable update-source, TTL (eBGP multihop).',['wrong remote-as','peer address not reachable','hold timer expired'],c=>uniq(ver(c,'bgp')),'bgp'),
- E('hsrp',['ios','nxos'],/%HSRP-5-STATECHANGE\b/,5,'HSRP state changed','The backup gateway role changed between routers.','Active/Standby transitions follow priority, preemption and tracking; flapping often means hellos are lost (L2 issue).',['priority or tracked interface changed','hellos not reaching the peer'],c=>uniq(ver(c,'hsrp')),'hsrp'),
+ E('hsrp',['ios','nxos','eos'],/%HSRP-5-STATECHANGE\b/,5,'HSRP state changed','The backup gateway role changed between routers.','Active/Standby transitions follow priority, preemption and tracking; flapping often means hellos are lost (L2 issue). HSRP is Cisco-proprietary: Arista EOS runs VRRP or VARP instead.',['priority or tracked interface changed','hellos not reaching the peer'],c=>uniq(ver(c,'hsrp')),'hsrp'),
  E('vrrp',['ios','nxos','eos','junos'],/%VRRP-6-STATECHANGE/,6,'VRRP state changed','The VRRP backup gateway role changed.','Master/Backup transitions follow priority and preemption.',['priority change','peer down'],c=>uniq(ver(c,'vrrp')),'hsrp'),
  E('etherchannel',CISCOISH,/%EC-5-(BUNDLE|UNBUNDLE|SUSPENDED|STANDBY)/,5,'EtherChannel member changed','A link joined or left the port-channel.','LACP/PAgP bundling events; suspended = settings differ from the bundle (speed, VLANs, mode) or the peer is not in a channel.',['member settings differ (speed/duplex/VLANs)','peer not configured for LACP'],c=>uniq(ver(c,'port-channel')),'etherchannel'),
  E('mlag',['eos'],/%MLAG-4-PEER_DOWN/,4,'MLAG peer down','The MLAG peer switch is unreachable.','MLAG lost the peer over the peer-link VLAN; ports may go errdisabled to avoid dual-active.',['peer-link down','peer-address wrong'],()=>['show mlag'],'etherchannel'),
@@ -112,13 +112,55 @@ export const MESSAGES:MsgEntry[]=[
  E('error-generic',['any','junos','nvue','fortios','panos','linux','win'],/^(error|Error|ERROR)[: ]/,3,'Error','The device rejected the last command; the text says why.','A vendor error line; read the object it names.',['see the message text'],c=>look(c,1),'verify',undefined,true),
 ];
 
+/* ------------------------------------------------------------------------------------------------ vendor renderings
+   The engine's event stream prints each state change in the platform's own words (Junos daemons, AOS-CX Event|id, Cumulus
+   kernel/FRR/systemd, FortiOS key=value, PAN-OS CSV). Each maps onto the catalogue entry that explains the same event. */
+type Alias={groups:Group[];re:RegExp;as:string;sev?:Severity;title?:string};
+export const ALIASES:Alias[]=[
+ // Junos (daemon[pid]: TAG: …)
+ {groups:['junos'],re:/SNMP_TRAP_LINK_(DOWN|UP)\b/,as:'link-updown',title:'Interface link state changed (Junos mib2d)'},
+ {groups:['junos'],re:/RPD_OSPF_NBR(UP|DOWN)\b/,as:'ospf-adj',title:'OSPF neighbor state changed (Junos rpd)'},
+ {groups:['junos'],re:/BGP_NEIGHBOR_STATE_CHANGED|RPD_BGP_NEIGHBOR_STATE_CHANGED/,as:'bgp-adj',title:'BGP session changed (Junos rpd)'},
+ {groups:['junos'],re:/VRRPD_NEW_(MASTER|BACKUP)|VRRPD_STATE_CHANGE/,as:'vrrp',sev:5,title:'VRRP state changed (Junos vrrpd)'},
+ {groups:['junos'],re:/LACPD_TIMEOUT|LACP_INTF_MUX_STATE_CHANGED|LACP_INTF_DOWN/,as:'etherchannel',title:'LAG member changed (Junos lacpd)'},
+ {groups:['junos'],re:/ESWD_STP_(STATE_CHANGE_INFO|TOPOLOGY_CHANGE|ROOT)\w*/,as:'stp-root',title:'Spanning-tree change (Junos eswd)'},
+ {groups:['junos'],re:/L2ALD_BPDU_BLOCK|ESWD_BPDU_BLOCK\w*/,as:'bpduguard',title:'BPDU protection blocked a port (Junos)'},
+ {groups:['junos'],re:/syslogd: restart|init: .*(started|restart)|SNMPD_TRAP_COLD_START/,as:'sys-misc',sev:5,title:'System restarted (Junos)'},
+ {groups:['junos'],re:/UI_COMMIT(_COMPLETED)?\b/,as:'config-i',title:'Configuration committed (Junos mgd)'},
+ {groups:['junos'],re:/POE_POWER_DENIED|POE_\w+/,as:'poe',title:'PoE event (Junos poed)'},
+ {groups:['junos'],re:/CHASSISD_SFP_\w+|CHASSISD_PIC_\w*OPTIC\w*/,as:'dom',title:'Optic event (Junos chassisd)'},
+ // AOS-CX (daemon[pid]: Event|id|LEVEL|AMM|1/1|text)
+ {groups:['aoscx'],re:/intfd\[\d+\]: Event\|403\||Link status for interface \S+ is (up|down)/,as:'link-updown',title:'Interface link state changed (AOS-CX intfd)'},
+ {groups:['aoscx'],re:/lacpd\[\d+\]: Event\|13\d\d\||LAG lag\d+ is (up|down)/,as:'etherchannel',title:'LAG changed (AOS-CX lacpd)'},
+ {groups:['aoscx'],re:/vrrpd\[\d+\]: Event\|47\d\d\||VRRP group \d+ on \S+ transitioned/,as:'vrrp',sev:5,title:'VRRP state changed (AOS-CX vrrpd)'},
+ {groups:['aoscx'],re:/mstpd\[\d+\]: Event\|20\d\d\||Topology change received|Root Changed for vlan/,as:'stp-root',title:'Spanning-tree change (AOS-CX mstpd)'},
+ {groups:['aoscx'],re:/hpe-sysmond\[\d+\]: Event\|12\d\d\||System booted/,as:'sys-misc',title:'System booted (AOS-CX)'},
+ {groups:['aoscx'],re:/ospfv2d\[\d+\]: Event\|20\d\d\|/,as:'ospf-adj',title:'OSPF event (AOS-CX ospfv2d)'},
+ {groups:['aoscx'],re:/hpe-config\[\d+\]: Event\|93\d\d\||Configuration changed by/,as:'config-i',title:'Configuration changed (AOS-CX)'},
+ // Cumulus / NVUE (kernel, FRR daemons, systemd, nvued, switchd)
+ {groups:['nvue','linux'],re:/kernel: \[[\d. ]+\] \S+: Link is (Up|Down)/,as:'link-updown',title:'Interface link state changed (Linux kernel)'},
+ {groups:['nvue'],re:/ospfd\[\d+\]: (\[\S+\] )?AdjChg/,as:'ospf-adj',title:'OSPF neighbor changed (FRR ospfd)'},
+ {groups:['nvue'],re:/bgpd\[\d+\]: .*%ADJCHANGE/,as:'bgp-adj',title:'BGP session changed (FRR bgpd)'},
+ {groups:['nvue','linux'],re:/systemd\[1\]: (Started|Starting|Stopped) switchd|systemd\[1\]: Startup finished/,as:'sys-misc',sev:5,title:'Switch daemon (re)started (Cumulus systemd)'},
+ {groups:['nvue'],re:/nvued\[\d+\]: Config apply/,as:'config-i',title:'Configuration applied (NVUE)'},
+ // FortiOS / PAN-OS event logs
+ {groups:['fortios'],re:/logid="\d+" type="event"/,as:'sys-misc',title:'System event log (FortiOS)'},
+ {groups:['panos'],re:/^1,SYSTEM,/,as:'sys-misc',title:'System log (PAN-OS)'},
+];
+const BYID=new Map<string,MsgEntry>();
 /** Explain one console or log line on this device: the most specific catalogue entry for its vendor, with next steps in its syntax. */
 export function explainLine(d:Device,raw:string):Explained|undefined{const g=groupOf(d);
  /* strip timestamps / sequence numbers / hostnames in front of a syslog mnemonic */
  const line=raw.replace(/^\s*\*?(\d+:\s*)?([A-Z][a-z]{2}\s+\d+\s+[\d:.]+:\s*|\d{4}[-\s]\S+\s+[\d:.]+(\s+UTC)?:?\s*)?(\S+\s+)?(?=%)/,'').trim();
- for(const e of MESSAGES){if(!e.groups.includes(g)&&!e.groups.includes('any'))continue;const m=line.match(e.re)??raw.match(e.re);if(!m)continue;
-  const ifm=line.match(new RegExp(IFRX))?.[1]??line.match(/\b((?:Gi|Te|Twe|Fo|Hu|Et|Ethernet|GigabitEthernet|TenGigabitEthernet|ge-|xe-|et-|swp|port)\S*\d)\b/)?.[1];const c:Ctx={d,m,...(ifm?{port:ifm.replace(/[,.]$/,'')}:{})};
+ if(!BYID.size)for(const e of MESSAGES)BYID.set(e.id,e);
+ /* a vendor rendering first (embedded Cisco-style %MNEMONIC in an EOS/NX-OS line falls through to the catalogue) */
+ const al=ALIASES.find(a=>a.groups.includes(g)&&a.re.test(raw));
+ const cand:{e:MsgEntry;title?:string;sev?:Severity;m:RegExpMatchArray}[]=[];
+ if(al){const e=BYID.get(al.as)!;cand.push({e,...(al.title?{title:al.title}:{}),...(al.sev!==undefined?{sev:al.sev}:{}),m:raw.match(al.re)!});}
+ for(const e of MESSAGES){if(cand.length)break;if(!e.groups.includes(g)&&!e.groups.includes('any'))continue;const m=line.match(e.re)??raw.match(e.re);if(!m)continue;cand.push({e,m});}
+ for(const {e,m,title,sev:asev} of cand){
+  const ifm=raw.match(/ifName (\S+)|interface (\d+\/\d+\/\d+)|\] (swp\S+|eth\d+): Link/)?.slice(1).find(Boolean)??line.match(new RegExp(IFRX))?.[1]??line.match(/\b((?:Gi|Te|Twe|Fo|Hu|Et|Ethernet|GigabitEthernet|TenGigabitEthernet|ge-|xe-|et-|swp|port)\S*\d)\b/)?.[1];const c:Ctx={d,m,...(ifm?{port:ifm.replace(/[,.]$/,'')}:{})};
   let next:string[]=[];try{next=uniq(e.next(c));}catch{next=[];}let fix:Explained['fix'];try{const f=e.fix?.(c);if(f){const r=commandsFor(d,f.intent,f.params);fix={intent:f.intent,kind:r.kind,lines:r.kind==='cli'?r.lines:r.kind==='gui'?r.steps:[r.reason]};}}catch{fix=undefined;}
-  const sev=(/^%[A-Z0-9_]+-([0-7])-/.exec(line)?.[1]!==undefined?Number(/^%[A-Z0-9_]+-([0-7])-/.exec(line)![1]):e.sev) as Severity;
-  return {id:e.id,title:e.title,severity:sev,severityName:SEVERITY_NAME[sev],beginner:e.beginner,expert:e.expert,causes:e.causes,next,...(e.why?{why:e.why}:{}),...(fix?{fix}:{}),generic:Boolean(e.generic)};}
+  const sev=(/^%[A-Z0-9_]+-([0-7])-/.exec(line)?.[1]!==undefined?Number(/^%[A-Z0-9_]+-([0-7])-/.exec(line)![1]):/\|LOG_ERR\|/.test(raw)?3:/\|LOG_WARN\|/.test(raw)?4:asev??e.sev) as Severity;
+  return {id:e.id,title:title??e.title,severity:sev,severityName:SEVERITY_NAME[sev],beginner:e.beginner,expert:e.expert,causes:e.causes,next,...(e.why?{why:e.why}:{}),...(fix?{fix}:{}),generic:Boolean(e.generic)};}
  return undefined;}

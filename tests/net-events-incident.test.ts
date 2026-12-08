@@ -51,3 +51,19 @@ test('time to identify: the first evidence that pointed at the root cause (devic
   {t:65_000,source:'cli' as const,device:dev.id,port:f.port,text:`show vlan brief → port is in VLAN ${f.rootCause.match(/VLAN (\d+)/)?.[1]}`},{t:90_000,source:'cli' as const,device:dev.id,text:'show interfaces status'}];
  const r=timeToIdentify(inc,trail);assert.equal(r[0].first?.t,65_000);assert.equal(r[0].elapsedS,65);assert.match(r[0].why!,new RegExp(dev.name));
  assert.equal(timeToIdentify(inc,trail.slice(0,2))[0].first,undefined,'no pointer yet');});
+
+test('FHRP realism: EOS never runs HSRP (VRRP rendered as EOS prints it), NX-OS logs HSRP_ENGINE, Junos vrrpd, IOS HSRP; VARP is active-active with no state change',async()=>{
+ const {buildCtx}=await import('../src/net/topology.ts');
+ const run=(model:string)=>{const rt=createNetRuntime();let b=step(dual(),x=>{for(const n of ['D-SW1','D-SW2'])x.devices.find(d=>d.name===n)!.modelKey=model;});ev(rt,b);b=step(b,x=>{x.devices.find(d=>d.name==='D-SW1')!.power=false;});return ev(rt,b,'d-sw2').filter(e=>e.kind==='fhrp');};
+ const eos=run('arista-720xp-48zc2');assert.ok(eos.length,'EOS takeover logged');for(const e of eos){assert.doesNotMatch(e.text,/HSRP/);assert.match(e.text,/Vrrp: %VRRP-6-STATECHANGE: Vlan\d+ vrid \d+ state changed from Backup to Master/);}
+ {const {makeEvent}=await import('../src/net/events.ts');const {make}=await import('../src/board.ts');const nx={...make('switch',0),id:'n',name:'N',modelKey:'nexus-9336c-fx2'};
+  assert.match(makeEvent(nx as never,1000,'%HSRP-5-STATECHANGE: Vlan10 Grp 10 state Standby -> Active',1)!.text,/%HSRP_ENGINE-5-STATECHANGE: Vlan10 Grp 10 state Standby -> Active/);
+  assert.match(makeEvent(nx as never,1000,'%VRRP-6-STATECHANGE: Vlan10 Grp 10 state Backup -> Master',2)!.text,/%VRRP_ENG-5-STATECHANGE: Vlan10 vr 10 state Backup -> Master/);}
+ assert.ok(run('ex4300-48p').every(e=>/vrrpd\[\d+\]: VRRPD_NEW_MASTER/.test(e.text)));
+ assert.ok(run('c9300-48p').every(e=>/%HSRP-5-STATECHANGE/.test(e.text)));
+ // the engine itself elects VRRP on EOS: the virtual MAC is the VRRP one (00:00:5e:00:01:xx), never Cisco's HSRP MAC
+ const eb=step(dual(),x=>{for(const n of ['D-SW1','D-SW2'])x.devices.find(d=>d.name===n)!.modelKey='arista-720xp-48zc2';});const vip=[...buildCtx(eb).ifs.values()].flat().find(i=>i.vip&&i.ip==='192.168.1.1')!;assert.match(vip.mac,/^00:00:5e:00:01:/);
+ // VARP: both MLAG peers own the virtual gateway; failing one logs no FHRP state change
+ const vb=step(eb,x=>{for(const n of ['D-SW1','D-SW2']){const d=x.devices.find(q=>q.name===n)!;for(const s of Object.values(d.net!.svis!))(s as {standby?:Record<string,{ip?:string;proto?:string}>}).standby={varp:{ip:Object.values((s as {standby?:Record<string,{ip?:string}>}).standby??{})[0]?.ip,proto:'varp'}};}});
+ const owners=[...buildCtx(vb).ifs.values()].flat().filter(i=>i.vip&&i.ip==='192.168.1.1').map(i=>i.dev.name).sort();assert.deepEqual(owners,['D-SW1','D-SW2']);
+ const rt=createNetRuntime();ev(rt,vb);const after=step(vb,x=>{x.devices.find(d=>d.name==='D-SW1')!.power=false;});assert.equal(ev(rt,after).filter(e=>e.kind==='fhrp').length,0);});

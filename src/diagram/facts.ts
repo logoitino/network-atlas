@@ -7,7 +7,7 @@ import type {Board,Device} from '../board.ts';
 import {portDisplayName} from '../portNames.ts';
 import {portProfile} from '../switching.ts';
 import {isSerialCable} from '../cabling.ts';
-import {buildCtx,hostAddressOf,isL2Port,nativeOf,voiceOf,haRoles,isHostDev,isRouterDev,vlanDatabase,vtpOf,stpStateOf,type Ctx,type L3If,type Link} from '../net/topology.ts';
+import {fhrpProtoOf,buildCtx,hostAddressOf,isL2Port,nativeOf,voiceOf,haRoles,isHostDev,isRouterDev,vlanDatabase,vtpOf,stpStateOf,type Ctx,type L3If,type Link} from '../net/topology.ts';
 import {v6Of,v6Configured} from '../net/ipv6.ts';
 import {ports} from '../board.ts';
 import {isInternetNode} from '../net/engine.ts';
@@ -21,7 +21,7 @@ export type DiagramIcon='cloud'|'router'|'firewall'|'l3switch'|'switch'|'ap'|'se
 export type Addr={ip:string;prefix:number;net:string;host:string};
 /** One annotation, printed in the device's callout (red text in the reference style). */
 export type DiagramRole={kind:'isp'|'nat'|'hsrp'|'vrrp'|'dhcp'|'dhcp-relay'|'ospf'|'bgp'|'eigrp'|'rip'|'stp-root'|'ha'|'vpn'|'lb'|'sdwan';label:string;detail?:string};
-export type DiagramSvi={vlan:number;name?:string;addr:Addr;/** line protocol up (an SVI is up only while its VLAN exists and has an active port) */up:boolean;/** the VLAN is in the switch's VLAN database */vlanExists:boolean;/** short reason when down */why?:string;fhrp?:{proto:'hsrp'|'vrrp';group:number;vip:string;active:boolean;priority:number}};
+export type DiagramSvi={vlan:number;name?:string;addr:Addr;/** line protocol up (an SVI is up only while its VLAN exists and has an active port) */up:boolean;/** the VLAN is in the switch's VLAN database */vlanExists:boolean;/** short reason when down */why?:string;fhrp?:{proto:'hsrp'|'vrrp'|'varp';group:number;vip:string;active:boolean;priority:number}};
 export type DiagramIface={name:string;portName:string;kind:'phys'|'sub'|'svi'|'loop'|'tun'|'nic'|'dialer';addr?:Addr;ipv6?:string[];vlan?:number;vrf?:string;up:boolean};
 export type DiagramVlan={/** in the VLAN database (false: only referenced, e.g. by an SVI) */exists:boolean;vlan:number;name?:string;subnets:string[];svi?:string;access:string[];voice:string[];trunks:string[]};
 export type DiagramHost={addr?:Addr;gateway?:string;dns?:string;mode:'static'|'dhcp'|'unset';leased:boolean;ipv6?:string[];vlan?:number;via?:{device:string;portName:string}};
@@ -91,7 +91,7 @@ export function diagramFacts(b:Board,rt?:NetRuntime):DiagramFacts{
   if(n?.nat?.loadBalancers?.length)roles.push({kind:'lb',label:`VIP ${n.nat.loadBalancers.map(l=>l.vip).join(', ')}`,detail:n.nat.loadBalancers.map(l=>`${l.name}: ${l.vip}:${l.port} → ${l.servers.map(x=>x.ip).join(', ')} (${l.method})`).join('; ')});
   // FHRP: the router owning the virtual IP in the topology is active
   const fhrpOf=(cfg:unknown,ifName:string):DiagramSvi['fhrp']|undefined=>{const sb=(cfg as {standby?:Record<string,{ip?:string;priority?:number;proto?:'hsrp'|'vrrp'}>}|undefined)?.standby;if(!sb)return;
-   const [g,x]=Object.entries(sb).find(([,v])=>isIp(v.ip))??[];if(!g||!x)return;const active=ifs.some(i=>i.vip&&i.ip===x.ip&&i.name===ifName);return {proto:x.proto??'hsrp',group:Number(g),vip:x.ip!,active,priority:x.priority??100};};
+   const [g,x]=Object.entries(sb).find(([,v])=>isIp(v.ip))??[];if(!g||!x)return;const active=ifs.some(i=>i.vip&&i.ip===x.ip&&i.name===ifName);return {proto:fhrpProtoOf(d,x),group:Number(g),vip:x.ip!,active,priority:x.priority??100};};
   const db=d.kind==='switch'?dbOf(d):new Map<number,string>();
   const svis:DiagramSvi[]=[];for(const i of ifs)if(i.kind==='svi'&&i.ip&&i.mask&&!i.vip&&i.vlan!==undefined){const f=fhrpOf(n?.svis?.[String(i.vlan)],i.name);const nm=db.get(i.vlan);const ex=db.has(i.vlan);
    const why=i.up?undefined:!i.admin?'administratively down':!ex?`VLAN ${i.vlan} does not exist on ${d.name}`:`no active port in VLAN ${i.vlan}`;

@@ -17,6 +17,7 @@ import {silhouetteGlow,renderGlows} from './motion/glow';
 import {cableMech} from './motion/cable';
 import {cable3dMode,cable3dScale,useCable3dMode,setCable3dMode,CABLE3D_MODES,type Cable3dMode} from './cable3d';
 import {cableFx,type CableFx} from './motion/cablePick';
+import {attachBoxSelect,type BoxResult} from './motion/boxSelect';
 import * as T from 'three';
 import {SPRING,springAt,springDuration} from './motion/index.ts';
 const GLIDE_S=springDuration(SPRING.gentle);
@@ -412,7 +413,7 @@ export function RackScene({
  onInspect360,
  onPort,
  selectedPort=null,
- cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,onPortHover,heldCable=null,onCableHover,onCableClick,selectedCable=null,cableTrace=0,checkPath=null,handTool,
+ cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,onPortHover,heldCable=null,onCableHover,onCableClick,selectedCable=null,cableTrace=0,checkPath=null,handTool,multiSelected=[],onBoxSelect,
 }:{
  board:Board;
  highlight?:string[];
@@ -455,6 +456,8 @@ export function RackScene({
  /** v41: Check my setup — the diagnosed path (cable ids) glows green and its failing cable red, in every 3D cable mode */
  checkPath?:{cables:string[];fail?:string}|null;
  /** v42: the Hand tool (or Space) is active — the left button pans the camera instead of orbiting */handTool?:boolean;
+ /** v42: the shared multi-selection (Builder's selection set): every member glows; on the bench a drag moves them together */multiSelected?:string[];
+ /** v42: 3D box select result (window left→right = fully inside, crossing right→left = touching; Shift adds, Alt/Ctrl subtracts) */onBoxSelect?:(r:BoxResult)=>void;
 }){
  // render-on-demand: any prop change (selection, highlight, board, pose) asks the loop for a fresh frame
  const demandRef=useRef({at:-1});useEffect(()=>{demandRef.current.at=-1;},[board,(highlight??[]).join(','),selected,selectedPort,cableColorMode,labels,exerciseFocus,ghostCable,xray,swapPose,heldCable]); /* QA39 A-10: only visual props mark the scene dirty (callbacks change identity every parent render) */
@@ -463,6 +466,7 @@ export function RackScene({
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};const prevBoard=useRef<Board|undefined>(undefined);
  const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
+ const [boxMode,setBoxMode]=useState(false),boxModeRef=useRef(false);boxModeRef.current=boxMode;const multiRef=useRef<string[]>(multiSelected);multiRef.current=multiSelected;const boxCb=useRef(onBoxSelect);boxCb.current=onBoxSelect;
  const handWas=useRef(false);useEffect(()=>{if(handTool){handWas.current=true;setPanMode(true);}else if(handWas.current){handWas.current=false;setPanMode(false);}},[handTool]); // v42: the Hand tool pans in 3D (the scene's own Pan mode button is left alone otherwise)
  // Swap pose changes without rebuilding the scene: pose the part on the live appliance mesh.
  useEffect(()=>{const apps=appRef.current;if(!apps)return;for(const [id,a] of apps){if(swapPose&&swapPose.deviceId===id)applySwapPose(a.mesh,swapPose);else resetSwapPoses(a.mesh);}},[swapPose]);
@@ -796,6 +800,9 @@ export function RackScene({
   };
   const pKey=(e:KeyboardEvent)=>{if(e.key==='Enter'&&cbRef.current.selected){e.preventDefault();cbRef.current.onInspect360?.(cbRef.current.selected);}};
   renderer.domElement.addEventListener('keydown',pKey);
+  const boxSel=attachBoxSelect({canvas:renderer.domElement,host,cam,objects:()=>[...appliances].map(([id,a])=>[id,a.mesh] as [string,T.Object3D]),blocked:e=>{const h=pick(e);return Boolean(h.device||h.port||cfx.hovered);},boxMode:()=>boxModeRef.current,disable:()=>{controls.enabled=false;},enable:()=>{controls.enabled=true;},onSelect:r=>boxCb.current?.(r)});
+  const multiFx=silhouetteGlow(DEVICE_SELECTED,{strength:.75});scene.add(multiFx.obj);let multiKey='';
+  const keyB=(e:KeyboardEvent)=>{if((e.key==='b'||e.key==='B')&&!e.ctrlKey&&!e.metaKey&&!e.altKey){setBoxMode(v=>!v);e.preventDefault();}};renderer.domElement.addEventListener('keydown',keyB);
   renderer.domElement.addEventListener('pointerdown',pDown);
   renderer.domElement.addEventListener('pointermove',pMove);
   renderer.domElement.addEventListener('pointerup',pUp);
@@ -839,15 +846,16 @@ export function RackScene({
    if(camMoved)demand.at=ts;
    if(rackLod(lodRacks,cam))demand.at=ts;
    {const ids=[...new Set([hovId,cbRef.current.selected].filter(Boolean) as string[])];if(cfx.focus(ids,ids.map(i=>devMesh(i)).filter(Boolean) as T.Object3D[],cam,camMoved))demand.at=-1;} // v41: ghost emphasis / faceplate fades
-   {const sm=devMesh(cbRef.current.selected);if(sm!==selFx.target&&selFx.set(sm))demand.at=-1;}if(selFx.tick(ts))demand.at=ts;if(cfx.tick(ts))demand.at=ts; // glow follows rebuilt meshes; pulse frames
+   {const sm=devMesh(cbRef.current.selected);if(sm!==selFx.target&&selFx.set(sm))demand.at=-1;}if(selFx.tick(ts))demand.at=ts;if(cfx.tick(ts))demand.at=ts;
+   {const ids=multiRef.current.filter(i=>i!==cbRef.current.selected),k=ids.join(',');if(k!==multiKey){multiKey=k;multiFx.set(ids.map(i=>devMesh(i)).filter(Boolean) as T.Object3D[],k);demand.at=-1;}} // glow follows rebuilt meshes; pulse frames
    const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
-   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;selFx.sync();hovFx.sync();cfx.sync();renderer.render(scene,cam);renderGlows(renderer,cam,[hovFx,selFx,...cfx.glows]);lastRender=ts;perf.tick(ts);}
+   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;selFx.sync();hovFx.sync();cfx.sync();renderer.render(scene,cam);multiFx.sync();renderGlows(renderer,cam,[hovFx,multiFx,selFx,...cfx.glows]);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);
   return()=>{perf.dispose();
    rackView.current={pos:cam.position.clone(),target:controls.target.clone()};
-   cw.detach();cfxRef.current=null;overlayRef.current=null;unprobe();holeGeo.dispose();holeMat.dispose();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
+   boxSel.detach();renderer.domElement.removeEventListener('keydown',keyB);cw.detach();cfxRef.current=null;overlayRef.current=null;unprobe();holeGeo.dispose();holeMat.dispose();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
  },[board,highlight,cableColorMode,cable3d]); /* selection is an outline (selFxRef), not a rebuild */
@@ -862,6 +870,7 @@ export function RackScene({
   <div className="scene-subbar">
    <SceneHint title="Click a port to configure it · Keys: WASD walk, Q/E down/up, arrows orbit (Shift pans), +/− zoom, 1–6 views, F frames the selection, Home fits all · Double-click focuses; double-click again or Enter opens 360°" text="Drag orbit · Right-drag pan · Wheel zoom · WASD walk · F frame · Home fit"/>
    <div className="scroll-menu" role="group" aria-label="3D rack camera">
+    <button aria-pressed={boxMode} onClick={()=>setBoxMode(v=>!v)} disabled={fallback} title="Box select (B): drag a box on empty space — left→right selects what is fully inside, right→left what it touches; Shift adds, Alt/Ctrl subtracts (also works without Box mode while holding Shift / Alt / Ctrl)">{boxMode?'Box select (on)':'Box select'}</button>
     <button aria-pressed={panMode} onClick={()=>setPanMode(v=>!v)} disabled={fallback}>{panMode?'Pan mode (on)':'Pan mode'}</button>
     {/* generic views (iso / sides / top) live on the shared ViewCube; the aisle views stay because they are rack-specific */}
     <button onClick={()=>presetRef.current('front')} disabled={fallback}>Cold aisle (front)</button>
@@ -906,7 +915,7 @@ export function NetworkScene({
  onInspect360,
  onPort,
  selectedPort=null,
- cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,onPortHover,heldCable=null,onCableHover,onCableClick,selectedCable=null,cableTrace=0,checkPath=null,handTool,
+ cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,onPortHover,heldCable=null,onCableHover,onCableClick,selectedCable=null,cableTrace=0,checkPath=null,handTool,multiSelected=[],onBoxSelect,
 }:{
  board:Board;
  highlight:string[];
@@ -950,6 +959,8 @@ export function NetworkScene({
  /** v41: Check my setup — the diagnosed path (cable ids) glows green and its failing cable red, in every 3D cable mode */
  checkPath?:{cables:string[];fail?:string}|null;
  /** v42: the Hand tool (or Space) is active — the left button pans the camera instead of orbiting */handTool?:boolean;
+ /** v42: the shared multi-selection (Builder's selection set): every member glows; on the bench a drag moves them together */multiSelected?:string[];
+ /** v42: 3D box select result (window left→right = fully inside, crossing right→left = touching; Shift adds, Alt/Ctrl subtracts) */onBoxSelect?:(r:BoxResult)=>void;
 }){
  // render-on-demand: any prop change (selection, highlight, board, pose) asks the loop for a fresh frame
  const demandRef=useRef({at:-1});useEffect(()=>{demandRef.current.at=-1;},[board,(highlight??[]).join(','),selected,selectedPort,cableColorMode,labels,exerciseFocus,ghostCable,xray,swapPose,heldCable]); /* QA39 A-10: only visual props mark the scene dirty (callbacks change identity every parent render) */
@@ -959,6 +970,7 @@ export function NetworkScene({
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'top'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};
  const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
+ const [boxMode,setBoxMode]=useState(false),boxModeRef=useRef(false);boxModeRef.current=boxMode;const multiRef=useRef<string[]>(multiSelected);multiRef.current=multiSelected;const boxCb=useRef(onBoxSelect);boxCb.current=onBoxSelect;
  const handWas=useRef(false);useEffect(()=>{if(handTool){handWas.current=true;setPanMode(true);}else if(handWas.current){handWas.current=false;setPanMode(false);}},[handTool]); // v42: the Hand tool pans in 3D (the scene's own Pan mode button is left alone otherwise)
  const cb=useRef({onSelect,onMove,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode});
  cb.current={onSelect,onMove,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode};
@@ -1187,7 +1199,7 @@ export function NetworkScene({
   };
 
   const ray=new T.Raycaster(),plane=new T.Plane(new T.Vector3(0,1,0),0),hitPt=new T.Vector3();
-  let drag:{id:string;pid:number;dx:number;dz:number;last?:[number,number]}|null=null,downPt:[number,number]|null=null,portDown:PortRef|null=null;
+  let drag:{id:string;pid:number;dx:number;dz:number;last?:[number,number];x0:number;y0:number;group?:{id:string;x:number;y:number}[]}|null=null,downPt:[number,number]|null=null,portDown:PortRef|null=null;
   // Part drag (PSU / fan / optic / line card) along its insertion axis, reported in metres through onPartDrag.
   let partDrag:{device:string;part:SwapPart;slot:string;pid:number;x:number;y:number;sx:number;sy:number;pxPerM:number}|null=null;
   let netPend:({device:string;part:SwapPart;slot:string;pid:number;x:number;y:number;sx:number;sy:number;pxPerM:number}&{t0:number;open:boolean})|null=null;
@@ -1230,11 +1242,12 @@ export function NetworkScene({
    if(hid){
     const center=centers.get(hid)!.pos;
     if(ray.ray.intersectPlane(plane,hitPt)){
-     drag={id:hid,pid:e.pointerId,dx:center.x-hitPt.x,dz:center.z-hitPt.z};
+     const me=benchBoard.devices.find(v=>v.id===hid),grp=multiRef.current.includes(hid)?multiRef.current.filter(i=>i!==hid).map(i=>benchBoard.devices.find(v=>v.id===i)).filter((v):v is NonNullable<typeof v>=>Boolean(v)&&!v!.rack).map(v=>({id:v.id,x:v.x,y:v.y})):[];
+     drag={id:hid,pid:e.pointerId,dx:center.x-hitPt.x,dz:center.z-hitPt.z,x0:me?.x??0,y0:me?.y??0,...(grp.length?{group:grp}:{})};
      controls.enabled=false;
      renderer.domElement.setPointerCapture(e.pointerId);
     }
-    cb.current.onSelect(hid);
+    if(!multiRef.current.includes(hid))cb.current.onSelect(hid); // pressing a member of a multi-selection keeps the group
    }
   };
   const onMovePtr=(e:PointerEvent)=>{
@@ -1250,6 +1263,8 @@ export function NetworkScene({
      if(!drag.last)cb.current.onDismissHover?.();
      drag.last=[bx,by];
      cb.current.onMove(drag.id,bx,by);
+     // v42: the rest of a multi-selection moves by the same delta (positions at drag start)
+     if(drag.group)for(const g of drag.group)cb.current.onMove(g.id,g.x+(bx-drag.x0),g.y+(by-drag.y0));
     }
     return;
    }
@@ -1289,6 +1304,9 @@ export function NetworkScene({
   };
   const onKey360=(e:KeyboardEvent)=>{if(e.key==='Enter'&&cb.current.selected){e.preventDefault();cb.current.onInspect360?.(cb.current.selected);}};
   renderer.domElement.addEventListener('keydown',onKey360);
+  const boxSel=attachBoxSelect({canvas:renderer.domElement,host,cam,objects:()=>[...appliances].map(([id,a])=>[id,a.mesh] as [string,T.Object3D]),blocked:e=>{const h=pick(e);return Boolean(h.device||h.port||cfx.hovered);},boxMode:()=>boxModeRef.current,disable:()=>{controls.enabled=false;},enable:()=>{controls.enabled=true;},onSelect:r=>boxCb.current?.(r)});
+  const multiFx=silhouetteGlow(DEVICE_SELECTED,{strength:.75});scene.add(multiFx.obj);let multiKey='';
+  const keyB=(e:KeyboardEvent)=>{if((e.key==='b'||e.key==='B')&&!e.ctrlKey&&!e.metaKey&&!e.altKey){setBoxMode(v=>!v);e.preventDefault();}};renderer.domElement.addEventListener('keydown',keyB);
   renderer.domElement.addEventListener('pointerdown',onDown);
   renderer.domElement.addEventListener('pointermove',onMovePtr);
   renderer.domElement.addEventListener('pointerup',endDrag);
@@ -1332,13 +1350,14 @@ export function NetworkScene({
    if(deviceLod(appliances.values(),cam))demand.at=ts;
    {const ids=[...new Set([netHovId,cb.current.selected].filter(Boolean) as string[])];if(cfx.focus(ids,ids.map(i=>appliances.get(i)?.mesh).filter(Boolean) as T.Object3D[],cam,camMoved))demand.at=-1;} // v41: ghost emphasis / faceplate fades
    {const sa=cb.current.selected?appliances.get(cb.current.selected)?.mesh:undefined;if(sa!==benchSel.target&&benchSel.set(sa))demand.at=-1;if(sa&&netHovId===cb.current.selected&&netHov.set(undefined))demand.at=-1;}if(benchSel.tick(ts))demand.at=ts;if(cfx.tick(ts))demand.at=ts;
+   {const ids=multiRef.current.filter(i=>i!==cb.current.selected),k=ids.join(',');if(k!==multiKey){multiKey=k;multiFx.set(ids.map(i=>appliances.get(i)?.mesh).filter(Boolean) as T.Object3D[],k);demand.at=-1;}}
    const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
-   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;benchSel.sync();netHov.sync();cfx.sync();renderer.render(scene,cam);renderGlows(renderer,cam,[netHov,benchSel,...cfx.glows]);lastRender=ts;perf.tick(ts);}
+   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;benchSel.sync();netHov.sync();cfx.sync();renderer.render(scene,cam);multiFx.sync();renderGlows(renderer,cam,[netHov,multiFx,benchSel,...cfx.glows]);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);
   return()=>{perf.dispose();
-   cw.detach();cfxRef.current=null;syncContent.current=null;overlayRef.current=null;unprobe();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
+   boxSel.detach();renderer.domElement.removeEventListener('keydown',keyB);cw.detach();cfxRef.current=null;syncContent.current=null;overlayRef.current=null;unprobe();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
  },[]);
@@ -1353,6 +1372,7 @@ export function NetworkScene({
   <div className="scene-subbar">
    <SceneHint title="Drag a device to move it · WASD walk, Q/E down/up, arrows orbit (Shift pans), +/− zoom, 1–6 views, F frames the selection, Home fits all · Double-click focuses; double-click again or Enter opens 360°" text="Drag orbit · Right-drag pan · Wheel zoom · WASD walk · F frame · Home fit"/>
    <div className="scroll-menu" role="group" aria-label="3D network camera">
+    <button aria-pressed={boxMode} onClick={()=>setBoxMode(v=>!v)} disabled={fallback} title="Box select (B): drag a box on empty space — left→right selects what is fully inside, right→left what it touches; Shift adds, Alt/Ctrl subtracts (also works without Box mode while holding Shift / Alt / Ctrl)">{boxMode?'Box select (on)':'Box select'}</button>
     <button aria-pressed={panMode} onClick={()=>setPanMode(v=>!v)} disabled={fallback}>{panMode?'Pan mode (on)':'Pan mode'}</button>
     {/* the ViewCube covers iso / sides / top; this keeps the bench-framing presets (fit to the gear) in one small menu */}
     <select aria-label="Bench view" value="" onChange={e=>{const v=e.target.value as 'iso'|'front'|'left'|'right'|'rear'|'top';if(v)presetRef.current(v);}} disabled={fallback}>

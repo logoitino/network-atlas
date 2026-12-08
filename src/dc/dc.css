@@ -361,3 +361,10 @@ i.k.cold{background:#dbeafe}i.k.hot{background:#fee2e2}i.k.front{background:#1f2
 .dc-form label{min-width:0}
 .dc-form input,.dc-form select{width:100%;min-width:0;box-sizing:border-box;text-overflow:ellipsis}
 .dc-setup{box-sizing:border-box;overflow:hidden}.dc-setup-site{font-weight:500;color:#6b7785;font-size:15px}
+/* v42 Select vs Hand on the floor plan */
+.dc-svg.nav-pan,.dc-svg.nav-pan .dc-cab{cursor:grab!important}.dc-svg.nav-pan:active{cursor:grabbing!important}
+.dc-cab.msel rect:first-child{stroke:#2563eb!important;stroke-width:2.2px!important}
+.dc-marquee{fill:rgba(37,99,235,.08);stroke:#2563eb;stroke-width:1.2}.dc-marquee.crossing{fill:rgba(22,163,74,.08);stroke:#16a34a;stroke-dasharray:6 4}
+.dc-moveghost rect{fill:rgba(37,99,235,.12);stroke:#2563eb;stroke-width:1.5;stroke-dasharray:5 3}.dc-moveghost.bad rect{fill:rgba(220,38,38,.1);stroke:#dc2626}
+.dc-moveghost text{font:600 11px Inter,system-ui,sans-serif;fill:#1e3a8a;paint-order:stroke;stroke:#fff;stroke-width:3px}.dc-moveghost.bad text{fill:#991b1b}
+.dc-selbar{position:absolute;left:50%;transform:translateX(-50%);top:56px;z-index:6}

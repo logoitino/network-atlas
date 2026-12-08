@@ -2,7 +2,8 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Board} from '../board';
 import type {LearnerLevel} from '../learn/levels';
 import {TICKETS,ticket,startTicket,causeChoices,identify,repairChoices,applyRepair,checkSolved,coachQuestions,answerCoach,hint,review,completeTicket,dueDrills,answerDrill,nextTicket,levelOf,BADGES,METHODS,emptyAcademy,recordCommand,
- type Session,type AcademyProgress,type Review,type Tier,type QuickDrill} from '../learn/academy';
+ type Session,type AcademyProgress,type Review,type Tier,type QuickDrill,generateTicket,startGenerated,checkGenerated,incidentOf,incidentEvents} from '../learn/academy';
+import {explainAny} from '../learn/explain';
 import {mentor} from '../learn/mentor';
 import './academy.css';
 
@@ -23,6 +24,7 @@ export function Academy({board,level='beginner',progress,onProgress,onBoard,onSh
  const runRef=useRef(run);runRef.current=run;
  useEffect(()=>onCommands?.((d,l)=>{const r=runRef.current;if(r&&!r.session.fixedAt)setRun({...r,session:recordCommand(r.session,d,l)});}),[onCommands]);
  const lv=levelOf(p.xp),due=dueDrills(p);
+ const generate=(tier:Tier)=>{const g=generateTicket({tier,seed:p.runs.length+Date.now()%997});if(!g){setMsg({text:'Could not make an incident on this network — try another tier.'});return;}const b=startGenerated(g);setRun({id:g.ticket.id,session:b.session,faultIds:b.faultIds,broken:b.board});setRev(null);setMsg(null);setEarned([]);onBoard(b.board,`Ticket: ${g.ticket.title}`);};
  const start=(id:string)=>{const b=startTicket(id,Date.now(),p.runs.length);setRun({id,session:b.session,faultIds:b.faultIds,broken:b.board});setRev(null);setMsg(null);setEarned([]);onBoard(b.board,`Ticket: ${ticket(id)!.title}`);};
  if(drill)return <section className="acad"><header><h3>Quick drill</h3></header><p>{drill.d.q}</p>
   {drill.d.choices.map((c,i)=><button key={c} className={`acad-choice${drill.picked===i?(i===drill.d.answer?' ok':' bad'):''}`} disabled={drill.picked!==undefined} onClick={()=>{setDrill({...drill,picked:i});onProgress(answerDrill(p,drill.d,i));}}>{c}</button>)}
@@ -53,7 +55,8 @@ export function Academy({board,level='beginner',progress,onProgress,onBoard,onSh
    <fieldset className="acad-identify"><legend>Root cause{t.faults.length>1?`s (${s.identified.length}/${t.faults.length})`:''}</legend>
     {cc.map(c=><button key={c} className="acad-choice" onClick={()=>{const r=identify(t,s,c);setRun({...run,session:r.session});setMsg({text:r.ok?`${mentor('fault-found',{what:c},level,s.identified.length).text} ${r.feedback}`:`${mentor('wrong-guess',{},level,s.wrongGuesses).text}`,ok:r.ok});}}>{c}</button>)}</fieldset>
    {rc.length>0&&<fieldset className="acad-repair"><legend>Hands-on repair</legend>{rc.map(c=><button key={c} className="acad-choice" onClick={()=>{const r=applyRepair(t,board,s,c,run.faultIds);setRun({...run,session:r.session});setMsg({text:r.feedback,ok:r.ok});if(r.ok)onBoard(r.board,r.feedback);}}>{c}</button>)}</fieldset>}
-   <div className="g-actions"><button className="primary" onClick={()=>{const r=checkSolved(t,board,s,run.faultIds);setRun({...run,session:r.session});
+   {(()=>{const ev=incidentEvents(board,6);return ev.length?<details className="acad-logs"><summary>Logs ({ev.length})</summary><ul>{ev.map((e,i)=>{const x=explainAny(e.message,level);return <li key={i}><code>{e.text}</code>{x&&<small> — {x.meaning}</small>}</li>;})}</ul></details>:null;})()}
+   <div className="g-actions"><button className="primary" onClick={()=>{const r=incidentOf(t.id)?checkGenerated(t.id,board,s):checkSolved(t,board,s,run.faultIds);setRun({...run,session:r.session});
      if(r.check.solved){setMsg({text:mentor('ticket-solved',{title:t.title},level,p.runs.length).text,ok:true});setRev(review(t,run.broken,board,r.session,level));}
      else setMsg({text:`${mentor('check-failed',{},level,s.commands.length).text} ${[...r.check.remaining.map(x=>`${x.goal}: ${x.why}`),...r.check.hardware.map(h=>`Still broken: ${h}`)].join(' · ')}`,ok:false});}}>I fixed it — verify</button>
     <button onClick={()=>{setRev(review(t,run.broken,board,run.session,level));}}>Give up & review</button></div>
@@ -63,7 +66,7 @@ export function Academy({board,level='beginner',progress,onProgress,onBoard,onSh
    {p.badges.length>0&&<div className="acad-badges">{p.badges.map(b=><span key={b} title={BADGES[b]?.how}>🏅 {BADGES[b]?.title}</span>)}</div>}</div>
   <p className="acad-mentor">{p.runs.length?mentor('welcome-back',{count:due.length},level).text:'Real incidents, real boards. Find the cause, fix it, and learn what a pro would have done.'}</p>
   {due.length>0&&<button className="primary" onClick={()=>setDrill({d:due[0]})}>{due.length} quick drill{due.length===1?'':'s'} due ▸</button>}
-  {TIERS.map(tier=><section key={tier}><h4 className={`acad-tier t-${tier}`}>{tier}</h4><ul className="acad-list">{TICKETS.filter(x=>x.tier===tier).map(x=>{const best=Math.max(0,...p.runs.filter(r=>r.ticket===x.id).map(r=>r.stars));
+  {TIERS.map(tier=><section key={tier}><h4 className={`acad-tier t-${tier}`}>{tier} <button className="acad-gen" onClick={()=>generate(tier)}>New random incident</button></h4><ul className="acad-list">{TICKETS.filter(x=>x.tier===tier).map(x=>{const best=Math.max(0,...p.runs.filter(r=>r.ticket===x.id).map(r=>r.stars));
    return <li key={x.id}><button onClick={()=>start(x.id)}><b>{x.title}</b><small>{x.symptom}</small><span className="acad-stars">{'★'.repeat(best)}{'☆'.repeat(3-best)}</span></button></li>;})}</ul></section>)}
   {p.journal.length>0&&<details><summary>Lessons journal ({p.journal.length})</summary><ul>{[...p.journal].reverse().slice(0,20).map(e=><li key={e.id}><b>{ticket(e.ticket)?.title}</b>: {e.mine||e.lesson}</li>)}</ul></details>}
  </section>;

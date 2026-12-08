@@ -13,3 +13,4 @@
 .acad-evidence{font-size:12px}.acad pre{margin:2px 0;padding:6px 8px;background:#14232b;color:#e8f1f5;border-radius:6px;font-size:12px;overflow:auto}
 .acad-paths{display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px}@media (max-width:600px){.acad-paths{grid-template-columns:1fr}}
 .acad-lesson{margin:0;padding:6px 10px;border-left:3px solid #2f8a4e;background:#f3faf5}.acad-mine{display:flex;flex-direction:column;gap:4px;font-size:13px}.acad-mine textarea{min-height:56px;border:1px solid #c8d3d8;border-radius:6px;padding:6px}
+.acad-gen{font-size:11px;margin-left:6px;text-transform:none}.acad-logs ul{margin:2px 0;padding-left:16px;font-size:12px}.acad-logs small{color:#5a6b74}

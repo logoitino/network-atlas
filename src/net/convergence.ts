@@ -5,7 +5,7 @@ import type {Board,Device} from '../board.ts';
 import {at} from '../board.ts';
 import {deviceOnline} from '../hardware.ts';
 import type {HaCfg} from './types.ts';
-import {buildCtx,haRoles,isRouterDev} from './topology.ts';
+import {buildCtx,haRoles,isRouterDev,fhrpProtoOf} from './topology.ts';
 import {isIp,netOf,ip2n} from './ip.ts';
 
 export type ConvItem={kind:'hsrp'|'vrrp'|'ha'|'mlag'|'ospf'|'bgp'|'rip'|'eigrp';scope:string;active:string;backup?:string;
@@ -18,7 +18,7 @@ function fhrp(b:Board):ConvItem[]{const by=new Map<string,{d:Device;x:Sb;ip:stri
   const list=[...Object.entries(n.svis??{}).map(([,x])=>[x.standby,x.ip,x.mask] as const),...Object.entries(n.ifaces??{}).map(([,x])=>[x.standby,x.ip,x.mask] as const)];
   for(const [sb,ip,mask] of list)for(const [g,x] of Object.entries(sb??{})){if(!isIp((x as Sb).ip)||!isIp(ip)||!isIp(mask))continue;const k=`${g}|${(x as Sb).ip}|${netOf(ip!,mask!)}`;by.set(k,[...(by.get(k)??[]),{d,x:x as Sb,ip:ip!}]);}}
  const out:ConvItem[]=[];for(const [k,l] of by){if(l.length<2)continue;const [g,vip]=k.split('|');const s=[...l].sort((a,z)=>(z.x.priority??100)-(a.x.priority??100)||ip2n(z.ip)-ip2n(a.ip));const act=s[0],bk=s[1];
-  const vrrp=(act.x.proto??'hsrp')==='vrrp';
+  const vrrp=fhrpProtoOf(act.d,act.x)!=='hsrp';
   if(vrrp){const adv=act.x.adv??act.x.advert??1,prio=bk.x.priority??100,skew=(256-prio)*adv/256,down=3*adv+skew;
    out.push({kind:'vrrp',scope:`VRRP ${g} (${vip})`,active:act.d.id,backup:bk.d.id,failoverMs:Math.round(down*1000),recoverMs:act.x.preempt===false?undefined:Math.round((act.x.preemptDelay??0)*1000+adv*1000),
     detail:`master-down interval = 3 × ${adv} s advert + ${skew.toFixed(2)} s skew = ${down.toFixed(2)} s`});}

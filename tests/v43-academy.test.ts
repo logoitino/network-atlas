@@ -83,3 +83,17 @@ test('mentor voice: concise, varies wording, carries the why at the learner\'s d
  const next=mentorSeq();assert.notEqual(next('fault-found').text,next('fault-found').text);
  for(const ev of ['ticket-solved','wrong-guess','welcome-back','first-time','level-up'] as const)assert.ok(mentor(ev,{title:'x',count:2}).text.length<200);
 });
+
+import {generateTicket,startGenerated,checkGenerated,ticket,incidentOf,evidenceTrail,incidentEvents} from '../src/learn/academy.ts';
+test('academy: generated incidents (engine makeIncident) become tickets — broken at start, solved by the planted faults\' fixes, events as evidence, time-to-identify in the review',()=>{
+ let made=0;
+ for(const [tier,seed] of [['beginner',1],['intermediate',2],['advanced',3]] as const){const g=generateTicket({tier,seed});if(!g)continue;made++;
+  assert.equal(ticket(g.ticket.id),g.ticket);assert.ok(incidentOf(g.ticket.id));assert.ok(g.ticket.symptom.length>10&&g.ticket.faults.length>=1);
+  const st=startGenerated(g,0);const c0=checkGenerated(g.ticket.id,st.board,st.session,1);assert.equal(c0.check.solved,false,`${g.ticket.id} starts broken`);
+  let b=st.board;for(const f of g.incident.truth)b=f.fix.apply(b);
+  const c1=checkGenerated(g.ticket.id,b,st.session,30_000);assert.ok(c1.check.solved,`${g.ticket.id}: ${JSON.stringify(c1.check)}`);assert.equal(c1.session.fixedAt,30_000);
+  const f0=g.incident.truth[0],d=st.board.devices.find(x=>x.id===f0.device)!;
+  const trail=[...evidenceTrail(st.session,st.board),{t:12_000,source:'cli' as const,device:d.name,text:`${f0.rootCause}`}];
+  const rv=review(g.ticket,st.board,b,c1.session,'intermediate',trail);assert.ok(rv.rootCauses.length>=1&&rv.proPath.length>=3);assert.ok(Array.isArray(incidentEvents(st.board)));}
+ assert.ok(made>=2,'the engine generated incidents');
+});

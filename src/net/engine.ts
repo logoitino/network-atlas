@@ -3,6 +3,7 @@ import type {Board,Device} from '../board.ts';
 import {classifyQos,dscpOf} from './qos.ts';
 import {portDetail} from './portDetail.ts';
 import {makeEvent,type NetEvent} from './events.ts';
+import {fhrpProtoOf} from './topology.ts';
 const fmtBridge=(id:string)=>{const m=macFor(id,'bridge').replace(/:/g,'');return `${m.slice(0,4)}.${m.slice(4,8)}.${m.slice(8,12)}`;};
 import {steer,sdwanHealth,sdwanSteer,pbrCounters} from './sdwan.ts';
 import {secretOk} from '../cli/common.ts';
@@ -132,7 +133,7 @@ export function createNetRuntime():NetRuntimeX{
    /* HSRP/VRRP: which groups this device is active for (the engine gives the VIP interface to the active router) */
    const vips=new Map<string,string>();for(const i of c.ifs.get(d.id)??[])if(i.vip&&i.ip){const host=i.kind==='svi'?`Vlan${i.vlan}`:i.port?shortIf(ifName(d,i.port))+(i.kind==='sub'?`.${i.vlan}`:''):i.name;
     const sb=(i.kind==='svi'?(d.net?.svis?.[String(i.vlan)] as {standby?:Record<string,{ip?:string;proto?:string}>}|undefined):i.port?(i.kind==='sub'?d.net?.ifaces?.[i.port]?.sub?.[String(i.vlan)]:d.net?.ifaces?.[i.port]) as {standby?:Record<string,{ip?:string;proto?:string}>}|undefined:undefined)?.standby;
-    const g=Object.entries(sb??{}).find(([,x])=>x.ip===i.ip);vips.set(`${host}|${g?.[0]??'1'}|${g?.[1]?.proto??'hsrp'}`,i.ip);}
+    const g=Object.entries(sb??{}).find(([,x])=>x.ip===i.ip);const pr=fhrpProtoOf(d,g?.[1]);if(pr!=='varp')vips.set(`${host}|${g?.[0]??'1'}|${pr}`,i.ip); /* VARP is active-active: no state machine, no state-change log */}
    /* STP per VLAN: this switch's root port (or "root" when it is the root bridge) */
    const stp=new Map<number,string>();if(d.kind==='switch'){for(const [v,rb] of Object.entries(c.stpRes.rootBridge))if(rb===d.id)stp.set(Number(v),'root');for(const r of c.stpRes.ports)if(r.device===d.id&&r.role==='root')stp.set(r.vlan,r.port);}
    const bgp=new Map<string,string>((c.bgpInfo.get(d.id)??[]).map(x=>[x.peer,x.state] as [string,string]));
@@ -152,7 +153,7 @@ export function createNetRuntime():NetRuntimeX{
    for(const a of prev?.adj??[])if(!adj.has(a)){const [rid,,ifn]=a.split('|');const me=(c.ifs.get(d.id)??[]).find(i=>i.name===ifn);log(d.id,`%OSPF-5-ADJCHG: Process ${pid}, Nbr ${rid} on ${ifn} from FULL to DOWN, Neighbor Down: ${me&&!me.up?'Interface down or detached':'Dead timer expired'}`);}
    for(const [id,up] of chans){const was=prev?.chans.get(id);if(prev&&was!==up)log(d.id,up?`%EC-5-BUNDLE: Interface Po${id} bundled (members active)`:`%EC-5-UNBUNDLE: Interface Po${id} left the port-channel`);}
    if(prev&&prev.cfg!==cur.cfg)log(d.id,'%SYS-5-CONFIG_I: Configured from console by console');
-   if(prev){for(const [k] of cur.vips)if(!prev.vips.has(k)){const [ifn,g,pr]=k.split('|');log(d.id,pr==='vrrp'?`%VRRP-6-STATECHANGE: ${ifn} Grp ${g} state Backup -> Master`:`%HSRP-5-STATECHANGE: ${ifn} Grp ${g} state Standby -> Active`);}
+   if(prev){for(const [k] of cur.vips)if(!prev.vips.has(k)){const [ifn,g,pr]=k.split('|');log(d.id,pr==='vrrp'?`%VRRP-6-STATECHANGE: ${ifn} Grp ${g} state Backup -> Master`:`%HSRP-5-STATECHANGE: ${ifn} Grp ${g} state Standby -> Active`);} /* rendered per platform in events.ts */
     for(const [k] of prev.vips)if(!cur.vips.has(k)){const [ifn,g,pr]=k.split('|');log(d.id,pr==='vrrp'?`%VRRP-6-STATECHANGE: ${ifn} Grp ${g} state Master -> Backup`:`%HSRP-5-STATECHANGE: ${ifn} Grp ${g} state Active -> Speak`);}
     for(const [v,rp] of cur.stp){const was=prev.stp.get(v);if(was===undefined||was===rp)continue;log(d.id,rp==='root'?`%SPANTREE-5-ROOTCHANGE: Root Changed for vlan ${v}: New Root Port is local (this bridge is now root). New Root Mac Address is ${fmtBridge(d.id)}`:`%SPANTREE-5-ROOTCHANGE: Root Changed for vlan ${v}: New Root Port is ${shortIf(ifName(d,rp))}. New Root Mac Address is ${fmtBridge(c.stpRes.rootBridge[v]??'')}`);log(d.id,`%SPANTREE-5-TOPOTRAP: Topology Change Trap for vlan ${v}`);}
     for(const [pe,stt] of cur.bgp){const was=prev.bgp.get(pe);if(was!==undefined&&was!==stt){if(stt==='Established')log(d.id,`%BGP-5-ADJCHANGE: neighbor ${pe} Up`);else if(was==='Established')log(d.id,`%BGP-5-ADJCHANGE: neighbor ${pe} Down ${stt==='Active'?'BGP Notification sent':'Peer closed the session'}`);}}}

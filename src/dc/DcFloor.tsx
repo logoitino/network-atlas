@@ -10,6 +10,7 @@ import {ClockBar,MonitorPanel,faultKey,faultLabel,useDcimSim} from './DcMonitor.
 import {CablingTab,FacilityTab} from './DcPanels.tsx';
 import {BringupPanel} from './DcBringup.tsx';
 import {springStep} from './motion.ts';
+import {canMoveRows,moveRows,removeSlots,rowsOfSlots,snapTiles} from './edit.ts';
 import {expertIssues,spaceName} from '../learn/dcGuide.ts';
 import {focusRects,type DcFocus,type FocusRect} from './placement.ts';
 import {wheelIntent} from '../motion/mapCamera.ts';
@@ -27,6 +28,7 @@ export type DcFloorProps={board:Board;siteId:string;onChange:(b:Board,msg:string
  /** v38 "Show me" (guide-driven): switch mode / 2D-3D, turn layers on and frame + highlight a target. Uncontrolled after: the user can still change mode. */
  mode?:'design'|'monitor'|'bringup';view?:'2d'|'3d';focus?:DcFocus;layers?:Layer[];
  /** Expert design review: also list the v38 expert checks (ceiling, point load, EPO, humidity / dew point, ride-through, anchors). Default: the user's toggle. */expert?:boolean;
+ /** v42 navigation tool shared with the Builder: 'select' (V) = click / box select / group move; 'pan' (H, or Space held) = pure pan. */navTool?:'select'|'pan';
  /** Reports mode changes made by the user (so a guide can follow along). */onModeChange?:(mode:'design'|'monitor'|'bringup')=>void};
 export type Layer='power'|'cooling'|'liquid'|'cabling'|'facility'|'airflow'|'heat'|'weight';
 type Tool='select'|'hall'|'cage'|'crah'|'rpp'|'tray';
@@ -40,7 +42,7 @@ export function DcFloor(p:DcFloorProps){
  const {board,siteId,onChange,onOpenRack,onOpenDevice,render3D}=p;
  const site=dcSite(board,siteId),model=readDc(site);
  if(!site||!model)return <DcSetup board={board} siteId={siteId} onChange={onChange} insetLeft={p.insetLeft??0}/>;
- return <DcEditor board={board} siteId={siteId} model={model} onChange={onChange} onOpenRack={onOpenRack} onOpenDevice={onOpenDevice} render3D={render3D} onMessage={p.onMessage} mode={p.mode} view={p.view} focus={p.focus} layers={p.layers} onModeChange={p.onModeChange} expert={p.expert} onOpenGuide={p.onOpenGuide} insetLeft={p.insetLeft}/>;
+ return <DcEditor board={board} siteId={siteId} model={model} onChange={onChange} onOpenRack={onOpenRack} onOpenDevice={onOpenDevice} render3D={render3D} onMessage={p.onMessage} mode={p.mode} view={p.view} focus={p.focus} layers={p.layers} onModeChange={p.onModeChange} navTool={p.navTool} expert={p.expert} onOpenGuide={p.onOpenGuide} insetLeft={p.insetLeft}/>;
 }
 
 function DcSetup({board,siteId,onChange,insetLeft}:{board:Board;siteId:string;onChange:DcFloorProps['onChange'];insetLeft:number}){
@@ -65,7 +67,9 @@ function DcSetup({board,siteId,onChange,insetLeft}:{board:Board;siteId:string;on
   {board.racks.length>=MAX_RACKS&&<p className="dc-note">The board already holds {MAX_RACKS} racks: new positions are planned (not built) until racks are freed.</p>}</div></div>;
 }
 
-function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,onMessage,onOpenGuide,insetLeft=0,mode:modeProp,view:viewProp,focus,layers:layersProp,onModeChange,expert:expertProp}:DcFloorProps&{model:DcModel}){
+function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,onMessage,onOpenGuide,insetLeft=0,mode:modeProp,view:viewProp,focus,layers:layersProp,onModeChange,navTool:navProp,expert:expertProp}:DcFloorProps&{model:DcModel}){
+ const [navLocal,setNavLocal]=useState<'select'|'pan'>('select'),[spaceDown,setSpaceDown]=useState(false),nav:'select'|'pan'=spaceDown?'pan':navProp??navLocal;
+ const [msel,setMsel]=useState<Set<string>>(()=>new Set());
  const [expertLocal,setExpertLocal]=useState(()=>{try{return localStorage.getItem('dc-expert')==='1';}catch{return false;}}),expert=expertProp??expertLocal;
  const setExpert=(v:boolean)=>{setExpertLocal(v);try{localStorage.setItem('dc-expert',v?'1':'0');}catch{/* private mode */}};
  const site=dcSite(board,siteId)!;
@@ -81,7 +85,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  const paintGesture=()=>{const g=gest.current;if(!g)return;const k=g.cur.s/g.base.s,tx=g.cur.x-g.base.x*k,ty=g.cur.y-g.base.y*k;for(const el of layersOf()){(el as HTMLElement|SVGSVGElement).style.transformOrigin='0 0';(el as HTMLElement|SVGSVGElement).style.transform=`translate(${tx}px,${ty}px) scale(${k})`;}};
  const commitGesture=()=>{const g=gest.current;if(!g)return;clearTimeout(g.timer);gest.current=null;if(g.cur.s===g.base.s&&g.cur.x===g.base.x&&g.cur.y===g.base.y){for(const el of layersOf())(el as HTMLElement).style.transform='';return;}setView(g.cur);};
  useLayoutEffect(()=>{if(!gest.current)for(const el of layersOf())(el as HTMLElement).style.transform='';},[view]); // eslint-disable-line react-hooks/exhaustive-deps
- const [drag,setDrag]=useState<{start:Pt;cur:Pt;pan?:{x:number;y:number;cx:number;cy:number}}|undefined>();
+ const [drag,setDrag]=useState<{start:Pt;cur:Pt;pan?:{x:number;y:number;cx:number;cy:number};/** Select: box (window ⇢ / crossing ⇠) */box?:{mod:'replace'|'add'|'sub'};/** Select: group move of the rows holding these slots */move?:{ids:string[];moved:boolean;cx:number;cy:number}}|undefined>();
  const [trayPts,setTrayPts]=useState<Pt[]>([]);
  const [trayKind,setTrayKind]=useState<TrayKind>('fibre-raceway');
  const [rowForm,setRowForm]=useState({cabinet:'apc-ar3100',count:10,kW:8});
@@ -110,13 +114,20 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  const hallAt=(p:Pt)=>model.halls.find(h=>p[0]>=h.x&&p[0]<=h.x+h.w&&p[1]>=h.y&&p[1]<=h.y+h.d);
 
  const down=(e:RPE<SVGSVGElement>)=>{const p=toM(e);(e.target as Element).setPointerCapture?.(e.pointerId);
-  if(tool==='select'){setDrag({start:p,cur:p,pan:{x:view.x,y:view.y,cx:e.clientX,cy:e.clientY}});return;}
+  if(tool==='select'){if(nav==='pan'||mode!=='design'){setDrag({start:p,cur:p,pan:{x:view.x,y:view.y,cx:e.clientX,cy:e.clientY}});return;}
+   setDrag({start:p,cur:p,box:{mod:e.shiftKey?'add':e.altKey||e.ctrlKey||e.metaKey?'sub':'replace'}});return;}
   if(tool==='hall'||tool==='cage')setDrag({start:p,cur:p});
   if(tool==='crah'||tool==='rpp'){const h=hallAt(p);if(!h){setNotice('Click inside a hall.');return;}const r=placeUnit(board,siteId,h.id,tool,p);if(r.ok){change(r.board,r.msg);setNotice(r.msg);}else setNotice(r.msg);}
   if(tool==='tray')setTrayPts(t=>[...t,p]);
  };
- const move=(e:RPE<SVGSVGElement>)=>{if(!drag&&!dragCab){const id=(e.target as Element).closest?.('.dc-cab')?.getAttribute('data-slot')??undefined,h=hover.get();if((h?.id)!==id)hover.set(id?{id,press:false}:undefined);}if(!drag)return;if(hover.get())hover.set(undefined);if(drag.pan){const dx=e.clientX-drag.pan.cx,dy=e.clientY-drag.pan.cy;if(!gest.current){if(Math.hypot(dx,dy)<3)return;gest.current={base:view,cur:view};}gest.current.cur={s:view.s,x:drag.pan.x+dx,y:drag.pan.y+dy};paintGesture();return;}setDrag({...drag,cur:toM(e)});};
+ const move=(e:RPE<SVGSVGElement>)=>{if(!drag&&!dragCab){const id=(e.target as Element).closest?.('.dc-cab')?.getAttribute('data-slot')??undefined,h=hover.get();if((h?.id)!==id)hover.set(id?{id,press:false}:undefined);}if(!drag)return;if(hover.get())hover.set(undefined);if(drag.pan){const dx=e.clientX-drag.pan.cx,dy=e.clientY-drag.pan.cy;if(!gest.current){if(Math.hypot(dx,dy)<3)return;gest.current={base:view,cur:view};}gest.current.cur={s:view.s,x:drag.pan.x+dx,y:drag.pan.y+dy};paintGesture();return;}if(drag.move){const mv=drag.move.moved||Math.hypot(e.clientX-drag.move.cx,e.clientY-drag.move.cy)>4;setDrag({...drag,cur:toM(e),move:{...drag.move,moved:mv}});return;}setDrag({...drag,cur:toM(e)});};
  const up=()=>{if(!drag)return;const d=drag;setDrag(undefined);if(d.pan){commitGesture();return;}
+  if(d.move){if(!d.move.moved)return;const r=moveRows(board,siteId,d.move.ids,d.cur[0]-d.start[0],d.cur[1]-d.start[1]);if(r.ok)change(r.board,r.msg);setNotice(r.msg);return;}
+  if(d.box){const crossing=d.cur[0]<d.start[0],bx={x:Math.min(d.start[0],d.cur[0]),y:Math.min(d.start[1],d.cur[1]),w:Math.abs(d.cur[0]-d.start[0]),d:Math.abs(d.cur[1]-d.start[1])};
+   if(bx.w<.15&&bx.d<.15){if(d.box.mod==='replace'){setMsel(new Set());setSel(undefined);}return;}
+   const hit=allSlots(model).filter(q=>{const r=q.rect;return crossing?r.x<bx.x+bx.w&&bx.x<r.x+r.w&&r.y<bx.y+bx.d&&bx.y<r.y+r.d:r.x>=bx.x&&r.y>=bx.y&&r.x+r.w<=bx.x+bx.w&&r.y+r.d<=bx.y+bx.d;}).map(q=>q.slot.id);
+   const next=d.box.mod==='replace'?new Set(hit):new Set(msel);if(d.box.mod==='add')hit.forEach(i=>next.add(i));if(d.box.mod==='sub')hit.forEach(i=>next.delete(i));
+   setMsel(next);setSel(next.size===1?[...next][0]:undefined);return;}
   const r:Rect={x:Math.min(d.start[0],d.cur[0]),y:Math.min(d.start[1],d.cur[1]),w:Math.abs(d.cur[0]-d.start[0]),d:Math.abs(d.cur[1]-d.start[1])};if(r.w<1.2||r.d<1.2)return;
   if(tool==='hall'){const id=`hall-${model.halls.length+1}-${Date.now().toString(36)}`;change(withDc(board,siteId,m=>{m.halls.push({id,name:`Data Hall ${m.halls.length+1}`,x:r.x,y:r.y,w:r.w,d:r.d,ceilingM:5.5,containment:'hot',coolingType:'crah-slab',rows:[],cages:[],crah:[],trays:[{id:`tray-fibre-spine-${id}`,kind:'fibre-raceway',path:[[r.x+2.4,r.y+.9],[r.x+2.4,r.y+r.d-.9]],widthMm:600,fillPct:5}],pdus:[{id:`${id}-pdu-a`,model:'pdu-300',side:'A',x:r.x+.4,y:r.y+r.d/2,kind:'pdu'},...(TOPOLOGIES[m.electrical.topology].feeds===2?[{id:`${id}-pdu-b`,model:'pdu-300',side:'B' as const,x:r.x+r.w-1.2,y:r.y+r.d/2,kind:'pdu' as const}]:[])],busways:[]});}),`Drew a ${r.w.toFixed(1)} × ${r.d.toFixed(1)} m hall.`);setHallId(id);setTool('select');}
   if(tool==='cage'){const h=hallAt([r.x+r.w/2,r.y+r.d/2]);if(!h)return;const n=(h.cages?.length??0)+1;change(addCage(board,siteId,h.id,{name:`Cage ${n}`,tenant:`Tenant ${String.fromCharCode(64+n)}`,rect:r,doorSide:'south'}),`Added cage ${n} in ${h.name}.`);setTool('select');}
@@ -153,6 +164,21 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  const zoneRects=():Rect[]=>(site.zones??[]).filter(z=>z.kind!=='hall'&&z.kind!=='row').map(z=>({x:z.x,y:z.y,w:z.w,d:z.h}));
  const fit=()=>hall&&fitTo(bounds([hall])),fitAll=()=>model.halls.length&&fitTo(bounds(model.halls)),fitSite=()=>fitTo({x:-1,y:-1,w:site.w+2,d:site.h+2});
  useEffect(()=>{fitAll();},[model.halls.length,panelOpen,mode,insetLeft]); // eslint-disable-line react-hooks/exhaustive-deps
+ // v42 Select vs Hand — keys while the floor plan is on screen (inputs keep their keys):
+ //  Delete / Backspace delete the selection · Ctrl/⌘+A select every position · Esc clear · V / H tools and Space-pan when no host passes navTool
+ const deleteSel=()=>{if(!msel.size)return;const r=removeSlots(board,siteId,[...msel]);if(r.n){change(r.board,r.msg);setNotice(r.msg);}setMsel(new Set());setSel(undefined);};
+ const keyRef=useRef<(e:KeyboardEvent)=>void>(()=>{});
+ keyRef.current=(e:KeyboardEvent)=>{const t=e.target as HTMLElement|null;if(t&&(t.closest('input,textarea,select,[contenteditable="true"]')))return;if(mode!=='design'||show3D)return;
+  const k=e.key;
+  if((k==='Delete'||k==='Backspace')&&msel.size){e.preventDefault();e.stopImmediatePropagation();deleteSel();return;}
+  if((k==='a'||k==='A')&&(e.ctrlKey||e.metaKey)){e.preventDefault();e.stopImmediatePropagation();setMsel(new Set(allSlots(model).map(q=>q.slot.id)));setSel(undefined);return;}
+  if(k==='Escape'&&msel.size){e.stopImmediatePropagation();setMsel(new Set());setSel(undefined);return;}
+  if(navProp===undefined&&!e.ctrlKey&&!e.metaKey&&!e.altKey){if(k==='v'||k==='V')setNavLocal('select');if(k==='h'||k==='H')setNavLocal('pan');if(k===' '&&!e.repeat){e.preventDefault();setSpaceDown(true);}}};
+ useEffect(()=>{const kd=(e:KeyboardEvent)=>keyRef.current(e),ku=(e:KeyboardEvent)=>{if(e.key===' ')setSpaceDown(false);},bl=()=>setSpaceDown(false);
+  window.addEventListener('keydown',kd,true);window.addEventListener('keyup',ku,true);window.addEventListener('blur',bl);return()=>{window.removeEventListener('keydown',kd,true);window.removeEventListener('keyup',ku,true);window.removeEventListener('blur',bl);};},[]);
+ // the selection follows the model (deleted / undone positions drop out)
+ const slotKey=allSlots(model).map(q=>q.slot.id).join(',');
+ useEffect(()=>{setMsel(m0=>{const live=new Set(slotKey.split(','));const n=new Set([...m0].filter(i=>live.has(i)));return n.size===m0.size?m0:n;});},[slotKey]);
  // v38 "Show me": the guide drives view / layers / focus; the user stays free to change them afterwards
  useEffect(()=>{if(viewProp)setShow3D(viewProp==='3d');},[viewProp]); // eslint-disable-line react-hooks/exhaustive-deps
  const layersKey=(layersProp??[]).join(',');
@@ -201,7 +227,10 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
        <text x={X(Math.min(rr.x,...(h.cdus??[]).filter(c=>c.row===row.name).map(c=>c.x)))-8} y={Y(rr.y+rr.d/2)+4} textAnchor="end" className="dc-rowlabel">{row.name}</text>
        {row.racks.map(s=>{const rc=rackCalc.get(s.id)!,r=rc.rect,cab=CABINETS[s.cabinet],fill=layers.has('heat')&&!isLive?heat(rc.inletC):layers.has('weight')?weightCol(rc.floorKgM2,c.floorLimitKgM2):s.rackId?(cab?.standard==='orv3'?'#eef2ff':'#ffffff'):'#f1f5f9';
         const fy=row.facing==='south'?r.y+r.d:r.y,flip=s.orientation==='front-hot';
-        return <g key={s.id} data-slot={s.id} className={`dc-cab${sel===s.id?' sel':''}${!isLive&&issueSlots.has(s.id)?' bad':''}${s.rackId?'':' planned'}`} onPointerDown={e=>{if(tool!=='select')return;e.stopPropagation();hover.set({id:s.id,press:true});setSel(s.id);}} onPointerUp={()=>hover.set({id:s.id,press:false})} onDoubleClick={()=>s.rackId&&onOpenRack(s.rackId)}>
+        return <g key={s.id} data-slot={s.id} className={`dc-cab${sel===s.id?' sel':''}${msel.has(s.id)?' msel':''}${!isLive&&issueSlots.has(s.id)?' bad':''}${s.rackId?'':' planned'}`} onPointerDown={e=>{if(tool!=='select'||nav==='pan'||mode!=='design')return;e.stopPropagation();hover.set({id:s.id,press:true});
+          if(e.shiftKey){setMsel(m0=>{const n=new Set(m0);n.add(s.id);return n;});return;}if(e.altKey||e.ctrlKey||e.metaKey){setMsel(m0=>{const n=new Set(m0);n.delete(s.id);return n;});return;}
+          const group=msel.has(s.id)&&msel.size>1?[...msel]:[s.id];if(!(msel.has(s.id)&&msel.size>1)){setMsel(new Set([s.id]));setSel(s.id);}
+          svgRef.current?.setPointerCapture?.(e.pointerId);const p0=toM(e as unknown as RPE<SVGSVGElement>);setDrag({start:p0,cur:p0,move:{ids:group,moved:false,cx:e.clientX,cy:e.clientY}});}} onPointerUp={()=>hover.set({id:s.id,press:false})} onDoubleClick={()=>s.rackId&&onOpenRack(s.rackId)}>
          <rect x={X(r.x)+.5} y={Y(r.y)+.5} width={Math.max(1,S(r.w)-1)} height={Math.max(1,S(r.d)-1)} fill={fill}/>
          <rect x={X(r.x)+.5} y={Y(flip?(row.facing==='south'?r.y:r.y+r.d-.08):(row.facing==='south'?fy-.08:fy))} width={Math.max(1,S(r.w)-1)} height={Math.max(1.5,S(.08))} className="dc-front"/>
          {s.cooling&&s.cooling!=='air'&&<circle cx={X(r.x+r.w/2)} cy={Y(r.y+r.d/2)} r={Math.max(2,S(.12))} className={`dc-liq ${s.cooling}`}/>}
@@ -210,14 +239,14 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
          <title>{`${s.label} · ${cab?.model}\n${Math.max(rc.kW,rc.designKW)} kW · inlet ${rc.inletC} °C · ${rc.uUsed}/${rc.uTotal} U`}</title>
         </g>;})}
       </g>;})}
-</>])),[model,view,layers,sel,c,showLabels,tool,isLive,issueKey]); // eslint-disable-line react-hooks/exhaustive-deps
+</>])),[model,view,layers,sel,c,showLabels,tool,isLive,issueKey,msel,nav,mode]); // eslint-disable-line react-hooks/exhaustive-deps
  // unit readout badges straight from telemetry (no facility-unit build per tick)
  const badges=useMemo(()=>{if(!live||S(.6)<10)return [];const t=sim.tel,out:{x:number;y:number;w?:number;d?:number;below?:boolean;text:string;color:string}[]=[],col=(bad:boolean,warn:boolean)=>bad?'#ef4444':warn?'#f59e0b':'#22c55e';
   for(const h of model.halls){for(const u of h.crah){const r=t.crah.find(x=>x.id===u.id),cr=crahRect(u);if(r)out.push({x:cr.x,y:cr.y,w:cr.w,d:cr.d,below:cr.y<h.y+h.d/2,text:`${r.supplyC}°`,color:col(!r.ok,r.supplyC>27)});}
    for(const cd of h.cdus??[]){const r=t.cdus.find(x=>x.id===cd.id);if(r)out.push({x:cd.x,y:cd.y,text:`${r.supplyC}°`,color:col(r.pumpsOk===0||r.leak,r.pumpsOk<r.pumps)});}
    for(const p of h.pdus){const r=t.feeds.find(x=>x.id===p.id);if(r)out.push({x:p.x,y:p.y,text:`${r.pct}%`,color:col(r.lost||r.tripped,r.pct>80)});}}
   return out;},[live,sim.tel,model,view.s]); // eslint-disable-line react-hooks/exhaustive-deps
- const rubber=drag&&!drag.pan?{x:Math.min(drag.start[0],drag.cur[0]),y:Math.min(drag.start[1],drag.cur[1]),w:Math.abs(drag.cur[0]-drag.start[0]),d:Math.abs(drag.cur[1]-drag.start[1])}:undefined;
+ const rubber=drag&&!drag.pan&&!drag.move&&!drag.box?{x:Math.min(drag.start[0],drag.cur[0]),y:Math.min(drag.start[1],drag.cur[1]),w:Math.abs(drag.cur[0]-drag.start[0]),d:Math.abs(drag.cur[1]-drag.start[1])}:undefined;
  return <div className="dc-root">
   <div className={`dc-toolbar${toolsOpen?' open':' compact'}`}>
    <button className="dc-more" onClick={()=>setToolsOpen(x=>!x)} aria-expanded={toolsOpen} title={toolsOpen?'Fold the toolbar into one row':'Show every tool on wrapped rows'}>{toolsOpen?'▴ Fewer':'▾ All tools'}</button>
@@ -248,7 +277,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
    <div className="dc-canvas" style={{['--dc-inset' as string]:`${insetLeft}px`}}>
     {buildSeq&&mode==='design'&&<DcBuildSeq board={board} model={model} hallId={hall.id} onClose={()=>setBuildSeq(false)}/>}{show3D&&render3D&&!buildSeq?<div className="dc-3d">{render3D(hall.id)}</div>:<>
     {(()=>{const zs=zoneRects(),H=svgRef.current?.clientHeight??0,W=svgRef.current?.clientWidth??0;const off=zs.filter(z=>Y(z.y)>H-24||X(z.x)>W-24||Y(z.y+z.d)<0||X(z.x+z.w)<0);return H&&off.length&&!show3D?<button className="dc-below" onClick={fitSite} title="Fit the whole site: halls and support spaces">{Y(off[0].y)>H-24?'↓':'↗'} {off.length} support space{off.length>1?'s':''} off screen (Meet-me room, NOC, plant) — show site</button>:null;})()}
-    <svg ref={svgRef} className={`dc-svg tool-${tool}${mode==='monitor'?' live':''}${reduced?' reduced':''}${dragCab?' dragging':''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={()=>hover.set(undefined)} onDoubleClick={()=>tool==='tray'&&finishTray()}>
+    <svg ref={svgRef} data-nav={nav} className={`dc-svg tool-${tool}${nav==='pan'?' nav-pan':''}${mode==='monitor'?' live':''}${reduced?' reduced':''}${dragCab?' dragging':''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={()=>hover.set(undefined)} onDoubleClick={()=>tool==='tray'&&finishTray()}>
      <defs>
       <pattern id="dc-tile" width={S(.6)} height={S(.6)} patternUnits="userSpaceOnUse" x={view.x} y={view.y}><path d={`M ${S(.6)} 0 L 0 0 0 ${S(.6)}`} fill="none" stroke="#dbe2e8" strokeWidth={1}/></pattern>
       <pattern id="dc-fence" width={8} height={8} patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1={0} y1={0} x2={0} y2={8} stroke="#8b5cf6" strokeWidth={1} opacity={.35}/></pattern>
@@ -284,8 +313,17 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
      </g>;})()}
      {layers.has('cabling')&&c.fibre.trunks.map(t=><polyline key={t.id} points={t.path.map(p=>`${X(p[0])},${Y(p[1])}`).join(' ')} className="dc-trunk"><title>{`${t.fromName} ↔ ${t.toName}: ${t.type}, ${t.lengthM} m`}</title></polyline>)}
      {rubber&&<rect x={X(rubber.x)} y={Y(rubber.y)} width={S(rubber.w)} height={S(rubber.d)} className="dc-rubber"/>}
+     {drag?.box&&(()=>{const cr=drag.cur[0]<drag.start[0],x=Math.min(drag.start[0],drag.cur[0]),y=Math.min(drag.start[1],drag.cur[1]);return <rect className={`dc-marquee ${cr?'crossing':'window'}`} x={X(x)} y={Y(y)} width={S(Math.abs(drag.cur[0]-drag.start[0]))} height={S(Math.abs(drag.cur[1]-drag.start[1]))}/>;})()}
+     {drag?.move?.moved&&(()=>{const dx=snapTiles(drag.cur[0]-drag.start[0]),dy=snapTiles(drag.cur[1]-drag.start[1]),chk=canMoveRows(model,drag.move.ids,dx,dy),rows=rowsOfSlots(model,drag.move.ids).flatMap(e=>e.rows);
+      return <g className={`dc-moveghost${chk.ok||(!dx&&!dy)?'':' bad'}`}>{rows.map(r=>{const rr=rowRect(r);return <rect key={r.id} x={X(rr.x+dx)} y={Y(rr.y+dy)} width={S(rr.w)} height={S(rr.d)} rx={2}/>;})}{(dx||dy)?<text x={X(rowRect(rows[0]).x+dx)} y={Y(rowRect(rows[0]).y+dy)-6}>{chk.ok?`${Math.round(Math.hypot(dx,dy)/.6)} tile${Math.round(Math.hypot(dx,dy)/.6)===1?'':'s'}`:chk.why}</text>:null}</g>;})()}
      {trayPts.length>0&&<polyline points={trayPts.map(p=>`${X(p[0])},${Y(p[1])}`).join(' ')} className="dc-tray-draft"/>}
     </svg>
+    {msel.size>1&&mode==='design'&&!show3D&&<div className="align-bar sel-bar dc-selbar" role="toolbar" aria-label="Arrange selection">
+     <span className="sb-count"><b>{msel.size}</b> selected <small>· {rowsOfSlots(model,msel).reduce((n,e)=>n+e.rows.length,0)} row{rowsOfSlots(model,msel).reduce((n,e)=>n+e.rows.length,0)===1?'':'s'}</small></span>
+     <span className="sb-hint">Drag one to move its row{rowsOfSlots(model,msel).reduce((n,e)=>n+e.rows.length,0)===1?'':'s'} (0.6 m tiles)</span>
+     <button className="sb-del" onClick={deleteSel} title="Delete (Del / Backspace) — Undo with Ctrl+Z">Delete</button>
+     <button onClick={()=>{setMsel(new Set());setSel(undefined);}} aria-label="Clear selection" title="Clear selection (Esc)">×</button>
+    </div>}
     <svg className="dc-ghostlayer" aria-hidden="true">{focusHL.map((r,i)=><g key={i} className={`dc-focus${reduced?' still':''}`}><rect x={X(r.x)-4} y={Y(r.y)-4} width={S(r.w)+8} height={S(r.d)+8} rx={6}/>{i===0&&<text x={X(r.x)-2} y={Y(r.y)-9}>{r.label}</text>}</g>)}{dragCab&&<GhostSvg store={ghost} X={X} Y={Y} S={S} reduced={reduced}/>}<HoverBox store={hover} rect={(id:string)=>rackCalc.get(id)?.rect} X={X} Y={Y} S={S}/></svg>
     {mode==='monitor'&&<DcAirflow m={model} tel={sim.tel} view={view} on={layers.has('airflow')} reduced={reduced} heat={layers.has('heat')} labels={showLabels} badges={badges}/>}
     <Legend layers={layers} toggle={toggle} open={legendOpen} setOpen={setLegendOpen}/>

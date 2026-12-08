@@ -27,8 +27,10 @@ export function BottomDock({tab,setTab,onClose,height,setHeight,badges,children}
 }
 
 /** One line of the always-on network event log (syslog-like). */
-export type NetEvent={id:number;t:number;device:string;kind:string;sev:number;text:string};
-export const EVENT_KINDS=['LINK','LINEPROTO','STP','ADJ','DHCP','ERRDIS','FAULT','CONFIG','POWER','OTHER'] as const;
+export type NetEvent={id:number;t:number;device:string;kind:string;sev:number;text:string;/** v43 (rt.events): port, mnemonic, the canonical message explainLine keys on */port?:string;mnemonic?:string;message?:string};
+export const EVENT_KINDS=['LINK','LINEPROTO','STP','ADJ','FHRP','LACP','DHCP','ERRDIS','OPTIC','POWER','SECURITY','CONFIG','FAULT','OTHER'] as const;
+/** the engine's event kinds (src/net/events.ts) → the Events view's kind chips */
+export const KIND_OF:Record<string,string>={link:'LINK',errdisable:'ERRDIS',stp:'STP',ospf:'ADJ',bgp:'ADJ',routing:'ADJ',fhrp:'FHRP',lacp:'LACP',poe:'POWER',env:'POWER',optic:'OPTIC',macflap:'STP',dhcp:'DHCP',config:'CONFIG',security:'SECURITY',other:'OTHER'};
 /** Map an IOS-style syslog line to a kind + severity ("%LINK-3-UPDOWN: …" → LINK, 3). */
 export function classifyLog(line:string):{kind:string;sev:number}{
  const m=line.match(/%([A-Z0-9_]+)-(\d)-([A-Z0-9_]+)/),fac=m?.[1]??'',sev=m?Number(m[2]):6,mn=m?.[3]??'';
@@ -36,7 +38,7 @@ export function classifyLog(line:string):{kind:string;sev:number}{
  return {kind,sev};
 }
 const SEV=['emerg','alert','crit','error','warn','notice','info','debug'];
-export function EventLog({events,names,onFocus,onClear}:{events:NetEvent[];names:(id:string)=>string;onFocus:(device:string)=>void;onClear:()=>void}){
+export function EventLog({events,names,onFocus,onClear,onExplain}:{events:NetEvent[];names:(id:string)=>string;onFocus:(device:string,port?:string)=>void;onClear:()=>void;/** v43: open "Explain this" for a line */onExplain?:(e:NetEvent,el:Element)=>void}){
  const [dev,setDev]=useState(''),[kinds,setKinds]=useState<Set<string>>(()=>new Set(EVENT_KINDS)),[q,setQ]=useState(''),[maxSev,setMaxSev]=useState(7);
  const devs=[...new Set(events.map(e=>e.device))];
  const shown=events.filter(e=>(!dev||e.device===dev)&&kinds.has(e.kind)&&e.sev<=maxSev&&(!q||e.text.toLowerCase().includes(q.toLowerCase())));
@@ -50,8 +52,9 @@ export function EventLog({events,names,onFocus,onClear}:{events:NetEvent[];names
    <span className="lg-spacer"/><small>{shown.length}/{events.length}{events.length>=500?' (last 500)':''}</small><button type="button" onClick={onClear}>Clear</button>
   </div>
   <div className="ev-list" ref={list} role="log" aria-label="Network events">{!shown.length?<p className="fine">No events yet — link changes, adjacencies, STP changes, DHCP leases, err-disable and faults appear here as they happen.</p>:
-   <table><thead><tr><th>Time</th><th>Device</th><th>Kind</th><th>Event</th></tr></thead><tbody>{shown.map(e=><tr key={e.id} className={`sev-${e.sev}`} onClick={()=>onFocus(e.device)} title="Click to focus the device">
-    <td>{new Date(e.t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'})}</td><td>{names(e.device)}</td><td><span className={`ev-chip k-${e.kind}`}>{e.kind}</span></td><td>{e.text}</td></tr>)}</tbody></table>}</div>
+   <table><thead><tr><th>Time</th><th>Device</th><th>Sev</th><th>Kind</th><th>Event</th><th aria-label="Explain"/></tr></thead><tbody>{shown.map(e=><tr key={e.id} className={`sev-${e.sev}`} data-explain-device={e.device} data-explain={e.message??e.text} tabIndex={0} onClick={()=>onFocus(e.device,e.port)} onKeyDown={ev=>{if(ev.key==='Enter')onFocus(e.device,e.port);}} title="Click to show the device / port on the map">
+    <td>{new Date(e.t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'})}</td><td>{names(e.device)}{e.port?<small> {e.port}</small>:null}</td><td><span className={`ev-sev s${e.sev}`} title={`RFC 5424 severity ${e.sev}`}>{e.sev} {SEV[e.sev]??''}</span></td><td><span className={`ev-chip k-${e.kind}`}>{e.kind}</span></td><td className="ev-text">{e.text}</td>
+    <td>{onExplain&&<button type="button" className="ev-explain" aria-label={`Explain: ${e.text}`} onClick={ev=>{ev.stopPropagation();onExplain(e,ev.currentTarget.closest('tr')!);}}>Explain</button>}</td></tr>)}</tbody></table>}</div>
  </div>;
 }
 

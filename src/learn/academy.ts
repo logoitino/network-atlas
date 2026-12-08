@@ -100,7 +100,7 @@ export const TICKETS:Ticket[]=[
   goals:[{kind:'reach',from:'pc1',to:{ip:'192.168.4.10'}}],distractors:['STP root moved to an access switch','HSRP is flapping','ISP-1 is congested'],
   lesson:'Two tickets in one: separate the symptoms before you chase them. "Drops out every few minutes" for one host smells like a duplicate IP — check ARP for a second MAC.'},
 ];
-export const ticket=(id:string)=>TICKETS.find(t=>t.id===id);
+export const ticket=(id:string):Ticket|undefined=>TICKETS.find(t=>t.id===id)??GEN.get(id);
 export const ticketsByTier=(tier:Tier)=>TICKETS.filter(t=>t.tier===tier);
 
 // ------------------------------------------------------------------------------------------------ session
@@ -241,9 +241,10 @@ export type Review={ticket:string;title:string;rootCauses:{title:string;layer:nu
  proPath:string[];yourPath:string[];fasterTips:string[];lesson:string;score:Score};
 /** The review after a ticket: root cause(s), the chain of evidence, commands that prove and fix it (per vendor), what a
     pro would have done, and how the learner's run compares. `broken` is the board as the ticket started. */
-export function review(t:Ticket,broken:Board,end:Board,s:Session,level:LearnerLevel='beginner'):Review{
+export function review(t:Ticket,broken:Board,end:Board,s:Session,level:LearnerLevel='beginner',trail?:Evidence[]):Review{
  const rt=createNetRuntime();const evidence:string[]=[];
  for(const g of t.goals){try{const d=diagnoseGoal(broken,rt,g);evidence.push(`Expected: ${d.label} — ${d.ok?'worked':'failed'}`);for(const f of d.faults.slice(0,2))evidence.push(...f.evidence.slice(0,2).map(e=>`${f.title}: ${e}`));if(d.path?.length)evidence.push(`Path: ${d.path.map(p=>broken.devices.find(x=>x.id===p.device)?.name??p.device).join(' → ')}`);}catch{/* skip */}}
+ for(const e of incidentEvents(broken,4))evidence.push(`Log on ${e.device}: ${e.text}`);
  const rootCauses=t.faults.map(f=>f.kind==='config'?{title:f.title,layer:f.layer,explanation:vendorize(f.rootCause,dev(broken,f.device))}:{title:catalogEntry(f.cause).title,layer:catalogEntry(f.cause).layer||1,explanation:level==='beginner'?catalogEntry(f.cause).symptoms.join('; '):catalogEntry(f.cause).rootCause});
  const proofCommands=t.faults.flatMap(f=>{if(f.kind==='config'){const d=dev(broken,f.device);if(!d)return [];const lines=f.proveWith.flatMap(i=>{try{return verifyFor(d,i,f.port?{port:f.port}:{});}catch{return [];}});return [{device:d.name,lines:lines.length?lines:[`Open ${d.name}'s configuration and look for: ${f.title.toLowerCase()}`]}];}
   try{const tg=f.target(broken);const r=detectFor(broken,{cause:f.cause,target:tg});const d=tg.device?dev(broken,tg.device):tg.cable?dev(broken,broken.cables.find(c=>c.id===tg.cable)?.a.device??''):undefined;const pn=tg.device&&tg.port&&d?portDisplayName(d,tg.port,'cli'):tg.cable&&d?portDisplayName(d,(()=>{const c=broken.cables.find(x=>x.id===tg.cable)!;return c.a.device===d.id?c.a.port:c.b.port;})(),'cli'):'';const sub=(x:string)=>pn?x.replace(/<(if|interface)>/g,pn):x;return [{device:d?.name??'the device',lines:[...r.commands.map(sub),...r.realGear.map(x=>`${sub(x)}   (on real gear)`)]}];}catch{return [];}});
@@ -260,6 +261,7 @@ export function review(t:Ticket,broken:Board,end:Board,s:Session,level:LearnerLe
  if(!s.commands.some(c=>/^(show|display|get|diagnose|ping|traceroute|tracert)/i.test(c.line.trim())))tips.push('Collect evidence first: a show command or a ping before any change.');
  if(sc.identifyS!==undefined&&sc.identifyS>t.parMinutes*60)tips.push(`A pro finds this in ~${t.parMinutes} min by starting at ${dev(broken,t.start[0])?.name??t.start[0]} and working bottom-up.`);
  if(!tips.length)tips.push('That is how a pro does it: scope, evidence, one change, re-test.');
+ const tti=trail&&INC.has(t.id)?identifyTimes(t.id,trail,s.startedAt):[];for(const x of tti)if(x.elapsedS!==undefined)tips.unshift(`You had evidence for "${x.fault.rootCause.split(/[;—]/)[0]}" after ${Math.round(x.elapsedS/6)/10} min${x.why?` — ${x.why}`:''}.`);
  return {ticket:t.id,title:t.title,rootCauses,evidence:evidence.slice(0,10),proofCommands,fixCommands,proPath,yourPath,fasterTips:tips,lesson:t.lesson,score:sc};
 }
 
@@ -306,3 +308,52 @@ export function nextTicket(p:AcademyProgress):Ticket{
  for(const tier of ['beginner','intermediate','advanced','expert'] as Tier[]){const t=ticketsByTier(tier).find(x=>best(x.id)<2);if(t)return t;}
  return TICKETS.reduce((a,t)=>best(t.id)<best(a.id)?t:a,TICKETS[0]);
 }
+
+// ================================================================================================ generated incidents (engine)
+/* Beyond the curated tickets: src/net/incident.ts makeIncident plants faults on any working board (a planner scenario or
+   the learner's own network) and writes the ticket. These helpers adapt it to the Academy: the same session, scoring,
+   coach, review and journal; the event stream (rt.events) as evidence; time-to-identify from the learner's trail. */
+import {makeIncident,scoreIncident,timeToIdentify,incidentAt,type Incident,type Evidence,type Difficulty} from '../net/incident.ts';
+export type {Incident,Evidence};
+const DIFF:Record<Tier,Difficulty>={beginner:'easy',intermediate:'medium',advanced:'hard',expert:'hard'};
+const INC=new Map<string,Incident>(),GEN=new Map<string,Ticket>();
+/** Make a ticket from an engine incident (on a scenario or on any board). The incident is kept so solving and the review
+    can use its truth; `ticket(id)` finds it like a curated one. */
+export function generateTicket(o:{tier?:Tier;scenario?:ScenarioId;board?:Board;domain?:import('../net/incident.ts').Domain;seed?:number}={}):{ticket:Ticket;incident:Incident}|undefined{
+ const tier=o.tier??'intermediate',scen=o.scenario??(tier==='expert'||tier==='advanced'?'dual-isp-campus':'small-office');
+ const base=o.board??planScenario(scen).board;const inc=makeIncident(base,{difficulty:DIFF[tier],...(o.domain?{domain:o.domain}:{}),seed:o.seed??1});if(!inc)return undefined;
+ const faults:TicketFault[]=inc.truth.map(f=>({kind:'config',id:f.id,title:f.rootCause.split(/[;—]/)[0].trim(),layer:(f.layer||1) as Layer,device:f.device,...(f.port?{port:f.port}:{}),
+  break:b=>b,rootCause:f.rootCause,proveWith:f.fix.intents.map(i=>i.intent).slice(0,1),fix:{intent:f.fix.intents[0]?.intent??'',params:(f.fix.intents[0]?.params??{}) as Record<string,unknown>,label:f.fix.label}}));
+ const others=TICKETS.flatMap(t=>t.distractors);
+ const t:Ticket={id:inc.id,tier,title:inc.ticket.title,symptom:inc.ticket.body,reporter:inc.ticket.reporter,scenario:scen,scope:inc.ticket.affected.length>2?'everyone':inc.ticket.affected.length>1?'group':'one',
+  faults,goals:inc.goals.map(g=>g.goal),start:[...new Set(inc.truth.map(f=>f.device))].slice(0,2),parMinutes:tier==='beginner'?5:tier==='intermediate'?8:tier==='advanced'?12:18,
+  lesson:inc.hints[0]??'Scope, evidence, one change, re-test.',distractors:[0,1,2].map(i=>others[(inc.seed*7+i*13)%others.length])};
+ INC.set(t.id,inc);GEN.set(t.id,t);return {ticket:t,incident:inc};
+}
+export const incidentOf=(id:string)=>INC.get(id);
+/** Start a generated ticket: the incident's board is already broken (no re-planning). */
+export function startGenerated(g:{ticket:Ticket;incident:Incident},now=Date.now()):{board:Board;session:Session;faultIds:Record<string,string>}{
+ const b={...g.incident.board,netFaults:faultsOf(g.incident.board).map(f=>({...f,hidden:true}))} as Board;
+ const devs=[...new Set(g.incident.truth.map(f=>f.device))];const baseline=Object.fromEntries([...b.devices.map(d=>[`d:${d.id}`,sig(d)]),...b.cables.map(c=>[`c:${c.id}`,sig(c)])]);
+ return {board:b,faultIds:{},session:{ticket:g.ticket.id,startedAt:now,hints:0,coach:{},commands:[],wrongGuesses:0,repairs:[],identified:[],fixed:[],scope:{devices:devs,cables:[]},baseline,seed:g.incident.seed}};
+}
+/** Solved check for a generated ticket (the engine's scoreIncident: every expectation passes, no planted fault remains). */
+export function checkGenerated(id:string,b:Board,s:Session,now=Date.now()):{session:Session;check:SolveCheck}{
+ const inc=INC.get(id);if(!inc)return {session:s,check:{solved:false,remaining:[{goal:'',why:'Unknown incident'}],hardware:[]}};
+ const r=scoreIncident(inc,b);const remaining=r.solved?[]:inc.goals.filter(g=>{try{return !diagnoseGoal(b,createNetRuntime(),g.goal).ok;}catch{return true;}}).map(g=>({goal:g.label,why:'still failing'}));
+ return {session:{...s,fixed:r.solved?inc.truth.map(f=>f.id):[],...(r.solved&&!s.fixedAt?{fixedAt:now}:{})},check:{solved:r.solved,remaining,hardware:r.remaining.map(f=>f.rootCause)}};
+}
+/** The board as it looks at a moment of an intermittent incident (faults outside their window are inactive). */
+export const generatedAt=(id:string,tS:number,loadPct=0)=>{const inc=INC.get(id);return inc?incidentAt(inc,tS,loadPct):undefined;};
+/** Evidence trail from the session (commands typed) plus the event stream (rt.events) — input for timeToIdentify. */
+export function evidenceTrail(s:Session,b:Board,cmdOutputs:{device:string;line:string;output:string;t:number}[]=[]):Evidence[]{
+ const ev:Evidence[]=cmdOutputs.map(c=>({t:c.t,source:'cli' as const,device:c.device,text:`${c.line}\n${c.output}`}));
+ try{const rt=createNetRuntime() as {events?:(b:Board)=>{t:number;device:string;port?:string;text:string}[]};for(const e of rt.events?.(b)??[])ev.push({t:s.startedAt+e.t,source:'event',device:e.device,...(e.port?{port:e.port}:{}),text:e.text});}catch{/* no events */}
+ return ev.sort((a,z)=>a.t-z.t);
+}
+/** Events a learner can read as evidence on a broken board (each with its explanation key line). */
+export function incidentEvents(b:Board,max=12):{device:string;port?:string;text:string;message:string}[]{
+ try{const rt=createNetRuntime() as {events?:(b:Board)=>{device:string;deviceName:string;port?:string;text:string;message:string}[]};return (rt.events?.(b)??[]).slice(-max).map(e=>({device:e.deviceName,...(e.port?{port:e.port}:{}),text:e.text,message:e.message}));}catch{return [];}
+}
+/** Time-to-identify per root cause for the review (generated tickets), from the learner's evidence trail. */
+export function identifyTimes(id:string,trail:Evidence[],startT:number){const inc=INC.get(id);return inc?timeToIdentify(inc,trail,startT):[];}

@@ -1,0 +1,24 @@
+OK   ios    LINK-3-UPDOWN         *Mar  1 00:00:01.003: %LINK-3-UPDOWN: Interface GigabitEthernet0/0/2, changed state to down
+OK   ios    EC-5-UNBUNDLE       *Mar  1 00:00:01.027: %EC-5-UNBUNDLE: Interface Po1 left the port-channel
+OK   ios    HSRP-5-STATECHANGE    *Mar  1 00:00:01.030: %HSRP-5-STATECHANGE: Vlan10 Grp 10 state Standby -> Active
+OK   ios    SPANTREE-5-ROOTCHANGE     *Mar  1 00:00:01.045: %SPANTREE-5-ROOTCHANGE: Root Changed for vlan 10: New Root Port is local (this bridge is now root). New Root Mac Address is 002a.6af1.cb29
+OK   ios    SPANTREE-5-TOPOTRAP       *Mar  1 00:00:01.048: %SPANTREE-5-TOPOTRAP: Topology Change Trap for vlan 10
+OK   ios    SYS-5-RESTART        *Mar  1 00:00:02.505: %SYS-5-RESTART: System restarted --
+OK   ios    EC-5-BUNDLE         *Mar  1 00:00:02.520: %EC-5-BUNDLE: Interface Po1 bundled (members active)
+MISS junos  LINK-3-UPDOWN         Dec  8 14:00:01 D-SW2 mib2d[3618]: SNMP_TRAP_LINK_DOWN: ifIndex 502, ifAdminStatus up(1), ifOperStatus down(2), ifName ge-0/0/2
+MISS junos  EC-5-UNBUNDLE       Dec  8 14:00:01 D-SW2 lacpd[4652]: LACPD_TIMEOUT: ae0: lacp current while timer expired current Receive State: CURRENT
+MISS junos  HSRP-5-STATECHANGE    Dec  8 14:00:01 D-SW2 vrrpd[8724]: VRRPD_NEW_MASTER: Interface irb.10 became VRRP master for group 10 with master reason masterNoResponse
+MISS junos  SPANTREE-5-ROOTCHANGE     Dec  8 14:00:01 D-SW2 eswd[4769]: ESWD_STP_STATE_CHANGE_INFO: STP state for interface (local).0 context id 10 changed from DISCARDING to FORWARDING (new root port)
+MISS junos  SPANTREE-5-TOPOTRAP       Dec  8 14:00:01 D-SW2 eswd[4769]: ESWD_STP_TOPOLOGY_CHANGE: Topology change detected for VLAN 10
+MISS junos  SYS-5-RESTART        Dec  8 14:00:02 D-SW1 syslogd: restart
+MISS junos  EC-5-BUNDLE         Dec  8 14:00:02 D-SW2 lacpd[4652]: LACP_INTF_MUX_STATE_CHANGED: ae0: Lacp state changed from ATTACHED to COLLECTING_DISTRIBUTING
+OK   eos    SYS-5-RESTART        Dec  8 14:00:02 D-SW1 ConfigAgent: %SYS-5-RESTART: System restarted --
+MISS aruba  LINK-3-UPDOWN         2026-12-08T14:00:01.015Z D-SW2 intfd[5399]: Event|403|LOG_ERR|AMM|1/1|Link status for interface 1/1/3 is down
+MISS aruba  EC-5-UNBUNDLE       2026-12-08T14:00:01.027Z D-SW2 lacpd[4652]: Event|1307|LOG_INFO|AMM|1/1|LAG lag1 is down: no member is in collecting-distributing state
+MISS aruba  HSRP-5-STATECHANGE    2026-12-08T14:00:01.030Z D-SW2 vrrpd[8724]: Event|4705|LOG_INFO|AMM|1/1|VRRP group 10 on vlan10 transitioned to Master
+MISS aruba  SPANTREE-5-ROOTCHANGE     2026-12-08T14:00:01.045Z D-SW2 mstpd[8748]: Event|2001|LOG_INFO|AMM|1/1|Root Changed for vlan 10: New Root Port is local (this bridge is now root). New Root Mac Address is 883a.30f1.cb29
+MISS aruba  SPANTREE-5-TOPOTRAP       2026-12-08T14:00:01.048Z D-SW2 mstpd[8748]: Event|2003|LOG_INFO|AMM|1/1|Topology change received on VLAN 10
+MISS aruba  SYS-5-RESTART        2026-12-08T14:00:02.505Z D-SW1 hpe-sysmond[6128]: Event|1201|LOG_INFO|AMM|1/1|System booted (reason: power on)
+MISS aruba  EC-5-BUNDLE         2026-12-08T14:00:02.520Z D-SW2 lacpd[4652]: Event|1307|LOG_INFO|AMM|1/1|LAG lag1 is up
+OK   nxos   SYS-5-RESTART        2026 Dec  8 14:00:02 D-SW1 %SYS-5-RESTART: System restarted --
+MISS nvue   SYS-5-RESTART        2026-12-08T14:00:02.003000+00:00 D-SW1 systemd[1]: Started switchd.service - Cumulus Linux Switch Daemon.

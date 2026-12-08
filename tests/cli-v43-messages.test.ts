@@ -63,3 +63,19 @@ test('next commands are in the device\'s own syntax: every concrete suggestion r
 test('catalogue hygiene: ids unique; each entry has beginner + expert meaning, causes and a severity 0–7',()=>{
  const ids=MESSAGES.map(m=>m.id);assert.equal(new Set(ids).size,ids.length);for(const m of MESSAGES){assert.ok(m.beginner.length>10&&m.expert.length>10&&m.causes.length>0&&m.sev>=0&&m.sev<=7,m.id);}
 });
+
+test('engine event stream: every sample line (all vendors) and every rt.events() line from vendor labs is explained by a specific entry',async()=>{
+ const byV:Record<string,Device>={ios:REP.ios,junos:dev('switch','ex4300-48p'),eos:REP.eos,aruba:REP.aoscx,nxos:REP.nxos,nvue:REP.nvue};
+ const lines=readFileSync(new URL('./fixtures/v43/events-samples.txt',import.meta.url),'utf8').split('\n').filter(Boolean).map(l=>{const m=/^\S+\s+(\S+)\s+(\S+)\s+(.*)$/.exec(l)!;return {v:m[1],kind:m[2],text:m[3]};});
+ assert.ok(lines.length>=24);const miss=lines.filter(x=>{const e=explainLine(byV[x.v],x.text);return !e||e.generic;}).map(x=>`${x.v} ${x.kind}: ${x.text}`);assert.deepEqual(miss,[]);
+ // the vendor line explains the same event as the IOS one
+ for(const x of lines){const e=explainLine(byV[x.v],x.text)!;const want={'LINK-3-UPDOWN':'link-updown','EC-5-UNBUNDLE':'etherchannel','EC-5-BUNDLE':'etherchannel','SPANTREE-5-ROOTCHANGE':'stp-root','SPANTREE-5-TOPOTRAP':'stp-root','SYS-5-RESTART':'sys-misc'}[x.kind];if(want)assert.equal(e.id,want,`${x.v} ${x.kind}`);}
+ // live: the engine's own events from the Dual ISP lab with the switches on each vendor, after a distribution switch dies and a port is shut
+ const {createNetRuntime}=await import('../src/net/engine.ts');const {planScenario}=await import('../src/planner/index.ts');
+ const bad:string[]=[];let n=0;
+ for(const m of ['c9300-48p','ex4300-48p','arista-720xp-48zc2','cx6300m-48p','nexus-9336c-fx2','sn5600']){const rt=createNetRuntime() as unknown as {events:(b:unknown,id?:string)=>{device:string;text:string}[]};
+  let b=structuredClone(planScenario('dual-isp-campus').board);for(const d of b.devices)if(/^(A|D)-SW/.test(d.name))d.modelKey=m;rt.events(b);
+  b=structuredClone(b);b.devices.find(d=>d.name==='D-SW1')!.power=false;b.devices.find(d=>d.name==='A-SW1')!.disabled.push('Cu3');rt.events(b);b=structuredClone(b);b.devices.find(d=>d.name==='D-SW1')!.power=true;
+  for(const e of rt.events(b)){const d=b.devices.find(x=>x.id===e.device)!;if(!e.text)continue;n++;const x=explainLine(d,e.text);if(!x||x.generic)bad.push(`${m} ${d.name}: ${e.text}`);}}
+ assert.ok(n>30,`${n} live events`);assert.deepEqual([...new Set(bad.map(x=>x.replace(/\d+/g,'#')))],[]);
+});

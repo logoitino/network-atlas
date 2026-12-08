@@ -2049,3 +2049,20 @@ main.builder[data-tool=pan] svg.builder-diagram.is-panning,main.builder[data-too
 .dock-inspector .insp-why .why-chip summary{padding:2px 8px;font-size:var(--fs-xs,11px);white-space:nowrap}
 .dock-inspector .insp-why .why-chip[open]{flex:1 1 100%;background:#fff;color:#14232b}
 .dock-inspector .insp-why .why-chip{min-width:0;flex:0 1 auto}.dock-inspector .insp-why .why-chip:not([open]) summary{overflow:hidden;text-overflow:ellipsis;max-width:100%}
+/* v41 QA P2 (1280×720): the live-management strips keep their height (they were flex-shrunk under the Online/PSU row) and
+   scroll sideways with a fade; the console takes the space that is left */
+.dock-inspector .live-drawer>*{flex-shrink:0}
+.dock-inspector .live-drawer .live-port-strip,.dock-inspector .live-drawer .live-cli-chips{flex:0 0 auto;flex-wrap:nowrap!important;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;padding-bottom:2px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 22px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 22px),transparent)}
+.dock-inspector .live-drawer .live-port-strip>*,.dock-inspector .live-drawer .live-cli-chips>*{flex:0 0 auto}
+.dock-inspector .live-drawer .terminal,.dock-inspector .live-drawer .live-term{flex:1 1 140px;min-height:140px}
+/* the inspector tab bar wraps instead of hiding its last tab past the edge */
+main.builder .dock-inspector .inspector-bar{flex-wrap:wrap!important;overflow:visible!important;row-gap:4px}
+/* v42: 3D box select */
+.box-select3d{position:absolute;z-index:7;pointer-events:none;border:1.5px solid #0e8f6a;background:rgba(14,143,106,.10);border-radius:2px}
+.box-select3d.crossing{border-style:dashed;background:rgba(14,143,106,.06)}
+/* v43 Events view: severity chips + Explain per line */
+.ev-sev{display:inline-block;font-size:var(--fs-xs,11px);font-weight:650;border-radius:999px;padding:0 7px;white-space:nowrap}
+.ev-sev.s0,.ev-sev.s1,.ev-sev.s2{background:#7f1d1d;color:#fff}.ev-sev.s3{background:#fee2e2;color:#991b1b}.ev-sev.s4{background:#fef3c7;color:#92400e}.ev-sev.s5{background:#dbeafe;color:#1e3a8a}.ev-sev.s6,.ev-sev.s7{background:#eef3f5;color:#33454d}
+.ev-list .ev-text{font-family:ui-monospace,Menlo,monospace;font-size:var(--fs-xs,11px)}
+.ev-list .ev-explain{min-height:22px;padding:0 8px;font-size:var(--fs-xs,11px)}
+.ev-list tr:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}
