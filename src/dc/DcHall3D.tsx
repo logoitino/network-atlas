@@ -9,7 +9,7 @@
    Props: {board, siteId, hallId?, heatMap?, onPickRack?, onOpenRack?} (onOpenRack wins over onPickRack: open the elevation). */
 import {useEffect,useMemo,useRef,useState} from 'react';
 import * as T from 'three';
-import {CameraRig} from '../motion/camera.ts';
+import {CameraRig,type CameraPose} from '../motion/camera.ts';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import type {Board} from '../board.ts';
 import {CABINETS,CDUS,COOLING_UNITS,TILE_AIRFLOW} from './catalog.ts';
@@ -66,7 +66,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   const devs=board.devices.filter(d=>d.rack&&ids.has(d.rack)).map(d=>`${d.id}:${d.rack}:${d.unit}:${d.modelKey??d.kind}:${d.power===false?0:1}`).sort().join('|');
   return `${siteId}#${JSON.stringify(hall)}#${JSON.stringify(m.facility??null)}#${JSON.stringify(m.setpoints??null)}#${m.electrical.topology}#${devs}`;},[board,siteId,m,hall]);
  // camera / walk pose survive a rebuild (overlay toggles, real edits); reset only when the hall changes
- const poseRef=useRef<{hall:string;walker?:{x:number;z:number;yaw:number;pitch:number};cam?:{pos:T.Vector3;target:T.Vector3}}>({hall:''});
+ const poseRef=useRef<{hall:string;walker?:{x:number;z:number;yaw:number;pitch:number};cam?:CameraPose}>({hall:''});
  // build playback clock
  useEffect(()=>{if(!play||buildT===null)return;let raf=0,last=performance.now();const f=(now:number)=>{const dt=(now-last)/1000;last=now;setBuildT(t=>{const n=Math.min(9,(t??0)+dt*.3);if(n>=9)setPlay(false);return reduced?Math.ceil(n):n;});raf=requestAnimationFrame(f);};raf=requestAnimationFrame(f);return()=>cancelAnimationFrame(raf);},[play,buildT===null,reduced]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{
@@ -180,8 +180,8 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   const rig=view==='orbit'?new CameraRig(cam,renderer.domElement,{onChange:()=>{needRender=true;},front:new T.Vector3(0,0,1),maxPolar:Math.PI*.49,keys:true,
    selection:()=>sel.box??hallBox,pick:(x,y)=>{const o=pickXY(x,y),gq=slotGroupOf(o);return gq?new T.Box3().setFromObject(gq):undefined;}}):undefined;
   if(rig){rig.setBounds(hallBox);cam.position.set(span*.62,span*.72,span*.95);rig.frame(hallBox,{view:'iso',animate:false,padding:.72});
-   // restore the orbit the user had before this rebuild (glideTo with 0 ms = snap; CameraRig has no public setter yet)
-   if(pose.cam){const t=pose.cam.target.clone(),sp0=new T.Spherical().setFromVector3(pose.cam.pos.clone().sub(t));(rig as unknown as {glideTo(t:T.Vector3,s:T.Spherical,ms:number):void}).glideTo(t,sp0,0);}}
+   // restore the orbit the user had before this rebuild
+   if(pose.cam)rig.setPose(pose.cam,{animate:false});}
   rigRef.current=rig?{frameSel:()=>{if(sel.box)rig.follow(sel.box);},frameHall:()=>rig.frame(hallBox,{view:'iso',padding:.72})}:undefined;
   const ray=new T.Raycaster(),ndc=new T.Vector2();let down:{x:number;y:number;yaw:number;pitch:number}|undefined,moved=false;
   const pickXY=(x:number,y:number)=>{const r=renderer.domElement.getBoundingClientRect();ndc.set((x-r.left)/r.width*2-1,-(y-r.top)/r.height*2+1);ray.setFromCamera(ndc,cam);return ray.intersectObjects(pick,false)[0]?.object;},pickAt=(e:MouseEvent)=>pickXY(e.clientX,e.clientY);
@@ -227,7 +227,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    raf=requestAnimationFrame(draw);};
   raf=requestAnimationFrame(draw);
   (el as unknown as {__dc3d?:unknown}).__dc3d={walker,openAisles,staged:staged.length,stats,scene,kick:()=>{needRender=true;}};/* test/QA hook */
-  return()=>{window.removeEventListener('blur',blurK);if(rig)pose.cam={pos:cam.position.clone(),target:rig.target.clone()};el.removeEventListener('wheel',wh);shell?.removeEventListener('wheel',whShell);cancelAnimationFrame(raf);ro.disconnect();rig?.dispose();rigRef.current=undefined;window.removeEventListener('pointermove',pmove);window.removeEventListener('pointerup',pup);window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku);
+  return()=>{window.removeEventListener('blur',blurK);if(rig)pose.cam=rig.getPose();el.removeEventListener('wheel',wh);shell?.removeEventListener('wheel',whShell);cancelAnimationFrame(raf);ro.disconnect();rig?.dispose();rigRef.current=undefined;window.removeEventListener('pointermove',pmove);window.removeEventListener('pointerup',pup);window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku);
    scene.traverse(o=>{const mm=o as T.Mesh;mm.geometry?.dispose();const ms=mm.material;if(Array.isArray(ms))ms.forEach(x=>x.dispose());else (ms as T.Material|undefined)?.dispose();});renderer.dispose();cv.remove();};
  },[buildKey,overlay,view,reduced,buildT!==null]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!hint)return;const t=setTimeout(()=>setHint(''),6000);return()=>clearTimeout(t);},[hint]);
