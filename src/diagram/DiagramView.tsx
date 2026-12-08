@@ -1,0 +1,92 @@
+/* v39 Diagram view: the interactive host for the logical diagram — the map camera's maths (cursor-anchored wheel / pinch
+   zoom, drag-to-pan, one commit per gesture), device drag (saved to board.diagramLayout), click → select + Configure,
+   a layers / VLAN filter panel, the IP plan table and SVG / PNG / print export. */
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent} from 'react';
+import type {Board} from '../board';
+import type {NetRuntime} from '../net/types';
+import {buildModel,vlanColor,type RModel} from './model';
+import {autoLayout,placed,type Pt} from './layout';
+import {DiagramSvg,geometry,DEFAULT_LAYERS,type DiagramLayers} from './DiagramSvg';
+import {svgDocument,svgToPng,download} from './export';
+import {wheelIntent,zoomAt,panBy,type Cam,type Box} from '../motion/mapCamera';
+import './diagram.css';
+
+const LAYERS_KEY='atlas.diagram.layers';
+const loadLayers=():DiagramLayers=>{try{return {...DEFAULT_LAYERS,...JSON.parse(localStorage.getItem(LAYERS_KEY)??'{}')};}catch{return DEFAULT_LAYERS;}};
+
+export function DiagramView({board,rt,selected,lit,packet,onSelect,onPort,onLayout,note,title}:{board:Board;rt?:NetRuntime;selected?:string;lit?:string[];packet?:{cable:string;from:string;n:number};
+ onSelect:(id:string)=>void;onPort:(device:string,port:string)=>void;onLayout:(next:Record<string,Pt>|undefined,msg:string)=>void;note:(m:string)=>void;title?:string}){
+ const m:RModel=useMemo(()=>{try{return buildModel(board,rt);}catch(e){note(`Diagram: ${(e as Error).message}`);return {devices:[],links:[],tiers:[],vlans:[]};}},[board]); // eslint-disable-line react-hooks/exhaustive-deps
+ const auto=useMemo(()=>autoLayout({devices:m.devices as never,links:m.links as never,tiers:m.tiers}),[m]);
+ const [drag,setDrag]=useState<{id:string;x:number;y:number}|null>(null);
+ const pos=useMemo(()=>{const p=placed(auto,board.diagramLayout);if(drag)p.set(drag.id,{x:drag.x,y:drag.y});return p;},[auto,board.diagramLayout,drag]);
+ const [layers,setLayersRaw]=useState<DiagramLayers>(loadLayers),[vlan,setVlan]=useState<number|undefined>(undefined),[plan,setPlan]=useState(false),[panel,setPanel]=useState(true);
+ const setLayers=(f:(l:DiagramLayers)=>DiagramLayers)=>setLayersRaw(l=>{const n=f(l);try{localStorage.setItem(LAYERS_KEY,JSON.stringify(n));}catch{/* private mode */}return n;});
+ const g=useMemo(()=>geometry(m,pos,layers,vlan),[m,pos,layers,vlan]);
+ // camera: base box = the diagram's bounds at fit; viewBox = x y baseW/zoom baseH/zoom
+ const host=useRef<HTMLDivElement>(null),svgRef=useRef<SVGSVGElement|null>(null),[size,setSize]=useState({w:1000,h:700});
+ const [base,setBase]=useState<{w:number;h:number}>({w:g.bounds.w,h:g.bounds.h}),[cam,setCam]=useState<Cam>({x:g.bounds.x,y:g.bounds.y,zoom:1});
+ const live=useRef<Cam|null>(null),settle=useRef(0);
+ const box=():Box=>({W:size.w,H:size.h,baseW:base.w,baseH:base.h});
+ const vbOf=(c:Cam)=>`${c.x} ${c.y} ${base.w/c.zoom} ${base.h/c.zoom}`;
+ const fit=()=>{setBase({w:g.bounds.w,h:g.bounds.h});setCam({x:g.bounds.x,y:g.bounds.y,zoom:1});};
+ useEffect(()=>{fit();},[m.devices.length]); // eslint-disable-line react-hooks/exhaustive-deps
+ useLayoutEffect(()=>{const el=host.current?.querySelector<SVGSVGElement>('svg.diagram-svg');if(!el)return;const ro=new ResizeObserver(()=>setSize({w:el.clientWidth,h:el.clientHeight}));ro.observe(el);setSize({w:el.clientWidth,h:el.clientHeight});return()=>ro.disconnect();},[]);
+ const paint=(c:Cam)=>{live.current=c;svgRef.current?.setAttribute('viewBox',vbOf(c));window.clearTimeout(settle.current);settle.current=window.setTimeout(()=>{if(live.current){setCam(live.current);live.current=null;}},220);};
+ useEffect(()=>{const el=host.current;if(!el)return;const W=(e:WheelEvent)=>{e.preventDefault();const r=el.getBoundingClientRect(),it=wheelIntent(e,innerHeight),c=live.current??cam;
+   paint(it.kind==='zoom'?zoomAt(c,box(),it.f,e.clientX-r.left,e.clientY-r.top,.2,8):panBy(c,box(),it.dx,it.dy));};
+  el.addEventListener('wheel',W,{passive:false});return()=>el.removeEventListener('wheel',W);});
+ const toDiagram=(cx:number,cy:number):Pt=>{const s=svgRef.current;if(!s)return {x:0,y:0};const p=s.createSVGPoint();p.x=cx;p.y=cy;const q=p.matrixTransform(s.getScreenCTM()!.inverse());return {x:q.x,y:q.y};};
+ const ptr=useRef<{kind:'pan'|'dev';id?:string;sx:number;sy:number;c0:Cam;d0?:Pt;off?:Pt;moved:boolean}|null>(null);
+ const down=(e:RPointerEvent<HTMLDivElement>)=>{if(e.button!==0||(e.target as Element).closest('.dg-panel,.dg-plan'))return;const t=e.target as Element,dv=t.closest('[data-dev]')?.getAttribute('data-dev')??undefined;
+  const c0=live.current??cam;if(dv){const p=pos.get(dv)!,q=toDiagram(e.clientX,e.clientY);ptr.current={kind:'dev',id:dv,sx:e.clientX,sy:e.clientY,c0,d0:p,off:{x:q.x-p.x,y:q.y-p.y},moved:false};}
+  else ptr.current={kind:'pan',sx:e.clientX,sy:e.clientY,c0,moved:false};(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);};
+ const move=(e:RPointerEvent<HTMLDivElement>)=>{const s=ptr.current;if(!s)return;if(!s.moved&&Math.hypot(e.clientX-s.sx,e.clientY-s.sy)<4)return;s.moved=true;
+  if(s.kind==='pan'){paint(panBy(s.c0,box(),-(e.clientX-s.sx),-(e.clientY-s.sy)));return;}
+  const q=toDiagram(e.clientX,e.clientY);setDrag({id:s.id!,x:Math.round((q.x-s.off!.x)/10)*10,y:Math.round((q.y-s.off!.y)/10)*10});};
+ const up=(e:RPointerEvent<HTMLDivElement>)=>{const s=ptr.current;ptr.current=null;if(!s)return;
+  if(!s.moved){const t=e.target as Element,pill=t.closest('[data-pill]')?.getAttribute('data-pill');if(pill){const i=pill.indexOf(':');onPort(pill.slice(0,i),pill.slice(i+1));return;}if(s.kind==='dev'&&s.id){onSelect(s.id);return;}return;}
+  if(s.kind==='dev'&&drag){const nx={...(board.diagramLayout??{}),[drag.id]:{x:drag.x,y:drag.y}};setDrag(null);onLayout(nx,`Moved ${m.devices.find(d=>d.id=== drag.id)?.name??'device'} on the diagram.`);}};
+ const svgDoc=()=>svgRef.current?svgDocument(svgRef.current,{title}):'';
+ const slug=(title??'network-diagram').replace(/[^\w-]+/g,'-').toLowerCase();
+ const exportSvg=()=>{const s=fullSvg();if(s){download(`${slug}.svg`,s,'image/svg+xml');note('Diagram exported as SVG.');}};
+ // export the whole diagram (not just the current view): swap in the fit viewBox while serialising
+ const fullSvg=()=>{const s=svgRef.current;if(!s)return '';const vb=s.getAttribute('viewBox');s.setAttribute('viewBox',`${g.bounds.x} ${g.bounds.y} ${g.bounds.w} ${g.bounds.h}`);const out=svgDoc();if(vb)s.setAttribute('viewBox',vb);return out;};
+ const exportPng=async()=>{try{const b=await svgToPng(fullSvg(),2);download(`${slug}.png`,b);note('Diagram exported as PNG (2×).');}catch(e){note((e as Error).message);}};
+ const print=()=>{const w=window.open('','_blank');if(!w){note('The browser blocked the print window — allow pop-ups, or export SVG / PNG.');return;}w.document.write(`<!doctype html><title>${title??'Network diagram'}</title><style>@page{size:landscape;margin:10mm}body{margin:0}svg{width:100%;height:auto}</style>${fullSvg().replace(/^<\?xml[^>]*>/,'')}`);w.document.close();w.focus();w.print();};
+ const toggles:[keyof DiagramLayers,string][]=[['ports','Port names'],['subnets','Subnets'],['vlans','VLANs'],['svis','SVIs & VIPs'],['hosts','Host addresses'],['loopbacks','Loopbacks'],['roles','Roles (NAT, HSRP, OSPF…)'],['legend','VLAN legend']];
+ const name=(id:string)=>m.devices.find(d=>d.id===id)?.name??id;
+ return <div ref={host} className={`dg-host${panel?' panel-open':''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={()=>{ptr.current=null;setDrag(null);}}>
+  <DiagramSvg m={m} g={g} layers={layers} vlan={vlan} selected={selected} lit={lit} packet={packet} viewBox={vbOf(cam)} width="100%" height="100%" title={title}/>
+  <div className="dg-svgref" ref={el=>{svgRef.current=el?.parentElement?.querySelector('svg.diagram-svg') as SVGSVGElement|null;}} hidden/>
+  {panel?<aside className="dg-panel" aria-label="Diagram layers">
+   <header><strong>Diagram</strong><button type="button" aria-label="Hide diagram options" onClick={()=>setPanel(false)}>×</button></header>
+   <fieldset><legend>Addresses</legend>
+    <label><span>Interface IPs</span><select aria-label="Interface IPs" value={layers.ips} onChange={e=>setLayers(l=>({...l,ips:e.target.value as DiagramLayers['ips']}))}><option value="host">Host part (.1)</option><option value="full">Full (10.1.1.1/24)</option><option value="off">Hidden</option></select></label>
+    {toggles.map(([k,l])=><label key={k} className="dg-check"><input type="checkbox" checked={Boolean(layers[k])} onChange={e=>setLayers(x=>({...x,[k]:e.target.checked}))}/> {l}</label>)}
+   </fieldset>
+   <label><span>Highlight VLAN</span><select aria-label="Highlight VLAN" value={vlan??''} onChange={e=>setVlan(e.target.value?Number(e.target.value):undefined)}><option value="">All VLANs</option>{m.vlans.map(v=><option key={v.vlan} value={v.vlan}>VLAN {v.vlan}{v.name?` ${v.name}`:''}</option>)}</select></label>
+   <div className="dg-actions">
+    <button type="button" onClick={()=>{onLayout(undefined,'Diagram auto-arranged (manual positions cleared).');setTimeout(fit,50);}}>Auto-arrange</button>
+    <button type="button" onClick={fit}>Fit</button>
+    <button type="button" aria-pressed={plan} onClick={()=>setPlan(p=>!p)}>IP plan</button>
+    <button type="button" onClick={exportSvg}>Export SVG</button><button type="button" onClick={()=>void exportPng()}>Export PNG</button><button type="button" onClick={print}>Print</button>
+   </div>
+   <p className="dg-hint">Drag devices to arrange · wheel / pinch to zoom · drag the background to pan · click a device or port to configure it.</p>
+  </aside>:<button type="button" className="dg-panel-pill" onClick={()=>setPanel(true)}>Diagram options</button>}
+  {plan&&<section className="dg-plan" aria-label="IP plan">
+   <header><strong>IP plan</strong><button type="button" aria-label="Close IP plan" onClick={()=>setPlan(false)}>×</button></header>
+   <h4>VLANs</h4><table><thead><tr><th>VLAN</th><th>Name</th><th>Subnet</th><th>Gateway / VIP</th><th>Members</th></tr></thead><tbody>
+    {m.vlans.map(v=>{const mem=m.links.flatMap(l=>[l.a,l.b].filter(e=>e.accessVlan===v.vlan||((e.mode==='trunk'||l.type==='trunk')&&(e.allowed??l.vlans??[]).includes(v.vlan))).map(e=>`${name(e.device)} ${e.portName}`));
+     return <tr key={v.vlan}><td><i style={{background:vlanColor(v.vlan)}}/>{v.vlan}</td><td>{v.name??''}</td><td>{v.subnet??''}</td><td>{v.gateways.map(gw=>`${name(gw.device)} ${gw.ip}${gw.vip?` (VIP ${gw.vip})`:''}`).join('; ')}</td><td>{[...new Set(mem)].join(', ')}</td></tr>;})}
+   </tbody></table>
+   <h4>Routed links</h4><table><thead><tr><th>Subnet</th><th>End A</th><th>End B</th></tr></thead><tbody>
+    {m.links.filter(l=>l.subnet).map(l=><tr key={l.id}><td>{l.subnet}</td><td>{name(l.a.device)} {l.a.portName} {l.a.ip??''}</td><td>{name(l.b.device)} {l.b.portName} {l.b.ip??''}</td></tr>)}
+   </tbody></table>
+   <h4>Hosts</h4><table><thead><tr><th>Host</th><th>Address</th><th>Gateway</th><th>VLAN</th></tr></thead><tbody>
+    {m.devices.filter(d=>d.host).map(d=><tr key={d.id}><td>{d.name}</td><td>{d.host!.mode==='dhcp'?'DHCP ':''}{d.host!.ip?`${d.host!.ip}/${d.host!.prefix??''}`:'—'}</td><td>{d.host!.gateway??''}</td><td>{d.host!.vlan??''}</td></tr>)}
+   </tbody></table>
+  </section>}
+  {!m.devices.length&&<div className="dg-empty">Add devices and cables on the 2D map — the diagram draws itself from them.</div>}
+ </div>;
+}

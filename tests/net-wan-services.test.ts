@@ -178,3 +178,17 @@ test('hashed secrets (type 9/8/5): local login and AAA local fallback accept the
  const tr=createNetRuntime();assert.equal(tr.trackState!(hsrp(true),'r1')[0].changes,0);assert.equal(tr.trackState!(hsrp(true,false),'r1')[0].changes,1);
  const sl=createNetRuntime();const b=blank();b.devices.push({...make('switch',0),id:'sw',name:'SW',net:{dhcpSnooping:{enabled:true,vlans:[1]}}} as Device,R('r',1,{ifaces:{Cu1:{ip:'10.0.0.1',mask:M}},dhcpPools:[{name:'P',network:'10.0.0.0',mask:M}]}),{...make('workstation',2),id:'pc',name:'PC',net:{host:{mode:'dhcp'}}} as Device);
  b.cables.push(cab('a','r','Cu1','sw','Cu2'),cab('b','pc','Cu1','sw','Cu1'));sl.dhcpRenew(b,'pc');const st=sl.snoopStats!(b,'sw');assert.ok(st.untrustedServer>=1&&st.forwarded>=1,JSON.stringify(st));});
+
+test('per-egress NAT (IOS route-map NAT): traffic leaving ISP-1 is translated to ISP-1\'s address; with ISP-1 gone the floating default leaves via ISP-2 and its rule translates',()=>{
+ const P30='255.255.255.252';const b=blank();
+ b.devices.push(R('r1',0,{ifaces:{Cu1:{ip:'1.1.1.2',mask:P30,nat:'outside'},Cu2:{ip:'4.4.4.2',mask:P30,nat:'outside'},Cu3:{ip:'192.168.1.1',mask:M,nat:'inside'}} as never,
+  routes:[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'1.1.1.1'},{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'4.4.4.1',ad:5}],acls:{LAN:{type:'standard',rules:[{seq:10,action:'permit',src:'192.168.1.0',srcWild:'0.0.0.255'}]}} as never,
+  routeMaps:{ISP1:[{seq:10,action:'permit',matchAcl:['LAN'],matchInterface:['GigabitEthernet0/0/0']}],ISP2:[{seq:10,action:'permit',matchAcl:['LAN'],matchInterface:['Gi0/0/1']}]},
+  natRules:[{routeMap:'ISP1',iface:'Cu1',overload:true},{routeMap:'ISP2',iface:'Cu2',overload:true}]}),
+  R('i1',1,{ifaces:{Cu1:{ip:'1.1.1.1',mask:P30},Cu2:{ip:'9.9.9.1',mask:M}},routes:[{prefix:'4.4.4.0',mask:P30,nextHop:'9.9.9.2'}]}),
+  R('i2',2,{ifaces:{Cu1:{ip:'4.4.4.1',mask:P30},Cu2:{ip:'9.9.9.2',mask:M}},routes:[{prefix:'1.1.1.0',mask:P30,nextHop:'9.9.9.1'}]}),
+  {...make('switch',3),id:'core',name:'NET'} as Device,SRV('srv',4,'9.9.9.9','9.9.9.1'),PC('pc',5,'192.168.1.10','192.168.1.1'));
+ b.cables.push(cab('a','r1','Cu1','i1','Cu1'),cab('b','r1','Cu2','i2','Cu1'),cab('c','i1','Cu2','core','Cu1'),cab('d','i2','Cu2','core','Cu2'),cab('e','srv','Cu1','core','Cu3'),cab('f','pc','Cu1','r1','Cu3'));
+ const rt=createNetRuntime();let p=rt.ping(b,'pc','9.9.9.9',{count:3});assert.ok(p.ok,p.output.join('\n'));assert.ok(p.events.some(e=>/192\.168\.1\.10.*→.*1\.1\.1\.2/.test(e.summary)&&/NAT/i.test(e.summary)),'translated to ISP-1');
+ const down={...b,cables:b.cables.filter(x=>(x as {id:string}).id!=='a')};const r2=createNetRuntime();p=r2.ping(down,'pc','9.9.9.9',{count:3});assert.ok(p.ok,p.output.join('\n'));
+ assert.ok(p.events.some(e=>/192\.168\.1\.10.*→.*4\.4\.4\.2/.test(e.summary)&&/NAT/i.test(e.summary)),'translated to ISP-2');assert.ok(!p.events.some(e=>/→ 1\.1\.1\.2/.test(e.summary)));});

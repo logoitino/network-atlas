@@ -253,6 +253,20 @@ export function createNetRuntime():NetRuntimeX{
  type NatPool={name:string;start:string;end:string;mask:string};type NatDyn={acl:string;pool:string;overload?:boolean};
  const natPoolsOf=(d:Device):NatPool[]=>((d.net as {natPools?:NatPool[]}|undefined)?.natPools)??[];
  const natDynamicOf=(d:Device):NatDyn[]=>((d.net as {natDynamic?:NatDyn[]}|undefined)?.natDynamic)??[];
+ /** the NAT block, present also when only rules / dynamic pools are configured (no overload or statics) */
+ const natCfgOf=(d:Device):NonNullable<NonNullable<Device['net']>['nat']>|undefined=>d.net?.nat??(d.net?.natRules?.length||natDynamicOf(d).length?{}:undefined);
+ /** IOS `ip nat inside source route-map RM interface X|pool P [overload]` / `… list ACL interface X`: the first rule whose
+     route-map (match ip address ACL, match interface = the packet's exit interface) or ACL matches picks the translation —
+     per-egress NAT for dual ISPs: when one provider is gone, routing leaves by the other and its rule translates */
+ function natRulePick(d:Device,eg:L3If,own:L3If[],p:{src:string;dst:string;proto:Pkt['proto'];dport?:number}):{glob?:string;rule?:string}{
+  const isIf=(i:L3If,n:string)=>[i.name,shortIf(i.name),i.port].some(x=>x&&x.toLowerCase()===n.toLowerCase());
+  const aclOk=(names?:string[])=>!names?.length||names.some(a=>{const acl=d.net?.acls?.[a];return !!acl&&evalAcl(acl,{src:p.src,dst:p.dst,proto:p.proto,dport:p.dport}).permit;});
+  for(const r of d.net?.natRules??[]){
+   if(r.routeMap){const rm=d.net?.routeMaps?.[r.routeMap];if(!rm)continue;const e=[...rm].sort((a,z)=>a.seq-z.seq).find(x=>aclOk(x.matchAcl)&&(!x.matchInterface?.length||x.matchInterface.some(n=>isIf(eg,n))));if(!e||e.action==='deny')continue;}
+   else if(r.acl&&!aclOk([r.acl]))continue;
+   if(r.iface){const oi=own.find(i=>isIf(i,r.iface!)&&i.ip&&i.up);if(!oi)continue;return {glob:oi.ip,rule:r.routeMap??r.acl};}
+   if(r.pool){const pl=natPoolsOf(d).find(x=>x.name===r.pool);if(!pl)continue;return {glob:pl.start,rule:r.routeMap??r.acl};}}
+  return {};}
  /** Port forward (destination NAT) matching a packet that arrived on an outside interface. */
  const fwdMatch=(d:Device,inIf:L3If,pkt:Pkt)=>(d.net?.nat?.forwards??[]).find(f=>(f.proto==='both'||f.proto===pkt.proto)&&pkt.dport!==undefined&&pkt.dport>=f.outsidePort&&pkt.dport<=(f.outsidePortEnd??f.outsidePort)&&(f.outside?(f.outside===pkt.dst||f.outside===inIf.name||f.outside===inIf.port||shortIf(inIf.name)===f.outside):pkt.dst===inIf.ip));
  // ---------------------------------------------------------------- server load balancing (FortiGate VIP type server-load-balance)
@@ -304,7 +318,7 @@ export function createNetRuntime():NetRuntimeX{
       rec.emit({device:cur.id,kind:pkt.kind,summary:`virtual server ${lb.name}: ${lb.method} → ${ss.server}:${ss.sport} (${pk0.why})`,layers:{in:ipLines(pkt),out:ipLines(pkt)},headers:headers(pduOf(pkt)),action:'forward'});}
      natEvent(rec,cur,pkt,'dst',`${pkt.dst}:${pkt.dport}`,`${ss.server}:${ss.sport}`);pkt={...pkt,dst:ss.server,dport:ss.sport};}}
    if(inIf&&!isHostDev(cur)){
-    const nat=cur.net?.nat;
+    const nat=natCfgOf(cur);
     // ICMP errors (TTL exceeded / unreachable) carry the original header: NAT matches and rewrites it via the embedded packet
     if(nat&&ifExtra(inIf).nat==='outside'&&pkt.proto==='icmp'&&(pkt.type===3||pkt.type===11)&&pkt.orig){const o=pkt.orig,st=nat.static?.find(x=>x.outside===pkt.dst),gp=o.proto==='icmp'?o.ident:o.sport;
      const e=st?undefined:(natTable.get(nk(cur))??[]).find(x=>x.insideGlobal===pkt.dst&&x.outsideGlobal===o.dst&&x.proto===o.proto&&(gp===undefined||x.globalPort===gp));const to=st?.inside??e?.insideLocal;
@@ -394,13 +408,13 @@ export function createNetRuntime():NetRuntimeX{
    if(!isHostDev(cur)&&pkt.proto!=='icmp'&&lbOf(cur).length){const ss=[...lbSess.values()].find(x=>x.dev===cur.id&&x.server===pkt.src&&x.sport===pkt.sport&&x.client===pkt.dst&&x.cport===pkt.dport&&x.proto===pkt.proto);
     if(ss){natEvent(rec,cur,pkt,'src',`${pkt.src}:${pkt.sport}`,`${ss.vip}:${ss.vport}`);pkt={...pkt,src:ss.vip,sport:ss.vport};}}
    if(!isHostDev(cur)){
-    const nat=cur.net?.nat;
+    const nat=natCfgOf(cur);
     if(nat&&inIf&&ifExtra(inIf).nat==='inside'&&ifExtra(eg).nat==='outside'){
      const rv=pkt.proto!=='icmp'?(natTable.get(nk(cur))??[]).find(x=>x.kind==='fwd'&&x.insideLocal===pkt.src&&x.localPort===pkt.sport&&x.outsideGlobal===pkt.dst&&x.proto===pkt.proto):undefined;
      if(rv){natEvent(rec,cur,pkt,'src',`${pkt.src}:${pkt.sport}`,`${rv.insideGlobal}:${rv.globalPort}`);pkt={...pkt,src:rv.insideGlobal,sport:rv.globalPort};}
      const st=rv?undefined:nat.static?.find(x=>x.inside===pkt.src);let glob=rv?undefined:st?.outside;
      // dynamic pool NAT (ip nat inside source list ACL pool NAME [overload])
-     if(!rv&&!glob&&!nat.overload||(!rv&&!glob&&nat.overload&&!evalAcl(cur.net?.acls?.[nat.overload.acl]??{type:'standard',rules:[]} as never,{src:pkt.src,dst:pkt.dst,proto:pkt.proto}).permit)){
+     if(!rv&&!glob&&!cur.net?.natRules?.length&&!nat.overload||(!rv&&!glob&&nat.overload&&!evalAcl(cur.net?.acls?.[nat.overload.acl]??{type:'standard',rules:[]} as never,{src:pkt.src,dst:pkt.dst,proto:pkt.proto}).permit)){
       for(const dn of natDynamicOf(cur)){const acl=cur.net?.acls?.[dn.acl];const pl=natPoolsOf(cur).find(p=>p.name===dn.pool);if(!acl||!pl||!evalAcl(acl,{src:pkt.src,dst:pkt.dst,proto:pkt.proto}).permit)continue;
        let t=natTable.get(nk(cur));if(!t)natTable.set(nk(cur),t=[]);const lp=(pkt.proto==='icmp'?pkt.ident:pkt.sport)??hash(pkt.src+pkt.dst)%65536;
        if(dn.overload){glob=pl.start;break;}
@@ -409,6 +423,7 @@ export function createNetRuntime():NetRuntimeX{
        if(!g){log(cur.id,`%IOSXE-6-PLATFORM: NAT pool ${pl.name} exhausted — no free address for ${pkt.src}`);return drop(`NAT pool ${pl.name} exhausted (${ip2n(pl.end)-ip2n(pl.start)+1} addresses all in use) — ${pkt.src} cannot be translated`);}
        if(!t.some(x=>x.kind==='pool'&&x.insideLocal===pkt.src&&x.outsideGlobal===pkt.dst&&x.proto===pkt.proto&&x.localPort===lp))t.push({kind:'pool',proto:pkt.proto,insideLocal:pkt.src,insideGlobal:g,outsideLocal:pkt.dst,outsideGlobal:pkt.dst,localPort:lp,globalPort:lp});
        natEvent(rec,cur,pkt,'src',pkt.src,g);pkt={...pkt,src:g};break;}}
+     if(!rv&&!glob&&!st&&cur.net?.natRules?.length){const pk=natRulePick(cur,eg,own,{src:pkt.src,dst:pkt.dst,proto:pkt.proto,dport:pkt.dport});if(pk.glob)glob=pk.glob;}
      if(!glob&&nat.overload){const acl=cur.net?.acls?.[nat.overload.acl];if(acl&&evalAcl(acl,{src:pkt.src,dst:pkt.dst,proto:pkt.proto}).permit){const oi=own.find(i=>i.name===nat.overload!.iface||shortIf(i.name)===nat.overload!.iface||i.port===nat.overload!.iface)??eg;glob=oi.ip;}}
      if(glob){let port:number|undefined;if(!st){let t=natTable.get(nk(cur));if(!t)natTable.set(nk(cur),t=[]);const lp=(pkt.proto==='icmp'?pkt.ident:pkt.sport)??hash(pkt.src+pkt.dst)%65536;
        // PAT: keep the inside port when it is free on the global address, else allocate the next free one

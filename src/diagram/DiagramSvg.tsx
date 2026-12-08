@@ -1,0 +1,115 @@
+/* v39 Diagram view: the logical diagram itself — pure SVG (presentation attributes only, white background), drawn from the
+   render model and the placed positions. Used live (DiagramView, with its camera) and for SVG / PNG / design-package export. */
+import {Fragment,type ReactNode} from 'react';
+import {DiagramSymbolDefs,SYMBOL_BOX} from './symbols';
+import {hostPart,vlanColor,type RModel,type RLink,type REnd,type RDevice} from './model';
+import type {Pt} from './layout';
+
+export type DiagramLayers={ports:boolean;ips:'host'|'full'|'off';subnets:boolean;vlans:boolean;svis:boolean;roles:boolean;loopbacks:boolean;hosts:boolean;legend:boolean};
+export const DEFAULT_LAYERS:DiagramLayers={ports:true,ips:'host',subnets:true,vlans:true,svis:true,roles:true,loopbacks:true,hosts:true,legend:true};
+
+const FONT='Helvetica, Arial, system-ui, sans-serif',RED='#c62828',INK='#1b2327',LINE='#3a7d91';
+const tw=(s:string,px:number)=>s.length*px*.56;
+
+type Pill={id:string;link:string;end:REnd;x:number;y:number;w:number;h:number;text:string;color?:string;dim:boolean};
+
+/** Text inside an end's pill: port name, then (switch side) its VLAN role, then the interface address. */
+export function pillText(e:REnd,l:RLink,layers:DiagramLayers):{text:string;color?:string}{
+ const parts:string[]=[];if(layers.ports)parts.push(e.portName);
+ if(layers.vlans){const mode=e.mode??(l.type==='trunk'?'trunk':l.type==='access'?'access':undefined);
+  if(mode==='access'&&(e.accessVlan??l.vlan)!==undefined)parts.push(`VLAN ${e.accessVlan??l.vlan}${e.voiceVlan?` +voice ${e.voiceVlan}`:''}`);
+  else if(mode==='trunk'){const al=e.allowed??l.vlans;const nat=e.native??l.native;parts.push(`trunk ${al&&al.length?compact(al):'all'}${nat&&nat!==1?` (native ${nat})`:''}`);}}
+ if(layers.ips!=='off'&&e.ip)parts.push(layers.ips==='full'?`${e.ip}${e.prefix!==undefined?'/'+e.prefix:''}`:hostPart(e.ip,e.prefix));
+ const v=e.mode==='access'||l.type==='access'?(e.accessVlan??l.vlan):undefined;
+ return {text:parts.join(' · '),...(v!==undefined&&layers.vlans?{color:vlanColor(v)}:{})};
+}
+function compact(v:number[]):string{const s=[...new Set(v)].sort((a,b)=>a-b),out:string[]=[];for(let i=0;i<s.length;i++){let j=i;while(j+1<s.length&&s[j+1]===s[j]+1)j++;out.push(j>i+1?`${s[i]}-${s[j]}`:j===i+1?`${s[i]},${s[j]}`:`${s[i]}`);i=j;}return out.join(',');}
+/** Distance from a symbol's centre to its outline along a direction. */
+function edge(icon:RDevice['icon'],dx:number,dy:number){const b=SYMBOL_BOX[icon]??{w:22,h:22},ax=Math.abs(dx)||1e-6,ay=Math.abs(dy)||1e-6;return Math.min(b.w/ax,b.h/ay);}
+const overlap=(a:{x:number;y:number;w:number;h:number},b:{x:number;y:number;w:number;h:number},pad=2)=>Math.abs(a.x-b.x)*2<a.w+b.w+pad*2&&Math.abs(a.y-b.y)*2<a.h+b.h+pad*2;
+
+export type DiagramGeometry={pos:Map<string,Pt>;lines:Map<string,{x1:number;y1:number;x2:number;y2:number}>;pills:Pill[];bounds:{x:number;y:number;w:number;h:number}};
+
+export function geometry(m:RModel,pos:Map<string,Pt>,layers:DiagramLayers,vlan?:number):DiagramGeometry{
+ const dev=new Map(m.devices.map(d=>[d.id,d])),groups=new Map<string,RLink[]>();
+ for(const l of m.links){if(!pos.has(l.a.device)||!pos.has(l.b.device))continue;const k=[l.a.device,l.b.device].sort().join('|');(groups.get(k)??groups.set(k,[]).get(k)!).push(l);}
+ const lines=new Map<string,{x1:number;y1:number;x2:number;y2:number}>();
+ for(const ls of groups.values())ls.forEach((l,k)=>{const a=pos.get(l.a.device)!,b=pos.get(l.b.device)!,dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1,nx=-dy/len,ny=dx/len,off=(k-(ls.length-1)/2)*11;
+  lines.set(l.id,{x1:a.x+nx*off,y1:a.y+ny*off,x2:b.x+nx*off,y2:b.y+ny*off});});
+ const pills:Pill[]=[],placedR:{x:number;y:number;w:number;h:number}[]=[];
+ // device bodies and labels are obstacles too
+ for(const d of m.devices){const p=pos.get(d.id);if(!p)continue;const bx=SYMBOL_BOX[d.icon]??{w:22,h:22};placedR.push({x:p.x,y:p.y,w:bx.w*2,h:bx.h*2});placedR.push({x:p.x,y:p.y+bx.h+13,w:tw(d.name,12)+18,h:14});}
+ const ends:{l:RLink;e:REnd;from:Pt;to:Pt;len:number}[]=[];
+ for(const l of m.links){const g=lines.get(l.id);if(!g)continue;const len=Math.hypot(g.x2-g.x1,g.y2-g.y1);ends.push({l,e:l.a,from:{x:g.x1,y:g.y1},to:{x:g.x2,y:g.y2},len},{l,e:l.b,from:{x:g.x2,y:g.y2},to:{x:g.x1,y:g.y1},len});}
+ for(const {l,e,from,to,len} of ends){const t=pillText(e,l,layers);if(!t.text)continue;const d=dev.get(e.device);if(!d)continue;
+  const ux=(to.x-from.x)/(len||1),uy=(to.y-from.y)/(len||1),w=tw(t.text,10.5)+12,h=15,r0=edge(d.icon,ux,uy);
+  let dist=r0+Math.max(w,h)*.5*Math.abs(ux)+h*.5*Math.abs(uy)+6;const maxD=Math.max(dist,len*.46);let p={x:from.x+ux*dist,y:from.y+uy*dist,w,h};
+  for(let i=0;i<14&&placedR.some(o=>overlap(p,o));i++){dist=Math.min(maxD,dist+9);p={x:from.x+ux*dist,y:from.y+uy*dist,w,h};if(dist>=maxD)break;}
+  placedR.push(p);const carries=vlan===undefined||l.vlan===vlan||(l.vlans??[]).includes(vlan)||e.accessVlan===vlan;
+  pills.push({id:`${e.device}:${e.port}:${l.id}`,link:l.id,end:e,...p,text:t.text,...(t.color?{color:t.color}:{}),dim:!carries});}
+ const xs=[...pos.values()].map(p=>p.x),ys=[...pos.values()].map(p=>p.y);
+ const x0=Math.min(0,...xs)-260,x1=Math.max(0,...xs)+260,y0=Math.min(0,...ys)-110,y1=Math.max(0,...ys)+170+(layers.legend?Math.ceil(m.vlans.length/3)*18+40:0);
+ return {pos,lines,pills,bounds:{x:x0,y:y0,w:x1-x0,h:y1-y0}};
+}
+
+export function DiagramSvg({m,g,layers,vlan,selected,lit,packet,viewBox,width,height,title}:{m:RModel;g:DiagramGeometry;layers:DiagramLayers;vlan?:number;selected?:string;
+ /** cables on the traced path (drawn bold) */lit?:string[];/** simulation: the cable a packet is crossing now, and which end it left from */packet?:{cable:string;from:string;n:number};
+ viewBox?:string;width?:number|string;height?:number|string;title?:string}){
+ const {pos,lines,pills,bounds}=g,dev=new Map(m.devices.map(d=>[d.id,d])),cx=(bounds.x+bounds.w/2);
+ const inVlan=(d:RDevice)=>vlan===undefined||d.host?.vlan===vlan||d.svis.some(s=>s.vlan===vlan)||m.links.some(l=>(l.a.device===d.id||l.b.device===d.id)&&(l.vlan===vlan||(l.vlans??[]).includes(vlan)));
+ const linkOn=(l:RLink)=>vlan===undefined||l.vlan===vlan||(l.vlans??[]).includes(vlan)||l.a.accessVlan===vlan||l.b.accessVlan===vlan||(l.type==='routed'&&false);
+ const chans=new Map<string,RLink[]>();for(const l of m.links)if(l.channel)(chans.get(l.channel.key)??chans.set(l.channel.key,[]).get(l.channel.key)!).push(l);
+ const vb=viewBox??`${bounds.x} ${bounds.y} ${bounds.w} ${bounds.h}`;
+ const label=(x:number,y:number,t:string,o:{size?:number;fill?:string;weight?:number|string;anchor?:'start'|'middle'|'end';halo?:boolean}={})=><text x={x} y={y} fontFamily={FONT} fontSize={o.size??11} fill={o.fill??INK} fontWeight={o.weight??400} textAnchor={o.anchor??'middle'} {...(o.halo!==false?{stroke:'#ffffff',strokeWidth:3.2,paintOrder:'stroke',strokeLinejoin:'round'}:{})}>{t}</text>;
+ return <svg xmlns="http://www.w3.org/2000/svg" className="diagram-svg" viewBox={vb} width={width} height={height} role="img" aria-label={title??'Logical network diagram'} preserveAspectRatio="xMidYMid meet" style={{background:'#ffffff'}}>
+  <DiagramSymbolDefs/>
+  <rect x={bounds.x-2000} y={bounds.y-2000} width={bounds.w+4000} height={bounds.h+4000} fill="#ffffff"/>
+  {title&&label(bounds.x+16,bounds.y+24,title,{size:16,weight:700,anchor:'start'})}
+  {/* links */}
+  <g>{m.links.map(l=>{const ln=lines.get(l.id);if(!ln)return null;const on=linkOn(l),isLit=lit?.includes(l.id);
+   return <g key={l.id} data-link={l.id} opacity={on?1:.18}><line x1={ln.x1} y1={ln.y1} x2={ln.x2} y2={ln.y2} stroke={isLit?'#16a34a':l.up?LINE:'#c0392b'} strokeWidth={isLit?3.4:1.8} strokeDasharray={l.up?(l.type==='tunnel'||l.type==='wireless'?'6 5':undefined):'5 4'} strokeLinecap="round"><title>{`${dev.get(l.a.device)?.name} ${l.a.portName} ↔ ${dev.get(l.b.device)?.name} ${l.b.portName}${l.subnet?` · ${l.subnet}`:''}${l.up?'':' · down'}`}</title></line></g>;})}</g>
+  {/* port-channel rings */}
+  <g>{[...chans.values()].filter(ls=>ls.length>=2).map(ls=>{const ps=ls.map(l=>lines.get(l.id)).filter((x):x is NonNullable<typeof x>=>Boolean(x));if(ps.length<2)return null;
+   const mx=ps.reduce((a,p)=>a+(p.x1+p.x2)/2,0)/ps.length,my=ps.reduce((a,p)=>a+(p.y1+p.y2)/2,0)/ps.length,ang=Math.atan2(ps[0].y2-ps[0].y1,ps[0].x2-ps[0].x1)*180/Math.PI,spread=(ps.length-1)*11/2+9;
+   return <g key={ls[0].channel!.key} transform={`translate(${mx} ${my}) rotate(${ang})`}><ellipse cx={-4} cy={0} rx={6} ry={spread} fill="none" stroke="#d62828" strokeWidth="2.2"/><ellipse cx={4} cy={0} rx={6} ry={spread} fill="none" stroke="#d62828" strokeWidth="2.2"/>
+    <g transform={`rotate(${-ang})`}>{label(0,-spread-8,ls[0].channel!.label,{size:10,fill:'#d62828',weight:700})}</g></g>;})}</g>
+  {/* subnet labels at link midpoints */}
+  {layers.subnets&&<g>{m.links.map(l=>{const ln=lines.get(l.id);const s=l.subnet??(l.subnets?.length?l.subnets.join(', '):undefined);if(!ln||!s)return null;const mx=(ln.x1+ln.x2)/2,my=(ln.y1+ln.y2)/2;
+   return <g key={'s'+l.id} opacity={linkOn(l)?1:.18}>{label(mx,my+4,s,{size:12.5,fill:INK})}</g>;})}</g>}
+  {/* simulation packet */}
+  {packet&&(()=>{const l=m.links.find(x=>x.id===packet.cable),ln=l&&lines.get(l.id);if(!l||!ln)return null;const rev=packet.from===l.b.device;const d=rev?`M${ln.x2} ${ln.y2} L${ln.x1} ${ln.y1}`:`M${ln.x1} ${ln.y1} L${ln.x2} ${ln.y2}`;
+   return <g key={'pk'+packet.n}><rect x={-7} y={-5} width={14} height={10} rx={2} fill="#f59e0b" stroke="#92400e" strokeWidth="1"><animateMotion dur="0.9s" fill="freeze" path={d}/></rect></g>;})()}
+  {/* port pills */}
+  {(layers.ports||layers.ips!=='off'||layers.vlans)&&<g>{pills.map(p=><g key={p.id} data-pill={`${p.end.device}:${p.end.port}`} opacity={p.dim?.2:1} style={{cursor:'pointer'}}>
+   <rect x={p.x-p.w/2} y={p.y-p.h/2} width={p.w} height={p.h} rx={p.h/2} fill="#e9f6fa" stroke={p.color??'#2b6f8a'} strokeWidth={p.color?1.6:1.1}/>
+   <text x={p.x} y={p.y+3.6} fontFamily={FONT} fontSize={10.5} fill={INK} textAnchor="middle">{p.text}</text></g>)}</g>}
+  {/* devices */}
+  <g>{m.devices.map(d=>{const p=pos.get(d.id);if(!p)return null;const bx=SYMBOL_BOX[d.icon]??{w:22,h:22},right=p.x>=cx,side=right?1:-1,sel=selected===d.id,on=inVlan(d);
+   const lines2:ReactNode[]=[];let ly=p.y+bx.h+14;
+   lines2.push(<Fragment key="n"><path d={`M${p.x-tw(d.name,12)/2-12} ${ly-8} l6 4 l-6 4z`} fill={INK}/>{label(p.x+3,ly,d.name,{size:12,weight:700})}</Fragment>);
+   if(layers.hosts&&d.host){const h=d.host;const a=h.ip?`${h.ip}${h.prefix!==undefined?'/'+h.prefix:''}`:'no address';ly+=14;lines2.push(<Fragment key="h">{label(p.x,ly,`${h.mode==='dhcp'?'DHCP ':''}${a}`,{size:10.5,fill:h.ip?'#1d4f63':RED,weight:600})}</Fragment>);
+    if(h.gateway){ly+=13;lines2.push(<Fragment key="g">{label(p.x,ly,`gw ${h.gateway}`,{size:10.5,fill:'#1d4f63'})}</Fragment>);}
+    if(h.vlan!==undefined&&layers.vlans){ly+=13;lines2.push(<Fragment key="v">{label(p.x,ly,`VLAN ${h.vlan}${h.via?` · ${dev.get(h.via.device)?.name??h.via.device} ${h.via.portName}`:''}`,{size:10.5,fill:vlanColor(h.vlan),weight:700})}</Fragment>);}}
+   // red callouts: SVIs + loopbacks beside L3 devices, roles opposite
+   const call:string[]=[];if(layers.svis&&d.svis.length){call.push('======= SVI =======');for(const s of d.svis)call.push(`VLAN ${s.vlan}: ${s.ip}${s.vip?` · ${s.proto==='vrrp'?'VRRP':'HSRP'} VIP ${s.vip}${s.active===undefined?'':s.active?' (active)':' (standby)'}`:''}`);}
+   if(layers.loopbacks)for(const l of d.loopbacks)call.push(`${l.name}: ${l.ip}${l.prefix!==undefined?'/'+l.prefix:''}`);
+   const roles=layers.roles?[...d.roles.map(r=>r.label),...d.natPublic.map(a=>`NAT outside ${a}`)]:[];
+   const cw=Math.max(0,...call.map(t=>tw(t,12.5))),ox=p.x+side*(bx.w+16),oy=p.y-((call.length-1)*17)/2;
+   return <g key={d.id} data-dev={d.id} opacity={on?1:.25} style={{cursor:'pointer'}}>
+    {sel&&<rect x={p.x-bx.w-8} y={p.y-bx.h-8} width={bx.w*2+16} height={bx.h*2+16} rx={8} fill="none" stroke="#f59e0b" strokeWidth="2.4" strokeDasharray="5 3"/>}
+    <rect x={p.x-bx.w} y={p.y-bx.h} width={bx.w*2} height={bx.h*2} fill="#ffffff" fillOpacity={0.01}/>
+    <use href={`#dg-${d.icon}`} x={p.x-bx.w-4} y={p.y-bx.h-4} width={bx.w*2+8} height={bx.h*2+8}/>
+    {d.icon==='cloud'&&d.cloud.length>0&&label(p.x,p.y-bx.h-8,d.cloud.slice(0,2).join(' · '),{size:15,weight:700})}
+    {lines2}
+    {call.length>0&&<g>{call.map((t,i)=><Fragment key={i}>{label(right?ox:ox,oy+i*17,t,{size:12.5,fill:RED,anchor:right?'start':'end'})}</Fragment>)}</g>}
+    {roles.length>0&&<g>{roles.map((t,i)=><Fragment key={'r'+i}>{label(p.x-side*(bx.w+12),p.y-((roles.length-1)*15)/2+i*15+4,t,{size:12,fill:RED,weight:700,anchor:right?'end':'start'})}</Fragment>)}</g>}
+    {void cw}
+   </g>;})}</g>
+  {/* VLAN legend */}
+  {layers.legend&&m.vlans.length>0&&<g transform={`translate(${bounds.x+20} ${bounds.y+bounds.h-Math.ceil(m.vlans.length/3)*18-26})`}>
+   {label(0,0,'VLANs',{size:12,weight:700,anchor:'start'})}
+   {m.vlans.map((v,i)=>{const col=i%3,row=Math.floor(i/3),x=col*300,y=18+row*18,gw=v.gateways.map(gw0=>gw0.vip??gw0.ip)[0];return <g key={v.vlan}><rect x={x} y={y-9} width={12} height={12} rx={2} fill={vlanColor(v.vlan)}/>
+    {label(x+18,y+1,`VLAN ${v.vlan}${v.name?` ${v.name}`:''}${v.subnet?` · ${v.subnet}`:''}${gw?` · gw ${gw}`:''}`,{size:11,anchor:'start',halo:false})}</g>;})}
+  </g>}
+ </svg>;
+}

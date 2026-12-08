@@ -12,7 +12,7 @@ export type SdwanRule={id:number;name?:string;/** destination / source prefixes 
  mode:'manual'|'priority'|'sla'|'load-balance';members:number[];healthCheck?:string;slaIds?:number[];metric?:'latency'|'jitter'|'loss';status?:'enable'|'disable'};
 export type Sdwan={enabled:boolean;vendor?:'fortios'|'meraki'|'ios';members:SdwanMember[];healthChecks:SdwanHealthCheck[];rules:SdwanRule[];/** what traffic matching no rule does: routing table (FortiOS implicit rule = source-ip load-balance over members in the default route) */implicit?:'route'|'load-balance'};
 /** Policy-based routing (IOS `route-map` + `ip policy route-map`): `set ip next-hop verify-availability A seq track N` picks the first next hop whose track is up. */
-export type RouteMapEntry={seq:number;action:'permit'|'deny';matchAcl?:string[];setNextHop?:{ip:string;track?:number}[];setIface?:string[];setDefaultNextHop?:string[]};
+export type RouteMapEntry={seq:number;action:'permit'|'deny';matchAcl?:string[];/** `match interface X` (NAT route-maps: the exit interface) */matchInterface?:string[];setNextHop?:{ip:string;track?:number}[];setIface?:string[];setDefaultNextHop?:string[]};
 /** WAN emulation on an interface (netem-style): impairment every packet crossing it sees — for SLA labs */
 export type LinkImpair={latencyMs?:number;jitterMs?:number;lossPct?:number};
 export type IfaceCfg={
@@ -167,6 +167,8 @@ export type NetConfig={
  /** `track N interface X line-protocol` / `track N ip sla M reachability` */track?:Record<string,TrackObj>;
  sdwan?:Sdwan;
  routeMaps?:Record<string,RouteMapEntry[]>;
+ /** IOS `ip nat inside source route-map RM interface X overload` / `… list ACL pool P` rules, evaluated in order (per-egress NAT) */
+ natRules?:{routeMap?:string;acl?:string;iface?:string;pool?:string;overload?:boolean}[];
  /** `ip sla N` + `icmp-echo X [source-interface Y]` + `frequency S` (+ `ip sla schedule N start-time now life forever`) */ipSla?:Record<string,{type:'icmp-echo';target:string;source?:string;frequencyS?:number;timeoutMs?:number;thresholdMs?:number;scheduled?:boolean}>;
  /** AAA (`aaa new-model`, `aaa authentication login LIST …`, `radius server NAME / address ipv4 X / key K`, `tacacs server …`) */aaa?:{newModel:boolean;login?:Record<string,('group radius'|'group tacacs+'|'local'|'enable'|'line'|'none')[]>;radius?:{name:string;ip:string;key:string}[];tacacs?:{name:string;ip:string;key:string}[]};
  /** `line vty … login authentication LIST` */vtyAuthList?:string;

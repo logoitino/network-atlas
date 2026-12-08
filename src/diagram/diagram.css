@@ -1,0 +1,27 @@
+/* v39 Diagram view chrome (the diagram itself uses SVG presentation attributes only) */
+.dg-host{position:absolute;inset:0;z-index:7;background:#ffffff;overflow:hidden;touch-action:none;user-select:none;cursor:grab}
+.dg-host:active{cursor:grabbing}
+.dg-host > svg.diagram-svg{display:block;width:100%;height:100%}
+.dg-panel{position:absolute;z-index:3;top:10px;right:10px;width:250px;max-height:calc(100% - 20px);overflow:auto;display:grid;gap:8px;padding:10px 12px;background:rgba(255,255,255,.97);border:1px solid #d0dbe0;border-radius:10px;box-shadow:0 8px 24px rgba(15,23,42,.12);font:12.5px/1.35 system-ui,sans-serif;color:#14232b;cursor:default}
+.dg-panel header,.dg-plan header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dg-panel header button,.dg-plan header button{min-width:26px;min-height:26px;border:0;background:none;font-size:16px;cursor:pointer}
+.dg-panel fieldset{border:0;margin:0;padding:0;display:grid;gap:4px}
+.dg-panel legend{font-weight:650;margin-bottom:2px}
+.dg-panel label{display:grid;gap:2px}.dg-panel label.dg-check{display:flex;align-items:center;gap:6px}
+.dg-panel select{min-height:28px}
+.dg-actions{display:flex;flex-wrap:wrap;gap:5px}.dg-actions button{min-height:28px;padding:2px 9px;font-size:12px}
+.dg-actions button[aria-pressed=true]{background:#14232b;color:#fff}
+.dg-hint{margin:0;color:#5b6b73;font-size:11.5px}
+.dg-panel-pill{position:absolute;z-index:3;top:10px;right:10px;min-height:30px;padding:2px 12px;border:1px solid #d0dbe0;border-radius:999px;background:#fff;box-shadow:0 2px 8px rgba(15,23,42,.1)}
+.dg-plan{position:absolute;z-index:4;left:10px;bottom:10px;width:min(720px,calc(100% - 290px));max-height:46%;overflow:auto;padding:10px 12px;background:#fff;border:1px solid #d0dbe0;border-radius:10px;box-shadow:0 8px 24px rgba(15,23,42,.14);font:12px system-ui,sans-serif;cursor:default;user-select:text}
+.dg-plan h4{margin:8px 0 4px;font-size:12px}
+.dg-plan table{width:100%;border-collapse:collapse}.dg-plan th,.dg-plan td{text-align:left;padding:3px 6px;border-bottom:1px solid #eef2f4;vertical-align:top}
+.dg-plan td i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px}
+.dg-empty{position:absolute;inset:0;display:grid;place-items:center;color:#5b6b73;font:14px system-ui,sans-serif}
+@media (max-width:600px){.dg-panel{width:auto;left:10px;top:auto;bottom:10px;max-height:44%}.dg-plan{width:auto;right:10px;bottom:auto;top:10px}}
+@media print{.dg-panel,.dg-panel-pill,.dg-plan{display:none}}
+.dg-panel .dg-actions button,.dg-panel select{background:#fff;color:#14232b;border:1px solid #c9d5db;border-radius:7px}
+.dg-panel .dg-actions button:hover{background:#eef4f6}
+.dg-panel .dg-actions button[aria-pressed=true]{background:#14232b;color:#fff;border-color:#14232b}
+.dg-panel header button{color:#33454d}
+@media (min-width:601px){.dg-host.panel-open > svg.diagram-svg{width:calc(100% - 272px)!important}}
