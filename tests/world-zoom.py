@@ -12,7 +12,7 @@ Z='()=>window.__worldZoom||null'
 RIG="(window.__atlasRigs||[]).filter(x=>x.dom.isConnected&&x.dom.offsetParent!==null).at(-1)"
 def wait_for(page,expr,timeout=12000):page.wait_for_function(expr,timeout=timeout)
 with sync_playwright() as p:
- b=launch(p);page=b.new_page(viewport={'width':1440,'height':900});L=Lab(page)
+ b=launch(p);page=b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce' if os.environ.get('WZ_REDUCED') else 'no-preference');L=Lab(page)
  L.load('Campus core / access')
  page.get_by_role('button',name='World',exact=True).first.click();page.wait_for_selector('.world-view')
  auto=page.get_by_role('button',name='Turn them into sites automatically')
