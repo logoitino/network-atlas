@@ -23,7 +23,7 @@ function expectCard(c:TeachingCard|null,layer:number,re:RegExp,topic?:string){
 
 test('no change → no card',()=>{const b=base();assert.equal(explainChange(b,structuredClone(b)),null);});
 test('cables: added (with type and try-next ping) and removed',()=>{
- const b=base(),a=plug(b,'pc2','Cu1','sw1','Cu2','cat6-ethernet');const c=explainChange(b,a);expectCard(c,1,/Cable connected: Cat6/,'cabling');assert.match(c!.what,/PC2 .* ↔ SW1 GigabitEthernet1\/0\/2/);assert.equal(c!.tryNext,'Ping 10.0.10.1 from PC2');
+ const b=base(),a=plug(b,'pc2','Cu1','sw1','Cu2','cat6-ethernet');const c=explainChange(b,a);expectCard(c,1,/Cable connected: Cat6/,'cabling');assert.match(c!.what,/PC2 .* ↔ SW1 Gi1\/0\/2/);assert.equal(c!.tryNext,'Ping 10.0.10.1 from PC2');
  expectCard(explainChange(a,b),1,/Cable removed/);
  const f=board([dev('s1','switch','S1',100,100),dev('s2','switch','S2',300,100)]);expectCard(explainChange(f,plug(f,'s1','Fo1','s2','Fo1','os2-lc-lc')),1,/OS2|single-mode/i,'optics');
 });
@@ -32,7 +32,7 @@ test('hardware: power, PSU, fan, optic, shutdown/no shutdown',()=>{
  expectCard(explainChange(b,patch(b,'sw1',d=>({...d,power:false}))),1,/powered off/,'hardware');
  expectCard(explainChange(b,patch(b,'sw1',d=>({...d,psus:[true,false]}))),1,/Power supplies/,'hardware');
  expectCard(explainChange(b,patch(b,'sw1',d=>({...d,hw:{fans:[{slot:1,installed:true,failed:true}]}}))),1,/Fan/,'hardware');
- expectCard(explainChange(b,seat(b,'sw1','Fo1','LR')),1,/Transceiver changed in SW1 TenGigabitEthernet1\/1\/1/,'optics');
+ expectCard(explainChange(b,seat(b,'sw1','Fo1','LR')),1,/Transceiver changed in SW1 Te1\/1\/1/,'optics');
  const s=cli(b,'sw1',['interface GigabitEthernet1/0/1','shutdown']);expectCard(explainChange(b,s),1,/shut down/,'interfaces');expectCard(explainChange(s,cli(s,'sw1',['interface GigabitEthernet1/0/1','no shutdown'])),1,/enabled/,'interfaces');
 });
 test('Layer 2: VLAN create, access VLAN, trunk, allowed list, native, STP, EtherChannel, port security',()=>{

@@ -29,7 +29,7 @@ test('catalog names: StackPort, VC ports, BMC/LOM/OCP, PoE In, NIC1, SW/PC, WAN,
  assert.deepEqual(['Cu1','Cu2','Cu3','Fo1','Fo2'].map(p=>portDisplayName(d('server','r760'),p)),['idrac','eno1','eno2','ens3f0','ens3f1']);
  assert.equal(realPortName(d('server','r760'),'Cu3').split(' · ')[0],'eno2','no legacy override');
  assert.equal(portDisplayName(d('ap','u6-pro'),'Cu1'),'PoE In');assert.equal(portDisplayName(d('workstation','optiplex-7010t'),'Cu1'),'NIC1');
- assert.deepEqual(['Cu1','Cu2'].map(p=>portDisplayName(d('phone','cp-8841'),p)),['SW network port','PC port']);
+ assert.deepEqual(['Cu1','Cu2'].map(p=>portDisplayName(d('phone','cp-8841'),p)),['SW','PC']);assert.deepEqual(['Cu1','Cu2'].map(p=>portDisplayName(d('phone','cp-8841'),p,'long')),['SW · network port','PC · PC port']); /* printed SW / PC; the description after ' · ' */
  assert.deepEqual(['Cu1','Cu2'].map(p=>portDisplayName(d('router','archer-ax55'),p)),['WAN','LAN 1']);
  const pdu=d('power','pdu-1u-c13c19');assert.equal(portDisplayName(pdu,'Out7'),'Outlet 7');assert.equal(portDisplayName(d('switch','c9300-48p'),'Pwr1'),'PSU 1');
  assert.equal(portDisplayName(d('patch','fhd-1u-4cas'),'Mpo1'),'Cassette 1 rear');assert.equal(portDisplayName(d('patch','fhd-1u-4cas'),'Fo3','label'),'03');

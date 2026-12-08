@@ -243,22 +243,24 @@ export function showSpanningTree(b:Board,d:Device,rt?:NetRuntime,only?:number):s
  return out.length?out.join('\n'):'No spanning tree instance exists.';
 }
 
+/** the Port ID a neighbour advertises in CDP/LLDP: its interface name; an IP phone sends Port 1 (SW) / Port 2 (PC) */
+const peerPortId=(x:Device,p:string)=>x.kind==='phone'?(p==='Cu2'?'Port 2':'Port 1'):longIf(x,p);
 export function neighbors(b:Board,d:Device){
  return ports(d).map(p=>({p,st:portStat(b,d,p)})).filter(x=>x.st.neighbor).map(({p,st})=>{const nb=st.neighbor!,peer=at(b,nb.device)!;return {p,peer,peerPort:nb.port,model:pidOf(peer),cisco:/cisco|catalyst|nexus/i.test(nb.model)};});
 }
 const capOf=(x:Device)=>x.kind==='router'?'R':x.kind==='switch'?(extOf(x).ipRouting?'R S I':'S I'):x.kind==='phone'?'H P':x.kind==='ap'?'T':'H';
 export function showCdp(b:Board,d:Device,detail=false):string{
  const ns=neighbors(b,d).filter(n=>n.cisco&&discoveryOn('cdp',d,n.p,n.peer,n.peerPort));
- if(detail)return ns.map(n=>[`-------------------------`,`Device ID: ${hostLabel(n.peer)}`,'Entry address(es): ',...(ipAny(n.peer)?[`  IP address: ${ipAny(n.peer)}`]:[]),`Platform: cisco ${n.model},  Capabilities: ${capOf(n.peer).replace(/ /g,' ')}`,`Interface: ${longIf(d,n.p)},  Port ID (outgoing port): ${longIf(n.peer,n.peerPort)}`,'Holdtime : 163 sec','','Version :','Cisco IOS Software, Version 17.9.4a','','advertisement version: 2','Native VLAN: 1','Duplex: full',''].join('\n')).join('\n')+(ns.length?'':'')+`\nTotal cdp entries displayed : ${ns.length}`;
+ if(detail)return ns.map(n=>[`-------------------------`,`Device ID: ${hostLabel(n.peer)}`,'Entry address(es): ',...(ipAny(n.peer)?[`  IP address: ${ipAny(n.peer)}`]:[]),`Platform: cisco ${n.model},  Capabilities: ${capOf(n.peer).replace(/ /g,' ')}`,`Interface: ${longIf(d,n.p)},  Port ID (outgoing port): ${peerPortId(n.peer,n.peerPort)}`,'Holdtime : 163 sec','','Version :','Cisco IOS Software, Version 17.9.4a','','advertisement version: 2','Native VLAN: 1','Duplex: full',''].join('\n')).join('\n')+(ns.length?'':'')+`\nTotal cdp entries displayed : ${ns.length}`;
  return ['Capability Codes: R - Router, T - Trans Bridge, B - Source Route Bridge','                  S - Switch, H - Host, I - IGMP, r - Repeater, P - Phone, ','                  D - Remote, C - CVTA, M - Two-port Mac Relay ','','Device ID        Local Intrfce     Holdtme    Capability  Platform  Port ID',
-  ...ns.map(n=>`${hostLabel(n.peer)}\n                 ${cliName(d,n.p).padEnd(17)} 163        ${capOf(n.peer).padEnd(11)} ${n.model.slice(0,9).padEnd(9)} ${cliName(n.peer,n.peerPort)}`),'',`Total cdp entries displayed : ${ns.length}`].join('\n');
+  ...ns.map(n=>`${hostLabel(n.peer)}\n                 ${cliName(d,n.p).padEnd(17)} 163        ${capOf(n.peer).padEnd(11)} ${n.model.slice(0,9).padEnd(9)} ${peerPortId(n.peer,n.peerPort)}`),'',`Total cdp entries displayed : ${ns.length}`].join('\n');
 }
 export const ipAny=(x:Device):string|undefined=>{const n=extOf(x);return n.host?.ip??n.lease?.ip??Object.values(n.svis??{}).find(s=>s.ip)?.ip??Object.values(n.ifaces??{}).find(s=>s.ip)?.ip;};
 export function showLldp(b:Board,d:Device,detail=false):string{
  const ns=neighbors(b,d).filter(n=>discoveryOn('lldp',d,n.p,n.peer,n.peerPort));const cap=(x:Device)=>x.kind==='router'?'R':x.kind==='switch'?'B'+(extOf(x).ipRouting?',R':''):x.kind==='phone'?'B,T':x.kind==='ap'?'W':'S';
- if(detail)return ns.map(n=>['------------------------------------------------',`Local Intf: ${cliName(d,n.p)}`,`Chassis id: ${fmtMac(macFor(n.peer.id,''),'cisco')}`,`Port id: ${cliName(n.peer,n.peerPort)}`,`Port Description: ${longIf(n.peer,n.peerPort)}`,`System Name: ${hostLabel(n.peer)}`,'','System Description: ',`${n.model}`,'',`Time remaining: 101 seconds`,`System Capabilities: ${cap(n.peer)}`,`Enabled Capabilities: ${cap(n.peer)}`,'Management Addresses:',`    IP: ${ipAny(n.peer)??'not advertised'}`,'Auto Negotiation - supported, enabled',''].join('\n')).join('\n')+`\n\nTotal entries displayed: ${ns.length}`;
+ if(detail)return ns.map(n=>['------------------------------------------------',`Local Intf: ${cliName(d,n.p)}`,`Chassis id: ${fmtMac(macFor(n.peer.id,''),'cisco')}`,`Port id: ${peerPortId(n.peer,n.peerPort)}`,`Port Description: ${peerPortId(n.peer,n.peerPort)}`,`System Name: ${hostLabel(n.peer)}`,'','System Description: ',`${n.model}`,'',`Time remaining: 101 seconds`,`System Capabilities: ${cap(n.peer)}`,`Enabled Capabilities: ${cap(n.peer)}`,'Management Addresses:',`    IP: ${ipAny(n.peer)??'not advertised'}`,'Auto Negotiation - supported, enabled',''].join('\n')).join('\n')+`\n\nTotal entries displayed: ${ns.length}`;
  return ['Capability codes:','    (R) Router, (B) Bridge, (T) Telephone, (C) DOCSIS Cable Device','    (W) WLAN Access Point, (P) Repeater, (S) Station, (O) Other','','Device ID           Local Intf     Hold-time  Capability      Port ID',
-  ...ns.map(n=>`${hostLabel(n.peer).padEnd(19)} ${cliName(d,n.p).padEnd(14)} 120        ${cap(n.peer).padEnd(15)} ${cliName(n.peer,n.peerPort)}`),'',`Total entries displayed: ${ns.length}`].join('\n');
+  ...ns.map(n=>`${hostLabel(n.peer).padEnd(19)} ${cliName(d,n.p).padEnd(14)} 120        ${cap(n.peer).padEnd(15)} ${peerPortId(n.peer,n.peerPort)}`),'',`Total entries displayed: ${ns.length}`].join('\n');
 }
 
 export function showVersion(b:Board,d:Device):string{

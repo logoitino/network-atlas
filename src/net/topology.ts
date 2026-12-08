@@ -98,7 +98,7 @@ let STACK_NO=new Map<string,number>(),STACK_MASTER=new Map<string,string>();
 const stackKey=(d:Device)=>STACK_MASTER.get(d.id)??d.id;
 function ifNameRaw(d:Device,port:string):string{
  if(port==='WLAN')return d.kind==='workstation'?'Wi-Fi':'wlan0';
- if(d.kind==='phone')return port==='Cu2'?'GigabitEthernet1':'GigabitEthernet0';
+ if(d.kind==='phone')return port==='Cu2'?'Port 2':'Port 1'; /* Cisco IP phones identify their SW / PC jacks as Port 1 / Port 2 in CDP/LLDP (Port ID) */
  let n='';try{n=realPortName(d,port);}catch{n='';}
  if(n&&n.includes(' · '))n=n.split(' · ')[0]; /* jack label: the CLI name is the part before ' · ' (Serial0/1/0 · Smart Serial …) */
  if(n&&!/[\s·()]/.test(n))return n;
