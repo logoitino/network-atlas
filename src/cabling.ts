@@ -298,7 +298,7 @@ function qsaPairOk(b:Board,ends:Endpoint[]):boolean{
  return Boolean(inner&&so===inner&&!cageClass(sf.d,sf.e.port)&&((rates as number[]).includes(rate)||!rates.length));
 }
 /** PMDs that interoperate end to end (same lanes, wavelengths and modulation; the link reach is the shorter module's). */
-const INTEROP:readonly (readonly string[])[]=[['CWDM4','CWDM4-2K'],['DR1','FR1','LR1'],['DR4-400','DR4P-400','XDR4-400','DR4-BO'],['SR4','SR4-BO'],['ZR-400','ZRP-400']];
+const INTEROP:readonly (readonly string[])[]=[['CWDM4','CWDM4-2K'],['DR1','FR1','LR1'],['DR4-400','DR4P-400','XDR4-400','DR4-BO','DR4-400R'],['2xDR4-800','2xDR4-800R'],['DR8-800','DR8-800R'],['SR4','SR4-BO'],['ZR-400','ZRP-400']];
 export const interoperable=(a:string,b:string)=>a===b||INTEROP.some(g=>g.includes(a)&&g.includes(b));
 function qsfpPairProblem(x:Device,a:Endpoint,y:Device,z:Endpoint):string{
  if(x.kind==='patch'||y.kind==='patch')return ''; // structured MPO: optics are compared end to end by the engine (fiberPath)

@@ -137,7 +137,7 @@ export function portDetail(b:Board,rt:NetRuntime|undefined,devId:string,port:str
   if(!optic)transceiver={present:false,type:'Not Present',vendor:'',pn:'',sn:'',rev:''};
   else{const spec=(isQsfpOptic(optic)?QSFP_OPTICS[optic]:isSfpOptic(optic)?SFP_OPTICS[optic]:undefined) as {wavelength?:number;reachByFibre?:Record<string,number>;txMin?:number;txMax?:number;rxSens?:number}|undefined;
    const ovend=vend==='cisco'?['CISCO-FINISAR','CISCO-AVAGO','CISCO-INNOLIGHT'][hash(seed)%3]:vend==='arista'?'Arista Networks':vend==='juniper'?'JUNIPER-FINISAR':vend==='nvidia'?'Mellanox':['FINISAR CORP.','AVAGO','INNOLIGHT'][hash(seed)%3];
-   const pn=dac||aoc?media:OPTIC_PID?OPTIC_PID(deviceModelLabel(d),String(optic),rateG):fallbackPid(vend,String(optic),media); /* the module label's vendor PID (hardware layer: GLC-TE, SFP-10G-SR, QSFP-100G-CWDM4-S …) */
+   const pn=dac||aoc?media:OPTIC_PID?OPTIC_PID(deviceModelLabel(d),String(optic),rateG,d,port):fallbackPid(vend,String(optic),media); /* the module label's vendor PID (hardware layer: GLC-TE, SFP-10G-SR, QSFP-100G-CWDM4-S …) */
    const noDom=dac||aoc||optic==='T1G';const dom=st.dom;
    /* the module the hardware catalogue says is seated (Device.opticPn, else the host's own coded part) names vendor/PN and DOM thresholds */
    let cat:{brand:string;pn:string;type:string}|undefined;try{cat=slotModule(d as never,port,String(optic),panelSpec(d).brand,rateG) as typeof cat;}catch{cat=undefined;}const ct=cat?OPTIC_TYPES[cat.type]:undefined;
@@ -254,8 +254,11 @@ export function portDetailForView(d:PortDetail):unknown{
 
 /* The module label PID comes from the hardware layer (src/portView.ts opticPid, per vendor: GLC-TE, SFP-10G-SR, QSFP-100G-CWDM4-S…),
    which registers itself when the UI loads; Node tools without the UI use this built-in table. */
-let OPTIC_PID:((brand:string,optic:string,rateG:number)=>string)|undefined;
-export function registerOpticPid(f:(brand:string,optic:string,rateG:number)=>string){OPTIC_PID=f;}
+/* The hook also gets the device and slot, so a per-slot chosen part (Device.opticPn) can win; the catalogue module (slotModule)
+   is consulted first anyway, so portDetail.transceiver.pn = the chosen PN whenever one is set. */
+type PidHook=(brand:string,optic:string,rateG:number,device?:Device,slot?:string)=>string;
+let OPTIC_PID:PidHook|undefined;
+export function registerOpticPid(f:PidHook){OPTIC_PID=f;}
 function fallbackPid(v:string,o:string,media:string):string{if(v!=='cisco')return media;
  const T:Record<string,string>={T1G:'GLC-TE',T10G:'SFP-10G-T-X',LX:'GLC-LH-SMD',ZX:'GLC-ZX-SMD',SR:'SFP-10G-SR',LR:'SFP-10G-LR',ER:'SFP-10G-ER',ZR:'SFP-10G-ZR'};
  if(o==='SR'&&/25G/.test(media))return 'SFP-25G-SR-S';if(o==='LR'&&/25G/.test(media))return 'SFP-25G-LR-S';if((o==='SR'||o==='LR')&&/^1000Base/.test(media))return o==='SR'?'GLC-SX-MMD':'GLC-LH-SMD';

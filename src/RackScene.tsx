@@ -240,7 +240,10 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
     pts=[A.point.clone(),ao,...up(fa,ao,bo.x).reverse(),...run,...up(fb,bo,ao.x),bo,Bz.point.clone()];
     for(const [d,o] of [[da,ao],[db,bo]] as const)if(desk(d)&&k===0){const box=new T.Mesh(FLOOR_BOX_GEO,FLOOR_BOX_MAT);box.position.set(o.x,.006,o.z);box.raycast=()=>{};box.name=`floor box ${c.id}`;layer.add(box);}}
    route=pts.filter((p,i)=>i===0||p.distanceTo(pts[i-1])>1e-4);}
-  const curve=route?roundedPath(route,Math.max(c.type?minBendM(c.type):.02,.02)):ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++,routing.overhead):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'),c.type?minBendM(c.type):0);
+  const curve0=route?roundedPath(route,Math.max(c.type?minBendM(c.type):.02,.02)):ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++,routing.overhead):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'),c.type?minBendM(c.type):0);
+  // v42 breakout fan-out: every leg leaves the head port along one shared trunk to a moulded split boot, then fans out
+  const boHead=c.type&&BREAKOUT[c.type]?breakoutHead(board,c):undefined,boHeadIsA=Boolean(boHead&&boHead.device===c.a.device&&boHead.port===c.a.port),fanLen=(look.display?.unitsPerM??2.6)*.22;
+  const fan=boHead?fanOut(curve0,boHeadIsA,fanLen):undefined,curve=fan?.curve??curve0;
   curves.set(c.id,curve);
   // Minimum bend radius: flag a direct route that kinks tighter than the cable allows (tray routes use managed corners).
   if(!(ra&&rb)&&c.type){const mb=minBendM(c.type),mr=curveMinRadius(curve),span=worldSocket(a).point.distanceTo(worldSocket(b).point);if(span>=5*mb&&mr.radius<mb*.9){BEND_WARNINGS.set(c.id,`${CABLE_TYPES[c.type].label}: drawn bend ${Math.round(mr.radius*1000)} mm is tighter than the ${Math.round(mb*1000)} mm minimum — reroute with a larger loop.`);const mk=new T.Mesh(BEND_GEO,BEND_MAT);mk.position.copy(mr.at);mk.name=`bend warning ${c.id}`;mk.userData.bendWarning=BEND_WARNINGS.get(c.id);mk.raycast=()=>{};layer.add(mk);}else BEND_WARNINGS.delete(c.id);}
@@ -249,6 +252,10 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
    new T.MeshStandardMaterial({color:appearance.color,roughness:appearance.roughness,metalness:.05,emissive:verified?CABLE_COLORS.verified:0,emissiveIntensity:verified?.32:0,...(look.display?.mode==='ghost'?{transparent:true,opacity:GHOST_OPACITY,depthWrite:false}:{})})
   );
   if(look.display?.mode==='indicators'){cable.visible=false;cable.userData.indicatorRun=true;}
+  if(fan&&look.display?.mode!=='indicators'){const r=(cable.geometry as T.TubeGeometry).parameters.radius,bo=BREAKOUT[c.type!]!,mat=cable.material as T.MeshStandardMaterial;
+   // shared trunk (thicker, the head's own cable) + moulded split boot; every leg draws an identical copy (incremental rebuilds stay per cable)
+   const trunk=new T.Mesh(new T.TubeGeometry(new T.LineCurve3(fan.head,fan.split),6,r*(bo.legs>=8?2.1:bo.legs>=4?1.7:1.4),8,false),mat);trunk.name=`breakout trunk ${c.id}`;trunk.raycast=()=>{};trunk.userData.breakoutTrunk=true;layer.add(trunk);
+   const boot=new T.Mesh(SPLIT_BOOT_GEO,SPLIT_BOOT_MAT);boot.position.copy(fan.split).addScaledVector(fan.dir,-fanLen*.07);boot.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),fan.dir);boot.scale.set(r*(bo.legs>=8?3.6:3),fanLen*.16,r*(bo.legs>=8?3.6:3));boot.name=`breakout split boot ${c.id} ×${bo.legs}`;boot.raycast=()=>{};boot.userData.breakoutBoot=bo.legs;layer.add(boot);}
   cable.castShadow=true;cable.raycast=()=>{};cable.userData.cableId=c.id;cable.userData.curve=curve;cable.name=`cable ${c.id}`;
   if(look.mode==='status'&&!up){const m=cable.material as T.MeshStandardMaterial;m.transparent=true;m.opacity=.5;look.onDown?.(cable);}
   layer.add(cable);
@@ -307,6 +314,16 @@ export function placeOutline(g:T.Object3D,box?:T.Box3):boolean{
 export const GHOST_OPACITY=.25;
 /** bench scene units per metre (a 19-inch, 482.6 mm face is drawn ≈ 1.33 units wide) */
 const BENCH_UPM=2.75;
+/** v42: breakout fan-out — re-shape a leg's curve so it leaves the head socket along the shared trunk to the split point. */
+const SPLIT_BOOT_GEO=new T.CylinderGeometry(1,1.15,1,14,1),SPLIT_BOOT_MAT=new T.MeshStandardMaterial({color:0x22272c,roughness:.55,metalness:.08});
+function fanOut(c:T.Curve<T.Vector3>,headIsA:boolean,len:number):{curve:T.Curve<T.Vector3>;head:T.Vector3;split:T.Vector3;dir:T.Vector3}|undefined{
+ let pts=c.getSpacedPoints(48);if(!headIsA)pts=pts.reverse();const head=pts[0].clone();
+ const dir=pts[Math.min(3,pts.length-1)].clone().sub(head);if(dir.lengthSq()<1e-10)return;dir.normalize();
+ const total=pts.reduce((a,p,i)=>i?a+p.distanceTo(pts[i-1]):0,0);const L=Math.min(len,total*.3),split=head.clone().addScaledVector(dir,L);
+ const rest=pts.filter(p=>p.distanceTo(head)>L*1.35);if(rest.length<2)return;
+ let out=[head,head.clone().addScaledVector(dir,L*.5),split,...rest];if(!headIsA)out=out.reverse();
+ return {curve:new T.CatmullRomCurve3(out,false,'centripetal'),head,split,dir};
+}
 const outlineSized=(w:number,h:number,d:number)=>{const g=outlineBox(DEVICE_SELECTED);g.scale.set(w,h,d);return g;};
 function verifiedCurves(highlight:readonly string[],curves:CableCurves){
  return highlight.map(id=>curves.get(id)).filter((curve):curve is T.Curve<T.Vector3>=>Boolean(curve));

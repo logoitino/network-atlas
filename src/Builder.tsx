@@ -5,7 +5,7 @@
 const noNetCfg=(d:{kind:string;modelKey?:string})=>d.kind==='patch'||d.kind==='power'||hasFacilityPanel(d as Pick<Device,'modelKey'|'kind'>);
 import {actionPhrase,portAdminPhrase,familyOf,commandsFor} from './cli/intents';
 import {syncPowerFeeds,serviceCables,servicePort,serviceTypesFor,serviceTargets,plugService} from './service';
-import {CABLE_STYLE} from './cabling';
+import {CABLE_STYLE,BREAKOUT,breakoutHead} from './cabling';
 import {ChassisViewer} from './ChassisViewer';
 import {isReference,references,deviceModelLabel,realPortName,applianceModels,isApplianceModel,type Reference} from './references';
 import {Fragment,cloneElement,memo,useCallback,useEffect,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointerEvent,type ReactElement,useMemo} from 'react';
@@ -1538,6 +1538,22 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   return p?roundPath(p,6):null;
  }
 
+ /** v42: breakout fan-outs on the 2D map: the legs of one breakout cable leave their head port together as one thicker
+     trunk to a moulded split boot ("×4"), then fan out to their own ports (the leg paths already run from the head port). */
+ function breakoutFans(b:Board){
+  const groups=new Map<string,{head:Endpoint;legs:Cable[]}>();
+  for(const c of b.cables){if(!c.type||!BREAKOUT[c.type])continue;const h=breakoutHead(b,c);if(!h)continue;const k=`${h.device}|${h.port}`;const g=groups.get(k)??{head:h,legs:[]};g.legs.push(c);groups.set(k,g);}
+  return [...groups.values()].map(({head,legs})=>{const hd=at(b,head.device);if(!hd||!ports(hd).includes(head.port))return null;const [x0,y0]=portCoords(hd,head.port),c0=legs[0],bo=BREAKOUT[c0.type!]!;
+   // trunk direction: the first leg's first routed segment, else straight down / up towards its far end
+   const rp=routePts.get(c0.id),far=c0.a.device===head.device&&c0.a.port===head.port?c0.b:c0.a,fd=at(b,far.device),fy=fd?nodeCoords(fd)[1]:y0+40;
+   let dx=0,dy=fy>=y0?1:-1;if(rp&&rp.length>=2){const fromHead=Math.hypot(rp[0][0]-x0,rp[0][1]-y0)<2,p=fromHead?rp:[...rp].reverse(),vx=p[1][0]-p[0][0],vy=p[1][1]-p[0][1],l=Math.hypot(vx,vy)||1;dx=vx/l;dy=vy/l;}
+   const L=Math.min(18,(rp&&rp.length>=2?Math.hypot(rp[1][0]-rp[0][0],rp[1][1]-rp[0][1]):18)*.7),bx=x0+dx*L,by=y0+dy*L,col=CABLE_STYLE[c0.type!]?.color??'#334155',vert=Math.abs(dy)>=Math.abs(dx);
+   return <g key={`${head.device}|${head.port}`} className="breakout-fan" data-breakout-head={`${head.device}:${head.port}`} data-legs={legs.length} pointerEvents="none">
+    <line x1={x0} y1={y0} x2={bx} y2={by} stroke={col} strokeWidth={4.2} strokeLinecap="round"/>
+    <rect x={bx-(vert?4:6)} y={by-(vert?6:4)} width={vert?8:12} height={vert?12:8} rx={2.4} fill="#1f2937" stroke={col} strokeWidth={1}/>
+    <text x={bx+(vert?6:0)} y={by+(vert?2.5:-6)} className="breakout-count">{`×${bo.legs}${legs.length<bo.legs?` (${legs.length} used)`:''}`}</text>
+   </g>;});
+ }
  /** Label anchor for a routed cable: the middle of its channel run. */
  function cableMid(c:Cable,x1:number,y1:number,x2:number,y2:number):[number,number]{const rp=routePts.get(c.id);if(rp&&rp.length>=4&&rp[0][0]===x1&&rp[0][1]===y1){let bi=1,bl=-1;for(let k=1;k<rp.length;k++){const l=Math.abs(rp[k][0]-rp[k-1][0]);if(rp[k][1]===rp[k-1][1]&&l>bl){bl=l;bi=k;}}return [(rp[bi][0]+rp[bi-1][0])/2,rp[bi][1]];}const da=at(board,c.a.device),db=at(board,c.b.device);if(!da||!db)return [(x1+x2)/2,(y1+y2)/2];const A=routeBox(da),B=routeBox(db),ln=cableLanes.get(c.id)??{lane:0,n:1},lo=(ln.lane-(ln.n-1)/2)*5,[U,L]=A.top<=B.top?[A,B]:[B,A],gap=L.top-U.bot;return [(x1+x2)/2,gap>40?(U.bot+L.top)/2+lo:Math.max(A.bot,B.bot)+26+Math.abs(lo)+ln.lane*1.5];}
 
@@ -1610,7 +1626,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
           if(!imp)return null;const [mx,my]=cableMid(c,x1,y1,x2,y2),t=`emulated · ${impairLabel(imp)}`,ks=Math.min(mapSize.w/BASE_W,mapSize.h/BASE_H)*cam2d.zoom||1,fs=Math.max(9,Math.min(26,10/Math.max(ks,.2))),w=t.length*fs*.56+fs*1.4;
           return <g className={`impair-tag${(imp.lossPct??0)>=100?' down':''}`} pointerEvents="none"><rect x={mx-w/2} y={my-fs*1.05} width={w} height={fs*1.7} rx={fs*.85}/><text x={mx} y={my+fs*.3} textAnchor="middle" style={{fontSize:`${fs.toFixed(1)}px`}}>{t}</text></g>;})()}
         </g>;});
-       })}</>)(mapBoard);
+       })}{view!=='dc'&&breakoutFans(board)}</>)(mapBoard);
  function trayItemProps(item:LibraryItem){
   const startCoach=()=>view==='dc'?showCoach('rack',COACH_TEXT.rack.title,COACH_TEXT.rack.body,{action:'drag-to-rack'}):showCoach('device',COACH_TEXT.device.title,COACH_TEXT.device.body);
   const kbMove=(g:NonNullable<typeof ghost>,x:number,y:number)=>{const r=mapStage.current?.getBoundingClientRect();if(!r)return;const nx=Math.max(8,Math.min(r.width-8,x)),ny=Math.max(8,Math.min(r.height-8,y)),q=clientToSvg(r.left+nx,r.top+ny);setGhost({...g,x:nx,y:ny,sx:q?.x,sy:q?.y});};

@@ -2040,3 +2040,4 @@ main.builder[data-tool=pan] svg.builder-diagram.is-panning,main.builder[data-too
 .map-card-warn.err{color:#8f1d1d;background:#fdecec;border-color:#f3b4b4}
 .map-card-warn code{font-size:10.5px}
 .dnd-optics-tray .brand{display:flex;align-items:center;gap:4px;font-size:11px;color:#40545c;flex:0 0 auto}.dnd-optics-tray .brand select{font:11px system-ui;max-width:150px}
+.breakout-fan .breakout-count{font:700 6px ui-monospace,monospace;fill:#1f2937;paint-order:stroke;stroke:#fff;stroke-width:1.6px}

@@ -78,6 +78,8 @@ export const QSFP_OPTICS={
  '2xLR4-800':{standard:'800G 2 × 400G-LR4-10 (twin-port OSFP)',txMin:-2.7,txMax:4.7,rxSens:-8.2,powerW:18,connector:'2 × LC duplex',fibre:'OS2',reachByFibre:{OS2:10000},approx:true,label:'800G 2×LR4 twin-port · OSFP · 2 × LC duplex OS2 · 10 km',short:'800G 2×LR4',color:0x2f6fd6,tab:0x2563eb,cls:'OSFP',rate:800,cable:'os2-lc-lc',wavelength:1310,tx:0,lowWarn:-8.2,lowAlarm:-10.2,highWarn:4.7,lossDbPerKm:.4,reachM:10000,dom:true,source:'IEEE 802.3cu 400GBASE-LR4-10 (×2)'},
  'ZR-800':{standard:'OIF 800ZR coherent',txMin:-10,txMax:-4,rxSens:-18,powerW:28,connector:'LC duplex',fibre:'OS2',reachByFibre:{OS2:120000},approx:true,label:'800ZR coherent DWDM · OSFP · duplex LC OS2 · 80–120 km (amplified)',short:'800ZR',color:0x274ea0,tab:0xf4f4f5,cls:'OSFP',rate:800,cable:'os2-lc-lc',wavelength:1550,tx:-7,lowWarn:-16,lowAlarm:-18,highWarn:0,lossDbPerKm:.25,reachM:120000,dom:true,source:'OIF 800ZR implementation agreement'},
  'ACC800':{label:'800G OSFP active copper cable (ACC, redriver) end',short:'800G ACC',color:0xc3cad0,tab:0x1f2a33,cls:'OSFP',rate:800,cable:'osfp-dac',wavelength:0,tx:0,lowWarn:0,lowAlarm:0,highWarn:0,lossDbPerKm:0,reachM:4,dom:false,approx:true,source:'NVIDIA LinkX 800G OSFP ACC (MCA4J80) product brief'},
+ '2xDR4-800R':{standard:'800G 2×400G-DR4 (twin-port OSFP-RHS flat top, NIC side)',txMin:-2.9,txMax:4,rxSens:-5.9,powerW:17,connector:'2 × MPO-12 APC',fibre:'OS2',reachByFibre:{OS2:500},approx:true,label:'800G 2×DR4 twin-port · OSFP-RHS flat top (ConnectX-8) · 2 × MPO-12 APC OS2 · 500 m',short:'800G 2×DR4 RHS',color:0x2e6ccc,tab:0xc99a00,cls:'OSFP-RHS',rate:800,cable:'mpo12-os2',wavelength:1311,tx:1,lowWarn:-6.4,lowAlarm:-8.4,highWarn:4,lossDbPerKm:.5,reachM:500,dom:true,source:'NVIDIA LinkX 800G OSFP-RHS twin-port 2×DR4 (flat top) product brief'},
+ 'DR8-800R':{standard:'800GBASE-DR8 (OSFP-RHS flat top, NIC side)',txMin:-2.9,txMax:4,rxSens:-5.9,powerW:16,connector:'MPO-16 APC (lab cable: MPO-12 APC trunk)',fibre:'OS2',reachByFibre:{OS2:500},approx:true,label:'800G-DR8 · OSFP-RHS flat top (ConnectX-8) · MPO-16 APC OS2 · 500 m',short:'800G DR8 RHS',color:0x2e6ccc,tab:0xc99a00,cls:'OSFP-RHS',rate:800,cable:'mpo12-os2',wavelength:1311,tx:1,lowWarn:-6.4,lowAlarm:-8.4,highWarn:4,lossDbPerKm:.5,reachM:500,dom:true,source:'NVIDIA LinkX 800G OSFP-RHS DR8 (flat top) product brief'},
  '4WDM40':{standard:'100G-4WDM-40 (MSA)',txMin:-2,txMax:4.5,rxSens:-19,powerW:5,connector:'LC duplex',fibre:'OS2',reachByFibre:{OS2:40000},approx:true,label:'100G-4WDM-40 · QSFP28 · duplex LC OS2 · 40 km (RS-FEC)',short:'100G 4WDM-40',color:0x2f5fc0,tab:0xdc2626,cls:'QSFP28',rate:100,cable:'os2-lc-lc',wavelength:1310,tx:1,lowWarn:-19,lowAlarm:-21,highWarn:4.5,lossDbPerKm:.4,reachM:40000,dom:true,source:'100G 4WDM MSA 4WDM-40'},
 } as const satisfies Record<string,QsfpSpec>;
 export type QsfpOptic=keyof typeof QSFP_OPTICS;
@@ -87,7 +89,7 @@ export const qsaInner=(o:string):'SR'|'LR'|undefined=>(QSFP_OPTICS as Record<str
 export const isQsfpOptic=(v:unknown):v is QsfpOptic=>typeof v==='string'&&Object.hasOwn(QSFP_OPTICS,v);
 export const opticFitsCage=(o:QsfpOptic,cls:CageClass)=>osfpFamily(QSFP_OPTICS[o].cls)===osfpFamily(cls)&&CAGE_ACCEPTS[cls].includes(QSFP_OPTICS[o].cls)&&QSFP_OPTICS[o].rate<=CAGE_RATE[cls];
 /** What a technician seats by default in an empty cage of this class (Meta's OCP duplex-LC optics). */
-export const DEFAULT_CAGE_OPTIC:Record<CageClass,QsfpOptic>={'QSFP+':'SR4-40',QSFP28:'CWDM4',QSFP56:'FR4-200',QSFP112:'SR4-400','QSFP-DD':'FR4-400','QSFP-DD800':'SR8-800',OSFP:'2xDR4-800','OSFP-RHS':'DR4-400R',OSFP1600:'2xDR4-800'};
+export const DEFAULT_CAGE_OPTIC:Record<CageClass,QsfpOptic>={'QSFP+':'SR4-40',QSFP28:'CWDM4',QSFP56:'FR4-200',QSFP112:'SR4-400','QSFP-DD':'FR4-400','QSFP-DD800':'SR8-800',OSFP:'2xDR4-800','OSFP-RHS':'2xDR4-800R',OSFP1600:'2xDR4-800'};
 /** Cable types that only plug into QSFP-family cages (MPO trunks, DAC, AOC). */
 export const QSFP_ONLY_CABLES=new Set<CableType>(['qsfpp-dac','qsfpdd-aec','osfp-aec','mpo12-om5','mpo24-om4','osfp-dac','mpo16-om4','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2']);
 /** Optics for one cage and cable type, fastest first. */
@@ -168,3 +170,8 @@ export const PULL_TAB:Record<OpticVendor,Record<string,{hex:string;name:string}>
 /** Optic pull-tab/bail colour convention of the host switch's vendor (one source for 2D, 3D and the inspector). */
 export const opticVendor=(brand:string):OpticVendor=>{const b=brand.toLowerCase();return /cisco/.test(b)?'cisco':/arista/.test(b)?'arista':/juniper/.test(b)?'juniper':/nvidia|mellanox/.test(b)?'nvidia':'generic';};
 export function pullTabColour(optic:string,vendor:OpticVendor='generic'):{hex:string;name:string}{const f=TAB_FAMILY(optic);return (PULL_TAB[vendor]??PULL_TAB.generic)[f]??PULL_TAB.generic[f]??PULL_TAB.generic.other;}
+
+/** Flat-top (OSFP-RHS, riding heat sink) twin of a finned OSFP module: NIC cages such as ConnectX-7/8 take only these. */
+export const RHS_VARIANT:Readonly<Record<string,QsfpOptic>>={'2xDR4-800':'2xDR4-800R','DR8-800':'DR8-800R','DR4-400':'DR4-400R'};
+/** The module kind that fits a cage: a finned OSFP kind becomes its flat-top twin in an OSFP-RHS cage. */
+export const opticForCage=(o:QsfpOptic,cls:CageClass|undefined):QsfpOptic=>cls==='OSFP-RHS'&&RHS_VARIANT[o]?RHS_VARIANT[o]:o;

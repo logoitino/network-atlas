@@ -5,6 +5,8 @@
    addressing is illustrative. */
 import {blank,CABLE_TYPES,key,ports,type Board,type Cable,type CableType,type Device,type Rack} from './board.ts';
 import {seatCabledOptics} from './opticsSeat.ts';
+import {isQsfpOptic,opticForCage} from './optics.ts';
+import {cageClass} from './cabling.ts';
 import {panelSpec} from './panels.ts';
 import {cableLabelFor} from './learn/procedures.ts';
 import {ifName} from './net/topology.ts';
@@ -16,7 +18,8 @@ const SITE='lab1';
 type Opts=Partial<Device>&{modelKey:ApplianceModel};
 const dev=(kind:Device['kind'],name:string,x:number,y:number,o:Opts):Device=>({id:key(),kind,name,x,y,power:true,vlan:1,rack:'',unit:1,disabled:[],...o});
 const wire=(a:Device,p:string,z:Device,q:string,type:CableType):Cable=>({id:key(),a:{device:a.id,port:p},b:{device:z.id,port:q},media:CABLE_TYPES[type].media,type});
-const seat=(d:Device,port:string,optic:OpticKind)=>{d.optics={...d.optics,[port]:optic};};
+/* a finned OSFP kind seated in a flat-top OSFP-RHS NIC cage (ConnectX-8) becomes its RHS twin */
+const seat=(d:Device,port:string,optic:OpticKind)=>{const k=isQsfpOptic(optic)?opticForCage(optic,cageClass(d,port)):optic;d.optics={...d.optics,[port]:k};};
 const P2P='255.255.255.254',LAN='255.255.255.0';
 
 /** 2 ORv3 server racks (RSW + 3 Yosemite V3 sleds + power shelf + BBU each) and a 19-inch network rack with 4 Minipack2 FSWs. */

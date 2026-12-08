@@ -271,7 +271,7 @@ function canRetype(b:Board,cableId:string,to:CableType):boolean{
     Keys not listed (new optics) rank after every listed one, never ahead. */
 export const OPTIC_ORDER:readonly string[]=['DAC','DAC100','DAC200','DAC400','DAC800','ACC800','AOC100',
  'SR','BIDI40','BIDI100','SR4','SR4-200','SR4-400','SR42-400','SR8-400','SR8-800','2xSR4-800',
- 'DR1','PSM4','CWDM4','DR4-200','DR4-400','DR4-400R','2xDR4-800','DR8-800','DR8-1600',
+ 'DR1','PSM4','CWDM4','DR4-200','DR4-400','DR4-400R','2xDR4-800','2xDR4-800R','DR8-800','DR8-800R','DR8-1600',
  'FR1','CWDM4-2K','FR4-200','FR4-400','2xFR4-400','DR4P-400','XDR4-400','FR8-800','2xFR4-800',
  'LR','LX','LR4','LR4-400','2xLR4-800',
  'ER','ER4L','4WDM40','ZX','ZR','ZR4','ZR-400','ZR-800',
