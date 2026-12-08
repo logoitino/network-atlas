@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fromBuildSteps,fromExercise,fromActivity,fromBringup,fromProcedure,initProgress,tickProgress,assistStep,assistRest,careerScore,failCheck,credit,currentStep,toBuildSteps,stepsFor,phaseTitle,PHASE_TITLES,type HowTo} from '../src/learn/howto.ts';
-import {HOWTO_META,buildHowTo,howToCards,filterCards,HOWTO_VENDORS} from '../src/learn/howtos.ts';
+import {HOWTO_META,buildHowTo,howToCards,filterCards,HOWTO_VENDORS,sdwanSteps,variantFor} from '../src/learn/howtos.ts';
+import {make,ports} from '../src/board.ts';
+import {initialCli,runLiveCli} from '../src/manage.ts';
+import {cliName} from '../src/cli/common.ts';
+import {learnerWifi} from '../src/net/wifiClient.ts';
 import {dcHowTo,expertIssues,spaceName,dewPointC} from '../src/learn/dcGuide.ts';
 import {SCENARIO_IDS,planScenario,type ScenarioId} from '../src/planner/index.ts';
 import {EXERCISES} from '../src/exercises/index.ts';
@@ -107,4 +111,31 @@ test('phase titles: every planner, DC and how-to phase id has a human title; unk
  for(const id of ['burnin','failover','acceptance','handover','survey','receiving','certify','inspect','label','save','size','spaces','structure','cooling','fire','security','network','install','bringup','cx','real-gear'])assert.ok(PHASE_TITLES[id],id);
  assert.equal(phaseTitle('burnin'),'Burn-in');assert.equal(phaseTitle('bringup-3'),'Bring-up stage 3');assert.equal(phaseTitle('my_new-phase'),'My new phase');
  for(const id of ['home','small-office'] as ScenarioId[])for(const ph of buildHowTo(id,'expert').phases)assert.notEqual(ph.title,ph.id,`${id}: ${ph.id}`);
+});
+
+for(const id of ['small-office','campus'] as ScenarioId[])test(`QA P0-1: "Do the rest" in the ${id} how-to types every device-setup step and every check ticks (nothing credited to the learner)`,()=>{
+ const h=buildHowTo(id,'expert');let b=h.start!();try{b=learnerWifi(b);}catch{/* keep */}
+ assert.ok(h.steps.filter(s=>s.do.cli&&!['verify','acceptance'].includes(s.phase)).every(s=>s.apply),'every typed setup step can be done for you');assert.ok(h.steps.filter(s=>['verify','acceptance'].includes(s.phase)&&s.do.cli).every(s=>s.check),'every verify step has a check');
+ const r=assistRest(h,initProgress(h,b),b);
+ assert.deepEqual(h.steps.filter(s=>!r.progress.done.has(s.id)&&!s.realGear&&!s.extra).map(s=>`${s.title}: ${s.check?.(r.board).detail??'no check'}`),[]);
+ assert.equal(credit(h,r.progress).mine,0);
+});
+
+test('SD-WAN variants: FortiGate gets a typed config system sdwan step, Meraki MX a dashboard step; both tick from net.sdwan',()=>{
+ assert.equal(variantFor('sdwan-branch','Fortinet'),'fortinet');assert.equal(variantFor('sdwan-branch','Meraki'),'meraki');assert.equal(variantFor('home','Fortinet'),undefined);
+ const f={...make('firewall',0),id:'br1',name:'BR1-FW',modelKey:'fortigate-100f'} as never as import('../src/board.ts').Device,m={...make('router',1),id:'br2',name:'BR2-MX',modelKey:'mx68'} as never as import('../src/board.ts').Device;
+ const P=ports(f).map(p=>cliName(f,p));let b={version:1,devices:[f,m],racks:[],cables:[]} as unknown as Board,ses=initialCli;const rt=createNetRuntime();
+ const run=(id:string,ls:string[])=>{const e:string[]=[];for(const l of ls){const r=runLiveCli(b,id,ses,l,rt);b=r.board;ses=r.session;if(/fail|parse error|not found|Unknown|Invalid/i.test(r.output))e.push(`${l} => ${r.output.slice(0,80)}`);}return e;};
+ assert.deepEqual(run('br1',['config system interface',`edit "${P[0]}"`,'set ip 203.0.113.2 255.255.255.252','next',`edit "${P[1]}"`,'set ip 203.0.113.6 255.255.255.252','next','end','config vpn ipsec phase1-interface',
+  'edit "HUB-A"',`set interface "${P[0]}"`,'set remote-gw 198.51.100.2','set psksecret Str0ng!Lab','next','edit "HUB-B"',`set interface "${P[1]}"`,'set remote-gw 198.51.100.6','set psksecret Str0ng!Lab','next','end']),[]);
+ const st=sdwanSteps(b);assert.equal(st.length,2);const [fs,ms]=st.map(x=>x.step);
+ assert.equal(fs.check!(b).ok,false);ses=initialCli;assert.deepEqual(run('br1',fs.do.cli!.lines),[],'every FortiOS line accepted');assert.ok(fs.check!(b).ok,fs.check!(b).detail);
+ assert.equal(ms.check!(b).ok,false);assert.ok(ms.do.ui!.some(l=>/Security & SD-WAN/.test(l)));b=ms.apply!(b);assert.ok(ms.check!(b).ok);
+ for(const v of ['cisco','fortinet','meraki'] as const){const h=buildHowTo('sdwan-branch','expert',{vendor:v});assert.ok(h.steps.filter(x=>x.realGear).every(x=>v==='cisco'?/Catalyst SD-WAN/.test(x.title):true),v);assert.match(h.id,new RegExp(v));}
+});
+
+test('DC guide shows enterprise names next to TIA-942 ones (MDA = MDF, HDA = IDF)',()=>{
+ const {board,siteId}=addDcSite(empty(),'DC1');const h=dcHowTo(board,siteId,'expert');const t=h.steps.map(s=>s.title).join(' | ');
+ assert.match(t,/MDA \(MDF/);assert.match(t,/HDA \(IDF/);
+ const md=h.steps.find(s=>s.id==='dc:mda-hda')!;assert.match(md.check!(board).detail,/MDA \(MDF-1\)/);
 });

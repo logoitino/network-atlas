@@ -11,6 +11,10 @@ import {deviceModelLabel} from '../references.ts';
 import {deviceRole} from '../roles.ts';
 import {ports} from '../board.ts';
 import {portDisplayName} from '../portNames.ts';
+import {typeGuideStep,pingReached} from '../ui/guideRunner.ts';
+import type {CliSession} from '../cli/ios.ts';
+import type {BuildStep} from '../planner/guide.ts';
+import {createNetRuntime} from '../net/engine.ts';
 import {fromBuildSteps,phaseTitle,type GuideStep,type HowTo,type GuideMode,type GuideTarget} from './howto.ts';
 
 export type HowToLevel='beginner'|'intermediate'|'expert';
@@ -140,7 +144,8 @@ export function buildHowTo(id:ScenarioId,mode:GuideMode='simple',o:{vendor?:HowT
  const info=scenarioInfo(id),meta=howToMeta(id);if(!info||!meta)throw new Error(`Unknown how-to ${id}`);
  const ov=o.vendor?{vendor:o.vendor} as never:{};
  const target=planScenario(id,ov),start=planScenario(id,ov,{unconfigured:true});
- const steps:GuideStep[]=fromBuildSteps(start.buildGuide??[],`${id}:`).map(s=>({...enrich(s,target.board),source:'howto' as const,...(s.extra?{expertOnly:true}:{})}));
+ const bsteps=start.buildGuide??[],sessions=new Map<string,CliSession>();
+ const steps:GuideStep[]=fromBuildSteps(bsteps,`${id}:`).map((s,i)=>typed({...enrich(s,target.board),source:'howto' as const,...(s.extra?{expertOnly:true}:{})},bsteps[i],i,sessions));
 
  // SD-WAN on the branch edges the variant actually built: a real, checked step (FortiOS CLI / Meraki dashboard)
  const sd=id==='sdwan-branch'?sdwanSteps(target.board):[];
@@ -196,4 +201,18 @@ export function sdwanSteps(b:Board):{covers:string;step:GuideStep}[]{
      rules:[{id:1,name:'VoIP',app:['voice'],mode:'sla',members:[1,2],healthCheck:'meraki-uplink',slaIds:[1]}]} as never}})}),
     hints:[`${d.name} has no CLI: Config tab → Security & SD-WAN.`,`Uplinks: WAN 1 = ${n1}, WAN 2 = ${n2}; add a VoIP flow preference with failover on poor performance.`]}});}}
  return out;
+}
+
+// ------------------------------------------------------------------------------------------------ typed steps
+const VERIFY_FAIL=/timed out|unreachable|prohibited|filtered|General failure|transmit failed|% ?Invalid|not found|0 received|100% (packet )?loss|Lost = 4|could not|failed/i;
+/** Make a planner step self-sufficient in the guide: device-setup steps type their lines into the device's own console /
+    shell for "Do it for me" (one session per device, as a person would); verify / acceptance steps run their command on
+    demand and pass on the expected outcome (a "… blocked" step passes when the probe fails). */
+export function typed(g:GuideStep,s:BuildStep|undefined,i:number,sessions:Map<string,CliSession>):GuideStep{
+ if(!s||!s.cli?.length||!s.device||g.apply)return g;
+ if(s.phase==='verify'||s.phase==='acceptance'){if(g.check)return g;
+  return {...g,onDemand:true,check:(b:Board)=>{let all='';try{all=typeGuideStep(b,s,i,createNetRuntime(),new Map()).log.map(l=>`${l.line}\n${l.output}`).join('\n');}catch(e){return {ok:false,detail:(e as Error).message};}
+   const failed=/ping/i.test(s.cli![0])?!pingReached(all):VERIFY_FAIL.test(all),blocked=/timed out|U\.U|unreachable|blocked/i.test(s.verify??'')||/blocked/i.test(s.title),ok=blocked?failed:!failed;
+   return {ok,detail:ok?`Verified${s.verify?` — expected ${s.verify}`:''}.`:`Not working yet: ${all.trim().split('\n').filter(Boolean).slice(-2).join(' · ')||'no output'}`};}};}
+ return {...g,apply:(b:Board)=>{try{return typeGuideStep(b,s,i,createNetRuntime(),sessions).board;}catch{return b;}}};
 }

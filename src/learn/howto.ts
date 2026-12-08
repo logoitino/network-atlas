@@ -38,6 +38,7 @@ export type GuideStep={id:string;phase:string;title:string;why:string;
  realGear?:boolean;
  /** Optional pro-install extra (collapsed group). */extra?:boolean;
  /** Plug-and-play gear: the only action is to confirm it is plugged in. */plugIn?:boolean;
+ /** Run the check only when asked (Check, "Do it for me", "Do the rest") — verify pings are too costly for every board change. */onDemand?:boolean;
  /** Expected outcome shown under the step ("Replies from 8.8.8.8"). */expect?:string;
  /** Shown only in expert mode. */expertOnly?:boolean;
  glosses?:GlossEntry[];
@@ -113,21 +114,21 @@ const replaced=(sig:string,b:Board)=>{const old=sig?sig.split(','):[];if(!old.le
 const safe=(s:GuideStep,b:Board):GuideCheck|undefined=>{if(!s.check)return;try{return s.check(b);}catch(e){return {ok:false,detail:(e as Error).message};}};
 /** Start a guide on a board: steps the board already satisfies are done but **not credited** to the learner (pre). */
 export function initProgress(h:Pick<HowTo,'steps'>,b:Board):GuideProgress{
- const pre=new Set(h.steps.filter(s=>!s.realGear&&safe(s,b)?.ok).map(s=>s.id));
+ const pre=new Set(h.steps.filter(s=>!s.realGear&&!s.onDemand&&safe(s,b)?.ok).map(s=>s.id));
  return {done:new Set(pre),pre,assisted:new Set(),hint:{},fails:{},sig:boardSig(b)};
 }
 /** Re-check every step against the board (steps the learner did anywhere — CLI, Desktop, drag — tick themselves). */
 export function tickProgress(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board):GuideProgress{
  // the guide opened before its build replaced the board (or on a different build): nothing done yet → re-baseline
  if(p.sig!==undefined&&p.sig!==boardSig(b)&&!p.assisted.size&&[...p.done].every(id=>p.pre.has(id))&&replaced(p.sig,b))return initProgress(h,b);
- const done=new Set(p.done);let changed=false;for(const s of h.steps){if(done.has(s.id)||s.realGear)continue;if(safe(s,b)?.ok){done.add(s.id);changed=true;}}
+ const done=new Set(p.done);let changed=false;for(const s of h.steps){if(done.has(s.id)||s.realGear||s.onDemand)continue;if(safe(s,b)?.ok){done.add(s.id);changed=true;}}
  return changed?{...p,done}:p;
 }
 /** "Do it for me" on one step: applies it, marks it done and assisted. */
 export function assistStep(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board,id:string):{board:Board;progress:GuideProgress}{
  const s=h.steps.find(x=>x.id===id);if(!s?.apply)return {board:b,progress:p};const nb=s.apply(b);
  // everything the app's change satisfied is the app's work too (a step's apply often completes later steps as a side effect)
- const side=h.steps.filter(x=>x.id!==id&&!p.done.has(x.id)&&!x.realGear&&safe(x,nb)?.ok).map(x=>x.id);
+ const side=h.steps.filter(x=>x.id!==id&&!p.done.has(x.id)&&!x.realGear&&!x.onDemand&&safe(x,nb)?.ok).map(x=>x.id);
  return {board:nb,progress:{...p,done:new Set([...p.done,id,...side]),assisted:new Set([...p.assisted,id,...side])}};
 }
 /** Manual tick (documentation / real-gear / plug-in steps). */
@@ -164,7 +165,7 @@ export function toBuildSteps(h:Pick<HowTo,'steps'>,b:Board,mode:GuideMode='simpl
 /** Run every remaining "Do it for me" step (the app's work: all newly satisfied steps are assisted). */
 export function assistRest(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board):{board:Board;progress:GuideProgress}{
  // apply in order (no per-step side-effect scan: one scan at the end attributes everything newly satisfied to the app)
- let board=b,pr=p;const did:string[]=[];for(const s of h.steps){if(pr.done.has(s.id)||!s.apply||s.extra||s.realGear)continue;board=s.apply(board);did.push(s.id);}
+ let board=b,pr=p;const did:string[]=[];for(const s of h.steps){if(pr.done.has(s.id)||!s.apply||s.extra||s.realGear||s.onDemand)continue;board=s.apply(board);did.push(s.id);}
  pr={...pr,done:new Set([...pr.done,...did]),assisted:new Set([...pr.assisted,...did])};
  const side=h.steps.filter(x=>!pr.done.has(x.id)&&!x.realGear&&safe(x,board)?.ok).map(x=>x.id);
  return {board,progress:{...pr,done:new Set([...pr.done,...side]),assisted:new Set([...pr.assisted,...side])}};
