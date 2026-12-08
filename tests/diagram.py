@@ -38,6 +38,17 @@ def main():
         boxes = pg.evaluate("[...document.querySelectorAll('svg.diagram-svg [data-pill] rect')].map(r=>{const b=r.getBoundingClientRect();return [b.left,b.top,b.right,b.bottom]})")
         hits = sum(1 for i in range(len(boxes)) for j in range(i + 1, len(boxes)) if boxes[i][0] < boxes[j][2] - 1 and boxes[j][0] < boxes[i][2] - 1 and boxes[i][1] < boxes[j][3] - 1 and boxes[j][1] < boxes[i][3] - 1)
         assert hits <= len(boxes) // 10, f'{hits} overlapping pills of {len(boxes)}'
+        # v39 QA: link labels never sit on each other; trunks say their native VLAN
+        mids = pg.evaluate("[...document.querySelectorAll('svg.diagram-svg [data-mid] text')].map(t=>{const r=t.getBoundingClientRect(),k=r.height*.18;return [r.left+1,r.top+k,r.right-1,r.bottom-k]})")
+        clash = sum(1 for i in range(len(mids)) for j in range(i + 1, len(mids)) if mids[i][0] < mids[j][2] and mids[j][0] < mids[i][2] and mids[i][1] < mids[j][3] and mids[j][1] < mids[i][3])
+        assert clash == 0, f'{clash} stacked link labels'
+        assert 'native 1' in text, 'trunk native VLAN'
+        assert pg.evaluate("[...document.querySelectorAll('svg.diagram-svg [data-mid=subnet] text')].map(t=>t.textContent)").count('3.3.3.0/24') == 1
+        # browser print shows only the diagram
+        pg.emulate_media(media='print'); pg.wait_for_timeout(200)
+        assert pg.evaluate("getComputedStyle(document.querySelector('[role=menubar]')).visibility") == 'hidden'
+        assert pg.evaluate("getComputedStyle(document.querySelector('svg.diagram-svg')).visibility") == 'visible'
+        pg.emulate_media(media='screen')
         pg.screenshot(path=str(ART / 'atlas-v39-diagram.png'))
         # full interface IPs toggle
         pg.get_by_label('Interface IPs').select_option('full'); pg.wait_for_timeout(300)
@@ -71,6 +82,28 @@ def main():
         with pg.expect_download() as d3: pg.get_by_role('button', name=re.compile('Download design pack')).click()
         names = zipfile.ZipFile(io.BytesIO(Path(d3.value.path()).read_bytes())).namelist(); assert 'diagram.svg' in names, names
         pg.keyboard.press('Escape')
+        # an SVI whose VLAN is gone draws grey and says "down"
+        pg.evaluate("(()=>{const k='network-atlas-builder-v1',b=JSON.parse(localStorage.getItem(k));const d=b.devices.find(x=>x.name==='A-SW1');delete (d.net??d.config).vlans['99'];localStorage.setItem(k,JSON.stringify(b));})()")
+        pg.reload(); pg.wait_for_timeout(1500)
+        if pg.get_by_label('Workspace view', exact=True).input_value() != 'diagram': pg.get_by_label('Workspace view', exact=True).select_option('diagram'); pg.wait_for_timeout(800)
+        assert pg.evaluate("[...document.querySelectorAll('svg.diagram-svg text')].some(t=>/^VLAN 99: 192\\.168\\.99\\.11 \\(down\\)$/.test(t.textContent)&&t.getAttribute('fill')==='#8a979d')"), 'down SVI greyed'
+        # large DC build: identical devices fold into grouped nodes; zoomed out, port pills give way (LOD)
+        L.load('GB300 AI pod · 144 GPUs'); pg.wait_for_timeout(1500)
+        if pg.get_by_label('Workspace view', exact=True).input_value() != 'diagram': pg.get_by_label('Workspace view', exact=True).select_option('diagram')
+        pg.wait_for_timeout(1200)
+        n = pg.locator('svg.diagram-svg [data-dev]').count(); assert 8 <= n <= 24, n
+        assert pg.evaluate("[...document.querySelectorAll('svg.diagram-svg text')].some(t=>/^9 × compute tray$/.test(t.textContent))")
+        host = pg.locator('.dg-host').bounding_box()
+        for _ in range(6): pg.mouse.move(host['x'] + 500, host['y'] + 300); pg.mouse.wheel(0, 400); pg.wait_for_timeout(60)
+        pg.wait_for_timeout(600); assert pg.locator('svg.diagram-svg [data-pill]').count() == 0, 'LOD hides pills when zoomed out'
+        # phone: options start closed, the diagram has the screen
+        p2 = b.new_page(viewport={'width': 1000, 'height': 844}); L2 = Lab(p2); p2.set_default_timeout(8000)
+        L2.load('Inter-VLAN routing'); p2.wait_for_timeout(500); p2.get_by_label('Workspace view', exact=True).select_option('diagram')
+        p2.set_viewport_size({'width': 390, 'height': 844}); p2.reload(); p2.wait_for_timeout(1500)
+        expect(p2.get_by_role('button', name='Diagram options')).to_be_visible(); expect(p2.locator('.dg-panel')).to_have_count(0)
+        assert p2.evaluate("getComputedStyle(document.querySelector('.tool-rail')||document.body).display") in ('none', 'block')
+        p2.get_by_role('button', name='Diagram options').click(); expect(p2.locator('.dg-panel')).to_be_visible()
+        p2.close()
         # back to the 2D map
         L.menu('View', '2D map'); pg.wait_for_timeout(300); expect(pg.locator('svg.diagram-svg')).to_have_count(0)
         assert not L.errors, L.errors

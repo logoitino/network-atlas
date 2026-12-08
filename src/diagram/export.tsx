@@ -3,9 +3,9 @@ import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import type {Board} from '../board';
 import type {NetRuntime} from '../net/types';
-import {buildModel} from './model';
+import {buildModel,groupSimilar} from './model';
 import {autoLayout,placed} from './layout';
-import {DiagramSvg,geometry,DEFAULT_LAYERS,type DiagramLayers} from './DiagramSvg';
+import {DiagramSvg,geometry,footprint,DEFAULT_LAYERS,type DiagramLayers} from './DiagramSvg';
 
 /** Serialise a rendered diagram <svg> as a standalone SVG document (inline symbols, white background, real size). */
 export function svgDocument(svg:SVGSVGElement,opts:{title?:string}={}):string{
@@ -25,9 +25,9 @@ export async function svgToPng(svgText:string,scale=2):Promise<Blob>{
  finally{URL.revokeObjectURL(url);}
 }
 /** Render the board's diagram offscreen (auto layout + the learner's manual positions) and return the SVG document. */
-export function renderDiagramSvg(b:Board,o:{rt?:NetRuntime;layers?:DiagramLayers;title?:string}={}):string|undefined{
- if(typeof document==='undefined')return;const m=buildModel(b,o.rt);if(!m.devices.length)return;
- const layers=o.layers??DEFAULT_LAYERS,pos=placed(autoLayout({devices:m.devices as never,links:m.links as never,tiers:m.tiers}),b.diagramLayout),g=geometry(m,pos,layers);
+export function renderDiagramSvg(b:Board,o:{rt?:NetRuntime;layers?:DiagramLayers;title?:string;/** fold identical devices (default: above 40 devices) */group?:boolean}={}):string|undefined{
+ if(typeof document==='undefined')return;const m0=buildModel(b,o.rt);if(!m0.devices.length)return;const m=(o.group??m0.devices.length>40)?groupSimilar(m0):m0;
+ const layers=o.layers??DEFAULT_LAYERS,pos=placed(autoLayout({devices:m.devices as never,links:m.links as never,tiers:m.tiers},id=>{const d=m.devices.find(x=>x.id===id);return d?footprint(d,layers,i=>m.devices.find(x=>x.id===i)?.name??i):0;}),b.diagramLayout),g=geometry(m,pos,layers);
  const host=document.createElement('div');host.style.cssText='position:fixed;left:-99999px;top:0;width:10px;height:10px;overflow:hidden';document.body.appendChild(host);
  const root=createRoot(host);try{flushSync(()=>root.render(<DiagramSvg m={m} g={g} layers={layers} title={o.title}/>));const svg=host.querySelector('svg');return svg?svgDocument(svg,{title:o.title}):undefined;}
  finally{root.unmount();host.remove();}

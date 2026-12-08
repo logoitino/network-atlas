@@ -46,7 +46,7 @@ export const SHORTCUTS:[string,string][]=[
 /* v39 (B-9): a context-aware sheet — the keys live where you are come first, each section says when it applies, and the
    3D camera keys (which win while a 3D view has focus) are listed, so "0" (fit the map) vs "0" (3D preset) is explained. */
 export type ShortcutContext='map'|'3d'|'diagram'|'dc';
-export const SHORTCUTS_3D:[string,string][]=[['W A S D / arrows','Orbit the camera'],['Q · E','Dolly in · out'],['Wheel / pinch','Zoom at the pointer'],['F','Frame the selection'],['Home','Fit everything'],['1–6 · 0','Preset views (front, rear, sides, top, iso) — in 3D, 0 is the iso view, not “fit map”'],['Double-click','Focus a device']];
+export const SHORTCUTS_3D:[string,string][]=[['W A S D','Walk forward · left · back · right (Shift: faster)'],['Q · E','Move down · up'],['← → ↑ ↓','Orbit around the target'],['Shift + arrows','Pan'],['+ · −','Zoom in · out'],['Wheel / pinch','Zoom at the pointer'],['F','Frame the selection'],['Home','Fit everything'],['1–6 · 0','Preset views (front, rear, sides, top, bottom; 0 = iso) — in 3D, 0 is the iso view, not “fit map”'],['Double-click','Focus a device']];
 export const SHORTCUTS_DIAGRAM:[string,string][]=[['Wheel / pinch','Zoom at the pointer'],['Drag the background','Pan'],['Drag a device','Move it (saved with the board) · Auto-arrange resets'],['Click a device / port','Select it and open Configure']];
 const CTX_LABEL:Record<ShortcutContext,string>={map:'2D map',['3d']:'3D view',diagram:'Diagram',dc:'Data Center'};
 export function ShortcutsHelp({onClose,context='map'}:{onClose:()=>void;context?:ShortcutContext}){

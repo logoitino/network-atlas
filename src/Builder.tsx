@@ -1706,7 +1706,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   if(!ip){note(`${d1?.name??dst} has no IP address. Give it one in Config (or Desktop → IP Configuration) first.`);return;}
   if(!targetIp(src)){note(`${s1?.name??src} has no IP address to send from.`);return;}
   const r=rt.ping(board,src,ip,{count:1});recordTraffic(src,dst,'ICMP',r);arpNoteCard(r);
-  const why=r.events.find(e=>e.action==='drop')?.reason??'no reply';
+  const why=r.reason??r.events.filter(e=>e.action==='drop'&&!/^not flooded out /.test(e.reason??'')&&e.kind!=='ARP').at(-1)?.reason??'no reply'; /* the engine's verdict for the lost echo, never a flood copy held back by STP */
   if(simMode==='simulation'){note(`PDU from ${s1?.name} to ${d1?.name} (${ip}) is queued: press Play or Step to follow every frame.`);return;}
   note(`${s1?.name} → ${d1?.name} (${ip}): ${r.ok?'Successful':'Failed'}${r.ok?'':` — ${why}${/ARP/i.test(why)?' Send it again: the ARP reply is now cached.':''}`}`);
  }

@@ -7,7 +7,7 @@ import type {DiagramFacts} from './facts';
 export type Pt={x:number;y:number};
 export const ROW_GAP=190,COL_GAP=190,HOST_GAP=170;
 
-export function autoLayout(f:Pick<DiagramFacts,'devices'|'links'|'tiers'>):Map<string,Pt>{
+export function autoLayout(f:Pick<DiagramFacts,'devices'|'links'|'tiers'>,/** a device's drawn width (icon, name, callout) so neighbours never overlap */width?:(id:string)=>number):Map<string,Pt>{
  const ids=f.devices.map(d=>d.id),adj=new Map<string,Set<string>>(ids.map(i=>[i,new Set()]));
  for(const l of f.links){if(l.a.device===l.b.device)continue;adj.get(l.a.device)?.add(l.b.device);adj.get(l.b.device)?.add(l.a.device);}
  const isLeaf=(t:string)=>t==='endpoint'||t==='server'||t==='wireless';
@@ -34,10 +34,12 @@ export function autoLayout(f:Pick<DiagramFacts,'devices'|'links'|'tiers'>):Map<s
  for(const r of ranks){const row=order.get(r)!,leaf=row.every(id=>isLeaf(tierOf.get(id)!));widths.push((row.length-1)*(leaf?HOST_GAP:COL_GAP));}
  const maxW=Math.max(0,...widths);
  for(const r of ranks){const row=order.get(r)!,y=rowIdx.get(r)!*ROW_GAP,leaf=row.length>0&&row.every(id=>isLeaf(tierOf.get(id)!));
-  if(!leaf){const gap=Math.max(COL_GAP,row.length>1?Math.min(COL_GAP*4,maxW*.92/(row.length-1)):COL_GAP),w=(row.length-1)*gap; /* small rows spread toward the widest row (redundant pairs sit wide apart, like a printed diagram) */row.forEach((id,k)=>out.set(id,{x:Math.round(-w/2+k*gap),y}));continue;}
+  if(!leaf){const gap=Math.max(COL_GAP,row.length>1?Math.min(COL_GAP*4,maxW*.92/(row.length-1)):COL_GAP); /* small rows spread toward the widest row (redundant pairs sit wide apart, like a printed diagram) */
+   const xs=[0];for(let k=1;k<row.length;k++){const need=width?(width(row[k-1])+width(row[k]))/2+36:0;xs.push(xs[k-1]+Math.max(gap,need));}
+   const mid=(xs[0]+xs[xs.length-1])/2;row.forEach((id,k)=>out.set(id,{x:Math.round(xs[k]-mid),y}));continue;}
   // leaves: under the mean x of their placed parents, then spread to HOST_GAP without overlap
   const want=row.map(id=>{const ps=[...adj.get(id)!].map(n=>out.get(n)).filter((p):p is Pt=>Boolean(p));return {id,x:ps.length?ps.reduce((a,p)=>a+p.x,0)/ps.length:0};}).sort((a,b)=>a.x-b.x);
-  for(let k=1;k<want.length;k++)if(want[k].x<want[k-1].x+HOST_GAP)want[k].x=want[k-1].x+HOST_GAP;
+  for(let k=1;k<want.length;k++){const g=Math.max(HOST_GAP,width?(width(want[k-1].id)+width(want[k].id))/2+24:0);if(want[k].x<want[k-1].x+g)want[k].x=want[k-1].x+g;}
   const shift=(want.length?(want[0].x+want[want.length-1].x)/2:0)-(want.length?want.reduce((a,w)=>a+w.x,0)/want.length:0);
   for(const w of want)out.set(w.id,{x:Math.round(w.x-shift*.5),y});}
  // mirror symmetric pairs about their common parent's x

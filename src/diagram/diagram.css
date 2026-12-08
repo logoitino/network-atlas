@@ -12,7 +12,7 @@
 .dg-actions{display:flex;flex-wrap:wrap;gap:5px}.dg-actions button{min-height:28px;padding:2px 9px;font-size:12px}
 .dg-actions button[aria-pressed=true]{background:#14232b;color:#fff}
 .dg-hint{margin:0;color:#5b6b73;font-size:11.5px}
-.dg-panel-pill{position:absolute;z-index:3;top:10px;right:10px;min-height:30px;padding:2px 12px;border:1px solid #d0dbe0;border-radius:999px;background:#fff;box-shadow:0 2px 8px rgba(15,23,42,.1)}
+.dg-panel-pill{position:absolute;z-index:3;top:10px;right:10px;min-height:30px;padding:2px 12px;border:1px solid #c9d5db;border-radius:999px;background:#fff!important;color:#14232b!important;opacity:1;box-shadow:0 2px 8px rgba(15,23,42,.14)}
 .dg-plan{position:absolute;z-index:4;left:10px;bottom:10px;width:min(720px,calc(100% - 290px));max-height:46%;overflow:auto;padding:10px 12px;background:#fff;border:1px solid #d0dbe0;border-radius:10px;box-shadow:0 8px 24px rgba(15,23,42,.14);font:12px system-ui,sans-serif;cursor:default;user-select:text}
 .dg-plan h4{margin:8px 0 4px;font-size:12px}
 .dg-plan table{width:100%;border-collapse:collapse}.dg-plan th,.dg-plan td{text-align:left;padding:3px 6px;border-bottom:1px solid #eef2f4;vertical-align:top}
@@ -25,3 +25,20 @@
 .dg-panel .dg-actions button[aria-pressed=true]{background:#14232b;color:#fff;border-color:#14232b}
 .dg-panel header button{color:#33454d}
 @media (min-width:601px){.dg-host.panel-open > svg.diagram-svg{width:calc(100% - 272px)!important}}
+/* v39 QA: print only the diagram — landscape, fitted to the page */
+@media print{
+ @page{size:landscape;margin:8mm}
+ body:has(.dg-host) *{visibility:hidden!important}
+ body:has(.dg-host) .dg-host,body:has(.dg-host) .dg-host > svg.diagram-svg,body:has(.dg-host) .dg-host > svg.diagram-svg *{visibility:visible!important}
+ body:has(.dg-host) .dg-host{position:fixed!important;inset:0!important;z-index:2147483647;background:#fff}
+ body:has(.dg-host) .dg-host > svg.diagram-svg{width:100%!important;height:100%!important}
+}
+/* v39 QA (phone): the Diagram gets the screen — the map's own chrome, the tool rail, the tray and stale cards step aside;
+   the options open as a bottom sheet from the "Diagram options" button */
+@media (max-width:600px){
+ .map-stage.diagram-on > :not(.dg-host){display:none!important}
+ .lab-stage:has(.map-stage.diagram-on) :is(.tool-rail,.device-tray,.ws-tray,.live-guide,.sel-toolbar,.hud-status-bar,.map-card,.explain-panel){display:none!important}
+ .dg-host .dg-panel{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;max-height:62vh;border-radius:16px 16px 0 0;z-index:60;box-shadow:0 -10px 30px rgba(15,30,38,.22)}
+ .dg-host .dg-panel-pill{top:auto;bottom:14px;right:50%;transform:translateX(50%);z-index:8;min-height:40px;padding:0 18px;font-weight:600}
+ .dg-host .dg-plan{position:fixed;left:0;right:0;top:auto;bottom:0;width:auto;max-height:70vh;border-radius:16px 16px 0 0;z-index:61}
+}

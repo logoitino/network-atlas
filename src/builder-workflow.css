@@ -1975,3 +1975,10 @@ main.builder canvas:focus-visible,main.builder [tabindex="0"].r3-wrap:focus-visi
 /* v39 (B-16): the DC empty-state steps read as a left-aligned list (numbers line up with their text) */
 .map-stage>.empty-workbench-html.dc-start-html ol{text-align:left;align-self:center;margin:4px 0 0;padding-left:1.6em}
 .map-stage>.empty-workbench-html.dc-start-html li{margin:2px 0}
+/* v39 QA: the 3D hint shares the sub-bar with the camera buttons — it wraps (two lines at most) and never runs under them */
+.scene-subbar{flex-wrap:nowrap!important}
+.scene-subbar > .scene-hint{flex:0 1 auto;min-width:180px;max-width:min(520px,48vw);white-space:normal!important;line-height:1.3;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.scene-subbar > .scene-hint .scene-hint-x{vertical-align:middle}
+.scene-subbar > .scroll-menu,.scene-subbar > div{flex:0 1 auto;min-width:0}
+.scene-subbar > .scene-hint-fold{flex:0 0 auto}
+@media (min-width:901px) and (max-width:1300px){.stage-fill>.scene-subbar .scene-hint{display:-webkit-box!important;max-width:34vw;font-size:var(--fs-xs)}}
