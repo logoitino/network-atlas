@@ -85,14 +85,13 @@ export function tdrOf(b:Board,d:Device,p:string):Tdr{
  const P=[['A','1-2'],['B','3-6'],['C','4-5'],['D','7-8']];
  if(portMedium(d,p)==='fiber'&&!(c?.type&&/cat/.test(c.type)))return {port:p,status:c?.type&&/dac/.test(c.type)?'dac':'fiber',lengthM:c?r1(cableLength(b,c).meters):0,pairs:[],speed,note:'TDR is only supported on copper (RJ-45) ports'};
  if(!c)return {port:p,status:'not-connected',lengthM:0,pairs:P.map(([pair,pins])=>({pair,pins,lengthM:0,status:'Open'})),speed};
- const L=cableLength(b,c);const len=Math.max(1,Math.round(L.premisesM));const fault=(c as {fault?:'open'|'short'}).fault;const far=c.a.device===d.id?c.b:c.a;const fd=at(b,far.device);
+ const T=tdrReading(b,d.id,p);const len=T.lengthM; /* single length truth (portDetail.tdrReading / channelLengthM) */const fault=(c as {fault?:'open'|'short'}).fault;const far=c.a.device===d.id?c.b:c.a;const fd=at(b,far.device);
  const farDead=!fd||fd.kind==='patch'&&!b.cables.some(x=>x!==c&&((x.a.device===far.device&&x.a.port===far.port)||(x.b.device===far.device&&x.b.port===far.port)));
  const ld=linkDetail(b,c);const long=/100 m|exceeds|too long|channel/i.test(ld.reason);
  if(fault==='short')return {port:p,status:'short',lengthM:len,pairs:P.map(([pair,pins],i)=>({pair,pins,lengthM:i===1?Math.max(1,Math.round(len*.4)):len,status:i===1?'Short':'Normal'})),speed};
  if(fault==='open'||farDead)return {port:p,status:'open',lengthM:len,pairs:P.map(([pair,pins])=>({pair,pins,lengthM:fault==='open'?Math.max(1,Math.round(len*.6)):len,status:'Open'})),speed,note:farDead?'far end not terminated':undefined};
  if(long)return {port:p,status:'unknown',lengthM:len,pairs:P.map(([pair,pins])=>({pair,pins,lengthM:len,status:'Impedance Mis'})),speed,note:ld.reason};
- const skew=(i:number)=>Math.max(1,len+((hash(c.id+i)%3)-1));
- return {port:p,status:'ok',lengthM:len,pairs:P.map(([pair,pins],i)=>({pair,pins,lengthM:skew(i),status:'Normal'})),speed};
+ return {port:p,status:'ok',lengthM:len,pairs:T.pairs.map(x=>({pair:x.pair,pins:x.pins,lengthM:x.lengthM,status:'Normal' as const})),speed};
 }
 
 // ------------------------------------------------------------------ PoE / counters
@@ -125,9 +124,10 @@ export function liveCounters(b:Board,d:Device,p:string):{inBps:number;outBps:num
  const k=d.id+'|'+p,now=Date.now();let a=ACC.get(k);
  if(!a){const age=up&&c?.createdAt?Math.max(0,(now-c.createdAt)/1000):0;a={t:now,inB:age*inBps/8,outB:age*outBps/8,inP:age*inBps/8/(tr?512:96),outP:age*outBps/8/(tr?512:96),bc:age*inBps/8/96*.2,mc:age*inBps/8/96*.6};ACC.set(k,a);}
  const dt=Math.max(0,(now-a.t)/1000);if(up){a.inB+=dt*inBps/8;a.outB+=dt*outBps/8;a.inP+=dt*inBps/8/(tr?512:96);a.outP+=dt*outBps/8/(tr?512:96);a.bc+=dt*inBps/8/96*(tr?.01:.2);a.mc+=dt*inBps/8/96*(tr?.02:.6);}a.t=now;
- return {inBps,outBps,inPkts:Math.floor(a.inP),outPkts:Math.floor(a.outP),inBytes:Math.floor(a.inB),outBytes:Math.floor(a.outB),bcast:Math.floor(a.bc),mcast:Math.floor(a.mc),lastInS:up&&inBps?Math.min(30,Math.round(8*96/Math.max(1,inBps))):undefined,cleared:a.cleared,measured:Boolean(tr)};}
+ /* bytes imply at least one frame: never "0 packets input, 86 bytes" */const pk=(p0:number,b0:number)=>Math.max(Math.floor(p0),b0>=1?Math.ceil(b0/1518):0);
+ return {inBps,outBps,inPkts:pk(a.inP,a.inB),outPkts:pk(a.outP,a.outB),inBytes:Math.floor(a.inB),outBytes:Math.floor(a.outB),bcast:Math.floor(a.bc),mcast:Math.floor(a.mc),lastInS:up&&inBps?Math.min(30,Math.round(8*96/Math.max(1,inBps))):undefined,cleared:a.cleared,measured:Boolean(tr)};}
 export function clearCounters(d:Device,p?:string){const now=Date.now();for(const k of [...ACC.keys()])if(k.startsWith(d.id+'|')&&(!p||k===d.id+'|'+p))ACC.set(k,{t:now,inB:0,outB:0,inP:0,outP:0,bc:0,mc:0,cleared:now});
  if(p&&!ACC.has(d.id+'|'+p))ACC.set(d.id+'|'+p,{t:now,inB:0,outB:0,inP:0,outP:0,bc:0,mc:0,cleared:now});}
 
-import {registerLiveCounters} from '../net/portDetail.ts';
+import {registerLiveCounters,tdrReading} from '../net/portDetail.ts';
 registerLiveCounters(liveCounters);

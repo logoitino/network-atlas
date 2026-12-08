@@ -1,0 +1,529 @@
+/* v41: ONE source of truth for "what do I type on THIS device to do X". commandsFor(device, intent, params) returns the exact
+   lines for the device's OS / flavour / model (Catalyst vs ISR/C8300, NX-OS, EOS, Junos set+commit, AOS-CX, FortiOS, PAN-OS,
+   NVUE, FBOSS, Opengear, host shells), GUI click paths for controller/web-UI gear (UniFi, Meraki, consumer routers, FTD), or
+   unsupported with the reason. Ports are named with portDisplayName(d,p,'cli'). Guides, advisor/coach, liveGuide and port-card
+   actions call this instead of hard-coding vendor syntax. isCommandValidFor / checkLines replay lines on the vendor's own parser. */
+import {blank,ports,type Board,type Device} from '../board.ts';
+import {flavorOf,resolveIf,orderedPorts} from './common.ts';
+import {cliAccess} from './appliance.ts';
+import {portDisplayName} from '../portNames.ts';
+import {featureSupport,licenceOf} from '../specs/index.ts';
+import {hostOs} from '../hostShell.ts';
+
+export type Intent=
+ |'hostname'|'mgmt-ip'|'save'
+ |'vlan'|'access-port'|'trunk-port'|'trunk-allow-add'|'voice-vlan'|'svi'|'interface-ip'|'description'|'shutdown'|'no-shutdown'|'speed-duplex'|'interface-mtu'
+ |'ip-routing'|'static-route'|'default-route'|'floating-route'|'ospf'|'ospf-passive-off'|'eigrp'|'rip'|'bgp'
+ |'hsrp'|'vrrp'|'varp'|'mlag'|'port-channel'
+ |'stp-mode'|'stp-root'|'portfast'|'bpduguard'
+ |'dhcp-pool'|'dhcp-relay'|'nat-pat'|'nat-inside'|'nat-outside'|'acl'|'acl-remove'
+ |'ssh'|'aaa'|'ntp'|'snmp'|'syslog'
+ |'poe'|'port-security'|'errdisable-recover'|'lldp'|'cdp'|'ssid-psk'
+ |'ping'|'traceroute'|'host-ip'|'host-dhcp';
+export const INTENTS:Intent[]=['hostname','mgmt-ip','save','vlan','access-port','trunk-port','trunk-allow-add','voice-vlan','svi','interface-ip','description','shutdown','no-shutdown','speed-duplex','interface-mtu',
+ 'ip-routing','static-route','default-route','floating-route','ospf','ospf-passive-off','eigrp','rip','bgp','hsrp','vrrp','varp','mlag','port-channel','stp-mode','stp-root','portfast','bpduguard',
+ 'dhcp-pool','dhcp-relay','nat-pat','nat-inside','nat-outside','acl','acl-remove','ssh','aaa','ntp','snmp','syslog','poe','port-security','errdisable-recover','lldp','cdp','ssid-psk','ping','traceroute','host-ip','host-dhcp'];
+/** names other agents already emit (engine diagnose fixes, coach) → canonical intent */
+export const INTENT_ALIASES:Record<string,Intent>={accessVlan:'access-port',voiceVlan:'voice-vlan',trunkAllow:'trunk-allow-add',trunkNative:'trunk-port',switchportMode:'trunk-port',createVlan:'vlan',sviIp:'svi',ipRouting:'ip-routing',
+ hostGateway:'host-ip',hostIp:'host-ip',hostDhcp:'host-dhcp',dhcpPool:'dhcp-pool',helperAddress:'dhcp-relay',staticRoute:'static-route',ospfNetwork:'ospf',ospfPassiveOff:'ospf-passive-off',interfaceMtu:'interface-mtu',
+ bgpNeighbor:'bgp',natInside:'nat-inside',natOutside:'nat-outside',natOverload:'nat-pat',aclPermit:'acl',aclRemove:'acl-remove',channelGroup:'port-channel',stpPortfast:'portfast',errdisableRecover:'errdisable-recover',ssidPsk:'ssid-psk','shutdown:false':'no-shutdown'};
+
+export type IntentParams={hostname?:string;port?:string;ports?:string[];iface?:string;vlan?:number;vlans?:number[];name?:string;native?:number;voiceVlan?:number;mode?:'access'|'trunk';
+ ip?:string;mask?:string;prefix?:string;nextHop?:string;distance?:number;gateway?:string;gw?:string;asn?:number;remoteAs?:number;routerId?:string;area?:string;networks?:string[];wildcard?:string;
+ neighbors?:{ip:string;asn?:number}[];group?:number;vip?:string;priority?:number;preempt?:boolean;channel?:number;id?:number;lacp?:'active'|'passive'|'on';stpMode?:'rapid-pvst'|'pvst'|'mst';
+ poolName?:string;network?:string;dns?:string;excluded?:[string,string];helper?:string;server?:string;insideIf?:string;outsideIf?:string;aclName?:string;acl?:string;dir?:'in'|'out';
+ rules?:{action:'permit'|'deny';src?:string;dst?:string;proto?:string;dport?:number}[];user?:string;password?:string;domain?:string;community?:string;speed?:number|'auto';duplex?:'full'|'half'|'auto';
+ mtu?:number;target?:string;maxMac?:number;enable?:boolean;description?:string;ssid?:string;psk?:string;add?:boolean};
+export type IntentResult=
+ |{kind:'cli';mode:'config'|'exec'|'shell';lines:string[];body:string[];verify:string[];note?:string;prereq?:{lines:string[];why:string;licence?:string}}
+ |{kind:'gui';steps:string[];verify:string[]}
+ |{kind:'unsupported';reason:string};
+
+// ------------------------------------------------------------------ helpers
+type Fam='ios-sw'|'ios-rt'|'nxos'|'eos'|'junos-sw'|'junos-rt'|'aoscx'|'fos-fw'|'fos-sw'|'panos'|'nvue'|'fboss'|'nvos'|'opengear'|'ap'|'unifi'|'meraki'|'webui'|'ftd'|'win'|'linux'|'appliance'|'none';
+export function familyOf(d:Device):Fam{const f=flavorOf(d);const acc=cliAccess(d);
+ if(f==='ios')return d.kind==='router'?'ios-rt':'ios-sw';if(f==='nxos')return 'nxos';if(f==='eos')return 'eos';if(f==='junos')return d.kind==='router'?'junos-rt':'junos-sw';if(f==='aruba')return 'aoscx';
+ if(f==='fortios')return d.kind==='switch'?'fos-sw':'fos-fw';if(f==='panos')return 'panos';if(f==='nvue')return 'nvue';if(f==='fboss')return 'fboss';if(f==='nvos')return 'nvos';if(f==='opengear')return 'opengear';
+ if(f==='ap')return 'ap';if(f==='unifi')return 'unifi';if(f==='meraki')return 'meraki';if(f==='webui')return 'webui';if(f==='ftd')return 'ftd';
+ if(f==='host'&&acc==='shell'){const os=hostOs(d);return os==='windows'?'win':os==='linux'?'linux':'appliance';}return 'none';}
+const dataPorts=(d:Device)=>orderedPorts(d).filter(p=>/^(Cu|Fo)\d+$/.test(p));
+const slot=(d:Device,p?:string)=>p?(ports(d).includes(p)?p:resolveIf(d,p)??p):undefined;
+const N=(d:Device,p?:string)=>{const s=slot(d,p);return s&&ports(d).includes(s)?portDisplayName(d,s,'cli'):String(p??'');};
+const len=(m:string)=>m.split('.').reduce((a,x)=>a+Number(x).toString(2).replace(/0/g,'').length,0);
+const wild=(m:string)=>m.split('.').map(x=>255-Number(x)).join('.');
+const netOf=(ip:string,m:string)=>ip.split('.').map((x,i)=>Number(x)&Number(m.split('.')[i])).join('.');
+const toMask=(l:number)=>[0,1,2,3].map(i=>Math.max(0,Math.min(8,l-8*i))).map(b=>256-2**(8-b)).map(x=>x===256?0:x).join('.');
+function pfx(p?:string,dflt='0.0.0.0/0'):{ip:string;mask:string;len:number}{const s=p??dflt;const [a,b]=s.includes('/')?s.split('/'):s.split(' ');const m=b&&b.includes('.')?b:toMask(Number(b??32));return {ip:a,mask:m,len:len(m)};}
+const U=(reason:string):IntentResult=>({kind:'unsupported',reason});
+
+/** resolved params with lab defaults (so every intent produces runnable lines on any model) */
+function P(d:Device,p:IntentParams){const dp=dataPorts(d);const port=N(d,p.port??p.iface??p.ports?.[0]??dp[0]);const port2=N(d,p.ports?.[1]??dp[1]??dp[0]);
+ const ip=p.ip??'10.10.10.1',mask=p.mask??'255.255.255.0';
+ return {...p,port,port2,ports:(p.ports??dp.slice(0,2)).map(x=>N(d,x)),slotPort:slot(d,p.port??p.iface??p.ports?.[0]??dp[0]),vlan:p.vlan??10,name:p.name??`VLAN${String(p.vlan??10).padStart(4,'0')}`,vlans:p.vlans??[p.vlan??10,20],native:p.native??1,voiceVlan:p.voiceVlan??20,
+  ip,mask,len:len(mask),net:netOf(ip,mask),nextHop:p.nextHop??p.gateway??p.gw??'10.10.10.254',gw:p.gw??p.gateway??'10.10.10.254',asn:p.asn??65001,remoteAs:p.remoteAs??p.neighbors?.[0]?.asn??65002,peer:p.neighbors?.[0]?.ip??'10.10.10.2',
+  routerId:p.routerId??'1.1.1.1',area:p.area??'0',group:p.group??1,vip:p.vip??'10.10.10.254',priority:p.priority??110,channel:p.channel??p.id??1,lacp:p.lacp??'active',stpMode:p.stpMode??'rapid-pvst',
+  poolName:p.poolName??p.name??'LAN',dns:p.dns??'8.8.8.8',helper:p.helper??p.server??'10.10.99.10',server:p.server??'10.10.99.10',aclName:p.aclName??p.acl??'WEB',dir:p.dir??'in',user:p.user??'admin',password:p.password??'Lab-Pass1',
+  domain:p.domain??'lab.local',community:p.community??'labro',speed:p.speed??1000,duplex:p.duplex??'full',mtu:p.mtu??9000,target:p.target??'10.10.10.254',maxMac:p.maxMac??2,description:p.description??'to-host',ssid:p.ssid??'CORP',psk:p.psk??'Lab-Wifi-Pass1',
+  hostname:p.hostname??'LAB-SW1',route:pfx(p.prefix,'192.168.50.0/24'),insideIf:N(d,p.insideIf??dp[1]??dp[0]),outsideIf:N(d,p.outsideIf??dp[0]),distance:p.distance??250};}
+type R=ReturnType<typeof P>;
+/** licence / datasheet gate: unsupported on the model, or the licence the feature needs */
+function gate(d:Device,feat:string):{unsupported?:string;licence?:string}{const fs=featureSupport(d,feat);if(!fs.supported){if(/not listed|No datasheet/.test(fs.note??''))return {};return {unsupported:`${feat.toUpperCase()} isn't supported on this model${fs.note?` — ${fs.note}`:''}`};}
+ if(fs.licence&&flavorOf(d)==='ios'&&d.kind==='switch'){const need=fs.licence.toLowerCase();const have=licenceOf(d).level;const rank=(x:string)=>/premier/.test(x)?3:/advantage/.test(x)?2:1;if(rank(have)<rank(need))return {licence:/premier/.test(need)?'network-premier':'network-advantage'};}return {};}
+
+// ------------------------------------------------------------------ Cisco IOS-XE (Catalyst switch vs ISR/C8300 router)
+type Body=string[]|{u:string}|{gui:string[]}|{exec:string[]}|{note:string;body:string[]};
+const IF=(n:string,...l:string[])=>[`interface ${n}`,...l.map(x=>` ${x}`),'exit'];
+function ios(d:Device,i:Intent,x:R,sw:boolean):Body{
+ const noSw=(w:string)=>sw?undefined:{u:`${w} is a switch feature — ${d.kind==='router'?'this ISR/C8300 routes; use a Catalyst switch (or a subinterface for VLANs)':'not on this model'}`};
+ switch(i){
+  case 'hostname':return [`hostname ${x.hostname}`];
+  case 'mgmt-ip':return sw?[...IF('Vlan1',`ip address ${x.ip} ${x.mask}`,'no shutdown'),`ip default-gateway ${x.gw}`]:[...IF(x.port,`ip address ${x.ip} ${x.mask}`,'no shutdown')];
+  case 'save':return {exec:['write memory']};
+  case 'vlan':return noSw('VLANs')??[`vlan ${x.vlan}`,` name ${x.name}`,'exit'];
+  case 'access-port':return noSw('Access ports')??[`vlan ${x.vlan}`,'exit',...IF(x.port,'switchport mode access',`switchport access vlan ${x.vlan}`,'no shutdown')];
+  case 'trunk-port':return noSw('Trunks')??IF(x.port,'switchport mode trunk',`switchport trunk native vlan ${x.native}`,`switchport trunk allowed vlan ${x.vlans.join(',')}`,'no shutdown');
+  case 'trunk-allow-add':return noSw('Trunks')??IF(x.port,`switchport trunk allowed vlan add ${x.vlan}`);
+  case 'voice-vlan':return noSw('Voice VLAN')??[`vlan ${x.voiceVlan}`,'exit',...IF(x.port,'switchport mode access',`switchport access vlan ${x.vlan}`,`switchport voice vlan ${x.voiceVlan}`)];
+  case 'svi':return sw?['ip routing',...IF(`Vlan${x.vlan}`,`ip address ${x.ip} ${x.mask}`,'no shutdown')]:[...IF(x.port,'no shutdown'),...IF(`${x.port}.${x.vlan}`,`encapsulation dot1Q ${x.vlan}`,`ip address ${x.ip} ${x.mask}`)];
+  case 'interface-ip':return IF(x.port,...(sw?['no switchport']:[]),`ip address ${x.ip} ${x.mask}`,'no shutdown');
+  case 'description':return IF(x.port,`description ${x.description}`);
+  case 'shutdown':return IF(x.port,'shutdown');case 'no-shutdown':return IF(x.port,'no shutdown');
+  case 'speed-duplex':return IF(x.port,`speed ${x.speed}`,`duplex ${x.duplex}`);
+  case 'interface-mtu':return sw?[`system mtu ${Math.min(9198,x.mtu)}`]:IF(x.port,`mtu ${Math.min(9216,x.mtu)}`);
+  case 'ip-routing':return sw?['ip routing']:{note:'ISR/C8300 routers route by default — nothing to enable',body:[]};
+  case 'static-route':return [`ip route ${x.route.ip} ${x.route.mask} ${x.nextHop}`];
+  case 'default-route':return [`ip route 0.0.0.0 0.0.0.0 ${x.nextHop}`];
+  case 'floating-route':return [`ip route 0.0.0.0 0.0.0.0 ${x.nextHop} ${x.distance}`];
+  case 'ospf':return ['router ospf 1',` router-id ${x.routerId}`,` network ${x.net} ${wild(x.mask)} area ${x.area}`,'exit'];
+  case 'ospf-passive-off':return ['router ospf 1',` no passive-interface ${x.port}`,'exit'];
+  case 'eigrp':return ['router eigrp 100',` network ${x.net} ${wild(x.mask)}`,' no auto-summary','exit'];
+  case 'rip':return ['router rip',' version 2',` network ${x.net}`,' no auto-summary','exit'];
+  case 'bgp':return [`router bgp ${x.asn}`,` bgp router-id ${x.routerId}`,` neighbor ${x.peer} remote-as ${x.remoteAs}`,` network ${x.net} mask ${x.mask}`,'exit'];
+  case 'hsrp':{const ifn=sw?`Vlan${x.vlan}`:x.port;return IF(ifn,`ip address ${x.ip} ${x.mask}`,`standby ${x.group} ip ${x.vip}`,`standby ${x.group} priority ${x.priority}`,`standby ${x.group} preempt`);}
+  case 'vrrp':{const ifn=sw?`Vlan${x.vlan}`:x.port;return IF(ifn,`ip address ${x.ip} ${x.mask}`,`vrrp ${x.group} ip ${x.vip}`,`vrrp ${x.group} priority ${x.priority}`);}
+  case 'varp':return {u:'VARP (ip virtual-router) is Arista EOS; on Cisco use HSRP or VRRP'};
+  case 'mlag':return {u:sw?'Catalyst has no MLAG/vPC — use StackWise Virtual (C9500/C9400) or a cross-stack EtherChannel':'routers have no MLAG'};
+  case 'port-channel':return sw?[...x.ports.flatMap(p=>IF(p,`channel-group ${x.channel} mode ${x.lacp}`,'no shutdown')),...IF(`Port-channel${x.channel}`,'switchport mode trunk')]:[...x.ports.flatMap(p=>IF(p,`channel-group ${x.channel} mode ${x.lacp}`,'no shutdown'))];
+  case 'stp-mode':return noSw('Spanning tree')??[`spanning-tree mode ${x.stpMode}`];
+  case 'stp-root':return noSw('Spanning tree')??[`spanning-tree vlan ${x.vlan} root primary`];
+  case 'portfast':return noSw('PortFast')??IF(x.port,'spanning-tree portfast');
+  case 'bpduguard':return noSw('BPDU guard')??IF(x.port,'spanning-tree bpduguard enable');
+  case 'dhcp-pool':{const h=x.net.split('.');return [`ip dhcp excluded-address ${x.excluded?.[0]??`${h[0]}.${h[1]}.${h[2]}.1`} ${x.excluded?.[1]??`${h[0]}.${h[1]}.${h[2]}.10`}`,`ip dhcp pool ${x.poolName}`,` network ${x.net} ${x.mask}`,` default-router ${x.gw}`,` dns-server ${x.dns}`,'exit'];}
+  case 'dhcp-relay':return IF(sw?`Vlan${x.vlan}`:x.port,`ip helper-address ${x.helper}`);
+  case 'nat-pat':return sw?{u:'Catalyst switches do not do PAT for the LAN — configure NAT on the router or firewall'}:[`access-list 1 permit ${x.net} ${wild(x.mask)}`,...IF(x.insideIf,'ip nat inside'),...IF(x.outsideIf,'ip nat outside'),`ip nat inside source list 1 interface ${x.outsideIf} overload`];
+  case 'nat-inside':return sw?{u:'NAT runs on the router/firewall'}:IF(x.port,'ip nat inside');
+  case 'nat-outside':return sw?{u:'NAT runs on the router/firewall'}:IF(x.port,'ip nat outside');
+  case 'acl':return [`ip access-list extended ${x.aclName}`,...(x.rules??[{action:'permit',proto:'tcp',dst:x.target,dport:80}]).map(r=>` ${r.action} ${r.proto??'ip'} ${r.src&&r.src!=='any'?`host ${r.src}`:'any'} ${r.dst&&r.dst!=='any'?`host ${r.dst}`:'any'}${r.dport?` eq ${r.dport}`:''}`),'exit',...IF(sw?`Vlan${x.vlan}`:x.port,`ip access-group ${x.aclName} ${x.dir}`)];
+  case 'acl-remove':return IF(sw?`Vlan${x.vlan}`:x.port,`no ip access-group ${x.aclName} ${x.dir}`);
+  case 'ssh':return [`ip domain name ${x.domain}`,'crypto key generate rsa modulus 2048',`username ${x.user} privilege 15 secret ${x.password}`,'ip ssh version 2','line vty 0 15',' login local',' transport input ssh','exit'];
+  case 'aaa':return ['aaa new-model','aaa authentication login default local',`username ${x.user} privilege 15 secret ${x.password}`];
+  case 'ntp':return [`ntp server ${x.server}`];case 'snmp':return [`snmp-server community ${x.community} RO`];case 'syslog':return [`logging host ${x.server}`];
+  case 'poe':{if(!sw)return {u:'routers do not source PoE'};const g=gate(d,'poe');if(g.unsupported)return {u:g.unsupported};return IF(x.port,'power inline auto');}
+  case 'port-security':return noSw('Port security')??IF(x.port,'switchport mode access','switchport port-security',`switchport port-security maximum ${x.maxMac}`,'switchport port-security violation shutdown');
+  case 'errdisable-recover':return IF(x.port,'shutdown','no shutdown');
+  case 'lldp':return ['lldp run'];case 'cdp':return ['cdp run'];
+  case 'ping':return {exec:[`ping ${x.target}`]};case 'traceroute':return {exec:[`traceroute ${x.target}`]};
+  case 'ssid-psk':return {u:'wired device — set the SSID on the AP or wireless controller'};
+  case 'host-ip':case 'host-dhcp':return {u:'network device — use interface-ip / mgmt-ip'};}
+}
+// ------------------------------------------------------------------ Cisco NX-OS
+function nxos(d:Device,i:Intent,x:R):Body{
+ switch(i){
+  case 'hostname':return [`hostname ${x.hostname}`];
+  case 'mgmt-ip':return [...IF('mgmt0',`ip address ${x.ip}/${x.len}`),'vrf context management',` ip route 0.0.0.0/0 ${x.gw}`,'exit'];
+  case 'save':return {exec:['copy running-config startup-config']};
+  case 'vlan':return [`vlan ${x.vlan}`,` name ${x.name}`,'exit'];
+  case 'access-port':return [`vlan ${x.vlan}`,'exit',...IF(x.port,'switchport','switchport mode access',`switchport access vlan ${x.vlan}`,'no shutdown')];
+  case 'trunk-port':return IF(x.port,'switchport','switchport mode trunk',`switchport trunk native vlan ${x.native}`,`switchport trunk allowed vlan ${x.vlans.join(',')}`,'no shutdown');
+  case 'trunk-allow-add':return IF(x.port,`switchport trunk allowed vlan add ${x.vlan}`);
+  case 'voice-vlan':return {u:'Nexus data-centre switches have no voice VLAN (IP phones attach to Catalyst access switches)'};
+  case 'svi':return ['feature interface-vlan',...IF(`Vlan${x.vlan}`,`ip address ${x.ip}/${x.len}`,'no shutdown')];
+  case 'interface-ip':return IF(x.port,'no switchport',`ip address ${x.ip}/${x.len}`,'no shutdown');
+  case 'description':return IF(x.port,`description ${x.description}`);case 'shutdown':return IF(x.port,'shutdown');case 'no-shutdown':return IF(x.port,'no shutdown');
+  case 'speed-duplex':return IF(x.port,`speed ${x.speed==='auto'?'auto':Number(x.speed)>=10000?x.speed:10000}`);
+  case 'interface-mtu':return IF(x.port,`mtu ${Math.min(9216,x.mtu)}`);
+  case 'ip-routing':return {note:'NX-OS routes by default — nothing to enable',body:[]};
+  case 'static-route':return [`ip route ${x.route.ip}/${x.route.len} ${x.nextHop}`];case 'default-route':return [`ip route 0.0.0.0/0 ${x.nextHop}`];case 'floating-route':return [`ip route 0.0.0.0/0 ${x.nextHop} ${x.distance}`];
+  case 'ospf':return ['feature ospf','router ospf 1',` router-id ${x.routerId}`,'exit',...IF(x.port,'no switchport',`ip address ${x.ip}/${x.len}`,`ip router ospf 1 area 0.0.0.${x.area}`,'no shutdown')];
+  case 'ospf-passive-off':return ['feature ospf','router ospf 1','exit',...IF(x.port,'no switchport',`ip address ${x.ip}/${x.len}`,`ip router ospf 1 area 0.0.0.${x.area}`,'no ip ospf passive-interface')];
+  case 'eigrp':case 'rip':return {u:`${i.toUpperCase()} is not offered on this Nexus build — use OSPF or BGP`};
+  case 'bgp':return ['feature bgp',`router bgp ${x.asn}`,` router-id ${x.routerId}`,` neighbor ${x.peer}`,`  remote-as ${x.remoteAs}`,'  address-family ipv4 unicast',' exit','exit'];
+  case 'hsrp':return ['feature hsrp','feature interface-vlan',...IF(`Vlan${x.vlan}`,`ip address ${x.ip}/${x.len}`,`hsrp ${x.group}`,` ip ${x.vip}`,` priority ${x.priority}`,' preempt','no shutdown')];
+  case 'vrrp':return {u:'use HSRP on this Nexus lab build (VRRP is not modelled on NX-OS here)'};
+  case 'varp':return {u:'VARP is Arista EOS; Nexus uses HSRP (or anycast gateway with VXLAN)'};
+  case 'mlag':return {u:'vPC is not modelled on Nexus in this lab — use LACP to one switch'};
+  case 'port-channel':return ['feature lacp',...x.ports.flatMap(p=>IF(p,'switchport',`channel-group ${x.channel} mode ${x.lacp}`,'no shutdown'))];
+  case 'stp-mode':return [`spanning-tree mode ${x.stpMode==='mst'?'mst':'rapid-pvst'}`];case 'stp-root':return [`spanning-tree vlan ${x.vlan} priority 4096`];
+  case 'portfast':return IF(x.port,'switchport','spanning-tree port type edge');case 'bpduguard':return IF(x.port,'spanning-tree bpduguard enable');
+  case 'dhcp-pool':return {u:'NX-OS has no DHCP server — relay to a server (dhcp-relay)'};
+  case 'dhcp-relay':return ['feature dhcp','feature interface-vlan',...IF(`Vlan${x.vlan}`,`ip dhcp relay address ${x.helper}`)];
+  case 'nat-pat':case 'nat-inside':case 'nat-outside':return {u:'NAT is done on the edge router/firewall, not the Nexus fabric'};
+  case 'acl':return [`ip access-list ${x.aclName}`,...(x.rules??[{action:'permit',proto:'tcp',dst:x.target,dport:80}]).map((r,k)=>` ${(k+1)*10} ${r.action} ${r.proto??'ip'} ${r.src&&r.src!=='any'?`${r.src}/32`:'any'} ${r.dst&&r.dst!=='any'?`${r.dst}/32`:'any'}${r.dport?` eq ${r.dport}`:''}`),'exit'];
+  case 'acl-remove':return IF(x.port,`no ip access-group ${x.aclName} ${x.dir}`);
+  case 'ssh':return ['feature ssh',`username ${x.user} password ${x.password} role network-admin`];
+  case 'aaa':return [`username ${x.user} password ${x.password} role network-admin`];
+  case 'ntp':return [`ntp server ${x.server} use-vrf management`];case 'snmp':return [`snmp-server community ${x.community} group network-operator`];case 'syslog':return [`logging server ${x.server}`];
+  case 'poe':return {u:'Nexus switches do not source PoE'};case 'port-security':return {u:'port-security is an access-switch feature (not on this Nexus)'};
+  case 'errdisable-recover':return IF(x.port,'shutdown','no shutdown');
+  case 'lldp':return ['feature lldp'];case 'cdp':return ['cdp enable'];
+  case 'ping':return {exec:[`ping ${x.target}`]};case 'traceroute':return {exec:[`traceroute ${x.target}`]};
+  case 'ssid-psk':return {u:'wired device'};case 'host-ip':case 'host-dhcp':return {u:'network device — use interface-ip / mgmt-ip'};}
+}
+// ------------------------------------------------------------------ Arista EOS
+function eos(d:Device,i:Intent,x:R):Body{const I=(n:string,...l:string[])=>[`interface ${n}`,...l.map(s=>`   ${s}`),'exit'];
+ switch(i){
+  case 'hostname':return [`hostname ${x.hostname}`];
+  case 'mgmt-ip':return [...I('Management1',`ip address ${x.ip}/${x.len}`),`ip route 0.0.0.0/0 ${x.gw}`];
+  case 'save':return {exec:['write memory']};
+  case 'vlan':return [`vlan ${x.vlan}`,`   name ${x.name}`,'exit'];
+  case 'access-port':return [`vlan ${x.vlan}`,'exit',...I(x.port,'switchport mode access',`switchport access vlan ${x.vlan}`,'no shutdown')];
+  case 'trunk-port':return I(x.port,'switchport mode trunk',`switchport trunk native vlan ${x.native}`,`switchport trunk allowed vlan ${x.vlans.join(',')}`,'no shutdown');
+  case 'trunk-allow-add':return I(x.port,`switchport trunk allowed vlan add ${x.vlan}`);
+  case 'voice-vlan':return {u:'Arista data-centre switches here have no voice VLAN (phones attach to campus access switches)'};
+  case 'svi':return ['ip routing',...I(`Vlan${x.vlan}`,`ip address ${x.ip}/${x.len}`,'no shutdown')];
+  case 'interface-ip':return I(x.port,'no switchport',`ip address ${x.ip}/${x.len}`,'no shutdown');
+  case 'description':return I(x.port,`description ${x.description}`);case 'shutdown':return I(x.port,'shutdown');case 'no-shutdown':return I(x.port,'no shutdown');
+  case 'speed-duplex':return {u:'these Arista ports run at the optic\'s fixed rate — change the rate with a breakout (speed 25g-4) or a different optic'};
+  case 'interface-mtu':return I(x.port,`mtu ${Math.min(9214,x.mtu)}`);
+  case 'ip-routing':return ['ip routing'];
+  case 'static-route':return [`ip route ${x.route.ip}/${x.route.len} ${x.nextHop}`];case 'default-route':return [`ip route 0.0.0.0/0 ${x.nextHop}`];case 'floating-route':return [`ip route 0.0.0.0/0 ${x.nextHop} ${x.distance}`];
+  case 'ospf':return ['ip routing','router ospf 1',`   router-id ${x.routerId}`,`   network ${x.net}/${x.len} area 0.0.0.${x.area}`,'exit'];
+  case 'ospf-passive-off':return ['router ospf 1',`   no passive-interface ${x.port}`,'exit'];
+  case 'eigrp':return {u:'EIGRP is Cisco-proprietary — Arista runs OSPF or BGP'};case 'rip':return {u:'RIP is not offered on EOS here — use OSPF or BGP'};
+  case 'bgp':return ['ip routing',`router bgp ${x.asn}`,`   router-id ${x.routerId}`,`   neighbor ${x.peer} remote-as ${x.remoteAs}`,`   network ${x.net}/${x.len}`,'exit'];
+  case 'hsrp':return {u:'HSRP is Cisco-proprietary — on Arista use VRRP or VARP (ip virtual-router)'};
+  case 'vrrp':return ['ip routing',...I(`Vlan${x.vlan}`,`ip address ${x.ip}/${x.len}`,`vrrp ${x.group} ipv4 ${x.vip}`,`vrrp ${x.group} priority-level ${x.priority}`)];
+  case 'varp':return ['ip routing','ip virtual-router mac-address 00:1c:73:00:00:99',...I(`Vlan${x.vlan}`,`ip address ${x.ip}/${x.len}`,`ip virtual-router address ${x.vip}`)];
+  case 'mlag':return ['vlan 4094','exit',...x.ports.flatMap(p=>I(p,'channel-group 10 mode active')),...I(`Port-Channel10`,'switchport mode trunk'),...I('Vlan4094','ip address 10.255.255.1/30'),'mlag configuration','   domain-id MLAG1','   local-interface Vlan4094','   peer-address 10.255.255.2','   peer-link Port-Channel10','exit'];
+  case 'port-channel':return x.ports.flatMap(p=>I(p,`channel-group ${x.channel} mode ${x.lacp}`));
+  case 'stp-mode':return [`spanning-tree mode ${x.stpMode==='mst'?'mstp':x.stpMode}`];case 'stp-root':return [`spanning-tree vlan ${x.vlan} priority 4096`];
+  case 'portfast':return I(x.port,'spanning-tree portfast');case 'bpduguard':return I(x.port,'spanning-tree bpduguard enable');
+  case 'dhcp-pool':return {u:'use a DHCP server and relay to it (dhcp-relay) — the Arista lab build has no DHCP server'};
+  case 'dhcp-relay':return ['ip routing',...I(`Vlan${x.vlan}`,`ip helper-address ${x.helper}`)];
+  case 'nat-pat':case 'nat-inside':case 'nat-outside':return {u:'NAT is done on the edge router/firewall, not the Arista fabric'};
+  case 'acl':return [`ip access-list ${x.aclName}`,...(x.rules??[{action:'permit',proto:'tcp',dst:x.target,dport:80}]).map((r,k)=>`   ${(k+1)*10} ${r.action} ${r.proto??'ip'} ${r.src&&r.src!=='any'?`host ${r.src}`:'any'} ${r.dst&&r.dst!=='any'?`host ${r.dst}`:'any'}${r.dport?` eq ${r.dport}`:''}`),'exit'];
+  case 'acl-remove':return I(x.port,`no ip access-group ${x.aclName} ${x.dir}`);
+  case 'ssh':case 'aaa':return [`username ${x.user} privilege 15 secret ${x.password}`];
+  case 'ntp':return [`ntp server ${x.server}`];case 'snmp':return [`snmp-server community ${x.community} ro`];case 'syslog':return [`logging host ${x.server}`];
+  case 'poe':{const g=gate(d,'poe');if(g.unsupported||!/720xp|722xp|poe/i.test(String(d.modelKey)))return {u:g.unsupported??'this Arista model does not source PoE'};return I(x.port,'poe priority high');}
+  case 'port-security':return I(x.port,'switchport mode access','switchport port-security',`switchport port-security mac-address maximum ${x.maxMac}`);
+  case 'errdisable-recover':return I(x.port,'shutdown','no shutdown');
+  case 'lldp':return ['lldp run'];case 'cdp':return {u:'Arista does not run CDP — use LLDP'};
+  case 'ping':return {exec:[`ping ${x.target}`]};case 'traceroute':return {exec:[`traceroute ${x.target}`]};
+  case 'ssid-psk':return {u:'wired device'};case 'host-ip':case 'host-dhcp':return {u:'network device — use interface-ip / mgmt-ip'};}
+}
+// ------------------------------------------------------------------ Juniper Junos (set-style, committed)
+function junos(d:Device,i:Intent,x:R,sw:boolean):Body{const V=`v${x.vlan}`;const unit0=(p:string)=>`set interfaces ${p} unit 0`;
+ const noSw=(w:string)=>sw?undefined:{u:`${w} is an EX/QFX switching feature — this MX routes (use units with vlan-tagging)`};
+ switch(i){
+  case 'hostname':return [`set system host-name ${x.hostname}`];
+  case 'mgmt-ip':return [`set interfaces em0 unit 0 family inet address ${x.ip}/${x.len}`];
+  case 'save':return {note:'Junos saves on commit — nothing extra',body:[]};
+  case 'vlan':return noSw('VLANs')??[`set vlans ${x.name.replace(/\s+/g,'-')} vlan-id ${x.vlan}`];
+  case 'access-port':return noSw('Access ports')??[`set vlans ${V} vlan-id ${x.vlan}`,`${unit0(x.port)} family ethernet-switching interface-mode access`,`${unit0(x.port)} family ethernet-switching vlan members ${V}`];
+  case 'trunk-port':return noSw('Trunks')??[...x.vlans.map(v=>`set vlans v${v} vlan-id ${v}`),`${unit0(x.port)} family ethernet-switching interface-mode trunk`,...x.vlans.map(v=>`${unit0(x.port)} family ethernet-switching vlan members v${v}`),...(x.native!==1?[`set interfaces ${x.port} native-vlan-id ${x.native}`]:[])];
+  case 'trunk-allow-add':return noSw('Trunks')??[`set vlans ${V} vlan-id ${x.vlan}`,`${unit0(x.port)} family ethernet-switching vlan members ${V}`];
+  case 'voice-vlan':return noSw('Voice VLAN')??[`set vlans v${x.vlan} vlan-id ${x.vlan}`,`set vlans v${x.voiceVlan} vlan-id ${x.voiceVlan}`,`${unit0(x.port)} family ethernet-switching interface-mode access`,`${unit0(x.port)} family ethernet-switching vlan members v${x.vlan}`,`set switch-options voip interface ${x.port} vlan v${x.voiceVlan}`];
+  case 'svi':return noSw('IRB interfaces')??[`set vlans ${V} vlan-id ${x.vlan}`,`set interfaces irb unit ${x.vlan} family inet address ${x.ip}/${x.len}`,`set vlans ${V} l3-interface irb.${x.vlan}`];
+  case 'interface-ip':return [`${unit0(x.port)} family inet address ${x.ip}/${x.len}`];
+  case 'description':return [`set interfaces ${x.port} description "${x.description}"`];
+  case 'shutdown':return [`set interfaces ${x.port} disable`];case 'no-shutdown':return [`delete interfaces ${x.port} disable`];
+  case 'speed-duplex':return [`set interfaces ${x.port} ether-options speed ${Number(x.speed)>=1000?`${Number(x.speed)/1000}g`:`${x.speed}m`}`];
+  case 'interface-mtu':return [`set interfaces ${x.port} mtu ${Math.min(9216,x.mtu)}`];
+  case 'ip-routing':return {note:'Junos routes between interfaces/IRBs by default — nothing to enable',body:[]};
+  case 'static-route':return [`set routing-options static route ${x.route.ip}/${x.route.len} next-hop ${x.nextHop}`];case 'default-route':return [`set routing-options static route 0.0.0.0/0 next-hop ${x.nextHop}`];
+  case 'floating-route':return [`set routing-options static route 0.0.0.0/0 qualified-next-hop ${x.nextHop} preference ${x.distance}`];
+  case 'ospf':return [`set routing-options router-id ${x.routerId}`,`${unit0(x.port)} family inet address ${x.ip}/${x.len}`,`set protocols ospf area 0.0.0.${x.area} interface ${x.port}`];
+  case 'ospf-passive-off':return [`delete protocols ospf area 0.0.0.${x.area} interface ${x.port} passive`];
+  case 'eigrp':return {u:'EIGRP is Cisco-proprietary — Junos runs OSPF, IS-IS or BGP'};case 'rip':return {u:'RIP is not modelled on Junos here — use OSPF'};
+  case 'bgp':return [`set routing-options autonomous-system ${x.asn}`,`set protocols bgp group EBGP type external`,`set protocols bgp group EBGP neighbor ${x.peer} peer-as ${x.remoteAs}`];
+  case 'hsrp':return {u:'HSRP is Cisco-proprietary — Junos uses VRRP'};
+  case 'vrrp':return noSw('VRRP on IRB')??[`set vlans ${V} vlan-id ${x.vlan}`,`set vlans ${V} l3-interface irb.${x.vlan}`,`set interfaces irb unit ${x.vlan} family inet address ${x.ip}/${x.len} vrrp-group ${x.group} virtual-address ${x.vip}`,`set interfaces irb unit ${x.vlan} family inet address ${x.ip}/${x.len} vrrp-group ${x.group} priority ${x.priority}`];
+  case 'varp':return {u:'VARP is Arista EOS — Junos uses VRRP'};case 'mlag':return {u:'MC-LAG is not modelled on Junos in this lab — use Virtual Chassis or LACP to one switch'};
+  case 'port-channel':return ['set chassis aggregated-devices ethernet device-count 4',...x.ports.map(p=>`set interfaces ${p} ether-options 802.3ad ae${x.channel-1}`),`set interfaces ae${x.channel-1} aggregated-ether-options lacp ${x.lacp==='on'?'active':x.lacp}`];
+  case 'stp-mode':return noSw('Spanning tree')??['set protocols rstp'];case 'stp-root':return noSw('Spanning tree')??['set protocols rstp bridge-priority 4k'];
+  case 'portfast':return noSw('Edge ports')??[`set protocols rstp interface ${x.port} edge`];case 'bpduguard':return noSw('BPDU protection')??['set protocols rstp bpdu-block-on-edge'];
+  case 'dhcp-pool':return [`set access address-assignment pool ${x.poolName} family inet network ${x.net}/${x.len}`,`set access address-assignment pool ${x.poolName} family inet dhcp-attributes router ${x.gw}`,`set access address-assignment pool ${x.poolName} family inet dhcp-attributes name-server ${x.dns}`,`set system services dhcp-local-server group LAN interface irb.${x.vlan}`];
+  case 'dhcp-relay':return [`set forwarding-options dhcp-relay server-group SRV ${x.helper}`,`set forwarding-options dhcp-relay group LAN active-server-group SRV`,`set forwarding-options dhcp-relay group LAN interface irb.${x.vlan}`];
+  case 'nat-pat':case 'nat-inside':case 'nat-outside':return {u:'source NAT on Juniper runs on SRX/MX services — not on this EX/QFX/MX lab model'};
+  case 'acl':return [`set firewall family inet filter ${x.aclName} term t1 from destination-address ${x.target}/32`,`set firewall family inet filter ${x.aclName} term t1 then accept`,`set firewall family inet filter ${x.aclName} term t2 then discard`];
+  case 'acl-remove':return [`delete interfaces irb unit ${x.vlan} family inet filter ${x.dir==='in'?'input':'output'}`];
+  case 'ssh':return ['set system services ssh',`set system login user ${x.user} class super-user authentication plain-text-password-value ${x.password}`];
+  case 'aaa':return [`set system login user ${x.user} class super-user authentication plain-text-password-value ${x.password}`];
+  case 'ntp':return [`set system ntp server ${x.server}`];case 'snmp':return [`set snmp community ${x.community} authorization read-only`];case 'syslog':return [`set system syslog host ${x.server} any info`];
+  case 'poe':{if(!sw)return {u:'MX routers do not source PoE'};const g=gate(d,'poe');if(g.unsupported)return {u:g.unsupported};return [`set poe interface ${x.port}`];}
+  case 'port-security':return {u:'Junos MAC limiting (switch-options interface mac-limit) is not modelled here'};
+  case 'errdisable-recover':return [`set interfaces ${x.port} disable`,`delete interfaces ${x.port} disable`];
+  case 'lldp':return ['set protocols lldp interface all'];case 'cdp':return {u:'Juniper does not run CDP — use LLDP'};
+  case 'ping':return {exec:[`ping ${x.target} count 5`]};case 'traceroute':return {exec:[`traceroute ${x.target}`]};
+  case 'ssid-psk':return {u:'wired device'};case 'host-ip':case 'host-dhcp':return {u:'network device — use interface-ip / mgmt-ip'};}
+}
+// ------------------------------------------------------------------ HPE Aruba AOS-CX
+function aoscx(d:Device,i:Intent,x:R):Body{const I=(n:string,...l:string[])=>[`interface ${n}`,...l.map(s=>`    ${s}`),'exit'];
+ switch(i){
+  case 'hostname':return [`hostname ${x.hostname}`];
+  case 'mgmt-ip':return I('mgmt','no shutdown',`ip static ${x.ip}/${x.len}`,`default-gateway ${x.gw}`);
+  case 'save':return {exec:['write memory']};
+  case 'vlan':return [`vlan ${x.vlan}`,`    name ${x.name}`,'exit'];
+  case 'access-port':return [`vlan ${x.vlan}`,'exit',...I(x.port,'no shutdown','no routing',`vlan access ${x.vlan}`)];
+  case 'trunk-port':return [...x.vlans.map(v=>[`vlan ${v}`,'exit']).flat(),...I(x.port,'no shutdown','no routing',`vlan trunk native ${x.native}`,`vlan trunk allowed ${x.vlans.join(',')}`)];
+  case 'trunk-allow-add':return [`vlan ${x.vlan}`,'exit',...I(x.port,`vlan trunk allowed ${x.vlan}`)];
+  case 'voice-vlan':return [`vlan ${x.voiceVlan}`,'    voice','exit',...I(x.port,'no routing',`vlan access ${x.vlan}`)];
+  case 'svi':return [`vlan ${x.vlan}`,'exit',...I(`vlan ${x.vlan}`,`ip address ${x.ip}/${x.len}`)];
+  case 'interface-ip':return I(x.port,'no shutdown','routing',`ip address ${x.ip}/${x.len}`);
+  case 'description':return I(x.port,`description ${x.description}`);case 'shutdown':return I(x.port,'shutdown');case 'no-shutdown':return I(x.port,'no shutdown');
+  case 'speed-duplex':return I(x.port,`speed ${x.speed==='auto'?'auto':Number(x.speed)>=10000?`${Number(x.speed)/1000}g-full`:`${x.speed}-full`}`);
+  case 'interface-mtu':return I(x.port,`mtu ${Math.min(9198,x.mtu)}`);
+  case 'ip-routing':return {note:'AOS-CX routes between SVIs/routed ports by default — nothing to enable',body:[]};
+  case 'static-route':return [`ip route ${x.route.ip}/${x.route.len} ${x.nextHop}`];case 'default-route':return [`ip route 0.0.0.0/0 ${x.nextHop}`];case 'floating-route':return [`ip route 0.0.0.0/0 ${x.nextHop} distance ${x.distance}`];
+  case 'ospf':return ['router ospf 1',`    router-id ${x.routerId}`,`    area 0.0.0.${x.area}`,'exit',...I(x.port,'no shutdown','routing',`ip address ${x.ip}/${x.len}`,`ip ospf 1 area 0.0.0.${x.area}`)];
+  case 'ospf-passive-off':return {u:'OSPF passive interfaces are not modelled on AOS-CX here — an interface with ip ospf … area is active'};
+  case 'eigrp':return {u:'EIGRP is Cisco-proprietary — AOS-CX runs OSPF or BGP'};case 'rip':return {u:'RIP is not offered on AOS-CX here — use OSPF'};
+  case 'bgp':return [`router bgp ${x.asn}`,`    bgp router-id ${x.routerId}`,`    neighbor ${x.peer} remote-as ${x.remoteAs}`,'exit'];
+  case 'hsrp':return {u:'HSRP is Cisco-proprietary — AOS-CX uses VRRP or VSX active-gateway'};
+  case 'vrrp':return [`vlan ${x.vlan}`,'exit',...I(`vlan ${x.vlan}`,`ip address ${x.ip}/${x.len}`,`vrrp ${x.group} address-family ipv4`,`    address ${x.vip} primary`,`    priority ${x.priority}`,'    no shutdown','    exit')];
+  case 'varp':return [`vlan ${x.vlan}`,'exit',...I(`vlan ${x.vlan}`,`ip address ${x.ip}/${x.len}`,`active-gateway ip mac 12:00:00:00:01:00`,`active-gateway ip ${x.vip}`)];
+  case 'mlag':return {u:'VSX pairs need two AOS-CX switches with an ISL — use the VSX wizard steps (inter-switch-link, role, keepalive) on both'};
+  case 'port-channel':return [...I(`lag ${x.channel}`,'no shutdown',`lacp mode ${x.lacp==='on'?'active':x.lacp}`),...x.ports.flatMap(p=>I(p,'no shutdown',`lag ${x.channel}`))];
+  case 'stp-mode':return ['spanning-tree',...(x.stpMode==='mst'?[]:['spanning-tree mode rpvst'])];case 'stp-root':return ['spanning-tree','spanning-tree priority 1'];
+  case 'portfast':return I(x.port,'spanning-tree port-type admin-edge');case 'bpduguard':return I(x.port,'spanning-tree bpdu-guard');
+  case 'dhcp-pool':{const h=x.net.split('.');return ['dhcp-server vrf default',`    pool ${x.poolName}`,`        range ${h[0]}.${h[1]}.${h[2]}.100 ${h[0]}.${h[1]}.${h[2]}.200 prefix-len ${x.len}`,`        default-router ${x.gw}`,`        dns-server ${x.dns}`,'        exit','    enable','    exit'];}
+  case 'dhcp-relay':return [`vlan ${x.vlan}`,'exit',...I(`vlan ${x.vlan}`,`ip helper-address ${x.helper}`)];
+  case 'nat-pat':case 'nat-inside':case 'nat-outside':return {u:'AOS-CX switches do not do NAT — configure it on the gateway/firewall'};
+  case 'acl':return [`access-list ip ${x.aclName}`,...(x.rules??[{action:'permit',proto:'tcp',dst:x.target,dport:80}]).map((r,k)=>`    ${(k+1)*10} ${r.action} ${r.proto??'any'} ${r.src??'any'} ${r.dst??'any'}${r.dport?` eq ${r.dport}`:''}`),'exit',...I(x.port,`apply access-list ip ${x.aclName} ${x.dir}`)];
+  case 'acl-remove':return [`no access-list ip ${x.aclName}`];
+  case 'ssh':return ['ssh server vrf default',`user ${x.user} group administrators password plaintext ${x.password}`];
+  case 'aaa':return [`user ${x.user} group administrators password plaintext ${x.password}`];
+  case 'ntp':return [`ntp server ${x.server} iburst`,'ntp enable'];case 'snmp':return [`snmp-server community ${x.community}`];case 'syslog':return [`logging ${x.server}`];
+  case 'poe':{const g=gate(d,'poe');if(g.unsupported)return {u:g.unsupported};return I(x.port,'power-over-ethernet allocate-by class');}
+  case 'port-security':return {u:'AOS-CX port security (port-access) is not modelled here'};
+  case 'errdisable-recover':return I(x.port,'shutdown','no shutdown');
+  case 'lldp':return I(x.port,'lldp transmit','lldp receive');case 'cdp':return {u:'AOS-CX receives CDP but does not transmit it — use LLDP'};
+  case 'ping':return {exec:[`ping ${x.target}`]};case 'traceroute':return {exec:[`traceroute ${x.target}`]};
+  case 'ssid-psk':return {u:'wired device'};case 'host-ip':case 'host-dhcp':return {u:'network device — use interface-ip / mgmt-ip'};}
+}
+// ------------------------------------------------------------------ Fortinet FortiOS (FortiGate) / FortiSwitchOS
+const fosBlock=(sec:string,edit:string|undefined,sets:string[],subs:string[]=[])=>[`config ${sec}`,...(edit!==undefined?[`    edit ${edit}`,...sets.map(s=>`        set ${s}`),...subs,'    next']:sets.map(s=>`    set ${s}`)),'end'];
+function fortios(d:Device,i:Intent,x:R,sw:boolean):Body{const q=(s:string)=>`"${s}"`;
+ const noSw=(w:string)=>sw?{u:`${w} is a FortiGate feature — this FortiSwitch is managed by a FortiGate (FortiLink)`}:undefined;
+ switch(i){
+  case 'hostname':return fosBlock('system global',undefined,[`hostname ${q(x.hostname)}`]);
+  case 'mgmt-ip':case 'interface-ip':return sw?fosBlock('system interface',q('internal'),[`ip ${x.ip} ${x.mask}`,'allowaccess ping https ssh']):fosBlock('system interface',q(x.port),[`ip ${x.ip} ${x.mask}`,'allowaccess ping https ssh']);
+  case 'save':return {note:'FortiOS saves every change immediately — nothing extra',body:[]};
+  case 'vlan':return sw?fosBlock('switch vlan',String(x.vlan),[`description ${q(x.name)}`]):fosBlock('system interface',q(`vlan${x.vlan}`),['vdom "root"',`interface ${q(x.port)}`,`vlanid ${x.vlan}`]);
+  case 'svi':return sw?fosBlock('system interface',q(`vlan${x.vlan}`),[`vlanid ${x.vlan}`,'interface "internal"',`ip ${x.ip} ${x.mask}`,'allowaccess ping https ssh']):fosBlock('system interface',q(`vlan${x.vlan}`),['vdom "root"',`interface ${q(x.port)}`,`vlanid ${x.vlan}`,`ip ${x.ip} ${x.mask}`,'allowaccess ping https ssh']);
+  case 'access-port':return sw?[...fosBlock('switch vlan',String(x.vlan),[]),...fosBlock('switch interface',q(x.port),[`native-vlan ${x.vlan}`])]:{u:'FortiGate ports are routed — use interface-ip or a VLAN subinterface (svi)'};
+  case 'trunk-port':return sw?[...x.vlans.flatMap(v=>fosBlock('switch vlan',String(v),[])),...fosBlock('switch interface',q(x.port),[`native-vlan ${x.native}`,`allowed-vlans ${x.vlans.join(' ')}`])]:{u:'FortiGate ports are routed — trunk VLANs are VLAN subinterfaces (svi)'};
+  case 'trunk-allow-add':return sw?[...fosBlock('switch vlan',String(x.vlan),[]),...fosBlock('switch interface',q(x.port),[`allowed-vlans ${x.vlan}`])]:{u:'FortiGate ports are routed'};
+  case 'voice-vlan':return sw?[...fosBlock('switch vlan',String(x.voiceVlan),[]),...fosBlock('switch lldp-profile',q('voice'),[],['        config med-network-policy','            edit "voice"','                set status enable',`                set vlan ${x.voiceVlan}`,'            next','        end'])]:{u:'voice VLANs live on the access switch'};
+  case 'description':return fosBlock(sw?'switch interface':'system interface',q(x.port),[`description ${q(x.description)}`]);
+  case 'shutdown':return sw?{u:'FortiSwitch port admin state is set from the FortiGate (FortiLink)'}:fosBlock('system interface',q(x.port),['status down']);
+  case 'no-shutdown':return sw?{u:'FortiSwitch port admin state is set from the FortiGate (FortiLink)'}:fosBlock('system interface',q(x.port),['status up']);
+  case 'speed-duplex':return fosBlock(sw?'switch interface':'system interface',q(x.port),[`speed ${x.speed==='auto'?'auto':`${x.speed}${x.duplex==='half'?'half':'full'}`}`]);
+  case 'interface-mtu':return sw?{u:'set the MTU from the FortiGate'}:fosBlock('system interface',q(x.port),['mtu-override enable',`mtu ${Math.min(9216,x.mtu)}`]);
+  case 'ip-routing':return {note:'FortiOS routes between interfaces by default (traffic still needs a firewall policy)',body:[]};
+  case 'static-route':return fosBlock('router static','0',[`dst ${x.route.ip} ${x.route.mask}`,`gateway ${x.nextHop}`,`device ${q(x.outsideIf)}`]);
+  case 'default-route':return fosBlock('router static','0',[`gateway ${x.nextHop}`,`device ${q(x.outsideIf)}`]);
+  case 'floating-route':return fosBlock('router static','0',[`gateway ${x.nextHop}`,`device ${q(x.outsideIf)}`,`distance ${Math.min(255,x.distance)}`]);
+  case 'ospf':return noSw('OSPF')??['config router ospf',`    set router-id ${x.routerId}`,'    config area','        edit 0.0.0.0','        next','    end','    config network','        edit 1',`            set prefix ${x.net} ${x.mask}`,'            set area 0.0.0.0','        next','    end','end'];
+  case 'ospf-passive-off':return noSw('OSPF')??['config router ospf','    unset passive-interface','end'];
+  case 'eigrp':return {u:'EIGRP is Cisco-proprietary'};case 'rip':case 'bgp':return {u:`${i.toUpperCase()} on FortiOS is not modelled in this lab — use static routes or OSPF`};
+  case 'hsrp':case 'vrrp':case 'varp':case 'mlag':return {u:sw?'FortiSwitch gateway redundancy is configured on the FortiGate':'FortiGate redundancy is an HA cluster (config system ha), not a first-hop protocol'};
+  case 'port-channel':return sw?fosBlock('switch trunk',q(`trk${x.channel}`),[`members ${x.ports.map(q).join(' ')}`,`mode lacp-${x.lacp==='passive'?'passive':'active'}`]):fosBlock('system interface',q(`agg${x.channel}`),['vdom "root"','type aggregate',`member ${x.ports.map(q).join(' ')}`]);
+  case 'stp-mode':case 'stp-root':return sw?{u:'FortiSwitch STP is set by the FortiGate (switch-controller stp-settings)'}:{u:'FortiGate ports are routed — no spanning tree'};
+  case 'portfast':return sw?fosBlock('switch interface',q(x.port),['edge-port enabled']):{u:'routed ports have no STP edge mode'};
+  case 'bpduguard':return sw?fosBlock('switch interface',q(x.port),['stp-state enabled','edge-port enabled']):{u:'routed ports have no BPDU guard'};
+  case 'dhcp-pool':{const h=x.net.split('.');return noSw('DHCP server')??fosBlock('system dhcp server','0',[`interface ${q(x.port)}`,`default-gateway ${x.gw}`,`netmask ${x.mask}`,`dns-server1 ${x.dns}`],['        config ip-range','            edit 1',`                set start-ip ${h[0]}.${h[1]}.${h[2]}.100`,`                set end-ip ${h[0]}.${h[1]}.${h[2]}.200`,'            next','        end']);}
+  case 'dhcp-relay':return {u:'DHCP relay on FortiOS (dhcp-relay-service on the interface) is not modelled here — run the DHCP server on the FortiGate'};
+  case 'nat-pat':return noSw('NAT')??fosBlock('firewall policy','0',['name "lan-to-wan"',`srcintf ${q(x.insideIf)}`,`dstintf ${q(x.outsideIf)}`,'srcaddr "all"','dstaddr "all"','action accept','schedule "always"','service "ALL"','nat enable']);
+  case 'nat-inside':case 'nat-outside':return {u:'FortiOS NATs per firewall policy (set nat enable) — use nat-pat'};
+  case 'acl':return noSw('Firewall policy')??fosBlock('firewall policy','0',[`name ${q(x.aclName)}`,`srcintf ${q(x.insideIf)}`,`dstintf ${q(x.outsideIf)}`,'srcaddr "all"','dstaddr "all"','action accept','schedule "always"','service "HTTP"']);
+  case 'acl-remove':return {u:'on FortiOS remove or disable the firewall policy (config firewall policy → delete N)'};
+  case 'ssh':return fosBlock('system interface',q(sw?'internal':x.port),['allowaccess ping https ssh']);
+  case 'aaa':return fosBlock('system admin',q(x.user),['accprofile "super_admin"',`password ${x.password}`]);
+  case 'ntp':return ['config system ntp','    set ntpsync enable','    set type custom','    config ntpserver','        edit 1',`            set server ${q(x.server)}`,'        next','    end','end'];
+  case 'snmp':return fosBlock('system snmp community','1',[`name ${q(x.community)}`]);
+  case 'syslog':return fosBlock('log syslogd setting',undefined,['status enable',`server ${q(x.server)}`]);
+  case 'poe':return sw?fosBlock('switch interface',q(x.port),['poe-status enable']):{u:'FortiGate ports do not source PoE'};
+  case 'port-security':return {u:'FortiSwitch port security is set from the FortiGate (switch-controller)'};
+  case 'errdisable-recover':return sw?{u:'bounce the port from the FortiGate'}:[...fosBlock('system interface',q(x.port),['status down']),...fosBlock('system interface',q(x.port),['status up'])];
+  case 'lldp':return sw?fosBlock('switch interface',q(x.port),['lldp-status tx-rx']):fosBlock('system interface',q(x.port),['lldp-transmission enable']);
+  case 'cdp':return {u:'Fortinet does not run CDP — use LLDP'};
+  case 'ping':return {exec:[`execute ping ${x.target}`]};case 'traceroute':return {exec:[`execute traceroute ${x.target}`]};
+  case 'ssid-psk':return sw?{u:'wired device'}:{gui:['FortiGate GUI › WiFi & Switch Controller › SSIDs › Create New',`Name/SSID ${x.ssid}, Security mode WPA2 Personal, Pre-shared key ${x.psk}`,'OK, then assign the SSID to the FortiAP profile']};
+  case 'host-ip':case 'host-dhcp':return {u:'network device — use interface-ip'};}
+}
+// ------------------------------------------------------------------ Palo Alto PAN-OS (set + commit)
+function panos(d:Device,i:Intent,x:R):Body{const VR='set network virtual-router default';const eth=(p:string)=>p;
+ /* rules reference zones: the inside/outside interfaces must be layer-3 members of trust / untrust (as on a real PA) */
+ const zones=(y:R)=>[`set network interface ethernet ${y.insideIf} layer3`,`${VR} interface ${y.insideIf}`,`set zone trust network layer3 ${y.insideIf}`,`set network interface ethernet ${y.outsideIf} layer3`,`${VR} interface ${y.outsideIf}`,`set zone untrust network layer3 ${y.outsideIf}`];
+ switch(i){
+  case 'hostname':return [`set deviceconfig system hostname ${x.hostname}`];
+  case 'mgmt-ip':return [`set deviceconfig system ip-address ${x.ip}`,`set deviceconfig system netmask ${x.mask}`,`set deviceconfig system default-gateway ${x.gw}`];
+  case 'save':return {note:'PAN-OS saves on commit — nothing extra',body:[]};
+  case 'interface-ip':return [`set network interface ethernet ${eth(x.port)} layer3 ip ${x.ip}/${x.len}`,`${VR} interface ${eth(x.port)}`,`set zone trust network layer3 ${eth(x.port)}`];
+  case 'svi':case 'vlan':return [`set network interface ethernet ${eth(x.port)} layer3 units ${eth(x.port)}.${x.vlan} tag ${x.vlan}`,...(i==='svi'?[`set network interface ethernet ${eth(x.port)} layer3 units ${eth(x.port)}.${x.vlan} ip ${x.ip}/${x.len}`]:[]),`${VR} interface ${eth(x.port)}.${x.vlan}`,`set zone trust network layer3 ${eth(x.port)}.${x.vlan}`];
+  case 'access-port':case 'trunk-port':case 'trunk-allow-add':case 'voice-vlan':case 'stp-mode':case 'stp-root':case 'portfast':case 'bpduguard':case 'port-security':case 'poe':return {u:'PAN-OS firewall ports are layer-3 here — switching features belong on the access switch'};
+  case 'description':return {u:'interface comments on PAN-OS are set in the web UI (Network › Interfaces › comment)'};
+  case 'shutdown':return [`set network interface ethernet ${eth(x.port)} link-state down`];case 'no-shutdown':return [`set network interface ethernet ${eth(x.port)} link-state up`];
+  case 'speed-duplex':return [`set network interface ethernet ${eth(x.port)} link-speed ${x.speed==='auto'?'auto':x.speed}`,`set network interface ethernet ${eth(x.port)} link-duplex ${x.duplex}`];
+  case 'interface-mtu':return [`set network interface ethernet ${eth(x.port)} layer3 mtu ${Math.min(9192,x.mtu)}`];
+  case 'ip-routing':return {note:'PAN-OS routes via the virtual router by default',body:[]};
+  case 'static-route':return [`${VR} routing-table ip static-route r1 destination ${x.route.ip}/${x.route.len} nexthop ip-address ${x.nextHop}`];
+  case 'default-route':return [`${VR} routing-table ip static-route default destination 0.0.0.0/0 nexthop ip-address ${x.nextHop}`];
+  case 'floating-route':return [`${VR} routing-table ip static-route backup destination 0.0.0.0/0 nexthop ip-address ${x.nextHop} admin-dist ${Math.max(10,Math.min(240,x.distance))}`] /* PAN-OS admin-dist range 10-240 */;
+  case 'ospf':return [`set network interface ethernet ${eth(x.port)} layer3 ip ${x.ip}/${x.len}`,`${VR} interface ${eth(x.port)}`,`${VR} protocol ospf router-id ${x.routerId}`,`${VR} protocol ospf enable yes`,`${VR} protocol ospf area 0.0.0.${x.area} interface ${eth(x.port)} enable yes`];
+  case 'ospf-passive-off':return [`set network interface ethernet ${eth(x.port)} layer3 ip ${x.ip}/${x.len}`,`${VR} interface ${eth(x.port)}`,`${VR} protocol ospf enable yes`,`${VR} protocol ospf area 0.0.0.${x.area} interface ${eth(x.port)} enable yes`,`${VR} protocol ospf area 0.0.0.${x.area} interface ${eth(x.port)} passive no`];
+  case 'bgp':return [`${VR} protocol bgp enable yes`,`${VR} protocol bgp router-id ${x.routerId}`,`${VR} protocol bgp local-as ${x.asn}`,`${VR} protocol bgp peer-group PEERS peer P1 peer-as ${x.remoteAs}`,`${VR} protocol bgp peer-group PEERS peer P1 peer-address ip ${x.peer}`];
+  case 'eigrp':return {u:'EIGRP is Cisco-proprietary'};case 'rip':return {u:'RIP on PAN-OS is not modelled here — use OSPF or BGP'};
+  case 'hsrp':case 'vrrp':case 'varp':case 'mlag':return {u:'PAN-OS redundancy is an HA pair (active/passive), not a first-hop protocol'};
+  case 'port-channel':return {u:'aggregate ethernet on PAN-OS is not modelled in this lab'};
+  case 'dhcp-pool':{const h=x.net.split('.');return [`set network dhcp interface ${eth(x.port)} server ip-pool ${h[0]}.${h[1]}.${h[2]}.100-${h[0]}.${h[1]}.${h[2]}.200`,`set network dhcp interface ${eth(x.port)} server option gateway ${x.gw}`,`set network dhcp interface ${eth(x.port)} server option subnet-mask ${x.mask}`,`set network dhcp interface ${eth(x.port)} server option dns primary ${x.dns}`];}
+  case 'dhcp-relay':return {u:'DHCP relay on PAN-OS is not modelled here — serve DHCP from the firewall'};
+  case 'nat-pat':return [...zones(x),'set rulebase nat rules outbound from trust','set rulebase nat rules outbound to untrust','set rulebase nat rules outbound source any','set rulebase nat rules outbound destination any','set rulebase nat rules outbound service any',`set rulebase nat rules outbound source-translation dynamic-ip-and-port interface-address interface ${eth(x.outsideIf)}`];
+  case 'nat-inside':case 'nat-outside':return {u:'PAN-OS NATs by zone in a NAT rule — use nat-pat'};
+  case 'acl':return [...zones(x),`set rulebase security rules ${x.aclName} from trust`,`set rulebase security rules ${x.aclName} to untrust`,`set rulebase security rules ${x.aclName} source any`,`set rulebase security rules ${x.aclName} destination ${x.target}`,`set rulebase security rules ${x.aclName} application any`,`set rulebase security rules ${x.aclName} service service-http`,`set rulebase security rules ${x.aclName} action allow`];
+  case 'acl-remove':return {u:'remove the rule in the web UI (Policies › Security) — rule deletion is not modelled on this PAN-OS CLI'};
+  case 'ssh':return ['set deviceconfig system service disable-ssh no'];case 'aaa':return [`set mgt-config users ${x.user} permissions role-based superuser yes`,`set mgt-config users ${x.user} password ${x.password}`];
+  case 'ntp':return [`set deviceconfig system ntp-servers primary-ntp-server ntp-server-address ${x.server}`];case 'snmp':return [`set deviceconfig system snmp-setting access-setting version v2c snmp-community-string ${x.community}`];
+  case 'syslog':return [`set shared log-settings syslog SYSLOG server s1 server ${x.server}`];
+  case 'errdisable-recover':return [`set network interface ethernet ${eth(x.port)} link-state down`,`set network interface ethernet ${eth(x.port)} link-state up`];
+  case 'lldp':case 'cdp':return {u:'LLDP on PAN-OS is set per interface in the web UI here; CDP is Cisco-only'};
+  case 'ping':return {exec:[`ping host ${x.target}`]};case 'traceroute':return {exec:[`traceroute host ${x.target}`]};
+  case 'ssid-psk':return {u:'wired device'};case 'host-ip':case 'host-dhcp':return {u:'network device — use interface-ip'};}
+}
+// ------------------------------------------------------------------ NVIDIA Cumulus NVUE (nv set … + nv config apply)
+function nvue(d:Device,i:Intent,x:R):Body{const S=(s:string)=>`nv set ${s}`;
+ switch(i){
+  case 'hostname':return [S(`system hostname ${x.hostname}`)];
+  case 'mgmt-ip':return [S(`interface eth0 ip address ${x.ip}/${x.len}`),S(`vrf mgmt router static 0.0.0.0/0 via ${x.gw}`)];
+  case 'save':return {exec:['nv config save']};
+  case 'vlan':return [S(`bridge domain br_default vlan ${x.vlan}`)];
+  case 'access-port':return [S(`bridge domain br_default vlan ${x.vlan}`),S(`interface ${x.port} bridge domain br_default access ${x.vlan}`)];
+  case 'trunk-port':return [S(`bridge domain br_default vlan ${x.vlans.join(',')}`),S(`interface ${x.port} bridge domain br_default vlan ${x.vlans.join(',')}`),...(x.native!==1?[S(`interface ${x.port} bridge domain br_default untagged ${x.native}`)]:[])];
+  case 'trunk-allow-add':return [S(`bridge domain br_default vlan ${x.vlan}`),S(`interface ${x.port} bridge domain br_default vlan ${x.vlan}`)];
+  case 'voice-vlan':return {u:'Spectrum data-centre switches carry no voice VLAN'};
+  case 'svi':return [S(`bridge domain br_default vlan ${x.vlan}`),S(`interface vlan${x.vlan} ip address ${x.ip}/${x.len}`)];
+  case 'interface-ip':return [S(`interface ${x.port} ip address ${x.ip}/${x.len}`)];
+  case 'description':return [S(`interface ${x.port} description "${x.description}"`)];
+  case 'shutdown':return [S(`interface ${x.port} link state down`)];case 'no-shutdown':return [S(`interface ${x.port} link state up`)];
+  case 'speed-duplex':return [S(`interface ${x.port} link speed ${x.speed==='auto'?'auto':`${Number(x.speed)/1000}G`}`)];
+  case 'interface-mtu':return [S(`interface ${x.port} link mtu ${Math.min(9216,x.mtu)}`)];
+  case 'ip-routing':return {note:'Cumulus Linux routes by default',body:[]};
+  case 'static-route':return [S(`vrf default router static ${x.route.ip}/${x.route.len} via ${x.nextHop}`)];case 'default-route':return [S(`vrf default router static 0.0.0.0/0 via ${x.nextHop}`)];
+  case 'floating-route':return {u:'NVUE static-route distance is not modelled here — use BGP for a backup path'};
+  case 'ospf':case 'ospf-passive-off':return {u:'OSPF on NVUE is not simulated in this lab — the fabric runs eBGP (unnumbered)'};
+  case 'eigrp':return {u:'EIGRP is Cisco-proprietary'};case 'rip':return {u:'RIP is not offered on Cumulus — use BGP'};
+  case 'bgp':return [S(`router bgp autonomous-system ${x.asn}`),S(`router bgp router-id ${x.routerId}`),S(`vrf default router bgp neighbor ${x.peer} remote-as ${x.remoteAs}`),S(`vrf default router bgp address-family ipv4-unicast network ${x.net}/${x.len}`)];
+  case 'hsrp':case 'vrrp':return {u:'Cumulus uses VRR (virtual router redundancy) — use varp'};
+  case 'varp':return [S(`bridge domain br_default vlan ${x.vlan}`),S(`interface vlan${x.vlan} ip address ${x.ip}/${x.len}`),S(`interface vlan${x.vlan} ip vrr address ${x.vip}/${x.len}`),S(`interface vlan${x.vlan} ip vrr state up`)];
+  case 'mlag':case 'port-channel':return {u:'bonds / MLAG on NVUE are not modelled in this lab'};
+  case 'stp-mode':return {u:'Cumulus runs RSTP on br_default by default'};case 'stp-root':return [S('bridge domain br_default stp priority 4096')];
+  case 'portfast':case 'bpduguard':return {u:'per-port STP edge/BPDU guard on NVUE is not modelled here'};
+  case 'dhcp-pool':return {u:'Cumulus switches relay DHCP (dhcp-relay) rather than serving it'};
+  case 'dhcp-relay':return [S(`service dhcp-relay default server ${x.helper}`),S(`service dhcp-relay default interface vlan${x.vlan}`)];
+  case 'nat-pat':case 'nat-inside':case 'nat-outside':case 'acl':case 'acl-remove':return {u:'NAT / ACLs on NVUE are not modelled in this lab — enforce them on the edge firewall'};
+  case 'ssh':return [S('service ssh default')];case 'aaa':return [S(`system aaa user ${x.user} password ${x.password}`),S(`system aaa user ${x.user} role system-admin`)];
+  case 'ntp':return [S(`service ntp mgmt server ${x.server}`)];case 'snmp':return [S(`service snmp-server readonly-community ${x.community} access any`),S('service snmp-server enable on')];case 'syslog':return [S(`service syslog mgmt server ${x.server}`)];
+  case 'poe':case 'port-security':return {u:'not available on Spectrum data-centre switches'};
+  case 'errdisable-recover':return [S(`interface ${x.port} link state down`),S(`interface ${x.port} link state up`)];
+  case 'lldp':return [S('service lldp')];case 'cdp':return {u:'Cumulus does not run CDP — use LLDP'};
+  case 'ping':return {exec:[`ping -c 5 ${x.target}`]};case 'traceroute':return {exec:[`traceroute ${x.target}`]};
+  case 'ssid-psk':return {u:'wired device'};case 'host-ip':case 'host-dhcp':return {u:'network device — use interface-ip / mgmt-ip'};}
+}
+// ------------------------------------------------------------------ GUI / controller gear, FBOSS, Opengear, hosts
+const GUI_APP:Record<string,string>={unifi:'UniFi Network',meraki:'Meraki Dashboard',webui:'the router web page (http://192.168.0.1)',ftd:'Firewall Device Manager (FDM)',nvos:'NVIDIA UFM / NetQ',ap:'the wireless controller'};
+function gui(fam:Fam,i:Intent,x:R):Body{const app=GUI_APP[fam]??'the management UI';const G=(...s:string[]):Body=>({gui:[`Open ${app}`,...s]});
+ const ctrl=fam==='unifi'||fam==='meraki';
+ switch(i){
+  case 'hostname':return G(fam==='unifi'?'Devices › select the device › Settings › General › Name':fam==='meraki'?'Switching/Security › Monitor › device › Edit name':'System › Device name',`Set it to ${x.hostname}`,'Apply');
+  case 'vlan':case 'svi':return ctrl||fam==='webui'||fam==='ftd'?G(fam==='unifi'?'Settings › Networks › Create New':fam==='meraki'?'Security & SD-WAN › Addressing & VLANs › Add VLAN':fam==='ftd'?'Device › Interfaces › Add sub-interface':'Advanced › Network › LAN › VLAN',`VLAN ID ${x.vlan}, name ${x.name}${i==='svi'?`, gateway ${x.ip}/${x.len}`:''}`,'Save'):{u:'not configurable on this device'};
+  case 'access-port':case 'voice-vlan':case 'trunk-port':case 'trunk-allow-add':case 'poe':case 'portfast':case 'port-security':case 'description':case 'shutdown':case 'no-shutdown':case 'speed-duplex':
+   return ctrl&&!(fam==='meraki'&&false)?G(fam==='unifi'?'Ports (device › Port Manager) › select the port':'Switching › Switch ports › select the port',
+    i==='access-port'?`Native VLAN/Network: ${x.vlan}, Tagged: none`:i==='voice-vlan'?`Native VLAN ${x.vlan}, Voice VLAN ${x.voiceVlan}`:i==='trunk-port'||i==='trunk-allow-add'?`Native VLAN ${x.native}, Tagged VLANs ${x.vlans.join(', ')}`:i==='poe'?'PoE: PoE+ / Auto':i==='portfast'?'STP edge / PortFast: on':i==='port-security'?`MAC limit ${x.maxMac}`:i==='description'?`Name: ${x.description}`:i==='shutdown'?'Port: disabled':i==='no-shutdown'?'Port: enabled':`Link speed ${x.speed} ${x.duplex}`,'Apply'):{u:'this device has no switch ports to configure'};
+  case 'dhcp-pool':return ctrl||fam==='webui'||fam==='ftd'?G(fam==='unifi'?'Settings › Networks › the network › DHCP Mode: DHCP Server':fam==='meraki'?'Addressing & VLANs › DHCP':fam==='ftd'?'Device › System settings › DHCP Server':'Advanced › Network › DHCP Server',`Range ${x.net} …, gateway ${x.gw}, DNS ${x.dns}`,'Save'):{u:'not on this device'};
+  case 'static-route':case 'default-route':case 'floating-route':return ctrl||fam==='webui'||fam==='ftd'?G(fam==='unifi'?'Settings › Routing › Static Routes › Create':fam==='meraki'?'Addressing & VLANs › Static routes › Add':fam==='ftd'?'Device › Routing › Add static route':'Advanced › Network › Routing › Add',`${i==='static-route'?`${x.route.ip}/${x.route.len}`:'0.0.0.0/0'} via ${x.nextHop}${i==='floating-route'?` distance ${x.distance}`:''}`,'Save'):{u:'not on this device'};
+  case 'nat-pat':return ctrl||fam==='webui'||fam==='ftd'?G(fam==='ftd'?'Policies › NAT › Add rule (dynamic, interface PAT on outside)':'NAT is automatic for the WAN — check Internet/WAN settings','Save / Deploy'):{u:'not on this device'};
+  case 'acl':return ctrl||fam==='ftd'?G(fam==='unifi'?'Settings › Security › Firewall Rules (or Traffic Rules) › Create':fam==='meraki'?'Security & SD-WAN › Firewall › Add rule':'Policies › Access Control › Add rule',`Allow TCP 80 to ${x.target}`,'Save / Deploy'):{u:'not on this device'};
+  case 'ssid-psk':return fam==='unifi'||fam==='meraki'||fam==='ap'||fam==='webui'?G(fam==='unifi'?'Settings › WiFi › Create New':fam==='meraki'?'Wireless › SSIDs › enable + Access control':fam==='webui'?'Wireless › Wireless Settings':'WLANs › Create New',`SSID ${x.ssid}, WPA2/WPA3 Personal, passphrase ${x.psk}`,'Apply'):{u:'not a wireless device'};
+  case 'save':return {note:`${app} saves/provisions changes when you apply them`,body:[]};
+  case 'ping':case 'traceroute':return G(fam==='unifi'?'Devices › select › Tools (Debug terminal) › ping':fam==='meraki'?'device › Tools › Ping':'Diagnostics › Ping / Traceroute',`Target ${x.target}`);
+  default:return {u:`${app} does not expose ${i} — it is managed for you (or the device does not support it)`};}
+}
+function fboss(i:Intent,x:R):Body{if(i==='ping')return {exec:[`ping -c 5 ${x.target}`]};if(i==='traceroute')return {exec:[`traceroute ${x.target}`]};
+ return {u:'FBOSS switches take their configuration from the fleet agent config (FBOSS agent JSON) — change it through fleet tooling, not the console'};}
+function opengear(i:Intent,x:R):Body{if(i==='hostname')return [`ogcli update system/hostname hostname=\\"${x.hostname}\\"`];if(i==='ping')return {exec:[`ping -c 5 ${x.target}`]};
+ return {u:'Opengear console servers only configure ports/hostname from this shell (ogcli); network features live on the devices they reach'};}
+function host(fam:Fam,i:Intent,x:R,d:Device):Body{const nic=fam==='win'?'Ethernet':(hostNic(d)??'eth0');
+ if(fam==='appliance')return i==='ping'?{u:'this endpoint has no shell ping'}:{u:'this endpoint is configured from its own web UI / provisioning server'};
+ switch(i){
+  case 'host-ip':return fam==='win'?[`netsh interface ip set address "${nic}" static ${x.ip} ${x.mask} ${x.gw}`]:[`ip addr add ${x.ip}/${x.len} dev ${nic}`,`ip route add default via ${x.gw}`];
+  case 'host-dhcp':return fam==='win'?[`netsh interface ip set address "${nic}" dhcp`,'ipconfig /renew']:[`dhclient ${nic}`];
+  case 'ping':return [fam==='win'?`ping ${x.target}`:`ping -c 4 ${x.target}`];case 'traceroute':return [fam==='win'?`tracert ${x.target}`:`traceroute ${x.target}`];
+  default:return {u:'end hosts only take addressing (host-ip / host-dhcp) and test (ping / traceroute) steps'};}
+}
+const hostNic=(d:Device)=>{const p=dataPorts(d).find(q=>!/idrac|ilo|bmc/i.test(portDisplayName(d,q,'cli')));return p?portDisplayName(d,p,'cli'):undefined;};
+// ------------------------------------------------------------------ verify commands per family
+const VER:Partial<Record<Fam,Partial<Record<Intent|'*',(x:R)=>string[]>>>>={
+ 'ios-sw':{hostname:()=>['show running-config | include hostname'],'mgmt-ip':()=>['show ip interface brief'],vlan:()=>['show vlan brief'],'access-port':x=>[`show interfaces ${x.port} switchport`],'trunk-port':()=>['show interfaces trunk'],'trunk-allow-add':()=>['show interfaces trunk'],'voice-vlan':x=>[`show interfaces ${x.port} switchport`],
+  svi:()=>['show ip interface brief'],'interface-ip':()=>['show ip interface brief'],'ip-routing':()=>['show ip route'],'static-route':()=>['show ip route static'],'default-route':()=>['show ip route'],'floating-route':()=>['show ip route'],ospf:()=>['show ip ospf neighbor','show ip route ospf'],eigrp:()=>['show ip eigrp neighbors'],rip:()=>['show ip route rip'],bgp:()=>['show ip bgp summary'],
+  hsrp:()=>['show standby brief'],vrrp:()=>['show vrrp brief'],'port-channel':()=>['show etherchannel summary'],'stp-mode':()=>['show spanning-tree summary'],'stp-root':x=>[`show spanning-tree vlan ${x.vlan}`],portfast:x=>[`show spanning-tree interface ${x.port} detail`],bpduguard:x=>[`show spanning-tree interface ${x.port} detail`],
+  'dhcp-pool':()=>['show ip dhcp binding','show ip dhcp pool'],'dhcp-relay':x=>[`show running-config interface Vlan${x.vlan}`],'nat-pat':()=>['show ip nat translations','show ip nat statistics'],acl:()=>['show access-lists'],ssh:()=>['show ip ssh'],aaa:()=>['show running-config | section aaa'],ntp:()=>['show ntp associations'],snmp:()=>['show snmp community'],syslog:()=>['show logging'],
+  poe:x=>[`show power inline ${x.port}`],'port-security':x=>[`show port-security interface ${x.port}`],'errdisable-recover':()=>['show interfaces status err-disabled'],lldp:()=>['show lldp neighbors'],cdp:()=>['show cdp neighbors'],'*':x=>[`show interfaces ${x.port}`]},
+ nxos:{vlan:()=>['show vlan brief'],'trunk-port':()=>['show interface trunk'],svi:()=>['show ip interface brief'],'interface-ip':()=>['show ip interface brief'],ospf:()=>['show ip ospf neighbors'],bgp:()=>['show ip bgp summary'],hsrp:()=>['show hsrp brief'],'port-channel':()=>['show port-channel summary'],'static-route':()=>['show ip route'],'default-route':()=>['show ip route'],'stp-mode':()=>['show spanning-tree summary'],lldp:()=>['show lldp neighbors'],cdp:()=>['show cdp neighbors'],'*':x=>[`show interface ${x.port}`]},
+ eos:{vlan:()=>['show vlan'],'trunk-port':()=>['show interfaces trunk'],svi:()=>['show ip interface brief'],'interface-ip':()=>['show ip interface brief'],ospf:()=>['show ip ospf neighbor'],bgp:()=>['show ip bgp summary'],vrrp:()=>['show vrrp brief'],varp:()=>['show ip virtual-router'],mlag:()=>['show mlag'],'port-channel':()=>['show port-channel summary'],'static-route':()=>['show ip route'],'default-route':()=>['show ip route'],lldp:()=>['show lldp neighbors'],'*':x=>[`show interfaces ${x.port}`]},
+ 'junos-sw':{vlan:()=>['show vlans'],'access-port':()=>['show ethernet-switching interface'],'trunk-port':()=>['show ethernet-switching interface'],svi:()=>['show interfaces terse irb'],'interface-ip':()=>['show interfaces terse'],ospf:()=>['show ospf neighbor'],bgp:()=>['show bgp summary'],vrrp:()=>['show vrrp summary'],'port-channel':()=>['show lacp interfaces'],'static-route':()=>['show route protocol static'],'default-route':()=>['show route 0.0.0.0/0'],lldp:()=>['show lldp neighbors'],poe:()=>['show poe interface'],'*':x=>[`show interfaces ${x.port} terse`]},
+ aoscx:{vlan:()=>['show vlan'],'access-port':()=>['show vlan port all'],'trunk-port':()=>['show interface brief'],svi:()=>['show ip interface brief'],ospf:()=>['show ip ospf neighbors'],bgp:()=>['show bgp all summary'],vrrp:()=>['show vrrp brief'],'port-channel':()=>['show lacp aggregates'],'static-route':()=>['show ip route'],'*':x=>[`show interface ${x.port}`]},
+ 'fos-fw':{'interface-ip':()=>['get system interface physical'],'static-route':()=>['get router info routing-table all'],'default-route':()=>['get router info routing-table all'],'nat-pat':()=>['diagnose sys session list'],ospf:()=>['get router info ospf neighbor'],'*':()=>['get system interface physical']},
+ 'fos-sw':{vlan:()=>['diagnose switch vlan list'],'*':()=>['diagnose switch physical-ports summary']},
+ panos:{'interface-ip':()=>['show interface all'],'static-route':()=>['show routing route'],ospf:()=>['show routing protocol ospf neighbor'],bgp:()=>['show routing protocol bgp summary'],'nat-pat':()=>['show session all'],'*':()=>['show interface all']},
+ nvue:{vlan:()=>['nv show bridge domain br_default vlan'],bgp:()=>['nv show vrf default router bgp neighbor'],'static-route':()=>['nv show vrf default router rib ipv4 route'],'*':x=>[`nv show interface ${x.port}`]},
+ win:{'*':()=>['ipconfig /all']},linux:{'*':()=>['ip addr','ip route']}};
+VER['ios-rt']=VER['ios-sw'];VER['junos-rt']=VER['junos-sw'];
+
+// ------------------------------------------------------------------ API
+/** Exact lines (or GUI steps / unsupported reason) for `intent` on this device's OS / model. */
+export function commandsFor(d:Device,intentIn:Intent|string,p:IntentParams={},opts:{wrap?:boolean}={}):IntentResult{
+ const intent=(INTENT_ALIASES[intentIn]??intentIn) as Intent;if(!INTENTS.includes(intent))return U(`unknown intent ${intentIn}`);
+ const fam=familyOf(d);const x=P(d,p);const wrap=opts.wrap!==false;
+ const b:Body=fam==='ios-sw'||fam==='ios-rt'?ios(d,intent,x,fam==='ios-sw'):fam==='nxos'?nxos(d,intent,x):fam==='eos'?eos(d,intent,x):fam==='junos-sw'||fam==='junos-rt'?junos(d,intent,x,fam==='junos-sw'):fam==='aoscx'?aoscx(d,intent,x)
+  :fam==='fos-fw'||fam==='fos-sw'?fortios(d,intent,x,fam==='fos-sw'):fam==='panos'?panos(d,intent,x):fam==='nvue'?nvue(d,intent,x):fam==='fboss'?fboss(intent,x):fam==='opengear'?opengear(intent,x)
+  :fam==='win'||fam==='linux'||fam==='appliance'?host(fam,intent,x,d):fam==='none'?{u:'this device has no management interface'}:gui(fam,intent,x);
+ const verify=verifyFor(d,intent,p);
+ if('u' in b)return U(b.u);if('gui' in b)return {kind:'gui',steps:b.gui,verify};
+ if('exec' in b)return {kind:'cli',mode:'exec',body:b.exec,lines:wrap?execWrap(fam,b.exec):b.exec,verify};
+ const note='note' in b?b.note:undefined;const body=Array.isArray(b)?b:b.body;
+ if(fam==='win'||fam==='linux')return {kind:'cli',mode:'shell',body,lines:body,verify};
+ /* licence gate (IOS-XE Catalyst): the feature needs a higher boot level — reload-bound prerequisite */
+ const FEAT:Partial<Record<Intent,string>>={bgp:'bgp',eigrp:'eigrp',ospf:'ospf',hsrp:'hsrp',vrrp:'vrrp',rip:'rip'};const f=FEAT[intent];let prereq:Extract<IntentResult,{kind:'cli'}>['prereq'];
+ if(f&&(fam==='ios-sw'||fam==='ios-rt')){const g=gate(d,f);if(g.unsupported)return U(g.unsupported);if(g.licence&&!(f==='ospf'))prereq={licence:g.licence,why:`${f.toUpperCase()} needs ${g.licence} on this Catalyst — set the boot level, save and reload first`,lines:['enable','configure terminal',`license boot level ${g.licence}`,'end','write memory','reload']};}
+ return {kind:'cli',mode:'config',body,lines:wrap&&body.length?cfgWrap(fam,body):body,verify,...(note?{note}:{}),...(prereq?{prereq}:{})};}
+function cfgWrap(fam:Fam,body:string[]):string[]{switch(fam){
+ case 'ios-sw':case 'ios-rt':return ['enable','configure terminal',...body,'end'];case 'eos':return ['enable','configure',...body,'end'];case 'nxos':case 'aoscx':return ['configure terminal',...body,'end'];
+ case 'junos-sw':case 'junos-rt':return ['configure',...body,'commit and-quit'];case 'panos':return ['configure',...body,'commit','exit'];case 'nvue':return [...body,'nv config apply'];default:return body;}}
+function execWrap(fam:Fam,body:string[]):string[]{return fam==='ios-sw'||fam==='ios-rt'||fam==='eos'?['enable',...body]:body;}
+/** show / verify commands for an intent, in this device's syntax */
+export function verifyFor(d:Device,intentIn:Intent|string,p:IntentParams={}):string[]{const intent=(INTENT_ALIASES[intentIn]??intentIn) as Intent;const fam=familyOf(d);const t=VER[fam];if(!t)return [];const x=P(d,p);return (t[intent]??t['*'])?.(x)??[];}
+/** intents this model supports (menus, port-card actions) */
+export function intentsFor(d:Device):Intent[]{return INTENTS.filter(i=>commandsFor(d,i).kind!=='unsupported');}
+
+// ------------------------------------------------------------------ validation through each vendor's own parser
+export const REFUSED=/(^|\n)\s*(% ?(?!Tip)(Invalid|Incomplete|Ambiguous|Unknown|Bad|Command rejected|Interface .* not found|Not simulated)|syntax error|error: |Error: |unknown command|Unknown command|command not found|is not recognized|Invalid syntax|Invalid config|Validation Error|command parse error|Command fail|value parse error|entry not found|not a valid|Commit failed|isn't supported on|is not supported with the|Unrecognized command|Invalid input)/;
+/** Replay `lines` on a scratch copy of the device (its own CLI / shell) and report every refused line. */
+export function checkLines(board:Board|undefined,d:Device,lines:string[]):{ok:boolean;refusals:{line:string;output:string}[]}{
+ // lazy import: manage.ts pulls the whole CLI stack
+ // eslint-disable-next-line @typescript-eslint/no-require-imports
+ const M=MANAGE!;const b0:Board=board?{...board,devices:board.devices.map(x=>x.id===d.id?{...d}:x)}:{...blank(),devices:[{...d}]};let b=b0;const refusals:{line:string;output:string}[]=[];
+ const fam=familyOf(d);
+ if(fam==='win'||fam==='linux'||fam==='appliance'){let hs={};const rt=M.createNetRuntime();for(const l of lines){const r=M.runHostSession(b,rt,d.id,hs,l);b=r.board;hs=r.session;if(REFUSED.test(r.output))refusals.push({line:l,output:r.output.split('\n').filter(Boolean).slice(-2).join(' / ')});}return {ok:!refusals.length,refusals};}
+ let s=M.consoleStartCli(d);if((s as {setup?:unknown}).setup){let r=M.runLiveCli(b,d.id,s,'');b=r.board;s=r.session;r=M.runLiveCli(b,d.id,s,'no');b=r.board;s=r.session;r=M.runLiveCli(b,d.id,s,'');b=r.board;s=r.session;}
+ for(const l of lines){const r=M.runLiveCli(b,d.id,s,l);b=r.board;s=r.session;if(REFUSED.test(r.output))refusals.push({line:l,output:r.output.split('\n').filter(Boolean).slice(-2).join(' / ')});
+  if((s as {confirm?:string}).confirm){const c=M.runLiveCli(b,d.id,s,'');b=c.board;s=c.session;}}
+ return {ok:!refusals.length,refusals};}
+/** Is this single line accepted by the device's own parser in the given mode? (config = inside the vendor's config mode) */
+export function isCommandValidFor(d:Device,line:string,mode:'exec'|'config'='config'):{ok:boolean;error?:string}{const fam=familyOf(d);
+ const seq=mode==='exec'?execWrap(fam,[line]):cfgWrap(fam,[line]).filter(l=>!/^(end|commit and-quit|commit|exit|nv config apply)$/.test(l));const r=checkLines(undefined,d,seq);return r.ok?{ok:true}:{ok:false,error:r.refusals[0]?.output};}
+type ManageApi={runLiveCli:typeof import('../manage.ts').runLiveCli;runHostSession:typeof import('../manage.ts').runHostSession;consoleStartCli:typeof import('../manage.ts').consoleStartCli;createNetRuntime:typeof import('../net/engine.ts').createNetRuntime};
+let MANAGE:ManageApi|undefined;
+/** wired once by manage.ts (avoids an import cycle: manage → cli → intents) */
+export function registerIntentRuntime(api:ManageApi){MANAGE=api;}

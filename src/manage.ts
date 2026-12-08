@@ -154,3 +154,8 @@ export function runHostSession(b:Board,rt:NetRuntime,deviceId:string,session:Hos
  if(rc){const st=startRemote(b,d,cs,rc.proto,rc.target,rc.user,rt);return {board:st.board??b,session:{pending:st.session.pending,remote:st.session.remote},output:st.output,prompt:promptOf(st.session)};}
  const r=runHostCommand(b,rt,deviceId,line);return {board:r.board,session,output:r.output,prompt:hostPrompt(d),...(r.events?{events:r.events}:{})};
 }
+// v41: the intent catalogue (src/cli/intents.ts) validates generated lines through this console
+import {registerIntentRuntime} from './cli/intents.ts';
+import {createNetRuntime as __rt} from './net/engine.ts';
+registerIntentRuntime({runLiveCli,runHostSession,consoleStartCli,createNetRuntime:__rt});
+export {commandsFor,verifyFor,intentsFor,isCommandValidFor,checkLines,INTENTS,INTENT_ALIASES,type Intent,type IntentParams,type IntentResult} from './cli/intents.ts';

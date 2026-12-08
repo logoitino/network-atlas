@@ -272,7 +272,8 @@ function validateFos(d:Device,path:{sec:string;edit?:string}[],k:string,v:string
  if(k==='mtu'&&!(+v[0]>=68&&+v[0]<=9216))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(k==='action'&&!(top==='ips sensor'?['pass','block','reset','default','monitor']:['accept','deny','ipsec']).includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(k==='allowaccess'){const bad=v.find(x=>!['ping','https','ssh','http','telnet','snmp','fgfm','radius-acct','probe-response','fabric','ftm'].includes(x));if(bad)return `value parse error before '${bad}'\nCommand fail. Return code -651`;}
- if(['nat','status','ntpsync','intrazone'].includes(k)&&!['enable','disable','allow','deny'].includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
+ if(k==='status'&&top==='system interface'){if(!['up','down'].includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;}
+ else if(['nat','status','ntpsync','intrazone'].includes(k)&&!['enable','disable','allow','deny'].includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if((k==='native-vlan'||k==='vlanid')&&!(+v[0]>=1&&+v[0]<=4094))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if((k==='allowed-vlans'||k==='untagged-vlans')&&v.some(x=>!/^\d+(-\d+)?$/.test(x)))return `value parse error before '${v.find(x=>!/^\d+(-\d+)?$/.test(x))}'\nCommand fail. Return code -651`;
  if(top==='switch interface'&&path[0].edit&&!resolveIf(d,path[0].edit))return `entry not found in datasource\nCommand fail. Return code -3`;
@@ -548,7 +549,7 @@ export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostna
   else if((m=j.match(/^network interface ethernet (\S+) layer3$/))){}
   else if((m=j.match(/^network profiles interface-management-profile (\S+) (ping|ssh|https|http|telnet|snmp|response-pages) (yes|no)$/))){if(m[3]==='yes')(profiles[m[1]]??=[]).push(m[2]);}
   else if((m=j.match(/^network virtual-router \S+ interface (.+)$/))){}
-  else if((m=j.match(/^network virtual-router \S+ routing-table ip static-route (\S+) (.+)$/))){const r=routesTmp[m[1]]??={};const kv=m[2].split(' ');for(let i=0;i<kv.length;i++){if(kv[i]==='destination')r.dst=kv[++i];else if(kv[i]==='nexthop'&&kv[i+1]==='ip-address'){r.nh=kv[i+2];i+=2;}else if(kv[i]==='interface')r.ifn=kv[++i];else if(kv[i]==='metric')i++;else{errs.push(` static-route ${m[1]}: unexpected '${kv[i]}'`);break;}}}
+  else if((m=j.match(/^network virtual-router \S+ routing-table ip static-route (\S+) (.+)$/))){const r=routesTmp[m[1]]??={};const kv=m[2].split(' ');for(let i=0;i<kv.length;i++){if(kv[i]==='destination')r.dst=kv[++i];else if(kv[i]==='nexthop'&&kv[i+1]==='ip-address'){r.nh=kv[i+2];i+=2;}else if(kv[i]==='interface')r.ifn=kv[++i];else if(kv[i]==='metric')i++;else if(kv[i]==='admin-dist'){const v=Number(kv[++i]);if(!(v>=10&&v<=240)){errs.push(` static-route ${m[1]}: admin-dist ${kv[i]} out of range (10-240)`);break;}(r as {ad?:number}).ad=v;}else{errs.push(` static-route ${m[1]}: unexpected '${kv[i]}'`);break;}}}
   else if((m=j.match(/^zone (\S+) network layer3 (.+)$/))){const ms=listOf(m[2]).map(keyFor);if(ms.some(x=>!x)){errs.push(` zone -> ${m[1]} -> network -> layer3 '${m[2]}' is not a valid reference`);continue;}zones[m[1]]={members:[...new Set([...(zones[m[1]]?.members??[]),...ms as string[]])],intra:true};}
   else if((m=j.match(/^address (\S+) ip-netmask (\S+)$/)))addresses[m[1]]=m[2];
   else if((m=j.match(/^rulebase security rules (\S+) (.+)$/))){const r=rules[m[1]]??={};if(!ruleOrder.includes(m[1]))ruleOrder.push(m[1]);const kv=ptok(m[2]);for(let i=0;i+1<kv.length;i+=2)r[kv[i]]=kv[i+1];}
@@ -592,7 +593,7 @@ export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostna
   n.bgp={asn:bgpTmp.as,...(bgpTmp.rid?{routerId:bgpTmp.rid}:{}),neighbors:nbrs.filter(([,p])=>p.ip&&p.as).map(([,p])=>({ip:p.ip!,remoteAs:p.as!})),networks:bgpTmp.nets.map(x=>{const c=parseCidr(x)!;return {prefix:c.ip,mask:c.mask};})} as never;}
  else if(bgpTmp.on===false||bgpTmp.as===undefined&&Object.keys(bgpTmp.peers).length===0)delete n.bgp;
  bgpTmp.on=undefined;bgpTmp.rid=undefined;bgpTmp.as=undefined;bgpTmp.peers={};bgpTmp.nets=[];
- for(const [nm,r] of Object.entries(routesTmp)){const c=parseCidr(r.dst??'');if(c&&!r.nh&&r.ifn&&/^tunnel\.\d+$/.test(r.ifn)){routes.push({prefix:netOf(c.ip,c.mask),mask:c.mask,nextHop:'0.0.0.0',iface:r.ifn} as never);continue;}if(!c||!isIp(r.nh??'')){errs.push(` network -> virtual-router -> default -> routing-table -> ip -> static-route -> ${nm} is incomplete (destination and nexthop ip-address required)`);continue;}routes.push({prefix:netOf(c.ip,c.mask),mask:c.mask,nextHop:r.nh!});}
+ for(const [nm,r] of Object.entries(routesTmp)){const c=parseCidr(r.dst??'');if(c&&!r.nh&&r.ifn&&/^tunnel\.\d+$/.test(r.ifn)){routes.push({prefix:netOf(c.ip,c.mask),mask:c.mask,nextHop:'0.0.0.0',iface:r.ifn} as never);continue;}if(!c||!isIp(r.nh??'')){errs.push(` network -> virtual-router -> default -> routing-table -> ip -> static-route -> ${nm} is incomplete (destination and nexthop ip-address required)`);continue;}routes.push({prefix:netOf(c.ip,c.mask),mask:c.mask,nextHop:r.nh!,...(r.ad?{ad:r.ad}:{})});}
  for(const k of Object.keys(routesTmp))delete routesTmp[k];
  const policies:FwPolicy[]=[];
  for(const name of ruleOrder){const r=rules[name];const from=listOf(r.from),to=listOf(r.to);
@@ -623,7 +624,7 @@ export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostna
  compileZones(n,{vendor:'panos',zones,policies,addresses,mgmt,natRules});
  return {ok:true,net:n,hostname};
 }
-const routesTmp:Record<string,{dst?:string;nh?:string;ifn?:string}>={};
+const routesTmp:Record<string,{dst?:string;nh?:string;ifn?:string;ad?:number}>={};
 /** Static completion words for the firewall CLIs. */
 export function firewallWords(d:Device,s:CliSession,lead:string,f:'fortios'|'panos'):[string,string][]{const l=lead.trim();
  if(f==='fortios'){if(!(s.fos??[]).length)return l===''?[['config','Configure object.'],['show','Show configuration.'],['get','Get dynamic and system information.'],['execute','Execute static commands.'],['diagnose','Diagnose facility.'],['exit','Exit the CLI.']]:l==='config'?Object.keys(FOS).map(k=>[k,'']):l==='execute'?[['ping','PING command.'],['traceroute','Traceroute {IP|hostname}.'],['dhcp','DHCP command.'],['reboot','Reboot the FortiGate.']]:l==='get'?[['system status',''],['router info routing-table all',''],['system interface physical','']]:[];

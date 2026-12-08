@@ -1,4 +1,5 @@
 /* Show-command renderers shared by IOS-XE, NX-OS and EOS flavours. Pure: (board, device, runtime) → text. */
+import {cdpCapabilityLetters} from '../net/portDetail.ts';
 import {vlanDatabase} from '../net/topology.ts';
 import {runningImage,shortVer} from './firmware.ts';
 import {specFor,showInventoryLines} from '../specs/index.ts';
@@ -248,7 +249,7 @@ const peerPortId=(x:Device,p:string)=>x.kind==='phone'?(p==='Cu2'?'Port 2':'Port
 export function neighbors(b:Board,d:Device){
  return ports(d).map(p=>({p,st:portStat(b,d,p)})).filter(x=>x.st.neighbor).map(({p,st})=>{const nb=st.neighbor!,peer=at(b,nb.device)!;return {p,peer,peerPort:nb.port,model:pidOf(peer),cisco:/cisco|catalyst|nexus/i.test(nb.model)};});
 }
-const capOf=(x:Device)=>x.kind==='router'?'R':x.kind==='switch'?(extOf(x).ipRouting?'R S I':'S I'):x.kind==='phone'?'H P':x.kind==='ap'?'T':'H';
+const capOf=(x:Device)=>cdpCapabilityLetters(x); /* same capability list as the port card (net/portDetail) */
 export function showCdp(b:Board,d:Device,detail=false):string{
  const ns=neighbors(b,d).filter(n=>n.cisco&&discoveryOn('cdp',d,n.p,n.peer,n.peerPort));
  if(detail)return ns.map(n=>[`-------------------------`,`Device ID: ${hostLabel(n.peer)}`,'Entry address(es): ',...(ipAny(n.peer)?[`  IP address: ${ipAny(n.peer)}`]:[]),`Platform: cisco ${n.model},  Capabilities: ${capOf(n.peer).replace(/ /g,' ')}`,`Interface: ${longIf(d,n.p)},  Port ID (outgoing port): ${peerPortId(n.peer,n.peerPort)}`,'Holdtime : 163 sec','','Version :','Cisco IOS Software, Version 17.9.4a','','advertisement version: 2','Native VLAN: 1','Duplex: full',''].join('\n')).join('\n')+(ns.length?'':'')+`\nTotal cdp entries displayed : ${ns.length}`;
