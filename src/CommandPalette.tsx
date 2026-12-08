@@ -43,11 +43,23 @@ export const SHORTCUTS:[string,string][]=[
  ['Delete','Remove the selected device (Undo in the status bar)'],['Esc','Put back a held cable · close the inspector · clear selection'],
  ['Double-click','360° hardware view'],['Right-click','Actions for a device, port, cable or the map'],['Shift/Ctrl + click ports','Select several ports and configure them together'],['Ctrl/⌘ Z · Ctrl/⌘ Shift Z','Undo · redo any change (Edit → Change history to jump back)'],['G · T · L · K · O','Exercises · Traffic · Assistant · Health check · OSI layers'],['Ctrl/⌘ E','Project details & export'],['Tab · ↑↓ (CLI)','Accept a suggestion · choose suggestion / history'],['Ctrl/⌘ O · S','Open · download layout'],['?','Show this list'],
 ];
-export function ShortcutsHelp({onClose}:{onClose:()=>void}){
+/* v39 (B-9): a context-aware sheet — the keys live where you are come first, each section says when it applies, and the
+   3D camera keys (which win while a 3D view has focus) are listed, so "0" (fit the map) vs "0" (3D preset) is explained. */
+export type ShortcutContext='map'|'3d'|'diagram'|'dc';
+export const SHORTCUTS_3D:[string,string][]=[['W A S D / arrows','Orbit the camera'],['Q · E','Dolly in · out'],['Wheel / pinch','Zoom at the pointer'],['F','Frame the selection'],['Home','Fit everything'],['1–6 · 0','Preset views (front, rear, sides, top, iso) — in 3D, 0 is the iso view, not “fit map”'],['Double-click','Focus a device']];
+export const SHORTCUTS_DIAGRAM:[string,string][]=[['Wheel / pinch','Zoom at the pointer'],['Drag the background','Pan'],['Drag a device','Move it (saved with the board) · Auto-arrange resets'],['Click a device / port','Select it and open Configure']];
+const CTX_LABEL:Record<ShortcutContext,string>={map:'2D map',['3d']:'3D view',diagram:'Diagram',dc:'Data Center'};
+export function ShortcutsHelp({onClose,context='map'}:{onClose:()=>void;context?:ShortcutContext}){
+ const sections:{id:ShortcutContext|'all';title:string;note:string;rows:[string,string][]}[]=[
+  {id:'all',title:'Everywhere',note:'When the focus is not in a text field or a 3D view',rows:SHORTCUTS},
+  {id:'3d',title:'3D views (bench, racks, hall)',note:'Click the 3D view first — while it has focus these keys drive the camera',rows:SHORTCUTS_3D},
+  {id:'diagram',title:'Diagram view',note:'View ▸ Diagram',rows:SHORTCUTS_DIAGRAM}];
+ const order=[...sections].sort((a,b)=>(b.id===context?1:0)-(a.id===context?1:0));
  return <div className="palette-backdrop" onPointerDown={e=>{if(e.target===e.currentTarget)onClose();}}>
   <div className="cmd-palette shortcuts" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" onKeyDown={e=>{if(e.key==='Escape'||e.key==='?'){e.preventDefault();e.stopPropagation();onClose();}}}>
-   <header><strong>Keyboard shortcuts</strong><button autoFocus onClick={onClose} aria-label="Close shortcuts">×</button></header>
-   <dl>{SHORTCUTS.map(([k,v])=><div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}</dl>
+   <header><strong>Keyboard shortcuts</strong><small className="sc-ctx">You are in: {CTX_LABEL[context]}</small><button autoFocus onClick={onClose} aria-label="Close shortcuts">×</button></header>
+   {order.map(sec=><section key={sec.id} className={`sc-sec${sec.id===context?' sc-live':''}`} aria-label={sec.title}><h3>{sec.title}{sec.id===context&&<span className="sc-badge">Live here</span>}</h3><p className="fine">{sec.note}</p>
+    <dl>{sec.rows.map(([k,v])=><div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}</dl></section>)}
   </div>
  </div>;
 }

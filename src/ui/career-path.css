@@ -45,3 +45,6 @@
 .career-complete{display:grid;gap:8px;padding:12px;border-radius:12px;background:var(--panel,#fff);box-shadow:0 8px 24px rgba(0,0,0,.18);max-width:420px}
 .career-complete header{display:flex;align-items:center;gap:8px}.career-complete header h4{flex:1;margin:0}.career-complete svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7}
 .career-next .primary{margin-left:8px}
+/* v39 (B-10): honest disabled states; on first run the "Start Home" card is the one primary call to action */
+.career-drill button:disabled,.career-quiz button:disabled{opacity:.45;cursor:not-allowed;background:#eef2f4!important;color:#5b6b73!important;border-color:#d5dde1!important}
+.career-newbie ~ * .career-card-head button.primary,.career-newbie ~ .career-card .career-card-head button.primary{background:#fff!important;color:#14532d!important;border:1px solid #9ac9ad!important}

@@ -12,7 +12,7 @@ type Nav={onPrev?:()=>void;onNext?:()=>void;onEscape:()=>void};
 const typeahead=(list:HTMLElement[],key:string,from:number)=>{if(key.length!==1||!/\S/.test(key))return -1;const k=key.toLowerCase();for(let n=1;n<=list.length;n++){const i=(from+n)%list.length;if((list[i].textContent??'').trim().toLowerCase().replace(/^✓/,'').trim().startsWith(k))return i;}return -1;};
 function Items({items,close,level=0,focus,nav}:{items:MenuItem[];close:()=>void;level?:number;focus?:'first'|'last';nav:Nav}){
  const [sub,setSub]=useState(-1),[subFocus,setSubFocus]=useState<'first'|'last'|undefined>(undefined),ul=useRef<HTMLUListElement>(null);
- const buttons=()=>[...(ul.current?.querySelectorAll<HTMLButtonElement>(':scope > li > button[role=menuitem]')??[])];
+ const buttons=()=>[...(ul.current?.querySelectorAll<HTMLButtonElement>(':scope > li > button[role=menuitem]')??[])].filter(b=>!b.disabled); /* disabled items cannot take focus: skipped */
  useEffect(()=>{if(!focus)return;const bs=buttons();(focus==='last'?bs[bs.length-1]:bs[0])?.focus();},[focus]); // eslint-disable-line react-hooks/exhaustive-deps
  const onKey=(e:React.KeyboardEvent<HTMLUListElement>)=>{const bs=buttons(),i=bs.indexOf(document.activeElement as HTMLButtonElement);if(i<0)return;
   const go=(k:number)=>{e.preventDefault();e.stopPropagation();bs[(k+bs.length)%bs.length]?.focus();setSub(-1);};
