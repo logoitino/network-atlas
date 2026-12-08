@@ -10,6 +10,8 @@ import type {Activity} from './activity.ts';
 import type {Bringup,BringupCheck} from '../dc/bringup.ts';
 import type {GlossEntry} from './glossary.ts';
 import {createNetRuntime} from '../net/engine.ts';
+import {whyForStep} from './why.ts';
+import type {LearnerLevel} from './levels.ts';
 
 // ------------------------------------------------------------------------------------------------ types
 /** What "Show me" highlights. Superset of the walkthrough's WalkTarget and procedures' StepTarget. */
@@ -176,3 +178,6 @@ export function careerScore(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board):{assi
  const c=credit(h,p),ver=h.steps.filter(s=>s.phase==='verify'&&s.check&&!s.realGear);
  return {assistedSteps:c.total-c.mine,totalSteps:c.total,mine:c.mine,verified:ver.length>0&&ver.every(s=>safe(s,b)?.ok)};
 }
+
+/** v40 Why layer for a guide step: up to `n` "Why / What if you didn't" cards at the learner's depth. */
+export const stepWhy=(s:GuideStep,level:LearnerLevel='beginner',n=2)=>whyForStep({title:s.title,phase:s.phase,do:s.do},level,n);

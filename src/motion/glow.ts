@@ -23,7 +23,7 @@ void main(){
 }`;
 const FRAG=`
 uniform vec3 color;uniform float alpha;varying float vRim;
-void main(){gl_FragColor=vec4(color,alpha*(0.32+0.68*vRim));}`;
+void main(){gl_FragColor=vec4(color,alpha*(0.55+0.45*vRim));}`;
 
 export type GlowOpts={/** fixed halo widths [rim, bloom] in world units (cables: a few mm), else from the target's size */thick?:[number,number];/** 0 = inflate along normals only (tubes), default .55 (boxy devices) */radial?:number;/** 0..1 overall intensity (hover ≈ .45, selected 1) */strength?:number;/** pulse after set() */pulse?:boolean;/** reduced motion: never pulse */reduced?:()=>boolean};
 export type SilhouetteGlow={
@@ -46,7 +46,7 @@ function shellSources(target:T.Object3D):T.Mesh[]{
  const all=new T.Box3().setFromObject(target),size=all.getSize(new T.Vector3()),big=Math.max(size.x,size.y,size.z)||1;
  const out:{m:T.Mesh;s:number}[]=[];const b=new T.Box3(),v=new T.Vector3();
  target.traverse(o=>{
-  if(!(o instanceof T.Mesh)||o instanceof T.InstancedMesh||!o.visible||o.userData?.outline||o.userData?.glow)return;
+  if(!(o instanceof T.Mesh)||o instanceof T.InstancedMesh||(!o.visible&&!o.userData?.cableBatched)||o.userData?.outline||o.userData?.glow)return; // batched cables keep their hidden source tube
   for(let p:T.Object3D|null=o;p&&p!==target;p=p.parent)if(!p.visible)return;
   const mat=(Array.isArray(o.material)?o.material[0]:o.material) as T.Material|undefined;if(!mat||mat.visible===false||(mat.transparent&&mat.opacity<.2))return;
   if(!o.geometry?.attributes?.position||!o.geometry.attributes.normal)return;
@@ -60,18 +60,21 @@ export function silhouetteGlow(colorHex:number,opts:GlowOpts={}):SilhouetteGlow{
  const strength=opts.strength??1;
  const obj=new T.Group();obj.name='silhouette glow';obj.userData.glow=true;obj.visible=false;obj.raycast=()=>{};
  const color={value:new T.Color(colorHex)},radialMix={value:opts.radial??.55};
- const layers=[{thick:{value:.006},alpha:{value:.85*strength},base:.85*strength},{thick:{value:.022},alpha:{value:.32*strength},base:.32*strength}];
+ // four nested shells from the rim outwards with falling opacity: a soft gradient halo rather than one hard band
+ const FALL=[.78,.36,.18,.08],SPREAD=[0,.3,.62,1];
+ const layers=FALL.map(a=>({thick:{value:.01},alpha:{value:a*strength},base:a*strength}));
+ const setThick=(t0:number,t1:number)=>layers.forEach((L,i)=>{L.thick.value=t0+(t1-t0)*SPREAD[i];});
  let target:T.Object3D|undefined,key:string|undefined,shells:{src:T.Mesh;mesh:T.Mesh}[]=[],pulseFrom=-1,pulsing=false;
  const clear=()=>{for(const s of shells){obj.remove(s.mesh);(s.mesh.material as T.Material).dispose();}shells=[];};
  const build=(t:T.Object3D)=>{
   clear();const srcs=shellSources(t);
   const box=new T.Box3().setFromObject(t),sz=box.getSize(new T.Vector3()),big=Math.max(sz.x,sz.y,sz.z)||1;
   // halo width follows the device's size (a 1U switch ≈ 6 mm rim, 22 mm bloom; a rack frame proportionally more), clamped
-  if(opts.thick){layers[0].thick.value=opts.thick[0];layers[1].thick.value=opts.thick[1];}else{layers[0].thick.value=T.MathUtils.clamp(big*.006,.0035,.02);layers[1].thick.value=T.MathUtils.clamp(big*.02,.012,.07);}
+  if(opts.thick)setThick(opts.thick[0],opts.thick[1]);else setThick(T.MathUtils.clamp(big*.005,.003,.016),T.MathUtils.clamp(big*.03,.016,.09));
   for(const src of srcs){
    src.geometry.computeBoundingSphere();const center={value:src.geometry.boundingSphere?src.geometry.boundingSphere.center.clone():new T.Vector3()};
    layers.forEach((L,li)=>{
-    const mat=new T.ShaderMaterial({uniforms:{color,alpha:L.alpha,thick:L.thick,center,radialMix},vertexShader:VERT,fragmentShader:FRAG,transparent:true,depthWrite:false,depthTest:true,side:T.BackSide,blending:T.AdditiveBlending,toneMapped:false});
+    const mat=new T.ShaderMaterial({uniforms:{color,alpha:L.alpha,thick:L.thick,center,radialMix},vertexShader:VERT,fragmentShader:FRAG,transparent:true,depthWrite:false,depthTest:true,side:T.BackSide,blending:T.NormalBlending,toneMapped:false}); // normal blending: an additive halo vanishes on the light floor and backdrop
     const m=new T.Mesh(src.geometry,mat);m.matrixAutoUpdate=false;m.matrix.copy(src.matrixWorld);m.matrixWorld.copy(src.matrixWorld);
     m.renderOrder=29+li;m.raycast=()=>{};m.frustumCulled=false;m.userData.glow=true;obj.add(m);shells.push({src,mesh:m});
    });

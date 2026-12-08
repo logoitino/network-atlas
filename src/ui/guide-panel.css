@@ -10,7 +10,7 @@
 .g2-head{display:flex;align-items:center;gap:8px;padding:8px 8px 8px 10px;border-bottom:1px solid #e2e9ec;cursor:grab;position:relative;user-select:none;touch-action:none}
 .g2-float .g2-head{border-radius:12px 12px 0 0}
 .g2-title{flex:1;min-width:0;display:grid}.g2-title strong{font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.g2-title small{color:#5b6b73}
-.g2-ring-track{fill:none;stroke:#e2e9ec;stroke-width:4}.g2-ring-fill{fill:none;stroke:#0e7a5b;stroke-width:4;stroke-linecap:round;transition:stroke-dasharray .3s}
+.g2-ring-track{fill:none;stroke:#e2e9ec;stroke-width:4}.g2-ring-fill{fill:none;stroke:#0e7a5b;stroke-width:4;stroke-linecap:round;transition:stroke-dasharray var(--atlas-dur-settle) var(--atlas-ease-out)}
 .g2-ring text{font:700 11px system-ui,sans-serif;fill:#0e5e47}
 .g2-mode{display:flex;padding:2px;gap:2px;background:#eef3f5;border-radius:8px}
 .g2-mode button{min-height:24px;padding:0 8px;border:0;border-radius:6px;background:none;font:600 11.5px system-ui,sans-serif;color:#33454d}

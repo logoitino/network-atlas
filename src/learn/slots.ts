@@ -31,3 +31,5 @@ export function markDayOneDone(id:string){if(slots.dayOneDone.includes(id))retur
 export const learnSlots=()=>slots;
 export function useLearnSlots():Slots{return useSyncExternalStore(f=>{subs.add(f);return()=>{subs.delete(f);};},()=>slots,()=>slots);}
 export function whyFor(c:WhyCtx):WhyEntry|null{try{return slots.why?.(c)??null;}catch{return null;}}
+/* dev / test hook: lets the browser suites (and the learn agent while authoring) register content without a build */
+if(typeof window!=='undefined')(window as unknown as {__atlasLearnSlots?:unknown}).__atlasLearnSlots={registerDayOne,registerWhy,registerProtocolLab,markDayOneDone};

@@ -10,7 +10,7 @@ import type {LearnerLevel} from './levels.ts';
 export type WhyTopic=
  |'cable-category'|'fiber-type'|'optic-reach'|'patch-panel'|'labels'|'ab-power'|'cable-management'|'airflow'|'grounding'|'console'|'poe'|'rack-placement'
  |'vlan'|'trunk'|'native-vlan'|'stp'|'portfast'|'hsrp'|'etherchannel'|'nat'|'acl'|'dhcp'|'dhcp-relay'|'dns'|'ssh'|'svi'|'router-on-a-stick'
- |'static-route'|'default-route'|'floating-static'|'rip'|'ospf'|'eigrp'|'bgp'|'ecmp'|'vxlan'|'ssid'|'guest-isolation'|'qos'|'ipsec'|'sdwan'|'save-config'|'ip-address'|'gateway';
+ |'firmware'|'verify'|'static-route'|'default-route'|'floating-static'|'rip'|'ospf'|'eigrp'|'bgp'|'ecmp'|'vxlan'|'ssid'|'guest-isolation'|'qos'|'ipsec'|'sdwan'|'save-config'|'ip-address'|'gateway';
 type Depth={why:string;whatIf:string};
 export type WhyEntry={topic:WhyTopic;title:string;kind:'physical'|'network';beginner:Depth;intermediate:Depth;expert:Depth;/** glossary term / exercise to open for more */more?:string};
 const W=(topic:WhyTopic,title:string,kind:WhyEntry['kind'],b:[string,string],i:[string,string],e:[string,string],more?:string):WhyEntry=>({topic,title,kind,beginner:{why:b[0],whatIf:b[1]},intermediate:{why:i[0],whatIf:i[1]},expert:{why:e[0],whatIf:e[1]},...(more?{more}:{})});
@@ -190,6 +190,14 @@ export const WHY:WhyEntry[]=[
   ['Use two internet links together and send each kind of traffic over whichever is better right now.','One link carries everything; when it gets bad, calls suffer until someone changes the config.'],
   ['Health checks measure latency/jitter/loss per path; rules steer classes (voice, SaaS) onto paths meeting their SLA.','Routing alone only reacts to a link being down, not to it being bad.'],
   ['Per-application SLA steering with probes, FEC/duplication for voice, local breakout; PBR + IP SLA is the manual approximation.','PBR can\'t measure jitter or compare paths; it only flips on reachability.']),
+ W('firmware','Why upgrade firmware before go-live','network',
+  ['New devices often ship with old software; updating first fixes known bugs and security holes.','You go live with bugs that were fixed long ago — and have to take an outage later to upgrade.'],
+  ['Stage the approved release (verify the image hash), install, reload, then configure: one maintenance window instead of two.','Mixed versions behave differently (features, CLI, defaults) and complicate troubleshooting.'],
+  ['Standardise on a golden release per platform; install mode/ISSU where supported; check the release notes for field notices before upgrading.','Unvetted releases bring regressions; unpatched releases carry PSIRT vulnerabilities.'],'firmware-upgrade'),
+ W('verify','Why test before you call it done','network',
+  ['A quick test (like a ping) proves it really works before people depend on it.','Users find the problem for you — usually at the worst time.'],
+  ['Verify each path and each policy: what must work (reach) and what must be blocked; test failover by actually failing things.','Untested backups and blocks are assumptions, not features.'],
+  ['Acceptance tests (reachability matrix, failover with timings, burn-in) are the handover evidence; automate them so they can be re-run after every change.','Without a baseline you cannot tell a regression from normal behaviour.']),
  W('save-config','Why save the configuration','network',
   ['Changes live in memory until you save them.','A power cut erases everything you configured.'],
   ['copy running-config startup-config (write memory) writes the config used at boot.','The device boots with yesterday\'s config after a reload.'],
@@ -212,14 +220,14 @@ const RULES:[RegExp,WhyTopic][]=[
  [/router ospf|\bOSPF\b/i,'ospf'],[/router eigrp|\bEIGRP\b/i,'eigrp'],[/router rip|\bRIP\b/i,'rip'],[/router bgp|\bBGP\b|\beBGP\b|\biBGP\b/i,'bgp'],[/maximum-paths|\bECMP\b/i,'ecmp'],[/vxlan|\bvni\b|evpn/i,'vxlan'],
  [/ip route 0\.0\.0\.0 0\.0\.0\.0 \S+ \d+|floating|backup default/i,'floating-static'],[/ip route 0\.0\.0\.0|default route|default-gateway/i,'default-route'],[/ip route /i,'static-route'],
  [/crypto|ipsec|phase1|tunnel protection|\bVPN\b/i,'ipsec'],[/system sdwan|SD-WAN|ip sla|route-map .*verify-availability/i,'sdwan'],[/policy-map|service-policy|\bDSCP\b|priority percent|\bQoS\b/i,'qos'],
- [/\bSSID\b|Wi-Fi|wlan/i,'ssid'],[/guest/i,'guest-isolation'],[/copy running-config|write memory|\bsave\b/i,'save-config'],[/ip address|static address|get an address/i,'ip-address'],
+ [/firmware|software upgrade|image|release/i,'firmware'],[/^verify|\bverify\b|acceptance|burn-in/i,'verify'],[/\bSSID\b|Wi-Fi|wlan/i,'ssid'],[/guest/i,'guest-isolation'],[/copy running-config|write memory|\bsave\b/i,'save-config'],[/ip address|static address|get an address/i,'ip-address'],
  [/\bCat ?6A?\b|\bCat ?5e\b|copper|horizontal/i,'cable-category'],[/\bOM[34]\b|\bOS2\b|fiber|fibre|\bMPO\b|\bLC\b/i,'fiber-type'],[/optic|transceiver|\bSFP|\bQSFP|\bDAC\b|\bAOC\b/i,'optic-reach'],
  [/patch panel|keystone|patch cord/i,'patch-panel'],[/label/i,'labels'],[/\bPDU\b|\bPSU\b|A\/B|power feed|power cord/i,'ab-power'],[/cable manager|dress|velcro/i,'cable-management'],
  [/blank|airflow|containment|hot aisle|cold aisle/i,'airflow'],[/ground|bond|TMGB|TGB|SBB/i,'grounding'],[/console/i,'console'],[/\bPoE\b/i,'poe'],[/mount|rack unit|\bU\d+\b|rails?/i,'rack-placement'],
 ];
 /** Topics a piece of text is about (in the order the rules list them, deduplicated). */
 export function topicsIn(text:string):WhyTopic[]{const out:WhyTopic[]=[];for(const [re,t] of RULES)if(re.test(text)&&!out.includes(t))out.push(t);return out;}
-const PHASE_TOPICS:Record<string,WhyTopic[]>={rack:['rack-placement'],power:['ab-power'],cable:['cable-category'],label:['labels'],inspect:['fiber-type'],certify:['cable-category'],console:['console'],save:['save-config'],l2:['vlan'],endpoints:['ip-address']};
+const PHASE_TOPICS:Record<string,WhyTopic[]>={firmware:['firmware'],verify:['verify'],acceptance:['verify'],failover:['verify'],burnin:['verify'],survey:['rack-placement'],receiving:['rack-placement'],handover:['labels'],base:['ssh'],l3:['static-route'],services:['dhcp'],rack:['rack-placement'],power:['ab-power'],cable:['cable-category'],label:['labels'],inspect:['fiber-type'],certify:['cable-category'],console:['console'],save:['save-config'],l2:['vlan'],endpoints:['ip-address']};
 /** Why chips for a guide step: the most specific topics from its title and lines (max `n`), then its phase's default. */
 export function whyForStep(step:{title:string;phase?:string;why?:string;cli?:string[];ui?:string[];do?:{cli?:{lines:string[]};ui?:string[];physical?:string[]}},level:LearnerLevel='beginner',n=2){
  const text=[step.title,...(step.cli??[]),...(step.ui??[]),...(step.do?.cli?.lines??[]),...(step.do?.ui??[]),...(step.do?.physical??[])].join('\n');

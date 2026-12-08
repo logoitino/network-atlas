@@ -4,7 +4,7 @@ import {FIRST_RUN_STEPS,LADDER,finishFirstRun,nextRung,setFirstRunStep,setLadder
 import {ringElement,clearHighlight} from '../highlight';
 import './onboarding.css';
 
-export function FirstRunCoach({ctx,onClose}:{ctx:FirstRunCtx;onClose?:()=>void}){
+export function FirstRunCoach({ctx,onClose,onAssist}:{ctx:FirstRunCtx;onClose?:()=>void;onAssist?:(step:string)=>void}){
  const s=useOnboarding(),fr=s.firstRun,step=fr&&!fr.done?Math.min(fr.step,FIRST_RUN_STEPS.length):FIRST_RUN_STEPS.length;
  const start=useRef<FirstRunCtx>(ctx),[cheer,setCheer]=useState('');
  useEffect(()=>{start.current=ctx;},[step]); // eslint-disable-line react-hooks/exhaustive-deps -- each step measures from where it began
@@ -22,6 +22,7 @@ export function FirstRunCoach({ctx,onClose}:{ctx:FirstRunCtx;onClose?:()=>void})
   <div className="fr-actions">
    {step>0&&<button type="button" onClick={()=>setFirstRunStep(step-1)}>Back</button>}
    {cur.target&&<button type="button" onClick={show}>Show me</button>}
+   {cur.assist&&onAssist&&<button type="button" onClick={()=>onAssist(cur.id)}>{cur.assist}</button>}
    <button type="button" className="primary" onClick={()=>{clearHighlight();step+1>=FIRST_RUN_STEPS.length?finishFirstRun():setFirstRunStep(step+1);}}>{cur.id==='tray'?'Got it':step+1>=FIRST_RUN_STEPS.length?'Finish':'Next'}</button>
   </div>
  </aside>;
@@ -32,7 +33,7 @@ export function Ladder({onStart,dayOneReady}:{onStart:(id:RungId)=>void;dayOneRe
  if(!s.experience)return null;
  if(s.firstRun&&!s.firstRun.done)return null; // the coach is the next step while the first run is on
  const doneN=rungs.filter(r=>s.done.includes(r.id)).length;
- if(s.ladderFolded)return <button type="button" className="ladder-pill" onClick={()=>setLadderFolded(false)} aria-label={`Your path: ${doneN} of ${rungs.length} done${nx?` — next: ${nx.title}`:''}`}>
+ if(s.ladderFolded??true)return <button type="button" className="ladder-pill" onClick={()=>setLadderFolded(false)} aria-label={`Your path: ${doneN} of ${rungs.length} done${nx?` — next: ${nx.title}`:''}`}>
   <span className="lp-ring" style={{['--p' as string]:`${Math.round(doneN/rungs.length*100)}`}}/>{nx?`Next: ${nx.title}`:'Path complete'}</button>;
  return <aside className="ladder" role="region" aria-label="Your path">
   <header><strong>Your path</strong><small>{doneN} of {rungs.length}</small><button type="button" className="ld-fold" aria-label="Fold your path" onClick={()=>setLadderFolded(true)}>–</button></header>

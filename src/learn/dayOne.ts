@@ -1,0 +1,128 @@
+/* v40 Day one: "What is a network?" → "Send your first ping" → "Reach another network", in tiny steps for someone who
+   knows nothing about networking or this app. The app is the teacher: each step says where to click, checks the board
+   to see that you did it (whatever you named things), and ends each lesson with a visible win. Plain words; every term
+   is explained on first use (`terms` feed the glossary tooltips). Lessons are HowTo guides, so they run in the guide
+   panel with Show me / Do it for me / hints. Then the progression ladder recommends what to learn next. */
+import type {Board,Device} from '../board.ts';
+import {dev,host,wire,board} from '../exercises/kit.ts';
+import {reach,linkProblem,cableOn} from '../exercises/kit.ts';
+import type {GuideStep,HowTo,GuideTarget} from './howto.ts';
+import type {CareerProgress} from './career.ts';
+import {typeAt} from './protocolLab.ts';
+import {runHostCommand} from '../hostShell.ts';
+import {createNetRuntime} from '../net/engine.ts';
+import {CAREER_LEVELS} from './career.ts';
+
+type Lesson={id:string;n:number;title:string;intro:string;win:string;terms:string[];steps:GuideStep[]};
+const empty=():Board=>board([],[]);
+const kind=(b:Board,k:Device['kind'])=>b.devices.filter(d=>d.kind===k);
+const pcs=(b:Board)=>kind(b,'workstation');
+const withIp=(b:Board,ip:string)=>pcs(b).find(d=>d.net?.host?.ip===ip&&d.net.host.mode!=='dhcp');
+const linkUp=(b:Board,a:Device,z:Device)=>b.cables.some(c=>((c.a.device===a.id&&c.b.device===z.id)||(c.a.device===z.id&&c.b.device===a.id))&&!linkProblem(b,c.a.device,c.a.port));
+const freePort=(b:Board,d:Device)=>(['Cu1','Cu2','Cu3','Cu4','Cu5','Cu6','Cu7','Cu8'] as string[]).find(p=>!cableOn(b,d.id,p))??'Cu8';
+const addDev=(b:Board,d:Device)=>b.devices.some(x=>x.id===d.id)?b:{...b,devices:[...b.devices,d]};
+const plug=(b:Board,a:Device|undefined,z:Device|undefined)=>{if(!a||!z||linkUp(b,a,z))return b;return {...b,cables:[...b.cables,wire(`c-${a.id}-${z.id}`,a.id,freePort(b,a),z.id,freePort(b,z),'cat6-ethernet')]};};
+const setIp=(b:Board,d:Device|undefined,ip:string,gateway?:string)=>d?{...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),host:{mode:'static' as const,ip,mask:'255.255.255.0',...(gateway?{gateway}:{})}}}:x)}:b;
+const ok=(v:boolean,yes:string,no:string)=>({ok:v,detail:v?yes:no});
+const S=(lesson:string,i:number,title:string,why:string,ui:string[],check:(b:Board)=>{ok:boolean;detail:string},apply:(b:Board)=>Board,target?:GuideTarget|((b:Board)=>GuideTarget|undefined),o:Partial<GuideStep>={}):GuideStep=>
+ ({id:`day1:${lesson}:${i}`,phase:lesson,title,why,do:{ui},check,apply,source:'howto',...(target?{target}:{}),...o});
+const tray=(cat:string):GuideTarget=>({kind:'menu',path:['Device tray',cat]});
+const pcAt=(b:Board,i:number)=>pcs(b)[i];
+const routerOf=(b:Board)=>kind(b,'router')[0],switchOf=(b:Board)=>kind(b,'switch')[0];
+const routerIp=(b:Board,ip:string)=>kind(b,'router').some(r=>Object.values(r.net?.ifaces??{}).some(i=>(i as {ip?:string}).ip===ip));
+
+export const DAY_ONE:Lesson[]=[
+ {id:'network',n:1,title:'What is a network?',intro:'A network is two or more devices connected so they can share information. Let\'s put two computers on the map.',win:'You have two computers — the start of every network.',terms:['network','device'],
+  steps:[S('network',0,'Add a computer','A device is anything that sends or receives data — a computer, phone, printer or server.',['Open the device tray at the bottom','Click "End devices"','Drag a PC onto the map'],b=>ok(pcs(b).length>=1,'One computer on the map.','No computer yet — drag a PC from End devices.'),b=>addDev(b,host('pc1','PC1',300,320)),tray('End devices')),
+   S('network',1,'Add a second computer','A network needs at least two devices that want to talk.',['Drag another PC onto the map, a little to the right'],b=>ok(pcs(b).length>=2,'Two computers.','Add one more PC.'),b=>addDev(b,host('pc2','PC2',800,320)),tray('End devices'))]},
+ {id:'cable',n:2,title:'Cables and ports',intro:'Devices talk over cables plugged into ports — the sockets on the back. A green light means the link works.',win:'Link light green: the two computers are physically connected.',terms:['cable','port','link'],
+  steps:[S('cable',0,'Connect the two computers with a Cat6 cable','A port is a socket on a device. Ethernet ports take copper cables like Cat6; plugging both ends in makes a link.',['Open Connections in the device tray','Pick "Cat6 Ethernet"','Click PC1\'s port, then PC2\'s port'],
+   b=>{const [a,z]=pcs(b);return ok(Boolean(a&&z&&linkUp(b,a,z)),'Link up — both ends show a green light.','Cable PC1 to PC2 (Connections → Cat6, click both ports).');},b=>plug(b,pcAt(b,0),pcAt(b,1)),tray('Connections'))]},
+ {id:'ip',n:3,title:'IP addresses',intro:'Being connected is not enough: each device needs an address so the others know where to send data. That address is the IP address.',win:'Both computers have addresses in the same network.',terms:['IP address','subnet mask'],
+  steps:[S('ip',0,'Give the first computer the address 192.168.1.10','An IP address is like a street address. The subnet mask (255.255.255.0) says which addresses are "local" — here everything starting 192.168.1.',['Select PC1','Open Desktop → IP Configuration','Choose Static, type 192.168.1.10 and mask 255.255.255.0'],b=>ok(Boolean(withIp(b,'192.168.1.10')),'PC1 is 192.168.1.10.','Set a computer to 192.168.1.10 / 255.255.255.0 (Desktop → IP Configuration).'),b=>setIp(b,pcAt(b,0),'192.168.1.10'),b=>{const d=pcAt(b,0);return d?{kind:'tab',deviceId:d.id,tab:'desktop'}:undefined;}),
+   S('ip',1,'Give the second computer 192.168.1.11','Same first three numbers = same network, so they can talk directly. Each address must be unique.',['Select PC2 → Desktop → IP Configuration → Static 192.168.1.11 / 255.255.255.0'],b=>ok(Boolean(withIp(b,'192.168.1.11')),'PC2 is 192.168.1.11.','Set the other computer to 192.168.1.11 / 255.255.255.0.'),b=>setIp(b,pcAt(b,1),'192.168.1.11'),b=>{const d=pcAt(b,1);return d?{kind:'tab',deviceId:d.id,tab:'desktop'}:undefined;})]},
+ {id:'ping',n:4,title:'Send your first ping',intro:'Ping sends a small "are you there?" message and waits for the answer. It is the first test every network engineer runs.',win:'Replies from 192.168.1.11 — your first working network!',terms:['ping'],
+  steps:[S('ping',0,'From PC1, ping 192.168.1.11','A reply proves the cable, the ports and the addresses all work together.',['Select PC1 → Desktop → Command Prompt','Type: ping 192.168.1.11'],b=>{const a=withIp(b,'192.168.1.10');return ok(Boolean(a&&reach(b,a.id,'192.168.1.11')),'Reply from 192.168.1.11.','No reply yet — check the cable and both addresses.');},b=>b,b=>{const d=withIp(b,'192.168.1.10');return d?{kind:'tab',deviceId:d.id,tab:'desktop'}:undefined;},{do:{cli:{device:'pc1',lines:['ping 192.168.1.11'],shell:'host'}},onDemand:true})]},
+ {id:'switch',n:5,title:'What is a switch?',intro:'One cable joins two devices. To connect many, plug them all into a switch: it learns who is on which port and passes data only where it needs to go.',win:'Both computers talk through the switch.',terms:['switch'],
+  steps:[S('switch',0,'Add a switch','A switch has many ports and connects devices in the same network.',['Device tray → Switches → drag a switch between the two PCs'],b=>ok(kind(b,'switch').length>=1,'Switch placed.','Drag a switch onto the map.'),b=>addDev(b,dev('sw1','switch','SW1',550,320)),tray('Switches')),
+   S('switch',1,'Move both computers onto the switch','Delete the direct cable and plug each computer into the switch instead.',['Select the PC1–PC2 cable → Delete','Connections → Cat6: PC1 → switch, PC2 → switch'],
+    b=>{const s=switchOf(b),[a,z]=pcs(b);return ok(Boolean(s&&a&&z&&linkUp(b,a,s)&&linkUp(b,z,s)),'Both computers are on the switch.','Cable each computer to the switch.');},
+    b=>{const s=switchOf(b),[a,z]=pcs(b);let nb={...b,cables:b.cables.filter(c=>!(a&&z&&((c.a.device===a.id&&c.b.device===z.id)||(c.a.device===z.id&&c.b.device===a.id))))};nb=plug(nb,a,s);return plug(nb,z,s);},b=>{const s=switchOf(b);return s?{kind:'device',deviceId:s.id}:undefined;}),
+   S('switch',2,'Ping again through the switch','The addresses did not change — the switch is invisible to the computers.',['PC1 → Command Prompt → ping 192.168.1.11'],b=>{const a=withIp(b,'192.168.1.10');return ok(Boolean(a&&reach(b,a.id,'192.168.1.11')),'Replies through the switch.','No reply — check both switch cables.');},b=>b,undefined,{onDemand:true})]},
+ {id:'grow',n:6,title:'Add a third computer',intro:'Growing a network with a switch is just: plug in, give an address.',win:'Three computers, one network.',terms:[],
+  steps:[S('grow',0,'Add PC3, plug it into the switch and give it 192.168.1.12','Every new device needs its own unique address in the same network.',['Drag a PC, cable it to the switch, Desktop → IP Configuration → 192.168.1.12 / 255.255.255.0'],
+   b=>{const c=withIp(b,'192.168.1.12'),s=switchOf(b);return ok(Boolean(c&&s&&linkUp(b,c,s)),'PC3 is on the switch at 192.168.1.12.',!c?'No computer has 192.168.1.12 yet.':'PC3 is not cabled to the switch.');},
+   b=>{let nb=addDev(b,host('pc3','PC3',550,520));nb=plug(nb,nb.devices.find(d=>d.id==='pc3'),switchOf(nb));return setIp(nb,nb.devices.find(d=>d.id==='pc3'),'192.168.1.12');},tray('End devices')),
+   S('grow',1,'Ping PC3 from PC1','',['PC1 → Command Prompt → ping 192.168.1.12'],b=>{const a=withIp(b,'192.168.1.10');return ok(Boolean(a&&reach(b,a.id,'192.168.1.12')),'Reply from PC3.','No reply from 192.168.1.12.');},b=>b,undefined,{onDemand:true})]},
+ {id:'router',n:7,title:'What is a router?',intro:'A switch connects devices in one network. A router connects different networks — like your home to the internet. Your computers need to know the router\'s address: the default gateway.',win:'Your network has a door to other networks.',terms:['router','default gateway'],
+  steps:[S('router',0,'Add a router and cable it to the switch','A router has a port (and an address) in each network it connects.',['Device tray → Routers → drag a router above the switch','Connections → Cat6: router → switch'],
+   b=>{const r=routerOf(b),s=switchOf(b);return ok(Boolean(r&&s&&linkUp(b,r,s)),'Router connected to the switch.','Add a router and cable it to the switch.');},b=>{let nb=addDev(b,dev('r1','router','R1',550,120));return plug(nb,routerOf(nb),switchOf(nb));},tray('Routers')),
+   S('router',1,'Give the router\'s LAN port the address 192.168.1.1','The router\'s address in your network is the gateway every computer will use.',['Select the router → Config → Interface (the port to the switch) → IP 192.168.1.1 / 255.255.255.0 → On'],
+    b=>ok(routerIp(b,'192.168.1.1'),'Router port is 192.168.1.1.','Set the router\'s port toward the switch to 192.168.1.1.'),
+    b=>{const r=routerOf(b),s=switchOf(b);if(!r||!s)return b;const c=b.cables.find(x=>(x.a.device===r.id&&x.b.device===s.id)||(x.b.device===r.id&&x.a.device===s.id));const p=c?(c.a.device===r.id?c.a.port:c.b.port):'Cu1';
+     return {...b,devices:b.devices.map(d=>d.id===r.id?{...d,disabled:d.disabled.filter(x=>x!==p),net:{...(d.net??{}),ifaces:{...(d.net?.ifaces??{}),[p]:{ip:'192.168.1.1',mask:'255.255.255.0'}}}}:d)};},b=>{const r=routerOf(b);return r?{kind:'tab',deviceId:r.id,tab:'config'}:undefined;}),
+   S('router',2,'Set every computer\'s default gateway to 192.168.1.1','The gateway is the door out: anything not in 192.168.1.x goes to the router.',['Each PC → Desktop → IP Configuration → Default gateway 192.168.1.1'],
+    b=>{const miss=pcs(b).filter(p=>p.net?.host?.gateway!=='192.168.1.1');return ok(pcs(b).length>0&&!miss.length,'Every computer uses 192.168.1.1 as its gateway.',`${miss.map(p=>p.name).join(', ')} still need the gateway.`);},
+    b=>pcs(b).reduce((nb,p)=>p.net?.host?.ip?setIp(nb,p,p.net.host.ip,'192.168.1.1'):nb,b))]},
+ {id:'routing',n:8,title:'Reach another network',intro:'Now a second network, 192.168.2.0, on the router\'s other port. Your PC will reach it through the gateway — that is routing.',win:'PC1 reached a different network: you just routed!',terms:['routing','network address'],
+  steps:[S('routing',0,'Add PC4 on the router\'s second port: 192.168.2.10, gateway 192.168.2.1','A different network has different first three numbers — and the router needs an address in it too.',['Drag a PC, cable it to a free router port','Router → Config → that port → 192.168.2.1 / 255.255.255.0 → On','PC4 → IP Configuration → 192.168.2.10, mask 255.255.255.0, gateway 192.168.2.1'],
+   b=>{const p=withIp(b,'192.168.2.10'),r=routerOf(b);return ok(Boolean(p&&r&&linkUp(b,p,r)&&routerIp(b,'192.168.2.1')&&p.net?.host?.gateway==='192.168.2.1'),'PC4 sits in 192.168.2.0 behind the router.',!p?'No computer has 192.168.2.10 yet.':!routerIp(b,'192.168.2.1')?'The router has no 192.168.2.1 port yet.':'Check PC4\'s cable to the router and its gateway.');},
+   b=>{const r=routerOf(b);if(!r)return b;let nb=addDev(b,host('pc4','PC4',900,120));const p4=nb.devices.find(d=>d.id==='pc4')!;const port=freePort(nb,r);nb={...nb,cables:[...nb.cables,wire('c-r1-pc4',r.id,port,p4.id,'Cu1','cat6-ethernet')]};
+    nb={...nb,devices:nb.devices.map(d=>d.id===r.id?{...d,disabled:d.disabled.filter(x=>x!==port),net:{...(d.net??{}),ifaces:{...(d.net?.ifaces??{}),[port]:{ip:'192.168.2.1',mask:'255.255.255.0'}}}}:d)};return setIp(nb,p4,'192.168.2.10','192.168.2.1');},tray('End devices')),
+   S('routing',1,'From PC1, ping 192.168.2.10','Your ping leaves through the gateway, the router forwards it into the other network, and the reply comes back the same way.',['PC1 → Command Prompt → ping 192.168.2.10','Then try: tracert 192.168.2.10 — you will see the router as the first hop'],
+    b=>{const a=withIp(b,'192.168.1.10');return ok(Boolean(a&&reach(b,a.id,'192.168.2.10')),'Reply from 192.168.2.10 — routed through the router.','No reply — check gateways on both PCs and both router ports.');},b=>b,undefined,{onDemand:true})]},
+ {id:'dhcp',n:9,title:'Let the router hand out addresses (DHCP)',intro:'Typing addresses gets old. DHCP lets the router give every new device an address, mask and gateway automatically.',win:'A new laptop got its address on its own.',terms:['DHCP'],
+  steps:[S('dhcp',0,'Turn on a DHCP pool for 192.168.1.0/24 on the router','DHCP = automatic addressing: the device asks, the router answers with a free address and the gateway.',['Router → CLI: ip dhcp excluded-address 192.168.1.1 192.168.1.20','ip dhcp pool LAN → network 192.168.1.0 255.255.255.0 → default-router 192.168.1.1'],
+   b=>ok(kind(b,'router').some(r=>(r.net?.dhcpPools??[]).some(p=>p.network==='192.168.1.0')),'DHCP pool for 192.168.1.0 is on.','No DHCP pool for 192.168.1.0 yet.'),
+   b=>{const r=routerOf(b);return r?typeAt(b,r.id,['ip dhcp excluded-address 192.168.1.1 192.168.1.20','ip dhcp pool LAN','network 192.168.1.0 255.255.255.0','default-router 192.168.1.1','dns-server 192.168.1.1']).board:b;},b=>{const r=routerOf(b);return r?{kind:'tab',deviceId:r.id,tab:'cli'}:undefined;}),
+   S('dhcp',1,'Add a laptop on the switch set to DHCP, then run ipconfig /renew','The laptop has no address until it asks — then it gets one from the pool.',['Drag a laptop, cable it to the switch, Desktop → IP Configuration → DHCP','Command Prompt → ipconfig /renew'],
+    b=>{const l=pcs(b).find(p=>p.net?.host?.mode==='dhcp'&&p.net.lease?.ip);return ok(Boolean(l),`${l?.name} got ${l?.net?.lease?.ip}.`,'No DHCP client has a lease yet — set a laptop to DHCP and run ipconfig /renew.');},
+    b=>{let nb=addDev(b,host('lap1','LAPTOP1',300,520));nb=plug(nb,nb.devices.find(d=>d.id==='lap1'),switchOf(nb));try{return runHostCommand(nb,createNetRuntime(),'lap1','ipconfig /renew').board;}catch{return nb;}},tray('End devices'),{do:{ui:['Drag a laptop, cable it to the switch, Desktop → IP Configuration → DHCP'],cli:{device:'lap1',lines:['ipconfig /renew'],shell:'host'}}})]},
+ {id:'save',n:10,title:'Save your work and what\'s next',intro:'Devices keep changes in memory until you save them; the app keeps your whole map when you export it.',win:'Day one done: you built, addressed, switched, routed and automated a network.',terms:['configuration'],
+  steps:[S('save',0,'Save the router\'s configuration','Without saving, a power cut erases what you configured.',['Router → CLI → copy running-config startup-config (or: write memory)'],
+   b=>ok(kind(b,'router').some(r=>Boolean(r.net?.saved)),'Router configuration saved.','The router has unsaved changes — copy running-config startup-config.'),
+   b=>{const r=routerOf(b);return r?typeAt(b,r.id,['do write memory']).board:b;},b=>{const r=routerOf(b);return r?{kind:'tab',deviceId:r.id,tab:'cli'}:undefined;})]},
+];
+/** The board a lesson starts from: every earlier lesson done for you (so any lesson can be opened directly). */
+export function dayOneStart(lessonId:string):Board{
+ let b=empty();for(const l of DAY_ONE){if(l.id===lessonId)break;for(const s of l.steps)if(s.apply&&!s.check?.(b).ok)b=s.apply(b);}return b;
+}
+/** A day-one lesson as a guide. */
+export function dayOneHowTo(lessonId:string):HowTo{
+ const l=DAY_ONE.find(x=>x.id===lessonId);if(!l)throw new Error(`Unknown lesson ${lessonId}`);
+ return {id:`day1-${l.id}`,title:`Day one ${l.n} · ${l.title}`,scenario:'day-one',level:'beginner',mode:'simple',summary:`${l.intro} Win: ${l.win}`,phases:[{id:l.id,title:l.title}],steps:l.steps,start:()=>dayOneStart(l.id)};
+}
+
+// ================================================================ progression ladder
+export type LadderItem={id:string;kind:'dayone'|'career'|'exercise'|'howto'|'lab';ref:string;title:string};
+export type LadderStage={id:string;title:string;blurb:string;items:LadderItem[]};
+const I=(kind:LadderItem['kind'],ref:string,title:string):LadderItem=>({id:`${kind}:${ref}`,kind,ref,title});
+export const LADDER:LadderStage[]=[
+ {id:'day-one',title:'Day one',blurb:'What a network, cable, port, IP address, switch and router are — and your first ping.',items:DAY_ONE.map(l=>I('dayone',l.id,l.title))},
+ {id:'home',title:'Home',blurb:'Build a real home network: ISP fiber, Wi-Fi, a guest network.',items:[I('career','home','Career level 1 · Home network'),I('howto','home','How-to: home network'),I('exercise','cable-small-office','Cable a small office')]},
+ {id:'small-office',title:'Small office',blurb:'VLANs, trunks, a firewall and voice.',items:[I('exercise','vlans-access','VLANs and access ports'),I('exercise','trunk-native','802.1Q trunk'),I('lab','two-offices','Protocol lab: two offices'),I('career','small-business','Career level 2 · Small business'),I('howto','small-office','How-to: small office')]},
+ {id:'campus',title:'Campus',blurb:'Spanning tree, EtherChannel, HSRP and a dual-ISP campus.',items:[I('exercise','stp-root-portfast','Spanning tree'),I('lab','lacp-vs-stp','Protocol lab: LACP vs STP'),I('exercise','etherchannel-lacp','EtherChannel'),I('lab','gateway','Protocol lab: HSRP'),I('howto','dual-isp-campus','How-to: dual-ISP campus'),I('career','commercial','Career level 3 · Commercial')]},
+ {id:'routing',title:'Routing',blurb:'Why OSPF, EIGRP or static — measured on the same board.',items:[I('exercise','static-routes','Static and default routes'),I('lab','branch-failover','Protocol lab: survive a link failure'),I('exercise','ospf-single-area','OSPF single area'),I('lab','campus-40','Protocol lab: 40 subnets'),I('exercise','dual-isp-campus','Dual-ISP campus exercise')]},
+ {id:'wan',title:'WAN',blurb:'Two ISPs, BGP, VPNs and SD-WAN.',items:[I('lab','two-isps','Protocol lab: two ISPs'),I('exercise','nat-pat','NAT/PAT'),I('lab','voice-better-link','Protocol lab: voice over the better link'),I('howto','sdwan-branch','How-to: SD-WAN branch'),I('howto','multisite-vpn','How-to: multi-site VPN'),I('career','enterprise','Career level 4 · Enterprise')]},
+ {id:'data-center',title:'Data center',blurb:'Racks, power, optics, leaf–spine and EVPN.',items:[I('exercise','rack-and-stack','Rack and stack'),I('exercise','optics-101','Optics 101'),I('lab','dc-fabric','Protocol lab: a 100-leaf fabric'),I('howto','dc-evpn','How-to: DC leaf–spine EVPN'),I('career','data-center','Career level 5 · Data center')]},
+ {id:'expert',title:'Expert',blurb:'AI pods, colocation, disaster recovery and the full DC build.',items:[I('howto','ai-pod','How-to: AI pod'),I('howto','colo-mmr','How-to: colo / MMR'),I('howto','dr-pair','How-to: DR pair'),I('career','ai-pod','Career level 6 · AI pod')]},
+];
+/** Learn progress kept beside the exercise/career progress (same storage key). */
+export type LearnProgress=CareerProgress&{learn?:{dayOne?:string[];labs?:string[];howtos?:string[]}};
+export function ladderDone(p:LearnProgress):Set<string>{
+ const s=new Set<string>();for(const id of p.learn?.dayOne??[])s.add(`dayone:${id}`);for(const id of p.learn?.labs??[])s.add(`lab:${id}`);for(const id of p.learn?.howtos??[])s.add(`howto:${id}`);
+ for(const [id,e] of Object.entries(p.exercises??{}))if((e as {best?:number}).best!==undefined&&(e as {best:number}).best>=1)s.add(`exercise:${id}`);
+ for(const [id,r] of Object.entries(p.career?.levels??{}))if((r as {completedAt?:number}|undefined)?.completedAt)s.add(`career:${id}`);void CAREER_LEVELS;
+ return s;
+}
+/** Where the learner is on the ladder and what to do next (the first item not done, in order), with a one-line reason. */
+export function nextOnLadder(p:LearnProgress):{stage:LadderStage;item:LadderItem;reason:string;done:number;total:number}|undefined{
+ const done=ladderDone(p);const all=LADDER.flatMap(s=>s.items);
+ for(const st of LADDER){const it=st.items.find(i=>!done.has(i.id));if(it){const idx=st.items.indexOf(it);
+  return {stage:st,item:it,reason:idx===0?`Start ${st.title}: ${st.blurb}`:`Next in ${st.title} (${idx} of ${st.items.length} done)`,done:all.filter(i=>done.has(i.id)).length,total:all.length};}}
+ return undefined;
+}
+/** Mark a day-one lesson / lab / how-to complete in the progress object (pure). */
+export function markLearn(p:LearnProgress,kind:'dayOne'|'labs'|'howtos',id:string):LearnProgress{
+ const l=p.learn??{};const cur=l[kind]??[];return cur.includes(id)?p:{...p,learn:{...l,[kind]:[...cur,id]}};
+}

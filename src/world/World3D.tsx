@@ -19,11 +19,12 @@ import {SITE_STYLE,ZONE_STYLE,cityPlan,devicesIn,interSiteCables,zoneGroup} from
 import {EmptyWorld,type WorldViewProps} from './WorldView.tsx';
 import {addSite,autoAssignSites,freeSpot} from './sites.ts';
 import type {SiteKind} from '../board.ts';
-import {damp,focusSite,furnishSite,interiorBudget,layerMix,levelFor,revealFor,worldReturn,type DevPlace,type ZoomLevel} from './zoom.ts';
+import {damp,defaultFloor,pinDevices,focusSite,furnishSite,interiorBudget,layerMix,levelFor,revealFor,worldReturn,type DevPlace,type ZoomLevel} from './zoom.ts';
 
 const S=0.1; // site units → metres
 const FLOOR_H=3.6;
-type Interior={group:T.Group;mats:{m:T.Material;base:number}[];dev:{mesh:T.InstancedMesh;places:DevPlace[]}[];rooms:{el:HTMLDivElement;p:T.Vector3}[];count:number};
+type Pin={el:HTMLDivElement;p:T.Vector3;place:DevPlace};
+type Interior={group:T.Group;floors:Map<number,T.Group>;floor:number;nf:number;mats:{m:T.Material;base:number}[];dev:{mesh:T.InstancedMesh;places:DevPlace[]}[];rooms:{el:HTMLDivElement;p:T.Vector3;floor:number}[];pins:Pin[];count:number};
 type SiteMeta={site:Site;shell:T.Material[];roof:{objs:T.Object3D[];mats:T.Material[];y0:number[]};center:T.Vector3;radius:number;top:number;box:T.Box3;interior?:Interior;reveal:number;goal:number};
 export type World3DStats={fps:number;drawCalls:number;triangles:number};
 export type WorldZoomStats={level:ZoomLevel;site?:string;reveal:number;interiors:string[];devicesShown:number;hover?:string;entering?:string};
@@ -54,7 +55,8 @@ export default function World3D(p:WorldViewProps){
  const [sel,setSel]=useState<string>();
  const [dev,setDev]=useState<string|undefined>(p.selectedDevice);
  const [zs,setZs]=useState<{level:ZoomLevel;site?:string}>({level:'city'});
- const api=useRef<{flyTo:(id:string,close?:boolean)=>void;setSel:(id?:string)=>void;open:(id:string,device?:string)=>void;zoomOut:()=>void;fitAll:()=>void}|undefined>(undefined);
+ const [floorUi,setFloorUi]=useState<{site:string;nf:number;floor:number}>();
+ const api=useRef<{flyTo:(id:string,close?:boolean)=>void;setFloor:(id:string,f:number)=>void;setSel:(id?:string)=>void;open:(id:string,device?:string)=>void;zoomOut:()=>void;fitAll:()=>void}|undefined>(undefined);
  const boardRef=useRef(p.board);boardRef.current=p.board;
  const propsRef=useRef(p);propsRef.current=p;
  useEffect(()=>{if(p.selectedDevice)setDev(p.selectedDevice);},[p.selectedDevice]);
@@ -89,7 +91,7 @@ export default function World3D(p:WorldViewProps){
    return new T.Box3(new T.Vector3(Math.min(...ss.map(s=>s.x))*S-20,-1,Math.min(...ss.map(s=>s.y))*S-20),new T.Vector3(Math.max(...ss.map(s=>s.x+s.w))*S+20,tall,Math.max(...ss.map(s=>s.y+s.h))*S+20));}
 
   function build(){
-   for(const m of metas.values())m.interior?.rooms.forEach(r=>r.el.remove());
+   for(const m of metas.values()){m.interior?.rooms.forEach(r=>r.el.remove());m.interior?.pins.forEach(r=>r.el.remove());}
    disposeTree(root);root.clear();metas.clear();pickables.length=0;labelEls.forEach(e=>e.remove());labelEls.clear();
    const b=boardRef.current,sites=b.sites??[],plan=cityPlan(b);
    const B=plan.bounds;
@@ -161,29 +163,34 @@ export default function World3D(p:WorldViewProps){
 
   /** Rooms, furniture, racks, trays and devices of one site: built the first time the site is approached. */
   function buildInterior(m:SiteMeta):Interior{
-   const b=boardRef.current,s=m.site,group=new T.Group(),mats:Interior['mats']=[];
+   const b=boardRef.current,s=m.site,group=new T.Group(),mats:Interior['mats']=[],floors=new Map<number,T.Group>();
    const mt=<M extends T.Material>(x:M,base=1)=>{x.transparent=true;x.opacity=0;mats.push({m:x,base});return x;};
-   const nf=Math.max(1,s.floors??1);
+   const nf=Math.max(1,s.floors??1);const fg=(f:number)=>{let g=floors.get(f);if(!g){g=new T.Group();g.userData.floor=f;floors.set(f,g);group.add(g);}return g;};
    for(const z of s.zones??[]){if(z.kind==='yard')continue;const f=z.floor??1,yb=(f-1)*FLOOR_H,zs=ZONE_STYLE[z.kind];
-    const pl=new T.Mesh(new T.PlaneGeometry(Math.max(.2,z.w*S-0.2),Math.max(.2,z.h*S-0.2)),mt(new T.MeshBasicMaterial({color:zs.fill,side:T.DoubleSide}),f>1?.6:1));pl.rotation.x=-Math.PI/2;pl.position.set((s.x+z.x+z.w/2)*S,yb+0.1,(s.y+z.y+z.h/2)*S);group.add(pl);
-    if(zs.network){const edge=new T.LineSegments(new T.EdgesGeometry(new T.PlaneGeometry(z.w*S,z.h*S)),mt(new T.LineBasicMaterial({color:zs.stroke})));edge.rotation.x=-Math.PI/2;edge.position.set(pl.position.x,yb+0.13,pl.position.z);group.add(edge);}}
-   if(nf>1)for(let f=2;f<=nf;f++){const slab=new T.Mesh(new T.BoxGeometry(m.box.max.x-m.box.min.x-.4,.12,m.box.max.z-m.box.min.z-.4),mt(new T.MeshLambertMaterial({color:'#dfe4e8'}),.35));slab.position.set(m.center.x,(f-1)*FLOOR_H,m.center.z);slab.renderOrder=-1;group.add(slab);}
-   const {items,devices}=furnishSite(b,s);
-   if(items.length){const im=new T.InstancedMesh(unitBox,mt(new T.MeshLambertMaterial({color:'#ffffff'})),items.length);const mx=new T.Matrix4(),q=new T.Quaternion();
-    items.forEach((it,i)=>{im.setMatrixAt(i,mx.compose(new T.Vector3(it.x,it.y,it.z),q,new T.Vector3(it.w,it.h,it.d)));im.setColorAt(i,new T.Color(it.color));});im.instanceMatrix.needsUpdate=true;group.add(im);}
+    const pl=new T.Mesh(new T.PlaneGeometry(Math.max(.2,z.w*S-0.2),Math.max(.2,z.h*S-0.2)),mt(new T.MeshBasicMaterial({color:zs.fill,side:T.DoubleSide})));pl.rotation.x=-Math.PI/2;pl.position.set((s.x+z.x+z.w/2)*S,yb+0.1,(s.y+z.y+z.h/2)*S);fg(f).add(pl);
+    if(zs.network){const edge=new T.LineSegments(new T.EdgesGeometry(new T.PlaneGeometry(z.w*S,z.h*S)),mt(new T.LineBasicMaterial({color:zs.stroke})));edge.rotation.x=-Math.PI/2;edge.position.set(pl.position.x,yb+0.13,pl.position.z);fg(f).add(edge);}}
+   for(let f=2;f<=nf;f++){const slab=new T.Mesh(new T.BoxGeometry(m.box.max.x-m.box.min.x-.4,.12,m.box.max.z-m.box.min.z-.4),mt(new T.MeshLambertMaterial({color:'#e4e8ec'})));slab.position.set(m.center.x,(f-1)*FLOOR_H,m.center.z);fg(f).add(slab);}
+   const {items,devices}=furnishSite(b,s);const mx=new T.Matrix4(),q=new T.Quaternion();
+   for(let f=1;f<=nf;f++){const its=items.filter(it=>(it.floor??1)===f);if(!its.length)continue;const im=new T.InstancedMesh(unitBox,mt(new T.MeshLambertMaterial({color:'#ffffff'})),its.length);
+    its.forEach((it,i)=>{im.setMatrixAt(i,mx.compose(new T.Vector3(it.x,it.y,it.z),q,new T.Vector3(it.w,it.h,it.d)));im.setColorAt(i,new T.Color(it.color));});im.instanceMatrix.needsUpdate=true;fg(f).add(im);}
    const dev:Interior['dev']=[];
-   for(const shape of ['box','disc'] as const){const ps=devices.filter(x=>x.shape===shape);if(!ps.length)continue;
-    const im=new T.InstancedMesh(shape==='box'?unitBox:unitDisc,mt(new T.MeshLambertMaterial({color:'#ffffff'})),ps.length);const mx=new T.Matrix4(),q=new T.Quaternion();
+   for(let f=1;f<=nf;f++)for(const shape of ['box','disc'] as const){const ps=devices.filter(x=>x.shape===shape&&x.floor===f);if(!ps.length)continue;
+    const im=new T.InstancedMesh(shape==='box'?unitBox:unitDisc,mt(new T.MeshLambertMaterial({color:'#ffffff',emissive:'#1b2a33',emissiveIntensity:.15})),ps.length);
     ps.forEach((x,i)=>{im.setMatrixAt(i,mx.compose(new T.Vector3(x.x,x.y,x.z),q,new T.Vector3(x.w,x.h,x.d)));const d=b.devices.find(v=>v.id===x.id);im.setColorAt(i,new T.Color(d?roleStyle(d,b).color:'#94a3b8'));});
-    im.instanceMatrix.needsUpdate=true;im.computeBoundingSphere();im.userData.devices=true;group.add(im);dev.push({mesh:im,places:ps});}
-   // room name tags (ground floor first; capped so a campus never floods the screen)
-   const rooms:Interior['rooms']=[];
-   for(const z of (s.zones??[]).filter(z=>z.kind!=='yard').sort((a,c)=>(a.floor??1)-(c.floor??1)).slice(0,28)){const e=document.createElement('div');e.className='w3d-room'+(ZONE_STYLE[z.kind].network?' net':'');e.textContent=zoneGroup(z)?z.name.split(' · ')[1]:z.name;e.style.display='none';labelsRef.current?.appendChild(e);
-    rooms.push({el:e,p:new T.Vector3((s.x+z.x+z.w/2)*S,((z.floor??1)-1)*FLOOR_H+1.5,(s.y+z.y+z.h/2)*S)});}
+    im.instanceMatrix.needsUpdate=true;im.computeBoundingSphere();im.userData.devices=true;fg(f).add(im);dev.push({mesh:im,places:ps});}
+   // room name tags + device pins (screen space; capped so a campus or a data hall never floods the screen)
+   const rooms:Interior['rooms']=[],pins:Pin[]=[];
+   for(const z of (s.zones??[]).filter(z=>z.kind!=='yard')){const e=document.createElement('div');e.className='w3d-room'+(ZONE_STYLE[z.kind].network?' net':'');e.textContent=zoneGroup(z)?z.name.split(' · ')[1]:z.name;e.style.display='none';labelsRef.current?.appendChild(e);
+    rooms.push({el:e,floor:z.floor??1,p:new T.Vector3((s.x+z.x+z.w/2)*S,((z.floor??1)-1)*FLOOR_H+1.5,(s.y+z.y+z.h/2)*S)});}
+   for(let f=1;f<=nf;f++)for(const place of pinDevices(devices,f,40)){const d=b.devices.find(v=>v.id===place.id);if(!d)continue;const e=document.createElement('div');e.className='w3d-pin';e.innerHTML=`<i style="background:${roleStyle(d,b).color}"></i><span></span>`;e.querySelector('span')!.textContent=d.name;e.style.display='none';
+    e.onpointerenter=ev=>{hoverDev=d.id;tip({kind:'device',id:d.id,site:s.id,place},ev.clientX,ev.clientY);needs=true;};e.onpointerleave=()=>{hoverDev=undefined;tip();};e.onclick=()=>setDev(d.id);e.ondblclick=()=>open(s.id,d.id);
+    labelsRef.current?.appendChild(e);pins.push({el:e,place,p:new T.Vector3(place.x,place.y+Math.max(.35,place.h/2+.2),place.z)});}
    group.visible=false;root.add(group);
-   return {group,mats,dev,rooms,count:devices.length};
+   const it:Interior={group,floors,floor:defaultFloor(devices),nf,mats,dev,rooms,pins,count:devices.length};applyFloor(it);return it;
   }
-
+  function applyFloor(it:Interior){for(const [f,g] of it.floors)g.visible=f<=it.floor;}
+  const setFloor=(id:string,f:number)=>{const m=metas.get(id),it=m?.interior;if(!m||!it)return;it.floor=Math.max(1,Math.min(it.nf,f));applyFloor(it);
+   const o=rig.getPose();rig.setPose({...o,target:[o.target[0],(it.floor-1)*FLOOR_H+1.2,o.target[2]]},{animate:true,duration:420});setFloorUi({site:id,nf:it.nf,floor:it.floor});needs=true;};
   // ───────── picking ─────────
   const ray=new T.Raycaster(),ndc=new T.Vector2();
   type Hit={kind:'device';id:string;site:string;place:DevPlace}|{kind:'site';id:string};
@@ -191,7 +198,7 @@ export default function World3D(p:WorldViewProps){
    const r=renderer.domElement.getBoundingClientRect();ndc.set(((cx-r.left)/r.width)*2-1,-((cy-r.top)/r.height)*2+1);ray.setFromCamera(ndc,cam);
    let best:Hit|undefined,bd=Infinity;
    for(const [sid,m] of metas){const it=m.interior;if(!it||!it.group.visible||layerMix(m.reveal).interior<.3)continue;
-    for(const g of it.dev){const h=ray.intersectObject(g.mesh,false)[0];if(h&&h.instanceId!==undefined&&h.distance<bd){bd=h.distance;best={kind:'device',id:g.places[h.instanceId].id,site:sid,place:g.places[h.instanceId]};}}}
+    for(const g of it.dev){if(!g.mesh.parent?.visible)continue;const h=ray.intersectObject(g.mesh,false)[0];if(h&&h.instanceId!==undefined&&h.distance<bd){bd=h.distance;best={kind:'device',id:g.places[h.instanceId].id,site:sid,place:g.places[h.instanceId]};}}}
    if(best)return best;
    const h=ray.intersectObjects(pickables,false).find(x=>x.object.userData.site);return h?{kind:'site',id:h.object.userData.site as string}:undefined;
   }
@@ -210,7 +217,7 @@ export default function World3D(p:WorldViewProps){
    if(reducedMotion()){go();return;}
    rig.setPose(inside,{animate:true,duration:760});needs=true;
    timers.push(window.setTimeout(()=>fadeRef.current?.classList.add('on'),480),window.setTimeout(go,800));};
-  api.current={flyTo,setSel:(id?:string)=>{selId=id;setSel(id);needs=true;},open,zoomOut,fitAll:()=>fitAll()};
+  api.current={flyTo,setFloor,setSel:(id?:string)=>{selId=id;setSel(id);needs=true;},open,zoomOut,fitAll:()=>fitAll()};
   build();
   // returning from the Builder ("Back to city"): start inside that building and pull back out to where the user was
   const back=worldReturn.get();
@@ -269,7 +276,7 @@ export default function World3D(p:WorldViewProps){
    if(moving||needs)discCache=discCache.length===metas.size?discCache:discs();
    const t=rig.target;let f=focusSite({x:t.x,z:t.z},discCache);if(!f){let br=.06;for(const [id,m] of metas)if(m.reveal>br){br=m.reveal;f=id;}}
    const fr=f?metas.get(f)!.reveal:0,lv=f?levelFor(fr,f===focus?level:'city'):'city';
-   if(lv!==level||f!==focus){level=lv;focus=f;setZs({level:lv,site:lv==='city'?undefined:f});}
+   if(lv!==level||f!==focus){level=lv;focus=f;setZs({level:lv,site:lv==='city'?undefined:f});const it=f?metas.get(f)?.interior:undefined;setFloorUi(lv!=='city'&&it&&it.nf>1?{site:f!,nf:it.nf,floor:it.floor}:undefined);}
    window.__worldZoom={level,site:focus,reveal:+fr.toFixed(3),interiors:[...metas].filter(([,m])=>m.interior?.group.visible).map(([id])=>id),devicesShown:shown,hover:hoverDev,entering};
    if(moving)needs=true;
    const cont=(window as unknown as {__world3dContinuous?:boolean}).__world3dContinuous;
@@ -278,7 +285,7 @@ export default function World3D(p:WorldViewProps){
    {const placed:{x:number;y:number;w:number;h:number}[]=[];
     const order=[...labelEls.keys()].sort((x,y)=>{const pr=(id:string)=>id===selId?1e9:id===hoverSite?1e8:metas.get(id)!.site.w*metas.get(id)!.site.h;return pr(y)-pr(x);});
     for(const id of order){const lab=labelEls.get(id)!,m=metas.get(id)!;v.copy(m.center).setY(m.top*(1-layerMix(m.reveal).roofLift*.4)+3).project(cam);
-     const vis=v.z<1&&v.x>-1.05&&v.x<1.05&&v.y>-1.05&&v.y<1.05;if(!vis){lab.style.display='none';continue;}
+     const vis=v.z<1&&v.x>-1.05&&v.x<1.05&&v.y>-1.05&&v.y<1.05&&!(id===focus&&level==='building'); /* inside: the breadcrumb names the building */if(!vis){lab.style.display='none';continue;}
      const sx=(v.x+1)/2*r.width,sy=(1-v.y)/2*r.height,w=(lab.dataset.w?Number(lab.dataset.w):(lab.dataset.w=String(lab.offsetWidth||120),lab.offsetWidth||120)),h=24;
      const bx={x:sx-w/2,y:sy-h,w,h},clash=placed.some(o=>bx.x<o.x+o.w+4&&o.x<bx.x+bx.w+4&&bx.y<o.y+o.h+2&&o.y<bx.y+bx.h+2);
      const pin=id===selId||id===hoverSite;
@@ -286,14 +293,19 @@ export default function World3D(p:WorldViewProps){
      placed.push(bx);lab.style.display='';lab.style.transform=`translate(${sx.toFixed(1)}px,${sy.toFixed(1)}px) translate(-50%,-100%)`;lab.classList.toggle('sel',id===selId);}
     // room tags of the focused building
     for(const [id,m] of metas){const it=m.interior;if(!it)continue;const a=id===focus&&it.group.visible?layerMix(m.reveal).labels:0;
-     for(const q of it.rooms){if(a<.02){q.el.style.display='none';continue;}tmp.copy(q.p).project(cam);if(tmp.z>=1||Math.abs(tmp.x)>1.02||Math.abs(tmp.y)>1.02){q.el.style.display='none';continue;}
-      q.el.style.display='';q.el.style.opacity=a.toFixed(2);q.el.style.transform=`translate(${((tmp.x+1)/2*r.width).toFixed(1)}px,${((1-tmp.y)/2*r.height).toFixed(1)}px) translate(-50%,-50%)`;}}}
+     for(const q of it.rooms){if(a<.02||q.floor!==it.floor){q.el.style.display='none';continue;}tmp.copy(q.p).project(cam);if(tmp.z>=1||Math.abs(tmp.x)>1.02||Math.abs(tmp.y)>1.02){q.el.style.display='none';continue;}
+      q.el.style.display='';q.el.style.opacity=a.toFixed(2);q.el.style.transform=`translate(${((tmp.x+1)/2*r.width).toFixed(1)}px,${((1-tmp.y)/2*r.height).toFixed(1)}px) translate(-50%,-50%)`;}
+     const taken:{x:number;y:number;w:number}[]=[];
+     for(const q of it.pins){if(a<.02||q.place.floor!==it.floor){q.el.style.display='none';continue;}tmp.copy(q.p);tmp.y+=it.group.position.y;tmp.project(cam);if(tmp.z>=1||Math.abs(tmp.x)>1.02||Math.abs(tmp.y)>1.02){q.el.style.display='none';continue;}
+      const sx=(tmp.x+1)/2*r.width,sy=(1-tmp.y)/2*r.height,w=q.el.dataset.w?Number(q.el.dataset.w):(q.el.style.display='',q.el.dataset.w=String(q.el.offsetWidth||90),q.el.offsetWidth||90);
+      if(q.place.id!==hoverDev&&taken.some(o=>Math.abs(o.x-sx)<(o.w+w)/2+2&&Math.abs(o.y-sy)<18)){q.el.style.display='none';continue;}taken.push({x:sx,y:sy,w});
+      q.el.style.display='';q.el.style.opacity=a.toFixed(2);q.el.classList.toggle('hov',q.place.id===hoverDev);q.el.style.transform=`translate(${sx.toFixed(1)}px,${sy.toFixed(1)}px) translate(-50%,-100%)`;}}}
    if(now-fpsT>1000){window.__world3d={fps:Math.round(frames*1000/(now-fpsT)),drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};frames=0;fpsT=now;}};
   raf=requestAnimationFrame(loop);
   rebuild.current=()=>{build();discCache=discs();needs=true;};fit.current=()=>{fitAll();needs=true;};
   return ()=>{cancelAnimationFrame(raf);ro.disconnect();rig.dispose();timers.forEach(x=>clearTimeout(x));
    cv.removeEventListener('pointerdown',onDown);cv.removeEventListener('pointerup',onUp);cv.removeEventListener('pointermove',onMove);cv.removeEventListener('pointerleave',onLeave);cv.removeEventListener('dblclick',onDbl);cv.removeEventListener('keydown',onKey);
-   for(const m of metas.values())m.interior?.rooms.forEach(r=>r.el.remove());
+   for(const m of metas.values()){m.interior?.rooms.forEach(r=>r.el.remove());m.interior?.pins.forEach(r=>r.el.remove());}
    disposeTree(root);disposables.forEach(x=>x.dispose());labelEls.forEach(e=>e.remove());renderer.dispose();renderer.forceContextLoss();renderer.domElement.remove();rebuild.current=undefined;fit.current=undefined;window.__worldZoom=undefined;};
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[]);
@@ -319,6 +331,7 @@ export default function World3D(p:WorldViewProps){
    </nav>
    {target&&<button className="wv-primary w3d-open" onClick={()=>api.current?.open(target.id)} title="Glide into the building and open its devices in the Network Builder (double-click or Enter)">Open in Network Builder</button>}
    {zs.level!=='city'&&<button onClick={()=>api.current?.zoomOut()} title="Zoom back out (Esc)">Zoom out</button>}
+   {floorUi&&floorUi.site===zs.site&&<div className="w3d-floors" role="radiogroup" aria-label="Cutaway floor">{Array.from({length:floorUi.nf},(_,i)=>i+1).map(f=><button key={f} role="radio" aria-checked={f===floorUi.floor} className={f===floorUi.floor?'on':''} onClick={()=>api.current?.setFloor(floorUi.site,f)} title={`Cut the building at ${f===1?'the ground floor':`floor ${f}`}`}>{f===1?'G':f}</button>)}<small>Floor</small></div>}
   </div>
   <div className="w3d-devtip" ref={tipRef} role="tooltip" style={{display:'none'}}/>
   {d&&<aside className="wv-callout w3d-callout"><div className="wv-devcard"><header><span className="wv-role" style={{background:roleStyle(d,p.board).color}}/><div><b>{d.name}</b><small>{roleStyle(d,p.board).label} · {devSite?.name??'Unassigned'}</small></div></header></div><footer><button onClick={()=>setDev(undefined)}>Close</button><button className="wv-primary" onClick={()=>{if(devSite)api.current?.open(devSite.id,d.id);else p.onOpenDevice(d.id);}}>Open in Network Builder</button></footer></aside>}

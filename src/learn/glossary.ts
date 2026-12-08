@@ -94,6 +94,18 @@ export const GLOSSARY:Def[]=[
  D('SD-WAN','Software-defined WAN: several links (two ISPs, LTE) used together, with traffic steered by live link quality.',/\bSD-WAN\b/),
  D('DMZ','A separate network for servers the internet may reach, isolated from the inside.',/\bDMZ\b/),
  D('VXLAN / EVPN','VXLAN carries layer-2 segments over a routed fabric; EVPN (BGP) tells every switch where each MAC and IP lives.',/\bVXLAN\b|\bEVPN\b/),
+ // v40: day-one vocabulary (plain words first)
+ D('network','Two or more devices connected so they can share information.',/\bnetwork\b(?! address)/),
+ D('device','Anything that sends or receives data: a computer, phone, printer, switch or router.',/\bdevices?\b/),
+ D('port','A socket on a device where a cable plugs in.',/\bports?\b/),
+ D('link','A working connection between two ports; a green light means it is up.',/\blink lights?\b|\blink up\b/),
+ D('IP address','A device\'s address on the network, like a street address (e.g. 192.168.1.10).',/\bIP address(es)?\b/),
+ D('subnet mask','Says which addresses are local: 255.255.255.0 means "same first three numbers".',/\bsubnet mask\b|\b255\.255\.255\.0\b/),
+ D('ping','A small "are you there?" message; a reply proves the path works.',/\bping\b/),
+ D('switch','Connects many devices in the same network and passes data only to the port it is for.',/\bswitch(es)?\b/),
+ D('router','Connects different networks and forwards traffic between them.',/\brouters?\b/),
+ D('default gateway','The router address a device sends everything outside its own network to.',/\bdefault gateway\b/),
+ D('routing','Forwarding traffic from one network to another.',/\brouting\b/),
 ];
 
 /** Terms a text uses, in the order they first appear. */

@@ -7,7 +7,7 @@
 .ws-layer{position:absolute;left:0;right:0;bottom:0;top:var(--ws-top,38px);z-index:30;pointer-events:none}
 .ws-layer > *{pointer-events:auto}
 .ws-snap{position:absolute;inset:0;pointer-events:none!important;z-index:9}
-.ws-snap-zone{position:absolute;display:grid;place-items:center;background:rgba(14,122,91,.08);border:2px dashed rgba(14,122,91,.45);border-radius:10px;transition:background .12s,border-color .12s}
+.ws-snap-zone{position:absolute;display:grid;place-items:center;background:rgba(14,122,91,.08);border:2px dashed rgba(14,122,91,.45);border-radius:10px;transition:background var(--atlas-dur-hover) var(--atlas-ease-out),border-color var(--atlas-dur-hover) var(--atlas-ease-out)}
 .ws-snap-zone span{font:650 12px system-ui,sans-serif;color:#0e5e47;background:#fff;border-radius:999px;padding:3px 10px;box-shadow:0 2px 8px rgba(15,23,42,.12)}
 .ws-snap-zone.on{background:rgba(14,122,91,.22);border-color:#0e7a5b;border-style:solid}
 .ws-snap-zone.z-left{left:6px;top:6px;bottom:6px;width:72px}.ws-snap-zone.z-right{right:6px;top:6px;bottom:6px;width:72px}

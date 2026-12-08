@@ -963,8 +963,8 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 @media (prefers-reduced-motion:reduce){.welcome-back{animation:none}}
 /* v26 smooth: gentle entrance for every floating surface */
 @keyframes panel-in{from{opacity:0;transform:translateY(6px) scale(.985)}to{opacity:1;transform:none}}
-:is(.lab-guide,.planner,.explain-panel,.traffic-panel,.osi-lens,.history-panel,.inspect-panel,.cmd-palette,.context-menu,.menu-list){animation:panel-in var(--atlas-dur-ui) cubic-bezier(.2,.8,.2,1)}
-.dock-inspector{animation:panel-in var(--atlas-dur-ui) cubic-bezier(.2,.8,.2,1)}
+:is(.lab-guide,.planner,.explain-panel,.traffic-panel,.osi-lens,.history-panel,.inspect-panel,.cmd-palette,.context-menu,.menu-list){animation:panel-in var(--atlas-dur-ui) var(--atlas-ease-out)}
+.dock-inspector{animation:panel-in var(--atlas-dur-ui) var(--atlas-ease-out)}
 .port-tip,.dev-summary{animation:panel-in var(--atlas-dur-hover) ease-out}
 .palette-backdrop{animation:fade-in var(--atlas-dur-hover) ease-out}@keyframes fade-in{from{opacity:0}to{opacity:1}}
 button{transition:background-color var(--atlas-dur-hover),border-color var(--atlas-dur-hover),color var(--atlas-dur-hover),box-shadow var(--atlas-dur-hover)}
@@ -995,7 +995,7 @@ button{transition:background-color var(--atlas-dur-hover),border-color var(--atl
 .tt-choices button.right{background:#e3f6ec!important;border-color:#17a35f!important}.tt-choices button.wrong{background:#fde8e8!important;border-color:#d23b3b!important}
 .tt-ok{color:#147a46}.tt-bad{color:#b02a2a}
 .tour{position:fixed;inset:0;z-index:80;pointer-events:none}
-.tour-spot{position:fixed;border-radius:10px;box-shadow:0 0 0 9999px rgba(10,20,26,.55);outline:2px solid #34d399;transition:all var(--atlas-dur-settle) cubic-bezier(.2,.8,.2,1)}
+.tour-spot{position:fixed;border-radius:10px;box-shadow:0 0 0 9999px rgba(10,20,26,.55);outline:2px solid #34d399;transition:left var(--atlas-dur-settle) var(--atlas-ease-out),top var(--atlas-dur-settle) var(--atlas-ease-out),width var(--atlas-dur-settle) var(--atlas-ease-out),height var(--atlas-dur-settle) var(--atlas-ease-out)}
 .tour-card{position:fixed;pointer-events:auto;background:#fff;color:#14232b;border-radius:12px;box-shadow:0 20px 50px rgba(0,0,0,.35);padding:12px 14px;font-size:12.5px;transition:left var(--atlas-dur-settle),top var(--atlas-dur-settle)}
 .tour-card strong{font-size:14px}.tour-card p{margin:5px 0;line-height:1.45}.tour-step{font:600 10.5px system-ui;color:#17a35f;text-transform:uppercase;letter-spacing:.05em}
 .tour-act{display:flex;gap:6px;margin-top:8px}.tour-act button{min-height:28px;padding:0 12px}.tour-act button:not(.primary){background:#f0f4f6!important;color:#14232b!important;border-color:#c0ccd2!important}
@@ -1097,7 +1097,7 @@ button{transition:background-color var(--atlas-dur-hover),border-color var(--atl
 .dnd-why.bad{background:#fff1f2;color:#9f1239;border:1px solid #fda4af}
 .builder-diagram .slot-preview.caution rect{fill:rgba(245,158,11,.22);stroke:#d97706}
 .builder-diagram .slot-label.slot-warn{fill:#b45309;font-weight:600}
-.builder-diagram .dnd-seat-ring{fill:none;stroke:#10b981;stroke-width:2;vector-effect:non-scaling-stroke;animation:dnd-seat var(--atlas-dur-settle) cubic-bezier(.2,.8,.2,1) both}
+.builder-diagram .dnd-seat-ring{fill:none;stroke:#10b981;stroke-width:2;vector-effect:non-scaling-stroke;animation:dnd-seat var(--atlas-dur-settle) var(--atlas-ease-out) both}
 @keyframes dnd-seat{0%{opacity:.95;transform:scale(.35)}70%{opacity:.6}100%{opacity:0;transform:scale(1.25)}}
 .builder-diagram .dnd-led{stroke:#0f172a;stroke-width:.6;vector-effect:non-scaling-stroke}
 .builder-diagram .dnd-led.led-neg{fill:#f59e0b;animation:dnd-blink .5s steps(2,jump-none) infinite}
@@ -1170,7 +1170,7 @@ svg.builder-diagram.is-panning{background:transparent!important}
 .dnd-swap button{color:#0f172a}.dnd-swap button.danger{color:#9f1239}.dnd-swap footer button{color:#fff}
 /* Panel presence (src/motion/Presence): spring in, quick ease out; individual translate/scale compose with each panel's own transform */
 .atlas-presence.is-in>*{animation:atlas-panel-in var(--atlas-dur-settle) var(--atlas-spring-snappy,var(--atlas-ease-out)) both}
-.atlas-presence.is-out>*{animation:atlas-panel-out var(--atlas-dur-ui) cubic-bezier(.4,0,1,1) both;pointer-events:none}
+.atlas-presence.is-out>*{animation:atlas-panel-out var(--atlas-dur-ui) var(--atlas-ease-exit) both;pointer-events:none}
 @keyframes atlas-panel-in{from{opacity:0;translate:0 14px;scale:.985}to{opacity:1;translate:0 0;scale:1}}
 @keyframes atlas-panel-out{from{opacity:1;translate:0 0}to{opacity:0;translate:0 10px}}
 .teach-toast,.wv-card,.wv-callout{animation:atlas-panel-in var(--atlas-dur-settle) var(--atlas-spring-snappy,var(--atlas-ease-out)) both}
@@ -1986,3 +1986,18 @@ main.builder canvas:focus-visible,main.builder [tabindex="0"].r3-wrap:focus-visi
 @media (min-width:901px) and (max-width:1300px){.stage-fill>.scene-subbar .scene-hint{display:-webkit-box!important;max-width:34vw;font-size:var(--fs-xs)}}
 /* v40: the 3D port card layer (the card places itself beside the projected socket) */
 .port3d-layer{position:absolute;inset:0;pointer-events:none;z-index:9}
+/* v40 motion system: one set of durations and curves everywhere (press 80 · hover 120 · ui 180 · settle 220 · view 260 ms;
+   enter = ease-out, exit = ease-in, both without overshoot), view changes cross-fade, crisp text, reduced motion honoured. */
+:root{--atlas-dur-view:260ms;--atlas-ease-exit:cubic-bezier(.4,0,1,1);--atlas-ease-in-out:cubic-bezier(.4,0,.2,1)}
+::view-transition-old(root),::view-transition-new(root){animation-duration:var(--atlas-dur-view);animation-timing-function:var(--atlas-ease-in-out)}
+main.builder,.start-screen,.workspaces{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility}
+/* buttons and toggles: the same press / hover feel */
+main.builder button:not(:disabled){transition:background-color var(--atlas-dur-hover) var(--atlas-ease-out),border-color var(--atlas-dur-hover) var(--atlas-ease-out),color var(--atlas-dur-hover) var(--atlas-ease-out),box-shadow var(--atlas-dur-ui) var(--atlas-ease-out),transform var(--atlas-dur-press) var(--atlas-ease-out)}
+main.builder button:not(:disabled):not(.dtray-tile):not(.palette-tile):active{transform:translateY(1px)}
+/* map ↔ diagram: the diagram fades in over the map instead of popping */
+.dg-host{animation:dg-in var(--atlas-dur-view) var(--atlas-ease-out)}
+@keyframes dg-in{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){
+ ::view-transition-old(root),::view-transition-new(root){animation:none}
+ main.builder *,main.builder *::before,main.builder *::after,.start-screen *{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+}

@@ -43,7 +43,7 @@ export function CableCard({board,cableId,mode,point,bounds,onAction,onClose,repl
    </div>
    <label className="cc-field">Cable type<select aria-label="Cable type" value={v.type??''} onChange={e=>e.target.value&&act({kind:'type',type:e.target.value as keyof typeof CABLE_TYPES})}>
     {!v.type&&<option value="">Choose…</option>}{v.types.map(t=><option key={t} value={t}>{CABLE_TYPES[t].label}</option>)}</select></label>
-   <form className="cc-field" onSubmit={e=>{e.preventDefault();act({kind:'label',label});}}><label>Label<input aria-label="Cable label" value={label} placeholder={v.printed.join(' / ')} maxLength={80} onChange={e=>setLabel(e.target.value)}/></label><button type="submit">Save</button></form>
+   <form className="cc-field" onSubmit={e=>{e.preventDefault();act({kind:'label',label});}}><label>Label<input aria-label="Cable label" value={label} placeholder={v.printed[0]} maxLength={80} onChange={e=>setLabel(e.target.value)}/></label><button type="submit">Save</button></form>
    {replugEnd&&<p className="cc-note" role="status">Click the new port for end {replugEnd.toUpperCase()} (Esc cancels).</p>}
    {message&&<p className="cc-note" role="status">{message}</p>}
    <button type="button" className="pc-close" aria-label="Close cable card" onClick={onClose}>×</button>

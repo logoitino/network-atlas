@@ -205,7 +205,7 @@ export default function WorldView(p:WorldViewProps){
  const floors=focused?.floors??1;
 
  if(mode3d)return <div className="world-view wv-3d" ref={wrap}>
-  <div className="wv-toolbar"><div className="wv-seg"><button onClick={()=>setMode3d(false)}>2D map</button><button className="on" aria-pressed>3D city</button></div><span className="wv-level">{sites.length} sites · drag to orbit · click a building to fly in</span></div>
+  <div className="wv-toolbar"><div className="wv-seg"><button onClick={()=>setMode3d(false)}>2D map</button><button className="on" aria-pressed>3D city</button></div><span className="wv-level">{sites.length} site{sites.length===1?'':'s'} · scroll toward a building to see inside</span></div>
   <Guard3D onFail={()=>setTimeout(()=>setMode3d(false),1500)}><Suspense fallback={<div className="wv-loading">Loading 3D city…</div>}><World3D board={board} onChange={p.onChange} onOpenDevice={p.onOpenDevice} onOpenSite={p.onOpenSite} selectedDevice={selDev} health={p.health} healthDetail={p.healthDetail}/></Suspense></Guard3D>
  </div>;
 

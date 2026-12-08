@@ -39,7 +39,7 @@ export function cableView(b:Board,id:string):CableView|undefined{
  const fits=all.filter(t=>t===c.type||(acceptsCable(b,c.a,t).ok&&acceptsCable(b,c.b,t).ok));
  const types=c.type?[c.type,...fits.filter(t=>t!==c.type)]:fits;
  return {id:c.id,type:c.type,typeLabel:c.type?CABLE_TYPES[c.type].label:c.media==='fiber'?'Fiber patch cord':'Copper patch cord',media:c.media,
-  lengthM:Math.round(L.meters*10)/10,lengthBasis:L.basis,estimated:Boolean((L as {estimated?:boolean}).estimated),ends:[A,B],label:c.label??printed.join(' / '),labelSet:Boolean(c.label),printed,
+  lengthM:Math.round(L.meters*10)/10,lengthBasis:L.basis,estimated:Boolean((L as {estimated?:boolean}).estimated),ends:[A,B],label:c.label??printed[0],labelSet:Boolean(c.label),printed,
   up:carrier(b,c),reason:ld.reason,path,types};
 }
 

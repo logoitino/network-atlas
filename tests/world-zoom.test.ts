@@ -6,7 +6,7 @@ import {blank,type Board} from '../src/board.ts';
 import {planNetwork,defaultRequest} from '../src/planner/index.ts';
 import {importAsSiteDetailed,devicesIn} from '../src/world/sites.ts';
 import {deviceRole} from '../src/roles.ts';
-import {REVEAL_FAR,REVEAL_NEAR,damp,focusSite,furnishSite,interiorBudget,layerMix,levelFor,revealFor,worldReturn,type ZoomLevel} from '../src/world/zoom.ts';
+import {REVEAL_FAR,REVEAL_NEAR,damp,defaultFloor,pinDevices,focusSite,furnishSite,interiorBudget,layerMix,levelFor,revealFor,worldReturn,type ZoomLevel} from '../src/world/zoom.ts';
 
 test('reveal: 0 far away, 1 up close, continuous and monotonic',()=>{
  const r=20;assert.equal(revealFor(r*REVEAL_FAR*1.5,r),0);assert.equal(revealFor(r*REVEAL_NEAR*.8,r),1);
@@ -65,4 +65,11 @@ test('hand-off store: set → back marks returning → clear; subscribers hear e
  let n=0;const off=worldReturn.subscribe(()=>n++);const pose={target:[0,0,0] as [number,number,number],radius:10,yaw:0,pitch:1};
  worldReturn.set({siteId:'s',siteName:'Home',city:pose,inside:{...pose,radius:3},at:1});worldReturn.back();
  assert.equal(worldReturn.get()?.returning,true);assert.equal(worldReturn.get()?.inside.radius,3);worldReturn.set(undefined);assert.equal(worldReturn.get(),undefined);assert.equal(n,3);off();
+});
+
+test('floors + pins: cutaway floor defaults to the gear, pins put network gear first and cap big sites',()=>{
+ const ds=[{floor:3,role:'pc'},{floor:2,role:'switch'},{floor:1,role:'phone'}] as const;
+ assert.equal(defaultFloor(ds),2);assert.equal(defaultFloor([{floor:4,role:'pc'}]),4);assert.equal(defaultFloor([]),1);
+ const many=Array.from({length:300},(_,i)=>({floor:1,role:(i%50===0?'router':'server') as 'router'|'server'}));
+ const pins=pinDevices(many,1,20);assert.equal(pins.length,20);assert.equal(pins[0].role,'router');assert.equal(pins.filter(x=>x.role==='router').length,6);
 });

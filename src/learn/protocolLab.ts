@@ -278,3 +278,5 @@ export function comparisonTable(s:LabScenario,results:LabResult[]){
  const rows=results.map(r=>({option:r.label,recommended:r.option===s.recommended,cells:[r.works?'✓':`✕ ${r.failed.join(', ')}`,...(r.after?[r.after.works?'✓ still works':'✕ broken',r.after.linkDown,r.after.silent]:[]),String(r.lines),String(r.learned),...(r.extra?[r.extra.value]:[]),r.path.join(' → ')||'—',r.scale]}));
  return {cols,rows};
 }
+/** The board for "Try on the map": the scenario's starting board with one option configured (or none). */
+export function labBoard(scenarioId:string,optionId?:string):Board{const s=labScenario(scenarioId);if(!s)throw new Error(`Unknown scenario ${scenarioId}`);const b=s.setup();const o=optionId?s.options.find(x=>x.id===optionId):undefined;return o?applyOption(b,o).board:b;}

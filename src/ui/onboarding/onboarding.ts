@@ -30,28 +30,28 @@ export function chooseExperience(e:Experience){
 export const LEVEL_OF:Record<Experience,'beginner'|'intermediate'|'expert'>={new:'beginner',some:'intermediate',engineer:'expert'};
 export function setTier(t:Tier){set({...state,tier:t});}
 export function setFirstRunStep(step:number){set({...state,firstRun:{...(state.firstRun??{step:0}),step}});}
-export function finishFirstRun(skipped=false){set({...state,firstRun:{step:FIRST_RUN_STEPS.length,done:true,skipped},done:[...new Set([...state.done,'app' as RungId])],tier:state.tier==='basic'?'more':state.tier});}
+export function finishFirstRun(skipped=false){set({...state,firstRun:{step:FIRST_RUN_STEPS.length,done:true,skipped},done:[...new Set([...state.done,'app' as RungId])],tier:state.tier==='basic'?'more':state.tier,ladderFolded:false});}
 export function restartFirstRun(){set({...state,firstRun:{step:0}});}
 export function markRung(id:RungId){if(state.done.includes(id))return;const done=[...state.done,id];
  // more of the app unlocks as the learner climbs: the app basics → more tools; a small business build → everything
- const tier:Tier=state.tier==='all'||done.includes('small-business')?'all':done.includes('app')?'more':state.tier;set({...state,done,tier});}
-export function setLadderFolded(v:boolean){set({...state,ladderFolded:v});}
+ const tier:Tier=state.tier==='all'||done.includes('small-business')?'all':done.includes('app')?'more':state.tier;set({...state,done,tier,ladderFolded:false});}
+export function setLadderFolded(v:boolean){if((state.ladderFolded??true)===v)return;set({...state,ladderFolded:v});}
 export function resetOnboarding(){set({tier:'basic',done:[]});}
 
 /** The guided first run teaches the app by doing: each step is checked against what the learner actually did. */
-export type FirstRunCtx={devices:number;endpoints:number;cables:number;configOpen:boolean;pinged:boolean;trayOpen:boolean};
-export const FIRST_RUN_STEPS:{id:string;title:string;body:string;target?:string;done:(c:FirstRunCtx,start:FirstRunCtx)=>boolean}[]=[
+export type FirstRunCtx={devices:number;endpoints:number;cables:number;configOpen:boolean;pinged:boolean;trayOpen:boolean;/** endpoints with an IP address */addressed:number};
+export const FIRST_RUN_STEPS:{id:string;title:string;body:string;target?:string;/** a "do it for me" button for this step */assist?:string;done:(c:FirstRunCtx,start:FirstRunCtx)=>boolean}[]=[
  {id:'tray',title:'This is the device tray',body:'Every switch, router, server and PC lives down here, grouped by kind. Scroll it sideways to see more.',target:'.device-tray',done:()=>true},
  {id:'drag-switch',title:'Drag a switch onto the map',body:'Press on a switch tile and drag it into the big empty area — or just tap it to drop it in the middle.',target:'.device-tray .dtray-tile',done:(c,s)=>c.devices>s.devices},
- {id:'drag-pc',title:'Now add a computer',body:'Open “End devices” in the tray and add a PC or laptop the same way.',target:'.device-tray .tray-cats',done:(c)=>c.endpoints>0&&c.devices>=2},
- {id:'cable',title:'Connect them with a cable',body:'Open “Connections” in the tray, pick a copper cable, then drag from a port dot on the PC to a port dot on the switch.',target:'.device-tray .tray-cats',done:(c,s)=>c.cables>s.cables},
- {id:'configure',title:'Open Configure',body:'Click the switch, then “Configure” in the bar that appears. This is where every setting lives — you can type commands too.',target:'.map-stage [data-device]',done:(c)=>c.configOpen},
- {id:'ping',title:'Send a ping',body:'Right-click the PC (or long-press it) and choose “Ping from here to”. A reply means your first network works.',target:'.map-stage [data-device]',done:(c)=>c.pinged},
+ {id:'drag-pc',title:'Now add two computers',body:'Open “End devices” in the tray and add two PCs or laptops the same way. A network needs at least two things to talk.',target:'.device-tray .tray-cats',done:(c)=>c.endpoints>=2},
+ {id:'cable',title:'Connect them with cables',body:'Drag from a port dot on each computer to a port dot on the switch — the right cable is picked for you. The ports light up when they are compatible.',target:'.map-stage [data-device]',done:(c)=>c.cables>=2},
+ {id:'configure',title:'Give each computer an address',body:'Click a computer, then “Configure”. Set IP 192.168.1.10 and mask 255.255.255.0 on the first and 192.168.1.11 on the second — addresses are how devices find each other.',target:'.map-stage [data-device]',assist:'Fill them in for me',done:(c)=>c.addressed>=2},
+ {id:'ping',title:'Send a ping',body:'Right-click a computer (or long-press it) and choose “Ping from here to” the other one. A reply means your first network works.',target:'.map-stage [data-device]',done:(c)=>c.pinged},
 ];
 
 /** The progression ladder: what the rungs are, which is next, and the Builder action that starts each. */
 export const LADDER:{id:RungId;title:string;sub:string}[]=[
- {id:'app',title:'Learn the app',sub:'Drag, cable, configure, ping — 3 minutes'},
+ {id:'app',title:'Learn the app',sub:'Add, cable, address, ping — about 3 minutes'},
  {id:'dayone',title:'Day-one lessons',sub:'What a network is, addresses, switches vs routers'},
  {id:'home',title:'Home network',sub:'Career level 1'},
  {id:'small-business',title:'Small business',sub:'Career level 2 — VLANs and a firewall'},

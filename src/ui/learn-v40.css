@@ -1,0 +1,22 @@
+.plab,.lpath{display:flex;flex-direction:column;gap:10px;padding:12px 14px;background:#fff;color:#14232b;max-height:100%;overflow:auto}
+.plab header,.lpath header{position:relative;padding-right:28px}.plab h3,.lpath h3{margin:0;font-size:17px}
+.plab-close{position:absolute;right:0;top:0;border:0;background:none;font-size:20px;cursor:pointer;color:#4a5a63}
+.plab-goals{display:flex;flex-wrap:wrap;gap:6px}.plab-goals button{border:1px solid #c8d3d8;background:#f7fafb;border-radius:999px;padding:3px 10px;font-size:12px}
+.plab-goals button.is-on{background:#e3f0f7;border-color:#7fb0cc}.plab-goals b{opacity:.6}
+.plab-card,.plab-verdict,.plab-quiz,.lpath-next{border:1px solid #dbe3e7;border-radius:10px;padding:10px 12px;background:#fbfcfd}
+.plab-card h4,.plab-verdict h4,.plab-quiz h4{margin:0 0 4px}.plab-goal{margin:0 0 4px}
+.plab-options{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.plab-options span{display:inline-flex;gap:6px;align-items:center;border:1px solid #dbe3e7;border-radius:8px;padding:2px 8px;font-size:12px}
+.plab-options span.is-rec{border-color:#4f9d69;background:#eef8f1}.plab-options button{font-size:11px}
+.plab-table-wrap{overflow:auto}.plab-table{border-collapse:collapse;font-size:12px;min-width:100%}
+.plab-table th,.plab-table td{border-bottom:1px solid #e3e9ec;padding:4px 6px;text-align:left;vertical-align:top}
+.plab-table tr.is-rec th,.plab-table tr.is-rec td{background:#eef8f1}.plab-table em{font-style:normal;font-size:11px;color:#1d6b35;margin-left:4px}
+.plab-verdict{border-color:#9fd0ad;background:#f3faf5}.plab-verdict ul{margin:4px 0 0;padding-left:18px;font-size:13px}
+.plab-quiz fieldset{border:0;padding:0;margin:0 0 8px}.plab-quiz legend{font-weight:600;font-size:13px;margin-bottom:2px}.plab-quiz label{display:block;font-size:13px}
+.plab-quiz .ok{color:#1d6b35;margin:2px 0}.plab-quiz .bad{color:#8a1f1f;margin:2px 0}
+.lpath-stages{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.lpath-stages>li{border:1px solid #dbe3e7;border-radius:10px;padding:6px 10px}.lpath-stages>li.is-current{border-color:#7fb0cc;background:#f3f9fc}.lpath-stages>li.is-done{opacity:.8}
+.lpath-stages ul{list-style:none;margin:4px 0 0;padding:0;display:grid;gap:3px}.lpath-stages ul button{width:100%;text-align:left;border:0;background:none;padding:2px 4px;font-size:13px;cursor:pointer}
+.lpath-stages ul button.is-done{color:#1d6b35}
+.why-chips{display:flex;flex-wrap:wrap;gap:6px}.why-chip{border:1px solid #c8d3d8;border-radius:8px;background:#f7fafb;font-size:12px;max-width:360px}
+.why-chip summary{cursor:pointer;padding:2px 8px;list-style:none}.why-chip[open]{background:#fff}.why-chip p{margin:4px 8px}.why-if{color:#5a3b00}
+.why-physical summary::before{content:"🔧 "}.why-network summary::before{content:"🌐 "}

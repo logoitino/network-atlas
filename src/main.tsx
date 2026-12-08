@@ -1,3 +1,4 @@
+import {withViewTransition} from './motion/viewTransition';
 import {StartScreen} from './ui/onboarding/StartScreen';
 import {onboarding,useOnboarding,workspaceShown} from './ui/onboarding/onboarding';
 import {createRoot} from 'react-dom/client';
@@ -137,7 +138,7 @@ function Workspace(){
  const ob=useOnboarding();
  useEffect(()=>{const update=()=>{if(location.hash==='#start'){setStart(true);return;}setPage(labPage());};addEventListener('hashchange',update);return()=>removeEventListener('hashchange',update);},[]);
  const [drawer,setDrawer]=useState(()=>innerWidth>=1100);
- function go(next:LabPage){setPage(next);if(location.hash!=='#'+next)location.hash=next;}
+ function go(next:LabPage){withViewTransition(()=>setPage(next));if(location.hash!=='#'+next)location.hash=next;}
  return <>
   {start&&<StartScreen onDone={()=>{setStart(false);try{localStorage.setItem(FIRST_KEY,'1');}catch{/* */}go('network');}}/>}
   <nav className="workspaces" aria-label="Lab workspaces">

@@ -55,7 +55,7 @@ export function interiorBudget(reveals:ReadonlyMap<string,number>,max=4,min=.01)
 }
 
 /* ------------------------------------------------------------------ furnishing (metres; 1 site unit = 0.1 m) */
-export type Item={kind:'desk'|'table'|'sofa'|'bed'|'tvstand'|'shelf'|'rack'|'tray'|'wall'|'counter';x:number;y:number;z:number;w:number;h:number;d:number;color:string};
+export type Item={kind:'desk'|'table'|'sofa'|'bed'|'tvstand'|'shelf'|'rack'|'tray'|'wall'|'counter';floor?:number;x:number;y:number;z:number;w:number;h:number;d:number;color:string};
 export type DevPlace={id:string;role:Role;x:number;y:number;z:number;w:number;h:number;d:number;shape:'box'|'disc';zone?:string;floor:number};
 const S=.1,FLOOR_H=3.6;
 const homeRoom=(z:SiteZone)=>/living|lounge|family/i.test(z.name)?'living':/bed/i.test(z.name)?'bed':/office|study/i.test(z.name)?'office':/kitchen|dining/i.test(z.name)?'kitchen':'other';
@@ -64,7 +64,7 @@ const homeRoom=(z:SiteZone)=>/living|lounge|family/i.test(z.name)?'living':/bed/
 export function furnishSite(board:Board,site:Site):{items:Item[];devices:DevPlace[]}{
  const items:Item[]=[],devices:DevPlace[]=[];const floors=Math.max(1,site.floors??1),home=site.kind==='home';
  const ceil=home?2.7:3.2,all=devicesIn(board,site.id),racks=new Map(board.racks.map(r=>[r.id,r]));
- for(let f=1;f<=floors;f++){const yb=(f-1)*FLOOR_H,placed=placeDevices(board,site,f);
+ for(let f=1;f<=floors;f++){const yb=(f-1)*FLOOR_H,placed=placeDevices(board,site,f),i0=items.length;
   const zones=zonesOnFloor(site,f).filter(z=>z.kind!=='yard');
   // cutaway walls: waist-height partitions on every room edge (a door gap on the long side)
   for(const z of zones){const x0=(site.x+z.x)*S,z0=(site.y+z.y)*S,w=z.w*S,d=z.h*S,t=.12,h=home?1.1:1.2,c=home?'#efe7da':'#e3e7ea';
@@ -96,8 +96,20 @@ export function furnishSite(board:Board,site:Site):{items:Item[];devices:DevPlac
    const onShelf=home||zn?.kind==='closet';items.push({kind:onShelf?'shelf':'table',x,y:yb+.45,z,w:.8,h:.9,d:.5,color:onShelf?'#b8a88f':'#aab4ba'});
    const big=role==='server'||role==='storage'||role==='gpu';
    devices.push({id:d.id,role,x,y:yb+.9+(big?.12:.05),z,w:big?.48:.42,h:big?.22:.08,d:big?.6:.28,shape:'box',zone:d.zone,floor:f});}
+  for(let i=i0;i<items.length;i++)items[i].floor=f;
  }
  return {items,devices};
+}
+
+/** Floor shown in a multi-storey cutaway: everything above it is cut away. Default: the lowest floor with network gear. */
+export function defaultFloor(devices:readonly Pick<DevPlace,'floor'|'role'>[]):number{
+ const net=devices.filter(d=>d.role!=='pc'&&d.role!=='laptop'&&d.role!=='phone'&&d.role!=='camera');
+ return Math.min(...(net.length?net:devices).map(d=>d.floor),Infinity)===Infinity?1:Math.min(...(net.length?net:devices).map(d=>d.floor));
+}
+/** Device pins (screen-space name tags) for a revealed building: the most important gear first, capped for big sites. */
+const PIN_ORDER:Role[]=['internet','router','firewall','core','fabric','switch','rsw','ap','server','storage','gpu','pc','laptop','phone','camera','patch','power'];
+export function pinDevices<T extends Pick<DevPlace,'role'|'floor'>>(devices:readonly T[],floor:number,max=48):T[]{
+ return devices.filter(d=>d.floor===floor).map((d,i)=>({d,i,r:PIN_ORDER.indexOf(d.role)})).sort((a,b)=>(a.r<0?99:a.r)-(b.r<0?99:b.r)||a.i-b.i).slice(0,max).map(x=>x.d);
 }
 
 /* ------------------------------------------------------------------ city ↔ builder hand-off */

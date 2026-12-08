@@ -43,14 +43,9 @@ with sync_playwright() as p:
  assert z['devicesShown']>=ndev*.6 and site['id'] in z['interiors'],z
  assert len(z['interiors'])<=4,'LOD: interiors only for nearby sites'
  assert page.get_by_role('navigation',name='Zoom level').get_by_role('button',name=site['name'][:21],exact=False).count()
- # hover a device: summary tooltip (scan the screen for one)
- found=False
- for gy in range(140,860,36):
-  for gx in range(120,1400,48):
-   page.mouse.move(gx,gy);page.wait_for_timeout(60)
-   if page.evaluate('()=>window.__worldZoom&&window.__worldZoom.hover||null'):found=True;break
-  if found:break
- assert found,'a device under the cursor is hoverable'
+ # devices are seen: name pins for the gear on the cutaway floor; hovering one shows its summary
+ pins=page.locator('.w3d-pin:visible');assert pins.count()>=2,pins.count()
+ pins.first.hover();found=page.evaluate('()=>window.__worldZoom&&window.__worldZoom.hover||null');assert found,'hovered pin sets the hovered device'
  page.wait_for_timeout(120);tip=page.locator('.w3d-devtip');assert tip.is_visible() and 'Role' in tip.inner_text(),tip.inner_text()
  page.screenshot(path=str(SHOTS/'wz-2-cutaway.png'))
  page.mouse.move(700,40);page.wait_for_timeout(200)
@@ -70,7 +65,6 @@ with sync_playwright() as p:
  assert abs(after['radius']-before['radius'])<before['radius']*.05 and math.dist(after['target'],before['target'])<before['radius']*.1,(before,after)
  assert not page.get_by_role('navigation',name='World breadcrumb').count(),'crumb clears once back'
  # 5. zooming out reverses smoothly to the city level
- page.keyboard.press('Escape') if False else None
  page.get_by_role('navigation',name='Zoom level').get_by_role('button',name='City',exact=True).click();page.wait_for_timeout(1400)
  z=page.evaluate(Z);assert z['level']=='city' and z['devicesShown']==0,z
  assert not L.errors,L.errors

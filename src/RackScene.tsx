@@ -14,6 +14,7 @@ import {applyPortLive,disposeGroup} from './chassis';
 import {ORV3_UNIT_3D} from './chassis';
 import {useEffect,useRef,useState} from 'react';
 import {silhouetteGlow} from './motion/glow';
+import {cableFx,type CableFx} from './motion/cablePick';
 import * as T from 'three';
 import {SPRING,springAt,springDuration} from './motion/index.ts';
 const GLIDE_S=springDuration(SPRING.gentle);
@@ -385,7 +386,7 @@ export function RackScene({
  onInspect360,
  onPort,
  selectedPort=null,
- cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,onPortHover,heldCable=null,
+ cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,onPortHover,heldCable=null,onCableHover,onCableClick,selectedCable=null,cableTrace=0,
 }:{
  board:Board;
  highlight?:string[];
@@ -417,10 +418,18 @@ export function RackScene({
  onPortHover?:(deviceId:string,port:string|null,/** v40: the port's projected screen rect (viewport px) for the port card */rect?:{x:number;y:number;w:number;h:number})=>void;
  /** Cable being carried with its first end seated (3D plug + lead at that port). */
  heldCable?:HeldCable;
+ /** v40: pointer over a cable (its id + client point) or off it (null) — the cable card */
+ onCableHover?:(id:string|null,pt?:{x:number;y:number})=>void;
+ /** v40: click (or Enter after C) on a cable */
+ onCableClick?:(id:string,pt?:{x:number;y:number})=>void;
+ /** v40: the pinned cable (glow, end markers, trace pulse) */
+ selectedCable?:string|null;
+ /** v40: bump to replay the trace pulse along the selected cable */
+ cableTrace?:number;
 }){
  // render-on-demand: any prop change (selection, highlight, board, pose) asks the loop for a fresh frame
  const demandRef=useRef({at:-1});useEffect(()=>{demandRef.current.at=-1;},[board,(highlight??[]).join(','),selected,selectedPort,cableColorMode,labels,exerciseFocus,ghostCable,xray,swapPose,heldCable]); /* QA39 A-10: only visual props mark the scene dirty (callbacks change identity every parent render) */
- const hovCb=useRef(onPortHover);hovCb.current=onPortHover; const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
+ const hovCb=useRef(onPortHover);hovCb.current=onPortHover;const cableCb=useRef<CableCbs>({});cableCb.current={onCableHover,onCableClick};const cfxRef=useRef<CableFx|null>(null),selCableRef=useRef(selectedCable);selCableRef.current=selectedCable; const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};const prevBoard=useRef<Board|undefined>(undefined);
  const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
@@ -665,6 +674,9 @@ export function RackScene({
   addPhysicalCables(scene,board,appliances,highlight,curves,.011,{racks:rackSlots,trayY,managers:rackManagers,overhead:(ra,rb,ln)=>{const r=overheadRoute(board,ra,rb,ln);if(!r)return;const k=S3,ty=trayY;return r.points.map(([x,,z])=>new T.Vector3(x*k,ty,z*k));}},{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
   guide.refresh(board);guide.setLabels(gp.current.labels!==false);guide.setXray(Boolean(gp.current.xray));guide.setGhost(gp.current.ghostCable??null);guide.setFocus(gp.current.exerciseFocus??null);
   {const fresh=newCableIds(prevBoard.current,board);guide.animateNew(scene,fresh);batchStaticCables(scene,new Set(fresh));}prevBoard.current=board;
+  // v40: cable hover / click / keyboard + selected-cable glow, end markers and trace pulse
+  const cfx=cableFx(scene,{reduced:()=>reduced.matches});scene.add(cfx.obj);cfxRef.current=cfx;cfx.select(selCableRef.current||undefined);
+  const cw=wireCableFx(cfx,renderer.domElement,cam,()=>cableCb.current,()=>{demandRef.current.at=-1;});
   // Fit everything on first open (racks, bench, tray); later rebuilds keep the user's camera.
   {const box=new T.Box3();scene.updateMatrixWorld(true);scene.traverse(o=>{if(o.name==='cabinet post'||o.name==='staging bench top'||/overhead (ladder|spine) tray.*rail/.test(o.name))box.expandByObject(o);});for(const a of appliances.values())box.expandByObject(a.mesh);fitBox=box.clone();
    if(!box.isEmpty()){const c=box.getCenter(new T.Vector3()),r=Math.max(1.2,box.getSize(new T.Vector3()).length()/2),dist=r/Math.sin(T.MathUtils.degToRad(cam.fov)/2)*.92;
@@ -723,21 +735,22 @@ export function RackScene({
    // hover picking at most once per frame, on the latest pointer position
    hoverEv=e;if(hoverRaf)return;hoverRaf=requestAnimationFrame(()=>{hoverRaf=0;const ev=hoverEv;if(!ev||controls.active)return;
    const {device:hid,port}=pick(ev);
-   overlay.hover(port);emitHover(port);
-   renderer.domElement.style.cursor=port||hid?'pointer':cbRef.current.panMode?'move':'grab';setHoverFx(hid||undefined);
+   overlay.hover(port);emitHover(port);if(port)cw.clear();else cw.hoverAt(ev.clientX,ev.clientY,hid?appliances.get(hid)?.mesh:undefined);
+   renderer.domElement.style.cursor=port||hid||cfx.hovered?'pointer':cbRef.current.panMode?'move':'grab';setHoverFx(hid||undefined);
    if(hid&&centers.has(hid)){
     const c=centers.get(hid)!;
     cbRef.current.onHover?.(projectAnchor(hid,c.pos,c.halfH,cam,host));
    }});
   };
   let hoverEv:PointerEvent|null=null,hoverRaf=0;let hovId:string|undefined;let setHoverFx:(id?:string)=>void=()=>{};
-  const pLeave=()=>{overlay.hover(null);emitHover(null);};
+  const pLeave=()=>{overlay.hover(null);emitHover(null);cw.clear();};
   const pUp=(e:PointerEvent)=>{pend=null;
    if(drag){drag=null;controls.enabled=true;down=null;return;}
    const pressed=portDown;portDown=null;
    if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>6)return;
    const {device:hid,port,component}=pick(e);
    if(pressed&&port&&portKey(port)===portKey(pressed)){cbRef.current.onPort?.(port.device,port.port);return;}
+   if(!port&&cw.click(e.clientX,e.clientY))return;
    if(hid&&component)gp.current.onComponent?.(hid,component);
    if(hid)cbRef.current.onSelect?.(hid);
    else cbRef.current.onDismissHover?.();
@@ -793,19 +806,21 @@ export function RackScene({
    let camMoved=false;const e=cam.matrixWorld.elements;for(let i=0;i<16;i++)if(Math.abs(e[i]-lastCam[i])>1e-5){camMoved=true;break;}if(camMoved)lastCam.set(e);
    if(camMoved)demand.at=ts;
    if(rackLod(lodRacks,cam))demand.at=ts;
-   {const sm=devMesh(cbRef.current.selected);if(sm!==selFx.target&&selFx.set(sm))demand.at=-1;}if(selFx.tick(ts))demand.at=ts; // glow follows rebuilt meshes; pulse frames
+   {const sm=devMesh(cbRef.current.selected);if(sm!==selFx.target&&selFx.set(sm))demand.at=-1;}if(selFx.tick(ts))demand.at=ts;if(cfx.tick(ts))demand.at=ts; // glow follows rebuilt meshes; pulse frames
    const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
-   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;selFx.sync();hovFx.sync();renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
+   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;selFx.sync();hovFx.sync();cfx.sync();renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);
   return()=>{perf.dispose();
    rackView.current={pos:cam.position.clone(),target:controls.target.clone()};
-   overlayRef.current=null;unprobe();holeGeo.dispose();holeMat.dispose();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
+   cw.detach();cfxRef.current=null;overlayRef.current=null;unprobe();holeGeo.dispose();holeMat.dispose();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
  },[board,highlight,cableColorMode]); /* selection is an outline (selFxRef), not a rebuild */
  useEffect(()=>{selFxRef.current?.(selected||undefined);},[selected]);
+ useEffect(()=>{if(cfxRef.current?.select(selectedCable||undefined))demandRef.current.at=-1;},[selectedCable]);
+ useEffect(()=>{if(cableTrace){cfxRef.current?.trace();demandRef.current.at=-1;}},[cableTrace]);
  useEffect(()=>{overlayRef.current?.select(selPortRef.current);},[selectedPort?.device,selectedPort?.port]);
  useGuideProps(guideRef,labels,exerciseFocus,ghostCable,xray);useEffect(()=>{guideRef.current?.setHeld(heldCable??null);},[heldCable?.a.device,heldCable?.a.port,heldCable?.type]);
 
@@ -825,6 +840,26 @@ export function RackScene({
  </div>;
 }
 
+/** v40: wire 3D cable hover / click / keyboard (C cycles cables, Shift+C back, Enter pins, Esc leaves) onto a canvas. */
+type CableCbs={onCableHover?:(id:string|null,pt?:{x:number;y:number})=>void;onCableClick?:(id:string,pt?:{x:number;y:number})=>void};
+function wireCableFx(cfx:CableFx,el:HTMLCanvasElement,cam:T.Camera,get:()=>CableCbs,kick:()=>void){
+ let last:string|undefined,kb=false;const ray=new T.Raycaster(),hit=new T.Vector3();
+ const emit=(id?:string,pt?:{x:number;y:number})=>{if(id===last)return;last=id;get().onCableHover?.(id??null,pt);};
+ /** camera distance to an object's box under the pointer (a cable behind the device must not win) */
+ const depthOf=(o:T.Object3D|undefined,x:number,y:number)=>{if(!o)return Infinity;const r=el.getBoundingClientRect();ray.setFromCamera(new T.Vector2((x-r.left)/r.width*2-1,1-(y-r.top)/r.height*2),cam);const b=new T.Box3().setFromObject(o);return ray.ray.intersectBox(b,hit)?hit.distanceTo(ray.ray.origin):Infinity;};
+ const key=(e:KeyboardEvent)=>{if(e.altKey||e.ctrlKey||e.metaKey)return;
+  if(e.key==='c'||e.key==='C'){const ids=cfx.ids();if(!ids.length)return;const i=ids.indexOf(cfx.hovered??''),n=ids[((i<0?(e.shiftKey?0:-1):i)+(e.shiftKey?-1:1)+ids.length)%ids.length];cfx.hover(n);kb=true;last=undefined;emit(n,cfx.pointOf(n,cam,el));kick();e.preventDefault();e.stopPropagation();}
+  else if(e.key==='Enter'&&kb&&cfx.hovered){get().onCableClick?.(cfx.hovered,cfx.pointOf(cfx.hovered,cam,el));e.preventDefault();e.stopPropagation();}
+  else if(e.key==='Escape'&&kb){kb=false;if(cfx.hover(undefined))kick();emit(undefined);}};
+ el.addEventListener('keydown',key,true);
+ if(typeof window!=='undefined')(window as unknown as {__atlas3dCables?:object}).__atlas3dCables={ids:()=>cfx.ids(),point:(id:string)=>cfx.pointOf(id,cam,el),hovered:()=>cfx.hovered,selected:()=>cfx.selected,glowing:()=>cfx.obj.children.some(o=>o.userData.glow&&o.visible&&o.children.length>0)}; // QA hook
+ return {
+  hoverAt(x:number,y:number,over?:T.Object3D){kb=false;const p=cfx.pick(cam,el,x,y,7,depthOf(over,x,y));if(cfx.hover(p?.id))kick();emit(p?.id,p?{x:p.x,y:p.y}:undefined);return p;},
+  clear(){if(kb)return;if(cfx.hover(undefined))kick();emit(undefined);},
+  click(x:number,y:number){const id=cfx.hovered;if(!id)return false;get().onCableClick?.(id,{x,y});return true;},
+  detach(){el.removeEventListener('keydown',key,true);},
+ };
+}
 export function NetworkScene({
  board,
  highlight,
@@ -836,7 +871,7 @@ export function NetworkScene({
  onInspect360,
  onPort,
  selectedPort=null,
- cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,onPortHover,heldCable=null,
+ cableColorMode,labels=true,exerciseFocus=null,ghostCable=null,xray=false,onComponent,swapPose=null,onPartDrag,onPortHover,heldCable=null,onCableHover,onCableClick,selectedCable=null,cableTrace=0,
 }:{
  board:Board;
  highlight:string[];
@@ -869,10 +904,18 @@ export function NetworkScene({
  onPortHover?:(deviceId:string,port:string|null,/** v40: the port's projected screen rect (viewport px) for the port card */rect?:{x:number;y:number;w:number;h:number})=>void;
  /** Cable being carried with its first end seated (3D plug + lead at that port). */
  heldCable?:HeldCable;
+ /** v40: pointer over a cable (its id + client point) or off it (null) — the cable card */
+ onCableHover?:(id:string|null,pt?:{x:number;y:number})=>void;
+ /** v40: click (or Enter after C) on a cable */
+ onCableClick?:(id:string,pt?:{x:number;y:number})=>void;
+ /** v40: the pinned cable (glow, end markers, trace pulse) */
+ selectedCable?:string|null;
+ /** v40: bump to replay the trace pulse along the selected cable */
+ cableTrace?:number;
 }){
  // render-on-demand: any prop change (selection, highlight, board, pose) asks the loop for a fresh frame
  const demandRef=useRef({at:-1});useEffect(()=>{demandRef.current.at=-1;},[board,(highlight??[]).join(','),selected,selectedPort,cableColorMode,labels,exerciseFocus,ghostCable,xray,swapPose,heldCable]); /* QA39 A-10: only visual props mark the scene dirty (callbacks change identity every parent render) */
- const hovCb=useRef(onPortHover);hovCb.current=onPortHover; const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
+ const hovCb=useRef(onPortHover);hovCb.current=onPortHover;const cableCb=useRef<CableCbs>({});cableCb.current={onCableHover,onCableClick};const cfxRef=useRef<CableFx|null>(null),selCableRef=useRef(selectedCable);selCableRef.current=selectedCable; const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
  useEffect(()=>{const apps=appRef.current;if(!apps)return;for(const [id,a] of apps){if(swapPose&&swapPose.deviceId===id)applySwapPose(a.mesh,swapPose);else resetSwapPoses(a.mesh);}},[swapPose]);
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'top'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};
@@ -954,6 +997,7 @@ export function NetworkScene({
   const poses:{id:string;rootId:string;grp:T.Group;centerY:number;selBox:T.Object3D}[]=[];
   const rackFrames:{grp:T.Group;rootId:string}[]=[];
   const equipment=new T.Group(),wires=new T.Group();scene.add(equipment,wires);
+  const cfx=cableFx(wires,{reduced:()=>reduced.matches});scene.add(cfx.obj);cfxRef.current=cfx;
   const pulse=new T.Mesh(new T.SphereGeometry(.075,14,14),new T.MeshBasicMaterial({color:PULSE}));
   pulse.visible=false;scene.add(pulse);
   let ordered:T.Curve<T.Vector3>[]=[],renderedBoard:Board|undefined,renderedHighlight:string[]|undefined;
@@ -1171,8 +1215,8 @@ export function NetworkScene({
    if(controls.active)return; // camera moving: pause hover picking
    hoverEv=e;if(hoverRaf)return;hoverRaf=requestAnimationFrame(()=>{hoverRaf=0;const ev=hoverEv;if(!ev||controls.active)return;
    const {device:hid,port}=pick(ev);
-   overlay.hover(port);emitHover(port);
-   renderer.domElement.style.cursor=port?'pointer':hid?'grab':cb.current.panMode?'move':'default';setNetHover(hid||undefined);
+   overlay.hover(port);emitHover(port);if(port)cw.clear();else cw.hoverAt(ev.clientX,ev.clientY,hid?appliances.get(hid)?.mesh:undefined);
+   renderer.domElement.style.cursor=port||cfx.hovered?'pointer':hid?'grab':cb.current.panMode?'move':'default';setNetHover(hid||undefined);
    if(hid&&centers.has(hid)){
     const c=centers.get(hid)!;
     cb.current.onHover?.(projectAnchor(hid,c.pos,c.halfH,cam,host));
@@ -1189,12 +1233,13 @@ export function NetworkScene({
    if(!wasDrag&&e.type==='pointerup'&&downPt&&Math.hypot(e.clientX-downPt[0],e.clientY-downPt[1])<=6){
     const {device:hid,port,component}=pick(e);
     if(pressed&&port&&portKey(port)===portKey(pressed))cb.current.onPort?.(port.device,port.port);
+    else if(!port&&cw.click(e.clientX,e.clientY)){/* cable card */}
     else if(hid&&component)gp.current.onComponent?.(hid,component);
     else if(!hid)cb.current.onDismissHover?.();
    }
    downPt=null;
   };
-  const onLeave=()=>{if(!drag){overlay.hover(null);emitHover(null);}};
+  const onLeave=()=>{if(!drag){overlay.hover(null);emitHover(null);cw.clear();}};
   let focusedNode='';
   const onDbl=(e:MouseEvent)=>{
    const hid=hitNode(e);
@@ -1209,6 +1254,7 @@ export function NetworkScene({
   renderer.domElement.addEventListener('lostpointercapture',endDrag);
   renderer.domElement.addEventListener('pointerleave',onLeave);
   renderer.domElement.addEventListener('dblclick',onDbl);
+  const cw=wireCableFx(cfx,renderer.domElement,cam,()=>cableCb.current,()=>{demandRef.current.at=-1;});
 
   const lastCam=new Float32Array(16);let lastRender=-1e9,lastBlink=-1e9;const demand=demandRef.current;demand.at=-1;const kick=()=>{demand.at=-1;};
   const netHov=silhouetteGlow(DEVICE_HOVER,{strength:.5});scene.add(netHov.obj,benchSel.obj);let netHovId:string|undefined;
@@ -1242,18 +1288,20 @@ export function NetworkScene({
    let camMoved=false;const e=cam.matrixWorld.elements;for(let i=0;i<16;i++)if(Math.abs(e[i]-lastCam[i])>1e-5){camMoved=true;break;}if(camMoved)lastCam.set(e);
    if(camMoved)demand.at=ts;
    if(deviceLod(appliances.values(),cam))demand.at=ts;
-   {const sa=cb.current.selected?appliances.get(cb.current.selected)?.mesh:undefined;if(sa!==benchSel.target&&benchSel.set(sa))demand.at=-1;if(sa&&netHovId===cb.current.selected&&netHov.set(undefined))demand.at=-1;}if(benchSel.tick(ts))demand.at=ts;
+   {const sa=cb.current.selected?appliances.get(cb.current.selected)?.mesh:undefined;if(sa!==benchSel.target&&benchSel.set(sa))demand.at=-1;if(sa&&netHovId===cb.current.selected&&netHov.set(undefined))demand.at=-1;}if(benchSel.tick(ts))demand.at=ts;if(cfx.tick(ts))demand.at=ts;
    const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
-   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;benchSel.sync();netHov.sync();renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
+   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;benchSel.sync();netHov.sync();cfx.sync();renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);
   return()=>{perf.dispose();
-   syncContent.current=null;overlayRef.current=null;unprobe();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
+   cw.detach();cfxRef.current=null;syncContent.current=null;overlayRef.current=null;unprobe();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
  },[]);
- useEffect(()=>{syncContent.current?.(board,highlight,selected);},[board,highlight,selected,cableColorMode]);
+ useEffect(()=>{syncContent.current?.(board,highlight,selected);if(cfxRef.current){cfxRef.current.invalidate();cfxRef.current.select(selectedCable||undefined);demandRef.current.at=-1;}},[board,highlight,selected,cableColorMode]);
+ useEffect(()=>{if(cfxRef.current?.select(selectedCable||undefined))demandRef.current.at=-1;},[selectedCable]);
+ useEffect(()=>{if(cableTrace){cfxRef.current?.trace();demandRef.current.at=-1;}},[cableTrace]);
  useGuideProps(guideRef,labels,exerciseFocus,ghostCable,xray);useEffect(()=>{guideRef.current?.setHeld(heldCable??null);},[heldCable?.a.device,heldCable?.a.port,heldCable?.type]);
  useEffect(()=>{overlayRef.current?.select(selPortRef.current);},[selectedPort?.device,selectedPort?.port]);
 

@@ -37,6 +37,8 @@ import {GuidePanel,DeviceSummary,SetupChecklist,CableGlyph,trayItems,CommandBloc
 import {acceptsCable,plugCable,liveSuggestion,deviceCommands,type GuideAction,type GuideCommands} from './liveGuide';
 import {PortTip} from './PortDetail';
 import {PinnedPortCards,PortCardTip,type PortAction} from './ui/portview/PortCard';
+import {CableCard} from './ui/portview/CableCard';
+import {applyCableAction,type CableAction} from './cableView';
 import {CommandPalette,ShortcutsHelp,type PaletteItem} from './CommandPalette';
 import {DeviceTray,ToolRail,TRAY_CATEGORIES,type ToolMode} from './ui/DeviceTray';
 import {MenuBar,ContextMenu,type Menu,type MenuItem} from './ui/Menus';
@@ -72,7 +74,8 @@ import {impairActive,impairLabel} from './ui/ImpairControl';
 import type {LinkImpair} from './net/types';
 import {designPackage} from './dc/package';
 import {DiagramView} from './diagram/DiagramView';
-import {useOnboarding,menuShown,trayAllowed,setTier,markRung,restartFirstRun,LEVEL_OF,LADDER,type RungId,type FirstRunCtx} from './ui/onboarding/onboarding';
+import {withViewTransition} from './motion/viewTransition';
+import {useOnboarding,menuShown,trayAllowed,setTier,markRung,restartFirstRun,setLadderFolded,LEVEL_OF,LADDER,type RungId,type FirstRunCtx} from './ui/onboarding/onboarding';
 import {FirstRunCoach,Ladder} from './ui/onboarding/FirstRun';
 import {useLearnSlots,markDayOneDone,type DayOneLesson} from './learn/slots';
 import {WhyChip} from './ui/WhyChip';
@@ -1224,7 +1227,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   inspectPort(e);
  }
  /** 3D port click: plug the held cable (with the engine's refusal reason shown over 3D), else inspect the port. */
- function scenePort(e:Endpoint){if(pendingCable){const pc=pendingCable;let why='';if(!pc.from){const acc=acceptsCable(board,e,pc.type);if(!acc.ok)why=acc.reason;}else if(!sameEndpoint(pc.from,e)){const r=plugCable(board,pc.from,e,pc.type);if(!r.board)why=r.reason;}setWhy3d(why);cablePortClick(e);}else inspectPort(e);}
+ function scenePort(e:Endpoint){if(replug&&pinCable){const r=applyCableAction(board,pinCable.id,{kind:'replug',end:replug,to:e});setCableMsg(r.reason);if(r.board&&r.board!==board)update(r.board,r.reason);setReplug(null);return;}if(pendingCable){const pc=pendingCable;let why='';if(!pc.from){const acc=acceptsCable(board,e,pc.type);if(!acc.ok)why=acc.reason;}else if(!sameEndpoint(pc.from,e)){const r=plugCable(board,pc.from,e,pc.type);if(!r.board)why=r.reason;}setWhy3d(why);cablePortClick(e);}else inspectPort(e);}
  function bulkSelect(devId:string,w:'free'|'copper'|'fiber'|'all'){const dv=at(board,devId);if(!dv)return;const ps=ports(dv).filter(p=>w==='all'||(w==='free'?!cableAt(board,{device:devId,port:p}):w==='copper'?portMedium(dv,p)==='copper':portMedium(dv,p)!=='copper'));if(ps.length<2){note('Fewer than two ports match.');return;}select(devId);setPortSel(ps);setFocus({kind:'port',device:devId,port:ps[0]});note(`${ps.length} ports selected — configure them together in the inspector.`);}
  /** Copy the shared baseline (VLAN names, management services, users, VTY, DNS, NTP/syslog/SNMP) — never addresses or hostname. */
  function copySettings(fromId:string,toId:string){const a=at(board,fromId),b=at(board,toId);if(!a?.net||!b)return;const n=a.net,keep={vlans:n.vlans,services:n.services,users:n.users,vty:n.vty,domain:n.domain,nameServers:n.nameServers,rsaKeyBits:n.rsaKeyBits,clock:n.clock,stp:n.stp,enablePassword:n.enablePassword,lines:n.lines,features:n.features};
@@ -1576,6 +1579,12 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   onKeyDown:(e:React.KeyboardEvent<HTMLButtonElement>)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();if(pendingCable?.type===type){setPendingCable(null);setCablePt(null);note('Cable put back in the tray.');return;}setPendingCable({type,from:null});setCablePt(null);setFocus(null);coachForCable(type);note(`Holding ${CABLE_TYPES[type].label}: Tab to a highlighted port and press Enter, then the far-end port. Esc puts it back.`);}},
  };}
  function setCareerOpen(v:boolean){setCareerOpenRaw(v);if(!v&&career)onNavigate?.('network');}
+ /** First run "do it for me": address the first two computers (192.168.1.10/.11 /24) so the ping step can succeed. */
+ function firstRunAssist(step:string){if(step!=='configure')return;let n=10;const hosts=board.devices.filter(d=>isHost(d)&&d.kind!=='ap');
+  const nb={...board,devices:board.devices.map(d=>{if(!hosts.slice(0,2).includes(d)||hostAddressOf(d).ip)return d;const ip=`192.168.1.${n++}`;return {...d,net:{...(d.net??{}),host:{mode:'static' as const,ip,mask:'255.255.255.0'}}} as Device;})};
+  update(nb,'Addresses filled in: 192.168.1.10 and 192.168.1.11 (mask 255.255.255.0). Same subnet, so they can reach each other.');}
+ // the ladder folds to its pill as soon as the learner gets to work (selects something), so it never covers the build
+ useEffect(()=>{if(pick)setLadderFolded(true);},[pick]);
  function startRung(id:RungId){if(id==='app'){restartFirstRun();setPingedOk(false);return;}if(id==='dayone'){setLearnHost({kind:'dayone'});return;}startCareerLevel(id as CareerLevelId);}
  /** Run a learn guide object (How-to shaped: start() board + steps) in the shared guide panel. */
  function runGuideObject(g:unknown){try{const h=g as NonNullable<typeof howto>;const b=(h as {start?:()=>Board}).start?.();if(b)replace(b,`Lesson: ${(h as {title?:string}).title??'guide'}`);setLearnHost(null);setGuide(null);setHowto(h);}catch(e){note(`Could not start the lesson: ${(e as Error).message}`);}}
@@ -1675,6 +1684,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  // Hover pop-ups get out of the way: they fade after 2.5 s and come back when you hover something else.
  /* v40: 3D port hover → the port card beside the projected socket (viewport rect → scene coordinates) */
  const [port3d,setPort3d]=useState<{device:string;port:string;rect:{x:number;y:number;w:number;h:number}}|null>(null);
+ // v40: 3D cable interaction — hovered cable (tip), pinned cable (card + glow + trace), re-plug in progress
+ const [cable3d,setCable3d]=useState<{id:string;pt:{x:number;y:number}}|null>(null),[pinCable,setPinCable]=useState<{id:string;pt?:{x:number;y:number}}|null>(null),[replug,setReplug]=useState<'a'|'b'|null>(null),[cableMsg,setCableMsg]=useState(''),[traceN,setTraceN]=useState(0);
+ const onCableHover3d=useCallback((id:string|null,pt?:{x:number;y:number})=>{setCable3d(id&&pt?{id,pt}:null);},[]);
+ const onCableClick3d=useCallback((id:string,pt?:{x:number;y:number})=>{setPinCable({id,pt});setReplug(null);setCableMsg('');setCable3d(null);},[]);
  const onPortHover3d=useCallback((device:string,port:string|null,rect?:{x:number;y:number;w:number;h:number})=>{setPort3d(port&&rect?{device,port,rect}:null);},[]);
  const hoverKey=`${hoverDev}|${hoverPort?.device??''}:${hoverPort?.port??''}|${hover3d?.id??''}|${port3d?.device??''}:${port3d?.port??''}`; // v40: a new 3D port hover (DC hall too) re-arms the tips
  useEffect(()=>{setTipsHidden(false);if(hoverKey==='|:||:')return;const tm=window.setTimeout(()=>whenSettled(()=>setTipsHidden(true)),2500);return()=>window.clearTimeout(tm);},[hoverKey]);
@@ -1877,8 +1890,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    '-',{label:'Load lab',children:labItems},{label:'Project details & export…',shortcut:'Ctrl E',run:()=>setExportOpen(true)},{label:'Settings…',run:()=>setSettingsOpen(true)},'-',{label:'Restore previous workspace',disabled:!undoBoard,run:undoDelete,title:'Brings back the workspace you had before the last load / clear / delete'}]},
   {label:'Edit',items:[{label:`Undo${hist.current.past.length?` ${hist.current.past[hist.current.past.length-1].label?.slice(0,40)||''}`:''}`,shortcut:'Ctrl Z',disabled:!hist.current.past.length,run:undo},{label:`Redo${hist.current.future.length?` ${hist.current.future[hist.current.future.length-1].label?.slice(0,40)||''}`:''}`,shortcut:'Ctrl Shift Z',disabled:!hist.current.future.length,run:redo},{label:'Change history…',run:()=>setHistoryOpen(true)},'-',
    ...editModeItems,'-',{label:'Duplicate selected',disabled:!sel,run:()=>sel&&duplicateDevice(sel.id)},{label:'Rotate selected',shortcut:'R',disabled:!sel,run:()=>sel&&rotateDevice(sel.id)},{label:'Delete selected',shortcut:'Del',disabled:!sel,danger:true,run:()=>sel&&removeById(sel.id)},'-',{label:'Select all',disabled:view!=='network'||board.devices.length<2,run:()=>{setMulti(board.devices.filter(v=>!v.stackOn).map(v=>v.id));note('All devices selected: use the arrange bar to align them.');}},{label:'Clear selection',run:()=>{setMulti([]);setFocus(null);}},'-',{label:'Command palette',shortcut:'Ctrl K',run:()=>setPaletteOpen(true)}]},
-  {label:'View',items:[{label:'Network map',checked:view==='network',run:()=>{location.hash='network';}},{label:'Data Center',checked:view==='dc',run:()=>{location.hash='datacenter';}},'-',{label:view==='network'?'2D map':'Rack elevation',checked:view==='dc'?show2D&&!dcFloor:show2D&&!diagramOn,run:()=>{if(view==='network'){setNet3d(false);setDiagramOn(false);}else{setThree(false);setDcFloor(false);}}},
-   ...(view==='network'?[{label:'Diagram (logical, printable)',checked:diagramShown,run:()=>{setNet3d(false);setDiagramOn(true);}} as MenuItem]:[]),{label:view==='network'?'3D bench':'3D racks',checked:view==='dc'?!show2D&&!dcFloor:!show2D,run:()=>{if(view==='network'){setNet3d(true);setDiagramOn(false);}else{setThree(true);setDcFloor(false);}}},...(view==='dc'?[{label:'Data hall floor plan',checked:dcFloor,run:()=>{setThree(false);setDcFloor(true);openDcFloor();}} as MenuItem]:[]),...(view==='dc'?[{label:'Rear view of racks',checked:dcSide==='rear',run:()=>setDcSide(s=>s==='front'?'rear':'front')} as MenuItem]:[]),'-',{label:'Fit map',shortcut:'0',run:fitMap},{label:'Zoom in',run:()=>zoomMap(1.2)},{label:'Zoom out',run:()=>zoomMap(.83)},{label:'Zoom to selection',shortcut:'F',disabled:!sel,run:()=>sel&&zoomToDevice(sel.id)},{label:'Tidy layout',disabled:view!=='network'||board.devices.length<2,run:()=>tidyLayout()},'-',
+  {label:'View',items:[{label:'Network map',checked:view==='network',run:()=>{location.hash='network';}},{label:'Data Center',checked:view==='dc',run:()=>{location.hash='datacenter';}},'-',{label:view==='network'?'2D map':'Rack elevation',checked:view==='dc'?show2D&&!dcFloor:show2D&&!diagramOn,run:()=>withViewTransition(()=>{if(view==='network'){setNet3d(false);setDiagramOn(false);}else{setThree(false);setDcFloor(false);}})},
+   ...(view==='network'?[{label:'Diagram (logical, printable)',checked:diagramShown,run:()=>withViewTransition(()=>{setNet3d(false);setDiagramOn(true);})} as MenuItem]:[]),{label:view==='network'?'3D bench':'3D racks',checked:view==='dc'?!show2D&&!dcFloor:!show2D,run:()=>withViewTransition(()=>{if(view==='network'){setNet3d(true);setDiagramOn(false);}else{setThree(true);setDcFloor(false);}})},...(view==='dc'?[{label:'Data hall floor plan',checked:dcFloor,run:()=>{setThree(false);setDcFloor(true);openDcFloor();}} as MenuItem]:[]),...(view==='dc'?[{label:'Rear view of racks',checked:dcSide==='rear',run:()=>setDcSide(s=>s==='front'?'rear':'front')} as MenuItem]:[]),'-',{label:'Fit map',shortcut:'0',run:fitMap},{label:'Zoom in',run:()=>zoomMap(1.2)},{label:'Zoom out',run:()=>zoomMap(.83)},{label:'Zoom to selection',shortcut:'F',disabled:!sel,run:()=>sel&&zoomToDevice(sel.id)},{label:'Tidy layout',disabled:view!=='network'||board.devices.length<2,run:()=>tidyLayout()},'-',
    ...(desk?[{label:'Workspace',children:[
     {label:'Dock tray left',checked:ws.tray.mode==='dock'&&ws.tray.edge==='left',run:()=>setWs(l=>dockPanel(l,'tray','left'))},
     {label:'Dock tray right',checked:ws.tray.mode==='dock'&&ws.tray.edge==='right',run:()=>setWs(l=>dockPanel(l,'tray','right'))},
@@ -2061,8 +2074,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  // the ladder follows real progress: finished career levels and (once learn ships them) every day-one lesson
  useEffect(()=>{const lv=(progress as CareerProgress).career?.levels??{};for(const r of LADDER)if(r.id!=='app'&&r.id!=='dayone'&&lv[r.id as CareerLevelId]?.completedAt)markRung(r.id);
   if(slots.dayOne.length&&slots.dayOne.every(l=>slots.dayOneDone.includes(l.id)))markRung('dayone');},[progress,slots]);
- const frCtx:FirstRunCtx={devices:board.devices.filter(d=>d.kind!=='patch'&&d.kind!=='power').length,endpoints:board.devices.filter(d=>isHost(d)&&d.kind!=='ap').length,cables:board.cables.length,configOpen:Boolean(focusCard&&(inspTab==='config'||liveOpen)),pinged:pingedOk,trayOpen};
- const firstRunCoach=view==='network'&&!chassisOpen&&!worldMode&&ob.firstRun&&!ob.firstRun.done?<FirstRunCoach ctx={frCtx}/>:null;
+ const frCtx:FirstRunCtx={devices:board.devices.filter(d=>d.kind!=='patch'&&d.kind!=='power').length,endpoints:board.devices.filter(d=>isHost(d)&&d.kind!=='ap').length,cables:board.cables.length,configOpen:Boolean(focusCard&&(inspTab==='config'||liveOpen)),pinged:pingedOk,trayOpen,addressed:board.devices.filter(d=>isHost(d)&&d.kind!=='ap'&&hostAddressOf(d).ip).length};
+ const firstRunCoach=view==='network'&&!chassisOpen&&!worldMode&&ob.firstRun&&!ob.firstRun.done?<FirstRunCoach ctx={frCtx} onAssist={firstRunAssist}/>:null;
  const ladderCard=view==='network'&&!chassisOpen&&!worldMode&&!careerOpen&&!howtoOpen&&!learnHost&&!typedHow&&!buildHow?<Ladder dayOneReady={slots.dayOne.length>0} onStart={startRung}/>:null;
  const welcomeCard=welcome&&board.devices.length>0&&!chassisOpen&&level!=='expert'?(()=>{const ex=exState?findEx(exState.id):undefined;const pr=ex?progress.exercises[ex.id]:undefined;let rec:{exercise:string;reason:string}|undefined;try{rec=recommend(progress)[0];}catch{rec=undefined;}const recEx=rec?findEx(rec.exercise):undefined;
   return <WelcomeBack board={board} mem={welcome} exercise={ex&&!pr?.completedAt?{title:ex.title,done:Math.round((pr?.best??0)*ex.tasks.length),total:ex.tasks.length}:undefined} next={recEx&&!ex?{title:recEx.title,why:rec!.reason}:undefined}
@@ -2207,7 +2220,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       <ol>{notes50.map((n,i)=><li key={i}><time>{new Date(n.t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'})}</time><span>{n.text}</span></li>)}</ol>{!notes50.length&&<p className="fine">Nothing yet.</p>}</div>}</div>
     <div className="workflow-view" role="group" aria-label="Workspace display controls">
      {chassisOpen?<button onClick={()=>setChassisOpen(false)}>Back to workspace</button>:<>
-      {!worldMode&&<label><span>View</span><select aria-label="Workspace view" value={view==='network'?(net3d?'3d':diagramOn?'diagram':'2d'):dcFloor?'floor':(three?'3d':'2d')} onChange={e=>{const v=e.target.value;if(view==='network'){setNet3d(v==='3d');setDiagramOn(v==='diagram');}else{setDcFloor(v==='floor');setThree(v==='3d');if(v==='floor')openDcFloor();}dismissHoverNow();}}><option value="2d">{view==='network'?'2D map':'Rack elevation'}</option>{view==='network'&&<option value="diagram">Diagram</option>}<option value="3d">{view==='network'?'3D bench':'3D racks'}</option>{view==='dc'&&<option value="floor">Data hall floor plan</option>}</select></label>}
+      {!worldMode&&<label><span>View</span><select aria-label="Workspace view" value={view==='network'?(net3d?'3d':diagramOn?'diagram':'2d'):dcFloor?'floor':(three?'3d':'2d')} onChange={e=>{const v=e.target.value;withViewTransition(()=>{if(view==='network'){setNet3d(v==='3d');setDiagramOn(v==='diagram');}else{setDcFloor(v==='floor');setThree(v==='3d');if(v==='floor')openDcFloor();}});dismissHoverNow();}}><option value="2d">{view==='network'?'2D map':'Rack elevation'}</option>{view==='network'&&<option value="diagram">Diagram</option>}<option value="3d">{view==='network'?'3D bench':'3D racks'}</option>{view==='dc'&&<option value="floor">Data hall floor plan</option>}</select></label>}
 
       <button aria-controls="builder-workflow" aria-expanded={mountTools} onClick={()=>{setTools(!tools);dismissHoverNow();}}>{mountTools?'Hide tools':'Show tools'}</button>
      </>}
@@ -2250,6 +2263,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       onDismissHover={dismissHoverNow}
       onInspect360={id=>showChassis(id)}
       onPort={(device,port)=>scenePort({device,port})}
+      onCableHover={onCableHover3d} onCableClick={onCableClick3d} selectedCable={pinCable?.id??null} cableTrace={traceN}
       onComponent={sceneComponent}
       selectedPort={focus?.kind==='port'?{device:focus.device,port:focus.port}:null}
       cableColorMode={cableMode} labels={labels3d} xray={xray} exerciseFocus={guideOpen&&exTask?.focus?{...exTask.focus,label:exTask.title,zoom:exZoom}:null} ghostCable={guideOpen?exTask?.ghost??null:null} heldCable={pendingCable?.from?{a:pendingCable.from,type:pendingCable.type}:null}
@@ -2262,6 +2276,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       onDismissHover={dismissHoverNow}
       onInspect360={id=>showChassis(id)}
       onPort={(device,port)=>scenePort({device,port})}
+      onCableHover={onCableHover3d} onCableClick={onCableClick3d} selectedCable={pinCable?.id??null} cableTrace={traceN}
       onComponent={sceneComponent}
       selectedPort={focus?.kind==='port'?{device:focus.device,port:focus.port}:null}
       cableColorMode={cableMode} labels={labels3d} xray={xray} exerciseFocus={guideOpen&&exTask?.focus?{...exTask.focus,label:exTask.title,zoom:exZoom}:null} ghostCable={guideOpen?exTask?.ghost??null:null} heldCable={pendingCable?.from?{a:pendingCable.from,type:pendingCable.type}:null}
@@ -2573,6 +2588,14 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {inspectId&&at(board,inspectId)&&<InspectPanel board={board} device={at(board,inspectId)!} rt={rt} onClose={()=>setInspectId('')}/>}
     {port3d&&(!show2D||chassisOpen||(view==='dc'&&dcFloor))&&!quietTips?(()=>{const hd=at(board,port3d.device),sec=canvasRef.current?.getBoundingClientRect();if(!hd||!sec||!ports(hd).includes(port3d.port))return null;
      return <div className="port3d-layer" aria-live="polite"><PortCardTip board={board} device={hd} port={port3d.port} rt={rt} anchor={{x:port3d.rect.x-sec.left,y:port3d.rect.y-sec.top,w:port3d.rect.w,h:port3d.rect.h}} bounds={{w:sec.width,h:sec.height}}/></div>;})():hoverSummary3d}
+    {(!show2D||(view==='dc'&&!dcFloor&&three))&&!chassisOpen&&(pinCable||(cable3d&&!port3d&&!quietTips))?(()=>{const sec=canvasRef.current?.getBoundingClientRect();const c=pinCable??cable3d!;if(!sec||!board.cables.some(x=>x.id===c.id))return null;
+     const pt=c.pt?{x:c.pt.x-sec.left,y:c.pt.y-sec.top}:{x:sec.width*.5,y:sec.height*.4};
+     const onAct=(id:string,a:CableAction|{kind:'replug-start';end:'a'|'b'})=>{
+      if(a.kind==='replug-start'){setReplug(r=>r===a.end?null:a.end);setCableMsg('');return;}
+      if(a.kind==='trace'){setTraceN(n=>n+1);return;}
+      const cb=board.cables.find(x=>x.id===id),r=applyCableAction(board,id,a);setCableMsg(r.reason);if(!r.board||r.board===board)return;update(r.board,r.reason);
+      if(a.kind==='unplug'){setPinCable(null);setReplug(null);if(r.held&&cb?.type)setPendingCable({type:cb.type,from:r.held});}};
+     return <div className="port3d-layer cable3d-layer"><CableCard board={board} cableId={c.id} mode={pinCable?'pinned':'tip'} point={pt} bounds={{w:sec.width,h:sec.height}} replugEnd={pinCable?replug:null} message={pinCable?cableMsg:undefined} onAction={onAct} onClose={()=>{setPinCable(null);setReplug(null);setCableMsg('');}}/></div>;})():null}
     {paletteOpen&&<CommandPalette items={paletteItems} onClose={()=>setPaletteOpen(false)}/>}
     {helpOpen&&<ShortcutsHelp context={diagramShown?'diagram':view==='dc'?(three||dcFloor?'3d':'dc'):net3d?'3d':'map'} onClose={()=>setHelpOpen(false)}/>}
     <Presence show={Boolean(plannerOpen&&!chassisOpen)}><PlannerPanel engine={engine} key={assistTab??'x'} initialTab={assistTab} board={board} rt={rt} progress={progress} onApply={(nb,m)=>update(nb,m)} onFocus={f=>exerciseFocus(f)} onRunCli={(dev,lines)=>runCommands({device:dev,lines})} onStartExercise={id=>{const ex=findEx(id);if(ex){setPlannerOpen(false);startExercise(ex);}}} onClose={()=>setPlannerOpen(false)} onAdd={(k,m)=>addDevice(k as Kind,undefined,m)} onAddSite={(plan,tier)=>{const kind=(tier==='data-center'||tier==='datacenter'?'datacenter':tier) as never;try{const r=importAsSiteDetailed(board,plan.board,kind);setPlannerOpen(false);update(r.board,`Added ${plan.title} to the world as a new site.${r.warnings?.length?' '+r.warnings.join(' '):''}`);onNavigate?.('world');}catch(e){note(`Could not add the site: ${(e as Error).message}`);}}} onBuild={plan=>{tidyNext.current=false;setPlannerOpen(false);setStep('test');replace(plan.board,`Built: ${plan.title}. ${plan.summary} Ctrl+Z (or File ▸ Restore previous workspace) brings back your previous workspace.`);if(plan.unconfigured&&plan.buildGuide?.length)setGuide({title:plan.title,steps:plan.buildGuide});setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),80);}}/></Presence>

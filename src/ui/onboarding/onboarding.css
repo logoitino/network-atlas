@@ -74,3 +74,5 @@ main.builder[data-tier=basic] :is(.mode-switch,.workspace-tabs-adv,.legend-pill,
 main.builder[data-tier=basic] .tool-rail :is([aria-label="Send a note"],[aria-label*="Mail"],[aria-label*="note"]){display:none!important}
 /* while the first run coaches, the other first-run surfaces stay quiet */
 main.builder[data-first-run=on] :is(.live-guide,.next-step-card,.welcome-back){display:none!important}
+.first-run .fr-actions .primary,.ladder li .primary{background:#0b7a5a!important;color:#fff!important;border-color:#0b7a5a!important}
+.first-run .fr-actions .primary:hover,.ladder li .primary:hover{background:#09684d!important}
