@@ -10,6 +10,7 @@ import {ClockBar,MonitorPanel,faultKey,faultLabel,useDcimSim} from './DcMonitor.
 import {CablingTab,FacilityTab} from './DcPanels.tsx';
 import {BringupPanel} from './DcBringup.tsx';
 import {springStep} from './motion.ts';
+import {expertIssues,spaceName} from '../learn/dcGuide.ts';
 import {focusRects,type DcFocus,type FocusRect} from './placement.ts';
 import {wheelIntent} from '../motion/mapCamera.ts';
 import {DcAirflow} from './DcAirflow.tsx';
@@ -25,6 +26,7 @@ import './dc.css';
 export type DcFloorProps={board:Board;siteId:string;onChange:(b:Board,msg:string)=>void;onOpenRack:(rackId:string)=>void;onOpenDevice:(id:string)=>void;/** Optional: show the 3D hall toggle (lead passes DcHall3D). */render3D?:(hallId:string)=>ReactNode;/** Pixels reserved on the left (e.g. a docked guide panel): the setup form, hint, clock bar and fit avoid them. */insetLeft?:number;/** Bring-up stage 9: open the planner build guide for this board. */onOpenGuide?:()=>void;/** Transient status line (fault injected, mode changed): '' clears the host's toast. */onMessage?:(msg:string)=>void;
  /** v38 "Show me" (guide-driven): switch mode / 2D-3D, turn layers on and frame + highlight a target. Uncontrolled after: the user can still change mode. */
  mode?:'design'|'monitor'|'bringup';view?:'2d'|'3d';focus?:DcFocus;layers?:Layer[];
+ /** Expert design review: also list the v38 expert checks (ceiling, point load, EPO, humidity / dew point, ride-through, anchors). Default: the user's toggle. */expert?:boolean;
  /** Reports mode changes made by the user (so a guide can follow along). */onModeChange?:(mode:'design'|'monitor'|'bringup')=>void};
 export type Layer='power'|'cooling'|'liquid'|'cabling'|'facility'|'airflow'|'heat'|'weight';
 type Tool='select'|'hall'|'cage'|'crah'|'rpp'|'tray';
@@ -38,7 +40,7 @@ export function DcFloor(p:DcFloorProps){
  const {board,siteId,onChange,onOpenRack,onOpenDevice,render3D}=p;
  const site=dcSite(board,siteId),model=readDc(site);
  if(!site||!model)return <DcSetup board={board} siteId={siteId} onChange={onChange} insetLeft={p.insetLeft??0}/>;
- return <DcEditor board={board} siteId={siteId} model={model} onChange={onChange} onOpenRack={onOpenRack} onOpenDevice={onOpenDevice} render3D={render3D} onMessage={p.onMessage} mode={p.mode} view={p.view} focus={p.focus} layers={p.layers} onModeChange={p.onModeChange} onOpenGuide={p.onOpenGuide} insetLeft={p.insetLeft}/>;
+ return <DcEditor board={board} siteId={siteId} model={model} onChange={onChange} onOpenRack={onOpenRack} onOpenDevice={onOpenDevice} render3D={render3D} onMessage={p.onMessage} mode={p.mode} view={p.view} focus={p.focus} layers={p.layers} onModeChange={p.onModeChange} expert={p.expert} onOpenGuide={p.onOpenGuide} insetLeft={p.insetLeft}/>;
 }
 
 function DcSetup({board,siteId,onChange,insetLeft}:{board:Board;siteId:string;onChange:DcFloorProps['onChange'];insetLeft:number}){
@@ -63,9 +65,11 @@ function DcSetup({board,siteId,onChange,insetLeft}:{board:Board;siteId:string;on
   {board.racks.length>=MAX_RACKS&&<p className="dc-note">The board already holds {MAX_RACKS} racks: new positions are planned (not built) until racks are freed.</p>}</div></div>;
 }
 
-function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,onMessage,onOpenGuide,insetLeft=0,mode:modeProp,view:viewProp,focus,layers:layersProp,onModeChange}:DcFloorProps&{model:DcModel}){
+function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,onMessage,onOpenGuide,insetLeft=0,mode:modeProp,view:viewProp,focus,layers:layersProp,onModeChange,expert:expertProp}:DcFloorProps&{model:DcModel}){
+ const [expertLocal,setExpertLocal]=useState(()=>{try{return localStorage.getItem('dc-expert')==='1';}catch{return false;}}),expert=expertProp??expertLocal;
+ const setExpert=(v:boolean)=>{setExpertLocal(v);try{localStorage.setItem('dc-expert',v?'1':'0');}catch{/* private mode */}};
  const site=dcSite(board,siteId)!;
- const c=useMemo(()=>calc(board,siteId),[board,siteId])!,iss=useMemo(()=>allIssues(board,siteId,c),[board,siteId,c]),spc=useMemo(()=>new Map(spaces(board,siteId).map(x=>[x.slotId,x.kind])),[board,siteId]);
+ const c=useMemo(()=>calc(board,siteId),[board,siteId])!,iss=useMemo(()=>{const a=allIssues(board,siteId,c);if(!expert)return a;const seen=new Set(a.map(i=>i.id));let x:DcIssue[]=[];try{x=expertIssues(board,siteId).filter(i=>!seen.has(i.id));}catch{/* guide checks unavailable */}return [...a,...x];},[board,siteId,c,expert]),spc=useMemo(()=>new Map(spaces(board,siteId).map(x=>[x.slotId,x.kind])),[board,siteId]);
  const [layers,setLayers]=useState<Set<Layer>>(()=>new Set<Layer>(['power','cooling','cabling']));
  const [tool,setTool]=useState<Tool>('select');
  const [sel,setSel]=useState<string|undefined>();
@@ -293,7 +297,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
    </div>
    {panelOpen&&mode==='bringup'&&<BringupPanel board={board} siteId={siteId} onChange={change} onOpenGuide={onOpenGuide}/>}
    {panelOpen&&mode==='monitor'&&<MonitorPanel board={board} siteId={siteId} sim={sim} selSlot={sel} setSel={setSel} onOpenRack={onOpenRack} onChange={change} unitSel={unitSel} setUnitSel={setUnitSel}/>}
-   {panelOpen&&mode==='design'&&!(show3D&&render3D)&&<Dashboard board={board} siteId={siteId} onChange={change} c={c} iss={iss} model={model} tab={tab} setTab={setTab} pick={id=>{setSel(id);}}/>}
+   {panelOpen&&mode==='design'&&!(show3D&&render3D)&&<Dashboard board={board} siteId={siteId} onChange={change} c={c} iss={iss} model={model} tab={tab} setTab={setTab} pick={id=>{setSel(id);}} expert={expert} setExpert={expertProp===undefined?setExpert:undefined}/>}
   </div>
  </div>;
 }
@@ -334,9 +338,10 @@ function Legend({layers,toggle,open,setOpen}:{layers:Set<Layer>;toggle:(l:Layer)
 
 function Callout({r,X,Y,S,board,slot,onOpenRack,onOpenDevice,onSlot,close}:{r:RackCalc;X:(m:number)=>number;Y:(m:number)=>number;S:(m:number)=>number;board:Board;slot:import('./model.ts').DcRackSlot;onOpenRack:(id:string)=>void;onOpenDevice:(id:string)=>void;onSlot:(fn:(s:import('./model.ts').DcRackSlot)=>void,msg:string)=>void;close:()=>void}){
  const devs=r.rackId?board.devices.filter(d=>d.rack===r.rackId).sort((a,b)=>b.unit-a.unit):[],cab=CABINETS[slot.cabinet];
+ const sn=useMemo(()=>{if(!r.rackId)return undefined;try{return spaceName(board,r.rackId);}catch{return undefined;}},[board,r.rackId]);
  const bar=(p:number)=><span className="dc-bar"><i style={{width:`${Math.min(100,p)}%`,background:p>80?'#ef4444':p>60?'#f59e0b':'#22c55e'}}/></span>;
  return <div className="dc-callout" style={{left:X(r.rect.x+r.rect.w)+10,top:Math.max(8,Y(r.rect.y)-20)}} onPointerDown={e=>e.stopPropagation()}>
-  <div className="dc-callout-h"><b>{r.label}</b><span>{cab?.vendor} {cab?.model}</span><button onClick={close} aria-label="Close">×</button></div>
+  <div className="dc-callout-h"><b>{sn&&sn.tia!=='EDA'?`${sn.local} · ${r.label}`:r.label}</b><span>{sn?`${sn.tia} · ${sn.title} — `:''}{cab?.vendor} {cab?.model}</span><button onClick={close} aria-label="Close">×</button></div>
   <div className="dc-kv"><span>U used</span><b>{r.uUsed} / {r.uTotal} U</b></div>
   <div className="dc-kv"><span>Load</span><b>{r.kW} kW live · {r.designKW} kW design</b></div>
   <div className="dc-kv"><span>Feed A</span><b>{bar(r.feedAPct)}{r.feedAPct} %</b></div>
@@ -353,7 +358,7 @@ function Callout({r,X,Y,S,board,slot,onOpenRack,onOpenDevice,onSlot,close}:{r:Ra
 }
 
 type DTab='summary'|'fibre'|'cabling'|'facility'|'issues';
-function Dashboard({c,iss,model,tab,setTab,pick,board,siteId,onChange}:{c:DcCalc;iss:DcIssue[];model:DcModel;tab:DTab;setTab:(t:DTab)=>void;pick:(slotId:string)=>void;board:Board;siteId:string;onChange:DcFloorProps['onChange']}){
+function Dashboard({c,iss,model,tab,setTab,pick,board,siteId,onChange,expert,setExpert}:{expert?:boolean;setExpert?:(v:boolean)=>void;c:DcCalc;iss:DcIssue[];model:DcModel;tab:DTab;setTab:(t:DTab)=>void;pick:(slotId:string)=>void;board:Board;siteId:string;onChange:DcFloorProps['onChange']}){
  const errs=iss.filter(i=>i.severity==='error').length,warns=iss.filter(i=>i.severity==='warn').length;
  const K=({l,v,s,tone}:{l:string;v:string;s?:string;tone?:'ok'|'warn'|'bad'})=><div className={`dc-kpi ${tone??''}`}><span>{l}</span><b>{v}</b>{s&&<small>{s}</small>}</div>;
  return <aside className="dc-side">
@@ -392,7 +397,7 @@ function Dashboard({c,iss,model,tab,setTab,pick,board,siteId,onChange}:{c:DcCalc
   </div>}
   {tab==='cabling'&&<CablingTab board={board} siteId={siteId} model={model} c={c} onChange={onChange}/>}
   {tab==='facility'&&<FacilityTab board={board} siteId={siteId} model={model} onChange={onChange}/>}
-  {tab==='issues'&&<div className="dc-dash">{!iss.length&&<p className="dc-ok">No design issues. ✓</p>}
+  {tab==='issues'&&<div className="dc-dash">{setExpert&&<label className="dc-expert" title="Ceiling height, raised-floor point load, EPO, humidity / dew point, UPS ride-through vs generator start, cabinet anchors"><input type="checkbox" checked={Boolean(expert)} onChange={e=>setExpert(e.target.checked)}/> Expert checks</label>}{!iss.length&&<p className="dc-ok">No design issues. ✓</p>}
    <ul className="dc-issues">{iss.map(i=><li key={i.id} className={i.severity} onClick={()=>i.target?.slotId&&pick(i.target.slotId)}><span className="tag">{i.category}</span><b>{i.title}</b><p>{i.targets&&i.targets.length>1?i.detail.replace(/ (Racks|Feeds): .*$/,''):i.detail}</p>{i.targets&&i.targets.length>1&&<div className="dc-chips">{i.targets.slice(0,40).map((t,k)=><button key={k} onClick={e=>{e.stopPropagation();t.slotId&&pick(t.slotId);}}>{t.label}</button>)}{i.targets.length>40&&<span>+{i.targets.length-40}</span>}</div>}</li>)}</ul></div>}
  </aside>;
 }

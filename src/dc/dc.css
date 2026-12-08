@@ -355,3 +355,4 @@ i.k.cold{background:#dbeafe}i.k.hot{background:#fee2e2}i.k.front{background:#1f2
 .dc-focus.still rect{animation:none}
 @keyframes dc-focus-march{to{stroke-dashoffset:-26}}
 @media (prefers-reduced-motion:reduce){.dc-focus rect{animation:none}}
+.dc-expert{display:flex;align-items:center;gap:6px;font-size:12px;color:#334155;margin:0 0 6px}

@@ -320,21 +320,6 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
     ui:[`${site?'UniFi OS → Admins & Users':'Web UI → System / Administration'}: set the ${d.net!.users![0].name} password to a strong passphrase (lab: ${d.net!.users![0].secret})`,'Disable remote (WAN-side) management and WPS; enable automatic firmware updates.'],
     verify:'Log out and back in with the new password',apply:(b)=>({...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),users:structuredClone(d.net!.users!)}}:x)})});}
  }
- // Site-to-site VPN on a device whose CLI this lab does not type (FortiOS, PAN-OS, Junos, web UI): the tunnels are
- // set up in the manager, so the step is an apply with the settings written out for the person to copy.
- for(const d of net){
-  const tun=(d.net?.vpn?.ipsec??[]);if(!tun.length||flavorOf(d)==='ios')continue;
-  // after the device's own config steps: typing a FortiOS/PAN-OS config block rebuilds the parsed settings, so an
-  // earlier apply would be thrown away
-  const last=S.map((x,i)=>[x,i] as const).filter(([x])=>x.device===d.id&&['base','l2','l3','services'].includes(x.phase)).map(([,i])=>i).pop();
-  const step:BuildStep={phase:'services',device:d.id,title:`${shortName(d.name)}: bring up ${tun.length} IPsec tunnel${tun.length===1?'':'s'}`,
-   why:'Each tunnel is a routed VTI to one peer: the same proposals at both ends, a tunnel address, and the routes that use it. Both ends must match exactly or IKE never completes.',
-   ui:tun.map(t=>`${t.name}: peer ${t.peer}, IKEv${t.ike.version} ${t.ike.enc}/${t.ike.hash}/DH ${t.ike.dh}, ESP ${t.esp.enc}/${t.esp.hash}, PSK ${t.psk}${t.tunnelIp?`, tunnel address ${t.tunnelIp.ip}/${mask2len(t.tunnelIp.mask)}`:''}${t.mss?`, TCP MSS ${t.mss}`:''}`),
-   verify:'The tunnel shows up / established, and a ping to the far tunnel address answers',
-   apply:(b)=>({...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),vpn:structuredClone(d.net!.vpn!),routes:structuredClone(d.net?.routes??x.net?.routes??[])}}:x)}),
-   check:(b:Board)=>{const x=at(b,d.id);const have=(x?.net?.vpn?.ipsec??[]).length;return have>=tun.length?{ok:true,detail:`${have} tunnel${have===1?'':'s'} configured`}:{ok:false,detail:`${tun.length-have} tunnel${tun.length-have===1?'':'s'} still to set up`};}};
-  if(last===undefined)S.push(step);else S.splice(last+1,0,step);
- }
  // UniFi: set up the gateway's UniFi Network site first, then adopt the switches and APs into it
  {const site=S.findIndex(x=>x.phase==='console'&&/^In UniFi Network: set up /.test(x.title)),first=S.findIndex(x=>x.phase==='console'&&/^In UniFi Network: adopt /.test(x.title));
   if(site>first&&first>=0){const [st]=S.splice(site,1);S.splice(first,0,st);}}
@@ -406,7 +391,9 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
   if(dropped.length){const at0=S.findIndex(x=>x.phase==='endpoints');S.splice(at0>=0?at0:S.length,0,{phase:'services',device:d.id,title:`${d.name}: finish the firewall policy`,why:'Real FTD takes these ASA-style settings from FDM/FMC, or typed in the diagnostic CLI. The lab diagnostic CLI does not accept them yet, so this step shows each command and loads the result.',ui:[...new Set(dropped)],apply:(b)=>copyConfig(b,target,d.id)});}
  }
  // models whose lab CLI is not yet proven to rebuild every planner setting: type the CLI, then load the rest
- for(const d of net){if(!cfg.has(d.id)||TRUSTED.has(flavorOf(d)))continue;
+ // a device carrying IPsec tunnels is checked too: typing a FortiOS/PAN-OS config block rebuilds the parsed
+ // settings from scratch, so tunnels set up earlier would be lost and the overlay would never come up
+ for(const d of net){if(!cfg.has(d.id)||(TRUSTED.has(flavorOf(d))&&!(d.net?.vpn?.ipsec??[]).length))continue;
   const mine=S.filter(x=>x.device===d.id&&x.cli&&x.shell!=='host'&&x.phase!=='verify');
   if(!rebuilds(target,d,mine))S.splice(S.findIndex(x=>x.phase==='endpoints')>=0?S.findIndex(x=>x.phase==='endpoints'):S.length,0,{phase:'services',device:d.id,title:`${d.name}: load the remaining settings`,why:`The lab's ${flavorOf(d)} CLI does not yet accept every setting this design uses on ${deviceModelLabel(d)}; load them from the design so the build continues (the CLI above is still what you would type on real gear).`,ui:['Click "Apply design settings" for this device.'],apply:(b)=>copyConfig(b,target,d.id)});}
  // commissioning around the configuration phases
