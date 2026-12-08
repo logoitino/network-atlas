@@ -4,7 +4,7 @@ import json,os,re,time
 from playwright.sync_api import sync_playwright, expect
 
 ROOT=Path(__file__).resolve().parents[1]
-URL=(ROOT/'network-atlas-uplink-pilot.html').as_uri()+'#network'
+URL=Path(os.environ.get('ATLAS_HTML',ROOT/'network-atlas-uplink-pilot.html')).resolve().as_uri()+'#network'  # ATLAS_HTML: a private build
 
 def snap(page):return page.evaluate('JSON.parse(localStorage.getItem("network-atlas-builder-v1"))')
 
@@ -18,8 +18,10 @@ with sync_playwright() as p:
  page.get_by_role('menuitem',name='Insert',exact=True).click();page.get_by_text('Optics tray (drag an optic into a cage)').first.click()
  chip=page.get_by_role('button',name='Optic LR').bounding_box();bx=page.locator(f'[data-port="{sfp}"]').bounding_box()
  page.mouse.move(chip['x']+20,chip['y']+10);page.mouse.down();page.mouse.move(bx['x']+bx['width']/2,bx['y']+bx['height']/2,steps=10)
- expect(page.locator('.dnd-why')).to_contain_text(re.compile(r'already seated|clean|inspect|seat',re.I))  # an occupied cage says so; an empty cage asks for the inspect/clean step first
- page.mouse.up();page.get_by_role('button',name='Close optics tray').click()
+ # a never-seated SFP+ cage is empty (no implicit SR): the tray says the LR fits it
+ expect(page.locator('.dnd-why')).to_contain_text(re.compile(r'Empty SFP\+? ?cage.*LR fits',re.I))
+ page.mouse.move(chip['x']+20,chip['y']+10,steps=4);page.mouse.up()  # drop back on the tray: nothing is seated
+ page.get_by_role('button',name='Close optics tray').click()
  # 3D bench: pulling PSU 1 runs the bench over the 3D view; the board changes at "cord out", not on click
  d=page.get_by_role('button',name=re.compile('^Select ')).first.bounding_box();page.mouse.click(d['x']+8,d['y']+d['height']/2)  # the chassis body, clear of any jack
  page.locator('select:has(option[value="3d"])').first.select_option('3d');page.wait_for_timeout(1500)

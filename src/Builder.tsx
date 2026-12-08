@@ -1087,7 +1087,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    for(const ct of order){const r=plugCable(board,a,b,ct as CableType);if(r.board&&r.seated.some(s=>/\bT1G\b|\bT10G\b|1000BASE-T|10GBASE-T/.test(String(s)))){copperSfp=true;continue;}if(r.board){const pref=at(board,b.device)?.kind==='switch'?b:a;update(r.board,`Connected ${endpointLabel(board,a)} ↔ ${endpointLabel(board,b)} with ${CABLE_TYPES[ct as CableType].label}${r.seated.length?` · seated ${r.seated.join(', ')}`:''}.`);select(pref.device);setConfigPort(pref.port);return pref;}}
    note(cableTypeProblem(board,a,b,portMedium(at(board,a.device)!,a.port)==='fiber'&&portMedium(at(board,b.device)!,b.port)==='fiber'?'om4-lc-lc':'cat6-ethernet')+(copperSfp?' Tip: an RJ-45 cable fits this SFP cage only with a copper SFP module (1000BASE-T / 10GBASE-T) — seat one in the port card first, then cable it.':''));return;}
   const spec=CABLE_TYPES[t];
-  const next={...board,cables:[...board.cables,{id:key(),a,b,media:spec.media,type:t} as Cable]};
+  // A named cable seats the transceivers it needs at both ends (cages are empty until a module is seated), like plug mode.
+  const pc=plugCable(board,a,b,t),next=pc.board??{...board,cables:[...board.cables,{id:key(),a,b,media:spec.media,type:t} as Cable]};
   const pref=at(board,b.device)?.kind==='switch'?b:a;
   const practice=nextPracticeLink(next);
   update(next,`Connected ${endpointLabel(board,a)} ↔ ${endpointLabel(board,b)} with ${spec.label}.${practice?' Next: '+practice.purpose:at(board,pref.device)?.kind==='switch'?' Click a port to configure it.':''}`);

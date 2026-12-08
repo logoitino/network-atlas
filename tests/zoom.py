@@ -11,7 +11,7 @@ PROBE = r"""(()=>{const P=window.__z={vb:0,lt:[],rec:false};
  const arm=()=>{const sv=document.querySelector('svg.builder-diagram');if(!sv){setTimeout(arm,200);return;}
   new MutationObserver(r=>{if(P.rec)for(const m of r)if(m.attributeName==='viewBox')P.vb++;}).observe(sv,{attributes:true,attributeFilter:['viewBox']});};
  arm();try{new PerformanceObserver(l=>{if(P.rec)for(const e of l.getEntries())P.lt.push(e.duration);}).observe({type:'longtask'});}catch(e){}
- P.start=()=>{P.vb=0;P.lt=[];P.rec=true;};P.stop=()=>{P.rec=false;return {vb:P.vb,lt:P.lt};};})()"""
+ P.start=()=>{P.vb=0;P.lt=[];P.tf=false;P.rec=true;const sv=document.querySelector('svg.builder-diagram');const loop=()=>{if(!P.rec)return;if(sv&&/scale/.test(sv.style.transform))P.tf=true;requestAnimationFrame(loop);};requestAnimationFrame(loop);};P.stop=()=>{P.rec=false;return {vb:P.vb,lt:P.lt,tf:P.tf};};})()"""
 
 def main():
     with sync_playwright() as p:
@@ -62,9 +62,11 @@ def main():
 
         # 5. zoom buttons glide (compositor transform mid-way) and land on ×1.2, one commit each
         if not pg.get_by_role('button', name='Zoom in', exact=True).count(): pg.get_by_role('button', name='More map tools').click()
-        z0 = vb()[2]; pg.evaluate('window.__z.start()'); pg.get_by_role('button', name='Zoom in', exact=True).last.click(); pg.wait_for_timeout(60)
-        mid = tf(); settled(); st = pg.evaluate('window.__z.stop()')
-        assert 'scale' in mid and abs(z0 / vb()[2] - 1.2) < .01 and st['vb'] <= 2, f'zoom button: mid {mid!r}, ×{z0 / vb()[2]:.3f}, {st["vb"]} commits'
+        z0 = vb()[2]; pg.evaluate('window.__z.start()'); pg.get_by_role('button', name='Zoom in', exact=True).last.click()
+        # on a loaded machine the glide can start a few frames after the click: wait for the camera to land, then for the settle
+        pg.wait_for_function("w=>Math.abs(w/parseFloat(document.querySelector('svg.builder-diagram').getAttribute('viewBox').split(' ')[2])-1.2)<.01", arg=z0, timeout=8000)
+        settled(); st = pg.evaluate('window.__z.stop()')
+        assert st['tf'] and abs(z0 / vb()[2] - 1.2) < .01 and st['vb'] <= 2, f'zoom button: glided on the layer {st["tf"]}, ×{z0 / vb()[2]:.3f}, {st["vb"]} commits'
 
         # 6. a wheel notch during a pan drag composes with it (no jump back, no lost pan)
         bb = pg.locator('svg.builder-diagram').bounding_box(); v1 = vb()

@@ -7,7 +7,7 @@ import os,re
 from playwright.sync_api import sync_playwright, expect
 
 ROOT=Path(__file__).resolve().parents[1]
-URL=(ROOT/'network-atlas-uplink-pilot.html').as_uri()+'#network'
+URL=Path(os.environ.get('ATLAS_HTML',ROOT/'network-atlas-uplink-pilot.html')).resolve().as_uri()+'#network'  # ATLAS_HTML: a private build
 ART=Path(os.environ.get('ATLAS_QA_DIR',str(ROOT)))
 ART.mkdir(exist_ok=True,parents=True)
 
