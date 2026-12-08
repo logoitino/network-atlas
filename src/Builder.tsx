@@ -25,6 +25,7 @@ import {Faceplate,faceplatePort,jackFor,panelSpec,farShape,FarCloud} from './Fac
 import {rackFaceW,rackUnitH,rackRuns,faceJack,portHitBox,panelFace} from './panels';
 import type {Rack as BoardRack} from './board';
 import {rackLabel,mountNote,serializeBoard,MAX_DEVICES,portMedium} from './board';
+import {rackLayout} from './dc/placement';
 import {rackPower,rackThermal,mountWarning} from './power';
 import {cableAt,cableLegend,nextPracticeConfig,nextPracticeLink,noEnd,practiceEndpoints,sameEndpoint,wiringPractice} from './builderGuide';
 import {GuidePanel,DeviceSummary,SetupChecklist,CableGlyph,trayItems,CommandBlock} from './LiveGuideUI';
@@ -931,7 +932,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const bad=[...per].filter(([dev,f])=>(count.get(dev)??0)>=2&&f.size===1).map(([dev])=>at(b,dev)?.name).filter(Boolean);
   return bad.length?`Feed check: ${bad.slice(0,3).join(', ')}${bad.length>3?'…':''} would have every PSU on feed ${side==='left'?'A':'B'} — no A/B redundancy.`:'';
  }
- const rackX=(i:number)=>60+i*(RACK_W+RACK_GAP);
+ // v37 DC-3: racks stand in the shared floor-layout order (hall, row, position: src/dc/placement.ts), titled "B01 · Compute rack 01"
+ const rackLay=useMemo(()=>{try{return view==='dc'&&board.racks.length?rackLayout(board):null;}catch{return null;}},[view,board.racks,board.sites]); // eslint-disable-line react-hooks/exhaustive-deps
+ const rackSlot=useMemo(()=>{const o=rackLay?.order;return board.racks.map((r,i)=>{const k=o?o.indexOf(r.id):-1;return k<0?i:k;});},[rackLay,board.racks]);
+ const rackX=(i:number)=>60+(rackSlot[i]??i)*(RACK_W+RACK_GAP);
+ const rackTitle=(id:string)=>rackLay?.racks.get(id)?.label??rackLabel(board,id);
  const ZMIN=()=>view==='dc'?.06:.16,ZMAX=6;
  /** zoom buttons / keys: centre-anchored, a 180 ms ease on the compositor layer, one commit */
  function zoomMap(factor:number){const b=camBox(),target=camLive.current?.glide&&camTw.current?pendingGlide.current??camNow():camNow();
@@ -940,7 +945,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
 
  function fitMap(){ // (sheetSnapRef: phone bottom-sheet height)
   const boxes=board.devices.map(v=>{const [x,y]=nodeCoords(v),s=panelSpec(v),[kx,ky]=devScale2(v),w=s.w*kx,h=s.h*ky;return [x-w/2-20,y-h/2-30,x+w/2+20,y+h/2+70];});
-  if(view==='dc'){board.racks.forEach((r,i)=>boxes.push([rackX(i)-30,RACK_TOP-48,rackX(i)+RACK_W+110,RACK_TOP+r.units*uhOf(r)+24]));}
+  if(view==='dc'){board.racks.forEach((r,i)=>boxes.push([rackX(i)-30,TRAY_Y-96,rackX(i)+RACK_W+110,RACK_TOP+r.units*uhOf(r)+24])); /* v37: tray band + headers + the Front/Rear control stay in view */}
   if(!boxes.length){glideCamera({x:0,y:0,zoom:1});return;}
   const minX=Math.min(...boxes.map(b=>b[0])),minY=Math.min(...boxes.map(b=>b[1])),maxX0=Math.max(...boxes.map(b=>b[2])),maxY0=Math.max(...boxes.map(b=>b[3]));
   // Keep gear clear of the tool rail and, when the build guide is docked on the left, of the guide too.
@@ -1185,7 +1190,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   configurable device, so the unsaved chip starts at 0 and only the learner's own edits count. */
  function asSaved(b:Board):Board{let changed=false;const devices=b.devices.map(d=>{if(d.kind==='patch'||isHost(d)||noNetCfg(d))return d;let n=0;try{n=unsavedCount(d);}catch{return d;}if(!n)return d;
    try{const cfg=currentConfig(d);changed=true;return {...d,net:saveStartup(d,{startup:cfg})};}catch{return d;}});return changed?{...b,devices}:b;}
- function replace(next0:Board,message:string){const next=asSaved(next0);engine.resync(next);exportedBoard.current=next; /* a just-loaded lab / file matches its source: nothing to export yet */setTeach(null); /* a teaching card about the old workspace never survives loading a new one */
+ function replace(next0:Board,message:string){const next=asSaved(next0);engine.resync(next);exportedBoard.current=next;stockLab.current=false; /* a just-loaded lab / file matches its source: nothing to export yet */setTeach(null); /* a teaching card about the old workspace never survives loading a new one */
   // a new board ends everything tied to the old one: its build guide (callers that bring a guide set it right after) and the career overlay
   setGuide(null);if(careerOpen)setCareerOpen(false);
   update(next,message);setUndoBoard(board.devices.length||board.racks.length?board:null);undoAfter.current=next;undoKind.current='replace';
@@ -1269,12 +1274,17 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  };
  /** Rack-elevation side label: shrink to the gap before the next rack (the last rack has open space), but never below
      9 px on screen — when the full name cannot fit at that size, the short hostname (before the first dot) is shown. */
- const sideLabel=(x:Device,base:number):{fs:number;text:string}=>{
-  const inR=view==='dc'&&Boolean(x.rack),ri=board.racks.findIndex(r=>r.id===x.rack),last=ri===board.racks.length-1;
+ const sideLabel=(x:Device,base:number):{fs:number;text:string;inside?:boolean}=>{
+  const inR=view==='dc'&&Boolean(x.rack),ri=board.racks.findIndex(r=>r.id===x.rack),slot=rackSlot[ri]??ri,ni=rackSlot.findIndex(v=>v===slot+1),last=ni<0;
   if(!inR)return {fs:base,text:x.name};
   // open space right of the last rack (or a single rack): grow to 9 px on screen when the zoomed-out cap would be smaller
   if(last||board.racks.length<2)return {fs:Math.max(base,Math.min(9/Math.max(kScale,.05),80)),text:x.name};
-  const room=RACK_GAP-40,minFs=9/Math.max(kScale,.05),fit=(t:string)=>Math.min(base,room/Math.max(6,(t.length+2)*.6));
+  // v37 DC-1: the real gap — from where the label starts (past this rack's rail and 0U strip) to the next cabinet's edge and its own left 0U strip
+  const r0=board.racks[ri],nr=board.racks[ni],nLeft=board.devices.find(d=>d.rack===nr.id&&d.zeroU&&(dcSide==='rear'?d.zeroU.side==='left':d.zeroU.side==='right'));
+  const startX=rackX0(r0,ri)+RAIL*2+fwOf(r0)+10+rightStripW(r0.id)+(kq>1.5?20*1.5/kq:kq<.95?Math.min(54,20/kq):20),endX=rackX0(nr,ni)-8-(nLeft?panelSpec(nLeft).w*zeroUScale2(nr,nLeft)[0]+6:0);
+  // no usable gap (wide cabinets close together): the name sits on the device's own face instead of under the neighbour
+  if(endX-startX<Math.max(60,(9/Math.max(kScale,.05))*.6*8)){const h=panelSpec(x).h;return {fs:Math.max(5,Math.min(base,h*.42,(fwOf(r0)*.55)/Math.max(6,x.name.length*.6))),text:x.name,inside:true};}
+  const room=Math.min(RACK_GAP-40,endX-startX-6),minFs=9/Math.max(kScale,.05),fit=(t:string)=>Math.min(base,room/Math.max(6,(t.length+2)*.6));
   const full=fit(x.name);if(full>=minFs||full>=base)return {fs:full,text:x.name};
   const short=x.name.split('.')[0];return {fs:Math.max(fit(short),Math.min(base,minFs)),text:short};};
  const svcCords=()=>serviceCables(board).map(c=>{const da=at(board,c.a.device)!,db=at(board,c.b.device)!;
@@ -1303,7 +1313,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   return out;
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[board.devices,board.cables,view]);
- const routeObstacles=useMemo(()=>view!=='network'?[]:board.devices.map(d=>{const [cx,cy]=nodeCoords(d),ps=panelSpec(d);return {id:d.id,x0:cx-ps.w/2,x1:cx+ps.w/2,y0:cy-ps.h/2-16,y1:cy+ps.h/2};}),
+ const routeObstacles=useMemo(()=>view!=='network'?[]:board.devices.map(d=>{const [cx,cy]=nodeCoords(d),ps=panelSpec(d);/* v37 HW-5: the name label (badge + text above the box) is part of the obstacle, so cords route around it */return {id:d.id,x0:cx-ps.w/2,x1:Math.max(cx+ps.w/2,cx-ps.w/2+24+d.name.length*6.6),y0:cy-ps.h/2-22,y1:cy+ps.h/2};}),
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [board.devices,view]);
  /** Nearest x to `x` whose vertical run from y0 to y1 clears every chassis (except the cord's own two devices). */
@@ -1436,6 +1446,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
           // Service loop: a coil of slack in the vertical manager just below the tray, so the cord can be re-terminated or moved later.
           const loop=(m:number,y:number)=>`L${m} ${y} a4.5 4.5 0 1 1 -0.01 0`;
           route=ra===rb?`M${x1} ${y1} ${inA} ${outB(m1)}`:`M${x1} ${y1} ${inA} ${loop(m1,ty+22)} L${m1} ${ty} L${m2} ${ty} ${loop(m2,ty+22)} ${outB(m2)}`;}
+         else if((ra>=0)!==(rb>=0)){const lane=(i%6)*3,ty=TRAY_Y+3+lane*.6,[rx,ry,ox,oy,k]=ra>=0?[x1,y1,x2,y2,ra]:[x2,y2,x1,y1,rb],m=rackX0(board.racks[k],k)+fwOf(board.racks[k])+RAIL*2+5+lane;
+          const p=`M${rx} ${ry} L${m} ${ry} L${m} ${ty} L${ox} ${ty} L${ox} ${oy}`;route=ra>=0?p:`M${x1} ${y1} L${x1} ${ty} L${m} ${ty} L${m} ${y2} L${x2} ${y2}`;}
         }
         const label=`${cableTitle(c)}: ${endpointLabel(board,c.a)} ↔ ${endpointLabel(board,c.b)}`;
         const load=traffic?.links[c.id],lu=load?load.util:0,mbps=load?Math.max(load.aToBMbps,load.bToAMbps):0;
@@ -1497,7 +1509,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    replace(lb,`Level started: ${CAREER_LEVELS.find(l=>l.id===id)?.title}. ${summary}`);if(steps.length)setGuide({title:p.title,steps});window.setTimeout(()=>fitRef.current(),160);
    setProgressRaw(cur=>{const n=startLevel(cur as CareerProgress,id) as Progress;saveProgress(n);return n;});}catch(e){note(`Could not start the level: ${(e as Error).message}`);}
  }
- function loadLab(id:string){const l=LAB_PRESETS.find(x=>x.id===id);if(!l)return;const msg=view==='dc'?l.message.replace(/\s*The racks are in Data Center → Rack elevation\./,''):l.message; /* already there */tidyNext.current=view==='network'&&!l.keepLayout;if((l.keepLayout&&view==='network')||view==='dc')window.setTimeout(()=>fitRef.current(),120); /* DC elevation: fit every rack on load */replace(l.make(),msg+(board.devices.length?' Ctrl+Z (or File ▸ Restore previous workspace) brings back your previous workspace.':''));setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();}
+ function loadLab(id:string){const l=LAB_PRESETS.find(x=>x.id===id);if(!l)return;window.setTimeout(()=>{stockLab.current=true;},0); /* v37 UX-21: a built-in lab can always be reloaded — edits are "modified", not "not exported" */const msg=view==='dc'?l.message.replace(/\s*The racks are in Data Center → Rack elevation\./,''):l.message; /* already there */tidyNext.current=view==='network'&&!l.keepLayout;if((l.keepLayout&&view==='network')||view==='dc')window.setTimeout(()=>fitRef.current(),120); /* DC elevation: fit every rack on load */replace(l.make(),msg+(board.devices.length?' Ctrl+Z (or File ▸ Restore previous workspace) brings back your previous workspace.':''));setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();}
  boardRef.current=board;
  const poseStore=useRef(createStore<Scene3dPose|null>(null)).current,drag3d=useRef(createStore<number|null>(null)).current;
  /** A part dragged in a 3D view: feeds the open bench's drag-in step, or (pulled out ≥ 1 cm with no bench open) starts that part's removal. */
@@ -1585,7 +1597,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  function fireSpec(sp:ComplexSpec,edit?:number){const src=at(board,sp.src);if(!src)return;
   const dstDev=board.devices.find(v=>v.id===sp.dst||v.name.toLowerCase()===sp.dst.toLowerCase()),target=dstDev?targetIp(dstDev.id)||dstDev.name:sp.dst,dstId=dstDev?.id??sp.dst;
   let res:{events:SimEvent[];ok:boolean;output:string[]};let info:string|undefined;
-  if(sp.proto==='ICMP'){const r=rt.ping(board,src.id,target,{count:1,size:sp.size,ttl:sp.ttl});res=r;if(!r.ok)info=r.events.find(e=>e.action==='drop')?.reason;}
+  if(sp.proto==='ICMP'){const r=rt.ping(board,src.id,target,{count:1,size:sp.size,ttl:sp.ttl});res=r;arpNoteCard(r);if(!r.ok)info=r.events.find(e=>e.action==='drop')?.reason;}
   else{const req=(rt as unknown as {request?:(b:Board,f:string,q:{app:string;target:string;port?:number})=>{events:SimEvent[];ok:boolean;output:string[];app?:{ok:boolean;summary:string}}}).request;
    if(!req){note('The application engine is not loaded.');return;}const r=req(board,src.id,{app:sp.proto.toLowerCase(),target,port:sp.port});res={events:r.events,ok:Boolean(r.app?.ok??r.ok),output:r.output};info=r.app?.summary;}
   if(edit!==undefined)setPdus(p=>p.filter(x=>x.id!==edit));
@@ -1608,11 +1620,14 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const ip=targetIp(dst),d1=at(board,dst),s1=at(board,src);
   if(!ip){note(`${d1?.name??dst} has no IP address. Give it one in Config (or Desktop → IP Configuration) first.`);return;}
   if(!targetIp(src)){note(`${s1?.name??src} has no IP address to send from.`);return;}
-  const r=rt.ping(board,src,ip,{count:1});recordTraffic(src,dst,'ICMP',r);
+  const r=rt.ping(board,src,ip,{count:1});recordTraffic(src,dst,'ICMP',r);arpNoteCard(r);
   const why=r.events.find(e=>e.action==='drop')?.reason??'no reply';
   if(simMode==='simulation'){note(`PDU from ${s1?.name} to ${d1?.name} (${ip}) is queued: press Play or Step to follow every frame.`);return;}
   note(`${s1?.name} → ${d1?.name} (${ip}): ${r.ok?'Successful':'Failed'}${r.ok?'':` — ${why}${/ARP/i.test(why)?' Send it again: the ARP reply is now cached.':''}`}`);
  }
+ /** v37: the engine explains a cold-ARP first-echo loss (result.note): show it as a teaching card, once per board change */
+ function arpNoteCard(r:unknown){const n=(r as {note?:string}|undefined)?.note;if(!n)return;teachN.current++;
+  whenSettled(()=>setTeach({card:{title:'First echo lost to ARP',what:n,why:'The first packet to a new next hop waits for an ARP reply (IP → MAC); devices drop or queue it meanwhile. The answer is cached, so the next ping is clean.',layer:2,concept:'ARP',tryNext:'Ping again',topics:['arp']},n:teachN.current,quiz:false}));}
  /** Returns true when the active tool consumed the click. */
  function toolTap(id:string){
   if(toolMode==='select'||toolMode==='pan'||toolMode==='note')return false;
@@ -1748,7 +1763,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    '-',{label:'Load lab',children:labItems},{label:'Project details & export…',shortcut:'Ctrl E',run:()=>setExportOpen(true)},{label:'Settings…',run:()=>setSettingsOpen(true)},'-',{label:'Restore previous workspace',disabled:!undoBoard,run:undoDelete,title:'Brings back the workspace you had before the last load / clear / delete'}]},
   {label:'Edit',items:[{label:`Undo${hist.current.past.length?` ${hist.current.past[hist.current.past.length-1].label?.slice(0,40)||''}`:''}`,shortcut:'Ctrl Z',disabled:!hist.current.past.length,run:undo},{label:`Redo${hist.current.future.length?` ${hist.current.future[hist.current.future.length-1].label?.slice(0,40)||''}`:''}`,shortcut:'Ctrl Shift Z',disabled:!hist.current.future.length,run:redo},{label:'Change history…',run:()=>setHistoryOpen(true)},'-',
    ...editModeItems,'-',{label:'Duplicate selected',disabled:!sel,run:()=>sel&&duplicateDevice(sel.id)},{label:'Rotate selected',shortcut:'R',disabled:!sel,run:()=>sel&&rotateDevice(sel.id)},{label:'Delete selected',shortcut:'Del',disabled:!sel,danger:true,run:()=>sel&&removeById(sel.id)},'-',{label:'Select all',disabled:view!=='network'||board.devices.length<2,run:()=>{setMulti(board.devices.filter(v=>!v.stackOn).map(v=>v.id));note('All devices selected: use the arrange bar to align them.');}},{label:'Clear selection',run:()=>{setMulti([]);setFocus(null);}},'-',{label:'Command palette',shortcut:'Ctrl K',run:()=>setPaletteOpen(true)}]},
-  {label:'View',items:[{label:'Network map',checked:view==='network',run:()=>{location.hash='network';}},{label:'Data Center',checked:view==='dc',run:()=>{location.hash='datacenter';}},'-',{label:view==='network'?'2D':'Rack elevation',checked:view==='dc'?show2D&&!dcFloor:show2D,run:()=>{if(view==='network')setNet3d(false);else{setThree(false);setDcFloor(false);}}},{label:view==='network'?'3D bench':'3D racks',checked:view==='dc'?!show2D&&!dcFloor:!show2D,run:()=>{if(view==='network')setNet3d(true);else{setThree(true);setDcFloor(false);}}},...(view==='dc'?[{label:'Data hall floor plan',checked:dcFloor,run:()=>{setThree(false);setDcFloor(true);openDcFloor();}} as MenuItem]:[]),...(view==='dc'?[{label:'Rear view of racks',checked:dcSide==='rear',run:()=>setDcSide(s=>s==='front'?'rear':'front')} as MenuItem]:[]),'-',{label:'Fit map',shortcut:'0',run:fitMap},{label:'Zoom in',run:()=>zoomMap(1.2)},{label:'Zoom out',run:()=>zoomMap(.83)},{label:'Zoom to selection',shortcut:'F',disabled:!sel,run:()=>sel&&zoomToDevice(sel.id)},{label:'Tidy layout',disabled:view!=='network'||board.devices.length<2,run:()=>tidyLayout()},'-',
+  {label:'View',items:[{label:'Network map',checked:view==='network',run:()=>{location.hash='network';}},{label:'Data Center',checked:view==='dc',run:()=>{location.hash='datacenter';}},'-',{label:view==='network'?'2D map':'Rack elevation',checked:view==='dc'?show2D&&!dcFloor:show2D,run:()=>{if(view==='network')setNet3d(false);else{setThree(false);setDcFloor(false);}}},{label:view==='network'?'3D bench':'3D racks',checked:view==='dc'?!show2D&&!dcFloor:!show2D,run:()=>{if(view==='network')setNet3d(true);else{setThree(true);setDcFloor(false);}}},...(view==='dc'?[{label:'Data hall floor plan',checked:dcFloor,run:()=>{setThree(false);setDcFloor(true);openDcFloor();}} as MenuItem]:[]),...(view==='dc'?[{label:'Rear view of racks',checked:dcSide==='rear',run:()=>setDcSide(s=>s==='front'?'rear':'front')} as MenuItem]:[]),'-',{label:'Fit map',shortcut:'0',run:fitMap},{label:'Zoom in',run:()=>zoomMap(1.2)},{label:'Zoom out',run:()=>zoomMap(.83)},{label:'Zoom to selection',shortcut:'F',disabled:!sel,run:()=>sel&&zoomToDevice(sel.id)},{label:'Tidy layout',disabled:view!=='network'||board.devices.length<2,run:()=>tidyLayout()},'-',
    {label:'Workflow',children:[{label:'Workflow dock',checked:mountTools,run:()=>{setTools(!tools);dismissHoverNow();}},'-',...workflow.map(([k,l])=>({label:l,checked:mountTools&&tool===k,run:()=>setStep(k as Step)}) as MenuItem)]},{label:'Bottom dock',checked:dockOpen,run:()=>setDockOpen(o=>!o)},{label:'Device tray',checked:trayOpen,run:()=>setTrayOpen(o=>!o)},{label:'Wide inspector',checked:wideDock,run:()=>setWideDock(w=>!w)},{label:'Live guide card',checked:!guideHidden,run:()=>setGuideHidden(h=>!h)},'-',{label:'Color cables by',children:([['type','Cable type (jacket color)'],['vlan','VLAN'],['speed','Speed'],['status','Link status']] as [CableColorMode,string][]).map(([m,l])=>({label:l,checked:cableMode===m,run:()=>setCableMode(m)}))},{label:'Legend',checked:showLegend,run:()=>setShowLegend(s=>!s)},{label:'Device role colors',checked:roleTint,run:()=>setRoleTint(r=>!r)},{label:'3D labels',checked:labels3d,run:()=>setLabels3d(l=>!l)},{label:'3D X-ray (see optics inside)',checked:xray,run:()=>setXray(x=>!x)}]},
   {label:'Insert',items:[{label:'Device',children:addItems},{label:'Cable',children:cableItems},{label:'Automatic cable',checked:autoCable!==undefined,run:()=>{setPendingCable(null);setAutoCable(autoCable===undefined?null:undefined);}},{label:'Optics tray (drag an optic into a cage)',checked:opticsTray,run:()=>setOpticsTray(o=>!o)},...(view==='dc'?[{label:'19-inch rack (42U)',run:()=>quickRack()},{label:'19-inch rack (48U)',run:()=>quickRack('eia19',48)} as MenuItem,{label:'Open Rack V3',run:()=>quickRack('orv3')} as MenuItem,{label:'Auto-rack staged gear',disabled:!board.racks.length,run:autoRack} as MenuItem]:[]),{label:'Place note',shortcut:'N',checked:toolMode==='note',run:()=>chooseTool('note')}]},
   {label:'Simulate',items:[{label:'Realtime',checked:simMode==='realtime',run:()=>switchSim('realtime')},{label:'Simulation',checked:simMode==='simulation',run:()=>switchSim('simulation')},'-',{label:simPlaying?'Pause':'Play',disabled:simMode!=='simulation'||!simEvents.length,run:()=>setSimPlaying(p=>!p)},{label:'Step forward',disabled:simMode!=='simulation'||!simEvents.length,run:()=>{setSimPlaying(false);setSimCursor(c=>Math.min(simEvents.length-1,c+1));}},{label:'Reset playback',disabled:!simEvents.length,run:()=>{setSimPlaying(false);setSimCursor(-1);}},'-',{label:'Send test ping',shortcut:'P',checked:toolMode==='pdu',run:()=>chooseTool('pdu')},{label:'Complex PDU…',run:()=>{setComplexPdu({});}},{label:'Scenario',children:scenarioItems},{label:'Delete all PDUs',disabled:!pdus.length,run:()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}},'-',{label:'Event log',checked:dockOpen&&dockTab==='events',run:()=>openDock('events')},{label:'Event list & filters',checked:dockOpen&&dockTab==='sim',run:()=>openDock('sim')},{label:'PDU list',checked:dockOpen&&dockTab==='pdus',run:()=>openDock('pdus')}]},
@@ -1796,16 +1811,17 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  },[showLegend,legendOpen,logicV]);
  // ── v34 header context: breadcrumb, unsaved work, selection chip ──
  const crumbSel=focus?('id' in focus?at(board,focus.id):at(board,focus.device)):pick?at(board,pick):undefined;
- const crumbs:{label:string;run?:()=>void}[]=worldMode?[{label:'World'}]:view==='network'?[{label:'Network Builder',run:()=>{setFocus(null);setPick('');}},{label:show2D?'Logical (2D)':'3D bench'},...(crumbSel?[{label:crumbSel.name}]:[]),...(focus?.kind==='port'&&crumbSel?[{label:realPortName(crumbSel,focus.port)}]:[])]
-  :[{label:'Data Center',run:()=>{setFocus(null);setPick('');}},...(board.sites?.find(x=>x.kind==='datacenter')?[{label:board.sites!.find(x=>x.kind==='datacenter')!.name}]:[]),{label:dcFloor?'Hall floor plan':three?'3D racks':`Rack elevation (${dcSide})`},
+ const crumbs:{label:string;run?:()=>void}[]=worldMode?[{label:'World'}]:view==='network'?[{label:'Network Builder',run:()=>{setFocus(null);setPick('');}},{label:show2D?'2D map':'3D bench'},...(crumbSel?[{label:crumbSel.name}]:[]),...(focus?.kind==='port'&&crumbSel?[{label:realPortName(crumbSel,focus.port)}]:[])]
+  :[{label:'Data Center',run:()=>{setFocus(null);setPick('');}},...(board.sites?.find(x=>x.kind==='datacenter')?[{label:board.sites!.find(x=>x.kind==='datacenter')!.name}]:[]),{label:dcFloor?'Data hall floor plan':three?'3D racks':`Rack elevation (${dcSide})`},
    ...(crumbSel?.rack?[{label:board.racks.find(r=>r.id===crumbSel.rack)?.name??'Rack',run:()=>{setFocus(null);}},{label:crumbSel.zeroU?`0U ${crumbSel.zeroU.side}`:`U${crumbSel.unit}`},{label:crumbSel.name}]:crumbSel?[{label:'Staging bench'},{label:crumbSel.name}]:[])];
  const unsavedDevs=useMemo(()=>board.devices.flatMap(d=>{let n=0;try{n=noNetCfg(d)||isHost(d)?0:unsavedCount(d);}catch{n=0;}return n>0?[{id:d.id,name:d.name,n}]:[];}),
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [logicV]);
+ const stockLab=useRef(false);
  const layoutDirty=board.devices.length>0&&exportedBoard.current!==board&&hist.current.past.length>0;
  function writeMemAll(){let b=board;const done:string[]=[];for(const u of unsavedDevs){const d=at(b,u.id);if(!d)continue;try{const r=runLiveCli(b,u.id,consoleStartCli(d),'write memory',rt);b=r.board??b;done.push(d.name);}catch{/* skip */}}
   update(b,`write memory on ${done.length} device${done.length===1?'':'s'}: ${done.join(', ')} — startup configs now match running.`);setUnsavedOpen(false);}
- const selChip:ReactNode=(()=>{const d=crumbSel;if(!d)return null;
+ const selChip:ReactNode=(()=>{const d=crumbSel;if(!d||worldMode)return null; /* v37 UX-19: the World page has no map selection */
   if(focus?.kind==='port'){const c=board.cables.find(x=>x.a.device===d.id&&x.a.port===focus.port||x.b.device===d.id&&x.b.port===focus.port),far=c?(c.a.device===d.id?c.b:c.a):undefined,fd=far?at(board,far.device):undefined;let mode='';try{const pr=portProfile(d,focus.port);mode=pr.mode==='trunk'?' · trunk':` · access VLAN ${pr.vlan}`;}catch{/* not a switchport */}
    return <span className="sel-chip" role="note" aria-label="Selection">Selected: <b>{d.name} {realPortName(d,focus.port)}</b>{fd&&far?<> → {fd.name} {realPortName(fd,far.port)}</>:' · not cabled'}{mode}</span>;}
   return <span className="sel-chip" role="note" aria-label="Selection">Selected: <b>{d.name}</b>{(()=>{try{return ` · ${deviceModelLabel(d)}`;}catch{return '';}})()}{d.rack?` · ${board.racks.find(r=>r.id===d.rack)?.name??''} U${d.unit}`:''}</span>;})();
@@ -1991,7 +2007,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      <h1>{worldMode?'World':view==='network'?'Network Builder':'Data Center'}</h1>
      <span className="workspace-counter">{board.devices.length} {board.devices.length===1?'device':'devices'} · {board.cables.length} {board.cables.length===1?'link':'links'}</span>
     </div>
-    {(unsavedDevs.length>0||layoutDirty)&&<div className="unsaved-chip-wrap"><button type="button" className="unsaved-chip" aria-expanded={unsavedOpen} onClick={()=>setUnsavedOpen(o=>!o)} title="Running configs not saved to startup, and layout changes not exported">●{unsavedDevs.length?` ${unsavedDevs.length} unsaved`:''}{unsavedDevs.length&&layoutDirty?' ·':''}{layoutDirty?' not exported':''}</button>
+    {(unsavedDevs.length>0||layoutDirty)&&<div className="unsaved-chip-wrap"><button type="button" className="unsaved-chip" aria-expanded={unsavedOpen} onClick={()=>setUnsavedOpen(o=>!o)} title="Running configs not saved to startup, and layout changes not exported">●{unsavedDevs.length?` ${unsavedDevs.length} unsaved`:''}{unsavedDevs.length&&layoutDirty?' ·':''}{layoutDirty?(stockLab.current?' modified':' not exported'):''}</button>
      {unsavedOpen&&<div className="unsaved-pop" role="dialog" aria-label="Unsaved work"><strong>Unsaved work</strong>
       {unsavedDevs.length>0&&<><p className="fine">Running configuration differs from startup (lost on reload):</p><ul>{unsavedDevs.map(d=><li key={d.id}><button type="button" onClick={()=>{setUnsavedOpen(false);select(d.id);setFocus({kind:'device',id:d.id});zoomToDevice(d.id);}}>{d.name}</button><small>{d.n} change{d.n===1?'':'s'}</small><button type="button" onClick={()=>setDiffFor(d.id)}>Diff</button></li>)}</ul>
        <button type="button" className="primary" onClick={writeMemAll}>write mem on all ({unsavedDevs.length})</button></>}
@@ -2004,7 +2020,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     <div className="workflow-view" role="group" aria-label="Workspace display controls">
      {chassisOpen?<button onClick={()=>setChassisOpen(false)}>Back to workspace</button>:<>
       {!worldMode&&<label><span>View</span><select aria-label="Workspace view" value={view==='network'?(net3d?'3d':'2d'):dcFloor?'floor':(three?'3d':'2d')} onChange={e=>{const v=e.target.value;if(view==='network')setNet3d(v==='3d');else{setDcFloor(v==='floor');setThree(v==='3d');if(v==='floor')openDcFloor();}dismissHoverNow();}}><option value="2d">{view==='network'?'2D map':'Rack elevation'}</option><option value="3d">{view==='network'?'3D bench':'3D racks'}</option>{view==='dc'&&<option value="floor">Data hall floor plan</option>}</select></label>}
-      {view==='dc'&&show2D&&!floorMode&&<button aria-pressed={dcSide==='rear'} onClick={()=>{setDcSide(s=>s==='front'?'rear':'front');note(dcSide==='front'?'Rear view: PSUs, fans and airflow. Data ports and cables are on the front.':'Front view.');}} title="Flip the racks">{dcSide==='front'?'Rear view':'Front view'}</button>}
+
       <button aria-controls="builder-workflow" aria-expanded={mountTools} onClick={()=>{setTools(!tools);dismissHoverNow();}}>{mountTools?'Hide tools':'Show tools'}</button>
      </>}
     </div>
@@ -2153,9 +2169,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       >
        <defs><pattern id="board-grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.1" fill="#c3ced4"/></pattern></defs>
        <rect data-bg="1" x={cam2d.x-2000} y={cam2d.y-2000} width={vw+4000} height={vh+4000} fill="url(#board-grid)"/>
-       {view==='dc'&&board.racks.map((r,i)=>{const x0=rackX0(r,i),U_H=uhOf(r),RACK_FACE_W=fwOf(r),RW=RACK_FACE_W+RAIL*2,h=r.units*U_H;if(cullRect&&(x0+RW+160<cullRect.x0||x0-160>cullRect.x1||RACK_TOP+h<cullRect.y0||RACK_TOP-60>cullRect.y1))return null;return <g key={r.id} className="rack-frame">
+       {view==='dc'&&board.racks.map((r,i)=>{const x0=rackX0(r,i),U_H=uhOf(r),uFs={fontSize:`${Math.min(U_H*.85,Math.max(8,7.5/Math.max(kScale,.05))).toFixed(1)}px`},RACK_FACE_W=fwOf(r),RW=RACK_FACE_W+RAIL*2,h=r.units*U_H;if(cullRect&&(x0+RW+160<cullRect.x0||x0-160>cullRect.x1||RACK_TOP+h<cullRect.y0||RACK_TOP-60>cullRect.y1))return null;return <g key={r.id} className="rack-frame">
         {(()=>{/* rack header readable at fit: at least 9 px on screen, shrunk to the rack width; the long form only when it still fits */
-         const long=`${rackLabel(board,r.id)} · ${r.name} · ${r.units}${r.standard==='orv3'?' OU · Open Rack V3':'U · 19-inch'}${dcSide==='rear'?' · rear':''}`,short=rackLabel(board,r.id)+(dcSide==='rear'?' · rear':'');
+         const long=`${rackTitle(r.id)} · ${r.units}${r.standard==='orv3'?' OU · Open Rack V3':'U · 19-inch'}${dcSide==='rear'?' · rear':''}`,short=rackTitle(r.id)+(dcSide==='rear'?' · rear':'');
          const want=Math.max(12,9/Math.max(kScale,.05)),fit=(t:string)=>Math.min(want,RW/(t.length*.58));const useLong=fit(long)*kScale>=8;const t=useLong?long:short,fs=fit(t);
          return <text x={x0+RW/2} y={RACK_TOP-22-Math.max(0,fs-12)*.6} textAnchor="middle" className="rack-name" style={{fontSize:`${fs.toFixed(1)}px`}}><title>{long}</title>{t}</text>;})()}
         {(()=>{const pw=rackPower(board,r.id,{traffic:trafficOn?.4:0}),th=rackThermal(board,r.id,{traffic:trafficOn?.4:0}),frac=pw.usableW?Math.min(1.2,pw.drawW/pw.usableW):0,warn=[...pw.warnings,...th.warnings];return <g className="rack-env" transform={`translate(${x0-8} ${RACK_TOP+h+18})`}>
@@ -2164,7 +2180,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
          <text y="24" className="env-label">⚡ {(pw.drawW/1000).toFixed(1)} / {(pw.usableW/1000).toFixed(1)} kW · 🌡 {th.inletC.toFixed(0)}→{th.exhaustC.toFixed(0)} °C{warn.length?` · ⚠ ${warn.length}`:''}</text></g>;})()}
         <rect x={x0-8} y={RACK_TOP-12} width={RW+16} height={h+24} rx="4" className={`rack-cabinet${r.standard==='orv3'?' orv3':''}`}/>
         <rect x={x0+RAIL} y={RACK_TOP} width={RACK_FACE_W} height={h} className="rack-bay"/>
-        {Array.from({length:r.units},(_,k)=><g key={k}><line x1={x0+RAIL} x2={x0+RAIL+RACK_FACE_W} y1={RACK_TOP+k*U_H} y2={RACK_TOP+k*U_H} className="rack-u-line"/><text x={x0+RAIL-6} y={RACK_TOP+k*U_H+U_H/2+3} textAnchor="end" className="rack-u">{r.units-k}</text><text x={x0+RAIL+RACK_FACE_W+RAIL-2} y={RACK_TOP+k*U_H+U_H/2+3} textAnchor="start" className="rack-u rack-u-right">{r.units-k}</text>{r.standard!=='orv3'&&U_H>=9&&[.25,.5,.75].map(f=>[x0+RAIL/2-1,x0+RAIL+RACK_FACE_W+RAIL/2-1].map(cx=><rect key={`${f}-${cx}`} className="rack-cagenut" x={cx-1.4} y={RACK_TOP+k*U_H+U_H*f-1.4} width="2.8" height="2.8" rx=".4"/>))}</g>)}
+        {Array.from({length:r.units},(_,k)=><g key={k}><line x1={x0+RAIL} x2={x0+RAIL+RACK_FACE_W} y1={RACK_TOP+k*U_H} y2={RACK_TOP+k*U_H} className="rack-u-line"/><text x={x0+RAIL-6} y={RACK_TOP+k*U_H+U_H/2+3} textAnchor="end" className="rack-u" style={uFs}>{r.units-k}</text><text x={x0+RAIL+RACK_FACE_W+RAIL-2} y={RACK_TOP+k*U_H+U_H/2+3} textAnchor="start" className="rack-u rack-u-right" style={uFs}>{r.units-k}</text>{r.standard!=='orv3'&&U_H>=9&&[.25,.5,.75].map(f=>[x0+RAIL/2-1,x0+RAIL+RACK_FACE_W+RAIL/2-1].map(cx=><rect key={`${f}-${cx}`} className="rack-cagenut" x={cx-1.4} y={RACK_TOP+k*U_H+U_H*f-1.4} width="2.8" height="2.8" rx=".4"/>))}</g>)}
         <rect x={x0+2} y={RACK_TOP} width={RAIL-6} height={h} className="rack-rail"/><rect x={x0+RAIL+RACK_FACE_W+4} y={RACK_TOP} width={RAIL-6} height={h} className="rack-rail"/>
        </g>;})}
        {view==='dc'&&(()=>{const probe=dcDrag?{dev:at(board,dcDrag.id),x:dcDrag.x,y:dcDrag.y}:ghost&&ghost.sx!==undefined&&ghost.sy!==undefined?{dev:libDevice(ghost.item),x:ghost.sx,y:ghost.sy}:null;if(!probe?.dev)return null;const dev=probe.dev,t=rackTarget(dev,probe.x,probe.y,board);if(!t)return <text x={stagingX+RACK_W/2} y={RACK_TOP-4} textAnchor="middle" className="slot-label">Release to place on the staging bench</text>;const r=board.racks[t.i];
@@ -2212,7 +2228,12 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
           }}
           onKeyDown={e=>{const {connecting,view,multi,pick,toolMode,cam2d,board,showChassis,toolTap,selectOnCanvas,shift,removeById,point}=live.current;
            const arrow:Record<string,[number,number]>={ArrowLeft:[-10,0],ArrowRight:[10,0],ArrowUp:[0,-10],ArrowDown:[0,10]};
-           if(arrow[e.key]){e.preventDefault();const [dx,dy]=arrow[e.key];shift(base.id,base.x+dx,base.y+dy);}
+           /* v37 UX-17: Alt+arrow moves focus to the nearest device that way (plain arrows nudge the device); Shift+F10 / Menu opens its context menu */
+           if(arrow[e.key]&&e.altKey){e.preventDefault();const me=e.currentTarget.getBoundingClientRect(),[ux,uy]=arrow[e.key],cx=me.left+me.width/2,cy=me.top+me.height/2;let best:{el:HTMLElement|SVGElement;d:number}|null=null;
+            for(const el of document.querySelectorAll<SVGGElement>('svg.builder-diagram [data-device] > [role=button]')){if(el===e.currentTarget)continue;const r=el.getBoundingClientRect(),dx=r.left+r.width/2-cx,dy=r.top+r.height/2-cy,along=dx*Math.sign(ux)+dy*Math.sign(uy);if(along<=4)continue;const d=along+Math.abs(ux?dy:dx)*2;if(!best||d<best.d)best={el,d};}
+            best?.el.focus();}
+           else if(e.key==='ContextMenu'||(e.key==='F10'&&e.shiftKey)){e.preventDefault();const r=e.currentTarget.getBoundingClientRect();live.current.onCtx({preventDefault(){},stopPropagation(){},clientX:r.left+r.width/2,clientY:r.top+r.height/2} as unknown as React.MouseEvent,{kind:'device',id:x.id});}
+           else if(arrow[e.key]){e.preventDefault();const [dx,dy]=arrow[e.key];shift(base.id,base.x+dx,base.y+dy);}
            else if(e.key==='Enter'||e.key===' '){e.preventDefault();selectOnCanvas(x.id);}
            else if((e.key==='Delete'||e.key==='Backspace')&&e.target===e.currentTarget){e.preventDefault();removeById(x.id);} /* keyboard delete on a focused device (Undo delete restores) */
           }}>
@@ -2223,7 +2244,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
           {!(inRack&&dcGrouped.has(x.id))&&!(view==='dc'&&x.zeroU)/* 0U strips are drawn non-uniformly scaled: no stretched role badge */&&(()=>{const rs=roleStyle(x,board),ps=panelSpec(x),bx=inRack?ps.w/2+RAIL+10:-ps.w/2,by=inRack?0:-ps.h/2-12,sc=kq>1.5?1.5/kq:kq<.95?Math.min(lblCap,1/kq):1;
             /* v36: on the network map the badge's counter-scale is the CSS variable --map-s (set once per settled zoom), so a zoom never rebuilds device elements */
             return <g className="role-badge" {...(view==='network'?{style:{transform:`translate(${bx}px,${by}px) scale(var(--map-s,1)) translate(8px,0px)`}}:{transform:`translate(${bx+8*sc} ${by}) scale(${sc})`})}><title>{rs.label}</title><circle r="9" style={{fill:rs.color}}/><g transform="translate(-6.5 -6.5) scale(.54)"><path d={rs.icon} style={{stroke:rs.ink}}/></g></g>;})()}
-          {!(inRack&&dcGrouped.has(x.id))&&!(view==='dc'&&x.zeroU)&&<text x={(inRack?panelSpec(x).w/2+RAIL+10+rightStripW(x.rack):-panelSpec(x).w/2)+(view==='network'?0:(kq>1.5?20*1.5/kq:kq<.95?Math.min(54,20/kq):20))} y={inRack?4:labelPlace.get(x.id)==='bottom'?panelSpec(x).h/2+6+(view==='network'?0:(kq>1.5?11*1.5/kq:kq<.95?Math.min(lblCap*11,11/kq):11)):-panelSpec(x).h/2-8} className={`dev-name${labelPlace.get(x.id)==='crowded'?' is-crowded':''}`} style={(()=>{if(view==='network'&&!inRack)return {fontSize:'calc(11px * var(--map-s, 1))',transform:`translate(calc(20px * var(--map-s, 1)),${labelPlace.get(x.id)==='bottom'?'calc(11px * var(--map-s, 1))':'0px'})`};const base=kq>1.5?11*1.5/kq:kq<.95?Math.min(lblCap*11,11/kq):11;
+          {!(inRack&&dcGrouped.has(x.id))&&!(view==='dc'&&x.zeroU)&&<text x={inRack&&sideLabel(x,11).inside?-panelSpec(x).w/2+8:(inRack?panelSpec(x).w/2+RAIL+10+rightStripW(x.rack):-panelSpec(x).w/2)+(view==='network'?0:(kq>1.5?20*1.5/kq:kq<.95?Math.min(54,20/kq):20))} y={inRack?(sideLabel(x,11).inside?3:4):labelPlace.get(x.id)==='bottom'?panelSpec(x).h/2+6+(view==='network'?0:(kq>1.5?11*1.5/kq:kq<.95?Math.min(lblCap*11,11/kq):11)):-panelSpec(x).h/2-8} className={`dev-name${labelPlace.get(x.id)==='crowded'?' is-crowded':''}${inRack&&sideLabel(x,11).inside?' in-face':''}`} style={(()=>{if(view==='network'&&!inRack)return {fontSize:'calc(11px * var(--map-s, 1))',transform:`translate(calc(20px * var(--map-s, 1)),${labelPlace.get(x.id)==='bottom'?'calc(11px * var(--map-s, 1))':'0px'})`};const base=kq>1.5?11*1.5/kq:kq<.95?Math.min(lblCap*11,11/kq):11;
             // In a rack elevation the label lives in the gap to the next rack: shrink it to fit instead of running under the neighbour.
             const fs=sideLabel(x,base).fs;return fs===11?undefined:{fontSize:`${fs.toFixed(2)}px`};})()}><tspan className={x.kind==='patch'?'dev-dot passive':deviceOnline(x)?'dev-dot on':'dev-dot off'}>●</tspan> {sideLabel(x,11).text}{tier.total>1&&view==='network'?` · stack ${tier.index+1}/${tier.total}`:''}{/* v33 (B17): the side tag (Front / Rear I/O…) moved to the tooltip; only the DC rear view and a powered-off state stay in the label */}{!(inRack&&board.racks.length>1)&&(view==='dc'&&dcSide==='rear'||x.kind!=='patch'&&!deviceOnline(x))&&<tspan className="dev-sub">{'  '}{view==='dc'&&dcSide==='rear'?'Rear':''}{x.kind!=='patch'&&!deviceOnline(x)?`${view==='dc'&&dcSide==='rear'?' · ':''}powered off`:''}</tspan>}<title>{`${x.name} · ${panelSpec(x).view}`}</title></text>}
          </g>
@@ -2238,7 +2259,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
           const selected=focus?.kind==='port'&&sameEndpoint(focus,e)||(portSel.length>1&&focus?.kind==='port'&&focus.device===x.id&&portSel.includes(p))||tool==='configure'&&pick===x.id&&p===(configPort||ports(x)[0]);
           const next=(!src&&practiceNext&&(sameEndpoint(practiceNext.a,e)||sameEndpoint(practiceNext.b,e)))||Boolean(recFar&&sameEndpoint(recFar,e));
           const title=`${endpointLabel(board,e)} (${p}) — ${endpointConnectorText(x,p)} — ${installed?'linked':match?'compatible and free':'free'}`;
-          return <g onContextMenu={e=>live.current.onCtx(e,{kind:'port',id:x.id,port:p})} key={p} data-port={`${x.id}:${p}`} role="button" tabIndex={0} aria-label={title} aria-pressed={Boolean(source||dest||selected)} className={`diagram-port port-${portMedium(x,p)}${installed?' port-busy':''}${source||dest||selected?' port-source':''}${match?' port-match':''}${next?' port-next':''}${(src||held||heldOptic)&&!source&&!dest&&!match?' port-dim':''}`}
+          return <g onContextMenu={e=>live.current.onCtx(e,{kind:'port',id:x.id,port:p})} key={p} data-port={`${x.id}:${p}`} role="button" tabIndex={pick===x.id||connecting||wireStart.device===x.id?0:-1} /* v37 UX-17: a device's ports join the Tab order once it is selected */ aria-label={title} aria-pressed={Boolean(source||dest||selected)} className={`diagram-port port-${portMedium(x,p)}${installed?' port-busy':''}${source||dest||selected?' port-source':''}${match?' port-match':''}${next?' port-next':''}${(src||held||heldOptic)&&!source&&!dest&&!match?' port-dim':''}`}
            onPointerDown={ev=>{if(ev.button!==0)return;ev.stopPropagation();dismissHoverNow();setHoverPort(null);shiftRef.current=ev.shiftKey||ev.ctrlKey||ev.metaKey;wireRef.current={from:e,pid:ev.pointerId,sx:ev.clientX,sy:ev.clientY,moved:false,busy:Boolean(installed)};diagram.current?.setPointerCapture(ev.pointerId);}}
            onPointerEnter={()=>{if(drag.current?.moved||panDrag.current)return;window.clearTimeout(portIntent.current);portIntent.current=window.setTimeout(()=>setHoverPort(e),90);}} onPointerLeave={()=>{window.clearTimeout(portIntent.current);if(drag.current?.moved||panDrag.current)return;setHoverPort(h=>h&&sameEndpoint(h,e)?null:h);}}
            onKeyDown={ev=>{const {portTap}=live.current;if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();portTap(e);}}}>
@@ -2249,7 +2270,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         </g>;
        }))}
        {view==='dc'&&board.devices.filter(d=>d.zeroU&&dcPos.has(d.id)&&dcDrag?.id!==d.id).map(d=>{const [cx]=nodeCoords(d),r=board.racks.find(q=>q.id===d.rack);if(!r)return null;const h=Math.min(r.units*uhOf(r),ZERO_U_MM/((r.standard==='orv3'?48:44.45)/uhOf(r)));return <g key={'zl'+d.id} className="zerou-name" pointerEvents="none"><text x={cx} y={RACK_TOP+r.units*uhOf(r)/2-h/2-6} textAnchor="middle">{d.name}</text><text x={cx} y={RACK_TOP+r.units*uhOf(r)/2+h/2+12} textAnchor="middle" className="sub">{`0U · feed ${d.zeroU!.side==='left'?'A':'B'}`}</text></g>;})}
-       {view==='dc'&&board.racks.length>0&&<g className="overhead-tray" aria-hidden="true"><rect x={rackX(0)-20} y={TRAY_Y} width={rackX(board.racks.length-1)+RACK_W+40-rackX(0)} height="16" rx="2"/>{Array.from({length:Math.ceil((rackX(board.racks.length-1)+RACK_W+40-rackX(0))/24)},(_,k)=><line key={k} x1={rackX(0)-20+k*24} x2={rackX(0)-20+k*24} y1={TRAY_Y} y2={TRAY_Y+16}/>)}<text x={rackX(board.racks.length-1)+RACK_W+16} y={TRAY_Y-4} textAnchor="end">Overhead ladder tray</text></g>}
+       {view==='dc'&&board.racks.length>0&&<g className="overhead-tray" aria-hidden="true"><rect x={60-20} y={TRAY_Y} width={(board.racks.length-1)*(RACK_W+RACK_GAP)+RACK_W+40} height="16" rx="2"/>{Array.from({length:Math.ceil(((board.racks.length-1)*(RACK_W+RACK_GAP)+RACK_W+40)/24)},(_,k)=><line key={k} x1={60-20+k*24} x2={60-20+k*24} y1={TRAY_Y} y2={TRAY_Y+16}/>)}<text x={60+(board.racks.length-1)*(RACK_W+RACK_GAP)+RACK_W+16} y={TRAY_Y-4} textAnchor="end">Overhead ladder tray</text></g>}
        {view==='dc'&&dcRuns.map(run=>{const i=board.racks.findIndex(r=>r.id===run.rack),r=board.racks[i];if(!r)return null;const U_H=uhOf(r),y1=RACK_TOP+(r.units-run.topUnit)*U_H,y2=RACK_TOP+(r.units-run.bottomUnit+1)*U_H,x0=rackX0(r,i)+RAIL,w=fwOf(r),h=y2-y1,l2=run.count>1?run.label.replace(/shelf$/,'shelve').replace(/([^s])$/,'$1s'):run.label,fs=Math.min(h*.3,(w-14)/(Math.max(8,l2.length)*.66)),cy=(y1+y2)/2; /* bold 800 glyphs ≈ .62 em: fit the model line inside the rack with a 7-unit margin */
         // Low-zoom group label drawn over the run inside the rack (two lines: count, model), so it never spills onto the next rack.
         return <g key={`run-${run.rack}-${run.topUnit}`} className="rack-run" pointerEvents="none"><title>{`${run.count} × ${run.label}${run.total>run.count?` (${run.total} in this rack)`:''}`}</title><rect x={x0+3} y={y1+3} width={w-6} height={h-6} rx="4" fill="rgba(15,23,42,.66)" stroke="rgba(226,232,240,.6)" strokeWidth={Math.max(1.5,1.5/kScale)}/><text x={x0+w/2} y={cy-fs*.15} textAnchor="middle" style={{fontSize:`${(fs*1.15).toFixed(1)}px`,fontWeight:800,fill:'#f8fafc'}}>{run.count} ×</text><text x={x0+w/2} y={cy+fs*.95} textAnchor="middle" style={{fontSize:`${fs.toFixed(1)}px`,fontWeight:700,fill:'#e2e8f0'}}>{l2}</text></g>;})}
@@ -2374,6 +2395,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {osiOpen&&!chassisOpen&&<OsiLens board={board} initialFrom={osiOpen.from} initialTo={osiOpen.to} onHighlight={id=>{select(id);zoomToDevice(id);}} onClose={()=>setOsiOpen(null)}/>}
     {exportOpen&&<ExportDialog date={new Date().toISOString().slice(0,10)} board={board} onProject={p=>update({...board,project:p},'Project details saved.')} onClose={()=>setExportOpen(false)}/>}
     {explain&&!chassisOpen&&<ExplainPanel key={explain.kind==='cable'?explain.id:`${explain.e.device}:${explain.e.port}`} board={board} target={explain} onBoard={(nb,msg)=>update(nb,msg)} onClose={()=>setExplain(null)}/>}
+     {/* v37 DC-8: Front / Rear is a segmented control inside the elevation */}
+     {view==='dc'&&show2D&&!floorMode&&!chassisOpen&&<div className="dc-side-seg" role="group" aria-label="Rack side">{(['front','rear'] as const).map(sd=><button key={sd} type="button" aria-pressed={dcSide===sd} aria-label={sd==='front'?'Front view':'Rear view'} title={sd==='front'?'Front: data ports and cables':'Rear: PSUs, fans and airflow'} onClick={()=>{if(dcSide===sd)return;setDcSide(sd);note(sd==='rear'?'Rear view: PSUs, fans and airflow. Data ports and cables are on the front.':'Front view.');}}>{sd==='front'?'Front':'Rear'}</button>)}</div>}
     {showLegend&&show2D&&!chassisOpen&&!floorMode&&board.cables.length>0&&!legendOpen&&<button type="button" className="legend-pill" aria-label="Show cable color legend" onClick={()=>setLegendOpen(true)}>{cableLegendItems(board,cableMode).slice(0,4).map(it=><i key={it.label} style={{background:it.color}}/>)}<span>Legend</span></button>}
     {showLegend&&legendOpen&&show2D&&!chassisOpen&&!floorMode&&board.cables.length>0&&<div className="cable-legend" role="group" aria-label="Cable color legend">
      <select aria-label="Color cables by" value={cableMode} onChange={e=>setCableMode(e.target.value as CableColorMode)}><option value="type">Cable type</option><option value="vlan">VLAN</option><option value="speed">Speed</option><option value="status">Link status</option></select>

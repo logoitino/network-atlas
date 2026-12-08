@@ -1,6 +1,6 @@
 import {hasFacilityPanel} from './dc/devicePower';
 import {powerProfile} from './power';
-import {useState} from 'react';
+import {useRef,useState} from 'react';
 import {at,carrier,CABLE_TYPES,ports,type Board,type CableType,type Device} from './board';
 import {deviceOnline,hasDualPsu,psuPair,psuBays} from './hardware';
 import {deviceModelLabel} from './references';
@@ -30,9 +30,15 @@ export function CommandBlock({cmds,onRun}:{cmds:GuideCommands;onRun:(c:GuideComm
 /** Floating, non-blocking live guide for 2D and 3D. Collapses to a pill. */
 export function GuidePanel({s,armed,onAction,onRun,onCancelCable}:{s:Suggestion;armed?:string;onAction:(a:GuideAction)=>void;onRun:(c:GuideCommands)=>void;onCancelCable:()=>void}){
  const [open,setOpen]=useState(true),[cmds,setCmds]=useState(false);
+ // v37 DC-7: drag the card by its header to uncover what it sits on (racks, the 3D canvas); double-click the header to put it back
+ const [off,setOff]=useState<{x:number;y:number}|null>(null),dragG=useRef<{sx:number;sy:number;ox:number;oy:number;id:number}|null>(null);
+ const onHeadDown=(e:React.PointerEvent<HTMLElement>)=>{if((e.target as HTMLElement).closest('button'))return;dragG.current={sx:e.clientX,sy:e.clientY,ox:off?.x??0,oy:off?.y??0,id:e.pointerId};(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);};
+ const onHeadMove=(e:React.PointerEvent<HTMLElement>)=>{const g=dragG.current;if(!g||g.id!==e.pointerId)return;const host=(e.currentTarget as HTMLElement).closest('.live-guide')?.parentElement?.getBoundingClientRect(),card=(e.currentTarget as HTMLElement).closest('.live-guide')?.getBoundingClientRect();
+  let x=g.ox+e.clientX-g.sx,y=g.oy+e.clientY-g.sy;if(host&&card){const bx=card.left-(off?.x??0),by=card.top-(off?.y??0);x=Math.max(host.left-bx+4,Math.min(host.right-bx-card.width-4,x));y=Math.max(host.top-by+4,Math.min(host.bottom-by-card.height-4,y));}setOff({x,y});};
+ const onHeadUp=(e:React.PointerEvent<HTMLElement>)=>{if(dragG.current?.id===e.pointerId)dragG.current=null;};
  if(!open)return <button className={`guide-pill tone-${s.tone}`} onClick={()=>setOpen(true)} aria-label="Open live guide"><span className="guide-dot"/>Guide · {s.title}</button>;
- return <section className={`live-guide tone-${s.tone}`} aria-label="Live guide" aria-live="polite" onPointerDown={e=>e.stopPropagation()}>
-  <header><span className="guide-dot"/><strong>{armed??s.title}</strong><button className="guide-min" aria-label="Minimize live guide" onClick={()=>setOpen(false)}>–</button></header>
+ return <section className={`live-guide tone-${s.tone}`} aria-label="Live guide" aria-live="polite" style={off?{transform:`translate(${off.x}px,${off.y}px)`}:undefined} onPointerDown={e=>e.stopPropagation()}>
+  <header className="guide-drag" title="Drag to move · double-click to dock" onPointerDown={onHeadDown} onPointerMove={onHeadMove} onPointerUp={onHeadUp} onPointerCancel={onHeadUp} onDoubleClick={()=>setOff(null)}><span className="guide-dot"/><strong>{armed??s.title}</strong><button className="guide-min" aria-label="Minimize live guide" onClick={()=>setOpen(false)}>–</button></header>
   {armed?<><p>Click or drop on a highlighted port to finish. Ports that can't take this cable are dimmed; the right optic is seated for you.</p><div className="guide-actions"><button onClick={onCancelCable}>Cancel cable (Esc)</button></div></>:<>
    <p>{s.body}</p>
    {s.actions.length>0&&<div className="guide-actions">{s.actions.map((a,i)=><button key={i} className={i===0?'primary':''} onClick={()=>onAction(a)}>{a.label}</button>)}</div>}

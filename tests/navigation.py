@@ -59,7 +59,7 @@ with sync_playwright() as p:
  r=L.rig();assert r['cam'][2]-r['tgt'][2]<0,r
  cube.get_by_role('button',name='Isometric view').click();page.wait_for_timeout(600)
  page.screenshot(path=str(ROOT/'pilot-3d-freedom.png'))
- L.menu('View','2D');page.wait_for_timeout(400);expect(page.locator('svg.builder-diagram')).to_be_visible()
+ L.menu('View','2D map');page.wait_for_timeout(400);expect(page.locator('svg.builder-diagram')).to_be_visible()
  page.set_viewport_size({'width':390,'height':844});page.wait_for_timeout(300);assert L.no_hscroll()
  assert not L.errors,L.errors;b.close()
 print('Sticky hover tools, 360° presets, unrestricted 2D move/pan/fit, View menu, 3D rig orbit/zoom-to-cursor/keys/F and view cube passed')
