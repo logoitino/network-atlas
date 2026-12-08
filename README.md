@@ -1,6 +1,19 @@
-# Network Atlas v39 · Diagram view with IPs and VLANs, pro-grade 3D movement, polished UI
+# Network Atlas v40 · Real-device accuracy, pro port card, teach the why, glowing 3D + city zoom
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v40 — real devices, port detail, teach the why, 3D and city polish
+
+- **Device accuracy:** three audits against vendor guides (about 90 models), with P0/P1 fixed. Examples: FortiGate 100F combo ports as one interface; PA-3220 HA ports and LEDs; Nexus 93180/9508; C9500/C9200 service ports; Aruba/Juniper/Arista part numbers and faces; MX204 order; UniFi/OCP/NVIDIA/Dell/HPE details. PoE standards, port LED states, and fan/PSU handle colours by airflow are now per model.
+- **Port card:** hover, pin (P) and deep views in 2D, rack, Diagram, 3D bench/racks, 360° view and the DC hall.
+  - Content: link negotiation, media, FEC, optics DOM with thresholds, STP/BPDU, PoE class/budget, CDP/LLDP, full counters, and quick actions (shut, VLAN, cable test, locate, CLI).
+  - The engine `portDetail` also drives IOS/NX-OS/EOS/Junos port show commands (golden tests). MACs use vendor OUIs, and MTU defaults follow each vendor.
+- **Teach the why:** Why chips (physical and network, level-aware); Protocol Lab (8 measured "which protocol and why" scenarios); Day-one path (10 lessons); a progression ladder.
+- **First-day experience:** a start screen with three doors, progressive disclosure, and a next-step pill.
+- **Motion:** shared motion tokens and view transitions.
+- **3D:** silhouette glow instead of boxes. Cables are interactive: hover card, pin, trace, unplug/re-plug, swap type, label, keyboard.
+- **City view:** semantic zoom into buildings (cutaway rooms with real devices), "Open in Network Builder", and "Back to city".
+- **Tests:** 24 browser suites (adds portcard, onboarding, world-zoom).
 
 ## v39 — diagram view, smooth 3D, polished UI
 

@@ -1368,7 +1368,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const svcCords=()=>serviceCables(board).map(c=>{const da=at(board,c.a.device)!,db=at(board,c.b.device)!;
         // A service port on the face not being drawn (rear PSU inlets in a front view) is behind the chassis: the cord
         // leaves from behind the device's lower edge (x mirrored, as seen through the chassis), drawn dashed there.
-        const face=(d:Device)=>view==='dc'?(dcSide==='rear'?'rear':'front'):panelFace(panelSpec(d));
+        const face=(d:Device)=>view==='dc'&&!d.zeroU?(dcSide==='rear'?'rear':'front'):panelFace(panelSpec(d)); // racked and staging-bench gear flip with the rack side; 0U PDUs keep their outlet face
         const anchor=(d:Device,port:string):[number,number,boolean]=>{const sp=servicePort(d,port);if(!sp||sp.face===face(d)){const [x,y]=portCoords(d,port);return [x,y,false];}
          const [nx,ny]=nodeCoords(d),[kx,ky]=devScale2(d),ps=panelSpec(d);return [nx-sp.x*kx,ny+(ps.h/2+1.5)*ky,true];};
         const [x1,y1,h1]=anchor(da,c.a.port),[x2,y2,h2]=anchor(db,c.b.port),sag=Math.max(y1,y2)+16+Math.abs(x2-x1)*.08;
@@ -2461,7 +2461,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
           {/* v37 UX-4: the whole device box is its hit area (laptop / desktop art leaves gaps that used to fall through to the map) */}
           {(()=>{const ps=panelSpec(x);return <rect className="dev-hit" x={-ps.w/2-8} y={-ps.h/2-8} width={ps.w+16} height={ps.h+16} fill="transparent" aria-hidden="true"/>;})()}
           {(()=>{const rs=roleStyle(x,board),ps=panelSpec(x);return roleTint&&!inRack?<rect className="role-accent" x={-ps.w/2-4} y={-ps.h/2-4} width={ps.w+8} height={ps.h+8} rx="6" style={{stroke:rs.color}}/>:null;})()}
-          {farLod?<FarFace device={x} linked={linkedSig.get(x.id)??''} side={view==='dc'?(dcSide==='rear'?'rear':'front'):undefined}/>:<MapFace ports={portStates[x.id]} logic={logicV} board={committedBoard} device={committedBoard===board?x:at(committedBoard,x.id)??x} lod={lod} side={view==='dc'?(dcSide==='rear'?'rear':'front'):undefined} selected={pick===x.id||focus?.kind==='device'&&focus.id===x.id}/>}
+          {farLod?<FarFace device={x} linked={linkedSig.get(x.id)??''} side={view==='dc'&&!x.zeroU?(dcSide==='rear'?'rear':'front'):undefined}/>:<MapFace ports={portStates[x.id]} logic={logicV} board={committedBoard} device={committedBoard===board?x:at(committedBoard,x.id)??x} lod={lod} side={view==='dc'&&!x.zeroU?(dcSide==='rear'?'rear':'front'):undefined} selected={pick===x.id||focus?.kind==='device'&&focus.id===x.id}/>}
           {!(inRack&&dcGrouped.has(x.id))&&!(view==='dc'&&x.zeroU)/* 0U strips are drawn non-uniformly scaled: no stretched role badge */&&(()=>{const rs=roleStyle(x,board),ps=panelSpec(x),bx=inRack?ps.w/2+RAIL+10:-ps.w/2,by=inRack?0:-ps.h/2-12,sc=kq>1.5?1.5/kq:kq<.95?Math.min(lblCap,1/kq):1;
             /* v36: on the network map the badge's counter-scale is the CSS variable --map-s (set once per settled zoom), so a zoom never rebuilds device elements */
             return <g className="role-badge" {...(view==='network'?{style:{transform:`translate(${bx}px,${by}px) scale(var(--map-s,1)) translate(8px,0px)`}}:{transform:`translate(${bx+8*sc} ${by}) scale(${sc})`})}><title>{rs.label}</title><circle r="9" style={{fill:rs.color}}/><g transform="translate(-6.5 -6.5) scale(.54)"><path d={rs.icon} style={{stroke:rs.ink}}/></g></g>;})()}
@@ -2470,7 +2470,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
             const fs=sideLabel(x,base).fs;return fs===11?undefined:{fontSize:`${fs.toFixed(2)}px`};})()}><tspan className={x.kind==='patch'?'dev-dot passive':deviceOnline(x)?'dev-dot on':'dev-dot off'}>●</tspan> {sideLabel(x,11).text}{tier.total>1&&view==='network'?` · stack ${tier.index+1}/${tier.total}`:''}{/* v33 (B17): the side tag (Front / Rear I/O…) moved to the tooltip; only the DC rear view and a powered-off state stay in the label */}{!(inRack&&board.racks.length>1)&&(view==='dc'&&dcSide==='rear'||x.kind!=='patch'&&!deviceOnline(x))&&<tspan className="dev-sub">{'  '}{view==='dc'&&dcSide==='rear'?'Rear':''}{x.kind!=='patch'&&!deviceOnline(x)?`${view==='dc'&&dcSide==='rear'?' · ':''}powered off`:''}</tspan>}<title>{`${x.name} · ${panelSpec(x).view}`}</title></text>}
          </g>
          {!farLod&&!(view==='dc'&&dcSide==='rear'&&inRack)&&ports(x).map(p=>{
-          const face=view==='dc'?(dcSide==='rear'?'rear':'front'):undefined,e={device:x.id,port:p},j=faceJack(x,p,face),installed=cableAt(board,e);if(!j)return null;
+          const face=view==='dc'&&!x.zeroU?(dcSide==='rear'?'rear':'front'):undefined,e={device:x.id,port:p},j=faceJack(x,p,face),installed=cableAt(board,e);if(!j)return null;
           const hb=portHitBox(x,p,face)!,hw=hb.w,hh=hb.h,cx=j.x+j.w/2,cy=j.y+j.h/2;
           const held=pendingCable,src=held?held.from:wireDrag?.from??(connecting&&wireStart.port?wireStart:null);
           const source=Boolean(src&&sameEndpoint(src,e))||connecting&&sameEndpoint(wireStart,e),dest=connecting&&sameEndpoint(wireEnd,e);

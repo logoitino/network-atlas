@@ -1187,6 +1187,7 @@ export function NetworkScene({
    const {device:hid,port}=pick(e);
    // A press on a port is a port click candidate: never start a device drag from it.
    if(port){portDown=port;return;}
+   if(cfx.hovered)return; // v40: a cable in front of the device owns the press — the click pins its card (no device drag)
    if(hid){
     const center=centers.get(hid)!.pos;
     if(ray.ray.intersectPlane(plane,hitPt)){
