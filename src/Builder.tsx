@@ -62,7 +62,10 @@ import {planNetwork,defaultRequest,planScenario,scenarioInfo,type ScenarioId} fr
 import {HowToLibrary} from './ui/HowToLibrary';
 import {buildHowTo} from './learn/howtos';
 import {dcHowTo} from './learn/dcGuide';
-import {toBuildSteps} from './learn/howto';
+import {toBuildSteps,type HowTo} from './learn/howto';
+import {GuidePanel2} from './ui/GuidePanel2';
+import type {HighlightHosts} from './ui/highlight';
+import type {DcFocus} from './dc/placement';
 import {addDcSite} from './dc/model';
 import {levelStartSummary,guideVerified,type BuildStep} from './planner/guide';
 import {learnerWifi} from './net/wifiClient';
@@ -513,6 +516,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const [quizSeed]=useState(()=>Date.now()%997);
  const [failOpen,setFailOpen]=useState(false),[unifiFor,setUnifiFor]=useState<string|null>(null);
  const [howtoOpen,setHowtoOpen]=useState(false);
+ /* v38: the unified guide panel (GuidePanel2) runs how-to and data-center guides; dcShow drives DcFloor for "Show me" */
+ const [howto,setHowto]=useState<HowTo|null>(null),[dcShow,setDcShow]=useState<{mode?:'design'|'monitor'|'bringup';view?:'2d'|'3d';focus?:DcFocus;n:number}|null>(null);
  const [aiOpen,setAiOpen]=useState(false),[careerOpen,setCareerOpenRaw]=useState(Boolean(career)),[quizFor,setQuizFor]=useState<CareerLevelId|null>(null);
  const quizQs=useMemo(()=>quizFor?levelQuiz(quizFor,quizSeed):[],[quizFor,quizSeed]);
  useEffect(()=>{if(career)setCareerOpenRaw(true);},[career]);
@@ -978,7 +983,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const left=minX-(show2D?60:30)-padL-padRail;
   const minYf=minY-(phone?(maxY0-minY)*.22+24:16); // phone: the tool rail sits over the top strip
   // Keep gear clear of floating panels on the right and the legend/guide at the bottom.
-  const rightInset=!phone&&(guideOpen||plannerOpen||simMode==='simulation')?400:0;
+  const rightInset=!phone&&(guideOpen||plannerOpen||simMode==='simulation'||howto)?400:0;
   const padX=rightInset&&mapSize.w>rightInset+300?(maxX0-left)*rightInset/(mapSize.w-rightInset):0;
   // Data Center: fit the rack elevation to the height (legend/tray margins are not needed there), so U labels stay readable.
   // (DC: keep the rack bottoms above the model tray / toast strip at the bottom of the canvas)
@@ -1544,13 +1549,13 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   setHowtoOpen(false);
   try{const h=buildHowTo(id,mode),start=h.start!(),steps=toBuildSteps(h,start,mode),info=scenarioInfo(id),p={board:start,title:h.title};tidyNext.current=false;let lb=p.board;try{lb=learnerWifi(p.board);}catch{/* keep planner board */}
    let summary='Follow the guide step by step.';try{summary=levelStartSummary(p.board,steps);}catch{/* keep default */}
-   replace(lb,`How-to: ${info?.title??id}. ${summary}`);if(steps.length)setGuide({title:info?.title??p.title,steps});window.setTimeout(()=>fitRef.current(),160);}catch(e){note(`Could not start the how-to: ${(e as Error).message}`);}
+   replace(lb,`How-to: ${info?.title??id}. ${summary}`);setGuide(null);setHowto(h);window.setTimeout(()=>fitRef.current(),160);}catch(e){note(`Could not start the how-to: ${(e as Error).message}`);}
  }
  /** v38: the data-center build guide on the board's DC site (a new site when there is none), in the Data Center view. */
  function startDcGuide(mode:'simple'|'expert'){
   setHowtoOpen(false);
   try{let b=board,sid=board.sites?.find(s=>s.kind==='datacenter')?.id;if(!sid){const r=addDcSite(board,'Data center');b=r.board;sid=r.siteId;}
-   const h=dcHowTo(b,sid,mode);if(b!==board)update(b,'Added a data-center site for the build guide.');setGuide({title:h.title,steps:toBuildSteps(h,b,mode)});location.hash='datacenter';}catch(e){note(`Could not start the data-center guide: ${(e as Error).message}`);}
+   const h=dcHowTo(b,sid,mode);if(b!==board)update(b,'Added a data-center site for the build guide.');setGuide(null);setHowto(h);location.hash='datacenter';}catch(e){note(`Could not start the data-center guide: ${(e as Error).message}`);}
  }
  function loadLab(id:string){const l=LAB_PRESETS.find(x=>x.id===id);if(!l)return;window.setTimeout(()=>{stockLab.current=true;},0); /* v37 UX-21: a built-in lab can always be reloaded — edits are "modified", not "not exported" */const msg=view==='dc'?l.message.replace(/\s*The racks are in Data Center → Rack elevation\./,''):l.message; /* already there */tidyNext.current=view==='network'&&!l.keepLayout;if((l.keepLayout&&view==='network')||view==='dc')window.setTimeout(()=>fitRef.current(),120); /* DC elevation: fit every rack on load */replace(l.make(),msg+(board.devices.length?' Ctrl+Z (or File ▸ Restore previous workspace) brings back your previous workspace.':''));setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();}
  boardRef.current=board;
@@ -1884,6 +1889,15 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const layoutDirty=board.devices.length>0&&exportedBoard.current!==board&&hist.current.past.length>0;
  function writeMemAll(){let b=board;const done:string[]=[];for(const u of unsavedDevs){const d=at(b,u.id);if(!d)continue;try{const r=runLiveCli(b,u.id,consoleStartCli(d),'write memory',rt);b=r.board??b;done.push(d.name);}catch{/* skip */}}
   update(b,`write memory on ${done.length} device${done.length===1?'':'s'}: ${done.join(', ')} — startup configs now match running.`);setUnsavedOpen(false);}
+ /** v38: the navigation "Show me" uses (ui/highlight.ts): map, inspector tabs, rack elevation, menus, data-center views */
+ const guideHosts:HighlightHosts={zoomToDevice:id=>{if(location.hash==='#datacenter'&&!at(board,id)?.rack)location.hash='network';zoomToDevice(id);},select:id=>select(id),inspectPort:e=>inspectPort(e),
+  openTab:(id,tab)=>{const dv=id??pick;if(!dv)return;if(tab==='cli')openCLI(dv);else if(tab==='facility'){select(dv);setFocus({kind:'device',id:dv});setLiveOpen(false);setInspTab('facility');}else openConfig(dv,tab);},
+  openDc:(siteId,v,focus)=>{if(location.hash!=='#datacenter')location.hash='datacenter';const floorish=v==='floor'||v==='design'||v==='monitor'||v==='bringup'||v==='hall3d'||v==='facility';setThree(false);setDcFloor(floorish);
+   setDcShow(d=>({mode:v==='monitor'?'monitor':v==='bringup'?'bringup':v==='design'||v==='floor'?'design':d?.mode,view:v==='hall3d'?'3d':'2d',focus,n:(d?.n??0)+1}));void siteId;},
+  openRack:(rack,_u,dev)=>{if(location.hash!=='#datacenter')location.hash='datacenter';setDcFloor(false);setThree(false);if(dev){window.setTimeout(()=>{zoomToDevice(dev);select(dev);},120);}else void rack;},
+  openMenu:path=>{const bar=document.querySelector('[role=menubar]');const top=[...(bar?.querySelectorAll<HTMLElement>('[role=menuitem]')??[])].find(e=>e.textContent?.trim()===path[0]);if(!top)return false;top.click();
+   let ok=true;for(const name of path.slice(1,-1)){const it=[...document.querySelectorAll<HTMLElement>('.menu-list [role=menuitem]')].reverse().find(e=>(e.textContent??'').trim().startsWith(name));if(!it){ok=false;break;}it.click();}return ok;},
+  panBy:(dx,dy)=>{glideCamera(panBy(camNow(),camBox(),-dx,-dy),260);}};
  /** v38: put a dockable panel in its place — docked in the page flow with a grip and an inner resize border, or
      floating in the workspace layer as a window (grip, 8 resize handles); a phone keeps the original element. */
  const wsWrap=(id:PanelId,el:ReactElement):ReactElement=>{
@@ -2134,7 +2148,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       onOpenSite={sid=>{const ids=devicesIn(board,sid).map(d=>d.id);onNavigate?.(board.sites?.find(s=>s.id===sid)?.kind==='datacenter'?'datacenter':'network');if(ids[0]){select(ids[0]);window.setTimeout(()=>fitRef.current(),60);}}}
       health={sid=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));const bad=allAdvice.some(a=>ids.has(a.target.device)&&a.kind==='fix'&&a.priority>=85),warn=allAdvice.some(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60);return bad?'bad':warn?'warn':'ok';}}
       healthDetail={(sid:string)=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));return allAdvice.filter(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60).slice(0,3).map(a=>a.title).concat(siteWarnings(board,sid).slice(0,3));}}/></div>
-    :view==='dc'&&dcFloor&&dcSiteId&&!chassisOpen?<div className="dc-floor-host"><DcFloor board={board} siteId={dcSiteId} insetLeft={buildGuide&&!careerOpen&&!failOpen?440:0} onChange={(nb,m)=>update(nb,m)} {...({onMessage:(m:string)=>note(m)} as object)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcSiteId} hallId={hallId} {...({onOpenRack:(rid:string)=>{setDcFloor(false);setThree(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: elevation open — drag gear into it, or switch to 3D racks.`);}}} as object)} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
+    :view==='dc'&&dcFloor&&dcSiteId&&!chassisOpen?<div className="dc-floor-host"><DcFloor board={board} siteId={dcSiteId} {...(dcShow?{mode:dcShow.mode,view:dcShow.view,focus:dcShow.focus}:{})} insetLeft={buildGuide&&!careerOpen&&!failOpen?440:0} onChange={(nb,m)=>update(nb,m)} {...({onMessage:(m:string)=>note(m)} as object)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcSiteId} hallId={hallId} {...({onOpenRack:(rid:string)=>{setDcFloor(false);setThree(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: elevation open — drag gear into it, or switch to 3D racks.`);}}} as object)} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
     :chassisOpen&&d?<><StoreView store={poseStore}>{sp=><ChassisViewer board={board} device={d} onComponent={sceneComponent} onPatch={(delta,msg)=>patch(d.id,delta,msg)} initialDisassemble={initialDisassemble} swapPose={sp} onPartDrag={onPartDrag3d}/>}</StoreView>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}</>:!show2D?(view==='network'?<>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}<StoreView store={poseStore}>{sp=><NetworkScene swapPose={sp} onPartDrag={onPartDrag3d}
       board={board}
       highlight={highlight}
@@ -2451,6 +2465,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      {id:'exercises',label:'Guided exercises',key:'G',icon:'M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5M22 9v6',run:()=>setGuideOpen(o=>!o)},
      {id:'help',label:'Keyboard shortcuts',key:'?',icon:'M12 18h.01M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7v.5',run:()=>setHelpOpen(true)},
     ]}/>)}
+    {howto&&!chassisOpen&&<GuidePanel2 key={howto.id} howTo={howto} board={board} level={level} onBoard={(nb,m)=>update(nb,m)} onClose={()=>{setHowto(null);setDcShow(null);}} hosts={guideHosts} onTypeCli={(device,lines)=>{openCLI(device);runCommands({device,lines} as GuideCommands);}} onComplete={()=>note(`${howto.title}: every step checks out.`)}/>}
     {(guideOpen&&exState||guideHidden)?null:guide}
     {guideOpen&&!chassisOpen&&<LabGuide board={board} rt={rt} state={exState} setState={s=>{setExState(s?{...s,open:true}:null);}} onStart={startExercise} onRunSolution={runSolution} onFocus={exerciseFocus} onApplyBoard={(nb,msg)=>update(nb,msg)} onTask={setExTask} onProgress={recordProgress} in3D={!show2D} onShow3D={tk=>{const again=!show2D&&exTask?.id===tk.id&&!exZoom;setExZoom(again);setExTask(tk);if(view==='network')setNet3d(true);else setThree(true);note(again?`3D close-up: ${tk.title} (click again to frame the whole device)`:`3D: ${tk.title} — click Focus in 3D again for a close-up`);}} onClose={()=>{setGuideOpen(false);if(exState)setExState({...exState,open:false});}}/>}
     {trafficOpen&&!chassisOpen&&<TrafficPanel board={board} flows={flows} setFlows={setFlows} running={trafficOn} setRunning={on=>{setTrafficOn(on);note(on?'Traffic running: cables show load (green → red) and every port counter reflects it.':'Traffic stopped.');}} result={traffic} onClose={()=>setTrafficOpen(false)} onShowPath={c=>setHighlight(c)}/>}

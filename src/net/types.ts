@@ -233,6 +233,8 @@ export interface NetRuntime{
  snoopBindings?(board:Board,device:string):{mac:string;ip:string;vlan:number;port:string;iface:string;leaseS:number;type:'dhcp-snooping'}[];
  trackState?(board:Board,device:string):{id:string;up:boolean;what:string;detail:string;changes:number;lastChangeS:number}[];
  snoopStats?(board:Board,device:string):{forwarded:number;untrustedServer:number;daiDropped:number};
+ /** `show route-map`: policy-match packets / bytes per route-map entry (packets the engine forwarded) */
+ pbrCounters?(board:Board,device:string):{map:string;seq:number;packets:number;bytes:number}[];
  /** firewall virtual servers (server load balancing): real servers with health-monitor verdict and pinned sessions */
  lbStatus?(board:Board,device:string):{name:string;vip:string;port:number;proto:string;method:string;servers:{ip:string;port:number;weight:number;status:string;up:boolean;why:string;sessions:number}[]}[];
  /** SD-WAN members with measured latency/jitter/loss, health checks with SLA verdicts, and the member each rule picks now */

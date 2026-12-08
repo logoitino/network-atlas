@@ -170,10 +170,11 @@ function iosCryptoLines(d:Device):string[]{
  if(!tun.length)return [];
  const out:string[]=[];let n=10;
  const ike=tun[0].ike,esp=tun[0].esp;
- out.push(`crypto isakmp policy ${n}`,` encryption ${ike.enc.replace('aes-','aes ')}`,` hash ${ike.hash}`,` authentication pre-share`,` group ${ike.dh}`);
+ const encCli=(x:string)=>x.replace(/^aes-?(\d+)$/,'aes $1'); // the CLI word is `aes 256`; the stored value is aes256
+ out.push(`crypto isakmp policy ${n}`,` encryption ${encCli(ike.enc)}`,` hash ${ike.hash}`,` authentication pre-share`,` group ${ike.dh}`);
  for(const t of tun)out.push(`crypto isakmp key ${t.psk} address ${t.peer}`);
- out.push(`crypto ipsec transform-set TS esp-${esp.enc.replace('aes-','aes ')} esp-${esp.hash}-hmac`,' mode tunnel');
- out.push('crypto ipsec profile PROF',' set transform-set TS');
+ out.push(`crypto ipsec transform-set TS esp-${encCli(esp.enc)} esp-${esp.hash}-hmac`,' mode tunnel');
+ out.push('crypto ipsec profile PROF',' set transform-set TS',...(esp.pfs?[` set pfs group${esp.pfs}`]:[]));
  for(const t of tun){
   const src=t.local.startsWith('ip:')?t.local.slice(3):t.local;
   const srcPort=Object.entries(d.net?.ifaces??{}).find(([,x])=>x.ip===src)?.[0];

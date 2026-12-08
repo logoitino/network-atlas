@@ -36,7 +36,7 @@ export function targetElement(t:GuideTarget):Element|undefined{
   case 'cable':return q(`svg.builder-diagram [data-cable="${esc(t.cableId)}"]`);
   case 'menu':{const items=[...document.querySelectorAll('.menu-list [role=menuitem], [role=menubar] [role=menuitem]')];const last=t.path[t.path.length-1];return items.reverse().find(e=>(e.textContent??'').trim().startsWith(last));}
   case 'tab':{const name=t.tab==='cli'?'CLI':t.tab[0].toUpperCase()+t.tab.slice(1);return [...document.querySelectorAll('.inspector-bar [role=tab]')].find(e=>(e.textContent??'').trim()===name||(t.tab==='facility'&&/Facility|Fiber map/.test(e.textContent??'')));}
-  case 'zone':case 'dc':return q('.dc-focus-ring,.dc-floor-host [data-focus=true]')??q('.dc-floor-host');
+  case 'zone':case 'dc':return q('.dc-focus-ring,.dc-floor-host [data-focus=true],.dc-floor-host .focus')??q('.dc-floor-host')??q('.map-stage');
  }
 }
 

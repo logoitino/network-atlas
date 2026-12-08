@@ -35,7 +35,9 @@ const wild=(len:number)=>[24,16,8,0].map(s=>Math.floor((2**(32-len)-1)/2**s)%256
 
 /** An IPsec VTI pair: the same tunnel from both ends, ready to drop into each device's `net.vpn.ipsec`. */
 export function vtiPair(o:{name:string;aPublic:string;zPublic:string;aTunnel:string;zTunnel:string;psk:string;mask?:string}):[IpsecTunnel,IpsecTunnel]{
- const ike={version:2 as const,enc:'aes-256',hash:'sha256',dh:14},esp={enc:'aes-256',hash:'sha256',pfs:14};
+ // IKEv1 (`crypto isakmp`) is what this lab's IOS CLI types end to end, so a guide can build the tunnel by hand
+ // and watch it come up; real deployments should prefer IKEv2 and the guide says so.
+ const ike={version:1 as const,enc:'aes256',hash:'sha256',dh:14},esp={enc:'aes256',hash:'sha256',pfs:14}; // 'aes256' is how the CLI stores `encryption aes 256`
  const one=(local:string,peer:string,tip:string):IpsecTunnel=>({name:o.name,kind:'vti',local:`ip:${local}`,peer,psk:o.psk,ike,esp,localNets:[],remoteNets:[],tunnelIp:{ip:tip,mask:o.mask??M30},mss:1360});
  return [one(o.aPublic,o.zPublic,o.aTunnel),one(o.zPublic,o.aPublic,o.zTunnel)];
 }

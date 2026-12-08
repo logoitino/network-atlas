@@ -60,3 +60,4 @@
 @keyframes hl-pulse{0%,100%{box-shadow:0 0 0 4px rgba(14,122,91,.22),0 0 0 9999px rgba(15,23,42,.18)}50%{box-shadow:0 0 0 10px rgba(14,122,91,.12),0 0 0 9999px rgba(15,23,42,.18)}}
 .hl-mark{position:fixed;z-index:71;pointer-events:none;max-width:280px;padding:5px 11px;background:#0e2a22;color:#fff;border-radius:8px;font:600 12px system-ui,sans-serif;box-shadow:0 6px 18px rgba(15,23,42,.25)}
 @media (prefers-reduced-motion:reduce){.g2-ring-fill{transition:none}.hl-ring{animation:none}}
+.g2-title strong{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.25}

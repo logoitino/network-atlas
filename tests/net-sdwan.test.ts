@@ -60,4 +60,6 @@ test('IOS policy routing: route-map with set ip next-hop verify-availability + I
   ipSla:{'1':{type:'icmp-echo',target:'198.51.100.1',scheduled:true},'2':{type:'icmp-echo',target:'203.0.113.1',scheduled:true}},track:{'1':{type:'sla',sla:1,what:'reachability'},'2':{type:'sla',sla:2,what:'reachability'}} as never};
  r.net.ifaces!.Cu1={...r.net.ifaces!.Cu1,policyRouteMap:'STEER'};
  assert.ok(via(b,voice).includes('ib'),'voice class policy-routed to ISP-B');assert.ok(via(b,{...voice,id:'w',proto:'tcp',dport:443,app:'web'}).includes('ia'),'other traffic follows the routing table');
- const dead={...b,cables:b.cables.filter(c=>(c as {id:string}).id!=='b')};assert.ok(via(dead,voice).includes('ia'),'track 1 down: next next-hop');});
+ const dead={...b,cables:b.cables.filter(c=>(c as {id:string}).id!=='b')};assert.ok(via(dead,voice).includes('ia'),'track 1 down: next next-hop');
+ (r.net.acls as Record<string,{rules:unknown[]}>).VOICE.rules.push({seq:20,action:'permit',proto:'icmp',src:'any',dst:'any'});const rt=createNetRuntime();const p=rt.ping(b,'pc','10.0.0.10',{count:3});
+ assert.ok(p.events.some(e=>e.device==='ib'),'ping policy-routed via ISP-B');const cn=rt.pbrCounters!(b,'fgt');assert.equal(cn[0].map,'STEER');assert.ok(cn[0].packets>=3&&cn[0].bytes>=3*60,JSON.stringify(cn));});

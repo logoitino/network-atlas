@@ -5,7 +5,7 @@
    - 'short' (default): the clean printed name — Gi1/0/1, Ethernet1/49, eno1, iDRAC, Port 3, LAN 1, WAN, PoE In, Outlet 7, PSU 1
    - 'long':  the full faceplate label incl. notes ("GigabitEthernet1/0/1 · 1G PoE+")
    - 'cli':   the name the device's console prints (cliName; stack-aware), short for non-CLI gear
-   - 'label': a one-word TIA-606 port token for cable labels (Gi1/0/49, 03 on a patch panel, eno1, PSU1, Outlet7)
+   - 'label': the printed short name as one TIA-606 token (Gi1/0/49, 03 on a patch panel, CX8-1, NIC1, eno1, PSU-1, Outlet-7)
    - 'aria':  `${device name} ${short}` */
 import {ports,type Device} from './board.ts';
 import {panelSpec,mgmtCliName} from './panels.ts';
@@ -60,7 +60,9 @@ export function portDisplayName(d:Device,port:string,ctx:PortCtx='short'):string
   case 'cli':{if(SERVICE.test(port)||!hasCli(d))return shortName(d,port);try{const c=cliName(d,port);if(c&&!INTERNAL_PORT_ID.test(c))return c;}catch{/* fall back */}return shortName(d,port);}
   case 'label':{
    if(d.kind==='patch'){const m=shortName(d,port).match(/(\d+)(?!.*\d)/);return m?m[1].padStart(2,'0'):genericPortName(port).replace(/\s+/g,'');}
-   let s=!SERVICE.test(port)&&hasCli(d)?portDisplayName(d,port,'cli'):shortName(d,port);for(const [re,a] of ABBR)s=s.replace(re,a);
+   // the printed short name, tokenised (CX8 1 → CX8-1, NIC1, Gi1/0/49, eno1, PSU-1); shortName already falls back to the CLI name
+   // and then to a generic name only when nothing is printed
+   let s=shortName(d,port);for(const [re,a] of ABBR)s=s.replace(re,a);
    return s.replace(/\s+/g,'-').replace(/[^\w./:-]/g,'')||genericPortName(port).replace(/\s+/g,'');}
   default:return shortName(d,port);
  }

@@ -1,7 +1,7 @@
 /* Network Atlas simulation engine: deterministic packet-level L2/L3 behaviour behind NetRuntime. */
 import type {Board,Device} from '../board.ts';
 import {classifyQos,dscpOf} from './qos.ts';
-import {steer,sdwanHealth,sdwanSteer} from './sdwan.ts';
+import {steer,sdwanHealth,sdwanSteer,pbrCounters} from './sdwan.ts';
 import {secretOk} from '../cli/common.ts';
 import {MGMT_PORT,mgmtVrfServices,slaReach} from './topology.ts';
 import type {LoadBalancer} from './types.ts';
@@ -340,7 +340,7 @@ export function createNetRuntime():NetRuntimeX{
    }else{
     const vrf=inIf?.vrf??(cur===dev?own.find(i=>i.vrf&&i.ip===(pkt.src||pkt0.src))?.vrf:undefined); /* management VRF: own table, no leaking */
     // policy routing first: IOS route-map on the ingress interface, then SD-WAN service rules (forwarded traffic only)
-    const st=!vrf&&inIf?steer(c,cur,inIf,{src:pkt.src||pkt0.src,dst:pkt.dst,proto:pkt.proto,dport:pkt.dport,sport:pkt.sport,dscp:(pkt as {dscp?:number}).dscp},(dv,o)=>c.tracks?.get(dv)?.get(String(o))?.up??false):undefined;
+    const st=!vrf&&inIf?steer(c,cur,inIf,{src:pkt.src||pkt0.src,dst:pkt.dst,proto:pkt.proto,dport:pkt.dport,sport:pkt.sport,dscp:(pkt as {dscp?:number}).dscp,bytes:pkt.size+28},(dv,o)=>c.tracks?.get(dv)?.get(String(o))?.up??false,true):undefined;
     if(st)rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst}: ${st.why}`,layers:{in:ipLines(pkt),out:ipLines(pkt)},headers:headers(pduOf(pkt)),action:'forward'});
     const r=st?.route??lookupRoute(c,cur,pkt.dst,pkt.src||pkt0.src,vrf);
     const pv=pkt.kind!=='IKE'?vpnFor(c,cur,pkt,r?own.find(i=>i.name===r.iface):undefined):undefined;
@@ -792,7 +792,9 @@ export function createNetRuntime():NetRuntimeX{
   // the server sees the (possibly NAT/hairpin-translated) source `me`; the client keeps sending from its own address, so every
   // later segment matches the same NAT/firewall session as the SYN
   const mine=(isHostDev(d)?hostAddressOf(d).ip:undefined)??syn.pkt.src;
-  const sv=syn.dev,me=syn.pkt.src,rsp=syn.pkt.sport??sport,back=(flags:string,lab?:string,l7?:{layer:string;fields:[string,string][]},len=0,mss?:number)=>tx(sv,dst,me,dport,rsp,flags,lab,l7,len,mss);
+  /* the server answers from its own address and port as the SYN reached it (after any VIP / port-forward / load-balancer DNAT); the
+     firewall's session translates the reply back to the public address */
+  const sv=syn.dev,me=syn.pkt.src,rsp=syn.pkt.sport??sport,sAddr=syn.pkt.dst||dst,sPort=syn.pkt.dport??dport,back=(flags:string,lab?:string,l7?:{layer:string;fields:[string,string][]},len=0,mss?:number)=>tx(sv,sAddr,me,sPort,rsp,flags,lab,l7,len,mss);
   const pubWeb=isInternetNode(c,sv)&&(req.app==='http'||req.app==='https')&&sameNet(dst,PUB_NET,PUB_MASK);
   if(!listening(sv,req.app)&&!pubWeb){back('RST, ACK');return done({ok:false,summary:`% Connection refused by remote host (${dst} port ${dport}/tcp closed — TCP RST)`});}
   const vtyAcl=sv.net?.vty?.acl;if((req.app==='ssh'||req.app==='telnet')&&vtyAcl&&sv.net?.acls?.[vtyAcl]&&!evalAcl(sv.net.acls[vtyAcl],{src:me,dst,proto:'tcp',dport}).permit){back('RST, ACK');return done({ok:false,summary:`% Connection refused by remote host (access-class ${vtyAcl} on the VTY lines)`});}
@@ -824,7 +826,7 @@ export function createNetRuntime():NetRuntimeX{
   return done(okF?{ok:true,summary:`FTP: logged in to ${dst} as ${req.user??'anonymous'}`,session:{device:sv.id,user:req.user??'anonymous'}}:{ok:false,summary:'530 Login incorrect.'});
  }
  return {
-  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,snoopStats,sdwanStatus,lbStatus,qosCounters,pppoeSessions,aaaLogin,mailSend,mailReceive,trackState,serialInfo,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
+  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,snoopStats,sdwanStatus,lbStatus,pbrCounters:(_b:Board,id:string)=>pbrCounters(id),qosCounters,pppoeSessions,aaaLogin,mailSend,mailReceive,trackState,serialInfo,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
   clearArp(id?:string){if(id)arps.delete(id);else arps.clear();},
   routes:(b,id)=>{ctxOf(b);return routesFor(b,id).map(r=>{const k=`${id}|${r.code}|${r.prefix}|${r.mask}|${r.nextHop??''}`;let t=routeSeen.get(k);if(t===undefined){t=clock;routeSeen.set(k,t);}return {...r,age:Math.floor((clock-t)/1000)};});},
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),

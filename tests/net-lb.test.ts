@@ -44,3 +44,14 @@ test('traffic model: flows to the VIP reach real servers (stable per flow, weigh
  const r=simulateTraffic(lab(),fl(10));assert.ok(r.flows.every(f=>f.ok),r.flows.map(f=>f.reason).join('|'));const to=r.flows.map(f=>f.path.at(-1)!.device);assert.ok(to.includes('w1')&&to.includes('w2'),to.join(','));
  assert.ok(r.flows[0].path.some(h=>/virtual server WEB: 203\.0\.113\.10:80 → 10\.10\.10\.1[12]:80/.test(h.steer??'')));
  const down=simulateTraffic(lab(WEB,{services:{http:{enabled:false}}} as never),fl(6));assert.ok(down.flows.every(f=>f.path.at(-1)!.device==='w2'));});
+
+test('stateful zones: the DNAT\'d (VIP / load-balanced) connection opens a session, so the server\'s SYN-ACK into a stateful DMZ zone passes; a VIP extip that is not the interface address answers ARP',()=>{
+ const dmz={'ZONE-dmz':{type:'extended',stateful:true,rules:[{seq:10,action:'deny',src:'any',dst:'any'}]}};
+ const b=lab();const f=b.devices.find(d=>d.id==='fgt')!;f.net={...f.net,acls:dmz as never};f.net.ifaces!.Cu2={...f.net.ifaces!.Cu2,aclIn:'ZONE-dmz'} as never;
+ const r=createNetRuntime().request(b,'c1',{app:'http',target:'203.0.113.10'});assert.ok(r.app.ok,r.output.join(' | '));
+ // a server-initiated connection is still denied by the zone (no session)
+ assert.equal(createNetRuntime().request(b,'w1',{app:'http',target:'198.51.100.10'}).app.ok,false);
+ // port-forward VIP on a secondary public address
+ const pf=lab();const g=pf.devices.find(d=>d.id==='fgt')!;g.net={...g.net,nat:{forwards:[{proto:'tcp',outsidePort:80,inside:'10.10.10.12',insidePort:80,outside:'203.0.113.20'}]}};
+ g.net.ifaces!.Cu1={...g.net.ifaces!.Cu1,nat:'outside'} as never;g.net.ifaces!.Cu2={...g.net.ifaces!.Cu2,nat:'inside'} as never;
+ const p=createNetRuntime().request(pf,'c2',{app:'http',target:'203.0.113.20'});assert.ok(p.app.ok,p.output.join(' | '));assert.ok(p.events.some(e=>/ARP reply: 203\.0\.113\.20 is at/.test(e.summary)));});

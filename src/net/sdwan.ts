@@ -14,7 +14,7 @@ import {isIp,sameNet,maskLen} from './ip.ts';
 import {evalAcl} from './features.ts';
 import {tunnelFor} from './traffic.ts';
 
-export type SteerPkt={src:string;dst:string;proto?:'tcp'|'udp'|'icmp';dport?:number;sport?:number;dscp?:number;app?:string};
+export type SteerPkt={/** packet size (bytes) for policy-match counters */bytes?:number;src:string;dst:string;proto?:'tcp'|'udp'|'icmp';dport?:number;sport?:number;dscp?:number;app?:string};
 export type MemberHealth={member:number;iface:string;alive:boolean;latencyMs:number;jitterMs:number;lossPct:number;detail:string};
 export type CheckResult={name:string;server:string;members:(MemberHealth&{sla:{id:number;pass:boolean}[]})[]};
 export type Steer={route:RouteEntry;why:string;rule?:string;member?:number};
@@ -114,12 +114,16 @@ export function sdwanSteer(c:Ctx,d:Device,p:SteerPkt):Steer|undefined{const sw=d
  return routeFor(pick,`SD-WAN ${rn}: ${why}`,rn);}
 
 /** IOS policy-based routing on the ingress interface: the first matching route-map entry sets the next hop. */
-export function pbrSteer(c:Ctx,d:Device,inIf:L3If|undefined,p:SteerPkt,trackUp:(dev:string,obj:number)=>boolean):Steer|undefined{
+/** `show route-map` policy-match counters (packets / bytes per entry), counted by the packet engine only */
+const PBR_HITS=new Map<string,{packets:number;bytes:number}>();
+export function pbrCounters(devId:string):{map:string;seq:number;packets:number;bytes:number}[]{return [...PBR_HITS].filter(([k])=>k.startsWith(devId+'|')).map(([k,v])=>{const [,map,seq]=k.split('|');return {map,seq:Number(seq),...v};});}
+export function pbrSteer(c:Ctx,d:Device,inIf:L3If|undefined,p:SteerPkt,trackUp:(dev:string,obj:number)=>boolean,count=false):Steer|undefined{
  const name=inIf?.port?(d.net?.ifaces?.[inIf.port] as {policyRouteMap?:string}|undefined)?.policyRouteMap:inIf?.kind==='svi'?(d.net?.svis?.[String(inIf.vlan)] as {policyRouteMap?:string}|undefined)?.policyRouteMap:undefined;
  if(!name)return;const rm=d.net?.routeMaps?.[name];if(!rm)return;
  for(const e of [...rm].sort((a,b)=>a.seq-b.seq)){
   const hit=!e.matchAcl?.length||e.matchAcl.some(a=>{const acl=d.net?.acls?.[a];return !!acl&&evalAcl(acl,{src:p.src,dst:p.dst,proto:p.proto??'icmp',dport:p.dport}).permit;});
-  if(!hit)continue;if(e.action==='deny')return; /* deny entry: normal routing */
+  if(!hit)continue;if(count){const k=`${d.id}|${name}|${e.seq}`,v=PBR_HITS.get(k)??{packets:0,bytes:0};v.packets++;v.bytes+=p.bytes??0;PBR_HITS.set(k,v);}
+  if(e.action==='deny')return; /* deny entry: normal routing */
   const own=c.ifs.get(d.id)??[];
   for(const nh of e.setNextHop??[]){if(nh.track!==undefined&&!trackUp(d.id,nh.track))continue;const i=own.find(x=>x.up&&x.ip&&x.mask&&sameNet(nh.ip,x.ip,x.mask));if(!i)continue;
    return {route:{code:'S',prefix:p.dst,mask:'255.255.255.255',nextHop:nh.ip,iface:i.name,ad:1,metric:0},why:`policy route-map ${name} seq ${e.seq}: next hop ${nh.ip}${nh.track!==undefined?` (track ${nh.track} up)`:''}`};}
@@ -129,9 +133,9 @@ export function pbrSteer(c:Ctx,d:Device,inIf:L3If|undefined,p:SteerPkt,trackUp:(
  return;}
 
 /** The forwarding decision both engines ask first: PBR on the ingress interface, then SD-WAN rules. */
-export function steer(c:Ctx,d:Device,inIf:L3If|undefined,p:SteerPkt,trackUp:(dev:string,obj:number)=>boolean):Steer|undefined{
+export function steer(c:Ctx,d:Device,inIf:L3If|undefined,p:SteerPkt,trackUp:(dev:string,obj:number)=>boolean,count=false):Steer|undefined{
  if(!inIf)return undefined; /* forwarded traffic only (locally originated packets follow the routing table) */
- return pbrSteer(c,d,inIf,p,trackUp)??sdwanSteer(c,d,p);}
+ return pbrSteer(c,d,inIf,p,trackUp,count)??sdwanSteer(c,d,p);}
 
 /** Traffic-model choice of a virtual server's real server (the packet engine keeps per-connection state; flows use a stable
     hash per flow, weights respected): healthy = reachable from the firewall and, for a tcp/http monitor, the service on. */

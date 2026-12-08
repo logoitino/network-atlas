@@ -57,7 +57,9 @@ export function planSdwanBranch(req:PlanRequest):Draft{
  coreNet.svis={'10':{ip:HQ.gw,mask:HQ.mask,description:'HQ users'},'20':{ip:HQ_SRV.gw,mask:HQ_SRV.mask,description:'HQ servers'}};
  coreNet.loopbacks={'0':{ip:'10.255.0.1',mask:'255.255.255.255',description:'hub router-id / SLA target'}};
  addRoute(k,core,'0.0.0.0','0.0.0.0',inside.aIp);
- for(const [i,net] of [HQ,HQ_SRV].entries())addRoute(k,hqFw,net.network,net.mask,inside.zIp,{ad:i===0?undefined:undefined});
+ for(const net of [HQ,HQ_SRV])addRoute(k,hqFw,net.network,net.mask,inside.zIp);
+ // the SLA target: every spoke probes the core loopback through its primary overlay, so the hub has to route it back
+ addRoute(k,hqFw,'10.255.0.1','255.255.255.255',inside.zIp);
  const srv=[1,2].map(n=>{
   const id=k.add('server',`HQ-SRV-${n}`,1100+n*120,500,{...mk(SRV),rack:rackHq,vlan:20,net:{host:{mode:'static',ip:HQ_SRV.host(9+n),mask:HQ_SRV.mask,gateway:HQ_SRV.gw},services:{dns:{enabled:n===1,records:[{name:'app.hq.lab',type:'A',value:HQ_SRV.host(10)}]},http:{enabled:true}}}});
   const l=k.link(id,core,['cat6-ethernet','om4-lc-lc'],{conA:['RJ45','SFP28'],conZ:['RJ45','SFP28','SFP+']});k.access(core,l.pz,20);return id;});

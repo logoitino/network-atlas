@@ -36,6 +36,13 @@ test('catalog names: StackPort, VC ports, BMC/LOM/OCP, PoE In, NIC1, SW/PC, WAN,
  assert.equal(portDisplayName(d('switch','c9300-48p'),'Cu1','label'),'Gi1/0/1');
 });
 
+test("'label' = the printed short name as one token (CX8-1, NIC1, Gi1/0/1, eno1); patch panels 01…; collision-free per device across the catalog",()=>{
+ const tray={...make('server',0),id:'t',modelKey:'gb300-compute-tray'} as Device,pc={...make('workstation',0),id:'p',modelKey:'optiplex-7010t'} as Device;
+ assert.deepEqual(['Fo1','Fo2','Fo5','Cu1'].map(p=>portDisplayName(tray,p,'label')),['CX8-1','CX8-2','DPU-p0','BMC']);assert.equal(portDisplayName(pc,'Cu1','label'),'NIC1');
+ const col:string[]=[];for(const d of catalog()){if(d.kind==='patch')continue;const seen=new Map<string,string>();for(const p of new Set([...allPortIds(d),...servicePorts(d).map(s=>s.port)])){const t=portDisplayName(d,p,'label');if(seen.has(t))col.push(`${d.id}: ${seen.get(t)} and ${p} both "${t}"`);else seen.set(t,p);}}
+ assert.deepEqual(col,[]);
+});
+
 test('messages and cable tags use display names: cableEndLabels, cable-compatibility reasons, service-cord reasons',()=>{
  const sw={...make('switch',0),id:'sw',name:'SW1'} as Device,pc={...make('workstation',1),id:'pc',name:'PC1'} as Device;
  const c:Cable={id:'c',a:{device:'sw',port:'Cu1'},b:{device:'pc',port:'Cu1'},media:'copper',type:'cat6-ethernet'};
