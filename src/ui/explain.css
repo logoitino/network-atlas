@@ -13,3 +13,9 @@
 .ex-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.ex-actions .primary{background:#0b7a5a!important;color:#fff!important;border-color:#0b7a5a!important}
 .ex-more summary{cursor:pointer;color:#5b6b73}
 @media (prefers-reduced-motion:reduce){.explain-hot,.explain-card{animation:none}}
+.led-tip{position:fixed;z-index:120;width:280px;display:grid;gap:3px;padding:8px 10px;background:#fff;color:#14232b;border:1px solid #cfd9de;border-radius:10px;box-shadow:0 10px 26px rgba(15,30,38,.22);font:var(--fs-sm,12px)/1.45 system-ui,sans-serif;pointer-events:auto;animation:ex-in var(--atlas-dur-hover,120ms) var(--atlas-ease-out,ease-out)}
+.led-tip>b{font-size:var(--fs-xs,11px);text-transform:uppercase;letter-spacing:.04em;color:#5b6b73}
+.led-tip .lt-title{font-weight:650;display:flex;align-items:center;gap:6px}.led-tip .lt-live,.ex-live{color:#9a3412}
+.led-tip button{justify-self:start;min-height:24px;padding:0 8px;font-size:var(--fs-xs,11px)}
+.lt-dot{display:inline-block;width:10px;height:10px;border-radius:999px;box-shadow:0 0 0 1px rgba(0,0,0,.2) inset}
+.ex-led{display:flex;align-items:center;gap:6px;margin:2px 0;font-weight:600}

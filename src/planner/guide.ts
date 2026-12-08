@@ -227,16 +227,22 @@ function deviceConfig(d:Device):Phased|undefined{
  if(f==='ftd')return {pre:['show version','configure network ipv4 manual 192.168.45.45 255.255.255.0 192.168.45.1','system support diagnostic-cli','enable',''],phases:ftdLines(d),enter:['configure terminal'],leave:['end'],save:['write memory'],verify:{base:'show running-config',l3:'show route',services:'show running-config',save:'show running-config'}};
  if(f==='junos'){const all=junosSet(d);
   const isBase=(l:string)=>/^set system/.test(l)&&!/^set system services/.test(l);
-  const isL2=(l:string)=>/^set (vlans|interfaces \S+ unit 0 family ethernet-switching|protocols (rstp|mstp|vstp|lldp))/.test(l);
+  // link aggregation is layer 2 too, and it has to exist before the ae trunk that uses it: the chassis device count,
+  // each member's `802.3ad aeN` and the bundle's LACP mode go ahead of `set interfaces aeN unit 0 family ethernet-switching`
+  const isLag=(l:string)=>/^set (chassis aggregated-devices|interfaces \S+ ether-options 802\.3ad |interfaces ae\d+ aggregated-ether-options)/.test(l);
+  const isL2=(l:string)=>isLag(l)||/^set (vlans|interfaces \S+ unit 0 family ethernet-switching|protocols (rstp|mstp|vstp|lldp))/.test(l);
   const isSvc=(l:string)=>/^set (system services|access|forwarding-options|snmp|event-options)/.test(l);
   // VLANs first: `set protocols vstp vlan <name> …` names a VLAN the switch has to know about already.
   // Everything that matches no bucket falls to layer 3 — an unlisted `set` line would otherwise be dropped silently.
-  // `set protocols vstp vlan X` needs a VLAN the switch knows: a named one the guide just created, or the id. VLAN 1
-  // has no name in the database (the rendering calls it "vlan1"), and committing that name fails — type the id.
+  // Junos has no implicit VLAN 1: a VSTP line for a VLAN the switch does not define names nothing (the rendering calls
+  // it "vlan1"), and this lab's commit check then refuses every later commit. Type VSTP only for VLANs the guide creates.
   const named=new Set(Object.values(d.net?.vlans??{}));
-  const vstpFix=(l:string)=>l.replace(/^(set protocols vstp vlan )vlan(\d+)( )/,(m,head:string,id:string,tail:string)=>named.has(`vlan${id}`)?m:`${head}${id}${tail}`);
-  const l2=all.filter(isL2).map(vstpFix),l2Ordered=[...l2.filter(l=>/^set vlans/.test(l)),...l2.filter(l=>!/^set vlans/.test(l))];
-  return {pre:[],phases:{base:all.filter(isBase),l2:l2Ordered,l3:all.filter(l=>!isBase(l)&&!isL2(l)&&!isSvc(l)),services:all.filter(isSvc)},enter:['configure'],leave:['commit','exit'],save:[],verify:{l3:'show interfaces terse',save:'show system commit'}};}
+  const vstpOk=(l:string)=>{const m=/^set protocols vstp vlan (\S+) /.exec(l);return !m||named.has(m[1]);};
+  const l2=all.filter(isL2).filter(vstpOk);
+  const l2Ordered=[...l2.filter(l=>/^set vlans/.test(l)),...l2.filter(isLag),...l2.filter(l=>!/^set vlans/.test(l)&&!isLag(l))];
+  // the management instance has its own step (out-of-band management, typed after `set system management-instance`)
+  const isOob=(l:string)=>/^set routing-instances mgmt_junos /.test(l);
+  return {pre:[],phases:{base:all.filter(isBase),l2:l2Ordered,l3:all.filter(l=>!isBase(l)&&!isL2(l)&&!isSvc(l)&&!isOob(l)),services:all.filter(isSvc)},enter:['configure'],leave:['commit','exit'],save:[],verify:{l3:'show interfaces terse',save:'show system commit'}};}
  if(f==='fortios'){const bl=[...fosBlocks(cfgText(d)),...fosPublishBlocks(d)];return {pre:[],phases:{base:bl.filter(x=>/^config system (global|admin)/.test(x[0])).flat(),l2:[],l3:bl.filter(x=>/^config (system interface|router)/.test(x[0])).flat(),services:bl.filter(x=>!/^config (system (global|admin|interface)|router)/.test(x[0])).flat()},enter:[],leave:[],save:[],verify:{l3:'get router info routing-table all',services:'show firewall policy',save:'get system status'}};}
  if(f==='panos'){const all=[...treeToSet(cfgText(d)),...panosPublishLines(d)];
   return {pre:[],phases:{base:all.filter(l=>/^set deviceconfig/.test(l)),l2:[],l3:all.filter(l=>/^set (network|zone)/.test(l)),services:all.filter(l=>!/^set (deviceconfig|network|zone)/.test(l))},enter:['configure'],leave:['commit','exit'],save:[],verify:{l3:'show routing route',services:'show running security-policy',save:'show jobs all'}};}

@@ -46,6 +46,26 @@ def main():
         r0.click(); pg.wait_for_timeout(700); expect(pg.locator('.hl-ring')).to_have_count(1)
         r0.get_by_role('button', name=re.compile('^Explain')).click(); expect(pg.get_by_role('dialog', name='Explain this')).to_be_visible()
         pg.screenshot(path=str(ART / 'atlas-v43-events-explain.png'))
+        # LEDs: "This light means…" on hover (2D faceplate), full card on Alt+E, and from 3D via the atlas-led event
+        pg.keyboard.press('Escape'); pg.locator('.bottom-dock button[aria-label^="Close"]').first.click() if pg.locator('.bottom-dock button[aria-label^="Close"]').count() else None
+        r = pg.evaluate("""(()=>{for(const e of document.querySelectorAll('[data-led^="led:"],[data-led^="port:"]')){const r=e.getBoundingClientRect();if(r.width<1||r.left<300||r.right>1000||r.top<150||r.bottom>650)continue;const x=r.left+r.width/2,y=r.top+r.height/2;if(document.elementFromPoint(x,y)?.closest('[data-led]')!==e)continue;return {x,y,led:e.getAttribute('data-led')}}return null})()""")
+        assert r, 'a visible faceplate LED'
+        pg.mouse.move(r['x'], r['y']); tip = pg.get_by_role('tooltip').filter(has_text='This light means'); expect(tip).to_be_visible()
+        expect(tip.locator('.lt-title')).not_to_be_empty()
+        pg.keyboard.press('Alt+e'); led_card = pg.get_by_role('dialog', name='Explain this'); expect(led_card).to_be_visible(); expect(led_card.locator('.ex-led')).to_be_visible(); expect(led_card.locator('.ex-meaning')).not_to_be_empty()
+        pg.screenshot(path=str(ART / 'atlas-v43-led-explain.png')); pg.keyboard.press('Escape')
+        L.view('3d'); pg.wait_for_timeout(2000)
+        pg.evaluate(f"window.dispatchEvent(new CustomEvent('atlas-led',{{detail:{{led:'led:SYST',device:'{sw['id']}',look:'solid green',x:700,y:400}}}}))"); pg.wait_for_timeout(200)
+        expect(pg.get_by_role('tooltip').filter(has_text='This light means')).to_contain_text('SYST')
+        pg.evaluate("window.dispatchEvent(new CustomEvent('atlas-led',{detail:null}))"); pg.wait_for_timeout(150); expect(pg.locator('.led-tip')).to_have_count(0)
+        # 3D: the shared multi-selection shows the selection bar (count, bench hint), Delete removes, Esc clears
+        L.view('2d'); pg.wait_for_timeout(600); pg.keyboard.press('Control+a'); pg.wait_for_timeout(200); L.view('3d'); pg.wait_for_timeout(1500)
+        bar = pg.get_by_role('toolbar', name='Arrange selection'); expect(bar).to_be_visible(); expect(bar).to_contain_text('bench')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(200); expect(bar).to_have_count(0); L.view('2d'); pg.wait_for_timeout(500)
+        n0 = len(L.board()['devices']); pg.keyboard.press('Control+a'); pg.wait_for_timeout(200); L.view('3d'); pg.wait_for_timeout(1500); expect(bar).to_be_visible()
+        pg.locator('canvas').first.click(position={'x': 5, 'y': 5}) if False else None
+        pg.keyboard.press('Delete'); pg.wait_for_timeout(500); assert len(L.board()['devices']) < n0, '3D Delete removes the selection'
+        pg.keyboard.press('Control+z'); pg.wait_for_timeout(500); assert len(L.board()['devices']) == n0, 'undo restores'; L.view('2d'); pg.wait_for_timeout(500)
         # v41 QA P2 (1280×720): live-management port strip + quick commands keep their height; inspector tabs wrap inside the panel
         p2 = b.new_page(viewport={'width': 1280, 'height': 720}); L2 = Lab(p2); p2.set_default_timeout(8000); L2.load('Dual ISP · HSRP · EtherChannel campus'); p2.wait_for_timeout(700)
         a1 = next(d for d in L2.board()['devices'] if d['name'] == 'A-SW1'); p2.locator(f'[data-device="{a1["id"]}"]').first.click(button='right'); p2.wait_for_timeout(300)
@@ -55,7 +75,7 @@ def main():
         p2.close()
         assert not L.errors, L.errors
         b.close()
-    print('Explain this + Events: console hover ? → card (severity, meaning, next commands), Alt+E, Events view (engine events, severity filter, click → map ring, Explain): passed')
+    print('Explain this + Events: console hover ? → card (severity, meaning, next commands), Alt+E, Events view (engine events, severity filter, click → map ring, Explain), LED This light means (2D hover, Alt+E card, 3D event), 3D selection bar + Esc/Delete/undo, 1280 live strips: passed')
 
 if __name__ == '__main__':
     main()

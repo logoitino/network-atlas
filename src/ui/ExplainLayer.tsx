@@ -6,7 +6,9 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {Board,Device} from '../board';
 import {explainLine,type Explained} from '../cli/messages';
-import {explainAny,explainLed} from '../learn/explain';
+import {explainAny} from '../learn/explain';
+import {ledMeaning,type LedMeaning} from '../ledMeaning';
+import type {NetRuntime} from '../net/types';
 import type {LearnerLevel} from '../learn/levels';
 import './explain.css';
 
@@ -14,7 +16,8 @@ import './explain.css';
 const TARGETS=['.cli-log-wrap .hl-line','pre[role=log]','.ev-list tbody tr','.srv-syslog tbody tr','.hud-status','.notice','.teach-toast','.toast','.pc-chip','.pc-reason',
  '[data-led]','.map-card-status','.g2-result','.ck-fault h4','.ck-summary','.port-chip','.status-chip','.live-status','[data-explain]'].join(',');
 const SEV_NAME=['emergency','alert','critical','error','warning','notice','informational','debug'];
-type Card={text:string;device?:Device;x:number;y:number;w:number;h:number;ex?:Explained;any?:ReturnType<typeof explainAny>};
+type Card={text:string;device?:Device;x:number;y:number;w:number;h:number;ex?:Explained;any?:ReturnType<typeof explainAny>;led?:LedMeaning};
+type LedHot={led:string;device:string;look?:string;r:DOMRect;m?:LedMeaning};
 
 /** The text of the line under the pointer inside a plain <pre> (host shells print one block). */
 function lineAt(pre:Element,x:number,y:number):string|undefined{
@@ -31,39 +34,63 @@ function explain(text:string,d:Device|undefined,level:LearnerLevel){let ex:Expla
 
 /** Open the Explain card from anywhere (an Explain button, a menu): the text, its device and the element to anchor on. */
 export function requestExplain(text:string,device?:string,anchor?:Element){if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('atlas:explain',{detail:{text,device,anchor}}));}
-export function ExplainLayer({board,level,deviceOf,onType,onFix,onWhy}:{board:Board;level:LearnerLevel;
+export function ExplainLayer({board,rt,level,deviceOf,onType,onFix,onWhy}:{board:Board;rt?:NetRuntime;level:LearnerLevel;
  /** which device a line belongs to: data-explain-device on an ancestor, else the selected device */deviceOf:(el:Element)=>string|undefined;
  onType:(device:string,lines:string[])=>void;onFix?:(device:string,lines:string[])=>void;onWhy?:(topic:string)=>void}){
  const [hot,setHot]=useState<{el:Element;r:DOMRect;x:number;y:number}|null>(null),[card,setCard]=useState<Card|null>(null),btn=useRef<HTMLButtonElement>(null),cardRef=useRef<HTMLDivElement>(null);
  const devFor=(el:Element)=>{const id=el.closest('[data-explain-device]')?.getAttribute('data-explain-device')??deviceOf(el);return id?board.devices.find(d=>d.id===id):undefined;};
  const open=(el:Element,x:number,y:number,textOverride?:string)=>{
-  /* LEDs (hardware marks them data-led=<id> data-led-look=<steady green|blinking amber|…>): "This light means…" */
-  const led=el.closest('[data-led]');if(led&&!textOverride){const id=led.getAttribute('data-led')!,look=led.getAttribute('data-led-look')??'';let any;try{any=explainLed(id,look,level);}catch{any=undefined;}const r=led.getBoundingClientRect();setCard({text:`${id.replace(/^led:/,'')} LED · ${look||'see the faceplate'}`,device:devFor(led),x:r.left,y:r.top,w:r.width,h:r.height,...(any?{any}:{})});return;}
+  const led=el.closest('[data-led]');if(led&&!textOverride){const h=ledFrom(led);if(h){openLed(h);return;}}
   const text=textOverride??textOf(el,x,y);if(!text)return;const d=devFor(el);const r=el.getBoundingClientRect();setCard({text,device:d,x:r.left,y:r.top,w:r.width,h:r.height,...explain(text,d,level)});};
  useEffect(()=>{
-  const over=(e:PointerEvent)=>{const t=e.target as Element|null;if(!t||t.closest('.explain-card,.explain-hot'))return;const el=t.closest(TARGETS);if(!el){setHot(h=>h&&!btn.current?.matches(':hover')?null:h);return;}
+  const over=(e:PointerEvent)=>{const t=e.target as Element|null;if(!t||t.closest('.explain-card,.explain-hot,.led-tip'))return;
+   const le=t.closest('[data-led]');if(le&&le.tagName!=='CANVAS'){const h=ledFrom(le);if(h){window.clearTimeout(ledOff.current);setLedHot(h);setHot(null);return;}}else if(!(t.tagName==='CANVAS')){window.clearTimeout(ledOff.current);ledOff.current=window.setTimeout(()=>setLedHot(h=>h&&h.r.width!==2&&!document.querySelector('.led-tip:hover')?null:h),260);}
+   const el=t.closest(TARGETS);if(!el){setHot(h=>h&&!btn.current?.matches(':hover')?null:h);return;}
    const r=el.matches('pre[role=log]')?(()=>{const ln=lineAt(el,e.clientX,e.clientY);if(!ln)return undefined;const pr=el.getBoundingClientRect();return new DOMRect(pr.left,e.clientY-9,pr.width,18);})():el.getBoundingClientRect();
    if(!r)return;setHot({el,r,x:e.clientX,y:e.clientY});};
   const key=(e:KeyboardEvent)=>{if(e.key==='Escape'&&card){e.stopPropagation();setCard(null);return;}
+   if(e.altKey&&(e.key==='e'||e.key==='E')&&ledHot){e.preventDefault();openLed(ledHot);return;}
    if(e.altKey&&(e.key==='e'||e.key==='E')){const sel=window.getSelection()?.toString().trim();const el=(sel&&window.getSelection()?.anchorNode?.parentElement)||hot?.el||(document.activeElement as Element|null)?.closest?.(TARGETS);
     if(el){e.preventDefault();open(el as Element,hot?.x??0,hot?.y??0,sel||undefined);}}};
   const focus=(e:FocusEvent)=>{const el=(e.target as Element|null)?.closest?.(TARGETS);if(el){const r=el.getBoundingClientRect();setHot({el,r,x:r.left+4,y:r.top+4});}};
   const req=(e:Event)=>{const d=(e as CustomEvent<{text:string;device?:string;anchor?:Element}>).detail;if(!d?.text)return;const dev=d.device?board.devices.find(x=>x.id===d.device):undefined;const r=d.anchor?.getBoundingClientRect()??new DOMRect(innerWidth/2-200,innerHeight/3,400,0);setCard({text:d.text,device:dev,x:r.left,y:r.top,w:r.width,h:r.height,...explain(d.text,dev,level)});};
   window.addEventListener('atlas:explain',req);
+  const click=(e:MouseEvent)=>{const le=(e.target as Element|null)?.closest?.('[data-led]');if(!le||!e.altKey)return;const h=le.tagName==='CANVAS'?ledHot:ledFrom(le);if(h){e.preventDefault();e.stopPropagation();openLed(h);}};
+  window.addEventListener('click',click,true);
   const down=(e:PointerEvent)=>{if(card&&!cardRef.current?.contains(e.target as Node)&&!btn.current?.contains(e.target as Node))setCard(null);};
   window.addEventListener('pointerover',over,true);window.addEventListener('keydown',key,true);window.addEventListener('focusin',focus,true);window.addEventListener('pointerdown',down,true);
-  return()=>{window.removeEventListener('pointerover',over,true);window.removeEventListener('keydown',key,true);window.removeEventListener('focusin',focus,true);window.removeEventListener('pointerdown',down,true);window.removeEventListener('atlas:explain',req);};});
+  return()=>{window.removeEventListener('pointerover',over,true);window.removeEventListener('keydown',key,true);window.removeEventListener('focusin',focus,true);window.removeEventListener('pointerdown',down,true);window.removeEventListener('atlas:explain',req);window.removeEventListener('click',click,true);};});
  const [pos,setPos]=useState<{left:number;top:number}|null>(null);
+ /* "This light means…": hovering an LED (2D faceplate, rack, port card, 360 — data-led attributes — or 3D via the atlas-led
+    event) shows hardware's ledMeaning at once; click / Alt+E opens the full card (causes, what to check, live reason) */
+ const [ledHot,setLedHot]=useState<LedHot|null>(null);const ledOff=useRef(0);
+ const meaningOf=(led:string,device:string,look?:string)=>{try{return ledMeaning(board,device,led,level,look||undefined,rt as never);}catch{return undefined;}};
+ const ledFrom=(el:Element):LedHot|undefined=>{const led=el.getAttribute('data-led'),dev=el.getAttribute('data-led-device')??el.closest('[data-explain-device]')?.getAttribute('data-explain-device')??el.closest('[data-device]')?.getAttribute('data-device')??deviceOf(el);
+  if(!led||!dev)return;const look=el.getAttribute('data-led-look')??undefined;return {led,device:dev,look,r:el.getBoundingClientRect(),m:meaningOf(led,dev,look)};};
+ const openLed=(h:LedHot)=>{const m=h.m??meaningOf(h.led,h.device,h.look);const d=board.devices.find(x=>x.id===h.device);setLedHot(null);
+  setCard({text:m?`${m.title} · ${m.look}`:`${h.led.replace(/^(led|port):/,'')} LED · ${h.look||'see the faceplate'}`,device:d,x:h.r.left,y:h.r.top,w:h.r.width,h:h.r.height,...(m?{led:m}:{})});};
+ useEffect(()=>{const f=(e:Event)=>{const d=(e as CustomEvent<{led:string;device:string;look?:string;x:number;y:number}|null>).detail;
+   if(!d){setLedHot(h=>h&&h.r.width===2?null:h);return;}setLedHot({led:d.led,device:d.device,look:d.look,r:new DOMRect(d.x-1,d.y-1,2,2),m:meaningOf(d.led,d.device,d.look)});};
+  window.addEventListener('atlas-led',f);return()=>window.removeEventListener('atlas-led',f);});
  useLayoutEffect(()=>{if(!card||!cardRef.current){setPos(null);return;}const cw=cardRef.current.offsetWidth,ch=cardRef.current.offsetHeight,W=innerWidth,H=innerHeight;
   let top=card.y+card.h+8;if(top+ch>H-8)top=Math.max(8,card.y-ch-8);const left=Math.max(8,Math.min(W-cw-8,card.x+card.w-cw));setPos({left,top});},[card]);
  const sev=card?.ex?card.ex.severity:undefined;
  return <>
   {hot&&!card&&<button ref={btn} type="button" className="explain-hot" aria-label="Explain this" title="Explain this (Alt+E)" style={{left:Math.min(innerWidth-30,hot.r.right-24),top:hot.r.top+Math.max(0,hot.r.height/2-11)}}
    onClick={()=>open(hot.el,hot.x,hot.y)}>?</button>}
+  {ledHot&&!card&&<div className="led-tip" role="tooltip" style={{left:Math.max(8,Math.min(innerWidth-300,ledHot.r.left+ledHot.r.width/2-140)),top:ledHot.r.top>140?ledHot.r.top-8:ledHot.r.bottom+8,transform:ledHot.r.top>140?'translateY(-100%)':'none'}}>
+   <b>This light means…</b>{ledHot.m?<><span className="lt-title"><i className="lt-dot" style={{background:ledHot.m.colour==='off'?'#9aa7ad':ledHot.m.colour}}/>{ledHot.m.title} — {ledHot.m.look}</span><span>{ledHot.m.meaning}</span>{ledHot.m.live&&<span className="lt-live">Now: {ledHot.m.live}</span>}</>:<span>{ledHot.look||'—'}</span>}
+   <button type="button" onClick={()=>openLed(ledHot)}>More (Alt+E)</button></div>}
   {card&&<div ref={cardRef} className="explain-card" role="dialog" aria-label="Explain this" style={pos?{left:pos.left,top:pos.top}:{left:-9999,top:0}}>
    <header><strong>{card.ex?.title??card.any?.title??'What this means'}</strong>{sev!==undefined&&<span className={`ex-sev s${sev}`} title={`RFC 5424 severity ${sev}`}>{sev} · {card.ex?.severityName??SEV_NAME[sev]}</span>}<button type="button" aria-label="Close" onClick={()=>setCard(null)}>×</button></header>
    <code className="ex-line">{card.text}</code>
-   {card.ex?<>
+   {card.led?<>
+     <p className="ex-led"><i className="lt-dot" style={{background:card.led.colour==='off'?'#9aa7ad':card.led.colour}}/>{card.led.look}{card.led.hz>0?` · ${card.led.hz} Hz`:''}</p>
+     <p className="ex-meaning">{card.led.meaning}</p>
+     {card.led.live&&<p className="ex-live"><b>Right now:</b> {card.led.live}</p>}
+     {card.led.causes.length>0&&<><h4>Likely causes</h4><ul>{card.led.causes.map((c,i)=><li key={i}>{c}</li>)}</ul></>}
+     {card.led.check.length>0&&<><h4>What to check</h4><ul className="ex-next">{card.led.check.map((c,i)=><li key={i}><code>{c}</code>{card.device&&/^(show|display|get|ip |ping|traceroute|net |nv |cli )/i.test(c)&&<button type="button" onClick={()=>onType(card.device!.id,[c])}>Type it</button>}</li>)}</ul></>}
+    </>:card.ex?<>
      <p className="ex-meaning">{level==='expert'?card.ex.expert:card.ex.beginner}</p>
      {level!=='expert'&&card.ex.expert!==card.ex.beginner&&<details className="ex-more"><summary>In engineer terms</summary><p>{card.ex.expert}</p></details>}
      {card.ex.causes.length>0&&<><h4>Likely causes</h4><ul>{card.ex.causes.map((c,i)=><li key={i}>{c}</li>)}</ul></>}

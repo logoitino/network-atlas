@@ -76,7 +76,6 @@ import {impairActive,impairLabel} from './ui/ImpairControl';
 import type {LinkImpair} from './net/types';
 import {designPackage} from './dc/package';
 import {DiagramView} from './diagram/DiagramView';
-import {ExplainLayer,requestExplain} from './ui/ExplainLayer';
 import {Academy} from './ui/Academy';
 import {emptyAcademy,levelOf,dueDrills,nextTicket,BADGES,LEVELS,type AcademyProgress} from './learn/academy';
 import {onCommand} from './ui/commandBus';
@@ -202,6 +201,7 @@ type MapNote=BoardNote;
 const NOTES_KEY='network-atlas-notes-v1';
 const loadNotes=():MapNote[]=>{try{const v=JSON.parse(localStorage.getItem(NOTES_KEY)||'[]');return Array.isArray(v)?v.filter(n=>n&&typeof n.id==='string'&&Number.isFinite(n.x)&&Number.isFinite(n.y)&&typeof n.text==='string').slice(0,200):[];}catch{return [];}};
 import {DeviceCard,PortCard,PanelPreview,libraryGroups,libraryItems,type LibraryItem,type MapFocus} from './MapCards';
+import {ExplainLayer,requestExplain} from './ui/ExplainLayer'; // v43: last — it pulls in ledMeaning, whose imports must not run before the CLI registry
 
 type Step='device'|'configure'|'stack'|'cables'|'test'|'inspect'|'guide';
 const workflow=[['device','Add'],['cables','Connect'],['configure','Configure'],['test','Verify']] as const;
@@ -825,9 +825,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    if(e.key==='Escape'){
     if(pendingCable){setPendingCable(null);setCablePt(null);note('Cable put back in the tray.');return;}
     {const top=panelStack.current[panelStack.current.length-1];const tg=e.target instanceof Element?e.target:null;if(top&&!(tg?.closest('input,textarea,select')&&!tg.closest('.path-host,.planner,.traffic-panel,.fail-lab,.osi-panel,.history-panel,.dnd-proc-host'))){panelClose.current.get(top)?.();panelStack.current=panelStack.current.slice(0,-1);return;}}
+    if(marquee||multi.length>1||selCables.length){setMarquee(null);setMulti([]);setSelCables([]);return;} // a group selection clears first (2D and 3D)
     if(focus){setFocus(null);setLiveOpen(false);return;}
     if(chassisOpen){setChassisOpen(false);return;}
-    if(marquee||multi.length||selCables.length){setMarquee(null);setMulti([]);setSelCables([]);return;}
+    if(multi.length){setMulti([]);return;}
     if(hover){dismissHoverNow();return;}
     if(connecting&&(wireStart.device||wireEnd.device)){setWireStart(noEnd());setWireEnd(noEnd());return;}
     // Escape inside the tools panel closes it and returns focus to its toggle (keyboard users are not stranded)
@@ -2217,6 +2218,15 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    <div className="as-actions"><button type="button" className="primary" onClick={()=>setLearnHost('academy')}>{a.runs.length?`Next ticket: ${nextTicket(a).title}`:'Start the Troubleshooting Academy'}</button>
     <button type="button" onClick={()=>setLearnHost('academy')}>Journal{a.journal.length?` (${a.journal.length})`:''} &amp; drills{due?` · ${due} due`:''}</button></div>
   </section>;})();
+ /* v42/v43: the selection bar — 2D map / rack / Diagram, and in 3D for hardware's box select (shared `multi`) */
+ const selBar=(threeD:boolean)=>((multi.length>1||selCables.length>0)&&(threeD||view==='network'||view==='dc')&&<div className={`align-bar sel-bar${threeD?' sel-bar-3d':''}`} role="toolbar" aria-label="Arrange selection">
+       <span className="sb-count"><b>{multi.length}</b> selected{selCables.length?<> <small>· {selCables.length} cable{selCables.length===1?'':'s'}</small></>:null}</span>
+       {multi.length>1&&<span className="sb-hint">{threeD?'Drag one on the bench to move all':'Drag one to move all'}</span>}
+       {!threeD&&view==='network'&&!diagramShown&&multi.length>1&&<span className="sb-group" role="group" aria-label="Align"><button onClick={()=>alignSelection('top')} title="Align tops">Align tops</button><button onClick={()=>alignSelection('middle')} title="Put on one row">Same row</button><button onClick={()=>alignSelection('left')} title="Align left edges">Align left</button><button onClick={()=>alignSelection('distribute')} title="Even spacing left to right">Distribute</button></span>}
+       {!threeD&&view==='network'&&!diagramShown&&multi.length>0&&<span className="sb-group" role="group" aria-label="Edit"><button onClick={()=>duplicateSelection(multi)} title="Duplicate (Ctrl+D)">Duplicate</button><button onClick={()=>copySelection(multi)} title="Copy (Ctrl+C)">Copy</button><button onClick={pasteClip} disabled={!clip.current} title="Paste (Ctrl+V)">Paste</button></span>}
+       <button className="sb-del" onClick={()=>removeSelection(multi,selCables)} title="Delete (Del / Backspace) — Undo with Ctrl+Z">Delete</button>
+       <button onClick={()=>{setMulti([]);setSelCables([]);}} aria-label="Clear selection" title="Clear selection (Esc)">×</button>
+      </div>);
  const ladderCard=view==='network'&&!chassisOpen&&!worldMode&&!careerOpen&&!howtoOpen&&!learnHost&&!typedHow&&!buildHow?<NextStepPill progress={progress as LearnProgress} onOpen={openLadderItem} onPath={()=>setLearnHost('path')}/>:null;
  const welcomeCard=welcome&&board.devices.length>0&&!chassisOpen&&level!=='expert'?(()=>{const ex=exState?findEx(exState.id):undefined;const pr=ex?progress.exercises[ex.id]:undefined;let rec:{exercise:string;reason:string}|undefined;try{rec=recommend(progress)[0];}catch{rec=undefined;}const recEx=rec?findEx(rec.exercise):undefined;
   return <WelcomeBack board={board} mem={welcome} exercise={ex&&!pr?.completedAt?{title:ex.title,done:Math.round((pr?.best??0)*ex.tasks.length),total:ex.tasks.length}:undefined} next={recEx&&!ex?{title:recEx.title,why:rec!.reason}:undefined}
@@ -2430,14 +2440,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        onPort={(device,port)=>inspectPort({device,port})}
        onLayout={(next,msg)=>{const nb={...board};if(next&&Object.keys(next).length)nb.diagramLayout=next;else delete nb.diagramLayout;update(nb,msg);}} note={note}/>}
       {show2D&&<ModeRibbon mode={simMode} t={simEvents[simCursor]?.time} cursor={simCursor} total={simEvents.length} playing={simPlaying} start={simStart.current} onOpen={()=>openDock('sim')} onPlay={()=>setSimPlaying(p=>!p)} onStep={()=>{setSimPlaying(false);setSimCursor(c=>Math.min(simEvents.length-1,c+1));}}/>}
-      {(multi.length>1||selCables.length>0)&&(view==='network'||view==='dc')&&<div className="align-bar sel-bar" role="toolbar" aria-label="Arrange selection">
-       <span className="sb-count"><b>{multi.length}</b> selected{selCables.length?<> <small>· {selCables.length} cable{selCables.length===1?'':'s'}</small></>:null}</span>
-       {multi.length>1&&<span className="sb-hint">Drag one to move all</span>}
-       {view==='network'&&!diagramShown&&multi.length>1&&<span className="sb-group" role="group" aria-label="Align"><button onClick={()=>alignSelection('top')} title="Align tops">Align tops</button><button onClick={()=>alignSelection('middle')} title="Put on one row">Same row</button><button onClick={()=>alignSelection('left')} title="Align left edges">Align left</button><button onClick={()=>alignSelection('distribute')} title="Even spacing left to right">Distribute</button></span>}
-       {view==='network'&&!diagramShown&&multi.length>0&&<span className="sb-group" role="group" aria-label="Edit"><button onClick={()=>duplicateSelection(multi)} title="Duplicate (Ctrl+D)">Duplicate</button><button onClick={()=>copySelection(multi)} title="Copy (Ctrl+C)">Copy</button><button onClick={pasteClip} disabled={!clip.current} title="Paste (Ctrl+V)">Paste</button></span>}
-       <button className="sb-del" onClick={()=>removeSelection(multi,selCables)} title="Delete (Del / Backspace) — Undo with Ctrl+Z">Delete</button>
-       <button onClick={()=>{setMulti([]);setSelCables([]);}} aria-label="Clear selection" title="Clear selection (Esc)">×</button>
-      </div>}
+      {selBar(false)}
       {(board=>(<svg
        className={`builder-diagram${lblCap>2.7?' phone-map':''}${panning?' is-panning':''}${pxPerUnit<2.76?' micro-off':''}${pxPerUnit<1.43?' brand-off':''}`}
        ref={diagram}
@@ -2742,6 +2745,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {trafficOpen&&!chassisOpen&&<TrafficPanel board={board} flows={flows} setFlows={setFlows} running={trafficOn} setRunning={on=>{setTrafficOn(on);note(on?'Traffic running: cables show load (green → red) and every port counter reflects it.':'Traffic stopped.');}} result={traffic} onClose={()=>setTrafficOpen(false)} onShowPath={c=>setHighlight(c)}/>}
     {inspectId&&at(board,inspectId)&&<InspectPanel board={board} device={at(board,inspectId)!} rt={rt} onClose={()=>setInspectId('')}/>}
     {!show2D&&!typedHow&&!buildHow?checkEl:null /* v41: Check stays open (and its path drawn) in 3D */}
+    {!show2D?selBar(true):null}
     {port3d&&(!show2D||chassisOpen||(view==='dc'&&dcFloor))&&!quietTips?(()=>{const hd=at(board,port3d.device),sec=canvasRef.current?.getBoundingClientRect();if(!hd||!sec||!ports(hd).includes(port3d.port))return null;
      return <div className="port3d-layer" aria-live="polite"><PortCardTip board={board} device={hd} port={port3d.port} rt={rt} anchor={{x:port3d.rect.x-sec.left,y:port3d.rect.y-sec.top,w:port3d.rect.w,h:port3d.rect.h}} bounds={{w:sec.width,h:sec.height}}/></div>;})():hoverSummary3d}
     {(!show2D||(view==='dc'&&!dcFloor&&three))&&!chassisOpen&&(pinCable||(cable3d&&!port3d&&!quietTips))?(()=>{const sec=canvasRef.current?.getBoundingClientRect();const c=pinCable??cable3d!;if(!sec||!board.cables.some(x=>x.id===c.id))return null;
@@ -2753,7 +2757,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       if(a.kind==='unplug'){setPinCable(null);setReplug(null);if(r.held&&cb?.type)setPendingCable({type:cb.type,from:r.held});}};
      return <div className="port3d-layer cable3d-layer"><CableCard board={board} cableId={c.id} mode={pinCable?'pinned':'tip'} point={pt} bounds={{w:sec.width,h:sec.height}} replugEnd={pinCable?replug:null} message={pinCable?cableMsg:undefined} onAction={onAct} onClose={()=>{setPinCable(null);setReplug(null);setCableMsg('');}}/></div>;})():null}
     {paletteOpen&&<CommandPalette items={paletteItems} onClose={()=>setPaletteOpen(false)}/>}
-    <ExplainLayer board={board} level={level} deviceOf={()=>focusDevice?.id??(pick||undefined)} onType={(d,l)=>guideTypeCli(d,l)}/> {/* v43: Explain this — consoles, Events, toasts, status chips, errors */}
+    <ExplainLayer board={board} rt={rt} level={level} deviceOf={()=>focusDevice?.id??(pick||undefined)} onType={(d,l)=>guideTypeCli(d,l)}/> {/* v43: Explain this — consoles, Events, toasts, status chips, errors */}
     {helpOpen&&<ShortcutsHelp context={diagramShown?'diagram':view==='dc'?(three||dcFloor?'3d':'dc'):net3d?'3d':'map'} onClose={()=>setHelpOpen(false)}/>}
     <Presence show={Boolean(plannerOpen&&!chassisOpen)}><PlannerPanel engine={engine} key={assistTab??'x'} initialTab={assistTab} board={board} rt={rt} progress={progress} onApply={(nb,m)=>update(nb,m)} onFocus={f=>exerciseFocus(f)} onRunCli={(dev,lines)=>runCommands({device:dev,lines})} onStartExercise={id=>{const ex=findEx(id);if(ex){setPlannerOpen(false);startExercise(ex);}}} onClose={()=>setPlannerOpen(false)} onAdd={(k,m)=>addDevice(k as Kind,undefined,m)} onAddSite={(plan,tier)=>{const kind=(tier==='data-center'||tier==='datacenter'?'datacenter':tier) as never;try{const r=importAsSiteDetailed(board,plan.board,kind);setPlannerOpen(false);update(r.board,`Added ${plan.title} to the world as a new site.${r.warnings?.length?' '+r.warnings.join(' '):''}`);onNavigate?.('world');}catch(e){note(`Could not add the site: ${(e as Error).message}`);}}} onBuild={plan=>{tidyNext.current=false;setPlannerOpen(false);setStep('test');replace(plan.board,`Built: ${plan.title}. ${plan.summary} Ctrl+Z (or File ▸ Restore previous workspace) brings back your previous workspace.`);if(plan.unconfigured&&plan.buildGuide?.length)setGuide({title:plan.title,steps:plan.buildGuide});setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),80);}}/></Presence>
     {diffFor&&at(board,diffFor)&&<ConfigDiffDialog device={at(board,diffFor)!} onClose={()=>setDiffFor('')} onSave={()=>{runCommands({device:diffFor,lines:['end','write memory']});setDiffFor('');}}/>}

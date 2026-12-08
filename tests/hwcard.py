@@ -73,8 +73,27 @@ with sync_playwright() as p:
  leds=pg.evaluate("()=>[...document.querySelectorAll('[data-led]')].map(e=>[e.dataset.led,e.dataset.ledLook,e.dataset.ledDevice||e.closest('[data-device]')?.dataset.device||''])")
  sysl=[l for l in leds if l[0].startswith('led:')];portl=[l for l in leds if l[0].startswith('port:')]
  assert len(sysl)>=4 and len(portl)>=20,(len(sysl),len(portl))
- assert all(l[1] in ('off','solid green','blinking green','solid amber','blinking amber','solid red','solid blue','blinking blue','solid white','blinking white') for l in leds),{l[1] for l in leds}
+ assert all(l[1] in ('off','solid green','blinking green','solid amber','blinking amber','solid red','solid blue','blinking blue','solid white','blinking white','blinking green/amber') for l in leds),{l[1] for l in leds}
  assert all(l[2] for l in leds),'every LED resolves its device'
+ # rendered colour + blink must match the look (and the table Hz): fill hue ↔ colour word, led-blink ⇔ blinking, duration = 1/Hz
+ rend=pg.evaluate('''()=>[...document.querySelectorAll('[data-led]')].map(e=>{const s=e.tagName==='g'?e.querySelector('circle,rect'):e;return [e.dataset.led,e.dataset.ledLook,Number(e.dataset.ledHz||0),s?.getAttribute('fill')||'',s?.classList.contains('led-blink')||false,(s?.style.animationDuration)||'']})''')
+ def hue(h):
+  h=h.lstrip('#');
+  if len(h)!=6:return '?'
+  r,g,b_=int(h[0:2],16),int(h[2:4],16),int(h[4:6],16)
+  if max(r,g,b_)<90:return 'off'
+  if min(r,g,b_)>200:return 'white'
+  if b_>r and b_>g:return 'blue'
+  if g>r and g>b_:return 'green'
+  if r>150 and g>110:return 'amber'
+  return 'red'
+ bad=[]
+ for led,look,hz,fill,blink,dur in rend:
+  want='off' if look=='off' else look.split(' ')[-1].split('/')[0]
+  if hue(fill)!=want:bad.append((led,look,fill,'colour'))
+  if look.startswith('blinking')!=(hz>0) or blink!=(hz>0):bad.append((led,look,hz,blink,'blink'))
+  if hz>0 and dur and abs(float(dur.rstrip('s'))-1/hz)>.01:bad.append((led,look,hz,dur,'Hz'))
+ assert not bad,bad[:8]
  assert any(l[1]!='off' for l in portl),'linked ports show a lit look'
  L.tools(False);L.view('3d');pg.locator('.network-webgl canvas').wait_for();pg.wait_for_timeout(2500)
  pg.evaluate("()=>{window.__ledEv=[];addEventListener('atlas-led',e=>window.__ledEv.push(e.detail))}")

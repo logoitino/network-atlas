@@ -69,6 +69,8 @@ const LEGEND:Record<string,string[]>={
  'mx204':['ALM','SYS'],
  'wedge100s-32x':['SYS','FAN','PSU1','PSU2'],'wedge400':['SYS','FAN','PSU1','PSU2'],'minipack':['SYS','FAN','PSU','SCM'],'minipack2':['SYS','FAN','PSU','SCM'],'backpack':['SYS','FAN','PSU','FC'],'arista-7368x4':['STATUS','FAN','PSU1','PSU2'],
  'yosemite-v3':['PWR','ID'],'tioga-pass':['PWR','ID'],'grand-teton':['PWR','GPU','NIC'],'bryce-canyon':['PWR','HDD'],'orv3-power-shelf':['AC','DC','ALM'],'orv3-bbu-shelf':['CHG','BKP','ALM'],'c8300-2n2s-4t2x':['SYS'],'fpr-1140':['PWR','STAT'],'pa-3220':['PWR','STS','HA','TMP','ALM','FANS','PWR1','PWR2'],'fortigate-100f':['PWR','STATUS','HA'],
+ /* v43: access points carry one status LED (CW9166 multi-colour, Aruba SYS, UniFi light ring); phones a lit line key */
+ 'cw9166i':['STATUS'],'ap-635':['STATUS'],'fap-231f':['STATUS'],'u6-pro':['STATUS'],'u7-pro':['STATUS'],'u7-pro-max':['STATUS'],'u7-pro-wall':['STATUS'],'u7-outdoor':['STATUS'],'cp-8841':['LINE1'],
 };
 /** Default status-LED legend per vendor family (used when a model has no explicit LEGEND entry). */
 export function ledLegend(brand:string,model:string,kind:string):string[]{

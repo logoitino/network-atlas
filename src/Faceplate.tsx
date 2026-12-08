@@ -5,6 +5,7 @@ import {opticLook,slotModule,type OpticLook} from './opticsCatalog';
 import {frontPortNumber,jackRow} from './panels';
 import {cableConnectors,type ConnectorSpec} from './cableSpec';
 import {CABLE_STYLE,breakoutHead,isBreakout} from './cabling';
+import {ledMeaning} from './ledMeaning';
 import {familyOfBrand,LED_HEX,portLinkLed,singlePortLed} from './ledBehavior';
 import {deviceRole,ROLE_STYLE} from './roles';
 import {memo} from 'react';
@@ -97,7 +98,7 @@ function JackShape({j,stat,plug,lod,legendInk,spec,locate,dev}:{dev?:string;j:Ja
  const act=locate?LED_HEX.blue:st==='up'?link:'#141a1e',blinkCls=hz>0?'led-blink':'',blinkSt=hz>0?{animationDuration:`${(1/hz).toFixed(3)}s`}:undefined;
  const poe=stat?.poe?.status==='delivering';
  // v43: data-led / data-led-look on every port LED so the Explain layer can say "This light means…" (ledMeaning)
- const ledLook=locate?'blinking blue':pl.colour==='off'?'off':`${hz>0?'blinking':'solid'} ${pl.colour}`,actLook=poe?'solid amber':st==='up'?ledLook:'off',ledA={'data-led':`port:${j.slot}`,'data-led-look':ledLook,...(dev?{'data-led-device':dev}:{})},actA={'data-led':`port:${j.slot}`,'data-led-look':actLook,'data-led-role':poe?'poe':'activity',...(dev?{'data-led-device':dev}:{})};
+ const ledLook=locate?'blinking blue':pl.colour==='off'?'off':`${hz>0?'blinking':'solid'} ${pl.colour}`,actLook=poe?'solid amber':st==='up'?ledLook:'off',ledA={'data-led':`port:${j.slot}`,'data-led-look':ledLook,'data-led-hz':String(hz),...(dev?{'data-led-device':dev}:{})},actA={'data-led':`port:${j.slot}`,'data-led-look':actLook,'data-led-hz':String(poe?0:st==='up'?hz:0),'data-led-role':poe?'poe':'activity',...(dev?{'data-led-device':dev}:{})};
  const ledY=top?j.y-2.2:j.y+j.h+0.8;
  const num=lod>=1&&jackLegend(j);
  const tagEl=plug?.tag&&lod>=1?(()=>{const a=plugTagAnchor(spec,j);return <text x={a.x} y={a.y} textAnchor="middle" className="fp-plugtag">{plug.tag}</text>;})():null;
@@ -255,6 +256,10 @@ export function JackZoom({board,device,port,width=220}:{board:Board;device:Devic
   <rect x={j.x-1.4} y={j.y-3.6} width={j.w+2.8} height={j.h+7.6} rx="1.6" fill="none" stroke="#38bdf8" strokeWidth=".6" vectorEffect="non-scaling-stroke"/>
  </svg>;
 }
+/** v43: blink rate of a status LED — the vendor pattern from the live state when it carries one (boot sequence, UniFi), else the
+    LED-meaning table row for that look, so what blinks on screen matches ledMeaning exactly. */
+function sysHz(b:Board,d:Device,lab:string,ls:{blink:boolean;look?:string;hz?:number}|null):number{if(!ls?.blink)return 0;if(ls.hz)return ls.hz;
+ const id=/^(BCN|LOC|ID|UID|BEACON)$/i.test(lab)?'led:BEACON':`led:${lab}`;return ledMeaning(b,d.id,id)?.hz||1;}
 function ledOf(b:Board,d:Device,id:string):{color:string;blink:boolean}|null{let m=ledMemo.get(b);if(!m){m=new Map();ledMemo.set(b,m);}const k=d.id+'\u0000'+id;if(m.has(k))return m.get(k)!;let v:{color:string;blink:boolean}|null=null;try{v=ledState(b,d,id) as {color:string;blink:boolean};}catch{v=null;}m.set(k,v);return v;}
 const sameFace=(p:FpProps,n:FpProps)=>p.ports===n.ports&&p.selected===n.selected&&p.lod===n.lod&&p.side===n.side&&sameDeviceIgnoringPlace(p.device,n.device)&&(p.board===n.board||topoSig(p.board)===topoSig(n.board));
 export const Faceplate=memo(FaceplateImpl,sameFace);
@@ -340,7 +345,7 @@ function FaceplateImpl({board,device,selected,lod=1,side,ports}:FpProps){
   <rect x={x0} y={y0} width={s.w} height={s.h} rx={deskUnit?Math.min(7,s.h*.22):1.5} fill={s.body} stroke={s.bezel} strokeWidth="1"/>
   <rect x={x0+1.5} y={y0+1.5} width={s.w-3} height="2" fill="#ffffff" opacity=".07"/>
   {s.extras.map((e,i)=>e.kind==='vent'?<g key={i}>{Array.from({length:Math.max(2,Math.floor(e.w/10))},(_,k)=><rect key={k} x={e.x+k*10} y={e.y} width="6" height={e.h} rx="2" fill="#000" opacity=".35"/>)}</g>
-   :e.kind==='led'?(()=>{const lab=s.legend?.[li++];let ls:{color:string;blink:boolean;look?:string}|null=null;if(lab){ls=ledOf(board,device,/^(BCN|LOC|ID|UID|BEACON)$/i.test(lab)?'led:BEACON':`led:${lab}`);}return <g key={i} {...(lab?{'data-led':`led:${lab}`,'data-led-look':(ls?.look??(on?'solid green':'off')).replace(/^solid off$/,'off'),'data-led-device':device.id}:{})}><circle cx={e.x+e.w/2} cy={e.y+e.h/2} r={e.w/2} fill={ls?ls.color:on?(lab==='PoE'?'#f2c14a':e.fill):'#2a2f33'} className={ls?(ls.blink?'led-blink':''):on&&lab==='STAT'?'led-blink':''}/>{lab&&lod>=1&&(()=>{const p=ledLegendPlace(s,e,lab);return <text x={p.x} y={p.y} textAnchor={p.anchor} className="fp-legend" style={{fill:legendInk,...(p.size?{fontSize:`${p.size}px`}:{})}}>{lab}</text>;})()}</g>;})()
+   :e.kind==='led'?(()=>{const lab=s.legend?.[li++];let ls:{color:string;blink:boolean;look?:string}|null=null;if(lab){ls=ledOf(board,device,/^(BCN|LOC|ID|UID|BEACON)$/i.test(lab)?'led:BEACON':`led:${lab}`);}return <g key={i} {...(lab?{'data-led':`led:${lab}`,'data-led-look':(ls?.look??(on?'solid green':'off')).replace(/^solid off$/,'off'),'data-led-hz':String(sysHz(board,device,lab,ls)),'data-led-device':device.id}:{})}><circle cx={e.x+e.w/2} cy={e.y+e.h/2} r={e.w/2} fill={ls?ls.color:on?(lab==='PoE'?'#f2c14a':e.fill):'#2a2f33'} className={ls?(ls.blink?'led-blink':''):on&&lab==='STAT'?'led-blink':''} style={ls?.blink&&lab?{animationDuration:`${(1/sysHz(board,device,lab,ls)).toFixed(3)}s`}:undefined}/>{lab&&lod>=1&&(()=>{const p=ledLegendPlace(s,e,lab);return <text x={p.x} y={p.y} textAnchor={p.anchor} className="fp-legend" style={{fill:legendInk,...(p.size?{fontSize:`${p.size}px`}:{})}}>{lab}</text>;})()}</g>;})()
    :e.kind==='screen'?/* LCD / status display: dark glass with a faint backlight and its text line */<g key={i}><rect x={e.x} y={e.y} width={e.w} height={e.h} rx=".8" fill={e.fill??'#0f1b24'} stroke="#596168" strokeWidth=".4"/>{e.w>8&&e.h>3&&<rect x={e.x+1} y={e.y+e.h/2-.5} width={e.w*.6} height=".9" rx=".3" fill="#7fe0b0" opacity=".55"/>}{e.label&&<title>{e.label}</title>}</g>
    :e.kind==='text'?<text key={i} x={e.x} y={e.y+e.h/2+2} className="fp-brand" style={{fill:s.ink,opacity:.75}}>{e.text}</text>
    :e.kind==='module'&&/^FAN\b|^Fan module/i.test(`${e.text??''} ${e.label??''}`.trim())?<FanGrille key={i} x={e.x} y={e.y} w={e.w} h={e.h} n={(e.text??e.label??'').match(/\d+/)?.[0]??''} on={on} handle={e.handle}/>

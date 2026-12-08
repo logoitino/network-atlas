@@ -15,7 +15,7 @@ import {portDetail} from './net/portDetail.ts';
 
 export type Level='beginner'|'intermediate'|'expert';
 export type LedRow={look:string;colour:string;hz:number;beginner:string;expert:string;causes:string[];check:string[]};
-export type LedMeaning={id:string;device:string;title:string;look:string;colour:string;hz:number;meaning:string;causes:string[];check:string[];
+export type LedMeaning={id:string;device:string;title:string;look:string;/** the table row that matched (equals `look` when the table covers it exactly) */rowLook:string;colour:string;hz:number;meaning:string;causes:string[];check:string[];
  /** live reason from the engine / device state ("err-disabled by BPDU guard at 14:02") */live?:string;related?:{kind:'port'|'psu'|'fan'|'stack'|'poe'|'system';ref?:string}};
 
 const R=(look:string,colour:string,hz:number,beginner:string,expert:string,causes:string[],check:string[]):LedRow=>({look,colour,hz,beginner,expert,causes,check});
@@ -64,6 +64,66 @@ const VENDOR:Partial<Record<LedFamily,Partial<Record<Role,LedRow[]>>>>={
  unifi:{SYS:[R('solid white','white',0,'The device is waiting to be adopted.','Factory default: not adopted by a UniFi Network application.',['New device / reset'],['Adopt it in UniFi Network']),R('blinking white','white',2,'The device is starting up or updating.','Initialising or firmware upgrade in progress.',['Boot / upgrade'],['Wait; do not unplug during an upgrade']),R('solid blue','blue',0,'The device is adopted and working.','Adopted, connected to the controller.',['Normal'],['Nothing to do']),R('blinking blue','blue',2,'Locate is on (or the device lost its controller).','Locating via the app, or isolated from the controller.',['Locate pressed','Uplink lost'],['Check the uplink and the controller'])]},
 };
 
+/* ───────────── device-specific LEDs by name (v43 phase 2) ───────────── */
+const PA:Record<string,LedRow[]>={/* Palo Alto PA-3200 Series Hardware Reference: front-panel LEDs */
+ PWR:[R('solid green','green',0,'The firewall has power.','PWR: green = powered on.',['Normal'],['Nothing to do']),R('off','off',0,'The firewall has no power.','PWR off: no input on either supply.',['Both cords unplugged / PDU off'],['Check both power cords'])],
+ STS:[R('solid green','green',0,'PAN-OS is running normally.','STS green: the firewall is operating normally.',['Normal'],['Nothing to do']),R('blinking green','green',1,'The firewall is booting.','STS green blinking / yellow: booting, PAN-OS loading (several minutes).',['Boot in progress'],['Wait for boot to finish']),R('solid amber','amber',0,'PAN-OS runs with a hardware warning.','STS yellow: booting or degraded.',['Booting','A hardware warning'],['show system environmentals']),R('solid red','red',0,'The firewall has failed.','STS red: system failure.',['Boot failure','Hardware fault'],['Console: check maint mode / boot messages'])],
+ HA:[R('solid green','green',0,'This firewall is the active HA member.','HA green: active.',['Normal'],['Nothing to do']),R('solid amber','amber',0,'This firewall is the passive HA member.','HA yellow: passive — synchronised, ready to take over.',['Normal for the standby unit'],['show high-availability state']),R('off','off',0,'High availability is off (or no peer found).','HA off: HA disabled, or the HA1 control link / peer is missing.',['HA not configured','HA1 cable or peer down','Group ID mismatch'],['Check HA1 (and HA2 / HSCI) cables','show high-availability all']),R('solid red','red',0,'Both firewalls think they are active (split-brain).','HA red: non-functional / suspended, or split-brain.',['HA1 + backup links down','Peer unreachable'],['Restore the HA1 link; suspend one unit'])],
+ TMP:[R('solid green','green',0,'Temperature is normal.','TMP green: normal.',['Normal'],['Nothing to do']),R('solid red','red',0,'The firewall is too hot.','TMP red: temperature outside the operating range.',['Blocked airflow','Room too hot','Fan failure'],['show system environmentals','Check inlet temperature and fans'])],
+ ALM:[R('off','off',0,'No hardware alarm.','ALM off: no hardware failure.',['Normal'],['Nothing to do']),R('solid red','red',0,'A hardware part has failed.','ALM red: hardware failure — power supply, fan or disk.',['Power supply failed','Fan failed','Drive failure'],['show system environmentals','Check PWR1/PWR2 and FANS LEDs'])],
+ FANS:[R('solid green','green',0,'Fans are working.','FANS green: all fans operating.',['Normal'],['Nothing to do']),R('solid red','red',0,'A fan has failed.','FANS red: one or more fans failed.',['Fan tray failed or removed'],['Replace the fan tray (hot-swap)'])],
+ PWR1:[R('solid green','green',0,'Power supply 1 works.','PWR1 green: installed and OK.',['Normal'],['Nothing to do']),R('solid red','red',0,'Power supply 1 has failed or has no power.','PWR1 red: failed, or no input power.',['Cord unplugged','PSU failed'],['Check the cord, reseat or replace the PSU']),R('off','off',0,'No power supply in bay 1.','PWR1 off: not present.',['Bay empty'],['Install a PSU for redundancy'])],
+};PA.PWR2=PA.PWR1.map(r=>({...r,beginner:r.beginner.replace('1','2'),expert:r.expert.replace('PWR1','PWR2').replace('bay 1','bay 2')}));
+const FORTI:Record<string,LedRow[]>={/* FortiGate 100F QuickStart: front-panel LEDs */
+ PWR:[R('solid green','green',0,'The FortiGate has power.','Power green: on.',['Normal'],['Nothing to do']),R('off','off',0,'No power.','Power off.',['Cords unplugged'],['Check the power cords'])],
+ STATUS:[R('solid green','green',0,'FortiOS is running normally.','Status green: normal operation.',['Normal'],['Nothing to do']),R('blinking green','green',1,'The FortiGate is booting.','Status flashing green: booting / firmware loading.',['Boot'],['Wait']),R('off','off',0,'FortiOS is not running.','Status off: powered off or not booted.',['No power','Boot failure'],['Check power, then the console'])],
+ HA:[R('solid green','green',0,'The HA cluster is healthy.','HA green: HA mode, cluster OK.',['Normal'],['Nothing to do']),R('solid red','red',0,'The HA cluster has a problem.','HA red: HA failover / heartbeat lost.',['Heartbeat cable down','Peer offline','Config mismatch'],['get system ha status','diagnose sys ha checksum cluster']),R('off','off',0,'Not in an HA cluster.','HA off: standalone mode.',['HA not configured'],['Nothing to do unless it should be clustered'])],
+ ALARM:[R('off','off',0,'No alarms.','Alarm off.',['Normal'],['Nothing to do']),R('solid red','red',0,'A major alarm.','Alarm red: major hardware alarm.',['PSU / fan failure'],['get system status / diagnose hardware sysinfo'])],
+};
+const AP:Record<'cisco'|'aruba'|'unifi',LedRow[]>={
+ cisco:[/* CW9166 hardware installation guide: status LED */R('solid green','green',0,'The access point is working and has joined its controller.','Green: normal operation, joined the controller (or Meraki cloud), radios up.',['Normal'],['Nothing to do']),
+  R('blinking green','green',1,'The access point is starting up.','Blinking green: boot loader / image loading.',['Booting'],['Wait 2–3 minutes']),
+  R('blinking green/amber','green',1,'The access point is looking for its controller.','Cycling green/red/amber: discovery — DHCP, CAPWAP discovery or no uplink.',['No uplink / switch port down','No DHCP or controller unreachable','Wrong VLAN on the switch port'],['Check the switch port (PoE, VLAN)','Check DHCP option 43 / DNS for the controller']),
+  R('blinking amber','amber',2,'The access point does not get enough power.','Blinking amber: insufficient PoE (802.3bt needed for full radio set) or image download.',['Switch port gives 802.3at only','PoE budget exhausted'],['show power inline on the switch','Use an 802.3bt port or injector']),
+  R('solid red','red',0,'The access point has failed.','Red: firmware failure — boot failed.',['Image corrupted','Hardware fault'],['Console: check boot messages; re-image']),
+  R('off','off',0,'The access point has no power.','Off: no PoE / power, or LED disabled.',['Switch port has no PoE','Cable fault','LED turned off in config'],['Check PoE on the switch port and the cable'])],
+ aruba:[/* AP-635 installation guide: SYS LED */R('solid green','green',0,'The access point is ready.','SYS green: ready, fully functional, no restrictions.',['Normal'],['Nothing to do']),
+  R('blinking green','green',1,'The access point is starting up (or searching for its controller).','SYS flashing green: booting, not ready.',['Booting','No uplink / no controller'],['Wait; check the uplink and Central / controller reachability']),
+  R('solid amber','amber',0,'The access point runs with reduced power.','SYS amber: restricted power mode (insufficient PoE) — some radios or USB disabled.',['802.3af/at instead of bt','PoE budget low'],['Use 802.3bt or a power injector']),
+  R('solid red','red',0,'The access point has a system error.','SYS red: system error — attention required.',['Hardware / firmware fault'],['Check the AP console / Central events']),
+  R('off','off',0,'The access point has no power.','SYS off: no power.',['No PoE'],['Check PoE and the cable'])],
+ unifi:[/* UniFi LED guide (light ring) */R('solid white','white',0,'The access point is waiting to be adopted.','Steady white: factory default, ready for adoption.',['New / reset device'],['Adopt it in UniFi Network']),
+  R('blinking white','white',2,'The access point is starting up or updating.','Flashing white: initialising; alternating white/blue: firmware upgrade.',['Boot','Upgrade'],['Wait — do not power off during an upgrade']),
+  R('solid blue','blue',0,'The access point is adopted and working.','Steady blue: adopted, normal operation.',['Normal'],['Nothing to do']),
+  R('blinking blue','blue',4,'Someone pressed Locate (or the AP lost its uplink).','Quickly flashing blue: Locate; blue with periodic flash: isolated (no uplink / mesh).',['Locate pressed','Uplink lost'],['Check the uplink; turn Locate off']),
+  R('off','off',0,'The light ring is off.','LED disabled in the app, or no power.',['LED turned off','No PoE'],['Check PoE; the LED setting in UniFi Network'])],
+};
+const PHONE:LedRow[]=[/* Cisco IP Phone 8800 user guide: line and feature buttons */
+ R('off','off',0,'This line is idle.','Line key off: line idle, no call.',['Normal'],['Nothing to do']),
+ R('solid green','green',0,'You are on a call on this line.','Steady green: active call on this line.',['Call in progress'],['Nothing to do']),
+ R('blinking green','green',1,'A call is on hold on this line.','Flashing green: held call.',['Call on hold'],['Press the line key to resume']),
+ R('blinking amber','amber',2,'A call is ringing on this line.','Flashing amber: incoming call.',['Incoming call'],['Answer or decline']),
+ R('solid red','red',0,'A shared line is busy on another phone.','Steady red: shared line in use remotely.',['Someone else is using the shared line'],['Wait or use another line']),
+ R('blinking red','red',1,'A shared-line call is on hold elsewhere.','Flashing red: remote hold on a shared line.',['Held on another phone'],['Press the key to pick it up'])];
+const PDU:LedRow[]=[/* APC AP88xx metered PDU: load / status */
+ R('solid green','green',0,'The power strip is working; the load is normal.','Load OK: below the near-overload threshold.',['Normal'],['Nothing to do']),
+ R('solid amber','amber',0,'The power strip is close to its limit.','Near overload: load above the warning threshold (≈80 % of the breaker).',['Too many devices on this bank'],['Move load to another PDU or bank']),
+ R('solid red','red',0,'The power strip is overloaded.','Overload: load above the breaker rating — the breaker may trip.',['Too much load','Failover put both PSUs on one feed'],['Shed load now; balance A/B feeds']),
+ R('off','off',0,'The power strip has no power.','No input power.',['Upstream breaker off','Inlet unplugged'],['Check the inlet and the upstream breaker'])];
+const NIC:LedRow[]=[/* Dell PowerEdge / Broadcom / Intel NIC port LEDs */
+ R('off','off',0,'No network link on this server port.','NIC link LED off: no link — cable, switch port, or speed/FEC mismatch.',['Cable unplugged','Switch port shut','Speed / FEC / optic mismatch'],['ethtool <nic> on the server','Check the switch side']),
+ R('solid green','green',0,'The server port is linked at full speed.','Link green: link at the port\'s maximum speed.',['Normal'],['Nothing to do']),
+ R('blinking green','green',4,'The server port is linked and passing traffic.','Activity blinking: frames sent / received.',['Normal'],['Nothing to do']),
+ R('solid amber','amber',0,'The server port is linked at a lower speed.','Link amber: link below maximum speed (e.g. 10 G on a 25 G NIC).',['Switch port configured lower','Cable / optic limits speed'],['Check both ends\' speed settings'])];
+function deviceRows(d:Device,name:string):LedRow[]|undefined{
+ const br=panelSpec(d).brand;
+ if(/palo alto/i.test(br))return PA[name];if(/fortinet/i.test(br))return FORTI[name];
+ if(d.kind==='ap'&&/^STATUS$/.test(name))return AP[/ubiquiti|unifi/i.test(br)?'unifi':/aruba|hpe/i.test(br)?'aruba':'cisco'];
+ if(/^LINE\d+$/.test(name))return PHONE;
+ if(d.kind==='power'&&/^STATUS$/.test(name))return PDU;
+}
+export const DEVICE_LED_TABLES={PA,FORTI,AP,PHONE,PDU,NIC};
+
 /* ───────────── port LEDs ───────────── */
 export const PORT_ROWS:Record<LedFamily,LedRow[]>=Object.fromEntries((['cisco','arista','juniper','aruba','unifi','nvidia','meta','generic'] as LedFamily[]).map(f=>[f,[
  R('off','off',0,'No link on this port.','No carrier: nothing plugged in, the far end is off or shut, a bad cable / optic, or a speed/FEC mismatch.',['Nothing connected','Far end off or shut down','Cable or optic fault','Speed / FEC / media mismatch'],['Check the cable and the far end','show interfaces status / transceiver detail']),
@@ -71,7 +131,7 @@ export const PORT_ROWS:Record<LedFamily,LedRow[]>=Object.fromEntries((['cisco','
  R('blinking green','green',4,'Link is up and traffic is flowing.','Activity: the blink rate follows the traffic.',['Normal'],['Nothing to do']),
  R('solid amber','amber',0,f==='cisco'?'The port is up but blocked by spanning tree (or still starting).':'The port has a fault or is disabled.',f==='cisco'?'STP blocking / listening-learning (amber for ~30 s after link-up is normal).':f==='arista'?'Arista: port admin-disabled (yellow).':'Port fault / disabled.',['Spanning tree blocking (loop prevention)','Port administratively down (vendor-dependent)'],['show spanning-tree interface …','Wait 30 s after link-up']),
  R('blinking amber','amber',2,'The port was shut down by the switch because of a problem.','Err-disabled: BPDU guard, port security, link flap, UDLD, or a PoE fault.',['BPDU guard tripped (a switch was plugged into an edge port)','Port-security violation','Link flapping','Unsupported transceiver'],['show interfaces status err-disabled','Fix the cause, then shut / no shut (or wait for errdisable recovery)']),
- R('solid blue','blue',0,'Locate: someone is marking this port.','Port locator / beacon on (locator-led interface …).',['A technician is finding this port'],['Turn the port beacon off after the work']),
+ R('blinking blue','blue',2,'Locate: someone is marking this port.','Port locator on: both port LEDs blink blue at 2 Hz (port card Locate / locator-led interface …).',['A technician is finding this port'],['Turn the port beacon off after the work']),
 ]])) as Record<LedFamily,LedRow[]>;
 
 const lookOf=(p:LedPattern)=>p.colour==='off'?'off':`${p.hz?'blinking':'solid'} ${p.colour}`;
@@ -86,7 +146,7 @@ export function ledMeaning(b:Board,devId:string,ledId:string,level:Level='beginn
  const d=at(b,devId);if(!d)return;const fam=familyOfBrand(panelSpec(d).brand),model=panelSpec(d).model;
  if(ledId.startsWith('port:')){
   const p=ledId.slice(5);if(!ports(d).includes(p))return;const st=portStat(b,d,p),pl=portLinkLed(fam,model,(st.state??'notconnect') as never,{speed:st.speed,util:st.counters?.util,reason:st.reason});
-  const look=lookHint??lookOf(pl),row=pick(PORT_ROWS[fam],look);if(!row)return;
+  const look=lookHint??lookOf(pl),row=pick(d.kind==='server'?NIC:PORT_ROWS[fam],look);if(!row)return;
   const name=portDisplayName(d,p);let live:string|undefined;
   let ed:{cause?:string;since?:string}|undefined;try{ed=portDetail(b,rt,d.id,p)?.status.errDisabled;}catch{ed=undefined;}
   const CAUSE:Record<string,string>={'bpduguard':'BPDU guard','psecure-violation':'port security','link-flap':'link flap','udld':'UDLD','gbic-invalid':'an unsupported transceiver','loopback':'loopback detection','storm-control':'storm control','inline-power':'a PoE fault','arp-inspection':'dynamic ARP inspection','dhcp-rate-limit':'DHCP snooping rate limit'};
@@ -94,13 +154,17 @@ export function ledMeaning(b:Board,devId:string,ledId:string,level:Level='beginn
   else if(st.state==='up')live=`${name} up at ${st.speed>=1000?`${st.speed/1000} Gb/s`:`${st.speed} Mb/s`}${st.counters?.util?` · ${Math.round(st.counters.util)} % busy`:''}`;
   else if(st.state==='disabled')live=`${name} is administratively shut down`;
   else if(st.reason)live=`${name}: ${st.reason}`;
-  return {id:ledId,device:d.id,title:`${name} port LED: ${look}`,look,colour:row.colour,hz:pl.hz,meaning:say(row,level),causes:row.causes,check:row.check,...(live?{live}:{}),related:{kind:'port',ref:p}};
+  return {id:ledId,device:d.id,title:`${name} port LED: ${look}`,look,rowLook:row.look,colour:row.colour,hz:pl.hz,meaning:say(row,level),causes:row.causes,check:row.check,...(live?{live}:{}),related:{kind:'port',ref:p}};
  }
  const role=ledRole(ledId);let ls;try{ls=ledState(b,d,ledId.startsWith('led:')?ledId:`led:${ledId}`);}catch{ls=undefined;}
- const look=(lookHint??ls?.look??'off').replace(/^solid off$/,'off');const rows=VENDOR[fam]?.[role]??TABLE[role];const row=pick(rows,look)??pick(TABLE.SYS,look);if(!row)return;
+ const look=(lookHint??ls?.look??'off').replace(/^solid off$/,'off'),bare=ledId.replace(/^led:/,'').replace(/#\d+$/,'');const rows=deviceRows(d,bare)??VENDOR[fam]?.[role]??TABLE[role];const row=pick(rows,look)??pick(TABLE.SYS,look);if(!row)return;
  const name=ledId.replace(/^led:/,'');
- return {id:ledId,device:d.id,title:`${name} LED: ${look}`,look,colour:row.colour,hz:row.hz,meaning:say(row,level),causes:row.causes,check:row.check,...(ls?.meaning?{live:ls.meaning}:{}),
+ return {id:ledId,device:d.id,title:`${name} LED: ${look}`,look,rowLook:row.look,colour:row.colour,hz:ls?.blink&&ls.hz&&!lookHint?ls.hz:row.hz,meaning:say(row,level),causes:row.causes,check:row.check,...(ls?.meaning?{live:ls.meaning}:{}),
   related:{kind:role==='PSU'||role==='PWR'?'psu':role==='FAN'||role==='ENV'||role==='TMP'?'fan':role==='STACK'||role==='MST'?'stack':role==='POE'?'poe':'system'}};
 }
+/** Table blink rate (Hz) of a status LED look on this device — what the 3D and 2D renderers use when the live state carries
+    no vendor-specific rate (boot sequence / UniFi patterns carry their own). */
+export function ledTableHz(d:Device,name:string,look:string):number{if(!look.startsWith('blinking'))return 0;const fam=familyOfBrand(panelSpec(d).brand),role=ledRole(name);
+ const rows=deviceRows(d,name.replace(/^led:/,''))??VENDOR[fam]?.[role]??TABLE[role];return (pick(rows,look)??pick(TABLE.SYS,look))?.hz||1;}
 /** Every LED table row, for coverage tests: role → looks. */
 export const LED_TABLE=TABLE;

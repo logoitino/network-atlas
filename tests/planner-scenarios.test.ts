@@ -51,10 +51,9 @@ test('scenario device names are stable (the how-to guides quote them)',()=>{
  }
 });
 
-test('dual-ISP campus replays from factory on every vendor whose CLI can express it',()=>{
- // Cisco and Arista rebuild completely. Junos cannot type VSTP priorities (the command empties its VLAN database)
- // and AOS-CX has no `ip routing` to type, so those two are excluded here and called out in the plan's warnings.
- for(const vendor of ['cisco','arista'] as const){
+test('dual-ISP campus replays from factory on every vendor',()=>{
+ // every vendor variant rebuilds from factory: same reachability, and the shared gateway in that vendor's syntax
+ for(const vendor of ['cisco','juniper','aruba','arista'] as const){
   const plan=planScenario('dual-isp-campus',{vendor:vendor as never},{unconfigured:true});
   const r=runRemainingSteps(plan.board,plan.buildGuide,new Set(),createNetRuntime(),new Map());
   assert.deepEqual(r.problems.map(p=>p.reason),[],`${vendor}: the guide did not apply cleanly`);
@@ -196,7 +195,7 @@ test('dual-ISP campus: a vendor swap keeps the design and uses that vendor FHRP'
    assert.equal((a as {proto?:string})?.proto,vendor==='cisco'?undefined:'vrrp',`${vendor}: VLAN ${v} protocol`);
    assert.equal(a?.priority,110);assert.equal(b?.priority,100);}
   assert.match(plan.title,vendor==='cisco'?/HSRP/:/VRRP/);
-  // a vendor whose CLI cannot yet rebuild every part of the lab says which part, instead of implying a clean rebuild
-  assert.equal(plan.warnings.some(w=>/^(Aruba|Juniper) variant:/.test(w)),vendor==='aruba'||vendor==='juniper',`${vendor}: replay warning`);
+  // every variant replays from factory, so none carries a "cannot rebuild" warning
+  assert.ok(!plan.warnings.some(w=>/variant: the lab is built and verified/.test(w)),`${vendor}: stale replay warning`);
  }
 });

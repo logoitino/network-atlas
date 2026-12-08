@@ -1,3 +1,4 @@
+import {ledTableHz} from './ledMeaning.ts';
 import {deviceRole,ROLE_STYLE} from './roles.ts';
 import {PHYSICAL} from './specs/physical.ts';
 import {frontPortNumber} from './panels.ts';
@@ -789,7 +790,7 @@ function addExtra(c:Ctx,s:Surface,e:Extra,psuIndex:number,bodyDepth:number){
    const name=c.ledNames?.get(e),st=name&&c.board?ledState(c.board,c.d,`led:${name}`):undefined;
    const col=st?(st.look==='off'?FINISH.ledOff:hexColor(st.color,FINISH.ledUp)):hexColor(e.fill,FINISH.ledUp),on=st?st.look!=='off':c.online;
    const m=kit.on(s,c.root,e.w,e.h,.9*q,cx,cy,0,on?col:FINISH.ledOff,'status LED',.15,.3,on?col:0,on?.6:0);
-   if(name){m.userData.statusLed=name;m.userData.ledLook=st?(st.look==='solid off'?'off':st.look):on?'solid green':'off';}if(st?.blink){m.userData.blinkLed=true;m.name=`status LED ${name} (blinking)`;}
+   if(name){m.userData.statusLed=name;m.userData.ledLook=st?(st.look==='solid off'?'off':st.look):on?'solid green':'off';}if(st?.blink){m.userData.blinkLed=true;m.userData.blinkHz=st.hz||ledTableHz(c.d,name??'',st.look);m.name=`status LED ${name} (blinking)`;}
    return;
   }
   case 'button':{kit.on(s,c.root,e.w,e.h,1.2*q,cx,cy,0,hexColor(e.fill,0xc9d1d6),`${e.label??e.text??'service'} button`,.4,.4);return;}

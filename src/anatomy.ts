@@ -10,6 +10,7 @@ import {powerProfile} from './power.ts';
 import {airflowProblems,psuSpec} from './psuSpec.ts';
 import {poePort,poeSummary,portStat} from './portTelemetry.ts';
 import {carrier,ports} from './board.ts';
+import {UNIFI_LED,unifiState} from './ledBehavior.ts';
 import {physicalPortForSlot} from './physicalPorts.ts';
 
 export type ComponentKind='led'|'psu'|'fan'|'console'|'mgmt'|'usb'|'button'|'module'|'port-group'|'label'|'ground'|'airflow'|'sfp-cage-group'|'drive'|'bmc'|'power-inlet';
@@ -167,6 +168,18 @@ export const hasBeacon=(d:D)=>deviceComponents(d).some(c=>c.id===BEACON_LED_ID);
 export const beaconOn=(d:Pick<Device,'hw'>)=>Boolean(d.hw?.beacon);
 
 /* ---------------- live LED state ---------------- */
+/** v43: HA LED role from the HA config (same rules as net/topology haRoles, kept local to avoid an import cycle): a peer in the
+    same group joined by an up heartbeat link; the higher priority (then lower id) online member is active. */
+type HaLed={role:'active'|'passive'|'standalone';peer?:string;reason:string;split?:boolean};
+function haLedRole(b:Board,d:Device):HaLed|undefined{
+ type H={group?:string;mode?:string;priority?:number;hbPorts?:string[]};const h=(d as {net?:{ha?:H}}).net?.ha;if(!h?.group)return;
+ const up=(x:Device,p:string)=>{const c=b.cables.find(k=>(k.a.device===x.id&&k.a.port===p)||(k.b.device===x.id&&k.b.port===p));return c?carrier(b,c):false;};
+ const peers=b.devices.filter(x=>x.id!==d.id&&(x as {net?:{ha?:H}}).net?.ha?.group===h.group);if(!peers.length)return {role:'standalone',reason:'no HA peer found (check the group ID)'};
+ const hb=(h.hbPorts??[]).some(p=>up(d,p)),cfg=(x:Device)=>(x as {net?:{ha?:H}}).net!.ha!,live=[d,...peers].filter(x=>deviceOnline(x));
+ if(!hb&&peers.some(x=>deviceOnline(x)))return {role:'active',split:true,reason:'heartbeat link down while the peer is up',peer:peers[0].id};
+ const top=[...live].sort((x,y)=>(cfg(y).priority??0)-(cfg(x).priority??0)||(x.id<y.id?-1:1))[0];
+ return {role:top?.id===d.id?'active':'passive',peer:peers[0].id,reason:'in sync'};
+}
 const L=(look:string,color:string,blink:boolean,meaning:string):LedLook=>({look,color,blink,meaning});
 /** Current look of a status LED (component id 'led:SYST' or legend name) from real device state. */
 export function ledState(board:Board,d:Device,ledId:string,opts:{booting?:boolean;/** ms since power-on: follows the vendor boot sequence (ledBehavior.BOOT_SEQUENCE). */bootMs?:number}={}):LedLook{
@@ -179,8 +192,8 @@ export function ledState(board:Board,d:Device,ledId:string,opts:{booting?:boolea
  const boot=opts.bootMs!==undefined?statusLedAt(d,opts.bootMs):undefined;
  const sys=(okMeaning:string)=>boot&&boot.phase!=='ready'?{...L(`${boot.led.hz?'blinking':'solid'} ${boot.led.colour}`,HEX[boot.led.colour]??GREEN,boot.led.hz>0,`${boot.phase}: ${boot.led.meaning}`),hz:boot.led.hz}:opts.booting?L('blinking green',GREEN,true,'Booting'):fault?L('solid amber',AMBER,false,`Fault: ${psuBad?'PSU redundancy lost':''}${psuBad&&fanBad?', ':''}${fanBad?'fan tray failed or missing':''}`):L('solid green',GREEN,false,okMeaning);
  switch(name){
-  case 'SYST':case 'SYS':case 'STS':case 'STATUS':case 'HEALTH':case 'HLTH':return sys('System operating normally');
-  case 'ALM':return opts.booting?L('off',OFF,false,'No alarms yet (booting)'):fault?L('solid amber',AMBER,false,'Minor alarm: '+(psuBad?'PSU':'fan')+' redundancy lost'):L('off',OFF,false,'No alarms');
+  case 'SYST':case 'SYS':case 'HEALTH':case 'HLTH':return sys('System operating normally');
+  case 'ALM':return opts.booting?L('off',OFF,false,'No alarms yet (booting)'):fault&&/palo/i.test(panelSpec(d).brand)?L('solid red',RED,false,'Hardware alarm: '+(psuBad?'power supply':'fan')+' failure'):fault?L('solid amber',AMBER,false,'Minor alarm: '+(psuBad?'PSU':'fan')+' redundancy lost'):L('off',OFF,false,'No alarms');
   case 'ENV':return fault?L('solid amber',AMBER,false,'A fan or PSU has failed or is missing'):L('solid green',GREEN,false,'Fans and PSUs OK');
   case 'FAN':return fanBad?L('solid amber',AMBER,false,'A fan tray failed or is missing'):L('solid green',GREEN,false,'All fans OK');
   case 'PSU':return psuBad?L('solid amber',AMBER,false,'A PSU failed or is missing'):L('solid green',GREEN,false,'All PSUs OK');
@@ -197,6 +210,24 @@ export function ledState(board:Board,d:Device,ledId:string,opts:{booting?:boolea
   case 'BKP':return L('off',OFF,false,'On utility power');
   case 'CHG':return L('solid green',GREEN,false,'Batteries charged');
   case 'ALARM':return fault?L('solid red',RED,false,'Alarm'):L('off',OFF,false,'No alarm');
+  /* v43: vendor LEDs by name (PA-3200 hardware reference, FortiGate 100F QuickStart, CW9166 / AP-635 / UniFi LED guides, Cisco 8800 line keys) */
+  case 'HA':{const r=haLedRole(board,d),fort=/fortinet/i.test(panelSpec(d).brand);
+   if(!r)return L('off',OFF,false,'HA not configured (standalone)');if(r.split)return L('solid red',RED,false,`HA split-brain: both units active (${r.reason})`);
+   if(r.role==='active')return L('solid green',GREEN,false,`HA active${r.peer?' — peer in sync':''}`);if(r.role==='passive')return fort?L('solid green',GREEN,false,'HA secondary (cluster healthy)'):L('solid amber',AMBER,false,'HA passive — standing by for failover');
+   return fort?L('solid red',RED,false,`HA failure: ${r.reason}`):L('off',OFF,false,`HA enabled but no peer: ${r.reason}`);}
+  case 'FANS':return fanBad?L('solid red',RED,false,'Fan failure'):L('solid green',GREEN,false,'All fans OK');
+  case 'TMP':return L('solid green',GREEN,false,'Temperature normal');
+  case 'PWR1':case 'PWR2':{const b=ps[Number(name.slice(3))-1];if(!b||b.blank||!b.installed)return L('off',OFF,false,`${name}: no power supply installed`);return b.ok?L('solid green',GREEN,false,`${name} OK`):L('solid red',RED,false,`${name} failed or has no input`);}
+  case 'LINE1':return L('off',OFF,false,'Line idle (no call on this line)');
+  case 'STATUS':case 'STS':{
+   if(d.kind==='ap'){const br=panelSpec(d).brand;
+    if(/ubiquiti|unifi/i.test(br)){const u=UNIFI_LED[unifiState(d as never)];return {...L(u.colour==='off'?'off':`${u.hz?'blinking':'solid'} ${u.colour}`,HEX[u.colour]??BLUE,u.hz>0,u.meaning),hz:u.hz};}
+    const up=board.cables.some(c=>(c.a.device===d.id||c.b.device===d.id)&&carrier(board,c));
+    if(opts.booting)return L('blinking green',GREEN,true,'Booting');
+    if(!up)return /aruba/i.test(br)?L('blinking green',GREEN,true,'No uplink: AP still searching for its controller / Central'):{...L('blinking green/amber',GREEN,true,'Cycling green/red/amber: discovering its controller (no uplink yet)'),hz:1};
+    return L('solid green',GREEN,false,/aruba/i.test(br)?'Ready: AP up and broadcasting':'Normal: joined the controller, radios up');}
+   if(name==='STS'&&/palo/i.test(panelSpec(d).brand))return fault?L('solid amber',AMBER,false,'PAN-OS running with a hardware warning'):sys('PAN-OS running normally');
+   return sys('System operating normally');}
   default:return opts.booting?L('blinking green',GREEN,true,'Booting'):L('solid green',GREEN,false,(LED_INFO[name]?.states[0]?.meaning)??'OK');
  }
 }

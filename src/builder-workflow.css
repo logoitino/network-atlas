@@ -2079,3 +2079,4 @@ main.builder .dock-inspector .inspector-bar{flex-wrap:wrap!important;overflow:vi
 .learn-host-wrap.academy-host .acad-choice:hover{background:#eef6ff!important;border-color:#93c5fd!important}
 .learn-host-wrap.academy-host .acad-choice.ok{background:#e3f4e8!important;border-color:#7cc596!important}.learn-host-wrap.academy-host .acad-choice.bad{background:#fde5e5!important;border-color:#e6a3a3!important}
 @media (max-width:600px){.learn-host-wrap.academy-host{right:0!important;width:100%!important;max-width:none}}
+.sel-bar.sel-bar-3d{position:absolute;left:50%;transform:translateX(-50%);top:62px;z-index:12}

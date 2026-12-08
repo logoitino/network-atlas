@@ -64,7 +64,7 @@ export function planNetwork(input:PlanRequest,opts:{unconfigured?:boolean}={}):P
   case 'data-center':{const d=planDataCenter(req);dr=d;extra=d.extra;break;}
  }
  seatCabledOptics(dr.k.b); /* every cabled SFP-family cage gets its transceiver seated explicitly */
- enableDns(dr.k.b);secureMgmt(dr.k.b,req.tier);defaultLast(dr.k.b);designWifi(dr.k.b,req,dr.vlans);
+ enableDns(dr.k.b);secureMgmt(dr.k.b,req.tier);defaultLast(dr.k.b);designWifi(dr.k.b,req,dr.vlans);arubaRouting(dr.k.b);
  // UniFi: the gateway hosts the UniFi Network site; home / SMB designs are the compiled site, larger ones carry it as the controller view
  let v:ReturnType<typeof verify>|undefined;
  if(dr.k.b.devices.some(d=>unifiRole(d)==='gateway')){
@@ -147,6 +147,14 @@ function installPsus(b:Board):Board{
  return changed?{...b,devices}:b;
 }
 
+/** AOS-CX has no `ip routing` switch: a VLAN interface with an address, a routed port, a static route or a routing
+    protocol is what makes it route. Mark such switches as routing in the design so the design and a switch configured
+    from its own CLI agree (the CLI sets the same flag when it sees any of those). */
+function arubaRouting(b:Board){
+ for(const d of b.devices){if(d.kind!=='switch'||flavorOf(d)!=='aruba')continue;const n=d.net;if(!n||n.ipRouting)continue;
+  const addressed=Object.values(n.svis??{}).some(x=>x.ip)||Object.values(n.ifaces??{}).some(x=>x.ip)||(n.routes??[]).length>0||Boolean(n.ospf)||Boolean(n.bgp);
+  if(addressed)n.ipRouting=true;}
+}
 /** Management-plane hardening on every Cisco-style device (IOS / NX-OS / EOS): enable secret, a local admin, a domain
     name (needed for RSA keys), SSH v2 only on the VTY lines. The DC fabric already sets its own netadmin account. */
 function secureMgmt(b:Board,tier:string){

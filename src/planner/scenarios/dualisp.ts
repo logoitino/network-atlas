@@ -144,7 +144,7 @@ export function planDualIspCampus(req:PlanRequest):Draft{
   an.svis={[String(MGMT_VLAN)]:{ip:MGMT.host(10+n),mask:M24,description:'switch management'}}; // .11–.14; .1 is the HSRP gateway
   // `ip default-gateway` is the IOS way; a Junos or Aruba switch takes a default static route instead
   if(flavorOf(k.d(sw))==='ios')(an as {defaultGateway?:string}).defaultGateway=MGMT.gw;
-  else {an.ipRouting=true;addRoute(k,sw,'0.0.0.0','0.0.0.0',MGMT.gw);} // a routing-capable switch installs the static default
+  else {an.ipRouting=true;addRoute(k,sw,'0.0.0.0','0.0.0.0',MGMT.gw);} // Junos/AOS-CX: a static default (the switch then routes its own traffic)
   for(const d of [d1,d2]){
    const l=k.link(sw,d,['cat6-ethernet','om4-lc-lc'],{conA:['RJ45','SFP+'],conZ:['RJ45','SFP28','SFP+']});
    k.trunk(sw,l.pa,ALL);k.trunk(d,l.pz,ALL);
@@ -199,8 +199,6 @@ export function planDualIspCampus(req:PlanRequest):Draft{
   'Providers: the public /24s routed back, a peering link between them, and a loopback standing in for a host on the internet.');
  // AOS-CX has no global `ip routing` command (its VLAN interfaces route by default), so a switch rebuilt purely from
  // its own CLI comes back without the flag this simulator uses to decide a switch routes. Everything else replays.
- if(req.vendor==='juniper')dr.warnings.push('Juniper variant: the lab is built and verified, but a from-factory rebuild through the guide does not set the per-VLAN spanning-tree priorities — typing `set protocols vstp vlan <name> bridge-priority` empties this lab\'s Junos VLAN database, so the guide leaves it out. Without the root bridge set, the rebuilt network blocks the wrong uplinks. Use the Cisco or Arista variant for a from-scratch build.');
- if(req.vendor==='aruba')dr.warnings.push('Aruba variant: the lab is built and verified, and the guide replays it, except that the access switches come back unable to answer management pings from another subnet — AOS-CX has no `ip routing` command to type, so the simulator does not know those switches route. Ping them from VLAN 99 instead, or use the Cisco, Juniper or Arista variant.');
  dr.warnings.push(
   'Both access uplinks are trunks to a distribution pair that is not stacked, so spanning tree blocks one of the two: that is the design in the drawing. A stack or MLAG pair would let both forward.',
   `${FHRP} here tracks only the gateway itself. Tracking the uplink (so a switch that loses its path north hands the gateway over) is one line per SVI and a worthwhile exercise.`,
