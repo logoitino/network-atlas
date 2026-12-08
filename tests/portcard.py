@@ -35,7 +35,7 @@ def main():
         expect(pin.locator('.pc-why')).to_have_count(1)  # v40: learn's Why? chips live in the pinned card header
         pin.get_by_role('button', name='Shut', exact=True).click(); pg.wait_for_timeout(300)
         d = next(x for x in L.board()['devices'] if x['id'] == dev_id); assert pname in d['disabled'], d['disabled']
-        expect(L.status).to_contain_text('shut down')
+        expect(L.status).to_contain_text('disabled'); expect(L.status).to_contain_text('shutdown')  # vendor-worded (portAdminPhrase): "… disabled (shutdown)"
         pin.get_by_role('button', name='No shut', exact=True).click(); pg.wait_for_timeout(300)
         d = next(x for x in L.board()['devices'] if x['id'] == dev_id); assert pname not in d['disabled']
         pin.focus(); pg.keyboard.press('Escape'); pg.wait_for_timeout(250); expect(pg.locator('.pc-pins .port-card')).to_have_count(0)

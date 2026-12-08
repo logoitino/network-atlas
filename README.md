@@ -1,6 +1,25 @@
-# Network Atlas v40 · Real-device accuracy, pro port card, teach the why, glowing 3D + city zoom
+# Network Atlas v41 · Vendor-correct commands, Check my setup (why it fails + guided fix), clearer 3D cables
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v41 — vendor-correct commands, why it fails, clearer 3D cables
+
+- **One command source** (`src/cli/intents.ts`, `commandsFor(device, intent)`): 55 intents across 102 models. Each one either replays with zero refusals on the model's own CLI, gives GUI steps, or is marked unsupported with a reason.
+  - Every suggestion producer uses it. The audit (tests/suggestions-vendor.test.ts) finds 0 invalid of 954 blocks.
+  - Toasts and prose are vendor-worded, and Save all saves per device.
+- **Check my setup** (toolbar ✓, Analyze, C), from `src/net/diagnose.ts`:
+  - Diagnosis: diagnoseGoal, inferGoals and checkSetup return the first cause L1→up with a level-aware why, evidence, Show me, and vendor-correct fix commands (Type it / Do it for me / Re-check). Goals blocked only by an ACL show as "Blocked on purpose?".
+  - Goals: "I expect…" goals live in board.goals.
+  - Where it shows: in guides, "Why it failed" appears under each failed step. The path and failing hop are drawn in 2D, the Diagram and 3D.
+- **3D cables:** Real, Slim, Ghost and Indicators modes, with faceplate occlusion fade.
+- **v40 QA fixes:**
+  - Port card: shows in the 360° view; Esc closes pinned cards; tall cards are capped.
+  - PA-3220: HSCI and rear corrected.
+  - Cable length: one truth plus TDR.
+  - Learn: Day-one win card and Next lesson; Why chips differ by level.
+  - City tooltip shows the model name.
+  - SD-WAN spoke-to-spoke.
+- **Tests:** 26 browser suites (adds check, hwcard).
 
 ## v40 — real devices, port detail, teach the why, 3D and city polish
 

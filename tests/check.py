@@ -38,7 +38,17 @@ def main():
         # the Diagram shows the failing hop red too
         L.view('diagram'); pg.wait_for_timeout(900); first.get_by_role('button', name='Show me').click(); pg.wait_for_timeout(400)
         assert pg.locator('svg.diagram-svg [data-check="fail"]').count() >= 1, 'diagram fail hop'
+        # 3D: the scene gets the Check path, with the failing cable (hardware's checkPath prop)
+        L.view('3d'); pg.wait_for_timeout(2500)
+        cp3 = pg.evaluate("window.__atlas3dCables.check()")
+        assert cp3 and cid in (cp3.get('cables') or []) and cp3.get('fail') == cid, cp3
+        pg.screenshot(path=str(ART / 'atlas-v41-check-3d.png'))
         L.view('2d'); pg.wait_for_timeout(600)
+        # closing Check clears the 3D path
+        cp.get_by_role('button', name='Close Check').click(); L.view('3d'); pg.wait_for_timeout(1500)
+        assert pg.evaluate("window.__atlas3dCables.check()") is None, 'path cleared when Check closes'
+        L.view('2d'); pg.wait_for_timeout(500); pg.get_by_role('button', name=re.compile('Check my setup')).click(); cp = pg.get_by_role('region', name='Check my setup')
+        first = cp.locator('.ck-fault.first').first; expect(first).to_be_visible(timeout=6000)
         # Type it: the lines go to the device's console
         first.get_by_role('button', name='Type it').click(); pg.wait_for_timeout(1200)
         expect(pg.locator('.terminal, .cli-term, [aria-label*="console" i]').first).to_be_visible()
