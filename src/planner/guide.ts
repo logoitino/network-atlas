@@ -39,13 +39,16 @@ export type BuildStep={phase:BuildPhase;device?:string;title:string;why:string;
  ui?:string[];apply?:(b:Board)=>Board;
  /** Optional pro-install commissioning step (survey, BOM, labels, certification, burn-in, handover): home and small-business
      guides show these in a collapsed "Pro install extras (optional)" group after the hands-on steps. */
- extra?:boolean};
+ extra?:boolean;
+ /** Plug-and-play gear (unmanaged switch): the only action is to confirm it is plugged in. */plugIn?:boolean};
 
 const NET=new Set(['switch','router','firewall']);
 const HOST=new Set(['workstation','server','ap','phone']);
 /** ISP / carrier gear is provisioned by the provider: kept as-is in the factory build and not part of the guide. */
 export const providerOwned=(d:Device)=>/^(ISP|MPLS-PE)/.test(d.name)||/carrier|internet/i.test(d.name);
 const isNet=(d:Device)=>NET.has(d.kind)&&!providerOwned(d);
+/** A device name without its descriptive suffix: "Home switch (unmanaged)" → "Home switch", "ISP ONT (carrier)" → "ISP ONT". */
+export const shortName=(n:string)=>n.replace(/\s*\([^)]*\)\s*$/,'');
 /** Guide-step check: the host really has its address (DHCP lease / static) on the current board. */
 function addrCheck(b:Board,t:Device):{ok:boolean;detail:string}{
  const d=at(b,t.id);if(!d)return {ok:false,detail:`${t.name} is not on the board`};
@@ -257,13 +260,14 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
  /** Port as the learner sees it: CLI name on CLI gear, the faceplate label (e.g. "PON · SC/APC") on appliances. */
  const pn=(devName:string,port:string)=>{const d=devByName.get(devName);if(!d||configurableByCli(d))return port;const id=ports(d).find(p=>cliName(d,p)===port);const real=id?realPortName(d,id).split(' (')[0]:port;return real;};
  const cableKey=(b:Board,c:typeof cab[number])=>{const A=devByName.get(c.from.device),Z=devByName.get(c.to.device);if(!A||!Z)return true;const pa=ports(A).find(p=>cliName(A,p)===c.from.port),pz=ports(Z).find(p=>cliName(Z,p)===c.to.port);return b.cables.some(x=>(x.a.device===A.id&&x.a.port===pa&&x.b.device===Z.id&&x.b.port===pz)||(x.b.device===A.id&&x.b.port===pa&&x.a.device===Z.id&&x.a.port===pz));};
- for(const [dev,list] of groups){const d0=devByName.get(dev),ont=Boolean(d0&&/\bONT\b/i.test(d0.name)),prov=Boolean(d0&&providerOwned(d0)&&!ont);
+ for(const [dev,list] of groups){const d0=devByName.get(dev),sd=shortName(dev),ont=Boolean(d0&&/\bONT\b/i.test(d0.name)),prov=Boolean(d0&&providerOwned(d0)&&!ont);
   const ends=list.flatMap(c=>[devByName.get(c.from.device),devByName.get(c.to.device)]).filter((x):x is Device=>Boolean(x));
   const cliEnd=ends.find(x=>!providerOwned(x)&&configurableByCli(x)),mine=ends.find(x=>!providerOwned(x));
   const check=(b:Board)=>{const miss=list.filter(c=>!cableKey(b,c));return miss.length?{ok:false,detail:`${miss.length} of ${list.length} not cabled yet`}:{ok:true,detail:`All ${list.length} cabled`};};
-  if(prov){S.push({phase:'cable',apply:onMap,check,device:mine?.id,title:`ISP fiber drop to ${list.map(c=>c.to.device).filter((x,k,a)=>a.indexOf(x)===k).join(', ')} (installed by your ISP)`,why:'The provider runs the fiber from its OLT to the ONT\'s PON port; you never cable or configure their side.',
+  if(prov){S.push({phase:'cable',apply:onMap,check,device:mine?.id,title:`ISP fiber drop to the ${[...new Set(list.map(c=>/\bONT\b/i.test(c.to.device)?'ONT':shortName(c.to.device)))].join(', ')} (your ISP installs it)`,why:'The provider runs the fiber from its OLT to the ONT\'s PON port; you never cable or configure their side.',
     ui:list.map(c=>`${c.id}: ISP fiber → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),verify:'The ONT\'s PON light is solid green (signal from the ISP); its LAN light turns green once your router is plugged in.'});continue;}
-  S.push({phase:'cable',apply:onMap,check,device:(cliEnd??mine)?.id,title:ont?`Connect ${dev} to your router's internet port`:`Cable ${dev} (${list.length})`,why:'Exact ports and cable types so every link comes up; label both ends with the cable ID.',ui:list.map(c=>`${c.id}: ${c.from.device} ${pn(c.from.device,c.from.port)} → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),
+  const peers=[...new Set(list.map(c=>shortName(c.to.device)))],sw=d0&&d0.kind==='switch';
+  S.push({phase:'cable',apply:onMap,check,device:(cliEnd??mine)?.id,title:ont?`Connect the ONT to the router's WAN (Internet) port`:list.length===1?`Connect ${sd} to ${peers[0]}`:sw?`Patch ${list.length} devices into ${sd}`:`Cable ${sd}: ${list.length} links`,why:'Exact ports and cable types so every link comes up; label both ends with the cable ID.',ui:list.map(c=>`${c.id}: ${c.from.device} ${pn(c.from.device,c.from.port)} → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),
    verify:cliEnd?'Link LEDs green on both ends (show interfaces status / show lldp neighbors)':'Link lights green at both ends; the router\'s status page shows the internet (WAN) connected — then on a PC run ipconfig and ping 8.8.8.8.'});}
  // console + config per device (network gear), phased
  const cfg=new Map<string,Phased>();
@@ -276,7 +280,7 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
      ...site.networks.map(x=>`Settings → Networks → ${x.vlan===1?'Default':'New Virtual Network'}: ${x.name}, VLAN ${x.vlan}, gateway ${x.subnet}, ${x.purpose==='guest'?'Guest (hotspot zone, isolated from internal)':x.zone??'internal'}, DHCP ${x.dhcp.enabled?`${x.dhcp.start}–${x.dhcp.end}`:'off'}`),
      ...site.profiles.map(x=>`Settings → Profiles → Ethernet Ports: ${x.name}`)],
     apply:(b)=>compiled?compileSite(b,d.id,{...site,wifi:[]}):setSite(copyBase(b,target,d.id),d.id,{...site,wifi:[]})});
-   else if(!d.portProfiles&&!Object.keys(d.net??{}).some(k=>!['saved','startup'].includes(k)))S.push({phase:'console',device:d.id,title:`${d.name}: plug in — nothing to configure`,why:`${deviceModelLabel(d)} is used as an unmanaged switch: out of the box every port is in the same LAN (VLAN 1) with PoE on, and it is never adopted, so there is nothing to set up.`,ui:['Connect power and the uplink from the router; check the port LEDs light for each cabled device.'],apply:onMap});
+   else if(!d.portProfiles&&!Object.keys(d.net??{}).some(k=>!['saved','startup'].includes(k)))S.push({phase:'console',device:d.id,plugIn:true,title:`${shortName(d.name)}: plug in — nothing to configure`,why:`${deviceModelLabel(d)} works out of the box here: every port is on the same home network with PoE on, so there is nothing to set up.`,ui:['Connect power and the uplink from the router; check the port LEDs light for each cabled device.'],apply:onMap});
    else S.push({phase:'console',device:d.id,title:flavorOf(d)==='ftd'?`Configure ${d.name} in Firepower Device Manager (FDM)`:(isUnifi(d)?`In UniFi Network: adopt ${d.name}`:/webui|consumer/.test(flavorOf(d))||d.kind==='router'?`Set up ${d.name} in its web page or app`:`Adopt ${d.name} in its management app`),why:`${deviceModelLabel(d)} is configured from a web UI or controller (no full CLI), so its settings are entered there.`,ui:uiSteps(d),apply:(b)=>copyBase(b,target,d.id)});
    // admin protection on web-UI / controller gateways
    if((d.kind==='router'||d.kind==='firewall')&&(d.net?.users??[]).length)S.push({phase:'base',device:d.id,title:`${d.name}: change the admin password`,why:'Default or blank admin passwords are the most common way home and small-office routers are taken over; set a long unique password (and keep remote management off).',
@@ -400,11 +404,14 @@ export function runChecks(b:Board,steps:BuildStep[]):{step:number;title:string;o
 }
 function uiSteps(d:Device):string[]{
  const n=d.net??{},out:string[]=[];
- for(const [p,c] of Object.entries(n.ifaces??{})){if(c.ip)out.push(`Interface ${cliName(d,p)}: ${c.ip}/${mask2len(c.mask??'255.255.255.0')}${c.nat==='outside'?' (WAN)':''}`);for(const [k,s] of Object.entries(c.sub??{}))out.push(`Network VLAN ${k}: gateway ${s.ip}/${mask2len(s.mask)}`);}
- for(const p of n.dhcpPools??[])out.push(`DHCP for ${p.network}/${mask2len(p.mask)}: gateway ${p.gateway}, DNS ${p.dns}`);
+ // consumer web-UI gear speaks its own menu language (Internet/WAN, LAN, Guest network), not IOS interface names
+ const web=flavorOf(d)==='webui',pl=(p:string)=>web?realPortName(d,p).split(' (')[0]:`Interface ${cliName(d,p)}`;
+ for(const [p,c] of Object.entries(n.ifaces??{})){if(c.ip)out.push(web?(c.nat==='outside'?`Internet (WAN): static ${c.ip}/${mask2len(c.mask??'255.255.255.0')}`:`${pl(p)}: router address ${c.ip}/${mask2len(c.mask??'255.255.255.0')}`):`${pl(p)}: ${c.ip}/${mask2len(c.mask??'255.255.255.0')}${c.nat==='outside'?' (WAN)':''}`);
+  for(const [k,s] of Object.entries(c.sub??{}))out.push(web?`${Number(k)===30||/guest/i.test(n.vlans?.[k]??'')?'Guest network':`Network ${n.vlans?.[k]??k}`}: gateway ${s.ip}/${mask2len(s.mask)}`:`Network VLAN ${k}: gateway ${s.ip}/${mask2len(s.mask)}`);}
+ for(const p of n.dhcpPools??[])out.push(web?`DHCP server on for ${p.network}/${mask2len(p.mask)} (gateway ${p.gateway}, DNS ${p.dns})`:`DHCP for ${p.network}/${mask2len(p.mask)}: gateway ${p.gateway}, DNS ${p.dns}`);
  for(const [v,nm] of Object.entries(n.vlans??{}))out.push(`VLAN ${v} ${nm}`);
  for(const [p,pr] of Object.entries(d.portProfiles??{}))out.push(`Port ${cliName(d,p)}: ${pr.mode==='access'?`access VLAN ${pr.vlan}`:`trunk ${pr.allowed.join(',')}`}`);
- if(n.nat?.overload)out.push('NAT (masquerade) on the WAN port');
+ if(n.nat?.overload&&!web)out.push('NAT (masquerade) on the WAN port');
  for(const r of n.routes??[])out.push(`Static route ${r.prefix}/${mask2len(r.mask)} via ${r.nextHop}`);
  return out.length?out:['Adopt the device; defaults are fine for this design.'];
 }

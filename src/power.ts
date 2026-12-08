@@ -34,7 +34,7 @@ export const POWER:Record<string,PowerProfile>={
  'yosemite-v3':P(500,800,0,0,'busbar',true),'tioga-pass':P(300,500,0,0,'busbar',true),'grand-teton':P(7000,10500,0,0,'busbar',true),'bryce-canyon':P(600,1000,0,0,'busbar',true),
  'orv3-power-shelf':P(0,0,6,3000,'none',true),'orv3-bbu-shelf':P(0,0,0,0,'none',true),
 };
-const KIND_MODEL:Record<Device['kind'],string>={switch:'c9300-48p',router:'c8300-2n2s-4t2x',server:'r760',firewall:'fpr-1140',patch:'cch-01u',workstation:'precision-5680',ap:'cw9166i',phone:'cp-8841',power:'orv3-power-shelf'};
+export const KIND_MODEL:Record<Device['kind'],string>={switch:'c9300-48p',router:'c8300-2n2s-4t2x',server:'r760',firewall:'fpr-1140',patch:'cch-01u',workstation:'precision-5680',ap:'cw9166i',phone:'cp-8841',power:'orv3-power-shelf'};
 /** Models whose PSU is internal and fixed (not field-replaceable, no hot-swap bays). */
 export const FIXED_PSU=new Set(['fpr-1140','udm-pro-max','usw-pro-aggregation','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-lite-16-poe','unvr','unvr-pro']);
 /** Default PSU part number per model (datasheet). */

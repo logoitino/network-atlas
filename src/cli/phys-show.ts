@@ -1,5 +1,6 @@
 /* Vendor renderers for the physical layer (environment, transceivers/DOM, TDR, PoE, error counters, alarms). */
 import type {Board,Device} from '../board.ts';
+import {pidOf} from './common.ts';
 import {envOf,domOf,domFlag,tdrOf,poeRow,errCounters,cableAt,macOf,type DomRow} from './physical.ts';
 import {orderedPorts,hostLabel,cliName,serialOf,uptimeOf} from './common.ts';
 import {applianceModels} from '../references.ts';
@@ -132,20 +133,23 @@ export function eosInventory(b:Board,d:Device,nm:Nm):string{const e=envOf(b,d);c
  return ['System information','  Model                    Description','  ------------------------ ----------------------------------------------------',`  ${pad(eosPid(d),24)} ${lab.model}`,'',
   `  HW Version  Serial Number  Mfg Date`,`  ----------- -------------- ----------`,`  11.02       ${pad(serialOf(d,'').slice(0,12),14)} 2025-03-11`,'',
   `System has ${e.psus.length} power supply slots`,'  Slot Model            Serial Number','  ---- ---------------- ----------------',...e.psus.map(p=>`  ${pad(String(p.slot),4)} ${pad(p.state==='absent'||p.state==='blank'?'Not Inserted':p.pid,16)} ${p.state==='absent'||p.state==='blank'?'':p.serial}`),'',
-  `System has ${e.fans.length} fan modules`,'  Module  Number of Fans  Model            Serial Number','  ------- --------------- ---------------- ----------------',...e.fans.map(f=>`  ${pad(String(f.slot),7)} ${pad('1',15)} ${pad(f.state==='absent'?'Not Inserted':f.pid,16)} ${f.state==='absent'?'':serialOf(d,'fan'+f.slot)}`),'',...(hwStatus(d).modules.length?[`System has ${hwStatus(d).modules.length} card slots`,'  Module    Model            Serial Number','  --------- ---------------- ----------------',...hwStatus(d).modules.map(m=>`  ${pad(m.slot,9)} ${pad(m.installed&&!/\(empty\)/.test(m.model)?m.model.split(' ')[0]:'Not Inserted',16)} ${m.installed&&!/\(empty\)/.test(m.model)?serialOf(d,'mod'+m.slot):''}`),'']:[]),
+  `System has ${e.fans.length} fan modules`,'  Module  Number of Fans  Model            Serial Number','  ------- --------------- ---------------- ----------------',...e.fans.map(f=>`  ${pad(String(f.slot),7)} ${pad('1',15)} ${pad(f.state==='absent'?'Not Inserted':f.pid,16)} ${f.state==='absent'?'':fanSn(d,f.slot)}`),'',...(hwStatus(d).modules.length?[`System has ${hwStatus(d).modules.length} card slots`,'  Module    Model            Serial Number','  --------- ---------------- ----------------',...hwStatus(d).modules.map(m=>`  ${pad(m.slot,9)} ${pad(m.installed&&!/\(empty\)/.test(m.model)?m.model.split(' ')[0]:'Not Inserted',16)} ${m.installed&&!/\(empty\)/.test(m.model)?serialOf(d,'mod'+m.slot):''}`),'']:[]),
   `System has ${orderedPorts(d).length} ports`,'  Type             Count','  ---------------- ----',`  Switched         ${orderedPorts(d).length}`,'',
   `System has ${opt.length} transceiver slots populated`,'  Port Manufacturer     Model            Serial Number    Rev','  ---- ---------------- ---------------- ---------------- ----',...opt.map(({p,r})=>`  ${pad(nm(p).replace(/^Ethernet/,''),4)} ${pad('Arista Networks',16)} ${pad(r!.pid,16)} ${pad(r!.serial,16)} 11`)].join('\n');}
 export function eosVersion(b:Board,d:Device):string{const lab=catalogLabel(d);const up=uptimeOf(d);
  return [`Arista ${eosPid(d)}`,`Hardware version: 11.02`,`Serial number: ${serialOf(d,'')}`,`Hardware MAC address: ${fmtMac(macOf(b,d,'chassis'),'colon')}`,`System MAC address: ${fmtMac(macOf(b,d,'system'),'colon')}`,'',`Software image version: 4.33.1F`,`Architecture: x86_64`,`Internal build version: 4.33.1F-39879738.4331F`,'',`Uptime: ${up.days} days, ${up.h} hours and ${up.m} minutes`,`Total memory: 32458876 kB`,`Free memory: 25124108 kB`,'',`${lab.model}`].join('\n');}
 
 /** Inventory from the device as built: chassis, every installed PSU and fan tray (with PID and airflow), modules/line cards as swapped, seated optics. */
+/** fan module serial: vendor-style prefix, unique per tray (not "fan1…") */
+export const fanSn=(d:Device,slot:number)=>{const v=specFor(d)?.vendor??'';return serialOf({...d,id:`${d.id}#fan${slot}`},/Cisco/.test(v)?'DCH':/Arista/.test(v)?'JFN':/Juniper/.test(v)?'BCF':'FAN');};
 export function inventoryRows(b:Board,d:Device,nm:Nm):{name:string;descr:string;pid:string;sn:string}[]{const e=envOf(b,d);const sp=specFor(d);const rows:{name:string;descr:string;pid:string;sn:string}[]=[];
- const chassisPid=(sp as {pid?:string}|undefined)?.pid??String(sp?.model??d.modelKey??d.kind).replace(/^Arista |^Cisco /,'');
+ /* orderable PID without the licence / airflow suffix (C9300-48P-E → C9300-48P, DCS-7050CX3-32S-F → DCS-7050CX3-32S); marketing names never */
+ const chassisPid=(sp as {pid?:string}|undefined)?.pid??(sp?.sku?.[0]?String(sp.sku[0]).replace(/-(E|A|F|R|AFI|AFO)$/,''):pidOf(d));
  rows.push({name:d.kind==='switch'?'Switch 1':'Chassis',descr:`${sp?.vendor??''} ${sp?.model??catalogLabel(d).model} Chassis`.trim(),pid:chassisPid,sn:serialOf(d,'FOC')});
  const af=(x:string)=>x==='port-side-intake'?'port-side intake':'port-side exhaust';
  for(const p of e.psus)if(p.state!=='absent'&&p.state!=='blank')rows.push({name:d.kind==='switch'?`Switch 1 - Power Supply ${'ABCD'[p.slot-1]??p.slot}`:`Power Supply ${p.slot}`,descr:`${p.capW} W AC power supply, ${af(p.airflow)}${p.state==='failed'?' (failed)':''}`,pid:p.pid,sn:p.serial});
- for(const f of e.fans)if(f.state!=='absent')rows.push({name:d.kind==='switch'?`Switch 1 - FAN - T${f.slot}`:`Fan Tray ${f.slot}`,descr:`Fan module, ${af(f.dir)}${f.state==='failed'?' (failed)':''}`,pid:f.pid,sn:serialOf(d,'fan'+f.slot)});
- for(const m of hwStatus(d).modules)if(m.installed&&!/\(empty\)/.test(m.model))rows.push({name:/^\d+$/.test(m.slot)?`Slot ${m.slot}`:m.slot,descr:m.model.replace(/^\S+\s*\(?|\)$/g,'')||m.model,pid:m.model.split(' ')[0],sn:serialOf(d,'mod'+m.slot)});
+ for(const f of e.fans)if(f.state!=='absent')rows.push({name:d.kind==='switch'?`Switch 1 - FAN - T${f.slot}`:`Fan Tray ${f.slot}`,descr:`Fan module, ${af(f.dir)}${f.state==='failed'?' (failed)':''}`,pid:f.pid,sn:fanSn(d,f.slot)});
+ for(const m of hwStatus(d).modules)if(m.installed&&!/\(empty\)/.test(m.model))rows.push({name:/^\d+$/.test(m.slot)?`Slot ${m.slot}`:m.slot,descr:m.model.replace(/^\S+\s*\(?|\)$/g,'')||m.model,pid:m.model.split(' ')[0],sn:serialOf({...d,id:`${d.id}#mod${m.slot}`},/Cisco/.test(sp?.vendor??'')?'FOC':'MOD')});
  for(const p of orderedPorts(d)){const r=domOf(b,d,p);if(r?.present)rows.push({name:nm(p),descr:r.label,pid:r.pid,sn:r.serial});}
  return rows;}
 export function iosInventory(b:Board,d:Device,nm:Nm):string{return inventoryRows(b,d,nm).map(r=>`NAME: "${r.name}", DESCR: "${r.descr}"\nPID: ${r.pid.padEnd(22)}, VID: V01  , SN: ${r.sn}\n`).join('\n');}

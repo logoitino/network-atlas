@@ -24,14 +24,17 @@ export const TRAY_CATEGORIES:TrayCategory[]=[
  {id:'cabling',label:'Racks',icon:I('M5 3h14v18H5zM8 7h8M8 11h8M8 15h8'),match:it=>it.kind==='patch'||((it.kind as string)==='power'&&!isMeta(it))},
 ];
 
-export function DeviceTray({autoArmed,onAuto,labs=[],open,onToggle,kinds,itemProps,cableProps,armedCable,view,onRack,onOpenRack,onAutoRack,racks,right}:{
+export function DeviceTray({scope,autoArmed,onAuto,labs=[],open,onToggle,kinds,itemProps,cableProps,armedCable,view,onRack,onOpenRack,onAutoRack,racks,right}:{
  open:boolean;onToggle:()=>void;kinds:Kind[];
  itemProps:(it:LibraryItem)=>HTMLAttributes<HTMLButtonElement>;cableProps:(t:CableType)=>HTMLAttributes<HTMLButtonElement>;
+ /** v37: limit the tray to gear that fits the current career level (learn/career.ts levelTray); the Show all toggle lifts it. */scope?:{label:string;allows:(model:string)=>boolean};
  autoArmed?:boolean;onAuto?:()=>void;labs?:{id:string;label:string;sub:string;run:()=>void}[];armedCable?:CableType;view:'network'|'dc';onRack:()=>void;onOpenRack?:()=>void;onAutoRack:()=>void;racks:number;right?:ReactElement;
 }){
  const [cat,setCat]=useState<string>('switch'),[q,setQ]=useState(''),stripRef=useRef<HTMLDivElement>(null);
  const scrollStrip=(d:number)=>stripRef.current?.scrollBy({left:d*stripRef.current.clientWidth*.8,behavior:'smooth'});
- const all=useMemo(()=>kinds.flatMap(k=>libraryItems(k)),[kinds]);
+ const [showAll,setShowAll]=useState(false);
+ const every=useMemo(()=>kinds.flatMap(k=>libraryItems(k)),[kinds]);
+ const all=useMemo(()=>scope&&!showAll?every.filter(it=>scope.allows(it.model)):every,[every,scope,showAll]);
  const cats=[...TRAY_CATEGORIES.filter(c=>all.some(c.match)),{id:'cables',label:'Connections',icon:I('M4 17c4 0 4-10 8-10s4 10 8 10'),match:()=>false},...(labs.length?[{id:'labs',label:'Labs',icon:I('M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3'),match:()=>false}]:[])];
  const query=q.trim().toLowerCase();
  const items=query?all.filter(it=>trayMatch(query,`${it.brand} ${it.label} ${it.sub} ${it.model.replace(/^reference:/,'')}`)):all.filter(it=>cats.find(c=>c.id===cat)?.match(it));
@@ -56,6 +59,7 @@ export function DeviceTray({autoArmed,onAuto,labs=[],open,onToggle,kinds,itemPro
   </div>}
   {open&&<button type="button" className="tray-arrow" aria-label="Scroll equipment right" onClick={()=>scrollStrip(1)}>›</button>}
   <div className="tray-side">
+   {open&&scope&&<label className="tray-scope" title={showAll?'Showing every model in the catalog':`Showing only ${scope.label.toLowerCase()} — tick to see everything`}><input type="checkbox" checked={showAll} onChange={e=>setShowAll(e.target.checked)}/> Show all</label>}
    {open&&<input className="tray-search" type="search" aria-label="Search equipment" placeholder="Search models…" value={q} onChange={e=>setQ(e.target.value)}/>}
    {right}
    <button className="tray-toggle" onClick={onToggle} aria-expanded={open} aria-label={open?'Collapse device tray':'Expand device tray'}>{open?'▾':'▴'}</button>

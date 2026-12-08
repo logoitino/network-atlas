@@ -79,7 +79,7 @@ test('v25 fixes: pasted config skips the setup dialog, NX-OS ranges, failed inte
  const n=run({...blank(),devices:[nx]},'nx',['conf t','interface ethernet1/1-4','description edge','exit','interface Ethernet1/1-2, Ethernet1/49','shutdown','end']);
  assert.equal(n.d.net!.ifaces!.Cu4.description,'edge');assert.deepEqual([...n.d.disabled].sort(),['Cu1','Cu2','Fo1']);
  const lb=lab();const f=run(lb,'sw',['conf t','interface g1/0/2','description ok']);const bad=runLiveCli(f.b,'sw',f.s,'interface g1/0/99');
- assert.match(bad.output,/% Interface g1\/0\/99 not found — still in \(config\)/);assert.equal(bad.session.mode,'config');assert.equal(cliPrompt(lb.devices[0],bad.session),'SW1(config)#');
+ assert.match(bad.output,/% Invalid input detected at '\^' marker\./);assert.doesNotMatch(bad.output,/not found — still in/);assert.equal(bad.session.mode,'config');assert.equal(cliPrompt(lb.devices[0],bad.session),'SW1(config)#');
  assert.match(runLiveCli(bad.board,'sw',bad.session,'description wrong').output,/Invalid input/);
  const w=run(lb,'sw',['write memory','conf t','hostname SW9','interface g1/0/2','description up','end']);
  assert.equal(runLiveCli(w.b,'sw',initialCli,'show archive config differences').output,'!Contextual Config Diffs:\n-hostname SW1\n+hostname SW9\ninterface GigabitEthernet1/0/2\n +description up');

@@ -893,8 +893,16 @@ export function NetworkScene({
   const resize=()=>{if(!host.clientWidth||!host.clientHeight)return;cam.aspect=host.clientWidth/host.clientHeight;cam.updateProjectionMatrix();renderer.setSize(host.clientWidth,host.clientHeight);};
   const ro=new ResizeObserver(resize);ro.observe(host);resize();
 
-  const toWorld=(x:number,y:number):[number,number]=>[((x/W)-.5)*11.6,((y/H)-.5)*6.0];
-  const toBoard=(wx:number,wz:number):[number,number]=>[Math.round(((wx/11.6)+.5)*W),Math.round(((wz/6.0)+.5)*H)];
+  // 2D map → bench floor. A board laid out far beyond the default map (DC rack columns, one stray device) is centred and
+  // compressed so the bench stays compact (≤ 1.6 × the default 11.6 × 6 m), instead of sprawling along one long cable (QA37 HW-7).
+  let ox=W/2,oy=H/2,sc=1;
+  const benchFrame=(b:Board)=>{const ds=b.devices.filter(d=>!d.stackOn);if(!ds.length){ox=W/2;oy=H/2;sc=1;return;}
+   const xs=ds.map(d=>d.x),ys=ds.map(d=>d.y),x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+   if(x0>=0&&x1<=W&&y0>=0&&y1<=H){ox=W/2;oy=H/2;sc=1;return;}
+   ox=(x0+x1)/2;oy=(y0+y1)/2;sc=Math.min(1,1.6*W/Math.max(1,x1-x0+160),1.6*H/Math.max(1,y1-y0+160));};
+  const toWorld=(x:number,y:number):[number,number]=>[((x-ox)*sc/W)*11.6,((y-oy)*sc/H)*6.0];
+  const toBoard=(wx:number,wz:number):[number,number]=>[Math.round(wx/11.6*W/sc+ox),Math.round(wz/6.0*H/sc+oy)];
+  let fittedIds='';
 
   const nodes:T.Group[]=[],appliances=new Map<string,SceneAppliance>();
   const poses:{id:string;rootId:string;grp:T.Group;centerY:number;selBox:T.Mesh}[]=[];
@@ -915,6 +923,8 @@ export function NetworkScene({
     for(const d of next.devices){const a=appliances.get(d.id);if(a)applyPortLive(a.mesh,next,d);}
    }else if(!renderedBoard||!sameNetworkHardware(renderedBoard,next)){
     disposeGroup(equipment);equipment.clear();nodes.length=0;poses.length=0;rackFrames.length=0;appliances.clear();centers.clear();overlay.forget();hwRebuilt=true;
+    // new board (lab load / device set changed): re-centre the bench and frame everything again
+    {const ids=next.devices.map(d=>d.id).sort().join(',');if(ids!==fittedIds){fittedIds=ids;benchFrame(next);fitted=false;}}
     // Racked gear renders racked: every device in a rack stacks by unit on that rack's anchor (its lowest-unit device),
     // inside a simple open frame, instead of being scattered across the bench.
     const rackedIn=new Map<string,Device[]>();

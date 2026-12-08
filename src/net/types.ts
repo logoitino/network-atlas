@@ -91,6 +91,8 @@ export type NetConfig={
  loopbacks?:Record<string,{ip:string;mask:string;description?:string;shutdown?:boolean;ipv6?:Ip6If}>; // interface Loopback N
  svis?:Record<string,{ip?:string;mask?:string;shutdown?:boolean;description?:string;helper?:string[];standby?:Record<string,StandbyGroup>;ipv6?:Ip6If}>; // interface vlan N
  vlans?:Record<string,string>;            // vlan id → name (vlan database)
+ /** VLANs deleted with `no vlan N`: ports still assigned to them stay inactive until `vlan N` / `switchport access vlan N` recreates them */
+ vlansRemoved?:number[];
  routes?:StaticRoute[];
  ipRouting?:boolean;                      // L3 switch `ip routing`
  /** out-of-band management port (board port Mgmt0) in the management VRF */mgmt?:{ip?:string;mask?:string;gateway?:string;shutdown?:boolean};
@@ -173,6 +175,8 @@ export type SimResult={events:SimEvent[];ok:boolean;output:string[];
  replies?:PingReply[];                    // ping: one per echo sent (from = real ICMP sender, ttl = TTL as received)
  hops?:TraceHop[];                        // traceroute: one per TTL probed
  reason?:string;                          // whole-operation failure cause, e.g. broadcast storm
+ /** plain-language explanation of an expected partial result (e.g. the first echo lost to ARP) for the result explainer */
+ note?:string;
 };
 export type ArpEntry={ip:string;mac:string;iface:string;age:number;type:'dynamic'|'static'|'self'};
 export type MacEntry={vlan:number;mac:string;port:string;type:'dynamic'|'static'};

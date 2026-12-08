@@ -6,7 +6,7 @@ import {runningConfig} from '../../cli/ios.ts';
 import {hostAddressOf} from '../../net/topology.ts';
 import {FEATURES} from '../../features.ts';
 import {writePt,type PtDevice,type PtFile,type PtLink} from './schema.ts';
-import {ptModelFor,ptPortName,hostPort} from './models.ts';
+import {ptModelFor,ptPortName,hostPort,GENERIC} from './models.ts';
 import {ptCableFor} from './cables.ts';
 import {writePtServices} from './services.ts';
 import {PT_SCALE} from './import.ts';
@@ -28,6 +28,34 @@ function changedConfig(d:Device):string[]{
  const se=ports(d).filter(p=>/^Se\d+$/.test(p)).map(p=>[new RegExp(`\\b${longIf(d,p).replace(/[/.]/g,'\\$&')}\\b`,'g'),ptPortName(d,p)] as const);
  return blocks(runningConfig(d)).filter(b=>/^hostname /.test(b[0])||!fac.has(b.join('\n'))).flat().map(plain).map(l=>se.reduce((x,[re,to])=>x.replace(re,to),l));
 }
+/** `vlan N` / ` name X` blocks the running-config does not already carry, for every VLAN this switch uses. */
+function vlanLines(d:Device,running:string[]):string[]{
+ if(d.kind!=='switch')return [];
+ const have=new Set(running.filter(l=>/^vlan \d+$/.test(l)).map(l=>Number(l.slice(5))));
+ const named=(d.net?.vlans??{}) as Record<string,string>,want=new Map<number,string>();
+ for(const [id,name] of Object.entries(named)){const n=Number(id);if(n>1&&!have.has(n))want.set(n,name);}
+ for(const p of Object.values(d.portProfiles??{})){const vs=p.mode==='access'?[p.vlan??1]:[...(p.allowed??[])];
+  for(const v of vs)if(v>1&&!have.has(v)&&!want.has(v))want.set(v,named[String(v)]??`VLAN${String(v).padStart(4,'0')}`);}
+ return [...want].sort((a,z)=>a[0]-z[0]).flatMap(([n,name])=>[`vlan ${n}`,` name ${name}`]);
+}
+
+/** Does this board use the feature? Keeps the dropped list to what the person would actually miss. */
+function usesFeature(b:Board,id:string):boolean{
+ const nets=b.devices.map(d=>d.net).filter(Boolean) as NonNullable<Device['net']>[];
+ const has=(f:(n:NonNullable<Device['net']>)=>unknown)=>nets.some(n=>{const v=f(n);return Array.isArray(v)?v.length>0:v!==undefined&&v!==false;});
+ switch(id){
+  case 'poe':return b.devices.some(d=>['ap','phone'].includes(d.kind)||/camera|g5-/.test(String(d.modelKey)));
+  case 'power':return b.racks.length>0||(b.serviceCables??[]).some(c=>c.media==='power');
+  case 'mlag':return has(n=>(n as {mlag?:unknown}).mlag);
+  case 'vxlan':return has(n=>(n as {vxlan?:unknown}).vxlan);
+  case 'fwha':return b.devices.filter(d=>d.kind==='firewall').length>1;
+  case 'rf':return b.devices.some(d=>d.kind==='ap');
+  case 'qos':case 'nbar':return has(n=>(n as {qosMqc?:unknown}).qosMqc);
+  case 'traffic':return false; // an estimate, not something a lab configures
+  default:return false;
+ }
+}
+
 export function exportPtXml(b:Board,o:{version?:string;activity?:boolean}={}):ExportResult{
  const dropped:string[]=[],out:PtDevice[]=[],names=new Map<string,string>();
  for(const d of b.devices){const pm=ptModelFor(d);if(!pm){dropped.push(`${d.name} (${d.kind}${d.modelKey?` ${d.modelKey}`:''}): no Packet Tracer equivalent`);continue;}
@@ -39,11 +67,16 @@ export function exportPtXml(b:Board,o:{version?:string;activity?:boolean}={}):Ex
   const saved=Boolean((d.net as {saved?:boolean}|undefined)?.saved);
   const isHost=['workstation','server','phone','ap'].includes(d.kind),h=isHost?hostAddressOf(d):undefined,hm=d.net?.host;
   const host=isHost&&hm?{...(hm.mode==='static'&&h?.ip?{ip:h.ip,mask:h.mask??'255.255.255.0',...(hm.gateway?{gateway:hm.gateway}:{}),...(hm.dns?{dns:hm.dns}:{})}:{}),...(hm.mode==='dhcp'?{dhcp:true}:{})}:undefined;
-  const used=b.cables.flatMap(c=>c.a.device===d.id?[c.a.port]:c.b.device===d.id?[c.b.port]:[]);
-  const ports=isHost?[{name:ptPortName(d,hostPort(d)??'Cu1'),type:'eCopperFastEthernet'}]:[...new Set(used)].sort().map(p=>({name:ptPortName(d,p),type:/^Fo/.test(p)?'eFiberGigabitEthernet':'eCopperGigabitEthernet'}));
+  // the whole port complement of the mapped device, not just the cabled ports: Packet Tracer draws the device from
+  // this list, and a link can only land on a port the file declares
+  const portList=isHost?[{name:ptPortName(d,hostPort(d)??'Cu1'),type:'eCopperFastEthernet'}]
+   :ports(d).filter(p=>p!=='Mgmt0').map(p=>({name:ptPortName(d,p),type:/^Se\d/.test(p)?'eSerial':/^Fo/.test(p)?'eFiberGigabitEthernet':'eCopperGigabitEthernet'}));
+  if(!isHost&&ports(d).includes('Mgmt0'))dropped.push(`${d.name}: the out-of-band management port (Packet Tracer has no management VRF)`);
+  // the VLAN database: PT creates a VLAN implicitly when a port is assigned, with its own name, so send ours
+  const vdb=vlanLines(d,running);if(vdb.length)running=[...vdb,...running];
   const sv=d.net?.services||d.net?.dhcpPools?.length?{...(d.net.services?{services:d.net.services}:{}),...(d.net.dhcpPools?.length?{dhcpPools:d.net.dhcpPools}:{})}:undefined;
   if(sv)dropped.push(...writePtServices(d.net).dropped.map(x=>`${d.name}: ${x}`));
-  out.push({...(sv??{}),type:pm.type,model:pm.model,...(d.reference??d.modelKey?{atlasModel:String(d.reference??d.modelKey)}:{}),name:d.name,x:Math.round(d.x/PT_SCALE*100)/100,y:Math.round(d.y/PT_SCALE*100)/100,ports,running,startup:saved?running:[],...(host?{host}:{})});
+  out.push({...(sv??{}),type:pm.type,model:pm.model,atlasModel:String(d.reference??d.modelKey??`${GENERIC}${d.kind}`),name:d.name,x:Math.round(d.x/PT_SCALE*100)/100,y:Math.round(d.y/PT_SCALE*100)/100,ports:portList,running,startup:saved?running:[],...(host?{host}:{})});
  }
  const links:PtLink[]=[];
  // passive patch panels / fibre enclosures have no PT equivalent: a run a → panel → … → panel → z becomes one link a ⇄ z
@@ -69,7 +102,8 @@ export function exportPtXml(b:Board,o:{version?:string;activity?:boolean}={}):Ex
  if(b.racks.length)dropped.push(`${b.racks.length} rack(s), rack units and PDUs (PT physical view is not mapped)`);
  if(b.devices.some(d=>d.optics&&Object.keys(d.optics).length))dropped.push('Seated optics (SR/LR/DAC types) — PT ports have fixed media');
  if(b.sites?.length)dropped.push(`${b.sites.length} site(s) / world view, floor plans and data-center construction`);
- const noPt=FEATURES.filter(f=>f.status!=='not-simulated'&&f.pt!==true).map(f=>f.feature);dropped.push(`Network Atlas features Packet Tracer does not model: ${noPt.join('; ')}`);
+ // only the features this board actually uses — a flat list of everything Packet Tracer lacks is noise
+ for(const f of FEATURES.filter(f=>f.status!=='not-simulated'&&f.pt!==true))if(usesFeature(b,f.id))dropped.push(`${f.feature} — not modelled in Packet Tracer`);
  const file:PtFile={activity:Boolean(o.activity),version:o.version??'8.2.2.0400',devices:out,links,notes:(b.notes??[]).filter(n=>n.view==='network').map(n=>({x:Math.round(n.x/PT_SCALE*100)/100,y:Math.round(n.y/PT_SCALE*100)/100,text:n.text})),ignored:[]};
  return {xml:writePt(file),dropped:[...new Set(dropped)]};
 }

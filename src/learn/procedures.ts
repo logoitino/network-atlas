@@ -273,20 +273,52 @@ export function checkProcedure(p:Procedure|string,c:ProcCtx):ProcCheck|null{cons
 
 // ---------------------------------------------------------------- Tools → "Label all cables (TIA-606-C)"
 import {ports as slotPorts} from '../board.ts';
-import {tia606Label} from '../panels.ts';
 import {readDc,slotOfRack} from '../dc/model.ts';
-const endCode=(b:Board,d:Device|undefined,port:string):string=>{
- if(!d)return port;const pn=Math.max(1,slotPorts(d).indexOf(port)+1);
- const rack=b.racks.find(r=>r.id===d.rack);
- if(!rack){const n=d.name.replace(/[^A-Za-z0-9]/g,'').toUpperCase().slice(0,10)||'DEV';return `${n}:${String(pn).padStart(2,'0')}`;}
- // Data-center racks: floor space = hall number + row (e.g. 1A), cabinet = row + position (e.g. A03).
+import {cliName} from '../cli/common.ts';
+import {realPortName} from '../references.ts';
+/* TIA-606-C identifier used everywhere a cable end is labelled (label maker, planner riser cords, career objectives):
+     FS.CAB-UU:PORT          e.g. 1A.A03-42:Te1/1/1   1A.IDF1-19:Gi1/0/49   WA.PC1F01-00:NIC1
+   FS   floor space: hall number + row for data-center racks (1A); 1 + the rack row (default A) elsewhere; WA for work-area
+        (unracked) gear.
+   CAB  cabinet: row + position in a data hall (A03); otherwise the rack's short name — the text before " · ", alphanumerics,
+        never truncated (IDF-1 · access → IDF1); unracked gear: the device name (alphanumerics).
+   UU   top-of-device rack unit, two digits; 00 for unracked gear.
+   PORT the port as the person reads it: the CLI short name on network gear (Gi1/0/49, Te1/1/1, Twe1/0/1, eth1/33/1),
+        the printed position on patch panels (01, 24), the OS NIC name on servers (eno1, ens1f0), NIC<n> on PCs.
+   A cable label carries both ends, "A / B", identical on both labels. */
+const ABBR:[RegExp,string][]=[[/^HundredGigE/,'Hu'],[/^FortyGigabitEthernet/,'Fo'],[/^TwentyFiveGigE/,'Twe'],[/^TenGigabitEthernet/,'Te'],[/^GigabitEthernet/,'Gi'],[/^FastEthernet/,'Fa'],[/^Ethernet(?=\d+\/)/,'Eth']];
+const abbr=(n:string)=>{for(const [re,a] of ABBR)if(re.test(n))return n.replace(re,a);return n;};
+const alnum=(s:string)=>s.replace(/[^A-Za-z0-9]/g,'').toUpperCase();
+/** The port token of a TIA-606 identifier (see the grammar above). */
+export function labelPortToken(d:Device,port:string):string{
+ const real=realPortName(d,port);
+ if(d.kind==='patch'){const m=real.match(/(\d+)/);return m?m[1].padStart(2,'0'):port;}
+ if(d.kind==='server'){const t=real.split(/[\s(·]/)[0];if(/^[a-z][a-z0-9]{1,14}$/i.test(t))return t;}
+ if(d.kind==='workstation')return `NIC${Math.max(1,slotPorts(d).indexOf(port)+1)}`;
+ const c=abbr(cliName(d,port));return /^[A-Za-z][\w/.:-]*$/.test(c)?c:`P${Math.max(1,slotPorts(d).indexOf(port)+1)}`;
+}
+/** Cabinet code and floor space for a rack (data hall row+position, else the rack's untruncated short name). */
+export function cabinetOf(b:Board,rackId:string):{fs:string;cab:string}{
+ const rack=b.racks.find(r=>r.id===rackId);if(!rack)return {fs:'WA',cab:'R'};
  for(const s of b.sites??[]){const m=readDc(s);if(!m)continue;const p=slotOfRack(m,rack.id);if(!p)continue;
-  const hall=m.halls.findIndex(h=>h.id===p.hall.id)+1,cab=`${p.row.name}${String(p.slot.position+1).padStart(2,'0')}`;
-  return tia606Label(cab,d.unit,pn,`${hall}${p.row.name}`);}
- return tia606Label(rack.name,d.unit,pn,rack.row?`1${rack.row}`:undefined);
-};
-/** Label every unlabelled cable at both ends, TIA-606-C style: "<floor>.<cabinet>-<U>:<port> / …"
-    (e.g. "1A.A01-42:07 / 1A.A02-40:01"; unracked devices use NAME:port). Pure; keeps existing labels. */
+  const hall=m.halls.findIndex(h=>h.id===p.hall.id)+1;return {fs:`${hall}${p.row.name}`,cab:`${p.row.name}${String(p.slot.position+1).padStart(2,'0')}`};}
+ let cab=alnum(rack.name.split(' · ')[0])||`R${b.racks.indexOf(rack)+1}`;
+ // two racks with the same short name stay distinct
+ const same=b.racks.filter(r=>(alnum(r.name.split(' · ')[0])||'')===cab);if(same.length>1)cab=`${cab}${String(same.indexOf(rack)+1).padStart(2,'0')}`;
+ return {fs:`1${rack.row??'A'}`,cab};
+}
+/** TIA-606-C identifier of one cable end. */
+export function tia606Id(b:Board,d:Device|undefined,port:string):string{
+ if(!d)return port;const p=labelPortToken(d,port);
+ if(!d.rack||!b.racks.some(r=>r.id===d.rack))return `WA.${alnum(d.name)||'DEV'}-00:${p}`;
+ const {fs,cab}=cabinetOf(b,d.rack);return `${fs}.${cab}-${String(d.unit).padStart(2,'0')}:${p}`;
+}
+/** Parse an identifier back into its fields (null when it is not in this grammar). */
+export function parseTia606(id:string):{fs:string;cab:string;u:number;port:string}|null{const m=id.match(/^([0-9A-Z]+)\.([0-9A-Z]+)-(\d{2}):(\S+)$/);return m?{fs:m[1],cab:m[2],u:Number(m[3]),port:m[4]}:null;}
+/** Both-ends label for a cable: "A / B" (printed identically on both labels). */
+export const cableLabelFor=(b:Board,c:Board['cables'][number]):string=>`${tia606Id(b,b.devices.find(d=>d.id===c.a.device),c.a.port)} / ${tia606Id(b,b.devices.find(d=>d.id===c.b.device),c.b.port)}`;
+const endCode=tia606Id;
+/** Label every unlabelled cable at both ends with TIA-606-C identifiers (grammar above). Pure; keeps existing labels. */
 export function autoLabelCables(board:Board):{board:Board;labelled:number}{
  let n=0;const dev=(id:string)=>board.devices.find(d=>d.id===id);
  const lab=(c:Board['cables'][number])=>{if(c.label)return c;n++;return {...c,label:`${endCode(board,dev(c.a.device),c.a.port)} / ${endCode(board,dev(c.b.device),c.b.port)}`};};

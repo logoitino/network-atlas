@@ -489,7 +489,7 @@ function endOptic(d:Device|undefined,port:string):OpticSpec|undefined{
  return opticForSim(k,rates&&!rates.includes(25)?10:25);
 }
 /** Virtual DC used when a board has no DC site (e.g. the planner board): one hall, rows from rack row letters. */
-function virtualModel(board:Board):DcModel{
+export function virtualModel(board:Board):DcModel{
  const rows=[...new Set(board.racks.map(r=>r.row??'A'))].sort(),perRow=Math.max(1,...rows.map(L=>board.racks.filter(r=>(r.row??'A')===L).length));
  const {site}=newDcSite('virtual',{rowsPerHall:Math.max(1,rows.length),racksPerRow:perRow,maxBoardRacks:0,id:'virtual'});const m=readDc(site)!;
  rows.forEach((L,i)=>{const row=m.halls[0].rows[i];const rs=board.racks.filter(r=>(r.row??'A')===L);row.racks.forEach((s,j)=>{s.rackId=rs[j]?.id??null;if(rs[j]&&rackStandard(rs[j])==='orv3')s.cabinet='ocp-orv3';});});

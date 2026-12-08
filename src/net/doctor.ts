@@ -1,7 +1,7 @@
 /* Network Doctor: deterministic diagnosis of a board with plain-English findings and pure one-click fixes.
    Reads the same topology model as the engine (buildCtx) so findings agree with ping/traffic results. */
 import type {Board,Device,Endpoint,CableType} from '../board.ts';
-import {voiceOf} from './topology.ts';
+import {voiceOf,vlanInDb} from './topology.ts';
 import {broadcastFrom,topoKey,domainOf,ownerNear,providerOwned,staticOnDownIf,tunnelCfgMatch,lookupRoute,haRoles,fhrpSplits,svlState} from './topology.ts';
 import {ipsecOf,wgOf,wgMatch} from './vpn.ts';
 import {faultsOf,catalogEntry,clearFault,detectFor,symptomOf,symptomChecks,hiddenGiveaway} from './faults.ts';
@@ -347,10 +347,11 @@ function physical(board:Board,c:Ctx,add:Add,IF:(d:Device,p:string)=>string){
 
 function l2checks(board:Board,c:Ctx,add:Add,IF:(d:Device,p:string)=>string,hosts:Device[]){
  // VLAN database
- for(const d of board.devices){if(d.kind!=='switch'||!d.net?.vlans||!Object.keys(d.net.vlans).length)continue;
-  for(const p of ports(d)){if(!isL2Port(d,p)||!c.peer.has(d.id+'|'+p))continue;const pr=portProfile(d,p);if(pr.mode!=='access'||pr.vlan===1||d.net.vlans[String(pr.vlan)])continue;
-   add({id:`l2:vlan-db:${d.id}:${pr.vlan}`,severity:'warning',area:'l2',title:`${d.name}: VLAN ${pr.vlan} is used on ${IF(d,p)} but not created`,detail:'An access port in a VLAN that is not in the VLAN database is inactive on real switches.',devices:[d.id],port:{device:d.id,port:p},learn:'Create the VLAN (`vlan N` / `name …`) before assigning ports to it.',
-    fix:{label:`Create VLAN ${pr.vlan}`,apply:edit(d.id,x=>{x.net!.vlans={...x.net!.vlans,[String(pr.vlan)]:`VLAN${String(pr.vlan).padStart(4,'0')}`};}),cli:[{device:d.id,lines:['configure terminal',`vlan ${pr.vlan}`,` name VLAN${String(pr.vlan).padStart(4,'0')}`,'end']}]}});}}
+ for(const d of board.devices){if(d.kind!=='switch')continue;
+  for(const p of ports(d)){if(!isL2Port(d,p)||!c.peer.has(d.id+'|'+p))continue;const pr=portProfile(d,p);if(pr.mode!=='access'||vlanInDb(d,pr.vlan))continue;
+   const del=(d.net as {vlansRemoved?:number[]}|undefined)?.vlansRemoved?.includes(pr.vlan),client=d.net?.vtp?.mode==='client';
+   add({id:`l2:vlan-db:${d.id}:${pr.vlan}`,severity:'error',area:'l2',title:`${d.name}: ${IF(d,p)} is inactive — VLAN ${pr.vlan} is not in the VLAN database`,detail:del?`VLAN ${pr.vlan} was deleted (no vlan ${pr.vlan}) while ports still use it; they stop forwarding until it is recreated.`:client?`${d.name} is a VTP client: it cannot create VLAN ${pr.vlan}, and the server's database does not have it.`:'The access VLAN does not exist on this switch.',devices:[d.id],port:{device:d.id,port:p},learn:'Create the VLAN (`vlan N` / `name …`) — or, on a VTP client, create it on the VTP server.',
+    ...(client?{}:{fix:{label:`Create VLAN ${pr.vlan}`,apply:edit(d.id,x=>{x.net!.vlans={...x.net!.vlans,[String(pr.vlan)]:`VLAN${String(pr.vlan).padStart(4,'0')}`};const r=(x.net as {vlansRemoved?:number[]}).vlansRemoved;if(r)(x.net as {vlansRemoved?:number[]}).vlansRemoved=r.filter(v=>v!==pr.vlan);}),cli:[{device:d.id,lines:['configure terminal',`vlan ${pr.vlan}`,` name VLAN${String(pr.vlan).padStart(4,'0')}`,'end']}]}})});}}
  // switch-to-switch link mode / native mismatches
  for(const l of c.links){if(l.stack||!l.up)continue;const [x,y]=[l.a,l.b];if(x.dev.kind!=='switch'||y.dev.kind!=='switch'||!isL2Port(x.dev,x.port)||!isL2Port(y.dev,y.port))continue;
   const px=portProfile(x.dev,x.port),py=portProfile(y.dev,y.port);

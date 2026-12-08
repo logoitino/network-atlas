@@ -30,7 +30,8 @@ test('import: devices mapped (exact/substituted), links re-cabled, configs repla
  const {board,report}=importPtXml(fx('branch-lab.xml'));
  assert.equal(parseBoard(serializeBoard(board)).devices.length,board.devices.length,'board round-trips through our own save format');
  const dev=(n:string)=>report.devices.find(d=>d.name===n)!;
- assert.equal(dev('R1').match,'substituted');assert.match(dev('R1').model,/C8300/);assert.match(dev('SW1').model,/C9200L/);assert.equal(dev('PC0').match,'exact');assert.match(dev('ISP Cloud').model,/ISP/);
+ assert.equal(dev('R1').match,'substituted');assert.match(dev('R1').model,/C8300/);assert.match(dev('SW1').model,/C9200L/);assert.equal(dev('PC0').match,'substituted','a file Packet Tracer wrote names a generic PC, so the model we pick is a substitution');
+ assert.match(dev('PC0').note??'',/stands in/);assert.match(dev('ISP Cloud').model,/ISP/);
  // cables: 6 Ethernet links + the serial link as V.35 on a C8300 + NIM-2T, DCE on PT's DCE (FROM) end
  assert.equal(board.cables.length,7);const ser=board.cables.find(c=>c.type==='serial-v35')!;assert.ok(ser,'serial link kept');
  const R1d=board.devices.find(d=>d.name==='R1')!;assert.equal((ser.dce==='a'?ser.a:ser.b).device,R1d.id,'R1 is the DCE');assert.ok((R1d.hw as {modules?:{model:string}[]}).modules?.some(m=>m.model==='NIM-2T'));
@@ -59,7 +60,9 @@ test('round trip: import → export → import is identical (and export is byte-
  }
  // a planner design exports and re-imports too (what PT cannot hold is listed)
  const p=planNetwork(defaultRequest('small-business')).board,e=exportPtXml(p);
- assert.ok(e.dropped.some(d=>/rack/i.test(d))&&e.dropped.some(d=>/features Packet Tracer does not model/.test(d)));
+ assert.ok(e.dropped.some(d=>/rack/i.test(d)),e.dropped.join('; '));
+ // only features this lab actually uses are listed (a small-business plan has APs and PoE, not VXLAN or MLAG)
+ assert.ok(e.dropped.some(d=>/Wi-Fi RF|PoE/.test(d))&&!e.dropped.some(d=>/VXLAN|MLAG/.test(d)),e.dropped.join('; '));
  const back=importPtXml(e.xml);assert.ok(back.board.devices.length>=p.devices.filter(d=>d.kind!=='patch').length-2);
 });
 
@@ -72,7 +75,7 @@ test('activity (.pka XML): only the network is read; assessment and locks are re
 
 test('model and cable maps',()=>{
  assert.equal(mapPtModel('Switch','2960-24TT').modelKey,'c9200l-24p-4x');assert.equal(mapPtModel('MultiLayerSwitch','3560-24PS').modelKey,'c9300-48p');
- assert.equal(mapPtModel('Router','ISR4331').modelKey,'c8300-2n2s-4t2x');assert.equal(mapPtModel('Pc','PC-PT').match,'exact');assert.equal(mapPtModel('Sniffer','Sniffer').match,'unsupported');
+ assert.equal(mapPtModel('Router','ISR4331').modelKey,'c8300-2n2s-4t2x');assert.equal(mapPtModel('Pc','PC-PT').match,'substituted');assert.equal(mapPtModel('Pc','PC-PT','optiplex-7010t').match,'exact');assert.equal(mapPtModel('Sniffer','Sniffer').match,'unsupported');
  assert.equal(mapPtCable('eStraightThrough').type,'cat6-ethernet');assert.equal(mapPtCable('eFiber').type,'om4-lc-lc');assert.equal(mapPtCable('eSerialDCE').type,'serial-v35');assert.equal(mapPtCable('eSerialDTE').dceFrom,false);assert.equal(mapPtCable('ePhone').status,'dropped');assert.equal(mapPtCable('eConsole').type,'console-rollover');
 });
 
@@ -85,11 +88,11 @@ test('feature registry: one source of truth (export, PortSettings, CLI message)'
  assert.match(statusLine('l2'),/simulated in Network Atlas\.$/);
 });
 
-test('File menu items: PT XML import/export present; .pkt/.pka disabled (no decoder shipped)',async()=>{
+test('File menu items: PT XML import/export present; .pkt/.pka say how to turn them on',async()=>{
  const {interopMenu,summary}=await import('../src/interop/menu.ts');const ctx={board:planNetwork(defaultRequest('home')).board,replace:()=>{},note:()=>{}};
  const im=interopMenu('import',ctx),ex=interopMenu('export',ctx);const lab=(xs:typeof im)=>xs.filter(x=>x!=='-').map(x=>(x as {label:string;disabled?:boolean}));
  assert.ok(lab(im).some(x=>/Packet Tracer XML/.test(x.label)&&!x.disabled));assert.ok(lab(ex).some(x=>/Packet Tracer XML/.test(x.label)&&!x.disabled));
- assert.ok(lab(im).some(x=>/\.pkt/.test(x.label)&&x.disabled)&&lab(ex).some(x=>/\.pkt/.test(x.label)&&x.disabled),'encrypted formats are placeholders only');
+ assert.ok(lab(im).some(x=>/\.pkt.*turn on in Settings/.test(x.label))&&lab(ex).some(x=>/\.pkt.*turn on in Settings/.test(x.label)),'the switch is named in the label, not only in a tooltip');
  assert.match(summary(importPtXml(fx('branch-lab.xml')).report),/devices \(\d+ substituted\), 7 links, \d+ config lines applied/);
 });
 
@@ -161,13 +164,13 @@ test('.pkt support is off by default: the menu items explain how to turn it on',
  const ctx={board:planNetwork(defaultRequest('home')).board,replace:()=>{},note:()=>{}};
  const item=(k:'import'|'export')=>interopMenu(k,ctx).filter(x=>x!=='-').map(x=>x as {label:string;disabled?:boolean;title?:string}).find(x=>/\.pkt/.test(x.label))!;
  assert.equal(ptFilesEnabled(),false,'off until the person turns it on');
- for(const k of ['import','export'] as const){assert.equal(item(k).disabled,true);assert.match(item(k).title!,/Turn on Settings/);}
+ for(const k of ['import','export'] as const){assert.match(item(k).label,/turn on in Settings/);assert.match(item(k).title!,/Turn on Settings/);}
  assert.match(PT_NOTICE,/Not affiliated with or endorsed by Cisco/);
  const store=new Map<string,string>();
  (globalThis as {localStorage?:unknown}).localStorage={getItem:(k:string)=>store.get(k)??null,setItem:(k:string,v:string)=>{store.set(k,v);},removeItem:(k:string)=>{store.delete(k);}};
  (globalThis as {confirm?:unknown}).confirm=()=>false;assert.equal(setPtFilesEnabled(true),false,'declining the notice leaves it off');
  (globalThis as {confirm?:unknown}).confirm=()=>true;assert.equal(setPtFilesEnabled(true),true);
- for(const k of ['import','export'] as const)assert.ok(!item(k).disabled);
+ for(const k of ['import','export'] as const)assert.ok(!/turn on in Settings/.test(item(k).label),'the suffix goes once the switch is on');
  assert.equal(setPtFilesEnabled(false),false);
  delete (globalThis as {localStorage?:unknown}).localStorage;delete (globalThis as {confirm?:unknown}).confirm;
 });

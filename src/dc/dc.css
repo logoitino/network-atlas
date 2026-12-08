@@ -339,3 +339,13 @@ i.k.cold{background:#dbeafe}i.k.hot{background:#fee2e2}i.k.front{background:#1f2
 .dc-traylab{stroke:#fff;stroke-width:3.5px;stroke-linejoin:round}
 .dc-seg.dc-dim button{min-width:34px;font-weight:600}
 .dcb-c-locked{color:#94a3b8;font-weight:500;font-size:11px;white-space:nowrap}
+
+/* v37: the compact toolbar wraps onto a second line instead of pushing tools off-screen */
+.dc-toolbar.compact{flex-wrap:wrap;overflow:visible}
+.dc-toolbar.compact .dc-palette{position:static;margin-left:0;padding-left:0;box-shadow:none}
+.dc-toolbar.compact .dc-adv{display:none}
+.dc-below{position:absolute;left:50%;transform:translateX(-50%);bottom:12px;z-index:3;font-size:12px!important;padding:4px 12px!important;border-radius:999px!important;background:#fff!important;border:1px solid #cbd5e1!important;box-shadow:0 2px 8px rgba(15,23,42,.12);color:#334155!important}
+.dc-toolbar.compact .dc-adv-row>*:not(.dc-seg){display:none}
+/* v37: readable hover on the DC toolbars (the app-wide dark hover made labels vanish) */
+.dc3-bar button:not(.on):not(:disabled):hover,.dc-toolbar button:not(.on):not(:disabled):hover{background:#eef3f8!important;color:#0f172a!important;border-color:#b6c4d3!important}
+.dc3-bar button.on:hover,.dc-toolbar button.on:hover{filter:brightness(1.06)}

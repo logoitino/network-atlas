@@ -3,7 +3,7 @@
    Airflow vocabulary: "port-side intake" (cool air enters at the port side, exhausts at the PSU/fan side) and
    "port-side exhaust" (the reverse). In this lab, device.airflow 'front-to-back' = port-side intake when ports face the rack front. */
 import type {Board,Device} from './board.ts';
-import {powerProfile,FIXED_PSU} from './power.ts';
+import {KIND_MODEL,powerProfile,FIXED_PSU} from './power.ts';
 
 export type ModuleAirflow='port-side-intake'|'port-side-exhaust';
 export type PsuSpec={pid:string;watts:number;rating:string;efficiencyPct?:number;input:string;connector:string;hotSwap:boolean;
@@ -56,7 +56,9 @@ export const PSU_SPECS:Record<string,PsuSpec>={
 };
 /** PSU detail for a device (falls back to the power profile, marked approx). */
 export function psuSpec(d:Pick<Device,'kind'|'modelKey'|'reference'>):PsuSpec|undefined{
- const k=d.reference??d.modelKey??'';const s=PSU_SPECS[k];if(s)return s;
+ // a generic device (no model) is modelled as its kind's reference model everywhere (power, panels): use that model's PSU too,
+ // so its PSU row never contradicts the chassis airflow (QA37 HW-3)
+ const k=d.reference??d.modelKey??(d.kind==='server'||d.kind==='switch'||d.kind==='router'||d.kind==='firewall'?KIND_MODEL[d.kind]:'');const s=PSU_SPECS[k];if(s)return s;
  const p=powerProfile(d as Device);if(p.feed!=='ac'||!p.psuCount)return undefined;
  return {pid:'generic',watts:p.psuW,rating:'unrated',input:AC,connector:p.psuW>=2000?'IEC C20 inlet':'IEC C14 inlet',hotSwap:p.psuCount>1&&!FIXED_PSU.has(k),airflow:[{dir:'port-side-intake',pid:'generic',handle:'none'}],approx:true};
 }

@@ -96,3 +96,20 @@ test('SPAN: frames on the source port are copied to the analyser port, which car
  b.devices[2].net={host:{mode:'static',ip:'10.0.0.20',mask:'255.255.255.0',gateway:'10.0.0.1'}};
  const p=createNetRuntime().ping(b,'pc','10.0.0.1',{count:2});assert.ok(p.ok);assert.ok(p.events.some(e=>/SPAN session 1: copy of/.test(e.summary)&&e.nextDevice==='sniff'));
  assert.ok(!createNetRuntime().ping(b,'sniff','10.0.0.1',{count:2}).ok,'the destination port is not a normal switchport');});
+
+test('VLAN database (one rule for engine, doctor and CLI): access assignment creates the VLAN; `no vlan N` makes its ports inactive (no forwarding, doctor error with a fix); recreating restores',async()=>{
+ const {vlanDatabase}=await import('../src/net/topology.ts');const {diagnose}=await import('../src/net/doctor.ts');
+ const b=blank();b.devices.push({...make('switch',0),id:'sw',name:'SW',portProfiles:{Cu1:{mode:'access',vlan:10},Cu2:{mode:'access',vlan:10}}} as Device,PC('a',1,{host:{mode:'static',ip:'10.0.10.1',mask:'255.255.255.0'}}),PC('z',2,{host:{mode:'static',ip:'10.0.10.2',mask:'255.255.255.0'}}));
+ b.cables.push(cab('1','a','Cu1','sw','Cu1'),cab('2','z','Cu1','sw','Cu2'));
+ const db=vlanDatabase(b.devices[0]);assert.deepEqual([...db.keys()],[1,10]);assert.deepEqual(db.get(10),{name:'VLAN0010',auto:true});
+ assert.ok(createNetRuntime().ping(b,'a','10.0.10.2',{count:3}).ok,'auto-created VLAN 10 forwards');
+ b.devices[0].net={vlansRemoved:[10]} as never;const p=createNetRuntime().ping(b,'a','10.0.10.2',{count:2});assert.equal(p.ok,false);assert.ok(p.events.some(e=>/VLAN 10 is not in SW's VLAN database \(deleted with no vlan\) — access port inactive/.test(e.reason??'')),p.events.map(e=>e.reason).join('|'));
+ assert.ok(!vlanDatabase(b.devices[0]).has(10));const f=diagnose(b).findings.find(x=>x.id.startsWith('l2:vlan-db:sw:10'))!;assert.equal(f.severity,'error');
+ const fixed=f.fix!.apply!(b);assert.ok(createNetRuntime().ping(fixed,'a','10.0.10.2',{count:3}).ok,'recreated');assert.equal(vlanDatabase(fixed.devices[0]).get(10)?.auto,false);});
+
+test('ping result explainer: a loss caused only by ARP on a cold cache carries a note; a warm-cache ping has none',()=>{
+ const b=blank();b.devices.push({...make('router',0),id:'r',name:'R1',modelKey:'c8300-2n2s-4t2x',net:{ifaces:{Cu1:{ip:'10.0.1.1',mask:'255.255.255.0'},Cu2:{ip:'10.0.2.1',mask:'255.255.255.0'}}}} as Device,
+  PC('a',1,{host:{mode:'static',ip:'10.0.1.10',mask:'255.255.255.0',gateway:'10.0.1.1'}}),PC('z',2,{host:{mode:'static',ip:'10.0.2.10',mask:'255.255.255.0',gateway:'10.0.2.1'}}));
+ b.cables.push(cab('1','a','Cu1','r','Cu1'),cab('2','z','Cu1','r','Cu2'));const rt=createNetRuntime();
+ const p1=rt.ping(b,'a','10.0.2.10',{count:4});assert.ok(p1.ok);if(p1.replies!.some(x=>x.type!=='echo-reply'))assert.match(p1.note??'',/lost while R1 resolved the next hop's MAC address with ARP/);
+ const p2=rt.ping(b,'a','10.0.2.10',{count:4});assert.ok(p2.replies!.every(x=>x.type==='echo-reply'));assert.equal(p2.note,undefined);});

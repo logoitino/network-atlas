@@ -89,11 +89,10 @@ test('autoLabelCables: TIA-606-C labels at both ends, keeps existing labels, pur
  const withKeep={...b,cables:[...b.cables.slice(0,1),{...b.cables[1],label:'KEEP-ME'}]};
  const r=autoLabelCables(withKeep);
  assert.equal(r.labelled,1);assert.equal(r.board.cables[1].label,'KEEP-ME');
- const sw1Fo1=String(['Cu1','Cu2','Cu3','Cu4','Fo1'].indexOf('Fo1')+1);void sw1Fo1;
- assert.match(r.board.cables[0].label!,/^1A\.AB01-42:\d{2} \/ 1A\.AB02-40:\d{2}$/);
+ assert.match(r.board.cables[0].label!,/^1A\.AB01-42:Te1\/1\/1 \/ 1A\.AB02-40:Te1\/1\/1$/,'CLI port names, not slot indexes');
  assert.equal(withKeep.cables[0].label,undefined,'input not mutated');
  assert.deepEqual(parseBoard(JSON.stringify(r.board)).cables.map(c=>c.label),r.board.cables.map(c=>c.label));
- const all=autoLabelCables(b);assert.match(all.board.cables[1].label!,/^PC1:01 \/ 1A\.AB01-42:01$/);
+ const all=autoLabelCables(b);assert.match(all.board.cables[1].label!,/^WA\.PC1-00:NIC1 \/ 1A\.AB01-42:Gi1\/0\/1$/,'unracked ends use the same grammar');
 });
 test('commercial career objective: uplinks unlabelled → fail; after autoLabelCables → pass',()=>{
  // Strip any labels the planner may already print (riser patch cords etc.) so this tests autoLabelCables itself.
@@ -129,4 +128,18 @@ test('UniFi small-business career rack objective passes with a desktop gateway',
  const desk=planned.devices.filter(d=>['switch','router','firewall'].includes(d.kind)&&!/^(ISP|MPLS-PE)/.test(d.name)&&!/carrier|ont/i.test(d.name)&&!d.rack);
  const o=levelStatus(planned,undefined,'small-business').objectives.find(x=>x.id==='proc-rack-mount')!;
  if(desk.every(d=>{try{return (specFor(d)?.rackUnits??1)===0;}catch{return false;}}))assert.equal(o.ok,true,o.detail);
+});
+
+test('TIA-606-C grammar: FS.CAB-UU:PORT for every end, untruncated cabinet, real port names, parseable (POLISH37 HW-1)',async()=>{
+ const {tia606Id,parseTia606,cableLabelFor,labelPortToken}=await import('../src/learn/procedures.ts');
+ const {LAB_PRESETS}=await import('../src/labs.ts');
+ const camp=LAB_PRESETS.find(l=>l.id==='campus')!.make();
+ for(const c of camp.cables){const l=cableLabelFor(camp,c);const [a,z]=l.split(' / ');for(const e of [a,z])assert.ok(parseTia606(e),`${e} parses`);}
+ const up=camp.cables.find(c=>/access/.test(camp.devices.find(d=>d.id===c.a.device)!.name)&&/core/.test(camp.devices.find(d=>d.id===c.b.device)!.name))!;
+ assert.match(cableLabelFor(camp,up),/^1A\.IDF1-\d{2}:Te1\/1\/1 \/ 1A\.MDF-\d{2}:Twe1\/0\/\d+$/);
+ const long={id:'x',name:'NETWORKRACK-WEST · spine',units:42};const b={...camp,racks:[...camp.racks,long],devices:camp.devices.map((d,i)=>i===0?{...d,rack:'x',unit:30}:d)};
+ assert.equal(parseTia606(tia606Id(b,b.devices[0],'Cu1'))!.cab,'NETWORKRACKWEST','no 8-character truncation');
+ const pp={...camp.devices[0],kind:'patch' as const,modelKey:'cat6a-24-stp' as never};assert.equal(labelPortToken(pp,'Cu7'),'07','patch panels: printed position');
+ const twin={...camp,racks:[{id:'r1',name:'Rack · A',units:42},{id:'r2',name:'Rack · B',units:42}],devices:camp.devices.slice(0,2).map((d,i)=>({...d,rack:`r${i+1}`,unit:40}))};
+ assert.notEqual(parseTia606(tia606Id(twin,twin.devices[0],'Cu1'))!.cab,parseTia606(tia606Id(twin,twin.devices[1],'Cu1'))!.cab,'same short names stay distinct');
 });

@@ -124,10 +124,27 @@ export const nativeOf=(d:Device,p:string)=>d.net?.ifaces?.[p]?.nativeVlan??1;
     untagged; an SSID mapped to that VLAN is bridged untagged). */
 export function apNative(c:Ctx,d:Device):number{const cfg=d.net?.ifaces?.Cu1?.nativeVlan;if(cfg!==undefined)return cfg;const up=ports(d).find(p=>c.peer.get(pk(d.id,p))?.link.up)??'Cu1';const pe=c.peer.get(pk(d.id,up));
  if(!pe||pe.peer.dev.kind!=='switch'||!isL2Port(pe.peer.dev,pe.peer.port))return 1;const pr=portProfile(pe.peer.dev,pe.peer.port);return pr.mode==='access'?pr.vlan:nativeOf(pe.peer.dev,pe.peer.port);}
+// ------------------------------------------------------------------ VLAN database (one rule for engine, doctor and CLI)
+/** The switch's VLAN database: VLAN 1, the configured `net.vlans`, plus every access / voice VLAN assigned to a port —
+    `switchport access vlan N` creates VLAN N (IOS: "% Access VLAN does not exist. Creating vlan N"), so a port assignment
+    is never silently inactive. Exceptions, as on real switches: a VLAN deleted with `no vlan N` (`net.vlansRemoved`) stays
+    deleted while ports still point at it, and a VTP client cannot create VLANs (its ports wait for the server's database).
+    VTP-propagated databases are layered on top by the engine (vtpOf). `auto` marks VLANs created by assignment. */
+export type VlanDbEntry={name:string;auto:boolean};
+export function vlanDatabase(d:Device):Map<number,VlanDbEntry>{const m=new Map<number,VlanDbEntry>([[1,{name:'default',auto:false}]]);
+ const n=d.net;for(const [k,v] of Object.entries(n?.vlans??{})){const id=Number(k);if(id>=1&&id<=4094)m.set(id,{name:v||`VLAN${k.padStart(4,'0')}`,auto:false});}
+ const removed=new Set((n as {vlansRemoved?:number[]}|undefined)?.vlansRemoved??[]),client=n?.vtp?.mode==='client';
+ if(!client&&d.kind==='switch')for(const p of basePorts(d)){if(!isL2Port(d,p))continue;const pr=portProfile(d,p);const vs=pr.mode==='access'?[pr.vlan,voiceOf(d,p)]:[];
+  for(const v of vs)if(v&&!m.has(v)&&!removed.has(v)&&v<=4094&&!(v>=1002&&v<=1005))m.set(v,{name:`VLAN${String(v).padStart(4,'0')}`,auto:true});}
+ return new Map([...m].sort((a,b)=>a[0]-b[0]));}
+/** Is VLAN `v` — assigned to one of this switch's access ports — in its database? (the fast form of vlanDatabase(d).has(v) for an assigned VLAN) */
+export function vlanInDb(d:Device,v:number):boolean{if(d.kind!=='switch'||v===1)return true;const n=d.net;if(n?.vlans?.[String(v)]!==undefined)return true;
+ if(n?.vtp?.mode==='client')return true; /* a VTP client's database is the server's: checked against vtpOf where the context is known */
+ return !((n as {vlansRemoved?:number[]}|undefined)?.vlansRemoved?.includes(v));}
 /** Tag a switch port puts on a frame of `vlan`; undefined = the port does not carry it. */
 export function egressTag(d:Device,p:string,vlan:number):number|null|undefined{
  const pr=portProfile(d,p);
- if(pr.mode==='access')return pr.vlan===vlan?null:voiceOf(d,p)===vlan?vlan:undefined;
+ if(pr.mode==='access'){if(!vlanInDb(d,vlan))return undefined; /* access port in a VLAN missing from the database: inactive */return pr.vlan===vlan?null:voiceOf(d,p)===vlan?vlan:undefined;}
  if(!pr.allowed.includes(vlan))return undefined;
  return vlan===nativeOf(d,p)?null:vlan;
 }
@@ -168,7 +185,7 @@ export const mstInstance=(d:Device,v:number)=>{const m=d.net?.mst;if(!m)return 0
 const mstRegion=(d:Device)=>{const m=d.net?.mst;return JSON.stringify([m?.name??'',m?.revision??0,Object.entries(m?.instances??{}).sort()]);};
 export function classify(d:Device,p:string,tag:number|null):number|string{
  const pr=portProfile(d,p);
- if(pr.mode==='access'){const vv=voiceOf(d,p);return tag===null||tag===pr.vlan?pr.vlan:tag===vv?vv:`802.1Q-tagged frame (VLAN ${tag}) received on access port in VLAN ${pr.vlan}${vv?` (voice VLAN ${vv})`:''}`;}
+ if(pr.mode==='access'){const vv=voiceOf(d,p);if((tag===null||tag===pr.vlan)&&!vlanInDb(d,pr.vlan))return `VLAN ${pr.vlan} is not in ${d.name}'s VLAN database${(d.net as {vlansRemoved?:number[]}|undefined)?.vlansRemoved?.includes(pr.vlan)?' (deleted with no vlan)':d.net?.vtp?.mode==='client'?' (VTP client: the server has not created it)':''} — access port inactive`;return tag===null||tag===pr.vlan?pr.vlan:tag===vv?vv:`802.1Q-tagged frame (VLAN ${tag}) received on access port in VLAN ${pr.vlan}${vv?` (voice VLAN ${vv})`:''}`;}
  const nat=nativeOf(d,p);
  if(tag===null)return pr.allowed.includes(nat)?nat:`untagged frame: native VLAN ${nat} is not in the trunk allowed list`;
  return pr.allowed.includes(tag)?tag:`trunk does not allow VLAN ${tag}`;

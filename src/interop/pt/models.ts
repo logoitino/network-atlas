@@ -36,17 +36,22 @@ const TYPE_RULES:Rule[]=[
  {re:/^laptop/i,map:MODEL_RULES[7].map},{re:/^(pc|tablet|smartphone)/i,map:MODEL_RULES[8].map},{re:/^(accesspoint|lightweight)/i,map:MODEL_RULES[9].map},{re:/^(wirelessrouter|homerouter)/i,map:MODEL_RULES[10].map},
  {re:/^(ipphone|phone)/i,map:MODEL_RULES[11].map},{re:/^cloud/i,map:MODEL_RULES[12].map},{re:/^(hub|repeater)/i,map:MODEL_RULES[13].map},{re:/^printer/i,map:MODEL_RULES[14].map},{re:/^(asa|firewall)/i,map:MODEL_RULES[5].map},
 ];
-/** PT models whose mapping is the same device family as our model (round-trip models written by exportPtXml). */
-const EXACT=new Set(['3650-24PS','ISR4331','Server-PT','PC-PT','Laptop-PT','AccessPoint-PT','WRT300N','7960','Cloud-PT','5506-X']);
+/** `atlasModel` marker for a device our catalogue leaves generic (an exercise PC with no model key). */
+export const GENERIC='generic:';
 
 /** Map a PT device (TYPE text + model) onto our catalogue; `atlasModel` (written by our export) wins when it is a known key. */
 export function mapPtModel(type:string,model:string,atlasModel?:string):ModelMap{
+ if(atlasModel?.startsWith(GENERIC)){ // written by our own export for a device with no catalogue model
+  const base=mapPtModel(type,model),kind=atlasModel.slice(GENERIC.length) as Kind;
+  const {modelKey:_g,...rest}=base;void _g;return {...rest,kind,label:`${kind} (no specific model)`,match:'exact',note:undefined};}
  if(atlasModel){const base=mapPtModel(type,model);const kind=catalogKind(atlasModel);if(kind)return {...base,kind,modelKey:atlasModel as ApplianceModel,label:catalogLabelOf(atlasModel),match:'exact',note:undefined,cli:base.cli||(['router','switch'].includes(kind)&&!/archer|udr|ux7|ucg|udm|usw/.test(atlasModel))};
   if(isReference(atlasModel)){const {modelKey:_m,...rest}=base;void _m;return {...rest,kind:'switch',reference:atlasModel as Reference,label:deviceModelLabel({kind:'switch',reference:atlasModel} as Device),match:'exact',note:undefined};}}
  const r=MODEL_RULES.find(x=>model&&x.re.test(model))??TYPE_RULES.find(x=>x.re.test(type));
  if(!r)return {kind:'workstation',modelKey:'optiplex-7010t',label:'Workstation stand-in',match:'unsupported',note:`PT device type "${type}"${model?` (${model})`:''} has no Network Atlas equivalent: a workstation stands in.`};
- const exact=EXACT.has(model)&&!/^(3650|ISR4331|5506-X)$/.test(model)?true:false;
- return {...r.map,match:r.map.match??(exact?'exact':'substituted')};
+ // Without an `atlasModel` (a file Packet Tracer itself wrote) every mapping picks a specific product for a generic
+ // PT device, so it is a substitution — the report says which model stood in rather than claiming nothing changed.
+ const m:ModelMap={...r.map,match:r.map.match??'substituted'};
+ return m.match==='substituted'&&!m.note?{...m,note:`Packet Tracer's ${model||type} has no exact match: ${m.label} stands in.`}:m;
 }
 
 /** Our device → the PT model written on export (chosen so PT port names match ours where possible). */

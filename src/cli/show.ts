@@ -30,10 +30,13 @@ export function computeBrief(b:Board,d:Device):IpBriefRow[]{
 export const ifDisplay=(d:Device,key:string,long=true)=>{if(/^(Vlan|Loopback)\d+$/i.test(key))return flavorOf(d)==='nxos'?key.replace('Loopback','loopback').replace('Vlan','Vlan'):key;if(/^lo\d+$/.test(key))return 'Loopback'+key.slice(2);const [p,sub]=key.split('.');const known=ports(d).includes(p);const nm=known?(long?longIf(d,p):cliName(d,p)):key;return sub&&known?`${nm}.${sub}`:nm;};
 export function showIpIntBrief(b:Board,d:Device,rt?:NetRuntime):string{
  const local=computeBrief(b,d);let rows=rt?[...rt.ipBrief(b,d.id)]:local;
- if(rt)for(const r of local)if((/^(Vlan|Loopback)/.test(r.iface)||ports(d).includes(r.iface))&&!rows.some(x=>x.iface.toLowerCase()===r.iface.toLowerCase()))rows.push(r); /* physical ports the runtime omits (e.g. a PPPoE-client port) still list */
+ /* one row per interface: runtime rows carry CLI names, local rows slot ids — compare on the slot; stack ports are not interfaces */
+ const keyOf=(n:string)=>ports(d).includes(n)?n:(resolveIf(d,n)??n.toLowerCase());rows=rows.filter(r=>!/^Sk\d/.test(r.iface));
+ if(rt)for(const r of local)if((/^(Vlan|Loopback)/.test(r.iface)||ports(d).includes(r.iface))&&!/^Sk\d/.test(r.iface)&&!rows.some(x=>keyOf(x.iface)===keyOf(r.iface)))rows.push(r);
+ {const seen=new Set<string>();rows=rows.filter(r=>{const k=keyOf(r.iface);if(seen.has(k))return false;seen.add(k);return true;});} /* physical ports the runtime omits (e.g. a PPPoE-client port) still list */
  {const dl=(extOf(d) as {dialers?:Record<string,{ip:string}>}).dialers??{};rows=rows.map(r=>{const m=/^Dialer(\d+)$/.exec(r.iface);return m&&dl[m[1]]?.ip==='negotiated'?{...r,method:'IPCP' as never}:r;});}
  const order=(k:string)=>/^Dialer/.test(k)?3e6+Number(k.slice(6)):/^Vlan/.test(k)?2e6+Number(k.slice(4)):/^Loopback/.test(k)?1e6+Number(k.slice(8)):ports(d).indexOf(k.split('.')[0])*1000+Number(k.split('.')[1]??0);
- rows=rows.slice().map(r=>ports(d).includes(r.iface)&&routerIdle(b,d,r.iface)?{...r,status:'administratively down' as const,protocol:'down' as const}:r).sort((x,y)=>order(x.iface)-order(y.iface)).map(r=>r.ip==='unassigned'||!r.ip?{...r,ip:'unassigned',ok:'NO' as const,method:'unset' as const}:r);
+ rows=rows.slice().map(r=>ports(d).includes(r.iface)&&routerIdle(b,d,r.iface)?{...r,status:'administratively down' as const,protocol:'down' as const}:r).sort((x,y)=>order(x.iface)-order(y.iface)).map(r=>r.ip==='unassigned'||!r.ip?{...r,ip:'unassigned',ok:'YES' as const,method:'unset' as const}:r); /* IOS prints `unassigned YES unset` */
  if(flavorOf(d)==='nxos'){
   const l3=rows.filter(r=>r.ip!=='unassigned');
   return ['IP Interface Status for VRF "default"(1)','Interface            IP Address      Interface Status',...l3.map(r=>`${ifDisplay(d,r.iface,false).padEnd(20)} ${r.ip.padEnd(15)} protocol-${r.protocol}/link-${r.status==='up'?'up':'down'}/admin-${r.status==='administratively down'?'down':'up'}`)].join('\n');
@@ -75,6 +78,12 @@ export function showIpRoute(b:Board,d:Device,rt?:NetRuntime,filter?:(r:RouteEntr
   for(const r of rs){lines.push(`${r.prefix}/${mask2len(r.mask)}, ubest/mbest: 1/0${r.code==='C'?', attached':''}`);lines.push(`    *via ${r.nextHop??(r.code==='L'||r.code==='C'?(at(b,d.id)&&ipOfIface(d,r.iface)):'')}${r.iface?`, ${nm(r.iface)}`:''}, [${r.ad}/${r.metric}], 1d02h, ${({C:'direct',L:'local',S:'static','S*':'static',O:'ospf-1, intra',B:'bgp'} as Record<string,string>)[r.code]}`);}
   return lines.join('\n');
  }
+ if(flavorOf(d)==='eos'){/* Arista EOS format: VRF header, EOS legend, flat list, no classful grouping */
+  const df=rs.find(r=>r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0');const ecode=(r:RouteEntry)=>{const dflt=r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0';const c=r.code.replace('*','');return c==='O'?(r.ia?'O IA':'O'):c==='O E2'?'O E2':c==='O E1'?'O E1':c==='O N2'?'O N2':c==='B'?(dflt?'B E':'B E'):c==='S'?'S':c==='C'?'C':c==='R'?'R':c==='D'||c==='D EX'?'S':c;};
+  const L=['','VRF: default','Codes: C - connected, S - static, K - kernel,','       O - OSPF, IA - OSPF inter area, E1 - OSPF external type 1,','       E2 - OSPF external type 2, N1 - OSPF NSSA external type 1,','       N2 - OSPF NSSA external type2, B - Other BGP Routes,','       B I - iBGP, B E - eBGP, R - RIP, I L1 - IS-IS level 1,','       I L2 - IS-IS level 2, O3 - OSPFv3, A B - BGP Aggregate,','       A O - OSPF Summary, NG - Nexthop Group Static Route,','       V - VXLAN Control Service, M - Martian,','       DH - DHCP client installed default route,','       DP - Dynamic Policy Route, L - VRF Leaked,','       G  - gRIBI, RC - Route Cache Route','',filter?'':df?`Gateway of last resort:\n ${ecode(df)}        0.0.0.0/0 [${df.ad}/${df.metric}] via ${df.nextHop}, ${nm(df.iface)}`:'Gateway of last resort is not set',''];
+  for(const r of rs){if(r.code==='L')continue;const pfx=`${r.prefix}/${mask2len(r.mask)}`;const c=ecode(r).padEnd(8);
+   L.push(r.code==='C'?` ${c} ${pfx} is directly connected, ${nm(r.iface)}`:` ${c} ${pfx} [${r.ad}/${r.metric}] via ${r.nextHop??''}${r.iface?`, ${nm(r.iface)}`:''}`);}
+  return L.join('\n');}
  const def=rs.find(r=>r.code==='S*'||(r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'));
  const lines=[IOS_CODES,'',filter?'':def?`Gateway of last resort is ${def.nextHop??'0.0.0.0'} to network 0.0.0.0`:'Gateway of last resort is not set',''];
  const groups=new Map<string,RouteEntry[]>();
@@ -122,10 +131,21 @@ export function showMac(b:Board,d:Device,rt?:NetRuntime):string{
 }
 
 /** VLAN database in effect: with VTP server/client the engine's propagated database (rt.vtpStatus), else the local one */
-export function effVlans(d:Device,b?:Board,rt?:NetRuntime):Record<string,string>|undefined{const v=(extOf(d) as {vtp?:{mode:string}}).vtp;if(!b||d.kind!=='switch'||flavorOf(d)!=='ios'||(v&&v.mode!=='server'&&v.mode!=='client'))return undefined; /* no VTP config = factory default server mode */const st=(rt as unknown as {vtpStatus?:(b:Board,id:string)=>{vlans:Record<string,string>}})?.vtpStatus?.(b,d.id);return st?.vlans;}
+/** One VLAN-database rule for every show command and the running-config, matching what the engine forwards:
+    the configured VLANs plus every VLAN an access/voice port uses (IOS creates it on `switchport access vlan N`:
+    "% Access VLAN does not exist. Creating vlan N"). With VTP explicitly in use (a domain, or client mode) the
+    VTP-propagated database from the engine is authoritative, and a client never creates VLANs locally. */
+export function vlanDb(d:Device,b?:Board,rt?:NetRuntime):Record<string,string>{const n=extOf(d);const v=(n as {vtp?:{mode?:string;domain?:string}}).vtp;
+ const vtpOn=!!v&&(v.mode==='client'||(v.mode==='server'&&!!v.domain));
+ if(vtpOn&&b&&rt){const st=(rt as unknown as {vtpStatus?:(b:Board,id:string)=>{vlans:Record<string,string>}})?.vtpStatus?.(b,d.id);if(st&&(Object.keys(st.vlans).length||v!.mode==='client'))return {...st.vlans};}
+ const db:Record<string,string>={...(n.vlans??{})};if(v?.mode==='client')return db;
+ for(const p of ports(d)){if(isL3Port(d,p))continue;const pr=portProfile(d,p);const add=(x:number)=>{if(x>1&&x<4095&&!db[String(x)])db[String(x)]=`VLAN${String(x).padStart(4,'0')}`;};if(pr.mode==='access'&&pr.vlan)add(pr.vlan);const vv=n.ifaces?.[p]?.voiceVlan;if(vv)add(vv);}
+ return db;}
+/** kept for callers: the VTP-aware database, or undefined when only the local rule applies */
+export function effVlans(d:Device,b?:Board,rt?:NetRuntime):Record<string,string>|undefined{if(d.kind!=='switch'||flavorOf(d)!=='ios')return undefined;return vlanDb(d,b,rt);}
 export function vlanMembers(b:Board,d:Device,rt?:NetRuntime):Map<number,string[]>{
  const m=new Map<number,string[]>();m.set(1,[]);const eff=effVlans(d,b,rt);
- for(const v of Object.keys(eff??extOf(d).vlans??{}))if(!['1002','1003','1004','1005'].includes(v))m.set(Number(v),[]);
+ for(const v of Object.keys(eff??vlanDb(d,b,rt)))if(!['1002','1003','1004','1005'].includes(v))m.set(Number(v),[]);
  for(const p of ports(d)){if(isL3Port(d,p))continue;const pr=portProfile(d,p);if(pr.mode==='access'&&!m.has(pr.vlan))continue; /* access VLAN not in the database: port inactive, not listed */if(pr.mode==='access'){m.set(pr.vlan,[...(m.get(pr.vlan)??[]),cliName(d,p)]);const vv=extOf(d).ifaces?.[p]?.voiceVlan;if(vv&&vv!==pr.vlan)m.set(vv,[...(m.get(vv)??[]),cliName(d,p)]);}}
  return new Map([...m].sort((a,b)=>a[0]-b[0]));
 }
@@ -140,18 +160,20 @@ export function showVlanBrief(b:Board,d:Device,rt?:NetRuntime):string{
  return lines.join('\n');
 }
 const nativeOf=(d:Device,p:string)=>extOf(d).ifaces?.[p]?.nativeVlan??1;
-export function showTrunk(b:Board,d:Device):string{
+export function showTrunk(b:Board,d:Device,rt?:NetRuntime):string{
  if(d.kind!=='switch')return '% Trunking is only modeled on switches.';
  const t=ports(d).filter(p=>!isL3Port(d,p)&&portProfile(d,p).mode==='trunk');
  if(!t.length)return '';
  const al=(p:string)=>{const pr=portProfile(d,p);return pr.mode==='trunk'?compressVlans(pr.allowed):'';};
- const act=(p:string)=>{const pr=portProfile(d,p);return pr.mode==='trunk'?compressVlans(pr.allowed.filter(v=>vlanMembers(b,d).has(v)||extOf(d).vlans?.[String(v)]))||'none':'';};
+ const db=vlanDb(d,b,rt),stp=rt?.stp(b);const act=(p:string)=>{const pr=portProfile(d,p);return pr.mode==='trunk'?compressVlans(pr.allowed.filter(v=>v===1||db[String(v)]))||'none':'';};
+ /* forwarding and not pruned: active VLANs whose STP state on this port is forwarding (engine), else all active */
+ const fwd=(p:string)=>{const pr=portProfile(d,p);if(pr.mode!=='trunk')return '';const L=pr.allowed.filter(v=>v===1||db[String(v)]).filter(v=>{const r=stp?.ports.find(x=>x.device===d.id&&x.port===p&&x.vlan===v);return !r||r.state==='forwarding';});return compressVlans(L)||'none';};
  const n=(p:string)=>cliName(d,p).padEnd(11);
  return ['',`Port        Mode             Encapsulation  Status        Native vlan`,...t.map(p=>`${n(p)} on               802.1q         ${(linkUp(b,d,p)?'trunking':'not-trunking').padEnd(13)} ${nativeOf(d,p)}`),'',
   'Port        Vlans allowed on trunk',...t.map(p=>`${n(p)} ${al(p)}`),'',
   /* only operationally trunking ports appear in the active / forwarding tables (real IOS) */
   'Port        Vlans allowed and active in management domain',...t.filter(p=>linkUp(b,d,p)).map(p=>`${n(p)} ${act(p)}`),'',
-  'Port        Vlans in spanning tree forwarding state and not pruned',...t.filter(p=>linkUp(b,d,p)).map(p=>`${n(p)} ${act(p)}`)].join('\n');
+  'Port        Vlans in spanning tree forwarding state and not pruned',...t.filter(p=>linkUp(b,d,p)).map(p=>`${n(p)} ${fwd(p)}`)].join('\n');
 }
 const CAGE_G:Record<string,number>={'SFP':1,'SFP+':10,'SFP28':25,'SFP56':50,'QSFP':40,'QSFP+':40,'QSFP28':100,'QSFP56':200,'QSFP112':400,'QSFP-DD':400,'QSFP-DD800':800,'OSFP':800,'OSFP-RHS':800};
 /** Transceiver/media type of a port as each NOS prints it, from the real cage, the seated optic and the jack label. */
@@ -196,7 +218,7 @@ export function showIntBriefNx(b:Board,d:Device):string{
 
 export function showSpanningTree(b:Board,d:Device,rt?:NetRuntime,only?:number):string{
  if(d.kind!=='switch')return '% Spanning tree is only modeled on switches.';
- const n=extOf(d),mode=n.stp?.mode??(flavorOf(d)==='ios'?'rapid-pvst':'pvst'),dis=new Set(((n.stp??{}) as {disabledVlans?:number[]}).disabledVlans??[]),vlans=[...vlanMembers(b,d).keys()].filter(v=>(only===undefined||v===only)&&!dis.has(v));
+ const n=extOf(d),mode=n.stp?.mode??(flavorOf(d)==='ios'?'rapid-pvst':'pvst'),dis=new Set(((n.stp??{}) as {disabledVlans?:number[]}).disabledVlans??[]),vlans=[...vlanMembers(b,d,rt).keys()].filter(v=>(only===undefined||v===only)&&!dis.has(v));
  const res=rt?.stp(b);const out:string[]=[];
  if(only!==undefined&&!vlans.length)return `Spanning tree instance(s) for vlan ${only} does not exist.`;
  for(const v of vlans){
@@ -287,7 +309,7 @@ export function ospfDatabase(b:Board,d:Device,rt?:NetRuntime):string{const o=ext
  return [`
             OSPF Router with ID (${me}) (Process ID ${o.pid})`,...areas.flatMap(a=>['',`		Router Link States (Area ${a})`,'','Link ID         ADV Router      Age         Seq#       Checksum Link count',...routers.map(r=>`${r.padEnd(15)} ${r.padEnd(15)} ${String(100+hash(r)%1500).padEnd(11)} 0x8000000${hash(r)%9+1} 0x00${(hash(r+'c')%0xffff).toString(16).toUpperCase().padStart(4,'0')}   ${r===me?ospfIfs(d).filter(x=>x.area===a).length:1}`)])].join('\n');}
 export function stpRoot(b:Board,d:Device,rt?:NetRuntime):string{const res=rt?.stp(b);
- const rows=[...vlanMembers(b,d).keys()].map(v=>{const rootId=res?.rootBridge[v]??d.id,root=at(b,rootId)??d,pr=(extOf(root).stpVlan?.[String(v)]??extOf(root).stp?.priority??32768)+v;const rp=(res?.ports??[]).find(x=>x.device===d.id&&x.vlan===v&&x.role==='root');
+ const rows=[...vlanMembers(b,d,rt).keys()].map(v=>{const rootId=res?.rootBridge[v]??d.id,root=at(b,rootId)??d,pr=(extOf(root).stpVlan?.[String(v)]??extOf(root).stp?.priority??32768)+v;const rp=(res?.ports??[]).find(x=>x.device===d.id&&x.vlan===v&&x.role==='root');
   return `VLAN${String(v).padStart(4,'0')}         ${String(pr).padStart(5)} ${fmtMac(macFor(root.id,''),'cisco')}  ${String(rp?.cost??0).padStart(9)}    2   20  15  ${rp?cliName(d,rp.port):''}`;});
  return ['                                        Root    Hello Max Fwd','Vlan                   Root ID          Cost    Time  Age Dly  Root Port','---------------- -------------------- --------- ----- --- ---  ------------',...rows].join('\n');}
 export function stpSummary(b:Board,d:Device):string{const n=extOf(d),mode=n.stp?.mode??(flavorOf(d)==='ios'?'rapid-pvst':'pvst');const vs=[...vlanMembers(b,d)];

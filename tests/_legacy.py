@@ -46,7 +46,7 @@ class Lab:
   s.page.mouse.click(b['x']+6,b['y']+b['height']/2);s.page.wait_for_timeout(250)
  def path_check(s,src,dst):
   s.step('Verify');s.page.get_by_label('Source',exact=True).select_option(label=src);s.page.get_by_label('Destination',exact=True).select_option(label=dst)
-  s.click('Check Layer 2 path');s.page.wait_for_timeout(200)
+  s.click('Layer 2 (frame path)');s.click('Check Layer 2 path');s.page.wait_for_timeout(200)
   return s.page.locator('.workflow-hint').filter(has_text='Path result').inner_text()
  # ---- 3D camera rig (src/motion/camera.ts) ----
  def rig(s):

@@ -9,7 +9,9 @@ import './instruments.css';
 export type InstrumentProps={board:Board;/** cable the tool is attached to; without it the tool shows a picker */cableId?:string;/** port / jack for port tools (tone, power meter) */endpoint?:Endpoint;
  /** board edits (crimp, label print); msg is a one-line status */onBoard?:(next:Board,msg:string)=>void;onClose?:()=>void};
 
-const cableName=(b:Board,c:Cable)=>{const a=b.devices.find(d=>d.id===c.a.device),z=b.devices.find(d=>d.id===c.b.device);return `${a?.name??'?'} ${c.a.port} ↔ ${z?.name??'?'} ${c.b.port}`;};
+/** People pick ports by the names the CLI and faceplate use (Te1/1/1, Gi1/0/3, ens1f0), never internal slot ids. */
+const portName=(b:Board,dev:string,port:string)=>{const d=b.devices.find(x=>x.id===dev);return d?`${d.name} ${I.hopName({device:d,port}).slice(d.name.length+1)}`:port;};
+const cableName=(b:Board,c:Cable)=>`${portName(b,c.a.device,c.a.port)} ↔ ${portName(b,c.b.device,c.b.port)}`;
 function Shell({title,icon,children,onClose,verdict}:{title:string;icon:string;children:ReactNode;onClose?:()=>void;verdict?:{text:string;tone:'pass'|'warn'|'fail'}}){
  return <section className="instr" aria-label={title}>
   <header className="instr-head"><span className="instr-icon" aria-hidden>{icon}</span><h4>{title}</h4>{verdict&&<b className={`instr-verdict ${verdict.tone}`}>{verdict.text}</b>}{onClose&&<button className="instr-x" aria-label="Close" onClick={onClose}>×</button>}</header>
@@ -58,7 +60,7 @@ export function CrimpTool(p:InstrumentProps){
  const preview=c?I.wiremapOf([end==='a'?{scheme,...(mistake!=='none'&&mistake!=='untwisted'?{fault:mistake,pair:mistake==='split'?3:mistake==='reversed'?2:mistake==='open'?4:1}:{}),...(mistake==='untwisted'?{untwistMm:25}:{})} as never:I.wireEndOf(c,'a'),end==='b'?{scheme,...(mistake!=='none'&&mistake!=='untwisted'?{fault:mistake,pair:mistake==='split'?3:mistake==='reversed'?2:mistake==='open'?4:1}:{}),...(mistake==='untwisted'?{untwistMm:25}:{})} as never:I.wireEndOf(c,'b')]):undefined;
  return <Shell title="Crimp & punch-down" icon="✂" onClose={p.onClose}>
   <CablePick board={p.board} value={id} onChange={setId} filter={isCopper} label="Cable"/>
-  {c&&<><div className="instr-row"><label>End<select value={end} onChange={e=>setEnd(e.target.value as 'a'|'b')}><option value="a">A · {ends[0]?.name} {c.a.port}{ends[0]?.kind==='patch'?' (punch-down)':' (RJ-45 crimp)'}</option><option value="b">B · {ends[1]?.name} {c.b.port}{ends[1]?.kind==='patch'?' (punch-down)':' (RJ-45 crimp)'}</option></select></label>
+  {c&&<><div className="instr-row"><label>End<select value={end} onChange={e=>setEnd(e.target.value as 'a'|'b')}><option value="a">A · {portName(p.board,c.a.device,c.a.port)}{ends[0]?.kind==='patch'?' (punch-down)':' (RJ-45 crimp)'}</option><option value="b">B · {portName(p.board,c.b.device,c.b.port)}{ends[1]?.kind==='patch'?' (punch-down)':' (RJ-45 crimp)'}</option></select></label>
    <label>Scheme<select value={scheme} onChange={e=>setScheme(e.target.value as 'T568A'|'T568B')}><option>T568B</option><option>T568A</option></select></label>
    <label>Workmanship<select value={mistake} onChange={e=>setMistake(e.target.value as I.CrimpMistake)}><option value="none">Clean termination</option><option value="untwisted">Untwisted 25 mm (&gt; 13 mm)</option><option value="split">Split pair (3/6 on two pairs)</option><option value="reversed">Reversed pair 1/2</option><option value="open">Open pair 7/8 (not seated)</option><option value="short">Short on pair 4/5</option></select></label></div>
    <p className="instr-meta">Colour order {scheme}: {scheme==='T568B'?'W-O, O, W-G, B, W-B, G, W-Br, Br':'W-G, G, W-O, B, W-B, O, W-Br, Br'}</p>
@@ -69,11 +71,11 @@ export function CrimpTool(p:InstrumentProps){
 
 // ───────────────────────────────────────── tone & probe
 export function ToneProbe(p:InstrumentProps){
- const jacks=p.board.devices.flatMap(d=>p.board.cables.filter(isCopper).flatMap(c=>[c.a,c.b].filter(e=>e.device===d.id).map(e=>({e,label:`${d.name} ${e.port}`}))));
+ const jacks=p.board.devices.flatMap(d=>p.board.cables.filter(isCopper).flatMap(c=>[c.a,c.b].filter(e=>e.device===d.id).map(e=>({e,label:portName(p.board,d.id,e.port)}))));
  const [src,setSrc]=useState<string>(p.endpoint?`${p.endpoint.device}|${p.endpoint.port}`:''),[probe,setProbe]=useState('');
  const se=src?{device:src.split('|')[0],port:src.split('|')[1]}:undefined,r=se?I.traceTone(p.board,se):undefined;
  const pe=probe?{device:probe.split('|')[0],port:probe.split('|')[1]}:undefined,level=se&&pe?I.probeAt(p.board,se,pe):undefined;
- const allPorts=p.board.devices.flatMap(d=>[...new Set(p.board.cables.flatMap(c=>[c.a,c.b]).filter(e=>e.device===d.id).map(e=>e.port))].map(port=>({v:`${d.id}|${port}`,label:`${d.name} ${port}`})));
+ const allPorts=p.board.devices.flatMap(d=>[...new Set(p.board.cables.flatMap(c=>[c.a,c.b]).filter(e=>e.device===d.id).map(e=>e.port))].map(port=>({v:`${d.id}|${port}`,label:portName(p.board,d.id,port)})));
  return <Shell title="Tone & probe" icon="♪" onClose={p.onClose} verdict={r?{text:r.found?'Tone traced':'No tone',tone:r.found?'pass':'warn'}:undefined}>
   <label className="instr-pick">Tone generator on<select value={src} onChange={e=>setSrc(e.target.value)}><option value="" disabled>Choose a jack…</option>{jacks.map(j=><option key={`${j.e.device}|${j.e.port}`} value={`${j.e.device}|${j.e.port}`}>{j.label}</option>)}</select></label>
   {r&&<><p className="instr-meta">{r.note}</p>{r.path.length>0&&<ol className="instr-notes">{r.path.map(x=><li key={x}>{x}</li>)}</ol>}
@@ -132,9 +134,9 @@ export function LabelMaker(p:InstrumentProps){
  return <Shell title="Label maker (TIA-606-C)" icon="#" onClose={p.onClose}>
   {p.cableId&&<label className="instr-check"><input type="checkbox" checked={only} onChange={e=>setOnly(e.target.checked)}/> Only the selected cable</label>}
   {/* v36.2 (UX): each label shows its TIA-606 code; the full end (device, port, rack, U) is in the tooltip and the line under it */}
-  <ul className="instr-labels">{prev.slice(0,40).map(l=>{const c=p.board.cables.find(x=>x.id===l.cableId);const end=(e?:Endpoint)=>{if(!e)return '';const d=p.board.devices.find(x=>x.id===e.device);const r=d?.rack?p.board.racks.find(x=>x.id===d.rack):undefined;return `${d?.name??e.device} ${e.port}${r?` · ${r.name}${d?.unit?` U${d.unit}`:''}`:''}`;};const fa=end(c?.a),fb=end(c?.b);
-   return <li key={l.cableId}><span className="tag" title={`${l.a} — ${fa}`}>{l.a}</span><span className="tag" title={`${l.b} — ${fb}`}>{l.b}</span>{l.existing&&<small>printed</small>}<small className="instr-label-full">{fa} ↔ {fb}</small></li>;})}</ul>
-  <p className="instr-meta">Same identifier on both labels, each within 300 mm of its termination (TIA-606-C).</p>
+  <ul className="instr-labels">{prev.slice(0,40).map(l=>{const c=p.board.cables.find(x=>x.id===l.cableId);const end=(e?:Endpoint)=>{if(!e)return '';const d=p.board.devices.find(x=>x.id===e.device);const r=d?.rack?p.board.racks.find(x=>x.id===d.rack):undefined;return `${portName(p.board,e.device,e.port)}${r?` · ${r.name}${d?.unit?` U${d.unit}`:''}`:''}`;};const fa=end(c?.a),fb=end(c?.b);
+   return <li key={l.cableId}><span className="tag" title={`A-end label — ${fa}`}>{l.text}</span><span className="tag" title={`B-end label — ${fb}`}>{l.text}</span>{l.existing&&<small>printed</small>}<small className="instr-label-full">{fa} ↔ {fb}</small></li>;})}</ul>
+  <p className="instr-meta">Both labels carry the full near / far identifier, each within 300 mm of its termination (TIA-606-C).</p>
   <button className="instr-go" disabled={!prev.some(l=>!l.existing)} onClick={()=>{const r=I.printLabels(p.board,ids);p.onBoard?.(r.board,`Printed ${r.printed} cable label pair${r.printed===1?'':'s'}.`);}}>Print &amp; apply</button>
  </Shell>;
 }

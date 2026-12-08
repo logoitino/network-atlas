@@ -872,9 +872,11 @@ function patchSpec2(m:string|undefined):PanelSpec|undefined{
  return undefined;
 }
 /** TIA-606-C patch-port identifier: [floor-space.]cabinet-RU:port, e.g. "1A.AB01-42:07". */
-export function tia606Label(rackId:string,unit:number,port:number,floorSpace?:string):string{
- const cab=rackId.replace(/[^A-Za-z0-9]/g,'').toUpperCase().slice(0,8)||'R';
- return `${floorSpace?`${floorSpace}.`:''}${cab}-${String(unit).padStart(2,'0')}:${String(port).padStart(2,'0')}`;
+/** Low-level TIA-606-C formatter `[FS.]CAB-UU:PORT` (cabinet not truncated; a numeric port is zero-padded, a port token such as
+    Te1/1/1 is kept). Board-aware identifiers come from tia606Id / cableLabelFor in src/learn/procedures.ts. */
+export function tia606Label(rackId:string,unit:number,port:number|string,floorSpace?:string):string{
+ const cab=rackId.replace(/[^A-Za-z0-9]/g,'').toUpperCase()||'R';
+ return `${floorSpace?`${floorSpace}.`:''}${cab}-${String(unit).padStart(2,'0')}:${typeof port==='number'?String(port).padStart(2,'0'):port}`;
 }
 /** T568A/T568B pin → pair colour (TIA-568.2-D). Pins 1-2 and 3-6 swap between the two schemes. */
 export function keystonePinout(scheme:'T568A'|'T568B'):{pin:number;colour:string;pair:number}[]{

@@ -18,17 +18,21 @@ type Out={lines:{line:string;output:string;error:boolean}[];ok:boolean;kind:'run
 
 /** Step-by-step build guide: physical work first, then each device's config typed into its own console or shell, verified as you go. */
 export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,onClose,onRest,onAssist}:{board:Board;rt:NetRuntime;steps:BuildStep[];title:string;onBoard:(b:Board,msg:string)=>void;onOpenCli:(device:string,shell:'console'|'host'|'app')=>void;onFocus:(device:string)=>void;onClose:()=>void;
- /** after "Do the rest for me": how many steps it finished for the learner, of all steps (career scoring) */onRest?:(assisted:number,total:number,b:Board)=>void;
+ /** after "Do the rest for me": how many steps the app finished for the learner, of the steps the learner could do (all steps minus those the loaded build already had) */onRest?:(assisted:number,total:number,b:Board)=>void;
  /** every change to the set of steps the app did for the learner (per-step "Do it for me" / "Type it" and "Do the rest") */onAssist?:(assisted:number,total:number)=>void}){
  // v33: the guide opens on the first real task — steps the loaded build already satisfies (rack, power, cabling) start ticked
- const [done,setDone]=useState<Set<number>>(()=>{let saved:number[]=[];try{saved=JSON.parse(sessionStorage.getItem(GUIDE_KEY+':'+title)||'[]');}catch{/* private mode */}let seed=new Set<number>();try{seed=stepsDoneOnBoard(board,steps);}catch{/* no checks */}return new Set([...saved,...seed]);});
+ // v37 (LRN-1): steps the loaded build already satisfied are the app's work, not the learner's — they leave the "done by you" count
+ const [pre]=useState<Set<number>>(()=>{try{const k=sessionStorage.getItem(GUIDE_KEY+':pre:'+title);if(k)return new Set(JSON.parse(k));}catch{/* private mode */}let seed=new Set<number>();try{seed=stepsDoneOnBoard(board,steps);}catch{/* no checks */}try{sessionStorage.setItem(GUIDE_KEY+':pre:'+title,JSON.stringify([...seed]));}catch{/* private mode */}return seed;});
+ const [done,setDone]=useState<Set<number>>(()=>{let saved:number[]=[];try{saved=JSON.parse(sessionStorage.getItem(GUIDE_KEY+':'+title)||'[]');}catch{/* private mode */}return new Set([...saved,...pre]);});
+ /** Learner-scoreable steps: all steps minus those the build came with. */
+ const scored=steps.length-pre.size,mine=(set:Set<number>)=>[...set].filter(i=>!pre.has(i)).length;
  const glosses=useMemo(()=>{try{return guideGlosses(steps);}catch{return steps.map(()=>[]);}},[steps]),[extrasOpen,setExtrasOpen]=useState(false);
  const [open,setOpen]=useState<number>(()=>steps.findIndex((_,i)=>!done.has(i)));
  const [out,setOut]=useState<Record<number,Out>>({});
  // v33: every step the app performs for the learner counts as assisted for the career badge, not only "Do the rest"
  const [assisted,setAssisted]=useState<Set<number>>(()=>{try{return new Set(JSON.parse(sessionStorage.getItem(GUIDE_KEY+':assist:'+title)||'[]'));}catch{return new Set();}});
  const assist=(ids:number[])=>setAssisted(a=>{const n=new Set([...a,...ids]);try{sessionStorage.setItem(GUIDE_KEY+':assist:'+title,JSON.stringify([...n]));}catch{/* private mode */}return n;});
- useEffect(()=>{onAssist?.(assisted.size,steps.length);},[assisted,steps.length]);
+ useEffect(()=>{onAssist?.(mine(assisted),scored);},[assisted,scored]);
  // v33: steps the learner completed by hand tick themselves — checked against the board when the browser is idle,
  // ~250 ms after a change (14–99 ms per pass on big builds; boards only change on drop, never per drag frame)
  useEffect(()=>{let idle=0;const tm=window.setTimeout(()=>{const run=()=>{let got:Set<number>;try{got=stepsDoneOnBoard(board,steps);}catch{return;}
@@ -66,7 +70,7 @@ export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,
   if(steps.every((_,i)=>done.has(i)))return;
   const r=runRemainingSteps(board,steps,done,rt,sessions.current);
   const auto=[...r.done].filter(i=>!done.has(i));assist(auto);
-  onRest?.(new Set([...assisted,...auto]).size,steps.length,r.board);
+  onRest?.(mine(new Set([...assisted,...auto])),scored,r.board);
   setDone(r.done);try{sessionStorage.setItem(GUIDE_KEY+':'+title,JSON.stringify([...r.done]));}catch{/* private mode */}
   setOut(o=>{const n={...o};for(const [k,log] of Object.entries(r.logs)){const i=Number(k),pr=r.problems.find(p=>p.i===i);n[i]={kind:steps[i].phase==='verify'||steps[i].phase==='acceptance'?'verify':'run',ok:!pr,lines:[...log.map(l=>({line:l.line,output:l.output,error:l.error})),...(pr?[{line:'(not done)',output:pr.reason,error:true}]:[])]};}return n;});
   onBoard(r.board,r.problems.length?`Built the rest: ${r.problems.length} step${r.problems.length===1?'':'s'} need${r.problems.length===1?'s':''} attention — ${r.problems.slice(0,2).map(p=>`${steps[p.i].title}: ${p.reason}`).join('; ')}`:`Built the rest of the network: all ${steps.length} steps done and checked.`);
@@ -87,6 +91,7 @@ export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,
      {s.ui&&<ol className="bg-ui">{s.ui.map((u,k)=><li key={k}>{u}</li>)}</ol>}
      {s.cli&&s.cli.length>0&&<pre className="f-cli">{s.cli.join('\n')}</pre>}
      <div className="lg-actions">
+      {s.plugIn?<button className="primary" onClick={()=>{mark(i,true);const n=next(i,new Set([...done,i]));if(n>=0)setOpen(n);}}>Done — it's plugged in</button>:<>
       {typed&&<button className="primary" onClick={()=>run(i)}>{isV?'Run the check':`Type it in the ${s.shell==='host'?'shell':'CLI'}`}</button>}{isV&&s.verify&&<span className="fine">Expected: <code>{s.verify}</code></span>}
       {s.apply&&<button className={typed?'':'primary'} onClick={()=>run(i)}>{s.ui?'Do it for me':'Apply'}</button>}
       {s.cli?.length?<button onClick={()=>navigator.clipboard?.writeText(s.cli!.join('\n'))}>Copy</button>:null}
@@ -96,7 +101,7 @@ export function BuildGuidePanel({board,rt,steps,title,onBoard,onOpenCli,onFocus,
        if(appOnly)return s.ui||typed||s.verify?<button onClick={()=>onOpenCli(s.device!,'app')}>Open router app</button>:null;
        return typed||s.verify?<button onClick={()=>onOpenCli(s.device!,host?'host':'console')}>Open {host?'Desktop':'CLI'}</button>:null;})()}
       {!isV&&s.verify&&s.device&&<button onClick={()=>verify(i)}>Verify: <code>{s.verify}</code></button>}
-      {!typed&&!s.apply&&<button className="primary" onClick={()=>{mark(i,true);const n=next(i,new Set([...done,i]));if(n>=0)setOpen(n);}}>Mark done</button>}
+      {!typed&&!s.apply&&<button className="primary" onClick={()=>{mark(i,true);const n=next(i,new Set([...done,i]));if(n>=0)setOpen(n);}}>Mark done</button>}</>}
      </div>
      {res&&<div className={`bg-out ${res.ok?'ok':'bad'}`} role="status"><strong>{res.kind==='verify'?(res.ok?'✓ Verified':'✕ Not working yet'):(res.ok?'✓ Applied':'✕ Some lines failed — fix them, then try again')}</strong>
       <pre>{res.lines.map(l=>`${l.error?'✕ ':''}${l.line}${l.output?`\n${l.output.trim().split('\n').slice(0,12).join('\n')}`:''}`).join('\n')}</pre></div>}

@@ -452,7 +452,10 @@ export function createNetRuntime():NetRuntimeX{
    if(n)out.push(`rtt min/avg/max/mdev = ${mn.toFixed(3)}/${avg.toFixed(3)}/${mx.toFixed(3)}/${mdev.toFixed(3)} ms`);}
   else{out.push(marks,`Success rate is ${Math.round(n*100/count)} percent (${n}/${count})${n?`, round-trip min/avg/max = ${Math.max(1,Math.round(mn))}/${Math.max(1,Math.round(avg))}/${Math.max(1,Math.round(mx))} ms`:''}`);}
   logFlaps(rec);
-  return {events:rec.events,ok:n>0,output:out,replies,...(rec.storm?{reason:'broadcast storm: frames loop forever without STP'}:{})};
+  // result explainer: a timeout at the start of an otherwise good run is the ARP resolution, not a fault
+  const arpLoss=n>0&&n<count&&rec.events.filter(e=>e.action==='drop'&&/while ARP completes/.test(e.reason??'')).map(e=>at(b,e.device)?.name??e.device);
+  const note=arpLoss&&arpLoss.length?`${count-n===1?'The first echo was':`${count-n} echoes were`} lost while ${[...new Set(arpLoss)].join(' and ')} resolved the next hop's MAC address with ARP (a cold ARP cache drops the packet that triggers the request, as on real Cisco gear) — the rest got through, so the path works. Ping again: no loss now the cache is warm.`:undefined;
+  return {events:rec.events,ok:n>0,output:out,replies,...(note?{note}:{}),...(rec.storm?{reason:'broadcast storm: frames loop forever without STP'}:{})};
  }
 
  function traceroute(b:Board,from:string,target:string):SimResult{

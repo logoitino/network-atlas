@@ -61,10 +61,13 @@ export function CliLog({text,className,label,renderLine,preRef}:{text:string;cla
  const own=useRef<HTMLPreElement>(null),ref=preRef??own;const lines=text.split('\n');const [win,setWin]=useState(400);
  const shown=lines.slice(-win),hidden=lines.length-shown.length;const keep=useRef<number|null>(null);const stick=useRef(true);
  useLayoutEffect(()=>{const el=ref.current;if(!el)return;if(keep.current!==null){el.scrollTop=el.scrollHeight-keep.current;keep.current=null;}else if(stick.current)el.scrollTop=el.scrollHeight;},[text,win,ref]);
- return <pre ref={ref} className={className} role="log" aria-label={label} onScroll={e=>{const el=e.currentTarget;stick.current=el.scrollHeight-el.scrollTop-el.clientHeight<24;if(el.scrollTop<30&&hidden>0){keep.current=el.scrollHeight-el.scrollTop;setWin(w=>w+400);}}}>
+ // wide output (80-column IOS tables in a narrow panel): scroll sideways, with a hint while anything is cut off
+ const [wide,setWide]=useState(false);
+ useLayoutEffect(()=>{const el=ref.current;if(!el)return;const w=el.scrollWidth>el.clientWidth+4;if(w!==wide)setWide(w);});
+ return <div className={`cli-log-wrap${wide?' is-wide':''}`}>{wide&&<span className="cli-wide-hint" aria-hidden="true">wide output · scroll sideways or ⇔ widen the panel</span>}<pre ref={ref} className={className} role="log" aria-label={label} tabIndex={0} onScroll={e=>{const el=e.currentTarget;stick.current=el.scrollHeight-el.scrollTop-el.clientHeight<24;if(el.scrollTop<30&&hidden>0){keep.current=el.scrollHeight-el.scrollTop;setWin(w=>w+400);}}}>
   {hidden>0&&<span className="cli-more-above">… {hidden.toLocaleString()} earlier line{hidden===1?'':'s'} — scroll up to show{'\n'}</span>}
   {shown.map((ln,i)=><span key={hidden+i} className="hl-line">{renderLine?renderLine(ln):ln}{'\n'}</span>)}
- </pre>;
+ </pre></div>;
 }
 
 export {quickCommands} from './quickCommands';

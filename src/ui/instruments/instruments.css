@@ -32,7 +32,7 @@
 .instr-trace .ev{stroke-width:1;stroke-dasharray:2 3}.instr-trace .ev.ok{stroke:#22c55e}.instr-trace .ev.bad{stroke:#ef4444}
 .instr-trace .ev-n{fill:#cbd5e1;font-size:9px}
 .instr-labels{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;max-height:220px;overflow:auto}
-.instr-labels li{display:flex;gap:6px;align-items:center}
+.instr-labels li{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.instr-labels li>small:first-child{flex-basis:100%;color:#64748b}
 .instr-labels .tag{font:11px ui-monospace,monospace;background:#fefce8;border:1px solid #e5e7eb;border-radius:3px;padding:1px 6px}
 .instr-check{display:flex;gap:6px;align-items:center}
 @media (prefers-reduced-motion:reduce){.instr *{transition:none!important}}

@@ -69,6 +69,7 @@ export function coachTip(d:Device,s:CliSession,line:string,output:string):string
   if(/^int(erface)? vlan/.test(raw))return '% Tip: NX-OS needs `feature interface-vlan` before SVIs.';
   if(/channel-group .* (active|passive)/.test(raw))return '% Tip: NX-OS needs `feature lacp` for LACP modes (or use `mode on`).';}
  if((f==='eos'||f==='nxos'||f==='ios')&&/^(set|delete|commit)\b/.test(raw)&&/% Invalid/.test(output))return /^commit/.test(raw)?(f==='eos'?'% Tip: EOS applies each command immediately; `write memory` saves it (`commit` exists only inside `configure session NAME`).':'% Tip: IOS applies each command immediately — save with `write memory` (or `copy running-config startup-config`).'):`% Tip: \`${raw.split(/\s+/)[0]}\` is Junos/PAN-OS syntax — on ${f==='eos'?'EOS':f==='nxos'?'NX-OS':'IOS'} configure line by line, e.g. \`vlan 10\` → \`name USERS\`.`;
+ if((f==='ios'||f==='nxos'||f==='eos')&&/^int(e(r(f(a(c(e)?)?)?)?)?)?\s+\S/i.test(raw)&&/% Invalid/.test(output)){const nm=raw.replace(/^\S+\s+(range\s+)?/i,'');const ps=orderedPorts(d);return `% Tip: ${nm} is not an interface on this ${d.kind} — you are still in global configuration. Its ports are ${ps.length?`${cliName(d,ps[0])} … ${cliName(d,ps[ps.length-1])}`:'listed by `show interfaces status`'} (Vlan, Loopback and Port-channel too).`;}
  const mode=s.mode;
  // 1) the command exists in another mode
  if(/% (Invalid|Incomplete|Unknown command)/.test(output)){

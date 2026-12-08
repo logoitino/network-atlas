@@ -294,6 +294,18 @@ export function byYou(p:CareerProgress,id:CareerLevelId):{done:number;total:numb
 /** Real badge earned (not just the guided completion). */
 export const badgeEarned=(p:CareerProgress,id:CareerLevelId)=>Boolean(rec(p,id)?.badge);
 /** Notice to show when a level completes. */
+/** End-of-level moment (LRN-2): what the learner did, the badge state, and the one-click next step. */
+export type CompletionCard={level:CareerLevelId;title:string;body:string;badge?:{name:string;icon:string};guided:boolean;
+ next?:{id:CareerLevelId;title:string;label:string;why:string};rebuild?:{label:string;why:string}};
+export function completionCard(p:CareerProgress,id:CareerLevelId):CompletionCard{
+ const L=careerLevel(id)!,r=rec(p,id),y=byYou(p,id),guided=!r?.badge,nx=CAREER_LEVELS.find(l=>l.n===L.n+1);
+ const did=y?(y.done===y.total?`You did all ${y.total} steps yourself.`:y.done===0?`The app built it for you (${y.total} steps).`:`You did ${y.done} of ${y.total} steps yourself; the app did the rest.`):'';
+ return {level:id,guided,title:guided?`${L.title} complete (guided)`:`${L.title} complete — badge earned`,
+  body:[did,guided?`Rebuild it hands-on to earn the "${L.badge.name}" badge.`:`Badge: ${L.badge.name}.`,nx?L.next:''].filter(Boolean).join(' '),
+  ...(guided?{}:{badge:{name:L.badge.name,icon:L.badge.icon}}),
+  ...(nx?{next:{id:nx.id,title:nx.title,label:`Next: ${nx.title} ▸ Start level`,why:nx.summary}}:{}),
+  ...(guided?{rebuild:{label:'Rebuild hands-on for the badge',why:`Replay ${L.title} and do at least ${Math.round(HANDS_ON_SHARE*100)} % of the steps yourself.`}}:{})};
+}
 export function completionNotice(p:CareerProgress,id:CareerLevelId):string{
  const L=careerLevel(id)!,r=rec(p,id),y=byYou(p,id);
  if(r?.badge)return `🎉 Level complete: ${L.title} — badge "${L.badge.name}" earned${y?` (${y.done} of ${y.total} steps done by you)`:''}. The next level is unlocked in the Career path.`;
@@ -322,3 +334,24 @@ export function levelQuiz(level:CareerLevel|CareerLevelId,seed=0):QuizQuestion[]
  const L=typeof level==='string'?careerLevel(level)!:level;const pool=L.quiz.flatMap(t=>QUIZ[t]??[]);if(!pool.length)return [];
  const out:QuizQuestion[]=[];for(let i=0;out.length<Math.min(3,pool.length);i++){const q=pool[(seed+i*3)%pool.length];if(!out.includes(q))out.push(q);if(i>pool.length*3)break;}return out;
 }
+
+/* v37 (LRN-4): level-appropriate gear in the device tray. Each level adds to the previous one; "Show all" in the tray lifts the
+   filter. Model keys are matched by pattern so new catalog entries of the same family appear automatically. */
+const TRAY_LEVEL:Record<CareerLevelId,RegExp[]>={
+ home:[/^(archer|nokia-g|udr7|ux7|ucg-|udm-pro$)/,/^usw-(lite|flex|ultra)/,/^(u6|u7)-/,/^(precision|optiplex|g5-)/,/^unmanaged/],
+ 'small-business':[/^(mx6|fpr-1|fortigate-(4|6|9|10)|udm-pro|ucg-)/,/^(usw-(pro|enterprise|aggregation)|ms120|c9200|ex2300|cx61|fs-1)/,/^(cw9166|ap-6|fap-|u6|u7)/,/^(cp-8|r660|r760|unvr|dl380)/,/^(cch-|cat6|hcm-|vcm-|blank-|shelf-|pdu-1u-nema)/],
+ commercial:[/^(c9300|c9500|c9407|ex4|cx63|cx8|arista-72|arista-71|nexus-93)/,/^(c8300|mx204|pa-3|fortigate)/,/^(fhd-|mpo-|pdu-)/,/^opengear/],
+ enterprise:[/./],
+ 'data-center':[/./],
+ 'ai-pod':[/./],
+};
+const LEVEL_ORDER:CareerLevelId[]=['home','small-business','commercial','enterprise','data-center','ai-pod'];
+/** Is a catalog model appropriate for this level (the levels before it included)? Meta DC gear from data-center on, AI gear in the AI pod. */
+export function levelTrayAllows(level:CareerLevelId|undefined,modelKey:string):boolean{
+ if(!level)return true;const m=modelKey.replace(/^reference:/,'');const upto=LEVEL_ORDER.slice(0,LEVEL_ORDER.indexOf(level)+1);
+ if(/^(gb300|sn5|q3400)/.test(m))return upto.includes('ai-pod');
+ if(/^(wedge|minipack|backpack|yosemite|tioga|grand|bryce|orv3|arista-7368)/.test(m))return upto.includes('data-center');
+ return upto.some(l=>TRAY_LEVEL[l].some(re=>re.test(m)));
+}
+/** Tray scope for a level (DeviceTray `scope` prop): undefined from enterprise on (everything fits). */
+export const levelTray=(level:CareerLevelId|undefined)=>level&&['home','small-business','commercial'].includes(level)?{label:`${careerLevel(level)!.title} gear`,allows:(model:string)=>levelTrayAllows(level,model)}:undefined;

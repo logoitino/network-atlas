@@ -23,6 +23,9 @@ export function setPtFilesEnabled(on:boolean,o:{confirm?:boolean}={}):boolean{
 /** What a Settings panel needs to render the switch. */
 export const PT_FILES_SETTING={key:PKT_KEY,label:'Enable Packet Tracer file support (.pkt/.pka)',notice:PT_NOTICE,get:ptFilesEnabled,set:setPtFilesEnabled} as const;
 const pktErr=(e:unknown):string=>e instanceof PktError?e.message:`Packet Tracer file could not be read: ${(e as Error).message}`;
+/** The .pkt items stay clickable while the codec is off: clicking opens Settings and says why. */
+function openSettings(ctx:Ctx){ctx.note('Packet Tracer .pkt / .pka files need the file-support switch in Settings.');
+ if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('atlas:open-settings',{detail:{focus:'pt-files'}}));}
 const fileBase=(b:Board)=>(b.project?.site||b.project?.company||'network').replace(/[^\w.-]+/g,'-').toLowerCase();
 
 export function interopMenu(kind:'import'|'export',ctx:Ctx):MenuItem[]{
@@ -31,7 +34,8 @@ export function interopMenu(kind:'import'|'export',ctx:Ctx):MenuItem[]{
    let r:ReturnType<typeof importPtXml>;try{r=importPtXml(text);}catch(e){ctx.note(`Packet Tracer import failed: ${(e as Error).message}`);return;}
    if(!r.board.devices.length){ctx.note('No devices found in that file — is it Packet Tracer XML (root PACKETTRACER5)?');return;}
    ctx.replace(r.board,r.report.banner);ctx.note(summary(r.report));showReport(r.report);})},
-  {label:'Packet Tracer file (.pkt / .pka)…',disabled:!ptFilesEnabled(),title:ptFilesEnabled()?'Open your own Packet Tracer file. A password-protected activity is refused.':PKT_OFF,
+  {label:`Packet Tracer file (.pkt / .pka)…${ptFilesEnabled()?'':' (turn on in Settings)'}`,title:ptFilesEnabled()?'Open your own Packet Tracer file. A password-protected activity is refused.':PKT_OFF,
+   ...(ptFilesEnabled()?{}:{run:()=>openSettings(ctx)}),
    run:()=>pickFile('.pkt,.pka',async(_t,bytes)=>{
     let xml:string;try{xml=(await decodePkt(bytes)).xml;}catch(e){ctx.note(pktErr(e));return;}
     let r:ReturnType<typeof importPtXml>;try{r=importPtXml(xml);}catch(e){ctx.note(`Packet Tracer import failed: ${(e as Error).message}`);return;}
@@ -40,13 +44,20 @@ export function interopMenu(kind:'import'|'export',ctx:Ctx):MenuItem[]{
  return [
   {label:'Packet Tracer XML (.xml)',title:'Save this network as Packet Tracer XML: devices, links, IOS configurations and positions. Features Packet Tracer cannot represent are listed.',run:()=>{
    const r=exportPtXml(ctx.board);download(`${fileBase(ctx.board)}.pt.xml`,r.xml,'application/xml');
-   ctx.note(r.dropped.length?`Exported to Packet Tracer XML. Not carried over (${r.dropped.length}): ${r.dropped.slice(0,3).join('; ')}${r.dropped.length>3?' …':''}`:'Exported to Packet Tracer XML.');
+   ctx.note(exportNote('Exported to Packet Tracer XML',r.dropped));
    if(r.dropped.length)showList('Exported to Packet Tracer XML','Not carried over to Packet Tracer:',r.dropped);}},
-  {label:'Packet Tracer file (.pkt)',disabled:!ptFilesEnabled(),title:ptFilesEnabled()?'Save this network as a Packet Tracer file.':PKT_OFF,run:()=>{
+  {label:`Packet Tracer file (.pkt)${ptFilesEnabled()?'':' (turn on in Settings)'}`,title:ptFilesEnabled()?'Save this network as a Packet Tracer file.':PKT_OFF,run:()=>{
+   if(!ptFilesEnabled())return openSettings(ctx);
    const r=exportPtXml(ctx.board);
    encodePkt(r.xml).then(bytes=>{download(`${fileBase(ctx.board)}.pkt`,bytes,'application/octet-stream');
-    ctx.note(r.dropped.length?`Exported a Packet Tracer file. Not carried over (${r.dropped.length}): ${r.dropped.slice(0,3).join('; ')}${r.dropped.length>3?' \u2026':''}`:'Exported a Packet Tracer file.');
+    ctx.note(exportNote('Exported a Packet Tracer file',r.dropped));
     if(r.dropped.length)showList('Exported to Packet Tracer','Not carried over to Packet Tracer:',r.dropped);},e=>ctx.note(pktErr(e)));}}];
+}
+
+/** The status line after an export: a count, never the whole list (the details dialog carries that). */
+export function exportNote(what:string,dropped:string[]):string{
+ if(!dropped.length)return `${what}. Everything in this lab carried over.`;
+ const n=dropped.length;return `${what} — ${n} thing${n===1?'':'s'} this lab uses did not carry over; see the details just opened.`;
 }
 
 /** One-line summary for the status note. */

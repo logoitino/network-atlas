@@ -129,7 +129,7 @@ def practice(page):
  expect(page.locator('.inspect-result')).to_contain_text('Cat6A Ethernet')
  expect(page.locator('.inspect-result')).to_contain_text('USB-C Ethernet adapter')
  step('Verify')
- click('Check Layer 2 path')
+ click('Layer 2 (frame path)');click('Check Layer 2 path')
  expect(status).to_contain_text('Path blocked')
  expect(page.get_by_role('list',name='Frame path')).to_contain_text('VLAN 20')
  step('Connect')
@@ -145,7 +145,7 @@ def practice(page):
  click('Open next port')
  click('Set trunk · allow 20')
  click('Continue to Verify')
- click('Check Layer 2 path')
+ click('Layer 2 (frame path)');click('Check Layer 2 path')
  expect(status).to_contain_text('VLAN 20: modeled Layer 2 path through 3 cables')
  expect(page.locator('.verified-cable')).to_have_count(3)
  expect(page.get_by_role('list',name='Frame path')).to_contain_text('802.1Q VLAN 20')
@@ -184,7 +184,7 @@ def free_build(page):
  step('Connect')
  for a,p,b,q in [(w,'Cu1',s,'Cu1'),(s,'Fo1',z,'Fo1')]:
   select('A device',a);select('A port',p);select('B device',b);select('B port',q);click('Create direct link')
- step('Verify');select('Source',w);select('Destination',z);click('Check Layer 2 path')
+ step('Verify');select('Source',w);select('Destination',z);click('Layer 2 (frame path)');click('Check Layer 2 path')
  expect(status).to_contain_text('through 2 cables')
  click('Data Center');step('Add');summary('Add a rack')
  page.get_by_label('Rack name').fill('Rack West');click('Add rack');r=snap()['racks'][0]['id']
