@@ -46,6 +46,13 @@ def main():
         r0.click(); pg.wait_for_timeout(700); expect(pg.locator('.hl-ring')).to_have_count(1)
         r0.get_by_role('button', name=re.compile('^Explain')).click(); expect(pg.get_by_role('dialog', name='Explain this')).to_be_visible()
         pg.screenshot(path=str(ART / 'atlas-v43-events-explain.png'))
+        # v41 QA P2 (1280×720): live-management port strip + quick commands keep their height; inspector tabs wrap inside the panel
+        p2 = b.new_page(viewport={'width': 1280, 'height': 720}); L2 = Lab(p2); p2.set_default_timeout(8000); L2.load('Dual ISP · HSRP · EtherChannel campus'); p2.wait_for_timeout(700)
+        a1 = next(d for d in L2.board()['devices'] if d['name'] == 'A-SW1'); p2.locator(f'[data-device="{a1["id"]}"]').first.click(button='right'); p2.wait_for_timeout(300)
+        p2.locator('.context-menu').get_by_role('menuitem', name='Open CLI').click(); p2.wait_for_timeout(1000)
+        assert p2.locator('.live-port-strip').bounding_box()['height'] >= 30 and p2.locator('.live-cli-chips').bounding_box()['height'] >= 26
+        assert p2.evaluate("Math.max(...[...document.querySelectorAll('.dock-inspector .inspector-bar > *')].map(e=>e.getBoundingClientRect().right))") <= 1280
+        p2.close()
         assert not L.errors, L.errors
         b.close()
     print('Explain this + Events: console hover ? → card (severity, meaning, next commands), Alt+E, Events view (engine events, severity filter, click → map ring, Explain): passed')

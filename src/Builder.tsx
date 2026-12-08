@@ -78,7 +78,7 @@ import {designPackage} from './dc/package';
 import {DiagramView} from './diagram/DiagramView';
 import {ExplainLayer,requestExplain} from './ui/ExplainLayer';
 import {Academy} from './ui/Academy';
-import type {AcademyProgress} from './learn/academy';
+import {emptyAcademy,levelOf,dueDrills,nextTicket,BADGES,LEVELS,type AcademyProgress} from './learn/academy';
 import {onCommand} from './ui/commandBus';
 import {KIND_OF} from './ui/BottomDock';
 import {openDesktopApp} from './ui/DesktopTab';
@@ -2207,6 +2207,16 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const checkEl=checkOpen&&!chassisOpen?<CheckPanel board={board} rt={rt} level={level} host={checkHost} runToken={checkToken} compact={Boolean(typedHow||buildHow)} onClose={()=>{setCheckOpen(false);checkHost.onClearShow();}}/>:null;
  const frCtx:FirstRunCtx={devices:board.devices.filter(d=>d.kind!=='patch'&&d.kind!=='power').length,endpoints:board.devices.filter(d=>isHost(d)&&d.kind!=='ap').length,cables:board.cables.length,configOpen:Boolean(focusCard&&(inspTab==='config'||liveOpen)),pinged:pingedOk,trayOpen,addressed:board.devices.filter(d=>isHost(d)&&d.kind!=='ap'&&hostAddressOf(d).ip).length};
  const firstRunCoach=view==='network'&&!chassisOpen&&!worldMode&&ob.firstRun&&!ob.firstRun.done?<FirstRunCoach ctx={frCtx} onAssist={firstRunAssist}/>:null;
+ /* v43: the Academy's XP / level / streak / badges and the journal + drills, on the learning path card */
+ const acad=(progress as LearnProgress&{learn?:{academy?:AcademyProgress}}).learn?.academy;
+ const academyStrip=(()=>{const a=acad??emptyAcademy(),lv=levelOf(a.xp),due=dueDrills(a).length;
+  return <section className="acad-strip" aria-label="Troubleshooting Academy progress">
+   <div className="as-level"><b>{lv.title}</b><small>Level {lv.n} · {a.xp} XP{lv.next?` · ${lv.next.xp-a.xp} to ${lv.next.title}`:''}</small>{lv.next&&<progress max={lv.next.xp-LEVELS[lv.n-1].xp} value={a.xp-LEVELS[lv.n-1].xp}/>}</div>
+   <div className="as-stats"><span title="Days in a row">🔥 {a.streak.days}-day streak</span><span>{a.runs.length} ticket{a.runs.length===1?'':'s'}</span><span>{a.badges.length} badge{a.badges.length===1?'':'s'}</span></div>
+   {a.badges.length>0&&<div className="as-badges">{a.badges.map(b=><span key={b} className="as-badge" title={BADGES[b]?.how}>{BADGES[b]?.title??b}</span>)}</div>}
+   <div className="as-actions"><button type="button" className="primary" onClick={()=>setLearnHost('academy')}>{a.runs.length?`Next ticket: ${nextTicket(a).title}`:'Start the Troubleshooting Academy'}</button>
+    <button type="button" onClick={()=>setLearnHost('academy')}>Journal{a.journal.length?` (${a.journal.length})`:''} &amp; drills{due?` · ${due} due`:''}</button></div>
+  </section>;})();
  const ladderCard=view==='network'&&!chassisOpen&&!worldMode&&!careerOpen&&!howtoOpen&&!learnHost&&!typedHow&&!buildHow?<NextStepPill progress={progress as LearnProgress} onOpen={openLadderItem} onPath={()=>setLearnHost('path')}/>:null;
  const welcomeCard=welcome&&board.devices.length>0&&!chassisOpen&&level!=='expert'?(()=>{const ex=exState?findEx(exState.id):undefined;const pr=ex?progress.exercises[ex.id]:undefined;let rec:{exercise:string;reason:string}|undefined;try{rec=recommend(progress)[0];}catch{rec=undefined;}const recEx=rec?findEx(rec.exercise):undefined;
   return <WelcomeBack board={board} mem={welcome} exercise={ex&&!pr?.completedAt?{title:ex.title,done:Math.round((pr?.best??0)*ex.tasks.length),total:ex.tasks.length}:undefined} next={recEx&&!ex?{title:recEx.title,why:rec!.reason}:undefined}
@@ -2215,7 +2225,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    onExercise={()=>{setWelcome(null);setGuideOpen(true);}}
    onNext={()=>{setWelcome(null);if(recEx)startExercise(recEx);}}/>;})():null;
  // One guidance surface at a time: first-use coach mark > teaching message > Live guide.
- const guide=!chassisOpen&&!floorMode&&!buildGuide&&!careerOpen&&!dndCoach&&!teach&&!swapJob&&!walk&&portSel.length<2&&!(focus&&!(exState&&guideOpen)&&level!=='expert'&&allAdvice.some(a=>a.target.device===('id' in focus?focus.id:focus.device)&&!adviceDone.has(a.id)))&&!(quiet&&!pendingCable)&&<GuidePanel s={suggestion} armed={pendingCable?`Holding ${CABLE_TYPES[pendingCable.type].label}${pendingCable.from?` from ${endpointLabel(board,pendingCable.from)}`:''}`:undefined} onAction={runAction} onRun={runCommands} onCancelCable={()=>{setPendingCable(null);setCablePt(null);}}/>;
+ const guide=!chassisOpen&&!floorMode&&!buildGuide&&!careerOpen&&learnHost!=='academy'&&/* v43: no live hints that give the ticket away */!dndCoach&&!teach&&!swapJob&&!walk&&portSel.length<2&&!(focus&&!(exState&&guideOpen)&&level!=='expert'&&allAdvice.some(a=>a.target.device===('id' in focus?focus.id:focus.device)&&!adviceDone.has(a.id)))&&!(quiet&&!pendingCable)&&<GuidePanel s={suggestion} armed={pendingCable?`Holding ${CABLE_TYPES[pendingCable.type].label}${pendingCable.from?` from ${endpointLabel(board,pendingCable.from)}`:''}`:undefined} onAction={runAction} onRun={runCommands} onCancelCable={()=>{setPendingCable(null);setCablePt(null);}}/>;
  if(focus&&focusDevice&&!chassisOpen){
   const patchFocus=(delta:Partial<Device>,msg:string)=>patch(focusDevice.id,delta,msg);
   const devCli=(()=>{try{return cliAccess(focusDevice);}catch{return 'cli';}})();
@@ -2750,8 +2760,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {tourOpen&&<Tour onClose={closeTour}/>}
     {historyOpen&&<HistoryPanel past={hist.current.past} future={hist.current.future} onJump={jumpHistory} onClose={()=>setHistoryOpen(false)}/>}
     <Presence show={Boolean(howtoOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}<HowToLibrary onStart={(id,mode,vendor)=>startHowTo(id,mode,vendor)} onStartDc={mode=>startDcGuide(mode)} onClose={()=>setHowtoOpen(false)}/></div></Presence>
-    <Presence show={Boolean(learnHost&&!chassisOpen)}><div className={`path-host career-host learn-host-wrap sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}
-     {learnHost==='path'?<LearnPath progress={progress as LearnProgress} onOpen={openLadderItem} onClose={()=>setLearnHost(null)}/>
+    <Presence show={Boolean(learnHost&&!chassisOpen)}><div className={`path-host career-host learn-host-wrap${learnHost==='academy'?' academy-host':''} sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}
+     {learnHost==='path'?<>{academyStrip}<LearnPath progress={progress as LearnProgress} onOpen={openLadderItem} onClose={()=>setLearnHost(null)}/></>
      :learnHost==='academy'?<Academy board={board} level={level} progress={(progress as LearnProgress&{learn?:{academy?:AcademyProgress}}).learn?.academy}
        onProgress={a=>setProgressRaw(cur=>{const c=cur as LearnProgress&{learn?:{academy?:AcademyProgress}};const n={...c,learn:{...(c.learn??{}),academy:a}} as unknown as Progress;saveProgress(n);return n;})}
        onBoard={(b,m)=>replace(b,m)} onShow={id=>{if(!at(board,id))return;select(id);zoomToDevice(id);const el=document.querySelector(`[data-device="${id}"]`);if(el)window.setTimeout(()=>ringElement(el,at(board,id)?.name??'',5000),360);}}

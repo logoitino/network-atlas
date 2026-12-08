@@ -7,7 +7,7 @@ import {applianceModels,type ApplianceModel,type Reference} from '../references.
 import {poeBudget,poePort} from '../portTelemetry.ts';
 import type {Acl,DhcpPool,NetConfig} from '../net/types.ts';
 import {portDisplayName} from '../portNames.ts';
-import {Kit,subnet,prefixFor,wildcard,type Subnet} from './kit.ts';
+import {fhrpEntry,fhrpName,Kit,subnet,prefixFor,wildcard,type Subnet} from './kit.ts';
 import {modelSpec,cameraFor} from './advisor.ts';
 import type {Probe} from './verify.ts';
 import type {Plan,PlanRequest} from './types.ts';
@@ -384,9 +384,10 @@ function block(k:Kit,dr:Draft,req:PlanRequest,o:{name:string;gwModel:M;rack:stri
   n.ospf={pid:1,routerId:`10.254.${o.o2}.${i+1}`,networks:[OSPF_ALL],passive:vl.map(v=>`Vlan${v.id}`)}; /* every user/mgmt SVI is passive: OSPF peers only over transit links */
   n.loopbacks={'0':{ip:`10.254.${o.o2}.${i+1}`,mask:'255.255.255.255'}};
   for(const v of vl){
-   // a gateway pair shares the .1 address with HSRP (first-hop redundancy): -1 is active (priority 110, preempt), -2 standby; real SVIs are .2 / .3
-   const fhrp=o.pairs===2;
-   n.svis[String(v.id)]={ip:fhrp?v.sn.host(i===0?2:3):i===0?v.sn.gw:v.sn.gw2,mask:v.sn.mask,...(fhrp?{standby:{[String(v.id)]:{ip:v.sn.gw,priority:i===0?110:100,preempt:true}}}:{}),...(v.id===30?{aclIn:'GUEST-IN'}:v.id===40?{aclIn:'CAMERAS-IN'}:{}),...(o.dhcp!=='local'&&v.id!==50&&v.id!==99?{helper:[o.dhcp]}:{})} as never;
+   // a gateway pair shares the .1 address with first-hop redundancy — HSRP on Cisco, VRRP on Juniper/Aruba/Arista,
+   // VARP on an Arista MLAG pair: -1 is active (priority 110, preempt), -2 standby; real SVIs are .2 / .3
+   const fhrp=o.pairs===2,fe=fhrp?fhrpEntry(k.d(id),v.id,{ip:v.sn.gw,active:i===0}):undefined;
+   n.svis[String(v.id)]={ip:fhrp?v.sn.host(i===0?2:3):i===0?v.sn.gw:v.sn.gw2,mask:v.sn.mask,...(fe?{standby:{[fe.key]:fe.value}}:{}),...(v.id===30?{aclIn:'GUEST-IN'}:v.id===40?{aclIn:'CAMERAS-IN'}:{}),...(o.dhcp!=='local'&&v.id!==50&&v.id!==99?{helper:[o.dhcp]}:{})} as never;
    if(o.dhcp!=='local'&&v.id!==50&&v.id!==99){n.helpers??={};n.helpers['Vlan'+v.id]=[o.dhcp];}
   }
   n.acls={...(V(30)?{'GUEST-IN':guestAcl(V(30)!,'10.0.0.0',8)}:{}),...(V(40)?{'CAMERAS-IN':cameraAcl(V(40)!,o.serverNet??V(50)?.sn)}:{})};

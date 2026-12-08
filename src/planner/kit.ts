@@ -7,7 +7,7 @@ import {acceptsCable,plugCable} from '../liveGuide.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {deviceModelLabel,type ApplianceModel,type Reference} from '../references.ts';
 import {powerProfile} from '../power.ts';
-import {cliName} from '../cli/common.ts';
+import {cliName,flavorOf} from '../cli/common.ts';
 import {plugService,servicePorts,syncPowerFeeds} from '../service.ts';
 import {CABLE_TYPES} from '../cabling.ts';
 import {seatCabledOptics} from '../opticsSeat.ts';
@@ -19,6 +19,21 @@ export type CableRow={from:string;to:string;cable:string;why:string};
 const slug=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,56)||'dev';
 export const clampX=(x:number)=>Math.round(Math.min(2200,Math.max(80,x)));
 export const clampY=(y:number)=>Math.round(Math.min(900,Math.max(60,y)));
+
+/** The first-hop redundancy a vendor actually runs, as the SVI entry to store.
+    Cisco speaks HSRP; Juniper and Aruba speak VRRP; Arista speaks VRRP on a standalone pair and VARP on an MLAG pair
+    (both peers answer for the shared address at once, so there is no priority and nothing to pre-empt). The engine
+    and every CLI renderer read the stored `proto`, so the guide types the syntax that device really takes. */
+export function fhrpEntry(d:Device,group:number,o:{ip:string;active:boolean}):{key:string;value:NonNullable<NonNullable<NetConfig['svis']>[string]['standby']>[string]}{
+ const f=flavorOf(d);
+ if(f==='eos'&&Boolean((d.net as {eos?:{mlag?:unknown}}|undefined)?.eos?.mlag))return {key:'varp',value:{ip:o.ip,proto:'varp' as never}};
+ const proto=f==='ios'||f==='nxos'?undefined:'vrrp' as const;
+ return {key:String(group),value:{ip:o.ip,priority:o.active?110:100,...(o.active?{preempt:true}:{}),...(proto?{proto}:{})}};
+}
+/** The protocol name to print for this device's first-hop redundancy ("HSRP", "VRRP", "VARP"). */
+export const fhrpName=(d:Device):string=>{const f=flavorOf(d);
+ if(f==='eos')return Boolean((d.net as {eos?:{mlag?:unknown}}|undefined)?.eos?.mlag)?'VARP':'VRRP';
+ return f==='ios'||f==='nxos'?'HSRP':'VRRP';};
 
 export class Kit{
  b:Board=blank();
@@ -110,6 +125,7 @@ export class Kit{
   }
   throw new Error(`planner: no riser path ${a} ↔ ${z}`);
  }
+
  /** Record a BOM line (qty adds up per role+model). */
  item(role:string,kind:Kind|'optic'|'camera'|'cable'|'module'|'other',model:{modelKey?:ApplianceModel;reference?:Reference},qty:number,why:string,ports?:string){
   if(qty<=0)return;

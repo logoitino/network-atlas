@@ -16,6 +16,8 @@
 import type {PlanRequest} from '../types.ts';
 import {Kit} from '../kit.ts';
 import {draft,mk,addRoute,natAcl,subnet,resetP2p,M24,type Draft,type M} from './common.ts';
+import {fhrpEntry,fhrpName} from '../kit.ts';
+import {flavorOf} from '../../cli/common.ts';
 import {portDisplayName} from '../../portNames.ts';
 
 const VLANS=[
@@ -33,8 +35,15 @@ export function planDualIspCampus(req:PlanRequest):Draft{
  resetP2p();
  const k=new Kit(),dr=draft(k);
  const RTR:M={kind:'router',modelKey:'c8300-2n2s-4t2x',label:'Cisco Catalyst C8300-2N2S-4T2X'};
- const DIST:M={kind:'switch',modelKey:'c9300-48p',label:'Cisco Catalyst C9300-48P'};
- const ACC:M={kind:'switch',modelKey:'c9200l-24p-4x',label:'Cisco Catalyst C9200L-24P-4X'};
+ // The drawing is Cisco; a vendor swap keeps the same design on that vendor's distribution and access switches, and
+ // the first-hop redundancy follows the vendor (HSRP on Cisco, VRRP on Juniper/Aruba/Arista).
+ const DIST:M=req.vendor==='juniper'?{kind:'switch',modelKey:'ex4400-48p',label:'Juniper EX4400-48P'}
+  :req.vendor==='aruba'?{kind:'switch',reference:'cx-8325-jl625a',label:'HPE Aruba CX 8325'}
+  :req.vendor==='arista'?{kind:'switch',modelKey:'arista-7280sr3-48yc8',label:'Arista 7280SR3-48YC8'}
+  :{kind:'switch',modelKey:'c9300-48p',label:'Cisco Catalyst C9300-48P'};
+ const ACC:M=req.vendor==='juniper'?{kind:'switch',modelKey:'ex2300-48p',label:'Juniper EX2300-48P'}
+  :req.vendor==='aruba'?{kind:'switch',modelKey:'cx6100-48g',label:'HPE Aruba CX 6100-48G'}
+  :{kind:'switch',modelKey:'c9200l-24p-4x',label:'Cisco Catalyst C9200L-24P-4X'};
  const PC:M={kind:'workstation',modelKey:'optiplex-7010t',label:'Dell OptiPlex 7010 Tower'};
  const SRV:M={kind:'server',modelKey:'r760',label:'Dell PowerEdge R760'};
 
@@ -89,14 +98,14 @@ export function planDualIspCampus(req:PlanRequest):Draft{
  const d1=k.add('switch','D-SW1',700,470,{...mk(DIST),rack:mdf});
  const d2=k.add('switch','D-SW2',1500,470,{...mk(DIST),rack:mdf});
  const dn1=k.net(d1),dn2=k.net(d2);
- for(const [n,isFirst] of [[dn1,true],[dn2,false]] as const){
+ for(const [sw,n,isFirst] of [[d1,dn1,true],[d2,dn2,false]] as const){
   n.ipRouting=true;n.vlans={...Object.fromEntries(VLANS.map(v=>[String(v.id),v.name])),[String(MGMT_VLAN)]:'MGMT'};
+  const fe=(group:number,ip:string)=>{const e=fhrpEntry(k.d(sw),group,{ip,active:isFirst});return {[e.key]:e.value};};
   n.svis={...Object.fromEntries(VLANS.map(v=>{const i=v.id/10;
-   return [String(v.id),{ip:isFirst?SVI1(i):SVI2(i),mask:M24,description:`${v.name} gateway`,
-    standby:{[String(v.id)]:{ip:VIP(i),priority:isFirst?110:100,preempt:isFirst}}}];})),
+   return [String(v.id),{ip:isFirst?SVI1(i):SVI2(i),mask:M24,description:`${v.name} gateway`,standby:fe(v.id,VIP(i))}];})),
    // the switches' own management network: the access switches' SVIs live here, so VLAN 99 is a real VLAN, not a hole
    [String(MGMT_VLAN)]:{ip:isFirst?MGMT.host(254):MGMT.host(253),mask:M24,description:'switch management gateway',
-    standby:{[String(MGMT_VLAN)]:{ip:MGMT.gw,priority:isFirst?110:100,preempt:isFirst}}}};
+    standby:fe(MGMT_VLAN,MGMT.gw)}};
   // STP root follows the HSRP active gateway: the forwarding path and the default gateway are then the same switch
   n.stpVlan=Object.fromEntries(ALL.map(v=>[String(v),isFirst?24576:28672]));
  }
@@ -133,7 +142,9 @@ export function planDualIspCampus(req:PlanRequest):Draft{
   const sw=k.add('switch',`A-SW${n}`,420+(n-1)*420,700,{...mk(ACC),rack:idf});
   const an=k.net(sw);an.vlans={...Object.fromEntries(VLANS.map(v=>[String(v.id),v.name])),[String(MGMT_VLAN)]:'MGMT'};
   an.svis={[String(MGMT_VLAN)]:{ip:MGMT.host(10+n),mask:M24,description:'switch management'}}; // .11–.14; .1 is the HSRP gateway
-  (an as {defaultGateway?:string}).defaultGateway=MGMT.gw;
+  // `ip default-gateway` is the IOS way; a Junos or Aruba switch takes a default static route instead
+  if(flavorOf(k.d(sw))==='ios')(an as {defaultGateway?:string}).defaultGateway=MGMT.gw;
+  else {an.ipRouting=true;addRoute(k,sw,'0.0.0.0','0.0.0.0',MGMT.gw);} // a routing-capable switch installs the static default
   for(const d of [d1,d2]){
    const l=k.link(sw,d,['cat6-ethernet','om4-lc-lc'],{conA:['RJ45','SFP+'],conZ:['RJ45','SFP28','SFP+']});
    k.trunk(sw,l.pa,ALL);k.trunk(d,l.pz,ALL);
@@ -168,11 +179,12 @@ export function planDualIspCampus(req:PlanRequest):Draft{
  k.item('Desktop','workstation',mk(PC),5,'PC1 and PC5 (VLAN 10 and 20), PC2 (20), PC3 (30), PC4 (40).');
  k.item('Server','server',mk(SRV),1,'VLAN 40, serving HTTP and DNS to the campus.');
 
- dr.title='Dual ISP · HSRP · EtherChannel campus';
- dr.summary='Two providers, two NAT routers and a distribution pair that shares one gateway address per VLAN with HSRP (and is the spanning-tree root, so the gateway and the forwarding path are the same switch). The distribution switches are joined by a two-member EtherChannel, every access switch is dual-homed to both of them, and each router has a circuit to each provider — so a dead router, a dead uplink or a dead provider all leave the campus online. Log in with enable secret Enable-2026! (local admin: admin / Admin-2026!).';
- dr.topology='ISP-1 / ISP-2 ⇄ R1 / R2 (NAT, four uplinks) ⇄ D-SW1 / D-SW2 (HSRP, EtherChannel) ⇄ A-SW1…A-SW4 ⇄ PCs and server';
+ const FHRP=fhrpName(k.d(d1));
+ dr.title=`Dual ISP · ${FHRP} · EtherChannel campus`;
+ dr.summary=`Two providers, two NAT routers and a distribution pair that shares one gateway address per VLAN with ${FHRP} (and is the spanning-tree root, so the gateway and the forwarding path are the same switch). The distribution switches are joined by a two-member EtherChannel, every access switch is dual-homed to both of them, and each router has a circuit to each provider — so a dead router, a dead uplink or a dead provider all leave the campus online. Log in with enable secret Enable-2026! (local admin: admin / Admin-2026!).`;
+ dr.topology=`ISP-1 / ISP-2 ⇄ R1 / R2 (NAT, four uplinks) ⇄ D-SW1 / D-SW2 (${FHRP}, EtherChannel) ⇄ A-SW1…A-SW4 ⇄ PCs and server`;
  dr.vlans=[...VLANS.map(v=>({id:v.id,name:v.name,subnet:v.sn.cidr,gateway:VIP(v.id/10),
-  purpose:v.id===40?'Servers and PC4; the HSRP gateway is .1, held by D-SW1':'Users; the HSRP gateway is .1 (D-SW1 .254 active, D-SW2 .253 standby)'})),
+  purpose:v.id===40?`Servers and PC4; the ${FHRP} gateway is .1, held by D-SW1`:`Users; the ${FHRP} gateway is .1 (D-SW1 .254 active, D-SW2 .253 standby)`})),
   {id:MGMT_VLAN,name:'MGMT',subnet:MGMT.cidr,gateway:MGMT.gw,purpose:'The switches themselves: every access switch has its SVI here and reaches the rest of the network through the .1 gateway'}];
  dr.rationale.push(
   'Every VLAN has one gateway address (.1) that lives on whichever distribution switch is up: D-SW1 answers for it at priority 110, D-SW2 takes it over when D-SW1 stops sending hellos. A PC never learns that anything happened.',
@@ -185,11 +197,17 @@ export function planDualIspCampus(req:PlanRequest):Draft{
   'Access: VLANs 10–40 plus 99, trunk uplinks to both distribution switches carrying all of them, access ports for the PCs, a VLAN 99 management SVI and `ip default-gateway 192.168.99.1`.',
   'Routers: an address per provider circuit with `ip nat outside`, `ip nat inside` on the links to the distribution switches, an access list for the campus ranges, a route-map per circuit (`match ip address NAT` + `match interface <circuit>`), `ip nat inside source route-map NAT-PRIMARY interface <circuit> overload` for each, and routes for every campus VLAN over both distribution links.',
   'Providers: the public /24s routed back, a peering link between them, and a loopback standing in for a host on the internet.');
+ // Vendor swaps: the built lab is correct on all four, but typing it back from factory needs CLI support this lab
+ // does not have yet for two of them — say so rather than let a guide claim a clean rebuild.
+ if(req.vendor==='juniper'||req.vendor==='aruba')dr.warnings.push(
+  req.vendor==='juniper'
+   ?'Juniper variant: the lab is built and verified, but rebuilding it by typing the guide does not restore everything — per-VLAN spanning-tree priorities (VSTP), the aggregated-Ethernet member ports and the preference on the backup default route are not rendered as Junos commands yet. Use the Cisco or Arista variant for a from-scratch build.'
+   :'Aruba variant: the lab is built and verified, but rebuilding it by typing the guide loses the VRRP gateway — AOS-CX stores a typed `vrrp` block where the simulator looks for the shared gateway. Use the Cisco or Arista variant for a from-scratch build.');
  dr.warnings.push(
   'Both access uplinks are trunks to a distribution pair that is not stacked, so spanning tree blocks one of the two: that is the design in the drawing. A stack or MLAG pair would let both forward.',
-  'HSRP here tracks only the gateway itself. Tracking the uplink (so a switch that loses its path north hands the gateway over) is one line per SVI and a worthwhile exercise.',
+  `${FHRP} here tracks only the gateway itself. Tracking the uplink (so a switch that loses its path north hands the gateway over) is one line per SVI and a worthwhile exercise.`,
   'Each router prefers its own provider; losing that circuit moves traffic to the second one and the translation address moves with it.',
-  'D-SW1 is the spanning-tree root for every VLAN and D-SW2 the backup, which puts the forwarding path and the HSRP gateway on the same switch: if they disagreed, traffic would cross the EtherChannel to reach its own gateway.',
+  'D-SW1 is the spanning-tree root for every VLAN and D-SW2 the backup, which puts the forwarding path and the shared gateway on the same switch: if they disagreed, traffic would cross the EtherChannel to reach its own gateway.',
   'VLAN 99 is the switches\' own network: each access switch has an address on it and a default gateway, so you can SSH to them from anywhere in the campus. Every device takes the enable secret Enable-2026! and the local admin account admin / Admin-2026!.');
  dr.scale={maxUsers:200,uplinkGbps:1,oversubscription:'1 Gb/s access uplinks; two per switch, one forwarding'};
  dr.probes.push(
@@ -198,7 +216,7 @@ export function planDualIspCampus(req:PlanRequest):Draft{
   {label:'PC2 reaches the server in VLAN 40',from:pc2,to:{dev:srv},expect:'reach'},
   {label:'PC3 reaches PC1 across VLANs',from:pc3,to:{dev:pc1},expect:'reach'},
   {label:'PC4 reaches the internet',from:pc4,to:'8.8.8.8',expect:'reach'},
-  {label:'PC5 reaches its HSRP gateway',from:pc5,to:VIP(2),expect:'reach'},
+  {label:`PC5 reaches its ${FHRP} gateway`,from:pc5,to:VIP(2),expect:'reach'},
   {label:'The server reaches the second provider',from:srv,to:'8.8.4.4',expect:'reach'});
  void req;
  return dr;

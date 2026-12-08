@@ -2,7 +2,7 @@
    and the build guide types it back from factory. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {planScenario,SCENARIOS,type ScenarioId} from '../src/planner/index.ts';
+import {planNetwork,defaultRequest,planScenario,SCENARIOS,type ScenarioId} from '../src/planner/index.ts';
 import {applianceModels,references} from '../src/references.ts';
 import {isPdu,servicePorts} from '../src/service.ts';
 import {runRemainingSteps} from '../src/ui/guideRunner.ts';
@@ -147,4 +147,40 @@ test('dual-ISP campus: it survives a dead distribution switch, router or uplink'
  {const rt=createNetRuntime(),r=rt.ping(b,id('PC1'),'8.8.8.8',{count:3});
   const nat=(r.events??[]).map(e=>e.summary??'').find(x=>/NAT: inside local 192\.168\.1\.11/.test(x));
   assert.match(nat??'',/inside global 1\.1\.1\.2/,'healthy: PC1 leaves by ISP-1');}
+});
+
+test('first-hop redundancy is the one that vendor really runs (HSRP / VRRP / VARP)',async()=>{
+ const {flavorOf}=await import('../src/cli/common.ts');
+ const {runningConfig}=await import('../src/cli/ios.ts');
+ const {junosSet}=await import('../src/cli/junos.ts');
+ // the campus tier planner, swapped across every vendor it offers
+ for(const [vendor,want] of [['cisco',/^\s*standby \d+ ip /m],['juniper',/vrrp-group \d+ virtual-address /],['aruba',/vrrp \d+ address-family ipv4/],['arista',/^\s*vrrp \d+ ipv4 /m]] as const){
+  const plan=planNetwork({...defaultRequest('commercial'),vendor:vendor as never,redundancy:'high'});
+  const core=plan.board.devices.find(d=>/core-1/i.test(d.name))!;
+  const sb=core.net?.svis?.['10']?.standby?.['10'];
+  assert.ok(sb,`${vendor}: no first-hop redundancy on the core`);
+  // Cisco keeps HSRP (no proto); everyone else is marked VRRP so the engine and the renderers agree
+  assert.equal((sb as {proto?:string}).proto,vendor==='cisco'?undefined:'vrrp',`${vendor}: wrong protocol stored`);
+  const f=flavorOf(core),cfg=f==='junos'?junosSet(core).join('\n'):runningConfig(core);
+  assert.match(cfg,want,`${vendor}: the generated config does not use that vendor's FHRP syntax`);
+  if(vendor!=='cisco')assert.ok(!/^\s*standby \d+ ip /m.test(cfg),`${vendor}: still writes Cisco HSRP lines`);
+  assert.deepEqual(plan.checks.filter(c=>!c.ok).map(c=>c.label),[],`${vendor}: checks fail`);
+ }
+});
+
+test('dual-ISP campus: a vendor swap keeps the design and uses that vendor FHRP',()=>{
+ for(const vendor of ['cisco','juniper','aruba','arista'] as const){
+  const plan=planScenario('dual-isp-campus',{vendor:vendor as never});
+  assert.deepEqual(plan.checks.filter(c=>!c.ok).map(c=>c.label),[],`${vendor}: checks fail`);
+  const d1=plan.board.devices.find(d=>d.name==='D-SW1')!,d2=plan.board.devices.find(d=>d.name==='D-SW2')!;
+  for(const v of [10,20,30,40,99]){
+   const a=d1.net?.svis?.[String(v)]?.standby?.[String(v)],b=d2.net?.svis?.[String(v)]?.standby?.[String(v)];
+   assert.equal(a?.ip,`192.168.${v===99?99:v/10}.1`,`${vendor}: VLAN ${v} shared gateway`);
+   assert.equal((a as {proto?:string})?.proto,vendor==='cisco'?undefined:'vrrp',`${vendor}: VLAN ${v} protocol`);
+   assert.equal(a?.priority,110);assert.equal(b?.priority,100);}
+  assert.match(plan.title,vendor==='cisco'?/HSRP/:/VRRP/);
+  // a vendor whose CLI cannot yet rebuild the lab says so instead of implying a clean from-scratch build
+  const replayable=vendor==='cisco'||vendor==='arista';
+  assert.equal(plan.warnings.some(w=>/rebuilding it by typing the guide/.test(w)),!replayable,`${vendor}: replay warning`);
+ }
 });

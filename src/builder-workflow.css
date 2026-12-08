@@ -2066,3 +2066,16 @@ main.builder .dock-inspector .inspector-bar{flex-wrap:wrap!important;overflow:vi
 .ev-list .ev-text{font-family:ui-monospace,Menlo,monospace;font-size:var(--fs-xs,11px)}
 .ev-list .ev-explain{min-height:22px;padding:0 8px;font-size:var(--fs-xs,11px)}
 .ev-list tr:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}
+/* v43 Academy progress on the learning path card */
+.acad-strip{display:grid;gap:6px;margin:0 0 10px;padding:10px 12px;border:1px solid #c7e7da;border-radius:12px;background:linear-gradient(135deg,#f0fdf7,#eef6ff)}
+.acad-strip .as-level{display:grid;gap:2px}.acad-strip .as-level small{color:#5b6b73}.acad-strip progress{width:100%;height:6px;accent-color:#0b7a5a}
+.acad-strip .as-stats{display:flex;gap:10px;flex-wrap:wrap;font-size:var(--fs-sm,12px);color:#33454d}
+.acad-strip .as-badges{display:flex;gap:4px;flex-wrap:wrap}.acad-strip .as-badge{font-size:var(--fs-xs,11px);padding:1px 8px;border-radius:999px;background:#fff7d6;border:1px solid #f2d36b}
+.acad-strip .as-actions{display:flex;gap:6px;flex-wrap:wrap}.acad-strip .as-actions .primary{background:#0b7a5a!important;color:#fff!important;border-color:#0b7a5a!important}
+/* v43 Academy: docked on the right like the guide panel (the map stays usable for the investigation); readable choices */
+.learn-host-wrap.academy-host{left:auto!important;right:8px!important;width:min(400px,calc(100vw - 16px))!important;max-width:400px}
+.learn-host-wrap.academy-host .acad{color:#14232b}
+.learn-host-wrap.academy-host .acad-choice{color:#14232b!important;background:#f7fafb!important;border:1px solid #d6dfe4!important;min-height:32px;font-weight:500}
+.learn-host-wrap.academy-host .acad-choice:hover{background:#eef6ff!important;border-color:#93c5fd!important}
+.learn-host-wrap.academy-host .acad-choice.ok{background:#e3f4e8!important;border-color:#7cc596!important}.learn-host-wrap.academy-host .acad-choice.bad{background:#fde5e5!important;border-color:#e6a3a3!important}
+@media (max-width:600px){.learn-host-wrap.academy-host{right:0!important;width:100%!important;max-width:none}}
