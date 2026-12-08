@@ -21,7 +21,7 @@ const PSK='Str0ng!Lab-SDWAN';
 export function planSdwanBranch(req:PlanRequest):Draft{
  resetP2p();
  const k=new Kit(),dr=draft(k);
- const FW:M={kind:'firewall',modelKey:'fortigate-100f',label:'Fortinet FortiGate 100F'};
+ const FW:M={kind:'router',modelKey:'c8300-2n2s-4t2x',label:'Cisco Catalyst C8300-2N2S-4T2X'}; // the hub edge: IOS-XE, so every SD-WAN line is typed and verified in the lab
  const CORE:M={kind:'switch',modelKey:'c9500-48y4c',label:'Cisco Catalyst C9500-48Y4C'};
  const SRV:M={kind:'server',modelKey:'r760',label:'Dell PowerEdge R760'};
  const ACC:M={kind:'switch',modelKey:'c9200l-24p-4x',label:'Cisco Catalyst C9200L-24P-4X'};
@@ -40,7 +40,7 @@ export function planSdwanBranch(req:PlanRequest):Draft{
 
  // ---- HQ
  const rackHq=k.rack('HQ-MDF',{units:42});
- const hqFw=k.add('firewall','HQ-FW',1200,200,{...mk(FW),rack:rackHq});
+ const hqFw=k.add('router','HQ-FW',1200,200,{...mk(FW),rack:rackHq});
  const core=k.add('switch','HQ-CORE',1200,340,{...mk(CORE),rack:rackHq});
  const wanA=circuit(k,ispA,hqFw,'198.51.100.0',req.internetMbps??1000,'ISP-A circuit');
  const wanB=circuit(k,ispB,hqFw,'198.51.100.4',req.internetMbps??1000,'ISP-B circuit');
@@ -65,7 +65,7 @@ export function planSdwanBranch(req:PlanRequest):Draft{
  // ---- branches: one FortiGate spoke, one IOS-XE spoke, each with both overlays
  const tunnels:Record<string,IpsecTunnel[]>={[hqFw]:[]};
  const branchIds:string[]=[];
- const names=[{fw:'BR1-FW',sw:'BR1-SW',pc:'BR1-PC-1',model:FW,x:700},{fw:'BR2-RTR',sw:'BR2-SW',pc:'BR2-PC-1',model:RTR,x:1700}];
+ const names=[{fw:'BR1-RTR',sw:'BR1-SW',pc:'BR1-PC-1',model:FW,x:700},{fw:'BR2-RTR',sw:'BR2-SW',pc:'BR2-PC-1',model:RTR,x:1700}];
  names.forEach((b,i)=>{
   const sn=BR[i],rack=k.rack(`${b.fw.split('-')[0]}-TR`,{units:24});
   const edge=k.add(b.model.kind,b.fw,b.x,200,{...mk(b.model),rack});
@@ -105,7 +105,7 @@ export function planSdwanBranch(req:PlanRequest):Draft{
   dr.probes.push(
    {label:`${b.pc} reaches the HQ application server over the primary overlay`,from:pc,to:{dev:srv[0]},expect:'reach'},
    {label:`${b.pc} reaches the internet through its own circuit (local breakout)`,from:pc,to:'8.8.8.8',expect:'reach'});
-  k.item(i===0?'Branch firewall (SD-WAN spoke)':'Branch router (SD-WAN spoke)',b.model.kind,mk(b.model),1,
+  k.item('Branch router (SD-WAN spoke)',b.model.kind,mk(b.model),1,
    i===0?'Terminates both overlays and does local breakout with NAT on wan1.':'IOS-XE spoke: two IPsec VTIs, IP SLA and tracked routes — the same pattern a controller would push.');
   k.item('Branch access switch','switch',mk(ACC),1,'24 PoE ports for the branch; the edge routes its LAN.');
   k.item('Branch PC','workstation',mk(PC),1,'A desk to test from.');
@@ -115,7 +115,7 @@ export function planSdwanBranch(req:PlanRequest):Draft{
  k.net(hqFw).vpn={ipsec:tunnels[hqFw]};
 
  // ---- BOM / narrative
- k.item('Hub firewall','firewall',mk(FW),1,'Terminates every branch overlay on both circuits and NATs HQ to the internet.');
+ k.item('Hub edge router','router',mk(FW),1,'Terminates every branch overlay on both circuits and NATs HQ to the internet.');
  k.item('HQ core switch','switch',mk(CORE),1,'Layer-3 core: user and server VLANs, default route to the firewall.');
  k.item('HQ server','server',mk(SRV),2,'The application and DNS the branches reach over the overlay.');
  k.run('HQ-FW','HQ-CORE',inside.type,'10G fibre inside link, routed: the core points its default at the firewall and the firewall routes the HQ subnets back.');
@@ -139,11 +139,12 @@ export function planSdwanBranch(req:PlanRequest):Draft{
   'Branch: wan1/wan2 addresses and defaults; crypto proposals (IKEv2, AES-256, SHA-256, DH 14); Tunnel1 and Tunnel2 with tunnel addresses; `ip sla 1` icmp-echo to the hub loopback sourced from Tunnel1; `track 1 ip sla 1 reachability`; `ip route 10.40.0.0 255.255.0.0 Tunnel1 track 1` and the same route via Tunnel2 at distance 10.',
   'Branch NAT overload on wan1 for local breakout; the overlay routes are matched before the default, so HQ traffic is never NATed.');
  dr.warnings.push(
+  'The spokes and the hub are Catalyst 8300s: every line of this pattern (crypto, tunnels, IP SLA, tracked routes) is typed into a console and verified here. A FortiGate hub would carry the same design, but its SD-WAN rule engine is real-gear only.',
   'Real SD-WAN chooses a member per application from live latency/jitter/loss measurements (FortiOS `config system sdwan`): that selection is not simulated. This lab fails over on reachability, which is the behaviour you can verify here.',
   'Application steering (NBAR) is partial, and spoke-to-spoke tunnels (DMVPN/NHRP) are not simulated — branch-to-branch traffic goes through the hub.');
  dr.scale={maxUsers:req.users,uplinkGbps:(req.internetMbps??1000)/1000,oversubscription:'2 circuits per site; either carries the site on its own'};
  dr.probes.push({label:'HQ server answers on the hub loopback (the SLA target)',from:srv[0],to:'10.255.0.1',expect:'reach'});
  return dr;
 }
-export const SDWAN_DEVICES=['ISP-A','ISP-B','HQ-FW','HQ-CORE','HQ-SRV-1','HQ-SRV-2','BR1-FW','BR1-SW','BR1-PC-1','BR2-RTR','BR2-SW','BR2-PC-1'] as const;
+export const SDWAN_DEVICES=['ISP-A','ISP-B','HQ-FW','HQ-CORE','HQ-SRV-1','HQ-SRV-2','BR1-RTR','BR1-SW','BR1-PC-1','BR2-RTR','BR2-SW','BR2-PC-1'] as const;
 void (null as unknown as CableType);

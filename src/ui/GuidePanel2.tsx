@@ -1,0 +1,116 @@
+/* v38: the unified guide panel — one shell for how-to guides, the data-center build guide and (via adapters) exercises,
+   procedures and activities. Docked on the right of the map by default, draggable into a floating card (snaps to the
+   nearest corner, remembered), collapses to a slim rail with the progress ring, and becomes a bottom sheet on a phone.
+   State and checks come from useGuide (learn agent); "Show me" goes through ui/highlight.ts. */
+import {useEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent} from 'react';
+import type {Board} from '../board';
+import type {HowTo,GuideStep} from '../learn/howto';
+import type {LearnerLevel} from '../learn/levels';
+import {useGuide} from './useGuide';
+import {showTarget,clearHighlight,type HighlightHosts} from './highlight';
+import './guide-panel.css';
+
+type Place={mode:'dock'|'float';x:number;y:number;collapsed:boolean};
+const POS_KEY='atlas-guide-pos';
+const loadPlace=():Place=>{try{const j=JSON.parse(localStorage.getItem(POS_KEY)??'null');if(j&&(j.mode==='dock'||j.mode==='float'))return {mode:j.mode,x:Number(j.x)||0,y:Number(j.y)||0,collapsed:Boolean(j.collapsed)};}catch{/* default */}return {mode:'dock',x:0,y:0,collapsed:false};};
+
+function Ring({done,total,size=34}:{done:number;total:number;size?:number}){
+ const r=size/2-3,c=2*Math.PI*r,f=total?done/total:0;
+ return <svg className="g2-ring" width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`${done} of ${total} steps done`}>
+  <circle cx={size/2} cy={size/2} r={r} className="g2-ring-track"/><circle cx={size/2} cy={size/2} r={r} className="g2-ring-fill" strokeDasharray={`${c*f} ${c}`} transform={`rotate(-90 ${size/2} ${size/2})`}/>
+  <text x="50%" y="54%" textAnchor="middle" dominantBaseline="middle">{done}</text></svg>;
+}
+
+export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,onTypeCli,onComplete}:{howTo:HowTo;board:Board;level?:LearnerLevel;
+ onBoard:(b:Board,msg:string)=>void;onClose:()=>void;onProgress?:(c:{mine:number;assisted:number;total:number;done:number;all:number})=>void;
+ hosts:HighlightHosts;/** type a CLI step into the device's console so the learner sees it */onTypeCli?:(device:string,lines:string[])=>void;onComplete?:()=>void}){
+ const g=useGuide(howTo,board,{onBoard,level,onProgress});
+ const [place,setPlaceRaw]=useState<Place>(loadPlace),[menu,setMenu]=useState(false),[result,setResult]=useState<{id:string;ok:boolean;detail:string}|null>(null);
+ const [openPhase,setOpenPhase]=useState<string|null>(null),[viewId,setViewId]=useState<string|null>(null),[copied,setCopied]=useState(false);
+ const panel=useRef<HTMLElement>(null);
+ const setPlace=(f:(p:Place)=>Place)=>setPlaceRaw(p=>{const n=f(p);try{localStorage.setItem(POS_KEY,JSON.stringify(n));}catch{/* private mode */}return n;});
+ const steps=g.steps,p=g.progress,done=p?steps.filter(s=>p.done.has(s.id)).length:0,total=steps.length;
+ const current=g.current,shown:GuideStep|undefined=(viewId?steps.find(s=>s.id===viewId):undefined)??current;
+ const phases=useMemo(()=>howTo.phases.filter(ph=>steps.some(s=>s.phase===ph.id&&!s.extra)),[howTo,steps]);
+ const extras=steps.filter(s=>s.extra);
+ useEffect(()=>{setResult(null);setCopied(false);},[shown?.id]);
+ useEffect(()=>{if(current)setOpenPhase(current.phase);},[current?.phase]);
+ useEffect(()=>()=>clearHighlight(),[]);
+ const allDone=total>0&&!current;
+ useEffect(()=>{if(allDone)onComplete?.();},[allDone]); // eslint-disable-line react-hooks/exhaustive-deps
+ const hint=shown?g.hintLevel(shown.id):0;
+
+ // drag the header: tear off into a floating card; on release it snaps to the nearest corner of the workspace
+ const onHeadDown=(e:RPointerEvent<HTMLElement>)=>{if(e.button!==0||(e.target as HTMLElement).closest('button,select,input'))return;const el=panel.current,host=el?.offsetParent as HTMLElement|null;if(!el||!host)return;
+  const hr=host.getBoundingClientRect(),r0=el.getBoundingClientRect(),ox=e.clientX-r0.left,oy=e.clientY-r0.top,sx=e.clientX,sy=e.clientY;let moved=false,x=r0.left-hr.left,y=r0.top-hr.top;
+  const mv=(ev:PointerEvent)=>{if(!moved&&Math.hypot(ev.clientX-sx,ev.clientY-sy)<5)return;moved=true;x=Math.max(4,Math.min(hr.width-r0.width-4,ev.clientX-hr.left-ox));y=Math.max(4,Math.min(hr.height-60,ev.clientY-hr.top-oy));
+   Object.assign(el.style,{left:x+'px',top:y+'px',right:'auto',bottom:'auto'});el.classList.add('g2-dragging');};
+  const up=()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);el.classList.remove('g2-dragging');el.style.cssText='';if(!moved)return;
+   // near the right edge → dock; else snap to the nearest corner
+   if(hr.width-(x+r0.width)<40&&x>hr.width/2){setPlace(q=>({...q,mode:'dock'}));return;}
+   const cx=x+r0.width/2<hr.width/2?12:hr.width-r0.width-12,cy=y+Math.min(r0.height,420)/2<hr.height/2?12:Math.max(12,hr.height-Math.min(r0.height,hr.height-24)-12);setPlace(q=>({...q,mode:'float',x:cx,y:cy}));};
+  window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);};
+
+ const avoid=()=>panel.current?.getBoundingClientRect()??null;
+ const showMe=async(s:GuideStep)=>{const t=g.target(s);if(!t){setResult({id:s.id,ok:false,detail:'This step has nothing on screen to point at — follow the instructions below.'});return;}
+  const ok=await showTarget(t,{...hosts,avoid});
+  // a floating card that covers the target moves to the opposite corner
+  if(ok&&place.mode==='float'){const ring=document.querySelector('.hl-ring')?.getBoundingClientRect(),me=panel.current?.getBoundingClientRect();
+   if(ring&&me&&ring.right>me.left&&ring.left<me.right&&ring.bottom>me.top&&ring.top<me.bottom){const host=(panel.current?.offsetParent as HTMLElement|null)?.getBoundingClientRect();if(host)setPlace(q=>({...q,x:q.x>host.width/2-me.width/2?12:host.width-me.width-12}));}}};
+
+ const cls=`guide2 ${place.mode==='float'?'g2-float':'g2-dock'}${place.collapsed?' g2-collapsed':''}`;
+ const style=place.mode==='float'?{left:place.x,top:place.y}:undefined;
+ if(place.collapsed)return <aside ref={panel} className={cls} style={style} aria-label={`${howTo.title} guide`}>
+  <button type="button" className="g2-rail" onClick={()=>setPlace(q=>({...q,collapsed:false}))} aria-label={`Expand guide: ${current?.title??'all steps done'}`} title="Expand the guide">
+   <Ring done={done} total={total} size={30}/><span className="g2-rail-title">{current?.title??'All done'}</span></button></aside>;
+
+ return <aside ref={panel} className={cls} style={style} aria-label={`${howTo.title} guide`}>
+  <header className="g2-head" onPointerDown={onHeadDown} onDoubleClick={()=>setPlace(q=>({...q,mode:q.mode==='dock'?'float':'dock'}))} title="Drag to move · double-click to dock / float">
+   <Ring done={done} total={total}/>
+   <div className="g2-title"><strong>{howTo.title}</strong><small>{done} of {total} done{g.credit?` · ${g.credit.mine} by you`:''}</small></div>
+   <div className="g2-mode" role="radiogroup" aria-label="Guide detail">{(['simple','expert'] as const).map(m=><button key={m} type="button" role="radio" aria-checked={g.mode===m} onClick={()=>g.setMode(m)}>{m==='simple'?'Simple':'Expert'}</button>)}</div>
+   <button type="button" className="g2-icon" aria-label="Collapse guide" title="Collapse to a slim rail" onClick={()=>setPlace(q=>({...q,collapsed:true}))}>▸</button>
+   <button type="button" className="g2-icon" aria-haspopup="menu" aria-expanded={menu} aria-label="Guide options" onClick={()=>setMenu(m=>!m)}>⋯</button>
+   {menu&&<div className="g2-menu" role="menu" onMouseLeave={()=>setMenu(false)}>
+    <button role="menuitem" type="button" onClick={()=>{setMenu(false);setPlace(q=>({...q,mode:q.mode==='dock'?'float':'dock'}));}}>{place.mode==='dock'?'Float the guide':'Dock on the right'}</button>
+    <button role="menuitem" type="button" onClick={()=>{setMenu(false);g.doRest();}}>Do the rest for me</button>
+    <button role="menuitem" type="button" onClick={()=>{setMenu(false);const txt=[howTo.title,'',...steps.map(s=>`${p?.done.has(s.id)?'[x]':'[ ]'} ${s.title}`)].join('\n');void navigator.clipboard?.writeText(txt);}}>Copy checklist</button>
+    <button role="menuitem" type="button" onClick={()=>{setMenu(false);g.reset();}}>Start over</button>
+    <button role="menuitem" type="button" onClick={()=>{setMenu(false);onClose();}}>Close guide</button>
+   </div>}
+  </header>
+  <div className="g2-body">
+   <nav className="g2-phases" aria-label="Steps">
+    {phases.map(ph=>{const ps=steps.filter(s=>s.phase===ph.id&&!s.extra),d=ps.filter(s=>p?.done.has(s.id)).length,open=openPhase===ph.id;
+     return <section key={ph.id} className={`g2-phase${d===ps.length?' done':''}`}><button type="button" className="g2-phase-head" aria-expanded={open} onClick={()=>setOpenPhase(open?null:ph.id)}><span className="g2-check" aria-hidden="true">{d===ps.length?'✓':''}</span>{ph.title}<small>{d}/{ps.length}</small></button>
+      {open&&<ol>{ps.map(s=><li key={s.id}><button type="button" className={`g2-step${p?.done.has(s.id)?' done':''}${s.id===shown?.id?' on':''}`} aria-current={s.id===current?.id?'step':undefined} onClick={()=>setViewId(s.id===current?.id?null:s.id)}>
+       <span className="g2-check" aria-hidden="true">{p?.done.has(s.id)?'✓':''}</span>{s.title}{s.realGear&&<em className="g2-real">On real gear</em>}</button></li>)}</ol>}</section>;})}
+    {extras.length>0&&<details className="g2-extras"><summary>Pro install extras (optional) · {extras.length}</summary><ol>{extras.map(s=><li key={s.id}><button type="button" className={`g2-step${p?.done.has(s.id)?' done':''}`} onClick={()=>setViewId(s.id)}><span className="g2-check" aria-hidden="true">{p?.done.has(s.id)?'✓':''}</span>{s.title}</button></li>)}</ol></details>}
+   </nav>
+   {shown?<article className="g2-card" aria-label={`Step: ${shown.title}`}>
+    <h3>{shown.title}{shown.realGear&&<em className="g2-real">On real gear</em>}</h3>
+    {shown.why&&<p className="g2-why">{shown.why}</p>}
+    {hint>=1&&shown.hints&&<p className="g2-hint"><b>Hint:</b> {shown.hints[0]}{hint>=2?` — ${shown.hints[1]}`:''}</p>}
+    {(hint>=3||!shown.hints||g.mode==='expert')&&<div className="g2-do">
+     {shown.do.cli&&<div className="g2-cli"><div className="g2-cli-head"><span>{shown.do.cli.shell==='host'?'Command prompt':'CLI'} · {board.devices.find(d=>d.id===shown.do.cli!.device)?.name??shown.do.cli.device}</span>
+      <button type="button" onClick={()=>{void navigator.clipboard?.writeText(shown.do.cli!.lines.join('\n'));setCopied(true);}}>{copied?'Copied':'Copy'}</button>
+      {onTypeCli&&<button type="button" onClick={()=>onTypeCli(shown.do.cli!.device,shown.do.cli!.lines)}>Type it in the CLI</button>}</div><pre>{shown.do.cli.lines.join('\n')}</pre></div>}
+     {shown.do.ui&&shown.do.ui.length>0&&<ol className="g2-ui">{shown.do.ui.map((u,i)=><li key={i}>{u}</li>)}</ol>}
+     {shown.do.physical&&shown.do.physical.length>0&&<ul className="g2-phys">{shown.do.physical.map((u,i)=><li key={i}>{u}</li>)}</ul>}
+    </div>}
+    {shown.expect&&<p className="g2-expect">Expect: {shown.expect}</p>}
+    <div className="g2-actions">
+     <button type="button" className="guide2-showme" onClick={()=>void showMe(shown)}>Show me</button>
+     {shown.apply&&!p?.done.has(shown.id)&&<button type="button" onClick={()=>g.doIt(shown.id)}>Do it for me</button>}
+     {shown.check?<button type="button" className="primary" onClick={()=>{const r=g.check(shown.id);if(r)setResult({id:shown.id,...r});}}>Check</button>
+      :<button type="button" className="primary" onClick={()=>g.mark(shown.id,!p?.done.has(shown.id))}>{p?.done.has(shown.id)?'Mark not done':'Mark done'}</button>}
+     {shown.hints&&hint<3&&<button type="button" onClick={()=>g.moreHint(shown.id)}>{hint===0?'Hint':hint===1?'More hint':'Show the answer'}</button>}
+     {g.mode==='expert'&&!p?.done.has(shown.id)&&<button type="button" onClick={()=>g.mark(shown.id,true)}>Skip</button>}
+    </div>
+    {result&&result.id===shown.id&&<p className={`g2-result ${result.ok?'ok':'bad'}`} role="status">{result.ok?'✓ ':'✕ '}{result.detail}</p>}
+   </article>:<article className="g2-card g2-done"><h3>All steps done</h3><p>Everything in this guide checks out.</p></article>}
+  </div>
+  {current&&viewId&&viewId!==current.id&&<footer className="g2-foot"><button type="button" onClick={()=>setViewId(null)}>Back to the current step: {current.title} ▸</button></footer>}
+  {current&&!viewId&&(()=>{const i=steps.findIndex(s=>s.id===current.id),nx=steps.slice(i+1).find(s=>!p?.done.has(s.id)&&!s.extra);return nx?<footer className="g2-foot"><span>Next: {nx.title}</span></footer>:null;})()}
+ </aside>;
+}

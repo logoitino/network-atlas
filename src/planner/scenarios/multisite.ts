@@ -17,7 +17,7 @@ export function planMultisiteVpn(req:PlanRequest):Draft{
  resetP2p();
  const k=new Kit(),dr=draft(k);
  const sites=Math.max(2,Math.min(6,req.sites??4))-1; // HQ plus N remote sites
- const FW:M={kind:'firewall',modelKey:'fortigate-100f',label:'Fortinet FortiGate 100F'};
+ const FW:M={kind:'router',modelKey:'c8300-2n2s-4t2x',label:'Cisco Catalyst C8300-2N2S-4T2X'}; // HQ edge: IOS-XE, so the tunnels are typed into a console and verified
  const RTR:M={kind:'router',modelKey:'c8300-2n2s-4t2x',label:'Cisco Catalyst C8300-2N2S-4T2X'};
  const SW:M={kind:'switch',modelKey:'c9200l-24p-4x',label:'Cisco Catalyst C9200L-24P-4X'};
  const HQSW:M={kind:'switch',modelKey:'c9300-48p',label:'Cisco Catalyst C9300-48P'};
@@ -29,7 +29,7 @@ export function planMultisiteVpn(req:PlanRequest):Draft{
 
  // ---- HQ: firewall, switch, one server holding DNS and files
  const hqRack=k.rack('HQ-TR',{units:42});
- const hqFw=k.add('firewall','HQ-FW',1200,200,{...mk(FW),rack:hqRack});
+ const hqFw=k.add('router','HQ-FW',1200,200,{...mk(FW),rack:hqRack});
  const hqSw=k.add('switch','HQ-SW',1200,340,{...mk(HQSW),rack:hqRack});
  const hqWan=circuit(k,isp,hqFw,'198.51.100.0',req.internetMbps??1000,'HQ internet');
  const fn=k.net(hqFw);fn.acls={NAT:natAcl('10.40.0.0',16)};fn.nat={overload:{acl:'NAT',iface:hqWan.pz}};
@@ -80,7 +80,7 @@ export function planMultisiteVpn(req:PlanRequest):Draft{
  for(const rk of k.b.racks)k.powerRack(rk.id);
  k.finishPower();
  k.opticItems();
- k.item('HQ firewall','firewall',mk(FW),1,`Terminates ${sites} site tunnels and NATs HQ to the internet.`);
+ k.item('HQ edge router','router',mk(FW),1,`Terminates ${sites} site tunnels and NATs HQ to the internet.`);
  k.item('HQ switch','switch',mk(HQSW),1,'48 PoE ports for HQ staff and the server.');
  k.item('HQ server','server',mk(SRV),1,'Files and DNS for every site.');
  k.item('Site router','router',mk(RTR),sites,'One per site: internet, NAT for local breakout, and the tunnel to HQ.');
@@ -102,6 +102,7 @@ export function planMultisiteVpn(req:PlanRequest):Draft{
   'Site router: WAN address and default route, one IPsec VTI to HQ, a route for 10.40.0.0/16 and for the other sites over the tunnel, NAT overload on the WAN for local breakout.',
   'Both ends use IKEv2 with AES-256/SHA-256/DH 14 and clamp TCP MSS to 1360 so large transfers do not stall behind the tunnel MTU.');
  dr.warnings.push(
+  'HQ and the sites are Catalyst 8300s so every tunnel is typed and verified here; a FortiGate or UniFi gateway carries the same design through its own UI.',
   'DMVPN (dynamic spoke-to-spoke) is not simulated: a site reaching another site always goes through HQ here.',
   'Remote-user VPN is a separate pattern; this scenario is site-to-site only.');
  dr.scale={maxUsers:req.users,uplinkGbps:(req.internetMbps??1000)/1000,oversubscription:'one circuit per site; HQ carries every site at once'};

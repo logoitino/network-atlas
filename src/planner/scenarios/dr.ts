@@ -19,7 +19,7 @@ const PSK='Str0ng!Lab-DR';
 export function planDrPair(req:PlanRequest):Draft{
  resetP2p();
  const k=new Kit(),dr=draft(k);
- const RTR:M={kind:'router',modelKey:'mx204',label:'Juniper MX204'};
+ const RTR:M={kind:'router',modelKey:'c8300-2n2s-4t2x',label:'Cisco Catalyst C8300-2N2S-4T2X'}; // IOS-XE edges: NAT, the inter-site circuit and the backup tunnel are all typed here
  const FW:M={kind:'firewall',modelKey:'fortigate-100f',label:'Fortinet FortiGate 100F'};
  const SW:M={kind:'switch',modelKey:'c9500-48y4c',label:'Cisco Catalyst C9500-48Y4C'};
  const SRV:M={kind:'server',modelKey:'r760',label:'Dell PowerEdge R760'};
