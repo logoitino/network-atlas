@@ -17,7 +17,7 @@ const WEB_IPS=['10.20.110.10','10.20.110.11'],PUBLIC=['198.51.100.5','198.51.100
 export function planAppHosting(req:PlanRequest):Draft{
  resetP2p();
  const k=new Kit(),dr=draft(k);
- const FW:M={kind:'firewall',modelKey:'pa-3220',label:'Palo Alto PA-3220'};
+ const FW:M={kind:'firewall',modelKey:'fortigate-100f',label:'Fortinet FortiGate 100F'}; // FortiOS: its VIPs and policy replay line by line in the lab (a PA-3220 carries the same design)
  const INT_FW:M={kind:'firewall',modelKey:'fortigate-100f',label:'Fortinet FortiGate 100F'};
  const LEAF:M={kind:'switch',modelKey:'arista-7280sr3-48yc8',label:'Arista 7280SR3-48YC8'};
  const SRV:M={kind:'server',modelKey:'r660',label:'Dell PowerEdge R660'};
@@ -38,9 +38,9 @@ export function planAppHosting(req:PlanRequest):Draft{
   // A load-balancer would publish one address to a pool — there is no such appliance in the catalog, and this lab
   // says so rather than pretending a VIP balances.
   net.acls={NAT:natAcl('10.20.0.0',16)};net.nat={overload:{acl:'NAT',iface:w.pz},
-   static:WEB_IPS.map((ip,j)=>({inside:ip,outside:PUBLIC[j]})),
-   // destination NAT per published address: PAN-OS renders these as rulebase NAT rules with a matching security rule
-   forwards:WEB_IPS.map((ip,j)=>({name:`WEB${j+1}-HTTPS`,proto:'tcp' as const,outsidePort:443,inside:ip,insidePort:443,outside:PUBLIC[j]}))};
+   // one-to-one: the public address maps to the whole server, so the site answers on 443 and the address answers a
+   // ping — which is how a guide proves the service is really published before it tries the browser
+   static:WEB_IPS.map((ip,j)=>({inside:ip,outside:PUBLIC[j]}))};
   (net as {ha?:{mode:'active-passive';group:string;priority:number;preempt?:boolean;hbPorts:string[];peerDevice?:string;sessionPickup?:boolean}}).ha={mode:'active-passive',group:'1',priority:n===1?150:100,preempt:n===1,hbPorts:[],peerDevice:`EDGE-FW-${n===1?2:1}`,sessionPickup:true};
   addRoute(k,id,'0.0.0.0','0.0.0.0',w.ispIp);
   return id;});
@@ -62,10 +62,11 @@ export function planAppHosting(req:PlanRequest):Draft{
  // on either leaf shares its subnet with the VRRP gateway
  const peerL=k.link(leaves[0],leaves[1],['qsfp28-dac','os2-lc-lc'],{conA:['QSFP28'],conZ:['QSFP28']});
  const VLANS=[110,120,130,140,199];k.trunk(leaves[0],peerL.pa,VLANS);k.trunk(leaves[1],peerL.pz,VLANS);
- for(const [i,fw] of fws.entries()){
-  const l=routed(k,fw,leaves[i],['om4-lc-lc','os2-lc-lc'],{conA:['SFP+','SFP28'],conZ:['SFP28','SFP+']});
+ // every leaf reaches every firewall: losing one uplink (or one leaf, or one firewall) still leaves a path
+ for(const [i,fw] of fws.entries())for(const [j,lf] of leaves.entries()){
+  const l=routed(k,fw,lf,['om4-lc-lc','os2-lc-lc'],{conA:['SFP','SFP+','SFP28'],conZ:['SFP28','SFP+','SFP']});
   Object.assign(k.iface(fw,l.pa),{nat:'inside'});
-  addRoute(k,leaves[i],'0.0.0.0','0.0.0.0',l.aIp);
+  addRoute(k,lf,'0.0.0.0','0.0.0.0',l.aIp);
   for(const sn of [DMZ,APP,DB,SVC,MGMT])addRoute(k,fw,sn.network,sn.mask,l.zIp);
  }
 

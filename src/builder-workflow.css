@@ -1890,3 +1890,16 @@ main.builder button:not(.dtray-tile):not(.port-chip),.wv-icon{min-width:24px;min
 /* v37 N11: on a phone a label with no free spot (top and bottom both taken) is hidden until its device is selected */
 .builder-diagram.phone-map [data-device] > [role=button]:not([aria-pressed=true]) .dev-name.is-crowded{display:none}
 .lab-stage:has(.level-complete-host) .teach-toast{visibility:hidden}
+/* v38: WAN emulation */
+.builder-diagram .impair-tag rect{fill:#fff7e6;stroke:#d48a00;stroke-width:1.2px;vector-effect:non-scaling-stroke}
+.builder-diagram .impair-tag text{fill:#7a4b00;font-weight:700;font-family:system-ui,sans-serif}
+.builder-diagram .impair-tag.down rect{fill:#fdecec;stroke:#c0392b}.builder-diagram .impair-tag.down text{fill:#8a1f1f}
+.cfg-impair{margin-top:10px;border:1px solid #e0e7ea;border-radius:8px;padding:6px 10px}
+.cfg-impair summary{cursor:pointer;font-weight:650;display:flex;align-items:center;gap:8px}
+.impair-badge{font:600 11px system-ui,sans-serif;color:#7a4b00;background:#fff3d6;border:1px solid #f0c46a;border-radius:999px;padding:1px 8px}
+.impair-presets{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.impair-presets button[aria-checked=true]{background:#14232b;color:#fff;border-color:#14232b}
+.meraki-sdwan .mk-crumb{margin:0 0 6px;color:#5b6b73;font-size:12px}
+.meraki-sdwan .ok{color:#0e7a5b;font-weight:650}.meraki-sdwan .bad{color:#b42318;font-weight:650}
+.meraki-sdwan .mk-steer{margin:6px 0;padding-left:18px}.meraki-sdwan .mk-steer small{color:#5b6b73}
+.meraki-sdwan table input{width:100%;min-width:0}

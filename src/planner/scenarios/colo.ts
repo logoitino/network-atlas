@@ -19,7 +19,7 @@ export function planColoMmr(req:PlanRequest):Draft{
  resetP2p();
  const k=new Kit(),dr=draft(k);
  const RTR:M={kind:'router',modelKey:'mx204',label:'Juniper MX204'};
- const FW:M={kind:'firewall',modelKey:'pa-3220',label:'Palo Alto PA-3220'};
+ const FW:M={kind:'firewall',modelKey:'fortigate-100f',label:'Fortinet FortiGate 100F'}; // FortiOS: its policy replays line by line in the lab
  const LEAF:M={kind:'switch',modelKey:'arista-7280sr3-48yc8',label:'Arista 7280SR3-48YC8'};
  const SRVM:M={kind:'server',modelKey:'r760',label:'Dell PowerEdge R760'};
 
@@ -62,13 +62,27 @@ export function planColoMmr(req:PlanRequest):Draft{
  const leaves=[1,2].map(n=>k.add('switch',`CAGE-LEAF-${n}`,1100+n*300,580,{...mk(LEAF),rack:cage}));
  for(const [i,e] of edges.entries()){
   const l=routed(k,e,fw,['om4-lc-lc','os2-lc-lc'],{conA:['SFP+'],conZ:['SFP+','SFP28']});
+  k.iface(fw,l.pz).aclIn='CAGE-IN';
   addRoute(k,fw,'0.0.0.0','0.0.0.0',l.aIp,{ad:i===0?1:10});
   addRoute(k,e,SRV.network,SRV.mask,l.zIp);
   Object.assign(k.iface(fw,l.pz),{nat:'outside'});
  }
- const fn=k.net(fw);fn.acls={NAT:natAcl(MGMT.network,24)};
- const inside=leaves.map((lf,i)=>{
-  const l=routed(k,fw,lf,['om4-lc-lc','os2-lc-lc'],{conA:['SFP+','SFP28'],conZ:['SFP28','SFP+']});
+ const fn=k.net(fw);fn.acls={NAT:natAcl(MGMT.network,24),
+  // the cage policy, written out so the firewall is not relying on an implicit default: servers reach the internet,
+  // the internet reaches what they publish, and management is private
+  'CAGE-OUT':{type:'extended',stateful:true,rules:[
+   {seq:10,action:'permit',proto:'ip',src:SRV.network,srcWild:'0.0.0.127',dst:'any'},
+   {seq:20,action:'permit',proto:'ip',src:MGMT.network,srcWild:'0.0.0.255',dst:'any'},
+   {seq:90,action:'deny',proto:'ip',src:'any',dst:'any',log:true}]},
+  'CAGE-IN':{type:'extended',stateful:true,rules:[
+   {seq:10,action:'permit',proto:'icmp',src:'any',dst:SRV.network,dstWild:'0.0.0.127'},
+   {seq:20,action:'permit',proto:'tcp',src:'any',dst:SRV.network,dstWild:'0.0.0.127',dport:443},
+   {seq:30,action:'permit',proto:'tcp',src:'any',dst:SRV.network,dstWild:'0.0.0.127',dport:80},
+   {seq:90,action:'deny',proto:'ip',src:'any',dst:'any',log:true}]}};
+   const inside=leaves.map((lf,i)=>{
+  const l=routed(k,fw,lf,['om4-lc-lc','os2-lc-lc'],{conA:['SFP','SFP+'],conZ:['SFP28','SFP+','SFP']});
+  k.iface(fw,l.pa).aclIn='CAGE-OUT';
+
   Object.assign(k.iface(fw,l.pa),{nat:'inside'});
   const n=k.net(lf);n.ipRouting=true;
   n.vlans={'10':'SERVERS','99':'MGMT'};
@@ -79,7 +93,9 @@ export function planColoMmr(req:PlanRequest):Draft{
   addRoute(k,fw,MGMT.network,MGMT.mask,l.zIp,{ad:i===0?1:10});
   return l;});
  void inside;
- const peer=routed(k,leaves[0],leaves[1],['qsfp28-dac','os2-lc-lc'],{conA:['QSFP28'],conZ:['QSFP28']});void peer;
+ // the leaf pair is one layer-2 fabric: the peer link trunks both VLANs so either leaf can deliver to a server
+ {const pl=k.link(leaves[0],leaves[1],['qsfp28-dac','os2-lc-lc'],{conA:['QSFP28'],conZ:['QSFP28']});k.trunk(leaves[0],pl.pa,[10,99]);k.trunk(leaves[1],pl.pz,[10,99]);
+  k.run('CAGE-LEAF-1','CAGE-LEAF-2','qsfp28-dac','100G peer link trunking the cage VLANs: the pair acts as one switch, so a reply that arrives on either leaf reaches the server.');}
  const servers=[1,2].map(n=>{
   const id=k.add('server',`CAGE-SRV-${n}`,1150+n*200,700,{...mk(SRVM),rack:cage,vlan:10,net:{host:{mode:'static',ip:SRV.host(10+n),mask:SRV.mask,gateway:SRV.gw},services:{http:{enabled:true,https:true}}}});
   // one 25G link per server, alternating leaves: a second NIC would need a bond, and this lab gives a host one address

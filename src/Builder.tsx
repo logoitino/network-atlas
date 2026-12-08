@@ -64,6 +64,10 @@ import {buildHowTo} from './learn/howtos';
 import {dcHowTo} from './learn/dcGuide';
 import {toBuildSteps,type HowTo} from './learn/howto';
 import {GuidePanel2} from './ui/GuidePanel2';
+import {impairActive,impairLabel} from './ui/ImpairControl';
+import type {LinkImpair} from './net/types';
+import {designPackage} from './dc/package';
+import {zip as zipFiles} from './export/files';
 import type {HighlightHosts} from './ui/highlight';
 import type {DcFocus} from './dc/placement';
 import {addDcSite} from './dc/model';
@@ -1498,6 +1502,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
          {load&&mbps>0&&<path d={route} className="traffic-load" style={{stroke:utilColor(lu),strokeWidth:2+Math.min(7,lu*7)}}><title>{`${fmtMbps(load.aToBMbps)} → · ← ${fmtMbps(load.bToAMbps)} of ${fmtMbps(load.capacityMbps)} (${Math.round(lu*100)}%)${load.dropsPps?` · drops ${Math.round(load.dropsPps)} pps`:''}`}</title></path>}
          {load&&mbps>0&&!reduceMotion&&Array.from({length:Math.max(1,Math.min(5,Math.ceil(lu*5)))},(_,k)=><circle key={'t'+k} r="3.2" className="traffic-dot" style={{fill:utilColor(lu)}}><animateMotion dur={`${Math.max(.6,2.2-lu*1.4)}s`} begin={`${k*.35}s`} repeatCount="indefinite" path={load.aToBMbps>=load.bToAMbps?route:route} keyPoints={load.aToBMbps>=load.bToAMbps?'0;1':'1;0'} keyTimes="0;1" calcMode="linear"/></circle>)}
          {verified&&!down&&!reduceMotion&&<circle r="4.5" className="flow-dot"><animateMotion dur="1.3s" repeatCount="indefinite" path={route}/></circle>}
+         {view==='network'&&(()=>{const da=at(board,c.a.device),db=at(board,c.b.device),ia=(da?.net?.ifaces?.[c.a.port] as {impair?:LinkImpair}|undefined)?.impair,ib=(db?.net?.ifaces?.[c.b.port] as {impair?:LinkImpair}|undefined)?.impair,imp=impairActive(ia)?ia:impairActive(ib)?ib:undefined;
+          /* v38: an emulated WAN impairment is visible on the cable itself */
+          if(!imp)return null;const [mx,my]=cableMid(c,x1,y1,x2,y2),t=`emulated · ${impairLabel(imp)}`,ks=Math.min(mapSize.w/BASE_W,mapSize.h/BASE_H)*cam2d.zoom||1,fs=Math.max(9,Math.min(26,10/Math.max(ks,.2))),w=t.length*fs*.56+fs*1.4;
+          return <g className={`impair-tag${(imp.lossPct??0)>=100?' down':''}`} pointerEvents="none"><rect x={mx-w/2} y={my-fs*1.05} width={w} height={fs*1.7} rx={fs*.85}/><text x={mx} y={my+fs*.3} textAnchor="middle" style={{fontSize:`${fs.toFixed(1)}px`}}>{t}</text></g>;})()}
         </g>;});
        })}</>)(mapBoard);
  function trayItemProps(item:LibraryItem){
@@ -1557,6 +1565,18 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   try{let b=board,sid=board.sites?.find(s=>s.kind==='datacenter')?.id;if(!sid){const r=addDcSite(board,'Data center');b=r.board;sid=r.siteId;}
    const h=dcHowTo(b,sid,mode);if(b!==board)update(b,'Added a data-center site for the build guide.');setGuide(null);setHowto(h);location.hash='datacenter';}catch(e){note(`Could not start the data-center guide: ${(e as Error).message}`);}
  }
+ /** v38: File ▸ Export ▸ Data-center design package — every file from dc/package.ts in one ZIP, or the printable
+     design-package.html in a new tab (Print to PDF from there). */
+ function exportDesignPackage(printable:boolean){
+  const sid=dcSiteId??board.sites?.find(x=>x.kind==='datacenter')?.id;if(!sid){note('Add a data-center site first (Data Center ▸ Data hall floor plan).');return;}
+  let pk:ReturnType<typeof designPackage>;try{pk=designPackage(board,sid);}catch(e){note(`Could not build the design package: ${(e as Error).message}`);return;}
+  if(!pk){note('The data-center site has no floor-plan model yet — open Data hall floor plan to start one.');return;}
+  const slug=pk.title.replace(/[^\w-]+/g,'-').replace(/^-|-$/g,'').toLowerCase()||'design-package';
+  if(printable){const html=pk.files['design-package.html']??Object.entries(pk.files).find(([n])=>n.endsWith('.html'))?.[1];if(!html){note('The package has no printable HTML.');return;}
+   const w=window.open(URL.createObjectURL(new Blob([html],{type:'text/html'})),'_blank');note(w?`Opened ${pk.title} — use Print ▸ Save as PDF.`:'The browser blocked the new tab — allow pop-ups for this page, or export the ZIP.');return;}
+  const data=zipFiles(Object.entries(pk.files).map(([name,text])=>({name,data:text})));const url=URL.createObjectURL(new Blob([data as BlobPart],{type:'application/zip'}));
+  const a=document.createElement('a');a.href=url;a.download=`${slug}.zip`;a.click();window.setTimeout(()=>URL.revokeObjectURL(url),4000);
+  note(`Exported ${pk.title}: ${Object.keys(pk.files).length} files (${Object.keys(pk.files).join(', ')}).`);}
  function loadLab(id:string){const l=LAB_PRESETS.find(x=>x.id===id);if(!l)return;window.setTimeout(()=>{stockLab.current=true;},0); /* v37 UX-21: a built-in lab can always be reloaded — edits are "modified", not "not exported" */const msg=view==='dc'?l.message.replace(/\s*The racks are in Data Center → Rack elevation\./,''):l.message; /* already there */tidyNext.current=view==='network'&&!l.keepLayout;if((l.keepLayout&&view==='network')||view==='dc')window.setTimeout(()=>fitRef.current(),120); /* DC elevation: fit every rack on load */replace(l.make(),msg+(board.devices.length?' Ctrl+Z (or File ▸ Restore previous workspace) brings back your previous workspace.':''));setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();}
  boardRef.current=board;
  const poseStore=useRef(createStore<Scene3dPose|null>(null)).current,drag3d=useRef(createStore<number|null>(null)).current;
@@ -1810,7 +1830,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   // v34 IA (§3): File · Edit · View · Insert · Simulate · Analyse · Labs · Learn — each action lives in exactly one menu
   {label:'File',items:[{label:'New workspace',run:()=>{if(window.confirm('Start an empty workspace? Ctrl+Z can restore this one.'))replace(blank(),'New empty workspace. Ctrl+Z brings back the previous one.');}},{label:'Open layout…',shortcut:'Ctrl O',run:()=>fileRef.current?.click()},
    {label:'Import',children:[{label:'Atlas layout (JSON)…',run:()=>fileRef.current?.click()},...interopItems('import')]},
-   {label:'Export',children:[{label:'Atlas layout (JSON)',shortcut:'Ctrl S',run:exportBoard},{label:'Project report (ZIP: CSV, configs, SVG)…',run:()=>setExportOpen(true)},...interopItems('export')]},
+   {label:'Export',children:[{label:'Atlas layout (JSON)',shortcut:'Ctrl S',run:exportBoard},{label:'Project report (ZIP: CSV, configs, SVG)…',run:()=>setExportOpen(true)},
+    ...(board.sites?.some(x=>x.kind==='datacenter')?[{label:'Data-center design package (ZIP)',run:()=>exportDesignPackage(false)},{label:'Data-center design package — open printable',run:()=>exportDesignPackage(true)}] as MenuItem[]:[]),...interopItems('export')]},
    '-',{label:'Load lab',children:labItems},{label:'Project details & export…',shortcut:'Ctrl E',run:()=>setExportOpen(true)},{label:'Settings…',run:()=>setSettingsOpen(true)},'-',{label:'Restore previous workspace',disabled:!undoBoard,run:undoDelete,title:'Brings back the workspace you had before the last load / clear / delete'}]},
   {label:'Edit',items:[{label:`Undo${hist.current.past.length?` ${hist.current.past[hist.current.past.length-1].label?.slice(0,40)||''}`:''}`,shortcut:'Ctrl Z',disabled:!hist.current.past.length,run:undo},{label:`Redo${hist.current.future.length?` ${hist.current.future[hist.current.future.length-1].label?.slice(0,40)||''}`:''}`,shortcut:'Ctrl Shift Z',disabled:!hist.current.future.length,run:redo},{label:'Change history…',run:()=>setHistoryOpen(true)},'-',
    ...editModeItems,'-',{label:'Duplicate selected',disabled:!sel,run:()=>sel&&duplicateDevice(sel.id)},{label:'Rotate selected',shortcut:'R',disabled:!sel,run:()=>sel&&rotateDevice(sel.id)},{label:'Delete selected',shortcut:'Del',disabled:!sel,danger:true,run:()=>sel&&removeById(sel.id)},'-',{label:'Select all',disabled:view!=='network'||board.devices.length<2,run:()=>{setMulti(board.devices.filter(v=>!v.stackOn).map(v=>v.id));note('All devices selected: use the arrange bar to align them.');}},{label:'Clear selection',run:()=>{setMulti([]);setFocus(null);}},'-',{label:'Command palette',shortcut:'Ctrl K',run:()=>setPaletteOpen(true)}]},

@@ -10,6 +10,7 @@ import {runHostCommand} from '../hostShell.ts';
 import {runningConfig} from '../cli/ios.ts';
 import {junosSet} from '../cli/junos.ts';
 import {cliName,flavorOf,ip2n,longIf,mask2len,n2ip,serverIfName} from '../cli/common.ts';
+import {portDisplayName} from '../portNames.ts';
 import {needsSetup} from '../cli/boot.ts';
 import {ifName,wifiAssociations} from '../net/topology.ts';
 import {hostAddressOf} from '../net/topology.ts';
@@ -223,11 +224,32 @@ function deviceConfig(d:Device):Phased|undefined{
  if(f==='ftd')return {pre:['show version','configure network ipv4 manual 192.168.45.45 255.255.255.0 192.168.45.1','system support diagnostic-cli','enable',''],phases:ftdLines(d),enter:['configure terminal'],leave:['end'],save:['write memory'],verify:{base:'show running-config',l3:'show route',services:'show running-config',save:'show running-config'}};
  if(f==='junos'){const all=junosSet(d).filter(l=>!/host-name/.test(l)||true);
   return {pre:[],phases:{base:all.filter(l=>/^set system/.test(l)),l2:all.filter(l=>/^set (vlans|interfaces \S+ unit 0 family ethernet-switching|protocols (rstp|lldp))/.test(l)),l3:all.filter(l=>/^set (chassis|interfaces|routing-options|policy-options|protocols (ospf|bgp)|firewall|security)/.test(l)&&!/family ethernet-switching/.test(l)),services:all.filter(l=>/^set (system services|access|forwarding-options|snmp)/.test(l))},enter:['configure'],leave:['commit','exit'],save:[],verify:{l3:'show interfaces terse',save:'show system commit'}};}
- if(f==='fortios'){const bl=fosBlocks(cfgText(d));return {pre:[],phases:{base:bl.filter(x=>/^config system (global|admin)/.test(x[0])).flat(),l2:[],l3:bl.filter(x=>/^config (system interface|router)/.test(x[0])).flat(),services:bl.filter(x=>!/^config (system (global|admin|interface)|router)/.test(x[0])).flat()},enter:[],leave:[],save:[],verify:{l3:'get router info routing-table all',services:'show firewall policy',save:'get system status'}};}
- if(f==='panos'){const all=treeToSet(cfgText(d));
+ if(f==='fortios'){const bl=[...fosBlocks(cfgText(d)),...fosPublishBlocks(d)];return {pre:[],phases:{base:bl.filter(x=>/^config system (global|admin)/.test(x[0])).flat(),l2:[],l3:bl.filter(x=>/^config (system interface|router)/.test(x[0])).flat(),services:bl.filter(x=>!/^config (system (global|admin|interface)|router)/.test(x[0])).flat()},enter:[],leave:[],save:[],verify:{l3:'get router info routing-table all',services:'show firewall policy',save:'get system status'}};}
+ if(f==='panos'){const all=[...treeToSet(cfgText(d)),...panosPublishLines(d)];
   return {pre:[],phases:{base:all.filter(l=>/^set deviceconfig/.test(l)),l2:[],l3:all.filter(l=>/^set (network|zone)/.test(l)),services:all.filter(l=>!/^set (deviceconfig|network|zone)/.test(l))},enter:['configure'],leave:['commit','exit'],save:[],verify:{l3:'show routing route',services:'show running security-policy',save:'show jobs all'}};}
  return;
 }
+/** Destination NAT and the security rule that lets it through, for every address this firewall publishes.
+    The rendered PAN-OS config carries the outbound rule only, so a published service would arrive and be dropped. */
+function panosPublishLines(d:Device):string[]{
+ const nat=d.net?.nat;const out:string[]=[];
+ const fwd=(nat?.forwards??[]).filter(f=>f.outside&&f.inside);
+ const seen=new Set<string>();
+ for(const f of fwd){
+  const name=(f.name??`pub-${f.inside}`).replace(/[^\w-]/g,'-'),svc=f.outsidePort===443?'service-https':f.outsidePort===80?'service-http':`service-tcp-${f.outsidePort}`;
+  if(seen.has(name))continue;seen.add(name);
+  if(svc.startsWith('service-tcp-'))out.push(`set service ${svc} protocol tcp port ${f.outsidePort}`);
+  out.push(`set rulebase nat rules ${name} from untrust to untrust source any destination ${f.outside} service ${svc} destination-translation translated-address ${f.inside}`+(f.insidePort&&f.insidePort!==f.outsidePort?` translated-port ${f.insidePort}`:''));
+  out.push(`set rulebase security rules ${name}-in from untrust to trust source any destination ${f.outside} application any service ${svc} action allow`);
+ }
+ // a one-to-one static NAT also answers ping, which is how a guide checks the address is really published
+ for(const st of (nat?.static??[])){
+  const name=`static-${st.outside.replace(/\./g,'-')}`;if(seen.has(name))continue;seen.add(name);
+  out.push(`set rulebase security rules ${name}-ping from untrust to trust source any destination ${st.outside} application any service application-default action allow`);
+ }
+ return out;
+}
+
 /** PAN-OS hierarchical config → `set` commands (what you type in configure mode). */
 export function treeToSet(text:string):string[]{
  const out:string[]=[],path:string[]=[];
@@ -237,6 +259,26 @@ export function treeToSet(text:string):string[]{
   const leaf=l.replace(/;$/,'');if(!leaf)continue;out.push(`set ${[...path,leaf].join(' ')}`);}
  return out;
 }
+/** FortiOS VIPs and the policy that admits them, for every address this firewall publishes. The rendered config
+    carries the outbound policy only, so a published service would never be translated. */
+function fosPublishBlocks(d:Device):string[][]{
+ const nat=d.net?.nat,out:string[][]=[];
+ const pub=new Map<string,{inside:string;port?:number;proto?:string}>();
+ for(const st of nat?.static??[])pub.set(st.outside,{inside:st.inside});
+ for(const f of nat?.forwards??[])if(f.outside)pub.set(f.outside,{inside:f.inside,port:f.outsidePort,proto:f.proto});
+ if(!pub.size)return out;
+ const ifn=(ip:string)=>Object.entries(d.net?.ifaces??{}).find(([,x])=>x.nat==='outside'&&x.ip&&sameWire(x.ip,x.mask??'255.255.255.0',ip))?.[0];
+ const vip:string[]=['config firewall vip'];let n=0;
+ for(const [outside,o] of pub){const name=`VIP${++n}`;const port=ifn(outside);
+  vip.push(` edit "${name}"`,`  set extip ${outside}`,`  set mappedip ${o.inside}`,...(port?[`  set extintf "${cliName(d,port)}"`]:[]),
+   ...(o.port?[`  set portforward enable`,`  set protocol ${o.proto??'tcp'}`,`  set extport ${o.port}`,`  set mappedport ${o.port}`]:[]),' next');}
+ vip.push('end');out.push(vip);
+ const names=Array.from({length:n},(_,i)=>`"VIP${i+1}"`).join(' ');
+ out.push(['config firewall policy',' edit 100','  set name "published-in"','  set srcintf "any"','  set dstintf "any"','  set srcaddr "all"',`  set dstaddr ${names}`,'  set action accept','  set schedule "always"','  set service "ALL"',' next','end']);
+ return out;
+}
+const sameWire=(a:string,mask:string,b:string)=>{const n=(x:string)=>x.split('.').reduce((v,o)=>v*256+Number(o),0);return (n(a)&n(mask))===(n(b)&n(mask));};
+
 function fosBlocks(text:string):string[][]{const out:string[][]=[];let cur:string[]|undefined;
  for(const raw of text.split('\n')){const l=raw.trim();if(!l||l.startsWith('#'))continue;if(!cur&&/^config /.test(l)){cur=[l];continue;}if(cur){cur.push(l);if(l==='end'&&!/^\s/.test(raw)){out.push(cur);cur=undefined;}}}
  return out;}
@@ -350,7 +392,7 @@ export function buildGuide(target:Board,probes:{label:string;from:string;ip?:str
    ios:[`interface ${d.kind==='switch'?'GigabitEthernet0/0':'GigabitEthernet0'}`,' vrf forwarding Mgmt-vrf',` ip address ${m.ip} ${m.mask}`,`ip route vrf Mgmt-vrf 0.0.0.0 0.0.0.0 ${gw}`]};
   const ping:Record<string,string>={nxos:`ping ${gw} vrf management`,eos:`ping vrf MGMT ${gw}`,junos:`ping routing-instance mgmt_junos ${gw}`,aruba:`ping ${gw} vrf mgmt`,ios:`ping vrf Mgmt-vrf ${gw}`};
   const typed=lines[f],enter=f==='junos'?['configure']:['configure terminal'],leave=f==='junos'?['commit','exit']:['end'];
-  const at0=S.findIndex(x=>x.phase==='l2');S.splice(at0>=0?at0:S.length,0,{phase:'base',device:d.id,title:`${d.name}: out-of-band management (Mgmt0, management VRF)`,
+  const at0=S.findIndex(x=>x.phase==='l2');S.splice(at0>=0?at0:S.length,0,{phase:'base',device:d.id,title:`${d.name}: out-of-band management (${portDisplayName(d,'Mgmt0','cli')}, management VRF)`,
    why:'The dedicated management port lives in its own VRF, so SSH, SNMP and syslog keep working when the data plane is broken — and production traffic can never route through it.',
    verify:ping[f]??`ping ${gw}`,
    ...(typed?{cli:[...enter,...typed,...leave]}:{ui:['Configure the management port (eth0) in the management VRF with the platform tooling'],apply:(b:Board)=>({...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),mgmt:structuredClone(m)} as never}:x)})})});}

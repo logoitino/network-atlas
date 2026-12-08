@@ -6,6 +6,7 @@ import {unifiRole} from '../cli/unifi.ts';
 import {applianceModels,type ApplianceModel,type Reference} from '../references.ts';
 import {poeBudget,poePort} from '../portTelemetry.ts';
 import type {Acl,DhcpPool,NetConfig} from '../net/types.ts';
+import {portDisplayName} from '../portNames.ts';
 import {Kit,subnet,prefixFor,wildcard,type Subnet} from './kit.ts';
 import {modelSpec,cameraFor} from './advisor.ts';
 import type {Probe} from './verify.ts';
@@ -253,7 +254,7 @@ export function planHome(req:PlanRequest):Draft{
   'A PoE switch powers the AP from the same Cat6 cable that carries data — no power brick on the ceiling.',
   ...(guest?['Guest Wi-Fi is a second VLAN (802.1Q tag 30 on the switch-to-gateway link); the GUEST-IN ACL denies guest → home LAN but permits the internet, so visitors and IoT gadgets cannot see your PCs.']:['Add a guest/IoT VLAN later if you have smart-home gadgets: they are the usual way attackers get onto home networks.']));
  dr.config.push('Gateway: WAN Cu1 203.0.113.2/30 (ip nat outside), default route to the ISP 203.0.113.1.','Gateway: LAN Cu2 192.168.1.1/24 (ip nat inside); ip nat inside source list NAT interface Cu1 overload.','Gateway: ip dhcp pool HOME network 192.168.1.0 /24, default-router 192.168.1.1, excluded .1–.20.',
-  ...(guest?['Gateway: Cu2.30 encapsulation dot1Q 30, 192.168.30.1/24, ip access-group GUEST-IN in; DHCP pool GUEST.','Switch: uplink to gateway = trunk allowed 1,30; AP port trunk allowed 1,30 (guest SSID mapped to VLAN 30).']:[]),'Hosts: DHCP; run ipconfig /renew or dhclient, then ping 8.8.8.8 to prove NAT works.');
+  ...(guest?[`Gateway: ${portDisplayName(k.d(gw),'Cu2','cli')}.30 encapsulation dot1Q 30, 192.168.30.1/24, ip access-group GUEST-IN in; DHCP pool GUEST.`,'Switch: uplink to gateway = trunk allowed 1,30; AP port trunk allowed 1,30 (guest SSID mapped to VLAN 30).']:[]),'Hosts: DHCP; run ipconfig /renew or dhclient, then ping 8.8.8.8 to prove NAT works.');
  dr.vlans.push({id:1,name:'HOME',subnet:'192.168.1.0/24',gateway:lan.gw,purpose:'Everything in the house: PCs, laptops, phones, printers.'});
  if(guest)dr.vlans.push({id:30,name:'GUEST',subnet:'192.168.30.0/24',gateway:gst.gw,purpose:'Guest Wi-Fi / IoT: internet only.'});
  if((req.internetMbps??0)>1000)dr.warnings.push(`${req.internetMbps} Mb/s internet needs a multigigabit WAN port and an AP/clients that can use it; most home links top out at 1 Gb/s per device.`);
@@ -625,7 +626,7 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
   `Firewall${fwN===2?'s':''}: WAN Cu1 /30 to the ISP, ip nat outside; inside links ip nat inside; ip nat inside source list NAT interface Cu1 overload; default route to the ISP.`,
   'Cores: ip route 0.0.0.0 0.0.0.0 <firewall inside /31>.',
   'Guest SVI: ip access-group GUEST-IN in (deny 10.0.0.0/8, permit any).',
-  ...(branchN?['Branch routers: WAN /31 to core with OSPF; Cu2.10/.20 subinterfaces + DHCP pools; default route to HQ.']:[]));
+  ...(branchN?['Branch routers: WAN /31 to core with OSPF; one 802.1Q subinterface per VLAN (for example GigabitEthernet0/0/1.10 and .20) + DHCP pools; default route to HQ.']:[]));
  if(req.redundancy==='none')dr.warnings.push('No redundancy: one core and one firewall are single points of failure for the whole site.');
  if(enterprise&&req.redundancy!=='high')dr.warnings.push('Enterprise designs normally pair everything (cores, distribution, firewalls) — consider High redundancy.');
  if(!enterprise&&req.users>300)dr.warnings.push(`${req.users} users is past a collapsed-core design; try the Enterprise planner (three tiers).`);

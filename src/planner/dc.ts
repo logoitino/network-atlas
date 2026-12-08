@@ -12,6 +12,7 @@ import {Kit,subnet} from './kit.ts';
 import {modelSpec} from './advisor.ts';
 import {isp,wan,aristaKit,cat} from './campus.ts';
 import {flavorOf} from '../cli/common.ts';
+import {portDisplayName} from '../portNames.ts';
 import type {NetConfig} from '../net/types.ts';
 import {applianceModels} from '../references.ts';
 import type {Draft,M} from './campus.ts';
@@ -189,12 +190,12 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
    const fab=[...spines,...leaves,...k.b.devices.filter(d=>/^border-leaf-/.test(d.name)).map(d=>d.id)];
    fab.forEach((id,i)=>{const port=k.freePort(ms,'cat6-ethernet',['RJ45']);if(!port)return;const c=mgmtCable(k,id,ms,port);if(!c)return;k.access(ms,port,999);
     (k.net(id) as {mgmt?:{ip:string;mask:string;gateway:string}}).mgmt={ip:MGMT.host(20+i),mask:MGMT.mask,gateway:MGMT.gw};});
-   k.run('Every fabric switch Mgmt0','MGMT-SW-1','cat6-ethernet','Dedicated out-of-band management port (mgmt0 / Management1) in the management VRF: SSH, SNMP and console servers stay reachable even when the fabric is down.');
+   k.run(`Every fabric switch ${portDisplayName(k.d(fab[0]??spines[0]),'Mgmt0','cli')}`,'MGMT-SW-1','cat6-ethernet','Dedicated out-of-band management port in the management VRF: SSH, SNMP and console servers stay reachable even when the fabric is down.');
    probesExtra.push({label:'NMS reaches leaf-01 mgmt0 (out-of-band)',from:nms,to:MGMT.host(20+spines.length),expect:'reach'},{label:'NMS reaches spine-1 mgmt0 (out-of-band)',from:nms,to:MGMT.host(20),expect:'reach'});}
   else{oobNote.push('No edge router: the management switch hangs off leaf-01 in VLAN 999 (in-band).');
    const up=k.link(ms,leaves[0],['om4-lc-lc','os2-lc-lc'],{conA:['SFP+'],conZ:['SFP28']});k.access(ms,up.pa,999);k.access(leaves[0],up.pz,999);
    const ln=k.net(leaves[0]);ln.vlans={...ln.vlans,'999':'MGMT'};ln.svis={...ln.svis,'999':{ip:MGMT.gw,mask:MGMT.mask,description:'management network'}};ln.bgp!.networks.push({prefix:MGMT.network,mask:MGMT.mask});}
-  k.item('Management switch','switch',{modelKey:'c9300-48p'},1,'Out-of-band management network: every switch\'s Mgmt0 port, the NMS and console/iDRAC access.');
+  k.item('Management switch','switch',{modelKey:'c9300-48p'},1,'Out-of-band management network: every switch\'s dedicated management port, the NMS and console/iDRAC access.');
   k.item('NMS / jump host','server',{modelKey:'r660'},1,'NTP, syslog and SNMP collector and the SSH jump host for the fabric.');
   warnings.push(...oobNote);
   probesExtra.push({label:'NMS reaches spine-1 Loopback0 (in-band, via the edge router)',from:nms,to:'10.254.0.1',expect:'reach'},{label:'NMS reaches a server in the last rack',from:nms,to:{dev:servers[racks-1][0]},expect:'reach'});

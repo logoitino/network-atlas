@@ -2,6 +2,8 @@ import {useEffect,useRef,useState} from 'react';
 import {ports,type Board,type Device,type PortProfile} from '../board';
 import {realPortName} from '../references';
 import {cliPortName} from '../cli/common';
+import {MerakiSdwan,isMerakiMx} from './MerakiSdwan';
+import {ImpairControl} from './ImpairControl';
 /** v37 N5: a host's ports by the name its OS / CLI prints (eno3, ens1f1), never the simulator slot id (Cu3, Fo2). */
 function hostPortName(b:Board,d:Device,p:string):string{const n=realPortName(d,p);if(!(d.kind==='server'||d.kind==='workstation'))return n;try{return cliPortName(b,d,p)||n;}catch{return n;}} /* hosts: the CLI name is the single source (faceplate = CLI) */
 import {portProfile} from '../switching';
@@ -32,6 +34,7 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli,
  const sections:Section[]=[{id:'templates',label:'Quick setup (templates)',group:'Global'},{id:'global',label:'Settings',group:'Global'},...(d.kind==='server'?[{id:'srv',label:'Server services (HTTP, DHCP, DNS, FTP…)',group:'Services'}]:[]),...(d.kind!=='patch'&&(d.kind as string)!=='power'&&d.kind!=='server'?[{id:'services',label:'Access, DNS, web, time & monitoring',group:'Services'}]:[]),...((d.kind==='router'||d.kind==='firewall')&&(Boolean(net.pppoeServer)||providerOwned(d)&&!configurableByCli(d))?[{id:'pppoe',label:'PPPoE server (provider)',group:'Services'}]:[]),
   ...(rl?[{id:'static',label:'Static',group:'Routing'},{id:'ospf',label:'OSPF',group:'Routing'},{id:'dhcp',label:'DHCP pools',group:'Services'},{id:'acl',label:'Access lists',group:'Security'},{id:'nat',label:'NAT',group:'Security'}]:[]),
   ...(sw?[{id:'vlans',label:'VLAN database',group:'Switching'}]:[]),
+  ...(isMerakiMx(d)?[{id:'sdwan',label:'SD-WAN & traffic shaping',group:'Security & SD-WAN'}]:[]),
   ...(ports(d).length>1?[{id:'interfaces',label:`All interfaces (${ports(d).length})`,group:'Interface'}]:[]),
   ...ports(d).filter(p=>showAllPorts||ports(d).length<=12||p===initialPort||Boolean(cableAt(board,{device:d.id,port:p}))||Boolean(net.ifaces?.[p]?.ip||net.ifaces?.[p]?.description||net.ifaces?.[p]?.sub)).map(p=>({id:'if:'+p,label:hostPortName(board,d,p).replace(/^TenGigabitEthernet/,'Te').replace(/^TwentyFiveGigE/,'Twe').replace(/^HundredGigE/,'Hu').replace(/^GigabitEthernet/,'Gi').replace(/^Ethernet/,'Eth'),group:'Interface'})),
   ...(sw?Object.keys(net.svis??{}).map(v=>({id:'svi:'+v,label:`Vlan${v}`,group:'Interface'})):[]),
@@ -45,7 +48,7 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli,
  const apply=(next:NetConfig,cmds:string[])=>{onNet(next,cmds);logCmds(cmds);};
  const cur=sections.some(s=>s.id===sec)?sec:'global';
  let group='';
- return <section className={`cfg-tab${cur==='srv'||cur==='pppoe'?' cfg-wide':''}`} aria-label="Device configuration">
+ return <section className={`cfg-tab${cur==='srv'||cur==='pppoe'||cur==='sdwan'?' cfg-wide':''}`} aria-label="Device configuration">
   <nav className="cfg-nav" aria-label="Configuration sections">{sections.map(s=>{const h=s.group!==group?(group=s.group):'';return <div key={s.id}>{h&&<h5>{h}</h5>}<button aria-pressed={cur===s.id} onClick={()=>setSec(s.id)}>{s.label}</button></div>;})}{ports(d).length>12&&<button className="cfg-more" onClick={()=>setShowAllPorts(v=>!v)}>{showAllPorts?'Show used ports only':`Show all ${ports(d).length} ports`}</button>}</nav>
   <div className="cfg-pane">
    {cur==='global'&&<GlobalForm d={d} net={net} apply={apply} onPatch={onPatch} note={note}/>}
@@ -53,6 +56,7 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli,
    {cur==='interfaces'&&<InterfacesTable board={board} device={d} onOpen={p=>setSec('if:'+p)} onRunCli={lines=>onRunCli?onRunCli(lines):note('Open the CLI to run these commands.')}/>}
    {cur==='services'&&<ServicesForm device={d} apply={apply} note={note}/>}
    {cur==='srv'&&<ServerServices board={board} device={d} rt={rt} apply={apply} note={note}/>}
+   {cur==='sdwan'&&<MerakiSdwan board={board} device={d} rt={rt} apply={apply} note={note}/>}
    {cur==='pppoe'&&<PppoeServerForm net={net} apply={apply} note={note}/>}
    {cur==='static'&&<StaticForm net={net} apply={apply} note={note}/>}
    {cur==='ospf'&&<OspfForm net={net} apply={apply} note={note}/>}
@@ -61,6 +65,7 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli,
    {cur==='nat'&&<NatForm d={d} net={net} apply={apply} note={note}/>}
    {cur==='vlans'&&<VlanForm net={net} apply={apply} note={note} onAddSvi={v=>{apply({...net,svis:{...net.svis,[v]:{...(net.svis?.[v]??{})}}},[`interface vlan ${v}`]);setSec('svi:'+v);}}/>}
    {cur.startsWith('if:')&&<IfaceForm d={d} port={cur.slice(3)} apply={apply} onPatch={onPatch} note={note} logCmds={logCmds}/>}
+   {cur.startsWith('if:')&&(d.kind==='router'||d.kind==='firewall')&&<ImpairControl d={d} port={cur.slice(3)} name={hostPortName(board,d,cur.slice(3))} apply={apply} note={note}/>}
    {cur.startsWith('svi:')&&<SviForm d={d} vlan={cur.slice(4)} apply={apply} note={note}/>}
   </div>
   <details className="cfg-log" open={log.length>0}><summary>Equivalent CLI commands</summary><pre ref={logRef} aria-label="Equivalent IOS commands">{log.length?log.join('\n'):'Changes you make here appear as the CLI commands that do the same thing.'}</pre></details>
