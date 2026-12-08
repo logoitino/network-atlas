@@ -11,7 +11,13 @@ import {ledState} from './anatomy.ts';
 import {familyOfBrand,portLinkLed,type LedFamily,type LedPattern} from './ledBehavior.ts';
 import {portStat} from './portTelemetry.ts';
 import {portDisplayName} from './portNames.ts';
-import {portDetail} from './net/portDetail.ts';
+/* v43: no static import of the engine (src/net/portDetail → CLI registry) — that made a module-order cycle that crashed startup
+   when ledMeaning was imported early. The engine's port detail is injected instead: portView registers it, and callers may pass
+   an `rt` carrying `portDetail(dev, port)`. */
+type ErrDis={cause?:string;since?:string};type DetailFn=(b:Board,rt:unknown,dev:string,port:string)=>{status?:{errDisabled?:ErrDis}}|undefined;
+let detailFn:DetailFn|undefined;
+/** Wire the engine's portDetail(board, rt, dev, port) in (called by portView at load). */
+export const registerLedPortDetail=(f:DetailFn)=>{detailFn=f;};
 
 export type Level='beginner'|'intermediate'|'expert';
 export type LedRow={look:string;colour:string;hz:number;beginner:string;expert:string;causes:string[];check:string[]};
@@ -142,13 +148,13 @@ const say=(r:LedRow,level:Level)=>level==='beginner'?r.beginner:level==='interme
 export const CATALYST_MODES=[{mode:'STAT',meaning:'link / activity (default)'},{mode:'SPEED',meaning:'off 10 Mb/s · green blink 100 Mb/s · green 1 Gb/s · green fast-blink 2.5/5/10 Gb/s'},{mode:'DUPLX',meaning:'green full duplex · off half'},{mode:'STACK',meaning:'stack member number (1–8) on the first ports'},{mode:'PoE',meaning:'green power on · amber denied/fault · alternating amber/green error'}] as const;
 
 /** What one LED means right now: `ledId` is 'led:SYST' (system) or 'port:<slot>' (port LED), on device `devId`. */
-export function ledMeaning(b:Board,devId:string,ledId:string,level:Level='beginner',lookHint?:string,rt?:Parameters<typeof portDetail>[1]):LedMeaning|undefined{
+export function ledMeaning(b:Board,devId:string,ledId:string,level:Level='beginner',lookHint?:string,rt?:unknown):LedMeaning|undefined{
  const d=at(b,devId);if(!d)return;const fam=familyOfBrand(panelSpec(d).brand),model=panelSpec(d).model;
  if(ledId.startsWith('port:')){
   const p=ledId.slice(5);if(!ports(d).includes(p))return;const st=portStat(b,d,p),pl=portLinkLed(fam,model,(st.state??'notconnect') as never,{speed:st.speed,util:st.counters?.util,reason:st.reason});
   const look=lookHint??lookOf(pl),row=pick(d.kind==='server'?NIC:PORT_ROWS[fam],look);if(!row)return;
   const name=portDisplayName(d,p);let live:string|undefined;
-  let ed:{cause?:string;since?:string}|undefined;try{ed=portDetail(b,rt,d.id,p)?.status.errDisabled;}catch{ed=undefined;}
+  let ed:{cause?:string;since?:string}|undefined;try{ed=(detailFn?.(b,rt,d.id,p)??(rt as {portDetail?:(dev:string,port:string)=>{status?:{errDisabled?:ErrDis}}|undefined}|undefined)?.portDetail?.(d.id,p))?.status?.errDisabled;}catch{ed=undefined;}
   const CAUSE:Record<string,string>={'bpduguard':'BPDU guard','psecure-violation':'port security','link-flap':'link flap','udld':'UDLD','gbic-invalid':'an unsupported transceiver','loopback':'loopback detection','storm-control':'storm control','inline-power':'a PoE fault','arp-inspection':'dynamic ARP inspection','dhcp-rate-limit':'DHCP snooping rate limit'};
   if(ed||(st.state as string)==='err-disabled'||/err/.test(String(st.reason??'')))live=`${name} err-disabled${ed?.cause?` by ${CAUSE[ed.cause]??ed.cause}`:st.reason?`: ${st.reason}`:''}${ed?.since?` at ${ed.since}`:''}`;
   else if(st.state==='up')live=`${name} up at ${st.speed>=1000?`${st.speed/1000} Gb/s`:`${st.speed} Mb/s`}${st.counters?.util?` · ${Math.round(st.counters.util)} % busy`:''}`;

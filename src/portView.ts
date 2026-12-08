@@ -41,7 +41,9 @@ export type PortDetail={
  macs:{mac:string;vlan:number;type:string}[];ipv4?:{ip:string;prefix:number}[];ipv6?:{addr:string;len:number}[];
 };
 type RtWithDetail=Omit<NetRuntime,'portDetail'>&{portDetail?:unknown};
-import {portDetailForView,type PortDetail as EnginePortDetail} from './net/portDetail.ts';
+import {portDetail as enginePortDetail,portDetailForView,type PortDetail as EnginePortDetail} from './net/portDetail.ts';
+import {registerLedPortDetail} from './ledMeaning.ts';
+registerLedPortDetail((b,rt,dev,port)=>enginePortDetail(b,rt as never,dev,port)); // v43: LED meanings get the engine's err-disable cause/time without importing the engine
 import {registerOpticPid} from './net/hooks.ts';
 
 // ───────────────────────────── hardware-layer additions

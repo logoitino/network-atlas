@@ -1,6 +1,35 @@
-# Network Atlas v41 · Vendor-correct commands, Check my setup (why it fails + guided fix), clearer 3D cables
+# Network Atlas v43 · Distinct Select/Hand tools, real optics 100G–800G, Troubleshooting Academy, explain every light and message
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v43 (includes v42) — tools, optics, learn from every issue
+
+- **Select vs Hand:**
+  - Select (V): window/crossing box select, group move, a selection bar (align, duplicate, copy/paste, delete), keyboard shortcuts, undo.
+  - Hand (H) or holding Space: pure pan.
+  - Works in 2D, rack, Diagram, the DC floor plan (row moves by tile, with refusals) and 3D (box select, shared selection).
+- **Optics and cables:**
+  - Catalogue (src/opticsCatalog.ts): 75 types from 1G to 1.6T and 230 PNs (Cisco, Arista, Juniper, NVIDIA, HPE, Coherent, Innolight, Eoptolink, generic). Distinct 2D/3D faces (connector, pull-tab colour, WDM bands, OSFP fins, PN) and a module picker.
+  - Vendor coding: errdisable gbic-invalid / xcvr-unsupported / Aruba, with real overrides.
+  - Link rules (src/net/optlink.ts): PMD interop, per-PMD FEC, breakout configuration required (IOS-XE/NX-OS/EOS/Junos/NVUE), cage classes (QSFP112, QSFP-DD800, OSFP-RHS), power class, reach.
+  - Diagnose fixes for these faults.
+  - Breakout fan-outs in 2D and 3D; MPO polarity and gender on the cable card.
+  - GB300 CX8 NICs are flat-top OSFP-RHS; BF3 is QSFP112.
+- **FHRP per vendor:** HSRP on Cisco; VRRP or VARP elsewhere, in the engine, planner and event logs. The dual-ISP lab can use Cisco, Arista, Juniper or Aruba and rebuilds from factory on all four.
+- **Troubleshooting Academy:**
+  - Curated and random incidents (src/net/incident.ts), including intermittent faults.
+  - Socratic coach, hint ladder, scoring, post-incident review with time-to-identify.
+  - Lessons journal, spaced-repetition drills, XP/streaks/badges, mentor voice.
+- **Explain everything:**
+  - Per-vendor message catalogue (src/cli/messages.ts, explainLine).
+  - Explain this on console lines, events, toasts, statuses and checks.
+  - Events view on rt.events (per-vendor syslog).
+  - "This light means…" on every LED (src/ledMeaning.ts), with live reasons; LED colours and blink rates match the tables.
+- **Engine and CLI fixes:**
+  - STP with default priorities treats a port-channel as one port.
+  - planNetwork back under 300 ms.
+  - Junos VSTP, qualified-next-hop, LAG and AOS-CX routing round-trip.
+- **Tests:** 31 browser suites (adds selecttools, dcselect, explain, academy).
 
 ## v41 — vendor-correct commands, why it fails, clearer 3D cables
 

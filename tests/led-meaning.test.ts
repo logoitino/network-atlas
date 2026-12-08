@@ -52,3 +52,20 @@ test('v43 phase 2: PA-3220 8 LEDs, FortiGate STATUS/HA, CW9166 / AP-635 / UniFi 
  assert.match(ledMeaning(b,'pd','led:STATUS','beginner','solid red')!.meaning,/overloaded/);
  const nic=ledMeaning(b,'sv',`port:${ports(sv)[0]}`)!;assert.match(nic.meaning,/server port/);assert.match(ledMeaning(b,'sv',`port:${ports(sv)[0]}`,'beginner','solid amber')!.meaning,/lower speed/);
 });
+
+test('v43 startup smoke: ledMeaning imports cleanly first (no engine / CLI registry cycle) in a fresh process, in either order',async()=>{
+ const {execFileSync}=await import('node:child_process');
+ for(const order of [['./src/ledMeaning.ts','./src/board.ts','./src/cli/common.ts','./src/net/portDetail.ts'],['./src/cli/common.ts','./src/ledMeaning.ts'],['./src/ledMeaning.ts','./src/net/portDetail.ts','./src/anatomy.ts','./src/chassis.ts']]){
+  const code=`for(const m of ${JSON.stringify(order)})await import(m);const L=await import('./src/ledMeaning.ts');if(typeof L.ledMeaning!=='function')throw new Error('no export');console.log('ok')`;
+  const out=execFileSync(process.execPath,['--experimental-strip-types','--no-warnings','--input-type=module','-e',code],{cwd:new URL('..',import.meta.url).pathname,encoding:'utf8'});
+  assert.match(out,/ok/,order.join(' → '));
+ }
+ const src=(await import('node:fs')).readFileSync(new URL('../src/ledMeaning.ts',import.meta.url),'utf8');
+ assert.ok(!/from '\.\/net\//.test(src)&&!/from '\.\/cli\//.test(src),'ledMeaning must not import the engine or the CLI registry statically');
+});
+test('v43: err-disable live reason comes through the registered engine port detail (cause + time)',async()=>{
+ const {registerLedPortDetail}=await import('../src/ledMeaning.ts');
+ const sw=dev('switch','sw','SW1','c9300-48p');const b=board([sw]);
+ registerLedPortDetail((_b,_rt,d,p)=>d==='sw'&&p==='Cu3'?{status:{errDisabled:{cause:'bpduguard',since:'14:02'}}}:undefined);
+ const m=ledMeaning(b,'sw','port:Cu3','beginner','blinking amber')!;assert.match(m.live??'',/err-disabled by BPDU guard at 14:02/);
+});
