@@ -46,7 +46,7 @@ test('howto progress: steps already true at the start are never credited; "Do it
 test('how-to library: every planner scenario has teaching content; cards filter by level, vendor, category and text',()=>{
  assert.deepEqual(HOWTO_META.map(m=>m.id).sort(),[...SCENARIO_IDS].sort());
  for(const m of HOWTO_META){assert.ok(m.faults.length>=2||m.id==='home'||m.faults.length>=1,m.id);assert.ok(m.routing&&m.security,m.id);for(const f of m.faults)assert.ok(f.title&&f.symptom&&f.fix);}
- const cards=howToCards();assert.equal(cards.length,10);
+ const cards=howToCards();assert.equal(cards.length,SCENARIO_IDS.length);
  assert.ok(filterCards(cards,{level:'beginner'}).every(c=>c.level==='beginner'));
  assert.deepEqual(filterCards(cards,{vendor:'Fortinet'}).map(c=>c.id).includes('sdwan-branch'),true);
  assert.ok(filterCards(cards,{category:'Data center'}).every(c=>c.category==='Data center'));
@@ -138,4 +138,13 @@ test('DC guide shows enterprise names next to TIA-942 ones (MDA = MDF, HDA = IDF
  const {board,siteId}=addDcSite(empty(),'DC1');const h=dcHowTo(board,siteId,'expert');const t=h.steps.map(s=>s.title).join(' | ');
  assert.match(t,/MDA \(MDF/);assert.match(t,/HDA \(IDF/);
  const md=h.steps.find(s=>s.id==='dc:mda-hda')!;assert.match(md.check!(board).detail,/MDA \(MDF-1\)/);
+});
+
+test('dual-ISP campus how-to: three failover drills that pass on the built design and fail when the redundancy is gone; honest NAT limit',()=>{
+ const h=buildHowTo('dual-isp-campus','expert'),t=planScenario('dual-isp-campus').board;
+ const drills=h.steps.filter(s=>s.id.startsWith('drill:'));assert.deepEqual(drills.map(s=>s.id),['drill:dsw1','drill:r1','drill:asw1']);
+ assert.ok(drills.every(s=>s.onDemand&&s.target&&s.check!(t).ok),'each drill survives on the configured design');
+ const kill=(n:string)=>({...t,devices:t.devices.map(d=>d.name===n?{...d,power:false}:d)}) as Board;
+ assert.equal(drills[1].check!(kill('R2')).ok,false,'R1 drill fails once R2 is gone too');assert.equal(drills[0].check!(kill('D-SW2')).ok,false,'D-SW1 drill fails without D-SW2');
+ const m=HOWTO_META.find(x=>x.id==='dual-isp-campus')!;assert.ok(m.realGear.some(r=>/Per-egress NAT/.test(r.title)));assert.ok(m.faults.some(f=>/NAT/.test(f.title)));
 });

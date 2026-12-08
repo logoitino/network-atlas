@@ -9,6 +9,7 @@ import {planScenario,scenarioInfo,SCENARIO_IDS,type ScenarioId} from '../planner
 import type {Plan} from '../planner/types.ts';
 import {deviceModelLabel} from '../references.ts';
 import {deviceRole} from '../roles.ts';
+import {reach} from '../exercises/kit.ts';
 import {ports} from '../board.ts';
 import {portDisplayName} from '../portNames.ts';
 import {typeGuideStep,pingReached} from '../ui/guideRunner.ts';
@@ -93,6 +94,16 @@ export const HOWTO_META:HowToMeta[]=[
    {title:'Microbursts drop RDMA',symptom:'Retransmits at low average load.',fix:'ECN marking thresholds; check buffer profile.',layer:2,drill:'microburst'}],
   realGear:[{title:'In-network reduction (SHARP)',why:'Not simulated.',how:['Enable SHARP on the IB fabric manager for the job partition']}],
   verify:['Every GPU NIC link up at 800G','Two spine paths for every leaf','The AI job reaches its bandwidth target']},
+ {id:'dual-isp-campus',level:'intermediate',category:'WAN & sites',vendors:['Cisco','Dell'],minutes:90,
+  routing:'R1 and R2 each have a circuit to both providers and NAT the campus behind their primary circuit; four routed /24 links join them to D-SW1 and D-SW2, which default to their own router and fall back to the other; the user VLANs live on the distribution SVIs.',
+  security:'Only the edge routers face the internet (NAT overload, no inbound translations); the access layer is pure layer 2 with spanning tree blocking the redundant uplinks; management by SSH.',
+  faults:[{title:'HSRP without preempt',symptom:'After D-SW1 comes back, D-SW2 keeps answering for the .1 gateway.',fix:'standby <vlan> preempt on D-SW1 (priority 110).',layer:3},
+   {title:'EtherChannel member mismatch',symptom:'show etherchannel summary shows one port (I) individual or (s) suspended.',fix:'Same speed, mode trunk and allowed VLANs on both members; channel-group 1 mode active on both ends.',layer:2},
+   {title:'Spanning-tree root on an access switch',symptom:'Inter-VLAN traffic hairpins through an access switch; the EtherChannel sits idle.',fix:'spanning-tree vlan 10-40 root primary on D-SW1, secondary on D-SW2.',layer:2,drill:'stp-root-access'},
+   {title:'Failover to the backup provider loses NAT',symptom:'With R1’s primary circuit down, R1 still translates to 1.1.1.2, which the second provider cannot route back.',fix:'Per-egress NAT: a route-map per outside interface (ip nat inside source route-map ISP2 interface … overload), or let HSRP move users to R2.',layer:3}],
+  realGear:[{title:'HSRP interface tracking (standby track)',why:'In this lab HSRP fails over with the switch, not with its uplink: tracking an uplink is configuration only.',how:['track 1 interface GigabitEthernet1/0/48 line-protocol','interface Vlan10','standby 10 track 1 decrement 20']},
+   {title:'Per-egress NAT on each router',why:'NAT is bound to each router’s primary circuit; real designs translate per outside interface so the backup provider works too.',how:['route-map ISP1 permit 10','match ip address NAT','match interface GigabitEthernet0/0/0','ip nat inside source route-map ISP1 interface GigabitEthernet0/0/0 overload','(repeat with ISP2 for the second circuit)']}],
+  verify:['PC1 reaches 8.8.8.8 through NAT','PCs in VLANs 10–40 reach each other through the HSRP gateway .1','The EtherChannel is up with both members bundled','Power off D-SW1: hosts keep their gateway','Power off R1: the campus stays online','Cut A-SW1’s D-SW1 uplink: PC1 stays online through D-SW2']},
  {id:'colo-mmr',level:'expert',category:'Data center',vendors:['Juniper','Palo Alto Networks','Arista'],minutes:90,
   routing:'eBGP to two carriers through meet-me-room cross-connects; local preference makes Carrier 1 primary; your prefix is announced to both.',
   security:'Prefix filters in and out (no route leaks), firewall between the edge and the cage.',
@@ -147,6 +158,8 @@ export function buildHowTo(id:ScenarioId,mode:GuideMode='simple',o:{vendor?:HowT
  const bsteps=start.buildGuide??[],sessions=new Map<string,CliSession>();
  const steps:GuideStep[]=fromBuildSteps(bsteps,`${id}:`).map((s,i)=>typed({...enrich(s,target.board),source:'howto' as const,...(s.extra?{expertOnly:true}:{})},bsteps[i],i,sessions));
 
+ // failover drills (dual-ISP campus): do it on the map, the check proves it on a copy of the board
+ if(id==='dual-isp-campus')steps.push(...dualIspDrills(target.board));
  // SD-WAN on the branch edges the variant actually built: a real, checked step (FortiOS CLI / Meraki dashboard)
  const sd=id==='sdwan-branch'?sdwanSteps(target.board):[];
  const done=new Set(sd.map(x=>x.covers));
@@ -215,4 +228,26 @@ export function typed(g:GuideStep,s:BuildStep|undefined,i:number,sessions:Map<st
    const failed=/ping/i.test(s.cli![0])?!pingReached(all):VERIFY_FAIL.test(all),blocked=/timed out|U\.U|unreachable|blocked/i.test(s.verify??'')||/blocked/i.test(s.title),ok=blocked?failed:!failed;
    return {ok,detail:ok?`Verified${s.verify?` — expected ${s.verify}`:''}.`:`Not working yet: ${all.trim().split('\n').filter(Boolean).slice(-2).join(' · ')||'no output'}`};}};}
  return {...g,apply:(b:Board)=>{try{return typeGuideStep(b,s,i,createNetRuntime(),sessions).board;}catch{return b;}}};
+}
+
+// ------------------------------------------------------------------------------------------------ failover drills
+const named=(b:Board,n:string)=>b.devices.find(d=>d.name===n);
+const pingOk=(b:Board,from:string,ip:string)=>{try{return reach(b,from,ip);}catch{return false;}};
+/** The reference campus's three drills: power off D-SW1, power off R1, cut A-SW1's uplink to D-SW1. Each check applies the
+    failure to a copy of the current board and pings from the hosts that must survive it. */
+export function dualIspDrills(target:Board):GuideStep[]{
+ const D1=named(target,'D-SW1'),R1=named(target,'R1'),A1=named(target,'A-SW1'),PC1=named(target,'PC1'),PC4=named(target,'PC4');if(!D1||!R1||!A1||!PC1)return [];
+ const off=(id:string)=>(b:Board):Board=>({...b,devices:b.devices.map(d=>d.id===id?{...d,power:false}:d)});
+ const cut=(a:string,z:string)=>(b:Board):Board=>({...b,cables:b.cables.filter(c=>!((c.a.device===a&&c.b.device===z)||(c.a.device===z&&c.b.device===a)))});
+ const probe=(fail:(b:Board)=>Board,label:string)=>(b:Board)=>{const t=fail(b);const pcs=[PC1,PC4].filter((x):x is Device=>!!x);const bad=pcs.filter(p=>!pingOk(t,p.id,'8.8.8.8'));
+  return bad.length?{ok:false,detail:`With ${label}: ${bad.map(p=>p.name).join(', ')} cannot reach 8.8.8.8 — check HSRP, the second default route and the EtherChannel`}:{ok:true,detail:`With ${label}, ${pcs.map(p=>p.name).join(' and ')} still reach the internet.`};};
+ const mk2=(id:string,title:string,why:string,ui:string[],t:GuideTarget,fail:(b:Board)=>Board,label:string):GuideStep=>({id:`drill:${id}`,phase:'failover',title,why,source:'howto',onDemand:true,do:{ui},target:t,check:probe(fail,label),expect:'Replies from 8.8.8.8 continue (one or two lost while HSRP / STP converge)'});
+ return [
+  mk2('dsw1','Drill: power off D-SW1 — hosts keep their gateway','D-SW1 is the HSRP active router (priority 110); when it dies D-SW2 takes over the .1 virtual gateway and the EtherChannel and access uplinks to D-SW2 carry the traffic.',
+   [`Start a continuous ping from PC1: ping -t 8.8.8.8`,`Select D-SW1 → Physical → power off`,'Watch: one or two timeouts, then replies resume (D-SW2 is now HSRP active: show standby brief)','Power D-SW1 back on: with preempt it takes the gateway back'],{kind:'device',deviceId:D1.id},off(D1.id),'D-SW1 powered off'),
+  mk2('r1','Drill: power off R1 — the campus stays online through R2','The distribution switches have a second default route through R2, and R2 NATs the campus behind its own circuit.',
+   [`Keep the ping from PC1 running`,`Select R1 → Physical → power off`,'Watch replies resume via R2 (show ip route 0.0.0.0 on D-SW1 shows the backup route)','Power R1 back on'],{kind:'device',deviceId:R1.id},off(R1.id),'R1 powered off'),
+  mk2('asw1','Drill: cut A-SW1’s uplink to D-SW1 — spanning tree unblocks the other uplink','A-SW1 is dual-homed: spanning tree blocks one uplink to stop a loop and opens it when the forwarding uplink fails.',
+   [`Keep the ping from PC1 running`,`Unplug the cable between A-SW1 and D-SW1 (select it → Delete, or pull it on the faceplate)`,'Watch: show spanning-tree on A-SW1 moves the other uplink to forwarding','Plug the cable back in'],{kind:'device',deviceId:A1.id},cut(A1.id,D1.id),'A-SW1’s D-SW1 uplink cut'),
+ ];
 }
