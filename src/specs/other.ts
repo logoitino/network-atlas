@@ -47,7 +47,7 @@ export const OTHER_SPECS:Record<string,DeviceSpec>={
  'cch-01u':{vendor:'Corning',model:'Closet Connector Housing CCH-01U',family:'LANscape CCH',rackUnits:1,ports:[g(24,'LC',[],{role:'2 × CCH panels, 12 LC duplex adapters each (example load)'})],
   notes:['Passive fiber housing: no power, no switching.'],source:{title:'Corning CCH Closet Connector Housing',url:'https://www.corning.com/'},confidence:'approx'},
  // ── Meta / OCP ──
- 'wedge100s-32x':{vendor:'Meta (OCP)',model:'Wedge 100S-32X',family:'Wedge',osFamily:'FBOSS',licenceTiers:META_LIC,rackUnits:1,psu:{slots:2,options:[{watts:650,type:'AC'}],redundancy:'1+1'},fans:{trays:4,hotSwap:true},
+ 'wedge100s-32x':{vendor:'Meta (OCP)',model:'Wedge 100S-32X',family:'Wedge',osFamily:'FBOSS',licenceTiers:META_LIC,rackUnits:1,psu:{slots:2,options:[{watts:650,type:'AC'}],redundancy:'1+1'},fans:{trays:5,hotSwap:true},
   ports:FB(32,'QSFP28',[40,100]),switchingCapacityGbps:6400,features:FS_FBOSS,notes:['Broadcom Tomahawk; 32 × 100G (3.2 Tb/s full duplex).'],source:{title:'Wedge 100: More open and versatile than ever (Meta Engineering)',url:'https://engineering.fb.com/2016/10/18/data-center-engineering/wedge-100-more-open-and-versatile-than-ever/'},confidence:'approx'},
  'wedge400':{vendor:'Meta (OCP)',model:'Wedge 400',family:'Wedge',osFamily:'FBOSS',licenceTiers:META_LIC,rackUnits:2,psu:{slots:2,options:[{watts:1500,type:'AC'}],redundancy:'1+1'},fans:{trays:4,hotSwap:true},
   ports:[g(32,'QSFP56',[50,100,200],{role:'downlink'}),g(16,'QSFP-DD',[100,200,400],{role:'uplink'})],switchingCapacityGbps:25600,features:FS_FBOSS,notes:['Tomahawk 3 (Wedge 400) / Jericho2-class (400C) — 12.8 Tb/s.'],

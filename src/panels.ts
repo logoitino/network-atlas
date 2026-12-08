@@ -109,6 +109,7 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  }
  const W=s.w,H=s.h,ear=s.rackStandard==='orv3'?4:12,prof=powerProfile(d),flow=((d as {airflow?:string}).airflow??'front-to-back');
  if(side==='front'){
+  if(d.kind==='server'&&(d.modelKey??'r760')==='r760')return r760Front(base,W,H,ear);
   // Rear-I/O servers: drive bays behind a bezel, control panels at the ears.
   const cols=s.u>1?8:10,rows=s.u>1?2:1,bw=(W-2*ear-30)/cols,bh=(H-14)/rows,extras:Extra[]=[]; // bottom 10 units stay clear for the model label
   for(let r=0;r<rows;r++)for(let i=0;i<cols;i++)extras.push({kind:'module',x:-W/2+ear+15+i*bw,y:-H/2+4+r*bh,w:bw-1.5,h:bh-1.5,fill:'#1a1d20',text:`${r*cols+i}`});
@@ -187,6 +188,19 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  if(s.fans!==0)extras.push({kind:'text',x:-26,y:Math.min(H/2-8,sy+19),w:50,h:7,text:flow==='back-to-front'?'⊗ AIR B→F':'⊙ AIR F→B',label:flow==='back-to-front'?'Airflow: intake at the rear (back-to-front)':'Airflow: exhaust at the rear (front-to-back)'});
  if(!extras.length)extras.push({kind:'text',x:-W/4,y:-6,w:W/2,h:12,text:jacks.length?'Rear · power input only':'Rear · no ports'});
  return {...base,view:'Rear · power & cooling',jacks,extras,note:`Rear: ${prof.feed==='busbar'?'48 V busbar connection':`${prof.psuCount} × ${prof.psuW} W PSUs`}${fans?`, ${fans} fan trays`:''}. ⊙ = air leaves toward you, ⊗ = air enters. ${prof.illustrative?'Power figures are typical, illustrative.':''}`.trim()};
+}
+/** PowerEdge R760 front (Dell R760 Technical Guide "Front view", 24 × 2.5-inch configuration; front ports USB 2.0, VGA and iDRAC
+    Direct micro-AB USB): left control panel = status LEDs + system health / System ID button; 24 vertical 2.5-inch bays; right
+    control panel = power button, USB 2.0, iDRAC Direct (micro-AB) with its status LED, VGA. */
+function r760Front(base:PanelSpec,W:number,H:number,ear:number):PanelSpec{
+ const extras:Extra[]=[],x0=-W/2+ear+8,bw=(W-2*ear-16)/24;
+ for(let i=0;i<24;i++)extras.push({kind:'module',x:x0+i*bw,y:-H/2+4,w:bw-1.2,h:H-14,fill:'#1a1d20',text:`${i}`,label:`Drive bay ${i} (2.5-inch SAS/SATA/NVMe)`});
+ const eL=-W/2+2,eR=W/2-ear+1;
+ extras.push({kind:'led',x:eL+3,y:-H/2+38,w:3,h:3,fill:'#5c97db',label:'System health / ID'},...['Drive','Temperature','Electrical','Memory','PCIe'].map((n,i):Extra=>({kind:'led',x:eL+3,y:-H/2+5+i*5,w:3,h:3,fill:'#3fd27c',label:`${n} status indicator`})),
+  {kind:'button',x:eL+2,y:-H/2+31,w:6,h:6,fill:'#5c97db',label:'System health and System ID indicator / button'},
+  {kind:'button',x:eR+2,y:-H/2+5,w:6,h:6,fill:'#c9d1d6',label:'Power button (LED ring)'},{kind:'led',x:eR+3,y:-H/2+38,w:3,h:3,fill:'#3fd27c',label:'iDRAC Direct LED'});
+ const jacks:Jack[]=[{x:eR+2,y:-H/2+14,w:6,h:3,type:'usb',conn:'USB',label:'Front USB 2.0'},{x:eR+2,y:-H/2+20,w:5,h:3,type:'usb',conn:'USB',label:'iDRAC Direct (micro-AB USB)'},{x:eR+2,y:-H/2+26,w:6,h:10,type:'blank',conn:'USB',label:'Front VGA',legend:'VGA'}];
+ return {...base,view:'Front · drive bays',jacks,extras,legend:['DRV','TEMP','ELEC','MEM','PCIE','ID','iDRAC'],note:'Front (Dell R760 Technical Guide): 24 × 2.5-inch hot-swap drive bays (example configuration; 8/16 × 2.5-inch, 12 × 3.5-inch and E3.S fronts exist); left control panel: status LEDs and the system health / System ID button; right control panel: power button, USB 2.0, iDRAC Direct (micro-AB USB) and VGA. Network ports are on the rear I/O face.'};
 }
 /** Front-panel buttons the real gear has (Cisco MODE, recessed RESET on Meta/OCP switches and firewalls). */
 /** Beacon/locator/ID legends (any vendor naming). */
@@ -415,28 +429,39 @@ function baseSpec(d:D):PanelSpec{
     {x:-96,y:4,w:10,h:8,type:'rj45',conn:'management',label:'iDRAC dedicated',slot:'Cu1'},
     {x:-78,y:4,w:10,h:8,type:'rj45',conn:'RJ45',label:'LOM port 1',slot:'Cu2'},{x:-65,y:4,w:10,h:8,type:'rj45',conn:'RJ45',label:'LOM port 2'},
     {x:-30,y:4.5,w:12,h:7,type:'sfp',conn:'SFP28',label:'OCP NIC port 1 (SFP28)',slot:'Fo1'},{x:-15,y:4.5,w:12,h:7,type:'sfp',conn:'SFP28',label:'OCP NIC port 2 (SFP28)'},
-    {x:10,y:5,w:8,h:5,type:'usb',conn:'USB',label:'USB'},{x:22,y:4,w:14,h:7,type:'blank',conn:'USB',label:'VGA'},
+    {x:10,y:5,w:8,h:5,type:'usb',conn:'USB',label:'USB 3.0'},{x:22,y:4,w:14,h:7,type:'blank',conn:'USB',label:'VGA'},{x:40,y:5,w:8,h:5,type:'usb',conn:'USB',label:'USB 2.0'},
    ];
-   const extras:Extra[]=[{kind:'psu',x:-166,y:-18,w:44,h:36,fill:'#8d969c',text:'PSU 1'},{kind:'psu',x:122,y:-18,w:44,h:36,fill:'#8d969c',text:'PSU 2'},{kind:'module',x:-38,y:1,w:44,h:14,fill:'#3d4349',text:''}];
+   // Rear per Dell R660 ISM "Rear view of the system": BOSS-N1 (1), PSU 1 (2), risers (3/5), System ID button (4), PSU 2 (6),
+   // VGA (7), USB 2.0 (8), USB 3.0 (9), iDRAC9 (10), OCP NIC (11), LOM NIC ports (12).
+   const extras:Extra[]=[{kind:'psu',x:-166,y:-18,w:44,h:36,fill:'#8d969c',text:'PSU 1'},{kind:'psu',x:122,y:-18,w:44,h:36,fill:'#8d969c',text:'PSU 2'},{kind:'module',x:-38,y:1,w:44,h:14,fill:'#3d4349',text:'',label:'OCP 3.0 NIC slot'},
+    {kind:'module',x:-120,y:1,w:20,h:15,fill:'#2b3034',text:'BOSS',label:'BOSS-N1 boot module (2 × M.2 NVMe, hot-plug)'},{kind:'button',x:56,y:5,w:5,h:5,fill:'#5c97db',label:'System ID button (rear)'}];
    for(let i=0;i<3;i++)extras.push({kind:'module',x:-110+i*60,y:-18,w:54,h:15,fill:'#2b3034',text:`Slot ${i+1}`});
-   return rack({u:1,body:'#33383d',bezel:'#50575d',ink:'#e9eef0',brand:'Dell',model:'PowerEdge R660 · rear',view:'Rear I/O',jacks,extras});
+   return rack({u:1,body:'#33383d',bezel:'#50575d',ink:'#e9eef0',brand:'Dell',model:'PowerEdge R660 · rear',view:'Rear I/O',jacks,extras,note:'Rear (Dell R660 ISM): BOSS-N1, PSU 1 / PSU 2, three low-profile PCIe slots, VGA, USB 2.0 + USB 3.0, iDRAC9, System ID button, OCP 3.0 NIC and LOM ports. Card population is an example build.'});
   }
   case 'dl380-g11':{
    const jacks:Jack[]=[
     {x:-100,y:22,w:10,h:8,type:'rj45',conn:'management',label:'iLO dedicated',slot:'Cu1'},
     ...[1,2,3,4].map((i):Jack=>({x:-80+(i-1)*12,y:22,w:10,h:8,type:'rj45',conn:'RJ45',label:`OCP 1GbE BASE-T port ${i} (example)`,slot:i===1?'Cu2':undefined})),
     {x:-6,y:22.5,w:12,h:7,type:'sfp',conn:'SFP28',label:'PCIe 10/25GbE SFP28 port 1 (example)',slot:'Fo1'},{x:9,y:22.5,w:12,h:7,type:'sfp',conn:'SFP28',label:'PCIe 10/25GbE SFP28 port 2 (example)'},
-    {x:34,y:23,w:8,h:5,type:'usb',conn:'USB',label:'USB'},{x:46,y:22,w:14,h:7,type:'blank',conn:'USB',label:'VGA'},
+    {x:34,y:23,w:8,h:5,type:'usb',conn:'USB',label:'USB 3.0 (1)'},{x:46,y:22,w:14,h:7,type:'blank',conn:'USB',label:'VGA'},
+    {x:34,y:32,w:8,h:5,type:'usb',conn:'USB',label:'USB 3.0 (2)'},{x:46,y:32,w:14,h:7,type:'blank',conn:'USB',label:'Serial port (optional)',legend:'SER'},
    ];
-   const extras:Extra[]=[{kind:'psu',x:110,y:-40,w:56,h:38,fill:'#a2abb1',text:'PSU 1'},{kind:'psu',x:110,y:2,w:56,h:38,fill:'#a2abb1',text:'PSU 2'},{kind:'module',x:-88,y:18,w:50,h:16,fill:'#3d4349',text:''}];
-   for(let i=0;i<6;i++)extras.push({kind:'module',x:-160+(i%3)*88,y:i<3?-40:-14,w:82,h:22,fill:'#4a5257',text:`PCIe slot ${i+1}`});
-   return rack({u:2,body:'#5d666c',bezel:'#7d868c',ink:'#f2f5f6',brand:'HPE',model:'ProLiant DL380 Gen11 · rear',view:'Rear I/O',jacks,extras,note:'Card population is an example build.'});
+   // Rear per HPE DL380 Gen11 QuickSpecs "Rear View – Standard": primary riser slots 1–3, secondary 4–6, tertiary 7–8, two OCP 3.0
+   // slots, 2 × USB 3.0, VGA, optional serial, iLO, UID LED, optional NS204i-u boot device, PSU 1 and 2.
+   const extras:Extra[]=[{kind:'psu',x:110,y:-40,w:56,h:38,fill:'#a2abb1',text:'PSU 1'},{kind:'psu',x:110,y:2,w:56,h:38,fill:'#a2abb1',text:'PSU 2'},
+    {kind:'module',x:-86,y:17,w:56,h:18,fill:'#3d4349',text:'',label:'OCP 3.0 slot 1 (example 4 × 1GbE BASE-T)'},{kind:'module',x:64,y:17,w:40,h:18,fill:'#3d4349',text:'OCP 2',label:'OCP 3.0 slot 2 (empty)'},
+    {kind:'led',x:-160,y:21,w:3,h:3,fill:'#3b82f6',label:'UID'},{kind:'button',x:-153,y:20,w:5,h:5,fill:'#c9d1d6',label:'UID button'},{kind:'module',x:-160,y:30,w:44,h:10,fill:'#2b3034',text:'NS204i-u',label:'NS204i-u boot device (optional, 2 × M.2 RAID 1)'}];
+   const riser=(n:number,x:number,slots:number[])=>slots.forEach((s,k)=>extras.push({kind:'module',x,y:-40+k*(slots.length===3?17:25.5),w:82,h:slots.length===3?15:23,fill:'#4a5257',text:`PCIe slot ${s}`,label:`${['Primary','Secondary','Tertiary'][n]} riser · PCIe slot ${s}`}));
+   riser(0,-160,[1,2,3]);riser(1,-72,[4,5,6]);riser(2,16,[7,8]);
+   return rack({u:2,body:'#5d666c',bezel:'#7d868c',ink:'#f2f5f6',brand:'HPE',model:'ProLiant DL380 Gen11 · rear',view:'Rear I/O',jacks,extras,note:'Rear (HPE QuickSpecs): 8 PCIe slots on three risers (primary 1–3, secondary 4–6, tertiary 7–8), two OCP 3.0 slots, 2 × USB 3.0, VGA, optional serial, iLO, UID LED, optional NS204i-u boot device, PSU 1/2. Card population is an example build; PSU position approximated.'});
   }
   case 'optiplex-7010t':
    return {w:96,h:190,u:0,shape:'tower',body:'#2c3135',bezel:'#4a5257',ink:'#e9eef0',brand:'Dell',model:'OptiPlex 7010 Tower · rear',view:'Rear I/O',jacks:[
     {x:-12,y:-28,w:12,h:10,type:'rj45',conn:'RJ45',label:'NIC1 · Integrated RJ-45 Ethernet',slot:'Cu1'},
     {x:-30,y:-48,w:9,h:5,type:'usb',conn:'USB',label:'USB 3.2 Gen 1 (1)'},{x:-18,y:-48,w:9,h:5,type:'usb',conn:'USB',label:'USB 3.2 Gen 1 (2)'},{x:4,y:-48,w:16,h:7,type:'blank',conn:'USB',label:'DisplayPort'},
-   ],extras:[{kind:'psu',x:-38,y:-88,w:76,h:30,fill:'#8d969c',text:'PSU'},{kind:'module',x:-38,y:0,w:76,h:70,fill:'#22272b',text:'Expansion slots'},{kind:'led',x:30,y:-48,w:4,h:4,fill:'#3fd27c'}]};
+    {x:4,y:-38,w:16,h:7,type:'blank',conn:'USB',label:'HDMI 1.4b',legend:'HDMI'},{x:-30,y:-40,w:9,h:5,type:'usb',conn:'USB',label:'USB 2.0 (Smart Power On) (1)'},{x:-18,y:-40,w:9,h:5,type:'usb',conn:'USB',label:'USB 2.0 (Smart Power On) (2)'},
+   ],extras:[{kind:'psu',x:-38,y:-88,w:76,h:30,fill:'#8d969c',text:'PSU'},{kind:'module',x:-38,y:0,w:76,h:70,fill:'#22272b',text:'3 × expansion slots',label:'Expansion card slots (3); optional video module (DP / HDMI 2.1 / VGA) and serial port not fitted'},{kind:'led',x:30,y:-48,w:4,h:4,fill:'#3fd27c'}],
+    note:'Rear (Dell OptiPlex Tower 7010 owner\'s manual "Back"): RJ-45 GbE, DisplayPort 1.4a, HDMI 1.4b, 2 × USB 3.2 Gen 1, 2 × USB 2.0 with Smart Power On, PSU, 3 expansion slots. Optional serial / video module not drawn.'};
   case 'cw9166i':
    return {w:150,h:150,u:0,shape:'ap',body:'#f4f6f7',bezel:'#c8d0d4',ink:'#1f2a2f',brand:'Cisco',model:'Catalyst CW9166I',view:'Ceiling AP',jacks:[{x:-6,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'GigabitEthernet0 · mGig Ethernet (PoE in)',slot:'Cu1'},{x:-30,y:62,w:9,h:7,type:'rj45',conn:'management',label:'Console port (service)'},{x:18,y:63,w:10,h:6,type:'blank',conn:'management',label:'DC power input (optional; PoE normally)'}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#3fd27c'}],note:'PoE power is assumed on; Wi-Fi radios are not simulated.'};
   case 'ap-635':
@@ -468,18 +493,24 @@ function baseSpec(d:D):PanelSpec{
   return rack({u:1,body:'#1d2024',bezel:'#3d4248',ink:'#e9eef0',brand:'Cisco',model:'Secure Firewall 1140',view:'Front',jacks,extras:[{kind:'vent',x:-150,y:-12,w:90,h:24},...leds(120)]});
  }
  if(d.kind==='server'){
-  // PowerEdge R760 rear I/O (network ports live on the back): PSUs at both ends, iDRAC, LOM, OCP 3.0.
+  // PowerEdge R760 rear (Dell R760 ISM "Rear view of the system", Figure 1), seen from the rear. Top row: riser 1 (slots 1–2), BOSS
+  // module, riser 2 (slots 3, 6), riser 3 (slots 4–5), VGA, riser 4 (slots 7–8). Bottom row: PSU 1, LOM NIC ports, OCP 3.0 NIC,
+  // System ID button, iDRAC9, USB 3.0, USB 2.0, PSU 2. Jack order (iDRAC, LOM 1/2, OCP 1/2) keeps the established slot ids.
   const jacks:Jack[]=[
-   {x:-104,y:16,w:10,h:8,type:'rj45',conn:'management',label:'iDRAC dedicated',slot:'Cu1'},
-   {x:-84,y:16,w:10,h:8,type:'rj45',conn:'RJ45',label:'LOM port 1',slot:'Cu2'},
-   {x:-71,y:16,w:10,h:8,type:'rj45',conn:'RJ45',label:'LOM port 2'},
-   {x:-38,y:17,w:12,h:7,type:'sfp',conn:'SFP28',label:'OCP NIC port 1 (SFP28)',slot:'Fo1'},
-   {x:-23,y:17,w:12,h:7,type:'sfp',conn:'SFP28',label:'OCP NIC port 2 (SFP28)'},
-   {x:4,y:17,w:8,h:5,type:'usb',conn:'USB',label:'USB'},{x:16,y:17,w:8,h:5,type:'usb',conn:'USB',label:'USB 2'},{x:30,y:16,w:14,h:7,type:'blank',conn:'USB',label:'VGA'},
+   {x:-2,y:16,w:10,h:8,type:'rj45',conn:'management',label:'iDRAC dedicated',slot:'Cu1'},
+   {x:-104,y:16,w:10,h:8,type:'rj45',conn:'RJ45',label:'LOM port 1',slot:'Cu2'},
+   {x:-91,y:16,w:10,h:8,type:'rj45',conn:'RJ45',label:'LOM port 2'},
+   {x:-66,y:17,w:12,h:7,type:'sfp',conn:'SFP28',label:'OCP NIC port 1 (SFP28)',slot:'Fo1'},
+   {x:-51,y:17,w:12,h:7,type:'sfp',conn:'SFP28',label:'OCP NIC port 2 (SFP28)'},
+   {x:14,y:17,w:8,h:5,type:'usb',conn:'USB',label:'USB 3.0'},{x:26,y:17,w:8,h:5,type:'usb',conn:'USB',label:'USB 2.0'},{x:56,y:-26,w:14,h:7,type:'blank',conn:'USB',label:'VGA'},
   ];
-  const extras:Extra[]=[{kind:'psu',x:-166,y:-38,w:44,h:76,fill:'#8d969c',text:'PSU 1'},{kind:'psu',x:122,y:-38,w:44,h:76,fill:'#8d969c',text:'PSU 2'},{kind:'module',x:-48,y:10,w:48,h:20,fill:'#3d4349',text:'OCP 3.0'}];
-  for(let i=0;i<6;i++)extras.push({kind:'module',x:-112+i*38,y:-34,w:33,h:38,fill:'#2b3034',text:`Slot ${i+1}`});
-  return rack({u:2,body:'#33383d',bezel:'#50575d',ink:'#e9eef0',brand:'Dell',model:'PowerEdge R760 · rear',view:'Rear I/O',jacks,extras});
+  const extras:Extra[]=[{kind:'psu',x:-166,y:2,w:56,h:38,fill:'#8d969c',text:'PSU 1',label:'PSU 1 (primary)'},{kind:'psu',x:110,y:2,w:56,h:38,fill:'#8d969c',text:'PSU 2',label:'PSU 2 (secondary)'},
+   {kind:'module',x:-72,y:10,w:50,h:22,fill:'#3d4349',text:'OCP 3.0',label:'OCP 3.0 NIC card (optional)'},{kind:'button',x:-14,y:17,w:5,h:5,fill:'#5c97db',label:'System ID button (rear)'},
+   {kind:'module',x:-110,y:-40,w:16,h:38,fill:'#2b3034',text:'BOSS',label:'BOSS-N1 boot module (rear)'}];
+  const slot=(s:number,riser:number,x:number)=>extras.push({kind:'module',x,y:-40,w:24,h:38,fill:'#2b3034',text:`Slot ${s}`,label:`Riser ${riser} · PCIe slot ${s}`});
+  slot(1,1,-166);slot(2,1,-138);slot(3,2,-88);slot(6,2,-60);slot(4,3,-28);slot(5,3,0);slot(7,4,110);slot(8,4,138);
+  return rack({u:2,body:'#33383d',bezel:'#50575d',ink:'#e9eef0',brand:'Dell',model:'PowerEdge R760 · rear',view:'Rear I/O',jacks,extras,
+   note:'Rear (Dell R760 ISM): 8 PCIe slots on four risers (1: slots 1–2, 2: 3 and 6, 3: 4–5, 4: 7–8), BOSS-N1, VGA, PSU 1 / PSU 2, USB 2.0 + USB 3.0, iDRAC9, System ID button, OCP 3.0 NIC and LOM ports. Card population is an example build.'});
  }
  if(d.kind==='patch'){
   const jacks:Jack[]=[];
@@ -617,14 +648,16 @@ function metaSpec(m:string|undefined):PanelSpec|undefined{
  switch(m){
   case 'wedge100s-32x':{
    const jacks=[...mgmt(-160,-19),...grid(32,{x0:-134,y0:-15,pitch:18.4,rowGap:16,w:16,h:12,conn:'QSFP28',name:p=>fb(1,p),slots:s4(1,29)})];
-   return rack({u:1,...META_DARK,body:'#1e2226',brand:'Meta · OCP',model:'Wedge 100S-32X · 32 × 100G QSFP28',view:'Front',jacks,extras:ledCol(-147,-15,4),fans:4,
-    note:'RSW/TOR. Ports 1–4 are drawn as server downlinks and 29–32 as fabric uplinks (one per plane); production port maps are not public.'});
+   return rack({u:1,...META_DARK,body:'#1e2226',brand:'Meta · OCP',model:'Wedge 100S-32X · 32 × 100G QSFP28',view:'Front',jacks,extras:[{kind:'led',x:-147,y:-15,w:3,h:3,fill:'#3fd27c',label:'Power'},{kind:'led',x:-147,y:-9,w:3,h:3,fill:'#3fd27c',label:'Heartbeat'}],fans:5,
+    note:'RSW/TOR. System LEDs: Power and Heartbeat; 4+1 redundant hot-swap fan modules (each with its own status LED) and 2 hot-swap PSUs at the power side (Edgecore Wedge 100-32X datasheet, same mechanicals). Ports 1–4 are drawn as server downlinks and 29–32 as fabric uplinks (one per plane); production port maps are not public.'});
   }
   case 'wedge400':{
-   const jacks=[...mgmt(-161,-32),...grid(32,{x0:-136,y0:-20,pitch:12.4,rowGap:21,w:11,h:15,conn:'QSFP56',name:p=>fb(1,p),slots:{1:'Fo1',2:'Fo2',3:'Fo3',4:'Fo4'}}),
-    ...grid(16,{x0:70,y0:-21,pitch:11.3,rowGap:22,w:10.4,h:17,conn:'QSFP-DD',name:p=>fb(1,p),first:33,slots:{33:'Fo5',34:'Fo6',35:'Fo7',36:'Fo8'}})];
-   return rack({u:2,...META_DARK,body:'#1c2024',brand:'Meta · OCP',model:'Wedge 400 · 32 × 200G QSFP56 + 16 × 400G QSFP-DD',view:'Front',jacks,extras:[...ledCol(-147,-32,4,7),{kind:'text',x:-130,y:24,w:80,h:12,text:'WEDGE 400'},{kind:'text',x:70,y:24,w:90,h:12,text:'400G QSFP-DD UPLINKS'}],fans:4,
-    note:'RSW. QSFP56 downlinks (left) and QSFP-DD uplinks (right) per the OCP Wedge 400/400C spec (16 × QSFP-DD + 32 × QSFP56); FBOSS port numbering here is illustrative.'});
+   const jacks:Jack[]=[...mgmt(-161,-32),...grid(32,{x0:-136,y0:-20,pitch:12.4,rowGap:21,w:11,h:15,conn:'QSFP56',name:p=>fb(1,p),slots:{1:'Fo1',2:'Fo2',3:'Fo3',4:'Fo4'}}),
+    ...grid(16,{x0:70,y0:-21,pitch:11.3,rowGap:22,w:10.4,h:17,conn:'QSFP-DD',name:p=>fb(1,p),first:33,slots:{33:'Fo5',34:'Fo6',35:'Fo7',36:'Fo8'}}),
+    // Rackmon (OCP Wedge 400C spec): 3 × RJ-45 RS-485 to the rack power shelves/BBUs and 1 × RJ-45 GPIO, under the BMC ports.
+    ...[1,2,3].map((n,i):Jack=>({x:i%2?-152:-164,y:i<2?4:16,w:10,h:9,type:'rj45',conn:'management',label:`Rackmon RS-485 ${n} (RJ-45, rack power monitoring)`,legend:`485-${n}`})),{x:-152,y:16,w:10,h:9,type:'rj45',conn:'management',label:'Rackmon GPIO (RJ-45)',legend:'GPIO'}];
+   return rack({u:2,...META_DARK,body:'#1c2024',brand:'Meta · OCP',model:'Wedge 400 · 32 × 200G QSFP56 + 16 × 400G QSFP-DD',view:'Front',jacks,extras:[...ledCol(-147,-32,4,7),{kind:'text',x:-164,y:28,w:26,h:6,text:'RACKMON'},{kind:'text',x:-130,y:24,w:80,h:12,text:'WEDGE 400'},{kind:'text',x:70,y:24,w:90,h:12,text:'400G QSFP-DD UPLINKS'}],fans:4,
+    note:'RSW. QSFP56 downlinks (left) and QSFP-DD uplinks (right) per the OCP Wedge 400/400C spec (16 × QSFP-DD + 32 × QSFP56); BMC console, OOB GE and USB, plus Rackmon (3 × RS-485 + 1 × GPIO, RJ-45). FBOSS port numbering and Rackmon jack placement are illustrative.'});
   }
   case 'minipack':return minipackSpec(1);
   case 'minipack2':return minipackSpec(2);
@@ -635,10 +668,11 @@ function metaSpec(m:string|undefined):PanelSpec|undefined{
     const slots:MetaSlots|undefined=lc===1?{1:'Fo1',2:'Fo2',3:'Fo3',4:'Fo4'}:lc===8?{1:'Fo5',2:'Fo6',3:'Fo7',4:'Fo8'}:undefined;
     for(let p=1;p<=16;p++)jacks.push({x:-138+(p-1)*18.6,y:y+13,w:15,h:12,type:'qsfp',conn:'QSFP28',label:fb(lc,p),slot:slots?.[p]});
    }
-   extras.push({kind:'module',x:-160,y:152,w:320,h:20,fill:'#1b1f23',text:''},...ledRow(-100,160,4,16),{kind:'text',x:20,y:155,w:110,h:14,text:'BACKPACK'});
+   extras.push({kind:'module',x:-160,y:152,w:266,h:20,fill:'#1b1f23',text:'',label:'System control module (SCM · FBOSS microserver)'},...ledRow(-100,160,4,16),{kind:'text',x:20,y:155,w:80,h:14,text:'BACKPACK'},
+    {kind:'module',x:110,y:154,w:48,h:16,fill:'#2a3036',text:'CMM',label:'Chassis management module (CMM · chassis BMC: fans, PSUs, card power)'});
    jacks.push(...mgmt(-154,156,false,'SCM '));
    return rack({u:8,...META_DARK,brand:'Meta · OCP',model:'Backpack · 8 line cards × 16 × 100G QSFP28',view:'Front',jacks,extras,fans:4,
-    note:'Second-generation modular fabric switch (2016): 8 line cards and 4 fabric cards (rear, not drawn). Card orientation and management placement are simplified.'});
+    note:'Second-generation modular fabric switch (2016): 8 line cards and 4 fabric cards (rear, not drawn), a system control module (SCM, the FBOSS microserver, with its management ports) and a separate chassis management module (CMM) per the Meta engineering post. Card orientation and management placement are simplified.'});
   }
   case 'arista-7368x4':{
    const jacks:Jack[]=[],extras:Extra[]=[];
@@ -962,15 +996,18 @@ function aiSpec(m:string|undefined):PanelSpec|undefined{
  switch(m){
   case 'gb300-compute-tray':{
    const jacks:Jack[]=[],extras:Extra[]=[];
-   for(let i=0;i<4;i++)jacks.push({x:30+i*30,y:-8,w:24,h:15,type:'qsfp',conn:'OSFP',label:`CX8 ${i+1} · ConnectX-8 SuperNIC 800G OSFP (backend scale-out, GPU ${i+1})`,legend:`CX${i+1}`});
+   // Two ConnectX-8 IO boards, each carrying two 800G OSFP cages (one per GPU) — HPE GB300 NVL72 QuickSpecs.
+   for(let b=0;b<2;b++)extras.push({kind:'module',x:26+b*66,y:-12,w:58,h:23,fill:'#2a3138',text:'',label:`ConnectX-8 IO board ${b+1} (2 × 800G OSFP · GPU ${2*b+1}–${2*b+2})`});
+   for(let i=0;i<4;i++)jacks.push({x:30+Math.floor(i/2)*66+(i%2)*26,y:-8,w:24,h:15,type:'qsfp',conn:'OSFP',label:`CX8 ${i+1} · ConnectX-8 SuperNIC 800G OSFP (IO board ${Math.floor(i/2)+1}, backend scale-out, GPU ${i+1})`,legend:`CX${i+1}`});
    for(let i=0;i<2;i++)jacks.push({x:-40+i*24,y:-7,w:20,h:13,type:'qsfp',conn:'QSFP56',label:`DPU p${i} · BlueField-3 200G (frontend; QSFP112 modelled as 200G QSFP56-class)`,legend:`DPU${i}`});
-   jacks.push({x:-62,y:-6,w:11,h:9,type:'rj45',conn:'management',label:'BMC · 1GbE OOB management (RJ-45)'},{x:-74,y:-4,w:8,h:5,type:'usb',conn:'USB',label:'USB · service console'});
+   // Front I/O (HPE QuickSpecs FIO): RJ-45 1GbE BMC, USB 3.0, USB 2.0 (UART), Mini DisplayPort.
+   jacks.push({x:-62,y:-6,w:11,h:9,type:'rj45',conn:'management',label:'BMC · 1GbE OOB management (RJ-45)'},{x:-74,y:-8,w:8,h:5,type:'usb',conn:'USB',label:'USB 2.0 · UART service console'},{x:-74,y:0,w:8,h:5,type:'usb',conn:'USB',label:'USB 3.0'},{x:-76,y:9,w:7,h:4,type:'blank',conn:'USB',label:'Mini DisplayPort (local video)',legend:'mDP'});
    for(let i=0;i<8;i++)extras.push({kind:'module',x:-184+i*13,y:-19,w:11,h:27,fill:'#2b3138',text:'',label:`E1.S NVMe bay ${i+1}`});
    // LEDs in a column with their legends to the right (clear of each other); power button below them.
    extras.push(...ledCol(158,-16,3,8),{kind:'button',x:176,y:9,w:6,h:6,fill:'#c9d1d6',label:'POWER'});
    return orv3({u:1,body:'#3b444c',bezel:'#8d979f',ink:'#76b900',brand:'NVIDIA',model:'GB300 NVL72 compute tray · 2 × Grace + 4 × Blackwell Ultra',view:'Front I/O',jacks,extras,fans:0,legend:['PWR','STAT','BEACON'],
     rearExtras:[QD(-170,-12,'Coolant supply quick-disconnect (blue)',true),QD(-156,-12,'Coolant return quick-disconnect (red)',false),{kind:'module',x:40,y:-18,w:130,h:36,fill:'#6b7280',text:'NVLink spine connectors',label:'NVLink 5 blind-mate connectors to the rack cable cartridges (1.8 TB/s per GPU)'}],
-    note:'1U liquid-cooled tray: 2 Grace CPUs and 4 Blackwell Ultra GPUs on cold plates, 4 × ConnectX-8 800G (one per GPU, backend), BlueField-3 2 × 200G (frontend), BMC 1GbE, 8 × E1.S. Rear: NVLink spine blind-mate, coolant QDs, busbar clip. Faceplate positions illustrative (approx).'});
+    note:'1U liquid-cooled tray: 2 Grace CPUs and 4 Blackwell Ultra GPUs on cold plates, 4 × ConnectX-8 800G OSFP on 2 IO boards (2 cages each, one per GPU, backend), BlueField-3 2 × 200G (frontend), front I/O RJ-45 BMC 1GbE + USB 3.0 + USB 2.0 (UART) + Mini DisplayPort (HPE QuickSpecs), 8 × E1.S. Rear: NVLink spine blind-mate, coolant QDs, busbar clip. Faceplate positions illustrative (approx).'});
   }
   case 'gb300-nvswitch-tray':{
    const jacks:Jack[]=[{x:-62,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'MGMT · 1GbE OOB (RJ-45)'},{x:-48,y:-6,w:11,h:9,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:-34,y:-4,w:8,h:5,type:'usb',conn:'USB',label:'USB · service'}];
@@ -1218,6 +1255,15 @@ const sfps=(n:number,o:{x0:number;conn:Conn;name:(i:number)=>string;pitch?:numbe
 const ubqRow=(n:number,o:{x0:number;name:(n:number)=>string;rate?:(n:number)=>number|undefined;first?:number;pitch?:number})=>rj(n,{x0:o.x0,pitch:o.pitch??10.4,block:6,blockGap:5,name:o.name,rate:o.rate,first:o.first});
 const ubqDisplay=(x:number):Extra[]=>[{kind:'module',x,y:-12,w:24,h:16,fill:'#0f1b24',text:'',label:'1.3" touchscreen (status display)'},{kind:'led',x:x+28,y:-12,w:3,h:3,fill:'#3b82f6',label:'STATUS'}];
 const hdd=(n:number,x0:number,y:number,w:number,h:number):Extra[]=>Array.from({length:n},(_,i)=>({kind:'module',x:x0+i*(w+3),y,w,h,fill:'#d5dbde',text:'',label:`HDD bay ${i+1} (3.5"/2.5")`}));
+/** UniFi recessed factory-reset button (every current UniFi gateway/switch tech-spec sheet lists "(1) Factory reset"). */
+const UBQ_RESET=(x:number,y:number):Extra=>({kind:'button',x,y,w:3,h:3,fill:'#9aa3a9',label:'Factory reset (recessed pin button)'});
+/** 0.96" LCM status display of the UniFi desktop gateways (UCG-Ultra / UCG-Max / UDR7 / UX7 tech specs). */
+const UBQ_LCM=(x:number,y=-8,w=18,h=16):Extra=>({kind:'module',x,y,w,h,fill:'#0f1b24',text:'',label:'0.96" status display (LCM)'});
+/* QA40c (part C) legends: Wedge 100S system LEDs are Power + Heartbeat (Edgecore Wedge 100-32X datasheet); SN5600's 4th LED is the
+   blue UID (NVIDIA SN5400/SN5600 QSG LED table); DL380 Gen11 rear UID LED (HPE QuickSpecs); single-LED UniFi desk units say STATUS. */
+Object.assign(LEGEND,{'wedge100s-32x':['PWR','HB'],'sn5600':['STATUS','FAN','PSU','UID'],'dl380-g11':['UID'],
+ 'ucg-ultra':['STATUS'],'ucg-max':['STATUS'],'udr7':['STATUS'],'ux7':['STATUS'],'usw-flex-25g-8-poe':['STATUS'],'usw-lite-8-poe':['STATUS'],'usw-lite-16-poe':['STATUS'],'g5-bullet':['STATUS'],
+ 'udm-pro-max':['STATUS'],'usw-pro-max-24-poe':['STATUS'],'usw-pro-max-48-poe':['STATUS'],'usw-enterprise-24-poe':['STATUS'],'usw-pro-aggregation':['STATUS'],'unvr':['STATUS'],'unvr-pro':['STATUS']});
 function v30Spec(m:string|undefined):PanelSpec|undefined{
  switch(m){
   // ── Arista data centre ──
@@ -1271,26 +1317,26 @@ function v30Spec(m:string|undefined):PanelSpec|undefined{
   case 'udm-pro-max':{
    const lan=ubqRow(8,{x0:-104,name:n=>`Port ${n} (LAN, GbE)`}).map(j=>({...j,y:j.y-3}));
    const jacks:Jack[]=[...lan,{x:-50,y:-12,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'Port 9 (WAN, 2.5 GbE)',rate:2.5},...sfps(2,{x0:-30,conn:'SFP+',y0:-12,name:i=>i===1?'Port 10 (WAN 2, 10G SFP+)':'Port 11 (LAN, 10G SFP+)'})];
-   return rack({u:1,...UBQ,model:'UDM-Pro-Max',view:'Front',jacks,extras:[...ubqDisplay(-150),...hdd(2,40,-15,58,30)],legend:['STATUS'],fans:1,
-    note:'Front: touchscreen, 8 × GbE LAN, 2.5 GbE WAN, 2 × 10G SFP+ (WAN 2 / LAN), two hot-swap 3.5" HDD bays on the right (Ubiquiti tech specs). Internal 100 W PSU; RPS DC input at the rear.'});
+   return rack({u:1,...UBQ,model:'UDM-Pro-Max',view:'Front',jacks,extras:[...ubqDisplay(-150),UBQ_RESET(-122,5),...hdd(2,40,-15,58,30)],legend:['STATUS'],fans:1,
+    note:'Front: touchscreen, 8 × GbE LAN, 2.5 GbE WAN, 2 × 10G SFP+ (WAN 2 / LAN), factory-reset button, two hot-swap 3.5" HDD bays on the right (Ubiquiti tech specs; reset position approximated). Internal 100 W PSU; RPS DC input at the rear.'});
   }
   case 'ucg-ultra':
    return desk({w:150,h:40,...UBQ,model:'UniFi Cloud Gateway Ultra (UCG-Ultra)',view:'Ports (back)',jacks:[...[1,2,3,4].map((n,i):Jack=>({x:-60+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${n} (LAN, GbE)`})),{x:-4,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 5 (WAN, 2.5 GbE)',rate:2.5},{x:20,y:-4,w:10,h:6,type:'usb',conn:'USB',label:'USB-C power (5 V / 3 A)'}],
-    extras:[{kind:'module',x:40,y:-8,w:18,h:16,fill:'#0f1b24',text:'',label:'0.96" status display'},{kind:'led',x:62,y:-2,w:3,h:3,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'4 × GbE LAN, 1 × 2.5 GbE WAN, USB-C power (Ubiquiti tech specs).'});
+    extras:[UBQ_LCM(40),{kind:'led',x:62,y:-2,w:3,h:3,fill:'#3b82f6'},UBQ_RESET(68,-1)],legend:['STATUS'],fans:0,note:'4 × GbE LAN, 1 × 2.5 GbE WAN, USB-C power (5 V / 3 A), 0.96" status display, factory-reset button (Ubiquiti tech specs). Display is on the front of the real unit (drawn on the port face here).'});
   case 'ucg-max':
-   return desk({w:170,h:42,...UBQ,model:'UniFi Cloud Gateway Max (UCG-Max)',view:'Ports (back)',jacks:[...[1,2,3,4].map((n,i):Jack=>({x:-66+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${n} (LAN, 2.5 GbE)`,rate:2.5})),{x:-10,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 5 (WAN, 2.5 GbE)',rate:2.5},{x:14,y:-5,w:9,h:8,type:'blank',conn:'management',label:'DC power input (adapter)'}],
-    extras:[{kind:'module',x:44,y:-8,w:20,h:16,fill:'#0f1b24',text:'',label:'Status display'},{kind:'led',x:68,y:-2,w:3,h:3,fill:'#3b82f6'},{kind:'module',x:30,y:10,w:30,h:6,fill:'#c9d1d6',text:'',label:'M.2 NVMe slot (UniFi Protect storage)'}],legend:['STATUS'],fans:0,note:'5 × 2.5 GbE (1 WAN + 4 LAN), M.2 NVMe for UniFi Protect, fanless (Ubiquiti specs). Power input type approximated.'});
+   return desk({w:170,h:42,...UBQ,model:'UniFi Cloud Gateway Max (UCG-Max)',view:'Ports (back)',jacks:[...[1,2,3,4].map((n,i):Jack=>({x:-66+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${n} (LAN, 2.5 GbE)`,rate:2.5})),{x:-10,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 5 (WAN, 2.5 GbE)',rate:2.5},{x:14,y:-4,w:10,h:6,type:'usb',conn:'USB',label:'USB-C power (5 V / 5 A, adapter included)'}],
+    extras:[UBQ_LCM(44,-8,20,16),{kind:'led',x:68,y:-2,w:3,h:3,fill:'#3b82f6'},UBQ_RESET(76,-1),{kind:'module',x:30,y:10,w:30,h:6,fill:'#c9d1d6',text:'',label:'M.2 NVMe slot (internal; 512 GB pre-installed, none on UCG-Max-NS)'}],legend:['STATUS'],fans:0,note:'5 × 2.5 GbE (1 WAN + 4 LAN), USB-C power 5 V / 5 A, 0.96" status display, factory-reset button, internal M.2 NVMe for UniFi Protect, fanless (Ubiquiti UCG-Max datasheet).'});
   case 'udr7':
-   return desk({w:170,h:46,...UBQ,model:'UniFi Dream Router 7 (UDR7)',view:'Ports (back)',jacks:[...[1,2,3].map((n,i):Jack=>({x:-70+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${n} (LAN, 2.5 GbE${n===3?', PoE out':''})`,rate:2.5})),{x:-28,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 4 (WAN, 2.5 GbE)',rate:2.5},{x:-10,y:-5,w:11,h:7,type:'sfp',conn:'SFP+',label:'Port 5 (WAN 2, 10G SFP+)'},{x:10,y:-4,w:10,h:6,type:'usb',conn:'USB',label:'USB'},{x:26,y:-5,w:9,h:8,type:'blank',conn:'management',label:'Power input'}],
-    extras:[{kind:'led',x:50,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'Wi-Fi 7 router: 4 × 2.5 GbE (one PoE out; one WAN) and a 10G SFP+ WAN (Ubiquiti tech specs). Port assignment and power input approximated.'});
+   return desk({w:170,h:46,...UBQ,model:'UniFi Dream Router 7 (UDR7)',view:'Ports (back)',jacks:[...[1,2,3].map((n,i):Jack=>({x:-70+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${n} (LAN, 2.5 GbE${n===3?', PoE out':''})`,rate:2.5})),{x:-28,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 4 (WAN, 2.5 GbE)',rate:2.5},{x:-10,y:-5,w:11,h:7,type:'sfp',conn:'SFP+',label:'Port 5 (WAN 2, 10G SFP+)'},{x:26,y:-5,w:9,h:8,type:'blank',conn:'management',label:'AC power inlet (internal 50 W PSU, 100–240 V)'}],
+    extras:[{kind:'module',x:8,y:-3,w:9,h:3,fill:'#2b3035',text:'',label:'microSD slot (64 GB pre-installed, UniFi Protect)'},UBQ_RESET(40,-1),UBQ_LCM(50,-9,18,16),{kind:'led',x:72,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'Wi-Fi 7 router: 4 × 2.5 GbE (one PoE out, 15.4 W; one WAN) and a 10G SFP+ WAN; internal 50 W AC/DC PSU (AC cord, no adapter); pre-installed 64 GB microSD; 0.96" status display; factory-reset button; no USB (Ubiquiti tech specs). PoE-out port number approximated; display is on the front of the real unit.'});
   case 'ux7':
    return desk({w:120,h:40,...UBQ,model:'UniFi Express 7 (UX7)',view:'Ports (back)',jacks:[{x:-40,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 1 (WAN, 10 GbE)',rate:10},{x:-24,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 2 (LAN, 2.5 GbE)',rate:2.5},{x:-6,y:-4,w:10,h:6,type:'usb',conn:'USB',label:'USB-C power (5 V / 5 A)'}],
-    extras:[{kind:'led',x:30,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'Wi-Fi 7 gateway: 10 GbE WAN, 2.5 GbE LAN, USB-C power (Ubiquiti tech specs).'});
+    extras:[UBQ_RESET(10,-1),UBQ_LCM(18,-8,16,16),{kind:'led',x:38,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'Wi-Fi 7 gateway: 10 GbE WAN, 2.5 GbE LAN, USB-C power (5 V / 5 A), 0.96" status display, factory-reset button (Ubiquiti tech specs). Display is on the front of the real unit.'});
   // ── UniFi switches ──
   case 'usw-pro-max-24-poe':{
    const r=ubqRow(24,{x0:-112,name:n=>`Port ${n} (${n>16?'2.5 GbE PoE++ 60 W':n>8?'GbE PoE++ 60 W':'GbE PoE+ 30 W'})`,rate:n=>n>16?2.5:undefined});
-   return rack({u:1,...UBQ,model:'USW-Pro-Max-24-PoE',view:'Front',jacks:[...r,...sfps(2,{x0:62,conn:'SFP+',name:i=>`Port ${24+i} (10G SFP+)`,pitch:12})],extras:ubqDisplay(-150),legend:['STATUS'],fans:2,
-    note:'8 × 2.5 GbE PoE++ (60 W, ports 17–24), 8 × GbE PoE++ (60 W, ports 9–16), 8 × GbE PoE+ (30 W, ports 1–8), 2 × 10G SFP+, 400 W PoE budget, Etherlighting (Ubiquiti tech specs; PoE++ on ports 9–24).'});
+   return rack({u:1,...UBQ,model:'USW-Pro-Max-24-PoE',view:'Front',jacks:[...r,...sfps(2,{x0:62,conn:'SFP+',name:i=>`Port ${24+i} (10G SFP+)`,pitch:12})],extras:[...ubqDisplay(-150),UBQ_RESET(-122,5),{kind:'text',x:-112,y:12,w:60,h:6,text:'ETHERLIGHTING',label:'Etherlighting: per-port colour light ring (VLAN / speed / PoE indication)'}],legend:['STATUS'],fans:2,
+    note:'8 × 2.5 GbE PoE++ (60 W, ports 17–24), 8 × GbE PoE++ (60 W, ports 9–16), 8 × GbE PoE+ (30 W, ports 1–8), 2 × 10G SFP+, 400 W PoE budget, Etherlighting per-port light rings, factory-reset button (Ubiquiti tech specs; PoE++ on ports 9–24; reset position approximated).'});
   }
   case 'usw-pro-max-48-poe':{
    const r=ubqRow(48,{x0:-128,pitch:8.9,name:n=>`Port ${n} (${n>32?'2.5 GbE PoE++':'GbE PoE+'})`,rate:n=>n>32?2.5:undefined});
@@ -1309,8 +1355,8 @@ function v30Spec(m:string|undefined):PanelSpec|undefined{
     note:'28 × 10G SFP+ and 4 × 25G SFP28 uplinks, Layer 3, internal 100 W PSU with USP-RPS DC backup input (Ubiquiti datasheet).'});
   }
   case 'usw-flex-25g-8-poe':
-   return desk({w:190,h:44,...UBQ,model:'UniFi Switch Flex 2.5G 8 PoE (USW-Flex-2.5G-8-PoE)',view:'Ports',jacks:[...ubqRow(8,{x0:-80,pitch:12,name:n=>`Port ${n} (2.5 GbE PoE+)`,rate:()=>2.5}),{x:-18,y:-9,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'Port 9 (10 GbE · PoE+++ in)',rate:10},{x:-6,y:-8,w:10,h:6.6,type:'sfp',conn:'SFP+',label:'Port 10 (10G SFP+)'},{x:12,y:-5,w:9,h:8,type:'blank',conn:'management',label:'DC power input (optional 210 W adapter)'}],
-    extras:[{kind:'led',x:40,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'8 × 2.5 GbE PoE+ out; 10G uplink as RJ-45 (takes PoE+++ to power the switch: 76 W PoE out) or SFP+; 196 W PoE with the optional adapter (Ubiquiti / StorageReview).'});
+   return desk({w:190,h:44,...UBQ,model:'UniFi Switch Flex 2.5G 8 PoE (USW-Flex-2.5G-8-PoE)',view:'Ports',jacks:[...ubqRow(8,{x0:-80,pitch:12,name:n=>`Port ${n} (2.5 GbE PoE++ 64 W)`,rate:()=>2.5}),{x:-18,y:-9,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'Port 9 (10 GbE · PoE+++ in)',rate:10},{x:-6,y:-8,w:10,h:6.6,type:'sfp',conn:'SFP+',label:'Port 10 (10G SFP+)'},{x:12,y:-5,w:9,h:8,type:'blank',conn:'management',label:'DC power input (optional 210 W adapter)'}],
+    extras:[UBQ_RESET(25,-1),{kind:'led',x:40,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'8 × 2.5 GbE, all PoE++ out (up to 64 W per port); 10G uplink as RJ-45 (takes PoE+++ to power the switch: 76 W PoE out) or SFP+; 196 W PoE with the optional adapter; recessed reset button beside the power input (Ubiquiti spec table via Techolam / StorageReview).'});
   case 'usw-lite-8-poe':
    return desk({w:170,h:40,...UBQ,model:'UniFi Switch Lite 8 PoE (USW-Lite-8-PoE)',view:'Ports',jacks:[...[1,2,3,4,5,6,7,8].map((n,i):Jack=>({x:-70+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${n} (GbE${n<=4?' PoE+':''})`})),{x:38,y:-5,w:9,h:8,type:'blank',conn:'management',label:'DC power input (52 V adapter)'}],
     extras:[{kind:'led',x:56,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'8 × GbE, ports 1–4 PoE+ (52 W budget), external adapter (Ubiquiti).'});
@@ -1332,9 +1378,9 @@ function v30Spec(m:string|undefined):PanelSpec|undefined{
    return rack({u:2,...UBQ,model:'UNVR-Pro',view:'Front',jacks:[{x:-120,y:24,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'Port 1 (GbE)'},{x:-106,y:24,w:10,h:6.6,type:'sfp',conn:'SFP+',label:'Port 2 (10G SFP+)'}],extras:[{kind:'module',x:-150,y:-30,w:34,h:24,fill:'#0f1b24',text:'',label:'Touchscreen (status display)'},{kind:'led',x:-158,y:-20,w:3,h:3,fill:'#3b82f6'},...hdd(7,-90,-32,32,52)],legend:['STATUS'],fans:2,
     note:'2U, 7 × 3.5"/2.5" HDD bays, GbE + 10G SFP+, up to 60 cameras (Ubiquiti / retailer specs).'});
   case 'g5-bullet':
-   return desk({w:130,h:48,body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:'UniFi Protect G5 Bullet (2K)',view:'Camera',jacks:[{x:40,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'PoE In · Ethernet GbE (802.3af PoE in)'}],extras:[{kind:'module',x:-60,y:-16,w:30,h:32,fill:'#20262b',text:'',label:'Lens + IR LEDs (10 m night vision)'},{kind:'led',x:-20,y:-12,w:3,h:3,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'2K bullet camera, IR to 10 m, 802.3af PoE (Ubiquiti).'});
+   return desk({w:130,h:48,body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:'UniFi Protect G5 Bullet (2K)',view:'Camera',jacks:[{x:40,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'PoE In · Ethernet 10/100 MbE (802.3af PoE in)',rate:0.1}],extras:[{kind:'module',x:-60,y:-16,w:30,h:32,fill:'#20262b',text:'',label:'Lens + IR LEDs (9.1 m / 30 ft night vision)'},{kind:'led',x:-20,y:-12,w:3,h:3,fill:'#3b82f6'},{kind:'module',x:-20,y:4,w:4,h:4,fill:'#2b3035',text:'',label:'Microphone'},{kind:'button',x:20,y:-2,w:4,h:4,fill:'#9aa3a9',label:'Factory reset'}],legend:['STATUS'],fans:0,note:'2K bullet camera: 10/100 MbE RJ-45, 802.3af PoE (4 W max), IR to 9.1 m, built-in microphone, factory-reset button (Ubiquiti G5 Bullet datasheet).'});
   case 'g5-dome':
-   return {w:120,h:120,u:0,shape:'disk',body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:'UniFi Protect G5 Dome',view:'Camera',jacks:[{x:-6,y:48,w:12,h:9,type:'rj45',conn:'RJ45',label:'PoE In · Ethernet GbE (802.3af PoE in)'}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#20262b'}],note:'2K dome camera, 802.3af PoE (Ubiquiti).'};
+   return {w:120,h:120,u:0,shape:'disk',body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:'UniFi Protect G5 Dome',view:'Camera',jacks:[{x:-6,y:48,w:12,h:9,type:'rj45',conn:'RJ45',label:'PoE In · Ethernet 10/100 MbE (802.3af PoE in)',rate:0.1}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#20262b'}],note:'2K dome camera: 10/100 MbE RJ-45, 802.3af PoE (5 W max), IR to 9 m (Ubiquiti G5 Dome specs).'};
   case 'nexus-9508':return n9508Spec();
   case 'arista-7804r4':return r4Spec();
   // ── service plane: rack PDUs and a console (terminal) server ──
