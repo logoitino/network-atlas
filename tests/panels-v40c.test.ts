@@ -14,7 +14,7 @@ const has=(d:Device,re:RegExp,side?:'front'|'rear')=>labels(d,side).some(l=>re.t
 const count=(d:Device,re:RegExp,side?:'front'|'rear')=>labels(d,side).filter(l=>re.test(l)).length;
 
 test('UniFi desktop gateways: factory reset + 0.96" display; UDR7 no USB, internal AC PSU, microSD; UCG-Max USB-C 5 V/5 A',()=>{
- for(const m of ['ucg-ultra','ucg-max','udr7','ux7']){const d=dev('router',m);assert.ok(has(d,/factory reset/i),`${m} reset`);assert.ok(has(d,/0\.96" status display/),`${m} display`);assert.deepEqual(face(d).legend,['STATUS']);}
+ for(const m of ['ucg-ultra','ucg-max','udr7','ux7']){const d=dev('router',m);assert.ok(has(d,/factory reset/i),`${m} reset`);assert.ok(has(d,/0\.96" status display/,'rear')&&!has(d,/0\.96" status display/),`${m} display on the real front, not the port face`);assert.deepEqual(face(d).legend,['STATUS']);}
  const udr=dev('router','udr7');
  assert.equal(face(udr).jacks.filter(j=>j.type==='usb').length,0,'UDR7 has no USB');
  assert.ok(has(udr,/AC power inlet \(internal 50 W PSU/));assert.ok(has(udr,/microSD slot \(64 GB pre-installed/));

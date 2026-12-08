@@ -72,6 +72,11 @@ import {impairActive,impairLabel} from './ui/ImpairControl';
 import type {LinkImpair} from './net/types';
 import {designPackage} from './dc/package';
 import {DiagramView} from './diagram/DiagramView';
+import {useOnboarding,menuShown,trayAllowed,setTier,markRung,restartFirstRun,LEVEL_OF,LADDER,type RungId,type FirstRunCtx} from './ui/onboarding/onboarding';
+import {FirstRunCoach,Ladder} from './ui/onboarding/FirstRun';
+import {useLearnSlots,markDayOneDone,type DayOneLesson} from './learn/slots';
+import {WhyChip} from './ui/WhyChip';
+import {DayOnePanel,ProtocolLabHost} from './ui/onboarding/LearnHosts';
 import {DialogShell} from './ui/DialogShell';
 import {renderDiagramSvg} from './diagram/export';
 import {serializeBoardForHumans} from './export';
@@ -83,6 +88,7 @@ import {levelStartSummary,guideVerified,type BuildStep} from './planner/guide';
 import {learnerWifi} from './net/wifiClient';
 import './path/path.css';
 import WorldView from './world/WorldView';
+import {WorldCrumb} from './world/WorldCrumb';
 import './world/world.css';
 import {devicesIn,importAsSiteDetailed} from './world/sites';
 import {siteWarnings} from './world/infra';
@@ -518,6 +524,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const [cableMode,setCableMode]=useState<CableColorMode>(()=>{const v=localStorage.getItem('network-atlas-cable-mode');return v==='vlan'||v==='speed'||v==='status'?v:'type';}),[showLegend,setShowLegend]=useState(true),[roleTint,setRoleTint]=useState(true);
  useEffect(()=>{try{localStorage.setItem('network-atlas-cable-mode',cableMode);}catch{/* */}},[cableMode]);
  const [level,setLevelRaw]=useState<'beginner'|'intermediate'|'expert'>(()=>{try{const v=localStorage.getItem('network-atlas-level');return v==='intermediate'||v==='expert'?v:'beginner';}catch{return 'beginner';}});
+ /* v40 first-day experience: start-screen answer, disclosure tier, first run, ladder; learn's Day-one / Protocol Lab homes */
+ const ob=useOnboarding(),slots=useLearnSlots();
+ const [learnHost,setLearnHost]=useState<null|{kind:'dayone';lesson?:string;card?:number}|{kind:'protolab'}>(null),[pingedOk,setPingedOk]=useState(false);
+ useEffect(()=>{if(ob.experience)setLevelRaw(LEVEL_OF[ob.experience]);},[ob.experience]);
  const setLevel=(v:'beginner'|'intermediate'|'expert')=>{setLevelRaw(v);try{localStorage.setItem('network-atlas-level',v);}catch{/* */}note(`Learning level: ${v}. ${v==='beginner'?'More explanations and one-click help.':v==='intermediate'?'Shorter explanations; CLI first.':'Minimal hints — you drive.'}`);};
  const [adviceDone,setAdviceDone]=useState<Set<string>>(()=>{try{return new Set(JSON.parse(sessionStorage.getItem('atlas-advice-done')||'[]'));}catch{return new Set();}});
  const dismissAdvice=(id:string)=>setAdviceDone(s=>{const n=new Set(s);n.add(id);try{sessionStorage.setItem('atlas-advice-done',JSON.stringify([...n].slice(-300)));}catch{/* */}return n;});
@@ -997,8 +1007,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const to=zoomAt(target,b,factor,b.W/2,b.H/2,ZMIN(),ZMAX);pendingGlide.current=to;glideCamera(to,180);}
  const pendingGlide=useRef<Cam|null>(null),sheetSnapRef=useRef<'peek'|'half'|'full'>('half');
 
- function fitMap(){ // (sheetSnapRef: phone bottom-sheet height)
-  const boxes=board.devices.map(v=>{const [x,y]=nodeCoords(v),s=panelSpec(v),[kx,ky]=devScale2(v),w=s.w*kx,h=s.h*ky;return [x-w/2-20,y-h/2-30,x+w/2+20,y+h/2+70];});
+ function fitMap(only?:readonly string[]){ // (sheetSnapRef: phone bottom-sheet height) · only: frame just these devices (World ▸ Open in Network Builder)
+  const keep=Array.isArray(only)&&only.length?new Set(only):undefined;
+  const boxes=board.devices.filter(v=>!keep||keep.has(v.id)).map(v=>{const [x,y]=nodeCoords(v),s=panelSpec(v),[kx,ky]=devScale2(v),w=s.w*kx,h=s.h*ky;return [x-w/2-20,y-h/2-30,x+w/2+20,y+h/2+70];});
   if(view==='dc'){board.racks.forEach((r,i)=>boxes.push([rackX(i)-30,TRAY_Y-96,rackX(i)+RACK_W+110,RACK_TOP+r.units*uhOf(r)+24])); /* v37: tray band + headers + the Front/Rear control stay in view */}
   if(!boxes.length){glideCamera({x:0,y:0,zoom:1});return;}
   const minX=Math.min(...boxes.map(b=>b[0])),minY=Math.min(...boxes.map(b=>b[1])),maxX0=Math.max(...boxes.map(b=>b[2])),maxY0=Math.max(...boxes.map(b=>b[3]));
@@ -1352,7 +1363,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const svcCords=()=>serviceCables(board).map(c=>{const da=at(board,c.a.device)!,db=at(board,c.b.device)!;
         // A service port on the face not being drawn (rear PSU inlets in a front view) is behind the chassis: the cord
         // leaves from behind the device's lower edge (x mirrored, as seen through the chassis), drawn dashed there.
-        const face=(d:Device)=>view==='dc'&&d.rack?(dcSide==='rear'?'rear':'front'):panelFace(panelSpec(d));
+        const face=(d:Device)=>view==='dc'?(dcSide==='rear'?'rear':'front'):panelFace(panelSpec(d));
         const anchor=(d:Device,port:string):[number,number,boolean]=>{const sp=servicePort(d,port);if(!sp||sp.face===face(d)){const [x,y]=portCoords(d,port);return [x,y,false];}
          const [nx,ny]=nodeCoords(d),[kx,ky]=devScale2(d),ps=panelSpec(d);return [nx-sp.x*kx,ny+(ps.h/2+1.5)*ky,true];};
         const [x1,y1,h1]=anchor(da,c.a.port),[x2,y2,h2]=anchor(db,c.b.port),sag=Math.max(y1,y2)+16+Math.abs(x2-x1)*.08;
@@ -1565,6 +1576,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   onKeyDown:(e:React.KeyboardEvent<HTMLButtonElement>)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();if(pendingCable?.type===type){setPendingCable(null);setCablePt(null);note('Cable put back in the tray.');return;}setPendingCable({type,from:null});setCablePt(null);setFocus(null);coachForCable(type);note(`Holding ${CABLE_TYPES[type].label}: Tab to a highlighted port and press Enter, then the far-end port. Esc puts it back.`);}},
  };}
  function setCareerOpen(v:boolean){setCareerOpenRaw(v);if(!v&&career)onNavigate?.('network');}
+ function startRung(id:RungId){if(id==='app'){restartFirstRun();setPingedOk(false);return;}if(id==='dayone'){setLearnHost({kind:'dayone'});return;}startCareerLevel(id as CareerLevelId);}
+ /** Run a learn guide object (How-to shaped: start() board + steps) in the shared guide panel. */
+ function runGuideObject(g:unknown){try{const h=g as NonNullable<typeof howto>;const b=(h as {start?:()=>Board}).start?.();if(b)replace(b,`Lesson: ${(h as {title?:string}).title??'guide'}`);setLearnHost(null);setGuide(null);setHowto(h);}catch(e){note(`Could not start the lesson: ${(e as Error).message}`);}}
  function startCareerLevel(id:CareerLevelId){
   setCareerOpen(false);
   if(id==='ai-pod'){loadLab('gb300-pod');return;}
@@ -1719,7 +1733,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const ip=targetIp(dst),d1=at(board,dst),s1=at(board,src);
   if(!ip){note(`${d1?.name??dst} has no IP address. Give it one in Config (or Desktop → IP Configuration) first.`);return;}
   if(!targetIp(src)){note(`${s1?.name??src} has no IP address to send from.`);return;}
-  const r=rt.ping(board,src,ip,{count:1});recordTraffic(src,dst,'ICMP',r);arpNoteCard(r);
+  const r=rt.ping(board,src,ip,{count:1});recordTraffic(src,dst,'ICMP',r);arpNoteCard(r);if(r.ok)setPingedOk(true);
   const why=r.reason??r.events.filter(e=>e.action==='drop'&&!/^not flooded out /.test(e.reason??'')&&e.kind!=='ARP').at(-1)?.reason??'no reply'; /* the engine's verdict for the lost echo, never a flood copy held back by STP */
   if(simMode==='simulation'){note(`PDU from ${s1?.name} to ${d1?.name} (${ip}) is queued: press Play or Step to follow every frame.`);return;}
   note(`${s1?.name} → ${d1?.name} (${ip}): ${r.ok?'Successful':'Failed'}${r.ok?'':` — ${why}${/ARP/i.test(why)?' Send it again: the ARP reply is now cached.':''}`}`);
@@ -1887,7 +1901,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   {label:'Simulate',items:[{label:'Realtime',checked:simMode==='realtime',run:()=>switchSim('realtime')},{label:'Simulation',checked:simMode==='simulation',run:()=>switchSim('simulation')},'-',{label:simPlaying?'Pause':'Play',disabled:simMode!=='simulation'||!simEvents.length,run:()=>setSimPlaying(p=>!p)},{label:'Step forward',disabled:simMode!=='simulation'||!simEvents.length,run:()=>{setSimPlaying(false);setSimCursor(c=>Math.min(simEvents.length-1,c+1));}},{label:'Reset playback',disabled:!simEvents.length,run:()=>{setSimPlaying(false);setSimCursor(-1);}},'-',{label:'Send test ping',shortcut:'P',checked:toolMode==='pdu',run:()=>chooseTool('pdu')},{label:'Complex PDU…',run:()=>{setComplexPdu({});}},{label:'Scenario',children:scenarioItems},{label:'Delete all PDUs',disabled:!pdus.length,run:()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}},'-',{label:'Event log',checked:dockOpen&&dockTab==='events',run:()=>openDock('events')},{label:'Event list & filters',checked:dockOpen&&dockTab==='sim',run:()=>openDock('sim')},{label:'PDU list',checked:dockOpen&&dockTab==='pdus',run:()=>openDock('pdus')}]},
   {label:'Analyze',items:[{label:`Health check${healthCount?` (${healthCount})`:''}`,shortcut:'K',run:()=>{setAssistTab('health');setPlannerOpen(true);}},{label:'Path, lengths & budgets…',run:()=>setPathFrom(sel?.id??'')},{label:'Test & tools',children:instrumentItems(undefined,chosenCable||undefined)},{label:'Capacity & limits',run:()=>{setAssistTab('capacity');setPlannerOpen(true);}},{label:'Traffic generator',shortcut:'T',checked:trafficOpen,run:()=>setTrafficOpen(o=>!o)},{label:'OSI layers…',shortcut:'O',checked:Boolean(osiOpen),run:()=>setOsiOpen(o=>o?null:{from:sel?.id})},{label:'Inspect tables',shortcut:'I',checked:toolMode==='inspect',run:()=>chooseTool('inspect')},{label:'Explain selected connection',disabled:!(focus?.kind==='port'||chosenCable),run:()=>{if(focus?.kind==='port')setExplain({kind:'port',e:{device:focus.device,port:focus.port}});else if(chosenCable)setExplain({kind:'cable',id:chosenCable});}},{label:'Check results',checked:dockOpen&&dockTab==='check',run:()=>openDock('check')},'-',{label:'Assistant: health, suggestions & skills…',shortcut:'L',checked:plannerOpen,run:()=>{setAssistTab(undefined);setPlannerOpen(o=>!o);}}]},
   {label:'Labs',items:[{label:'Load lab',children:labItems},{label:'Failure lab — break it, find it, fix it…',run:()=>setFailOpen(true)},{label:'AI job simulator (GPU fabric)…',run:()=>setAiOpen(true)},{label:'Assistant: plan a network…',run:()=>{setAssistTab('plan');setPlannerOpen(true);}},{label:'Reopen build guide',disabled:!lastGuide||Boolean(buildGuide),title:buildGuide?'The build guide is already open':!lastGuide?'Start a level or build a network to get a guide':undefined,run:()=>{if(lastGuide){setGuide(lastGuide);note(`Build guide reopened: ${lastGuide.title}. Your ticked steps are kept.`);}}}]},
-  {label:'Learn',items:[{label:'Career path (home → data center)…',run:()=>setCareerOpen(true)},{label:'How-to guides…',run:()=>setHowtoOpen(true)},{label:'Guided exercises',shortcut:'G',checked:guideOpen,run:()=>setGuideOpen(o=>!o)},{label:'Procedures library (real-world steps)…',run:()=>openProcedures()},{label:'Walk me through it (hands-on)',children:[...new Set([...Object.keys(STEP_TARGETS),...Object.keys(WALK_BUILTIN)])].filter(id=>procedureById(id)).map(id=>({label:procedureById(id)?.title??id,run:()=>startWalk(id)}))},{label:'Take the guided tour',run:()=>setTourOpen(true)},{label:'Activities',children:[{label:board.activity?`Open: ${board.activity.title}`:'Open activity…',run:()=>{setActivityAuthor(false);setActivityView(true);openDock('check');}},{label:'Create / import activity (author)…',run:()=>{setActivityAuthor(true);setActivityView(true);openDock('check');}}]},'-',{label:'Learning level',children:(['beginner','intermediate','expert'] as const).map(v=>({label:v[0].toUpperCase()+v.slice(1),checked:level===v,run:()=>setLevel(v)}))},{label:'My skills & next steps',run:()=>{setAssistTab('skills');setPlannerOpen(true);}},{label:'Keyboard shortcuts',shortcut:'?',run:()=>setHelpOpen(true)}]},
+  {label:'Learn',items:[{label:'Start screen (I’m new / I know some / engineer)…',run:()=>{location.hash='start';}},{label:'Restart the first run',run:()=>{restartFirstRun();setPingedOk(false);}},...(slots.dayOne.length?[{label:'Day-one lessons…',run:()=>setLearnHost({kind:'dayone'})} as MenuItem]:[]),...(slots.protocolLab?[{label:'Protocol Lab — which protocol and why?…',run:()=>setLearnHost({kind:'protolab'})} as MenuItem]:[]),...(ob.tier!=='all'?[{label:'Show everything (all tools)',run:()=>{setTier('all');note('Every tool is showing now. Learn ▸ Start screen brings the beginner view back.');}} as MenuItem]:[]),'-',{label:'Career path (home → data center)…',run:()=>setCareerOpen(true)},{label:'How-to guides…',run:()=>setHowtoOpen(true)},{label:'Guided exercises',shortcut:'G',checked:guideOpen,run:()=>setGuideOpen(o=>!o)},{label:'Procedures library (real-world steps)…',run:()=>openProcedures()},{label:'Walk me through it (hands-on)',children:[...new Set([...Object.keys(STEP_TARGETS),...Object.keys(WALK_BUILTIN)])].filter(id=>procedureById(id)).map(id=>({label:procedureById(id)?.title??id,run:()=>startWalk(id)}))},{label:'Take the guided tour',run:()=>setTourOpen(true)},{label:'Activities',children:[{label:board.activity?`Open: ${board.activity.title}`:'Open activity…',run:()=>{setActivityAuthor(false);setActivityView(true);openDock('check');}},{label:'Create / import activity (author)…',run:()=>{setActivityAuthor(true);setActivityView(true);openDock('check');}}]},'-',{label:'Learning level',children:(['beginner','intermediate','expert'] as const).map(v=>({label:v[0].toUpperCase()+v.slice(1),checked:level===v,run:()=>setLevel(v)}))},{label:'My skills & next steps',run:()=>{setAssistTab('skills');setPlannerOpen(true);}},{label:'Keyboard shortcuts',shortcut:'?',run:()=>setHelpOpen(true)}]},
  ];
  let ctxItems:MenuItem[]=[],ctxTitle='';
  if(ctx){
@@ -2043,6 +2057,13 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  useEffect(()=>{if(!welcome)return;const f=(e:PointerEvent)=>{if(!(e.target instanceof Element&&e.target.closest('.welcome-back')))setWelcome(null);};window.addEventListener('pointerdown',f,true);return()=>window.removeEventListener('pointerdown',f,true);},[welcome]);
  useEffect(()=>{setTeach(t0=>t0&&focus?t0:null);},[focus&&('id' in focus?focus.id:focus.device)]);
  const tryTeach=()=>{if(!teach)return;const m=teach.card.tryNext?.match(/ping\s+(\S+?)\s+from\s+([\w.-]+)/i);setTeach(null);if(!m){note(teach.card.tryNext??'');return;}const dv=board.devices.find(d=>d.name.toLowerCase()===m[2].toLowerCase());if(!dv){note(teach.card.tryNext??'');return;}if(isHost(dv)){const r=hostCommand(board,rt,dv.id,`ping ${m[1].replace(/[.,]$/,'')}`);update(r.board,`${dv.name}: ping ${m[1]} → ${r.output.split('\n').filter(Boolean).slice(-2).join(' ')}`);}else runCommands({device:dv.id,lines:[`ping ${m[1].replace(/[.,]$/,'')}`]});};
+ /* v40: the guided first run watches what the learner actually does; the ladder is the persistent next step */
+ // the ladder follows real progress: finished career levels and (once learn ships them) every day-one lesson
+ useEffect(()=>{const lv=(progress as CareerProgress).career?.levels??{};for(const r of LADDER)if(r.id!=='app'&&r.id!=='dayone'&&lv[r.id as CareerLevelId]?.completedAt)markRung(r.id);
+  if(slots.dayOne.length&&slots.dayOne.every(l=>slots.dayOneDone.includes(l.id)))markRung('dayone');},[progress,slots]);
+ const frCtx:FirstRunCtx={devices:board.devices.filter(d=>d.kind!=='patch'&&d.kind!=='power').length,endpoints:board.devices.filter(d=>isHost(d)&&d.kind!=='ap').length,cables:board.cables.length,configOpen:Boolean(focusCard&&(inspTab==='config'||liveOpen)),pinged:pingedOk,trayOpen};
+ const firstRunCoach=view==='network'&&!chassisOpen&&!worldMode&&ob.firstRun&&!ob.firstRun.done?<FirstRunCoach ctx={frCtx}/>:null;
+ const ladderCard=view==='network'&&!chassisOpen&&!worldMode&&!careerOpen&&!howtoOpen&&!learnHost&&!typedHow&&!buildHow?<Ladder dayOneReady={slots.dayOne.length>0} onStart={startRung}/>:null;
  const welcomeCard=welcome&&board.devices.length>0&&!chassisOpen&&level!=='expert'?(()=>{const ex=exState?findEx(exState.id):undefined;const pr=ex?progress.exercises[ex.id]:undefined;let rec:{exercise:string;reason:string}|undefined;try{rec=recommend(progress)[0];}catch{rec=undefined;}const recEx=rec?findEx(rec.exercise):undefined;
   return <WelcomeBack board={board} mem={welcome} exercise={ex&&!pr?.completedAt?{title:ex.title,done:Math.round((pr?.best??0)*ex.tasks.length),total:ex.tasks.length}:undefined} next={recEx&&!ex?{title:recEx.title,why:rec!.reason}:undefined}
    onDismiss={()=>setWelcome(null)}
@@ -2070,6 +2091,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     <button onClick={()=>zoomToDevice(focusDevice.id)} title="Zoom to device (F)" aria-label="Zoom to device">Zoom</button>
     <button aria-pressed={wideDock} onClick={()=>setWideDock(w=>!w)} title="Widen the inspector (more room for the CLI)" aria-label="Widen inspector"><span aria-hidden="true">⇔</span> Wider</button>
     <span className="inspector-spacer"/>
+    <WhyChip ctx={{board,device:focusDevice.id,...(focus?.kind==='port'?{port:focus.port}:{}),topic:cli?'cli':tab}}/>
     <button className="inspector-close" aria-label="Close inspector" onClick={()=>{setFocus(null);setLiveOpen(false);}}>Done</button>
    </div>
    {(()=>{let n=0;try{n=noNetCfg(focusDevice)||isHost(focusDevice)?0:unsavedCount(focusDevice);}catch{n=0;}return n>0?<div className="unsaved-bar" role="region" aria-label="Unsaved changes"><span>● {n} unsaved change{n===1?'':'s'} — lost if {focusDevice.name} reloads</span><button onClick={()=>setDiffFor(focusDevice.id)}>Review</button><button className="primary" onClick={()=>runCommands({device:focusDevice.id,lines:['end','write memory']})}>Save</button></div>:null;})()}
@@ -2159,12 +2181,13 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   for(const f of sc.querySelectorAll('.stage-fill'))t(f,'has-subbar',Boolean(f.querySelector(':scope > .scene-subbar')));
   for(const m of (ls??sc).querySelectorAll('.map-stage'))t(m,'has-swap',Boolean(m.querySelector(':scope > .dnd-swap')));
  });
- return <main className="builder full-lab">
+ return <main className="builder full-lab" data-tier={ob.tier} data-first-run={ob.firstRun&&!ob.firstRun.done?'on':undefined}>
+  {!worldMode&&<WorldCrumb onBack={()=>onNavigate?.('world')}/>}
   <div className={`lab-stage workflow-stage${wideDock?' wide-dock':''}${mountTools?'':' tools-closed'}${chassisOpen?' is-chassis':''}${desk&&!chassisOpen?` ws-on ws-tray-${ws.tray.mode==='float'?'float':ws.tray.edge} ws-rail-${ws.rail.mode==='float'?'float':ws.rail.edge} ws-insp-${ws.inspector.maximized?'max':ws.inspector.mode==='float'?'float':ws.inspector.edge}${ws.inspector.collapsed?' ws-insp-collapsed':''}${trayOpen?'':' ws-tray-collapsed'}`:''}`} style={desk?{['--ws-tray' as string]:`${ws.tray.size}px`,['--ws-insp' as string]:`${ws.inspector.size}px`}:undefined}>
    {desk&&<div className="ws-layer" ref={wsLayer}><SnapOverlay/></div>}
    <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void openFile(f);}}/>
    <header className="lab-hud-top workflow-hud v31-hud">
-    <MenuBar menus={menus}/>
+    <MenuBar menus={menus.filter(m=>menuShown(ob.tier,m.label))}/>
     {statusBar}
     {/* breadcrumb + selection live in the free right end of the workspace bar (one line, never squeezed by the menus) */}
     {(crumbs.length>1||selChip)&&<div className="hud-context">{crumbs.length>1&&<nav className="breadcrumb" aria-label="You are here"><ol>{crumbs.map((c,i)=><li key={i}>{c.run&&i<crumbs.length-1?<button type="button" onClick={c.run}>{c.label}</button>:<span aria-current={i===crumbs.length-1?'location':undefined}>{c.label}</span>}</li>)}</ol></nav>}{selChip}</div>}
@@ -2213,7 +2236,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
 
     {worldMode&&!chassisOpen?<div className="world-host"><WorldView board={board} onChange={(nb,m)=>update(nb,m)} selectedDevice={sel?.id}
       onOpenDevice={id=>{select(id);setFocus({kind:'device',id});onNavigate?.('network');window.setTimeout(()=>zoomToDevice(id),60);}}
-      onOpenSite={sid=>{const ids=devicesIn(board,sid).map(d=>d.id);onNavigate?.(board.sites?.find(s=>s.id===sid)?.kind==='datacenter'?'datacenter':'network');if(ids[0]){select(ids[0]);window.setTimeout(()=>fitRef.current(),60);}}}
+      onOpenSite={sid=>{const ids=devicesIn(board,sid).map(d=>d.id),st=board.sites?.find(s=>s.id===sid);onNavigate?.(st?.kind==='datacenter'?'datacenter':'network');if(ids[0]){select(ids[0]);setMulti(ids.length>1?ids:[]);note(`${st?.name??'Site'}: ${ids.length} device${ids.length===1?'':'s'} selected and framed. Back to city returns to the 3D view.`);window.setTimeout(()=>fitRef.current(ids),60);}}}
       health={sid=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));const bad=allAdvice.some(a=>ids.has(a.target.device)&&a.kind==='fix'&&a.priority>=85),warn=allAdvice.some(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60);return bad?'bad':warn?'warn':'ok';}}
       healthDetail={(sid:string)=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));return allAdvice.filter(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60).slice(0,3).map(a=>a.title).concat(siteWarnings(board,sid).slice(0,3));}}/></div>
     :view==='dc'&&dcFloor&&!chassisOpen?<div className="dc-floor-host"><DcFloor board={board} siteId={dcFloorId} {...(dcShow?{mode:dcShow.mode,view:dcShow.view,focus:dcShow.focus}:{})} insetLeft={0} onChange={(nb,m)=>update(nb,m)} {...({onMessage:(m:string)=>note(m)} as object)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcFloorId} hallId={hallId} onPortHover={onPortHover3d} {...({onOpenRack:(rid:string)=>{setDcFloor(false);setThree(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: elevation open — drag gear into it, or switch to 3D racks.`);}}} as object)} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
@@ -2410,7 +2433,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
           {/* v37 UX-4: the whole device box is its hit area (laptop / desktop art leaves gaps that used to fall through to the map) */}
           {(()=>{const ps=panelSpec(x);return <rect className="dev-hit" x={-ps.w/2-8} y={-ps.h/2-8} width={ps.w+16} height={ps.h+16} fill="transparent" aria-hidden="true"/>;})()}
           {(()=>{const rs=roleStyle(x,board),ps=panelSpec(x);return roleTint&&!inRack?<rect className="role-accent" x={-ps.w/2-4} y={-ps.h/2-4} width={ps.w+8} height={ps.h+8} rx="6" style={{stroke:rs.color}}/>:null;})()}
-          {farLod?<FarFace device={x} linked={linkedSig.get(x.id)??''} side={view==='dc'&&inRack?(dcSide==='rear'?'rear':'front'):undefined}/>:<MapFace ports={portStates[x.id]} logic={logicV} board={committedBoard} device={committedBoard===board?x:at(committedBoard,x.id)??x} lod={lod} side={view==='dc'&&inRack?(dcSide==='rear'?'rear':'front'):undefined} selected={pick===x.id||focus?.kind==='device'&&focus.id===x.id}/>}
+          {farLod?<FarFace device={x} linked={linkedSig.get(x.id)??''} side={view==='dc'?(dcSide==='rear'?'rear':'front'):undefined}/>:<MapFace ports={portStates[x.id]} logic={logicV} board={committedBoard} device={committedBoard===board?x:at(committedBoard,x.id)??x} lod={lod} side={view==='dc'?(dcSide==='rear'?'rear':'front'):undefined} selected={pick===x.id||focus?.kind==='device'&&focus.id===x.id}/>}
           {!(inRack&&dcGrouped.has(x.id))&&!(view==='dc'&&x.zeroU)/* 0U strips are drawn non-uniformly scaled: no stretched role badge */&&(()=>{const rs=roleStyle(x,board),ps=panelSpec(x),bx=inRack?ps.w/2+RAIL+10:-ps.w/2,by=inRack?0:-ps.h/2-12,sc=kq>1.5?1.5/kq:kq<.95?Math.min(lblCap,1/kq):1;
             /* v36: on the network map the badge's counter-scale is the CSS variable --map-s (set once per settled zoom), so a zoom never rebuilds device elements */
             return <g className="role-badge" {...(view==='network'?{style:{transform:`translate(${bx}px,${by}px) scale(var(--map-s,1)) translate(8px,0px)`}}:{transform:`translate(${bx+8*sc} ${by}) scale(${sc})`})}><title>{rs.label}</title><circle r="9" style={{fill:rs.color}}/><g transform="translate(-6.5 -6.5) scale(.54)"><path d={rs.icon} style={{stroke:rs.ink}}/></g></g>;})()}
@@ -2419,7 +2442,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
             const fs=sideLabel(x,base).fs;return fs===11?undefined:{fontSize:`${fs.toFixed(2)}px`};})()}><tspan className={x.kind==='patch'?'dev-dot passive':deviceOnline(x)?'dev-dot on':'dev-dot off'}>●</tspan> {sideLabel(x,11).text}{tier.total>1&&view==='network'?` · stack ${tier.index+1}/${tier.total}`:''}{/* v33 (B17): the side tag (Front / Rear I/O…) moved to the tooltip; only the DC rear view and a powered-off state stay in the label */}{!(inRack&&board.racks.length>1)&&(view==='dc'&&dcSide==='rear'||x.kind!=='patch'&&!deviceOnline(x))&&<tspan className="dev-sub">{'  '}{view==='dc'&&dcSide==='rear'?'Rear':''}{x.kind!=='patch'&&!deviceOnline(x)?`${view==='dc'&&dcSide==='rear'?' · ':''}powered off`:''}</tspan>}<title>{`${x.name} · ${panelSpec(x).view}`}</title></text>}
          </g>
          {!farLod&&!(view==='dc'&&dcSide==='rear'&&inRack)&&ports(x).map(p=>{
-          const face=view==='dc'&&inRack?(dcSide==='rear'?'rear':'front'):undefined,e={device:x.id,port:p},j=faceJack(x,p,face),installed=cableAt(board,e);if(!j)return null;
+          const face=view==='dc'?(dcSide==='rear'?'rear':'front'):undefined,e={device:x.id,port:p},j=faceJack(x,p,face),installed=cableAt(board,e);if(!j)return null;
           const hb=portHitBox(x,p,face)!,hw=hb.w,hh=hb.h,cx=j.x+j.w/2,cy=j.y+j.h/2;
           const held=pendingCable,src=held?held.from:wireDrag?.from??(connecting&&wireStart.port?wireStart:null);
           const source=Boolean(src&&sameEndpoint(src,e))||connecting&&sameEndpoint(wireStart,e),dest=connecting&&sameEndpoint(wireEnd,e);
@@ -2501,8 +2524,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        {pendingCable?.from&&cablePt&&(()=>{const f=at(board,pendingCable.from.device);if(!f)return null;const [fx,fy]=portCoords(f,pendingCable.from.port),h=heldCablePath(pendingCable.type,[fx,fy],[cablePt.x,cablePt.y]);return <path className={`wire-rubber held dnd-held cable-route cable-${pendingCable.type==='sfp28-dac'?'dac':pendingCable.type==='os2-lc-lc'?'os2':pendingCable.type.startsWith('cat')?'copper':'fiber'}`} data-held-sag={h.sag.toFixed(0)} d={h.d} style={{stroke:h.color,strokeWidth:`${h.width}px`}}/>;})()}
        {wireDrag&&(()=>{const f=at(board,wireDrag.from.device);if(!f)return null;const [fx,fy]=portCoords(f,wireDrag.from.port),h=heldCablePath(wireType(f,wireDrag.from.port),[fx,fy],[wireDrag.x,wireDrag.y]);return <path className="wire-rubber dnd-held" d={h.d} style={{strokeWidth:`${h.width}px`}}/>;})()}
       </svg>}
-      {hoverSummary2d}{portTip}<span className={portTip?'tb-yield':undefined} style={{display:'contents'}}>{selToolbar}</span>{welcomeCard}<PinnedPortCards board={board} rt={rt} onAction={portAction}/> {/* v40: the device action bar yields while a port card is open (QA40 P0); P pins a card */}
-      {teach&&!chassisOpen&&!focusCard&&!dndCoach&&!walk&&<TeachingToast key={teach.n} shift={guideOpen||plannerOpen||historyOpen||Boolean(osiOpen)} card={teach.card} level={level} autoQuiz={teach.quiz} seed={teach.n} onClose={()=>setTeach(null)} onTry={tryTeach}/>}
+      {hoverSummary2d}{portTip}<span className={portTip?'tb-yield':undefined} style={{display:'contents'}}>{selToolbar}</span>{welcomeCard}{firstRunCoach}{ladderCard}<PinnedPortCards board={board} rt={rt} onAction={portAction}/> {/* v40: the device action bar yields while a port card is open (QA40 P0); P pins a card */}
+      {teach&&!chassisOpen&&!focusCard&&!dndCoach&&!walk&&!firstRunCoach&&<TeachingToast key={teach.n} shift={guideOpen||plannerOpen||historyOpen||Boolean(osiOpen)} card={teach.card} level={level} autoQuiz={teach.quiz} seed={teach.n} onClose={()=>setTeach(null)} onTry={tryTeach}/>}
       {cableGhost&&(()=>{const m=cableMech(cableGhost.type),tail=heldCablePath(cableGhost.type,[2,18],[-70,135],.25);return <div className="dnd-carry-free cable-ghost" style={{left:cableGhost.x,top:cableGhost.y}} aria-hidden="true">
         <svg className="dnd-carry-tail" width="120" height="150" viewBox="-80 0 120 150"><path d={tail.d} style={{stroke:m.color,strokeWidth:`${Math.max(1.6,tail.width)}px`}}/></svg>
         <div className="dnd-carry-headonly"><ConnectorHead family={m.connector} color={m.color} scale={1.15}/></div><span className="dnd-carry-chip">{CABLE_TYPES[cableGhost.type].label}</span></div>;})()}
@@ -2557,6 +2580,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {tourOpen&&<Tour onClose={closeTour}/>}
     {historyOpen&&<HistoryPanel past={hist.current.past} future={hist.current.future} onJump={jumpHistory} onClose={()=>setHistoryOpen(false)}/>}
     <Presence show={Boolean(howtoOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}<HowToLibrary onStart={(id,mode,vendor)=>startHowTo(id,mode,vendor)} onStartDc={mode=>startDcGuide(mode)} onClose={()=>setHowtoOpen(false)}/></div></Presence>
+    <Presence show={Boolean(learnHost&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}{learnHost?.kind==='dayone'?<DayOnePanel lessons={slots.dayOne} done={slots.dayOneDone} initial={learnHost.lesson} onRun={g=>runGuideObject(g)} onDone={id=>markDayOneDone(id)} onClose={()=>setLearnHost(null)}/>
+     :learnHost?.kind==='protolab'&&slots.protocolLab?<ProtocolLabHost Lab={slots.protocolLab} board={board} onClose={()=>setLearnHost(null)} onGuide={g=>runGuideObject(g)}/>:null}</div></Presence>
     <Presence show={Boolean(careerOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}<div className="career-head"><span className="lg-spacer"/><button onClick={()=>setCareerOpen(false)} aria-label="Close career path">×</button></div>
       {/* v33 (B26): a beginner's front door when no level has been started yet */}
       {!(progress as CareerProgress).career?.levels||!Object.values((progress as CareerProgress).career?.levels??{}).some(r=>r?.startedAt)?<div className="career-newbie"><strong>New to networking?</strong><span>Start with the Home network — one router, a switch and a few devices, explained step by step.</span><button className="primary" onClick={()=>startCareerLevel('home' as CareerLevelId)}>Start Home</button></div>:null}<CareerPath board={board} rt={rt} progress={progress as CareerProgress}
@@ -2609,7 +2634,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       <button type="button" className="primary" onClick={()=>{const c=window.confirm;window.confirm=()=>true; /* the notice was shown and accepted here */let on=false;try{on=PT_FILES_SETTING.set(true);}finally{window.confirm=c;}setPtOn(on);setPtAsk(false);note(on?'Packet Tracer file support is on: File ▸ Import / Export now offer .pkt / .pka.':'Could not turn Packet Tracer file support on (storage unavailable).');}}>Accept and turn on</button></div></div>}
     </DialogShell>}
     {complexPdu&&<ComplexPduDialog board={board} init={complexPdu} onClose={()=>setComplexPdu(null)} onCreate={sp=>{setComplexPdu(null);fireSpec(sp,sp.edit);openDock('pdus');}}/>}
-    {!chassisOpen&&!floorMode&&wsWrap('tray',<DeviceTray scope={trayScope} labs={LAB_PRESETS.map(l=>({id:l.id,label:l.label,sub:l.sub,run:()=>loadLab(l.id)}))} open={trayOpen} onToggle={()=>setTrayOpen(o=>!o)} kinds={libraryGroups.flatMap(g=>g.kinds)} itemProps={trayItemProps} cableProps={trayCableProps} armedCable={pendingCable?.type} autoArmed={autoCable!==undefined} onAuto={()=>{if(autoCable!==undefined){setAutoCable(undefined);note('Automatic connection off.');}else{setPendingCable(null);setAutoCable(null);note('Automatic connection: click any port, then the far-end port. The compatible cable and optics are picked for you.');}}} view={view} onRack={quickRack} onOpenRack={()=>quickRack('orv3')} onAutoRack={autoRack} racks={board.racks.length}
+    {!chassisOpen&&!floorMode&&wsWrap('tray',<DeviceTray allowCats={trayAllowed(ob.tier)} scope={trayScope} labs={LAB_PRESETS.map(l=>({id:l.id,label:l.label,sub:l.sub,run:()=>loadLab(l.id)}))} open={trayOpen} onToggle={()=>setTrayOpen(o=>!o)} kinds={libraryGroups.flatMap(g=>g.kinds)} itemProps={trayItemProps} cableProps={trayCableProps} armedCable={pendingCable?.type} autoArmed={autoCable!==undefined} onAuto={()=>{if(autoCable!==undefined){setAutoCable(undefined);note('Automatic connection off.');}else{setPendingCable(null);setAutoCable(null);note('Automatic connection: click any port, then the far-end port. The compatible cable and optics are picked for you.');}}} view={view} onRack={quickRack} onOpenRack={()=>quickRack('orv3')} onAutoRack={autoRack} racks={board.racks.length}
      right={<><PduList onOpen={()=>openDock('pdus')} pdus={pdus} selected={selPdu} onSelect={id=>{setSelPdu(id);const r=pdus.find(x=>x.id===id);if(r){showEvents(r.events);setHighlight([...new Set(r.events.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))]);}}} onDelete={id=>setPdus(p=>p.filter(x=>x.id!==id))} onClear={()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}}/><ModeSwitch mode={simMode} setMode={switchSim}/></>}/>)}
    </section>
 

@@ -1,3 +1,5 @@
+import {StartScreen} from './ui/onboarding/StartScreen';
+import {onboarding,useOnboarding,workspaceShown} from './ui/onboarding/onboarding';
 import {createRoot} from 'react-dom/client';
 import {useEffect,useRef,useState} from 'react';
 import {Hardware} from './Hardware';
@@ -127,17 +129,22 @@ function LearnMenu({page,go}:{page:LabPage;go:(p:LabPage)=>void}){
 function labPage():LabPage{const hash=location.hash.slice(1);if(hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='career'||hash==='network')return hash;
  try{const first=!localStorage.getItem(FIRST_KEY)&&!localStorage.getItem('network-atlas-builder-v1');localStorage.setItem(FIRST_KEY,'1');if(first&&!hash)return 'career';}catch{/* private mode */}
  return 'network';}
+/* v40: the start screen greets a first visit (no saved work, no deep link), and #start opens it on demand */
+function wantsStart():boolean{try{if(location.hash==='#start')return true;if(location.hash||(navigator as {webdriver?:boolean}).webdriver)return false;return !localStorage.getItem(FIRST_KEY)&&!localStorage.getItem('network-atlas-builder-v1')&&!onboarding().experience;}catch{return false;}}
 function Workspace(){
+ const [start,setStart]=useState(wantsStart);
  const [page,setPage]=useState<LabPage>(labPage);
- useEffect(()=>{const update=()=>setPage(labPage());addEventListener('hashchange',update);return()=>removeEventListener('hashchange',update);},[]);
+ const ob=useOnboarding();
+ useEffect(()=>{const update=()=>{if(location.hash==='#start'){setStart(true);return;}setPage(labPage());};addEventListener('hashchange',update);return()=>removeEventListener('hashchange',update);},[]);
  const [drawer,setDrawer]=useState(()=>innerWidth>=1100);
  function go(next:LabPage){setPage(next);if(location.hash!=='#'+next)location.hash=next;}
  return <>
+  {start&&<StartScreen onDone={()=>{setStart(false);try{localStorage.setItem(FIRST_KEY,'1');}catch{/* */}go('network');}}/>}
   <nav className="workspaces" aria-label="Lab workspaces">
    <span className="workspace-label">NETWORK ATLAS</span>
    {/* v34 IA: the top bar is about where you are (workspaces); what to study lives under Learn ▾ */}
    <LearnMenu page={page} go={go}/>
-   {LABS.filter(([id])=>id!=='career'&&id!=='exercises').map(([id,name])=><button key={id} aria-pressed={page===id} onClick={()=>go(id)}>{name}</button>)}
+   {LABS.filter(([id])=>id!=='career'&&id!=='exercises'&&workspaceShown(ob.tier,id)).map(([id,name])=><button key={id} aria-pressed={page===id} onClick={()=>go(id)}>{name}</button>)}
    {/* v33 (B14): on phones the workspace tabs become one select (shown by CSS ≤600 px) */}
    <select className="workspace-select" aria-label="Workspace" value={page==='guided'?'exercises':page} onChange={e=>go(e.target.value as LabPage)}>{LABS.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>
   </nav>

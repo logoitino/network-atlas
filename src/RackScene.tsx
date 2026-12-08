@@ -13,6 +13,7 @@ import {CABLE_STYLE} from './cabling';
 import {applyPortLive,disposeGroup} from './chassis';
 import {ORV3_UNIT_3D} from './chassis';
 import {useEffect,useRef,useState} from 'react';
+import {silhouetteGlow} from './motion/glow';
 import * as T from 'three';
 import {SPRING,springAt,springDuration} from './motion/index.ts';
 const GLIDE_S=springDuration(SPRING.gentle);
@@ -758,12 +759,13 @@ export function RackScene({
 
   const lastCam=new Float32Array(16);let lastRender=-1e9,lastBlink=-1e9;const demand=demandRef.current;demand.at=-1;const kick=()=>{demand.at=-1;};
   // QA39: selection + hover outlines live outside the rebuild (selecting a device no longer rebuilds the racks)
-  const selFx=outlineBox(DEVICE_SELECTED),hovFx=outlineBox(DEVICE_HOVER,.7);scene.add(selFx,hovFx);
-  const devBox=(id?:string)=>{const a=id?appliances.get(id):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;};
-  selFxRef.current=(id?:string)=>{if(placeOutline(selFx,devBox(id)))kick();if(id&&hovFx.visible&&hovId===id){hovFx.visible=false;kick();}};
-  setHoverFx=(id?:string)=>{if(id===hovId)return;hovId=id;if(placeOutline(hovFx,id&&id!==cbRef.current.selected?devBox(id):undefined))kick();};
+  // v40: silhouette glow (selected = strong green with a short gentle pulse, hover = soft blue) instead of box outlines
+  const selFx=silhouetteGlow(DEVICE_SELECTED,{pulse:true,reduced:()=>reduced.matches}),hovFx=silhouetteGlow(DEVICE_HOVER,{strength:.5});scene.add(selFx.obj,hovFx.obj);
+  const devMesh=(id?:string)=>id?appliances.get(id)?.mesh:undefined;
+  selFxRef.current=(id?:string)=>{if(selFx.set(devMesh(id)))kick();if(id&&hovId===id&&hovFx.set(undefined))kick();};
+  setHoverFx=(id?:string)=>{if(id===hovId)return;hovId=id;if(hovFx.set(id&&id!==cbRef.current.selected?devMesh(id):undefined))kick();};
   selFxRef.current(cbRef.current.selected);
-  if(typeof window!=='undefined')(window as unknown as {__atlas3dOutline?:object}).__atlas3dOutline={selected:()=>selFx.visible,hovered:()=>hovFx.visible}; // QA hook
+  if(typeof window!=='undefined')(window as unknown as {__atlas3dOutline?:object}).__atlas3dOutline={selected:()=>selFx.obj.visible,hovered:()=>hovFx.obj.visible,kind:'silhouette',shells:()=>selFx.obj.children.length+hovFx.obj.children.length}; // QA hook
   for(const ev of ['pointermove','pointerdown','pointerup','wheel','keydown'])renderer.domElement.addEventListener(ev,kick,{passive:true});
   let raf=0;const perf=perfProbe('rack',renderer,scene);
   const draw=(ts:number)=>{
@@ -791,8 +793,9 @@ export function RackScene({
    let camMoved=false;const e=cam.matrixWorld.elements;for(let i=0;i<16;i++)if(Math.abs(e[i]-lastCam[i])>1e-5){camMoved=true;break;}if(camMoved)lastCam.set(e);
    if(camMoved)demand.at=ts;
    if(rackLod(lodRacks,cam))demand.at=ts;
+   {const sm=devMesh(cbRef.current.selected);if(sm!==selFx.target&&selFx.set(sm))demand.at=-1;}if(selFx.tick(ts))demand.at=ts; // glow follows rebuilt meshes; pulse frames
    const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
-   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
+   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;selFx.sync();hovFx.sync();renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);
@@ -903,6 +906,7 @@ export function NetworkScene({
   controls.minPolarAngle=0;controls.maxPolarAngle=Math.PI;
   controls.enablePan=true;controls.screenSpacePanning=true;controls.panSpeed=1.25;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  const benchSel=silhouetteGlow(DEVICE_SELECTED,{pulse:true,reduced:()=>reduced.matches});
   controls.enableDamping=!reduced.matches;controls.dampingFactor=.085;
   const detachKeys=attachCameraPanKeys(cam,controls);
 
@@ -1034,7 +1038,7 @@ export function NetworkScene({
     // freeze local matrices: bench gear only moves on board changes (positions below call updateMatrix explicitly)
     equipment.traverse(o=>{o.updateMatrix();o.matrixAutoUpdate=false;});
    }
-   for(const {id,selBox} of poses)selBox.visible=id===pick;
+   for(const {selBox} of poses)selBox.visible=false; // v40: the silhouette glow (benchSel) marks the selection
    if(renderedBoard===next&&renderedHighlight===lit&&renderedMode===gp.current.cableColorMode)return;
    const prevB=renderedBoard;renderedBoard=next;renderedHighlight=lit;renderedMode=gp.current.cableColorMode;
    const coords=new Map(next.devices.map(d=>[d.id,toWorld(d.x,d.y)]));
@@ -1207,8 +1211,9 @@ export function NetworkScene({
   renderer.domElement.addEventListener('dblclick',onDbl);
 
   const lastCam=new Float32Array(16);let lastRender=-1e9,lastBlink=-1e9;const demand=demandRef.current;demand.at=-1;const kick=()=>{demand.at=-1;};
-  const netHov=outlineBox(DEVICE_HOVER,.7);scene.add(netHov);let netHovId:string|undefined;
-  setNetHover=(id?:string)=>{if(id===netHovId)return;netHovId=id;const a=id&&id!==cb.current.selected?appliances.get(id):undefined;if(placeOutline(netHov,a?new T.Box3().setFromObject(a.mesh):undefined))kick();};
+  const netHov=silhouetteGlow(DEVICE_HOVER,{strength:.5});scene.add(netHov.obj,benchSel.obj);let netHovId:string|undefined;
+  setNetHover=(id?:string)=>{if(id===netHovId)return;netHovId=id;const a=id&&id!==cb.current.selected?appliances.get(id):undefined;if(netHov.set(a?.mesh))kick();};
+  if(typeof window!=='undefined')(window as unknown as {__atlas3dBenchGlow?:object}).__atlas3dBenchGlow={selected:()=>benchSel.obj.visible,hovered:()=>netHov.obj.visible,shells:()=>benchSel.obj.children.length}; // QA hook
   for(const ev of ['pointermove','pointerdown','pointerup','wheel','keydown'])renderer.domElement.addEventListener(ev,kick,{passive:true});
   let raf=0;const perf=perfProbe('network',renderer,scene);
   const draw=(ts:number)=>{
@@ -1237,8 +1242,9 @@ export function NetworkScene({
    let camMoved=false;const e=cam.matrixWorld.elements;for(let i=0;i<16;i++)if(Math.abs(e[i]-lastCam[i])>1e-5){camMoved=true;break;}if(camMoved)lastCam.set(e);
    if(camMoved)demand.at=ts;
    if(deviceLod(appliances.values(),cam))demand.at=ts;
+   {const sa=cb.current.selected?appliances.get(cb.current.selected)?.mesh:undefined;if(sa!==benchSel.target&&benchSel.set(sa))demand.at=-1;if(sa&&netHovId===cb.current.selected&&netHov.set(undefined))demand.at=-1;}if(benchSel.tick(ts))demand.at=ts;
    const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
-   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
+   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;benchSel.sync();netHov.sync();renderer.render(scene,cam);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);

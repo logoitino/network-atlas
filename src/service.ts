@@ -52,8 +52,10 @@ export function servicePorts(d:Device):ServicePort[]{
  if(p.feed!=='busbar'&&p.feed!=='poe'&&p.feed!=='none'&&d.kind!=='patch'&&!isPdu(d)){
   const rear=faces[1].s,psuEx=rear.extras.filter(e=>e.kind==='psu'),inlet:ServiceConn=p.feed==='adapter'?'adapter':/C20|C19/i.test(psuSpec(d)?.connector??'')?'C20':/C16/i.test(psuSpec(d)?.connector??'')&&!/C14\/C16/i.test(psuSpec(d)?.connector??'')?'C16':'C14';
   const n=p.feed==='adapter'?1:Math.max(1,p.psuCount);
-  const inletJacks=rear.jacks.filter(j=>j.type==='blank'&&/inlet|power (input|cube)|adapter|dc power|dc input/i.test(j.label)&&!/rps|usp|backup|reserved/i.test(j.label));
-  for(let i=1;i<=n;i++){const e=psuEx[i-1]??(inletJacks[i-1]?{x:inletJacks[i-1].x-inletJacks[i-1].w*.945,y:inletJacks[i-1].y,w:inletJacks[i-1].w*1.7,h:inletJacks[i-1].h}:undefined);out.push({port:`Pwr${i}`,kind:'inlet',conn:inlet,psu:i,label:`${p.feed==='adapter'?'Power adapter input':`PSU ${i} inlet`} (${inlet==='adapter'?'external adapter, NEMA 5-15 cord':inlet==='C16'?'IEC C16 — needs a C15 cord':`IEC ${inlet}`})`,x:e?e.x+e.w*.85:rear.w/2-14-(n-i)*16,y:e?e.y+e.h*.5:0,face:'rear'});}
+  const isInlet=(j:{type:string;label:string})=>j.type==='blank'&&/inlet|power (input|cube)|adapter|dc power|dc input/i.test(j.label)&&!/rps|usp|backup|reserved/i.test(j.label);
+  // the inlet sits on whichever face the model draws it (desk units: the port face, e.g. UDR7's internal AC inlet)
+  const frontIn=faces[0].s.jacks.filter(isInlet),useFront=frontIn.length>0&&!rear.jacks.some(isInlet)&&!psuEx.length,inletJacks=useFront?frontIn:rear.jacks.filter(isInlet);
+  for(let i=1;i<=n;i++){const e=psuEx[i-1]??(inletJacks[i-1]?{x:inletJacks[i-1].x-inletJacks[i-1].w*.945,y:inletJacks[i-1].y,w:inletJacks[i-1].w*1.7,h:inletJacks[i-1].h}:undefined);out.push({port:`Pwr${i}`,kind:'inlet',conn:inlet,psu:i,label:`${p.feed==='adapter'?'Power adapter input':`PSU ${i} inlet`} (${inlet==='adapter'?'external adapter, NEMA 5-15 cord':inlet==='C16'?'IEC C16 — needs a C15 cord':`IEC ${inlet}`})`,x:e?e.x+e.w*.85:rear.w/2-14-(n-i)*16,y:e?e.y+e.h*.5:0,face:useFront?'front':'rear'});}
  }
  // PDU outlets.
  const pm=d.modelKey?PDU_MODELS[d.modelKey]:undefined;

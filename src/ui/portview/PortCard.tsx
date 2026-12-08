@@ -13,6 +13,7 @@ const fmtMacC=(m:string)=>fmtMac(m,'cisco');
 /** Human speed from any engine form ('10G', '25000', '100M', '10 Gb/s', 'auto'). */
 export function humanSpeed(s:string):string{const t=String(s).trim();let m:RegExpMatchArray|null;if((m=/^(\d+(?:\.\d+)?)\s*G(?:b\/s|bps)?$/i.exec(t)))return `${m[1]} Gb/s`;if((m=/^(\d+(?:\.\d+)?)\s*M(?:b\/s|bps)?$/i.exec(t)))return `${m[1]} Mb/s`;if(/^\d+$/.test(t)){const n=+t;return n>=1000?`${n/1000} Gb/s`:`${n} Mb/s`;}return t;}
 import {runWiremap,certifyCopper} from '../../tools/instruments/copper';
+import {WhyChip} from '../WhyChip';
 import './portcard.css';
 
 export type PortAction={kind:'shut'|'noshut'|'vlan'|'cabletest'|'locate'|'cli';device:string;port:string;vlan?:number};
@@ -60,13 +61,14 @@ export function DomBar({r,label}:{r:Reading;label:string}){
 function Led({l}:{l:PortView['leds'][number]}){return <span className="pc-led" title={l.pattern.meaning}><i style={{background:l.hex,...(l.pattern.hz>0?{animationDuration:`${(1/l.pattern.hz).toFixed(3)}s`}:{})}} className={l.pattern.hz>0?'blink':''}/>{l.name}<small>{l.pattern.meaning}</small></span>;}
 const Row=({k,v,warn}:{k:string;v:React.ReactNode;warn?:boolean})=>v===undefined||v===''||v===null?null:<><dt>{k}</dt><dd className={warn?'warn':undefined}>{v}</dd></>;
 
-function Header({v,device,mode,onPin,onClose}:{v:PortView;device:Device;mode:PortCardMode;onPin?:()=>void;onClose?:()=>void}){
+function Header({v,device,mode,onPin,onClose,board}:{v:PortView;device:Device;mode:PortCardMode;onPin?:()=>void;onClose?:()=>void;board?:Board}){
  const chip=statusChip(v);
  return <header className="pc-head">
   {/* full interface name first (as `show interfaces` prints it), the short form beside it */}
   <div className="pc-title"><strong className="mono">{v.longName.split(' · ')[0]}</strong>{v.longName.split(' · ')[0]!==v.shortName&&<span className="pc-long mono">{v.shortName}</span>}<span className={`pc-chip ${chip.tone}`}>{chip.text}</span></div>
   <div className="pc-sub">{device.name} · {v.modelLabel}{v.description?<> · <i>“{v.description}”</i></>:null}</div>
   {v.status.oper!=='up'&&v.status.oper!=='notconnect'&&<div className={`pc-reason ${chip.tone}`}>{v.status.errDisabled?`err-disabled (${v.status.errDisabled.cause}) — `:''}{v.status.reason}</div>}
+  {mode!=='tip'&&board&&<div className="pc-why"><WhyChip ctx={{board,device:device.id,port:v.port??'',topic:'port'}}/></div> /* v40: learn's Why layer explains this port */}
   {mode==='pinned'&&<button type="button" className="pc-x" onClick={onClose??onPin} aria-label="Close port card" title="Close (Esc)">✕</button>}
  </header>;
 }
@@ -175,12 +177,12 @@ export function PortCard({board,device,port,rt,mode='tip',onAction,onPin,onClose
  const v=useMemo(()=>portView(board,rt,device,port),[board,rt,device,port]);
  const [tab,setTab]=useState<'all'|'link'|'optics'|'counters'>('all');
  if(mode==='deep')return <section className="port-card pc-deep" aria-label="Port details">
-  <Header v={v} device={device} mode={mode}/><Actions v={v} board={board} onAction={onAction}/>
+  <Header v={v} device={device} mode={mode} board={board}/><Actions v={v} board={board} onAction={onAction}/>
   <div className="pc-tabs" role="tablist">{(['all','link','optics','counters'] as const).filter(t=>t!=='optics'||v.transceiver).map(t=><button key={t} role="tab" aria-selected={tab===t} onClick={()=>setTab(t)}>{t==='all'?'Overview':t[0].toUpperCase()+t.slice(1)}</button>)}</div>
   <div className={`pc-tabbody tab-${tab}`}><Body v={v} board={board} device={device} compact={false}/></div>
  </section>;
  return <div className={`port-card pc-${mode}`} role={mode==='pinned'?'dialog':'tooltip'} aria-label={`Port ${v.shortName}`} tabIndex={mode==='pinned'?0:-1}>
-  <Header v={v} device={device} mode={mode} onPin={onPin} onClose={onClose}/>
+  <Header v={v} device={device} mode={mode} onPin={onPin} onClose={onClose} board={board}/>
   {mode==='tip'?<TipBody v={v} board={board} device={device}/>:<Body v={v} board={board} device={device} compact={false}/>}
   {mode==='tip'&&<div className="pc-foot"><span><kbd>P</kbd> pin · actions</span><span>click for full details</span></div>}
   {mode==='pinned'&&<Actions v={v} board={board} onAction={onAction}/>}

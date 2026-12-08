@@ -6,6 +6,7 @@ import {applyStudio} from './studioLight';
 import {partDragGate} from './poses';
 import {applySwapPose,resetSwapPoses,swapPartAt,swapTargets,worldPerMetre,type SwapPart,type SwapPose} from './chassis';
 import {useEffect,useMemo,useRef,useState} from 'react';
+import {silhouetteGlow} from './motion/glow';
 import * as T from 'three';
 import {RigControls} from './rigControls';
 import {applyDisassembly,applyPortLive,disposeGroup,inspectMesh,meshUsesPanel,panelAssemblies,panelFanCount,panelInspectAnchors,type PanelAnchor} from './chassis';
@@ -65,8 +66,8 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
   const observer=new ResizeObserver(resize);observer.observe(mount);resize();
   // Component picking: hover outline, click → onComponent.
   const ray=new T.Raycaster(),hlMat=new T.MeshBasicMaterial({color:0xfacc15,wireframe:true,transparent:true,opacity:.95,depthTest:false});
-  const hover=new T.Mesh(new T.BoxGeometry(1,1,1),hlMat);hover.visible=false;hover.renderOrder=40;hover.raycast=()=>{};scene.add(hover);
-  const sel=new T.Mesh(new T.BoxGeometry(1,1,1),new T.MeshBasicMaterial({color:0x38bdf8,wireframe:true,transparent:true,opacity:.95,depthTest:false}));sel.visible=false;sel.renderOrder=41;sel.raycast=()=>{};scene.add(sel);
+  // v40: parts glow along their own silhouette (hover soft blue, selected green with a short pulse) instead of wire boxes
+  void hlMat;const hover=silhouetteGlow(0x5aa9e6,{strength:.55}),sel=silhouetteGlow(0x0e8f6a,{pulse:true,reduced:()=>reduced.current});scene.add(hover.obj,sel.obj);
   const fit=(m:T.Mesh,target:T.Object3D|undefined)=>{if(!target){m.visible=false;return;}const b=new T.Box3().setFromObject(target,true);if(b.isEmpty()){m.visible=false;return;}const sz=b.getSize(new T.Vector3());m.scale.set(sz.x*1.25+.02,sz.y*1.25+.02,sz.z*1.25+.02);b.getCenter(m.position);m.visible=true;};
   const compAt=(e:PointerEvent|MouseEvent)=>{if(!compCb.current)return;const r=renderer.domElement.getBoundingClientRect();ray.setFromCamera(new T.Vector2(((e.clientX-r.left)/r.width)*2-1,1-((e.clientY-r.top)/r.height)*2),camera);
    for(const h of ray.intersectObject(group,true)){if(h.object.userData?.component)return h.object;}return undefined;};
@@ -80,8 +81,8 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
   const onMove=(e:PointerEvent)=>{
    if(pend){const g=partDragGate(pend,performance.now(),e.clientX,e.clientY);if(g==='orbit')pend=null;else if(g==='drag'){drag=pend;pend=null;controls.enabled=false;renderer.domElement.setPointerCapture?.(e.pointerId);}else return;}
    if(drag){const dx=e.clientX-drag.x,dy=e.clientY-drag.y,dm=(dx*drag.sx+dy*drag.sy)/drag.pxPerM;dragCb.current?.(device.id,drag.part,drag.slot,Math.round(dm*1000)/1000);return;}
-   if(controls.active){fit(hover,undefined);return;} // camera moving: no hover picking
-   const o=compAt(e);fit(hover,o);
+   if(controls.active){hover.set(undefined);return;} // camera moving: no hover picking
+   const o=compAt(e);hover.set(o&&o!==sel.target?o:undefined);
    // port hover: the socket bore (userData.socket) or its port group (userData.slot)
    let port:string|null=null,hit:T.Object3D|null=null;if(hovCb.current){ray.setFromCamera(ndc(e),camera);for(const h of ray.intersectObject(group,true)){let x:T.Object3D|null=h.object;while(x&&x!==group){const u=x.userData;if(typeof u?.socket==='string'){port=u.socket;hit=x;break;}if(u?.mapped&&typeof u.slot==='string'){port=u.slot;hit=x;break;}x=x.parent;}if(port)break;}
     if(port!==lastPort){lastPort=port;
@@ -104,7 +105,7 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
   renderer.domElement.addEventListener('pointermove',onMove);renderer.domElement.addEventListener('pointerdown',onDown);renderer.domElement.addEventListener('pointerup',onUp);
   let frame=0;
   const animate=()=>{const now=performance.now();
-   {let target:T.Object3D|undefined;const id=selCompRef.current;if(id)group.traverse(o=>{if(!target&&o.userData?.component===id)target=o;});fit(sel,target);
+   {let target:T.Object3D|undefined;const id=selCompRef.current;if(id)group.traverse(o=>{if(!target&&o.userData?.component===id)target=o;});sel.set(target);sel.tick(performance.now());sel.sync();hover.sync();
     // Anatomy panel selection → glide the camera to that part (once per selection)
     if(id!==focusedComp){focusedComp=id;if(target)controls.focusPart(new T.Box3().setFromObject(target));}}
    // Blinking LEDs (beacon, booting) at ~2 Hz; pull-out/seat tweens for PSU and fan bays.

@@ -13,7 +13,7 @@ export type Conn='QSFP+'|'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'S
 export type Jack={/** Combo (shared-media) connector: the second face of the interface in this slot — one interface, two connectors (FortiGate 13–16). */combo?:string;/** Field-replaceable module bay this jack belongs to. */module?:string;/** Copper line rate in Gb/s when it differs from 1G (mGig 2.5/5/10). */rate?:number;x:number;y:number;w:number;h:number;type:JackType;conn:Conn;label:string;slot?:string;simulated?:boolean;/** Silkscreen legend printed by the jack when it differs from the derived one (e.g. 'WAN1', 'SFP3'). */legend?:string};
 export type Extra={kind:'psu'|'module'|'vent'|'screen'|'led'|'text'|'button'|'ground';x:number;y:number;w:number;h:number;fill?:string;text?:string;/** Name of the part (not drawn on the faceplate; text is). */label?:string;/** Module handle / latch colour (airflow-coded on fans and PSUs). */handle?:string};
 export type Shape='rack'|'laptop'|'tower'|'ap'|'disk'|'phone';
-export type PanelSpec={/** server jack labels carry their OS interface name (hostNamed) */hostNamed?:boolean;w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string;legend?:string[];poe?:boolean;/** Hot-swap fan trays drawn at the rear (defaults per kind). */fans?:number;/** Jacks already resized to real aperture proportions (trueScaleJacks). */trueScale?:boolean;/** rearJacks/rearExtras describe the COMPLETE rear face (vendor rear layout), not just extra ports. */rearFull?:boolean;/** Note shown for the rear face when rearFull. */rearNote?:string;/** Front-I/O gear: data or stack ports on the REAR face (rear-face coordinates; carry slots). */rearJacks?:Jack[];/** Extra rear-face drawing (coolant QDs, NVLink spine) for front-I/O gear. */rearExtras?:Extra[];/** Rack the gear is built for: 19-inch EIA (default) or 21-inch Open Rack V3. */rackStandard?:RackStandard};
+export type PanelSpec={/** Desk units: what the opposite face carries (UniFi gateways: the status display is on the real front, the ports at the back). */otherFace?:{view:string;extras:Extra[];note?:string};/** server jack labels carry their OS interface name (hostNamed) */hostNamed?:boolean;w:number;h:number;u:number;shape:Shape;body:string;bezel:string;ink:string;brand:string;model:string;view:string;jacks:Jack[];extras:Extra[];note?:string;legend?:string[];poe?:boolean;/** Hot-swap fan trays drawn at the rear (defaults per kind). */fans?:number;/** Jacks already resized to real aperture proportions (trueScaleJacks). */trueScale?:boolean;/** rearJacks/rearExtras describe the COMPLETE rear face (vendor rear layout), not just extra ports. */rearFull?:boolean;/** Note shown for the rear face when rearFull. */rearNote?:string;/** Front-I/O gear: data or stack ports on the REAR face (rear-face coordinates; carry slots). */rearJacks?:Jack[];/** Extra rear-face drawing (coolant QDs, NVLink spine) for front-I/O gear. */rearExtras?:Extra[];/** Rack the gear is built for: 19-inch EIA (default) or 21-inch Open Rack V3. */rackStandard?:RackStandard};
 export type RackStandard='eia19'|'orv3';
 type D=Pick<Device,'kind'|'reference'|'modelKey'>;
 
@@ -102,6 +102,8 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  // Vendor-exact rear layouts (rearFull): the model lists every rear part itself.
  if(side==='rear'&&s.rearFull)return {...base,view:'Rear',jacks:[...(s.rearJacks??[])],extras:[...(s.rearExtras??[])],legend:s.rearExtras?.filter(e=>e.kind==='led').map(e=>e.label??'LED'),note:s.rearNote??'Rear panel.'};
  if(s.shape!=='rack')return {...base,extras:[{kind:'text',x:-s.w/4,y:-6,w:s.w/2,h:12,text:side==='rear'?'Rear · no ports':'Front · no ports'}],note:'This face has no network ports.'};
+ // desk units with their own opposite face (UniFi gateways: status display on the real front, no ports there)
+ if(s.otherFace)return {...base,view:s.otherFace.view,extras:[...s.otherFace.extras],note:s.otherFace.note??'This face has no network ports.'};
  // Passive panels and cable managers: the rear is cable termination (keystone backs / cassette MPO ports), never service jacks.
  if(d.kind==='patch'){
   const ex:Extra[]=[{kind:'module',x:-s.w/2+14,y:-Math.min(s.h/2-4,16),w:s.w-44,h:Math.min(s.h-8,32),fill:'#24282c',text:s.jacks.some(j=>j.type==='lc')?'Cassette rear · MPO-12 trunk ports':s.jacks.length?'Keystone backs · rear cable-support bar':'Cable manager · rear fingers'},{kind:'ground',x:s.w/2-20,y:-4,w:7,h:7,fill:'#b87333',text:'⏚'}];
@@ -134,17 +136,17 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  }
  const extras:Extra[]=[],jacks:Jack[]=[];
  // Central service strip: console / management / USB the front face does not already carry, plus the ground lug.
- const hasFront=(re:RegExp)=>s.jacks.some(j=>re.test(j.label));
+ const hasFront=(re:RegExp)=>[...s.jacks,...(s.rearJacks??[])].some(j=>re.test(j.label)); // front or the model's own rear jacks
  const sy=-Math.min(H/2-3,15);
  const deskUnit=s.u===0,CONSUMER_REAR=new Set(['g5-bullet','nokia-g-010g-p','ucg-max','usw-flex-25g-8-poe','usw-lite-8-poe','usw-lite-16-poe']);
- const noSvc=NO_REAR_SERVICE.has(d.modelKey??'');
+ const noSvc=noRearSvc(d);
  // Only rack-mount network and server gear gets the generic service strip; cameras, ONTs, desktop/consumer gear and power
  // shelves list their own rear parts (no phantom USB/console/ground).
  const svcOk=s.shape==='rack'&&!deskUnit&&!noSvc&&['switch','router','firewall','server'].includes(d.kind)&&!CONSUMER_REAR.has(d.modelKey??'');
  // spaced 16 apart so the CON / MGMT legends never print on top of each other (QA40b)
  if(svcOk&&!hasFront(/console|debug|vga/i))jacks.push({x:-24,y:sy,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'});
  if(svcOk&&!hasFront(/mgmt|management|em0|eth0|ma1|\bmgt\b|fxp0|idrac|ilo|bmc/i)&&!(s.rearJacks??[]).some(j=>j.slot==='Mgmt0')&&d.kind!=='power')jacks.push({x:-8,y:sy,w:10,h:8,type:'rj45',conn:'management',label:`${['switch','router','firewall'].includes(d.kind)?mgmtCliName(d,s.brand):'Mgmt0'} · OOB management (RJ-45)`});
- if(svcOk&&!s.jacks.some(j=>j.type==='usb'))jacks.push({x:8,y:sy+1.5,w:8,h:5,type:'usb',conn:'USB',label:'USB · image / config / console'});
+ if(svcOk&&![...s.jacks,...(s.rearJacks??[])].some(j=>j.type==='usb'))jacks.push({x:8,y:sy+1.5,w:8,h:5,type:'usb',conn:'USB',label:'USB · image / config / console'});
  if(svcOk)extras.push({kind:'ground',x:-18,y:Math.min(H/2-10,sy+11),w:7,h:7,fill:'#b87333',text:'⏚'});
  // keep the strip clear of the model's own rear ports / modules (e.g. EX4300 QSFP+ VC ports)
  {const own=[...(s.rearJacks??[]),...(s.rearExtras??[])],hit=(a:{x:number;y:number;w:number;h:number})=>own.some(o=>a.x<o.x+o.w+1&&a.x+a.w>o.x-1&&a.y<o.y+o.h+1&&a.y+a.h>o.y-1);
@@ -169,10 +171,11 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
   // Gear whose PSUs are on the front face (modular chassis) has none at the rear.
   if(FIXED_PSU.has(d.modelKey??(d.kind==='firewall'?'fpr-1140':''))){jacks.push({x:W/2-ear-20,y:-4,w:9,h:8,type:'blank',conn:'management',label:`AC power inlet · internal fixed ${prof.psuW} W PSU (C14)`});}
   // PSU side per vendor (Arista fixed switches: PSUs on the left of the rear, fans on the right); inlet type from the PSU spec.
-  const left=REAR_PSU_LEFT(s.brand),inl=/C20/.test(psuSpec(d)?.connector??'')?'C20':/C16/.test(psuSpec(d)?.connector??'')?'C16':prof.psuW>=2000?'C20':'C14';
+  const lay=rearPsuLayout(d,s),left=lay==='left',inl=/C20/.test(psuSpec(d)?.connector??'')?'C20':/C16/.test(psuSpec(d)?.connector??'')?'C16':prof.psuW>=2000?'C20':'C14';
   const n=s.extras.some(e=>e.kind==='psu')||FIXED_PSU.has(d.modelKey??(d.kind==='firewall'?'fpr-1140':''))?0:Math.min(8,prof.psuCount),pw=Math.min(52,(W/2-ear-24)/Math.max(1,n)-4),ph=Math.min(H-8,40);
   for(let i=0;i<n;i++){
-   const x=left?-W/2+ear+4+i*(pw+4):W/2-ear-(n-i)*(pw+4),y=-ph/2;
+   // split layouts put one PSU at each end of the rear (7060X6: PSU1 far left; Aruba 8325: PSU2 far left, PSU1 far right)
+   const sp=(lay==='split'||lay==='split-rev')&&n===2,x=sp?((lay==='split')===(i===0)?-W/2+ear+4:W/2-ear-pw-4):left?-W/2+ear+4+i*(pw+4):W/2-ear-(n-i)*(pw+4),y=-ph/2;
    const pn=/juniper/i.test(s.brand)?i:i+1; /* Juniper numbers PSU and fan slots from 0 */
    extras.push({kind:'psu',x,y,w:pw,h:ph,fill:'#8d969c',text:`PSU ${pn}`,label:`PSU ${pn} · ${psuSpec(d)?.pid??`${prof.psuW} W AC`}`,...(hand?{handle:hand}:{})});
    jacks.push({x:x+pw-12,y:-4,w:9,h:8,type:'blank',conn:'management',label:`PSU ${pn} · ${inl} AC inlet (${prof.psuW} W)`});
@@ -181,10 +184,10 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  // Fixed internal fans (no field-replaceable trays) show as grilles, not FRU modules (hardware.FIXED_FANS).
  const fixedFans=FIXED_FANS.has(d.modelKey??'');if(fixedFans&&s.fans!==0)extras.push({kind:'vent',x:-W/2+ear+4,y:-Math.min(H-8,40)/2,w:Math.min(120,W/2-ear-30),h:Math.min(H-8,40),label:'Fixed fan grille (fans not field-replaceable)'});
  const fans=fixedFans?0:s.fans??psuSpec(d)?.fanTray?.count??(d.kind==='switch'?3:d.kind==='server'||d.kind==='router'?4:2),fw=Math.min(40,(W/2-ear-28)/Math.max(1,fans)-3),fh=Math.min(H-8,40);
- const fanLeft=!REAR_PSU_LEFT(s.brand)||prof.feed==='busbar';
+ const layF=rearPsuLayout(d,s),splitF=layF==='split'||layF==='split-rev',fanLeft=layF!=='left'||prof.feed==='busbar',fanX0=splitF?Math.min(52,(W/2-ear-24)/2-4)+8:0;
  // QA40: fan handle colour follows the configured airflow per vendor (Cisco Nexus burgundy = port-side intake, blue = exhaust;
  // Arista red = forward, blue = reverse); fixed-colour or label-only conventions draw a neutral handle
- for(let i=0;i<fans;i++)extras.push({kind:'module',x:fanLeft?-W/2+ear+i*(fw+3):W/2-ear-(fans-i)*(fw+3),y:-fh/2,w:fw,h:fh,fill:'#2b3035',text:`FAN ${/juniper/i.test(s.brand)?i:i+1} ${flow==='back-to-front'?'⊗':'⊙'}`,...(hand?{handle:hand}:{})});
+ for(let i=0;i<fans;i++)extras.push({kind:'module',x:fanLeft?-W/2+ear+fanX0+i*(fw+3):W/2-ear-(fans-i)*(fw+3),y:-fh/2,w:fw,h:fh,fill:'#2b3035',text:`FAN ${/juniper/i.test(s.brand)?i:i+1} ${flow==='back-to-front'?'⊗':'⊙'}`,...(hand?{handle:hand}:{})});
  // Airflow legend in the free centre strip under the ground lug (clear of the brand line at the bottom-left).
  if(s.fans!==0)extras.push({kind:'text',x:-26,y:Math.min(H/2-8,sy+19),w:50,h:7,text:flow==='back-to-front'?'⊗ AIR B→F':'⊙ AIR F→B',label:flow==='back-to-front'?'Airflow: intake at the rear (back-to-front)':'Airflow: exhaust at the rear (front-to-back)'});
  if(!extras.length)extras.push({kind:'text',x:-W/4,y:-6,w:W/2,h:12,text:jacks.length?'Rear · power input only':'Rear · no ports'});
@@ -252,7 +255,7 @@ export const POE_STD:Record<string,string>={'c9300-48p':'PoE+ · 802.3at · 30 W
 export const poeStandardOf=(d:D)=>POE_STD[d.reference??defaultPanelModel(d)??'']??'PoE+ · 802.3at';
 function serviceButtons(d:D,s:PanelSpec):Extra[]{
  if(s.shape!=='rack'||/^rear/i.test(s.view))return [];
- const leds=s.extras.filter(e=>e.kind==='led');if(!leds.length)return [];
+ const leds=s.extras.filter(e=>e.kind==='led');if(!leds.length||s.extras.some(e=>e.kind==='button'))return []; // the model places its own buttons
  const minX=Math.min(...leds.map(e=>e.x)),maxY=Math.max(...leds.map(e=>e.y+e.h)),minY=Math.min(...leds.map(e=>e.y));
  // QA40: by model family, not a substring — Nexus has no MODE button; the high-performance C9500 has RESET; Catalyst 9200/9300 MODE
  const mdl=`${s.brand} ${s.model}`;if(/nexus|N9K-/i.test(mdl))return [];
@@ -318,7 +321,9 @@ export function spreadToVendorPitch(s:PanelSpec):PanelSpec{
 function primarySpec(d:D):PanelSpec{
  const k=`${d.kind}|${d.reference??''}|${defaultPanelModel(d)??''}|${modSig(d)}`;
  let hit=specCache.get(k);
- if(!hit){const base=baseSpec(d),m=d.reference??defaultPanelModel(d)??(d.kind==='router'?'c8300-2n2s-4t2x':d.kind==='firewall'?'fpr-1140':d.kind==='switch'?'c9300-48p':'');const legend=LEGEND[m]??(base.extras.some(e=>e.kind==='led')?ledLegend(base.brand,base.model,d.kind):undefined);hit={...base,...withMgmt(d,{...base,jacks:assignSlots(base.jacks,d.kind)}),extras:paintBeacon([...base.extras,...serviceButtons(d,base)],legend),legend,poe:POE_MODELS.has(m)};specCache.set(k,hit);}
+ if(!hit){const base=baseSpec(d),m=d.reference??defaultPanelModel(d)??(d.kind==='router'?'c8300-2n2s-4t2x':d.kind==='firewall'?'fpr-1140':d.kind==='switch'?'c9300-48p':'');const ledsL=base.extras.filter(e=>e.kind==='led'),own=ledsL.length&&ledsL.every(e=>e.label)?ledsL.map(e=>e.label!):undefined;
+  // QA40: a model's own legend (or its labelled LEDs) wins over the shared LEGEND table
+  const tbl=LEGEND[m],legend=base.legend??(tbl&&tbl.length===ledsL.length?tbl:own??tbl)??(ledsL.length?ledLegend(base.brand,base.model,d.kind):undefined);hit={...base,...withMgmt(d,{...base,jacks:assignSlots(base.jacks,d.kind)}),extras:paintBeacon([...base.extras,...serviceButtons(d,base)],legend),legend,poe:POE_MODELS.has(m)};specCache.set(k,hit);}
  if(d.kind==='server'&&!hit.hostNamed){const nm=hostNamed(hit.jacks),rn=hit.rearJacks?hostNamed(hit.rearJacks,hit.jacks.filter(j=>j.slot).length):undefined;hit={...hit,hostNamed:true,jacks:nm,...(rn?{rearJacks:rn}:{})};specCache.set(k,hit);}
  if(hit.shape==='rack'&&!hit.trueScale){hit=spreadToVendorPitch(hit);hit={...hit,trueScale:true,jacks:trueScaleJacks(hit.jacks,hit.w,hit.h),...(hit.rearJacks?{rearJacks:trueScaleJacks(hit.rearJacks,hit.w,hit.h)}:{})};specCache.set(k,hit);}
  return hit;
@@ -360,13 +365,29 @@ function baseSpec(d:D):PanelSpec{
    return rack({u:1,body:r.body,bezel:'#454c53',ink:'#e9eef0',brand:r.brand,model:r.model,view:'Front',jacks:[...sfp,...q],extras:[...tim,{kind:'led',x:lx,y:-11,w:3,h:3,fill:'#3b82f6',label:'BCN'},{kind:'led',x:lx,y:-5,w:3,h:3,fill:'#3fd27c',label:'STS'},{kind:'led',x:lx,y:1,w:3,h:3,fill:'#3fd27c',label:'ENV'}],fans:4,
     rearJacks:[{x:22,y:-4,w:10,h:8,type:'rj45',conn:'management',label:'ToD · RS-422 time-of-day (RJ-45)',legend:'ToD'}],note:'48 × 1/10/25G SFP28 + 6 × 40/100G QSFP28 (1 RU); timing: 1PPS/10 MHz SMB + GNSS SMA; rear: 2 PSUs + 4 fan modules (blue = port-side exhaust, burgundy = port-side intake).'});
   }
+  if(d.reference==='qfx5120-48y'){
+   // QFX5120 HW guide: the port panel carries only ports; chassis status LEDs, console, two management ports (C0/C1), Reset, USB and
+   // 5 fan modules (4+1) + 2 PSUs are on the FRU (rear) panel
+   return rack({u:1,body:r.body,bezel:'#454c53',ink:'#e9eef0',brand:r.brand,model:r.model,view:'Front',jacks:[...sfp,...q],extras:[],fans:5,
+    rearJacks:[{x:-24,y:-13,w:10,h:8,type:'rj45',conn:'management',label:'em0 · C0 management (RJ-45)'},{x:-24,y:-2,w:10,h:8,type:'rj45',conn:'management',label:'em1 · C1 management (RJ-45)'},{x:-10,y:-13,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},{x:-10,y:-1,w:7,h:3.5,type:'usb',conn:'USB',label:'USB'}],
+    rearExtras:[{kind:'led',x:4,y:-13,w:3,h:3,fill:'#3a3f43',label:'ALM'},{kind:'led',x:4,y:-8,w:3,h:3,fill:'#3fd27c',label:'SYS'},{kind:'led',x:4,y:-3,w:3,h:3,fill:'#3fd27c',label:'MST'},{kind:'led',x:4,y:2,w:3,h:3,fill:'#3b82f6',label:'ID'},{kind:'button',x:10,y:-13,w:4,h:4,fill:'#c9d1d6',label:'Reset'}],
+    legend:[],note:'Port panel: 48 × SFP28 (xe-0/0/0–47) + 8 × QSFP28 (et-0/0/48–55) only. Rear (FRU) panel: status LEDs, console, C0/C1 management, USB, Reset, 5 fan modules, 2 PSUs.'});
+  }
+  if(d.reference==='cx-8325-jl625a'){
+   // 8325 install guide Table 3: front LEDs PS1 / PS2 / Fan / Global status / UID, RJ-45 OOBM, RJ-45 console, micro-USB console, USB-A, Reset;
+   // rear (Table 16): PSU 2, fans 6…1, PSU 1 (red latch = front-to-back, blue = back-to-front), no service ports
+   const svc:Jack[]=[{x:-161,y:-15,w:9,h:8,type:'rj45',conn:'management',label:'mgmt · OOBM (RJ-45)'},{x:-161,y:-5,w:9,h:8,type:'rj45',conn:'management',label:'Console (RJ-45)'},{x:-159,y:5,w:5,h:3,type:'usb',conn:'USB',label:'Console · micro-USB'},{x:-160,y:10,w:7,h:3.5,type:'usb',conn:'USB',label:'USB-A'}];
+   const q8=cages(r.qsfp,{x0:106,y0:-10,pitch:12,rowGap:11,w:11,h:6.1,type:'qsfp',conn:'QSFP28',name:i=>`1/1/${48+i}`,slot:fo2});
+   return rack({u:1,body:r.body,bezel:'#aeb5b1',ink:'#1f2a2f',brand:r.brand,model:r.model,view:'Front',jacks:[...sfp,...q8,...svc],extras:[{kind:'led',x:-167,y:-14,w:3,h:3,fill:'#3fd27c',label:'PS1'},{kind:'led',x:-167,y:-9,w:3,h:3,fill:'#3fd27c',label:'PS2'},{kind:'led',x:-167,y:-4,w:3,h:3,fill:'#3fd27c',label:'Fan'},{kind:'led',x:-167,y:1,w:3,h:3,fill:'#3fd27c',label:'Global'},{kind:'led',x:-167,y:6,w:3,h:3,fill:'#3b82f6',label:'UID'},{kind:'button',x:-167,y:11,w:3,h:3,fill:'#c9d1d6',label:'Reset'}],fans:6,legend:[],
+    note:'Front: 48 × SFP28 (1/1/1–48), 8 × QSFP28 (1/1/49–56), status LEDs, OOBM, RJ-45 + micro-USB console, USB-A, Reset. Rear: PSU 2, fans 6…1, PSU 1.'});
+  }
   return rack({u:1,body:r.body,bezel:r.light?'#aeb5b1':'#454c53',ink:r.light?'#1f2a2f':'#e9eef0',brand:r.brand,model:r.model,view:'Front',jacks:[...sfp,...q],extras:leds(-158)});
  }
  switch(defaultPanelModel(d)){
   case 'c9200l-24p-4x':{
    const rj=field(24,{x0:-112,y0:-9,pitch:10.4,rowGap:10.5,block:6,blockGap:5,w:8.4,h:7.4,type:'rj45',conn:'RJ45',name:n=>`GigabitEthernet1/0/${n}`,slot:cu4});
    const up=cages(4,{x0:60,y0:-9,pitch:12,rowGap:10.5,w:10,h:6.6,type:'sfp',conn:'SFP+',name:i=>`TenGigabitEthernet1/1/${i}`,slot:fo2});
-   return rack({u:1,body:'#24292d',bezel:'#41474d',ink:'#e9eef0',brand:'Cisco',model:'Catalyst C9200L-24P-4X',view:'Front',jacks:[...rj,...up,{x:-134,y:-9,w:5,h:3,type:'usb',conn:'USB',label:'USB mini-B console'},{x:-135,y:-3,w:7,h:3.5,type:'usb',conn:'USB',label:'USB Type-A (storage)'}],rearJacks:[{x:-18,y:-4,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'}],extras:[...C9200_MODE_LEDS,beaconLed(-158)],note:'C9200L HIG front: Blue Beacon (UID), MODE, mode LEDs, USB mini-B console, USB-A; rear: RJ-45 console, MGMT, fixed fans, 2 PSU slots, StackWise-80.'});
+   return rack({u:1,body:'#24292d',bezel:'#41474d',ink:'#e9eef0',brand:'Cisco',model:'Catalyst C9200L-24P-4X',view:'Front',jacks:[...rj,...up,{x:-134,y:-9,w:5,h:3,type:'usb',conn:'USB',label:'USB mini-B console'},{x:-135,y:-3,w:7,h:3.5,type:'usb',conn:'USB',label:'USB Type-A (storage)'}],rearJacks:[{x:-18,y:-4,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'}],extras:[...C9200_MODE_LEDS,{...beaconLed(-158),y:8},{kind:'button',x:-153,y:2,w:4,h:4,fill:'#c9d1d6',label:'MODE'}],note:'C9200L HIG front: Blue Beacon (UID), MODE, mode LEDs, USB mini-B console, USB-A; rear: RJ-45 console, MGMT, fixed fans, 2 PSU slots, StackWise-80.'});
   }
   case 'c9500-48y4c':{
    const sfp=field(48,{x0:-147,y0:-9,pitch:10.15,rowGap:10,block:6,blockGap:1.6,w:9.9,h:6.1,type:'sfp',conn:'SFP28',name:n=>`TwentyFiveGigE1/0/${n}`,slot:n=>n<=4?`Cu${n}`:n===47?'Fo1':n===48?'Fo2':undefined});
@@ -377,7 +398,7 @@ function baseSpec(d:D):PanelSpec{
   case 'ex4300-48p':{
    const rj=field(48,{x0:-128,y0:-9,pitch:8.9,rowGap:10.5,block:6,blockGap:3.6,w:7.8,h:7.4,type:'rj45',conn:'RJ45',name:n=>`ge-0/0/${n-1}`,slot:cu4});
    const up=cages(4,{x0:122,y0:-9,pitch:11,rowGap:10.5,w:9,h:6.4,type:'sfp',conn:'SFP+',name:i=>`xe-0/2/${i-1}`,slot:fo2});
-   return rack({u:1,body:'#2a2d30',bezel:'#4a4f54',ink:'#e9eef0',brand:'Juniper',model:'EX4300-48P',view:'Front',jacks:[...rj,...up],extras:[{kind:'module',x:118,y:-13,w:26,h:27,fill:'#33373b'},...leds(-158)],rearFull:true,
+   return rack({u:1,body:'#2a2d30',bezel:'#4a4f54',ink:'#e9eef0',brand:'Juniper',model:'EX4300-48P',view:'Front',jacks:[...rj,...up,{x:-160,y:6,w:5,h:3,type:'usb',conn:'USB',label:'Console · mini-USB'}],extras:[{kind:'module',x:118,y:-13,w:26,h:27,fill:'#33373b'},{kind:'screen',x:-160,y:-13,w:24,h:7,fill:'#1d3b2a',label:'LCD panel (2 × 16 characters)'},{kind:'button',x:-160,y:-4,w:4,h:4,fill:'#c9d1d6',label:'Menu'},{kind:'button',x:-155,y:-4,w:4,h:4,fill:'#c9d1d6',label:'Enter'},{kind:'led',x:-148,y:-4,w:3,h:3,fill:'#3a3f43',label:'ALM'},{kind:'led',x:-148,y:1,w:3,h:3,fill:'#3fd27c',label:'SYS'},{kind:'led',x:-148,y:6,w:3,h:3,fill:'#3fd27c',label:'MST'}],rearFull:true,
     // Rear (Juniper EX4300 hardware guide, Figure 13), seen from the rear left to right: management (em0), USB, console and
     // ESD point; fan module 0; the 4 QSFP+ VC ports with their LEDs; fan module 1; PSU 0 and PSU 1.
     rearJacks:[{x:-158,y:-13,w:8.2,h:9.5,type:'rj45',conn:'management',label:'em0 · management (RJ-45)'},{x:-147,y:-12,w:8.5,h:3.2,type:'usb',conn:'USB',label:'USB (rear)'},{x:-158,y:2,w:8.2,h:9.5,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'},
@@ -390,13 +411,21 @@ function baseSpec(d:D):PanelSpec{
   case 'cx6300m-48p':{
    const rj=field(48,{x0:-128,y0:-9,pitch:8.9,rowGap:10.5,block:6,blockGap:3.6,w:7.8,h:7.4,type:'rj45',conn:'RJ45',name:n=>`1/1/${n}`,slot:cu4});
    const up=cages(4,{x0:122,y0:-9,pitch:11,rowGap:10.5,w:9,h:6.4,type:'sfp',conn:'SFP56',name:i=>`1/1/${48+i}`,slot:fo2});
-   return rack({u:1,body:'#d9dcd9',bezel:'#a9b0ac',ink:'#1f2a2f',brand:'HPE Aruba',model:'CX 6300M 48G Class 4 PoE 4SFP56 · JL661A',view:'Front',jacks:[...rj,...up],extras:[{kind:'module',x:-138,y:-14,w:250,h:28,fill:'#2b2f33'},...leds(-158)],note:'4 × SFP56 uplinks run 1/10/25/50 Gb/s; SFP/SFP+/SFP28 optics and SFP28 DAC fit. 50G (SFP56) optics are not in the lab optic list, so links run at the optic\'s rate.'});
+   return rack({u:1,body:'#d9dcd9',bezel:'#a9b0ac',ink:'#1f2a2f',brand:'HPE Aruba',model:'CX 6300M 48G Class 4 PoE 4SFP56 · JL661A',view:'Front',jacks:[...rj,...up,{x:-150,y:2,w:9,h:8,type:'rj45',conn:'management',label:'mgmt · OOBM (RJ-45)'},{x:-150,y:-8,w:5,h:3,type:'usb',conn:'USB',label:'Console · USB-C'},{x:-150,y:-4,w:7,h:3.5,type:'usb',conn:'USB',label:'USB-A auxiliary'}],extras:[{kind:'led',x:-167,y:-15,w:3,h:3,fill:'#3b82f6',label:'UID'},{kind:'led',x:-167,y:-10,w:3,h:3,fill:'#3fd27c',label:'Global'},{kind:'led',x:-167,y:-5,w:3,h:3,fill:'#3a3f43',label:'PoE'},{kind:'led',x:-167,y:0,w:3,h:3,fill:'#3a3f43',label:'Spd'},{kind:'led',x:-167,y:5,w:3,h:3,fill:'#3a3f43',label:'Stk'},{kind:'led',x:-167,y:10,w:3,h:3,fill:'#3a3f43',label:'Back'},{kind:'button',x:-150,y:-14,w:4,h:4,fill:'#c9d1d6',label:'LED Mode'},{kind:'button',x:-144,y:-14,w:4,h:4,fill:'#c9d1d6',label:'Reset'}],note:'Front (6300F/M guide): UID, global status and mode LEDs, LED Mode and Reset buttons, USB-C console, USB-A aux, OOBM; rear: 2 fan trays + 2 PSU slots. 4 × SFP56 uplinks run 1/10/25/50 Gb/s; SFP/SFP+/SFP28 optics and SFP28 DAC fit. 50G (SFP56) optics are not in the lab optic list, so links run at the optic\'s rate.'});
   }
   case 'mx204':{
    // Junos numbering (MX204 HW guide): et-0/0/0–3 = 4 × QSFP28 (PIC 0), xe-0/1/0–7 = 8 × SFP+ (PIC 1); silkscreen shows the port number.
-   const q=cages(4,{x0:-60,y0:-10,pitch:15,rowGap:11,w:13,h:6.1,type:'qsfp',conn:'QSFP28',name:i=>`et-0/0/${i-1}`,slot:i=>i<=2?`Cu${i}`:undefined}).map((j,i):Jack=>({...j,legend:String(i)}));
-   const x=cages(8,{x0:10,y0:-9,pitch:12,rowGap:10.5,w:9.9,h:6.1,type:'sfp',conn:'SFP+',name:i=>`xe-0/1/${i-1}`,slot:fo2}).map((j,i):Jack=>({...j,legend:String(i)}));
-   return rack({u:1,body:'#2a2d30',bezel:'#4a4f54',ink:'#e9eef0',brand:'Juniper',model:'MX204',view:'Front',jacks:[...q,...x,{x:-120,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'fxp0 · management (RJ-45)'},{x:-120,y:1,w:10,h:8,type:'rj45',conn:'management',label:'CON · console RS-232 (RJ-45)'},{x:-104,y:-3,w:8,h:4,type:'usb',conn:'USB',label:'USB (front, port side)'}],extras:[{kind:'vent',x:-160,y:-12,w:30,h:24},...leds(110)],note:'No RJ-45 data ports: cable it with optics or DAC.'});
+   // MX204 HW guide Figure 16 "MX204 Ports", callouts left to right: 1 rate-selectable QSFP28 ports, 2 MGMT, 3 BITS (with LEDs), 4 USB,
+   // 5 1PPS + 10 MHz GPS in/out, 6 ONLINE LED, 7 SSD1 LED, 8 OFFLINE button, 9 RESET button, 10 SSD0 LED, 11 ALM LED, 12 OK/FAIL LED,
+   // 13 ToD (reserved), 14 CON, 15 eight 10GbE SFP+ ports, 16 GM/PTP port.
+   const q=cages(4,{x0:-152,y0:-10,pitch:15,rowGap:11,w:13,h:6.1,type:'qsfp',conn:'QSFP28',name:i=>`et-0/0/${i-1}`,slot:i=>i<=2?`Cu${i}`:undefined}).map((j,i):Jack=>({...j,legend:String(i)}));
+   const x=cages(8,{x0:6,y0:-9,pitch:12,rowGap:10.5,w:9.9,h:6.1,type:'sfp',conn:'SFP+',name:i=>`xe-0/1/${i-1}`,slot:fo2}).map((j,i):Jack=>({...j,legend:String(i)}));
+   const re:Jack[]=[{x:-118,y:-11,w:9,h:8,type:'rj45',conn:'management',label:'fxp0 · MGMT management (RJ-45)'},{x:-118,y:1,w:9,h:8,type:'blank',conn:'management',label:'BITS · RJ-48 external clock (with LEDs)',legend:'BITS'},{x:-106,y:-10,w:7,h:3.5,type:'usb',conn:'USB',label:'USB'},
+    {x:-38,y:-11,w:9,h:8,type:'blank',conn:'management',label:'ToD · time-of-day (RJ-45, reserved)',legend:'ToD'},{x:-38,y:1,w:9,h:8,type:'rj45',conn:'management',label:'CON · console RS-232 (RJ-45)'},{x:58,y:-4,w:9,h:8,type:'blank',conn:'management',label:'GM/PTP · PTP grandmaster clock port',legend:'PTP'}];
+   const gps:Extra[]=['1PPS in','1PPS out','10MHz in','10MHz out'].map((l,i):Extra=>({kind:'module',x:-104+(i%2)*5,y:-3+Math.floor(i/2)*6,w:3.4,h:3.4,fill:'#c9a34a',label:`${l} · SMB (GPS timing)`}));
+   const fp:Extra[]=[{kind:'led',x:-90,y:-11,w:3,h:3,fill:'#3fd27c',label:'ONLINE'},{kind:'led',x:-90,y:-5,w:3,h:3,fill:'#3a3f43',label:'SSD1'},{kind:'button',x:-84,y:-11,w:4,h:4,fill:'#c9d1d6',label:'OFFLINE'},{kind:'button',x:-84,y:-4,w:4,h:4,fill:'#c9d1d6',label:'RESET'},
+    {kind:'led',x:-76,y:-11,w:3,h:3,fill:'#3a3f43',label:'SSD0'},{kind:'led',x:-76,y:-5,w:3,h:3,fill:'#3a3f43',label:'ALM'},{kind:'led',x:-76,y:1,w:3,h:3,fill:'#3fd27c',label:'OK/FAIL'}];
+   return rack({u:1,body:'#2a2d30',bezel:'#4a4f54',ink:'#e9eef0',brand:'Juniper',model:'MX204',view:'Front',jacks:[...q,...re,...x],extras:[...gps,...fp],note:'Front per the MX204 HW guide (Fig. 16): QSFP28, RE ports (MGMT, BITS, USB, GPS timing, LEDs, OFFLINE/RESET, ToD, CON), SFP+, GM/PTP. No RJ-45 data ports: cable it with optics or DAC.'});
   }
   case 'pa-3220':{
    // PA-3200 hardware reference (front panel): MGT, HA1-A + HA1-B (RJ-45 HA control), HSCI (SFP+ HA2/HA3, direct attach), RJ-45 + micro-USB
@@ -572,7 +601,7 @@ const MGMT_RE=/mgmt|management|\bem0\b|\bfxp0\b|\beth0\b|\bma1\b|\bmgt\b/i;
     service strip), on managed switches, routers and firewalls that physically have one. */
 function withMgmt(d:D,s:PanelSpec):Pick<PanelSpec,'jacks'|'rearJacks'>{
  const plain={jacks:s.jacks,...(s.rearJacks?{rearJacks:s.rearJacks}:{})};
- if(!['switch','router','firewall'].includes(d.kind)||s.u===0||s.shape!=='rack'||s.brand==='Ubiquiti'||NO_REAR_SERVICE.has(d.modelKey??''))return plain;
+ if(!['switch','router','firewall'].includes(d.kind)||s.u===0||s.shape!=='rack'||s.brand==='Ubiquiti'||noRearSvc(d))return plain;
  const isMg=(j:Jack)=>j.type==='rj45'&&MGMT_RE.test(j.label)&&!/console|serial/i.test(j.label);
  if([...s.jacks,...(s.rearJacks??[])].some(j=>isMg(j)&&j.slot))return plain; // an OOB jack already wired as a data slot (GB300 trays)
  const fi=s.jacks.findIndex(j=>isMg(j)&&j.conn==='management');
@@ -778,12 +807,12 @@ function newSpec(m:string|undefined):PanelSpec|undefined{
   case 'cx6100-48g':{
    const rj=field(48,{x0:-128,y0:-9,pitch:8.9,rowGap:10.5,block:6,blockGap:3.6,w:7.8,h:7.4,type:'rj45',conn:'RJ45',name:n=>`1/1/${n}`,slot:()=>undefined});
    const up=cages(4,{x0:122,y0:-9,pitch:11,rowGap:10.5,w:9,h:6.4,type:'sfp',conn:'SFP+',name:i=>`1/1/${48+i}`,slot:()=>undefined});
-   return rack({u:1,body:'#d9dcd9',bezel:'#a9b0ac',ink:'#1f2a2f',brand:'HPE Aruba',model:'CX 6100 48G Class 4 PoE 4SFP+ · JL675A',view:'Front',jacks:[...rj,...up],extras:leds(-158),fans:2,note:'48 × 1G PoE+ (370 W budget), 4 × 1/10G SFP+ (HPE datasheet).'});
+   return rack({u:1,body:'#d9dcd9',bezel:'#a9b0ac',ink:'#1f2a2f',brand:'HPE Aruba',model:'CX 6100 48G Class 4 PoE 4SFP+ · JL675A',view:'Front',jacks:[...rj,...up,{x:-160,y:3,w:5,h:3,type:'usb',conn:'USB',label:'Console · USB-C'},{x:-160,y:8,w:7,h:3.5,type:'usb',conn:'USB',label:'USB-A'}],extras:[{kind:'led',x:-160,y:-13,w:3,h:3,fill:'#3b82f6',label:'UID'},{kind:'led',x:-160,y:-8,w:3,h:3,fill:'#3fd27c',label:'Global'},{kind:'led',x:-154,y:-13,w:3,h:3,fill:'#3a3f43',label:'PoE'},{kind:'led',x:-154,y:-8,w:3,h:3,fill:'#3a3f43',label:'Spd'},{kind:'button',x:-148,y:-13,w:4,h:4,fill:'#c9d1d6',label:'LED Mode'},{kind:'button',x:-148,y:-6,w:4,h:4,fill:'#c9d1d6',label:'Reset'}],fans:2,note:'48 × 1G PoE+ (370 W budget), 4 × 1/10G SFP+ (HPE datasheet). No OOBM port (in-band or USB-C console); internal PSU and fans.'});
   }
   case 'ex2300-48p':{
    const rj=field(48,{x0:-128,y0:-9,pitch:8.9,rowGap:10.5,block:6,blockGap:3.6,w:7.8,h:7.4,type:'rj45',conn:'RJ45',name:n=>`ge-0/0/${n-1}`,slot:()=>undefined});
    const up=cages(4,{x0:122,y0:-9,pitch:11,rowGap:10.5,w:9,h:6.4,type:'sfp',conn:'SFP+',name:i=>`xe-0/1/${i-1}`,slot:()=>undefined});
-   return rack({u:1,body:'#2a2d30',bezel:'#4a4f54',ink:'#e9eef0',brand:'Juniper',model:'EX2300-48P',view:'Front',jacks:[...rj,...up],extras:leds(-158,3),fans:2,note:'48 × 1G PoE+ (740 W budget), 4 × 1/10G SFP+ uplinks (Juniper datasheet).'});
+   return rack({u:1,body:'#2a2d30',bezel:'#4a4f54',ink:'#e9eef0',brand:'Juniper',model:'EX2300-48P',view:'Front',jacks:[...rj,...up,{x:-152,y:8,w:5,h:3,type:'usb',conn:'USB',label:'Console · mini-USB'}],extras:[{kind:'led',x:-167,y:-12,w:3,h:3,fill:'#3fd27c',label:'SYS'},{kind:'led',x:-167,y:-6,w:3,h:3,fill:'#3a3f43',label:'ALM'},{kind:'led',x:-167,y:0,w:3,h:3,fill:'#3fd27c',label:'MST'},{kind:'led',x:-152,y:-14,w:3,h:3,fill:'#3a3f43',label:'SPD'},{kind:'led',x:-152,y:-9,w:3,h:3,fill:'#3a3f43',label:'DX'},{kind:'led',x:-152,y:-4,w:3,h:3,fill:'#3a3f43',label:'EN'},{kind:'led',x:-152,y:1,w:3,h:3,fill:'#3a3f43',label:'PoE'},{kind:'button',x:-167,y:7,w:4,h:4,fill:'#c9d1d6',label:'Factory reset / Mode'}],fans:2,note:'48 × 1G PoE+ (740 W budget), 4 × 1/10G SFP+ uplinks (Juniper datasheet).'});
   }
   case 'fs-148f-poe':{
    const rj=field(48,{x0:-128,y0:-9,pitch:8.9,rowGap:10.5,block:6,blockGap:3.6,w:7.8,h:7.4,type:'rj45',conn:'RJ45',name:n=>`port${n}`,slot:()=>undefined});
@@ -826,8 +855,16 @@ Object.assign(MODEL_SLOTS,{'c9200-48p':[],'ex4400-48p':[],'mx68':[],'ms120-48lp'
 /** Rear stack ports (dedicated stacking connectors) per model; slots Sk1/Sk2 carry the 'stack-cable' type. */
 export /** Vendors whose fixed switches put the PSUs on the left of the rear panel (fans to the right). */
 const REAR_PSU_LEFT=(brand:string)=>/arista/i.test(brand);
+/** Where the PSUs sit on the rear (QA40b, vendor HIG rear figures, seen from the rear): Arista fixed switches and Cisco Nexus PSUs
+    on the left (fans to their right); 7060X6 one PSU at each end (PSU1 left); Aruba 8325 PSU2 left / PSU1 right with the fans
+    between; everything else PSUs on the right. */
+const REAR_PSU_MODEL:Record<string,'left'|'right'|'split'|'split-rev'>={'arista-7060x6-64pe':'split','cx-8325-jl625a':'split-rev','nexus-9336c-fx2':'left','nexus-93180yc-fx3':'left'};
+function rearPsuLayout(d:D,s:PanelSpec):'left'|'right'|'split'|'split-rev'{const k=d.reference??d.modelKey??'';return REAR_PSU_MODEL[k]??(REAR_PSU_LEFT(s.brand)||/nexus/i.test(s.model)?'left':'right');}
 /** Models with no console, OOB-management or USB port on the chassis (cloud/controller managed or passive). */
-const NO_REAR_SERVICE=new Set(['ms120-48lp','mx68','pdu-1u-nema']);
+/** Models with no rear service strip and no OOB management jack (C8300: console/USB on the I/O side, no mgmt Ethernet;
+    CX 6100: USB-C console on the front, no OOBM). */
+const NO_REAR_SERVICE=new Set(['ms120-48lp','mx68','pdu-1u-nema','cx6100-48g','c8300-2n2s-4t2x']);
+const noRearSvc=(d:D)=>NO_REAR_SERVICE.has(d.modelKey??(d.kind==='router'&&!d.reference?'c8300-2n2s-4t2x':''));
 export const STACK_FAMILY:Record<string,string>={'c9300-48p':'StackWise-480','c9300x-48hx':'StackWise-1T','c9200-48p':'StackWise-160','ex4300-48p':'Virtual Chassis (QSFP+ VC ports)'};
 /** StackPower connectors (C9300 / C9300X rear, beside the StackWise ports): power sharing across a stack. */
 export const STACKPOWER:Extra[]=[{kind:'module',x:18,y:2,w:11,h:8,fill:'#3d4a57',text:'SP1',label:'StackPower 1 (CAB-SPWR cable)'},{kind:'module',x:31,y:2,w:11,h:8,fill:'#3d4a57',text:'SP2',label:'StackPower 2 (CAB-SPWR cable)'}];
@@ -857,7 +894,7 @@ function newSpec2(m:string|undefined):PanelSpec|undefined{
   case 'c9200-48p':{
    const rj=field(48,{x0:-126,y0:-9,pitch:8.9,rowGap:10.5,block:6,blockGap:3.6,w:7.8,h:7.4,type:'rj45',conn:'RJ45',name:n=>`GigabitEthernet1/0/${n}`,slot:()=>undefined});
    const up=cages(4,{x0:121,y0:-9,pitch:11,rowGap:10.5,w:9,h:6.4,type:'sfp',conn:'SFP+',name:i=>`TenGigabitEthernet1/1/${i}`,slot:()=>undefined});
-   return rack({u:1,body:'#1f2327',bezel:'#3a4047',ink:'#e9eef0',brand:'Cisco',model:'Catalyst C9200-48P · 48 × 1G PoE+, C9200-NM-4X',view:'Front',jacks:[...rj,...up,{x:-136,y:-9,w:5,h:3,type:'usb',conn:'USB',label:'USB mini-B console'},{x:-137,y:-3,w:7,h:3.5,type:'usb',conn:'USB',label:'USB Type-A (storage)'}],extras:[{kind:'module',x:118,y:-13,w:26,h:27,fill:'#2b3035'},...C9200_MODE_LEDS,{kind:'led',x:-158,y:10,w:3,h:3,fill:'#3b82f6',label:'BEACON'}],rearJacks:[...stackRear(STACK_FAMILY['c9200-48p']),{x:-18,y:-4,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'}],fans:2,
+   return rack({u:1,body:'#1f2327',bezel:'#3a4047',ink:'#e9eef0',brand:'Cisco',model:'Catalyst C9200-48P · 48 × 1G PoE+, C9200-NM-4X',view:'Front',jacks:[...rj,...up,{x:-136,y:-9,w:5,h:3,type:'usb',conn:'USB',label:'USB mini-B console'},{x:-137,y:-3,w:7,h:3.5,type:'usb',conn:'USB',label:'USB Type-A (storage)'}],extras:[{kind:'module',x:118,y:-13,w:26,h:27,fill:'#2b3035'},...C9200_MODE_LEDS,{kind:'led',x:-158,y:8,w:3,h:3,fill:'#3b82f6',label:'BEACON'},{kind:'button',x:-153,y:2,w:4,h:4,fill:'#c9d1d6',label:'MODE'}],rearJacks:[...stackRear(STACK_FAMILY['c9200-48p']),{x:-18,y:-4,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'}],fans:2,
     note:'48 × 1G PoE+ (740 W PoE budget with a 1000 W PSU), C9200-NM-4X uplink module (4 × 10G SFP+); StackWise-160 needs the C9200-STACK-KIT (assumed installed).'});
   }
   case 'ex4400-48p':{
@@ -1266,6 +1303,8 @@ const hdd=(n:number,x0:number,y:number,w:number,h:number):Extra[]=>Array.from({l
 /** UniFi recessed factory-reset button (every current UniFi gateway/switch tech-spec sheet lists "(1) Factory reset"). */
 const UBQ_RESET=(x:number,y:number):Extra=>({kind:'button',x,y,w:3,h:3,fill:'#9aa3a9',label:'Factory reset (recessed pin button)'});
 /** 0.96" LCM status display of the UniFi desktop gateways (UCG-Ultra / UCG-Max / UDR7 / UX7 tech specs). */
+/** The real front of a UniFi desk gateway: the 0.96" status display (LCM) and the logo; the ports are on the back. */
+const UBQ_FRONT=()=>({view:'Front · status display',extras:[{kind:'module' as const,x:-9,y:-8,w:18,h:16,fill:'#0f1b24',text:'',label:'0.96" status display (LCM)'},{kind:'text' as const,x:-8,y:10,w:16,h:5,text:'UniFi'}],note:'Front: the 0.96" status display; all ports, power and the reset button are on the back.'});
 const UBQ_LCM=(x:number,y=-8,w=18,h=16):Extra=>({kind:'module',x,y,w,h,fill:'#0f1b24',text:'',label:'0.96" status display (LCM)'});
 /* QA40c (part C) legends: Wedge 100S system LEDs are Power + Heartbeat (Edgecore Wedge 100-32X datasheet); SN5600's 4th LED is the
    blue UID (NVIDIA SN5400/SN5600 QSG LED table); DL380 Gen11 rear UID LED (HPE QuickSpecs); single-LED UniFi desk units say STATUS. */
@@ -1278,7 +1317,8 @@ function v30Spec(m:string|undefined):PanelSpec|undefined{
   case 'arista-7060x6-64pe':{
    const q=osfp64(p=>`Ethernet${p}/1`,p=>String(p));
    const s=sfps(2,{x0:150,conn:'SFP+',name:i=>`Ethernet${64+i}`,y0:-6,pitch:0}).map((j,k)=>({...j,x:150,y:k?8:-6}));
-   return rack({u:2,...AR,model:'7060X6-64PE · 64 × 800G OSFP + 2 × 10G SFP+ (Tomahawk 5)',view:'Front',jacks:[...q,...s],extras:ledCol(-166,-30,4,8),fans:4,
+   const svc:Jack[]=[{x:148,y:-32,w:9,h:8,type:'rj45',conn:'management',label:'Management1 · RJ-45'},{x:148,y:20,w:9,h:8,type:'rj45',conn:'management',label:'Console (RJ-45)'},{x:149,y:31,w:7,h:3.5,type:'usb',conn:'USB',label:'USB Type-A'}];
+   return rack({u:2,...AR,model:'7060X6-64PE · 64 × 800G OSFP + 2 × 10G SFP+ (Tomahawk 5)',view:'Front',jacks:[...q,...s,...svc],extras:ledCol(-166,-30,4,8),fans:4,
     note:'2RU: 64 × 800G OSFP as 32 belly-to-belly pairs in 16 columns (ports 1–32 upper pairs, 33–64 lower; odd above even), 2 × SFP+ at the right, status LEDs at the left. Removable supervisor, PSUs and fans at the rear (Arista datasheet).'});
   }
   case 'arista-7050dx4-32s':{
@@ -1330,16 +1370,16 @@ function v30Spec(m:string|undefined):PanelSpec|undefined{
   }
   case 'ucg-ultra':
    return desk({w:150,h:40,...UBQ,model:'UniFi Cloud Gateway Ultra (UCG-Ultra)',view:'Ports (back)',jacks:[...[1,2,3,4].map((n,i):Jack=>({x:-60+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${n} (LAN, GbE)`})),{x:-4,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 5 (WAN, 2.5 GbE)',rate:2.5},{x:20,y:-4,w:10,h:6,type:'usb',conn:'USB',label:'USB-C power (5 V / 3 A)'}],
-    extras:[UBQ_LCM(40),{kind:'led',x:62,y:-2,w:3,h:3,fill:'#3b82f6'},UBQ_RESET(68,-1)],legend:['STATUS'],fans:0,note:'4 × GbE LAN, 1 × 2.5 GbE WAN, USB-C power (5 V / 3 A), 0.96" status display, factory-reset button (Ubiquiti tech specs). Display is on the front of the real unit (drawn on the port face here).'});
+    extras:[{kind:'led',x:62,y:-2,w:3,h:3,fill:'#3b82f6'},UBQ_RESET(68,-1)],otherFace:UBQ_FRONT(),legend:['STATUS'],fans:0,note:'4 × GbE LAN, 1 × 2.5 GbE WAN, USB-C power (5 V / 3 A), factory-reset button at the back; the 0.96" status display is on the front (Ubiquiti tech specs).'});
   case 'ucg-max':
    return desk({w:170,h:42,...UBQ,model:'UniFi Cloud Gateway Max (UCG-Max)',view:'Ports (back)',jacks:[...[1,2,3,4].map((n,i):Jack=>({x:-66+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${n} (LAN, 2.5 GbE)`,rate:2.5})),{x:-10,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 5 (WAN, 2.5 GbE)',rate:2.5},{x:14,y:-4,w:10,h:6,type:'usb',conn:'USB',label:'USB-C power (5 V / 5 A, adapter included)'}],
-    extras:[UBQ_LCM(44,-8,20,16),{kind:'led',x:68,y:-2,w:3,h:3,fill:'#3b82f6'},UBQ_RESET(76,-1),{kind:'module',x:30,y:10,w:30,h:6,fill:'#c9d1d6',text:'',label:'M.2 NVMe slot (internal; 512 GB pre-installed, none on UCG-Max-NS)'}],legend:['STATUS'],fans:0,note:'5 × 2.5 GbE (1 WAN + 4 LAN), USB-C power 5 V / 5 A, 0.96" status display, factory-reset button, internal M.2 NVMe for UniFi Protect, fanless (Ubiquiti UCG-Max datasheet).'});
+    extras:[{kind:'led',x:68,y:-2,w:3,h:3,fill:'#3b82f6'},UBQ_RESET(76,-1),{kind:'module',x:30,y:10,w:30,h:6,fill:'#c9d1d6',text:'',label:'M.2 NVMe slot (internal; 512 GB pre-installed, none on UCG-Max-NS)'}],otherFace:UBQ_FRONT(),legend:['STATUS'],fans:0,note:'5 × 2.5 GbE (1 WAN + 4 LAN), USB-C power 5 V / 5 A, 0.96" status display (front), factory-reset button, internal M.2 NVMe for UniFi Protect, fanless (Ubiquiti UCG-Max datasheet).'});
   case 'udr7':
    return desk({w:170,h:46,...UBQ,model:'UniFi Dream Router 7 (UDR7)',view:'Ports (back)',jacks:[...[1,2,3].map((n,i):Jack=>({x:-70+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${n} (LAN, 2.5 GbE${n===3?', PoE out':''})`,rate:2.5})),{x:-28,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 4 (WAN, 2.5 GbE)',rate:2.5},{x:-10,y:-5,w:11,h:7,type:'sfp',conn:'SFP+',label:'Port 5 (WAN 2, 10G SFP+)'},{x:26,y:-5,w:9,h:8,type:'blank',conn:'management',label:'AC power inlet (internal 50 W PSU, 100–240 V)'}],
-    extras:[{kind:'module',x:8,y:-3,w:9,h:3,fill:'#2b3035',text:'',label:'microSD slot (64 GB pre-installed, UniFi Protect)'},UBQ_RESET(40,-1),UBQ_LCM(50,-9,18,16),{kind:'led',x:72,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'Wi-Fi 7 router: 4 × 2.5 GbE (one PoE out, 15.4 W; one WAN) and a 10G SFP+ WAN; internal 50 W AC/DC PSU (AC cord, no adapter); pre-installed 64 GB microSD; 0.96" status display; factory-reset button; no USB (Ubiquiti tech specs). PoE-out port number approximated; display is on the front of the real unit.'});
+    extras:[{kind:'module',x:8,y:-3,w:9,h:3,fill:'#2b3035',text:'',label:'microSD slot (64 GB pre-installed, UniFi Protect)'},UBQ_RESET(40,-1),{kind:'led',x:72,y:-2,w:4,h:4,fill:'#3b82f6'}],otherFace:UBQ_FRONT(),legend:['STATUS'],fans:0,note:'Wi-Fi 7 router: 4 × 2.5 GbE (one PoE out, 15.4 W; one WAN) and a 10G SFP+ WAN; internal 50 W AC/DC PSU (AC cord, no adapter); pre-installed 64 GB microSD; 0.96" status display; factory-reset button; no USB (Ubiquiti tech specs). PoE-out port number approximated; the status display is on the front face.'});
   case 'ux7':
    return desk({w:120,h:40,...UBQ,model:'UniFi Express 7 (UX7)',view:'Ports (back)',jacks:[{x:-40,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 1 (WAN, 10 GbE)',rate:10},{x:-24,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 2 (LAN, 2.5 GbE)',rate:2.5},{x:-6,y:-4,w:10,h:6,type:'usb',conn:'USB',label:'USB-C power (5 V / 5 A)'}],
-    extras:[UBQ_RESET(10,-1),UBQ_LCM(18,-8,16,16),{kind:'led',x:38,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'Wi-Fi 7 gateway: 10 GbE WAN, 2.5 GbE LAN, USB-C power (5 V / 5 A), 0.96" status display, factory-reset button (Ubiquiti tech specs). Display is on the front of the real unit.'});
+    extras:[UBQ_RESET(10,-1),{kind:'led',x:38,y:-2,w:4,h:4,fill:'#3b82f6'}],otherFace:UBQ_FRONT(),legend:['STATUS'],fans:0,note:'Wi-Fi 7 gateway: 10 GbE WAN, 2.5 GbE LAN, USB-C power (5 V / 5 A), factory-reset button at the back; 0.96" status display on the front (Ubiquiti tech specs).'});
   // ── UniFi switches ──
   case 'usw-pro-max-24-poe':{
    const r=ubqRow(24,{x0:-112,name:n=>`Port ${n} (${n>16?'2.5 GbE PoE++ 60 W':n>8?'GbE PoE++ 60 W':'GbE PoE+ 30 W'})`,rate:n=>n>16?2.5:undefined});

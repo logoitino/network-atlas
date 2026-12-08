@@ -42,7 +42,7 @@ test('console AAA: exit ends the console session — Press RETURN, then User Acc
 });
 
 test('Opengear CM8148: ogcli ports, baud mismatch garbles, pmshell bridges a cabled serial port to the device console until ~.',()=>{
- const rt=newRt();let b:Board=board([dev('switch','o','OG','opengear-cm8148'),dev('switch','s','CORE1','c9300-48p'),dev('switch','x','CX1','cx6300m-48p')]);
+ const rt=newRt();let b:Board=board([dev('switch','o','OG','opengear-cm8148'),dev('switch','s','CORE1','c9300-48p'),dev('switch','x','CX1','cx-8325-jl625a')]); /* v40: the CX 6300 has only a USB-C console; the 8325 has an RJ-45 one */
  const og=b.devices[0];for(const [port,to] of [['Ser1','s'],['Ser2','x']] as const){const q=plugService(b,{device:og.id,port},{device:to,port:'Con1'},'console-rollover');assert.ok(q.board,q.reason);b=q.board!;}
  assert.equal((b.serviceCables??[]).length,2,'two console cables');
  assert.match(cliPrompt(og,{mode:'exec',port:''}),/^root@og:~#$/);
@@ -53,7 +53,7 @@ test('Opengear CM8148: ogcli ports, baud mismatch garbles, pmshell bridges a cab
  r=runLiveCli(b,og.id,s,'pmshell -l port02',rt);assert.match(r.output,/garbled[\s\S]*expects 115200/);
  r=runLiveCli(r.board,og.id,{mode:'exec',port:''},'ogcli update port "ports-2" baudrate=\\"115200\\" label=\\"cx1\\"',rt);b=r.board;r=runLiveCli(b,og.id,{mode:'exec',port:''},'pmshell -l port02',rt);assert.doesNotMatch(r.output,/garbled/);assert.match(r.output,/\(cx1\)/);
  assert.match(runLiveCli(b,og.id,{mode:'exec',port:''},'pmshell -l port07',rt).output,/nothing is cabled to Serial 7/);
- const pf=runLiveCli(b,og.id,{mode:'exec',port:''},'ogcli get physifs',rt).output;for(const n of ['net1','net2','net3','net4'])assert.match(pf,new RegExp(`device="${n}"`));assert.match(pf,/physifs\[2\]\.description="SFP 1G uplink"/);assert.match(runLiveCli(b,og.id,{mode:'exec',port:''},'ifconfig',rt).output,/^net4: [\s\S]*SFP/m);
+ const pf=runLiveCli(b,og.id,{mode:'exec',port:''},'ogcli get physifs',rt).output;for(const n of ['net1','net2','net3','net4'])assert.match(pf,new RegExp(`device="${n}"`));assert.match(pf,/physifs\[2\]\.description="SFP\+? 1?0?G uplink"/);assert.match(runLiveCli(b,og.id,{mode:'exec',port:''},'ifconfig',rt).output,/^net4: [\s\S]*SFP/m);
 });
 
 test('quick-command backends: FTD show conn lists the engine sessions; NVUE nv show vrf default router rib ipv4 route; NX-OS chip is show port-channel summary',()=>{

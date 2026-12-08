@@ -179,3 +179,31 @@ test('QA40 part A: FortiGate 100F 12 RJ-45 + 4 shared pairs + 4 SFP (no port21â€
  for(const m of ['c9200-48p','c9200l-24p-4x']){const f=panelSpec({...make('switch',0),modelKey:m} as Device);assert.ok(f.jacks.some(j=>/mini-B console/.test(j.label))&&f.jacks.some(j=>/Type-A/.test(j.label)),m);}
  void jackLegend;
 });
+
+test('QA40 round 2: MX204 front order (HW guide Fig. 16), front service ports, rear LEDs on QFX5120, PSU sides, UniFi faces, own legends',async()=>{
+ const {servicePorts}=await import('../src/service.ts');
+ const mk=(kind:Kind,m:string,ref=false):Device=>({...make(kind,0),id:m,...(ref?{reference:m as never}:{modelKey:m as never})});
+ const lab=(d:Device,side?:'front'|'rear')=>{const s=panelSpec(d,side?{side}:undefined);return [...s.jacks.map(j=>({l:j.label,x:j.x})),...s.extras.filter(e=>e.label).map(e=>({l:e.label!,x:e.x}))];};
+ const xOf=(d:Device,re:RegExp)=>{const h=lab(d).filter(o=>re.test(o.l));assert.ok(h.length,String(re));return Math.min(...h.map(o=>o.x));};
+ // MX204, left to right: QSFP28, MGMT, BITS, USB, 1PPS/10MHz, ONLINE, OFFLINE, RESET, ALM, OK/FAIL, ToD, CON, SFP+, GM/PTP
+ const mx=mk('router','mx204'),order=[/^et-0\/0\/0/,/MGMT/,/^BITS/,/^USB$/,/1PPS in/,/^ONLINE$/,/^OFFLINE$/,/^ALM$/,/^ToD/,/^CON/,/^xe-0\/1\/0/,/GM\/PTP/].map(r=>xOf(mx,r));
+ for(let i=1;i<order.length;i++)assert.ok(order[i]>=order[i-1]-3,/* stacked pairs share a column */ `MX204 callout ${i} out of order`);
+ // EX4300: LCD + Menu/Enter + mini-USB console on the front
+ const ex=mk('switch','ex4300-48p');assert.ok(panelSpec(ex).extras.some(e=>e.kind==='screen'));assert.ok(lab(ex).some(o=>o.l==='Menu')&&lab(ex).some(o=>o.l==='Enter'));
+ // service ports on the front â†’ no duplicate console/mgmt strip on the rear
+ for(const [m,ref] of [['cx6300m-48p',false],['cx6100-48g',false],['cx-8325-jl625a',true],['arista-7060x6-64pe',false]] as const){const d=mk('switch',m,ref);
+  assert.ok(lab(d).some(o=>/console/i.test(o.l)),`${m} front console`);assert.ok(!lab(d,'rear').some(o=>/console|management/i.test(o.l)),`${m} rear has no service strip`);}
+ // QFX5120: port panel carries no LEDs; LEDs, C0/C1 and console on the FRU side
+ const q=mk('switch','qfx5120-48y',true);assert.ok(!panelSpec(q).extras.some(e=>e.kind==='led'));assert.ok(lab(q,'rear').some(o=>/C1 management/.test(o.l))&&lab(q,'rear').some(o=>o.l==='SYS'));
+ // PSU side: Aruba 8325 PSU 2 left / PSU 1 right; Nexus PSUs left; Catalyst right
+ const psuX=(d:Device)=>panelSpec(d,{side:'rear'}).extras.filter(e=>e.kind==='psu').map(e=>[e.text,e.x] as const);
+ const a=Object.fromEntries(psuX(mk('switch','cx-8325-jl625a',true)));assert.ok(a['PSU 2']<0&&a['PSU 1']>0,JSON.stringify(a));
+ assert.ok(psuX(mk('switch','nexus-9336c-fx2')).every(([,x])=>x<0));assert.ok(psuX(mk('switch','c9500-48y4c')).every(([,x])=>x>0));
+ // UDR7: internal AC inlet on the port face; status display on the real front
+ const u=mk('router','udr7');const pw=servicePorts(u).find(p=>p.kind==='inlet');assert.equal(pw?.face,'front');assert.notEqual(pw?.conn,'adapter');
+ assert.ok(lab(u,'rear').some(o=>/status display/.test(o.l))&&!lab(u).some(o=>/status display/.test(o.l)));
+ // per-model LED legends beat the shared table (EX2300 SYS/ALM/MST + mode LEDs)
+ assert.deepEqual(panelSpec(mk('switch','ex2300-48p')).legend,['SYS','ALM','MST','SPD','DX','EN','PoE']);
+ // C9200: the MODE button sits by the LEDs, clear of the model name (bottom-left)
+ const b=panelSpec(mk('switch','c9200-48p')).extras.filter(e=>e.kind==='button'&&e.label==='MODE');assert.equal(b.length,1);assert.ok(b[0].y<8);
+});

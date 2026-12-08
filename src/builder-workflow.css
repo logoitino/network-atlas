@@ -1499,7 +1499,9 @@ svg.builder-diagram:not(.drag-layer){will-change:transform}
 }
 @media (max-width:600px) and (prefers-reduced-motion:reduce){.guide-host,.career-host{transition:none}}
 /* B17: faceplate micro-text is hidden while it would render under 8 px (2.9–3.1 u legends/port numbers; 5.6 u brand) */
-.builder-diagram.micro-off :is(.fp-portno,.fp-legend,.fp-module,.fp-serial,.fp-plugtag){display:none}
+.builder-diagram.micro-off :is(.fp-portno,.fp-legend,.fp-serial,.fp-plugtag){display:none}
+/* v40: module names ("Slot 1", "BOSS", "OCP 3.0") are 4.8 px type: readable (≥ 7 px) until the brand line goes */
+.builder-diagram.brand-off .fp-module{display:none}
 .builder-diagram.brand-off :is(.fp-brand,.fp-cloud-title){display:none}
 
 /* B15/B16: full status text in a short-lived toast; warnings read as body text with an amber dot, never placeholder-grey */

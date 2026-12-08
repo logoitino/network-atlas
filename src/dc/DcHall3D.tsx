@@ -8,6 +8,7 @@
    - "Watch it get built" in 3D: the same 9 steps as the 2D sequence, scrubbable, cabinets rolling in from the dock.
    Props: {board, siteId, hallId?, heatMap?, onPickRack?, onOpenRack?} (onOpenRack wins over onPickRack: open the elevation). */
 import {useEffect,useMemo,useRef,useState} from 'react';
+import {silhouetteGlow} from '../motion/glow';
 import * as T from 'three';
 import {CameraRig,type CameraPose} from '../motion/camera.ts';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
@@ -181,6 +182,8 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   // orbit: the shared camera rig (left orbit, right/shift pan, wheel dolly-to-cursor, F / double-click frame, 1–6 presets, 0 iso)
   const slotGroupOf=(o:T.Object3D|null|undefined):T.Object3D|undefined=>{for(let x=o;x;x=x.parent)if(x.userData.slot)return x;return undefined;};
   const sel={box:undefined as T.Box3|undefined,helper:undefined as T.Box3Helper|undefined};
+  // v40 (3D owner): the selected cabinet glows along its silhouette instead of a box helper
+  const selGlow=silhouetteGlow(0x0e8f6a,{pulse:true,reduced:()=>matchMedia('(prefers-reduced-motion: reduce)').matches});scene.add(selGlow.obj);
   const hallBox=new T.Box3(new T.Vector3(hall.x-cx,0,hall.y-cz),new T.Vector3(hall.x+hall.w-cx,3,hall.y+hall.d-cz));
   const rig=view==='orbit'?new CameraRig(cam,renderer.domElement,{onChange:()=>{needRender=true;},front:new T.Vector3(0,0,1),maxPolar:Math.PI*.49,keys:true,
    selection:()=>sel.box??hallBox,pick:(x,y)=>{const o=pickXY(x,y),gq=slotGroupOf(o);return gq?new T.Box3().setFromObject(gq):undefined;}}):undefined;
@@ -205,7 +208,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    const id=o.userData.rackId as string|null|undefined,gq=slotGroupOf(o);
    if(vref.current==='walk'){if(id)(cbRef.current.onOpenRack??cbRef.current.onPickRack)?.(id);else if(o.userData.rackId===null)setHint('Planned position: no cabinet built yet.');return;}
    // orbit: single click selects (the camera follows); "Open elevation" on the card or Enter opens it
-   if(gq){sel.box=new T.Box3().setFromObject(gq);if(sel.helper){scene.remove(sel.helper);sel.helper.dispose();}sel.helper=new T.Box3Helper(sel.box.clone().expandByScalar(.03),new T.Color(0x1f5fbf));scene.add(sel.helper);faceCabinet((gq.userData.slot as {rackId:string|null}).rackId,sel.box);needRender=true;
+   if(gq){sel.box=new T.Box3().setFromObject(gq);selGlow.set(gq);faceCabinet((gq.userData.slot as {rackId:string|null}).rackId,sel.box);needRender=true;
     const sl=gq.userData.slot as {rackId:string|null;label:string};setSelRack(sl);cbRef.current.onPickRack?.(sl.rackId??'');}};
   // ── v40 detailed rack: the selected (orbit) or nearest-in-front (walk) cabinet opens its front door and shows its real
   //    devices with port sockets, so the shared port card works in the hall too. One rack at a time keeps the hall light.
@@ -271,8 +274,9 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    const pose=`${walker.x.toFixed(3)},${walker.z.toFixed(3)},${walker.yaw.toFixed(4)},${walker.pitch.toFixed(4)}`,walkMoved=vref.current==='walk'&&pose!==lastPose;lastPose=pose;if(walkMoved||rig?.active)emitHover(null);
    {const want=vref.current==='walk'?nearestFront():(selRef.current?.rackId??null);if(bref.current===null&&(want??'')!==detail.rack)setDetail(want);}
    const movedCam=rig?rig.update(dt):false,leavesMoving=leaves.some(l=>Math.abs(((l.o.userData.off as number|undefined)??0)-(openAisles.has(l.aisle)?l.travel:0))>.002);
+   if(selGlow.tick(now))needRender=true;
    if(!(needRender||movedCam||bt!==null||leavesMoving||walkMoved)){raf=requestAnimationFrame(draw);return;}needRender=false;
-   renderer.render(scene,cam);stats.calls=renderer.info.render.calls;stats.tris=renderer.info.render.triangles;
+   selGlow.sync();renderer.render(scene,cam);stats.calls=renderer.info.render.calls;stats.tris=renderer.info.render.triangles;
    ft.push(now-prevT);prevT=now;if(ft.length>=30&&fixedPixelRatio===undefined){const avg=ft.reduce((a,b)=>a+b,0)/ft.length;ft.length=0;const np=avg>20?Math.max(.5,pr-.25):avg<12?Math.min(maxPr,pr+.25):pr;if(np!==pr){pr=np;renderer.setPixelRatio(pr);resize();}stats.pr=pr;stats.avgMs=Math.round(avg);}
    raf=requestAnimationFrame(draw);};
   raf=requestAnimationFrame(draw);

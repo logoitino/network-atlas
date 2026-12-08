@@ -1,0 +1,76 @@
+/* v40 first-day experience: start screen, guided first run, progression ladder, Why? chips. Uses the shared motion
+   tokens (--atlas-dur-*, --atlas-ease-out) and the type scale (--fs-*). */
+.start-screen{position:fixed;inset:0;z-index:200;display:grid;place-items:center;padding:24px;overflow:auto;background:radial-gradient(1200px 700px at 50% -10%,#e7f4f8 0%,#f7fafb 55%,#eef3f5 100%);color:#14232b;font:var(--fs-md,13px)/1.5 system-ui,-apple-system,sans-serif;animation:ss-in var(--atlas-dur-settle,220ms) var(--atlas-ease-out,ease-out)}
+@keyframes ss-in{from{opacity:0}to{opacity:1}}
+.ss-card{width:min(920px,100%);display:grid;justify-items:center;gap:10px;text-align:center}
+.ss-art{width:min(320px,70vw);height:auto}
+.ss-card h1{margin:4px 0 0;font:700 clamp(24px,3.4vw,34px)/1.15 system-ui,sans-serif;letter-spacing:-.01em}
+.ss-lead{margin:0;max-width:60ch;color:#33454d;font-size:var(--fs-lg,15px)}
+.ss-ask{margin:14px 0 2px;font-weight:650;font-size:var(--fs-lg,15px)}
+.ss-doors{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;width:100%}
+.ss-door{display:grid;align-content:start;gap:4px;padding:18px 18px 16px;text-align:left;background:#fff;border:1px solid #d3dee3;border-radius:14px;box-shadow:0 2px 6px rgba(15,30,38,.06);color:#14232b;cursor:pointer;
+ transition:transform var(--atlas-dur-ui,180ms) var(--atlas-ease-out,ease-out),box-shadow var(--atlas-dur-ui,180ms) var(--atlas-ease-out,ease-out),border-color var(--atlas-dur-hover,120ms)}
+.ss-door:hover{transform:translateY(-2px);box-shadow:0 12px 28px rgba(15,30,38,.12);border-color:#9cc7d4}
+.ss-door:focus-visible{outline:3px solid #2563eb;outline-offset:2px}
+.ss-door strong{font-size:var(--fs-xl,18px)}.ss-door small{color:#0b7a5a;font-weight:650;font-size:var(--fs-sm,12px)}.ss-door span{color:#4a5d66;font-size:var(--fs-sm,12px);line-height:1.5}
+.ss-door.ss-new{border-color:#8fd3b6;box-shadow:0 0 0 3px rgba(11,122,90,.08)}
+.ss-fine{margin:10px 0 0;color:#5b6b73;font-size:var(--fs-xs,11px)}
+@media (max-width:720px){.ss-doors{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.start-screen{animation:none}.ss-door{transition:none}.ss-door:hover{transform:none}.ss-packet{display:none}}
+
+.first-run{position:absolute;z-index:11;left:76px;bottom:110px;width:min(360px,calc(100% - 100px));padding:12px 14px;background:#fff;color:#14232b;border:1px solid #cfe5da;border-left:5px solid #0b7a5a;border-radius:12px;box-shadow:0 14px 34px rgba(15,30,38,.18);font-size:var(--fs-sm,12px);animation:panel-in var(--atlas-dur-ui,180ms) var(--atlas-ease-out,ease-out)}
+.first-run header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.first-run .fr-kicker{font-size:var(--fs-xs,11px);font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:#0b7a5a}
+.first-run .fr-x{border:0;background:none;color:#5b6b73;font-size:var(--fs-sm,12px);cursor:pointer;min-height:26px}
+.first-run .fr-dots{display:flex;gap:5px;margin:6px 0 2px;padding:0;list-style:none}
+.first-run .fr-dots li{flex:1;height:4px;border-radius:999px;background:#e3eaee;transition:background var(--atlas-dur-settle,220ms) var(--atlas-ease-out,ease-out)}
+.first-run .fr-dots li.done{background:#0b7a5a}.first-run .fr-dots li.now{background:#7cc8a8}
+.first-run h3{margin:6px 0 2px;font-size:var(--fs-lg,15px)}
+.first-run p{margin:0 0 8px;color:#33454d;line-height:1.5}
+.first-run.fr-done h3{color:#0b7a5a}
+.first-run .fr-actions{display:flex;gap:6px;justify-content:flex-end}
+.first-run .fr-actions button{min-height:30px;padding:0 12px}
+@media (max-width:600px){.first-run{left:8px;right:8px;width:auto;bottom:auto;top:96px}}
+
+.ladder{position:absolute;z-index:6;left:76px;top:62px;width:min(300px,calc(100% - 100px));max-height:min(60vh,520px);overflow:auto;padding:10px 12px;background:rgba(255,255,255,.97);color:#14232b;border:1px solid #d3dee3;border-radius:12px;box-shadow:0 10px 26px rgba(15,30,38,.14);font-size:var(--fs-sm,12px);animation:panel-in var(--atlas-dur-ui,180ms) var(--atlas-ease-out,ease-out)}
+.ladder header{display:flex;align-items:center;gap:8px}.ladder header strong{flex:1;font-size:var(--fs-md,13px)}.ladder header small{color:#5b6b73}
+.ladder .ld-fold{min-width:26px;min-height:26px;border:0;background:none;font-size:16px;cursor:pointer}
+.ladder ol{margin:8px 0 0;padding:0;list-style:none;display:grid;gap:2px}
+.ladder li{display:flex;align-items:center;gap:8px;padding:5px 4px;border-radius:8px}
+.ladder li.now{background:#eef8f3}
+.ladder .ld-mark{flex:0 0 18px;height:18px;border-radius:999px;border:2px solid #c9d5db;display:grid;place-items:center;font-size:11px;color:#fff}
+.ladder li.done .ld-mark{background:#0b7a5a;border-color:#0b7a5a}.ladder li.now .ld-mark{border-color:#0b7a5a}
+.ladder .ld-text{flex:1;display:grid;min-width:0}.ladder .ld-text small{color:#5b6b73;font-size:var(--fs-xs,11px)}
+.ladder li.done .ld-text b{color:#5b6b73;font-weight:600}
+.ladder li button{min-height:28px;padding:0 10px}
+.ladder footer{display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid #e3eaee;color:#5b6b73;font-size:var(--fs-xs,11px)}
+.ladder footer button{flex:0 0 auto;min-height:28px}
+.ladder-pill{position:absolute;z-index:6;left:76px;top:62px;display:flex;align-items:center;gap:8px;min-height:32px;padding:0 12px 0 6px;border:1px solid #d3dee3;border-radius:999px!important;background:#fff;color:#14232b;box-shadow:0 4px 12px rgba(15,30,38,.12);font-size:var(--fs-sm,12px);cursor:pointer}
+.ladder-pill .lp-ring{width:20px;height:20px;border-radius:999px;background:conic-gradient(#0b7a5a calc(var(--p)*1%),#e3eaee 0)}
+@media (max-width:600px){.ladder,.ladder-pill{left:8px;top:100px}}
+
+.why-chip-wrap{position:relative;display:inline-block;vertical-align:middle}
+.why-chip{min-height:22px;padding:0 8px;border:1px solid #bfdbfe;border-radius:999px!important;background:#eff6ff;color:#1d4ed8;font-size:var(--fs-xs,11px);font-weight:650;cursor:pointer;transition:background var(--atlas-dur-hover,120ms)}
+.why-chip:hover{background:#dbeafe}
+.why-pop{position:absolute;z-index:30;top:calc(100% + 6px);left:0;width:min(300px,70vw);display:grid;gap:4px;padding:10px 12px;background:#fff;color:#14232b;border:1px solid #cfd9de;border-radius:10px;box-shadow:0 12px 28px rgba(15,30,38,.18);font-size:var(--fs-sm,12px);line-height:1.5;text-align:left;animation:panel-in var(--atlas-dur-ui,180ms) var(--atlas-ease-out,ease-out)}
+.why-pop .why-layer{justify-self:start;font-size:var(--fs-xs,11px);color:#0b7a5a;background:#ecfdf5;border-radius:999px;padding:0 8px}
+.learn-host{display:flex;flex-direction:column;min-height:100%}
+.learn-host-body{padding:12px 16px;flex:1;min-height:0;overflow:auto}
+.d1-list{margin:0;padding:10px 12px;list-style:none;display:grid;gap:6px}
+.d1-list li button{width:100%;display:flex;align-items:center;gap:12px;padding:10px 12px;text-align:left;background:#fff;border:1px solid #d6dfe4;border-radius:10px;color:#14232b;cursor:pointer;transition:border-color var(--atlas-dur-hover,120ms),box-shadow var(--atlas-dur-ui,180ms) var(--atlas-ease-out,ease-out)}
+.d1-list li button:hover{border-color:#9cc7d4;box-shadow:0 6px 16px rgba(15,30,38,.08)}
+.d1-n{flex:0 0 28px;height:28px;border-radius:999px;display:grid;place-items:center;background:#eef3f5;font-weight:700}
+.d1-list li.done .d1-n{background:#0b7a5a;color:#fff}
+.d1-t{display:grid}.d1-t small{color:#5b6b73;font-size:var(--fs-xs,11px)}
+.d1-lesson{padding:12px 16px;display:grid;gap:10px}
+.d1-back{justify-self:start;border:0;background:none;color:#1d4ed8;cursor:pointer;padding:0}
+.d1-lesson h3{margin:0;font-size:var(--fs-xl,18px)}
+.d1-card{padding:14px 16px;background:#f7fafb;border:1px solid #e3eaee;border-radius:12px;animation:panel-in var(--atlas-dur-ui,180ms) var(--atlas-ease-out,ease-out)}
+.d1-card h4{margin:6px 0 4px;font-size:var(--fs-lg,15px)}.d1-card p{margin:0;line-height:1.55;color:#33454d}
+.d1-art svg{max-width:100%;height:auto}
+.d1-nav{display:flex;gap:8px;justify-content:flex-end}
+/* progressive disclosure: beginners see the essentials; the rest unlocks as they climb (or "Show everything") */
+main.builder[data-tier=basic] :is(.mode-switch,.workspace-tabs-adv,.legend-pill,.dock-stepper,.ws-menu-btn){display:none!important}
+main.builder[data-tier=basic] .tool-rail :is([aria-label="Send a note"],[aria-label*="Mail"],[aria-label*="note"]){display:none!important}
+/* while the first run coaches, the other first-run surfaces stay quiet */
+main.builder[data-first-run=on] :is(.live-guide,.next-step-card,.welcome-back){display:none!important}

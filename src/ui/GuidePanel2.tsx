@@ -2,6 +2,7 @@
    procedures and activities. Docked on the right of the map by default, draggable into a floating card (snaps to the
    nearest corner, remembered), collapses to a slim rail with the progress ring, and becomes a bottom sheet on a phone.
    State and checks come from useGuide (learn agent); "Show me" goes through ui/highlight.ts. */
+import {WhyChip} from './WhyChip';
 import {useEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent} from 'react';
 import type {Board} from '../board';
 import type {HowTo,GuideStep,GuideCheck,GuideTarget} from '../learn/howto';
@@ -129,7 +130,7 @@ export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,
     {extras.length>0&&<details className="g2-extras"><summary>Pro install extras (optional) · {extras.length}</summary><ol>{extras.map(s=><li key={s.id}><button type="button" className={`g2-step${p?.done.has(s.id)?' done':''}`} onClick={()=>setViewId(s.id)}><span className="g2-check" aria-hidden="true">{p?.done.has(s.id)?'✓':''}</span>{s.title}</button></li>)}</ol></details>}
    </nav>
    {shown?<article className="g2-card" aria-label={`Step: ${shown.title}`}>
-    <h3>{shown.title}{shown.realGear&&<em className="g2-real">On real gear</em>}</h3>
+    <h3>{shown.title}{shown.realGear&&<em className="g2-real">On real gear</em>}<WhyChip ctx={{board,topic:`step:${shown.id}`,...((shown as {device?:string}).device?{device:(shown as {device?:string}).device}:{})}}/></h3>
     {shown.why&&<p className="g2-why">{shown.why}</p>}
     {hint>=1&&shown.hints&&<p className="g2-hint"><b>Hint:</b> {shown.hints[0]}{hint>=2?` — ${shown.hints[1]}`:''}</p>}
     {(hint>=3||!shown.hints||g.mode==='expert')&&<div className="g2-do">
