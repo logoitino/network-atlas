@@ -24,7 +24,8 @@ export const TRAY_CATEGORIES:TrayCategory[]=[
  {id:'cabling',label:'Racks',icon:I('M5 3h14v18H5zM8 7h8M8 11h8M8 15h8'),match:it=>it.kind==='patch'||((it.kind as string)==='power'&&!isMeta(it))},
 ];
 
-export function DeviceTray({scope,autoArmed,onAuto,labs=[],open,onToggle,kinds,itemProps,cableProps,armedCable,view,onRack,onOpenRack,onAutoRack,racks,right}:{
+export function DeviceTray({layout='strip',scope,autoArmed,onAuto,labs=[],open,onToggle,kinds,itemProps,cableProps,armedCable,view,onRack,onOpenRack,onAutoRack,racks,right}:{
+ /** v38: 'strip' = one scrolling row (docked top/bottom, short); 'grid' = tiles reflow into columns and rows (docked left/right, tall or floating) */layout?:'strip'|'grid';
  open:boolean;onToggle:()=>void;kinds:Kind[];
  itemProps:(it:LibraryItem)=>HTMLAttributes<HTMLButtonElement>;cableProps:(t:CableType)=>HTMLAttributes<HTMLButtonElement>;
  /** v37: limit the tray to gear that fits the current career level (learn/career.ts levelTray); the Show all toggle lifts it. */scope?:{label:string;allows:(model:string)=>boolean};
@@ -40,12 +41,13 @@ export function DeviceTray({scope,autoArmed,onAuto,labs=[],open,onToggle,kinds,i
  const items=query?all.filter(it=>trayMatch(query,`${it.brand} ${it.label} ${it.sub} ${it.model.replace(/^reference:/,'')}`)):all.filter(it=>cats.find(c=>c.id===cat)?.match(it));
  const showCables=(!query&&cat==='cables')||Boolean(query)&&trayItems.some(t=>trayMatch(query,`${t.label} ${t.sub} ${t.type}`));
  const cables=query?trayItems.filter(t=>trayMatch(query,`${t.label} ${t.sub} ${t.type}`)):trayItems;
- return <section className={`device-tray${open?'':' collapsed'}`} aria-label="Device tray">
+ const grid=layout==='grid';
+ return <section className={`device-tray${open?'':' collapsed'}${grid?' tray-grid':''}`} aria-label="Device tray">
   <div className="tray-cats" role="tablist" aria-label="Device categories">
    {cats.map(c=><button key={c.id} role="tab" aria-selected={!query&&cat===c.id} title={c.label} aria-label={c.label} onClick={()=>{setCat(c.id);setQ('');if(!open)onToggle();}}>{c.icon}<span>{c.label}</span></button>)}
   </div>
-  {open&&<button type="button" className="tray-arrow" aria-label="Scroll equipment left" onClick={()=>scrollStrip(-1)}>‹</button>}
-  {open&&<div className="tray-strip" ref={stripRef} role="toolbar" aria-label="Equipment palette" onWheel={e=>{if(Math.abs(e.deltaY)>Math.abs(e.deltaX))e.currentTarget.scrollLeft+=e.deltaY;}}>
+  {open&&!grid&&<button type="button" className="tray-arrow" aria-label="Scroll equipment left" onClick={()=>scrollStrip(-1)}>‹</button>}
+  {open&&<div className="tray-strip" ref={stripRef} role="toolbar" aria-label="Equipment palette" onWheel={e=>{if(!grid&&Math.abs(e.deltaY)>Math.abs(e.deltaX))e.currentTarget.scrollLeft+=e.deltaY;}}>
    {view==='dc'&&!query&&cat!=='cables'&&<div className="tray-actions"><button className="tray-act" onClick={onRack}>+ Rack</button>{onOpenRack&&<button className="tray-act" onClick={onOpenRack} title="21-inch Open Rack V3, 48 mm OpenU">+ Open Rack</button>}{racks>0&&<button className="tray-act" onClick={onAutoRack}>Auto-rack</button>}</div>}
    {!query&&cat==='labs'&&labs.map(l=><button key={l.id} className="palette-tile dtray-tile dtray-lab" onClick={l.run} aria-label={`Load ${l.label}`} title={l.sub}><span className="tile-text"><strong>{l.label}</strong><small>{l.sub}</small></span></button>)}
    {(!query&&(cat==='cables'||cat==='labs')?[]:items).map(it=><button key={it.model} className="palette-tile dtray-tile" aria-label={`Add ${it.label}`} title={`${it.brand} ${it.label}${it.sub?' · '+it.sub:''}\nClick to add, or drag onto the ${view==='dc'?'rack':'map'}.`} {...itemProps(it)}>
@@ -57,7 +59,7 @@ export function DeviceTray({scope,autoArmed,onAuto,labs=[],open,onToggle,kinds,i
    </button>)}
    {!items.length&&!showCables&&!(cat==='labs'&&!query)&&<span className="tray-empty">No matches</span>}
   </div>}
-  {open&&<button type="button" className="tray-arrow" aria-label="Scroll equipment right" onClick={()=>scrollStrip(1)}>›</button>}
+  {open&&!grid&&<button type="button" className="tray-arrow" aria-label="Scroll equipment right" onClick={()=>scrollStrip(1)}>›</button>}
   <div className="tray-side">
    {open&&scope&&<label className="tray-scope" title={showAll?'Showing every model in the catalog':`Showing only ${scope.label.toLowerCase()} — tick to see everything`}><input type="checkbox" checked={showAll} onChange={e=>setShowAll(e.target.checked)}/> Show all</label>}
    {open&&<input className="tray-search" type="search" aria-label="Search equipment" placeholder="Search models…" value={q} onChange={e=>setQ(e.target.value)}/>}

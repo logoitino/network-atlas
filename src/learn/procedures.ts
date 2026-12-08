@@ -276,6 +276,7 @@ import {ports as slotPorts} from '../board.ts';
 import {readDc,slotOfRack} from '../dc/model.ts';
 import {cliName} from '../cli/common.ts';
 import {realPortName} from '../references.ts';
+import {portDisplayName} from '../portNames.ts';
 /* TIA-606-C identifier used everywhere a cable end is labelled (label maker, planner riser cords, career objectives):
      FS.CAB-UU:PORT          e.g. 1A.A03-42:Te1/1/1   1A.IDF1-19:Gi1/0/49   WA.PC1F01-00:NIC1
    FS   floor space: hall number + row for data-center racks (1A); 1 + the rack row (default A) elsewhere; WA for work-area
@@ -289,21 +290,12 @@ import {realPortName} from '../references.ts';
 const ABBR:[RegExp,string][]=[[/^HundredGigE/,'Hu'],[/^FortyGigabitEthernet/,'Fo'],[/^TwentyFiveGigE/,'Twe'],[/^TenGigabitEthernet/,'Te'],[/^GigabitEthernet/,'Gi'],[/^FastEthernet/,'Fa'],[/^Ethernet(?=\d+\/)/,'Eth']];
 const abbr=(n:string)=>{for(const [re,a] of ABBR)if(re.test(n))return n.replace(re,a);return n;};
 const alnum=(s:string)=>s.replace(/[^A-Za-z0-9]/g,'').toUpperCase();
-/** The port token of a TIA-606 identifier (see the grammar above). */
+/** The port token of a TIA-606 identifier (see the grammar above) — the shared one-word label name (src/portNames.ts 'label'),
+    made unique on the device if two ports would print the same token. */
 export function labelPortToken(d:Device,port:string):string{
- const real=realPortName(d,port);
- if(d.kind==='patch'){const m=real.match(/(\d+)/);return m?m[1].padStart(2,'0'):port;}
- if(d.kind==='server'){
-  // the faceplate name before " · " (GB300 tray: "CX8 1"…"CX8 4", "DPU p0", "BMC"; servers: eno1/ens1f0); spaces → "-" so each port is
-  // distinct and the token stays one word; an internal slot id (Cu3/Fo2) falls back to the OS interface name
-  const face=real.split(' · ')[0].split(' (')[0].trim().replace(/\s+/g,'-');
-  if(face&&!/^(Cu|Fo|Se|Mgmt)\d+$/.test(face)&&/^[A-Za-z][\w./-]{0,15}$/.test(face))return face;
-  // never collide with another port's printed name on the same box (the catalog's OS names can overlap the faceplate's)
-  const faceOf=(p:string)=>realPortName(d,p).split(' · ')[0].split(' (')[0].trim().replace(/\s+/g,'-');
-  const os=cliName(d,port),taken=slotPorts(d).some(p=>p!==port&&faceOf(p)===os);
-  if(/^[A-Za-z][\w./-]{0,15}$/.test(os)&&!taken)return os;return `P${Math.max(1,slotPorts(d).indexOf(port)+1)}`;}
- if(d.kind==='workstation')return `NIC${Math.max(1,slotPorts(d).indexOf(port)+1)}`;
- const c=abbr(cliName(d,port));return /^[A-Za-z][\w/.:-]*$/.test(c)?c:`P${Math.max(1,slotPorts(d).indexOf(port)+1)}`;
+ const t=portDisplayName(d,port,'label');
+ const dup=slotPorts(d).some(p=>p!==port&&portDisplayName(d,p,'label')===t);
+ return dup?`${t}-${Math.max(1,slotPorts(d).indexOf(port)+1)}`:t;
 }
 /** Cabinet code and floor space for a rack (data hall row+position, else the rack's untruncated short name). */
 export function cabinetOf(b:Board,rackId:string):{fs:string;cab:string}{

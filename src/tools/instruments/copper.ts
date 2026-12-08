@@ -1,5 +1,6 @@
 /* Copper instruments: crimp / punch-down tool, wiremap, cable certifier (TIA-568.2-D) and tone & probe. */
 import {at,type Board,type Cable,type Endpoint,type WireEnd} from '../../board.ts';
+import {portDisplayName,portTitle} from '../../portNames.ts';
 import {copperCategory,type CopperCat} from '../../linkRate.ts';
 import {traceRun,hopName,frac,r1,SIMULATED,type Run} from './common.ts';
 
@@ -76,13 +77,13 @@ export function certifyCopper(b:Board,cableId:string,o:{limit?:CertLimit;categor
 export type ToneResult={found:boolean;source:string;farEnd?:string;path:string[];note:string;simulated:string};
 /** Put the tone generator on a jack and follow the tone through every patch panel to the far end of the copper run. */
 export function traceTone(b:Board,e:Endpoint):ToneResult{
- const d=at(b,e.device),src=d?`${d.name} ${e.port}`:e.port;
+ const d=at(b,e.device),src=d?portTitle(d,e.port):e.port;
  const c=b.cables.find(x=>(x.a.device===e.device&&x.a.port===e.port)||(x.b.device===e.device&&x.b.port===e.port));
  if(!c)return {found:false,source:src,path:[],note:'No cable on this jack: the probe hears nothing anywhere.',simulated:SIMULATED};
  if(!copperCategory(c.type,c.media))return {found:false,source:src,path:[],note:'A tone generator needs a copper pair; on fibre use a VFL (650 nm visible light) to identify the strand.',simulated:SIMULATED};
  const run=traceRun(b,c.id)!;const far=run.ends.find(h=>!(h.device.id===e.device&&h.port===e.port));
  const live=run.ends.length===2&&run.ends.every(h=>h.device.kind!=='patch'&&h.device.power);
- return {found:Boolean(far),source:src,...(far?{farEnd:hopName(far)}:{}),path:[...run.panels.map(p=>`${p.device.name} ${p.inPort} → ${p.outPort}`)],
+ return {found:Boolean(far),source:src,...(far?{farEnd:hopName(far)}:{}),path:[...run.panels.map(p=>`${p.device.name} ${portDisplayName(p.device,p.inPort)} → ${portDisplayName(p.device,p.outPort)}`)],
   note:far?`Loud tone at ${hopName(far)}${run.panels.length?` after ${run.panels.length} patch panel${run.panels.length>1?'s':''}`:''}.${live?' Both ends are live Ethernet ports: an analogue tone is masked by link pulses — use a probe with a network-safe (digital) tone or unplug the far end.':''}`:'The tone stops at an open panel port: nothing is patched beyond it.',simulated:SIMULATED};
 }
 /** Probe one candidate jack: loud on the toned run, faint on its neighbours (crosstalk bleed), silent elsewhere. */

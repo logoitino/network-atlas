@@ -1,4 +1,5 @@
 import type {Device} from './board.ts';
+import {portDisplayName} from './portNames.ts';
 import {panelSpec,usesPanelPorts,modSig} from './panels.ts';
 
 export type PhysicalPort={/** mGig copper rate (Gb/s) when not 1G. */rate?:number;label:string;family:'SFP28'|'QSFP28'|'other';index:number;x:number;y:number;slot?:string;connector:'QSFP+'|'PON'|'OSFP1600'|'OSFP'|'STACK'|'SFP56'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'QSFP'|'QSFP28'|'QSFP56'|'QSFP-DD'|'LC'|'MPO'|'USB'|'HDMI'|'SD'|'bay'|'SmartSerial'|'management';opticalRates?:readonly (1|10|25|50)[];simulated?:boolean};
@@ -113,7 +114,7 @@ export function endpointConnectorText(d:D,slot:string):string{
 }
 
 export function realPortName(d:D,slot:string):string{
- const mapped=physicalPortForSlot(d,slot);return mapped?.label??slot;
+ const mapped=physicalPortForSlot(d,slot);return mapped?.label??portDisplayName(d as never,slot,'long'); /* never the slot id (src/portNames.ts) */
 }
 export function compactPortName(label:string):string{return label.replaceAll('GigabitEthernet','Gi').replaceAll('TenGigabitEthernet','Te').replaceAll('Ethernet1/','Eth1/');}
 export function portLabelForSlot(d:D,slot:string):string{return `${realPortName(d,slot)} · ${/^(Cu|Fo)\d+$/.test(slot)?'simulator link':''}`.trim();}

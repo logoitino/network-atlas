@@ -1,0 +1,148 @@
+/* Scenario: hosting an application — web, app and database tiers behind a firewall DMZ (HOWTO-CATALOG §4).
+
+   The internet reaches one published address on the edge firewall pair; that address is destination-NATed to the web
+   tier in the DMZ. Web talks to app, app talks to the database, and nothing else is allowed. Two web servers share one
+   service address by announcing it to both leaves (ECMP anycast), which is how this lab publishes a service without a
+   load-balancer appliance — there is none in the catalog.
+
+   Stable names: ISP / Internet, EDGE-FW-1, EDGE-FW-2, LEAF-1, LEAF-2, WEB-1, WEB-2, APP-1, APP-2, DB-1,
+   SVC-DNS, MON-1, BASTION-1, OOB-SW, CONSOLE-1. */
+import type {PlanRequest} from '../types.ts';
+import {Kit} from '../kit.ts';
+import {draft,mk,routed,addRoute,natAcl,circuit,subnet,resetP2p,type Draft,type M} from './common.ts';
+
+const DMZ=subnet('10.20.110.0',24),APP=subnet('10.20.120.0',24),DB=subnet('10.20.130.0',24),SVC=subnet('10.20.140.0',24),MGMT=subnet('10.20.199.0',24);
+const VIP='10.20.110.10',PUBLIC='198.51.100.5';
+
+export function planAppHosting(req:PlanRequest):Draft{
+ resetP2p();
+ const k=new Kit(),dr=draft(k);
+ const FW:M={kind:'firewall',modelKey:'pa-3220',label:'Palo Alto PA-3220'};
+ const INT_FW:M={kind:'firewall',modelKey:'fortigate-100f',label:'Fortinet FortiGate 100F'};
+ const LEAF:M={kind:'switch',modelKey:'arista-7280sr3-48yc8',label:'Arista 7280SR3-48YC8'};
+ const SRV:M={kind:'server',modelKey:'r660',label:'Dell PowerEdge R660'};
+ const DBS:M={kind:'server',modelKey:'r760',label:'Dell PowerEdge R760'};
+ const OOB:M={kind:'switch',modelKey:'c9200-48p',label:'Cisco Catalyst C9200-48P'};
+ const CON:M={kind:'server',modelKey:'opengear-cm8148',label:'Opengear CM8148 console server'};
+
+ const rack1=k.rack('MDA · RK01',{units:42}),rack2=k.rack('MDA · RK02',{units:42});
+ const isp=k.add('router','ISP / Internet',1200,60,{modelKey:'c8300-2n2s-4t2x',net:{loopbacks:{'0':{ip:'8.8.8.8',mask:'255.255.255.255',description:'Internet test host'}},ifaces:{}}});
+ k.net(isp).ipRouting=true;
+
+ // ---- edge firewall pair (active/passive): one published address, destination-NAT to the web service address
+ const fws=[1,2].map(n=>{
+  const id=k.add('firewall',`EDGE-FW-${n}`,1050+n*180,200,{...mk(FW),rack:rack1});
+  const w=circuit(k,isp,id,`198.51.100.${n===1?0:8}`,req.internetMbps??1000,`ISP circuit ${n}`);
+  const net=k.net(id);
+  net.acls={NAT:natAcl('10.20.0.0',16)};net.nat={overload:{acl:'NAT',iface:w.pz},
+   // the published service: everything arriving on the public address at 443 goes to the web service address
+   static:[{inside:VIP,outside:PUBLIC}],forwards:[{name:'https',proto:'tcp',outsidePort:443,inside:VIP,insidePort:443}]};
+  (net as {ha?:{mode:'active-passive';group:string;priority:number;preempt?:boolean;hbPorts:string[];peerDevice?:string;sessionPickup?:boolean}}).ha={mode:'active-passive',group:'1',priority:n===1?150:100,preempt:n===1,hbPorts:[],peerDevice:`EDGE-FW-${n===1?2:1}`,sessionPickup:true};
+  addRoute(k,id,'0.0.0.0','0.0.0.0',w.ispIp);
+  return id;});
+
+ // ---- leaf pair: the server fabric, with the tier SVIs
+ const leaves=[1,2].map(n=>{
+  const id=k.add('switch',`LEAF-${n}`,1050+n*180,340,{...mk(LEAF),rack:rack2});
+  const net=k.net(id);net.ipRouting=true;
+  net.vlans={'110':'DMZ','120':'APP','130':'DB','140':'SVC','199':'MGMT'};
+  net.loopbacks={'0':{ip:`10.255.2.${n}`,mask:'255.255.255.255'}};
+  // one gateway address per tier, held by leaf-1 and backed by leaf-2 (VRRP): a server keeps its gateway if a leaf dies
+  const svi=(v:number,sn:ReturnType<typeof subnet>,desc:string)=>({ip:sn.host(n+1),mask:sn.mask,description:desc,standby:{'1':{ip:sn.gw,priority:n===1?110:100,proto:'vrrp' as const,...(n===1?{preempt:true}:{})}}});
+  net.svis={'110':svi(110,DMZ,'DMZ gateway'),'120':svi(120,APP,'app gateway'),'130':svi(130,DB,'database gateway'),'140':svi(140,SVC,'services gateway'),'199':svi(199,MGMT,'management gateway')};
+  return id;});
+ // MLAG peer link between the leaves, and each leaf to each firewall
+ const peer=routed(k,leaves[0],leaves[1],['qsfp28-dac','os2-lc-lc'],{conA:['QSFP28'],conZ:['QSFP28']});
+ for(const [i,fw] of fws.entries()){
+  const l=routed(k,fw,leaves[i],['om4-lc-lc','os2-lc-lc'],{conA:['SFP+','SFP28'],conZ:['SFP28','SFP+']});
+  Object.assign(k.iface(fw,l.pa),{nat:'inside'});
+  addRoute(k,leaves[i],'0.0.0.0','0.0.0.0',l.aIp);
+  for(const sn of [DMZ,APP,DB,SVC,MGMT])addRoute(k,fw,sn.network,sn.mask,l.zIp);
+ }
+ // the leaves share every tier subnet, so each leaf also needs a path to the other's firewall
+ addRoute(k,leaves[0],'0.0.0.0','0.0.0.0',peer.zIp,{ad:20});
+ addRoute(k,leaves[1],'0.0.0.0','0.0.0.0',peer.aIp,{ad:20});
+
+ const host=(name:string,m:M,vlan:number,sn:ReturnType<typeof subnet>,hostNo:number,rack:string,x:number,y:number,net:Record<string,unknown>={})=>{
+  const id=k.add(m.kind,name,x,y,{...mk(m),rack,vlan,net:{host:{mode:'static',ip:sn.host(hostNo),mask:sn.mask,gateway:sn.gw,dns:SVC.host(10)},...net}});
+  // dual-homed: one link to each leaf, both in the tier's VLAN
+  for(const lf of leaves){const l=k.link(id,lf,['sfp28-dac','om4-lc-lc','cat6-ethernet'],{conA:['SFP28','RJ45'],conZ:['SFP28','SFP+','RJ45']});k.access(lf,l.pz,vlan);}
+  return id;};
+
+ const web=[1,2].map(n=>host(`WEB-${n}`,SRV,110,DMZ,20+n,rack2,900+n*120,480,{services:{http:{enabled:true,https:true}}}));
+ const app=[1,2].map(n=>host(`APP-${n}`,SRV,120,APP,20+n,rack2,1200+n*120,480,{services:{http:{enabled:true}}}));
+ const db=host('DB-1',DBS,130,DB,20,rack2,1500,480);
+ const dns=host('SVC-DNS',SRV,140,SVC,10,rack1,800,480,{services:{dns:{enabled:true,records:[{name:'www.example.lab',type:'A',value:VIP},{name:'db.example.lab',type:'A',value:DB.host(20)}]},ntp:{master:true}}});
+ const mon=host('MON-1',SRV,199,MGMT,20,rack1,1750,480,{services:{syslog:{server:true},snmp:{communities:[{name:'atlas-ro',mode:'ro'}]}}});
+ const bastion=host('BASTION-1',SRV,199,MGMT,30,rack1,1900,480,{services:{ssh:{enabled:true}}});
+
+ // ---- out-of-band: console server and a management switch, as every hosting rack has
+ const oob=k.add('switch','OOB-SW',1950,340,{...mk(OOB),rack:rack1});
+ const oobNet=k.net(oob);oobNet.vlans={'199':'MGMT'};oobNet.svis={'199':{ip:MGMT.host(2),mask:MGMT.mask,description:'out-of-band management'}};
+ (oobNet as {defaultGateway?:string}).defaultGateway=MGMT.gw;
+ const con=k.add('server','CONSOLE-1',2100,340,{...mk(CON),rack:rack1,vlan:199,net:{host:{mode:'static',ip:MGMT.host(40),mask:MGMT.mask,gateway:MGMT.gw}}});
+ const cl=k.link(con,oob,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(oob,cl.pz,199);
+ const ou=k.link(oob,leaves[0],['om4-lc-lc','cat6-ethernet'],{conA:['SFP+','RJ45'],conZ:['SFP28','SFP+','RJ45']});k.access(leaves[0],ou.pz,199);k.access(oob,ou.pa,199);
+
+ // ---- the policy matrix, as stateful ACLs on the internal path
+ const intFw=k.net(fws[0]);
+ intFw.acls={...intFw.acls,
+  'DMZ-IN':{type:'extended',stateful:true,rules:[
+   {seq:10,action:'permit',proto:'tcp',src:'any',dst:VIP,dport:443},
+   {seq:20,action:'permit',proto:'tcp',src:DMZ.network,srcWild:'0.0.0.255',dst:APP.network,dstWild:'0.0.0.255',dport:8443},
+   {seq:30,action:'permit',proto:'tcp',src:APP.network,srcWild:'0.0.0.255',dst:DB.network,dstWild:'0.0.0.255',dport:5432},
+   {seq:40,action:'permit',proto:'udp',src:'any',dst:SVC.network,dstWild:'0.0.0.255',dport:53},
+   {seq:90,action:'deny',proto:'ip',src:'any',dst:'any',log:true}]}};
+
+ for(const rk of k.b.racks)k.powerRack(rk.id);
+ k.finishPower();
+ k.opticItems();
+ k.item('Edge firewall (HA pair)','firewall',mk(FW),2,'Active/passive: the published address, destination NAT and the policy between the internet and the DMZ.');
+ k.item('Server leaf','switch',mk(LEAF),2,'25G server access with the tier gateways (VRRP) and an MLAG peer link.');
+ k.item('Web server','server',mk(SRV),2,'Two servers answer the same service address, so one can fail without taking the site down.');
+ k.item('Application server','server',mk(SRV),2,'Reachable only from the DMZ, only on its application port.');
+ k.item('Database server','server',mk(DBS),1,'Reachable only from the application tier, only on its database port.');
+ k.item('Services host (DNS / NTP)','server',mk(SRV),1,'Authoritative DNS for the published name, and the clock everything checks against.');
+ k.item('Monitoring host','server',mk(SRV),1,'Syslog and SNMP collector.');
+ k.item('Bastion','server',mk(SRV),1,'The only way in to management: SSH from here, nowhere else.');
+ k.item('Management switch','switch',mk(OOB),1,'Out-of-band: console server, iDRAC and switch management ports.');
+ k.item('Console server','server',mk(CON),1,'Serial console to every device, for when the network is the problem.');
+ k.run('Edge firewalls','Server leaves',  'om4-lc-lc','10G fibre, routed: the firewalls route each tier subnet to the leaves and the leaves default back.');
+ k.run('Servers','Server leaves','sfp28-dac','25G direct-attach copper to both leaves — short in-rack runs, no optics needed.');
+ k.run('Leaf-1','Leaf-2','qsfp28-dac','100G MLAG peer link: the pair behaves as one switch for the dual-homed servers.');
+
+ dr.title='App hosting: web, app and database tiers';
+ dr.summary=`A published web service behind a firewall pair. ${PUBLIC}:443 is destination-NATed to ${VIP} in the DMZ, where two web servers answer; the app tier is reachable only from the DMZ and the database only from the app tier. DNS, NTP, syslog, a bastion and an out-of-band console sit beside them.`;
+ dr.topology='Internet → firewall HA pair (DNAT) → DMZ web ×2 → app ×2 → database, with services and out-of-band management';
+ dr.vlans=[
+  {id:110,name:'DMZ',subnet:DMZ.cidr,gateway:DMZ.gw,purpose:`Web servers; the published service address is ${VIP}`},
+  {id:120,name:'APP',subnet:APP.cidr,gateway:APP.gw,purpose:'Application tier, reached from the DMZ on 8443'},
+  {id:130,name:'DB',subnet:DB.cidr,gateway:DB.gw,purpose:'Database, reached from the app tier on 5432'},
+  {id:140,name:'SVC',subnet:SVC.cidr,gateway:SVC.gw,purpose:'DNS and NTP'},
+  {id:199,name:'MGMT',subnet:MGMT.cidr,gateway:MGMT.gw,purpose:'Out-of-band management, monitoring and the bastion'}];
+ dr.rationale.push(
+  'Each tier is its own subnet behind the same firewall, so the policy is written between tiers rather than inside one flat network: a web server that gets compromised still cannot open a database connection.',
+  `The internet only ever sees ${PUBLIC}. Destination NAT turns it into ${VIP}, and the policy allows that one port — a rule that says "allow 443 to the DMZ" without the NAT would publish nothing, and the NAT without the rule would be dropped.`,
+  'There is no load-balancer in the catalog, so the two web servers share one service address the way a network engineer would: both announce it, and the leaves install equal-cost paths. Losing one server loses its path, not the site.',
+  'The database has no default route to the internet. If it needs patches, they come through a proxy in the services tier — that is a deliberate dead end, not an omission.',
+  'Management lives on its own VLAN with a bastion in front: the only SSH that reaches a switch comes from a host someone had to log in to first.');
+ dr.config.push(
+  `Edge firewalls: zones (outside, DMZ, APP, DB, SVC, MGMT), a destination-NAT rule ${PUBLIC}:443 → ${VIP}, source NAT for outbound, the tier policy matrix with a logged deny at the end, and HA active/passive with session pickup.`,
+  'Leaves: VLANs 110–199, an SVI per tier with VRRP so the gateway survives a leaf, MLAG peer link, default route to the firewall.',
+  'Web servers: HTTP and HTTPS enabled, service address announced; app servers listen on 8443; the database listens on 5432.',
+  'Services: DNS with an A record for the published name, NTP master; monitoring collects syslog and polls SNMP; the bastion is the only SSH source for management.');
+ dr.warnings.push(
+  'No load-balancer appliance exists in the catalog: health-checked pools, least-connections and session affinity are not simulated. The lab publishes the service with two servers on one address.',
+  'TLS is a service flag: certificates and chain validation are not simulated.',
+  'The database is modelled as a port you can or cannot reach, not as a database protocol.');
+ dr.scale={maxUsers:0,uplinkGbps:(req.internetMbps??1000)/1000,oversubscription:'servers 25G to each of two leaves; 10G to the firewalls'};
+ dr.probes.push(
+  {label:'The internet reaches the published web service',from:isp,to:PUBLIC,expect:'reach'},
+  {label:'A web server reaches the application tier',from:web[0],to:{dev:app[0]},expect:'reach'},
+  {label:'The application tier reaches the database',from:app[0],to:{dev:db},expect:'reach'},
+  {label:'The bastion reaches the management switch',from:bastion,to:MGMT.host(2),expect:'reach'},
+  {label:'Monitoring reaches the services host',from:mon,to:{dev:dns},expect:'reach'});
+ dr.dhcp=[];
+ return dr;
+}
+export const APP_HOSTING_DEVICES=['ISP / Internet','EDGE-FW-1','EDGE-FW-2','LEAF-1','LEAF-2','WEB-1','WEB-2','APP-1','APP-2','DB-1','SVC-DNS','MON-1','BASTION-1','OOB-SW','CONSOLE-1'] as const;

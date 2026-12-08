@@ -1,6 +1,7 @@
 /* Network Atlas simulation engine: deterministic packet-level L2/L3 behaviour behind NetRuntime. */
 import type {Board,Device} from '../board.ts';
 import {classifyQos,dscpOf} from './qos.ts';
+import {steer,sdwanHealth,sdwanSteer} from './sdwan.ts';
 import {secretOk} from '../cli/common.ts';
 import {MGMT_PORT,mgmtVrfServices} from './topology.ts';
 import {vtpOf,serialDown,serialState} from './topology.ts';
@@ -297,7 +298,10 @@ export function createNetRuntime():NetRuntimeX{
     if(!eg.up)return drop(`${eg.name} link down (${eg.admin?'no carrier':'administratively down'})`);
    }else{
     const vrf=inIf?.vrf??(cur===dev?own.find(i=>i.vrf&&i.ip===(pkt.src||pkt0.src))?.vrf:undefined); /* management VRF: own table, no leaking */
-    const r=lookupRoute(c,cur,pkt.dst,pkt.src||pkt0.src,vrf);
+    // policy routing first: IOS route-map on the ingress interface, then SD-WAN service rules (forwarded traffic only)
+    const st=!vrf&&inIf?steer(c,cur,inIf,{src:pkt.src||pkt0.src,dst:pkt.dst,proto:pkt.proto,dport:pkt.dport,sport:pkt.sport,dscp:(pkt as {dscp?:number}).dscp},(dv,o)=>c.tracks?.get(dv)?.get(String(o))?.up??false):undefined;
+    if(st)rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst}: ${st.why}`,layers:{in:ipLines(pkt),out:ipLines(pkt)},headers:headers(pduOf(pkt)),action:'forward'});
+    const r=st?.route??lookupRoute(c,cur,pkt.dst,pkt.src||pkt0.src,vrf);
     const pv=pkt.kind!=='IKE'?vpnFor(c,cur,pkt,r?own.find(i=>i.name===r.iface):undefined):undefined;
     if(pv){ // ---- encrypt into the tunnel, carry across the underlay, decrypt at the peer
      const label=pv.kind==='wireguard'?`WireGuard ${pv.name}`:`IPsec ${pv.name}`;
@@ -628,6 +632,12 @@ export function createNetRuntime():NetRuntimeX{
    const names=[...new Set([...(pm?.classes??[]).map(c=>c.name),'class-default'])];
    for(const cls of names){const e=qosLive.get(`${id}|${p}|${dir}|${cls}`);const win=(e?.win??[]).filter(x=>clock-x.t<30000);out.push({iface:shortIf(ifName(d,p)),dir,cls,pkts:e?.pkts??0,bytes:e?.bytes??0,drops:e?.drops??0,rateBps:Math.round(win.reduce((t,x)=>t+x.b,0)*8/30)});}}
   return out;}
+ /** `diagnose sys sdwan health-check` / `service` (FortiOS), Meraki uplink status: members, measured SLA metrics and the member each rule picks now */
+ function sdwanStatus(b:Board,id:string){const d=at(b,id);const sw=d?.net?.sdwan;if(!d||!sw)return {enabled:false,members:[],healthChecks:[],rules:[]};const c=ctxOf(b);const hc=sdwanHealth(c,d);
+  const rules=[...sw.rules].sort((a,z)=>a.id-z.id).map(r=>{const dst=(r.dst?.find(x=>x!=='all'&&x!=='any')??'8.8.8.8/32').split('/')[0];const src=(r.src?.find(x=>x!=='all')??'10.0.0.1/32').split('/')[0];
+   const s0=sdwanSteer(c,d,{src,dst,...(r.proto?{proto:r.proto}:{}),...(r.dport?.[0]?{dport:r.dport[0][0]}:{}),...(r.dscp?.[0]!==undefined?{dscp:r.dscp[0]}:{}),...(r.app?.[0]?{app:r.app[0]}:{})});
+   const mine=s0&&s0.rule===(r.name??`rule ${r.id}`);return {id:r.id,name:r.name??`rule ${r.id}`,mode:r.mode,members:r.members,selected:mine?s0!.route.iface:undefined,why:mine?s0!.why:'no live member — the routing table forwards this traffic'};});
+  return {enabled:sw.enabled,members:sw.members.map(m=>{const h=hc.flatMap(x=>x.members).find(x=>x.member===m.id);return {id:m.id,iface:h?.iface??m.iface,gateway:m.gateway,cost:m.cost??0,alive:h?h.alive:true,...(h?{latencyMs:h.latencyMs,jitterMs:h.jitterMs,lossPct:h.lossPct,detail:h.detail}:{})};}),healthChecks:hc,rules};}
  function arp(b:Board,id:string):ArpEntry[]{const d=at(b,id);if(!d)return [];const c=ctxOf(b),out:ArpEntry[]=[];
   if(!isHostDev(d)&&!['fboss','junos'].includes(flavorOf(d)))for(const i of ifsOf(c,d))if(i.ip&&i.up&&i.kind!=='loop')out.push({ip:i.ip,mac:i.mac,iface:shortIf(i.name),age:0,type:'self'});
   for(const [ip] of [...(arps.get(d.id)??new Map())]){const e=arpGet(c,d,ip);if(e)out.push({ip,mac:e.mac,iface:shortIf(e.iface),age:Math.floor((clock-e.t)/60000),type:'dynamic'});}
@@ -769,7 +779,7 @@ export function createNetRuntime():NetRuntimeX{
   return done(okF?{ok:true,summary:`FTP: logged in to ${dst} as ${req.user??'anonymous'}`,session:{device:sv.id,user:req.user??'anonymous'}}:{ok:false,summary:'530 Login incorrect.'});
  }
  return {
-  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,snoopStats,qosCounters,pppoeSessions,aaaLogin,mailSend,mailReceive,trackState,serialInfo,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
+  ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,snoopStats,sdwanStatus,qosCounters,pppoeSessions,aaaLogin,mailSend,mailReceive,trackState,serialInfo,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
   clearArp(id?:string){if(id)arps.delete(id);else arps.clear();},
   routes:(b,id)=>{ctxOf(b);return routesFor(b,id).map(r=>{const k=`${id}|${r.code}|${r.prefix}|${r.mask}|${r.nextHop??''}`;let t=routeSeen.get(k);if(t===undefined){t=clock;routeSeen.set(k,t);}return {...r,age:Math.floor((clock-t)/1000)};});},
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),

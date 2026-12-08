@@ -3,6 +3,7 @@
    routing/ECMP rules as ping. Capacity sharing: UDP/ICMP are greedy (excess dropped proportionally),
    TCP backs off to a max-min fair share of what is left. */
 import type {Board,Device} from '../board.ts';
+import {steer} from './sdwan.ts';
 import {cableLength as cableLenModel} from '../path/lengths.ts';
 import {at} from '../board.ts';
 import {deviceOnline,withBoardCache} from '../hardware.ts';
@@ -17,7 +18,7 @@ import {ipsecOf,wgOf,policyMatches,espOverhead,wgMatch,localIpOf,inPrefixList} f
 import {tunnelCfgMatch,lagMember} from './topology.ts';
 
 export type Flow={/** DNS name the flow resolves / connects to (IPS threat feed) */domain?:string;/** connection attempts per minute (brute force) */attempts?:number;/** distinct destination ports probed (scan) */ports?:number;id:string;src:string;dst:string;proto:'icmp'|'tcp'|'udp';dport?:number;rateMbps:number;/** flooded traffic: subject to storm-control on the ingress port */cast?:'broadcast'|'multicast'|'unknown-unicast';label?:string;dscp?:number;app?:'web'|'video'|'voice'|'backup'|'storage'|'custom'};
-export type FlowHop={device:string;inPort?:string;outPort?:string;cable?:string;vlan?:number};
+export type FlowHop={device:string;inPort?:string;outPort?:string;cable?:string;vlan?:number;/** policy routing decision taken on this device (SD-WAN rule / route-map) */steer?:string};
 export type FlowResult={id:string;ok:boolean;reason?:string;path:FlowHop[];hops:number;latencyMs:number;jitterMs:number;lossPct:number;deliveredMbps:number;bottleneck?:{cable:string;capacityMbps:number}};
 export type LinkLoad={cable:string;aToBMbps:number;bToAMbps:number;capacityMbps:number;util:number;dropsPps:number};
 export type PortLoad={inBps:number;outBps:number;dropsPps:number;util:number};
@@ -76,7 +77,8 @@ function trace(c:Ctx,f:Flow,resOf:(l:Link,fromDev:string,member?:number)=>Res,me
    {const bd=cur.net?.hostExtra?.bond;if(eg&&bd&&(bd.mode as string)!=='802.3ad'&&(bd.mode==='balance-rr'||['balance-alb','balance-tlb'].includes(bd.mode as string))){const up=bd.members.filter(p=>c.peer.get(cur.id+'|'+p)?.link.up);if(up.length>1){/* tlb/alb place each new flow on the least-loaded slave: round-robin across this host's flows */const mm=memo as unknown as Map<string,number>;const n=mm.get('alb:'+cur.id)??0;mm.set('alb:'+cur.id,n+1);const p=up[n%up.length];eg={...eg,port:p,key:eg.key+'@'+p};}}}
    if(!eg?.ip)return {...fail(`${cur.name} has no IP address`,path,res,routed),dstName};if(!eg.up)return {...fail(`${cur.name} ${eg.name} link down`,path,res,routed),dstName};
    const gw=hostAddressOf(cur).gateway;if(sameNet(dst,eg.ip,eg.mask!))nh=dst;else if(isIp(gw))nh=gw;else return {...fail(`${cur.name} has no default gateway`,path,res,routed),dstName};}
-  else{const r=lookupRoute(c,cur,dst,tuple);
+  else{const st=inIf?steer(c,cur,inIf,{src:srcIp,dst,proto:f.proto,dport:f.dport,dscp:f.dscp,...(f.app?{app:f.app}:{})},(dv,o)=>c.tracks?.get(dv)?.get(String(o))?.up??false):undefined;
+   const r=st?.route??lookupRoute(c,cur,dst,tuple);if(st&&path.length)path[path.length-1]={...path[path.length-1],steer:st.why};
    // site-to-site VPN: the flow rides an outer UDP flow across the underlay to the tunnel peer
    {const tv=tunnelFor(c,cur,srcIp,dst,r?.iface);if(tv){if(tv.reason)return {...fail(`${tv.label}: tunnel down — ${tv.reason}`,path,res,routed),dstName};
     const o=trace(c,{...f,id:f.id+'#'+tv.label,src:tv.outerSrc,dst:tv.outerDst,proto:'udp',dport:tv.port},resOf,memo);

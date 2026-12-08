@@ -3,6 +3,7 @@
    (cable damage, wrong config, power, temperature) or sets an engine flag the forwarding code honours; `clearFault`
    restores the exact objects it touched. Pure. */
 import type {Board,Cable,Device} from '../board.ts';
+import {portDisplayName} from '../portNames.ts';
 import {flavorOf,cliName} from '../cli/common.ts';
 import {realPortName} from '../references.ts';
 import {psuBays} from '../hardware.ts';
@@ -218,7 +219,7 @@ export function detectFor(b:Board,f:{cause:Cause;target:FaultTarget}):{vendor:Ve
 /** What a learner observes for a hidden (mystery) fault — never the cause or the fix. */
 export function symptomOf(b:Board,f:ActiveFault):string{
  const nm=(id?:string)=>b.devices.find(d=>d.id===id)?.name??id??'?';const cb=f.target.cable?b.cables.find(c=>c.id===f.target.cable):undefined;
- const end=cb?`${nm(cb.a.device)} ${cb.a.port} ↔ ${nm(cb.b.device)} ${cb.b.port}`:`${nm(f.target.device)}${f.target.port?' '+f.target.port:''}`;const d=nm(f.target.device);
+ const pn=(id:string|undefined,p:string)=>{const dv=b.devices.find(x=>x.id===id);return dv?portDisplayName(dv,p,'cli'):p;};const end=cb?`${nm(cb.a.device)} ${pn(cb.a.device,cb.a.port)} ↔ ${nm(cb.b.device)} ${pn(cb.b.device,cb.b.port)}`:`${nm(f.target.device)}${f.target.port?' '+pn(f.target.device,f.target.port):''}`;const d=nm(f.target.device);
  switch(f.cause){
   case 'dirty-connector':case 'bend-radius':return `${end}: input CRC errors rising and the link flapping`;
   case 'mpo-polarity':case 'wavelength-mismatch':case 'speed-mismatch':case 'fec-mismatch':return `${end}: link down although both ends are installed and powered`;
@@ -233,7 +234,7 @@ export function symptomOf(b:Board,f:ActiveFault):string{
   case 'cam-overflow':return `${d}: unicast traffic flooded to every port; performance drops`;
   case 'asymmetric-routing':return `Through ${d}: requests leave but replies never come back`;
   case 'nat-exhaustion':return `Through ${d}: existing sessions work, new connections to the internet fail`;
-  case 'ospf-mtu':return `${d}: a routing neighbour${f.target.port?` on ${f.target.port}`:''} starts forming but never comes up; routes through it missing`;
+  case 'ospf-mtu':return `${d}: a routing neighbour${f.target.port?` on ${pn(f.target.device,f.target.port)}`:''} starts forming but never comes up; routes through it missing`;
   case 'bgp-flap':return `${d}: routing neighbour repeatedly drops and comes back (seen in logs); remote routes come and go`;
   case 'ecmp-polarization':return 'Some equal-cost links saturated while others are nearly idle';
   case 'microburst':return `${d}: output drops while average utilisation is low`;

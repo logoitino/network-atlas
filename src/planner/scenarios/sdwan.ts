@@ -1,0 +1,141 @@
+/* Scenario: a branch with two ISPs, in the SD-WAN pattern (HOWTO-CATALOG §3).
+
+   HQ is the hub: a firewall facing two internet circuits with the campus core and servers behind it. Two branches dial
+   in, each over both ISPs, so every branch has two IPsec overlays to the hub. The lab fails over with IP SLA probes and
+   tracked routes — real SD-WAN picks a member per application from live SLA measurements, which the guide shows as a
+   real-gear step. Local internet breakout is NAT on each branch's own circuit.
+
+   Device names are stable (how-to guides quote them): HQ-FW, HQ-CORE, HQ-SRV-1/2, ISP-A, ISP-B,
+   BR1-FW / BR1-SW / BR1-PC-1, BR2-RTR / BR2-SW / BR2-PC-1. */
+import type {CableType} from '../../board.ts';
+import type {IpsecTunnel} from '../../net/types.ts';
+import type {PlanRequest} from '../types.ts';
+import {Kit} from '../kit.ts';
+import {draft,mk,routed,addRoute,natAcl,vtiPair,circuit,subnet,resetP2p,M24,type Draft,type M} from './common.ts';
+
+const HQ=subnet('10.40.0.0',24),HQ_SRV=subnet('10.40.10.0',24);
+const BR=[subnet('10.41.0.0',24),subnet('10.42.0.0',24)];
+const TUN_A=subnet('172.16.1.0',24),TUN_B=subnet('172.16.2.0',24);
+const PSK='Str0ng!Lab-SDWAN';
+
+export function planSdwanBranch(req:PlanRequest):Draft{
+ resetP2p();
+ const k=new Kit(),dr=draft(k);
+ const FW:M={kind:'firewall',modelKey:'fortigate-100f',label:'Fortinet FortiGate 100F'};
+ const CORE:M={kind:'switch',modelKey:'c9500-48y4c',label:'Cisco Catalyst C9500-48Y4C'};
+ const SRV:M={kind:'server',modelKey:'r760',label:'Dell PowerEdge R760'};
+ const ACC:M={kind:'switch',modelKey:'c9200l-24p-4x',label:'Cisco Catalyst C9200L-24P-4X'};
+ const RTR:M={kind:'router',modelKey:'c8300-2n2s-4t2x',label:'Cisco Catalyst C8300-2N2S-4T2X'};
+ const PC:M={kind:'workstation',modelKey:'optiplex-7010t',label:'Dell OptiPlex 7010 Tower'};
+
+ // ---- two carriers, drawn as two ISP routers so a branch really has two independent paths
+ const ispA=k.add('router','ISP-A',900,60,{modelKey:'c8300-2n2s-4t2x',net:{loopbacks:{'0':{ip:'8.8.8.8',mask:'255.255.255.255',description:'Internet test host'}},ifaces:{}}});
+ const ispB=k.add('router','ISP-B',1500,60,{modelKey:'c8300-2n2s-4t2x',net:{loopbacks:{'0':{ip:'9.9.9.9',mask:'255.255.255.255',description:'Second carrier test host'}},ifaces:{}}});
+ k.net(ispA).ipRouting=true;k.net(ispB).ipRouting=true;
+
+ // ---- HQ
+ const rackHq=k.rack('HQ-MDF',{units:42});
+ const hqFw=k.add('firewall','HQ-FW',1200,200,{...mk(FW),rack:rackHq});
+ const core=k.add('switch','HQ-CORE',1200,340,{...mk(CORE),rack:rackHq});
+ const wanA=circuit(k,ispA,hqFw,'198.51.100.0',req.internetMbps??1000,'ISP-A circuit');
+ const wanB=circuit(k,ispB,hqFw,'198.51.100.4',req.internetMbps??1000,'ISP-B circuit');
+ const fwNet=k.net(hqFw);
+ fwNet.acls={NAT:natAcl('10.0.0.0',8)};fwNet.nat={overload:{acl:'NAT',iface:wanA.pz}};
+ addRoute(k,hqFw,'0.0.0.0','0.0.0.0',wanA.ispIp);
+ addRoute(k,hqFw,'0.0.0.0','0.0.0.0',wanB.ispIp,{ad:10}); // second carrier: the backup default
+ // HQ inside: firewall → core, core holds the user and server subnets
+ const inside=routed(k,hqFw,core,['om4-lc-lc','os2-lc-lc'],{conA:['SFP+','SFP28'],conZ:['SFP28','SFP+']});
+ Object.assign(k.iface(hqFw,inside.pa),{nat:'inside'});
+ const coreNet=k.net(core);coreNet.ipRouting=true;
+ coreNet.vlans={'10':'HQ-USERS','20':'HQ-SERVERS'};
+ coreNet.svis={'10':{ip:HQ.gw,mask:HQ.mask,description:'HQ users'},'20':{ip:HQ_SRV.gw,mask:HQ_SRV.mask,description:'HQ servers'}};
+ coreNet.loopbacks={'0':{ip:'10.255.0.1',mask:'255.255.255.255',description:'hub router-id / SLA target'}};
+ addRoute(k,core,'0.0.0.0','0.0.0.0',inside.aIp);
+ for(const [i,net] of [HQ,HQ_SRV].entries())addRoute(k,hqFw,net.network,net.mask,inside.zIp,{ad:i===0?undefined:undefined});
+ const srv=[1,2].map(n=>{
+  const id=k.add('server',`HQ-SRV-${n}`,1100+n*120,500,{...mk(SRV),rack:rackHq,vlan:20,net:{host:{mode:'static',ip:HQ_SRV.host(9+n),mask:HQ_SRV.mask,gateway:HQ_SRV.gw},services:{dns:{enabled:n===1,records:[{name:'app.hq.lab',type:'A',value:HQ_SRV.host(10)}]},http:{enabled:true}}}});
+  const l=k.link(id,core,['cat6-ethernet','om4-lc-lc'],{conA:['RJ45','SFP28'],conZ:['RJ45','SFP28','SFP+']});k.access(core,l.pz,20);return id;});
+
+ // ---- branches: one FortiGate spoke, one IOS-XE spoke, each with both overlays
+ const tunnels:Record<string,IpsecTunnel[]>={[hqFw]:[]};
+ const branchIds:string[]=[];
+ const names=[{fw:'BR1-FW',sw:'BR1-SW',pc:'BR1-PC-1',model:FW,x:700},{fw:'BR2-RTR',sw:'BR2-SW',pc:'BR2-PC-1',model:RTR,x:1700}];
+ names.forEach((b,i)=>{
+  const sn=BR[i],rack=k.rack(`${b.fw.split('-')[0]}-TR`,{units:24});
+  const edge=k.add(b.model.kind,b.fw,b.x,200,{...mk(b.model),rack});
+  const sw=k.add('switch',b.sw,b.x,360,{...mk(ACC),rack});
+  branchIds.push(edge);
+  // both carriers reach this branch: wan1 on ISP-A, wan2 on ISP-B
+  const a=circuit(k,ispA,edge,`203.0.113.${i*8}`,req.internetMbps??1000,'ISP-A (wan1)');
+  const bC=circuit(k,ispB,edge,`203.0.113.${i*8+4}`,req.internetMbps??1000,'ISP-B (wan2)');
+  const n=k.net(edge);
+  n.ipRouting=true;
+  n.acls={NAT:natAcl(sn.network,24)};n.nat={overload:{acl:'NAT',iface:a.pz}};
+  addRoute(k,edge,'0.0.0.0','0.0.0.0',a.ispIp);
+  addRoute(k,edge,'0.0.0.0','0.0.0.0',bC.ispIp,{ad:10});
+  // the branch LAN, routed on the edge (one subnet per branch keeps the overlay routing simple)
+  const lan=k.link(edge,sw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});
+  Object.assign(k.iface(edge,lan.pa),{ip:sn.gw,mask:sn.mask,nat:'inside',description:`${b.sw} LAN`});
+  k.access(sw,lan.pz,1);
+  const swNet=k.net(sw);(swNet as {defaultGateway?:string}).defaultGateway=sn.gw;
+  swNet.ifaces={...swNet.ifaces};swNet.svis={'1':{ip:sn.host(2),mask:sn.mask,description:'management'}};
+  const pc=k.add('workstation',b.pc,b.x,520,{...mk(PC),vlan:1,net:{host:{mode:'static',ip:sn.host(10),mask:sn.mask,gateway:sn.gw,dns:HQ_SRV.host(10)}}});
+  const pl=k.link(pc,sw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(sw,pl.pz,1);
+  // two overlays to the hub: Tunnel1 over ISP-A, Tunnel2 over ISP-B
+  const [spokeA,hubA]=vtiPair({name:'Tunnel1',aPublic:a.edgeIp,zPublic:wanA.edgeIp,aTunnel:TUN_A.host(10+i),zTunnel:TUN_A.host(1),psk:PSK,mask:M24});
+  const [spokeB,hubB]=vtiPair({name:'Tunnel2',aPublic:bC.edgeIp,zPublic:wanB.edgeIp,aTunnel:TUN_B.host(10+i),zTunnel:TUN_B.host(1),psk:PSK,mask:M24});
+  n.vpn={ipsec:[spokeA,spokeB]};
+  tunnels[hqFw].push({...hubA,name:`Tunnel1${i+1}`,tunnelIp:{ip:TUN_A.host(1),mask:M24}},{...hubB,name:`Tunnel2${i+1}`,tunnelIp:{ip:TUN_B.host(1),mask:M24}});
+  // HQ over the primary overlay, failing to the second: IP SLA watches the hub loopback through Tunnel1
+  n.ipSla={'1':{type:'icmp-echo',target:'10.255.0.1',source:'Tunnel1',frequencyS:5,scheduled:true}};
+  n.track={'1':{type:'ip-sla',sla:1,what:'reachability'}};
+  addRoute(k,edge,'10.40.0.0','255.255.0.0',TUN_A.host(1),{iface:'Tunnel1',track:1});
+  addRoute(k,edge,'10.40.0.0','255.255.0.0',TUN_B.host(1),{iface:'Tunnel2',ad:10});
+  // the hub routes the branch back over the same two overlays
+  addRoute(k,hqFw,sn.network,sn.mask,TUN_A.host(10+i),{iface:`Tunnel1${i+1}`});
+  addRoute(k,hqFw,sn.network,sn.mask,TUN_B.host(10+i),{iface:`Tunnel2${i+1}`,ad:10});
+  dr.probes.push(
+   {label:`${b.pc} reaches the HQ application server over the primary overlay`,from:pc,to:{dev:srv[0]},expect:'reach'},
+   {label:`${b.pc} reaches the internet through its own circuit (local breakout)`,from:pc,to:'8.8.8.8',expect:'reach'});
+  k.item(i===0?'Branch firewall (SD-WAN spoke)':'Branch router (SD-WAN spoke)',b.model.kind,mk(b.model),1,
+   i===0?'Terminates both overlays and does local breakout with NAT on wan1.':'IOS-XE spoke: two IPsec VTIs, IP SLA and tracked routes — the same pattern a controller would push.');
+  k.item('Branch access switch','switch',mk(ACC),1,'24 PoE ports for the branch; the edge routes its LAN.');
+  k.item('Branch PC','workstation',mk(PC),1,'A desk to test from.');
+  k.run(`${b.fw} wan1 / wan2`,'ISP-A / ISP-B',a.type,'One circuit per carrier: physically separate paths, so one outage cannot take both overlays.');
+  k.run(b.fw,b.sw,lan.type,'Branch LAN on a routed port: no VLAN crosses the WAN, so the overlay carries one subnet per branch.');
+ });
+ k.net(hqFw).vpn={ipsec:tunnels[hqFw]};
+
+ // ---- BOM / narrative
+ k.item('Hub firewall','firewall',mk(FW),1,'Terminates every branch overlay on both circuits and NATs HQ to the internet.');
+ k.item('HQ core switch','switch',mk(CORE),1,'Layer-3 core: user and server VLANs, default route to the firewall.');
+ k.item('HQ server','server',mk(SRV),2,'The application and DNS the branches reach over the overlay.');
+ k.run('HQ-FW','HQ-CORE',inside.type,'10G fibre inside link, routed: the core points its default at the firewall and the firewall routes the HQ subnets back.');
+ k.run('HQ-FW wan1 / wan2','ISP-A / ISP-B',wanA.type,'Two carriers at the hub as well: a branch can lose either ISP and still reach HQ.');
+ for(const rk of k.b.racks)k.powerRack(rk.id);
+ k.finishPower();
+ k.opticItems();
+
+ dr.title='Branch with dual ISPs (SD-WAN pattern)';
+ dr.summary=`A hub and two branches. Each branch has two internet circuits and two IPsec overlays to HQ (${TUN_A.cidr} over ISP-A, ${TUN_B.cidr} over ISP-B). IP SLA watches the hub through the primary overlay; when it stops answering, the tracked route is withdrawn and traffic moves to the second overlay with no one touching anything. Internet traffic breaks out locally at each branch.`;
+ dr.topology='HQ firewall (2 circuits) + core + servers; two branches, each with 2 circuits and 2 IPsec VTIs to HQ';
+ dr.vlans=[{id:10,name:'HQ-USERS',subnet:HQ.cidr,gateway:HQ.gw,purpose:'HQ staff'},{id:20,name:'HQ-SERVERS',subnet:HQ_SRV.cidr,gateway:HQ_SRV.gw,purpose:'Applications and DNS the branches use'}];
+ dr.rationale.push(
+  'Two carriers, not two cables to one carrier: a branch survives a provider outage, not just a cut patch lead.',
+  'Each overlay is an IPsec VTI — a routed tunnel interface — so ordinary routing decides the path. No policy-based VPN selectors to keep in step as subnets change.',
+  'IP SLA pings the hub loopback through Tunnel1 every 5 seconds; the static route to HQ is tracked to that probe. When the probe fails the route disappears and the one through Tunnel2 (higher distance) takes over.',
+  'The MSS is clamped to 1360 on every tunnel. Without it, a full-size TCP segment plus ESP overhead exceeds the path MTU and large transfers hang while pings still work.',
+  'Internet traffic leaves at the branch (NAT on wan1) instead of going to HQ first: that is the point of SD-WAN, and it keeps SaaS traffic off the overlay.');
+ dr.config.push(
+  'Hub: two WAN interfaces with a default route each (the second at a higher distance), IPsec VTIs for every branch overlay, and routes to each branch subnet over the matching tunnel.',
+  'Branch: wan1/wan2 addresses and defaults; crypto proposals (IKEv2, AES-256, SHA-256, DH 14); Tunnel1 and Tunnel2 with tunnel addresses; `ip sla 1` icmp-echo to the hub loopback sourced from Tunnel1; `track 1 ip sla 1 reachability`; `ip route 10.40.0.0 255.255.0.0 Tunnel1 track 1` and the same route via Tunnel2 at distance 10.',
+  'Branch NAT overload on wan1 for local breakout; the overlay routes are matched before the default, so HQ traffic is never NATed.');
+ dr.warnings.push(
+  'Real SD-WAN chooses a member per application from live latency/jitter/loss measurements (FortiOS `config system sdwan`): that selection is not simulated. This lab fails over on reachability, which is the behaviour you can verify here.',
+  'Application steering (NBAR) is partial, and spoke-to-spoke tunnels (DMVPN/NHRP) are not simulated — branch-to-branch traffic goes through the hub.');
+ dr.scale={maxUsers:req.users,uplinkGbps:(req.internetMbps??1000)/1000,oversubscription:'2 circuits per site; either carries the site on its own'};
+ dr.probes.push({label:'HQ server answers on the hub loopback (the SLA target)',from:srv[0],to:'10.255.0.1',expect:'reach'});
+ return dr;
+}
+export const SDWAN_DEVICES=['ISP-A','ISP-B','HQ-FW','HQ-CORE','HQ-SRV-1','HQ-SRV-2','BR1-FW','BR1-SW','BR1-PC-1','BR2-RTR','BR2-SW','BR2-PC-1'] as const;
+void (null as unknown as CableType);

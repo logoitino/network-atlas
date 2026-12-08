@@ -7,6 +7,7 @@
    A device is "cord-managed" when its rack holds a PDU or any power cord reaches it: then a PSU without a cord to a
    PDU outlet is unpowered (hw.psus[].unfed), and with every PSU unfed the device is down (deviceOnline / carrier). */
 import {at,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
+import {portDisplayName} from './portNames.ts';
 import {CABLE_TYPES,type CableType} from './cabling.ts';
 import {panelSpec} from './panels.ts';
 import {powerProfile} from './power.ts';
@@ -84,12 +85,12 @@ export function serviceProblem(b:Board,a:Endpoint,z:Endpoint,type:CableType,igno
  const pa=servicePort(x,a.port),pz=servicePort(y,z.port);
  // Say why: a console or power cord aimed at a data port (or a port that is not a console / PSU / PDU socket).
  const why=(d:typeof x,port:string)=>{const svc=servicePorts(d!),con=svc.filter(p=>p.kind==='console').map(p=>p.label.split(' · ')[0]),pwr=svc.filter(p=>p.kind==='inlet'||p.kind==='outlet').map(p=>p.port);
-  if(type.startsWith('console'))return `${d!.name} ${port} is ${/^(Cu|Fo|Mgmt)/.test(port)?'a network data port':'not a console port'}: a ${CABLE_TYPES[type].label} plugs into the device's ${type==='console-usbc'?'USB-C console':'RJ-45 / USB console'} port${con.length?` (${con.join(', ')})`:''} and a terminal-server serial port or laptop USB — drag it to the Console jack.`;
-  return `${d!.name} ${port} is not a power socket: a ${CABLE_TYPES[type].label} runs from a PSU inlet to a rack PDU outlet${pwr.length?` (here: ${pwr.slice(0,4).join(', ')}${pwr.length>4?'…':''})`:''}.`;};
+  if(type.startsWith('console'))return `${d!.name} ${portDisplayName(d!,port)} is ${/^(Cu|Fo|Mgmt)/.test(port)?'a network data port':'not a console port'}: a ${CABLE_TYPES[type].label} plugs into the device's ${type==='console-usbc'?'USB-C console':'RJ-45 / USB console'} port${con.length?` (${con.join(', ')})`:''} and a terminal-server serial port or laptop USB — drag it to the Console jack.`;
+  return `${d!.name} ${portDisplayName(d!,port)} is not a power socket: a ${CABLE_TYPES[type].label} runs from a PSU inlet to a rack PDU outlet${pwr.length?` (here: ${pwr.slice(0,4).map(q=>portDisplayName(d!,q)).join(', ')}${pwr.length>4?'…':''})`:''}.`;};
  if(!pa)return why(x,a.port);if(!pz)return why(y,z.port);
- for(const e of [a,z])if(serviceCables(b).some(c=>c.id!==ignore&&((c.a.device===e.device&&c.a.port===e.port)||(c.b.device===e.device&&c.b.port===e.port))))return `${at(b,e.device)!.name} ${e.port} already has a cord.`;
+ for(const e of [a,z])if(serviceCables(b).some(c=>c.id!==ignore&&((c.a.device===e.device&&c.a.port===e.port)||(c.b.device===e.device&&c.b.port===e.port))))return `${at(b,e.device)!.name} ${portDisplayName(at(b,e.device)!,e.port)} already has a cord.`;
  const fits=(p:ServicePort,q:ServicePort)=>m[0].includes(p.conn)&&m[1].includes(q.conn);
- if(!fits(pa,pz)&&!fits(pz,pa)){const want=`${m[0].join('/')} ↔ ${m[1].join('/')}`;return `${CABLE_TYPES[type].label} mates ${want}; ${x.name} ${a.port} is ${pa.conn} and ${y.name} ${z.port} is ${pz.conn}.`;}
+ if(!fits(pa,pz)&&!fits(pz,pa)){const want=`${m[0].join('/')} ↔ ${m[1].join('/')}`;return `${CABLE_TYPES[type].label} mates ${want}; ${x.name} ${portDisplayName(x,a.port)} is ${pa.conn} and ${y.name} ${portDisplayName(y,z.port)} is ${pz.conn}.`;}
  if(type==='console-rollover'){const tsOrLaptop=(d:Device,p:ServicePort)=>p.kind==='serial'||p.kind==='usb'||d.kind==='workstation';if(!tsOrLaptop(x,pa)&&!tsOrLaptop(y,pz))return 'A console cable runs from the device console to a terminal-server serial port or a laptop (USB-serial adapter).';}
  return '';
 }

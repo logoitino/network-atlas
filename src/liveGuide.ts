@@ -1,4 +1,5 @@
 import {hasFacilityPanel} from './dc/devicePower.ts';
+import {portDisplayName,portTitle} from './portNames.ts';
 import {hasMgmtPort} from './panels.ts';
 import {psuFeeds,plugService,servicePort,serviceTypesFor,isServicePort,serviceCables as svcCables,isPdu,pduFeed} from './service.ts';
 import {deviceUnits,at,portMedium,cableLabel,cableTypeProblem,cableTypesForPair,carrier,CABLE_TYPES,medium,path,ports,type Board,type Cable,type CableType,type Device,type Endpoint,type PortProfile} from './board.ts';
@@ -128,8 +129,8 @@ export type Accept={ok:boolean;reason:string;optic?:OpticKind;choices?:OpticKind
 const busyService=(b:Board,e:Endpoint)=>svcCables(b).some(c=>(c.a.device===e.device&&c.a.port===e.port)||(c.b.device===e.device&&c.b.port===e.port));
 export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
  const d=at(b,e.device);
- if(d&&isServiceCable(type)&&servicePort(d,e.port))return serviceTypesFor(d,e.port).includes(type)?(busyService(b,e)?{ok:false,reason:`${d.name} ${e.port} already has a cord.`}:{ok:true,reason:''}):{ok:false,reason:`${CABLE_TYPES[type].label} does not fit ${d.name} ${servicePort(d,e.port)!.label}.`};
- if(!d||!(ports(d).includes(e.port)||(e.port==='Mgmt0'&&hasMgmtPort(d))))return {ok:false,reason:isServicePort(e.port)?`${e.port} is not a service port of this device.`:'Unknown port.'};
+ if(d&&isServiceCable(type)&&servicePort(d,e.port))return serviceTypesFor(d,e.port).includes(type)?(busyService(b,e)?{ok:false,reason:`${portTitle(d,e.port)} already has a cord.`}:{ok:true,reason:''}):{ok:false,reason:`${CABLE_TYPES[type].label} does not fit ${d.name} ${servicePort(d,e.port)!.label}.`};
+ if(!d||!(ports(d).includes(e.port)||(e.port==='Mgmt0'&&hasMgmtPort(d))))return {ok:false,reason:isServicePort(e.port)?`${d?portDisplayName(d,e.port):e.port} is not a service socket of this device.`:'Unknown port.'};
  const name=`${d.name} ${realPortName(d,e.port)}`;
  const p=physicalPortForSlot(d,e.port),conn=p?.connector,cls0=cageClass(d,e.port),bo=BREAKOUT[type];
  // Breakout: a head port takes one cable per leg; a leg port takes one cable.
@@ -144,7 +145,7 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
  }
  if(cableAt(b,e))return {ok:false,reason:`${name} already has a cable.`};
  if(isServiceCable(type)){const sp=servicePort(d,e.port);if(sp&&serviceTypesFor(d,e.port).includes(type))return busyService(b,e)?{ok:false,reason:`${name} already has a cord.`}:{ok:true,reason:''};
-  return {ok:false,reason:`${CABLE_TYPES[type].label} is a ${type.startsWith('pwr-')?'power cord: it plugs a PSU inlet (Pwr n) into a rack PDU outlet':'console cable: it runs from a console jack (Con1/Con2) to a terminal-server serial port or a laptop USB'}. Use the device's Anatomy panel (console port / PSU inlet) to patch it.`};}
+  return {ok:false,reason:`${CABLE_TYPES[type].label} is a ${type.startsWith('pwr-')?'power cord: it plugs a PSU inlet (Pwr n) into a rack PDU outlet':'console cable: it runs from the device console jack (RJ-45 or USB console) to a terminal-server serial port or a laptop USB'}. Use the device's Anatomy panel (console port / PSU inlet) to patch it.`};}
  if(type==='os2-sc-apc'){
   if(conn==='PON')return {ok:true,reason:''};
   if(conn==='SFP'||conn==='SFP+'||conn==='SFP28'){const cur=portOptic(d,e.port);return {ok:true,reason:'',optic:cur==='GPON-OLT'||cur==='GPON-ONT'?undefined:'GPON-OLT',choices:['GPON-OLT','GPON-ONT']};}

@@ -7,6 +7,8 @@ export type Reference=keyof typeof references;
 export function isReference(v:unknown):v is Reference{return typeof v==='string'&&Object.hasOwn(references,v);}
 
 import {panelSpec,usesPanelPorts,mgmtCliName} from './panels.ts';
+import {faceLabel,genericPortName} from './portNames.ts';
+import type {Device} from './board.ts';
 export type ApplianceKind='switch'|'router'|'server'|'patch'|'workstation'|'firewall'|'ap'|'phone'|'power';
 export type ApplianceModel='c9300-48p'|'c9200l-24p-4x'|'c9500-48y4c'|'ex4300-48p'|'cx6300m-48p'|'c8300-2n2s-4t2x'|'mx204'|'r760'|'r660'|'dl380-g11'|'fpr-1140'|'pa-3220'|'fortigate-100f'|'cch-01u'|'precision-5680'|'optiplex-7010t'|'cw9166i'|'ap-635'|'cp-8841'
  |'arista-7060x6-64pe'|'arista-7050dx4-32s'|'arista-7050cx4-24d8'|'arista-7280cr3a-32d4'|'arista-7804r4'|'arista-720xp-48zc2'|'arista-722xpm-48zy8'|'arista-710p-16p'|'nexus-9508'|'udm-pro-max'|'ucg-ultra'|'ucg-max'|'udr7'|'ux7'|'usw-pro-max-24-poe'|'usw-pro-max-48-poe'|'usw-enterprise-24-poe'|'usw-pro-aggregation'|'usw-flex-25g-8-poe'|'usw-lite-8-poe'|'usw-lite-16-poe'|'u7-pro'|'u7-pro-max'|'u7-pro-wall'|'u7-outdoor'|'unvr'|'unvr-pro'|'g5-bullet'|'g5-dome'
@@ -98,40 +100,39 @@ export function deviceModelLabel(d:{kind:ApplianceKind;reference?:Reference;mode
 const LEGACY_SLOTS=new Set(['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']);
 export function realPortName(d:{kind:ApplianceKind;reference?:Reference;modelKey?:ApplianceModel},port:string):string{
  if(port==='Mgmt0'&&(d.kind==='switch'||d.kind==='router'||d.kind==='firewall'))return mgmtCliName(d);
- if(usesPanelPorts(d)||d.kind==='switch'||d.kind==='router'||d.kind==='firewall'){
-  // The faceplate label is the source of truth so map, inspector, tooltips and CLI all agree.
-  const j=panelSpec(d).jacks.find(x=>x.slot===port);if(j)return j.label.replace(/^Gi(?=\d)/,'GigabitEthernet').replace(/^Te(?=\d)/,'TenGigabitEthernet');
- }
- if(!LEGACY_SLOTS.has(port)){const j=panelSpec(d).jacks.find(x=>x.slot===port);if(j)return j.label;}
+ // v38: the faceplate label (front/rear jack or service socket) is the one source for every kind — map, inspector, tooltips and
+ // CLI agree (src/portNames.ts). The legacy per-kind maps below only apply when a model has no jack for the slot.
+ {const f=faceLabel(d as Device,port);if(f)return d.kind==='switch'||d.kind==='router'||d.kind==='firewall'?f.replace(/^Gi(?=\d)/,'GigabitEthernet').replace(/^Te(?=\d)/,'TenGigabitEthernet'):f;}
+ void usesPanelPorts;void LEGACY_SLOTS;
  if(d.kind==='switch'){
-  if(d.modelKey==='c9300-48p')return port.startsWith('Cu')?`GigabitEthernet1/0/${Number(port.slice(2))}`:port==='Fo1'?'SFP+ uplink cage 1 · C9300-NM-8X1':port==='Fo2'?'SFP+ uplink cage 2 · C9300-NM-8X1':port;
+  if(d.modelKey==='c9300-48p')return port.startsWith('Cu')?`GigabitEthernet1/0/${Number(port.slice(2))}`:port==='Fo1'?'SFP+ uplink cage 1 · C9300-NM-8X1':port==='Fo2'?'SFP+ uplink cage 2 · C9300-NM-8X1':genericPortName(port);
   if(d.reference==='qfx5120-48y'){
-   const maps:Record<string,string>={Cu1:'SFP28 front-panel port 1',Cu2:'SFP28 front-panel port 2',Cu3:'SFP28 front-panel port 3',Cu4:'SFP28 front-panel port 4',Fo1:'QSFP28 uplink cage 1',Fo2:'QSFP28 uplink cage 2'};return maps[port]??port;
+   const maps:Record<string,string>={Cu1:'SFP28 front-panel port 1',Cu2:'SFP28 front-panel port 2',Cu3:'SFP28 front-panel port 3',Cu4:'SFP28 front-panel port 4',Fo1:'QSFP28 uplink cage 1',Fo2:'QSFP28 uplink cage 2'};return maps[port]??genericPortName(port);
   }
   if(d.reference==='cx-8325-jl625a'){
-   const maps:Record<string,string>={Cu1:'SFP28 front-panel port 1',Cu2:'SFP28 front-panel port 2',Cu3:'SFP28 front-panel port 3',Cu4:'SFP28 front-panel port 4',Fo1:'QSFP28 uplink cage 1',Fo2:'QSFP28 uplink cage 2'};return maps[port]??port;
+   const maps:Record<string,string>={Cu1:'SFP28 front-panel port 1',Cu2:'SFP28 front-panel port 2',Cu3:'SFP28 front-panel port 3',Cu4:'SFP28 front-panel port 4',Fo1:'QSFP28 uplink cage 1',Fo2:'QSFP28 uplink cage 2'};return maps[port]??genericPortName(port);
   }
   if(d.reference==='nexus-93180yc-fx3'){
-   const maps:Record<string,string>={Cu1:'SFP28 front-panel port 1',Cu2:'SFP28 front-panel port 2',Cu3:'SFP28 front-panel port 3',Cu4:'SFP28 front-panel port 4',Fo1:'QSFP28 uplink cage 1 (front-panel port 49)',Fo2:'QSFP28 uplink cage 2 (front-panel port 50)'};return maps[port]??port;
+   const maps:Record<string,string>={Cu1:'SFP28 front-panel port 1',Cu2:'SFP28 front-panel port 2',Cu3:'SFP28 front-panel port 3',Cu4:'SFP28 front-panel port 4',Fo1:'QSFP28 uplink cage 1 (front-panel port 49)',Fo2:'QSFP28 uplink cage 2 (front-panel port 50)'};return maps[port]??genericPortName(port);
   }
   const map:Record<string,string>={Cu1:'GigabitEthernet1/0/1',Cu2:'GigabitEthernet1/0/2',Cu3:'GigabitEthernet1/0/3',Cu4:'GigabitEthernet1/0/4',Fo1:'TenGigabitEthernet1/1/1',Fo2:'TenGigabitEthernet1/1/2'};
-  return map[port]??port;
+  return map[port]??genericPortName(port);
  }
  if(d.kind==='router'){
   const map:Record<string,string>=d.modelKey==='c8300-2n2s-4t2x'?{Cu1:'GigabitEthernet0/0/0',Cu2:'GigabitEthernet0/0/1',Fo1:'TenGigabitEthernet0/0/4',Fo2:'TenGigabitEthernet0/0/5'}:{Cu1:'GigabitEthernet0/0/0',Cu2:'GigabitEthernet0/0/1',Fo1:'TenGigabitEthernet0/0/4',Fo2:'TenGigabitEthernet0/0/5'};
-  return map[port]??port;
+  return map[port]??genericPortName(port);
  }
  if(d.kind==='server'){
   const map:Record<string,string>={Cu1:'eno1',Cu2:'eno2',Fo1:'ens1f0'};
-  return map[port]??port;
+  return map[port]??genericPortName(port);
  }
  if(d.kind==='firewall'){
   const map:Record<string,string>={Cu1:'Ethernet1/1',Cu2:'Ethernet1/2',Fo1:'Ethernet1/9'};
-  return map[port]??port;
+  return map[port]??genericPortName(port);
  }
  if(d.kind==='patch'){
   // Panel adapters are numbered 01–24; Fo1/Fo2 are the first through-run pair.
-  const n=Number(port.slice(2));return Number.isInteger(n)&&n>0?`LC ${String(n).padStart(2,'0')}`:port;
+  const n=Number(port.slice(2));return Number.isInteger(n)&&n>0?`LC ${String(n).padStart(2,'0')}`:genericPortName(port);
  }
  return port==='Cu1'?'eth0':port;
 }

@@ -398,7 +398,7 @@ function baseSpec(d:D):PanelSpec{
   }
   case 'optiplex-7010t':
    return {w:96,h:190,u:0,shape:'tower',body:'#2c3135',bezel:'#4a5257',ink:'#e9eef0',brand:'Dell',model:'OptiPlex 7010 Tower · rear',view:'Rear I/O',jacks:[
-    {x:-12,y:-28,w:12,h:10,type:'rj45',conn:'RJ45',label:'Integrated RJ-45 Ethernet',slot:'Cu1'},
+    {x:-12,y:-28,w:12,h:10,type:'rj45',conn:'RJ45',label:'NIC1 · Integrated RJ-45 Ethernet',slot:'Cu1'},
     {x:-30,y:-48,w:9,h:5,type:'usb',conn:'USB',label:'USB 3.2 Gen 1 (1)'},{x:-18,y:-48,w:9,h:5,type:'usb',conn:'USB',label:'USB 3.2 Gen 1 (2)'},{x:4,y:-48,w:16,h:7,type:'blank',conn:'USB',label:'DisplayPort'},
    ],extras:[{kind:'psu',x:-38,y:-88,w:76,h:30,fill:'#8d969c',text:'PSU'},{kind:'module',x:-38,y:0,w:76,h:70,fill:'#22272b',text:'Expansion slots'},{kind:'led',x:30,y:-48,w:4,h:4,fill:'#3fd27c'}]};
   case 'cw9166i':
@@ -406,7 +406,7 @@ function baseSpec(d:D):PanelSpec{
   case 'ap-635':
    return {w:150,h:150,u:0,shape:'disk',body:'#f4f6f7',bezel:'#c8d0d4',ink:'#1f2a2f',brand:'HPE Aruba',model:'AP-635',view:'Ceiling AP',jacks:[{x:-6,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'eth0 · E0 Ethernet 2.5 GbE (802.3bt PoE in)',slot:'Cu1'},{x:8,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'eth1 · E1 Ethernet 2.5 GbE (PoE/data failover)',slot:'Cu2'},{x:-30,y:63,w:9,h:6,type:'usb',conn:'USB',label:'Console (USB, service)'},{x:24,y:63,w:10,h:6,type:'blank',conn:'management',label:'DC power input (optional; PoE normally)'}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#3fd27c'}],note:'802.3bt Class 5 PD (runs restricted on 802.3at). E1 is the second 2.5 GbE port for hitless PoE/data failover. Wi-Fi radios are not simulated.'};
   case 'cp-8841':
-   return {w:160,h:120,u:0,shape:'phone',body:'#2b2f33',bezel:'#4b5156',ink:'#e9eef0',brand:'Cisco',model:'IP Phone 8841',view:'Desk phone',jacks:[{x:58,y:20,w:11,h:9,type:'rj45',conn:'RJ45',label:'SW network port (PoE)',slot:'Cu1'},{x:58,y:34,w:11,h:9,type:'rj45',conn:'RJ45',label:'PC port (passthrough)',slot:'Cu2'},{x:58,y:6,w:9,h:6,type:'blank',conn:'management',label:'Power cube input (optional; PoE normally)'}],extras:[{kind:'led',x:62,y:-50,w:5,h:3,fill:'#e0473a'}],note:'PoE power is assumed on; voice VLAN is taught as an access VLAN.'};
+   return {w:160,h:120,u:0,shape:'phone',body:'#2b2f33',bezel:'#4b5156',ink:'#e9eef0',brand:'Cisco',model:'IP Phone 8841',view:'Desk phone',jacks:[{x:58,y:20,w:11,h:9,type:'rj45',conn:'RJ45',label:'SW · network port (PoE)',slot:'Cu1'},{x:58,y:34,w:11,h:9,type:'rj45',conn:'RJ45',label:'PC · passthrough port',slot:'Cu2'},{x:58,y:6,w:9,h:6,type:'blank',conn:'management',label:'Power cube input (optional; PoE normally)'}],extras:[{kind:'led',x:62,y:-50,w:5,h:3,fill:'#e0473a'}],note:'PoE power is assumed on; voice VLAN is taught as an access VLAN.'};
  }
  if(d.kind==='switch'){
   // Catalyst C9300-48P: 48 × 1G RJ-45 in four blocks of 12 (odd top, even bottom) + C9300-NM-8X module.
@@ -451,7 +451,7 @@ function baseSpec(d:D):PanelSpec{
   return rack({u:1,body:'#1c1f22',bezel:'#3b4045',ink:'#e9eef0',brand:'Corning',model:'CCH-01U · 24 LC',view:'Front',jacks,extras:[]});
  }
  // Precision 5680 laptop (no RJ-45 on the chassis) with the simulated USB-C Ethernet adapter.
- return {w:170,h:104,u:0,shape:'laptop',body:'#c7cdd2',bezel:'#9aa3aa',ink:'#1f2a2f',brand:'Dell',model:'Precision 5680 · 16-inch laptop',view:'Laptop',jacks:[{x:72,y:36,w:11,h:9,type:'rj45',conn:'RJ45',label:'USB-C Ethernet adapter (simulated)',slot:'Cu1',simulated:true},{x:-84,y:36,w:9,h:6,type:'usb',conn:'USB',label:'USB-C power (Thunderbolt 4)'}],extras:[{kind:'screen',x:-62,y:-50,w:124,h:76},{kind:'led',x:-60,y:34,w:3,h:3,fill:'#f4f6f7'}]};
+ return {w:170,h:104,u:0,shape:'laptop',body:'#c7cdd2',bezel:'#9aa3aa',ink:'#1f2a2f',brand:'Dell',model:'Precision 5680 · 16-inch laptop',view:'Laptop',jacks:[{x:72,y:36,w:11,h:9,type:'rj45',conn:'RJ45',label:'NIC1 · USB-C Ethernet adapter (simulated)',slot:'Cu1',simulated:true},{x:-84,y:36,w:9,h:6,type:'usb',conn:'USB',label:'USB-C power (Thunderbolt 4)'}],extras:[{kind:'screen',x:-62,y:-50,w:124,h:76},{kind:'led',x:-60,y:34,w:3,h:3,fill:'#f4f6f7'}]};
 }
 
 /* Full port maps: every faceplate data jack is a simulator slot. Jacks that already carried a slot keep it
@@ -673,7 +673,7 @@ function newSpec(m:string|undefined):PanelSpec|undefined{
   case 'archer-ax55':{
    const lan=Array.from({length:4},(_,i):Jack=>({x:-40+i*16,y:-6,w:12,h:10,type:'rj45',conn:'RJ45',label:`LAN ${i+1} (1 GbE)`}));
    return desk({w:260,h:40,body:'#1d2024',bezel:'#3a3f44',ink:'#e9eef0',brand:'TP-Link',model:'Archer AX55 · Wi-Fi 6 AX3000 router',view:'Ports (back of unit)',
-    jacks:[{x:-118,y:-5,w:9,h:8,type:'blank',conn:'management',label:'DC power input (12 V adapter)'},{x:-80,y:-4,w:10,h:6,type:'usb',conn:'USB',label:'USB 3.0 (storage / media sharing)'},{x:-62,y:-6,w:12,h:10,type:'rj45',conn:'RJ45',label:'Internet (WAN, 1 GbE)'},...lan],
+    jacks:[{x:-118,y:-5,w:9,h:8,type:'blank',conn:'management',label:'DC power input (12 V adapter)'},{x:-80,y:-4,w:10,h:6,type:'usb',conn:'USB',label:'USB 3.0 (storage / media sharing)'},{x:-62,y:-6,w:12,h:10,type:'rj45',conn:'RJ45',label:'WAN · Internet (1 GbE)'},...lan],
     extras:[{kind:'button',x:-102,y:-3,w:5,h:5,fill:'#c9d1d6',label:'POWER'},{kind:'button',x:32,y:-2,w:4,h:4,fill:'#c9d1d6',label:'RESET'},{kind:'button',x:44,y:-3,w:6,h:5,fill:'#c9d1d6',label:'WPS'},...ledRow(70,-1,3,16)],
     fans:0,note:'Desktop router: Wi-Fi radios are not simulated. Ports, speeds and buttons follow the TP-Link datasheet; LEDs are on the top of the real unit.'});
   }
@@ -695,7 +695,7 @@ function newSpec(m:string|undefined):PanelSpec|undefined{
     extras:[{kind:'screen',x:-156,y:-8,w:24,h:16},{kind:'led',x:-164,y:-2,w:3,h:3,fill:'#3b82f6'}],legend:['STATUS'],fans:2,note:'16 × PoE+ and 8 × PoE++ GbE, 2 × 10G SFP+, 400 W PoE budget (Ubiquiti datasheet). Status LED position approximated.'});
   }
   case 'u6-pro':
-   return {w:150,h:150,u:0,shape:'disk',body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:'UniFi U6 Pro · Wi-Fi 6 AP',view:'Ceiling AP',jacks:[{x:-6,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'Ethernet 1 GbE (802.3at PoE+ in)'}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#3b82f6'}],note:'PoE-powered only (802.3at, 13 W max). Wi-Fi radios are not simulated.'};
+   return {w:150,h:150,u:0,shape:'disk',body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:'UniFi U6 Pro · Wi-Fi 6 AP',view:'Ceiling AP',jacks:[{x:-6,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'PoE In · Ethernet 1 GbE (802.3at PoE+ in)'}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#3b82f6'}],note:'PoE-powered only (802.3at, 13 W max). Wi-Fi radios are not simulated.'};
   case 'c9300x-48hx':{
    const rj=field(48,{x0:-126,y0:-9,pitch:8.9,rowGap:10.5,block:6,blockGap:3.6,w:7.8,h:7.4,type:'rj45',conn:'RJ45',name:n=>`TenGigabitEthernet1/0/${n}`,slot:()=>undefined});
    const nm=cages(8,{x0:119,y0:-9,pitch:10.5,rowGap:10.5,w:9,h:6.4,type:'sfp',conn:'SFP28',name:i=>`TwentyFiveGigE1/1/${i}`,slot:()=>undefined});
@@ -769,7 +769,7 @@ const C9300_FRONT_USB:Jack[]=[{x:-135,y:-12,w:6,h:3.5,type:'usb',conn:'USB',labe
 function c9300Rear(family:string,psuPid:string,fanPid:string):{rearJacks:Jack[];rearExtras:Extra[];rearFull:true;rearNote:string}{
  return {rearFull:true,
   rearJacks:[{x:-152,y:-13,w:8,h:5,type:'usb',conn:'USB',label:'USB 3.0 (SSD storage)'},{x:-153,y:0,w:10,h:8,type:'rj45',conn:'management',label:'GigabitEthernet0/0 · MGMT (RJ-45 10/100/1000)'},
-   {x:-137,y:-14,w:12,h:9,type:'qsfp',conn:'STACK',label:`Stack 1 · ${family}`,slot:'Sk1'},{x:-137,y:3,w:12,h:9,type:'qsfp',conn:'STACK',label:`Stack 2 · ${family}`,slot:'Sk2'},
+   {x:-137,y:-14,w:12,h:9,type:'qsfp',conn:'STACK',label:`StackPort1 · ${family}`,slot:'Sk1'},{x:-137,y:3,w:12,h:9,type:'qsfp',conn:'STACK',label:`StackPort2 · ${family}`,slot:'Sk2'},
    {x:4,y:2,w:10,h:8,type:'rj45',conn:'management',label:'Console · RS-232 (RJ-45)'}],
   rearExtras:[{kind:'psu',x:-120,y:-19,w:58,h:31,fill:'#8d969c',text:'PSU 1',label:`PSU 1 · ${psuPid}`},{kind:'psu',x:-58,y:-19,w:58,h:31,fill:'#8d969c',text:'PSU 2',label:`PSU 2 · ${psuPid}`},
    {kind:'led',x:2,y:-12,w:3,h:3,fill:'#4f8cff',label:'BEACON'},
@@ -778,7 +778,7 @@ function c9300Rear(family:string,psuPid:string,fanPid:string):{rearJacks:Jack[];
    {kind:'ground',x:144,y:-4,w:7,h:7,fill:'#b87333',text:'⏚'},{kind:'text',x:-56,y:14,w:54,h:7,text:'⊙ AIR F→B',label:'Airflow: exhaust at the rear (front-to-back)'}],
   rearNote:`Rear (Cisco C9300 HIG): USB 3.0 SSD port, MGMT, StackWise ports, two ${psuPid} PSUs, BEACON, RJ-45 console, three ${fanPid} fan modules, StackPower connectors, ground lug.`};
 }
-const stackRear=(family:string):Jack[]=>[{x:16,y:-10,w:10,h:8,type:'qsfp',conn:'STACK',label:`Stack 1 · ${family}`,slot:'Sk1'},{x:31,y:-10,w:10,h:8,type:'qsfp',conn:'STACK',label:`Stack 2 · ${family}`,slot:'Sk2'}];
+const stackRear=(family:string):Jack[]=>[{x:16,y:-10,w:10,h:8,type:'qsfp',conn:'STACK',label:`StackPort1 · ${family}`,slot:'Sk1'},{x:31,y:-10,w:10,h:8,type:'qsfp',conn:'STACK',label:`StackPort2 · ${family}`,slot:'Sk2'}];
 function newSpec2(m:string|undefined):PanelSpec|undefined{
  switch(m){
   case 'c9200-48p':{
@@ -797,7 +797,7 @@ function newSpec2(m:string|undefined):PanelSpec|undefined{
   case 'mx68':{
    const lan=Array.from({length:10},(_,i):Jack=>({x:-60+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${i+3} (LAN, 1 GbE${i>=8?', PoE+':''})`}));
    return desk({w:280,h:40,body:'#f1f3f4',bezel:'#c9d0d4',ink:'#1f2a2f',brand:'Cisco Meraki',model:'MX68 · cloud-managed security appliance',view:'Ports (back of unit)',
-    jacks:[{x:-130,y:-5,w:9,h:8,type:'blank',conn:'management',label:'DC power input (external adapter)'},{x:-112,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Internet 1 (WAN, 1 GbE)'},{x:-96,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Internet 2 (WAN, 1 GbE)'},{x:-80,y:-4,w:9,h:6,type:'usb',conn:'USB',label:'USB 2.0 (3G/4G modem)'},...lan],
+    jacks:[{x:-130,y:-5,w:9,h:8,type:'blank',conn:'management',label:'DC power input (external adapter)'},{x:-112,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'WAN 1 · Internet 1 (1 GbE)'},{x:-96,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'WAN 2 · Internet 2 (1 GbE)'},{x:-80,y:-4,w:9,h:6,type:'usb',conn:'USB',label:'USB 2.0 (3G/4G modem)'},...lan],
     extras:[{kind:'button',x:76,y:-2,w:4,h:4,fill:'#c9d1d6',label:'RESET'},{kind:'led',x:96,y:-1,w:4,h:4,fill:'#f4f6f7'}],legend:['STATUS'],fans:0,
     note:'2 × GbE WAN, 10 × GbE LAN (ports 11–12 PoE+), USB for a cellular modem (Meraki datasheet). Cloud-managed from the Meraki Dashboard: no local CLI.'});
   }
@@ -1283,9 +1283,9 @@ function v30Spec(m:string|undefined):PanelSpec|undefined{
     extras:[{kind:'led',x:-112,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'16 × GbE, ports 1–8 PoE+ (45 W budget), fanless (Ubiquiti).'});
   // ── UniFi Wi-Fi 7 APs ──
   case 'u7-pro':case 'u7-pro-max':
-   return {w:150,h:150,u:0,shape:'disk',body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:m==='u7-pro'?'UniFi U7 Pro · Wi-Fi 7 (6 GHz)':'UniFi U7 Pro Max · Wi-Fi 7 (6 GHz)',view:'Ceiling AP',jacks:[{x:-6,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'Ethernet 2.5 GbE (802.3at PoE+ in)',rate:2.5}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#3b82f6'}],note:m==='u7-pro'?'Tri-band Wi-Fi 7 (2.4/5/6 GHz), 2.5 GbE PoE+ uplink, ~21 W (Ubiquiti).':'Tri-band Wi-Fi 7 with spectral scanning radio, 2.5 GbE PoE+ uplink, 25 W max (Ubiquiti tech specs). Radios not simulated.'};
+   return {w:150,h:150,u:0,shape:'disk',body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:m==='u7-pro'?'UniFi U7 Pro · Wi-Fi 7 (6 GHz)':'UniFi U7 Pro Max · Wi-Fi 7 (6 GHz)',view:'Ceiling AP',jacks:[{x:-6,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'PoE In · Ethernet 2.5 GbE (802.3at PoE+ in)',rate:2.5}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#3b82f6'}],note:m==='u7-pro'?'Tri-band Wi-Fi 7 (2.4/5/6 GHz), 2.5 GbE PoE+ uplink, ~21 W (Ubiquiti).':'Tri-band Wi-Fi 7 with spectral scanning radio, 2.5 GbE PoE+ uplink, 25 W max (Ubiquiti tech specs). Radios not simulated.'};
   case 'u7-pro-wall':
-   return {w:110,h:170,u:0,shape:'ap',body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:'UniFi U7 Pro Wall · Wi-Fi 7',view:'Wall AP',jacks:[{x:-6,y:70,w:12,h:9,type:'rj45',conn:'RJ45',label:'Ethernet 2.5 GbE (802.3at PoE+ in)',rate:2.5}],extras:[{kind:'led',x:-3,y:-60,w:6,h:6,fill:'#3b82f6'}],note:'Wall-mount tri-band Wi-Fi 7, 2.5 GbE PoE+, 22 W max (Ubiquiti tech specs).'};
+   return {w:110,h:170,u:0,shape:'ap',body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:'UniFi U7 Pro Wall · Wi-Fi 7',view:'Wall AP',jacks:[{x:-6,y:70,w:12,h:9,type:'rj45',conn:'RJ45',label:'PoE In · Ethernet 2.5 GbE (802.3at PoE+ in)',rate:2.5}],extras:[{kind:'led',x:-3,y:-60,w:6,h:6,fill:'#3b82f6'}],note:'Wall-mount tri-band Wi-Fi 7, 2.5 GbE PoE+, 22 W max (Ubiquiti tech specs).'};
   case 'u7-outdoor':
    return {w:110,h:180,u:0,shape:'ap',body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:'UniFi U7 Outdoor · Wi-Fi 7 (IPX6)',view:'Outdoor AP',jacks:[{x:-6,y:76,w:12,h:9,type:'rj45',conn:'RJ45',label:'Ethernet 2.5 GbE (802.3at PoE+ in, weatherproof gland)',rate:2.5}],extras:[{kind:'led',x:-3,y:-64,w:6,h:6,fill:'#3b82f6'}],note:'Dual-band (2.4/5 GHz) Wi-Fi 7 with a directional internal and two external omni antennas, IPX6, 2.5 GbE PoE+, 19 W max (Ubiquiti tech specs).'};
   // ── UniFi Protect ──
@@ -1296,9 +1296,9 @@ function v30Spec(m:string|undefined):PanelSpec|undefined{
    return rack({u:2,...UBQ,model:'UNVR-Pro',view:'Front',jacks:[{x:-120,y:24,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'Port 1 (GbE)'},{x:-106,y:24,w:10,h:6.6,type:'sfp',conn:'SFP+',label:'Port 2 (10G SFP+)'}],extras:[{kind:'module',x:-150,y:-30,w:34,h:24,fill:'#0f1b24',text:'',label:'Touchscreen (status display)'},{kind:'led',x:-158,y:-20,w:3,h:3,fill:'#3b82f6'},...hdd(7,-90,-32,32,52)],legend:['STATUS'],fans:2,
     note:'2U, 7 × 3.5"/2.5" HDD bays, GbE + 10G SFP+, up to 60 cameras (Ubiquiti / retailer specs).'});
   case 'g5-bullet':
-   return desk({w:130,h:48,body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:'UniFi Protect G5 Bullet (2K)',view:'Camera',jacks:[{x:40,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Ethernet GbE (802.3af PoE in)'}],extras:[{kind:'module',x:-60,y:-16,w:30,h:32,fill:'#20262b',text:'',label:'Lens + IR LEDs (10 m night vision)'},{kind:'led',x:-20,y:-12,w:3,h:3,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'2K bullet camera, IR to 10 m, 802.3af PoE (Ubiquiti).'});
+   return desk({w:130,h:48,body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:'UniFi Protect G5 Bullet (2K)',view:'Camera',jacks:[{x:40,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'PoE In · Ethernet GbE (802.3af PoE in)'}],extras:[{kind:'module',x:-60,y:-16,w:30,h:32,fill:'#20262b',text:'',label:'Lens + IR LEDs (10 m night vision)'},{kind:'led',x:-20,y:-12,w:3,h:3,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'2K bullet camera, IR to 10 m, 802.3af PoE (Ubiquiti).'});
   case 'g5-dome':
-   return {w:120,h:120,u:0,shape:'disk',body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:'UniFi Protect G5 Dome',view:'Camera',jacks:[{x:-6,y:48,w:12,h:9,type:'rj45',conn:'RJ45',label:'Ethernet GbE (802.3af PoE in)'}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#20262b'}],note:'2K dome camera, 802.3af PoE (Ubiquiti).'};
+   return {w:120,h:120,u:0,shape:'disk',body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:'UniFi Protect G5 Dome',view:'Camera',jacks:[{x:-6,y:48,w:12,h:9,type:'rj45',conn:'RJ45',label:'PoE In · Ethernet GbE (802.3af PoE in)'}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#20262b'}],note:'2K dome camera, 802.3af PoE (Ubiquiti).'};
   case 'nexus-9508':return n9508Spec();
   case 'arista-7804r4':return r4Spec();
   // ── service plane: rack PDUs and a console (terminal) server ──

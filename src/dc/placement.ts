@@ -5,7 +5,8 @@
    Units: metres. 3D convention (RackScene): x → right, z → toward the viewer, front of a rack faces +z at yaw 0. */
 import {rackRow,type Board} from '../board.ts';
 import {CABINETS} from './catalog.ts';
-import {allSlots,dcSite,readDc,routeSlots,slotOfRack,virtualModel,TRAY_HEIGHT_M,type DcModel,type PlacedSlot} from './model.ts';
+import {allSlots,crahRect as crahRectOf,dcSite,readDc,routeSlots,rowRect as rowRectOf,slotOfRack,virtualModel,TRAY_HEIGHT_M,type DcModel,type PlacedSlot} from './model.ts';
+import {spaces as spacesOf,zoneRole as zoneRoleOf} from './structured.ts';
 
 export type RackPlace={rackId:string;/** floor-plan code, e.g. "B01" */code:string;/** "B01 · Compute rack 01" (code alone when the board name is just the code) */label:string;
  row:string;hall:string;/** order in the elevation: by hall, row, position */order:number;
@@ -54,4 +55,35 @@ export function overheadRoute(board:Board,rackA:string,rackB:string,lane=0):{poi
 export function elevationRoute(a:{x:number;y:number;side:-1|1},b:{x:number;y:number;side:-1|1},bandY:number,lane=0,manager=12):[number,number][]{
  const ya=bandY-lane*3,ax=a.x+a.side*manager,bx=b.x+b.side*manager;
  return [[a.x,a.y],[ax,a.y],[ax,ya],[bx,ya],[bx,b.y],[b.x,b.y]];
+}
+
+// ───────────────────────────── v38: "Show me" focus targets for the floor plan
+/** What a guide step wants the floor plan to show. `role` picks site spaces by TIA role (ER, MMR, MDA, ELEC, MECH…);
+    `id` picks one element (zone, hall, row id or name, rack id, slot id, tray, CRAH/CDU/floor-PDU id, entrance id). */
+export type DcFocus={kind:'zone'|'space'|'hall'|'row'|'rack'|'slot'|'tray'|'crah'|'cdu'|'pdu'|'entrance'|'tmgb'|'site';id?:string;role?:import('./structured.ts').SpaceRole['tia'];label?:string};
+export type FocusRect={x:number;y:number;w:number;d:number;label:string};
+/** Floor-plan rectangles (site metres) for a focus target; [] when nothing matches. */
+export function focusRects(board:Board,siteId:string,f:DcFocus):FocusRect[]{
+ const s=dcSite(board,siteId),m=readDc(s);if(!s||!m)return [];
+ const zones=s.zones??[],out:FocusRect[]=[],sq=(x:number,y:number,r:number,label:string)=>out.push({x:x-r,y:y-r,w:2*r,d:2*r,label});
+ const role=f.role,id=f.id;
+ if(f.kind==='site'){out.push({x:0,y:0,w:s.w,d:s.h,label:f.label??s.name});return out;}
+ if(f.kind==='zone'||f.kind==='space'){
+  for(const z of zones){if(z.kind==='row'||z.kind==='hall'&&f.kind==='space'&&role!=='HALL')continue;const r=zoneRoleOf(z);if(id?z.id===id:role?r===role:false)out.push({x:z.x,y:z.y,w:z.w,d:z.h,label:f.label??z.name});}
+  // rack-level spaces (MDA / HDA / EDA positions) when no zone carries that role
+  if(!out.length&&role&&['MDA','HDA','EDA','ZDA'].includes(role)){const L=spacesOf(board,s).filter(x=>x.kind===role);for(const sp of L){const p=allSlots(m).find(q=>q.slot.id===sp.slotId);if(p)out.push({...p.rect,label:f.label??`${role} ${sp.label}`});}}
+  return out;}
+ for(const h of m.halls){
+  if(f.kind==='hall'&&(!id||h.id===id||h.name===id))out.push({x:h.x,y:h.y,w:h.w,d:h.d,label:f.label??h.name});
+  if(f.kind==='row')for(const r of h.rows)if(r.id===id||r.name===id){const rr=rowRectOf(r);out.push({...rr,label:f.label??`Row ${r.name}`});}
+  if(f.kind==='tray')for(const t of h.trays)if(!id||t.id===id||t.kind===id){const xs=t.path.map(p=>p[0]),ys=t.path.map(p=>p[1]),x0=Math.min(...xs),y0=Math.min(...ys);out.push({x:x0-.2,y:y0-.2,w:Math.max(...xs)-x0+.4,d:Math.max(...ys)-y0+.4,label:f.label??t.id});}
+  if(f.kind==='crah')for(const u of h.crah)if(!id||u.id===id){const b=crahRectOf(u);out.push({...b,label:f.label??'CRAH'});}
+  if(f.kind==='cdu')for(const u of h.cdus??[])if(!id||u.id===id)out.push({x:u.x,y:u.y,w:.6,d:1.2,label:f.label??'CDU'});
+  if(f.kind==='pdu')for(const u of h.pdus)if(!id||u.id===id)out.push({x:u.x,y:u.y,w:.8,d:1.2,label:f.label??(u.kind==='rpp'?'RPP':'PDU')});
+ }
+ if(f.kind==='rack'||f.kind==='slot')for(const p of allSlots(m))if(f.kind==='rack'?p.slot.rackId===id:p.slot.id===id)out.push({...p.rect,label:f.label??(p.slot.label??p.slot.id)});
+ const fac=m.facility;
+ if(f.kind==='entrance')for(const e of fac?.entrances??[])if(!id||e.id===id)sq(e.x,e.y,.8,f.label??e.name);
+ if(f.kind==='tmgb'&&fac?.grounding.tmgb)sq(fac.grounding.tmgb.x,fac.grounding.tmgb.y,.6,f.label??'TMGB');
+ return out;
 }

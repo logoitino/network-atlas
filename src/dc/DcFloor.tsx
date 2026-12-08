@@ -10,6 +10,7 @@ import {ClockBar,MonitorPanel,faultKey,faultLabel,useDcimSim} from './DcMonitor.
 import {CablingTab,FacilityTab} from './DcPanels.tsx';
 import {BringupPanel} from './DcBringup.tsx';
 import {springStep} from './motion.ts';
+import {focusRects,type DcFocus,type FocusRect} from './placement.ts';
 import {wheelIntent} from '../motion/mapCamera.ts';
 import {DcAirflow} from './DcAirflow.tsx';
 import {DcBuildSeq} from './DcBuildSeq.tsx';
@@ -21,8 +22,11 @@ import {spaces} from './structured.ts';
 import {CDUS,TILE_AIRFLOW,type PerfOpenPct} from './catalog.ts';
 import './dc.css';
 
-export type DcFloorProps={board:Board;siteId:string;onChange:(b:Board,msg:string)=>void;onOpenRack:(rackId:string)=>void;onOpenDevice:(id:string)=>void;/** Optional: show the 3D hall toggle (lead passes DcHall3D). */render3D?:(hallId:string)=>ReactNode;/** Pixels reserved on the left (e.g. a docked guide panel): the setup form, hint, clock bar and fit avoid them. */insetLeft?:number;/** Bring-up stage 9: open the planner build guide for this board. */onOpenGuide?:()=>void;/** Transient status line (fault injected, mode changed): '' clears the host's toast. */onMessage?:(msg:string)=>void};
-type Layer='power'|'cooling'|'liquid'|'cabling'|'facility'|'airflow'|'heat'|'weight';
+export type DcFloorProps={board:Board;siteId:string;onChange:(b:Board,msg:string)=>void;onOpenRack:(rackId:string)=>void;onOpenDevice:(id:string)=>void;/** Optional: show the 3D hall toggle (lead passes DcHall3D). */render3D?:(hallId:string)=>ReactNode;/** Pixels reserved on the left (e.g. a docked guide panel): the setup form, hint, clock bar and fit avoid them. */insetLeft?:number;/** Bring-up stage 9: open the planner build guide for this board. */onOpenGuide?:()=>void;/** Transient status line (fault injected, mode changed): '' clears the host's toast. */onMessage?:(msg:string)=>void;
+ /** v38 "Show me" (guide-driven): switch mode / 2D-3D, turn layers on and frame + highlight a target. Uncontrolled after: the user can still change mode. */
+ mode?:'design'|'monitor'|'bringup';view?:'2d'|'3d';focus?:DcFocus;layers?:Layer[];
+ /** Reports mode changes made by the user (so a guide can follow along). */onModeChange?:(mode:'design'|'monitor'|'bringup')=>void};
+export type Layer='power'|'cooling'|'liquid'|'cabling'|'facility'|'airflow'|'heat'|'weight';
 type Tool='select'|'hall'|'cage'|'crah'|'rpp'|'tray';
 const LAYERS:{id:Layer;label:string;swatch:string}[]=[{id:'power',label:'Power',swatch:'#d0473b'},{id:'cooling',label:'Cooling',swatch:'#2b7de9'},{id:'liquid',label:'Liquid (CDU / TCS)',swatch:'linear-gradient(90deg,#0ea5e9,#ef4444)'},{id:'cabling',label:'Cabling',swatch:'#e8b400'},{id:'facility',label:'Facility (entrances, grounding, security)',swatch:'#16a34a'},{id:'airflow',label:'Airflow particles (Monitor)',swatch:'radial-gradient(circle,#3b82f6 30%,#ef4444 70%)'},{id:'heat',label:'Inlet heat map',swatch:'linear-gradient(90deg,#3b82f6,#22c55e,#f59e0b,#ef4444)'},{id:'weight',label:'Floor weight',swatch:'linear-gradient(90deg,#e2e8f0,#7c3aed)'}];
 const TOOLS:{id:Tool;label:string;hint:string}[]=[{id:'select',label:'Select',hint:'Click a cabinet, drag to pan, wheel to zoom.'},{id:'hall',label:'Draw hall',hint:'Drag a rectangle for a new data hall.'},{id:'cage',label:'Add cage',hint:'Drag a fence rectangle inside a hall.'},{id:'crah',label:'Place CRAH',hint:'Click inside a hall to place a cooling unit.'},{id:'rpp',label:'Place RPP',hint:'Click to place a remote power panel (alternates A/B).'},{id:'tray',label:'Draw tray',hint:'Click points; double-click to finish the tray.'}];
@@ -34,7 +38,7 @@ export function DcFloor(p:DcFloorProps){
  const {board,siteId,onChange,onOpenRack,onOpenDevice,render3D}=p;
  const site=dcSite(board,siteId),model=readDc(site);
  if(!site||!model)return <DcSetup board={board} siteId={siteId} onChange={onChange} insetLeft={p.insetLeft??0}/>;
- return <DcEditor board={board} siteId={siteId} model={model} onChange={onChange} onOpenRack={onOpenRack} onOpenDevice={onOpenDevice} render3D={render3D} onMessage={p.onMessage} onOpenGuide={p.onOpenGuide} insetLeft={p.insetLeft}/>;
+ return <DcEditor board={board} siteId={siteId} model={model} onChange={onChange} onOpenRack={onOpenRack} onOpenDevice={onOpenDevice} render3D={render3D} onMessage={p.onMessage} mode={p.mode} view={p.view} focus={p.focus} layers={p.layers} onModeChange={p.onModeChange} onOpenGuide={p.onOpenGuide} insetLeft={p.insetLeft}/>;
 }
 
 function DcSetup({board,siteId,onChange,insetLeft}:{board:Board;siteId:string;onChange:DcFloorProps['onChange'];insetLeft:number}){
@@ -59,7 +63,7 @@ function DcSetup({board,siteId,onChange,insetLeft}:{board:Board;siteId:string;on
   {board.racks.length>=MAX_RACKS&&<p className="dc-note">The board already holds {MAX_RACKS} racks: new positions are planned (not built) until racks are freed.</p>}</div></div>;
 }
 
-function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,onMessage,onOpenGuide,insetLeft=0}:DcFloorProps&{model:DcModel}){
+function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,onMessage,onOpenGuide,insetLeft=0,mode:modeProp,view:viewProp,focus,layers:layersProp,onModeChange}:DcFloorProps&{model:DcModel}){
  const site=dcSite(board,siteId)!;
  const c=useMemo(()=>calc(board,siteId),[board,siteId])!,iss=useMemo(()=>allIssues(board,siteId,c),[board,siteId,c]),spc=useMemo(()=>new Map(spaces(board,siteId).map(x=>[x.slotId,x.kind])),[board,siteId]);
  const [layers,setLayers]=useState<Set<Layer>>(()=>new Set<Layer>(['power','cooling','cabling']));
@@ -80,7 +84,10 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  const [tab,setTab]=useState<DTab>('summary');
  const [show3D,setShow3D]=useState(false),[unitSel,setUnitSel]=useState<string|undefined>();
  const [notice,setNotice]=useState('');
- const [mode,setMode]=useState<'design'|'monitor'|'bringup'>('design');
+ const [mode,setModeRaw]=useState<'design'|'monitor'|'bringup'>(modeProp??'design');
+ const setMode=(x:'design'|'monitor'|'bringup')=>{setModeRaw(x);onModeChange?.(x);};
+ useEffect(()=>{if(modeProp)setModeRaw(modeProp);},[modeProp]);
+ const [focusHL,setFocusHL]=useState<FocusRect[]>([]);
  const [panelBy,setPanelBy]=useState<Record<string,boolean>>({design:false,monitor:false,bringup:true}),[toolsOpen,setToolsOpen]=useState(false);
  const sim0=useDcimSim(board,siteId,mode==='monitor',{units:panelBy.monitor??false}),sim={...sim0,addFault:(f:import('./dcim.ts').Fault)=>{const dup=sim0.faults.some(y=>faultKey(y)===faultKey(f));sim0.addFault(f);onMessage?.(dup?`Already active: ${faultLabel(f,board,sim0,id=>labelOf(model,id))}.`:`Fault injected: ${faultLabel(f,board,sim0,id=>labelOf(model,id))} — press ▶ to watch the response.`);},clearFaults:()=>{sim0.clearFaults();onMessage?.('All faults cleared.');}},live=mode==='monitor'?new Map(sim.tel.racks.map(r=>[r.slotId,r])):undefined;
  const [legendOpen,setLegendOpen]=useState(false);
@@ -142,6 +149,17 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  const zoneRects=():Rect[]=>(site.zones??[]).filter(z=>z.kind!=='hall'&&z.kind!=='row').map(z=>({x:z.x,y:z.y,w:z.w,d:z.h}));
  const fit=()=>hall&&fitTo(bounds([hall])),fitAll=()=>model.halls.length&&fitTo(bounds(model.halls)),fitSite=()=>fitTo({x:-1,y:-1,w:site.w+2,d:site.h+2});
  useEffect(()=>{fitAll();},[model.halls.length,panelOpen,mode,insetLeft]); // eslint-disable-line react-hooks/exhaustive-deps
+ // v38 "Show me": the guide drives view / layers / focus; the user stays free to change them afterwards
+ useEffect(()=>{if(viewProp)setShow3D(viewProp==='3d');},[viewProp]); // eslint-disable-line react-hooks/exhaustive-deps
+ const layersKey=(layersProp??[]).join(',');
+ useEffect(()=>{if(layersProp?.length)setLayers(s0=>{const n=new Set(s0);for(const l of layersProp)n.add(l);return n;});},[layersKey]); // eslint-disable-line react-hooks/exhaustive-deps
+ const focusKey=focus?JSON.stringify(focus):'';
+ useEffect(()=>{if(!focus){setFocusHL([]);return;}const rs=focusRects(board,siteId,focus);setFocusHL(rs);if(!rs.length)return;
+  const x0=Math.min(...rs.map(r=>r.x)),y0=Math.min(...rs.map(r=>r.y)),x1=Math.max(...rs.map(r=>r.x+r.w)),y1=Math.max(...rs.map(r=>r.y+r.d)),cx=(x0+x1)/2,cy=(y0+y1)/2,w=Math.max(8,x1-x0+3),d=Math.max(6,y1-y0+3);
+  const h=model.halls.find(hh=>cx>=hh.x&&cx<=hh.x+hh.w&&cy>=hh.y&&cy<=hh.y+hh.d);if(h)setHallId(h.id);
+  if(focus.kind!=='hall')setShow3D(false);
+  const t=window.setTimeout(()=>fitTo({x:cx-w/2,y:cy-d/2,w,d}),30);return()=>window.clearTimeout(t);
+ },[focusKey,siteId]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{const el=svgRef.current;if(!el)return;let w=el.clientWidth;const ro=new ResizeObserver(()=>{if(Math.abs(el.clientWidth-w)>40){w=el.clientWidth;fitAll();}});ro.observe(el);return()=>ro.disconnect();},[model.halls.length]); // eslint-disable-line react-hooks/exhaustive-deps
  const setHall=(fn:(h:DcHall)=>void,msg:string)=>change(withDc(board,siteId,m=>{const h=m.halls.find(x=>x.id===hall.id);if(h)fn(h);}),msg);
  const setSlot=(slotId:string,fn:(s:import('./model.ts').DcRackSlot)=>void,msg:string)=>change(withDc(board,siteId,m=>{const p=allSlots(m).find(x=>x.slot.id===slotId);if(p)fn(p.slot);}),msg);
@@ -264,7 +282,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
      {rubber&&<rect x={X(rubber.x)} y={Y(rubber.y)} width={S(rubber.w)} height={S(rubber.d)} className="dc-rubber"/>}
      {trayPts.length>0&&<polyline points={trayPts.map(p=>`${X(p[0])},${Y(p[1])}`).join(' ')} className="dc-tray-draft"/>}
     </svg>
-    <svg className="dc-ghostlayer" aria-hidden="true">{dragCab&&<GhostSvg store={ghost} X={X} Y={Y} S={S} reduced={reduced}/>}<HoverBox store={hover} rect={(id:string)=>rackCalc.get(id)?.rect} X={X} Y={Y} S={S}/></svg>
+    <svg className="dc-ghostlayer" aria-hidden="true">{focusHL.map((r,i)=><g key={i} className={`dc-focus${reduced?' still':''}`}><rect x={X(r.x)-4} y={Y(r.y)-4} width={S(r.w)+8} height={S(r.d)+8} rx={6}/>{i===0&&<text x={X(r.x)-2} y={Y(r.y)-9}>{r.label}</text>}</g>)}{dragCab&&<GhostSvg store={ghost} X={X} Y={Y} S={S} reduced={reduced}/>}<HoverBox store={hover} rect={(id:string)=>rackCalc.get(id)?.rect} X={X} Y={Y} S={S}/></svg>
     {mode==='monitor'&&<DcAirflow m={model} tel={sim.tel} view={view} on={layers.has('airflow')} reduced={reduced} heat={layers.has('heat')} labels={showLabels} badges={badges}/>}
     <Legend layers={layers} toggle={toggle} open={legendOpen} setOpen={setLegendOpen}/>
     {mode==='monitor'?<ClockBar sim={sim}/>:<div className="dc-hint">{dragCab?<GhostHint store={ghost} fallback={notice}/>:notice&&tool!=='select'?<span className="dc-notice">{notice}</span>:TOOLS.find(t=>t.id===tool)?.hint}{tool==='tray'&&trayPts.length>1&&<button onClick={finishTray}>Finish tray</button>}</div>}

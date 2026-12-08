@@ -1,4 +1,5 @@
 import {MODULE_BAYS,bayCard} from './panels.ts';
+import {portTitle} from './portNames.ts';
 import {cableLength as routeLength} from './path/lengths.ts';
 import {psuSpec,psuSpec as psuSpecOf,defaultPsuPid} from './psuSpec.ts';
 import type {Board,Cable,Device,Endpoint,Kind} from './board.ts';
@@ -110,13 +111,13 @@ function offlineReason(b:Board,e:Endpoint):string{
  const d=at(b,e.device);
  if(!d)return 'Disconnected endpoint (no carrier).';
  if(d.kind==='patch')return '';
- if(!d.power)return `${d.name} ${e.port} has no carrier (device powered off).`;
- if(thermalShutdown(d))return `${d.name} ${e.port} has no carrier (thermal shutdown: every fan tray failed or removed).`;
- if(d.power&&psuUnderpowered(d))return `${d.name} ${e.port} has no carrier (the remaining PSU cannot carry the system load).`;
- if(!deviceOnline(d)){const bays=psuBays(d);return `${d.name} ${e.port} has no carrier (${bays.length&&bays.every(x=>x.unfed||!x.installed||x.failed)&&bays.some(x=>x.unfed)||!bays.length?'no PSU inlet corded to a powered PDU outlet':bays.length>2?'no working PSU':'both PSU 1 and PSU 2 unseated'}).`;}
- if(d.disabled.includes(e.port))return `${d.name} ${e.port} has no carrier (administratively down).`;
- const mod=moduleOfPort(d,e.port);if(mod&&!moduleInstalled(d,mod))return `${d.name} ${e.port} has no carrier (module ${mod} removed).`;
- if(mod&&poweredDownModules(d).includes(mod))return `${d.name} ${e.port} has no carrier (module ${mod} powered down: insufficient PSU capacity — power denied).`;
+ if(!d.power)return `${portTitle(d,e.port)} has no carrier (device powered off).`;
+ if(thermalShutdown(d))return `${portTitle(d,e.port)} has no carrier (thermal shutdown: every fan tray failed or removed).`;
+ if(d.power&&psuUnderpowered(d))return `${portTitle(d,e.port)} has no carrier (the remaining PSU cannot carry the system load).`;
+ if(!deviceOnline(d)){const bays=psuBays(d);return `${portTitle(d,e.port)} has no carrier (${bays.length&&bays.every(x=>x.unfed||!x.installed||x.failed)&&bays.some(x=>x.unfed)||!bays.length?'no PSU inlet corded to a powered PDU outlet':bays.length>2?'no working PSU':'both PSU 1 and PSU 2 unseated'}).`;}
+ if(d.disabled.includes(e.port))return `${portTitle(d,e.port)} has no carrier (administratively down).`;
+ const mod=moduleOfPort(d,e.port);if(mod&&!moduleInstalled(d,mod))return `${portTitle(d,e.port)} has no carrier (module ${mod} removed).`;
+ if(mod&&poweredDownModules(d).includes(mod))return `${portTitle(d,e.port)} has no carrier (module ${mod} powered down: insufficient PSU capacity — power denied).`;
  return '';
 }
 

@@ -1,0 +1,35 @@
+import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import type {Board} from '../board';
+import {initProgress,tickProgress,assistStep,markStep,failCheck,credit,currentStep,targetOf,saveProgress,loadProgress,stepsFor,type HowTo,type GuideProgress,type GuideMode,type GuideStep,type GuideTarget} from '../learn/howto';
+import {levelPolicy,type LearnerLevel} from '../learn/levels';
+
+const KEY='atlas-guide:';
+/** React state for one open guide (v38): progress that ticks from the board (idle, ~250 ms after a change), "Do it for me",
+    manual ticks, hint ladder and learner credit (steps the build already had are never credited — `pre`).
+    The panel shell (UX) renders it; `onBoard` replaces the board for "Do it for me". */
+export function useGuide(howTo:HowTo|undefined,board:Board,o:{onBoard:(b:Board,msg:string)=>void;level?:LearnerLevel;onProgress?:(c:ReturnType<typeof credit>)=>void}){
+ const id=howTo?.id??'',hintAfter=levelPolicy(o.level??'beginner').hintAfterFails;
+ const [mode,setMode]=useState<GuideMode>(()=>howTo?.mode??(o.level==='expert'?'expert':'simple'));
+ const [p,setP]=useState<GuideProgress|undefined>(()=>howTo?(loadProgress(sessionStorage.getItem(KEY+id))??initProgress(howTo,board)):undefined);
+ const lastId=useRef(id);
+ // a different guide: load or start its progress against the current board
+ useEffect(()=>{if(!howTo||lastId.current===id)return;lastId.current=id;setMode(howTo.mode);setP(loadProgress(sessionStorage.getItem(KEY+id))??initProgress(howTo,board));},[id]);// eslint-disable-line react-hooks/exhaustive-deps
+ // tick from the board when the browser is idle
+ useEffect(()=>{if(!howTo||!p)return;let idle=0;const tm=window.setTimeout(()=>{const run=()=>setP(cur=>cur?tickProgress(howTo,cur,board):cur);
+   const ric=(window as unknown as {requestIdleCallback?:(f:()=>void,o?:{timeout:number})=>number}).requestIdleCallback;idle=ric?ric(run,{timeout:600}):window.setTimeout(run,0);},250);
+  return()=>{window.clearTimeout(tm);const cic=(window as unknown as {cancelIdleCallback?:(h:number)=>void}).cancelIdleCallback;if(idle)(cic??window.clearTimeout)(idle);};},[board,howTo]);// eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(!p||!howTo)return;try{sessionStorage.setItem(KEY+id,saveProgress(p));}catch{/* private mode */}o.onProgress?.(credit(howTo,p));},[p]);// eslint-disable-line react-hooks/exhaustive-deps
+ const steps=useMemo(()=>howTo?stepsFor(howTo,mode):[],[howTo,mode]);
+ const cur=howTo&&p?currentStep(howTo,p,mode):undefined;
+ const doIt=useCallback((sid:string)=>{if(!howTo||!p)return;const s=howTo.steps.find(x=>x.id===sid);const r=assistStep(howTo,p,board,sid);setP(r.progress);if(r.board!==board)o.onBoard(r.board,`Done for you: ${s?.title??sid}`);},[howTo,p,board]);// eslint-disable-line react-hooks/exhaustive-deps
+ const check=useCallback((sid:string)=>{if(!howTo||!p)return;const s=howTo.steps.find(x=>x.id===sid);if(!s?.check)return {ok:false,detail:'Nothing to check — mark it done when finished.'};
+  let r;try{r=s.check(board);}catch(e){r={ok:false,detail:(e as Error).message};}setP(r.ok?markStep(p,sid):failCheck(p,sid,hintAfter));return r;},[howTo,p,board,hintAfter]);
+ return {mode,setMode,steps,progress:p,current:cur,
+  /** The live target for a step (for highlight.ts). */target:(s:GuideStep):GuideTarget|undefined=>targetOf(s,board),
+  doIt,check,mark:(sid:string,on=true)=>p&&setP(markStep(p,sid,on)),
+  doRest:()=>{if(!howTo||!p)return;let b=board,pr=p;for(const s of howTo.steps){if(pr.done.has(s.id)||!s.apply||s.extra)continue;const r=assistStep(howTo,pr,b,s.id);b=r.board;pr=r.progress;}setP(tickProgress(howTo,pr,b));if(b!==board)o.onBoard(b,'Built the rest for you.');},
+  hintLevel:(sid:string)=>p?.hint[sid]??0,
+  /** Ask for the next hint level manually (nudge → hint → answer). */moreHint:(sid:string)=>p&&setP({...p,hint:{...p.hint,[sid]:Math.min(3,(p.hint[sid]??0)+1) as 0|1|2|3}}),
+  credit:howTo&&p?credit(howTo,p):undefined,
+  reset:()=>{if(!howTo)return;try{sessionStorage.removeItem(KEY+id);}catch{/* private mode */}setP(initProgress(howTo,board));}};
+}

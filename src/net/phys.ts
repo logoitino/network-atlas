@@ -3,6 +3,7 @@
    cycling (voltage drop, police limit), thermal coupling (DCIM inlet or ambient → fans → throttling/shutdown,
    airflow mismatch). Pure: the topology builder applies the verdicts to its links. */
 import type {Board,Cable,Device} from '../board.ts';
+import {portDisplayName} from '../portNames.ts';
 import {at} from '../board.ts';
 import {fanBays,psuBays,scopeMemo} from '../hardware.ts';
 import {SPECS} from '../specs/data.ts';
@@ -24,7 +25,7 @@ function fecOf(e:End,mbps:number):'rs'|'fc'|'none'{const f=cfg(e.dev,e.port).fec
 export const DIRTY_DB=0.75;
 export const isDirty=(d:Device,p:string)=>!!(d as {hw?:{dirty?:Record<string,boolean>}}).hw?.dirty?.[p];
 export function linkPhys(b:Board,a:End,z:End,c:Cable,speedMbps:number,errFlapDetect:(d:Device)=>boolean,skipDirty=false):PhysIssue[]{
- const out:PhysIssue[]=[],nm=(e:End)=>`${e.dev.name} ${e.port}`;
+ const out:PhysIssue[]=[],nm=(e:End)=>`${e.dev.name} ${portDisplayName(e.dev,e.port,'cli')}`;
  // ---- FEC (25G and faster)
  if(speedMbps>=25000&&isOptic(c)){const fa=fecOf(a,speedMbps),fz=fecOf(z,speedMbps);
   if(fa!==fz)out.push({kind:'fec',severity:'error',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,down:true,title:`FEC mismatch on ${nm(a)} ↔ ${nm(z)}`,detail:`${a.dev.name} uses ${FEC_NAME[fa]}, ${z.dev.name} uses ${FEC_NAME[fz]}: the PCS cannot lock, so the link stays down.`,log:`%ETHPORT-5-IF_DOWN_LINK_FAILURE: Interface ${a.port} is down (Link failure: FEC mismatch ${FEC_NAME[fa]} vs ${FEC_NAME[fz]})`});

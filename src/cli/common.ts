@@ -1,6 +1,7 @@
 /* Shared helpers for the device CLIs and host shells: vendor flavour, interface naming/resolution,
    IPv4 math and NetConfig cloning. Nothing here mutates a Board. */
 import {at,carrier,ports,type Board,type Device} from '../board.ts';
+import {faceLabel,genericPortName,portDisplayName} from '../portNames.ts';
 import {realPortName as physicalPortName} from '../physicalPorts.ts';
 import {realPortName as cliPortAlias,deviceModelLabel} from '../references.ts';
 import {jackFor,mgmtCliName} from '../panels.ts';
@@ -70,6 +71,11 @@ export const cliName=(d:Device,p:string):string=>{
  const k=stackNo(d)>1?stackNo(d):chassisNo(d);if(k>1){const raw=cliNameRaw(d,p);return /^(ge|xe|et|mge)-0\//.test(raw)?raw.replace(/^(\w+)-0\//,`$1-${k-1}/`):raw.replace(/^([A-Za-z]+)1\//,`$1${k}/`);}
  return cliNameRaw(d,p);};
 const cliNameRaw=(d:Device,p:string):string=>{
+ // stack and service sockets are not CLI interfaces: their printed name (StackPort1, et-0/1/0, Console, PSU 1) — src/portNames.ts
+ if(/^(Sk|Pwr|Out|Con|Usb|Ser)\d+$/.test(p)){const f=faceLabel(d,p),h=f?.split(' · ')[0].replace(/\s*\([^)]*\)/g,'').trim();
+  /* Catalyst StackWise: IOS-XE names the stack ports StackPort<member>/<n> (show switch stack-ports); Junos VC ports keep their printed et-0/1/x */
+  const sk=/^Sk(\d+)$/.exec(p);if(sk&&flavorOf(d)==='ios'&&(!h||/^Stack/i.test(h)))return `StackPort1/${sk[1]}`; /* member number applied by cliName */
+  return h&&!/^(Sk|Pwr|Out|Con|Usb|Ser)\d+$/.test(h)?h:genericPortName(p);}
  if(p==='Mgmt0'){const f0=flavorOf(d);return f0==='nxos'?'mgmt0':f0==='eos'&&!/7804/.test(String(d.modelKey))?'Management1':f0==='junos'?(/^mx/.test(String(d.reference??d.modelKey))?'fxp0':'em0'):f0==='aruba'?'mgmt':mgmtCliName(d);}
  const f=flavorOf(d);
  if(f==='fboss'){const j=jackFor(d,p)?.label;if(j&&/^eth\d/.test(j))return j;const i=ports(d).indexOf(p);return p.startsWith('Fo')?`eth1/${31+Math.max(0,ports(d).filter(x=>x.startsWith('Fo')).indexOf(p))}/1`:`eth1/${i+1}/1`;}
@@ -81,7 +87,9 @@ const cliNameRaw=(d:Device,p:string):string=>{
  if(/\s/.test(n)){
 
   const i=Math.max(0,ports(d).indexOf(p));
-  return d.kind==='workstation'?'Ethernet':d.kind==='phone'?(p==='Cu2'?'GigabitEthernet1':'GigabitEthernet0'):d.kind==='ap'?'GigabitEthernet0':d.kind==='firewall'?`Ethernet1/${i+1}`:`Ethernet${i}`;
+  /* gear without an interface CLI (PCs, phones, UniFi/Meraki APs): the printed port name from src/portNames.ts, never a made-up interface */
+  if(d.kind==='workstation'||d.kind==='phone'||d.kind==='ap'||!['switch','router','firewall','server','patch','power'].includes(String(d.kind)))return portDisplayName(d,p,'short');
+  return d.kind==='firewall'?`Ethernet1/${i+1}`:`Ethernet${i}`;
  }
  return n.replace('TenGigabitEthernet','Te').replace(/^TenGi(?=\d)/,'Te').replace('GigabitEthernet','Gi').replace('TwentyFiveGigE','Twe').replace('HundredGigE','Hu');
 };
@@ -97,6 +105,8 @@ export function resolveIf(d:Device,tok:string):string|undefined{
  if(ports(d).includes('Mgmt0')){const f0=flavorOf(d);const re=f0==='nxos'?/^mgmt ?0$/i:f0==='eos'?/^ma(n(a(g(e(m(e(n(t)?)?)?)?)?)?)?)? ?1(\/1)?$/i:f0==='junos'?/^(em0|fxp0)$/i:f0==='aruba'?/^mgmt$/i:f0==='panos'?/^mgt$/i:null;if(re?.test(tok))return 'Mgmt0';
   if(f0==='ios'&&/^(mgmt|em|ma|management)\d/i.test(tok))return undefined;}
  const r=resolveIf0(d,tok);if(r)return r;
+ /* end hosts and APs: the OS adapter names (Windows "Ethernet", Linux eth0/eth1, AP Gi0) still address their wired NICs in order */
+ if(!['switch','router','firewall','server','patch','power'].includes(String(d.kind))){const nics=ports(d).filter(x=>/^(Cu|Fo)\d/.test(x));const m=tok.trim().match(/^(?:ethernet|eth|gigabitethernet|gi)\s*(\d*)$/i);if(m&&nics.length){const i=m[1]===''?0:Number(m[1]);return /^(ethernet)$/i.test(tok.trim())?nics[0]:nics[i];}}
  // stacked switch: also accept the member-local name (Gi1/0/24 typed on member 2 = Gi2/0/24)
  const k=stackNo(d);if(k>1){const m=tok.trim().match(/^([A-Za-z-]*?)\s*1\/(\d+\/\d+.*)$/);if(m)return resolveIf0(d,`${m[1]}${k}/${m[2]}`);const j=tok.trim().match(/^(ge|xe|et|mge)-0\/(.*)$/);if(j)return resolveIf0(d,`${j[1]}-${k-1}/${j[2]}`);}
 }

@@ -32,8 +32,20 @@ export type DcCdu={id:string;model:string;kind:'in-row'|'in-rack'|'facility';kW:
 export type DcEntrance={id:string;name:string;x:number;y:number;carriers:string[];conduits:number};
 export type DcFacility={tier?:'I'|'II'|'III'|'IV';grounding:{tmgb?:{x:number;y:number};tgbs:{hallId:string;x:number;y:number}[];rackBonding:boolean};
  fire:{system:import('./catalog.ts').FireSystem;vesda:boolean;zones:number};security:{mantrap:boolean;cageAccess:'badge'|'badge+pin'|'badge+biometric';zones:string[];cctv:boolean};
- seismic:{zone:typeof import('./catalog.ts').SEISMIC_ZONES[number];bracing:boolean};lighting:{lux:number;occupancySensors:boolean};bms:boolean;epms:boolean;entrances:DcEntrance[];leakDetection:boolean;floorRatingKgM2?:number};
-export type DcCarrier={name:string;demarc:string;crossConnects:number};
+ seismic:{zone:typeof import('./catalog.ts').SEISMIC_ZONES[number];bracing:boolean};lighting:{lux:number;occupancySensors:boolean};bms:boolean;epms:boolean;entrances:DcEntrance[];leakDetection:boolean;floorRatingKgM2?:number;
+ /** v38 expert design inputs (all optional; old saves keep their defaults). */
+ /** Raised-floor panel concentrated (point) load rating, kg per caster/foot (CISCA; typ. 454 kg = 1 000 lbf). */tileRatingKg?:number;
+ /** Emergency power off (NFPA 70 Art. 645 / NFPA 75): installed, what it de-energises, guarded (cover / two-step) against accidental press. */epo?:{installed:boolean;covers?:'hall'|'room';guarded?:boolean};
+ /** Cabinets anchored to the slab / seismic frames (per site). */anchors?:boolean;
+ /** Room humidity control (ASHRAE TC9.9): relative humidity target %. */humidity?:{rhPct:number};
+ /** Generator start-and-transfer time (s) — UPS runtime must exceed it with margin. */generatorStartS?:number;
+ /** Utility medium-voltage feeds from separate substations (Tier III/IV prefer 2). */utilityFeeds?:1|2;
+ /** Site-selection risk review (expert checklist). */risks?:Partial<Record<SiteRisk,'clear'|'mitigated'|'exposed'>>;
+ /** Planned IT growth over five years (%), reserving space/power. */growthPct?:number;
+ /** Commissioning level-1 factory witness tests signed off (UPS, generator, switchgear). */factoryWitness?:boolean};
+export type SiteRisk='flood'|'seismic'|'utility'|'fibre'|'flightpath'|'rail'|'hazmat';
+export type CrossConnect={id:string;carrier:string;/** Letter of authorisation reference */loa:string;demarc:string;/** MMR panel port */port:string;status:'ordered'|'installed'|'tested'|'live'};
+export type DcCarrier={name:string;demarc:string;crossConnects:number;/** v38 cross-connect records (crossConnects stays the count for old saves) */xc?:CrossConnect[]};
 export type DcTrunk={id:string;from:string;to:string;type:string;fibreCount:number;fibre:FibreType;lengthM:number;trays?:string[];cassette?:string;manual?:boolean};
 export type DcPanel={id:string;rackId:string;enclosure:string;cassettes:string[]};
 export type DcModel={/** Operator setpoints / alarm thresholds for facility units (see setpoints.ts). */setpoints?:import('./setpoints.ts').SetpointMap;version:1;halls:DcHall[];mmr:{rect:Rect;carriers:DcCarrier[]};
@@ -54,9 +66,17 @@ export function readDc(site:Site|undefined):DcModel|undefined{
  const v=site?.dc as Partial<DcModel>|undefined;
  if(!v||v.version!==1||!Array.isArray(v.halls)||!v.electrical||!v.mechanical||!v.structuredCabling||!v.mmr)return;
  // layouts saved before v33 had a full-depth spine across open floor: re-run the (idempotent) pathway layout once
- if(!trayLaid.has(v)){trayLaid.add(v);for(const h of v.halls)if(Array.isArray(h.rows)&&Array.isArray(h.trays))layoutTrays(h);}
+ if(!trayLaid.has(v)){trayLaid.add(v);for(const h of v.halls)if(Array.isArray(h.rows)&&Array.isArray(h.trays))layoutTrays(h);if(v.facility)sanitizeFacility(v.facility);for(const c of v.mmr.carriers??[])if(c.xc&&!Array.isArray(c.xc))delete c.xc;}
  return v as DcModel;
 }
+/** Drop malformed v38 facility fields from a loaded layout (the board parser keeps `dc` as opaque JSON). */
+function sanitizeFacility(f:DcFacility){const o=f as Record<string,unknown>,num=(k:string,lo:number,hi:number)=>{if(o[k]!==undefined&&!(typeof o[k]==='number'&&o[k]>=lo&&o[k]<=hi))delete o[k];};
+ num('tileRatingKg',50,5000);num('generatorStartS',1,600);num('growthPct',0,1000);num('floorRatingKgM2',100,50000);
+ if(o.utilityFeeds!==undefined&&o.utilityFeeds!==1&&o.utilityFeeds!==2)delete o.utilityFeeds;
+ for(const k of ['anchors','factoryWitness'])if(o[k]!==undefined&&typeof o[k]!=='boolean')delete o[k];
+ const e=o.epo as Record<string,unknown>|undefined;if(e!==undefined&&!(e&&typeof e==='object'&&typeof e.installed==='boolean'&&(e.covers===undefined||e.covers==='hall'||e.covers==='room')&&(e.guarded===undefined||typeof e.guarded==='boolean')))delete o.epo;
+ const h=o.humidity as Record<string,unknown>|undefined;if(h!==undefined&&!(h&&typeof h==='object'&&typeof h.rhPct==='number'&&h.rhPct>=5&&h.rhPct<=95))delete o.humidity;
+ const r=o.risks as Record<string,unknown>|undefined;if(r!==undefined){if(!r||typeof r!=='object')delete o.risks;else for(const [k,v] of Object.entries(r))if(!['clear','mitigated','exposed'].includes(String(v)))delete r[k];}}
 const trayLaid=new WeakSet<object>();
 export const writeDc=(site:Site,model:DcModel):Site=>({...site,dc:model as unknown as Record<string,unknown>});
 export const dcSite=(board:Board,siteId:string)=>board.sites?.find(s=>s.id===siteId);
@@ -144,7 +164,7 @@ export function newDcSite(name:string,opts:NewDcOpts={}):{site:Site;racks:Rack[]
  const hallW=r1(Math.ceil((rowW+2*END_AISLE_M+2*WALL_M)/.6)*.6),hallD=r1(Math.ceil((WALL_M*2+HOT_AISLE_M+Math.ceil(rowsPerHall/2)*pairPitch)/.6)*.6);
  const ox=opts.x??0,oy=opts.y??0,support=10,yard=10,siteW=r1(Math.max(halls*(hallW+2)+2,44)),siteD=r1(hallD+support+yard+4);
  const racks:Rack[]=[],maxRacks=opts.maxBoardRacks??MAX_RACKS,first=Math.max(0,ROW_LETTERS.indexOf(opts.firstRow??'A'));
- const model:DcModel={version:1,halls:[],mmr:{rect:{x:2,y:hallD+3,w:9,d:support-2},carriers:[{name:'Carrier 1',demarc:'MMR-DEMARC-01',crossConnects:4},{name:'Carrier 2',demarc:'MMR-DEMARC-02',crossConnects:4}]},
+ const model:DcModel={version:1,halls:[],mmr:{rect:{x:5.5,y:hallD+3,w:5.5,d:support-2},carriers:[{name:'Carrier 1',demarc:'MMR-DEMARC-01',crossConnects:4},{name:'Carrier 2',demarc:'MMR-DEMARC-02',crossConnects:4}]},
   electrical:{utility:'mv-13.8',transformers:2,generator:{model:'cat-3516c',count:2},ups:{model:'apc-galaxy-vx-1500',count:2},switchgear:'swgr-4000',topology},
   mechanical:{chiller:{model:'trane-cvhf-1000',count:2},towers:2,economiser:'waterside'},structuredCabling:{trunks:[],panels:[],polarity:'B'}};
  let letter=first;
@@ -190,11 +210,14 @@ export function newDcSite(name:string,opts:NewDcOpts={}):{site:Site;racks:Rack[]
  const zones:SiteZone[]=[
   ...model.halls.map(h=>({id:h.id,name:h.name,kind:'hall' as const,x:h.x,y:h.y,w:h.w,h:h.d})),
   ...model.halls.flatMap(h=>h.rows.map(r=>{const rr=rowRect(r);return {id:r.id,name:`Row ${r.name}`,kind:'row' as const,x:rr.x,y:rr.y,w:r1(rr.w),h:r2(rr.d)};})),
-  {id:'mmr',name:'Meet-me room (MMR)',kind:'mmr',x:2,y:hallD+3,w:9,h:support-2},
+  {id:'er-a',name:'Entrance room A (ER)',kind:'mmr',x:2,y:hallD+3,w:3,h:support-2},
+  {id:'mmr',name:'Meet-me room (MMR)',kind:'mmr',x:5.5,y:hallD+3,w:5.5,h:support-2},
   {id:'noc',name:'NOC',kind:'noc',x:12,y:hallD+3,w:7,h:support-2},
-  {id:'electrical',name:'Electrical room (UPS / switchgear)',kind:'power',x:20,y:hallD+3,w:r1(siteW-33),h:support-2},
+  {id:'battery',name:'Battery room (UPS strings)',kind:'power',x:20,y:hallD+3,w:5,h:support-2},
+  {id:'electrical',name:'Electrical room (UPS / switchgear)',kind:'power',x:25.5,y:hallD+3,w:r1(siteW-38.5),h:support-2},
   {id:'mechanical',name:'Mechanical plant (chillers)',kind:'cooling',x:r1(siteW-12),y:hallD+3,w:10,h:support-2},
-  {id:'gen-yard',name:'Generator yard',kind:'yard',x:2,y:r1(hallD+support+3),w:r1(siteW-4),h:yard-1},
+  {id:'dock',name:'Loading dock & staging',kind:'room',x:2,y:r1(hallD+support+3),w:8,h:yard-1},
+  {id:'gen-yard',name:'Generator yard',kind:'yard',x:10.5,y:r1(hallD+support+3),w:r1(siteW-12.5),h:yard-1},
  ];
  const site:Site={id:siteId,name:name.slice(0,60),kind:'datacenter',x:ox,y:oy,w:siteW,h:siteD,zones,notes:`Generated DC: ${halls} hall(s) × ${rowsPerHall} rows × ${perRow} ${cab.model}, ${kW} kW/rack, ${topology}, ${COOLING_TYPES[coolingType].label}. Units: metres.`};
  return {site:writeDc(site,model),racks};
@@ -250,7 +273,7 @@ function relayoutSite(board:Board,siteId:string,growth:{hallId:string;dy:number;
   const hz:SiteZone[]=[...m.halls.map(h=>({id:h.id,name:h.name,kind:'hall' as const,x:h.x,y:h.y,w:h.w,h:h.d})),...m.halls.flatMap(h=>h.rows.map(r=>{const rr=rowRect(r);return {id:r.id,name:`Row ${r.name}`,kind:'row' as const,x:rr.x,y:rr.y,w:r1(rr.w),h:r2(rr.d)};}))];
   const all=[...hz,...zones],w=r1(Math.max(s.w,...all.map(z=>z.x+z.w+2))),h=r1(Math.max(s.h,...all.map(z=>z.y+z.h+1)));
   // stretch the generator yard / support strip to the new width
-  zones=zones.map(z=>z.kind==='yard'?{...z,w:r1(w-4)}:z);
+  zones=zones.map(z=>z.kind==='yard'?{...z,w:r1(w-z.x-2)}:z);
   return writeDc({...s,w,h,zones:[...hz,...zones]},m);})};
 }
 function shiftHall(h:DcHall,dx:number,dy:number){const mv=(p:Pt):Pt=>[r2(p[0]+dx),r2(p[1]+dy)];h.x=r1(h.x+dx);h.y=r1(h.y+dy);

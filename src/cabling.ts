@@ -7,6 +7,7 @@ import {META_SLOTS,STACK_FAMILY,patchPartner} from './panels.ts';
 import {type SfpOptic,DEFAULT_CAGE_OPTIC,QSFP_ONLY_CABLES,QSFP_OPTICS,SFP_OPTICS,isCageClass,isQsfpOptic,isSfpOptic,opticFitsCage,qsfpChoices,sameFibreFamily,sfpChoices,qsaInner,type CageClass,type QsfpOptic} from './optics.ts';
 import {wiringProblem} from './tools/instruments/wiremap.ts';
 import {impliedOptic} from './opticsSeat.ts';
+import {portDisplayName,portTitle} from './portNames.ts';
 
 // `media` is the v1 slot lane. A DAC goes in a transceiver (Fo) slot but is copper.
 export const CABLE_TYPES={
@@ -159,7 +160,7 @@ export function opticChoicesFor(d:Device,port:string,type:CableType):QsfpOptic[]
 
 const same=(a:Endpoint,b:Endpoint)=>a.device===b.device&&a.port===b.port;
 const installedAt=(b:Board,e:Endpoint)=>b.cables.find(c=>same(c.a,e)||same(c.b,e));
-const title=(d:Device,e:Endpoint)=>`${d.name} ${e.port}`;
+const title=(d:Device,e:Endpoint)=>portTitle(d,e.port); /* "SW1 Gi1/0/1" (src/portNames.ts) */
 
 function endpointProblem(b:Board,a:Endpoint,z:Endpoint):string{
  const x=at(b,a.device),y=at(b,z.device);
@@ -477,7 +478,7 @@ const breakoutLegLabel=(legs:number,lane:number)=>legs>4?String.fromCharCode(64+
 /** TIA-606 label text printed on the flag at each end: the near end reads "<this end> / <far end>"; breakout legs add their leg. */
 export function cableEndLabels(b:Board,c:Cable):[string,string]{
  if(c.label)return [c.label,c.label.split(' / ').reverse().join(' / ')];
- const x=at(b,c.a.device),y=at(b,c.b.device);const n=(d:Device|undefined,p:string)=>d?`${d.name.toUpperCase().slice(0,16)}:${p}`:p;
+ const x=at(b,c.a.device),y=at(b,c.b.device);const n=(d:Device|undefined,p:string)=>d?`${d.name}:${portDisplayName(d,p,'label')}`:p; /* SW1:Gi1/0/1 — never the slot id */
  const bo=c.type?BREAKOUT[c.type]:undefined,leg=bo&&c.lane?` · leg ${breakoutLegLabel(bo.legs,c.lane)}`:'';
  const ea=n(x,c.a.port),eb=n(y,c.b.port);return [`${ea} / ${eb}${leg}`,`${eb} / ${ea}${leg}`];
 }

@@ -3,8 +3,22 @@
    MAC tables, STP roles, OSPF adjacencies) lives in a NetRuntime the engine owns. */
 import type {Board,Endpoint} from '../board.ts';
 
+/** SD-WAN (FortiOS `config system sdwan`; Meraki uplink selection writes the same block): members, performance SLAs and steering rules. */
+export type SdwanMember={id:number;/** interface: port key, CLI name or tunnel (phase1 / Tunnel) name */iface:string;gateway?:string;/** lower = preferred (FortiOS priority/cost) */cost?:number;status?:'enable'|'disable'};
+export type SdwanSla={id:number;latencyMs?:number;jitterMs?:number;lossPct?:number};
+export type SdwanHealthCheck={name:string;/** probe target(s); the first that answers counts */server:string[];protocol?:'ping'|'http'|'dns';members:number[];sla:SdwanSla[];intervalMs?:number;failtime?:number;recoverytime?:number};
+export type SdwanRule={id:number;name?:string;/** destination / source prefixes ("10.0.0.0/16", "all") */dst?:string[];src?:string[];proto?:'tcp'|'udp'|'icmp';dport?:[number,number][];dscp?:number[];/** application / internet-service class: voice, video, web, saas, dns, backup */app?:string[];
+ /** manual = first live member listed; priority = best quality (metric) among live members; sla = first member (by cost) meeting the SLA; load-balance = hash over members meeting the SLA */
+ mode:'manual'|'priority'|'sla'|'load-balance';members:number[];healthCheck?:string;slaIds?:number[];metric?:'latency'|'jitter'|'loss';status?:'enable'|'disable'};
+export type Sdwan={enabled:boolean;vendor?:'fortios'|'meraki'|'ios';members:SdwanMember[];healthChecks:SdwanHealthCheck[];rules:SdwanRule[];/** what traffic matching no rule does: routing table (FortiOS implicit rule = source-ip load-balance over members in the default route) */implicit?:'route'|'load-balance'};
+/** Policy-based routing (IOS `route-map` + `ip policy route-map`): `set ip next-hop verify-availability A seq track N` picks the first next hop whose track is up. */
+export type RouteMapEntry={seq:number;action:'permit'|'deny';matchAcl?:string[];setNextHop?:{ip:string;track?:number}[];setIface?:string[];setDefaultNextHop?:string[]};
+/** WAN emulation on an interface (netem-style): impairment every packet crossing it sees — for SLA labs */
+export type LinkImpair={latencyMs?:number;jitterMs?:number;lossPct?:number};
 export type IfaceCfg={
  ip?:string;mask?:string;                 // routed port / router interface / host NIC (dotted quad)
+ /** `ip policy route-map NAME` on the ingress interface */policyRouteMap?:string;
+ /** WAN emulation (latency / jitter / loss) on this interface */impair?:LinkImpair;
  description?:string;
  speed?:'auto'|'10'|'100'|'1000'|'10000'|'25000'|'40000'|'100000'|'200000'|'400000';
  duplex?:'auto'|'full'|'half';
@@ -146,6 +160,8 @@ export type NetConfig={
  /** `mac address-table static M vlan V interface P` / `aging-time S` (0 = never) */staticMacs?:{mac:string;vlan:number;port:string}[];macAging?:number;
  /** `lacp system-priority N` */lacpSystemPriority?:number;
  /** `track N interface X line-protocol` / `track N ip sla M reachability` */track?:Record<string,TrackObj>;
+ sdwan?:Sdwan;
+ routeMaps?:Record<string,RouteMapEntry[]>;
  /** `ip sla N` + `icmp-echo X [source-interface Y]` + `frequency S` (+ `ip sla schedule N start-time now life forever`) */ipSla?:Record<string,{type:'icmp-echo';target:string;source?:string;frequencyS?:number;timeoutMs?:number;thresholdMs?:number;scheduled?:boolean}>;
  /** AAA (`aaa new-model`, `aaa authentication login LIST …`, `radius server NAME / address ipv4 X / key K`, `tacacs server …`) */aaa?:{newModel:boolean;login?:Record<string,('group radius'|'group tacacs+'|'local'|'enable'|'line'|'none')[]>;radius?:{name:string;ip:string;key:string}[];tacacs?:{name:string;ip:string;key:string}[]};
  /** `line vty … login authentication LIST` */vtyAuthList?:string;
@@ -212,6 +228,8 @@ export interface NetRuntime{
  snoopBindings?(board:Board,device:string):{mac:string;ip:string;vlan:number;port:string;iface:string;leaseS:number;type:'dhcp-snooping'}[];
  trackState?(board:Board,device:string):{id:string;up:boolean;what:string;detail:string;changes:number;lastChangeS:number}[];
  snoopStats?(board:Board,device:string):{forwarded:number;untrustedServer:number;daiDropped:number};
+ /** SD-WAN members with measured latency/jitter/loss, health checks with SLA verdicts, and the member each rule picks now */
+ sdwanStatus?(board:Board,device:string):{enabled:boolean;members:{id:number;iface:string;gateway?:string;cost:number;alive:boolean;latencyMs?:number;jitterMs?:number;lossPct?:number;detail?:string}[];healthChecks:{name:string;server:string;members:{member:number;iface:string;alive:boolean;latencyMs:number;jitterMs:number;lossPct:number;detail:string;sla:{id:number;pass:boolean}[]}[]}[];rules:{id:number;name:string;mode:string;members:number[];selected?:string;why:string}[]};
  qosCounters?(board:Board,device:string):{iface:string;dir:'in'|'out';cls:string;pkts:number;bytes:number;drops:number;rateBps:number;queueMs?:number}[];
  vtpStatus?(board:Board,device:string):{mode:string;domain?:string;version:number;revision:number;vlans:Record<string,string>;updater?:string;problem?:string};
  pppoeSessions?(board:Board,device:string):{iface:string;dialer:string;state:'UP'|'PADI'|'AUTH-FAIL'|'DOWN';ip?:string;peer?:string;reason?:string}[];

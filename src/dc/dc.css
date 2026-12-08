@@ -349,3 +349,9 @@ i.k.cold{background:#dbeafe}i.k.hot{background:#fee2e2}i.k.front{background:#1f2
 /* v37: readable hover on the DC toolbars (the app-wide dark hover made labels vanish) */
 .dc3-bar button:not(.on):not(:disabled):hover,.dc-toolbar button:not(.on):not(:disabled):hover{background:#eef3f8!important;color:#0f172a!important;border-color:#b6c4d3!important}
 .dc3-bar button.on:hover,.dc-toolbar button.on:hover{filter:brightness(1.06)}
+/* v38 "Show me" highlight */
+.dc-focus rect{fill:rgba(37,99,235,.07);stroke:#2563eb;stroke-width:2.5;stroke-dasharray:8 5;animation:dc-focus-march 1.1s linear infinite}
+.dc-focus text{fill:#1d4ed8;font:700 12px Inter,system-ui,sans-serif;paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}
+.dc-focus.still rect{animation:none}
+@keyframes dc-focus-march{to{stroke-dashoffset:-26}}
+@media (prefers-reduced-motion:reduce){.dc-focus rect{animation:none}}

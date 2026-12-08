@@ -5,6 +5,7 @@
    are simulated (DCIM / path budget / routing engine) and recorded with a design fingerprint so they go stale when the
    design changes. Fixes are pure board transforms. */
 import {MAX_RACKS,deviceUnits,type Board,type Device} from '../board.ts';
+import {portTitle} from '../portNames.ts';
 import {linkDetail} from '../hardware.ts';
 import {CABLE_TYPES} from '../cabling.ts';
 import {cordManaged,isPdu,pduFeed,pduLoad,plugService,psuFeeds,servicePorts} from '../service.ts';
@@ -108,7 +109,7 @@ const TESTS:Record<string,{label:string;criteria:string;run:TestFn}>={
    const A=b.devices.find(x=>x.id===c.a.device)!,B=b.devices.find(x=>x.id===c.b.device)!;
    const alt=(d:Device)=>cut.cables.some(x=>(x.a.device===d.id||x.b.device===d.id)&&linkDetail(cut,x).up&&b.devices.find(y=>y.id===(x.a.device===d.id?x.b.device:x.a.device))?.rack!==d.rack);
    const ok=!lost.length&&alt(A)&&alt(B);
-   return {pass:ok,details:[`Pulled ${A.name} ${c.a.port} ↔ ${B.name} ${c.b.port}`,...(sw.length?[lost.length?`✖ ${lost.length} prefix(es) lost: ${lost.slice(0,4).join('; ')}`:`✓ ${sw.length} rack switch(es) kept every rack prefix (ECMP via the remaining planes)`]:['ℹ No routed switches: checked physical path diversity only']),`${alt(A)&&alt(B)?'✓':'✖'} Both endpoints keep another uplink`]};}},
+   return {pass:ok,details:[`Pulled ${portTitle(A,c.a.port)} ↔ ${portTitle(B,c.b.port)}`,...(sw.length?[lost.length?`✖ ${lost.length} prefix(es) lost: ${lost.slice(0,4).join('; ')}`:`✓ ${sw.length} rack switch(es) kept every rack prefix (ECMP via the remaining planes)`]:['ℹ No routed switches: checked physical path diversity only']),`${alt(A)&&alt(B)?'✓':'✖'} Both endpoints keep another uplink`]};}},
  handover:{label:'Handover package',criteria:'Every previous stage complete; design summary, cable schedule, test records and as-built issued to operations.',
   run:(b,id)=>{const md=dcSummary(b,id);return {pass:md.length>0,details:[`✓ Design summary generated (${md.split('\n').length} lines)`,`✓ Cable schedule: ${cableSchedule(b,id).rows.length} cables`,'✓ Test records attached (this checklist)']};}},
 };
@@ -158,6 +159,7 @@ export function applyBringupFix(board:Board,siteId:string,fixId:string):{board:B
  const site=dcSite(board,siteId),m=readDc(site);if(!site||!m)return {board,msg:''};
  const tier=(m.facility?.tier??defaultTier(m.electrical.topology)) as Tier;
  switch(fixId){
+  case 'cx-witness':return {board:setFacility(board,siteId,f=>{f.factoryWitness=true;}),msg:'Factory witness tests recorded: UPS, generator and switchgear reports filed (commissioning L1).'};
   case 'apply-tier':return {board:applyTier(board,siteId,tier),msg:`Applied Tier ${tier}: power ${TIERS[tier].power}, cooling ${TIERS[tier].cooling}, ${TIERS[tier].entrances} entrance(s); plant re-sized.`};
   case 'add-entrance':return {board:setFacility(board,siteId,f=>{f.entrances.push({id:`ent-${f.entrances.length+1}`,name:`Entrance ${String.fromCharCode(65+f.entrances.length)} (south-east)`,x:Math.round((site.w-2)*10)/10,y:site.h,carriers:[`Carrier ${f.entrances.length+1}`],conduits:4});}),msg:'Added a diverse fibre entrance on the far side of the site.'};
   case 'add-carrier':return {board:withDc(board,siteId,mm=>{mm.mmr.carriers.push({name:`Carrier ${mm.mmr.carriers.length+1}`,demarc:`MMR-DEMARC-${String(mm.mmr.carriers.length+1).padStart(2,'0')}`,crossConnects:4});}),msg:'Added a second carrier demarc in the MMR.'};
@@ -269,4 +271,24 @@ export function bringup(board:Board,siteId:string):Bringup{
   const status:BringupStage['status']=blocked?'locked':ok?'done':'active';if(!ok)blocked=true;return {...s,status,done,total:req.length};});
  const all=out.reduce((a,s)=>a+s.total,0),dn=out.reduce((a,s)=>a+s.done,0);
  return {stages:out,done:dn,total:all,pct:all?Math.round(dn/all*100):0,next:out.find(s=>s.status==='active'),live:out.every(s=>s.status==='done')};
+}
+
+// ───────────────────────────── v38: commissioning levels L1–L5 (ASHRAE Guideline 0 / Uptime Institute)
+export type CxLevel={level:1|2|3|4|5;title:string;what:string;done:boolean;/** checks / tests behind the level, with state */items:{label:string;ok:boolean}[];fix?:BringupFix};
+/** L1 factory witness (documented sign-off) · L2 installation verification · L3 start-up · L4 functional tests ·
+    L5 integrated systems test — derived from the bring-up stages so the guide and the Bring-up panel always agree. */
+export function commissioning(board:Board,siteId:string):CxLevel[]{
+ const br=bringup(board,siteId),m=readDc(dcSite(board,siteId)),st=(id:string)=>br.stages.find(s=>s.id===id),test=(id:string)=>br.stages.flatMap(s=>s.checks).find(c=>c.test?.id===id)?.test;
+ const stageItems=(ids:string[])=>ids.map(id=>{const s=st(id);return {label:s?`Stage ${s.n} · ${s.title} (${s.done}/${s.total})`:id,ok:s?.status==='done'};});
+ const testItems=(ids:string[])=>ids.flatMap(id=>{const t=test(id);return t?[{label:t.label,ok:Boolean(t.ran&&t.pass&&!t.stale)}]:[];});
+ const witness=Boolean(m?.facility?.factoryWitness);
+ const L:CxLevel[]=[
+  {level:1,title:'L1 · Factory witness tests',what:'UPS, generator and switchgear tested at the factory with the owner present; reports filed.',done:witness,items:[{label:'Factory witness reports signed off (UPS · generator · switchgear)',ok:witness}],fix:witness?undefined:{id:'cx-witness',label:'Record the factory witness sign-off'}},
+  {level:2,title:'L2 · Installation verification',what:'Set in place, labelled, torqued, bonded; pathways and cabling installed and certified.',done:false,items:stageItems(['racks','cabling','fibre'])},
+  {level:3,title:'L3 · Start-up',what:'Each system started by the vendor: power chain energised, cooling running, devices and OOB up.',done:false,items:stageItems(['power','cooling','devices','oob'])},
+  {level:4,title:'L4 · Functional performance tests',what:'Each system under its own failure modes: UPS on battery (load bank), cooling start / CRAH N+1, A/B feed failover, leak test.',done:false,items:testItems(['loadbank','cooling-start','leak','ist-feed','ist-crah'])},
+  {level:5,title:'L5 · Integrated systems test',what:'"Pull the plug": utility loss with load banks — generator start, UPS ride-through, cooling restart, network failover together.',done:false,items:testItems(['ist-utility','ist-uplink','ist-cdu'])},
+ ];
+ for(const l of L)if(l.level>1)l.done=l.items.length>0&&l.items.every(i=>i.ok);
+ return L;
 }

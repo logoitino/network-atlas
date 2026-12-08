@@ -3,6 +3,7 @@
    cord; Method B: Type-B trunk + Type-B cassettes; Method C: Type-C pair-flipped trunk), and only if the end-to-end loss
    (fibre attenuation + every mated pair) fits the optic's channel budget. */
 import type {Board,Cable,Device} from '../board.ts';
+import {portTitle} from '../portNames.ts';
 import {PATCH_SPEC} from '../panels.ts';
 
 export type CassetteInfo={cassettes:number;lcPerCassette:number;type:'A'|'B'|'C';mpo:'MPO-12'|'MPO-24';/** breakout cassette (MPO-8/16 → 4/8 LC duplex, fibres paired 1-12, 2-11 …) for parallel optics; 0 = pair-wise 12-fibre cassette */breakoutLanes:number};
@@ -80,7 +81,7 @@ export function evaluatePath(b:Board,segs:Cable[],crossed:{d:Device;kind:'casset
  const grade=gradeOf(b),G=LOSS_GRADES[grade],phy=phyFor(speedMbps,sm,trunks>0,segs.map(c=>String(c.type??'')).join(' '));
  const fg:FibreGradeName=sm?'os2':segs.some(c=>/om3/i.test(String(c.type??''))||(c as {fibre?:string}).fibre==='om3')?'om3':'om4',row=gradeRow(phy,fg)??{m:Infinity,db:1.9};
  const lossDb=Math.round((dirtyEnds.length*0.75+lcPairs*G.lcPair+mpoPairs*(sm?G.mpoPairSm:G.mpoPairMm)+fibreM/1000*(sm?G.smPerKm:G.mmPerKm))*100)/100,budgetDb=row.db,marginDb=Math.round((budgetDb-lossDb)*100)/100;
- const notes=[...(dirtyEnds.length?[`Dirty connector on ${dirtyEnds.map(e=>`${b.devices.find(x=>x.id===e.device)?.name} ${e.port}`).join(', ')}: fails IEC 61300-3-35 end-face inspection, +0.75 dB per contaminated mated pair — inspect & clean.`]:[]),`Design grade: ${grade} — ${G.source}.`,`Channel budget ${row.db} dB: IEEE ${phy.clause} ${phy.phy} on ${fg.toUpperCase()} up to ${row.m} m (${phy.verified?'checked: '+phy.src:'UNVERIFIED — '+phy.src}${phy.note?'; '+phy.note:''}).`];
+ const notes=[...(dirtyEnds.length?[`Dirty connector on ${dirtyEnds.map(e=>{const dv=b.devices.find(x=>x.id===e.device);return dv?portTitle(dv,e.port):e.port;}).join(', ')}: fails IEC 61300-3-35 end-face inspection, +0.75 dB per contaminated mated pair — inspect & clean.`]:[]),`Design grade: ${grade} — ${G.source}.`,`Channel budget ${row.db} dB: IEEE ${phy.clause} ${phy.phy} on ${fg.toUpperCase()} up to ${row.m} m (${phy.verified?'checked: '+phy.src:'UNVERIFIED — '+phy.src}${phy.note?'; '+phy.note:''}).`];
  // a breakout cassette pairs fibres 1-12, 2-11 … so a Type-B trunk from the parallel optic plus an A-B cord (or A trunk + A-A cord) is the working combination
  const polarityOk=breakout?(breakout.lanes>0&&flips%2===0):flips%2===1;void cords;const overReach=fibreM>row.m;
  const reason=breakout&&!breakout.lanes?'a pair-wise 12-fibre cassette cannot break out a parallel optic: its LC pairs join two transmit (or two receive) lanes — use an MPO-8 → 4 × LC breakout cassette'

@@ -4,7 +4,7 @@
 import {at,type Board,type Cable,type Device,type Endpoint} from '../../board.ts';
 import {patchPartner} from '../../panels.ts';
 import {cableLength} from '../../path/lengths.ts';
-import {realPortName} from '../../physicalPorts.ts';
+import {portTitle} from '../../portNames.ts';
 
 export const SIMULATED='Simulated reading — derived from the lab model (lengths, terminations, optics, injected faults), not a measurement.';
 export type RunHop={device:Device;port:string};
@@ -30,7 +30,7 @@ export function traceRun(b:Board,cableId:string):Run|undefined{
  const segments=[...[...A.segs].reverse(),start,...B.segs],segLengthM=segments.map(c=>segLen(b,c));
  return {segments,ends:[A.end,B.end].filter(Boolean) as RunHop[],panels:[...A.panels.reverse(),...B.panels],lengthM:Math.round(segLengthM.reduce((s,x)=>s+x,0)*10)/10,segLengthM};
 }
-export const hopName=(h:RunHop)=>`${h.device.name} ${realPortName(h.device,h.port).split(' · ')[0]}`;
+export const hopName=(h:RunHop)=>portTitle(h.device,h.port);
 /** Deterministic 0–1 from a string (stable per cable so a re-test reads the same). */
 export function frac(s:string):number{let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return ((h>>>0)%10000)/10000;}
 export const r1=(n:number)=>Math.round(n*10)/10,r2=(n:number)=>Math.round(n*100)/100;

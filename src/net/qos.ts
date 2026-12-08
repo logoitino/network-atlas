@@ -6,6 +6,7 @@
    congested egress the scheduler serves the LLQ (priority) first, then CBWFQ guarantees, then shares the rest — so voice
    keeps low latency and no loss while bulk traffic queues and drops. Counters per interface / direction / class. */
 import type {Board,Device} from '../board.ts';
+import {portDisplayName} from '../portNames.ts';
 import type {QosAction,QosClassMap} from './types.ts';
 import {evalAcl} from './features.ts';
 import type {Flow,FlowResult,TrafficResult} from './traffic.ts';
@@ -40,8 +41,8 @@ export function applyQos(b:Board,flows:Flow[],tr:TrafficResult):{effects:Map<str
  tr.flows.forEach((r:FlowResult,i)=>{const f=flows[i];if(!r.ok)return;let dscp=f.dscp??(f.app==='voice'?46:0),rate=f.rateMbps,loss=0; /* offered load: the scheduler decides who gets the congested capacity */let lim:QosFlowEffect['limitedBy'],det:string|undefined;
   const pk=():Pk=>({dscp,proto:f.proto,dport:f.dport,src:ipOf(f.src),dst:ipOf(f.dst)});
   const police=(d:Device,port:string,dir:'in'|'out',a:QosAction,cls:string)=>{if(a.set?.dscp!==undefined)dscp=dscpOf(a.set.dscp);if(a.set?.precedence!==undefined)dscp=a.set.precedence<<3;
-   if(a.police){const cir=a.police.cirBps/1e6;if(rate>cir){const ex=rate-cir;if(a.police.exceed==='drop'){loss+=ex/(rate+loss);cnt(d.id,port,dir,cls,cir,ex);rate=cir;lim='QoS policing';det=`policed to ${fmt(cir)} by ${d.name} ${port} (${cls})`;return;}if(a.police.exceed==='set-dscp-transmit'&&a.police.exceedDscp!==undefined)dscp=dscpOf(a.police.exceedDscp);}}
-   if(a.shape){const sh=a.shape.averageBps/1e6;if(rate>sh){rate=sh;lim='QoS queueing';det=`shaped to ${fmt(sh)} on ${d.name} ${port}`;}}
+   if(a.police){const cir=a.police.cirBps/1e6;if(rate>cir){const ex=rate-cir;if(a.police.exceed==='drop'){loss+=ex/(rate+loss);cnt(d.id,port,dir,cls,cir,ex);rate=cir;lim='QoS policing';det=`policed to ${fmt(cir)} by ${d.name} ${portDisplayName(d,port,'cli')} (${cls})`;return;}if(a.police.exceed==='set-dscp-transmit'&&a.police.exceedDscp!==undefined)dscp=dscpOf(a.police.exceedDscp);}}
+   if(a.shape){const sh=a.shape.averageBps/1e6;if(rate>sh){rate=sh;lim='QoS queueing';det=`shaped to ${fmt(sh)} on ${d.name} ${portDisplayName(d,port,'cli')}`;}}
    cnt(d.id,port,dir,cls,rate,0);};
   for(const h of r.path){const d=dev.get(h.device);if(!d)continue;
    if(h.inPort&&d.kind==='switch'&&d.net?.qosMqc?.mlsQos){const t=d.net.ifaces?.[h.inPort]?.trust;if(t!=='dscp'&&t!=='cos')dscp=0;} /* mls qos: untrusted ports re-mark to 0 */

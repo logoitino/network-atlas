@@ -1,6 +1,7 @@
 /* Fibre instruments: light source + power meter (Tier 1 OLTS, TIA-568.3-D / TIA-526-14-C one-cord reference), optical power
    meter on a live port, visual fault locator (650 nm) and OTDR (Tier 2) trace with an event table. */
 import {at,type Board,type Cable,type Endpoint} from '../../board.ts';
+import {portDisplayName} from '../../portNames.ts';
 import {CABLE_TYPES} from '../../cabling.ts';
 import {portStat} from '../../portTelemetry.ts';
 import {linkBudget} from '../../path/budget.ts';
@@ -28,7 +29,7 @@ function runEvents(b:Board,run:Run,nm:number):{events:Event[];lengthM:number}{
   if(dm?.bend)ev.push({distanceM:r1(x+(dm.atM??L*.55)),kind:'bend',lossDb:BEND_DB[nm]??1.2,where:`macrobend on ${c.label??'this cable'} (tighter than the minimum bend radius)`});
   if(dm?.break||(dm?.lossDb??0)>=20)ev.push({distanceM:r1(x+(dm?.atM??L*.4)),kind:'break',lossDb:40,reflectanceDb:-14,where:'fibre break'});
   else if(dm?.lossDb)ev.push({distanceM:r1(x+(dm.atM??L*.5)),kind:'bend',lossDb:dm.lossDb,where:'damaged fibre (crush / stress)'});
-  x+=L;const p=run.panels[i];if(p&&i<run.segments.length-1){const dirty=isDirtyEnd(p.device,p.inPort)||isDirtyEnd(p.device,p.outPort);ev.push({distanceM:r1(x),kind:dirty?'dirty':'connector',lossDb:r2(pairLoss(p.device.id+p.inPort)+(dirty?.75:0)),reflectanceDb:dirty?-35:-50,where:`${p.device.name} ${p.inPort}/${p.outPort} adapter`});}});
+  x+=L;const p=run.panels[i];if(p&&i<run.segments.length-1){const dirty=isDirtyEnd(p.device,p.inPort)||isDirtyEnd(p.device,p.outPort);ev.push({distanceM:r1(x),kind:dirty?'dirty':'connector',lossDb:r2(pairLoss(p.device.id+p.inPort)+(dirty?.75:0)),reflectanceDb:dirty?-35:-50,where:`${p.device.name} ${portDisplayName(p.device,p.inPort)}/${portDisplayName(p.device,p.outPort)} adapter`});}});
  const endN=run.ends[1];if(endN)ev.push({distanceM:r1(x),kind:'end',lossDb:r2(pairLoss(endN.device.id+endN.port)+(isDirtyEnd(endN.device,endN.port)?.75:0)),reflectanceDb:-48,where:hopName(endN)});
  return {events:ev.sort((a,b)=>a.distanceM-b.distanceM),lengthM:x};
 }

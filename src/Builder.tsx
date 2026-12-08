@@ -7,7 +7,11 @@ import {syncPowerFeeds,serviceCables,servicePort,serviceTypesFor,serviceTargets,
 import {CABLE_STYLE} from './cabling';
 import {ChassisViewer} from './ChassisViewer';
 import {isReference,references,deviceModelLabel,realPortName,applianceModels,isApplianceModel,type Reference} from './references';
-import {Fragment,memo,useCallback,useEffect,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointerEvent,useMemo} from 'react';
+import {Fragment,cloneElement,memo,useCallback,useEffect,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointerEvent,type ReactElement,useMemo} from 'react';
+import {createPortal} from 'react-dom';
+import {defaultLayout,dockPanel,floatPanel,layoutSig,loadLayout,saveLayout,type PanelId,type WorkspaceLayout} from './ui/layout/workspaceLayout';
+import {PanelGrip,ResizeHandles,SnapOverlay,type LayoutApi} from './ui/layout/PanelChrome';
+import './ui/layout/workspace.css';
 import {liveTransform,panBy,sameCam,wheelIntent,zoomAt,tierOf as zoomTier,scaleBucket,setGestureActive,gestureActive,type Cam,type Box} from './motion/mapCamera';
 import type {ReactNode} from 'react';
 import './builder.css';
@@ -478,6 +482,17 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const exportedBoard=useRef<Board|null>(null),[unsavedOpen,setUnsavedOpen]=useState(false);
  useEffect(()=>{setNoticeStale(false);setNoticeOpen(false);const tm=window.setTimeout(()=>whenSettled(()=>setNoticeStale(true)),8000);let t2=0;if(notice&&notice.length>72){setNoticeToast(notice);t2=window.setTimeout(()=>whenSettled(()=>setNoticeToast('')),6000);}else setNoticeToast('');return()=>{window.clearTimeout(tm);window.clearTimeout(t2);};},[notice]);
  const [dcSide,setDcSide]=useState<'front'|'rear'>('front'),[wideDock,setWideDock]=useState(false);
+ /* v38: workspace layout — tray, tool rail and the configure window dock to an edge or float (src/ui/layout) */
+ const [ws,setWsRaw]=useState<WorkspaceLayout>(loadLayout),wsLayer=useRef<HTMLDivElement>(null),[wsLayerOn,setWsLayerOn]=useState(false);
+ const [desk,setDesk]=useState(()=>typeof window==='undefined'||!window.matchMedia||window.matchMedia('(min-width: 601px)').matches);
+ useEffect(()=>{const m=window.matchMedia?.('(min-width: 601px)');if(!m)return;const f=()=>setDesk(m.matches);m.addEventListener?.('change',f);return()=>m.removeEventListener?.('change',f);},[]);
+ useLayoutEffect(()=>{setWsLayerOn(Boolean(wsLayer.current));const st=wsLayer.current?.parentElement,hud=st?.querySelector<HTMLElement>(':scope > .v31-hud, :scope > .lab-hud-top');if(st&&hud){const t=hud.offsetTop+hud.offsetHeight+'px';if(st.style.getPropertyValue('--ws-top')!==t)st.style.setProperty('--ws-top',t);}});
+ // the configure window remembers its floating rect per workspace view (network map / data center)
+ const wsView=view;useEffect(()=>{const r=ws.inspectorFloat?.[wsView];if(r&&ws.inspector.mode==='float'&&(r.x!==ws.inspector.float.x||r.y!==ws.inspector.float.y||r.w!==ws.inspector.float.w||r.h!==ws.inspector.float.h))setWs(l=>({...l,inspector:{...l.inspector,float:r}}));},[wsView]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(ws.inspector.mode!=='float')return;const cur=ws.inspectorFloat?.[wsView];const f=ws.inspector.float;if(cur&&cur.x===f.x&&cur.y===f.y&&cur.w===f.w&&cur.h===f.h)return;setWs(l=>({...l,inspectorFloat:{...l.inspectorFloat,[wsView]:l.inspector.float}}));},[ws.inspector.float,ws.inspector.mode]); // eslint-disable-line react-hooks/exhaustive-deps
+ const setWs=useCallback((f:(l:WorkspaceLayout)=>WorkspaceLayout)=>setWsRaw(l=>{const n=f(l);if(n===l)return l;saveLayout(n);return n;}),[]);
+ const panelEls=useRef<Record<PanelId,HTMLElement|null>>({tray:null,rail:null,inspector:null});
+ const wsApi:LayoutApi=useMemo(()=>({layout:ws,set:setWs,reset:()=>setWs(()=>defaultLayout()),layer:()=>wsLayer.current,home:{tray:'bottom',rail:'left',inspector:'right'}}),[ws,setWs]);
  type Ctx={x:number;y:number;kind:'device'|'port'|'cable'|'canvas';id?:string;port?:string;pt?:{x:number;y:number}};
  const [cableMode,setCableMode]=useState<CableColorMode>(()=>{const v=localStorage.getItem('network-atlas-cable-mode');return v==='vlan'||v==='speed'||v==='status'?v:'type';}),[showLegend,setShowLegend]=useState(true),[roleTint,setRoleTint]=useState(true);
  useEffect(()=>{try{localStorage.setItem('network-atlas-cable-mode',cableMode);}catch{/* */}},[cableMode]);
@@ -1412,7 +1427,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const practiceNext=nextPracticeLink(board);
  const toScreen=(sx:number,sy:number):[number,number]=>{const k=Math.min(mapSize.w/vw,mapSize.h/vh),ox=(mapSize.w-vw*k)/2,oy=(mapSize.h-vh*k)/2;return [ox+(sx-cam2d.x)*k,oy+(sy-cam2d.y)*k];};
  const focusDevice=focus?at(board,focus.kind==='device'?focus.id:focus.device):undefined;
- let focusCard=null;
+ let focusCard:ReactNode=null;
  const show2D=view==='network'?!net3d:!three;
  const walkCableId=walk?(()=>{try{return resolveStepTarget(board,walk.procId,walk.i,walk.deviceId)?.cableId;}catch{return undefined;}})():undefined;
  const runTrace=traceId?traceRun(board,traceId):undefined,traceSet=new Set(runTrace?.hops.map(h=>h.cable.id)??[]);
@@ -1829,6 +1844,22 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const layoutDirty=board.devices.length>0&&exportedBoard.current!==board&&hist.current.past.length>0;
  function writeMemAll(){let b=board;const done:string[]=[];for(const u of unsavedDevs){const d=at(b,u.id);if(!d)continue;try{const r=runLiveCli(b,u.id,consoleStartCli(d),'write memory',rt);b=r.board??b;done.push(d.name);}catch{/* skip */}}
   update(b,`write memory on ${done.length} device${done.length===1?'':'s'}: ${done.join(', ')} — startup configs now match running.`);setUnsavedOpen(false);}
+ /** v38: put a dockable panel in its place — docked in the page flow with a grip and an inner resize border, or
+     floating in the workspace layer as a window (grip, 8 resize handles); a phone keeps the original element. */
+ const wsWrap=(id:PanelId,el:ReactElement):ReactElement=>{
+  if(!desk||chassisOpen)return el;
+  const p=ws[id],floating=p.mode==='float'||Boolean(id==='inspector'&&p.maximized),ref=(n:HTMLDivElement|null)=>{panelEls.current[id]=n;},get=()=>panelEls.current[id];
+  const vertical=floating||p.edge==='left'||p.edge==='right';
+  const inner=id==='tray'?cloneElement(el as ReactElement<{layout?:string}>,{layout:vertical||p.size>140?'grid':'strip'}):el;
+  const title=id==='tray'?'Device tray':id==='inspector'?(focusCard?'Configure':'Build workflow'):'Tools';
+  const collapse=id==='tray'?{collapsed:!trayOpen,toggle:()=>setTrayOpen(o=>!o)}:id==='inspector'?{collapsed:p.collapsed,toggle:()=>setWs(l=>({...l,inspector:{...l.inspector,collapsed:!l.inspector.collapsed}}))}:undefined;
+  const grip=<PanelGrip api={wsApi} id={id} panel={get} title={title} compact={id==='rail'} collapse={collapse}>
+   {id==='inspector'&&<button type="button" className="ws-btn" aria-pressed={Boolean(p.maximized)} aria-label={p.maximized?'Restore configure window':'Maximize configure window'} title={p.maximized?'Restore':'Maximize (fill the workspace)'} onClick={()=>setWs(l=>({...l,inspector:{...l.inspector,maximized:!l.inspector.maximized,collapsed:false}}))}>{p.maximized?'❐':'⤢'}</button>}
+  </PanelGrip>;
+  const cls=`ws-panel ws-${id}${floating?' ws-float':' ws-dock edge-'+p.edge}${p.maximized?' ws-max':''}${(id==='inspector'&&p.collapsed)||(id==='tray'&&!trayOpen)?' ws-collapsed':''}${id==='tray'&&vertical?' ws-vertical':''}`;
+  const body=<div className={cls} ref={ref} data-panel={id} style={floating&&!p.maximized?{left:p.float.x,top:p.float.y,width:p.float.w,height:id==='rail'?undefined:p.float.h}:undefined}>{grip}<div className="ws-body">{inner}</div><ResizeHandles api={wsApi} id={id} panel={get}/></div>;
+  if(floating){const layer=wsLayer.current;return layer&&wsLayerOn?createPortal(body,layer):<></>;}
+  return body;};
  // v37 UX-19: entering the World page starts with no selection carried over from the map
  useEffect(()=>{if(worldMode){setPick('');setFocus(null);setMulti([]);}},[worldMode]); // eslint-disable-line react-hooks/exhaustive-deps
  const selChip:ReactNode=(()=>{const d=crumbSel;if(!d||worldMode)return null; /* v37 UX-19: the World page has no map selection */
@@ -2007,7 +2038,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   for(const m of (ls??sc).querySelectorAll('.map-stage'))t(m,'has-swap',Boolean(m.querySelector(':scope > .dnd-swap')));
  });
  return <main className="builder full-lab">
-  <div className={`lab-stage workflow-stage${wideDock?' wide-dock':''}${mountTools?'':' tools-closed'}${chassisOpen?' is-chassis':''}`}>
+  <div className={`lab-stage workflow-stage${wideDock?' wide-dock':''}${mountTools?'':' tools-closed'}${chassisOpen?' is-chassis':''}${desk&&!chassisOpen?` ws-on ws-tray-${ws.tray.mode==='float'?'float':ws.tray.edge} ws-rail-${ws.rail.mode==='float'?'float':ws.rail.edge} ws-insp-${ws.inspector.maximized?'max':ws.inspector.mode==='float'?'float':ws.inspector.edge}${ws.inspector.collapsed?' ws-insp-collapsed':''}${trayOpen?'':' ws-tray-collapsed'}`:''}`} style={desk?{['--ws-tray' as string]:`${ws.tray.size}px`,['--ws-insp' as string]:`${ws.inspector.size}px`}:undefined}>
+   {desk&&<div className="ws-layer" ref={wsLayer}><SnapOverlay/></div>}
    <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void openFile(f);}}/>
    <header className="lab-hud-top workflow-hud v31-hud">
     <MenuBar menus={menus}/>
@@ -2365,7 +2397,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     )}
 
     {(!show2D||chassisOpen)&&<ViewCube host={canvasRef.current} label={chassisOpen?'Chassis':view==='dc'?'Rack':'Bench'}/>}
-    {!chassisOpen&&!floorMode&&<ToolRail mode={toolMode} setMode={chooseTool} forceOpen={tourOpen} actions={[
+    {!chassisOpen&&!floorMode&&wsWrap('rail',<ToolRail mode={toolMode} setMode={chooseTool} forceOpen={tourOpen} actions={[
      {id:'zin',label:'Zoom in',icon:'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4M8 11h6M11 8v6',run:()=>zoomMap(1.2),hidden:!show2D},
      {id:'zout',label:'Zoom out',icon:'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4M8 11h6',run:()=>zoomMap(.83),hidden:!show2D},
      {id:'fit',label:'Fit map',key:'0',icon:'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',run:fitMap,hidden:!show2D},
@@ -2378,7 +2410,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      {id:'traffic',label:'Traffic generator',key:'T',icon:'M3 12h4l3-8 4 16 3-8h4',run:()=>setTrafficOpen(o=>!o)},
      {id:'exercises',label:'Guided exercises',key:'G',icon:'M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5M22 9v6',run:()=>setGuideOpen(o=>!o)},
      {id:'help',label:'Keyboard shortcuts',key:'?',icon:'M12 18h.01M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7v.5',run:()=>setHelpOpen(true)},
-    ]}/>}
+    ]}/>)}
     {(guideOpen&&exState||guideHidden)?null:guide}
     {guideOpen&&!chassisOpen&&<LabGuide board={board} rt={rt} state={exState} setState={s=>{setExState(s?{...s,open:true}:null);}} onStart={startExercise} onRunSolution={runSolution} onFocus={exerciseFocus} onApplyBoard={(nb,msg)=>update(nb,msg)} onTask={setExTask} onProgress={recordProgress} in3D={!show2D} onShow3D={tk=>{const again=!show2D&&exTask?.id===tk.id&&!exZoom;setExZoom(again);setExTask(tk);if(view==='network')setNet3d(true);else setThree(true);note(again?`3D close-up: ${tk.title} (click again to frame the whole device)`:`3D: ${tk.title} — click Focus in 3D again for a close-up`);}} onClose={()=>{setGuideOpen(false);if(exState)setExState({...exState,open:false});}}/>}
     {trafficOpen&&!chassisOpen&&<TrafficPanel board={board} flows={flows} setFlows={setFlows} running={trafficOn} setRunning={on=>{setTrafficOn(on);note(on?'Traffic running: cables show load (green → red) and every port counter reflects it.':'Traffic stopped.');}} result={traffic} onClose={()=>setTrafficOpen(false)} onShowPath={c=>setHighlight(c)}/>}
@@ -2446,12 +2478,12 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       <button type="button" className="primary" onClick={()=>{const c=window.confirm;window.confirm=()=>true; /* the notice was shown and accepted here */let on=false;try{on=PT_FILES_SETTING.set(true);}finally{window.confirm=c;}setPtOn(on);setPtAsk(false);note(on?'Packet Tracer file support is on: File ▸ Import / Export now offer .pkt / .pka.':'Could not turn Packet Tracer file support on (storage unavailable).');}}>Accept and turn on</button></div></div>}
     </section></div>}
     {complexPdu&&<ComplexPduDialog board={board} init={complexPdu} onClose={()=>setComplexPdu(null)} onCreate={sp=>{setComplexPdu(null);fireSpec(sp,sp.edit);openDock('pdus');}}/>}
-    {!chassisOpen&&!floorMode&&<DeviceTray scope={trayScope} labs={LAB_PRESETS.map(l=>({id:l.id,label:l.label,sub:l.sub,run:()=>loadLab(l.id)}))} open={trayOpen} onToggle={()=>setTrayOpen(o=>!o)} kinds={libraryGroups.flatMap(g=>g.kinds)} itemProps={trayItemProps} cableProps={trayCableProps} armedCable={pendingCable?.type} autoArmed={autoCable!==undefined} onAuto={()=>{if(autoCable!==undefined){setAutoCable(undefined);note('Automatic connection off.');}else{setPendingCable(null);setAutoCable(null);note('Automatic connection: click any port, then the far-end port. The compatible cable and optics are picked for you.');}}} view={view} onRack={quickRack} onOpenRack={()=>quickRack('orv3')} onAutoRack={autoRack} racks={board.racks.length}
-     right={<><PduList onOpen={()=>openDock('pdus')} pdus={pdus} selected={selPdu} onSelect={id=>{setSelPdu(id);const r=pdus.find(x=>x.id===id);if(r){showEvents(r.events);setHighlight([...new Set(r.events.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))]);}}} onDelete={id=>setPdus(p=>p.filter(x=>x.id!==id))} onClear={()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}}/><ModeSwitch mode={simMode} setMode={switchSim}/></>}/>}
+    {!chassisOpen&&!floorMode&&wsWrap('tray',<DeviceTray scope={trayScope} labs={LAB_PRESETS.map(l=>({id:l.id,label:l.label,sub:l.sub,run:()=>loadLab(l.id)}))} open={trayOpen} onToggle={()=>setTrayOpen(o=>!o)} kinds={libraryGroups.flatMap(g=>g.kinds)} itemProps={trayItemProps} cableProps={trayCableProps} armedCable={pendingCable?.type} autoArmed={autoCable!==undefined} onAuto={()=>{if(autoCable!==undefined){setAutoCable(undefined);note('Automatic connection off.');}else{setPendingCable(null);setAutoCable(null);note('Automatic connection: click any port, then the far-end port. The compatible cable and optics are picked for you.');}}} view={view} onRack={quickRack} onOpenRack={()=>quickRack('orv3')} onAutoRack={autoRack} racks={board.racks.length}
+     right={<><PduList onOpen={()=>openDock('pdus')} pdus={pdus} selected={selPdu} onSelect={id=>{setSelPdu(id);const r=pdus.find(x=>x.id===id);if(r){showEvents(r.events);setHighlight([...new Set(r.events.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))]);}}} onDelete={id=>setPdus(p=>p.filter(x=>x.id!==id))} onClear={()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}}/><ModeSwitch mode={simMode} setMode={switchSim}/></>}/>)}
    </section>
 
    {!mountTools&&!chassisOpen&&!worldMode&&!floorMode&&!(view==='dc'&&dcFloor)&&<nav className="dock-stepper" aria-label="Workflow steps">{workflow.map(([k,l],i)=><button key={k} type="button" aria-current={tool===k?'step':undefined} title={`${l} — open the tools panel at this step`} onClick={()=>setStep(k as Step)}><b>{String(i+1).padStart(2,'0')}</b><span>{l}</span></button>)}</nav>}
-   {mountTools&&<aside className="builder-dock" id="builder-workflow" aria-label="Build workflow">
+   {mountTools&&wsWrap('inspector',<aside className="builder-dock" id="builder-workflow" aria-label="Build workflow">
     <div className="workflow-top">
      <span className="workflow-kicker">{focusCard?'INSPECTOR':'WORKFLOW'}</span><small>{saved?'Saved locally':'Not saved'}</small>
     </div>
@@ -2554,7 +2586,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      </details>
     </section>
     </>}
-   </aside>}
+   </aside>)}
   </div>
  </main>;
 }

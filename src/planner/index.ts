@@ -16,6 +16,7 @@ export {buildGuide,factoryReset,factoryName,applyGuide,applyRemaining,stepFor,ru
 import {recommendEquipment,requestToRequirements} from './advisor.ts';
 export {recommendEquipment,requestToRequirements,planRequirementsQuestions,modelSpec,type RecRequest,type RecItem,type Recommendation,type ModelSpec} from './advisor.ts';
 export {layoutBoard,overlaps} from './layout.ts';
+import {scenarioBuilder} from './scenarios/build.ts';
 import {defaultRequest,PLAN_QUESTIONS,TIERS,type NetworkTier,type Plan,type PlanItem,type PlanQuestion,type PlanRequest} from './types.ts';
 import type {Board} from '../board.ts';
 import {flavorOf} from '../cli/common.ts';
@@ -28,6 +29,9 @@ import {moduleOfPort,moduleSlots} from '../anatomy.ts';
 import {psuBays} from '../hardware.ts';
 
 export {defaultRequest,PLAN_QUESTIONS,TIERS};
+export {SCENARIOS,SCENARIO_INFO,SCENARIO_IDS,scenarioInfo,type ScenarioId,type ScenarioInfo} from './scenarios/index.ts';
+export {planScenario,scenarioPlan} from './scenarios/build.ts';
+import {registerPlanner} from './scenarios/build.ts';
 export type {NetworkTier,Plan,PlanItem,PlanQuestion,PlanRequest};
 export {suggestionsFor,guessTier,isUnconfiguredBuild,type PlannerSuggestion} from './suggest.ts';
 
@@ -49,7 +53,9 @@ export function normalizeRequest(req:Partial<PlanRequest>&{tier:NetworkTier}):Pl
 export function planNetwork(input:PlanRequest,opts:{unconfigured?:boolean}={}):Plan{
  const req=normalizeRequest(input);
  let dr:Draft,extra:(b:Board)=>Check[]=()=>[];
- switch(req.tier){
+ const sc=req.scenario?scenarioBuilder(req.scenario):undefined;
+ if(sc){const d=sc(req);dr=d;if('extra' in d)extra=(d as {extra:(b:Board)=>Check[]}).extra;}
+ else switch(req.tier){
   case 'home':dr=planHome(req);break;
   case 'small-business':dr=planSmall(req);break;
   case 'commercial':dr=planCampus(req,false);break;
@@ -139,3 +145,5 @@ function secureMgmt(b:Board,tier:string){
 /** Static default routes go last: a more-specific static whose next hop sits on a link that is down must then fail to
     resolve (and be withdrawn) instead of resolving recursively through the default route and black-holing traffic. */
 function defaultLast(b:Board){for(const d of b.devices){const r=d.net?.routes;if(!r?.length)continue;d.net!.routes=[...r.filter(x=>x.mask!=='0.0.0.0'),...r.filter(x=>x.mask==='0.0.0.0')];}}
+
+registerPlanner({planNetwork}); // lets planScenario() run the whole pipeline without an import cycle

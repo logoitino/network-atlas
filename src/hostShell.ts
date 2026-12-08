@@ -30,7 +30,8 @@ export function hostPrompt(d:Device):string{
 function nic(b:Board,d:Device):string{return ports(d).find(p=>linkUp(b,d,p))??ports(d)[0];}
 /** The OS name of a host's active NIC (eno1, eth0, Ethernet …) — used by the advisor's generated commands. */
 export const hostNicName=(b:Board,d:Device)=>ifName(d,nic(b,d));
-const ifName=(d:Device,p:string)=>hostOs(d)==='windows'?'Ethernet':d.kind==='server'?serverIfName(d,p):/^(Cu|Fo)\d/.test(cliName(d,p))?`eth${Math.max(0,ports(d).indexOf(p))}`:cliName(d,p);
+/* the OS's own interface name: Windows "Ethernet", server NIC names, embedded-Linux appliances eth0… (never the faceplate text) */
+const ifName=(d:Device,p:string)=>hostOs(d)==='windows'?'Ethernet':d.kind==='server'?serverIfName(d,p):(()=>{const c=cliName(d,p);return /^(eth|en|wlan|br)\d/.test(c)?c:`eth${Math.max(0,ports(d).filter(x=>/^(Cu|Fo)\d/.test(x)).indexOf(p))}`;})();
 const winMac=(m:string)=>m.toUpperCase().replace(/:/g,'-');
 type Out={board:Board;output:string;events?:SimEvent[]};
 

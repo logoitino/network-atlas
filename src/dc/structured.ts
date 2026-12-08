@@ -3,6 +3,7 @@
    every trunk and patch cord with lengths and slack loops, a pull list / cable schedule (CSV), TOR / EOR / MOR
    comparison, OOB management per row and spine placement. */
 import {deviceUnits,type Board,type Device,type Site} from '../board.ts';
+import {portDisplayName,portTitle} from '../portNames.ts';
 import {CABLE_TYPES} from '../cabling.ts';
 import {RACK_U_MAX,CONSOLE_SERVERS,OOB_SWITCHES,POLARITY,RACK_PDUS,TRAY_FILL_MAX_PCT,TRAYS,type PolarityMethod} from './catalog.ts';
 import {circuitForPdu} from './powerPlan.ts';
@@ -17,7 +18,7 @@ const stdLen=(m:number,list=PATCH_LENGTHS)=>list.find(x=>x>=m)??Math.ceil(m);
 export const TRAY_FILL={recommended:40,max:TRAY_FILL_MAX_PCT};
 const hallCode=(m:DcModel,hallId:string)=>`DH${m.halls.findIndex(h=>h.id===hallId)+1}`;
 /** TIA-606-C identifier: hall.row-rack.U.port, e.g. DH1.A03.U42.P05. */
-export const tia606=(hall:string,rack:string,u?:number,port?:string|number)=>`${hall}.${rack}${u!==undefined?`.U${String(u).padStart(2,'0')}`:''}${port!==undefined?(/\d/.test(String(port))?`.P${String(port).replace(/^[A-Za-z]+/,'').padStart(2,'0')}`:`.${String(port).toUpperCase()}`):''}`;
+export const tia606=(hall:string,rack:string,u?:number,port?:string|number)=>`${hall}.${rack}${u!==undefined?`.U${String(u).padStart(2,'0')}`:''}${port!==undefined?(typeof port==='number'||/^\d+$/.test(String(port))?`.P${String(port).padStart(2,'0')}`:/\d/.test(String(port))?`:${port}`:`.${String(port).toUpperCase()}`):''}`;
 
 // ───────────────────────────── spaces
 export type Space={kind:'MDA'|'HDA'|'ZDA'|'EDA'|'ER';slotId:string;rackId:string|null;label:string;row:string;note:string};
@@ -78,14 +79,14 @@ export function cableSchedule(board:Board,site:Site|string):{rows:ScheduleRow[];
  // patch cords device ↔ top-of-rack panel, both ends of every structured link (+ MDA cross-connect jumpers)
  let pc=0;
  for(const l of fp.links){const c=board.cables.find(x=>x.id===l.cableId)!,A=dev.get(c.a.device)!,B=dev.get(c.b.device)!;
-  if(!l.fibres){rows.push({id:`D${String(++pc).padStart(4,'0')}`,kind:'dac',labelA:tia606(code(A.rack),lab(A.rack),A.unit,c.a.port),labelB:tia606(code(B.rack),lab(B.rack),B.unit,c.b.port),from:`${A.name} ${c.a.port}`,to:`${B.name} ${c.b.port}`,type:l.cableType,connector:'—',fibres:0,polarity:'—',lengthM:stdLen(l.lengthM,DAC_LENGTHS),slackM:0,route:'point-to-point',notes:l.problems.join(' ')||'Inter-rack DAC/AOC'});continue;}
+  if(!l.fibres){rows.push({id:`D${String(++pc).padStart(4,'0')}`,kind:'dac',labelA:tia606(code(A.rack),lab(A.rack),A.unit,portDisplayName(A,c.a.port,'label')),labelB:tia606(code(B.rack),lab(B.rack),B.unit,portDisplayName(B,c.b.port,'label')),from:portTitle(A,c.a.port),to:portTitle(B,c.b.port),type:l.cableType,connector:'—',fibres:0,polarity:'—',lengthM:stdLen(l.lengthM,DAC_LENGTHS),slackM:0,route:'point-to-point',notes:l.problems.join(' ')||'Inter-rack DAC/AOC'});continue;}
   for(const [d,port] of [[A,c.a.port],[B,c.b.port]] as [Device,string][]){const u=panelU(d.rack),len=stdLen(Math.abs(u-d.unit)*U_M+1.2);
-   rows.push({id:`P${String(++pc).padStart(4,'0')}`,kind:'patch',labelA:tia606(code(d.rack),lab(d.rack),d.unit,port),labelB:tia606(code(d.rack),lab(d.rack),u,pc),from:`${d.name} ${port}`,to:`${lab(d.rack)} panel U${u}`,type:l.fibre==='OS2'?'OS2 duplex patch cord':'OM4 duplex patch cord',connector:l.connector,fibres:l.fibres,polarity:l.connector.startsWith('MPO')?`Method ${pol} MPO cord`:'A-to-B duplex',lengthM:len,slackM:r1(len-(Math.abs(u-d.unit)*U_M+.6)),route:'in-rack (vertical manager)',notes:''});}
+   rows.push({id:`P${String(++pc).padStart(4,'0')}`,kind:'patch',labelA:tia606(code(d.rack),lab(d.rack),d.unit,portDisplayName(d,port,'label')),labelB:tia606(code(d.rack),lab(d.rack),u,pc),from:portTitle(d,port),to:`${lab(d.rack)} panel U${u}`,type:l.fibre==='OS2'?'OS2 duplex patch cord':'OM4 duplex patch cord',connector:l.connector,fibres:l.fibres,polarity:l.connector.startsWith('MPO')?`Method ${pol} MPO cord`:'A-to-B duplex',lengthM:len,slackM:r1(len-(Math.abs(u-d.unit)*U_M+.6)),route:'in-rack (vertical manager)',notes:''});}
   if(cc&&mda)rows.push({id:`J${String(++pc).padStart(4,'0')}`,kind:'jumper',labelA:`MDA.XC.${pc}`,labelB:`MDA.XC.${pc+1}`,from:'MDA cross-connect (equipment side)',to:'MDA cross-connect (trunk side)',type:`${l.fibre} jumper`,connector:l.connector,fibres:l.fibres,polarity:'A-to-B',lengthM:3,slackM:1,route:'MDA patch field',notes:'Cross-connect: re-patch without touching active equipment'});
  }
  // intra-rack DACs / copper
  for(const c of board.cables){const A=dev.get(c.a.device),B=dev.get(c.b.device);if(!A||!B||!A.rack||A.rack!==B.rack||!slotOf(A.rack))continue;const t=c.type?CABLE_TYPES[c.type]:undefined,len=stdLen(Math.abs(A.unit-B.unit)*U_M+.5,t?.material==='copper'&&c.type!=='cat6-ethernet'&&c.type!=='cat6a-ethernet'?DAC_LENGTHS:PATCH_LENGTHS);
-  rows.push({id:`D${String(++pc).padStart(4,'0')}`,kind:t?.material==='copper'&&c.type?.includes('dac')?'dac':t?.material==='copper'?'copper':'patch',labelA:tia606(code(A.rack),lab(A.rack),A.unit,c.a.port),labelB:tia606(code(B.rack),lab(B.rack),B.unit,c.b.port),from:`${A.name} ${c.a.port}`,to:`${B.name} ${c.b.port}`,type:t?.label??c.media,connector:t?.connector??'—',fibres:t?.material==='fiber'?2:0,polarity:'—',lengthM:len,slackM:r1(len-Math.abs(A.unit-B.unit)*U_M),route:'in-rack',notes:''});}
+  rows.push({id:`D${String(++pc).padStart(4,'0')}`,kind:t?.material==='copper'&&c.type?.includes('dac')?'dac':t?.material==='copper'?'copper':'patch',labelA:tia606(code(A.rack),lab(A.rack),A.unit,portDisplayName(A,c.a.port,'label')),labelB:tia606(code(B.rack),lab(B.rack),B.unit,portDisplayName(B,c.b.port,'label')),from:portTitle(A,c.a.port),to:portTitle(B,c.b.port),type:t?.label??c.media,connector:t?.connector??'—',fibres:t?.material==='fiber'?2:0,polarity:'—',lengthM:len,slackM:r1(len-Math.abs(A.unit-B.unit)*U_M),route:'in-rack',notes:''});}
  // planned plant from the design when the board has no inter-rack links yet: one uplink trunk per rack to the MDA + its patch cords
  const slotsAll=allSlots(m),mdaSlot=slotsAll.find(p=>p.slot.id===mda?.slotId)??slotsAll.find(p=>p.row.role==='network')??slotsAll[0];
  if(!fp.trunks.length&&mdaSlot){let n=0;
@@ -167,3 +168,46 @@ export function cablingIssues(board:Board,site:Site|string):DcIssue[]{
  return out;
 }
 export {TRAYS};
+
+// ───────────────────────────── v38: building spaces (TIA-942-B / BICSI 002) and MMR cross-connect records
+/** TIA-942-B space role of a site zone (by kind / id), with the enterprise name used alongside it. */
+export type SpaceRole={tia:'ER'|'MMR'|'MDA'|'HDA'|'ZDA'|'EDA'|'TR'|'ELEC'|'MECH'|'NOC'|'DOCK'|'HALL'|'YARD';title:string;enterprise:string;holds:string};
+export const SPACE_ROLES:Record<SpaceRole['tia'],Omit<SpaceRole,'tia'>>={
+ ER:{title:'Entrance room',enterprise:'demarc',holds:'carrier demarcs and entrance facilities (two diverse for Tier III+)'},
+ MMR:{title:'Meet-me room',enterprise:'—',holds:'carrier and customer cross-connect panels'},
+ MDA:{title:'Main distribution area',enterprise:'MDF / core room',holds:'core/spine, border leaves, edge routers, firewalls, main cross-connect'},
+ HDA:{title:'Horizontal distribution area',enterprise:'IDF / TR',holds:'EoR/MoR switches, horizontal cross-connect'},
+ ZDA:{title:'Zone distribution area',enterprise:'consolidation point',holds:'zone patch panels under floor / overhead'},
+ EDA:{title:'Equipment distribution area',enterprise:'server rows',holds:'server cabinets and TOR switches'},
+ TR:{title:'Telecommunications room',enterprise:'IDF (office floors)',holds:'office access switches'},
+ ELEC:{title:'Electrical room',enterprise:'—',holds:'switchgear, UPS, batteries, RPPs'},
+ MECH:{title:'Mechanical plant',enterprise:'—',holds:'chillers, towers, pumps, CDUs'},
+ NOC:{title:'Network operations centre',enterprise:'NOC / security desk',holds:'operations, badge/CCTV head-end'},
+ DOCK:{title:'Loading dock & staging',enterprise:'—',holds:'receiving, unboxing, burn-in staging (keeps cardboard out of the white space)'},
+ HALL:{title:'Computer room (data hall)',enterprise:'white space',holds:'rows of EDA cabinets plus HDA/MDA positions'},
+ YARD:{title:'Generator / plant yard',enterprise:'—',holds:'generators, fuel, outdoor plant'},
+};
+/** TIA role of a site zone (undefined for plain rooms the standard does not name). */
+export function zoneRole(z:{id:string;kind:string;name?:string}):SpaceRole['tia']|undefined{
+ if(z.kind==='mmr')return /^er\b|entrance/i.test(`${z.id} ${z.name??''}`)?'ER':'MMR';
+ return ({mdf:'MDA',idf:'TR',hall:'HALL',power:'ELEC',cooling:'MECH',noc:'NOC',yard:'YARD',row:'EDA'} as Record<string,SpaceRole['tia']>)[z.kind]??(/dock|staging/i.test(`${z.id} ${z.name??''}`)?'DOCK':undefined);
+}
+/** Every named space of a data-center site: its zones by TIA role, plus the MDA/HDA/EDA rack positions from spaces(). */
+export function siteSpaces(board:Board,siteId:string):{zones:{id:string;name:string;role:SpaceRole['tia'];title:string;rect:{x:number;y:number;w:number;d:number}}[];racks:Space[]}{
+ const s=dcSite(board,siteId);if(!s)return {zones:[],racks:[]};
+ const zones=(s.zones??[]).flatMap(z=>{const r=zoneRole(z);return r&&z.kind!=='row'?[{id:z.id,name:z.name,role:r,title:SPACE_ROLES[r].title,rect:{x:z.x,y:z.y,w:z.w,d:z.h}}]:[];});
+ return {zones,racks:spaces(board,s)};
+}
+/** All MMR cross-connect records (v38 `xc`); carriers without records report their legacy count only. */
+export function crossConnects(m:DcModel):{carrier:string;demarc:string;count:number;records:import('./model.ts').CrossConnect[]}[]{
+ return m.mmr.carriers.map(c=>({carrier:c.name,demarc:c.demarc,count:Math.max(c.crossConnects,c.xc?.length??0),records:c.xc??[]}));
+}
+/** Order a cross-connect: LOA reference, carrier demarc → MMR panel port; status starts at "ordered". */
+export function addCrossConnect(board:Board,siteId:string,carrier:string,o:{loa:string;port?:string;demarc?:string}):Board{
+ return withDc(board,siteId,m=>{const c=m.mmr.carriers.find(x=>x.name===carrier)??m.mmr.carriers[0];if(!c)return;const xc=c.xc??(c.xc=[]);
+  xc.push({id:`XC-${String(m.mmr.carriers.reduce((n,x)=>n+(x.xc?.length??0),0)+1).padStart(4,'0')}`,carrier:c.name,loa:o.loa.slice(0,40),demarc:o.demarc??c.demarc,port:o.port??`MMR-PP01:${String(xc.length+1).padStart(2,'0')}`,status:'ordered'});
+  c.crossConnects=Math.max(c.crossConnects,xc.length);});
+}
+export function setCrossConnectStatus(board:Board,siteId:string,id:string,status:import('./model.ts').CrossConnect['status']):Board{
+ return withDc(board,siteId,m=>{for(const c of m.mmr.carriers)for(const x of c.xc??[])if(x.id===id)x.status=status;});
+}

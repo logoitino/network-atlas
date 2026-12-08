@@ -1,0 +1,138 @@
+/* v38 guide model: one step shape for every guide surface — planner build guides, how-to scenarios, the DC build, guided
+   exercises, procedures/walkthroughs, DC bring-up and activities — so the guide panel, "Show me" highlights, "Do it for
+   me", live checks and hint levels behave the same everywhere (spec: /tmp/atlas/specs38/GUIDE-UX.md).
+   Pure module: types, adapters and progress functions. The React hook is src/ui/useGuide.ts. */
+import type {Board} from '../board.ts';
+import type {BuildStep} from '../planner/guide.ts';
+import type {Exercise} from '../exercises/types.ts';
+import type {Procedure} from './procedures.ts';
+import type {Activity} from './activity.ts';
+import type {Bringup,BringupCheck} from '../dc/bringup.ts';
+import type {GlossEntry} from './glossary.ts';
+import {createNetRuntime} from '../net/engine.ts';
+
+// ------------------------------------------------------------------------------------------------ types
+/** What "Show me" highlights. Superset of the walkthrough's WalkTarget and procedures' StepTarget. */
+export type GuideTarget=
+ |{kind:'device';deviceId:string}
+ |{kind:'port'|'optic';deviceId:string;slot:string}
+ |{kind:'psu'|'fan';deviceId:string;slot:string}
+ |{kind:'rack-u';rack:string;u?:number;deviceId?:string}
+ |{kind:'zone';siteId:string;zoneId:string}
+ |{kind:'cable';cableId:string}
+ |{kind:'menu';path:string[]}
+ |{kind:'tab';deviceId?:string;tab:'physical'|'config'|'cli'|'desktop'|'facility'}
+ |{kind:'dc';siteId:string;view:'floor'|'hall3d'|'bringup'|'monitor'|'design'|'facility';focus?:string};
+export type GuideCheck={ok:boolean;detail:string};
+export type GuideStep={id:string;phase:string;title:string;why:string;
+ /** What to do, in the device's own language. */
+ do:{cli?:{device:string;lines:string[];shell?:'console'|'host'};ui?:string[];physical?:string[]};
+ target?:GuideTarget|((b:Board)=>GuideTarget|undefined);
+ /** Ticks from board state; absent → manual "Mark done" (documentation / real-gear steps). */
+ check?:(b:Board)=>GuideCheck;
+ /** "Do it for me". */
+ apply?:(b:Board)=>Board;
+ /** Hint ladder: [nudge, hint]; the answer is `do`. */
+ hints?:[string,string];
+ /** Not simulated in this lab (features.ts not-simulated): manual tick, never counted as lab-verified. */
+ realGear?:boolean;
+ /** Optional pro-install extra (collapsed group). */extra?:boolean;
+ /** Plug-and-play gear: the only action is to confirm it is plugged in. */plugIn?:boolean;
+ /** Expected outcome shown under the step ("Replies from 8.8.8.8"). */expect?:string;
+ /** Shown only in expert mode. */expertOnly?:boolean;
+ glosses?:GlossEntry[];
+ /** Where the step came from (adapter), for analytics and the panel's icon. */source?:'build'|'howto'|'dc'|'exercise'|'procedure'|'bringup'|'activity'};
+export type GuideMode='simple'|'expert';
+export type HowTo={id:string;title:string;scenario:string;level:'beginner'|'intermediate'|'expert';mode:GuideMode;summary:string;
+ phases:{id:string;title:string}[];steps:GuideStep[];
+ /** Fresh starting board (undoable replace). */start?:()=>Board};
+
+// ------------------------------------------------------------------------------------------------ adapters
+const PHASE_TITLE:Record<string,string>={survey:'Site survey',receiving:'Receiving & inventory',rack:'Rack & mount',power:'Power',cable:'Cabling',label:'Labeling',inspect:'Fiber inspection',certify:'Cable certification',console:'Connect & manage',firmware:'Firmware',base:'Base settings',l2:'Layer 2',l3:'Layer 3',services:'Services',endpoints:'Endpoints',verify:'Verify',save:'Save',burnin:'Burn-in',failover:'Failover tests',acceptance:'Acceptance',handover:'Handover'};
+const phasesOf=(steps:GuideStep[])=>{const seen:string[]=[];for(const s of steps)if(!seen.includes(s.phase))seen.push(s.phase);return seen.map(id=>({id,title:PHASE_TITLE[id]??id}));};
+
+/** Planner build guide (planner/guide.ts BuildStep) → guide steps. Targets: the step's device (or the first cable's end). */
+export function fromBuildSteps(steps:BuildStep[],prefix='b'):GuideStep[]{
+ return steps.map((s,i)=>({id:`${prefix}${i}`,phase:s.phase,title:s.title,why:s.why,source:'build' as const,
+  do:{...(s.cli?.length&&s.device?{cli:{device:s.device,lines:s.cli,...(s.shell?{shell:s.shell}:{})}}:{}),...(s.ui?.length?{ui:s.ui}:{})},
+  ...(s.device?{target:{kind:'device' as const,deviceId:s.device}}:{}),
+  ...(s.check?{check:s.check}:{}),...(s.apply?{apply:s.apply}:{}),...(s.verify?{expect:s.verify}:{}),
+  ...(s.extra?{extra:true}:{}),...(s.plugIn?{plugIn:true}:{})}));
+}
+/** Guided exercise → guide steps (task check with a fresh runtime; focus → target; UI solver → "Do it for me"). */
+export function fromExercise(e:Exercise,uiSolvers:Record<string,(b:Board)=>Board>={}):HowTo{
+ const steps:GuideStep[]=e.tasks.map(t=>{const st=t.solution?.[0];
+  return {id:`${e.id}/${t.id}`,phase:e.track,title:t.title,why:t.why??'',source:'exercise' as const,
+   do:{...(st&&st.mode!=='ui'?{cli:{device:st.device,lines:st.lines,shell:st.mode==='host'?'host' as const:'console' as const}}:{}),...(t.solution?.some(x=>x.mode==='ui')?{ui:t.solution.filter(x=>x.mode==='ui').flatMap(x=>x.lines)}:{})},
+   ...(t.focus?{target:t.focus.port?{kind:'port' as const,deviceId:t.focus.device,slot:t.focus.port}:{kind:'device' as const,deviceId:t.focus.device}}:{}),
+   check:(b:Board)=>{const r=t.check({board:b,rt:createNetRuntime()});return {ok:r.ok,detail:r.detail??(r.ok?'Done':'Not done yet')};},
+   ...(uiSolvers[t.id]?{apply:uiSolvers[t.id]}:{}),...(t.hint?{hints:[`Look at ${t.focus?.device??'the highlighted device'}${t.focus?.port?` ${t.focus.port}`:''}.`,t.hint] as [string,string]}:{})};});
+ return {id:`ex-${e.id}`,title:e.title,scenario:'exercise',level:e.level==='Starter'?'beginner':e.level==='Core'?'intermediate':'expert',mode:'simple',summary:e.summary,phases:[{id:e.track,title:e.track}],steps,start:e.setup};
+}
+/** Procedure → guide steps; targets come from the procedures' STEP_TARGETS resolver, checks from checkStep. */
+export function fromProcedure(p:Procedure,resolve:(b:Board,id:string,i:number)=>{kind:string;deviceId?:string;slot?:string;rack?:string;u?:number;menu?:string;cableId?:string}|null,checkStep:(id:string,i:number,c:{board:Board})=>GuideCheck|null):HowTo{
+ const steps:GuideStep[]=p.steps.map((s,i)=>({id:`${p.id}/${i}`,phase:p.category,title:s.text,why:s.detail??'',source:'procedure' as const,do:{physical:[s.text]},
+  target:(b:Board)=>{const t=resolve(b,p.id,i);if(!t)return undefined;
+   switch(t.kind){case 'port':case 'optic':return t.deviceId&&t.slot?{kind:t.kind,deviceId:t.deviceId,slot:t.slot}:t.deviceId?{kind:'device',deviceId:t.deviceId}:undefined;
+    case 'psu':case 'fan':return t.deviceId?{kind:t.kind,deviceId:t.deviceId,slot:String(t.slot??'1')}:undefined;
+    case 'rack-u':return t.rack?{kind:'rack-u',rack:t.rack,...(t.u!==undefined?{u:t.u}:{}),...(t.deviceId?{deviceId:t.deviceId}:{})}:undefined;
+    case 'cable':return t.cableId?{kind:'cable',cableId:t.cableId}:undefined;
+    case 'menu':return {kind:'menu',path:String(t.menu??'').split(/\s*[›>]\s*/)};
+    case 'tab':{const m=String(t.menu??'').toLowerCase();return {kind:'tab',...(t.deviceId?{deviceId:t.deviceId}:{}),tab:/cli/.test(m)?'cli':/config/.test(m)?'config':/desktop/.test(m)?'desktop':'physical'};}}
+   return undefined;},
+  ...(s.check?{check:(b:Board)=>checkStep(p.id,i,{board:b})??{ok:false,detail:'Not observable'}}:{})}));
+ return {id:`proc-${p.id}`,title:p.title,scenario:'procedure',level:'intermediate',mode:'simple',summary:p.summary,phases:[{id:p.category,title:p.category}],steps};
+}
+/** DC bring-up stages → guide steps (one per check; fixes become "Do it for me"). */
+export function fromBringup(bu:Bringup,siteId:string,applyFix?:(b:Board,siteId:string,fixId:string)=>{board:Board},recompute?:(b:Board,siteId:string)=>Bringup):GuideStep[]{
+ const find=(b:Board,id:string):BringupCheck|undefined=>recompute?recompute(b,siteId).stages.flatMap(s=>s.checks).find(c=>c.id===id):undefined;
+ return bu.stages.flatMap(st=>st.checks.map(c=>({id:`bu-${c.id}`,phase:`bringup-${st.n}`,title:c.label,why:c.why,source:'bringup' as const,do:{ui:[`Data Center → Bring-up → ${st.title}`]},
+  target:{kind:'dc' as const,siteId,view:'bringup' as const,focus:c.id},
+  check:(b:Board)=>{const x=find(b,c.id);return x?{ok:x.ok,detail:x.detail??(x.ok?'OK':x.why)}:{ok:c.ok,detail:c.detail??c.why};},
+  ...(c.fix&&applyFix?{apply:(b:Board)=>applyFix(b,siteId,c.fix!.id).board}:{}),...(c.optional?{extra:true}:{})})));
+}
+/** Activity → check-only guide steps (assessment items). */
+export function fromActivity(a:Activity,evalCheck:(b:Board,c:Activity['items'][number]['check'])=>GuideCheck):HowTo{
+ const steps:GuideStep[]=a.items.map(it=>({id:`act-${it.id}`,phase:it.group.split('/')[0]||'Checks',title:it.label,why:it.feedback??'',source:'activity' as const,do:{},check:(b:Board)=>evalCheck(b,it.check)}));
+ return {id:a.id,title:a.title,scenario:'activity',level:'intermediate',mode:'simple',summary:a.pages[0]?.text??'',phases:phasesOf(steps),steps,start:()=>structuredClone(a.initial)};
+}
+
+// ------------------------------------------------------------------------------------------------ progress (pure)
+export type GuideProgress={done:Set<string>;pre:Set<string>;assisted:Set<string>;hint:Record<string,0|1|2|3>;fails:Record<string,number>};
+const safe=(s:GuideStep,b:Board):GuideCheck|undefined=>{if(!s.check)return;try{return s.check(b);}catch(e){return {ok:false,detail:(e as Error).message};}};
+/** Start a guide on a board: steps the board already satisfies are done but **not credited** to the learner (pre). */
+export function initProgress(h:Pick<HowTo,'steps'>,b:Board):GuideProgress{
+ const pre=new Set(h.steps.filter(s=>!s.realGear&&safe(s,b)?.ok).map(s=>s.id));
+ return {done:new Set(pre),pre,assisted:new Set(),hint:{},fails:{}};
+}
+/** Re-check every step against the board (steps the learner did anywhere — CLI, Desktop, drag — tick themselves). */
+export function tickProgress(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board):GuideProgress{
+ const done=new Set(p.done);let changed=false;for(const s of h.steps){if(done.has(s.id)||s.realGear)continue;if(safe(s,b)?.ok){done.add(s.id);changed=true;}}
+ return changed?{...p,done}:p;
+}
+/** "Do it for me" on one step: applies it, marks it done and assisted. */
+export function assistStep(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board,id:string):{board:Board;progress:GuideProgress}{
+ const s=h.steps.find(x=>x.id===id);if(!s?.apply)return {board:b,progress:p};const nb=s.apply(b);
+ return {board:nb,progress:{...p,done:new Set([...p.done,id]),assisted:new Set([...p.assisted,id])}};
+}
+/** Manual tick (documentation / real-gear / plug-in steps). */
+export const markStep=(p:GuideProgress,id:string,on=true):GuideProgress=>{const d=new Set(p.done);if(on)d.add(id);else d.delete(id);return {...p,done:d};};
+/** A failed Check raises the offered hint level (1 nudge after 1 fail, 2 hint after `after`, 3 answer after 2×after). */
+export function failCheck(p:GuideProgress,id:string,after=2):GuideProgress{
+ const n=(p.fails[id]??0)+1,lvl=(n>=after*2?3:n>=after?2:1) as 1|2|3;return {...p,fails:{...p.fails,[id]:n},hint:{...p.hint,[id]:Math.max(p.hint[id]??0,lvl) as 0|1|2|3}};
+}
+/** Learner credit: steps done by hand = done − pre − assisted, over the steps the learner could do (all − pre). Real-gear and
+    extra steps are not scored. */
+export function credit(h:Pick<HowTo,'steps'>,p:GuideProgress):{mine:number;assisted:number;total:number;done:number;all:number}{
+ const scored=h.steps.filter(s=>!s.realGear&&!s.extra&&!p.pre.has(s.id));
+ return {mine:scored.filter(s=>p.done.has(s.id)&&!p.assisted.has(s.id)).length,assisted:scored.filter(s=>p.assisted.has(s.id)).length,total:scored.length,done:h.steps.filter(s=>p.done.has(s.id)).length,all:h.steps.length};
+}
+/** The step to show: the first not-done, non-extra step (expert-only steps skipped in simple mode). */
+export const currentStep=(h:HowTo,p:GuideProgress,mode:GuideMode=h.mode)=>h.steps.find(s=>!p.done.has(s.id)&&!s.extra&&(mode==='expert'||!s.expertOnly));
+/** Resolve a step's target on the current board. */
+export const targetOf=(s:GuideStep,b:Board):GuideTarget|undefined=>typeof s.target==='function'?s.target(b):s.target;
+/** Steps visible in a mode (simple hides expert-only). */
+export const stepsFor=(h:HowTo,mode:GuideMode)=>h.steps.filter(s=>mode==='expert'||!s.expertOnly);
+/** Serialisable progress (sessionStorage). */
+export const saveProgress=(p:GuideProgress)=>JSON.stringify({done:[...p.done],pre:[...p.pre],assisted:[...p.assisted],hint:p.hint,fails:p.fails});
+export function loadProgress(s:string|null):GuideProgress|undefined{if(!s)return;try{const j=JSON.parse(s);return {done:new Set(j.done),pre:new Set(j.pre),assisted:new Set(j.assisted),hint:j.hint??{},fails:j.fails??{}};}catch{return;}}

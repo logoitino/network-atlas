@@ -1,0 +1,140 @@
+/* v38: workspace layout — dockable / floating device tray, tool rail and configure window (desktop ≥ 601 px).
+   Floating windows live in .ws-layer (above the map and its cards, below the menu bar's menus, context menus and modals). */
+@media (min-width:601px){
+/* ── the floating layer, snap zones, drag ghost ─────────────────────────────────────────────────────── */
+.lab-stage.ws-on{position:relative}
+.lab-stage.ws-on > .v31-hud,.lab-stage.ws-on > .lab-hud-top{grid-column:1/-1}
+.ws-layer{position:absolute;left:0;right:0;bottom:0;top:var(--ws-top,38px);z-index:30;pointer-events:none}
+.ws-layer > *{pointer-events:auto}
+.ws-snap{position:absolute;inset:0;pointer-events:none!important;z-index:9}
+.ws-snap-zone{position:absolute;display:grid;place-items:center;background:rgba(14,122,91,.08);border:2px dashed rgba(14,122,91,.45);border-radius:10px;transition:background .12s,border-color .12s}
+.ws-snap-zone span{font:650 12px system-ui,sans-serif;color:#0e5e47;background:#fff;border-radius:999px;padding:3px 10px;box-shadow:0 2px 8px rgba(15,23,42,.12)}
+.ws-snap-zone.on{background:rgba(14,122,91,.22);border-color:#0e7a5b;border-style:solid}
+.ws-snap-zone.z-left{left:6px;top:6px;bottom:6px;width:72px}.ws-snap-zone.z-right{right:6px;top:6px;bottom:6px;width:72px}
+.ws-snap-zone.z-top{top:6px;left:90px;right:90px;height:60px}.ws-snap-zone.z-bottom{bottom:6px;left:90px;right:90px;height:60px}
+.ws-snap-float{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font:600 12px system-ui,sans-serif;color:#33454d;background:rgba(255,255,255,.92);border:1px solid #d6e0e4;border-radius:999px;padding:4px 12px}
+.ws-ghost{position:absolute;z-index:8;pointer-events:none!important;border:2px solid #0e7a5b;border-radius:10px;background:rgba(14,122,91,.10);box-shadow:0 12px 30px rgba(15,23,42,.18)}
+.ws-ghost.snapping{opacity:.35}
+body.ws-dragging,body.ws-dragging *{cursor:grabbing!important;user-select:none!important}
+body.ws-resizing,body.ws-resizing *{user-select:none!important}
+
+/* ── panel chrome: grip, buttons, menu, resize handles ───────────────────────────────────────────────── */
+.ws-panel{position:relative;min-width:0;min-height:0}
+.ws-grip{display:flex;align-items:center;gap:4px;min-height:26px;padding:0 4px 0 6px;background:#eef3f5;border-bottom:1px solid #d6e0e4;color:#22343c;cursor:grab;touch-action:none;user-select:none;position:relative;flex:0 0 auto}
+.ws-grip:focus-visible{outline:2px solid #0e7a5b;outline-offset:-2px}
+.ws-grip.key-move,.ws-grip.key-resize{background:#e3f5ec;box-shadow:inset 0 0 0 2px #0e7a5b}
+.ws-grip-dots{flex:0 0 10px;height:14px;background:radial-gradient(circle,#7d9098 1.2px,transparent 1.4px) 0 0/5px 5px;opacity:.9}
+.ws-grip-title{flex:1;min-width:0;font:650 11.5px system-ui,sans-serif;letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ws-key-hint{font:500 11px system-ui,sans-serif;color:#0e5e47;white-space:nowrap}
+.ws-btn{flex:0 0 auto;display:grid;place-items:center;min-width:24px!important;min-height:24px!important;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:#33454d;font:700 13px system-ui,sans-serif;cursor:pointer}
+.ws-btn:hover{background:#dbe5ea}.ws-btn[aria-pressed=true]{color:#0e7a5b}
+.ws-btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}
+.ws-pin.on svg{fill:currentColor}
+.ws-menu{position:absolute;z-index:20;top:100%;right:4px;min-width:210px;display:grid;padding:4px;background:#fff;border:1px solid #d0dbe0;border-radius:9px;box-shadow:0 12px 30px rgba(15,23,42,.2);cursor:default}
+.ws-menu button{display:block;width:100%;text-align:left;min-height:30px;padding:4px 10px 4px 26px;border:0;border-radius:6px;background:none;color:#14232b;font:500 12.5px system-ui,sans-serif;position:relative}
+.ws-menu button:hover,.ws-menu button:focus-visible{background:#eef3f5;outline:none}
+.ws-menu button[aria-checked=true]::before{content:'✓';position:absolute;left:9px;color:#0e7a5b;font-weight:700}
+.ws-menu-sep{height:1px;margin:4px 6px;background:#e2e9ec}
+.ws-resize{position:absolute;z-index:6;touch-action:none}
+.ws-resize.h-n,.ws-resize.h-s{left:8px;right:8px;height:7px;cursor:ns-resize}.ws-resize.h-n{top:-3px}.ws-resize.h-s{bottom:-3px}
+.ws-resize.h-e,.ws-resize.h-w{top:8px;bottom:8px;width:7px;cursor:ew-resize}.ws-resize.h-e{right:-3px}.ws-resize.h-w{left:-3px}
+.ws-resize.h-ne,.ws-resize.h-nw,.ws-resize.h-se,.ws-resize.h-sw{width:14px;height:14px}
+.ws-resize.h-ne{top:-4px;right:-4px;cursor:nesw-resize}.ws-resize.h-sw{bottom:-4px;left:-4px;cursor:nesw-resize}
+.ws-resize.h-nw{top:-4px;left:-4px;cursor:nwse-resize}.ws-resize.h-se{bottom:-4px;right:-4px;cursor:nwse-resize}
+.ws-dock > .ws-resize:hover,.ws-dock > .ws-resize:active{background:rgba(14,122,91,.35)}
+.ws-float > .ws-resize.h-se::after{content:'';position:absolute;right:6px;bottom:6px;width:7px;height:7px;border-right:2px solid #9fb0b7;border-bottom:2px solid #9fb0b7}
+.ws-body{min-width:0;min-height:0;display:flex;flex-direction:column}
+
+/* floating windows */
+.ws-float{position:absolute;display:flex;flex-direction:column;background:#fff;border:1px solid #c6d3d9;border-radius:10px;box-shadow:0 16px 40px rgba(15,23,42,.24);overflow:visible}
+.ws-float > .ws-grip{border-radius:10px 10px 0 0}
+.ws-float > .ws-body{flex:1;overflow:hidden;border-radius:0 0 10px 10px}
+.ws-float.ws-tray{z-index:1}.ws-float.ws-inspector{z-index:2}.ws-float.ws-rail{z-index:3}
+.ws-float:focus-within{z-index:4}
+.ws-inspector.ws-max{position:absolute;inset:0!important;width:auto!important;height:auto!important;border-radius:0;z-index:5}
+.ws-inspector.ws-max > .ws-grip,.ws-inspector.ws-max > .ws-body{border-radius:0}
+
+/* ── device tray ─────────────────────────────────────────────────────────────────────────────────────── */
+.lab-stage.ws-on .scene.full-canvas > .ws-tray.ws-dock{display:flex;flex:0 0 var(--ws-tray);min-height:0;min-width:0;z-index:6;background:#f4f7f8}
+.lab-stage.ws-on .ws-tray > .ws-body{flex:1;min-width:0;min-height:0}
+.lab-stage.ws-on .ws-tray .device-tray{height:auto!important;flex:1;min-height:0;border-top:0}
+/* docked top / bottom: a slim vertical grip column on the left */
+.lab-stage.ws-on .ws-tray.ws-dock.edge-bottom,.lab-stage.ws-on .ws-tray.ws-dock.edge-top{flex-direction:row;border-top:1px solid #cfd9de}
+.lab-stage.ws-on .ws-tray.ws-dock.edge-top{order:-1;border-top:0;border-bottom:1px solid #cfd9de}
+.lab-stage.ws-on .ws-tray.ws-dock:is(.edge-bottom,.edge-top) > .ws-grip{flex-direction:column;justify-content:flex-start;width:30px;min-height:0;padding:4px 0;border-bottom:0;border-right:1px solid #d6e0e4;gap:2px}
+.lab-stage.ws-on .ws-tray.ws-dock:is(.edge-bottom,.edge-top) > .ws-grip .ws-grip-title{display:none}
+.lab-stage.ws-on .ws-tray.ws-dock:is(.edge-bottom,.edge-top) > .ws-grip .ws-grip-dots{flex:0 0 14px;width:10px}
+.lab-stage.ws-on .ws-tray.ws-dock:is(.edge-bottom,.edge-top) > .ws-grip > .ws-btn[aria-expanded]{display:none} /* the tray keeps its own ▾ toggle */
+.lab-stage.ws-on .ws-tray.ws-dock:is(.edge-bottom,.edge-top).ws-collapsed{flex-basis:auto}
+/* docked left / right: the scene lays out in a row */
+.lab-stage.ws-on.ws-tray-left .scene.full-canvas,.lab-stage.ws-on.ws-tray-right .scene.full-canvas{flex-direction:row}
+.lab-stage.ws-on .ws-tray.ws-dock:is(.edge-left,.edge-right){flex-direction:column;border-right:1px solid #cfd9de}
+.lab-stage.ws-on .ws-tray.ws-dock.edge-left{order:-1}
+.lab-stage.ws-on .ws-tray.ws-dock.edge-right{order:2;border-right:0;border-left:1px solid #cfd9de}
+.lab-stage.ws-on .ws-tray.ws-dock:is(.edge-left,.edge-right).ws-collapsed{flex-basis:44px}
+.lab-stage.ws-on .ws-tray.ws-dock:is(.edge-left,.edge-right).ws-collapsed > .ws-body{display:none}
+.lab-stage.ws-on .ws-tray.ws-dock:is(.edge-left,.edge-right).ws-collapsed > .ws-grip{flex-direction:column;height:100%;padding:6px 0;border-bottom:0}
+.lab-stage.ws-on .ws-tray.ws-dock:is(.edge-left,.edge-right).ws-collapsed > .ws-grip .ws-grip-title{writing-mode:vertical-rl;flex:0 0 auto}
+.lab-stage.ws-on .ws-tray.ws-collapsed .ws-grip > .ws-btn[aria-expanded]{display:grid}
+.ws-tray.ws-float.ws-collapsed{height:auto!important}
+.ws-tray.ws-float.ws-collapsed > .ws-body{display:none}
+/* tray tiles reflow into columns and rows (grid layout) */
+.device-tray.tray-grid{display:flex!important;flex-direction:column;gap:6px;padding:6px 8px;height:auto}
+.device-tray.tray-grid .tray-cats{display:flex!important;flex-wrap:wrap;gap:4px;grid-template-rows:none!important;overflow:visible}
+.device-tray.tray-grid .tray-cats button{flex:0 0 auto}
+.device-tray.tray-grid .tray-strip{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(124px,1fr));grid-auto-rows:min-content;align-content:start;gap:6px;flex:1;min-height:0;overflow-y:auto!important;overflow-x:hidden!important;padding:2px 2px 6px;-webkit-mask-image:none!important;mask-image:none!important}
+.device-tray.tray-grid .tray-strip > .dtray-tile{width:auto!important;min-width:0}
+.device-tray.tray-grid .tray-strip > .tray-actions{grid-column:1/-1}
+.device-tray.tray-grid .tray-side{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.device-tray.tray-grid .tray-side .tray-search{flex:1 1 140px;min-width:0}
+.device-tray.tray-grid.collapsed .tray-strip{display:none!important}
+
+/* ── tool rail ───────────────────────────────────────────────────────────────────────────────────────── */
+.lab-stage.ws-on .scene.full-canvas > .ws-rail.ws-dock{position:absolute;z-index:8;display:flex;flex-direction:column;align-items:center;background:#fff;border:1px solid #d0dbe0;border-radius:11px;box-shadow:0 4px 14px rgba(15,23,42,.1);top:10px;left:10px}
+.ws-rail .tool-rail{position:static!important;inset:auto!important;transform:none!important;box-shadow:none!important;border:0!important;background:transparent!important;margin:0!important}
+.ws-rail > .ws-grip.compact{width:100%;min-height:18px;justify-content:center;padding:0 2px;border-radius:10px 10px 0 0;gap:0}
+.ws-rail > .ws-grip.compact .ws-grip-dots{flex:0 0 16px;width:16px;height:8px}
+.ws-rail > .ws-grip.compact .ws-btn{width:18px;height:18px;min-width:18px!important;min-height:18px!important;font-size:11px}
+.ws-rail > .ws-grip.compact .ws-pin{display:none}
+.lab-stage.ws-on .ws-rail.ws-dock.edge-right{left:auto;right:10px}
+.lab-stage.ws-on.ws-insp-right:not(.tools-closed) .ws-rail.ws-dock.edge-right{right:10px}
+.lab-stage.ws-on .ws-rail.ws-dock.edge-top{top:8px;left:50%;transform:translateX(-50%);flex-direction:row}
+.lab-stage.ws-on .ws-rail.ws-dock.edge-bottom{top:auto;bottom:12px;left:50%;transform:translateX(-50%);flex-direction:row}
+.lab-stage.ws-on.ws-tray-bottom .ws-rail.ws-dock.edge-bottom{bottom:calc(var(--ws-tray) + 12px)}
+.lab-stage.ws-on.ws-tray-bottom.ws-tray-collapsed .ws-rail.ws-dock.edge-bottom{bottom:50px}
+.lab-stage.ws-on.ws-tray-top .ws-rail.ws-dock.edge-top{top:calc(var(--ws-tray) + 8px)}
+.lab-stage.ws-on.ws-tray-left .ws-rail.ws-dock:is(.edge-left){left:calc(var(--ws-tray) + 10px)}
+.lab-stage.ws-on.ws-tray-left .ws-rail.ws-dock:is(.edge-top,.edge-bottom){margin-left:calc(var(--ws-tray) / 2)}
+.lab-stage.ws-on.ws-tray-right .ws-rail.ws-dock.edge-right{right:calc(var(--ws-tray) + 10px)}
+.lab-stage.ws-on.ws-tray-top .ws-rail.ws-dock:is(.edge-left,.edge-right){top:calc(var(--ws-tray) + 10px)}
+.ws-rail:is(.edge-top,.edge-bottom) .tool-rail{flex-direction:row!important}
+.ws-rail:is(.edge-top,.edge-bottom) > .ws-grip.compact{width:auto;height:100%;min-height:0;flex-direction:column;padding:2px;border-radius:10px 0 0 10px}
+.ws-rail.ws-float{border-radius:11px;width:auto!important;height:auto!important}
+.ws-rail.ws-float > .ws-body{overflow:visible}
+.ws-rail.ws-float .tool-rail{flex-direction:column}
+
+/* ── configure window (inspector / build workflow) ───────────────────────────────────────────────────── */
+.lab-stage.ws-on.ws-insp-right:not(.tools-closed){grid-template-columns:minmax(0,1fr) var(--ws-insp)!important}
+.lab-stage.ws-on.ws-insp-right.wide-dock:not(.tools-closed){grid-template-columns:minmax(0,1fr) max(var(--ws-insp),600px)!important}
+.lab-stage.ws-on.ws-insp-left:not(.tools-closed){grid-template-columns:var(--ws-insp) minmax(0,1fr)!important}
+.lab-stage.ws-on.ws-insp-left.wide-dock:not(.tools-closed){grid-template-columns:max(var(--ws-insp),600px) minmax(0,1fr)!important}
+.lab-stage.ws-on.ws-insp-left:not(.tools-closed) > .scene.full-canvas{grid-column:2;grid-row:2}
+.lab-stage.ws-on:is(.ws-insp-float,.ws-insp-max){grid-template-columns:minmax(0,1fr)!important}
+.lab-stage.ws-on.ws-insp-collapsed:is(.ws-insp-right,.ws-insp-left):not(.tools-closed){grid-template-columns:minmax(0,1fr) 34px!important}
+.lab-stage.ws-on.ws-insp-collapsed.ws-insp-left:not(.tools-closed){grid-template-columns:34px minmax(0,1fr)!important}
+.lab-stage.ws-on > .ws-inspector.ws-dock{grid-row:2;display:flex;flex-direction:column;min-height:0;min-width:0;background:#fff;border-left:1px solid #d3dde2}
+.lab-stage.ws-on > .ws-inspector.ws-dock.edge-right{grid-column:2}
+.lab-stage.ws-on > .ws-inspector.ws-dock.edge-left{grid-column:1;border-left:0;border-right:1px solid #d3dde2}
+.ws-inspector > .ws-body{flex:1;min-height:0}
+.ws-inspector > .ws-body > .builder-dock{flex:1;min-height:0;height:auto!important;max-height:none!important;width:auto!important;border:0!important;position:static!important}
+.ws-inspector.ws-collapsed > .ws-body{display:none}
+.ws-inspector.ws-dock.ws-collapsed > .ws-grip{flex-direction:column;height:100%;padding:6px 0;border-bottom:0}
+.ws-inspector.ws-dock.ws-collapsed > .ws-grip .ws-grip-title{writing-mode:vertical-rl;flex:0 0 auto}
+.ws-inspector.ws-float.ws-collapsed{height:auto!important}
+/* a narrow floating configure window keeps every section usable: tabs wrap, forms take one column */
+.ws-inspector.ws-float .inspector-bar,.ws-inspector.ws-float .workflow-tabs{flex-wrap:wrap}
+.ws-inspector.ws-float .builder-form,.ws-inspector.ws-float .dock-inspector{min-width:0}
+.ws-inspector{container-type:inline-size}
+@container (max-width:380px){.ws-inspector .cfg-grid3,.ws-inspector .cfg-grid2{grid-template-columns:1fr!important}}
+}
+@media (prefers-reduced-motion:reduce){.ws-snap-zone{transition:none}}

@@ -33,7 +33,7 @@ function partsFor(d:Device):Part[]{
   {id:'Gi1/0/1',label:'Gi1/0/1 · access port to the laptop',note:'RJ-45 1G PoE+ (modelled)',find:o=>o.userData?.slot==='Cu1'&&o.userData?.physical},
   {id:'Te1/1/1',label:'Te1/1/1 · C9300-NM-8X SFP+ uplink',note:'10G SFP+ cage with the lab optic (modelled)',find:o=>o.userData?.slot==='Fo1'&&o.userData?.physical},
   ...ps,...fans,
-  {id:'stack',label:'StackWise-480 ports',note:'Rear stack ports (Sk1/Sk2) and StackPower',find:o=>o.userData?.slot==='Sk1'&&o.userData?.physical},
+  {id:'stack',label:'StackWise-480 ports',note:'Rear StackPort1/StackPort2 and StackPower',find:o=>o.userData?.slot==='Sk1'&&o.userData?.physical},
  ];
 }
 export function Hardware({lab,selected,onSelect}:{lab:Lab;selected:NodeId;onSelect:(id:NodeId)=>void}){

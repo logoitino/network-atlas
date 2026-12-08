@@ -1,6 +1,7 @@
 /* Field test instruments for the Toolbox: one component per instrument over the pure functions in src/tools/instruments.
    Every component takes the same props, acts on the selected cable (or port), and labels its result as simulated. */
 import {useMemo,useState,type ReactNode} from 'react';
+import {portTitle} from '../../portNames';
 import type {Board,Cable,Endpoint} from '../../board';
 import * as I from '../../tools/instruments';
 import {copperCategory,type CopperCat} from '../../linkRate';
@@ -10,7 +11,7 @@ export type InstrumentProps={board:Board;/** cable the tool is attached to; with
  /** board edits (crimp, label print); msg is a one-line status */onBoard?:(next:Board,msg:string)=>void;onClose?:()=>void};
 
 /** People pick ports by the names the CLI and faceplate use (Te1/1/1, Gi1/0/3, ens1f0), never internal slot ids. */
-const portName=(b:Board,dev:string,port:string)=>{const d=b.devices.find(x=>x.id===dev);return d?`${d.name} ${I.hopName({device:d,port}).slice(d.name.length+1)}`:port;};
+const portName=(b:Board,dev:string,port:string)=>{const d=b.devices.find(x=>x.id===dev);return d?portTitle(d,port):port;};
 const cableName=(b:Board,c:Cable)=>`${portName(b,c.a.device,c.a.port)} ↔ ${portName(b,c.b.device,c.b.port)}`;
 function Shell({title,icon,children,onClose,verdict}:{title:string;icon:string;children:ReactNode;onClose?:()=>void;verdict?:{text:string;tone:'pass'|'warn'|'fail'}}){
  return <section className="instr" aria-label={title}>

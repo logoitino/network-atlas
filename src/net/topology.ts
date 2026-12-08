@@ -1,4 +1,5 @@
 import {patchPartner} from '../panels.ts';
+import {portTitle,portDisplayName} from '../portNames.ts';
 import {cassetteInfo,isMpoAdapter,mpoPartner,remapLane,trunkType,evaluatePath,type FiberPathReport} from './fiberPath.ts';
 import {cableLength as sharedCableLength} from '../path/lengths.ts';
 /* Board → simulation topology: logical links (through passive patch panels and stack backplanes),
@@ -197,7 +198,7 @@ export const ospfCostOf=(i:L3If)=>i.cost??Math.max(1,Math.floor(((i.dev.net?.osp
 /** Hardware agent hooks (Device.hw, read defensively): all PSUs failed → device down; a removed module takes its ports down. */
 export function hwDown(d:Device,port:string):string{const hw=(d as unknown as {hw?:{modules?:{slot?:string;id?:string;removed?:boolean;present?:boolean;ports?:string[]}[]}}).hw;if(!hw)return '';
  // PSU health is applied by hardware.ts deviceOnline()/linkDetail(); only modules listing their ports are handled here.
- const m=hw.modules?.find(x=>(x.removed||x.present===false)&&x.ports?.includes(port));return m?`${d.name} ${port} has no carrier (module ${m.slot??m.id??''} removed).`:'';}
+ const m=hw.modules?.find(x=>(x.removed||x.present===false)&&x.ports?.includes(port));return m?`${portTitle(d,port)} has no carrier (module ${m.slot??m.id??''} removed).`:'';}
 /** Wi-Fi association: a client with net.wifi joins a powered AP broadcasting that SSID (PSK checked for WPA2/WPA3).
    Clients spread across APs with the same SSID (fewest clients first), like band/load steering. */
 export type WifiAssoc={client:Device;ssid:string;ap?:Device;vlan?:number;security?:string;reason:string;/** RF (sited clients only) */rssi?:number;band?:'2.4'|'5';rateMbps?:number};
