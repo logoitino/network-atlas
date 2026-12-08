@@ -3,7 +3,7 @@
    finished design so that typing it into factory-fresh gear rebuilds the same working network.
    Also: a factory-reset ("unconfigured") copy of a planned board, and a driver that applies a guide
    through the real consoles (runLiveCli / host shells) — used by tests and by a "do it for me" button. */
-import {consoleSource,isTerminalServer} from '../service.ts';
+import {consoleSource,isTerminalServer,servicePorts} from '../service.ts';
 import {at,ports,rackLabel,type Board,type Device} from '../board.ts';
 import {withBoardCache} from '../hardware.ts';
 import {runLiveCli,consoleStartCli} from '../manage.ts';
@@ -360,7 +360,10 @@ function buildGuideIn(target:Board,probes:{label:string;from:string;ip?:string;t
  const cfg=new Map<string,Phased>();
  for(const d of net){const c=configurableByCli(d)?deviceConfig(d):undefined;if(c)cfg.set(d.id,c);}
  for(const d of net){const c=cfg.get(d.id);
-  if(c){if(c.pre.length)S.push({phase:'console',device:d.id,title:`Console into ${d.name}`,why:'Plug the console cable (RJ-45/USB) into the console port, 9600 8N1; on first boot skip the setup dialog and enter privileged mode.',cli:c.pre,verify:flavorOf(d)==='ftd'?'show version':'show version',check:(b:Board)=>{const dev=b.devices.find(x=>x.id===d.id),cs=dev?consoleSource(b,dev):undefined;if(cs)return {ok:true,detail:`Console cabled from ${cs.via}.`};const oob=b.devices.some(isTerminalServer);return oob?{ok:false,detail:`${d.name} has no console cable: the site has a console server — patch ${d.name}'s console port to a free serial port (Anatomy → Console).`}:{ok:true,detail:`No console cable patched: the CLI tab opens a virtual console. For realism patch a rollover cable from ${d.name}'s console port to a laptop or a console server.`};}});}
+  if(c){if(c.pre.length)S.push({phase:'console',device:d.id,title:`Console into ${d.name}`,why:'Plug the console cable (RJ-45/USB) into the console port, 9600 8N1; on first boot skip the setup dialog and enter privileged mode.',cli:c.pre,verify:flavorOf(d)==='ftd'?'show version':'show version',check:(b:Board)=>{const dev=b.devices.find(x=>x.id===d.id),cs=dev?consoleSource(b,dev):undefined;if(cs)return {ok:true,detail:`Console cabled from ${cs.via}.`};const oob=b.devices.some(isTerminalServer);
+   // a device whose only console is USB cannot be patched to an RJ-45 console server: you console into it from a laptop
+   const rj=dev?servicePorts(dev).some(p=>p.kind==='console'&&p.conn==='RJ45-console'):false;
+   return oob&&rj?{ok:false,detail:`${d.name} has no console cable: the site has a console server — patch ${d.name}'s console port to a free serial port (Anatomy → Console).`}:{ok:true,detail:`No console cable patched: the CLI tab opens a virtual console. For realism patch a rollover cable from ${d.name}'s console port to a laptop or a console server.`};}});}
   else{const site=unifiSiteOf(d),compiled=Boolean(site&&(d.net as {unifiNotes?:unknown}|undefined)?.unifiNotes);
    if(site)S.push({phase:'console',device:d.id,title:`In UniFi Network: set up ${d.name} (internet, networks, DHCP)`,why:'UniFi gateways host the UniFi Network application: the site defines the WAN, every network (VLAN, subnet, DHCP) and the firewall zones; adopted switches and APs take their settings from it.',
     ui:[`Open UniFi Network → Settings → Internet: WAN 1 on ${cliName(d,site.wan.wan1.port)} — ${site.wan.wan1.mode==='static'?`static ${site.wan.wan1.ip}/${mask2len(site.wan.wan1.mask??'255.255.255.252')} gateway ${site.wan.wan1.gw}`:'DHCP'}`,

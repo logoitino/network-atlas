@@ -7,6 +7,7 @@ import {acceptsCable,plugCable} from '../liveGuide.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {deviceModelLabel,type ApplianceModel,type Reference} from '../references.ts';
 import {powerProfile} from '../power.ts';
+import {cliName} from '../cli/common.ts';
 import {plugService,servicePorts,syncPowerFeeds} from '../service.ts';
 import {CABLE_TYPES} from '../cabling.ts';
 import {seatCabledOptics} from '../opticsSeat.ts';
@@ -52,10 +53,22 @@ export class Kit{
  access(id:string,port:string,vlan:number){const d=this.d(id);d.portProfiles={...d.portProfiles,[port]:{mode:'access',vlan}};}
  trunk(id:string,port:string,allowed:number[],native?:number){const d=this.d(id);d.portProfiles={...d.portProfiles,[port]:{mode:'trunk',allowed:[...new Set(allowed)].sort((a,b)=>a-b)}};if(native&&native!==1)this.iface(id,port).nativeVlan=native;}
  /** First free port on a device that takes this cable type (optionally restricted to connector classes). */
+ /** Slots whose CLI name another slot on the same device also carries — a shared-media (combo) pair draws two jacks
+     for one interface. A design must not cable the second of such a pair: both ends would answer to the same name and
+     the one the device resolves is not the one the cable is on. */
+ private ambiguous(d:Device):Set<string>{
+  const hit=this.ambig.get(d.id);if(hit)return hit;
+  const byName=new Map<string,string[]>();
+  for(const p of ports(d)){let n:string;try{n=cliName(d,p);}catch{continue;}byName.set(n,[...(byName.get(n)??[]),p]);}
+  const out=new Set<string>();
+  for(const [,slots] of byName)if(slots.length>1)for(const s of slots.slice(1))out.add(s); // keep the first, avoid the rest
+  this.ambig.set(d.id,out);return out;
+ }
+ private ambig=new Map<string,Set<string>>();
  freePort(id:string,type:CableType,conn?:string[],skip:string[]=[],filter?:(d:Device,p:string)=>boolean):string|undefined{
-  const d=this.d(id);
+  const d=this.d(id),dup=this.ambiguous(d);
   for(const p of ports(d)){
-   if(this.used.has(id+'|'+p)||skip.includes(p))continue;
+   if(this.used.has(id+'|'+p)||skip.includes(p)||dup.has(p))continue;
    if(filter&&!filter(d,p))continue;
    if(conn&&!conn.includes(String(physicalPortForSlot(d,p)?.connector)))continue;
    if(acceptsCable(this.b,{device:id,port:p},type).ok)return p;
