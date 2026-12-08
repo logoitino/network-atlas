@@ -9,7 +9,7 @@ import {planScenario,scenarioInfo,SCENARIO_IDS,type ScenarioId} from '../planner
 import type {Plan} from '../planner/types.ts';
 import {deviceModelLabel} from '../references.ts';
 import {deviceRole} from '../roles.ts';
-import {fromBuildSteps,type GuideStep,type HowTo,type GuideMode,type GuideTarget} from './howto.ts';
+import {fromBuildSteps,phaseTitle,type GuideStep,type HowTo,type GuideMode,type GuideTarget} from './howto.ts';
 
 export type HowToLevel='beginner'|'intermediate'|'expert';
 export type HowToCategory='Home & office'|'WAN & sites'|'Applications'|'Data center';
@@ -133,10 +133,9 @@ export function buildHowTo(id:ScenarioId,mode:GuideMode='simple'):HowTo&{facts:R
  const target=planScenario(id),start=planScenario(id,{},{unconfigured:true});
  const steps:GuideStep[]=fromBuildSteps(start.buildGuide??[],`${id}:`).map(s=>({...enrich(s,target.board),source:'howto' as const,...(s.extra?{expertOnly:true}:{})}));
  const real:GuideStep[]=meta.realGear.map((r,i)=>({id:`${id}:real${i}`,phase:'real-gear',title:r.title,why:r.why,do:{cli:undefined,ui:r.how},realGear:true,expertOnly:mode==='simple'?false:undefined,source:'howto' as const}));
- const all=[...steps,...real];const phases:{id:string;title:string}[]=[];for(const s of all)if(!phases.some(p=>p.id===s.phase))phases.push({id:s.phase,title:s.phase==='real-gear'?'On real gear (not simulated)':PH[s.phase]??s.phase});
+ const all=[...steps,...real];const phases:{id:string;title:string}[]=[];for(const s of all)if(!phases.some(p=>p.id===s.phase))phases.push({id:s.phase,title:phaseTitle(s.phase)});
  return {id:`howto-${id}`,title:info.title,scenario:id,level:meta.level,mode,summary:info.goal,phases,steps:all,start:()=>structuredClone(start.board),facts:howToFacts(target),meta};
 }
-const PH:Record<string,string>={survey:'Site survey',receiving:'Receiving',rack:'Rack & mount',power:'Power',cable:'Cabling',label:'Labeling',inspect:'Fiber inspection',certify:'Certification',console:'Connect & manage',firmware:'Firmware',base:'Base settings',l2:'Layer 2',l3:'Layer 3',services:'Services',endpoints:'Endpoints',verify:'Verify',save:'Save'};
 
 /** Library cards (cheap: no planning). */
 export type HowToCard={id:ScenarioId;title:string;goal:string;teaches:string[];level:HowToLevel;category:HowToCategory;vendors:string[];minutes:number;realGear:number};

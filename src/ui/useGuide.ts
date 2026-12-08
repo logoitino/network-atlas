@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import type {Board} from '../board';
-import {initProgress,tickProgress,assistStep,markStep,failCheck,credit,currentStep,targetOf,saveProgress,loadProgress,stepsFor,type HowTo,type GuideProgress,type GuideMode,type GuideStep,type GuideTarget} from '../learn/howto';
+import {initProgress,tickProgress,assistStep,assistRest,careerScore,markStep,failCheck,credit,currentStep,targetOf,saveProgress,loadProgress,stepsFor,type HowTo,type GuideProgress,type GuideMode,type GuideStep,type GuideTarget} from '../learn/howto';
 import {levelPolicy,type LearnerLevel} from '../learn/levels';
 
 const KEY='atlas-guide:';
@@ -27,9 +27,11 @@ export function useGuide(howTo:HowTo|undefined,board:Board,o:{onBoard:(b:Board,m
  return {mode,setMode,steps,progress:p,current:cur,
   /** The live target for a step (for highlight.ts). */target:(s:GuideStep):GuideTarget|undefined=>targetOf(s,board),
   doIt,check,mark:(sid:string,on=true)=>p&&setP(markStep(p,sid,on)),
-  doRest:()=>{if(!howTo||!p)return;let b=board,pr=p;for(const s of howTo.steps){if(pr.done.has(s.id)||!s.apply||s.extra)continue;const r=assistStep(howTo,pr,b,s.id);b=r.board;pr=r.progress;}setP(tickProgress(howTo,pr,b));if(b!==board)o.onBoard(b,'Built the rest for you.');},
+  doRest:()=>{if(!howTo||!p)return;const r=assistRest(howTo,p,board);setP(r.progress);if(r.board!==board)o.onBoard(r.board,'Built the rest for you.');},
+  /** Career scoring for recordLevel (hands-on = total − assisted; pre-done steps excluded; verified = verify checks pass). */careerScore:()=>howTo&&p?careerScore(howTo,p,board):undefined,
   hintLevel:(sid:string)=>p?.hint[sid]??0,
   /** Ask for the next hint level manually (nudge → hint → answer). */moreHint:(sid:string)=>p&&setP({...p,hint:{...p.hint,[sid]:Math.min(3,(p.hint[sid]??0)+1) as 0|1|2|3}}),
   credit:howTo&&p?credit(howTo,p):undefined,
+  /** Start fresh on the current board (call when a build starts, so an earlier attempt's progress is not reused). */
   reset:()=>{if(!howTo)return;try{sessionStorage.removeItem(KEY+id);}catch{/* private mode */}setP(initProgress(howTo,board));}};
 }

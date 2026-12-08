@@ -48,8 +48,15 @@ export type HowTo={id:string;title:string;scenario:string;level:'beginner'|'inte
  /** Fresh starting board (undoable replace). */start?:()=>Board};
 
 // ------------------------------------------------------------------------------------------------ adapters
-const PHASE_TITLE:Record<string,string>={survey:'Site survey',receiving:'Receiving & inventory',rack:'Rack & mount',power:'Power',cable:'Cabling',label:'Labeling',inspect:'Fiber inspection',certify:'Cable certification',console:'Connect & manage',firmware:'Firmware',base:'Base settings',l2:'Layer 2',l3:'Layer 3',services:'Services',endpoints:'Endpoints',verify:'Verify',save:'Save',burnin:'Burn-in',failover:'Failover tests',acceptance:'Acceptance',handover:'Handover'};
-const phasesOf=(steps:GuideStep[])=>{const seen:string[]=[];for(const s of steps)if(!seen.includes(s.phase))seen.push(s.phase);return seen.map(id=>({id,title:PHASE_TITLE[id]??id}));};
+/** Human titles for every phase id any guide uses (planner BuildPhase, DC guide, how-to extras, exercises' tracks pass through). */
+export const PHASE_TITLES:Record<string,string>={survey:'Site survey',receiving:'Receiving & inventory',rack:'Rack & mount',power:'Power',cable:'Cabling',label:'Labeling',inspect:'Fiber inspection',certify:'Cable certification',console:'Connect & manage',firmware:'Firmware',base:'Base settings',l2:'Layer 2 (switching)',l3:'Layer 3 (routing)',services:'Services',endpoints:'Endpoints',verify:'Verify',save:'Save the configuration',burnin:'Burn-in',failover:'Failover tests',acceptance:'Acceptance tests',handover:'Handover',
+ size:'Requirements & site',spaces:'Building spaces',structure:'Structure',cooling:'Cooling',fire:'Fire & life safety',security:'Physical security',network:'Network & cabling',install:'Install sequence',bringup:'Bring-up',cx:'Commissioning L1–L5','real-gear':'On real gear (not simulated)'};
+/** A phase title; unknown ids are de-slugged ("bringup-3" → "Bring-up 3", "my_phase" → "My phase"), never shown raw. */
+export function phaseTitle(id:string):string{
+ if(PHASE_TITLES[id])return PHASE_TITLES[id];const m=/^bringup-(\d+)$/.exec(id);if(m)return `Bring-up stage ${m[1]}`;
+ const t=id.replace(/[-_]+/g,' ').trim();return t?t[0].toUpperCase()+t.slice(1):id;
+}
+const phasesOf=(steps:GuideStep[])=>{const seen:string[]=[];for(const s of steps)if(!seen.includes(s.phase))seen.push(s.phase);return seen.map(id=>({id,title:phaseTitle(id)}));};
 
 /** Planner build guide (planner/guide.ts BuildStep) → guide steps. Targets: the step's device (or the first cable's end). */
 export function fromBuildSteps(steps:BuildStep[],prefix='b'):GuideStep[]{
@@ -98,22 +105,28 @@ export function fromActivity(a:Activity,evalCheck:(b:Board,c:Activity['items'][n
 }
 
 // ------------------------------------------------------------------------------------------------ progress (pure)
-export type GuideProgress={done:Set<string>;pre:Set<string>;assisted:Set<string>;hint:Record<string,0|1|2|3>;fails:Record<string,number>};
+export type GuideProgress={done:Set<string>;pre:Set<string>;assisted:Set<string>;hint:Record<string,0|1|2|3>;fails:Record<string,number>;/** Board the guide started on (device-id signature): a replaced board before any work re-baselines `pre`. */sig?:string};
+/** Identity of a build: its device ids (a new build replaces them; learner work adds config, cables, placement). */
+export const boardSig=(b:Board)=>b.devices.map(d=>d.id).sort().join(',');
 const safe=(s:GuideStep,b:Board):GuideCheck|undefined=>{if(!s.check)return;try{return s.check(b);}catch(e){return {ok:false,detail:(e as Error).message};}};
 /** Start a guide on a board: steps the board already satisfies are done but **not credited** to the learner (pre). */
 export function initProgress(h:Pick<HowTo,'steps'>,b:Board):GuideProgress{
  const pre=new Set(h.steps.filter(s=>!s.realGear&&safe(s,b)?.ok).map(s=>s.id));
- return {done:new Set(pre),pre,assisted:new Set(),hint:{},fails:{}};
+ return {done:new Set(pre),pre,assisted:new Set(),hint:{},fails:{},sig:boardSig(b)};
 }
 /** Re-check every step against the board (steps the learner did anywhere — CLI, Desktop, drag — tick themselves). */
 export function tickProgress(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board):GuideProgress{
+ // the guide opened before its build replaced the board (or on a different build): nothing done yet → re-baseline
+ if(p.sig!==undefined&&p.sig!==boardSig(b)&&!p.assisted.size&&[...p.done].every(id=>p.pre.has(id)))return initProgress(h,b);
  const done=new Set(p.done);let changed=false;for(const s of h.steps){if(done.has(s.id)||s.realGear)continue;if(safe(s,b)?.ok){done.add(s.id);changed=true;}}
  return changed?{...p,done}:p;
 }
 /** "Do it for me" on one step: applies it, marks it done and assisted. */
 export function assistStep(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board,id:string):{board:Board;progress:GuideProgress}{
  const s=h.steps.find(x=>x.id===id);if(!s?.apply)return {board:b,progress:p};const nb=s.apply(b);
- return {board:nb,progress:{...p,done:new Set([...p.done,id]),assisted:new Set([...p.assisted,id])}};
+ // everything the app's change satisfied is the app's work too (a step's apply often completes later steps as a side effect)
+ const side=h.steps.filter(x=>x.id!==id&&!p.done.has(x.id)&&!x.realGear&&safe(x,nb)?.ok).map(x=>x.id);
+ return {board:nb,progress:{...p,done:new Set([...p.done,id,...side]),assisted:new Set([...p.assisted,id,...side])}};
 }
 /** Manual tick (documentation / real-gear / plug-in steps). */
 export const markStep=(p:GuideProgress,id:string,on=true):GuideProgress=>{const d=new Set(p.done);if(on)d.add(id);else d.delete(id);return {...p,done:d};};
@@ -134,8 +147,8 @@ export const targetOf=(s:GuideStep,b:Board):GuideTarget|undefined=>typeof s.targ
 /** Steps visible in a mode (simple hides expert-only). */
 export const stepsFor=(h:HowTo,mode:GuideMode)=>h.steps.filter(s=>mode==='expert'||!s.expertOnly);
 /** Serialisable progress (sessionStorage). */
-export const saveProgress=(p:GuideProgress)=>JSON.stringify({done:[...p.done],pre:[...p.pre],assisted:[...p.assisted],hint:p.hint,fails:p.fails});
-export function loadProgress(s:string|null):GuideProgress|undefined{if(!s)return;try{const j=JSON.parse(s);return {done:new Set(j.done),pre:new Set(j.pre),assisted:new Set(j.assisted),hint:j.hint??{},fails:j.fails??{}};}catch{return;}}
+export const saveProgress=(p:GuideProgress)=>JSON.stringify({done:[...p.done],pre:[...p.pre],assisted:[...p.assisted],hint:p.hint,fails:p.fails,sig:p.sig});
+export function loadProgress(s:string|null):GuideProgress|undefined{if(!s)return;try{const j=JSON.parse(s);return {done:new Set(j.done),pre:new Set(j.pre),assisted:new Set(j.assisted),hint:j.hint??{},fails:j.fails??{},...(typeof j.sig==='string'?{sig:j.sig}:{})};}catch{return;}}
 
 /** Any guide as planner BuildSteps, so the current Build-guide panel can run it until the v38 panel shell lands
     (targets → device; real-gear steps become manual "Mark done" steps with their how-to lines). */
@@ -144,4 +157,17 @@ export function toBuildSteps(h:Pick<HowTo,'steps'>,b:Board,mode:GuideMode='simpl
   return {phase:s.phase as BuildStep['phase'],...(dev?{device:dev}:{}),title:s.realGear?`${s.title} (on real gear)`:s.title,why:s.why,
    ...(s.do.cli?{cli:s.do.cli.lines,...(s.do.cli.shell?{shell:s.do.cli.shell}:{})}:{}),...(s.do.ui||s.do.physical?{ui:[...(s.do.ui??[]),...(s.do.physical??[])]}:{}),
    ...(s.check&&!s.realGear?{check:s.check}:{}),...(s.apply?{apply:s.apply}:{}),...(s.expect?{verify:s.expect}:{}),...(s.extra?{extra:true}:{}),...(s.plugIn?{plugIn:true}:{})};});
+}
+
+/** Run every remaining "Do it for me" step (the app's work: all newly satisfied steps are assisted). */
+export function assistRest(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board):{board:Board;progress:GuideProgress}{
+ let board=b,pr=p;for(const s of h.steps){if(pr.done.has(s.id)||!s.apply||s.extra||s.realGear)continue;const r=assistStep(h,pr,board,s.id);board=r.board;pr=r.progress;}
+ const side=h.steps.filter(x=>!pr.done.has(x.id)&&!x.realGear&&safe(x,board)?.ok).map(x=>x.id);
+ return {board,progress:{...pr,done:new Set([...pr.done,...side]),assisted:new Set([...pr.assisted,...side])}};
+}
+/** What career scoring needs (learn/career.ts recordLevel): hands-on = total − assisted, where total excludes steps the build
+    already had and anything not done by the learner counts as not theirs; `verified` = every verify-phase check passes now. */
+export function careerScore(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board):{assistedSteps:number;totalSteps:number;verified:boolean;mine:number}{
+ const c=credit(h,p),ver=h.steps.filter(s=>s.phase==='verify'&&s.check&&!s.realGear);
+ return {assistedSteps:c.total-c.mine,totalSteps:c.total,mine:c.mine,verified:ver.length>0&&ver.every(s=>safe(s,b)?.ok)};
 }

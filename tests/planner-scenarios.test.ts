@@ -3,13 +3,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {planScenario,SCENARIOS,type ScenarioId} from '../src/planner/index.ts';
-import {applianceModels} from '../src/references.ts';
+import {applianceModels,references} from '../src/references.ts';
 import {isPdu,servicePorts} from '../src/service.ts';
 import {runRemainingSteps} from '../src/ui/guideRunner.ts';
 import {createNetRuntime} from '../src/net/engine.ts';
 import type {Board} from '../src/board.ts';
 
-const CATALOG=new Set(Object.values(applianceModels).flat().map(m=>(m as {key:string}).key));
+// the catalogue is the appliance list plus the reference chassis (a leaf can be either)
+const CATALOG=new Set([...Object.values(applianceModels).flat().map(m=>(m as {key:string}).key),...Object.keys(references)]);
 
 test('every scenario builds a verified network from catalog hardware',()=>{
  assert.equal(SCENARIOS.length,10);
