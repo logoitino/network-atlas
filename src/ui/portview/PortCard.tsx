@@ -2,6 +2,7 @@
    and the inspector deep dive ('deep'). Layout follows the vendor port views (Catalyst Center / CloudVision / Meraki):
    header with the real port name, description and status chip (+ reason), a close-up of the jack on its faceplate with live
    LEDs and the plugged connector, then Link · Switching · PoE · Optics · Neighbor · Counters, and quick actions. */
+import {tdrReading} from '../../net/portDetail';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react';
 import type {Board,Device} from '../../board';
 import {at} from '../../board';
@@ -162,7 +163,7 @@ function Actions({v,board,onAction}:{v:PortView;board:Board;onAction?:(a:PortAct
  const [tdr,setTdr]=useState<string|null>(null);
  // TDR cable test (show cable-diagnostics tdr): per-pair status and length from the simulated field tester on this run
  const runTdr=()=>{const id=v.phy.cable?.id;if(!id){setTdr('No cable on this port');return;}const wm=runWiremap(board,id),cert=certifyCopper(board,id);
-  const faults=wm?.faults??[],len=Math.round(cert?.lengthM??v.phy.cable?.lengthM??0);
+  const faults=wm?.faults??[],len=tdrReading(board,v.device,v.port).lengthM; /* same length as the Cable row and the CLI TDR (engine single truth) */
   setTdr(faults.length?`TDR: ${faults.map(f=>`${f.kind}${(f as {pair?:number}).pair?` pair ${(f as {pair?:number}).pair}`:''}`).join(', ')} · ~${len} m`:`TDR: pairs A–D normal · ~${len} m${cert?` · ${cert.verdict} (${cert.standard})`:''}`);};
  return <div className="pc-actions" role="group" aria-label="Port actions">
   {a.shut&&<button type="button" onClick={()=>fire({kind:'shut',...base},onAction)}>Shut</button>}
@@ -217,7 +218,10 @@ function Leader({pos,size,target}:{pos:{left:number;top:number};size:{w:number;h
 /** Pinned port cards (P on a hovered port): interactive, with quick actions; stays until closed. */
 export function PinnedPortCards({board,rt,onAction}:{board:Board;rt?:NetRuntime;onAction?:(a:PortAction)=>void}){
  const list=useSyncExternalStore(subscribe,pinnedPorts,pinnedPorts);
- useEffect(()=>{const k=(e:KeyboardEvent)=>{if(e.key==='Escape'&&pins.length&&(document.activeElement as HTMLElement)?.closest?.('.pc-pinned')){unpinPort(pins[pins.length-1].device,pins[pins.length-1].port);}};window.addEventListener('keydown',k);return()=>window.removeEventListener('keydown',k);},[]);
+ // v41 (QA P1-2): Esc closes the topmost pinned card wherever focus is (not while typing in a field or a modal is open);
+ // each further Esc closes the next one. Capture phase, so the workspace's own Escape handling does not run as well.
+ useEffect(()=>{const k=(e:KeyboardEvent)=>{if(e.key!=='Escape'||!pins.length)return;const t=e.target as HTMLElement|null;if(t?.closest?.('input,textarea,select,[contenteditable="true"]')&&!t.closest('.pc-pinned'))return;if(document.querySelector('[aria-modal="true"]'))return;
+  e.preventDefault();e.stopPropagation();const top=pins[pins.length-1];unpinPort(top.device,top.port);};window.addEventListener('keydown',k,true);return()=>window.removeEventListener('keydown',k,true);},[]);
  if(!list.length)return null;
  return <div className="pc-pins" aria-label="Pinned ports">{list.map(p=>{const d=at(board,p.device);if(!d)return null;
   return <PortCard key={`${p.device}|${p.port}`} board={board} device={d} port={p.port} rt={rt} mode="pinned" onAction={onAction} onPin={()=>unpinPort(p.device,p.port)} onClose={()=>unpinPort(p.device,p.port)}/>;})}</div>;

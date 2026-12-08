@@ -6,6 +6,7 @@ import {Component,lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState,ty
 import {SITE_KINDS,deviceUnits,type Board,type Device,type Site,type SiteKind,type SiteZone} from '../board.ts';
 import {deviceRole,roleStyle,ROLE_STYLE} from '../roles.ts';
 import {hostAddressOf} from '../net/engine.ts';
+import {deviceModelLabel} from '../references.ts';
 import {MIN_K,MAX_K,PANEL,fitView,sitesBounds} from './viewMath.ts';
 import {BANDS,WALL_DB,heatmap,rssiColor,rssiLabel,signalAt,siteInfra,siteWarnings,type Band,type Material,type SiteInfra,type WhatIf,type Wall} from './infra.ts';
 import {SITE_STYLE,ZONE_STYLE,addSite,connectSiteToIsp,freeSpot,siteCode,assignToSite,autoAssignSites,cityPlan,deleteSite,devicesIn,interSiteCables,layoutWorld,siteSummary,updateSite,zoneGroup,zonesOnFloor} from './sites.ts';
@@ -472,7 +473,7 @@ function DeviceCard({board,d,site}:{board:Board;d:Device;site?:Site}){
  const links=board.cables.filter(c=>c.a.device===d.id||c.b.device===d.id);
  const ifIps=Object.entries(d.net?.ifaces??{}).filter(([,f])=>f.ip).slice(0,3).map(([k,f])=>`${k} ${f.ip}`);
  return <div className="wv-devcard">
-  <header><span className="wv-role" style={{background:rs.color}}><svg viewBox="0 0 24 24" width="18" height="18"><path d={rs.icon} fill="none" stroke={rs.ink} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"/></svg></span><div><b>{d.name}</b><small>{rs.label}{d.modelKey||d.reference?` · ${d.reference??d.modelKey}`:''}</small></div></header>
+  <header><span className="wv-role" style={{background:rs.color}}><svg viewBox="0 0 24 24" width="18" height="18"><path d={rs.icon} fill="none" stroke={rs.ink} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"/></svg></span><div><b>{d.name}</b><small>{rs.label}{d.modelKey||d.reference?` · ${(()=>{try{return deviceModelLabel(d);}catch{return d.reference??d.modelKey;}})()}`:''}</small></div></header>
   <dl>
    <div><dt>Place</dt><dd>{site?site.name:'Unassigned'}{z?` · ${z.name}${(site?.floors??1)>1?` · ${z.floor===1||z.floor===undefined?'Ground floor':`Floor ${z.floor}`}`:''}`:''}</dd></div>
    {rack&&<div><dt>Rack</dt><dd>{rack.name} U{d.unit}</dd></div>}

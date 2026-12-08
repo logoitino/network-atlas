@@ -1,4 +1,4 @@
-import {DAY_ONE,LADDER,ladderDone,nextOnLadder,type LearnProgress,type LadderItem} from '../learn/dayOne';
+import {DAY_ONE,LADDER,ladderDone,nextOnLadder,type LearnProgress,type LadderItem,type GuideCompletion} from '../learn/dayOne';
 import {whyFor,type WhyTopic} from '../learn/why';
 import type {LearnerLevel} from '../learn/levels';
 import './learn-v40.css';
@@ -19,5 +19,17 @@ export function LearnPath({progress,onOpen,onClose}:{progress:LearnProgress;onOp
 export function WhyChips({items,level='beginner'}:{items:({topic:WhyTopic}|WhyTopic)[];level?:LearnerLevel}){
  const list=items.map(x=>typeof x==='string'?whyFor(x,level):whyFor(x.topic,level)).filter((x):x is NonNullable<typeof x>=>!!x);
  if(!list.length)return null;
- return <div className="why-chips">{list.map(w=><details key={w.topic} className={`why-chip why-${w.kind}`}><summary>Why? {w.title.replace(/^Why /,'')}</summary><p>{w.why}</p><p className="why-if"><strong>If you didn't:</strong> {w.whatIf}</p></details>)}</div>;
+ return <div className="why-chips">{list.map(w=><details key={`${w.topic}-${w.level}`} className={`why-chip why-${w.kind} why-${w.level}`}><summary><b>Why? {w.title.replace(/^Why /,'')}</b> <span className="why-teaser">{w.teaser}</span> <small className="why-depth">{w.level==='beginner'?'Beginner':w.level==='intermediate'?'Intermediate':'Expert'}</small></summary><p>{w.why}</p><p className="why-if"><strong>If you didn't:</strong> {w.whatIf}</p></details>)}</div>;
+}
+
+/** The win moment at the end of a guide (inside the guide panel): what you achieved, a small celebration (none with
+    reduced motion), "Next lesson ▸" and "Back to path". */
+export function GuideCompleteCard({card,onNext,onBack}:{card:GuideCompletion;onNext?:(item:LadderItem)=>void;onBack?:()=>void}){
+ return <article className="g-complete" role="status" aria-live="polite">
+  <div className="g-confetti" aria-hidden="true">{Array.from({length:14},(_,i)=><i key={i} style={{['--i' as string]:i}}/>)}</div>
+  <div className="g-badge" aria-hidden="true">✓</div>
+  <h3>{card.title}</h3><p className="g-win">{card.win}</p>
+  {card.achieved.length>0&&<details><summary>What you did ({card.achieved.length})</summary><ul>{card.achieved.map(a=><li key={a}>{a}</li>)}</ul></details>}
+  <div className="g-actions">{card.next&&onNext&&<button className="primary" autoFocus onClick={()=>onNext(card.next!.item)}>{card.next.label}</button>}{onBack&&<button onClick={onBack}>{card.back}</button>}</div>
+ </article>;
 }

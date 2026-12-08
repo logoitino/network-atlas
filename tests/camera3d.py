@@ -153,3 +153,38 @@ with sync_playwright() as p:
  assert fps<=5,f'scene keeps rendering when idle after the glow pulse ({fps} fps)'
  print(json.dumps(out));assert not L.errors,L.errors[:3];b.close()
 print('3D glow + cables: silhouette glow, cable hover glow + card, pin + actions (label, trace), C/Enter keyboard, idle: passed')
+
+# ---- v41: 3D cable display modes (Real / Slim / Ghost / Indicators): persisted, faceplate fades keep the focused
+# device's ports visible, ghost keeps its cables solid, indicators draw boots + link dots and a dashed run on hover;
+# picking works in every mode
+with sync_playwright() as p:
+ b=launch(p);page=b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce');L=Lab(page);out={}
+ L.load('Dual ISP · HSRP · EtherChannel campus');page.wait_for_timeout(600);L.select_device('D-SW1');L.view('3d');page.wait_for_timeout(2500)
+ page.locator('canvas').last.focus();page.keyboard.press('Home');page.wait_for_timeout(1500)
+ sel=page.get_by_label('3D cables');assert sel.input_value()=='slim','Slim is the default'
+ def hover_any():
+  box=L.rig_box()
+  for cid in page.evaluate('()=>window.__atlas3dCables.ids()'):
+   pt=page.evaluate(f'()=>window.__atlas3dCables.point({json.dumps(cid)})')
+   if not pt or not(box[0]+40<pt['x']<box[0]+box[2]-380 and box[1]+150<pt['y']<box[1]+box[3]-40):continue
+   page.mouse.move(pt['x'],pt['y']);page.wait_for_timeout(300)
+   if page.evaluate('()=>window.__atlas3dCables.hovered()'):return True
+  return False
+ n=len(L.board()['cables'])
+ for m in ['real','slim','ghost','indicators']:
+  sel.select_option(m);page.wait_for_timeout(1200);st=page.evaluate('()=>window.__atlas3dCables.state()');out[m]={k:(len(v) if isinstance(v,list) else v) for k,v in st.items()}
+  assert st['mode']==m,st
+  if m in ('real','slim'):assert st['runsVisible']>0 and st['focus']==['d-sw1'],st
+  if m=='ghost':assert st['ghost']>0 and st['solid']>0,f'ghost: translucent runs with the focused device cables solid {st}'
+  if m=='indicators':assert st['runsVisible']==0 and st['stubs']>0 and st['dots']==2*st['stubs'],f'indicators: boots + link dots, no runs {st}'
+  assert hover_any(),f'{m}: cable picking'
+  if m=='indicators':assert page.evaluate('()=>window.__atlas3dCables.state().dashed')>=1,'indicators: dashed run on hover'
+  page.mouse.move(5,5);page.wait_for_timeout(200)
+ # faceplate fade (Real): something in front of the focused faceplate fades, and its ports stay pickable
+ sel.select_option('real');page.wait_for_timeout(1200);out['real_faded']=len(page.evaluate('()=>window.__atlas3dCables.state().faded'));assert out['real_faded']>0,'runs in front of the focused faceplate fade'
+ page.reload();page.wait_for_selector('main.builder');page.wait_for_timeout(1500)
+ L.view('3d') if page.get_by_label('3D cables').count()==0 else None;page.wait_for_timeout(1500)
+ assert page.get_by_label('3D cables').input_value()=='real','the 3D cable mode persists'
+ page.get_by_label('3D cables').select_option('slim')
+ print(json.dumps(out));assert not L.errors,L.errors[:3];b.close()
+print('3D cable modes: Real / Slim / Ghost / Indicators, faceplate fade, ghost focus, boots + link dots + dashed hover, picking in every mode, persisted: passed')

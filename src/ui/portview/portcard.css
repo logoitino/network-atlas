@@ -75,7 +75,10 @@
 .pc-tabbody.tab-link .pc-sec:not([data-k=link]):not([data-k=sw]):not([data-k=l3]):not([data-k=poe]),.pc-tabbody.tab-link .pc-zoom{display:none}
 .pc-tabbody.tab-optics .pc-sec:not([data-k=optics]),.pc-tabbody.tab-optics .pc-zoom{display:none}
 .pc-tabbody.tab-counters .pc-sec:not([data-k=counters]):not([data-k=nb]),.pc-tabbody.tab-counters .pc-zoom{display:none}
-.pc-pins{position:absolute;right:12px;bottom:12px;z-index:12;display:flex;flex-direction:column-reverse;gap:8px;pointer-events:none}
+/* v41 (QA P1-3): the pin stack spans the canvas height (top + bottom) so a pinned card can be capped to it and scroll inside;
+   cards sit at the bottom (first card's auto margin), newest last, never pushed above the top edge */
+.pc-pins{position:absolute;right:12px;top:12px;bottom:12px;z-index:12;display:flex;flex-direction:column;gap:8px;pointer-events:none;overflow-y:auto;overscroll-behavior:contain}
+.pc-pins>:first-child{margin-top:auto}
 .pc-pins .port-card{pointer-events:auto}
 @media (max-width:520px){.port-card.pc-tip{width:min(330px,92vw)}.pc-pins{left:8px;right:8px}.port-card.pc-pinned{width:auto}}
 .pc-h2{margin:6px 0 2px;font:700 9.5px/1.2 system-ui;letter-spacing:.08em;text-transform:uppercase;color:var(--pc-dim)}
@@ -93,8 +96,11 @@
 .pc-foot kbd{background:transparent;font:600 9.5px ui-monospace,monospace;border:1px solid var(--pc-line);border-radius:3px;padding:0 3px;color:var(--pc-ink)}
 .pc-leader{position:absolute;z-index:8;pointer-events:none;overflow:visible}
 .pc-leader line{stroke:#38bdf8;stroke-width:1.2;stroke-dasharray:3 2}.pc-leader circle{fill:none;stroke:#38bdf8;stroke-width:1.4}
-.pc-pins{max-height:calc(100% - 24px);overflow:auto}
-.port-card.pc-pinned{max-height:none}
+.port-card.pc-pinned{max-height:100%;flex:0 0 auto;overflow-y:auto;padding-top:0;padding-bottom:0}
+.pc-pins .port-card.pc-pinned{max-height:calc(100% - 2px)}
+/* sticky header and quick actions: the port name and Shut / VLAN / test stay in view while the body scrolls */
+.port-card.pc-pinned .pc-head{position:sticky;top:0;z-index:2;background:var(--pc-bg);padding-top:10px}
+.port-card.pc-pinned .pc-actions{position:sticky;bottom:0;z-index:2;background:var(--pc-bg);margin:6px -12px 0;padding:6px 12px 10px;border-top:1px solid var(--pc-line)}
 .pc-domnote{margin:3px 0 0;font-size:10.5px;color:var(--pc-dim)}.pc-domnote.warn{color:#ffc46b}.pc-deep .pc-domnote.warn{color:#9a5b00}
 /* v40 cable card (CableCard.tsx) */
 .cable-card .cc-title{display:flex;align-items:center;gap:8px;justify-content:space-between}
@@ -108,3 +114,4 @@
 .cable-card .cc-field button{font:600 11px system-ui;padding:2px 8px;border-radius:5px;border:1px solid #33515c;background:#17323c;color:var(--pc-ink)}
 .cable-card .cc-note{margin:6px 0 0;color:#ffd58a;font-size:11px}
 .cable-card .pc-close{position:absolute;top:6px;right:8px;background:none;border:0;color:var(--pc-dim);font-size:16px;cursor:pointer}
+.cable-card.pc-pinned{max-height:calc(100vh - 150px);overflow-y:auto}

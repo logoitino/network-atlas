@@ -84,7 +84,7 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
    if(controls.active){hover.set(undefined);return;} // camera moving: no hover picking
    const o=compAt(e);hover.set(o&&o!==sel.target?o:undefined);
    // port hover: the socket bore (userData.socket) or its port group (userData.slot)
-   let port:string|null=null,hit:T.Object3D|null=null;if(hovCb.current){ray.setFromCamera(ndc(e),camera);for(const h of ray.intersectObject(group,true)){let x:T.Object3D|null=h.object;while(x&&x!==group){const u=x.userData;if(typeof u?.socket==='string'){port=u.socket;hit=x;break;}if(u?.mapped&&typeof u.slot==='string'){port=u.slot;hit=x;break;}x=x.parent;}if(port)break;}
+   let port:string|null=null,hit:T.Object3D|null=null;if(hovCb.current){ray.setFromCamera(ndc(e),camera);for(const h of ray.intersectObject(group,true)){if(!shown(h.object))continue;let x:T.Object3D|null=h.object;while(x&&x!==group){const u=x.userData;if(typeof u?.socket==='string'){port=u.socket;hit=x;break;}if(u?.mapped&&typeof u.slot==='string'){port=u.slot;hit=x;break;}x=x.parent;}break;} // the first VISIBLE surface decides (raycasts also hit hidden parts)
     if(port!==lastPort){lastPort=port;
      // v40 port card: project the socket's box to a screen rect so the card sits beside the port, never over it
      let rect:{x:number;y:number;w:number;h:number}|undefined;if(port&&hit){const bb=new T.Box3().setFromObject(hit),cr=renderer.domElement.getBoundingClientRect();let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
@@ -92,7 +92,14 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
       if(Number.isFinite(x0))rect={x:x0,y:y0,w:Math.max(4,x1-x0),h:Math.max(4,y1-y0)};}
      hovCb.current(device.id,port,rect);}}
    renderer.domElement.style.cursor=o||port?'pointer':'';};
+  const shown=(o:T.Object3D)=>{for(let x:T.Object3D|null=o;x;x=x.parent)if(!x.visible)return false;const m=(o as T.Mesh).material as T.Material|undefined;return !m||(m.visible!==false&&!(m.transparent&&m.opacity<.05));};
   let lastPort:string|null=null,focusedComp:string|undefined=undefined;
+  // QA hook (v41): the 360° view's port sockets in client px, and whether a ray there hits that socket (port card surface)
+  const probe=()=>{const cr=renderer.domElement.getBoundingClientRect(),out:{scene:string;device:string;port:string;x:number;y:number;visible:boolean}[]=[],seen=new Set<string>();camera.updateMatrixWorld();group.updateMatrixWorld(true);
+   group.traverse(o=>{const u=o.userData,p=typeof u?.socket==='string'?u.socket:u?.mapped&&typeof u.slot==='string'?u.slot:undefined;if(typeof p!=='string'||seen.has(p))return;seen.add(p);const c=new T.Box3().setFromObject(o).getCenter(new T.Vector3()).project(camera);
+    let visible=false;if(Math.abs(c.x)<=1&&Math.abs(c.y)<=1&&c.z<1){ray.setFromCamera(new T.Vector2(c.x,c.y),camera);for(const h of ray.intersectObject(group,true)){if(!shown(h.object))continue;let x:T.Object3D|null=h.object,s2:string|undefined;while(x&&x!==group){const xu=x.userData;if(typeof xu?.socket==='string'){s2=xu.socket;break;}if(xu?.mapped&&typeof xu.slot==='string'){s2=xu.slot;break;}x=x.parent;}visible=s2===p;break;}}
+    out.push({scene:'chassis',device:device.id,port:p,x:Math.round(cr.left+(c.x+1)/2*cr.width),y:Math.round(cr.top+(1-c.y)/2*cr.height),visible});});return out;};
+  (window as unknown as {__atlas360Ports?:unknown}).__atlas360Ports=probe;
   const onDown=(e:PointerEvent)=>{down=[e.clientX,e.clientY];
    if(!dragCb.current)return;ray.setFromCamera(ndc(e),camera);
    for(const h of ray.intersectObject(group,true)){const sp=swapPartAt(h.object);if(!sp)continue;const {axis}=swapTargets(group,sp.part,sp.slot),k=worldPerMetre(group);

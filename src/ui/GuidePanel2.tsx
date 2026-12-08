@@ -3,6 +3,8 @@
    nearest corner, remembered), collapses to a slim rail with the progress ring, and becomes a bottom sheet on a phone.
    State and checks come from useGuide (learn agent); "Show me" goes through ui/highlight.ts. */
 import {WhyChips} from './LearnPath';
+import {restMessage} from './useGuide';
+import {WhyItFailed} from './GuidedFix';
 import {stepWhy} from '../learn/howto';
 import {useEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent} from 'react';
 import type {Board} from '../board';
@@ -25,14 +27,15 @@ function Ring({done,total,size=34}:{done:number;total:number;size?:number}){
   <text x="50%" y="54%" textAnchor="middle" dominantBaseline="middle">{done}</text></svg>;
 }
 
-export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,onTypeCli,onComplete,runCheck,openCli,label='Guide',onScore,resetToken}:{howTo:HowTo;
+export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,onProgress,hosts,onTypeCli,onComplete,runCheck,openCli,label='Guide',onScore,resetToken}:{/** v41: extra content under the step card (Check my setup results while a guide is open) */extra?:import('react').ReactNode;howTo:HowTo;
  /** career scoring (recordLevel shape) on every progress change */onScore?:(s:{assistedSteps:number;totalSteps:number;verified:boolean;mine:number})=>void;
  /** a new build: progress from an earlier run of the same guide is dropped once per token */resetToken?:object;board:Board;level?:LearnerLevel;
  /** on-demand check for steps without a board check (planner verify / acceptance probes) */runCheck?:(s:GuideStep)=>GuideCheck|undefined;
  /** open the device's CLI or Desktop (the step's shell) */openCli?:(device:string,shell?:'console'|'host')=>void;
  /** kicker shown above the title ('Build guide', 'How-to', 'Career level') */label?:string;
  onBoard:(b:Board,msg:string)=>void;onClose:()=>void;onProgress?:(c:{mine:number;assisted:number;total:number;done:number;all:number})=>void;
- hosts:HighlightHosts;/** type a CLI step into the device's console (or the host's shell) so the learner sees it */onTypeCli?:(device:string,lines:string[],shell?:'console'|'host')=>void;onComplete?:()=>void}){
+ hosts:HighlightHosts;/** type a CLI step into the device's console (or the host's shell) so the learner sees it */onTypeCli?:(device:string,lines:string[],shell?:'console'|'host')=>void;onComplete?:()=>void;
+ /** v41: the win card shown inside the panel once every step checks out (learn/dayOne guideCompletion + GuideCompleteCard) */completion?:React.ReactNode}){
  const g=useGuide(howTo,board,{onBoard,level,onProgress});
  useEffect(()=>{if(resetToken&&!RESET.has(resetToken)){RESET.add(resetToken);g.reset();}},[resetToken]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!onScore)return;const sc=g.careerScore?.();if(sc)onScore(sc);},[g.progress]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -62,7 +65,7 @@ export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,
    setResting({done:k,total:todo.length});
    if(k<todo.length){window.setTimeout(step,0);return;}
    const side=tickProgress(howTo,pr,b),extra=[...side.done].filter(id=>!pr.done.has(id));
-   g.setProgress({...side,assisted:new Set([...side.assisted,...extra])});onBoard(b,`Built the rest for you: ${todo.length} steps.`);setResting(null);if(runCheck)setVerifyAfter(n=>n+1);};
+   g.setProgress({...side,assisted:new Set([...side.assisted,...extra])});onBoard(b,restMessage(steps.filter(x=>!side.done.has(x.id)&&x.realGear).length,todo.length));setResting(null);if(runCheck)setVerifyAfter(n=>n+1);};
   window.setTimeout(step,0);};
  useEffect(()=>{if(!verifyAfter||!runCheck||!p)return;const t=window.setTimeout(()=>{for(const s of steps)if(!p.done.has(s.id)&&!s.check&&!s.apply&&s.do.cli){const r=runCheck(s);if(r?.ok)g.mark(s.id,true);}setVerifyAfter(0);},450);return()=>window.clearTimeout(t);},[verifyAfter,board]); // eslint-disable-line react-hooks/exhaustive-deps
  const checkStep=(s:GuideStep)=>{if(s.check){const r=g.check(s.id);if(r)setResult({id:s.id,...r});return;}const r=runCheck?.(s);if(!r)return;setResult({id:s.id,...r});if(r.ok)g.mark(s.id,true);};
@@ -130,6 +133,7 @@ export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,
        <span className="g2-check" aria-hidden="true">{p?.done.has(s.id)?'✓':''}</span>{s.title}{s.realGear&&<em className="g2-real">On real gear</em>}</button></li>)}</ol>}</section>;})}
     {extras.length>0&&<details className="g2-extras"><summary>Pro install extras (optional) · {extras.length}</summary><ol>{extras.map(s=><li key={s.id}><button type="button" className={`g2-step${p?.done.has(s.id)?' done':''}`} onClick={()=>setViewId(s.id)}><span className="g2-check" aria-hidden="true">{p?.done.has(s.id)?'✓':''}</span>{s.title}</button></li>)}</ol></details>}
    </nav>
+   {allDone&&completion}
    {shown?<article className="g2-card" aria-label={`Step: ${shown.title}`}>
     <h3>{shown.title}{shown.realGear&&<em className="g2-real">On real gear</em>}</h3>
     {shown.why&&<p className="g2-why">{shown.why}</p>}
@@ -154,7 +158,9 @@ export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,
      {g.mode==='expert'&&!p?.done.has(shown.id)&&<button type="button" onClick={()=>g.mark(shown.id,true)}>Skip</button>}
     </div>
     {result&&result.id===shown.id&&<p className={`g2-result ${result.ok?'ok':'bad'}`} role="status">{result.ok?'✓ ':'✕ '}{result.detail}</p>}
+    {result&&result.id===shown.id&&!result.ok&&<WhyItFailed board={board} step={shown} detail={result.detail} level={level} onRecheck={()=>checkStep(shown)} onBoard={onBoard} onShow={t=>{void showTarget(t,{...hosts,avoid:()=>panel.current?.getBoundingClientRect()??null});}} onType={onTypeCli?(d,l)=>onTypeCli(d,l):undefined}/>}
    </article>:<article className="g2-card g2-done"><h3>All steps done</h3><p>Everything in this guide checks out.</p></article>}
+   {extra}
   </div>
   {current&&viewId&&viewId!==current.id&&<footer className="g2-foot"><button type="button" onClick={()=>setViewId(null)}>Back to the current step: {current.title} ▸</button></footer>}
   {current&&!viewId&&(()=>{const i=steps.findIndex(s=>s.id===current.id),nx=steps.slice(i+1).find(s=>!p?.done.has(s.id)&&!s.extra);return <footer className="g2-foot">{nx?<span>Next: {nx.title}</span>:<span>Last step</span>}{resting?<span className="g2-resting" role="status">Building… {resting.done}/{resting.total} <button type="button" onClick={()=>{restAbort.current=true;}}>Stop</button></span>:<button type="button" className="g2-rest" onClick={doRest} title="Do every remaining step for me (counts as assisted)">Do the rest for me</button>}</footer>;})()}

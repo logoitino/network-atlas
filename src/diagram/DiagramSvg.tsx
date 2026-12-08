@@ -121,7 +121,7 @@ export function geometry(m:RModel,pos:Map<string,Pt>,layers:DiagramLayers,vlan?:
  return {pos,lines,pills,mids,bounds:{x:x0,y:y0,w:x1-x0,h:y1-y0},detail};
 }
 
-export function DiagramSvg({m,g,layers,vlan,selected,lit,packet,viewBox,width,height,title}:{m:RModel;g:DiagramGeometry;layers:DiagramLayers;vlan?:number;selected?:string;
+export function DiagramSvg({fail,m,g,layers,vlan,selected,lit,packet,viewBox,width,height,title}:{fail?:string[];m:RModel;g:DiagramGeometry;layers:DiagramLayers;vlan?:number;selected?:string;
  /** cables on the traced path (drawn bold) */lit?:string[];/** simulation: the cable a packet is crossing now, and which end it left from */packet?:{cable:string;from:string;n:number};
  viewBox?:string;width?:number|string;height?:number|string;title?:string}){
  const {pos,lines,pills,bounds}=g,dev=new Map(m.devices.map(d=>[d.id,d])),cx=(()=>{const xs=[...pos.values()].map(p=>p.x);return xs.length?(Math.min(...xs)+Math.max(...xs))/2:0;})();
@@ -135,8 +135,8 @@ export function DiagramSvg({m,g,layers,vlan,selected,lit,packet,viewBox,width,he
   <rect x={bounds.x-2000} y={bounds.y-2000} width={bounds.w+4000} height={bounds.h+4000} fill="#ffffff"/>
   {title&&label(bounds.x+16,bounds.y+24,title,{size:16,weight:700,anchor:'start'})}
   {/* links */}
-  <g>{m.links.map(l=>{const ln=lines.get(l.id);if(!ln)return null;const on=linkOn(l),isLit=lit?.includes(l.id);
-   return <g key={l.id} data-link={l.id} opacity={on?1:.18}><line x1={ln.x1} y1={ln.y1} x2={ln.x2} y2={ln.y2} stroke={isLit?'#16a34a':l.up?LINE:'#c0392b'} strokeWidth={isLit?3.4:1.8} strokeDasharray={l.up?(l.type==='tunnel'||l.type==='wireless'?'6 5':undefined):'5 4'} strokeLinecap="round"><title>{`${dev.get(l.a.device)?.name} ${l.a.portName} ↔ ${dev.get(l.b.device)?.name} ${l.b.portName}${l.subnet?` · ${l.subnet}`:''}${l.up?'':' · down'}`}</title></line></g>;})}</g>
+  <g>{m.links.map(l=>{const ln=lines.get(l.id);if(!ln)return null;const on=linkOn(l),isLit=lit?.includes(l.id),isFail=fail?.includes(l.id);
+   return <g key={l.id} data-link={l.id} opacity={on?1:.18}><line x1={ln.x1} y1={ln.y1} x2={ln.x2} y2={ln.y2} stroke={isFail?'#dc2626':isLit?'#16a34a':l.up?LINE:'#c0392b'} strokeWidth={isFail||isLit?3.4:1.8} strokeDasharray={isFail?'7 5':l.up?(l.type==='tunnel'||l.type==='wireless'?'6 5':undefined):'5 4'} data-check={isFail?'fail':isLit?'ok':undefined} strokeLinecap="round"><title>{`${dev.get(l.a.device)?.name} ${l.a.portName} ↔ ${dev.get(l.b.device)?.name} ${l.b.portName}${l.subnet?` · ${l.subnet}`:''}${l.up?'':' · down'}`}</title></line></g>;})}</g>
   {/* port-channel rings */}
   <g>{[...chans.values()].filter(ls=>ls.length>=2).map(ls=>{const ps=ls.map(l=>lines.get(l.id)).filter((x):x is NonNullable<typeof x>=>Boolean(x));if(ps.length<2)return null;
    const mx=ps.reduce((a,p)=>a+(p.x1+p.x2)/2,0)/ps.length,my=ps.reduce((a,p)=>a+(p.y1+p.y2)/2,0)/ps.length,ang=Math.atan2(ps[0].y2-ps[0].y1,ps[0].x2-ps[0].x1)*180/Math.PI,spread=(ps.length-1)*11/2+9;

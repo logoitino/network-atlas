@@ -16,7 +16,7 @@ import './diagram.css';
 const LAYERS_KEY='atlas.diagram.layers';
 const loadLayers=():DiagramLayers=>{try{return {...DEFAULT_LAYERS,...JSON.parse(localStorage.getItem(LAYERS_KEY)??'{}')};}catch{return DEFAULT_LAYERS;}};
 
-export function DiagramView({board,rt,selected,lit,packet,onSelect,onPort,onLayout,note,title}:{board:Board;rt?:NetRuntime;selected?:string;lit?:string[];packet?:{cable:string;from:string;n:number};
+export function DiagramView({fail,board,rt,selected,lit,packet,onSelect,onPort,onLayout,note,title}:{/** v41: cables on a checked path that fail (drawn red) */fail?:string[];board:Board;rt?:NetRuntime;selected?:string;lit?:string[];packet?:{cable:string;from:string;n:number};
  onSelect:(id:string)=>void;onPort:(device:string,port:string)=>void;onLayout:(next:Record<string,Pt>|undefined,msg:string)=>void;note:(m:string)=>void;title?:string}){
  const m:RModel=useMemo(()=>{try{return buildModel(board,rt);}catch(e){note(`Diagram: ${(e as Error).message}`);return {devices:[],links:[],tiers:[],vlans:[]};}},[board]); // eslint-disable-line react-hooks/exhaustive-deps
  const [layers,setLayersRaw]=useState<DiagramLayers>(loadLayers),[vlan,setVlan]=useState<number|undefined>(undefined),[plan,setPlan]=useState(false),[panel,setPanel]=useState(()=>typeof window==='undefined'||window.innerWidth>600); /* phones: options start closed (a button opens them as a bottom sheet) */
@@ -77,7 +77,7 @@ export function DiagramView({board,rt,selected,lit,packet,onSelect,onPort,onLayo
  const toggles:[keyof DiagramLayers,string][]=[['ports','Port names'],['subnets','Subnets'],['vlans','VLANs'],['svis','SVIs & VIPs'],['hosts','Host addresses'],['loopbacks','Loopbacks'],['roles','Roles (NAT, HSRP, OSPF…)'],['legend','VLAN legend']];
  const name=(id:string)=>m.devices.find(d=>d.id===id)?.name??id;
  return <div ref={host} className={`dg-host${panel?' panel-open':''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={()=>{ptr.current=null;setDrag(null);}}>
-  <DiagramSvg m={mv} g={g} layers={layers} vlan={vlan} selected={selected} lit={lit} packet={packet} viewBox={vbOf(cam)} width="100%" height="100%" title={title}/>
+  <DiagramSvg m={mv} g={g} layers={layers} vlan={vlan} selected={selected} lit={lit} fail={fail} packet={packet} viewBox={vbOf(cam)} width="100%" height="100%" title={title}/>
   <div className="dg-svgref" ref={el=>{svgRef.current=el?.parentElement?.querySelector('svg.diagram-svg') as SVGSVGElement|null;}} hidden/>
   {panel?<aside className="dg-panel" aria-label="Diagram layers">
    <header><strong>Diagram</strong><button type="button" aria-label="Hide diagram options" onClick={()=>setPanel(false)}>×</button></header>

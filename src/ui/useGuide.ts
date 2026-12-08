@@ -27,7 +27,7 @@ export function useGuide(howTo:HowTo|undefined,board:Board,o:{onBoard:(b:Board,m
  return {mode,setMode,steps,progress:p,current:cur,
   /** The live target for a step (for highlight.ts). */target:(s:GuideStep):GuideTarget|undefined=>targetOf(s,board),
   doIt,check,mark:(sid:string,on=true)=>p&&setP(markStep(p,sid,on)),
-  doRest:()=>{if(!howTo||!p)return;const r=assistRest(howTo,p,board);setP(r.progress);if(r.board!==board)o.onBoard(r.board,'Built the rest for you.');},
+  doRest:()=>{if(!howTo||!p)return;const r=assistRest(howTo,p,board);setP(r.progress);if(r.board!==board)o.onBoard(r.board,restMessage(howTo.steps.filter(x=>!r.progress.done.has(x.id)&&x.realGear).length));},
   /** Career scoring for recordLevel (hands-on = total − assisted; pre-done steps excluded; verified = verify checks pass). */careerScore:()=>howTo&&p?careerScore(howTo,p,board):undefined,
   /** v38 (UX): replace progress after the panel applied steps itself (chunked "Do the rest" on big guides). */setProgress:(pr:GuideProgress)=>setP(pr),
   hintLevel:(sid:string)=>p?.hint[sid]??0,
@@ -35,4 +35,11 @@ export function useGuide(howTo:HowTo|undefined,board:Board,o:{onBoard:(b:Board,m
   credit:howTo&&p?credit(howTo,p):undefined,
   /** Start fresh on the current board (call when a build starts, so an earlier attempt's progress is not reused). */
   reset:()=>{if(!howTo)return;try{sessionStorage.removeItem(KEY+id);}catch{/* private mode */}setP(initProgress(howTo,board));}};
+}
+
+/** v41: what "Do the rest for me" leaves behind — the "On real gear" steps are read, not simulated, so say so instead of
+    looking unfinished. */
+export function restMessage(realGear:number,built?:number):string{
+ const head=built!==undefined?`Built the rest for you: ${built} step${built===1?'':'s'}.`:'Built the rest for you.';
+ return realGear?`${head} All simulated steps done · ${realGear} “On real gear” step${realGear===1?'':'s'} left to read — they can’t be simulated, so tick them once you’ve read them.`:`${head} Every step is done.`;
 }

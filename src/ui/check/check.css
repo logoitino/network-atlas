@@ -1,0 +1,45 @@
+/* v41 Check my setup panel */
+.check-panel{display:flex;flex-direction:column;gap:6px;color:#14232b;font-size:var(--fs-sm,12px)}
+.check-panel:not(.compact){position:absolute;z-index:11;right:12px;top:60px;bottom:96px;width:min(400px,calc(100% - 100px));padding:12px 14px;background:#fff;border:1px solid #d3dee3;border-radius:12px;box-shadow:0 14px 34px rgba(15,30,38,.18);overflow:auto;animation:panel-in var(--atlas-dur-ui,180ms) var(--atlas-ease-out,ease-out)}
+.check-panel.compact{margin-top:8px;padding-top:8px;border-top:1px solid #e3eaee}
+.ck-head{display:flex;align-items:center;gap:8px}.ck-head strong{font-size:var(--fs-lg,15px)}.ck-spacer{flex:1}
+.ck-head button{min-height:28px;padding:0 10px}.ck-x{min-width:28px;border:0!important;background:none!important;font-size:16px}
+.ck-score{font-size:var(--fs-xs,11px);font-weight:650;border-radius:999px;padding:1px 8px}.ck-score.bad{background:#fee2e2;color:#991b1b}.ck-score.ok{background:#dcfce7;color:#14532d}
+.ck-sub{margin:0;color:#5b6b73}.ck-link{border:0;background:none;color:#1d4ed8;padding:0;cursor:pointer;font:inherit;text-decoration:underline}
+.ck-list{margin:0;padding:0;list-style:none;display:grid;gap:4px}
+.ck-ok{display:flex;gap:8px;align-items:center;color:#33454d;padding:3px 4px}
+.ck-dot{flex:0 0 18px;height:18px;border-radius:999px;display:grid;place-items:center;background:#dcfce7;color:#14532d;font-size:11px;font-weight:700}.ck-dot.bad{background:#fee2e2;color:#b91c1c}
+.ck-fail{border:1px solid #fecaca;border-radius:10px;background:#fff}
+.ck-fail.open{box-shadow:0 6px 16px rgba(185,28,28,.08)}
+.ck-goal{width:100%;display:flex;align-items:center;gap:8px;padding:8px 10px;border:0!important;background:none!important;text-align:left;font-weight:600;color:#14232b;cursor:pointer}
+.ck-detail{padding:0 10px 10px;display:grid;gap:8px}
+.ck-summary{margin:0;color:#33454d}
+.ck-fault{position:relative;padding:8px 10px;border-radius:8px;background:#f8fafb;border:1px solid #e3eaee}
+.ck-fault.first{background:#fff7ed;border-color:#fdba74;box-shadow:inset 4px 0 0 #ea580c}
+.ck-first{display:inline-block;margin-right:6px;font-size:var(--fs-xs,11px);font-weight:700;color:#9a3412;background:#ffedd5;border-radius:999px;padding:0 8px}
+.ck-layer{display:inline-block;font-size:var(--fs-xs,11px);color:#5b6b73;background:#eef3f5;border-radius:999px;padding:0 8px;text-transform:capitalize}
+.ck-fault h4{margin:6px 0 2px;font-size:var(--fs-md,13px)}.ck-fault p{margin:0;line-height:1.5;color:#33454d}
+.ck-ev summary{cursor:pointer;color:#5b6b73;margin-top:4px}.ck-ev code{font-size:var(--fs-xs,11px)}
+.ck-fix{margin-top:6px;display:grid;gap:6px}.ck-fixlabel{margin:0}
+.ck-cmds{display:grid;gap:2px}.ck-dev{font-size:var(--fs-xs,11px);font-weight:650;color:#5b6b73}
+.ck-cmds pre{margin:0;padding:6px 8px;background:#0f1b21;color:#d7f5e9;border-radius:6px;font:var(--fs-xs,11px)/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto;white-space:pre-wrap}
+.ck-actions{display:flex;gap:6px;flex-wrap:wrap}.ck-actions button{min-height:28px;padding:0 10px}
+.ck-actions .primary{background:#0b7a5a!important;color:#fff!important;border-color:#0b7a5a!important}
+.ck-success{display:grid;justify-items:center;gap:4px;padding:16px 10px;text-align:center;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;animation:panel-in var(--atlas-dur-settle,220ms) var(--atlas-ease-out,ease-out)}
+.ck-success strong{font-size:var(--fs-lg,15px);color:#14532d}.ck-success span{color:#33454d}
+.ck-tick{width:40px;height:40px;border-radius:999px;display:grid;place-items:center;background:#16a34a;color:#fff;font-size:22px;font-weight:700}
+.ck-empty,.ck-busy,.ck-none{margin:0;color:#5b6b73}
+.ck-builder{display:grid;gap:6px;padding:8px;background:#f7fafb;border:1px solid #e3eaee;border-radius:10px}
+.ck-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.ck-row select,.ck-row input{min-height:28px;max-width:160px}.ck-row input{width:70px}
+.ck-own{margin:0;padding:0;list-style:none;display:grid;gap:3px}.ck-own li{display:flex;align-items:center;gap:6px}.ck-own li button{min-width:22px;min-height:22px;border:0!important;background:none!important;color:#5b6b73}
+.ck-own-clear button{border:0!important;background:none!important;color:#1d4ed8!important;text-decoration:underline;padding:0}
+.ck-inferred{display:flex;flex-wrap:wrap;gap:4px;align-items:center;color:#5b6b73}.ck-inferred button{min-height:24px;padding:0 8px;font-size:var(--fs-xs,11px);border-radius:999px!important}
+.check-btn{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:0 12px;border-radius:999px!important;background:#0b7a5a!important;color:#fff!important;border:1px solid #0b7a5a!important;font-weight:650;box-shadow:0 2px 8px rgba(11,122,90,.25)}
+.check-btn:hover{background:#09684d!important}
+/* the checked path on the 2D map: the failing hop is red (diagram: data-check-fail) */
+.builder-diagram .check-fail-cable{stroke:#dc2626!important;stroke-width:4px!important;stroke-dasharray:7 5}
+@media (max-width:600px){.check-panel:not(.compact){left:8px;right:8px;width:auto;top:auto;bottom:0;max-height:64vh;border-radius:16px 16px 0 0}}
+.ck-held{display:grid;gap:4px;margin-top:6px;padding:8px 10px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;text-align:left}
+.ck-held strong{color:#1e3a8a}.ck-held ul{margin:0;padding:0;list-style:none;display:grid;gap:4px}
+.ck-held li{display:flex;gap:8px;align-items:flex-start}.ck-held li span:nth-child(2){flex:1;display:grid}.ck-held small{color:#33454d}.ck-held li button{min-height:26px;padding:0 8px}
+.ck-dot.info{background:#dbeafe;color:#1d4ed8;font-style:italic}

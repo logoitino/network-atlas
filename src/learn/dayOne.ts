@@ -128,3 +128,17 @@ export function nextOnLadder(p:LearnProgress):{stage:LadderStage;item:LadderItem
 export function markLearn(p:LearnProgress,kind:'dayOne'|'labs'|'howtos',id:string):LearnProgress{
  const l=p.learn??{};const cur=l[kind]??[];return cur.includes(id)?p:{...p,learn:{...l,[kind]:[...cur,id]}};
 }
+
+// ================================================================ completion card (v41)
+export type GuideCompletion={title:string;win:string;achieved:string[];next?:{label:string;item:LadderItem};back:string};
+/** What the guide panel shows when every step checks out: the win, what you did, and the next lesson (day one) or the next
+    item on the ladder (any other guide). */
+export function guideCompletion(h:Pick<HowTo,'id'|'title'|'steps'|'scenario'>,p?:LearnProgress):GuideCompletion{
+ const achieved=h.steps.filter(s=>!s.extra&&!s.realGear).map(s=>s.title).slice(0,6);
+ if(String(h.id).startsWith('day1-')){const id=String(h.id).slice(5),i=DAY_ONE.findIndex(l=>l.id===id),l=DAY_ONE[i],nx=DAY_ONE[i+1];
+  const after=p?nextOnLadder(markLearn(p,'dayOne',id)):undefined;
+  return {title:`Lesson ${l?.n??''} complete: ${l?.title??h.title}`,win:l?.win??'Every step checks out.',achieved,back:'Back to path',
+   ...(nx?{next:{label:`Next lesson: ${nx.title} ▸`,item:{id:`dayone:${nx.id}`,kind:'dayone',ref:nx.id,title:nx.title}}}:after?{next:{label:`Next: ${after.item.title} ▸`,item:after.item}}:{})};}
+ const after=p?nextOnLadder(h.scenario&&h.scenario!=='exercise'?markLearn(p,'howtos',h.scenario):p):undefined;
+ return {title:`${h.title}: done`,win:'Every step checks out on your network.',achieved,back:'Back to path',...(after?{next:{label:`Next: ${after.item.title} ▸`,item:after.item}}:{})};
+}

@@ -124,7 +124,7 @@ export function batchStaticCables(parent:T.Object3D,skip:ReadonlySet<string>=new
   const geos=list.map(m=>{const g=(m.geometry.index?m.geometry:m.geometry).clone();g.applyMatrix4(m4.multiplyMatrices(inv,m.matrixWorld));for(const k of Object.keys(g.attributes))if(!['position','normal','uv'].includes(k))g.deleteAttribute(k);if(!g.attributes.uv)g.setAttribute('uv',new T.BufferAttribute(new Float32Array(g.attributes.position.count*2),2));g.clearGroups();return g.index?g:g.toNonIndexed();});
   const allIdx=geos.every(g=>g.index),use=allIdx?geos:geos.map(g=>g.index?g.toNonIndexed():g);
   const out=mergeGeometries(use,false);geos.forEach(g=>g.dispose());if(!out)continue;
-  const b=new T.Mesh(out,list[0].material);b.name='cable batch';b.raycast=()=>{};b.castShadow=list[0].castShadow;b.matrixAutoUpdate=false;parent.add(b);
+  const b=new T.Mesh(out,list[0].material);b.name='cable batch';b.userData.sources=list; /* v41: per-cable fades can undo one batch */b.raycast=()=>{};b.castShadow=list[0].castShadow;b.matrixAutoUpdate=false;parent.add(b);
   for(const x of list){x.visible=false;x.userData.cableBatched=true;}n+=list.length;}
  return n;
 }

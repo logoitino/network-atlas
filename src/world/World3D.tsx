@@ -13,6 +13,9 @@ import * as T from 'three';
 import type {Device,Site} from '../board.ts';
 import {roleStyle,ROLE_STYLE} from '../roles.ts';
 import {hostAddressOf} from '../net/engine.ts';
+import {deviceModelLabel} from '../references.ts';
+/** a network device's management address: its first configured interface / SVI address */
+const mgmtAddress=(d:{net?:{ifaces?:Record<string,unknown>;svis?:Record<string,unknown>}}):string|undefined=>[...Object.values(d.net?.svis??{}),...Object.values(d.net?.ifaces??{})].map(x=>(x as {ip?:string}).ip).find(v=>typeof v==='string'&&/^\d+\.\d+\.\d+\.\d+$/.test(v));
 import {CameraRig,framingDistance,type CameraPose} from '../motion/camera.ts';
 import {reducedMotion} from '../motion/index.ts';
 import {SITE_STYLE,ZONE_STYLE,cityPlan,devicesIn,interSiteCables,zoneGroup} from './sites.ts';
@@ -237,8 +240,8 @@ export default function World3D(p:WorldViewProps){
    const rs=roleStyle(d,b),s=metas.get(h.site)?.site,z=s?.zones?.find(q=>q.id===d.zone),rack=d.rack?b.racks.find(r=>r.id===d.rack):undefined,ip=hostAddressOf(d).ip,links=b.cables.filter(c=>c.a.device===d.id||c.b.device===d.id).length;
    t.innerHTML='';const head=document.createElement('header');head.innerHTML=`<i style="background:${rs.color}"></i><b></b>`;head.querySelector('b')!.textContent=d.name;t.appendChild(head);
    const line=(k:string,v:string)=>{const p=document.createElement('p');p.innerHTML='<span></span><em></em>';p.querySelector('span')!.textContent=k;p.querySelector('em')!.textContent=v;t.appendChild(p);};
-   line('Role',ROLE_STYLE[h.place.role]?.label??rs.label);if(d.modelKey||d.reference)line('Model',String(d.modelKey??d.reference));
-   line('Place',[z?.name,rack?`${rack.name} U${d.unit}`:''].filter(Boolean).join(' · ')||s?.name||'—');line('Address',ip??'—');line('Links',`${links} cable${links===1?'':'s'} · power ${d.power?'on':'off'}`);
+   line('Role',ROLE_STYLE[h.place.role]?.label??rs.label);if(d.modelKey||d.reference){let m=String(d.modelKey??d.reference);try{m=deviceModelLabel(d);}catch{/* keep the key */}line('Model',m);} /* v41: the real model name, not the internal key */
+   line('Place',[z?.name,rack?`${rack.name} U${d.unit}`:''].filter(Boolean).join(' · ')||s?.name||'—');line('Address',ip??mgmtAddress(d)??'—');line('Links',`${links} cable${links===1?'':'s'} · power ${d.power?'on':'off'}`);
    const f=document.createElement('small');f.textContent='Click for details · double-click to open in the Network Builder';t.appendChild(f);
    const r=el.getBoundingClientRect();t.style.display='';t.style.transform=`translate(${Math.min(x-r.left+16,r.width-260).toFixed(0)}px,${Math.min(y-r.top+16,r.height-150).toFixed(0)}px)`;};
   let lastHover=0;const onMove=(e:PointerEvent)=>{if(e.buttons||rig.active){tip();return;}const now=performance.now();if(now-lastHover<50)return;lastHover=now;const h=hitAt(e.clientX,e.clientY);

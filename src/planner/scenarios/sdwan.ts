@@ -74,7 +74,7 @@ export function planSdwanBranch(req:PlanRequest):Draft{
 
  // ---- branches: one FortiGate spoke, one IOS-XE spoke, each with both overlays
  const tunnels:Record<string,IpsecTunnel[]>={[hqFw]:[]};
- const branchIds:string[]=[];
+ const branchIds:string[]=[],pcs:string[]=[];
  const names=[{fw:'BR1-FW',sw:'BR1-SW',pc:'BR1-PC-1',model:EDGE,x:700},{fw:'BR2-FW',sw:'BR2-SW',pc:'BR2-PC-1',model:req.vendor?EDGE:RTR,x:1700}];
  names.forEach((b,i)=>{
   const sn=BR[i],rack=k.rack(`${b.fw.split('-')[0]}-TR`,{units:24});
@@ -96,7 +96,7 @@ export function planSdwanBranch(req:PlanRequest):Draft{
   const swNet=k.net(sw);(swNet as {defaultGateway?:string}).defaultGateway=sn.gw;
   swNet.ifaces={...swNet.ifaces};swNet.svis={'1':{ip:sn.host(2),mask:sn.mask,description:'management'}};
   const pc=k.add('workstation',b.pc,b.x,520,{...mk(PC),vlan:1,net:{host:{mode:'static',ip:sn.host(10),mask:sn.mask,gateway:sn.gw,dns:HQ_SRV.host(10)}}});
-  const pl=k.link(pc,sw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(sw,pl.pz,1);
+  const pl=k.link(pc,sw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(sw,pl.pz,1);pcs.push(pc);
   // two overlays to the hub: Tunnel1 over ISP-A, Tunnel2 over ISP-B
   const ta=tunA(i),tb=tunB(i);
   const [spokeA,hubA]=vtiPair({name:'Tunnel1',aPublic:a.edgeIp,zPublic:wanA.edgeIp,aTunnel:ta.gw2,zTunnel:ta.gw,psk:PSK});
@@ -110,6 +110,11 @@ export function planSdwanBranch(req:PlanRequest):Draft{
   n.track={'1':{type:'ip-sla',sla:1,what:'reachability'}};
   addRoute(k,edge,'10.40.0.0','255.255.0.0',ta.gw,{iface:'Tunnel1',track:1});
   addRoute(k,edge,'10.40.0.0','255.255.0.0',tb.gw,{iface:'Tunnel2',ad:10});
+  // branch to branch goes through the hub: without these routes the default route wins and a packet for the other
+  // branch leaves to the internet, where its private address goes nowhere
+  BR.forEach((other,j)=>{if(j===i)return;
+   addRoute(k,edge,other.network,other.mask,ta.gw,{iface:'Tunnel1',track:1});
+   addRoute(k,edge,other.network,other.mask,tb.gw,{iface:'Tunnel2',ad:10});});
   // the hub routes the branch back over the same two overlays
   addRoute(k,hqFw,sn.network,sn.mask,ta.gw2,{iface:`Tunnel1${i+1}`});
   addRoute(k,hqFw,sn.network,sn.mask,tb.gw2,{iface:`Tunnel2${i+1}`,ad:10});
@@ -144,7 +149,8 @@ export function planSdwanBranch(req:PlanRequest):Draft{
   'Each overlay is an IPsec VTI — a routed tunnel interface — so ordinary routing decides the path. No policy-based VPN selectors to keep in step as subnets change.',
   'IP SLA pings the hub loopback through Tunnel1 every 5 seconds; the static route to HQ is tracked to that probe. When the probe fails the route disappears and the one through Tunnel2 (higher distance) takes over.',
   'The MSS is clamped to 1360 on every tunnel. Without it, a full-size TCP segment plus ESP overhead exceeds the path MTU and large transfers hang while pings still work.',
-  'Internet traffic leaves at the branch (NAT on wan1) instead of going to HQ first: that is the point of SD-WAN, and it keeps SaaS traffic off the overlay.');
+  'Internet traffic leaves at the branch (NAT on wan1) instead of going to HQ first: that is the point of SD-WAN, and it keeps SaaS traffic off the overlay.',
+  'Branch-to-branch traffic rides the same overlays through the hub: each spoke carries a route for the other branch prefixes down Tunnel1 (tracked) and Tunnel2 (backup). Without them the default route wins and a packet addressed to the other branch leaves to the internet, where a private address goes nowhere. Only NAT for the branch\'s own subnet is applied on the circuit, so overlay traffic is never translated.');
  dr.config.push(
   'Hub: two WAN interfaces with a default route each (the second at a higher distance), IPsec VTIs for every branch overlay, and routes to each branch subnet over the matching tunnel.',
   'Branch: wan1/wan2 addresses and defaults; crypto proposals (IKEv2, AES-256, SHA-256, DH 14); Tunnel1 and Tunnel2 with tunnel addresses; `ip sla 1` icmp-echo to the hub loopback sourced from Tunnel1; `track 1 ip sla 1 reachability`; `ip route 10.40.0.0 255.255.0.0 Tunnel1 track 1` and the same route via Tunnel2 at distance 10.',
@@ -154,6 +160,8 @@ export function planSdwanBranch(req:PlanRequest):Draft{
   'Real SD-WAN chooses a member per application from live latency/jitter/loss measurements (FortiOS `config system sdwan`): that selection is not simulated. This lab fails over on reachability, which is the behaviour you can verify here.',
   'Application steering (NBAR) is partial, and spoke-to-spoke tunnels (DMVPN/NHRP) are not simulated — branch-to-branch traffic goes through the hub.');
  dr.scale={maxUsers:req.users,uplinkGbps:(req.internetMbps??1000)/1000,oversubscription:'2 circuits per site; either carries the site on its own'};
+ // branch to branch, the reachability a hub-and-spoke design is supposed to give you
+ if(pcs.length>1)dr.probes.push({label:`${k.d(pcs[0]).name} reaches ${k.d(pcs[1]).name} at the other branch (spoke → hub → spoke)`,from:pcs[0],to:{dev:pcs[1]},expect:'reach'});
  dr.probes.push({label:'HQ server answers on the hub loopback (the SLA target)',from:srv[0],to:'10.255.0.1',expect:'reach'});
  return dr;
 }

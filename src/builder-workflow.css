@@ -2003,3 +2003,8 @@ main.builder button:not(:disabled):not(.dtray-tile):not(.palette-tile):active{tr
 }
 /* v40: the top bar (and its Learn ▾ menu) stays above the map's floating cards, below modal dialogs (50+) */
 nav.workspaces{z-index:30}
+/* v41 (QA P2-10): 360° header — title ellipsizes, the labels toggle never wraps over the VIEW group */
+.chassis-reference>.chassis-header .chassis-title-row{display:flex;align-items:center;gap:8px}
+.chassis-reference>.chassis-header .chassis-title-row>div{flex:1 1 auto;min-width:0}
+.chassis-reference>.chassis-header .chassis-title-row>button{flex:0 0 auto;white-space:nowrap;min-height:26px;padding:2px 8px;font-size:11.5px}
+.chassis-reference>.chassis-header .scroll-menu button,.chassis-reference>.chassis-header .scroll-menu b,.chassis-reference>.chassis-header .scroll-menu label{white-space:nowrap}

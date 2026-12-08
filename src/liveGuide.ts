@@ -132,6 +132,8 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
  if(d&&isServiceCable(type)&&servicePort(d,e.port))return serviceTypesFor(d,e.port).includes(type)?(busyService(b,e)?{ok:false,reason:`${portTitle(d,e.port)} already has a cord.`}:{ok:true,reason:''}):{ok:false,reason:`${CABLE_TYPES[type].label} does not fit ${d.name} ${servicePort(d,e.port)!.label}.`};
  if(!d||!(ports(d).includes(e.port)||(e.port==='Mgmt0'&&hasMgmtPort(d))))return {ok:false,reason:isServicePort(e.port)?`${d?portDisplayName(d,e.port):e.port} is not a service socket of this device.`:'Unknown port.'};
  const name=`${d.name} ${portDisplayName(d,e.port)}`;
+ // v41 (QA P1-4): Palo Alto HSCI is a 10G SFP+ high-speed chassis interconnect (HA2/HA3) for a direct-attach copper cable between the HA pair
+ if(/^HSCI\b/.test(portDisplayName(d,e.port,'short'))&&!/dac/.test(type))return {ok:false,reason:`${name} is the HSCI port (10G SFP+ HA2/HA3 link to the HA peer): it takes an SFP+ direct-attach copper cable (DAC), not ${CABLE_TYPES[type].label}.`};
  const p=physicalPortForSlot(d,e.port),conn=p?.connector,cls0=cageClass(d,e.port),bo=BREAKOUT[type];
  // Breakout: a head port takes one cable per leg; a leg port takes one cable.
  if(bo){
@@ -301,7 +303,7 @@ export function deviceChecklist(b:Board,d:Device,view?:GuideView):CheckItem[]{
   else if(hasDualPsu(d.kind)&&feed==='ac'&&cords){const fs=new Set(cords.filter(x=>x.fed).map(x=>x.feed)),ok=cords.length>1&&cords.every(x=>x.fed)&&fs.size>1;items.push({label:'Redundant power',done:ok,detail:ok?'PSUs fed from feed A and feed B':cords.some(x=>!x.fed)?'Not every PSU has power yet — no redundancy':'Both PSUs on the same feed — no feed redundancy'});}
   else if(hasDualPsu(d.kind)&&feed==='ac'){const [a,z]=psuPair(d);items.push({label:'Redundant power',done:a&&z,detail:a&&z?'Both PSUs seated':'One PSU is out — no N+1 redundancy',action:a&&z?undefined:{kind:'psu',device:d.id,label:'Reseat PSU'}});}
  }
- const free=ports(d).find(p=>!cableAt(b,{device:d.id,port:p})),freeTypes=free?cablesForPort(b,{device:d.id,port:free}):[];
+ const free=ports(d).find(p=>!cableAt(b,{device:d.id,port:p})&&!/^(HSCI|HA\d)/.test(portDisplayName(d,p,'short'))) /* HA links are not the first cable a device needs */??ports(d).find(p=>!cableAt(b,{device:d.id,port:p})),freeTypes=free?cablesForPort(b,{device:d.id,port:free}):[];
  if(isWifiClient(d,b)){const ws=wifiStep(b,d);items.push({label:ws?`Join Wi-Fi${d.net?.wifi?` ${d.net.wifi.ssid}`:''}`:`On Wi-Fi ${d.net!.wifi!.ssid}`,done:!ws,detail:ws?ws.body:'Associated — wireless clients need no cable'});}
  else items.push({label:attached.length?'Cabled':'Cable it',done:attached.length>0,detail:attached.length?`${attached.length} link${attached.length===1?'':'s'}`:`No links yet${freeTypes[0]?` — ${portDisplayName(d,free!)} takes ${CABLE_TYPES[freeTypes[0]].label}`:''}`,action:!attached.length&&free&&freeTypes[0]?{kind:'cable',type:freeTypes[0],from:{device:d.id,port:free},label:`Cable ${portDisplayName(d,free)} with ${CABLE_TYPES[freeTypes[0]].label}`}:undefined});
  if(attached.length){

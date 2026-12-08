@@ -159,7 +159,7 @@ export const WHY:WhyEntry[]=[
   ['Same prefix with a higher administrative distance (e.g. 10): installed only if the better route leaves the table.','Equal distances load-share instead of standing by; a route that never leaves (interface stays up) never fails over.'],
   ['Pair with IP SLA tracking so failures beyond the next hop also remove the primary.','Without tracking, an upstream failure keeps the primary installed — a blackhole.'],'dual-isp-campus'),
  W('rip','Why RIP (and why not)','network',
-  ['Routers tell their neighbours which networks they know, counting hops.','—'],
+  ['Routers tell their neighbours which networks they know, counting hops.','Without any routing, routers only know the networks plugged straight into them.'],
   ['Distance-vector, hop count ≤ 15, updates every 30 s; easy to configure, slow to converge.','On a bigger network, RIP takes minutes to recover from a failure and can\'t see link speed.'],
   ['Count-to-infinity mitigated by split horizon/poison reverse/hold-down; invalid 180 s, flush 240 s; acceptable only for tiny or legacy networks.','Minutes-long blackholes after silent failures; 15-hop limit.'],'rip-v2'),
  W('ospf','Why OSPF','network',
@@ -167,11 +167,11 @@ export const WHY:WhyEntry[]=[
   ['Link-state: every router floods link-state updates and runs SPF; cost follows bandwidth; areas keep it scalable; open standard (any vendor).','Statics everywhere don\'t reroute; RIP is slow and ignores bandwidth.'],
   ['LSA types 1/2 (intra-area), 3 (summary), 5/7 (external); SPF throttling (start/hold/max), hello/dead 10/40 s or BFD; area design and summarisation bound LSDB size.','Flat single-area designs with hundreds of routers recompute SPF on every flap.'],'ospf-single-area'),
  W('eigrp','Why EIGRP','network',
-  ['Like OSPF, it finds paths automatically, and it often has a backup path ready instantly.','—'],
+  ['Like OSPF, it finds paths automatically, and it often has a backup path ready instantly.','Without it (or another protocol) you would type every route by hand and fix them yourself when links break.'],
   ['Advanced distance-vector (DUAL): keeps feasible successors so failover can be immediate; Cisco-centric.','Multi-vendor networks can\'t run it everywhere.'],
   ['Composite metric (bandwidth, delay), feasibility condition guarantees loop-free backups, stub routing limits queries; now an informational RFC but effectively Cisco-only.','Query storms without stubs/summaries in large designs.'],'eigrp-basics'),
  W('bgp','Why BGP','network',
-  ['BGP is how different organisations (your ISPs, the internet) exchange routes — and how big data centers route between racks.','—'],
+  ['BGP is how different organisations (your ISPs, the internet) exchange routes — and how big data centers route between racks.','Your providers would not know where your network is, and you could not choose which provider your traffic uses.'],
   ['Path-vector between autonomous systems; policy (local-pref, AS-path, MED) decides paths, not just distance; eBGP between orgs, iBGP inside.','With two ISPs and statics you can\'t control inbound traffic or announce your own addresses; an IGP at 100+ leaves floods too much state.'],
   ['Per-leaf ASNs with eBGP (RFC 7938) give simple failure domains and ECMP; BFD for sub-second detection; communities and prefix filters for policy and safety.','Without filters you can leak routes between providers; default 180 s hold time without BFD is slow.'],'dc-ecmp-plane-failure'),
  W('ecmp','Why ECMP','network',
@@ -218,9 +218,10 @@ export const WHY:WhyEntry[]=[
 const BY=new Map(WHY.map(w=>[w.topic,w]));
 export const whyEntry=(t:WhyTopic)=>BY.get(t);
 /** The why / what-if text for a topic at a learner level (expert falls back to intermediate, etc.). */
-export function whyFor(t:WhyTopic,level:LearnerLevel='beginner'):{topic:WhyTopic;title:string;why:string;whatIf:string;kind:WhyEntry['kind'];more?:string}|undefined{
+export function whyFor(t:WhyTopic,level:LearnerLevel='beginner'):{topic:WhyTopic;title:string;why:string;whatIf:string;kind:WhyEntry['kind'];level:LearnerLevel;/** one-line, level-specific teaser for the collapsed chip */teaser:string;more?:string}|undefined{
  const w=BY.get(t);if(!w)return;const d=w[level]??w.intermediate;const whatIf=d.whatIf==='—'?w.intermediate.whatIf:d.whatIf;
- return {topic:t,title:w.title,why:d.why,whatIf,kind:w.kind,...(w.more?{more:w.more}:{})};
+ const first=d.why.split(/(?<=[.:;])\s/)[0];const teaser=first.length>90?first.slice(0,87).replace(/\s+\S*$/,'')+'…':first;
+ return {topic:t,title:w.title,why:d.why,whatIf,kind:w.kind,level,teaser,...(w.more?{more:w.more}:{})};
 }
 
 // ---------------------------------------------------------------- detection

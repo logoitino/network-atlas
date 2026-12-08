@@ -74,6 +74,11 @@ test('SD-WAN branch: the vendor variants the how-to teaches all build and verify
   for(const e of edges)assert.equal(e.modelKey,model,`${vendor}: ${e.name}`);
   // both overlays exist on every branch edge, whatever the vendor
   for(const e of edges)assert.equal((e.net?.vpn?.ipsec??[]).length,2,`${vendor}: ${e.name} tunnels`);
+  // branch to branch through the hub: the route exists on each spoke and the ping actually crosses
+  for(const e of edges){const other=e.name==='BR1-FW'?'10.42.0.0':'10.41.0.0';
+   assert.ok((e.net?.routes??[]).some(r=>r.prefix===other&&/^Tunnel/.test(r.iface??'')),`${vendor}: ${e.name} has no overlay route to the other branch`);}
+  const rt=createNetRuntime(),pc=(n:string)=>plan.board.devices.find(d=>d.name===n)!.id;
+  assert.ok(rt.ping(plan.board,pc('BR1-PC-1'),'10.42.0.10',{count:4}).replies?.some(r=>r.type==='echo-reply'),`${vendor}: BR1 PC cannot reach BR2 PC`);
  }
 });
 

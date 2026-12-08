@@ -18,18 +18,18 @@ export type Intent=
  |'stp-mode'|'stp-root'|'portfast'|'bpduguard'
  |'dhcp-pool'|'dhcp-relay'|'nat-pat'|'nat-inside'|'nat-outside'|'acl'|'acl-remove'
  |'ssh'|'aaa'|'ntp'|'snmp'|'syslog'
- |'poe'|'port-security'|'errdisable-recover'|'lldp'|'cdp'|'ssid-psk'
+ |'poe'|'port-security'|'errdisable-recover'|'dhcp-snooping-trust'|'lldp'|'cdp'|'ssid-psk'
  |'ping'|'traceroute'|'host-ip'|'host-dhcp';
 export const INTENTS:Intent[]=['hostname','mgmt-ip','save','vlan','access-port','trunk-port','trunk-allow-add','voice-vlan','svi','interface-ip','description','shutdown','no-shutdown','speed-duplex','interface-mtu',
  'ip-routing','static-route','default-route','floating-route','ospf','ospf-passive-off','eigrp','rip','bgp','hsrp','vrrp','varp','mlag','port-channel','stp-mode','stp-root','portfast','bpduguard',
- 'dhcp-pool','dhcp-relay','nat-pat','nat-inside','nat-outside','acl','acl-remove','ssh','aaa','ntp','snmp','syslog','poe','port-security','errdisable-recover','lldp','cdp','ssid-psk','ping','traceroute','host-ip','host-dhcp'];
+ 'dhcp-pool','dhcp-relay','nat-pat','nat-inside','nat-outside','acl','acl-remove','ssh','aaa','ntp','snmp','syslog','poe','port-security','errdisable-recover','dhcp-snooping-trust','lldp','cdp','ssid-psk','ping','traceroute','host-ip','host-dhcp'];
 /** names other agents already emit (engine diagnose fixes, coach) → canonical intent */
 export const INTENT_ALIASES:Record<string,Intent>={accessVlan:'access-port',voiceVlan:'voice-vlan',trunkAllow:'trunk-allow-add',trunkNative:'trunk-port',switchportMode:'trunk-port',createVlan:'vlan',sviIp:'svi',ipRouting:'ip-routing',
  hostGateway:'host-ip',hostIp:'host-ip',hostDhcp:'host-dhcp',dhcpPool:'dhcp-pool',helperAddress:'dhcp-relay',staticRoute:'static-route',ospfNetwork:'ospf',ospfPassiveOff:'ospf-passive-off',interfaceMtu:'interface-mtu',
- bgpNeighbor:'bgp',natInside:'nat-inside',natOutside:'nat-outside',natOverload:'nat-pat',aclPermit:'acl',aclRemove:'acl-remove',channelGroup:'port-channel',stpPortfast:'portfast',errdisableRecover:'errdisable-recover',ssidPsk:'ssid-psk','shutdown:false':'no-shutdown'};
+ bgpNeighbor:'bgp',natInside:'nat-inside',natOutside:'nat-outside',natOverload:'nat-pat',aclPermit:'acl',aclRemove:'acl-remove',channelGroup:'port-channel',stpPortfast:'portfast',errdisableRecover:'errdisable-recover',dhcpSnoopingTrust:'dhcp-snooping-trust',ssidPsk:'ssid-psk','shutdown:false':'no-shutdown'};
 
 export type IntentParams={hostname?:string;port?:string;ports?:string[];iface?:string;vlan?:number;vlans?:number[];name?:string;native?:number;voiceVlan?:number;mode?:'access'|'trunk';
- ip?:string;mask?:string;prefix?:string;nextHop?:string;distance?:number;gateway?:string;gw?:string;asn?:number;remoteAs?:number;routerId?:string;area?:string;networks?:string[];wildcard?:string;
+ ip?:string;mask?:string;prefix?:string;nextHop?:string;distance?:number;gateway?:string;gw?:string;asn?:number;remoteAs?:number;routerId?:string;area?:string|number;networks?:(string|{network:string;wildcard?:string;mask?:string;area?:string|number})[];wildcard?:string;
  neighbors?:{ip:string;asn?:number}[];group?:number;vip?:string;priority?:number;preempt?:boolean;channel?:number;id?:number;lacp?:'active'|'passive'|'on';stpMode?:'rapid-pvst'|'pvst'|'mst';
  poolName?:string;network?:string;dns?:string;excluded?:[string,string];helper?:string;server?:string;insideIf?:string;outsideIf?:string;aclName?:string;acl?:string;dir?:'in'|'out';
  rules?:{action:'permit'|'deny';src?:string;dst?:string;proto?:string;dport?:number}[];user?:string;password?:string;domain?:string;community?:string;speed?:number|'auto';duplex?:'full'|'half'|'auto';
@@ -64,7 +64,10 @@ function P(d:Device,p:IntentParams){const dp=dataPorts(d);const port=N(d,p.port?
   routerId:p.routerId??'1.1.1.1',area:p.area??'0',group:p.group??1,vip:p.vip??'10.10.10.254',priority:p.priority??110,channel:p.channel??p.id??1,lacp:p.lacp??'active',stpMode:p.stpMode??'rapid-pvst',
   poolName:p.poolName??p.name??'LAN',dns:p.dns??'8.8.8.8',helper:p.helper??p.server??'10.10.99.10',server:p.server??'10.10.99.10',aclName:p.aclName??p.acl??'WEB',dir:p.dir??'in',user:p.user??'admin',password:p.password??'Lab-Pass1',
   domain:p.domain??'lab.local',community:p.community??'labro',speed:p.speed??1000,duplex:p.duplex??'full',mtu:p.mtu??9000,target:p.target??'10.10.10.254',maxMac:p.maxMac??2,description:p.description??'to-host',ssid:p.ssid??'CORP',psk:p.psk??'Lab-Wifi-Pass1',
-  hostname:p.hostname??'LAB-SW1',route:pfx(p.prefix,'192.168.50.0/24'),insideIf:N(d,p.insideIf??dp[1]??dp[0]),outsideIf:N(d,p.outsideIf??dp[0]),distance:p.distance??250};}
+  hostname:p.hostname??'LAB-SW1',route:pfx(p.prefix,'192.168.50.0/24'),
+  /* OSPF networks: [{network,wildcard,area}] (engine diagnose) or 'a.b.c.d/len' strings; default = the interface subnet */
+  onets:(p.networks?.length?p.networks:[{network:p.network??netOf(ip,mask),mask,area:p.area??0}]).map(n=>{if(typeof n==='string'){const q=pfx(n);return {net:q.ip,wild:wild(q.mask),len:q.len,area:String(p.area??0)};}const m=n.mask??(n.wildcard?wild(n.wildcard):'255.255.255.0');return {net:n.network,wild:wild(m),len:len(m),area:String(n.area??p.area??0)};}),
+  insideIf:N(d,p.insideIf??dp[1]??dp[0]),outsideIf:N(d,p.outsideIf??dp[0]),distance:p.distance??250};}
 type R=ReturnType<typeof P>;
 /** licence / datasheet gate: unsupported on the model, or the licence the feature needs */
 function gate(d:Device,feat:string):{unsupported?:string;licence?:string}{const fs=featureSupport(d,feat);if(!fs.supported){if(/not listed|No datasheet/.test(fs.note??''))return {};return {unsupported:`${feat.toUpperCase()} isn't supported on this model${fs.note?` — ${fs.note}`:''}`};}
@@ -94,7 +97,7 @@ function ios(d:Device,i:Intent,x:R,sw:boolean):Body{
   case 'static-route':return [`ip route ${x.route.ip} ${x.route.mask} ${x.nextHop}`];
   case 'default-route':return [`ip route 0.0.0.0 0.0.0.0 ${x.nextHop}`];
   case 'floating-route':return [`ip route 0.0.0.0 0.0.0.0 ${x.nextHop} ${x.distance}`];
-  case 'ospf':return ['router ospf 1',` router-id ${x.routerId}`,` network ${x.net} ${wild(x.mask)} area ${x.area}`,'exit'];
+  case 'ospf':return ['router ospf 1',` router-id ${x.routerId}`,...x.onets.map(n=>` network ${n.net} ${n.wild} area ${n.area}`),'exit'];
   case 'ospf-passive-off':return ['router ospf 1',` no passive-interface ${x.port}`,'exit'];
   case 'eigrp':return ['router eigrp 100',` network ${x.net} ${wild(x.mask)}`,' no auto-summary','exit'];
   case 'rip':return ['router rip',' version 2',` network ${x.net}`,' no auto-summary','exit'];
@@ -121,6 +124,7 @@ function ios(d:Device,i:Intent,x:R,sw:boolean):Body{
   case 'poe':{if(!sw)return {u:'routers do not source PoE'};const g=gate(d,'poe');if(g.unsupported)return {u:g.unsupported};return IF(x.port,'power inline auto');}
   case 'port-security':return noSw('Port security')??IF(x.port,'switchport mode access','switchport port-security',`switchport port-security maximum ${x.maxMac}`,'switchport port-security violation shutdown');
   case 'errdisable-recover':return IF(x.port,'shutdown','no shutdown');
+  case 'dhcp-snooping-trust':return noSw('DHCP snooping')??IF(x.port,'ip dhcp snooping trust');
   case 'lldp':return ['lldp run'];case 'cdp':return ['cdp run'];
   case 'ping':return {exec:[`ping ${x.target}`]};case 'traceroute':return {exec:[`traceroute ${x.target}`]};
   case 'ssid-psk':return {u:'wired device — set the SSID on the AP or wireless controller'};
@@ -165,6 +169,7 @@ function nxos(d:Device,i:Intent,x:R):Body{
   case 'ntp':return [`ntp server ${x.server} use-vrf management`];case 'snmp':return [`snmp-server community ${x.community} group network-operator`];case 'syslog':return [`logging server ${x.server}`];
   case 'poe':return {u:'Nexus switches do not source PoE'};case 'port-security':return {u:'port-security is an access-switch feature (not on this Nexus)'};
   case 'errdisable-recover':return IF(x.port,'shutdown','no shutdown');
+  case 'dhcp-snooping-trust':return ['feature dhcp','ip dhcp snooping',...IF(x.port,'ip dhcp snooping trust')];
   case 'lldp':return ['feature lldp'];case 'cdp':return ['cdp enable'];
   case 'ping':return {exec:[`ping ${x.target}`]};case 'traceroute':return {exec:[`traceroute ${x.target}`]};
   case 'ssid-psk':return {u:'wired device'};case 'host-ip':case 'host-dhcp':return {u:'network device — use interface-ip / mgmt-ip'};}
@@ -187,7 +192,7 @@ function eos(d:Device,i:Intent,x:R):Body{const I=(n:string,...l:string[])=>[`int
   case 'interface-mtu':return I(x.port,`mtu ${Math.min(9214,x.mtu)}`);
   case 'ip-routing':return ['ip routing'];
   case 'static-route':return [`ip route ${x.route.ip}/${x.route.len} ${x.nextHop}`];case 'default-route':return [`ip route 0.0.0.0/0 ${x.nextHop}`];case 'floating-route':return [`ip route 0.0.0.0/0 ${x.nextHop} ${x.distance}`];
-  case 'ospf':return ['ip routing','router ospf 1',`   router-id ${x.routerId}`,`   network ${x.net}/${x.len} area 0.0.0.${x.area}`,'exit'];
+  case 'ospf':return ['ip routing','router ospf 1',`   router-id ${x.routerId}`,...x.onets.map(n=>`   network ${n.net}/${n.len} area 0.0.0.${n.area}`),'exit'];
   case 'ospf-passive-off':return ['router ospf 1',`   no passive-interface ${x.port}`,'exit'];
   case 'eigrp':return {u:'EIGRP is Cisco-proprietary — Arista runs OSPF or BGP'};case 'rip':return {u:'RIP is not offered on EOS here — use OSPF or BGP'};
   case 'bgp':return ['ip routing',`router bgp ${x.asn}`,`   router-id ${x.routerId}`,`   neighbor ${x.peer} remote-as ${x.remoteAs}`,`   network ${x.net}/${x.len}`,'exit'];
@@ -208,6 +213,7 @@ function eos(d:Device,i:Intent,x:R):Body{const I=(n:string,...l:string[])=>[`int
   case 'poe':{const g=gate(d,'poe');if(g.unsupported||!/720xp|722xp|poe/i.test(String(d.modelKey)))return {u:g.unsupported??'this Arista model does not source PoE'};return I(x.port,'poe priority high');}
   case 'port-security':return I(x.port,'switchport mode access','switchport port-security',`switchport port-security mac-address maximum ${x.maxMac}`);
   case 'errdisable-recover':return I(x.port,'shutdown','no shutdown');
+  case 'dhcp-snooping-trust':return {u:'DHCP snooping is not modelled on EOS here'};
   case 'lldp':return ['lldp run'];case 'cdp':return {u:'Arista does not run CDP — use LLDP'};
   case 'ping':return {exec:[`ping ${x.target}`]};case 'traceroute':return {exec:[`traceroute ${x.target}`]};
   case 'ssid-psk':return {u:'wired device'};case 'host-ip':case 'host-dhcp':return {u:'network device — use interface-ip / mgmt-ip'};}
@@ -254,6 +260,7 @@ function junos(d:Device,i:Intent,x:R,sw:boolean):Body{const V=`v${x.vlan}`;const
   case 'poe':{if(!sw)return {u:'MX routers do not source PoE'};const g=gate(d,'poe');if(g.unsupported)return {u:g.unsupported};return [`set poe interface ${x.port}`];}
   case 'port-security':return {u:'Junos MAC limiting (switch-options interface mac-limit) is not modelled here'};
   case 'errdisable-recover':return [`set interfaces ${x.port} disable`,`delete interfaces ${x.port} disable`];
+  case 'dhcp-snooping-trust':return noSw('DHCP security')??[`set vlans ${V} vlan-id ${x.vlan}`,`set vlans ${V} forwarding-options dhcp-security`,`set vlans ${V} forwarding-options dhcp-security group TRUSTED overrides trusted`,`set vlans ${V} forwarding-options dhcp-security group TRUSTED interface ${x.port}`];
   case 'lldp':return ['set protocols lldp interface all'];case 'cdp':return {u:'Juniper does not run CDP — use LLDP'};
   case 'ping':return {exec:[`ping ${x.target} count 5`]};case 'traceroute':return {exec:[`traceroute ${x.target}`]};
   case 'ssid-psk':return {u:'wired device'};case 'host-ip':case 'host-dhcp':return {u:'network device — use interface-ip / mgmt-ip'};}
@@ -298,6 +305,7 @@ function aoscx(d:Device,i:Intent,x:R):Body{const I=(n:string,...l:string[])=>[`i
   case 'poe':{const g=gate(d,'poe');if(g.unsupported)return {u:g.unsupported};return I(x.port,'power-over-ethernet allocate-by class');}
   case 'port-security':return {u:'AOS-CX port security (port-access) is not modelled here'};
   case 'errdisable-recover':return I(x.port,'shutdown','no shutdown');
+  case 'dhcp-snooping-trust':return {u:'DHCPv4 snooping is not modelled on AOS-CX here'};
   case 'lldp':return I(x.port,'lldp transmit','lldp receive');case 'cdp':return {u:'AOS-CX receives CDP but does not transmit it — use LLDP'};
   case 'ping':return {exec:[`ping ${x.target}`]};case 'traceroute':return {exec:[`traceroute ${x.target}`]};
   case 'ssid-psk':return {u:'wired device'};case 'host-ip':case 'host-dhcp':return {u:'network device — use interface-ip / mgmt-ip'};}
@@ -347,6 +355,7 @@ function fortios(d:Device,i:Intent,x:R,sw:boolean):Body{const q=(s:string)=>`"${
   case 'poe':return sw?fosBlock('switch interface',q(x.port),['poe-status enable']):{u:'FortiGate ports do not source PoE'};
   case 'port-security':return {u:'FortiSwitch port security is set from the FortiGate (switch-controller)'};
   case 'errdisable-recover':return sw?{u:'bounce the port from the FortiGate'}:[...fosBlock('system interface',q(x.port),['status down']),...fosBlock('system interface',q(x.port),['status up'])];
+  case 'dhcp-snooping-trust':return {u:sw?'FortiSwitch DHCP snooping trust is set from the FortiGate (switch-controller) — not modelled here':'routed FortiGate ports do not snoop DHCP'};
   case 'lldp':return sw?fosBlock('switch interface',q(x.port),['lldp-status tx-rx']):fosBlock('system interface',q(x.port),['lldp-transmission enable']);
   case 'cdp':return {u:'Fortinet does not run CDP — use LLDP'};
   case 'ping':return {exec:[`execute ping ${x.target}`]};case 'traceroute':return {exec:[`execute traceroute ${x.target}`]};
@@ -388,6 +397,7 @@ function panos(d:Device,i:Intent,x:R):Body{const VR='set network virtual-router 
   case 'ntp':return [`set deviceconfig system ntp-servers primary-ntp-server ntp-server-address ${x.server}`];case 'snmp':return [`set deviceconfig system snmp-setting access-setting version v2c snmp-community-string ${x.community}`];
   case 'syslog':return [`set shared log-settings syslog SYSLOG server s1 server ${x.server}`];
   case 'errdisable-recover':return [`set network interface ethernet ${eth(x.port)} link-state down`,`set network interface ethernet ${eth(x.port)} link-state up`];
+  case 'dhcp-snooping-trust':return {u:'a firewall does not snoop DHCP — trust ports on the access switch'};
   case 'lldp':case 'cdp':return {u:'LLDP on PAN-OS is set per interface in the web UI here; CDP is Cisco-only'};
   case 'ping':return {exec:[`ping host ${x.target}`]};case 'traceroute':return {exec:[`traceroute host ${x.target}`]};
   case 'ssid-psk':return {u:'wired device'};case 'host-ip':case 'host-dhcp':return {u:'network device — use interface-ip'};}
@@ -427,6 +437,7 @@ function nvue(d:Device,i:Intent,x:R):Body{const S=(s:string)=>`nv set ${s}`;
   case 'ntp':return [S(`service ntp mgmt server ${x.server}`)];case 'snmp':return [S(`service snmp-server readonly-community ${x.community} access any`),S('service snmp-server enable on')];case 'syslog':return [S(`service syslog mgmt server ${x.server}`)];
   case 'poe':case 'port-security':return {u:'not available on Spectrum data-centre switches'};
   case 'errdisable-recover':return [S(`interface ${x.port} link state down`),S(`interface ${x.port} link state up`)];
+  case 'dhcp-snooping-trust':return {u:'DHCP snooping is not modelled on NVUE here'};
   case 'lldp':return [S('service lldp')];case 'cdp':return {u:'Cumulus does not run CDP — use LLDP'};
   case 'ping':return {exec:[`ping -c 5 ${x.target}`]};case 'traceroute':return {exec:[`traceroute ${x.target}`]};
   case 'ssid-psk':return {u:'wired device'};case 'host-ip':case 'host-dhcp':return {u:'network device — use interface-ip / mgmt-ip'};}
@@ -527,3 +538,23 @@ type ManageApi={runLiveCli:typeof import('../manage.ts').runLiveCli;runHostSessi
 let MANAGE:ManageApi|undefined;
 /** wired once by manage.ts (avoids an import cycle: manage → cli → intents) */
 export function registerIntentRuntime(api:ManageApi){MANAGE=api;}
+
+/** The first "look around" commands for a device (live guide, port card, quick chips): interface status, neighbours, VLANs /
+    trunks — in this device's syntax; [] for gear without a console. */
+export function showCommandsFor(d:Device,port?:string):string[]{const fam=familyOf(d);const pn=port?N(d,port):undefined;
+ switch(fam){
+  case 'ios-sw':return ['show interfaces status',...(pn?[`show interfaces ${pn}`]:[]),'show cdp neighbors','show vlan brief','show interfaces trunk'];
+  case 'ios-rt':return ['show ip interface brief',...(pn?[`show interfaces ${pn}`]:[]),'show cdp neighbors','show ip route'];
+  case 'nxos':return ['show interface status',...(pn?[`show interface ${pn}`]:[]),'show lldp neighbors','show vlan brief','show interface trunk'];
+  case 'eos':return ['show interfaces status',...(pn?[`show interfaces ${pn}`]:[]),'show lldp neighbors','show vlan','show interfaces trunk'];
+  case 'junos-sw':return ['show interfaces terse',...(pn?[`show interfaces ${pn}`]:[]),'show lldp neighbors','show vlans','show ethernet-switching interface'];
+  case 'junos-rt':return ['show interfaces terse',...(pn?[`show interfaces ${pn}`]:[]),'show lldp neighbors','show route'];
+  case 'aoscx':return ['show interface brief',...(pn?[`show interface ${pn}`]:[]),'show lldp neighbor-info','show vlan'];
+  case 'fos-fw':return ['get system interface physical','get router info routing-table all','get system arp'];
+  case 'fos-sw':return ['diagnose switch physical-ports summary','diagnose switch vlan list','get switch lldp neighbors-summary'];
+  case 'panos':return ['show interface all','show routing route','show arp all'];
+  case 'nvue':return ['nv show interface',...(pn?[`nv show interface ${pn}`]:[]),'nv show service lldp','nv show bridge domain br_default vlan'];
+  case 'fboss':return ['fboss2 show port','fboss2 show lldp','fboss2 show route'];
+  case 'opengear':return ['ogcli get ports','ogcli get physifs'];
+  case 'win':return ['ipconfig /all','arp -a'];case 'linux':return ['ip -br addr','ip route','ip neigh'];
+  default:return [];}}

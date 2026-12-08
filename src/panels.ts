@@ -434,7 +434,15 @@ function baseSpec(d:D):PanelSpec{
    jacks.push(...field(12,{x0:-114,y0:-11,pitch:12.5,rowGap:12,block:3,blockGap:4,w:10,h:8,type:'rj45',conn:'RJ45',name:n=>`ethernet1/${n}`,slot:n=>n<=2?`Cu${n}`:undefined}));
    jacks.push(...cages(4,{x0:-28,y0:-10.5,pitch:12.5,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP',name:i=>`ethernet1/${12+i}`,slot:()=>undefined}));
    jacks.push(...cages(4,{x0:6,y0:-10.5,pitch:12.5,rowGap:12,w:10,h:7,type:'sfp',conn:'SFP+',name:i=>`ethernet1/${16+i}`,slot:i=>i===1?'Fo1':undefined}));
-   return rack({body:'#2b2e31',bezel:'#4b5055',ink:'#f2f5f6',brand:'Palo Alto Networks',model:'PA-3220',view:'Front',jacks,extras:['PWR','STS','HA','TMP','ALM','FANS','PWR1','PWR2'].map((l,i):Extra=>({kind:'led',x:96+Math.floor(i/4)*30,y:-13+(i%4)*7,w:3,h:3,fill:l==='ALM'?'#3a3f43':'#3fd27c',label:l})),u:2,note:'2 RU (3.5 in) appliance (PA-3200 hardware reference).'});
+   return rack({body:'#2b2e31',bezel:'#4b5055',ink:'#f2f5f6',brand:'Palo Alto Networks',model:'PA-3220',view:'Front',jacks,
+    // Rear (PA-3200 hardware reference, QA40 P1-4), seen from the rear: PS1 left, the system SSD bay, the fan tray (3 fans, exhaust),
+    // two ground studs, PS2 right. No network or service ports at the rear.
+    rearFull:true,rearNote:'Rear: PS1 (left) and PS2 (right) hot-swap 650 W AC PSUs, the system SSD bay, a fan tray with three fans (front-to-back, exhaust at the rear) and two ground studs.',
+    rearExtras:[{kind:'psu',x:-160,y:-15,w:52,h:30,fill:'#8d969c',text:'PS1',label:'PS1 · 650 W AC PSU (hot-swap)'},{kind:'module',x:-100,y:-9,w:34,h:16,fill:'#2b3034',text:'SSD',label:'System SSD bay (240 GB, hot-swap)'},
+     ...[1,2,3].map((n,i):Extra=>({kind:'module',x:-56+i*30,y:-14,w:27,h:28,fill:'#1d2124',text:`FAN ${n}`,label:`Fan ${n} · fan tray (exhaust)`})),
+     {kind:'ground',x:44,y:4,w:6,h:6,fill:'#c9a34a',text:'⏚',label:'Ground stud 1'},{kind:'ground',x:54,y:4,w:6,h:6,fill:'#c9a34a',text:'⏚',label:'Ground stud 2'},
+     {kind:'psu',x:108,y:-15,w:52,h:30,fill:'#8d969c',text:'PS2',label:'PS2 · 650 W AC PSU (hot-swap)'}],
+    rearJacks:[{x:-122,y:-4,w:9,h:8,type:'blank',conn:'management',label:'PS1 · C14 AC inlet (650 W)'},{x:146,y:-4,w:9,h:8,type:'blank',conn:'management',label:'PS2 · C14 AC inlet (650 W)'}],extras:['PWR','STS','HA','TMP','ALM','FANS','PWR1','PWR2'].map((l,i):Extra=>({kind:'led',x:96+Math.floor(i/4)*30,y:-13+(i%4)*7,w:3,h:3,fill:l==='ALM'?'#3a3f43':'#3fd27c',label:l})),u:2,note:'2 RU (3.5 in) appliance (PA-3200 hardware reference).'});
   }
   case 'fortigate-100f':{
    const jacks:Jack[]=[{x:-150,y:-11,w:10,h:8,type:'rj45',conn:'RJ45',label:'wan1',slot:'Cu1',legend:'WAN1'},{x:-150,y:1,w:10,h:8,type:'rj45',conn:'RJ45',label:'wan2',slot:'Cu3',legend:'WAN2'},{x:-136,y:-11,w:10,h:8,type:'rj45',conn:'management',label:'mgmt'},{x:-136,y:1,w:10,h:8,type:'rj45',conn:'management',label:'ha1'}];

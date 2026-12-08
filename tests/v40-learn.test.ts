@@ -57,3 +57,9 @@ test('day one: every step shows Why? chips at beginner depth, from the very firs
  for(const l of DAY_ONE)for(const s of dayOneHowTo(l.id).steps){const w=stepWhy(s,'beginner');assert.ok(w.length>0,`${l.id}: ${s.title}`);assert.ok(w[0].why.length>20);}
  assert.equal(stepWhy(dayOneHowTo('network').steps[0],'beginner')[0].topic,'network');
 });
+
+test('why chips differ at every depth: beginner, intermediate and expert text (why, what-if and the collapsed teaser) are distinct for every topic',()=>{
+ for(const w of WHY){const [b,i,e]=(['beginner','intermediate','expert'] as const).map(l=>whyFor(w.topic,l)!);
+  for(const k of ['why','whatIf','teaser'] as const){assert.equal(new Set([b[k],i[k],e[k]]).size,3,`${w.topic}.${k} repeats across levels`);}
+  assert.deepEqual([b.level,i.level,e.level],['beginner','intermediate','expert']);}
+});

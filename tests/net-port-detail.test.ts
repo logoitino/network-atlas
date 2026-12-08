@@ -62,3 +62,13 @@ test('CLI follow-ups: vendor short names, clear counters, PoE on every PoE model
  const e=blank();e.devices.push(SW('a',0,'c9200l-24p-4x'),{...make('phone',1),id:'ph',name:'PH',modelKey:'cp-8841'} as Device);e.cables.push(cab('1','a','Cu1','ph','Cu1'));
  const pp=portDetail(e,undefined,'a','Cu1')!;assert.ok(pp.poe?.capable,'c9200l-24p-4x is PoE+');assert.equal(pp.poe?.standard,'802.3at');
  const n=blank();n.devices.push(SW('a',0,'nexus-9336c-fx2'),SW('z',1,'nexus-9336c-fx2'));n.cables.push(cab('1','a','Fo1','z','Fo1','qsfp28-dac','fiber',{lengthM:1}));assert.match(portDetail(n,undefined,'a','Fo1')!.shortName,/^Eth1\//);});
+
+test('v41 QA: one cable length everywhere (card row, card TDR, CLI TDR within ±1 m), through patch panels; CDP letters match the card',async()=>{
+ const {tdrReading,cdpCapabilities,cdpCapabilityLetters}=await import('../src/net/portDetail.ts');const {tdrOf}=await import('../src/cli/physical.ts');
+ for(const b of [planScenario('campus').board,LAB_PRESETS.find(l=>l.id==='campus')!.make()]){let n=0;
+  for(const c of b.cables){if(c.media!=='copper'||!String(c.type??'cat').startsWith('cat'))continue;const d=b.devices.find(x=>x.id===c.a.device)!;if(d.kind==='patch')continue;
+   const p=portDetail(b,undefined,d.id,c.a.port)!;const L=p.phy.cable!.lengthM;const t=tdrReading(b,d.id,c.a.port),cli=tdrOf(b,d,c.a.port);
+   assert.equal(t.lengthM,Math.max(1,Math.round(L)),'TDR = card length');assert.equal(cli.lengthM,t.lengthM,'CLI TDR = card TDR');for(const x of cli.pairs)assert.ok(Math.abs(x.lengthM-L)<=1.5,`pair ±1 m (${x.lengthM} vs ${L})`);
+   if(p.phy.cable!.viaPanels.length){assert.ok(p.phy.cable!.segmentsM!.length>1);assert.ok(Math.abs(p.phy.cable!.segmentsM!.reduce((s,v)=>s+v,0)-L)<0.3,'channel = sum of segments');}
+   if(++n>40)break;}}
+ const core=planScenario('campus').board.devices.find(d=>d.kind==='switch'&&d.net?.ipRouting)!;assert.deepEqual(cdpCapabilities(core),['Router','Switch','IGMP']);assert.equal(cdpCapabilityLetters(core),'R S I');});

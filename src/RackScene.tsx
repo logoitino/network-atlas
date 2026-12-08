@@ -14,6 +14,8 @@ import {applyPortLive,disposeGroup} from './chassis';
 import {ORV3_UNIT_3D} from './chassis';
 import {useEffect,useRef,useState} from 'react';
 import {silhouetteGlow,renderGlows} from './motion/glow';
+import {cableMech} from './motion/cable';
+import {cable3dMode,cable3dScale,useCable3dMode,setCable3dMode,CABLE3D_MODES,type Cable3dMode} from './cable3d';
 import {cableFx,type CableFx} from './motion/cablePick';
 import * as T from 'three';
 import {SPRING,springAt,springDuration} from './motion/index.ts';
@@ -183,7 +185,7 @@ function managedCurve(a:SceneAnchor,b:SceneAnchor,ra:RackSlot,rb:RackSlot,trayY:
 }
 /** Cable ID flags near both ends (shared geometry/material). */
 const TRAY_MAT=new T.MeshStandardMaterial({color:0x8a939a,metalness:.6,roughness:.45}),LABEL_GEO=new T.BoxGeometry(.03,.018,.006),LABEL_MAT=new T.MeshStandardMaterial({color:0xf4f6f7,roughness:.6}),VELCRO_MAT=new T.MeshStandardMaterial({color:0x15171a,roughness:.95});
-type CableLook={/** bench rack frames per racked device: footprint and top (m) — cords rise in the frame's side channel, frame-to-frame runs use an overhead tray */frames?:ReadonlyMap<string,{minX:number;maxX:number;minZ:number;maxZ:number;top:number}>;mode?:CableColorMode;onDown?:(m:T.Mesh)=>void;/** floor obstacles for bench routing (A*), with the device ids each one belongs to */obstacles?:{ids:ReadonlySet<string>;f:Footprint}[];/** fixed bundle lane index per cable (incremental rebuilds keep lanes stable) */lanes?:ReadonlyMap<string,number>;/** skip console/power cords (built separately) */noService?:boolean};
+type CableLook={/** v41: 3D cable display — true-scale outside diameter × the mode's scale; ghost = translucent; indicators = runs hidden (kept for picking / dashed hover) */display?:{mode:Cable3dMode;unitsPerM:number};/** bench rack frames per racked device: footprint and top (m) — cords rise in the frame's side channel, frame-to-frame runs use an overhead tray */frames?:ReadonlyMap<string,{minX:number;maxX:number;minZ:number;maxZ:number;top:number}>;mode?:CableColorMode;onDown?:(m:T.Mesh)=>void;/** floor obstacles for bench routing (A*), with the device ids each one belongs to */obstacles?:{ids:ReadonlySet<string>;f:Footprint}[];/** fixed bundle lane index per cable (incremental rebuilds keep lanes stable) */lanes?:ReadonlyMap<string,number>;/** skip console/power cords (built separately) */noService?:boolean};
 function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,SceneAppliance>,highlight:readonly string[],curves:CableCurves,radius:number,routing?:Routing,look:CableLook={}){
  let lane=0;const routes:T.Vector3[][]=[],bundle=new Map<string,number>(),pairPath=new Map<string,[number,number][]>();
  for(const c of board.cables){
@@ -243,18 +245,19 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
   // Minimum bend radius: flag a direct route that kinks tighter than the cable allows (tray routes use managed corners).
   if(!(ra&&rb)&&c.type){const mb=minBendM(c.type),mr=curveMinRadius(curve),span=worldSocket(a).point.distanceTo(worldSocket(b).point);if(span>=5*mb&&mr.radius<mb*.9){BEND_WARNINGS.set(c.id,`${CABLE_TYPES[c.type].label}: drawn bend ${Math.round(mr.radius*1000)} mm is tighter than the ${Math.round(mb*1000)} mm minimum — reroute with a larger loop.`);const mk=new T.Mesh(BEND_GEO,BEND_MAT);mk.position.copy(mr.at);mk.name=`bend warning ${c.id}`;mk.userData.bendWarning=BEND_WARNINGS.get(c.id);mk.raycast=()=>{};layer.add(mk);}else BEND_WARNINGS.delete(c.id);}
   const cable=new T.Mesh(
-   new T.TubeGeometry(curve,ra&&rb?Math.min(72,Math.max(24,Math.round(curve.getLength()*14))):24,radius*appearance.gauge*(verified?1.36:1),6,false),
-   new T.MeshStandardMaterial({color:appearance.color,roughness:appearance.roughness,metalness:.05,emissive:verified?CABLE_COLORS.verified:0,emissiveIntensity:verified?.32:0})
+   new T.TubeGeometry(curve,ra&&rb?Math.min(72,Math.max(24,Math.round(curve.getLength()*14))):24,(look.display&&c.type?Math.max(.0009,cableMech(c.type).diameterMm/2000*look.display.unitsPerM*cable3dScale(look.display.mode)):radius*appearance.gauge)*(verified?1.36:1),6,false),
+   new T.MeshStandardMaterial({color:appearance.color,roughness:appearance.roughness,metalness:.05,emissive:verified?CABLE_COLORS.verified:0,emissiveIntensity:verified?.32:0,...(look.display?.mode==='ghost'?{transparent:true,opacity:GHOST_OPACITY,depthWrite:false}:{})})
   );
+  if(look.display?.mode==='indicators'){cable.visible=false;cable.userData.indicatorRun=true;}
   cable.castShadow=true;cable.raycast=()=>{};cable.userData.cableId=c.id;cable.userData.curve=curve;cable.name=`cable ${c.id}`;
   if(look.mode==='status'&&!up){const m=cable.material as T.MeshStandardMaterial;m.transparent=true;m.opacity=.5;look.onDown?.(cable);}
   layer.add(cable);
   // TIA-606 label flags at both ends of every cable (text in cableEndLabels; userData carries it for tooltips).
-  {const txt=cableEndLabels(board,c);[.015,.985].forEach((t,k)=>{const tag=new T.Mesh(LABEL_GEO,LABEL_MAT);tag.position.copy(curve.getPointAt(t));tag.name=`cable label ${c.id}`;tag.userData.label=txt[k];tag.raycast=()=>{};layer.add(tag);});}
+  if(look.display?.mode!=='indicators'){const txt=cableEndLabels(board,c);[.015,.985].forEach((t,k)=>{const tag=new T.Mesh(LABEL_GEO,LABEL_MAT);tag.position.copy(curve.getPointAt(t));tag.name=`cable label ${c.id}`;tag.userData.label=txt[k];tag.raycast=()=>{};layer.add(tag);});}
   for(let i=startN;i<layer.children.length;i++)layer.children[i].userData.ownerCable=c.id;
  }
  // Hook-and-loop straps where dressed cables share a manager (black velcro rings around the bundle).
- if(routes.length&&routing?.managers){const all=[...routing.managers.values()].flat();for(const s of velcroStraps(routes,all,radius)){const ring=new T.Mesh(new T.TorusGeometry(s.r,radius*.45,5,14),VELCRO_MAT);ring.position.copy(s.at);if(s.axis==='x')ring.rotation.y=Math.PI/2;else ring.rotation.x=Math.PI/2;ring.name='velcro strap';ring.raycast=()=>{};layer.add(ring);}}
+ if(routes.length&&routing?.managers&&look.display?.mode!=='indicators'){const all=[...routing.managers.values()].flat();for(const s of velcroStraps(routes,all,radius)){const ring=new T.Mesh(new T.TorusGeometry(s.r,radius*.45,5,14),VELCRO_MAT);ring.position.copy(s.at);if(s.axis==='x')ring.rotation.y=Math.PI/2;else ring.rotation.x=Math.PI/2;ring.name='velcro strap';ring.raycast=()=>{};layer.add(ring);}}
  // Service plane: console cables and power cords between service sockets (thin, jacket colour; never data links).
  for(const c of look.noService?[]:serviceCables(board)){
   const a=appliances.get(c.a.device)?.service?.get(c.a.port),z=appliances.get(c.b.device)?.service?.get(c.b.port);if(!a||!z)continue;
@@ -300,6 +303,10 @@ export function placeOutline(g:T.Object3D,box?:T.Box3):boolean{
  g.position.copy(c);g.scale.copy(s);g.visible=true;g.updateMatrixWorld(true);return true;
 }
 /** Outline sized like the old wireframe selection box (NetworkScene per-device selection). */
+/** v41 ghost cables: translucent everywhere except the focused cables */
+export const GHOST_OPACITY=.25;
+/** bench scene units per metre (a 19-inch, 482.6 mm face is drawn ≈ 1.33 units wide) */
+const BENCH_UPM=2.75;
 const outlineSized=(w:number,h:number,d:number)=>{const g=outlineBox(DEVICE_SELECTED);g.scale.set(w,h,d);return g;};
 function verifiedCurves(highlight:readonly string[],curves:CableCurves){
  return highlight.map(id=>curves.get(id)).filter((curve):curve is T.Curve<T.Vector3>=>Boolean(curve));
@@ -429,6 +436,7 @@ export function RackScene({
 }){
  // render-on-demand: any prop change (selection, highlight, board, pose) asks the loop for a fresh frame
  const demandRef=useRef({at:-1});useEffect(()=>{demandRef.current.at=-1;},[board,(highlight??[]).join(','),selected,selectedPort,cableColorMode,labels,exerciseFocus,ghostCable,xray,swapPose,heldCable]); /* QA39 A-10: only visual props mark the scene dirty (callbacks change identity every parent render) */
+ const cable3d=useCable3dMode(); // v41: 3D cable display (Real / Slim / Ghost / Indicators)
  const hovCb=useRef(onPortHover);hovCb.current=onPortHover;const cableCb=useRef<CableCbs>({});cableCb.current={onCableHover,onCableClick};const cfxRef=useRef<CableFx|null>(null),selCableRef=useRef(selectedCable);selCableRef.current=selectedCable; const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};const prevBoard=useRef<Board|undefined>(undefined);
@@ -671,11 +679,11 @@ export function RackScene({
   }
   const guide=createGuide({scene,cam,controls,appliances,centers,selected:()=>cbRef.current.selected||undefined,hovered:()=>hovId,reduced:()=>reduced.matches,racked:id=>rackSlots.has(id),viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;
   {const bb=new T.Box3();for(const m of pickables)bb.expandByObject(m);if(!bb.isEmpty())controls.setBounds(bb.expandByScalar(1));}
-  addPhysicalCables(scene,board,appliances,highlight,curves,.011,{racks:rackSlots,trayY,managers:rackManagers,overhead:(ra,rb,ln)=>{const r=overheadRoute(board,ra,rb,ln);if(!r)return;const k=S3,ty=trayY;return r.points.map(([x,,z])=>new T.Vector3(x*k,ty,z*k));}},{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
+  addPhysicalCables(scene,board,appliances,highlight,curves,.011,{racks:rackSlots,trayY,managers:rackManagers,overhead:(ra,rb,ln)=>{const r=overheadRoute(board,ra,rb,ln);if(!r)return;const k=S3,ty=trayY;return r.points.map(([x,,z])=>new T.Vector3(x*k,ty,z*k));}},{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m),display:{mode:cable3dMode(),unitsPerM:S3}});
   guide.refresh(board);guide.setLabels(gp.current.labels!==false);guide.setXray(Boolean(gp.current.xray));guide.setGhost(gp.current.ghostCable??null);guide.setFocus(gp.current.exerciseFocus??null);
   {const fresh=newCableIds(prevBoard.current,board);guide.animateNew(scene,fresh);batchStaticCables(scene,new Set(fresh));}prevBoard.current=board;
   // v40: cable hover / click / keyboard + selected-cable glow, end markers and trace pulse
-  const cfx=cableFx(scene,{reduced:()=>reduced.matches});scene.add(cfx.obj);cfxRef.current=cfx;cfx.select(selCableRef.current||undefined);
+  const cfx=cableFx(scene,{reduced:()=>reduced.matches,mode:cable3dMode,ghostOpacity:GHOST_OPACITY,ends:id=>{const c=board.cables.find(x=>x.id===id);return c?[c.a.device,c.b.device]:undefined;},up:id=>{const c=board.cables.find(x=>x.id===id);return c?linkDetail(board,c).up:false;}});scene.add(cfx.obj);cfxRef.current=cfx;cfx.select(selCableRef.current||undefined);
   const cw=wireCableFx(cfx,renderer.domElement,cam,()=>cableCb.current,()=>{demandRef.current.at=-1;});
   // Fit everything on first open (racks, bench, tray); later rebuilds keep the user's camera.
   {const box=new T.Box3();scene.updateMatrixWorld(true);scene.traverse(o=>{if(o.name==='cabinet post'||o.name==='staging bench top'||/overhead (ladder|spine) tray.*rail/.test(o.name))box.expandByObject(o);});for(const a of appliances.values())box.expandByObject(a.mesh);fitBox=box.clone();
@@ -807,6 +815,7 @@ export function RackScene({
    let camMoved=false;const e=cam.matrixWorld.elements;for(let i=0;i<16;i++)if(Math.abs(e[i]-lastCam[i])>1e-5){camMoved=true;break;}if(camMoved)lastCam.set(e);
    if(camMoved)demand.at=ts;
    if(rackLod(lodRacks,cam))demand.at=ts;
+   {const ids=[...new Set([hovId,cbRef.current.selected].filter(Boolean) as string[])];if(cfx.focus(ids,ids.map(i=>devMesh(i)).filter(Boolean) as T.Object3D[],cam,camMoved))demand.at=-1;} // v41: ghost emphasis / faceplate fades
    {const sm=devMesh(cbRef.current.selected);if(sm!==selFx.target&&selFx.set(sm))demand.at=-1;}if(selFx.tick(ts))demand.at=ts;if(cfx.tick(ts))demand.at=ts; // glow follows rebuilt meshes; pulse frames
    const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
    if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;selFx.sync();hovFx.sync();cfx.sync();renderer.render(scene,cam);renderGlows(renderer,cam,[hovFx,selFx,...cfx.glows]);lastRender=ts;perf.tick(ts);}
@@ -818,7 +827,7 @@ export function RackScene({
    cw.detach();cfxRef.current=null;overlayRef.current=null;unprobe();holeGeo.dispose();holeMat.dispose();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
- },[board,highlight,cableColorMode]); /* selection is an outline (selFxRef), not a rebuild */
+ },[board,highlight,cableColorMode,cable3d]); /* selection is an outline (selFxRef), not a rebuild */
  useEffect(()=>{selFxRef.current?.(selected||undefined);},[selected]);
  useEffect(()=>{if(cfxRef.current?.select(selectedCable||undefined))demandRef.current.at=-1;},[selectedCable]);
  useEffect(()=>{if(cableTrace){cfxRef.current?.trace();demandRef.current.at=-1;}},[cableTrace]);
@@ -835,6 +844,7 @@ export function RackScene({
     <button onClick={()=>presetRef.current('rear')} disabled={fallback}>Hot aisle (rear)</button>
     {selected&&<button onClick={()=>presetRef.current('focus')} disabled={fallback}>Focus selected</button>}
     <button aria-pressed={spin} onClick={()=>setSpin(v=>!v)} disabled={fallback}>Orbit motion</button>
+    <select aria-label="3D cables" title="How cables are drawn in 3D" value={cable3d} onChange={e=>setCable3dMode(e.target.value as Cable3dMode)} disabled={fallback}>{CABLE3D_MODES.map(o=><option key={o.mode} value={o.mode} title={o.hint}>Cables: {o.label}</option>)}</select>
    </div>
   </div>
   <div className="rack-webgl" ref={ref}>{fallback&&<p>WebGL is unavailable. Switch to rack elevations to keep building.</p>}</div>
@@ -853,7 +863,7 @@ function wireCableFx(cfx:CableFx,el:HTMLCanvasElement,cam:T.Camera,get:()=>Cable
   else if(e.key==='Enter'&&kb&&cfx.hovered){get().onCableClick?.(cfx.hovered,cfx.pointOf(cfx.hovered,cam,el));e.preventDefault();e.stopPropagation();}
   else if(e.key==='Escape'&&kb){kb=false;if(cfx.hover(undefined))kick();emit(undefined);}};
  el.addEventListener('keydown',key,true);
- if(typeof window!=='undefined')(window as unknown as {__atlas3dCables?:object}).__atlas3dCables={ids:()=>cfx.ids(),point:(id:string)=>cfx.pointOf(id,cam,el),hovered:()=>cfx.hovered,selected:()=>cfx.selected,glowing:()=>cfx.glows.some(g=>g.active)}; // QA hook
+ if(typeof window!=='undefined')(window as unknown as {__atlas3dCables?:object}).__atlas3dCables={ids:()=>cfx.ids(),point:(id:string)=>cfx.pointOf(id,cam,el),hovered:()=>cfx.hovered,selected:()=>cfx.selected,glowing:()=>cfx.glows.some(g=>g.active),state:()=>cfx.state()}; // QA hook
  return {
   hoverAt(x:number,y:number,over?:T.Object3D){kb=false;const p=cfx.pick(cam,el,x,y,7,depthOf(over,x,y));if(cfx.hover(p?.id))kick();emit(p?.id,p?{x:p.x,y:p.y}:undefined);return p;},
   clear(){if(kb)return;if(cfx.hover(undefined))kick();emit(undefined);},
@@ -916,6 +926,7 @@ export function NetworkScene({
 }){
  // render-on-demand: any prop change (selection, highlight, board, pose) asks the loop for a fresh frame
  const demandRef=useRef({at:-1});useEffect(()=>{demandRef.current.at=-1;},[board,(highlight??[]).join(','),selected,selectedPort,cableColorMode,labels,exerciseFocus,ghostCable,xray,swapPose,heldCable]); /* QA39 A-10: only visual props mark the scene dirty (callbacks change identity every parent render) */
+ const cable3d=useCable3dMode(); // v41: 3D cable display (Real / Slim / Ghost / Indicators)
  const hovCb=useRef(onPortHover);hovCb.current=onPortHover;const cableCb=useRef<CableCbs>({});cableCb.current={onCableHover,onCableClick};const cfxRef=useRef<CableFx|null>(null),selCableRef=useRef(selectedCable);selCableRef.current=selectedCable; const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const appRef=useRef<Map<string,SceneAppliance>|null>(null);
  useEffect(()=>{const apps=appRef.current;if(!apps)return;for(const [id,a] of apps){if(swapPose&&swapPose.deviceId===id)applySwapPose(a.mesh,swapPose);else resetSwapPoses(a.mesh);}},[swapPose]);
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'top'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
@@ -998,13 +1009,13 @@ export function NetworkScene({
   const poses:{id:string;rootId:string;grp:T.Group;centerY:number;selBox:T.Object3D}[]=[];
   const rackFrames:{grp:T.Group;rootId:string}[]=[];
   const equipment=new T.Group(),wires=new T.Group();scene.add(equipment,wires);
-  const cfx=cableFx(wires,{reduced:()=>reduced.matches});scene.add(cfx.obj);cfxRef.current=cfx;
+  const cfx=cableFx(wires,{reduced:()=>reduced.matches,mode:cable3dMode,ghostOpacity:GHOST_OPACITY,ends:id=>{const c=benchBoard.cables.find(x=>x.id===id);return c?[c.a.device,c.b.device]:undefined;},up:id=>{const c=benchBoard.cables.find(x=>x.id===id);return c?linkDetail(benchBoard,c).up:false;}});scene.add(cfx.obj);cfxRef.current=cfx;
   const pulse=new T.Mesh(new T.SphereGeometry(.075,14,14),new T.MeshBasicMaterial({color:PULSE}));
   pulse.visible=false;scene.add(pulse);
   let ordered:T.Curve<T.Vector3>[]=[],renderedBoard:Board|undefined,renderedHighlight:string[]|undefined;
   const wireCache=new Map<string,{key:string;objs:T.Object3D[];curve?:T.Curve<T.Vector3>;fp?:Footprint}>(),lastPos=new Map<string,string>(),lastFp=new Map<string,Footprint>();let hwRebuilt=true;
   const overlay=portOverlay(appliances,reduced.matches);overlayRef.current=overlay;
-  const guide=createGuide({scene,cam,controls,appliances,centers,selected:()=>cb.current.selected||undefined,hovered:()=>netHovId,reduced:()=>reduced.matches,racked:()=>false,viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;let renderedMode:CableColorMode|undefined,fitted=false;const blinkers:T.Object3D[]=[];
+  const guide=createGuide({scene,cam,controls,appliances,centers,selected:()=>cb.current.selected||undefined,hovered:()=>netHovId,reduced:()=>reduced.matches,racked:()=>false,viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;let renderedMode:CableColorMode|undefined,fitted=false;let renderedC3:Cable3dMode|undefined,benchBoard:Board=board;const blinkers:T.Object3D[]=[];
   const focusProbe=()=>guide.probe();(window as unknown as {__atlas3dFocus?:()=>unknown}).__atlas3dFocus=focusProbe;
   // Keep the canvas, pointer capture, camera and controls alive across selection and drag updates.
   syncContent.current=(next,lit,pick)=>{
@@ -1084,8 +1095,8 @@ export function NetworkScene({
     equipment.traverse(o=>{o.updateMatrix();o.matrixAutoUpdate=false;});
    }
    for(const {selBox} of poses)selBox.visible=false; // v40: the silhouette glow (benchSel) marks the selection
-   if(renderedBoard===next&&renderedHighlight===lit&&renderedMode===gp.current.cableColorMode)return;
-   const prevB=renderedBoard;renderedBoard=next;renderedHighlight=lit;renderedMode=gp.current.cableColorMode;
+   if(renderedBoard===next&&renderedHighlight===lit&&renderedMode===gp.current.cableColorMode&&renderedC3===cable3dMode())return;
+   const prevB=renderedBoard;renderedBoard=next;renderedHighlight=lit;renderedMode=gp.current.cableColorMode;renderedC3=cable3dMode();benchBoard=next;
    const coords=new Map(next.devices.map(d=>[d.id,toWorld(d.x,d.y)]));
    const rearCenters=new Map<string,T.Vector3>();
    for(const {grp,rootId} of rackFrames){const [wx,wz]=coords.get(rootId)!;grp.position.set(wx,0,wz);grp.updateMatrix();grp.updateMatrixWorld(true);}
@@ -1109,7 +1120,7 @@ export function NetworkScene({
    for(const p of poses)if(p.rootId===p.id&&!rackFrames.some(r=>r.rootId===p.id)){const f=fpOf(p.id);if(f){fpNow.set(p.id,f);obstacles.push({ids:new Set(next.devices.filter(v=>v.id===p.id||v.stackOn===p.id).map(v=>v.id)),f});}}
    const frames=new Map<string,{minX:number;maxX:number;minZ:number;maxZ:number;top:number}>();for(const {grp,rootId} of rackFrames){const bx=worldBox(grp,new T.Box3()),rk=next.devices.find(z=>z.id===rootId)?.rack,f={minX:bx.min.x,maxX:bx.max.x,minZ:bx.min.z,maxZ:bx.max.z,top:bx.max.y};for(const v of next.devices)if(v.rack&&v.rack===rk)frames.set(v.id,f);}
    const lanes=new Map<string,number>(),pairN=new Map<string,number>();for(const c of next.cables){const pk=[c.a.device,c.b.device].sort().join('|'),k=pairN.get(pk)??0;pairN.set(pk,k+1);lanes.set(c.id,k);}
-   const keyOf=(c:Cable)=>`${JSON.stringify(c)}|${lit.includes(c.id)}|${gp.current.cableColorMode??''}|${linkDetail(next,c).up}|${lanes.get(c.id)}|${posKey(c.a.device)}|${posKey(c.b.device)}`;
+   const keyOf=(c:Cable)=>`${JSON.stringify(c)}|${lit.includes(c.id)}|${gp.current.cableColorMode??''}|${linkDetail(next,c).up}|${lanes.get(c.id)}|${posKey(c.a.device)}|${posKey(c.b.device)}|${cable3dMode()}`;
    const hitsMoved=(f?:Footprint)=>Boolean(f)&&moved.some(m=>f!.minX<=m.maxX&&f!.maxX>=m.minX&&f!.minZ<=m.maxZ&&f!.maxZ>=m.minZ);
    const keep=new Set<string>(),dirty:Cable[]=[];
    for(const c of next.cables){const e=wireCache.get(c.id),k=keyOf(c);if(e&&e.key===k&&!hitsMoved(e.fp))keep.add(c.id);else dirty.push(c);}
@@ -1130,7 +1141,7 @@ export function NetworkScene({
    }
    {appRef.current=appliances;const sp=swapRef.current,m=sp?appliances.get(sp.deviceId)?.mesh:undefined;if(sp&&m){m.updateMatrixWorld(true);applySwapPose(m,sp);}}
    {const bb=new T.Box3(),t=new T.Box3();for(const g of nodes)bb.union(worldBox(g,t));if(!bb.isEmpty())controls.setBounds(bb.expandByScalar(1.5));}
-   {const tmp=new T.Group();addPhysicalCables(tmp,{...next,cables:dirty},appliances,lit,curves,.018,undefined,{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m),obstacles,lanes,frames});
+   {const tmp=new T.Group();addPhysicalCables(tmp,{...next,cables:dirty},appliances,lit,curves,.018,undefined,{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m),obstacles,lanes,frames,display:{mode:cable3dMode(),unitsPerM:BENCH_UPM}});
     for(const o of [...tmp.children]){const id=o.userData.ownerCable as string|undefined;wires.add(o);if(!id)continue;let e=wireCache.get(id);if(!e){e={key:'',objs:[]};wireCache.set(id,e);}e.objs.push(o);}
     for(const c of dirty){const e=wireCache.get(c.id);if(!e)continue;e.key=keyOf(c);e.curve=curves.get(c.id);const bx=new T.Box3();for(const p of e.curve?.getPoints(16)??[])bx.expandByPoint(p);e.fp=bx.isEmpty()?undefined:{minX:bx.min.x,maxX:bx.max.x,minZ:bx.min.z,maxZ:bx.max.z};}
     perfCounters.cablesRebuilt=dirty.length;perfCounters.cablesKept=keep.size;
@@ -1291,6 +1302,7 @@ export function NetworkScene({
    let camMoved=false;const e=cam.matrixWorld.elements;for(let i=0;i<16;i++)if(Math.abs(e[i]-lastCam[i])>1e-5){camMoved=true;break;}if(camMoved)lastCam.set(e);
    if(camMoved)demand.at=ts;
    if(deviceLod(appliances.values(),cam))demand.at=ts;
+   {const ids=[...new Set([netHovId,cb.current.selected].filter(Boolean) as string[])];if(cfx.focus(ids,ids.map(i=>appliances.get(i)?.mesh).filter(Boolean) as T.Object3D[],cam,camMoved))demand.at=-1;} // v41: ghost emphasis / faceplate fades
    {const sa=cb.current.selected?appliances.get(cb.current.selected)?.mesh:undefined;if(sa!==benchSel.target&&benchSel.set(sa))demand.at=-1;if(sa&&netHovId===cb.current.selected&&netHov.set(undefined))demand.at=-1;}if(benchSel.tick(ts))demand.at=ts;if(cfx.tick(ts))demand.at=ts;
    const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
    if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;benchSel.sync();netHov.sync();cfx.sync();renderer.render(scene,cam);renderGlows(renderer,cam,[netHov,benchSel,...cfx.glows]);lastRender=ts;perf.tick(ts);}
@@ -1302,7 +1314,7 @@ export function NetworkScene({
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
  },[]);
- useEffect(()=>{syncContent.current?.(board,highlight,selected);if(cfxRef.current){cfxRef.current.invalidate();cfxRef.current.select(selectedCable||undefined);demandRef.current.at=-1;}},[board,highlight,selected,cableColorMode]);
+ useEffect(()=>{syncContent.current?.(board,highlight,selected);if(cfxRef.current){cfxRef.current.invalidate();cfxRef.current.select(selectedCable||undefined);demandRef.current.at=-1;}},[board,highlight,selected,cableColorMode,cable3d]);
  useEffect(()=>{if(cfxRef.current?.select(selectedCable||undefined))demandRef.current.at=-1;},[selectedCable]);
  useEffect(()=>{if(cableTrace){cfxRef.current?.trace();demandRef.current.at=-1;}},[cableTrace]);
  useGuideProps(guideRef,labels,exerciseFocus,ghostCable,xray);useEffect(()=>{guideRef.current?.setHeld(heldCable??null);},[heldCable?.a.device,heldCable?.a.port,heldCable?.type]);
@@ -1319,6 +1331,7 @@ export function NetworkScene({
     </select>
     {selected&&<button onClick={()=>presetRef.current('focus')} disabled={fallback}>Focus selected</button>}
     <button aria-pressed={spin} onClick={()=>setSpin(v=>!v)} disabled={fallback}>Orbit motion</button>
+    <select aria-label="3D cables" title="How cables are drawn in 3D" value={cable3d} onChange={e=>setCable3dMode(e.target.value as Cable3dMode)} disabled={fallback}>{CABLE3D_MODES.map(o=><option key={o.mode} value={o.mode} title={o.hint}>Cables: {o.label}</option>)}</select>
    </div>
   </div>
   <div className="rack-webgl network-webgl" ref={ref}>{fallback&&<p>WebGL is unavailable. Use the 2D diagram to place and cable devices.</p>}</div>
