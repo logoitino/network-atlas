@@ -12,7 +12,8 @@ export type Check={label:string;ok:boolean};
 /** A device's address: the host address, else its first SVI (switch management), else its first interface address. */
 export const addrOf=(b:Board,id:string)=>{const d=at(b,id);if(!d)return undefined;return hostAddressOf(d).ip??Object.values(d.net?.svis??{}).find(x=>x.ip)?.ip??Object.values(d.net?.ifaces??{}).find(x=>x.ip)?.ip;};
 export function reachable(b:Board,from:string,ip:string,rt:NetRuntime=createNetRuntime()):boolean{
- const r=rt.ping(b,from,ip,{count:5});
+ // three echoes is the same answer as five for a yes/no check: the first can be lost to ARP, the rest prove the path
+ const r=rt.ping(b,from,ip,{count:3});
  return Boolean(r.replies?.some(x=>x.type==='echo-reply'));
 }
 /** Run DHCP for every listed host (one runtime, in order) and return the board with leases. */
@@ -28,11 +29,18 @@ export function leaseAll(b:Board,ids:string[]):{board:Board;ok:number;failed:str
  // access switch uplinks to), not on which access switch the host happens to hang off: hosts that share both share a
  // pool, so one real exchange proves it for the group. Their own ports are covered by the carrier checks.
  const upCache=new Map<string,string>();
+ const routes=(d:Device|undefined)=>Boolean(d&&(d.net?.svis||d.net?.ipRouting));
+ const peersOf=(id:string)=>b.cables.flatMap(c=>c.a.device===id?[c.b.device]:c.b.device===id?[c.a.device]:[]);
+ /** The device that routes for this access switch, following patch panels and riser hops the way the cabling runs. */
  const upOf=(sw:Device):string=>{const hit=upCache.get(sw.id);if(hit)return hit;
-  let r=sw.id;
-  for(const c of b.cables){const mine=c.a.device===sw.id?c.a:c.b.device===sw.id?c.b:undefined;if(!mine)continue;
-   const peer=at(b,c.a.device===sw.id?c.b.device:c.a.device);
-   if(peer&&(peer.kind==='switch'||peer.kind==='router'||peer.kind==='firewall')&&peer.id!==sw.id&&(peer.net?.svis||peer.net?.ipRouting)){r=peer.id;break;}}
+  const seen=new Set([sw.id]);let frontier=peersOf(sw.id),r=sw.id;
+  for(let hop=0;hop<4&&frontier.length&&r===sw.id;hop++){
+   const next:string[]=[];
+   for(const id of frontier){if(seen.has(id))continue;seen.add(id);const d=at(b,id);
+    if(routes(d)){r=id;break;}
+    if(d&&(d.kind==='patch'||d.kind==='switch'))next.push(...peersOf(id));}
+   frontier=next;
+  }
   upCache.set(sw.id,r);return r;};
  const grp=(id:string):string|undefined=>{const d=at(b,id);if(!d)return;const w=d.net?.wifi;if(w)return `wifi|${w.ap??''}|${w.ssid}`;
   const c=b.cables.find(x=>x.a.device===id||x.b.device===id);if(!c)return;const o=c.a.device===id?c.b:c.a,sw=at(b,o.device);if(!sw||sw.kind!=='switch')return;
@@ -62,8 +70,13 @@ export function leaseAll(b:Board,ids:string[]):{board:Board;ok:number;failed:str
 const ip2n=(ip:string)=>ip.split('.').reduce((a,o)=>a*256+Number(o),0);
 const n2ip=(n:number)=>[24,16,8,0].map(s=>Math.floor(n/2**s)%256).join('.');
 export function verify(b:Board,dhcp:string[],probes:Probe[],extra:(b:Board)=>Check[]=()=>[]):{board:Board;checks:Check[]}{
- const checks:Check[]=[];
- const l=leaseAll(b,dhcp);b=l.board;
+ const l=leaseAll(b,dhcp);
+ return {board:l.board,checks:verifyChecks(l.board,{dhcp,lease:l},probes,extra)};
+}
+/** The checks alone, for a caller that has already run the DHCP phase (and may have changed the board since: the
+    planner takes its saved-config snapshot in between, so checks and build guide share one board and one topology). */
+export function verifyChecks(b:Board,d:{dhcp:string[];lease:{ok:number;failed:string[]}},probes:Probe[],extra:(b:Board)=>Check[]=()=>[]):Check[]{
+ const checks:Check[]=[];const {dhcp}=d,l=d.lease;
  if(dhcp.length)checks.push({label:`DHCP: ${l.ok}/${dhcp.length} hosts leased an address from the right pool${l.failed.length?` (failed: ${l.failed.slice(0,4).join(', ')})`:''}`,ok:l.failed.length===0});
  let round=false;try{const p=parseBoard(serializeBoard(b));round=p.devices.length===b.devices.length&&p.cables.length===b.cables.length&&p.racks.length===b.racks.length;}catch{round=false;}
  checks.push({label:'Layout saves and reloads (parseBoard round trip)',ok:round});
@@ -77,5 +90,5 @@ export function verify(b:Board,dhcp:string[],probes:Probe[],extra:(b:Board)=>Che
   checks.push({label:`${p.label}${ip?` (${ip})`:''}${p.expect==='block'?' is blocked':''}`,ok:ip?(p.expect==='reach'?got:!got):false});
  }});
  checks.push(...extra(b));
- return {board:b,checks};
+ return checks;
 }

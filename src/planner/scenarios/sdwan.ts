@@ -23,7 +23,11 @@ const PSK='Str0ng!Lab-SDWAN';
 export function planSdwanBranch(req:PlanRequest):Draft{
  resetP2p();
  const k=new Kit(),dr=draft(k);
- const FW:M={kind:'router',modelKey:'c8300-2n2s-4t2x',label:'Cisco Catalyst C8300-2N2S-4T2X'}; // the hub edge: IOS-XE, so every SD-WAN line is typed and verified in the lab
+// The hub edge is always a Catalyst 8300 (its CLI types every line of the pattern); the branch edge follows the
+ // vendor the guide is teaching: 'fortinet' → FortiGate 100F, 'meraki' → MX68 (dashboard), anything else → C8300.
+ const FW:M={kind:'router',modelKey:'c8300-2n2s-4t2x',label:'Cisco Catalyst C8300-2N2S-4T2X'};
+ const EDGE:M=req.vendor==='fortinet'?{kind:'firewall',modelKey:'fortigate-100f',label:'Fortinet FortiGate 100F'}
+  :req.vendor==='meraki'?{kind:'router',modelKey:'mx68',label:'Cisco Meraki MX68'}:FW;
  const CORE:M={kind:'switch',modelKey:'c9500-48y4c',label:'Cisco Catalyst C9500-48Y4C'};
  const SRV:M={kind:'server',modelKey:'r760',label:'Dell PowerEdge R760'};
  const ACC:M={kind:'switch',modelKey:'c9200l-24p-4x',label:'Cisco Catalyst C9200L-24P-4X'};
@@ -31,8 +35,10 @@ export function planSdwanBranch(req:PlanRequest):Draft{
  const PC:M={kind:'workstation',modelKey:'optiplex-7010t',label:'Dell OptiPlex 7010 Tower'};
 
  // ---- two carriers, drawn as two ISP routers so a branch really has two independent paths
- const ispA=k.add('router','ISP-A',900,60,{modelKey:'mx204',net:{loopbacks:{'0':{ip:'8.8.8.8',mask:'255.255.255.255',description:'Internet test host'}},ifaces:{}}});
- const ispB=k.add('router','ISP-B',1500,60,{modelKey:'mx204',net:{loopbacks:{'0':{ip:'9.9.9.9',mask:'255.255.255.255',description:'Second carrier test host'}},ifaces:{}}});
+ // the carrier routers need a port each branch can terminate: a Meraki MX hands off on copper, the others on fibre
+ const ispModel=req.vendor==='meraki'?'c8300-2n2s-4t2x':'mx204';
+ const ispA=k.add('router','ISP-A',900,60,{modelKey:ispModel,net:{loopbacks:{'0':{ip:'8.8.8.8',mask:'255.255.255.255',description:'Internet test host'}},ifaces:{}}});
+ const ispB=k.add('router','ISP-B',1500,60,{modelKey:ispModel,net:{loopbacks:{'0':{ip:'9.9.9.9',mask:'255.255.255.255',description:'Second carrier test host'}},ifaces:{}}});
  k.net(ispA).ipRouting=true;k.net(ispB).ipRouting=true;
  // the two carriers peer with each other: a branch on ISP-B has to be able to reach a hub circuit on ISP-A
  {const px=routed(k,ispA,ispB,['os2-lc-lc'],{conA:['SFP+'],conZ:['SFP+'],base:'10.253',n:0});
@@ -69,7 +75,7 @@ export function planSdwanBranch(req:PlanRequest):Draft{
  // ---- branches: one FortiGate spoke, one IOS-XE spoke, each with both overlays
  const tunnels:Record<string,IpsecTunnel[]>={[hqFw]:[]};
  const branchIds:string[]=[];
- const names=[{fw:'BR1-RTR',sw:'BR1-SW',pc:'BR1-PC-1',model:FW,x:700},{fw:'BR2-RTR',sw:'BR2-SW',pc:'BR2-PC-1',model:RTR,x:1700}];
+ const names=[{fw:'BR1-FW',sw:'BR1-SW',pc:'BR1-PC-1',model:EDGE,x:700},{fw:'BR2-FW',sw:'BR2-SW',pc:'BR2-PC-1',model:req.vendor?EDGE:RTR,x:1700}];
  names.forEach((b,i)=>{
   const sn=BR[i],rack=k.rack(`${b.fw.split('-')[0]}-TR`,{units:24});
   const edge=k.add(b.model.kind,b.fw,b.x,200,{...mk(b.model),rack});
@@ -151,5 +157,5 @@ export function planSdwanBranch(req:PlanRequest):Draft{
  dr.probes.push({label:'HQ server answers on the hub loopback (the SLA target)',from:srv[0],to:'10.255.0.1',expect:'reach'});
  return dr;
 }
-export const SDWAN_DEVICES=['ISP-A','ISP-B','HQ-FW','HQ-CORE','HQ-SRV-1','HQ-SRV-2','BR1-RTR','BR1-SW','BR1-PC-1','BR2-RTR','BR2-SW','BR2-PC-1'] as const;
+export const SDWAN_DEVICES=['ISP-A','ISP-B','HQ-FW','HQ-CORE','HQ-SRV-1','HQ-SRV-2','BR1-FW','BR1-SW','BR1-PC-1','BR2-FW','BR2-SW','BR2-PC-1'] as const;
 void (null as unknown as CableType);

@@ -192,7 +192,9 @@ export const planRequirementsQuestions:{id:keyof RecRequest;label:string;help:st
 ];
 
 /** Map a planner request onto the advisor's requirements. */
+/** The advisor reasons about hardware families; an SD-WAN edge vendor maps onto the family it belongs to. */
+const ADVISOR_VENDOR:Record<string,RecRequest['vendor']|undefined>={fortinet:undefined,meraki:'cisco'};
 export function requestToRequirements(r:import('./types.ts').PlanRequest):RecRequest{
  return {tier:r.tier==='data-center'?'datacenter':r.tier,users:r.users,wiredPerUser:r.users?(r.wiredDevices??r.users)/r.users:1,wifi:r.wifi,voice:r.voip,cameras:r.cameras??0,servers:r.tier==='data-center'?(r.racks??4)*(r.serversPerRack??8):r.servers,sites:r.sites??1,
-  redundancy:r.redundancy==='high'?'full':r.redundancy,...(r.internetMbps?{wanMbps:r.internetMbps}:{}),vendor:r.vendor,growthPct:r.growthPct??20,budget:r.budget==='medium'||!r.budget?'mid':r.budget,dcRacks:r.racks??4,serverNicG:r.vendor==='meta-ocp'?100:25};
+  redundancy:r.redundancy==='high'?'full':r.redundancy,...(r.internetMbps?{wanMbps:r.internetMbps}:{}),vendor:ADVISOR_VENDOR[r.vendor??'']??r.vendor as RecRequest['vendor'],growthPct:r.growthPct??20,budget:r.budget==='medium'||!r.budget?'mid':r.budget,dcRacks:r.racks??4,serverNicG:r.vendor==='meta-ocp'?100:25};
 }

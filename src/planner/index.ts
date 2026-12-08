@@ -8,7 +8,7 @@ import {unifiRole} from '../cli/unifi.ts';
 import {addDcSite,adoptBoardRacks} from '../dc/model.ts';
 import {planHome,planSmall,planCampus,type Draft} from './campus.ts';
 import {planDataCenter} from './dc.ts';
-import {verify,type Check} from './verify.ts';
+import {verify,verifyChecks,leaseAll,type Check} from './verify.ts';
 import {layoutBoard} from './layout.ts';
 import {buildGuide,factoryReset} from './guide.ts';
 import {addrOf} from './verify.ts';
@@ -72,9 +72,18 @@ export function planNetwork(input:PlanRequest,opts:{unconfigured?:boolean}={}):P
    if(t.checks.every(x=>x.ok)){v=t;dr.dhcp=dh;dr.config.push('UniFi Network: networks, Wi-Fi and port profiles compiled from the site on the gateway.');}else dr.warnings.push(`UniFi site compile did not pass every check (${t.checks.filter(x=>!x.ok).map(x=>x.label).join('; ')}); the design keeps the planner configuration and stores the site for the UniFi Network screen.`);}
   if(!v){const a=attachUnifi(dr.k.b,req,dr.vlans,false);dr.k.b=a.board;}
  }
- if(!v)v=verify(layoutBoard(dr.k.b),dr.dhcp,dr.probes,extra);
- // one render scope for the hardware questions that follow (PSU bays, faceplates): they all ask about the same board
- let board=withBoardCache(v.board,()=>markSaved(req.redundancy==='none'?v!.board:installPsus(v!.board)));
+ // install PSUs and mark the configs saved before verification, so the whole tail of the pipeline (checks, guide,
+ // BOM) asks about ONE board and the engine builds its topology once instead of once per board version
+ // PSUs go in before verification so the whole tail of the pipeline asks about one board (the engine then builds
+ // its topology once); the startup snapshot still comes last, after the leases and checks have run
+ // The pipeline settles the board once and then asks every question about that one board: PSUs in, leases taken,
+ // configs saved — after which the checks and the build guide share a single topology instead of rebuilding per step.
+ let leased:{ok:number;failed:string[]}|undefined;
+ if(!v){const laid=layoutBoard(dr.k.b);const ready=req.redundancy==='none'?laid:withBoardCache(laid,()=>installPsus(laid));
+  const l=leaseAll(ready,dr.dhcp);leased={ok:l.ok,failed:l.failed};
+  const saved=markSaved(l.board);
+  v={board:saved,checks:verifyChecks(saved,{dhcp:dr.dhcp,lease:l},dr.probes,extra)};}
+ let board=leased?v.board:markSaved(v.board); // the UniFi path above still returns an unsaved board
  if(req.tier==='data-center')board=dcFloor(board);
  const probeIps=dr.probes.map(p=>({label:p.label,from:p.from,expect:p.expect,ip:typeof p.to==='string'?p.to:addrOf(board,p.to.dev),...(typeof p.to!=='string'&&board.devices.find(d=>d.id===(p.to as {dev:string}).dev)?.net?.host?.mode==='dhcp'?{target:board.devices.find(d=>d.id===(p.to as {dev:string}).dev)!.name}:{})}));
  const guide=buildGuide(board,probeIps);
@@ -131,8 +140,11 @@ function completeBom(bom:PlanItem[],b:Board):PlanItem[]{
 
 /** Basic/high redundancy ships every PSU bay populated (A and B feeds) on network gear. */
 function installPsus(b:Board):Board{
- return {...b,devices:b.devices.map(d=>{if(d.kind!=='switch'&&d.kind!=='router'&&d.kind!=='firewall')return d;const bays=psuBays(d);if(bays.length<2||bays.every(x=>x.installed))return d;
-  return {...d,hw:{...d.hw,psus:bays.map(x=>({slot:x.slot,installed:true}))}};})};
+ let changed=false;
+ const devices=b.devices.map(d=>{if(d.kind!=='switch'&&d.kind!=='router'&&d.kind!=='firewall')return d;const bays=psuBays(d);if(bays.length<2||bays.every(x=>x.installed))return d;
+  changed=true;return {...d,hw:{...d.hw,psus:bays.map(x=>({slot:x.slot,installed:true}))}};});
+ // an untouched board keeps its identity, so the engine's topology cache is not thrown away for nothing
+ return changed?{...b,devices}:b;
 }
 
 /** Management-plane hardening on every Cisco-style device (IOS / NX-OS / EOS): enable secret, a local admin, a domain

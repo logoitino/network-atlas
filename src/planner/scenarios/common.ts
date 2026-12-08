@@ -45,7 +45,7 @@ export function vtiPair(o:{name:string;aPublic:string;zPublic:string;aTunnel:str
 export function circuit(k:Kit,ispId:string,edge:string,block:string,mbps:number,label:string):{pz:string;ispIp:string;edgeIp:string;type:CableType}{
  const sn=subnet(block,30);
  // a hand-off is fibre above a gig, copper below — but take whichever the two devices can actually terminate
- const fibre=()=>k.link(ispId,edge,['os2-lc-lc','om4-lc-lc'],{conA:['SFP+','SFP28'],conZ:['SFP+','SFP28']});
+ const fibre=()=>k.link(ispId,edge,['os2-lc-lc','om4-lc-lc'],{conA:['SFP+','SFP28'],conZ:['SFP+','SFP28','SFP']});
  const copper=()=>k.link(ispId,edge,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});
  const order=mbps>1000?[fibre,copper]:[copper,fibre];
  let l:{pa:string;pz:string;type:CableType}|undefined,why='';

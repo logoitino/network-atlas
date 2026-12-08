@@ -39,7 +39,7 @@ test('every scenario builds a verified network from catalog hardware',()=>{
 
 test('scenario device names are stable (the how-to guides quote them)',()=>{
  const want:Partial<Record<ScenarioId,string[]>>={
-  'sdwan-branch':['ISP-A','ISP-B','HQ-FW','HQ-CORE','HQ-SRV-1','BR1-RTR','BR1-SW','BR1-PC-1','BR2-RTR','BR2-SW','BR2-PC-1'],
+  'sdwan-branch':['ISP-A','ISP-B','HQ-FW','HQ-CORE','HQ-SRV-1','BR1-FW','BR1-SW','BR1-PC-1','BR2-FW','BR2-SW','BR2-PC-1'],
   'app-hosting':['ISP / Internet','EDGE-FW-1','EDGE-FW-2','LEAF-1','LEAF-2','WEB-1','WEB-2','APP-1','APP-2','DB-1','SVC-DNS','MON-1','BASTION-1','OOB-SW','CONSOLE-1'],
   'multisite-vpn':['ISP / Internet','HQ-FW','HQ-SW','HQ-SRV-1','SITE1-RTR','SITE1-SW','SITE1-PC-1'],
   'colo-mmr':['CARRIER-1','CARRIER-2','EDGE-RTR-1','EDGE-RTR-2','CAGE-FW','CAGE-LEAF-1','CAGE-LEAF-2','CAGE-SRV-1','CAGE-SRV-2'],
@@ -61,5 +61,18 @@ test('a scenario built from factory by its own guide ends up working',()=>{
   const verify=plan.buildGuide.filter(s=>s.phase==='verify'&&s.check);
   assert.ok(verify.length>0,`${id}: no verification steps`);
   for(const v of verify){const res=v.check!(r.board as Board);assert.ok(res.ok,`${id}: ${v.title} — ${res.detail}`);}
+ }
+});
+
+test('SD-WAN branch: the vendor variants the how-to teaches all build and verify',()=>{
+ const want:Record<string,string>={cisco:'c8300-2n2s-4t2x',fortinet:'fortigate-100f',meraki:'mx68'};
+ for(const [vendor,model] of Object.entries(want)){
+  const plan=planScenario('sdwan-branch',{vendor:vendor as never});
+  assert.deepEqual(plan.checks.filter(c=>!c.ok).map(c=>c.label),[],`${vendor}: checks fail`);
+  const edges=plan.board.devices.filter(d=>/^BR\d-FW$/.test(d.name));
+  assert.equal(edges.length,2,`${vendor}: branch edges`);
+  for(const e of edges)assert.equal(e.modelKey,model,`${vendor}: ${e.name}`);
+  // both overlays exist on every branch edge, whatever the vendor
+  for(const e of edges)assert.equal((e.net?.vpn?.ipsec??[]).length,2,`${vendor}: ${e.name} tunnels`);
  }
 });
