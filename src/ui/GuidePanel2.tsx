@@ -4,7 +4,7 @@
    State and checks come from useGuide (learn agent); "Show me" goes through ui/highlight.ts. */
 import {useEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent} from 'react';
 import type {Board} from '../board';
-import type {HowTo,GuideStep} from '../learn/howto';
+import type {HowTo,GuideStep,GuideCheck} from '../learn/howto';
 import type {LearnerLevel} from '../learn/levels';
 import {useGuide} from './useGuide';
 import {showTarget,clearHighlight,type HighlightHosts} from './highlight';
@@ -21,7 +21,10 @@ function Ring({done,total,size=34}:{done:number;total:number;size?:number}){
   <text x="50%" y="54%" textAnchor="middle" dominantBaseline="middle">{done}</text></svg>;
 }
 
-export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,onTypeCli,onComplete}:{howTo:HowTo;board:Board;level?:LearnerLevel;
+export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,onTypeCli,onComplete,runCheck,openCli,label='Guide'}:{howTo:HowTo;board:Board;level?:LearnerLevel;
+ /** on-demand check for steps without a board check (planner verify / acceptance probes) */runCheck?:(s:GuideStep)=>GuideCheck|undefined;
+ /** open the device's CLI or Desktop (the step's shell) */openCli?:(device:string,shell?:'console'|'host')=>void;
+ /** kicker shown above the title ('Build guide', 'How-to', 'Career level') */label?:string;
  onBoard:(b:Board,msg:string)=>void;onClose:()=>void;onProgress?:(c:{mine:number;assisted:number;total:number;done:number;all:number})=>void;
  hosts:HighlightHosts;/** type a CLI step into the device's console so the learner sees it */onTypeCli?:(device:string,lines:string[])=>void;onComplete?:()=>void}){
  const g=useGuide(howTo,board,{onBoard,level,onProgress});
@@ -29,7 +32,7 @@ export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,
  const [openPhase,setOpenPhase]=useState<string|null>(null),[viewId,setViewId]=useState<string|null>(null),[copied,setCopied]=useState(false);
  const panel=useRef<HTMLElement>(null);
  const setPlace=(f:(p:Place)=>Place)=>setPlaceRaw(p=>{const n=f(p);try{localStorage.setItem(POS_KEY,JSON.stringify(n));}catch{/* private mode */}return n;});
- const steps=g.steps,p=g.progress,done=p?steps.filter(s=>p.done.has(s.id)).length:0,total=steps.length;
+ const steps=g.steps,p=g.progress,core=steps.filter(s=>!s.extra),done=p?core.filter(s=>p.done.has(s.id)).length:0,total=core.length; /* optional extras are not counted in the ring */
  const current=g.current,shown:GuideStep|undefined=(viewId?steps.find(s=>s.id===viewId):undefined)??current;
  const phases=useMemo(()=>howTo.phases.filter(ph=>steps.some(s=>s.phase===ph.id&&!s.extra)),[howTo,steps]);
  const extras=steps.filter(s=>s.extra);
@@ -38,7 +41,12 @@ export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,
  useEffect(()=>()=>clearHighlight(),[]);
  const allDone=total>0&&!current;
  useEffect(()=>{if(allDone)onComplete?.();},[allDone]); // eslint-disable-line react-hooks/exhaustive-deps
- const hint=shown?g.hintLevel(shown.id):0;
+ const hint=shown?g.hintLevel(shown.id):0,hasExpert=howTo.steps.some(s=>s.expertOnly);
+ // "Do the rest for me": apply every remaining step, then (once the new board arrives) run the on-demand verify probes
+ const [verifyAfter,setVerifyAfter]=useState(0);
+ const doRest=()=>{g.doRest();if(runCheck)setVerifyAfter(n=>n+1);};
+ useEffect(()=>{if(!verifyAfter||!runCheck||!p)return;const t=window.setTimeout(()=>{for(const s of steps)if(!p.done.has(s.id)&&!s.check&&!s.apply&&s.do.cli){const r=runCheck(s);if(r?.ok)g.mark(s.id,true);}setVerifyAfter(0);},450);return()=>window.clearTimeout(t);},[verifyAfter,board]); // eslint-disable-line react-hooks/exhaustive-deps
+ const checkStep=(s:GuideStep)=>{if(s.check){const r=g.check(s.id);if(r)setResult({id:s.id,...r});return;}const r=runCheck?.(s);if(!r)return;setResult({id:s.id,...r});if(r.ok)g.mark(s.id,true);};
 
  // drag the header: tear off into a floating card; on release it snaps to the nearest corner of the workspace
  const onHeadDown=(e:RPointerEvent<HTMLElement>)=>{if(e.button!==0||(e.target as HTMLElement).closest('button,select,input'))return;const el=panel.current,host=el?.offsetParent as HTMLElement|null;if(!el||!host)return;
@@ -67,13 +75,13 @@ export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,
  return <aside ref={panel} className={cls} style={style} aria-label={`${howTo.title} guide`}>
   <header className="g2-head" onPointerDown={onHeadDown} onDoubleClick={()=>setPlace(q=>({...q,mode:q.mode==='dock'?'float':'dock'}))} title="Drag to move · double-click to dock / float">
    <Ring done={done} total={total}/>
-   <div className="g2-title"><strong>{howTo.title}</strong><small>{done} of {total} done{g.credit?` · ${g.credit.mine} by you`:''}</small></div>
-   <div className="g2-mode" role="radiogroup" aria-label="Guide detail">{(['simple','expert'] as const).map(m=><button key={m} type="button" role="radio" aria-checked={g.mode===m} onClick={()=>g.setMode(m)}>{m==='simple'?'Simple':'Expert'}</button>)}</div>
+   <div className="g2-title"><span className="g2-kicker">{label}</span><strong>{howTo.title}</strong><small>{done} of {total} done{g.credit?` · ${g.credit.mine} by you`:''}</small></div>
+   {hasExpert&&<div className="g2-mode" role="radiogroup" aria-label="Guide detail">{(['simple','expert'] as const).map(m=><button key={m} type="button" role="radio" aria-checked={g.mode===m} onClick={()=>g.setMode(m)}>{m==='simple'?'Simple':'Expert'}</button>)}</div>}
    <button type="button" className="g2-icon" aria-label="Collapse guide" title="Collapse to a slim rail" onClick={()=>setPlace(q=>({...q,collapsed:true}))}>▸</button>
    <button type="button" className="g2-icon" aria-haspopup="menu" aria-expanded={menu} aria-label="Guide options" onClick={()=>setMenu(m=>!m)}>⋯</button>
    {menu&&<div className="g2-menu" role="menu" onMouseLeave={()=>setMenu(false)}>
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);setPlace(q=>({...q,mode:q.mode==='dock'?'float':'dock'}));}}>{place.mode==='dock'?'Float the guide':'Dock on the right'}</button>
-    <button role="menuitem" type="button" onClick={()=>{setMenu(false);g.doRest();}}>Do the rest for me</button>
+    <button role="menuitem" type="button" onClick={()=>{setMenu(false);doRest();}}>Do the rest for me</button>
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);const txt=[howTo.title,'',...steps.map(s=>`${p?.done.has(s.id)?'[x]':'[ ]'} ${s.title}`)].join('\n');void navigator.clipboard?.writeText(txt);}}>Copy checklist</button>
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);g.reset();}}>Start over</button>
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);onClose();}}>Close guide</button>
@@ -94,7 +102,8 @@ export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,
     {(hint>=3||!shown.hints||g.mode==='expert')&&<div className="g2-do">
      {shown.do.cli&&<div className="g2-cli"><div className="g2-cli-head"><span>{shown.do.cli.shell==='host'?'Command prompt':'CLI'} · {board.devices.find(d=>d.id===shown.do.cli!.device)?.name??shown.do.cli.device}</span>
       <button type="button" onClick={()=>{void navigator.clipboard?.writeText(shown.do.cli!.lines.join('\n'));setCopied(true);}}>{copied?'Copied':'Copy'}</button>
-      {onTypeCli&&<button type="button" onClick={()=>onTypeCli(shown.do.cli!.device,shown.do.cli!.lines)}>Type it in the CLI</button>}</div><pre>{shown.do.cli.lines.join('\n')}</pre></div>}
+      {(onTypeCli||shown.apply)&&!p?.done.has(shown.id)&&!(runCheck&&!shown.check&&!shown.apply)&&<button type="button" onClick={()=>{const c=shown.do.cli!;if(shown.apply){openCli?.(c.device,c.shell==='host'?'host':'console');g.doIt(shown.id);}else onTypeCli?.(c.device,c.lines);}}>Type it in the {shown.do.cli.shell==='host'?'shell':'CLI'}</button>}
+      {openCli&&<button type="button" onClick={()=>openCli(shown.do.cli!.device,shown.do.cli!.shell==='host'?'host':'console')}>Open {shown.do.cli.shell==='host'?'Desktop':'CLI'}</button>}</div><pre>{shown.do.cli.lines.join('\n')}</pre></div>}
      {shown.do.ui&&shown.do.ui.length>0&&<ol className="g2-ui">{shown.do.ui.map((u,i)=><li key={i}>{u}</li>)}</ol>}
      {shown.do.physical&&shown.do.physical.length>0&&<ul className="g2-phys">{shown.do.physical.map((u,i)=><li key={i}>{u}</li>)}</ul>}
     </div>}
@@ -102,8 +111,8 @@ export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,
     <div className="g2-actions">
      <button type="button" className="guide2-showme" onClick={()=>void showMe(shown)}>Show me</button>
      {shown.apply&&!p?.done.has(shown.id)&&<button type="button" onClick={()=>g.doIt(shown.id)}>Do it for me</button>}
-     {shown.check?<button type="button" className="primary" onClick={()=>{const r=g.check(shown.id);if(r)setResult({id:shown.id,...r});}}>Check</button>
-      :<button type="button" className="primary" onClick={()=>g.mark(shown.id,!p?.done.has(shown.id))}>{p?.done.has(shown.id)?'Mark not done':'Mark done'}</button>}
+     {shown.check||(runCheck&&shown.do.cli&&!shown.apply)?<button type="button" className="primary" onClick={()=>checkStep(shown)}>{shown.check?'Check':'Run the check'}</button>
+      :<button type="button" className="primary" onClick={()=>g.mark(shown.id,!p?.done.has(shown.id))}>{p?.done.has(shown.id)?'Mark not done':shown.plugIn?"Done — it's plugged in":'Mark done'}</button>}
      {shown.hints&&hint<3&&<button type="button" onClick={()=>g.moreHint(shown.id)}>{hint===0?'Hint':hint===1?'More hint':'Show the answer'}</button>}
      {g.mode==='expert'&&!p?.done.has(shown.id)&&<button type="button" onClick={()=>g.mark(shown.id,true)}>Skip</button>}
     </div>
@@ -111,6 +120,6 @@ export function GuidePanel2({howTo,board,level,onBoard,onClose,onProgress,hosts,
    </article>:<article className="g2-card g2-done"><h3>All steps done</h3><p>Everything in this guide checks out.</p></article>}
   </div>
   {current&&viewId&&viewId!==current.id&&<footer className="g2-foot"><button type="button" onClick={()=>setViewId(null)}>Back to the current step: {current.title} ▸</button></footer>}
-  {current&&!viewId&&(()=>{const i=steps.findIndex(s=>s.id===current.id),nx=steps.slice(i+1).find(s=>!p?.done.has(s.id)&&!s.extra);return nx?<footer className="g2-foot"><span>Next: {nx.title}</span></footer>:null;})()}
+  {current&&!viewId&&(()=>{const i=steps.findIndex(s=>s.id===current.id),nx=steps.slice(i+1).find(s=>!p?.done.has(s.id)&&!s.extra);return <footer className="g2-foot">{nx?<span>Next: {nx.title}</span>:<span>Last step</span>}<button type="button" className="g2-rest" onClick={doRest} title="Do every remaining step for me (counts as assisted)">Do the rest for me</button></footer>;})()}
  </aside>;
 }

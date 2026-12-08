@@ -108,6 +108,8 @@ export function fromActivity(a:Activity,evalCheck:(b:Board,c:Activity['items'][n
 export type GuideProgress={done:Set<string>;pre:Set<string>;assisted:Set<string>;hint:Record<string,0|1|2|3>;fails:Record<string,number>;/** Board the guide started on (device-id signature): a replaced board before any work re-baselines `pre`. */sig?:string};
 /** Identity of a build: its device ids (a new build replaces them; learner work adds config, cables, placement). */
 export const boardSig=(b:Board)=>b.devices.map(d=>d.id).sort().join(',');
+/** A different build, not learner edits: most of the devices the guide started with are gone (adding devices keeps them). */
+const replaced=(sig:string,b:Board)=>{const old=sig?sig.split(','):[];if(!old.length)return false;const now=new Set(b.devices.map(d=>d.id));return old.filter(x=>now.has(x)).length<old.length/2;};
 const safe=(s:GuideStep,b:Board):GuideCheck|undefined=>{if(!s.check)return;try{return s.check(b);}catch(e){return {ok:false,detail:(e as Error).message};}};
 /** Start a guide on a board: steps the board already satisfies are done but **not credited** to the learner (pre). */
 export function initProgress(h:Pick<HowTo,'steps'>,b:Board):GuideProgress{
@@ -117,7 +119,7 @@ export function initProgress(h:Pick<HowTo,'steps'>,b:Board):GuideProgress{
 /** Re-check every step against the board (steps the learner did anywhere — CLI, Desktop, drag — tick themselves). */
 export function tickProgress(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board):GuideProgress{
  // the guide opened before its build replaced the board (or on a different build): nothing done yet → re-baseline
- if(p.sig!==undefined&&p.sig!==boardSig(b)&&!p.assisted.size&&[...p.done].every(id=>p.pre.has(id)))return initProgress(h,b);
+ if(p.sig!==undefined&&p.sig!==boardSig(b)&&!p.assisted.size&&[...p.done].every(id=>p.pre.has(id))&&replaced(p.sig,b))return initProgress(h,b);
  const done=new Set(p.done);let changed=false;for(const s of h.steps){if(done.has(s.id)||s.realGear)continue;if(safe(s,b)?.ok){done.add(s.id);changed=true;}}
  return changed?{...p,done}:p;
 }

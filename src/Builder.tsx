@@ -49,7 +49,9 @@ import {useBoardForRender} from './hardware';
 import {DatasheetPanel} from './ui/DatasheetPanel';
 import {DcFloor} from './dc/DcFloor';
 import PathInspector from './path/PathInspector';
-import {BuildGuidePanel} from './ui/BuildGuidePanel';
+import {buildGuideHowTo,isVerifyStep,runVerify} from './ui/buildGuideHowTo';
+import {configurableByCli} from './planner/guide';
+import type {CliSession} from './cli/ios';
 import {AiJobPanel} from './ui/AiJobPanel';
 import {FailureLab} from './ui/FailureLab';
 import {UnifiController} from './ui/UnifiController';
@@ -981,17 +983,17 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const minX=Math.min(...boxes.map(b=>b[0])),minY=Math.min(...boxes.map(b=>b[1])),maxX0=Math.max(...boxes.map(b=>b[2])),maxY0=Math.max(...boxes.map(b=>b[3]));
   // Keep gear clear of the tool rail and, when the build guide is docked on the left, of the guide too.
   // v37 UX-14: on a phone the guide is a bottom sheet — no left inset; fit above the sheet instead
-  const phone=mapSize.w<=600,sheetUp=phone&&Boolean(buildGuide||careerOpen||failOpen||plannerOpen);
-  const leftInset=!phone&&(view==='network'||view==='dc')&&buildGuide&&!careerOpen&&!failOpen?440:0,padL=leftInset&&mapSize.w>leftInset+300?(maxX0-minX)*leftInset/(mapSize.w-leftInset):0;
+  const phone=mapSize.w<=600,sheetUp=phone&&Boolean(buildGuide||howto||careerOpen||failOpen||plannerOpen);
+  const leftInset=0,padL=leftInset&&mapSize.w>leftInset+300?(maxX0-minX)*leftInset/(mapSize.w-leftInset):0;
   const railPx=!phone&&!leftInset&&view==='dc'?64:0,padRail=railPx&&mapSize.w>railPx+300?(maxX0-minX)*railPx/(mapSize.w-railPx):0; /* v37 N4: keep rack A01 clear of the tool rail */
   const left=minX-(show2D?60:30)-padL-padRail;
   const minYf=minY-(phone?(maxY0-minY)*.22+24:16); // phone: the tool rail sits over the top strip
   // Keep gear clear of floating panels on the right and the legend/guide at the bottom.
-  const rightInset=!phone&&(guideOpen||plannerOpen||simMode==='simulation'||howto)?400:0;
+  const rightInset=!phone&&(guideOpen||plannerOpen||simMode==='simulation'||howto||buildGuide)?400:0;
   const padX=rightInset&&mapSize.w>rightInset+300?(maxX0-left)*rightInset/(mapSize.w-rightInset):0;
   // Data Center: fit the rack elevation to the height (legend/tray margins are not needed there), so U labels stay readable.
   // (DC: keep the rack bottoms above the model tray / toast strip at the bottom of the canvas)
-  const maxY1=view==='dc'?maxY0+12+(maxY0-minY)*.12:maxY0+(maxY0-minY)*.16+50,botFrac=sheetUp?(sheetSnapRef.current==='peek'?.2:.55):0;
+  const maxY1=view==='dc'?maxY0+12+(maxY0-minY)*.12:maxY0+(maxY0-minY)*.16+50,botFrac=sheetUp?(buildGuide||howto?.5:sheetSnapRef.current==='peek'?.2:.55):0;
   const maxX=maxX0+padX+40,maxY=botFrac?maxY1+(maxY1-minYf)*botFrac/(1-botFrac):maxY1;
   const spanW=Math.max(view==='dc'?320:phone?260:520,maxX-left),spanH=Math.max(280,maxY-minYf);
   // the viewBox is letterboxed into the stage: fit against the base area actually visible (a portrait phone shows far more height than BASE_H)
@@ -1910,6 +1912,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const layoutDirty=board.devices.length>0&&exportedBoard.current!==board&&hist.current.past.length>0;
  function writeMemAll(){let b=board;const done:string[]=[];for(const u of unsavedDevs){const d=at(b,u.id);if(!d)continue;try{const r=runLiveCli(b,u.id,consoleStartCli(d),'write memory',rt);b=r.board??b;done.push(d.name);}catch{/* skip */}}
   update(b,`write memory on ${done.length} device${done.length===1?'':'s'}: ${done.join(', ')} — startup configs now match running.`);setUnsavedOpen(false);}
+ const guideSessions=useRef(new Map<string,CliSession>()),rtRef=useRef(rt);rtRef.current=rt;
+ const buildHow=useMemo(()=>{if(!buildGuide)return null;guideSessions.current=new Map();try{return buildGuideHowTo(buildGuide.title,buildGuide.steps,()=>rtRef.current,guideSessions.current);}catch{return null;}},[buildGuide]);
+ const guideOpenCli=(dev:string,shell?:'console'|'host')=>{const d=at(board,dev);if(!d)return;select(dev);setFocus({kind:'device',id:dev});
+  if(shell==='host'||(['workstation','server','phone','ap'].includes(d.kind)&&!configurableByCli(d))){setLiveOpen(false);setInspTab('desktop');}else if(!configurableByCli(d)){setLiveOpen(false);setInspTab('config');}else setLiveOpen(true);};
  /** v38: the navigation "Show me" uses (ui/highlight.ts): map, inspector tabs, rack elevation, menus, data-center views */
  const guideHosts:HighlightHosts={zoomToDevice:id=>{if(location.hash==='#datacenter'&&!at(board,id)?.rack)location.hash='network';zoomToDevice(id);},select:id=>select(id),inspectPort:e=>inspectPort(e),
   openTab:(id,tab)=>{const dv=id??pick;if(!dv)return;if(tab==='cli')openCLI(dv);else if(tab==='facility'){select(dv);setFocus({kind:'device',id:dv});setLiveOpen(false);setInspTab('facility');}else openConfig(dv,tab);},
@@ -1947,7 +1953,6 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   return allAdvice.slice(0,40).map(a=>({title:a.title,ok:false,detail:(a as {why?:string}).why??'',device:a.target.device}));
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[dockOpen,dockTab,board,buildGuide,allAdvice]);
- const guideRail=Boolean(focus)&&!guideExpanded&&typeof window!=='undefined'&&window.innerWidth<1600;
  // v33 (B13): on phones the guide / career panels are bottom sheets with three snap points (peek · half · full)
  const trayLevel=buildGuide?((progress as CareerProgress).career?.current as CareerLevelId|undefined):undefined,trayScope=useMemo(()=>levelTray(trayLevel),[trayLevel]); // v37: the tray shows the level's gear (Show all lifts it)
  // v37 N6: the Front/Rear hint belongs to the elevation — switching to 3D racks or the floor plan replaces it
@@ -1964,7 +1969,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  if(show2D&&view==='network'&&sel&&!quiet&&!pendingCable&&autoCable===undefined&&!chassisOpen&&!dragId&&!welcome&&!tourOpen&&!helpOpen&&!paletteOpen&&!historyOpen){const [sx,sy]=toScreen(...nodeCoords(sel)),k=Math.min(mapSize.w/vw,mapSize.h/vh),h=panelSpec(sel).h/2*k;
   // v33 (B2): stay inside the visible canvas (clear of the build guide / side panels) and on the side of the device
   // (above or below) that covers the fewest other devices
-  const guideW=buildGuide&&!careerOpen&&!failOpen&&!procOpen&&!walk?(guideRail?118:Math.min(420,mapSize.w-120)+74):70,rightW=(guideOpen||plannerOpen)?410:10;
+  // v38: the guide panel docks on the right (its live width), the tool rail stays on the left
+  const g2=document.querySelector('.scene.full-canvas > aside.guide2.g2-dock')?.getBoundingClientRect(),guideW=70,rightW=Math.max((guideOpen||plannerOpen)?410:10,g2?g2.width+10:0);
   // the map's live size (the inspector / dock can resize it between ResizeObserver callbacks)
   const mapW=diagram.current?.clientWidth||mapSize.w,mapH=diagram.current?.clientHeight||mapSize.h;
   const tbW=selTbW.current||380,tbH=44,lo=guideW+tbW/2,hi=Math.max(lo,mapW-rightW-tbW/2),clampX=(v:number)=>Math.max(lo,Math.min(hi,v)),w2=panelSpec(sel).w/2*k;
@@ -2169,7 +2175,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       onOpenSite={sid=>{const ids=devicesIn(board,sid).map(d=>d.id);onNavigate?.(board.sites?.find(s=>s.id===sid)?.kind==='datacenter'?'datacenter':'network');if(ids[0]){select(ids[0]);window.setTimeout(()=>fitRef.current(),60);}}}
       health={sid=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));const bad=allAdvice.some(a=>ids.has(a.target.device)&&a.kind==='fix'&&a.priority>=85),warn=allAdvice.some(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60);return bad?'bad':warn?'warn':'ok';}}
       healthDetail={(sid:string)=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));return allAdvice.filter(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60).slice(0,3).map(a=>a.title).concat(siteWarnings(board,sid).slice(0,3));}}/></div>
-    :view==='dc'&&dcFloor&&dcSiteId&&!chassisOpen?<div className="dc-floor-host"><DcFloor board={board} siteId={dcSiteId} {...(dcShow?{mode:dcShow.mode,view:dcShow.view,focus:dcShow.focus}:{})} insetLeft={buildGuide&&!careerOpen&&!failOpen?440:0} onChange={(nb,m)=>update(nb,m)} {...({onMessage:(m:string)=>note(m)} as object)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcSiteId} hallId={hallId} {...({onOpenRack:(rid:string)=>{setDcFloor(false);setThree(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: elevation open — drag gear into it, or switch to 3D racks.`);}}} as object)} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
+    :view==='dc'&&dcFloor&&dcSiteId&&!chassisOpen?<div className="dc-floor-host"><DcFloor board={board} siteId={dcSiteId} {...(dcShow?{mode:dcShow.mode,view:dcShow.view,focus:dcShow.focus}:{})} insetLeft={0} onChange={(nb,m)=>update(nb,m)} {...({onMessage:(m:string)=>note(m)} as object)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcSiteId} hallId={hallId} {...({onOpenRack:(rid:string)=>{setDcFloor(false);setThree(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: elevation open — drag gear into it, or switch to 3D racks.`);}}} as object)} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
     :chassisOpen&&d?<><StoreView store={poseStore}>{sp=><ChassisViewer board={board} device={d} onComponent={sceneComponent} onPatch={(delta,msg)=>patch(d.id,delta,msg)} initialDisassemble={initialDisassemble} swapPose={sp} onPartDrag={onPartDrag3d}/>}</StoreView>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}</>:!show2D?(view==='network'?<>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}<StoreView store={poseStore}>{sp=><NetworkScene swapPose={sp} onPartDrag={onPartDrag3d}
       board={board}
       highlight={highlight}
@@ -2486,7 +2492,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      {id:'exercises',label:'Guided exercises',key:'G',icon:'M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5M22 9v6',run:()=>setGuideOpen(o=>!o)},
      {id:'help',label:'Keyboard shortcuts',key:'?',icon:'M12 18h.01M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7v.5',run:()=>setHelpOpen(true)},
     ]}/>)}
-    {howto&&!chassisOpen&&<GuidePanel2 key={howto.id} howTo={howto} board={board} level={level} onBoard={(nb,m)=>update(nb,m)} onClose={()=>{setHowto(null);setDcShow(null);}} hosts={guideHosts} onTypeCli={(device,lines)=>{openCLI(device);runCommands({device,lines} as GuideCommands);}} onComplete={()=>note(`${howto.title}: every step checks out.`)}/>}
+    {howto&&!chassisOpen&&<GuidePanel2 key={howto.id} label="How-to" howTo={howto} board={board} level={level} onBoard={(nb,m)=>update(nb,m)} onClose={()=>{setHowto(null);setDcShow(null);}} hosts={guideHosts} openCli={guideOpenCli} onTypeCli={(device,lines)=>{openCLI(device);runCommands({device,lines} as GuideCommands);}} onComplete={()=>note(`${howto.title}: every step checks out.`)}/>}
+    {/* v38: planner builds and career levels run in the same panel; "Do it for me" types into the device's own CLI, career credit follows the guide's progress */}
+    {!howto&&buildHow&&buildGuide&&!chassisOpen&&!careerOpen&&!failOpen&&!procOpen&&!walk&&<GuidePanel2 key={buildHow.id} label={(progress as CareerProgress).career?.current?'Career level':'Build guide'} howTo={buildHow} board={board} level={level} onBoard={(nb,m)=>update(nb,m)} onClose={()=>setGuide(null)} hosts={guideHosts} openCli={guideOpenCli}
+      runCheck={st=>{const i=Number(st.id.slice(1)),bs=buildGuide.steps[i];return bs&&isVerifyStep(bs)?runVerify(board,bs,i,rt):undefined;}}
+      onProgress={c=>{guideAssist.current={assistedSteps:c.assisted,totalSteps:c.total};}}/>}
     {(guideOpen&&exState||guideHidden)?null:guide}
     {guideOpen&&!chassisOpen&&<LabGuide board={board} rt={rt} state={exState} setState={s=>{setExState(s?{...s,open:true}:null);}} onStart={startExercise} onRunSolution={runSolution} onFocus={exerciseFocus} onApplyBoard={(nb,msg)=>update(nb,msg)} onTask={setExTask} onProgress={recordProgress} in3D={!show2D} onShow3D={tk=>{const again=!show2D&&exTask?.id===tk.id&&!exZoom;setExZoom(again);setExTask(tk);if(view==='network')setNet3d(true);else setThree(true);note(again?`3D close-up: ${tk.title} (click again to frame the whole device)`:`3D: ${tk.title} — click Focus in 3D again for a close-up`);}} onClose={()=>{setGuideOpen(false);if(exState)setExState({...exState,open:false});}}/>}
     {trafficOpen&&!chassisOpen&&<TrafficPanel board={board} flows={flows} setFlows={setFlows} running={trafficOn} setRunning={on=>{setTrafficOn(on);note(on?'Traffic running: cables show load (green → red) and every port counter reflects it.':'Traffic stopped.');}} result={traffic} onClose={()=>setTrafficOpen(false)} onShowPath={c=>setHighlight(c)}/>}
@@ -2498,9 +2508,6 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {diffFor&&at(board,diffFor)&&<ConfigDiffDialog device={at(board,diffFor)!} onClose={()=>setDiffFor('')} onSave={()=>{runCommands({device:diffFor,lines:['end','write memory']});setDiffFor('');}}/>}
     {tourOpen&&<Tour onClose={closeTour}/>}
     {historyOpen&&<HistoryPanel past={hist.current.past} future={hist.current.future} onJump={jumpHistory} onClose={()=>setHistoryOpen(false)}/>}
-    <Presence show={Boolean(buildGuide&&!chassisOpen&&!careerOpen&&!failOpen&&!procOpen&&!walk)}>{buildGuide&&<div className={`guide-host sheet-${sheetSnap}${guideRail?' is-rail':''}`}>{sheetHandle}{guideRail&&<button type="button" className="guide-rail" onClick={()=>setGuideExpanded(true)} title="Show the build guide" aria-label={`Show build guide: ${buildGuide.title}`}><span>Build guide</span><b>›</b></button>}<BuildGuidePanel board={board} rt={rt} steps={buildGuide.steps} title={buildGuide.title} onBoard={(nb,m)=>update(nb,m)} onOpenCli={(dev,shell)=>{select(dev);setFocus({kind:'device',id:dev});if(shell==='host'){setLiveOpen(false);setInspTab('desktop');}else if(shell==='app'){setLiveOpen(false);setInspTab('config');}else setLiveOpen(true);}}
-      onAssist={(a,t)=>{guideAssist.current={assistedSteps:a,totalSteps:t};}}
-      onRest={(assisted,total,nb)=>{const cp=progress as CareerProgress,lv=cp.career?.current as CareerLevelId|undefined;if(!lv)return;try{const st=levelStatus(nb,rt,lv);let vf:boolean|undefined;try{vf=buildGuide?guideVerified(nb,buildGuide.steps).ok:undefined;}catch{vf=undefined;}const n=recordLevel(cp,st,{assistedSteps:assisted,totalSteps:total,verified:vf}) as Progress;setProgressRaw(n);saveProgress(n);if(st.complete)window.setTimeout(()=>{const card=completionCard(n as CareerProgress,lv);note(card.title);setLevelCard(card);},60);}catch{/* not a career build */}}} onFocus={id=>{select(id);}} onClose={()=>setGuide(null)}/></div>}</Presence>
     <Presence show={Boolean(howtoOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`}>{sheetHandle}<HowToLibrary onStart={(id,mode)=>startHowTo(id,mode)} onStartDc={mode=>startDcGuide(mode)} onClose={()=>setHowtoOpen(false)}/></div></Presence>
     <Presence show={Boolean(careerOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`}>{sheetHandle}<div className="career-head"><span className="lg-spacer"/><button onClick={()=>setCareerOpen(false)} aria-label="Close career path">×</button></div>
       {/* v33 (B26): a beginner's front door when no level has been started yet */}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fromBuildSteps,fromExercise,fromActivity,fromBringup,fromProcedure,initProgress,tickProgress,assistStep,failCheck,credit,currentStep,toBuildSteps,stepsFor,type HowTo} from '../src/learn/howto.ts';
+import {fromBuildSteps,fromExercise,fromActivity,fromBringup,fromProcedure,initProgress,tickProgress,assistStep,assistRest,careerScore,failCheck,credit,currentStep,toBuildSteps,stepsFor,phaseTitle,PHASE_TITLES,type HowTo} from '../src/learn/howto.ts';
 import {HOWTO_META,buildHowTo,howToCards,filterCards,HOWTO_VENDORS} from '../src/learn/howtos.ts';
 import {dcHowTo,expertIssues,spaceName,dewPointC} from '../src/learn/dcGuide.ts';
 import {SCENARIO_IDS,planScenario,type ScenarioId} from '../src/planner/index.ts';
@@ -83,4 +83,28 @@ test('DC expert checks: ceiling, caster load, EPO, humidity/dew point, UPS ride-
  b=setFacility(board,siteId,f=>{f.generatorStartS=400;});assert.ok(expertIssues(b,siteId).some(i=>i.id==='x-ride'));
  b=withDc(setFacility(board,siteId,f=>{f.tileRatingKg=50;}),siteId,m=>{for(const h of m.halls)h.raisedFloorMm=h.raisedFloorMm??600;});
  assert.ok(expertIssues(b,siteId).some(i=>i.id.startsWith('x-point')),'heavy racks on weak panels');
+});
+
+test('credit: "Do it for me" and its side effects, and steps the build already had, never count as done by you',()=>{
+ const mk=(id:string,ok:(b:Board)=>boolean,apply?:(b:Board)=>Board)=>({id,phase:'l2',title:id,why:'',do:{},check:(b:Board)=>({ok:ok(b),detail:''}),...(apply?{apply}:{})});
+ const has=(n:string)=>(b:Board)=>b.devices.some(d=>d.id===n),add=(...n:string[])=>(b:Board)=>({...b,devices:[...b.devices,...n.map(id=>({id}) as never)]});
+ // step a's apply also satisfies b and c (one CLI block configures several things)
+ const h:HowTo={id:'c',title:'c',scenario:'t',level:'beginner',mode:'simple',summary:'',phases:[],steps:[mk('pre',has('p')),mk('a',has('a'),add('a','b','c')),mk('b',has('b'),add('b')),mk('c',has('c'),add('c')),mk('d',has('d'),add('d')),mk('verify',has('d'))]};
+ h.steps[5].phase='verify';
+ const b0=add('p')({version:1,devices:[],racks:[],cables:[]} as never);let p=initProgress(h,b0);
+ const r=assistStep(h,p,b0,'a');p=r.progress;assert.deepEqual(credit(h,p).mine,0,'side-effect steps are the app\'s');assert.deepEqual([...p.assisted].sort(),['a','b','c']);
+ p=tickProgress(h,p,r.board);assert.equal(credit(h,p).mine,0,'a later board tick does not re-credit them');
+ const b2=add('d')(r.board);p=tickProgress(h,p,b2);assert.equal(credit(h,p).mine,2,'d by hand (and the verify it satisfies)');
+ const sc=careerScore(h,p,b2);assert.deepEqual(sc,{assistedSteps:3,totalSteps:5,mine:2,verified:true});
+ // "Do the rest" from the start: nothing is the learner's
+ const all=assistRest(h,initProgress(h,b0),b0);assert.equal(credit(h,all.progress).mine,0);assert.equal(careerScore(h,all.progress,all.board).assistedSteps,5);
+ // the guide opened before its build replaced the board: the first tick re-baselines `pre` instead of crediting the new build
+ const before=initProgress(h,{version:1,devices:[{id:'old'}],racks:[],cables:[]} as never);const after=tickProgress(h,before,add('a','b')(b0));
+ assert.equal(credit(h,after).mine,0);assert.deepEqual([...after.pre].sort(),['a','b','pre']);
+});
+
+test('phase titles: every planner, DC and how-to phase id has a human title; unknown ids are never shown raw',()=>{
+ for(const id of ['burnin','failover','acceptance','handover','survey','receiving','certify','inspect','label','save','size','spaces','structure','cooling','fire','security','network','install','bringup','cx','real-gear'])assert.ok(PHASE_TITLES[id],id);
+ assert.equal(phaseTitle('burnin'),'Burn-in');assert.equal(phaseTitle('bringup-3'),'Bring-up stage 3');assert.equal(phaseTitle('my_new-phase'),'My new phase');
+ for(const id of ['home','small-office'] as ScenarioId[])for(const ph of buildHowTo(id,'expert').phases)assert.notEqual(ph.title,ph.id,`${id}: ${ph.id}`);
 });

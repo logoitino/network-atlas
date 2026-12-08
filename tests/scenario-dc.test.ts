@@ -54,7 +54,7 @@ test('data center: FBOSS/EOS/NX-OS spine-leaf with eBGP underlay, ECMP and link-
  const r3=show(b,'lf3','show ip route',rt);assert.match(r3,/B E\s+10\.10\.1\.0\/24 \[20\/0\] via 10\.1\.1\.4, \S+\n\s+via 10\.1\.2\.4, /); /* EOS ECMP format */
  assert.match(show(b,'lf1','fboss2 show route',rt),/Network Address: 10\.10\.4\.0\/24\n\t10\.1\.1\.0 dev eth1\/1\/1\n\t10\.1\.2\.0 dev eth1\/2\/1/);
  assert.match(show(b,'lf3','show ip bgp',rt),/\*>\s+10\.10\.3\.0\/24\s+0\.0\.0\.0/);
- assert.match(show(b,'lf4','show running-config',rt),/router bgp 65104\n bgp router-id 10\.0\.1\.4\n  neighbor 10\.1\.1\.6\n    remote-as 65000/);
+ assert.match(show(b,'lf4','show running-config',rt),/router bgp 65104\n  router-id 10\.0\.1\.4\n  neighbor 10\.1\.1\.6\n    remote-as 65000/);
  // server-to-server across leaves (all pairs)
  for(let a=0;a<4;a++)for(let z=0;z<4;z++)if(a!==z)assert.ok(ping(SERVERS[a].id,`10.10.${z+1}.10`),`SRV${a+1} → SRV${z+1}`);
  assert.match(host(b,'s1',['traceroute 10.10.4.10'],rt).out,/10\.1\.\d\.0[\s\S]*10\.10\.4\.10/);

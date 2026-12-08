@@ -4,7 +4,7 @@
 import type {Board,Device} from '../board.ts';
 import type {TrackObj} from '../net/types.ts';
 import {serialDce} from '../cabling.ts';
-import {type7Decode} from './common.ts';
+import {type7Decode,flavorOf} from './common.ts';
 const mask2len=(m:string)=>String(m??'').split('.').reduce((a,x)=>a+Number(x).toString(2).replace(/0/g,'').length,0);
 
 type Any=any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -217,7 +217,7 @@ export function l2Inject(A:L2Api,d:Device,L:string[]){const n=A.extOf(d);const g
  if(n.dhcpSnooping){const s=n.dhcpSnooping;if(s.vlans?.length)glob.push(`ip dhcp snooping vlan ${A.compress(s.vlans)}`);if(s.option82===false)glob.push('no ip dhcp snooping information option');if(s.enabled)glob.push('ip dhcp snooping');}
  if(n.arpInspection){if(n.arpInspection.vlans?.length)glob.push(`ip arp inspection vlan ${A.compress(n.arpInspection.vlans)}`);if(n.arpInspection.validate?.length)glob.push(`ip arp inspection validate ${n.arpInspection.validate.join(' ')}`);}
  if(n.lacpSystemPriority)glob.push(`lacp system-priority ${n.lacpSystemPriority}`);
- if(n.stp?.mode==='mst'){const i=L.findIndex(l=>/^spanning-tree mode (pvst|rapid-pvst)/.test(l));if(i>=0)L.splice(i,1);if(!L.includes('spanning-tree mode mst'))glob.push('spanning-tree mode mst');}
+ if(n.stp?.mode==='mst'&&flavorOf(d)!=='eos'&&!L.includes('spanning-tree mode mstp')){const i=L.findIndex(l=>/^spanning-tree mode (pvst|rapid-pvst)/.test(l));if(i>=0)L.splice(i,1);if(!L.includes('spanning-tree mode mst'))glob.push('spanning-tree mode mst');}
  if(n.stpDefaults?.portfast)glob.push('spanning-tree portfast default');if(n.stpDefaults?.bpduguard)glob.push('spanning-tree portfast bpduguard default');if(n.stpDefaults?.loopguard)glob.push('spanning-tree loopguard default');
  if(n.mst&&(n.mst.name||n.mst.revision||Object.keys(n.mst.instances??{}).length)){glob.push('!','spanning-tree mst configuration',...(n.mst.name?[` name ${n.mst.name}`]:[]),...(n.mst.revision?[` revision ${n.mst.revision}`]:[]),...Object.entries(n.mst.instances).map(([k,v]:[string,Any])=>` instance ${k} vlan ${A.compress(v)}`),'!');}
  for(const [k,p] of Object.entries(n.mst?.priority??{}))glob.push(`spanning-tree mst ${k} priority ${p}`);

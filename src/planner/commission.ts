@@ -106,11 +106,27 @@ export function commissioningSteps(target:Board,probes:Probe[],cabIn?:ReturnType
  const far=(c:{a:{device:string;port:string};b:{device:string;port:string}},from:string):Device|undefined=>{let cur=c,me=from;for(let i=0;i<6;i++){const oid=cur.a.device===me?cur.b.device:cur.a.device,op=cur.a.device===me?cur.b.port:cur.a.port,o=at(target,oid);if(!o||o.kind!=='patch')return o;
    const n=Number(op.slice(2)),pp=`Fo${n%2?n+1:n-1}`,nx=target.cables.find(x=>(x.a.device===oid&&x.a.port===pp)||(x.b.device===oid&&x.b.port===pp));if(!nx)return undefined;cur=nx;me=oid;}return undefined;};
  const l3=(o?:Device)=>Boolean(o&&(o.net?.ipRouting||o.kind==='router'||o.kind==='firewall'));
- const upl=net.filter(d=>d.kind==='switch'&&/ACC|leaf/i.test(d.name)).map(d=>({d,ups:target.cables.filter(c=>c.a.device===d.id||c.b.device===d.id).filter(c=>l3(far(c,d.id)))})).find(x=>x.ups.length>=2);
- if(upl){const c=upl.ups[0],port=c.a.device===upl.d.id?c.a.port:c.b.port;
-  late.push({phase:'failover',device:upl.d.id,title:`Failover: shut one uplink on ${upl.d.name}`,why:'Dual uplinks protect against a cable, optic or line-card failure; shutting one proves the redundant path (STP, LACP or ECMP) takes over.',
-   ui:[`${upl.d.name}: interface ${portDisplayName(upl.d,port,'cli')} → shutdown; ping across the network; then no shutdown`],verify:'All pings still succeed with the uplink down',apply:noop,
-   check:b=>{const t={...b,devices:b.devices.map(d=>d.id===upl.d.id?{...d,disabled:[...new Set([...(d.disabled??[]),port])]}:d)};return res(probeFailures(t,reach),`${reach.length} reach tests pass with ${upl.d.name} ${port} down.`);}});}
+ // v38: test an uplink that has a redundant twin (second uplink to other layer-3 gear, an LACP member, an ECMP pair, an HA
+ // partner) — proven on the configured design before the step is offered; a design with one uplink per leaf gets a
+ // "what would happen" teaching step instead of a check that cannot pass by design.
+ const netPeer=(o?:Device)=>Boolean(o&&['switch','router','firewall'].includes(o.kind)&&l3(o));
+ const cands=net.filter(d=>d.kind==='switch'&&/ACC|leaf/i.test(d.name)).map(d=>({d,ups:target.cables.filter(c=>c.a.device===d.id||c.b.device===d.id).filter(c=>netPeer(far(c,d.id)))}));
+ const portOf=(d:Device,c:{a:{device:string;port:string};b:{device:string;port:string}})=>c.a.device===d.id?c.a.port:c.b.port;
+ let pick:{d:Device;port:string}|undefined,tries=0;
+ // a twin = another uplink to a peer of the same role (both spines, both firewalls, both cores) or an LACP member of the same bundle
+ const stem=(o?:Device)=>o?`${o.kind}:${o.name.replace(/[-_ ]?\d+[a-z]?$/i,'')}`:'';
+ const twinOf=(x:{d:Device;ups:typeof target.cables},c:typeof target.cables[number])=>{const p=far(c,x.d.id),cg=x.d.net?.ifaces?.[portOf(x.d,c)]?.channelGroup;
+  return x.ups.some(o=>o!==c&&((far(o,x.d.id)?.id!==p?.id&&stem(far(o,x.d.id))===stem(p))||(cg!==undefined&&x.d.net?.ifaces?.[portOf(x.d,o)]?.channelGroup===cg)));};
+ outer:for(const x of cands.filter(x=>x.ups.length>=2))for(const c of x.ups.filter(c=>twinOf(x,c))){if(++tries>8)break outer;const port=portOf(x.d,c);
+  const t={...target,devices:target.devices.map(d=>d.id===x.d.id?{...d,disabled:[...new Set([...(d.disabled??[]),port])]}:d)};
+  let fails:unknown[]=[];try{fails=probeFailures(t,reach) as unknown[];}catch{fails=['x'];}if(!fails.length){pick={d:x.d,port};break outer;}}
+ if(pick){const {d:ud,port}=pick;
+  late.push({phase:'failover',device:ud.id,title:`Failover: shut one uplink on ${ud.name}`,why:'Dual uplinks protect against a cable, optic or line-card failure; shutting one proves the redundant path (STP, LACP or ECMP) takes over.',
+   ui:[`${ud.name}: interface ${portDisplayName(ud,port,'cli')} → shutdown; ping across the network; then no shutdown`],verify:'All pings still succeed with the uplink down',apply:noop,
+   check:b=>{const t={...b,devices:b.devices.map(d=>d.id===ud.id?{...d,disabled:[...new Set([...(d.disabled??[]),port])]}:d)};return res(probeFailures(t,reach),`${reach.length} reach tests pass with ${ud.name} ${portDisplayName(ud,port)} down.`);}});}
+ else{const single=cands.find(x=>x.ups.length===1)??cands.find(x=>x.ups.length>=1);if(single){const c=single.ups[0],port=portOf(single.d,c),peer=far(c,single.d.id);
+  late.push({phase:'failover',device:single.d.id,title:`What if ${single.d.name}'s uplink fails?`,why:`This design gives ${single.d.name} a single path to ${peer?.name??'the next layer'} (${portDisplayName(single.d,port)}): losing it cuts every device behind it off until the link is repaired. Real designs that cannot accept that outage add a second uplink (LACP or ECMP) to a different upstream device.`,
+   ui:[`Expected outage: devices behind ${single.d.name} lose connectivity while ${portDisplayName(single.d,port)} is down`,'Decide: accept the risk (document it) or add a second uplink'],verify:`Expected: devices behind ${single.d.name} stop answering pings until ${portDisplayName(single.d,port)} is back up`,apply:noop});}}
  const cores=net.filter(d=>/^(CORE|spine)-?\d/i.test(d.name)&&(d.net?.ipRouting||d.net?.bgp)).sort((a,z)=>a.name.localeCompare(z.name,'en',{numeric:true}));
  if(cores.length>=2){const c=cores[0];
   // probes to the core's own addresses, or from/to hosts single-homed to it, cannot survive its reload

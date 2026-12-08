@@ -27,6 +27,6 @@ export function buildGuideHowTo(title:string,steps:BuildStep[],rt:()=>NetRuntime
   if(!g.apply&&s.cli?.length&&s.device&&!isVerifyStep(s))return {...g,apply:(b:Board)=>{try{return typeGuideStep(b,s,i,rt(),sessions).board;}catch{return b;}}};
   return g;});
  const seen:string[]=[];for(const s of steps)if(!s.extra&&!seen.includes(s.phase))seen.push(s.phase);
- return {id:'build:'+title,title,scenario:'build',level:'beginner',mode:'expert',summary:'',
+ return {id:'build:'+title,title,scenario:'build',level:'beginner',mode:'simple',summary:'',
   phases:seen.map(id=>({id,title:(()=>{try{return phaseLabel(id as BuildStep['phase']);}catch{return id;}})()})),steps:gs};
 }
