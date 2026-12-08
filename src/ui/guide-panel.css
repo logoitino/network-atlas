@@ -61,3 +61,11 @@
 .hl-mark{position:fixed;z-index:71;pointer-events:none;max-width:280px;padding:5px 11px;background:#0e2a22;color:#fff;border-radius:8px;font:600 12px system-ui,sans-serif;box-shadow:0 6px 18px rgba(15,23,42,.25)}
 @media (prefers-reduced-motion:reduce){.g2-ring-fill{transition:none}.hl-ring{animation:none}}
 .g2-title strong{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.25}
+.g2-phases{max-height:42%;overflow:auto;flex:0 0 auto}
+.g2-body{overflow:hidden}.g2-card{overflow:auto;flex:1;min-height:0}
+@media (min-width:861px){
+ /* overlays anchored to the right of the canvas step left of a docked guide */
+ .scene.full-canvas:has(> .guide2.g2-dock:not(.g2-collapsed)) > :not(.guide2):not(.map-stage):not(.ws-tray):not(.ws-rail):not(.ws-panel){margin-right:min(360px,46%)}
+ .scene.full-canvas:has(> .guide2.g2-dock:not(.g2-collapsed)) .map-stage > :is(.teach-toast,.live-guide,.dc-side-seg,.level-complete-host){margin-right:min(360px,46%)}
+ .lab-stage:has(.guide2.g2-dock:not(.g2-collapsed)) .dock-stepper{display:none}
+}

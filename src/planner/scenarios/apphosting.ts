@@ -58,21 +58,24 @@ export function planAppHosting(req:PlanRequest):Draft{
   net.svis={'110':svi(110,DMZ,'DMZ gateway'),'120':svi(120,APP,'app gateway'),'130':svi(130,DB,'database gateway'),'140':svi(140,SVC,'services gateway'),'199':svi(199,MGMT,'management gateway')};
   return id;});
  // MLAG peer link between the leaves, and each leaf to each firewall
- const peer=routed(k,leaves[0],leaves[1],['qsfp28-dac','os2-lc-lc'],{conA:['QSFP28'],conZ:['QSFP28']});
+ // the peer link is a trunk carrying every tier VLAN: that is what makes the pair one layer-2 fabric, so a server
+ // on either leaf shares its subnet with the VRRP gateway
+ const peerL=k.link(leaves[0],leaves[1],['qsfp28-dac','os2-lc-lc'],{conA:['QSFP28'],conZ:['QSFP28']});
+ const VLANS=[110,120,130,140,199];k.trunk(leaves[0],peerL.pa,VLANS);k.trunk(leaves[1],peerL.pz,VLANS);
  for(const [i,fw] of fws.entries()){
   const l=routed(k,fw,leaves[i],['om4-lc-lc','os2-lc-lc'],{conA:['SFP+','SFP28'],conZ:['SFP28','SFP+']});
   Object.assign(k.iface(fw,l.pa),{nat:'inside'});
   addRoute(k,leaves[i],'0.0.0.0','0.0.0.0',l.aIp);
   for(const sn of [DMZ,APP,DB,SVC,MGMT])addRoute(k,fw,sn.network,sn.mask,l.zIp);
  }
- // the leaves share every tier subnet, so each leaf also needs a path to the other's firewall
- addRoute(k,leaves[0],'0.0.0.0','0.0.0.0',peer.zIp,{ad:20});
- addRoute(k,leaves[1],'0.0.0.0','0.0.0.0',peer.aIp,{ad:20});
+
 
  const host=(name:string,m:M,vlan:number,sn:ReturnType<typeof subnet>,hostNo:number,rack:string,x:number,y:number,net:Record<string,unknown>={})=>{
   const id=k.add(m.kind,name,x,y,{...mk(m),rack,vlan,net:{host:{mode:'static',ip:sn.host(hostNo),mask:sn.mask,gateway:sn.gw,dns:SVC.host(10)},...net}});
-  // dual-homed: one link to each leaf, both in the tier's VLAN
-  for(const lf of leaves){const l=k.link(id,lf,['sfp28-dac','om4-lc-lc','cat6-ethernet'],{conA:['SFP28','RJ45'],conZ:['SFP28','SFP+','RJ45']});k.access(lf,l.pz,vlan);}
+  // one 25G link per server, alternating leaves (a real build bonds two links; a lab host has one address, so a
+  // second unaddressed NIC would silently swallow ARP)
+  const lf=leaves[hostNo%leaves.length];
+  const l=k.link(id,lf,['sfp28-dac','om4-lc-lc','cat6-ethernet'],{conA:['SFP28','RJ45'],conZ:['SFP28','SFP+','RJ45']});k.access(lf,l.pz,vlan);
   return id;};
 
  const web=[1,2].map(n=>host(`WEB-${n}`,SRV,110,DMZ,9+n,rack2,900+n*120,480,{services:{http:{enabled:true,https:true}}}));
@@ -117,8 +120,8 @@ export function planAppHosting(req:PlanRequest):Draft{
  k.item('Management switch','switch',mk(OOB),1,'Out-of-band: console server, iDRAC and switch management ports.');
  k.item('Console server','server',mk(CON),1,'Serial console to every device, for when the network is the problem.');
  k.run('Edge firewalls','Server leaves',  'om4-lc-lc','10G fibre, routed: the firewalls route each tier subnet to the leaves and the leaves default back.');
- k.run('Servers','Server leaves','sfp28-dac','25G direct-attach copper to both leaves — short in-rack runs, no optics needed.');
- k.run('Leaf-1','Leaf-2','qsfp28-dac','100G MLAG peer link: the pair behaves as one switch for the dual-homed servers.');
+ k.run('Servers','Server leaves','sfp28-dac','25G direct-attach copper to the rack leaf — short in-rack runs, no optics needed (a production build bonds one link to each leaf).');
+ k.run('LEAF-1','LEAF-2','qsfp28-dac','100G peer link, trunked for every tier VLAN: the pair behaves as one switch, so a server keeps its gateway whichever leaf it lands on.');
 
  dr.title='App hosting: web, app and database tiers';
  dr.summary=`A published web service behind a firewall pair. ${PUBLIC[0]} and ${PUBLIC[1]} are destination-NATed to the two web servers in the DMZ, and one DNS name answers with both; the app tier is reachable only from the DMZ and the database only from the app tier. DNS, NTP, syslog, a bastion and an out-of-band console sit beside them.`;

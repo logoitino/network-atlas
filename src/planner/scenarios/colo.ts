@@ -82,7 +82,8 @@ export function planColoMmr(req:PlanRequest):Draft{
  const peer=routed(k,leaves[0],leaves[1],['qsfp28-dac','os2-lc-lc'],{conA:['QSFP28'],conZ:['QSFP28']});void peer;
  const servers=[1,2].map(n=>{
   const id=k.add('server',`CAGE-SRV-${n}`,1150+n*200,700,{...mk(SRVM),rack:cage,vlan:10,net:{host:{mode:'static',ip:SRV.host(10+n),mask:SRV.mask,gateway:SRV.gw},services:{http:{enabled:true,https:true}}}});
-  for(const lf of leaves){const l=k.link(id,lf,['sfp28-dac','om4-lc-lc'],{conA:['SFP28'],conZ:['SFP28','SFP+']});k.access(lf,l.pz,10);}
+  // one 25G link per server, alternating leaves: a second NIC would need a bond, and this lab gives a host one address
+  const lf=leaves[(n-1)%leaves.length];const l=k.link(id,lf,['sfp28-dac','om4-lc-lc'],{conA:['SFP28'],conZ:['SFP28','SFP+']});k.access(lf,l.pz,10);
   return id;});
 
  for(const rk of k.b.racks)k.powerRack(rk.id);

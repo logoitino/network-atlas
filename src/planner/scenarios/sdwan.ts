@@ -11,11 +11,13 @@ import type {CableType} from '../../board.ts';
 import type {IpsecTunnel} from '../../net/types.ts';
 import type {PlanRequest} from '../types.ts';
 import {Kit} from '../kit.ts';
-import {draft,mk,routed,addRoute,natAcl,vtiPair,circuit,subnet,resetP2p,M24,type Draft,type M} from './common.ts';
+import {draft,mk,routed,addRoute,natAcl,vtiPair,circuit,subnet,resetP2p,type Draft,type M} from './common.ts';
 
 const HQ=subnet('10.40.0.0',24),HQ_SRV=subnet('10.40.10.0',24);
 const BR=[subnet('10.41.0.0',24),subnet('10.42.0.0',24)];
-const TUN_A=subnet('172.16.1.0',24),TUN_B=subnet('172.16.2.0',24);
+// one /30 per overlay per branch: two tunnels sharing a subnet would make the hub send a branch's reply into the
+// other branch's tunnel
+const tunA=(i:number)=>subnet(`172.16.1.${i*4}`,30),tunB=(i:number)=>subnet(`172.16.2.${i*4}`,30);
 const PSK='Str0ng!Lab-SDWAN';
 
 export function planSdwanBranch(req:PlanRequest):Draft{
@@ -90,20 +92,21 @@ export function planSdwanBranch(req:PlanRequest):Draft{
   const pc=k.add('workstation',b.pc,b.x,520,{...mk(PC),vlan:1,net:{host:{mode:'static',ip:sn.host(10),mask:sn.mask,gateway:sn.gw,dns:HQ_SRV.host(10)}}});
   const pl=k.link(pc,sw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(sw,pl.pz,1);
   // two overlays to the hub: Tunnel1 over ISP-A, Tunnel2 over ISP-B
-  const [spokeA,hubA]=vtiPair({name:'Tunnel1',aPublic:a.edgeIp,zPublic:wanA.edgeIp,aTunnel:TUN_A.host(10+i),zTunnel:TUN_A.host(1),psk:PSK,mask:M24});
-  const [spokeB,hubB]=vtiPair({name:'Tunnel2',aPublic:bC.edgeIp,zPublic:wanB.edgeIp,aTunnel:TUN_B.host(10+i),zTunnel:TUN_B.host(1),psk:PSK,mask:M24});
+  const ta=tunA(i),tb=tunB(i);
+  const [spokeA,hubA]=vtiPair({name:'Tunnel1',aPublic:a.edgeIp,zPublic:wanA.edgeIp,aTunnel:ta.gw2,zTunnel:ta.gw,psk:PSK});
+  const [spokeB,hubB]=vtiPair({name:'Tunnel2',aPublic:bC.edgeIp,zPublic:wanB.edgeIp,aTunnel:tb.gw2,zTunnel:tb.gw,psk:PSK});
   n.vpn={ipsec:[spokeA,spokeB]};
-  tunnels[hqFw].push({...hubA,name:`Tunnel1${i+1}`,tunnelIp:{ip:TUN_A.host(1),mask:M24}},{...hubB,name:`Tunnel2${i+1}`,tunnelIp:{ip:TUN_B.host(1),mask:M24}});
+  tunnels[hqFw].push({...hubA,name:`Tunnel1${i+1}`},{...hubB,name:`Tunnel2${i+1}`});
   // HQ over the primary overlay, failing to the second: IP SLA watches the hub loopback through Tunnel1
   // the probe follows its own untracked route down Tunnel1 — tracking the route you are testing would latch it down
-  addRoute(k,edge,'10.255.0.1','255.255.255.255',TUN_A.host(1),{iface:'Tunnel1'});
+  addRoute(k,edge,'10.255.0.1','255.255.255.255',ta.gw,{iface:'Tunnel1'});
   n.ipSla={'1':{type:'icmp-echo',target:'10.255.0.1',frequencyS:5,scheduled:true}};
   n.track={'1':{type:'ip-sla',sla:1,what:'reachability'}};
-  addRoute(k,edge,'10.40.0.0','255.255.0.0',TUN_A.host(1),{iface:'Tunnel1',track:1});
-  addRoute(k,edge,'10.40.0.0','255.255.0.0',TUN_B.host(1),{iface:'Tunnel2',ad:10});
+  addRoute(k,edge,'10.40.0.0','255.255.0.0',ta.gw,{iface:'Tunnel1',track:1});
+  addRoute(k,edge,'10.40.0.0','255.255.0.0',tb.gw,{iface:'Tunnel2',ad:10});
   // the hub routes the branch back over the same two overlays
-  addRoute(k,hqFw,sn.network,sn.mask,TUN_A.host(10+i),{iface:`Tunnel1${i+1}`});
-  addRoute(k,hqFw,sn.network,sn.mask,TUN_B.host(10+i),{iface:`Tunnel2${i+1}`,ad:10});
+  addRoute(k,hqFw,sn.network,sn.mask,ta.gw2,{iface:`Tunnel1${i+1}`});
+  addRoute(k,hqFw,sn.network,sn.mask,tb.gw2,{iface:`Tunnel2${i+1}`,ad:10});
   dr.probes.push(
    {label:`${b.pc} reaches the HQ application server over the primary overlay`,from:pc,to:{dev:srv[0]},expect:'reach'},
    {label:`${b.pc} reaches the internet through its own circuit (local breakout)`,from:pc,to:'8.8.8.8',expect:'reach'});
@@ -127,7 +130,7 @@ export function planSdwanBranch(req:PlanRequest):Draft{
  k.opticItems();
 
  dr.title='Branch with dual ISPs (SD-WAN pattern)';
- dr.summary=`A hub and two branches. Each branch has two internet circuits and two IPsec overlays to HQ (${TUN_A.cidr} over ISP-A, ${TUN_B.cidr} over ISP-B). IP SLA watches the hub through the primary overlay; when it stops answering, the tracked route is withdrawn and traffic moves to the second overlay with no one touching anything. Internet traffic breaks out locally at each branch.`;
+ dr.summary=`A hub and two branches. Each branch has two internet circuits and two IPsec overlays to HQ (a /30 per overlay: 172.16.1.x over ISP-A, 172.16.2.x over ISP-B). IP SLA watches the hub through the primary overlay; when it stops answering, the tracked route is withdrawn and traffic moves to the second overlay with no one touching anything. Internet traffic breaks out locally at each branch.`;
  dr.topology='HQ firewall (2 circuits) + core + servers; two branches, each with 2 circuits and 2 IPsec VTIs to HQ';
  dr.vlans=[{id:10,name:'HQ-USERS',subnet:HQ.cidr,gateway:HQ.gw,purpose:'HQ staff'},{id:20,name:'HQ-SERVERS',subnet:HQ_SRV.cidr,gateway:HQ_SRV.gw,purpose:'Applications and DNS the branches use'}];
  dr.rationale.push(

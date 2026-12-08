@@ -79,10 +79,12 @@ export function ringElement(el:Element,label:string,ms=6000){
     something was highlighted. */
 export async function showTarget(t:GuideTarget,h:HighlightHosts):Promise<boolean>{
  const label=navigateTo(t,h);
+ // map targets: let the camera glide (zoom-to-device ≈ 320 ms) finish before measuring
+ if(t.kind==='device'||t.kind==='port'||t.kind==='optic'||t.kind==='cable')await new Promise(r=>setTimeout(r,520));
  for(let i=0;i<24;i++){await new Promise(r=>setTimeout(r,i<4?60:120));const el=targetElement(t);if(!el)continue;
   const av=h.avoid?.(),r=el.getBoundingClientRect();
   // the target sits under the guide panel: pan the map so it lands in the free area beside the panel
-  if(av&&h.panBy&&r.right>av.left&&r.left<av.right&&r.bottom>av.top&&r.top<av.bottom&&el.closest('svg.builder-diagram')){const free=av.left>innerWidth/2?av.left/2:(av.right+innerWidth)/2;h.panBy(free-(r.left+r.width/2),0);await new Promise(res=>setTimeout(res,360));}
+  if(av&&h.panBy&&r.right>av.left&&r.left<av.right&&r.bottom>av.top&&r.top<av.bottom&&el.closest('svg.builder-diagram')){const free=av.left>innerWidth/2?av.left/2:(av.right+innerWidth)/2;const dx=r.width<av.left-16?free-(r.left+r.width/2):(av.left-16)-r.right;h.panBy(dx,0);await new Promise(res=>setTimeout(res,520));}
   ringElement(el,label);return true;}
  return false;
 }
