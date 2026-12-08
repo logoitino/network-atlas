@@ -10,7 +10,7 @@ import type {LearnerLevel} from './levels.ts';
 export type WhyTopic=
  |'cable-category'|'fiber-type'|'optic-reach'|'patch-panel'|'labels'|'ab-power'|'cable-management'|'airflow'|'grounding'|'console'|'poe'|'rack-placement'
  |'vlan'|'trunk'|'native-vlan'|'stp'|'portfast'|'hsrp'|'etherchannel'|'nat'|'acl'|'dhcp'|'dhcp-relay'|'dns'|'ssh'|'svi'|'router-on-a-stick'
- |'firmware'|'verify'|'static-route'|'default-route'|'floating-static'|'rip'|'ospf'|'eigrp'|'bgp'|'ecmp'|'vxlan'|'ssid'|'guest-isolation'|'qos'|'ipsec'|'sdwan'|'save-config'|'ip-address'|'gateway';
+ |'network'|'switch'|'router'|'firmware'|'verify'|'static-route'|'default-route'|'floating-static'|'rip'|'ospf'|'eigrp'|'bgp'|'ecmp'|'vxlan'|'ssid'|'guest-isolation'|'qos'|'ipsec'|'sdwan'|'save-config'|'ip-address'|'gateway';
 type Depth={why:string;whatIf:string};
 export type WhyEntry={topic:WhyTopic;title:string;kind:'physical'|'network';beginner:Depth;intermediate:Depth;expert:Depth;/** glossary term / exercise to open for more */more?:string};
 const W=(topic:WhyTopic,title:string,kind:WhyEntry['kind'],b:[string,string],i:[string,string],e:[string,string],more?:string):WhyEntry=>({topic,title,kind,beginner:{why:b[0],whatIf:b[1]},intermediate:{why:i[0],whatIf:i[1]},expert:{why:e[0],whatIf:e[1]},...(more?{more}:{})});
@@ -66,6 +66,18 @@ export const WHY:WhyEntry[]=[
   ['Servers and UPS at the bottom, network at the top near the cable trays, panel next to its switch with a manager between.','Bad placement means long, crossing cords and a rack that blocks airflow.'],
   ['Elevation drives cord lengths, weight distribution and airflow zoning; reserve U for growth and keep the network row aligned to tray drops.','Re-racking later needs a maintenance window.'],'rack-mount'),
  // ---------------------------------------------------------------- network
+ W('network','Why connect devices into a network','network',
+  ['Connected devices can share files, printers and the internet instead of each working alone.','Every computer is an island: you carry files on a USB stick and each needs its own printer and internet line.'],
+  ['A network is shared infrastructure: one internet connection, one file server, one printer — reached by every device through switches and routers.','Duplicated resources and no central management, backup or security.'],
+  ['Design starts from what must talk to what (flows), then failure domains, addressing and policy; the topology follows the requirements.','Ad-hoc growth produces flat, fragile networks that are hard to secure and troubleshoot.']),
+ W('switch','Why a switch','network',
+  ['A switch lets many devices plug into one place and talk to each other.','Without one, you could only connect two computers with a single cable.'],
+  ['A switch learns which device (MAC address) is on which port and forwards frames only there, so devices don\'t hear each other\'s traffic.','A hub (or no switch) shares the bandwidth and floods everything everywhere.'],
+  ['Switching is layer 2: MAC learning, VLAN separation, STP loop prevention and line-rate forwarding in hardware.','Without VLANs and STP a switched network becomes one large, fragile broadcast domain.']),
+ W('router','Why a router','network',
+  ['A router connects different networks — like your home to the internet.','Your network could talk to itself but never reach the internet or another office.'],
+  ['Routers forward packets between subnets using a routing table; each network has its own address range and the router is the gateway.','Without routing, every device must sit in one subnet — no separation and no internet.'],
+  ['Layer-3 boundaries contain broadcasts and failures, enable policy (ACLs/NAT) and scale with summarisation and dynamic routing.','A single flat layer-2 network does not scale past a few hundred hosts.']),
  W('ip-address','Why every device needs an IP address','network',
   ['An IP address is like a street address: it lets other devices send data to this one.','Without it, the device is on the cable but nobody can reach it.'],
   ['Address + subnet mask decide which devices are local (same network) and which need the router.','Wrong mask = devices that think they\'re local but aren\'t, and pings that half work.'],
@@ -229,9 +241,9 @@ const RULES:[RegExp,WhyTopic][]=[
 export function topicsIn(text:string):WhyTopic[]{const out:WhyTopic[]=[];for(const [re,t] of RULES)if(re.test(text)&&!out.includes(t))out.push(t);return out;}
 const PHASE_TOPICS:Record<string,WhyTopic[]>={firmware:['firmware'],verify:['verify'],acceptance:['verify'],failover:['verify'],burnin:['verify'],survey:['rack-placement'],receiving:['rack-placement'],handover:['labels'],base:['ssh'],l3:['static-route'],services:['dhcp'],rack:['rack-placement'],power:['ab-power'],cable:['cable-category'],label:['labels'],inspect:['fiber-type'],certify:['cable-category'],console:['console'],save:['save-config'],l2:['vlan'],endpoints:['ip-address']};
 /** Why chips for a guide step: the most specific topics from its title and lines (max `n`), then its phase's default. */
-export function whyForStep(step:{title:string;phase?:string;why?:string;cli?:string[];ui?:string[];do?:{cli?:{lines:string[]};ui?:string[];physical?:string[]}},level:LearnerLevel='beginner',n=2){
+export function whyForStep(step:{topics?:WhyTopic[];title:string;phase?:string;why?:string;cli?:string[];ui?:string[];do?:{cli?:{lines:string[]};ui?:string[];physical?:string[]}},level:LearnerLevel='beginner',n=2){
  const text=[step.title,...(step.cli??[]),...(step.ui??[]),...(step.do?.cli?.lines??[]),...(step.do?.ui??[]),...(step.do?.physical??[])].join('\n');
- const t=topicsIn(text);for(const p of PHASE_TOPICS[step.phase??'']??[])if(!t.includes(p))t.push(p);
+ const t=[...(step.topics??[])];for(const x of topicsIn(text))if(!t.includes(x))t.push(x);for(const p of PHASE_TOPICS[step.phase??'']??[])if(!t.includes(p))t.push(p);
  return t.slice(0,n).map(x=>whyFor(x,level)!).filter(Boolean);
 }
 /** Why chips for a port (port card): trunk / access VLAN / EtherChannel member / routed / optic / PoE / console. */

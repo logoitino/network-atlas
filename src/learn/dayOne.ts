@@ -7,6 +7,7 @@ import type {Board,Device} from '../board.ts';
 import {dev,host,wire,board} from '../exercises/kit.ts';
 import {reach,linkProblem,cableOn} from '../exercises/kit.ts';
 import type {GuideStep,HowTo,GuideTarget} from './howto.ts';
+import type {WhyTopic} from './why.ts';
 import type {CareerProgress} from './career.ts';
 import {typeAt} from './protocolLab.ts';
 import {runHostCommand} from '../hostShell.ts';
@@ -24,8 +25,9 @@ const addDev=(b:Board,d:Device)=>b.devices.some(x=>x.id===d.id)?b:{...b,devices:
 const plug=(b:Board,a:Device|undefined,z:Device|undefined)=>{if(!a||!z||linkUp(b,a,z))return b;return {...b,cables:[...b.cables,wire(`c-${a.id}-${z.id}`,a.id,freePort(b,a),z.id,freePort(b,z),'cat6-ethernet')]};};
 const setIp=(b:Board,d:Device|undefined,ip:string,gateway?:string)=>d?{...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),host:{mode:'static' as const,ip,mask:'255.255.255.0',...(gateway?{gateway}:{})}}}:x)}:b;
 const ok=(v:boolean,yes:string,no:string)=>({ok:v,detail:v?yes:no});
+const TOPICS:Record<string,WhyTopic[]>={'network:0':['network'],'network:1':['network'],'cable:0':['cable-category'],'ip:0':['ip-address'],'ip:1':['ip-address'],'ping:0':['verify'],'switch:0':['switch'],'switch:1':['switch','cable-category'],'switch:2':['verify'],'grow:0':['switch','ip-address'],'grow:1':['verify'],'router:0':['router'],'router:1':['router','ip-address'],'router:2':['gateway'],'routing:0':['router','gateway'],'routing:1':['router','verify'],'dhcp:0':['dhcp'],'dhcp:1':['dhcp'],'save:0':['save-config']};
 const S=(lesson:string,i:number,title:string,why:string,ui:string[],check:(b:Board)=>{ok:boolean;detail:string},apply:(b:Board)=>Board,target?:GuideTarget|((b:Board)=>GuideTarget|undefined),o:Partial<GuideStep>={}):GuideStep=>
- ({id:`day1:${lesson}:${i}`,phase:lesson,title,why,do:{ui},check,apply,source:'howto',...(target?{target}:{}),...o});
+ ({id:`day1:${lesson}:${i}`,phase:lesson,title,why,do:{ui},check,apply,source:'howto',...(TOPICS[`${lesson}:${i}`]?{topics:TOPICS[`${lesson}:${i}`]}:{}),...(target?{target}:{}),...o});
 const tray=(cat:string):GuideTarget=>({kind:'menu',path:['Device tray',cat]});
 const pcAt=(b:Board,i:number)=>pcs(b)[i];
 const routerOf=(b:Board)=>kind(b,'router')[0],switchOf=(b:Board)=>kind(b,'switch')[0];

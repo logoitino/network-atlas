@@ -52,3 +52,8 @@ test('day one: ten lessons from "what is a network" to routing, each starts unfi
  let p={exercises:{}} as Parameters<typeof nextOnLadder>[0];assert.equal(nextOnLadder(p)!.item.id,'dayone:network');
  for(const l of DAY_ONE)p=markLearn(p,'dayOne',l.id);const n=nextOnLadder(p)!;assert.equal(n.stage.id,'home');assert.match(n.reason,/Start Home/);assert.equal(ladderDone(p).size,10);
 });
+
+test('day one: every step shows Why? chips at beginner depth, from the very first lesson',()=>{
+ for(const l of DAY_ONE)for(const s of dayOneHowTo(l.id).steps){const w=stepWhy(s,'beginner');assert.ok(w.length>0,`${l.id}: ${s.title}`);assert.ok(w[0].why.length>20);}
+ assert.equal(stepWhy(dayOneHowTo('network').steps[0],'beginner')[0].topic,'network');
+});

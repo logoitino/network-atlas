@@ -41,6 +41,7 @@ export type GuideStep={id:string;phase:string;title:string;why:string;
  /** Optional pro-install extra (collapsed group). */extra?:boolean;
  /** Plug-and-play gear: the only action is to confirm it is plugged in. */plugIn?:boolean;
  /** Run the check only when asked (Check, "Do it for me", "Do the rest") — verify pings are too costly for every board change. */onDemand?:boolean;
+ /** v40: Why topics this step teaches (shown as Why? chips before topics found in its text). */topics?:import('./why.ts').WhyTopic[];
  /** Expected outcome shown under the step ("Replies from 8.8.8.8"). */expect?:string;
  /** Shown only in expert mode. */expertOnly?:boolean;
  glosses?:GlossEntry[];
@@ -180,4 +181,4 @@ export function careerScore(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board):{assi
 }
 
 /** v40 Why layer for a guide step: up to `n` "Why / What if you didn't" cards at the learner's depth. */
-export const stepWhy=(s:GuideStep,level:LearnerLevel='beginner',n=2)=>whyForStep({title:s.title,phase:s.phase,do:s.do},level,n);
+export const stepWhy=(s:GuideStep,level:LearnerLevel='beginner',n=2)=>whyForStep({...(s.topics?{topics:s.topics}:{}),title:s.title,phase:s.phase,do:s.do},level,n);
