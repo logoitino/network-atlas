@@ -315,6 +315,16 @@ export function placeOutline(g:T.Object3D,box?:T.Box3):boolean{
 export const GHOST_OPACITY=.25;
 /** bench scene units per metre (a 19-inch, 482.6 mm face is drawn ≈ 1.33 units wide) */
 const BENCH_UPM=2.75;
+/** v43: the LED under the pointer in 3D → the canvas carries data-led / data-led-look / data-led-device (same contract as the
+    2D faceplate attributes) and an `atlas-led` window event fires on change, so the Explain layer can say "This light means…". */
+export function markLed(el:HTMLElement,hits:T.Intersection[],e:MouseEvent|PointerEvent){
+ const h=hits[0]?.object;let id='',look='',dev='';
+ if(h){const u=h.userData??{};if(u.statusLed){id=`led:${u.statusLed}`;look=String(u.ledLook??'');}else if(u.portLed){id=`port:${(u.portLed as {slot:string}).slot}`;look=String(u.ledLook??'');}
+  if(id){let c:T.Object3D|null=h;while(c&&!c.userData?.deviceId)c=c.parent;dev=c?String(c.userData.deviceId):'';}}
+ if((el.dataset.led??'')===id&&(el.dataset.ledDevice??'')===dev)return;
+ if(id){el.dataset.led=id;el.dataset.ledDevice=dev;el.dataset.ledLook=look;}else{delete el.dataset.led;delete el.dataset.ledDevice;delete el.dataset.ledLook;}
+ window.dispatchEvent(new CustomEvent('atlas-led',{detail:id?{led:id,device:dev,look,x:e.clientX,y:e.clientY}:null}));
+}
 /** v42: breakout fan-out — re-shape a leg's curve so it leaves the head socket along the shared trunk to the split point. */
 const SPLIT_BOOT_GEO=new T.CylinderGeometry(1,1.15,1,14,1),SPLIT_BOOT_MAT=new T.MeshStandardMaterial({color:0x22272c,roughness:.55,metalness:.08});
 function fanOut(c:T.Curve<T.Vector3>,headIsA:boolean,len:number):{curve:T.Curve<T.Vector3>;head:T.Vector3;split:T.Vector3;dir:T.Vector3}|undefined{
@@ -749,6 +759,7 @@ export function RackScene({
    ray.setFromCamera(new T.Vector2(((e.clientX-rect.left)/rect.width)*2-1,1-((e.clientY-rect.top)/rect.height)*2),cam);
    const hits=pickIndexed(ray,pickables);
    const port=cbRef.current.onPort?portFromHits(hits):null,component=gp.current.onComponent?hits.find(h=>h.object.userData?.component)?.object.userData.component as string|undefined:undefined;
+   markLed(renderer.domElement,hits,e);
    for(const hit of hits){
     let cur:T.Object3D|null=hit.object;
     while(cur){if(cur.userData?.deviceId)return {device:String(cur.userData.deviceId),port,component};cur=cur.parent;}
@@ -1213,6 +1224,7 @@ export function NetworkScene({
    setRay(e);
    const hits=pickIndexed(ray,nodes);
    const port=cb.current.onPort?portFromHits(hits):null,component=gp.current.onComponent?hits.find(h=>h.object.userData?.component)?.object.userData.component as string|undefined:undefined;
+   markLed(renderer.domElement,hits,e);
    for(const h of hits){
     let cur:T.Object3D|null=h.object;
     while(cur){if(cur.userData?.deviceId)return {device:String(cur.userData.deviceId),port,component};cur=cur.parent;}
@@ -1319,6 +1331,9 @@ export function NetworkScene({
   const lastCam=new Float32Array(16);let lastRender=-1e9,lastBlink=-1e9;const demand=demandRef.current;demand.at=-1;const kick=()=>{demand.at=-1;};
   const netHov=silhouetteGlow(DEVICE_HOVER,{strength:.5});scene.add(netHov.obj,benchSel.obj);let netHovId:string|undefined;
   setNetHover=(id?:string)=>{if(id===netHovId)return;netHovId=id;const a=id&&id!==cb.current.selected?appliances.get(id):undefined;if(netHov.set(a?.mesh))kick();};
+  // v43 QA: screen points of lit, front-facing LEDs (status + port) so tests can hover one
+  if(typeof window!=='undefined')(window as unknown as {__atlas3dLeds?:()=>{x:number;y:number;led:string}[]}).__atlas3dLeds=()=>{const out:{x:number;y:number;led:string}[]=[],r=renderer.domElement.getBoundingClientRect(),v=new T.Vector3();
+   scene.traverse(o=>{const u=o.userData;if(!(u?.statusLed||u?.portLed)||!o.visible)return;o.getWorldPosition(v);v.project(cam);if(v.z>1||Math.abs(v.x)>1||Math.abs(v.y)>1)return;out.push({x:r.left+(v.x+1)/2*r.width,y:r.top+(1-v.y)/2*r.height,led:u.statusLed?`led:${u.statusLed}`:`port:${u.portLed.slot}`});});return out;};
   if(typeof window!=='undefined')(window as unknown as {__atlas3dBenchGlow?:object}).__atlas3dBenchGlow={selected:()=>benchSel.active,hovered:()=>netHov.active,kind:'silhouette'}; // QA hook
   for(const ev of ['pointermove','pointerdown','pointerup','wheel','keydown'])renderer.domElement.addEventListener(ev,kick,{passive:true});
   let raf=0;const perf=perfProbe('network',renderer,scene);

@@ -122,3 +122,11 @@ test('Academy: NAT works but the edge has no return route — diagnose names the
  // and a genuinely missing NAT is still called NAT
  let nb=dual();for(const n of ['R1','R2'])nb=mut(nb,n,x=>{delete (x.net as {natRules?:unknown}).natRules;delete (x.net as {nat?:unknown}).nat;for(const f of Object.values(x.net!.ifaces??{}))delete (f as {nat?:string}).nat;});
  assert.match(diagnoseGoal(nb,undefined,{kind:'internet',host:D(nb,'PC3').id}).faults[0].title,/No NAT on R1/);});
+
+test('default-priority STP (no per-VLAN priorities): root = lowest bridge MAC, a blocked port-channel blocks all its members, no storm — all goals pass on cisco/juniper/aruba',async()=>{
+ const {buildCtx,stpStateOf}=await import('../src/net/topology.ts');const {macFor}=await import('../src/portTelemetry.ts');const {createNetRuntime}=await import('../src/net/engine.ts');
+ for(const vendor of ['cisco','juniper','aruba']){const f=structuredClone(planScenario('dual-isp-campus',{vendor} as never).board);for(const d of f.devices)delete (d.net as {stpVlan?:unknown}|undefined)?.stpVlan;
+  const c=buildCtx(f);const sws=f.devices.filter(d=>d.kind==='switch'&&!(d.net?.stp as {priority?:number}|undefined)?.priority);
+  const lowest=[...sws].sort((a,b)=>macFor(a.id,'bridge')<macFor(b.id,'bridge')?-1:1)[0];assert.equal(c.stpRes.rootBridge[10],lowest.id,`${vendor}: root by lowest MAC`);
+  for(const ch of c.channels){const st=ch.members.map(m=>stpStateOf(c,f.devices.find(d=>d.id===ch.dev)!,m.port,10)?.state);assert.equal(new Set(st).size,1,`${vendor}: Po${ch.id} on ${ch.dev} members share one STP state (${st})`);}
+  assert.deepEqual(checkSetup(f,createNetRuntime()).filter(r=>!r.ok).map(r=>r.summary),[],vendor);}});

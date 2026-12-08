@@ -13,7 +13,7 @@ import type {Device} from '../src/board.ts';
 const key=(x:Device)=>{const n=x.net??{};return {stp:n.stp?.priority??null,stpVlan:n.stpVlan??{},
  svis:Object.fromEntries(Object.entries(n.svis??{}).map(([k,v])=>[k,{ip:v.ip,fhrp:Object.values(v.standby??{}).map(g=>`${g.ip}/${g.priority??100}/${g.preempt!==false}`).sort()}])),
  pp:Object.fromEntries(Object.entries(x.portProfiles??{}).sort()),lag:Object.fromEntries(Object.entries(n.ifaces??{}).filter(([,c])=>c.channelGroup).map(([p,c])=>[p,c.channelGroup!.id])),
- ifs:Object.fromEntries(Object.entries(n.ifaces??{}).filter(([,c])=>c.ip).map(([p,c])=>[p,c.ip])),routes:(n.routes??[]).map(r=>`${r.prefix}/${r.mask}>${r.nextHop}`).sort(),routing:Boolean(n.ipRouting)};};
+ ifs:Object.fromEntries(Object.entries(n.ifaces??{}).filter(([,c])=>c.ip).map(([p,c])=>[p,c.ip])),routes:(n.routes??[]).map(r=>`${r.prefix}/${r.mask}>${r.nextHop}`).sort(),routing:Boolean(n.ipRouting)||Object.values(n.svis??{}).some(x=>x.ip)||(n.routes??[]).length>0};}; /* AOS-CX routes whenever an interface vlan is addressed or a static route exists — no global `ip routing` */
 
 test('AOS-CX: every planner Aruba device rebuilt by typing its guide matches the design (STP priorities, VRRP gateway priority/preempt, LAGs, routes)',()=>{
  let n=0;for(const t of ['small-business','commercial','enterprise','data-center'] as const){const p=planNetwork({...defaultRequest(t),vendor:'aruba'} as never);

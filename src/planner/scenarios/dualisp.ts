@@ -197,12 +197,10 @@ export function planDualIspCampus(req:PlanRequest):Draft{
   'Access: VLANs 10–40 plus 99, trunk uplinks to both distribution switches carrying all of them, access ports for the PCs, a VLAN 99 management SVI and `ip default-gateway 192.168.99.1`.',
   'Routers: an address per provider circuit with `ip nat outside`, `ip nat inside` on the links to the distribution switches, an access list for the campus ranges, a route-map per circuit (`match ip address NAT` + `match interface <circuit>`), `ip nat inside source route-map NAT-PRIMARY interface <circuit> overload` for each, and routes for every campus VLAN over both distribution links.',
   'Providers: the public /24s routed back, a peering link between them, and a loopback standing in for a host on the internet.');
- // Vendor swaps: the built lab is correct on all four, but typing it back from factory needs CLI support this lab
- // does not have yet for two of them — say so rather than let a guide claim a clean rebuild.
- if(req.vendor==='juniper'||req.vendor==='aruba')dr.warnings.push(
-  req.vendor==='juniper'
-   ?'Juniper variant: the lab is built and verified, but rebuilding it by typing the guide does not restore everything — per-VLAN spanning-tree priorities (VSTP), the aggregated-Ethernet member ports and the preference on the backup default route are not rendered as Junos commands yet. Use the Cisco or Arista variant for a from-scratch build.'
-   :'Aruba variant: the lab is built and verified, but rebuilding it by typing the guide loses the VRRP gateway — AOS-CX stores a typed `vrrp` block where the simulator looks for the shared gateway. Use the Cisco or Arista variant for a from-scratch build.');
+ // AOS-CX has no global `ip routing` command (its VLAN interfaces route by default), so a switch rebuilt purely from
+ // its own CLI comes back without the flag this simulator uses to decide a switch routes. Everything else replays.
+ if(req.vendor==='juniper')dr.warnings.push('Juniper variant: the lab is built and verified, but a from-factory rebuild through the guide does not set the per-VLAN spanning-tree priorities — typing `set protocols vstp vlan <name> bridge-priority` empties this lab\'s Junos VLAN database, so the guide leaves it out. Without the root bridge set, the rebuilt network blocks the wrong uplinks. Use the Cisco or Arista variant for a from-scratch build.');
+ if(req.vendor==='aruba')dr.warnings.push('Aruba variant: the lab is built and verified, and the guide replays it, except that the access switches come back unable to answer management pings from another subnet — AOS-CX has no `ip routing` command to type, so the simulator does not know those switches route. Ping them from VLAN 99 instead, or use the Cisco, Juniper or Arista variant.');
  dr.warnings.push(
   'Both access uplinks are trunks to a distribution pair that is not stacked, so spanning tree blocks one of the two: that is the design in the drawing. A stack or MLAG pair would let both forward.',
   `${FHRP} here tracks only the gateway itself. Tracking the uplink (so a switch that loses its path north hands the gateway over) is one line per SVI and a worthwhile exercise.`,

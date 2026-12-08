@@ -1492,6 +1492,9 @@ function* buildCtxSteps(b:Board):Generator<string,Ctx,void>{
  const ifs=buildIfs(b,peer),macOwners=new Map<string,L3If[]>();
 for(const list of ifs.values())for(const i of list)if(i.mac)macOwners.set(i.mac,[...(macOwners.get(i.mac)??[]),i]);
  yield 'interfaces';const s=buildStp(b,links);
+ /* a port-channel is ONE spanning-tree port: every member takes the bundle's state (the STP graph carries one link per bundle),
+    otherwise a blocked bundle would still flood out its other members and loop */
+ for(const ch of channels){const ms=ch.members.map(m=>m.port);for(const v of s.vlans){const st=ms.map(p=>s.stp.get(`${ch.dev}|${p}|${v}`)).find(Boolean);if(!st)continue;for(const p of ms){const k=`${ch.dev}|${p}|${v}`;if(!s.stp.has(k))s.stp.set(k,st);}}}
  // a gateway's LAN is a bridge that includes its radios: the LAN interface is up while Wi-Fi clients are associated
  for(const l of links)if(l.wifi&&l.b.dev.kind!=='ap'){const t=gwIfFor({ifs} as Ctx,l.b.dev,l.wifi.vlan);if(t)t.up=true;}
  const c:Ctx={deadRuns,mlag,b,links,peer,stackPorts,ifs,macOwners,stp:s.stp,stpRes:s.res,vlans:s.vlans,adj:new Map(),rid:new Map(),rib:new Map(),bgpUp:new Map(),topo:'',sig,errDisabled,channels,memberUp,bgpInfo:new Map(),pvidMismatch:[],poe:poeCache.get(b)??[],phys:physCache.get(b)??[],ribOverflow:new Map(),stpOverflow:stpOverflowOut};

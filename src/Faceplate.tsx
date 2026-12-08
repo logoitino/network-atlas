@@ -88,7 +88,7 @@ function cordHeads(board:Board,device:Device,face:'front'|'rear'){
    <title>{`${sp.label} · cord seated${ret!=='none'?` · retained by ${ret.replace('-',' ')}`:''}`}</title></g>;})}</g>;
 }
 /** One jack, drawn like the real part: shield/cage, contacts or LC bores, latch, LEDs, and what's plugged in. */
-function JackShape({j,stat,plug,lod,legendInk,spec,locate}:{j:Jack;stat?:PortStat;plug?:Plug;lod:number;legendInk:string;spec:PanelSpec;/** v40 locator LED (port card Locate): both port LEDs blink blue at 2 Hz */locate?:boolean}){
+function JackShape({j,stat,plug,lod,legendInk,spec,locate,dev}:{dev?:string;j:Jack;stat?:PortStat;plug?:Plug;lod:number;legendInk:string;spec:PanelSpec;/** v40 locator LED (port card Locate): both port LEDs blink blue at 2 Hz */locate?:boolean}){
  const row=jackRow(spec.jacks,j),st=stat?.state,top=row==='top'||(row==='single'&&j.y+j.h/2<=0);
  // Vendor LED tables: link colour by speed (UniFi), disabled = yellow on Arista; activity blinks at a rate set by the port counters.
  // v40: vendor LED tables (ledBehavior.portLinkLed) — cable-in-no-link is OFF, amber only for err-disabled/blocking/faults, Nexus amber when disabled
@@ -96,6 +96,8 @@ function JackShape({j,stat,plug,lod,legendInk,spec,locate}:{j:Jack;stat?:PortSta
  const link=locate?LED_HEX.blue:LED_HEX[pl.colour];
  const act=locate?LED_HEX.blue:st==='up'?link:'#141a1e',blinkCls=hz>0?'led-blink':'',blinkSt=hz>0?{animationDuration:`${(1/hz).toFixed(3)}s`}:undefined;
  const poe=stat?.poe?.status==='delivering';
+ // v43: data-led / data-led-look on every port LED so the Explain layer can say "This light means…" (ledMeaning)
+ const ledLook=locate?'blinking blue':pl.colour==='off'?'off':`${hz>0?'blinking':'solid'} ${pl.colour}`,actLook=poe?'solid amber':st==='up'?ledLook:'off',ledA={'data-led':`port:${j.slot}`,'data-led-look':ledLook,...(dev?{'data-led-device':dev}:{})},actA={'data-led':`port:${j.slot}`,'data-led-look':actLook,'data-led-role':poe?'poe':'activity',...(dev?{'data-led-device':dev}:{})};
  const ledY=top?j.y-2.2:j.y+j.h+0.8;
  const num=lod>=1&&jackLegend(j);
  const tagEl=plug?.tag&&lod>=1?(()=>{const a=plugTagAnchor(spec,j);return <text x={a.x} y={a.y} textAnchor="middle" className="fp-plugtag">{plug.tag}</text>;})():null;
@@ -117,9 +119,9 @@ function JackShape({j,stat,plug,lod,legendInk,spec,locate}:{j:Jack;stat?:PortSta
      <rect x={j.x+j.w*.28} y={top?j.y-.6:j.y+j.h-.5} width={j.w*.44} height="1.1" rx=".4" fill={plug.color} stroke="#0b0e10" strokeWidth=".2"/>
      <circle cx={j.x+j.w/2} cy={j.y+j.h*(top?.6:.4)} r={Math.min(j.w,j.h)*.27} fill={plug.color} stroke="#0b0e10" strokeWidth=".3"/>
      {lod>=2&&<circle cx={j.x+j.w/2-Math.min(j.w,j.h)*.09} cy={j.y+j.h*(top?.6:.4)-Math.min(j.w,j.h)*.09} r={Math.min(j.w,j.h)*.08} fill="#ffffff" opacity=".35"/>}</g>}
-   {singlePortLed(spec.model)?/* Catalyst: one bi-colour port LED (STAT mode: link colour, blinking with activity) */<rect x={j.x+j.w/2-.9} y={ledY} width="1.8" height="1.1" rx=".3" fill={link} className={blinkCls} style={blinkSt}/>:<>
-   <rect x={j.x+.4} y={ledY} width="1.7" height="1.1" rx=".3" fill={link}/>
-   <rect x={j.x+j.w-2.1} y={ledY} width="1.7" height="1.1" rx=".3" fill={poe?'#f2c14a':act} className={!poe?blinkCls:''} style={!poe?blinkSt:undefined}/></>}
+   {singlePortLed(spec.model)?/* Catalyst: one bi-colour port LED (STAT mode: link colour, blinking with activity) */<rect {...ledA} x={j.x+j.w/2-.9} y={ledY} width="1.8" height="1.1" rx=".3" fill={link} className={blinkCls} style={blinkSt}/>:<>
+   <rect {...ledA} x={j.x+.4} y={ledY} width="1.7" height="1.1" rx=".3" fill={link}/>
+   <rect {...actA} x={j.x+j.w-2.1} y={ledY} width="1.7" height="1.1" rx=".3" fill={poe?'#f2c14a':act} className={!poe?blinkCls:''} style={!poe?blinkSt:undefined}/></>}
    {numEl}{tagEl}
   </g>;
  }
@@ -146,7 +148,7 @@ function JackShape({j,stat,plug,lod,legendInk,spec,locate}:{j:Jack;stat?:PortSta
     {plug.look&&<OpticDecor j={j} look={plug.look} lod={lod} top={top}/>}
     <path d={top?`M${j.x+.6} ${j.y+.8} h${j.w-1.2}`:`M${j.x+.6} ${j.y+j.h-.8} h${j.w-1.2}`} stroke={plug.bail} strokeWidth="1.2"/>
    </g>}
-   <rect x={j.x+j.w/2-.9} y={ledY} width="1.8" height="1.1" rx=".3" fill={link} className={blinkCls} style={blinkSt}/>
+   <rect {...ledA} x={j.x+j.w/2-.9} y={ledY} width="1.8" height="1.1" rx=".3" fill={link} className={blinkCls} style={blinkSt}/>
    {numEl}{tagEl}
   </g>;
  }
@@ -249,7 +251,7 @@ export function JackZoom({board,device,port,width=220}:{board:Board;device:Devic
  const ink=s.ink??'#e9eef0';
  return <svg className="jack-zoom" viewBox={`${x0} ${y0} ${x1-x0} ${y1-y0}`} width={width} height={width*(y1-y0)/(x1-x0)} role="img" aria-label={`${j.label} close-up`}>
   <rect x={x0} y={y0} width={x1-x0} height={y1-y0} fill={s.body} rx="1.5"/>
-  {near.map(k=><g key={k.label} opacity={k===j?1:.55}><JackShape j={k} spec={s} lod={3} legendInk={ink} locate={Boolean((device as {hw?:{locatePort?:string}}).hw?.locatePort)&&k.slot===(device as {hw?:{locatePort?:string}}).hw?.locatePort} stat={k.slot?statOf(board,device,k.slot):undefined} plug={plugFor(board,device,k.slot)}/></g>)}
+  {near.map(k=><g key={k.label} opacity={k===j?1:.55}><JackShape dev={device.id} j={k} spec={s} lod={3} legendInk={ink} locate={Boolean((device as {hw?:{locatePort?:string}}).hw?.locatePort)&&k.slot===(device as {hw?:{locatePort?:string}}).hw?.locatePort} stat={k.slot?statOf(board,device,k.slot):undefined} plug={plugFor(board,device,k.slot)}/></g>)}
   <rect x={j.x-1.4} y={j.y-3.6} width={j.w+2.8} height={j.h+7.6} rx="1.6" fill="none" stroke="#38bdf8" strokeWidth=".6" vectorEffect="non-scaling-stroke"/>
  </svg>;
 }
@@ -277,7 +279,7 @@ function FaceplateImpl({board,device,selected,lod=1,side,ports}:FpProps){
  const legendInk=s.ink===('#1f2a2f')?'#3a464c':'#aab4ba',role=ROLE_STYLE[deviceRole(device,board)];
  const roleDot=<circle className="fp-role" cx={x0+4} cy={y0+4} r="2.2" fill={role.color} stroke="#ffffff" strokeWidth=".5"><title>{role.label}</title></circle>;
  const locP=(device as {hw?:{locatePort?:string}}).hw?.locatePort;
- const jacks=s.jacks.map(j=><JackShape key={j.label} j={j} spec={s} lod={lod} legendInk={legendInk} locate={Boolean(locP)&&j.slot===locP} stat={j.slot?(ports?liteStat(ports,j.slot)??statOf(board,device,j.slot):statOf(board,device,j.slot)):undefined} plug={plugFor(board,device,j.slot)}/>);
+ const jacks=s.jacks.map(j=><JackShape dev={device.id} key={j.label} j={j} spec={s} lod={lod} legendInk={legendInk} locate={Boolean(locP)&&j.slot===locP} stat={j.slot?(ports?liteStat(ports,j.slot)??statOf(board,device,j.slot):statOf(board,device,j.slot)):undefined} plug={plugFor(board,device,j.slot)}/>);
  let li=0;
  const sel=(pad=6)=>selected&&<rect x={x0-pad} y={y0-pad} width={s.w+pad*2} height={s.h+pad*2} rx="8" className="fp-selected"/>;
  if(s.shape==='laptop')return <g className="faceplate">{roleDot}
@@ -338,7 +340,7 @@ function FaceplateImpl({board,device,selected,lod=1,side,ports}:FpProps){
   <rect x={x0} y={y0} width={s.w} height={s.h} rx={deskUnit?Math.min(7,s.h*.22):1.5} fill={s.body} stroke={s.bezel} strokeWidth="1"/>
   <rect x={x0+1.5} y={y0+1.5} width={s.w-3} height="2" fill="#ffffff" opacity=".07"/>
   {s.extras.map((e,i)=>e.kind==='vent'?<g key={i}>{Array.from({length:Math.max(2,Math.floor(e.w/10))},(_,k)=><rect key={k} x={e.x+k*10} y={e.y} width="6" height={e.h} rx="2" fill="#000" opacity=".35"/>)}</g>
-   :e.kind==='led'?(()=>{const lab=s.legend?.[li++];let ls:{color:string;blink:boolean}|null=null;if(lab){ls=ledOf(board,device,/^(BCN|LOC|ID|UID|BEACON)$/i.test(lab)?'led:BEACON':`led:${lab}`);}return <g key={i}><circle cx={e.x+e.w/2} cy={e.y+e.h/2} r={e.w/2} fill={ls?ls.color:on?(lab==='PoE'?'#f2c14a':e.fill):'#2a2f33'} className={ls?(ls.blink?'led-blink':''):on&&lab==='STAT'?'led-blink':''}/>{lab&&lod>=1&&(()=>{const p=ledLegendPlace(s,e,lab);return <text x={p.x} y={p.y} textAnchor={p.anchor} className="fp-legend" style={{fill:legendInk,...(p.size?{fontSize:`${p.size}px`}:{})}}>{lab}</text>;})()}</g>;})()
+   :e.kind==='led'?(()=>{const lab=s.legend?.[li++];let ls:{color:string;blink:boolean;look?:string}|null=null;if(lab){ls=ledOf(board,device,/^(BCN|LOC|ID|UID|BEACON)$/i.test(lab)?'led:BEACON':`led:${lab}`);}return <g key={i} {...(lab?{'data-led':`led:${lab}`,'data-led-look':(ls?.look??(on?'solid green':'off')).replace(/^solid off$/,'off'),'data-led-device':device.id}:{})}><circle cx={e.x+e.w/2} cy={e.y+e.h/2} r={e.w/2} fill={ls?ls.color:on?(lab==='PoE'?'#f2c14a':e.fill):'#2a2f33'} className={ls?(ls.blink?'led-blink':''):on&&lab==='STAT'?'led-blink':''}/>{lab&&lod>=1&&(()=>{const p=ledLegendPlace(s,e,lab);return <text x={p.x} y={p.y} textAnchor={p.anchor} className="fp-legend" style={{fill:legendInk,...(p.size?{fontSize:`${p.size}px`}:{})}}>{lab}</text>;})()}</g>;})()
    :e.kind==='screen'?/* LCD / status display: dark glass with a faint backlight and its text line */<g key={i}><rect x={e.x} y={e.y} width={e.w} height={e.h} rx=".8" fill={e.fill??'#0f1b24'} stroke="#596168" strokeWidth=".4"/>{e.w>8&&e.h>3&&<rect x={e.x+1} y={e.y+e.h/2-.5} width={e.w*.6} height=".9" rx=".3" fill="#7fe0b0" opacity=".55"/>}{e.label&&<title>{e.label}</title>}</g>
    :e.kind==='text'?<text key={i} x={e.x} y={e.y+e.h/2+2} className="fp-brand" style={{fill:s.ink,opacity:.75}}>{e.text}</text>
    :e.kind==='module'&&/^FAN\b|^Fan module/i.test(`${e.text??''} ${e.label??''}`.trim())?<FanGrille key={i} x={e.x} y={e.y} w={e.w} h={e.h} n={(e.text??e.label??'').match(/\d+/)?.[0]??''} on={on} handle={e.handle}/>

@@ -575,7 +575,7 @@ function applyPortViewsRaw(root:T.Object3D,views:ReadonlyMap<string,PortView>){
  const plugs:T.Group[]=[];
  root.traverse(o=>{
   const L=o.userData?.portLed as {slot:string;role:'link'|'act'|'poe'}|undefined;
-  if(L&&o instanceof T.Mesh){const v=views.get(L.slot);const col=v?ledFor(L.role,v):'off';o.material=ledMaterial(col);o.userData.ledColor=col;o.userData.blinkHz=L.role!=='poe'&&v?.hz?v.hz:0;
+  if(L&&o instanceof T.Mesh){const v=views.get(L.slot);const col=v?ledFor(L.role,v):'off';o.material=ledMaterial(col);o.userData.ledColor=col;o.userData.blinkHz=L.role!=='poe'&&v?.hz?v.hz:0;o.userData.ledLook=col==='off'?'off':`${o.userData.blinkHz?'blinking':'solid'} ${col}`;
    // An unlit LED reads the same as the faceplate around it: skip its draw call (big win on 128-port chassis).
    o.visible=col!=='off';}
   if(o.userData?.plugRig)plugs.push(o as T.Group);
@@ -789,7 +789,7 @@ function addExtra(c:Ctx,s:Surface,e:Extra,psuIndex:number,bodyDepth:number){
    const name=c.ledNames?.get(e),st=name&&c.board?ledState(c.board,c.d,`led:${name}`):undefined;
    const col=st?(st.look==='off'?FINISH.ledOff:hexColor(st.color,FINISH.ledUp)):hexColor(e.fill,FINISH.ledUp),on=st?st.look!=='off':c.online;
    const m=kit.on(s,c.root,e.w,e.h,.9*q,cx,cy,0,on?col:FINISH.ledOff,'status LED',.15,.3,on?col:0,on?.6:0);
-   if(name)m.userData.statusLed=name;if(st?.blink){m.userData.blinkLed=true;m.name=`status LED ${name} (blinking)`;}
+   if(name){m.userData.statusLed=name;m.userData.ledLook=st?(st.look==='solid off'?'off':st.look):on?'solid green':'off';}if(st?.blink){m.userData.blinkLed=true;m.name=`status LED ${name} (blinking)`;}
    return;
   }
   case 'button':{kit.on(s,c.root,e.w,e.h,1.2*q,cx,cy,0,hexColor(e.fill,0xc9d1d6),`${e.label??e.text??'service'} button`,.4,.4);return;}

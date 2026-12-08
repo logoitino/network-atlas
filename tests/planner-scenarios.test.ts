@@ -51,6 +51,23 @@ test('scenario device names are stable (the how-to guides quote them)',()=>{
  }
 });
 
+test('dual-ISP campus replays from factory on every vendor whose CLI can express it',()=>{
+ // Cisco and Arista rebuild completely. Junos cannot type VSTP priorities (the command empties its VLAN database)
+ // and AOS-CX has no `ip routing` to type, so those two are excluded here and called out in the plan's warnings.
+ for(const vendor of ['cisco','arista'] as const){
+  const plan=planScenario('dual-isp-campus',{vendor:vendor as never},{unconfigured:true});
+  const r=runRemainingSteps(plan.board,plan.buildGuide,new Set(),createNetRuntime(),new Map());
+  assert.deepEqual(r.problems.map(p=>p.reason),[],`${vendor}: the guide did not apply cleanly`);
+  for(const v of plan.buildGuide.filter(s=>s.phase==='verify'&&s.check)){
+   const res=v.check!(r.board as Board);assert.ok(res.ok,`${vendor}: ${v.title} — ${res.detail}`);}
+  // the shared gateway survives the rebuild, in that vendor's own syntax
+  const d1=(r.board as Board).devices.find(d=>d.name==='D-SW1')!;
+  const sb=d1.net?.svis?.['10']?.standby?.['10'];
+  assert.equal(sb?.ip,'192.168.1.1',`${vendor}: gateway lost in the rebuild`);
+  assert.equal((sb as {proto?:string})?.proto,vendor==='cisco'?undefined:'vrrp',`${vendor}: protocol lost in the rebuild`);
+ }
+});
+
 test('a scenario built from factory by its own guide ends up working',()=>{
  // one per pattern family, so the suite stays quick: a tunnel design, a published-service design, a two-site design
  for(const id of ['sdwan-branch','multisite-vpn','dr-pair'] as ScenarioId[]){
@@ -179,8 +196,7 @@ test('dual-ISP campus: a vendor swap keeps the design and uses that vendor FHRP'
    assert.equal((a as {proto?:string})?.proto,vendor==='cisco'?undefined:'vrrp',`${vendor}: VLAN ${v} protocol`);
    assert.equal(a?.priority,110);assert.equal(b?.priority,100);}
   assert.match(plan.title,vendor==='cisco'?/HSRP/:/VRRP/);
-  // a vendor whose CLI cannot yet rebuild the lab says so instead of implying a clean from-scratch build
-  const replayable=vendor==='cisco'||vendor==='arista';
-  assert.equal(plan.warnings.some(w=>/rebuilding it by typing the guide/.test(w)),!replayable,`${vendor}: replay warning`);
+  // a vendor whose CLI cannot yet rebuild every part of the lab says which part, instead of implying a clean rebuild
+  assert.equal(plan.warnings.some(w=>/^(Aruba|Juniper) variant:/.test(w)),vendor==='aruba'||vendor==='juniper',`${vendor}: replay warning`);
  }
 });

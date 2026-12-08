@@ -38,3 +38,22 @@ test('Junos: VSTP per-VLAN priority, qualified-next-hop preference and irb descr
  const out=runLiveCli(b,'d',consoleStartCli(b.devices[0]),'show configuration | display set').output;assert.match(out,/set protocols vstp vlan VLAN10 bridge-priority 24k/);assert.match(out,/qualified-next-hop 10\.0\.10\.9 preference 10/);
  let s2:CliSession=consoleStartCli(ex);for(const l of ['configure','set protocols vstp vlan VLAN99 bridge-priority 24k','commit']){const r=runLiveCli(b,'d',s2,l);s2=r.session;if(l==='commit')assert.match(r.output,/VLAN VLAN99 is not defined/);}
 });
+
+import {planNetwork,defaultRequest,applyGuide} from '../src/planner/index.ts';
+test('Junos guide with VSTP typed (before or after `set vlans`, same commit): VLAN database intact, stpVlan stored, 0 CLI errors (commercial, high redundancy)',()=>{
+ for(const where of ['after','before'] as const){const p=planNetwork({...defaultRequest('commercial'),vendor:'juniper',redundancy:'high'} as never,{unconfigured:true});
+  const g=p.buildGuide!.map(s=>{if(!s.cli||!s.cli.some(l=>/^set vlans \S+ vlan-id /.test(l)))return s;const names=s.cli.map(l=>/^set vlans (\S+) vlan-id \d+$/.exec(l)?.[1]).filter(Boolean) as string[];const core=/CORE-1/.test(p.board.devices.find(d=>d.id===s.device)?.name??'');
+   const vstp=names.map(n=>`set protocols vstp vlan ${n} bridge-priority ${core?'24k':'28k'}`);const i=where==='after'?s.cli.lastIndexOf('commit'):s.cli.findIndex(l=>/^set vlans /.test(l));return {...s,cli:[...s.cli.slice(0,i),...vstp,...s.cli.slice(i)]};});
+  const r=applyGuide(p.board,g);assert.deepEqual(r.log.filter(x=>x.error).slice(0,3).map(e=>`${e.device}: ${e.line}`),[],where);
+  for(const d of r.board.devices.filter(x=>/^(CORE|DIST)/.test(x.name))){const n=d.net as {vlans?:Record<string,string>;stpVlan?:Record<string,number>};assert.ok(Object.keys(n.vlans??{}).length>=6,`${where} ${d.name} vlans`);assert.ok(Object.keys(n.stpVlan??{}).length>=6,`${where} ${d.name} stpVlan`);}}
+});
+test('AOS-CX: an addressed interface vlan or a static route routes (ipRouting) with no global command; the dual-isp guide replays cleanly for juniper and aruba',()=>{
+ const cx={id:'d',name:'D',kind:'switch',modelKey:'cx6300m-48p',x:0,y:0,disabled:[],power:true} as unknown as Device;let b:Board={version:1,devices:[cx],racks:[],cables:[]} as never;let s:CliSession=consoleStartCli(cx);
+ for(const l of ['configure terminal','vlan 10','exit','interface vlan 10','ip address 10.0.10.1/24','exit']){const r=runLiveCli(b,'d',s,l);b=r.board;s=r.session;}assert.equal((b.devices[0].net as {ipRouting?:boolean}).ipRouting,true);
+ for(const vendor of ['juniper','aruba'] as const){const sc=planScenario('dual-isp-campus' as never,{vendor} as never,{unconfigured:true});const full=planScenario('dual-isp-campus' as never,{vendor} as never).board;
+  /* until the planner's Junos guide types VSTP itself, add the per-VLAN priorities the design uses (as the planner will) */
+  const g=vendor!=='juniper'?sc.buildGuide!:sc.buildGuide!.map(st=>{const fd=full.devices.find(d=>d.id===st.device);const pv=(fd?.net as {stpVlan?:Record<string,number>;vlans?:Record<string,string>}|undefined);if(!st.cli||!pv?.stpVlan||!st.cli.some(l=>/^set vlans \S+ vlan-id /.test(l)))return st;
+   const lines=Object.entries(pv.stpVlan).map(([v,p])=>`set protocols vstp vlan ${pv.vlans?.[v]??v} bridge-priority ${p/1024}k`);const i=st.cli.lastIndexOf('commit');return {...st,cli:[...st.cli.slice(0,i),...lines,...st.cli.slice(i)]};});
+  const r=applyGuide(sc.board,g);
+  assert.deepEqual(r.log.filter(x=>x.error).slice(0,3).map(e=>`${e.device}: ${e.line}`),[],`${vendor} guide`);assert.deepEqual(checkSetup(r.board,createNetRuntime()).filter(x=>!x.ok).map(x=>x.label),[],`${vendor}: Check after the guide`);}
+});

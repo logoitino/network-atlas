@@ -225,8 +225,18 @@ function deviceConfig(d:Device):Phased|undefined{
    verify:{base:'show running-config | include hostname',l2:f==='nxos'?'show vlan brief':'show vlan brief',l3:f==='nxos'?'show ip interface brief':'show ip interface brief',services:'show running-config | section dhcp',save:'show startup-config'}};
  }
  if(f==='ftd')return {pre:['show version','configure network ipv4 manual 192.168.45.45 255.255.255.0 192.168.45.1','system support diagnostic-cli','enable',''],phases:ftdLines(d),enter:['configure terminal'],leave:['end'],save:['write memory'],verify:{base:'show running-config',l3:'show route',services:'show running-config',save:'show running-config'}};
- if(f==='junos'){const all=junosSet(d).filter(l=>!/host-name/.test(l)||true);
-  return {pre:[],phases:{base:all.filter(l=>/^set system/.test(l)),l2:all.filter(l=>/^set (vlans|interfaces \S+ unit 0 family ethernet-switching|protocols (rstp|lldp))/.test(l)),l3:all.filter(l=>/^set (chassis|interfaces|routing-options|policy-options|protocols (ospf|bgp)|firewall|security)/.test(l)&&!/family ethernet-switching/.test(l)),services:all.filter(l=>/^set (system services|access|forwarding-options|snmp)/.test(l))},enter:['configure'],leave:['commit','exit'],save:[],verify:{l3:'show interfaces terse',save:'show system commit'}};}
+ if(f==='junos'){const all=junosSet(d);
+  const isBase=(l:string)=>/^set system/.test(l)&&!/^set system services/.test(l);
+  const isL2=(l:string)=>/^set (vlans|interfaces \S+ unit 0 family ethernet-switching|protocols (rstp|mstp|vstp|lldp))/.test(l);
+  const isSvc=(l:string)=>/^set (system services|access|forwarding-options|snmp|event-options)/.test(l);
+  // VLANs first: `set protocols vstp vlan <name> …` names a VLAN the switch has to know about already.
+  // Everything that matches no bucket falls to layer 3 — an unlisted `set` line would otherwise be dropped silently.
+  // `set protocols vstp vlan X` needs a VLAN the switch knows: a named one the guide just created, or the id. VLAN 1
+  // has no name in the database (the rendering calls it "vlan1"), and committing that name fails — type the id.
+  const named=new Set(Object.values(d.net?.vlans??{}));
+  const vstpFix=(l:string)=>l.replace(/^(set protocols vstp vlan )vlan(\d+)( )/,(m,head:string,id:string,tail:string)=>named.has(`vlan${id}`)?m:`${head}${id}${tail}`);
+  const l2=all.filter(isL2).map(vstpFix),l2Ordered=[...l2.filter(l=>/^set vlans/.test(l)),...l2.filter(l=>!/^set vlans/.test(l))];
+  return {pre:[],phases:{base:all.filter(isBase),l2:l2Ordered,l3:all.filter(l=>!isBase(l)&&!isL2(l)&&!isSvc(l)),services:all.filter(isSvc)},enter:['configure'],leave:['commit','exit'],save:[],verify:{l3:'show interfaces terse',save:'show system commit'}};}
  if(f==='fortios'){const bl=[...fosBlocks(cfgText(d)),...fosPublishBlocks(d)];return {pre:[],phases:{base:bl.filter(x=>/^config system (global|admin)/.test(x[0])).flat(),l2:[],l3:bl.filter(x=>/^config (system interface|router)/.test(x[0])).flat(),services:bl.filter(x=>!/^config (system (global|admin|interface)|router)/.test(x[0])).flat()},enter:[],leave:[],save:[],verify:{l3:'get router info routing-table all',services:'show firewall policy',save:'get system status'}};}
  if(f==='panos'){const all=[...treeToSet(cfgText(d)),...panosPublishLines(d)];
   return {pre:[],phases:{base:all.filter(l=>/^set deviceconfig/.test(l)),l2:[],l3:all.filter(l=>/^set (network|zone)/.test(l)),services:all.filter(l=>!/^set (deviceconfig|network|zone)/.test(l))},enter:['configure'],leave:['commit','exit'],save:[],verify:{l3:'show routing route',services:'show running security-policy',save:'show jobs all'}};}

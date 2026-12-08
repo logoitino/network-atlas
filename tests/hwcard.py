@@ -65,3 +65,28 @@ with sync_playwright() as p:
  pg.get_by_label('3D cables').select_option('slim')
  assert not L.errors,L.errors[:3];b.close()
 print('v42 breakout fan-out: 2D trunk + ×4 split boot, 3D split boots, cable card breakout line: passed')
+
+# ---- v43: every faceplate LED carries data-led / data-led-look (+ device); 3D LED hover marks the canvas and fires atlas-led
+with sync_playwright() as p:
+ b=launch(p);pg=b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce');L=Lab(pg);pg.set_default_timeout(8000)
+ L.load('Campus core / access');pg.wait_for_timeout(800)
+ leds=pg.evaluate("()=>[...document.querySelectorAll('[data-led]')].map(e=>[e.dataset.led,e.dataset.ledLook,e.dataset.ledDevice||e.closest('[data-device]')?.dataset.device||''])")
+ sysl=[l for l in leds if l[0].startswith('led:')];portl=[l for l in leds if l[0].startswith('port:')]
+ assert len(sysl)>=4 and len(portl)>=20,(len(sysl),len(portl))
+ assert all(l[1] in ('off','solid green','blinking green','solid amber','blinking amber','solid red','solid blue','blinking blue','solid white','blinking white') for l in leds),{l[1] for l in leds}
+ assert all(l[2] for l in leds),'every LED resolves its device'
+ assert any(l[1]!='off' for l in portl),'linked ports show a lit look'
+ L.tools(False);L.view('3d');pg.locator('.network-webgl canvas').wait_for();pg.wait_for_timeout(2500)
+ pg.evaluate("()=>{window.__ledEv=[];addEventListener('atlas-led',e=>window.__ledEv.push(e.detail))}")
+ bx=L.rig_box();found=None
+ for q in pg.evaluate('()=>window.__atlas3dLeds()')[:80]:
+  if not(bx[0]+60<q['x']<bx[0]+bx[2]-380 and bx[1]+150<q['y']<bx[1]+bx[3]-20):continue
+  pg.mouse.move(q['x'],q['y']);pg.wait_for_timeout(60)
+  if pg.evaluate("()=>document.querySelector('.network-webgl canvas').dataset.led||''"):found=q;break
+ if found:
+  d=pg.evaluate("()=>{const c=document.querySelector('.network-webgl canvas');return [c.dataset.led,c.dataset.ledDevice,c.dataset.ledLook]}");assert d[1] and d[0],d
+  assert any(e and e.get('led')==d[0] for e in pg.evaluate('()=>window.__ledEv')),'atlas-led event fired'
+  print('3D LED under pointer:',d)
+ else:print('3D LED scan: no lit LED reachable at this zoom (2D attributes verified)')
+ assert not L.errors,L.errors[:3];b.close()
+print(f'v43 LED attributes: {len(sysl)} system + {len(portl)} port LEDs tagged with look and device; 3D LED hover contract: passed')
