@@ -311,7 +311,7 @@ function FaceplateImpl({board,device,selected,lod=1,side,ports}:FpProps){
    :<g key={i}><rect x={e.x} y={e.y} width={e.w} height={e.h} rx="1.2" fill={e.fill} stroke={e.kind==='psu'?'#5d666c':'#555c63'} strokeWidth=".6"/>
      {e.kind==='psu'&&(()=>{const inl=psuInletKind(device),hasJack=s.jacks.some(j=>j.type==='blank'&&/inlet/i.test(j.label)&&j.x>=e.x-1&&j.x<=e.x+e.w),r=Math.min(e.h*.32,e.w*.16),gx=e.x+e.w*.38,gy=e.y+e.h/2;
       /* real PSU face: pull handle, fan grille, release latch, status LED, IEC inlet (with the vendor's cord retainer) */
-      return <><rect x={e.x+2.5} y={e.y+e.h/2-Math.min(9,e.h/3)} width="3.2" height={Math.min(18,e.h*.6)} rx="1.4" fill="#5d666c"/>
+      return <><rect x={e.x+2.5} y={e.y+e.h/2-Math.min(9,e.h/3)} width="3.2" height={Math.min(18,e.h*.6)} rx="1.4" fill={e.handle??"#5d666c"}/>{/* handle colour = airflow code (panels.handleHex) */}
        {[1,.62].map((k,i)=><circle key={i} cx={gx} cy={gy} r={r*k} fill="none" stroke="#6b747a" strokeWidth=".45"/>)}{[0,60,120].map(a=><line key={a} x1={gx-r*Math.cos(a*Math.PI/180)} y1={gy-r*Math.sin(a*Math.PI/180)} x2={gx+r*Math.cos(a*Math.PI/180)} y2={gy+r*Math.sin(a*Math.PI/180)} stroke="#6b747a" strokeWidth=".4"/>)}
        <rect x={e.x+7} y={e.y+1.6} width="5" height="1.6" rx=".5" fill="#e2733a"/>
        <circle cx={e.x+e.w-4} cy={e.y+3.4} r="1.3" fill={on?'#3fd27c':'#3a3f43'}/>
@@ -325,7 +325,7 @@ function FaceplateImpl({board,device,selected,lod=1,side,ports}:FpProps){
    const busy=(x:number,y:number)=>s.jacks.some(r=>x<r.x+r.w+1&&x+w>r.x-1&&y-h<r.y+r.h+5&&y>r.y-5)||s.extras.some(r=>r.w>0&&x<r.x+r.w&&x+w>r.x&&y-h<r.y+r.h&&y>r.y);
    const c=[[x0+s.w-3-w,y0+s.h-1.6],[x0+s.w-3-w,y0+4],[x0+12,y0+4],[x0+12,y0+s.h-1.6]].find(([x,y])=>!busy(x,y));
    return c?<text x={c[0]} y={c[1]} className="fp-serial" style={{fill:legendInk}}>{sn}</text>:null;})()}
-  {lod>=1&&s.poe&&<text x={x0+s.w-3} y={y0+5.4} textAnchor="end" className="fp-legend" style={{fill:legendInk}}>{poeStandardOf(device)}</text>}
+  {lod>=1&&s.poe&&<text x={x0+s.w-3} y={y0+s.h-8} textAnchor="end" className="fp-legend" style={{fill:legendInk}}>{poeStandardOf(device)}</text>/* bottom-right, above the S/N line: clear of the model name */}
   {jacks}
   {cordHeads(board,device,side??(/^rear/i.test(s.view)?'rear':'front'))}
   {serviceHits(device,side??(/^rear/i.test(s.view)?'rear':'front'))}

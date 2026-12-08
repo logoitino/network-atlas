@@ -60,6 +60,15 @@ def main():
         q = hp[len(hp) // 2]; pg.mouse.move(q['x'] - 20, q['y']); pg.wait_for_timeout(150); pg.mouse.move(q['x'], q['y']); pg.wait_for_timeout(600); clear_of(pg, [q['x'] - 3, q['y'] - 3, q['x'] + 3, q['y'] + 3])
         pg.mouse.down(); pg.wait_for_timeout(150); expect(pg.locator('.port3d-layer')).to_have_count(0); pg.mouse.up(); pg.wait_for_timeout(200)
         hall3d = len(hp)
+        # walk mode: standing in front of a built cabinet (≤ 2.2 m, facing it) opens it; its sockets hover; walking clears the card
+        pg.get_by_role('button', name='Walk', exact=True).click(); pg.wait_for_timeout(2000)
+        assert pg.evaluate("id=>document.querySelector('.dc3-host').__dc3d.standBefore(id,1.1)", rid); pg.wait_for_timeout(1200)
+        assert pg.evaluate("document.querySelector('.dc3-host').__dc3d.detailRack()") == rid, 'cabinet in front is detailed in walk mode'
+        wp = pg.evaluate("(window.__atlasHallPorts?.()||[]).filter(p=>p.visible)"); assert wp, 'visible sockets while walking'
+        q = wp[len(wp) // 2]; pg.mouse.move(q['x'] - 20, q['y']); pg.wait_for_timeout(150); pg.mouse.move(q['x'], q['y']); pg.wait_for_timeout(600); clear_of(pg, [q['x'] - 3, q['y'] - 3, q['x'] + 3, q['y'] + 3])
+        pg.locator('.dc3-host canvas').focus(); pg.keyboard.down('s'); pg.wait_for_timeout(400); pg.keyboard.up('s'); pg.wait_for_timeout(300); expect(pg.locator('.port3d-layer')).to_have_count(0)
+        pg.get_by_role('button', name='Orbit', exact=True).click(); pg.wait_for_timeout(800)
+        hall_walk = len(wp)
         # 3D bench: hovering a socket shows the card beside its projected rect
         pg.goto(pg.url.split('#')[0] + '#network'); pg.wait_for_timeout(1200); L.view('3d'); pg.wait_for_timeout(2500)
         ps = pg.evaluate("(window.__atlas3dPorts?.()||[]).filter(p=>p.visible&&p.scene==='network')"); assert ps, 'visible 3D sockets'
@@ -75,7 +84,7 @@ def main():
         assert pg.locator('.dock-inspector, [aria-label="Port settings"], .builder-dock').count() > 0
         assert not L.errors, L.errors
         b.close()
-    print(f'Port card ({rack3d} rack / {hall3d} DC-hall sockets visible): 2D hover/focus, pin + Shut/No shut + Esc, DC rack elevation + 3D racks + DC hall 3D, 3D bench, Diagram pills hover/focus/Esc/Enter — never over the port: passed')
+    print(f'Port card ({rack3d} rack / {hall3d} DC-hall / {hall_walk} walk sockets visible): 2D hover/focus, pin + Shut/No shut + Esc, DC rack elevation + 3D racks + DC hall 3D (orbit + walk), 3D bench, Diagram pills hover/focus/Esc/Enter — never over the port: passed')
 
 if __name__ == '__main__':
     main()

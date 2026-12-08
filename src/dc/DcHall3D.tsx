@@ -187,14 +187,25 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   if(rig){rig.setBounds(hallBox);cam.position.set(span*.62,span*.72,span*.95);rig.frame(hallBox,{view:'iso',animate:false,padding:.72});
    // restore the orbit the user had before this rebuild
    if(pose.cam)rig.setPose(pose.cam,{animate:false});}
-  rigRef.current=rig?{frameSel:()=>{if(sel.box)rig.follow(sel.box);},frameHall:()=>rig.frame(hallBox,{view:'iso',padding:.72})}:undefined;
+  /** v40: glide square-on to a cabinet's front (faceplates readable): target at mid-height on the door plane, camera ~2.1 m out,
+      a little above eye level; planned positions / unknown racks fall back to following the box. */
+  const faceCabinet=(rackId:string|null,box:T.Box3)=>{if(!rig)return;const q=rackId?slots.find(x=>x.slot.rackId===rackId):undefined;if(!q){rig.follow(box);return;}
+   const cab=CABINETS[q.slot.cabinet],h=Math.min(2.3,cab.heightMm/1000),south=q.row.facing==='south',fx=q.rect.x+q.rect.w/2-cx,fz=(south?q.rect.y+q.rect.d:q.rect.y)-cz;
+   // stay inside the aisle in front: the nearest row whose fronts face this one (cold aisle) bounds the camera distance
+   let gap=3;for(const r2 of hall.rows){if(r2===q.row)continue;const rr=rowRect(r2),ov=Math.min(rr.x+rr.w,q.rect.x+q.rect.w)-Math.max(rr.x,q.rect.x);if(ov<=0)continue;const dz=south?rr.y-(q.rect.y+q.rect.d):q.rect.y-(rr.y+rr.d);if(dz>0)gap=Math.min(gap,dz);}
+   // the devices' U span sets the height to look at
+   const devs=board.devices.filter(dv=>dv.rack===rackId&&deviceUnits(dv)>0),U0=.04445,base=.04+Math.max(0,(h-.04-cab.units*U0)/2),lo=devs.length?Math.min(...devs.map(dv=>dv.unit-1)):cab.units*.4,hi=devs.length?Math.max(...devs.map(dv=>dv.unit-1+deviceUnits(dv))):cab.units*.6;
+   const ty=base+((lo+hi)/2)*U0,radius=Math.max(.9,Math.min(2.1,gap-.15,(hi-lo)*U0*2.4+.75));/* fit the occupied U span, never past the aisle */
+   {const was=rig.getPose();rig.frame(new T.Sphere(new T.Vector3(fx,ty,fz),.5),{animate:false});rig.setPose(was,{animate:false});}/* frame() sets a cabinet-scale min distance; the pose is restored in the same tick, so nothing jumps */
+   rig.setPose({target:[fx,ty,fz],radius,yaw:south?0:Math.PI,pitch:Math.PI/2-.12},{animate:!reduced,duration:650});};
+  rigRef.current=rig?{frameSel:()=>{if(sel.box)faceCabinet(selRef.current?.rackId??null,sel.box);},frameHall:()=>rig.frame(hallBox,{view:'iso',padding:.72})}:undefined;
   const ray=new T.Raycaster(),ndc=new T.Vector2();let down:{x:number;y:number;yaw:number;pitch:number}|undefined,moved=false;
   const pickXY=(x:number,y:number)=>{const r=renderer.domElement.getBoundingClientRect();ndc.set((x-r.left)/r.width*2-1,-(y-r.top)/r.height*2+1);ray.setFromCamera(ndc,cam);return ray.intersectObjects(pick,false)[0]?.object;},pickAt=(e:MouseEvent)=>pickXY(e.clientX,e.clientY);
   const act=(o:T.Object3D|undefined)=>{if(!o)return;if(o.userData.aisle){const a=o.userData.aisle as string;openAisles.has(a)?openAisles.delete(a):openAisles.add(a);setHint(openAisles.has(a)?'Containment doors open: cold/hot air now mixes at the aisle end — close them after you pass.':'Doors closed: containment sealed.');return;}
    const id=o.userData.rackId as string|null|undefined,gq=slotGroupOf(o);
    if(vref.current==='walk'){if(id)(cbRef.current.onOpenRack??cbRef.current.onPickRack)?.(id);else if(o.userData.rackId===null)setHint('Planned position: no cabinet built yet.');return;}
    // orbit: single click selects (the camera follows); "Open elevation" on the card or Enter opens it
-   if(gq){sel.box=new T.Box3().setFromObject(gq);if(sel.helper){scene.remove(sel.helper);sel.helper.dispose();}sel.helper=new T.Box3Helper(sel.box.clone().expandByScalar(.03),new T.Color(0x1f5fbf));scene.add(sel.helper);rig?.follow(sel.box);needRender=true;
+   if(gq){sel.box=new T.Box3().setFromObject(gq);if(sel.helper){scene.remove(sel.helper);sel.helper.dispose();}sel.helper=new T.Box3Helper(sel.box.clone().expandByScalar(.03),new T.Color(0x1f5fbf));scene.add(sel.helper);faceCabinet((gq.userData.slot as {rackId:string|null}).rackId,sel.box);needRender=true;
     const sl=gq.userData.slot as {rackId:string|null;label:string};setSelRack(sl);cbRef.current.onPickRack?.(sl.rackId??'');}};
   // ── v40 detailed rack: the selected (orbit) or nearest-in-front (walk) cabinet opens its front door and shows its real
   //    devices with port sockets, so the shared port card works in the hall too. One rack at a time keeps the hall light.
@@ -272,7 +283,8 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
     if(Math.abs(c.x)<=1&&Math.abs(c.y)<=1&&c.z<1){ray.setFromCamera(new T.Vector2(c.x,c.y),cam);const hp=portFromHits(ray.intersectObjects(detail.hits,true));visible=hp?.device===device&&hp.port===port;}
     out.push({scene:'hall',device,port,x:Math.round(x),y:Math.round(y),visible});}return out;};
   (window as unknown as {__atlasHallPorts?:()=>unknown}).__atlasHallPorts=hallPorts;
-  (el as unknown as {__dc3d?:unknown}).__dc3d={walker,openAisles,staged:staged.length,stats,scene,kick:()=>{needRender=true;},selectRack,detailRack:()=>detail.rack};
+  (el as unknown as {__dc3d?:unknown}).__dc3d={walker,openAisles,staged:staged.length,stats,scene,kick:()=>{needRender=true;},selectRack,detailRack:()=>detail.rack,
+   /** walk pose standing `dist` m in front of a cabinet, facing it */standBefore:(rackId:string,dist=1.1)=>{const q=slots.find(x=>x.slot.rackId===rackId);if(!q)return false;const south=q.row.facing==='south';walker.x=q.rect.x+q.rect.w/2;walker.z=south?q.rect.y+q.rect.d+dist:q.rect.y-dist;walker.yaw=south?0:Math.PI;walker.pitch=-.15;nfT=0;needRender=true;return true;}};
   return()=>{if((window as unknown as {__atlasHallPorts?:unknown}).__atlasHallPorts===hallPorts)delete (window as unknown as {__atlasHallPorts?:unknown}).__atlasHallPorts;emitHover(null);cancelAnimationFrame(hovRaf);cv.removeEventListener('pointermove',hover);cv.removeEventListener('pointerleave',leave);window.removeEventListener('blur',blurK);if(rig)pose.cam=rig.getPose();el.removeEventListener('wheel',wh);shell?.removeEventListener('wheel',whShell);cancelAnimationFrame(raf);ro.disconnect();rig?.dispose();rigRef.current=undefined;window.removeEventListener('pointermove',pmove);window.removeEventListener('pointerup',pup);window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku);
    scene.traverse(o=>{const mm=o as T.Mesh;mm.geometry?.dispose();const ms=mm.material;if(Array.isArray(ms))ms.forEach(x=>x.dispose());else (ms as T.Material|undefined)?.dispose();});renderer.dispose();cv.remove();};
  },[buildKey,overlay,view,reduced,buildT!==null]); // eslint-disable-line react-hooks/exhaustive-deps
