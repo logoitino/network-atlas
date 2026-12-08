@@ -1,6 +1,23 @@
-# Network Atlas v36 · Smooth zoom, an engine off the main thread, accurate cabling and field test instruments
+# Network Atlas v37 · Whole-app polish: consistent VLANs, real labels, readable guides and views
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v37 — whole-app polish (74-item audit as beginner, student and DC engineer)
+
+- **Consistency and accuracy:**
+  - One VLAN database for CLI, engine, doctor and PT export: access assignment auto-creates, deleted VLANs show Inactive, 1002–1005 are defaults.
+  - TIA-606 identifiers everywhere (`FS.CAB-UU:PORT` with real port names), distinct on every port.
+  - Server port names have a single source; real inventory PIDs; EOS route format; boot log buffer; Press RETURN before the setup dialog.
+- **Guides:** honest "done by you"; a level-complete card with Next level; a level-scoped device tray with Show all; plain wording for home gear; built-in activities for every exercise; "Go to device" opens the console or Desktop.
+- **Planner:** High redundancy builds dual border/edge plus an HA firewall pair; racks come with A/B PDUs and corded PSUs; the BOM counts seated optics plus spares; racks numbered by row.
+- **DC:** one shared rack layout for the floor plan, 3D racks and elevation; overhead routes; readable elevation (order, names, tray band, Front/Rear); bring-up cords every PSU inlet type.
+- **UX:**
+  - Side-panel CLI wraps, follows output and works on mobile.
+  - Status never covers the map; hold-to-drag with Undo move in dense labs; right-click anywhere on a device.
+  - Mobile layout fixes; keyboard navigation (Alt+arrows, Shift+F10); US spelling; ≥24 px controls.
+  - Guide cards avoid devices; the map refits when the dock opens.
+- **Engine:** DC from-scratch builds (firewall AS, PAN-OS BGP, intrazone allow); Wi-Fi clients placed near their AP; ARP first-ping explained; Verify the path (L3 traceroute or L2).
+- **Packet Tracer:** laptops stay laptops; names survive round trips; deleted VLANs aren't exported.
 
 ## v36 — smooth zoom, accurate cabling, field instruments
 

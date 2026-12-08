@@ -966,8 +966,12 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   // the viewBox is letterboxed into the stage: fit against the base area actually visible (a portrait phone shows far more height than BASE_H)
   const ar=mapSize.w>0&&mapSize.h>0?mapSize.h/mapSize.w:BASE_H/BASE_W,effW=ar<BASE_H/BASE_W?BASE_H/ar:BASE_W,effH=ar>BASE_H/BASE_W?BASE_W*ar:BASE_H;
   const z=Math.max(view==='dc'?.06:.16,Math.min(1.6,Math.min(effW/spanW,effH/spanH)));
-  glideCamera({zoom:Number(z.toFixed(3)),x:Math.round((left+maxX)/2-(BASE_W/z)/2),y:Math.round((minYf+maxY)/2-(BASE_H/z)/2)});
+  const fitTo={zoom:Number(z.toFixed(3)),x:Math.round((left+maxX)/2-(BASE_W/z)/2),y:Math.round((minYf+maxY)/2-(BASE_H/z)/2)};lastFit.current=fitTo;glideCamera(fitTo);
  }
+ const lastFit=useRef<Cam|null>(null);
+ // v37 N14: opening / closing the bottom dock resizes the map — refit, unless the learner has moved the camera since the last fit
+ const dockSeen=useRef(dockOpen);
+ useEffect(()=>{if(dockSeen.current===dockOpen)return;dockSeen.current=dockOpen;if(!show2D||!board.devices.length)return;const f=lastFit.current;if(f&&!(Math.abs(f.zoom-cam2d.zoom)<.002&&Math.abs(f.x-cam2d.x)<2&&Math.abs(f.y-cam2d.y)<2))return;const t=window.setTimeout(()=>fitRef.current(),120);return()=>window.clearTimeout(t);},[dockOpen]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{const t=window.setTimeout(()=>fitMap(),0);return()=>window.clearTimeout(t);},[view]);
  // v33 F1 (DC): fit every rack whenever the rack set changes (lab / preset loaded while the DC view is open), not just on view change
  const rackSig=view==='dc'?board.racks.map(r=>r.id+':'+r.units).join(','):'';
@@ -1562,7 +1566,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   if(sol.mode==='cli'){runCommands({device:dv.id,lines:sol.lines});return;}
   if(sol.mode==='host'){let b=board,out:string[]=[];for(const line of sol.lines){const r=hostCommand(b,rt,dv.id,line);b=r.board;out.push(r.output.split('\n')[0]);}update(b,`${dv.name}: ran ${sol.lines.join('; ')}`);select(dv.id);setFocus({kind:'device',id:dv.id});setLiveOpen(false);setInspTab('desktop');}
  }
- function exerciseFocus(f:NonNullable<ExerciseTask['focus']>){const dv=at(board,f.device);if(!dv)return;if(f.port&&ports(dv).includes(f.port))inspectPort({device:dv.id,port:f.port});else{select(dv.id);setFocus({kind:'device',id:dv.id});setLiveOpen(false);}zoomToDevice(dv.id);if(f.open==='cli')openCLI(dv.id);else if(f.open==='desktop')openConfig(dv.id,'desktop');}
+ function exerciseFocus(f:NonNullable<ExerciseTask['focus']>){const dv=at(board,f.device);if(!dv)return;if(f.port&&ports(dv).includes(f.port))inspectPort({device:dv.id,port:f.port});else{select(dv.id);setFocus({kind:'device',id:dv.id});setLiveOpen(false);}zoomToDevice(dv.id);
+  // v37 LRN-8: a task without an explicit focus.open opens the view its solution uses on that device (console for CLI work, Desktop for host work)
+  const tk=exTask&&exTask.focus&&exTask.focus.device===f.device&&exTask.focus.port===f.port?exTask:undefined,sol=tk?.solution?.find(x=>x.device===f.device),open=f.open??(sol?.mode==='cli'?'cli':sol?.mode==='host'?'desktop':undefined);
+  if(open==='cli')window.setTimeout(()=>openCLI(dv.id),0);else if(open==='desktop')window.setTimeout(()=>openConfig(dv.id,'desktop'),0);}
  // Hover pop-ups get out of the way: they fade after 2.5 s and come back when you hover something else.
  const hoverKey=`${hoverDev}|${hoverPort?.device??''}:${hoverPort?.port??''}|${hover3d?.id??''}`;
  useEffect(()=>{setTipsHidden(false);if(hoverKey==='|:|')return;const tm=window.setTimeout(()=>whenSettled(()=>setTipsHidden(true)),2500);return()=>window.clearTimeout(tm);},[hoverKey]);
@@ -1822,6 +1829,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const layoutDirty=board.devices.length>0&&exportedBoard.current!==board&&hist.current.past.length>0;
  function writeMemAll(){let b=board;const done:string[]=[];for(const u of unsavedDevs){const d=at(b,u.id);if(!d)continue;try{const r=runLiveCli(b,u.id,consoleStartCli(d),'write memory',rt);b=r.board??b;done.push(d.name);}catch{/* skip */}}
   update(b,`write memory on ${done.length} device${done.length===1?'':'s'}: ${done.join(', ')} — startup configs now match running.`);setUnsavedOpen(false);}
+ // v37 UX-19: entering the World page starts with no selection carried over from the map
+ useEffect(()=>{if(worldMode){setPick('');setFocus(null);setMulti([]);}},[worldMode]); // eslint-disable-line react-hooks/exhaustive-deps
  const selChip:ReactNode=(()=>{const d=crumbSel;if(!d||worldMode)return null; /* v37 UX-19: the World page has no map selection */
   if(focus?.kind==='port'){const c=board.cables.find(x=>x.a.device===d.id&&x.a.port===focus.port||x.b.device===d.id&&x.b.port===focus.port),far=c?(c.a.device===d.id?c.b:c.a):undefined,fd=far?at(board,far.device):undefined;let mode='';try{const pr=portProfile(d,focus.port);mode=pr.mode==='trunk'?' · trunk':` · access VLAN ${pr.vlan}`;}catch{/* not a switchport */}
    return <span className="sel-chip" role="note" aria-label="Selection">Selected: <b>{d.name} {realPortName(d,focus.port)}</b>{fd&&far?<> → {fd.name} {realPortName(fd,far.port)}</>:' · not cabled'}{mode}</span>;}
@@ -2087,7 +2096,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        <button onClick={()=>alignSelection('top')}>Align tops</button><button onClick={()=>alignSelection('middle')}>Same row</button><button onClick={()=>alignSelection('left')}>Align left</button><button onClick={()=>alignSelection('distribute')}>Distribute</button><button onClick={()=>setMulti([])} aria-label="Clear selection">×</button>
       </div>}
       {(board=>(<svg
-       className={`builder-diagram${panning?' is-panning':''}${pxPerUnit<2.76?' micro-off':''}${pxPerUnit<1.43?' brand-off':''}`}
+       className={`builder-diagram${lblCap>2.7?' phone-map':''}${panning?' is-panning':''}${pxPerUnit<2.76?' micro-off':''}${pxPerUnit<1.43?' brand-off':''}`}
        ref={diagram}
        viewBox={`${cam2d.x} ${cam2d.y} ${vw} ${vh}`}
        role="group"

@@ -1887,3 +1887,6 @@ main.builder button:not(.dtray-tile):not(.port-chip),.wv-icon{min-width:24px;min
 }
 .live-guide.at-bl{right:auto!important;left:12px}
 .live-guide.at-tr{bottom:auto!important;top:60px}
+/* v37 N11: on a phone a label with no free spot (top and bottom both taken) is hidden until its device is selected */
+.builder-diagram.phone-map [data-device] > [role=button]:not([aria-pressed=true]) .dev-name.is-crowded{display:none}
+.lab-stage:has(.level-complete-host) .teach-toast{visibility:hidden}
