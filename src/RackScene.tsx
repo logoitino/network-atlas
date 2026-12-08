@@ -645,7 +645,7 @@ export function RackScene({
   }
   const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:id=>rackSlots.has(id),viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;
   {const bb=new T.Box3();for(const m of pickables)bb.expandByObject(m);if(!bb.isEmpty())controls.setBounds(bb.expandByScalar(1));}
-  addPhysicalCables(scene,board,appliances,highlight,curves,.011,{racks:rackSlots,trayY,managers:rackManagers,overhead:(ra,rb,ln)=>{const r=overheadRoute(board,ra,rb,ln);if(!r)return;const k=S3,ty=trayY;return r.points.map(([x,y,z],i,arr)=>new T.Vector3(x*k,void y,void i,void arr,ty,z*k));}},{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
+  addPhysicalCables(scene,board,appliances,highlight,curves,.011,{racks:rackSlots,trayY,managers:rackManagers,overhead:(ra,rb,ln)=>{const r=overheadRoute(board,ra,rb,ln);if(!r)return;const k=S3,ty=trayY;return r.points.map(([x,,z])=>new T.Vector3(x*k,ty,z*k));}},{mode:gp.current.cableColorMode,onDown:m=>guide.registerPulse(m)});
   guide.refresh(board);guide.setLabels(gp.current.labels!==false);guide.setXray(Boolean(gp.current.xray));guide.setGhost(gp.current.ghostCable??null);guide.setFocus(gp.current.exerciseFocus??null);
   {const fresh=newCableIds(prevBoard.current,board);guide.animateNew(scene,fresh);batchStaticCables(scene,new Set(fresh));}prevBoard.current=board;
   // Fit everything on first open (racks, bench, tray); later rebuilds keep the user's camera.

@@ -103,7 +103,10 @@ export function inferDesign(b:Board):Design{
   const net=n2(pi.ip!).map((x,i)=>x&n2(pi.mask!)[i]).join('.'),mine=[1,2,3,4,5,6].map(k=>ipAdd(net,k)).find(ip=>ip!==pi.ip)!;wan.push({edge:e,port:n.port,ip:mine,mask:pi.mask!,gw:pi.ip!});}
  const loop=new Map<string,string>();const cnt=[0,0,0];l3.forEach((d,i)=>{const grp=!dc?0:edges.includes(d)?2:l3sw.includes(d)&&!blocks.some(k=>k.gws.includes(d))?0:1;cnt[grp]++;loop.set(d.id,edges.includes(d)&&d.net?.loopbacks?.['0']?.ip?d.net.loopbacks['0'].ip:dc?`10.254.${grp}.${cnt[grp]}`:`10.254.0.${i+1}`);});
  const dhcpServer=new Map<string,Device>();for(const k of blocks){if(dc)continue;dhcpServer.set(k.key,k.kind!=='svi'?k.gws[0]:(edges[0]&&RELAY_SERVER.has(flavorOf(edges[0]))?edges[0]:k.gws[0]));}
- const asn=new Map<string,number>();if(dc){let li=0;for(const s of l3sw)asn.set(s.id,blocks.some(k=>k.gws.includes(s))?65100+(++li):65000);for(const e of edges)asn.set(e.id,65500);}
+ const asn=new Map<string,number>();if(dc){let li=0;for(const s of l3sw)asn.set(s.id,blocks.some(k=>k.gws.includes(s))?65100+(++li):65000);for(const e of edges)asn.set(e.id,65500);
+  /* any other routed hop in the fabric (e.g. a firewall between the border leaves and the edge routers, cabled with preconfigured interfaces) runs its own AS */
+  let fi=0;for(const d of l3)if(!asn.has(d.id))asn.set(d.id,65200+(++fi));
+  for(const l of p2p)for(const x of [l.a,l.b])if(!asn.has(x.id)){const g=x.net?.bgp?.asn;asn.set(x.id,g??65200+(++fi));}}
  // DC border: an edge that is not yet cabled into the fabric uplinks to two spines (the switches without servers)
  const needCable:Design['needCable']=[];if(dc)for(const e of edges)if(!N(e).some(x=>x.peer.kind==='switch')){const spines=l3sw.filter(s=>!blocks.some(k=>k.gws.includes(s)));needCable.push({edge:e,to:(spines.length?spines:l3sw).slice(0,2)});}
  return {mode:dc?'dc':'campus',provider:[...provider,...carrier],edges,l3,access,blocks,p2p,wan,loop,hostVlan,dhcpServer,useOspf:!dc&&l3.length>=2,asn,needCable};
