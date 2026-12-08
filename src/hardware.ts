@@ -46,6 +46,9 @@ export const scopePeek=<T>(b:Board,key:string):T|undefined=>{const sc=active(b);
 export const isPinned=(b:Board)=>!!renderScope&&renderScope.b===b;
 const scopeExtra=new WeakMap<Scope,Map<string,unknown>>();
 export function scopeMemo<T>(b:Board,key:string,fn:()=>T):T{const sc=active(b);if(!sc)return fn();let m=scopeExtra.get(sc);if(!m)scopeExtra.set(sc,m=new Map());if(m.has(key))return m.get(key) as T;const v=fn();m.set(key,v);return v;}
+/** A cache scope kept across several separate calls on one immutable board (a build resumed in idle slices). */
+export function boardScope(b:Board):unknown{return renderScope&&renderScope.b===b?renderScope:{b,links:new Map(),psus:new WeakMap()};}
+export function withScope<T>(s0:unknown,fn:()=>T):T{const s1=s0 as Scope;if(scope===s1)return fn();const prev=scope;scope=s1;try{return fn();}finally{scope=prev;}}
 export function withBoardCache<T>(b:Board,fn:()=>T):T{if(scope&&scope.b===b)return fn();const prev=scope;scope=renderScope&&renderScope.b===b?renderScope:{b,links:new Map(),psus:new WeakMap()};try{return fn();}finally{scope=prev;}} /* a pinned (immutable) board keeps its caches across calls */
 /* UI render cache: the UI renders immutable boards, so it can opt in to keep one scope for the board it is drawing
    (every faceplate, LED and port tooltip then shares link results). Tests and engines that edit in place never opt in. */

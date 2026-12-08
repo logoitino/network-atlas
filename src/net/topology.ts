@@ -31,7 +31,7 @@ const useLanes=(b:Board)=>{LANES=breakoutLanes(b);};
 /** Ports of a device with breakout heads expanded into their lane interfaces. */
 export function ports(d:Pick<Device,'id'|'kind'|'modelKey'|'reference'>):readonly string[]{const dm=LANES.get((d as Device).id);const base=basePorts(d);if(!dm)return base;return base.flatMap(p=>dm.get(p)??[p]);}
 export function portsWithLanes(b:Board,d:Device):readonly string[]{useLanes(b);return ports(d);}
-import {linkDetail,deviceOnline,withBoardCache,setFibrePathHook} from '../hardware.ts';
+import {linkDetail,deviceOnline,withBoardCache,setFibrePathHook,boardScope,withScope} from '../hardware.ts';
 import {portProfile} from '../switching.ts';
 
 import {macFor,portMaxRate,boardCopperRate} from '../portTelemetry.ts';
@@ -407,9 +407,17 @@ export function mgmtInVrf(d:Device):boolean{const v=mgmtCfg(d)?.vrf;return !(v!=
 /** Linux NOSes whose system services (image fetch, NTP, syslog, DNS, SSH client) run in the mgmt VRF by default */
 export const mgmtVrfServices=(d:Device)=>['cumulus','sonic','nvos','nvue'].includes(cliFlavor(d) as string);
 export function mgmtIfName(d:Device):string{const f=cliFlavor(d) as string;return f==='nxos'?'mgmt0':f==='eos'?'Management1':f==='junos'?(/^mx/.test(String(d.reference??d.modelKey))?'fxp0':'em0'):f==='cumulus'||f==='sonic'||f==='fboss'||f==='nvue'||f==='nvos'?'eth0':f==='aruba'?'mgmt':f==='panos'?'mgt':f==='aoscx'?'mgmt':f==='ios'?(d.kind==='switch'?'GigabitEthernet0/0':'GigabitEthernet0'):'mgmt0';}
+/** Devices joined by cables (and stack membership): the reach of any L2 control-plane hello. Memoised per board revision. */
+const CC_MEMO=new WeakMap<Board,Map<string,string>>();
+export function cableComp(b:Board):Map<string,string>{let m=CC_MEMO.get(b);if(m)return m;const par=new Map<string,string>();for(const d of b.devices)par.set(d.id,d.id);
+ const find=(x:string):string=>{let r=x;while(par.get(r)!==r)r=par.get(r)!;while(par.get(x)!==r){const n=par.get(x)!;par.set(x,r);x=n;}return r;};
+ const uni=(a:string,z:string)=>{if(!par.has(a)||!par.has(z))return;const x=find(a),y=find(z);if(x!==y)par.set(x,y);};
+ for(const c of b.cables)uni(c.a.device,c.b.device);for(const d of b.devices)if(d.stackOn)uni(d.id,d.stackOn);
+ m=new Map();for(const d of b.devices)m.set(d.id,find(d.id));CC_MEMO.set(b,m);return m;}
 export function haRoles(b:Board,linkUp:(d:Device,p:string)=>boolean):Map<string,HaRole>{const out=new Map<string,HaRole>(),groups=new Map<string,Device[]>();
- for(const d of b.devices){const h=d.net?.ha as HaCfg|undefined;if(h?.group&&h.mode==='active-passive')groups.set(h.group,[...(groups.get(h.group)??[]),d]);}
- for(const [g,ms] of groups){const cfg=(d:Device)=>d.net!.ha as HaCfg;const pickup=(d:Device)=>cfg(d).sessionPickup??(cfg(d).vendor==='unifi'||(cfg(d).vendor==='panos'&&cfg(d).hbPorts.length>=2));
+ /* a cluster is the members cabled together (heartbeat links): two sites using one cluster name are two clusters */
+ const cc=cableComp(b);for(const d of b.devices){const h=d.net?.ha as HaCfg|undefined;if(h?.group&&h.mode==='active-passive'){const k=h.group+'\u0001'+(cc.get(d.id)??d.id);groups.set(k,[...(groups.get(k)??[]),d]);}}
+ for(const [gk,ms] of groups){const g=gk.split('\u0001')[0];const cfg=(d:Device)=>d.net!.ha as HaCfg;const pickup=(d:Device)=>cfg(d).sessionPickup??(cfg(d).vendor==='unifi'||(cfg(d).vendor==='panos'&&cfg(d).hbPorts.length>=2));
   if(ms.length<2){for(const d of ms)out.set(d.id,{role:'standalone',group:g,reason:'no HA peer found (check group-id / cluster name)',hb:cfg(d).hbPorts,pickup:pickup(d)});continue;}
   const why=(d:Device)=>!deviceOnline(d)?'powered off':(cfg(d).monitorPorts??[]).find(p=>!linkUp(d,p))?`monitored port ${(cfg(d).monitorPorts??[]).find(p=>!linkUp(d,p))} down`:undefined;
   const elig=ms.filter(d=>!why(d)),pw=(x:string|undefined,y:string|undefined)=>x!==undefined&&y!==undefined&&x===y;
@@ -463,7 +471,7 @@ function buildIfs(b:Board,peer:Ctx['peer']){
   for(const [g,x] of Object.entries(sb??{})){if(!isIp(x.ip))continue;
    // routers only hear each other with the same protocol + version + authentication (VRRP also discards adverts with another interval)
    const xx=x as {proto?:string;version?:number;auth?:string;advert?:number;adv?:number;hello?:number};const proto=xx.proto??'hsrp',ver=proto==='hsrp'?(xx.version??1):3,auth=xx.auth??(proto==='hsrp'?'cisco':''),adv=proto==='vrrp'?(xx.adv??xx.advert??1):0;
-   const k=`${g}|${x.ip}|${netOf(i.ip,i.mask)}|${proto}|${ver}|${auth}|${adv}`;const arr=groups.get(k)??[];const dec=(x.track??[]).filter(t=>TRACK_DOWN.has(`${i.dev.id}|${t.object}`)).reduce((s0,t)=>s0+(t.decrement??10),0);arr.push({i,prio:(x.priority??100)-dec});groups.set(k,arr);}}
+   const k=`${g}|${x.ip}|${netOf(i.ip,i.mask)}|${proto}|${ver}|${auth}|${adv}|${cableComp(b).get(i.dev.id)??i.dev.id}`; /* hellos only reach routers cabled together: two sites reusing one VIP plan elect separately */const arr=groups.get(k)??[];const dec=(x.track??[]).filter(t=>TRACK_DOWN.has(`${i.dev.id}|${t.object}`)).reduce((s0,t)=>s0+(t.decrement??10),0);arr.push({i,prio:(x.priority??100)-dec});groups.set(k,arr);}}
  for(const [k,arr] of groups){const win=arr.sort((a,b)=>b.prio-a.prio||ip2n(b.i.ip!)-ip2n(a.i.ip!))[0];const [g,vip,,proto,ver]=k.split('|');const gn=Number(g);
   const vmac=proto==='vrrp'?'00:00:5e:00:01:'+gn.toString(16).padStart(2,'0').slice(-2):ver==='2'?'00:00:0c:9f:f'+(gn>>8&15).toString(16)+':'+(gn&255).toString(16).padStart(2,'0'):'00:00:0c:07:ac:'+gn.toString(16).padStart(2,'0').slice(-2);
   out.get(win.i.dev.id)!.push({...win.i,key:win.i.key+'#hsrp'+g+'.'+proto+ver,ip:vip,mac:vmac,vip:true,helper:undefined});}
@@ -1364,10 +1372,14 @@ function* buildByComponents(b:Board,sig:string):Generator<string,Ctx|undefined,v
  const uni=(a:string,z:string)=>{const x=find(a),y=find(z);if(x!==y)par.set(x,y);};
  for(const d of b.devices)par.set(d.id,d.id);
  for(const c of b.cables)if(par.has(c.a.device)&&par.has(c.b.device))uni(c.a.device,c.b.device);
- let red:string|undefined,rf:string|undefined;
+ let red:string|undefined;
+ /* radio couples devices only within a site (a sited client associates with APs of its own site, wifiAssociations);
+    an unsited Wi-Fi client may join any AP, so then every radio device is one component */
+ const rfSite=new Map<string,string>();let rfUnsited=false;
  for(const d of b.devices){if(d.stackOn&&par.has(d.stackOn))uni(d.id,d.stackOn);const s=f.dev.get(d.id)!;
-  if(s.includes('"ha"')||s.includes('"svl"')||s.includes('"mlag"')||s.includes('"standby"')||s.includes('"vrrp"')){if(red)uni(red,d.id);else red=d.id;}
-  if(rfPositioned(d)||hasRadio(d)){if(rf)uni(rf,d.id);else rf=d.id;}}
+  if(s.includes('"svl"')||s.includes('"mlag"')){if(red)uni(red,d.id);else red=d.id;} /* HSRP/VRRP and HA clusters elect within their cabled component (cableComp), so they need no global coupling */
+  if(rfPositioned(d)||hasRadio(d)){const k=d.site??'';if(!d.site&&rfPositioned(d)&&!hasRadio(d))rfUnsited=true;const r0=rfSite.get(k);if(r0)uni(r0,d.id);else rfSite.set(k,d.id);}}
+ if(rfUnsited){const rs=[...rfSite.values()];for(let i=1;i<rs.length;i++)uni(rs[0],rs[i]);}
  const groups=new Map<string,Device[]>();for(const d of b.devices){const r=find(d.id);const g=groups.get(r);if(g)g.push(d);else groups.set(r,[d]);}
  if(groups.size<4)return;
  const devH=bigHash([...f.dev.values()].join('\n'));
@@ -1390,7 +1402,13 @@ function* buildByComponents(b:Board,sig:string):Generator<string,Ctx|undefined,v
   if(e&&!e.devs.every((d,i)=>d===devs[i]||JSON.stringify(rfPositioned(d)?d:{...d,x:0,y:0})===f.dev.get(devs[i].id)))e=undefined;
   if(!e){const sub:Board={...b,devices:devs,cables:cabs,racks:racks.map(x=>rackById.get(x)).filter((x):x is Board['racks'][number]=>!!x),sites:sites.map(x=>siteById.get(x)).filter((x):x is NonNullable<Board['sites']>[number]=>!!x),serviceCables:sv};
    const save=[LB,LBF,COMP_TP] as const;LB=b;LBF=f;COMP_TP=mine;NOMEMO++;
-   let cx:Ctx;try{cx=withBoardCache(sub,()=>buildCtxInner(sub));}finally{[LB,LBF,COMP_TP]=save;NOMEMO--;}
+   let cx:Ctx;
+   if(devs.length<60){try{cx=withBoardCache(sub,()=>buildCtxInner(sub));}finally{[LB,LBF,COMP_TP]=save;NOMEMO--;}}
+   else{ /* a big component (sites joined through a shared internet POP …) builds in its own stages, so an idle slice never
+           carries the whole component: the module state it needs is re-established around every step */
+    [LB,LBF,COMP_TP]=save;NOMEMO--;const g=buildCtxSteps(sub),sc=boardScope(sub);let r:IteratorResult<string,Ctx>;
+    for(;;){const sv=[LB,LBF,COMP_TP] as const;LB=b;LBF=f;COMP_TP=mine;NOMEMO++;try{r=withScope(sc,()=>g.next());}finally{[LB,LBF,COMP_TP]=sv;NOMEMO--;}
+     if(r.done){cx=r.value;break;}yield 'component:'+r.value;}}
    e={cx,devs:[...devs]};built++;componentStats.built++;if(built%50===0)yield 'components';}
   else {COMP_MEMO.delete(key);e.devs=[...devs];componentStats.reused++;}
   COMP_MEMO.set(key,e);parts.push({cx:e.cx,devs});}
