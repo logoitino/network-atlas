@@ -4,7 +4,7 @@
    iface.policyRouteMap (engine: src/net/sdwan.ts pbrSteer). */
 import type {L2Api} from './v34b.ts';
 type Any=any; // eslint-disable-line @typescript-eslint/no-explicit-any
-type Rm={seq:number;action:'permit'|'deny';matchAcl?:string[];setNextHop?:{ip:string;track?:number}[];setIface?:string[];setDefaultNextHop?:string[]};
+type Rm={seq:number;action:'permit'|'deny';matchAcl?:string[];matchInterface?:string[];setNextHop?:{ip:string;track?:number}[];setIface?:string[];setDefaultNextHop?:string[]};
 
 export const pbrPrompt=(cobj:string|undefined)=>String(cobj??'').startsWith('rmap:')?'(config-route-map)#':undefined;
 const cur=(c:Any):{name:string;seq:number}|undefined=>{const m=/^rmap:(.+):(\d+)$/.exec(String(c.s.cobj??''));return m?{name:m[1],seq:Number(m[2])}:undefined;};
@@ -22,6 +22,8 @@ export function registerPbr(A:L2Api){const {confG,ifG,execG,xG,edit,ok,caretFor}
   .add('no route-map <WORD> deny <N>',(c:Any,a:string[])=>edit(c,(n:Any)=>{if(n.routeMaps?.[a[0]])n.routeMaps[a[0]]=n.routeMaps[a[0]].filter((x:Rm)=>x.seq!==+a[1]);}));
  // match / set (route-map mode)
  xG.add('match ip address <LINE>',(c:Any,a:string[])=>{if(!cur(c))return ok(caretFor(c,0));const acls=a[0].split(/\s+/);if(acls.some(x=>x==='prefix-list'))return ok('% "match ip address prefix-list" applies to routing protocols; policy routing matches access lists');return entry(c,e=>{e.matchAcl=[...new Set([...(e.matchAcl??[]),...acls])];});})
+  .add('match interface <LINE>',(c:Any,a:string[])=>{if(!cur(c))return ok(caretFor(c,0));const ks:string[]=[];for(const x of a[0].split(/\s+/)){const p=A.resolveIf(c.d,x);if(!p&&!/^(dialer|tunnel|loopback)\d+$/i.test(x))return ok(caretFor(c,c.raw.lastIndexOf(x)));ks.push(p??x);}return entry(c,e=>{e.matchInterface=[...new Set([...(e.matchInterface??[]),...ks])];});})
+  .add('no match interface',(c:Any)=>entry(c,e=>{delete e.matchInterface;}))
   .add('no match ip address',(c:Any)=>entry(c,e=>{delete e.matchAcl;})).add('no match ip address <LINE>',(c:Any,a:string[])=>entry(c,e=>{const rm=a[0].split(/\s+/);e.matchAcl=(e.matchAcl??[]).filter(x=>!rm.includes(x));if(!e.matchAcl.length)delete e.matchAcl;}))
   .add('set ip next-hop verify-availability <A.B.C.D> <N> track <N>',(c:Any,a:string[])=>{if(!A.isIp(a[0]))return ok(caretFor(c,c.raw.lastIndexOf(a[0])));const seq=+a[1],tr=+a[2];
     return entry(c,e=>{const l=(e.setNextHop??[]).filter(x=>x.ip!==a[0]);const withSeq=[...l.map((x,i)=>({...x,_s:(x as Any)._s??i+1})),{ip:a[0],track:tr,_s:seq}].sort((p,q)=>p._s-q._s);e.setNextHop=withSeq.map(x=>({ip:x.ip,...(x.track!==undefined?{track:x.track}:{}),_s:x._s} as Any));});})
@@ -38,7 +40,7 @@ export function registerPbr(A:L2Api){const {confG,ifG,execG,xG,edit,ok,caretFor}
  // shows
  const trackUp=(c:Any,id:number):boolean|undefined=>{const t=((c.rt as Any)?.trackState?.(c.b,c.d.id)??[]) as {id:number;up:boolean}[];const x=t.find(y=>Number(y.id)===id);return x?x.up:undefined;};
  const showMaps=(c:Any,only?:string)=>{const maps=(A.extOf(c.d).routeMaps??{}) as Record<string,Rm[]>;const L:string[]=[];const ctr=((c.rt as Any)?.pbrCounters?.(c.b,c.d.id)??{}) as Record<string,{pkts:number;bytes:number}>;
-  for(const [nm,list] of Object.entries(maps)){if(only&&nm!==only)continue;for(const e of list){L.push(`route-map ${nm}, ${e.action}, sequence ${e.seq}`,'  Match clauses:',...(e.matchAcl?.length?[`    ip address (access-lists): ${e.matchAcl.join(' ')} `]:[]),'  Set clauses:',
+  for(const [nm,list] of Object.entries(maps)){if(only&&nm!==only)continue;for(const e of list){L.push(`route-map ${nm}, ${e.action}, sequence ${e.seq}`,'  Match clauses:',...(e.matchAcl?.length?[`    ip address (access-lists): ${e.matchAcl.join(' ')} `]:[]),...(e.matchInterface?.length?[`    interface ${e.matchInterface.map(p=>A.ports(c.d).includes(p)?A.cliName(c.d,p):p).join(' ')} `]:[]),'  Set clauses:',
    ...(e.setNextHop??[]).filter(x=>x.track!==undefined).map(x=>{const u=trackUp(c,x.track!);return `    ip next-hop verify-availability ${x.ip} ${(x as Any)._s??1} track ${x.track}  ${u===undefined?'[down]':u?'[up]':'[down]'}`;}),
    ...((e.setNextHop??[]).filter(x=>x.track===undefined).length?[`    ip next-hop ${(e.setNextHop??[]).filter(x=>x.track===undefined).map(x=>x.ip).join(' ')}`]:[]),
    ...(e.setIface?.length?[`    interface ${e.setIface.map(p=>p==='Null0'||!A.ports(c.d).includes(p)?p:A.cliName(c.d,p)).join(' ')}`]:[]),...(e.setDefaultNextHop?.length?[`    ip default next-hop ${e.setDefaultNextHop.join(' ')}`]:[]),
@@ -52,7 +54,7 @@ export function registerPbr(A:L2Api){const {confG,ifG,execG,xG,edit,ok,caretFor}
 
 /** running-config: route-maps after the ACLs, `ip policy route-map` inside each interface block */
 export function pbrInject(A:L2Api,d:Any,L:string[]){const n=A.extOf(d);const maps=(n.routeMaps??{}) as Record<string,Rm[]>;const blk:string[]=[];
- for(const [nm,list] of Object.entries(maps))for(const e of list){blk.push(`route-map ${nm} ${e.action} ${e.seq}`,...(((e as Any).description)?[` description ${(e as Any).description}`]:[]),...(e.matchAcl?.length?[` match ip address ${e.matchAcl.join(' ')}`]:[]),
+ for(const [nm,list] of Object.entries(maps))for(const e of list){blk.push(`route-map ${nm} ${e.action} ${e.seq}`,...(((e as Any).description)?[` description ${(e as Any).description}`]:[]),...(e.matchAcl?.length?[` match ip address ${e.matchAcl.join(' ')}`]:[]),...(e.matchInterface?.length?[` match interface ${e.matchInterface.map(p=>A.ports(d).includes(p)?A.longIf(d,p):p).join(' ')}`]:[]),
   ...(e.setNextHop??[]).filter(x=>x.track!==undefined).map(x=>` set ip next-hop verify-availability ${x.ip} ${(x as Any)._s??1} track ${x.track}`),...((e.setNextHop??[]).filter(x=>x.track===undefined).length?[` set ip next-hop ${(e.setNextHop??[]).filter(x=>x.track===undefined).map(x=>x.ip).join(' ')}`]:[]),
   ...(e.setIface?.length?[` set interface ${e.setIface.map(p=>p==='Null0'||!A.ports(d).includes(p)?p:A.longIf(d,p)).join(' ')}`]:[]),...(e.setDefaultNextHop?.length?[` set ip default next-hop ${e.setDefaultNextHop.join(' ')}`]:[]),'!');}
  if(blk.length){const i=L.findIndex(l=>/^(line |control-plane|end$)/.test(l));L.splice(i<0?L.length:i,0,...blk);}
