@@ -8,12 +8,15 @@ import {portDisplayName} from './portNames.ts';
 import {cableLength} from './path/lengths.ts';
 import {acceptsCable,plugCable} from './liveGuide.ts';
 import {patchPartner} from './panels.ts';
+import {isMpoTrunk,BREAKOUT,breakoutHead} from './cabling.ts';
+import {cableFibre} from './optics.ts';
 
 export type CableEndView={end:'a'|'b';device:string;deviceName:string;port:string;name:string;short:string;panel:boolean};
 export type CableView={id:string;type?:CableType;typeLabel:string;media:Cable['media'];lengthM:number;lengthBasis:string;estimated:boolean;
  ends:[CableEndView,CableEndView];label:string;labelSet:boolean;printed:[string,string];up:boolean;reason:string;
  /** the full patched path end to end, device:port hops through patch panels (both directions from this cable) */path:string[];
- /** cable types both ends accept, current first */types:CableType[]};
+ /** cable types both ends accept, current first */types:CableType[];
+ /** v42: MPO trunk build "MPO-12 trunk · Type B · female/female · OM4"; breakout "1 × QSFP-DD → 4 legs (leg 2 of 4)" */mpo?:string;breakout?:string};
 
 const endView=(b:Board,e:Endpoint,end:'a'|'b'):CableEndView=>{const d=at(b,e.device);return {end,device:e.device,deviceName:d?.name??e.device,port:e.port,
  name:d?portDisplayName(d,e.port,'long'):e.port,short:d?portDisplayName(d,e.port,'short'):e.port,panel:d?.kind==='patch'};};
@@ -30,6 +33,16 @@ function walk(b:Board,from:Endpoint,via:Cable):string[]{
  return hops;
 }
 
+/** "MPO-12 trunk · Type B · female/female · OM4" (TIA-568.3-D polarity; gender a-end/b-end; fibre grade). */
+export function mpoLine(c:Cable):string|undefined{
+ if(!isMpoTrunk(c.type))return;const n=/mpo16/.test(c.type!)?16:/mpo24/.test(c.type!)?24:12,pol=c.polarity??'B',g=c.mpoGender??'FF',gw=(x:string)=>x==='M'?'male (pinned)':'female';
+ return `MPO-${n} trunk · Type ${pol} · ${gw(g[0])}/${gw(g[1])} · ${cableFibre(c.type)??(/os2/.test(c.type!)?'OS2':'OM4')}${/os2/.test(c.type!)?' · APC':''}`;
+}
+/** Breakout description for one leg: "QSFP-DD head → 4 legs · leg 2 of 4". */
+export function breakoutLine(b:Board,c:Cable):string|undefined{
+ const bo=c.type?BREAKOUT[c.type]:undefined;if(!bo)return;const h=breakoutHead(b,c);const n=b.cables.filter(x=>x.type===c.type&&h&&((x.a.device===h.device&&x.a.port===h.port)||(x.b.device===h.device&&x.b.port===h.port))).length;
+ return `${bo.head.join('/')} head → ${bo.legs} × ${bo.leg.join('/')} legs at ${bo.legRate}G · leg ${c.lane??1} of ${bo.legs}${n<bo.legs?` (${n} plugged)`:''}`;
+}
 export function cableView(b:Board,id:string):CableView|undefined{
  const c=b.cables.find(x=>x.id===id);if(!c)return;
  const A=endView(b,c.a,'a'),B=endView(b,c.b,'b'),L=cableLength(b,c),ld=linkDetailOf(b,c),printed=cableEndLabels(b,c) as [string,string];
@@ -41,7 +54,7 @@ export function cableView(b:Board,id:string):CableView|undefined{
  const types=c.type?[c.type,...fits.filter(t=>t!==c.type)]:fits;
  return {id:c.id,type:c.type,typeLabel:c.type?CABLE_TYPES[c.type].label:c.media==='fiber'?'Fiber patch cord':'Copper patch cord',media:c.media,
   lengthM:Math.round(L.meters*10)/10,lengthBasis:L.basis,estimated:Boolean((L as {estimated?:boolean}).estimated),ends:[A,B],label:c.label??printed[0],labelSet:Boolean(c.label),printed,
-  up:carrier(b,c),reason:ld.reason,path,types};
+  up:carrier(b,c),reason:ld.reason,path,types,...(mpoLine(c)?{mpo:mpoLine(c)}:{}),...(breakoutLine(b,c)?{breakout:breakoutLine(b,c)}:{})};
 }
 
 export type CableAction={kind:'unplug';end?:'a'|'b'}|{kind:'type';type:CableType}|{kind:'label';label:string}|{kind:'replug';end:'a'|'b';to:Endpoint}|{kind:'trace'};

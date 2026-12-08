@@ -1046,8 +1046,8 @@ function aiSpec(m:string|undefined):PanelSpec|undefined{
    const jacks:Jack[]=[],extras:Extra[]=[];
    // Two ConnectX-8 IO boards, each carrying two 800G OSFP cages (one per GPU) — HPE GB300 NVL72 QuickSpecs.
    for(let b=0;b<2;b++)extras.push({kind:'module',x:26+b*66,y:-12,w:58,h:23,fill:'#2a3138',text:'',label:`ConnectX-8 IO board ${b+1} (2 × 800G OSFP · GPU ${2*b+1}–${2*b+2})`});
-   for(let i=0;i<4;i++)jacks.push({x:30+Math.floor(i/2)*66+(i%2)*26,y:-8,w:24,h:15,type:'qsfp',conn:'OSFP',label:`CX8 ${i+1} · ConnectX-8 SuperNIC 800G OSFP (IO board ${Math.floor(i/2)+1}, backend scale-out, GPU ${i+1})`,legend:`CX${i+1}`});
-   for(let i=0;i<2;i++)jacks.push({x:-40+i*24,y:-7,w:20,h:13,type:'qsfp',conn:'QSFP56',label:`DPU p${i} · BlueField-3 200G (frontend; QSFP112 modelled as 200G QSFP56-class)`,legend:`DPU${i}`});
+   for(let i=0;i<4;i++)jacks.push({x:30+Math.floor(i/2)*66+(i%2)*26,y:-8,w:24,h:15,type:'qsfp',conn:'OSFP-RHS',label:`CX8 ${i+1} · ConnectX-8 SuperNIC 800G OSFP-RHS flat-top (IO board ${Math.floor(i/2)+1}, backend scale-out, GPU ${i+1})`,legend:`CX${i+1}`});
+   for(let i=0;i<2;i++)jacks.push({x:-40+i*24,y:-7,w:20,h:13,type:'qsfp',conn:'QSFP112',label:`DPU p${i} · BlueField-3 B3220 200GbE (frontend, QSFP112 cage)`,legend:`DPU${i}`});
    // Front I/O (HPE QuickSpecs FIO): RJ-45 1GbE BMC, USB 3.0, USB 2.0 (UART), Mini DisplayPort.
    jacks.push({x:-62,y:-6,w:11,h:9,type:'rj45',conn:'management',label:'BMC · 1GbE OOB management (RJ-45)'},{x:-74,y:-8,w:8,h:5,type:'usb',conn:'USB',label:'USB 2.0 · UART service console'},{x:-74,y:0,w:8,h:5,type:'usb',conn:'USB',label:'USB 3.0'},{x:-76,y:9,w:7,h:4,type:'blank',conn:'USB',label:'Mini DisplayPort (local video)',legend:'mDP'});
    for(let i=0;i<8;i++)extras.push({kind:'module',x:-184+i*13,y:-19,w:11,h:27,fill:'#2b3138',text:'',label:`E1.S NVMe bay ${i+1}`});

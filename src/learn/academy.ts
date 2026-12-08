@@ -1,0 +1,308 @@
+/* v43 Troubleshooting Academy: incident drills ("tickets") on real lab boards with hidden faults.
+   A ticket is a user-reported symptom ("Floor 3 can't print") on a working planner scenario that the ticket breaks:
+   configuration faults (a shut port, a wrong VLAN, a missing return route, a typo'd HSRP address …) and hardware /
+   intermittent faults from the engine's fault catalog (src/net/faults.ts). The learner investigates with the normal
+   tools, names the root cause, repairs it, and the engine (src/net/diagnose.ts) decides when the user's expectation works
+   again. A methodology coach asks Socratic questions before it gives answers; scoring weighs time to identify, time to
+   fix, hints, commands and collateral changes; the post-incident review shows the chain of evidence, the commands that
+   prove it and what a pro would have done faster; lessons go to a journal that brings past mistakes back as quick drills
+   (spaced repetition); XP, levels, streaks and badges keep people coming back. Pure: the UI calls these functions. */
+import type {Board,Device} from '../board.ts';
+import {planScenario,type ScenarioId} from '../planner/index.ts';
+import {injectFault,clearFault,faultsOf,catalogEntry,detectFor,FAULT_CATALOG,type Cause} from '../net/faults.ts';
+import {diagnoseGoal,type Goal} from '../net/diagnose.ts';
+import {createNetRuntime} from '../net/engine.ts';
+import {commandsFor,verifyFor} from '../cli/intents.ts';
+import {portDisplayName} from '../portNames.ts';
+import type {LearnerLevel} from './levels.ts';
+import {vendorize} from './vendorText.ts';
+
+export type Tier='beginner'|'intermediate'|'advanced'|'expert';
+type Layer=1|2|3|4|7;
+/** A configuration fault: how the ticket breaks the board, and what proves and fixes it. */
+type ConfigFault={kind:'config';id:string;title:string;layer:Layer;device:string;port?:string;
+ break:(b:Board)=>Board;rootCause:string;
+ /** intents whose show/verify commands prove the cause on the device (rendered per vendor) */proveWith:string[];
+ /** the fix as an intent on the device (rendered per vendor for the review) */fix:{intent:string;params?:Record<string,unknown>;label:string}};
+/** A hardware / intermittent fault from the engine catalog, repaired by choosing the right physical action. */
+type CatalogFault={kind:'catalog';id:string;cause:Cause;target:(b:Board)=>{device?:string;port?:string;cable?:string};intermittent?:boolean};
+export type TicketFault=ConfigFault|CatalogFault;
+export type Ticket={id:string;tier:Tier;title:string;/** the user's words */symptom:string;reporter:string;scenario:ScenarioId;
+ /** how wide the problem is — the first coach question */scope:'one'|'group'|'everyone';
+ faults:TicketFault[];/** expectations that must work again (engine goals) */goals:Goal[];
+ /** devices worth looking at first (for Show me / the coach) */start:string[];parMinutes:number;lesson:string;
+ /** wrong root-cause choices shown next to the real ones */distractors:string[]};
+
+// ------------------------------------------------------------------------------------------------ helpers
+const dev=(b:Board,id:string)=>b.devices.find(d=>d.id===id);
+const patch=(b:Board,id:string,f:(d:Device)=>void):Board=>({...b,devices:b.devices.map(d=>{if(d.id!==id)return d;const c=structuredClone(d);f(c);return c;})});
+const cableBetween=(b:Board,a:string,z:string)=>b.cables.find(c=>(c.a.device===a&&c.b.device===z)||(c.a.device===z&&c.b.device===a));
+const portTo=(b:Board,a:string,z:string)=>{const c=cableBetween(b,a,z);return c?(c.a.device===a?c.a.port:c.b.port):undefined;};
+const shut=(id:string,port:string)=>(b:Board)=>patch(b,id,d=>{d.disabled=[...new Set([...d.disabled,port])];});
+const accessVlan=(id:string,port:string,vlan:number)=>(b:Board)=>patch(b,id,d=>{d.portProfiles={...(d.portProfiles??{}),[port]:{mode:'access',vlan}};});
+const gw=(b:Board,host:string)=>{const h=dev(b,host)?.net;return h?.host?.mode==='dhcp'?h.lease?.gateway:h?.host?.gateway;};
+
+// ------------------------------------------------------------------------------------------------ tickets
+export const TICKETS:Ticket[]=[
+ {id:'pc2-no-network',tier:'beginner',title:'"My PC says no network"',symptom:'PC-2 on the second switch shows "No network access" since this morning. The phone on the same desk works.',reporter:'Front desk',scenario:'small-office',scope:'one',start:['pc-2','acc-2'],parMinutes:4,
+  faults:[{kind:'config',id:'acc2-port-shut',title:'The switch port for PC-2 is administratively down (shutdown)',layer:1,device:'acc-2',port:'Cu1',break:shut('acc-2','Cu1'),
+   rootCause:'Someone shut ACC-2\'s port to PC-2 during a cleanup; an administratively down port sends nothing even with a perfect cable.',proveWith:['no-shutdown'],fix:{intent:'no-shutdown',params:{port:'Cu1'},label:'Enable the port (no shutdown)'}}],
+  goals:[{kind:'reach',from:'pc-2',to:{ip:'10.10.10.1'}}],distractors:['The patch cable is faulty','The DHCP pool is full','The phone is taking PC-2\'s address'],
+  lesson:'Start at layer 1: a port can be cabled and still be off. "administratively down" means someone typed shutdown.'},
+ {id:'server-unreachable',tier:'beginner',title:'"The file server is gone"',symptom:'Nobody in the office can open the shared drive on SRV-1. The internet works fine.',reporter:'Office manager',scenario:'small-office',scope:'everyone',start:['srv-1','acc-1'],parMinutes:6,
+  faults:[{kind:'config',id:'srv-wrong-vlan',title:'SRV-1\'s switch port is in the staff VLAN (10) instead of the server VLAN (50)',layer:2,device:'acc-1',port:'Cu6',break:accessVlan('acc-1','Cu6',10),
+   rootCause:'The server port was moved to VLAN 10 while patching. The server still uses its 10.10.50.x address, which is not reachable in VLAN 10.',proveWith:['access-port'],fix:{intent:'access-port',params:{port:'Cu6',vlan:50},label:'Put the server port back in VLAN 50'}}],
+  goals:[{kind:'reach',from:'pc-1',to:{ip:'10.10.50.10'}}],distractors:['The server crashed','The firewall blocks file sharing','DNS cannot resolve the server name'],
+  lesson:'When one server disappears for everyone, check its own port first — VLAN and status — before suspecting the whole network.'},
+ {id:'floor3-print',tier:'beginner',title:'"Floor 3 can\'t print"',symptom:'PC3 on floor 3 cannot reach the print server (Server, 192.168.4.10). Other floors print fine.',reporter:'Floor 3 team',scenario:'dual-isp-campus',scope:'one',start:['pc3','a-sw3'],parMinutes:6,
+  faults:[{kind:'config',id:'pc3-wrong-vlan',title:'PC3\'s access port on A-SW3 is in VLAN 20, not VLAN 30',layer:2,device:'a-sw3',port:'Cu3',break:accessVlan('a-sw3','Cu3',20),
+   rootCause:'PC3 keeps its 192.168.3.13 address but its port now sits in VLAN 20, so its gateway 192.168.3.1 is in another broadcast domain.',proveWith:['access-port'],fix:{intent:'access-port',params:{port:'Cu3',vlan:30},label:'Put PC3\'s port back in VLAN 30'}}],
+  goals:[{kind:'reach',from:'pc3',to:{ip:'192.168.4.10'}}],distractors:['The print server is out of paper','PC3 has the wrong DNS server','The EtherChannel between the distribution switches is down'],
+  lesson:'Address and VLAN must agree: the right IP in the wrong VLAN cannot reach its own gateway (ARP gets no answer).'},
+ {id:'vlan20-internet',tier:'intermediate',title:'"Everyone in sales lost the internet"',symptom:'All of VLAN 20 (PC2, PC5) lost the internet and every other network after a change window. VLAN 10, 30 and 40 are fine.',reporter:'Sales lead',scenario:'dual-isp-campus',scope:'group',start:['pc2','d-sw1','d-sw2'],parMinutes:8,
+  faults:[{kind:'config',id:'hsrp20-typo',title:'The HSRP virtual gateway for VLAN 20 was typed as 192.168.2.2 on both distribution switches',layer:3,device:'d-sw1',
+   break:b=>[ 'd-sw1','d-sw2'].reduce((bb,id)=>patch(bb,id,d=>{const g=d.net?.svis?.['20']?.standby?.['20'];if(g)g.ip='192.168.2.2';}),b),
+   rootCause:'Hosts in VLAN 20 use 192.168.2.1 as their gateway, but HSRP now owns 192.168.2.2 — nothing answers ARP for .1, so nothing leaves the VLAN.',proveWith:['hsrp'],fix:{intent:'hsrp',params:{group:20,vip:'192.168.2.1',vlan:20,ip:'192.168.2.254',mask:'255.255.255.0',priority:110,preempt:true},label:'Set the VLAN 20 virtual IP back to 192.168.2.1 on both switches (D-SW2: its own address .253, priority 100)'}}],
+  goals:[{kind:'internet',host:'pc2'},{kind:'internet',host:'pc5'}],distractors:['ISP-1 is down','The access switches lost their uplinks','NAT ran out of ports'],
+  lesson:'A whole VLAN failing together points at what that VLAN shares: its gateway. Compare the hosts\' gateway with what the routers actually own.'},
+ {id:'floor3-no-internet',tier:'intermediate',title:'"Floor 3 can browse nothing outside"',symptom:'PC3 can reach its own gateway and the other floors, but no website loads. Other floors browse normally.',reporter:'Floor 3 team',scenario:'dual-isp-campus',scope:'group',start:['pc3','r1','r2'],parMinutes:10,
+  faults:[{kind:'config',id:'return-route',title:'R1 and R2 lost their routes back to 192.168.3.0/24',layer:3,device:'r1',
+   break:b=>['r1','r2'].reduce((bb,id)=>patch(bb,id,d=>{if(d.net?.routes)d.net.routes=d.net.routes.filter(r=>r.prefix!=='192.168.3.0');}),b),
+   rootCause:'Traffic leaves fine, but the edge routers have no route back to VLAN 30, so replies from the internet are dropped at R1/R2 — a one-way path.',proveWith:['static-route'],fix:{intent:'static-route',params:{prefix:'192.168.3.0/24',nextHop:'10.1.1.2'},label:'Add the return routes for 192.168.3.0/24 on R1 and R2'}}],
+  goals:[{kind:'internet',host:'pc3'}],distractors:['PC3\'s default gateway is wrong','DNS is down for floor 3','Spanning tree blocks floor 3'],
+  lesson:'"Can reach the gateway but not beyond" — follow the path both ways. The return route is as important as the way out.'},
+ {id:'new-pc-apipa',tier:'intermediate',title:'"The new PC gets 169.254"',symptom:'A freshly imaged PC-2 shows 169.254.x.x and can\'t reach anything. The old PCs still work (they kept their leases).',reporter:'IT intern',scenario:'small-office',scope:'one',start:['pc-2','fw-1'],parMinutes:8,
+  faults:[{kind:'config',id:'dhcp-pool-gone',title:'The DHCP pool for the staff VLAN was deleted on FW-1',layer:7,device:'fw-1',
+   break:b=>patch(patch(b,'fw-1',d=>{if(d.net?.dhcpPools)d.net.dhcpPools=d.net.dhcpPools.filter(p=>!/^10\.10\.10\./.test(p.network));}),'pc-2',d=>{if(d.net)delete d.net.lease;}),
+   rootCause:'169.254 (APIPA) means the PC asked for an address and nobody answered: the staff pool is gone, so new clients get nothing while old leases keep working until they expire.',proveWith:['dhcp-pool'],fix:{intent:'dhcp-pool',params:{poolName:'STAFF',network:'10.10.10.0/24',gateway:'10.10.10.1'},label:'Recreate the staff DHCP pool'}}],
+  goals:[{kind:'getDhcp',host:'pc-2'}],distractors:['PC-2\'s cable is bad','The switch port is in the wrong VLAN','DNS is down'],
+  lesson:'169.254.x.x is a message: "I asked for DHCP and got no answer". Check the pool and the path to the DHCP server, not the PC.'},
+ {id:'maintenance-half-down',tier:'advanced',title:'"Half the campus lost the internet after maintenance"',symptom:'Since last night\'s maintenance, PCs whose gateway is active on D-SW1 have no internet. Two things were changed.',reporter:'NOC',scenario:'dual-isp-campus',scope:'everyone',start:['d-sw1','r1'],parMinutes:14,
+  faults:[{kind:'config',id:'r1-dsw1-shut',title:'R1\'s link to D-SW1 was left shut down',layer:1,device:'r1',port:'Cu3',break:shut('r1','Cu3'),
+    rootCause:'D-SW1\'s primary default route points at R1 over this link; with the link down, the primary is gone.',proveWith:['no-shutdown'],fix:{intent:'no-shutdown',params:{port:'Cu3'},label:'Enable R1\'s link to D-SW1'}},
+   {kind:'config',id:'dsw1-no-backup',title:'D-SW1\'s backup default route via R2 was deleted',layer:3,device:'d-sw1',break:b=>patch(b,'d-sw1',d=>{if(d.net?.routes)d.net.routes=d.net.routes.filter(r=>!(r.prefix==='0.0.0.0'&&r.nextHop==='10.1.4.1'));}),
+    rootCause:'Without the floating default via R2, D-SW1 has no way out once the R1 link is down — the redundancy existed on paper only.',proveWith:['floating-route'],fix:{intent:'floating-route',params:{prefix:'0.0.0.0/0',nextHop:'10.1.4.1',distance:10},label:'Re-add the backup default via 10.1.4.1 (distance 10)'}}],
+  goals:[{kind:'internet',host:'pc1'},{kind:'internet',host:'pc4'}],distractors:['ISP-2 is down','HSRP preempt is missing','The NAT pool is exhausted'],
+  lesson:'Two changes, two faults: fixing the first one restores service but hides the second. Re-test the redundancy (fail the primary) before you close the ticket.'},
+ {id:'voip-choppy',tier:'advanced',title:'"Calls are choppy and the phone keeps rebooting"',symptom:'Calls from the office break up all day, and PHONE-1 reboots every few minutes. Pings to the internet look fine.',reporter:'Reception',scenario:'small-office',scope:'group',start:['acc-1','fw-1','phone-1'],parMinutes:14,
+  faults:[{kind:'catalog',id:'fw-duplex',cause:'duplex-mismatch',target:b=>({device:'acc-1',port:portTo(b,'acc-1','fw-1')}),intermittent:true},
+   {kind:'catalog',id:'poe-budget',cause:'poe-overload',target:()=>({device:'acc-1'})}],
+  goals:[{kind:'internet',host:'pc-1'}],distractors:['The ISP link is saturated','The voice VLAN is missing','DNS is slow'],
+  lesson:'Pings that "look fine" can hide layer-1 problems: a duplex mismatch shows as late collisions and CRC errors under load; a PoE budget shows as devices that reboot. Read the counters and the logs.'},
+ {id:'dc-leaf-flap',tier:'expert',title:'"leaf-01 keeps flapping"',symptom:'Monitoring shows leaf-01\'s uplink to a spine going up and down several times an hour, and large transfers from its servers stall. Small pings pass.',reporter:'DC monitoring',scenario:'dc-evpn',scope:'group',start:['leaf-01'],parMinutes:20,
+  faults:[{kind:'catalog',id:'dirty-uplink',cause:'dirty-connector',target:b=>{const c=b.cables.find(x=>x.media==='fiber'&&[x.a.device,x.b.device].some(d=>/leaf-01/.test(dev(b,d)?.name??''))&&[x.a.device,x.b.device].some(d=>/spine/i.test(dev(b,d)?.name??'')));return {cable:c?.id};},intermittent:true},
+   {kind:'catalog',id:'mtu-hole',cause:'mtu-blackhole',target:b=>({device:b.devices.find(d=>/leaf-01/.test(d.name))?.id})}],
+  goals:[],distractors:['A spine reloaded','BGP hold timers are too short','The servers\' NICs are failing'],
+  lesson:'Intermittent + "small works, large stalls" are two different symptoms: flaps with CRC errors are layer 1 (clean and measure the fiber); large-packet stalls with small pings working are an MTU problem.'},
+ {id:'campus-double',tier:'expert',title:'"Floor 1 is slow and the print server drops out"',symptom:'Floor 1 users complain everything is slow; separately, the print server on floor 4 disappears every few minutes.',reporter:'Helpdesk',scenario:'dual-isp-campus',scope:'everyone',start:['a-sw1','a-sw4','server'],parMinutes:20,
+  faults:[{kind:'catalog',id:'asw1-duplex',cause:'duplex-mismatch',target:b=>({device:'a-sw1',port:portTo(b,'a-sw1','d-sw1')}),intermittent:true},
+   {kind:'catalog',id:'server-dupip',cause:'duplicate-ip',target:()=>({device:'server'}),intermittent:true}],
+  goals:[{kind:'reach',from:'pc1',to:{ip:'192.168.4.10'}}],distractors:['STP root moved to an access switch','HSRP is flapping','ISP-1 is congested'],
+  lesson:'Two tickets in one: separate the symptoms before you chase them. "Drops out every few minutes" for one host smells like a duplicate IP — check ARP for a second MAC.'},
+];
+export const ticket=(id:string)=>TICKETS.find(t=>t.id===id);
+export const ticketsByTier=(tier:Tier)=>TICKETS.filter(t=>t.tier===tier);
+
+// ------------------------------------------------------------------------------------------------ session
+export type CoachQuestion={id:string;q:string;choices:string[];answer:number;why:string;method:Method};
+export type Method='scope'|'bottom-up'|'follow-path'|'divide'|'one-change'|'verify';
+export const METHODS:Record<Method,{title:string;tip:string}>={
+ scope:{title:'Define the scope',tip:'Who is affected — one device, a group, everyone? The scope tells you what they share, and that is where the fault usually is.'},
+ 'bottom-up':{title:'Bottom-up (OSI)',tip:'Light and link first (layer 1), then VLANs and switching (2), then addressing and routing (3), then services (7). Each layer depends on the one below.'},
+ 'follow-path':{title:'Follow the path',tip:'Trace the packet hop by hop — and the reply back. Find the last place it was seen.'},
+ divide:{title:'Divide and conquer',tip:'Test from the middle: if the gateway answers, the fault is beyond it; if not, it is between you and it.'},
+ 'one-change':{title:'Change one thing at a time',tip:'Make one change, re-test, keep notes. Several changes at once hide which one fixed (or broke) it.'},
+ verify:{title:'Verify and close',tip:'Re-test what the user reported, then test the redundancy you rely on. Write down the root cause.'},
+};
+export type Session={ticket:string;startedAt:number;identifiedAt?:number;fixedAt?:number;hints:number;coach:Record<string,number>;commands:{device:string;line:string}[];
+ wrongGuesses:number;repairs:{fault:string;choice:string;ok:boolean}[];identified:string[];fixed:string[];
+ /** devices/cables the faults touched (changes elsewhere count as collateral) */scope:{devices:string[];cables:string[]};baseline:Record<string,string>;seed:number};
+type Built={board:Board;session:Session;faultIds:Record<string,string>};
+const sig=(x:unknown)=>JSON.stringify(x);
+/** Start a ticket: plan its scenario, break it, record the baseline. `seed` rotates distractor order. */
+export function startTicket(id:string,now=Date.now(),seed=0):Built{
+ const t=ticket(id);if(!t)throw new Error(`Unknown ticket ${id}`);
+ let b=planScenario(t.scenario).board;const touchedD=new Set<string>(),touchedC=new Set<string>(),ids:Record<string,string>={};
+ for(const f of t.faults){if(f.kind==='config'){const before=new Map(b.devices.map(d=>[d.id,sig(d)]));b=f.break(b);for(const d of b.devices)if(before.get(d.id)!==sig(d))touchedD.add(d.id);}
+  else{const tg=f.target(b);if(!tg.device&&!tg.cable)continue;const n=faultsOf(b).length;b=injectFault(b,f.cause,tg);const af=faultsOf(b)[n];ids[f.id]=af.id;if(tg.device)touchedD.add(tg.device);if(tg.cable){touchedC.add(tg.cable);const c=b.cables.find(x=>x.id===tg.cable);if(c){touchedD.add(c.a.device);touchedD.add(c.b.device);}}
+   if(tg.port&&tg.device){const c=b.cables.find(x=>(x.a.device===tg.device&&x.a.port===tg.port)||(x.b.device===tg.device&&x.b.port===tg.port));if(c){touchedC.add(c.id);touchedD.add(c.a.device===tg.device?c.b.device:c.a.device);}}}}
+ b={...b,netFaults:faultsOf(b).map(f=>({...f,hidden:true}))} as Board;
+ const baseline=Object.fromEntries([...b.devices.map(d=>[`d:${d.id}`,sig(d)]),...b.cables.map(c=>[`c:${c.id}`,sig(c)])]);
+ return {board:b,faultIds:ids,session:{ticket:id,startedAt:now,hints:0,coach:{},commands:[],wrongGuesses:0,repairs:[],identified:[],fixed:[],scope:{devices:[...touchedD],cables:[...touchedC]},baseline,seed}};
+}
+export const recordCommand=(s:Session,device:string,line:string):Session=>({...s,commands:[...s.commands,{device,line}]});
+
+// ------------------------------------------------------------------------------------------------ identify the root cause
+const faultTitle=(f:TicketFault)=>f.kind==='config'?f.title:catalogEntry(f.cause).title;
+/** Root-cause choices: the real causes plus distractors, in a seeded order. */
+export function causeChoices(t:Ticket,seed=0):string[]{const all=[...t.faults.map(faultTitle),...t.distractors];return all.map((x,i)=>({x,k:(i*7919+seed*104729)%all.length})).sort((a,z)=>a.k-z.k).map(o=>o.x);}
+/** The learner names a cause. Right → it counts as identified (time recorded when the last cause is named). */
+export function identify(t:Ticket,s:Session,choice:string,now=Date.now()):{session:Session;ok:boolean;feedback:string}{
+ const f=t.faults.find(x=>faultTitle(x)===choice);
+ if(!f)return {session:{...s,wrongGuesses:s.wrongGuesses+1},ok:false,feedback:'Not this one — what evidence would rule it in or out? Go back to the last place the traffic was seen.'};
+ const identified=[...new Set([...s.identified,f.id])],all=identified.length===t.faults.length;
+ return {session:{...s,identified,...(all&&!s.identifiedAt?{identifiedAt:now}:{})},ok:true,feedback:all?'Root cause found. Now fix it — one change at a time — and re-test.':`That is one of them. ${t.faults.length-identified.length} more cause${t.faults.length-identified.length===1?'':'s'} to find.`};
+}
+
+// ------------------------------------------------------------------------------------------------ repair (hardware faults)
+const REPAIRS:Partial<Record<Cause,string>>={'dirty-connector':'Inspect with a scope and clean both connectors','bend-radius':'Re-route the fiber with a wider bend','mpo-polarity':'Swap the polarity (A↔B) at one end','wavelength-mismatch':'Fit matching optics at both ends',
+ 'mtu-blackhole':'Set a consistent MTU along the path (and allow ICMP "fragmentation needed")','duplex-mismatch':'Set both ends to auto-negotiate (or the same speed/duplex)','speed-mismatch':'Set both ends to the same speed','fec-mismatch':'Set the same FEC mode on both ends',
+ 'stp-loop':'Re-enable spanning tree and remove the loop','unidirectional':'Replace the fiber pair (one strand is broken)','duplicate-ip':'Give the duplicate host a unique address','dhcp-exhaustion':'Enlarge the pool / shorten the lease','rogue-dhcp':'Find and remove the rogue DHCP server; enable DHCP snooping',
+ 'poe-overload':'Move PoE devices or raise the PoE budget','thermal':'Restore airflow / replace the failed fan','psu-loss':'Replace the failed PSU','ospf-mtu':'Match the interface MTU on both ends','bgp-flap':'Stabilise the session (fix the flapping link / timers)',
+ 'microburst':'Spread the bursty flows / use a deep-buffer switch','wifi-interference':'Re-plan channels and reduce power','dns-misconfig':'Point clients at the correct DNS server','ntp-drift':'Configure NTP','asymmetric-routing':'Make the return path symmetric through the firewall','nat-exhaustion':'Add NAT addresses / shorten timeouts'};
+export const repairFor=(c:Cause)=>REPAIRS[c]??catalogEntry(c).fix.split('.')[0];
+/** Physical repair choices for a ticket's hardware faults: each real repair plus plausible wrong ones. */
+export function repairChoices(t:Ticket,seed=0):string[]{
+ const real=t.faults.filter((f):f is CatalogFault=>f.kind==='catalog').map(f=>repairFor(f.cause));if(!real.length)return [];
+ const others=FAULT_CATALOG.map(e=>repairFor(e.cause)).filter(x=>!real.includes(x));const pick=others.filter((_,i)=>(i+seed)%7===0).slice(0,3);
+ return [...real,...pick].map((x,i)=>({x,k:(i*31+seed*17)%(real.length+pick.length)})).sort((a,z)=>a.k-z.k).map(o=>o.x);
+}
+/** Apply a physical repair: the right one clears that hardware fault; a wrong one changes nothing but counts against the score. */
+export function applyRepair(t:Ticket,b:Board,s:Session,choice:string,faultIds:Record<string,string>):{board:Board;session:Session;ok:boolean;feedback:string}{
+ const f=t.faults.find((x):x is CatalogFault=>x.kind==='catalog'&&repairFor(x.cause)===choice);
+ if(!f)return {board:b,session:{...s,repairs:[...s.repairs,{fault:'',choice,ok:false}]},ok:false,feedback:'That did not change anything. Which symptom does this repair explain? Check the evidence first, then repair.'};
+ const nb=clearFault(b,faultIds[f.id]);return {board:nb,session:{...s,repairs:[...s.repairs,{fault:f.id,choice,ok:true}]},ok:true,feedback:`Repaired: ${catalogEntry(f.cause).title}. Re-test before you close the ticket.`};
+}
+
+// ------------------------------------------------------------------------------------------------ solved?
+export type SolveCheck={solved:boolean;remaining:{goal:string;why:string}[];hardware:string[]};
+/** The ticket is solved when every expectation works again (engine) and no hardware fault remains. */
+export function checkSolved(t:Ticket,b:Board,s:Session,faultIds:Record<string,string>,now=Date.now()):{session:Session;check:SolveCheck}{
+ const rt=createNetRuntime();const remaining:SolveCheck['remaining']=[];
+ for(const g of t.goals){try{const d=diagnoseGoal(b,rt,g);if(!d.ok)remaining.push({goal:d.label,why:d.faults[0]?.title??d.summary});}catch(e){remaining.push({goal:JSON.stringify(g),why:(e as Error).message});}}
+ const live=new Set(faultsOf(b).map(f=>f.id));const hardware=t.faults.filter((f):f is CatalogFault=>f.kind==='catalog'&&live.has(faultIds[f.id]??'')).map(f=>catalogEntry(f.cause).title);
+ const fixed=t.faults.filter(f=>f.kind==='catalog'?!live.has(faultIds[f.id]??''):remaining.length===0).map(f=>f.id);
+ const solved=!remaining.length&&!hardware.length;
+ return {session:{...s,fixed,...(solved&&!s.fixedAt?{fixedAt:now}:{})},check:{solved,remaining,hardware}};
+}
+
+// ------------------------------------------------------------------------------------------------ coach (Socratic)
+/** The coach's questions for a ticket, in methodology order. Answers are worked out from the ticket and the live board. */
+export function coachQuestions(t:Ticket,b:Board):CoachQuestion[]{
+ const f=t.faults[0],first=dev(b,t.start[0]),start=t.start.map(id=>dev(b,id)?.name??id);
+ const layer=f.kind==='config'?f.layer:(catalogEntry(f.cause).layer||1);
+ const L=['Layer 1 — cables, light, power, port status','Layer 2 — VLANs, trunks, spanning tree','Layer 3 — addresses, gateways, routes','Layer 7 — DHCP, DNS, services'];const li=layer<=1?0:layer===2?1:layer<=4?2:3;
+ const proveDev=f.kind==='config'?dev(b,f.device):undefined;
+ const proofs=f.kind==='config'&&proveDev?f.proveWith.flatMap(i=>{try{return verifyFor(proveDev,i,f.port?{port:f.port}:{});}catch{return [];}}).slice(0,1):[];
+ const detect=f.kind==='catalog'?(()=>{try{return detectFor(b,{cause:f.cause,target:f.target(b)}).commands.slice(0,1);}catch{return [];}})():[];
+ const proof=(proofs[0]??detect[0]??'show ip interface brief').replace(/<if>/g,'the interface');
+ const wrongProofs=['show clock','show version','show users'];
+ const qs:CoachQuestion[]=[
+  {id:'scope',method:'scope',q:`Read the ticket again: "${t.symptom}" Who is affected?`,choices:['One device','A group (a floor, a VLAN, a site)','Everyone'],answer:t.scope==='one'?0:t.scope==='group'?1:2,why:METHODS.scope.tip},
+  {id:'first-look',method:'bottom-up',q:`Where do you look first — and at which layer?`,choices:[`${start[0]}: link light and port status (layer 1)`,'The internet provider','The DNS server'],answer:0,why:METHODS['bottom-up'].tip},
+  {id:'layer',method:'divide',q:`${first?.name??'The device'}'s link is lit. Which layer would you check next?`,choices:L,answer:li,why:'The evidence points there: '+(f.kind==='config'?f.rootCause:catalogEntry(f.cause).symptoms[0])+'.'},
+  {id:'proof',method:'follow-path',q:'Which command would prove it?',choices:[proof,...wrongProofs].map((x,i,a)=>a[(i+t.id.length)%a.length]),answer:[proof,...wrongProofs].map((x,i,a)=>a[(i+t.id.length)%a.length]).indexOf(proof),why:'Prove the cause before you change anything — the output is your evidence for the review.'},
+  {id:'fix-way',method:'one-change',q:'You think you found it. How do you fix it?',choices:['Change one thing, then re-test what the user reported','Reload every switch','Change everything that looks odd at once'],answer:0,why:METHODS['one-change'].tip},
+ ];
+ if(t.faults.length>1)qs.push({id:'more',method:'verify',q:'Service is back after your first fix. Are you done?',choices:['Yes — close the ticket','No — re-test the redundancy and look for a second cause'],answer:1,why:t.lesson});
+ return qs;
+}
+export function answerCoach(s:Session,q:CoachQuestion,choice:number):{session:Session;ok:boolean;feedback:string}{
+ const ok=choice===q.answer;return {session:{...s,coach:{...s.coach,[q.id]:choice}},ok,feedback:ok?`Yes. ${q.why}`:`Think again: ${METHODS[q.method].tip}`};
+}
+/** Hint ladder: 1 = method nudge, 2 = where and which layer, 3 = the answer (root cause + fix). Each hint costs score. */
+export function hint(t:Ticket,b:Board,s:Session,level:LearnerLevel='beginner'):{session:Session;level:1|2|3;text:string}{
+ const n=Math.min(3,s.hints+1) as 1|2|3,f=t.faults.find(x=>!s.identified.includes(x.id))??t.faults[0];
+ const where=f.kind==='config'?`${dev(b,f.device)?.name??f.device}${f.port?` ${portDisplayName(dev(b,f.device)!,f.port)}`:''}`:catalogEntry(f.cause).needs==='cable'?'the fiber uplink':(()=>{const tg=f.target(b);const d=tg.device?dev(b,tg.device):undefined;return d?.name??'the start device';})();
+ const layer=f.kind==='config'?f.layer:(catalogEntry(f.cause).layer||1);
+ const text=n===1?METHODS[t.scope==='one'?'bottom-up':'divide'].tip:n===2?`Look at ${where}, layer ${layer}.`:`${faultTitle(f)}. ${f.kind==='config'?vendorize(f.rootCause,dev(b,f.device)):catalogEntry(f.cause).rootCause}${level==='expert'&&f.kind==='catalog'?` Fix: ${catalogEntry(f.cause).fix}`:''}`;
+ return {session:{...s,hints:n},level:n,text};
+}
+
+// ------------------------------------------------------------------------------------------------ score
+export type Score={total:number;identifyS?:number;fixS?:number;hints:number;commands:number;collateral:string[];wrong:number;stars:0|1|2|3;
+ parts:{label:string;points:number}[]};
+/** Changes outside what the faults touched (devices/cables modified by the learner that did not need to change). */
+export function collateralChanges(s:Session,b:Board):string[]{
+ const out:string[]=[];const inScope=(k:string)=>s.scope.devices.some(d=>k===`d:${d}`)||s.scope.cables.some(c=>k===`c:${c}`);
+ for(const d of b.devices){const k=`d:${d.id}`;if(s.baseline[k]!==undefined&&s.baseline[k]!==sig(d)&&!inScope(k))out.push(d.name);}
+ for(const c of b.cables){const k=`c:${c.id}`;if(s.baseline[k]===undefined&&!s.scope.cables.includes(c.id))out.push(`new cable ${c.id}`);else if(s.baseline[k]!==sig(c)&&!inScope(k))out.push(`cable ${c.id}`);}
+ return out;
+}
+export function scoreSession(t:Ticket,s:Session,b:Board):Score{
+ const idS=s.identifiedAt?Math.round((s.identifiedAt-s.startedAt)/1000):undefined,fxS=s.fixedAt?Math.round((s.fixedAt-s.startedAt)/1000):undefined,par=t.parMinutes*60;
+ const coll=collateralChanges(s,b);const parts:{label:string;points:number}[]=[];
+ parts.push({label:'Ticket solved',points:s.fixedAt?400:0});
+ if(idS!==undefined)parts.push({label:`Root cause in ${Math.round(idS/60*10)/10} min (par ${t.parMinutes})`,points:Math.round(200*Math.max(0,Math.min(1,1.5-idS/par)))});
+ if(fxS!==undefined)parts.push({label:`Fixed in ${Math.round(fxS/60*10)/10} min`,points:Math.round(200*Math.max(0,Math.min(1,1.5-fxS/(par*1.3))))});
+ const coachOk=Object.keys(s.coach).length;if(coachOk)parts.push({label:'Methodology questions answered',points:Math.min(100,coachOk*20)});
+ if(s.hints)parts.push({label:`${s.hints} hint${s.hints===1?'':'s'}`,points:-[0,40,90,200][s.hints]});
+ if(s.wrongGuesses)parts.push({label:`${s.wrongGuesses} wrong guess${s.wrongGuesses===1?'':'es'}`,points:-30*s.wrongGuesses});
+ const badRep=s.repairs.filter(r=>!r.ok).length;if(badRep)parts.push({label:`${badRep} unnecessary repair${badRep===1?'':'s'}`,points:-40*badRep});
+ if(coll.length)parts.push({label:`${coll.length} change${coll.length===1?'':'s'} outside the fault`,points:-50*coll.length});
+ const lean=s.commands.length<=Math.max(6,t.faults.length*5);parts.push({label:`${s.commands.length} command${s.commands.length===1?'':'s'}${lean?' — efficient':''}`,points:lean?60:Math.max(-60,60-5*(s.commands.length-6))});
+ const total=Math.max(0,parts.reduce((a,p)=>a+p.points,0));const stars=(!s.fixedAt?0:total>=800?3:total>=550?2:1) as Score['stars'];
+ return {total,...(idS!==undefined?{identifyS:idS}:{}),...(fxS!==undefined?{fixS:fxS}:{}),hints:s.hints,commands:s.commands.length,collateral:coll,wrong:s.wrongGuesses,stars,parts};
+}
+
+// ------------------------------------------------------------------------------------------------ post-incident review
+export type Review={ticket:string;title:string;rootCauses:{title:string;layer:number;explanation:string}[];
+ evidence:string[];proofCommands:{device:string;lines:string[]}[];fixCommands:{device:string;label:string;lines:string[]}[];
+ proPath:string[];yourPath:string[];fasterTips:string[];lesson:string;score:Score};
+/** The review after a ticket: root cause(s), the chain of evidence, commands that prove and fix it (per vendor), what a
+    pro would have done, and how the learner's run compares. `broken` is the board as the ticket started. */
+export function review(t:Ticket,broken:Board,end:Board,s:Session,level:LearnerLevel='beginner'):Review{
+ const rt=createNetRuntime();const evidence:string[]=[];
+ for(const g of t.goals){try{const d=diagnoseGoal(broken,rt,g);evidence.push(`Expected: ${d.label} — ${d.ok?'worked':'failed'}`);for(const f of d.faults.slice(0,2))evidence.push(...f.evidence.slice(0,2).map(e=>`${f.title}: ${e}`));if(d.path?.length)evidence.push(`Path: ${d.path.map(p=>broken.devices.find(x=>x.id===p.device)?.name??p.device).join(' → ')}`);}catch{/* skip */}}
+ const rootCauses=t.faults.map(f=>f.kind==='config'?{title:f.title,layer:f.layer,explanation:vendorize(f.rootCause,dev(broken,f.device))}:{title:catalogEntry(f.cause).title,layer:catalogEntry(f.cause).layer||1,explanation:level==='beginner'?catalogEntry(f.cause).symptoms.join('; '):catalogEntry(f.cause).rootCause});
+ const proofCommands=t.faults.flatMap(f=>{if(f.kind==='config'){const d=dev(broken,f.device);if(!d)return [];const lines=f.proveWith.flatMap(i=>{try{return verifyFor(d,i,f.port?{port:f.port}:{});}catch{return [];}});return [{device:d.name,lines:lines.length?lines:[`Open ${d.name}'s configuration and look for: ${f.title.toLowerCase()}`]}];}
+  try{const tg=f.target(broken);const r=detectFor(broken,{cause:f.cause,target:tg});const d=tg.device?dev(broken,tg.device):tg.cable?dev(broken,broken.cables.find(c=>c.id===tg.cable)?.a.device??''):undefined;const pn=tg.device&&tg.port&&d?portDisplayName(d,tg.port,'cli'):tg.cable&&d?portDisplayName(d,(()=>{const c=broken.cables.find(x=>x.id===tg.cable)!;return c.a.device===d.id?c.a.port:c.b.port;})(),'cli'):'';const sub=(x:string)=>pn?x.replace(/<(if|interface)>/g,pn):x;return [{device:d?.name??'the device',lines:[...r.commands.map(sub),...r.realGear.map(x=>`${sub(x)}   (on real gear)`)]}];}catch{return [];}});
+ const fixCommands=t.faults.flatMap(f=>{if(f.kind==='catalog')return [{device:'',label:repairFor(f.cause),lines:[catalogEntry(f.cause).fix]}];const d=dev(broken,f.device);if(!d)return [];
+  try{const r=commandsFor(d,f.fix.intent,(f.fix.params??{}) as never);return [{device:d.name,label:f.fix.label,lines:r.kind==='cli'?r.lines:r.kind==='gui'?r.steps:[f.fix.label]}];}catch{return [{device:d.name,label:f.fix.label,lines:[]}];}});
+ const proPath=[`Scope it: ${t.scope==='one'?'one device':t.scope==='group'?'one group':'everyone'} — what do they share?`,...t.start.slice(0,2).map(id=>`Check ${dev(broken,id)?.name??id}: link, port status, VLAN, address`),
+  ...proofCommands.map(p=>`Prove it on ${p.device}: ${p.lines[0]??''}`),...fixCommands.map(f=>`Fix${f.device?` on ${f.device}`:''}: ${f.label}`),'Re-test what the user reported'+(t.faults.length>1||/redundan|backup/i.test(t.lesson)?', then fail the primary to test the backup':'')];
+ const yourPath=s.commands.slice(0,12).map(c=>`${dev(end,c.device)?.name??c.device}: ${c.line}`);
+ const sc=scoreSession(t,s,end);const tips:string[]=[];
+ if(s.hints>=2)tips.push('Next time, try the coach\'s layer question before taking the answer hint.');
+ if(sc.collateral.length)tips.push(`You changed ${sc.collateral.slice(0,3).join(', ')} — outside the fault. Change one thing at a time and undo what did not help.`);
+ if(s.commands.length>Math.max(10,t.faults.length*6))tips.push('Fewer, targeted show commands: decide what would prove your theory, run that, then act.');
+ if(s.wrongGuesses)tips.push('Name a cause only when a command output supports it — guesses cost time in a real outage.');
+ if(!s.commands.some(c=>/^(show|display|get|diagnose|ping|traceroute|tracert)/i.test(c.line.trim())))tips.push('Collect evidence first: a show command or a ping before any change.');
+ if(sc.identifyS!==undefined&&sc.identifyS>t.parMinutes*60)tips.push(`A pro finds this in ~${t.parMinutes} min by starting at ${dev(broken,t.start[0])?.name??t.start[0]} and working bottom-up.`);
+ if(!tips.length)tips.push('That is how a pro does it: scope, evidence, one change, re-test.');
+ return {ticket:t.id,title:t.title,rootCauses,evidence:evidence.slice(0,10),proofCommands,fixCommands,proPath,yourPath,fasterTips:tips,lesson:t.lesson,score:sc};
+}
+
+// ------------------------------------------------------------------------------------------------ journal, spaced repetition, XP
+export type JournalEntry={id:string;ticket:string;at:number;lesson:string;mine?:string;causes:string[];mistakes:string[];box:number;due:number};
+export type AcademyProgress={runs:{ticket:string;at:number;score:number;stars:number;hints:number;timeS?:number}[];journal:JournalEntry[];xp:number;badges:string[];streak:{days:number;last?:string}};
+export const emptyAcademy=():AcademyProgress=>({runs:[],journal:[],xp:0,badges:[],streak:{days:0}});
+const DAY=86400000,BOXES=[1,3,7,14,30];
+const dayKey=(t:number)=>new Date(t).toISOString().slice(0,10);
+export const LEVELS=[{xp:0,title:'Trainee'},{xp:500,title:'Technician'},{xp:1500,title:'Network engineer'},{xp:3500,title:'Senior engineer'},{xp:7000,title:'Expert troubleshooter'},{xp:12000,title:'Principal'}];
+export const levelOf=(xp:number)=>{let i=0;for(let k=0;k<LEVELS.length;k++)if(xp>=LEVELS[k].xp)i=k;return {...LEVELS[i],n:i+1,next:LEVELS[i+1]};};
+export const BADGES:Record<string,{title:string;how:string}>={
+ 'first-fix':{title:'First fix',how:'Solve your first ticket.'},'no-hints':{title:'Unassisted',how:'Solve a ticket without hints.'},'speedrun':{title:'Fast hands',how:'Solve a ticket in under half its par time.'},
+ 'clean':{title:'Surgical',how:'Solve a ticket with no collateral changes.'},'bottom-up':{title:'Bottom-up',how:'Answer every methodology question right.'},'multi':{title:'Two at once',how:'Solve a multi-fault ticket.'},
+ 'expert':{title:'Expert tier',how:'Solve an expert ticket.'},'streak-3':{title:'Three-day streak',how:'Train three days in a row.'},'streak-7':{title:'Week of practice',how:'Train seven days in a row.'},'journal-5':{title:'Learner',how:'Keep five lessons in your journal.'},
+};
+/** Record a finished ticket: XP, streak, badges, journal entry (with the learner's own lesson if given). */
+export function completeTicket(p:AcademyProgress,t:Ticket,s:Session,sc:Score,o:{now?:number;mine?:string;questions?:CoachQuestion[]}={}):{progress:AcademyProgress;earned:string[];levelUp?:string}{
+ const now=o.now??Date.now();const before=levelOf(p.xp);const day=dayKey(now),y=dayKey(now-DAY);
+ const streak=p.streak.last===day?p.streak:{days:p.streak.last===y?p.streak.days+1:1,last:day};
+ const mistakes=[...(s.hints>=3?['needed the answer']:[]),...(s.wrongGuesses?['guessed before proving']:[]),...(sc.collateral.length?['changed things outside the fault']:[])];
+ const entry:JournalEntry={id:`${t.id}:${now}`,ticket:t.id,at:now,lesson:t.lesson,...(o.mine?{mine:o.mine.trim().slice(0,400)}:{}),causes:t.faults.map(faultTitle),mistakes,box:mistakes.length||!s.fixedAt?0:1,due:now+(mistakes.length||!s.fixedAt?BOXES[0]:BOXES[1])*DAY};
+ const runs=[...p.runs,{ticket:t.id,at:now,score:sc.total,stars:sc.stars,hints:s.hints,...(sc.fixS!==undefined?{timeS:sc.fixS}:{})}];
+ const earned:string[]=[];const add=(k:string,c:boolean)=>{if(c&&!p.badges.includes(k)&&!earned.includes(k))earned.push(k);};
+ add('first-fix',Boolean(s.fixedAt));add('no-hints',Boolean(s.fixedAt)&&s.hints===0);add('speedrun',sc.fixS!==undefined&&sc.fixS<t.parMinutes*30);add('clean',Boolean(s.fixedAt)&&!sc.collateral.length);
+ add('bottom-up',Boolean(o.questions?.length)&&o.questions!.every(q=>s.coach[q.id]===q.answer));add('multi',Boolean(s.fixedAt)&&t.faults.length>1);add('expert',Boolean(s.fixedAt)&&t.tier==='expert');
+ add('streak-3',streak.days>=3);add('streak-7',streak.days>=7);add('journal-5',p.journal.length+1>=5);
+ const xp=p.xp+sc.total+earned.length*100;const after=levelOf(xp);
+ return {progress:{...p,runs,journal:[...p.journal,entry],xp,badges:[...p.badges,...earned],streak},earned,...(after.n>before.n?{levelUp:after.title}:{})};
+}
+export type QuickDrill={entry:string;ticket:string;q:string;choices:string[];answer:number;explain:string};
+/** Past lessons that are due again (Leitner boxes 1/3/7/14/30 days), as one-question drills. */
+export function dueDrills(p:AcademyProgress,now=Date.now(),max=3):QuickDrill[]{
+ return p.journal.filter(e=>e.due<=now).sort((a,z)=>a.due-z.due).slice(0,max).flatMap(e=>{const t=ticket(e.ticket);if(!t)return [];const ch=causeChoices(t,e.box+1).slice(0,4);const real=e.causes.find(c=>ch.includes(c))??e.causes[0];
+  const choices=ch.includes(real)?ch:[real,...ch.slice(0,3)];return [{entry:e.id,ticket:t.id,q:`Quick drill — "${t.symptom}" What is the most likely cause?`,choices,answer:choices.indexOf(real),explain:e.lesson}];});
+}
+/** Answer a quick drill: right moves the lesson to a longer interval, wrong brings it back tomorrow. */
+export function answerDrill(p:AcademyProgress,d:QuickDrill,choice:number,now=Date.now()):AcademyProgress{
+ const ok=choice===d.answer;return {...p,xp:p.xp+(ok?25:0),journal:p.journal.map(e=>{if(e.id!==d.entry)return e;const box=ok?Math.min(BOXES.length-1,e.box+1):0;return {...e,box,due:now+BOXES[box]*DAY};})};
+}
+/** Recommend the next ticket: the lowest tier not yet solved with 2+ stars, then due reviews. */
+export function nextTicket(p:AcademyProgress):Ticket{
+ const best=(id:string)=>Math.max(0,...p.runs.filter(r=>r.ticket===id).map(r=>r.stars));
+ for(const tier of ['beginner','intermediate','advanced','expert'] as Tier[]){const t=ticketsByTier(tier).find(x=>best(x.id)<2);if(t)return t;}
+ return TICKETS.reduce((a,t)=>best(t.id)<best(a.id)?t:a,TICKETS[0]);
+}

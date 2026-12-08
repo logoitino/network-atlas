@@ -40,7 +40,7 @@ import {PortTip} from './PortDetail';
 import {PinnedPortCards,PortCardTip,type PortAction} from './ui/portview/PortCard';
 import {CableCard} from './ui/portview/CableCard';
 import {useCable3dMode,setCable3dMode,CABLE3D_MODES} from './cable3d';
-import {applyCableAction,type CableAction} from './cableView';
+import {applyCableAction,mpoLine,breakoutLine,type CableAction} from './cableView';
 import {CommandPalette,ShortcutsHelp,type PaletteItem} from './CommandPalette';
 import {DeviceTray,ToolRail,TRAY_CATEGORIES,type ToolMode} from './ui/DeviceTray';
 import {MenuBar,ContextMenu,type Menu,type MenuItem} from './ui/Menus';
@@ -76,6 +76,7 @@ import {impairActive,impairLabel} from './ui/ImpairControl';
 import type {LinkImpair} from './net/types';
 import {designPackage} from './dc/package';
 import {DiagramView} from './diagram/DiagramView';
+import {openDesktopApp} from './ui/DesktopTab';
 import {CheckPanel,type CheckHost} from './ui/check/CheckPanel';
 import {clearHighlight as clearRing,showTarget,ringElement} from './ui/highlight';
 import {withViewTransition} from './motion/viewTransition';
@@ -1544,12 +1545,15 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const groups=new Map<string,{head:Endpoint;legs:Cable[]}>();
   for(const c of b.cables){if(!c.type||!BREAKOUT[c.type])continue;const h=breakoutHead(b,c);if(!h)continue;const k=`${h.device}|${h.port}`;const g=groups.get(k)??{head:h,legs:[]};g.legs.push(c);groups.set(k,g);}
   return [...groups.values()].map(({head,legs})=>{const hd=at(b,head.device);if(!hd||!ports(hd).includes(head.port))return null;const [x0,y0]=portCoords(hd,head.port),c0=legs[0],bo=BREAKOUT[c0.type!]!;
-   // trunk direction: the first leg's first routed segment, else straight down / up towards its far end
-   const rp=routePts.get(c0.id),far=c0.a.device===head.device&&c0.a.port===head.port?c0.b:c0.a,fd=at(b,far.device),fy=fd?nodeCoords(fd)[1]:y0+40;
-   let dx=0,dy=fy>=y0?1:-1;if(rp&&rp.length>=2){const fromHead=Math.hypot(rp[0][0]-x0,rp[0][1]-y0)<2,p=fromHead?rp:[...rp].reverse(),vx=p[1][0]-p[0][0],vy=p[1][1]-p[0][1],l=Math.hypot(vx,vy)||1;dx=vx/l;dy=vy/l;}
-   const L=Math.min(18,(rp&&rp.length>=2?Math.hypot(rp[1][0]-rp[0][0],rp[1][1]-rp[0][1]):18)*.7),bx=x0+dx*L,by=y0+dy*L,col=CABLE_STYLE[c0.type!]?.color??'#334155',vert=Math.abs(dy)>=Math.abs(dx);
+   // the legs run together from the head port; draw the trunk + split boot where they leave the head device's body
+   const rp=routePts.get(c0.id),bx0=routeBox(hd),far=c0.a.device===head.device&&c0.a.port===head.port?c0.b:c0.a,fd=at(b,far.device),fy=fd?nodeCoords(fd)[1]:y0+40;
+   let p:[number,number][]=rp&&rp.length>=2?(Math.hypot(rp[0][0]-x0,rp[0][1]-y0)<2?rp:[...rp].reverse()):[[x0,y0],[x0,fy]];
+   let ex=x0,ey=y0,dx=0,dy=fy>=y0?1:-1;
+   for(let k=1;k<p.length;k++){const [ax,ay]=p[k-1],[qx,qy]=p[k];if(qy>bx0.top&&qy<bx0.bot){continue;}const yEdge=qy>=bx0.bot?bx0.bot:bx0.top,t=qy===ay?1:Math.max(0,Math.min(1,(yEdge-ay)/(qy-ay)));ex=ax+(qx-ax)*t;ey=ay+(qy-ay)*t;const l=Math.hypot(qx-ax,qy-ay)||1;dx=(qx-ax)/l;dy=(qy-ay)/l;break;}
+   if(ey===y0){ey=dy>0?bx0.bot:bx0.top;}
+   const L=10,bx=ex+dx*L,by=ey+dy*L,col=CABLE_STYLE[c0.type!]?.color??'#334155',vert=Math.abs(dy)>=Math.abs(dx);void p;
    return <g key={`${head.device}|${head.port}`} className="breakout-fan" data-breakout-head={`${head.device}:${head.port}`} data-legs={legs.length} pointerEvents="none">
-    <line x1={x0} y1={y0} x2={bx} y2={by} stroke={col} strokeWidth={4.2} strokeLinecap="round"/>
+    <line x1={ex} y1={ey} x2={bx} y2={by} stroke={col} strokeWidth={4.2} strokeLinecap="round"/>
     <rect x={bx-(vert?4:6)} y={by-(vert?6:4)} width={vert?8:12} height={vert?12:8} rx={2.4} fill="#1f2937" stroke={col} strokeWidth={1}/>
     <text x={bx+(vert?6:0)} y={by+(vert?2.5:-6)} className="breakout-count">{`×${bo.legs}${legs.length<bo.legs?` (${legs.length} used)`:''}`}</text>
    </g>;});
@@ -1607,7 +1611,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
          else if((ra>=0)!==(rb>=0)){const lane=(i%6)*3,ty=TRAY_Y+3+lane*.6,[rx,ry,ox,oy,k]=ra>=0?[x1,y1,x2,y2,ra]:[x2,y2,x1,y1,rb],m=rackX0(board.racks[k],k)+fwOf(board.racks[k])+RAIL*2+5+lane;
           const p=`M${rx} ${ry} L${m} ${ry} L${m} ${ty} L${ox} ${ty} L${ox} ${oy}`;route=ra>=0?p:`M${x1} ${y1} L${x1} ${ty} L${m} ${ty} L${m} ${y2} L${x2} ${y2}`;}
         }
-        const label=`${cableTitle(c)}: ${endpointLabel(board,c.a)} ↔ ${endpointLabel(board,c.b)}`;
+        const label=`${cableTitle(c)}: ${endpointLabel(board,c.a)} ↔ ${endpointLabel(board,c.b)}${mpoLine(c)?`\n${mpoLine(c)}`:''}${breakoutLine(board,c)?`\n${breakoutLine(board,c)}`:''}`; // v42: MPO build + breakout leg on hover
         const load=traffic?.links[c.id],lu=load?load.util:0,mbps=load?Math.max(load.aToBMbps,load.bToAMbps):0;
         return <g onContextMenu={e=>live.current.onCtx(e,{kind:'cable',id:c.id})} key={c.id} data-cable={c.id} data-util={load?lu.toFixed(2):undefined} data-end-a={`${c.a.device}:${c.a.port}`} data-end-b={`${c.b.device}:${c.b.port}`} role="button" tabIndex={0} aria-label={`Inspect ${label}`} className="direct-link" onPointerDown={ev=>{if(ev.button!==0)return;const L=live.current;ev.currentTarget.classList.add('is-pressed'); /* immediate (<1 frame) press feedback, no React render */
           if(L.view!=='dc'){L.mapCableDrag(ev,c.id);return;}L.routeDragStart(ev,c.id);}} onClick={ev=>{ev.currentTarget.classList.remove('is-pressed');if(routeDragged.current){routeDragged.current=false;return;}live.current.openLink(c.id);}} onPointerLeave={ev=>ev.currentTarget.classList.remove('is-pressed')} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();live.current.openLink(c.id);}}}>
@@ -2009,7 +2013,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  let ctxItems:MenuItem[]=[],ctxTitle='';
  if(ctx){
   const dv=ctx.id?at(board,ctx.id):undefined;
-  const devMenu=(dv:Device):MenuItem[]=>{const others=board.devices.filter(v=>v.id!==dv.id&&ports(v).length);return [...(noNetCfg(dv)?(hasFacilityPanel(dv)||dv.kind==='patch'?[{label:dv.kind==='patch'?'Fiber map…':'Facility…',run:()=>openConfig(dv.id,'config')} as MenuItem]:[]):[{label:'Configure…',run:()=>openConfig(dv.id,'config')} as MenuItem]),...(!noNetCfg(dv)&&!isHostDev(dv)?[{label:'Open CLI',run:()=>openCLI(dv.id)} as MenuItem]:[]),...(isHostDev(dv)?[{label:'Desktop (IP config, command prompt)',run:()=>openConfig(dv.id,'desktop')} as MenuItem,{label:/windows|optiplex|win/i.test(`${dv.modelKey??''} ${dv.reference??''} ${dv.name}`)?'Open Command Prompt':'Open terminal (shell)',run:()=>{if(configurableByCli(dv))openCLI(dv.id);else openConfig(dv.id,'desktop');}} as MenuItem]:[]), /* v41 QA: hosts reach their shell from the map's right-click menu */{label:'Physical & health',run:()=>openConfig(dv.id,'physical')},{label:'360° view & teardown',run:()=>showChassis(dv.id)},{label:'Inspect tables',run:()=>setInspectId(dv.id)},{label:'Zoom to device',run:()=>zoomToDevice(dv.id)},{label:'Trace path & cable lengths…',run:()=>setPathFrom(dv.id)},...(ports(dv).length>2&&dv.kind!=='patch'?[{label:'Configure several ports…',run:()=>bulkSelect(dv.id,'free')} as MenuItem]:[]),...(dv.net&&board.devices.some(o=>o.id!==dv.id&&o.kind===dv.kind)?[{label:'Copy settings to…',children:board.devices.filter(o=>o.id!==dv.id&&o.kind===dv.kind).slice(0,20).map(o=>({label:o.name,run:()=>copySettings(dv.id,o.id)}))} as MenuItem]:[]),...(hasIp(dv.id)?[{label:'OSI layers from here…',run:()=>setOsiOpen({from:dv.id})} as MenuItem]:[]),'-',
+  const devMenu=(dv:Device):MenuItem[]=>{const others=board.devices.filter(v=>v.id!==dv.id&&ports(v).length);return [...(noNetCfg(dv)?(hasFacilityPanel(dv)||dv.kind==='patch'?[{label:dv.kind==='patch'?'Fiber map…':'Facility…',run:()=>openConfig(dv.id,'config')} as MenuItem]:[]):[{label:'Configure…',run:()=>openConfig(dv.id,'config')} as MenuItem]),...(!noNetCfg(dv)&&!isHostDev(dv)?[{label:'Open CLI',run:()=>openCLI(dv.id)} as MenuItem]:[]),...(isHostDev(dv)?[{label:'Desktop (IP config, command prompt)',run:()=>openConfig(dv.id,'desktop')} as MenuItem,{label:/windows|optiplex|win/i.test(`${dv.modelKey??''} ${dv.reference??''} ${dv.name}`)?'Open Command Prompt':'Open terminal (shell)',run:()=>{if(configurableByCli(dv))openCLI(dv.id);else{openDesktopApp(dv.id,'cmd');openConfig(dv.id,'desktop');}}} as MenuItem]:[]), /* v41 QA: hosts reach their shell from the map's right-click menu */{label:'Physical & health',run:()=>openConfig(dv.id,'physical')},{label:'360° view & teardown',run:()=>showChassis(dv.id)},{label:'Inspect tables',run:()=>setInspectId(dv.id)},{label:'Zoom to device',run:()=>zoomToDevice(dv.id)},{label:'Trace path & cable lengths…',run:()=>setPathFrom(dv.id)},...(ports(dv).length>2&&dv.kind!=='patch'?[{label:'Configure several ports…',run:()=>bulkSelect(dv.id,'free')} as MenuItem]:[]),...(dv.net&&board.devices.some(o=>o.id!==dv.id&&o.kind===dv.kind)?[{label:'Copy settings to…',children:board.devices.filter(o=>o.id!==dv.id&&o.kind===dv.kind).slice(0,20).map(o=>({label:o.name,run:()=>copySettings(dv.id,o.id)}))} as MenuItem]:[]),...(hasIp(dv.id)?[{label:'OSI layers from here…',run:()=>setOsiOpen({from:dv.id})} as MenuItem]:[]),'-',
     {label:'Connect automatically to',disabled:!others.length,children:others.slice(0,20).map(v=>({label:v.name,run:()=>autoConnect(dv.id,v.id)}))},
     ...(hasIp(dv.id)?[{label:'Ping from here to',children:board.devices.filter(v=>v.id!==dv.id&&hasIp(v.id)).slice(0,20).map(v=>({label:`${v.name} (${targetIp(v.id)})`,run:()=>runPdu(dv.id,v.id)}))} as MenuItem,{label:'Send traffic to',children:board.devices.filter(v=>v.id!==dv.id&&hasIp(v.id)).slice(0,20).map(v=>({label:v.name,run:()=>{setFlows(f=>[...f,{id:'f'+Date.now().toString(36),src:dv.id,dst:v.id,proto:'tcp',rateMbps:100,app:'web'}]);setTrafficOn(true);setTrafficOpen(true);}}))} as MenuItem]:[]),'-',
     ...(dv.kind!=='patch'?[{label:dv.power?'Power off':'Power on',run:()=>patch(dv.id,{power:!dv.power},`${dv.name}: power ${dv.power?'off':'on'}.`)} as MenuItem]:[]),{label:'Rotate',run:()=>rotateDevice(dv.id)},{label:'Duplicate',run:()=>duplicateDevice(dv.id)},...(dv.kind==='switch'?[{label:'Stack another switch on top',run:()=>addOnTopOf(dv.id)} as MenuItem]:[]),
@@ -2217,9 +2221,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     <button onClick={()=>zoomToDevice(focusDevice.id)} title="Zoom to device (F)" aria-label="Zoom to device">Zoom</button>
     <button aria-pressed={wideDock} onClick={()=>setWideDock(w=>!w)} title="Widen the inspector (more room for the CLI)" aria-label="Widen inspector"><span aria-hidden="true">⇔</span> Wider</button>
     <span className="inspector-spacer"/>
-    <span className="insp-why"><WhyChips level={level} items={focus?.kind==='port'?whyForPort(board,focusDevice.id,focus.port,level):whyForDevice(board,focusDevice,level)}/></span>
     <button className="inspector-close" aria-label="Close inspector" onClick={()=>{setFocus(null);setLiveOpen(false);}}>Done</button>
    </div>
+   {/* v41 QA: Why? chips sit on their own row under the tabs (in the tab bar they squeezed into a tall clipped column) */}<div className="insp-why"><WhyChips level={level} items={focus?.kind==='port'?whyForPort(board,focusDevice.id,focus.port,level):whyForDevice(board,focusDevice,level)}/></div>
    {(()=>{let n=0;try{n=noNetCfg(focusDevice)||isHost(focusDevice)?0:unsavedCount(focusDevice);}catch{n=0;}return n>0?<div className="unsaved-bar" role="region" aria-label="Unsaved changes"><span>● {n} unsaved change{n===1?'':'s'} — lost if {focusDevice.name} reloads</span><button onClick={()=>setDiffFor(focusDevice.id)}>Review</button><button className="primary" onClick={()=>runCommands({device:focusDevice.id,lines:['end','write memory']})}>Save</button></div>:null;})()}
    {(()=>{const tips=[<Fragment key="adv">{!(exState&&guideOpen)&&!buildGuide&&!swapJob&&!walk&&(()=>{const adv=allAdvice.filter(a=>a.target.device===focusDevice.id&&(focus.kind!=='port'||!a.target.port||a.target.port===focus.port)).sort((a,b)=>Number(focus.kind==='port'&&b.target.port===focus.port)-Number(focus.kind==='port'&&a.target.port===focus.port)||b.priority-a.priority);return adv.length?<NextStepCard board={board} advice={adv} level={level} dismissed={adviceDone} onDismiss={dismissAdvice}
      onApply={a=>{const msg=`${a.title}.${a.verify?` Check it: ${a.verify.command} on ${at(board,a.verify.device)?.name??''}.`:''}`;if(a.apply){update(a.apply(board),msg);return;}

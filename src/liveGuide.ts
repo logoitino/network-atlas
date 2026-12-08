@@ -9,7 +9,7 @@ import {deviceUnits,at,portMedium,cableLabel,cableTypeProblem,cableTypesForPair,
 import {powerProfile} from './power.ts';
 import {deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind,seatedPhrase} from './hardware.ts';
 import {physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
-import {BREAKOUT,breakoutHead,cageClass,isBreakout,nextBreakoutLane,opticChoicesFor,isRj45Cable,breakoutOptic,isServiceCable} from './cabling.ts';
+import {interoperable,BREAKOUT,breakoutHead,cageClass,isBreakout,nextBreakoutLane,opticChoicesFor,isRj45Cable,breakoutOptic,isServiceCable} from './cabling.ts';
 import {QSFP_ONLY_CABLES,QSFP_OPTICS,CAGE_RATE,isSfpOptic,sfpChoices,SFP_OPTICS,qsaInner,isQsfpOptic} from './optics.ts';
 import {portMaxRate} from './portTelemetry.ts';
 import {realPortName} from './references.ts';
@@ -218,11 +218,13 @@ export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType):{board?:
  // Two QSFP cages: seat the fastest optic both cages accept (a QSFP56 cage meets a QSFP28 cage at 100G CWDM4).
  const seatedA=at(b,a.device)!.optics?.[a.port]??'',seatedZ=at(b,z.device)!.optics?.[z.port]??'',pairOf=(o:string)=>(SFP_OPTICS as Record<string,{pair?:string}>)[o]?.pair;
  // Already-seated optics that work together stay (same type, or a BiDi U/D pair).
- if(ea.choices&&ez.choices&&(ea.choices as string[]).includes(seatedA)&&(ez.choices as string[]).includes(seatedZ)&&(pairOf(seatedA)?pairOf(seatedA)===seatedZ:seatedA===seatedZ)){ea.optic=undefined;ez.optic=undefined;}
+ if(ea.choices&&ez.choices&&(ea.choices as string[]).includes(seatedA)&&(ez.choices as string[]).includes(seatedZ)&&(pairOf(seatedA)?pairOf(seatedA)===seatedZ:interoperable(seatedA,seatedZ))){ea.optic=undefined;ez.optic=undefined;}
  else if(ea.choices&&ez.choices){
-  const common=ea.choices.find(o=>ez.choices!.includes(o));
-  if(!common)return {reason:`No common ${CABLE_TYPES[type].label} optic for both cages.`,seated:[]};
-  for(const [acc,e] of [[ea,a],[ez,z]] as const){const d=at(b,e.device)!;acc.optic=d.optics?.[e.port]===common?undefined:common;}
+  /* the same module at both ends, else an interoperable pair (finned OSFP 2×DR4 on the switch ↔ flat-top OSFP-RHS 2×DR4 on a ConnectX-8) */
+  const common=ea.choices.find(o=>ez.choices!.includes(o));const alt=common?undefined:ea.choices.map(o=>[o,ez.choices!.find(x=>interoperable(String(o),String(x)))] as const).find(p=>p[1]);
+  if(!common&&!alt)return {reason:`No common ${CABLE_TYPES[type].label} optic for both cages.`,seated:[]};
+  const [ka,kz]=common?[common,common]:[alt![0],alt![1]!];
+  for(const [acc,e,k] of [[ea,a,ka],[ez,z,kz]] as const){const d=at(b,e.device)!;acc.optic=d.optics?.[e.port]===k?undefined:k;}
  }
  for(const [e,acc] of [[a,ea],[z,ez]] as const){
   if(!acc.optic)continue;const d=at(next,e.device)!;

@@ -100,4 +100,25 @@ test('v41 QA: the DHCP fix leases the host and the whole walk reaches success; N
  assert.match(n.faults[0].title,/PC1 has no IP address/);assert.ok(n.faults[0].fix?.apply);assert.equal(diagnoseGoal(n.faults[0].fix!.apply!(st),undefined,{kind:'reach',from:pc1.id,to:{ip:'10.0.10.1'}}).ok,true);
  let nb=dual();for(const nm of ['R1','R2'])nb=mut(nb,nm,x=>{delete (x.net as {nat?:unknown}).nat;delete (x.net as {natRules?:unknown}).natRules;for(const f of Object.values(x.net!.ifaces??{}))delete (f as {nat?:string}).nat;});
  const nd=diagnoseGoal(nb,undefined,{kind:'internet',host:D(nb,'PC1').id});const np=nd.faults[0].fix!.intents[0].params as {networks:{network:string}[]};
- assert.ok(np.networks.some(x=>x.network==='192.168.1.0'),'inside host subnet in the NAT ACL');assert.ok(!np.networks.some(x=>x.network==='10.0.0.0'),'no hard-coded 10/8');});
+ assert.ok(np.networks.some(x=>x.network==='192.168.1.0'),'inside host subnet in the NAT ACL');assert.ok(!np.networks.some(x=>x.network==='10.0.0.0'),'no hard-coded 10/8');assert.ok(!np.networks.some(x=>x.network.startsWith('10.1.')),'no transit links');});
+
+test('v41 QA P1-6: fault text is vendor-correct at the source — Junos and Aruba CX never see IOS "switchport" wording',async()=>{
+ const {LAB_PRESETS:L}=await import('../src/labs.ts');void L;
+ const mkSw=(model:string)=>{const b=mut(dual(),'A-SW1',d=>{d.modelKey=model;d.portProfiles={...d.portProfiles,Cu3:{mode:'access',vlan:20}};});return diagnoseGoal(b,undefined,{kind:'reach',from:D(b,'PC1').id,to:{ip:'192.168.1.1'}});};
+ for(const m of ['ex4300-48p','cx6300m-48p']){const d=mkSw(m);const t=JSON.stringify(d.faults.map(f=>[f.title,f.why,f.fix?.label]));assert.doesNotMatch(t,/switchport/,m);}
+ const ios=mkSw('c9300-48p');assert.match(ios.faults[0].why.expert,/switchport access vlan 10/);
+ const jx=mkSw('ex4300-48p');assert.match(jx.faults[0].why.expert,/set |vlan/);});
+
+test('v41 QA P2: the far host\'s ARP-incomplete symptom is traced to the same trunk fault; no failing check is left without a fix',()=>{
+ const b=mut(dual(),'A-SW3',d=>{d.portProfiles={...d.portProfiles,Cu1:{mode:'trunk',allowed:[10,20,40,99]},Cu2:{mode:'trunk',allowed:[10,20,40,99]}};});
+ const bad=checkSetup(b).filter(r=>!r.ok);assert.ok(bad.length);for(const r of bad)assert.ok(r.faults[0].fix,`${r.label}: ${r.faults[0].title}`);
+ assert.ok(bad.some(r=>r.label==='PC5 reaches PC3'&&/Trunk A-SW3/.test(r.faults[0].title)));});
+
+test('Academy: NAT works but the edge has no return route — diagnose names the missing route on R1, not "No NAT"; its fix restores internet',()=>{
+ let b=dual();for(const n of ['R1','R2'])b=mut(b,n,d=>{d.net!.routes=d.net!.routes!.filter(r=>r.prefix!=='192.168.3.0');});
+ const g:Goal={kind:'internet',host:D(b,'PC3').id};const d=diagnoseGoal(b,undefined,g);assert.equal(d.ok,false);
+ assert.match(d.faults[0].title,/^R1 has no route to 192\.168\.3\./);assert.doesNotMatch(d.faults.map(f=>f.title).join('|'),/No NAT/);assert.match(d.faults[0].why.beginner,/NAT is working — the return route is missing/);
+ assert.equal(d.faults[0].fix!.intents[0].intent,'static-route');assert.equal(diagnoseGoal(d.faults[0].fix!.apply!(b),undefined,g).ok,true);
+ // and a genuinely missing NAT is still called NAT
+ let nb=dual();for(const n of ['R1','R2'])nb=mut(nb,n,x=>{delete (x.net as {natRules?:unknown}).natRules;delete (x.net as {nat?:unknown}).nat;for(const f of Object.values(x.net!.ifaces??{}))delete (f as {nat?:string}).nat;});
+ assert.match(diagnoseGoal(nb,undefined,{kind:'internet',host:D(nb,'PC3').id}).faults[0].title,/No NAT on R1/);});

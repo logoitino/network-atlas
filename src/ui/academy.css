@@ -1,0 +1,15 @@
+.acad{display:flex;flex-direction:column;gap:8px;padding:12px 14px;background:#fff;color:#14232b;max-height:100%;overflow:auto}
+.acad header{position:relative;padding-right:28px;display:flex;gap:8px;align-items:baseline}.acad h3{margin:0;font-size:17px}.acad h4{margin:6px 0 2px;font-size:13px}
+.acad-tier{font-size:11px;padding:1px 7px;border-radius:999px;background:#e8eef1;text-transform:capitalize}.t-beginner{background:#e3f4e8;color:#1d6b35}.t-intermediate{background:#fff2d9;color:#7a5200}.t-advanced{background:#e3f0f7;color:#1f4f6a}.t-expert{background:#fde5e5;color:#8a1f1f}
+.acad-ticket{margin:0;padding:8px 12px;border-left:4px solid #f2a531;background:#fffaf1;border-radius:6px}.acad-ticket p{margin:0 0 2px}.acad-ticket cite{font-size:12px;color:#5a6b74}
+.acad-timer{margin:0;font-variant-numeric:tabular-nums;font-size:13px}
+.acad-coach fieldset,.acad-identify,.acad-repair{border:1px solid #dbe3e7;border-radius:8px;padding:6px 8px;margin:4px 0}.acad-coach legend,.acad-identify legend,.acad-repair legend{font-weight:600;font-size:13px}
+.acad-choice{display:block;width:100%;text-align:left;margin:2px 0;padding:4px 8px;border:1px solid #dbe3e7;border-radius:6px;background:#f7fafb;font-size:13px}
+.acad-choice.ok{background:#e3f4e8;border-color:#7cc596}.acad-choice.bad{background:#fde5e5;border-color:#e6a3a3}
+.acad-mentor{margin:4px 0;padding:6px 10px;border-radius:8px;background:#f3f6ff;color:#1f2d5a;font-size:13px}.acad-mentor.ok{background:#eef8f1;color:#1d6b35}.acad-mentor.bad{background:#fff3ea;color:#7a3e00}
+.acad-list{list-style:none;margin:0;padding:0;display:grid;gap:4px}.acad-list button{display:grid;grid-template-columns:1fr auto;gap:0 8px;width:100%;text-align:left;padding:6px 8px;border:1px solid #dbe3e7;border-radius:8px;background:#fbfcfd}
+.acad-list small{grid-column:1;color:#5a6b74;font-size:12px}.acad-list .acad-stars{grid-row:1/span 2;grid-column:2;align-self:center}
+.acad-stars{color:#e0a800;letter-spacing:1px}.acad-me{font-size:13px}.acad-badges{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;font-size:12px}
+.acad-evidence{font-size:12px}.acad pre{margin:2px 0;padding:6px 8px;background:#14232b;color:#e8f1f5;border-radius:6px;font-size:12px;overflow:auto}
+.acad-paths{display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px}@media (max-width:600px){.acad-paths{grid-template-columns:1fr}}
+.acad-lesson{margin:0;padding:6px 10px;border-left:3px solid #2f8a4e;background:#f3faf5}.acad-mine{display:flex;flex-direction:column;gap:4px;font-size:13px}.acad-mine textarea{min-height:56px;border:1px solid #c8d3d8;border-radius:6px;padding:6px}

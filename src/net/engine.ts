@@ -2,6 +2,8 @@
 import type {Board,Device} from '../board.ts';
 import {classifyQos,dscpOf} from './qos.ts';
 import {portDetail} from './portDetail.ts';
+import {makeEvent,type NetEvent} from './events.ts';
+const fmtBridge=(id:string)=>{const m=macFor(id,'bridge').replace(/:/g,'');return `${m.slice(0,4)}.${m.slice(4,8)}.${m.slice(8,12)}`;};
 import {steer,sdwanHealth,sdwanSteer,pbrCounters} from './sdwan.ts';
 import {secretOk} from '../cli/common.ts';
 import {MGMT_PORT,mgmtVrfServices,slaReach} from './topology.ts';
@@ -12,7 +14,7 @@ import {ping6,traceroute6,v6Of,isV6,v6norm,type Nd6Cache} from './ipv6.ts';
 import {at,ports as catalogPorts} from '../board.ts';
 import {portProfile} from '../switching.ts';
 import {deviceOnline} from '../hardware.ts';
-import {hash} from '../portTelemetry.ts';
+import {hash,macFor} from '../portTelemetry.ts';
 import type {PingReply,TraceHop,ArpEntry,IpBriefRow,MacEntry,NetRuntime,PduKind,RouteEntry,SimEvent,SimResult,StpResult} from './types.ts';
 import {isIp,ip2n,n2ip,netOf,sameNet,broadcastOf,maskLen} from './ip.ts';
 import {headers,type Pdu} from './pdu.ts';
@@ -47,7 +49,7 @@ const hex16=(n:number)=>'0x'+(n&0xffff).toString(16).padStart(4,'0');
    ICMP/HTTP(S) for every public name, at a deterministic address in a virtual 151.101.0.0/16 "web" block. */
 const PUB_NET='151.101.0.0',PUB_MASK='255.255.0.0',INTERNAL_TLD=/\.(lan|local|corp|home|internal|arpa|localdomain|intranet)$/i;
 /** syslog-diff snapshots per topology context (shared by runtimes; see snapOf) */
-const SNAP_MEMO=new WeakMap<Ctx,Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>}>>();
+const SNAP_MEMO=new WeakMap<Ctx,Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>;vips:Map<string,string>;stp:Map<number,string>;bgp:Map<string,string>}>>();
 export const isInternetNode=(c:Ctx,d:Device)=>(d.kind==='router'||d.kind==='firewall'||d.kind==='server')&&(/\b(internet|isp)\b/i.test(d.name)||(c.ifs.get(d.id)??[]).some(i=>i.ip==='8.8.8.8'||i.ip==='1.1.1.1'));
 export const publicIpFor=(name:string)=>{const h=hash(name.toLowerCase().replace(/\.$/,''));return `151.101.${1+h%254}.${1+(h>>>8)%254}`;};
 const isPublicName=(n:string)=>/^[a-z0-9-]+(\.[a-z0-9-]+)+\.?$/i.test(n)&&!INTERNAL_TLD.test(n.replace(/\.$/,''));
@@ -93,9 +95,10 @@ export function createNetRuntime():NetRuntimeX{
  const secCfg=new Map<string,string>(),secLast=new Map<string,string>();const secMacs=new Map<string,Set<string>>(),secDown=new Set<string>(),secViol=new Map<string,number>(),bpduDown=new Set<string>();
  const clearErr=(dev:string,port:string)=>{const k=dev+'|'+port;secDown.delete(k);secMacs.delete(k);bpduDown.delete(k);};
  const logRing=new Map<string,string[]>(),routeSeen=new Map<string,number>(),bgpSeen=new Map<string,{up:boolean;t:number}>();
- let lastSnap:Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>}>|undefined;let lastSig='';
+ const onlineSeen=new Map<string,boolean>();let lastSnap:Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>;vips:Map<string,string>;stp:Map<number,string>;bgp:Map<string,string>}>|undefined;let lastSig='';
  const stamp=()=>{const t=clock,ms=t%1000,s=Math.floor(t/1000),h=Math.floor(s/3600)%24,m=Math.floor(s/60)%60,sec=s%60;return `*Mar  1 ${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}.${String(ms).padStart(3,'0')}`;};
- const log=(dev:string,msg:string)=>{let r=logRing.get(dev);if(!r)logRing.set(dev,r=[]);r.push(`${stamp()}: ${msg}`);if(r.length>200)r.splice(0,r.length-200);};
+ const evRing:{dev:string;t:number;msg:string;seq:number}[]=[];let evSeq=0,evOff=0; /* event time = runtime clock + the time state changes take to settle (never feeds back into the engine) */ /* typed event stream (events.ts renders it per vendor) */
+ const log=(dev:string,msg:string)=>{let r=logRing.get(dev);if(!r)logRing.set(dev,r=[]);r.push(`${stamp()}: ${msg}`);if(r.length>200)r.splice(0,r.length-200);evOff+=3;evRing.push({dev,t:clock+evOff,msg,seq:++evSeq});if(evRing.length>2000)evRing.splice(0,evRing.length-2000);};
  const macs=new Map<string,Map<string,{port:string;t:number}>>();
  const arps=new Map<string,Map<string,{mac:string;iface:string;t:number}>>();
  let lastBoard:Board|undefined;
@@ -103,7 +106,7 @@ export function createNetRuntime():NetRuntimeX{
   for(const d of b.devices)for(const p of d.disabled)if(secDown.has(d.id+'|'+p)||bpduDown.has(d.id+'|'+p)||secMacs.has(d.id+'|'+p))clearErr(d.id,p); // shutdown → no shutdown recovers
   for(const k of c.errDisabled)bpduDown.add(k);if(c.topo!==topo){topo=c.topo;macs.clear();}seedProtocolArp(c);diffLogs(c);return c;};
  /** Syslog from board-version diffs: link/protocol, OSPF adjacency, EtherChannel, config, CDP/STP conditions. */
- type LogSnap=Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>}>;
+ type LogSnap=Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>;vips:Map<string,string>;stp:Map<number,string>;bgp:Map<string,string>}>;
  /** The state the syslog diff compares, per device. Pure for a context while no port is err-disabled by this runtime, so
      fresh runtimes on the same board revision (planner verification) share one snapshot. */
  const snapOf=(c:Ctx):LogSnap=>{const pure=!secDown.size&&!bpduDown.size;if(pure){const h=SNAP_MEMO.get(c);if(h)return h;}
@@ -126,11 +129,21 @@ export function createNetRuntime():NetRuntimeX{
    const ro=c.ribOverflow.get(d.id);if(ro)cond.add(`%IPRT-3-RIB_LIMIT: IPv4 routing table limit of ${ro.limit} routes reached; ${ro.dropped.length} route(s) not installed (e.g. ${ro.dropped[0].prefix}/${maskLen(ro.dropped[0].mask)})`);
    const so=c.stpOverflow.get(d.id);if(so)cond.add(`%SPANTREE-2-INSTANCE_LIMIT: Spanning-tree instance limit reached; VLAN ${so.join(',')} run without spanning tree`);
    for(const ch of c.channels)if(ch.dev===d.id)for(const m of ch.members)if(m.state==='H')cond.add(`%EC-5-STANDBY: Interface ${shortIf(ifName(d,m.port))} is in hot-standby: Port-channel${ch.id} already has its maximum active members`);
-   snap.set(d.id,{links,adj,cfg:JSON.stringify(d.net??{},(k,v)=>k==='startup'||k==='saved'?undefined:v),chans,cond}); /* saving (startup-config) is not a configuration change */
+   /* HSRP/VRRP: which groups this device is active for (the engine gives the VIP interface to the active router) */
+   const vips=new Map<string,string>();for(const i of c.ifs.get(d.id)??[])if(i.vip&&i.ip){const host=i.kind==='svi'?`Vlan${i.vlan}`:i.port?shortIf(ifName(d,i.port))+(i.kind==='sub'?`.${i.vlan}`:''):i.name;
+    const sb=(i.kind==='svi'?(d.net?.svis?.[String(i.vlan)] as {standby?:Record<string,{ip?:string;proto?:string}>}|undefined):i.port?(i.kind==='sub'?d.net?.ifaces?.[i.port]?.sub?.[String(i.vlan)]:d.net?.ifaces?.[i.port]) as {standby?:Record<string,{ip?:string;proto?:string}>}|undefined:undefined)?.standby;
+    const g=Object.entries(sb??{}).find(([,x])=>x.ip===i.ip);vips.set(`${host}|${g?.[0]??'1'}|${g?.[1]?.proto??'hsrp'}`,i.ip);}
+   /* STP per VLAN: this switch's root port (or "root" when it is the root bridge) */
+   const stp=new Map<number,string>();if(d.kind==='switch'){for(const [v,rb] of Object.entries(c.stpRes.rootBridge))if(rb===d.id)stp.set(Number(v),'root');for(const r of c.stpRes.ports)if(r.device===d.id&&r.role==='root')stp.set(r.vlan,r.port);}
+   const bgp=new Map<string,string>((c.bgpInfo.get(d.id)??[]).map(x=>[x.peer,x.state] as [string,string]));
+   snap.set(d.id,{vips,stp,bgp,links,adj,cfg:JSON.stringify(d.net??{},(k,v)=>k==='startup'||k==='saved'?undefined:v),chans,cond}); /* saving (startup-config) is not a configuration change */
   }
   if(pure)SNAP_MEMO.set(c,snap);return snap;};
- const diffLogs=(c:Ctx)=>{const sig=c.sig;if(sig===lastSig)return;lastSig=sig;const snap=snapOf(c);
+ const diffLogs=(c:Ctx)=>{const sig=c.sig;if(sig===lastSig)return;lastSig=sig;const snap=snapOf(c);if(lastSnap)evOff+=1000+(evSeq%7)*137; /* each change lands a moment after the previous one */
   for(const d of c.b.devices){const cur=snap.get(d.id);if(!cur)continue;const {links,adj,chans,cond}=cur;
+   /* a powered-off box logs nothing; one that comes back prints its restart */const on=deviceOnline(d);const wasOn=lastSnap?onlineSeen.get(d.id):undefined;onlineSeen.set(d.id,on);
+   if(!on){const pv=lastSnap?.get(d.id);if(wasOn!==false&&pv)for(const m of cond)if(!pv.cond.has(m))log(d.id,m); /* the dying-gasp lines (PSU / feed failure) go out as the box drops */continue;}
+   if(wasOn===false){log(d.id,'%SYS-5-RESTART: System restarted --');lastSnap?.delete(d.id);}
 
    const prev=lastSnap?.get(d.id);
    for(const [p,up] of links){const was=prev?.links.get(p);if(prev&&was!==undefined&&was!==up){const n=ifName(d,p);log(d.id,`%LINK-3-UPDOWN: Interface ${n}, changed state to ${up?'up':d.disabled.includes(p)?'administratively down':'down'}`);log(d.id,`%LINEPROTO-5-UPDOWN: Line protocol on Interface ${n}, changed state to ${up?'up':'down'}`);}}
@@ -139,6 +152,10 @@ export function createNetRuntime():NetRuntimeX{
    for(const a of prev?.adj??[])if(!adj.has(a)){const [rid,,ifn]=a.split('|');const me=(c.ifs.get(d.id)??[]).find(i=>i.name===ifn);log(d.id,`%OSPF-5-ADJCHG: Process ${pid}, Nbr ${rid} on ${ifn} from FULL to DOWN, Neighbor Down: ${me&&!me.up?'Interface down or detached':'Dead timer expired'}`);}
    for(const [id,up] of chans){const was=prev?.chans.get(id);if(prev&&was!==up)log(d.id,up?`%EC-5-BUNDLE: Interface Po${id} bundled (members active)`:`%EC-5-UNBUNDLE: Interface Po${id} left the port-channel`);}
    if(prev&&prev.cfg!==cur.cfg)log(d.id,'%SYS-5-CONFIG_I: Configured from console by console');
+   if(prev){for(const [k] of cur.vips)if(!prev.vips.has(k)){const [ifn,g,pr]=k.split('|');log(d.id,pr==='vrrp'?`%VRRP-6-STATECHANGE: ${ifn} Grp ${g} state Backup -> Master`:`%HSRP-5-STATECHANGE: ${ifn} Grp ${g} state Standby -> Active`);}
+    for(const [k] of prev.vips)if(!cur.vips.has(k)){const [ifn,g,pr]=k.split('|');log(d.id,pr==='vrrp'?`%VRRP-6-STATECHANGE: ${ifn} Grp ${g} state Master -> Backup`:`%HSRP-5-STATECHANGE: ${ifn} Grp ${g} state Active -> Speak`);}
+    for(const [v,rp] of cur.stp){const was=prev.stp.get(v);if(was===undefined||was===rp)continue;log(d.id,rp==='root'?`%SPANTREE-5-ROOTCHANGE: Root Changed for vlan ${v}: New Root Port is local (this bridge is now root). New Root Mac Address is ${fmtBridge(d.id)}`:`%SPANTREE-5-ROOTCHANGE: Root Changed for vlan ${v}: New Root Port is ${shortIf(ifName(d,rp))}. New Root Mac Address is ${fmtBridge(c.stpRes.rootBridge[v]??'')}`);log(d.id,`%SPANTREE-5-TOPOTRAP: Topology Change Trap for vlan ${v}`);}
+    for(const [pe,stt] of cur.bgp){const was=prev.bgp.get(pe);if(was!==undefined&&was!==stt){if(stt==='Established')log(d.id,`%BGP-5-ADJCHANGE: neighbor ${pe} Up`);else if(was==='Established')log(d.id,`%BGP-5-ADJCHANGE: neighbor ${pe} Down ${stt==='Active'?'BGP Notification sent':'Peer closed the session'}`);}}}
    for(const m of cond)if(!prev?.cond.has(m))log(d.id,m);
   }
   lastSnap=snap;};
@@ -863,6 +880,8 @@ export function createNetRuntime():NetRuntimeX{
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),
   request,
   syslog:(id:string)=>[...(logRing.get(id)??[])],
+  /** the typed, vendor-formatted event stream (every device, or one) — refreshes the engine's view of `b` first */
+  events:(b:Board,id?:string)=>{ctxOf(b);const out:NetEvent[]=[];for(const r of evRing){if(id&&r.dev!==id)continue;const d=at(b,r.dev);if(!d)continue;const e=makeEvent(d,r.t,r.msg,r.seq);if(e)out.push(e);}return out;},
   svl:(b:Board,id:string)=>{const d=at(b,id);if(!d)return {formed:false,role:'standalone' as const,reason:'unknown device'};const x=svlState(b,d);return {formed:x.formed,role:x.role,peer:x.peer?.id,dualActive:x.dualActive,recovery:x.recovery,reason:x.reason};},
   cpu:(b:Board,id:string)=>{const c=ctxOf(b);const x=c.cpu?.get(id);return x?{pct:x.pct,pps:x.pps,reason:x.reason}:{pct:6,pps:0,reason:'idle'};},
   fail:(b:Board,id:string,opts:{recoverAfterS?:number}={})=>{

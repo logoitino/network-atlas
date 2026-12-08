@@ -322,6 +322,11 @@ confG.add('no ip route <A.B.C.D> <MASK> <A.B.C.D>',(c,a)=>edit(c,n=>{const befor
 confG.add('no ip route <A.B.C.D> <MASK>',(c,a)=>edit(c,n=>{n.routes=(n.routes??[]).filter(r=>!(r.prefix===a[0]&&r.mask===a[1]));}));
 confG.add('router ospf <PID>',(c,a)=>{const e=needFeature(c,'ospf');if(e)return ok(e);const pid=Number(a[0]);const r=extOf(c.d).ospf?.pid===pid?{}:edit(c,n=>{if(n.ospf&&n.ospf.pid!==pid)return;n.ospf??={pid,networks:[]};});if(extOf(c.d).ospf&&extOf(c.d).ospf!.pid!==pid)return ok(`% Lab supports one OSPF process (ospf ${extOf(c.d).ospf!.pid} exists)`);return {...r,session:{mode:'router',port:'',history:c.s.history}};});
 confG.add('no router ospf <PID>',(c,a)=>edit(c,n=>{if(n.ospf?.pid===Number(a[0]))delete n.ospf;}));
+/* NX-OS `show feature`: the features this lab models and whether each is enabled (v43: next step of "Invalid command" on NX-OS) */
+execG.add('show feature',c=>{if(c.f!=='nxos')return ok(caretFor(c,c.raw.indexOf('feature')));const on=new Set(extOf(c.d).features??[]);const all=[...new Set(['bgp','dhcp','hsrp','interface-vlan','lacp','lldp','nv overlay','ospf','pim','ssh','telnet','udld','vpc','vrrp',...on])].sort();
+ return ok(['Feature Name          Instance  State','--------------------  --------  --------',...all.map(f=>`${f.padEnd(21)} 1         ${on.has(f)||f==='ssh'||f==='lldp'&&on.has('lldp')?'enabled':'disabled'}`)].join('\n'));});
+/* EOS `show ip name-server` */
+execG.add('show ip name-server',c=>c.f!=='eos'?ok(caretFor(c,c.raw.indexOf('name-server'))):ok((extOf(c.d).nameServers??[]).length?(extOf(c.d).nameServers??[]).join('\n'):''));
 confG.add('feature <WORD>',(c,a)=>c.f!=='nxos'?ok(caretFor(c,0)):edit(c,n=>{n.features=[...new Set([...(n.features??[]),a[0].toLowerCase()])];})).add('no feature <WORD>',(c,a)=>c.f!=='nxos'?ok(caretFor(c,3)):edit(c,n=>{n.features=(n.features??[]).filter(x=>x!==a[0].toLowerCase());}));
 confG.add('ip dhcp pool <WORD>',(c,a)=>{const r=edit(c,n=>{n.dhcpPools??=[];if(!n.dhcpPools.some(p=>p.name===a[0]))n.dhcpPools.push({name:a[0],network:'',mask:''});});return {...r,session:{mode:'dhcp',port:'',pool:a[0],history:c.s.history}};});
 confG.add('no ip dhcp pool <WORD>',(c,a)=>edit(c,n=>{n.dhcpPools=(n.dhcpPools??[]).filter(p=>p.name!==a[0]);}));

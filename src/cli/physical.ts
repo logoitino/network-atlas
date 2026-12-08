@@ -74,7 +74,7 @@ export function domOf(b:Board,d:Device,p:string):DomRow|undefined{
  const tempV=r1(34+frac(seed+'t')*10+(st.state==='up'?4:0)),volt=r2(3.27+frac(seed+'v')*.05),bias=off||!present||dac?0:r1((meta.wl===850?6.8:38)+(frac(seed+'b')-.5)*3);
  const th={temp:[75,70,0,-5] as [number,number,number,number],volt:[3.63,3.46,3.13,2.97] as [number,number,number,number],bias:(meta.wl===850?[12,10,2,1]:[85,75,15,10]) as [number,number,number,number],
   tx:[r1(meta.tx+4),r1(meta.tx+3),r1(meta.tx-6),r1(meta.tx-8)] as [number,number,number,number],rx:[r1(meta.tx+4),r1(meta.tx+3),r1(meta.sens+1),r1(meta.sens-1)] as [number,number,number,number]};
- return {port:p,present,dac,optic:op,label,...((so=>so?.module?{pid:so.pn,vendor:so.vendor,serial:so.serial}:{pid:meta.pid,vendor:meta.vendor,serial:serialOf({...d,id:seed+'sfp'},'FNS')})(seatedOptic(d,p))),wavelength:meta.wl,lanes:meta.lanes,...(len?{lengthM:r1(len.meters)}:{}),temp:tempV,volt,bias,tx,rx,th,status};
+ return {port:p,present,dac,optic:op,label,...((so=>so?{pid:so.pn,vendor:so.vendor,serial:so.serial}:{pid:meta.pid,vendor:meta.vendor,serial:serialOf({...d,id:seed+'sfp'},'FNS')})(seatedOptic(d,p))),wavelength:meta.wl,lanes:meta.lanes,...(len?{lengthM:r1(len.meters)}:{}),temp:tempV,volt,bias,tx,rx,th,status};
 }
 /** Flag like IOS: ++ high alarm, + high warning, - low warning, -- low alarm. */
 export const domFlag=(v:number,t:[number,number,number,number])=>v>=t[0]?'++':v>=t[1]?'+':v<=t[3]?'--':v<=t[2]?'-':'';
@@ -130,5 +130,6 @@ export function liveCounters(b:Board,d:Device,p:string):{inBps:number;outBps:num
 export function clearCounters(d:Device,p?:string){const now=Date.now();for(const k of [...ACC.keys()])if(k.startsWith(d.id+'|')&&(!p||k===d.id+'|'+p))ACC.set(k,{t:now,inB:0,outB:0,inP:0,outP:0,bc:0,mc:0,cleared:now});
  if(p&&!ACC.has(d.id+'|'+p))ACC.set(d.id+'|'+p,{t:now,inB:0,outB:0,inP:0,outP:0,bc:0,mc:0,cleared:now});}
 
-import {registerLiveCounters,tdrReading} from '../net/portDetail.ts';
+import {tdrReading} from '../net/portDetail.ts';
+import {registerLiveCounters} from '../net/hooks.ts';
 registerLiveCounters(liveCounters);

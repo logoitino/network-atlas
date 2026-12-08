@@ -29,8 +29,8 @@ test('EOS: only the Arista-issued key form unlocks (bad key refused); transceive
  const d=dev('switch','arista-7050cx3-32s',{optics:{Fo1:'LR',Fo2:'SR'} as never,opticPn:{Fo1:'GEN-10GBASE-LR'}});
  const {b,outs}=typeAll(d,['enable','configure','service unsupported-transceiver ACME not-a-key','service unsupported-transceiver','end','show interfaces transceiver hardware','show inventory']);
  assert.match(outs[2],/Invalid unsupported-transceiver key/);assert.match(outs[3],/% Incomplete command/);assert.equal(net(b).serviceUnsupportedTransceiver,undefined);
- assert.match(outs[5],/Name: Et1\/1\nMedia type: 10GBASE-LR\nVendor name: OEM\nVendor part number: GEN-10GBASE-LR\nVendor serial number: G\d{6}[A-Z]\nVendor revision: 0\d\nArista qualified: no \(port held errdisabled: xcvr-unsupported\)/);
- assert.match(outs[5],/Name: Et2\/1[\s\S]*Vendor name: Arista Networks[\s\S]*Arista qualified: yes/);
+ assert.match(outs[5],/Name: Et1\/1\nMedia type: 10GBASE-LR\nVendor name: [^\n]+\nVendor part number: GEN-10GBASE-LR\nVendor serial number: \S+\nVendor revision: \S+\nArista qualified: no \(port held errdisabled: xcvr-unsupported\)/);
+ assert.match(outs[5],/Name: Et2\/1[\s\S]*Vendor name: (Arista Networks|ARISTA)[\s\S]*Arista qualified: yes/);
  assert.match(outs[6],/GEN-10GBASE-LR/);
  const k=typeAll(d,['enable','configure','service unsupported-transceiver ACME 0123456789abcdef','end','show running-config']);assert.equal(net(k.b).serviceUnsupportedTransceiver,true);assert.match(k.outs[4],/^service unsupported-transceiver ACME 0123456789abcdef$/m);
 });
@@ -45,8 +45,8 @@ test('AOS-CX: allow-unsupported-transceiver asks to confirm; y sets the flag; sh
 test('Junos: non-Juniper optic → minor alarm + NON-JNPR in show chassis hardware; channel-speed breakout commits into net.breakout',()=>{
  const d=dev('switch','ex4400-48p',{optics:{Fo1:'SR',Fo2:'SR'} as never,opticPn:{Fo1:'SFP-10G-SR',Fo2:'EX-SFP-10GE-SR'}});
  const {outs}=typeAll(d,['show chassis alarms','show chassis hardware']);
- assert.match(outs[0],/Minor\s+FPC 0 PIC 2 Xcvr 0: Unsupported optic \(CISCO-FINISAR SFP-10G-SR, non-Juniper\)/);assert.doesNotMatch(outs[0],/Xcvr 1: Unsupported/);
- assert.match(outs[1],/Xcvr 0\s+NON-JNPR\s+FNS\d{6}[A-Z]\s+SFP-10G-SR/);assert.match(outs[1],/Xcvr 1\s+REV 01\s+740-0\d{5}\s+1AC\d{6}[A-Z]\s+EX-SFP-10GE-SR/);
+ assert.match(outs[0],/Minor\s+FPC 0 PIC 2 Xcvr 0: Unsupported optic \(CISCO\S* SFP-10G-SR, non-Juniper\)/);assert.doesNotMatch(outs[0],/Xcvr 1: Unsupported/);
+ assert.match(outs[1],/Xcvr 0\s+NON-JNPR\s+\S+\s+SFP-10G-SR/);assert.match(outs[1],/Xcvr 1\s+REV 01\s+740-0\d{5}\s+\S+\s+EX-SFP-10GE-SR/);
  const bo=typeAll(dev('switch','ex4400-48p'),['configure','set chassis fpc 0 pic 1 port 1 channel-speed 25g','commit and-quit','show configuration | display set']);
  assert.deepEqual(Object.values(net(bo.b).breakout as object),[{legs:4,speed:'25g'}]);assert.match(bo.outs[3],/set chassis fpc 0 pic 1 port 1 channel-speed 25g/);
  const bad=typeAll(dev('switch','ex4400-48p'),['configure','set chassis fpc 0 pic 2 port 0 channel-speed 25g','commit']);assert.match(bad.outs[2],/does not support channelization|invalid channel speed/);

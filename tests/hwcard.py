@@ -1,7 +1,7 @@
 """v41 port-card follow-ups (QA40f): the 360° view shows the port card beside the hovered socket (and its header no longer
 overlaps), Esc closes the topmost pinned card wherever focus is (a second Esc closes the next), and a pinned PoE card is
 capped to the canvas with a sticky header and actions, fully on screen at 1440×900."""
-import sys
+import sys,re
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from _legacy import launch,Lab
@@ -43,3 +43,25 @@ with sync_playwright() as p:
  assert not L.errors,L.errors[:3];b.close()
 
 print('v41 cards: Esc closes pinned cards (no focus, topmost first), pinned PoE card capped with sticky header/actions, 360° port card + header: passed')
+
+# ---- v42: breakout fan-out (2D trunk + split boot "×4", 3D shared trunk + moulded split boot) and cable card breakout line
+import json as _json
+with sync_playwright() as p:
+ b=launch(p);pg=b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce');L=Lab(pg);pg.set_default_timeout(8000)
+ L.load('Campus core / access');pg.wait_for_timeout(500)
+ bd=(Path(__file__).resolve().parent/'fixtures'/'breakout-4x25g.json').read_text()
+ pg.evaluate('b=>localStorage.setItem("network-atlas-builder-v1",b)',bd);pg.reload();pg.wait_for_selector('main.builder');pg.wait_for_timeout(1500)
+ fan=pg.locator('.breakout-fan');expect(fan).to_have_count(1);assert fan.get_attribute('data-legs')=='4';expect(fan.locator('text')).to_contain_text('×4')
+ L.tools(False);L.view('3d');pg.locator('.network-webgl canvas').wait_for();pg.wait_for_timeout(2500)
+ st=pg.evaluate('()=>window.__atlas3dCables.state()');assert st['breakoutBoots']==4,st  # one moulded split boot per leg build (identical copies)
+ pg.get_by_label('3D cables').select_option('real');pg.locator('canvas').last.focus();pg.keyboard.press('Home');pg.wait_for_timeout(2000);hit=None;bx=L.rig_box()
+ for cid,tt in [(c,t) for t in (.5,.3,.7,.2,.8) for c in pg.evaluate('()=>window.__atlas3dCables.ids()')]:
+  pt=pg.evaluate(f'()=>window.__atlas3dCables.point({_json.dumps(cid)},{tt})')
+  if not pt or not(bx[0]<pt['x']<bx[0]+bx[2] and bx[1]+120<pt['y']<bx[1]+bx[3]):continue
+  pg.mouse.move(pt['x'],pt['y']);pg.wait_for_timeout(350)
+  if pg.evaluate('()=>window.__atlas3dCables.hovered()') and pg.locator('.cable-card').count():hit=pt;break
+ assert hit,f'a breakout leg is hoverable {bx} {[pg.evaluate(f"()=>window.__atlas3dCables.point({_json.dumps(c)})") for c in pg.evaluate("()=>window.__atlas3dCables.ids()")]}'
+ expect(pg.locator('.cable-card')).to_contain_text(re.compile(r'Breakout.*4 × SFP28 legs at 25G · leg \d of 4'))
+ pg.get_by_label('3D cables').select_option('slim')
+ assert not L.errors,L.errors[:3];b.close()
+print('v42 breakout fan-out: 2D trunk + ×4 split boot, 3D split boots, cable card breakout line: passed')

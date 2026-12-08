@@ -21,6 +21,7 @@ import {isRouterDev,buildCtx,ifName,shortIf,isL2Port,nativeOf,voiceOf,vlanDataba
 import {limitsOf,poeBudgetNow} from './limits.ts';
 import {flavorOf} from '../cli/common.ts';
 import {OUI,vendorOf} from './vendor.ts';
+import {HOOKS} from './hooks.ts';
 import {fecEffective,unsupportedOptic} from './optlink.ts';
 import {slotModule,OPTIC_TYPES} from '../opticsCatalog.ts';
 import {panelSpec} from '../panels.ts';
@@ -137,7 +138,7 @@ export function portDetail(b:Board,rt:NetRuntime|undefined,devId:string,port:str
   if(!optic)transceiver={present:false,type:'Not Present',vendor:'',pn:'',sn:'',rev:''};
   else{const spec=(isQsfpOptic(optic)?QSFP_OPTICS[optic]:isSfpOptic(optic)?SFP_OPTICS[optic]:undefined) as {wavelength?:number;reachByFibre?:Record<string,number>;txMin?:number;txMax?:number;rxSens?:number}|undefined;
    const ovend=vend==='cisco'?['CISCO-FINISAR','CISCO-AVAGO','CISCO-INNOLIGHT'][hash(seed)%3]:vend==='arista'?'Arista Networks':vend==='juniper'?'JUNIPER-FINISAR':vend==='nvidia'?'Mellanox':['FINISAR CORP.','AVAGO','INNOLIGHT'][hash(seed)%3];
-   const pn=dac||aoc?media:OPTIC_PID?OPTIC_PID(deviceModelLabel(d),String(optic),rateG,d,port):fallbackPid(vend,String(optic),media); /* the module label's vendor PID (hardware layer: GLC-TE, SFP-10G-SR, QSFP-100G-CWDM4-S …) */
+   const pn=dac||aoc?media:HOOKS.opticPid?HOOKS.opticPid(deviceModelLabel(d),String(optic),rateG,d,port):fallbackPid(vend,String(optic),media); /* the module label's vendor PID (hardware layer: GLC-TE, SFP-10G-SR, QSFP-100G-CWDM4-S …) */
    const noDom=dac||aoc||optic==='T1G';const dom=st.dom;
    /* the module the hardware catalogue says is seated (Device.opticPn, else the host's own coded part) names vendor/PN and DOM thresholds */
    let cat:{brand:string;pn:string;type:string}|undefined;try{cat=slotModule(d as never,port,String(optic),panelSpec(d).brand,rateG) as typeof cat;}catch{cat=undefined;}const ct=cat?OPTIC_TYPES[cat.type]:undefined;
@@ -205,7 +206,7 @@ export function portDetail(b:Board,rt:NetRuntime|undefined,devId:string,port:str
  for(const x of issues)if((x.kind==='copper'||x.kind==='optical')&&x.crcPerMin)crc+=x.crcPerMin*(3+hash(seed+x.kind)%20);
  if(fecIssue)crc+=5000+hash(seed+'fecx')%5000;
  const myMtu=defaultMtu(d,port);if(fd&&far){const peerMtu=defaultMtu(fd,far.port);if(peerMtu>myMtu&&isUp)giants=hash(seed+'gi')%30;}
- const up=isUp;const LC=LIVE?.(b,d,port);const clr=LC?.cleared;
+ const up=isUp;const LC=HOOKS.live?.(b,d,port);const clr=LC?.cleared;
  if(LC){cn.inRate=LC.inBps;cn.outRate=LC.outBps;cn.inPkts=LC.inPkts;cn.outPkts=LC.outPkts;cn.inBytes=LC.inBytes;cn.outBytes=LC.outBytes;}
  const errScale=clr?Math.min(1,(Date.now()-clr)/3_600_000):1; /* `clear counters`: error counters restart too */if(errScale<1){crc=Math.round(crc*errScale);runts=Math.round(runts*errScale);lateCol=Math.round(lateCol*errScale);coll=Math.round(coll*errScale);giants=Math.round(giants*errScale);}
  const counters:PortDetail['counters']={inputRateBps:cn.inRate,inputPps:pps(cn.inRate),outputRateBps:cn.outRate,outputPps:pps(cn.outRate),load:{tx:Math.max(1,Math.round(cn.util*255/100)),rx:Math.max(1,Math.round((cn.inRate/((nspeed||1)*1e6))*255))},
@@ -235,8 +236,7 @@ export function portDetail(b:Board,rt:NetRuntime|undefined,devId:string,port:str
   ...(transceiver?{transceiver}:{}),...(switching?{switching}:{}),...(stp?{stp}:{}),...(portSecurity?{portSecurity}:{}),...(poe?{poe}:{}),...(neighbor?{neighbor}:{}),
   counters,flaps,macs,...(v4.length?{ipv4:v4}:{}),...(v6.length?{ipv6:v6}:{})};}
 /* firmware lives in the CLI layer: loaded lazily so the engine does not import the CLI at module load */
-let FW:{runningImage:(d:Device)=>unknown}|undefined;export function registerFirmware(f:{runningImage:(d:Device)=>unknown}){FW=f;}
-function await0(){if(!FW)throw new Error('no firmware module');return FW;}
+function await0(){if(!HOOKS.firmware)throw new Error('no firmware module');return HOOKS.firmware;}
 /** Adapter to the hover card's display shape (src/portView.ts, hardware): numbers formatted, VLAN lists compressed, DOM
     lanes as plain values plus top-level Readings. Keeps the engine type authoritative while the card renders strings. */
 export function portDetailForView(d:PortDetail):unknown{
@@ -256,17 +256,13 @@ export function portDetailForView(d:PortDetail):unknown{
    which registers itself when the UI loads; Node tools without the UI use this built-in table. */
 /* The hook also gets the device and slot, so a per-slot chosen part (Device.opticPn) can win; the catalogue module (slotModule)
    is consulted first anyway, so portDetail.transceiver.pn = the chosen PN whenever one is set. */
-type PidHook=(brand:string,optic:string,rateG:number,device?:Device,slot?:string)=>string;
-let OPTIC_PID:PidHook|undefined;
-export function registerOpticPid(f:PidHook){OPTIC_PID=f;}
+export {registerOpticPid,registerFirmware,registerLiveCounters} from './hooks.ts';
 function fallbackPid(v:string,o:string,media:string):string{if(v!=='cisco')return media;
  const T:Record<string,string>={T1G:'GLC-TE',T10G:'SFP-10G-T-X',LX:'GLC-LH-SMD',ZX:'GLC-ZX-SMD',SR:'SFP-10G-SR',LR:'SFP-10G-LR',ER:'SFP-10G-ER',ZR:'SFP-10G-ZR'};
  if(o==='SR'&&/25G/.test(media))return 'SFP-25G-SR-S';if(o==='LR'&&/25G/.test(media))return 'SFP-25G-LR-S';if((o==='SR'||o==='LR')&&/^1000Base/.test(media))return o==='SR'?'GLC-SX-MMD':'GLC-LH-SMD';
  return T[o]??(/^QSFP-100G-/.test(media)?`${media}-S`:media);}
 
 /* `clear counters` lives in the CLI layer (src/cli/physical.ts liveCounters): it registers here so the card and the CLI agree */
-type Live=(b:Board,d:Device,p:string)=>{inBps:number;outBps:number;inPkts:number;outPkts:number;inBytes:number;outBytes:number;bcast:number;mcast:number;lastInS?:number;cleared?:number};
-let LIVE:Live|undefined;export function registerLiveCounters(f:Live){LIVE=f;}
 
 /** TDR (cable diagnostics) reading of a copper port, derived from the run's single length truth with realistic ±1 m pair
     accuracy (deterministic per cable/pair). Both the card's Cable test and `show cable-diagnostics tdr` use it. */

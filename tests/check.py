@@ -78,10 +78,26 @@ def main():
         g2.get_by_role('button', name='Check', exact=True).click(); pg.wait_for_timeout(600)
         why = g2.get_by_role('region', name='Why it failed'); expect(why).to_be_visible(); expect(why).to_contain_text('label')
         pb = g2.locator('.g2-phases').bounding_box(); cb = g2.locator('.g2-card').bounding_box(); assert cb['y'] >= pb['y'] + pb['height'] - 1, ('step list and card overlap', pb, cb)
+        t3 = g2.locator('.g2-card > h3').first.bounding_box(); assert t3['y'] >= cb['y'] - 1, 'the step title heads its detail'
         g2.get_by_role('button', name='Guide options').click(); g2.get_by_role('menuitem', name='Close guide').click(); pg.wait_for_timeout(300)
         host = next(d for d in L.board()['devices'] if d['kind'] in ('workstation', 'server'))
         pg.locator(f'[data-device="{host["id"]}"]').first.click(button='right'); pg.wait_for_timeout(300)
         expect(pg.locator('.context-menu').get_by_role('menuitem', name=re.compile('^Open (terminal|Command Prompt)'))).to_be_visible(); pg.keyboard.press('Escape')
+        # v41 QA (2): the inspector fits the viewport (Why? chips row, no tall clipped column) at 1440×900 and 1280×720
+        for vw, vh in ((1440, 900), (1280, 720)):
+            pi = b.new_page(viewport={'width': vw, 'height': vh}); LI = Lab(pi); pi.set_default_timeout(8000)
+            LI.load('Dual ISP · HSRP · EtherChannel campus'); pi.wait_for_timeout(700); sw = next(d for d in LI.board()['devices'] if d['name'] == 'A-SW1')
+            pi.locator(f'[data-device="{sw["id"]}"]').first.click(button='right'); pi.wait_for_timeout(300); pi.locator('.context-menu').get_by_role('menuitem', name='Configure…').click(); pi.wait_for_timeout(700)
+            bar = pi.locator('.dock-inspector .inspector-bar').bounding_box(); assert bar['height'] < 120, ('inspector tab bar too tall', bar)
+            ins = pi.locator('.dock-inspector').bounding_box(); assert ins['x'] + ins['width'] <= vw + 1, ins
+            assert pi.locator('.dock-inspector .inspector-body').bounding_box()['height'] > 200, 'the configure pane has room'
+            pi.close()
+        # "Open terminal (shell)" on a Linux host lands on the Terminal tab of its Desktop
+        p5 = b.new_page(viewport={'width': 1440, 'height': 900}); L5 = Lab(p5); p5.set_default_timeout(8000); L5.load('Dual ISP · HSRP · EtherChannel campus'); p5.wait_for_timeout(700)
+        srv = next(d for d in L5.board()['devices'] if d['kind'] == 'server')
+        p5.locator(f'[data-device="{srv["id"]}"]').first.click(button='right'); p5.wait_for_timeout(300)
+        p5.locator('.context-menu').get_by_role('menuitem', name=re.compile('^Open (terminal|Command Prompt)')).click(); p5.wait_for_timeout(700)
+        expect(p5.get_by_role('tab', name=re.compile('Terminal|Command Prompt'))).to_have_attribute('aria-selected', 'true'); p5.close()
         # v41 QA: on a 390×844 phone, Check is a bottom sheet above the other chrome; peek shows the first cause; it expands and scrolls
         ph = b.new_page(viewport={'width': 390, 'height': 844}); LP = Lab(ph); ph.set_default_timeout(8000)
         ph.set_viewport_size({'width': 1200, 'height': 844}); LP.load('Inter-VLAN routing'); ph.wait_for_timeout(600); ph.evaluate(BREAK); ph.set_viewport_size({'width': 390, 'height': 844}); ph.reload(); ph.wait_for_timeout(1500)

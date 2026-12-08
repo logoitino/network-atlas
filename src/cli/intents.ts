@@ -30,7 +30,7 @@ export const INTENT_ALIASES:Record<string,Intent>={accessVlan:'access-port',voic
 export type IntentParams={hostname?:string;port?:string;ports?:string[];iface?:string;vlan?:number;vlans?:number[];name?:string;native?:number;voiceVlan?:number;mode?:'access'|'trunk'|'auto'|'off'|'fc'|'rs'|'rs544';
  ip?:string;mask?:string;prefix?:string;nextHop?:string;distance?:number;gateway?:string;gw?:string;asn?:number;remoteAs?:number;legs?:number;legSpeed?:number;fecMode?:'auto'|'off'|'fc'|'rs'|'rs544';customer?:string;key?:string;routerId?:string;area?:string|number;networks?:(string|{network:string;wildcard?:string;mask?:string;area?:string|number})[];wildcard?:string;
  neighbors?:{ip:string;asn?:number}[];group?:number;vip?:string;priority?:number;preempt?:boolean;channel?:number;id?:number;lacp?:'active'|'passive'|'on';stpMode?:'rapid-pvst'|'pvst'|'mst';
- poolName?:string;network?:string;dns?:string;excluded?:[string,string];helper?:string;server?:string;insideIf?:string;outsideIf?:string;aclName?:string;acl?:string;dir?:'in'|'out';
+ insideIfs?:string[];poolName?:string;network?:string;dns?:string;excluded?:[string,string];helper?:string;server?:string;insideIf?:string;outsideIf?:string;aclName?:string;acl?:string;dir?:'in'|'out';
  rules?:{action:'permit'|'deny';src?:string;dst?:string;proto?:string;dport?:number}[];user?:string;password?:string;domain?:string;community?:string;speed?:number|'auto'|string;duplex?:'full'|'half'|'auto';
  mtu?:number;target?:string;maxMac?:number;enable?:boolean;description?:string;ssid?:string;psk?:string;add?:boolean};
 export type IntentResult=
@@ -68,7 +68,10 @@ function P(d:Device,p:IntentParams){const dp=dataPorts(d);const port=N(d,p.port?
   hostname:p.hostname??'LAB-SW1',route:pfx(p.prefix,'192.168.50.0/24'),
   /* OSPF networks: [{network,wildcard,area}] (engine diagnose) or 'a.b.c.d/len' strings; default = the interface subnet */
   onets:(p.networks?.length?p.networks:[{network:p.network??netOf(ip,mask),mask,area:p.area??0}]).map(n=>{if(typeof n==='string'){const q=pfx(n);return {net:q.ip,wild:wild(q.mask),len:q.len,area:String(p.area??0)};}const m=n.mask??(n.wildcard?wild(n.wildcard):'255.255.255.0');return {net:n.network,wild:wild(m),len:len(m),area:String(n.area??p.area??0)};}),
-  insideIf:N(d,p.insideIf??dp[1]??dp[0]),outsideIf:N(d,p.outsideIf??dp[0]),distance:p.distance??250};}
+  insideIf:N(d,p.insideIf??dp[1]??dp[0]),outsideIf:N(d,p.outsideIf??dp[0]),
+  /* NAT (engine diagnose): inside interfaces, the ACL name, and the inside networks from `networks` or permit `rules` (src 'net wildcard') */
+  natGiven:Boolean(p.networks?.length||p.rules?.some(r=>r.action==='permit'&&r.src)),insideIfs:(p.insideIfs?.length?p.insideIfs:[p.insideIf??dp[1]??dp[0]]).map(i=>N(d,i)),natAcl:p.aclName??p.acl??'1',
+  natNets:(p.networks?.length?p.networks.map(n=>typeof n==='string'?{net:pfx(n).ip,wild:wild(pfx(n).mask)}:{net:n.network,wild:n.wildcard??wild(n.mask??'255.255.255.0')}):p.rules?.some(r=>r.action==='permit'&&r.src)?p.rules.filter(r=>r.action==='permit'&&r.src).map(r=>{const [a,w]=String(r.src).split(/\s+/);const c=a.includes('/')?pfx(a):undefined;return c?{net:c.ip,wild:wild(c.mask)}:{net:a,wild:w??'0.0.0.0'};}):[{net:netOf(ip,mask),wild:wild(mask)}]),distance:p.distance??250};}
 type R=ReturnType<typeof P>;
 /** licence / datasheet gate: unsupported on the model, or the licence the feature needs */
 function gate(d:Device,feat:string):{unsupported?:string;licence?:string}{const fs=featureSupport(d,feat);if(!fs.supported){if(/not listed|No datasheet/.test(fs.note??''))return {};return {unsupported:`${feat.toUpperCase()} isn't supported on this model${fs.note?` — ${fs.note}`:''}`};}
@@ -113,9 +116,13 @@ function ios(d:Device,i:BaseIntent,x:R,sw:boolean):Body{
   case 'stp-root':return noSw('Spanning tree')??[`spanning-tree vlan ${x.vlan} root primary`];
   case 'portfast':return noSw('PortFast')??IF(x.port,'spanning-tree portfast');
   case 'bpduguard':return noSw('BPDU guard')??IF(x.port,'spanning-tree bpduguard enable');
-  case 'dhcp-pool':{const h=x.net.split('.');return [`ip dhcp excluded-address ${x.excluded?.[0]??`${h[0]}.${h[1]}.${h[2]}.1`} ${x.excluded?.[1]??`${h[0]}.${h[1]}.${h[2]}.10`}`,`ip dhcp pool ${x.poolName}`,` network ${x.net} ${x.mask}`,` default-router ${x.gw}`,` dns-server ${x.dns}`,'exit'];}
+  case 'dhcp-pool':{const h=x.net.split('.');const ex=(x.excluded??[]).flatMap(e=>String(e).trim().split(/\s+/)).filter(Boolean);const lo=ex[0]??`${h[0]}.${h[1]}.${h[2]}.1`,hi=ex[1]??(ex.length?lo:`${h[0]}.${h[1]}.${h[2]}.10`);
+   /* IOS: `ip dhcp excluded-address low [high]` — one address or one range */
+   return [lo===hi?`ip dhcp excluded-address ${lo}`:`ip dhcp excluded-address ${lo} ${hi}`,`ip dhcp pool ${x.poolName}`,` network ${x.net} ${x.mask}`,` default-router ${x.gw}`,` dns-server ${x.dns}`,'exit'];}
   case 'dhcp-relay':return IF(sw?`Vlan${x.vlan}`:x.port,`ip helper-address ${x.helper}`);
-  case 'nat-pat':return sw?{u:'Catalyst switches do not do PAT for the LAN — configure NAT on the router or firewall'}:[`access-list 1 permit ${x.net} ${wild(x.mask)}`,...IF(x.insideIf,'ip nat inside'),...IF(x.outsideIf,'ip nat outside'),`ip nat inside source list 1 interface ${x.outsideIf} overload`];
+  case 'nat-pat':{if(sw)return {u:'Catalyst switches do not do PAT for the LAN — configure NAT on the router or firewall'};const acl=String(x.natAcl);const nets=x.natNets;
+   const aclLines=/^\d+$/.test(acl)?nets.map(n=>`access-list ${acl} permit ${n.net} ${n.wild}`):[`ip access-list standard ${acl}`,...nets.map(n=>` permit ${n.net} ${n.wild}`),'exit'];
+   return [...aclLines,...x.insideIfs.flatMap(i=>IF(i,'ip nat inside')),...IF(x.outsideIf,'ip nat outside'),`ip nat inside source list ${acl} interface ${x.outsideIf} overload`];}
   case 'nat-inside':return sw?{u:'NAT runs on the router/firewall'}:IF(x.port,'ip nat inside');
   case 'nat-outside':return sw?{u:'NAT runs on the router/firewall'}:IF(x.port,'ip nat outside');
   case 'acl':return [`ip access-list extended ${x.aclName}`,...(x.rules??[{action:'permit',proto:'tcp',dst:x.target,dport:80}]).map(r=>` ${r.action} ${r.proto??'ip'} ${r.src&&r.src!=='any'?`host ${r.src}`:'any'} ${r.dst&&r.dst!=='any'?`host ${r.dst}`:'any'}${r.dport?` eq ${r.dport}`:''}`),'exit',...IF(sw?`Vlan${x.vlan}`:x.port,`ip access-group ${x.aclName} ${x.dir}`)];
@@ -346,7 +353,9 @@ function fortios(d:Device,i:BaseIntent,x:R,sw:boolean):Body{const q=(s:string)=>
   case 'bpduguard':return sw?fosBlock('switch interface',q(x.port),['stp-state enabled','edge-port enabled']):{u:'routed ports have no BPDU guard'};
   case 'dhcp-pool':{const h=x.net.split('.');return noSw('DHCP server')??fosBlock('system dhcp server','0',[`interface ${q(x.port)}`,`default-gateway ${x.gw}`,`netmask ${x.mask}`,`dns-server1 ${x.dns}`],['        config ip-range','            edit 1',`                set start-ip ${h[0]}.${h[1]}.${h[2]}.100`,`                set end-ip ${h[0]}.${h[1]}.${h[2]}.200`,'            next','        end']);}
   case 'dhcp-relay':return {u:'DHCP relay on FortiOS (dhcp-relay-service on the interface) is not modelled here — run the DHCP server on the FortiGate'};
-  case 'nat-pat':return noSw('NAT')??fosBlock('firewall policy','0',['name "lan-to-wan"',`srcintf ${q(x.insideIf)}`,`dstintf ${q(x.outsideIf)}`,'srcaddr "all"','dstaddr "all"','action accept','schedule "always"','service "ALL"','nat enable']);
+  case 'nat-pat':{if(sw)return {u:'FortiSwitch does not do NAT — configure it on the FortiGate'};const given=Boolean(x.natGiven);const objs=x.natNets.map(n=>({name:`LAN-${n.net}`,net:n.net,mask:wild(n.wild)}));
+   /* inside networks become address objects the NAT policy matches (FortiOS has no ACL for NAT) */
+   return [...(given?['config firewall address',...objs.flatMap(o=>[`    edit "${o.name}"`,`        set subnet ${o.net} ${o.mask}`,'    next']),'end']:[]),...fosBlock('firewall policy','0',['name "lan-to-wan"',`srcintf ${x.insideIfs.map(q).join(' ')}`,`dstintf ${q(x.outsideIf)}`,`srcaddr ${given?objs.map(o=>`"${o.name}"`).join(' '):'"all"'}`,'dstaddr "all"','action accept','schedule "always"','service "ALL"','nat enable'])];}
   case 'nat-inside':case 'nat-outside':return {u:'FortiOS NATs per firewall policy (set nat enable) — use nat-pat'};
   case 'acl':return noSw('Firewall policy')??fosBlock('firewall policy','0',[`name ${q(x.aclName)}`,`srcintf ${q(x.insideIf)}`,`dstintf ${q(x.outsideIf)}`,'srcaddr "all"','dstaddr "all"','action accept','schedule "always"','service "HTTP"']);
   case 'acl-remove':return {u:'on FortiOS remove or disable the firewall policy (config firewall policy → delete N)'};
@@ -392,7 +401,7 @@ function panos(d:Device,i:BaseIntent,x:R):Body{const VR='set network virtual-rou
   case 'port-channel':return {u:'aggregate ethernet on PAN-OS is not modelled in this lab'};
   case 'dhcp-pool':{const h=x.net.split('.');return [`set network dhcp interface ${eth(x.port)} server ip-pool ${h[0]}.${h[1]}.${h[2]}.100-${h[0]}.${h[1]}.${h[2]}.200`,`set network dhcp interface ${eth(x.port)} server option gateway ${x.gw}`,`set network dhcp interface ${eth(x.port)} server option subnet-mask ${x.mask}`,`set network dhcp interface ${eth(x.port)} server option dns primary ${x.dns}`];}
   case 'dhcp-relay':return {u:'DHCP relay on PAN-OS is not modelled here — serve DHCP from the firewall'};
-  case 'nat-pat':return [...zones(x),'set rulebase nat rules outbound from trust','set rulebase nat rules outbound to untrust','set rulebase nat rules outbound source any','set rulebase nat rules outbound destination any','set rulebase nat rules outbound service any',`set rulebase nat rules outbound source-translation dynamic-ip-and-port interface-address interface ${eth(x.outsideIf)}`];
+  case 'nat-pat':return [...zones(x),...(x.natGiven?x.natNets.map(n=>`set address LAN-${n.net} ip-netmask ${n.net}/${32-n.wild.split('.').reduce((a,o)=>a+Number(o).toString(2).replace(/0/g,'').length,0)}`):[]),'set rulebase nat rules outbound from trust','set rulebase nat rules outbound to untrust',`set rulebase nat rules outbound source ${x.natGiven?`[ ${x.natNets.map(n=>`LAN-${n.net}`).join(' ')} ]`:'any'}`,'set rulebase nat rules outbound destination any','set rulebase nat rules outbound service any',`set rulebase nat rules outbound source-translation dynamic-ip-and-port interface-address interface ${eth(x.outsideIf)}`];
   case 'nat-inside':case 'nat-outside':return {u:'PAN-OS NATs by zone in a NAT rule — use nat-pat'};
   case 'acl':return [...zones(x),`set rulebase security rules ${x.aclName} from trust`,`set rulebase security rules ${x.aclName} to untrust`,`set rulebase security rules ${x.aclName} source any`,`set rulebase security rules ${x.aclName} destination ${x.target}`,`set rulebase security rules ${x.aclName} application any`,`set rulebase security rules ${x.aclName} service service-http`,`set rulebase security rules ${x.aclName} action allow`];
   case 'acl-remove':return {u:'remove the rule in the web UI (Policies › Security) — rule deletion is not modelled on this PAN-OS CLI'};
@@ -563,7 +572,7 @@ export function checkLines(board:Board|undefined,d:Device,lines:string[]):{ok:bo
  if(fam==='win'||fam==='linux'||fam==='appliance'){let hs={};const rt=M.createNetRuntime();for(const l of lines){const r=M.runHostSession(b,rt,d.id,hs,l);b=r.board;hs=r.session;if(REFUSED.test(r.output))refusals.push({line:l,output:r.output.split('\n').filter(Boolean).slice(-2).join(' / ')});}return {ok:!refusals.length,refusals};}
  let s=M.consoleStartCli(d);if((s as {setup?:unknown}).setup){let r=M.runLiveCli(b,d.id,s,'');b=r.board;s=r.session;r=M.runLiveCli(b,d.id,s,'no');b=r.board;s=r.session;r=M.runLiveCli(b,d.id,s,'');b=r.board;s=r.session;}
  for(const l of lines){const r=M.runLiveCli(b,d.id,s,l);b=r.board;s=r.session;if(REFUSED.test(r.output))refusals.push({line:l,output:r.output.split('\n').filter(Boolean).slice(-2).join(' / ')});
-  if((s as {confirm?:string}).confirm){const c=M.runLiveCli(b,d.id,s,'');b=c.board;s=c.session;}}
+  if((s as {confirm?:string}).confirm){const c=M.runLiveCli(b,d.id,s,(s as {confirm?:string}).confirm==='password'?labEnableSecret(d)??'':'');b=c.board;s=c.session;}}
  return {ok:!refusals.length,refusals};}
 /** Is this single line accepted by the device's own parser in the given mode? (config = inside the vendor's config mode) */
 export function isCommandValidFor(d:Device,line:string,mode:'exec'|'config'='config'):{ok:boolean;error?:string}{const fam=familyOf(d);
@@ -648,8 +657,14 @@ export function fromIosLines(d:Device,ios:string[]):{lines:string[];untranslated
 export function actionPhrase(d:Device,intent:Intent|string,p:IntentParams={}):string{const r=commandsFor(d,intent,p);
  if(r.kind==='gui')return r.steps.slice(-3).join(' › ');if(r.kind==='unsupported')return '';
  const ctx=/^(interface |exit$|end$|next$|config |edit |configure( terminal)?$|enable$|commit( and-quit)?$|nv config apply$|vlan \d+$)/;
- let key=r.body.map(l=>l.trim()).filter(l=>l&&!ctx.test(l));if(!/shutdown|recover/.test(String(intent))){const k2=key.filter(l=>!/^(no shutdown|no routing|set status up)$/.test(l));if(k2.length)key=k2;}if(!key.length){const c=r.lines.find(l=>/^commit/.test(l.trim()));return c?'commit':r.note??'';}return key.slice(0,2).join('; ');}
+ let key=r.body.map(l=>l.trim()).filter(l=>l&&!ctx.test(l));if(!/shutdown|recover/.test(String(intent))){const k2=key.filter(l=>!/^(no shutdown|no routing|set status up)$/.test(l));if(k2.length)key=k2;}
+ /* the line that carries the change goes first: VLAN membership over mode / VLAN creation / clean-up (Junos `delete …`, `set vlans … vlan-id`, `vlan N`) */
+ {const aux=/^(delete |set vlans \S+ vlan-id |vlan \d+$|exit$)/;const k3=key.filter(l=>!aux.test(l));if(k3.length)key=k3;const keyFirst=/(vlan members|access vlan|vlan access|bridge domain br_default access|allowed vlan|vlan trunk allowed|native-vlan)/;key=[...key.filter(l=>keyFirst.test(l)),...key.filter(l=>!keyFirst.test(l))];}if(!key.length){const c=r.lines.find(l=>/^commit/.test(l.trim()));return c?'commit':r.note??'';}return key.slice(0,2).join('; ');}
 /** "enabled (no shutdown)" / "disabled (set interfaces ge-0/0/1 disable)" — the status-toast wording for a port's admin change on this device. */
 export function portAdminPhrase(d:Device,port:string,up:boolean):string{const ph=actionPhrase(d,up?'no-shutdown':'shutdown',{port});return `${up?'enabled':'disabled'}${ph?` (${ph})`:''}`;}
 /** Short platform name for headings ("IOS", "Junos", "EOS" …). */
 export function vendorLabel(d:Device):string{return ({'ios-sw':'IOS','ios-rt':'IOS',nxos:'NX-OS',eos:'EOS','junos-sw':'Junos','junos-rt':'Junos',aoscx:'AOS-CX','fos-fw':'FortiOS','fos-sw':'FortiSwitchOS',panos:'PAN-OS',nvue:'NVUE',fboss:'FBOSS',nvos:'NVOS',opengear:'Opengear',ap:'AP',unifi:'UniFi',meraki:'Meraki',webui:'web UI',ftd:'FTD',win:'Windows',linux:'Linux',appliance:'device',none:'device'} as Record<Fam,string>)[familyOf(d)];}
+
+/** The enable secret the lab knows in plain text (a typed `enable secret X`, a lab preset, or `enable password`); undefined when only a hash is stored. */
+export function labEnableSecret(d:Device):string|undefined{const n=(d.net??{}) as {enableSecret?:string;enableSecretType?:string;enablePassword?:string};
+ if(n.enableSecret&&(!n.enableSecretType||n.enableSecretType==='0')&&!/^\$\d\$/.test(n.enableSecret))return n.enableSecret;return n.enablePassword;}

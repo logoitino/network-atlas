@@ -16,7 +16,8 @@ test('breakout: a 100G QSFP28 head fans out to 4 × 25G servers; each lane is it
  assert.deepEqual(L.b.cables.map(c=>c.lane),[1,2,3,4]);
  const leaf=L.b.devices.find(d=>d.id==='leaf')!;assert.deepEqual([1,2,3,4].map(k=>ifName(leaf,`Fo45/${k}`)),[1,2,3,4].map(k=>`HundredGigE1/0/49/${k}`));
  // each lane gets its own /30 through the engine's per-lane interface config (CLI naming of lanes belongs to the CLI agent)
- leaf.net={ipRouting:true,ifaces:Object.fromEntries([1,2,3,4].map(k=>[`Fo45/${k}`,{routed:true,ip:`10.1.${k}.1`,mask:'255.255.255.252'}]))};
+ /* Catalyst keeps the QSFP head one port until `hw-module breakout` (net.breakout) is configured */
+ leaf.net={ipRouting:true,breakout:{Fo45:{legs:4,speed:'25g'}},ifaces:Object.fromEntries([1,2,3,4].map(k=>[`Fo45/${k}`,{routed:true,ip:`10.1.${k}.1`,mask:'255.255.255.252'}]))} as never;
  for(const k of [1,2,3,4]){sh(L,`s${k}`,`ip addr add 10.1.${k}.2/30 dev ens3f0`);sh(L,`s${k}`,`ip route add default via 10.1.${k}.1`);}
  assert.ok(reach(L,'s1','10.1.4.2'),'server on lane 1 → server on lane 4, routed by the leaf');
  const brief=L.rt.ipBrief(L.b,'leaf');for(const k of [1,2,3,4])assert.ok(brief.some(r=>r.iface===`HundredGigE1/0/49/${k}`&&r.ip===`10.1.${k}.1`&&r.status==='up'),`lane ${k} in show ip interface brief`);

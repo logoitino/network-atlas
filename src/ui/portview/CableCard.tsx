@@ -29,6 +29,8 @@ export function CableCard({board,cableId,mode,point,bounds,onAction,onClose,repl
   <dl className="pc-tipgrid cc-grid">
    <dt>End A</dt><dd title={`${A.deviceName} ${A.name}`}><b>{A.deviceName}</b> {A.name}</dd>
    <dt>End B</dt><dd title={`${B.deviceName} ${B.name}`}><b>{B.deviceName}</b> {B.name}</dd>
+   {v.mpo&&<><dt>Build</dt><dd title={v.mpo}>{v.mpo}</dd></>}
+   {v.breakout&&<><dt>Breakout</dt><dd title={v.breakout}>{v.breakout}</dd></>}
    <dt>Label</dt><dd title={v.label}>{v.label}</dd>
    {!v.up&&v.reason&&<><dt>Why</dt><dd className="warn" title={v.reason}>{v.reason}</dd></>}
    {v.path.length>2&&<><dt>Path</dt><dd className="cc-path" title={v.path.join(' → ')}>{v.path.join(' → ')}</dd></>}

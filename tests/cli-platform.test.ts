@@ -11,7 +11,7 @@ const plug=(b:Board,a:string,pa:string,z:string,pz:string,t:Parameters<typeof pl
 test('breakout lanes: per-leg interface config by name, legs in show output, NX-OS/EOS breakout commands',()=>{
  const rt=newRt();let b=board([dev('switch','leaf','LEAF','c9500-48y4c'),...[1,2,3,4].map(k=>dev('server',`s${k}`,`S${k}`,'r760'))]);
  for(const k of [1,2,3,4])b=plug(b,`s${k}`,'Fo1','leaf','Fo45','qsfp28-4x25g-dac');
- const r=cli(b,'leaf',['configure terminal','ip routing',...[1,2,3,4].flatMap(k=>[`interface HundredGigE1/0/49/${k}`,'no switchport',`ip address 10.1.${k}.1 255.255.255.252`,'no shutdown','exit']),'interface Hu1/0/49/2','description to S2','end'],rt);b=r.b;
+ const r=cli(b,'leaf',['configure terminal','ip routing','hw-module breakout 49',...[1,2,3,4].flatMap(k=>[`interface HundredGigE1/0/49/${k}`,'no switchport',`ip address 10.1.${k}.1 255.255.255.252`,'no shutdown','exit']),'interface Hu1/0/49/2','description to S2','end'],rt);b=r.b;
  assert.deepEqual(r.errors,[]);const leaf=b.devices[0];assert.equal(leaf.net?.ifaces?.['Fo45/3']?.ip,'10.1.3.1');assert.equal(leaf.net?.ifaces?.['Fo45/2']?.description,'to S2');
  for(const k of [1,2,3,4]){const h=host(b,`s${k}`,[`ip addr add 10.1.${k}.2/30 dev ens3f0`,`ip route add default via 10.1.${k}.1`],rt);b=h.b;}
  rt.ping(b,'s1','10.1.4.2',{count:1});assert.ok(rt.ping(b,'s1','10.1.4.2').ok,'lane 1 → lane 4 routed');

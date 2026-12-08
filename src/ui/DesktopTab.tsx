@@ -7,9 +7,14 @@ import './wifi-app.css';
 import {mailAccount,setMailAccount,sendMail,receiveMail,inboxOf,deleteMail,type MailAccount} from '../net/mailClient';
 import {hostPrompt,hasWifiNic,wifiScan,wifiConnect,wifiForget,wifiStatus} from '../hostShell';
 
+export type DesktopApp='ip'|'wifi'|'cmd'|'web'|'mail';
+let pendingApp:{device:string;app:DesktopApp}|null=null;
+/** Open a host's Desktop on one app (the tab may not be mounted yet: it picks the request up when it mounts). */
+export function openDesktopApp(device:string,app:DesktopApp){pendingApp={device,app};if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('atlas:desktop-app',{detail:{device,app}}));}
 /** Packet Tracer-style Desktop tab for end devices: IP Configuration, Wi-Fi (wireless clients), Command Prompt / Terminal, Web Browser. */
 export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(net:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[]};onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel').AppMeta)=>void}){
- const [app,setApp]=useState<'ip'|'wifi'|'cmd'|'web'|'mail'>('ip');
+ const [app,setApp]=useState<DesktopApp>(()=>{const w=pendingApp;pendingApp=null;return w&&w.device===device.id?w.app:'ip';}); /* v41 QA: "Open terminal" lands on the Terminal / Command Prompt */
+ useEffect(()=>{const f=(e:Event)=>{const d=(e as CustomEvent<{device:string;app:DesktopApp}>).detail;if(d?.device===device.id){setApp(d.app);pendingApp=null;}};window.addEventListener('atlas:desktop-app',f);return()=>window.removeEventListener('atlas:desktop-app',f);},[device.id]);
  const wifi=hasWifiNic(device);
  const linux=device.kind==='server';
  return <section className="desktop-tab" aria-label="Desktop">

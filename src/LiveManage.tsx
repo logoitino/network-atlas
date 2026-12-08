@@ -1,3 +1,4 @@
+import {labEnableSecret} from './cli/intents';
 import {commandsFor} from './cli/intents';
 import {deviceIp} from './cli/remote';
 import {hasFacilityPanel} from './dc/devicePower';
@@ -164,8 +165,10 @@ export function LiveManageDrawer({
  useEffect(()=>{
   if(!queued||queued.id===lastQueued.current)return;lastQueued.current=queued.id;
   // Batches run from privileged EXEC (an implicit `enable`), like pasting after logging in.
-  let b=board,sess=initialCli,out='',trace:ReturnType<typeof runLiveCli>['trace'];
-  for(const line of queued.lines){const pr=cliPrompt(device,sess),res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);out+=`\n\n${pr} ${line}\n${res.output}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;}
+  let b=board,sess=queued.lines[0]?.trim()==='enable'?consoleStartCli(device):initialCli,out='',trace:ReturnType<typeof runLiveCli>['trace'];
+  for(const line of queued.lines){const pr=cliPrompt(device,sess),res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);out+=`\n\n${pr} ${line}\n${res.output}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;
+   /* v41 P1-7: `enable` on a device with an enable secret prompts Password: — the lab knows the secret and supplies it, visibly */
+   if((sess as {confirm?:string}).confirm==='password'){const sec=labEnableSecret(device);if(sec){const r2=runLiveCli(b,device.id,sess,sec,rt);out+=`${'*'.repeat(Math.min(8,sec.length))}   (enable secret supplied from the lab)${r2.output?`\n${r2.output}`:''}`;b=r2.board;sess=r2.session;}}}
   setSession(sess);setLog(prev=>appendLog(prev,out));setHistory(h=>[...queued.lines.slice().reverse(),...h].slice(0,25));
   if(b!==board){const key=queued.lines.filter(l=>!/^(configure terminal|conf t|end|exit|enable|write memory)$/i.test(l.trim())&&!l.startsWith(' '));const ifs=key.filter(l=>/^interface /i.test(l)).map(l=>l.replace(/^interface\s+/i,'').replace(/GigabitEthernet/,'Gi').replace(/TenGigabitEthernet/,'Te'));const what=ifs.length?`${ifs.length>3?`${ifs.slice(0,3).join(', ')} +${ifs.length-3}`:ifs.join(', ')}: ${queued.lines.filter(l=>l.startsWith(' ')).map(l=>l.trim()).filter((v,i,a)=>a.indexOf(v)===i).slice(0,2).join('; ')}`:key.slice(0,2).join('; ');onUpdateBoard(b,`${device.name}: ${what||`${queued.lines.length} commands`}`,Boolean(trace));}
   if(trace)onTraceResult(trace.links,trace.hops,trace.message);
@@ -233,7 +236,7 @@ export function LiveManageDrawer({
     const cls=disabled?'port-chip admin-off':c?(up?'port-chip link-up':'port-chip link-down'):'port-chip idle';
     return <button key={p} className={cls+(selectedPortValid===p?' selected-chip':'')} onClick={()=>setActivePort(p)}>
      <strong>{cliName(device,p)}</strong>
-     <small>{disabled?'shut':c?(up?'up':'down'):'free'} · {prof?(prof.mode==='trunk'?'trunk':`v${prof.vlan}`):`v${device.vlan}`}{medium(p)==='fiber'?` · ${portOptic(device,p)}`:''}</small>
+     <small>{disabled?'shut':c?(up?'up':'down'):'free'} · {device.kind==='firewall'&&/^(HSCI|HA\d|ha\d?$)/i.test(cliName(device,p))?'HA':prof?(prof.mode==='trunk'?'trunk':`v${prof.vlan}`):`v${device.vlan}`}{medium(p)==='fiber'?` · ${portOptic(device,p)}`:''}</small>
     </button>;
    })}
    {selectedPortValid&&<div className="port-inline-ops">

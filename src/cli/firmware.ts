@@ -107,5 +107,5 @@ export function uptimeText(d:Device):string{const bt=(d.net as {bootedAt?:number
  return `${days} day${days===1?'':'s'}, ${h} hour${h===1?'':'s'}, ${m} minute${m===1?'':'s'}`;}
 
 /* the engine's port detail (CDP/LLDP software version of a neighbor) reads the running image through this hook */
-import {registerFirmware} from '../net/portDetail.ts';
+import {registerFirmware} from '../net/hooks.ts';
 registerFirmware({runningImage});

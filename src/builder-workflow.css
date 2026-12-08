@@ -2041,3 +2041,11 @@ main.builder[data-tool=pan] svg.builder-diagram.is-panning,main.builder[data-too
 .map-card-warn code{font-size:10.5px}
 .dnd-optics-tray .brand{display:flex;align-items:center;gap:4px;font-size:11px;color:#40545c;flex:0 0 auto}.dnd-optics-tray .brand select{font:11px system-ui;max-width:150px}
 .breakout-fan .breakout-count{font:700 6px ui-monospace,monospace;fill:#1f2937;paint-order:stroke;stroke:#fff;stroke-width:1.6px}
+/* v41 QA: the inspector's Why? chips row — one compact wrapping row of chips; an opened chip takes the full width */
+.dock-inspector .insp-why{padding:4px 12px 6px;border-bottom:1px solid #324851;max-height:40vh;overflow:auto}
+.dock-inspector .insp-why:empty,.dock-inspector .insp-why:not(:has(.why-chip)){display:none}
+.dock-inspector .insp-why .why-chips{gap:4px}
+.dock-inspector .insp-why .why-chip{max-width:100%;background:#1c2f37;border-color:#3b5560;color:#e6f2ee}
+.dock-inspector .insp-why .why-chip summary{padding:2px 8px;font-size:var(--fs-xs,11px);white-space:nowrap}
+.dock-inspector .insp-why .why-chip[open]{flex:1 1 100%;background:#fff;color:#14232b}
+.dock-inspector .insp-why .why-chip{min-width:0;flex:0 1 auto}.dock-inspector .insp-why .why-chip:not([open]) summary{overflow:hidden;text-overflow:ellipsis;max-width:100%}

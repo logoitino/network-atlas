@@ -280,7 +280,7 @@ export function showInventory(b:Board,d:Device):string{
  if(specFor(d))return showInventoryLines(b,d,p=>longIf(d,p)).join('\n');
  const pid=pidOf(d),out=[`NAME: "${d.kind==='switch'?'Switch 1':'Chassis'}", DESCR: "${pid} chassis"`,`PID: ${pid.padEnd(18)}, VID: V02  , SN: ${serialOf(d)}`,''];
  if(hasDualPsu(d.kind))psuPair(d).forEach((ok,i)=>{if(ok)out.push(`NAME: "Power Supply ${'AB'[i]}", DESCR: "${d.kind==='switch'?'Switch 1 - Power Supply '+'AB'[i]:'Power Supply Module '+i}"`,`PID: ${d.kind==='switch'?'PWR-C1-715WAC-P':'PWR-CH1-750WACR'}   , VID: V01  , SN: ${serialOf({...d,id:d.id+'psu'+i},'DCB')}`,'');});
- for(const p of ports(d))if(portMedium(d,p)==='fiber'){const o=portOptic(d,p);if(o==='empty')continue;const so=seatedOptic(d,p);out.push(`NAME: "${longIf(d,p)}", DESCR: "${so?.module?so.descr:portTransceiverLabel(d,p)}"`,`PID: ${so?.module?so.pn.padEnd(18):(o==='DAC'?'SFP-H25G-CU1M':o==='LR'?'SFP-10G-LR':'SFP-10G-SR')+'      '} , VID: V02  , SN: ${so?.module?so.serial:serialOf({...d,id:d.id+p},'AVD')}`,'');}
+ for(const p of ports(d))if(portMedium(d,p)==='fiber'){const o=portOptic(d,p);if(o==='empty')continue;const so=seatedOptic(d,p);out.push(`NAME: "${longIf(d,p)}", DESCR: "${so?so.descr:portTransceiverLabel(d,p)}"`,`PID: ${so?so.pn.padEnd(18):(o==='DAC'?'SFP-H25G-CU1M':o==='LR'?'SFP-10G-LR':'SFP-10G-SR')+'      '} , VID: V02  , SN: ${so?so.serial:serialOf({...d,id:d.id+p},'AVD')}`,'');}
  return out.join('\n');
 }
 export function showEnvironment(b:Board,d:Device):string{

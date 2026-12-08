@@ -99,3 +99,8 @@
 .guide2 .g2-card{position:relative;z-index:0;padding-top:12px;overscroll-behavior:contain}
 .guide2 .g2-card ol,.guide2 .g2-card ul{margin:0;padding-left:1.4em}
 .g2-why-fallback{border-left:4px solid #ea580c}
+/* v41 QA (2): the last visible step row fades out at the list's edge instead of being cut by the detail text, and the
+   step title stays pinned on top of its detail while that scrolls */
+.guide2 .g2-phases{-webkit-mask-image:linear-gradient(#000 calc(100% - 18px),transparent);mask-image:linear-gradient(#000 calc(100% - 18px),transparent);padding-bottom:14px;margin-bottom:6px}
+.guide2 .g2-card>h3:first-child{position:sticky;top:-12px;z-index:2;background:#fff;margin:-12px -12px 0;padding:10px 12px 8px;border-bottom:1px solid #eef2f4}
+.guide2 .g2-card{scroll-padding-top:64px}

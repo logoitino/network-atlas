@@ -63,3 +63,6 @@
  main.builder:has(.check-panel.sheet) :is(.tool-rail,.ws-rail,.sel-toolbar,.live-guide,.teach-toast){display:none!important}
  body:has(.check-panel.sheet) .hl-mark{display:none}
 }
+/* v41 QA (2): inside the guide panel the Check results share the height with the step card (each scrolls), never squeezing it */
+.guide2 .g2-body>.check-panel.compact{flex:0 1 auto;min-height:0;max-height:46%;overflow:auto;padding:8px 12px;border-top:1px solid #d6dfe4;box-shadow:0 -6px 8px -8px rgba(15,30,38,.35)}
+.guide2 .g2-body>.g2-card{min-height:140px}

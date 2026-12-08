@@ -90,9 +90,23 @@ def main():
         d = pcd[0]; pg.mouse.move((d[1] + d[3]) / 2, (d[2] + d[4]) / 2); pg.mouse.down(); pg.mouse.move((d[1] + d[3]) / 2 + 80, (d[2] + d[4]) / 2 + 40, steps=8); pg.mouse.up(); pg.wait_for_timeout(500)
         dl = L.board().get('diagramLayout') or {}; assert pcs[0]['id'] in dl and pcs[1]['id'] in dl, dl
         pg.screenshot(path=str(ART / 'atlas-v42-diagram-select.png'))
+        # 10. 3D: Hand pans the camera (the target moves, the orbit angle stays); Select orbits
+        L.view('3d'); pg.wait_for_timeout(2500); box = L.rig_box() if hasattr(L, 'rig_box') else None
+        cv = pg.locator('canvas').first.bounding_box(); r0 = L.rig()
+        hand_btn.click(); pg.wait_for_timeout(200)
+        pg.mouse.move(cv['x'] + cv['width'] * .45, cv['y'] + cv['height'] * .55); pg.mouse.down(); pg.mouse.move(cv['x'] + cv['width'] * .45 + 140, cv['y'] + cv['height'] * .55 + 40, steps=10); pg.mouse.up(); pg.wait_for_timeout(900)
+        r1 = L.rig(); assert r1['tgt'] != r0['tgt'] and abs(r1['theta'] - r0['theta']) < 1e-3, ('Hand pans in 3D', r0, r1)
+        sel_btn.click(); L.view('2d'); pg.wait_for_timeout(600)
+        # 11. rack elevation (Data Center): a box over the racks selects their gear
+        pg.goto(pg.url.split('#')[0] + '#datacenter'); pg.wait_for_timeout(1500); L.view('2d') if pg.get_by_label('Workspace view', exact=True).input_value() != '2d' else None; pg.wait_for_timeout(500)
+        rk = pg.evaluate("[...document.querySelectorAll('svg.builder-diagram [data-device]')].map(e=>{const r=e.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom]}).filter(r=>r[2]>r[0])")
+        if rk:
+            sb2 = pg.locator('svg.builder-diagram').bounding_box()
+            drag(max(sb2['x'] + 70, min(r[0] for r in rk) - 20), max(sb2['y'] + 4, min(r[1] for r in rk) - 6), min(sb2['x'] + sb2['width'] - 4, max(r[2] for r in rk) + 20), min(sb2['y'] + sb2['height'] - 4, max(r[3] for r in rk) + 6))
+            assert count() >= 2, ('rack elevation box select', count())
         assert not L.errors, L.errors
         b.close()
-    print('Select vs Hand: window/crossing box select, Shift add, Alt remove, group move, delete (bar + key) + undo, Ctrl+A, copy/paste, Hand pans without moving, Space-pan, Diagram box-select + group move: passed')
+    print('Select vs Hand: window/crossing box select, Shift add, Alt remove, group move, delete (bar + key) + undo, Ctrl+A, copy/paste, Hand pans without moving, Space-pan, Diagram box-select + group move, 3D Hand pan, rack elevation box select: passed')
 
 if __name__ == '__main__':
     main()

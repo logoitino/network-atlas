@@ -33,7 +33,7 @@ export const NVIDIA_SPECS:Record<string,DeviceSpec>={
   switchingCapacityGbps:115200,features:FS_NVOS_IB,notes:['144 × 800 Gb/s XDR InfiniBand ports over 72 twin-port OSFP cages; 115.2 Tb/s; SHARPv4 in-network computing.'],
   source:{title:'NVIDIA Quantum-X800 InfiniBand platform',url:'https://www.nvidia.com/en-us/networking/products/infiniband/quantum-x800/'},confidence:'approx',approx:['psu','fans','powerW']},
  'gb300-compute-tray':{vendor:'NVIDIA',model:'GB300 NVL72 compute tray',family:'GB300 NVL72',osFamily:'Linux',rackUnits:1,powerW:{typical:6000,max:7400},cooling:{type:'liquid',liquidShare:0.85,note:'CPUs, GPUs and NICs on cold plates; ~85% of heat to liquid, the rest to air'},
-  ports:[g(1,'RJ45',[1],{role:'BMC'}),g(4,'OSFP',[400,800],{role:'ConnectX-8 SuperNIC, backend scale-out (1 per GPU)'}),g(2,'QSFP56',[100,200],{role:'BlueField-3 DPU, frontend'})],
+  ports:[g(1,'RJ45',[1],{role:'BMC'}),g(4,'OSFP-RHS',[400,800],{role:'ConnectX-8 SuperNIC, backend scale-out (1 per GPU; flat-top OSFP-RHS cage)'}),g(2,'QSFP112',[100,200],{role:'BlueField-3 DPU, frontend (QSFP112 cage)'})],
   server:{cpuSockets:2,cpuFamily:'2 × NVIDIA Grace (72 Arm Neoverse V2 cores each)',maxCores:72,gpus:'4 × Blackwell Ultra (288 GB HBM3e each)',driveBays:'8 × E1.S NVMe',nicOptions:['4 × ConnectX-8 800G','BlueField-3 2 × 200G'],bmc:'OpenBMC (AST2600-class)'},
   features:FS_GB300_TRAY,notes:['18 compute trays per NVL72 rack: 36 Grace CPUs + 72 Blackwell Ultra GPUs; rack-scale ≈ 1.1 exaFLOPS FP4 (dense) and ~20 TB HBM3e.','Rear: NVLink spine blind-mate connectors, coolant quick-disconnects, 48/50 V busbar clip.'],
   source:{title:'NVIDIA GB300 NVL72',url:'https://www.nvidia.com/en-us/data-center/gb300-nvl72/'},confidence:'approx'},

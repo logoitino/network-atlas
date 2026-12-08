@@ -164,3 +164,4 @@ import {registerIntentRuntime} from './cli/intents.ts';
 import {createNetRuntime as __rt} from './net/engine.ts';
 registerIntentRuntime({runLiveCli,runHostSession,consoleStartCli,createNetRuntime:__rt});
 export {commandsFor,verifyFor,intentsFor,isCommandValidFor,checkLines,INTENTS,INTENT_ALIASES,type Intent,type IntentParams,type IntentResult} from './cli/intents.ts';
+export {explainLine,MESSAGES as MESSAGE_CATALOGUE,SEVERITY_NAME,type Explained} from './cli/messages.ts';

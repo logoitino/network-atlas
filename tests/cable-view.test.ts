@@ -20,3 +20,13 @@ test('cable card: real port names, label, path, compatible types; label / type /
  assert.deepEqual(moved.b,{device:'t',port:'Cu4'});assert.deepEqual(moved.a,{device:'s',port:'Cu1'});
  const un=applyCableAction(b,id,{kind:'unplug',end:'a'});assert.equal(un.board!.cables.length,0);assert.deepEqual(un.held,{device:'t',port:'Cu1'});
 });
+
+test('v42: MPO trunk build line (polarity, gender, fibre) and breakout leg line',async()=>{
+ const {mpoLine,breakoutLine}=await import('../src/cableView.ts');
+ assert.equal(mpoLine({id:'m',a:{device:'a',port:'Fo1'},b:{device:'b',port:'Fo1'},media:'fiber',type:'mpo12-om4'} as never),'MPO-12 trunk · Type B · female/female · OM4');
+ assert.equal(mpoLine({id:'m',a:{device:'a',port:'Fo1'},b:{device:'b',port:'Fo1'},media:'fiber',type:'mpo16-om4',polarity:'A',mpoGender:'MF'} as never),'MPO-16 trunk · Type A · male (pinned)/female · OM4');
+ assert.match(mpoLine({id:'m',a:{device:'a',port:'Fo1'},b:{device:'b',port:'Fo1'},media:'fiber',type:'mpo12-os2'} as never)!,/OS2 · APC$/);
+ assert.equal(mpoLine({id:'c',a:{device:'a',port:'Cu1'},b:{device:'b',port:'Cu1'},media:'copper',type:'cat6-ethernet'} as never),undefined);
+ let b:Board=board([dev('switch','s','SPINE','arista-7050dx4-32s'),dev('switch','t','LEAF','nexus-9336c-fx2')]);
+ const r=plugCable(b,{device:'s',port:'Fo1'},{device:'t',port:'Fo1'},'qsfpdd-2x100g-dac' as never);if(r.board){b=r.board;assert.match(breakoutLine(b,b.cables[0])!,/QSFP-DD head → 2 × .* legs at 100G · leg 1 of 2/);}
+});

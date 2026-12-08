@@ -95,7 +95,7 @@ export function cableFx(root:T.Object3D,opts:CableFxOpts){
     for(let i=1;i<e.pts.length;i++)seg(e.pts[i-1],e.pts[i],e.id);}
    return best;},
   /** client px of a cable's midpoint (keyboard focus / card placement); its first boot in Indicators mode */
-  pointOf(id:string,cam:T.Camera,el:HTMLElement){const e=entry(id);if(!e)return;const p=mode()==='indicators'&&e.stubSegs?.[0]?e.stubSegs[0][0].clone().lerp(e.stubSegs[0][1],.92):e.pts[Math.floor(e.pts.length/2)];const q=toClient(p,cam,el.getBoundingClientRect());return {x:q.x,y:q.y};},
+  pointOf(id:string,cam:T.Camera,el:HTMLElement,t=.5){const e=entry(id);if(!e)return;const p=mode()==='indicators'&&e.stubSegs?.[0]?e.stubSegs[0][0].clone().lerp(e.stubSegs[0][1],.92):e.pts[Math.min(e.pts.length-1,Math.max(0,Math.round((e.pts.length-1)*t)))];const q=toClient(p,cam,el.getBoundingClientRect());return {x:q.x,y:q.y};},
   hover(id?:string){if(id===hovered)return false;hovered=id;hov.set(id&&id!==selected?glowTarget(id):undefined,id);syncDashes();focusKey='';return true;},
   select(id?:string){if(id===selected)return false;selected=id;sel.set(glowTarget(id),id);if(id&&hovered===id)hov.set(undefined);place();syncDashes();tracing=Boolean(id)&&!opts.reduced();traceFrom=-1;focusKey='';return true;},
   trace(){if(!selected)return;place();tracing=!opts.reduced();traceFrom=-1;},
@@ -119,7 +119,7 @@ export function cableFx(root:T.Object3D,opts:CableFxOpts){
    const had=faded.size;faded=next;rebatch();return changed||had!==next.size;},
   /** QA: which cables are faded / translucent now */
   state(){if(!list)refresh();return {mode:mode(),faded:[...faded],ghost:list!.filter(e=>(e.mesh.material as T.Material).transparent&&!faded.has(e.id)).length,solid:list!.filter(e=>!(e.mesh.material as T.Material).transparent).length,
-   stubs:stubs.children.length,dots:list!.reduce((n,e)=>n+(e.stub?e.stub.children.filter(o=>o.userData.linkDot).length:0),0),dashed:dashes.children.length,runsVisible:list!.filter(e=>e.mesh.visible||(e.mesh.userData.cableBatched&&batchOf.get(e.mesh)?.visible)).length,focus:focusIds};},
+   stubs:stubs.children.length,dots:list!.reduce((n,e)=>n+(e.stub?e.stub.children.filter(o=>o.userData.linkDot).length:0),0),dashed:dashes.children.length,breakoutBoots:(()=>{let n=0;root.traverse(o=>{if(o.userData?.breakoutBoot)n++;});return n;})(),runsVisible:list!.filter(e=>e.mesh.visible||(e.mesh.userData.cableBatched&&batchOf.get(e.mesh)?.visible)).length,focus:focusIds};},
   tick(now:number){const f=failG.tick(now);const e=entry(selected);if(!tracing||!e)return f;if(traceFrom<0)traceFrom=now;const u=(now-traceFrom)/1400;
    if(u>=3||opts.reduced()){tracing=false;pulse.position.copy(e.pts[e.pts.length-1]);return true;}
    pulse.position.copy(at(e,u%1));return true;},

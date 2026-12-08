@@ -235,6 +235,8 @@ export interface NetRuntime{
  snoopBindings?(board:Board,device:string):{mac:string;ip:string;vlan:number;port:string;iface:string;leaseS:number;type:'dhcp-snooping'}[];
  trackState?(board:Board,device:string):{id:string;up:boolean;what:string;detail:string;changes:number;lastChangeS:number}[];
  snoopStats?(board:Board,device:string):{forwarded:number;untrustedServer:number;daiDropped:number};
+ /** typed, vendor-formatted syslog/event stream from real state changes (src/net/events.ts) */
+ events?(board:Board,device?:string):import('./events.ts').NetEvent[];
  /** everything about one interface: hover card and show interfaces / transceiver detail / power inline / spanning-tree / port-security / neighbors (src/net/portDetail.ts) */
  portDetail?(board:Board,device:string,port:string):import('./portDetail.ts').PortDetail|undefined;
  /** `show route-map`: policy-match packets / bytes per route-map entry (packets the engine forwarded) */

@@ -9,7 +9,7 @@ import {minBendM} from './cableSpec';
 import {curveMinRadius,BEND_WARNINGS} from './sceneCableAnchors';
 const BEND_GEO=new T.SphereGeometry(.012,10,8),BEND_MAT=new T.MeshBasicMaterial({color:0xef4444});
 import {cableEndLabels} from './cabling';
-import {CABLE_STYLE} from './cabling';
+import {CABLE_STYLE,BREAKOUT,breakoutHead} from './cabling';
 import {applyPortLive,disposeGroup} from './chassis';
 import {ORV3_UNIT_3D} from './chassis';
 import {useEffect,useRef,useState} from 'react';
@@ -242,7 +242,7 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
    route=pts.filter((p,i)=>i===0||p.distanceTo(pts[i-1])>1e-4);}
   const curve0=route?roundedPath(route,Math.max(c.type?minBendM(c.type):.02,.02)):ra&&rb&&routing?managedCurve(worldSocket(a),worldSocket(b),ra,rb,routing.trayY,lane++,routing.overhead):sceneCableCurve(worldSocket(a),worldSocket(b),Boolean(c.type&&CABLE_TYPES[c.type].material==='copper'&&c.media==='fiber'),c.type?minBendM(c.type):0);
   // v42 breakout fan-out: every leg leaves the head port along one shared trunk to a moulded split boot, then fans out
-  const boHead=c.type&&BREAKOUT[c.type]?breakoutHead(board,c):undefined,boHeadIsA=Boolean(boHead&&boHead.device===c.a.device&&boHead.port===c.a.port),fanLen=(look.display?.unitsPerM??2.6)*.22;
+  const boHead=c.type&&BREAKOUT[c.type]?breakoutHead(board,c):undefined,boHeadIsA=Boolean(boHead&&boHead.device===c.a.device&&boHead.port===c.a.port),fanLen=(look.display?.unitsPerM??2.6)*.35;
   const fan=boHead?fanOut(curve0,boHeadIsA,fanLen):undefined,curve=fan?.curve??curve0;
   curves.set(c.id,curve);
   // Minimum bend radius: flag a direct route that kinks tighter than the cable allows (tray routes use managed corners).
@@ -255,7 +255,7 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
   if(fan&&look.display?.mode!=='indicators'){const r=(cable.geometry as T.TubeGeometry).parameters.radius,bo=BREAKOUT[c.type!]!,mat=cable.material as T.MeshStandardMaterial;
    // shared trunk (thicker, the head's own cable) + moulded split boot; every leg draws an identical copy (incremental rebuilds stay per cable)
    const trunk=new T.Mesh(new T.TubeGeometry(new T.LineCurve3(fan.head,fan.split),6,r*(bo.legs>=8?2.1:bo.legs>=4?1.7:1.4),8,false),mat);trunk.name=`breakout trunk ${c.id}`;trunk.raycast=()=>{};trunk.userData.breakoutTrunk=true;layer.add(trunk);
-   const boot=new T.Mesh(SPLIT_BOOT_GEO,SPLIT_BOOT_MAT);boot.position.copy(fan.split).addScaledVector(fan.dir,-fanLen*.07);boot.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),fan.dir);boot.scale.set(r*(bo.legs>=8?3.6:3),fanLen*.16,r*(bo.legs>=8?3.6:3));boot.name=`breakout split boot ${c.id} ×${bo.legs}`;boot.raycast=()=>{};boot.userData.breakoutBoot=bo.legs;layer.add(boot);}
+   const boot=new T.Mesh(SPLIT_BOOT_GEO,SPLIT_BOOT_MAT);boot.position.copy(fan.split).addScaledVector(fan.dir,-fanLen*.06);boot.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),fan.dir);boot.scale.set(r*(bo.legs>=8?4:3.4),fanLen*.2,r*(bo.legs>=8?4:3.4));boot.name=`breakout split boot ${c.id} ×${bo.legs}`;boot.raycast=()=>{};boot.userData.breakoutBoot=bo.legs;layer.add(boot);}
   cable.castShadow=true;cable.raycast=()=>{};cable.userData.cableId=c.id;cable.userData.curve=curve;cable.name=`cable ${c.id}`;
   if(look.mode==='status'&&!up){const m=cable.material as T.MeshStandardMaterial;m.transparent=true;m.opacity=.5;look.onDown?.(cable);}
   layer.add(cable);
@@ -318,9 +318,11 @@ const BENCH_UPM=2.75;
 const SPLIT_BOOT_GEO=new T.CylinderGeometry(1,1.15,1,14,1),SPLIT_BOOT_MAT=new T.MeshStandardMaterial({color:0x22272c,roughness:.55,metalness:.08});
 function fanOut(c:T.Curve<T.Vector3>,headIsA:boolean,len:number):{curve:T.Curve<T.Vector3>;head:T.Vector3;split:T.Vector3;dir:T.Vector3}|undefined{
  let pts=c.getSpacedPoints(48);if(!headIsA)pts=pts.reverse();const head=pts[0].clone();
- const dir=pts[Math.min(3,pts.length-1)].clone().sub(head);if(dir.lengthSq()<1e-10)return;dir.normalize();
- const total=pts.reduce((a,p,i)=>i?a+p.distanceTo(pts[i-1]):0,0);const L=Math.min(len,total*.3),split=head.clone().addScaledVector(dir,L);
- const rest=pts.filter(p=>p.distanceTo(head)>L*1.35);if(rest.length<2)return;
+ const total=pts.reduce((a,p,i)=>i?a+p.distanceTo(pts[i-1]):0,0),L=Math.min(len,total*.4);
+ // trunk follows the route's own first stretch (straight out of the cage, then wherever the run goes)
+ const far=pts.find(p=>p.distanceTo(head)>=L)??pts[pts.length-1],dir=far.clone().sub(head);if(dir.lengthSq()<1e-10)return;dir.normalize();const split=head.clone().addScaledVector(dir,L);
+ // legs rejoin their own route a little past the split so the fan opens gradually (no sharp V at the boot)
+ const rest=pts.filter(p=>p.distanceTo(head)>L*1.9);if(rest.length<2)return;
  let out=[head,head.clone().addScaledVector(dir,L*.5),split,...rest];if(!headIsA)out=out.reverse();
  return {curve:new T.CatmullRomCurve3(out,false,'centripetal'),head,split,dir};
 }
@@ -461,7 +463,7 @@ export function RackScene({
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};const prevBoard=useRef<Board|undefined>(undefined);
  const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
- useEffect(()=>{if(handTool!==undefined)setPanMode(Boolean(handTool));},[handTool]); // v42: the Hand tool pans in 3D
+ const handWas=useRef(false);useEffect(()=>{if(handTool){handWas.current=true;setPanMode(true);}else if(handWas.current){handWas.current=false;setPanMode(false);}},[handTool]); // v42: the Hand tool pans in 3D (the scene's own Pan mode button is left alone otherwise)
  // Swap pose changes without rebuilding the scene: pose the part on the live appliance mesh.
  useEffect(()=>{const apps=appRef.current;if(!apps)return;for(const [id,a] of apps){if(swapPose&&swapPose.deviceId===id)applySwapPose(a.mesh,swapPose);else resetSwapPoses(a.mesh);}},[swapPose]);
  const selFxRef=useRef<((id?:string)=>void)|null>(null);
@@ -885,7 +887,7 @@ function wireCableFx(cfx:CableFx,el:HTMLCanvasElement,cam:T.Camera,get:()=>Cable
   else if(e.key==='Enter'&&kb&&cfx.hovered){get().onCableClick?.(cfx.hovered,cfx.pointOf(cfx.hovered,cam,el));e.preventDefault();e.stopPropagation();}
   else if(e.key==='Escape'&&kb){kb=false;if(cfx.hover(undefined))kick();emit(undefined);}};
  el.addEventListener('keydown',key,true);
- if(typeof window!=='undefined')(window as unknown as {__atlas3dCables?:object}).__atlas3dCables={ids:()=>cfx.ids(),point:(id:string)=>cfx.pointOf(id,cam,el),hovered:()=>cfx.hovered,selected:()=>cfx.selected,glowing:()=>cfx.glows.some(g=>g.active),state:()=>cfx.state(),glows:()=>cfx.glowState(),check:()=>cfx.check,setCheck:(c:{cables:string[];fail?:string}|null)=>{if(cfx.checkPath(c))kick();}}; // QA hook
+ if(typeof window!=='undefined')(window as unknown as {__atlas3dCables?:object}).__atlas3dCables={ids:()=>cfx.ids(),point:(id:string,t?:number)=>cfx.pointOf(id,cam,el,t),hovered:()=>cfx.hovered,selected:()=>cfx.selected,glowing:()=>cfx.glows.some(g=>g.active),state:()=>cfx.state(),glows:()=>cfx.glowState(),check:()=>cfx.check,setCheck:(c:{cables:string[];fail?:string}|null)=>{if(cfx.checkPath(c))kick();}}; // QA hook
  return {
   hoverAt(x:number,y:number,over?:T.Object3D){kb=false;const p=cfx.pick(cam,el,x,y,7,depthOf(over,x,y));if(cfx.hover(p?.id))kick();emit(p?.id,p?{x:p.x,y:p.y}:undefined);return p;},
   clear(){if(kb)return;if(cfx.hover(undefined))kick();emit(undefined);},
@@ -957,7 +959,7 @@ export function NetworkScene({
  const ref=useRef<HTMLDivElement>(null),presetRef=useRef<(p:'iso'|'top'|'front'|'left'|'right'|'rear'|'focus')=>void>(()=>{});
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};
  const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
- useEffect(()=>{if(handTool!==undefined)setPanMode(Boolean(handTool));},[handTool]); // v42: the Hand tool pans in 3D
+ const handWas=useRef(false);useEffect(()=>{if(handTool){handWas.current=true;setPanMode(true);}else if(handWas.current){handWas.current=false;setPanMode(false);}},[handTool]); // v42: the Hand tool pans in 3D (the scene's own Pan mode button is left alone otherwise)
  const cb=useRef({onSelect,onMove,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode});
  cb.current={onSelect,onMove,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode};
  const selPortRef=useRef<PortRef|null>(selectedPort);selPortRef.current=selectedPort;

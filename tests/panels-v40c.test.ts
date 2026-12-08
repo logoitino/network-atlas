@@ -48,7 +48,7 @@ test('Meta/OCP: Wedge 100S 4+1 fans and Power/Heartbeat LEDs; Wedge 400 Rackmon;
 test('NVIDIA: GB300 tray front I/O (Mini DP, USB 3.0 + USB 2.0 UART), 2 ConnectX-8 boards × 2 OSFP; SN5600 blue UID',()=>{
  const t=dev('server','gb300-compute-tray');
  assert.ok(has(t,/Mini DisplayPort/));assert.equal(face(t).jacks.filter(j=>j.type==='usb').length,2);
- assert.equal(count(t,/^ConnectX-8 IO board [12] \(2 × 800G OSFP/),2);assert.equal(face(t).jacks.filter(j=>j.conn==='OSFP').length,4);
+ assert.equal(count(t,/^ConnectX-8 IO board [12] \(2 × 800G OSFP/),2);assert.equal(face(t).jacks.filter(j=>j.conn==='OSFP-RHS').length,4,'CX8 cages are flat-top OSFP-RHS');assert.equal(face(t).jacks.filter(j=>j.conn==='QSFP112').length,2,'BlueField-3 QSFP112');
  assert.deepEqual(['Fo1','Fo2','Fo3','Fo4'].map(p=>portDisplayName(t,p,'label')),['CX8-1','CX8-2','CX8-3','CX8-4']);
  assert.ok(servicePorts(t).some(p=>p.port==='Con2'),'USB 2.0 UART stays the USB console');
  const sn=dev('switch','sn5600'),s=face(sn);assert.deepEqual(s.legend,['STATUS','FAN','PSU','UID']);

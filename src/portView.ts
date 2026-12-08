@@ -41,7 +41,8 @@ export type PortDetail={
  macs:{mac:string;vlan:number;type:string}[];ipv4?:{ip:string;prefix:number}[];ipv6?:{addr:string;len:number}[];
 };
 type RtWithDetail=Omit<NetRuntime,'portDetail'>&{portDetail?:unknown};
-import {portDetailForView,registerOpticPid,type PortDetail as EnginePortDetail} from './net/portDetail.ts';
+import {portDetailForView,type PortDetail as EnginePortDetail} from './net/portDetail.ts';
+import {registerOpticPid} from './net/hooks.ts';
 
 // ───────────────────────────── hardware-layer additions
 export type PortLed={name:string;pattern:LedPattern;hex:string};

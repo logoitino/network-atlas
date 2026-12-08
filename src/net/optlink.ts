@@ -38,9 +38,9 @@ export function fecEffective(d:Device,port:string,rateMbps:number,cable?:Cable,l
 const nm=(e:End)=>`${e.dev.name} ${portDisplayName(e.dev,e.port,'cli')}`;
 /** `interface breakout` / `speed 100g-4` / `channel-speed` per platform, as the reason text shows it */
 export function breakoutCommand(d:Device,port:string,legs:number,legGbps:number):string{const f=String(flavorOf(d)),n=portDisplayName(d,port,'cli');
- const mod=/(\d+)\/(\d+)/.exec(n);return f==='nxos'?`interface breakout module ${mod?.[1]??1} port ${mod?.[2]??1} map ${legGbps}g-${legs}x`:f==='eos'?`interface ${n} / speed ${legGbps}g-${legs}`:f==='junos'?`set chassis fpc 0 pic 0 port ${mod?.[2]??0} channel-speed ${legGbps}g`:f==='nvue'||f==='cumulus'?`nv set interface ${n} link breakout ${legs}x${legGbps}G`:f==='aoscx'?`interface ${n} / split ${legs}x${legGbps}G`:`breakout ${legs}x${legGbps}G on ${n}`;}
-/** Platforms that keep a QSFP head as one port until breakout is configured (NX-OS, EOS store `net.breakout[head]`). */
-const BREAKOUT_CFG=new Set(['nxos','eos']);
+ const mod=/(\d+)\/(\d+)/.exec(n);return f==='ios'?`hw-module breakout ${mod?.[2]??1}`:f==='nxos'?`interface breakout module ${mod?.[1]??1} port ${mod?.[2]??1} map ${legGbps}g-${legs}x`:f==='eos'?`interface ${n} / speed ${legGbps}g-${legs}`:f==='junos'?`set chassis fpc 0 pic 0 port ${mod?.[2]??0} channel-speed ${legGbps}g`:f==='nvue'||f==='cumulus'?`nv set interface ${n} link breakout ${legs}x${legGbps}G`:f==='aoscx'?`interface ${n} / split ${legs}x${legGbps}G`:`breakout ${legs}x${legGbps}G on ${n}`;}
+/** Platforms that keep a QSFP head as one port until breakout is configured. */
+const BREAKOUT_CFG=new Set(['nxos','eos','ios','junos','nvue','cumulus']); /* NX-OS, EOS, Catalyst hw-module breakout, Junos channel-speed, NVUE link breakout: all store net.breakout[head] */
 const BREAKOUT_OPTIC:Record<string,{legs:number;legGbps:number}>={'SR4-BO':{legs:4,legGbps:25},'DR4-BO':{legs:4,legGbps:100}};
 
 /** Power class a cage supplies by default (W); datasheets with high-power ports override via spec.optics.maxPortPowerW. */
@@ -54,8 +54,8 @@ function opticPowerW(o:string):number|undefined{const q=isQsfpOptic(o)?(QSFP_OPT
 export function unsupportedOptic(d:Device,port:string):{policy:'err-disable'|'warn';cause:string;log:string;fix:string;override?:string;module?:string}|undefined{const o=portOptic(d,port);if(!o||o==='empty')return;
  let brand='';try{brand=panelSpec(d).brand;}catch{brand='';}/* only a module the user picked (Device.opticPn) can be third-party: an unspecified module is the host's own coded part */
  const pn=(d as Device&{opticPn?:Record<string,string>}).opticPn?.[port];if(!pn)return;const mod=slotModule(d as never,port,String(o),brand);if(!mod)return;
- const n=(d.net??{}) as {serviceUnsupportedTransceiver?:boolean;allowUnsupportedTransceiver?:boolean;errdisableDetect?:{gbicInvalid?:boolean}};
- const over=!!n.serviceUnsupportedTransceiver||!!n.allowUnsupportedTransceiver||n.errdisableDetect?.gbicInvalid===false;const v=vendorCheck(brand,mod,over);if(v.level==='ok')return;
+ const n=(d.net??{}) as {serviceUnsupportedTransceiver?:boolean;allowUnsupportedTransceiver?:boolean;errdisableDetect?:{gbicInvalid?:boolean;xcvrUnsupported?:boolean}};
+ const over=!!n.serviceUnsupportedTransceiver||!!n.allowUnsupportedTransceiver||n.errdisableDetect?.gbicInvalid===false||n.errdisableDetect?.xcvrUnsupported===false;const v=vendorCheck(brand,mod,over);if(v.level==='ok')return;
  const nm2=portDisplayName(d,port,'cli');const b=brand.toLowerCase();const cause=/arista/.test(b)?'xcvr-unsupported':/aruba|hpe/.test(b)?'unsupported-transceiver':'gbic-invalid';
  return {policy:v.level==='errdisable'?'err-disable':'warn',cause,module:`${mod.brand} ${mod.pn}`,...(v.override?{override:v.override}:{}),
   log:v.level==='errdisable'?(cause==='gbic-invalid'?`%PHY-4-UNSUPPORTED_TRANSCEIVER: Unsupported transceiver found in ${nm2}\n%PM-4-ERR_DISABLE: gbic-invalid error detected on ${nm2}, putting ${nm2} in err-disable state`:cause==='xcvr-unsupported'?`%XCVR-4-UNSUPPORTED: Interface ${nm2} transceiver ${mod.pn} is not supported; errdisabled (xcvr-unsupported)`:`Port ${nm2} disabled: unsupported transceiver ${mod.pn}`):`${nm2}: ${v.reason}`,
