@@ -13,7 +13,7 @@ export function ConnectorArt({kind,color='#2f6fd6',bail}:{kind:ArtKind;color?:st
    <rect x="214" y="88" width="20" height="24" rx="3" fill={color}/>
    <Callout x={170} y={80} tx={120} ty={40} label="8 gold contacts (4 twisted pairs)"/>
    <Callout x={185} y={148} tx={120} ty={176} label="Latch tab — press to release"/>
-   <Callout x={222} y={100} tx={265} ty={60} label="Strain-relief boot (jacket colour)"/>
+   <Callout x={222} y={100} tx={265} ty={60} label="Strain-relief boot (jacket color)"/>
   </g>;
   case 'lc-duplex':return <g>
    {[0,1].map(i=><g key={i} transform={`translate(0 ${i*36})`}><rect x="140" y="62" width="62" height="24" rx="3" fill={color} stroke="#0c2a30" strokeWidth="1"/><rect x="118" y="69" width="24" height="10" rx="2" fill="#f2f2ee" stroke="#9aa"/><circle cx="118" cy="74" r="2.4" fill="#d9e6ea" stroke="#7d8a91"/><path d="M150 62 l14 -10 h14" fill="none" stroke="#0c2a30" strokeWidth="2"/></g>)}
@@ -30,7 +30,7 @@ export function ConnectorArt({kind,color='#2f6fd6',bail}:{kind:ArtKind;color?:st
    {Array.from({length:12},(_,i)=><circle key={i} cx="121" cy={77+i*2.5} r="0.9" fill="#bfe8ff"/>)}
    <rect x="128" y="60" width="10" height="6" fill="#f2d13c"/>
    <path d="M210 91 C 250 91, 260 100, 300 100" fill="none" stroke={color} strokeWidth="11" strokeLinecap="round"/>
-   <Callout x={121} y={80} tx={60} ty={40} label="12 fibres in one ferrule (8 used by SR4/DR4)"/>
+   <Callout x={121} y={80} tx={60} ty={40} label="12 fibers in one ferrule (8 used by SR4/DR4)"/>
    <Callout x={133} y={63} tx={180} ty={34} label="Key up/down sets polarity (Type A/B)"/>
    <Callout x={170} y={110} tx={150} ty={168} label="Parallel optics: 4 lanes × 25/50/100G"/>
   </g>;
@@ -42,14 +42,14 @@ export function ConnectorArt({kind,color='#2f6fd6',bail}:{kind:ArtKind;color?:st
    {Array.from({length:q?10:6},(_,i)=><rect key={i} x={112} y={90-h/2+4+i*(h-8)/(q?10:6)} width="10" height={(h-8)/(q?10:6)-1.4} fill="#c9a34a"/>)}
    <text x="180" y="94" textAnchor="middle" className="art-mod">{q?'QSFP':'SFP'}</text>
    <Callout x={116} y={90-h/2+6} tx={70} ty={40} label="Edge connector + EEPROM (DOM)"/>
-   <Callout x={290} y={90} tx={300} ty={150} label="Bail latch (colour = optic type)"/>
+   <Callout x={290} y={90} tx={300} ty={150} label="Bail latch (color = optic type)"/>
    <Callout x={260} y={84} tx={230} ty={36} label={q?'Duplex LC or MPO receptacle':'Duplex LC receptacle'}/>
    <Callout x={180} y={90+h/2} tx={170} ty={172} label="Laser + receiver inside"/>
   </g>;}
   case 'dac':case 'aoc':{const a=kind==='aoc';return <g>
    {[0,1].map(i=>{const x=i?230:70;return <g key={i}><rect x={x} y="72" width="80" height="36" rx="3" fill="#cfd6db" stroke="#7d8a91"/>{Array.from({length:6},(_,k)=><rect key={k} x={i?x+68:x+2} y={76+k*5} width="10" height="3.6" fill="#c9a34a"/>)}<rect x={i?x+6:x+60} y="108" width="14" height="14" fill={a?'#e07a1f':'#e04b4b'}/></g>;})}
    <path d="M150 90 C 180 90, 200 90, 230 90" stroke={a?'#e07a1f':'#3d434a'} strokeWidth="10" fill="none"/>
-   <Callout x={190} y={90} tx={150} ty={40} label={a?'Fibre inside — optics built into both ends':'Twinax copper — no lasers, no optics'}/>
+   <Callout x={190} y={90} tx={150} ty={40} label={a?'Fiber inside — optics built into both ends':'Twinax copper — no lasers, no optics'}/>
    <Callout x={77} y={115} tx={50} ty={160} label="Pull tab"/>
    <Callout x={300} y={84} tx={320} ty={50} label="Fixed length, same cage type both ends"/>
   </g>;}

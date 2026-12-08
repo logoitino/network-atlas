@@ -339,10 +339,10 @@ function traceCheck(c:ProcCtx):ProcCheck|null{const l=linksOf(c,()=>true);if(!l.
 function thermalCheck(c:ProcCtx):ProcCheck|null{const r=fanCheck(c);if(!r)return null;const hot=listOrAll(c).filter(d=>hwStatus(d).fans.length&&hwStatus(d).fans.every(f=>!f.ok));return hot.length?no(`${hot[0].name} is in thermal shutdown — every fan tray is out.`):r;}
 function unifiFwCheck(c:ProcCtx):ProcCheck|null{const a=adoptCheck(c);if(!a)return null;if(!a.ok)return a;const off=(c.device?[c.device]:c.board.devices).filter(d=>flavorOf(d)==='unifi'&&!deviceOnline(d));return off.length?no(`${off[0].name} is offline — it must stay powered while upgrading.`):ok('All adopted UniFi devices online.');}
 PROCEDURES.push(
- {id:'cable-managers',title:'Install horizontal and vertical cable managers',category:'Optics & cabling',summary:'Fit 1–2 U horizontal managers next to switches and patch panels, and vertical managers on the rack sides, before patching.',
+ {id:'cable-managers',title:'Install horizontal and vertical cable managers',category:'Optics & cabling',summary:'Fit 1U–2U horizontal managers next to switches and patch panels, and vertical managers on the rack sides, before patching.',
   tools:['1U/2U horizontal cable managers (finger duct / D-rings)','Vertical cable managers (per rack side)','Cage nuts and M6 screws','Cage nut tool'],
   safety:['Mind sharp duct fingers.','Do not block front-to-back airflow with oversized managers.'],
-  steps:[{text:'Plan one horizontal manager for every 1–2 U of patch panel or 48-port switch (panel – manager – switch).'},
+  steps:[{text:'Plan one horizontal manager for every 1U–2U of patch panel or 48-port switch (panel – manager – switch).'},
    {text:'Mount the horizontal managers at the planned U with cage nuts and screws.'},
    {text:'Fit vertical managers on both rack sides (or between bayed racks), sized for the cable count.'},
    {text:'Route patch cords: out of the port, into the nearest horizontal manager, then to the vertical manager.'},

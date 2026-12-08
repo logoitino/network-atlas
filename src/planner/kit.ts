@@ -7,7 +7,9 @@ import {acceptsCable,plugCable} from '../liveGuide.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {deviceModelLabel,type ApplianceModel,type Reference} from '../references.ts';
 import {powerProfile} from '../power.ts';
+import {plugService,servicePorts} from '../service.ts';
 import {CABLE_TYPES} from '../cabling.ts';
+import {seatCabledOptics} from '../opticsSeat.ts';
 import type {NetConfig} from '../net/types.ts';
 
 export type BomLine={role:string;kind:string;modelKey:string;label:string;qty:number;why:string;ports?:string;powerW?:number};
@@ -102,6 +104,58 @@ export class Kit{
   const prev=this.bom.get(key);if(prev){prev.qty+=qty;return;}
   let powerW:number|undefined;if(real)try{const p=powerProfile({kind,...model} as Device);powerW=p?.typicalW||undefined;}catch{powerW=undefined;}
   this.bom.set(key,{role,kind,modelKey:String(model.reference??model.modelKey??(real?kind:slug(role))),label,qty,why,...(ports?{ports}:{}),...(powerW?{powerW}:{})});
+ }
+ /** Mount PDU A and PDU B (zero-U, rear) in a rack and cord every racked device's PSUs to them, A/B alternating.
+     Racks the planner builds come powered: a plan whose kit has no PDUs is not a plan you can rack. Returns the PDUs. */
+ powerRack(rack:string,o:{model?:ApplianceModel;label?:string}={}):string[]{
+  const r=this.b.racks.find(x=>x.id===rack);if(!r||(r as {standard?:string}).standard==='orv3')return []; // ORv3 racks feed from the busbar shelf
+  const model=o.model??'pdu-0u-ap8868',name=o.label??r.name;
+  const ids=(['A','B'] as const).map(side=>{
+   const id=this.uid(`PDU-${side} ${name}`);
+   this.b.devices.push({id,kind:'power',name:`PDU-${side} · ${name}`,x:0,y:0,power:true,vlan:1,rack,unit:1,disabled:[],modelKey:model,zeroU:{side:side==='A'?'left':'right'}} as Device);
+   return id;});
+  this.cordRack(rack,ids);
+  return ids;
+ }
+ /** Cord each racked device's PSUs to the rack's PDUs: odd PSUs on feed A, even on feed B. */
+ cordRack(rack:string,pdus:string[]){
+  const [a,z]=pdus;if(!a||!z)return;
+  const used=new Map<string,number>();
+  for(const d of this.b.devices.filter(x=>x.rack===rack&&x.kind!=='power'&&!x.zeroU)){
+   const inlets=servicePorts(d).filter(p=>p.kind==='inlet');
+   inlets.forEach((inlet,i)=>{
+    // the cord a given inlet takes: C13→C14, notched C15→C16, C19→C20, and a NEMA adapter for wall-wart gear
+    const [want,type]:[string,CableType]=inlet.conn==='C20'?['C19','pwr-c19-c20']:inlet.conn==='C16'?['C13','pwr-c15-c14']:inlet.conn==='adapter'?['5-15R','pwr-nema515-c13']:['C13','pwr-c13-c14'];
+    for(const pdu of [this.d(i%2?z:a),this.d(i%2?a:z)]){ // the other feed when this one has no outlet of that kind left
+     const outs=servicePorts(pdu).filter(p=>p.kind==='outlet'&&p.conn===want);
+     const n=used.get(pdu.id+want)??0,out=outs[n];if(!out)continue;
+     const r=plugService(this.b,{device:pdu.id,port:out.port},{device:d.id,port:inlet.port},type);
+     if(!r.board)continue;
+     used.set(pdu.id+want,n+1);this.b=r.board;break;
+    }
+   });
+  }
+ }
+ /** BOM lines for the transceivers the built cabling actually needs: seat optics the way the app does
+     (seatCabledOptics), then count both ends of every link, by optic type and cage. `sparesPct` adds cold spares
+     (rounded up, at least one per type) because a dead optic is the commonest DC failure. */
+ opticItems(sparesPct=5){
+  seatCabledOptics(this.b);
+  const n=new Map<string,{qty:number;ports:string}>();
+  for(const d of this.b.devices)for(const [port,o] of Object.entries(d.optics??{})){
+   if(o==='empty'||/^DAC/.test(String(o)))continue; // direct-attach copper is a cable, counted with the cabling
+   const conn=String(physicalPortForSlot(d,port)?.connector??'SFP');
+   const key=`${conn}|${o}`,prev=n.get(key);if(prev)prev.qty++;else n.set(key,{qty:1,ports:conn});
+  }
+  for(const [key,v] of [...n].sort((a,b)=>b[1].qty-a[1].qty)){
+   const [conn,o]=key.split('|'),spares=Math.max(1,Math.ceil(v.qty*sparesPct/100));
+   const copper=/^T\d+G$/.test(o),role=copper?`${conn} ${o.slice(1)} copper transceiver (RJ-45)`:`${conn} ${o} optic`;
+   this.item(role,'optic',{},v.qty+spares,`${v.qty} seated (both ends of every ${conn} ${copper?'copper-transceiver':'fibre'} link) + ${spares} cold spare${spares===1?'':'s'}.`,conn);
+  }
+  // direct-attach copper is a cable, not an optic: count the links themselves
+  const dac=new Map<string,number>();
+  for(const c of this.b.cables)if(c.type&&/dac|aoc|aec/.test(c.type))dac.set(c.type,(dac.get(c.type)??0)+1);
+  for(const [t,q] of dac)this.item(`${CABLE_TYPES[t as CableType].label}`,'cable',{},q,'One per link (the transceiver ends are part of the cable).');
  }
  /** Record a cabling class (one row per from/to/type). */
  run(from:string,to:string,type:CableType,why:string,extra=''){

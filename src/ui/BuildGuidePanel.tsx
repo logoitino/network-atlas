@@ -8,7 +8,7 @@ import {typeGuideStep,runRemainingSteps,pingReached} from './guideRunner';
 import {runLiveCli,consoleStartCli} from '../manage';
 import {runHostCommand} from '../hostShell';
 
-const PHASE:Record<BuildPhase,string>={survey:'Site survey',receiving:'Receiving & inventory',rack:'Rack & mount',power:'Power',cable:'Cabling',label:'Labeling',inspect:'Fibre inspection & cleaning',certify:'Cable certification',console:'Console in',firmware:'Firmware / OS',base:'Base config',l2:'Switching (L2)',l3:'Routing (L3)',services:'Services',endpoints:'End devices',verify:'Verify',save:'Save',burnin:'Burn-in',failover:'Failover tests',acceptance:'Acceptance',handover:'Handover'};
+const PHASE:Record<BuildPhase,string>={survey:'Site survey',receiving:'Receiving & inventory',rack:'Rack & mount',power:'Power',cable:'Cabling',label:'Labeling',inspect:'Fiber inspection & cleaning',certify:'Cable certification',console:'Console in',firmware:'Firmware / OS',base:'Base config',l2:'Switching (L2)',l3:'Routing (L3)',services:'Services',endpoints:'End devices',verify:'Verify',save:'Save',burnin:'Burn-in',failover:'Failover tests',acceptance:'Acceptance',handover:'Handover'};
 export const GUIDE_KEY='network-atlas-build-guide';
 const ERR=/^%|Invalid input|Unknown command|command parse error|Syntax error|Incomplete command|Ambiguous command|not supported|Validation Error|Commit failed/im;
 const BENIGN=/LICENSE-4|% Note: |% use 'write|% The key modulus|% Generating|%LINK|%LINEPROTO|%SYS-5|%OSPF-5|%EC-5|%BGP-5|%HSRP-5|%DUAL-5|%PLATFORM/;

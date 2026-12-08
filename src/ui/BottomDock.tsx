@@ -67,7 +67,7 @@ export function PduTable({pdus,scenarios,scenario,setScenario,onNewScenario,onDe
    <tbody>{pdus.map((p,i)=><tr key={p.id} aria-selected={p.id===selected} onClick={()=>onSelect(p.id)}>
     <td><button type="button" aria-label={`Fire PDU ${i}`} title="Send it again" onClick={e=>{e.stopPropagation();onFire(p.id);}}>▶</button></td>
     <td className={p.pending?'':p.ok?'ok':'bad'} title={p.info}>{p.pending?'In progress':p.ok?'Successful':'Failed'}{!p.ok&&p.info?` — ${p.info}`:''}</td>
-    <td>{p.srcName}</td><td>{p.dstName}</td><td>{p.kind}</td><td><span className="pt-swatch" style={{background:p.color??PDU_COLOR[p.kind]??PDU_COLOR[p.kind==='TRACE'?'ICMP':p.kind]??'#868e96'}} aria-label={`Colour ${p.kind}`} title={p.kind}/></td><td>{p.time}</td><td>{p.periodic?`every ${p.periodic} s`:'N'}</td><td>{p.num??i}</td>
+    <td>{p.srcName}</td><td>{p.dstName}</td><td>{p.kind}</td><td><span className="pt-swatch" style={{background:p.color??PDU_COLOR[p.kind]??PDU_COLOR[p.kind==='TRACE'?'ICMP':p.kind]??'#868e96'}} aria-label={`Color ${p.kind}`} title={p.kind}/></td><td>{p.time}</td><td>{p.periodic?`every ${p.periodic} s`:'N'}</td><td>{p.num??i}</td>
     <td><button type="button" aria-label={`Edit PDU ${i}`} onClick={e=>{e.stopPropagation();onEdit(p.id);}}>✎</button></td><td><button type="button" aria-label={`Delete PDU ${i}`} onClick={e=>{e.stopPropagation();onDelete(p.id);}}>×</button></td></tr>)}</tbody></table>}
  </div>;
 }

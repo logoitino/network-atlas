@@ -151,7 +151,8 @@ function Workspace(){
     <button className="guided-drawer-toggle" aria-expanded={drawer} onClick={()=>setDrawer(o=>!o)} title={drawer?'Hide the exercise catalog':'Show the exercise catalog'}>{drawer?'‹ Exercises':'Exercises ›'}</button>
     {drawer&&<div className="guided-drawer-body"><ExerciseCatalog onOpen={id=>{saveExerciseState({id,startedAt:Date.now(),fresh:true,open:true});go('network');}}/></div>}
    </aside>}
-   <div className="guided-lab"><App/></div>
+   {/* v37 UX-9/18: the classic uplink lab is mounted only on its own page — its tutor and optic picker never leak into the builder */}
+   {page==='guided'&&<div className="guided-lab"><App/></div>}
   </div>
   {page!=='guided'&&page!=='exercises'&&<Builder view={page==='datacenter'?'dc':page==='world'?'world':'network'} career={page==='career'} onNavigate={p=>go(p)}/>}
  </>;

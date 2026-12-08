@@ -308,8 +308,9 @@ export function completionCard(p:CareerProgress,id:CareerLevelId):CompletionCard
 }
 export function completionNotice(p:CareerProgress,id:CareerLevelId):string{
  const L=careerLevel(id)!,r=rec(p,id),y=byYou(p,id);
- if(r?.badge)return `🎉 Level complete: ${L.title} — badge "${L.badge.name}" earned${y?` (${y.done} of ${y.total} steps done by you)`:''}. The next level is unlocked in the Career path.`;
- return `Level complete (guided): ${L.title}${y?` — ${y.done} of ${y.total} steps done by you`:''}. The next level is unlocked; rebuild this one hands-on to earn the "${L.badge.name}" badge.`;
+ const nx=CAREER_LEVELS.find(l=>l.n===L.n+1),nt=nx?` Next: ${nx.title}.`:'';
+ if(r?.badge)return `🎉 Level complete: ${L.title} — badge "${L.badge.name}" earned${y?` (${y.done} of ${y.total} steps done by you)`:''}.${nt}`;
+ return `Level complete (guided): ${L.title}${y?` — ${y.done} of ${y.total} steps done by you`:''}. Rebuild it hands-on to earn the "${L.badge.name}" badge.${nt}`;
 }
 /** Record progress. `assistedSteps`/`totalSteps` come from the build guide (steps finished by "Do the rest for me" OR a step's own
     "Do it for me" vs all steps):

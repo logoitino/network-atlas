@@ -50,7 +50,18 @@ function accessCandidates(req:RecRequest):string[]{
  return req.redundancy==='full'?all.filter(k=>modelSpec(k).psus>=2):all;
 }
 const apFor=(req:RecRequest)=>{const c=req.vendor==='aruba'?'ap-635':req.vendor==='mixed'?'fap-231f':req.budget==='low'&&(req.tier==='small-business'||req.tier==='home')?'u6-pro':'cw9166i';return inCatalog('ap',c)?c:'cw9166i';};
-const alt=(key:string,tradeoff:string)=>({model:key,tradeoff});
+/** An alternative model and what you trade for it. The UI already prints the model's name, so a tradeoff that
+    starts with the same name is trimmed to the part that differs. */
+const alt=(key:string,tradeoff:string)=>{
+ const label=(()=>{try{return modelSpec(key).label;}catch{return '';}})();
+ let t=tradeoff.trim();
+ const head=/[:—–]/.test(t)?t.split(/[:—–]/)[0]:(t.match(/^[^.,;]+?(?=\s+(?:for|with|when|in|—)\b)/)?.[0]??'');
+ const tok=(x:string)=>x.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().split(' ').filter(Boolean);
+ const lab=new Set(tok(label).concat(tok(key)));const ht=tok(head);
+ // "<the model's own name>: the real difference" → keep only the difference
+ if(ht.length&&ht.length<=12&&ht.filter(w=>lab.has(w)).length>=Math.ceil(ht.length*0.6))t=t.slice(head.length).replace(/^\s*[:—–-]\s*/,'');
+ return {model:key,tradeoff:t?t[0].toUpperCase()+t.slice(1):tradeoff};
+};
 const typicalHome=(s:ModelSpec)=>s.typicalW;
 const spec=(k:string)=>modelSpec(k);
 
@@ -151,7 +162,7 @@ function dc(req:RecRequest,r:Recommendation):Recommendation{
   const leaf:string=nic===100?(req.vendor==='mixed'&&inCatalog('switch','arista-7050cx3-32s')?'arista-7050cx3-32s':inCatalog('switch','nexus-9336c-fx2')?'nexus-9336c-fx2':'nexus-93180yc-fx3'):req.vendor==='mixed'&&inCatalog('switch','arista-7280sr3-48yc8')?'arista-7280sr3-48yc8':req.vendor==='juniper'?'qfx5120-48y':req.vendor==='aruba'?'cx-8325-jl625a':'nexus-93180yc-fx3',ls=spec(leaf),spines=full?4:2,srv=req.budget==='low'?'r660':'r760';
   r.items.push({role:'Leaf (TOR)',model:leaf,qty:racks,why:`${nic===100?`${ls.qsfp} × 100G QSFP28 ports (servers + uplinks)`:`${ls.sfp28} × 25G SFP28 server ports${nic===10?' (running at 10G with 10G optics/DACs)':''} and ${ls.qsfp} × 100G QSFP28 uplinks`} per leaf, configured from the CLI with an eBGP underlay.`,alternatives:[alt('qfx5120-48y',`Juniper QFX5120-48Y: ${spec('qfx5120-48y').qsfp} × 100G uplinks (more spines possible).`),alt('cx-8325-jl625a',`HPE Aruba CX 8325: ${spec('cx-8325-jl625a').qsfp} × 100G uplinks.`)]});
   const sp=req.vendor==='mixed'&&inCatalog('switch','arista-7050cx3-32s')?'arista-7050cx3-32s':inCatalog('switch','nexus-9336c-fx2')?'nexus-9336c-fx2':leaf,sps=spec(sp);
-  r.items.push({role:'Spine',model:sp,qty:spines,why:`${spines} spines: each leaf uplinks once to each; a ${sps.label} spine has ${sps.qsfp} × 100G ports, so one spine layer serves up to ${sps.qsfp} leaves.`,alternatives:[...['nexus-9336c-fx2','arista-7050cx3-32s'].filter(k=>k!==sp&&inCatalog('switch',k)).map(k=>alt(k,`${spec(k).label}: ${spec(k).qsfp} × 100G.`)),alt('qfx5120-48y',`QFX5120 spine: ${spec('qfx5120-48y').qsfp} × 100G ports.`)]});
+  r.items.push({role:'Spine',model:sp,qty:spines,why:`${spines} spines: each leaf uplinks once to each; a ${sps.label} spine has ${sps.qsfp} × 100G ports, so one spine layer serves up to ${sps.qsfp} leaves.`,alternatives:[...['nexus-9336c-fx2','arista-7050cx3-32s'].filter(k=>k!==sp&&inCatalog('switch',k)).map(k=>alt(k,`${spec(k).label}: ${spec(k).qsfp} × 100G.`)),...(spec('qfx5120-48y').qsfp>=sps.qsfp/2?[alt('qfx5120-48y',`${spec('qfx5120-48y').qsfp} × 100G uplinks — a spine only for a fabric of ${spec('qfx5120-48y').qsfp} leaves or fewer.`)]:[])]});
   r.items.push({role:'Border leaf',model:leaf,qty:1,why:'Peers with every spine and originates the default route; the edge router behind it connects the fabric to the internet.',alternatives:[]},{role:'Edge router',model:'c8300-2n2s-4t2x',qty:1,why:'Internet edge for the fabric: NAT and the ISP hand-off on 10G SFP+ (add a firewall pair in production).',alternatives:[alt('mx204','Juniper MX204: 100G-class edge router for large DC internet circuits.')]});
   if(full)r.tips.push('For server dual-homing add a second leaf per rack (vPC / MC-LAG / EVPN multihoming); the plan builds one leaf per rack.');
   r.items.push({role:'Management switch + NMS',model:'c9300-48p',qty:1,why:'Management network for the NMS (NTP, syslog, SNMP, SSH jump host); production fabrics wire every switch mgmt0 port here.',alternatives:[]});

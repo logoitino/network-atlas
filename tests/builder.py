@@ -587,7 +587,11 @@ def pt_workflow(page):
  assert '30' in next(d for d in snap()['devices'] if d['id']==ids['SW1'])['net']['vlans']
  # CLI sees it
  page.get_by_role('tab',name='CLI').click();cli=page.get_by_role('dialog',name='Device CLI');box=cli.locator('.live-cli-form input')
- box.fill('show vlan brief');box.press('Enter');expect(cli.locator('.live-cli-log')).to_contain_text('VLAN0030')
+ box.fill('show vlan brief');box.press('Enter')
+ for _ in range(6):  # page through --More-- like a user (Space), as on a real console
+  if '--More--' not in (cli.locator('.live-cli-form label').inner_text() or ''):break
+  box.press(' ');page.wait_for_timeout(50)
+ expect(cli.locator('.live-cli-log')).to_contain_text('VLAN0030')
  page.keyboard.press('Escape')
  # Inspect tool shows ARP/MAC tables learned from the pings
  page.keyboard.press('i');dev_click(page,page.locator(f'[data-device="{ids["SW1"]}"] [role=button]').first)
@@ -627,13 +631,13 @@ def menus_and_context(page):
  for _ in range(3): click('Use this port pair');click('Create direct link')
  click('Hide tools')
  bar=page.get_by_role('menubar',name='Builder menu')
- for m in ['File','Edit','View','Insert','Simulate','Analyse','Labs','Learn']: expect(bar.get_by_role('menuitem',name=m,exact=True)).to_be_visible()
- # every rail tool is also in the top menu (v34 IA: pointer modes in Edit, note in Insert, ping in Simulate, analysis in Analyse)
- for menu,items in [('Edit',['Select / move','Pan','Delete tool','Command palette']),('Insert',['Place note']),('Simulate',['Send test ping','Complex PDU…']),('Analyse',['Inspect tables','Traffic generator','Assistant (health, suggestions, planner, skills)'])]:
+ for m in ['File','Edit','View','Insert','Simulate','Analyze','Labs','Learn']: expect(bar.get_by_role('menuitem',name=m,exact=True)).to_be_visible()
+ # every rail tool is also in the top menu (v34 IA: pointer modes in Edit, note in Insert, ping in Simulate, analysis in Analyze)
+ for menu,items in [('Edit',['Select / move','Pan','Delete tool','Command palette']),('Insert',['Place note']),('Simulate',['Send test ping','Complex PDU…']),('Analyze',['Inspect tables','Traffic generator','Assistant (health, suggestions, planner, skills)'])]:
   bar.get_by_role('menuitem',name=menu,exact=True).click()
   for t in items: expect(page.get_by_role('menuitem',name=t)).to_be_visible()
   page.keyboard.press('Escape')
- bar.get_by_role('menuitem',name='Analyse',exact=True).click()
+ bar.get_by_role('menuitem',name='Analyze',exact=True).click()
  page.get_by_role('menuitem',name='Traffic generator').click();expect(page.get_by_role('dialog',name='Traffic generator')).to_be_visible();page.get_by_role('button',name='Close traffic generator').click()
  # Insert > Device > Switches > model adds a device
  n=len(snap()['devices']);bar.get_by_role('menuitem',name='Insert',exact=True).click();page.get_by_role('menuitem',name='Device').click();page.get_by_role('menuitem',name='Switches').click();page.get_by_role('menuitem',name='Cisco Catalyst C9200L-24P-4X').click()
@@ -671,7 +675,7 @@ def colors_and_3d_exercise(page):
  page.get_by_role('button',name='Show cable colour legend').click()  # v31: the legend is a pill until opened
  leg=page.get_by_role('group',name='Cable colour legend');expect(leg).to_contain_text('OM4 multimode (aqua')
  col=page.locator('g.direct-link path.cable-route').first.evaluate('e=>getComputedStyle(e).stroke')
- page.get_by_label('Colour cables by').select_option('status');expect(leg).to_contain_text('Link up')
+ page.get_by_label('Color cables by').select_option('status');expect(leg).to_contain_text('Link up')
  assert page.locator('g.direct-link path.cable-route').first.evaluate('e=>getComputedStyle(e).stroke')!=col
  # exercise: focus ring + ghost in 2D, camera focus in 3D
  page.get_by_role('navigation',name='Lab workspaces').get_by_role('button',name='Learn ▾').click();page.get_by_role('menuitem',name='Guided exercises').click()

@@ -11,6 +11,9 @@ import {realPortName} from '../references.ts';
 import {factoryReset} from '../planner/guide.ts';
 import {runCfg,svc} from '../exercises/kit.ts';
 import type {AppRequest} from '../net/engine.ts';
+import {EXERCISES} from '../exercises/index.ts';
+import type {Exercise} from '../exercises/types.ts';
+const EX=():Exercise[]=>EXERCISES;
 
 export type Endpoint={device:string;port:string};
 /** One check in the assessment tree. Device references are board device ids. */
@@ -27,7 +30,9 @@ export type ActivityCheck=
  /** Application request (http/https/dns/ssh/telnet/ntp/snmp/syslog/tftp/ftp). */
  |{kind:'service';from:string;app:AppRequest['app'];target:string;expect:'ok'|'fail';name?:string;user?:string;password?:string}
  /** The device's IOS running-config contains this line (regex when `regex`). */
- |{kind:'running';device:string;line:string;regex?:boolean};
+ |{kind:'running';device:string;line:string;regex?:boolean}
+ /** A guided-exercise task's own check (built-in activities made from exercises). */
+ |{kind:'task';exercise:string;task:string};
 export type AssessmentItem={id:string;/** Tree path, "/"-separated (e.g. "SW1/Ports/Gi1/0/1"). */group:string;label:string;points:number;check:ActivityCheck;
  /** Shown after Check results when this item fails. */feedback?:string};
 export type ActivityPage={title:string;/** Plain text with light markdown (**bold**, `code`, - lists); {{var}} substituted. */text:string};
@@ -65,6 +70,7 @@ export function evalCheck(b:Board,c:ActivityCheck):{ok:boolean;detail:string}{
   case 'reach':{const B=leased(b),ip=addrOf(B,c.to);if(!ip)return {ok:false,detail:`${nameOf(b,c.to)} has no address`};const n=pingOk(B,c.from,ip);
    return c.expect==='reach'?(n?{ok:true,detail:`${nameOf(b,c.from)} → ${ip}: ${n}/5 replies`}:{ok:false,detail:`${nameOf(b,c.from)} cannot reach ${ip}`}):(n?{ok:false,detail:`${nameOf(b,c.from)} still reaches ${ip}`}:{ok:true,detail:`${nameOf(b,c.from)} → ${ip} blocked`});}
   case 'service':{const r=svc(leased(b),c.from,c.app,c.target,{...(c.name?{name:c.name}:{}),...(c.user?{user:c.user}:{}),...(c.password?{password:c.password}:{})});const ok=(c.expect==='ok')===r.ok;return {ok,detail:r.detail};}
+  case 'task':{const e=EX().find(x=>x.id===c.exercise),t=e?.tasks.find(x=>x.id===c.task);if(!t)return {ok:false,detail:`Unknown task ${c.exercise}/${c.task}`};const r=t.check({board:b,rt:createNetRuntime()});return {ok:r.ok,detail:r.detail??(r.ok?'Done':'Not done yet')};}
   case 'running':{const t=runCfg(b,c.device);const ok=c.regex?new RegExp(c.line,'m').test(t):t.split('\n').some(l=>l.trim()===c.line.trim());return {ok,detail:ok?`${nameOf(b,c.device)}: "${c.line}" present`:`${nameOf(b,c.device)}: "${c.line}" missing`};}
  }}catch(e){return {ok:false,detail:`Could not check: ${(e as Error).message}`};}
 }
@@ -154,4 +160,16 @@ export function importActivity(text:string):Activity{
  for(const it of j.items){const c=it.check as {device?:string;from?:string};const ref=c.device??c.from;if(ref&&!ids.has(ref))throw new Error(`Item "${it.label}" refers to a device that is not in the initial network.`);
   if(!(typeof it.points==='number'&&it.points>=0))throw new Error(`Item "${it.label}" needs points ≥ 0.`);}
  return {...j,initial,...(answer?{answer}:{})};
+}
+
+// ------------------------------------------------------------------------------------------------ built-in gallery (LRN-11)
+/** Any guided exercise as an activity: its setup is the initial network, each task is a 1-point item checked by the task's own check. */
+export function activityFromExercise(e:Exercise):Activity{
+ return {format:'network-atlas-activity',version:1,id:`ex-${e.id}`,title:e.title,author:'Network Atlas',
+  pages:[{title:e.title,text:[e.summary,e.concept?`**What you'll learn:** ${e.concept}`:'',...e.tasks.map((t,i)=>`${i+1}. ${t.title}`)].filter(Boolean).join('\n')}],
+  initial:e.setup(),items:e.tasks.map((t,i)=>({id:`t${i+1}`,group:e.title,label:t.title,points:1,check:{kind:'task',exercise:e.id,task:t.id},...(t.hint?{feedback:t.hint}:{})}))};
+}
+/** Built-in activities shown first in "Open activity…": one per guided exercise, in learning-path order. */
+export function builtinActivities():{id:string;title:string;level:string;track:string;minutes:number;items:number;make:()=>Activity}[]{
+ return EX().map(e=>({id:`ex-${e.id}`,title:e.title,level:e.level,track:e.track,minutes:e.minutes,items:e.tasks.length,make:()=>activityFromExercise(e)}));
 }

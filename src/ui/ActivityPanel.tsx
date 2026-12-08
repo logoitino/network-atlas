@@ -1,6 +1,6 @@
 import {useMemo,useState} from 'react';
 import type {Board} from '../board';
-import {checkActivity,assessmentTree,authorActivity,startActivity,exportActivity,importActivity,type Activity,type TreeNode} from '../learn/activity';
+import {checkActivity,assessmentTree,authorActivity,startActivity,exportActivity,importActivity,builtinActivities,type Activity,type TreeNode} from '../learn/activity';
 import './activity-panel.css';
 
 type Props={board:Board;activity?:Activity;
@@ -13,7 +13,8 @@ export function ActivityPanel({board,activity:a,onActivity,onBoard,author}:Props
  const [page,setPage]=useState(0),[shown,setShown]=useState(false),[err,setErr]=useState('');
  const res=useMemo(()=>a&&shown?checkActivity(board,a):undefined,[a,board,shown]);
  if(!a)return <section className="activity" aria-label="Activity">
-  <h4>Activity</h4><p className="fine">No activity on this board.</p>
+  <h4>Activities</h4><p className="fine">Pick a built-in activity, or import your own file.</p>
+  <ul className="activity-gallery" aria-label="Built-in activities">{builtinActivities().map(x=><li key={x.id}><button onClick={()=>{const n=x.make();onActivity(n);onBoard(startActivity(n),`Activity: ${n.title} (${x.items} checks).`);}}><strong>{x.title}</strong><small>{x.level} · {x.track} · {x.minutes} min · {x.items} checks</small></button></li>)}</ul>
   {author&&<button className="primary" onClick={()=>{const n=authorActivity(board,{title:'New activity'});onActivity(n);onBoard(startActivity(n),`Activity created: ${n.items.length} checks from this board. The board is reset to the initial network.`);}}>Create activity from this board</button>}
   <label className="activity-import">Import activity…<input type="file" accept=".json,application/json" onChange={async e=>{const f=e.target.files?.[0];if(!f)return;try{const n=importActivity(await f.text());onActivity(n);onBoard(startActivity(n),`Loaded activity: ${n.title}.`);setErr('');}catch(x){setErr((x as Error).message);}}}/></label>
   {err&&<p className="fine" role="alert">{err}</p>}

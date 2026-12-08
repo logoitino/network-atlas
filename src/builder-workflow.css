@@ -728,7 +728,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .pl-crumb{margin:0 0 6px;font-weight:650}.pl-crumb button{min-height:22px;padding:0 7px;font-size:11px;margin-right:4px}
 .pl-ask{display:grid;gap:7px}
 .pl-q{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 8px;border:1px solid #e3eaee;border-radius:8px}
-.pl-q>span{display:grid;gap:1px}.pl-q small{color:#6b7c84;font-size:11px}
+.pl-q>label{display:grid;gap:1px}.pl-q>span{display:grid;gap:1px}.pl-q small{display:block;color:#6b7c84;font-size:11px}
 .pl-q input[type=number],.pl-q select{width:110px;min-height:28px;padding:2px 6px;border:1px solid #c8d3d8;border-radius:6px;background:#fff;color:#14232b}
 .pl-q input[type=checkbox]{width:18px;height:18px;accent-color:#2f6fd6}
 .pl-plan{display:grid;gap:8px}.pl-plan h5{margin:2px 0 0;font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:#5b6d76}
@@ -1830,3 +1830,29 @@ body :is(.map-card,.dock-inspector,.build-guide,.live-guide,.planner,.path-host,
 .lab-stage.workflow-stage .v31-hud .v31-status .hud-status:not(.open){font-size:11px!important;line-height:14px!important;max-height:34px!important;padding:2px 9px!important;white-space:normal!important;overflow:hidden!important;display:-webkit-box!important;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .workflow-panel .seg,.seg{display:flex;gap:4px;margin:6px 0 8px;flex-wrap:wrap}.seg button{flex:1 1 auto;font-size:12px;padding:4px 8px}
 .dev-hit{pointer-events:all}
+/* v37 UX-6: inspector tabs wrap instead of pushing "Done" off the panel */
+.inspector-bar{flex-wrap:wrap;row-gap:4px}
+.inspector-bar > button:last-child{margin-left:auto}
+/* v37 UX-3: the teaching card sits left of the 01–04 workflow stepper, never over it */
+.stage-fill:has(> .dock-stepper) .teach-toast,.map-stage:has(.dock-stepper) .teach-toast{right:84px!important}
+/* v37 UX-7: the device/link counter never truncates — it shrinks its font and the chips beside it give way first */
+.v31-hud .hud-title{flex:0 0 auto;min-width:max-content}
+.v31-hud .workspace-counter{white-space:nowrap;overflow:visible}
+.v31-hud .unsaved-chip{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lab-stage:has(.dock-stepper) .teach-toast:not(.docked){right:84px!important}
+.lab-stage:has(.career-host) .map-stage > .mode-ribbon{visibility:hidden}
+/* v37 UX-16: phone tool rail — a compact strip flush with the top-left of the map (the fit leaves room for it), no floating gap */
+@media (max-width:600px){
+ .lab-stage .tool-rail{top:4px!important;bottom:auto!important;left:4px!important;right:auto!important;width:auto!important;max-width:calc(100% - 8px);padding:2px!important;gap:2px!important;justify-content:flex-start!important;border-radius:10px;box-shadow:0 2px 8px rgba(15,23,42,.12)}
+ .lab-stage .tool-rail button{width:40px!important;height:40px!important;min-width:40px!important;min-height:40px!important}
+ .tray-cats{overflow-x:auto!important;scroll-snap-type:x proximity;-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent);mask-image:linear-gradient(90deg,#000 88%,transparent)}
+ .tray-cats > button{scroll-snap-align:start}
+}
+/* v37 UX-15: the Guided-exercises page never scrolls sideways on a phone */
+@media (max-width:600px){
+ .ex-page{grid-template-columns:minmax(0,1fr)!important}
+ .ex-page > *{min-width:0;max-width:100%}
+ .ex-catalog,.ex-classic{padding-left:14px!important;padding-right:14px!important}
+ .ex-grid{grid-template-columns:minmax(0,1fr)!important}
+ .ex-card{min-width:0}
+}

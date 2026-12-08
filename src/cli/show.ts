@@ -1,4 +1,5 @@
 /* Show-command renderers shared by IOS-XE, NX-OS and EOS flavours. Pure: (board, device, runtime) → text. */
+import {vlanDatabase} from '../net/topology.ts';
 import {runningImage,shortVer} from './firmware.ts';
 import {specFor,showInventoryLines} from '../specs/index.ts';
 import {carrier,medium,type Board,type Device} from '../board.ts';
@@ -81,7 +82,9 @@ export function showIpRoute(b:Board,d:Device,rt?:NetRuntime,filter?:(r:RouteEntr
  if(flavorOf(d)==='eos'){/* Arista EOS format: VRF header, EOS legend, flat list, no classful grouping */
   const df=rs.find(r=>r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0');const ecode=(r:RouteEntry)=>{const dflt=r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0';const c=r.code.replace('*','');return c==='O'?(r.ia?'O IA':'O'):c==='O E2'?'O E2':c==='O E1'?'O E1':c==='O N2'?'O N2':c==='B'?(dflt?'B E':'B E'):c==='S'?'S':c==='C'?'C':c==='R'?'R':c==='D'||c==='D EX'?'S':c;};
   const L=['','VRF: default','Codes: C - connected, S - static, K - kernel,','       O - OSPF, IA - OSPF inter area, E1 - OSPF external type 1,','       E2 - OSPF external type 2, N1 - OSPF NSSA external type 1,','       N2 - OSPF NSSA external type2, B - Other BGP Routes,','       B I - iBGP, B E - eBGP, R - RIP, I L1 - IS-IS level 1,','       I L2 - IS-IS level 2, O3 - OSPFv3, A B - BGP Aggregate,','       A O - OSPF Summary, NG - Nexthop Group Static Route,','       V - VXLAN Control Service, M - Martian,','       DH - DHCP client installed default route,','       DP - Dynamic Policy Route, L - VRF Leaked,','       G  - gRIBI, RC - Route Cache Route','',filter?'':df?`Gateway of last resort:\n ${ecode(df)}        0.0.0.0/0 [${df.ad}/${df.metric}] via ${df.nextHop}, ${nm(df.iface)}`:'Gateway of last resort is not set',''];
-  for(const r of rs){if(r.code==='L')continue;const pfx=`${r.prefix}/${mask2len(r.mask)}`;const c=ecode(r).padEnd(8);
+  let prev='';for(const r of rs){if(r.code==='L')continue;const pfx=`${r.prefix}/${mask2len(r.mask)}`;const c=ecode(r).padEnd(8);
+   /* ECMP: further next hops of the same prefix print as indented `via` lines under the first (EOS) */
+   if(r.code!=='C'&&prev===pfx+r.code){const head=` ${c} ${pfx} [${r.ad}/${r.metric}] `;L.push(`${' '.repeat(head.length)}via ${r.nextHop??''}${r.iface?`, ${nm(r.iface)}`:''}`);continue;}prev=pfx+r.code;
    L.push(r.code==='C'?` ${c} ${pfx} is directly connected, ${nm(r.iface)}`:` ${c} ${pfx} [${r.ad}/${r.metric}] via ${r.nextHop??''}${r.iface?`, ${nm(r.iface)}`:''}`);}
   return L.join('\n');}
  const def=rs.find(r=>r.code==='S*'||(r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'));
@@ -138,9 +141,8 @@ export function showMac(b:Board,d:Device,rt?:NetRuntime):string{
 export function vlanDb(d:Device,b?:Board,rt?:NetRuntime):Record<string,string>{const n=extOf(d);const v=(n as {vtp?:{mode?:string;domain?:string}}).vtp;
  const vtpOn=!!v&&(v.mode==='client'||(v.mode==='server'&&!!v.domain));
  if(vtpOn&&b&&rt){const st=(rt as unknown as {vtpStatus?:(b:Board,id:string)=>{vlans:Record<string,string>}})?.vtpStatus?.(b,d.id);if(st&&(Object.keys(st.vlans).length||v!.mode==='client'))return {...st.vlans};}
- const db:Record<string,string>={...(n.vlans??{})};if(v?.mode==='client')return db;
- for(const p of ports(d)){if(isL3Port(d,p))continue;const pr=portProfile(d,p);const add=(x:number)=>{if(x>1&&x<4095&&!db[String(x)])db[String(x)]=`VLAN${String(x).padStart(4,'0')}`;};if(pr.mode==='access'&&pr.vlan)add(pr.vlan);const vv=n.ifaces?.[p]?.voiceVlan;if(vv)add(vv);}
- return db;}
+ /* the engine's rule (src/net/topology.ts vlanDatabase): configured VLANs + VLANs created by port assignment, minus `no vlan N` */
+ const db:Record<string,string>={};for(const [id,e] of vlanDatabase(d))db[String(id)]=e.name;return db;}
 /** kept for callers: the VTP-aware database, or undefined when only the local rule applies */
 export function effVlans(d:Device,b?:Board,rt?:NetRuntime):Record<string,string>|undefined{if(d.kind!=='switch'||flavorOf(d)!=='ios')return undefined;return vlanDb(d,b,rt);}
 export function vlanMembers(b:Board,d:Device,rt?:NetRuntime):Map<number,string[]>{

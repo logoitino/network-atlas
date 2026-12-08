@@ -273,7 +273,7 @@ export function LiveManageDrawer({
     onKeyDown={e=>{
      if(play.current){e.preventDefault();finishPlay();return;}
      if(pager&&(e.key==='Escape'||e.key.length===1&&e.key!==' '&&e.key.toLowerCase()!=='q')){quitPager();/* Esc still closes the console; a typed key goes into the box */}
-     else if(pager){e.preventDefault();const k=e.key===' '||e.key==='Enter'?e.key:'q';const r=pagerKey(pager,k,session);if(r.add)setLog(prev=>appendLog(prev,r.add));setPager(r.pager);return;}
+     else if(pager){e.preventDefault();const k=e.key===' '||e.key==='Enter'?e.key:'q';const r=pagerKey(pager,k,session);if(r.add)setLog(prev=>appendLog(prev,r.add));else if(k==='q')setLog(prev=>appendLog(prev,'\n --More-- (output truncated)'));setPager(r.pager);return;}
      const open=sugOpen&&sugs.length>0&&cmd.length>0;
      if(open&&(e.key==='ArrowDown'||e.key==='ArrowUp')){e.preventDefault();setSugIdx(i=>(i+(e.key==='ArrowDown'?1:-1)+sugs.length)%sugs.length);return;}
      if(e.key==='Tab'&&open&&sugIdx>0){e.preventDefault();acceptSug(sugs[sugIdx]);return;} // a suggestion picked with the arrows

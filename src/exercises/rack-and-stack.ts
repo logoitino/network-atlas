@@ -7,7 +7,7 @@ const PLAN=[
  {id:'pp1',name:'PP1',u:42,what:'the fiber patch panel',why:'Patch panels go at the very top so trunk cables drop straight in from the overhead tray.'},
  {id:'sw1',name:'SW1',u:41,what:'access switch SW1',why:'The switch sits right under the panel: patch cords stay short and tidy.'},
  {id:'srv1',name:'SRV1',u:2,what:'server SRV1',why:'Heaviest gear goes lowest: servers at the bottom keep the rack stable (U1 left free for cable access).'},
- {id:'srv2',name:'SRV2',u:4,what:'server SRV2',why:'Stack upward from the bottom; the 1 U gap gets a blanking panel later.'},
+ {id:'srv2',name:'SRV2',u:4,what:'server SRV2',why:'Stack upward from the bottom; the 1U gap gets a blanking panel later.'},
 ] as const;
 function placed(b:Board,id:string,name:string,u:number):string{
  const d=D(b,id);if(!d)return `${name} is missing.`;
@@ -20,9 +20,9 @@ const mountTask=(p:typeof PLAN[number]):ExerciseTask=>({id:`mount-${p.id}`,title
  solution:[{device:p.id,mode:'ui',lines:[`Data Center → Rack elevation → drag ${p.name} into Rack 1 at U${p.u}`]}],focus:{device:p.id}});
 export const exercise:Exercise={
  id:'rack-and-stack',title:'Rack and stack',level:'Starter',track:'Cabling',minutes:10,
- summary:'Mount a patch panel, an access switch and two 1 U servers at the right rack units in a 42 U, 19-inch rack, then power everything on.',
+ summary:'Mount a patch panel, an access switch and two 1U servers at the right rack units in a 42U, 19-inch rack, then power everything on.',
  concept:'Rack units (U) are counted from the bottom; plan where each device goes so cables are short and heavy gear sits low.',
- objectives:['Count rack units (U1 at the bottom, 1 U = 44.45 mm)','Plan a rack elevation: panel and switch on top, heavy servers at the bottom','Avoid overlapping devices'],
+ objectives:['Count rack units (U1 at the bottom, 1U = 44.45 mm)','Plan a rack elevation: panel and switch on top, heavy servers at the bottom','Avoid overlapping devices'],
  setup:()=>board([
   dev('pp1','patch','PP1',180,120,{modelKey:'cch-01u',power:false}),
   dev('sw1','switch','SW1',180,220,{power:false}),

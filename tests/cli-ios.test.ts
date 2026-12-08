@@ -193,7 +193,7 @@ test('round 2: EtherChannel, ACL, NAT, port-security, STP root, ECMP, router idl
  assert.deepEqual(rr.d.net!.nat,{overload:{acl:'1',iface:'Cu2'},static:[{inside:'10.0.10.5',outside:'203.0.113.5'}]});assert.equal(rr.d.net!.ifaces!.Cu1.nat,'inside');
  assert.match(runLiveCli(rr.b,'r1',initialCli,'show ip nat translations').output,/---  203\.0\.113\.5\s+10\.0\.10\.5/);
  // idle router ports read administratively down; no shutdown brings them up with syslog
- assert.match(runLiveCli(b,'r1',initialCli,'show ip int brief').output,/GigabitEthernet0\/0\/1\s+unassigned\s+NO\s+unset\s+administratively down down/);
+ assert.match(runLiveCli(b,'r1',initialCli,'show ip int brief').output,/GigabitEthernet0\/0\/1\s+unassigned\s+YES\s+unset\s+administratively down down/);
  assert.match(run(b,'r1',['conf t','int g0/0/1','no shut']).out,/%LINK-3-UPDOWN: Interface GigabitEthernet0\/0\/1, changed state to down/);
  // ECMP grouping + Known via "static"
  const ecmp=stubRt({routes:()=>[{code:'C',prefix:'10.0.0.0',mask:'255.255.255.252',iface:'Cu1',ad:0,metric:0},{code:'O',prefix:'10.9.0.0',mask:'255.255.255.0',nextHop:'10.0.0.2',iface:'Cu1',ad:110,metric:2},{code:'O',prefix:'10.9.0.0',mask:'255.255.255.0',nextHop:'10.0.1.2',iface:'Cu2',ad:110,metric:2},{code:'S',prefix:'192.168.1.0',mask:'255.255.255.0',nextHop:'10.0.0.2',ad:1,metric:0}]});

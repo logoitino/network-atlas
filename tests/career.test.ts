@@ -104,7 +104,7 @@ test('v33 A4/A8: "Do the rest for me" completes the level as guided (no badge); 
  p=c.recordLevel(p,done,{now:2,assistedSteps:24,totalSteps:26});
  assert.equal(p.career!.levels.home!.completedAt,2,'level completes (next unlocks)');assert.equal(c.badgeEarned(p,'home'),false,'auto-run does not earn the badge');
  assert.equal(p.career!.levels.home!.guided,true);assert.deepEqual(c.byYou(p,'home'),{done:2,total:26});
- assert.match(c.completionNotice(p,'home'),/guided.*2 of 26 steps done by you.*rebuild/);
+ assert.match(c.completionNotice(p,'home'),/guided.*2 of 26 steps done by you.*[Rr]ebuild/);
  assert.equal(c.nextLevel(p)?.id,'small-business');assert.equal(c.levelLive(p,'small-business'),false,'CTA says Start level until its lab is loaded');
  // replay hands-on
  p=c.startLevel(p,'home',3);p=c.recordLevel(p,done,{now:4,assistedSteps:3,totalSteps:26});

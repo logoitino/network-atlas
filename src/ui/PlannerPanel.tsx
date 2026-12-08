@@ -54,11 +54,14 @@ export function PlannerPanel({engine,onAddSite,board,rt,onBuild,onAdd,onClose,on
    {step==='tier'&&<div className="pl-tiers">{TIERS.map(t=><button key={t.id} onClick={()=>pick(t.id)} aria-label={`Plan a ${t.label} network`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={t.icon} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/></svg><strong>{t.label}</strong><small>{t.blurb}</small></button>)}</div>}
    {step==='ask'&&tier&&req&&<div className="pl-ask">
     <p className="pl-crumb"><button onClick={()=>setStep('tier')}>‹ Network type</button> {TIERS.find(t=>t.id===tier)?.label}</p>
-    {qs.map(q=>{const v=(req as Record<string,unknown>)[q.id as string];return <label key={q.id as string} className="pl-q"><span>{q.label}<small>{q.help}</small></span>
-     {q.kind==='boolean'?<input type="checkbox" checked={Boolean(v)} onChange={e=>setReq({...req,[q.id]:e.target.checked})}/>:
-      q.kind==='choice'?<select value={String(v??q.default)} onChange={e=>setReq({...req,[q.id]:e.target.value})}>{q.choices?.map(c=><option key={c.value} value={c.value}>{c.label}</option>)}</select>:
-      <input type="number" min={q.min} max={q.max} value={Number(v??q.default)} onChange={e=>setReq({...req,[q.id]:Math.max(q.min??0,Math.min(q.max??1e6,Number(e.target.value)||0))})}/>}
-    </label>;})}
+    {qs.map(q=>{const v=(req as Record<string,unknown>)[q.id as string],id=`plq-${String(q.id)}`,hid=`${id}-help`;
+     // the control's accessible name is the short label; the help sentence is described, not part of the name
+     return <div key={q.id as string} className="pl-q">
+     <label htmlFor={id}><span>{q.label}</span><small id={hid}>{q.help}</small></label>
+     {q.kind==='boolean'?<input id={id} aria-describedby={hid} type="checkbox" checked={Boolean(v)} onChange={e=>setReq({...req,[q.id]:e.target.checked})}/>:
+      q.kind==='choice'?<select id={id} aria-describedby={hid} value={String(v??q.default)} onChange={e=>setReq({...req,[q.id]:e.target.value})}>{q.choices?.map(c=><option key={c.value} value={c.value}>{c.label}</option>)}</select>:
+      <input id={id} aria-describedby={hid} type="number" min={q.min} max={q.max} value={Number(v??q.default)} onChange={e=>setReq({...req,[q.id]:Math.max(q.min??0,Math.min(q.max??1e6,Number(e.target.value)||0))})}/>}
+    </div>;})}
     <button className="primary" onClick={()=>setStep('plan')}>Design my network</button>
    </div>}
    {step==='plan'&&plan&&(err?<p className="lg-detail">Could not design that: {err}</p>:<div className="pl-plan">

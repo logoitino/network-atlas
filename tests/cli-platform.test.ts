@@ -54,7 +54,7 @@ test('datasheet: show version/platform/license, unsupported features refused, li
  assert.match(show(c.b,'c','show version',rt),/network-essentials\s+Smart License\s+network-advantage/);assert.match(show(c.b,'c','show license summary',rt),/next reboot: network-advantage/);assert.match(runningConfig(c.b.devices.find(x=>x.id==='c')!),/^license boot level network-advantage$/m);
  c=cli(c.b,'c',['write memory','reload','','enable','configure terminal','router bgp 65001'],rt);assert.doesNotMatch(c.out.split('Press RETURN')[1]??'',/not supported|LICENSE-4|Invalid/);assert.match(c.out,/%SYS-6-PENDING_APPLIED: license boot level network-advantage is active/);assert.match(show(c.b,'c','show license summary',rt),/network-advantage/);
  // reserved VLANs and MTU
- assert.match(cli(b,'c',['configure terminal','vlan 1003'],rt).out,/reserved default VLAN/);
+ assert.doesNotMatch(cli(b,'c',['configure terminal','vlan 1003'],rt).out,/Invalid|reserved/);assert.match(cli(b,'c',['configure terminal','no vlan 1003'],rt).out,/%Default VLAN 1003 may not be deleted/); /* IOS: 1002-1005 exist by default and cannot be deleted */
  assert.match(cli(b,'nx',['configure terminal','vlan 4000'],rt).out,/reserved for internal use/);
  assert.match(cli(b,'c',['configure terminal','interface Gi1/0/1','mtu 9999'],rt).out,/exceeds the .* maximum/);
 });
@@ -63,7 +63,7 @@ test('QA: breakout legs configurable before the cable (EOS speed 25g-4, NX-OS in
  const rt=newRt();let b=board([dev('switch','e','E','arista-7368x4'),dev('switch','nx','NX','nexus-93180yc-fx3'),dev('firewall','fg','FG','fortigate-100f'),dev('firewall','pa','PA','pa-3220'),dev('switch','cx','CX','cx6100-48g'),dev('switch','c','C','c9300-48p'),dev('server','s','S','r760')]);
  let r=cli(b,'e',['enable','configure terminal','interface Ethernet1/1/1','speed 25g-4','exit','interface Ethernet1/1/2','no switchport','ip address 10.0.0.1/31','end'],rt);b=r.b;assert.deepEqual(r.errors,[]);
  assert.equal(b.devices[0].net?.ifaces?.['Fo1/2']?.ip,'10.0.0.1');assert.match(show(b,'e','show running-config',rt),/interface Ethernet1\/1\/1\n speed 25g-4[\s\S]*interface Ethernet1\/1\/2\n no switchport\n ip address 10\.0\.0\.1\/31/);
- assert.match(cli(b,'e',['enable','configure terminal','interface Ethernet1/1/7'],rt).out,/not found/);
+ assert.match(cli(b,'e',['enable','configure terminal','interface Ethernet1/1/7'],rt).out,/% Invalid input/);
  r=cli(b,'nx',['configure terminal','interface breakout module 1 port 49 map 25g-4x','interface Ethernet1/49/3','no switchport','ip address 10.9.9.1/31','end'],rt);b=r.b;assert.deepEqual(r.errors,[]);
  assert.equal(b.devices[1].net?.ifaces?.['Fo1/3']?.ip??Object.entries(b.devices[1].net?.ifaces??{}).find(([k])=>k.endsWith('/3'))?.[1]?.ip,'10.9.9.1');
  assert.match(show(b,'nx','show running-config',rt),/interface breakout module 1 port 49 map 25g-4x/);

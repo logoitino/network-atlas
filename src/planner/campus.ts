@@ -325,7 +325,7 @@ export function planSmall(req:PlanRequest):Draft{
  if(d.phones)k.item('IP phone','phone',mk(m.phone),d.phones,'One per user, PoE-powered.');
  if(d.cams)k.item('IP camera (PoE, third-party)','camera',{},d.cams,'Not a lab model — drawn as a workstation stand-in on the CAMERAS VLAN.');
  if(req.servers)k.item('Server','server',mk(m.server),req.servers,'Static addresses in the SERVERS VLAN.');
- if(nAccess>1)k.item('10G SFP+ SR optic','optic',{},(nAccess-1)*(req.redundancy==='none'?2:4),'Multimode short-reach optics for the switch-to-switch fibre uplinks.');
+ k.opticItems(); // transceivers counted from the cabling that was actually built
  // PoE budget
  const poe=Math.round(d.aps*(AP_DRAW[String(m.ap.modelKey)]??25.5)+d.phones*6.5+d.cams*cameraFor(req.vendor).watts);
  const poeEach=modelSpec(String(access.modelKey),'switch').poeW??0;
@@ -363,6 +363,9 @@ export function planSmall(req:PlanRequest):Draft{
  if((req.internetMbps??0)>1000&&m.fw.modelKey==='fpr-1140')dr.warnings.push(`A Firepower 1140 firewalls ~2.2 Gb/s but threat inspection drops that; ${req.internetMbps} Mb/s internet wants a larger firewall.`);
  const upG=nAccess>1?(req.redundancy==='none'?10:20):1;
  dr.scale={maxUsers:Math.floor((nAccess*cap-d.aps-d.cams)/(req.voip?2:1)),uplinkGbps:upG,oversubscription:nAccess>1?`${(cap/upG).toFixed(1)}:1 at each access uplink (${cap}×1G : ${upG}G)`:`${cap}:1 on the 1G firewall trunk (inter-VLAN and internet traffic share it)`};
+ // rack power: A/B PDUs and a cord to every PSU in each rack this plan builds
+ {let n=0;for(const rk of k.b.racks)n+=k.powerRack(rk.id).length;
+  if(n)k.item('Rack PDU (A/B feed)','power',{modelKey:'pdu-0u-ap8868'},n,'Two per rack, one per feed: every dual-PSU device takes a cord from each, so losing a feed loses nothing.');}
  return dr;
 }
 
@@ -583,7 +586,7 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
  if(d.phones)k.item('IP phone','phone',mk(m.phone),req.users,'One per user; voice VLAN.');
  if(d.cams)k.item('IP camera (PoE, third-party)','camera',{},req.cameras??0,'Drawn as a workstation stand-in on the CAMERAS VLAN.');
  if(req.servers)k.item('Server','server',mk(m.server),req.servers,'Server VLAN / block with static addressing.');
- k.item('10G SFP+ / 25G SFP28 SR optic','optic',{},2*(nAccess*pairs)+4*fwN*pairs,'Multimode short-reach optics for access uplinks and firewall links.');
+ k.opticItems(); // transceivers counted from the cabling that was actually built
  // probes
  const b0=blocks[0],pc=b0.pcs[0],last=blocks.at(-1)!;
  probes.push({label:'First PC reaches its gateway',from:pc,to:b0.vlans[0].sn.gw,expect:'reach'});
@@ -629,5 +632,8 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
  if((req.internetMbps??0)>(m.fw.modelKey==='pa-3220'?4500:7000))dr.warnings.push(`${req.internetMbps} Mb/s exceeds the threat-inspection throughput of a ${m.fw.label}; size up the firewall.`);
  dr.warnings.push('Servers are single-homed in this lab; in production dual-home them (LACP to both gateway switches with StackWise Virtual/vPC/MC-LAG).');
  dr.scale={maxUsers:Math.floor(nAccess*cap*0.9/(req.voip?2:1)),uplinkGbps:upG,oversubscription:`${(cap/(pairs===2?10:upG)).toFixed(1)}:1 at each access uplink (${cap}×1G : ${pairs===2?'10G active':`${upG}G`}${pairs===2?', the second uplink is the STP standby':''})`};
+ // rack power: A/B PDUs and a cord to every PSU in each rack this plan builds
+ {let n=0;for(const rk of k.b.racks)n+=k.powerRack(rk.id).length;
+  if(n)k.item('Rack PDU (A/B feed)','power',{modelKey:'pdu-0u-ap8868'},n,'Two per rack, one per feed: every dual-PSU device takes a cord from each, so losing a feed loses nothing.');}
  return dr;
 }

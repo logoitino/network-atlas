@@ -42,7 +42,7 @@ function CrossSection({link}:{link:PathLink}){
  }
  if(m==='dac'||m==='aec')return <svg viewBox="0 0 64 64" className="pi-xs" aria-label="Twinax">{ring}{[0,1,2,3].map(i=>{const a=i*Math.PI/2,cx=32+Math.cos(a)*12,cy=32+Math.sin(a)*12;return <g key={i}><circle cx={cx} cy={cy} r="6.5" fill="#e5e7eb" stroke="#6b7280"/><circle cx={cx-2.3} cy={cy} r="1.8" fill="#b45309"/><circle cx={cx+2.3} cy={cy} r="1.8" fill="#b45309"/></g>;})}</svg>;
  if(t.startsWith('mpo'))return <svg viewBox="0 0 64 64" className="pi-xs" aria-label="MPO-12 ribbon">{ring}<rect x="12" y="27" width="40" height="10" rx="2" fill="#fff" stroke="#94a3b8"/>{Array.from({length:12},(_,i)=><circle key={i} cx={14.5+i*3.2} cy="32" r="1.3" fill={['#2563eb','#f97316','#16a34a','#92400e','#64748b','#f8fafc','#dc2626','#111827','#facc15','#7c3aed','#ec4899','#22d3ee'][i]} stroke="#475569" strokeWidth=".3"/>)}</svg>;
- return <svg viewBox="0 0 64 64" className="pi-xs" aria-label="Duplex fibre"><circle cx="22" cy="32" r="13" fill="#f8fafc" stroke={jacket} strokeWidth="4"/><circle cx="42" cy="32" r="13" fill="#f8fafc" stroke={jacket} strokeWidth="4"/>{[22,42].map(x=><g key={x}><circle cx={x} cy="32" r="5" fill="#fef3c7" stroke="#d6d3d1"/><circle cx={x} cy="32" r={m==='os2'?1:2.4} fill="#0ea5e9"/></g>)}</svg>;
+ return <svg viewBox="0 0 64 64" className="pi-xs" aria-label="Duplex fiber"><circle cx="22" cy="32" r="13" fill="#f8fafc" stroke={jacket} strokeWidth="4"/><circle cx="42" cy="32" r="13" fill="#f8fafc" stroke={jacket} strokeWidth="4"/>{[22,42].map(x=><g key={x}><circle cx={x} cy="32" r="5" fill="#fef3c7" stroke="#d6d3d1"/><circle cx={x} cy="32" r={m==='os2'?1:2.4} fill="#0ea5e9"/></g>)}</svg>;
 }
 
 function marginalReason(link:PathLink):string{

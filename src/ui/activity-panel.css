@@ -8,3 +8,6 @@
 .activity-tree li.todo span{color:var(--bad,#cf222e)}
 .activity-why{display:block;opacity:.8}
 .activity-import input{display:block;margin-top:4px}
+.activity-gallery{list-style:none;margin:0;padding:0;display:grid;gap:4px;max-height:320px;overflow:auto}
+.activity-gallery button{display:grid;width:100%;text-align:left;padding:6px 8px;border-radius:8px}
+.activity-gallery small{opacity:.75}

@@ -97,7 +97,7 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
  }
  const leaves:string[]=[],servers:string[][]=[],rackIds:string[]=[],probesExtra:Draft['probes']=[];
  for(let r=1;r<=racks;r++){
-  const cx=Math.round(80+colW*(r-0.5)),rk=k.rack(meta?`ORv3 rack ${String(r).padStart(3,'0')}`:`Compute rack ${String(r).padStart(2,'0')}`,{units:rackUnits,standard:orv3?'orv3':'eia19',row:r%2?'B':'C'});rackIds.push(rk);
+  const cx=Math.round(80+colW*(r-0.5)),rk=k.rack(meta?`ORv3 rack ${String(r).padStart(3,'0')}`:`Compute rack ${String(r).padStart(2,'0')}`,{units:rackUnits,standard:orv3?'orv3':'eia19',row:r<=Math.ceil(racks/2)?'B':'C'});rackIds.push(rk);
   const sn=subnet(`10.10.${r}.0`,24);
   const lf=k.add('switch',meta?`rsw${String(r).padStart(3,'0')}.p001.f01`:`leaf-${String(r).padStart(2,'0')}`,cx,340,{...mk(leaf),rack:rk,vlan:10});leaves.push(lf);
   const n=k.net(lf);n.ipRouting=true;n.vlans={'10':'servers'};n.svis={'10':{ip:sn.gw,mask:sn.mask,description:'rack server subnet'}};
@@ -149,7 +149,8 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
     const fn=k.net(fw),lf=k.link(bl,fw,['os2-lc-lc','om4-lc-lc'],{conA:['SFP28','SFP+'],conZ:['SFP+','SFP28']});
     Object.assign(k.iface(bl,lf.pa),{ip:`10.201.${e}.0`,mask:P2P,routed:true,description:`to FW-${e+1}`});
     Object.assign(k.iface(fw,lf.pz),{ip:`10.201.${e}.1`,mask:P2P,description:`to border-leaf-${e+1}`});
-    fn.routes=[{prefix:'10.0.0.0',mask:'255.0.0.0',nextHop:`10.201.${e}.0`}];
+    // 10/8 is the fabric, behind the border leaf — except the OOB management LAN, which hangs off the edge router
+    fn.routes=[{prefix:'10.0.0.0',mask:'255.0.0.0',nextHop:`10.201.${e}.0`},{prefix:MGMT.network,mask:MGMT.mask,nextHop:`10.201.${100+e}.1`}];
     (fn as {ha?:{group:number;priority:number;preempt?:boolean;peer?:string}}).ha={group:1,priority:e===0?150:100,preempt:e===0,peer:`FW-${e===0?2:1}`};
     inside=fw;insideDesc=`FW-${e+1}`;
     if(e===0)k.run('Border leaf',`Firewall pair (${fwM.label})`,lf.type,'Every flow in and out of the fabric crosses the firewall pair; the standby keeps the sessions and takes over if the active fails.');
@@ -177,8 +178,14 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
   const mn=k.net(ms);mn.vlans={'999':'OOB-MGMT'};mn.svis={'999':{ip:MGMT.host(2),mask:MGMT.mask,description:'management'}};(mn as {defaultGateway?:string}).defaultGateway=MGMT.gw;mgmtBase(mn,k.d(ms));
   const l0=k.link(nms,ms,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(ms,l0.pz,999);
   const oobNote:string[]=[];
-  if(er){const g=k.link(er,ms,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(ms,g.pz,999);Object.assign(k.iface(er,g.pa),{ip:MGMT.gw,mask:MGMT.mask,description:'OOB management gateway'});
-   k.run('EDGE-RTR-1','MGMT-SW-1',g.type,'OOB gateway: the management network\'s default gateway (10.99.0.1); keep it behind a firewall / ACL in production.');
+  // every edge router joins the management LAN; with two of them HSRP holds 10.99.0.1, so either can be the OOB
+  // gateway and the management network never depends on one box
+  const ers=k.b.devices.filter(d=>/^EDGE-RTR-\d+$/.test(d.name)).map(d=>d.id);
+  if(er){ers.forEach((rid,i)=>{const g=k.link(rid,ms,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(ms,g.pz,999);
+    const single=ers.length===1;
+    Object.assign(k.iface(rid,g.pa),single?{ip:MGMT.gw,mask:MGMT.mask,description:'OOB management gateway'}
+     :{ip:MGMT.host(3+i),mask:MGMT.mask,description:'OOB management LAN',standby:{'99':{ip:MGMT.gw,priority:i===0?110:100,...(i===0?{preempt:true}:{})}}});
+    if(i===0)k.run(single?'EDGE-RTR-1':'Edge routers','MGMT-SW-1',g.type,single?'OOB gateway: the management network\'s default gateway (10.99.0.1); keep it behind a firewall / ACL in production.':'OOB gateway pair: HSRP group 99 holds 10.99.0.1, so management stays reachable when either edge router is down.');});
    const fab=[...spines,...leaves,...k.b.devices.filter(d=>/^border-leaf-/.test(d.name)).map(d=>d.id)];
    fab.forEach((id,i)=>{const port=k.freePort(ms,'cat6-ethernet',['RJ45']);if(!port)return;const c=mgmtCable(k,id,ms,port);if(!c)return;k.access(ms,port,999);
     (k.net(id) as {mgmt?:{ip:string;mask:string;gateway:string}}).mgmt={ip:MGMT.host(20+i),mask:MGMT.mask,gateway:MGMT.gw};});
@@ -193,13 +200,17 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
   probesExtra.push({label:'NMS reaches spine-1 Loopback0 (in-band, via the edge router)',from:nms,to:'10.254.0.1',expect:'reach'},{label:'NMS reaches a server in the last rack',from:nms,to:{dev:servers[racks-1][0]},expect:'reach'});
  }
  k.run(meta?'Server sleds':'Servers',meta?'RSW (same rack)':'Leaf (same rack)',downType,'Passive copper DAC: in-rack runs are under 3 m, so DAC is cheaper, lower-latency and lower-power than optics.');
+ // ---------------- rack power: A/B PDUs and a cord to every PSU (ORv3 racks feed from their busbar shelf instead)
+ const pduRacks=k.b.racks.filter(rk=>(rk as {standard?:string}).standard!=='orv3');
+ let pduN=0;for(const rk of pduRacks)pduN+=k.powerRack(rk.id).length;
+ if(pduN)k.item('Rack PDU (A/B feed)','power',{modelKey:'pdu-0u-ap8868'},pduN,'Two per 19-inch rack, one per feed: every dual-PSU device takes a cord from each, so losing a feed loses nothing.');
+
  // ---------------- BOM
  k.item(meta?'Rack switch (RSW / TOR)':'Leaf (TOR)','switch',mk(leaf),racksWanted,`One per rack: ${perRack} server downlinks + ${planes} fabric uplinks.`,meta?(leaf.modelKey==='wedge400'?'32×200G QSFP56 + 16×400G QSFP-DD':'32×100G QSFP28'):'48×25G SFP28 + 100G QSFP28 uplinks');
  k.item(meta?'Fabric switch (FSW), one per plane':'Spine','switch',mk(spine),planes,`${planes} ${meta?'planes':'spines'}: every ${meta?'RSW':'leaf'} uplinks once to each, so losing one costs only 1/${planes} of capacity.`,meta?'128 × QSFP ports':'QSFP28 spine ports');
  k.item('Server','server',mk(server),racksWanted*spr,`${spr} per rack × ${racksWanted} racks.`);
  if(orv3){k.item('ORv3 power shelf','power',{modelKey:'orv3-power-shelf'},racksWanted,'48 V busbar power for the rack (6 × 3 kW rectifiers, 15 kW at N+1).');k.item('ORv3 BBU shelf','power',{modelKey:'orv3-bbu-shelf'},racksWanted,'Battery backup rides through utility blips and generator start.');}
- k.item(meta?`${upG}G ${upG===200?'FR4':'CWDM4'} optic`:'100G CWDM4/LR4 QSFP28 optic','optic',{},2*racksWanted*planes,'Both ends of every fabric uplink.');
- k.item(`${downType==='qsfp28-dac'?'QSFP28 100G':'SFP28 25G'} DAC`,'cable',{},racksWanted*spr,'One per server.');
+ k.opticItems(); // transceivers and DACs counted from the cabling that was actually built
  // ---------------- sizing narrative
  const down=perRack*srvG,up=planes*upG,ratio=down/up,fabric=racks*up;
  if(ratio>3)warnings.push(`Oversubscribed ${ratio.toFixed(1)}:1 at the ${meta?'RSW':'leaf'} uplink (${perRack}×${srvG}G down : ${planes}×${upG}G up). Add planes/spines or faster uplinks for east-west heavy work.`);

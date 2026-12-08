@@ -37,6 +37,8 @@ import {floorPath,type Footprint} from './floorRoute.ts';
 import {adaptivePixelRatio} from './motion/camera';
 import {RigControls} from './rigControls';
 import {at,deviceUnits,floorRows,rackLabel,rackRow,rackStandard,usesOrv3Adapter,CABLE_TYPES,W,H,type Board,type Cable,type Device} from './board';
+import {rackLayout} from './dc/placement';
+import {deviceRole} from './roles';
 import {powerProfile} from './power';
 import {cableColor,type CableColorMode} from './cableColors';
 import {createGuide,newCableIds,type ExerciseFocus,type GhostCable,type HeldCable,type Guide} from './sceneGuide';
@@ -410,7 +412,8 @@ export function RackScene({
   try{renderer=new T.WebGLRenderer({antialias:!softwareGL(),powerPreference:'high-performance'});}catch{setFallback(true);return;}
   quietShaders(renderer);
   const scene=new T.Scene();scene.matrixAutoUpdate=false; // the root never moves: no forced world-matrix cascade through every part each frame
-  const offRack=board.devices.filter(d=>!d.rack);
+  // the ISP / provider cloud is not hardware in the hall: it never stands on the staging bench (QA37 DC-4)
+  const offRack=board.devices.filter(d=>!d.rack&&!(deviceRole(d)==='internet'&&d.modelKey!=='nokia-g-010g-p'));
   lightStage(scene,renderer,Math.max(6,(board.racks.length+(offRack.length?1:0))*.87+3));
   const cam=new T.PerspectiveCamera(42,1,.1,200),defaultTarget=new T.Vector3(0,1.25,0);
   const zDist=Math.max(5.8,(board.racks.length+(offRack.length?1.2:0))*1.48)+(new Set(board.racks.map(rackRow)).size-1)*1.6;
@@ -472,23 +475,21 @@ export function RackScene({
   const rows=floorRows(board),rowZ=new Map<string,number>();
   {let z=0;rows.forEach((rw,i)=>{if(i)z+=1.12+(i%2?1.2:1.0);rowZ.set(rw.row,z);});const mid=z/2;for(const [k,v] of rowZ)rowZ.set(k,v-mid);}
   const rowFlip=new Map(rows.map(rw=>[rw.row,rw.flipped]));
-  for(const rw of rows){
-   const span=(rw.racks.length-1)*1.74+1.5,z0=rowZ.get(rw.row)!;
-   if(!rw.flipped){
-    // Cold aisle in front of this row (towards the next, flipped row, or open floor): blue-tinted perforated tiles.
-    const tiles=Math.max(1,Math.round(span/.6)),tileGeo=new T.BoxGeometry(.58,.006,.58),tileMat=new T.MeshStandardMaterial({color:0x9cc9ee,roughness:.8,metalness:.1});
-    const im=new T.InstancedMesh(tileGeo,tileMat,tiles*2),mm=new T.Matrix4();
-    for(let k=0;k<tiles;k++)for(const [j,dz] of [.89,1.49].entries())im.setMatrixAt(k*2+j,mm.makeTranslation(-span/2+(k+.5)*span/tiles,.0065,z0+dz));
-    im.name='cold aisle perforated tiles';im.raycast=()=>{};scene.add(im);
-   }
-  }
+  // v37: every rack stands where the shared DC layout puts it (src/dc/placement.ts — the floor plan when the board has a DC site,
+  // else the same hot/cold-aisle pairing the floor plan builds), so the 3D racks, floor plan and elevation agree and never overlap.
+  const LAY=rackLayout(board),S3=2.45; /* scene units per metre: a 600 mm bay = 1.47 units, room for the 1.25-unit EIA and 1.39-unit ORv3 cabinet models side by side */
+  const placeOf=(id:string)=>{const p=LAY.racks.get(id);return p?{x:p.x*S3,z:p.z*S3,flip:p.yaw!==0,label:p.label,row:p.row}:{x:0,z:0,flip:false,label:'',row:''};};
+  {// cold aisle in front of every rack (front = +z unless the row faces north): blue-tinted perforated tiles, two deep
+   const tileGeo=new T.BoxGeometry(.58,.006,.58),tileMat=new T.MeshStandardMaterial({color:0x9cc9ee,roughness:.8,metalness:.1}),spots=new Map<string,[number,number]>();
+   for(const r of board.racks){const P=placeOf(r.id),sg=P.flip?-1:1;for(const dz of [.89,1.49])for(const dx of [-.3,.3]){const x=P.x+dx,z=P.z+sg*dz;spots.set(`${Math.round(x*10)}|${Math.round(z*10)}`,[x,z]);}}
+   if(spots.size){const im=new T.InstancedMesh(tileGeo,tileMat,spots.size),mm=new T.Matrix4();[...spots.values()].forEach(([x,z],k)=>im.setMatrixAt(k,mm.makeTranslation(x,.0065,z)));im.name='cold aisle perforated tiles';im.raycast=()=>{};scene.add(im);}}
   const rowIndex=new Map<string,number>();
   for(const r of board.racks){
    const row=rackRow(r),ri=rowIndex.get(row)??0;rowIndex.set(row,ri+1);
-   const inRow=rows.find(x=>x.row===row)!.racks.length,i=ri+(board.racks.length-1)/2-(inRow-1)/2,startIdx=scene.children.length;
+   const startIdx=scene.children.length;void ri;
    // ORv3: 21-inch bay (×537/450 wider rails) and 48 mm OpenU pitch; EIA racks keep the 19-inch/44.45 mm grid.
    const orv3=rackStandard(r)==='orv3',hU=orv3?ORV3_UNIT_3D:h,wS=orv3?1.11:1;
-   const x=(i-(board.racks.length-1)/2)*1.74,top=base+r.units*hU,frame=orv3?0x1f2a33:0x15181b,rz=rowZ.get(row)!,flip=rowFlip.get(row)!;
+   const PL=placeOf(r.id),x=PL.x,top=base+r.units*hU,frame=orv3?0x1f2a33:0x15181b,rz=PL.z,flip=PL.flip;
    // Black 4-post cabinet: corner posts, top/bottom frames, plinth, roof, and front/rear U rails.
    for(const dx of [-.6*wS,.6*wS])for(const z of [-.64,.64])box(.05,top+.03,.05,x+dx,(top+.03)/2,z,frame,.35,.5,'cabinet post');
    box(1.25*wS,base-.01,1.33,x,(base-.01)/2,0,0x1b1e21,.25,.65,'cabinet plinth');scene.add(blobShadow(1.9*wS,1.8,x,0));
@@ -529,7 +530,7 @@ export function RackScene({
     if(pts.length){const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pts,3));const cords=new T.LineSegments(g,CORD_MAT);cords.name='power cords';cords.raycast=()=>{};scene.add(cords);}
    }
    // Row/rack label above the cabinet front.
-   const lbl=labelSprite(rackLabel(board,r.id));if(lbl){lbl.position.set(x,top+.12,.5);lbl.userData.rackHeader=true;scene.add(lbl);}
+   const lbl=labelSprite(PL.label||rackLabel(board,r.id));if(lbl){lbl.position.set(x,top+.12,.5);lbl.userData.rackHeader=true;scene.add(lbl);}
 
    const localMgrs:{m:CableManager;dev?:string}[]=[-1,1].map(sd=>({m:{kind:'vertical' as const,rack:r.id,x:x+sd*(.6*wS+.05),y:base+r.units*hU/2,w:.05,h:r.units*hU,id:`${r.id}-v${sd}`}}));
    for(const d of board.devices.filter(v=>v.rack===r.id)){
@@ -580,7 +581,7 @@ export function RackScene({
 
   const offRoots=offRack.filter(d=>!d.stackOn||at(board,d.stackOn)?.rack);
   if(offRoots.length){
-   const bx=-((board.racks.length+1)/2)*1.74-.35;
+   const bx=(board.racks.length?Math.min(...board.racks.map(r=>placeOf(r.id).x)):0)-1.6;
    const spanZ=Math.max(1.5,offRoots.length*1.25);
    box(1.38,.04,spanZ,bx,.68,0,0xcfd5d9,.05,.8,'staging bench top');
    for(const dz of [-spanZ/2+.12,spanZ/2-.12])for(const dx of [-.58,.58])box(.05,.68,.05,bx+dx,.34,dz,0x3a4045,.4,.45,'staging bench leg');
@@ -623,16 +624,18 @@ export function RackScene({
   // Overhead ladder tray spanning the row, above the cabinet roofs.
   const trayY=rackTop+.22;
   if(board.racks.length){
-   const span=(board.racks.length-1)*1.74+1.6,rungGeo=new T.BoxGeometry(.02,.012,.4),rungMat=new T.MeshStandardMaterial({color:0x8c969c,metalness:.6,roughness:.35});
+   const rungGeo=new T.BoxGeometry(.02,.012,.4),rungMat=new T.MeshStandardMaterial({color:0x8c969c,metalness:.6,roughness:.35});
    const tray=(len:number,cx:number,cz:number,alongZ:boolean,name:string)=>{
     for(const o of [-.2,.2])box(alongZ?.02:len,.03,alongZ?len:.02,cx+(alongZ?o:0),trayY-.02,cz+(alongZ?0:o),0x8c969c,.6,.35,`${name} rail`);
     const rungs=Math.max(2,Math.round(len/.18)),ladder=new T.InstancedMesh(rungGeo,rungMat,rungs),mm=new T.Matrix4();
     for(let k=0;k<rungs;k++){const t=-len/2+(k+.5)*len/rungs;mm.makeRotationY(alongZ?Math.PI/2:0).setPosition(alongZ?cx:cx+t,trayY-.035,alongZ?cz+t:cz);ladder.setMatrixAt(k,mm);}
     ladder.name=`${name} rungs`;ladder.raycast=()=>{};scene.add(ladder);
    };
-   for(const rw of rows)tray(span,0,rowZ.get(rw.row)!,false,`overhead ladder tray · row ${rw.row}`);
-   if(rows.length>1){const zs=[...rowZ.values()];tray(Math.max(...zs)-Math.min(...zs)+.4,0,(Math.max(...zs)+Math.min(...zs))/2,true,'overhead spine tray');}
-   for(const rw of rows)for(const k of rw.racks.keys()){const x=(k-(rw.racks.length-1)/2)*1.74;for(const z of [-.2,.2])box(.015,trayY-rackTop-.05,.015,x,rackTop+(trayY-rackTop)/2,rowZ.get(rw.row)!+z,0x6d777d,.5,.4,'tray hanger');}
+   // one ladder tray per row over its racks (as placed), a spine tray across the rows at x≈0 (where inter-row cables cross)
+   const byRow=new Map<string,{x0:number;x1:number;z:number}>();for(const r of board.racks){const P=placeOf(r.id),k=`${P.row}|${P.z.toFixed(2)}`,o=byRow.get(k);byRow.set(k,o?{x0:Math.min(o.x0,P.x),x1:Math.max(o.x1,P.x),z:P.z}:{x0:P.x,x1:P.x,z:P.z});}
+   for(const [k,o] of byRow){const x0=Math.min(o.x0,0),x1=Math.max(o.x1,0);tray(x1-x0+1.6,(x0+x1)/2,o.z,false,`overhead ladder tray · row ${k.split('|')[0]}`);}
+   const zs=[...byRow.values()].map(o=>o.z);if(zs.length>1)tray(Math.max(...zs)-Math.min(...zs)+.4,0,(Math.max(...zs)+Math.min(...zs))/2,true,'overhead spine tray');
+   for(const r of board.racks){const P=placeOf(r.id);for(const z of [-.2,.2])box(.015,trayY-rackTop-.05,.015,P.x,rackTop+(trayY-rackTop)/2,P.z+z,0x6d777d,.5,.4,'tray hanger');}
   }
   const guide=createGuide({scene,cam,controls,appliances,centers,reduced:()=>reduced.matches,racked:id=>rackSlots.has(id),viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;
   {const bb=new T.Box3();for(const m of pickables)bb.expandByObject(m);if(!bb.isEmpty())controls.setBounds(bb.expandByScalar(1));}
