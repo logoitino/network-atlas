@@ -634,7 +634,9 @@ function runIos0(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):
   else outL=[`Number of lines which match regexp = ${lines.filter(l=>re.test(l)).length}`];
   return {...base,output:outL.join('\n'),session:{...base.session,history:hist}};
  }
- const G=grammarFor[s.mode];
+ /* privilege-1 shows (everything except running/startup-config, archive, tech-support, debugging, crypto keys, aaa …) behave
+    the same in user EXEC as in privileged EXEC: run them from the privileged grammar so the output is identical */
+ const G=s.mode==='user'&&!trimmed.endsWith('?')&&userShowAsExec(trimmed)?execG:grammarFor[s.mode];
  if(trimmed.endsWith('?')){
   const h=G.help(line,helpHide(d,s));
   if('lines' in h)return done({output:h.lines.join('\n')});
@@ -1682,3 +1684,5 @@ function bootSyslog(b:Board,d:Device):string[]{if(flavorOf(d)!=='ios')return [];
 /** NX-OS running-config header: the running image's version and BIOS (src/cli/firmware.ts) */
 function nxVer(d:Device):string{return runningImage(d)?.version??'10.3(4a)';}
 function nxBios(d:Device):string{return String(runningImage(d)?.rom??'05.47').replace(/^v/,'');}
+const PRIV15_SHOW=/^show (running-config|startup-config|archive|tech-support|debugging|crypto (key|pki)|aaa|configuration|history all|parser|privilege|install|platform software|file|flash|bootflash|dir|boot|vtp password|snmp (community|user)|ip ssh client)/;
+function userShowAsExec(line:string):boolean{if(!/^sh(o(w)?)?\s/i.test(line))return false;let full='';try{full=execG.expand(line);}catch{return false;}if(!full||PRIV15_SHOW.test(full))return false;return execG.parse(line).kind==='ok';}
