@@ -3,6 +3,7 @@
     the facility panel (dc/DcFacility) and the power data hooks (power.ts facilityData). */
 /** Gear with no data-network config surface: passive patch, rack power, facility units (PDUs, power/BBU shelves). */
 const noNetCfg=(d:{kind:string;modelKey?:string})=>d.kind==='patch'||d.kind==='power'||hasFacilityPanel(d as Pick<Device,'modelKey'|'kind'>);
+import {actionPhrase,portAdminPhrase,familyOf,commandsFor} from './cli/intents';
 import {syncPowerFeeds,serviceCables,servicePort,serviceTypesFor,serviceTargets,plugService} from './service';
 import {CABLE_STYLE} from './cabling';
 import {ChassisViewer} from './ChassisViewer';
@@ -776,8 +777,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  useEffect(()=>{const f=(e:Event)=>portActionRef.current((e as CustomEvent<PortAction>).detail);window.addEventListener('atlas:port-action',f);return()=>window.removeEventListener('atlas:port-action',f);},[]);
  /** v40 port card quick actions (shut / no shut / set access VLAN / locate LED / CLI on the interface; cable test runs in the card). */
  function portAction(a:PortAction){const dv=at(board,a.device);if(!dv)return;const nm=`${dv.name} ${portDisplayName(dv,a.port)}`;
-  if(a.kind==='shut'||a.kind==='noshut'){const dis=a.kind==='shut';update({...board,devices:board.devices.map(x=>x.id!==dv.id?x:{...x,disabled:dis?[...new Set([...x.disabled,a.port])]:x.disabled.filter(q=>q!==a.port)})},`${nm} ${dis?'shut down':'enabled (no shutdown)'}`);}
-  else if(a.kind==='vlan'&&a.vlan){update({...board,devices:board.devices.map(x=>x.id!==dv.id?x:{...x,portProfiles:{...(x.portProfiles??{}),[a.port]:{mode:'access',vlan:a.vlan!}}})},`${nm}: switchport access vlan ${a.vlan}`);}
+  if(a.kind==='shut'||a.kind==='noshut'){const dis=a.kind==='shut';update({...board,devices:board.devices.map(x=>x.id!==dv.id?x:{...x,disabled:dis?[...new Set([...x.disabled,a.port])]:x.disabled.filter(q=>q!==a.port)})},`${nm} ${portAdminPhrase(dv,a.port,!dis)}`);}
+  else if(a.kind==='vlan'&&a.vlan){update({...board,devices:board.devices.map(x=>x.id!==dv.id?x:{...x,portProfiles:{...(x.portProfiles??{}),[a.port]:{mode:'access',vlan:a.vlan!}}})},`${nm}: access VLAN ${a.vlan}${(p=>p?` (${p})`:'')(actionPhrase(dv,'access-port',{port:a.port,vlan:a.vlan}))}`);}
   else if(a.kind==='locate'){const hw=((dv as {hw?:Record<string,unknown>}).hw??{}) as Record<string,unknown>,on=hw.locatePort!==a.port;update({...board,devices:board.devices.map(x=>x.id!==dv.id?x:{...x,hw:{...hw,locatePort:on?a.port:undefined}} as Device)},on?`${nm}: locator LED blinking (blue) — find it on the faceplate`:`${nm}: locator LED off`);}
   else if(a.kind==='cli'){openCLI(dv.id);setConfigPort(a.port);}
  }
@@ -1162,7 +1163,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     if(side){x.rack=r.id;x.unit=1;x.zeroU={side};x.name=`PDU ${side==="left"?"A":"B"}${board.devices.filter(v=>v.zeroU?.side===side).length+1}`;}}
    else if(deviceUnits(x)){for(let u=r.units-deviceUnits(x)+1;u>=1;u--){if(!mountIssue(board,x,r.id,u)&&!depthFit(x,r).refuse){x.rack=r.id;x.unit=u;break;}}}}
   if(view==='dc'&&pos){const slot=rackSlotAt(x,pos.x,pos.y,board);if(typeof slot==='string')note(slot);else if(slot){x.rack=slot.rack;x.unit=slot.unit;if(slot.shelf){x.shelfU=shelfUnitsFor(x);}if(slot.side){x.zeroU={side:slot.side};x.name=`PDU ${slot.side==='left'?'A':'B'}${board.devices.filter(v=>v.zeroU?.side===slot.side).length+1}`;}}}
-  update({...board,devices:[...board.devices,x]},`${k==='router'&&!isUnifi(x)?'Router interfaces start shut down, as on real IOS-XE — use no shutdown (Config tab or CLI). ':''}Added ${x.name}${x.rack?` in ${board.racks.find(r=>r.id===x.rack)?.name} ${x.zeroU?`0U in the ${x.zeroU.side==='left'?'left rear channel (feed A)':'right rear channel (feed B)'}`:x.shelfU?`at U${x.unit}, standing on the shelf below (keep its vents clear)`:`at U${x.unit}`}`:''}. ${board.devices.length?'Drag from one of its port dots to another device to cable it.':'Add a second device, then drag between port dots to cable them.'}`);
+  update({...board,devices:[...board.devices,x]},`${familyOf(x)==='ios-rt'?'Router interfaces start shut down, as on real IOS-XE — use no shutdown (Config tab or CLI). ':''}Added ${x.name}${x.rack?` in ${board.racks.find(r=>r.id===x.rack)?.name} ${x.zeroU?`0U in the ${x.zeroU.side==='left'?'left rear channel (feed A)':'right rear channel (feed B)'}`:x.shelfU?`at U${x.unit}, standing on the shelf below (keep its vents clear)`:`at U${x.unit}`}`:''}. ${board.devices.length?'Drag from one of its port dots to another device to cable it.':'Add a second device, then drag between port dots to cable them.'}`);
   setPick(x.id);setConfigPort('');setChassisOpen(false);setPlacement('');setUnit('1');setFocus(null);
   // v33 (B9): the new device is selected, brought into view if it landed off-screen, and pulses once
   if(!pos&&view==='network'){setSettle(x.id);const w=BASE_W/cam2d.zoom,h=BASE_H/cam2d.zoom,ps=panelSpec(x);
@@ -1307,7 +1308,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    case 'profile':if(dv)patch(dv.id,{portProfiles:{...dv.portProfiles,[a.port]:a.profile}},`${dv.name} ${realPortName(dv,a.port)}: ${a.profile.mode==='access'?`access VLAN ${a.profile.vlan}`:`trunk allows ${a.profile.allowed.join(', ')}`}.`);break;
    case 'power':if(dv)patch(dv.id,{power:true},`${dv.name} powered on.`);break;
    case 'psu':if(dv)patch(dv.id,{psus:[true,true]},`${dv.name}: both PSUs seated.`);break;
-   case 'enable':if(dv)patch(dv.id,{disabled:dv.disabled.filter(x=>x!==a.port)},`${dv.name} ${realPortName(dv,a.port)} enabled (no shutdown).`);break;
+   case 'enable':if(dv)patch(dv.id,{disabled:dv.disabled.filter(x=>x!==a.port)},`${dv.name} ${realPortName(dv,a.port)} ${portAdminPhrase(dv,a.port,true)}.`);break;
    case 'optic':if(dv)patch(dv.id,{optics:{...dv.optics,[a.port]:a.optic}},`${dv.name} ${realPortName(dv,a.port)}: seated ${a.optic}.`);break;
    case 'focus':if(dv){if(a.port)inspectPort({device:dv.id,port:a.port});else{select(dv.id);setFocus({kind:'device',id:dv.id});setLiveOpen(false);}}break;
    case 'cable':setPendingCable({type:a.type,from:null});setCablePt(null);if(a.from){const acc=acceptsCable(board,a.from,a.type);if(acc.ok){setPendingCable({type:a.type,from:a.from});note(`${CABLE_TYPES[a.type].label} plugged into ${endpointLabel(board,a.from)}. Click the far-end port.`);}else note(acc.reason);}else note(`Holding ${CABLE_TYPES[a.type].label}. Click a highlighted port.`);break;
@@ -1949,7 +1950,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   if(ctx.kind==='port'&&dv&&ctx.port){const e={device:dv.id,port:ctx.port},c=cableAt(board,e),name=realPortName(dv,ctx.port),down=dv.disabled.includes(ctx.port);ctxTitle=`${dv.name} · ${name}`;
    // v33 (B8): ports fill most of a chassis face — keep the device's own menu one step away
    ctxItems=[{label:`Device: ${dv.name}`,children:devMenu(dv)},'-',{label:'Configure port…',run:()=>inspectPort(e)},{label:'Explain this port & connection',run:()=>setExplain({kind:'port',e})},'-',
-    {label:down?'No shutdown (enable)':'Shutdown',run:()=>patch(dv.id,{disabled:down?dv.disabled.filter(x=>x!==ctx.port):[...dv.disabled,ctx.port!]},`${dv.name} ${name}: ${down?'no shutdown':'shutdown'}.`)},
+    {label:down?`Enable (${actionPhrase(dv,'no-shutdown',{port:ctx.port})||'admin up'})`:`Disable (${actionPhrase(dv,'shutdown',{port:ctx.port})||'admin down'})`,run:()=>patch(dv.id,{disabled:down?dv.disabled.filter(x=>x!==ctx.port):[...dv.disabled,ctx.port!]},`${dv.name} ${name}: ${portAdminPhrase(dv,ctx.port!,down)}.`)},
     ...(c?[{label:'Test with',children:instrumentItems(cableMediaOf(c),c.id,e)} as MenuItem,{label:'Unplug cable',run:()=>unplug(c.id)} as MenuItem,{label:'Explain the cable',run:()=>setExplain({kind:'cable',id:c.id})} as MenuItem]:[{label:'Connect from here (automatic)',run:()=>{setPendingCable(null);setAutoCable(e);note(`Automatic: from ${endpointLabel(board,e)}. Click the far-end port.`);}} as MenuItem,{label:'Plug a cable',children:cablesForPort(board,e).map(ty=>({label:CABLE_TYPES[ty].label,run:()=>{setAutoCable(undefined);const acc=acceptsCable(board,e,ty);if(!acc.ok){note(acc.reason);return;}setPendingCable({type:ty,from:e});note(`${CABLE_TYPES[ty].label} plugged into ${name}. Click the far-end port.`);}}))} as MenuItem]),
     ...(()=>{const opts=opticsForPort(dv,ctx.port!).filter(o=>o!=='empty'),cur=portOptic(dv,ctx.port!);if(!opts.length||!isCagePort(dv,ctx.port!))return [];return ['-' as MenuItem,...(cur&&cur!=='empty'?[{label:`Remove ${cur} optic (hands-on)…`,run:()=>opticSwap(dv,ctx.port!,'empty')} as MenuItem]:[{label:'Insert optic (hands-on)',children:opts.map(o=>({label:o,run:()=>opticSwap(dv,ctx.port!,o)}))} as MenuItem])];})(),
     ...(dv.kind!=='patch'&&!isHostDev(dv)?['-' as MenuItem,{label:`show interfaces ${name}`,run:()=>runCommands({device:dv.id,lines:[`show interfaces ${name}`]})} as MenuItem]:[])];}
@@ -1982,8 +1983,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   [logicV]);
  const stockLab=useRef(false);
  const layoutDirty=board.devices.length>0&&exportedBoard.current!==board&&hist.current.past.length>0;
- function writeMemAll(){let b=board;const done:string[]=[];for(const u of unsavedDevs){const d=at(b,u.id);if(!d)continue;try{const r=runLiveCli(b,u.id,consoleStartCli(d),'write memory',rt);b=r.board??b;done.push(d.name);}catch{/* skip */}}
-  update(b,`write memory on ${done.length} device${done.length===1?'':'s'}: ${done.join(', ')} — startup configs now match running.`);setUnsavedOpen(false);}
+ function writeMemAll(){let b=board;const done:string[]=[];for(const u of unsavedDevs){const d=at(b,u.id);if(!d)continue;try{/* each device saves in its own syntax (write memory, commit, nv config save, execute backup …) */const sv=commandsFor(d,'save');if(sv.kind!=='cli')continue;let ses=consoleStartCli(d);for(const l of sv.lines){const r=runLiveCli(b,u.id,ses,l,rt);b=r.board??b;ses=r.session??ses;}done.push(`${d.name} (${actionPhrase(d,'save')||'save'})`);}catch{/* skip */}}
+  update(b,`Saved ${done.length} device${done.length===1?'':'s'}: ${done.join(', ')} — startup configs now match running.`);setUnsavedOpen(false);}
  const guideSessions=useRef(new Map<string,CliSession>()),rtRef=useRef(rt);rtRef.current=rt;
  // v38 QA P0-1: how-to / DC guides type their steps like build guides (console or host shell), so Do it for me / Do the rest work for every step
  const howSessions=useRef(new Map<string,CliSession>());

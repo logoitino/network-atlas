@@ -608,3 +608,12 @@ export function fromIosLines(d:Device,ios:string[]):{lines:string[];untranslated
    if(/^switchport port-security/.test(l)){if(!items.some(x=>x.intent==='port-security'&&x.params.port===ifn))items.push({intent:'port-security',params:{port:ifn}});continue;}}
   untranslated.push(l);}
  const c=combineIntents(d,items);return {lines:c.kind==='cli'?c.lines:c.steps,untranslated:[...untranslated,...c.unsupported]};}
+
+/** A short, vendor-worded phrase for prose and status toasts: the key command(s) of the intent on THIS device
+    ("no shutdown", "delete interfaces ge-0/0/1 disable", "set status up", or the GUI step). */
+export function actionPhrase(d:Device,intent:Intent|string,p:IntentParams={}):string{const r=commandsFor(d,intent,p);
+ if(r.kind==='gui')return r.steps.at(-1)??'';if(r.kind==='unsupported')return '';
+ const ctx=/^(interface |exit$|end$|next$|config |edit |configure( terminal)?$|enable$|commit( and-quit)?$|nv config apply$|vlan \d+$)/;
+ const key=r.body.map(l=>l.trim()).filter(l=>l&&!ctx.test(l));return key.slice(0,2).join('; ');}
+/** "enabled (no shutdown)" / "disabled (set interfaces ge-0/0/1 disable)" — the status-toast wording for a port's admin change on this device. */
+export function portAdminPhrase(d:Device,port:string,up:boolean):string{const ph=actionPhrase(d,up?'no-shutdown':'shutdown',{port});return `${up?'enabled':'disabled'}${ph?` (${ph})`:''}`;}

@@ -1,3 +1,4 @@
+import {portAdminPhrase} from './cli/intents';
 import {memo} from 'react';
 import {portDisplayName} from './portNames';
 import {hasFacilityPanel} from './dc/devicePower';
@@ -131,7 +132,7 @@ export function PortCard({board,device,port,onPatch,onBoard,onBack,onClose,note,
   {portMedium(d,p)==='fiber'&&d.kind!=='patch'&&<label>Optic<select aria-label="Card port optic" value={optic} onChange={e=>{const o=e.target.value as OpticKind;onPatch({optics:{...d.optics,[p]:o}},`${d.name} ${realPortName(d,p)}: ${transceivers[o].short}.`);}}>{opticChoices.map(([k,o])=><option key={k} value={k}>{o.short}</option>)}</select></label>}
   {c&&swaps.length>1&&<label>Installed cable<select aria-label="Installed cable" value={c.type??''} onChange={e=>{const t=e.target.value as CableType;onBoard({...board,cables:board.cables.map(x=>x.id===c.id?{...x,type:t,media:CABLE_TYPES[t].media}:x)},`Swapped to ${CABLE_TYPES[t].label}.`);}}>{!c.type&&<option value="">Legacy link</option>}{swaps.map(t=><option key={t} value={t}>{CABLE_TYPES[t].label}</option>)}</select></label>}
   <div className="map-card-row">
-   {d.kind!=='patch'&&<button onClick={()=>onPatch({disabled:d.disabled.includes(p)?d.disabled.filter(x=>x!==p):[...d.disabled,p]},`${d.name} ${realPortName(d,p)}: ${d.disabled.includes(p)?'enabled (no shutdown)':'disabled (shutdown)'}.`)}>{d.disabled.includes(p)?'Enable port':'Disable port'}</button>}
+   {d.kind!=='patch'&&<button onClick={()=>onPatch({disabled:d.disabled.includes(p)?d.disabled.filter(x=>x!==p):[...d.disabled,p]},`${d.name} ${realPortName(d,p)}: ${portAdminPhrase(d,p,d.disabled.includes(p))}.`)}>{d.disabled.includes(p)?'Enable port':'Disable port'}</button>}
    {c&&<button className="danger-btn" onClick={()=>onBoard({...board,cables:board.cables.filter(x=>x.id!==c.id)},`Unplugged ${cableLabel(c)} from ${d.name} ${realPortName(d,p)}.`)}>Unplug cable</button>}
   </div>
  </>;

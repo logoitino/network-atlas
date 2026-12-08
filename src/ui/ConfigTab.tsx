@@ -142,7 +142,7 @@ function VlanForm({net,apply,note,onAddSvi}:{net:NetConfig;apply:(n:NetConfig,c:
 function IfaceForm({d,port,apply,onPatch,note,logCmds}:{d:Device;port:string;apply:(n:NetConfig,c:string[])=>void;onPatch:(delta:Partial<Device>,msg:string)=>void;note:(m:string)=>void;logCmds:(c:string[])=>void}){
  const net=d.net??{},ic:IfaceCfg=net.ifaces?.[port]??{},name=hostPortName({devices:[d],cables:[],racks:[]} as unknown as Board,d,port),sw=d.kind==='switch',routed=!sw||Boolean(ic.routed),prof=sw?portProfile(d,port):undefined;
  const setIf=(nic:IfaceCfg,cmds:string[])=>apply({...net,ifaces:{...net.ifaces,[port]:nic}},[`interface ${name}`,...cmds.map(c=>' '+c)]);
- const setProf=(p:PortProfile,cmds:string[])=>{onPatch({portProfiles:{...d.portProfiles,[port]:p}},`${name}: ${cmds.join('; ')}`);logCmds([`interface ${name}`,...cmds.map(c=>' '+c)]);};
+ const setProf=(p:PortProfile,cmds:string[])=>{onPatch({portProfiles:{...d.portProfiles,[port]:p}},`${name}: ${fromIosLines(d,[`interface ${name}`,...cmds.map(c=>' '+c)]).lines.map(l=>l.trim()).filter(l=>l&&!/^(interface |exit$|end$|next$|config |edit |configure( terminal)?$|enable$|commit( and-quit)?$|nv config apply$)/.test(l)).join('; ')||cmds.join('; ')}`);logCmds([`interface ${name}`,...cmds.map(c=>' '+c)]);};
  const down=d.disabled.includes(port);
  return <div className="cfg-form"><h4>{name}</h4>
   <label className="cfg-check"><input type="checkbox" checked={!down} onChange={()=>{onPatch({disabled:down?d.disabled.filter(x=>x!==port):[...d.disabled,port]},`${name}: ${down?'no shutdown':'shutdown'}`);logCmds([`interface ${name}`,down?' no shutdown':' shutdown']);}}/> Port status: {down?'Off (shutdown)':'On'}</label>
