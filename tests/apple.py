@@ -82,6 +82,27 @@ def main():
         if vp.count():  # a vendor variant restarts the mission on that vendor's gear
             other = vp.get_by_role('button').nth(1); other.click(); pg.wait_for_timeout(2000); expect(other).to_have_attribute('aria-pressed', 'true'); expect(mh).to_be_visible()
         pg.screenshot(path=str(ART / 'atlas-v46-apple-mission.png'))
+        # v46 QA P1-3: Mission Guide buttons readable (no white on white), one filled primary per action row
+        bad = pg.evaluate("""(()=>{const lum=c=>{const m=c.match(/[\\d.]+/g).map(Number);return [m[0],m[1],m[2]].map(v=>{v/=255;return v<=.03928?v/12.92:((v+.055)/1.055)**2.4}).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0)};
+          return [...document.querySelectorAll('.mission-host .msn button')].filter(b=>b.getBoundingClientRect().width&&(b.textContent||'').trim()).map(b=>{const c=getComputedStyle(b);let bg=c.backgroundColor;if(/rgba\\(.*, 0\\)/.test(bg)||bg==='transparent')bg='rgb(255, 255, 255)';const a=lum(c.color),z=lum(bg);return [(b.textContent||'').trim().slice(0,20),(Math.max(a,z)+.05)/(Math.min(a,z)+.05)]}).filter(x=>x[1]<4.5)})()""")
+        assert not bad, ('mission buttons under 4.5:1', bad)
+        # v46 QA P1-5: every tour stop moves the camera — 2D map, 3D bench and the World city each answer the shared tour
+        tw = mh.get_by_role('button', name=re.compile('Walk me through'))
+        if tw.count():
+            pg.evaluate("(()=>{const t=window.__atlasTour,o={...t};window.__tlog=[];for(const k of ['focusDevice','focusPath','focusBuilding'])t[k]=(...a)=>{const r=o[k](...a);r.then(x=>window.__tlog.push(x));return r;};})()")
+            tw.click(); pg.wait_for_timeout(400)
+            for _ in range(3):
+                mh.locator('.msn-tour').get_by_role('button', name='Show me').click(); pg.wait_for_timeout(1400)
+                nx = mh.locator('.msn-tour').get_by_role('button', name='Next', exact=True)
+                if nx.is_enabled(): nx.click(); pg.wait_for_timeout(300)
+            pg.wait_for_timeout(800); log = pg.evaluate('window.__tlog')
+            assert len(log) == 3 and all(x['ok'] and x['host'] == '2d-map' for x in log), ('every tour stop reaches the 2D map', log)
+            L.view('3d'); pg.wait_for_timeout(2500); assert '3d-bench' in pg.evaluate('window.__atlasTour.hosts()')
+            did = L.board()['devices'][0]['id']; r = pg.evaluate(f"window.__atlasTour.focusDevice('{did}')"); assert r['ok'] and r['host'] == '3d-bench', r
+            L.view('2d'); pg.wait_for_timeout(600)
+        # P2-14 palette ranking: an exact action beats fuzzy noise
+        opts = palette(pg, 'calm'); assert 'calm mode' in opts.first.inner_text().lower(), opts.first.inner_text(); pg.keyboard.press('Escape')
+        opts = palette(pg, 'ospf'); assert 'ospf' in opts.first.inner_text().lower() and not any('AI job' in t for t in opts.all_inner_texts()[:3]), opts.all_inner_texts()[:3]; pg.keyboard.press('Escape')
         # 7. palette from the Studio
         pg.get_by_role('navigation', name='Lab workspaces').get_by_role('button', name='Project Studio').click(); pg.wait_for_timeout(600)
         pg.keyboard.press('Control+k'); pg.wait_for_timeout(1200); expect(pg.locator('.cmd-palette')).to_be_visible(); pg.keyboard.press('Escape')

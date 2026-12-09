@@ -12,7 +12,7 @@ import {linkDetail} from '../hardware.ts';
 import type {GuideTarget} from '../learn/howto.ts';
 import {protocolFaults,protocolAreas,areaLabel,type ProtoArea} from './diagnose45.ts';
 import {nacBoard} from './doctor.ts';
-import {fhrpProtoOf,fhrpVipMismatches,fhrpSplits,buildCtx,deliver,hostAddressOf,isHostDev,isRouterDev,isL2Port,ospfArea,isPassive,wifiAssociations,ifName,shortIf,BCAST,Rec,voiceOf,type Ctx,type L3If} from './topology.ts';
+import {lookupRoute,fhrpProtoOf,fhrpVipMismatches,fhrpSplits,buildCtx,deliver,hostAddressOf,isHostDev,isRouterDev,isL2Port,ospfArea,isPassive,wifiAssociations,ifName,shortIf,BCAST,Rec,voiceOf,type Ctx,type L3If} from './topology.ts';
 import {portProfile} from '../switching.ts';
 import {createNetRuntime,isInternetNode} from './engine.ts';
 import {isIp,sameNet,netOf,maskLen,ip2n,n2ip} from './ip.ts';
@@ -241,6 +241,24 @@ function nextHopToward(c:Ctx,d:Device,ip:string):{nh:string;via:Device}|undefine
  while(q.length){const id=q.shift()!;const x=at(c.b,id)!;if(id!==d.id&&ownsNet(x)){let cur=id,step=prev.get(cur)!;while(step.from!==d.id){cur=step.from;step=prev.get(cur)!;}return {nh:step.ip,via:at(c.b,cur)!};}
   for(const n of nb(x))if(!seen.has(n.dev.id)){seen.add(n.dev.id);prev.set(n.dev.id,{from:id,ip:n.ip});q.push(n.dev.id);}}
  return undefined;}
+/** Is the missing route explained by links that are down? Try bringing every admin-shut routed port (and any down link
+    between routers) back: when the route to dst then exists, report each such port as the physical cause with a no-shutdown fix. */
+function downLinkCause(x:Ctx2,d:Device,dst:string,hop?:Fault['hop']):boolean{const {b,c}=x;
+ const shut:{dev:Device;port:string;peer?:Device}[]=[];
+ for(const l of c.links){if(l.up)continue;for(const [me,them] of [[l.a,l.b],[l.b,l.a]] as const){if(isHostDev(me.dev)||!me.dev.disabled.includes(me.port))continue;shut.push({dev:me.dev,port:me.port,peer:them.dev});}}
+ if(!shut.length)return false;
+ const restore=(bb:Board,list:typeof shut)=>{const y=clone(bb);for(const s0 of list){const t=y.devices.find(q=>q.id===s0.dev.id);if(t)t.disabled=t.disabled.filter(p=>p!==s0.port);}return y;};
+ const routed=(bb:Board)=>{try{const c2=buildCtx(bb);const dd=at(bb,d.id);if(!dd)return false;return !!lookupRoute(c2,dd,dst);}catch{return false;}};
+ if(!routed(restore(b,shut)))return false;
+ /* the smallest set that matters: ports whose restoration alone brings the route back; else all of them together */
+ const each=shut.filter(s0=>routed(restore(b,[s0])));const need=each.length?each:shut;
+ for(const s0 of need){const pnm=pn(s0.dev,s0.port);
+  add(x,{layer:'physical',severity:'error',title:`${s0.dev.name} ${pnm}${s0.peer?` (to ${s0.peer.name})`:''} is administratively down — ${d.name} loses its route to ${dst}`,
+   why:{beginner:`The link from ${s0.dev.name} toward ${s0.peer?.name??'its neighbour'} has been switched off (shutdown), so the route to ${dst} disappears. Turn the port back on — adding a static route would not help, the path itself is down.`,
+    expert:`${s0.dev.name} ${pnm} admin down; with it up, ${d.name} learns ${dst} again (${say(s0.dev,'no-shutdown',{port:s0.port},'no shutdown')}).`},
+   evidence:[`${d.name}: no route to ${dst}`,`${s0.dev.name} ${pnm}: administratively down`],targets:[tPort(s0.dev.id,s0.port),tDev(d.id)],hop:hop??{device:s0.dev.id,outPort:s0.port},
+   fix:{label:`Enable ${s0.dev.name} ${pnm}`,intents:[{device:s0.dev.id,intent:'no-shutdown',params:{port:s0.port}}],apply:edit(s0.dev.id,y=>{y.disabled=y.disabled.filter(q=>q!==s0.port);})}});}
+ return true;}
 function routeFaults(x:Ctx2,d:Device,dst:string,hop?:Fault['hop']):void{const {c}=x;
  for(const iss of ospfIssues(c,d))add(x,{layer:'network',severity:'error',title:`${d.name} has no route to ${dst}: ${iss.title}`,why:{beginner:`${d.name} would learn the way to ${dst} from its neighbor ${iss.peer.dev.name}, but they never become OSPF neighbors: ${iss.cause}.`,expert:iss.cause},evidence:[`${d.name}: no route to ${dst}`,`OSPF ${d.name} ${iss.me.name} ↔ ${iss.peer.dev.name} ${iss.peer.name}: not FULL`],targets:[tDev(d.id),tDev(iss.peer.dev.id)],hop:hop??{device:d.id},...(iss.fix?{fix:iss.fix}:{})});
  if(x.out.length)return;
@@ -249,6 +267,7 @@ function routeFaults(x:Ctx2,d:Device,dst:string,hop?:Fault['hop']):void{const {c
  if(ow&&d.net?.ospf&&ow.dev.net?.ospf&&ospfArea(ow.dev,ow)===undefined&&ow.dev.id!==d.id){const m=ow.mask!;const a0=ow.dev.net.ospf.networks?.[0]?.area??0;
   add(x,{layer:'network',severity:'error',title:`${ow.dev.name} does not advertise ${netOf(ow.ip!,m)}/${maskLen(m)} into OSPF`,why:{beginner:`${ow.dev.name} knows the network ${dst} is on, but never tells the other routers about it.`,expert:`${ow.dev.name} ${ow.name} not matched by any OSPF network statement.`},evidence:[`${d.name}: no route to ${dst}`,`${ow.dev.name}: network ${netOf(ow.ip!,m)} not in OSPF`],targets:[tDev(ow.dev.id)],hop:hop??{device:d.id},
    fix:{label:`Advertise ${netOf(ow.ip!,m)} ${wild(m)} area ${a0} on ${ow.dev.name}`,intents:[{device:ow.dev.id,intent:'ospf',params:{area:a0,networks:[{network:netOf(ow.ip!,m),wildcard:wild(m),area:a0}]}}],apply:edit(ow.dev.id,y=>{const os=y.net!.ospf!;os.networks=[...(os.networks??[]),{net:netOf(ow.ip!,m),wildcard:wild(m),area:a0}];})}});return;}
+ if(downLinkCause(x,d,dst,hop))return; /* a shut / failed link on the way: that is the cause, a static route would only paper over it */
  const nh=nextHopToward(c,d,dst);const om=ow?.mask??'255.255.255.0';const pfx=netOf(dst,om);
  add(x,{layer:'network',severity:'error',title:`${d.name} has no route to ${dst}`,why:{beginner:`${d.name} does not know where the network ${pfx}/${maskLen(om)} is${nh?` — it is reached through ${nh.via.name} (${nh.nh})`:''}. Add a route or run a routing protocol.`,expert:`${d.name}: no RIB entry for ${dst}${nh?`; next hop ${nh.nh} (${nh.via.name})`:''}.`},evidence:[`${d.name}: % Network not in table (${dst})`],targets:[tDev(d.id)],hop:hop??{device:d.id},
   ...(nh?{fix:{label:`Add a static route to ${pfx}/${maskLen(om)} via ${nh.nh} on ${d.name}`,intents:[{device:d.id,intent:'static-route',params:{prefix:pfx,mask:om,nextHop:nh.nh}}],apply:edit(d.id,y=>{const n=net(y);n.routes=[...(n.routes??[]),{prefix:pfx,mask:om,nextHop:nh.nh}];})}}:{})});}

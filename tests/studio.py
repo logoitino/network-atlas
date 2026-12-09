@@ -25,6 +25,11 @@ def main():
         expect(steps.locator('.st-step')).to_have_count(6)
         expect(st.get_by_role('heading', name='Plan', exact=True)).to_be_visible()
         # Plan: requirements drive the design
+        # v46 QA P1-6: three questions up front; everything else is chosen for you, with the reason, under More options
+        assert st.locator('.st-quick > fieldset, .st-quick > label').count() == 3, 'three inputs'
+        more = st.locator('details.st-more'); expect(more).not_to_have_attribute('open', ''); more.locator('summary').click()
+        assert st.locator('details.st-more .st-why-line').count() >= 5 and st.get_by_role('list', name='Chosen for you').count() == 0, 'one list: each field with its reason'
+        assert st.get_by_label('Redundancy', exact=True).count() == 1
         # v45 QA P1-10: each project type brings its own defaults (a home is a few people, not 40)
         st.get_by_text('Home', exact=True).click(); pg.wait_for_timeout(150); assert int(st.get_by_label('People', exact=True).input_value()) <= 6, st.get_by_label('People', exact=True).input_value()
         st.get_by_text('Campus', exact=True).click(); pg.wait_for_timeout(150); assert int(st.get_by_label('People', exact=True).input_value()) >= 100
@@ -105,6 +110,11 @@ def main():
         pg.locator('.context-menu').get_by_role('menuitem', name=re.compile('^Configure|^Desktop|^Power')).first.click(); pg.wait_for_timeout(600)
         expect(pg.locator('.dock-inspector .pro-tip-chip')).to_be_visible()
         pg.screenshot(path=str(ART / 'atlas-v46-protip-inspector.png'))
+        # v47: a saved-format board (localStorage JSON) handed to the Builder opens cleanly (hydrated by the workspace loader)
+        L.load('Campus core / access'); pg.wait_for_timeout(600); saved = pg.evaluate("localStorage.getItem('network-atlas-builder-v1')")
+        L.menu('File', 'New workspace'); pg.wait_for_timeout(300)
+        pg.evaluate("j=>window.dispatchEvent(new CustomEvent('atlas:studio-open',{detail:{lab:JSON.parse(j),name:'Saved'}}))", saved); pg.wait_for_timeout(900)
+        assert len(L.board()['devices']) >= 5 and not L.errors, (len(L.board()['devices']), L.errors)
         assert not L.errors, L.errors
         b.close()
     print('Project Studio: New project, 6-step stepper, requirements → design/materials, checks + Why, build progress, MOP commands, pack export, kept across workspaces, Open in Builder, Do it for me; Field Handbook search/filters; Handbook links open tools; Pro tips (tray, inspector, guide step): passed')

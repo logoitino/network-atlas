@@ -76,15 +76,52 @@ const EQ_BY:Record<string,Record<string,string>>={
  mac:{ios:'show mac address-table',nxos:'show mac address-table',eos:'show mac address-table',junos:'show ethernet-switching table',aruba:'show mac-address-table'}};
 const fl=(d:Device)=>{const f=String(flavorOf(d));return f==='cumulus'?'nvue':f;};
 
-export type Recovery={didYouMean?:string;equivalent?:{line:string[];from:string;note:string};hint?:string};
+/** Common Cisco IOS configuration lines → Junos set statements (`<interface>` where IOS relies on the interface sub-mode). */
+export function junosFromIos(d:Device,raw:string):string[]{const l=raw.trim();let m:RegExpMatchArray|null;const I='<interface>';const len=(mk:string)=>mk.split('.').reduce((a,o)=>a+((+o).toString(2).match(/1/g)?.length??0),0);
+ const vn=(v:string)=>{const n=(d.net as Any)?.vlans?.[v];return n??`v${v}`;};const jn=(x:string)=>{try{const p=(d.net&&x)?x:x;const r=cliName(d,p);return r||x;}catch{return x;}};
+ if((m=l.match(/^hostname (\S+)$/)))return [`set system host-name ${m[1]}`];
+ if((m=l.match(/^ip domain[- ]name (\S+)$/)))return [`set system domain-name ${m[1]}`];
+ if((m=l.match(/^ip name-server (.+)$/)))return m[1].split(/\s+/).map(x=>`set system name-server ${x}`);
+ if((m=l.match(/^ntp server (\S+)/)))return [`set system ntp server ${m[1]}`];
+ if((m=l.match(/^logging (?:host )?(\d+\.\d+\.\d+\.\d+)$/)))return [`set system syslog host ${m[1]} any notice`];
+ if((m=l.match(/^snmp-server community (\S+) (ro|rw)/i)))return [`set snmp community ${m[1]} authorization read-${m[2].toLowerCase()==='ro'?'only':'write'}`];
+ if((m=l.match(/^username (\S+)(?: privilege (\d+))? (?:secret|password)(?: \d)? \S+$/)))return [`set system login user ${m[1]} class ${Number(m[2]??1)>=15?'super-user':'read-only'} authentication plain-text-password`];
+ if(/^enable (secret|password) /.test(l))return ['set system root-authentication plain-text-password'];
+ if((m=l.match(/^ip route (\S+) (\S+) (\S+)(?: (\d+))?$/))&&/^\d/.test(m[2]))return [`set routing-options static route ${m[1]}/${len(m[2])} next-hop ${m[3]}${m[4]?` preference ${m[4]}`:''}`];
+ if((m=l.match(/^ip default-gateway (\S+)$/)))return [`set routing-options static route 0.0.0.0/0 next-hop ${m[1]}`];
+ if((m=l.match(/^vlan (\d+)$/)))return [`set vlans ${vn(m[1])} vlan-id ${m[1]}`];
+ if((m=l.match(/^interface (\S+)$/))){const p=jn(m[1]);return [`edit interfaces ${/^[a-z]+-\d/.test(p)?p:I}`];}
+ if((m=l.match(/^switchport mode (access|trunk)$/)))return [`set interfaces ${I} unit 0 family ethernet-switching interface-mode ${m[1]}`];
+ if((m=l.match(/^switchport access vlan (\d+)$/)))return [`set interfaces ${I} unit 0 family ethernet-switching vlan members ${vn(m[1])}`];
+ if((m=l.match(/^switchport trunk allowed vlan ([\d,\-]+)$/)))return [`set interfaces ${I} unit 0 family ethernet-switching vlan members [ ${m[1].split(',').map(v=>/-/.test(v)?v:vn(v)).join(' ')} ]`];
+ if((m=l.match(/^switchport trunk native vlan (\d+)$/)))return [`set interfaces ${I} native-vlan-id ${m[1]}`];
+ if((m=l.match(/^switchport voice vlan (\d+)$/)))return [`set switch-options voip interface ${I}.0 vlan ${vn(m[1])}`];
+ if((m=l.match(/^ip address (\S+) (\S+)$/))&&/^\d/.test(m[2]))return [`set interfaces ${I} unit 0 family inet address ${m[1]}/${len(m[2])}`];
+ if((m=l.match(/^description (.+)$/)))return [`set interfaces ${I} description "${m[1]}"`];
+ if(l==='shutdown')return [`set interfaces ${I} disable`];if(l==='no shutdown')return [`delete interfaces ${I} disable`];
+ if((m=l.match(/^router ospf \d+$/)))return ['edit protocols ospf'];
+ if((m=l.match(/^network (\S+) (\S+) area (\S+)$/)))return [`set protocols ospf area ${m[3]} interface ${I}`];
+ if((m=l.match(/^router-id (\S+)$/)))return [`set routing-options router-id ${m[1]}`];
+ if((m=l.match(/^router bgp (\d+)$/)))return [`set routing-options autonomous-system ${m[1]}`];
+ if((m=l.match(/^neighbor (\S+) remote-as (\d+)$/)))return [`set protocols bgp group EBGP neighbor ${m[1]} peer-as ${m[2]}`];
+ if((m=l.match(/^spanning-tree mode (rapid-pvst|pvst|mst)$/)))return [m[1]==='mst'?'set protocols mstp':m[1]==='pvst'?'set protocols vstp':'set protocols rstp'];
+ if((m=l.match(/^spanning-tree portfast$/)))return [`set protocols rstp interface ${I} edge`];
+ if((m=l.match(/^channel-group (\d+) mode (active|passive)$/)))return [`set interfaces ${I} ether-options 802.3ad ae${+m[1]-1}`,`set interfaces ae${+m[1]-1} aggregated-ether-options lacp ${m[2]}`];
+ if((m=l.match(/^ip helper-address (\S+)$/)))return ['set forwarding-options dhcp-relay server-group DHCP '+m[1],'set forwarding-options dhcp-relay group USERS active-server-group DHCP',`set forwarding-options dhcp-relay group USERS interface irb.<vlan>`];
+ return [];}
+export type Recovery={didYouMean?:string;equivalent?:{line:string[];from:string;note:string;/** exact translation: shown instead of a generic coach tip */strong?:boolean};hint?:string};
 /** After an error: the closest valid command for this vendor and mode, and this vendor's equivalent of another vendor's syntax. */
 export function recover(d:Device,s:CliSession,line:string,output:string,board?:Board):Recovery|undefined{
  const raw=line.trim();if(!raw||!isErrorOutput(output))return undefined;const out:Recovery={};const f=fl(d);
- // 1) a show / save command from another vendor
- for(const e of SHOW_EQ)if(e.re.test(raw)){const mine=EQ_BY[e.key][f];if(mine&&mine.toLowerCase()!==raw.toLowerCase()){out.equivalent={line:[mine],from:'another vendor',note:`${vendorLabel(d)} calls it \`${mine}\``};}break;}
+ // 1) a show / save command from another vendor (Junos configuration mode runs operational commands with `run`)
+ const jcfg=f==='junos'&&s.mode==='config';
+ const abbrevOf=(x:string,full:string)=>{const a=x.toLowerCase().split(/\s+/),b=full.toLowerCase().split(/\s+/);return a.length===b.length&&a.every((w,i)=>b[i].startsWith(w));};
+ for(const e of SHOW_EQ)if(e.re.test(raw)){const mine0=EQ_BY[e.key][f];if(mine0&&abbrevOf(raw,mine0))break; /* the vendor's own command (maybe abbreviated): the failure is something else (mode, privilege) */const mine=mine0&&jcfg&&/^show /.test(mine0)?`run ${mine0}`:mine0;if(mine&&mine.toLowerCase()!==raw.toLowerCase()){out.equivalent={line:[mine],from:'another vendor',note:jcfg&&/^run /.test(mine)?`In Junos configuration mode, run operational commands with \`run\`:`:`${vendorLabel(d)} calls it:`,...(jcfg?{strong:true}:{})};}break;}
+ // 1b) Cisco IOS configuration lines on Junos → the set statements
+ if(!out.equivalent&&f==='junos'){const j=junosFromIos(d,raw);if(j.length)out.equivalent={line:s.mode==='config'?j:['configure',...j,'commit'],from:'Cisco IOS',note:`That is Cisco IOS syntax — on Junos it is${s.mode==='config'?'':' (in configuration mode)'}:`,strong:true};}
  // 2) IOS configuration syntax on a non-IOS device → this vendor's lines
  const fam=familyOf(d);
- if(!out.equivalent&&fam!=='ios-sw'&&fam!=='ios-rt'){const ctx=s.port?[`interface ${cliName(d,s.port)}`]:s.mode==='svi'&&s.vlan!==undefined?[`interface Vlan${s.vlan}`]:[];
+ if(!out.equivalent&&fam!=='ios-sw'&&fam!=='ios-rt'&&!['exec','user'].includes(s.mode)&&!fam.startsWith('junos')){const ctx=s.port?[`interface ${cliName(d,s.port)}`]:s.mode==='svi'&&s.vlan!==undefined?[`interface Vlan${s.vlan}`]:[];
   let m:RegExpMatchArray|null;let lines:string[]=[];
   if((m=raw.match(/^standby (\d+) (ip (\S+)|priority (\d+)|preempt)$/))){const g=m[1],what=m[2].startsWith('ip')?{k:'ip',v:m[3]}:m[4]?{k:'priority',v:m[4]}:{k:'preempt',v:''};
    const f0=String(flavorOf(d));
@@ -93,7 +130,7 @@ export function recover(d:Device,s:CliSession,line:string,output:string,board?:B
     :f0==='aruba'?[`vrrp ${g} address-family ipv4`,what.k==='ip'?`  address ${what.v} primary`:what.k==='priority'?`  priority ${what.v}`:'  preempt','  no shutdown']
     :f0==='junos'?[`set interfaces irb unit <vlan> family inet address <this-ip/len> vrrp-group ${g} ${what.k==='ip'?`virtual-address ${what.v}`:what.k==='priority'?`priority ${what.v}`:'preempt'}`]:[];}
   else{try{const t=fromIosLines(d,[...ctx,...(ctx.length?[' '+raw]:[raw])]);if(!t.untranslated.length)lines=t.lines;}catch{/* not IOS either */}}
-  if(lines.length)out.equivalent={line:lines,from:'Cisco IOS',note:`That is Cisco IOS syntax — on ${vendorLabel(d)} it is:`};}
+  if(lines.length)out.equivalent={line:lines,from:'Cisco IOS',note:`That is Cisco IOS syntax — on ${vendorLabel(d)} it is:`,strong:true};}
  // 3) Junos `set …` typed on a non-Junos device
  if(!out.equivalent&&/^set (interfaces|vlans|routing-options|protocols|system)\b/.test(raw)&&!fam.startsWith('junos'))out.hint=`\`set …\` statements are Junos syntax — ${vendorLabel(d)} configures with ${fam.startsWith('ios')||fam==='nxos'||fam==='eos'||fam==='aoscx'?'`configure terminal` and IOS-style commands':'its own commands'} (type ? to list them).`;
  // 3b) EXEC commands typed in IOS configuration mode need `do`

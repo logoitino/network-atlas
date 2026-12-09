@@ -23,13 +23,19 @@ export function CommandPalette({items,onClose,initial}:{items:PaletteItem[];onCl
  const shown=useMemo(()=>{
   if(!q.trim()){const rec=recentIds().map(id=>items.find(i=>i.id===id)).filter((x):x is PaletteItem=>!!x).map(i=>({...i,group:'Recent'}));const ids=new Set(rec.map(r=>r.id));
    return [...rec,...items.filter(i=>!ids.has(i.id)&&!['Ports','Add equipment','Field Handbook','How-to guides','Configuration'].includes(i.group))].slice(0,40);}
-  const exact=items.map(i=>({i,s:score(q,`${i.label} ${i.hint??''} ${i.group}`,i.label)})).filter(x=>x.s>=0);
-  /* fuzzy: letters in order across the label ("chk" → Check). Short single-word queries rank by it too; an action whose label
-     matches fuzzily beats a model whose long hint merely contains the letters */
-  const short=!/\s/.test(q.trim())&&q.trim().length<=5;
-  const fz=(exact.length<8||short)?items.filter(i=>!exact.some(x=>x.i===i&&x.s>=20)).map(i=>({i,s:fuzzy(q,i.label)*(i.group==='Actions'||i.group==='Recent'||i.group==='Go to'||i.group==='Learn'?3:1)})).filter(x=>x.s>0):[];
-  const best=new Map<PaletteItem,number>();for(const x of [...exact,...fz])best.set(x.i,Math.max(best.get(x.i)??-1e9,x.s));
-  return [...best].sort((a,b)=>b[1]-a[1]).slice(0,40).map(x=>x[0]);
+  /* v46 QA P2-14 ranking: a label that starts with / is exactly the query beats one that merely contains it, which beats fuzzy
+     letters; a word match in the label beats one in the hint; recents and actions get a boost; bulk catalogues (models,
+     ports, Handbook cards) a small penalty, so "calm" → the calm-mode action, "ospf" → OSPF guides before an unrelated lab */
+  const qq=q.trim().toLowerCase(),words=qq.split(/\s+/).filter(Boolean),rec=recentIds();
+  const W:Record<string,number>={Recent:40,Actions:30,'Go to':25,Learn:15,Missions:15,'How-to guides':10,Labs:8,Devices:12,Configuration:0,'Field Handbook':-5,Ports:-10,Cables:-10,'Add equipment':-15};
+  const rank=(i:PaletteItem)=>{const l=i.label.toLowerCase(),h=`${i.hint??''} ${i.group}`.toLowerCase();let s=-1;
+   if(l===qq)s=1000;else if(l.startsWith(qq))s=600;else if(words.every(w=>new RegExp(`(^|[^a-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}`).test(l)))s=400;
+   else if(words.every(w=>l.includes(w)))s=250;else if(words.every(w=>l.includes(w)||h.includes(w)))s=60;else{const f=fuzzy(qq,i.label);if(f>0)s=40+f;}
+   if(s<0)return -1;const r=rec.indexOf(i.id);return s+(s>=250?(W[i.group]??0):Math.min(0,W[i.group]??0))+(r>=0?60-r*5:0)-Math.min(30,l.length/6);};
+  const ranked=items.map(i=>[i,rank(i)] as const).filter(x=>x[1]>=0);
+  /* when the query names things in their labels, hint-only and fuzzy matches are noise */
+  const strong=ranked.filter(x=>x[1]>=200).length;
+  return ranked.filter(x=>strong<3||x[1]>=200).sort((a,b)=>b[1]-a[1]).slice(0,40).map(x=>x[0]);
  },[q,items]);
  useEffect(()=>{input.current?.focus();},[]);
  useEffect(()=>{setSel(0);},[q]);

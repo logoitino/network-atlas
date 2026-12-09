@@ -1,6 +1,14 @@
-# Network Atlas v46 · Mission Guide for the hardest setups, the Apple way
+# Network Atlas v47 · Polished tours, labels and Studio
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v47 — polished tours, labels and Studio
+
+- **Design tour:** every stop is visible — 2D pulses the stop's devices (and lights the cables of a path), each stop highlights its own role (Physical, Switching, Routing, Services, Security), and World tours work on boards with no buildings ("Outside any building" group, plus "Turn them into sites").
+- **Planned names** ("Router → EDGE-A") on 2D labels and 3D tags, never clipped by the advice bulb.
+- **Labels:** 2D device names stay attached to their own device (bounded nudge, leader line), site plates keep a constant on-screen size and slide clear of other buildings' devices, the ISP POP gets its own area after the World → Builder hand-off, and the multi-select bar never covers a site frame.
+- **Project Studio:** More options shows one list, each field with the planner's reason or "Your choice."; boards opened from storage are loaded safely.
+- **Junos:** `show interfaces terse <name>` matches the interface exactly.
 
 ## v46 — Mission Guide for the hardest setups, the Apple way
 

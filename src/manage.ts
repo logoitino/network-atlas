@@ -143,10 +143,12 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
   if(/^(show running-config|show run|sh run)$/.test(tl)&&(session.mode==='exec'||session.mode==='user'))return {board:b,session,output:ftdRunning(d)};}
  const res=f==='junos'?runJunos(b,d,session,raw,rt):f==='fboss'?runFboss(b,d,session,raw,rt):f==='nvue'?runNvue(b,d,session,raw,rt):f==='fortios'?runFortios(b,d,session,raw,rt):f==='panos'?runPanos(b,d,session,raw,rt):f==='aruba'?runAruba(b,d,session,raw,rt):f==='ap'||f==='unifi'||f==='meraki'||f==='nvos'||f==='webui'||f==='none'?runAppliance(b,d,session,raw,rt):runIos(b,d,session,raw,rt);
  if(f==='ftd'&&session.ftd==='diag'&&!res.session.ftd)res.session={...res.session,ftd:'diag'};
+ /* v46 gentle recovery: this vendor's exact equivalent of another vendor's syntax wins over a generic coach tip; one tip, never two */
+ const consoleTip=/(^|\n)% Tip:|Not simulated in Network Atlas/.test(res.output);const rcv=cliTipsOn()&&!consoleTip?recover(d,session,raw,res.output,b):undefined;
+ if(rcv?.equivalent?.strong)return {...res,output:`${res.output}\n${recoveryText(rcv)}`};
  const tip=coachTip(d,session,raw,res.output);
  if(tip)return {...res,output:`${res.output}\n${tip}`};
- /* v46 gentle recovery: did-you-mean for this vendor + mode, or this vendor's equivalent of another vendor's syntax */
- if(cliTipsOn()&&!/(^|\n)% Tip:|Not simulated in Network Atlas/.test(res.output)){const rec=recoveryText(recover(d,session,raw,res.output,b));if(rec)return {...res,output:`${res.output}\n${rec}`};}
+ if(rcv){const t=recoveryText(rcv);if(t)return {...res,output:`${res.output}\n${t}`};}
  return res;
 }
 

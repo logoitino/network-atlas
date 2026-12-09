@@ -1764,8 +1764,7 @@ const NX_IOS_ONLY:[RegExp,string,number?][]=[
  [/^crypto key generate rsa\b/,'On NX-OS: `ssh key rsa 2048` (with `no feature ssh` first if a key exists), then `feature ssh`.',0],
  [/^ip domain name\b/,'NX-OS spells it `ip domain-name <name>`.',2],
  [/^spanning-tree mode (pvst|mstp)$/,'NX-OS supports `spanning-tree mode rapid-pvst` (default) or `spanning-tree mode mst`.',2],
- [/^service password-encryption$/,'NX-OS always stores passwords encrypted — no command needed.',0],
- [/^standby \d+\b/,'NX-OS HSRP is a sub-mode: `feature hsrp`, then under the interface `hsrp <group>` / `ip <vip>` / `priority <n>` / `preempt`.',0]];
+ [/^service password-encryption$/,'NX-OS always stores passwords encrypted — no command needed.',0]]; /* IOS `standby` on NX-OS: refused in the interface grammar; the guided recovery prints the `hsrp` equivalent */
 /** Real IOS features Network Atlas does not model: refused honestly instead of a misleading "did you mean". */
 const NOT_SIM:[RegExp,string][]=[[/^glbp\b/,'GLBP (use HSRP or VRRP)'],[/^router isis\b|^isis\b|^ip router isis\b/,'IS-IS'],[/^(ip flow|flow (exporter|monitor|record)|ip nbar)\b/,'NetFlow / NBAR'],[/^(ipv6 multicast-routing|ip msdp|ip pim (bsr|autorp|send-rp))\b/,'IPv6 multicast / MSDP / BSR / Auto-RP (static RP PIM-SM is simulated)'],
  [/^(mpls traffic-eng|mpls te|segment-routing)\b/,'MPLS traffic engineering / segment routing (LDP + L3VPN are simulated)'],[/^(zone security|zone-pair|zone-member|ip inspect)\b/,'IOS zone-based firewall / CBAC (use a firewall device or ACLs)'],

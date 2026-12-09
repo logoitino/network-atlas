@@ -2,11 +2,11 @@
    view is on screen — the 3D city registers here when mounted, the 2D map (UX) can register too. Each call eases the
    camera to its target with the World spring, adds a subtle highlight once the camera has arrived, and resolves when
    it has. A call made while no view is registered waits (up to `timeoutMs`) for one to mount. */
-export type TourResult={ok:boolean;reason?:string;/** which view served the call */host?:string};
+export type TourResult={ok:boolean;reason?:string;/** which view served the call */host?:string;/** something the narration may say (e.g. the devices are in no building yet) */note?:string};
 export interface TourHost{
  name:string;
  focusDevice(id:string):Promise<TourResult>;
- focusBuilding(siteId:string):Promise<TourResult>;
+ /** `'__outside'` frames the devices that are in no building */focusBuilding(siteId:string):Promise<TourResult>;
  focusPath(deviceIds:readonly string[]):Promise<TourResult>;
  clear():void;
  /** false while the host's view is hidden (another tab) */visible?():boolean;

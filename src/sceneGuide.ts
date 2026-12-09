@@ -3,6 +3,8 @@
    animation for new cables and an x-ray toggle. Everything lives in one overlay group on top of the built
    scene, so focus/ghost/label changes never rebuild the hardware. Textures and geometries are shared. */
 import * as T from 'three';
+/** learn's plannedNameOf (src/learn/mission.ts) — read directly: importing mission.ts would pull the engine / CLI registry into the scene (module-order cycle). */
+const plannedNameOf=(d:{plannedName?:string}|object):string|undefined=>(d as {plannedName?:string}).plannedName;
 import {SPRING,springAt,springDuration} from './motion/index.ts';
 const GUIDE_GLIDE_MS=springDuration(SPRING.gentle)*1000;
 /** The camera controller the guide nudges (RigControls / OrbitControls both fit). */
@@ -20,7 +22,7 @@ export type HeldCable={a:Endpoint;type:CableType}|null;
 export type GuideContext={scene:T.Scene;cam:T.PerspectiveCamera;controls:GuideControls;appliances:Map<string,SceneAppliance>;centers:Map<string,{pos:T.Vector3;halfH:number}>;reduced:()=>boolean;racked:(id:string)=>boolean;/** Canvas height in CSS px (for constant screen-size labels). */viewportH?:()=>number;viewportW?:()=>number;/** Selected / hovered device ids: their labels always show (QA39f P1-7). */selected?:()=>string|undefined;hovered?:()=>string|undefined};
 
 /** One shared label texture per (role, name). */
-export const labelTextureKey=(role:Role,name:string)=>`${role}|${name}`;
+export const labelTextureKey=(role:Role,name:string,planned?:string)=>`${role}|${name}${planned?`|→${planned}`:''}`;
 /** World anchors (point + outward normal) of both ends of a ghost cable, or undefined when a socket is missing. */
 export function ghostAnchors(appliances:ReadonlyMap<string,SceneAppliance>,g:NonNullable<GhostCable>):{a:SceneAnchor;b:SceneAnchor}|undefined{
  const sa=appliances.get(g.a.device)?.sockets.get(g.a.port),sb=appliances.get(g.b.device)?.sockets.get(g.b.port);
@@ -37,16 +39,19 @@ const hasDom=()=>typeof document!=='undefined';
 const TEX=new Map<string,T.CanvasTexture>();
 /** First segment of a device name for its 3D tag: before " · ", " — " or the first dot ("PDU-A2 · Network rack" → "PDU-A2"). */
 export const shortTag=(name:string)=>name.split(/ · | — | - |\./)[0].trim()||name;
-function labelTexture(role:Role,name:string):T.CanvasTexture|undefined{
- const k=labelTextureKey(role,name);let t=TEX.get(k);if(t)return t;if(!hasDom())return;
+/** v47: `planned` adds a quiet "→ EDGE-A" ghost after a factory name (learn's plannedNameOf — the name the mission plans for it). */
+function labelTexture(role:Role,name:string,planned?:string):T.CanvasTexture|undefined{
+ const k=labelTextureKey(role,name,planned);let t=TEX.get(k);if(t)return t;if(!hasDom())return;
  const st=ROLE_STYLE[role],c=document.createElement('canvas'),font='600 46px Arial, Helvetica, sans-serif';let g=c.getContext('2d');if(!g)return;
  g.font=font;let text=name;while(g.measureText(text).width>420&&text.length>4)text=text.slice(0,-2);if(text!==name)text+='…';
  // Pill sized to its text so short hostnames get compact pills.
- c.width=Math.ceil(124+g.measureText(text).width);c.height=112;g=c.getContext('2d')!;
+ const ghost=planned?`  → ${planned}`:'',ghostFont='500 40px Arial, Helvetica, sans-serif';g.font=ghostFont;const gw=ghost?g.measureText(ghost).width:0;g.font=font;const tw=g.measureText(text).width;
+ c.width=Math.ceil(124+tw+gw);c.height=112;g=c.getContext('2d')!;
  g.fillStyle='rgba(255,255,255,.95)';g.beginPath();g.roundRect(4,4,c.width-8,104,48);g.fill();g.lineWidth=5;g.strokeStyle=st.color;g.stroke();
  g.fillStyle=st.color;g.beginPath();g.arc(56,56,40,0,Math.PI*2);g.fill();
  try{g.save();g.translate(32,32);g.scale(2,2);g.strokeStyle=st.ink;g.lineWidth=2;g.lineCap='round';g.lineJoin='round';g.stroke(new Path2D(st.icon));g.restore();}catch{/* Path2D unsupported */}
  g.fillStyle='#14202a';g.font=font;g.textBaseline='middle';g.fillText(text,106,58);
+ if(ghost){g.font=ghostFont;g.fillStyle='rgba(20,32,42,.48)';g.fillText(ghost,106+tw,59);}
  t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;TEX.set(k,t);return t;
 }
 function captionTexture(text:string):T.CanvasTexture|undefined{
@@ -91,19 +96,20 @@ export function createGuide(ctx:GuideContext){
     instead of piling up unreadably; they come back as soon as zooming in frees their slots. */
  let summaries:Map<string,T.Sprite>|null=null;
  // QA hook: how many device labels exist / show (browser suites check that declutter never hides readable labels)
- if(typeof window!=='undefined')(window as unknown as {__atlas3dLabels?:()=>object}).__atlas3dLabels=()=>({total:labels.children.length,visible:labels.children.filter(s=>s.visible).length,readable:labels.children.filter(s=>s.userData.want).length,grouped:labels.children.filter(s=>s.userData.want&&!s.visible&&s.userData.grouped).length,summaries:summaries?[...summaries.values()].filter(s=>s.visible).map(s=>s.userData.summaryText):[],shown:showLabels});
+ if(typeof window!=='undefined')(window as unknown as {__atlas3dLabels?:()=>object}).__atlas3dLabels=()=>({total:labels.children.length,visible:labels.children.filter(s=>s.visible).length,readable:labels.children.filter(s=>s.userData.want).length,grouped:labels.children.filter(s=>s.userData.want&&!s.visible&&s.userData.grouped).length,planned:labels.children.filter(s=>s.userData.planned).map(s=>String(s.userData.planned)),summaries:summaries?[...summaries.values()].filter(s=>s.visible).map(s=>s.userData.summaryText):[],shown:showLabels});
  function buildLabels(){
   // unchanged labels (same devices, names, roles, rack state and positions) are kept: rebuilding them on every board
   // refresh disposed their sprite materials, which released and re-linked the sprite shader mid-orbit
-  if(board){const sig=board.devices.map(d=>{const c=ctx.centers.get(d.id);return `${d.id}|${d.name}|${deviceRole(d,board!)}|${ctx.racked(d.id)}|${c?`${c.pos.x.toFixed(3)},${c.pos.y.toFixed(3)},${c.pos.z.toFixed(3)},${c.halfH.toFixed(3)}`:''}`;}).join(';');if(sig===labelSig&&labels.children.length)return;labelSig=sig;}
+  if(board){const sig=board.devices.map(d=>{const c=ctx.centers.get(d.id);return `${d.id}|${d.name}|${plannedNameOf(d)??''}|${deviceRole(d,board!)}|${ctx.racked(d.id)}|${c?`${c.pos.x.toFixed(3)},${c.pos.y.toFixed(3)},${c.pos.z.toFixed(3)},${c.halfH.toFixed(3)}`:''}`;}).join(';');if(sig===labelSig&&labels.children.length)return;labelSig=sig;}
   headers=null;disposeLocal(labels);disposeLocal(accents);if(!board)return;
   const stripes=new Map<string,{p:T.Vector3;h:number}[]>();
   for(const d of board.devices){
    const c=ctx.centers.get(d.id),app=ctx.appliances.get(d.id);if(!c||!app)continue;
    const role=deviceRole(d,board),st=ROLE_STYLE[role];
    // short tag ("PDU-A2", "rsw001"): the first name segment; the full name shows in the hover card
-   const tex=labelTexture(role,shortTag(d.name));
+   const pn=plannedNameOf(d),tex=labelTexture(role,shortTag(d.name),pn&&pn!==d.name?pn:undefined);
    const sp=tex?new T.Sprite(new T.SpriteMaterial({map:tex,transparent:true,depthWrite:false,depthTest:false,sizeAttenuation:false,toneMapped:false})):undefined;
+   if(sp&&pn&&pn!==d.name)sp.userData.planned=pn;
    if(sp){sp.center.set(.5,0);sp.userData.px=26;sp.position.copy(c.pos).add(new T.Vector3(0,c.halfH+.05,0));sp.userData.label=d.id;sp.raycast=()=>{};sp.renderOrder=30;labels.add(sp);}
    if(ctx.racked(d.id)){
     // Role stripe on the rack ear (left front edge of the faceplate), in world space so rotated rows work.

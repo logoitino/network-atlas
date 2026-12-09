@@ -98,6 +98,12 @@ def main():
         if lg.count() and lg.is_visible() and tray.count():
             assert lg.bounding_box()['y'] + lg.bounding_box()['height'] <= tray.bounding_box()['y'] + 1, ('coach card over the tray', lg.bounding_box(), tray.bounding_box())
         p3.screenshot(path=str(ART / 'atlas-v43qa-phone.png')); p3.close()
+        # v46 QA P1-7: every map label stays with its own device (Dual ISP map: nudged names never drift onto a neighbour)
+        pl = b.new_page(viewport={'width': 1440, 'height': 900}); LL = Lab(pl); LL.load('Dual ISP · HSRP · EtherChannel campus'); pl.wait_for_timeout(1500)
+        far = pl.evaluate("""(()=>{const out=[];const faces=[...document.querySelectorAll('svg.builder-diagram [data-device]')].map(g=>({id:g.getAttribute('data-device'),r:(g.querySelector('.faceplate,.far-face')||g).getBoundingClientRect()})).filter(f=>f.r.width);
+          for(const t of document.querySelectorAll('svg.builder-diagram text.dev-name[data-dev]')){const tr=t.getBoundingClientRect();if(!tr.width)continue;const id=t.dataset.dev,own=faces.find(f=>f.id===id);if(!own)continue;
+           const d=r=>Math.hypot(Math.max(r.left-tr.right,0,tr.left-r.right),Math.max(r.top-tr.bottom,0,tr.top-r.bottom));const mine=d(own.r),near=faces.filter(f=>f.id!==id).some(f=>d(f.r)<mine-1);if(near||mine>40)out.push([t.textContent.slice(0,16),Math.round(mine)]);}return out})()""")
+        assert not far, ('label stays with its device', far); pl.close()
         assert not L.errors, L.errors
         b.close()
     print('Explain this + Events: console hover ? → card (severity, meaning, next commands), Alt+E, Events view (engine events, severity filter, click → map ring, Explain), LED This light means (2D hover, Alt+E card, 3D event), 3D selection bar + Esc/Delete/undo, 1280 live strips: passed')

@@ -50,3 +50,23 @@ test('suggestNext (Mission Guide): finish the sub-mode, verify in place, then sa
  const s4=suggestNext(t.d,'exec',['configure terminal','hostname R1','end'],t.b).map(x=>x.cmd);assert.equal(s4[0],'write memory');
  const j=at('ex4300-48p');const s5=suggestNext(j.d,'config',['set vlans v10 vlan-id 10'],j.b).map(x=>x.cmd);assert.deepEqual(s5.slice(0,3),['show | compare','commit check','commit']);
  for(const m of Object.keys(ENTER)){const x=at(m);const r=suggestNext(x.d,x.s.mode,[],x.b);assert.ok(r.length>0&&r.length<=5,m);}});
+
+test('v46 QA: NX-OS `standby` gets one tip with the hsrp equivalent; Junos config-mode IOS shows → run …; common IOS config lines → Junos set statements',()=>{
+ const n=at('nexus-9336c-fx2',['feature interface-vlan','interface Vlan10']);let r=n.run('standby 10 ip 10.0.0.1');assert.match(r.out,/% Invalid command at '\^' marker\./);assert.match(r.out,/That is Cisco IOS syntax — on NX-OS it is:\n    feature hsrp\n    hsrp 10\n      ip 10\.0\.0\.1/);assert.equal((r.out.match(/% (Tip|That is)/g)??[]).length,1,'exactly one tip');
+ const j=at('ex4300-48p');r=j.run('show ip interface brief');assert.match(r.out,/syntax error\./);assert.match(r.out,/run show interfaces terse/);
+ r=j.run('show interfaces');assert.doesNotMatch(r.out,/syntax error/,'a real hierarchy still shows the candidate');
+ for(const [ios,want] of [['hostname R1','set system host-name R1'],['ip route 0.0.0.0 0.0.0.0 10.0.0.1','set routing-options static route 0.0.0.0/0 next-hop 10.0.0.1'],['vlan 10','set vlans v10 vlan-id 10'],['switchport access vlan 10','set interfaces <interface> unit 0 family ethernet-switching vlan members v10'],
+  ['ip address 10.1.1.1 255.255.255.0','set interfaces <interface> unit 0 family inet address 10.1.1.1/24'],['interface ge-0/0/1','edit interfaces ge-0/0/1'],['ntp server 10.0.0.5','set system ntp server 10.0.0.5'],['spanning-tree mode rapid-pvst','set protocols rstp']] as const){
+  r=j.run(ios);assert.match(r.out,/That is Cisco IOS syntax — on Junos it is:/,ios);assert.ok(r.out.includes(`    ${want}`),`${ios} → ${r.out}`);assert.equal((r.out.match(/% (Tip|That is)/g)??[]).length,1,`${ios}: one tip`);}
+ j.run('exit');r=j.run('hostname R1');assert.match(r.out,/\(in configuration mode\):\n    configure\n    set system host-name R1\n    commit/);});
+
+test('v47: Junos show interfaces terse <name> matches the name exactly (plus its units / a * wildcard), never a prefix',()=>{
+ const d={...dev('ex4300-48p'),net:{setupDone:true,ifaces:{}}} as Any as Device;const b={...blank(),devices:[d]} as Board;let s:Any=consoleStartCli(d);
+ s=runLiveCli(b,'d',s,'configure').session;for(const l of ['set interfaces ge-0/0/1 unit 0 family inet address 10.0.0.1/24','commit'])s=runLiveCli(b,'d',s,l).session;
+ const b2=runLiveCli(b,'d',s,'commit').board;let s2:Any=consoleStartCli(b2.devices[0]);
+ const o=(c:string)=>{const r=runLiveCli(b2,'d',s2,c);s2=r.session;return r.output;};
+ const one=o('show interfaces terse ge-0/0/1');const names=one.split('\n').slice(1).map(l=>l.split(/\s+/)[0]).filter(Boolean);assert.ok(names.length>=1&&names.every(n=>n==='ge-0/0/1'||n==='ge-0/0/1.0'),names.join(','));assert.ok(!names.some(n=>/^ge-0\/0\/1\d/.test(n)));
+ const unit=o('show interfaces terse ge-0/0/1.0').split('\n').slice(1).map(l=>l.split(/\s+/)[0]).filter(Boolean);assert.ok(unit.every(n=>n==='ge-0/0/1.0'),unit.join(','));
+ const wild=o('show interfaces terse ge-0/0/1*').split('\n').slice(1).map(l=>l.split(/\s+/)[0]).filter(Boolean);assert.ok(wild.includes('ge-0/0/10')&&wild.includes('ge-0/0/1'),'a wildcard still lists ge-0/0/1x');
+ assert.match(o('show interfaces terse ge-0/0/99'),/error: device ge-0\/0\/99 not found/);
+ s2=runLiveCli(b2,'d',s2,'configure').session;const r=o('run show interfaces terse ge-0/0/1');assert.ok(r.split('\n').slice(1).filter(Boolean).every(l=>/^ge-0\/0\/1(\.0)?\s/.test(l)),r);});

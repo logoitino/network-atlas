@@ -17,3 +17,10 @@
 .msn-walk ol{list-style:none;margin:4px 0;padding:0;display:flex;flex-direction:column;gap:3px}.msn-walk li button{display:flex;gap:8px;align-items:flex-start;width:100%;text-align:left;border:0;background:none;padding:4px 6px;border-radius:8px;cursor:pointer;font:inherit}
 .msn-walk li button:hover{background:#f3f6f8}.msn-walk li.bad button{background:#fdecec}.msn-walk li.after{opacity:.45}.msn-step{font-size:13px}.msn-sum{margin:2px 0 0;font-size:12px;color:#5a6b74}
 .msn-badge{flex:none;min-width:44px;text-align:center;font-size:10px;font-weight:600;padding:2px 6px;border-radius:999px;background:#eef2f4;color:#34444c}.msn-badge.l-L1{background:#fff2d9}.msn-badge.l-L2{background:#e3f0f7}.msn-badge.l-L3{background:#e7e3f7}.msn-badge.l-ARP{background:#e3f4e8}.msn-badge.l-NAT,.msn-badge.l-MPLS{background:#f7e3ef}.msn-badge.l-policy{background:#fde5e5}
+/* QA v46: explicit colours (the calm theme's light button text was inherited), one primary action, collapsed prep */
+.msn,.msn button{color:#14232b}.msn-x{color:#34444c}
+.msn-actions button,.msn-foot button,.msn-check button{color:#14232b;background:#fff}.msn .primary{color:#fff;background:#14232b;border-color:#14232b}
+.msn-link{border:0 !important;background:none !important;padding:5px 6px !important;color:#2a5bd7 !important;text-decoration:underline;text-underline-offset:2px}
+.msn-walk li button,.msn-walk .msn-step{color:#14232b}.msn-sum{color:#4a5a62}
+.msn-prep{background:#f6f8f9;border-radius:10px;padding:8px 10px}.msn-prep p{margin:0 0 6px}.msn-then{margin:6px 0 0;font-size:13px;color:#4a5a62}
+.msn-pw{color:#f2c46d}

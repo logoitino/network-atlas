@@ -264,3 +264,17 @@ with sync_playwright() as p:
  page.wait_for_function('()=>window.__atlas3dBenchGlow.selected()',timeout=6000)
  assert not L.errors,L.errors[:3];b.close()
 print('v45 QA: click R1 on the 3D bench selects it and the silhouette glows: passed')
+
+# ---- v47: a factory-named device shows the mission's planned name as a quiet "→ EDGE-A" ghost on its 3D tag too
+with sync_playwright() as p:
+ b=launch(p);page=b.new_page(viewport={'width':1440,'height':900});L=Lab(page)
+ L.load('Campus core / access');page.wait_for_timeout(600)
+ L.menu('Learn','Guide me through a difficult setup…');page.wait_for_timeout(300)
+ page.keyboard.type('BGP traffic engineering');page.wait_for_timeout(400);expect(page.locator('.cmd-palette li[role=option]').first).to_contain_text('Mission:');page.keyboard.press('Enter');page.wait_for_timeout(2500)
+ page.wait_for_selector('.dev-planned',state='attached',timeout=8000)  # UX's 2D ghost: the mission board carries planned names
+ L.view('3d');page.locator('.network-webgl canvas').wait_for()
+ page.wait_for_function("()=>window.__atlas3dLabels&&(window.__atlas3dLabels().planned||[]).includes('EDGE-A')",timeout=12000)
+ page.wait_for_timeout(800);page.mouse.move(5,890);page.screenshot(path=str(Path('/tmp/atlas/hwqa/v47-planned3d.png')))
+ out={'planned3d':page.evaluate('()=>window.__atlas3dLabels().planned')};print(json.dumps(out))
+ assert not L.errors,L.errors[:3];b.close()
+print('v47: planned-name ghost on the 3D tag: passed')

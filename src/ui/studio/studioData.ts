@@ -25,6 +25,13 @@ export function defaultsFor(scale:Scale):Partial<Requirements>{
  try{const f=(PL as unknown as {defaultsFor?:(s:string)=>Partial<Requirements>}).defaultsFor;if(f){const d=f(scale);if(d&&typeof d==='object')return {...SCALE_DEFAULTS[scale],...d};}}catch{/* fall back */}
  return SCALE_DEFAULTS[scale]??{};
 }
+/** v46 QA P1-6: the three quick answers → everything else, with the planner's reasons (smartDefaults) */
+type Smart={requirements:Record<string,unknown>;inferred:{key:string;label:string;value:unknown;why:string}[]};
+const smart=(scale:Scale,users:number,vendor:Requirements['vendor']):Smart|undefined=>{try{const f=(PL as unknown as {smartDefaults?:(q:{scale:string;users:number;vendor?:string})=>Smart}).smartDefaults;return f?f({scale,users,vendor}):undefined;}catch{return undefined;}};
+export const typicalUsers=(s:Scale)=>{const t=(PL as unknown as {TYPICAL_USERS?:Record<string,number>}).TYPICAL_USERS?.[s];return t&&t>0?t:(SCALE_DEFAULTS[s]?.users??10);};
+export function smartFor(scale:Scale,users:number,vendor:Requirements['vendor']):Partial<Requirements>{const sm=smart(scale,users,vendor);if(!sm)return {...defaultsFor(scale),users};
+ const {name:_n,...rest}=sm.requirements;void _n;return rest as Partial<Requirements>;}
+export const inferredFor=(scale:Scale,users:number,vendor:Requirements['vendor'])=>(smart(scale,users,vendor)?.inferred??[]).filter(x=>x.key!=='name');
 export const defaultRequirements=():Requirements=>({name:'New project',scale:'branch',users:40,sites:1,wired:30,wireless:true,voice:false,cameras:0,redundancy:'dual-uplink',vendor:'any'});
 export type DesignDevice={role:string;model:string;qty:number;why:string};
 export type CheckStatus='pass'|'warn'|'fail';

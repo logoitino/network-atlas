@@ -400,7 +400,14 @@ export function ensureIspPop(board:Board):{board:Board;pop:string;site:string}{
  const existing=b.devices.find(d=>d.site===isp!.id&&Object.values(d.net?.loopbacks??{}).some(l=>l.ip==='8.8.8.8'));
  if(existing)return {board:b,pop:existing.id,site:isp.id};
  const used=new Set(b.devices.map(d=>d.id));let id='isp-pop-core',i=2;while(used.has(id))id=`isp-pop-core-${i++}`;
- const box=mapRegions(b),x=Math.round(Math.min(MAX_X-100,Math.max(MIN_X+100,box.length?Math.min(...box.map(r=>r.x)):0))),y=MIN_Y+80;
+ /* v46 QA P2-15: the POP gets its own patch of the 2D map — to the right of every existing region (or below them when the
+    map is full to the right), never on top of the first site that was imported into the top-left corner */
+ const box=mapRegions(b).filter(r=>r.w>0),pad=260,pw=420,ph=320;
+ const clear=(x0:number,y0:number)=>!box.some(r=>x0-pw/2<r.x+r.w+pad&&x0+pw/2>r.x-pad&&y0-ph/2<r.y+r.h+pad&&y0+ph/2>r.y-pad);
+ let x=0,y=0;if(box.length){const top=Math.min(...box.map(r=>r.y)),right=Math.max(...box.map(r=>r.x+r.w)),bottom=Math.max(...box.map(r=>r.y+r.h)),left=Math.min(...box.map(r=>r.x));
+  const cands:[number,number][]=[[right+pad+pw/2,top+ph/2],[left+pw/2,bottom+pad+ph/2],[right+pad+pw/2,bottom+pad+ph/2]];
+  [x,y]=cands.map(([cx,cy]):[number,number]=>[Math.min(MAX_X-100,Math.max(MIN_X+100,cx)),Math.min(MAX_Y-100,Math.max(MIN_Y+80,cy))]).find(([cx,cy])=>clear(cx,cy))??[Math.min(MAX_X-100,right+pad),Math.max(MIN_Y+80,top)];}
+ x=Math.round(x);y=Math.round(y);
  const net:NetConfig={loopbacks:{'0':{ip:'8.8.8.8',mask:'255.255.255.255',description:'Internet test host / resolver'}},ifaces:{},services:{dns:{enabled:true,records:[]}}};
  const pop:Device={id,kind:'router',name:POP_NAME,x,y,power:true,vlan:1,rack:'',unit:1,disabled:[],modelKey:'mx204',net,site:isp.id};
  b={...b,devices:[...b.devices,pop]};b=autoZone(b,isp.id);

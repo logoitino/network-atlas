@@ -212,3 +212,5 @@
 @media (max-width:600px){.w3d-hint{white-space:normal;max-width:calc(100% - 24px);text-align:center;font-size:10.5px;bottom:8px}
  .w3d-light{top:52px;bottom:auto;right:8px;padding:1px 2px}.w3d-light button{padding:3px 6px;font-size:11px}
  .w3d:has(.wv-empty) .w3d-hint{display:none}}
+/* v47: a guided tour on a board with no buildings yet frames the "Outside any building" cluster; the onboarding card steps aside */
+.w3d-nosites{position:absolute;left:50%;top:56px;transform:translateX(-50%);z-index:4;display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #d3d9dc;border-radius:12px;padding:6px 8px 6px 12px;box-shadow:0 6px 18px rgba(20,35,43,.14);font:600 12px Inter,system-ui,sans-serif;white-space:nowrap}

@@ -60,6 +60,10 @@ with sync_playwright() as p:
  pitches=[q[1] for q in shot];assert len(pitches)>3 and pitches[-1]<.12,('settles top-down before the Builder appears',pitches[-5:])
  assert all(pitches[i+1]<=pitches[i]+.02 for i in range(len(pitches)-1)),'one continuous move (no back-and-forth)'
  page.wait_for_timeout(400);page.screenshot(path=str(SHOTS/'wt-3-builder.png'))
+ # every site outline's name plate sits clear of the other buildings' devices (DC-East's plate used to land on H1 PC-1)
+ clash=page.evaluate("""()=>{const out=[];const frames=[...document.querySelectorAll('[data-site-frame]')];for(const f of frames){const pl=f.querySelector('.site-plate');if(!pl)continue;const b=pl.getBoundingClientRect();
+  for(const g of document.querySelectorAll('g[aria-label^="Select "]')){const face=g.querySelector('.faceplate,.far-face');if(!face)continue;const r=face.getBoundingClientRect();if(r.width&&b.left<r.right-2&&b.right>r.left+2&&b.top<r.bottom-2&&b.bottom>r.top+2)out.push([f.dataset.siteName,g.getAttribute('aria-label')]);}}return out;}""")
+ assert not clash,('site plates sit on devices',clash)
  # 6. back: reverse shot, no veil
  page.evaluate("()=>{window.__veil=false;const t0=performance.now();const tick=()=>{if(document.querySelector('.w3d-xfade.on'))window.__veil=true;if(performance.now()-t0<3000)requestAnimationFrame(tick);};requestAnimationFrame(tick);}")
  back=page.get_by_role('button',name='← Back to city')
@@ -67,6 +71,20 @@ with sync_playwright() as p:
  else:page.locator('main.builder .breadcrumb .crumb-world').first.click()
  page.wait_for_selector('canvas.w3d-canvas');page.wait_for_timeout(1600);assert not page.evaluate('()=>window.__veil'),'no veil on the way back'
  p1=pose(page);assert p1['pitch']>.4,('back out of the top-down plan view',p1)
+ assert not L.errors,L.errors
+ b.close()
+ # a mission board with no buildings: the tour frames the "Outside any building" cluster and offers to turn the gear into sites
+ b=launch(p);page=b.new_page(viewport={'width':1440,'height':900});L=Lab(page)
+ L.load('Inter-VLAN routing');page.wait_for_timeout(800)
+ ids=[d['id'] for d in L.board()['devices'] if d['kind'] in ('router','switch','workstation')][:3];assert len(ids)>=2
+ page.get_by_role('button',name='World',exact=True).first.click();page.wait_for_selector('.world-view');page.get_by_role('button',name='3D city',exact=True).click();page.wait_for_selector('canvas.w3d-canvas');page.wait_for_timeout(1500)
+ assert page.locator('.wv-empty').count()==1,'no sites yet: onboarding card'
+ r=page.evaluate(f'()=>window.__atlasTour.focusDevice({json.dumps(ids[0])})');assert r['ok'] and 'no building' in r.get('note',''),r
+ page.wait_for_timeout(400);assert page.locator('.wv-empty').count()==0 and page.get_by_role('button',name='Turn them into sites').is_visible(),'tour on a site-less board: card steps aside, offer to make sites'
+ r=page.evaluate(f'()=>window.__atlasTour.focusPath({json.dumps(ids)})');assert r['ok'],r
+ r=page.evaluate('()=>window.__atlasTour.focusBuilding("__outside")');assert r['ok'],r
+ page.screenshot(path=str(SHOTS/'wt-4-outside-tour.png'))
+ page.get_by_role('button',name='Turn them into sites').click();page.wait_for_timeout(1500);assert len(L.board().get('sites') or [])>=1,'sites created'
  assert not L.errors,L.errors
  b.close()
 print(f'world-tour: ok (Builder framed {framed_in:.2f}s after the hand-off)')

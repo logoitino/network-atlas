@@ -1,5 +1,6 @@
 /** Port LEDs blink at their counter-driven activity rate (userData.blinkHz); status LEDs at 2 Hz; unlit LEDs stay hidden. */
 const ledVisible=(o:T.Object3D,ts:number,reduced:boolean):boolean=>{const u=o.userData;if(u.portLed){if(u.ledColor==='off')return false;const hz=u.blinkHz as number|undefined;return reduced||!hz||Math.floor(ts*hz*2/1000)%2===0;}const sh=(u.blinkHz as number|undefined)||(u.ledDev&&u.statusLed?(u.blinkHz=ledTableHz(u.ledDev,String(u.statusLed),String(u.ledLook??''))):0)||2;return reduced||Math.floor(ts*sh*2/1000)%2===0;}; /* v43: status LEDs at their table rate (ledMeaning) */
+import {registerTourHost,type TourResult} from './world/tour';
 import {SceneHint} from './ui/SceneHint';
 import {applyStudio,shadowCasting} from './studioLight';
 import {partDragGate} from './poses';
@@ -98,6 +99,16 @@ const BLOB_GEO=new T.PlaneGeometry(1,1).rotateX(-Math.PI/2);let BLOB_MAT:T.MeshB
 /** Soft radial contact shadow on the floor under a device or rack (one shared texture/material). */
 /** v46 camera choreography: double-click a port flies in to it (one spring curve) and pins its port card; closing that card
     (Esc) eases back to where you were. Double-click a device body: hero framing (3/4 front, roomy). Never a cut. */
+/** v46 QA P1-5: the 3D views answer the shared tour (Mission Guide "Walk me through this design", Show me): frame one device,
+    a set, a path or a building's gear with the rig's own spring glide; the selection glow marks them. */
+/** device → site for the 3D tour hosts' focusBuilding (kept current by the scenes) */
+const siteOfRef={current:new Map<string,string>()};
+function tourHost3d(name:string,controls:RigControls,appliances:Map<string,SceneAppliance>,el:HTMLElement,wake:()=>void,idsOfSite:(site:string)=>string[]){
+ const frameIds=async(ids:readonly string[],view?:'iso'):Promise<TourResult>=>{const b=new T.Box3();let n=0;for(const id of ids){const a=appliances.get(id);if(!a)continue;const bb=new T.Box3().setFromObject(a.mesh);if(!bb.isEmpty()){b.union(bb);n++;}}
+  if(!n)return {ok:false,reason:'not in this 3D view'};controls.rig.frame(b,{padding:ids.length>1?1.25:1.6,...(view?{view}:{})});wake();await new Promise(r=>setTimeout(r,620));return {ok:true};};
+ return registerTourHost({name,visible:()=>el.isConnected&&el.offsetParent!==null&&!document.hidden,
+  focusDevice:id=>frameIds([id],'iso'),focusPath:ids=>frameIds(ids),focusBuilding:site=>frameIds(idsOfSite(site)),clear:()=>{}});
+}
 function flyToPort(controls:RigControls,appliances:Map<string,SceneAppliance>,wake:()=>void){
  let back:ReturnType<RigControls['rig']['getPose']>|null=null,flown:PortRef|null=null;
  const off=onPinsChange(()=>{if(!flown||!back)return;const still=pinnedPorts().some(p=>p.device===flown!.device&&p.port===flown!.port);if(still)return;controls.rig.setPose(back,{animate:true,duration:560});back=null;flown=null;wake();});
@@ -513,6 +524,7 @@ export function RackScene({
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};const prevBoard=useRef<Board|undefined>(undefined);
  const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
  const [boxMode,setBoxMode]=useState(false),boxModeRef=useRef(false);boxModeRef.current=boxMode;const multiRef=useRef<string[]>(multiSelected);multiRef.current=multiSelected;const boxCb=useRef(onBoxSelect);boxCb.current=onBoxSelect;
+ useEffect(()=>{for(const d of board.devices)if(d.site)siteOfRef.current.set(d.id,d.site);},[board.devices]); // v46 tour: focusBuilding in 3D
  const handWas=useRef(false);useEffect(()=>{if(handTool){handWas.current=true;setPanMode(true);}else if(handWas.current){handWas.current=false;setPanMode(false);}},[handTool]); // v42: the Hand tool pans in 3D (the scene's own Pan mode button is left alone otherwise)
  // Swap pose changes without rebuilding the scene: pose the part on the live appliance mesh.
  useEffect(()=>{const apps=appRef.current;if(!apps)return;for(const [id,a] of apps){if(swapPose&&swapPose.deviceId===id)applySwapPose(a.mesh,swapPose);else resetSwapPoses(a.mesh);}},[swapPose]);
@@ -852,6 +864,7 @@ export function RackScene({
   // Enter with a device selected, opens the 360° viewer
   let focusedDev='';
   const fly=flyToPort(controls,appliances,()=>{demandRef.current.at=-1;});
+  const unTour=tourHost3d('3d-racks',controls,appliances,renderer.domElement,()=>{demandRef.current.at=-1;},site=>[...appliances.keys()].filter(id=>siteOfRef.current.get(id)===site));
   const pDbl=(e:MouseEvent)=>{
    const pp=pick(e).port;if(pp&&fly.port(pp))return; // v46: double-click a port → fly in to it and pin its port card (Esc eases back)
    const hid=hitDevice(e);
@@ -916,7 +929,7 @@ export function RackScene({
   raf=requestAnimationFrame(draw);
   return()=>{perf.dispose();
    rackView.current={pos:cam.position.clone(),target:controls.target.clone()};
-   fly.dispose();unwake();boxSel.detach();renderer.domElement.removeEventListener('keydown',keyB);cw.detach();cfxRef.current=null;overlayRef.current=null;unprobe();holeGeo.dispose();holeMat.dispose();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
+   fly.dispose();unTour();unwake();boxSel.detach();renderer.domElement.removeEventListener('keydown',keyB);cw.detach();cfxRef.current=null;overlayRef.current=null;unprobe();holeGeo.dispose();holeMat.dispose();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
  },[board,highlight,cableColorMode,cable3d]); /* selection is an outline (selFxRef), not a rebuild */
@@ -1032,6 +1045,7 @@ export function NetworkScene({
  const guideRef=useRef<Guide|null>(null),gp=useRef({cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent});gp.current={cableColorMode,labels,exerciseFocus,ghostCable,xray,onComponent};
  const [fallback,setFallback]=useState(false),[spin,setSpin]=useState(false),[panMode,setPanMode]=useState(false);
  const [boxMode,setBoxMode]=useState(false),boxModeRef=useRef(false);boxModeRef.current=boxMode;const multiRef=useRef<string[]>(multiSelected);multiRef.current=multiSelected;const boxCb=useRef(onBoxSelect);boxCb.current=onBoxSelect;
+ useEffect(()=>{for(const d of board.devices)if(d.site)siteOfRef.current.set(d.id,d.site);},[board.devices]); // v46 tour: focusBuilding in 3D
  const handWas=useRef(false);useEffect(()=>{if(handTool){handWas.current=true;setPanMode(true);}else if(handWas.current){handWas.current=false;setPanMode(false);}},[handTool]); // v42: the Hand tool pans in 3D (the scene's own Pan mode button is left alone otherwise)
  const cb=useRef({onSelect,onMove,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode});
  cb.current={onSelect,onMove,onHover,onDismissHover,onInspect360,onPort,selected,spin,panMode};
@@ -1361,6 +1375,7 @@ export function NetworkScene({
   const onLeave=()=>{if(!drag){overlay.hover(null);emitHover(null);cw.clear();}};
   let focusedNode='';
   const fly=flyToPort(controls,appliances,()=>{demandRef.current.at=-1;});
+  const unTour=tourHost3d('3d-bench',controls,appliances,renderer.domElement,()=>{demandRef.current.at=-1;},site=>[...appliances.keys()].filter(id=>siteOfRef.current.get(id)===site));
   const onDbl=(e:MouseEvent)=>{
    const pp=pick(e).port;if(pp&&fly.port(pp))return; // v46: double-click a port → fly in to it and pin its port card (Esc eases back)
    const hid=hitNode(e);
@@ -1426,7 +1441,7 @@ export function NetworkScene({
   };
   raf=requestAnimationFrame(draw);
   return()=>{perf.dispose();
-   fly.dispose();unwake();boxSel.detach();renderer.domElement.removeEventListener('keydown',keyB);cw.detach();cfxRef.current=null;syncContent.current=null;overlayRef.current=null;unprobe();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
+   fly.dispose();unTour();unwake();boxSel.detach();renderer.domElement.removeEventListener('keydown',keyB);cw.detach();cfxRef.current=null;syncContent.current=null;overlayRef.current=null;unprobe();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
  },[]);

@@ -2,7 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Board} from '../board';
 import type {LearnerLevel} from '../learn/levels';
 import type {GuideTarget} from '../learn/howto';
-import {mission,startMission,milestoneState,doThisStep,missionDone,boardOf,syncBoard,showMe,explain,newStuck,noteProgress,noteCliError,noteCheckFail,stuckReason,nextHelp,narrate,whyNotWorking,type MissionRun,type Help,type Walk} from '../learn/mission';
+import {mission,startMission,milestoneState,doThisStep,missionDone,boardOf,syncBoard,showMe,explain,newStuck,noteProgress,noteCliError,noteCheckFail,stuckReason,nextHelp,narrate,whyNotWorking,cliFor,prepareAll,type MissionRun,type Help,type Walk} from '../learn/mission';
 import './mission-guide.css';
 
 type Props={board:Board;level?:LearnerLevel;mission:{id:string;title?:string;vendor?:string};onBoard:(b:Board,msg:string)=>void;onShow?:(t:GuideTarget|{kind:'devices'|'path'|'building';ids:string[]})=>void;
@@ -11,7 +11,7 @@ type Props={board:Board;level?:LearnerLevel;mission:{id:string;title?:string;ven
 /** v46 Mission Guide: milestones of a hard build, one smallest next step at a time, with checkpoint, Show me, Do this step,
     Explain, escalating help when stuck, "what unblocks the most" and a narrated design tour. */
 export function MissionGuide({board,level='beginner',mission:mref,onBoard,onShow,onType,onDoIt,onClose,cliErrorCount=0,onReflect}:Props){
- const m=mission(mref.id);const [run,setRun]=useState<MissionRun|null>(null);const [help,setHelp]=useState<Help|null>(null);const [stuck,setStuck]=useState(newStuck());const [tour,setTour]=useState<number|null>(null);const [note,setNote]=useState<string|null>(null);const [why,setWhy]=useState(false);const [walk,setWalk]=useState<Walk|null>(null);
+ const m=mission(mref.id);const [run,setRun]=useState<MissionRun|null>(null);const [help,setHelp]=useState<Help|null>(null);const [stuck,setStuck]=useState(newStuck());const [tour,setTour]=useState<number|null>(null);const [note,setNote]=useState<string|null>(null);const [why,setWhy]=useState(false);const [walk,setWalk]=useState<Walk|null>(null);const [showPrep,setShowPrep]=useState(false);
  useEffect(()=>{if(!m)return;const r=startMission(m.id,Date.now(),mref.vendor?{vendor:mref.vendor}:{});setRun(r);onBoard(boardOf(r),`Mission: ${m.title}`);setStuck(newStuck());},[m?.id,mref.vendor]);// eslint-disable-line react-hooks/exhaustive-deps
  // learner edits in the workspace count: keep the mission's board in step with the canvas
  useEffect(()=>{if(run&&!missionDone(run)&&boardOf(run)!==board)setRun(syncBoard(run,board));},[board]);// eslint-disable-line react-hooks/exhaustive-deps
@@ -24,21 +24,24 @@ export function MissionGuide({board,level='beginner',mission:mref,onBoard,onShow
  const total=run.defs.length;
  if(missionDone(run))return <section className="msn" aria-label="Mission complete"><header><h3>{m.title}</h3>{onClose&&<button className="msn-x" onClick={onClose} aria-label="Close">×</button>}</header>
   <p className="msn-win">Mission complete. {total} milestones, every checkpoint green.</p><h4>What you learned</h4><ol>{run.learned.map((l,i)=><li key={i}>{l}</li>)}</ol></section>;
- const step=st?.next;const ex=step&&why?explain(run,step,level):null;const stops=tour!==null?narrate(board,level):[];
+ const step=st?.next;const m2=run.defs[run.current]??run.defs[0];const cli=step?cliFor(run,step):undefined;const ex=step&&why?explain(run,step,level):null;const stops=tour!==null?narrate(board,level):[];
  return <section className="msn" aria-label={`Mission ${m.title}`}><header><h3>{m.title}</h3>{onClose&&<button className="msn-x" onClick={onClose} aria-label="Close">×</button>}</header>
   <ol className="msn-rail" aria-label="Milestones">{run.defs.map((x,i)=><li key={x.id} className={i<run.current?'done':i===run.current?'now':''} title={x.title}><span>{i<run.current?'✓':i+1}</span></li>)}</ol>
   {st&&<div className="msn-card"><p className="msn-kicker">Milestone {run.current+1} of {total}</p><h4>{st.title}</h4><p className="msn-goal">{st.goal}</p><p className="msn-why">{st.why}</p>
    <div className="msn-progress" role="progressbar" aria-valuenow={st.steps.done} aria-valuemax={st.steps.total}><i style={{width:`${st.steps.total?100*st.steps.done/st.steps.total:100}%`}}/></div>
-   {step?<div className="msn-next"><p className="msn-kicker">Next</p><p><b>{step.title}</b></p>
-     {step.do.cli&&<pre>{step.do.cli.lines.join('\n')}</pre>}{step.do.ui&&<ul>{step.do.ui.map(u=><li key={u}>{u}</li>)}</ul>}
-     <div className="msn-actions">{onShow&&<button onClick={()=>{const t=showMe(run,step);if(t)onShow(t);}}>Show me</button>}
-      {step.do.cli&&onType&&<button onClick={()=>onType(step.do.cli!.device,step.do.cli!.lines)}>Type it</button>}
-      <button onClick={()=>{const r=doThisStep(run);setRun(r.run);onBoard(boardOf(r.run),r.did?`Done for you: ${r.did}`:'Next milestone');if(r.did)onDoIt?.(r.did);setHelp(null);}}>Do this step</button>
-      <button onClick={()=>setWhy(w=>!w)} aria-expanded={why}>Explain</button></div>
+   {m2.prep&&step?<div className="msn-prep"><p>{st.steps.total-st.steps.done} preparation steps left: racking, cabling, labels and each device’s name, users and management.</p>
+     <div className="msn-actions"><button className="primary" onClick={()=>{const r=prepareAll(run);setRun(r);onBoard(boardOf(r),'Devices prepared');setHelp(null);}}>Prepare the devices for me</button><button className="msn-link" onClick={()=>setShowPrep(x=>!x)} aria-expanded={showPrep}>{showPrep?'Hide the steps':'I’ll do it myself'}</button></div>
+     {run.defs[run.current+1]&&<p className="msn-then">Then: <b>{run.defs[run.current+1].title}</b></p>}</div>:null}
+   {step&&(!m2.prep||showPrep)?<div className="msn-next"><p className="msn-kicker">Next</p><p><b>{step.title}</b></p>
+     {cli&&<pre aria-label={`Commands for ${cli.deviceName}`}>{cli.shown.map((l,i)=><span key={i} className={l.kind==='password'?'msn-pw':''}>{l.kind==='password'?`${l.text}   ← enable secret (lab)`:l.text}{'\n'}</span>)}</pre>}{step.do.ui&&<ul>{step.do.ui.slice(0,6).map(u=><li key={u}>{u}</li>)}{step.do.ui.length>6&&<li className="fine">…and {step.do.ui.length-6} more</li>}</ul>}
+     <div className="msn-actions">{cli&&onType?<button className="primary" onClick={()=>onType(cli.device,step.do.cli!.lines)}>Type it</button>:<button className="primary" onClick={()=>{const r=doThisStep(run);setRun(r.run);onBoard(boardOf(r.run),r.did?`Done for you: ${r.did}`:'Next milestone');if(r.did)onDoIt?.(r.did);setHelp(null);}}>Do this step</button>}
+      {onShow&&<button className="msn-link" onClick={()=>{const t=showMe(run,step);if(t)onShow(t);}}>Show me</button>}
+      {cli&&onType&&<button className="msn-link" onClick={()=>{const r=doThisStep(run);setRun(r.run);onBoard(boardOf(r.run),r.did?`Done for you: ${r.did}`:'Next milestone');if(r.did)onDoIt?.(r.did);setHelp(null);}}>Do it for me</button>}
+      <button className="msn-link" onClick={()=>setWhy(w=>!w)} aria-expanded={why}>Explain</button></div>
      {ex&&<div className="msn-explain"><p>{ex.why}</p>{ex.chips.map(c=><p key={c.title}><b>{c.title}.</b> {c.why}</p>)}</div>}</div>
-   :<div className="msn-check"><p className="msn-kicker">Checkpoint</p><ul>{st.checks.map(c=><li key={c.id} className={c.ok?'ok':'bad'}>{c.ok?'✓':'✕'} {c.label}{!c.ok&&<small> — {c.detail}</small>}</li>)}</ul>
+   :!step?<div className="msn-check"><p className="msn-kicker">Checkpoint</p><ul>{st.checks.map(c=><li key={c.id} className={c.ok?'ok':'bad'}>{c.ok?'✓':'✕'} {c.label}{!c.ok&&<small> — {c.detail}</small>}</li>)}</ul>
      {st.done?<button className="primary" onClick={()=>{const md=run.defs[run.current];const r=doThisStep(run);setRun(r.run);if(r.learned){setNote(r.learned);onReflect?.(m.id,md.id,r.learned);}const nb=boardOf(r.run,Math.min(r.run.current,total-1));if(nb!==board)onBoard(nb,'Next milestone');}}>Continue ▸</button>
-      :<button onClick={()=>{const w=whyNotWorking(run,level);setHelp({level:'hint',text:w.text});setWalk(w.walk??null);setStuck(s=>noteCheckFail(s,st.id));}}>Why isn’t it working?</button>}</div>}
+      :<button onClick={()=>{const w=whyNotWorking(run,level);setHelp({level:'hint',text:w.text});setWalk(w.walk??null);setStuck(s=>noteCheckFail(s,st.id));}}>Why isn’t it working?</button>}</div>:null}
   </div>}
   {walk&&<PacketWalk walk={walk} onShow={onShow}/>}
   {note&&<p className="msn-learned" role="status">✦ {note}</p>}

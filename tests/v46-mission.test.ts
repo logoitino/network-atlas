@@ -37,7 +37,7 @@ test('adaptive help: one suggestion at a time, escalating nudge → hint → sho
 test('root cause first: the one fault that unblocks the most, layer-first',()=>{
  const b0=planScenario('dual-isp-campus').board;const b={...b0,devices:b0.devices.map(d=>d.name==='A-SW1'?{...d,power:false}:d)};
  const r=rootCauseFirst(b);assert.ok(r.length>=1);const blocks=r.map(x=>x.blocks.length);assert.ok(r[0].blocks.length>=1);
- const u=unblockFirst(b,'beginner');assert.match(u.text,/Fix this first: .*It unblocks \d+ thing/);
+ const u=unblockFirst(b,'beginner');assert.match(u.text,/Fix this first: A-SW1 is powered off/);
  assert.match(unblockFirst(b0).text,/works/i,'a healthy board has nothing to fix');void blocks;
  const fake=rootCauseFirst(b,()=>[{id:'x',title:'X',layer:'physical',blocks:['a','b'],why:{beginner:'b',expert:'e'}}]);assert.equal(fake[0].key,'x','engine rootCauses() used when given');
 });
@@ -77,7 +77,7 @@ import {initProgress as ip3,assistRest as ar3} from '../src/learn/howto.ts';
 import {missionPlan} from '../src/planner/mission.ts';
 test('missions follow the planner’s missionPlan: same ordered steps, engine checkpoints with readable names, then the failure drills',()=>{
  for(const id of ['mpls-l3vpn','capstone','dual-isp']){const m=MISSIONS.find(x=>x.id===id)!;const run=startMission(id,0);const plan=missionPlan(m.scenario);
-  assert.deepEqual(run.defs.slice(0,plan.length).map(d=>d.stepIds),plan.map(p=>p.steps),`${id}: steps from missionPlan`);assert.ok(run.defs.slice(0,plan.length).every(d=>d.title&&d.goal&&d.learned));}
+  const flat=run.defs.filter(d=>d.stepIds?.length).flatMap(d=>d.stepIds!);assert.deepEqual(flat,plan.flatMap(p=>p.steps),`${id}: the same ordered steps as missionPlan`);assert.ok(run.defs[0].prep,'prep grouped first');assert.ok(run.defs.every(d=>d.title&&d.goal&&d.learned));}
  let run=startMission('mpls-l3vpn',0);const labels:string[]=[];let n=0;while(!missionDone(run)&&n<500){const st=milestoneState(run,run.current,{tick:false});if(st.done)labels.push(...st.checks.map(c=>c.label));run=doThisStep(run).run;n++;}
  assert.ok(labels.includes('PE-1 ↔ P-1 link up')&&labels.includes('P-2 ↔ PE-2 link up'),labels.join(' | '));assert.ok(labels.some(l=>/P-2 LDP neighbor up/.test(l)));assert.ok(run.defs.at(-1)!.id.endsWith(':drills'));
 });
@@ -90,4 +90,43 @@ test('vendor variants and the capstone how-to: "Do the rest" completes, drills p
   assert.deepEqual(h.steps.filter(s=>!r.progress.done.has(s.id)&&!s.realGear&&!s.extra).map(s=>s.title),[],`${id}/${v??'cisco'}`);for(const d of h.steps.filter(s=>s.id.startsWith('drill:')))assert.ok(d.check!(r.board).ok,`${id}/${v} ${d.title}`);}
  const mc=bh2('multicast-video','expert');assert.ok(mc.steps.some(s=>(s.do.ui??[]).some(u=>/iperf -c 239\.1\.1\.1 -u -T 32/.test(u))),'multicast drill uses iperf');
  const cat=missions();assert.deepEqual(cat.find(c=>c.id==='dual-isp')!.vendors.map(v=>v.id),['cisco','arista','juniper','aruba']);assert.ok(cat.find(c=>c.id==='capstone')!.planned);
+});
+
+import {appliedAlready,cliFor,prepareAll,physicalCauses,plannedNameOf,missionDefs,syncBoard} from '../src/learn/mission.ts';
+import {runLiveCli as rlc,initialCli as ic} from '../src/manage.ts';
+import {createNetRuntime as cnr} from '../src/net/engine.ts';
+test('QA v46 P1-1/P1-2: progress follows the live board — typing a step by hand (from a fresh console, enable + lab secret first) advances it',()=>{
+ let run=startMission('bgp-te',0);run=prepareAll(run);assert.ok(!run.defs[run.current].prep,'prepare-all lands on the first real milestone');
+ // back up: a fresh run, walk to the first CLI base step and type it by hand
+ run=startMission('bgp-te',0);let st=milestoneState(run,run.current);let guard=0;while(!(st.next?.do.cli&&/Base settings/.test(st.next.title))&&guard++<200){run=doThisStep(run).run;st=milestoneState(run,run.current);}
+ const step=st.next!;const before=st.steps.done;const cli=cliFor(run,step)!;assert.equal(cli.lines[0],'enable','typed lines start in user mode');assert.equal(cli.shown[0].text,'enable');
+ let b=boardOf(run);let ses=ic;const rt=cnr();for(const l of cli.lines){const r=rlc(b,cli.device,ses,l,rt);b=r.board;ses=r.session;assert.doesNotMatch(r.output,/% ?(Invalid|Incomplete)|line command/,l);}
+ assert.ok(appliedAlready(step,b),'the board now holds what the step configures');run=syncBoard(run,b);const st2=milestoneState(run,run.current);assert.ok(st2.steps.done>before,'progress moved without "Do this step"');assert.notEqual(st2.next?.id,step.id);
+ assert.ok(!run.tracks['bgp-te']!.progress.assisted.has(step.id),'typed by the learner: not assisted');
+});
+test('QA v46 P1-4: an admin-down link is named first; never "add a route" when layer 1 explains it',()=>{
+ const b0=planScenario('bgp-te').board;const b={...b0,devices:b0.devices.map(d=>/^EDGE-/.test(d.name)?{...d,disabled:[...d.disabled,'Cu1']}:d)};
+ const p=physicalCauses(b)!;assert.ok(p);assert.match(p.text,/EDGE-A .*shut down.*EDGE-B .*shut down/);assert.match(p.text,/no shutdown/);
+ const u=unblockFirst(b);assert.doesNotMatch(u.text,/add a route/i);assert.equal(u.cause?.layer,'physical');assert.equal(physicalCauses(b0),undefined,'healthy board: no physical cause');
+ let run=startMission('bgp-te',0);const ix=run.defs.findIndex(d=>(d.engine??[]).some(c=>c.kind==='reach')||(d.checks??[]).some(c=>c.kind==='internet'||c.kind==='reach'));assert.ok(ix>0);while(run.current<ix)run=doThisStep(run).run;while(milestoneState(run,run.current,{tick:false}).next)run=doThisStep(run).run;
+ const t=run.tracks['bgp-te']!;t.board={...t.board,devices:t.board.devices.map(d=>/^EDGE-/.test(d.name)?{...d,disabled:[...d.disabled,'Cu1']}:d)};
+ const w=whyNotWorking(run);assert.match(w.text,/^Fix this first: EDGE-A/);assert.doesNotMatch(w.text,/add a route/i);assert.ok(w.walk,'with the packet walk');
+});
+test('QA v46 P1-5/P2: every tour stop has a focus; planned names; one milestone count; prep first; unique lessons; no repeated name in walk rows',()=>{
+ for(const id of ['bgp-te','mpls-l3vpn','dot1x-nac','multicast-video','capstone']){const b0=planScenario(id as never,{},{unconfigured:true}).board;for(const s of narrate(b0))assert.ok(s.focus.ids.length>0,`${id} ${s.layer}`);for(const s of narrate(planScenario(id as never).board))assert.ok(s.focus.ids.length>0,`${id} built ${s.layer}`);}
+ const run=startMission('bgp-te',0);const r=boardOf(run).devices.filter(d=>d.kind==='router');assert.ok(r.some(d=>plannedNameOf(d)==='EDGE-A'),'factory "Router" carries its planned name');
+ for(const m of MISSIONS){const c=missions().find(x=>x.id===m.id)!;assert.equal(c.milestones,missionDefs(m).length,m.id);assert.equal(startMission(m.id,0).defs.length,c.milestones,`${m.id}: palette = guide`);
+  const d=missionDefs(m);assert.ok(d[0].prep,`${m.id} opens with grouped prep`);assert.equal(new Set(d.map(x=>x.learned)).size,d.length,`${m.id}: lessons unique`);}
+ let p=reflect(emptyAcademy(),'bgp-te','bgp-te:prep');p=reflect(p,'bgp-te','bgp-te:prep');assert.equal(p.journal.length,1,'no duplicate journal lesson');
+ const w=packetWalk(planScenario('bgp-te').board,'HOST-1','8.8.8.8','expert');for(const s of w.steps)assert.ok(!s.text.startsWith(s.deviceName),`row repeats the name: ${s.deviceName} ${s.text}`);
+});
+
+test('v47: tour stops frame their own devices — Security the NAT/firewall/AAA devices, Services the servers, no stop repeats another stop',()=>{
+ const nm=(b:ReturnType<typeof boardOf>,ids:string[])=>ids.map(i=>{const d=b.devices.find(x=>x.id===i)!;return plannedNameOf(d)??d.name;}).sort();
+ for(const [lbl,b] of [['fresh',boardOf(startMission('dual-isp',0))],['built',planScenario('dual-isp-campus').board]] as const){const t=narrate(b);const by=(l:string)=>t.find(s=>s.layer===l);
+  assert.deepEqual(nm(b,by('security')!.focus.ids),['R1','R2'],`${lbl}: security = the NAT edge routers`);
+  const keys=t.filter(s=>s.layer!=='walk').map(s=>[...s.focus.ids].sort().join(','));assert.equal(new Set(keys).size,keys.length,`${lbl}: every stop frames something different`);
+  assert.ok(by('physical')!.focus.ids.length>by('security')!.focus.ids.length);}
+ const nac=planScenario('dot1x-nac').board;const t=narrate(nac);assert.ok(nm(nac,t.find(s=>s.layer==='security')!.focus.ids).includes('RADIUS-1'),'AAA server in Security');assert.ok(nm(nac,t.find(s=>s.layer==='services')!.focus.ids).includes('SRV-1'));
+ const bgp=boardOf(startMission('bgp-te',0));for(const s of narrate(bgp).filter(x=>x.layer==='security'||x.layer==='l3'))assert.ok(!nm(bgp,s.focus.ids).some(n=>/^(ISP|INET)/.test(n)),`${s.layer}: providers are not your devices`);
 });

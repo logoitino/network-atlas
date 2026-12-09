@@ -76,3 +76,14 @@ main.studio{overflow:hidden}.st-hb{overflow:hidden;min-height:0;height:100%}
 .st-mop>summary{list-style:none;cursor:pointer}.st-mop>summary::-webkit-details-marker{display:none}
 .st-mop>summary h3::before{content:"▸";display:inline-block;margin-right:6px;transition:transform var(--atlas-dur-ui,180ms) var(--atlas-ease-out,ease-out)}.st-mop[open]>summary h3::before{transform:rotate(90deg)}
 .st-mop-checks{margin:4px 0 0;padding-left:0;list-style:none;color:#33454d;font-size:var(--fs-xs,11px)}
+/* v46 QA P1-6: three questions first, the rest under More options with the reasons */
+.st-quick>fieldset,.st-quick>label{grid-column:1/-1}
+.st-quick>label input,.st-quick>label select{max-width:320px}
+.st-more{border-top:1px solid #e3eaee;padding-top:var(--sp-3,12px)}
+.st-more>summary{cursor:pointer;font-weight:600;color:#0b6b4f;min-height:28px;display:flex;align-items:center}
+
+.st-inferred li{display:grid;grid-template-columns:1fr auto;gap:2px var(--sp-2,8px);padding:var(--sp-2,8px) var(--sp-3,12px);border:1px solid #e3eaee;border-radius:10px;background:#f9fbfc}
+.st-inferred li b{font-weight:600}.st-inferred .st-val{font-variant-numeric:tabular-nums;text-transform:capitalize;color:#0b6b4f}
+.st-inferred small{grid-column:1/-1;color:#5b6b73;font-size:var(--t-meta,11px)}.st-inferred li.mine .st-val{color:#92400e}
+.st-more-fields{border:0!important;padding:var(--sp-2,8px) 0 0!important;background:transparent!important}
+.st-why-line{grid-column:1/-1;color:#5b6b73;font-size:var(--t-meta,11px);line-height:1.35}.st-check .st-why-line{display:block;margin-left:22px}.st-check{flex-wrap:wrap}

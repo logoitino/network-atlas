@@ -3,7 +3,7 @@
    project (saved locally), opens the planned network in the Builder / Diagram / Data Center / World, and links to the
    Field Handbook for the why. Data: studioData.ts (planner's studio.ts + learn's handbook.ts when they land). */
 import {useEffect,useMemo,useState} from 'react';
-import {PHASES,studio,handbook,defaultRequirements,defaultsFor,type Phase,type Requirements,type Scale,type CheckStatus,type Mop} from './studioData';
+import {PHASES,studio,handbook,defaultRequirements,smartFor,inferredFor,typicalUsers,type Phase,type Requirements,type Scale,type CheckStatus,type Mop} from './studioData';
 import {requestRun,openHandbook,requestLink} from './bridge';
 import {withViewTransition} from '../../motion/viewTransition';
 import {ProTip} from './ProTip';
@@ -27,13 +27,20 @@ export function ProjectStudio({onNavigate}:{onNavigate:StudioNav}){
  useEffect(()=>{try{localStorage.setItem(KEY,JSON.stringify(p));}catch{/* private mode */}},[p]);
  useEffect(()=>{const f=()=>{setP({req:defaultRequirements(),step:'plan',done:{},mopDone:{},updated:Date.now()});};window.addEventListener('atlas:studio-new',f);return()=>window.removeEventListener('atlas:studio-new',f);},[]);
  /* the Field Handbook opens beside the Studio (Why? on a check, Handbook on a material, Pro tip ▸ More) */
- const [hb,setHb]=useState<{card?:string}|null>(null),[showPass,setShowPass]=useState(false);
+ const [hb,setHb]=useState<{card?:string}|null>(null),[showPass,setShowPass]=useState(false),[moreOpen,setMoreOpen]=useState(false);
  useEffect(()=>{const f=(e:Event)=>setHb({card:(e as CustomEvent<string>).detail||undefined});window.addEventListener('atlas:handbook',f);return()=>window.removeEventListener('atlas:handbook',f);},[]);
+ const edited=new Set(p.edited??[]);const inferred=inferredFor(p.req.scale,p.req.users,p.req.vendor);
+ /* one list: each field under More options carries the planner's reason for its value (or says it is yours) */
+ const why=(k:string)=>{const x=inferred.find(i=>i.key===k);return x?<small className="st-why-line">{edited.has(k)?'Your choice.':x.why}</small>:null;};
  const r=p.req,design=useMemo(()=>studio.design(r),[r]),materials=useMemo(()=>studio.materials(r,design),[r,design]),phases=useMemo(()=>studio.build(r,design),[r,design]),mops=useMemo(()=>studio.mops(r,design),[r,design]);
  const set=(patch:Partial<Project>)=>setP(x=>({...x,...patch,updated:Date.now()}));
  const setReq=(patch:Partial<Requirements>)=>setP(x=>{const ed=new Set(x.edited??[]);for(const k of Object.keys(patch))if(k!=='scale')ed.add(k);
   /* v45 QA P1-10: a new project type brings its own sensible defaults for everything the user has not typed */
-  let req={...x.req,...patch};if(patch.scale&&patch.scale!==x.req.scale){const d=defaultsFor(patch.scale);for(const [k,v] of Object.entries(d))if(!ed.has(k))(req as Record<string,unknown>)[k]=v;}
+  let req={...x.req,...patch};
+  if((patch.scale&&patch.scale!==x.req.scale)||(patch.users!==undefined&&patch.users!==x.req.users)||(patch.vendor&&patch.vendor!==x.req.vendor)){
+   /* the three quick answers: the planner infers the rest (smartDefaults); a new scale also gets its typical head count unless typed */
+   const users=patch.users??(patch.scale&&!ed.has('users')?typicalUsers(patch.scale):req.users);
+   const base=smartFor(req.scale,users,req.vendor);for(const [k,v] of Object.entries(base))if(k!=='scale'&&k!=='vendor'&&(k==='users'||!ed.has(k)))(req as Record<string,unknown>)[k]=v;req.users=users;}
   return {...x,req,edited:[...ed],updated:Date.now()};});
  const go=(s:Phase)=>withViewTransition(()=>set({step:s}),{kind:'studio-step'});
  const allTasks=phases.flatMap(ph=>ph.tasks.flatMap(t=>t.checklist.map((c,i)=>`${ph.id}/${t.id}/${i}`)));
@@ -51,21 +58,26 @@ export function ProjectStudio({onNavigate}:{onNavigate:StudioNav}){
    <header className="st-head"><div><small>Step {idx+1} of {PHASES.length}</small><h2 id="st-title">{cur.label}</h2><p>{cur.blurb}</p></div>
     <ProTip ctx={{where:'studio',phase:p.step,scale:r.scale}}/></header>
    <div className="st-body" key={p.step}>
-    {p.step==='plan'&&<form className="st-form" onSubmit={e=>{e.preventDefault();go('design');}}>
+    {p.step==='plan'&&<form className="st-form st-quick" onSubmit={e=>{e.preventDefault();go('design');}}>
+     {/* v46 QA P1-6: three questions — the planner (smartDefaults) fills the rest, each choice with its reason, under More options */}
+     <fieldset className="st-wide st-scales"><legend>1 · What are you building?</legend>{SCALES.map(s=><label key={s.id} className={r.scale===s.id?'on':''}><input type="radio" name="scale" checked={r.scale===s.id} onChange={()=>setReq({scale:s.id})}/><b>{s.label}</b><small>{s.hint}</small></label>)}</fieldset>
+     <label><span>2 · How many people?</span><input aria-label="People" type="number" min={1} value={r.users} onChange={e=>setReq({users:Math.max(1,+e.target.value)})}/></label>
+     <label><span>3 · Any vendor preference?</span><select aria-label="Vendor" value={r.vendor} onChange={e=>setReq({vendor:e.target.value as Requirements['vendor']})}><option value="any">No preference</option><option value="cisco">Cisco</option><option value="arista">Arista</option><option value="juniper">Juniper</option><option value="aruba">HPE Aruba</option></select></label>
+     <div className="st-actions st-wide"><button type="submit" className="primary" disabled={!r.name}>Design it →</button></div>
+     <details className="st-wide st-more" open={moreOpen} onToggle={e=>setMoreOpen((e.currentTarget as HTMLDetailsElement).open)}><summary>More options — {inferred.length} chosen for you, each with why</summary>
+      <div className="st-form st-more-fields">
      <label className="st-wide"><span>Project name</span><input aria-label="Project name" value={r.name} onChange={e=>setReq({name:e.target.value})} required aria-invalid={!r.name||undefined}/>{!r.name&&<span className="field-error">Give the project a name.</span>}</label>
-     <fieldset className="st-wide st-scales"><legend>What are you building?</legend>{SCALES.map(s=><label key={s.id} className={r.scale===s.id?'on':''}><input type="radio" name="scale" checked={r.scale===s.id} onChange={()=>setReq({scale:s.id})}/><b>{s.label}</b><small>{s.hint}</small></label>)}</fieldset>
-     <label><span>People</span><input aria-label="People" type="number" min={1} value={r.users} onChange={e=>setReq({users:Math.max(1,+e.target.value)})}/></label>
-     <label><span>Sites / buildings</span><input aria-label="Sites / buildings" type="number" min={1} value={r.sites} onChange={e=>setReq({sites:Math.max(1,+e.target.value)})}/></label>
-     <label><span>Wired drops</span><input type="number" min={0} aria-label="Wired drops" aria-describedby="st-help-wired" value={r.wired} onChange={e=>setReq({wired:Math.max(0,+e.target.value)})}/><span className="field-help" id="st-help-wired">Desks, printers, APs — one cable each</span></label>
-     <label><span>Cameras</span><input aria-label="Cameras" type="number" min={0} value={r.cameras} onChange={e=>setReq({cameras:Math.max(0,+e.target.value)})}/></label>
-     <label className="st-check"><input type="checkbox" checked={r.wireless} onChange={e=>setReq({wireless:e.target.checked})}/><span>Wi-Fi for everyone</span></label>
-     <label className="st-check"><input type="checkbox" checked={r.voice} onChange={e=>setReq({voice:e.target.checked})}/><span>IP phones (PoE)</span></label>
-     <label><span>Redundancy</span><select aria-label="Redundancy" value={r.redundancy} onChange={e=>setReq({redundancy:e.target.value as Requirements['redundancy']})}><option value="none">None — lowest cost</option><option value="dual-uplink">Dual uplinks</option><option value="dual-isp">Dual uplinks + dual ISP</option></select></label>
-     <label><span>Vendor</span><select aria-label="Vendor" value={r.vendor} onChange={e=>setReq({vendor:e.target.value as Requirements['vendor']})}><option value="any">No preference</option><option value="cisco">Cisco</option><option value="arista">Arista</option><option value="juniper">Juniper</option><option value="aruba">HPE Aruba</option></select></label>
-     <label><span>Budget</span><select aria-label="Budget" value={r.budget??''} onChange={e=>setReq({budget:(e.target.value||undefined) as Requirements['budget']})}><option value="">Not set</option><option value="low">Low — essentials</option><option value="medium">Medium — recommended</option><option value="high">High — best available</option></select></label>
+     <label><span>Sites / buildings</span><input aria-label="Sites / buildings" type="number" min={1} value={r.sites} onChange={e=>setReq({sites:Math.max(1,+e.target.value)})}/>{why('sites')}</label>
+     <label><span>Wired drops</span><input type="number" min={0} aria-label="Wired drops" aria-describedby="st-help-wired" value={r.wired} onChange={e=>setReq({wired:Math.max(0,+e.target.value)})}/><span className="field-help" id="st-help-wired">Desks, printers, APs — one cable each</span>{why('wired')}</label>
+     <label><span>Cameras</span><input aria-label="Cameras" type="number" min={0} value={r.cameras} onChange={e=>setReq({cameras:Math.max(0,+e.target.value)})}/>{why('cameras')}</label>
+     <label className="st-check"><input type="checkbox" checked={r.wireless} onChange={e=>setReq({wireless:e.target.checked})}/><span>Wi-Fi for everyone</span>{why('wireless')}</label>
+     <label className="st-check"><input type="checkbox" checked={r.voice} onChange={e=>setReq({voice:e.target.checked})}/><span>IP phones (PoE)</span>{why('voice')}</label>
+     <label><span>Redundancy</span><select aria-label="Redundancy" value={r.redundancy} onChange={e=>setReq({redundancy:e.target.value as Requirements['redundancy']})}><option value="none">None — lowest cost</option><option value="dual-uplink">Dual uplinks</option><option value="dual-isp">Dual uplinks + dual ISP</option></select>{why('redundancy')}</label>
+     <label><span>Budget</span><select aria-label="Budget" value={r.budget??''} onChange={e=>setReq({budget:(e.target.value||undefined) as Requirements['budget']})}><option value="">Not set</option><option value="low">Low — essentials</option><option value="medium">Medium — recommended</option><option value="high">High — best available</option></select>{why('budget')}</label>
      <label><span>Go-live</span><input aria-label="Go-live" type="date" value={r.deadline??''} onChange={e=>setReq({deadline:e.target.value||undefined})}/></label>
      <label className="st-wide"><span>Notes</span><textarea aria-label="Notes" rows={2} value={r.notes??''} onChange={e=>setReq({notes:e.target.value})} placeholder="Anything special: listed building, outdoor APs, existing gear to reuse…"/></label>
-     <div className="st-actions st-wide"><button type="submit" className="primary" disabled={!r.name}>Design it →</button></div>
+      </div>
+     </details>
     </form>}
     {p.step==='design'&&<>
      <div className="st-card"><h3>The planned network <small>{design.summary}</small></h3>
@@ -111,6 +123,7 @@ function MopCard({m,done,onDone,onRun,open}:{m:Mop;done:Record<string,boolean>;o
    {s.verify?.some(v=>!CLI.test(v))?<ul className="st-mop-checks">{s.verify.filter(v=>!CLI.test(v)).map((v,j)=><li key={j}>☐ {v}</li>)}</ul>:null}</li>;})}</ol></details>;
 }
 
+const fmtVal=(v:unknown)=>v===true?'Yes':v===false?'No':v===null||v===undefined?'—':typeof v==='number'?v.toLocaleString():String(v).replace(/-/g,' ');
 const slug=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'project';
 const csv=(v:unknown)=>{const s=String(v);return /[",\n]/.test(s)?`"${s.replace(/"/g,'""')}"`:s;};
 function downloadBytes(name:string,type:string,data:Uint8Array){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data as BlobPart],{type}));a.download=name;document.body.appendChild(a);a.click();window.setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},0);}

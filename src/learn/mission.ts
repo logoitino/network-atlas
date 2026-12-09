@@ -13,8 +13,11 @@ import {missionPlan,MISSION_SCENARIOS,type Milestone as PlanMilestone} from '../
 import {initProgress,tickProgress,markStep,type GuideStep,type GuideProgress,type HowTo,type GuideTarget,targetOf} from './howto.ts';
 import {reach} from '../exercises/kit.ts';
 import {pathOf} from './protocolLab.ts';
+import {portDisplayName} from '../portNames.ts';
 import {createNetRuntime} from '../net/engine.ts';
 import {checkSetup,type Diagnosis,type Fault} from '../net/diagnose.ts';
+import {flavorOf} from '../cli/common.ts';
+import {labEnableSecret} from '../cli/intents.ts';
 import {milestoneStatus,rootCauses,explainPath,type Check as EngineCheck,type PathStep} from '../net/mission.ts';
 import type {LearnerLevel} from './levels.ts';
 import type {AcademyProgress} from './academy.ts';
@@ -25,8 +28,10 @@ export type Group='site'|'boot'|'l2'|'l3'|'svc'|'end'|'prove'|'fail'|'hand';
 const GROUP_PHASES:Record<Group,string[]>={site:['survey','receiving','rack','power','cable','label','inspect','certify'],boot:['console','firmware','base'],l2:['l2'],l3:['l3'],svc:['services'],end:['endpoints'],prove:['verify','save','burnin'],fail:['failover'],hand:['acceptance','handover','real-gear']};
 /** A checkpoint the engine verifies (device names, resolved on the board). Mirrors the engine's milestoneStatus check kinds. */
 export type Check={id:string;label:string}&({kind:'reach';from:string;to:string}|{kind:'internet';from:string}|{kind:'authorized';host:string;switch:string}|{kind:'mcastReceives';source:string;group:string;hosts:string[]}|{kind:'bgpExit';from:string;to:string;via:string}|{kind:'bgpBest';device:string;prefix:string;via:string});
-export type MilestoneDef={id:string;title:string;goal:string;why:string;learned:string;groups:Group[];checks?:Check[];
+export type MilestoneDef={id:string;title:string;goal:string;why:string;learned:string;groups:Group[];checks?:Check[];/** physical prep and bring-up, grouped and collapsed in the guide */prep?:boolean;
  /** explicit how-to step ids (from the planner's missionPlan) instead of phase groups */stepIds?:string[];/** engine Check objects (device ids) from missionPlan */engine?:EngineCheck[];/** device names to frame when the milestone opens */focus?:string[];/** a different scenario (capstone) */scenario?:ScenarioId};
+/** The name a device will have once configured (mission boards start with factory hostnames): show it as a ghost tag. */
+export const plannedNameOf=(d:Device)=>(d as Device&{plannedName?:string}).plannedName;
 export type Mission={id:string;title:string;level:'intermediate'|'expert';summary:string;scenario:ScenarioId;minutes:number;milestones:MilestoneDef[]};
 export type CheckResult={id:string;label:string;ok:boolean;detail:string};
 
@@ -106,9 +111,22 @@ const scenOf=(m:Mission,md:MilestoneDef)=>md.scenario??m.scenario;
 export function startMission(id:string,now=Date.now(),o:{vendor?:string}={}):MissionRun{
  const m=mission(id);if(!m)throw new Error(`Unknown mission ${id}`);const tracks:MissionRun['tracks']={};
  const v=o.vendor&&o.vendor!=='cisco'?o.vendor as HowToVendor:undefined;
- const defs=planDefs(m,v)??m.milestones;
- for(const md of defs){const sc=md.scenario??m.scenario;if(tracks[sc])continue;const h=buildHowTo(sc,'simple',v?{vendor:v}:{});const b=h.start!();let names:Record<string,string>={};try{names=Object.fromEntries(planScenario(sc,v?{vendor:v} as never:{}).board.devices.map(d=>[d.id,d.name]));}catch{names={};}tracks[sc]={howto:h,board:b,progress:initProgress(h,b),names};}
+ const defs=missionDefs(m,v);
+ for(const md of defs){const sc=md.scenario??m.scenario;if(tracks[sc])continue;const h=buildHowTo(sc,'simple',v?{vendor:v}:{});const b=h.start!();let names:Record<string,string>={};try{names=Object.fromEntries(planScenario(sc,v?{vendor:v} as never:{}).board.devices.map(d=>[d.id,d.name]));}catch{names={};}for(const d of b.devices){const pn=names[d.id];if(pn&&pn!==d.name)(d as Device&{plannedName?:string}).plannedName=pn;}tracks[sc]={howto:h,board:b,progress:initProgress(h,b),names};}
  return {mission:id,tracks,current:0,startedAt:now,learned:[],defs,...(v?{vendor:v}:{})};
+}
+const DEFS=new Map<string,MilestoneDef[]>();
+/** The milestones a mission follows — one source for the guide and the palette: the planner's plan (or the authored list),
+    with physical prep and bring-up grouped into one opening milestone and no lesson repeated. */
+export function missionDefs(m:Mission,v?:HowToVendor):MilestoneDef[]{
+ const key=`${m.id}:${v??''}`;const hit=DEFS.get(key);if(hit)return hit;
+ const raw=planDefs(m,v)??m.milestones;const isPrep=(d:MilestoneDef)=>d.groups.every(g=>g==='site'||g==='boot');
+ const lead:MilestoneDef[]=[];let k=0;while(k<raw.length&&isPrep(raw[k])&&!raw[k].scenario?.startsWith('x')&&(!lead.length||(raw[k].scenario??m.scenario)===(lead[0].scenario??m.scenario))){lead.push(raw[k]);k++;}
+ const prep:MilestoneDef[]=lead.length?[{id:`${m.id}:prep`,title:'Get the devices ready',goal:'Every device is racked, cabled, powered, labelled and has its name, users and management.',why:'The interesting part of this mission needs devices that are mounted, reachable and named — do this part quickly.',
+  learned:'Preparation — racking, cabling, labels, a console baseline — comes before any design work.',groups:[...new Set(lead.flatMap(d=>d.groups))],prep:true,
+  ...(lead.some(d=>d.stepIds)?{stepIds:lead.flatMap(d=>d.stepIds??[])}:{}),...(lead.some(d=>d.engine)?{engine:lead.flatMap(d=>d.engine??[])}:{}),...(lead.some(d=>d.checks)?{checks:lead.flatMap(d=>d.checks??[])}:{}),...(lead[0].scenario?{scenario:lead[0].scenario}:{}),focus:lead.flatMap(d=>d.focus??[]).slice(0,3)}]:[];
+ const seen=new Set<string>();const out=[...prep,...raw.slice(k)].map(d=>{if(!seen.has(d.learned)){seen.add(d.learned);return d;}const alt=`${d.title}: ${d.why.split(/(?<=[.!?])\s/)[0]}`;seen.add(alt);return {...d,learned:alt};});
+ DEFS.set(key,out);return out;
 }
 const STAGE_GROUP:Record<string,Group>={physical:'site',staging:'boot',base:'boot',l2:'l2',l3:'l3',services:'svc',endpoints:'end',prove:'prove'};
 const STAGE_LEARNED:Record<string,string>={physical:'Everything starts with mounting, power from both feeds and cabling to the plan.',staging:'First contact is the console: firmware and staging before configuration.',base:'Every device gets a name, users and management before anything else.',
@@ -116,7 +134,7 @@ const STAGE_LEARNED:Record<string,string>={physical:'Everything starts with moun
 /** The planner's ordered milestones (missionPlan) with this mission's words where they fit, plus the how-to's failure drills. */
 function planDefs(m:Mission,vendor?:HowToVendor):MilestoneDef[]|undefined{
  if(!(MISSION_SCENARIOS as string[]).includes(m.scenario))return;let plan:PlanMilestone[];try{plan=missionPlan(m.scenario,vendor?{vendor}:{});}catch{return;}if(!plan.length)return;
- const defs=plan.map(p=>{const stage=p.id.split(':').pop()!;const g=STAGE_GROUP[stage]??'prove';const mine=m.milestones.find(x=>!x.scenario&&x.groups.includes(g));
+ const usedMine=new Set<string>();const defs=plan.map(p=>{const stage=p.id.split(':').pop()!;const g=STAGE_GROUP[stage]??'prove';const cand=m.milestones.find(x=>!x.scenario&&x.groups[0]===g&&!usedMine.has(x.id));const mine=cand;if(mine)usedMine.add(mine.id);
   return {id:p.id,title:p.title,goal:mine?.goal??`${p.title}.`,why:p.why,learned:mine?.learned??STAGE_LEARNED[stage]??p.why,groups:[g],stepIds:p.steps,engine:p.checkpoint,focus:p.devices.slice(0,3),scenario:m.scenario} as MilestoneDef;});
  const drills=m.milestones.find(x=>x.groups.includes('fail'));let hasDrills=false;try{hasDrills=buildHowTo(m.scenario,'simple',vendor?{vendor}:{}).steps.some(x=>x.id.startsWith('drill:'));}catch{hasDrills=false;}
  if(hasDrills)defs.push({id:`${m.scenario}:drills`,title:drills?.title??'Fail things on purpose',goal:drills?.goal??'Every failure drill passes.',why:drills?.why??'Redundancy you have not failed is a guess.',learned:drills?.learned??'Drills turn a diagram into a guarantee.',groups:['fail'],scenario:m.scenario,stepIds:[]});
@@ -156,11 +174,22 @@ export type MilestoneState={index:number;id:string;title:string;goal:string;why:
     (verify/drill steps) run here — the checkpoint is the place they are meant to be run. */
 export function milestoneState(run:MissionRun,mi:number,o:{tick?:boolean}={}):MilestoneState{
  const m=mission(run.mission)!,md=run.defs[mi];const t=run.tracks[scenOf(m,md)]!;const steps=milestoneSteps(run,mi);
- if(o.tick!==false)t.progress=tickProgress(t.howto,t.progress,t.board);
+ if(o.tick!==false){t.progress=tickProgress(t.howto,t.progress,t.board);
+  // live: a step without its own check counts as done when the board already holds what it would configure (typed by hand,
+  // pasted, or done by "Type it") — re-applying it changes nothing. In order, so a later step never ticks before an earlier one.
+  for(const s of steps){if(t.progress.done.has(s.id))continue;if(s.check||s.onDemand||!s.apply)break;if(!appliedAlready(s,t.board))break;t.progress={...t.progress,done:new Set([...t.progress.done,s.id])};}}
  const plainLeft=steps.some(s=>!s.onDemand&&!t.progress.done.has(s.id));
  const isDone=(s:GuideStep)=>t.progress.done.has(s.id)||(!plainLeft&&!!s.onDemand&&!!s.check&&(()=>{try{return s.check!(t.board).ok;}catch{return false;}})());
  const done=steps.filter(isDone);const next=steps.find(s=>!isDone(s));const checks=next?[]:[...runChecks(t.board,md.checks??[]),...runEngine(t.board,md.engine??[],t.names)];
  return {index:mi,id:md.id,title:md.title,goal:md.goal,why:md.why,done:!next&&checks.every(c=>c.ok),steps:{done:done.length,total:steps.length},...(next?{next}:{}),checks,focus:md.focus??[]};
+}
+const APPLIED=new WeakMap<Board,Map<string,boolean>>();
+const devSig=(d:Device)=>{const {x:_x,y:_y,...r}=d as Device&{x?:number;y?:number};return JSON.stringify(r);};
+/** True when applying the step to this board would not change any device (its configuration is already there). */
+export function appliedAlready(s:GuideStep,b:Board):boolean{
+ let m=APPLIED.get(b);if(!m){m=new Map();APPLIED.set(b,m);}const c=m.get(s.id);if(c!==undefined)return c;
+ let ok=false;try{const nb=s.apply!(b);const before=new Map(b.devices.map(d=>[d.id,devSig(d)]));ok=nb.devices.length===b.devices.length&&nb.devices.every(d=>before.get(d.id)===devSig(d))&&nb.cables.length===b.cables.length;}catch{ok=false;}
+ m.set(s.id,ok);return ok;
 }
 export const boardOf=(run:MissionRun,mi=run.current)=>{const m=mission(run.mission)!;return run.tracks[scenOf(m,run.defs[Math.min(mi,run.defs.length-1)])]!.board;};
 /** Engine checkpoints (device ids) from the planner, with readable labels. */
@@ -180,6 +209,19 @@ export function doThisStep(run:MissionRun):{run:MissionRun;did?:string;advanced?
  return {run:{...run},did:s.title};
 }
 export const missionDone=(run:MissionRun)=>run.current>=run.defs.length;
+/** The CLI lines of a step as a learner types them by hand from a fresh console ("Type it" hands the step's own lines to the
+    console runner, which enters enable mode itself): `enable` (and the lab enable secret at the Password:
+    prompt) first on platforms that start in user mode, then the step's own lines. `shown` masks nothing — it is the lab's
+    secret — but marks the password line so the UI can render it as a prompt answer. */
+export function cliFor(run:MissionRun,s:GuideStep):{device:string;deviceName:string;lines:string[];shown:{text:string;kind:'cmd'|'password'}[]}|undefined{
+ if(!s.do.cli)return;const b=boardOf(run);const d=b.devices.find(x=>x.id===s.do.cli!.device);if(!d)return;const lines=s.do.cli.lines;
+ let fl='';try{fl=flavorOf(d);}catch{fl='';}const userMode=['ios','nxos','eos','aruba'].includes(fl);const needsPriv=userMode&&lines.some(l=>/^(conf|configure|show run|write|copy|reload)/i.test(l.trim()))&&!/^(en|enable)$/i.test(lines[0]?.trim()??'');
+ const sec=needsPriv?labEnableSecret(d):undefined;const pre=needsPriv?['enable',...(sec?[sec]:[])]:[];
+ const t=run.tracks[mission(run.mission)!.scenario]??Object.values(run.tracks)[0];
+ return {device:d.id,deviceName:t?.names[d.id]??d.name,lines:[...pre,...lines],shown:[...(needsPriv?[{text:'enable',kind:'cmd' as const},...(sec?[{text:sec,kind:'password' as const}]:[])]:[]),...lines.map(text=>({text,kind:'cmd' as const}))]};
+}
+/** Prepare everything in the opening prep milestone at once (the app's work), stopping at the first real milestone. */
+export function prepareAll(run:MissionRun):MissionRun{let r=run;let n=0;while(!missionDone(r)&&r.defs[r.current]?.prep&&n<2000){const x=doThisStep(r);if(!x.did&&!x.advanced)break;r=x.run;n++;}return r;}
 /** Show me: the step's target; Explain: the step's why at the learner's level. */
 export function showMe(run:MissionRun,s:GuideStep):GuideTarget|undefined{return targetOf(s,boardOf(run));}
 export function explain(run:MissionRun,s:GuideStep,level:LearnerLevel='beginner'):{why:string;chips:{title:string;why:string}[]}{return {why:s.why,chips:stepWhy(s,level,2,boardOf(run)).map(w=>({title:w.title,why:w.why}))};}
@@ -227,8 +269,22 @@ export function rootCauseFirst(b:Board,engine?:(b:Board)=>{id:string;title:strin
  for(const d of ds){if(d.ok)continue;const f=d.faults[0];if(!f)continue;const key=f.id;const r=by.get(key)??{key,title:f.title,layer:f.layer,blocks:[],why:f.why,fault:f};r.blocks.push(d.label);by.set(key,r);}
  return [...by.values()].sort((a,z)=>LAYER_ORDER.indexOf(a.layer)-LAYER_ORDER.indexOf(z.layer)||z.blocks.length-a.blocks.length);
 }
+/** Layer 1 first: cabled ports that are administratively down, and powered-off network devices with live neighbours. These
+    explain any routing symptom behind them, so they are named before anything the routing table says. */
+export function physicalCauses(b:Board):{text:string;cause:RootCause}|undefined{
+ const nd=(id:string)=>b.devices.find(d=>d.id===id);const net=new Set(['router','switch','firewall']);const shut:{dev:Device;port:string;peer?:Device}[]=[];
+ for(const c of b.cables)for(const [me,other] of [[c.a,c.b],[c.b,c.a]] as const){const d=nd(me.device);if(d&&net.has(d.kind)&&d.disabled.includes(me.port)&&d.power!==false)shut.push({dev:d,port:me.port,...(nd(other.device)?{peer:nd(other.device)}:{})});}
+ const off=b.devices.filter(d=>net.has(d.kind)&&d.power===false&&b.cables.some(c=>c.a.device===d.id||c.b.device===d.id));
+ if(!shut.length&&!off.length)return;
+ const ifn=(d:Device,p:string)=>{try{return portDisplayName(d,p,'cli');}catch{return p;}};
+ const parts=[...shut.map(x=>`${x.dev.name} ${ifn(x.dev,x.port)}${x.peer?` (to ${x.peer.name})`:''} is shut down`),...off.map(d=>`${d.name} is powered off`)];
+ const fix=[...shut.map(x=>`on ${x.dev.name}: interface ${ifn(x.dev,x.port)} → no shutdown`),...off.map(d=>`power ${d.name} on`)];
+ const cause:RootCause={key:`phys:${parts.join('|')}`,title:parts.join('; '),layer:'physical',blocks:[],why:{beginner:'A port that is switched off (or a device without power) passes no traffic, so everything behind it looks broken too.',expert:'Admin-down links remove connected routes and BGP/OSPF sessions over them; the routing symptoms disappear once layer 1 is back.'},fault:{} as Fault};
+ return {cause,text:`Fix this first: ${parts.join('; ')}. ${fix.length?`Bring ${shut.length+off.length>1?'them':'it'} back: ${fix.join('; ')}. `:''}Routing problems behind ${shut.length+off.length>1?'these':'this'} will clear on their own.`};
+}
 /** The one sentence to say: fix this first, it unblocks N things. */
 export function unblockFirst(b:Board,level:LearnerLevel='beginner',engine?:Parameters<typeof rootCauseFirst>[1]):{text:string;cause?:RootCause}{
+ const phys=physicalCauses(b);if(phys)return phys;
  const r=rootCauseFirst(b,engine);if(!r.length)return {text:'Everything the network is expected to do works.'};const c=r[0];
  const nm=(x:string)=>b.devices.find(d=>d.id===x)?.name??x;const human=(g:string)=>g.replace(/^reach:([^>]+)>(.+)$/,(_m,a:string,z:string)=>`${nm(a)} → ${nm(z)}`).replace(/^internet:(.+)$/,(_m,a:string)=>`${nm(a)} → internet`).replace(/^getDhcp:(.+)$/,(_m,a:string)=>`${nm(a)} gets DHCP`).replace(/^protocol:(.+)$/,(_m,a:string)=>`${a.toUpperCase()} health`);
  c.blocks=c.blocks.map(human);
@@ -241,12 +297,13 @@ export type Walk={ok:boolean;summary:string;steps:WalkStep[];failAt?:number;reas
 const BADGE:Record<PathStep['layer'],{plain:string;tech:string}>={L1:{plain:'Cable',tech:'L1'},L2:{plain:'Switch',tech:'L2'},L3:{plain:'Route',tech:'L3'},L4:{plain:'Port',tech:'L4'},ARP:{plain:'Find the MAC',tech:'ARP'},NAT:{plain:'Translate',tech:'NAT'},MPLS:{plain:'Label',tech:'MPLS'},policy:{plain:'Security rule',tech:'Policy'},service:{plain:'Service',tech:'Service'}};
 /** Beginners get the sentence without the table detail (AD, metric, MACs, TTL); experts get the engine's full line. */
 const plainText=(t:string)=>t.replace(/\s*\((?:BGP|OSPF|static|EIGRP|RIP|directly connected|local)[^)]*\)/g,'').replace(/\s*\(cached afterwards[^)]*\)/g,'').replace(/;\s*TTL decremented/g,'').replace(/\bis at [0-9a-f.]{14}/g,'answers').replace(/\s{2,}/g,' ').trim();
+const dropName=(t:string,name:string)=>t.startsWith(name)?t.slice(name.length).replace(/^[:\s]+/,'').replace(/^./,c=>c.toUpperCase()):t;
 /** A calm, step-by-step packet walk from one device to another (or an IP): layer badges, the failing hop and its reason, and
     a focus target for every step. */
 export function packetWalk(b:Board,from:string,to:string,level:LearnerLevel='beginner',o:{vrf?:string}={}):Walk{
  const f=named(b,from),t=named(b,to);let r:{ok:boolean;summary:string;steps:PathStep[]};
  try{r=explainPath(b,f?.id??from,t?.id??to,o.vrf?{vrf:o.vrf}:{});}catch(e){return {ok:false,summary:(e as Error).message,steps:[]};}
- const steps=r.steps.map(s=>({n:s.n,layer:s.layer,badge:level==='beginner'?BADGE[s.layer].plain:BADGE[s.layer].tech,device:s.device,deviceName:s.deviceName,text:level==='expert'?s.text:plainText(s.text),ok:s.ok,focus:{kind:'path' as const,ids:[s.device,...(s.nextDevice?[s.nextDevice]:[])]}}));
+ const steps=r.steps.map(s=>({n:s.n,layer:s.layer,badge:level==='beginner'?BADGE[s.layer].plain:BADGE[s.layer].tech,device:s.device,deviceName:s.deviceName,text:dropName(level==='expert'?s.text:plainText(s.text),s.deviceName),ok:s.ok,focus:{kind:'path' as const,ids:[s.device,...(s.nextDevice?[s.nextDevice]:[])]}}));
  const bad=steps.find(s=>!s.ok);return {ok:r.ok,summary:r.summary,steps,...(bad?{failAt:bad.n,reason:bad.text}:{})};
 }
 /** "Why isn't it working?": the fix that unblocks the most, plus the packet walk for the first failing reachability check. */
@@ -255,9 +312,12 @@ export function whyNotWorking(run:MissionRun,level:LearnerLevel='beginner'):{tex
  // the first failing reachability checkpoint: authored (device names) or the planner's (device ids)
  const cand:{label:string;from:string;to:string}[]=[...(md.checks??[]).flatMap(c=>c.kind==='reach'?[{label:c.label,from:c.from,to:c.to,id:c.id}]:c.kind==='internet'?[{label:c.label,from:c.from,to:'8.8.8.8',id:c.id}]:[]),
   ...(md.engine??[]).flatMap(c=>c.kind==='reach'?[{label:`${t?.names[c.from]??c.from} reaches ${t?.names[c.to]??c.to}`,from:c.from,to:c.to,id:c.id}]:[])];
- const failing=cand.find(c=>!runChecks(b,[{id:'x',kind:'reach',from:c.from,to:c.to,label:''}])[0].ok);
+ for(const c of md.checks??[])if(c.kind==='bgpExit')cand.push({label:c.label,from:c.from,to:c.to,id:c.id} as never);
+ const failing=cand.find(c=>{const isExit=(md.checks??[]).some(x=>x.kind==='bgpExit'&&x.id===(c as {id?:string}).id);return isExit?!runChecks(b,(md.checks??[]).filter(x=>x.id===(c as {id?:string}).id))[0].ok:!runChecks(b,[{id:'x',kind:'reach',from:c.from,to:c.to,label:''}])[0].ok;});
  const u=unblockFirst(b,level);if(!failing)return {text:u.text};
  const walk=packetWalk(b,failing.from,failing.to,level);
+ // a physical cause explains the routing symptom: lead with it and never suggest adding a route
+ if(u.cause?.layer==='physical')return {text:`${u.text}\nThe checkpoint “${failing.label}” fails because of it — the packet walk shows traffic stopping at step ${walk.failAt??walk.steps.length}.`,walk};
  return {text:walk.failAt?`${failing.label}: the packet stops at step ${walk.failAt} — ${walk.reason} ${u.cause?`\n${u.text}`:''}`.trim():u.text,walk};
 }
 
@@ -270,7 +330,7 @@ export function narrate(b:Board,level:LearnerLevel='beginner'):TourStop[]{
  const ks=kindsOf(b),net=(d:Device)=>(d.net??{}) as Record<string,unknown>;const ids=(f:(d:Device)=>boolean)=>b.devices.filter(f).map(d=>d.id);
  const fiber=b.cables.filter(c=>c.media==='fiber').length,copper=b.cables.length-fiber;const racks=b.racks.length;
  const stops:TourStop[]=[],stopsWalk:TourStop[]=[];const n=(k:string)=>ks.get(k)??0;
- stops.push({layer:'physical',title:'The physical build',focus:{kind:'devices',ids:ids(d=>['router','switch','firewall'].includes(d.kind))},
+ stops.push({layer:'physical',title:'The physical build',focus:{kind:'devices',ids:ids(d=>!['patch','power'].includes(d.kind))},
   text:`${[n('router')&&`${n('router')} router${n('router')>1?'s':''}`,n('switch')&&`${n('switch')} switch${n('switch')>1?'es':''}`,n('firewall')&&`${n('firewall')} firewall${n('firewall')>1?'s':''}`,n('server')&&`${n('server')} server${n('server')>1?'s':''}`,(n('workstation')+n('phone')+n('ap'))&&`${n('workstation')+n('phone')+n('ap')} end devices`].filter(Boolean).join(', ')}${racks?` in ${racks} rack${racks>1?'s':''}`:''}, joined by ${copper} copper and ${fiber} fiber cable${fiber===1?'':'s'}.${level!=='beginner'?' Look for two uplinks per access switch and A/B power on the core — that is where redundancy starts.':''}`});
  const vlans=new Set<number>();let trunks=0,bundles=0;for(const d of b.devices){for(const p of Object.values(d.portProfiles??{})){if(p.mode==='trunk')trunks++;if(p.mode==='access'&&p.vlan)vlans.add(p.vlan);}for(const i of Object.values((net(d).ifaces??{}) as Record<string,{channelGroup?:unknown}>))if(i.channelGroup)bundles++;}
  if(vlans.size||trunks)stops.push({layer:'l2',title:'Switching',focus:{kind:'devices',ids:ids(d=>d.kind==='switch')},text:`${vlans.size} VLAN${vlans.size===1?'':'s'} keep groups of devices apart; ${trunks} trunk port${trunks===1?'':'s'} carry them between switches${bundles?`, and ${bundles} link${bundles===1?' is':'s are'} bundled with LACP`:''}.${level==='expert'?' Check that the spanning-tree root sits on the device that owns the gateway, so forwarding and first hop agree.':''}`});
@@ -278,27 +338,44 @@ export function narrate(b:Board,level:LearnerLevel='beginner'):TourStop[]{
  stops.push({layer:'l3',title:'Routing',focus:{kind:'devices',ids:[...new Set([...ospf,...bgp,...fhrp])]},text:[ospf.length&&`${ospf.length} router${ospf.length>1?'s':''} share routes with OSPF`,bgp.length&&`${bgp.length} speak BGP`,stat.length&&`${stat.length} use static routes`,fhrp.length&&`${fhrp.length} share virtual gateways`].filter(Boolean).join('; ')+(level==='beginner'?'. Routers are how traffic finds its way between networks.':'.')});
  const dhcp=ids(d=>Array.isArray(net(d).dhcpPools)&&(net(d).dhcpPools as unknown[]).length>0),nat=ids(d=>Object.values((net(d).ifaces??{}) as Record<string,{nat?:unknown}>).some(i=>i.nat)),mc=ids(d=>!!net(d).pimRp),rad=ids(d=>!!((net(d).services as {radius?:unknown}|undefined)?.radius));
  const sv=[dhcp.length&&`DHCP on ${dhcp.length} device${dhcp.length>1?'s':''}`,nat.length&&`NAT at ${nat.length} edge${nat.length>1?'s':''}`,mc.length&&'multicast routing with a rendezvous point',rad.length&&'a RADIUS server'].filter(Boolean);
- if(sv.length)stops.push({layer:'services',title:'Services',focus:{kind:'devices',ids:[...dhcp,...nat,...mc,...rad]},text:`The network also provides ${sv.join(', ')}.`});
+ if(sv.length)stops.push({layer:'services',title:'Services',focus:{kind:'devices',ids:[...new Set([...dhcp,...mc,...rad,...ids(d=>d.kind==='server'),...(dhcp.length||mc.length||rad.length?[]:nat)])]},text:`The network also provides ${sv.join(', ')}.`});
  const fw=ids(d=>d.kind==='firewall'),acl=ids(d=>!!net(d).acls&&Object.keys(net(d).acls as object).length>0),auth=ids(d=>Object.values((net(d).ifaces??{}) as Record<string,{auth?:unknown}>).some(i=>i.auth)),vrf=ids(d=>!!net(d).vrfs);
  const sc=[fw.length&&`${fw.length} firewall${fw.length>1?'s':''}`,acl.length&&`access lists on ${acl.length} device${acl.length>1?'s':''}`,auth.length&&'802.1X/MAB on access ports',vrf.length&&'VRFs separating tenants'].filter(Boolean);
  const hosts=b.devices.filter(d=>['workstation','server'].includes(d.kind));const src=hosts[0];
  if(src){const w=packetWalk(b,src.id,'8.8.8.8',level);const ww=w.ok||!hosts[1]?w:packetWalk(b,src.id,hosts[hosts.length-1].id,level);
   if(ww.steps.length)stopsWalk.push({layer:'walk',title:`Follow one packet from ${src.name}`,text:`${ww.summary}. ${level==='beginner'?'Each step is one decision a device makes: which cable, which switch port, which router.':'Each step is one lookup: ARP, MAC table, routing table, NAT, policy.'}`,focus:{kind:'path',ids:[...new Set(ww.steps.map(s=>s.device))]},walk:ww});}
- stops.push({layer:'security',title:'Security',focus:{kind:'devices',ids:[...fw,...acl,...auth,...vrf]},text:sc.length?`Protection comes from ${sc.join(', ')}.`:'No firewalls, ACLs or port authentication yet — everything can reach everything.'});
- return [...stops,...stopsWalk];
+ stops.push({layer:'security',title:'Security',focus:{kind:'devices',ids:[...new Set([...fw,...nat,...acl,...auth,...vrf,...ids(d=>!!net(d).aaa),...rad])]},text:sc.length?`Protection comes from ${sc.join(', ')}.`:'No firewalls, ACLs or port authentication yet — everything can reach everything.'});
+ // structure-based fallbacks for a board that is not configured yet (mission boards start factory-fresh): each layer frames
+ // the devices that will carry it, never the same set as another stop
+ const netIds=ids(d=>['router','switch','firewall'].includes(d.kind));const isProvider=(d:Device)=>/^(ISP|INET|INTERNET)\b|internet/i.test(plannedNameOf(d)??d.name)||d.kind==='internet' as Device['kind'];
+ const peerOf=(id:string)=>b.cables.flatMap(c=>c.a.device===id?[c.b.device]:c.b.device===id?[c.a.device]:[]).map(x=>b.devices.find(d=>d.id===x)).filter((x):x is Device=>!!x);
+ const edge=ids(d=>['router','firewall'].includes(d.kind)&&!isProvider(d)&&peerOf(d.id).some(isProvider));
+ const servers=ids(d=>d.kind==='server'||!!(net(d).services&&Object.keys(net(d).services as object).some(k=>['dhcp','dns','radius','http','ntp','syslog'].includes(k)&&(net(d).services as Record<string,{enabled?:boolean}|undefined>)[k]?.enabled!==false&&d.kind!=='switch'&&d.kind!=='router')));
+ const access=ids(d=>d.kind==='switch'&&peerOf(d.id).some(p=>['workstation','phone','ap','server'].includes(p.kind)));
+ const dist=ids(d=>d.kind==='switch'&&!access.includes(d.id)&&peerOf(d.id).some(p=>p.kind==='router'||(p.kind==='switch'&&access.includes(p.id))));
+ const fallback:Record<TourLayer,string[]>={physical:netIds,l2:ids(d=>d.kind==='switch'),l3:[...ids(d=>(d.kind==='router'&&!isProvider(d))||(d.kind==='switch'&&!!net(d).ipRouting)),...dist],services:servers.length?servers:edge,
+  security:ids(d=>d.kind==='firewall').length?ids(d=>d.kind==='firewall'):[...edge,...access.slice(0,0)].length?edge:access,walk:netIds};
+ const own=(x:string[],layer:TourLayer)=>{const y=x.filter(id=>{const d=b.devices.find(v=>v.id===id);return !!d&&!isProvider(d);});return y.length?y:fallback[layer].length?fallback[layer]:x;};
+ const all=[...stops,...stopsWalk].map(st=>{const f=st.focus.ids.length?st.focus.ids:fallback[st.layer].length?fallback[st.layer]:netIds;return {...st,focus:{kind:st.focus.ids.length?st.focus.kind:'devices' as const,ids:st.layer==='physical'||st.layer==='walk'?f:own(f,st.layer)}};});
+ // never let a later stop repeat an earlier stop's exact framing (e.g. Security = every device): narrow it to its own role
+ const key=(x:string[])=>[...x].sort().join(',');const seen=new Set<string>();
+ return all.map(st=>{const k=key(st.focus.ids);if(!seen.has(k)||st.layer==='walk'){seen.add(k);return st;}
+  const alt=(st.layer==='security'?edge.length?edge:access:st.layer==='services'?servers.length?servers:edge:st.layer==='l3'?ids(d=>d.kind==='router'):st.layer==='l2'?access:[]).filter(Boolean);
+  const nk=key(alt);if(alt.length&&!seen.has(nk)){seen.add(nk);return {...st,focus:{kind:st.focus.kind,ids:alt}};}seen.add(k);return st;});
 }
 
 // ------------------------------------------------------------------------------------------------ reflection
 /** Save a milestone's one-line lesson (and the learner's own words) to the journal; missions are not drilled. */
 export function reflect(p:AcademyProgress,missionId:string,milestoneId:string,mine?:string,now=Date.now(),run?:MissionRun):AcademyProgress{
- const m=mission(missionId),md=(run?.defs??m?.milestones)?.find(x=>x.id===milestoneId);if(!md)return p;
+ const m=mission(missionId),md=(run?.defs??(m?missionDefs(m):[]))?.find(x=>x.id===milestoneId)??m?.milestones.find(x=>x.id===milestoneId);if(!md)return p;
+ if(p.journal.some(e=>e.ticket===`mission:${missionId}`&&e.lesson===md.learned))return mine?.trim()?{...p,journal:p.journal.map(e=>e.ticket===`mission:${missionId}`&&e.lesson===md.learned?{...e,mine:mine.trim().slice(0,400)}:e)}:p;
  return {...p,journal:[...p.journal,{id:`mission:${missionId}:${milestoneId}:${now}`,ticket:`mission:${missionId}`,at:now,lesson:md.learned,...(mine?.trim()?{mine:mine.trim().slice(0,400)}:{}),causes:[],mistakes:[],box:4,due:now+365*86400000}]};
 }
 
 // ------------------------------------------------------------------------------------------------ catalog for UX (⌘K, start screen)
 const SCALE_OF:Record<string,string>={'capstone':'enterprise','dc-evpn':'datacenter','dual-isp-campus':'campus','bgp-te':'branch','mpls-l3vpn':'branch','dot1x-nac':'campus','multicast-video':'campus','ai-pod':'ai-pod','campus':'campus'};
 /** Missions for the palette ("Mission: …") and Learn ▸ "Guide me through a difficult setup…". */
-export const missions=()=>MISSIONS.map(m=>({id:m.id,title:m.title,scale:m.id==='capstone'?'enterprise':SCALE_OF[m.scenario]??'campus',difficulty:m.level,summary:m.summary,minutes:m.minutes,milestones:m.milestones.length,
+export const missions=()=>MISSIONS.map(m=>({id:m.id,title:m.title,scale:m.id==='capstone'?'enterprise':SCALE_OF[m.scenario]??'campus',difficulty:m.level,summary:m.summary,minutes:m.minutes,milestones:missionDefs(m).length,
  vendors:(HOWTO_VARIANTS[m.scenario]??[{vendor:'cisco' as HowToVendor,label:'Cisco'}]).map(v=>({id:v.vendor,label:v.label})),planned:(MISSION_SCENARIOS as string[]).includes(m.scenario)}));
 /** Replace the current track's board with the learner's (edits made in the workspace: CLI, drag, desktop). */
 export function syncBoard(run:MissionRun,b:Board):MissionRun{const m=mission(run.mission)!;const md=run.defs[Math.min(run.current,run.defs.length-1)];const t=run.tracks[scenOf(m,md)];if(t&&t.board!==b)t.board=b;return {...run};}

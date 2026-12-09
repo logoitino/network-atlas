@@ -65,3 +65,11 @@ test('rootCauses puts the physical cause first: an access switch with no uplink 
  const c=campus();c.cables=c.cables.filter(k=>!((k.a.device==='a-sw2'||k.b.device==='a-sw2')&&(k.a.device.startsWith('d-sw')||k.b.device.startsWith('d-sw'))));c.devices.find(d=>d.id==='pc3')!.net!.host!.gateway='192.168.3.200';
  const r=rootCauses(c);assert.deepEqual(r.map(x=>x.layer),['physical','network']);assert.match(r[0].title,/^A-SW2 has no uplink cable — PC2 cannot reach anything beyond it/);assert.equal(r[0].confidence,1,'the cabling fix verifiably restores PC2');
  const y=r[0].fix!.apply!(c);assert.equal(y.cables.length,c.cables.length+1);assert.ok(milestoneStatus(y,[{id:'g',kind:'reach',from:'pc2',to:'192.168.2.1'}])[0].ok);});
+
+test('v46 QA P1-4: both ISP-facing ports shut on the BGP TE lab — the root cause is the shut link (physical, verified), never "add a static route"',async()=>{
+ const {checkSetup}=await import('../src/net/diagnose.ts');const b=structuredClone(planScenario('bgp-te').board) as Board;
+ for(const [n,isp] of [['EDGE-A','ISP-A'],['EDGE-B','ISP-B']]){const e=b.devices.find(d=>d.name===n)!,i=b.devices.find(d=>d.name===isp)!;const cb=b.cables.find(c=>(c.a.device===e.id&&c.b.device===i.id)||(c.b.device===e.id&&c.a.device===i.id))!;e.disabled=[...e.disabled,cb.a.device===e.id?cb.a.port:cb.b.port];}
+ const r=rootCauses(b);assert.ok(r.length>=1);assert.equal(r[0].layer,'physical');assert.equal(r[0].confidence,1);assert.match(r[0].title,/^EDGE-[AB] Gi0\/0\/0 \(to ISP-[AB]\) is administratively down — CORE-1 loses its route to 8\.8\.8\.8/);
+ assert.ok(!r.some(x=>/has no route/.test(x.title)),r.map(x=>x.title).join('|'));assert.equal(r[0].fix!.intents[0].intent,'no-shutdown');
+ const all=checkSetup(b).flatMap(d=>d.faults).flatMap(f=>f.fix?.intents??[]);assert.ok(!all.some(i=>i.intent==='static-route'),'no static route proposed');
+ assert.deepEqual(rootCauses(r[0].fix!.apply!(b)),[]);});

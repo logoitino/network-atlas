@@ -292,7 +292,9 @@ const OPS:[RegExp,(b:Board,d:Device,m:RegExpMatchArray,s:CliSession,rt?:NetRunti
    return [`inet6.0: ${rs.length} destinations, ${rs.length} routes (${rs.length} active, 0 holddown, 0 hidden)`,'+ = Active Route, - = Last Active, * = Both','',...rs.flatMap(r=>[`${(r.prefix+'/'+r.len).padEnd(19)}*[${P[r.code]??r.code}/${r.code==='C'?0:r.code==='L'?0:r.code==='S'?5:r.code.startsWith('O')?10:r.ad}] 00:01:12${r.metric?`, metric ${r.metric}`:''}`,`                    > ${r.nextHop?`to ${r.nextHop} via `:'via '}${r.iface?jIf(d,r.iface)+'.0':''}`])].join('\n');}],
  [/^sh(o(w)?)? ospf3 neighbor$/,(b,d,_m,_s,rt)=>{const ns=(rt as {ospfv3Neighbors?:(b:Board,id:string)=>{nbrRid:string;nbr:string;iface:string;state:string}[]})?.ospfv3Neighbors?.(b,d.id)??[];return ['ID               Interface              State     Pri   Dead',...ns.flatMap(x=>[`${x.nbrRid.padEnd(16)} ${(jIf(d,x.iface)+'.0').padEnd(22)} Full      128     35`,`  Neighbor-address ${x.nbr}`])].join('\n');}],
  [/^sh(o(w)?)? int(e(r(f(a(c(es?)?)?)?)?)?)? terse$/,(b,d)=>terse(b,d)],
- [/^sh(?:o(?:w)?)? int\S* terse (\S+)$/,(b,d,m)=>terse(b,d).split('\n').filter((l,i)=>i===0||l.startsWith(m[1])).join('\n')],
+ [/^sh(?:o(?:w)?)? int\S* terse (\S+)$/,(b,d,m)=>{const arg=m[1];const re=arg.includes('*')?new RegExp('^'+arg.replace(/[.+?^${}()|[\]\\]/g,'\\$&').replace(/\*/g,'.*')+'$'):undefined; /* exact name, its logical units (ge-0/0/1 → ge-0/0/1.0), or a * wildcard — never a prefix (ge-0/0/1 ≠ ge-0/0/10) */
+  const hit=(nm:string)=>re?re.test(nm):nm===arg||(!arg.includes('.')&&nm.startsWith(arg+'.'));const L=terse(b,d).split('\n');const rows=L.slice(1).filter(l=>hit(l.split(/\s+/)[0]));
+  return rows.length?[L[0],...rows].join('\n'):`error: device ${arg} not found`;}],
  [/^sh(o(w)?)? int\S* (\S+) terse$/,(b,d,m)=>terse(b,d).split('\n').filter((l,i)=>i===0||l.startsWith(m[4])).join('\n')],
  [/^sh(o(w)?)? int\S* diagnostics optics$/,(b,d)=>runOpticsFallback(b,d)],
  [/^sh(o(w)?)? route$/,(b,d,_m,_s,rt)=>route(b,d,rt)],
@@ -330,6 +332,8 @@ const OPS:[RegExp,(b:Board,d:Device,m:RegExpMatchArray,s:CliSession,rt?:NetRunti
 ];
 function runOpticsFallback(b:Board,d:Device){return ports(d).filter(p=>p.startsWith('Fo')).map(p=>{const st=portStat(b,d,p);return `Physical interface: ${ifn(d,p)}\n    Laser output power                        :  ${st.dom?(10**(st.dom.tx/10)).toFixed(4)+' mW / '+st.dom.tx.toFixed(2)+' dBm':'N/A'}\n    Receiver signal average optical power     :  ${st.dom?(st.dom.rx<=-30?'0.0000 mW / - Inf dBm (LOS / mismatch)':(10**(st.dom.rx/10)).toFixed(4)+' mW / '+st.dom.rx.toFixed(2)+' dBm'):'N/A'}`;}).join('\n');}
 
+/** top-level configuration hierarchies (configuration-mode `show <hierarchy>`) */
+const JUNOS_TOP=/^(system|interfaces|vlans|routing-options|protocols|chassis|policy-options|snmp|firewall|forwarding-options|access|class-of-service|poe|ethernet-switching-options|switch-options|routing-instances|security|groups|applications|virtual-chassis|services|bridge-domains)$/;
 export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
  const line=raw.trim().replace(/\s+/g,' ');const s:CliSession={...session,history:line?[...(session.history??[]),line].slice(-50):session.history};
  const out=(output:string,extra:Partial<CliResult>={}):CliResult=>({board:b,session:s,output,...extra});
@@ -387,7 +391,7 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(/^sh(o(w)?)? \| compare$/.test(line)||/^sh(o(w)?)? \| compare rollback 0$/.test(line))return keep(cand,compare(junosSet(d),cand)+'\n\n[edit]');
  if(/^sh(o(w)?)? \| display set$/.test(line))return keep(cand,cand.join('\n')+'\n\n[edit]');
  /* configuration mode `show [hierarchy…]`: the candidate configuration at that level, in Junos curly-brace form */
- {const sm=line.match(/^sh(?:o(?:w)?)?(?: (.+))?$/);if(sm&&!/\|/.test(line)){const path=(sm[1]??'').trim();const pre=path?`set ${path}`:'set';const sel=cand.filter(l=>l===pre||l.startsWith(pre+' ')).map(l=>path?'set '+l.slice(pre.length+1):l).filter(l=>l!=='set');return keep(cand,(sel.length?renderTree(sel):path?'':'')+'\n\n[edit]');}}
+ {const sm=line.match(/^sh(?:o(?:w)?)?(?: (.+))?$/);if(sm&&!/\|/.test(line)){const path=(sm[1]??'').trim();if(path&&!JUNOS_TOP.test(path.split(' ')[0]))return keep(cand,syntax(path.split(' ')[0],'syntax error.')); /* configuration-mode `show` takes a hierarchy, not an operational command */const pre=path?`set ${path}`:'set';const sel=cand.filter(l=>l===pre||l.startsWith(pre+' ')).map(l=>path?'set '+l.slice(pre.length+1):l).filter(l=>l!=='set');return keep(cand,(sel.length?renderTree(sel):path?'':'')+'\n\n[edit]');}}
  if(/^sh(o(w)?)?$/.test(line))return keep(cand,`## Last changed: ${new Date().toISOString().replace('T',' ').slice(0,19)} UTC\nversion 23.4R1.9;\n${renderTree(cand)}\n\n[edit]`);
  if(/^commit check$/.test(line)){const r=parseSet(d,cand);return keep(cand,r.ok?'configuration check succeeds\n\n[edit]':r.err+'\n\n[edit]');}
  if(/^commit( and-quit| comment .*| confirmed( \d+)?)?$/.test(line)){
