@@ -13,6 +13,7 @@ import * as P from './phys-show.ts';
 import {portMedium} from '../board.ts';
 import {specFor,showVersionLines,showPlatformLines,showLicenseLines} from '../specs/index.ts';
 import type {CliSession,CliResult} from './ios.ts';
+import {hsrpState} from './ios.ts';
 
 type Reply={type?:string;ttl?:number;rtt?:number};
 const vlist=(s:string):number[]|undefined=>{const out:number[]=[];for(const part of s.split(',')){const m=part.match(/^(\d+)(?:-(\d+))?$/);if(!m)return;const a=+m[1],z=+(m[2]??m[1]);if(a<1||z>4094||z<a)return;for(let v=a;v<=z;v++)out.push(v);}return out;};
@@ -162,7 +163,7 @@ function runAruba1(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime
   if(line==='loop-protect'||line==='no loop-protect')return px(x=>{(x as {loopProtect?:boolean}).loopProtect=!line.startsWith('no')||undefined;});
   if((m=line.match(/^(no )?lldp med (\S+)/)))return px(x=>{(x as {lldpMed?:boolean}).lldpMed=!m![1]||undefined;});
   return bad(line.split(' ')[0]);}
- if(s.mode==='hsrp'){const [k,g]=(s.port??'').split('|');const grp=(n:NetExt)=>(((n.svis![k]??={}) as SviX).vrrp??={})[g]??={priority:100,preempt:true,shutdown:true};
+ if(s.mode==='hsrp'){const [k,g]=(s.port??'').split('|');const grp=(n:NetExt)=>{seedVrrp(n);return (((n.svis![k]??={}) as SviX).vrrp??={})[g]??={priority:100,preempt:true,shutdown:true};};
   if((m=line.match(/^address (\S+)(?: (primary|secondary))?$/))){if(!isIp(m[1]))return bad(m[1]);const ip=m[1];return edit(n=>{grp(n).address=ip;deriveFhrp(n);});}
   if((m=line.match(/^priority (\d+)$/))){const v=+m[1];if(!(v>=1&&v<=254))return out(`Invalid priority ${v}. Valid range is 1-254.`);return edit(n=>{grp(n).priority=v;deriveFhrp(n);});}
   if(line==='preempt'||line==='no preempt')return edit(n=>{grp(n).preempt=line==='preempt';deriveFhrp(n);});
@@ -187,8 +188,8 @@ function runAruba1(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime
   if((m=line.match(/^active-gateway ip mac (\S+)$/))){const mac=m[1];return edit(n=>{const x=(n.svis![k]??={}) as SviX;x.ag={...(x.ag??{ip:''}),mac};deriveFhrp(n);});}
   if((m=line.match(/^active-gateway ip (\S+)(?: mac (\S+))?$/))){if(!isIp(m[1]))return bad(m[1]);const ag=m;return edit(n=>{const x=(n.svis![k]??={}) as SviX;x.ag={ip:ag[1],...(ag[2]?{mac:ag[2]}:x.ag?.mac?{mac:x.ag.mac}:{})};deriveFhrp(n);});}
   if(line==='no active-gateway ip')return edit(n=>{const x=(n.svis![k]??={}) as SviX;delete x.ag;deriveFhrp(n);});
-  if((m=line.match(/^vrrp (\d+) address-family ipv4$/))){const g=+m[1];if(!(g>=1&&g<=255))return bad(m[1]);return edit(n=>{const x=(n.svis![k]??={}) as SviX;x.vrrp??={};x.vrrp[String(g)]??={priority:100,preempt:true,shutdown:true};deriveFhrp(n);},{mode:'hsrp',port:`${k}|${g}`});}
-  if((m=line.match(/^no vrrp (\d+) address-family ipv4$/))){const g=m[1];return edit(n=>{const x=(n.svis![k]??={}) as SviX;delete x.vrrp?.[g];deriveFhrp(n);});}
+  if((m=line.match(/^vrrp (\d+) address-family ipv4$/))){const g=+m[1];if(!(g>=1&&g<=255))return bad(m[1]);return edit(n=>{seedVrrp(n);const x=(n.svis![k]??={}) as SviX;x.vrrp??={};x.vrrp[String(g)]??={priority:100,preempt:true,shutdown:true};deriveFhrp(n);},{mode:'hsrp',port:`${k}|${g}`});}
+  if((m=line.match(/^no vrrp (\d+) address-family ipv4$/))){const g=m[1];return edit(n=>{seedVrrp(n);const x=(n.svis![k]??={}) as SviX;delete x.vrrp?.[g];deriveFhrp(n);});}
   if((m=line.match(/^description (.+)$/)))return edit(n=>{(n.svis![k]??={}).description=m![1];});
   return bad(line.split(' ')[0]);}
  if(s.mode==='loop'){if((m=line.match(/^ip ospf (\d+) area (\S+)$/))){const ip=n0.loopbacks?.[s.port]?.ip;if(!ip)return out('IP address must be configured before enabling OSPF.');const area=isIp(m[2])?ip2n(m[2]):+m[2];return edit(n=>{n.ospf??={pid:+m![1],networks:[]};n.ospf.networks=[...n.ospf.networks.filter(x=>x.net!==ip),{net:ip,wildcard:'0.0.0.0',area}];});}
@@ -248,6 +249,13 @@ function arubaShow(b:Board,d:Device,line:string,rt?:NetRuntime):string|CliResult
  if(line==='show system resource-utilization'||line==='show events -s'||line==='show logging')return [...P.envSyslog(b,d).map(l=>`${new Date().toISOString().slice(0,19)} hpe-sysmond[811]: Event|${/FAN/.test(l)?'2515':'2501'}|LOG_${/-1-/.test(l)?'CRIT':'WARN'}|AMM|1/1|${l.replace(/^%[^:]+: /,'')}`)].join('\n')||'No events.';
  {const cm=line.match(/^show interface (\S+) cable-diagnostic$/)??line.match(/^diagnostic cable-diagnostic (\S+)$/);if(cm){const p=resolveIf(d,cm[1]);if(!p)return;const t=P.iosTdr(b,d,x=>cliName(d,x),p);return t;}}
  if(line==='show running-config')return arubaRunning(d);
+ /* `show vrrp [brief]`: groups per VLAN interface, state elected across the peers (priority, then highest address) */
+ if(/^show vrrp( brief| detail)?$/.test(line)){const rows=hsrpState(b,d,rt);const n0=extOf(d);
+  const row=(r:typeof rows[number])=>{const x=(n0.svis?.[r.iface.replace(/^vlan\s*/i,'')]??{}) as SviX;const vr=x.vrrp?.[r.group];return {...r,vlan:r.iface.replace(/^vlan\s*/i,''),admin:vr?.shutdown?'Down':'Up',ver:vr?.version??3,adv:vr?.adv??1};};
+  const R=rows.map(row);const st=(r:typeof R[number])=>r.admin==='Down'?'INIT':r.state==='Active'?'MASTER':r.state==='Standby'?'BACKUP':'INIT';
+  if(!R.length)return ('No VRRP groups are configured.');
+  if(/brief/.test(line))return ([' Interface    Group  Owner  State    Pri  Adv  Pre  Virtual IP Address',' ---------    -----  -----  -------  ---  ---  ---  ------------------',...R.map(r=>` vlan${String(r.vlan).padEnd(8)} ${String(r.group).padEnd(6)} N      ${st(r).padEnd(8)} ${String(r.priority).padEnd(4)} ${String(r.adv).padEnd(4)} ${r.preempt?'Y':'N'}    ${r.vip}`)].join('\n'));
+  return (R.map(r=>[`VRRP is ${(n0 as NetExt&{vrrpOn?:boolean}).vrrpOn===false?'disabled':'enabled'}`,'',`Interface vlan${r.vlan} - Group ${r.group} - Address-Family IPv4`,`  State is ${st(r)}`,`  State duration ${Math.max(1,uptimeOf(d).m)} mins`,`  Virtual IP address is ${r.vip}`,`  Virtual MAC address is 00:00:5e:00:01:${(Number(r.group)%256).toString(16).padStart(2,'0')}`,`  Advertisement interval is ${r.adv*1000} msec`,`  Version ${r.ver}`,`  Preemption ${r.preempt?'Enabled':'Disabled'}`,`  Priority is ${r.priority}`,`  Master Router is ${r.active==='local'?`${hostLabel(d)} (local)`:r.active||'unknown'}`].join('\n')).join('\n\n'));}
  if((m=line.match(/^show running-config interface (.+)$/))){const want=m[1].replace(/\s+/g,'').toLowerCase();const txt=arubaRunning(d).split('\n');const i=txt.findIndex(x=>x.replace(/\s+/g,'').toLowerCase()===`interface${want}`);if(i<0)return '';const j=txt.findIndex((x,k)=>k>i&&!x.startsWith('    '));return txt.slice(i,j<0?undefined:j).join('\n');}
  if(line==='show startup-config')return n.startup??'No saved configuration';
  if(line==='show vlan'){const rows=[['1','DEFAULT_VLAN_1'],...Object.entries(n.vlans??{}).filter(([v])=>v!=='1')].sort((a,z)=>+a[0]-+z[0]);
@@ -280,6 +288,11 @@ type SviX={ag?:{ip:string;mac?:string};vrrp?:Record<string,VrrpG>;standby?:Recor
 type Vsx={isl?:number;role?:'primary'|'secondary';keepalive?:{peer:string;source:string};systemMac?:string;sync?:boolean};
 const vsxOf=(n:NetExt)=>(n as NetExt&{vsx?:Vsx}).vsx;
 const agMac=(v:string|number)=>`00:00:5e:00:01:${(Number(v)%256).toString(16).padStart(2,'0')}`;
+/** A gateway modelled as `svis[].standby` (planner / import / engine apply) becomes the AOS-CX VRRP objects it stands for — same
+    VIP, priority and preempt, group up and `router vrrp enable` — before a CLI edit, so editing a group changes it in place. */
+function seedVrrp(n:NetExt){let any=false;for(const x of Object.values(n.svis??{}) as SviX[]){if(x.ag)continue;for(const [g,sb] of Object.entries(x.standby??{})){if(g==='ag'||(sb.proto&&sb.proto!=='vrrp')||x.vrrp?.[g])continue;
+  (x.vrrp??={})[g]={...(sb.ip?{address:sb.ip}:{}),priority:sb.priority??100,preempt:sb.preempt??true,shutdown:false};any=true;}}
+ if(any&&(n as NetExt&{vrrpOn?:boolean}).vrrpOn===undefined)(n as NetExt&{vrrpOn?:boolean}).vrrpOn=true;}
 /** First-hop redundancy the engine runs, derived from the AOS-CX objects:
     VRRP groups (need `router vrrp enable` and `no shutdown`) keep their priority/preempt;
     active-gateway answers for the VIP — with VSX both peers are active (primary carries the higher priority), standalone it is the owner. */

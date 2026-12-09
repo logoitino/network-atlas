@@ -1735,7 +1735,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   setHowtoOpen(false);
   try{const h=buildHowTo(id,mode,vendor?{vendor}:{}),start=h.start!(),steps=toBuildSteps(h,start,mode),info=scenarioInfo(id),p={board:start,title:h.title};tidyNext.current=false;let lb=p.board;try{lb=learnerWifi(p.board);}catch{/* keep planner board */}
    let summary='Follow the guide step by step.';try{summary=levelStartSummary(p.board,steps);}catch{/* keep default */}
-   replace(lb,`How-to: ${info?.title??id}. ${summary}`);setGuide(null);setHowto(h);window.setTimeout(()=>fitRef.current(),160);}catch(e){note(`Could not start the how-to: ${(e as Error).message}`);}
+   replace(lb,`How-to: ${h.title||info?.title||id}. ${summary}`); /* the built how-to's own title: per-vendor (VRRP on Arista/Juniper/Aruba) */setGuide(null);setHowto(h);window.setTimeout(()=>fitRef.current(),160);}catch(e){note(`Could not start the how-to: ${(e as Error).message}`);}
  }
  /** v38: the data-center build guide on the board's DC site (a new site when there is none), in the Data Center view. */
  function startDcGuide(mode:'simple'|'expert'){

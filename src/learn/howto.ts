@@ -26,7 +26,7 @@ export type GuideTarget=
  |{kind:'tab';deviceId?:string;tab:'physical'|'config'|'cli'|'desktop'|'facility'}
  |{kind:'dc';siteId:string;view:'floor'|'hall3d'|'bringup'|'monitor'|'design'|'facility';focus?:string};
 export type GuideCheck={ok:boolean;detail:string};
-export type GuideStep={id:string;phase:string;title:string;why:string;
+export type GuideStep={/** gateway protocol of the vendor variant (Why chips say VRRP / VARP instead of HSRP) */fhrp?:'HSRP'|'VRRP'|'VARP';id:string;phase:string;title:string;why:string;
  /** What to do, in the device's own language. */
  do:{cli?:{device:string;lines:string[];shell?:'console'|'host'};ui?:string[];physical?:string[]};
  target?:GuideTarget|((b:Board)=>GuideTarget|undefined);
@@ -181,4 +181,4 @@ export function careerScore(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board):{assi
 }
 
 /** v40 Why layer for a guide step: up to `n` "Why / What if you didn't" cards at the learner's depth. */
-export const stepWhy=(s:GuideStep,level:LearnerLevel='beginner',n=2,board?:Board)=>whyForStep({...(s.topics?{topics:s.topics}:{}),title:s.title,phase:s.phase,do:s.do,...(typeof s.target==='object'?{target:s.target}:{})},level,n,board);
+export const stepWhy=(s:GuideStep,level:LearnerLevel='beginner',n=2,board?:Board)=>whyForStep({...(s.topics?{topics:s.topics}:{}),...(s.fhrp?{fhrp:s.fhrp}:{}),title:s.title,phase:s.phase,do:s.do,...(typeof s.target==='object'?{target:s.target}:{})},level,n,board);

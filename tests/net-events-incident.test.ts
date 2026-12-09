@@ -23,7 +23,7 @@ test('events: a distribution switch failure produces HSRP takeover, STP root cha
  b=step(b,x=>{x.devices.find(d=>d.name==='D-SW1')!.power=true;});const E2=ev(rt,b,'d-sw1');assert.ok(E2.some(e=>/%SYS-5-RESTART/.test(e.message)),'it prints its restart when it returns');});
 
 test('events: the same state change in each vendor\'s own format (IOS, Junos, NX-OS, EOS, Cumulus, Aruba CX)',()=>{
- const want:Record<string,RegExp>={'c9300-48p':/^\*?[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d\.\d{3}: %LINK-3-UPDOWN: Interface GigabitEthernet1\/0\/3, changed state to administratively down$/,
+ const want:Record<string,RegExp>={'c9300-48p':/^\*?[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d\.\d{3}: %LINK-5-CHANGED: Interface GigabitEthernet1\/0\/3, changed state to administratively down$/,
   'ex4300-48p':/^[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d A-SW1 mib2d\[\d+\]: SNMP_TRAP_LINK_DOWN: ifIndex \d+, ifAdminStatus down\(2\), ifOperStatus down\(2\), ifName ge-0\/0\/2$/,
   'cx6300m-48p':/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z A-SW1 intfd\[\d+\]: Event\|403\|LOG_ERR\|AMM\|1\/1\|Link status for interface 1\/1\/3 is down$/};
  for(const [m,re] of Object.entries(want)){const rt=createNetRuntime();let b=step(dual(),x=>{x.devices.find(d=>d.name==='A-SW1')!.modelKey=m;});ev(rt,b);b=step(b,x=>{x.devices.find(d=>d.name==='A-SW1')!.disabled.push('Cu3');});
@@ -70,6 +70,6 @@ test('FHRP realism: EOS never runs HSRP (VRRP rendered as EOS prints it), NX-OS 
 
 test('v43 QA P2-9: one clock — the engine log, the event stream and the console stamp a line with the same device clock',async()=>{
  const {syslogStamp}=await import('../src/cli/ios.ts');const rt=createNetRuntime();let b=dual();ev(rt,b);b=step(b,x=>{x.devices.find(d=>d.name==='A-SW1')!.disabled.push('Cu3');});
- const E=ev(rt,b,'a-sw1').filter(e=>e.kind==='link');const lg=(rt as unknown as {logs:(b:Board,id:string)=>string[]}).logs(b,'a-sw1').filter(l=>/LINK-3-UPDOWN/.test(l));
+ const E=ev(rt,b,'a-sw1').filter(e=>e.kind==='link');const lg=(rt as unknown as {logs:(b:Board,id:string)=>string[]}).logs(b,'a-sw1').filter(l=>/LINK-3-UPDOWN|LINK-5-CHANGED/.test(l));
  const want=syslogStamp(b.devices.find(d=>d.id==='a-sw1')!).slice(0,10);assert.ok(lg.length&&E.length);assert.ok(lg.every(l=>l.startsWith(want)),`log on the device clock: ${lg[0]} vs ${want}`);assert.ok(E.every(e=>e.text.startsWith(want)),'event on the same clock');
  assert.equal(new Set(E.map(e=>e.message)).size,E.length,'one event per state change');});

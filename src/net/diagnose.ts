@@ -8,12 +8,13 @@
 import type {Board,Device,Cable} from '../board.ts';
 import {at,ports} from '../board.ts';
 import type {GuideTarget} from '../learn/howto.ts';
-import {fhrpVipMismatches,fhrpSplits,buildCtx,deliver,hostAddressOf,isHostDev,isRouterDev,isL2Port,ospfArea,isPassive,wifiAssociations,ifName,shortIf,BCAST,Rec,voiceOf,type Ctx,type L3If} from './topology.ts';
+import {fhrpProtoOf,fhrpVipMismatches,fhrpSplits,buildCtx,deliver,hostAddressOf,isHostDev,isRouterDev,isL2Port,ospfArea,isPassive,wifiAssociations,ifName,shortIf,BCAST,Rec,voiceOf,type Ctx,type L3If} from './topology.ts';
 import {portProfile} from '../switching.ts';
 import {createNetRuntime,isInternetNode} from './engine.ts';
 import {isIp,sameNet,netOf,maskLen,ip2n,n2ip} from './ip.ts';
 import {portDisplayName} from '../portNames.ts';
 import {actionPhrase} from '../cli/intents.ts';
+import {flavorOf as cliFlavor} from '../cli/common.ts';
 import {breakoutRequirement} from './optlink.ts';
 import {portOptic,cageClass} from '../cabling.ts';
 import {panelSpec} from '../panels.ts';
@@ -178,6 +179,9 @@ function gatewayL2(x:Ctx2,h:Device,nic:L3If,gw:string):boolean{const {b,c}=x;con
 
 // ------------------------------------------------------------------ FHRP
 /** HSRP/VRRP peers with different virtual IPs: which member is wrong (not the VIP the hosts use / the majority), and the fix */
+/** a gateway interface as the device itself names it: IOS/EOS Vlan20, NX-OS Vlan20, Junos irb.20, AOS-CX vlan20, Cumulus vlan20; routed ports by CLI name */
+function gwIfName(d:Device|undefined,m:{iface:string;port?:string;vlan?:number}):string{if(!d)return m.iface;if(m.vlan===undefined)return m.port?pn(d,m.port):m.iface;
+ const f=String(cliFlavor(d));return f==='junos'?`irb.${m.vlan}`:f==='aruba'||f==='aoscx'?`vlan${m.vlan}`:f==='nvue'||f==='cumulus'||f==='sonic'?`vlan${m.vlan}`:f==='fortios'?`vlan${m.vlan}`:`Vlan${m.vlan}`;}
 function fhrpVipFaults(x:Ctx2,filter:(m:ReturnType<typeof fhrpVipMismatches>[number])=>boolean):boolean{const {b,c}=x;let any=false;
  for(const mm of fhrpVipMismatches(b).filter(filter)){const [net0,]=[mm.subnet];
   const hostGw=new Map<string,number>();for(const h of b.devices.filter(d=>isHostDev(d))){const g=hostAddressOf(h).gateway;if(g&&mm.members.some(m=>sameNet(g,m.vip,'255.255.255.255')||m.vip===g))hostGw.set(g,(hostGw.get(g)??0)+1);}
@@ -185,9 +189,9 @@ function fhrpVipFaults(x:Ctx2,filter:(m:ReturnType<typeof fhrpVipMismatches>[num
   const right=[...votes].sort((p,q)=>q[1]-p[1])[0][0];const wrong=mm.members.filter(m=>m.vip!==right);void net0;
   const act=mm.members.find(m=>(c.ifs.get(m.device)??[]).some(i=>i.vip&&i.ip===m.vip));const P=mm.proto==='hsrp'?'HSRP':'VRRP';const N=(id:string)=>at(b,id)?.name??id;
   const title=`${P} group ${mm.group}: ${mm.members.map(m=>`${N(m.device)} VIP ${m.vip.split('.').slice(-1)[0]==='0'?m.vip:'.'+m.vip.split('.').pop()}`).join(' vs ')} — split`;
-  add(x,{layer:'network',severity:'error',title,why:{beginner:`The routers sharing the default gateway disagree on its address. ${act?`${N(act.device)} is active and answers ${act.vip}`:'Only one address is answered'}; ${wrong.map(w=>`${N(w.device)} has ${w.vip}`).join(', ')}, so if the active router fails, hosts using ${right} lose their gateway.`,expert:`${mm.subnet}: ${P} group ${mm.group} virtual IPs differ (${mm.members.map(m=>`${N(m.device)} ${m.iface} ${m.vip}`).join(', ')}) — ${mm.proto==='hsrp'?'%HSRP-4-DIFFVIP1 on the standby':'VRRP address-list mismatch'}; hosts use ${right}.`},
-   evidence:mm.members.map(m=>`${N(m.device)} ${m.iface}: ${mm.proto==='hsrp'?'standby':'vrrp'} ${mm.group} ip ${m.vip} (priority ${m.priority})`),targets:mm.members.map(m=>tDev(m.device)),hop:{device:wrong[0].device},
-   fix:{label:`Set ${P} group ${mm.group} VIP to ${right} on ${wrong.map(w=>`${N(w.device)} ${w.iface}`).join(' and ')}`,intents:wrong.map(w=>({device:w.device,intent:mm.proto==='hsrp'?'hsrp':'vrrp',params:{...(w.vlan!==undefined?{vlan:w.vlan}:{port:w.port}),group:Number(mm.group),vip:right,priority:w.priority}})),
+  add(x,{layer:'network',severity:'error',title,why:{beginner:`The routers sharing the default gateway disagree on its address. ${act?`${N(act.device)} is active and answers ${act.vip}`:'Only one address is answered'}; ${wrong.map(w=>`${N(w.device)} has ${w.vip}`).join(', ')}, so if the active router fails, hosts using ${right} lose their gateway.`,expert:`${mm.subnet}: ${P} group ${mm.group} virtual IPs differ (${mm.members.map(m=>`${N(m.device)} ${gwIfName(at(b,m.device),m)} ${m.vip}`).join(', ')}) — ${mm.proto==='hsrp'?'%HSRP-4-DIFFVIP1 on the standby':'VRRP address-list mismatch'}; hosts use ${right}.`},
+   evidence:mm.members.map(m=>`${N(m.device)} ${gwIfName(at(b,m.device),m)}: ${mm.proto==='hsrp'?'standby':'vrrp'} ${mm.group} ${mm.proto==='hsrp'?'ip ':''}${m.vip} (priority ${m.priority})`),targets:mm.members.map(m=>tDev(m.device)),hop:{device:wrong[0].device},
+   fix:{label:`Set ${P} group ${mm.group} VIP to ${right} on ${wrong.map(w=>`${N(w.device)} ${gwIfName(at(b,w.device),w)}`).join(' and ')}`,intents:wrong.map(w=>({device:w.device,intent:mm.proto==='hsrp'?'hsrp':'vrrp',params:{...(w.vlan!==undefined?{vlan:w.vlan}:{port:w.port}),group:Number(mm.group),vip:right,...(w.priority!==100?{priority:w.priority}:{})}} /* the group's virtual IP only — never the interface's own address */)),
     apply:(bb:Board)=>{let y=bb;for(const w of wrong)y=edit(w.device,d=>{const sb=w.vlan!==undefined?(d.net!.svis![String(w.vlan)] as {standby?:Record<string,{ip?:string}>}).standby:(d.net!.ifaces![w.port!] as {standby?:Record<string,{ip?:string}>}).standby;if(sb?.[mm.group])sb[mm.group].ip=right;})(y);return y;}}});any=true;}
  return any;}
 // ------------------------------------------------------------------ routing / OSPF
@@ -283,10 +287,12 @@ function natFault(x:Ctx2,src:Device,isp:Device,R:string){const {b,c}=x;
     for(const p of Object.keys(n.ifaces??{})){const f=n.ifaces![p] as {nat?:string;ip?:string};if(!f.ip)continue;f.nat=p===outP?'outside':'inside';}n.nat={...(n.nat??{}),overload:{acl:'NAT',iface:outP}};})}}:{})});}
 
 // ------------------------------------------------------------------ goals
+/** the first-hop redundancy protocol(s) a device actually runs, for labels: HSRP on Cisco, VRRP elsewhere, VARP on EOS MLAG gateways */
+function fhrpLabel(d:Device|undefined):string{if(!d)return 'HSRP/VRRP';const ps=new Set<string>();const n=d.net;for(const x of [...Object.values(n?.svis??{}),...Object.values(n?.ifaces??{})])for(const e of Object.values((x as {standby?:Record<string,{proto?:string}>}).standby??{}))ps.add(fhrpProtoOf(d,e).toUpperCase());return ps.size?[...ps].sort().join('/'):'HSRP/VRRP';}
 function labelOf(b:Board,g:Goal):string{const N=(id:string)=>at(b,id)?.name??id;const T=(t:string|{ip:string})=>typeof t==='string'?N(t):t.ip;
  switch(g.kind){case 'reach':return `${N(g.from)} ${g.expect==='block'?'cannot reach':'reaches'} ${T(g.to)}${g.port?` (${g.proto??'tcp'}/${g.port})`:''}`;case 'getDhcp':return `${N(g.host)} gets an address by DHCP`;case 'internet':return `${N(g.host)} reaches the internet`;
   case 'vlanMember':return `${N(g.host)} is in VLAN ${g.vlan}`;case 'redundancy':return `${N(g.from)} still reaches ${T(g.to)} when ${g.fail.device?N(g.fail.device):g.fail.cable?'that cable':`${N(g.fail.port!.device)} ${g.fail.port!.port}`} fails`;
-  case 'routeLearned':return `${N(g.device)} learns ${g.prefix}${g.protocol?` by ${g.protocol.toUpperCase()}`:''}`;case 'neighborUp':return g.protocol==='hsrp'?`${N(g.device)}'s gateway redundancy (HSRP/VRRP) peers agree`:`${N(g.device)} has a ${g.protocol.toUpperCase()} neighbor${g.peer?` ${N(g.peer)}`:''}`;case 'wifiJoin':return `${N(g.client)} joins Wi-Fi${g.ssid?` ${g.ssid}`:''}`;
+  case 'routeLearned':return `${N(g.device)} learns ${g.prefix}${g.protocol?` by ${g.protocol.toUpperCase()}`:''}`;case 'neighborUp':return g.protocol==='hsrp'?`${N(g.device)}'s gateway redundancy (${fhrpLabel(at(b,g.device))}) peers agree`:`${N(g.device)} has a ${g.protocol.toUpperCase()} neighbor${g.peer?` ${N(g.peer)}`:''}`;case 'wifiJoin':return `${N(g.client)} joins Wi-Fi${g.ssid?` ${g.ssid}`:''}`;
   case 'linkUp':return `${N(g.a.device)} ↔ ${N(g.b.device)} link is up`;}}
 
 function pathOf(r:SimResult):Diagnosis['path']{const out:NonNullable<Diagnosis['path']>=[];for(const e of r.events){if(e.action!=='forward'&&e.action!=='send'&&e.action!=='receive')continue;if(e.kind==='ARP')continue;if(out.at(-1)?.device===e.device)continue;out.push({device:e.device,...(e.fromPort?{inPort:e.fromPort}:{}),...(e.toPort?{outPort:e.toPort}:{})});if(out.length>24)break;}return out;}

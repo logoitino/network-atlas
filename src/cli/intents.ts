@@ -65,6 +65,8 @@ function P(d:Device,p:IntentParams){const dp=dataPorts(d);const port=N(d,p.port?
   routerId:p.routerId??'1.1.1.1',area:p.area??'0',group:p.group??1,vip:p.vip??'10.10.10.254',priority:p.priority??110,channel:p.channel??p.id??1,lacp:p.lacp??'active',stpMode:p.stpMode??'rapid-pvst',
   poolName:p.poolName??p.name??'LAN',dns:p.dns??'8.8.8.8',helper:p.helper??p.server??'10.10.99.10',server:p.server??'10.10.99.10',aclName:p.aclName??p.acl??'WEB',dir:p.dir??'in',user:p.user??'admin',password:p.password??'Lab-Pass1',
   domain:p.domain??'lab.local',community:p.community??'labro',speed:p.speed??1000,duplex:p.duplex??'full',mtu:p.mtu??9000,target:p.target??'10.10.10.254',maxMac:p.maxMac??2,description:p.description??'to-host',ssid:p.ssid??'CORP',psk:p.psk??'Lab-Wifi-Pass1',
+  /* the interface address was passed explicitly (FHRP intents never invent one); the irb/SVI's current address for Junos VRRP */
+  ipGiven:Boolean(p.ip),curSvi:(()=>{const v=(d.net?.svis as Record<string,{ip?:string;mask?:string}>|undefined)?.[String(p.vlan??10)];return v?.ip&&v.mask?`${v.ip}/${len(v.mask)}`:undefined;})(),
   hostname:p.hostname??'LAB-SW1',route:(r=>({...r,ip:netOf(r.ip,r.mask)}))(pfx(p.prefix&&!/[/ ]/.test(p.prefix)&&p.mask?`${p.prefix} ${p.mask}`:p.prefix,'192.168.50.0/24')), /* {prefix, mask} (diagnose) or 'a.b.c.d/len'; a bare prefix without a mask is a host route */
   /* OSPF networks: [{network,wildcard,area}] (engine diagnose) or 'a.b.c.d/len' strings; default = the interface subnet */
   onets:(p.networks?.length?p.networks:[{network:p.network??netOf(ip,mask),mask,area:p.area??0}]).map(n=>{if(typeof n==='string'){const q=pfx(n);return {net:q.ip,wild:wild(q.mask),len:q.len,area:String(p.area??0)};}const m=n.mask??(n.wildcard?wild(n.wildcard):'255.255.255.0');return {net:n.network,wild:wild(m),len:len(m),area:String(n.area??p.area??0)};}),
@@ -107,8 +109,9 @@ function ios(d:Device,i:BaseIntent,x:R,sw:boolean):Body{
   case 'eigrp':return ['router eigrp 100',` network ${x.net} ${wild(x.mask)}`,' no auto-summary','exit'];
   case 'rip':return ['router rip',' version 2',` network ${x.net}`,' no auto-summary','exit'];
   case 'bgp':return [`router bgp ${x.asn}`,` bgp router-id ${x.routerId}`,` neighbor ${x.peer} remote-as ${x.remoteAs}`,` network ${x.net} mask ${x.mask}`,'exit'];
-  case 'hsrp':{const ifn=sw?`Vlan${x.vlan}`:x.port;return IF(ifn,`ip address ${x.ip} ${x.mask}`,`standby ${x.group} ip ${x.vip}`,`standby ${x.group} priority ${x.priority}`,`standby ${x.group} preempt`);}
-  case 'vrrp':{const ifn=sw?`Vlan${x.vlan}`:x.port;return IF(ifn,`ip address ${x.ip} ${x.mask}`,`vrrp ${x.group} ip ${x.vip}`,`vrrp ${x.group} priority ${x.priority}`);}
+  /* FHRP intents change only the group (VIP / priority / preempt); the interface address is typed only when explicitly given */
+  case 'hsrp':{const ifn=sw?`Vlan${x.vlan}`:x.port;return IF(ifn,...(x.ipGiven?[`ip address ${x.ip} ${x.mask}`]:[]),`standby ${x.group} ip ${x.vip}`,`standby ${x.group} priority ${x.priority}`,`standby ${x.group} preempt`);}
+  case 'vrrp':{const ifn=sw?`Vlan${x.vlan}`:x.port;return IF(ifn,...(x.ipGiven?[`ip address ${x.ip} ${x.mask}`]:[]),`vrrp ${x.group} ip ${x.vip}`,`vrrp ${x.group} priority ${x.priority}`);}
   case 'varp':return {u:'VARP (ip virtual-router) is Arista EOS; on Cisco use HSRP or VRRP'};
   case 'mlag':return {u:sw?'Catalyst has no MLAG/vPC — use StackWise Virtual (C9500/C9400) or a cross-stack EtherChannel':'routers have no MLAG'};
   case 'port-channel':return sw?[...x.ports.flatMap(p=>IF(p,`channel-group ${x.channel} mode ${x.lacp}`,'no shutdown')),...IF(`Port-channel${x.channel}`,'switchport mode trunk')]:[...x.ports.flatMap(p=>IF(p,`channel-group ${x.channel} mode ${x.lacp}`,'no shutdown'))];
@@ -161,7 +164,7 @@ function nxos(d:Device,i:BaseIntent,x:R):Body{
   case 'ospf-passive-off':return ['feature ospf','router ospf 1','exit',...IF(x.port,'no switchport',`ip address ${x.ip}/${x.len}`,`ip router ospf 1 area 0.0.0.${x.area}`,'no ip ospf passive-interface')];
   case 'eigrp':case 'rip':return {u:`${i.toUpperCase()} is not offered on this Nexus build — use OSPF or BGP`};
   case 'bgp':return ['feature bgp',`router bgp ${x.asn}`,` router-id ${x.routerId}`,` neighbor ${x.peer}`,`  remote-as ${x.remoteAs}`,'  address-family ipv4 unicast',' exit','exit'];
-  case 'hsrp':return ['feature hsrp','feature interface-vlan',...IF(`Vlan${x.vlan}`,`ip address ${x.ip}/${x.len}`,`hsrp ${x.group}`,` ip ${x.vip}`,` priority ${x.priority}`,' preempt','no shutdown')];
+  case 'hsrp':return ['feature hsrp','feature interface-vlan',...IF(`Vlan${x.vlan}`,...(x.ipGiven?[`ip address ${x.ip}/${x.len}`]:[]),`hsrp ${x.group}`,` ip ${x.vip}`,` priority ${x.priority}`,' preempt','no shutdown')];
   case 'vrrp':return {u:'use HSRP on this Nexus lab build (VRRP is not modelled on NX-OS here)'};
   case 'varp':return {u:'VARP is Arista EOS; Nexus uses HSRP (or anycast gateway with VXLAN)'};
   case 'mlag':return {u:'vPC is not modelled on Nexus in this lab — use LACP to one switch'};
@@ -206,8 +209,8 @@ function eos(d:Device,i:BaseIntent,x:R):Body{const I=(n:string,...l:string[])=>[
   case 'eigrp':return {u:'EIGRP is Cisco-proprietary — Arista runs OSPF or BGP'};case 'rip':return {u:'RIP is not offered on EOS here — use OSPF or BGP'};
   case 'bgp':return ['ip routing',`router bgp ${x.asn}`,`   router-id ${x.routerId}`,`   neighbor ${x.peer} remote-as ${x.remoteAs}`,`   network ${x.net}/${x.len}`,'exit'];
   case 'hsrp':return {u:'HSRP is Cisco-proprietary — on Arista use VRRP or VARP (ip virtual-router)'};
-  case 'vrrp':return ['ip routing',...I(`Vlan${x.vlan}`,`ip address ${x.ip}/${x.len}`,`vrrp ${x.group} ipv4 ${x.vip}`,`vrrp ${x.group} priority-level ${x.priority}`)];
-  case 'varp':return ['ip routing','ip virtual-router mac-address 00:1c:73:00:00:99',...I(`Vlan${x.vlan}`,`ip address ${x.ip}/${x.len}`,`ip virtual-router address ${x.vip}`)];
+  case 'vrrp':return ['ip routing',...I(`Vlan${x.vlan}`,...(x.ipGiven?[`ip address ${x.ip}/${x.len}`]:[]),`vrrp ${x.group} ipv4 ${x.vip}`,`vrrp ${x.group} priority-level ${x.priority}`)];
+  case 'varp':return ['ip routing','ip virtual-router mac-address 00:1c:73:00:00:99',...I(`Vlan${x.vlan}`,...(x.ipGiven?[`ip address ${x.ip}/${x.len}`]:[]),`ip virtual-router address ${x.vip}`)];
   case 'mlag':return ['vlan 4094','exit',...x.ports.flatMap(p=>I(p,'channel-group 10 mode active')),...I(`Port-Channel10`,'switchport mode trunk'),...I('Vlan4094','ip address 10.255.255.1/30'),'mlag configuration','   domain-id MLAG1','   local-interface Vlan4094','   peer-address 10.255.255.2','   peer-link Port-Channel10','exit'];
   case 'port-channel':return x.ports.flatMap(p=>I(p,`channel-group ${x.channel} mode ${x.lacp}`));
   case 'stp-mode':return [`spanning-tree mode ${x.stpMode==='mst'?'mstp':x.stpMode}`];case 'stp-root':return [`spanning-tree vlan ${x.vlan} priority 4096`];
@@ -254,7 +257,8 @@ function junos(d:Device,i:BaseIntent,x:R,sw:boolean):Body{const V=`v${x.vlan}`;c
   case 'eigrp':return {u:'EIGRP is Cisco-proprietary — Junos runs OSPF, IS-IS or BGP'};case 'rip':return {u:'RIP is not modelled on Junos here — use OSPF'};
   case 'bgp':return [`set routing-options autonomous-system ${x.asn}`,`set protocols bgp group EBGP type external`,`set protocols bgp group EBGP neighbor ${x.peer} peer-as ${x.remoteAs}`];
   case 'hsrp':return {u:'HSRP is Cisco-proprietary — Junos uses VRRP'};
-  case 'vrrp':return noSw('VRRP on IRB')??[`set vlans ${V} vlan-id ${x.vlan}`,`set vlans ${V} l3-interface irb.${x.vlan}`,`set interfaces irb unit ${x.vlan} family inet address ${x.ip}/${x.len} vrrp-group ${x.group} virtual-address ${x.vip}`,`set interfaces irb unit ${x.vlan} family inet address ${x.ip}/${x.len} vrrp-group ${x.group} priority ${x.priority}`];
+  case 'vrrp':{const nr=noSw('VRRP on IRB');if(nr)return nr;const cur=x.ipGiven?`${x.ip}/${x.len}`:x.curSvi;if(!cur)return {u:`on Junos a VRRP group lives under the irb.${x.vlan} address — configure the interface address first (interface-ip / svi)`};
+   return [...(x.ipGiven?[`set vlans ${V} vlan-id ${x.vlan}`,`set vlans ${V} l3-interface irb.${x.vlan}`]:[]),`set interfaces irb unit ${x.vlan} family inet address ${cur} vrrp-group ${x.group} virtual-address ${x.vip}`,`set interfaces irb unit ${x.vlan} family inet address ${cur} vrrp-group ${x.group} priority ${x.priority}`];}
   case 'varp':return {u:'VARP is Arista EOS — Junos uses VRRP'};case 'mlag':return {u:'MC-LAG is not modelled on Junos in this lab — use Virtual Chassis or LACP to one switch'};
   case 'port-channel':return ['set chassis aggregated-devices ethernet device-count 4',...x.ports.map(p=>`set interfaces ${p} ether-options 802.3ad ae${x.channel-1}`),`set interfaces ae${x.channel-1} aggregated-ether-options lacp ${x.lacp==='on'?'active':x.lacp}`];
   case 'stp-mode':return noSw('Spanning tree')??['set protocols rstp'];case 'stp-root':return noSw('Spanning tree')??['set protocols rstp bridge-priority 4k'];
@@ -298,8 +302,8 @@ function aoscx(d:Device,i:BaseIntent,x:R):Body{const I=(n:string,...l:string[])=
   case 'eigrp':return {u:'EIGRP is Cisco-proprietary — AOS-CX runs OSPF or BGP'};case 'rip':return {u:'RIP is not offered on AOS-CX here — use OSPF'};
   case 'bgp':return [`router bgp ${x.asn}`,`    bgp router-id ${x.routerId}`,`    neighbor ${x.peer} remote-as ${x.remoteAs}`,'exit'];
   case 'hsrp':return {u:'HSRP is Cisco-proprietary — AOS-CX uses VRRP or VSX active-gateway'};
-  case 'vrrp':return [`vlan ${x.vlan}`,'exit',...I(`vlan ${x.vlan}`,`ip address ${x.ip}/${x.len}`,`vrrp ${x.group} address-family ipv4`,`    address ${x.vip} primary`,`    priority ${x.priority}`,'    no shutdown','    exit')];
-  case 'varp':return [`vlan ${x.vlan}`,'exit',...I(`vlan ${x.vlan}`,`ip address ${x.ip}/${x.len}`,`active-gateway ip mac 12:00:00:00:01:00`,`active-gateway ip ${x.vip}`)];
+  case 'vrrp':return [...(x.ipGiven?[`vlan ${x.vlan}`,'exit']:[]),'router vrrp enable',...I(`vlan ${x.vlan}`,...(x.ipGiven?[`ip address ${x.ip}/${x.len}`]:[]),`vrrp ${x.group} address-family ipv4`,`    address ${x.vip} primary`,`    priority ${x.priority}`,'    no shutdown','    exit')];
+  case 'varp':return [...(x.ipGiven?[`vlan ${x.vlan}`,'exit']:[]),...I(`vlan ${x.vlan}`,...(x.ipGiven?[`ip address ${x.ip}/${x.len}`]:[]),`active-gateway ip mac 12:00:00:00:01:00`,`active-gateway ip ${x.vip}`)];
   case 'mlag':return {u:'VSX pairs need two AOS-CX switches with an ISL — use the VSX wizard steps (inter-switch-link, role, keepalive) on both'};
   case 'port-channel':return [...I(`lag ${x.channel}`,'no shutdown',`lacp mode ${x.lacp==='on'?'active':x.lacp}`),...x.ports.flatMap(p=>I(p,'no shutdown',`lag ${x.channel}`))];
   case 'stp-mode':return ['spanning-tree',...(x.stpMode==='mst'?[]:['spanning-tree mode rpvst'])];case 'stp-root':return ['spanning-tree','spanning-tree priority 1'];
@@ -438,7 +442,7 @@ function nvue(d:Device,i:BaseIntent,x:R):Body{const S=(s:string)=>`nv set ${s}`;
   case 'eigrp':return {u:'EIGRP is Cisco-proprietary'};case 'rip':return {u:'RIP is not offered on Cumulus — use BGP'};
   case 'bgp':return [S(`router bgp autonomous-system ${x.asn}`),S(`router bgp router-id ${x.routerId}`),S(`vrf default router bgp neighbor ${x.peer} remote-as ${x.remoteAs}`),S(`vrf default router bgp address-family ipv4-unicast network ${x.net}/${x.len}`)];
   case 'hsrp':case 'vrrp':return {u:'Cumulus uses VRR (virtual router redundancy) — use varp'};
-  case 'varp':return [S(`bridge domain br_default vlan ${x.vlan}`),S(`interface vlan${x.vlan} ip address ${x.ip}/${x.len}`),S(`interface vlan${x.vlan} ip vrr address ${x.vip}/${x.len}`),S(`interface vlan${x.vlan} ip vrr state up`)];
+  case 'varp':return [...(x.ipGiven?[S(`bridge domain br_default vlan ${x.vlan}`),S(`interface vlan${x.vlan} ip address ${x.ip}/${x.len}`)]:[]),S(`interface vlan${x.vlan} ip vrr address ${x.vip}/${x.len}`),S(`interface vlan${x.vlan} ip vrr state up`)];
   case 'mlag':case 'port-channel':return {u:'bonds / MLAG on NVUE are not modelled in this lab'};
   case 'stp-mode':return {u:'Cumulus runs RSTP on br_default by default'};case 'stp-root':return [S('bridge domain br_default stp priority 4096')];
   case 'portfast':case 'bpduguard':return {u:'per-port STP edge/BPDU guard on NVUE is not modelled here'};

@@ -203,3 +203,23 @@ test('dual-ISP campus: a vendor swap keeps the design and uses that vendor FHRP'
   assert.ok(!plan.warnings.some(w=>/variant: the lab is built and verified/.test(w)),`${vendor}: stale replay warning`);
  }
 });
+
+test('dual-ISP campus: the summary speaks each vendor\'s own syntax (no Cisco-only commands on other vendors)',()=>{
+ // phrases that only exist on Cisco IOS; `channel-group N mode active` is also EOS syntax, so it is only banned on
+ // Junos and AOS-CX. The router line stays IOS on purpose: R1/R2 are Catalyst 8300s in every variant.
+ const ciscoOnly=[/standby \S+ ip/,/root (primary|secondary)/,/ip default-gateway/,/\bHSRP\b/,/EtherChannel/];
+ const want:Record<string,RegExp[]>={
+  arista:[/spanning-tree vlan [\d,]+ priority 24576/,/vrrp <vlan> ipv4/,/channel-group 1 mode active/,/ip route 0\.0\.0\.0\/0/],
+  juniper:[/set protocols vstp vlan \S+ bridge-priority 24k/,/vrrp-group <vlan> virtual-address/,/802\.3ad ae1/,/set routing-options static route 0\.0\.0\.0\/0/],
+  aruba:[/spanning-tree vlan [\d,]+ priority 6/,/router vrrp enable/,/interface lag 1/,/lag 1/,/no shutdown/]};
+ for(const [vendor,need] of Object.entries(want)){
+  const p=planScenario('dual-isp-campus',{vendor:vendor as never});
+  const switches=p.config.filter(l=>/^(Distribution|Access):/.test(l)).join(' ');
+  const prose=[p.summary,p.topology,...p.rationale,...p.warnings,switches,...p.cabling.map(c=>c.why),...p.bom.map(b=>b.why)].join(' ');
+  for(const re of [...ciscoOnly,...(vendor==='arista'?[]:[/channel-group/])])assert.ok(!re.test(prose),`${vendor}: Cisco-only ${re} in the summary`);
+  for(const re of need)assert.match(switches,re,`${vendor}: summary is missing ${re}`);
+ }
+ // and Cisco keeps its own
+ const c=planScenario('dual-isp-campus').config.join(' ');
+ for(const re of [/root primary/,/standby <vlan> ip/,/channel-group 1 mode active/,/ip default-gateway/])assert.match(c,re);
+});

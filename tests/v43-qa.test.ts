@@ -59,3 +59,39 @@ test('PoE fault log names a real powered-device port (no "Interface interface" p
  const t=startTicket('voip-choppy') as unknown as {board:Board};const rt=createNetRuntime() as unknown as {logs:(b:Board,id:string)=>string[]};const lines=rt.logs(t.board,'acc-1');
  const il=lines.filter(l=>/ILPOWER/.test(l));assert.ok(il.length,lines.slice(-5).join(' | '));for(const l of il){assert.doesNotMatch(l,/Interface interface/);assert.match(l,/Interface (Gi|GigabitEthernet|Fa|Te|Twe|Fo|Hu|Ethernet|ge-|mge-)\S*\d/);}
 });
+
+test('R-P0-a: the FHRP VIP-mismatch fix types only the group lines — SVI address unchanged, Check all green — Cisco, Arista, Juniper, Aruba',()=>{
+ for(const vendor of ['cisco','arista','juniper','aruba'] as const){
+  const b0=structuredClone(planScenario('dual-isp-campus' as never,{vendor} as never).board);const dsw=b0.devices.find(d=>d.name==='D-SW1')!;
+  const sv=(dsw.net!.svis as Record<string,{ip?:string;standby?:Record<string,{ip?:string}>}>)['10'];const g=Object.keys(sv.standby??{})[0];assert.ok(g,`${vendor}: D-SW1 Vlan10 has an FHRP group`);
+  const svIp=sv.ip;sv.standby![g].ip='192.168.1.2';
+  const bad=checkSetup(b0,createNetRuntime()).filter(x=>!x.ok);const f=bad.flatMap(x=>x.faults).find(x=>/VIP .*vs.*split/.test(x.title));assert.ok(f,`${vendor}: ${bad.map(x=>x.faults[0]?.title).join(' | ')}`);
+  const fix=renderFix(b0,f!)!;const lines=fix.steps.flatMap(s=>s.lines);assert.ok(!lines.some(l=>/ip address|family inet address \S+\/\d+$/.test(l.trim())&&!/vrrp-group/.test(l)),`${vendor}: no interface address typed: ${lines.join(' / ')}`);
+  const t=typeFix(b0,fix);assert.deepEqual(t.refused,[],vendor);
+  const after=(t.b.devices.find(d=>d.name==='D-SW1')!.net!.svis as Record<string,{ip?:string;standby?:Record<string,{ip?:string}>}>)['10'];assert.equal(after.ip,svIp,`${vendor}: SVI address unchanged`);assert.equal(after.standby?.[g]?.ip,'192.168.1.1',`${vendor}: VIP corrected`);
+  assert.deepEqual(checkSetup(t.b,createNetRuntime()).filter(x=>!x.ok).map(x=>x.label),[],`${vendor}: all green`);}
+});
+test('R-P2-e/d: IOS accepts `no standby N ip` (removes the VIP); an admin shutdown logs the real %LINK-5-CHANGED (no LINK-3 "administratively down")',()=>{
+ const d=dev('switch','c9300-48p');let b:Board={...blank(),devices:[d]} as Board;let s=consoleStartCli(d);for(const l of ['','no','','enable','configure terminal','interface Vlan10','standby 10 ip 10.0.0.1','standby 10 priority 110','no standby 10 ip']){const r=runLiveCli(b,'d',s,l);b=r.board;s=r.session;if(/standby/.test(l))assert.doesNotMatch(r.output,/Invalid/);}
+ const g=(b.devices[0].net!.svis as Record<string,{standby?:Record<string,{ip?:string;priority?:number}>}>)['10'].standby!['10'];assert.equal(g.ip,undefined);assert.equal(g.priority,110);
+ const b0=structuredClone(planScenario('dual-isp-campus' as never).board);const rt=createNetRuntime() as unknown as {logs:(b:Board,id:string)=>string[]};const a=b0.devices.find(x=>x.name==='A-SW1')!;rt.logs(b0,a.id);
+ const b1=structuredClone(b0);const a1=b1.devices.find(x=>x.id===a.id)!;const p=Object.keys(a1.portProfiles??{}).find(k=>/^Cu/.test(k))??'Cu3';a1.disabled=[...a1.disabled,p];const lg=rt.logs(b1,a.id).join('\n');
+ assert.match(lg,/%LINK-5-CHANGED: Interface \S+, changed state to administratively down/);assert.doesNotMatch(lg,/%LINK-3-UPDOWN: [^\n]*administratively down/);
+});
+test('R-P1-c: NVUE transceiver shows the seated module (OSFP 800G part, not a fixed QSFP28 PN)',()=>{
+ const sn=dev('switch','sn5600');const p=ports(sn).find(x=>portMedium(sn,x)==='fiber')!;const d={...sn,optics:{[p]:'2xDR4-800'},opticPn:{}} as Device;
+ const out=runLiveCli({...blank(),devices:[d]} as Board,'d',consoleStartCli(d),`nv show interface ${cliName(d,p)} transceiver`).output;
+ assert.match(out,/identifier\s+OSFP/,out);assert.doesNotMatch(out,/MMA4Z00-NS400|QSFP28/);assert.match(out,/vendor-pn\s+\S+/);
+});
+
+test('R2-P1-b: AOS-CX edits the modelled VRRP group in place (priority/preempt/up kept); show vrrp [brief]; Aruba dual-ISP VIP edit → Check flags it → Type it → 0 failing',()=>{
+ const b0=structuredClone(planScenario('dual-isp-campus' as never,{vendor:'aruba'} as never).board);const id=b0.devices.find(d=>d.name==='D-SW1')!.id;
+ const g0=(b0.devices.find(d=>d.id===id)!.net!.svis as Record<string,{standby?:Record<string,{ip?:string;priority?:number}>}>)['10'].standby!;const grp=Object.keys(g0)[0];const prio=g0[grp].priority;
+ let b=b0;let s=consoleStartCli(b.devices.find(d=>d.id===id)!);const T=(l:string)=>{const r=runLiveCli(b,id,s,l);b=r.board;s=r.session;return r.output;};
+ assert.match(T('show vrrp brief'),new RegExp(`vlan10\\s+${grp}\\s+N\\s+MASTER\\s+${prio}`));
+ for(const l of ['configure terminal','interface vlan 10',`vrrp ${grp} address-family ipv4`,'address 192.168.1.2 primary','exit','exit','end'])assert.doesNotMatch(T(l),/Invalid|Unrecognized/,l);
+ const g1=(b.devices.find(d=>d.id===id)!.net!.svis as Record<string,{standby?:Record<string,{ip?:string;priority?:number}>}>)['10'].standby![grp];assert.equal(g1.ip,'192.168.1.2','VIP edited in place');assert.equal(g1.priority,prio,'priority kept');
+ assert.match(T('show vrrp'),/Virtual IP address is 192\.168\.1\.2/);
+ const bad=checkSetup(b,createNetRuntime()).filter(x=>!x.ok);const f=bad.flatMap(x=>x.faults).find(x=>/VIP .*vs.*split/.test(x.title));assert.ok(f,bad.map(x=>x.faults[0]?.title).join(' | '));
+ const t=typeFix(b,renderFix(b,f!)!);assert.deepEqual(t.refused,[]);assert.deepEqual(checkSetup(t.b,createNetRuntime()).filter(x=>!x.ok).map(x=>x.label),[]);
+});

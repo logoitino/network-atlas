@@ -1,6 +1,21 @@
-# Network Atlas v43 · Distinct Select/Hand tools, real optics 100G–800G, Troubleshooting Academy, explain every light and message
+# Network Atlas v44 · City building outlines, consistent UI system, seamless transitions
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v44 — city building outlines, consistent UI, seamless transitions
+
+- **City view building outlines:**
+  - Every building's devices have a colour-coded outline and a floating name plate ("Smith House · 9 devices", "DC-East · 214 devices") that scales by zoom (pin → outline + plate → rooms + device tags).
+  - Hovering a building highlights its outline and lists its devices; devices in no building sit in a dashed "Outside any building" outline; inter-building WAN links connect edge-to-edge with labels.
+  - Moving devices between buildings via the Site picker (World cards and the Builder inspector's new Site row) or dragging a tag onto another building; undoable.
+  - 2D map in Network Builder shows labelled outlines around each building's devices.
+- **Consistent UI system** (`src/ui/system.css`, `/tmp/atlas/qa44/CONSISTENCY.md`):
+  - One button scale (24/28/32/34 px), one corner radius, primary/secondary/ghost/danger variants, uniform focus ring, disabled look and loading spinner; uniform 28×28 close buttons; uniform 15 px panel titles; shared form/error/help/unit/dirty and empty/loading/error styles.
+  - Every destructive edit gets the shared Undo button; tooltips show shortcuts ("Name (Key)").
+- **Seamless transitions and one breadcrumb:**
+  - Single `withViewTransition` path across all view changes (including View menu and browser back), preserving selection and 2D camera, with no top-bar or tray shift; global reduced-motion rule.
+  - World ↔ Builder morphs the city building plate into its 2D outline (`atlas-site`), with one unified breadcrumb (`World › site · room › Network Builder › view › device › port › panel`) and 720 ms eased city moves.
+- **Tests:** 31 browser suites (adds `world-sites.py`; `uiaudit.py` runs `_consistency.py`).
 
 ## v43 (includes v42) — tools, optics, learn from every issue
 

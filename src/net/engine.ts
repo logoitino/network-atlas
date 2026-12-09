@@ -2,7 +2,7 @@
 import type {Board,Device} from '../board.ts';
 import {classifyQos,dscpOf} from './qos.ts';
 import {portDetail} from './portDetail.ts';
-import {makeEvent,type NetEvent} from './events.ts';
+import {makeEvent,vendorOfDevice,type NetEvent} from './events.ts';
 import {HOOKS} from './hooks.ts';
 import {fhrpProtoOf,fhrpVipMismatches} from './topology.ts';
 const fmtBridge=(id:string)=>{const m=macFor(id,'bridge').replace(/:/g,'');return `${m.slice(0,4)}.${m.slice(4,8)}.${m.slice(8,12)}`;};
@@ -156,7 +156,7 @@ export function createNetRuntime():NetRuntimeX{
    if(wasOn===false){log(d.id,'%SYS-5-RESTART: System restarted --');lastSnap?.delete(d.id);}
 
    const prev=lastSnap?.get(d.id);
-   for(const [p,up] of links){const was=prev?.links.get(p);if(prev&&was!==undefined&&was!==up){const n=ifName(d,p);log(d.id,`%LINK-3-UPDOWN: Interface ${n}, changed state to ${up?'up':d.disabled.includes(p)?'administratively down':'down'}`);log(d.id,`%LINEPROTO-5-UPDOWN: Line protocol on Interface ${n}, changed state to ${up?'up':'down'}`);}}
+   for(const [p,up] of links){const was=prev?.links.get(p);if(prev&&was!==undefined&&was!==up){const n=ifName(d,p);log(d.id,!up&&d.disabled.includes(p)&&vendorOfDevice(d)==='ios'?`%LINK-5-CHANGED: Interface ${n}, changed state to administratively down`:`%LINK-3-UPDOWN: Interface ${n}, changed state to ${up?'up':d.disabled.includes(p)?'administratively down':'down'}`); /* IOS: admin shutdown = LINK-5-CHANGED */log(d.id,`%LINEPROTO-5-UPDOWN: Line protocol on Interface ${n}, changed state to ${up?'up':'down'}`);}}
    const pid=d.net?.ospf?.pid??1;
    for(const a of adj)if(!prev?.adj.has(a)&&prev){const [rid,ip,ifn]=a.split('|');log(d.id,`%OSPF-5-ADJCHG: Process ${pid}, Nbr ${rid} on ${ifn} from LOADING to FULL, Loading Done`);void ip;}
    for(const a of prev?.adj??[])if(!adj.has(a)){const [rid,,ifn]=a.split('|');const me=(c.ifs.get(d.id)??[]).find(i=>i.name===ifn);log(d.id,`%OSPF-5-ADJCHG: Process ${pid}, Nbr ${rid} on ${ifn} from FULL to DOWN, Neighbor Down: ${me&&!me.up?'Interface down or detached':'Dead timer expired'}`);}

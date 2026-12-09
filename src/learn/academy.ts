@@ -265,7 +265,7 @@ export type Review={ticket:string;title:string;rootCauses:{title:string;layer:nu
     pro would have done, and how the learner's run compares. `broken` is the board as the ticket started. */
 export function review(t:Ticket,broken:Board,end:Board,s:Session,level:LearnerLevel='beginner',trail?:Evidence[]):Review{
  const rt=createNetRuntime();const evidence:string[]=[];
- for(const g of t.goals){try{const d=diagnoseGoal(broken,rt,g);evidence.push(`Expected: ${d.label} — ${d.ok?'worked':'failed'}`);for(const f of d.faults.slice(0,2))evidence.push(...f.evidence.slice(0,2).map(e=>`${f.title}: ${e}`));if(d.path?.length)evidence.push(`Path: ${dedupePath(d.path.map(p=>broken.devices.find(x=>x.id===p.device)?.name??p.device))}`);}catch{/* skip */}}
+ for(const g of t.goals){try{const d=diagnoseGoal(broken,rt,g);evidence.push(`Expected: ${d.label} — ${d.ok?'worked':'failed'}`);for(const f of d.faults.slice(0,2))evidence.push(...f.evidence.slice(0,2).map(e=>`${f.title}: ${e}`));if(d.path?.length)evidence.push(`Path: ${dedupePath(d.path.map(p=>broken.devices.find(x=>x.id===p.device)?.name??p.device),{ok:d.ok,dest:destName(broken,g)})}`);}catch{/* skip */}}
  for(const e of incidentEvents(broken,4))evidence.push(`Log on ${e.device}: ${e.text}`);
  const seenEv=new Set<string>();for(let i=evidence.length-1;i>=0;i--){const k=evidence[i];if(seenEv.has(k))evidence.splice(i,1);else seenEv.add(k);}
  const rootCauses=t.faults.map(f=>f.kind==='config'?{title:f.title,layer:f.layer,explanation:vendorize(f.rootCause,dev(broken,f.device))}:{title:catalogEntry(f.cause).title,layer:catalogEntry(f.cause).layer||1,explanation:level==='beginner'?catalogEntry(f.cause).symptoms.join('; '):catalogEntry(f.cause).rootCause});
@@ -290,17 +290,33 @@ export function review(t:Ticket,broken:Board,end:Board,s:Session,level:LearnerLe
  return {ticket:t.id,title:t.title,rootCauses,evidence:evidence.slice(0,10).map(mask),proofCommands,fixCommands,proPath,yourPath,fasterTips:tips,lesson:t.lesson,score:sc};
 }
 
-/** A path for the review: consecutive repeats collapsed, a loop shown once ("R1 → R2 → R1 (loops)"). */
-export function dedupePath(names:string[]):string{
- const out:string[]=[];for(const n of names){if(out[out.length-1]===n)continue;const i=out.indexOf(n);if(i>=0){out.push(n);return `${out.join(' → ')} (loops back to ${n})`;}out.push(n);}
+/** A path for the review: consecutive repeats collapsed. A device seen again is a loop only when the destination was not
+    reached before it (and the expectation failed); after the destination it is the reply coming back ("(and back)"). */
+export function dedupePath(names:string[],o:{ok?:boolean;dest?:string}={}):string{
+ // several attempts (one per ping) repeat the same out-and-back trip: keep the first one
+ const again=names.indexOf(names[0],1);if(again>0){const one=names.slice(0,again+1);let same=true;for(let i=again;i<names.length;i++)if(names[i]!==one[(i-again)%again])same=false;if(same)names=one;}
+ const out:string[]=[];let reached=false;
+ for(let j=0;j<names.length;j++){const n=names[j];if(out[out.length-1]===n)continue;if(o.dest&&n===o.dest)reached=true;
+  if(out.includes(n)){if(reached||o.ok)return `${out.join(' → ')} (and back)`;
+   // retracing toward the source is the error/reply coming back (e.g. an ICMP unreachable), not a loop
+   const k=out.indexOf(n),rest=names.slice(j+1).filter((x,i,a)=>a[i-1]!==x),back=out.slice(0,k).reverse();
+   if(rest.every((x,i)=>back[i]===x))return `${out.join(' → ')} (stops at ${out[out.length-1]}; the error goes back to ${out[0]})`;
+   out.push(n);return `${out.join(' → ')} (loops back to ${n})`;}out.push(n);}
  return out.join(' → ');
 }
+/** The device a goal is trying to reach (for path rendering). */
+function destName(b:Board,g:Goal):string|undefined{const x=g as {kind:string;to?:string|{ip:string}};
+ if(x.kind==='internet')return b.devices.find(d=>/internet/i.test(d.name))?.name;
+ if(x.kind!=='reach'||!x.to)return;if(typeof x.to==='string')return dev(b,x.to)?.name;const ip=x.to.ip;
+ return b.devices.find(d=>{const n=d.net as {host?:{ip?:string};lease?:{ip?:string};ifaces?:Record<string,{ip?:string}>;svis?:Record<string,{ip?:string}>}|undefined;return n?.host?.ip===ip||n?.lease?.ip===ip||Object.values(n?.ifaces??{}).some(i=>i?.ip===ip)||Object.values(n?.svis??{}).some(i=>i?.ip===ip);})?.name;}
 
 // ------------------------------------------------------------------------------------------------ journal, spaced repetition, XP
 export type JournalEntry={id:string;ticket:string;at:number;lesson:string;mine?:string;causes:string[];mistakes:string[];box:number;due:number};
 export type AcademyProgress={runs:{ticket:string;at:number;score:number;stars:number;hints:number;timeS?:number}[];journal:JournalEntry[];xp:number;badges:string[];streak:{days:number;last?:string}};
 export const emptyAcademy=():AcademyProgress=>({runs:[],journal:[],xp:0,badges:[],streak:{days:0}});
 const DAY=86400000,BOXES=[1,3,7,14,30];
+/** XP for a ticket you gave up on: you still read the review. */
+export const PARTICIPATION_XP=10;
 const dayKey=(t:number)=>new Date(t).toISOString().slice(0,10);
 export const LEVELS=[{xp:0,title:'Trainee'},{xp:500,title:'Technician'},{xp:1500,title:'Network engineer'},{xp:3500,title:'Senior engineer'},{xp:7000,title:'Expert troubleshooter'},{xp:12000,title:'Principal'}];
 export const levelOf=(xp:number)=>{let i=0;for(let k=0;k<LEVELS.length;k++)if(xp>=LEVELS[k].xp)i=k;return {...LEVELS[i],n:i+1,next:LEVELS[i+1]};};
@@ -312,15 +328,17 @@ export const BADGES:Record<string,{title:string;how:string}>={
 /** Record a finished ticket: XP, streak, badges, journal entry (with the learner's own lesson if given). */
 export function completeTicket(p:AcademyProgress,t:Ticket,s:Session,sc:Score,o:{now?:number;mine?:string;questions?:CoachQuestion[]}={}):{progress:AcademyProgress;earned:string[];levelUp?:string}{
  const now=o.now??Date.now();const before=levelOf(p.xp);const day=dayKey(now),y=dayKey(now-DAY);
- const streak=p.streak.last===day?p.streak:{days:p.streak.last===y?p.streak.days+1:1,last:day};
+ /* giving up (not solved) records the lesson for spaced repetition and a tiny participation amount — no streak, no badges */
+ const solved=Boolean(s.fixedAt);
+ const streak=!solved?p.streak:p.streak.last===day?p.streak:{days:p.streak.last===y?p.streak.days+1:1,last:day};
  const mistakes=[...(s.hints>=3?['needed the answer']:[]),...(s.wrongGuesses?['guessed before proving']:[]),...(sc.collateral.length?['changed things outside the fault']:[])];
  const entry:JournalEntry={id:`${t.id}:${now}`,ticket:t.id,at:now,lesson:t.lesson,...(o.mine?{mine:o.mine.trim().slice(0,400)}:{}),causes:t.faults.map(faultTitle),mistakes,box:mistakes.length||!s.fixedAt?0:1,due:now+(mistakes.length||!s.fixedAt?BOXES[0]:BOXES[1])*DAY};
  const runs=[...p.runs,{ticket:t.id,at:now,score:sc.total,stars:sc.stars,hints:s.hints,...(sc.fixS!==undefined?{timeS:sc.fixS}:{})}];
- const earned:string[]=[];const add=(k:string,c:boolean)=>{if(c&&!p.badges.includes(k)&&!earned.includes(k))earned.push(k);};
+ const earned:string[]=[];const add=(k:string,c:boolean)=>{if(solved&&c&&!p.badges.includes(k)&&!earned.includes(k))earned.push(k);};
  add('first-fix',Boolean(s.fixedAt));add('no-hints',Boolean(s.fixedAt)&&s.hints===0);add('speedrun',sc.fixS!==undefined&&sc.fixS<t.parMinutes*30);add('clean',Boolean(s.fixedAt)&&!sc.collateral.length);
  add('bottom-up',Boolean(o.questions?.length)&&o.questions!.every(q=>s.coach[q.id]===q.answer));add('multi',Boolean(s.fixedAt)&&t.faults.length>1);add('expert',Boolean(s.fixedAt)&&t.tier==='expert');
  add('streak-3',streak.days>=3);add('streak-7',streak.days>=7);add('journal-5',p.journal.length+1>=5);
- const xp=p.xp+sc.total+earned.length*100;const after=levelOf(xp);
+ const xp=p.xp+(solved?sc.total+earned.length*100:PARTICIPATION_XP);const after=levelOf(xp);
  return {progress:{...p,runs,journal:[...p.journal,entry],xp,badges:[...p.badges,...earned],streak},earned,...(after.n>before.n?{levelUp:after.title}:{})};
 }
 /** Add the learner's own words to a saved journal entry (the run is recorded when the ticket ends). */

@@ -98,6 +98,8 @@ export function planDualIspCampus(req:PlanRequest):Draft{
  const d1=k.add('switch','D-SW1',700,470,{...mk(DIST),rack:mdf});
  const d2=k.add('switch','D-SW2',1500,470,{...mk(DIST),rack:mdf});
  const dn1=k.net(d1),dn2=k.net(d2);
+ // what this vendor calls a LACP bundle, for the prose (the scenario title keeps the drawing's name)
+ const BUNDLE=((f:string)=>f==='eos'?'port-channel':f==='junos'?'aggregated Ethernet bundle (ae1)':f==='aruba'?'LAG':'EtherChannel')(flavorOf(k.d(d1)));
  for(const [sw,n,isFirst] of [[d1,dn1,true],[d2,dn2,false]] as const){
   n.ipRouting=true;n.vlans={...Object.fromEntries(VLANS.map(v=>[String(v.id),v.name])),[String(MGMT_VLAN)]:'MGMT'};
   const fe=(group:number,ip:string)=>{const e=fhrpEntry(k.d(sw),group,{ip,active:isFirst});return {[e.key]:e.value};};
@@ -132,7 +134,7 @@ export function planDualIspCampus(req:PlanRequest):Draft{
   const l=k.link(d1,d2,['cat6-ethernet','om4-lc-lc'],{conA:['RJ45','SFP28'],conZ:['RJ45','SFP28']});
   k.trunk(d1,l.pa,ALL);k.trunk(d2,l.pz,ALL);
   k.iface(d1,l.pa).channelGroup={id:1,mode:'active'};k.iface(d2,l.pz).channelGroup={id:1,mode:'active'};
-  if(!n)k.run('D-SW1','D-SW2',l.type,'Two links bundled with LACP into one EtherChannel: spanning tree sees a single logical trunk, so both cables carry traffic instead of one standing idle.');
+  if(!n)k.run('D-SW1','D-SW2',l.type,`Two links bundled with LACP into one ${BUNDLE}: spanning tree sees a single logical trunk, so both cables carry traffic instead of one standing idle.`);
  }
  (dn1 as {portChannels?:Record<string,{minLinks?:number}>}).portChannels={'1':{}};
  (dn2 as {portChannels?:Record<string,{minLinks?:number}>}).portChannels={'1':{}};
@@ -174,15 +176,15 @@ export function planDualIspCampus(req:PlanRequest):Draft{
  k.opticItems();
  k.item('Provider router','router',mk(RTR),2,'Each provider, drawn as a router that answers on a public test address and peers with the other.');
  k.item('Edge router (NAT)','router',mk(RTR),2,'R1 and R2: a circuit to each provider, NAT for the campus, and routed links to both distribution switches.');
- k.item('Distribution switch','switch',mk(DIST),2,'The VLAN gateways (HSRP), the EtherChannel between them and the routed links north.');
+ k.item('Distribution switch','switch',mk(DIST),2,`The VLAN gateways (${fhrpName(k.d(d1))}), the ${BUNDLE} between them and the routed links north.`);
  k.item('Access switch','switch',mk(ACC),4,'One per wiring closet, dual-homed to both distribution switches.');
  k.item('Desktop','workstation',mk(PC),5,'PC1 and PC5 (VLAN 10 and 20), PC2 (20), PC3 (30), PC4 (40).');
  k.item('Server','server',mk(SRV),1,'VLAN 40, serving HTTP and DNS to the campus.');
 
  const FHRP=fhrpName(k.d(d1));
  dr.title=`Dual ISP · ${FHRP} · EtherChannel campus`;
- dr.summary=`Two providers, two NAT routers and a distribution pair that shares one gateway address per VLAN with ${FHRP} (and is the spanning-tree root, so the gateway and the forwarding path are the same switch). The distribution switches are joined by a two-member EtherChannel, every access switch is dual-homed to both of them, and each router has a circuit to each provider — so a dead router, a dead uplink or a dead provider all leave the campus online. Log in with enable secret Enable-2026! (local admin: admin / Admin-2026!).`;
- dr.topology=`ISP-1 / ISP-2 ⇄ R1 / R2 (NAT, four uplinks) ⇄ D-SW1 / D-SW2 (${FHRP}, EtherChannel) ⇄ A-SW1…A-SW4 ⇄ PCs and server`;
+ dr.summary=`Two providers, two NAT routers and a distribution pair that shares one gateway address per VLAN with ${FHRP} (and is the spanning-tree root, so the gateway and the forwarding path are the same switch). The distribution switches are joined by a two-member ${BUNDLE}, every access switch is dual-homed to both of them, and each router has a circuit to each provider — so a dead router, a dead uplink or a dead provider all leave the campus online. Log in with enable secret Enable-2026! (local admin: admin / Admin-2026!).`;
+ dr.topology=`ISP-1 / ISP-2 ⇄ R1 / R2 (NAT, four uplinks) ⇄ D-SW1 / D-SW2 (${FHRP}, ${BUNDLE}) ⇄ A-SW1…A-SW4 ⇄ PCs and server`;
  dr.vlans=[...VLANS.map(v=>({id:v.id,name:v.name,subnet:v.sn.cidr,gateway:VIP(v.id/10),
   purpose:v.id===40?`Servers and PC4; the ${FHRP} gateway is .1, held by D-SW1`:`Users; the ${FHRP} gateway is .1 (D-SW1 .254 active, D-SW2 .253 standby)`})),
   {id:MGMT_VLAN,name:'MGMT',subnet:MGMT.cidr,gateway:MGMT.gw,purpose:'The switches themselves: every access switch has its SVI here and reaches the rest of the network through the .1 gateway'}];
@@ -192,9 +194,22 @@ export function planDualIspCampus(req:PlanRequest):Draft{
   'The two cables between the distribution switches are bundled with LACP. As one logical link, spanning tree leaves both forwarding — two separate trunks would leave one blocked and idle.',
   'Each router prefers its own provider and keeps a second default at a higher distance, and the providers peer with each other, so a single provider outage costs nothing.',
   'Each router NATs per exit interface: a route-map matches the campus ranges and the circuit the packet is leaving by, so traffic out of ISP-1 is translated to the ISP-1 address and traffic that fails over to ISP-2 is translated to the ISP-2 address. One global overload rule would stamp the first provider\'s address on packets going out of the second, and the replies would never come back.');
- dr.config.push(
-  'Distribution: `spanning-tree vlan 10-40,99 root primary` on D-SW1 and `root secondary` on D-SW2; VLANs 10–40 and 99 with an SVI each (.254 on D-SW1, .253 on D-SW2), `standby <vlan> ip 192.168.x.1` with priority 110 and preempt on D-SW1, `channel-group 1 mode active` on both members of the inter-switch bundle, trunks to every access switch, and two default routes (own router first, the other at distance 10).',
-  'Access: VLANs 10–40 plus 99, trunk uplinks to both distribution switches carrying all of them, access ports for the PCs, a VLAN 99 management SVI and `ip default-gateway 192.168.99.1`.',
+ // the configuration summary in the syntax the distribution and access switches really take (the routers and the
+ // providers are Catalyst 8300s in every variant, so their line stays IOS)
+ const fv=flavorOf(k.d(d1));
+ const SUM:Record<'dist'|'acc',string>=fv==='eos'?{
+   dist:'Distribution: `spanning-tree vlan 10,20,30,40,99 priority 24576` on D-SW1 and `priority 28672` on D-SW2; VLANs 10–40 and 99 with an SVI each (.254 on D-SW1, .253 on D-SW2), `vrrp <vlan> ipv4 192.168.x.1` with `vrrp <vlan> priority-level 110` on D-SW1, `channel-group 1 mode active` on both members of the inter-switch Port-Channel1, trunks to every access switch, and two default routes (`ip route 0.0.0.0/0 <own router>`, then the other router with distance 10).',
+   acc:'Access: VLANs 10–40 plus 99, trunk uplinks to both distribution switches carrying all of them, access ports for the PCs, a VLAN 99 management SVI and `ip route 0.0.0.0/0 192.168.99.1`.'}
+  :fv==='junos'?{
+   dist:'Distribution: `set protocols vstp vlan VLAN10 bridge-priority 24k` (and every other VLAN) on D-SW1, `28k` on D-SW2; VLANs 10–40 and 99 with an irb unit each (.254 on D-SW1, .253 on D-SW2), `vrrp-group <vlan> virtual-address 192.168.x.1` with `priority 110` and `preempt` on D-SW1, `set chassis aggregated-devices ethernet device-count`, `ether-options 802.3ad ae1` on both members and `aggregated-ether-options lacp active` on ae1, trunks to every access switch, and two static defaults (own router first, the other as a `qualified-next-hop … preference 10`).',
+   acc:'Access: VLANs 10–40 plus 99, trunk uplinks to both distribution switches carrying all of them, access ports for the PCs, an irb.99 management address and `set routing-options static route 0.0.0.0/0 next-hop 192.168.99.1`.'}
+  :fv==='aruba'?{
+   dist:'Distribution: `spanning-tree mode rpvst` with `spanning-tree vlan 10,20,30,40,99 priority 6` on D-SW1 and `priority 7` on D-SW2 (×4096); VLANs 10–40 and 99 with an `interface vlan` each (.254 on D-SW1, .253 on D-SW2), `router vrrp enable` and `vrrp <vlan> address-family ipv4` / `address 192.168.x.1 primary` / `priority 110` / `no shutdown` on D-SW1, `interface lag 1` with `lacp mode active` and `lag 1` on both members, trunks to every access switch, and two default routes (`ip route 0.0.0.0/0 <own router>`, then the other router with distance 10).',
+   acc:'Access: VLANs 10–40 plus 99, trunk uplinks to both distribution switches carrying all of them, access ports for the PCs, an `interface vlan 99` management address and `ip route 0.0.0.0/0 192.168.99.1`.'}
+  :{
+   dist:'Distribution: `spanning-tree vlan 10-40,99 root primary` on D-SW1 and `root secondary` on D-SW2; VLANs 10–40 and 99 with an SVI each (.254 on D-SW1, .253 on D-SW2), `standby <vlan> ip 192.168.x.1` with priority 110 and preempt on D-SW1, `channel-group 1 mode active` on both members of the inter-switch bundle, trunks to every access switch, and two default routes (own router first, the other at distance 10).',
+   acc:'Access: VLANs 10–40 plus 99, trunk uplinks to both distribution switches carrying all of them, access ports for the PCs, a VLAN 99 management SVI and `ip default-gateway 192.168.99.1`.'};
+ dr.config.push(SUM.dist,SUM.acc,
   'Routers: an address per provider circuit with `ip nat outside`, `ip nat inside` on the links to the distribution switches, an access list for the campus ranges, a route-map per circuit (`match ip address NAT` + `match interface <circuit>`), `ip nat inside source route-map NAT-PRIMARY interface <circuit> overload` for each, and routes for every campus VLAN over both distribution links.',
   'Providers: the public /24s routed back, a peering link between them, and a loopback standing in for a host on the internet.');
  // AOS-CX has no global `ip routing` command (its VLAN interfaces route by default), so a switch rebuilt purely from
@@ -203,7 +218,7 @@ export function planDualIspCampus(req:PlanRequest):Draft{
   'Both access uplinks are trunks to a distribution pair that is not stacked, so spanning tree blocks one of the two: that is the design in the drawing. A stack or MLAG pair would let both forward.',
   `${FHRP} here tracks only the gateway itself. Tracking the uplink (so a switch that loses its path north hands the gateway over) is one line per SVI and a worthwhile exercise.`,
   'Each router prefers its own provider; losing that circuit moves traffic to the second one and the translation address moves with it.',
-  'D-SW1 is the spanning-tree root for every VLAN and D-SW2 the backup, which puts the forwarding path and the shared gateway on the same switch: if they disagreed, traffic would cross the EtherChannel to reach its own gateway.',
+  `D-SW1 is the spanning-tree root for every VLAN and D-SW2 the backup, which puts the forwarding path and the shared gateway on the same switch: if they disagreed, traffic would cross the ${BUNDLE} to reach its own gateway.`,
   'VLAN 99 is the switches\' own network: each access switch has an address on it and a default gateway, so you can SSH to them from anywhere in the campus. Every device takes the enable secret Enable-2026! and the local admin account admin / Admin-2026!.');
  dr.scale={maxUsers:200,uplinkGbps:1,oversubscription:'1 Gb/s access uplinks; two per switch, one forwarding'};
  dr.probes.push(

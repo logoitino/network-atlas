@@ -144,3 +144,23 @@ test('v43 QA P2-13: an HSRP VIP typo between peers is caught (both directions) w
  const rt=createNetRuntime();const lg=(rt as unknown as {logs:(b:unknown,id:string)=>string[]}).logs(sb,D(sb,'D-SW2').id);void lg;rt.ping(dual(),D(sb,'PC1').id,'192.168.1.1',{count:1});
  const rt2=createNetRuntime();(rt2 as unknown as {logs:(b:unknown,id:string)=>string[]}).logs(dual(),'d-sw2');const after=(rt2 as unknown as {logs:(b:unknown,id:string)=>string[]}).logs(sb,'d-sw2');
  assert.ok(after.some(l=>/%HSRP-4-DIFFVIP1: Vlan10 Grp 10 active routers virtual IP address 192\.168\.1\.1 is different to the locally configured address 192\.168\.1\.2/.test(l)),after.join('\n'));});
+
+test('v43 re-check: the VIP-mismatch fix passes only {vlan, group, vip, priority?} and names the device\'s real protocol (VRRP on Junos / EOS / AOS-CX)',()=>{
+ for(const [m,P,intent] of [['c9300-48p','HSRP','hsrp'],['ex4300-48p','VRRP','vrrp'],['arista-720xp-48zc2','VRRP','vrrp'],['cx6300m-48p','VRRP','vrrp']] as const){
+  let b=dual();for(const n of ['D-SW1','D-SW2'])b=mut(b,n,d=>{d.modelKey=m;});b=mut(b,'D-SW2',d=>{(d.net!.svis!['10'] as {standby:Record<string,{ip:string}>}).standby['10'].ip='192.168.1.2';});
+  const f=checkSetup(b).find(r=>!r.ok)!.faults[0];assert.match(f.title,new RegExp(`^${P} group 10: D-SW1 VIP \\.1 vs D-SW2 VIP \\.2 — split$`),m);assert.doesNotMatch(f.title+f.why.beginner+f.why.expert,P==='VRRP'?/HSRP/:/VRRP/,m);
+  const it=f.fix!.intents[0];assert.equal(it.intent,intent);assert.deepEqual(Object.keys(it.params).sort(),['group','vip','vlan'],`${m}: no interface address in the params`);assert.equal(it.params.vip,'192.168.1.1');
+  assert.deepEqual(checkSetup(f.fix!.apply!(b)).filter(r=>!r.ok).map(r=>r.summary),[],m);}});
+
+test('gateway-mismatch fault names the interface as the device does (IOS/EOS Vlan10, Junos irb.10, AOS-CX vlan10)',()=>{
+ for(const [m,ifn] of [['c9300-48p','Vlan10'],['arista-720xp-48zc2','Vlan10'],['ex4300-48p','irb.10'],['cx6300m-48p','vlan10']] as const){
+  let b=dual();for(const n of ['D-SW1','D-SW2'])b=mut(b,n,d=>{d.modelKey=m;});b=mut(b,'D-SW2',d=>{(d.net!.svis!['10'] as {standby:Record<string,{ip:string}>}).standby['10'].ip='192.168.1.2';});
+  const f=checkSetup(b).find(r=>!r.ok)!.faults[0];const txt=[f.why.expert,f.fix!.label,...f.evidence].join(' | ');assert.ok(txt.includes(`D-SW2 ${ifn}`),`${m}: ${txt}`);
+  if(ifn!=='Vlan10')assert.doesNotMatch(txt,/Vlan10/,m);}});
+
+test('inferred gateway-redundancy goal names the real protocol: (HSRP) on Cisco, (VRRP) on Arista / Juniper / Aruba CX — and an Aruba CX VRRP VIP typo is flagged',()=>{
+ for(const [m,P] of [['c9300-48p','HSRP'],['arista-720xp-48zc2','VRRP'],['ex4300-48p','VRRP'],['cx6300m-48p','VRRP']] as const){
+  let b=dual();for(const n of ['D-SW1','D-SW2'])b=mut(b,n,d=>{d.modelKey=m;});const lbl=inferGoals(b).map(g=>g.label).filter(l=>/gateway redundancy/.test(l));
+  assert.ok(lbl.length,m);for(const l of lbl)assert.match(l,new RegExp(`\\(${P}\\) peers agree$`),`${m}: ${l}`);}
+ let a=dual();for(const n of ['D-SW1','D-SW2'])a=mut(a,n,d=>{d.modelKey='cx6300m-48p';});a=mut(a,'D-SW2',d=>{(d.net!.svis!['10'] as {standby:Record<string,{ip:string;proto?:string}>}).standby['10'].ip='192.168.1.2';});
+ const bad=checkSetup(a).filter(r=>!r.ok);assert.equal(bad.length,1);assert.match(bad[0].faults[0].title,/^VRRP group 10: D-SW1 VIP \.1 vs D-SW2 VIP \.2 — split$/);});

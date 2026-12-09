@@ -33,7 +33,7 @@ export function Academy({board,level='beginner',progress,onProgress,onBoard,onSh
   {drill.d.choices.map((c,i)=><button key={c} className={`acad-choice${drill.picked===i?(i===drill.d.answer?' ok':' bad'):''}`} disabled={drill.picked!==undefined} onClick={()=>{setDrill({...drill,picked:i});onProgress(answerDrill(p,drill.d,i));}}>{c}</button>)}
   {drill.picked!==undefined&&<><p className="acad-mentor">{mentor(drill.picked===drill.d.answer?'drill-right':'drill-wrong',{},level).text} {drill.d.explain}</p><button onClick={()=>setDrill(null)}>Done</button></>}</section>;
  if(rev&&t&&run)return <section className="acad" aria-label="Post-incident review"><header><h3>Post-incident review</h3>{onClose&&<button className="plab-close" onClick={onClose} aria-label="Close">×</button>}</header>
-  <p className="acad-stars" aria-label={`${rev.score.stars} of 3 stars`}>{'★'.repeat(rev.score.stars)}{'☆'.repeat(3-rev.score.stars)} <b>{rev.score.total} pts</b></p>
+  {run.session.fixedAt?<p className="acad-stars" aria-label={`${rev.score.stars} of 3 stars`}>{'★'.repeat(rev.score.stars)}{'☆'.repeat(3-rev.score.stars)} <b>{rev.score.total} pts</b></p>:<p className="acad-gaveup"><b>Gave up — review</b> · the lesson goes to your journal and comes back as a quick drill.</p>}
   <h4>Root cause</h4><ul>{rev.rootCauses.map(r=><li key={r.title}><span className="gf-layer">L{r.layer}</span> <b>{r.title}</b> — {r.explanation}</li>)}</ul>
   <h4>Chain of evidence</h4><ol className="acad-evidence">{rev.evidence.map(e=><li key={e}>{e}</li>)}</ol>
   <h4>Commands that prove it</h4>{rev.proofCommands.map(c=><div key={c.device}><span className="gf-dev">{c.device}</span><pre>{c.lines.join('\n')}</pre></div>)}
@@ -44,12 +44,12 @@ export function Academy({board,level='beginner',progress,onProgress,onBoard,onSh
   <h4>Lesson learned</h4><p className="acad-lesson">{rev.lesson}</p>
   <label className="acad-mine">In your own words (added to your journal):<textarea value={mine} onChange={e=>setMine(e.target.value)} onBlur={()=>{if(saved&&mine.trim())onProgress(setJournalNote(p,saved.entry,mine));}} placeholder="What will you check first next time?"/></label>
   {saved&&<button onClick={()=>{if(mine.trim())onProgress(setJournalNote(p,saved.entry,mine));}} disabled={!mine.trim()}>Save note</button>}
-  {earned.length>0&&<p className="acad-mentor">{earned.filter(b=>b!=='__saved').map(b=>`🏅 ${BADGES[b]?.title}`).join('  ')} {mentor('ticket-solved',{title:t.title},level,p.runs.length).text}</p>}
+  {earned.length>0&&<p className="acad-mentor">{earned.filter(b=>b!=='__saved').map(b=>`🏅 ${BADGES[b]?.title}`).join('  ')} {mentor(run.session.fixedAt?'ticket-solved':'ticket-failed',{title:t.title},level,p.runs.length).text}</p>}
   <div className="g-actions"><button onClick={()=>{setRun(null);setRev(null);}}>Back to tickets</button>{earned.length>0&&<button className="primary" onClick={()=>start(nextTicket(p).id)}>Next ticket ▸</button>}</div></section>;
  if(run&&t){const s=run.session,el=Math.round(((s.fixedAt??now)-s.startedAt)/1000),cc=causeChoices(t,s.seed),rc=repairChoices(t,s.seed);
   return <section className="acad" aria-label={`Ticket ${t.title}`}><header><h3>{t.title}</h3><span className={`acad-tier t-${t.tier}`}>{t.tier}</span>{onClose&&<button className="plab-close" onClick={onClose} aria-label="Close">×</button>}</header>
    <blockquote className="acad-ticket"><p>{t.symptom}</p><cite>— {t.reporter}</cite></blockquote>
-   {(()=>{const l=labLogins(t,run.broken);return l.length?<p className="acad-login"><b>Lab login</b> (lab credentials — never reuse real ones): {l.map(x=><span key={x.deviceId}>{x.device} enable secret <code>{x.enable}</code></span>)}</p>:null;})()}
+   {(()=>{const l=labLogins(t,run.broken);return l.length?<p className="acad-login"><b>Lab login</b> (lab credentials — never reuse real ones): {l.map((x,i)=><span key={x.deviceId}>{i>0?' · ':''}{x.device} enable secret <code>{x.enable}</code></span>)}</p>:null;})()}
    <p className="acad-timer" aria-live="off">⏱ {mmss(el)} <small>par {t.parMinutes}:00</small> · {s.commands.length} command{s.commands.length===1?'':'s'}{s.hints?` · ${s.hints} hint${s.hints===1?'':'s'}`:''}</p>
    {onShow&&<div className="gf-actions">{t.start.map(id=><button key={id} onClick={()=>onShow(id)}>Show {run.broken.devices.find(d=>d.id===id)?.name??id}</button>)}</div>}
    <details className="acad-coach" open><summary>Coach</summary>{qs.map(q=>{const a=s.coach[q.id];return <fieldset key={q.id}><legend>{q.q}</legend>

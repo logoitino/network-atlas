@@ -7,6 +7,7 @@ import {applianceModels} from '../references.ts';
 import {portMedium} from '../board.ts';
 import {portStat,poeSummary,fmtMac,hash} from '../portTelemetry.ts';
 import {seatedOptic,xcvrFacts} from './opticinfo.ts';
+import {physicalPortForSlot} from '../physicalPorts.ts';
 import {specFor,poeBudgetFor} from '../specs/index.ts';
 import {hwStatus} from '../anatomy.ts';
 /** PoE only when the datasheet lists a PoE budget (else fall back to the telemetry model when no spec exists). */
@@ -114,8 +115,10 @@ export function fosSensors(b:Board,d:Device):string{const e=envOf(b,d);let i=1;r
 export function fosNic(b:Board,d:Device,nm:string,p:string):string{const st=portStat(b,d,p);const e=errCounters(b,d,p);const r=domOf(b,d,p);
  return [`Description     :${portMedium(d,p)==='fiber'?'SFP/SFP+ interface':'Ethernet interface'}`,`Driver Name     :FortiASIC NP6XLITE Adapter`,`Name            :${nm}`,`PCI Slot        :00:00.0`,`Hwaddr          :${macOf(b,d,p).replace(/\./g,'').replace(/(..)(?=.)/g,'$1:')}`,`Admin           :${d.disabled.includes(p)?'down':'up'}`,`netdev status   :${st.state==='up'?'up':'down'}`,`Link            :${st.state==='up'?'up':'down'}`,`Speed           :${st.state==='up'?st.speed+'Mbps':'n/a'}`,`Duplex          :${st.state==='up'?'Full':'Half'}`,
   ...(r&&!r.dac?[`FEC             :${r.lanes>1?'cl91-rs':'none'}`,`Transceiver     :${r.pid}`,`Tx Power        :${f2(r.tx)} dBm`,`Rx Power        :${f2(r.rx)} dBm`]:[]),`Rx_CRC_Errors   :${e.crc}`,`Rx_Frame_Errors :${e.align}`,`Tx_Carrier_Errors:${e.carrier}`].join('\n');}
+/** the cage / module form factor a NOS reports (OSFP, QSFP-DD, QSFP28 …): the port's connector, else the module type's first form factor */
+function formFactorOf(d:Device,p:string,x?:{type:string}):string{const c=String(physicalPortForSlot(d,p)?.connector??'');if(c)return c.replace(/^OSFP\d+$/,'OSFP');return x?/800|1\.6T/.test(x.type)?'OSFP':/400/.test(x.type)?'QSFP-DD':'QSFP28':'QSFP28';}
 export function nvueTransceiver(b:Board,d:Device,nm:Nm,p:string):string{const r=domOf(b,d,p);if(!r||!r.present)return 'Module not present';
- return [`                  operational`,'----------------  -----------------------',`identifier        ${r.lanes>1?'OSFP':'QSFP28'}`,`vendor-name       NVIDIA`,`vendor-pn         ${r.dac?'MCP4Y10-N001':'MMA4Z00-NS400'}`,`vendor-sn         ${r.serial}`,`cable-type        ${r.dac?'Passive copper cable':'Optical module'}`,`cable-length      ${r.lengthM??0}m`,...(r.dac?[]:[`temperature       ${f1(r.temp)} C`,`voltage           ${f2(r.volt)} V`,...Array.from({length:r.lanes},(_,i)=>`ch-${i+1} rx-power ${f2(r.rx)} dBm  tx-power ${f2(r.tx)} dBm  tx-bias ${f2(r.bias)} mA`)])].join('\n');}
+ return [`                  operational`,'----------------  -----------------------',...((so,x)=>[`identifier        ${formFactorOf(d,p,x)}`,`vendor-name       ${so?.vendor??'NVIDIA'}`,`vendor-pn         ${so?.pn??(r.dac?'MCP4Y10-N001':'MMA4Z00-NS400')}`,...(x?[`vendor-type       ${x.type}`,`speed             ${x.speedG}G (${x.lanes} x ${x.laneMbps/1000}G lanes)`]:[])])(seatedOptic(d,p,b),xcvrFacts(d,p,b)),`vendor-sn         ${r.serial}`,`cable-type        ${r.dac?'Passive copper cable':'Optical module'}`,...(r.dac?[`cable-length      ${r.lengthM??0}m`]:[]),...(r.dac?[]:[`temperature       ${f1(r.temp)} C`,`voltage           ${f2(r.volt)} V`,...Array.from({length:r.lanes},(_,i)=>`ch-${i+1} rx-power ${f2(r.rx)} dBm  tx-power ${f2(r.tx)} dBm  tx-bias ${f2(r.bias)} mA`)])].join('\n');}
 export function ethtoolModule(b:Board,d:Device,p:string,ifn:string):string{const r=domOf(b,d,p);const c=cableAt(b,d.id,p);
  if(portMedium(d,p)!=='fiber')return `netlink error: Operation not supported\nCannot get module EEPROM information: ${ifn} is a BASE-T port (no module)`;
  if(!r||!r.present)return 'netlink error: No such device or address\nModule not present';

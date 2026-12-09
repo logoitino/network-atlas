@@ -16,6 +16,8 @@ import {typeGuideStep,pingReached} from '../ui/guideRunner.ts';
 import type {CliSession} from '../cli/ios.ts';
 import type {BuildStep} from '../planner/guide.ts';
 import {createNetRuntime} from '../net/engine.ts';
+import {fhrpName} from '../planner/kit.ts';
+import {verifyFor} from '../cli/intents.ts';
 import {fromBuildSteps,phaseTitle,type GuideStep,type HowTo,type GuideMode,type GuideTarget} from './howto.ts';
 
 export type HowToLevel='beginner'|'intermediate'|'expert';
@@ -24,7 +26,7 @@ export type HowToFault={title:string;symptom:string;fix:string;layer:1|2|3|4|7;/
 export type HowToMeta={id:ScenarioId;level:HowToLevel;category:HowToCategory;vendors:string[];minutes:number;
  /** One-line routing story and security story (the derived tables carry the numbers). */routing:string;security:string;
  faults:HowToFault[];
- /** Real-world steps the lab cannot verify (features.ts not-simulated); shown as "On real gear", manual tick. */realGear:{title:string;why:string;how:string[];/** only for this vendor variant */vendor?:'cisco'|'fortinet'|'meraki'}[];
+ /** Real-world steps the lab cannot verify (features.ts not-simulated); shown as "On real gear", manual tick. */realGear:{title:string;why:string;how:string[];/** only for this vendor variant */vendor?:HowToVendor}[];
  /** Verification the guide adds after the build (each must be checkable on the board via the planner probes). */verify:string[]};
 
 export const HOWTO_META:HowToMeta[]=[
@@ -100,7 +102,10 @@ export const HOWTO_META:HowToMeta[]=[
   faults:[{title:'HSRP without preempt',symptom:'After D-SW1 comes back, D-SW2 keeps answering for the .1 gateway.',fix:'standby <vlan> preempt on D-SW1 (priority 110).',layer:3},
    {title:'EtherChannel member mismatch',symptom:'show etherchannel summary shows one port (I) individual or (s) suspended.',fix:'Same speed, mode trunk and allowed VLANs on both members; channel-group 1 mode active on both ends.',layer:2},
    {title:'Spanning-tree root on an access switch',symptom:'Inter-VLAN traffic hairpins through an access switch; the EtherChannel sits idle.',fix:'spanning-tree vlan 10-40 root primary on D-SW1, secondary on D-SW2.',layer:2,drill:'stp-root-access'}],
-  realGear:[{title:'HSRP interface tracking (standby track)',why:'In this lab HSRP fails over with the switch, not with its uplink: tracking an uplink is configuration only.',how:['track 1 interface GigabitEthernet1/0/48 line-protocol','interface Vlan10','standby 10 track 1 decrement 20']}],
+  realGear:[{vendor:'cisco',title:'HSRP interface tracking (standby track)',why:'In this lab HSRP fails over with the switch, not with its uplink: tracking an uplink is configuration only.',how:['track 1 interface GigabitEthernet1/0/48 line-protocol','interface Vlan10','standby 10 track 1 decrement 20']},
+   {vendor:'arista',title:'VRRP uplink tracking (tracked object)',why:'In this lab VRRP fails over with the switch, not with its uplink: tracking an uplink is configuration only.',how:['track UPLINK interface Ethernet48 line-protocol','interface Vlan10','vrrp 10 tracked-object UPLINK decrement 20']},
+   {vendor:'juniper',title:'VRRP interface tracking (track interface … priority-cost)',why:'In this lab VRRP fails over with the switch, not with its uplink: tracking an uplink is configuration only.',how:['set interfaces irb unit 10 family inet address 192.168.1.254/24 vrrp-group 10 track interface ge-0/0/47 priority-cost 20','commit']},
+   {vendor:'aruba',title:'VRRP tracking (track … interface)',why:'In this lab VRRP fails over with the switch, not with its uplink: tracking an uplink is configuration only.',how:['vrrp track 1','track interface 1/1/48','interface vlan 10','vrrp 10 address-family ipv4','track 1']}],
   verify:['PC1 reaches 8.8.8.8 through NAT','Pull R1’s ISP-1 circuit: PC1 still reaches 8.8.8.8, translated to 4.4.4.2','PCs in VLANs 10–40 reach each other through the HSRP gateway .1','The EtherChannel is up with both members bundled','Power off D-SW1: hosts keep their gateway','Power off R1: the campus stays online','Cut A-SW1’s D-SW1 uplink: PC1 stays online through D-SW2']},
  {id:'colo-mmr',level:'expert',category:'Data center',vendors:['Juniper','Palo Alto Networks','Arista'],minutes:90,
   routing:'eBGP to two carriers through meet-me-room cross-connects; local preference makes Carrier 1 primary; your prefix is announced to both.',
@@ -165,7 +170,26 @@ export function buildHowTo(id:ScenarioId,mode:GuideMode='simple',o:{vendor?:HowT
  const variant=o.vendor??(HOWTO_VARIANTS[id]?'cisco':undefined);
  const real:GuideStep[]=meta.realGear.filter(r=>!done.has(r.title)&&(!r.vendor||r.vendor===variant)).map((r,i)=>({id:`${id}:real${i}`,phase:'real-gear',title:r.title,why:r.why,do:{cli:undefined,ui:r.how},realGear:true,expertOnly:mode==='simple'?false:undefined,source:'howto' as const}));
  const all=[...steps,...real];const phases:{id:string;title:string}[]=[];for(const s of all)if(!phases.some(p=>p.id===s.phase))phases.push({id:s.phase,title:phaseTitle(s.phase)});
- return {...(o.vendor?{vendor:o.vendor}:{}),id:`howto-${id}${o.vendor?`-${o.vendor}`:''}`,title:o.vendor?`${info.title} — ${HOWTO_VARIANTS[id]?.find(v=>v.vendor===o.vendor)?.label??o.vendor}`:info.title,scenario:id,level:meta.level,mode,summary:info.goal,phases,steps:all,start:()=>structuredClone(start.board),facts:howToFacts(target),meta};
+ const out={...(o.vendor?{vendor:o.vendor}:{}),id:`howto-${id}${o.vendor?`-${o.vendor}`:''}`,title:o.vendor?`${info.title} — ${HOWTO_VARIANTS[id]?.find(v=>v.vendor===o.vendor)?.label??o.vendor}`:info.title,scenario:id,level:meta.level,mode,summary:info.goal,phases,steps:all,start:()=>structuredClone(start.board),facts:howToFacts(target),meta:{...meta,realGear:meta.realGear.filter(r=>!r.vendor||r.vendor===variant)}};
+ return perVendorFhrp(out,target.board);
+}
+/** First-hop redundancy wording follows the vendor the variant built (HSRP on Cisco; VRRP on Arista/Juniper/Aruba, VARP
+    on Arista MLAG pairs): titles, summaries, step text, drill and check messages, fault cards and facts. Typed CLI lines
+    already come from the planner per vendor and are left alone. */
+export function perVendorFhrp<T extends {title:string;steps:GuideStep[]}>(h:T,b:Board):T{
+ const sw=b.devices.find(d=>d.kind==='switch'&&(d.net?.svis&&Object.values(d.net.svis).some(s=>s.standby&&Object.keys(s.standby).length)));if(!sw)return h;
+ const name=fhrpName(sw);if(name==='HSRP')return h;
+ const show=(()=>{try{return verifyFor(sw,name==='VARP'?'varp':'vrrp',{vlan:10,group:10})[0];}catch{return undefined;}})()??`show ${name.toLowerCase()}`;
+ const role=name==='VARP'?'shared VARP gateway':`${name} master`;
+ const fam=String(sw.modelKey??sw.reference??'');const vipCmd=(ip:string)=>name==='VARP'?`ip virtual-router address ${ip}`:/^ex|^qfx/.test(fam)?`vrrp-group <vlan> virtual-address ${ip}`:/cx|aruba/i.test(fam)?`vrrp <vlan> address-family ipv4 / address ${ip} primary`:`vrrp <vlan> ipv4 ${ip}`;
+ const fx=(t:string)=>t.replace(/standby <vlan> ip ([^`\s]+)/g,(_m,ip:string)=>vipCmd(ip)).replace(/HSRP interface tracking \(standby track\)/g,`${name} uplink tracking`).replace(/show standby( brief)?/g,show)
+  .replace(/standby <\w+> preempt on (\S+) \(priority (\d+)\)/g,name==='VARP'?'both switches answer for the VARP address — check the virtual-router address on both':`preempt on $1's ${name} group (priority $2 — VRRP preempts by default, so look for a "no preempt")`)
+  .replace(/standby (\d+|<\w+>) preempt/g,`${name} preempt`).replace(/\bstandby track\b/g,`${name} tracking`)
+  .replace(/the HSRP active router/g,`the ${role}`).replace(/HSRP active router/g,role).replace(/HSRP active/g,role).replace(/HSRP standby/g,name==='VARP'?'the other VARP switch':`${name} backup`).replace(/\bHSRP\b/g,name);
+ const deep=(x:unknown,k=''):unknown=>{if(typeof x==='string')return fx(x);if(Array.isArray(x))return x.map(v=>deep(v,k));
+  if(x&&typeof x==='object'&&Object.getPrototypeOf(x)===Object.prototype){const o:Record<string,unknown>={};for(const [kk,v] of Object.entries(x)){o[kk]=kk==='cli'||kk==='target'||kk==='lines'?v:typeof v==='function'?v:deep(v,kk);}return o;}return x;};
+ const steps=h.steps.map(s=>{const n={...(deep(s) as GuideStep),fhrp:name as 'VRRP'|'VARP'};if(s.check){const c=s.check;n.check=(bb:Board)=>{const r=c(bb);return r.detail?{...r,detail:fx(r.detail)}:r;};}return n;});
+ return {...(deep({...h,steps:[]}) as T),steps,start:(h as {start?:unknown}).start} as T;
 }
 
 /** Library cards (cheap: no planning). */

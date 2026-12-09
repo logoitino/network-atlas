@@ -7,6 +7,7 @@ import type {Board,Device} from '../board.ts';
 import {ports} from '../board.ts';
 import type {LearnerLevel} from './levels.ts';
 import {vendorize} from './vendorText.ts';
+import {flavorOf} from '../cli/common.ts';
 
 export type WhyTopic=
  |'cable-category'|'fiber-type'|'optic-reach'|'patch-panel'|'labels'|'ab-power'|'cable-management'|'airflow'|'grounding'|'console'|'poe'|'rack-placement'
@@ -219,8 +220,19 @@ export const WHY:WhyEntry[]=[
 const BY=new Map(WHY.map(w=>[w.topic,w]));
 export const whyEntry=(t:WhyTopic)=>BY.get(t);
 /** The why / what-if text for a topic at a learner level (expert falls back to intermediate, etc.). */
-export function whyFor(t:WhyTopic,level:LearnerLevel='beginner',device?:Device):{topic:WhyTopic;title:string;why:string;whatIf:string;kind:WhyEntry['kind'];level:LearnerLevel;/** one-line, level-specific teaser for the collapsed chip */teaser:string;more?:string}|undefined{
- const w=BY.get(t);if(!w)return;const d0=w[level]??w.intermediate;const d={why:vendorize(d0.why,device),whatIf:vendorize(d0.whatIf==='—'?w.intermediate.whatIf:d0.whatIf,device)};const whatIf=d.whatIf;
+/** The first-hop redundancy protocol a device runs: HSRP on Cisco IOS/NX-OS, VARP on an Arista MLAG pair, VRRP elsewhere. */
+export function fhrpOf(d?:Device):'HSRP'|'VRRP'|'VARP'|undefined{if(!d||!['switch','router','firewall'].includes(d.kind))return;let f='';try{f=flavorOf(d);}catch{return;}
+ if(f==='eos')return (d.net as {eos?:{mlag?:unknown}}|undefined)?.eos?.mlag?'VARP':'VRRP';return f==='ios'||f==='nxos'?'HSRP':'VRRP';}
+/** Rewrite HSRP wording for VRRP / VARP (roles: active → master, standby → backup; VARP: both switches answer). */
+export function fhrpWords(t:string,p:'HSRP'|'VRRP'|'VARP'):string{if(p==='HSRP')return t;
+ const r=p==='VARP'?t.replace(/The active router owns the virtual IP and MAC; the standby takes over after the hold time \(10 s default\)\. Priority \+ preempt decide who is active\./,'Both switches own the virtual IP and MAC and answer for it at the same time (active-active over MLAG); if one fails the other is already forwarding.')
+  .replace(/No preempt: after a repair the backup keeps the role; equal priorities: the highest IP wins, not your design\./,'Different virtual MACs or addresses on the two switches: hosts flip between them and ARP breaks.')
+  :t.replace(/the hold time \(10 s default\)/,'the master-down interval (about 3 s by default)').replace(/\bTune hello\/hold \(1\/3 s\)/,'Tune the advertisement interval');
+ return r.replace(/HSRP active/g,p==='VARP'?'the VARP gateway':'VRRP master').replace(/\bactive router\b/g,p==='VARP'?'gateway':'master').replace(/\bthe standby\b/g,p==='VARP'?'the other switch':'the backup').replace(/\bwho is active\b/g,'who is master').replace(/\bHSRP\b/g,p);}
+export function whyFor(t:WhyTopic,level:LearnerLevel='beginner',device?:Device,o:{fhrp?:'HSRP'|'VRRP'|'VARP'}={}):{topic:WhyTopic;title:string;why:string;whatIf:string;kind:WhyEntry['kind'];level:LearnerLevel;/** one-line, level-specific teaser for the collapsed chip */teaser:string;more?:string}|undefined{
+ const w0=BY.get(t);if(!w0)return;const proto=o.fhrp??fhrpOf(device)??'HSRP';
+ const w=proto==='HSRP'?w0:{...w0,title:fhrpWords(w0.title,proto),beginner:{why:fhrpWords(w0.beginner.why,proto),whatIf:fhrpWords(w0.beginner.whatIf,proto)},intermediate:{why:fhrpWords(w0.intermediate.why,proto),whatIf:fhrpWords(w0.intermediate.whatIf,proto)},expert:{why:fhrpWords(w0.expert.why,proto),whatIf:fhrpWords(w0.expert.whatIf,proto)}};
+ const d0=w[level]??w.intermediate;const d={why:vendorize(d0.why,device),whatIf:vendorize(d0.whatIf==='—'?w.intermediate.whatIf:d0.whatIf,device)};const whatIf=d.whatIf;
  const first=d.why.split(/(?<=[.:;])\s/)[0];const teaser=first.length>90?first.slice(0,87).replace(/\s+\S*$/,'')+'…':first;
  return {topic:t,title:w.title,why:d.why,whatIf,kind:w.kind,level,teaser,...(w.more?{more:w.more}:{})};
 }
@@ -243,11 +255,11 @@ const RULES:[RegExp,WhyTopic][]=[
 export function topicsIn(text:string):WhyTopic[]{const out:WhyTopic[]=[];for(const [re,t] of RULES)if(re.test(text)&&!out.includes(t))out.push(t);return out;}
 const PHASE_TOPICS:Record<string,WhyTopic[]>={firmware:['firmware'],verify:['verify'],acceptance:['verify'],failover:['verify'],burnin:['verify'],survey:['rack-placement'],receiving:['rack-placement'],handover:['labels'],base:['ssh'],l3:['static-route'],services:['dhcp'],rack:['rack-placement'],power:['ab-power'],cable:['cable-category'],label:['labels'],inspect:['fiber-type'],certify:['cable-category'],console:['console'],save:['save-config'],l2:['vlan'],endpoints:['ip-address']};
 /** Why chips for a guide step: the most specific topics from its title and lines (max `n`), then its phase's default. */
-export function whyForStep(step:{topics?:WhyTopic[];title:string;phase?:string;target?:unknown;why?:string;cli?:string[];ui?:string[];do?:{cli?:{lines:string[];device?:string};ui?:string[];physical?:string[]}},level:LearnerLevel='beginner',n=2,board?:Board){
+export function whyForStep(step:{topics?:WhyTopic[];title:string;phase?:string;target?:unknown;/** the how-to's gateway protocol (set by the vendor variant) */fhrp?:'HSRP'|'VRRP'|'VARP';why?:string;cli?:string[];ui?:string[];do?:{cli?:{lines:string[];device?:string};ui?:string[];physical?:string[]}},level:LearnerLevel='beginner',n=2,board?:Board){
  const devId=step.do?.cli?.device??(step.target&&typeof step.target==='object'&&'deviceId' in (step.target as object)?(step.target as {deviceId?:string}).deviceId:undefined);const dev=devId?board?.devices.find(x=>x.id===devId):undefined;
  const text=[step.title,...(step.cli??[]),...(step.ui??[]),...(step.do?.cli?.lines??[]),...(step.do?.ui??[]),...(step.do?.physical??[])].join('\n');
  const t=[...(step.topics??[])];for(const x of topicsIn(text))if(!t.includes(x))t.push(x);for(const p of PHASE_TOPICS[step.phase??'']??[])if(!t.includes(p))t.push(p);
- return t.slice(0,n).map(x=>whyFor(x,level,dev)!).filter(Boolean);
+ return t.slice(0,n).map(x=>whyFor(x,level,dev,step.fhrp?{fhrp:step.fhrp}:{})!).filter(Boolean);
 }
 /** Why chips for a port (port card): trunk / access VLAN / EtherChannel member / routed / optic / PoE / console. */
 export function whyForPort(b:Board,deviceId:string,port:string,level:LearnerLevel='beginner'){

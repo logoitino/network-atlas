@@ -107,7 +107,9 @@ test('QA v43: lab login shown in the ticket, never in the review; evidence paths
  assert.equal(maskSecrets(`enable secret ${secret}`,st.board),'enable secret ••••••');assert.equal(maskSecrets(secret,st.board),'••••••');assert.equal(maskSecrets('username admin secret Other-1'),'username admin secret ••••••');
  const s={...st.session,commands:[{device:'acc-2',line:'enable'},{device:'acc-2',line:secret},{device:'acc-2',line:'show interfaces status'}]};
  const rv=review(t,st.board,st.board,s,'expert');const all=JSON.stringify(rv);assert.ok(!all.includes(secret),'no plain-text password anywhere in the review');assert.ok(rv.yourPath.some(x=>/••••••/.test(x)));
- assert.equal(dedupePath(['PC1','A-SW1','D-SW1','R1','D-SW1','R1','D-SW1']),'PC1 → A-SW1 → D-SW1 → R1 → D-SW1 (loops back to D-SW1)');assert.equal(dedupePath(['A','A','B']),'A → B');
+ assert.equal(dedupePath(['PC1','A-SW1','D-SW1','R1','D-SW1','R1','D-SW1']),'PC1 → A-SW1 → D-SW1 → R1 → D-SW1 (loops back to D-SW1)');
+ assert.equal(dedupePath(['PC1','A-SW1','D-SW1','Server','D-SW1','A-SW1','PC1'],{dest:'Server'}),'PC1 → A-SW1 → D-SW1 → Server (and back)','a round trip is not a loop');
+ assert.equal(dedupePath(['PC1','A-SW1','D-SW1','R1','D-SW1'],{ok:true}),'PC1 → A-SW1 → D-SW1 → R1 (and back)','a working path is never a loop');assert.equal(dedupePath(['A','A','B']),'A → B');
  for(const x of TICKETS){const r=review(x,startTicket(x.id,0).board,startTicket(x.id,0).board,startTicket(x.id,0).session);assert.equal(new Set(r.evidence).size,r.evidence.length,`${x.id}: duplicate evidence`);for(const e of r.evidence.filter(e=>e.startsWith('Path:')))assert.ok((e.match(/→/g)??[]).length<=12,e);}
  let p=emptyAcademy();const sc=scoreSession(t,s,st.board);p=completeTicket(p,t,s,sc,{now:5}).progress;assert.ok(p.xp>0&&p.runs.length===1,'saved without a note');
  p=setJournalNote(p,p.journal[0].id,'Check the port first');assert.equal(p.journal[0].mine,'Check the port first');assert.equal(p.runs.length,1,'adding the note does not record a second run');
@@ -130,4 +132,42 @@ test('QA v43: the Academy log drops console echoes of a state change the event s
  assert.equal(dropEchoes('%LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down','acc-2',10_000,[{...ev[0],port:undefined,mnemonic:undefined}]),'','short and long port names match; mnemonic read from the event text');
  assert.deepEqual(logKey('%OSPF-5-ADJCHG: Process 1, Nbr 2.2.2.2 on GigabitEthernet0/0/0 from FULL to DOWN'),{mnemonic:'OSPF-5-ADJCHG',port:'GigabitEthernet0/0/0'});
  const st=startTicket('pc2-no-network',0);const tr=evidenceTrail(st.session,st.board,[{device:'acc-2',line:'show logging',output:out,t:st.session.startedAt+1}]);assert.ok(tr.every(e=>e.text.length>0));
+});
+
+import {perVendorFhrp,HOWTO_META} from '../src/learn/howtos.ts';
+import {PARTICIPATION_XP} from '../src/learn/academy.ts';
+test('QA v43: first-hop redundancy wording per vendor in the dual-ISP how-to — Cisco says HSRP, Arista/Juniper/Aruba never do',()=>{
+ const texts=(v?:'arista'|'juniper'|'aruba')=>{const h=buildHowTo('dual-isp-campus','expert',v?{vendor:v}:{});const b=planScenario('dual-isp-campus',v?{vendor:v} as never:{}).board;
+  const checks=h.steps.filter(s=>s.check&&s.phase==='failover').map(s=>{const bb={...b,devices:b.devices.map(d=>d.name==='D-SW2'?{...d,power:false}:d)};return s.check!(bb).detail??'';});
+  return JSON.stringify({t:h.title,s:h.summary,st:h.steps.map(s=>({t:s.title,w:s.why,u:s.do.ui,p:s.do.physical,h:s.hints,e:s.expect})),m:h.meta,f:h.facts,c:checks});};
+ assert.match(texts(),/HSRP/);
+ for(const v of ['arista','juniper','aruba'] as const){const x=texts(v);assert.doesNotMatch(x,/HSRP|show standby|standby \d+ |standby <vlan>/,`${v}: ${(x.match(/.{0,60}(HSRP|standby).{0,40}/)??[''])[0]}`);assert.match(x,/VRRP|VARP/,v);}
+ const j=buildHowTo('dual-isp-campus','expert',{vendor:'juniper'});assert.ok(j.steps.some(s=>/show vrrp summary/.test(JSON.stringify(s.do.ui??[]))),'Junos show command in the drill');
+ assert.ok(j.steps.filter(s=>s.realGear).every(s=>!/standby/.test(JSON.stringify(s.do.ui))),'real-gear tracking steps in Junos syntax');
+ assert.equal(HOWTO_META.find(m=>m.id==='dual-isp-campus')!.realGear.filter(r=>r.vendor).length,4);
+ const same={title:'x',steps:[]};assert.equal(perVendorFhrp(same,planScenario('dual-isp-campus').board),same,'Cisco boards keep the text');
+});
+test('QA v43: giving up records the lesson but earns only participation XP — no streak, no badges',()=>{
+ const t=TICKETS.find(x=>x.id==='pc2-no-network')!;const st=startTicket(t.id,0);const sc=scoreSession(t,st.session,st.board);
+ const r=completeTicket(emptyAcademy(),t,st.session,sc,{now:Date.UTC(2026,11,1)});assert.equal(r.progress.xp,PARTICIPATION_XP);assert.deepEqual(r.earned,[]);assert.equal(r.progress.streak.days,0);
+ assert.equal(r.progress.journal.length,1);assert.equal(r.progress.journal[0].box,0,'comes back tomorrow as a drill');assert.equal(r.progress.runs[0].stars,0);
+});
+
+import {whyFor,fhrpOf} from '../src/learn/why.ts';
+import {stepWhy} from '../src/learn/howto.ts';
+test('QA v43 re-check 2: the gateway Why chip says VRRP/VARP on non-Cisco devices and in non-Cisco how-tos',()=>{
+ for(const v of ['arista','juniper','aruba'] as const){const b=planScenario('dual-isp-campus',{vendor:v} as never).board;const d=b.devices.find(x=>x.name==='D-SW1')!;assert.notEqual(fhrpOf(d),'HSRP',v);
+  for(const l of ['beginner','intermediate','expert'] as const){const w=whyFor('hsrp',l,d)!;assert.doesNotMatch(w.title+w.why+w.whatIf+w.teaser,/HSRP/,`${v}/${l}: ${w.title} ${w.why}`);assert.match(w.title,/VRRP|VARP/);}
+  const h=buildHowTo('dual-isp-campus','expert',{vendor:v});const drill=h.steps.find(s=>/power off D-SW1/.test(s.title))!;assert.ok(drill,'drill step');
+  for(const s of h.steps)for(const w of stepWhy(s,'expert',3))assert.doesNotMatch(w.title+w.why+w.whatIf,/HSRP/,`${v}: chip on "${s.title}"`);
+  assert.ok(stepWhy(drill,'beginner',3).some(w=>w.topic==='hsrp'&&/VRRP|VARP/.test(w.title)),`${v}: drill chip names the vendor protocol`);}
+ const c=planScenario('dual-isp-campus').board.devices.find(x=>x.name==='D-SW1')!;assert.equal(fhrpOf(c),'HSRP');assert.match(whyFor('hsrp','beginner',c)!.title,/HSRP/);assert.match(whyFor('hsrp','beginner')!.title,/HSRP/);
+ const vb=whyFor('hsrp','intermediate',undefined,{fhrp:'VARP'})!;assert.match(vb.why,/both switches|Both switches/i);
+});
+test('QA v43 re-check 2: maintenance ticket — the unreachable coming back is not a loop',()=>{
+ const t=TICKETS.find(x=>x.id==='maintenance-half-down')!;const st=startTicket(t.id,0);const r=review(t,st.board,st.board,st.session);
+ assert.ok(r.evidence.some(e=>e.startsWith('Path:')),'has a path');for(const e of r.evidence)assert.doesNotMatch(e,/loops back/,e);
+ assert.equal(dedupePath(['PC1','A-SW1','D-SW1','A-SW1']),'PC1 → A-SW1 → D-SW1 (stops at D-SW1; the error goes back to PC1)');
+ assert.match(dedupePath(['PC1','A-SW1','D-SW1','R1','D-SW1','R1','D-SW1']),/loops back to D-SW1/,'a real loop still says so');
+ assert.equal(dedupePath(['PC1','A-SW1','D-SW1','A-SW1','PC1','A-SW1','D-SW1','A-SW1','PC1']),'PC1 → A-SW1 → D-SW1 (stops at D-SW1; the error goes back to PC1)','repeated attempts collapse to one');
 });
