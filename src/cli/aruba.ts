@@ -122,7 +122,8 @@ function runAruba1(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime
   if(/^(authoritative|enable|disable)$/.test(line))return out('');
   if(s.pool){const pn=s.pool;
    if((m=line.match(/^range (\S+) (\S+)(?: prefix-len (\d+))?$/))){if(!isIp(m[1])||!isIp(m[2]))return bad(m[1]);return edit(n=>{const p=n.dhcpPools!.find(x=>x.name===pn)!;const len=m![3]?+m![3]:mask2len(Object.values(n.svis??{}).find(x=>x.ip&&x.mask&&netOf(x.ip,x.mask)===netOf(m![1],x.mask))?.mask??'255.255.255.0');const mask=len2mask(len);p.network=netOf(m![1],mask);p.mask=mask;const ex:string[]=[];const hosts=2**(32-len);for(let x=ip2n(p.network)+1;x<ip2n(p.network)+hosts-1&&ex.length<4096;x++)if(x<ip2n(m![1])||x>ip2n(m![2]))ex.push(n2ip(x));if(ex.length)p.excluded=ex;else delete p.excluded;});}
-   if((m=line.match(/^default-router (\S+)$/)))return edit(n=>{n.dhcpPools!.find(x=>x.name===pn)!.gateway=m![1];});
+   /* AUDIT-2 A273: the AOS-CX 10.13 DHCPv4-server guide writes `default-router ip A [B …]` (up to four); the plain form stays accepted */
+   if((m=line.match(/^default-router (?:ip )?(\d+\.\d+\.\d+\.\d+)(?: \d+\.\d+\.\d+\.\d+){0,3}$/)))return edit(n=>{n.dhcpPools!.find(x=>x.name===pn)!.gateway=m![1];});
    if((m=line.match(/^dns-server (\S+)$/)))return edit(n=>{n.dhcpPools!.find(x=>x.name===pn)!.dns=m![1];});
    if(/^lease /.test(line))return out('');}
   return bad(line.split(' ')[0]);}
@@ -257,7 +258,7 @@ function arubaShow(b:Board,d:Device,line:string,rt?:NetRuntime):string|CliResult
  /* `show vrrp [brief]`: groups per VLAN interface, state elected across the peers (priority, then highest address) */
  if(/^show vrrp( brief| detail)?$/.test(line)){const rows=hsrpState(b,d,rt);const n0=extOf(d);
   const row=(r:typeof rows[number])=>{const x=(n0.svis?.[r.iface.replace(/^vlan\s*/i,'')]??{}) as SviX;const vr=x.vrrp?.[r.group];return {...r,vlan:r.iface.replace(/^vlan\s*/i,''),admin:vr?.shutdown?'Down':'Up',ver:vr?.version??3,adv:vr?.adv??1};};
-  const R=rows.map(row);const st=(r:typeof R[number])=>r.admin==='Down'?'INIT':r.state==='Active'?'MASTER':r.state==='Standby'?'BACKUP':'INIT';
+  const R=rows.map(row);const st=(r:typeof R[number])=>r.admin==='Down'?'INIT':r.state==='Active'?'ACTIVE':r.state==='Standby'?'BACKUP':'INIT'; /* AUDIT-2 A389: AOS-CX reports ACTIVE / BACKUP (show vrrp, AOS-CX 10.13 VRRP guide) */
   if(!R.length)return ('No VRRP groups are configured.');
   if(/brief/.test(line))return ([' Interface    Group  Owner  State    Pri  Adv  Pre  Virtual IP Address',' ---------    -----  -----  -------  ---  ---  ---  ------------------',...R.map(r=>` vlan${String(r.vlan).padEnd(8)} ${String(r.group).padEnd(6)} N      ${st(r).padEnd(8)} ${String(r.priority).padEnd(4)} ${String(r.adv).padEnd(4)} ${r.preempt?'Y':'N'}    ${r.vip}`)].join('\n'));
   return (R.map(r=>[`VRRP is ${(n0 as NetExt&{vrrpOn?:boolean}).vrrpOn===false?'disabled':'enabled'}`,'',`Interface vlan${r.vlan} - Group ${r.group} - Address-Family IPv4`,`  State is ${st(r)}`,`  State duration ${Math.max(1,uptimeOf(d).m)} mins`,`  Virtual IP address is ${r.vip}`,`  Virtual MAC address is 00:00:5e:00:01:${(Number(r.group)%256).toString(16).padStart(2,'0')}`,`  Advertisement interval is ${r.adv*1000} msec`,`  Version ${r.ver}`,`  Preemption ${r.preempt?'Enabled':'Disabled'}`,`  Priority is ${r.priority}`,`  Master Router is ${r.active==='local'?`${hostLabel(d)} (local)`:r.active||'unknown'}`].join('\n')).join('\n\n'));}
@@ -304,7 +305,8 @@ function seedVrrp(n:NetExt){let any=false;for(const x of Object.values(n.svis??{
 function deriveFhrp(n:NetExt){const vx=vsxOf(n);const on=(n as NetExt&{vrrpOn?:boolean}).vrrpOn===true;
  for(const x of Object.values(n.svis??{}) as SviX[]){if(!x.vrrp&&!x.ag)continue;const sb:NonNullable<SviX['standby']>={};
   for(const [g,r] of Object.entries(x.vrrp??{}))if(on&&!r.shutdown&&r.address)sb[g]={ip:r.address,priority:r.priority,preempt:r.preempt,proto:'vrrp'};
-  if(x.ag?.ip)sb.ag={ip:x.ag.ip,priority:vx?.role==='secondary'?100:110,preempt:true,proto:'vrrp'};
+  /* active-gateway (A097): active-active on both VSX peers (and the owner when standalone) — no priority, no preempt, like VARP */
+  if(x.ag?.ip)sb.ag={ip:x.ag.ip,proto:'varp',...((x.ag as {mac?:string}).mac?{mac:String((x.ag as {mac?:string}).mac).toLowerCase()}:{})} as never;void vx;
   if(Object.keys(sb).length)x.standby=sb;else delete x.standby;}}
 /** image version in a boot bank: primary = what runs (unless secondary was booted), secondary = previous release */
 function arubaImg(d:Device,bank:'primary'|'secondary'):string{return cxBoot(d,bank).image?.version??'';}

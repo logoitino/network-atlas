@@ -73,7 +73,7 @@ with sync_playwright() as p:
  leds=pg.evaluate("()=>[...document.querySelectorAll('[data-led]:not([data-led-pad])')].map(e=>[e.dataset.led,e.dataset.ledLook,e.dataset.ledDevice||e.closest('[data-device]')?.dataset.device||''])")
  sysl=[l for l in leds if l[0].startswith('led:')];portl=[l for l in leds if l[0].startswith('port:')]
  assert len(sysl)>=4 and len(portl)>=20,(len(sysl),len(portl))
- assert all(l[1] in ('off','solid green','blinking green','solid amber','blinking amber','solid red','solid blue','blinking blue','solid white','blinking white','blinking green/amber') for l in leds),{l[1] for l in leds}
+ assert all(l[1] in ('off','solid green','blinking green','solid amber','blinking amber','solid red','solid blue','blinking blue','solid white','blinking white','blinking green/amber','alternating green/amber') for l in leds),{l[1] for l in leds}
  assert all(l[2] for l in leds),'every LED resolves its device'
  # rendered colour + blink must match the look (and the table Hz): fill hue ↔ colour word, led-blink ⇔ blinking, duration = 1/Hz
  rend=pg.evaluate('''()=>[...document.querySelectorAll('[data-led]:not([data-led-pad])')].map(e=>{const s=e.tagName==='g'?e.querySelector('circle,rect'):e;return [e.dataset.led,e.dataset.ledLook,Number(e.dataset.ledHz||0),s?.getAttribute('fill')||'',s?.classList.contains('led-blink')||false,(s?.style.animationDuration)||'']})''')
@@ -89,9 +89,9 @@ with sync_playwright() as p:
   return 'red'
  bad=[]
  for led,look,hz,fill,blink,dur in rend:
-  want='off' if look=='off' else look.split(' ')[-1].split('/')[0]
-  if hue(fill)!=want:bad.append((led,look,fill,'colour'))
-  if look.startswith('blinking')!=(hz>0) or blink!=(hz>0):bad.append((led,look,hz,blink,'blink'))
+  wants=['off'] if look=='off' else look.split(' ')[-1].split('/')
+  if hue(fill) not in wants:bad.append((led,look,fill,'colour'))
+  if look.startswith(('blinking','alternating'))!=(hz>0) or blink!=(hz>0):bad.append((led,look,hz,blink,'blink'))
   if hz>0 and dur and abs(float(dur.rstrip('s'))-1/hz)>.01:bad.append((led,look,hz,dur,'Hz'))
  assert not bad,bad[:8]
  assert any(l[1]!='off' for l in portl),'linked ports show a lit look'
@@ -145,3 +145,43 @@ with sync_playwright() as p:
  assert pg.evaluate('()=>window.__hb.length')==1 and pg.evaluate('()=>window.__hb[0]'),'Handbook opened on a card'
  assert not L.errors,L.errors[:3];b.close()
 print('v45 port card Pro tip: one compact chip, pop visible, More in the Handbook opens the card: passed')
+
+# ---- v49 highlights: a selected port is marked over its OWN aperture (translucent fill + inset outline) — highlight pixels stay inside
+#      the jack's rect (+1 px) and never reach the neighbouring ports; the focus cue is not a box around the hit area
+from _lum import decode
+with sync_playwright() as p:
+ b=launch(p);pg=b.new_page(viewport={'width':1440,'height':900},device_scale_factor=3);L=Lab(pg);pg.set_default_timeout(8000)
+ L.load('Campus core / access');pg.wait_for_timeout(900);out={}
+ def hl_pixels(port_loc,neighbours,select):
+  # highlight-blue pixels after selecting a FREE port (neighbours free too, so no blue cable boots nearby) — they must sit on the port itself
+  select();pg.mouse.move(5,890);pg.wait_for_timeout(500)
+  ap=port_loc.locator('.port-ring').bounding_box();pad=10;clip={'x':ap['x']-pad,'y':ap['y']-pad,'width':ap['width']+2*pad,'height':ap['height']+2*pad}
+  w,h,bpp,c=decode(pg.screenshot(clip=clip));k=w/clip['width']
+  nbr=[n.locator('.port-ring').bounding_box() for n in neighbours];inside=outside=nb=0  # outside = a side band 1–4 px left/right of the aperture (the label above/below is not a ring)
+  for y in range(h):
+   for x in range(w):
+    i=(y*w+x)*bpp
+    r_,g_,b_=c[i],c[i+1],c[i+2]
+    if not(b_>150 and b_-r_>80 and b_-g_>30):continue  # the --hl-selected blue (the selection moves the panel a little, so classify by colour, not by diff)
+    cx,cy=clip['x']+x/k,clip['y']+y/k
+    if ap['x']-1<=cx<=ap['x']+ap['width']+1 and ap['y']-1<=cy<=ap['y']+ap['height']+1:inside+=1
+    elif ap['y']<=cy<=ap['y']+ap['height'] and (ap['x']-4<=cx<ap['x']-1 or ap['x']+ap['width']+1<cx<=ap['x']+ap['width']+4):outside+=1
+    if any(r['x']<=cx<=r['x']+r['width'] and r['y']<=cy<=r['y']+r['height'] for r in nbr):nb+=1
+  return inside,outside,nb
+ acc=[x for x in L.board()['devices'] if x['name']=='access-1'][0];ports=pg.locator(f'[data-port^="{acc["id"]}:Cu"]')
+ pt=ports.nth(9);out['rj45']=hl_pixels(pt,[ports.nth(8),ports.nth(10),ports.nth(11)],lambda:pt.click())
+ assert 'port-selected' in (pt.get_attribute('class') or ''),pt.get_attribute('class')
+ pt.focus();pg.keyboard.press('Shift+Tab');pg.keyboard.press('Tab');pg.wait_for_timeout(200)
+ assert pg.evaluate('()=>getComputedStyle(document.activeElement).outlineStyle')=='none','no focus box around the port hit area'
+ pt.click();pg.wait_for_timeout(200);assert pg.evaluate('()=>getComputedStyle(document.activeElement).outlineStyle')=='none','no focus ring on mouse focus either'
+ core=[x for x in L.board()['devices'] if x['name']=='core-1'][0];q=pg.locator(f'[data-port^="{core["id"]}:Fo"]')
+ qp=q.nth(q.count()-2);out['qsfp']=hl_pixels(qp,[q.nth(q.count()-1),q.nth(q.count()-3)],lambda:qp.click())
+ for k_,(ins,outs,nb) in out.items():assert ins>20 and outs<=max(3,ins//50) and nb==0,f'{k_}: inside {ins}, outside {outs}, on neighbours {nb}'
+ # port card close-up marks the aperture only
+ pt.hover();pg.wait_for_timeout(500);pg.keyboard.press('p');pg.wait_for_timeout(400)
+ z=pg.locator('.pc-pins .port-card .jack-zoom').first
+ if z.count():
+  s=z.locator('.port-ap-sel');assert s.count()==1;jb=z.locator('g[opacity="1"] rect').first.bounding_box();sb=s.bounding_box()
+  assert sb['width']<=jb['width']*1.05+1 and sb['height']<=jb['height']*1.05+1,(sb,jb)
+ assert not L.errors,L.errors[:3];b.close()
+print(f'v49 highlights: aperture-only port highlight (inside, outside, on neighbours) {out}: passed')

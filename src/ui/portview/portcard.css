@@ -127,3 +127,5 @@
 .port-card .pc-actions button.pc-quiet:hover{background:rgba(14,143,106,.14);opacity:1}
 .port-card .pc-more-toggle{display:block;margin:4px 0 2px;padding:0;border:0;background:none;color:#0b7a5a;font-size:12px;font-weight:600;cursor:pointer}
 .port-card .pc-more-toggle:hover{text-decoration:underline}
+/* v49 highlights: the port card close-up marks the port's own aperture (translucent fill + inset outline), never a box over its neighbours */
+.jack-zoom .port-ap-sel{fill:var(--hl-selected,#1d6fe8);fill-opacity:var(--hl-fill-opacity,.32);stroke:var(--hl-selected,#1d6fe8);stroke-width:calc(var(--hl-thickness,2px) * 2);clip-path:fill-box;pointer-events:none}

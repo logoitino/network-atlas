@@ -129,7 +129,7 @@ export function planCapstone(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
 
  // ── HQ core: VLAN gateways, DHCP, PIM rendezvous point, OSPF to the edges, the WAN router and the DC
  const hqVlans=[VL.DATA,VL.VOICE,VL.VIDEO,VL.MGMT,VL.GUEST];
- typeConfig(k,core,['ip routing','ip multicast-routing distributed',`ip pim rp-address ${CAP.rp}`,
+ typeConfig(k,core,['ip routing','ip multicast-routing',`ip pim rp-address ${CAP.rp}`,
   'interface Loopback0',`ip address ${CAP.rp} ${M32}`,'ip pim sparse-mode','exit',
   ...hqVlans.flatMap(v=>[`vlan ${v}`,`name ${VN[v]}`,'exit']),
   ...hqVlans.flatMap(v=>[`ip dhcp excluded-address ${hqNet(v)}.1 ${hqNet(v)}.9`,`ip dhcp pool ${VN[v]}`,`network ${hqNet(v)}.0 ${M24}`,`default-router ${hqNet(v)}.1`,'dns-server 8.8.8.8','exit']),
@@ -222,7 +222,7 @@ export function planCapstone(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
  for(const [host,a,bb] of [[srv,srvA,srvB],[video,vidA,vidB]] as const)
   ((k.net(host) as {hostExtra?:{bond?:unknown}}).hostExtra??={}).bond={name:'bond0',mode:'active-backup',members:[a.pa,bb.pa]};
  // the border router: eBGP to the spine, the L3VPN hand-off, the dark fibre to HQ, and PIM everywhere
- typeConfig(k,border,['ip multicast-routing distributed',`ip pim rp-address ${CAP.rp}`,
+ typeConfig(k,border,['ip multicast-routing',`ip pim rp-address ${CAP.rp}`,
   'interface Loopback0','ip address 10.255.1.21 255.255.255.255','ip pim sparse-mode','exit',
   ...ifs(border,[[bl1.pa,'10.201.3.1',M30,'to DC-SPINE-1'],[ceDc.pz,'172.16.2.2',M30,'L3VPN hand-off from PE-2'],[dci.pz,'10.0.4.2',M30,'dark fibre to HQ']]),
   `interface ${ifName(k,border,bl1.pa)}`,'ip pim sparse-mode','exit',`interface ${ifName(k,border,dci.pz)}`,'ip pim sparse-mode','exit',

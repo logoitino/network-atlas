@@ -7,6 +7,7 @@
    - Orbit or Walk mode (first-person: WASD/arrows + drag to look; reduced motion: one tile per key press);
    - "Watch it get built" in 3D: the same 9 steps as the 2D sequence, scrubbable, cabinets rolling in from the dock.
    Props: {board, siteId, hallId?, heatMap?, onPickRack?, onOpenRack?} (onOpenRack wins over onPickRack: open the elevation). */
+import {hlTokens} from '../graphics/hlTokens';
 import {studioEnvironment} from '../graphics/studioEnv';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {silhouetteGlow,renderGlows} from '../motion/glow';
@@ -185,7 +186,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   const slotGroupOf=(o:T.Object3D|null|undefined):T.Object3D|undefined=>{for(let x=o;x;x=x.parent)if(x.userData.slot)return x;return undefined;};
   const sel={box:undefined as T.Box3|undefined,helper:undefined as T.Box3Helper|undefined};
   // v40 (3D owner): the selected cabinet glows along its silhouette instead of a box helper
-  const selGlow=silhouetteGlow(0x0e8f6a,{pulse:true,reduced:()=>matchMedia('(prefers-reduced-motion: reduce)').matches});scene.add(selGlow.obj);
+  const selGlow=silhouetteGlow(hlTokens().selected.getHex(),{radius:2+hlTokens().thicknessPx*2,pulse:true,reduced:()=>matchMedia('(prefers-reduced-motion: reduce)').matches});scene.add(selGlow.obj);
   const hallBox=new T.Box3(new T.Vector3(hall.x-cx,0,hall.y-cz),new T.Vector3(hall.x+hall.w-cx,3,hall.y+hall.d-cz));
   const rig=view==='orbit'?new CameraRig(cam,renderer.domElement,{onChange:()=>{needRender=true;},front:new T.Vector3(0,0,1),maxPolar:Math.PI*.49,keys:true,
    selection:()=>sel.box??hallBox,pick:(x,y)=>{const o=pickXY(x,y),gq=slotGroupOf(o);return gq?new T.Box3().setFromObject(gq):undefined;}}):undefined;

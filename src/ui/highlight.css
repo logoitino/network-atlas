@@ -1,0 +1,63 @@
+/* v49 — one highlight system. Defaults here; Settings ▸ Highlights (ui/highlightTokens.ts) overrides them on :root. */
+:root{--hl-thickness:2px;--hl-fill-opacity:.35;--hl-hover-opacity:.175;--hl-stroke-opacity:1;
+ --hl-selected:#2563eb;--hl-hover:#60a5fa;--hl-multi:#4f46e5;--hl-guide:#16a34a;--hl-problem:#dc2626;--hl-warn:#d97706;--hl-tour:#0d9488;--hl-path:#7c3aed;--hl-wan:#0891b2;
+ --hl-glow:none;--hl-port-fill:1;--hl-port-stroke:1}
+
+/* 2D map — a selected device is outlined on its own shape (Faceplate draws .fp-selected with the body's geometry, no padding) */
+.builder-diagram .fp-selected,.hl-preview .fp-selected{fill:none!important;stroke:var(--hl-selected)!important;stroke-width:var(--hl-thickness)!important;stroke-opacity:var(--hl-stroke-opacity);stroke-dasharray:none!important;
+ vector-effect:non-scaling-stroke;filter:var(--hl-glow);pointer-events:none;animation:none!important}
+.builder-diagram .fp-selected *{fill:none;stroke:inherit;stroke-width:inherit;vector-effect:non-scaling-stroke}
+/* multi-select: the same outline in the multi colour, on the chassis body */
+.builder-diagram .schematic-device.is-multi > [role=button] .faceplate>rect:first-child,.builder-diagram .schematic-device.is-multi > [role=button] .far-face>rect{stroke:var(--hl-multi)!important;stroke-width:var(--hl-thickness)!important;vector-effect:non-scaling-stroke}
+/* hover: lighter and thinner */
+.builder-diagram .schematic-device:hover > [role=button] .faceplate>rect:first-child{stroke:var(--hl-hover);stroke-width:calc(var(--hl-thickness) * .6);vector-effect:non-scaling-stroke}
+
+/* ports: the style setting switches the hardware agent's aperture fill / outline */
+:root[data-hl-port=outline] .builder-diagram .diagram-port .port-ring,:root[data-hl-port=outline] .jack-zoom .port-ap-sel{fill-opacity:0!important}
+:root[data-hl-port=fill] .builder-diagram .diagram-port .port-ring,:root[data-hl-port=fill] .jack-zoom .port-ap-sel{stroke-width:0!important}
+.hl-preview .hl-prev-port{fill:var(--hl-selected);fill-opacity:calc(var(--hl-fill-opacity) * var(--hl-port-fill));stroke:var(--hl-selected);stroke-width:calc(var(--hl-thickness) * var(--hl-port-stroke))}
+
+/* cables: a wider translucent stroke along the cable's own path */
+.builder-diagram .cable-halo,.hl-preview .cable-halo{fill:none;stroke:var(--hl-selected);stroke-opacity:var(--hl-fill-opacity);stroke-width:calc(var(--hl-thickness) * 3 + 4px);stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;pointer-events:none;filter:var(--hl-glow)}
+.builder-diagram .cable-halo.multi{stroke:var(--hl-multi)}
+.builder-diagram .cable-route.trace-run{stroke:var(--hl-path)!important}
+.hl-preview .hl-prev-cable{fill:none;stroke:#2563eb;stroke-width:2}
+
+/* tour stops pulse in the tour colour */
+main.builder svg.builder-diagram [data-tour-pulse] :is(.faceplate,.far-face){animation:hl-tour-pulse 1.1s var(--spring-gentle,ease) 2!important}
+@keyframes hl-tour-pulse{0%,100%{filter:drop-shadow(0 0 0 transparent)}40%{filter:drop-shadow(0 0 calc(var(--hl-thickness) * 4) var(--hl-tour)) drop-shadow(0 0 var(--hl-thickness) var(--hl-tour))}}
+@media (prefers-reduced-motion:reduce){main.builder svg.builder-diagram [data-tour-pulse] :is(.faceplate,.far-face){animation:none!important;filter:drop-shadow(0 0 var(--hl-thickness) var(--hl-tour))}}
+
+/* legend hover: one VLAN / subnet / VRF lit, the rest dimmed */
+.builder-diagram[data-seg-focus] .direct-link:not([data-seg-on]) .cable-route{opacity:.15}
+.builder-diagram[data-seg-focus] .cable-route[data-seg-on]{stroke-width:calc(var(--hl-thickness) + 2px)!important}
+.builder-diagram[data-seg-focus] .diagram-port[data-seg-on] .port-ring{fill:var(--hl-path);fill-opacity:var(--hl-fill-opacity);stroke:var(--hl-path);stroke-width:calc(var(--hl-thickness) * 2)}
+.cable-legend .legend-segs{max-height:220px;overflow:auto}.cable-legend .legend-segs li{cursor:default;border-radius:6px;padding:1px 4px}
+.cable-legend .legend-segs li:is(:hover,:focus-visible){background:#eef4ff;outline:none}
+
+/* Settings ▸ Highlights */
+.hl-scrim{position:fixed;inset:0;z-index:60;background:rgba(15,25,30,.28);display:grid;place-items:center}
+.hl-panel{width:min(640px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto;background:#fff;color:#14232b;border-radius:16px;box-shadow:0 24px 60px rgba(10,20,25,.3);display:flex;flex-direction:column}
+.hl-panel header{display:flex;align-items:center;justify-content:space-between;padding:16px 20px 4px}.hl-panel h2{margin:0;font-size:20px}
+.hl-panel .hl-x{border:0;background:transparent;font-size:20px;width:28px;height:28px;border-radius:8px;color:#33454d;cursor:pointer}
+.hl-body{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:8px 20px 12px}
+@media (max-width:620px){.hl-body{grid-template-columns:1fr}}
+.hl-form{display:flex;flex-direction:column;gap:12px;font-size:13px}.hl-form label{display:flex;flex-direction:column;gap:4px}
+.hl-form label>span{display:flex;justify-content:space-between;font-weight:600}.hl-form output{font-weight:400;color:#5b6b73;font-variant-numeric:tabular-nums}
+.hl-form fieldset{border:1px solid #e3eaee;border-radius:10px;padding:6px 10px;display:flex;flex-direction:column;gap:4px}.hl-form legend{font-weight:600;padding:0 4px}
+.hl-form .hl-radio,.hl-form .hl-check{flex-direction:row;align-items:center;gap:6px;font-weight:400}
+.hl-preview{margin:0;border:1px solid #e3eaee;border-radius:12px;padding:10px;background:#f4f7f9}.hl-preview svg{width:100%;height:auto;display:block}
+.hl-legend{list-style:none;margin:8px 0 0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;font-size:12px}.hl-legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-2px}
+.hl-panel footer{display:flex;justify-content:space-between;gap:8px;padding:10px 20px 16px;border-top:1px solid #eef2f4}
+.hl-panel footer button{min-height:32px;padding:0 14px;border-radius:999px;border:1px solid #c9d5db;background:#fff;color:#14232b;cursor:pointer}
+.hl-panel footer button.primary{background:var(--atlas-primary,#0b7a5a);border-color:var(--atlas-primary,#0b7a5a);color:#fff}
+.hl-panel select{appearance:auto;background:#fff!important;color:#14232b!important;border:1px solid #c9d5db!important;border-radius:8px;min-height:32px;padding:0 8px}
+.hl-panel input[type=radio],.hl-panel input[type=checkbox]{appearance:auto!important;-webkit-appearance:auto!important;accent-color:var(--hl-selected);background:none!important;border:0!important;width:16px;height:16px;margin:0}
+.hl-panel input[type=range]{accent-color:var(--hl-selected);width:100%}
+/* the browser's focus box around a device (the "padded rectangle") is replaced by the shape outline: a mouse focus shows
+   nothing extra (the selection outline is already there), a keyboard focus outlines the chassis in the hover colour */
+.builder-diagram .schematic-device [role=button]:focus,.builder-diagram .schematic-device:focus{outline:none!important}
+.builder-diagram .schematic-device [role=button]:focus-visible :is(.faceplate>rect:first-child,.far-face>rect){stroke:var(--hl-hover)!important;stroke-width:var(--hl-thickness)!important;vector-effect:non-scaling-stroke}
+.builder-diagram .direct-link:focus{outline:none}.builder-diagram .direct-link:focus-visible .cable-route{stroke-width:calc(var(--hl-thickness) + 2px)}
+/* cable trace ends: a small marker in the path colour, sized to the jack */
+.builder-diagram .trace-flags .trace-end{fill:var(--hl-path);fill-opacity:var(--hl-fill-opacity);stroke:var(--hl-path);stroke-width:var(--hl-thickness);vector-effect:non-scaling-stroke}

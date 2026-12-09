@@ -10,9 +10,9 @@
    Pure: the engine supplies reachability and endpoint lookup and applies the outcome to the forwarding plane. */
 import type {Board,Device} from '../board.ts';
 
-export type AuthCfg={control?:'auto'|'force-authorized'|'force-unauthorized';dot1x?:boolean;mab?:boolean;hostMode?:string;order?:('dot1x'|'mab')[];guestVlan?:number;failVlan?:number;criticalVlan?:number};
+export type AuthCfg={control?:'auto'|'force-authorized'|'force-unauthorized';dot1x?:boolean;mab?:boolean;hostMode?:string;order?:('dot1x'|'mab')[];guestVlan?:number;failVlan?:number;/** Access-Rejects before the auth-fail VLAN (`authentication event retry N`, default 3) */failRetry?:number;criticalVlan?:number};
 export type AuthStatus='authorized'|'unauthorized'|'guest'|'auth-fail'|'critical'|'force-authorized'|'disabled';
-export type AuthSession={port:string;mac:string;user?:string;method:'dot1x'|'mab'|'none';status:AuthStatus;vlan?:number;server?:string;reason:string;
+export type AuthSession={port:string;mac:string;user?:string;method:'dot1x'|'mab'|'none';status:AuthStatus;vlan?:number;server?:string;reason:string;/** failed attempts before the auth-fail VLAN */attempts?:number;
  /** machine-readable cause for diagnose */cause?:'no-endpoint'|'no-supplicant'|'system-auth-off'|'no-aaa-method'|'radius-unreachable'|'radius-key'|'radius-no-service'|'bad-credentials'|'unknown-user'|'mab-unknown'|'force-unauthorized'|'no-method';
  /** per-server attempts (why each failed) */tries?:{server:string;ip:string;ok:boolean;why?:string}[]};
 type Srv={name:string;ip:string;key:string};
@@ -20,7 +20,9 @@ type RadiusDb={clients:{ip:string;key:string}[];users:{user:string;password:stri
 export const authOf=(d:Device,p:string)=>((d.net?.ifaces?.[p] as {auth?:AuthCfg}|undefined)?.auth);
 export const hasAuthPorts=(b:Board)=>b.devices.some(d=>Object.values(d.net?.ifaces??{}).some(f=>{const a=(f as {auth?:AuthCfg}).auth;return !!a&&a.control!==undefined&&a.control!=='force-authorized';}));
 const normMac=(m:string)=>m.toLowerCase().replace(/[^0-9a-f]/g,'');
-export function radiusServersOf(d:Device):Srv[]{const n=d.net as {radius?:{servers?:Srv[]};aaa?:{radius?:Srv[]}}|undefined;return [...(n?.radius?.servers??[]),...(n?.aaa?.radius??[])].filter(s=>s&&s.ip);}
+export function radiusServersOf(d:Device):Srv[]{const n=d.net as {radius?:{servers?:Srv[]};aaa?:{radius?:Srv[]}}|undefined;
+ /* one `radius server NAME` block is one server: a later definition with the same name (typed at the CLI) replaces the earlier one in place */
+ const out:Srv[]=[];for(const s of [...(n?.radius?.servers??[]),...(n?.aaa?.radius??[])]){if(!s||!s.ip)continue;const i=s.name?out.findIndex(x=>x.name===s.name):-1;if(i>=0)out[i]={...out[i],...s};else out.push(s);}return out;}
 /** what a RADIUS server device holds: `services.radius` (v45) or the older `services.aaa` (RADIUS enabled) */
 export function radiusDbOf(d:Device):RadiusDb|undefined{const s=d.net?.services as {radius?:Partial<RadiusDb>;aaa?:{enabled?:boolean;radius?:boolean;clients?:{ip:string;key:string}[];users?:{name:string;password:string}[]}}|undefined;
  if(s?.radius)return {clients:s.radius.clients??[],users:s.radius.users??[],mab:s.radius.mab??[]};
@@ -40,7 +42,10 @@ export function computeNac(b:Board,env:NacEnv):Map<string,AuthSession[]>{const o
    for(const s of servers){const r=env.reach(sw,s.ip);if(!r.ok){tries.push({server:s.name,ip:s.ip,ok:false,why:`unreachable — ${r.why??'no reply'}`});continue;}
     const dev=env.owner(s.ip);const db=dev?radiusDbOf(dev):undefined;if(!db){tries.push({server:s.name,ip:s.ip,ok:false,why:`${dev?.name??s.ip} runs no RADIUS service (UDP 1812 port unreachable)`});lastCause='radius-no-service';continue;}
     const cl=db.clients.find(c=>c.ip===r.src)??db.clients.find(c=>c.ip==='0.0.0.0'||c.ip==='any');if(!cl){tries.push({server:s.name,ip:s.ip,ok:false,why:`${dev!.name} has no RADIUS client entry for ${sw.name} (${r.src}) — request discarded`});lastCause='radius-key';continue;}
-    if(cl.key!==s.key){tries.push({server:s.name,ip:s.ip,ok:false,why:`shared secret mismatch between ${sw.name} and ${dev!.name} — the server discards the request (bad authenticator)`});lastCause='radius-key';continue;}
+    /* wrong shared secret (A057): an EAP request carries a Message-Authenticator the server cannot verify → silently discarded (the
+       switch then treats the server as dead); a MAB / PAP request has none, so the server decrypts a garbled password → Access-Reject */
+    if(cl.key!==s.key){if(id.mac!==undefined){tries.push({server:s.name,ip:s.ip,ok:false,why:'shared secret mismatch — answered with Access-Reject (the MAB password decrypts to garbage)'});return {res:'reject',server:s.name,why:`Access-Reject from ${dev!.name}: shared secret mismatch between ${sw.name} and ${dev!.name} (the MAB request has no Message-Authenticator, so its PAP password decrypts to garbage)`,tries,cause:'radius-key'};}
+     tries.push({server:s.name,ip:s.ip,ok:false,why:`shared secret mismatch between ${sw.name} and ${dev!.name} — the server silently discards the EAP request (bad Message-Authenticator)`});lastCause='radius-key';continue;}
     tries.push({server:s.name,ip:s.ip,ok:true});
     if(id.mac!==undefined){const e=db.mab.find(m=>normMac(m.mac)===normMac(id.mac!))??db.users.find(u=>normMac(u.user)===normMac(id.mac!)&&normMac(u.user).length===12);
      return e?{res:'accept',vlan:e.vlan,server:s.name,why:`Access-Accept from ${dev!.name}`,tries}:{res:'reject',server:s.name,why:`Access-Reject from ${dev!.name}: MAC ${id.mac} is not in the MAB database`,tries,cause:'mab-unknown'};}
@@ -59,7 +64,9 @@ export function computeNac(b:Board,env:NacEnv):Map<string,AuthSession[]>{const o
      spokeEapol=true;if(!aaaOk){done={...base,method:'dot1x',user:supp.user,status:'unauthorized',reason:'no AAA method for 802.1X (aaa new-model + aaa authentication dot1x default group radius)',cause:'no-aaa-method'};break;}
      const r=ask({user:supp.user,password:supp.password});
      if(r.res==='accept'){done={...base,method:'dot1x',user:supp.user,status:'authorized',vlan:(authz?r.vlan:undefined)??env.accessVlan(sw,p),server:r.server,reason:`${r.why}${r.vlan!==undefined?authz?` — VLAN ${r.vlan} assigned`:` (VLAN ${r.vlan} ignored: no aaa authorization network)`:''}`,tries:r.tries};break;}
-     if(r.res==='reject'){done=a.failVlan!==undefined?{...base,method:'dot1x',user:supp.user,status:'auth-fail',vlan:a.failVlan,server:r.server,reason:`${r.why} — placed in the auth-fail VLAN ${a.failVlan}`,cause:r.cause,tries:r.tries}:{...base,method:'dot1x',user:supp.user,status:'unauthorized',server:r.server,reason:r.why,cause:r.cause,tries:r.tries};break;}
+     /* the supplicant retries; the restricted VLAN applies after `authentication event retry N` attempts (default 3, range 1-3; A055) */
+     const att=Math.max(1,Math.min(3,a.failRetry??3));
+     if(r.res==='reject'){done=a.failVlan!==undefined?{...base,method:'dot1x',user:supp.user,status:'auth-fail',vlan:a.failVlan,server:r.server,attempts:att,reason:`${r.why} — ${att} failed attempt${att>1?'s':''} (authentication event retry ${att}), then the auth-fail VLAN ${a.failVlan}`,cause:r.cause,tries:r.tries}:{...base,method:'dot1x',user:supp.user,status:'unauthorized',server:r.server,reason:r.why,cause:r.cause,tries:r.tries};break;}
      deadSeen=r;break;}
     if(m==='mab'){if(!a.mab)continue;if(!aaaOk&&!(sw.net as {aaa?:{newModel?:boolean}}|undefined)?.aaa?.newModel){notes.push('MAB needs aaa new-model');continue;}
      const r=ask({mac:ep.mac});

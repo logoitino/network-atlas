@@ -3,6 +3,7 @@
 import {vendorDepot} from './cli/firmware.ts';
 import {netstat,host6,winIpv6Lines} from './cli/hostapps.ts';
 import {deepHostCommand} from './deepHost.ts';
+import {hostBuildCommand} from './hostBuild.ts';
 import {isIp6,net6} from './cli/v34.ts';
 import {liveCounters} from './cli/physical.ts';
 import {at,ports,type Board,type Device} from './board.ts';
@@ -20,12 +21,12 @@ import {ethtoolModule} from './cli/phys-show.ts';
 export type HostOs='windows'|'linux'|'appliance';
 export function hostOs(d:Device):HostOs{
  if(d.kind==='workstation')return 'windows';
- if(d.kind==='server')return 'linux';
+ if(d.kind==='server')return (d.net?.host as {os?:string}|undefined)?.os==='windows'?'windows':'linux'; /* Windows Server: net.host.os */
  return 'appliance';
 }
 export function hostPrompt(d:Device):string{
  const os=hostOs(d);
- return os==='windows'?'C:\\>':os==='linux'?`[admin@${hostLabel(d).toLowerCase()} ~]$`:`${hostLabel(d)}>`;
+ return os==='windows'?((extOf(d).hostExtra as {ps?:boolean}|undefined)?.ps?'PS C:\\Users\\admin>':'C:\\>'):os==='linux'?`[admin@${hostLabel(d).toLowerCase()} ~]$`:`${hostLabel(d)}>`;
 }
 /** Which NIC carries the host IP: the first port with carrier, else the first port. */
 function nic(b:Board,d:Device):string{return ports(d).find(p=>linkUp(b,d,p))??ports(d)[0];}
@@ -49,7 +50,11 @@ export function runHostCommand(board:Board,rt:NetRuntime,deviceId:string,line:st
  const raw=line.trim();if(!raw)return out('');
  const os=hostOs(d);
  {const x=deepHostCommand(board,rt,d,os==='linux'?raw.replace(/^sudo\s+/,''):raw,os,ifName(d,ports(d).find(p=>/^(Cu|Fo)\d/.test(p))??'Cu1'));if(x)return x;} /* v45: iperf multicast, 802.1X supplicant (src/deepHost.ts) */
- if(os==='windows')return windows(board,rt,d,raw,out);
+ /* v49 full build: nmcli / netplan / resolvectl / dig @ / journalctl / ls / files / DHCP+DNS roles / host firewalls; PowerShell + netsh advfirewall (src/hostBuild.ts) */
+ {const x=hostBuildCommand(board,rt,d,raw,os,(bb,l)=>runHostCommand(bb,rt,deviceId,l),p=>ifName(d,p));if(x)return x;}
+ if(os==='windows'){const r=windows(board,rt,d,raw,out);if(/^netsh\s+\S/i.test(raw)&&/^'netsh' is not recognized/.test(r.output))return out(`The following command was not found: ${raw.replace(/^netsh\s+/i,'')}.`); /* netsh's own error */
+  if((extOf(d).hostExtra as {ps?:boolean}|undefined)?.ps&&/is not recognized as an internal or external command/.test(r.output)){const c=raw.split(/\s+/)[0];return out(`${c} : The term '${c}' is not recognized as the name of a cmdlet, function, script file, or operable program.\nCheck the spelling of the name, or if a path was included, verify that the path is correct and try again.`);}
+  return r;}
  if(os==='linux')return linux(board,rt,d,raw.replace(/^sudo\s+/,''),out);
  return appliance(board,rt,d,raw,out);
 }
@@ -246,7 +251,7 @@ function linux(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Board,
    if(!p){p={name:tag,network:net,mask};pools.push(p);}p.network=net;p.mask=mask;p.excluded=excl;}
   else{const [opt,val]=args;if(!p)return out(`dnsmasq: dhcp-option for unknown tag ${tag} (define dhcp-range first)`);if(!isIp(val??''))return out('dnsmasq: bad dhcp-option value');if(opt==='3'||opt==='option:router')p.gateway=val;else if(opt==='6'||opt==='option:dns-server')p.dns=val;else return out(`dnsmasq: option ${opt} not modelled (use 3=router or 6=dns-server)`);}
   return out('',{...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...x.net,dhcpPools:pools}}:x)});}
- if(low==='cat /etc/dnsmasq.conf')return out((d.net?.dhcpPools??[]).flatMap(p=>{const hosts=2**(32-mask2len(p.mask));const ex=new Set(p.excluded??[]);let st='',en='';for(let x=ip2n(p.network)+1;x<ip2n(p.network)+hosts-1;x++)if(!ex.has(n2ip(x))){if(!st)st=n2ip(x);en=n2ip(x);}return [`dhcp-range=${p.name},${st},${en},${p.mask}`,...(p.gateway?[`dhcp-option=${p.name},3,${p.gateway}`]:[]),...(p.dns?[`dhcp-option=${p.name},6,${p.dns}`]:[])];}).join('\n'));
+ if(low==='cat /etc/dnsmasq.conf'){const base=((): string=>{return ((d.net?.dhcpPools??[]).flatMap(p=>{const hosts=2**(32-mask2len(p.mask));const ex=new Set(p.excluded??[]);let st='',en='';for(let x=ip2n(p.network)+1;x<ip2n(p.network)+hosts-1;x++)if(!ex.has(n2ip(x))){if(!st)st=n2ip(x);en=n2ip(x);}return [`dhcp-range=${p.name},${st},${en},${p.mask}`,...(p.gateway?[`dhcp-option=${p.name},3,${p.gateway}`]:[]),...(p.dns?[`dhcp-option=${p.name},6,${p.dns}`]:[])];}).join('\n'));})();const extra=((d.net as {hostExtra?:{files?:Record<string,string>}}|undefined)?.hostExtra?.files?.['/etc/dnsmasq.conf']??'').split('\n').filter(l=>l&&!/^dhcp-(range|option)=/.test(l));return out([base,...extra].filter(Boolean).join('\n'));}
  if(/^(?:sudo\s+)?nmcli\s+(?:dev|device)\s+wifi(\s+list)?$/.test(low)){const n=wifiScan(b,d);return out(['IN-USE  SSID'.padEnd(30)+'MODE   CHAN  SIGNAL  SECURITY',...n.map(x=>`${x.inUse?'*':' '}       ${x.ssid.padEnd(22)}Infra  ${String(x.channel).padEnd(6)}${String(x.signal).padEnd(8)}${x.security==='open'?'--':x.security==='wpa3'?'WPA3':'WPA2'}`)].join('\n'));}
  if((m=raw.trim().match(/^(?:sudo\s+)?nmcli\s+(?:dev|device)\s+wifi\s+connect\s+("[^"]+"|\S+)(?:\s+password\s+(\S+))?$/)))return wifiJoin(b,rt,d,m[1].replace(/"/g,''),m[2],out,`Device 'wlan0' successfully activated.`);
  if(/^(?:sudo\s+)?nmcli\s+(?:dev|device)\s+disconnect\s+wlan0$/.test(low))return out(`Device 'wlan0' successfully disconnected.`,setWifi(b,d,undefined));
@@ -309,7 +314,8 @@ function appliance(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Bo
 
 /** Write a host's IP configuration from the command line (netsh / ip addr): static clears the DHCP lease. */
 function setHost(b:Board,d:Device,h:{mode:'static'|'dhcp';ip?:string;mask?:string;gateway?:string;dns?:string}):Board{
- const n={...structuredClone(d.net??{}),host:Object.fromEntries(Object.entries(h).filter(([,v])=>v!==undefined)) as typeof h} as NonNullable<Device['net']>&{apipa?:boolean};
+ const keep=(({os,vlanTag,igmpJoins,dot1x})=>Object.fromEntries(Object.entries({os,vlanTag,igmpJoins,dot1x}).filter(([,v])=>v!==undefined)))(((d.net?.host??{}) as Record<string,unknown>)); /* the host's OS (Windows Server), VLAN tag, joins and supplicant survive an address change */
+ const n={...structuredClone(d.net??{}),host:{...keep,...Object.fromEntries(Object.entries(h).filter(([,v])=>v!==undefined))} as typeof h} as NonNullable<Device['net']>&{apipa?:boolean};
  if(h.mode==='static'){delete n.lease;delete n.apipa;}
  return {...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:n}:x)};
 }

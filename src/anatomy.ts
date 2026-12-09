@@ -10,7 +10,7 @@ import {powerProfile} from './power.ts';
 import {airflowProblems,psuSpec} from './psuSpec.ts';
 import {poePort,poeSummary,portStat} from './portTelemetry.ts';
 import {carrier,ports} from './board.ts';
-import {UNIFI_LED,unifiState} from './ledBehavior.ts';
+import {UNIFI_LED,unifiState,isNexusModel} from './ledBehavior.ts';
 import {physicalPortForSlot} from './physicalPorts.ts';
 
 export type ComponentKind='led'|'psu'|'fan'|'console'|'mgmt'|'usb'|'button'|'module'|'port-group'|'label'|'ground'|'airflow'|'sfp-cage-group'|'drive'|'bmc'|'power-inlet';
@@ -227,6 +227,12 @@ export function ledState(board:Board,d:Device,ledId:string,opts:{booting?:boolea
     if(!up)return /aruba/i.test(br)?L('blinking green',GREEN,true,'No uplink: AP still searching for its controller / Central'):{...L('blinking green/amber',GREEN,true,'Cycling green/red/amber: discovering its controller (no uplink yet)'),hz:1};
     return L('solid green',GREEN,false,/aruba/i.test(br)?'Ready: AP up and broadcasting':'Normal: joined the controller, radios up');}
    if(name==='STS'&&/palo/i.test(panelSpec(d).brand))return fault?L('solid amber',AMBER,false,'PAN-OS running with a hardware warning'):sys('PAN-OS running normally');
+   // v49 A141: Nexus STS reports boot and temperature only (flashing amber boot, amber minor / red major temp alarm); PSU and fan
+   // faults show on ENV, not STS. A143: Arista STATUS stays green with one failed PSU or fan (redundancy); amber = 2+ fans down.
+   if(isNexusModel(panelSpec(d).model)){if(opts.booting)return {...L('blinking amber',AMBER,true,'STS flashing amber: booting'),hz:1};const b=boot&&boot.phase!=='ready'?boot:undefined;if(b)return {...L(`${b.led.hz?'blinking':'solid'} ${b.led.colour}`,HEX[b.led.colour]??AMBER,b.led.hz>0,b.led.meaning),hz:b.led.hz};return L('solid green',GREEN,false,fault?'Operational (a PSU / fan fault shows on the ENV LED, not STS)':'The switch is operational');}
+   if(/arista-7368/.test(d.modelKey??'')&&(!boot||boot.phase==='ready')&&!opts.booting)return L('solid green',GREEN,false,'All linecards operating normally'); /* A165 */
+   if(/arista-710p/.test(d.modelKey??'')&&(!boot||boot.phase==='ready')&&!opts.booting)return thermalShutdown(d)?L('solid amber',AMBER,false,'Overheating — graceful shutdown'):L('solid green',GREEN,false,'Normal operations'); /* A166: fanless — amber is temperature only */
+   if(/arista/i.test(panelSpec(d).brand)){const fansDown=fans.filter(x=>!x.ok).length;if(!boot||boot.phase==='ready'){if(!opts.booting&&fansDown>=2)return L('solid amber',AMBER,false,`${fansDown} fans down — graceful shutdown imminent`);if(!opts.booting)return L('solid green',GREEN,false,fault?'Normal (redundancy: a single PSU / fan failure keeps STATUS green)':'Normal operations');}}
    return sys('System operating normally');}
   default:return opts.booting?L('blinking green',GREEN,true,'Booting'):L('solid green',GREEN,false,(LED_INFO[name]?.states[0]?.meaning)??'OK');
  }

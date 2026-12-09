@@ -21,6 +21,13 @@ import {reducedMotion} from '../motion/index.ts';
 import {arcApex,fitBoxDistance,LIGHTING,LIGHT_MODES,crossings,facadeTextures,hash01,pulsePhases,saveLight,savedLight,streetlights,surfaceTexture,type Facade,type LightMode} from './cityArt.ts';
 import {withViewTransition} from '../motion/viewTransition.ts';
 import {registerTourHost,type TourResult} from './tour.ts';
+import {LineSegments2} from 'three/addons/lines/LineSegments2.js';
+import {LineSegmentsGeometry} from 'three/addons/lines/LineSegmentsGeometry.js';
+import {Line2} from 'three/addons/lines/Line2.js';
+import {LineGeometry} from 'three/addons/lines/LineGeometry.js';
+import {LineMaterial} from 'three/addons/lines/LineMaterial.js';
+import {arcTag,boxEdges,houseEdges,onHlChange,readHl,type HlStyle,type V3,type WanTag} from './hlTokens.ts';
+import {interSiteCables as interSite} from './sites.ts';
 import {SITE_STYLE,ZONE_STYLE,cityPlan,devicesIn,interSiteCables,zoneGroup} from './sites.ts';
 import {EmptyWorld,type WorldViewProps} from './WorldView.tsx';
 import {outlineHull,edgePoint,groupSummary,moveDeviceToSite,outsideDevices,plural,siteSummary3d,wanLinks,type SiteGroupSummary} from './grouping.ts';
@@ -32,11 +39,11 @@ const S=0.1; // site units → metres
 const FLOOR_H=3.6;
 type Pin={el:HTMLDivElement;p:T.Vector3;place:DevPlace};
 type Interior={group:T.Group;floors:Map<number,T.Group>;floor:number;nf:number;mats:{m:T.Material;base:number}[];dev:{mesh:T.InstancedMesh;places:DevPlace[]}[];rooms:{el:HTMLDivElement;p:T.Vector3;floor:number}[];pins:Pin[];count:number};
-type SiteMeta={ring:T.MeshBasicMaterial;glowMat:T.MeshBasicMaterial;hl:number;count:number;site:Site;shell:T.Material[];roof:{objs:T.Object3D[];mats:T.Material[];y0:number[]};center:T.Vector3;radius:number;top:number;box:T.Box3;interior?:Interior;reveal:number;goal:number};
+type SiteMeta={/** v49: silhouette edges (footprint + roof edge) and their screen-space outline */sil:[V3,V3][];silLine?:LineSegments2;silMat?:LineMaterial;ring:T.MeshBasicMaterial;glowMat:T.MeshBasicMaterial;hl:number;count:number;site:Site;shell:T.Material[];roof:{objs:T.Object3D[];mats:T.Material[];y0:number[]};center:T.Vector3;radius:number;top:number;box:T.Box3;interior?:Interior;reveal:number;goal:number};
 export type World3DStats={fps:number;drawCalls:number;triangles:number};
 export type WorldArtStats={light:LightMode;shadows:boolean;pulses:boolean;streetlights:number;renders:number;windows:number};
 export type WorldZoomStats={tour?:{kind:string;ids:string[];arrived:boolean};zone?:string;level:ZoomLevel;site?:string;reveal:number;interiors:string[];devicesShown:number;hover?:string;entering?:string};
-declare global{interface Window{/** last label pass: every placed (visible) label box, for overlap checks */__worldLabels?:{placed:number;boxes:number[][]};__world3d?:World3DStats;__worldZoom?:WorldZoomStats;__worldArt?:WorldArtStats;/** tests: idle time before data pulses pause (ms) */__worldPulseIdleMs?:number}}
+declare global{interface Window{/** v49 QA hook: what the highlight draws right now */__worldHl?:{style:HlStyle;building:{id:string;opacity:number;width:number}[];device?:{id?:string;width:number};wan:{selected?:string;hover?:string;width?:number};tags?:string[]};/** last label pass: every placed (visible) label box, for overlap checks */__worldLabels?:{placed:number;boxes:number[][]};__world3d?:World3DStats;__worldZoom?:WorldZoomStats;__worldArt?:WorldArtStats;/** tests: idle time before data pulses pause (ms) */__worldPulseIdleMs?:number}}
 
 const softwareGL=()=>{try{const c=document.createElement('canvas'),g=c.getContext('webgl2')??c.getContext('webgl');const i=g?.getExtension('WEBGL_debug_renderer_info');const r=i&&g?String(g.getParameter(i.UNMASKED_RENDERER_WEBGL)):'';return /swiftshader|llvmpipe|software/i.test(r);}catch{return false;}};
 
@@ -68,10 +75,13 @@ export default function World3D(p:WorldViewProps){
  const [floorUi,setFloorUi]=useState<{site:string;nf:number;floor:number}>();
  const [tourOn,setTourOn]=useState(false);
  const [lightUi,setLightUi]=useState<LightMode>(()=>savedLight()),[pulseUi,setPulseUi]=useState(()=>!reducedMotion());
- const api=useRef<{setLight:(m:LightMode)=>void;setPulses:(on:boolean)=>void;flyTo:(id:string,close?:boolean)=>void;setFloor:(id:string,f:number)=>void;setSel:(id?:string)=>void;open:(id:string,device?:string)=>void;zoomOut:()=>void;fitAll:()=>void}|undefined>(undefined);
+ const [tagsUi,setTagsUi]=useState(()=>{try{const v=localStorage.getItem('atlas.world.wanTags');return v?v==='1':localStorage.getItem('network-atlas-cable-mode')==='vlan';}catch{return false;}});
+ const selDevRef=useRef<string|undefined>(undefined);
+ const api=useRef<{setTags:(on:boolean)=>void;setLight:(m:LightMode)=>void;setPulses:(on:boolean)=>void;flyTo:(id:string,close?:boolean)=>void;setFloor:(id:string,f:number)=>void;setSel:(id?:string)=>void;open:(id:string,device?:string)=>void;zoomOut:()=>void;fitAll:()=>void}|undefined>(undefined);
  const boardRef=useRef(p.board);boardRef.current=p.board;
  const propsRef=useRef(p);propsRef.current=p;
  useEffect(()=>{if(p.selectedDevice)setDev(p.selectedDevice);},[p.selectedDevice]);
+ selDevRef.current=dev; /* the 3D loop draws its silhouette */
 
  useEffect(()=>{
   const el=host.current;if(!el)return;
@@ -98,6 +108,9 @@ export default function World3D(p:WorldViewProps){
    for(const w of winMats)w.emissiveIntensity=L.windows;for(const g of glowMats){g.m.opacity=g.k==='arc'?Math.min(1,g.base*L.arcs):g.k==='pool'?g.base*L.street:Math.min(1,.15+g.base*L.street);g.m.visible=g.k!=='pool'||L.street>0;}
    renderer.toneMappingExposure=L.exposure;fitShadow();needs=true;};
   let needs=true;
+  // v49 highlight tokens (Settings ▸ Highlights): colour, width, opacity — screen-space lines so the width is the same in px at every zoom
+  let hl:HlStyle=readHl();const curHl=()=>hl;const hlMats=new Set<LineMaterial>();
+  const hlLineMat=(color:string,px:number)=>{const m=new LineMaterial({color,linewidth:px,transparent:true,opacity:0,depthTest:false,depthWrite:false,worldUnits:false});const r=el.getBoundingClientRect();m.resolution.set(Math.max(1,r.width),Math.max(1,r.height));hlMats.add(m);return m;};
   const disposables:{dispose():void}[]=[];const track=<X extends {dispose():void}>(x:X)=>{disposables.push(x);return x;};
   const tex={band:track(windowTexture('band')),curtain:track(windowTexture('curtain')),house:track(windowTexture('house'))};void tex;
   const fCache=new Map<Facade,{map:T.CanvasTexture;glow:T.CanvasTexture}>(),sCache=new Map<string,T.CanvasTexture>();
@@ -112,7 +125,7 @@ export default function World3D(p:WorldViewProps){
   const timers:number[]=[];
 
   const rig=new CameraRig(cam,renderer.domElement,{onChange:()=>{needs=true;},minFactor:.2,maxFactor:3.2,maxPolar:Math.PI*.47,
-   pick:(x,y)=>{const h=hitAt(x,y);if(!h)return undefined;if(h.kind==='device'){const q=h.place;return new T.Box3().setFromCenterAndSize(new T.Vector3(q.x,q.y,q.z),new T.Vector3(Math.max(.3,q.w),Math.max(.3,q.h),Math.max(.3,q.d)));}return metas.get(h.id)?.box;},
+   pick:(x,y)=>{const h=hitAt(x,y);if(!h)return undefined;if(h.kind==='device'){const q=h.place;return new T.Box3().setFromCenterAndSize(new T.Vector3(q.x,q.y,q.z),new T.Vector3(Math.max(.3,q.w),Math.max(.3,q.h),Math.max(.3,q.d)));}return h.kind==='site'?metas.get(h.id)?.box:undefined;},
    content:()=>cityBox()});
 
   const box=(w:number,h:number,d:number,mat:T.Material,x:number,y:number,z:number)=>{const m=new T.Mesh(track(new T.BoxGeometry(w,h,d)),mat);m.position.set(x,y,z);return m;};
@@ -124,10 +137,17 @@ export default function World3D(p:WorldViewProps){
    const tall=Math.max(...ss.map(s=>Math.max(1,s.floors??SITE_STYLE[s.kind].art.floors)))*FLOOR_H+4;
    return new T.Box3(new T.Vector3(Math.min(...ss.map(s=>s.x))*S-20,-1,Math.min(...ss.map(s=>s.y))*S-20),new T.Vector3(Math.max(...ss.map(s=>s.x+s.w))*S+20,tall,Math.max(...ss.map(s=>s.y+s.h))*S+20));}
 
+  // v49 WAN arc selection + VLAN/VRF overlay
+  type Arc={key:string;label:string;tag:WanTag;el:HTMLDivElement;tube:T.MeshBasicMaterial;glow:T.MeshBasicMaterial;baseC:string;glowC:string;over:Line2;mat:LineMaterial;alpha:number};
+  const arcs:Arc[]=[],wanPick:T.Object3D[]=[];let selArc=-1,hoverArc=-1,tagsOn=(()=>{try{const v=localStorage.getItem('atlas.world.wanTags');return v?v==='1':localStorage.getItem('network-atlas-cable-mode')==='vlan';}catch{return false;}})();
+  const applyTags=()=>{for(const a of arcs){a.tube.color.set(tagsOn?a.tag.color:a.baseC);a.glow.color.set(tagsOn?a.tag.color:a.glowC);a.el.textContent=tagsOn?`${a.label} · ${a.tag.label}`:a.label;a.el.style.borderColor=tagsOn?a.tag.color:'';a.el.style.color=tagsOn?a.tag.color:'';a.el.classList.toggle('tagged',tagsOn);delete a.el.dataset.w;delete a.el.dataset.h;}needs=true;};
+  const selectArc=(i:number)=>{selArc=selArc===i?-1:i;arcs.forEach((a,j)=>{a.el.setAttribute('aria-pressed',String(j===selArc));a.el.classList.toggle('sel',j===selArc);});needs=true;};
+  // the selected device in the city: a silhouette (the 12 edges of its chassis), not a ring or a box around it
+  const devSilMat=hlLineMat(hl.select,hl.width*1.6);const devSil=new LineSegments2(new LineSegmentsGeometry(),devSilMat);devSil.renderOrder=32;devSil.visible=false;scene.add(devSil);let devSilId:string|undefined;
   function build(){
    for(const m of metas.values()){m.interior?.rooms.forEach(r=>r.el.remove());m.interior?.pins.forEach(r=>r.el.remove());}
    disposeTree(root);root.clear();metas.clear();pickables.length=0;labelEls.forEach(e=>e.remove());labelEls.clear();
-   winMats.length=0;glowMats.length=0;pulses.length=0;
+   winMats.length=0;glowMats.length=0;pulses.length=0;for(const m of [...hlMats])if(m!==devSilMat)hlMats.delete(m); /* the old city's line materials go with it */
    const b=boardRef.current,sites=b.sites??[],plan=cityPlan(b);
    const B=plan.bounds;
    const gw=Math.max(B.w*S+2400,3000),gh=Math.max(B.h*S+2400,3000),gt=groundTexture();gt.repeat.set(gw/60,gh/60);track(gt);
@@ -175,16 +195,16 @@ export default function World3D(p:WorldViewProps){
      const mt=new T.MeshLambertMaterial({color:'#ffffff',map,emissive:'#ffcf8a',emissiveMap:gm,emissiveIntensity:LIGHTING[light].windows,transparent:true,opacity:1});shell.push(mt);winMats.push(mt);return mt;};
     const roofMat=(list:T.Material[],k:'shingle'|'solar'|'roofgravel'|undefined,rx:number,ry:number,c:string)=>{let map:T.Texture|null=null;if(k){map=track(surf(k).clone());map.repeat.set(Math.max(1,rx),Math.max(1,ry));map.needsUpdate=true;}const mt=new T.MeshLambertMaterial({color:c,map,transparent:true,opacity:1});list.push(mt);return mt;};
     const units:T.Matrix4[]=[];
-    let top=0;const bb=new T.Box3();
+    let top=0;const bb=new T.Box3();const sil:[V3,V3][]=[];
     for(const g of groups.values()){
      const w=(g.r-g.x)*S,d=(g.b-g.y)*S,bx=(s.x+(g.x+g.r)/2)*S,bz=(s.y+(g.y+g.b)/2)*S;
-     if(s.kind==='home'){const h=3.2;const body=box(w,h,d,facade(hash01(s.x,s.y)>.5?'brick':'siding',Math.max(1,w/6),1),bx,h/2,bz);body.userData.site=s.id;body.castShadow=body.receiveShadow=true;root.add(body);pickables.push(body);
+     if(s.kind==='home'){const h=3.2;sil.push(...houseEdges([bx-w/2,0,bz-d/2],[bx+w/2,h,bz+d/2],h+h*.9));const body=box(w,h,d,facade(hash01(s.x,s.y)>.5?'brick':'siding',Math.max(1,w/6),1),bx,h/2,bz);body.userData.site=s.id;body.castShadow=body.receiveShadow=true;root.add(body);pickables.push(body);
       const roofM=new T.Mesh(track(new T.ConeGeometry(Math.hypot(w,d)/2*1.02,h*0.9,4,1)),roofMat(roof.mats,'shingle',3,2,'#c46a50'));roofM.castShadow=true;
       // chimney + a row of solar panels on the sunny slope
       {const ch=box(.9,2.2,.9,roofMat(roof.mats,undefined,1,1,'#8a4b3a'),bx+w*.22,h+h*.62,bz-d*.12);ch.castShadow=true;addRoof(ch);
        const sp=new T.Mesh(track(new T.BoxGeometry(Math.min(w*.5,6),.08,Math.min(d*.28,2.6))),roofMat(roof.mats,'solar',3,1,'#ffffff'));sp.rotation.x=.58;sp.position.set(bx-w*.08,h+h*.42,bz+d*.2);addRoof(sp);}roofM.rotation.y=Math.PI/4;roofM.scale.set(w/Math.hypot(w,d)*1.41,1,d/Math.hypot(w,d)*1.41);roofM.position.set(bx,h+h*0.45,bz);addRoof(roofM);pickables.push(roofM);
       top=Math.max(top,h*1.9);bb.expandByPoint(new T.Vector3(bx-w/2,0,bz-d/2)).expandByPoint(new T.Vector3(bx+w/2,h*1.9,bz+d/2));continue;}
-     if(s.kind==='datacenter'){const h=9;const body=box(w,h,d,facade('dc',Math.max(1,w/10),1),bx,h/2,bz);body.userData.site=s.id;body.castShadow=body.receiveShadow=true;root.add(body);pickables.push(body);
+     if(s.kind==='datacenter'){const h=9;sil.push(...boxEdges([bx-w/2,0,bz-d/2],[bx+w/2,h+.2,bz+d/2]));const body=box(w,h,d,facade('dc',Math.max(1,w/10),1),bx,h/2,bz);body.userData.site=s.id;body.castShadow=body.receiveShadow=true;root.add(body);pickables.push(body);
       addRoof(box(w-.4,.2,d-.4,roofMat(roof.mats,'roofgravel',w/8,d/8,'#ffffff'),bx,h+.1,bz));
       // cooling towers along the long side
       for(let i=0;i<Math.max(2,Math.floor(w/26));i++){const ct=new T.Mesh(track(new T.CylinderGeometry(2.4,3,5,14)),roofMat(roof.mats,undefined,1,1,'#c3cad0'));ct.position.set(bx-w/2+8+i*26,h+2.6,bz+d/2-5);ct.castShadow=true;addRoof(ct);
@@ -192,7 +212,7 @@ export default function World3D(p:WorldViewProps){
       const nx=Math.max(2,Math.floor(w/14)),nz=Math.max(2,Math.floor(d/18));for(let i=0;i<nx;i++)for(let j=0;j<nz;j++)units.push(new T.Matrix4().compose(new T.Vector3(bx-w/2+w*(i+0.5)/nx,h+1,bz-d/2+d*(j+0.5)/nz),new T.Quaternion(),new T.Vector3(6,2,4)));
       top=Math.max(top,h+2);bb.expandByPoint(new T.Vector3(bx-w/2,0,bz-d/2)).expandByPoint(new T.Vector3(bx+w/2,h,bz+d/2));continue;}
      const h=floors*FLOOR_H;const fk:Facade=s.kind==='commercial'||s.kind==='enterprise'?'glass':'concrete';
-     const body=box(w,h,d,facade(fk,Math.max(1,w/8),floors),bx,h/2,bz);body.userData.site=s.id;body.castShadow=body.receiveShadow=true;root.add(body);pickables.push(body);
+     sil.push(...boxEdges([bx-w/2-.3,0,bz-d/2-.3],[bx+w/2+.3,h+.6,bz+d/2+.3]));const body=box(w,h,d,facade(fk,Math.max(1,w/8),floors),bx,h/2,bz);body.userData.site=s.id;body.castShadow=body.receiveShadow=true;root.add(body);pickables.push(body);
      addRoof(box(w+0.6,0.6,d+0.6,roofMat(roof.mats,'roofgravel',w/8,d/8,s.kind==='commercial'?'#cfd8e3':'#ffffff'),bx,h+0.3,bz));
      if(s.kind==='commercial'||s.kind==='enterprise'){const core=box(w*0.3,2.4,d*0.3,roofMat(roof.mats,undefined,1,1,'#b9c8d9'),bx,h+1.6,bz);core.castShadow=true;addRoof(core);
       const ant=new T.Mesh(track(new T.CylinderGeometry(.08,.14,7,6)),roofMat(roof.mats,undefined,1,1,'#55606a'));ant.position.set(bx+w*.1,h+6,bz);addRoof(ant);
@@ -228,7 +248,8 @@ export default function World3D(p:WorldViewProps){
       const line=new T.Mesh(new T.TubeGeometry(curve,Math.min(400,hull.length*4),th,6,true),ringMat);line.renderOrder=12;line.userData.outline=s.id;root.add(line);
       const halo=new T.Mesh(new T.TubeGeometry(curve,Math.min(400,hull.length*4),th*2.6,6,true),glowMat);halo.renderOrder=11;root.add(halo);
       const sh=new T.Shape(hull.map(q=>new T.Vector2(q.x,-q.y)));const fill=new T.Mesh(new T.ShapeGeometry(sh),new T.MeshBasicMaterial({color,transparent:true,opacity:.09,depthWrite:false}));fill.rotation.x=-Math.PI/2;fill.position.y=.07;root.add(fill);}}
-    metas.set(s.id,{ring:ringMat,glowMat,hl:0,count,site:s,shell,roof,center:bb.getCenter(new T.Vector3()).setY(Math.min(top*.3,4)),radius,top,box:bb,reveal:0,goal:0});
+    const silGeo=new LineSegmentsGeometry().setPositions(sil.flatMap(([a,c])=>[...a,...c]));const silMat=hlLineMat(curHl().color,curHl().width*2.2);const silLine=new LineSegments2(silGeo,silMat);silLine.renderOrder=30;silLine.visible=false;silLine.userData.silhouette=s.id;root.add(silLine);
+    metas.set(s.id,{sil,silLine,silMat,ring:ringMat,glowMat,hl:0,count,site:s,shell,roof,center:bb.getCenter(new T.Vector3()).setY(Math.min(top*.3,4)),radius,top,box:bb,reveal:0,goal:0});
     const lab=document.createElement('div');lab.className='w3d-label';lab.innerHTML=`<i style="background:${s.color??st.color}"></i><b></b><span class="k"></span><small><span class="n"></span><span class="u"></span></small><em></em>`;lab.dataset.site=s.id;lab.style.setProperty('--site',s.color??st.color);
     lab.querySelector('b')!.textContent=s.name;lab.querySelector('.k')!.textContent=st.label;lab.querySelector('.n')!.textContent=String(count);lab.querySelector('.u')!.textContent=count===1?'\u00a0device':'\u00a0devices';lab.setAttribute('aria-label',`${s.name} · ${plural(count,'device')}`);lab.dataset.outline=`Outline of the ${plural(count,'device')} in ${s.name}`;
     lab.onpointerenter=()=>{hoverLab=s.id;needs=true;};lab.onpointerleave=()=>{hoverLab=undefined;needs=true;};
@@ -245,6 +266,7 @@ export default function World3D(p:WorldViewProps){
    inst(new T.BoxGeometry(1,1,1),new T.MeshLambertMaterial({color:'#a8b0b6'}),gens);
    const carMesh=inst(new T.BoxGeometry(1,1,1),new T.MeshLambertMaterial({color:'#ffffff'}),cars);if(carMesh){const pal=['#6b8bbd','#d1d5db','#b45a5a','#3f4c58'].map(c=>new T.Color(c));cars.forEach((_,i)=>carMesh.setColorAt(i,pal[i%4]));}
    wanEls.forEach(w=>w.el.remove());wanEls.length=0;
+   arcs.length=0;wanPick.length=0;const isc=interSite(b);
    for(const e of wanLinks(b)){const A=metas.get(e.a),Bm=metas.get(e.b);if(!A||!Bm)continue;
     // arcs leave each building at its boundary (not its roof), so the separation between networks stays readable
     // v46: arcs attach to each BUILDING's facade (its box, not the larger lot) at a third of its height — the old ground-level
@@ -255,11 +277,16 @@ export default function World3D(p:WorldViewProps){
     const obst=[...metas.values()].filter(x=>x!==A&&x!==Bm).map(x=>({min:[x.box.min.x,x.box.min.y,x.box.min.z] as [number,number,number],max:[x.box.max.x,x.box.max.y+(x.top-x.box.max.y>0?x.top-x.box.max.y:0),x.box.max.z] as [number,number,number]}));
     const mid=a3.clone().add(c3).multiplyScalar(.5).setY(arcApex([a3.x,a3.y,a3.z],[c3.x,c3.y,c3.z],obst,Math.max(6,dist*.18)));
     const curve=new T.QuadraticBezierCurve3(a3,mid,c3);
-    root.add(new T.Mesh(new T.TubeGeometry(curve,40,Math.max(.35,dist*.0022),6),new T.MeshBasicMaterial({color:e.fibre?'#eab308':'#0369a1'})));
-    {const gm=new T.MeshBasicMaterial({color:e.fibre?'#fde047':'#38bdf8',transparent:true,opacity:.18,depthWrite:false,blending:T.AdditiveBlending});glowMats.push({m:gm,base:.18,k:'arc'});root.add(new T.Mesh(new T.TubeGeometry(curve,40,Math.max(.35,dist*.0022)*3.2,8),gm));}
+    const baseC=e.fibre?'#eab308':'#0369a1',glowC=e.fibre?'#fde047':'#38bdf8',tubeMat=new T.MeshBasicMaterial({color:baseC});root.add(new T.Mesh(new T.TubeGeometry(curve,40,Math.max(.35,dist*.0022),6),tubeMat));
+    const gm=new T.MeshBasicMaterial({color:glowC,transparent:true,opacity:.18,depthWrite:false,blending:T.AdditiveBlending});glowMats.push({m:gm,base:.18,k:'arc'});const glowMesh=new T.Mesh(new T.TubeGeometry(curve,40,Math.max(.35,dist*.0022)*3.2,8),gm);root.add(glowMesh);
+    /* v49: picking (the glow tube is the generous hit area) + the selected-arc overlay: a thicker translucent line along the same curve */
+    const key=[e.a,e.b].sort().join('|'),cs=isc.filter(x=>[x.from,x.to].sort().join('|')===key).map(x=>x.cable),tag:WanTag=arcTag(b,cs);glowMesh.userData.wan=arcs.length;wanPick.push(glowMesh);
+    const lg=new LineGeometry().setPositions(curve.getPoints(64).flatMap(q=>[q.x,q.y,q.z])),lm=hlLineMat(hl.wan,hl.width*4),over=new Line2(lg,lm);over.renderOrder=31;over.visible=false;root.add(over);
     pulses.push({curve,n:e.n,seed:pulses.length});
     for(const q of [a3,c3]){const dot=new T.Mesh(new T.SphereGeometry(Math.max(.6,dist*.003),14,10),new T.MeshBasicMaterial({color:e.fibre?'#eab308':'#0369a1'}));dot.position.copy(q);root.add(dot);} /* a small termination on the facade */
-    const w=document.createElement('div');w.className='w3d-wan'+(e.fibre?' fibre':'');w.textContent=e.label;w.title=`${A.site.name} ↔ ${Bm.site.name}: ${e.label}`;labelsRef.current?.appendChild(w);wanEls.push({el:w,p:curve.getPoint(.5),alts:[curve.getPoint(.5).add(new T.Vector3(0,Math.max(4,dist*.07),0)),curve.getPoint(.36),curve.getPoint(.64),curve.getPoint(.25),curve.getPoint(.75)]});}
+    const w=document.createElement('div');w.className='w3d-wan'+(e.fibre?' fibre':'');w.textContent=e.label;w.title=`${A.site.name} ↔ ${Bm.site.name}: ${e.label}`;w.setAttribute('role','button');w.setAttribute('aria-pressed','false');w.dataset.wan=key;
+    {const idx=arcs.length;w.onclick=()=>selectArc(idx);w.onpointerenter=()=>{hoverArc=idx;needs=true;};w.onpointerleave=()=>{if(hoverArc===idx)hoverArc=-1;needs=true;};}
+    arcs.push({key,label:e.label,tag,el:w,tube:tubeMat,glow:gm,baseC,glowC,over,mat:lm,alpha:0});labelsRef.current?.appendChild(w);wanEls.push({el:w,p:curve.getPoint(.5),alts:[curve.getPoint(.5).add(new T.Vector3(0,Math.max(4,dist*.07),0)),curve.getPoint(.36),curve.getPoint(.64),curve.getPoint(.25),curve.getPoint(.75)]});}
    // data pulses travelling along every WAN arc (one instanced mesh for the whole city)
    pulseMesh=undefined;{const total=pulses.reduce((a,x)=>a+Math.min(4,Math.max(1,x.n)),0);if(total){const pm=new T.MeshBasicMaterial({color:'#ffffff',transparent:true,opacity:.95,depthWrite:false,blending:T.AdditiveBlending});
     pulseMesh=new T.InstancedMesh(track(new T.SphereGeometry(1,10,8)),pm,total);pulseMesh.frustumCulled=false;root.add(pulseMesh);placePulses(0);}}
@@ -314,14 +341,16 @@ export default function World3D(p:WorldViewProps){
    const o=rig.getPose();void glide({...o,target:[o.target[0],(it.floor-1)*FLOOR_H+1.2,o.target[2]]},WORLD_MOTION.step);setFloorUi({site:id,nf:it.nf,floor:it.floor});needs=true;};
   // ───────── picking ─────────
   const ray=new T.Raycaster(),ndc=new T.Vector2();
-  type Hit={kind:'device';id:string;site:string;place:DevPlace}|{kind:'site';id:string};
+  type Hit={kind:'device';id:string;site:string;place:DevPlace}|{kind:'site';id:string}|{kind:'wan';idx:number};
   function hitAt(cx:number,cy:number):Hit|undefined{
    const r=renderer.domElement.getBoundingClientRect();ndc.set(((cx-r.left)/r.width)*2-1,-((cy-r.top)/r.height)*2+1);ray.setFromCamera(ndc,cam);
    let best:Hit|undefined,bd=Infinity;
    for(const [sid,m] of metas){const it=m.interior;if(!it||!it.group.visible||layerMix(m.reveal).interior<.3)continue;
     for(const g of it.dev){if(!g.mesh.parent?.visible)continue;const h=ray.intersectObject(g.mesh,false)[0];if(h&&h.instanceId!==undefined&&h.distance<bd){bd=h.distance;best={kind:'device',id:g.places[h.instanceId].id,site:sid,place:g.places[h.instanceId]};}}}
    if(best)return best;
-   const h=ray.intersectObjects(pickables,false).find(x=>x.object.userData.site);return h?{kind:'site',id:h.object.userData.site as string}:undefined;
+   const h=ray.intersectObjects(pickables,false).find(x=>x.object.userData.site),wh=level==='building'?undefined:ray.intersectObjects(wanPick,false)[0];
+   if(wh&&(!h||wh.distance<h.distance))return {kind:'wan',idx:wh.object.userData.wan as number};
+   return h?{kind:'site',id:h.object.userData.site as string}:undefined;
   }
 
   // ───────── camera moves: ONE spring for every move (zoom.ts WORLD_SPRING); each glide resolves on arrival ─────────
@@ -354,8 +383,9 @@ export default function World3D(p:WorldViewProps){
    if(reducedMotion()){go();return;}
    void glide(inside).then(go);};
   const setLight=(m:LightMode)=>{saveLight(m);applyLight(m);setLightUi(m);};const setPulses=(on:boolean)=>{pulsesOn=on;poke();setPulseUi(on);if(!on)placePulses(.25);needs=true;};
-  api.current={setLight,setPulses,flyTo,setFloor,setSel:(id?:string)=>{selId=id;setSel(id);needs=true;},open,zoomOut,fitAll:()=>fitAll()};
-  build();applyLight(light);
+  const setTags=(on:boolean)=>{tagsOn=on;try{localStorage.setItem('atlas.world.wanTags',on?'1':'0');}catch{/* private */}applyTags();setTagsUi(on);};
+  api.current={setTags,setLight,setPulses,flyTo,setFloor,setSel:(id?:string)=>{selId=id;setSel(id);needs=true;},open,zoomOut,fitAll:()=>fitAll()};
+  build();applyLight(light);applyTags();
   // returning from the Builder ("Back to city"): start inside that building and pull back out to where the user was
   const back=worldReturn.get();worldReturnActive=Boolean(back&&metas.has(back.siteId));
   if(back&&metas.has(back.siteId)){rig.setPose(back.inside);worldReturn.set(undefined);selId=back.siteId;setSel(back.siteId);
@@ -367,6 +397,7 @@ export default function World3D(p:WorldViewProps){
   const onDown=(e:PointerEvent)=>{down={x:e.clientX,y:e.clientY};};
   const onUp=(e:PointerEvent)=>{if(e.button!==0||Math.hypot(e.clientX-down.x,e.clientY-down.y)>5)return;const h=hitAt(e.clientX,e.clientY);
    if(h?.kind==='device'){setDev(h.id);return;}
+   if(h?.kind==='wan'){selectArc(h.idx);return;}
    if(h){api.current!.setSel(h.id);if(level==='city'||focus!==h.id)flyTo(h.id);}else api.current!.setSel(undefined);};
   const tip=(h?:Hit,x=0,y=0)=>{const t=tipRef.current;if(!t)return;if(h?.kind!=='device'){t.style.display='none';return;}
    const b=boardRef.current,d=b.devices.find(v=>v.id===h.id);if(!d){t.style.display='none';return;}
@@ -378,20 +409,20 @@ export default function World3D(p:WorldViewProps){
    const f=document.createElement('small');f.textContent='Click for details · double-click to open in the Network Builder';t.appendChild(f);
    const r=el.getBoundingClientRect();t.style.display='';t.style.transform=`translate(${Math.min(x-r.left+16,r.width-260).toFixed(0)}px,${Math.min(y-r.top+16,r.height-150).toFixed(0)}px)`;};
   let lastHover=0;const onMove=(e:PointerEvent)=>{if(e.buttons||rig.active){tip();return;}const now=performance.now();if(now-lastHover<50)return;lastHover=now;const h=hitAt(e.clientX,e.clientY);
-   const sid=h?.kind==='site'?h.id:h?.site,did=h?.kind==='device'?h.id:undefined;
-   if(sid!==hoverSite||did!==hoverDev){hoverSite=sid;hoverDev=did;needs=true;renderer.domElement.style.cursor=h?'pointer':'';}
+   const sid=h?.kind==='site'?h.id:h?.kind==='device'?h.site:undefined,did=h?.kind==='device'?h.id:undefined;{const ha=h?.kind==='wan'?h.idx:-1;if(ha!==hoverArc){hoverArc=ha;needs=true;}}
+   if(sid!==hoverSite||did!==hoverDev){hoverSite=sid;hoverDev=did;needs=true;renderer.domElement.style.cursor=h?'pointer':'';}if(h?.kind==='wan')renderer.domElement.style.cursor='pointer';
    tip(h,e.clientX,e.clientY);};
   const onLeave=()=>{tip();if(hoverSite||hoverDev){hoverSite=hoverDev=undefined;needs=true;}};
-  const onDbl=(e:MouseEvent)=>{const h=hitAt(e.clientX,e.clientY);if(h)open(h.kind==='device'?h.site:h.id,h.kind==='device'?h.id:undefined);else if(selId)open(selId);};
-  const onKey=(e:KeyboardEvent)=>{if(e.key==='Enter'){const id=focus&&level!=='city'?focus:selId;if(id){e.preventDefault();open(id);}}else if(e.key==='Escape'){e.preventDefault();if(tourInfo){clearTour();return;}if(level!=='city')zoomOut();else api.current!.setSel(undefined);}};
+  const onDbl=(e:MouseEvent)=>{const h=hitAt(e.clientX,e.clientY);if(h?.kind==='wan')return;if(h)open(h.kind==='device'?h.site:h.id,h.kind==='device'?h.id:undefined);else if(selId)open(selId);};
+  const onKey=(e:KeyboardEvent)=>{if(e.key==='Enter'){const id=focus&&level!=='city'?focus:selId;if(id){e.preventDefault();open(id);}}else if(e.key==='Escape'){e.preventDefault();if(tourInfo){clearTour();return;}if(selArc>=0){selectArc(selArc);return;}if(level!=='city')zoomOut();else api.current!.setSel(undefined);}};
   const cv=renderer.domElement;const fwdWheel=(e:WheelEvent)=>{e.preventDefault();cv.dispatchEvent(new WheelEvent('wheel',e));};labelsRef.current?.addEventListener('wheel',fwdWheel,{passive:false});cv.addEventListener('pointerdown',onDown);cv.addEventListener('pointerup',onUp);cv.addEventListener('pointermove',onMove);cv.addEventListener('pointerleave',onLeave);cv.addEventListener('dblclick',onDbl);cv.addEventListener('keydown',onKey);for(const ev of ['pointerdown','wheel','keydown','pointermove'] as const)cv.addEventListener(ev,poke,{passive:true});
-  const resize=()=>{const r=el.getBoundingClientRect();renderer.setSize(Math.max(1,r.width),Math.max(1,r.height),false);renderer.domElement.style.width='100%';renderer.domElement.style.height='100%';cam.aspect=Math.max(1,r.width)/Math.max(1,r.height);cam.updateProjectionMatrix();needs=true;if(autoFit&&!worldReturnActive&&r.width>1)fitAll(false);}; /* fit with the real aspect (the first fit runs before the canvas has a size) */
+  const resize=()=>{const r=el.getBoundingClientRect();renderer.setSize(Math.max(1,r.width),Math.max(1,r.height),false);renderer.domElement.style.width='100%';renderer.domElement.style.height='100%';cam.aspect=Math.max(1,r.width)/Math.max(1,r.height);cam.updateProjectionMatrix();for(const m of hlMats)m.resolution.set(Math.max(1,r.width),Math.max(1,r.height));needs=true;if(autoFit&&!worldReturnActive&&r.width>1)fitAll(false);}; /* fit with the real aspect (the first fit runs before the canvas has a size) */
   const ro=new ResizeObserver(resize);ro.observe(el);resize();
 
   // ───────── drag a device tag across a boundary to move it to another building ─────────
   let drag:{id:string;name:string;from:string;x:number;y:number;on:boolean}|undefined,dragDone=false;
   const onWinMove=(e:PointerEvent)=>{if(!drag)return;if(!drag.on&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6)return;drag.on=true;tip();
-   const g=ghostRef.current,r=el.getBoundingClientRect();const h=hitAt(e.clientX,e.clientY),sid=h?.kind==='site'?h.id:h?.site;dragTarget=sid;
+   const g=ghostRef.current,r=el.getBoundingClientRect();const h=hitAt(e.clientX,e.clientY),sid=h?.kind==='site'?h.id:h?.kind==='device'?h.site:undefined;dragTarget=sid;
    if(g){const to=sid?metas.get(sid)?.site.name:undefined;g.style.display='';g.textContent=to&&sid!==drag.from?`Move ${drag.name} → ${to}`:sid===drag.from?`${drag.name} · already here`:`Drop on a building to move ${drag.name}`;g.classList.toggle('ok',Boolean(sid&&sid!==drag.from));g.style.transform=`translate(${(e.clientX-r.left+14).toFixed(0)}px,${(e.clientY-r.top+14).toFixed(0)}px)`;}
    needs=true;};
   const onWinUp=()=>{if(!drag)return;const dd=drag;drag=undefined;if(ghostRef.current)ghostRef.current.style.display='none';const to=dragTarget;dragTarget=undefined;needs=true;if(!dd.on)return;dragDone=true;
@@ -436,7 +467,9 @@ export default function World3D(p:WorldViewProps){
     const tube=new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(way,false,'centripetal'),Math.min(400,way.length*24),Math.max(.06,sph.radius*.006),8),tourMat);tube.renderOrder=20;tourGroup.add(tube);for(const x of xs)ringAt(x.place);
     const res=arrive({kind:'path',ids:[...ids]});return xs.some(x=>!x.m)?{...res,note:OUTSIDE_NOTE}:res;},
   };
-  const offTour=registerTourHost(tourHost);void 0;
+  const offTour=registerTourHost(tourHost);
+  const offHl=onHlChange(()=>{hl=readHl();for(const m of metas.values())if(m.silMat)m.silMat.linewidth=hl.width*2.2;for(const a of arcs){a.mat.linewidth=hl.width*4;a.mat.color.set(hl.wan);}devSilMat.linewidth=hl.width*1.6;devSilId=undefined;needs=true;});
+void 0;
 
   // ───────── frame loop: rig → reveal per site (damped) → layers → labels ─────────
   let raf=0,frames=0,fpsT=performance.now(),last=performance.now();const v=new T.Vector3(),tmp=new T.Vector3();
@@ -454,7 +487,9 @@ export default function World3D(p:WorldViewProps){
    const keep=interiorBudget(reveals,4);
    shown=0;
    for(const [id,m] of metas){const mix=layerMix(m.reveal);
-    {const on=id===hoverSite||id===hoverLab||id===selId||id===dragTarget||tourSites.has(id)?1:0,nh=damp(m.hl,on,dt,WORLD_MOTION.emphasis,red);if(nh!==m.hl){m.hl=nh;moving=true;}{const k=(1-.82*mix.interior)*(id===focus&&level==='building'?0:1); /* the outline explains the city from outside; inside the building it would only get in the way */m.ring.opacity=(.78+.22*m.hl)*k;m.glowMat.opacity=(.1+.22*m.hl)*k;{const thru=m.hl>.5||mix.interior>.25;if(m.ring.depthTest===thru){m.ring.depthTest=!thru;m.glowMat.depthTest=!thru;}}}}
+    {const on=id===hoverSite||id===hoverLab||id===selId||id===dragTarget||tourSites.has(id)?1:0,nh=damp(m.hl,on,dt,WORLD_MOTION.emphasis,red);if(nh!==m.hl){m.hl=nh;moving=true;}{const k=(1-.82*mix.interior)*(id===focus&&level==='building'?0:1); /* the outline explains the city from outside; inside the building it would only get in the way */m.ring.opacity=.78*k;m.glowMat.opacity=.1*k;
+      /* v49: hover / selection = the building's own silhouette (footprint + roof edge), in the highlight colour, width and opacity */
+      if(m.silLine&&m.silMat){const a=m.hl*hl.opacity*(1-mix.interior)*(id===focus&&level==='building'?0:1); /* inside the building its own outline would only cross the view */m.silLine.visible=a>.01;m.silMat.opacity=a;const c=id===selId?hl.select:hl.color;if(m.silMat.color.getHexString()!==new T.Color(c).getHexString())m.silMat.color.set(c);}{const thru=m.hl>.5||mix.interior>.25;if(m.ring.depthTest===thru){m.ring.depthTest=!thru;m.glowMat.depthTest=!thru;}}}}
     for(const mt of m.shell){const o=mix.walls;if(Math.abs((mt.opacity??1)-o)>1e-3){mt.opacity=o;mt.depthWrite=o>.97;}}
     m.roof.objs.forEach((o,i)=>{o.visible=mix.roof>.01;o.position.y=m.roof.y0[i]+mix.roofLift*Math.max(2,m.top*.25);});
     for(const mt of m.roof.mats){mt.opacity=mix.roof;mt.depthWrite=mix.roof>.97;}
@@ -467,6 +502,13 @@ export default function World3D(p:WorldViewProps){
    const fr=f?metas.get(f)!.reveal:0,lv=f?levelFor(fr,f===focus?level:'city'):'city';
    if(lv!==level||f!==focus){level=lv;focus=f;setZs({level:lv,site:lv==='city'?undefined:f});const it=f?metas.get(f)?.interior:undefined;setFloorUi(lv!=='city'&&it&&it.nf>1?{site:f!,nf:it.nf,floor:it.floor}:undefined);}
    {let zn:string|undefined;const fm=focus?metas.get(focus):undefined;if(fm&&level==='building'){zn=zoneAt(fm.site,t.x/S-fm.site.x,t.z/S-fm.site.y,fm.interior?.floor??1);}if(zn!==curZone){curZone=zn;setZone(zn);}}
+   // v49: WAN arc highlight (selected = full, hovered = half) and the selected/hovered device silhouette
+   arcs.forEach((a,j)=>{const goal=j===selArc?1:j===hoverArc?.5:0,na=damp(a.alpha,goal,dt,WORLD_MOTION.emphasis,red);if(na!==a.alpha){a.alpha=na;moving=true;}a.over.visible=a.alpha>.01&&level!=='building';a.mat.opacity=a.alpha*hl.opacity*.75;});
+   {const want=selDevRef.current??hoverDev;if(want!==devSilId){devSilId=want;const x=want?placeOf(want):undefined;if(x){const q=x.place,e=.06+q.w*.04,yb=x.m?.interior?.group.position.y??0;
+      devSil.geometry.dispose();devSil.geometry=new LineSegmentsGeometry().setPositions(boxEdges([q.x-q.w/2-e,q.y-q.h/2-e+yb,q.z-q.d/2-e],[q.x+q.w/2+e,q.y+q.h/2+e+yb,q.z+q.d/2+e]).flatMap(([p1,p2])=>[...p1,...p2]));devSil.visible=true;}else devSil.visible=false;needs=true;}
+    if(devSil.visible){const sel=Boolean(selDevRef.current)&&devSilId===selDevRef.current;devSilMat.opacity=hl.opacity*(sel?1:.6);devSilMat.color.set(sel?hl.select:hl.color);}}
+   window.__worldHl={style:hl,building:[...metas].filter(([,m])=>m.silLine?.visible).map(([id,m])=>({id,opacity:+(m.silMat?.opacity??0).toFixed(2),width:m.silMat?.linewidth??0})),device:devSil.visible?{id:devSilId,width:devSilMat.linewidth}:undefined,
+    wan:{selected:selArc>=0?arcs[selArc]?.key:undefined,hover:hoverArc>=0?arcs[hoverArc]?.key:undefined,width:arcs[0]?.mat.linewidth},tags:tagsOn?arcs.map(a=>a.tag.label):undefined};
    {const na=damp(tourAlpha,tourGoal,dt,.18,red);if(na!==tourAlpha){tourAlpha=na;moving=true;}tourMat.opacity=.32*tourAlpha;}
    window.__worldZoom={tour:tourInfo,zone:curZone,level,site:focus,reveal:+fr.toFixed(3),interiors:[...metas].filter(([,m])=>m.interior?.group.visible).map(([id])=>id),devicesShown:shown,hover:hoverDev,entering};
    if(moving)needs=true;
@@ -514,8 +556,8 @@ export default function World3D(p:WorldViewProps){
     window.__worldLabels={placed:placed.length,boxes:placed.map(q=>[Math.round(q.x),Math.round(q.y),Math.round(q.w),Math.round(q.h)])};}
    if(now-fpsT>1000){window.__world3d={fps:Math.round(frames*1000/(now-fpsT)),drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};frames=0;fpsT=now;}};
   raf=requestAnimationFrame(loop);
-  rebuild.current=()=>{build();applyLight(light);discCache=discs();needs=true;};fit.current=()=>{fitAll();needs=true;};
-  return ()=>{offTour();clearTour();cancelAnimationFrame(raf);ro.disconnect();rig.dispose();timers.forEach(x=>clearTimeout(x));window.removeEventListener('pointermove',onWinMove);window.removeEventListener('pointerup',onWinUp);wanEls.forEach(w=>w.el.remove());outsideEl?.remove();
+  rebuild.current=()=>{build();applyLight(light);applyTags();selArc=-1;discCache=discs();needs=true;};fit.current=()=>{fitAll();needs=true;};
+  return ()=>{offHl();devSil.geometry.dispose();devSilMat.dispose();offTour();clearTour();cancelAnimationFrame(raf);ro.disconnect();rig.dispose();timers.forEach(x=>clearTimeout(x));window.removeEventListener('pointermove',onWinMove);window.removeEventListener('pointerup',onWinUp);wanEls.forEach(w=>w.el.remove());outsideEl?.remove();
    labelsRef.current?.removeEventListener('wheel',fwdWheel);cv.removeEventListener('pointerdown',onDown);cv.removeEventListener('pointerup',onUp);cv.removeEventListener('pointermove',onMove);cv.removeEventListener('pointerleave',onLeave);cv.removeEventListener('dblclick',onDbl);cv.removeEventListener('keydown',onKey);
    for(const m of metas.values()){m.interior?.rooms.forEach(r=>r.el.remove());m.interior?.pins.forEach(r=>r.el.remove());}
    disposeTree(root);disposables.forEach(x=>x.dispose());labelEls.forEach(e=>e.remove());renderer.dispose();renderer.forceContextLoss();renderer.domElement.remove();rebuild.current=undefined;fit.current=undefined;window.__worldZoom=undefined;};
@@ -548,6 +590,7 @@ export default function World3D(p:WorldViewProps){
    {floorUi&&floorUi.site===zs.site&&<div className="w3d-floors" role="radiogroup" aria-label="Cutaway floor">{Array.from({length:floorUi.nf},(_,i)=>i+1).map(f=><button key={f} role="radio" aria-checked={f===floorUi.floor} className={f===floorUi.floor?'on':''} onClick={()=>api.current?.setFloor(floorUi.site,f)} title={`Cut the building at ${f===1?'the ground floor':`floor ${f}`}`}>{f===1?'G':f}</button>)}<small>Floor</small></div>}
   </div>
   {!empty&&<div className="w3d-light" role="radiogroup" aria-label="Lighting">{LIGHT_MODES.map(m=><button key={m} role="radio" aria-checked={lightUi===m} className={lightUi===m?'on':''} onClick={()=>api.current?.setLight(m)} title={`${LIGHTING[m].label} lighting`}>{LIGHTING[m].label}</button>)}
+   <button className={`w3d-tags${tagsUi?' on':''}`} aria-pressed={tagsUi} onClick={()=>api.current?.setTags(!tagsUi)} title="Colour the WAN links by the VLAN or VRF they carry">VLAN / VRF</button>
    <button className={`w3d-pulse${pulseUi?' on':''}`} aria-pressed={pulseUi} onClick={()=>api.current?.setPulses(!pulseUi)} title="Animated data pulses along WAN links (pause automatically when you stop interacting; off with reduced motion)">Data pulses</button></div>}
   <div className="w3d-devtip" ref={tipRef} role="tooltip" style={{display:'none'}}/>
   <div className="w3d-sitecard" ref={cardRef} role="tooltip" style={{display:'none'}}/>

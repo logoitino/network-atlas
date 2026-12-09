@@ -88,7 +88,7 @@ test('802.1X / MAB / RADIUS (IOS-XE access switch): config round trip, trunk ref
 
 test('Multicast (IOS-XE / NX-OS / EOS): PIM-SM, RP, IGMP version / snooping — render + round trip; shows from the engine',()=>{
  const run=roundTrip('c9300-48p','switch','ios',['ip routing','ip multicast-routing distributed','ip pim rp-address 10.0.0.1','no ip igmp snooping vlan 20','interface Vlan10','ip address 10.0.10.1 255.255.255.0','ip pim sparse-mode','ip igmp version 2','exit'],/multicast|pim|igmp/);
- for(const l of ['ip multicast-routing distributed','ip pim rp-address 10.0.0.1',' ip pim sparse-mode',' ip igmp version 2','no ip igmp snooping vlan 20'])assert.ok(run.split('\n').includes(l),l);
+ for(const l of ['ip multicast-routing','ip pim rp-address 10.0.0.1',' ip pim sparse-mode',' ip igmp version 2','no ip igmp snooping vlan 20'])assert.ok(run.split('\n').includes(l),l);
  const w=typeAll({...blank(),devices:[dev('c8300-2n2s-4t2x','router')]},'d',[...ENTER.ios,'interface GigabitEthernet0/0/1']);const pw=runLiveCli(w.b,'d',w.s,'ip pim sparse-mode');assert.match(pw.output,/WARNING: "ip multicast-routing" is not configured/);assert.equal(explainLine(w.b.devices[0],pw.output.trim())?.id,'mcast-off');
  const e=typeAll({...blank(),devices:[dev('arista-720xp-48zc2')]},'d',[...ENTER.eos,'router multicast','ipv4','routing','exit','exit','router pim sparse-mode','ipv4','rp address 10.0.0.1','exit','exit','end']);assert.deepEqual(e.bad,[]);
  const er=show(e.b,'d','show running-config');assert.match(er,/router multicast\n   ipv4\n      routing/);assert.match(er,/router pim sparse-mode\n   ipv4\n      rp address 10\.0\.0\.1/);

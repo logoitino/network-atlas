@@ -1,6 +1,13 @@
-# Network Atlas v48 · Faster big worlds, smoother tours, cleaner labels
+# Network Atlas v49 · Fact-checked teaching, shape-following highlights, Build a complete network
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v49 — fact-checked teaching, shape-following highlights, Build a complete network
+
+- **Fact-checked against real-world sources** (`docs/TRUTH-v49.md`): 394 high-risk claims audited against vendor documentation, RFCs, IEEE standards and datasheets — 351 verified, 0 wrong, 0 simplified, 43 not yet verifiable (paywalled standards or lab-only output). 86 corrections, including HSRP preempt default, BGP RR next-hop-self / oldest-path / step numbers, Cumulus VRR and Aruba active-gateway active-active, 802.1X MAB key reject and retries, PIM DR priority, per-prefix VPN labels, Catalyst/Nexus/Arista LED tables, 400G/800G SR vs VR reach, EOS SSH/show formats, NX-OS logging/MTU/feature lines, Junos equivalents, PoE PSE budgets, iperf2 multicast, ASHRAE 2021, fibre bend radius. Citations on Handbook cards, Why topics and messages; in-app "Verified · source" / "Simplified" badges; `tests/truth.test.ts` gate.
+- **Highlights that follow the shape:** ports get a translucent fill over their own aperture (never neighbours), devices an outline on their own body (2D and 3D silhouettes), cables a band along their path, buildings an outline of their footprint and roof, 2D sites a rounded hull. View ▸ Highlights… (thickness 1–6 px, transparency, port style, glow, default / high-contrast / colour-blind themes, live preview). View ▸ Colour cables by type / VLAN / subnet / VRF / speed / link status with a colour-blind-safe legend, dash patterns and trunk styling; city WAN links follow.
+- **Build a complete network** (Learn menu / ⌘K): a 12-device lab (edge router, firewall with outside/inside/DMZ, distribution pair, access switch, DMZ web server, inside DHCP/DNS server) built device by device — cabling, switches, router, firewall, servers (network side), verify & drills — at Guided, Hints or Solo level, with a reason for every line and coaching for every refused command and failed check. Variants: Cisco / Arista / Juniper edge, FortiGate or Palo Alto firewall, Linux or Windows Server.
+- **Servers and firewalls:** Linux nmcli / netplan / resolvectl / dig / systemctl roles (isc-dhcp, Kea, dnsmasq, BIND) / ufw / firewalld / iptables / nft; Windows PowerShell (addressing, NIC teaming, VLAN, firewall rules) and Windows Server DHCP/DNS/IIS roles; host DHCP/DNS services and host firewalls enforced by the engine; FortiOS address ranges/groups, custom services, IP pools, debug flow; PAN-OS ranges, groups, logs; ping to published VIPs when allowed.
 
 ## v48 — faster big worlds, smoother tours, cleaner labels
 

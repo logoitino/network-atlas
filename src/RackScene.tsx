@@ -21,6 +21,7 @@ import {cableFx,type CableFx} from './motion/cablePick';
 import {attachBoxSelect,type BoxResult} from './motion/boxSelect';
 import {ledTableHz} from './ledMeaning';
 import {syncHalos,pbrFinish,perforationMap,tracePulse} from './graphics/pbr';
+import {hlTokens} from './graphics/hlTokens';
 import {tactileTick,onTactileWake,settleInto,tactileState} from './graphics/tactile';
 import {soundLog} from './graphics/sounds';
 import {pinPort,pinnedPorts,onPinsChange} from './ui/portview/PortCard';
@@ -55,6 +56,7 @@ import {powerProfile} from './power';
 import {cableColor,type CableColorMode} from './cableColors';
 import {createGuide,newCableIds,type ExerciseFocus,type GhostCable,type HeldCable,type Guide} from './sceneGuide';
 import {linkDetail,useBoardForRender} from './hardware';
+import {portVlanRing} from './sceneCableAnchors';
 import {type SceneAnchor,mergeStatic,addPortHitTargets,CABLE_COLORS,portFromHits,portHighlight,sceneAppliance,sceneCableAppearance,sceneCableCurve,worldSocket,routeVia,roundedPath,serviceLoop,velcroStraps,type CableManager,type PortRef,type SceneAppliance} from './sceneCableAnchors';
 import {stackChain} from './stacking';
 import type {HoverAnchor} from './LiveManage';
@@ -244,6 +246,7 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
   const up=linkDetail(board,c).up,appearance=sceneCableAppearance(c,up,verified);
   // Optional colour modes (VLAN, speed, status); without a mode the real jacket colours stay as before.
   if(look.mode&&!verified)appearance.color=new T.Color(cableColor(board,c,look.mode).color);
+  if(look.mode==='vlan'){const vc=cableColor(board,c,'vlan').color;for(const s of [a,b])layer.add(portVlanRing(s,vc));} // v49: VLAN overlay rings each cabled port's aperture
   const ra=routing?.racks.get(c.a.device),rb=routing?.racks.get(c.b.device);
   const mgrs=ra&&rb&&ra.rack===rb.rack?routing?.managers?.get(ra.rack):undefined,dressed=Boolean(mgrs?.some(m=>m.kind==='horizontal'));
   let route:T.Vector3[]|undefined;
@@ -875,7 +878,7 @@ export function RackScene({
   const unwake=onTactileWake(()=>{demandRef.current.at=-1;}); // v46: a seat click / link negotiation wakes an idle scene
   (window as unknown as {__atlas3dDeviceRects?:()=>unknown}).__atlas3dDeviceRects=()=>deviceRects(appliances,cam,renderer.domElement); // v45 QA: luminance checks
   const boxSel=attachBoxSelect({canvas:renderer.domElement,host,cam,objects:()=>[...appliances].map(([id,a])=>[id,a.mesh] as [string,T.Object3D]),blocked:e=>{const h=pick(e);return Boolean(h.device||h.port||cfx.hovered);},boxMode:()=>boxModeRef.current,disable:()=>{controls.enabled=false;},enable:()=>{controls.enabled=true;},onSelect:r=>boxCb.current?.(r)});
-  const multiFx=silhouetteGlow(DEVICE_SELECTED,{strength:.75});scene.add(multiFx.obj);let multiKey='';
+  const multiFx=silhouetteGlow(hlTokens().multi.getHex(),{strength:.75,radius:2+hlTokens().thicknessPx*2});scene.add(multiFx.obj);let multiKey='';
   const keyB=(e:KeyboardEvent)=>{if((e.key==='b'||e.key==='B')&&!e.ctrlKey&&!e.metaKey&&!e.altKey){setBoxMode(v=>!v);e.preventDefault();}};renderer.domElement.addEventListener('keydown',keyB);
   renderer.domElement.addEventListener('pointerdown',pDown);
   renderer.domElement.addEventListener('pointermove',pMove);
@@ -886,7 +889,7 @@ export function RackScene({
   const lastCam=new Float32Array(16);let lastRender=-1e9,lastBlink=-1e9;const demand=demandRef.current;demand.at=-1;const kick=()=>{demand.at=-1;};
   // QA39: selection + hover outlines live outside the rebuild (selecting a device no longer rebuilds the racks)
   // v40: silhouette glow (selected = strong green with a short gentle pulse, hover = soft blue) instead of box outlines
-  const selFx=silhouetteGlow(DEVICE_SELECTED,{pulse:true,reduced:()=>reduced.matches}),hovFx=silhouetteGlow(DEVICE_HOVER,{strength:.5});scene.add(selFx.obj,hovFx.obj);
+  const selFx=silhouetteGlow(hlTokens().selected.getHex(),{pulse:true,reduced:()=>reduced.matches,radius:2+hlTokens().thicknessPx*2}),hovFx=silhouetteGlow(DEVICE_HOVER,{strength:.5});scene.add(selFx.obj,hovFx.obj);
   const devMesh=(id?:string)=>id?appliances.get(id)?.mesh:undefined;
   selFxRef.current=(id?:string)=>{if(selFx.set(devMesh(id)))kick();if(id&&hovId===id&&hovFx.set(undefined))kick();};
   setHoverFx=(id?:string)=>{if(id===hovId)return;hovId=id;if(hovFx.set(id&&id!==cbRef.current.selected?devMesh(id):undefined))kick();};
@@ -1076,7 +1079,7 @@ export function NetworkScene({
   controls.minPolarAngle=0;controls.maxPolarAngle=Math.PI;
   controls.enablePan=true;controls.screenSpacePanning=true;controls.panSpeed=1.25;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-  const benchSel=silhouetteGlow(DEVICE_SELECTED,{pulse:true,reduced:()=>reduced.matches});
+  const benchSel=silhouetteGlow(hlTokens().selected.getHex(),{pulse:true,reduced:()=>reduced.matches,radius:2+hlTokens().thicknessPx*2}); // v49: token colour + thickness
   controls.enableDamping=!reduced.matches;controls.dampingFactor=.085;
   const detachKeys=attachCameraPanKeys(cam,controls);
 
@@ -1386,7 +1389,7 @@ export function NetworkScene({
   const unwake=onTactileWake(()=>{demandRef.current.at=-1;}); // v46: a seat click / link negotiation wakes an idle scene
   (window as unknown as {__atlas3dDeviceRects?:()=>unknown}).__atlas3dDeviceRects=()=>deviceRects(appliances,cam,renderer.domElement); // v45 QA: luminance checks
   const boxSel=attachBoxSelect({canvas:renderer.domElement,host,cam,objects:()=>[...appliances].map(([id,a])=>[id,a.mesh] as [string,T.Object3D]),blocked:e=>{const h=pick(e);return Boolean(h.device||h.port||cfx.hovered);},boxMode:()=>boxModeRef.current,disable:()=>{controls.enabled=false;},enable:()=>{controls.enabled=true;},onSelect:r=>boxCb.current?.(r)});
-  const multiFx=silhouetteGlow(DEVICE_SELECTED,{strength:.75});scene.add(multiFx.obj);let multiKey='';
+  const multiFx=silhouetteGlow(hlTokens().multi.getHex(),{strength:.75,radius:2+hlTokens().thicknessPx*2});scene.add(multiFx.obj);let multiKey='';
   const keyB=(e:KeyboardEvent)=>{if((e.key==='b'||e.key==='B')&&!e.ctrlKey&&!e.metaKey&&!e.altKey){setBoxMode(v=>!v);e.preventDefault();}};renderer.domElement.addEventListener('keydown',keyB);
   renderer.domElement.addEventListener('pointerdown',onDown);
   renderer.domElement.addEventListener('pointermove',onMovePtr);

@@ -83,7 +83,7 @@ export function junosFromIos(d:Device,raw:string):string[]{const l=raw.trim();le
  if((m=l.match(/^ip domain[- ]name (\S+)$/)))return [`set system domain-name ${m[1]}`];
  if((m=l.match(/^ip name-server (.+)$/)))return m[1].split(/\s+/).map(x=>`set system name-server ${x}`);
  if((m=l.match(/^ntp server (\S+)/)))return [`set system ntp server ${m[1]}`];
- if((m=l.match(/^logging (?:host )?(\d+\.\d+\.\d+\.\d+)$/)))return [`set system syslog host ${m[1]} any notice`];
+ if((m=l.match(/^logging (?:host )?(\d+\.\d+\.\d+\.\d+)$/)))return [`set system syslog host ${m[1]} any info`]; /* AUDIT-2 A267: same facility/severity as the syslog intent */
  if((m=l.match(/^snmp-server community (\S+) (ro|rw)/i)))return [`set snmp community ${m[1]} authorization read-${m[2].toLowerCase()==='ro'?'only':'write'}`];
  if((m=l.match(/^username (\S+)(?: privilege (\d+))? (?:secret|password)(?: \d)? \S+$/)))return [`set system login user ${m[1]} class ${Number(m[2]??1)>=15?'super-user':'read-only'} authentication plain-text-password`];
  if(/^enable (secret|password) /.test(l))return ['set system root-authentication plain-text-password'];
@@ -103,11 +103,37 @@ export function junosFromIos(d:Device,raw:string):string[]{const l=raw.trim();le
  if((m=l.match(/^network (\S+) (\S+) area (\S+)$/)))return [`set protocols ospf area ${m[3]} interface ${I}`];
  if((m=l.match(/^router-id (\S+)$/)))return [`set routing-options router-id ${m[1]}`];
  if((m=l.match(/^router bgp (\d+)$/)))return [`set routing-options autonomous-system ${m[1]}`];
- if((m=l.match(/^neighbor (\S+) remote-as (\d+)$/)))return [`set protocols bgp group EBGP neighbor ${m[1]} peer-as ${m[2]}`];
- if((m=l.match(/^spanning-tree mode (rapid-pvst|pvst|mst)$/)))return [m[1]==='mst'?'set protocols mstp':m[1]==='pvst'?'set protocols vstp':'set protocols rstp'];
+ /* AUDIT-2 A292: every Junos BGP group needs `type external|internal` (Junos BGP docs) */
+ if((m=l.match(/^neighbor (\S+) remote-as (\d+)$/)))return ['set protocols bgp group EBGP type external',`set protocols bgp group EBGP neighbor ${m[1]} peer-as ${m[2]}`];
+ /* AUDIT-2 A291: Junos VSTP is the per-VLAN protocol that interoperates with PVST+ and Rapid-PVST+ */
+ if((m=l.match(/^spanning-tree mode (rapid-pvst|pvst|mst)$/)))return [m[1]==='mst'?'set protocols mstp':'set protocols vstp vlan all'];
  if((m=l.match(/^spanning-tree portfast$/)))return [`set protocols rstp interface ${I} edge`];
- if((m=l.match(/^channel-group (\d+) mode (active|passive)$/)))return [`set interfaces ${I} ether-options 802.3ad ae${+m[1]-1}`,`set interfaces ae${+m[1]-1} aggregated-ether-options lacp ${m[2]}`];
+ /* AUDIT-2 A293: aeN interfaces exist only after `chassis aggregated-devices ethernet device-count N` (Junos chassis docs) */
+ if((m=l.match(/^channel-group (\d+) mode (active|passive)$/)))return [`set chassis aggregated-devices ethernet device-count ${Math.max(1,+m[1])}`,`set interfaces ${I} ether-options 802.3ad ae${+m[1]-1}`,`set interfaces ae${+m[1]-1} aggregated-ether-options lacp ${m[2]}`];
  if((m=l.match(/^ip helper-address (\S+)$/)))return ['set forwarding-options dhcp-relay server-group DHCP '+m[1],'set forwarding-options dhcp-relay group USERS active-server-group DHCP',`set forwarding-options dhcp-relay group USERS interface irb.<vlan>`];
+ return [];}
+/** Common Cisco IOS lines → FortiOS `config … / edit … / set … / end` blocks or PAN-OS `set …` statements (`<port>` where IOS relies on the interface sub-mode) */
+export function fwFromIos(f:'fortios'|'panos',raw:string):string[]{const l=raw.trim();let m:RegExpMatchArray|null;const len=(mk:string)=>mk.split('.').reduce((a,o)=>a+((+o).toString(2).match(/1/g)?.length??0),0);const FG=f==='fortios';const P='ethernet1/1';
+ if((m=l.match(/^hostname (\S+)$/)))return FG?['config system global',`    set hostname ${m[1]}`,'end']:[`set deviceconfig system hostname ${m[1]}`];
+ if((m=l.match(/^interface (\S+)$/)))return FG?['config system interface',`    edit ${/^port\d|^wan\d|^internal/.test(m[1])?m[1]:'port1'}`]:[`set network interface ethernet ${/^ethernet\d/.test(m[1])?m[1]:P} layer3 …`];
+ if((m=l.match(/^ip address (\S+) (\S+)$/))&&/^\d/.test(m[2]))return FG?['config system interface','    edit <port>',`        set ip ${m[1]} ${m[2]}`,'        set allowaccess ping https ssh','    next','end']:[`set network interface ethernet <ethernet1/N> layer3 ip ${m[1]}/${len(m[2])}`,'set zone <trust> network layer3 <ethernet1/N>'];
+ if((m=l.match(/^ip route (\S+) (\S+) (\S+)$/))&&/^\d/.test(m[2]))return FG?['config router static','    edit 0',`        set dst ${m[1]} ${m[2]}`,`        set gateway ${m[3]}`,'        set device <port>','    next','end']:[`set network virtual-router default routing-table ip static-route R1 destination ${m[1]}/${len(m[2])} nexthop ip-address ${m[3]}`];
+ if((m=l.match(/^ip default-gateway (\S+)$/)))return fwFromIos(f,`ip route 0.0.0.0 0.0.0.0 ${m[1]}`);
+ if((m=l.match(/^ip (?:domain[- ]name|domain name) (\S+)$/)))return FG?['config system dns',`    set domain ${m[1]}`,'end']:[`set deviceconfig system domain ${m[1]}`];
+ if((m=l.match(/^ip name-server (\S+)/)))return FG?['config system dns',`    set primary ${m[1]}`,'end']:[`set deviceconfig system dns-setting servers primary ${m[1]}`];
+ if((m=l.match(/^ntp server (\S+)/)))return FG?['config system ntp','    set ntpsync enable','    config ntpserver','        edit 1',`            set server ${m[1]}`,'        next','    end','end']:[`set deviceconfig system ntp-servers primary-ntp-server ntp-server-address ${m[1]}`];
+ if((m=l.match(/^logging (?:host )?(\d+\.\d+\.\d+\.\d+)$/)))return FG?['config log syslogd setting','    set status enable',`    set server ${m[1]}`,'end']:[`set shared log-settings syslog SYSLOG server s1 server ${m[1]}`];
+ if((m=l.match(/^snmp-server community (\S+)/)))return FG?['config system snmp community','    edit 1',`        set name ${m[1]}`,'    next','end']:[`set deviceconfig system snmp-setting access-setting version v2c snmp-community-string ${m[1]}`];
+ if((m=l.match(/^username (\S+)(?: privilege \d+)? (?:secret|password) (?:\d )?(\S+)$/)))return FG?['config system admin',`    edit ${m[1]}`,`        set password ${m[2]}`,'        set accprofile super_admin','    next','end']:[`set mgt-config users ${m[1]} password`,`set mgt-config users ${m[1]} permissions role-based superuser yes`];
+ if(/^(ip nat inside source|ip nat (inside|outside)$)/.test(l))return FG?['config firewall policy','    edit 0','        set srcintf <inside-port>','        set dstintf <wan-port>','        set srcaddr all','        set dstaddr all','        set action accept','        set schedule always','        set service ALL','        set nat enable','    next','end']:['set rulebase nat rules PAT from trust to untrust source any destination any service any source-translation dynamic-ip-and-port interface-address interface <ethernet1/N>'];
+ if(/^(access-list|ip access-list|permit |deny )/.test(l))return FG?['config firewall policy','    edit 0','        set srcintf <in-port>','        set dstintf <out-port>','        set srcaddr <address>','        set dstaddr <address>','        set service <SERVICE>','        set action accept|deny','        set schedule always','    next','end']:['set rulebase security rules <NAME> from <zone> to <zone> source <addr> destination <addr> application any service <service> action allow|deny'];
+ if(/^(no shutdown|shutdown)$/.test(l))return FG?['config system interface','    edit <port>',`        set status ${l==='shutdown'?'down':'up'}`,'    next','end']:[];
+ if(/^(write( memory)?|copy run\S* start\S*)$/.test(l))return FG?['(FortiOS saves each change as soon as `end` closes the block — nothing to write)']:['commit'];
+ if(/^(show running-config|show run)$/.test(l))return FG?['show full-configuration']:['show config running'];
+ if(/^show ip route$/.test(l))return FG?['get router info routing-table all']:['show routing route'];
+ if(/^show ip interface brief$/.test(l))return FG?['get system interface physical']:['show interface all'];
+ if(/^(conf(igure)?( t(erminal)?)?)$/.test(l))return FG?['(FortiOS has no configure mode — open a block: config system interface … end)']:['configure'];
+ if(/^enable$/.test(l))return FG?['(FortiOS has no enable — you are already admin)']:['(PAN-OS has no enable — type `configure` to change the configuration)'];
  return [];}
 export type Recovery={didYouMean?:string;equivalent?:{line:string[];from:string;note:string;/** exact translation: shown instead of a generic coach tip */strong?:boolean};hint?:string};
 /** After an error: the closest valid command for this vendor and mode, and this vendor's equivalent of another vendor's syntax. */
@@ -118,6 +144,8 @@ export function recover(d:Device,s:CliSession,line:string,output:string,board?:B
  const abbrevOf=(x:string,full:string)=>{const a=x.toLowerCase().split(/\s+/),b=full.toLowerCase().split(/\s+/);return a.length===b.length&&a.every((w,i)=>b[i].startsWith(w));};
  for(const e of SHOW_EQ)if(e.re.test(raw)){const mine0=EQ_BY[e.key][f];if(mine0&&abbrevOf(raw,mine0))break; /* the vendor's own command (maybe abbreviated): the failure is something else (mode, privilege) */const mine=mine0&&jcfg&&/^show /.test(mine0)?`run ${mine0}`:mine0;if(mine&&mine.toLowerCase()!==raw.toLowerCase()){out.equivalent={line:[mine],from:'another vendor',note:jcfg&&/^run /.test(mine)?`In Junos configuration mode, run operational commands with \`run\`:`:`${vendorLabel(d)} calls it:`,...(jcfg?{strong:true}:{})};}break;}
  // 1b) Cisco IOS configuration lines on Junos → the set statements
+ /* 1c) Cisco IOS lines on FortiOS / PAN-OS → the object-based equivalents */
+ if(!out.equivalent&&(f==='fortios'||f==='panos')){const j=fwFromIos(f,raw);if(j.length){const cfgMode=f==='panos'&&s.mode==='config';out.equivalent={line:f==='panos'&&!cfgMode&&j[0].startsWith('set ')?['configure',...j,'commit']:j,from:'Cisco IOS',note:`That is Cisco IOS syntax — on ${f==='fortios'?'FortiOS':'PAN-OS'} it is${f==='panos'&&!cfgMode&&j[0].startsWith('set ')?' (in configuration mode)':''}:`,strong:true};}}
  if(!out.equivalent&&f==='junos'){const j=junosFromIos(d,raw);if(j.length)out.equivalent={line:s.mode==='config'?j:['configure',...j,'commit'],from:'Cisco IOS',note:`That is Cisco IOS syntax — on Junos it is${s.mode==='config'?'':' (in configuration mode)'}:`,strong:true};}
  // 2) IOS configuration syntax on a non-IOS device → this vendor's lines
  const fam=familyOf(d);

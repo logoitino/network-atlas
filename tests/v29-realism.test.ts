@@ -27,7 +27,7 @@ test('device realism: UniFi rear has no console, 7804R4 8 PSUs + 6 fabric, PA-32
 test('LED behaviour: counter-driven activity rate, vendor link colours, boot sequence, UniFi states', ()=>{
  assert.equal(activityHz(0),0);assert.ok(activityHz(1)>activityHz(.1));assert.ok(activityHz(90)<=12);
  assert.equal(linkColour('unifi',100).colour,'amber');assert.equal(linkColour('unifi',2500).colour,'blue');assert.equal(disabledPort('arista').colour,'amber');assert.equal(disabledPort('cisco').colour,'off');
- const sw=dev('s','switch','arista-7050dx4-32s');assert.equal(statusLedAt(sw,1000).led.colour,'amber');assert.equal(statusLedAt(sw,bootDurationMs('arista')+1).phase,'ready');
+ const sw=dev('s','switch','arista-7050dx4-32s');assert.equal(statusLedAt(sw,1000).led.colour,'green');assert.ok(statusLedAt(sw,1000).led.hz>0); /* AUDIT A144: Arista QSG — Status blinking green while powering up (no amber phases) */assert.equal(statusLedAt(sw,bootDurationMs('arista')+1).phase,'ready');
  const ls=ledState({...blank(),devices:[sw]},sw,'led:STATUS',{bootMs:60_000});assert.ok(ls.blink&&ls.hz===1,ls.look);
  assert.equal(UNIFI_LED.upgrading.alt,'blue');
  const a=dev('a','switch','c9300-48p'),pc=dev('pc','workstation','optiplex-7010t');const b=plugCable({...blank(),devices:[a,pc]},{device:'a',port:'Cu1'},{device:'pc',port:'Cu1'},'cat6-ethernet').board!;

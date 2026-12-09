@@ -7,6 +7,7 @@
      solid; Indicators = no runs — a coloured boot in each plugged port with a link dot, and a thin dashed run only for the
      hovered / selected cable. On-demand rendering is kept: tick() / focus() say when a frame is needed. */
 import * as T from 'three';
+import {hlTokens} from '../graphics/hlTokens';
 import {silhouetteGlow} from './glow';
 import type {Cable3dMode} from '../cable3d';
 
@@ -56,6 +57,13 @@ export function cableFx(root:T.Object3D,opts:CableFxOpts){
  const entry=(id?:string)=>{if(!id)return;if(!list)refresh();return list!.find(e=>e.id===id);};
  /** what glows for a cable: its run, or its port boots in Indicators mode */
  const glowTarget=(id?:string)=>{const e=entry(id);return e?(mode()==='indicators'?e.stub:e.mesh):undefined;};
+ /* v49: the selected cable also gets a thicker translucent sheath along its run (token colour), not just an outline */
+ let sheathMesh:T.Mesh|null=null;
+ const sheath=(id?:string)=>{if(sheathMesh){sheathMesh.removeFromParent();sheathMesh.geometry.dispose();(sheathMesh.material as T.Material).dispose();sheathMesh=null;}
+  const e=entry(id);if(!e||mode()==='indicators')return;const tk=hlTokens();
+  const geo=new T.TubeGeometry(e.curve,Math.min(160,Math.max(24,e.pts.length*2)),Math.max(e.r*(1.7+.15*tk.thicknessPx),.004),10,false);
+  sheathMesh=new T.Mesh(geo,new T.MeshBasicMaterial({color:tk.selected,transparent:true,opacity:Math.min(.6,tk.fill+.08),depthWrite:false,toneMapped:false}));
+  sheathMesh.name='cable selection sheath';sheathMesh.raycast=()=>{};sheathMesh.renderOrder=24;sheathMesh.userData.noBatch=true;(e.mesh.parent??root).add(sheathMesh);};
  const applyCheck=()=>{const ids=(check?.cables??[]).filter(id=>id!==check?.fail),ts=ids.map(glowTarget).filter(Boolean) as T.Object3D[];
   pathG.set(ts.length?ts:undefined,`path|${mode()}|${ids.join(',')}|${ts.map(o=>o.uuid).join(',')}`);const f=glowTarget(check?.fail);failG.set(f,f?`fail|${mode()}|${check!.fail}|${f.uuid}`:undefined);};
  const checkIds=()=>new Set([...(check?.cables??[]),...(check?.fail?[check.fail]:[])]);
@@ -97,7 +105,7 @@ export function cableFx(root:T.Object3D,opts:CableFxOpts){
   /** client px of a cable's midpoint (keyboard focus / card placement); its first boot in Indicators mode */
   pointOf(id:string,cam:T.Camera,el:HTMLElement,t=.5){const e=entry(id);if(!e)return;const p=mode()==='indicators'&&e.stubSegs?.[0]?e.stubSegs[0][0].clone().lerp(e.stubSegs[0][1],.92):e.pts[Math.min(e.pts.length-1,Math.max(0,Math.round((e.pts.length-1)*t)))];const q=toClient(p,cam,el.getBoundingClientRect());return {x:q.x,y:q.y};},
   hover(id?:string){if(id===hovered)return false;hovered=id;hov.set(id&&id!==selected?glowTarget(id):undefined,id);syncDashes();focusKey='';return true;},
-  select(id?:string){if(id===selected)return false;selected=id;sel.set(glowTarget(id),id);if(id&&hovered===id)hov.set(undefined);place();syncDashes();tracing=Boolean(id)&&!opts.reduced();traceFrom=-1;focusKey='';return true;},
+  select(id?:string){if(id===selected)return false;selected=id;sel.set(glowTarget(id),id);sheath(id);if(id&&hovered===id)hov.set(undefined);place();syncDashes();tracing=Boolean(id)&&!opts.reduced();traceFrom=-1;focusKey='';return true;},
   trace(){if(!selected)return;place();tracing=!opts.reduced();traceFrom=-1;},
   /** focus the hovered / selected device(s): Ghost makes their cables solid; Real / Slim fade runs in front of their
       faceplates. Call on render frames (camera moves change occlusion). Returns true when anything changed. */
@@ -119,7 +127,7 @@ export function cableFx(root:T.Object3D,opts:CableFxOpts){
    const had=faded.size;faded=next;rebatch();return changed||had!==next.size;},
   /** QA: which cables are faded / translucent now */
   state(){if(!list)refresh();return {mode:mode(),faded:[...faded],ghost:list!.filter(e=>(e.mesh.material as T.Material).transparent&&!faded.has(e.id)).length,solid:list!.filter(e=>!(e.mesh.material as T.Material).transparent).length,
-   stubs:stubs.children.length,dots:list!.reduce((n,e)=>n+(e.stub?e.stub.children.filter(o=>o.userData.linkDot).length:0),0),dashed:dashes.children.length,breakoutBoots:(()=>{let n=0;root.traverse(o=>{if(o.userData?.breakoutBoot)n++;});return n;})(),runsVisible:list!.filter(e=>e.mesh.visible||(e.mesh.userData.cableBatched&&batchOf.get(e.mesh)?.visible)).length,focus:focusIds};},
+   stubs:stubs.children.length,dots:list!.reduce((n,e)=>n+(e.stub?e.stub.children.filter(o=>o.userData.linkDot).length:0),0),dashed:dashes.children.length,breakoutBoots:(()=>{let n=0;root.traverse(o=>{if(o.userData?.breakoutBoot)n++;});return n;})(),vlanRings:(()=>{let n=0;root.traverse(o=>{if(o.name==='port VLAN ring')n++;});return n;})(),sheath:(()=>{let n=0;root.traverse(o=>{if(o.name==='cable selection sheath')n++;});return n;})(),runsVisible:list!.filter(e=>e.mesh.visible||(e.mesh.userData.cableBatched&&batchOf.get(e.mesh)?.visible)).length,focus:focusIds};},
   tick(now:number){const f=failG.tick(now);const e=entry(selected);if(!tracing||!e)return f;if(traceFrom<0)traceFrom=now;const u=(now-traceFrom)/1400;
    if(u>=3||opts.reduced()){tracing=false;pulse.position.copy(e.pts[e.pts.length-1]);return true;}
    pulse.position.copy(at(e,u%1));return true;},

@@ -202,7 +202,9 @@ export const FIBRE_REACH:ReachRow[]=[
  {standard:'400GBASE-SR4.2 (BiDi)',speed:400,fibre:'OM4',connector:'MPO-12',reachM:100,fibresUsed:8},{standard:'400GBASE-SR4.2 (BiDi)',speed:400,fibre:'OM5',connector:'MPO-12',reachM:150,fibresUsed:8},
  {standard:'400GBASE-DR4',speed:400,fibre:'OS2',connector:'MPO-12',reachM:500,fibresUsed:8},{standard:'400GBASE-FR4',speed:400,fibre:'OS2',connector:'LC',reachM:2000,fibresUsed:2},{standard:'400GBASE-LR4-10',speed:400,fibre:'OS2',connector:'LC',reachM:10000,fibresUsed:2},
  {standard:'400ZR',speed:400,fibre:'OS2',connector:'LC',reachM:120000,fibresUsed:2},
- {standard:'800G-DR8',speed:800,fibre:'OS2',connector:'MPO-16',reachM:500,fibresUsed:16},{standard:'800G-2xFR4',speed:800,fibre:'OS2',connector:'CS',reachM:2000,fibresUsed:4},{standard:'800G-SR8',speed:800,fibre:'OM4',connector:'MPO-16',reachM:100,fibresUsed:16},
+ {standard:'800G-DR8',speed:800,fibre:'OS2',connector:'MPO-16',reachM:500,fibresUsed:16},{standard:'800G-2xFR4',speed:800,fibre:'OS2',connector:'CS',reachM:2000,fibresUsed:4},{standard:'800G-2xSR4',speed:800,fibre:'OM3',connector:'MPO-12',reachM:60,fibresUsed:16},{standard:'800G-2xSR4',speed:800,fibre:'OM4',connector:'MPO-12',reachM:100,fibresUsed:16},{standard:'800G-2xSR4',speed:800,fibre:'OM5',connector:'MPO-12',reachM:100,fibresUsed:16},
+ {standard:'800G-2xVR4',speed:800,fibre:'OM3',connector:'MPO-12',reachM:30,fibresUsed:16},{standard:'800G-2xVR4',speed:800,fibre:'OM4',connector:'MPO-12',reachM:50,fibresUsed:16},{standard:'800G-2xVR4',speed:800,fibre:'OM5',connector:'MPO-12',reachM:50,fibresUsed:16},
+ {standard:'800G-SR8',speed:800,fibre:'OM4',connector:'MPO-16',reachM:100,fibresUsed:16},
 ];
 export function reachFor(standard:string,fibre:FibreType):number|undefined{return FIBRE_REACH.find(r=>r.standard===standard&&r.fibre===fibre)?.reachM;}
 export type CopperMedia={key:string;label:string;maxGbps:number;reachM:number;connector:'RJ45'|'twinax'|'aoc';notes:string};
@@ -319,7 +321,8 @@ export const OPTICS:Record<string,OpticSpec>=Object.fromEntries([
  O('osfp-400g-dr4','OSFP',400,'400GBASE-DR4','OS2','MPO-12',500,1311,9,3.0),
  O('osfp-800g-2xdr4','OSFP',800,'800G-2xDR4','OS2','MPO-12',500,1311,15,3.0,{simKey:'2xDR4-800',approx:true,notes:'Twin-port OSFP: 2 × MPO-12 APC.'}),
  O('osfp-800g-2xfr4','OSFP',800,'800G-2xFR4','OS2','CS',2000,1311,16,4.0,{simKey:'2xFR4-800',approx:true,notes:'Lab cable: duplex LC per port.'}),
- O('osfp-800g-2xsr4','OSFP',800,'800G-2xSR4','OM4','MPO-12',50,850,16,1.9,{simKey:'2xSR4-800',approx:true,notes:'Twin-port OSFP: 2 × MPO-12, 50 m OM4.'}),
+ O('osfp-800g-2xsr4','OSFP',800,'800G-2xSR4','OM4','MPO-12',100,850,16,1.9,{simKey:'2xSR4-800',approx:true,notes:'Twin-port OSFP: 2 × 400GBASE-SR4 over 2 × MPO-12 — 60 m OM3 / 100 m OM4 / 100 m OM5 (optics catalogue 800G-2xSR4).'}),
+ O('osfp-800g-2xvr4','OSFP',800,'800G-2xVR4','OM4','MPO-12',50,850,16,1.9,{simKey:'2xVR4-800',approx:true,notes:'Twin-port OSFP: 2 × 400G VR4-class over 2 × MPO-12 (vendors often sell it as "2xSR4", e.g. NVIDIA MMA4Z00-NS) — 30 m OM3 / 50 m OM4 / 50 m OM5 (optics catalogue 800G-2xVR4).'}),
  O('osfp-800g-dr8','OSFP',800,'800GBASE-DR8','OS2','MPO-16',500,1311,16,3.0,{simKey:'DR8-800',approx:true}),
  O('osfp-800g-dac','OSFP',800,'800G OSFP DAC','copper','twinax',2,0,.1,0,{simKey:'DAC800',approx:true}),
  O('osfp-1600g-dr8','OSFP',1600,'1.6T DR8 (placeholder)','OS2','MPO-16',500,1311,25,3.0,{simKey:'DR8-1600',approx:true,notes:'IEEE 802.3dj in progress — placeholder.'}),

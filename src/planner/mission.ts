@@ -69,6 +69,17 @@ const MISSIONS:Partial<Record<ScenarioId|'capstone',Mission>>={
  'dc-evpn':{
   l3:{title:'Underlay BGP, then the EVPN overlay',checks:N=>[{id:'leaf-spine',kind:'neighborUp',device:N('leaf-01'),proto:'bgp'}]},
   endpoints:{checks:N=>[{id:'rack1-rack4',kind:'reach',from:N('srv-01-01'),to:N('srv-04-01')}]}},
+ 'full-build':{
+  physical:{title:'Rack, power and cable the five boxes',why:'Edge router, firewall, two distribution switches and an access switch, plus the server\'s two NICs — one to each distribution switch. The first checkpoint is link lights.',
+   checks:N=>[link('isp-edge','ISP','EDGE-RTR')(N),link('edge-fw','EDGE-RTR','FW-1')(N),link('fw-dist','FW-1','DIST-1')(N),link('srv-d1','SRV-1','DIST-1')(N),link('srv-d2','SRV-1','DIST-2')(N)]},
+  l2:{title:'Switching: VLANs, the bundle between the distribution switches, and the access ports',why:'VLANs and trunks have to exist before a gateway can live on them; the EtherChannel makes the pair behave as one switch.',
+   checks:N=>[{id:'lacp',kind:'neighborUp',device:N('DIST-1'),proto:'lacp'}]},
+  l3:{title:'Routing and firewalling: gateways, the default route, three zones and NAT',why:'The distribution pair owns the user gateways and points at the firewall; the firewall owns the zones, NAT and the published service.',
+   checks:N=>[{id:'fhrp',kind:'neighborUp',device:N('DIST-1'),proto:'hsrp'},{id:'dist-default',kind:'routePresent',device:N('DIST-1'),prefix:'0.0.0.0/0',protocol:'static'},{id:'edge-default',kind:'routePresent',device:N('EDGE-RTR'),prefix:'0.0.0.0/0',protocol:'static'}]},
+  // the relay is configured here but cannot be proven until SRV-2 itself is addressed, which is the endpoints step
+  services:{title:'The inside services server: DHCP and DNS for the users',why:'SRV-2 hands out the addresses and answers the names; the distribution SVIs relay DHCP to it, so a lease is one place to look.',checks:()=>[]},
+  endpoints:{title:'The endpoints: a PC, a phone and the server\'s own network side',why:'The PC and phone lease addresses from the distribution pair; the server gets its bond, a static address in the DMZ and the firewall as its gateway.',
+   checks:N=>[{id:'srv2-up',kind:'reach',from:N('DIST-1'),to:N('SRV-2')},{id:'pc-internet',kind:'reach',from:N('PC-1'),to:'8.8.8.8'},{id:'pc-server',kind:'reach',from:N('PC-1'),to:N('SRV-1')},{id:'srv-internet',kind:'reach',from:N('SRV-1'),to:'8.8.8.8'}]}},
  'capstone':{
   physical:{checks:N=>[link('hq-edge-isp','HQ-EDGE-1','ISP-A')(N),link('pe-core','PE-1','P-1')(N),link('dc-leaf','DC-LEAF-1','DC-SPINE-1')(N)]},
   l3:{title:'Routing everywhere: BGP to the providers, the MPLS WAN, the DC fabric and PIM',why:'Every domain comes up: the HQ edge peers with both providers, the provider core carries the branches in a VRF, the DC fabric forms, and PIM links the video source to HQ.',

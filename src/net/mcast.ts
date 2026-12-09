@@ -1,5 +1,5 @@
 /* Multicast (v45): IGMPv2 membership, IGMP snooping and PIM sparse mode with a static RP.
-   - Hosts join groups (net.host.igmpJoins). On each LAN the PIM routers hear the reports; the DR (highest address) is the
+   - Hosts join groups (net.host.igmpJoins). On each LAN the PIM routers hear the reports; the DR (highest dr-priority, then highest address) is the
      last-hop router. Switches snoop: a group's frames go only to member ports and multicast-router ports (ports toward PIM /
      querier interfaces); unknown groups go to mrouter ports only. `igmpSnooping:false` floods.
    - PIM-SM: neighbors are PIM interfaces that hear each other's hellos. Each last-hop DR sends a (*,G) join hop by hop toward
@@ -24,6 +24,9 @@ const joinsOf=(d:Device)=>((d.net?.host as {igmpJoins?:string[]}|undefined)?.igm
 const mrOn=(d:Device)=>isRouterDev(d)&&!!(d.net as {multicastRouting?:boolean}|undefined)?.multicastRouting;
 function ifCfg(i:L3If):{pim?:string}|undefined{const n=i.dev.net;if(!n)return;if(i.kind==='svi')return n.svis?.[String(i.vlan)] as never;if(i.kind==='loop')return (n.loopbacks as Record<string,unknown>|undefined)?.[i.name.replace(/^Loopback/,'')] as never;
  if(i.kind==='sub'&&i.port){const k=i.name.split('.').pop()!;return (n.ifaces?.[i.port] as {sub?:Record<string,unknown>}|undefined)?.sub?.[k] as never;}return i.port?n.ifaces?.[i.port] as never:undefined;}
+/** PIM DR election (RFC 7761 §4.3.2, AUDIT A067): the larger `ip pim dr-priority` (default 1) wins, then the highest address */
+const drPrio=(i:L3If)=>{const v=Number((ifCfg(i) as {pimDrPriority?:number}|undefined)?.pimDrPriority??1);return Number.isFinite(v)?v:1;};
+const drRank=(a:L3If,b:L3If)=>drPrio(b)-drPrio(a)||ip2n(b.ip!)-ip2n(a.ip!);
 export const pimOn=(i:L3If)=>mrOn(i.dev)&&!!i.ip&&i.up&&/sparse/.test(String(ifCfg(i)?.pim??''));
 export function rpFor(d:Device,g:string):string|undefined{const r=(d.net as {pimRp?:{address:string;groups?:string|string[]}}|undefined)?.pimRp;if(!r||!isIp(r.address))return undefined;
  const gs=r.groups===undefined?[]:Array.isArray(r.groups)?r.groups:[r.groups];if(!gs.length)return r.address;
@@ -36,7 +39,7 @@ export function computeMcast(c:Ctx,sources:Map<string,string>):McastState{
  const routers=c.b.devices.filter(mrOn);const pimIfs=routers.flatMap(d=>(c.ifs.get(d.id)??[]).filter(pimOn));
  // PIM neighbors + DR per segment
  const pimNbrs=new Map<string,{iface:string;neighbor:string;neighborName:string;dr:boolean}[]>();const drOf=new Map<string,L3If>();
- for(const i of pimIfs){const seg=hears(i).filter(o=>o.dev.id!==i.dev.id&&pimOn(o)&&o.mask===i.mask&&sameNet(o.ip!,i.ip!,i.mask!));const dr=[i,...seg].sort((a,b)=>ip2n(b.ip!)-ip2n(a.ip!))[0];drOf.set(i.key,dr);
+ for(const i of pimIfs){const seg=hears(i).filter(o=>o.dev.id!==i.dev.id&&pimOn(o)&&o.mask===i.mask&&sameNet(o.ip!,i.ip!,i.mask!));const dr=[i,...seg].sort(drRank)[0];drOf.set(i.key,dr);
   const L=pimNbrs.get(i.dev.id)??[];for(const o of seg)L.push({iface:i.name,neighbor:o.ip!,neighborName:o.dev.name,dr:dr.key===o.key});pimNbrs.set(i.dev.id,L);}
  // IGMP membership: the PIM routers on the host's LAN; the DR acts
  const igmp=new Map<string,{group:string;iface:string;reporter:string;dr:boolean}[]>();const members=new Map<string,{lhr:L3If;hosts:L3If[]}[]>(); /* group → LHR interfaces */
@@ -44,7 +47,7 @@ export function computeMcast(c:Ctx,sources:Map<string,string>):McastState{
  const issues:McastState['issues']=[];
  for(const h of c.b.devices.filter(d=>isHostDev(d)&&joinsOf(d).length)){const nic=hostNic(h);if(!nic)continue;const lan=hears(nic).filter(pimOn);
   for(const g of joinsOf(h)){if(!lan.length){issues.push({group:g,device:h.id,kind:'no-pim-lan',text:`${h.name} joined ${g} but no router on its LAN runs PIM (ip pim sparse-mode on the gateway interface) — the IGMP report is ignored`});continue;}
-   const dr=lan.sort((a,b)=>ip2n(b.ip!)-ip2n(a.ip!))[0];for(const r of lan){const L=igmp.get(r.dev.id)??[];const e=L.find(x=>x.group===g&&x.iface===r.name);if(e)e.reporter=nic.ip!;else L.push({group:g,iface:r.name,reporter:nic.ip!,dr:r.key===dr.key});igmp.set(r.dev.id,L);}
+   const dr=lan.sort(drRank)[0];for(const r of lan){const L=igmp.get(r.dev.id)??[];const e=L.find(x=>x.group===g&&x.iface===r.name);if(e)e.reporter=nic.ip!;else L.push({group:g,iface:r.name,reporter:nic.ip!,dr:r.key===dr.key});igmp.set(r.dev.id,L);}
    const M=members.get(g)??[];const m=M.find(x=>x.lhr.key===dr.key);if(m)m.hosts.push(nic);else M.push({lhr:dr,hosts:[nic]});members.set(g,M);}}
  // snooping: member ports and mrouter ports per switch/VLAN, learned from where the reports / router hellos enter each switch
  const vlanOfFlood=(ev:SimEvent[])=>{for(const e of ev){const d=c.b.devices.find(x=>x.id===e.nextDevice);if(d?.kind==='switch'&&e.toPort){const q=portProfile(d,e.toPort);return q.mode==='access'?q.vlan:(d.net?.ifaces?.[e.toPort] as {nativeVlan?:number}|undefined)?.nativeVlan??1;}}return undefined;};
@@ -82,7 +85,7 @@ export function computeMcast(c:Ctx,sources:Map<string,string>):McastState{
  const spt=new Map<string,string|undefined>();
  for(const [g,srcHost] of sources){const h=c.b.devices.find(d=>d.id===srcHost);const nic=h?hostNic(h):undefined;if(!nic)continue;const S=nic.ip!;const lan=hears(nic).filter(pimOn);
   if(!lan.length){issues.push({group:g,device:srcHost,kind:'no-pim-lan',text:`no PIM router on the source LAN of ${h!.name} — the stream never leaves its VLAN`});continue;}
-  const fhr=lan.sort((a,b)=>ip2n(b.ip!)-ip2n(a.ip!))[0];const rp=rpFor(fhr.dev,g);
+  const fhr=lan.sort(drRank)[0];const rp=rpFor(fhr.dev,g);
   if(!rp){issues.push({group:g,device:fhr.dev.id,kind:'no-rp',text:`first-hop router ${fhr.dev.name} has no RP for ${g}: it cannot register the source`});continue;}
   const reg=lookupRoute(c,fhr.dev,rp)||(c.ifs.get(fhr.dev.id)??[]).some(i=>i.ip===rp);if(!reg){issues.push({group:g,device:fhr.dev.id,kind:'register',text:`${fhr.dev.name} has no route to RP ${rp} — PIM register cannot reach it`});continue;}
   const fe=entry0(fhr.dev,S,g,{rp,incoming:fhr.name});fe.flags='FT';

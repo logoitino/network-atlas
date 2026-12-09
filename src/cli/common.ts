@@ -198,7 +198,11 @@ export function pingTally(ev:SimEvent[],from:string,count:number,ok:boolean):{re
 }
 
 /** Ports in faceplate order (numeric order of the printed names), never simulator slot order. */
-export function orderedPorts(d:Device):string[]{
+const OP_MEMO=new WeakMap<Device,{k:string;v:string[]}>();
+/* memoised per device object on what the order reads (model, hardware / optics, breakout lanes, interface names) */
+export function orderedPorts(d:Device):string[]{const k=`${d.modelKey??''}|${d.reference??''}|${d.kind}|${JSON.stringify(d.hw??null)}|${JSON.stringify(d.optics??null)}|${JSON.stringify((d.net as {breakout?:unknown}|undefined)?.breakout??null)}|${JSON.stringify((d as {opticPn?:unknown}).opticPn??null)}`;
+ const h=OP_MEMO.get(d);if(h&&h.k===k)return [...h.v];const v=orderedPorts0(d);OP_MEMO.set(d,{k,v});return [...v];}
+function orderedPorts0(d:Device):string[]{
  const key=(p:string)=>(cliName(d,p).match(/\d+/g)??['999']).map(Number);
  const pre=(p:string)=>/^(Te|Tw|Hu|Fo|xe|et|Eth.*\/(49|5\d))/.test(cliName(d,p))?1:0;
  return [...lanePorts(d)].filter(p=>!/^Sk\d/.test(p)&&p!=='Mgmt0').sort((a,b)=>{const ka=key(a),kb=key(b);for(let i=0;i<Math.max(ka.length,kb.length);i++){const x=(ka[i]??-1)-(kb[i]??-1);if(x)return x;}return pre(a)-pre(b);});

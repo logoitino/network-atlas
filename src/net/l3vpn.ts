@@ -5,7 +5,7 @@
      IGP; each LSR binds a local label to every IGP prefix (implicit-null for its connected prefixes → penultimate-hop
      popping), so the LFIB holds swap / pop / untagged per label.
    - MP-BGP VPNv4: PEs with `bgp.vpnv4.neighbors` (an established iBGP session) export each VRF's routes with the VRF's RD
-     and export route-targets and a per-VRF VPN label; a remote VRF imports a route when one of its import RTs matches.
+     and export route-targets and a VPN label — per prefix by default (Cisco IOS-XE / NX-OS), per VRF with `mpls label mode per-vrf` (AUDIT A045); a remote VRF imports a route when one of its import RTs matches.
      Imported routes resolve through the LSP to the remote PE loopback: the ingress PE pushes [transport, VPN] labels, P
      routers swap, the penultimate hop pops the transport label and the egress PE pops the VPN label into its VRF.
    Pure and deterministic; the topology build calls these with the global routing tables already computed. */
@@ -98,10 +98,10 @@ export function pickBest(list:RouteEntry[],maxPaths=4):RouteEntry[]{const by=new
 // ------------------------------------------------------------------ VPNv4 export / import
 export type VrfNode={d:Device;vrf:string;id:string};
 /** export each VRF node's own (CE-learned or local) best paths; import into every other PE's VRF whose import RTs match. */
-export function vpnExchange(nodes:VrfNode[],bestPaths:(id:string)=>BgpPath[],vpnPeers:(pe:Device)=>Device[],peLoopback:(pe:Device)=>string|undefined,label:(n:VrfNode)=>number,rid:(pe:Device)=>string):{inject:Map<string,BgpPath[]>;rows:Map<string,Vpnv4Row[]>}{
+export function vpnExchange(nodes:VrfNode[],bestPaths:(id:string)=>BgpPath[],vpnPeers:(pe:Device)=>Device[],peLoopback:(pe:Device)=>string|undefined,label:(n:VrfNode,p:BgpPath)=>number,rid:(pe:Device)=>string):{inject:Map<string,BgpPath[]>;rows:Map<string,Vpnv4Row[]>}{
  const inject=new Map<string,BgpPath[]>(),rows=new Map<string,Vpnv4Row[]>();const cfg=(n:VrfNode)=>vrfsOf(n.d)[n.vrf]??{};
- for(const n of nodes){const c=cfg(n);const exp=c.rtExport??[];const lb=peLoopback(n.d);const L=label(n);
-  for(const p of bestPaths(n.id)){if((p as BgpPath&{vpn?:boolean}).vpn)continue; /* imported routes are never re-exported */
+ for(const n of nodes){const c=cfg(n);const exp=c.rtExport??[];const lb=peLoopback(n.d);
+  for(const p of bestPaths(n.id)){if((p as BgpPath&{vpn?:boolean}).vpn)continue; /* imported routes are never re-exported */const L=label(n,p);
    const row:Vpnv4Row={rd:c.rd??'',prefix:p.prefix,len:maskLen(p.mask),nextHop:lb??'0.0.0.0',label:L,rtExport:exp,vrfsImported:[],from:n.d.name,local:true,asPath:[...p.asPath]};
    for(const m of nodes){if(m.d.id===n.d.id)continue;if(!vpnPeers(n.d).includes(m.d))continue;const imp=cfg(m).rtImport??[];if(!imp.some(rt=>exp.includes(rt)))continue;if(!lb)continue;
     row.vrfsImported.push(`${m.d.name}:${m.vrf}`);

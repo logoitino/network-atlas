@@ -9,9 +9,11 @@ import type {Board,Cable,Device} from '../board.ts';
 import {portDisplayName} from '../portNames.ts';
 import {portOptic,cageClass,BREAKOUT,breakoutHead} from '../cabling.ts';
 import {QSFP_OPTICS,SFP_OPTICS,isQsfpOptic,isSfpOptic} from '../optics.ts';
-import {slotModule,vendorCheck} from '../opticsCatalog.ts';
+import {slotModule,vendorCheck,moduleByPn,opticType} from '../opticsCatalog.ts';
 import {panelSpec} from '../panels.ts';
 import {flavorOf} from '../cli/common.ts';
+import {portMaxRate} from '../portTelemetry.ts';
+import {setOpticRateHook} from '../hardware.ts';
 import type {PhysIssue} from './phys.ts';
 
 type End={dev:Device;port:string};
@@ -47,6 +49,19 @@ const BREAKOUT_OPTIC:Record<string,{legs:number;legGbps:number}>={'SR4-BO':{legs
 const CAGE_W:Record<string,number>={SFP:1.5,'SFP+':2.5,SFP28:2.5,SFP56:3.5,'QSFP+':3.5,QSFP28:5.5,QSFP56:10,'QSFP-DD':20,OSFP:30,OSFP1600:40};
 function opticPowerW(o:string):number|undefined{const q=isQsfpOptic(o)?(QSFP_OPTICS[o] as {powerW?:number}).powerW:isSfpOptic(o)?(SFP_OPTICS[o] as {powerW?:number}).powerW:undefined;return q;}
 
+/** v49 truth (AUDIT A101, A109): the log lines a rejected third-party optic produces, per platform.
+    - Catalyst IOS-XE (Cisco doc 200296, https://www.cisco.com/c/en/us/support/docs/interfaces-modules/gbics/200296-Unsupported-GBIC-SFP-in-sub-module-of.html):
+      %PLATFORM_PM-6-MODULE_ERRDISABLE: The inserted SFP module with interface name X is not supported / %PM-4-ERR_DISABLE: gbic-invalid error detected on X …
+    - classic IOS 15 Catalyst (2960/3560/3750): %PHY-4-UNSUPPORTED_TRANSCEIVER (older IOS, per the same Cisco doc) + %PM-4-ERR_DISABLE gbic-invalid.
+    - NX-OS: interface state "Ethernet1/14 is down (SFP vendor not supported)" (https://community.cisco.com/t5/switching/sfp-vendor-not-supported/td-p/2663718); no syslog mnemonic is invented.
+    - EOS: no documented syslog text was found (A109) — the previous XCVR-4-UNSUPPORTED line was invented and is removed; a plain status line names the errdisable cause. */
+export function unsupportedOpticLog(d:Device,cause:string,nm:string,pn:string):string{const m=String(d.modelKey??'').toLowerCase(),r=String((d as {reference?:unknown}).reference??'').toLowerCase();
+ if(cause==='gbic-invalid'){if(/^(n9k|nexus)/.test(m)||r.startsWith('nexus'))return `${nm} is down (SFP vendor not supported)`;
+  const ios15=/^(ws-)?c?(2960|3560|3750|3850)|^isr(19|29|39)|^c(19|29|39)\d\d/.test(m);
+  return `${ios15?`%PHY-4-UNSUPPORTED_TRANSCEIVER: Unsupported transceiver found in ${nm}`:`%PLATFORM_PM-6-MODULE_ERRDISABLE: The inserted SFP module with interface name ${nm} is not supported`}\n%PM-4-ERR_DISABLE: gbic-invalid error detected on ${nm}, putting ${nm} in err-disable state`;}
+ if(cause==='xcvr-unsupported')return `${nm} errdisabled: transceiver ${pn} is not supported on this switch (xcvr-unsupported)`;
+ return `Port ${nm} disabled: unsupported transceiver ${pn}`;}
+
 /** Vendor-coded optics (hardware catalogue: the module seated = Device.opticPn[slot], else the host's own coded part).
     Overrides: Cisco/Arista `service unsupported-transceiver` (net.serviceUnsupportedTransceiver; Cisco also honours
     `no errdisable detect cause gbic-invalid` = net.errdisableDetect.gbicInvalid false), Aruba CX `allow-unsupported-transceiver`
@@ -58,7 +73,7 @@ export function unsupportedOptic(d:Device,port:string):{policy:'err-disable'|'wa
  const over=!!n.serviceUnsupportedTransceiver||!!n.allowUnsupportedTransceiver||n.errdisableDetect?.gbicInvalid===false||n.errdisableDetect?.xcvrUnsupported===false;const v=vendorCheck(brand,mod,over);if(v.level==='ok')return;
  const nm2=portDisplayName(d,port,'cli');const b=brand.toLowerCase();const cause=/arista/.test(b)?'xcvr-unsupported':/aruba|hpe/.test(b)?'unsupported-transceiver':'gbic-invalid';
  return {policy:v.level==='errdisable'?'err-disable':'warn',cause,module:`${mod.brand} ${mod.pn}`,...(v.override?{override:v.override}:{}),
-  log:v.level==='errdisable'?(cause==='gbic-invalid'?`%PHY-4-UNSUPPORTED_TRANSCEIVER: Unsupported transceiver found in ${nm2}\n%PM-4-ERR_DISABLE: gbic-invalid error detected on ${nm2}, putting ${nm2} in err-disable state`:cause==='xcvr-unsupported'?`%XCVR-4-UNSUPPORTED: Interface ${nm2} transceiver ${mod.pn} is not supported; errdisabled (xcvr-unsupported)`:`Port ${nm2} disabled: unsupported transceiver ${mod.pn}`):`${nm2}: ${v.reason}`,
+  log:v.level==='errdisable'?unsupportedOpticLog(d,cause,nm2,mod.pn):`${nm2}: ${v.reason}`,
   fix:v.level==='errdisable'?`fit a ${brand.split(/\s/)[0]}-coded module, or ${v.override?.replace(/\n/g,' + ')??'the platform override'}`:'none needed (the link comes up; vendor support may be declined)'};}
 
 export function opticLinkIssues(b:Board,a:End,z:End,c:Cable,speedMbps:number,lengthM?:number):PhysIssue[]{const out:PhysIssue[]=[];
@@ -68,6 +83,13 @@ export function opticLinkIssues(b:Board,a:End,z:End,c:Cable,speedMbps:number,len
   out.push({kind:'optic',severity:u.policy==='err-disable'?'error':'warning',device:e.dev.id,port:e.port,peer:(e===a?z:a).dev.id,cable:c.id,...(u.policy==='err-disable'?{down:true,errDisabled:true}:{}),
    title:u.policy==='err-disable'?`Unsupported transceiver in ${nm(e)} (${u.cause})`:`Third-party optic warning on ${nm(e)}`,
    detail:`${e.dev.name} does not accept ${u.module}: ${u.policy==='err-disable'?'the port is err-disabled':'the link comes up, but the platform flags it'}. Fix: ${u.fix}.`,log:u.log});}
+ // ---- optic rate vs the link speed (AUDIT A372): an optic runs only at its own rates — a 25GBASE-SR module never links at 1 Gb/s,
+ //      so a far end that cannot reach a common rate leaves the link down instead of "a-1G"
+ for(const e of [a,z]){if(e.dev.kind==='patch'||/\/\d$/.test(e.port))continue;const o=String(portOptic(e.dev,e.port)??'');const r=opticRates(o,portMaxRate(e.dev,e.port),(e.dev as {opticPn?:Record<string,string>}).opticPn?.[e.port]);if(!r||r.includes(speedMbps))continue;
+  const g=(m:number)=>m>=1000?`${m/1000} Gb/s`:`${m} Mb/s`,std=((isSfpOptic(o)?SFP_OPTICS[o as keyof typeof SFP_OPTICS]:isQsfpOptic(o)?QSFP_OPTICS[o as keyof typeof QSFP_OPTICS]:undefined) as {standard?:string}|undefined)?.standard??o;
+  out.push({kind:'optic',severity:'error',device:e.dev.id,port:e.port,peer:(e===a?z:a).dev.id,cable:c.id,down:true,title:`${nm(e)}: the ${r.map(g).join(' / ')} optic cannot run at ${g(speedMbps)}`,
+   detail:`${e.dev.name} ${nm(e)} holds a ${std} module (runs at ${r.map(g).join(' or ')} only); the far end is limited to ${g(speedMbps)}, so there is no common rate and the link stays down. Fit optics of the same rate on both ends (or a port / optic that supports ${g(speedMbps)}).`,
+   log:`%LINK-3-UPDOWN: Interface ${e.port}, changed state to down`});}
  // ---- module power class vs cage
  for(const e of [a,z]){if(e.dev.kind==='patch')continue;const o=portOptic(e.dev,e.port);const w=o?opticPowerW(String(o)):undefined;const cls=cageClass(e.dev,e.port)??undefined;const cap=(e.dev as Device&{optics?:unknown}).modelKey?CAGE_W[String(cls)]:undefined;
   if(w&&cap&&w>cap)out.push({kind:'optic',severity:'error',device:e.dev.id,port:e.port,peer:(e===a?z:a).dev.id,cable:c.id,down:true,title:`${o} draws ${w} W, above the ${cap} W power class of ${nm(e)}`,detail:`The ${cls} cage on ${e.dev.name} supplies up to ${cap} W; the module stays in low-power mode and the laser never turns on. Use a high-power port or a lower-power module.`,log:`%PHY-3-TRANSCEIVER_POWER: ${e.port}: module power class exceeds port capability, held in low-power mode`});}
@@ -80,12 +102,31 @@ export function opticLinkIssues(b:Board,a:End,z:End,c:Cable,speedMbps:number,len
  if(speedMbps>=25000){const fa=fecEffective(a.dev,a.port,speedMbps,c,lengthM),fz=fecEffective(z.dev,z.port,speedMbps,c,lengthM);
   if(fa.mode!==fz.mode)out.push({kind:'fec',severity:'error',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,down:true,title:`FEC mismatch on ${nm(a)} ↔ ${nm(z)}`,detail:`${a.dev.name} runs ${FEC_LABEL[fa.mode]}${fa.configured==='auto'?' (auto)':''}, ${z.dev.name} runs ${FEC_LABEL[fz.mode]}${fz.configured==='auto'?' (auto)':''}: the receivers cannot find alignment markers, so the PCS never locks and the link stays down. ${fa.why}.`,log:`%ETHPORT-5-IF_DOWN_LINK_FAILURE: Interface ${a.port} is down (Link failure: FEC mismatch)`});
   else if(fa.required&&fa.mode==='none'){const pam4=fecDefault(portOptic(a.dev,a.port),speedMbps,c,lengthM).mode==='rs544';
-   out.push({kind:'fec',severity:'error',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,...(pam4?{down:true}:{eff:0.85,crcPerMin:3000}),title:`FEC turned off on a link that needs it (${nm(a)} ↔ ${nm(z)})`,detail:`${fa.why}. With FEC off on both ends ${pam4?'the PAM4 pre-FEC error rate makes the link unusable (down)':'the link comes up but uncorrected bit errors show as input CRC errors'}.`,log:pam4?`%ETHPORT-5-IF_DOWN_LINK_FAILURE: Interface ${a.port} is down (PAM4 requires RS-FEC)`:`%ETH_PORT-4-CRC: ${a.port}: input CRC errors rising (FEC disabled)`});}}
+   out.push({kind:'fec',severity:'error',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,...(pam4?{down:true}:{eff:0.85,crcPerMin:3000}),title:`FEC turned off on a link that needs it (${nm(a)} ↔ ${nm(z)})`,detail:`${fa.why}. With FEC off on both ends ${pam4?'the PAM4 pre-FEC error rate makes the link unusable (down)':'the link comes up but uncorrected bit errors show as input CRC errors'}.`,log:pam4?`%ETHPORT-5-IF_DOWN_LINK_FAILURE: Interface ${a.port} is down (PAM4 requires RS-FEC)`:`${a.port}: input CRC errors rising (FEC disabled) — see show interfaces counters errors` /* A107: CRC errors are interface counters, not a syslog mnemonic */});}}
  return out;}
 
+/** The line rates (Mb/s) an optic can run, from its kind and the cage it sits in (`cageMbps`); undefined = not an optic, or no rule.
+    Dual-standard SFP kinds take the cage's rate: a 25G cage runs 25GBASE-SR/LR (dual-rate 10G modules are common), a 10G cage
+    10GBASE-SR/LR, a 1G cage 1000BASE-SX/LX. Fixed-rate kinds run their own rate. */
+export function opticRates(o:string,cageMbps:number,pn?:string):number[]|undefined{if(!o||o==='empty'||o==='DAC'||/^T(1|10)G$/.test(o)||/AOC|DAC|AEC|BO$/i.test(o))return;void cageMbps;
+ /* a named module (part number fitted in the slot) runs its catalogue rate; a 25G SR/LR SFP28 is commonly dual-rate 10/25G */
+ const m=pn?moduleByPn(pn):undefined;const t=m?opticType(m.type):undefined;
+ if(t?.speedG&&!t.breakout){const r=t.speedG*1000;return r===25000&&(o==='SR'||o==='LR')?[25000,10000]:[r];}
+ /* the generic SR / LR kinds stand for whichever 1G / 10G / 25G module fits the far end (1000BASE-SX … 25GBASE-SR): no rule */
+ if(o==='SR'||o==='LR')return;
+ if(o==='LX'||o==='ZX')return [1000];if(o==='ER'||o==='ZR')return [10000];
+ const q=isQsfpOptic(o)?(QSFP_OPTICS[o as keyof typeof QSFP_OPTICS] as {rate?:number}|undefined)?.rate:undefined;return q?[q*1000]:undefined;}
+/** The line rate a direct link negotiates (the slower end's configured or maximum rate) and whether an end's optic cannot run it. */
+export function opticRateProblem(b:Board,c:Cable):string|undefined{if(!(c.media==='fiber'||/sfp|qsfp|osfp/i.test(String(c.type??''))))return;
+ const A=b.devices.find(d=>d.id===c.a.device),Z=b.devices.find(d=>d.id===c.b.device);if(!A||!Z||A.kind==='patch'||Z.kind==='patch')return;
+ const sp=(d:Device,p:string)=>{const s=d.net?.ifaces?.[p]?.speed;if(s&&s!=='auto')return Number(s);try{return portMaxRate(d,p)||1000;}catch{return 1000;}};
+ const speed=Math.min(sp(A,c.a.port),sp(Z,c.b.port));const g=(m:number)=>m>=1000?`${m/1000} Gb/s`:`${m} Mb/s`;
+ for(const [d,p] of [[A,c.a.port],[Z,c.b.port]] as const){if(/\/\d$/.test(p))continue;const r=opticRates(String(portOptic(d,p)??''),portMaxRate(d,p),(d as {opticPn?:Record<string,string>}).opticPn?.[p]);if(r&&!r.includes(speed))return `${d.name} ${portDisplayName(d,p)}: the ${r.map(g).join(' / ')} optic cannot run at ${g(speed)} — no common rate with the far end (link down).`;}
+ return;}
 /** The breakout a cable/optic needs on its head port (legs × leg rate), if any. */
 export function breakoutRequirement(b:Board,c:Cable,a?:End,z?:End):{e:End;legs:number;leg:number}|undefined{
  const A=a??{dev:b.devices.find(d=>d.id===c.a.device)!,port:c.a.port},Z=z??{dev:b.devices.find(d=>d.id===c.b.device)!,port:c.b.port};if(!A.dev||!Z.dev)return;
  const bo=c.type?BREAKOUT[c.type]:undefined;const head=bo?breakoutHead(b,c):undefined;
  const optBo=[A,Z].map(e=>({e,spec:BREAKOUT_OPTIC[String(portOptic(e.dev,e.port))]})).find(x=>x.spec);
  return bo&&head?{e:head.device===A.dev.id&&head.port===A.port?A:Z,legs:bo.legs,leg:bo.legRate}:optBo?{e:optBo.e,legs:optBo.spec.legs,leg:optBo.spec.legGbps}:undefined;}
+setOpticRateHook(opticRateProblem);

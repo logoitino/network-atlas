@@ -67,11 +67,12 @@ with sync_playwright() as p:
  # v48: device names after the hand-off: none on a site plate, across an outline border, or on another device
  page.wait_for_timeout(600)
  bad=page.evaluate("""()=>{const svg=document.querySelector('svg.builder-diagram'),R=s=>[...svg.querySelectorAll(s)].map(e=>e.getBoundingClientRect()).filter(q=>q.width>0);
-  const plates=R('.site-plate'),frames=R('[data-site-frame] > rect'),out=[];const ov=(a,b,m=1)=>a.left<b.right-m&&a.right>b.left+m&&a.top<b.bottom-m&&a.bottom>b.top+m;
+  const plates=R('.site-plate'),hulls=[...svg.querySelectorAll('[data-site-frame] > .site-hull')],out=[];
+  const straddles=b=>hulls.some(h=>{const m=h.getScreenCTM().inverse();const ins=[[b.left-2,b.top-2],[b.right+2,b.top-2],[b.right+2,b.bottom+2],[b.left-2,b.bottom+2]].map(([x,y])=>h.isPointInFill(new DOMPoint(x,y).matrixTransform(m)));return ins.some(Boolean)&&!ins.every(Boolean);});const ov=(a,b,m=1)=>a.left<b.right-m&&a.right>b.left+m&&a.top<b.bottom-m&&a.bottom>b.top+m;
   for(const t of svg.querySelectorAll('text.dev-name[data-dev]')){const b=t.getBoundingClientRect();if(!b.width||getComputedStyle(t).display==='none'||b.right<0||b.left>innerWidth||b.bottom<0||b.top>innerHeight)continue; /* what is on screen */const n=t.textContent.trim().slice(0,24);
    let g=t.parentElement;while(g&&g!==svg&&!g.querySelector('.faceplate,.far-face'))g=g.parentElement;const own=g&&g!==svg?g.querySelector('.faceplate,.far-face'):null;
    if(plates.some(p=>ov(b,p)))out.push([n,'plate']);
-   if(frames.some(f=>ov(b,f,-3)&&!(b.left>=f.left+3&&b.right<=f.right-3&&b.top>=f.top+3&&b.bottom<=f.bottom-3)))out.push([n,'outline border']);
+   if(straddles(b))out.push([n,'outline border']);
    for(const e of svg.querySelectorAll('.faceplate,.far-face,.role-badge')){if(g&&g!==svg&&g.contains(e)&&e.matches('.role-badge'))continue;const r=e.getBoundingClientRect();if(r.width&&ov(b,r))out.push([n,'device '+(e.closest('g[aria-label]')?.getAttribute('aria-label')||'')]);}}
   return out;}""")
  assert not bad,('device names after the hand-off',bad)

@@ -45,3 +45,29 @@ test('islands: a world whose sites meet only at the internet POP builds per isla
  buildCtx(b);const isl=view(buildCtx(ed));assert.equal(isl,one,'island build ≡ one-piece build');
  const c=buildCtx(ed);const vip=(id:string)=>(c.ifs.get(id)??[]).filter(i=>i.vip).map(i=>i.ip).sort();
  const cores=b.devices.filter(d=>/^bldg-\d+-core-1$/.test(d.id)).map(d=>d.id);assert.equal(cores.length,2);assert.deepEqual(vip(cores[0]),vip(cores[1]));assert.ok(vip(cores[1]).length>0,'the second site has its own active HSRP gateway');});
+
+test('v48 QA: show standby brief elects per site (every site has an Active core) and console shows on a big world stay fast',async()=>{
+ const {hsrpState}=await import('../src/cli/ios.ts');const {createNetRuntime}=await import('../src/net/engine.ts');const {runLiveCli,consoleStartCli}=await import('../src/manage.ts');
+ let b=blank();for(let i=0;i<10;i++){const t=TIERS[i%5];b=importAsSiteDetailed(b,planNetwork(defaultRequest(t)).board,t==='data-center'?'datacenter':t,{name:`${t}-${i}`}).board;}
+ const rt=createNetRuntime();const dev=(id:string)=>b.devices.find(d=>d.id===id)!;
+ for(const k of [1,2]){const st=['core-1','core-2'].map(c=>hsrpState(b,dev(`bldg-${k}-${c}`),rt));assert.ok(st[0].length>0);
+  for(let g=0;g<st[0].length;g++)assert.deepEqual([st[0][g].state,st[1][g].state].sort(),['Active','Standby'],`bldg-${k} group ${st[0][g].group}`);}
+ const sp=b.devices.find(d=>/^dc-\d+-spine-1$/.test(d.id))!;let s=consoleStartCli(sp);s=runLiveCli(b,sp.id,s,'enable',rt).session;
+ const t0=performance.now();runLiveCli(b,sp.id,s,'show ip interface brief',rt);const ms=performance.now()-t0;assert.ok(ms<3000,`show ip interface brief ${ms.toFixed(0)} ms`);});
+
+test('v48 re-check: on a 10-site world a host ping, a core switch shutdown / no shutdown (CLI + events + live guide) and an unscoped faceplate read stay interactive',async()=>{
+ const {createNetRuntime}=await import('../src/net/engine.ts');const {runLiveCli,consoleStartCli}=await import('../src/manage.ts');const {syncPowerFeeds}=await import('../src/service.ts');
+ const {liveSuggestion}=await import('../src/liveGuide.ts');const {portStat}=await import('../src/portTelemetry.ts');const {ports}=await import('../src/board.ts');
+ let b=blank();for(let i=0;i<10;i++){const t=TIERS[i%5];b=importAsSiteDetailed(b,planNetwork(defaultRequest(t)).board,t==='data-center'?'datacenter':t,{name:`${t}-${i}`}).board;}
+ b=syncPowerFeeds(b);const rt=createNetRuntime() as ReturnType<typeof createNetRuntime>&{events:(b:Board)=>unknown[]};rt.events(b);liveSuggestion(b,{});
+ const time=(f:()=>void)=>{const t0=performance.now();f();return performance.now()-t0;};const med=(xs:number[])=>[...xs].sort((x,y)=>x-y)[Math.floor(xs.length/2)];
+ // host ping (PC → its gateway and the internet): the result is right and the call is quick
+ const pc=b.devices.find(d=>d.id==='bldg-2-pc-1')!;let s=consoleStartCli(pc);const gw=pc.net?.host?.gateway??pc.net?.lease?.gateway??'10.20.10.1';
+ const pings:number[]=[];for(const t of [gw,'8.8.8.8',gw]){let out='';pings.push(time(()=>{const r=runLiveCli(b,pc.id,s,`ping ${t}`,rt);s=r.session;out=r.output;}));assert.match(out,/!!!|Reply from|bytes from|100 percent|0% packet loss|Received = [1-9]/,`ping ${t}: ${out.slice(-160)}`);}
+ assert.ok(med(pings)<600,`host ping median ${med(pings).toFixed(0)} ms (${pings.map(x=>x.toFixed(0)).join('/')})`);
+ // a core switch: every port read outside any cache scope (a faceplate render) stays well under a second
+ const core=b.devices.find(d=>d.id==='bldg-2-core-1')!;const fp=time(()=>{for(const p of ports(core))portStat(b,core,p);});assert.ok(fp<2000,`unscoped faceplate of ${ports(core).length} ports: ${fp.toFixed(0)} ms`);
+ // shutdown / no shutdown on that core: the command plus the events refresh plus the live guide
+ let cs=consoleStartCli(core);for(const c of ['enable','configure terminal',`interface ${Object.keys(core.net!.ifaces!)[0]}`])cs=runLiveCli(b,core.id,cs,c,rt).session;
+ const edits:number[]=[];for(const c of ['shutdown','no shutdown','shutdown','no shutdown']){edits.push(time(()=>{const r=runLiveCli(b,core.id,cs,c,rt);cs=r.session;b=r.board;rt.events(b);liveSuggestion(b,{});}));}
+ assert.ok(med(edits)<1000,`core edit median ${med(edits).toFixed(0)} ms (${edits.map(x=>x.toFixed(0)).join('/')})`);});

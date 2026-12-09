@@ -227,7 +227,7 @@ const gateway:LabScenario={id:'gateway',title:'Keep the gateway when a router di
   expert:'Tune hello/hold (1/3 s) or use BFD; track uplinks; align the HSRP active router with the STP root; VRRP is the open-standard equivalent.'},
  whenOthers:{none:'Only where an outage until repair is acceptable (a lab, a single-router branch).'},
  quiz:[{q:'Why doesn\'t PC1 just switch to R2 by itself without HSRP?',choices:['PCs only know one gateway address and cache its MAC','R2 is slower','R2 blocks PCs'],answer:0,explain:'Hosts have one default gateway; HSRP moves that address between routers.'},
-  {q:'What decides which HSRP router is active?',choices:['The lowest IP','Priority, then the highest IP; preempt lets the higher priority take it back','Whichever booted first, always'],answer:1,explain:'Priority + preempt make the choice deterministic.'}]};
+  {q:'What decides which HSRP router is active?',choices:['The lowest IP','Priority, then the highest IP at election time; preempt (off by default) lets a higher priority take it back later','Whichever booted first, always'],answer:1,explain:'Priority and IP decide the first election; without preempt the incumbent keeps the role, so configure preempt on the intended primary.'}]};
 
 // 7 ── two switches, two links: STP vs LACP
 const twoLinks=()=>board([dev('sw1','switch','SW1',350,260),dev('sw2','switch','SW2',850,260),host('pc1','PC1',250,460,'10.0.0.11',M24),host('pc2','PC2',950,460,'10.0.0.12',M24)],

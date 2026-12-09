@@ -34,3 +34,4 @@
 .hb-body h4{margin:8px 0 2px;font-size:var(--fs-sm,12px)}.hb-rules,.hb-pitfalls{margin:0;padding-left:1.2em}.hb-pitfalls li::marker{content:"⚠ "}
 .hb-why{color:#33454d}.hb-vendor summary{cursor:pointer;color:#5b6b73}.hb-vendor dl{margin:4px 0}.hb-vendor dt{font-weight:650;text-transform:capitalize}.hb-vendor dd{margin:0 0 4px}
 .hb-links{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.hb-links button{min-height:var(--atlas-btn-xs,24px);padding:0 9px;border-radius:7px;border:1px solid #9fd7c3;background:#e9f6f1;color:#0b6b4f;font-size:var(--fs-xs,11px);cursor:pointer}
+.hb-fid{display:block;padding:0 var(--sp-3,12px) var(--sp-1,4px)}.pro-tip-pop .fid{margin:2px 0}

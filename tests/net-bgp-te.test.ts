@@ -17,7 +17,7 @@ test('next-hop-self: the eBGP next hop is carried unchanged into iBGP — unreac
  for(const x of p){assert.equal(x.valid,false);assert.match(x.reason,/next hop (192\.0\.2\.1|198\.51\.100\.1) is not reachable.*next-hop-self/);}
  assert.equal(L.rt.routes(L.b,'r1').some(r=>r.prefix===T),false,'no BGP route installed on R1');
  const M=lab({nhs:true});const q=paths(M,'r1');assert.ok(q.every(x=>x.valid),'valid with next-hop-self');assert.deepEqual(q.map(x=>x.nextHop).sort(),['1.1.1.2','1.1.1.3']);
- const b=bestOf(M,'r1')!;assert.equal(b.nextHop,'1.1.1.2');assert.match(b.reason,/router-id 1\.1\.1\.2 \(step 10\)/);
+ const b=bestOf(M,'r1')!;assert.equal(b.nextHop,'1.1.1.2');assert.match(b.reason,/router-id 1\.1\.1\.2 \(step 11\)/); /* Cisco numbering: 10 = oldest eBGP path, 11 = router-id (AUDIT A014) */
  assert.ok(M.rt.routes(M.b,'r1').some(r=>r.prefix===T&&r.code==='B'&&r.ad===200));assert.equal(exitOf(M,'r1').isp,'isp-a');});
 
 test('route reflection: without route-reflector-client R3 never learns R2\'s path (iBGP split horizon); with it the reflected path carries ORIGINATOR_ID and CLUSTER_LIST',()=>{

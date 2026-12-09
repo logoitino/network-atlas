@@ -1,5 +1,6 @@
 /* v46 Field Handbook panel (Learn ▸ Field Handbook): tips and tricks for network engineering from a home to a data center,
    searchable and filtered by phase, scale and level. Docked on the right like the guide / Academy panels. */
+import {FidelityBadge} from '../FidelityBadge';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {PHASES,searchCards,handbook,type Phase,type Scale,type HandbookCard,type HandbookLink} from './studioData';
 import './handbook.css';
@@ -23,7 +24,7 @@ export function HandbookPanel({onClose,initial,level,onLink}:{onClose:()=>void;i
     <label><span>Level</span><select aria-label="Level" value={lv} onChange={e=>setLv(e.target.value as HandbookCard['level']|'')}><option value="">Any{level?` (you: ${level})`:''}</option><option value="beginner">Beginner</option><option value="intermediate">Intermediate</option><option value="expert">Expert</option></select></label></div>
   </div>
   <ol className="hb-list" aria-label="Cards" ref={listRef} style={{position:'relative'}}>{list.length?list.map(c=><li key={c.id} ref={el=>{if(c.id===openId)openRef.current=el;}} className={c.id===openId?'open':''}>
-   <button type="button" className="hb-title" aria-expanded={c.id===openId} onClick={()=>setOpenId(v=>v===c.id?undefined:c.id)}><b>{c.title}</b><span className="hb-meta">{PHASES.find(p=>p.id===c.phase)?.label} · {c.level}</span></button>
+   <button type="button" className="hb-title" aria-expanded={c.id===openId} onClick={()=>setOpenId(v=>v===c.id?undefined:c.id)}><b>{c.title}</b><span className="hb-meta">{PHASES.find(p=>p.id===c.phase)?.label} · {c.level}</span></button>{c.cite?.length?<span className="hb-fid"><FidelityBadge cites={c.cite} compact={c.id!==openId}/></span>:null}
    {c.id===openId&&(()=>{const a=handbook.at(c,level??'beginner');return <div className="hb-body"><p>{a.body}</p>
     {a.why&&<p className="hb-why"><b>Why:</b> {a.why}</p>}
     {a.tips.length>0&&<ul className="hb-tips">{a.tips.map((t,i)=><li key={i}>💡 {t}</li>)}</ul>}

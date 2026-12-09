@@ -71,10 +71,25 @@ export function attachUnifi(b:Board,req:PlanRequest,vlans:Parameters<typeof unif
 export {len as _len};
 
 /** How many access points a site needs — the one rule the planner, the advisor and Project Studio share.
-    Clients ≈ 1.5 per user (a laptop and a phone each); an AP carries ~30 / 25 / 15 clients at low / normal / high
-    density, and covers ~250 / 150 / 100 m² of open office. The larger of the two answers wins. */
+
+    These are RULES OF THUMB for a first bill of materials, not a standard and not a survey (audit A300). No vendor
+    publishes this exact table; they are the middle of the ranges vendor planning tools use, deliberately conservative
+    for an office:
+
+      • 1.5 client devices per person (a laptop and a phone). Vendor capacity planners ask for the device count, not
+        the head count, and 1.5–3 is the usual office assumption.
+      • 30 / 25 / 15 clients per AP at low / normal / high density. Aruba's own rough-order-of-magnitude calculator
+        defaults to 60 clients per radio for venues; an office AP with two radios at 25 clients each is well inside
+        that, which is what you want when the figure has to hold without a survey.
+      • 250 / 150 / 100 m² per AP for coverage in open office space. Dense construction, high ceilings or anything
+        needing voice-grade coverage (−67 dBm at the cell edge) needs more APs than this.
+
+    Anything that matters — a warehouse, a lecture hall, voice or location services — needs a predictive survey and
+    then a validation survey; the planner says so wherever it prints an AP count. */
 export type WifiDensity='low'|'normal'|'high';
 export const AP_RULE={clientsPerUser:1.5,perAp:{low:30,normal:25,high:15},m2PerAp:{low:250,normal:150,high:100}} as const;
+/** One sentence a plan can print beside an AP count, so the number is never read as a survey result. */
+export const AP_RULE_WHY='a planning rule of thumb (about 1.5 devices per person, 25 clients or 150 m² per AP at normal density), not a survey: confirm the count and the placement with a predictive survey before ordering';
 export function apCountFor(users:number,o:{density?:WifiDensity;floorAreaM2?:number}={}):{aps:number;clients:number;byClients:number;byArea:number;perAp:number;m2PerAp:number}{
  const d=o.density??'normal',perAp=AP_RULE.perAp[d],m2PerAp=AP_RULE.m2PerAp[d];
  const clients=Math.ceil(Math.max(0,users)*AP_RULE.clientsPerUser),byClients=Math.ceil(clients/perAp),byArea=o.floorAreaM2?Math.ceil(o.floorAreaM2/m2PerAp):0;

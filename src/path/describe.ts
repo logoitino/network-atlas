@@ -5,7 +5,7 @@ import {CABLE_TYPES,portOptic} from '../cabling.ts';
 import {isWanNode,type CableLength} from './lengths.ts';
 
 const FIBRE:Record<string,string>={'om3-lc-lc':'OM3 multimode','om4-lc-lc':'OM4 multimode','om5-lc-lc':'OM5 wideband multimode','os2-lc-lc':'OS2 single-mode'};
-const PARALLEL8=new Set(['SR4','PSM4','DR4-400','2xSR4-800','2xDR4-800','BIDI40']);
+const PARALLEL8=new Set(['SR4','PSM4','DR4-400','2xSR4-800','2xVR4-800','2xDR4-800','BIDI40']);
 
 export function cableDescription(b:Board,c:Cable,len?:CableLength):string{
  const t=c.type,m=len?.premisesM;

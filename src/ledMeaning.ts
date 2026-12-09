@@ -8,7 +8,7 @@ import type {Board,Device} from './board.ts';
 import {at,ports} from './board.ts';
 import {panelSpec} from './panels.ts';
 import {ledState} from './anatomy.ts';
-import {familyOfBrand,portLinkLed,type LedFamily,type LedPattern} from './ledBehavior.ts';
+import {familyOfBrand,portLinkLed,isNexusModel,type LedFamily,type LedPattern} from './ledBehavior.ts';
 import {portStat} from './portTelemetry.ts';
 import {portDisplayName} from './portNames.ts';
 /* v43: no static import of the engine (src/net/portDetail → CLI registry) — that made a module-order cycle that crashed startup
@@ -65,11 +65,46 @@ const TABLE:Record<Role,LedRow[]>={
 };
 /* vendor-specific overrides (system LED looks that mean something different on that family) */
 const VENDOR:Partial<Record<LedFamily,Partial<Record<Role,LedRow[]>>>>={
- arista:{SYS:[...SYS_COMMON.filter(r=>r.look!=='solid amber'),R('solid amber','amber',0,'The switch runs, but something needs attention.','Arista STATUS amber: a component failed or is missing (PSU, fan) or a temperature alarm.',['PSU or fan failed/missing','Temperature alarm'],['show environment all','show system environment cooling'])]},
+ /* v49 A143/A144 — Arista 7100-series 1RU gen3 QSG, App. A: blinking green = powering up; green = normal (stays green with ONE failed
+    PSU or fan: redundancy); blue = locator; amber = two or more fans down → graceful shutdown shortly. */
+ arista:{SYS:[R('off','off',0,'The switch has no power.','No input power on either PSU.',['Both cords unplugged / PDU off'],['Check the power cords']),
+  R('blinking green','green',1,'The switch is powering up.','STATUS blinking green: system powering up (Aboot, then EOS).',['Normal boot'],['Wait for boot to finish']),
+  R('solid green','green',0,'The switch is working normally.','STATUS green: normal operations — it stays green if a single PSU or fan is missing or failed (redundancy), so check PSU/FAN LEDs too.',['Normal operation','One PSU or fan down (redundant — STATUS stays green)'],['show environment all if a PSU/FAN LED is not green']),
+  R('solid blue','blue',0,'Someone turned on the locator.','STATUS blue: the locator function is active.',['locator-led / beacon on'],['Turn the locator off after the work']),
+  R('solid amber','amber',0,'Two or more fans have failed — the switch will shut down.','STATUS amber: two or more fans disconnected or malfunctioning; the switch executes a graceful shutdown shortly.',['Two or more fan modules failed or removed'],['Reseat / replace fans immediately','show system environment cooling'])]},
  juniper:{SYS:[...SYS_COMMON,R('solid red','red',0,'A major alarm is active.','Junos SYS/ALM red: major alarm (e.g. a FRU failure or over-temperature).',['Fan/PSU failure','Over-temperature'],['show chassis alarms','show chassis environment'])]},
  unifi:{SYS:[R('solid white','white',0,'The device is waiting to be adopted.','Factory default: not adopted by a UniFi Network application.',['New device / reset'],['Adopt it in UniFi Network']),R('blinking white','white',2,'The device is starting up or updating.','Initialising or firmware upgrade in progress.',['Boot / upgrade'],['Wait; do not unplug during an upgrade']),R('solid blue','blue',0,'The device is adopted and working.','Adopted, connected to the controller.',['Normal'],['Nothing to do']),R('blinking blue','blue',2,'Locate is on (or the device lost its controller).','Locating via the app, or isolated from the controller.',['Locate pressed','Uplink lost'],['Check the uplink and the controller'])]},
 };
 
+/* v49 A141 — Cisco Nexus 93180YC-FX3 HIG: STS flashing amber = booting (normal); green = operational; amber = temperature above
+   the minor alarm threshold; red = temperature above the major alarm threshold. PSU / fan faults show on ENV, not STS. */
+const NEXUS_SYS:LedRow[]=[
+ R('off','off',0,'The switch has no power.','No input power.',['Cords unplugged / PDU off'],['Check the power cords']),
+ R('blinking amber','amber',1,'The switch is starting up (normal).','STS flashing amber: the switch is booting up.',['Normal boot'],['Wait for NX-OS to finish booting']),
+ R('solid green','green',0,'The switch is operational.','STS green: the switch is operational.',['Normal operation'],['Nothing to do']),
+ R('solid amber','amber',0,'The switch is running warm (minor temperature alarm).','STS amber: temperature exceeds the minor alarm threshold.',['Blocked or reversed airflow','Fan module problem','Hot inlet air'],['show environment temperature','Check airflow direction and fans']),
+ R('solid red','red',0,'The switch is overheating (major temperature alarm).','STS red: temperature exceeds the major alarm threshold.',['Fans failed','Airflow blocked','Inlet far too hot'],['Act now: show environment temperature','Restore cooling or power the switch down'])];
+const NEXUS_PORT:LedRow[]=[
+ R('off','off',0,'No link on this port.','Port enabled with a transceiver, but no link.',['Far end off / shut','Cable or optic fault'],['show interface … transceiver details']),
+ R('solid green','green',0,'Link is up.','Green: admin state enabled, SFP present, interface connected.',['Normal'],['Nothing to do']),
+ R('blinking green','green',4,'Link is up and traffic is flowing.','Activity.',['Normal'],['Nothing to do']),
+ R('solid amber','amber',0,'The port is disabled or has no transceiver.','Amber: admin state disabled, or the SFP is absent, or both (Nexus 93180YC-FX3 HIG).',['shutdown on the interface','Empty cage'],['no shutdown','Seat a transceiver']),
+ R('blinking blue','blue',2,'Locate: someone is marking this port.','Port beacon on.',['A technician is finding this port'],['Turn the port beacon off after the work'])];
+/* v49 A165 — Arista 7368X4 QSG, supervisor LEDs: System green = all linecards OK, red = a linecard failed; Fan amber = a fan missing
+   or failed, red = more functional fans needed; Power Supply / Switch Card green / red. No blue or blinking-green states. */
+const ARISTA_7368:Record<string,LedRow[]>={
+ SYS:[R('solid green','green',0,'All linecards are working.','System green: all linecards are operating normally.',['Normal'],['Nothing to do']),R('solid red','red',0,'A linecard has failed.','System red: at least one linecard has failed.',['Linecard fault or unseated linecard'],['show module','Reseat or replace the linecard']),R('off','off',0,'The switch has no power.','No input power.',['Cords unplugged'],['Check the power cords'])],
+ FAN:[R('solid green','green',0,'Fans are working.','Fan green: all modules operating normally.',['Normal'],['Nothing to do']),R('solid amber','amber',0,'A fan is missing or has failed.','Fan amber: at least one fan is missing or has failed.',['Fan module failed or removed'],['Replace the fan module']),R('solid red','red',0,'Not enough fans to cool the switch.','Fan red: additional functional fans need to be installed.',['Several fans missing or failed'],['Install / replace fans now'])],
+ PSU:[R('solid green','green',0,'This power supply is working.','Power Supply green: operating normally.',['Normal'],['Nothing to do']),R('solid red','red',0,'This power supply has failed.','Power Supply red: failed or no input.',['No input / PSU fault'],['Check the cord, replace the PSU'])],
+};
+/* v49 A166 — Arista 710P QSG (fanless): STATUS off = no power / power cycle, blinking green = powering up, green = normal, blue = locator,
+   amber = malfunction: overheating / temperature past the critical threshold → graceful shutdown shortly (nothing about fans). */
+const ARISTA_710P_SYS:LedRow[]=[
+ R('off','off',0,'The switch has no power (or is power-cycling).','STATUS off: no power or in the midst of a power cycle.',['No power','Power cycle in progress'],['Check the power / PoE input']),
+ R('blinking green','green',1,'The switch is powering up.','STATUS blinking green: the system is powering up.',['Normal boot'],['Wait for boot to finish']),
+ R('solid green','green',0,'The switch is working normally.','STATUS green: normal operations.',['Normal'],['Nothing to do']),
+ R('solid blue','blue',0,'Someone turned on the locator.','STATUS blue: the locator function is active.',['locator-led on'],['Turn the locator off after the work']),
+ R('solid amber','amber',0,'The switch is overheating and will shut down.','STATUS amber: the system is malfunctioning — overheating, or temperature sensors passed the critical threshold; a graceful shutdown follows shortly (fanless switch).',['Blocked vents / no airflow around the fanless chassis','Ambient temperature too high'],['show system environment temperature','Improve ventilation before it shuts down'])];
 /* ───────────── device-specific LEDs by name (v43 phase 2) ───────────── */
 const PA:Record<string,LedRow[]>={/* Palo Alto PA-3200 Series Hardware Reference: front-panel LEDs */
  PWR:[R('solid green','green',0,'The firewall has power.','PWR: green = powered on.',['Normal'],['Nothing to do']),R('off','off',0,'The firewall has no power.','PWR off: no input on either supply.',['Both cords unplugged / PDU off'],['Check both power cords'])],
@@ -122,7 +157,9 @@ const NIC:LedRow[]=[/* Dell PowerEdge / Broadcom / Intel NIC port LEDs */
  R('blinking green','green',4,'The server port is linked and passing traffic.','Activity blinking: frames sent / received.',['Normal'],['Nothing to do']),
  R('solid amber','amber',0,'The server port is linked at a lower speed.','Link amber: link below maximum speed (e.g. 10 G on a 25 G NIC).',['Switch port configured lower','Cable / optic limits speed'],['Check both ends\' speed settings'])];
 function deviceRows(d:Device,name:string):LedRow[]|undefined{
- const br=panelSpec(d).brand;
+ const br=panelSpec(d).brand,mk=d.modelKey??d.reference??'';
+ if(/arista-7368/.test(mk)){const r=ledRole(name);return r==='SYS'?ARISTA_7368.SYS:r==='FAN'?ARISTA_7368.FAN:r==='PSU'?ARISTA_7368.PSU:undefined;}
+ if(/arista-710p/.test(mk)&&ledRole(name)==='SYS')return ARISTA_710P_SYS;
  if(/palo alto/i.test(br))return PA[name];if(/fortinet/i.test(br))return FORTI[name];
  if(d.kind==='ap'&&/^STATUS$/.test(name))return AP[/ubiquiti|unifi/i.test(br)?'unifi':/aruba|hpe/i.test(br)?'aruba':'cisco'];
  if(/^LINE\d+$/.test(name))return PHONE;
@@ -131,21 +168,34 @@ function deviceRows(d:Device,name:string):LedRow[]|undefined{
 export const DEVICE_LED_TABLES={PA,FORTI,AP,PHONE,PDU,NIC};
 
 /* ───────────── port LEDs ───────────── */
-export const PORT_ROWS:Record<LedFamily,LedRow[]>=Object.fromEntries((['cisco','arista','juniper','aruba','unifi','nvidia','meta','generic'] as LedFamily[]).map(f=>[f,[
- R('off','off',0,'No link on this port.','No carrier: nothing plugged in, the far end is off or shut, a bad cable / optic, or a speed/FEC mismatch.',['Nothing connected','Far end off or shut down','Cable or optic fault','Speed / FEC / media mismatch'],['Check the cable and the far end','show interfaces status / transceiver detail']),
- R('solid green','green',0,'Link is up.','Physical link established; no traffic right now.',['Normal'],['Nothing to do']),
- R('blinking green','green',4,'Link is up and traffic is flowing.','Activity: the blink rate follows the traffic.',['Normal'],['Nothing to do']),
- R('solid amber','amber',0,f==='cisco'?'The port is up but blocked by spanning tree (or still starting).':'The port has a fault or is disabled.',f==='cisco'?'STP blocking / listening-learning (amber for ~30 s after link-up is normal).':f==='arista'?'Arista: port admin-disabled (yellow).':'Port fault / disabled.',['Spanning tree blocking (loop prevention)','Port administratively down (vendor-dependent)'],['show spanning-tree interface …','Wait 30 s after link-up']),
- R('blinking amber','amber',2,'The port was shut down by the switch because of a problem.','Err-disabled: BPDU guard, port security, link flap, UDLD, or a PoE fault.',['BPDU guard tripped (a switch was plugged into an edge port)','Port-security violation','Link flapping','Unsupported transceiver'],['show interfaces status err-disabled','Fix the cause, then shut / no shut (or wait for errdisable recovery)']),
- R('blinking blue','blue',2,'Locate: someone is marking this port.','Port locator on: both port LEDs blink blue at 2 Hz (port card Locate / locator-led interface …).',['A technician is finding this port'],['Turn the port beacon off after the work']),
-]])) as Record<LedFamily,LedRow[]>;
+const P_OFF=R('off','off',0,'No link on this port.','No carrier: nothing plugged in, the far end is off or shut, a bad cable / optic, or a speed/FEC mismatch.',['Nothing connected','Far end off or shut down','Cable or optic fault','Speed / FEC / media mismatch'],['Check the cable and the far end','show interfaces status / transceiver detail']);
+const P_UP=R('solid green','green',0,'Link is up.','Physical link established; no traffic right now.',['Normal'],['Nothing to do']);
+const P_ACT=R('blinking green','green',4,'Link is up and traffic is flowing.','Activity: the blink rate follows the traffic.',['Normal'],['Nothing to do']);
+const P_LOC=R('blinking blue','blue',2,'Locate: someone is marking this port.','Port locator on: both port LEDs blink blue at 2 Hz (port card Locate / locator-led interface …).',['A technician is finding this port'],['Turn the port beacon off after the work']);
+/** v49 A136/A142/A147: port LED rows per family. Catalyst (C9300 HIG, STAT mode) and Arista (QSG App. A) are confirmed; the other
+    families keep the generic table, marked as typical until each model's HIG is checked. */
+export const PORT_ROWS:Record<LedFamily,LedRow[]>={
+ cisco:[P_OFF,P_UP,P_ACT,
+  R('alternating green/amber','amber',1,'The link has errors.','Alternating green-amber: link fault — error frames can affect connectivity (excessive collisions, CRC, alignment or jabber errors).',['Bad cable or connector','Duplex mismatch','Failing optic / NIC'],['show interfaces … counters errors','Replace the cable, check duplex on both ends']),
+  R('solid amber','amber',0,'Spanning tree is blocking this port (not forwarding).','Amber: port blocked by STP and not forwarding data (C9300 HIG). An administratively shut port is OFF, not amber. The lab also shows err-disabled ports amber — that mapping is not in the C9300 HIG (older Catalyst guides list it).',['STP blocking (redundant path)','err-disabled (lab convention, not in the C9300 HIG)'],['show spanning-tree interface …','show interfaces status (err-disabled?)']),
+  R('blinking amber','amber',1,'Spanning tree is blocking this port.','Blinking amber: port blocked by STP and only receiving control frames (BPDUs).',['Redundant path — STP prevents a loop (normal)','Wrong root bridge'],['show spanning-tree interface …','Check the root bridge placement']),
+  P_LOC],
+ arista:[P_OFF,P_UP,P_ACT,
+  R('solid amber','amber',0,'The port is disabled in software.','Yellow: port software disabled (shutdown / errdisabled).',['shutdown','errdisable'],['show interfaces status errdisabled','no shutdown once fixed']),
+  R('blinking amber','amber',1,'The port failed its diagnostics.','Flashing yellow: port failed diagnostics.',['Port / PHY hardware fault'],['Move the link to another port','Open a support case']),
+  P_LOC],
+ ...Object.fromEntries((['juniper','aruba','unifi','nvidia','meta','generic'] as LedFamily[]).map(f=>[f,[P_OFF,P_UP,P_ACT,
+  R('solid amber','amber',0,'The port has a fault or is disabled.','Port fault / disabled (typical; not yet confirmed against this model\'s HIG).',['Port administratively down','Port fault'],['show interfaces status']),
+  R('blinking amber','amber',2,'The port was shut down by the switch because of a problem.','Err-disabled: BPDU guard, port security, link flap, UDLD, or a PoE fault (typical; check this model\'s HIG).',['BPDU guard tripped (a switch was plugged into an edge port)','Port-security violation','Link flapping','Unsupported transceiver'],['show interfaces status err-disabled','Fix the cause, then shut / no shut (or wait for errdisable recovery)']),
+  P_LOC]])),
+} as Record<LedFamily,LedRow[]>;
 
-const lookOf=(p:LedPattern)=>p.colour==='off'?'off':`${p.hz?'blinking':'solid'} ${p.colour}`;
+const lookOf=(p:LedPattern)=>p.colour==='off'?'off':p.alt?`alternating ${p.alt}/${p.colour}`:`${p.hz?'blinking':'solid'} ${p.colour}`;
 const pick=(rows:LedRow[],look:string)=>rows.find(r=>r.look===look)??rows.find(r=>look.endsWith(r.colour)&&r.colour!=='off')??rows.find(r=>r.look.split(' ').pop()===look.split(' ').pop());
 const say=(r:LedRow,level:Level)=>level==='beginner'?r.beginner:level==='intermediate'?`${r.beginner} ${r.expert}`:r.expert;
 
 /** Catalyst MODE button cycle: what the port LEDs show in each mode (Cisco C9200/C9300 HIG). */
-export const CATALYST_MODES=[{mode:'STAT',meaning:'link / activity (default)'},{mode:'SPEED',meaning:'off 10 Mb/s · green blink 100 Mb/s · green 1 Gb/s · green fast-blink 2.5/5/10 Gb/s'},{mode:'DUPLX',meaning:'green full duplex · off half'},{mode:'STACK',meaning:'stack member number (1–8) on the first ports'},{mode:'PoE',meaning:'green power on · amber denied/fault · alternating amber/green error'}] as const;
+export const CATALYST_MODES=[{mode:'STAT',meaning:'link / activity (default)'},{mode:'SPEED',meaning:'off 10 Mb/s · green 100 Mb/s · single green flash (100 ms on / 1900 ms off) 1 Gb/s · blinking twice 2.5/5/10 Gb/s'},{mode:'DUPLX',meaning:'green full duplex · off half'},{mode:'STACK',meaning:'stack member number (1–8) on the first ports'},{mode:'PoE',meaning:'green power on · amber denied/fault · alternating amber/green error'}] as const;
 
 /** What one LED means right now: `ledId` is 'led:SYST' (system) or 'port:<slot>' (port LED), on device `devId`. */
 export function ledMeaning(b:Board,devId:string,ledId:string,level:Level='beginner',lookHint?:string,rt?:unknown):LedMeaning|undefined{
@@ -156,7 +206,7 @@ export function ledMeaning(b:Board,devId:string,ledId:string,level:Level='beginn
  const fam=familyOfBrand(panelSpec(d).brand),model=panelSpec(d).model;
  if(ledId.startsWith('port:')){
   const p=ledId.slice(5);if(!ports(d).includes(p))return;const st=portStat(b,d,p),pl=portLinkLed(fam,model,(st.state??'notconnect') as never,{speed:st.speed,util:st.counters?.util,reason:st.reason});
-  const look=lookHint??lookOf(pl),row=pick(d.kind==='server'?NIC:PORT_ROWS[fam],look);if(!row)return;
+  const look=lookHint??lookOf(pl),row=pick(d.kind==='server'?NIC:isNexusModel(model)?NEXUS_PORT:PORT_ROWS[fam],look);if(!row)return;
   const name=portDisplayName(d,p);let live:string|undefined;
   let ed:{cause?:string;since?:string}|undefined;try{ed=(detailFn?.(b,rt,d.id,p)??(rt as {portDetail?:(dev:string,port:string)=>{status?:{errDisabled?:ErrDis}}|undefined}|undefined)?.portDetail?.(d.id,p))?.status?.errDisabled;}catch{ed=undefined;}
   const CAUSE:Record<string,string>={'bpduguard':'BPDU guard','psecure-violation':'port security','link-flap':'link flap','udld':'UDLD','gbic-invalid':'an unsupported transceiver','loopback':'loopback detection','storm-control':'storm control','inline-power':'a PoE fault','arp-inspection':'dynamic ARP inspection','dhcp-rate-limit':'DHCP snooping rate limit'};
@@ -167,7 +217,7 @@ export function ledMeaning(b:Board,devId:string,ledId:string,level:Level='beginn
   return {id:ledId,device:d.id,title:`${name} port LED`,look,rowLook:row.look,colour:row.colour,hz:pl.hz,meaning:say(row,level),causes:row.causes,check:row.check,...(live?{live}:{}),related:{kind:'port',ref:p}};
  }
  const role=ledRole(ledId);let ls;try{ls=ledState(b,d,ledId.startsWith('led:')?ledId:`led:${ledId}`);}catch{ls=undefined;}
- const look=(lookHint??ls?.look??'off').replace(/^solid off$/,'off'),bare=ledId.replace(/^led:/,'').replace(/#\d+$/,'');const rows=deviceRows(d,bare)??VENDOR[fam]?.[role]??TABLE[role];const row=pick(rows,look)??pick(TABLE.SYS,look);if(!row)return;
+ const look=(lookHint??ls?.look??'off').replace(/^solid off$/,'off'),bare=ledId.replace(/^led:/,'').replace(/#\d+$/,'');const rows=deviceRows(d,bare)??(role==='SYS'&&isNexusModel(panelSpec(d).model)?NEXUS_SYS:undefined)??VENDOR[fam]?.[role]??TABLE[role];const row=pick(rows,look)??pick(TABLE.SYS,look);if(!row)return;
  const name=ledId.replace(/^led:/,'');
  return {id:ledId,device:d.id,title:`${name} LED`,look,rowLook:row.look,colour:row.colour,hz:ls?.blink&&ls.hz&&!lookHint?ls.hz:row.hz,meaning:say(row,level),causes:row.causes,check:row.check,...(ls?.meaning?{live:ls.meaning}:{}),
   related:{kind:role==='PSU'||role==='PWR'?'psu':role==='FAN'||role==='ENV'||role==='TMP'?'fan':role==='STACK'||role==='MST'?'stack':role==='POE'?'poe':'system'}};
@@ -175,6 +225,6 @@ export function ledMeaning(b:Board,devId:string,ledId:string,level:Level='beginn
 /** Table blink rate (Hz) of a status LED look on this device — what the 3D and 2D renderers use when the live state carries
     no vendor-specific rate (boot sequence / UniFi patterns carry their own). */
 export function ledTableHz(d:Device,name:string,look:string):number{if(!look.startsWith('blinking'))return 0;const fam=familyOfBrand(panelSpec(d).brand),role=ledRole(name);
- const rows=deviceRows(d,name.replace(/^led:/,''))??VENDOR[fam]?.[role]??TABLE[role];return (pick(rows,look)??pick(TABLE.SYS,look))?.hz||1;}
+ const rows=deviceRows(d,name.replace(/^led:/,''))??(role==='SYS'&&isNexusModel(panelSpec(d).model)?NEXUS_SYS:undefined)??VENDOR[fam]?.[role]??TABLE[role];return (pick(rows,look)??pick(TABLE.SYS,look))?.hz||1;}
 /** Every LED table row, for coverage tests: role → looks. */
 export const LED_TABLE=TABLE;

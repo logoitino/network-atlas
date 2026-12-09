@@ -40,7 +40,9 @@ export const FAULT_CATALOG:CatalogEntry[]=[
  {cause:'wavelength-mismatch',layer:1,title:'Optics with different wavelengths / types on each end',needs:'cable',symptoms:['link down, light present but no PCS lock','one end 850 nm SR, the other 1310 nm LR'],
   detect:{ios:['show interfaces <if> transceiver','show inventory'],nxos:['show interface <if> transceiver'],junos:['show chassis pic fpc-slot 0 pic-slot 0']},
   rootCause:'SR (850 nm, multimode) and LR (1310 nm, single-mode) optics cannot talk; neither can 10G-SR and 25G-SR or 100G-SR4 and CWDM4.',fix:'Fit matching optics on both ends (same standard and wavelength) and the matching fibre type.',
-  log:(n,p)=>`%PHY-4-UNSUPPORTED_TRANSCEIVER/LINK-3-UPDOWN: ${p??''} down — optic mismatch (${n})`,inject:()=>{}},
+  /* both optics are supported, they just cannot lock to each other: the switch logs a plain link down (no transceiver message; an
+     unsupported optic is a different fault — optlink.ts unsupportedOpticLog). The canonical line is rendered per vendor by events.ts. */
+  log:(_n,p)=>`%LINK-3-UPDOWN: Interface ${p??''}, changed state to down`,inject:()=>{}},
  {cause:'mtu-blackhole',layer:3,title:'MTU black hole (PMTUD blocked)',needs:'device',symptoms:['ping works, small pages load, large downloads / SSH sessions / VPNs stall','DF-set pings above the path MTU time out instead of "fragmentation needed"'],
   detect:{ios:['ping <dst> size 1500 df-bit','show ip interface <if> | include MTU'],linux:['ping -M do -s 1472 <dst>','tracepath <dst>'],windows:['ping -f -l 1472 <dst>'],junos:['ping <dst> size 1472 do-not-fragment']},
   rootCause:'A link with a smaller MTU (tunnel, PPPoE, mis-set interface) needs ICMP "fragmentation needed" to reach the sender; an ACL/firewall dropping all ICMP silently discards those, so TCP never lowers its segment size.',fix:'Permit ICMP type 3 code 4 everywhere, or clamp TCP MSS on the low-MTU link (ip tcp adjust-mss 1360), or fix the MTU mismatch.',

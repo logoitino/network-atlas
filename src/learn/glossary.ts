@@ -33,7 +33,7 @@ export const GLOSSARY:Def[]=[
  D('PPPoE','PPP over Ethernet: broadband dial-up where the router authenticates to the ISP and gets its address on a Dialer interface.',/\bPPPoE\b/,'services'),
  D('DSCP','Differentiated Services Code Point: the 6-bit priority mark in the IP header (EF = 46 for voice).',/\bDSCP\b/,'traffic'),
  D('policer','QoS tool that drops (or re-marks) traffic above a set rate instead of queueing it.',/\bpolic(er|ing|e)\b/i,'traffic'),
- D('HSRP','Hot Standby Router Protocol: two routers share one virtual gateway address; the standby takes over if the active fails.',/\bHSRP\b/,'routing'),
+ D('HSRP','Hot Standby Router Protocol: two routers share one virtual gateway address; the standby takes over if the active fails (taking it back after a repair needs preempt, off by default).',/\bHSRP\b/,'routing'),
  D('DNS','Turns names (example.com) into IP addresses.',/\bDNS\b/,'services-l7'),
  D('gateway','The router address a device sends traffic to when the destination is on another network.',/\b(default )?gateway\b/i,'routing'),
  D('PoE','Power over Ethernet: one cable carries power and data to APs, phones and cameras.',/\bPoE\b/),

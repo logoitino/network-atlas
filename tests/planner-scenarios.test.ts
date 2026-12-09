@@ -13,7 +13,7 @@ import type {Board} from '../src/board.ts';
 const CATALOG=new Set([...Object.values(applianceModels).flat().map(m=>(m as {key:string}).key),...Object.keys(references)]);
 
 test('every scenario builds a verified network from catalog hardware',()=>{
- assert.equal(SCENARIOS.length,16);
+ assert.equal(SCENARIOS.length,17);
  for(const s of SCENARIOS){
   const plan=planScenario(s.id);
   const bad=plan.checks.filter(c=>!c.ok);
@@ -295,6 +295,47 @@ test('multicast drills: a receiver that leaves stops receiving; without IGMP sno
 /* ── v46: capstone, vendor variants and mission milestones ──────────────────────────────────────────────────────── */
 import {missionPlan,MISSION_SCENARIOS} from '../src/planner/mission.ts';
 import {milestoneStatus} from '../src/net/mission.ts';
+
+test('full-build: every role once — router, firewall with three zones, switches and a bonded server in the DMZ',()=>{
+ for(const [label,o] of [['cisco + FortiGate',{}],['cisco + PAN-OS',{budget:'high'}],['arista edge',{vendor:'arista'}],['juniper edge',{vendor:'juniper'}],['windows servers',{server:'windows'}]] as const){
+  const plan=planScenario('full-build',o as never);
+  for(const n of ['ISP','EDGE-RTR','FW-1','DIST-1','DIST-2','ACC-1','SRV-1','SRV-2','PC-1','PHONE-1'])assert.ok(plan.board.devices.some(d=>d.name===n),`${label}: no device named ${n}`);
+  assert.deepEqual(plan.checks.filter(c=>!c.ok).map(c=>c.label),[],`${label}: checks`);
+  // every role the guided path has to configure is present exactly once
+  const of=(k:string)=>plan.board.devices.filter(d=>d.kind===k).length;
+  // the edge router is a switch model on the Arista and Juniper variants (what those vendors route with here)
+  // two servers: SRV-1 published in the DMZ, SRV-2 inside serving DHCP and DNS to the users
+  assert.equal(of('firewall'),1);assert.equal(of('server'),2);assert.ok(of('switch')+of('router')>=5,`${label}: router and switches`);
+  assert.ok(plan.board.devices.some(d=>d.name==='EDGE-RTR'&&(d.net?.routes??[]).some(r=>r.prefix==='0.0.0.0')),`${label}: the edge router has a default route`);
+  const fw=plan.board.devices.find(d=>d.name==='FW-1')!;
+  const addressed=Object.values(fw.net?.ifaces??{}).filter(x=>x.ip);assert.equal(addressed.length,3,`${label}: outside, inside and DMZ legs`);
+  const srv=plan.board.devices.find(d=>d.name==='SRV-1')!;
+  assert.equal((srv.net?.hostExtra as {bond?:{members:string[]}}|undefined)?.bond?.members.length,2,`${label}: the server is bonded`);
+  assert.equal(srv.net?.host?.gateway,'10.0.60.1',`${label}: the firewall is the DMZ gateway`);
+  for(const sw of ['DIST-1','DIST-2'])assert.ok(!plan.board.devices.find(d=>d.name===sw)!.net?.svis?.['60'],`${label}: ${sw} must not route the DMZ`);
+  const u=planScenario('full-build',o as never,{unconfigured:true});
+  const r=runRemainingSteps(u.board,u.buildGuide,new Set(),createNetRuntime(),new Map());
+  assert.deepEqual(r.problems.map(p=>p.reason),[],`${label}: the guide did not apply cleanly`);
+  for(const v of u.buildGuide.filter(s=>s.phase==='verify'&&s.check)){const res=v.check!(r.board as Board);assert.ok(res.ok,`${label}: ${v.title} — ${res.detail}`);}
+ }
+ // the inside services server: scopes for the user VLANs, a zone, and both gateways relaying to it
+ const fb=planScenario('full-build').board,srv2=fb.devices.find(d=>d.name==='SRV-2')!;
+ assert.equal((srv2.net?.dhcpPools??[]).length,2,'SRV-2 serves the data and voice VLANs');
+ assert.ok((srv2.net?.services?.dns?.records??[]).some(r=>r.name==='web.corp.lab'),'SRV-2 answers for the DMZ server');
+ for(const n of ['DIST-1','DIST-2'])for(const v of [10,20])
+  assert.ok((fb.devices.find(d=>d.name===n)!.net?.helpers?.[`Vlan${v}`]??[]).includes('10.0.10.10'),`${n} Vlan${v} relays DHCP to SRV-2`);
+ // the Windows variant builds both servers with PowerShell (teaming, addressing, the DHCP and DNS roles)
+ const win=planScenario('full-build',{server:'windows'} as never,{unconfigured:true});
+ const winCli=win.buildGuide.filter(s=>s.device===win.board.devices.find(d=>d.name==='SRV-2')!.id).flatMap(s=>s.cli??[]);
+ for(const c of ['powershell','New-NetLbfoTeam','New-NetIPAddress','Set-DnsClientServerAddress','Install-WindowsFeature DHCP','Add-DhcpServerv4Scope','Install-WindowsFeature DNS','Add-DnsServerPrimaryZone','New-NetFirewallRule'])
+  assert.ok(winCli.some(l=>l.includes(c)),`the Windows build types ${c}`);
+ assert.ok(!winCli.some(l=>/^ip (addr|link) /.test(l)),'no Linux commands in the Windows build');
+ assert.ok(LAB_PRESETS.some(p=>p.id==='full-build'),'full-build lab preset');
+ // the milestones are grouped by role, in build order
+ const ms=missionPlan('full-build');
+ assert.deepEqual(ms.map(m=>m.id.split(':')[1]).filter(x=>['physical','l2','l3','services','endpoints'].includes(x)),['physical','l2','l3','services','endpoints']);
+ for(const m of ms)assert.ok(m.steps.length>0&&m.title,`${m.id}`);
+});
 
 test('capstone: every design in one network, all checks green, and it replays from factory',()=>{
  const plan=planScenario('capstone');

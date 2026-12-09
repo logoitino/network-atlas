@@ -7,12 +7,17 @@
    both. Checkpoints use the engine (reach, internet, 802.1X sessions, multicast receivers, BGP exits). Pure. */
 import type {Board,Device} from '../board.ts';
 import type {ScenarioId} from '../planner/index.ts';
-import {buildHowTo,HOWTO_VARIANTS,type HowToVendor} from './howtos.ts';
+import {buildHowTo,HOWTO_VARIANTS,requestFor,type HowToVendor} from './howtos.ts';
 import {planScenario} from '../planner/index.ts';
 import {missionPlan,MISSION_SCENARIOS,type Milestone as PlanMilestone} from '../planner/mission.ts';
 import {initProgress,tickProgress,markStep,type GuideStep,type GuideProgress,type HowTo,type GuideTarget,targetOf} from './howto.ts';
 import {reach} from '../exercises/kit.ts';
 import {pathOf} from './protocolLab.ts';
+import {linesWithWhy,lineWhy} from './lineWhy.ts';
+import {failureFor,type CliFailure} from '../cli/failure.ts';
+import {renderFix} from './guidedFix.ts';
+import {commandsFor} from '../cli/intents.ts';
+import type {CliSession} from '../cli/ios.ts';
 import {portDisplayName} from '../portNames.ts';
 import {createNetRuntime} from '../net/engine.ts';
 import {checkSetup,type Diagnosis,type Fault} from '../net/diagnose.ts';
@@ -32,12 +37,14 @@ export type MilestoneDef={id:string;title:string;goal:string;why:string;learned:
  /** explicit how-to step ids (from the planner's missionPlan) instead of phase groups */stepIds?:string[];/** engine Check objects (device ids) from missionPlan */engine?:EngineCheck[];/** device names to frame when the milestone opens */focus?:string[];/** a different scenario (capstone) */scenario?:ScenarioId};
 /** The name a device will have once configured (mission boards start with factory hostnames): show it as a ghost tag. */
 export const plannedNameOf=(d:Device)=>(d as Device&{plannedName?:string}).plannedName;
-export type Mission={id:string;title:string;level:'intermediate'|'expert';summary:string;scenario:ScenarioId;minutes:number;milestones:MilestoneDef[]};
+export type Mission={id:string;title:string;level:'intermediate'|'expert';summary:string;scenario:ScenarioId;minutes:number;milestones:MilestoneDef[];
+ /** chapters by device role (switches → router → firewall → servers), generated from the scenario's how-to */byRole?:boolean};
 export type CheckResult={id:string;label:string;ok:boolean;detail:string};
 
 // ------------------------------------------------------------------------------------------------ missions
 const M=(id:string,title:string,goal:string,why:string,learned:string,groups:Group[],checks?:Check[],focus?:string[],scenario?:ScenarioId):MilestoneDef=>({id,title,goal,why,learned,groups,...(checks?{checks}:{}),...(focus?{focus}:{}),...(scenario?{scenario}:{})});
 export const MISSIONS:Mission[]=[
+ {id:'full-network',title:'Build a complete network',level:'intermediate',scenario:'full-build',minutes:180,byRole:true,summary:'Configure a whole network yourself, one device role at a time: plan and cabling, the switches, the router, the firewall, the servers’ network side, then prove it end to end and break it on purpose. Choose how much help you want — guided, hints or solo — and change it any time.',milestones:[]},
  {id:'evpn-fabric',title:'EVPN-VXLAN data-center fabric',level:'expert',scenario:'dc-evpn',minutes:150,summary:'A leaf-spine fabric with an eBGP underlay, VXLAN overlay and anycast gateways, dual-homed servers on leaf pairs and border leaves to the internet.',milestones:[
   M('site','Racks, power and fabric cabling','Every spine and leaf is racked on A/B power with every leaf cabled to every spine.','In a Clos fabric every leaf–spine link is a forwarding path; one missing cable is one lost ECMP path.','A leaf-spine fabric is cabled as a full bipartite mesh: every leaf to every spine.',['site'],undefined,['spine-1','leaf-01']),
   M('boot','Bring every switch up','Each switch has its name, management address, credentials and the standard release.','A consistent baseline makes 40 switches behave like one system.','Bring-up is the same on every switch: identity, management, users, firmware — then the fabric.',['boot']),
@@ -82,7 +89,7 @@ export const MISSIONS:Mission[]=[
   M('site','Rack, power and cabling','Routers, switches, source and receivers are cabled.','Every routed link on the path must run PIM later.','The multicast tree follows the cabling.',['site']),
   M('boot','Bring every device up','Identity and management everywhere.','Same baseline everywhere.','Baseline first.',['boot']),
   M('unicast','Unicast routing','Every router reaches the source and the RP.','PIM builds its tree along the unicast path (RPF).','Multicast needs working unicast first.',['l2','l3'],undefined,['RP-1']),
-  M('pim','PIM, the RP and IGMP','Receivers join, PIM builds the tree and the stream from SRC-1 (iperf -c 239.1.1.1 -u -T 32) reaches them.','Joins pull traffic; nothing is sent where nobody asked.','Receivers pull; the RP is where sources and receivers meet.',['end','prove'],[{id:'rx',kind:'mcastReceives',source:'SRC-1',group:'239.1.1.1',hosts:['RX-1','RX-2'],label:'RX-1 and RX-2 receive 239.1.1.1'}]),
+  M('pim','PIM, the RP and IGMP','Receivers join, PIM builds the tree and the stream from SRC-1 (iperf2: iperf -c 239.1.1.1 -u -T 32 -t 30) reaches them.','Joins pull traffic; nothing is sent where nobody asked.','Receivers pull; the RP is where sources and receivers meet.',['end','prove'],[{id:'rx',kind:'mcastReceives',source:'SRC-1',group:'239.1.1.1',hosts:['RX-1','RX-2'],label:'RX-1 and RX-2 receive 239.1.1.1'}]),
   M('fail','Watch who receives','A host that did not join sees nothing.','Snooping is what keeps video off everyone else’s port.','Unjoined ports stay quiet with snooping.',['fail']),
   M('handover','Accept and hand over','Groups, RP and receivers are documented.','The AV team needs to know how to add a screen.','Document how to add a receiver.',['hand'])]},
  {id:'ai-pod',title:'AI pod fabric',level:'expert',scenario:'ai-pod',minutes:120,summary:'A back-end fabric separate from the front end, lossless Ethernet (PFC + ECN), ECMP for all-reduce, busbar power and liquid cooling.',milestones:[
@@ -105,21 +112,23 @@ export const mission=(id:string)=>MISSIONS.find(m=>m.id===id);
 
 // ------------------------------------------------------------------------------------------------ runtime
 type Track={howto:HowTo;board:Board;progress:GuideProgress;/** final device names (the start board has factory hostnames) */names:Record<string,string>};
-export type MissionRun={mission:string;tracks:Partial<Record<ScenarioId,Track>>;current:number;startedAt:number;learned:string[];/** the milestones this run follows (planner missionPlan when available) */defs:MilestoneDef[];vendor?:string};
+export type Guidance='guided'|'hints'|'solo';
+export type MissionRun={mission:string;tracks:Partial<Record<ScenarioId,Track>>;current:number;startedAt:number;learned:string[];/** how much help the learner wants (switchable any time) */guidance?:Guidance;/** per step: how much a Hints learner has revealed (1 concept, 2 command) */revealed?:Record<string,1|2>;/** the milestones this run follows (planner missionPlan when available) */defs:MilestoneDef[];vendor?:string};
 const scenOf=(m:Mission,md:MilestoneDef)=>md.scenario??m.scenario;
 /** Start a mission: one how-to (and board) per scenario it uses, on its unconfigured start board. */
-export function startMission(id:string,now=Date.now(),o:{vendor?:string}={}):MissionRun{
+export function startMission(id:string,now=Date.now(),o:{vendor?:string;guidance?:Guidance}={}):MissionRun{
  const m=mission(id);if(!m)throw new Error(`Unknown mission ${id}`);const tracks:MissionRun['tracks']={};
  const v=o.vendor&&o.vendor!=='cisco'?o.vendor as HowToVendor:undefined;
  const defs=missionDefs(m,v);
- for(const md of defs){const sc=md.scenario??m.scenario;if(tracks[sc])continue;const h=buildHowTo(sc,'simple',v?{vendor:v}:{});const b=h.start!();let names:Record<string,string>={};try{names=Object.fromEntries(planScenario(sc,v?{vendor:v} as never:{}).board.devices.map(d=>[d.id,d.name]));}catch{names={};}for(const d of b.devices){const pn=names[d.id];if(pn&&pn!==d.name)(d as Device&{plannedName?:string}).plannedName=pn;}tracks[sc]={howto:h,board:b,progress:initProgress(h,b),names};}
- return {mission:id,tracks,current:0,startedAt:now,learned:[],defs,...(v?{vendor:v}:{})};
+ for(const md of defs){const sc=md.scenario??m.scenario;if(tracks[sc])continue;const h=buildHowTo(sc,'simple',v?{vendor:v}:{});const b=h.start!();let names:Record<string,string>={};try{names=Object.fromEntries(planScenario(sc,requestFor(v) as never).board.devices.map(d=>[d.id,d.name]));}catch{names={};}for(const d of b.devices){const pn=names[d.id];if(pn&&pn!==d.name)(d as Device&{plannedName?:string}).plannedName=pn;}tracks[sc]={howto:h,board:b,progress:initProgress(h,b),names};}
+ return {mission:id,tracks,current:0,startedAt:now,learned:[],defs,...(v?{vendor:v}:{}),...(o.guidance?{guidance:o.guidance}:{})};
 }
 const DEFS=new Map<string,MilestoneDef[]>();
 /** The milestones a mission follows — one source for the guide and the palette: the planner's plan (or the authored list),
     with physical prep and bring-up grouped into one opening milestone and no lesson repeated. */
 export function missionDefs(m:Mission,v?:HowToVendor):MilestoneDef[]{
  const key=`${m.id}:${v??''}`;const hit=DEFS.get(key);if(hit)return hit;
+ if(m.byRole){const out=roleDefs(m,v);DEFS.set(key,out);return out;}
  const raw=planDefs(m,v)??m.milestones;const isPrep=(d:MilestoneDef)=>d.groups.every(g=>g==='site'||g==='boot');
  const lead:MilestoneDef[]=[];let k=0;while(k<raw.length&&isPrep(raw[k])&&!raw[k].scenario?.startsWith('x')&&(!lead.length||(raw[k].scenario??m.scenario)===(lead[0].scenario??m.scenario))){lead.push(raw[k]);k++;}
  const prep:MilestoneDef[]=lead.length?[{id:`${m.id}:prep`,title:'Get the devices ready',goal:'Every device is racked, cabled, powered, labelled and has its name, users and management.',why:'The interesting part of this mission needs devices that are mounted, reachable and named — do this part quickly.',
@@ -127,6 +136,52 @@ export function missionDefs(m:Mission,v?:HowToVendor):MilestoneDef[]{
   ...(lead.some(d=>d.stepIds)?{stepIds:lead.flatMap(d=>d.stepIds??[])}:{}),...(lead.some(d=>d.engine)?{engine:lead.flatMap(d=>d.engine??[])}:{}),...(lead.some(d=>d.checks)?{checks:lead.flatMap(d=>d.checks??[])}:{}),...(lead[0].scenario?{scenario:lead[0].scenario}:{}),focus:lead.flatMap(d=>d.focus??[]).slice(0,3)}]:[];
  const seen=new Set<string>();const out=[...prep,...raw.slice(k)].map(d=>{if(!seen.has(d.learned)){seen.add(d.learned);return d;}const alt=`${d.title}: ${d.why.split(/(?<=[.!?])\s/)[0]}`;seen.add(alt);return {...d,learned:alt};});
  DEFS.set(key,out);return out;
+}
+/** "Build a complete network": chapters by device role, each a slice of the scenario's how-to steps (in the how-to's own
+    order inside a chapter), with live engine checkpoints derived from the board: links up, neighbours reachable, servers at
+    their gateway, and one end-to-end path. */
+const ROLE_CH:{id:string;title:string;goal:string;why:string;learned:string;kinds?:string[];phases:string[]}[]=[
+ {id:'plan',title:'Plan & cabling',goal:'Every device is racked, powered from both feeds, cabled to the plan and labelled.',why:'Configuration cannot fix a cable in the wrong port — the plan and the physical build come first.',learned:'A network starts on paper and in the rack: addressing plan, cabling plan, labels, power.',phases:['survey','receiving','rack','power','cable','label','inspect','certify','firmware']},
+ {id:'switches',title:'Switches',goal:'VLANs, access/voice and trunk ports, spanning-tree root and edge protection, the gateways (SVIs) with DHCP relay to the central server, management and SSH — saved.',why:'Every host plugs into a switch: if layer 2 is wrong nothing above it works. The gateways relay DHCP instead of serving it: one central DHCP server (with every scope in one place) beats a separate pool on every switch, and the relay tells the server which VLAN each request came from.',learned:'Switch first: VLANs and trunks, a chosen spanning-tree root, edge ports protected, gateways that relay DHCP to one central server, management secured, config saved.',kinds:['switch'],phases:['console','base','l2','l3','services','save']},
+ {id:'router',title:'Router',goal:'Interfaces and addressing, routing toward the ISP and the other site, NAT, DHCP/relay, ACLs, time and logging — saved.',why:'The router joins your networks to each other and to the outside world.',learned:'The router owns the edge: addressing, a default route, routing to the other site, NAT and the services everyone relies on.',kinds:['router'],phases:['console','base','l2','l3','services','save']},
+ {id:'firewall',title:'Firewall',goal:'Interfaces in zones, security policies inside→outside (and DMZ), NAT, objects and logging.',why:'The firewall decides which traffic may cross between zones — by default nothing does.',learned:'A firewall is zones plus policies: name the networks, allow only what is needed, log it.',kinds:['firewall'],phases:['console','base','l2','l3','services','save']},
+ {id:'servers',title:'Servers & hosts (network side)',goal:'Every server has its address, gateway and DNS; the inside server answers DHCP and DNS for every VLAN; the published service is reachable and host firewalls allow only what is needed.',why:'The network exists for the servers and users. Servers get static addresses (they are what everyone else points at); clients get theirs from the central DHCP server through the switches’ relay.',learned:'A host needs four things right: address, mask, gateway, DNS. Servers are static; clients lease through the relay from one central DHCP/DNS server.',kinds:['server','workstation','phone','ap'],phases:['endpoints']},
+ {id:'verify',title:'Verify end to end & failure drills',goal:'The end-to-end checks pass, configs are saved, and the design survives failures.',why:'Verification proves the design; drills prove the redundancy.',learned:'Prove it end to end, save everything, then fail things on purpose and watch the network recover.',phases:['verify','save','burnin','failover','acceptance','handover']},
+];
+function roleDefs(m:Mission,v?:HowToVendor):MilestoneDef[]{
+ const h=buildHowTo(m.scenario,'simple',v?{vendor:v}:{});const target=planScenario(m.scenario,requestFor(v) as never).board;const b0=h.start!();
+ const devOf=(s:GuideStep)=>{const t=targetOf(s,b0);const id=s.do.cli?.device??(t&&'deviceId' in t?(t as {deviceId?:string}).deviceId:undefined);return id?target.devices.find(d=>d.id===id):undefined;};
+ // a routed switch with no VLANs (Arista/Juniper edge in the variants) plays the router's role
+ const roleOf=(d?:Device)=>!d?'':d.kind==='switch'&&!Object.keys(d.net?.vlans??{}).length&&Object.values(d.net?.ifaces??{}).some(i=>i.routed)?'router':d.kind;
+ const taken=new Set<string>();const ids:Record<string,string[]>={};
+ for(const ch of ROLE_CH)if(ch.kinds){ids[ch.id]=h.steps.filter(s=>!s.realGear&&!s.extra&&ch.phases.includes(s.phase)&&ch.kinds!.includes(roleOf(devOf(s)))).map(s=>s.id);ids[ch.id].forEach(x=>taken.add(x));}
+ ids.plan=h.steps.filter(s=>!taken.has(s.id)&&ROLE_CH[0].phases.includes(s.phase)).map(s=>s.id);ids.plan.forEach(x=>taken.add(x));
+ ids.verify=h.steps.filter(s=>!taken.has(s.id)&&!s.realGear&&!s.extra).map(s=>s.id);
+ // live checkpoints from the planned board (device ids; engine milestoneStatus)
+ const net=(d:Device)=>['router','switch','firewall'].includes(d.kind);const prov=(d:Device)=>/^(ISP|INET|INTERNET)\b|internet/i.test(d.name);
+ const links=(kinds:string[])=>target.cables.flatMap(c=>{const a=target.devices.find(d=>d.id===c.a.device),z=target.devices.find(d=>d.id===c.b.device);if(!a||!z||!net(a)&&!net(z))return [];if(![roleOf(a),roleOf(z)].some(k=>kinds.includes(k)))return [];if(['patch','power'].includes(a.kind)||['patch','power'].includes(z.kind))return [];return [{id:`link-${c.id}`,kind:'linkUp' as const,a:{device:a.id},b:{device:z.id}}];});
+ const reachTo=(from:Device,kinds:string[])=>target.cables.flatMap(c=>{const o=c.a.device===from.id?c.b.device:c.b.device===from.id?c.a.device:undefined;const d=o?target.devices.find(x=>x.id===o):undefined;return d&&kinds.includes(d.kind)&&!prov(d)?[{id:`reach-${from.id}-${d.id}`,kind:'reach' as const,from:from.id,to:d.id}]:[];});
+ const hosts=target.devices.filter(d=>d.kind==='server'&&(d.net?.host as {ip?:string;gateway?:string}|undefined)?.gateway);
+ const eng:Record<string,EngineCheck[]>={
+  switches:links(['switch']).filter(c=>{const a=target.devices.find(d=>d.id===c.a.device)!,z=target.devices.find(d=>d.id===c.b.device)!;return roleOf(a)==='switch'||roleOf(z)==='switch';}),
+  router:links(['router']).filter(c=>!prov(target.devices.find(d=>d.id===c.a.device)!)||true),
+  firewall:target.devices.filter(d=>d.kind==='firewall').flatMap(f=>reachTo(f,['router','switch'])),
+  servers:hosts.map(hst=>({id:`gw-${hst.id}`,kind:'reach' as const,from:hst.id,to:String((hst.net!.host as {gateway:string}).gateway)})),
+  verify:hosts.length>1?[{id:'e2e',kind:'reach' as const,from:hosts[0].id,to:hosts[hosts.length-1].id}]:[]};
+ // the planner's own checkpoints for this scenario (missionPlan), each moved to the chapter of the device it is about
+ let plan:PlanMilestone[]=[];try{if((MISSION_SCENARIOS as string[]).includes(m.scenario))plan=missionPlan(m.scenario,(v?{vendor:v}:{}) as never);}catch{plan=[];}
+ if(plan.length){const add=(k:string,c:EngineCheck)=>{(eng[k]??=[]);if(!eng[k].some(x=>x.id===c.id))eng[k].push(c);};eng.servers=[];/* the planner knows which flows the design allows (a DMZ may not start connections inward): its end-to-end checks replace the generic host-to-host one */eng.verify=[];
+  const devRole=(id?:string)=>roleOf(target.devices.find(d=>d.id===id));
+  for(const p of plan){const stage=p.id.split(':').pop()!;for(const c of p.checkpoint as EngineCheck[]){const x=c as EngineCheck&{device?:string;from?:string;host?:string};
+   if(stage==='physical'){add('plan',c);continue;}
+   const who=devRole(x.device??x.from??x.host);
+   if(c.kind==='reach'&&(who==='server'||devRole((x as {to?:string}).to)==='server'))add('servers',c);else if(c.kind==='reach'||c.kind==='authorized'||c.kind==='mcastReceives')add('verify',c);
+   else add(who==='switch'?'switches':who==='router'?'router':who==='firewall'?'firewall':'verify',c);}}}
+ const out:MilestoneDef[]=[];
+ for(const ch of ROLE_CH){const st=ids[ch.id]??[];const e=eng[ch.id]??[];if(!st.length&&!e.length)continue;
+  out.push({id:`${m.id}:${ch.id}`,title:ch.title,goal:ch.goal,why:ch.why,learned:ch.learned,groups:ch.id==='plan'?['site']:ch.id==='verify'?['prove','fail']:ch.id==='servers'?['end']:['l3'],stepIds:st,...(e.length?{engine:e}:{}),
+   focus:[...new Set(st.map(id=>{const s=h.steps.find(x=>x.id===id);return s?devOf(s)?.id:undefined;}).filter((x):x is string=>!!x))].slice(0,4),scenario:m.scenario,...(ch.id==='plan'?{prep:true}:{})});}
+ return out;
 }
 const STAGE_GROUP:Record<string,Group>={physical:'site',staging:'boot',base:'boot',l2:'l2',l3:'l3',services:'svc',endpoints:'end',prove:'prove'};
 const STAGE_LEARNED:Record<string,string>={physical:'Everything starts with mounting, power from both feeds and cabling to the plan.',staging:'First contact is the console: firmware and staging before configuration.',base:'Every device gets a name, users and management before anything else.',
@@ -235,11 +290,13 @@ export function noteProgress(s:Stuck,stepsDone:number,now=Date.now()):Stuck{retu
 export const noteCliError=(s:Stuck,now=Date.now()):Stuck=>({...s,cliErrors:[...s.cliErrors.filter(t=>now-t<=STUCK.cliWindowMs),now]});
 export const noteCheckFail=(s:Stuck,key:string):Stuck=>({...s,failing:s.failing?.key===key?{key,count:s.failing.count+1}:{key,count:1}});
 export type StuckReason='no-progress'|'cli-errors'|'same-check';
+/** Hints learners get longer before help appears; Solo learners only on request. */
+export const STUCK_BY:Record<Guidance,typeof STUCK>={guided:STUCK,hints:{noProgressMs:8*60_000,cliErrors:4,cliWindowMs:3*60_000,sameFail:3},solo:{noProgressMs:Infinity,cliErrors:Infinity,cliWindowMs:3*60_000,sameFail:Infinity}};
 /** Is the learner stuck? (and why) */
-export function stuckReason(s:Stuck,now=Date.now()):StuckReason|undefined{
- if(s.cliErrors.filter(t=>now-t<=STUCK.cliWindowMs).length>=STUCK.cliErrors)return 'cli-errors';
- if((s.failing?.count??0)>=STUCK.sameFail)return 'same-check';
- if(now-s.lastProgressAt>=STUCK.noProgressMs)return 'no-progress';
+export function stuckReason(s:Stuck,now=Date.now(),g:Guidance='guided'):StuckReason|undefined{const T=STUCK_BY[g];
+ if(s.cliErrors.filter(t=>now-t<=T.cliWindowMs).length>=T.cliErrors)return 'cli-errors';
+ if((s.failing?.count??0)>=T.sameFail)return 'same-check';
+ if(now-s.lastProgressAt>=T.noProgressMs)return 'no-progress';
 }
 export type Help={level:'nudge'|'hint'|'show'|'do';text:string;step?:string;target?:GuideTarget};
 /** One suggestion, escalating each time it is asked for while stuck: nudge → hint → show me → do it. */
@@ -375,7 +432,70 @@ export function reflect(p:AcademyProgress,missionId:string,milestoneId:string,mi
 // ------------------------------------------------------------------------------------------------ catalog for UX (⌘K, start screen)
 const SCALE_OF:Record<string,string>={'capstone':'enterprise','dc-evpn':'datacenter','dual-isp-campus':'campus','bgp-te':'branch','mpls-l3vpn':'branch','dot1x-nac':'campus','multicast-video':'campus','ai-pod':'ai-pod','campus':'campus'};
 /** Missions for the palette ("Mission: …") and Learn ▸ "Guide me through a difficult setup…". */
-export const missions=()=>MISSIONS.map(m=>({id:m.id,title:m.title,scale:m.id==='capstone'?'enterprise':SCALE_OF[m.scenario]??'campus',difficulty:m.level,summary:m.summary,minutes:m.minutes,milestones:missionDefs(m).length,
- vendors:(HOWTO_VARIANTS[m.scenario]??[{vendor:'cisco' as HowToVendor,label:'Cisco'}]).map(v=>({id:v.vendor,label:v.label})),planned:(MISSION_SCENARIOS as string[]).includes(m.scenario)}));
+/** Milestone count for one mission (and vendor): plans that mission's network on first use, then cached with its defs. */
+export const missionCount=(id:string,vendor?:string)=>{const m=mission(id);if(!m)return 0;return missionDefs(m,vendor&&vendor!=='cisco'?vendor as HowToVendor:undefined).length;};
+export type MissionCard={id:string;title:string;scale:string;difficulty:Mission['level'];summary:string;minutes:number;vendors:{id:string;label:string}[];planned:boolean;
+ /** milestone count — lazy: reading it plans that mission's network once (cached); listing missions never does */readonly milestones:number};
+let CARDS:MissionCard[]|undefined;
+/** Missions for the palette ("Mission: …") and Learn ▸ "Guide me through a difficult setup…". Static: nothing is planned until
+    a caller reads a card's `milestones`, which computes that one mission's count on demand and caches it. */
+export const missions=():MissionCard[]=>CARDS??=MISSIONS.map(m=>{let n:number|undefined;
+ return {id:m.id,title:m.title,scale:m.id==='capstone'?'enterprise':SCALE_OF[m.scenario]??'campus',difficulty:m.level,summary:m.summary,minutes:m.minutes,
+  vendors:(HOWTO_VARIANTS[m.scenario]??[{vendor:'cisco' as HowToVendor,label:'Cisco'}]).map(v=>({id:v.vendor,label:v.label})),planned:(MISSION_SCENARIOS as string[]).includes(m.scenario),
+  get milestones(){return n??=missionDefs(m).length;}};});
 /** Replace the current track's board with the learner's (edits made in the workspace: CLI, drag, desktop). */
 export function syncBoard(run:MissionRun,b:Board):MissionRun{const m=mission(run.mission)!;const md=run.defs[Math.min(run.current,run.defs.length-1)];const t=run.tracks[scenOf(m,md)];if(t&&t.board!==b)t.board=b;return {...run};}
+
+
+// ================================================================================================ guidance levels + coaching
+export const setGuidance=(run:MissionRun,g:Guidance):MissionRun=>({...run,guidance:g});
+export type StepView={id:string;title:string;concept:string;device?:string;deviceName?:string;
+ /** command lines with a reason each — Guided always; Hints only after the second hint; never in Solo */lines?:{text:string;why:string;kind:'cmd'|'password'}[];
+ hintStage:0|1|2;canShow:boolean;canType:boolean;canDoIt:boolean};
+/** What the step card shows at the learner's guidance level. */
+export function stepView(run:MissionRun,s:GuideStep,level:LearnerLevel='beginner'):StepView|undefined{
+ const g=run.guidance??'guided';if(g==='solo')return;const rv=run.revealed?.[s.id]??0;const cli=cliFor(run,s);
+ const showLines=g==='guided'||rv>=2;const lines=showLines?(cli?cli.shown.map(x=>({text:x.text,kind:x.kind,why:x.kind==='password'?'The lab enable secret, typed at the Password: prompt.':!x.text.trim()?'Press Enter to confirm the prompt.':lineWhy(x.text,level)!})):[...(s.do.ui??[]),...(s.do.physical??[])].map(t=>({text:t,why:'',kind:'cmd' as const}))):undefined;
+ return {id:s.id,title:s.title,concept:g==='guided'||rv>=1?s.why:'Think about what this step needs — ask for a hint if you are stuck.',...(cli?{device:cli.device,deviceName:cli.deviceName}:{}),...(lines?{lines}:{}),hintStage:(g==='guided'?2:rv) as 0|1|2,canShow:true,canType:g==='guided'&&!!cli,canDoIt:g==='guided'||rv>=2};
+}
+/** Hints level: the first press reveals the concept, the second the exact command lines. */
+export function revealHint(run:MissionRun,stepId:string):MissionRun{const cur=run.revealed?.[stepId]??0;return {...run,revealed:{...run.revealed,[stepId]:Math.min(2,cur+1) as 1|2}};}
+
+export type RefusedCoaching={device:string;deviceName:string;line:string;error:string;recovery?:CliFailure['recovery'];
+ /** what the refused line was trying to do */intent:string;
+ /** the line this step expects for this device's platform, if the learner was following a step */expected?:string;lesson:string};
+/** A typed line was refused (the CLI's failure context — `runLiveCli(...).failure` / `onCliFailure`): the device's own error,
+    the CLI's recovery (did-you-mean / other-vendor equivalent), what the line was for, and the step's line for this brand. */
+export function coachFailure(f:CliFailure,o:{run?:MissionRun;level?:LearnerLevel}={}):RefusedCoaching{
+ let expected:string|undefined;if(o.run&&!missionDone(o.run)){const step=milestoneState(o.run,o.run.current,{tick:false}).next;const cli=step?cliFor(o.run,step):undefined;
+  if(cli&&cli.device===f.device){const w0=f.line.trim().split(/\s+/)[0]?.toLowerCase();const words=new Set(f.line.toLowerCase().split(/\W+/).filter(Boolean));
+   expected=cli.lines.find(l=>l.trim().split(/\s+/)[0]?.toLowerCase()===w0&&l.trim()!==f.line.trim())??cli.lines.find(l=>l.toLowerCase().split(/\W+/).filter(x=>words.has(x)).length>=2&&l.trim()!==f.line.trim());}}
+ const raw=f.intentGuess?.why??lineWhy(f.line,o.level)??'Part of this configuration.';const intent=raw.charAt(0).toUpperCase()+raw.slice(1).replace(/([^.])$/,'$1.');
+ const fix=f.recovery?.equivalent?.join(' / ')??f.recovery?.didYouMean??expected;
+ const dev=o.run?boardOf(o.run).devices.find(d=>d.id===f.device):undefined;const name=(dev&&(plannedNameOf(dev)??o.run!.tracks[o.run!.defs[0].scenario??'dr-pair']?.names?.[dev.id]))??f.deviceName;
+ return {device:f.device,deviceName:name,line:f.line,error:f.error,...(f.recovery?{recovery:f.recovery}:{}),intent,...(expected?{expected}:{}),
+  lesson:`On ${f.vendor}, “${f.line.trim()}” was refused${fix?` — the right form is “${fix}”`:f.recovery?.hint?` — ${f.recovery.hint}`:''}. What it was for: ${intent}`};
+}
+/** Same, from the raw console exchange (when no failure object is at hand). */
+export function coachRefused(b:Board,device:string,session:CliSession,line:string,output:string,o:{run?:MissionRun;level?:LearnerLevel}={}):RefusedCoaching|undefined{
+ const d=b.devices.find(x=>x.id===device);if(!d)return;const f=failureFor(b,d,session,line,output);return f?coachFailure(f,o):undefined;
+}
+export type CheckCoaching={text:string;walk?:Walk;fix?:{device:string;deviceName:string;lines:string[]}[];lesson:string};
+/** A checkpoint failed: the root cause first (physical, then the engine's rootCauses), the packet walk, and the exact fix lines
+    for this device's brand. */
+export function coachCheck(run:MissionRun,level:LearnerLevel='beginner'):CheckCoaching{
+ const b=boardOf(run);const w=whyNotWorking(run,level);const fixes:{device:string;deviceName:string;lines:string[]}[]=[];
+ const phys=physicalCauses(b);
+ if(phys){for(const c of b.cables)for(const [me] of [[c.a],[c.b]] as const){const d=b.devices.find(x=>x.id===me.device);if(d&&['router','switch','firewall'].includes(d.kind)&&d.disabled.includes(me.port)){try{const r=commandsFor(d,'no-shutdown',{port:me.port} as never);if(r.kind==='cli'&&!fixes.some(f=>f.device===d.id&&f.lines.join()===r.lines.join()))fixes.push({device:d.id,deviceName:d.name,lines:r.lines});}catch{/* skip */}}}}
+ else{const rc=rootCauseFirst(b)[0];const f=rc?.fault as unknown as {fix?:Parameters<typeof renderFix>[1]}|undefined;if(f?.fix){try{const rf=renderFix(b,f.fix);for(const st of rf?.steps??[])if(st.kind==='cli'&&st.lines.length)fixes.push({device:st.device,deviceName:st.deviceName,lines:st.lines});}catch{/* skip */}}}
+ const md=run.defs[Math.min(run.current,run.defs.length-1)];
+ return {text:w.text,...(w.walk?{walk:w.walk}:{}),...(fixes.length?{fix:fixes}:{}),lesson:`${md.title}: ${w.text.split('\n')[0].replace(/^Fix this first: /,'')}`};
+}
+/** Log a mistake to the Academy journal as a lesson that comes back tomorrow (once per distinct lesson). */
+export function logMistake(p0:AcademyProgress|Partial<AcademyProgress>|undefined|null,missionId:string,lesson:string,now=Date.now()):AcademyProgress{
+ // tolerate a host with no Academy progress yet (or an older saved shape without a journal)
+ const p:AcademyProgress={runs:[],journal:[],xp:0,badges:[],streak:{days:0},...(p0??{})} as AcademyProgress;const journal=Array.isArray(p.journal)?p.journal:[];
+ const key=`mistake:${missionId}`;if(journal.some(e=>e.ticket===key&&e.lesson===lesson))return {...p,journal};
+ return {...p,journal:[...journal,{id:`${key}:${now}`,ticket:key,at:now,lesson,causes:[],mistakes:[lesson],box:0,due:now+86_400_000}]};
+}
+export {linesWithWhy};

@@ -88,7 +88,7 @@ test('R2-P1-b: AOS-CX edits the modelled VRRP group in place (priority/preempt/u
  const b0=structuredClone(planScenario('dual-isp-campus' as never,{vendor:'aruba'} as never).board);const id=b0.devices.find(d=>d.name==='D-SW1')!.id;
  const g0=(b0.devices.find(d=>d.id===id)!.net!.svis as Record<string,{standby?:Record<string,{ip?:string;priority?:number}>}>)['10'].standby!;const grp=Object.keys(g0)[0];const prio=g0[grp].priority;
  let b=b0;let s=consoleStartCli(b.devices.find(d=>d.id===id)!);const T=(l:string)=>{const r=runLiveCli(b,id,s,l);b=r.board;s=r.session;return r.output;};
- assert.match(T('show vrrp brief'),new RegExp(`vlan10\\s+${grp}\\s+N\\s+MASTER\\s+${prio}`));
+ assert.match(T('show vrrp brief'),new RegExp(`vlan10\\s+${grp}\\s+N\\s+ACTIVE\\s+${prio}`));
  for(const l of ['configure terminal','interface vlan 10',`vrrp ${grp} address-family ipv4`,'address 192.168.1.2 primary','exit','exit','end'])assert.doesNotMatch(T(l),/Invalid|Unrecognized/,l);
  const g1=(b.devices.find(d=>d.id===id)!.net!.svis as Record<string,{standby?:Record<string,{ip?:string;priority?:number}>}>)['10'].standby![grp];assert.equal(g1.ip,'192.168.1.2','VIP edited in place');assert.equal(g1.priority,prio,'priority kept');
  assert.match(T('show vrrp'),/Virtual IP address is 192\.168\.1\.2/);

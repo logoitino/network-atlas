@@ -1,6 +1,6 @@
 Ethernet1/49 is up
 admin state is up, Dedicated Interface
-  Hardware: Ten Gigabit Ethernet, address: 0c11.6789.0a31 (bia 0c11.6789.0a31)
+  Hardware: 1000/10000 Ethernet, address: 0c11.6789.0a31 (bia 0c11.6789.0a31)
   Description: uplink-core
   MTU 9198 bytes, BW 10000000 Kbit , DLY 10 usec
   reliability 255/255, txload 1/255, rxload 1/255

@@ -7,7 +7,8 @@ import {applianceModels,type ApplianceModel,type Reference} from '../references.
 import {poeBudget,poePort} from '../portTelemetry.ts';
 import type {Acl,DhcpPool,NetConfig} from '../net/types.ts';
 import {portDisplayName} from '../portNames.ts';
-import {apCountFor,AP_RULE} from './wifi.ts';
+import {apCountFor,AP_RULE,AP_RULE_WHY} from './wifi.ts';
+import {PD_W,PD_CLASS,poeNeed,poeFits,HEADROOM,POE_HEADROOM_WHY} from './poe.ts';
 import {fhrpEntry,fhrpName,Kit,subnet,prefixFor,wildcard,type Subnet} from './kit.ts';
 import {modelSpec,cameraFor} from './advisor.ts';
 import type {Probe} from './verify.ts';
@@ -17,7 +18,7 @@ export type M={kind:Kind;modelKey?:ApplianceModel;reference?:Reference;label:str
 export type Draft={k:Kit;title:string;summary:string;topology:string;rationale:string[];warnings:string[];config:string[];vlans:Plan['vlans'];scale:Plan['scale'];dhcp:string[];probes:Probe[]};
 type V={id:number;name:string;purpose:string;sn:Subnet};
 
-const AP_DRAW:Record<string,number>={cw9166i:25.5,'ap-635':21.6,'u6-pro':13,'fap-231f':18.5};
+const AP_DRAW=PD_W; // PD draw per data sheet; the switch budget is spent in PSE class watts (src/planner/poe.ts)
 const FIBER_UP:CableType[]=['om4-lc-lc','os2-lc-lc'];
 const FIBER_CONN=['SFP+','SFP28','SFP56','SFP']; // uplink cages (never STACK / QSFP stacking ports)
 const P2P='255.255.255.254';
@@ -100,7 +101,12 @@ function vlanSet(req:PlanRequest,o2:number,users:number,servers:number):V[]{
  else add(99,'MGMT','Switch and AP management: keeps device logins off user VLANs.',30+d.aps);
  return list;
 }
-const pool=(v:V,gw:string,dns:string):DhcpPool=>({name:v.name,network:v.sn.network,mask:v.sn.mask,gateway:gw,dns,excluded:[`${v.sn.host(1)}-${v.sn.host(20)}`]});
+/** Lease times the planner and the handbook agree on (audit A322): a working day for staff VLANs, so a laptop keeps
+    its address across a day at a desk; two hours for guest, where devices come and go all day and the pool has to be
+    reused. A design choice, not a standard — the trade-off is pool churn against address reuse. */
+export const LEASE_MIN={office:8*60,guest:2*60} as const;
+export const LEASE_WHY='Leases: 8 h on staff VLANs (one working day), 2 h on guest (high churn, so addresses come back quickly). A design choice, not a standard.';
+const pool=(v:V,gw:string,dns:string):DhcpPool=>({name:v.name,network:v.sn.network,mask:v.sn.mask,gateway:gw,dns,excluded:[`${v.sn.host(1)}-${v.sn.host(20)}`],leaseMin:/guest/i.test(v.name)?LEASE_MIN.guest:LEASE_MIN.office});
 /* Guests may still reach their own gateway (ping, DHCP renew, DNS forwarder) before the internal deny. */
 const guestAcl=(v:V,internal:string,len:number):Acl=>({type:'extended',rules:[...[v.sn.gw,(v.sn as {gw2?:string}).gw2].filter(Boolean).map((g,i)=>({seq:5+i,action:'permit' as const,proto:'ip' as const,src:v.sn.network,srcWild:wildcard(v.sn.len),dst:`host ${g}`})),{seq:10,action:'deny',proto:'ip',src:v.sn.network,srcWild:wildcard(v.sn.len),dst:internal,dstWild:wildcard(len)},{seq:20,action:'permit',proto:'ip',src:'any',dst:'any'}]});
 /** Cameras talk only to the recorder/server VLAN; everything else (user PCs, guests, internet) is denied in both directions
@@ -199,11 +205,11 @@ export function planHome(req:PlanRequest):Draft{
  const lan=subnet('192.168.1.0',24),gst=subnet('192.168.30.0',24);
  Object.assign(k.iface(gw,'Cu2'),{ip:lan.gw,mask:lan.mask,nat:'inside',description:'Home LAN'});
  const g=k.net(gw);
- g.dhcpPools=[{name:'HOME',network:lan.network,mask:lan.mask,gateway:lan.gw,dns:lan.gw,excluded:['192.168.1.1-192.168.1.20']}];
+ g.dhcpPools=[{name:'HOME',network:lan.network,mask:lan.mask,gateway:lan.gw,dns:lan.gw,excluded:['192.168.1.1-192.168.1.20'],leaseMin:LEASE_MIN.office}];
  g.acls={NAT:natAcl('192.168.0.0',16)};g.nat={overload:{acl:'NAT',iface:'Cu1'}};
  if(guest){
   (k.iface(gw,'Cu2').sub??={})['30']={vlan:30,ip:gst.gw,mask:gst.mask,aclIn:'GUEST-IN',nat:'inside'} as never;
-  g.dhcpPools.push({name:'GUEST',network:gst.network,mask:gst.mask,gateway:gst.gw,dns:gst.gw,excluded:['192.168.30.1-192.168.30.20']});
+  g.dhcpPools.push({name:'GUEST',network:gst.network,mask:gst.mask,gateway:gst.gw,dns:gst.gw,excluded:['192.168.30.1-192.168.30.20'],leaseMin:LEASE_MIN.guest});
   g.acls['GUEST-IN']={type:'extended',rules:[{seq:5,action:'permit',proto:'ip',src:gst.network,srcWild:'0.0.0.255',dst:`host ${gst.gw}`},{seq:10,action:'deny',proto:'ip',src:gst.network,srcWild:'0.0.0.255',dst:'192.168.0.0',dstWild:'0.0.255.255'},{seq:20,action:'permit',proto:'ip',src:'any',dst:'any'}]};
  }
  // Coherent home kits: a full UniFi stack (UniFi gateway with Wi-Fi + UniFi switch/AP, all run from the UniFi Network app on the
@@ -330,9 +336,12 @@ export function planSmall(req:PlanRequest):Draft{
  if(req.servers)k.item('Server','server',mk(m.server),req.servers,'Static addresses in the SERVERS VLAN.');
  k.opticItems(); // transceivers counted from the cabling that was actually built
  // PoE budget
- const poe=Math.round(d.aps*(AP_DRAW[String(m.ap.modelKey)]??25.5)+d.phones*6.5+d.cams*cameraFor(req.vendor).watts);
- const poeEach=modelSpec(String(access.modelKey),'switch').poeW??0;
- if(poe>nAccess*poeEach*0.9)dr.warnings.push(`PoE budget: ${poe} W needed but ${nAccess} × ${access.label} supply ${nAccess*poeEach} W — add a second PSU or a switch.`);
+ // budgeted in PSE class power, with the planner's one headroom rule (audit A306, A308)
+ const cam=cameraFor(req.vendor);
+ const poeN=poeNeed([{what:m.ap.label,n:d.aps,pdEach:AP_DRAW[String(m.ap.modelKey)]??25.5,cls:PD_CLASS[String(m.ap.modelKey)]},{what:'IP phone',n:d.phones,pdEach:PD_W['cp-8841'],cls:PD_CLASS['cp-8841']},{what:cam.label,n:d.cams,pdEach:cam.watts,cls:cam.cls}]);
+ const poe=poeN.pseW,poeEach=modelSpec(String(access.modelKey),'switch').poeW??0;
+ {const fit=poeFits(poeN,nAccess*poeEach);
+  if(!fit.ok)dr.warnings.push(`PoE budget: ${fit.detail} across ${nAccess} × ${access.label} — above the ${Math.round(HEADROOM*100)} % headroom rule (${POE_HEADROOM_WHY}). Add a second PSU or a switch.`);}
  // probes
  const pc=pcs[0],gw10=V(10)!.sn.gw;
  dr.probes.push({label:'PC 1 reaches its gateway (firewall subinterface)',from:pc,to:gw10,expect:'reach'},{label:'PC 1 reaches the internet through NAT',from:pc,to:'8.8.8.8',expect:'reach'});
@@ -351,7 +360,7 @@ export function planSmall(req:PlanRequest):Draft{
   'Router-on-a-stick: the firewall has one subinterface (encapsulation dot1Q N) per VLAN on a single trunk, so every VLAN-to-VLAN packet is routed and can be filtered. Above ~1 Gb/s of inter-VLAN traffic, move routing to an L3 switch.',
   'The GUEST-IN ACL sits inbound on the guest subinterface: deny guest → 10.0.0.0/8, permit everything else. Guests get the internet and nothing internal.',
   'DHCP pools live on the firewall (one per VLAN, .1–.20 excluded). Servers stay static so their addresses never move.',
-  `PoE+ switches power the APs, phones and cameras: about ${poe} W in total.`,
+  `PoE+ switches power the APs, phones and cameras: ${poeN.pdW} W of device draw, for which the switches reserve ${poeN.pseW} W (PoE is budgeted per IEEE class, which allows for cable loss).`,
   'Access switch 1 is the spanning-tree root (priority 4096) so the topology is predictable; uplinks are trunks and every desk port is an access port in one VLAN.',
   ...(nAccess>1&&req.redundancy!=='none'?['Extra switches uplink with two 10G fibres bundled by LACP: STP sees one logical link, so both fibres carry traffic and one can be cut without an outage.']:[]),
   'APs plug into trunk ports with native VLAN 99: the AP itself is managed on VLAN 99 while each SSID maps to its own tagged VLAN.');
@@ -589,7 +598,7 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
  k.item('Firewall','firewall',mk(m.fw),fwN,fwN===2?'Two firewalls, each with its own ISP link; the cores load-share default traffic across both (ECMP) and keep working if one fails.':'Single internet firewall (NAT, threat inspection).');
  // HQ's APs plus each branch's own (sized by the same rule as HQ for the branch's users, not a flat one per site)
  const brAps=branchN?demand(req,Math.max(5,Math.round(req.users*0.08))).aps:0;
- if(d.aps)k.item('Wi-Fi AP','ap',mk(m.ap),d.aps+branchN*brAps,`About one AP per ${AP_RULE.perAp[req.wifiDensity??'normal']} clients (${AP_RULE.clientsPerUser} per user), PoE-powered from the access switch${branchN?`; ${d.aps} at HQ and ${brAps} per branch`:''}.`);
+ if(d.aps)k.item('Wi-Fi AP','ap',mk(m.ap),d.aps+branchN*brAps,`${AP_RULE_WHY}. About one AP per ${AP_RULE.perAp[req.wifiDensity??'normal']} clients (${AP_RULE.clientsPerUser} per user), PoE-powered from the access switch${branchN?`; ${d.aps} at HQ and ${brAps} per branch`:''}.`);
  if(d.phones)k.item('IP phone','phone',mk(m.phone),req.users,'One per user; voice VLAN.');
  if(d.cams)k.item('IP camera (PoE, third-party)','camera',{},req.cameras??0,'Drawn as a workstation stand-in on the CAMERAS VLAN.');
  if(req.servers)k.item('Server','server',mk(m.server),req.servers,'Server VLAN / block with static addressing.');

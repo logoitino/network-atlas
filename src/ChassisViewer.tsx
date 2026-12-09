@@ -5,7 +5,8 @@ import {syncHalos,halosOf} from './graphics/pbr';
 import {ledTableHz} from './ledMeaning';
 import {portDisplayName} from './portNames';
 const SETTLE_S=springDuration(SPRING.settle);
-import {inspectCords} from './sceneCableAnchors';
+import {inspectCords,portHighlight} from './sceneCableAnchors';
+import {hlTokens} from './graphics/hlTokens';
 import {applyStudio} from './studioLight';
 import {partDragGate} from './poses';
 import {applySwapPose,resetSwapPoses,swapPartAt,swapTargets,worldPerMetre,type SwapPart,type SwapPose} from './chassis';
@@ -74,7 +75,7 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
   // Component picking: hover outline, click → onComponent.
   const ray=new T.Raycaster(),hlMat=new T.MeshBasicMaterial({color:0xfacc15,wireframe:true,transparent:true,opacity:.95,depthTest:false});
   // v40: parts glow along their own silhouette (hover soft blue, selected green with a short pulse) instead of wire boxes
-  void hlMat;const hover=silhouetteGlow(0x5aa9e6,{strength:.55}),sel=silhouetteGlow(0x0e8f6a,{pulse:true,reduced:()=>reduced.current});scene.add(hover.obj,sel.obj);
+  void hlMat;const tk=hlTokens(),hover=silhouetteGlow(tk.hover.getHex(),{strength:.55,radius:2+tk.thicknessPx*2}),sel=silhouetteGlow(tk.selected.getHex(),{pulse:true,reduced:()=>reduced.current,radius:2+tk.thicknessPx*2});scene.add(hover.obj,sel.obj);
   const fit=(m:T.Mesh,target:T.Object3D|undefined)=>{if(!target){m.visible=false;return;}const b=new T.Box3().setFromObject(target,true);if(b.isEmpty()){m.visible=false;return;}const sz=b.getSize(new T.Vector3());m.scale.set(sz.x*1.25+.02,sz.y*1.25+.02,sz.z*1.25+.02);b.getCenter(m.position);m.visible=true;};
   const compAt=(e:PointerEvent|MouseEvent)=>{if(!compCb.current)return;const r=renderer.domElement.getBoundingClientRect();ray.setFromCamera(new T.Vector2(((e.clientX-r.left)/r.width)*2-1,1-((e.clientY-r.top)/r.height)*2),camera);
    for(const h of ray.intersectObject(group,true)){if(h.object.userData?.component)return h.object;}return undefined;};
@@ -93,6 +94,9 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
    // port hover: the socket bore (userData.socket) or its port group (userData.slot)
    let port:string|null=null,hit:T.Object3D|null=null;if(hovCb.current){ray.setFromCamera(ndc(e),camera);for(const h of ray.intersectObject(group,true)){if(!shown(h.object))continue;let x:T.Object3D|null=h.object;while(x&&x!==group){const u=x.userData;if(typeof u?.socket==='string'){port=u.socket;hit=x;break;}if(u?.mapped&&typeof u.slot==='string'){port=u.slot;hit=x;break;}x=x.parent;}break;} // the first VISIBLE surface decides (raycasts also hit hidden parts)
     if(port!==lastPort){lastPort=port;
+     // v49: the hovered socket gets the aperture highlight (translucent fill + inset outline, token colours) — never a box
+     if(portHl){portHl.removeFromParent();disposeGroup(portHl);portHl=null;}
+     if(port&&hit instanceof T.Mesh&&typeof hit.userData?.socket==='string'){try{portHl=portHighlight({mesh:hit,side:(hit.userData.side as 'front'|'rear')??'front'} as never,0,false);}catch{portHl=null;}}
      // v40 port card: project the socket's box to a screen rect so the card sits beside the port, never over it
      let rect:{x:number;y:number;w:number;h:number}|undefined;if(port&&hit){const bb=new T.Box3().setFromObject(hit),cr=renderer.domElement.getBoundingClientRect();let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
       for(let k=0;k<8;k++){const v=new T.Vector3(k&1?bb.max.x:bb.min.x,k&2?bb.max.y:bb.min.y,k&4?bb.max.z:bb.min.z).project(camera);const sx=cr.left+(v.x+1)/2*cr.width,sy=cr.top+(1-v.y)/2*cr.height;x0=Math.min(x0,sx);y0=Math.min(y0,sy);x1=Math.max(x1,sx);y1=Math.max(y1,sy);}
@@ -100,7 +104,7 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
      hovCb.current(device.id,port,rect);}}
    renderer.domElement.style.cursor=o||port?'pointer':'';};
   const shown=(o:T.Object3D)=>{for(let x:T.Object3D|null=o;x;x=x.parent)if(!x.visible)return false;const m=(o as T.Mesh).material as T.Material|undefined;return !m||(m.visible!==false&&!(m.transparent&&m.opacity<.05));};
-  let lastPort:string|null=null,focusedComp:string|undefined=undefined;
+  let lastPort:string|null=null,focusedComp:string|undefined=undefined,portHl:T.Group|null=null;
   // QA hook (v41): the 360° view's port sockets in client px, and whether a ray there hits that socket (port card surface)
   const probe=()=>{const cr=renderer.domElement.getBoundingClientRect(),out:{scene:string;device:string;port:string;x:number;y:number;visible:boolean}[]=[],seen=new Set<string>();camera.updateMatrixWorld();group.updateMatrixWorld(true);
    group.traverse(o=>{const u=o.userData,p=typeof u?.socket==='string'?u.socket:u?.mapped&&typeof u.slot==='string'?u.slot:undefined;if(typeof p!=='string'||seen.has(p))return;seen.add(p);const c=new T.Box3().setFromObject(o).getCenter(new T.Vector3()).project(camera);

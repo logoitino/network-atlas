@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {hlTokens} from './graphics/hlTokens.ts';
 import {rebatch,lodTier} from './batch.ts';
 import {addFarFaces} from './farFace.ts';
 import {CABLE_STYLE,CABLE_TYPES,type CableType} from './cabling.ts';
@@ -191,18 +192,32 @@ export function portFromHits(hits:readonly T.Intersection[]):PortRef|null{
 }
 
 /** A flat outline (plus optional fill) placed just outside a socket face, in the socket's local space. */
-export function portHighlight(socket:PortSocket,color:number,selected:boolean):T.Group{
- const bounds=socketBounds(socket),size=bounds.getSize(new T.Vector3()),center=bounds.getCenter(new T.Vector3());
- const ow=size.x*(selected?1.7:1.55),oh=size.y*(selected?1.95:1.75),iw=size.x*1.12,ih=size.y*1.2;
- const frame=new T.Shape([new T.Vector2(-ow/2,-oh/2),new T.Vector2(ow/2,-oh/2),new T.Vector2(ow/2,oh/2),new T.Vector2(-ow/2,oh/2)]);
+/** v49: port highlight = a translucent fill exactly over the socket aperture plus an INSET outline of the token thickness — clipped to
+    the port's own rectangle, so it never spills onto neighbouring ports. `color` (legacy constant) is overridden by the highlight token. */
+/** v49: a thin VLAN-coloured ring on a socket's aperture edge, in WORLD space (added to the cable layer, so it is rebuilt with the
+    cables when the colour mode changes and never accumulates on the socket mesh). */
+export function portVlanRing(socket:PortSocket,color:string):T.Mesh{
+ const bounds=socketBounds(socket),size=bounds.getSize(new T.Vector3()),center=bounds.getCenter(new T.Vector3()),w=size.x,h=size.y,vt=Math.min(w,h)*.12;
+ const f=new T.Shape([new T.Vector2(-w/2,-h/2),new T.Vector2(w/2,-h/2),new T.Vector2(w/2,h/2),new T.Vector2(-w/2,h/2)]);
+ f.holes.push(new T.Path([new T.Vector2(-w/2+vt,-h/2+vt),new T.Vector2(-w/2+vt,h/2-vt),new T.Vector2(w/2-vt,h/2-vt),new T.Vector2(w/2-vt,-h/2+vt)]));
+ const m=new T.Mesh(new T.ShapeGeometry(f),new T.MeshBasicMaterial({color:new T.Color(color),side:T.DoubleSide,transparent:true,opacity:.95,depthWrite:false,toneMapped:false}));
+ m.position.set(center.x,center.y,(socket.side==='front'?bounds.max.z:bounds.min.z)+(socket.side==='front'?1:-1)*size.z*.3);
+ socket.mesh.updateMatrixWorld(true);m.applyMatrix4(socket.mesh.matrixWorld);m.renderOrder=19;m.raycast=()=>{};m.name='port VLAN ring';m.userData.noBatch=true;return m;
+}
+export function portHighlight(socket:PortSocket,color:number,selected:boolean,o:{tint?:string}={}):T.Group{
+ const bounds=socketBounds(socket),size=bounds.getSize(new T.Vector3()),center=bounds.getCenter(new T.Vector3()),tk=hlTokens();
+ const c=selected?tk.selected:tk.hover.clone();void color;
+ const w=size.x,h=size.y,t=Math.min(w,h)*Math.min(.3,.055*tk.thicknessPx),iw=Math.max(w*.2,w-2*t),ih=Math.max(h*.2,h-2*t);
+ const frame=new T.Shape([new T.Vector2(-w/2,-h/2),new T.Vector2(w/2,-h/2),new T.Vector2(w/2,h/2),new T.Vector2(-w/2,h/2)]);
  frame.holes.push(new T.Path([new T.Vector2(-iw/2,-ih/2),new T.Vector2(-iw/2,ih/2),new T.Vector2(iw/2,ih/2),new T.Vector2(iw/2,-ih/2)]));
  const g=new T.Group();g.name=selected?'selected port highlight':'hover port highlight';
- const ring=new T.Mesh(new T.ShapeGeometry(frame),new T.MeshBasicMaterial({color,side:T.DoubleSide,transparent:true,opacity:.95,depthWrite:false}));
- ring.renderOrder=20;ring.raycast=()=>{};g.add(ring);
- if(selected){
-  const fill=new T.Mesh(new T.PlaneGeometry(iw,ih),new T.MeshBasicMaterial({color,side:T.DoubleSide,transparent:true,opacity:.42,depthWrite:false}));
-  fill.renderOrder=21;fill.raycast=()=>{};fill.name='selected port fill';g.add(fill);
- }
+ const ring=new T.Mesh(new T.ShapeGeometry(frame),new T.MeshBasicMaterial({color:c,side:T.DoubleSide,transparent:true,opacity:selected?.95:.7,depthWrite:false,toneMapped:false}));
+ ring.renderOrder=20;ring.raycast=()=>{};ring.name='port highlight outline';ring.visible=tk.portStyle!=='fill';(ring.material as T.MeshBasicMaterial).opacity*=tk.strokeOpacity;g.add(ring);
+ const fill=new T.Mesh(new T.PlaneGeometry(iw,ih),new T.MeshBasicMaterial({color:c,side:T.DoubleSide,transparent:true,opacity:selected?tk.fill:tk.hoverFill,depthWrite:false,toneMapped:false}));
+ fill.renderOrder=21;fill.raycast=()=>{};fill.name=selected?'selected port fill':'hover port fill';fill.visible=tk.portStyle!=='outline';g.add(fill);
+ if(o.tint){/* VLAN overlay: a thin coloured ring on the aperture edge */const vt=Math.min(w,h)*.09,vf=new T.Shape([new T.Vector2(-w/2,-h/2),new T.Vector2(w/2,-h/2),new T.Vector2(w/2,h/2),new T.Vector2(-w/2,h/2)]);vf.holes.push(new T.Path([new T.Vector2(-w/2+vt,-h/2+vt),new T.Vector2(-w/2+vt,h/2-vt),new T.Vector2(w/2-vt,h/2-vt),new T.Vector2(w/2-vt,-h/2+vt)]));
+  const vr=new T.Mesh(new T.ShapeGeometry(vf),new T.MeshBasicMaterial({color:new T.Color(o.tint),side:T.DoubleSide,transparent:true,opacity:.95,depthWrite:false,toneMapped:false}));vr.renderOrder=19;vr.raycast=()=>{};vr.name='port VLAN ring';g.add(vr);}
+ g.userData.aperture={w,h};
  const out_=socket.side==='front'?1:-1;
  g.position.set(center.x,center.y,(socket.side==='front'?bounds.max.z:bounds.min.z)+out_*size.z*.35);
  g.userData.portHighlight=true;

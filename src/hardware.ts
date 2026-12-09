@@ -45,6 +45,8 @@ let scope:Scope|null=null;
 export const scopePeek=<T>(b:Board,key:string):T|undefined=>{const sc=active(b);return sc?scopeExtra.get(sc)?.get(key) as T|undefined:undefined;};
 /** True when `b` is the pinned immutable board (UI render / idle analysis): identity-keyed caches are safe. */
 export const isPinned=(b:Board)=>!!renderScope&&renderScope.b===b;
+/** True inside a withBoardCache scope for `b`, or when `b` is the pinned UI board: index-style caches over it are safe. */
+export const inBoardScope=(b:Board)=>!!active(b);
 const scopeExtra=new WeakMap<Scope,Map<string,unknown>>();
 export function scopeMemo<T>(b:Board,key:string,fn:()=>T):T{const sc=active(b);if(!sc)return fn();let m=scopeExtra.get(sc);if(!m)scopeExtra.set(sc,m=new Map());if(m.has(key))return m.get(key) as T;const v=fn();m.set(key,v);return v;}
 /** A cache scope kept across several separate calls on one immutable board (a build resumed in idle slices). */
@@ -127,7 +129,7 @@ const LINK_MEMO=new Map<string,{up:boolean;reason:string}>();
 /** 64-bit content hash (two FNV-style lanes + length) for short memo keys */
 export const hash64=(s:string)=>{let h1=0x811c9dc5,h2=0x9e3779b1;for(let i=0;i<s.length;i++){const ch=s.charCodeAt(i);h1=Math.imul(h1^ch,16777619);h2=Math.imul(h2^ch,2246822519);h2^=h2>>>15;}return (h1>>>0).toString(36)+'.'+(h2>>>0).toString(36)+'.'+s.length;};
 const devFp=(d:Device|undefined)=>{if(!d)return '∅';const sc=scope??renderScope;if(sc){sc.fps??=new WeakMap();const h=sc.fps.get(d);if(h)return h;const v=hash64(devFpRaw(d));sc.fps.set(d,v);return v;}return devFpRaw(d);};
-const devFpRaw=(d:Device|undefined)=>d?`${d.kind}|${d.modelKey??''}|${d.reference??''}|${d.power}|${d.disabled.join(',')}|${JSON.stringify(d.psus??null)}|${JSON.stringify(d.optics??null)}|${JSON.stringify(d.hw??null)}|${d.name}`:'∅';
+const devFpRaw=(d:Device|undefined)=>d?`${d.kind}|${d.modelKey??''}|${d.reference??''}|${d.power}|${d.disabled.join(',')}|${JSON.stringify(d.psus??null)}|${JSON.stringify(d.optics??null)}|${JSON.stringify(d.hw??null)}|${d.name}|${JSON.stringify((d as {opticPn?:unknown}).opticPn??null)}|${Object.entries(d.net?.ifaces??{}).filter(([,f])=>(f as {speed?:unknown}).speed!==undefined).map(([p,f])=>p+'='+(f as {speed?:unknown}).speed).join(',')}`:'∅'; /* the fitted part numbers and configured speeds decide an optic's line rate (A372) */
 let runKeyHook:((b:Board,c:Cable)=>string|undefined)|undefined;
 /** content key of a cable's whole passive run (every cable and device joined through patch panels) — copper channel length and
     panel compatibility depend on the run, not just the segment */
@@ -171,6 +173,9 @@ export function linkDetail(b:Board,c:Cable):{up:boolean;reason:string}{const v=l
  if(!f.up)return {up:false,reason:f.reason};return f.crc?{up:true,reason:`${v.reason} ${f.reason}`}:v;}
 function linkDetailCached(b:Board,c:Cable):{up:boolean;reason:string}{const sc=active(b);if(sc){const h=sc.links.get(c);if(h)return h;const v=linkDetailMemo(b,c);sc.links.set(c,v);return v;}return linkDetailMemo(b,c);}
 function linkDetailMemo(b:Board,c:Cable){const k=linkMemoKey(b,c);if(!k)return linkDetailRaw(b,c);const h=LINK_MEMO.get(k);if(h)return h;const v=linkDetailRaw(b,c);if(LINK_MEMO.size>20000)LINK_MEMO.clear();LINK_MEMO.set(k,v);return v;}
+/* optic line-rate check, installed by net/optlink.ts (keeps this module free of the engine import graph) */
+let OPTIC_RATE_HOOK:((b:Board,c:Cable)=>string|undefined)|undefined;
+export function setOpticRateHook(f:(b:Board,c:Cable)=>string|undefined){OPTIC_RATE_HOOK=f;}
 function linkDetailRaw(b:Board,c:Cable):{up:boolean;reason:string}{
  const local=offlineReason(b,c.a)||offlineReason(b,c.b);
  if(local)return {up:false,reason:local};
@@ -182,6 +187,7 @@ function linkDetailRaw(b:Board,c:Cable):{up:boolean;reason:string}{
   const reason=offlineReason(b,end);
   if(reason)return {up:false,reason};
  }
+ {const r=OPTIC_RATE_HOOK?.(b,c);if(r)return {up:false,reason:r};} /* an optic that cannot run at the far end's rate (A372) */
  if(c.type)return {up:true,reason:`${cableLabel(c)} carrier up.`};
  if(physical.material==='copper'&&c.media==='fiber')return {up:true,reason:'Legacy SFP28 DAC twinax carrier up.'};
  return {up:true,reason:c.media==='fiber'?'Optical link carrier up.':'Copper link carrier up.'};

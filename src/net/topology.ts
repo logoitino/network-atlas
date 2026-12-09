@@ -77,7 +77,7 @@ export type Ep={dev:Device;port:string};
 export type Link={/** cassette-path evaluation (polarity, reach, loss) when the run crosses MPO cassettes */fiber?:FiberPathReport;id:string;cables:string[];a:Ep;b:Ep;up:boolean;reason:string;speed:number;stack:boolean;/** surviving share of line rate (CRC retransmits, collisions, throttling) */eff?:number;wifi?:{ssid:string;vlan:number};members?:{a:string;b:string;cable:string;aDev?:Device;bDev?:Device;speed?:number;eff?:number}[];channel?:number};
 export type MlagInfo={peer:string;domain:string;formed:boolean;primary:boolean;dualPrimary:boolean;peerLinkPorts:Set<string>;mlagPorts:Set<string>};
 export type Chan={dev:string;id:number;protocol:'LACP'|'PAgP'|'none';members:{port:string;state:'P'|'I'|'s'|'D'|'H';why?:string}[];layer:'L2'|'L3';up:boolean;peer?:string};
-export type L3If={/** PPP point-to-point peer address (Dialer / Virtual-Access) */pppPeer?:string;key:string;dev:Device;name:string;kind:'nic'|'phys'|'sub'|'svi'|'loop'|'tun';port?:string;vlan?:number;ip?:string;mask?:string;mac:string;up:boolean;admin:boolean;speed:number;cost?:number;helper?:string[];method:'manual'|'DHCP'|'unset';vip?:boolean;/** VRF the interface belongs to (management = OOB mgmt0) — absent: global table */vrf?:string};
+export type L3If={/** HSRP/VRRP virtual interface: its group, the real interface and the election key */fhrp?:{group:string;iface:string;key:string};/** PPP point-to-point peer address (Dialer / Virtual-Access) */pppPeer?:string;key:string;dev:Device;name:string;kind:'nic'|'phys'|'sub'|'svi'|'loop'|'tun';port?:string;vlan?:number;ip?:string;mask?:string;mac:string;up:boolean;admin:boolean;speed:number;cost?:number;helper?:string[];method:'manual'|'DHCP'|'unset';vip?:boolean;/** VRF the interface belongs to (management = OOB mgmt0) — absent: global table */vrf?:string};
 export type StpState={role:StpPortRole['role'];state:StpPortRole['state'];cost:number;reason?:string};
 export type Adj={me:L3If;nbr:L3If;area:number;state:'FULL'|'2WAY';role:'DR'|'BDR'|'DROTHER'|'-';myRole:'DR'|'BDR'|'DROTHER'|'-';dr:string;bdr:string;priority:number};
 export type Vtep={peer:Device;vni:number;vlan:number;remoteVlan:number;src:string;dst:string;mtu:number};
@@ -241,7 +241,9 @@ export function rfPick(b:Board,cl:Device,aps:Device[]):RfPick{const w=cl.net!.wi
  const pick=cur&&cur.rssi>=thr?cur:cand[0];return {ap:pick.a,rssi:pick.rssi,band:pick.band,rate:rateFor(pick.rssi,pick.band),reason:'',sticky:!!cur&&pick===cur&&cur!==cand[0]};}
 /** memoised on exactly its inputs: Wi-Fi clients, radios (incl. positions) and the sites they stand in (walls / floors) */
 const WIFI_MEMO=new Map<string,{client:string;ap?:string;rest:Omit<WifiAssoc,'client'|'ap'>}[]>();
-export function wifiAssociations(b:Board):WifiAssoc[]{const cl=b.devices.filter(d=>d.net?.wifi&&isHostDev(d)&&d.kind!=='ap');if(!cl.length)return [];
+/** Wi-Fi associations, once per board cache scope (a guide pass asks per client) */
+export function wifiAssociations(b:Board):WifiAssoc[]{return scopeMemo(b,'net:wifiAssoc',()=>wifiAssociations0(b));}
+function wifiAssociations0(b:Board):WifiAssoc[]{const cl=b.devices.filter(d=>d.net?.wifi&&isHostDev(d)&&d.kind!=='ap');if(!cl.length)return [];
  const rad=b.devices.filter(d=>hasRadio(d)),sites=new Set([...cl,...rad].map(d=>d.site).filter((x):x is string=>!!x));
  const key=JSON.stringify([...cl,...rad])+'|'+JSON.stringify((b.sites??[]).filter(x=>sites.has(x.id)));
  const by=new Map(b.devices.map(d=>[d.id,d] as [string,Device]));const h=WIFI_MEMO.get(key);
@@ -345,7 +347,7 @@ function* buildLinksSteps(b:Board):Generator<string,Link[],void>{
  const cabById=new Map(b.cables.map(x=>[x.id,x] as [string,typeof x]));for(const l of links){if(l.cables.length!==1)continue;const cb=cabById.get(l.cables[0]);if(!cb||cb.media!=='copper')continue;const ea=at(b,cb.a.device),eb=at(b,cb.b.device);if(typeof (cb as {lengthM?:number}).lengthM!=='number'&&ea?.site&&eb?.site&&ea.site!==eb.site)continue; /* world map distance between sites is not a cable length (provider circuit) */
   const lenM=copperLength(LB??b,cb),cap=copperCap(cb.type,lenM),cl=physCopper(lenM);
   if(cap.mbps===0&&l.up){l.up=false;l.reason=cap.reason!;}else if(cap.mbps<l.speed){l.speed=cap.mbps;if(cap.reason)l.reason=`${l.reason} ${cap.reason}.`;}
-  if(cl.state==='errors'&&l.up){l.eff=(l.eff??1)*cl.eff!;l.reason=`${l.reason} ${cl.reason}.`;physOut.push({kind:'copper',severity:'warning',device:l.a.dev.id,port:l.a.port,peer:l.b.dev.id,cable:cb.id,eff:cl.eff,crcPerMin:300,title:`${lenM} m copper run ${l.a.dev.name}–${l.b.dev.name} beyond 100 m`,detail:`${cl.reason}. The link is up but marginal.`,log:`%ETH-4-CRC: ${ifName(l.a.dev,l.a.port)}: input CRC errors rising (channel ${lenM} m)`});}}
+  if(cl.state==='errors'&&l.up){l.eff=(l.eff??1)*cl.eff!;l.reason=`${l.reason} ${cl.reason}.`;physOut.push({kind:'copper',severity:'warning',device:l.a.dev.id,port:l.a.port,peer:l.b.dev.id,cable:cb.id,eff:cl.eff,crcPerMin:300,title:`${lenM} m copper run ${l.a.dev.name}–${l.b.dev.name} beyond 100 m`,detail:`${cl.reason}. The link is up but marginal.`,log:`${ifName(l.a.dev,l.a.port)}: input CRC errors rising (channel ${lenM} m) — see show interfaces counters errors` /* v49 truth A107: no ETH-4-CRC syslog exists; CRC shows in the counters */});}}
  yield 'links: physical layer';
  // physical layer: FEC, speed/duplex negotiation, optical margin and damage, flaps
  for(const l of links){if(!l.up||l.stack||l.wifi||l.cables.length<1)continue;const cb=cabById.get(l.cables[0]);if(!cb)continue;
@@ -384,6 +386,24 @@ export function tunnelCfgMatch(b:Board,d:Device,t:IpsecTunnel){let m=ipsecMatch(
  return m;}
 export type HaRole={role:'active'|'passive'|'standalone';group:string;peer?:string;reason:string;split?:boolean;hb:string[];pickup:boolean};
 const haLast=new Map<string,string>(),haFailovers=new Map<string,number>();
+/* HSRP / VRRP incumbency (AUDIT A083): the active router per group as the live runtime last saw it. A router that recovers with a
+   higher priority takes over only with preempt (HSRP: off by default; VRRP: on by default); with equal priority the incumbent stays.
+   Written only by the runtime's live view (recordFhrp) — what-if builds read it but never change it — and reset per runtime. */
+const FHRP_HIST=new Map<string,string>();
+export function resetFhrpHistory():void{FHRP_HIST.clear();}
+/* Boards the app will never edit in place (the CLI hands out a fresh board per edit): identity-keyed runtime caches are safe for them.
+   Tests and scripts that mutate a board in place never get marked, so they always take the content-checked path. */
+const IMMUTABLE=new WeakSet<Board>();
+export const markImmutable=(b:Board)=>{IMMUTABLE.add(b);};
+export const isImmutable=(b:Board)=>IMMUTABLE.has(b);
+/** Everything outside the board a build reads (HA cluster / SVL latch / HSRP-VRRP incumbency): a context cached for one board object
+    stays valid while this is unchanged. Small maps — cheap to compare. */
+export function historyKey():string{return JSON.stringify([...haLast])+'|'+JSON.stringify([...svlLatch])+'|'+fhrpHistStr();}
+/* the configured winner per group (highest priority, then address, over every member up or down) and whether tracking can move it:
+   an incumbent that IS that winner elects exactly like no history at all, so only the other entries need to enter cache keys —
+   recording the steady state never invalidates a cached island */
+const FHRP_TOP=new Map<string,{dev:string;prio:number;ip:string;tracked:boolean}>();
+const fhrpHistStr=(ids?:Set<string>)=>{const xs=[...FHRP_HIST].filter(([k,d])=>(!ids||ids.has(d))&&(FHRP_TOP.get(k)?.dev!==d||FHRP_TOP.get(k)?.tracked));return xs.length?JSON.stringify(xs):'';};
 export const haFailoverCount=(g:string)=>haFailovers.get(g)??0;
 /** HA election: eligible = powered and every monitored port up; highest priority wins (ties: lowest system MAC);
     without preempt the current active keeps the role; heartbeat links down while both run → split brain (both active). */
@@ -465,7 +485,7 @@ function buildIfs(b:Board,peer:Ctx['peer']){
   if(isHostDev(d)){
    const bond=d.net?.hostExtra?.bond;const nic=bond?.members.length?(bond.members.find(p=>linkUp(d,p))??bond.members[0]):d.kind==='phone'?'Cu1':ports(d).find(p=>linkUp(d,p))??(peer.has(pk(d.id,'WLAN'))?'WLAN':undefined)??ports(d).find(p=>peer.has(pk(d.id,p)))??ports(d)[0];
    // an IP phone learns its voice VLAN from the switch (CDP/LLDP-MED) and tags its own traffic with it
-   const sw=d.kind==='phone'?peer.get(pk(d.id,'Cu1'))?.peer:undefined,vv=sw&&sw.dev.kind==='switch'?voiceOf(sw.dev,sw.port):undefined;
+   const sw=d.kind==='phone'?peer.get(pk(d.id,'Cu1'))?.peer:undefined,vv=(()=>{const t=Number((d.net?.host as {vlanTag?:number}|undefined)?.vlanTag);if(t>=1&&t<=4094)return t; /* Windows `Set-NetAdapter -VlanID N`: the NIC tags every frame with N (the switch port must carry N tagged) */return sw&&sw.dev.kind==='switch'?voiceOf(sw.dev,sw.port):undefined;})();
    const h=hostAddressOf(d);
    list.push({key:pk(d.id,nic),dev:d,name:bond?bond.name:ifName(d,nic),kind:'nic',port:nic,...(vv?{vlan:vv}:{}),ip:h.ip,mask:h.mask,mac:macFor(d.id,bond?bond.members[0]:nic),up:on&&linkUp(d,nic),admin:!d.disabled.includes(nic),speed:portSpeed(d,nic),method:h.mode==='static'&&h.ip?'manual':h.ip?'DHCP':'unset'});
    for(const v of d.net?.hostExtra?.vlans??[])if(isIp(v.ip)&&isIp(v.mask))list.push({...list[0],key:pk(d.id,nic+'.'+v.vlan),name:`${list[0].name}.${v.vlan}`,kind:'sub',vlan:v.vlan,ip:v.ip,mask:v.mask,method:'manual'});
@@ -488,17 +508,21 @@ function buildIfs(b:Board,peer:Ctx['peer']){
   }
  }
  // HSRP (standby): the highest-priority router whose interface is up owns the virtual IP (extra L3If flagged vip).
- const groups=new Map<string,{i:L3If;prio:number;vip:string}[]>();
- for(const list of out.values())for(const i of [...list]){if(!i.ip||!i.mask||!i.up||(i.kind!=='phys'&&i.kind!=='svi'))continue;const n=i.dev.net;const sb=i.kind==='svi'?n?.svis?.[String(i.vlan)]?.standby:n?.ifaces?.[i.port??'']?.standby;
+ const groups=new Map<string,{i:L3If;prio:number;vip:string;preempt?:boolean;mac?:string}[]>();
+ for(const list of out.values())for(const i of [...list]){if(!i.ip||!i.mask||(i.kind!=='phys'&&i.kind!=='svi'))continue;const n=i.dev.net;const sb=i.kind==='svi'?n?.svis?.[String(i.vlan)]?.standby:n?.ifaces?.[i.port??'']?.standby;
   for(const [g,x] of Object.entries(sb??{})){if(!isIp(x.ip))continue;
    // routers only hear each other with the same protocol + version + authentication (VRRP also discards adverts with another interval)
    const xx=x as {proto?:string;version?:number;auth?:string;advert?:number;adv?:number;hello?:number};const proto=fhrpProtoOf(i.dev,xx),ver=proto==='hsrp'?(xx.version??1):3,auth=xx.auth??(proto==='hsrp'?'cisco':''),adv=proto==='vrrp'?(xx.adv??xx.advert??1):0;
-   /* one group per group number on a segment (hellos carry the VIP, but routers elect regardless of it: a mistyped VIP is HSRP-4-DIFFVIP1, not a second group) */const k=`${g}|*|${netOf(i.ip,i.mask)}|${proto}|${ver}|${auth}|${adv}|${cableComp(b).get(i.dev.id)??i.dev.id}`; /* hellos only reach routers cabled together: two sites reusing one VIP plan elect separately */const arr=groups.get(k)??[];const dec=(x.track??[]).filter(t=>TRACK_DOWN.has(`${i.dev.id}|${t.object}`)).reduce((s0,t)=>s0+(t.decrement??10),0);arr.push({i,prio:(x.priority??100)-dec,vip:x.ip!});groups.set(k,arr);}}
+   /* one group per group number on a segment (hellos carry the VIP, but routers elect regardless of it: a mistyped VIP is HSRP-4-DIFFVIP1, not a second group) */const k=`${g}|*|${netOf(i.ip,i.mask)}|${proto}|${ver}|${auth}|${adv}|${cableComp(b).get(i.dev.id)??i.dev.id}`; /* hellos only reach routers cabled together: two sites reusing one VIP plan elect separately */{const top=FHRP_TOP.get(k),pr=x.priority??100;if(!top||pr>top.prio||(pr===top.prio&&ip2n(i.ip)>ip2n(top.ip)))FHRP_TOP.set(k,{dev:i.dev.id,prio:pr,ip:i.ip,tracked:!!top?.tracked||!!(x.track??[]).length});else if((x.track??[]).length)top.tracked=true;}
+   if(!i.up)continue; /* configured members (up or not) define the static winner above; only live ones elect */
+   const arr=groups.get(k)??[];const dec=(x.track??[]).filter(t=>TRACK_DOWN.has(`${i.dev.id}|${t.object}`)).reduce((s0,t)=>s0+(t.decrement??10),0);arr.push({i,prio:(x.priority??100)-dec,vip:x.ip!,...((x as {preempt?:boolean}).preempt!==undefined?{preempt:(x as {preempt?:boolean}).preempt}:{}),...((x as {mac?:string}).mac?{mac:(x as {mac?:string}).mac}:{})});groups.set(k,arr);}}
  for(const [k,arr] of groups){const [g0,,,proto0]=k.split('|');
-  if(proto0==='varp'){for(const m of arr){const vm=(m.i.dev.net as {varpMac?:string}|undefined)?.varpMac??'00:1c:73:00:00:99';out.get(m.i.dev.id)!.push({...m.i,key:m.i.key+'#varp'+g0,ip:m.vip,mac:vm.toLowerCase(),vip:true,helper:undefined});}continue;} /* EOS VARP: every MLAG peer answers for the virtual gateway */
-  const win=arr.sort((a,b)=>b.prio-a.prio||ip2n(b.i.ip!)-ip2n(a.i.ip!))[0];const [g,,,proto,ver]=k.split('|');const vip=win.vip; /* the active router answers only its own configured VIP */const gn=Number(g);
+  if(proto0==='varp'){for(const m of arr){const vm=(m as {mac?:string}).mac??(m.i.dev.net as {varpMac?:string}|undefined)?.varpMac??'00:1c:73:00:00:99';out.get(m.i.dev.id)!.push({...m.i,key:m.i.key+'#varp'+g0,ip:m.vip,mac:vm.toLowerCase(),vip:true,helper:undefined});}continue;} /* EOS VARP: every MLAG peer answers for the virtual gateway */
+  const [g,,,proto,ver]=k.split('|');const ranked=arr.sort((a,b)=>b.prio-a.prio||ip2n(b.i.ip!)-ip2n(a.i.ip!));let win=ranked[0];
+  /* incumbency: the router that was active keeps the role unless a higher-priority router preempts (A083) */
+  const inc=arr.find(m=>m.i.dev.id===FHRP_HIST.get(k));if(inc&&inc!==win&&!(win.prio>inc.prio&&(win.preempt??proto==='vrrp')))win=inc;const vip=win.vip; /* the active router answers only its own configured VIP */const gn=Number(g);
   const vmac=proto==='vrrp'?'00:00:5e:00:01:'+gn.toString(16).padStart(2,'0').slice(-2):ver==='2'?'00:00:0c:9f:f'+(gn>>8&15).toString(16)+':'+(gn&255).toString(16).padStart(2,'0'):'00:00:0c:07:ac:'+gn.toString(16).padStart(2,'0').slice(-2);
-  out.get(win.i.dev.id)!.push({...win.i,key:win.i.key+'#hsrp'+g+'.'+proto+ver,ip:vip,mac:vmac,vip:true,helper:undefined});}
+  out.get(win.i.dev.id)!.push({...win.i,key:win.i.key+'#hsrp'+g+'.'+proto+ver,ip:vip,mac:vmac,vip:true,helper:undefined,fhrp:{group:g,iface:win.i.kind==='svi'?'Vlan'+win.i.vlan:win.i.port??win.i.name,key:k}});}
  // Out-of-band management port (mgmt0 / Management1 / GigabitEthernet0/0 / em0) in its own management VRF
  for(const d of b.devices){const m=mgmtCfg(d);if(!m||!isIp(m.ip)||!isIp(m.mask))continue;const l=out.get(d.id);if(!l)continue;
   l.push({key:pk(d.id,MGMT_PORT),dev:d,name:mgmtIfName(d),kind:'phys',port:MGMT_PORT,ip:m.ip,mask:m.mask,mac:macFor(d.id,MGMT_PORT),up:deviceOnline(d)&&!m.shutdown&&linkUp(d,MGMT_PORT),admin:!m.shutdown,speed:1000,method:'manual',...(mgmtInVrf(d)?{vrf:'management'}:{})});}
@@ -819,7 +843,9 @@ export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):
   // a frame on any member of a bundle reaches the bundle's interface (bond0 / Port-channel)
   if(!cand.length&&link.members){const mem=(i:L3If)=>link.members!.some(m=>(m.a===i.port&&(m.aDev??link.a.dev).id===d.id)||(m.b===i.port&&(m.bDev??link.b.dev).id===d.id));cand=ifs(d).filter(i=>i.kind!=='svi'&&i.kind!=='loop'&&mem(i));}
   const pickT=(xs:L3If[])=>xs.find(i=>i.mac===f.dst&&i.up)??xs[0]; /* the HSRP/VRRP virtual MAC owns its frames */
-  const t=tag===null?pickT(cand.filter(i=>i.kind==='nic'||i.kind==='phys')):pickT(cand.filter(i=>i.kind==='sub'&&i.vlan===tag));
+  /* a NIC that tags its own frames (IP phone voice VLAN, Windows `-VlanID`) accepts frames tagged with that VLAN; a vlanTag NIC ignores untagged ones */
+  const tagsOwn=(i:L3If)=>i.kind==='nic'&&!!(i.dev.net?.host as {vlanTag?:number}|undefined)?.vlanTag;
+  const t=tag===null?pickT(cand.filter(i=>(i.kind==='nic'&&!tagsOwn(i))||i.kind==='phys')):pickT(cand.filter(i=>(i.kind==='sub'||i.kind==='nic')&&i.vlan===tag));
   if(!t||(!t.ip&&t.kind!=='nic'&&f.kind!=='PPPoE'&&!(V6KINDS.has(f.kind)&&ip6On(t)))){drop(d,ep.port,tag===null?(cand.some(i=>i.kind==='sub')?'untagged frame: no IP on the physical interface (only dot1Q subinterfaces)':'no IP address on the receiving interface'):isHostDev(d)?`host NIC discards 802.1Q-tagged frame (VLAN ${tag})`:`no subinterface with encapsulation dot1Q ${tag}`,tag,last);return;}
   if(!accept(t)){rec?.emit({device:d.id,lastDevice:last,fromPort:ep.port,kind:f.kind,summary:f.summary,layers:{in:inL,out:[]},headers:H(tag),action:'drop',reason:'destination MAC does not match this interface (frame ignored)'});return;}
   rec?.emit({device:d.id,lastDevice:last,fromPort:ep.port,kind:f.kind,summary:f.summary,layers:{in:inL,out:[]},headers:H(tag),action:'receive'});
@@ -1136,7 +1162,10 @@ function buildRouting(c:Ctx){
   const peLb=(pe:Device)=>(sessions.get(pe.id)??[]).find(x=>vpnIps(pe).includes(x.ip))?.local;
   for(const pe of pes)for(const ip of vpnIps(pe))if(!(c.bgpUp.get(pe.id)??[]).includes(ip))vst.issues.push({device:pe.id,kind:'vpnv4',text:`${pe.name}: VPNv4 neighbor ${ip} is not an established BGP session (configure it under router bgp with update-source Loopback0 on both PEs)`});
   let sig='';
-  for(let it=0;it<5;it++){const ex=vpnExchange(vnodes,id=>(bg.table.get(id)??[]).flatMap(t=>t.paths.filter(p=>p.best)),peersOf,peLb,n=>vst!.vpnLabel.get(n.id)!,pe=>bRid(pe));
+  /* VPN label allocation (A045): per prefix by default (IOS-XE / NX-OS); one label per VRF with `mpls label mode per-vrf` */
+  const ppl=new Map<string,Map<string,{label:number;vrf:string;prefix:string;mask:string}>>();(vst as {ppl?:typeof ppl}).ppl=ppl;
+  const labelOf=(n:{d:Device;vrf:string;id:string},p:{prefix:string;mask:string})=>{if(perVrf(n.d))return vst!.vpnLabel.get(n.id)!;let m=ppl.get(n.d.id);if(!m)ppl.set(n.d.id,m=new Map());const k=n.vrf+'|'+p.prefix+'/'+p.mask;let e=m.get(k);if(!e){e={label:20000+m.size,vrf:n.vrf,prefix:p.prefix,mask:p.mask};m.set(k,e);}return e.label;};
+  for(let it=0;it<5;it++){const ex=vpnExchange(vnodes,id=>(bg.table.get(id)??[]).flatMap(t=>t.paths.filter(p=>p.best)),peersOf,peLb,labelOf,pe=>bRid(pe));
    for(const [id,ps] of ex.inject){const pe=realOf.get(id)!;for(const p of ps){const l=lspTo(vst,pe,vst.bestPre!.get(pe.id)??[],p.nextHop);if(!l){p.fixedValid=false;p.invalid=`next hop ${p.nextHop} (PE loopback) is not reachable in the IGP`;}else{const r=(vst.bestPre!.get(pe.id)??[]).find(x=>x.code!=='L'&&sameNet(p.nextHop,x.prefix,x.mask));p.igpMetric=r?.metric??0;}}}
    const ns=JSON.stringify([...ex.inject].map(([k,v])=>[k,v.map(p=>[p.prefix,p.mask,p.nextHop,p.asPath,p.fixedValid])]));vst.vpnv4=ex.rows;if(ns===sig)break;sig=ns;bg=computeBgp({...bgIn,inject:ex.inject});}}
  c.bgpTable=new Map([...bg.table].filter(([k])=>!realOf.has(k)));
@@ -1148,7 +1177,8 @@ function buildRouting(c:Ctx){
    for(const t of bg.table.get(id)??[])for(const p of t.paths){if(!p.vpn||!(p.best||p.multipath)||!p.valid)continue;const l=lspTo(vst,pe,vst.bestPre!.get(pe.id)??[],p.nextHop);if(!l)continue;
     list.push({code:'B',prefix:p.prefix,mask:p.mask,nextHop:p.nextHop,iface:l.iface,...(l.nextHop&&l.nextHop!==p.nextHop?{via:l.nextHop}:{}),ad:200,metric:p.med,mpls:{labels:[...l.labels,p.vpnLabel!],pe:p.vpnPe,vpnLabel:p.vpnLabel,...(l.reason?{broken:l.reason}:{})}} as RouteEntry);}
    vst.vrfRib.set(id.replace('#','|'),pickBest(list,bgpMaxPaths(pe)));if(bg.table.has(id))vst.vrfBgp.set(id.replace('#','|'),bg.table.get(id)!);}
-  for(const n of vnodes){let t=vst.lfib.get(n.d.id);if(!t)vst.lfib.set(n.d.id,t=new Map());const lb=vst.vpnLabel.get(n.id)!;t.set(lb,{inLabel:lb,outLabel:'pop',prefix:'vrf:'+n.vrf,mask:'',kind:'vpn',vrf:n.vrf});}
+  for(const n of vnodes){let t=vst.lfib.get(n.d.id);if(!t)vst.lfib.set(n.d.id,t=new Map());if(perVrf(n.d)){const lb=vst.vpnLabel.get(n.id)!;t.set(lb,{inLabel:lb,outLabel:'pop',prefix:'vrf:'+n.vrf,mask:'',kind:'vpn',vrf:n.vrf});continue;}
+   for(const e of (vst as {ppl?:Map<string,Map<string,{label:number;vrf:string;prefix:string;mask:string}>>}).ppl?.get(n.d.id)?.values()??[])if(e.vrf===n.vrf)t.set(e.label,{inLabel:e.label,outLabel:'pop',prefix:e.prefix,mask:e.mask,kind:'vpn',vrf:n.vrf});}
   delete vst.bestPre;c.vpn=vst;}
  // best per prefix by AD then metric (equal-cost entries kept)
  for(const [id,list] of pre){const by=new Map<string,RouteEntry[]>();for(const r of list){const k=r.prefix+'/'+r.mask+(r.code==='L'?'L':'');const cur=by.get(k);if(!cur||r.ad<cur[0].ad||(r.ad===cur[0].ad&&r.metric<cur[0].metric))by.set(k,[r]);else if(r.ad===cur[0].ad&&(r.metric===cur[0].metric||((r as {unequal?:boolean}).unequal&&r.code===cur[0].code))&&r.code!=='C'&&r.code!=='L'&&!cur.some(x=>x.nextHop===r.nextHop)&&cur.length<(r.code==='B'&&at(c.b,id)?bgpMaxPaths(at(c.b,id)!):MAX_PATHS))cur.push(r);}
@@ -1285,7 +1315,10 @@ export function domainOf(c:Ctx,i:L3If):string{const D=domains(c);let out=false;c
  if(i.vrf&&i.vrf!=='management'&&!out)return D.find(`${i.dev.id}|vrf|${i.vrf}`);
  return D.find(out&&i.port?`${i.dev.id}|out|${i.port}`:`${i.dev.id}|in`);}
 /** The interface owning `ip`, preferring one in `near`'s address domain, then its site, then any (up first). */
-export function ownerNear(c:Ctx,ip:string,near?:L3If|Device):L3If|undefined{const all:L3If[]=[];for(const l of c.ifs.values())for(const i of l)if(i.ip===ip)all.push(i);if(all.length<2||!near)return all.find(i=>i.up)??all[0];
+/* every interface address → its owners, in interface order, once per context (ownerNear runs per BGP peer / ARP target) */
+const IP_OWNERS=new WeakMap<Ctx,{ifs:Ctx['ifs'];m:Map<string,L3If[]>}>();
+const ipOwners=(c:Ctx,ip:string):L3If[]=>{let x=IP_OWNERS.get(c);if(!x||x.ifs!==c.ifs){const m=new Map<string,L3If[]>();for(const l of c.ifs.values())for(const i of l)if(i.ip){const a=m.get(i.ip);if(a)a.push(i);else m.set(i.ip,[i]);}x={ifs:c.ifs,m};IP_OWNERS.set(c,x);}return x.m.get(ip)??[];};
+export function ownerNear(c:Ctx,ip:string,near?:L3If|Device):L3If|undefined{const all:L3If[]=ipOwners(c,ip);if(all.length<2||!near)return all.find(i=>i.up)??all[0];
  const nearIf='key' in near?near:(c.ifs.get(near.id)??[]).find(i=>i.ip)??(c.ifs.get(near.id)??[])[0],dom=nearIf?domainOf(c,nearIf):undefined,site=('key' in near?near.dev:near).site;
  const rank=(i:L3If)=>(dom&&domainOf(c,i)===dom?0:2)+(site&&i.dev.site===site?0:1);return [...all].sort((x,y)=>rank(x)-rank(y)||Number(y.up)-Number(x.up))[0];}
 export type StackInfo={id:string;members:{device:string;number:number;role:'active'|'standby'|'member'}[];ring:'full'|'half'|'none';via:'cable'|'backplane'|'mixed'};
@@ -1315,7 +1348,7 @@ export function revFps(b:Board):RevFps{return scopeMemo(b,'net:fps',()=>{const d
  const {devices:_d,cables:_c,racks:_r,sites:_s,serviceCables:_sc,...rest}=b;const rs=JSON.stringify(rest);return {dev,cab,rack,site,far,rest:rs,restH:bigHash(rs),svc:JSON.stringify(b.serviceCables??null)};});}
 /** the content a device contributes to topology keys: map x/y zeroed unless RF needs it, and without the saved startup-config
     (text + saved flag), which never changes forwarding — a `write memory` keeps every topology cache */
-const stripDev=(d:Device):Device=>{const x=rfPositioned(d)?d:{...d,x:0,y:0};const n=d.net as {startup?:unknown;saved?:unknown}|undefined;if(n&&('startup' in n||'saved' in n)){const {startup:_s,saved:_v,...rest}=n;void _s;void _v;return {...x,net:rest} as Device;}return x;};
+const stripDev=(d:Device):Device=>{const x=rfPositioned(d)?d:{...d,x:0,y:0};const n=d.net as {startup?:unknown;saved?:unknown;startupSnap?:unknown}|undefined;if(n&&('startup' in n||'saved' in n||'startupSnap' in n)){const {startup:_s,saved:_v,startupSnap:_n,...rest}=n;void _s;void _v;void _n;return {...x,net:rest} as Device;}return x;}; /* startupSnap: the CLI's copy of the saved config, taken at the first change — never forwarding state */
 /* Interning: a content string ↦ a small integer, so cache keys hold numbers instead of kilobytes of JSON (native string hashing
    once per string object instead of re-hashing concatenated keys). Ids are never reused — after a reset the same content gets a
    new id, which can only cause a cache miss, never a false hit. */
@@ -1481,7 +1514,8 @@ function* buildByComponents(b:Board,sig:string):Generator<string,Ctx|undefined,v
   const sv=[...new Set(devs.flatMap(d=>svcBy.get(d.id)??[]))].sort((x,y)=>x-y).map(i=>svc[i]);
   const ha=devs.map(d=>{const g=(d.net?.ha as {group?:string}|undefined)?.group;return g&&haLast.has(g)?g+'='+JSON.stringify(haLast.get(g)):'';}).join(',');
   const latch=devs.filter(d=>svlLatch.has(d.id)).map(d=>d.id+'='+JSON.stringify(svlLatch.get(d.id))).join(',');
-  const key=[specVersion(),f.restH,gdev,ha,latch,devs.map(d=>devHash(f,d.id)).join(','),cabs.map(c=>intern(f.cab.get(c.id)??'')+'@'+(f.far.get(c.id)??'')).join(','),racks.map(x=>f.rack.get(x)).join(),sites.map(x=>f.site.get(x)).join(),JSON.stringify(sv),JSON.stringify(mine)].join('\u0001');
+  const fh=fhrpHistStr(ids);
+  const key=[specVersion(),f.restH,gdev,ha,latch,fh,devs.map(d=>devHash(f,d.id)).join(','),cabs.map(c=>intern(f.cab.get(c.id)??'')+'@'+(f.far.get(c.id)??'')).join(','),racks.map(x=>f.rack.get(x)).join(),sites.map(x=>f.site.get(x)).join(),JSON.stringify(sv),JSON.stringify(mine)].join('\u0001');
   let e=COMP_MEMO.get(key);
   // reuse only while the cached objects still hold this content (an earlier board edited in place must not leak in)
   if(e&&!e.devs.every((d,i)=>d===devs[i]||JSON.stringify(stripDev(d))===f.dev.get(devs[i].id)))e=undefined;
@@ -1535,7 +1569,7 @@ function* buildIslands(b:Board,f:RevFps,sub:Board,devs:Device[],cabs:Board['cabl
   const mine=idevs.flatMap(d=>tpIdx.get(d.id)??[]).sort((x,y)=>x-y).map(i=>tp[i]);
   const ha=idevs.map(d=>{const g=(d.net?.ha as {group?:string}|undefined)?.group;return g&&haLast.has(g)?g+'='+JSON.stringify(haLast.get(g)):'';}).join(',');
   const latch=idevs.filter(d=>svlLatch.has(d.id)).map(d=>d.id+'='+JSON.stringify(svlLatch.get(d.id))).join(',');
-  const key=['I',specVersion(),f.restH,gdev,ha,latch,idevs.map(d=>(ownIds.has(d.id)?'':'s')+devHash(f,d.id)).join(','),ic.map(c=>intern(f.cab.get(c.id)??'')+'@'+(f.far.get(c.id)??'')).join(','),racks.map(x=>f.rack.get(x)).join(),sites.map(x=>f.site.get(x)).join(),JSON.stringify(sv),JSON.stringify(mine)].join('\u0001');
+  const key=['I',specVersion(),f.restH,gdev,ha,latch,fhrpHistStr(new Set(idevs.map(d=>d.id))),idevs.map(d=>(ownIds.has(d.id)?'':'s')+devHash(f,d.id)).join(','),ic.map(c=>intern(f.cab.get(c.id)??'')+'@'+(f.far.get(c.id)??'')).join(','),racks.map(x=>f.rack.get(x)).join(),sites.map(x=>f.site.get(x)).join(),JSON.stringify(sv),JSON.stringify(mine)].join('\u0001');
   let e=ISLAND_MEMO.get(key);
   if(e&&!e.devs.every((d,i)=>d===idevs[i]||JSON.stringify(stripDev(d))===f.dev.get(idevs[i].id)))e=undefined;
   if(!e){const isub:Board={...b,devices:idevs,cables:ic,racks:racks.map(x=>rackById.get(x)).filter((x):x is Board['racks'][number]=>!!x),sites:sites.map(x=>siteById.get(x)).filter((x):x is NonNullable<Board['sites']>[number]=>!!x),serviceCables:sv};
@@ -1596,7 +1630,17 @@ function mergeCtx(b:Board,sig:string,ps:{cx:Ctx;devs:Device[];own?:Set<string>}[
  fiberReports.clear();for(const l of links)if(l.fiber)fiberReports.set(l.id,l.fiber);
  deadRuns=c.deadRuns!;poeCache.set(b,poe);physCache.set(b,c.phys);
  return c;}
+/** VPN labels per VRF instead of per prefix (`mpls label mode per-vrf`, A045) */
+const perVrf=(d:Device)=>!!(d.net as {mplsLabelPerVrf?:boolean}|undefined)?.mplsLabelPerVrf;
 type RootMeta={size?:number;p?:number;mac?:string;id:string;lone?:string};
+/* HA election without preempt depends on who was active before (HA clusters, SVL latch, HSRP/VRRP incumbency) */
+const sigOf=(b:Board)=>specVersion()+'|'+topoKey(b)+(haLast.size?'|ha:'+JSON.stringify([...haLast]):'')+(svlLatch.size?'|svl:'+[...svlLatch.keys()].join(','):'')+(FHRP_HIST.size?'|fhrp:'+fhrpHistStr():'');
+/** The live runtime records which router is active per HSRP/VRRP group (incumbency for the next build). The context it was built
+    from is also correct under the recorded history (electing with the winners as incumbents re-elects them), so it is memoised
+    under the new signature too — recording never forces a rebuild. */
+export function recordFhrp(c:Ctx):void{const next=new Map<string,string>();for(const list of c.ifs.values())for(const i of list){const f=(i as {fhrp?:{key:string}}).fhrp;if(i.vip&&f)next.set(f.key,i.dev.id);}
+ if(next.size===FHRP_HIST.size&&[...next].every(([k,v])=>FHRP_HIST.get(k)===v))return;
+ FHRP_HIST.clear();for(const [k,v] of next)FHRP_HIST.set(k,v);if(!INCR||ISOLATED)return;const sg=sigOf(c.b);if(!memo.has(sg)){if(memo.size>24)memo.delete(memo.keys().next().value!);memo.set(sg,c);}}
 /** port → link / far end, and each device's stack ports, from the link list (shared by the full build and island merges) */
 function peerMaps(links:Link[]):{peer:Ctx['peer'];stackPorts:Ctx['stackPorts']}{const peer:Ctx['peer']=new Map(),stackPorts:Ctx['stackPorts']=new Map();
  for(const l of links){if(l.members)for(const m of l.members){const ad=m.aDev??l.a.dev,bd=m.bDev??l.b.dev;peer.set(pk(ad.id,m.a),{link:l,peer:{dev:bd,port:m.b}});peer.set(pk(bd.id,m.b),{link:l,peer:{dev:ad,port:m.a}});}
@@ -1615,7 +1659,7 @@ function routingTail(c:Ctx):void{const b=c.b,links=c.links;
 function* buildCtxSteps(b:Board):Generator<string,Ctx,void>{
  useLanes(b);STACK_MASTER=new Map();STACK_NO=stackNumbers(b);
 /* a component sub-build (NOMEMO) never consults the memo and its sig / topo strings are never read (mergeCtx makes the board's own): skip the whole-board JSON */
- const sig=NOMEMO?`component#${++COMP_SEQ}`:specVersion()+'|'+topoKey(b)+(haLast.size?'|ha:'+JSON.stringify([...haLast]):'')+(svlLatch.size?'|svl:'+[...svlLatch.keys()].join(','):''); /* HA election without preempt depends on who was active before */yield 'signature';let hit=ISOLATED||NOMEMO||!INCR?undefined:memo.get(sig);if(hit&&hit.b===b)return hit;
+ const sig=NOMEMO?`component#${++COMP_SEQ}`:sigOf(b); /* HA election without preempt depends on who was active before */yield 'signature';let hit=ISOLATED||NOMEMO||!INCR?undefined:memo.get(sig);if(hit&&hit.b===b)return hit;
  // same content on a different board object: reuse only if the cached board's own objects still have that content (an earlier board edited in place must not leak into this one)
  /* fast path: the cached board holds the very same device/cable objects, whose content is what `sig` was just computed from */
  const same=(x:readonly unknown[],y:readonly unknown[])=>x===y||(x.length===y.length&&x.every((v,i)=>v===y[i]));

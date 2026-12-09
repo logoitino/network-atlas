@@ -160,11 +160,16 @@ export function LiveManageDrawer({
  useEffect(()=>{const h=window.setTimeout(()=>inRef.current?.focus({preventScroll:true}),0);return()=>window.clearTimeout(h);},[device.id]); /* keyboard focus in the command box when the console opens */
  // Like a console session with logging on: new syslog lines appear as the network changes.
  const seenLogs=useRef<{dev:string;last:string}>({dev:'',last:''});
- useEffect(()=>{const l=rt?.logs?.(board,device.id)??[];const seen=seenLogs.current,last=l[l.length-1]??'';
+ /* v48 re-check: reading the device's log builds an engine context (~0.4 s on a 2000-device world) — do it once the edit has
+    painted (idle, at most 400 ms later) instead of inside the commit */
+ useEffect(()=>{let done=false;const go=()=>{if(done)return;done=true;const l=rt?.logs?.(board,device.id)??[];const seen=seenLogs.current,last=l[l.length-1]??'';
   if(seen.dev===device.id&&last&&last!==seen.last){const i=seen.last?l.lastIndexOf(seen.last):-1;const fresh=l.slice(i+1).filter(x=>!/SYS-5-CONFIG_I/.test(x));if(fresh.length)setLog(prev=>{
    /* one message per state change: a line the command already printed (no shutdown → %LINK-3-UPDOWN) is not echoed again from the log */
    const tail=String(prev).slice(-6000);const msgOf=(x:string)=>{const k=x.indexOf('%');return k>=0?x.slice(k):x;};const nw=fresh.filter(x=>!tail.includes(msgOf(x)));return nw.length?appendLog(prev,'\n'+nw.join('\n')):prev;});}
-  seenLogs.current={dev:device.id,last};},[board,device.id]);
+  seenLogs.current={dev:device.id,last};};
+  const w=window as Window&{requestIdleCallback?:(f:()=>void,o?:{timeout:number})=>number;cancelIdleCallback?:(h:number)=>void};
+  if(board.devices.length<300){go();return;}const ric=typeof w.requestIdleCallback==="function"&&typeof w.cancelIdleCallback==="function";const h=ric?w.requestIdleCallback!(go,{timeout:400}):window.setTimeout(go,50);
+  return ()=>{if(ric)w.cancelIdleCallback!(h);else window.clearTimeout(h);};},[board,device.id]); // eslint-disable-line react-hooks/exhaustive-deps
  // Suggested commands from the live guide run here, one after another, exactly as if typed.
  const lastQueued=useRef(0);
  useEffect(()=>{

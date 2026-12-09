@@ -4,19 +4,20 @@
    next hop = peer address, unchanged across iBGP unless next-hop-self), well-known communities (no-export, no-advertise,
    local-AS) and the full best-path order with the reason each path won or lost. Pure and deterministic: the topology
    build calls computeBgp with the sessions it established and the pre-BGP routing tables, and installs what it returns. */
+import {bgpUpSince} from './features.ts';
 import type {Device} from '../board.ts';
 import type {RouteEntry,RouteMapEntry} from './types.ts';
 import {ip2n,maskLen,sameNet,isIp} from './ip.ts';
 import {flavorOf} from '../cli/common.ts';
 
 export type Origin='i'|'e'|'?';
-export type BgpPath={prefix:string;mask:string;nextHop:string;/** session the path arrived on (undefined = locally originated) */from?:string;fromAs?:number;
+export type BgpPath={/** seconds since the path was received (the session's uptime): older wins step 10 between eBGP paths */age?:number;prefix:string;mask:string;nextHop:string;/** session the path arrived on (undefined = locally originated) */from?:string;fromAs?:number;
  asPath:number[];origin:Origin;localPref:number;med:number;weight:number;communities:string[];ibgp:boolean;local:boolean;
  fromRrClient?:boolean;originator?:string;clusterList?:string[];routerId:string;igpMetric:number;valid:boolean;invalid?:string;/** validity decided by the caller (VPNv4 imports resolve through the LSP) */fixedValid?:boolean;/** imported from VPNv4 */vpn?:boolean;vpnLabel?:number;vpnPe?:string;best?:boolean;multipath?:boolean;reason?:string;iface?:string};
 export type BgpPrefix={prefix:string;len:number;mask:string;paths:BgpPath[]};
 export type BgpSession={peer:Device;ip:string;ebgp:boolean;iface:string;/** the local address the peer has configured for us (next-hop-self / eBGP next hop) */local:string};
 type Nbr={ip:string;remoteAs:number;routeReflectorClient?:boolean;routeMapIn?:string;routeMapOut?:string;weight?:number;nextHopSelf?:boolean;sendCommunity?:string};
-type BgpX={asn:number;routerId?:string;neighbors?:Nbr[];networks?:{prefix:string;mask:string;routeMap?:string}[];redistribute?:string[];defaultLocalPref?:number;clusterId?:string;alwaysCompareMed?:boolean};
+type BgpX={asn:number;routerId?:string;neighbors?:Nbr[];networks?:{prefix:string;mask:string;routeMap?:string}[];redistribute?:string[];defaultLocalPref?:number;clusterId?:string;alwaysCompareMed?:boolean;compareRouterId?:boolean};
 type RM=RouteMapEntry&{match?:{prefixList?:string;community?:string;asPath?:string};set?:{localPref?:number;med?:number;weight?:number;asPathPrepend?:number[];community?:string[];communityAdditive?:boolean;nextHop?:string}};
 const bgpOf=(d:Device)=>d.net!.bgp as unknown as BgpX;
 const nbrOf=(d:Device,ip:string)=>(bgpOf(d).neighbors??[]).find(n=>n.ip===ip);
@@ -47,7 +48,10 @@ export function applyRouteMap(d:Device,name:string|undefined,p:BgpPath,dir:'in'|
 // ------------------------------------------------------------------ best path
 const ORIGIN_RANK:Record<Origin,number>={i:0,e:1,'?':2};
 /** compare two valid paths; <0 → a better. Returns the decisive step for the explanation. */
-export function comparePaths(a:BgpPath,b:BgpPath,alwaysMed=false):{cmp:number;step:string}{
+/* Cisco's numbering (https://www.cisco.com/c/en/us/support/docs/ip/border-gateway-protocol-bgp/13753-25.html): 1 weight · 2 local-pref ·
+   3 locally originated · 4 AS-path · 5 origin · 6 MED · 7 eBGP over iBGP · 8 IGP metric · 9 multipath · 10 oldest eBGP path ·
+   11 router-id · 12 cluster-list length · 13 neighbor address (AUDIT A010, A014) */
+export function comparePaths(a:BgpPath,b:BgpPath,alwaysMed=false,compareRid=false):{cmp:number;step:string}{
  if(a.weight!==b.weight)return {cmp:b.weight-a.weight,step:`weight ${Math.max(a.weight,b.weight)} > ${Math.min(a.weight,b.weight)} (step 1)`};
  if(a.localPref!==b.localPref)return {cmp:b.localPref-a.localPref,step:`local-pref ${Math.max(a.localPref,b.localPref)} > ${Math.min(a.localPref,b.localPref)} (step 2)`};
  if(a.local!==b.local)return {cmp:a.local?-1:1,step:'locally originated (step 3)'};
@@ -56,14 +60,18 @@ export function comparePaths(a:BgpPath,b:BgpPath,alwaysMed=false):{cmp:number;st
  const sameAs=(a.asPath[0]??-1)===(b.asPath[0]??-1);if((alwaysMed||sameAs)&&a.med!==b.med)return {cmp:a.med-b.med,step:`lower MED ${Math.min(a.med,b.med)} < ${Math.max(a.med,b.med)} (step 6)`};
  if(a.ibgp!==b.ibgp)return {cmp:a.ibgp?1:-1,step:'eBGP preferred over iBGP (step 7)'};
  if(a.igpMetric!==b.igpMetric)return {cmp:a.igpMetric-b.igpMetric,step:`lower IGP metric to the next hop ${Math.min(a.igpMetric,b.igpMetric)} < ${Math.max(a.igpMetric,b.igpMetric)} (step 8)`};
- const ra=a.originator??a.routerId,rb=b.originator??b.routerId;if(ra!==rb)return {cmp:ip2n(ra)-ip2n(rb),step:`lower router-id ${ip2n(ra)<ip2n(rb)?ra:rb} (step 10)`};
- if((a.clusterList?.length??0)!==(b.clusterList?.length??0))return {cmp:(a.clusterList?.length??0)-(b.clusterList?.length??0),step:'shorter cluster list (step 11)'};
- return {cmp:ip2n(a.from??'0.0.0.0')-ip2n(b.from??'0.0.0.0'),step:`lower neighbor address ${ip2n(a.from??'0.0.0.0')<ip2n(b.from??'0.0.0.0')?a.from:b.from} (step 12)`};}
+ const ra=a.originator??a.routerId,rb=b.originator??b.routerId;
+ /* step 10: between two external paths keep the one received first (the oldest), unless `bgp bestpath compare-routerid` (or the
+    router-ids are equal) — route flaps then never move traffic between equally good exits */
+ if(!a.ibgp&&!b.ibgp&&!a.local&&!b.local&&!compareRid&&ra!==rb&&(a.age??0)!==(b.age??0))return {cmp:(b.age??0)-(a.age??0),step:`oldest eBGP path (received first) (step 10)`};
+ if(ra!==rb)return {cmp:ip2n(ra)-ip2n(rb),step:`lower router-id ${ip2n(ra)<ip2n(rb)?ra:rb} (step 11)`};
+ if((a.clusterList?.length??0)!==(b.clusterList?.length??0))return {cmp:(a.clusterList?.length??0)-(b.clusterList?.length??0),step:'shorter cluster list (step 12)'};
+ return {cmp:ip2n(a.from??'0.0.0.0')-ip2n(b.from??'0.0.0.0'),step:`lower neighbor address ${ip2n(a.from??'0.0.0.0')<ip2n(b.from??'0.0.0.0')?a.from:b.from} (step 13)`};}
 /** Rank the paths of one prefix, mark best (+ multipath up to maxPaths) and give every path its reason. */
-export function selectBest(paths:BgpPath[],maxPaths:number,alwaysMed=false):BgpPath[]{const valid=paths.filter(p=>p.valid);
- const ord=[...valid].sort((a,b)=>comparePaths(a,b,alwaysMed).cmp);const best=ord[0];
- for(const p of paths){p.best=false;p.multipath=false;if(!p.valid){p.reason=`invalid: ${p.invalid}`;continue;}if(p===best){p.reason=ord.length>1?`best: ${comparePaths(best,ord[1],alwaysMed).step}`:'best: only valid path';continue;}p.reason=`lost: ${comparePaths(best,p,alwaysMed).step}`;}
- if(best){best.best=true;let n=1;for(const p of ord.slice(1)){if(n>=maxPaths)break;const s=comparePaths(best,p,alwaysMed).step;if(/step (1|2|3|4|5|6|7|8)\)/.test(s))continue; /* only paths equal through IGP metric share the load */if(p.ibgp!==best.ibgp)continue;p.multipath=true;p.reason=`multipath (equal through step 8)`;n++;}}
+export function selectBest(paths:BgpPath[],maxPaths:number,alwaysMed=false,compareRid=false):BgpPath[]{const valid=paths.filter(p=>p.valid);
+ const ord=[...valid].sort((a,b)=>comparePaths(a,b,alwaysMed,compareRid).cmp);const best=ord[0];
+ for(const p of paths){p.best=false;p.multipath=false;if(!p.valid){p.reason=`invalid: ${p.invalid}`;continue;}if(p===best){p.reason=ord.length>1?`best: ${comparePaths(best,ord[1],alwaysMed,compareRid).step}`:'best: only valid path';continue;}p.reason=`lost: ${comparePaths(best,p,alwaysMed,compareRid).step}`;}
+ if(best){best.best=true;let n=1;for(const p of ord.slice(1)){if(n>=maxPaths)break;const s=comparePaths(best,p,alwaysMed,compareRid).step;if(/step (1|2|3|4|5|6|7|8)\)/.test(s))continue; /* only paths equal through IGP metric share the load */if(p.ibgp!==best.ibgp)continue;p.multipath=true;p.reason=`multipath (equal through step 8)`;n++;}}
  return paths;}
 
 // ------------------------------------------------------------------ propagation
@@ -94,7 +102,7 @@ export function computeBgp(inp:BgpInput):BgpOutput{const {routers,sessions,pre}=
   const out=new Map<string,BgpPath>();const tab:BgpPrefix[]=[];
   for(const [,ps] of all){for(const p of ps){if(p.local){p.valid=true;continue;}if(p.fixedValid!==undefined){p.valid=p.fixedValid;continue;}const ig=inp.connected(d,p.nextHop)?undefined:igp(d,p.nextHop);const conn=inp.connected(d,p.nextHop);
     p.igpMetric=conn?0:ig?.metric??0;p.valid=conn||!!ig;if(!p.valid)p.invalid=`next hop ${p.nextHop} is not reachable (no IGP route${p.ibgp?' — the eBGP next hop is carried unchanged into iBGP; use next-hop-self or advertise the link':''})`;}
-   selectBest(ps,inp.maxPaths(d),!!bgpOf(d).alwaysCompareMed);const b=ps.find(p=>p.best);if(b)out.set(key(b),b);tab.push({prefix:ps[0].prefix,mask:ps[0].mask,len:maskLen(ps[0].mask),paths:ps});}
+   selectBest(ps,inp.maxPaths(d),!!bgpOf(d).alwaysCompareMed,!!bgpOf(d).compareRouterId);const b=ps.find(p=>p.best);if(b)out.set(key(b),b);tab.push({prefix:ps[0].prefix,mask:ps[0].mask,len:maskLen(ps[0].mask),paths:ps});}
   bestOf.set(d.id,out);return tab;};
  const tables=new Map<string,BgpPrefix[]>();
  for(let round=0;round<24;round++){let changed=false;
@@ -109,14 +117,18 @@ export function computeBgp(inp:BgpInput):BgpOutput{const {routers,sessions,pre}=
      const cm=b.communities.map(x=>x.toLowerCase());if(cm.includes('no-advertise'))continue;if(s.ebgp&&(cm.includes('no-export')||cm.includes('local-as')))continue;
      if(s.ebgp&&b.asPath.includes(pg.asn))continue; /* the peer would drop it anyway (AS loop) */
      let p:BgpPath={...b,vpn:undefined,vpnLabel:undefined,vpnPe:undefined,fixedValid:undefined,invalid:undefined,asPath:[...b.asPath],communities:sendsCommunity(d,n)?[...b.communities]:[],clusterList:b.clusterList?[...b.clusterList]:undefined};
+     /* eBGP next hop = the local address of the session (RFC 4271 §5.1.3 default). Simplification (AUDIT A021): the "third-party"
+        next hop on a shared subnet is not modelled. */
      if(s.ebgp){p=applyRouteMap(d,n?.routeMapOut,p,'out',g.asn)!;if(!p)continue;p.asPath=[g.asn,...p.asPath];p.nextHop=s.local;p.localPref=pg.defaultLocalPref??100;p.med=(n?.routeMapOut&&p.med!==b.med)?p.med:(b.local?b.med:0);p.weight=0;p.originator=undefined;p.clusterList=undefined;}
-     else{p=applyRouteMap(d,n?.routeMapOut,p,'out',g.asn)!;if(!p)continue;if(b.local||n?.nextHopSelf)p.nextHop=s.local;p.weight=0;
+     else{p=applyRouteMap(d,n?.routeMapOut,p,'out',g.asn)!;if(!p)continue;
+      /* next-hop-self rewrites eBGP-learned (and local) routes only; a reflected iBGP route keeps its next hop unless `next-hop-self all` (A020) */
+      if(b.local||(n?.nextHopSelf&&(!b.ibgp||(n as {nextHopSelfAll?:boolean}).nextHopSelfAll)))p.nextHop=s.local;p.weight=0;
       if(b.ibgp&&rr){p.originator=b.originator??b.routerId;p.clusterList=[clusterOf(d),...(b.clusterList??[])];}}
      p.local=false;exp.set(key(p),p);}
     // receive side (peer): inbound loop checks, policy, attributes
     const pn=nbrOf(peer,rs.ip);const inMap=ribIn.get(peer.id)!.get(rs.ip)!;const next=new Map<string,BgpPath>();
     for(const [k,p0] of exp){if(s.ebgp&&p0.asPath.includes(pg.asn))continue;const prid=rid.get(peer.id)!;if(!s.ebgp&&(p0.originator===prid||(p0.clusterList??[]).includes(clusterOf(peer))))continue;
-     let p:BgpPath|undefined={...p0,from:rs.ip,fromAs:s.ebgp?g.asn:pg.asn,ibgp:!s.ebgp,routerId:me,fromRrClient:!!pn?.routeReflectorClient,weight:pn?.weight??0,iface:rs.iface,best:false,multipath:false};
+     let p:BgpPath|undefined={...p0,from:rs.ip,fromAs:s.ebgp?g.asn:pg.asn,ibgp:!s.ebgp,routerId:me,fromRrClient:!!pn?.routeReflectorClient,weight:pn?.weight??0,iface:rs.iface,best:false,multipath:false,age:bgpUpSince(peer,rs.ip)}; /* received when the session came up: its age orders equal eBGP paths (step 10) */
      if(s.ebgp)p.localPref=pg.defaultLocalPref??100;
      p=applyRouteMap(peer,pn?.routeMapIn,p,'in',pg.asn);if(p)next.set(k,p);}
     const sig=(m:Map<string,BgpPath>)=>JSON.stringify([...m].map(([k,p])=>[k,p.nextHop,p.asPath,p.localPref,p.med,p.weight,p.communities,p.originator,p.clusterList,p.origin]));

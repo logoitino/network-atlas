@@ -261,7 +261,8 @@ test('IOS-XE licensing: BGP on a Catalyst gets "license boot level network-advan
  const p=planNetwork(defaultRequest('commercial'));
  const t={...p.board,devices:p.board.devices.map(d=>d.id==='core-1'?{...d,net:{...d.net,saved:false,startup:undefined,bgp:{asn:65020,routerId:'10.254.20.1',neighbors:[{ip:'10.255.0.0',remoteAs:65000}],networks:[{prefix:'10.20.10.0',mask:'255.255.254.0'}]}}}:d)} as Board;
  const g=buildGuide(t,[]),mine=g.filter(s=>s.device==='core-1');const li=mine.findIndex(s=>/switch to Network Advantage and reload/.test(s.title));
- assert.ok(li>=0,'licence step');assert.deepEqual(mine[li].cli,['configure terminal','license boot level network-advantage','end','write memory','reload','','enable']);
+ // audit A193: Catalyst 9000 documents the boot level with its DNA add-on
+ assert.ok(li>=0,'licence step');assert.deepEqual(mine[li].cli,['configure terminal','license boot level network-advantage addon dna-advantage','end','write memory','reload','','enable']);
  const bgpAt=mine.findIndex(s=>(s.cli??[]).some(l=>/^router bgp/.test(l)));assert.ok(bgpAt>li,'licence + reload before router bgp');
  for(const run of ['planner','ui'] as const){
   const b=run==='planner'?applyGuide(factoryReset(t),g):(()=>{const r=runRemainingSteps(factoryReset(t),g,new Set(),createNetRuntime(),new Map());assert.deepEqual(r.problems.map(x=>`${g[x.i].title}: ${x.reason}`),[]);return {board:r.board,log:[]};})();

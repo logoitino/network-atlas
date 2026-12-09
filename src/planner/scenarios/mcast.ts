@@ -75,7 +75,7 @@ export function planMulticastVideo(req:PlanRequest):Draft&{extra:(b:Board)=>Chec
   'Each router accepts multicast only on the interface it would use to reach the source (the RPF check): unicast routing (OSPF here) is what keeps the tree loop-free.',
   'IGMP snooping is the switch reading those reports: without it a switch floods multicast to every port in the VLAN, which is exactly what PC-NOJOIN would then see.');
  dr.config.push(
-  'Every router: `ip multicast-routing distributed`, `ip pim rp-address 10.255.0.2`, `ip pim sparse-mode` on every routed interface (RP-1 also on its loopback), OSPF area 0 for the unicast routes PIM follows.',
+  'Every router: `ip multicast-routing` (Cisco documents the step as `ip multicast-routing [distributed]` on both the Catalyst 9300 and IOS-XE routers — the optional `distributed` keyword turns on Multicast Distributed Switching, which this lab does not need), `ip pim rp-address 10.255.0.2`, `ip pim sparse-mode` on every routed interface (RP-1 also on its loopback), OSPF area 0 for the unicast routes PIM follows.',
   'R2 / R3: `ip igmp version 2` on the receiver LAN (they are the IGMP queriers).',
   'SW-2 / SW-3: `ip igmp snooping` (the default), all ports in VLAN 1.',
   'Receivers: join 239.1.1.1 (`iperf -s -u -B 239.1.1.1` starts a listener and sends the IGMP report). The source sends with `iperf -c 239.1.1.1 -u -T 32`: the default multicast TTL of 1 would never leave the first router.');

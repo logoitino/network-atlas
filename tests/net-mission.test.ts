@@ -27,7 +27,7 @@ test('explainPath on a broken path ends with the failing step and its reason; in
 
 test('explainPath across an L3VPN shows the VRF lookup and the label operations',()=>{
  const L=l3vpn({wan:true});const x=explainPath(L.b,'ce1','10.2.2.1');assert.equal(x.ok,true);const t=x.steps.map(s=>`[${s.layer}] ${s.text}`).join('\n');
- assert.match(t,/\[L3\] PE1: arrived on GigabitEthernet0\/0\/1 \(VRF A\); routing lookup for 10\.2\.2\.1 → B 10\.2\.2\.0\/24/);assert.match(t,/\[MPLS\] PE1: MPLS push \[\d+, 10000\]/);assert.match(t,/\[MPLS\] P: MPLS pop/);assert.match(t,/\[MPLS\] PE2: MPLS pop VPN label 10000/);
+ assert.match(t,/\[L3\] PE1: arrived on GigabitEthernet0\/0\/1 \(VRF A\); routing lookup for 10\.2\.2\.1 → B 10\.2\.2\.0\/24/);assert.match(t,/\[MPLS\] PE1: MPLS push \[\d+, 2\d{4}\]/);assert.match(t,/\[MPLS\] P: MPLS pop/);assert.match(t,/\[MPLS\] PE2: MPLS pop VPN label 2\d{4}/);
  assert.match(x.summary,/across an MPLS core/);});
 
 test('milestoneStatus: every checkpoint kind on the L3VPN, 802.1X and multicast labs — and the right ones flip when broken',()=>{

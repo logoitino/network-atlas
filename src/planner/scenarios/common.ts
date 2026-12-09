@@ -67,12 +67,13 @@ import {runLiveCli,consoleStartCli} from '../../manage.ts';
 import {cliName as cliNameOf} from '../../cli/common.ts';
 /** The interface name a person types for a cabled port on this device (`GigabitEthernet0/0/1`, `Ethernet3` …). */
 export const ifName=(k:Kit,id:string,port:string)=>cliNameOf(k.d(id),port);
-export function typeConfig(k:Kit,id:string,lines:string[],o:{flavor?:'ios'|'eos'|'nxos'|'junos';license?:'network-advantage'|'network-premier'}={}):void{
+export function typeConfig(k:Kit,id:string,lines:string[],o:{flavor?:'ios'|'eos'|'nxos'|'junos'|'panos'|'fortios';license?:'network-advantage'|'network-premier'}={}):void{
  const i=k.b.devices.findIndex(d=>d.id===id);if(i<0)throw new Error(`typeConfig: no device ${id}`);
  // a Catalyst switch that routes BGP/VRFs needs Network Advantage active (the guide adds its own licence-and-reload step)
  const d0=k.b.devices[i];k.b.devices[i]={...d0,net:{...(d0.net??{}),setupDone:true,...(o.license?{license:o.license}:{})} as never};
- const enter=o.flavor==='junos'?['configure']:o.flavor==='nxos'?['configure terminal']:o.flavor==='eos'?['enable','configure']:['enable','configure terminal'];
- const leave=o.flavor==='junos'?['commit','exit']:['end'];
+ // each CLI has its own way in and out of configuration mode; PAN-OS and FortiOS configure from their own prompt
+ const enter=o.flavor==='junos'?['configure']:o.flavor==='panos'?['configure']:o.flavor==='fortios'?[]:o.flavor==='nxos'?['configure terminal']:o.flavor==='eos'?['enable','configure']:['enable','configure terminal'];
+ const leave=o.flavor==='junos'?['commit','exit']:o.flavor==='panos'?['commit','exit']:o.flavor==='fortios'?[]:['end'];
  let b=k.b,s=consoleStartCli(k.b.devices[i]);const bad:string[]=[];
  for(const line of [...enter,...lines,...leave]){const r=runLiveCli(b,id,s,line);b=r.board;s=r.session;
   if(/% ?(Invalid|Incomplete|Ambiguous|Unknown)|^\s*\^|syntax error|unknown command|^\s*error:/m.test(r.output))bad.push(`${line} → ${r.output.trim().split('\n').slice(0,2).join(' / ')}`);}

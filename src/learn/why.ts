@@ -8,6 +8,7 @@ import {ports} from '../board.ts';
 import type {LearnerLevel} from './levels.ts';
 import {vendorize} from './vendorText.ts';
 import {flavorOf} from '../cli/common.ts';
+import {citesFor,type Cite} from './citations.ts';
 
 export type WhyTopic=
  |'cable-category'|'fiber-type'|'optic-reach'|'patch-panel'|'labels'|'ab-power'|'cable-management'|'airflow'|'grounding'|'console'|'poe'|'rack-placement'
@@ -15,7 +16,8 @@ export type WhyTopic=
  |'network'|'switch'|'router'|'firmware'|'verify'|'static-route'|'default-route'|'floating-static'|'rip'|'ospf'|'eigrp'|'bgp'|'ecmp'|'vxlan'|'ssid'|'guest-isolation'|'qos'|'ipsec'|'sdwan'|'save-config'|'ip-address'|'gateway'
  |'bgp-attributes'|'route-reflector'|'next-hop-self'|'vrf'|'rd-rt'|'mpls-ldp'|'mp-bgp'|'dot1x'|'mab'|'radius'|'nac-vlans'|'igmp'|'igmp-snooping'|'pim-sm'|'rpf';
 type Depth={why:string;whatIf:string};
-export type WhyEntry={topic:WhyTopic;title:string;kind:'physical'|'network';beginner:Depth;intermediate:Depth;expert:Depth;/** glossary term / exercise to open for more */more?:string};
+export type WhyEntry={topic:WhyTopic;title:string;kind:'physical'|'network';beginner:Depth;intermediate:Depth;expert:Depth;/** glossary term / exercise to open for more */more?:string;
+ /** sources for the facts in this topic (truth audit) */cite?:Cite[]};
 const W=(topic:WhyTopic,title:string,kind:WhyEntry['kind'],b:[string,string],i:[string,string],e:[string,string],more?:string):WhyEntry=>({topic,title,kind,beginner:{why:b[0],whatIf:b[1]},intermediate:{why:i[0],whatIf:i[1]},expert:{why:e[0],whatIf:e[1]},...(more?{more}:{})});
 
 export const WHY:WhyEntry[]=[
@@ -24,7 +26,7 @@ export const WHY:WhyEntry[]=[
  W('bgp-attributes','Why local-preference, AS-path prepend and MED','network',
   ['You can tell your own routers which internet provider to use for going out, and politely ask the internet to come back in through the other one.','Without it the routers pick an exit by a tie-breaker — often the expensive or slower link — and you cannot choose.'],
   ['Local-preference (higher wins, shared inside your AS by iBGP) picks your outbound exit; AS-path prepend makes one path look longer to the outside, steering inbound traffic; MED hints to one neighbor AS which of your links to prefer.','Prepend on the wrong side or local-pref set outbound does nothing; MED is ignored when the paths come from different provider ASes.'],
-  ['Best path: weight → local-pref → locally originated → AS-path length → origin → MED (same neighbor AS unless always-compare-med) → eBGP over iBGP → IGP cost to next hop → router ID. Outbound is yours to decide (local-pref); inbound is only influenced (prepend, MED, communities like provider local-pref).','Providers often override customer prepends with their own local-pref; heavy prepending (>3) rarely helps and widens convergence; inconsistent MED across routers causes path oscillation.'],'bgp-te'),
+  ['Best path (simplified Cisco order): weight → local-pref → locally originated → (AIGP) → AS-path length → origin → MED (same neighbor AS unless always-compare-med) → eBGP over iBGP → IGP cost to next hop → oldest eBGP path → router ID → shortest cluster list → lowest neighbor address. Outbound is yours to decide (local-pref); inbound is only influenced (prepend, MED, communities like provider local-pref).','Providers often override customer prepends with their own local-pref; heavy prepending (>3) rarely helps and widens convergence; inconsistent MED across routers causes path oscillation.'],'bgp-te'),
  W('route-reflector','Why route reflectors','network',
   ['Instead of every router talking to every other router, they all talk to one or two "reflector" routers that pass the news along.','With many routers, everyone would need a connection to everyone else — dozens of sessions that are easy to get wrong.'],
   ['iBGP does not pass routes learned from one iBGP peer to another (split horizon), so it needs a full mesh: n(n−1)/2 sessions. A route reflector re-advertises client routes to other clients; two RRs with the same cluster ID give redundancy.','Without an RR or full mesh some routers silently never learn routes; two RRs with different cluster IDs reflect each other\'s updates and double the table.'],
@@ -59,7 +61,7 @@ export const WHY:WhyEntry[]=[
   ['Tune tx-period/max-reauth so MAB starts in seconds, not 90 s; order dot1x mab with priority dot1x lets a PC that later starts its supplicant upgrade from MAB; profiling (CDP/LLDP/DHCP) improves MAB decisions.','A MAC copied from a printer label gets the printer\'s access; long 802.1X timers delay MAB devices past their DHCP timeout.'],'dot1x-nac'),
  W('radius','Why RADIUS (and the shared key)','network',
   ['The switch asks a central server "is this person allowed?" — one place to manage everyone.','Every switch would need its own list of users, and changes would never be in sync.'],
-  ['RADIUS (UDP 1812/1813) carries the authentication request from the switch (NAS) to the server; a shared secret signs and protects the exchange, and the server must list the switch as a client.','A wrong key or a switch not listed as a client: the server silently drops the requests and every port fails (or falls to the critical VLAN).'],
+  ['RADIUS (UDP 1812/1813) carries the authentication request from the switch (NAS) to the server; a shared secret signs and protects the exchange, and the server must list the switch as a client.','A wrong key or a switch not listed as a client: for 802.1X/EAP the server silently discards the request (Message-Authenticator check), so the switch sees a dead server and ports fall to the critical VLAN; for MAB/PAP many servers answer Access-Reject instead, so ports fail authentication.'],
   ['Use two servers with dead-criteria and deadtime; source RADIUS from a fixed interface/IP the server knows; RADIUS encrypts only the password attribute — use RadSec/IPsec on untrusted paths; TACACS+ is for device administration, RADIUS for network access.','No dead-server detection means each request waits for every timeout before failing over — users see 30+ s logins.'],'dot1x-nac'),
  W('nac-vlans','Why guest, auth-fail and critical VLANs','network',
   ['Devices that fail the check still get somewhere safe (a guest network), and if the server is down, staff are not locked out.','A failed login or a server outage would leave the port completely dead.'],
@@ -93,7 +95,7 @@ export const WHY:WhyEntry[]=[
  W('optic-reach','Why this optic','physical',
   ['The optic is the little light module in the port; it must match the distance and the fiber.','Wrong optic = no link, even with a perfect cable.'],
   ['SR for short multimode runs, LR for single-mode up to 10 km, DAC copper for a few metres inside a rack (cheapest, lowest power).','A DAC across the room will not reach; an LR optic on multimode overloads or fails.'],
-  ['Budget the link: transmit power − fiber loss (dB/km) − connector/splice loss must stay above receiver sensitivity with 3 dB margin; DAC/AOC trade reach for cost and power per port.','Over budget the link flaps with FEC errors; too hot (LR into a short patch) can saturate the receiver — use an attenuator.'],'optics-101'),
+  ['Budget the link: transmit power − fiber loss (dB/km) − connector/splice loss must stay above receiver sensitivity with margin (typically about 3 dB); DAC/AOC trade reach for cost and power per port.','Over budget the link flaps with FEC errors; too hot (LR into a short patch) can saturate the receiver — use an attenuator.'],'optics-101'),
  W('patch-panel','Why a patch panel','physical',
   ['The long cable from each desk ends on a panel; short patch cords connect the panel to the switch.','Without it, every move means re-running long cables and the rack becomes a tangle.'],
   ['The permanent link (wall to panel) is tested once and never touched; changes happen with patch cords. This is TIA-568 structured cabling.','Plugging horizontal cable straight into switches stresses the solid core and makes swaps risky.'],
@@ -105,11 +107,11 @@ export const WHY:WhyEntry[]=[
  W('ab-power','Why two power feeds (A and B)','physical',
   ['Each power supply plugs into a different power strip, fed by a different circuit.','If one circuit trips, a device on one feed goes dark.'],
   ['PSU 1 → PDU A, PSU 2 → PDU B, each feed sized to carry the whole rack alone (N+N).','Both cords on the same PDU means one breaker takes the device down; overloaded feeds trip together on failover.'],
-  ['A/B feeds from separate UPS paths give concurrent maintainability (Tier III); each feed must stay below 50 % of its rating (80 % continuous derating) so the survivor carries the load.','A rack loaded to 60 % per feed fails both feeds in sequence when one trips (cascade).'],'dc-rack-power'),
+  ['A/B feeds from separate UPS paths give concurrent maintainability (Tier III); keep each feed at ≤ 40 % of its breaker rating, so after a failover the survivor carries the whole rack at ≤ 80 % (continuous-load derating).','A rack loaded to 50 % per feed puts the survivor at 100 % on failover — over the 80 % continuous limit — and above that both feeds trip in sequence (cascade).'],'dc-rack-power'),
  W('cable-management','Why cable managers and dressing','physical',
   ['Neat cables are easier to follow, and they don\'t block the air or the devices.','A cable mess hides problems and gets yanked by accident.'],
   ['Horizontal managers between panel and switch, vertical managers at the sides, Velcro (not zip ties), service loops, bend radius respected.','Tight zip ties crush pairs; cables across fans block airflow; no service loop makes repairs impossible.'],
-  ['Bend radius ≥ 4× diameter (UTP) / 10× for fiber under load; route power and data on opposite sides; managers sized at 40 % fill for growth.','Bend and crush damage shows as intermittent RL/NEXT failures and fiber macrobend loss.'],'cable-managers'),
+  ['Bend radius ≥ 4× diameter (UTP); fiber ≥ 20× its outside diameter under load (while pulling) and ≥ 10× installed; route power and data on opposite sides; managers sized at 40 % fill for growth.','Bend and crush damage shows as intermittent RL/NEXT failures and fiber macrobend loss.'],'cable-managers'),
  W('airflow','Why front-to-back airflow and blanks','physical',
   ['Cold air goes in the front of every device and hot air out the back. Blank panels stop the hot air sneaking around.','Hot air loops back into the fronts and devices overheat or slow down.'],
   ['All devices in a rack must breathe the same way (port-side intake/exhaust to match the aisle); blanks and brush grommets seal gaps.','One reversed switch blows exhaust into the cold aisle; missing blanks raise inlet temperatures by several degrees.'],
@@ -117,7 +119,7 @@ export const WHY:WhyEntry[]=[
  W('grounding','Why grounding and bonding','physical',
   ['A ground wire gives stray electricity a safe path, protecting people and equipment.','A fault could make the rack itself electrified, or damage devices.'],
   ['Every rack bonds to the room busbar (TGB/SBB), which bonds to the building\'s main busbar (TMGB) — TIA-607-C.','Ungrounded racks pick up noise and are a shock hazard; lightning and faults find a path through your equipment.'],
-  ['Equalised potential across racks avoids ground loops on shielded cabling; bond conductors sized by length (≥ 6 AWG), connections tested ≤ 0.1 Ω.','Shielded cabling without bonding becomes an antenna; potential differences damage interfaces.'],'grounding'),
+  ['Equalised potential across racks avoids ground loops on shielded cabling; bonding conductors ≥ 6 AWG (TIA-607), sized up with length; ≤ 0.1 Ω across a connection is a common BICSI test value when troubleshooting, not a design rule.','Shielded cabling without bonding becomes an antenna; potential differences damage interfaces.'],'grounding'),
  W('console','Why a console cable','physical',
   ['A new device has no network settings yet; the console cable talks to it directly.','Without it you cannot set up a factory-new device, or fix one whose network config is broken.'],
   ['Out-of-band access: 9600 8N1 over rollover or USB-C works even when the network is down.','A typo in the management config can lock you out remotely — console is the recovery path.'],
@@ -166,14 +168,14 @@ export const WHY:WhyEntry[]=[
  W('stp','Why spanning tree','network',
   ['Spare cables between switches are good for backup, but they make loops. Spanning tree switches off the spare until it\'s needed.','A loop floods the network in seconds and everything stops.'],
   ['STP elects a root bridge and blocks redundant ports; choose the root (distribution) so traffic takes sensible paths.','A random root (an old access switch) sends traffic the long way; no STP = broadcast storm.'],
-  ['RSTP converges in < 2 s via proposal/agreement; root placement and per-VLAN priorities shape forwarding; BPDU guard protects edges.','Root on access, or a rogue switch winning the election, reroutes the campus.'],'stp-root-portfast'),
+  ['RSTP proposal/agreement makes point-to-point links converge in well under a second (edge and shared links fall back to timers, so allow up to a few seconds); root placement and per-VLAN priorities shape forwarding; BPDU guard protects edges.','Root on access, or a rogue switch winning the election, reroutes the campus.'],'stp-root-portfast'),
  W('portfast','Why PortFast and BPDU guard on edge ports','network',
   ['PC ports can start working immediately because a PC never makes a loop.','PCs wait ~30 seconds for a link and DHCP times out on boot.'],
   ['PortFast skips listening/learning on access ports; BPDU guard shuts the port if a switch is plugged in.','Without BPDU guard, someone\'s desk switch can become the root or create a loop.'],
   ['Edge ports don\'t generate TCNs, so MAC tables aren\'t flushed whenever a PC reboots.','Constant topology changes flush CAM tables and cause flooding.'],'stp-root-portfast'),
  W('hsrp','Why HSRP (a shared gateway)','network',
   ['Two routers share one gateway address, so if one breaks, the other answers and PCs don\'t notice.','If the single gateway breaks, every PC on that network loses the internet until someone fixes it.'],
-  ['The active router owns the virtual IP and MAC; the standby takes over after the hold time (10 s default). Priority + preempt decide who is active.','No preempt: after a repair the backup keeps the role; equal priorities: the highest IP wins, not your design.'],
+  ['The active router owns the virtual IP and MAC; the standby takes over after the hold time (10 s default). Priority decides who becomes active, and only with preempt (off by default) does a higher priority take the role back.','No preempt: after a repair the backup keeps the role. Equal priorities: the highest IP wins only when both start together — afterwards the incumbent stays active.'],
   ['Tune hello/hold (1/3 s) or use BFD for sub-second detection; track uplinks to decrement priority; align HSRP active with the STP root to avoid traffic tromboning.','Default 10 s hold drops calls; misaligned active/root doubles inter-switch traffic.'],'hsrp-tracking'),
  W('etherchannel','Why EtherChannel (LACP)','network',
   ['Two cables are bundled into one bigger, sturdier link.','Spanning tree would block one of the two cables — you pay for two and use one.'],
@@ -280,6 +282,7 @@ export const WHY:WhyEntry[]=[
   ['Saving ({{save|saving the running configuration}}) writes the config used at boot.','The device boots with yesterday\'s config after a reload.'],
   ['Archive configs off-box (TFTP/SCP, Git) and use commit-confirm/rollback on platforms that support it.','No off-box backup = rebuild from memory after hardware replacement.']),
 ];
+for(const w of WHY){const cs=citesFor('why',w.topic);if(cs.length)w.cite=cs;}
 const BY=new Map(WHY.map(w=>[w.topic,w]));
 export const whyEntry=(t:WhyTopic)=>BY.get(t);
 /** The why / what-if text for a topic at a learner level (expert falls back to intermediate, etc.). */
@@ -288,16 +291,16 @@ export function fhrpOf(d?:Device):'HSRP'|'VRRP'|'VARP'|undefined{if(!d||!['switc
  if(f==='eos')return (d.net as {eos?:{mlag?:unknown}}|undefined)?.eos?.mlag?'VARP':'VRRP';return f==='ios'||f==='nxos'?'HSRP':'VRRP';}
 /** Rewrite HSRP wording for VRRP / VARP (roles: active → master, standby → backup; VARP: both switches answer). */
 export function fhrpWords(t:string,p:'HSRP'|'VRRP'|'VARP'):string{if(p==='HSRP')return t;
- const r=p==='VARP'?t.replace(/The active router owns the virtual IP and MAC; the standby takes over after the hold time \(10 s default\)\. Priority \+ preempt decide who is active\./,'Both switches own the virtual IP and MAC and answer for it at the same time (active-active over MLAG); if one fails the other is already forwarding.')
-  .replace(/No preempt: after a repair the backup keeps the role; equal priorities: the highest IP wins, not your design\./,'Different virtual MACs or addresses on the two switches: hosts flip between them and ARP breaks.')
-  :t.replace(/the hold time \(10 s default\)/,'the master-down interval (about 3 s by default)').replace(/\bTune hello\/hold \(1\/3 s\)/,'Tune the advertisement interval');
+ const r=p==='VARP'?t.replace(/The active router owns the virtual IP and MAC; the standby takes over after the hold time \(10 s default\)\. Priority decides who becomes active, and only with preempt \(off by default\) does a higher priority take the role back\./,'Both switches own the virtual IP and MAC and answer for it at the same time (active-active over MLAG); if one fails the other is already forwarding.')
+  .replace(/No preempt: after a repair the backup keeps the role\. Equal priorities: the highest IP wins only when both start together — afterwards the incumbent stays active\./,'Different virtual MACs or addresses on the two switches: hosts flip between them and ARP breaks.')
+  :t.replace(/the hold time \(10 s default\)/,'the master-down interval (≈ 3.6 s at priority 100: 3 × 1 s + skew)').replace(/only with preempt \(off by default\) does a higher priority take the role back/,'VRRP preempts by default, so a higher priority takes the role back').replace(/\bTune hello\/hold \(1\/3 s\)/,'Tune the advertisement interval');
  return r.replace(/HSRP active/g,p==='VARP'?'the VARP gateway':'VRRP master').replace(/\bactive router\b/g,p==='VARP'?'gateway':'master').replace(/\bthe standby\b/g,p==='VARP'?'the other switch':'the backup').replace(/\bwho is active\b/g,'who is master').replace(/\bHSRP\b/g,p);}
-export function whyFor(t:WhyTopic,level:LearnerLevel='beginner',device?:Device,o:{fhrp?:'HSRP'|'VRRP'|'VARP'}={}):{topic:WhyTopic;title:string;why:string;whatIf:string;kind:WhyEntry['kind'];level:LearnerLevel;/** one-line, level-specific teaser for the collapsed chip */teaser:string;more?:string}|undefined{
+export function whyFor(t:WhyTopic,level:LearnerLevel='beginner',device?:Device,o:{fhrp?:'HSRP'|'VRRP'|'VARP'}={}):{topic:WhyTopic;title:string;why:string;whatIf:string;kind:WhyEntry['kind'];level:LearnerLevel;/** one-line, level-specific teaser for the collapsed chip */teaser:string;more?:string;/** sources (truth audit) */cite?:Cite[]}|undefined{
  const w0=BY.get(t);if(!w0)return;const proto=o.fhrp??fhrpOf(device)??'HSRP';
  const w=proto==='HSRP'?w0:{...w0,title:fhrpWords(w0.title,proto),beginner:{why:fhrpWords(w0.beginner.why,proto),whatIf:fhrpWords(w0.beginner.whatIf,proto)},intermediate:{why:fhrpWords(w0.intermediate.why,proto),whatIf:fhrpWords(w0.intermediate.whatIf,proto)},expert:{why:fhrpWords(w0.expert.why,proto),whatIf:fhrpWords(w0.expert.whatIf,proto)}};
  const d0=w[level]??w.intermediate;const d={why:vendorize(d0.why,device),whatIf:vendorize(d0.whatIf==='—'?w.intermediate.whatIf:d0.whatIf,device)};const whatIf=d.whatIf;
  const first=d.why.split(/(?<=[.:;])\s/)[0];const teaser=first.length>90?first.slice(0,87).replace(/\s+\S*$/,'')+'…':first;
- return {topic:t,title:w.title,why:d.why,whatIf,kind:w.kind,level,teaser,...(w.more?{more:w.more}:{})};
+ return {topic:t,title:w.title,why:d.why,whatIf,kind:w.kind,level,teaser,...(w.more?{more:w.more}:{}),...(w0.cite?{cite:w0.cite}:{})};
 }
 
 // ---------------------------------------------------------------- detection

@@ -21,6 +21,7 @@ import {planMplsL3vpn} from './mplsvpn.ts';
 import {planDot1xNac} from './dot1x.ts';
 import {planMulticastVideo} from './mcast.ts';
 import {planCapstone} from './capstone.ts';
+import {planFullBuild} from './fullbuild.ts';
 import {evpnOverlay,aiPod} from './dc-extras.ts';
 
 type Built=Draft|(Draft&{extra:(b:Board)=>Check[]});
@@ -41,6 +42,7 @@ const BUILDERS:Record<ScenarioId,Builder>={
  'dot1x-nac':planDot1xNac,
  'multicast-video':planMulticastVideo,
  'capstone':planCapstone,
+ 'full-build':planFullBuild,
  'dc-evpn':req=>evpnOverlay(planDataCenter(req),req),
  'ai-pod':req=>aiPod(planDataCenter(req),req),
 };

@@ -16,11 +16,15 @@ const TABS:[DockTab,string][]=[['events','Events'],['sim','Simulation'],['pdus',
 
 export function BottomDock({tab,setTab,onClose,height,setHeight,badges,children}:{tab:DockTab;setTab:(t:DockTab)=>void;onClose:()=>void;height:number;setHeight:(h:number)=>void;badges?:Partial<Record<DockTab,string|number>>;children:Partial<Record<DockTab,ReactNode>>}){
  const drag=useRef<{y:number;h:number}|null>(null);
- useEffect(()=>{const mv=(e:PointerEvent)=>{const d=drag.current;if(!d)return;setHeight(Math.max(120,Math.min(window.innerHeight*.7,d.h+(d.y-e.clientY))));};const up=()=>{drag.current=null;};
+ useEffect(()=>{const mv=(e:PointerEvent)=>{const d=drag.current;if(!d)return;setHeight(Math.max(120,Math.min(window.innerHeight*.6,window.innerHeight-360,d.h+(d.y-e.clientY))));};const up=()=>{drag.current=null;};
   window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);return()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);};},[setHeight]);
- return <section className="bottom-dock" style={{height}} aria-label="Bottom dock">
-  <div className="bd-resize" role="separator" aria-orientation="horizontal" aria-label="Resize the bottom dock" tabIndex={0} onPointerDown={e=>{drag.current={y:e.clientY,h:height};e.preventDefault();}}
-   onKeyDown={e=>{if(e.key==='ArrowUp'){setHeight(Math.min(window.innerHeight*.7,height+24));e.preventDefault();}if(e.key==='ArrowDown'){setHeight(Math.max(120,height-24));e.preventDefault();}}}/>
+ /* owner bug (v47/v48): a dock height saved on a taller window (or a dragged-out dock before a resize) could exceed the map's
+    space — the map collapsed to 0 px and only the dock showed. The drawn height is always capped so the map keeps ≥ 40 % of the
+    view, and a remembered height that no longer fits is clamped back on load and on every window resize. */
+ useEffect(()=>{const fit=()=>{const cap=Math.max(120,Math.round(Math.min(window.innerHeight*.6,window.innerHeight-360)));if(height>cap)setHeight(cap);};fit();window.addEventListener('resize',fit);return ()=>window.removeEventListener('resize',fit);},[height,setHeight]);
+ return <section className="bottom-dock" style={{height:`max(120px, min(${Math.round(height)}px, 60vh, calc(100vh - 360px)))`}} aria-label="Bottom dock">
+  <div className="bd-resize" role="separator" aria-orientation="horizontal" aria-label="Resize the bottom dock" title="Drag to resize · double-click to reset" tabIndex={0} onDoubleClick={()=>setHeight(300)} onPointerDown={e=>{drag.current={y:e.clientY,h:Math.min(height,window.innerHeight*.6,window.innerHeight-360)};e.preventDefault();}}
+   onKeyDown={e=>{if(e.key==='ArrowUp'){setHeight(Math.min(window.innerHeight*.6,window.innerHeight-360,height+24));e.preventDefault();}if(e.key==='ArrowDown'){setHeight(Math.max(120,height-24));e.preventDefault();}}}/>
   <header className="bd-tabs" role="tablist" aria-label="Bottom dock tabs">
    {TABS.map(([k,l])=><button key={k} type="button" role="tab" aria-selected={tab===k} onClick={()=>setTab(k)}>{l}{badges?.[k]!==undefined&&badges[k]!==0&&badges[k]!==''?<span className="bd-badge">{badges[k]}</span>:null}</button>)}
    <span className="lg-spacer"/><button type="button" className="bd-close" aria-label="Close the bottom dock" onClick={onClose}>×</button>

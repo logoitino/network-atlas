@@ -2,7 +2,8 @@
    simulates, sized by ports (+growth), PoE budget, uplink cages, PSUs and redundancy. Every number
    it quotes comes from the model data (ports by connector, PoE budget, PSU count, power); anything
    the data does not hold is said so in `assumptions`. No prices. */
-import {apCountFor} from './wifi.ts';
+import {PD_W,PD_CLASS,poeNeed,poeFits,poeExplain,poeClassFor,pseWattsFor,HEADROOM,POE_HEADROOM_WHY} from './poe.ts';
+import {apCountFor,AP_RULE_WHY} from './wifi.ts';
 import {make,ports,deviceUnits,type Device,type Kind} from '../board.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {poeBudget} from '../portTelemetry.ts';
@@ -31,14 +32,17 @@ export function modelSpec(key:string,kind?:Kind):ModelSpec{
 }
 for(const [k,v] of Object.entries({'archer-ax55':'router','nokia-g-010g-p':'router','udm-pro':'router','u6-pro':'ap','fap-231f':'ap','c8300-2n2s-4t2x':'router','mx204':'router','fpr-1140':'firewall','pa-3220':'firewall','fortigate-100f':'firewall','cw9166i':'ap','ap-635':'ap','cp-8841':'phone','r760':'server','r660':'server','dl380-g11':'server','yosemite-v3':'server','tioga-pass':'server','orv3-power-shelf':'power','orv3-bbu-shelf':'power'} as Record<string,Kind>))KIND[k]=v;
 
-/** PoE draw per powered device at the switch (class maximum used for budgeting). APs and phones from lab data; cameras assumed. */
-const AP_W:Record<string,number>={cw9166i:25.5,'ap-635':21.6,'u6-pro':13,'fap-231f':18.5},PHONE_W=6.5,CAMERA_W=13;
+/** PD draw (watts at the device, from each vendor's data sheet). Budgets use the PSE class power these fall into —
+    see src/planner/poe.ts; a camera with no data sheet is treated as a generic 802.3af class 3 device. */
+const AP_W=PD_W,PHONE_W=PD_W['cp-8841'],CAMERA_W=13;
+/** Where each AP's draw comes from (audit A303, A305): a data sheet, or a figure to confirm before ordering. */
+const AP_W_SOURCE:Record<string,string>={cw9166i:'Cisco data sheet (802.3at: 25.5 W; up to 30.5 W on 802.3bt/UPOE)','u6-pro':'Ubiquiti community guidance — confirm against the data sheet','ap-635':'vendor figure — confirm against the HPE Aruba data sheet','fap-231f':'vendor figure — confirm against the Fortinet data sheet'};
 /** IP camera for a vendor and its PoE draw: a catalog camera's datasheet PD class/watts (UniFi G5), else a generic
     802.3af class 3 camera (13 W) — no other camera model is in the catalog. */
 export function cameraFor(vendor?:string):{model?:string;watts:number;cls:number;label:string;source:'datasheet'|'generic'}{
  if(vendor==='unifi'){const key=['g5-bullet','g5-dome'].find(k=>inCatalog('workstation',k));const pd=key?(specFor({kind:'workstation',modelKey:key} as Device)?.pd as {class?:number;watts?:number}|undefined):undefined;
   if(key&&pd?.watts)return {model:key,watts:pd.watts,cls:pd.class??0,label:catalogLabel(key).label.replace(/ cameras?\b.*$/i,'').trim(),source:'datasheet'};}
- return {watts:CAMERA_W,cls:3,label:'generic IP camera',source:'generic'};
+ return {watts:12.95,cls:3,label:'generic IP camera',source:'generic'};
 }
 const ceil=Math.ceil;
 
@@ -81,12 +85,15 @@ function recommendEquipmentRaw(req:RecRequest):Recommendation{
  const items:RecItem[]=[],assumptions:string[]=[],limitations:string[]=[],tips:string[]=[];
  const U=Math.max(0,Math.round(req.users)),g=Math.max(20,req.growthPct??20),grow=(n:number)=>ceil(n*(1+g/100));
  const wired=Math.round(U*(req.wiredPerUser??1)),phones=req.voice?U:0,cameras=Math.max(0,req.cameras??0),aps=req.wifi?apCountFor(U).aps:0,servers=Math.max(0,req.servers??0);
- const cam=cameraFor(req.vendor),apModel=apFor(req),poe=aps*(AP_W[apModel]??25.5)+phones*PHONE_W+cameras*cam.watts;
+ const cam=cameraFor(req.vendor),apModel=apFor(req);
+ // the switch budget is spent in PSE class watts, not in device draw (audit A306)
+ const need=poeNeed([{what:spec(apModel).label,n:aps,pdEach:AP_W[apModel]??25.5,cls:PD_CLASS[apModel]},{what:'IP phone',n:phones,pdEach:PHONE_W,cls:PD_CLASS['cp-8841']},{what:cam.label,n:cameras,pdEach:cam.watts,cls:cam.cls}]);
+ const poe=need.pseW;
  const accessPortsNeed=grow(wired+phones+aps+cameras);
  const pair=req.redundancy==='none'?1:2,full=req.redundancy==='full';
  assumptions.push(`Growth headroom ${g} % on every port count (minimum 20 %).`,`Wi-Fi sized at about 25 clients per AP (${aps} AP${aps===1?'':'s'} for ${U} users); dense spaces (lecture halls, events) need more.`);
- if(cameras)assumptions.push(cam.source==='datasheet'?`${cam.label} cameras budgeted at ${cam.watts} W each (802.3af class ${cam.cls}, datasheet).`:`IP cameras budgeted at ${CAMERA_W} W each (generic 802.3af class 3 camera); pick a camera model to use its datasheet class.`);
- if(req.voice)assumptions.push(`One ${spec('cp-8841').label} per user at ${PHONE_W} W PoE (class 2, lab data).`);
+ if(cameras)assumptions.push(cam.source==='datasheet'?`${cam.label} cameras budgeted at ${cam.watts} W each (802.3af class ${cam.cls}, datasheet).`:`IP cameras budgeted at 12.95 W each (a generic 802.3af class 3 camera: 15.4 W reserved at the switch); pick a camera model to use its datasheet class.`);
+ if(req.voice)assumptions.push(`One ${spec('cp-8841').label} per user at ${PHONE_W} W PoE (802.3af class 2 per the data sheet: 7 W reserved at the switch).`);
  assumptions.push('Firewall throughput, licence tiers, stacking bandwidth and routing feature sets are not in the lab model data — check vendor datasheets before ordering.','No prices are given; add yours in the project price list to cost the design.');
  const tier=req.tier;
  if(tier==='datacenter')return dc(req,{items,assumptions,limitations,tips,needs:{accessPorts:0,poeW:0,aps:0,phones:0,cameras:0,growthPct:g}});
@@ -106,19 +113,20 @@ function recommendEquipmentRaw(req:RecRequest):Recommendation{
  let best:{key:string;n:number}|undefined;
  for(const k of accessCandidates(req)){const s=spec(k);if(!s.rj45)continue;
   let n=Math.max(1,ceil(accessPortsNeed/s.rj45));
-  if(s.poeW)while(poe>0&&poe/(n*s.poeW)>0.8)n++;
+  if(s.poeW)while(poe>0&&!poeFits(need,n*s.poeW).ok)n++;
   if(!best||(tier==='home'||tier==='small-business'?n*s.rj45<best.n*spec(best.key).rj45:false))best={key:k,n};
   if(tier!=='home'&&tier!=='small-business')break;
  }
  const acc=best!,as=spec(acc.key),accPoe=acc.n*(as.poeW??0);
- items.push({role:'PoE access switch',model:acc.key,qty:acc.n,why:`${accessPortsNeed} edge ports needed (${wired} wired, ${phones} phones, ${aps} APs, ${cameras} cameras + ${g} % growth): ${acc.n} × ${as.label} give ${acc.n*as.rj45} RJ-45 ports and ${accPoe} W of PoE for about ${Math.round(poe)} W of APs/phones/cameras.`,
+ items.push({role:'PoE access switch',model:acc.key,qty:acc.n,why:`${accessPortsNeed} edge ports needed (${wired} wired, ${phones} phones, ${aps} APs, ${cameras} cameras + ${g} % growth): ${acc.n} × ${as.label} give ${acc.n*as.rj45} RJ-45 ports and ${accPoe} W of PoE for the ${need.pseW} W those devices reserve (${need.pdW} W of actual draw) of APs/phones/cameras.`,
   alternatives:[
    ...(acc.key!=='c9200l-24p-4x'?[alt('c9200l-24p-4x',`${spec('c9200l-24p-4x').rj45} ports, ${spec('c9200l-24p-4x').poeW} W PoE, ${spec('c9200l-24p-4x').psus} PSU — cheaper access line; vendor positions it with less stacking bandwidth and a reduced L3 feature set.`)]:[]),
    ...(acc.key!=='c9300-48p'?[alt('c9300-48p',`${spec('c9300-48p').rj45} ports, ${spec('c9300-48p').poeW} W PoE, ${spec('c9300-48p').psus} PSU bays, 10G uplink module — the enterprise access workhorse.`)]:[]),
    ...(acc.key!=='ex4300-48p'?[alt('ex4300-48p',`Juniper: ${spec('ex4300-48p').poeW} W PoE (highest in this catalog) — best when many APs/cameras hang off one switch.`)]:[]),
    ...(acc.key!=='cx6300m-48p'?[alt('cx6300m-48p',`HPE Aruba: ${spec('cx6300m-48p').poeW} W PoE with SFP28 uplinks.`)]:[]),
   ]});
- if(poe>accPoe*0.8)limitations.push(`PoE demand ${Math.round(poe)} W is above 80 % of the ${accPoe} W budget — add a switch or a second PSU.`);
+ {const fit=poeFits(need,accPoe);if(!fit.ok)limitations.push(`PoE: ${fit.detail} — above the ${Math.round(HEADROOM*100)} % headroom rule (${POE_HEADROOM_WHY}). Add a switch or a second PSU.`);}
+ assumptions.push(poeExplain(need));
  if(full&&as.psus>=2)tips.push(`Order the second PSU for each ${as.label}: the model has ${as.psus} bays and one feed should be able to fail.`);
  // ---------------- gateway / core
  const fw=tier==='home'||tier==='small-business'?(req.vendor==='mixed'||req.vendor==='juniper'||req.vendor==='aruba'?'fortigate-100f':req.budget==='low'&&inCatalog('router','udm-pro')?'udm-pro':'fpr-1140'):(req.wanMbps??1000)>2000||req.budget==='high'?'pa-3220':'fortigate-100f';
@@ -136,7 +144,8 @@ function recommendEquipmentRaw(req:RecRequest):Recommendation{
   if(tier==='enterprise'&&ceil(acc.n/blocks)>cs.sfp28-4)limitations.push('Too many access switches per distribution block for its SFP28 ports — add blocks.');
  }
  // ---------------- wireless, phones, servers, branches
- if(aps)items.push({role:'Wi-Fi access point',model:apModel,qty:aps,why:`About one AP per 25 users; each draws ${AP_W[apModel]??25.5} W PoE, so plug it into a PoE+ port (Cat6A for multigigabit models).`,alternatives:['cw9166i','ap-635','fap-231f','u6-pro'].filter(k=>k!==apModel&&inCatalog('ap',k)).map(k=>alt(k,`${spec(k).label}: ${AP_W[k]} W PoE${k==='u6-pro'?' — lowest cost, UniFi controller':k==='fap-231f'?' — managed from a FortiGate':k==='ap-635'?' — Aruba Central / controller':' — Catalyst / Meraki management'}.`))});
+ if(aps){assumptions.push(`${spec(apModel).label} PoE draw ${AP_W[apModel]??25.5} W: ${AP_W_SOURCE[apModel]??'figure to confirm against the data sheet'}.`);}
+ if(aps)items.push({role:'Wi-Fi access point',model:apModel,qty:aps,why:`${AP_RULE_WHY}. Each AP draws ${AP_W[apModel]??25.5} W (802.3at class ${poeClassFor(AP_W[apModel]??25.5,PD_CLASS[apModel]).cls}, so the switch reserves ${pseWattsFor(AP_W[apModel]??25.5,PD_CLASS[apModel])} W per port) — use a PoE+ port, Cat6A for multigigabit models.`,alternatives:['cw9166i','ap-635','fap-231f','u6-pro'].filter(k=>k!==apModel&&inCatalog('ap',k)).map(k=>alt(k,`${spec(k).label}: ${AP_W[k]} W PoE${k==='u6-pro'?' — lowest cost, UniFi controller':k==='fap-231f'?' — managed from a FortiGate':k==='ap-635'?' — Aruba Central / controller':' — Catalyst / Meraki management'}.`))});
  if(phones)items.push({role:'IP phone',model:'cp-8841',qty:phones,why:`One per user on a voice VLAN, ${PHONE_W} W PoE each.`,alternatives:[]});
  if(servers){const sv=req.budget==='low'?'r660':'r760',ss=spec(sv);items.push({role:'Server',model:sv,qty:servers,why:`${ss.label}: ${ss.sfp28} × 25G SFP28 and ${ss.rj45} × RJ-45 data ports — connect it at 10/25G to the core/server switch, not to a 1G access port.`,alternatives:[alt(sv==='r660'?'r760':'r660',sv==='r660'?'2U R760: more drive and PCIe space, higher power.':`1U R660: half the rack space, ${spec('r660').typicalW} W typical vs ${ss.typicalW} W.`),alt('dl380-g11','HPE ProLiant DL380 Gen11 (2U) for HPE estates.')]});}
  const sites=Math.max(1,req.sites??1);
@@ -183,7 +192,7 @@ function dc(req:RecRequest,r:Recommendation):Recommendation{
 /** Questions for the equipment advisor (requirements-first, beginner wording). */
 export const planRequirementsQuestions:{id:keyof RecRequest;label:string;help:string;kind:'number'|'boolean'|'choice';choices?:{value:string;label:string}[];default:unknown}[]=[
  {id:'users',label:'How many people?',help:'Sets switch ports, Wi-Fi APs and phones.',kind:'number',default:25},
- {id:'wifi',label:'Wi-Fi?',help:'About one AP per 25 users, powered by PoE.',kind:'boolean',default:true},
+ {id:'wifi',label:'Wi-Fi?',help:'About one AP per 25 clients as a planning rule of thumb, powered by PoE; confirm with a survey.',kind:'boolean',default:true},
  {id:'voice',label:'Desk phones (VoIP)?',help:'Adds phones and PoE budget.',kind:'boolean',default:true},
  {id:'cameras',label:'Security cameras',help:'PoE cameras on their own VLAN.',kind:'number',default:0},
  {id:'servers',label:'Servers',help:'On-site servers connect at 10/25G.',kind:'number',default:1},

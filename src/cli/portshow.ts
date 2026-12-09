@@ -46,12 +46,14 @@ function portShow0(b:Board,d:Device,rt:NetRuntime|undefined,line:string):string|
   if((m=t.match(/^sh(?:ow?)? int(?:erface)? (\S+) transceiver details?$/))){const x=one(m[1]);return x?V.nxTransceiverDetails([x]):undefined;}
   if(/^sh(ow?)? int(erface)? transceiver details?$/.test(t))return V.nxTransceiverDetails(all().filter(x=>x.transceiver?.present));
   if((m=t.match(/^sh(?:ow?)? int(?:erface)? ((?:eth(?:ernet)?)\s*\d\S*)$/i))){const x=one(m[1]);return x?V.nxInterface(x):undefined;}
+  if(/^sh(ow?)? int(erface)?$/.test(t)){const xs=all();if(xs.length)return xs.map(x=>V.nxInterface(x)).join('\n');}
  }
  if(f==='eos'){
   if(/^sh(ow?)? int(erfaces?)? status$/.test(t))return V.eosStatus(all());
   if((m=t.match(/^sh(?:ow?)? int(?:erfaces?)? (\S+) transceiver(?: detail)?$/))){const x=one(m[1]);return x?V.eosTransceiverDetail([x]):undefined;}
   if(/^sh(ow?)? int(erfaces?)? transceiver(?: detail)?$/.test(t))return V.eosTransceiverDetail(all());
   if((m=t.match(/^sh(?:ow?)? int(?:erfaces?)? ((?:et(?:hernet)?)\s*\d\S*)$/i))){const x=one(m[1]);return x?V.eosInterface(x):undefined;}
+  if(/^sh(ow?)? int(erfaces?)?$/.test(t)){const xs=all();if(xs.length)return xs.map(x=>V.eosInterface(x)).join('\n');} /* AUDIT-2 A369: bare `show interfaces` in the EOS layout too (no IOS DLY / ARPA / keepalive lines) */
  }
  if(f==='junos'){
   if((m=t.match(/^show interfaces diagnostics optics (\S+)$/))){const x=one(m[1]);return x?V.junosOptics(x):undefined;}

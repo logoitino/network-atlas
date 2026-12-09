@@ -44,6 +44,13 @@ export function portLinkLed(f:LedFamily,model:string,state:'up'|'down'|'disabled
  if(state==='off')return {colour:'off',hz:0,meaning:'Device unpowered'};
  if(state==='disabled')return nexus?{colour:'amber',hz:0,meaning:'Port disabled (Nexus: amber)'}:disabledPort(f);
  const why=o.reason??'';
+ // v49 A136 (Cisco Catalyst 9300 HIG, STAT mode): solid amber = not forwarding (disabled by management, address violation /
+ // err-disable, or STP); blinking amber = STP-blocked, only receiving control frames; alternating green-amber = link fault.
+ if(f==='cisco'&&!nexus){
+  if(/link fault|error frame|crc|excessive (collisions|errors)/i.test(why))return {colour:'amber',alt:'green',hz:1,meaning:'Link fault: error frames affecting connectivity (alternating green-amber)'};
+  if(/blocking|stp/i.test(why))return {colour:'amber',hz:1,meaning:'STP blocked, only receiving control frames (blinking amber)'};
+  if(/err-disabled|BPDU|violation|fault/i.test(why))return {colour:'amber',hz:0,meaning:'Not forwarding: err-disabled / address violation (solid amber)'};
+ }
  if(/err-disabled|blocking|BPDU|violation|fault/i.test(why))return {colour:'amber',hz:0,meaning:/blocking/i.test(why)?'STP blocking (amber)':'Err-disabled / port fault (amber)'};
  if(nexus&&o.emptyCage)return {colour:'amber',hz:0,meaning:'No transceiver in the cage (Nexus: amber)'};
  return {colour:'off',hz:0,meaning:state==='down'?'Cable in, no link (LED off)':'No link'};
@@ -59,7 +66,8 @@ export function disabledPort(f:LedFamily):LedPattern{
 /** Boot phases of the system/status LED, in order, with typical durations (ms). */
 export const BOOT_SEQUENCE:Record<LedFamily,{phase:string;led:LedPattern;ms:number}[]>={
  cisco:[{phase:'power-on',led:{colour:'amber',hz:0,meaning:'Receiving power, hardware initialising'},ms:5_000},{phase:'POST',led:{colour:'green',hz:1,meaning:'Power-on self test / ROMMON'},ms:60_000},{phase:'IOS XE load',led:{colour:'green',hz:1,meaning:'Loading IOS XE packages'},ms:180_000},{phase:'ready',led:{colour:'green',hz:0,meaning:'System operating normally'},ms:0}],
- arista:[{phase:'power-on',led:{colour:'amber',hz:0,meaning:'Status yellow: switch powering up'},ms:10_000},{phase:'Aboot',led:{colour:'amber',hz:1,meaning:'Aboot loading EOS'},ms:40_000},{phase:'EOS boot',led:{colour:'green',hz:1,meaning:'EOS agents starting'},ms:110_000},{phase:'ready',led:{colour:'green',hz:0,meaning:'Status green: operating normally'},ms:0}],
+ /* v49 A144: the Arista QSG documents only "Status blinking green — system is powering up" (no amber boot phases) */
+ arista:[{phase:'power-up',led:{colour:'green',hz:1,meaning:'Status blinking green: system powering up (Aboot, then EOS)'},ms:160_000},{phase:'ready',led:{colour:'green',hz:0,meaning:'Status green: operating normally'},ms:0}],
  juniper:[{phase:'power-on',led:{colour:'amber',hz:0,meaning:'ALM/SYS initialising'},ms:10_000},{phase:'loader',led:{colour:'green',hz:1,meaning:'SYS blinking green: Junos booting'},ms:200_000},{phase:'ready',led:{colour:'green',hz:0,meaning:'SYS steady green: Junos running'},ms:0}],
  aruba:[{phase:'power-on',led:{colour:'amber',hz:0,meaning:'HLTH amber: self test'},ms:15_000},{phase:'AOS-CX boot',led:{colour:'green',hz:1,meaning:'HLTH blinking green: booting'},ms:150_000},{phase:'ready',led:{colour:'green',hz:0,meaning:'HLTH solid green: normal'},ms:0}],
  unifi:[{phase:'power-on',led:{colour:'white',hz:0,meaning:'Steady white during power-up'},ms:5_000},{phase:'initialising',led:{colour:'white',hz:2,meaning:'Flashing white: initialising'},ms:60_000},{phase:'ready',led:{colour:'blue',hz:0,meaning:'Steady blue: adopted and running'},ms:0}],
@@ -67,11 +75,14 @@ export const BOOT_SEQUENCE:Record<LedFamily,{phase:string;led:LedPattern;ms:numb
  meta:[{phase:'power-on',led:{colour:'amber',hz:0,meaning:'BMC up, host off'},ms:20_000},{phase:'FBOSS start',led:{colour:'green',hz:1,meaning:'wedge_agent initialising ASIC'},ms:150_000},{phase:'ready',led:{colour:'green',hz:0,meaning:'SYS green'},ms:0}],
  generic:[{phase:'power-on',led:{colour:'amber',hz:0,meaning:'Powering up'},ms:5_000},{phase:'booting',led:{colour:'green',hz:1,meaning:'Booting'},ms:90_000},{phase:'ready',led:{colour:'green',hz:0,meaning:'Running'},ms:0}],
 };
+/** v49 A141: Nexus 93180YC-FX3 STS LED (HIG): flashing amber = booting (normal), green = operational. */
+export const NEXUS_BOOT:{phase:string;led:LedPattern;ms:number}[]=[{phase:'booting',led:{colour:'amber',hz:1,meaning:'STS flashing amber: the switch is booting up'},ms:180_000},{phase:'ready',led:{colour:'green',hz:0,meaning:'STS green: the switch is operational'},ms:0}];
+export const isNexusModel=(model:string)=>/nexus|N9K-|93180|9336|9364/i.test(model);
 /** Total boot time (ms) of a family. */
 export const bootDurationMs=(f:LedFamily)=>BOOT_SEQUENCE[f].reduce((t,p)=>t+p.ms,0);
 /** System LED `elapsedMs` after power-on (ready once the sequence completes). */
 export function statusLedAt(d:Pick<Device,'kind'|'modelKey'|'reference'>,elapsedMs:number):{phase:string;led:LedPattern;progress:number}{
- const f=ledFamily(d),seq=BOOT_SEQUENCE[f],total=bootDurationMs(f);let t=0;
+ const f=ledFamily(d),seq=isNexusModel(panelSpec(d).model)?NEXUS_BOOT:BOOT_SEQUENCE[f],total=seq.reduce((a,p)=>a+p.ms,0);let t=0;
  for(const p of seq){if(p.ms===0||elapsedMs<t+p.ms)return {phase:p.phase,led:p.led,progress:Math.min(1,Math.max(0,elapsedMs/total))};t+=p.ms;}
  return {phase:'ready',led:seq[seq.length-1].led,progress:1};
 }

@@ -12,7 +12,7 @@ import '../src/manage.ts';
 const dev=(k:Kind,m:string)=>({...make(k,0),id:'d',name:'D',modelKey:m} as Device);
 const REP:Record<Exclude<Group,'any'>,Device>={ios:dev('switch','c9300-48p'),nxos:dev('switch','nexus-9336c-fx2'),eos:dev('switch','arista-720xp-48zc2'),junos:dev('switch','ex4400-48p'),aoscx:dev('switch','cx6300m-48p'),
  fortios:dev('firewall','fortigate-100f'),panos:dev('firewall','pa-3220'),nvue:dev('switch','sn5600'),win:dev('workstation','optiplex-7010t'),linux:dev('server','r760')};
-const srcText=(()=>{const files:string[]=[];const walk=(p:string)=>{for(const f of readdirSync(p)){const q=join(p,f);if(statSync(q).isDirectory())walk(q);else if(/\.tsx?$/.test(f)&&!q.endsWith('messages.ts'))files.push(q);}};walk(new URL('../src',import.meta.url).pathname);return files.map(f=>readFileSync(f,'utf8')).join('\n');})();
+const srcText=(()=>{const files:string[]=[];const walk=(p:string)=>{for(const f of readdirSync(p)){const q=join(p,f);if(statSync(q).isDirectory())walk(q);else if(/\.tsx?$/.test(f)&&!q.endsWith('messages.ts')&&!q.endsWith('citations.data.ts'))files.push(q); /* audit data quotes claims, it emits nothing */}};walk(new URL('../src',import.meta.url).pathname);return files.map(f=>readFileSync(f,'utf8')).join('\n');})();
 
 test('every syslog mnemonic the code emits has a specific catalogue entry (not just the generic family)',()=>{
  const mn=[...new Set(srcText.match(/%[A-Z][A-Z0-9_]+-[0-7]-[A-Z0-9_]+/g))];assert.ok(mn.length>70,`${mn.length} mnemonics`);
@@ -41,7 +41,7 @@ const SAMPLES:[Exclude<Group,'any'>,string,string][]=[
  ['win','Request timed out.','host-timeout'],['win','Reply from 192.168.1.10: Destination host unreachable.','host-unreach'],['win','PING: transmit failed. General failure.','host-general'],['win','Ping request could not find host foo. Please check the name and try again.','host-notfound'],
  ['win',"'show' is not recognized as an internal or external command,",'host-cmd-unknown'],['linux','connect: Network is unreachable','host-unreach'],['linux','bash: show: command not found','host-cmd-unknown'],
  ['ios','%OSPF-5-ADJCHG: Process 1, Nbr 2.2.2.2 on Gi0/0/1 from FULL to DOWN, Neighbor Down: Dead timer expired','ospf-adj'],['ios','%PM-4-ERR_DISABLE: bpduguard error detected on Gi1/0/5, putting Gi1/0/5 in err-disable state','err-disable'],
- ['eos','%XCVR-4-UNSUPPORTED: Transceiver for interface Et1 is not an Arista-qualified module','xcvr-arista'],
+ ['eos','Ethernet1 errdisabled: transceiver QSFP-100G-LR4-3P is not supported on this switch (xcvr-unsupported)','xcvr-arista'],
  ['nxos','2026 Dec  8 14:00:01 D-SW2 %HSRP_ENGINE-5-STATECHANGE: Vlan10 Grp 10 state Standby -> Active','hsrp'],['nxos','2026 Dec  8 14:00:01 D-SW2 %VRRP_ENG-5-STATECHANGE: Vlan10 Grp 10 state Backup -> Master','vrrp'],
  ['eos','Dec  8 14:00:01 D-SW2 Vrrp: %VRRP-6-STATECHANGE: Vlan10 Grp 10 state Backup -> Master','vrrp'],['ios','%VRRP-6-STATECHANGE: Vl10 Grp 10 state Backup -> Master','vrrp'],['ios','%HSRP-5-STATECHANGE: Vlan10 Grp 10 state Standby -> Active','hsrp'],
 ];

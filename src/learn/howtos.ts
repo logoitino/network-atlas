@@ -16,6 +16,7 @@ import {typeGuideStep,pingReached} from '../ui/guideRunner.ts';
 import type {CliSession} from '../cli/ios.ts';
 import type {BuildStep} from '../planner/guide.ts';
 import {createNetRuntime} from '../net/engine.ts';
+import {runHostCommand} from '../hostShell.ts';
 import {fhrpName} from '../planner/kit.ts';
 import {verifyFor} from '../cli/intents.ts';
 import {pathOf as lpPath} from './protocolLab.ts';
@@ -86,7 +87,7 @@ export const HOWTO_META:HowToMeta[]=[
  {id:'dc-evpn',level:'expert',category:'Data center',vendors:['Arista','Cisco','Palo Alto Networks','Juniper','Dell','Opengear'],minutes:150,
   routing:'eBGP underlay (one AS per leaf, spines shared) with ECMP; EVPN over the loopbacks; anycast gateways on the leaves; border leaves to the firewall and edge routers.',
   security:'Tenant VRFs separated; traffic between VRFs only through the firewall; management only out of band (mgmt0 in a management VRF).',
-  faults:[{title:'Underlay MTU too small for VXLAN',symptom:'Small pings pass, large transfers stall.',fix:'MTU 9214 on every fabric link (VXLAN adds 50 bytes).',layer:3,drill:'mtu-blackhole'},
+  faults:[{title:'Underlay MTU too small for VXLAN',symptom:'Small pings pass, large transfers stall.',fix:'Jumbo MTU on every fabric link — 9216 on NX-OS, 9214 on Arista EOS (VXLAN adds 50 bytes, so ≥ 1550 is the minimum).',layer:3,drill:'mtu-blackhole'},
    {title:'ECMP polarisation',symptom:'One spine link at 90 %, the other idle.',fix:'Use different hash seeds per tier.',layer:3,drill:'ecmp-polarization'},
    {title:'MPO polarity wrong',symptom:'Trunk lit but no link on any lane.',fix:'Method B trunk with A-to-B cords or flip the cassette.',layer:1,drill:'mpo-polarity'}],
   realGear:[{title:'Multi-site EVPN (DCI)',why:'Not simulated.',how:['Border gateways with EVPN multi-site, a separate DCI VNI range']}],
@@ -141,7 +142,15 @@ export const HOWTO_META:HowToMeta[]=[
    {title:'No RP configured on a router',symptom:'Receivers on one router never get the stream.',fix:'ip pim rp-address <RP> on every PIM router.',layer:3},
    {title:'IGMP snooping without a querier',symptom:'Receivers drop after a few minutes.',fix:'Keep a PIM router (or ip igmp snooping querier) in the VLAN.',layer:2}],
   realGear:[{title:'Anycast RP / MSDP and SSM',why:'The RP is static in this lab; Auto-RP, BSR, MSDP and SSM ranges are not simulated.',how:['ip pim rp-address with anycast loopbacks on two RPs','ip msdp peer between the RPs','ip pim ssm default + IGMPv3 on receiver VLANs']}],
-  verify:['From SRC-1: iperf -c 239.1.1.1 -u -T 32 — joined receivers get the stream','A host that did not join sees nothing','The stream is not flooded to unjoined ports (IGMP snooping)']},
+  verify:['From SRC-1 with iperf2: iperf -c 239.1.1.1 -u -T 32 -t 30 — joined receivers get the stream','A host that did not join sees nothing','The stream is not flooded to unjoined ports (IGMP snooping)']},
+ {id:'full-build',level:'intermediate',category:'Home & office',vendors:['Cisco','Fortinet','Palo Alto Networks','Arista','Juniper'],minutes:180,
+  routing:'The edge router holds the ISP circuit and a default route, and routes the inside link to the firewall; the firewall routes between outside, inside and the DMZ; the distribution pair owns the user gateways (a shared virtual gateway per VLAN) with a default route to the firewall; the DMZ VLAN is carried but not routed on the switches — its gateway is the firewall.',
+  security:'Three firewall zones: inside may go out (NAT) and reach the published DMZ service, outside may reach only the published service, the DMZ may not start connections inward; access ports with voice VLAN, portfast and BPDU guard; management by SSH only.',
+  faults:[{title:'DMZ routed on the switches',symptom:'The server answers from inside but the firewall never sees the traffic (and outside cannot reach it).',fix:'Do not create an SVI for the DMZ VLAN — its gateway is the firewall.',layer:3},
+   {title:'Policy order or zone wrong',symptom:'Users ping the firewall but nothing reaches the internet.',fix:'An inside→outside policy with NAT, on the right interfaces/zones, above any deny.',layer:4},
+   {title:'Bond mode does not match the switch ports',symptom:'SRV-1 flaps or loses half its traffic.',fix:'active-backup needs plain access ports; LACP (802.3ad) needs a port-channel spanning both switches.',layer:2}],
+  realGear:[],
+  verify:['PC-1 gets an address and reaches the internet','PC-1 reaches the published service on SRV-1','SRV-1 reaches the internet through the firewall','Pull one distribution switch: PC-1 keeps its gateway and SRV-1 stays up on its other NIC']},
  {id:'capstone',level:'expert',category:'Data center',vendors:['Cisco','Arista','Juniper','Dell'],minutes:300,
   routing:'HQ is dual-homed to two ISPs with eBGP (local-pref out, prepend in); an MPLS L3VPN provider carries the enterprise VRF to two branches (eBGP at the CE, redistributed into the enterprise); the data centre is an EVPN/VXLAN leaf-spine fabric with dual-homed servers behind a border leaf; multicast video runs PIM-SM from the data centre to HQ over the routed enterprise path — not through the VPN.',
   security:'802.1X/MAB with RADIUS on HQ access ports (guest and critical VLANs); only the HQ edges face the internet; the provider core holds no enterprise routes (VRF separation); management by SSH from the management VLAN.',
@@ -149,7 +158,7 @@ export const HOWTO_META:HowToMeta[]=[
    {title:'Multicast sent toward the VPN',symptom:'HQ screens get nothing; the RPF interface points at the provider edge.',fix:'Keep the multicast path on the routed enterprise links with PIM on every hop (or use an mVPN, which this lab does not simulate).',layer:3},
    {title:'One failure, three domains',symptom:'A single edge outage shows up as BGP, VPN and multicast alarms at once.',fix:'Start from the root cause (the dead link or device) — fix the lowest layer first and re-check.',layer:1}],
   realGear:[{title:'Multicast VPN (mVPN)',why:'Multicast across an MPLS L3VPN needs mVPN (Rosen/NG-MVPN); not simulated.',how:['Configure mdt default/data groups or NG-MVPN on the PEs','Enable PIM inside the customer VRF']}],
-  verify:['HQ PC authorizes by 802.1X and reaches the internet','Each branch reaches the data centre over the L3VPN','Data-centre servers reach each other across the fabric','HQ receives the data-centre video stream (iperf -c 239.1.1.1 -u -T 32 from the source)','Pull one ISP: HQ stays online']},
+  verify:['HQ PC authorizes by 802.1X and reaches the internet','Each branch reaches the data centre over the L3VPN','Data-centre servers reach each other across the fabric','HQ receives the data-centre video stream (iperf2 from the source: iperf -c 239.1.1.1 -u -T 32 -t 30)','Pull one ISP: HQ stays online']},
  {id:'colo-mmr',level:'expert',category:'Data center',vendors:['Juniper','Palo Alto Networks','Arista'],minutes:90,
   routing:'eBGP to two carriers through meet-me-room cross-connects; local preference makes Carrier 1 primary; your prefix is announced to both.',
   security:'Prefix filters in and out (no route leaks), firewall between the edge and the cage.',
@@ -192,14 +201,16 @@ function enrich(s:GuideStep,target:Board):GuideStep{
 }
 /** Build a scenario how-to: the unconfigured start board, the planner's ordered steps (with Show-me targets), then the
     real-gear steps for what the lab cannot verify. `mode:'simple'` hides the pro-install extras and real-gear details. */
-export type HowToVendor='cisco'|'fortinet'|'meraki'|'arista'|'juniper'|'aruba';
+export type HowToVendor='cisco'|'fortinet'|'meraki'|'arista'|'juniper'|'aruba'|'paloalto'|'windows';
+/** The planner request for a variant (the complete-network build picks its PAN-OS firewall through the high budget). */
+export const requestFor=(v?:HowToVendor):Record<string,unknown>=>!v?{}:v==='paloalto'?{budget:'high'}:v==='windows'?{server:'windows'}:{vendor:v};
 /** Vendor variants a scenario offers (the library's vendor filter picks one). */
-export const HOWTO_VARIANTS:Partial<Record<ScenarioId,{vendor:HowToVendor;label:string}[]>>={'bgp-te':[{vendor:'cisco',label:'Cisco (C8300 / Catalyst)'},{vendor:'arista',label:'Arista (720XP core and reflectors)'}],'multicast-video':[{vendor:'cisco',label:'Cisco (C8300)'},{vendor:'arista',label:'Arista (720XP)'},{vendor:'juniper',label:'Juniper (EX4300)'}],'dot1x-nac':[{vendor:'cisco',label:'Cisco (Catalyst 9300)'},{vendor:'juniper',label:'Juniper (EX4300 access)'}],'dual-isp-campus':[{vendor:'cisco',label:'Cisco (Catalyst, HSRP)'},{vendor:'arista',label:'Arista (7280, VRRP)'},{vendor:'juniper',label:'Juniper (EX4400, VRRP)'},{vendor:'aruba',label:'HPE Aruba (CX, VRRP)'}],'sdwan-branch':[{vendor:'cisco',label:'Cisco C8300 (IP SLA + tracked routes, PBR)'},{vendor:'fortinet',label:'FortiGate SD-WAN (config system sdwan)'},{vendor:'meraki',label:'Meraki MX (SD-WAN & traffic shaping)'}]};
+export const HOWTO_VARIANTS:Partial<Record<ScenarioId,{vendor:HowToVendor;label:string}[]>>={'full-build':[{vendor:'cisco',label:'Cisco edge router + FortiGate'},{vendor:'arista',label:'Arista routed edge + FortiGate'},{vendor:'juniper',label:'Juniper routed edge + FortiGate'},{vendor:'paloalto',label:'Cisco edge router + Palo Alto PA-3220'},{vendor:'windows',label:'Cisco + FortiGate, Windows Server (DHCP/DNS roles, NIC team)'}],'bgp-te':[{vendor:'cisco',label:'Cisco (C8300 / Catalyst)'},{vendor:'arista',label:'Arista (720XP core and reflectors)'}],'multicast-video':[{vendor:'cisco',label:'Cisco (C8300)'},{vendor:'arista',label:'Arista (720XP)'},{vendor:'juniper',label:'Juniper (EX4300)'}],'dot1x-nac':[{vendor:'cisco',label:'Cisco (Catalyst 9300)'},{vendor:'juniper',label:'Juniper (EX4300 access)'}],'dual-isp-campus':[{vendor:'cisco',label:'Cisco (Catalyst, HSRP)'},{vendor:'arista',label:'Arista (7280, VRRP)'},{vendor:'juniper',label:'Juniper (EX4400, VRRP)'},{vendor:'aruba',label:'HPE Aruba (CX, VRRP)'}],'sdwan-branch':[{vendor:'cisco',label:'Cisco C8300 (IP SLA + tracked routes, PBR)'},{vendor:'fortinet',label:'FortiGate SD-WAN (config system sdwan)'},{vendor:'meraki',label:'Meraki MX (SD-WAN & traffic shaping)'}]};
 /** Library vendor name → variant. */
 export const variantFor=(id:ScenarioId,vendor?:string):HowToVendor|undefined=>{const v=HOWTO_VARIANTS[id];if(!v||!vendor)return;const k=vendor.toLowerCase();return v.find(x=>k.includes(x.vendor)||(x.vendor==='fortinet'&&/forti/.test(k))||(x.vendor==='aruba'&&/hpe|aruba/.test(k)))?.vendor;};
 export function buildHowTo(id:ScenarioId,mode:GuideMode='simple',o:{vendor?:HowToVendor}={}):HowTo&{facts:ReturnType<typeof howToFacts>;meta:HowToMeta;vendor?:HowToVendor}{
  const info=scenarioInfo(id),meta=howToMeta(id);if(!info||!meta)throw new Error(`Unknown how-to ${id}`);
- const ov=o.vendor?{vendor:o.vendor} as never:{};
+ const ov=requestFor(o.vendor) as never;
  const target=planScenario(id,ov),start=planScenario(id,ov,{unconfigured:true});
  const bsteps=start.buildGuide??[],sessions=new Map<string,CliSession>();
  const steps:GuideStep[]=fromBuildSteps(bsteps,`${id}:`).map((s,i)=>typed({...enrich(s,target.board),source:'howto' as const,...(s.extra?{expertOnly:true}:{})},bsteps[i],i,sessions));
@@ -207,6 +218,7 @@ export function buildHowTo(id:ScenarioId,mode:GuideMode='simple',o:{vendor?:HowT
  // failover drills (dual-ISP campus): do it on the map, the check proves it on a copy of the board
  // v45 drills: prove the design's behaviour on a copy of the board (TE exit, VPN separation, NAC fallbacks, multicast)
  if(id==='bgp-te'||id==='mpls-l3vpn'||id==='dot1x-nac'||id==='multicast-video')steps.push(...deepDrills(id,target.board));
+ if(id==='full-build'){const srv=serverSideSteps(target.board);for(const [after,list] of [[/^SRV-1: static/,srv.server],[/^PC-1: /,srv.client]] as const){const at=steps.findIndex(x=>after.test(x.title));steps.splice(at<0?steps.length:at+1,0,...list);}}
  if(id==='dual-isp-campus'){const at=steps.map(x=>x.phase).lastIndexOf('l3');const nat=perEgressNatSteps(target.board,bsteps,sessions);steps.splice(at<0?steps.length:at+1,0,...nat.filter(x=>x.phase!=='failover'));steps.push(...dualIspDrills(target.board),...nat.filter(x=>x.phase==='failover'));}
  // SD-WAN on the branch edges the variant actually built: a real, checked step (FortiOS CLI / Meraki dashboard)
  const sd=id==='sdwan-branch'?sdwanSteps(target.board):[];
@@ -332,7 +344,7 @@ export function deepDrills(id:ScenarioId,target:Board):GuideStep[]{
   mk('nac-dead','Drill: power off RADIUS-1 — ports fall back to the critical VLAN','With no server the switch authorizes ports into the critical VLAN instead of locking everyone out.',['Select RADIUS-1 → Physical → power off','On ACC-1: show access-session — status critical, VLAN 950','Power RADIUS-1 back on: ports re-authenticate'],'RADIUS-1',
    b=>{const s=sessions(off('RADIUS-1')(b),'ACC-1');return s.length&&s.every(x=>x.status==='critical')?{ok:true,detail:`With RADIUS down every port is critical (VLAN ${s[0].vlan}).`}:{ok:false,detail:'Ports do not move to the critical VLAN — configure authentication event server dead action authorize vlan 950.'};},'Every port shows critical',['nac-vlans','radius']));
  if(id==='multicast-video'){const src=target.devices.find(d=>/cam|src|source|video/i.test(d.name)&&['server','workstation'].includes(d.kind));
-  out.push(mk('mc-join','Drill: send the stream — who receives it?','Only hosts that joined the group get it; IGMP snooping keeps it off the other ports.',[`From ${src?.name??'the source'}: iperf -c 239.1.1.1 -u -T 32`,'On the switch: show ip igmp snooping groups','On the last-hop router: show ip mroute 239.1.1.1'],src?.name??'',
+  out.push(mk('mc-join','Drill: send the stream — who receives it?','Only hosts that joined the group get it; IGMP snooping keeps it off the other ports.',[`From ${src?.name??'the source'} (iperf2 — iperf3 has no multicast): iperf -c 239.1.1.1 -u -T 32 -t 30`,'On the switch: show ip igmp snooping groups','On the last-hop router: show ip mroute 239.1.1.1'],src?.name??'',
    b=>{try{const r=createNetRuntime().mcastSend?.(b,src!.id,'239.1.1.1',{count:1});return r&&r.receivers.length?{ok:true,detail:`Receivers: ${r.receivers.map(x=>named(b,x)?.name??b.devices.find(d=>d.id===x)?.name??x).join(', ')}${r.missed.length?` · missed: ${r.missed.map(m=>m.why).join('; ')}`:''}`}:{ok:false,detail:'Nobody receives the stream — check IGMP joins, PIM on every routed link and the RP.'};}catch{return {ok:false,detail:'The engine could not send the stream.'};}},'Joined receivers get the stream',['igmp','pim-sm','igmp-snooping']));}
  return out.filter((x):x is GuideStep=>!!x);
 }
@@ -387,4 +399,38 @@ export function perEgressNatSteps(target:Board,bsteps:BuildStep[],sessions:Map<s
    const g=/inside global (\S+)/.exec((r.events??[]).find(e=>e.device===R1.id&&/NAT: inside local/.test(e.summary??''))?.summary??'')?.[1];
    return r.ok&&g?{ok:g==='4.4.4.2'||!g.startsWith('1.1.1.'),detail:g.startsWith('1.1.1.')?`R1 still translates to ${g} — ISP-2 cannot route that back: add the NAT-BACKUP rule`:`With ISP-1 down, PC1 reaches 8.8.8.8 translated to ${g}.`}:{ok:false,detail:'With ISP-1 down, PC1 cannot reach 8.8.8.8 — check R1’s backup default and the NAT-BACKUP rule'};}});
  return out;
+}
+
+
+/** v49 complete network: the server's network side beyond its address — DNS resolver, the published service, a host
+    firewall, the bond checked — and the client proving the service, typed in the server's own shell (real NIC names:
+    bond0 over eno1/eno2). Each step is typed by "Type it"/"Do it for me" through the host shell and ticks from board state. */
+export function serverSideSteps(target:Board):{server:GuideStep[];client:GuideStep[]}{
+ const srv=named(target,'SRV-1'),pc=named(target,'PC-1');if(!srv)return {server:[],client:[]};
+ const host=(srv.net?.host??{}) as {ip?:string;dns?:string};const dns=host.dns??'8.8.8.8';const svc=Object.keys((srv.net as {services?:Record<string,unknown>}).services??{http:1})[0]??'http';const port=svc==='https'?'443':'80';
+ const win=(host as {os?:string}).os==='windows';const ps=(l:string[])=>['powershell',...l,'exit'];
+ const run=(dev:string,lines:string[])=>(b:Board)=>{const rt=createNetRuntime();let x=b;for(const l of lines)x=runHostCommand(x,rt,dev,l).board;return x;};
+ const me=(b:Board)=>b.devices.find(d=>d.id===srv.id);
+ const step=(key:string,title:string,why:string,lines:string[],check:(b:Board)=>{ok:boolean;detail:string},expect:string,dev=srv.id,topics:WhyTopic[]=[]):GuideStep=>({id:`srv:${key}`,phase:'endpoints',title,why,source:'howto',do:{cli:{device:dev,lines,shell:'host'}},target:{kind:'tab',deviceId:dev,tab:'cli'},check,apply:run(dev,lines),expect,topics});
+ const server=(win?[
+  step('web','SRV-1: start the published web service (IIS)','The firewall publishes this server to the internet — something has to answer on the port it forwards. On Windows that is IIS; installing the role starts the W3SVC service and adds its firewall rule.',ps(['Install-WindowsFeature Web-Server -IncludeManagementTools','Get-Service W3SVC']),
+   b=>{const on=!!((me(b)?.net as {services?:Record<string,{enabled?:boolean}>}|undefined)?.services?.[svc]?.enabled);return {ok:on,detail:on?'IIS (W3SVC) running':'IIS not installed'};},'Get-Service W3SVC: Status Running'),
+  step('fw','SRV-1: Windows firewall — allow the published service','Defence in depth: the perimeter firewall decides what reaches the DMZ; Windows Defender Firewall makes sure the server only answers what it is meant to. The profile default blocks inbound (ping too, unlike ufw) — add a rule for the service and one for ICMP echo so monitoring and your own ping checks work.',ps([`New-NetFirewallRule -DisplayName "HTTP in" -Direction Inbound -Protocol TCP -LocalPort ${port} -Action Allow`,'New-NetFirewallRule -DisplayName "Allow ICMPv4-In" -Protocol ICMPv4 -IcmpType 8 -Direction Inbound -Action Allow','Get-NetFirewallProfile | Format-Table Name,Enabled,DefaultInboundAction']),
+   b=>{const f=(me(b)?.net as {hostFirewall?:{enabled:boolean;default:string;rules:{action:string;dir:string;port?:string}[]}}|undefined)?.hostFirewall;const ok=!!f&&f.enabled&&f.rules.some(r=>r.action==='allow'&&r.dir==='in'&&r.port===port);return {ok,detail:ok?`inbound ${port}/tcp allowed, everything else blocked`:`no inbound rule for ${port}/tcp`};},`Get-NetFirewallRule shows “HTTP in” — Inbound, Allow, TCP ${port}`),
+  step('bond','SRV-1: check the NIC team','Two NICs, one to each distribution switch, in a switch-independent team: if a switch or cable fails the server keeps its address. Prove both members are in the team.',ps(['Get-NetLbfoTeam','Get-NetIPAddress -InterfaceAlias Team0']),
+   b=>{const n=(me(b)?.net as {hostExtra?:{bond?:{members?:string[]}}}|undefined)?.hostExtra?.bond?.members?.length??0;return {ok:n>=2,detail:n>=2?`Team0: ${n} members`:`Team0 has ${n} member${n===1?'':'s'}`};},'Get-NetLbfoTeam: Team0, Members {Ethernet 2, Ethernet 3}, Status Up'),
+ ]:[
+  step('dns','SRV-1: point the resolver at DNS','The server needs DNS to install updates, reach APIs and send mail by name; with a static address nothing hands it a resolver, so set it per interface.',[`resolvectl dns bond0 ${dns}`,'resolvectl status'],
+   b=>{const d=(me(b)?.net?.host as {dns?:string}|undefined)?.dns;return {ok:d===dns,detail:d?`DNS ${d}`:'no DNS server set'};},`resolvectl status shows DNS Servers: ${dns} on bond0`),
+  step('web',`SRV-1: start the published ${svc.toUpperCase()} service`,'The firewall publishes this server to the internet — something has to answer on the port it forwards, now and after every reboot.',['systemctl enable --now nginx','ss -tlnp'],
+   b=>{const on=!!((me(b)?.net as {services?:Record<string,{enabled?:boolean}>}|undefined)?.services?.[svc]?.enabled);return {ok:on,detail:on?`${svc} listening`:`${svc} not running`};},`ss -tlnp shows nginx listening on :${port}`),
+  step('fw','SRV-1: host firewall — allow only SSH and the service','Defence in depth: the perimeter firewall decides what reaches the DMZ; the host firewall makes sure the server only answers what it is meant to, even from inside.',['ufw default deny incoming','ufw allow 22/tcp',`ufw allow ${port}/tcp`,'ufw enable','ufw status verbose'],
+   b=>{const f=(me(b)?.net as {hostFirewall?:{enabled:boolean;default:string;rules:{action:string;dir:string;port?:string}[]}}|undefined)?.hostFirewall;const has=(p:string)=>!!f?.rules.some(r=>r.action==='allow'&&r.dir==='in'&&r.port===p);
+    const ok=!!f&&f.enabled&&f.default==='deny'&&has('22')&&has(port);return {ok,detail:!f?'host firewall not configured':!f.enabled?'host firewall not enabled':f.default!=='deny'?'incoming default is not deny':!has(port)?`port ${port} not allowed`:!has('22')?'SSH not allowed':'active: deny by default, SSH + service allowed'};},`ufw status verbose: active, default deny (incoming), 22/tcp and ${port}/tcp ALLOW IN`),
+  step('bond','SRV-1: check the bond','Two NICs, one to each distribution switch, active-backup: if a switch or cable fails the server keeps its address. Prove both members are in the bond before you rely on it.',['cat /proc/net/bonding/bond0','ip -br addr'],
+   b=>{const bd=(me(b)?.net as {hostExtra?:{bond?:{members?:string[]}}}|undefined)?.hostExtra?.bond;const n=bd?.members?.length??0;return {ok:n>=2,detail:n>=2?`bond0: ${n} members (active-backup)`:`bond0 has ${n} member${n===1?'':'s'}`};},'Bonding Mode: fault-tolerance (active-backup), two Slave Interface lines (eno1, eno2)'),
+ ]);
+ const client=pc?[step('pc-web','PC-1: open the service on SRV-1','The end-to-end proof from a user’s seat: switch VLANs, the gateway, the firewall’s inside→DMZ policy and the host firewall all have to agree.',[`curl -I http://${host.ip??'10.0.60.10'}`],
+   b=>{const o=runHostCommand(b,createNetRuntime(),pc.id,`curl -I http://${host.ip??'10.0.60.10'}`).output;const ok=!!o.trim()&&!/curl: \(\d+\)|Failed to connect|Connection refused|timed out|Could not resolve|not recognized/i.test(o);return {ok,detail:ok?'SRV-1 answers PC-1':o.split('\n')[0].slice(0,120)};},'The server’s page (HTTP 200)',pc.id)]:[];
+ return {server,client};
 }

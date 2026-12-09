@@ -2109,3 +2109,23 @@ main.builder .dock-inspector .inspector-bar{flex-wrap:wrap!important;overflow:vi
 
 /* v46: the planned name a mission gives a factory-named device — a quiet ghost tag after its label */
 .builder-diagram text.dev-name .dev-planned{fill:#0b7a5a;font-weight:600;opacity:.85}
+/* ───────────── v49 highlights: aperture-only port selection (owner: "a transparent highlight that covers the front part of the port").
+   The ring is the jack's own rect (RJ-45 opening / cage mouth), clipped to its fill box, so the outline is INSET and never reaches a
+   neighbouring port; thickness / opacity / colours come from UX's Settings ▸ Highlights tokens (CSS custom properties). ───────────── */
+:root{--hl-thickness:2px;--hl-fill-opacity:.32;--hl-hover-opacity:.16;--hl-selected:#2563eb;--hl-hover:#60a5fa;--hl-multi:#4f46e5;--hl-guide:#16a34a;--hl-problem:#dc2626;--hl-path:#7c3aed}
+.builder-diagram .diagram-port:focus,.builder-diagram .diagram-port:focus-visible,.an-svg .diagram-port:focus-visible{outline:none!important} /* the focus cue is the aperture highlight, not a box around the hit area */
+.builder-diagram .diagram-port .port-ring{fill:transparent;stroke:transparent;stroke-width:0;clip-path:fill-box}
+.builder-diagram .diagram-port:hover .port-ring,.builder-diagram .diagram-port:focus-visible .port-ring{fill:var(--hl-hover);fill-opacity:var(--hl-hover-opacity);stroke:var(--hl-hover);stroke-opacity:.75;stroke-width:calc(var(--hl-thickness) * 2)}
+.builder-diagram .diagram-port.port-selected .port-ring{fill:var(--hl-selected);fill-opacity:var(--hl-fill-opacity);stroke:var(--hl-selected);stroke-opacity:1;stroke-width:calc(var(--hl-thickness) * 2)}
+.builder-diagram .diagram-port.port-source .port-ring{fill:var(--hl-guide);fill-opacity:var(--hl-fill-opacity);stroke:var(--hl-guide);stroke-width:calc(var(--hl-thickness) * 2)}
+.builder-diagram .diagram-port.port-match .port-ring{fill:var(--hl-path);fill-opacity:var(--hl-fill-opacity);stroke:var(--hl-path);stroke-width:calc(var(--hl-thickness) * 2)}
+.builder-diagram .diagram-port.port-next .port-ring{fill:var(--hl-guide);fill-opacity:var(--hl-hover-opacity);stroke:var(--hl-guide);stroke-width:calc(var(--hl-thickness) * 2)}
+.builder-diagram .diagram-port.port-busy:not(:hover):not(.port-selected):not(.port-source) .port-ring{stroke:transparent;fill:transparent}
+.builder-diagram g.diagram-port.port-multi .port-ring{fill:var(--hl-multi);stroke:var(--hl-multi)}
+.builder-diagram g.diagram-port:hover>.port-ring{fill-opacity:var(--hl-hover-opacity)}
+.builder-diagram g.diagram-port.port-selected>.port-ring{fill-opacity:var(--hl-fill-opacity)}
+.builder-diagram .diagram-port .port-tint{fill:none;stroke:var(--port-tint);stroke-width:3px;clip-path:fill-box;pointer-events:none} /* VLAN overlay: thin coloured ring on the aperture edge */
+/* v49: port style from Settings ▸ Highlights (data-hl-port on <html>): fill only / outline only / both (default); stroke opacity token */
+html[data-hl-port="fill"] .builder-diagram g.diagram-port>.port-ring,html[data-hl-port="fill"] .jack-zoom .port-ap-sel{stroke-width:0!important}
+html[data-hl-port="outline"] .builder-diagram g.diagram-port>.port-ring,html[data-hl-port="outline"] .jack-zoom .port-ap-sel{fill-opacity:0!important}
+.builder-diagram g.diagram-port.port-selected>.port-ring{stroke-opacity:var(--hl-stroke-opacity,1);filter:var(--hl-glow,none)}

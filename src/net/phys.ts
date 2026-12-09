@@ -41,7 +41,7 @@ export function linkPhys(b:Board,a:End,z:End,c:Cable,speedMbps:number,errFlapDet
     log:`%CDP-4-DUPLEX_MISMATCH: duplex mismatch discovered on ${half.port} (not half duplex), with ${full.dev.name} ${full.port} (full duplex)`});}}}
  // ---- twisted pair: NBASE-T / mGig down-shift (IEEE 802.3bz) — the link comes up, slower than the ports can do
  if(!isOptic(c)){let cr:ReturnType<typeof boardCopperRate>;try{cr=boardCopperRate(b,c,a.dev,a.port,z.dev,z.port);}catch{cr=undefined;}
-  if(cr?.downshifted&&!fa&&!fz)out.push({kind:'speed',severity:'warning',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,title:`${nm(a)} ↔ ${nm(z)} negotiated down to ${cr.standard}`,detail:cr.reason??'',log:`%LINK-4-SPEED_DOWNSHIFT: Interface ${a.port}: link up at ${cr.mbps} Mb/s (advertised ${cr.nominalMbps}), cable category or length limits the rate`});}
+  if(cr?.downshifted&&!fa&&!fz)out.push({kind:'speed',severity:'warning',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,title:`${nm(a)} ↔ ${nm(z)} negotiated down to ${cr.standard}`,detail:cr.reason??'',log:`Interface ${a.port}: link up at ${cr.mbps} Mb/s (advertised ${cr.nominalMbps}) — speed downshift, cable category or length limits the rate` /* v49 truth A106: no vendor documents a downshift syslog mnemonic (Catalyst multigig downshift is behaviour, not a message) — plain status text, no invented LINK-4-SPEED_DOWNSHIFT */});}
  // ---- optical margin (path/budget.ts) and damage
  if(c.media==='fiber'&&!/dac|aoc/i.test(String(c.type??''))){let margin:number|undefined;try{margin=budget.linkBudget(b,c).optical?.marginDb;}catch{margin=undefined;}
   const dmg=(c as unknown as {damage?:{lossDb?:number;bend?:boolean}}).damage,dmgDb=(dmg?.lossDb??0)+(dmg?.bend?(String(c.type).includes('om')?2.5:1.5):0);

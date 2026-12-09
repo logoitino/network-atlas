@@ -139,7 +139,7 @@ function suggestionsForRaw(b:Board,opts:{tier?:NetworkTier}={}):PlannerSuggestio
   const up=links(v,leaf.id).filter(l=>l.peer.kind==='switch');
   if(up.length<2)add({id:`dc-uplinks-${leaf.id}`,tier:'data-center',title:`${leaf.name} has ${up.length} fabric uplink${up.length===1?'':'s'}`,detail:'Each RSW/leaf should uplink once to every fabric plane/spine. With one uplink, a single optic failure isolates the rack; with N planes ECMP spreads flows and a failure costs 1/N of capacity.',action:{kind:'add-device',deviceKind:'switch',modelKey:spineLike[0]?String(spineLike[0].modelKey??'minipack2'):'minipack2'}});
   const dn=links(v,leaf.id).filter(l=>l.peer.kind==='server').reduce((s,l)=>s+rate(leaf,l.port),0),u=up.reduce((s,l)=>s+rate(leaf,l.port),0);
-  if(u&&dn/u>3)add({id:`dc-oversub-${leaf.id}`,tier:'data-center',title:`${leaf.name} oversubscribed ${(dn/u).toFixed(1)}:1 at the uplink`,detail:`${dn/1000} Gb/s of server ports over ${u/1000} Gb/s of uplinks. Compute fabrics usually stay at or under 3:1 (AI/storage at 1:1): add planes or faster optics.`});
+  if(u&&dn/u>3)add({id:`dc-oversub-${leaf.id}`,tier:'data-center',title:`${leaf.name} oversubscribed ${(dn/u).toFixed(1)}:1 at the uplink`,detail:`A design target, not a standard: vendor leaf/spine guides aim at 2:1–3:1 for general compute and 1:1 for storage or AI fabrics. ${dn/1000} Gb/s of server ports over ${u/1000} Gb/s of uplinks. Vendor leaf/spine designs usually stay at or under 3:1 (AI/storage at 1:1): add planes or faster optics.`});
  }
  for(const r of b.racks){const devsIn=devs.filter(d=>d.rack===r.id);if(!devsIn.length)continue;
   if(r.standard==='orv3'&&devsIn.some(d=>d.kind==='server')){

@@ -1,4 +1,6 @@
 import {withViewTransition} from './motion/viewTransition';
+import {initHighlight} from './ui/highlightTokens';
+import './ui/highlight.css';
 import {ProjectStudio} from './ui/studio/ProjectStudio';
 import {requestOpen} from './ui/studio/bridge';
 import {StartScreen} from './ui/onboarding/StartScreen';
@@ -173,4 +175,5 @@ function Workspace(){
   {page!=='guided'&&page!=='exercises'&&page!=='studio'&&<Builder view={page==='datacenter'?'dc':page==='world'?'world':'network'} career={page==='career'} onNavigate={p=>go(p as LabPage)}/>}
  </>;
 }
+initHighlight(); /* v49: the saved highlight settings before the first paint */
 createRoot(document.getElementById('root')!).render(<Workspace/>);

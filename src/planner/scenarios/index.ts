@@ -27,7 +27,7 @@
 import type {Plan,PlanRequest,NetworkTier} from '../types.ts';
 import type {Draft} from '../campus.ts';
 
-export type ScenarioId='home'|'small-office'|'sdwan-branch'|'app-hosting'|'campus'|'multisite-vpn'|'dc-evpn'|'ai-pod'|'colo-mmr'|'dr-pair'|'dual-isp-campus'|'bgp-te'|'mpls-l3vpn'|'dot1x-nac'|'multicast-video'|'capstone';
+export type ScenarioId='home'|'small-office'|'sdwan-branch'|'app-hosting'|'campus'|'multisite-vpn'|'dc-evpn'|'ai-pod'|'colo-mmr'|'dr-pair'|'dual-isp-campus'|'bgp-te'|'mpls-l3vpn'|'dot1x-nac'|'multicast-video'|'capstone'|'full-build';
 export type ScenarioInfo={
  id:ScenarioId;
  title:string;
@@ -98,6 +98,10 @@ export const SCENARIO_INFO:ScenarioInfo[]=[
   teaches:['How five designs fit together in one network','Where a VPN meets an enterprise (redistribution at the CE)','Why multicast needs a routed path, not a VPN','Reading one failure across several domains','Building in an order that lets you verify as you go'],
   request:req('enterprise',{users:60,wiredDevices:40,wifi:false,voip:true,guestWifi:false,servers:3,redundancy:'high',internetMbps:1000,scenario:'capstone'}),
   engineGaps:['Multicast VPN (mVPN) is not simulated: the stream crosses the dark fibre, not the L3VPN.','The HQ core is a single switch; a paired core with a shared gateway is the dual-ISP campus how-to.']},
+ {id:'full-build',title:'Build a complete network',goal:'The smallest network with every role: an edge router on the provider circuit, a firewall with outside / inside / DMZ zones, a distribution pair with shared gateways, an access switch with a voice VLAN, and a server in the DMZ with bonded NICs.',
+  teaches:['What each box is responsible for, and what it is not','Three firewall zones, NAT and a published service','VLANs, trunks and a shared gateway on a distribution pair','Access ports with a voice VLAN','A server\'s own network side: bonding, a static address and its gateway'],
+  request:req('small-business',{users:20,wiredDevices:12,wifi:false,voip:true,guestWifi:false,servers:1,redundancy:'basic',internetMbps:500,scenario:'full-build'}),
+  engineGaps:['One firewall and one access switch: the smallest complete build, not a resilient one.','The firewall is a FortiGate 100F, or a Palo Alto PA-3220 with budget:\'high\'; the edge router follows `vendor` (Cisco, Arista, Juniper) and the switches are Catalyst in every variant — the dual-ISP campus how-to is the multi-vendor switching path.','The published address answers its service but not an ICMP ping from the internet (the firewalls do not admit ICMP to a translated address yet).']},
  {id:'colo-mmr',title:'Colocation cage and meet-me room',goal:'Your cage in a colo with two carriers, BGP to both, cross-connects through the meet-me room.',
   teaches:['Cross-connects and the demarcation point','eBGP to two carriers','Making one carrier primary','Single-mode optics and light budgets'],
   request:req('commercial',{users:0,wiredDevices:0,wifi:false,voip:false,guestWifi:false,servers:4,redundancy:'high',internetMbps:10000,scenario:'colo-mmr'}),

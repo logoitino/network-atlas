@@ -6,6 +6,7 @@ import {withBoardCache} from './hardware.ts';
 import {at,ports,type Board,type Cable,type Device} from './board.ts';
 import {linkDetail,psuBays} from './hardware.ts';
 import {poeBudget,portMaxRate} from './portTelemetry.ts';
+import {PD_W,PD_CLASS,pseWattsFor,HEADROOM} from './planner/poe.ts';
 import {devicePower,powerProfile,rackPower,rackThermal} from './power.ts';
 import {deviceRole} from './roles.ts';
 import {isRouterDev} from './net/topology.ts';
@@ -19,8 +20,9 @@ export type CapacityReport={devices:CapacityDevice[];limits:Limit[];performance:
 const HOST=new Set(['workstation','server','ap','phone']);
 const NET=new Set(['switch','router','firewall']);
 /** PoE draw at the switch by powered-device model (class maximum; lab data). Cameras are workstation stand-ins named "camera". */
-const POE_DRAW:Record<string,number>={cw9166i:25.5,'ap-635':21.6,'u6-pro':13,'fap-231f':18.5,'cp-8841':6.5};
-const drawOf=(d:Device)=>POE_DRAW[String(d.modelKey)]??(d.kind==='workstation'&&/camera/i.test(d.name)?13:0);
+/** PD draw per data sheet; a switch's budget is spent in PSE class watts (src/planner/poe.ts, audit A306). */
+const drawOf=(d:Device)=>PD_W[String(d.modelKey)]??(d.kind==='workstation'&&/camera/i.test(d.name)?12.95:0);
+const reservedOf=(d:Device)=>pseWattsFor(drawOf(d),PD_CLASS[String(d.modelKey)]);
 const rate=(d:Device,p:string)=>{try{return portMaxRate(d,p)||1000;}catch{return 1000;}};
 /** Tier rank: lower = closer to the core. Uplinks go to a lower rank. */
 function rank(b:Board,d:Device):number{
@@ -53,7 +55,7 @@ function capacityReportInner(b:Board):CapacityReport{
   const upL=ls.filter(l=>NET.has(l.peer.kind)&&ranks.get(l.peer.id)!<my),accL=ls.filter(l=>HOST.has(l.peer.kind)||(NET.has(l.peer.kind)&&ranks.get(l.peer.id)!>my));
   const g=(list:Link[])=>Math.round(list.reduce((s,l)=>s+Math.min(rate(d,l.port),rate(l.peer,l.peerPort)),0)/100)/10;
   const uplinkGbps=g(upL),accessGbps=g(accL),hostG=g(ls.filter(l=>HOST.has(l.peer.kind)));
-  const budget=poeBudget(d),usedW=ls.reduce((s,l)=>s+drawOf(l.peer),0);
+  const budget=poeBudget(d),usedW=ls.reduce((s,l)=>s+reservedOf(l.peer),0),drawW=ls.reduce((s,l)=>s+drawOf(l.peer),0);void drawW;
   const pw=devicePower(d),bays=psuBays(d),prof=powerProfile(d);
   const psuRedundant=prof.feed!=='ac'?true:pw.psus.redundant;
   const oversub=hostG&&uplinkGbps?Math.round(hostG/uplinkGbps*100)/100:undefined;
@@ -61,7 +63,7 @@ function capacityReportInner(b:Board):CapacityReport{
   // ports
   if(total&&pct>=85)lim({severity:pct>=100?'critical':'warning',title:`${d.name} is ${pct} % full (${used}/${total} ports)`,detail:'No room for new desks, APs or a second uplink; moves and adds will need a new switch at short notice.',device:d.id,fix:'Add an access switch (or stack member) and spread the ports; plan at ~80 % fill.'});
   // PoE
-  if(budget&&usedW>budget*0.8)lim({severity:usedW>budget?'critical':'warning',title:`${d.name} PoE ${Math.round(usedW)} W of ${budget} W (${Math.round(usedW/budget*100)} %)`,detail:usedW>budget?'Demand is above the budget: the lowest-priority powered devices will not come up.':'Above 80 % of the PoE budget: one more AP or a reboot surge can deny power to a port.',device:d.id,fix:'Move APs/cameras to another PoE switch, add a second PSU where the model supports it, or use a higher-budget switch.'});
+  if(budget&&usedW>budget*HEADROOM)lim({severity:usedW>budget?'critical':'warning',title:`${d.name} PoE ${Math.round(usedW)} W reserved of ${budget} W (${Math.round(usedW/budget*100)} %; ${Math.round(drawW)} W of device draw)`,detail:usedW>budget?'Demand is above the budget: the lowest-priority powered devices will not come up.':'Above 80 % of the PoE budget: one more AP or a reboot surge can deny power to a port.',device:d.id,fix:'Move APs/cameras to another PoE switch, add a second PSU where the model supports it, or use a higher-budget switch.'});
   const unpowered=ls.filter(l=>drawOf(l.peer)>0&&!budget&&l.peer.kind!=='workstation');
   if(unpowered.length)lim({severity:'critical',title:`${unpowered.length} PoE device${unpowered.length===1?'':'s'} on ${d.name}, which has no PoE`,detail:`${unpowered.slice(0,3).map(l=>l.peer.name).join(', ')} need PoE but ${d.name} supplies none (no PoE budget in its model data).`,device:d.id,fix:'Plug them into a PoE+ access switch or add PoE injectors.'});
   // oversubscription

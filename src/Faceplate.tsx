@@ -98,7 +98,7 @@ function JackShape({j,stat,plug,lod,legendInk,spec,locate,dev}:{dev?:string;j:Ja
  const act=locate?LED_HEX.blue:st==='up'?link:'#141a1e',blinkCls=hz>0?'led-blink':'',blinkSt=hz>0?{animationDuration:`${(1/hz).toFixed(3)}s`}:undefined;
  const poe=stat?.poe?.status==='delivering';
  // v43: data-led / data-led-look on every port LED so the Explain layer can say "This light means…" (ledMeaning)
- const ledLook=locate?'blinking blue':pl.colour==='off'?'off':`${hz>0?'blinking':'solid'} ${pl.colour}`,actLook=poe?'solid amber':st==='up'?ledLook:'off',ledA=!j.slot?{}:{'data-led':`port:${j.slot}`,'data-led-look':ledLook,'data-led-hz':String(hz),...(dev?{'data-led-device':dev}:{})},actA=!j.slot?{}:{'data-led':`port:${j.slot}`,'data-led-look':actLook,'data-led-hz':String(poe?0:st==='up'?hz:0),'data-led-role':poe?'poe':'activity',...(dev?{'data-led-device':dev}:{})};
+ const ledLook=locate?'blinking blue':pl.colour==='off'?'off':pl.alt?`alternating ${pl.alt}/${pl.colour}`:`${hz>0?'blinking':'solid'} ${pl.colour}`,actLook=poe?'solid amber':st==='up'?ledLook:'off',ledA=!j.slot?{}:{'data-led':`port:${j.slot}`,'data-led-look':ledLook,'data-led-hz':String(hz),...(dev?{'data-led-device':dev}:{})},actA=!j.slot?{}:{'data-led':`port:${j.slot}`,'data-led-look':actLook,'data-led-hz':String(poe?0:st==='up'?hz:0),'data-led-role':poe?'poe':'activity',...(dev?{'data-led-device':dev}:{})};
  const ledY=top?j.y-2.2:j.y+j.h+0.8;
  const num=lod>=1&&jackLegend(j);
  const tagEl=plug?.tag&&lod>=1?(()=>{const a=plugTagAnchor(spec,j);return <text x={a.x} y={a.y} textAnchor="middle" className="fp-plugtag">{plug.tag}</text>;})():null;
@@ -255,7 +255,7 @@ export function JackZoom({board,device,port,width=220}:{board:Board;device:Devic
  return <svg className="jack-zoom" viewBox={`${x0} ${y0} ${x1-x0} ${y1-y0}`} width={width} height={width*(y1-y0)/(x1-x0)} role="img" aria-label={`${j.label} close-up`}>
   <rect x={x0} y={y0} width={x1-x0} height={y1-y0} fill={s.body} rx="1.5"/>
   {near.map(k=><g key={k.label} opacity={k===j?1:.55}><JackShape dev={device.id} j={k} spec={s} lod={3} legendInk={ink} locate={Boolean((device as {hw?:{locatePort?:string}}).hw?.locatePort)&&k.slot===(device as {hw?:{locatePort?:string}}).hw?.locatePort} stat={k.slot?statOf(board,device,k.slot):undefined} plug={plugFor(board,device,k.slot)}/></g>)}
-  <rect x={j.x-1.4} y={j.y-3.6} width={j.w+2.8} height={j.h+7.6} rx="1.6" fill="none" stroke="#38bdf8" strokeWidth=".6" vectorEffect="non-scaling-stroke"/>
+  <rect className="port-ap-sel" data-port-hl={j.slot} x={j.x} y={j.y} width={j.w} height={j.h} rx=".5" vectorEffect="non-scaling-stroke"/> {/* v49: translucent fill over the aperture + inset outline, clipped to the jack */}
  </svg>;
 }
 /** v43: blink rate of a status LED — the vendor pattern from the live state when it carries one (boot sequence, UniFi), else the
@@ -288,7 +288,9 @@ function FaceplateImpl({board,device,selected,lod=1,side,ports}:FpProps){
  const locP=(device as {hw?:{locatePort?:string}}).hw?.locatePort;
  const jacks=s.jacks.map(j=><JackShape dev={device.id} key={j.label} j={j} spec={s} lod={lod} legendInk={legendInk} locate={Boolean(locP)&&j.slot===locP} stat={j.slot?(ports?liteStat(ports,j.slot)??statOf(board,device,j.slot):statOf(board,device,j.slot)):undefined} plug={plugFor(board,device,j.slot)}/>);
  let li=0;
- const sel=(pad=6)=>selected&&<rect x={x0-pad} y={y0-pad} width={s.w+pad*2} height={s.h+pad*2} rx="8" className="fp-selected"/>;
+ /* v49 highlights: the selection outline follows the device's own shape (no padding, no extra box) — styled by the shared
+    highlight tokens (--hl-selected / --hl-thickness) in ui/highlight.css */
+ const sel=(_pad=0,shape?:React.ReactNode)=>selected&&(shape??<rect x={x0} y={y0} width={s.w} height={s.h} rx="6" className="fp-selected"/>);
  if(s.shape==='laptop')return <g className="faceplate">{roleDot}
   <path d={`M${x0+12} ${y0+2} h${s.w-24} a4 4 0 0 1 4 4 v72 h-${s.w-16} v-72 a4 4 0 0 1 4-4z`} fill="#b9c0c5" stroke="#7f888f" strokeWidth="1"/>
   <rect x={x0+18} y={y0+8} width={s.w-36} height="66" rx="2" fill={on?'#1d4f5c':'#141a1e'}/>
@@ -298,7 +300,7 @@ function FaceplateImpl({board,device,selected,lod=1,side,ports}:FpProps){
   <rect x={s.jacks[0].x-3} y={s.jacks[0].y-3} width={s.jacks[0].w+6} height={s.jacks[0].h+6} rx="2" fill="#4b5359"/>
   {jacks}
   <text x={x0+s.w/2} y={y0+44} textAnchor="middle" className="fp-screen">{on?s.model:'Off'}</text>
-  {selected&&<rect x={x0-5} y={y0-5} width={s.w+28} height={s.h+10} rx="6" className="fp-selected"/>}
+  {selected&&<rect x={x0} y={y0} width={s.w} height={s.h} rx="5" className="fp-selected"/>}
  </g>;
  if(s.shape==='tower')return <g className="faceplate">{roleDot}
   <rect x={x0} y={y0} width={s.w} height={s.h} rx="5" fill={s.body} stroke={s.bezel} strokeWidth="1.2"/>
@@ -306,7 +308,7 @@ function FaceplateImpl({board,device,selected,lod=1,side,ports}:FpProps){
   {s.extras.map((e,i)=><g key={i}><rect x={e.x} y={e.y} width={e.w} height={e.h} rx="2" fill={e.fill} stroke="#555c63" strokeWidth=".6"/>{e.kind==='module'&&Array.from({length:4},(_,k)=><rect key={k} x={e.x+6} y={e.y+8+k*15} width={e.w-12} height="9" rx="1" fill="#33393e"/>)}<text x={e.x+e.w/2} y={e.y+e.h-4} textAnchor="middle" className="fp-module">{e.text}</text></g>)}
   {jacks}
   <text x={0} y={y0+s.h-6} textAnchor="middle" className="fp-brand" style={{fill:s.ink}}>{s.brand} {s.model.split(' · ')[0]}</text>
-  {sel()}
+  {sel(0,<g className="fp-selected"><path d={`M${x0+12} ${y0+2} h${s.w-24} a4 4 0 0 1 4 4 v72 h-${s.w-16} v-72 a4 4 0 0 1 4-4z`}/><path d={`M${x0} ${y0+80} h${s.w} l-8 12 h-${s.w-16}z`}/></g>)}
  </g>;
  if(s.shape==='ap'||s.shape==='disk')return <g className="faceplate">{roleDot}
   {s.shape==='ap'?<rect x={x0+6} y={y0+6} width={s.w-12} height={s.h-24} rx="26" fill={s.body} stroke={s.bezel} strokeWidth="1.4"/>:<circle cx="0" cy={-6} r={s.w/2-8} fill={s.body} stroke={s.bezel} strokeWidth="1.4"/>}
@@ -315,7 +317,7 @@ function FaceplateImpl({board,device,selected,lod=1,side,ports}:FpProps){
   <text x="0" y={22} textAnchor="middle" className="fp-brand" style={{fill:'#7a868c'}}>{s.brand}</text>
   <rect x={-16} y={s.h/2-18} width="32" height="16" rx="3" fill="#d5dbde" stroke="#a9b3b8" strokeWidth=".8"/>
   {jacks}
-  {sel(4)}
+  {sel(0,s.shape==='ap'?<rect x={x0+6} y={y0+6} width={s.w-12} height={s.h-24} rx="26" className="fp-selected"/>:<circle cx="0" cy={-6} r={s.w/2-8} className="fp-selected"/>)}
  </g>;
  if(s.shape==='phone')return <g className="faceplate">{roleDot}
   <path d={`M${x0+6} ${y0+8} h${s.w-46} l10 ${s.h-16} h-${s.w-36}z`} fill={s.body} stroke={s.bezel} strokeWidth="1.2"/>
@@ -325,7 +327,7 @@ function FaceplateImpl({board,device,selected,lod=1,side,ports}:FpProps){
   <rect x={s.w/2-34} y={y0+12} width="30" height={s.h-24} rx="4" fill="#3a3f44" stroke="#5a6166" strokeWidth=".8"/>
   <text x={s.w/2-19} y={y0+24} textAnchor="middle" className="fp-module">Rear</text>
   {jacks}
-  {sel(4)}
+  {sel(0,<path d={`M${x0+6} ${y0+8} h${s.w-46} l10 ${s.h-16} h-${s.w-36}z`} className="fp-selected"/>)}
  </g>;
  // Provider / internet nodes are not gear you own: draw them as a cloud (ports stay where cables attach).
  if(!side&&isProviderCloud(device)){const w=s.w,h=s.h,B:[number,number,number][]=[[.18,.62,.38],[.36,.38,.5],[.6,.32,.56],[.82,.58,.4]];
@@ -372,6 +374,6 @@ function FaceplateImpl({board,device,selected,lod=1,side,ports}:FpProps){
   {jacks}
   {cordHeads(board,device,side??(/^rear/i.test(s.view)?'rear':'front'))}
   {serviceHits(device,side??(/^rear/i.test(s.view)?'rear':'front'))}
-  {selected&&<rect x={x0-9} y={y0-4} width={s.w+18} height={s.h+8} rx="4" className="fp-selected"/>}
+  {selected&&<rect x={x0} y={y0} width={s.w} height={s.h} rx={deskUnit?Math.min(7,s.h*.22):1.5} className="fp-selected"/>}
  </g>;
 }

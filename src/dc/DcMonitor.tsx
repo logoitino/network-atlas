@@ -1,5 +1,6 @@
 /* DCIM "Monitor" mode for the DC floor plan: simulated clock (play/pause, 1×–3600×), live telemetry, sparklines,
    alarms, per-rack drill-down (PDU phases, outlets, sensors, devices), power path, fault injection and the power plan. */
+import {RUNTIME_WHY,CFM_PER_KW_WHY} from './dcim.ts';
 import {useEffect,useMemo,useRef,useState,useDeferredValue} from 'react';
 import type {Board} from '../board.ts';
 import {facilityUnits,type FacilityUnit} from './units.ts';
@@ -102,7 +103,7 @@ function RackDrill({L,r,hist,onDev,onOpenRack}:{L:(id:string)=>string;r:RackRead
  return <div className="dcm-rack">
   <div className="dcm-rack-h"><b>{r.label}</b><span>{r.kW} kW · {r.pdu.model}</span>{r.rackId&&<button onClick={()=>onOpenRack(r.rackId)}>Open rack</button>}</div>
   <div className="dcm-sens"><div className="dcm-cab"><span style={{background:heatCss(r.sensors.top)}}>Top {r.sensors.top}°</span><span style={{background:heatCss(r.sensors.mid)}}>Mid {r.sensors.mid}°</span><span style={{background:heatCss(r.sensors.bottom)}}>Bottom {r.sensors.bottom}°</span></div>
-   <table className="dc-table"><tbody><tr><td>Inlet / exhaust</td><td>{r.inletC} / {r.exhaustC} °C (ΔT {r.deltaT})</td></tr><tr><td>Airflow</td><td className={r.cfmAvailable<r.cfmNeeded?'bad':''}>{r.cfmAvailable.toLocaleString()} of {r.cfmNeeded.toLocaleString()} CFM</td></tr><tr><td>RH / dew point</td><td>{r.rh} % / {r.dewC} °C</td></tr>
+   <table className="dc-table"><tbody><tr><td>Inlet / exhaust</td><td>{r.inletC} / {r.exhaustC} °C (ΔT {r.deltaT})</td></tr><tr><td title={CFM_PER_KW_WHY}>Airflow</td><td className={r.cfmAvailable<r.cfmNeeded?'bad':''}>{r.cfmAvailable.toLocaleString()} of {r.cfmNeeded.toLocaleString()} CFM</td></tr><tr><td>RH / dew point</td><td>{r.rh} % / {r.dewC} °C</td></tr>
     <tr><td>Trend</td><td><Sparkline data={hist?.kW??[]} w={110}/> <Sparkline data={hist?.inlet??[]} w={110} color="#dc2626" min={18}/></td></tr></tbody></table></div>
   {r.liquid&&<><h4>Liquid loop (TCS){r.liquid.cdu?` · ${L(r.liquid.cdu)}`:''}{r.liquid.failoverFrom?` (failed over from ${L(r.liquid.failoverFrom)})`:''}</h4>
    <table className="dc-table"><tbody><tr><td>Heat to liquid</td><td>{r.liquid.liquidKW} kW ({Math.round(r.liquid.liquidKW/Math.max(.01,r.kW)*100)} %)</td></tr>
@@ -169,7 +170,7 @@ function FactorsView({sim,L}:{sim:Sim;L:(id:string)=>string}){
   <h4>Power quality &amp; protection</h4><table className="dc-table"><tbody>
    <Row k="Harmonics / PF" v={`THDi ${f.harmonics.thdiPct} % · PF ${f.harmonics.pf}`} sub={f.harmonics.worst?`worst ${f.harmonics.worst.label} ${f.harmonics.worst.thdiPct} % · ${f.harmonics.note.split(';')[0]}`:undefined} tone={f.harmonics.thdiPct>15?'warn':''}/>
    <Row k="Breaker coordination" v={f.coordination.ok?'selective (every step ≥ 2:1)':`not selective at ${f.coordination.pairs.filter(p=>p.ratio<2).length} step(s)`} sub={f.coordination.pairs.map(p=>`${p.down.split(' (')[0]} → ${p.up.split(' (')[0]} ${p.ratio}:1${p.ratio<2?' ✖':''}`).join(' · ')} tone={f.coordination.ok?'':'warn'}/>
-   <Row k="UPS batteries" v={`${f.battery.healthPct} % capacity · ${f.battery.runtimeMin} min (rated ${f.battery.ratedMin} min at full load)`} sub={f.battery.ageYears?`${f.battery.ageYears} years old${f.battery.eol?' — end of life':''}`:'new strings'} tone={f.battery.eol?'bad':''}/>
+   <Row k="UPS batteries" v={`${f.battery.healthPct} % capacity · ${f.battery.runtimeMin} min (rated ${f.battery.ratedMin} min at full load; ${RUNTIME_WHY})`} sub={f.battery.ageYears?`${f.battery.ageYears} years old${f.battery.eol?' — end of life':''}`:'new strings'} tone={f.battery.eol?'bad':''}/>
    <Row k="Generators" v={`${f.generators.available} available / ${f.generators.needed} needed`} sub={f.generators.failedToStart?`${f.generators.failedToStart} failed to start`:'all start on demand'} tone={f.generators.ok?'':'bad'}/>
   </tbody></table>
   {f.flow.length>0&&<><h4>Liquid flow balance</h4><table className="dc-table"><tbody>{f.flow.map(x=><Row key={x.cdu} k={L(x.cdu)} v={`imbalance ${x.imbalancePct} %`} sub={x.worst?`lowest ${x.worst.label} at ${x.worst.pct} % of design flow`:'no racks served'} tone={x.imbalancePct>=25?'bad':x.imbalancePct>=10?'warn':''}/>)}</tbody></table></>}

@@ -7,7 +7,7 @@ import {hasMgmtPort} from './panels.ts';
 import {psuFeeds,plugService,servicePort,serviceTypesFor,isServicePort,serviceCables as svcCables,isPdu,pduFeed} from './service.ts';
 import {deviceUnits,at,portMedium,cableLabel,cableTypeProblem,cableTypesForPair,carrier,CABLE_TYPES,medium,path,ports,type Board,type Cable,type CableType,type Device,type Endpoint,type PortProfile} from './board.ts';
 import {powerProfile} from './power.ts';
-import {deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind,seatedPhrase} from './hardware.ts';
+import {withBoardCache,deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind,seatedPhrase} from './hardware.ts';
 import {physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
 import {interoperable,BREAKOUT,breakoutHead,cageClass,isBreakout,nextBreakoutLane,opticChoicesFor,isRj45Cable,breakoutOptic,isServiceCable} from './cabling.ts';
 import {QSFP_ONLY_CABLES,QSFP_OPTICS,CAGE_RATE,isSfpOptic,sfpChoices,SFP_OPTICS,qsaInner,isQsfpOptic} from './optics.ts';
@@ -340,7 +340,10 @@ export function deviceCommands(b:Board,d:Device,port?:string):GuideCommands|unde
 
 /* ---------------- the live suggestion for the current context ---------------- */
 /** `exercise`: a guided exercise is open — its own task order wins, so the rack-power-first nag is held back (QA D-12). */
-export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:GuideView;exercise?:boolean}):Suggestion{
+/* one board revision per call: link / run / telemetry caches are shared across every step it checks (boards may be edited in
+   place between calls, so nothing is kept across calls — the UI memoises on its immutable board) */
+export function liveSuggestion(b:Board,ctx:{device?:string;port?:string;view?:GuideView;exercise?:boolean}):Suggestion{return withBoardCache(b,()=>liveSuggestion0(b,ctx));}
+function liveSuggestion0(b:Board,ctx:{device?:string;port?:string;view?:GuideView;exercise?:boolean}):Suggestion{
  const d=ctx.device?at(b,ctx.device):undefined;
  if(d&&ctx.port&&ports(d).includes(ctx.port)){
   const e={device:d.id,port:ctx.port},c=cableAt(b,e),pn=portDisplayName(d,ctx.port);

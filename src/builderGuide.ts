@@ -4,12 +4,12 @@ import {portProfile} from './switching.ts';
 
 export const sameEndpoint=(a:Endpoint,b:Endpoint)=>a.device===b.device&&a.port===b.port;
 /* endpoint → index of the first cable on it, per cables array (big boards look up every port). A hit is verified (a cable on this
-   endpoint still sits at that index), else the index is rebuilt once; a miss rebuilds when the array length changed. */
+   endpoint still sits at that index), else the index is rebuilt once; a miss is trusted (the index is rebuilt whenever the array length changes). */
 const CABLE_AT=new WeakMap<readonly Cable[],{n:number;m:Map<string,number>}>();
 const cableIdx=(cs:readonly Cable[],force:boolean)=>{let x=CABLE_AT.get(cs);if(!x||force||x.n!==cs.length){const m=new Map<string,number>();cs.forEach((c,i)=>{for(const e of [c.a,c.b]){const k=e.device+'\u0001'+e.port;if(!m.has(k))m.set(k,i);}});x={n:cs.length,m};CABLE_AT.set(cs,x);}return x;};
 const onEnd=(c:Cable|undefined,end:Endpoint)=>!!c&&(sameEndpoint(c.a,end)||sameEndpoint(c.b,end));
 export const cableAt=(board:Board,end:Endpoint)=>{const cs=board.cables;if(cs.length<64)return cs.find(c=>onEnd(c,end));const k=end.device+'\u0001'+end.port;
- let i=cableIdx(cs,false).m.get(k);if(i!==undefined&&onEnd(cs[i],end))return cs[i];i=cableIdx(cs,true).m.get(k);return i===undefined?undefined:cs[i];};
+ let i=cableIdx(cs,false).m.get(k);if(i===undefined)return undefined;if(onEnd(cs[i],end))return cs[i];i=cableIdx(cs,true).m.get(k);return i===undefined?undefined:cs[i];};
 export const opposite=(c:Cable,e:Endpoint)=>sameEndpoint(c.a,e)?c.b:c.a;
 export const noEnd=():Endpoint=>({device:'',port:''});
 

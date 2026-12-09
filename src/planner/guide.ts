@@ -101,7 +101,10 @@ export function factoryReset(b:Board):Board{
   if(isNet(d)){const {portProfiles:_p,net:_n,...rest}=d;void _p;void _n;return {...rest,name:factoryName(d),disabled:[]} as Device;}
   // hosts out of the box: DHCP; a Wi-Fi client keeps the network it will join (its saved Wi-Fi profile). Learner-driven levels
   // call learnerWifi() (src/net/wifiClient.ts) so laptops join only when the learner connects them.
-  if(HOST.has(d.kind))return {...d,net:{host:{mode:'dhcp' as const},...(d.net?.wifi?{wifi:structuredClone(d.net.wifi)}:{})}};
+  // a factory reset clears configuration, not the machine: a Windows Server stays a Windows Server, so the guide
+  // types PowerShell at it and its shell answers in PowerShell
+  if(HOST.has(d.kind)){const os=(d.net?.host as {os?:string}|undefined)?.os;
+   return {...d,net:{host:{mode:'dhcp' as const,...(os?{os:os as 'windows'|'linux'}:{})},...(d.net?.wifi?{wifi:structuredClone(d.net.wifi)}:{})}};}
   return d;})};
 }
 
@@ -143,7 +146,10 @@ function iosLike(d:Device):Record<'base'|'l2'|'l3'|'services',string[]>{
  // what you type, not what the device prints: plain-text secrets (hashed in show run) and RSA keys before SSH v2
  let typed=cfgText(d).replace(/^username (\S+) privilege (\d+) secret \d+ \S+$/gm,(m,u:string,p:string)=>{const x=(n.users??[]).find(y=>y.name===u);return x?.secret?`username ${u} privilege ${p} secret ${x.secret}`:m;})
   .replace(/^enable secret \d+ \S+$/m,m=>n.enableSecret?`enable secret ${n.enableSecret}`:m)
-  .replace(/^ip ssh version 2$/m,f==='nxos'?'ip ssh version 2':`crypto key generate rsa modulus 2048\nip ssh version 2`);
+  .replace(/^ip ssh version 2$/m,f==='nxos'?'ip ssh version 2':f==='eos'?'':`crypto key generate rsa modulus 2048\nip ssh version 2`);
+ // AUDIT A198: EOS has SSH on by default and configures it under `management ssh` — there is no key to generate and no
+ // `ip ssh version`, so nothing is typed for it. AUDIT A211: NX-OS names a syslog server with `logging server`.
+ if(f==='nxos')typed=typed.replace(/^logging host (\S+)$/gm,'logging server $1');
  // NX-OS says the same things differently: a role instead of a privilege level, `feature ssh` instead of an SSH
  // version, a hyphen in `ip domain-name`, and no enable password at all (the network-admin role is the privilege).
  // A routed spine with no VLANs has no spanning tree to set either. Type each platform's own words.
@@ -352,12 +358,44 @@ function withRouteDistance(d:Device,text:string):string{
 const factoryDevice=(d:Device):Device=>{const {portProfiles:_p,net:_n,...rest}=d;void _p;void _n;return {...rest,name:factoryName(d),disabled:[]} as Device;};
 
 /* ======================================================================== hosts */
+/** A server's operating system: Windows Server when the design says so, Linux otherwise (audit-free design choice). */
+const h0=(d:Device)=>(d.net?.host as {os?:string}|undefined)?.os;
 function hostLines(b:Board,d:Device):{cli:string[];verify:string}{
- const h=d.net?.host,os=d.kind==='workstation'?'windows':d.kind==='server'?'linux':'appliance',nicPort=(ports(d).find(p=>b.cables.some(c=>(c.a.device===d.id&&c.a.port===p)||(c.b.device===d.id&&c.b.port===p)))??ports(d)[0]),nic=d.kind==='server'?serverIfName(d,nicPort):ifName(d,nicPort);
+ const h=d.net?.host,os=d.kind==='workstation'?'windows':d.kind==='server'?(h0(d)==='windows'?'winsrv':'linux'):'appliance',nicPort=(ports(d).find(p=>b.cables.some(c=>(c.a.device===d.id&&c.a.port===p)||(c.b.device===d.id&&c.b.port===p)))??ports(d)[0]),nic=d.kind==='server'?serverIfName(d,nicPort):ifName(d,nicPort);
  const svc:string[]=[];
  if(os==='linux'){for(const p of d.net?.dhcpPools??[]){const size=2**(32-mask2len(p.mask)),base=ip2n(p.network);let first=base+1;const ex=(p.excluded??[]).flatMap(e=>{const [a,z]=e.split('-');return [[ip2n(a),ip2n(z??a)]];});while(ex.some(([a,z])=>first>=a&&first<=z))first++;
    svc.push(`echo "dhcp-range=${p.name},${n2ip(first)},${n2ip(base+size-2)},${p.mask}" >> /etc/dnsmasq.conf`,...(p.gateway?[`echo "dhcp-option=${p.name},3,${p.gateway}" >> /etc/dnsmasq.conf`]:[]),...(p.dns?[`echo "dhcp-option=${p.name},6,${p.dns}" >> /etc/dnsmasq.conf`]:[]));}
-  if(svc.length||d.net?.services?.dns?.enabled)svc.push('systemctl enable --now dnsmasq');}
+  // dnsmasq stores a name→address pair as host-record, which is what the lab's shell reads back
+  for(const rec of d.net?.services?.dns?.records??[])if(rec.type==='A')svc.push(`echo "host-record=${rec.name},${rec.value}" >> /etc/dnsmasq.conf`);
+  if(svc.length||d.net?.services?.dns?.enabled)svc.unshift('apt-get install -y dnsmasq'),svc.push('systemctl enable --now dnsmasq');}
+ if(os==='winsrv'){
+  const bond=(d.net?.hostExtra as {bond?:{name:string;mode:string;members:string[]}}|undefined)?.bond;
+  // Windows names its adapters Ethernet, Ethernet 2, … — not the Linux eno1/eno2 the rest of this file uses
+  const winNics=ports(d).filter(p=>!/^(Mg|Con|Wl)/i.test(p)).map((p,i)=>[p,i===0?'Ethernet':`Ethernet ${i+1}`] as const);
+  const winName=(port:string)=>winNics.find(([p])=>p===port)?.[1]??'Ethernet';
+  const nics=(bond?.members??[nicPort]).map(winName);
+  const alias=bond?bond.name:nics[0];
+  const L:string[]=[];
+  // a NIC team is Windows' bond: LACP where the switches bundle, switch-independent for an active-backup pair
+  if(bond)L.push(`New-NetLbfoTeam -Name ${bond.name} -TeamMembers ${nics.map(x=>`"${x}"`).join(',')} -TeamingMode SwitchIndependent -LoadBalancingAlgorithm Dynamic -Confirm:$false`);
+  if(h?.mode==='static'&&h.ip&&h.mask)L.push(`New-NetIPAddress -InterfaceAlias ${alias} -IPAddress ${h.ip} -PrefixLength ${mask2len(h.mask)}${h.gateway?` -DefaultGateway ${h.gateway}`:''}`,
+   `Set-DnsClientServerAddress -InterfaceAlias ${alias} -ServerAddresses ${h.dns??'8.8.8.8'}`);
+  else L.push(`Set-NetIPInterface -InterfaceAlias ${alias} -Dhcp Enabled`);
+  const pools=d.net?.dhcpPools??[],dns=d.net?.services?.dns;
+  if(pools.length)L.push('Install-WindowsFeature DHCP -IncludeManagementTools');
+  for(const p of pools){const size=2**(32-mask2len(p.mask)),base=ip2n(p.network);let first=base+1;
+   const ex=(p.excluded??[]).flatMap(e=>{const [a,z]=e.split('-');return [[ip2n(a),ip2n(z??a)]];});while(ex.some(([a,z])=>first>=a&&first<=z))first++;
+   L.push(`Add-DhcpServerv4Scope -Name "${p.name}" -StartRange ${n2ip(first)} -EndRange ${n2ip(base+size-2)} -SubnetMask ${p.mask}`,
+    ...(p.gateway||p.dns?[`Set-DhcpServerv4OptionValue -ScopeId ${p.network}${p.gateway?` -Router ${p.gateway}`:''}${p.dns?` -DnsServer ${p.dns}`:''}`]:[]));}
+  if(dns?.enabled){L.push('Install-WindowsFeature DNS -IncludeManagementTools');
+   const zones=[...new Set((dns.records??[]).map(x=>x.name.split('.').slice(1).join('.')).filter(Boolean))];
+   for(const z of zones)L.push(`Add-DnsServerPrimaryZone -Name ${z} -ZoneFile "${z}.dns"`);
+   for(const rec of dns.records??[]){const z=rec.name.split('.').slice(1).join('.'),hn=rec.name.split('.')[0];
+    if(rec.type==='A'&&z)L.push(`Add-DnsServerResourceRecordA -ZoneName ${z} -Name ${hn} -IPv4Address ${rec.value}`);}
+   L.push('Add-DnsServerForwarder -IPAddress 8.8.8.8');}
+  if(pools.length||dns?.enabled)L.push('New-NetFirewallRule -DisplayName "Allow ICMPv4-In" -Protocol ICMPv4 -IcmpType 8 -Direction Inbound -Action Allow');
+  return {cli:['powershell',...L,'exit'],verify:pools.length?'Get-DhcpServerv4Scope':dns?.enabled?'Get-DnsServerZone':'Get-NetIPConfiguration'};
+ }
  if(h?.mode==='static'&&h.ip&&h.mask){const len=mask2len(h.mask);
   if(os==='windows')return {cli:[`netsh interface ip set address "Ethernet" static ${h.ip} ${h.mask}${h.gateway?` ${h.gateway}`:''}`,...(h.dns?[`netsh interface ip set dns "Ethernet" static ${h.dns}`]:[])],verify:'ipconfig /all'};
   // a bonded server: build the bond from its member NICs first, then address the bond (not a single NIC)
@@ -435,7 +473,9 @@ function buildGuideIn(target:Board,probes:{label:string;from:string;ip?:string;t
  // write memory + reload (the reload plays the boot sequence and replays startup-config). OSPF runs on Network Essentials.
  for(const d of net){const need=licenceNeed(d);if(!need||!cfg.has(d.id))continue;
   S.push({phase:'base',device:d.id,title:`${d.name}: switch to ${need==='network-advantage'?'Network Advantage':'Network Premier'} and reload`,why:`${deviceModelLabel(d)} ships with Network Essentials; ${need==='network-advantage'?'Network Advantage':'Network Premier'} is needed for ${licenceFeatures(d).join(', ')}. The boot licence level is read at start-up, so save and reload before configuring those features.`,
-   cli:['configure terminal',`license boot level ${need}`,'end','write memory','reload','','enable'],verify:'show version | include License'});}
+   // Catalyst 9000 (16.x/17.x) documents the level with its DNA add-on; on other IOS-XE platforms the level alone is
+   // the documented form (audit A193)
+   cli:['configure terminal',/^c9[0-9]/.test(String(d.modelKey??''))?`license boot level ${need} addon dna-${need.replace('network-','')}`:`license boot level ${need}`,'end','write memory','reload','','enable'],verify:'show version | include License'});}
  const order:('base'|'l2'|'l3'|'services')[]=['base','l2','l3','services'];
  const TITLES={base:'Base settings (hostname, users, management access)',l2:'Layer 2 (VLANs, trunks, access ports, port-channels, spanning tree)',l3:'Layer 3 (interfaces, routing, NAT, ACLs)',services:'Services (DHCP, DNS, NTP, logging, SNMP)'};
  const WHY={base:'Name the device and secure access before anything else so it is identifiable and manageable.',l2:'VLANs must exist and links must be trunked before gateways (SVIs) can come up.',l3:'Gateways and routes connect the VLANs to each other and to the internet.',services:'With routing in place, DHCP pools and name/time services can hand addresses and settings to clients.'};

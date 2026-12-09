@@ -47,7 +47,8 @@ test('capacity: full switch, PoE over budget, PoE device on a non-PoE port',()=>
  assert.equal(r.devices.find(d=>d.device==='sw')!.ports.used,24);
  const aps=Array.from({length:16},(_,i)=>dev(`ap${i}`,'ap',`AP${i}`,100+i*40,600,{modelKey:'cw9166i'}));
  const r2=capacityReport(board([sw,...aps],aps.map((a,i)=>wire(`a${i}`,a.id,'Cu1','sw',`Cu${i+1}`,'cat6a-ethernet'))));
- assert.deepEqual(sev(r2,/PoE 408 W of 370 W/),['critical']);assert.equal(r2.devices.find(d=>d.device==='sw')!.poe?.usedW,408);
+ // audit A306: the budget is spent in PSE class power — 16 class-4 APs reserve 16 × 30 W, for 16 × 25.5 W of draw
+ assert.deepEqual(sev(r2,/PoE 480 W reserved of 370 W .*408 W of device draw/),['critical']);assert.equal(r2.devices.find(d=>d.device==='sw')!.poe?.usedW,480);
  const rtr=dev('r','router','Router',400,100),ap=dev('apx','ap','AP-X',400,400,{modelKey:'cw9166i'});
  assert.ok(sev(capacityReport(board([rtr,ap],[wire('x','apx','Cu1','r','Cu2','cat6a-ethernet')])),/has no PoE/).includes('critical'));
 });

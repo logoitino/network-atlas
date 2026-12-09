@@ -93,11 +93,21 @@ export type LoadBalancer={name:string;vip:string;/** interface the VIP is publis
  monitor?:{name?:string;type:'ping'|'tcp'|'http';port?:number;path?:string}};
 export type PortForward={name?:string;proto:'tcp'|'udp'|'both';outsidePort:number;outsidePortEnd?:number;inside:string;insidePort?:number;/** outside address or interface; default: the outside interface */outside?:string};
 export type IpsCfg={mode:'ids'|'ips';/** signature ids switched off */disabled?:string[]};
-export type DhcpPool={name:string;network:string;mask:string;gateway?:string;dns?:string;excluded?:string[]};
+export type DhcpPool={name:string;network:string;mask:string;gateway?:string;dns?:string;/** all DNS servers offered (option 6); `dns` = the first */dnsServers?:string[];/** option 15 */domain?:string;/** dynamic range (Kea `pools`, isc-dhcp `range`, dnsmasq `dhcp-range`, Windows scope start/end): only these are leased */range?:{start:string;end:string};excluded?:string[];/** `lease d h m` in minutes; unset = the platform default (one day on IOS). */leaseMin?:number};
 export type OspfCfg={pid:number;routerId?:string;networks:{net:string;wildcard:string;area:number}[];passive?:string[];defaultOriginate?:boolean|'always';redistribute?:Redist[];/** `area A stub [no-summary]` / `nssa` / `authentication [message-digest]` */areas?:Record<string,{stub?:boolean;nssa?:boolean;noSummary?:boolean;auth?:'plain'|'md5'}>};
 /** HSRP group on an interface/SVI: virtual gateway ip, priority (default 100), preempt. */
 export type StandbyGroup={ip?:string;priority?:number;preempt?:boolean;proto?:'hsrp'|'vrrp';/** `standby N track OBJ decrement D` */track?:{object:number;decrement:number}[]};
-export type HostCfg={mode:'static'|'dhcp';ip?:string;mask?:string;gateway?:string;dns?:string};
+export type HostCfg={mode:'static'|'dhcp';ip?:string;mask?:string;gateway?:string;dns?:string;
+ /** 802.1Q tag the NIC puts on every frame (Windows `Set-NetAdapter -VlanID N`, NIC driver VLAN ID); 0 / unset = untagged */vlanTag?:number;
+ /** operating system of a server: 'windows' = Windows Server (PowerShell / Server Manager roles), default 'linux'. Workstations are Windows. */os?:'windows'|'linux'};
+/** A DHCP scope served by a host (Linux Kea / isc-dhcpd / dnsmasq, Windows Server DHCP role). Folded into the device's pools. */
+export type DhcpScope={name:string;network:string;mask:string;range?:{start:string;end:string};router?:string;dns?:string[];domain?:string;leaseMin?:number;excluded?:string[]};
+/** Host firewall (ufw / firewalld / nftables on Linux, Windows Defender Firewall). Stateful: replies to connections the host made, and
+    to connections a rule let in, always pass; ICMP errors related to them too. Rules are evaluated in order, first match wins. */
+export type HostFwRule={dir:'in'|'out';proto:'tcp'|'udp'|'icmp'|'any';/** one port, 'a-b', or a list '80,443' (tcp/udp) */port?:number|string;
+ /** in: the remote source / out: the remote destination — an address or a CIDR (default any) */src?:string;action:'allow'|'deny';name?:string};
+export type HostFirewall={enabled?:boolean;/** inbound policy for new connections (default 'allow'; ufw default deny incoming / Windows: block) */default?:'allow'|'deny';
+ /** outbound policy (default 'allow') */defaultOut?:'allow'|'deny';rules:HostFwRule[]};
 /** host IPv6: Windows/Linux default 'auto' (SLAAC from RA, plus DHCPv6 when the RA's M/O flag asks for it) */
 export type Host6Cfg={mode:'auto'|'dhcpv6'|'static'|'off';addr?:string;len?:number;gateway?:string;dns?:string};
 export type NetConfig={
@@ -120,7 +130,7 @@ export type NetConfig={
  bgp?:{asn:number;routerId?:string;neighbors:{ip:string;remoteAs:number}[];networks:{prefix:string;mask:string}[]};
  dhcpPools?:DhcpPool[];
  host?:HostCfg;                           // endpoints (PC, server, phone, AP management)
- lease?:{ip:string;mask:string;gateway?:string;dns?:string;server:string};
+ lease?:{ip:string;mask:string;gateway?:string;dns?:string;/** every DNS server option 6 offered */dnsServers?:string[];domain?:string;server:string};
  stp?:{priority?:number;mode?:'pvst'|'rapid-pvst'|'mst';disabledVlans?:number[]}; // no spanning-tree vlan N
  domain?:string;enableSecret?:string;banner?:string;
  saved?:boolean;                          // copy running-config startup-config
@@ -133,7 +143,9 @@ export type NetConfig={
  enablePassword?:string;servicePwEnc?:boolean;noDomainLookup?:boolean;
  lines?:{con?:{password?:string;login?:boolean};vty?:{password?:string;login?:boolean;transport?:string}};
  stpVlan?:Record<string,number>;          // per-VLAN STP priority
- services?:{dns?:{enabled:boolean;records:{name:string;type:'A'|'CNAME';value:string}[]};http?:{enabled:boolean;https?:boolean;title?:string};ssh?:{enabled:boolean;version?:1|2};telnet?:{enabled:boolean};
+ /** host firewall (Linux / Windows hosts) */hostFirewall?:HostFirewall;
+ services?:{dns?:{enabled:boolean;records:{name:string;type:'A'|'CNAME';value:string}[];/** upstream resolvers for names it is not authoritative for (bind `forwarders`, dnsmasq `server=`, Windows DNS forwarders) */forwarders?:string[]};
+  /** DHCP server on a host: `enabled:false` stops it; scopes add to dhcpPools */dhcp?:{enabled?:boolean;scopes?:DhcpScope[]};http?:{enabled:boolean;https?:boolean;title?:string};ssh?:{enabled:boolean;version?:1|2};telnet?:{enabled:boolean};
   ntp?:{master?:boolean;stratum?:number;servers?:string[]};
   /** AAA server (RADIUS/TACACS+) */aaa?:{enabled:boolean;radius?:boolean;tacacs?:boolean;clients:{name:string;ip:string;key:string}[];users:{name:string;password:string;privilege?:number}[]};
   /** e-mail server */email?:{smtp:boolean;pop3:boolean;domain:string;users:{name:string;password:string}[]};snmp?:{communities?:{name:string;mode:'ro'|'rw'}[];location?:string;contact?:string};syslog?:{server?:boolean;hosts?:string[];level?:number};tftp?:{enabled:boolean};ftp?:{enabled:boolean}};
@@ -241,6 +253,8 @@ export interface NetRuntime{
  /** everything about one interface: hover card and show interfaces / transceiver detail / power inline / spanning-tree / port-security / neighbors (src/net/portDetail.ts) */
  portDetail?(board:Board,device:string,port:string):import('./portDetail.ts').PortDetail|undefined;
  /** v45 `show ip bgp [vrf V]`: every path per prefix, attributes, best/multipath and the deciding best-path step */
+ /** HSRP/VRRP groups the device is currently active for (engine election: priority, preempt, incumbency) */
+ fhrpActive?(board:Board,device:string):{group:string;iface:string}[];
  bgpTable?(board:Board,device:string,vrf?:string):BgpTableRow[];
  /** v45 multicast stream from a host to a group */mcastSend?(board:Board,from:string,group:string,opts?:{count?:number;ttl?:number}):SimResult&{receivers:string[];missed:{host:string;why:string}[]};
  /** v45 `show ip mroute` */mroutes?(board:Board,device:string):import('./mcast.ts').Mroute[];

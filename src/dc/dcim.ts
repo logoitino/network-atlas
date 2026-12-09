@@ -33,7 +33,12 @@ export type DcimOpts={/** internal: second pass after the batteries ran out (eve
 // ───────────────────────────── constants
 const RHO=1.2,CP=1.005;/* air kg/m³, kJ/kg·K */
 const M3S_PER_CFM=0.000471947;
+/** Airflow a kilowatt of IT load needs, CFM/kW (audit A317). Not a standard: it follows from the sensible-heat
+    equation CFM = 3.16 × W ÷ ΔT(°F) at the ΔT the design assumes. 140 CFM/kW ⇒ ΔT ≈ 22.6 °F (12.5 °C), a typical
+    server rise; a hall designed for a wider ΔT needs less air, a narrower one more. */
 export const CFM_PER_KW_DESIGN=140;
+export const CFM_PER_KW_DT_F=Math.round(3160/CFM_PER_KW_DESIGN*10)/10;
+export const CFM_PER_KW_WHY=`${CFM_PER_KW_DESIGN} CFM/kW is the design figure, from CFM = 3.16 × W ÷ ΔT(°F) at a ${CFM_PER_KW_DT_F} °F (${Math.round(CFM_PER_KW_DT_F/1.8*10)/10} °C) server temperature rise — an assumption, not a standard`;
 export const SUPPLY_SETPOINT_C=22,DEW_POINT_C=9.5,LIGHTING_W_M2=8;
 /** Containment leakage: fraction of exhaust that recirculates into server inlets. */
 export const LEAKAGE={none:.22,hot:.05,cold:.07} as const;
@@ -67,8 +72,13 @@ export function phaseImbalance(p:readonly number[]):number{const avg=p.reduce((a
 export function relHumidity(tC:number,dewC:number):number{const g=(x:number)=>Math.exp(17.62*x/(243.12+x));return r1(clamp(100*g(dewC)/g(tC),0,100));}
 /** UPS efficiency vs load fraction (double conversion). */
 export const upsEfficiency=(x:number)=>x<=0?0:x<.1?.85+x:x<.25?.95+(x-.1)*.1:Math.min(.97,.965+(x-.25)*.01);
-/** Battery runtime (min) at `loadKW` for a string sized `rated` minutes at `ratedKW` (Peukert-like exponent 1.15). Monotonic decreasing in load. */
-export function batteryRuntimeMin(ratedMin:number,ratedKW:number,loadKW:number):number{if(loadKW<=0)return Infinity;return r1(ratedMin*Math.pow(ratedKW/loadKW,1.15));}
+/** Battery runtime (min) at `loadKW` for a string sized `rated` minutes at `ratedKW`.
+    An ESTIMATE, not a vendor figure (audit A318): Peukert-style scaling with exponent 1.15, which captures that a
+    battery delivers proportionally less energy the harder it is discharged. Real runtime comes from the UPS vendor's
+    runtime chart for that model, string and battery age — size a real install from the chart, not from this. */
+export const RUNTIME_EXPONENT=1.15;
+export const RUNTIME_WHY=`an estimate: Peukert-style scaling (exponent ${RUNTIME_EXPONENT}) from the rated point, not a vendor runtime chart`;
+export function batteryRuntimeMin(ratedMin:number,ratedKW:number,loadKW:number):number{if(loadKW<=0)return Infinity;return r1(ratedMin*Math.pow(ratedKW/loadKW,RUNTIME_EXPONENT));}
 /** Continuous capacity of a branch circuit: V × A × (√3 for three-phase) × 0.8 (NEC 80 % continuous rule). */
 export const circuitKW=(volts:number,amps:number,phases:1|3,derate=.8)=>r2(volts*amps*(phases===3?Math.sqrt(3):1)*derate/1000);
 

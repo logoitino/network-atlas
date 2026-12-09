@@ -1,4 +1,6 @@
 import {runOpengear} from './cli/opengear.ts';
+import {markImmutable} from './net/topology.ts';
+import {withBoardCache} from './hardware.ts';
 import {complete,completeLine,quickCommands as vendorQuickCommands,completeFlavorOf} from './cli/complete.ts';
 export {complete,completeLine,vendorQuickCommands,completeFlavorOf};
 import {startHostApp,runHostApp,type HostApp} from './cli/hostapps.ts';
@@ -24,6 +26,7 @@ import type {SimEvent} from './net/types.ts';
 import {hostLabel} from './cli/common.ts';
 import {coachTip,setCliTips,cliTipsOn,explainCommand,nextCommands,type NextCmd} from './cli/coach.ts';
 import {recover,recoveryText} from './cli/guidance.ts';
+import {failureFor,emitCliFailure,type CliFailure} from './cli/failure.ts';
 export {completions,cliContextHelp,highlightCli,configDiff,unsavedChanges,currentConfig,type Completion,type Seg,type DiffLine} from './cli/assist.ts';
 export {setCliTips,cliTipsOn,explainCommand,nextCommands,type NextCmd};
 
@@ -97,7 +100,13 @@ function remoteCmd(line:string):{proto:'ssh'|'telnet';user?:string;target:string
 }
 
 /** Run one console line on a device. `rt` (the L2/L3 engine) powers ping/traceroute/ARP/MAC/routes when supplied. */
-export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
+/** One console command runs against one immutable board revision: share link / run / telemetry caches across everything it reads
+    (a `show` that walks every port of a big world otherwise re-evaluates every cable per port). A command that edits returns a new
+    board object, which the scope never matches. */
+export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string,rt?:NetRuntime):CliResult{const r=withBoardCache(b,()=>runLiveCli0(b,deviceId,session,raw,rt));
+ /* v49 guide: per-line failure context ({line, device, mode, error, recovery, intentGuess}) on the result + to onCliFailure subscribers */
+ {const d0=at(b,deviceId);if(d0&&raw.trim()){let fx:ReturnType<typeof failureFor>;try{fx=failureFor(b,d0,session,raw,r.output);}catch{fx=undefined;}if(fx){(r as CliResult&{failure?:unknown}).failure=fx;emitCliFailure(fx);}}}if(r.board!==b)markImmutable(r.board); /* a fresh board the CLI just made: the runtime may share one context for it between this command, the log read and the event stream */return r;}
+function runLiveCli0(b:Board,deviceId:string,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
  const d=at(b,deviceId);setCliBoard(b);
  if(!d)return {board:b,session,output:'Device no longer exists.'};
  if(d.kind==='patch')return {board:b,session:initialCli,output:'Passive patch panel has no management CPU or CLI.'};
@@ -154,7 +163,7 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
 
 /** Stateful host console (Windows/Linux): like runHostCommand, but supports ssh/telnet into other devices. */
 export type HostSession={pending?:CliSession['pending'];remote?:CliSession['remote'];/** interactive client running in the command prompt (ftp>, nslookup >) */app?:HostApp};
-export function runHostSession(b:Board,rt:NetRuntime,deviceId:string,session:HostSession,line:string):{board:Board;session:HostSession;output:string;prompt:string;events?:SimEvent[]}{
+export function runHostSession(b:Board,rt:NetRuntime,deviceId:string,session:HostSession,line:string):{board:Board;session:HostSession;output:string;prompt:string;events?:SimEvent[];failure?:CliFailure}{
  const d=at(b,deviceId);if(!d)return {board:b,session,output:'Device no longer exists.',prompt:''};
  const cs:CliSession={mode:'exec',port:'',...session};
  const promptOf=(x:CliSession)=>x.pending?'':x.remote?.length?cliPrompt(d,x):hostPrompt(d);
@@ -163,7 +172,9 @@ export function runHostSession(b:Board,rt:NetRuntime,deviceId:string,session:Hos
  if(cs.pending||cs.remote?.length){const r=runLiveCli(b,deviceId,cs,line,rt);return {board:r.board,session:{pending:r.session.pending,remote:r.session.remote},output:r.output,prompt:promptOf(r.session),...(r.events?{events:r.events}:{})};}
  const rc=remoteCmd(line);
  if(rc){const st=startRemote(b,d,cs,rc.proto,rc.target,rc.user,rt);return {board:st.board??b,session:{pending:st.session.pending,remote:st.session.remote},output:st.output,prompt:promptOf(st.session)};}
- const r=runHostCommand(b,rt,deviceId,line);return {board:r.board,session,output:r.output,prompt:hostPrompt(d),...(r.events?{events:r.events}:{})};
+ const r=runHostCommand(b,rt,deviceId,line);
+ {let fx:ReturnType<typeof failureFor>;try{fx=failureFor(b,d,cs,line,r.output);}catch{fx=undefined;}if(fx){emitCliFailure(fx);return {board:r.board,session,output:r.output,prompt:hostPrompt(d),...(r.events?{events:r.events}:{}),failure:fx};}} /* v49 guide: host shell failures too */
+ return {board:r.board,session,output:r.output,prompt:hostPrompt(d),...(r.events?{events:r.events}:{})};
 }
 // v41: the intent catalogue (src/cli/intents.ts) validates generated lines through this console
 import {registerIntentRuntime} from './cli/intents.ts';

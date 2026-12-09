@@ -36,5 +36,17 @@ with sync_playwright() as p:
  det=page.evaluate(ATTACH);assert not det,('after Tidy layout',det)
  assert not L.errors,L.errors
  b.close()
-assert nudged>0,'the nudge ran on at least one lab'
+ assert nudged>0,'the nudge ran on at least one lab'
+ # perf: on a big World board (≈1000 devices, 29 site outlines) one label-nudge pass stays well under a second (QA49: 6 s before
+ # the hull check was bounded to the hulls whose box reaches the label)
+ import subprocess,json as _j
+ big=subprocess.run(['node','--experimental-strip-types',str(Path(__file__).resolve().parent/'big-world-board.ts')],capture_output=True,text=True,check=True).stdout
+ b=launch(p);ctx=b.new_context(viewport={'width':1440,'height':900})
+ ctx.add_init_script('if(!sessionStorage.getItem("big-seeded")){localStorage.setItem("network-atlas-builder-v1",'+_j.dumps(big)+');sessionStorage.setItem("big-seeded","1");}')
+ page=ctx.new_page();L=Lab(page);page.wait_for_selector('svg.builder-diagram .cable-route',timeout=60000)
+ page.wait_for_function('()=>(window.__labelNudgeMs||[]).length>0',timeout=60000);page.wait_for_timeout(1500)
+ ms=page.evaluate('()=>window.__labelNudgeMs');worst=max(ms);budget=int(os.environ.get('NUDGE_BUDGET_MS','1500'))
+ assert worst<budget,('label nudge pass on a 1000-device board',ms,budget)
+ print('big-board nudge passes (ms):',ms);assert not L.errors,L.errors
+ b.close()
 print('map-labels: ok',nudged,'nudged names checked;',sum(k>0 for _,k in res),'of',len(res),'MPLS names touch any cable')

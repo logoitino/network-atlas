@@ -7,6 +7,9 @@
    A device is "cord-managed" when its rack holds a PDU or any power cord reaches it: then a PSU without a cord to a
    PDU outlet is unpowered (hw.psus[].unfed), and with every PSU unfed the device is down (deviceOnline / carrier). */
 import {at,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
+import {scopeMemo,inBoardScope} from './hardware.ts';
+/* inside a board cache scope (or for the pinned UI board) the board is one immutable revision: indexes are safe */
+const isPinnedOrScoped=(b:Board)=>inBoardScope(b);
 import {portDisplayName} from './portNames.ts';
 import {CABLE_TYPES,type CableType} from './cabling.ts';
 import {panelSpec} from './panels.ts';
@@ -65,7 +68,7 @@ export function servicePorts(d:Device):ServicePort[]{
 export const servicePort=(d:Device|undefined,port:string)=>d?servicePorts(d).find(p=>p.port===port):undefined;
 export const isServicePort=(port:string)=>/^(Con|Usb|Ser|Pwr|Out)\d+$/.test(port);
 /** Service cords whose both devices still exist (a deleted device takes its cords with it). */
-export const serviceCables=(b:Board):Cable[]=>(b.serviceCables??[]).filter(c=>at(b,c.a.device)&&at(b,c.b.device));
+export const serviceCables=(b:Board):Cable[]=>scopeMemo(b,'svc:cables',()=>(b.serviceCables??[]).filter(c=>at(b,c.a.device)&&at(b,c.b.device)));
 const busy=(b:Board,e:Endpoint)=>serviceCables(b).some(c=>(c.a.device===e.device&&c.a.port===e.port)||(c.b.device===e.device&&c.b.port===e.port));
 
 /** Which end-pairs a service cable type mates (connector of each end). */
@@ -120,9 +123,15 @@ export function plugService(b:Board,a:Endpoint,z:Endpoint,type:CableType):{board
 export function unplugService(b:Board,id:string):Board{return syncPowerFeeds({...b,serviceCables:serviceCables(b).filter(c=>c.id!==id)});}
 
 /* ───────── power ───────── */
-const rackHasPdu=(b:Board,d:Device)=>Boolean(d.rack)&&b.devices.some(x=>x.rack===d.rack&&isPdu(x));
+/* per board cache scope: the racks holding a PDU, and every device's inlet cords (a guide pass asks for each of 2000 devices) */
+const pduRacks=(b:Board)=>scopeMemo(b,'svc:pduRacks',()=>new Set(b.devices.filter(x=>x.rack&&isPdu(x)).map(x=>x.rack!)));
+const rackHasPdu=(b:Board,d:Device)=>Boolean(d.rack)&&(isPinnedOrScoped(b)?pduRacks(b).has(d.rack!):b.devices.some(x=>x.rack===d.rack&&isPdu(x)));
+const inletIndex=(b:Board)=>scopeMemo(b,'svc:inlets',()=>{const by=new Map<string,Map<string,{pdu:Device;outlet:string}>>();
+ for(const c of serviceCables(b))if(c.media==='power')for(const [me,other] of [[c.a,c.b],[c.b,c.a]] as const)if(/^Pwr\d+$/.test(me.port)){const p=at(b,other.device);if(p&&isPdu(p)){let m=by.get(me.device);if(!m)by.set(me.device,m=new Map());m.set(me.port,{pdu:p,outlet:other.port});}}
+ return by;});
 /** Power cords on a device's inlets (inlet port → PDU endpoint). */
 export function inletFeeds(b:Board,d:Device):Map<string,{pdu:Device;outlet:string}>{
+ if(isPinnedOrScoped(b))return new Map(inletIndex(b).get(d.id)??[]);
  const m=new Map<string,{pdu:Device;outlet:string}>();
  for(const c of serviceCables(b))if(c.media==='power')for(const [me,other] of [[c.a,c.b],[c.b,c.a]] as const)if(me.device===d.id&&/^Pwr\d+$/.test(me.port)){const p=at(b,other.device);if(p&&isPdu(p))m.set(me.port,{pdu:p,outlet:other.port});}
  return m;

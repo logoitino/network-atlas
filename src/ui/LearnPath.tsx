@@ -1,6 +1,7 @@
 import {DAY_ONE,LADDER,ladderDone,nextOnLadder,type LearnProgress,type LadderItem,type GuideCompletion} from '../learn/dayOne';
 import {whyFor,type WhyTopic} from '../learn/why';
 import type {LearnerLevel} from '../learn/levels';
+import {FidelityBadge} from './FidelityBadge';
 import type {Device} from '../board';
 import './learn-v40.css';
 
@@ -21,7 +22,7 @@ export function WhyChips({items,level='beginner',device}:{items:({topic:WhyTopic
  // entries already rendered for a level/device (stepWhy, whyForPort) are shown as they are; bare topics are rendered here
  const list=items.map(x=>typeof x==='string'?whyFor(x,level,device):'why' in x&&(x as {level?:string}).level===level?x as ReturnType<typeof whyFor>:whyFor(x.topic,level,device)).filter((x):x is NonNullable<typeof x>=>!!x);
  if(!list.length)return null;
- return <div className="why-chips">{list.map(w=><details key={`${w.topic}-${w.level}`} className={`why-chip why-${w.kind} why-${w.level}`}><summary><b>Why? {w.title.replace(/^Why /,'')}</b> <span className="why-teaser">{w.teaser}</span> <small className="why-depth">{w.level==='beginner'?'Beginner':w.level==='intermediate'?'Intermediate':'Expert'}</small></summary><p>{w.why}</p><p className="why-if"><strong>If you didn't:</strong> {w.whatIf}</p></details>)}</div>;
+ return <div className="why-chips">{list.map(w=><details key={`${w.topic}-${w.level}`} className={`why-chip why-${w.kind} why-${w.level}`}><summary><b>Why? {w.title.replace(/^Why /,'')}</b> <span className="why-teaser">{w.teaser}</span> <small className="why-depth">{w.level==='beginner'?'Beginner':w.level==='intermediate'?'Intermediate':'Expert'}</small></summary><p>{w.why}</p><p className="why-if"><strong>If you didn't:</strong> {w.whatIf}</p>{w.cite&&<p className="why-fid"><FidelityBadge cites={w.cite} compact/></p>}</details>)}</div>;
 }
 
 /** The win moment at the end of a guide (inside the guide panel): what you achieved, a small celebration (none with

@@ -1,6 +1,6 @@
 import {at,portMedium,carrier,deviceUnits,medium,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
 import {portDisplayName} from './portNames.ts';
-import {scopeMemo,deviceOnline,linkDetail,portOptic,psuBays,psuPair,hasDualPsu,fibrePathVerdict} from './hardware.ts';
+import {deviceOnline,linkDetail,portOptic,psuBays,psuPair,hasDualPsu,fibrePathVerdict} from './hardware.ts';
 import {physicalPortForSlot} from './physicalPorts.ts';
 import {realPortName,deviceModelLabel} from './references.ts';
 import {portProfile} from './switching.ts';
@@ -111,10 +111,12 @@ export function channelLengthM(b:Board,c:Cable):number{const own=cableLength(b,c
 
 const ENDPOINTS=new Set(['workstation','server','ap','phone','router','firewall']);
 /** Endpoints reachable out of this port without passing back through this device (L2 view). */
-/* devices joined by a cable with carrier, per device in cable order — one pass per board (scoped), instead of every cable for
-   every visited device for every port (O(ports × devices × cables) on a 2000-device world) */
-const carrierAdj=(b:Board):Map<string,string[]>=>scopeMemo(b,'tele:carrierAdj',()=>{const m=new Map<string,string[]>();const add=(x:string,y:string)=>{const l=m.get(x);if(l)l.push(y);else m.set(x,[y]);};
- for(const c of b.cables){if(!carrier(b,c))continue;if(c.a.device===c.b.device){add(c.a.device,c.b.device);continue;}add(c.a.device,c.b.device);add(c.b.device,c.a.device);}return m;});
+/* the cables on each device, in cable order, per cables array (rebuilt when its length changes); the walk below checks carrier only
+   for the cables it actually crosses — it stops at the first 24 endpoints — so it stays cheap even outside a board cache scope
+   (where every carrier check on a patched run re-evaluates the run) */
+const CAB_BY_DEV=new WeakMap<readonly Cable[],{n:number;m:Map<string,Cable[]>}>();
+const cablesOn=(b:Board,id:string):Cable[]=>{const cs=b.cables;let x=CAB_BY_DEV.get(cs);if(!x||x.n!==cs.length){const m=new Map<string,Cable[]>();const add=(k:string,c:Cable)=>{const l=m.get(k);if(l)l.push(c);else m.set(k,[c]);};
+ for(const c of cs){add(c.a.device,c);if(c.b.device!==c.a.device)add(c.b.device,c);}x={n:cs.length,m};CAB_BY_DEV.set(cs,x);}return x.m.get(id)??[];};
 function macsBehind(b:Board,d:Device,p:string){
  const start=cableAt(b,{device:d.id,port:p});if(!start||!carrier(b,start))return [];
  const out:{mac:string;vlan:number;device:string;name:string}[]=[],seen=new Set([d.id]);
@@ -123,7 +125,7 @@ function macsBehind(b:Board,d:Device,p:string){
   const id=q.shift()!;if(seen.has(id))continue;seen.add(id);const v=at(b,id);if(!v||!deviceOnline(v))continue;
   if(ENDPOINTS.has(v.kind)){const port=ports(v)[0];out.push({mac:macFor(v.id,port),vlan:v.vlan,device:v.id,name:v.name});if(v.kind!=='router'&&v.kind!=='firewall')continue;}
   if(out.length>=24)break; /* only the first 24 (BFS order) are reported */
-  for(const n of carrierAdj(b).get(id)??[])q.push(n);
+  for(const c of cablesOn(b,id)){if(c.a.device===id){if(carrier(b,c))q.push(c.b.device);}else if(c.b.device===id){if(carrier(b,c))q.push(c.a.device);}}
  }
  return out.slice(0,24);
 }

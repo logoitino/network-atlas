@@ -56,7 +56,7 @@ test('v46 QA: NX-OS `standby` gets one tip with the hsrp equivalent; Junos confi
  const j=at('ex4300-48p');r=j.run('show ip interface brief');assert.match(r.out,/syntax error\./);assert.match(r.out,/run show interfaces terse/);
  r=j.run('show interfaces');assert.doesNotMatch(r.out,/syntax error/,'a real hierarchy still shows the candidate');
  for(const [ios,want] of [['hostname R1','set system host-name R1'],['ip route 0.0.0.0 0.0.0.0 10.0.0.1','set routing-options static route 0.0.0.0/0 next-hop 10.0.0.1'],['vlan 10','set vlans v10 vlan-id 10'],['switchport access vlan 10','set interfaces <interface> unit 0 family ethernet-switching vlan members v10'],
-  ['ip address 10.1.1.1 255.255.255.0','set interfaces <interface> unit 0 family inet address 10.1.1.1/24'],['interface ge-0/0/1','edit interfaces ge-0/0/1'],['ntp server 10.0.0.5','set system ntp server 10.0.0.5'],['spanning-tree mode rapid-pvst','set protocols rstp']] as const){
+  ['ip address 10.1.1.1 255.255.255.0','set interfaces <interface> unit 0 family inet address 10.1.1.1/24'],['interface ge-0/0/1','edit interfaces ge-0/0/1'],['ntp server 10.0.0.5','set system ntp server 10.0.0.5'],['spanning-tree mode rapid-pvst','set protocols vstp vlan all']] as const){
   r=j.run(ios);assert.match(r.out,/That is Cisco IOS syntax — on Junos it is:/,ios);assert.ok(r.out.includes(`    ${want}`),`${ios} → ${r.out}`);assert.equal((r.out.match(/% (Tip|That is)/g)??[]).length,1,`${ios}: one tip`);}
  j.run('exit');r=j.run('hostname R1');assert.match(r.out,/\(in configuration mode\):\n    configure\n    set system host-name R1\n    commit/);});
 

@@ -28,7 +28,7 @@ export function configure(k:Kit,id:string,v:Vendor,s:DeviceSpec):void{
 
 function ios(k:Kit,id:string,s:DeviceSpec):string[]{
  const L:string[]=[];
- if(s.multicast)L.push('ip multicast-routing distributed',`ip pim rp-address ${s.multicast.rp}`);
+ if(s.multicast)L.push('ip multicast-routing',`ip pim rp-address ${s.multicast.rp}`);
  for(const p of s.policies??[])L.push(`route-map ${p.name} permit 10`,...(p.localPref?[`set local-preference ${p.localPref}`]:[]),...(p.prepend?.length?[`set as-path prepend ${p.prepend.join(' ')}`]:[]),...(p.med!==undefined?[`set metric ${p.med}`]:[]),'exit');
  if(s.loopback)L.push('interface Loopback0',`ip address ${s.loopback} 255.255.255.255`,...(s.multicast?['ip pim sparse-mode']:[]),'exit');
  for(const f of s.ifaces)L.push(`interface ${ifName(k,id,f.port)}`,...(f.desc?[`description ${f.desc}`]:[]),`ip address ${f.ip} ${mask(f.len)}`,...(f.pim?['ip pim sparse-mode']:[]),...(f.igmp?['ip igmp version 2']:[]),...(f.mpls?['mpls ip']:[]),'no shutdown','exit');

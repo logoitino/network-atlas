@@ -44,7 +44,7 @@ export type MopStep={title:string;device?:string;commands:string[];verify?:strin
 export type Mop={id:string;title:string;risk:'low'|'medium'|'high';window:string;steps:MopStep[]};
 export type HandbookLink={kind:'lab'|'howto'|'exercise'|'protocol-lab'|'academy'|'dc-guide'|'day-one';id:string;label:string};
 export type HandbookCard={id:string;title:string;phase:Phase;scale:Scale[];level:'beginner'|'intermediate'|'expert';body:string;tips:string[];tags:string[];
- /* learn's full card */stage?:string;why?:string;pitfalls?:string[];rules?:string[];vendor?:Record<string,string>;links?:HandbookLink[]};
+ /* learn's full card */stage?:string;/** v49: sources for the card's facts (truth audit) — FidelityBadge */cite?:import('../../learn/citations').Cite[];why?:string;pitfalls?:string[];rules?:string[];vendor?:Record<string,string>;links?:HandbookLink[]};
 export type TipContext={where:'tray'|'port'|'inspector'|'dc-floor'|'guide-step'|'studio';kind?:string;model?:string;phase?:Phase;scale?:Scale;topic?:string};
 
 /* ---------------- stubs (replaced by studio.ts / handbook.ts) ---------------- */

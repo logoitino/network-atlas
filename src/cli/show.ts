@@ -117,6 +117,11 @@ export function showArp(b:Board,d:Device,rt?:NetRuntime):string{
  for(const [v,s] of Object.entries(n.svis??{}))if(s.ip&&!rows.some(r=>r.ip===s.ip))self.push({ip:s.ip,mac:macFor(d.id,'vlan'+v),iface:`Vlan${v}`,age:0,type:'self'});
  const all=[...rows,...self].sort((x,y)=>ip2n(x.ip)-ip2n(y.ip));
  if(flavorOf(d)==='nxos')return ['Flags: * - Adjacencies learnt on non-active FHRP router','','IP ARP Table for context default',`Total number of entries: ${all.length}`,'Address         Age       MAC Address     Interface       Flags',...all.map(r=>`${r.ip.padEnd(15)} ${(r.type==='self'?'   -    ':'00:0'+Math.min(9,r.age)+':12').padEnd(9)} ${fmtMac(r.mac,'cisco')}  ${ifDisplay(d,r.iface,false)}`)].join('\n');
+ /* AUDIT-2 A370: EOS layout — Address / Age (sec) / Hardware Addr / Interface; an SVI entry names the SVI and the port the MAC was learned on ("Vlan2, Ethernet2") */
+ if(flavorOf(d)==='eos'){let mt:{vlan:number;mac:string;port:string}[]=[];try{mt=(rt as unknown as {macTable?:(b:Board,id:string)=>{vlan:number;mac:string;port:string}[]})?.macTable?.(b,d.id)??[];}catch{mt=[];}
+  const hms=(sec:number)=>`${Math.floor(sec/3600)}:${String(Math.floor(sec/60)%60).padStart(2,'0')}:${String(sec%60).padStart(2,'0')}`;
+  const ifc=(r:ArpEntry)=>{const vm=/^vlan(\d+)$/i.exec(String(r.iface));const nm=ifDisplay(d,r.iface).replace(/^Vl(an)?/i,'Vlan').replace(/^Et(h(ernet)?)?(?=\d)/i,'Ethernet');if(!vm||r.type==='self')return nm;const e=mt.find(x=>x.vlan===+vm[1]&&x.mac.replace(/[.:-]/g,'').toLowerCase()===r.mac.replace(/[.:-]/g,'').toLowerCase());return e?`Vlan${vm[1]}, ${longIf(d,e.port)}`:`Vlan${vm[1]}, not learned`;};
+  return ['Address         Age (sec)  Hardware Addr   Interface',...all.filter(r=>r.type!=='self').map(r=>`${r.ip.padEnd(15)} ${hms(Math.max(0,Math.round(Number(r.age)||0)*60)).padStart(9)}  ${fmtMac(r.mac,'cisco')}  ${ifc(r)}`)].join('\n');}
  return ['Protocol  Address          Age (min)  Hardware Addr   Type   Interface',...all.map(r=>`Internet  ${r.ip.padEnd(16)} ${(r.type==='self'?'-':String(r.age)).padStart(9)}   ${fmtMac(r.mac,'cisco')}  ARPA   ${ifDisplay(d,r.iface)}`)].join('\n');
 }
 
@@ -132,6 +137,9 @@ export function showMac(b:Board,d:Device,rt?:NetRuntime):string{
  if(d.kind!=='switch')return '% MAC address table is available on switches.';
  const rows=macRows(b,d,rt);
  if(flavorOf(d)==='nxos')return ['Legend: ','        * - primary entry, G - Gateway MAC, (R) - Routed MAC, O - Overlay MAC','        age - seconds since last seen,+ - primary entry using vPC Peer-Link','   VLAN     MAC Address      Type      age     Secure NTFY Ports','---------+-----------------+--------+---------+------+----+------------------',...rows.map(r=>`*  ${String(r.vlan).padStart(4)}     ${fmtMac(r.mac,'cisco')}   ${r.type.padEnd(8)} 0         F      F    ${ifDisplay(d,r.port,false)}`)].join('\n');
+ /* AUDIT-2 A371: EOS adds Moves / Last Move columns (Arista advisory 0103 sample output) */
+ if(flavorOf(d)==='eos'){const lm=(m:string)=>{const s2=hash(m)%600+5;return `${Math.floor(s2/3600)}:${String(Math.floor(s2/60)%60).padStart(2,'0')}:${String(s2%60).padStart(2,'0')} ago`;};
+  return ['          Mac Address Table','------------------------------------------------------------------','','Vlan    Mac Address       Type        Ports      Moves   Last Move','----    -----------       ----        -----      -----   ---------',...rows.map(r=>`${String(r.vlan).padStart(4)}    ${fmtMac(r.mac,'cisco')}    ${r.type.toUpperCase().padEnd(11)} ${ifDisplay(d,r.port,false).replace(/^Ethernet/,'Et').padEnd(10)} ${r.type==='static'?'':`${'1'.padEnd(7)} ${lm(r.mac)}`}`.trimEnd()),`Total Mac Addresses for this criterion: ${rows.length}`].join('\n');}
  return ['          Mac Address Table','-------------------------------------------','','Vlan    Mac Address       Type        Ports','----    -----------       --------    -----',...rows.map(r=>`${String(r.vlan).padStart(4)}    ${fmtMac(r.mac,'cisco')}    ${r.type.toUpperCase().padEnd(11)} ${ifDisplay(d,r.port,false)}`),`Total Mac Addresses for this criterion: ${rows.length}`].join('\n');
 }
 
@@ -155,7 +163,7 @@ export function vlanMembers(b:Board,d:Device,rt?:NetRuntime):Map<number,string[]
 }
 export function showVlanBrief(b:Board,d:Device,rt?:NetRuntime):string{
  const eff=effVlans(d,b,rt);const vname=(v:number)=>eff?.[String(v)]??vlanName(d,v);
- if(d.kind!=='switch')return '% VLANs are only modeled on switches.';
+ if(d.kind!=='switch')return "% Invalid input detected at '^' marker.\n% Tip: this is a router — VLANs are only modeled on switches (AUDIT-2 A197: real IOS-XE rejects the command on a router).";
  const wrap=(ps:string[])=>{const out:string[]=[];let cur='';for(const p of ps){const nx=cur?`${cur}, ${p}`:p;if(nx.length>31&&cur){out.push(cur+',');cur=p;}else cur=nx;}out.push(cur);return out;};
  if(flavorOf(d)==='nxos'){const lines=['','VLAN Name                             Status    Ports','---- -------------------------------- --------- -------------------------------'];for(const [v,ps] of vlanMembers(b,d,rt)){const w=wrap(ps);lines.push(`${String(v).padEnd(4)} ${vname(v).padEnd(32)} active    ${w[0]}`,...w.slice(1).map(x=>' '.repeat(48)+x));}return lines.join('\n');}
  const lines=['','VLAN Name                             Status    Ports','---- -------------------------------- --------- -------------------------------'];
@@ -165,7 +173,7 @@ export function showVlanBrief(b:Board,d:Device,rt?:NetRuntime):string{
 }
 const nativeOf=(d:Device,p:string)=>extOf(d).ifaces?.[p]?.nativeVlan??1;
 export function showTrunk(b:Board,d:Device,rt?:NetRuntime):string{
- if(d.kind!=='switch')return '% Trunking is only modeled on switches.';
+ if(d.kind!=='switch')return "% Invalid input detected at '^' marker.\n% Tip: this is a router — trunking is only modeled on switches (AUDIT-2 A197: real IOS-XE rejects the command on a router).";
  const t=ports(d).filter(p=>!isL3Port(d,p)&&portProfile(d,p).mode==='trunk');
  if(!t.length)return '';
  const al=(p:string)=>{const pr=portProfile(d,p);return pr.mode==='trunk'?compressVlans(pr.allowed):'';};
@@ -192,8 +200,15 @@ export function xcvrType(d:Device,p:string,style:'ios'|'eos'|'nxos'|'aruba'|'jun
   return g?`100/1000/2.5G${+g>=5?'/5G':''}${+g>=10?'/10G':''}BaseTX`:st.connector==='RJ45'||st.connector==='—'?'10/100/1000BaseTX':st.connector;}
  const op=String(portOptic(d,p));const cab=b.cables?.some(c=>(c.a.device===d.id&&c.a.port===p)||(c.b.device===d.id&&c.b.port===p));
  if(op==='empty'||(!d.optics?.[p]&&!cab))return style==='eos'?'Not Present':style==='aruba'?'--':style==='nxos'?'--':'Not Present';
+ /* AUDIT-2 A372: copper SFP modules (T1G = 1000BASE-T, T10G = 10GBASE-T) name their own standard, never the cage's SR fallback */
+ {const cu=op.match(/^T(1|10|2\.5|5)G$/i);if(cu){const g=cu[1];const one=g==='1';
+  return style==='eos'||style==='junos'?(one?'1000BASE-T':`${g}GBASE-T`):style==='nxos'?(one?'1000base-T':`${g}Gbase-T`):style==='aruba'?(one?'SFP1GbT':`SFP+${g}GbT`):(one?'1000BaseT':`${g}GBaseT`);}}
  const cage=String(st.connector??'SFP+').toUpperCase().replace('QSFP-DD800','QSFP-DD800');const bidi=op.match(/^BIDI(\d+)?$/i);const m=bidi?null:op.match(/^(2x)?([A-Za-z]+?)(\d*)(?:-(\w+))?$/i);const twin=Boolean(m?.[1]);const fam=bidi?'SRBD':(m?.[2]??'SR').toUpperCase();const lanesInName=bidi?'':m?.[3]??'';
- const sp=Number(bidi?.[1])||(/^\d+$/.test(m?.[4]??'')?Number(m![4]):0)||Number(String(portTransceiverLabel(d,p)).match(/\((\d+) Gb\/s\)/)?.[1])||CAGE_G[cage]||10;
+ let sp=Number(bidi?.[1])||(/^\d+$/.test(m?.[4]??'')?Number(m![4]):0)||Number(String(portTransceiverLabel(d,p)).match(/\((\d+) Gb\/s\)/)?.[1])||CAGE_G[cage]||10;
+ /* the generic SR / LR placeholder is whichever module fits the far end (A372): when the link runs below the cage rate, name the
+    standard it actually runs (10GBASE-SR, or 1000BASE-SX / -LX) instead of the cage's 25GBASE-SR; a named part (opticPn) keeps its own */
+ const gen=(op==='SR'||op==='LR')&&!(d as {opticPn?:Record<string,string>}).opticPn?.[p];
+ if(gen&&st.state==='up'&&st.speed>0&&st.speed<sp*1000){if(st.speed<=1000){const x=op==='SR'?'SX':'LX';return style==='eos'||style==='junos'?`1000BASE-${x}`:style==='nxos'?`1000base-${x}`:style==='aruba'?`SFP1G${x}`:`1000Base${x}`;}sp=st.speed/1000;}
  const multi=sp>=40&&!twin;const lanes=lanesInName||(multi?(sp>=800?'8':'4'):'');
  const med=fam==='SRBD'?'SRBD':fam==='DAC'?`CR${sp>=40?(sp>=800?'8':'4'):''}`:fam==='AOC'?`AOC`:`${fam}${lanes}`;
  if(style==='eos')return `${sp}GBASE-${twin?'2x':''}${med}`;
@@ -208,9 +223,12 @@ export function showIntStatus(b:Board,d:Device):string{
   const status=st.state==='disabled'?'disabled':st.state==='up'?'connected':st.state==='off'?'notconnect':st.state==='down'?'notconnect':'notconnect';
   const pr=portProfile(d,p),vlan=d.kind!=='switch'||isL3Port(d,p)?'routed':pr.mode==='trunk'?'trunk':String(pr.vlan);
   const dup=c?.duplex&&c.duplex!=='auto'?c.duplex:st.state==='up'?'a-full':'auto';
-  const sp=c?.speed&&c.speed!=='auto'?String(c.speed):st.state==='up'?`a-${st.speed>=1000?st.speed/1000+'G':st.speed}`:'auto';
+  const sp=c?.speed&&c.speed!=='auto'?String(c.speed):st.state==='up'?`a-${flavorOf(d)==='eos'?(st.speed>=1000?st.speed/1000+'G':st.speed+'M'):st.speed>=10000?st.speed/1000+'G':st.speed}`:'auto'; /* AUDIT-2 A357: IOS prints a-100 / a-1000 / a-10G; EOS keeps a-1G / a-10G */
   return `${cliName(d,p).padEnd(12)} ${(c?.description??'').slice(0,18).padEnd(18)} ${status.padEnd(12)} ${vlan.padEnd(10)} ${dup.padEnd(6)} ${sp.padEnd(6)} ${typeCol(d,p)}`;});
  if(flavorOf(d)==='nxos')return ['','--------------------------------------------------------------------------------','Port          Name               Status    Vlan      Duplex  Speed   Type','--------------------------------------------------------------------------------',...rows].join('\n');
+ /* EOS adds Flags and Encapsulation columns (AUDIT A372; Arista 7200S interface guide) — no flags / untagged on these ports */
+ if(flavorOf(d)==='eos'){const hd=`${'Port'.padEnd(12)} ${'Name'.padEnd(18)} ${'Status'.padEnd(12)} ${'Vlan'.padEnd(10)} ${'Duplex'.padEnd(6)} ${'Speed'.padEnd(6)} ${'Type'.padEnd(16)} ${'Flags'.padEnd(5)} Encapsulation`;
+  return ['',hd,...rows.map(r=>r.padEnd(hd.length-'Flags'.length-'Encapsulation'.length-2))].join('\n');}
  return ['','Port         Name               Status       Vlan       Duplex Speed  Type',...rows].join('\n');
 }
 export function showIntBriefNx(b:Board,d:Device):string{
@@ -221,12 +239,15 @@ export function showIntBriefNx(b:Board,d:Device):string{
 }
 
 export function showSpanningTree(b:Board,d:Device,rt?:NetRuntime,only?:number):string{
- if(d.kind!=='switch')return '% Spanning tree is only modeled on switches.';
+ if(d.kind!=='switch')return "% Invalid input detected at '^' marker.\n% Tip: this is a router — spanning tree is only modeled on switches (AUDIT-2 A197: real IOS-XE rejects the command on a router).";
  const n=extOf(d),mode=n.stp?.mode??(flavorOf(d)==='ios'?'rapid-pvst':'pvst'),dis=new Set(((n.stp??{}) as {disabledVlans?:number[]}).disabledVlans??[]),vlans=[...vlanMembers(b,d,rt).keys()].filter(v=>(only===undefined||v===only)&&!dis.has(v));
  const res=rt?.stp(b);const out:string[]=[];
  if(only!==undefined&&!vlans.length)return `Spanning tree instance(s) for vlan ${only} does not exist.`;
- for(const v of vlans){
-  const prio=(x:Device)=>(extOf(x).stpVlan?.[String(v)]??extOf(x).stp?.priority??32768)+v;
+ /* AUDIT-2 A373: EOS defaults to MSTP — one MST0 instance, "protocol mstp"; rapid-pvst prints "protocol rapid-pvst" ("ieee" is the IOS PVST+ label)
+    (https://www.arista.com/en/um-eos/eos-spanning-tree-protocol) */
+ const eos=flavorOf(d)==='eos',eosMst=eos&&/^mstp?$/.test(String(n.stp?.mode??'mst'));let mstDone=false;
+ for(const v of vlans){if(eosMst&&mstDone)break;
+  const prio=(x:Device)=>eosMst?(extOf(x).stp?.priority??32768):(extOf(x).stpVlan?.[String(v)]??extOf(x).stp?.priority??32768)+v;
   const myP=prio(d),myMac=fmtMac(macFor(d.id,''),'cisco');
   const rootId=res?.rootBridge[v]??d.id,root=at(b,rootId)??d;
   const portsHere=(res?.ports??[]).filter(r=>r.device===d.id&&r.vlan===v);
@@ -234,11 +255,12 @@ export function showSpanningTree(b:Board,d:Device,rt?:NetRuntime,only?:number):s
   const rows=rows0.slice().sort((x,y)=>ports(d).indexOf(x.p)-ports(d).indexOf(y.p));
   if(!rows.length)continue;
   const rootPort=rows.find(r=>r.role==='root');
-  out.push(`VLAN${String(v).padStart(4,'0')}`,`  Spanning tree enabled protocol ${mode==='rapid-pvst'?'rstp':'ieee'}`,
+  if(eosMst)mstDone=true;
+  out.push(eosMst?'MST0':`VLAN${String(v).padStart(4,'0')}`,`  Spanning tree enabled protocol ${eosMst?'mstp':eos&&mode==='rapid-pvst'?'rapid-pvst':mode==='rapid-pvst'?'rstp':'ieee'}`,
    `  Root ID    Priority    ${prio(root)}`,`             Address     ${fmtMac(macFor(root.id,''),'cisco')}`,
    ...(root.id===d.id?['             This bridge is the root']:[`             Cost        ${rootPort?.cost??4}`,`             Port        ${rootPort?ports(d).indexOf(rootPort.p)+1:1} (${rootPort?longIf(d,rootPort.p):''})`]),
    '             Hello Time   2 sec  Max Age 20 sec  Forward Delay 15 sec','',
-   `  Bridge ID  Priority    ${myP}  (priority ${myP-v} sys-id-ext ${v})`,`             Address     ${myMac}`,'             Hello Time   2 sec  Max Age 20 sec  Forward Delay 15 sec','             Aging Time  300 sec','',
+   `  Bridge ID  Priority    ${myP}  (priority ${eosMst?myP:myP-v} sys-id-ext ${eosMst?0:v})`,`             Address     ${myMac}`,'             Hello Time   2 sec  Max Age 20 sec  Forward Delay 15 sec','             Aging Time  300 sec','',
    'Interface           Role Sts Cost      Prio.Nbr Type','------------------- ---- --- --------- -------- --------------------------------',
    ...rows.map(r=>`${cliName(d,r.p).padEnd(19)} ${({root:'Root',designated:'Desg',alternate:'Altn',disabled:'Disb'} as Record<string,string>)[r.role]} ${({forwarding:'FWD',blocking:'BLK',learning:'LRN',disabled:'DIS'} as Record<string,string>)[r.state]} ${String(r.cost).padEnd(9)} 128.${ports(d).indexOf(r.p)+1}    P2p${n.ifaces?.[r.p]?.portfast?' Edge':''}`),'');
  }

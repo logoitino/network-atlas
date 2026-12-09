@@ -1,0 +1,76 @@
+/* v49 host firewalls → Device.net.hostFirewall (the shape the engine is asked to enforce):
+   {enabled, tool, default:'allow'|'deny', defaultOut, rules:[{action:'allow'|'deny', dir:'in'|'out', proto:'tcp'|'udp'|'icmp'|'any', port?:'22'|'8000:8100', src?:'10.0.0.0/24', name?, service?}]}
+   Linux: ufw, firewalld (`firewall-cmd`, permanent vs runtime + --reload), iptables (INPUT/OUTPUT, -P policy), nftables (inet filter input/output).
+   Windows: helpers used by `netsh advfirewall` and New-NetFirewallRule / Set-NetFirewallProfile (src/hostWindows.ts). */
+import type {Board,Device} from './board.ts';
+import type {SimEvent} from './net/types.ts';
+type Any=any; // eslint-disable-line @typescript-eslint/no-explicit-any
+export type FwRule={action:'allow'|'deny';dir:'in'|'out';proto:'tcp'|'udp'|'icmp'|'any';port?:string;src?:string;name?:string;service?:string};
+export type HostFirewall={enabled:boolean;tool:string;default:'allow'|'deny';defaultOut:'allow'|'deny';rules:FwRule[];profiles?:{domain:boolean;private:boolean;public:boolean}};
+type Out={board:Board;output:string;events?:SimEvent[]};
+const SVC:Record<string,{proto:'tcp'|'udp';port:string}[]>={ssh:[{proto:'tcp',port:'22'}],http:[{proto:'tcp',port:'80'}],https:[{proto:'tcp',port:'443'}],dns:[{proto:'udp',port:'53'},{proto:'tcp',port:'53'}],dhcp:[{proto:'udp',port:'67'}],ntp:[{proto:'udp',port:'123'}],snmp:[{proto:'udp',port:'161'}],syslog:[{proto:'udp',port:'514'}],rdp:[{proto:'tcp',port:'3389'}],'ms-wbt-server':[{proto:'tcp',port:'3389'}],telnet:[{proto:'tcp',port:'23'}],ftp:[{proto:'tcp',port:'21'}],tftp:[{proto:'udp',port:'69'}],openssh:[{proto:'tcp',port:'22'}],'apache full':[{proto:'tcp',port:'80'},{proto:'tcp',port:'443'}],'nginx full':[{proto:'tcp',port:'80'},{proto:'tcp',port:'443'}]};
+export const hostFw=(d:Device):HostFirewall|undefined=>(d.net as Any)?.hostFirewall;
+const devOf=(b:Board,d:Device)=>b.devices.find(x=>x.id===d.id)??d;
+export function setFw(b:Board,d:Device,tool:string,fn:(f:HostFirewall,x:Any)=>void):Board{return {...b,devices:b.devices.map(x=>{if(x.id!==d.id)return x;const n=structuredClone(x.net??{}) as Any;const f:HostFirewall=n.hostFirewall??{enabled:false,tool,default:'allow',defaultOut:'allow',rules:[]};f.tool=tool;n.hostExtra??={};fn(f,n.hostExtra);n.hostFirewall=f;return {...x,net:n};})};}
+const same=(a:FwRule,c:FwRule)=>a.action===c.action&&a.dir===c.dir&&a.proto===c.proto&&(a.port??'')===(c.port??'')&&(a.src??'')===(c.src??'');
+const add=(f:HostFirewall,r:FwRule[])=>{for(const x of r)if(!f.rules.some(y=>same(x,y)))f.rules.push(x);};
+const portSpec=(s:string):FwRule[]|undefined=>{const m=s.match(/^(\d+(?:[:-]\d+)?)(?:\/(tcp|udp))?$/i);if(m)return m[2]?[{action:'allow',dir:'in',proto:m[2].toLowerCase() as 'tcp',port:m[1].replace('-',':')}]:[{action:'allow',dir:'in',proto:'tcp',port:m[1]},{action:'allow',dir:'in',proto:'udp',port:m[1]}];const sv=SVC[s.toLowerCase()];return sv?.map(x=>({action:'allow' as const,dir:'in' as const,...x,service:s.toLowerCase()}));};
+const fmtRule=(r:FwRule)=>`${(r.port?`${r.port}/${r.proto}`:r.proto==='any'?'Anywhere':r.proto).padEnd(26)} ${(r.action==='allow'?'ALLOW':'DENY')} ${r.dir==='in'?'IN':'OUT'}    ${r.src??'Anywhere'}`;
+
+export function firewallCommand(b:Board,d:Device,line:string,os:'linux'|'windows'):Out|undefined{if(os!=='linux')return undefined;
+ const out=(o:string,bb=b):Out=>({board:bb,output:o});let m:RegExpMatchArray|null;const f0=hostFw(devOf(b,d));
+ // ---------- ufw
+ if(/^ufw\b/.test(line)){const t=line.replace(/^ufw\s+/,'');
+  if(t==='enable')return out('Firewall is active and enabled on system startup',setFw(b,d,'ufw',f=>{f.enabled=true;if(!f0)f.default='deny';if(!f.rules.some(r=>r.name==='before.rules'))f.rules.unshift({action:'allow',dir:'in',proto:'icmp',name:'before.rules'}); /* ufw accepts ICMP echo by default (/etc/ufw/before.rules) */}));
+  if(t==='disable')return out('Firewall stopped and disabled on system startup',setFw(b,d,'ufw',f=>{f.enabled=false;}));
+  if((m=t.match(/^default\s+(allow|deny|reject)\s+(incoming|outgoing)$/)))return out(`Default ${m[2]} policy changed to '${m[1]}'\n(be sure to update your rules accordingly)`,setFw(b,d,'ufw',f=>{const v=m![1]==='allow'?'allow':'deny';if(m![2]==='incoming')f.default=v;else f.defaultOut=v;}));
+  if((m=t.match(/^(allow|deny|reject|limit)\s+(?:in\s+)?(\S+)$/))){const r=portSpec(m[2]);if(!r)return out(`ERROR: Could not find a profile matching '${m[2]}'`);const act=m[1]==='deny'||m[1]==='reject'?'deny':'allow';return out('Rule added\nRule added (v6)',setFw(b,d,'ufw',f=>add(f,r.map(x=>({...x,action:act})))));}
+  if((m=t.match(/^(allow|deny)\s+from\s+(\S+)(?:\s+to\s+any(?:\s+port\s+(\d+(?::\d+)?))?(?:\s+proto\s+(tcp|udp))?)?$/))){const act=m[1] as 'allow'|'deny';const src=m[2]==='any'?undefined:m[2];const rs:FwRule[]=m[3]?(m[4]?[m[4]]:['tcp','udp']).map(p=>({action:act,dir:'in' as const,proto:p as 'tcp',port:m![3],...(src?{src}:{})})):[{action:act,dir:'in',proto:'any',...(src?{src}:{})}];return out('Rule added',setFw(b,d,'ufw',f=>add(f,rs)));}
+  if((m=t.match(/^delete\s+(\d+)$/))){const vis=(f0?.rules??[]).filter(r=>r.name!=='before.rules');const r0=vis[+m[1]-1];if(!r0)return out('ERROR: Could not find rule');return out('Deleting:\n '+fmtRule(r0)+'\nRule deleted',setFw(b,d,'ufw',f=>{f.rules=f.rules.filter(r=>!same(r,r0));}));}
+  if((m=t.match(/^delete\s+(allow|deny)\s+(\S+)$/))){const r=portSpec(m[2]);if(!r)return out(`ERROR: Could not find a profile matching '${m[2]}'`);return out('Rule deleted',setFw(b,d,'ufw',f=>{f.rules=f.rules.filter(x=>!r.some(y=>same({...y,action:m![1] as 'allow'},x)));}));}
+  if((m=t.match(/^status(\s+verbose|\s+numbered)?$/))){const f=f0;if(!f?.enabled||f.tool!=='ufw')return out('Status: inactive');const num=m[1]?.trim()==='numbered';
+   return out([`Status: active`,...(m[1]?.trim()==='verbose'?[`Logging: on (low)`,`Default: ${f.default==='deny'?'deny':'allow'} (incoming), ${f.defaultOut==='deny'?'deny':'allow'} (outgoing), disabled (routed)`]:[]),'',`${num?'     ':''}To                         Action      From`,`${num?'     ':''}--                         ------      ----`,...f.rules.filter(r=>r.name!=='before.rules').map((r,i)=>`${num?`[${String(i+1).padStart(2)}] `:''}${fmtRule(r)}`)].join('\n'));}
+  if(/^app list$/.test(t))return out('Available applications:\n  OpenSSH');
+  return out(`ERROR: Invalid syntax\n\nUsage: ufw COMMAND\n  enable | disable | default ARG | allow|deny ARG | delete RULE|NUM | status [verbose|numbered]`);}
+ // ---------- firewalld
+ if(/^firewall-cmd\b/.test(line)){const perm=/--permanent\b/.test(line);const zone=(line.match(/--zone=(\S+)/)?.[1])??'public';const x=(devOf(b,d).net as Any)?.hostExtra??{};
+  const tgt=(fn:(rs:FwRule[])=>FwRule[]):Board=>setFw(b,d,'firewalld',(f,X)=>{if(!f0)f.default='deny';f.enabled=f0?.enabled??true;if(perm)X.fwdPerm=fn([...(X.fwdPerm??f.rules)]);else f.rules=fn([...f.rules]);});
+  if(/--state$/.test(line))return out(f0?.enabled===false?'not running':'running');
+  if(/--reload$/.test(line))return out('success',setFw(b,d,'firewalld',(f,X)=>{if(X.fwdPerm)f.rules=X.fwdPerm;f.enabled=true;if(!f0)f.default='deny';}));
+  if((m=line.match(/--add-service=(\S+)/))){const r=SVC[m[1]];if(!r)return out(`Error: INVALID_SERVICE: '${m[1]}' not among existing services`);return out('success',tgt(rs=>{const n=[...rs];for(const y of r.map(z=>({action:'allow' as const,dir:'in' as const,...z,service:m![1]})))if(!n.some(q=>same(q,y)))n.push(y);return n;}));}
+  if((m=line.match(/--remove-service=(\S+)/))){const r=SVC[m[1]]??[];return out('success',tgt(rs=>rs.filter(q=>!r.some(z=>z.port===q.port&&z.proto===q.proto))));}
+  if((m=line.match(/--add-port=(\d+(?:-\d+)?)\/(tcp|udp)/))){const y:FwRule={action:'allow',dir:'in',proto:m[2] as 'tcp',port:m[1].replace('-',':')};return out('success',tgt(rs=>rs.some(q=>same(q,y))?rs:[...rs,y]));}
+  if((m=line.match(/--remove-port=(\d+(?:-\d+)?)\/(tcp|udp)/))){return out('success',tgt(rs=>rs.filter(q=>!(q.port===m![1].replace('-',':')&&q.proto===m![2]))));}
+  if((m=line.match(/--add-rich-rule=['"]?rule family="?ipv4"? source address="?([\d./]+)"?(?: (?:port port="?(\d+)"? protocol="?(tcp|udp)"?|service name="?(\S+?)"?))? (accept|drop|reject)['"]?$/))){const act=m[5]==='accept'?'allow':'deny';const sv=m[4]?SVC[m[4]]:undefined;const rs:FwRule[]=m[2]?[{action:act,dir:'in',proto:m[3] as 'tcp',port:m[2],src:m[1]}]:sv?sv.map(z=>({action:act as 'allow',dir:'in' as const,...z,src:m![1]})):[{action:act,dir:'in',proto:'any',src:m[1]}];return out('success',tgt(q=>[...q,...rs]));}
+  if(/--list-all$|--list-services$|--list-ports$/.test(line)){const rs:FwRule[]=perm?(x.fwdPerm??f0?.rules??[]):(f0?.rules??[]);const svcs=[...new Set(rs.filter(r=>r.service).map(r=>r.service))];const prts=rs.filter(r=>!r.service&&r.port&&!r.src).map(r=>`${String(r.port).replace(':','-')}/${r.proto}`);
+   if(/--list-services$/.test(line))return out(svcs.join(' '));if(/--list-ports$/.test(line))return out(prts.join(' '));
+   return out([`${zone} (active)`,'  target: default',`  interfaces: ${(devOf(b,d).net as Any)?.hostExtra?.bond?.name??'eno1'}`,`  services: ${svcs.join(' ')}`,`  ports: ${prts.join(' ')}`,`  rich rules: ${rs.filter(r=>r.src).map(r=>`\n\trule family="ipv4" source address="${r.src}"${r.port?` port port="${r.port}" protocol="${r.proto}"`:''} ${r.action==='allow'?'accept':'drop'}`).join('')}`].join('\n'));}
+  if(/--get-active-zones$/.test(line))return out(`${zone}\n  interfaces: eno1`);
+  return out('usage: see firewall-cmd --help (--add-service=, --add-port=, --add-rich-rule=, --permanent, --reload, --list-all)');}
+ // ---------- iptables
+ if(/^iptables\b/.test(line)){const t=line.replace(/^iptables\s+/,'');
+  if((m=t.match(/^-P\s+(INPUT|OUTPUT|FORWARD)\s+(ACCEPT|DROP|REJECT)$/))){if(m[1]==='FORWARD')return out('');return out('',setFw(b,d,'iptables',f=>{f.enabled=true;const v=m![2]==='ACCEPT'?'allow':'deny';if(m![1]==='INPUT')f.default=v;else f.defaultOut=v;}));}
+  if(/^-F(\s+\S+)?$/.test(t))return out('',setFw(b,d,'iptables',f=>{f.rules=[];}));
+  if((m=t.match(/^-(A|I)\s+(INPUT|OUTPUT)(?:\s+\d+)?\s+(.+?)\s+-j\s+(ACCEPT|DROP|REJECT)$/))){const spec=m[3];const proto=(spec.match(/-p\s+(tcp|udp|icmp|all)/)?.[1])??'any';const port=spec.match(/--dport\s+(\d+(?::\d+)?)/)?.[1];const src=spec.match(/-s\s+([\d./]+)/)?.[1];
+   if(/-i\s+lo\b/.test(spec)||/--state\s+ESTABLISHED|--ctstate\s+ESTABLISHED/.test(spec))return out('',setFw(b,d,'iptables',(f,X)=>{f.enabled=true;X.fwStateful=true;}));
+   if(port&&proto==='any')return out('iptables v1.8.7 (nf_tables): unknown option "--dport"\nTry `iptables -h\' or \'iptables --help\' for more information.');
+   const r:FwRule={action:m[4]==='ACCEPT'?'allow':'deny',dir:m[2]==='INPUT'?'in':'out',proto:(proto==='all'?'any':proto) as 'tcp',...(port?{port}:{}),...(src?{src}:{})};return out('',setFw(b,d,'iptables',f=>{f.enabled=true;if(m![1]==='I')f.rules.unshift(r);else add(f,[r]);}));}
+  if((m=t.match(/^-D\s+(INPUT|OUTPUT)\s+(\d+)$/))){const dir=m[1]==='INPUT'?'in':'out';const idx=+m[2];const list=(f0?.rules??[]).filter(r=>r.dir===dir);const r=list[idx-1];if(!r)return out('iptables: Index of deletion too big.');return out('',setFw(b,d,'iptables',f=>{f.rules=f.rules.filter(q=>q!==r&&!same(q,r));}));}
+  if(/^-L(\s+-n)?(\s+-v)?(\s+--line-numbers)?$/.test(t)||/^-L\s+(INPUT|OUTPUT)/.test(t)){const f=f0;const ch=(c:'in'|'out')=>[`Chain ${c==='in'?'INPUT':'OUTPUT'} (policy ${(c==='in'?f?.default:f?.defaultOut)==='deny'?'DROP':'ACCEPT'})`,'target     prot opt source               destination',...(c==='in'&&((devOf(b,d).net as Any)?.hostExtra?.fwStateful)?['ACCEPT     all  --  0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED']:[]),...(f?.rules??[]).filter(r=>r.dir===c).map(r=>`${(r.action==='allow'?'ACCEPT':'DROP').padEnd(10)} ${(r.proto==='any'?'all':r.proto).padEnd(4)} --  ${(r.src??'0.0.0.0/0').padEnd(20)} 0.0.0.0/0           ${r.port?` ${r.proto} dpt:${r.port}`:''}`)].join('\n');
+   return out([ch('in'),'','Chain FORWARD (policy ACCEPT)','target     prot opt source               destination','',ch('out')].join('\n'));}
+  if(/^-S$/.test(t)){const f=f0;return out([`-P INPUT ${f?.default==='deny'?'DROP':'ACCEPT'}`,'-P FORWARD ACCEPT',`-P OUTPUT ${f?.defaultOut==='deny'?'DROP':'ACCEPT'}`,...(f?.rules??[]).map(r=>`-A ${r.dir==='in'?'INPUT':'OUTPUT'}${r.src?` -s ${r.src}`:''}${r.proto!=='any'?` -p ${r.proto}`:''}${r.port?` -m ${r.proto} --dport ${r.port}`:''} -j ${r.action==='allow'?'ACCEPT':'DROP'}`)].join('\n'));}
+  return out(`iptables v1.8.7 (nf_tables): unknown arguments "${t}"\nTry \`iptables -h' or 'iptables --help' for more information.`);}
+ if(/^(iptables-save|netfilter-persistent save|service iptables save)$/.test(line))return out(firewallCommand(b,d,'iptables -S','linux')!.output);
+ // ---------- nftables
+ if(/^nft\b/.test(line)){const t=line.replace(/^nft\s+/,'');
+  if(/^add table (inet|ip) filter$/.test(t))return out('',setFw(b,d,'nftables',(f,X)=>{X.nftTable=true;}));
+  if((m=t.match(/^add chain (?:inet|ip) filter (input|output)\s*(?:'|")?\{\s*type filter hook (input|output) priority \S+\s*;(?:\s*policy (accept|drop)\s*;)?\s*\}(?:'|")?$/))){const dir=m[1]==='input'?'in':'out';const pol=m[3]==='drop'?'deny':'allow';return out('',setFw(b,d,'nftables',f=>{f.enabled=true;if(dir==='in')f.default=pol;else f.defaultOut=pol;}));}
+  if((m=t.match(/^(?:add|insert) rule (?:inet|ip) filter (input|output)\s+(.*?)\s*(accept|drop|reject)$/))){const spec=m[2];if(!(devOf(b,d).net as Any)?.hostExtra?.nftTable&&!f0)return out('Error: No such file or directory; did you mean table ‘filter’ in family inet?\n(create it first: nft add table inet filter)');
+   if(/ct state (established|related)|iif(name)? "?lo"?/.test(spec))return out('',setFw(b,d,'nftables',(f,X)=>{f.enabled=true;X.fwStateful=true;}));
+   const pm=spec.match(/(tcp|udp) dport (\{[^}]+\}|\d+(?:-\d+)?)/);const src=spec.match(/ip saddr ([\d./]+)/)?.[1];const proto=pm?.[1]??(/icmp/.test(spec)?'icmp':'any');const ports=pm?pm[2].replace(/[{}\s]/g,'').split(','):[undefined];
+   const act=m[3]==='accept'?'allow':'deny';return out('',setFw(b,d,'nftables',f=>{f.enabled=true;add(f,ports.map(p=>({action:act,dir:m![1]==='input'?'in':'out',proto:proto as 'tcp',...(p?{port:p.replace('-',':')}:{}),...(src?{src}:{})})));}));}
+  if(/^list ruleset$|^list table (inet|ip) filter$/.test(t)){const f=f0;if(!f&&!(devOf(b,d).net as Any)?.hostExtra?.nftTable)return out('');const r=(c:'in'|'out')=>(f?.rules??[]).filter(x=>x.dir===c).map(x=>`\t\t${x.src?`ip saddr ${x.src} `:''}${x.port?`${x.proto} dport ${x.port.replace(':','-')} `:x.proto==='icmp'?'ip protocol icmp ':''}${x.action==='allow'?'accept':'drop'}`);
+   return out(['table inet filter {','\tchain input {',`\t\ttype filter hook input priority filter; policy ${f?.default==='deny'?'drop':'accept'};`,...((devOf(b,d).net as Any)?.hostExtra?.fwStateful?['\t\tct state established,related accept']:[]),...r('in'),'\t}','\tchain output {',`\t\ttype filter hook output priority filter; policy ${f?.defaultOut==='deny'?'drop':'accept'};`,...r('out'),'\t}','}'].join('\n'));}
+  if(/^flush ruleset$/.test(t))return out('',setFw(b,d,'nftables',(f,X)=>{f.rules=[];f.default='allow';f.defaultOut='allow';f.enabled=false;X.nftTable=false;}));
+  return out(`Error: syntax error, unexpected newline\n${t}\n^`);}
+ return undefined;}

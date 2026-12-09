@@ -99,6 +99,8 @@ def main():
             expect(pg.locator('aside.guide2 .g2-card h3 .pro-tip-chip')).to_be_visible()  # Pro tip on the guide step
             pg.screenshot(path=str(ART / 'atlas-v46-handbook-link.png'))
             L.menu('Learn', 'Field Handbook — tips from home to data center…'); pg.wait_for_timeout(400); hb = pg.get_by_role('region', name='Field Handbook')
+            # v49: cited cards carry a fidelity badge beside their title (verified / simplified / not yet verified, with the source)
+            assert hb.locator('.hb-fid .fid').count() >= 1, 'fidelity badges on cited Handbook cards'
         hb.get_by_role('button', name='Close Field Handbook').click(); pg.wait_for_timeout(300)
         # Pro tips: tray, inspector
         tip = pg.locator('.device-tray .pro-tip-chip').first; expect(tip).to_be_visible(); tip.click()

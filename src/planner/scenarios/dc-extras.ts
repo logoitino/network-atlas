@@ -37,7 +37,9 @@ export function evpnOverlay(d:Built,req:PlanRequest):Built{
    n.svis={...n.svis,[String(tenantVlan)]:{ip:'10.100.0.1',mask:'255.255.255.0',description:'anycast gateway (PROD stretch)'}};
   }
   // the overlay adds 50 bytes: the underlay has to carry 1550-byte frames or VXLAN silently drops
-  for(const [port,ifc] of Object.entries(n.ifaces??{}))if(ifc.routed)ifc.mtu=9214,void port;
+  // AUDIT A213: 9216 is the NX-OS jumbo/system MTU, 9214 the Arista EOS maximum
+  const jumbo=/^(nexus|n9k|n3k)/i.test(String(x.modelKey??x.reference??''))?9216:9214;
+  for(const [port,ifc] of Object.entries(n.ifaces??{}))if(ifc.routed)ifc.mtu=jumbo,void port;
  }
  k.item('VXLAN / EVPN overlay','other',{},1,`One stretched tenant VLAN ${tenantVlan} (L2VNI ${L2VNI(tenantVlan)}) and tenant VRF ${tenantName} (L3VNI ${L3VNI_PROD}) across ${vteps.length} VTEPs.`);
  d.title='Data center leaf–spine with EVPN/VXLAN';
@@ -47,7 +49,7 @@ export function evpnOverlay(d:Built,req:PlanRequest):Built{
   `The overlay rides on Loopback1 on every leaf (the VTEP address): the underlay only has to reach those /32s, which eBGP already does with equal-cost paths through every spine.`,
   `VLAN ${tenantVlan} is mapped to L2VNI ${L2VNI(tenantVlan)}, so a server in rack 1 and a server in rack 4 share a subnet without a single VLAN crossing the fabric — the frame travels inside a VXLAN tunnel between the two leaves.`,
   `Every leaf answers on 10.100.0.1 for that subnet (an anycast gateway), so a machine keeps its default gateway when it moves rack.`,
-  `Underlay interfaces carry an MTU of 9214: VXLAN adds 50 bytes, and an underlay at 1500 drops full-size tenant frames with no error anyone sees.`);
+  `Underlay interfaces carry a jumbo MTU (9216 on NX-OS, 9214 on Arista EOS): VXLAN adds 50 bytes, and an underlay at 1500 drops full-size tenant frames with no error anyone sees.`);
  d.config.push(`EVPN/VXLAN per leaf: interface Loopback1 (VTEP) → interface Vxlan1, vxlan source-interface Loopback1, vxlan vlan ${tenantVlan} vni ${L2VNI(tenantVlan)}, vxlan vrf ${tenantName} vni ${L3VNI_PROD} → router bgp, address-family evpn, neighbour each remote VTEP.`);
  d.warnings.push('EVPN here is the EOS/NX-OS rendering; Junos EVPN is partial in this lab, and multi-site EVPN (DCI between two fabrics) is not simulated.');
  return d;

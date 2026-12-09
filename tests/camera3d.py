@@ -278,3 +278,14 @@ with sync_playwright() as p:
  out={'planned3d':page.evaluate('()=>window.__atlas3dLabels().planned')};print(json.dumps(out))
  assert not L.errors,L.errors[:3];b.close()
 print('v47: planned-name ghost on the 3D tag: passed')
+
+# ---- v49 highlights in 3D: Colour by VLAN rings each cabled port's aperture; a selected cable gets a translucent sheath
+with sync_playwright() as p:
+ b=launch(p);page=b.new_page(viewport={'width':1440,'height':900});L=Lab(page)
+ L.load('Campus core / access');page.wait_for_timeout(600);page.evaluate("()=>localStorage.setItem('network-atlas-cable-mode','vlan')");page.reload();page.wait_for_selector('main.builder');page.wait_for_timeout(1200)
+ L.tools(False);L.view('3d');page.locator('.network-webgl canvas').wait_for();page.wait_for_function('()=>window.__atlas3dCables&&window.__atlas3dCables.state().vlanRings>0',timeout=12000)
+ st=page.evaluate('()=>window.__atlas3dCables.state()');ncab=len(L.board()['cables'])
+ page.locator('canvas').last.focus();page.keyboard.press('c');page.wait_for_timeout(300);page.keyboard.press('Enter');page.wait_for_timeout(600)
+ assert page.evaluate('()=>window.__atlas3dCables.state().sheath')==1,'selected cable sheath'
+ page.evaluate("()=>localStorage.setItem('network-atlas-cable-mode','type')");assert not L.errors,L.errors[:3];b.close()
+print(f"v49 3D highlights: {st['vlanRings']} VLAN port rings, selected-cable sheath: passed")

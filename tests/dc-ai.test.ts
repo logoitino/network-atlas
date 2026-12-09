@@ -76,3 +76,10 @@ test('structured cabling: spaces, polarity, labels, schedule, TOR/EOR/MOR, OOB, 
  const all=allIssues(b,id);assert.equal(new Set(all.map(i=>i.id)).size,all.length);
 });
 void make;
+test('800G twin-port 850 nm optics: 2xSR4 = 60/100/100 m, 2xVR4 = 30/50/50 m; each maps to its own engine optic',async()=>{
+ const {OPTICS,opticReach,opticForSim}=await import('../src/dc/catalog.ts');const {OPTIC_TYPES}=await import('../src/opticsCatalog.ts');
+ const sr=OPTICS['osfp-800g-2xsr4'],vr=OPTICS['osfp-800g-2xvr4'];
+ assert.deepEqual(['OM3','OM4','OM5'].map(f=>opticReach(sr,f as never)),[60,100,100]);assert.deepEqual(['OM3','OM4','OM5'].map(f=>opticReach(vr,f as never)),[30,50,50]);
+ for(const [k,o] of [['800G-2xSR4',sr],['800G-2xVR4',vr]] as const){const t=OPTIC_TYPES[k].reach as Record<string,number>;for(const f of ['OM3','OM4','OM5'])assert.equal(opticReach(o,f as never),t[f],`${k} ${f} matches the optics catalogue`);}
+ assert.equal(opticForSim('2xSR4-800')?.key,'osfp-800g-2xsr4','engine 2xSR4-800 (60/100/100) → SR4 row');assert.equal(opticForSim('2xVR4-800')?.key,'osfp-800g-2xvr4','engine 2xVR4-800 (30/50/50) → VR4 row');
+});

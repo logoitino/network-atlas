@@ -145,7 +145,7 @@ export const TICKETS:Ticket[]=[
    rootCause:'R3 reaches the source and the RP through Cu1 (its RPF interface). Without PIM there, R3 has no PIM neighbor to send its join to and fails the RPF check, so the tree never reaches building 3 — unicast is untouched, which is why pings still work.',
    proveWith:['pim-sparse'],proofLines:['show ip pim neighbor','show ip mroute 239.1.1.1','show ip rpf 10.10.10.10'],fix:{intent:'pim-sparse',params:{port:'Cu1'},label:'ip pim sparse-mode on R3\'s interface toward R1'}}],
   goals:[],distractors:['The RP is down','RX-2 never joined the group','IGMP snooping on SW-3 blocks the stream'],
-  lesson:'Multicast follows the unicast path backwards (RPF). When pings work but the stream does not, send a test stream from the source (iperf -c 239.1.1.1 -u -T 32) and check PIM on the RPF interface hop by hop: show ip rpf <source>, show ip pim neighbor.'},
+  lesson:'Multicast follows the unicast path backwards (RPF). When pings work but the stream does not, send a test stream from the source (iperf2: iperf -c 239.1.1.1 -u -T 32 -t 30) and check PIM on the RPF interface hop by hop: show ip rpf <source>, show ip pim neighbor.'},
 ];
 export const ticket=(id:string):Ticket|undefined=>TICKETS.find(t=>t.id===id)??GEN.get(id);
 export const ticketsByTier=(tier:Tier)=>TICKETS.filter(t=>t.tier===tier);

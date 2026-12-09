@@ -124,3 +124,25 @@ main.builder svg.builder-diagram [data-tour-pulse] :is(.faceplate,.far-face){ani
 @keyframes atlas-tour-pulse{0%{filter:drop-shadow(0 0 0 rgba(11,122,90,0))}40%{filter:drop-shadow(0 0 10px rgba(11,122,90,.9)) drop-shadow(0 0 3px rgba(11,122,90,.9))}100%{filter:drop-shadow(0 0 0 rgba(11,122,90,0))}}
 @media (prefers-reduced-motion:reduce){main.builder svg.builder-diagram [data-tour-pulse] :is(.faceplate,.far-face){animation:none;filter:drop-shadow(0 0 6px rgba(11,122,90,.9))}}
 main.builder .map-stage > .sel-bar.sel-bar-low{top:auto!important;bottom:calc(var(--atlas-tray-h,0px) + 14px)!important}
+
+/* v48: a tour stop's own devices stand out — the rest of the board dims while the stop pulses */
+main.builder svg.builder-diagram[data-tour-focus] g[data-device]:not([data-tour-pulse]):not([data-tour-keep]){opacity:.28;transition:opacity var(--dur-fast,160ms) ease}
+main.builder svg.builder-diagram[data-tour-focus] .cable-route{opacity:.4}
+
+/* the card swaps to the opposite corner (top ↔ bottom) when it would cover a site's name plate */
+main.builder .live-guide.lg-flip.at-tr,main.builder .live-guide.lg-flip.at-tl{top:auto!important;bottom:calc(var(--atlas-tray-h,0px) + 60px)!important}
+main.builder .live-guide.lg-flip.at-br,main.builder .live-guide.lg-flip.at-bl{bottom:auto!important;top:72px!important}
+main.builder .hb-title:hover,main.builder .hb-title:focus-visible{background:#f1f5f7!important;color:#14232b!important} /* the dark global hover made the open card title unreadable */
+/* v49 Build a complete network: the guidance picker and the coaching blocks use the shared highlight tokens */
+main.builder .mission-host .msn-levels{background:#eef2f4}
+main.builder .mission-host .msn-levels button{color:#33454d!important;background:transparent!important;border:0!important;min-height:26px}
+main.builder .mission-host .msn-levels button.on{background:#fff!important;color:var(--hl-selected)!important;font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.12),inset 0 0 0 var(--hl-thickness,2px) color-mix(in srgb,var(--hl-selected) 35%,transparent)}
+main.builder .mission-host .msn-coach{border-left:calc(var(--hl-thickness,2px) + 1px) solid var(--hl-warn);background:color-mix(in srgb,var(--hl-warn) 9%,#fff);color:#2b2200}
+main.builder .mission-host .msn-coach.is-check{border-left-color:var(--hl-problem);background:color-mix(in srgb,var(--hl-problem) 7%,#fff);color:#3a1010}
+main.builder .mission-host .msn-coach pre{border:1px solid color-mix(in srgb,var(--hl-warn) 30%,#e3eaee);font-size:var(--t-dense,12px)}
+main.builder .mission-host .msn-coach .msn-actions>button:first-child:not(.msn-link),main.builder .mission-host .msn-coach>div>button:not(.msn-link){color:#fff!important;background:var(--atlas-primary,#0b7a5a)!important;border-color:var(--atlas-primary,#0b7a5a)!important;font-weight:600}
+
+main.builder .mission-host .msn-coach .msn-link{color:#0b5cad!important;background:transparent!important;border:0!important}
+main.builder .mission-host .msn-vendor select{flex:1;min-width:0;min-height:26px;border:1px solid #c9d5db;border-radius:8px;background:#fff;color:#14232b;font-size:var(--t-dense,12px)}
+main.builder .live-guide.lg-hflip.at-br,main.builder .live-guide.lg-hflip.at-tr{right:auto!important;left:calc(var(--atlas-rail-w,56px) + 12px)!important}
+main.builder .live-guide.lg-hflip.at-bl,main.builder .live-guide.lg-hflip.at-tl{left:auto!important;right:12px!important}

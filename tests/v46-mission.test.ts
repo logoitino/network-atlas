@@ -4,11 +4,11 @@ import {MISSIONS,missions,startMission,doThisStep,missionDone,milestoneState,mil
 import {emptyAcademy} from '../src/learn/academy.ts';
 import {planScenario} from '../src/planner/index.ts';
 
-test('missions: 8 hard builds, 5–9 milestones each, every milestone has steps or a checkpoint, catalog for the palette',()=>{
- assert.equal(MISSIONS.length,8);const ids=new Set(['evpn-fabric','dual-isp','bgp-te','mpls-l3vpn','campus-nac','multicast-video','ai-pod','capstone']);for(const m of MISSIONS)assert.ok(ids.has(m.id),m.id);
- for(const m of MISSIONS){assert.ok(m.milestones.length>=5&&m.milestones.length<=9,`${m.id}: ${m.milestones.length}`);for(const md of m.milestones)assert.ok(md.goal&&md.why&&md.learned,`${m.id}/${md.id}`);}
+test('missions: 9 builds (8 hard + the complete network), 5–9 milestones each, every milestone has steps or a checkpoint, catalog for the palette',()=>{
+ assert.equal(MISSIONS.length,9);const ids=new Set(['full-network','evpn-fabric','dual-isp','bgp-te','mpls-l3vpn','campus-nac','multicast-video','ai-pod','capstone']);for(const m of MISSIONS)assert.ok(ids.has(m.id),m.id);
+ for(const m of MISSIONS){const n=m.byRole?missionCount(m.id):m.milestones.length;assert.ok(n>=5&&n<=9,`${m.id}: ${n}`);for(const md of m.milestones)assert.ok(md.goal&&md.why&&md.learned,`${m.id}/${md.id}`);}
  const run=startMission('bgp-te',0);for(let i=0;i<run.defs.length;i++)assert.ok(milestoneSteps(run,i).length>0||(run.defs[i].checks?.length??0)+(run.defs[i].engine?.length??0)>0);
- const cat=missions();assert.equal(cat.length,8);for(const c of cat)assert.ok(c.id&&c.title&&c.scale&&c.difficulty&&c.summary);assert.equal(cat.find(c=>c.id==='capstone')!.scale,'enterprise');
+ const cat=missions();assert.equal(cat.length,9);for(const c of cat)assert.ok(c.id&&c.title&&c.scale&&c.difficulty&&c.summary);assert.equal(cat.find(c=>c.id==='capstone')!.scale,'enterprise');
 });
 
 for(const m of MISSIONS)test(`mission ${m.id}: "Do this step" completes every milestone on its planned board with every checkpoint green`,()=>{
@@ -129,4 +129,12 @@ test('v47: tour stops frame their own devices — Security the NAT/firewall/AAA 
   assert.ok(by('physical')!.focus.ids.length>by('security')!.focus.ids.length);}
  const nac=planScenario('dot1x-nac').board;const t=narrate(nac);assert.ok(nm(nac,t.find(s=>s.layer==='security')!.focus.ids).includes('RADIUS-1'),'AAA server in Security');assert.ok(nm(nac,t.find(s=>s.layer==='services')!.focus.ids).includes('SRV-1'));
  const bgp=boardOf(startMission('bgp-te',0));for(const s of narrate(bgp).filter(x=>x.layer==='security'||x.layer==='l3'))assert.ok(!nm(bgp,s.focus.ids).some(n=>/^(ISP|INET)/.test(n)),`${s.layer}: providers are not your devices`);
+});
+
+import {missionCount} from '../src/learn/mission.ts';
+test('v48: missions() is static and instant — milestone counts are computed per mission on first read and cached',()=>{
+ let t=Date.now();const c=missions();assert.ok(Date.now()-t<50,`listing took ${Date.now()-t} ms`);assert.equal(c.length,9);assert.equal(missions(),c,'same cached catalogue');
+ for(const x of c)assert.ok(x.title&&x.vendors.length>=1&&x.difficulty);
+ const one=c.find(x=>x.id==='bgp-te')!;t=Date.now();const n=one.milestones;assert.ok(n>=5);t=Date.now();assert.equal(one.milestones,n);assert.ok(Date.now()-t<5,'second read is cached');
+ assert.equal(missionCount('bgp-te'),n);assert.equal(startMission('bgp-te',0).defs.length,n,'palette = guide');assert.equal(missionCount('nope'),0);
 });

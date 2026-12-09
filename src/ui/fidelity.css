@@ -1,0 +1,4 @@
+.fid{display:inline-flex;align-items:center;gap:4px;font-size:11px;line-height:1.4;padding:1px 7px;border-radius:999px;background:#eef2f4;color:#34444c;flex-wrap:wrap}
+.fid a{color:inherit;text-decoration:underline;text-underline-offset:2px}.fid-dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.fid-verified{background:#e8f5ec;color:#1d6b35}.fid-simplified{background:#fff4dd;color:#7a5200}.fid-unverified{background:#eef2f4;color:#5a6b74}.fid-wrong{background:#fde5e5;color:#8a1f1f}
+.fid-note{font-weight:400}
