@@ -2,6 +2,7 @@
    procedures and activities. Docked on the right of the map by default, draggable into a floating card (snaps to the
    nearest corner, remembered), collapses to a slim rail with the progress ring, and becomes a bottom sheet on a phone.
    State and checks come from useGuide (learn agent); "Show me" goes through ui/highlight.ts. */
+import {ProTip} from './studio/ProTip';
 import {WhyChips} from './LearnPath';
 import {restMessage} from './useGuide';
 import {WhyItFailed} from './GuidedFix';
@@ -138,7 +139,7 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
    </nav>
    {allDone&&completion}
    {shown?<article className="g2-card" aria-label={`Step: ${shown.title}`}>
-    <h3>{shown.title}{shown.realGear&&<em className="g2-real">On real gear</em>}</h3>
+    <h3>{shown.title}{shown.realGear&&<em className="g2-real">On real gear</em>}<ProTip compact ctx={{where:'guide-step',topic:`${shown.title} ${shown.phase??''}`}}/></h3>
     {shown.why&&<p className="g2-why">{shown.why}</p>}
     <WhyChips level={level} items={(()=>{try{return stepWhy(shown as never,level,2,board);}catch{return [];}})()}/>
     {hint>=1&&shown.hints&&<p className="g2-hint"><b>Hint:</b> {shown.hints[0]}{hint>=2?` — ${shown.hints[1]}`:''}</p>}

@@ -29,7 +29,8 @@ export function goalLabel(b:Board,g:Goal):string{switch(g.kind){
  case 'redundancy':return `${nameOf(b,g.from)} reaches ${T(b,g.to)} even if ${g.fail.device?nameOf(b,g.fail.device):g.fail.port?`${nameOf(b,g.fail.port.device)} ${g.fail.port.port}`:'that cable'} fails`;
  case 'routeLearned':return `${nameOf(b,g.device)} learns ${g.prefix}${g.protocol?` via ${g.protocol.toUpperCase()}`:''}`;
  case 'neighborUp':return `${nameOf(b,g.device)} has its ${g.protocol.toUpperCase()} neighbor${g.peer?` ${nameOf(b,g.peer)}`:''} up`;
- case 'wifiJoin':return `${nameOf(b,g.client)} joins Wi-Fi${g.ssid?` "${g.ssid}"`:''}`;case 'linkUp':return `${nameOf(b,g.a.device)} ↔ ${nameOf(b,g.b.device)} link is up`;}}
+ case 'wifiJoin':return `${nameOf(b,g.client)} joins Wi-Fi${g.ssid?` "${g.ssid}"`:''}`;case 'linkUp':return `${nameOf(b,g.a.device)} ↔ ${nameOf(b,g.b.device)} link is up`;
+ case 'protocol':return ({bgp:'BGP routes and next hops are consistent',vpn:'MPLS L3VPN (LDP, VPNv4, route-targets) lines up',nac:'802.1X / MAB ports authorize their endpoints',mcast:'Multicast members can join through PIM'} as const)[g.area];}}
 /** The "I expect…" picker: each kind with the fields the form asks for. */
 export const GOAL_KINDS:{kind:Goal['kind'];label:string;fields:{key:string;label:string;pick:'device'|'host'|'router'|'text'|'number'|'goal'}[]}[]=[
  {kind:'reach',label:'A reaches B',fields:[{key:'from',label:'From',pick:'device'},{key:'to',label:'To',pick:'device'}]},

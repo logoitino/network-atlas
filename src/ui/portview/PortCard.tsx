@@ -19,6 +19,10 @@ import {whyForPort} from '../../learn/why';
 /** the learner's level (Learn ▸ level / start screen) sets how deep the Why? explanations go */
 const learnerLevel=():'beginner'|'intermediate'|'expert'=>{try{const v=localStorage.getItem('network-atlas-level');return v==='intermediate'||v==='expert'?v:'beginner';}catch{return 'beginner';}};
 import './portcard.css';
+import type {ReactNode} from 'react';
+import {ProTip} from '../studio/ProTip';
+/** Handbook topic words for a port: media, connector, mode, PoE, optic. */
+const portTopic=(v:PortView)=>[v.phy?.media,v.phy?.connector,(v as {switching?:{mode?:string}}).switching?.mode,(v as {poe?:unknown}).poe?'poe':'',v.transceiver?'optic':''].filter(Boolean).join(' ');
 
 export type PortAction={kind:'shut'|'noshut'|'vlan'|'cabletest'|'locate'|'cli';device:string;port:string;vlan?:number};
 export type PortCardMode='tip'|'pinned'|'deep';
@@ -183,19 +187,23 @@ function Actions({v,board,onAction}:{v:PortView;board:Board;onAction?:(a:PortAct
 }
 
 /** The card itself. */
-export function PortCard({board,device,port,rt,mode='tip',onAction,onPin,onClose}:{board:Board;device:Device;port:string;rt?:NetRuntime;mode?:PortCardMode;onAction?:(a:PortAction)=>void;onPin?:()=>void;onClose?:()=>void}){
+export function PortCard({board,device,port,rt,mode='tip',onAction,onPin,onClose,footer}:{board:Board;device:Device;port:string;rt?:NetRuntime;mode?:PortCardMode;onAction?:(a:PortAction)=>void;onPin?:()=>void;onClose?:()=>void;
+ /** v45: footer slot (pinned / deep cards). Default: one Field Handbook "Pro tip" chip for this port; pass null for none. */footer?:ReactNode|null}){
  const v=useMemo(()=>portView(board,rt,device,port),[board,rt,device,port]);
+ const foot=footer===undefined?<ProTip compact ctx={{where:'port',kind:device.kind,model:device.modelKey??device.reference??'',topic:portTopic(v)}}/>:footer;
  const [tab,setTab]=useState<'all'|'link'|'optics'|'counters'>('all');
  if(mode==='deep')return <section className="port-card pc-deep" aria-label="Port details">
   <Header v={v} device={device} mode={mode} board={board}/><Actions v={v} board={board} onAction={onAction}/>
   <div className="pc-tabs" role="tablist">{(['all','link','optics','counters'] as const).filter(t=>t!=='optics'||v.transceiver).map(t=><button key={t} role="tab" aria-selected={tab===t} onClick={()=>setTab(t)}>{t==='all'?'Overview':t[0].toUpperCase()+t.slice(1)}</button>)}</div>
   <div className={`pc-tabbody tab-${tab}`}><Body v={v} board={board} device={device} compact={false}/></div>
+  {foot&&<div className="pc-protip">{foot}</div>}
  </section>;
  return <div className={`port-card pc-${mode}`} role={mode==='pinned'?'dialog':'tooltip'} aria-label={`Port ${v.shortName}`} tabIndex={mode==='pinned'?0:-1}>
   <Header v={v} device={device} mode={mode} onPin={onPin} onClose={onClose} board={board}/>
   {mode==='tip'?<TipBody v={v} board={board} device={device}/>:<Body v={v} board={board} device={device} compact={false}/>}
   {mode==='tip'&&<div className="pc-foot"><span><kbd>P</kbd> pin · actions</span><span>click for full details</span></div>}
   {mode==='pinned'&&<Actions v={v} board={board} onAction={onAction}/>}
+  {mode==='pinned'&&foot&&<div className="pc-protip">{foot}</div>}
  </div>;
 }
 

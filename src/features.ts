@@ -23,7 +23,7 @@ export const FEATURES:Feature[]=[
  {id:'dtp',area:'Switching',feature:'DTP trunk negotiation (dynamic auto/desirable)',status:'simulated',detail:'Dynamic modes negotiate a trunk or stay access like IOS.',pt:true},
  {id:'mlag',area:'Switching',feature:'MLAG / vPC / StackWise Virtual / Virtual Chassis',status:'simulated',detail:'Peer links, domain IDs and reload rules are modelled; forwarding follows the active members.'},
  {id:'vxlan',area:'Switching',feature:'VXLAN / EVPN overlays',status:'simulated',detail:'VNI-to-VLAN mapping and EVPN routes on EOS / NX-OS fabrics.'},
- {id:'dot1x',area:'Security',feature:'802.1X wired port authentication',status:'not-simulated',detail:'Ports are authorised as soon as the link is up.',cli:[/^\s*dot1x\b/i,/^\s*authentication port-control/i],pt:true},
+ {id:'dot1x',area:'Security',feature:'802.1X / MAB port authentication with RADIUS',status:'simulated',detail:'v45: supplicant ↔ switch ↔ RADIUS (shared secret, users, MAB list); guest / fail / critical VLANs; show authentication sessions.',cli:[/^\s*dot1x\b/i,/^\s*authentication port-control/i],pt:true},
  {id:'dhcp-snooping',area:'Security',feature:'DHCP snooping / DAI / IP Source Guard',status:'simulated',detail:'Trusted ports, binding table, rogue-server drops and ARP/IP validation.',pt:true},
  // ---- routing
  {id:'l3',area:'Routing',feature:'Static routes, OSPFv2, eBGP/iBGP, ECMP, inter-VLAN routing (SVIs, router-on-a-stick)',status:'simulated',detail:'Routing tables are computed from the configuration; equal-cost paths are load-shared.',pt:true},
@@ -32,7 +32,7 @@ export const FEATURES:Feature[]=[
  {id:'rip',area:'Routing',feature:'RIP v1/v2',status:'simulated',detail:'Hop count, timers, split horizon, auto-summary.',pt:true},
  {id:'ospfv3',area:'Routing',feature:'IPv6 (addressing, SLAAC, DHCPv6, OSPFv3, RIPng, EIGRPv6, IPv6 ACLs)',status:'simulated',detail:'',pt:true},
  {id:'redist',area:'Routing',feature:'Route redistribution between protocols',status:'simulated',detail:'Routes move between static, connected, RIP, EIGRP, OSPF and BGP with seed metrics.',pt:true},
- {id:'mcast',area:'Routing',feature:'Multicast routing (PIM, IGMP snooping effects)',status:'not-simulated',detail:'',cli:[/^ip multicast-routing\b/i,/^\s*ip pim\b/i,/^\s*ip igmp\b/i]},
+ {id:'mcast',area:'Routing',feature:'Multicast routing (PIM-SM, RP, IGMPv2, IGMP snooping)',status:'simulated',detail:'v45: (*,G)/(S,G) trees toward a static RP, IGMP joins (iperf on hosts), snooping limits flooding; show ip mroute.',cli:[/^ip multicast-routing\b/i,/^\s*ip pim\b/i,/^\s*ip igmp\b/i]},
  // ---- security
  {id:'nat',area:'Security',feature:'NAT/PAT (static, dynamic pools, port forwards)',status:'simulated',detail:'',pt:true},
  {id:'acl',area:'Security',feature:'ACLs and zone firewall policy (stateful)',status:'simulated',detail:'Interface ACLs and compiled zone policies decide every packet; hit counters and implicit deny.',pt:true},

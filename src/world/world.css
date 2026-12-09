@@ -188,3 +188,10 @@
 @media (prefers-reduced-motion:reduce){.w3d-sitecard{animation:none}.w3d-label{transition:none}}
 .world-crumb-step{display:inline-flex;align-items:center;gap:6px}.world-crumb-link{border:0;background:none;padding:0 2px;color:#0f6b40;font-weight:700;text-decoration:underline;text-underline-offset:2px}
 .site-frame rect,.site-frame text{transition:stroke-width var(--atlas-dur-ui,180ms),fill-opacity var(--atlas-dur-ui,180ms)}
+/* ---- v45 lighting toggle + data pulses ---- */
+.w3d-light{position:absolute;right:12px;bottom:40px;z-index:3;display:flex;align-items:center;gap:2px;background:rgba(255,255,255,.94);border:1px solid #d3d9dc;border-radius:10px;padding:2px 4px;box-shadow:0 2px 8px rgba(20,35,43,.08)}
+.w3d-light button{border:0;box-shadow:none;background:none;padding:4px 9px;border-radius:7px;font-weight:600;color:#3d4f57;transition:background-color var(--atlas-dur-hover,120ms),color var(--atlas-dur-hover,120ms)}
+.w3d-light button.on{background:#14232b;color:#fff}
+.w3d-light .w3d-pulse{margin-left:4px;border-left:1px solid #e3e8ea;border-radius:0 7px 7px 0}.w3d-light .w3d-pulse.on{background:#e8f6ef;color:#0f6b40}
+.w3d[data-light=night] .w3d-hint,.w3d[data-light=dusk] .w3d-hint{background:rgba(15,26,43,.78);color:#e5edf5}
+.w3d-light button.on,.w3d-light button[aria-checked=true],.w3d-light button.on:hover{background:#14232b!important;color:#fff!important}

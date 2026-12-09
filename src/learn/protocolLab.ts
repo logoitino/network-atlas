@@ -13,13 +13,14 @@ import type {QuizQuestion} from './quiz.ts';
 import type {LearnerLevel} from './levels.ts';
 import type {WhyTopic} from './why.ts';
 
-export type LabProto='static'|'floating-static'|'rip'|'ospf'|'eigrp'|'ebgp'|'ibgp'|'none'|'hsrp'|'stp'|'lacp'|'routing'|'pbr';
+export type LabProto='static'|'floating-static'|'rip'|'ospf'|'eigrp'|'ebgp'|'ibgp'|'none'|'hsrp'|'stp'|'lacp'|'routing'|'pbr'|'bgp-policy'|'nac'|'multicast';
 export type LabOption={id:string;label:string;proto:LabProto;/** CLI per device (typed in order, privileged, inside configure terminal) */cli:Record<string,string[]>;/** board edits that are not CLI (host gateway) */prep?:(b:Board)=>Board;
  /** how config grows when the network grows — shown in the comparison */scale:string;topic?:WhyTopic};
 export type LabFailure={label:string;apply:(b:Board)=>Board;/** 'link' = a cable cut (the routers see link-down); 'node' = a device dies (neighbours notice by timers) */kind:'link'|'node'};
 export type LabScenario={id:string;title:string;goal:string;story:Record<LearnerLevel,string>;devices:number;setup:()=>Board;probes:{from:string;to:string;label:string}[];failure?:LabFailure;
  options:LabOption[];recommended:string;verdict:Record<LearnerLevel,string>;whenOthers:Record<string,string>;quiz:QuizQuestion[];/** an extra measured column (capacity, delay, ECMP paths …) */extra?:(b:Board)=>{label:string;value:string};
- /** projected numbers at a bigger size (DC fabric) */project?:{label:string;rows:{option:string;value:string}[]}};
+ /** projected numbers at a bigger size (DC fabric) */project?:{label:string;rows:{option:string;value:string}[]};
+ /** extra goal the run must meet besides the probes (a path, who must be kept out …): fails with its reason */must?:(b:Board)=>{ok:boolean;why:string}};
 export type LabResult={option:string;label:string;proto:LabProto;works:boolean;failed:string[];path:string[];lines:number;learned:number;errors:string[];
  after?:{works:boolean;path:string[];linkDown:string;silent:string};extra?:{label:string;value:string};scale:string};
 
@@ -70,7 +71,7 @@ function timing(o:LabOption,b:Board,f:LabFailure,worksAfter:boolean):{linkDown:s
 export function runOption(s:LabScenario,optionId:string):LabResult{
  const o=s.options.find(x=>x.id===optionId);if(!o)throw new Error(`Unknown option ${optionId}`);
  const a=applyOption(s.setup(),o),b=a.board;
- const failed=s.probes.filter(p=>!reach(b,p.from,p.to)).map(p=>p.label);
+ const failed=s.probes.filter(p=>!reach(b,p.from,p.to)).map(p=>p.label);if(s.must){const m=s.must(b);if(!m.ok)failed.push(m.why);}
  const res:LabResult={option:o.id,label:o.label,proto:o.proto,works:!failed.length,failed,path:pathOf(b,s.probes[0].from,s.probes[0].to),lines:a.lines,learned:learnedRoutes(b),errors:a.errors,scale:o.scale,...(s.extra?{extra:s.extra(b)}:{})};
  if(s.failure){const fb=s.failure.apply(b);const ok=s.probes.every(p=>reach(fb,p.from,p.to));res.after={works:ok,path:pathOf(fb,s.probes[0].from,s.probes[0].to),...timing(o,b,s.failure,ok)};}
  return res;
@@ -268,7 +269,123 @@ const voicePath:LabScenario={id:'voice-better-link',title:'Send voice over the b
  quiz:[{q:'What does PBR decide that the routing table cannot?',choices:['The next hop based on who sent the traffic (or its class)','The fastest link automatically','The VLAN'],answer:0,explain:'Routing looks only at the destination; PBR can match source, ports or DSCP.'},
   {q:'Link B gets congested at noon. Which design moves calls back to link A by itself?',choices:['PBR','SD-WAN with SLA health checks','A static route'],answer:1,explain:'SD-WAN measures each path continuously; PBR only knows what you configured.'}]};
 
-export const PROTOCOL_LAB:LabScenario[]=[twoOffices,branch,twoIsps,gateway,lacpStp,campus40,voicePath,dcFabric];
+// ================================================================ v45 deep protocols (boards from the planner scenarios)
+import {planScenario} from '../planner/index.ts';
+import {runHostCommand} from '../hostShell.ts';
+const byName=(b:Board,n:string)=>b.devices.find(d=>d.name===n);
+const idOf=(b:Board,n:string)=>byName(b,n)?.id??n;
+// 9 ── BGP: which attribute steers outbound vs inbound?
+/** The bgp-te design without its traffic-engineering route-maps: the lab adds them option by option. */
+export const bgpBase=()=>{const b=structuredClone(planScenario('bgp-te').board);
+ for(const d of b.devices){const n=d.net as {routeMaps?:unknown;bgp?:{neighbors?:{routeMapIn?:string;routeMapOut?:string}[]}}|undefined;if(n?.routeMaps)delete n.routeMaps;for(const x of n?.bgp?.neighbors??[]){delete x.routeMapIn;delete x.routeMapOut;}}
+ return b;};
+const lpB=['route-map ISP-B-IN permit 10','set local-preference 200','exit','router bgp 65010','neighbor 198.51.100.1 route-map ISP-B-IN in'];
+const prependA=['route-map ISP-A-OUT permit 10','set as-path prepend 65010 65010 65010','exit','router bgp 65010','neighbor 192.0.2.1 route-map ISP-A-OUT out'];
+const medA=['route-map ISP-A-MED permit 10','set metric 500','exit','router bgp 65010','neighbor 192.0.2.1 route-map ISP-A-MED out'];
+const bgpDirs=(b:Board)=>{const o=pathOf(b,idOf(b,'HOST-1'),'8.8.8.8'),i=pathOf(b,idOf(b,'INET'),'203.0.113.10');return {o,i,out:o.includes('EDGE-B')?'ISP-B':o.includes('EDGE-A')?'ISP-A':'—',inn:i.includes('ISP-B')?'ISP-B':i.includes('ISP-A')?'ISP-A':'—'};};
+const bgpAttrs:LabScenario={id:'bgp-attributes',title:'Which BGP attribute steers outbound vs inbound?',goal:'Make ISP-B the primary provider in BOTH directions: HOST-1 leaves through ISP-B and the internet comes back through ISP-B.',devices:9,
+ story:{beginner:'You pay more for ISP-A and want ISP-B used normally. Leaving your network is your decision; how the rest of the internet comes back is not — you can only ask nicely.',intermediate:'Outbound and inbound are steered by different attributes: local-preference inside your AS, AS-path prepend (or MED) toward the outside world.',expert:'Local-pref is non-transitive and decides your exit; prepend lengthens AS_PATH as seen by other ASes; MED is only compared between paths from the same neighbor AS.'},
+ setup:bgpBase,probes:[{from:'host-1',to:'8.8.8.8',label:'HOST-1 → 8.8.8.8'}],
+ must:b=>{const d=bgpDirs(b);return d.out==='ISP-B'&&d.inn==='ISP-B'?{ok:true,why:''}:{ok:false,why:`out via ${d.out}, in via ${d.inn}`};},
+ extra:b=>{const d=bgpDirs(b);return {label:'Out / in',value:`out ${d.out} · in ${d.inn}`};},
+ options:[
+  {id:'none',label:'Defaults only',proto:'bgp-policy',topic:'bgp',scale:'tie-breakers decide (oldest path, lowest router ID) — not your design',cli:{}},
+  {id:'lp',label:'Local-pref 200 on ISP-B routes',proto:'bgp-policy',topic:'bgp-attributes',scale:'one route-map on one edge decides the exit for the whole AS',cli:{'edge-b':lpB}},
+  {id:'prepend',label:'AS-path prepend toward ISP-A',proto:'bgp-policy',topic:'bgp-attributes',scale:'one route-map; the internet sees a longer path via ISP-A',cli:{'edge-a':prependA}},
+  {id:'med',label:'MED 500 toward ISP-A',proto:'bgp-policy',topic:'bgp-attributes',scale:'only meaningful to a provider you reach over several links',cli:{'edge-a':medA}},
+  {id:'both',label:'Local-pref (out) + prepend (in)',proto:'bgp-policy',topic:'bgp-attributes',scale:'two route-maps: one per direction',cli:{'edge-b':lpB,'edge-a':prependA}},
+ ],
+ recommended:'both',
+ verdict:{beginner:'Leaving is your choice: local-preference tells all your routers "use ISP-B". Coming back is the internet\'s choice: prepending makes the ISP-A path look longer, so the world picks ISP-B. You need both.',
+  intermediate:'Local-pref changes only outbound (it never leaves your AS); prepend changes only inbound (it is what other ASes see). MED did nothing here because ISP-A and ISP-B are different ASes — MED is compared only between paths from the same neighbor AS.',
+  expert:'Outbound: local-pref (or weight per router). Inbound: prepend, MED (same neighbor AS only), or provider communities that set local-pref inside the provider — the strongest tool, because local-pref beats AS-path length there. Watch for providers overriding prepends.'},
+ whenOthers:{none:'Never in production: the exit becomes whatever the tie-breakers pick.',lp:'When you only care about outbound (e.g. cheaper transit for uploads) — inbound stays on the provider the world prefers.',prepend:'When you only need inbound steering — your own exit is unchanged.',med:'When you have two links to the SAME provider and want it to prefer one of them.'},
+ quiz:[{q:'Which attribute decides which provider YOUR traffic leaves through?',choices:['AS-path prepend','Local-preference','MED'],answer:1,explain:'Local-pref is shared inside your AS by iBGP and the highest wins: it picks your exit.'},
+  {q:'Why did MED toward ISP-A not move inbound traffic?',choices:['MED only works with OSPF','MED is compared only between paths from the same neighbor AS','MED must be higher to be preferred'],answer:1,explain:'The internet compares a path via ISP-A with one via ISP-B — different neighbor ASes — so MED is never consulted (and lower MED wins anyway).'}]};
+// 10 ── 802.1X vs MAB vs an open port
+const nacBase=()=>{const b=structuredClone(planScenario('dot1x-nac').board);const acc=byName(b,'ACC-1')!,cfg=acc.net!.ifaces!;const free=['Cu6','Cu7','Cu8','Cu9'].find(p=>!b.cables.some(c=>(c.a.device===acc.id&&c.a.port===p)||(c.b.device===acc.id&&c.b.port===p)))??'Cu8';
+ const tpl=Object.values(cfg).find(i=>(i as {auth?:unknown}).auth) as {auth?:unknown}|undefined;cfg[free]={...(cfg[free]??{}),noShut:true,...(tpl?.auth?{auth:structuredClone(tpl.auth)}:{})} as never;
+ const r=host('rogue','ROGUE-LAPTOP',(acc.x??600)+260,(acc.y??300)+200,'',M24,'');(r.net!.host as {mode:string}).mode='dhcp';
+ return {...b,devices:[...b.devices,r],cables:[...b.cables,wire('rogue-w','rogue','Cu1',acc.id,free,cat6)]} as Board;};
+const nacEdit=(f:(a:Record<string,unknown>)=>Record<string,unknown>|undefined)=>(b:Board):Board=>{const x=structuredClone(b);const acc=byName(x,'ACC-1')!;for(const i of Object.values(acc.net!.ifaces!) as {auth?:Record<string,unknown>}[]){if(!i.auth)continue;const n=f(i.auth);if(n)i.auth=n;else delete i.auth;}return x;};
+/** Every DHCP host asks again (after the port's VLAN changed), as a real client does when its link re-authenticates. */
+const renewAll=(b:Board):Board=>{let x=b;const rt=createNetRuntime();for(const d of b.devices)if((d.net?.host as {mode?:string}|undefined)?.mode==='dhcp'){try{x=runHostCommand(x,rt,d.id,'ipconfig /renew').board;}catch{/* keep */}}return x;};
+const nacWho=(b:Board)=>{const ids=['pc-1','pc-2','phone-1','prn-1','rogue'];const srv='10.0.50.10';return ids.map(id=>({id,name:b.devices.find(d=>d.id===id)?.name??id,ok:reach(b,id,srv)}));};
+const nacModes:LabScenario={id:'nac-modes',title:'802.1X vs MAB vs an open port',goal:'Staff (PC-1) reaches the server; the phone and printer work; a wrong password (PC-2) and an unknown laptop (ROGUE-LAPTOP) do not get in.',devices:9,
+ story:{beginner:'A visitor plugs a laptop into a free wall jack. Should it get the same network as staff? How do printers that cannot log in get on?',intermediate:'Compare an open port, MAC-only (MAB) and 802.1X with MAB fallback on the same access switch and RADIUS server.',expert:'Closed-mode 802.1X with MAB fallback, auth-fail/guest VLAN 900 and critical VLAN 950 vs MAB-only (spoofable identity) vs no NAC.'},
+ setup:nacBase,probes:[{from:'pc-1',to:'10.0.50.10',label:'PC-1 → SRV-1'}],
+ must:b=>{const w=nacWho(b);const bad=w.filter(x=>(x.id==='rogue'||x.id==='pc-2')&&x.ok).map(x=>`${x.name} got in`);return bad.length?{ok:false,why:bad.join(', ')}:{ok:true,why:''};},
+ extra:b=>({label:'Reaches the server',value:nacWho(b).map(x=>`${x.name} ${x.ok?'✓':'✕'}`).join(' · ')}),
+ options:[
+  {id:'open',label:'Open ports (no NAC)',proto:'nac',topic:'dot1x',scale:'nothing to manage — and nothing stops anyone',cli:{},prep:b=>{const x=nacEdit(()=>undefined)(b);const acc=byName(x,'ACC-1')!;const ports=Object.keys(nacBase().devices.find(d=>d.name==='ACC-1')!.net!.ifaces!).filter(p=>(nacBase().devices.find(d=>d.name==='ACC-1')!.net!.ifaces![p] as {auth?:unknown}).auth);acc.portProfiles={...(acc.portProfiles??{}),...Object.fromEntries(ports.map(p=>[p,{mode:'access' as const,vlan:10}]))};return renewAll(x);}},
+  {id:'mab',label:'MAB only',proto:'nac',topic:'mab',scale:'every device MAC listed on RADIUS; a copied MAC gets in',cli:{},prep:b=>renewAll(nacEdit(a=>({...a,dot1x:false,mab:true,order:['mab'],priority:['mab']}))(b))},
+  {id:'dot1x',label:'802.1X with MAB fallback',proto:'nac',topic:'dot1x',scale:'users in the directory, devices in the MAB list; one policy on RADIUS for every switch',cli:{},prep:renewAll},
+ ],
+ recommended:'dot1x',
+ verdict:{beginner:'802.1X asks every computer to prove who it is; printers and phones that cannot log in are checked by their hardware address (MAB). Unknown or wrong logins end up in a guest network — not in yours.',
+  intermediate:'Open ports let the rogue laptop straight in; MAB-only locked out PC-1 (it has a supplicant, but nobody asked it) and trusts any copied MAC; 802.1X + MAB authorizes each device the right way and drops failures into VLAN 900.',
+  expert:'Closed mode with order dot1x mab, priority dot1x; auth-fail/guest VLANs internet-only; critical VLAN (and voice critical) for RADIUS outages; move to EAP-TLS and profiling to harden MAB.'},
+ whenOthers:{open:'Lab benches or a fully physically-secured room — never user-facing jacks.',mab:'Device-only networks (cameras, badge readers) where no device has a supplicant — combine with profiling and a restrictive VLAN.'},
+ quiz:[{q:'Why is MAB alone weaker than 802.1X?',choices:['It is slower','A MAC address can be copied, so it identifies rather than authenticates','It needs a RADIUS server'],answer:1,explain:'MAB trusts the MAC address; 802.1X checks a credential or certificate.'},
+  {q:'RADIUS is down. Which setting keeps staff working?',choices:['Guest VLAN','Critical VLAN (server-dead action)','Auth-fail VLAN'],answer:1,explain:'The critical VLAN authorizes ports locally while no RADIUS server answers.'}]};
+// 11 ── flooding vs IGMP snooping
+const mcBase=(snoop:boolean)=>()=>{const b=board([dev('sw','switch','SW1',600,200,{modelKey:'c9300-48p',net:{igmpSnooping:snoop} as never}),host('cam','CAMERA',300,420,'10.0.0.5',M24,'10.0.0.1'),
+  ...[1,2,3,4].map(i=>host(`tv${i}`,`TV-${i}`,400+i*140,440,`10.0.0.${10+i}`,M24,'10.0.0.1'))],[wire('w0','cam','Cu1','sw','Cu1',cat6),...[1,2,3,4].map(i=>wire(`w${i}`,`tv${i}`,'Cu1','sw',`Cu${i+1}`,cat6))]);
+ for(const id of ['tv1','tv2']){const d=b.devices.find(x=>x.id===id)!;(d.net!.host as {igmpJoins?:string[]}).igmpJoins=['239.1.1.1'];}return b;};
+const mcSeen=(b:Board)=>{try{const r=createNetRuntime().mcastSend!(b,'cam','239.1.1.1',{count:1});const seen=new Set(r.events.filter(e=>/^tv\d$/.test(e.device)).map(e=>e.device));return {receivers:r.receivers,seen:[...seen]};}catch{return {receivers:[],seen:[]};}};
+const mcSnoop:LabScenario={id:'igmp-snooping',title:'Flooding vs IGMP snooping',goal:'TV-1 and TV-2 joined channel 239.1.1.1 and must get it; TV-3 and TV-4 did not join and must not be burdened with it.',devices:6,
+ story:{beginner:'One camera streams video. Two TVs want it, two do not. Should the switch send the video to every TV anyway?',intermediate:'Without snooping a switch treats multicast like broadcast; with snooping it learns member ports from IGMP reports.',expert:'Snooping builds per-VLAN group → port tables (plus mrouter ports); without it a 5 Mb/s stream costs 5 Mb/s on every port of the VLAN.'},
+ setup:mcBase(false),probes:[{from:'cam',to:'10.0.0.11',label:'CAMERA → TV-1 (unicast)'}],
+ must:b=>{const m=mcSeen(b);const extra=m.seen.filter(x=>x==='tv3'||x==='tv4');return m.receivers.length===2&&!extra.length?{ok:true,why:''}:{ok:false,why:extra.length?`stream also floods to ${extra.map(x=>x.toUpperCase().replace('TV','TV-')).join(', ')}`:'joined TVs miss the stream'};},
+ extra:b=>{const m=mcSeen(b);return {label:'Stream reaches',value:`${m.seen.length} of 4 TVs (${m.receivers.length} joined)`};},
+ options:[
+  {id:'flood',label:'No snooping (flood)',proto:'multicast',topic:'igmp',scale:'every stream × every port in the VLAN',cli:{}},
+  {id:'snoop',label:'IGMP snooping',proto:'multicast',topic:'igmp-snooping',scale:'each stream only on ports that joined (plus router ports)',cli:{},prep:b=>({...b,devices:b.devices.map(d=>d.id==='sw'?{...d,net:{...d.net,igmpSnooping:true} as never}:d)})},
+ ],
+ recommended:'snoop',
+ verdict:{beginner:'With snooping the switch listens to which TVs asked for the channel and sends the video only to them. Without it, every TV gets the video whether it wants it or not.',
+  intermediate:'Snooping cut the stream from 4 ports to the 2 that joined; the unicast path is identical either way. Keep a querier in the VLAN so the tables stay fresh.',
+  expert:'Snooping is on by default on most switches; it needs a querier (PIM router or snooping querier) and mrouter-port learning; fast-leave on single-host ports; watch the 32:1 group-to-MAC overlap.'},
+ whenOthers:{flood:'Only a tiny VLAN with one or two hosts — or for troubleshooting a snooping bug.'},
+ quiz:[{q:'Without IGMP snooping, which ports get a multicast stream?',choices:['Only joined ports','Every port in the VLAN','Only the router port'],answer:1,explain:'A switch without snooping floods multicast like broadcast.'},
+  {q:'What keeps snooping tables from timing out?',choices:['A querier sending periodic queries','Spanning tree','DHCP snooping'],answer:0,explain:'Hosts answer queries with reports; without a querier memberships age out.'}]};
+
+// 12 ── VRF-Lite vs MPLS L3VPN
+const vpnBase=()=>structuredClone(planScenario('mpls-l3vpn').board);
+/** Turn the L3VPN design into VRF-Lite: no MPLS/LDP/BGP in the core, both VRFs on EVERY hop, one link per VRF per hop, per-VRF static routes everywhere. */
+function toVrfLite(b0:Board):Board{const b=structuredClone(b0);const D=(n:string)=>byName(b,n)!;const M30='255.255.255.252';
+ const pe1=D('PE-1'),p1=D('P-1'),pe2=D('PE-2');type N={ldp?:unknown;bgp?:unknown;ospf?:unknown;vrfs?:Record<string,object>;ifaces:Record<string,Record<string,unknown>>;routes?:unknown[]};const n=(d:typeof pe1)=>d.net as unknown as N;
+ for(const d of [pe1,p1,pe2]){delete n(d).ldp;delete n(d).bgp;delete n(d).ospf;for(const i of Object.values(n(d).ifaces))delete i.mpls;}
+ n(p1).vrfs={RED:{},BLUE:{}};for(const [d,p] of [[pe1,'Cu1'],[pe2,'Cu1'],[p1,'Cu1'],[p1,'Cu2']] as const)n(d).ifaces[p].vrf='RED';
+ n(pe1).ifaces.Cu4={ip:'10.1.12.1',mask:M30,vrf:'BLUE',noShut:true};n(p1).ifaces.Cu3={ip:'10.1.12.2',mask:M30,vrf:'BLUE',noShut:true};n(p1).ifaces.Cu4={ip:'10.1.23.1',mask:M30,vrf:'BLUE',noShut:true};n(pe2).ifaces.Cu4={ip:'10.1.23.2',mask:M30,vrf:'BLUE',noShut:true};
+ b.cables.push(wire('vl-blue-1',pe1.id,'Cu4',p1.id,'Cu3',cat6),wire('vl-blue-2',p1.id,'Cu4',pe2.id,'Cu4',cat6));
+ const R=(vrf:string,prefix:string,nextHop:string)=>({prefix,mask:M24,nextHop,vrf});
+ n(pe1).routes=[R('RED','10.1.0.0','172.16.1.2'),R('RED','10.2.0.0','10.0.12.2'),R('BLUE','10.1.0.0','172.17.1.2'),R('BLUE','10.2.0.0','10.1.12.2')];
+ n(pe2).routes=[R('RED','10.2.0.0','172.16.2.2'),R('RED','10.1.0.0','10.0.23.1'),R('BLUE','10.2.0.0','172.17.2.2'),R('BLUE','10.1.0.0','10.1.23.1')];
+ n(p1).routes=[R('RED','10.1.0.0','10.0.12.1'),R('RED','10.2.0.0','10.0.23.2'),R('BLUE','10.1.0.0','10.1.12.1'),R('BLUE','10.2.0.0','10.1.23.2')];
+ for(const nm of ['RED-CE-1','RED-CE-2','BLUE-CE-1','BLUE-CE-2']){const c=D(nm);const cn=n(c);delete cn.bgp;const up=Object.values(cn.ifaces).find(i=>String(i.ip??'').startsWith('172.'));if(up)cn.routes=[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:String(up.ip).replace(/\.2$/,'.1')}];}
+ return b;}
+const vpnState=(b:Board)=>{const p=byName(b,'P-1');const pn=p?.net as {vrfs?:Record<string,unknown>;routes?:unknown[]}|undefined;const core=b.cables.filter(c=>['PE-1','P-1','PE-2'].includes(b.devices.find(d=>d.id===c.a.device)?.name??'')&&['PE-1','P-1','PE-2'].includes(b.devices.find(d=>d.id===c.b.device)?.name??'')).length;
+ return {pVrfs:Object.keys(pn?.vrfs??{}).length,pRoutes:(pn?.routes??[]).length,coreLinks:core};};
+const vrfLab:LabScenario={id:'vrf-lite-vs-l3vpn',title:'VRF-Lite vs MPLS L3VPN',goal:'RED and BLUE both use 10.1.0.0/24 and 10.2.0.0/24; each must reach its own far site and never the other customer’s.',devices:11,
+ story:{beginner:'Two customers chose the same addresses. How can one network carry both without mixing them up?',intermediate:'VRF-Lite keeps the customers apart hop by hop; MPLS L3VPN keeps them apart only at the edges and carries labels through the core.',expert:'VRF-Lite: VRF × hop × link state and per-VRF routing everywhere. L3VPN: VRFs on PEs, RD/RT + VPNv4 between PEs, LDP labels in a VRF-unaware P core.'},
+ setup:vpnBase,probes:[{from:'red-pc-1',to:'10.2.0.10',label:'RED-PC-1 → RED site 2'},{from:'blue-pc-1',to:'10.2.0.10',label:'BLUE-PC-1 → BLUE site 2'}],
+ must:b=>{const r=pathOf(b,'red-pc-1','10.2.0.10'),u=pathOf(b,'blue-pc-1','10.2.0.10');const bad=[...(r.includes('RED-CE-2')?[]:['RED does not land on RED-CE-2']),...(u.includes('BLUE-CE-2')?[]:['BLUE does not land on BLUE-CE-2'])];return bad.length?{ok:false,why:bad.join(', ')}:{ok:true,why:''};},
+ extra:b=>{const s=vpnState(b);return {label:'Core state',value:`P-1: ${s.pVrfs} VRFs, ${s.pRoutes} customer routes · ${s.coreLinks} core links`};},
+ options:[
+  {id:'vrf-lite',label:'VRF-Lite (VRFs on every hop)',proto:'routing',topic:'vrf',scale:'every new customer: a VRF on every router, a link or subinterface on every hop, routes on every router',cli:{},prep:toVrfLite},
+  {id:'l3vpn',label:'MPLS L3VPN',proto:'routing',topic:'mpls-ldp',scale:'every new customer: a VRF on the PEs that host it — the core does not change',cli:{}},
+ ],
+ recommended:'l3vpn',
+ project:{label:'At 50 customers across 10 core routers',rows:[{option:'VRF-Lite',value:'50 VRFs on all 10 routers, 50 links/subinterfaces per hop, ~1,000+ per-VRF routes to maintain'},{option:'MPLS L3VPN',value:'50 VRFs only on the PEs that host them; P routers keep 0 VRFs and only loopback labels'}]},
+ verdict:{beginner:'Both work for two customers. With VRF-Lite every router in the middle must know every customer; with MPLS only the edge routers do, so adding customer number 50 changes nothing in the core.',
+  intermediate:'VRF-Lite needed both VRFs, a second link per hop and per-VRF static routes on P-1; L3VPN left P-1 with no customer state at all. VRF-Lite is fine inside one site or between two routers; L3VPN scales across a provider core.',
+  expert:'VRF-Lite config is O(VRFs × hops) and needs per-VRF routing (static/OSPF/BGP per VRF) everywhere; L3VPN is O(VRFs × PEs) with RT-based topologies (hub-and-spoke, extranet) for free, at the cost of MPLS/LDP and MP-BGP. EVPN-VXLAN gives the same separation over an IP fabric.'},
+ whenOthers:{'vrf-lite':'Small: separating guest and staff on one firewall–switch pair, or a handful of VRFs across two or three routers you own end to end.'},
+ quiz:[{q:'Which routers need customer VRFs in an MPLS L3VPN?',choices:['Every router in the path','Only the PE routers that connect the customer','Only the P routers'],answer:1,explain:'The P core forwards on labels and holds no customer routes.'},
+  {q:'What does the route-target decide?',choices:['Which VRFs import a route','Which label is used','The OSPF area'],answer:0,explain:'RD makes routes unique; RT export/import decides which VRFs install them.'}]};
+
+export const PROTOCOL_LAB:LabScenario[]=[twoOffices,branch,twoIsps,gateway,lacpStp,campus40,voicePath,dcFabric,bgpAttrs,vrfLab,nacModes,mcSnoop];
 export const labScenario=(id:string)=>PROTOCOL_LAB.find(s=>s.id===id);
 /** All quiz questions of the lab, in order (the end-of-lab quiz). */
 export const labQuiz=():QuizQuestion[]=>PROTOCOL_LAB.flatMap(s=>s.quiz);

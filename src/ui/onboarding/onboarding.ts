@@ -59,4 +59,4 @@ export const menuShown=(t:Tier,label:string)=>{const m=MENUS[t];return !m||m.inc
 const TRAY:Record<Tier,string[]|null>={basic:['switch','router','end','wireless','cables'],more:['switch','router','end','wireless','security','server','cabling','cables','labs'],all:null};
 /** Tray category ids (DeviceTray) shown at a tier; null = all. */
 export const trayAllowed=(t:Tier)=>TRAY[t];
-export const workspaceShown=(t:Tier,id:string)=>t==='all'||(t==='more'?id!=='world':id==='network'||id==='career'||id==='exercises');
+export const workspaceShown=(t:Tier,id:string)=>t==='all'||(t==='more'?id!=='world':id==='network'||id==='career'||id==='exercises'); /* v46: Project Studio shows from "I know some" up; beginners reach it from File ▸ New project… */

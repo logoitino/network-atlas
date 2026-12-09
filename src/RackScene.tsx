@@ -19,6 +19,7 @@ import {cable3dMode,cable3dScale,useCable3dMode,setCable3dMode,CABLE3D_MODES,typ
 import {cableFx,type CableFx} from './motion/cablePick';
 import {attachBoxSelect,type BoxResult} from './motion/boxSelect';
 import {ledTableHz} from './ledMeaning';
+import {syncHalos,pbrFinish,perforationMap,tracePulse} from './graphics/pbr';
 import * as T from 'three';
 import {SPRING,springAt,springDuration} from './motion/index.ts';
 const GLIDE_S=springDuration(SPRING.gentle);
@@ -92,8 +93,19 @@ const SHADOWS={on:false};
 function castShadows(root:T.Object3D){if(SHADOWS.on)shadowCasting(root);}
 const BLOB_GEO=new T.PlaneGeometry(1,1).rotateX(-Math.PI/2);let BLOB_MAT:T.MeshBasicMaterial|undefined;
 /** Soft radial contact shadow on the floor under a device or rack (one shared texture/material). */
+/** v45: printed U numbers for a rail (white on the black rail, every U; cached per height). */
+const U_TEX=new Map<number,T.Texture>();
+function uRailTexture(units:number):T.Texture|undefined{if(typeof document==='undefined')return;let t=U_TEX.get(units);if(t)return t;
+ const ppu=28,c=document.createElement('canvas');c.width=32;c.height=units*ppu;const g=c.getContext('2d');if(!g)return;g.fillStyle='rgba(235,240,243,.92)';g.font='700 15px Arial, Helvetica, sans-serif';g.textAlign='center';g.textBaseline='middle';
+ for(let u=1;u<=units;u++){const y=c.height-(u-.5)*ppu;g.fillText(String(u),16,y);g.fillRect(4,c.height-u*ppu,24,1);}
+ t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=4;U_TEX.set(units,t);return t;}
+const NUT_GEO=new T.BoxGeometry(.011,.011,.003),NUT_MAT=new T.MeshStandardMaterial({color:0xc9d0d5,metalness:.9,roughness:.32});
+const SIDE_MATS=new Map<number,T.MeshStandardMaterial>();
+/** Perforated powder-coated steel side panel (alpha-tested holes, double-sided). */
+function sidePanelMat(perf:T.Texture,ht:number):T.MeshStandardMaterial{const k=Math.round(ht*100);let m=SIDE_MATS.get(k);if(m)return m;
+ const a=perf.clone();a.needsUpdate=true;a.repeat.set(1.24/.075,ht/.075);m=new T.MeshStandardMaterial({color:0x1d2226,metalness:.3,roughness:.55,alphaMap:a,alphaTest:.5,side:T.DoubleSide});SIDE_MATS.set(k,m);return m;}
 function blobShadow(w:number,d:number,x:number,z:number,y=.003):T.Mesh{
- if(!BLOB_MAT){let map:T.Texture|undefined;if(typeof document!=='undefined'){const c=document.createElement('canvas');c.width=c.height=64;const g=c.getContext('2d')!;const gr=g.createRadialGradient(32,32,4,32,32,32);gr.addColorStop(0,'rgba(0,0,0,.38)');gr.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=gr;g.fillRect(0,0,64,64);map=new T.CanvasTexture(c);}BLOB_MAT=new T.MeshBasicMaterial({color:0xffffff,map,transparent:true,depthWrite:false,opacity:map?1:.15,polygonOffset:true,polygonOffsetFactor:-1});}
+ if(!BLOB_MAT){let map:T.Texture|undefined;if(typeof document!=='undefined'){const c=document.createElement('canvas');c.width=c.height=64;const g=c.getContext('2d')!;const gr=g.createRadialGradient(32,32,2,32,32,32);/* v45: soft contact shadow — dark occlusion core under the footprint, long feathered penumbra */gr.addColorStop(0,'rgba(0,0,0,.4)');gr.addColorStop(.35,'rgba(0,0,0,.24)');gr.addColorStop(.7,'rgba(0,0,0,.07)');gr.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=gr;g.fillRect(0,0,64,64);map=new T.CanvasTexture(c);}BLOB_MAT=new T.MeshBasicMaterial({color:0xffffff,map,transparent:true,depthWrite:false,opacity:map?1:.15,polygonOffset:true,polygonOffsetFactor:-1});}
  const m=new T.Mesh(BLOB_GEO,BLOB_MAT);m.scale.set(w,1,d);m.position.set(x,y,z);m.raycast=()=>{};m.renderOrder=-1;m.name='contact shadow';m.userData.sharedBlob=true;return m;
 }
 
@@ -251,7 +263,7 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
   if(!(ra&&rb)&&c.type){const mb=minBendM(c.type),mr=curveMinRadius(curve),span=worldSocket(a).point.distanceTo(worldSocket(b).point);if(span>=5*mb&&mr.radius<mb*.9){BEND_WARNINGS.set(c.id,`${CABLE_TYPES[c.type].label}: drawn bend ${Math.round(mr.radius*1000)} mm is tighter than the ${Math.round(mb*1000)} mm minimum — reroute with a larger loop.`);const mk=new T.Mesh(BEND_GEO,BEND_MAT);mk.position.copy(mr.at);mk.name=`bend warning ${c.id}`;mk.userData.bendWarning=BEND_WARNINGS.get(c.id);mk.raycast=()=>{};layer.add(mk);}else BEND_WARNINGS.delete(c.id);}
   const cable=new T.Mesh(
    new T.TubeGeometry(curve,ra&&rb?Math.min(72,Math.max(24,Math.round(curve.getLength()*14))):24,(look.display&&c.type?Math.max(.0009,cableMech(c.type).diameterMm/2000*look.display.unitsPerM*cable3dScale(look.display.mode)):radius*appearance.gauge)*(verified?1.36:1),6,false),
-   new T.MeshStandardMaterial({color:appearance.color,roughness:appearance.roughness,metalness:.05,emissive:verified?CABLE_COLORS.verified:0,emissiveIntensity:verified?.32:0,...(look.display?.mode==='ghost'?{transparent:true,opacity:GHOST_OPACITY,depthWrite:false}:{})})
+   /* v45: jacket sheen — a thin satin clearcoat over the PVC/LSZH colour reads as a real cable, not a matte tube */new T.MeshPhysicalMaterial({color:appearance.color,roughness:Math.max(.42,appearance.roughness),metalness:.02,clearcoat:.55,clearcoatRoughness:.38,sheen:.35,sheenRoughness:.5,sheenColor:new T.Color(0xffffff),emissive:verified?CABLE_COLORS.verified:0,emissiveIntensity:verified?.32:0,...(look.display?.mode==='ghost'?{transparent:true,opacity:GHOST_OPACITY,depthWrite:false}:{})})
   );
   if(look.display?.mode==='indicators'){cable.visible=false;cable.userData.indicatorRun=true;}
   if(fan&&look.display?.mode!=='indicators'){const r=(cable.geometry as T.TubeGeometry).parameters.radius,bo=BREAKOUT[c.type!]!,mat=cable.material as T.MeshStandardMaterial;
@@ -587,6 +599,13 @@ export function RackScene({
    const holes=new T.InstancedMesh(holeGeo,holeMat,r.units*2),m=new T.Matrix4();
    for(let uIdx=0;uIdx<r.units;uIdx++)for(const [k,dx] of [-.565*wS,.565*wS].entries())holes.setMatrixAt(uIdx*2+k,m.makeTranslation(x+dx,base+(uIdx+.5)*hU,.481));
    holes.raycast=()=>{};scene.add(holes);
+   // v45 rack detail: printed U numbers on the front-left rail, stainless cage nuts top/bottom of every U on both front rails,
+   // and perforated (63 % open) steel side panels — alpha-tested, so the gear and cable managers stay visible through them
+   {const tex=uRailTexture(r.units);if(tex){const pl=new T.Mesh(new T.PlaneGeometry(.026,r.units*hU),new T.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false,toneMapped:false}));pl.position.set(x-.565*wS-.022,base+r.units*hU/2,.4815);pl.name='U numbers';pl.raycast=()=>{};pl.renderOrder=2;scene.add(pl);}
+    const nuts=new T.InstancedMesh(NUT_GEO,NUT_MAT,r.units*4),mn=new T.Matrix4();let k=0;
+    for(let uIdx=0;uIdx<r.units;uIdx++)for(const dx of [-.565*wS,.565*wS])for(const f of [.17,.83])nuts.setMatrixAt(k++,mn.makeTranslation(x+dx,base+(uIdx+f)*hU,.482));
+    nuts.name='cage nuts';nuts.raycast=()=>{};scene.add(nuts);
+    const perf=perforationMap(),rowXs=board.racks.filter(o2=>rackRow(o2)===row).map(o2=>placeOf(o2.id).x);if(perf){const ht=top-base;for(const sd of [-1,1]){if(sd<0?x>Math.min(...rowXs)+.01:x<Math.max(...rowXs)-.01)continue; /* end-of-row side panels only (racks in a row bolt together) */const sp=new T.Mesh(new T.PlaneGeometry(1.24,ht),sidePanelMat(perf,ht));sp.rotation.y=Math.PI/2;sp.position.set(x+sd*(.6*wS+.082),base+ht/2,0);sp.name='rack side panel';sp.raycast=()=>{};sp.userData.noBatch=true;scene.add(sp);}}}
    // Vertical cable managers on both sides of the rack (the cable path runs just inside these channels).
    for(const sd of [-1,1]){box(.05,r.units*hU,.02,x+sd*(.6*wS+.05),base+r.units*hU/2,.47,0x23292e,.2,.7,'vertical cable manager');box(.05,r.units*hU,.02,x+sd*(.6*wS+.05),base+r.units*hU/2,-.47,0x23292e,.2,.7,'vertical cable manager');}
    rackTop=Math.max(rackTop,top);
@@ -724,6 +743,7 @@ export function RackScene({
   const cfx=cableFx(scene,{reduced:()=>reduced.matches,mode:cable3dMode,ghostOpacity:GHOST_OPACITY,ends:id=>{const c=board.cables.find(x=>x.id===id);return c?[c.a.device,c.b.device]:undefined;},up:id=>{const c=board.cables.find(x=>x.id===id);return c?linkDetail(board,c).up:false;}});scene.add(cfx.obj);cfxRef.current=cfx;cfx.select(selCableRef.current||undefined);cfx.checkPath(checkRef.current??null);
   const cw=wireCableFx(cfx,renderer.domElement,cam,()=>cableCb.current,()=>{demandRef.current.at=-1;});
   // Fit everything on first open (racks, bench, tray); later rebuilds keep the user's camera.
+  pbrFinish(scene); // v45: brushed / powder-coat / stainless finishes on rack steel and every chassis built above
   {const box=new T.Box3();scene.updateMatrixWorld(true);scene.traverse(o=>{if(o.name==='cabinet post'||o.name==='staging bench top'||/overhead (ladder|spine) tray.*rail/.test(o.name))box.expandByObject(o);});for(const a of appliances.values())box.expandByObject(a.mesh);fitBox=box.clone();
    if(!box.isEmpty()){const c=box.getCenter(new T.Vector3()),r=Math.max(1.2,box.getSize(new T.Vector3()).length()/2),dist=r/Math.sin(T.MathUtils.degToRad(cam.fov)/2)*.92;
     cam.near=Math.max(.03,dist/400);cam.far=Math.max(60,dist*8);cam.updateProjectionMatrix();controls.maxDistance=Math.max(40,dist*3);controls.minDistance=.3;
@@ -731,7 +751,7 @@ export function RackScene({
   const focusProbe=()=>guide.probe();(window as unknown as {__atlas3dFocus?:()=>unknown}).__atlas3dFocus=focusProbe;
   const blinkers:T.Object3D[]=[];scene.traverse(o=>{if(o.userData?.blinkLed||o.userData?.portLed)blinkers.push(o);});
   const ordered=verifiedCurves(highlight,curves);
-  const pulse=new T.Mesh(new T.SphereGeometry(.038,12,12),new T.MeshBasicMaterial({color:PULSE}));
+  const pulse=tracePulse(.038,PULSE); // v45: comet pulse (core + halo + fading tail)
   pulse.visible=ordered.length>0&&!reduced.matches;
   scene.add(pulse);
 
@@ -846,11 +866,11 @@ export function RackScene({
    }
    if(ordered.length>0&&!reduced.matches){
     const total=(ts/700)%ordered.length,seg=Math.floor(total),u=total-seg;
-    pulse.position.copy(ordered[seg].getPointAt(u));
+    (pulse.userData.place as (c:T.Curve<T.Vector3>,u:number)=>void)(ordered[seg],u);
    }
    const fxOn=overlay.tick(ts);const guideOn=guideRef.current?.tick(ts);
    // LED blink states update at most 15 times a second (fastest real activity blink ≈ 8 Hz), so idle scenes stay idle
-   let blinkChanged=false;if(ts-lastBlink>=(demand.at>=0&&ts-demand.at<350?66:250)){lastBlink=ts; /* v36 (UX): idle scenes re-render for LED blinks at ≤4 Hz (15 Hz only while the user interacts) */for(const o of blinkers)if(!o.userData.batched&&!o.userData.rackBatched){const v=ledVisible(o,ts,reduced.matches);if(v!==o.visible){o.visible=v;blinkChanged=true;}}}
+   let blinkChanged=false;if(ts-lastBlink>=(demand.at>=0&&ts-demand.at<350?66:250)){lastBlink=ts; /* v36 (UX): idle scenes re-render for LED blinks at ≤4 Hz (15 Hz only while the user interacts) */const hs=new Set<T.Points>();for(const o of blinkers)if(!o.userData.batched&&!o.userData.rackBatched){const v=ledVisible(o,ts,reduced.matches);if(v!==o.visible){o.visible=v;blinkChanged=true;if(o.userData.haloPts)hs.add(o.userData.haloPts);}}for(const h of hs)syncHalos(h);}
    controls.update();cam.updateMatrixWorld();
    // Render on demand: only when the camera moved, something blinked or animates, or within 350 ms of any input or
    // content change (damped motion, hover reactions); otherwise one refresh a second.
@@ -1062,7 +1082,7 @@ export function NetworkScene({
   const rackFrames:{grp:T.Group;rootId:string}[]=[];
   const equipment=new T.Group(),wires=new T.Group();scene.add(equipment,wires);
   const cfx=cableFx(wires,{reduced:()=>reduced.matches,mode:cable3dMode,ghostOpacity:GHOST_OPACITY,ends:id=>{const c=benchBoard.cables.find(x=>x.id===id);return c?[c.a.device,c.b.device]:undefined;},up:id=>{const c=benchBoard.cables.find(x=>x.id===id);return c?linkDetail(benchBoard,c).up:false;}});scene.add(cfx.obj);cfxRef.current=cfx;
-  const pulse=new T.Mesh(new T.SphereGeometry(.075,14,14),new T.MeshBasicMaterial({color:PULSE}));
+  const pulse=tracePulse(.075,PULSE);
   pulse.visible=false;scene.add(pulse);
   let ordered:T.Curve<T.Vector3>[]=[],renderedBoard:Board|undefined,renderedHighlight:string[]|undefined;
   const wireCache=new Map<string,{key:string;objs:T.Object3D[];curve?:T.Curve<T.Vector3>;fp?:Footprint}>(),lastPos=new Map<string,string>(),lastFp=new Map<string,Footprint>();let hwRebuilt=true;
@@ -1093,9 +1113,9 @@ export function NetworkScene({
      const built=devs.map(d=>{const appliance=sceneAppliance(d,next),{mesh}=appliance;if(d.reference)mesh.scale.set(.125,.14,.11);else mesh.scale.set(1.08,1.55,.95);mesh.updateMatrixWorld(true);const hgt=new T.Box3().setFromObject(mesh).getSize(new T.Vector3()).y;return {d,appliance,mesh,hgt};});
      const U3=Math.max(.05,...built.map(b=>b.hgt/Math.max(1,deviceUnits(b.d))))*1.02,top=(rk.units??42)*U3;
      const frame=new T.Group();frame.userData.rackFrame=anchor.id;
-     for(const [fx,fz] of [[-.62,-.5],[.62,-.5],[-.62,.5],[.62,.5]]){const post=new T.Mesh(new T.BoxGeometry(.04,top+.06,.04),new T.MeshStandardMaterial({color:0x2b3136,metalness:.5,roughness:.45}));post.position.set(fx,top/2,fz);post.raycast=()=>{};frame.add(post);}
+     for(const [fx,fz] of [[-.62,-.5],[.62,-.5],[-.62,.5],[.62,.5]]){const post=new T.Mesh(new T.BoxGeometry(.04,top+.06,.04),new T.MeshStandardMaterial({color:0x2b3136,metalness:.5,roughness:.45}));post.name='bench rack post';post.position.set(fx,top/2,fz);post.raycast=()=>{};frame.add(post);}
      for(const y of [0,top+.03]){const bar=new T.Mesh(new T.BoxGeometry(1.28,.04,1.04),new T.MeshStandardMaterial({color:0x1e2327,metalness:.4,roughness:.5,transparent:true,opacity:y?0.35:1}));bar.position.y=y;bar.raycast=()=>{};frame.add(bar);}
-     frame.add(blobShadow(1.7,1.4,0,0));equipment.add(frame);rackFrames.push({grp:frame,rootId:anchor.id});
+     frame.add(blobShadow(1.7,1.4,0,0));pbrFinish(frame);equipment.add(frame);rackFrames.push({grp:frame,rootId:anchor.id});
      for(const z of zeroIn.get(rid)??[]){const appliance=sceneAppliance(z,next),{mesh}=appliance;mesh.updateMatrixWorld(true);const sz=new T.Box3().setFromObject(mesh).getSize(new T.Vector3()),sd=z.zeroU?.side==='right'?1:-1,vcm=z.modelKey?.startsWith('vcm-');
       const H=top*(vcm?1:.92),W=vcm?(z.modelKey==='vcm-10in'?.254:.152)*2:.056*2;mesh.scale.set(sz.x?W/sz.x:1,sz.y?H/sz.y:1,vcm?(sz.z?1/sz.z:1):1);mesh.position.set(sd*(.62+W/2+.01),top/2,vcm?0:-.42);if(!vcm)mesh.rotation.y=Math.PI;
       const grp=new T.Group();grp.add(mesh);castShadows(grp);addPortHitTargets(appliance,z.id);const selBox=outlineSized(W+.04,H+.02,.12);selBox.position.copy(mesh.position);selBox.raycast=()=>{};grp.add(selBox);
@@ -1353,11 +1373,11 @@ export function NetworkScene({
    pulse.visible=ordered.length>0&&!reduced.matches;
    if(pulse.visible){
     const total=(ts/680)%ordered.length,seg=Math.floor(total),u=total-seg;
-    pulse.position.copy(ordered[seg].getPointAt(u));
+    (pulse.userData.place as (c:T.Curve<T.Vector3>,u:number)=>void)(ordered[seg],u);
    }
    const fxOn=overlay.tick(ts);const guideOn=guideRef.current?.tick(ts);
    // LED blink states update at most 15 times a second (fastest real activity blink ≈ 8 Hz), so idle scenes stay idle
-   let blinkChanged=false;if(ts-lastBlink>=(demand.at>=0&&ts-demand.at<350?66:250)){lastBlink=ts; /* v36 (UX): idle scenes re-render for LED blinks at ≤4 Hz (15 Hz only while the user interacts) */for(const o of blinkers)if(!o.userData.batched&&!o.userData.rackBatched){const v=ledVisible(o,ts,reduced.matches);if(v!==o.visible){o.visible=v;blinkChanged=true;}}}
+   let blinkChanged=false;if(ts-lastBlink>=(demand.at>=0&&ts-demand.at<350?66:250)){lastBlink=ts; /* v36 (UX): idle scenes re-render for LED blinks at ≤4 Hz (15 Hz only while the user interacts) */const hs=new Set<T.Points>();for(const o of blinkers)if(!o.userData.batched&&!o.userData.rackBatched){const v=ledVisible(o,ts,reduced.matches);if(v!==o.visible){o.visible=v;blinkChanged=true;if(o.userData.haloPts)hs.add(o.userData.haloPts);}}for(const h of hs)syncHalos(h);}
    controls.update();cam.updateMatrixWorld();
    // Render on demand: only when the camera moved, something blinked or animates, or within 350 ms of any input or
    // content change (damped motion, hover reactions); otherwise one refresh a second.

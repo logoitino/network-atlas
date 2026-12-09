@@ -35,10 +35,10 @@ main.builder button[aria-busy=true]:not(svg *)::after{content:"";position:absolu
 main.builder .dg-panel header button{min-height:var(--atlas-btn-sm)}
 
 /* ---- one close button: 28×28, the same × glyph size, ghost style, top-right of its header ---- */
-:is(main.builder,.workspaces,body) :is(.plab-close,.howto-close,.scene-hint-x,.ns-x,.lg-close,.ck-close,.world-crumb-x,.gf-close,.check-close,header>button[aria-label^="Close"],header>button[aria-label^="Hide"]):not(svg *){
+:is(main.builder,.workspaces,body) :is(.plab-close,.howto-close,.scene-hint-x,.ns-x,.lg-close,.ck-close,.world-crumb-x,.gf-close,.check-close,.career-head>button[aria-label^="Close"],header>button[aria-label^="Close"],header>button[aria-label^="Hide"]):not(svg *){
  min-width:var(--atlas-btn-sm)!important;min-height:var(--atlas-btn-sm)!important;width:var(--atlas-btn-sm);height:var(--atlas-btn-sm);padding:0!important;
  display:inline-grid;place-items:center;font-size:18px!important;line-height:1!important;border-radius:var(--atlas-btn-r)!important;background:transparent!important;border:1px solid transparent!important;flex:0 0 auto}
-:is(main.builder,.workspaces,body) :is(.plab-close,.howto-close,.scene-hint-x,.ns-x,.lg-close,.ck-close,.world-crumb-x,.gf-close,.check-close,header>button[aria-label^="Close"],header>button[aria-label^="Hide"]):not(svg *):hover{background:var(--atlas-ghost-hover)!important}
+:is(main.builder,.workspaces,body) :is(.plab-close,.howto-close,.scene-hint-x,.ns-x,.lg-close,.ck-close,.world-crumb-x,.gf-close,.check-close,.career-head>button[aria-label^="Close"],header>button[aria-label^="Close"],header>button[aria-label^="Hide"]):not(svg *):hover{background:var(--atlas-ghost-hover)!important}
 
 /* ---- panel headers: one title size/weight everywhere ---- */
 main.builder :is(.path-host,.howto-lib,.guide2,.check-panel,.lpath,.acad,.plab,.career-host,.planner,.traffic-panel,.fail-lab,.osi-panel,.history-panel) header :is(h2,h3):not(svg *){font-size:var(--atlas-panel-title)!important;font-weight:var(--atlas-panel-title-w)!important;line-height:1.3}
@@ -75,3 +75,27 @@ main.builder .dock-inspector .insp-site{display:flex;flex-wrap:wrap;align-items:
 main.builder .dock-inspector .insp-site label{display:grid;gap:2px;font-size:var(--fs-xs,11px);color:#a9c0c7}
 main.builder .dock-inspector .insp-site select{min-height:var(--atlas-btn-sm);border-radius:var(--atlas-field-r)}
 main.builder .dock-inspector .insp-site .ghost{color:#cfe8df;min-height:var(--atlas-btn-sm)}
+
+/* v44 QA P2: the current breadcrumb item reads clearly on the dark top bar */
+main.builder .hud-context .breadcrumb [aria-current=location]{color:#f8fafc;font-weight:650}
+main.builder .hud-context .breadcrumb li:not(:last-child) :is(button,span){color:#cbd5e1}
+/* v44 QA P1-4: inputs on light learning panels are light (they inherited the dark inspector field style) */
+main.builder :is(.howto-lib,.acad,.lpath,.plab,.check-panel,.career-host) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea){background:#fff!important;color:#14232b!important;border:1px solid var(--atlas-field-border)!important;min-height:var(--atlas-field-h);border-radius:var(--atlas-field-r)}
+main.builder :is(.howto-lib,.acad,.lpath,.plab,.check-panel,.career-host) input::placeholder{color:#6b7b83}
+/* v44 QA P1-3: on a phone the floating coach / live-guide cards clear both the device tray and the horizontal tool rail */
+@media (max-width:600px){main.builder :is(.live-guide,.fr-coach,.first-run-coach,.frc){bottom:calc(var(--atlas-tray-h,0px) + var(--atlas-rail-h,0px) + 12px)!important}}
+/* v44 QA P1-3: on a phone the horizontal tool rail runs along the top of the map — cards placed at the top (the "New switch"
+   teach card, top-placed guides) start below it instead of under it */
+@media (max-width:600px){main.builder .scene.has-rail :is(.teach-toast,.live-guide.at-tl,.live-guide.at-tr){top:calc(var(--atlas-rail-top-h,58px))!important;bottom:auto!important;max-height:calc(100% - var(--atlas-rail-top-h,58px) - var(--atlas-tray-h,0px) - 12px);overflow:auto}}
+/* v46 Pro tip placements */
+main.builder .dock-inspector .insp-protip{display:flex;justify-content:flex-end;padding:4px 12px 0}
+main.builder .dc-floor-host{position:relative}main.builder .dc-floor-tip{position:absolute;top:8px;right:12px;z-index:8}
+main.builder .device-tray .tray-cats .pro-tip{margin-left:auto;align-self:center}
+main.builder .guide2 .g2-card>h3 .pro-tip{margin-left:auto;font-weight:400}
+main.builder .learn-host-wrap.handbook-host{padding:0;overflow:hidden}
+/* v46 Pro tip placements */
+main.builder .dock-inspector .insp-protip{display:flex;justify-content:flex-end;padding:4px 12px 0}
+main.builder .dc-floor-host{position:relative}main.builder .dc-floor-tip{position:absolute;top:8px;right:12px;z-index:8}
+main.builder .device-tray .tray-cats .pro-tip{margin-left:auto;align-self:center}
+main.builder .guide2 .g2-card>h3 .pro-tip{margin-left:auto;font-weight:400}
+main.builder .learn-host-wrap.handbook-host{padding:0;overflow:hidden}

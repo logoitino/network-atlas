@@ -222,7 +222,7 @@ function deviceConfig(d:Device):Phased|undefined{
  const f=flavorOf(d);
  if(f==='ios'||f==='eos'||f==='nxos'||f==='aruba'){
   return {pre:[...(needsSetup(factoryDevice(d))?['no']:[]),...(f==='nxos'||f==='aruba'?[]:['enable'])],phases:iosLike(d),enter:['configure terminal'],leave:['end'],save:f==='nxos'?['copy running-config startup-config']:['write memory'],
-   verify:{base:'show running-config | include hostname',l2:f==='nxos'?'show vlan brief':'show vlan brief',l3:f==='nxos'?'show ip interface brief':'show ip interface brief',services:'show running-config | section dhcp',save:'show startup-config'}};
+   verify:{base:'show running-config | include hostname',l2:f==='aruba'?'show vlan':'show vlan brief',l3:f==='nxos'?'show ip interface brief':'show ip interface brief',services:'show running-config | section dhcp',save:'show startup-config'}};
  }
  if(f==='ftd')return {pre:['show version','configure network ipv4 manual 192.168.45.45 255.255.255.0 192.168.45.1','system support diagnostic-cli','enable',''],phases:ftdLines(d),enter:['configure terminal'],leave:['end'],save:['write memory'],verify:{base:'show running-config',l3:'show route',services:'show running-config',save:'show running-config'}};
  if(f==='junos'){const all=junosSet(d);
@@ -317,11 +317,20 @@ function licenceNeed(d:Device):string|undefined{if(flavorOf(d)!=='ios')return;
 // (phases, licence check, rebuild check). Devices are immutable while a guide is built, so memoise per object.
 const cfgCache=new WeakMap<Device,string>();
 const cfgText=(d:Device):string=>{const hit=cfgCache.get(d);if(hit!==undefined)return hit;
- const n=d.net as {saved?:boolean;startup?:string}|undefined;const t=withRouteDistance(d,n?.saved&&n.startup?n.startup:runningConfig(d));cfgCache.set(d,t);return t;};
+ const n=d.net as {saved?:boolean;startup?:string}|undefined;const t=withNxosFeatures(d,withRouteDistance(d,n?.saved&&n.startup?n.startup:runningConfig(d)));cfgCache.set(d,t);return t;};
 /** EOS and NX-OS write a floating static route as `ip route P/L NEXT-HOP DISTANCE`. The running-config rendering for
     those platforms currently drops the distance, so a guide that types it back would turn a backup default into an
     equal-cost second path (and traffic for the primary router starts leaving by the backup). Restore it from the
     design until the renderer carries it. */
+/** NX-OS refuses `hsrp N` / `vrrp N` under an interface until `feature hsrp` / `feature vrrp` is on, and the running-config
+    rendering does not yet print those feature lines. Add them beside the other `feature` lines until it does. */
+function withNxosFeatures(d:Device,text:string):string{
+ if(flavorOf(d)!=='nxos')return text;const need:string[]=[];
+ if(/^\s+hsrp \d+/m.test(text)&&!/^feature hsrp$/m.test(text))need.push('feature hsrp');
+ if(/^\s+vrrp \d+/m.test(text)&&!/^feature vrrp$/m.test(text))need.push('feature vrrp');
+ if(!need.length)return text;const L=text.split('\n'),i=L.findIndex(l=>/^feature /.test(l));
+ L.splice(i>=0?i:0,0,...need);return L.join('\n');
+}
 function withRouteDistance(d:Device,text:string):string{
  const f=flavorOf(d);if(f!=='eos'&&f!=='nxos')return text;
  const lines=text.split('\n'),used=new Set<number>();
@@ -341,7 +350,10 @@ function hostLines(b:Board,d:Device):{cli:string[];verify:string}{
   if(svc.length||d.net?.services?.dns?.enabled)svc.push('systemctl enable --now dnsmasq');}
  if(h?.mode==='static'&&h.ip&&h.mask){const len=mask2len(h.mask);
   if(os==='windows')return {cli:[`netsh interface ip set address "Ethernet" static ${h.ip} ${h.mask}${h.gateway?` ${h.gateway}`:''}`,...(h.dns?[`netsh interface ip set dns "Ethernet" static ${h.dns}`]:[])],verify:'ipconfig /all'};
-  if(os==='linux')return {cli:[`ip addr add ${h.ip}/${len} dev ${nic}`,...(h.gateway?[`ip route add default via ${h.gateway}`]:[]),...svc],verify:svc.length?'cat /etc/dnsmasq.conf':'ip addr'};
+  // a bonded server: build the bond from its member NICs first, then address the bond (not a single NIC)
+  const bond=(d.net?.hostExtra as {bond?:{name:string;mode:string;members:string[]}}|undefined)?.bond;
+  const bondCli=bond?[`ip link add ${bond.name} type bond mode ${bond.mode}`,...bond.members.map(p=>`ip link set ${serverIfName(d,p)} master ${bond.name}`)]:[];
+  if(os==='linux')return {cli:[...bondCli,`ip addr add ${h.ip}/${len} dev ${bond?bond.name:nic}`,...(h.gateway?[`ip route add default via ${h.gateway}`]:[]),...svc],verify:bond?`cat /proc/net/bonding/${bond.name}`:svc.length?'cat /etc/dnsmasq.conf':'ip addr'};
   return {cli:[`ip address ${h.ip} ${h.mask}${h.gateway?` ${h.gateway}`:''}`,...(h.dns?[`ip dns ${h.dns}`]:[])],verify:'show ip'};
  }
  if(os==='windows')return {cli:['ipconfig /renew'],verify:'ipconfig /all'};
@@ -420,9 +432,27 @@ function buildGuideIn(target:Board,probes:{label:string;from:string;ip?:string;t
  for(const ph of order)for(const d of net){const c=cfg.get(d.id);if(!c)continue;const lines=c.phases[ph];if(!lines.length)continue;
   const f=flavorOf(d),dv=f==='fortios'?'show full-configuration':f==='panos'?'show config running':f==='junos'?'show configuration':'show running-config';
   S.push({phase:ph,device:d.id,title:`${d.name}: ${TITLES[ph]}`,why:ph==='base'&&factoryName(d)!==d.name?`${WHY[ph]} The prompt changes from ${factoryName(d)} to ${d.name.replace(/\s+/g,'-')} when the hostname is set.`:WHY[ph],cli:[...c.enter,...lines,...c.leave],verify:c.verify[ph]??dv});}
+ // RADIUS servers: the clients (switches and their shared key), the 802.1X accounts and the MAB entries, each with the
+ // VLAN it assigns. A server's own application settings — set in its admin UI here, the way FreeRADIUS or ISE is.
+ for(const d of devs.filter(x=>HOST.has(x.kind))){const r=(d.net?.services as {radius?:{clients?:{ip:string;key:string}[];users?:{user:string;vlan?:number}[];mab?:{mac:string;vlan?:number}[]}}|undefined)?.radius;if(!r)continue;
+  S.push({phase:'services',device:d.id,title:`${d.name}: set up RADIUS (clients, 802.1X users, MAB devices)`,
+   why:'The switches ask this server who may connect and which VLAN each user or device gets. Without it every port falls back to the guest or critical VLAN.',
+   ui:[...(r.clients??[]).map(c=>`Add RADIUS client ${c.ip} with its shared key`),...(r.users??[]).map(u=>`Add user ${u.user}${u.vlan?` → VLAN ${u.vlan} (Tunnel-Private-Group-ID)`:''}`),...(r.mab??[]).map(m=>`Add MAB entry ${m.mac}${m.vlan?` → VLAN ${m.vlan}`:''}`)],
+   apply:(b:Board)=>({...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),services:{...(x.net?.services??{}),radius:structuredClone(r)}} as Device['net']}:x)})});}
  // endpoints after services (DHCP must answer)
  for(const d of devs.filter(x=>HOST.has(x.kind)&&x.net?.host&&!x.net?.wifi).sort((x,y)=>Number(Boolean(y.net?.dhcpPools?.length))-Number(Boolean(x.net?.dhcpPools?.length))||Number(y.net?.host?.mode==='static')-Number(x.net?.host?.mode==='static'))){const h=hostLines(target,d);
-  S.push({phase:'endpoints',device:d.id,check:(b:Board)=>addrCheck(b,d),title:`${d.name}: ${d.net?.host?.mode==='static'?'static address':'get an address by DHCP'}`,why:d.net?.host?.mode==='static'?'Servers and infrastructure keep fixed addresses so clients and DNS always find them.':'Clients lease an address, gateway and DNS server from the DHCP pool of their VLAN.',cli:h.cli,shell:'host',verify:h.verify});}
+  // an 802.1X supplicant goes on before the port can let the PC in (and therefore before DHCP)
+  const sup=(d.net?.host as {dot1x?:{eap?:string;user:string;password:string}}|undefined)?.dot1x;
+  if(sup)S.push({phase:'endpoints',device:d.id,title:`${d.name}: turn on 802.1X (${(sup.eap??'peap').toUpperCase()}, user ${sup.user})`,
+   why:'Without a supplicant the switch hears no EAPOL, gives up after three tries and falls back to MAB — and a PC\'s MAC is not in the MAB list.',
+   ui:[d.kind==='workstation'?'Network Connections → Ethernet → Properties → Authentication: enable IEEE 802.1X, method PEAP (EAP-MSCHAPv2)':`nmcli connection modify "Wired connection 1" 802-1x.eap ${sup.eap??'peap'} 802-1x.identity ${sup.user} 802-1x.phase2-auth mschapv2`,`Sign in as ${sup.user}`],
+   apply:(b:Board)=>({...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),host:{...(x.net?.host??{mode:'dhcp'}),dot1x:structuredClone(sup)}} as Device['net']}:x)})});
+  S.push({phase:'endpoints',device:d.id,check:(b:Board)=>addrCheck(b,d),title:`${d.name}: ${d.net?.host?.mode==='static'?'static address':'get an address by DHCP'}`,why:d.net?.host?.mode==='static'?'Servers and infrastructure keep fixed addresses so clients and DNS always find them.':'Clients lease an address, gateway and DNS server from the DHCP pool of their VLAN.',cli:h.cli,shell:'host',verify:h.verify});
+  // a multicast receiver joins its groups once it has an address (iperf in server mode sends the IGMP report)
+  const joins=(d.net?.host as {igmpJoins?:string[]}|undefined)?.igmpJoins??[];
+  if(joins.length)S.push({phase:'endpoints',device:d.id,title:`${d.name}: join ${joins.join(', ')} (start the video receiver)`,
+   why:'Joining sends an IGMP membership report: the last-hop router adds this LAN to the group and the switch, snooping the report, forwards the stream to this port only.',
+   cli:joins.map(g=>`${d.kind==='workstation'?'iperf.exe':'iperf'} -s -u -B ${g}`),shell:'host',verify:d.kind==='workstation'?'netsh interface ipv4 show joins':'ip maddr show'});}
  // out-of-band management: the dedicated Mgmt0 port in the management VRF (cabled to the OOB switch)
  for(const d of net){const m=(d.net as {mgmt?:{ip?:string;mask?:string;gateway?:string}}|undefined)?.mgmt;if(!m?.ip||!m.mask)continue;
   // when the device's own config renders the management port, its base/L3 CLI already types it

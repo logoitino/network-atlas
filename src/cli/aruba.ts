@@ -2,6 +2,7 @@
    `vlan access|trunk`, `routing`, interface vlan with CIDR addresses, OSPF areas, users and SSH.
    Writes the shared NetConfig / portProfiles so the engine behaves exactly as for the other vendors. */
 import {arubaFw,cxBoot,cxBanks} from './fwvendors.ts';
+import {snapDevice,restoreDevice} from './savecfg.ts';
 import {runningImage,imagesFor,fwState} from './firmware.ts';
 import {keepBaseline,saveStartup,eraseStartup,bootFromStartup} from './startup.ts';
 import {xcvrType} from './show.ts';
@@ -67,6 +68,7 @@ function runAruba1(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime
  if(line==='enable')return out('');
  // ---- show / exec commands work in every mode
  if(/^(show|sh) /.test(line)||/^(ping|traceroute|write|copy) /.test(line)||line==='write memory'){const r=arubaShow(b,d,line.replace(/^sh /,'show '),rt);if(r!==undefined)return typeof r==='string'?out(r):out(r.output,r.board,{}, r.events?{events:r.events}:{});return bad(line.split(' ')[1]);}
+ if((m=line.match(/^checkpoint rollback (\S+)$/))){const cp=((extOf(d) as {checkpoints?:Record<string,{snap:string}>}).checkpoints??{})[m[1]];if(!cp)return out(`Checkpoint ${m[1]} does not exist.`);return out('Success',restoreDevice(b,d.id,cp.snap),{mode:'exec',port:''});}
  if(s.mode==='exec')return bad(line.split(' ')[0]);
  // ---- global config
  if((m=line.match(/^hostname (\S+)$/)))return edit(()=>{},{},m[1]);
@@ -241,6 +243,9 @@ export function arubaRunning(d:Device):string{const n=extOf(d);const L:string[]=
  for(const v of (n as {httpsVrfs?:string[]}).httpsVrfs??['default'])L.push(`https-server vrf ${v}`);return L.join('\n');}
 function arubaShow(b:Board,d:Device,line:string,rt?:NetRuntime):string|CliResult|undefined{const n=extOf(d);let m:RegExpMatchArray|null;
  const pipe=line.match(/^(.*?) \| (include|exclude|begin) (.+)$/);if(pipe){const r=arubaShow(b,d,pipe[1],rt);const txt=typeof r==='string'?r:r?.output;if(txt===undefined)return;const re=new RegExp(pipe[3],'i');const ls=txt.split('\n');return pipe[2]==='include'?ls.filter(x=>re.test(x)).join('\n'):pipe[2]==='exclude'?ls.filter(x=>!re.test(x)).join('\n'):ls.slice(Math.max(0,ls.findIndex(x=>re.test(x)))).join('\n');}
+ /* v45 MOP restore points: AOS-CX checkpoints (`copy running-config checkpoint NAME`, `checkpoint rollback NAME`, `show checkpoint`) */
+ if((m=line.match(/^copy running-config checkpoint (\S+)$/))){const cps={...((n as {checkpoints?:Record<string,unknown>}).checkpoints??{}),[m[1]]:{snap:snapDevice(d),at:new Date().toISOString()}};return {board:patchDevice(b,d.id,{net:{...(d.net??{}),checkpoints:cps} as never}),session:{mode:'exec',port:''},output:'Copying configuration: [Success]'};}
+ if(line==='show checkpoint'||line==='show checkpoint list'){const cps=Object.entries((n as {checkpoints?:Record<string,{at:string}>}).checkpoints??{});return cps.length?['NAME                  TYPE       WRITER  DATE(YYYY/MM/DD)  IMAGE VERSION',...cps.map(([k,v])=>`${k.padEnd(22)}checkpoint User    ${v.at.slice(0,10).replace(/-/g,'/')}        ${runningImage(d)?.version??'FL.10.13.1040'}`)].join('\n'):'No checkpoint exists.';}
  if(line==='write memory'||line==='copy running-config startup-config'){const nb=patchDevice(b,d.id,{net:saveStartup(d,{startup:arubaRunning(d)})});return {board:nb,session:{mode:'exec',port:''},output:'Copying configuration: [Success]'};}
  if(line==='show power-over-ethernet'||line==='show power-over-ethernet brief'){const ps=poeSummary(b,d);if(!ps)return `PoE is not supported on ${hostLabel(d)}.`;const rows=orderedPorts(d).filter(p=>portMedium(d,p)!=='fiber').map(p=>{const st=portStat(b,d,p);const x=st.poe;const on=x?.status==='delivering';return `${ifName(d,p).padEnd(10)}${(d.disabled.includes(p)?'No':'Yes').padEnd(8)}${(on?'Delivering':'Searching').padEnd(12)}${'low'.padEnd(9)}${(x?.watts??0).toFixed(1).padStart(7)} W  ${(on&&x?.cls?`${x.cls}`:'-').padEnd(6)}${on?'802.3at':'-'}`;});
   return ['',`  Product model     : ${String(d.modelKey).toUpperCase()}`,`  Total Available Power      : ${ps.budget.toFixed(2)} W`,`  Total Power Drawn          : ${ps.used.toFixed(2)} W`,`  Total Power Reserved       : ${ps.used.toFixed(2)} W`,`  Total Remaining Power      : ${(ps.budget-ps.used).toFixed(2)} W`,'','  PoE Power Information','','Port      Admin   Status      Priority  Drawn       Class PD Type','--------- ------- ----------- -------- ----------- ----- -------',...rows].join('\n');}

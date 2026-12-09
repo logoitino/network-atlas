@@ -18,6 +18,8 @@ import type {BuildStep} from '../planner/guide.ts';
 import {createNetRuntime} from '../net/engine.ts';
 import {fhrpName} from '../planner/kit.ts';
 import {verifyFor} from '../cli/intents.ts';
+import {pathOf as lpPath} from './protocolLab.ts';
+import type {WhyTopic} from './why.ts';
 import {fromBuildSteps,phaseTitle,type GuideStep,type HowTo,type GuideMode,type GuideTarget} from './howto.ts';
 
 export type HowToLevel='beginner'|'intermediate'|'expert';
@@ -107,6 +109,39 @@ export const HOWTO_META:HowToMeta[]=[
    {vendor:'juniper',title:'VRRP interface tracking (track interface … priority-cost)',why:'In this lab VRRP fails over with the switch, not with its uplink: tracking an uplink is configuration only.',how:['set interfaces irb unit 10 family inet address 192.168.1.254/24 vrrp-group 10 track interface ge-0/0/47 priority-cost 20','commit']},
    {vendor:'aruba',title:'VRRP tracking (track … interface)',why:'In this lab VRRP fails over with the switch, not with its uplink: tracking an uplink is configuration only.',how:['vrrp track 1','track interface 1/1/48','interface vlan 10','vrrp 10 address-family ipv4','track 1']}],
   verify:['PC1 reaches 8.8.8.8 through NAT','Pull R1’s ISP-1 circuit: PC1 still reaches 8.8.8.8, translated to 4.4.4.2','PCs in VLANs 10–40 reach each other through the HSRP gateway .1','The EtherChannel is up with both members bundled','Power off D-SW1: hosts keep their gateway','Power off R1: the campus stays online','Cut A-SW1’s D-SW1 uplink: PC1 stays online through D-SW2']},
+
+ {id:'bgp-te',level:'expert',category:'WAN & sites',vendors:['Cisco'],minutes:120,
+  routing:'AS 65010 is dual-homed to ISP-A (AS 64501) and ISP-B (AS 64502) from EDGE-A and EDGE-B; OSPF carries the loopbacks inside; iBGP runs on loopbacks to two route reflectors (RR-1, RR-2, one cluster ID) with next-hop-self on the edges. Local-preference 200 on routes from ISP-A makes it the outbound exit; AS-path prepend ×2 and MED 200 toward ISP-B make the internet come back through ISP-A.',
+  security:'Only 203.0.113.0/24 is announced (network statement, no redistribution); providers see only the edge links; management by SSH; in production add prefix-lists on every eBGP session, maximum-prefix and TTL security.',
+  faults:[{title:'Missing next-hop-self on an edge',symptom:'CORE-1 has the internet routes in BGP but not in its routing table; show ip bgp shows no ">" best path (next hop 192.0.2.1 unreachable).',fix:'neighbor <RR> next-hop-self on EDGE-A and EDGE-B (or carry the eBGP link in the IGP).',layer:3},
+   {title:'iBGP split horizon without a route reflector',symptom:'Some routers never learn the internet routes although every session is up.',fix:'Make RR-1/RR-2 route reflectors (neighbor <client> route-reflector-client) or build a full mesh.',layer:3},
+   {title:'Prepend on the wrong neighbor',symptom:'Inbound traffic still arrives on ISP-B after prepending.',fix:'Apply the prepend route-map outbound to the provider you want to de-prefer (ISP-B), not inbound.',layer:3}],
+  realGear:[{title:'Provider communities and RPKI',why:'Providers act on BGP communities (e.g. set their local-pref) and drop RPKI-invalid routes; not simulated.',how:['Ask each provider for its community list (e.g. 64502:80 = lower local-pref)','Create ROAs for 203.0.113.0/24 with your RIR','route-map ISP-B-OUT permit 10 / set community 64502:80']}],
+  verify:['HOST-1 reaches 8.8.8.8 leaving through EDGE-A and ISP-A (local-pref 200)','Traffic from the internet to 203.0.113.10 comes back through ISP-A (prepend + MED on ISP-B)','Every router learns 8.8.8.8 from the route reflectors (no full mesh)','Cut EDGE-A’s ISP-A link: outbound and inbound move to ISP-B','Power off RR-1: RR-2 keeps the routes flowing']},
+ {id:'mpls-l3vpn',level:'expert',category:'WAN & sites',vendors:['Cisco'],minutes:120,
+  routing:'An MPLS core (PE-1, P-1, PE-2) runs OSPF for loopbacks and LDP on every core link; PE-1 and PE-2 run iBGP VPNv4 between loopbacks. Customers RED and BLUE both use 10.1.0.0/24 and 10.2.0.0/24; each has a VRF on both PEs (RED RD/RT 65000:1, BLUE 65000:2) and eBGP to its CE routers.',
+  security:'Customer separation is by VRF and route-target, not ACLs: the P router holds no customer routes; management by SSH; in production add MD5/TCP-AO on the PE–CE sessions and maximum-prefix per VRF.',
+  faults:[{title:'Route-target import mismatch',symptom:'VPNv4 session up and routes in the VPNv4 table, but the far VRF stays empty: RED-PC-1 cannot reach RED-PC-2.',fix:'Match route-target import on PE-2 VRF RED with PE-1’s export (65000:1).',layer:3},
+   {title:'LDP missing on a core link',symptom:'PE loopbacks ping each other, but VPN traffic dies in the core (no label on P-1’s link).',fix:'mpls ip on the core interface (P-1 and the PE side), check show mpls ldp neighbor.',layer:3},
+   {title:'VPNv4 not activated',symptom:'The iBGP session between PEs is up, but no customer routes arrive.',fix:'address-family vpnv4 / neighbor <PE> activate / neighbor <PE> send-community extended.',layer:3}],
+  realGear:[{title:'Inter-AS and Carrier Supporting Carrier',why:'Not simulated (single provider AS).',how:['Option A/B/C between providers','CsC: label distribution to a customer carrier']}],
+  verify:['RED-PC-1 reaches RED-PC-2 and BLUE-PC-1 reaches BLUE-PC-2 — with the same addresses','RED cannot reach BLUE','P-1 has no customer routes (only labels)','Remove LDP on a core link: VPN traffic stops while loopback pings still work']},
+ {id:'dot1x-nac',level:'expert',category:'Home & office',vendors:['Cisco','Dell'],minutes:90,
+  routing:'A routed core (CORE-1) with the RADIUS and application servers; ACC-1 access ports authenticate: 802.1X for managed PCs (VLAN 10 from RADIUS), MAB for the phone and printer (VLANs 20/40), auth-fail and guest VLAN 900, critical VLAN 950 when RADIUS is unreachable.',
+  security:'Closed-mode access: a port forwards nothing but EAPoL until it authorizes; RADIUS-1 knows ACC-1 as a client with a shared key; wrong passwords land in VLAN 900 (internet-only in production).',
+  faults:[{title:'RADIUS shared key mismatch',symptom:'Every port goes critical (VLAN 950) or fails; RADIUS logs "invalid authenticator" / no reply.',fix:'Set the same key on ACC-1 (radius server … key) and on RADIUS-1 for client 10.0.99.2.',layer:7},
+   {title:'Printer without MAB',symptom:'PRN-1 ends up in the guest VLAN after the 802.1X timeout.',fix:'mab on the port (and its MAC in the RADIUS MAB list).',layer:2},
+   {title:'Wrong user password',symptom:'PC-2 lands in the auth-fail VLAN 900.',fix:'Correct the supplicant credentials (or the user on RADIUS).',layer:7}],
+  realGear:[{title:'Certificates (EAP-TLS) and posture',why:'EAP methods are modelled as success/failure; certificates and posture checks are not simulated.',how:['Issue machine certificates from your CA','Configure EAP-TLS on the RADIUS policy','Add posture (ISE/ClearPass) for compliance VLANs']}],
+  verify:['PC-1 (alice) authorizes by 802.1X into VLAN 10','PHONE-1 and PRN-1 authorize by MAB into VLANs 20 and 40','PC-2 with a wrong password lands in VLAN 900','Power off RADIUS-1: ports move to the critical VLAN 950']},
+ {id:'multicast-video',level:'intermediate',category:'Applications',vendors:['Cisco'],minutes:90,
+  routing:'One video source streams to 239.1.1.1; PIM sparse mode on every routed interface with a static RP builds the tree; receivers join with IGMP; switches snoop so the stream reaches only joined ports.',
+  security:'Multicast scope limited to the campus (no MSDP); in production set ip pim accept-register / rp-announce filters and an IGMP access-group for allowed groups.',
+  faults:[{title:'PIM missing on the RPF interface',symptom:'Unicast pings to the source work, but the receivers get no video; show ip mroute shows a null incoming interface.',fix:'ip pim sparse-mode on the interface toward the source/RP.',layer:3},
+   {title:'No RP configured on a router',symptom:'Receivers on one router never get the stream.',fix:'ip pim rp-address <RP> on every PIM router.',layer:3},
+   {title:'IGMP snooping without a querier',symptom:'Receivers drop after a few minutes.',fix:'Keep a PIM router (or ip igmp snooping querier) in the VLAN.',layer:2}],
+  realGear:[{title:'Anycast RP / MSDP and SSM',why:'The RP is static in this lab; Auto-RP, BSR, MSDP and SSM ranges are not simulated.',how:['ip pim rp-address with anycast loopbacks on two RPs','ip msdp peer between the RPs','ip pim ssm default + IGMPv3 on receiver VLANs']}],
+  verify:['Joined receivers get the stream','A host that did not join sees nothing','The stream is not flooded to unjoined ports (IGMP snooping)']},
  {id:'colo-mmr',level:'expert',category:'Data center',vendors:['Juniper','Palo Alto Networks','Arista'],minutes:90,
   routing:'eBGP to two carriers through meet-me-room cross-connects; local preference makes Carrier 1 primary; your prefix is announced to both.',
   security:'Prefix filters in and out (no route leaks), firewall between the edge and the cage.',
@@ -162,6 +197,8 @@ export function buildHowTo(id:ScenarioId,mode:GuideMode='simple',o:{vendor?:HowT
  const steps:GuideStep[]=fromBuildSteps(bsteps,`${id}:`).map((s,i)=>typed({...enrich(s,target.board),source:'howto' as const,...(s.extra?{expertOnly:true}:{})},bsteps[i],i,sessions));
 
  // failover drills (dual-ISP campus): do it on the map, the check proves it on a copy of the board
+ // v45 drills: prove the design's behaviour on a copy of the board (TE exit, VPN separation, NAC fallbacks, multicast)
+ if(id==='bgp-te'||id==='mpls-l3vpn'||id==='dot1x-nac'||id==='multicast-video')steps.push(...deepDrills(id,target.board));
  if(id==='dual-isp-campus'){const at=steps.map(x=>x.phase).lastIndexOf('l3');const nat=perEgressNatSteps(target.board,bsteps,sessions);steps.splice(at<0?steps.length:at+1,0,...nat.filter(x=>x.phase!=='failover'));steps.push(...dualIspDrills(target.board),...nat.filter(x=>x.phase==='failover'));}
  // SD-WAN on the branch edges the variant actually built: a real, checked step (FortiOS CLI / Meraki dashboard)
  const sd=id==='sdwan-branch'?sdwanSteps(target.board):[];
@@ -257,6 +294,42 @@ const named=(b:Board,n:string)=>b.devices.find(d=>d.name===n);
 const pingOk=(b:Board,from:string,ip:string)=>{try{return reach(b,from,ip);}catch{return false;}};
 /** The reference campus's three drills: power off D-SW1, power off R1, cut A-SW1's uplink to D-SW1. Each check applies the
     failure to a copy of the current board and pings from the hosts that must survive it. */
+/** v45 drills on the deep-protocol scenarios: each check measures the behaviour on a copy of the board. */
+export function deepDrills(id:ScenarioId,target:Board):GuideStep[]{
+ const off=(n:string)=>(b:Board):Board=>({...b,devices:b.devices.map(d=>d.name===n?{...d,power:false}:d)});
+ const cut=(a:string,z:string)=>(b:Board):Board=>{const A=named(b,a)?.id,Z=named(b,z)?.id;return {...b,cables:b.cables.filter(c=>!((c.a.device===A&&c.b.device===Z)||(c.a.device===Z&&c.b.device===A)))};};
+ const mk=(key:string,title:string,why:string,ui:string[],dev:string,check:(b:Board)=>{ok:boolean;detail:string},expect:string,topics:WhyTopic[]):GuideStep|undefined=>{const d=named(target,dev);return d?{id:`drill:${key}`,phase:'failover',title,why,source:'howto',onDemand:true,do:{ui},target:{kind:'device',deviceId:d.id},check,expect,topics}:undefined;};
+ const path=(b:Board,from:string,ip:string)=>{const f=named(b,from);return f?pathOfNames(b,f.id,ip):[];};
+ const out:(GuideStep|undefined)[]=[];
+ if(id==='bgp-te')out.push(
+  mk('bgp-out','Drill: which exit does HOST-1 use?','Local-preference 200 on ISP-A routes makes EDGE-A the exit for the whole AS — every router prefers the higher local-pref.',['From HOST-1: tracert 8.8.8.8','On CORE-1: show ip bgp 8.8.8.8 — the best path (">") has local-pref 200 via EDGE-A'],'HOST-1',
+   b=>{const p=path(b,'HOST-1','8.8.8.8');return p.includes('EDGE-A')?{ok:true,detail:`Outbound: ${p.join(' → ')} (local-pref 200 wins).`}:{ok:false,detail:`Outbound goes ${p.join(' → ')||'nowhere'} — check the ISP-A-IN route-map (set local-preference 200) on EDGE-A.`};},'The trace leaves through EDGE-A and ISP-A',['bgp-attributes']),
+  mk('bgp-in','Drill: which way does the internet come back?','AS-path prepend (and MED) toward ISP-B make the path through ISP-B look worse to the internet, so replies come back through ISP-A.',['On INET: show ip bgp 203.0.113.0 — the path via ISP-B shows 65010 65010 65010','From INET: traceroute 203.0.113.10'],'INET',
+   b=>{const p=path(b,'INET','203.0.113.10');return p.includes('ISP-A')?{ok:true,detail:`Inbound: ${p.join(' → ')} (the prepended path via ISP-B loses).`}:{ok:false,detail:`Inbound arrives ${p.join(' → ')||'nowhere'} — apply the prepend route-map outbound to ISP-B on EDGE-B.`};},'INET reaches 203.0.113.10 through ISP-A',['bgp-attributes']),
+  mk('bgp-fail','Drill: cut EDGE-A’s ISP-A link — both directions move to ISP-B','When the preferred path disappears BGP withdraws it; the next-best (ISP-B) takes over in both directions.',['Keep a ping from HOST-1 to 8.8.8.8 running','Delete the cable between EDGE-A and ISP-A','Watch replies resume via EDGE-B (show ip bgp on CORE-1)','Put the cable back: traffic returns to ISP-A'],'EDGE-A',
+   b=>{const t=cut('EDGE-A','ISP-A')(b);const o=path(t,'HOST-1','8.8.8.8'),i=path(t,'INET','203.0.113.10');const ok=pingOk(t,named(t,'HOST-1')!.id,'8.8.8.8')&&o.includes('EDGE-B')&&i.includes('ISP-B');return ok?{ok,detail:`With ISP-A cut: out ${o.join(' → ')}, in ${i.join(' → ')}.`}:{ok,detail:'With ISP-A cut HOST-1 does not fail over to ISP-B — check EDGE-B’s eBGP session and next-hop-self.'};},'Replies resume through ISP-B',['bgp','bgp-attributes']),
+  mk('bgp-rr','Drill: power off RR-1 — RR-2 keeps the routes flowing','Two route reflectors in one cluster: every client peers with both, so losing one costs nothing.',['Select RR-1 → Physical → power off','On CORE-1: show ip bgp summary — the RR-2 session still carries the routes'],'RR-1',
+   b=>{const t=off('RR-1')(b);return pingOk(t,named(t,'HOST-1')!.id,'8.8.8.8')?{ok:true,detail:'With RR-1 off HOST-1 still reaches the internet through RR-2.'}:{ok:false,detail:'With RR-1 off the internet is gone — every client must peer with both reflectors.'};},'HOST-1 still reaches 8.8.8.8',['route-reflector']));
+ if(id==='mpls-l3vpn')out.push(
+  mk('vpn-same','Drill: the same addresses, two customers, no mixing','RED and BLUE both use 10.1.0.0/24 and 10.2.0.0/24; VRFs and route-targets keep them apart.',['From RED-PC-1: ping 10.2.0.10 (RED-PC-2 answers)','From BLUE-PC-1: ping 10.2.0.10 (BLUE-PC-2 answers — same address, other customer)','On PE-1: show ip route vrf RED and vrf BLUE'],'PE-1',
+   b=>{const r=pingOk(b,named(b,'RED-PC-1')!.id,'10.2.0.10'),u=pingOk(b,named(b,'BLUE-PC-1')!.id,'10.2.0.10');return r&&u?{ok:true,detail:'RED reaches RED and BLUE reaches BLUE with identical addresses.'}:{ok:false,detail:`${r?'':'RED '}${u?'':'BLUE '}cannot reach its other site — check route-targets and the VPNv4 session.`};},'Both customers reach their own far site',['vrf','rd-rt']),
+  mk('vpn-p','Drill: what does P-1 know?','P-1 switches labels only: it has no customer routes at all — that is what lets one core carry thousands of VRFs.',['On P-1: show ip route — only core links and loopbacks','On P-1: show mpls forwarding-table — labels for the PE loopbacks'],'P-1',
+   b=>{const p=named(b,'P-1')!;const n=p.net as {vrfs?:object;bgp?:unknown}|undefined;return !n?.vrfs&&!n?.bgp?{ok:true,detail:'P-1 runs no VRFs and no BGP — labels only.'}:{ok:false,detail:'P-1 carries VRF or BGP config — the core should be customer-free.'};},'P-1 has no customer state',['mpls-ldp']),
+  mk('vpn-ldp','Drill: remove LDP on P-1’s link to PE-2 — VPN traffic stops, loopback pings do not','VPN packets need a label path end to end; plain IP still works, so this fault hides from pings between routers.',['On P-1: interface toward PE-2 → no mpls ip','From RED-PC-1: ping 10.2.0.10 fails; from PE-1: ping 10.0.0.3 source Loopback0 works','Put mpls ip back'],'P-1',
+   b=>{const t=structuredClone(b);const p=named(t,'P-1')!,pe2=named(t,'PE-2')!;const c=t.cables.find(x=>(x.a.device===p.id&&x.b.device===pe2.id)||(x.b.device===p.id&&x.a.device===pe2.id));const port=c?(c.a.device===p.id?c.a.port:c.b.port):undefined;
+    if(port&&p.net?.ifaces?.[port])delete (p.net.ifaces[port] as {mpls?:boolean}).mpls;const broke=!pingOk(t,named(t,'RED-PC-1')!.id,'10.2.0.10');return broke?{ok:true,detail:'Without LDP on that link RED-PC-1 loses RED-PC-2 — exactly as expected.'}:{ok:false,detail:'VPN traffic still flows without LDP — the label path is not where you think.'};},'RED-PC-1 → RED-PC-2 fails until mpls ip is back',['mpls-ldp']));
+ if(id==='dot1x-nac')out.push(
+  mk('nac-who','Drill: who got in, and how?','Each port ends in a state you can explain: 802.1X user, MAB device, auth-fail VLAN.',['On ACC-1: show access-session','Compare each port: method (dot1x / mab), status and VLAN'],'ACC-1',
+   b=>{const s=sessions(b,'ACC-1');const ok=s.some(x=>x.method==='dot1x'&&x.status==='authorized')&&s.some(x=>x.method==='mab'&&x.status==='authorized');return ok?{ok,detail:s.map(x=>`${x.port}: ${x.method} ${x.status}${x.vlan?` (VLAN ${x.vlan})`:''}`).join(' · ')}:{ok,detail:'No port authorized by both 802.1X and MAB yet — check RADIUS and the port settings.'};},'PC-1 by 802.1X, the phone and printer by MAB',['dot1x','mab']),
+  mk('nac-dead','Drill: power off RADIUS-1 — ports fall back to the critical VLAN','With no server the switch authorizes ports into the critical VLAN instead of locking everyone out.',['Select RADIUS-1 → Physical → power off','On ACC-1: show access-session — status critical, VLAN 950','Power RADIUS-1 back on: ports re-authenticate'],'RADIUS-1',
+   b=>{const s=sessions(off('RADIUS-1')(b),'ACC-1');return s.length&&s.every(x=>x.status==='critical')?{ok:true,detail:`With RADIUS down every port is critical (VLAN ${s[0].vlan}).`}:{ok:false,detail:'Ports do not move to the critical VLAN — configure authentication event server dead action authorize vlan 950.'};},'Every port shows critical',['nac-vlans','radius']));
+ if(id==='multicast-video'){const src=target.devices.find(d=>/cam|src|source|video/i.test(d.name)&&['server','workstation'].includes(d.kind));
+  out.push(mk('mc-join','Drill: send the stream — who receives it?','Only hosts that joined the group get it; IGMP snooping keeps it off the other ports.',['From the source: send to 239.1.1.1','On the switch: show ip igmp snooping groups','On the last-hop router: show ip mroute 239.1.1.1'],src?.name??'',
+   b=>{try{const r=createNetRuntime().mcastSend?.(b,src!.id,'239.1.1.1',{count:1});return r&&r.receivers.length?{ok:true,detail:`Receivers: ${r.receivers.map(x=>named(b,x)?.name??b.devices.find(d=>d.id===x)?.name??x).join(', ')}${r.missed.length?` · missed: ${r.missed.map(m=>m.why).join('; ')}`:''}`}:{ok:false,detail:'Nobody receives the stream — check IGMP joins, PIM on every routed link and the RP.'};}catch{return {ok:false,detail:'The engine could not send the stream.'};}},'Joined receivers get the stream',['igmp','pim-sm','igmp-snooping']));}
+ return out.filter((x):x is GuideStep=>!!x);
+}
+const pathOfNames=(b:Board,from:string,ip:string)=>{try{return lpPath(b,from,ip);}catch{return [];}};
+const sessions=(b:Board,sw:string)=>{const d=named(b,sw);if(!d)return [];try{return createNetRuntime().authSessions?.(b,d.id)??[];}catch{return [];}};
 export function dualIspDrills(target:Board):GuideStep[]{
  const D1=named(target,'D-SW1'),R1=named(target,'R1'),A1=named(target,'A-SW1'),PC1=named(target,'PC1'),PC4=named(target,'PC4');if(!D1||!R1||!A1||!PC1)return [];
  const off=(id:string)=>(b:Board):Board=>({...b,devices:b.devices.map(d=>d.id===id?{...d,power:false}:d)});

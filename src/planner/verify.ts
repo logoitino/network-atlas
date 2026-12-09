@@ -44,6 +44,8 @@ export function leaseAll(b:Board,ids:string[]):{board:Board;ok:number;failed:str
   upCache.set(sw.id,r);return r;};
  const grp=(id:string):string|undefined=>{const d=at(b,id);if(!d)return;const w=d.net?.wifi;if(w)return `wifi|${w.ap??''}|${w.ssid}`;
   const c=b.cables.find(x=>x.a.device===id||x.b.device===id);if(!c)return;const o=c.a.device===id?c.b:c.a,sw=at(b,o.device);if(!sw||sw.kind!=='switch')return;
+  // an authenticated port gets its VLAN from RADIUS, per endpoint: never share a lease across such ports
+  if((sw.net?.ifaces?.[o.port] as {auth?:unknown}|undefined)?.auth)return;
   const pp=sw.portProfiles?.[o.port];
   const vlan=pp?.mode==='access'?`a${pp.vlan}`:pp?.mode==='trunk'?`n${sw.net?.ifaces?.[o.port]?.nativeVlan??1}`:'a1';
   const anchor=sw.net?.svis?.[vlan.slice(1)]?.ip?sw.id:upOf(sw);
@@ -60,7 +62,7 @@ export function leaseAll(b:Board,ids:string[]):{board:Board;ok:number;failed:str
   while(used.has(n2ip(n)))n++;
   assigned.set(id,n2ip(n));used.add(n2ip(n));next.set(key,n+1);
  }
- const leased:Board={...b,devices:b.devices.map(d=>{const l=first.get(d.id);return l?{...d,net:{...d.net,host:{mode:'dhcp' as const},lease:{...l,ip:assigned.get(d.id)!}}}:d;})};
+ const leased:Board={...b,devices:b.devices.map(d=>{const l=first.get(d.id);return l?{...d,net:{...d.net,host:{...(d.net?.host??{}),mode:'dhcp' as const} as NonNullable<NonNullable<Device['net']>['host']>,lease:{...l,ip:assigned.get(d.id)!}}}:d;})};
  // Confirm one renewal per pool on the final board (the path of every host was proven in pass 1).
  const rt2=createNetRuntime(),seen=new Set<string>();let ok=0;
  withBoardCache(leased,()=>{for(const [id,l] of first){const key=`${l.server}|${l.gateway}|${l.mask}`;if(seen.has(key)){ok++;continue;}seen.add(key);

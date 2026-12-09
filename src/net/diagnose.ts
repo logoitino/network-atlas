@@ -8,6 +8,7 @@
 import type {Board,Device,Cable} from '../board.ts';
 import {at,ports} from '../board.ts';
 import type {GuideTarget} from '../learn/howto.ts';
+import {protocolFaults,protocolAreas,areaLabel,type ProtoArea} from './diagnose45.ts';
 import {fhrpProtoOf,fhrpVipMismatches,fhrpSplits,buildCtx,deliver,hostAddressOf,isHostDev,isRouterDev,isL2Port,ospfArea,isPassive,wifiAssociations,ifName,shortIf,BCAST,Rec,voiceOf,type Ctx,type L3If} from './topology.ts';
 import {portProfile} from '../switching.ts';
 import {createNetRuntime,isInternetNode} from './engine.ts';
@@ -31,7 +32,9 @@ export type Goal=
  |{kind:'routeLearned';device:string;prefix:string;protocol?:'ospf'|'bgp'|'eigrp'|'rip'|'static'|'connected'}
  |{kind:'neighborUp';device:string;protocol:'ospf'|'bgp'|'eigrp'|'lacp'|'hsrp'|'stp'|'cdp'|'lldp';peer?:string}
  |{kind:'wifiJoin';client:string;ssid?:string}
- |{kind:'linkUp';a:{device:string;port?:string};b:{device:string;port?:string}};
+ |{kind:'linkUp';a:{device:string;port?:string};b:{device:string;port?:string}}
+ /** v45: control-plane health of a protocol area (BGP / MPLS L3VPN / 802.1X / multicast) */
+ |{kind:'protocol';area:ProtoArea};
 export type Layer='power'|'physical'|'datalink'|'network'|'transport'|'service'|'policy';
 export type FixIntent={device:string;intent:string;params:Record<string,unknown>};
 export type Fault={id:string;layer:Layer;severity:'error'|'warning'|'info';title:string;why:{beginner:string;expert:string};evidence:string[];targets:GuideTarget[];
@@ -293,7 +296,8 @@ function labelOf(b:Board,g:Goal):string{const N=(id:string)=>at(b,id)?.name??id;
  switch(g.kind){case 'reach':return `${N(g.from)} ${g.expect==='block'?'cannot reach':'reaches'} ${T(g.to)}${g.port?` (${g.proto??'tcp'}/${g.port})`:''}`;case 'getDhcp':return `${N(g.host)} gets an address by DHCP`;case 'internet':return `${N(g.host)} reaches the internet`;
   case 'vlanMember':return `${N(g.host)} is in VLAN ${g.vlan}`;case 'redundancy':return `${N(g.from)} still reaches ${T(g.to)} when ${g.fail.device?N(g.fail.device):g.fail.cable?'that cable':`${N(g.fail.port!.device)} ${g.fail.port!.port}`} fails`;
   case 'routeLearned':return `${N(g.device)} learns ${g.prefix}${g.protocol?` by ${g.protocol.toUpperCase()}`:''}`;case 'neighborUp':return g.protocol==='hsrp'?`${N(g.device)}'s gateway redundancy (${fhrpLabel(at(b,g.device))}) peers agree`:`${N(g.device)} has a ${g.protocol.toUpperCase()} neighbor${g.peer?` ${N(g.peer)}`:''}`;case 'wifiJoin':return `${N(g.client)} joins Wi-Fi${g.ssid?` ${g.ssid}`:''}`;
-  case 'linkUp':return `${N(g.a.device)} ↔ ${N(g.b.device)} link is up`;}}
+  case 'linkUp':return `${N(g.a.device)} ↔ ${N(g.b.device)} link is up`;
+  case 'protocol':return areaLabel[g.area];}}
 
 function pathOf(r:SimResult):Diagnosis['path']{const out:NonNullable<Diagnosis['path']>=[];for(const e of r.events){if(e.action!=='forward'&&e.action!=='send'&&e.action!=='receive')continue;if(e.kind==='ARP')continue;if(out.at(-1)?.device===e.device)continue;out.push({device:e.device,...(e.fromPort?{inPort:e.fromPort}:{}),...(e.toPort?{outPort:e.toPort}:{})});if(out.length>24)break;}return out;}
 
@@ -306,6 +310,7 @@ export function diagnoseGoal(b0:Board,rt0:NetRuntime|undefined,goal:Goal):Diagno
  const done=(b:Board,faults:Fault[],ok:boolean,summary:string,path?:Diagnosis['path']):Diagnosis=>{faults.sort((p,q)=>LAYER_RANK[p.layer]-LAYER_RANK[q.layer]);return {goal,label,ok,faults,...(path?.length?{path}:{}),summary:ok?summary:faults[0]?`Fails: ${faults[0].title}`:summary};};
  const mk=(b:Board):Ctx2=>({b,c:buildCtx(b),goal,verify,out:[]});
  switch(goal.kind){
+  case 'protocol':{const fs=protocolFaults(b0,goal.area).map(f=>({...f,verify}));return done(b0,fs as Fault[],!fs.some(f=>f.severity==='error'),fs.length?'':`Works: ${label}`);}
   case 'reach':case 'internet':case 'redundancy':{
    let b=b0;
    if(goal.kind==='redundancy'){const f=goal.fail;b=clone(b0);if(f.device){const d=b.devices.find(x=>x.id===f.device);if(d)d.power=false;}if(f.cable)b.cables=b.cables.filter(cb=>cb.id!==f.cable);if(f.port){const d=b.devices.find(x=>x.id===f.port!.device);if(d)d.disabled=[...d.disabled,f.port.port];}}
@@ -408,6 +413,7 @@ export function inferGoals(b:Board):{goal:Goal;label:string;why:string}[]{const 
  if(!routing)for(const h of hosts)for(const o of hosts){if(h.id>=o.id)continue;const a=hostAddressOf(h),z=hostAddressOf(o);if(a.ip&&z.ip&&a.mask&&sameNet(z.ip,a.ip,a.mask)){push({kind:'reach',from:h.id,to:o.id},'hosts on the same network reach each other');break;}}
  /* every first-hop redundancy group: its peers must agree (VIP, version, auth) */
  {const fh=new Set<string>();for(const d of b.devices){const n=d.net;if(!n||d.kind==='patch')continue;const has=Object.values(n.svis??{}).some(x=>x.standby&&Object.keys(x.standby).length)||Object.values(n.ifaces??{}).some(x=>x.standby&&Object.keys(x.standby).length);if(!has)continue;const nets=[...Object.values(n.svis??{}),...Object.values(n.ifaces??{})].filter(x=>x.standby&&x.ip&&x.mask).map(x=>netOf(x.ip!,x.mask!));if(nets.some(z=>fh.has(z)))continue;nets.forEach(z=>fh.add(z));push({kind:'neighborUp',device:d.id,protocol:'hsrp'},'gateway-redundancy peers must agree on the virtual IP, version and authentication');}}
+ for(const a of protocolAreas(b))push({kind:'protocol',area:a},'this network runs '+a.toUpperCase()+': its control plane should be consistent');
  const seen=new Set<string>();return out.filter(g=>{const k=JSON.stringify(g.goal);if(seen.has(k))return false;seen.add(k);return true;}).slice(0,30);}
 export function checkSetup(b:Board,rt?:NetRuntime):Diagnosis[]{const r=inferGoals(b).map(g=>{const d=diagnoseGoal(b,rt,g.goal);
   /* an inferred host-to-host goal that fails only on an access list / zone policy is most likely deliberate isolation (guest, cameras): report it, not as a failure */

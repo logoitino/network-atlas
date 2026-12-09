@@ -1,6 +1,7 @@
 /* Juniper Junos CLI: operational `>` and configuration `#` with a candidate configuration of
    `set` statements. The candidate is applied to Device.net only on `commit`. */
 import {portMedium as __pm} from '../board.ts';
+import {junos45Parse,junos45Set,junos45Show,junos45FixGroups,junos45Mop,type J45Api} from './junos45.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {portShow} from './portshow.ts';
 import type {Ip6If} from '../net/types.ts';
@@ -34,6 +35,7 @@ export function junosSet(d:Device):string[]{
  for(const p of ports(d)){const c=n.ifaces?.[p]??{},I=ifn(d,p);
   if(c.channelGroup){L.push(`set interfaces ${I} ${/^ge-/.test(I)?'ether':'ether'}-options 802.3ad ae${c.channelGroup.id}`);continue;}
   if(c.description)L.push(`set interfaces ${I} description "${c.description}"`);
+  if(c.voiceVlan!==undefined)L.push(`set switch-options voip interface ${I}.0 vlan ${n.vlans?.[String(c.voiceVlan)]??c.voiceVlan}`); /* ELS voice VLAN — kept across commits */
   if(d.disabled.includes(p))L.push(`set interfaces ${I} disable`);
   {const x=c as IfExt;if(x.mtu)L.push(`set interfaces ${I} mtu ${x.mtu}`);if(c.speed&&c.speed!=='auto')L.push(`set interfaces ${I} speed ${({'10':'10m','100':'100m','1000':'1g','10000':'10g','25000':'25g','40000':'40g','100000':'100g','400000':'400g'} as Record<string,string>)[c.speed]??c.speed}`);
    if(x.fec)L.push(`set interfaces ${I} gigether-options fec ${x.fec==='rs'?'fec91':x.fec==='fc'?'fec74':'none'}`);
@@ -65,7 +67,7 @@ export function junosSet(d:Device):string[]{
    const v=Object.entries(n.svis??{}).find(([,s])=>s.ip&&s.mask&&inSubnet(s.ip,p.network,p.mask))?.[0];if(v)L.push(`set system services dhcp-local-server group ${p.name} interface irb.${v}`);}}
  for(const [k,l] of Object.entries(n.loopbacks??{}))if(l.ip&&l.mask)L.push(`set interfaces lo0 unit ${k} family inet address ${l.ip}/${mask2len(l.mask)}`);
  for(const [v,nm] of Object.entries(n.vlans??{})){L.push(`set vlans ${nm} vlan-id ${v}`);if(n.svis?.[v])L.push(`set vlans ${nm} l3-interface irb.${v}`);}
- for(const r of n.routes??[])L.push(r.ad&&r.ad!==5?`set routing-options static route ${r.prefix}/${mask2len(r.mask)} qualified-next-hop ${r.nextHop} preference ${r.ad}`:`set routing-options static route ${r.prefix}/${mask2len(r.mask)} next-hop ${r.nextHop}`); /* a backup next-hop with its own preference is a qualified-next-hop (two plain next-hops = ECMP) */
+ for(const r of (n.routes??[]).filter(x=>!(x as {vrf?:string}).vrf))L.push(r.ad&&r.ad!==5?`set routing-options static route ${r.prefix}/${mask2len(r.mask)} qualified-next-hop ${r.nextHop} preference ${r.ad}`:`set routing-options static route ${r.prefix}/${mask2len(r.mask)} next-hop ${r.nextHop}`); /* a backup next-hop with its own preference is a qualified-next-hop (two plain next-hops = ECMP) */
  {const x=n as NetExt&{ipv6Routes?:{prefix:string;len:number;nextHop?:string}[];loopbacks?:Record<string,{ipv6?:Ip6If}>};const v6=(nm:string,u:string,v?:Ip6If)=>{if(!v)return;for(const a of v.addresses??[])L.push(`set interfaces ${nm} unit ${u} family inet6 address ${a.addr}/${a.len}${a.eui64?' eui-64':''}`);if((v.addresses?.length)&&!v.nd?.suppressRa)L.push(`set protocols router-advertisement interface ${nm}.${u}`);if(v.ospf)L.push(`set protocols ospf3 area ${areaDot(v.ospf.area)} interface ${nm}.${u}`);};
   for(const p of ports(d)){const c=n.ifaces?.[p] as {ipv6?:Ip6If;sub?:Record<string,{ipv6?:Ip6If}>}|undefined;if(!c)continue;v6(ifn(d,p),'0',c.ipv6);for(const [k,sb] of Object.entries(c.sub??{}))v6(ifn(d,p),k,sb.ipv6);}
   for(const [k,s2] of Object.entries(n.svis??{}))v6('irb',k,(s2 as {ipv6?:Ip6If}).ipv6);for(const [k,l2] of Object.entries(x.loopbacks??{}))v6('lo0',k,l2.ipv6);
@@ -86,8 +88,10 @@ export function junosSet(d:Device):string[]{
  {const sv=n.services??{};if(n.domain)L.push(`set system domain-name ${n.domain}`);for(const x of n.nameServers??[])L.push(`set system name-server ${x}`);if(sv.ssh?.enabled)L.push('set system services ssh');if(sv.telnet?.enabled)L.push('set system services telnet');if(sv.http?.enabled)L.push(`set system services web-management ${sv.http.https?'https':'http'}`);
   for(const x of sv.ntp?.servers??[])L.push(`set system ntp server ${x}`);for(const c of sv.snmp?.communities??[])L.push(`set snmp community ${c.name} authorization read-${c.mode==='ro'?'only':'write'}`);for(const h of sv.syslog?.hosts??[])L.push(`set system syslog host ${h} any notice`);
   for(const u of n.users??[])L.push(`set system login user ${u.name} class ${u.privilege>=15?'super-user':'read-only'} authentication encrypted-password "$6$${(u.secret??'').length}"`);}
+ junos45FixGroups(n,L);L.push(...junos45Set(J45,d,n)); /* v45: VRFs, MPLS/LDP, BGP policy, 802.1X, multicast (src/cli/junos45.ts) */
  return L;
 }
+const J45:J45Api={resolveIf:(d,x)=>resolveIf(d,x),ifn:(d,p)=>ifn(d,p),ports:(d)=>ports(d)};
 type Commit={at:string;set:string[]};
 const commits=(d:Device):Commit[]=>((d.net??{}) as {junosCommits?:Commit[]}).junosCommits??[];
 const vname=(n:NetExt,v:number)=>n.vlans?.[String(v)]??`vlan${v}`;
@@ -145,7 +149,7 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
   else if(l==='set system management-instance')mgmtInst=true;
   else if((m=l.match(/^set interfaces (?:em0|fxp0) unit 0 family inet address (\S+)\/(\d+)$/))){if(!isIp(m[1])||+m[2]>32)return {ok:false,err:bad(l,m[1])};mgmtX.ip=m[1];mgmtX.mask=len2mask(+m[2]);}
   else if((m=l.match(/^set routing-instances mgmt_junos routing-options static route 0\.0\.0\.0\/0 next-hop (\S+)$/))){if(!isIp(m[1]))return {ok:false,err:bad(l,m[1])};mgmtX.gateway=m[1];}
-  else if(/^set routing-instances /.test(l))return {ok:false,err:`[edit routing-instances]\n  '${l.slice(4)}'\n    only the management instance (mgmt_junos with set system management-instance) is supported on this switch\nerror: configuration check-out failed`};
+  else if(/^set routing-instances /.test(l))continue; /* v45: parsed by junos45Parse */
   else if((m=l.match(/^set vlans (\S+) forwarding-options storm-control (\S+)$/))){const sp=stormProfiles[m[2]];if(sp===undefined)return {ok:false,err:`[edit vlans ${m[1]} forwarding-options]\n  'storm-control ${m[2]}'\n    Referenced storm-control profile ${m[2]} is not defined\nerror: configuration check-out failed`};vlanStorm[m[1]]=sp;vlanStormName[m[1]]=m[2];}
   else if((m=l.match(/^set forwarding-options dhcp-relay server-group (\S+) (\S+)$/))){if(!isIp(m[2]))return {ok:false,err:bad(l,m[2])};(relayServers[m[1]]??=[]).push(m[2]);}
   else if((m=l.match(/^set forwarding-options dhcp-relay group (\S+) (active-server-group (\S+)|interface irb\.(\d+))$/))){const g=relayGroups[m[1]]??={ifs:[]};if(m[3])g.sg=m[3];if(m[4])g.ifs.push(m[4]);}
@@ -224,6 +228,7 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
  for(const [k,p] of Object.entries(routePref))for(const r of n.routes!)if(`${r.prefix}/${r.mask}`===k&&r.ad===undefined)r.ad=p;
  /* Junos always routes between its L3 interfaces (irb, routed ports, static routes) — there is no `ip routing` switch */
  if(Object.values(n.svis??{}).some(x=>x.ip)&&(n.routes!.length||Object.values(n.svis??{}).filter(x=>x.ip).length>1)||Object.values(n.ifaces??{}).some(x=>x.ip&&x.routed)||n.ospf||n.bgp)n.ipRouting=true;else if(d.kind==='switch')delete n.ipRouting;
+ {const e45=junos45Parse(J45,d,n,lines);if(e45)return {ok:false,err:e45};}
  n.saved=false;
  {/* OSPFv3 per interface; Junos sends router advertisements only where `protocols router-advertisement` lists the interface */
   for(const x of v6ifs){if(!raIfs.has(x.key))x.v.nd={...x.v.nd,suppressRa:true};const o=ospf3[x.key];if(o){x.v.ospf={pid:1,area:o.area};}}
@@ -329,6 +334,7 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  const line=raw.trim().replace(/\s+/g,' ');const s:CliSession={...session,history:line?[...(session.history??[]),line].slice(-50):session.history};
  const out=(output:string,extra:Partial<CliResult>={}):CliResult=>({board:b,session:s,output,...extra});
 
+ if(s.mode!=='config'){const x=junos45Mop(b,d,s,line,junosSet,renderTree);if(x)return x as CliResult;} /* v45 rescue / file copy of the configuration (before the firmware file commands) */
  {const fw=junosFw(b,d,s as never,line,rt);if(fw)return fw;}
  if(!line)return out('');
  /* v40: per-port shows from the engine's PortDetail (operational mode, or `run` in configuration mode) */
@@ -355,6 +361,8 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
    return out([`PING ${ip} (${ip}): 56 data bytes`,...L,'',`--- ${ip} ping statistics ---`,`${n} packets transmitted, ${good.length} packets received, ${Math.round((n-good.length)/n*100)}% packet loss`,...(good.length?[`round-trip min/avg/max/stddev = ${mn.toFixed(3)}/${avg.toFixed(3)}/${mx.toFixed(3)}/${sd.toFixed(3)} ms`]:[])].join('\n'),{events:r.events});}
   m=line.match(/^traceroute (\S+)$/);
   if(m){if(!rt)return out('traceroute: network simulation engine not loaded');const ip=isIp(m[1])?m[1]:rt.resolve(b,m[1]);if(!ip)return out(`traceroute: unknown host ${m[1]}`);const r=rt.traceroute(b,d.id,ip);return out([`traceroute to ${ip} (${ip}), 30 hops max, 52 byte packets`,...hopsFrom(r.output,r.events).map((h,i)=>` ${i+1}  ${h?`${h} (${h})  1.123 ms  0.912 ms  0.877 ms`:'* * *'}`)].join('\n'),{events:r.events});}
+  {const x=junos45Show(J45,b,d,line,rt);if(x!==undefined)return out(x);}
+  {const x=junos45Mop(b,d,s,line,junosSet,renderTree);if(x)return x as CliResult;}
   for(const [re,fn] of OPS){const mm=line.match(re);if(mm){const r=fn(b,d,mm,s,rt);return typeof r==='string'?out(r):{board:b,session:s,output:'',...r};}}
   if(/^rollback\b/.test(line))return out(`${' '.repeat(pr.length+1)}^\nerror: 'rollback' is a configuration-mode command — type \`configure\` first`);
   if(/^commit\b/.test(line))return out(`${' '.repeat(pr.length+1)}^\nerror: 'commit' is a configuration-mode command — type \`configure\` first`);
@@ -363,6 +371,7 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
   return out(syntax(line.split(' ')[0],'unknown command.'));
  }
  // configuration mode
+ {const x=junos45Mop(b,d,{...s,candidate:s.candidate??junosSet(d)},line,junosSet,renderTree);if(x)return x as CliResult;}
  const cand=s.candidate??junosSet(d);
  const keep=(c:string[],output:string,extra:Partial<CliSession>={}):CliResult=>({board:b,session:{...s,candidate:c,...extra},output});
  if(line==='?')return keep(cand,'Possible completions:\n  commit               Commit current set of changes\n  delete               Delete a data element\n  exit                 Exit from this level\n  rollback             Roll back to previous committed configuration\n  run                  Run an operational-mode command\n  set                  Set a parameter\n  show                 Show a parameter\n  top                  Exit to top level of configuration');

@@ -55,7 +55,7 @@ export function interiorBudget(reveals:ReadonlyMap<string,number>,max=4,min=.01)
 }
 
 /* ------------------------------------------------------------------ furnishing (metres; 1 site unit = 0.1 m) */
-export type Item={kind:'desk'|'table'|'sofa'|'bed'|'tvstand'|'shelf'|'rack'|'tray'|'wall'|'counter';floor?:number;x:number;y:number;z:number;w:number;h:number;d:number;color:string};
+export type Item={kind:'desk'|'chair'|'table'|'sofa'|'bed'|'tvstand'|'shelf'|'rack'|'tray'|'wall'|'counter'|'rug'|'plant';floor?:number;x:number;y:number;z:number;w:number;h:number;d:number;color:string};
 export type DevPlace={id:string;role:Role;x:number;y:number;z:number;w:number;h:number;d:number;shape:'box'|'disc';zone?:string;floor:number};
 const S=.1,FLOOR_H=3.6;
 const homeRoom=(z:SiteZone)=>/living|lounge|family/i.test(z.name)?'living':/bed/i.test(z.name)?'bed':/office|study/i.test(z.name)?'office':/kitchen|dining/i.test(z.name)?'kitchen':'other';
@@ -71,7 +71,7 @@ export function furnishSite(board:Board,site:Site):{items:Item[];devices:DevPlac
    items.push({kind:'wall',x:x0+w/2,y:yb+h/2,z:z0,w,h,d:t,color:c},{kind:'wall',x:x0,y:yb+h/2,z:z0+d/2,w:t,h,d,color:c},{kind:'wall',x:x0+w,y:yb+h/2,z:z0+d/2,w:t,h,d,color:c});
    const gap=Math.min(1.2,w*.3);items.push({kind:'wall',x:x0+(w-gap)/4,y:yb+h/2,z:z0+d,w:(w-gap)/2,h,d:t,color:c},{kind:'wall',x:x0+w-(w-gap)/4,y:yb+h/2,z:z0+d,w:(w-gap)/2,h,d:t,color:c});
    if(home){const k=homeRoom(z),cx=x0+w/2,cz=z0+d/2;
-    if(k==='living'){items.push({kind:'sofa',x:cx,y:yb+.4,z:z0+d*.72,w:Math.min(2.4,w*.5),h:.8,d:.9,color:'#8a9bb0'},{kind:'tvstand',x:cx,y:yb+.25,z:z0+.45,w:Math.min(1.8,w*.4),h:.5,d:.45,color:'#6b5a4b'});}
+    if(k==='living'){items.push({kind:'rug',x:cx,y:yb+.13,z:cz,w:Math.min(3,w*.55),h:.02,d:Math.min(2.2,d*.45),color:'#b9837a'},{kind:'plant',x:x0+.5,y:yb+.45,z:z0+.5,w:.45,h:.9,d:.45,color:'#5f8f4a'});items.push({kind:'sofa',x:cx,y:yb+.4,z:z0+d*.72,w:Math.min(2.4,w*.5),h:.8,d:.9,color:'#8a9bb0'},{kind:'tvstand',x:cx,y:yb+.25,z:z0+.45,w:Math.min(1.8,w*.4),h:.5,d:.45,color:'#6b5a4b'});}
     else if(k==='bed')items.push({kind:'bed',x:cx,y:yb+.3,z:cz,w:Math.min(1.8,w*.5),h:.6,d:Math.min(2.1,d*.6),color:'#d9d2c5'});
     else if(k==='kitchen')items.push({kind:'counter',x:cx,y:yb+.45,z:z0+.4,w:w*.8,h:.9,d:.6,color:'#cfc8bd'});}
    if(z.kind==='mdf'||z.kind==='idf'||z.kind==='row'||z.kind==='cage'||z.kind==='mmr'||z.kind==='closet'&&!home)
@@ -89,7 +89,7 @@ export function furnishSite(board:Board,site:Site):{items:Item[];devices:DevPlac
    if(role==='ap'){devices.push({id:d.id,role,x,y:yb+ceil-.06,z,w:.36,h:.06,d:.36,shape:'disc',zone:d.zone,floor:f});continue;}
    if(tv){items.push({kind:'tvstand',x,y:yb+.25,z,w:1.3,h:.5,d:.4,color:'#6b5a4b'});devices.push({id:d.id,role,x,y:yb+.5+.4,z,w:1.2,h:.7,d:.06,shape:'box',zone:d.zone,floor:f});continue;}
    if(role==='camera'){devices.push({id:d.id,role,x,y:yb+ceil-.35,z,w:.14,h:.14,d:.24,shape:'box',zone:d.zone,floor:f});continue;}
-   if(role==='pc'||role==='laptop'||role==='phone'){items.push({kind:'desk',x,y:yb+.37,z,w:1.4,h:.74,d:.7,color:'#c9b79c'});
+   if(role==='pc'||role==='laptop'||role==='phone'){items.push({kind:'desk',x,y:yb+.37,z,w:1.4,h:.74,d:.7,color:'#b98e62'},{kind:'chair',x,y:yb+.25,z:z+.62,w:.5,h:.5,d:.5,color:'#3f4b56'},{kind:'chair',x,y:yb+.75,z:z+.84,w:.5,h:.55,d:.08,color:'#3f4b56'});
     const dims=role==='pc'?{w:.56,h:.36,d:.05,y:.74+.26}:role==='laptop'?{w:.34,h:.03,d:.24,y:.74+.02}:{w:.2,h:.08,d:.18,y:.74+.05};
     devices.push({id:d.id,role,x:role==='phone'?x+.45:x,y:yb+dims.y,z,w:dims.w,h:dims.h,d:dims.d,shape:'box',zone:d.zone,floor:f});continue;}
    // network / server gear outside a rack: on a shelf (home) or a small table / wall-mount

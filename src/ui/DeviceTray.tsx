@@ -1,3 +1,4 @@
+import {ProTip} from './studio/ProTip';
 import {cableTooltip} from '../cableSpec';
 import {useEffect,useMemo,useRef,useState,type HTMLAttributes,type ReactElement} from 'react';
 import {make,type CableType,type Kind,type Device} from '../board';
@@ -46,6 +47,7 @@ export function DeviceTray({allowCats,layout='strip',scope,autoArmed,onAuto,labs
  return <section className={`device-tray${open?'':' collapsed'}${grid?' tray-grid':''}`} aria-label="Device tray">
   <div className="tray-cats" role="tablist" aria-label="Device categories">
    {cats.map(c=><button key={c.id} role="tab" aria-selected={!query&&cat===c.id} title={c.label} aria-label={c.label} onClick={()=>{setCat(c.id);setQ('');if(!open)onToggle();}}>{c.icon}<span>{c.label}</span></button>)}
+   {/* v46: a Field Handbook tip for the category in view */}<ProTip compact ctx={{where:'tray',kind:cat,topic:cat==='cables'?'cabling optics':cat}}/>
   </div>
   {open&&!grid&&<button type="button" className="tray-arrow" aria-label="Scroll equipment left" onClick={()=>scrollStrip(-1)}>‹</button>}
   {open&&<div className="tray-strip" ref={stripRef} role="toolbar" aria-label="Equipment palette" onWheel={e=>{if(!grid&&Math.abs(e.deltaY)>Math.abs(e.deltaX))e.currentTarget.scrollLeft+=e.deltaY;}}>

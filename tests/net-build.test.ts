@@ -36,12 +36,13 @@ function applyAdvice(b:Board,a:Advice,rt:RT):{board:Board;viaCli:boolean;why?:st
  return {board:y,viaCli:true};}
 function renew(b:Board,rt:RT):Board{for(const d of b.devices)if(d.net?.host?.mode==='dhcp'&&!d.net.lease)b=rt.dhcpRenew(b,d.id).board;return b;}
 
-function build(t:Tier,maxSteps:number,vendor?:Vendor){let b=unconfigured(t,vendor);const rt=createNetRuntime();let steps=0,viaCli=0,gui=0;const titles:string[]=[],fallbacks:string[]=[];
+function build(t:Tier,maxSteps:number,vendor?:Vendor){let b=unconfigured(t,vendor);const rt=createNetRuntime();let steps=0,viaCli=0,gui=0;const titles:string[]=[],fallbacks:string[]=[],ids:string[]=[];
  assert.ok(buildPlan(b).active,`${t}: plan recognises the factory-fresh build`);
  for(;steps<=maxSteps;steps++){const list=nextBestActions(b,{limit:40,rt});const a=list[0]&&list[0].priority>=60?list[0]:list.find(x=>x.id.startsWith('build:')); /* then the optional build steps (Wi-Fi, SSH management) too */if(!a||!a.apply)break;
   {const gui=GUI.has(flavorOf(b.devices.find(d=>d.id===a.target.device)!))||!['cli','shell'].includes(cliAccess(b.devices.find(d=>d.id===a.target.device)!)); /* web-UI / controller gear: configured in its UI, so no CLI lines */
-   assert.ok((a.cli||gui)&&a.why&&(a.verify||gui),`${t}: advice "${a.title}" carries CLI, why and verify`);}titles.push(a.title);
+   assert.ok((a.cli||gui)&&a.why&&(a.verify||gui),`${t}: advice "${a.title}" carries CLI, why and verify`);}titles.push(a.title);ids.push(a.id);
   const r=applyAdvice(b,a,rt);b=renew(r.board,rt);if(r.viaCli)viaCli++;else if(r.why==='gui')gui++;else fallbacks.push(r.why!);}
+ {const rep=ids.filter((x,i)=>ids.indexOf(x)!==i);assert.deepEqual(rep,[],`${t}: a build step had to be applied twice (steps undo each other): ${rep.join(', ')}`);}
  assert.ok(steps<=maxSteps,`${t}: converged in ${steps} steps (max ${maxSteps}); last: ${titles.slice(-3).join(' | ')}`);
  return {b,rt,steps,viaCli,gui,fallbacks,titles};}
 function healthy(t:Tier,b:Board,rt:RT){
@@ -54,6 +55,7 @@ function healthy(t:Tier,b:Board,rt:RT){
  if(t==='data-center'){const s=hosts.filter(h=>h.kind==='server');const far=rt.hostAddress(b,s[s.length-1].id).ip!;assert.ok(rt.ping(b,s[0].id,far,{count:3}).ok,'server to server across the fabric (ECMP)');}
  return d;}
 
+/* data centre: leaf pairs (MLAG/vPC racks) double the per-leaf steps — 8 leaves, 4 spines, 2 border leaves, 2 edges, firewalls */
 const VARIANTS:[Tier,Vendor|undefined,number,string][]=[
  ['home',undefined,15,'consumer Wi-Fi router (GUI) + UniFi switch'],
  ['small-business','cisco',25,'Firepower FTD + Catalyst 9300'],
@@ -65,10 +67,10 @@ const VARIANTS:[Tier,Vendor|undefined,number,string][]=[
  ['enterprise','cisco',200,'Palo Alto + Catalyst + ISR'],
  ['enterprise','juniper',200,'Palo Alto + Juniper QFX/EX access + ISR'],
  ['enterprise','aruba',200,'Palo Alto + Aruba CX + ISR'],
- ['data-center','cisco',60,'Nexus 9000 spine/leaf'],
- ['data-center','mixed',60,'Arista 7050/7280 spine/leaf'],
- ['data-center','juniper',60,'Juniper QFX spine/leaf'],
- ['data-center','aruba',60,'Aruba CX spine/leaf']];
+ ['data-center','cisco',90,'Nexus 9000 spine/leaf'],
+ ['data-center','mixed',90,'Arista 7050/7280 spine/leaf'],
+ ['data-center','juniper',90,'Juniper QFX spine/leaf'],
+ ['data-center','aruba',90,'Aruba CX spine/leaf']];
 for(const [t,v,max,label] of VARIANTS)
  test(`from scratch — ${t}${v?` (${v})`:''}: ${label} — every step through the device's own CLI, healthy at the end`,()=>{const r=build(t,max,v);healthy(t,r.b,r.rt);
   console.log(`${t}/${v??"default"}: steps ${r.steps}, via CLI ${r.viaCli}, GUI ${r.gui}, fallbacks ${r.fallbacks.length}`);for(const f of [...new Set(r.fallbacks.map(x=>x.slice(0,230)))].slice(0,6))console.log("   FB",f);

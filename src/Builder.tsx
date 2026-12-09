@@ -202,7 +202,10 @@ type MapNote=BoardNote;
 const NOTES_KEY='network-atlas-notes-v1';
 const loadNotes=():MapNote[]=>{try{const v=JSON.parse(localStorage.getItem(NOTES_KEY)||'[]');return Array.isArray(v)?v.filter(n=>n&&typeof n.id==='string'&&Number.isFinite(n.x)&&Number.isFinite(n.y)&&typeof n.text==='string').slice(0,200):[];}catch{return [];}};
 import {DeviceCard,PortCard,PanelPreview,libraryGroups,libraryItems,type LibraryItem,type MapFocus} from './MapCards';
-import {ExplainLayer,requestExplain} from './ui/ExplainLayer'; // v43: last — it pulls in ledMeaning, whose imports must not run before the CLI registry
+import {ExplainLayer,requestExplain} from './ui/ExplainLayer';
+import {HandbookPanel} from './ui/studio/HandbookPanel';
+import {ProTip} from './ui/studio/ProTip';
+import {takeOpen,takeRun,takeLink,newProject,type StudioOpen,type StudioRun,type HandbookLinkReq} from './ui/studio/bridge'; // v43: last — it pulls in ledMeaning, whose imports must not run before the CLI registry
 import './ui/system.css'; // v44: the one UI system — layered last
 
 type Step='device'|'configure'|'stack'|'cables'|'test'|'inspect'|'guide';
@@ -297,7 +300,7 @@ function rearViewNote(b:Board):string{const rear=b.devices.filter(d=>d.rack&&(d.
  const names=rear.slice(0,3).map(d=>d.name).join(', ');return rear.length?`Rear view: PSUs, fans and airflow — and the rear ports of ${names}${rear.length>3?` and ${rear.length-3} more`:''} (NICs and BMC). Switch data ports are on the front.`:'Rear view: PSUs, fans and airflow. Data ports and cables are on the front.';}
 /** v44: messages of edits that remove something — they all get the Undo button */
 const DESTRUCTIVE=/^(removed|deleted|cleared|reset|erased|wiped|unplugged|disconnected)\b|\b(removed|deleted|cleared)\b|:\s*no (?!shut)\S|:\s*(erase|delete|clear|write erase)\b/i; // incl. config-pane removals ("SW1: no vlan 20") — never "no shutdown"
-export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'world';career?:boolean;onNavigate?:(p:'network'|'datacenter'|'world')=>void}){
+export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'world';career?:boolean;onNavigate?:(p:'network'|'datacenter'|'world'|'studio')=>void}){
  const worldMode=viewProp==='world',view:'network'|'dc'=worldMode?'network':viewProp;
  const [tools,setTools]=useState(false),[chosenCable,setChosenCable]=useState(''),[board,setBoard]=useState(read),[undoBoard,setUndoBoard]=useState<Board|null>(null),[pick,setPick]=useState(''),[kind,setKind]=useState<Kind>('switch'),[modelChoice,setModelChoice]=useState('c9300-48p'),[tool,setTool]=useState<Step>('device'),[notice,note]=useState(viewProp==='dc'?'Data Center: click a rack or device, or add a rack from the tray (Racks → + Rack).':'Add gear from the tray (drag, or tap on a phone) — or load a lab from Labs ▸ Load lab.'),[saved,setSaved]=useState(true),[three,setThree]=useState(false),[net3d,setNet3d]=useState(false),[chassisOpen,setChassisOpen]=useState(false),[liveOpen,setLiveOpen]=useState(false),[initialDisassemble,setInitialDisassemble]=useState(0),[hover,setHoverRaw]=useState<HoverAnchor|null>(null),[quickTools,setQuickTools]=useState(false),[stageWidth,setStageWidth]=useState(1100),[cam2d,setCam2d]=useState({x:0,y:0,zoom:1}),[rackName,setRackName]=useState(''),[height,setHeight]=useState(24),[placement,setPlacement]=useState(''),[unit,setUnit]=useState('1'),[stackTarget,setStackTarget]=useState(''),[file,setFile]=useState<Board|null>(null),[fileMessage,setFileMessage]=useState('');
  const setHover=((v:Parameters<typeof setHoverRaw>[0])=>{if(camLiveOn())return;setHoverRaw(v);}) as typeof setHoverRaw; // v36: no hover commits while the camera layer moves
@@ -504,6 +507,31 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const pduSeq=useRef(1),tidyNext=useRef(false);
  // ── v34: bottom dock (Events · Simulation · PDUs/Scenarios · Console · Check results), network event log, scenarios ──
  const evTyped=useRef(new Set<string>());
+ /* v46: a Handbook card's "Do it in the app" links open the matching tool */
+ function openHbLink(l:HandbookLinkReq){setLearnHost(null);
+  if(l.kind==='lab'){const lp=LAB_PRESETS.find(x=>x.id===l.id||x.label===l.id);if(lp)loadLab(lp.id);else note(`Lab ${l.id} is not available.`);return;}
+  if(l.kind==='howto'){openLadderItem({id:l.id,kind:'howto',ref:l.id,title:l.label});return;}
+  if(l.kind==='exercise'){openLadderItem({id:l.id,kind:'exercise',ref:l.id,title:l.label});return;}
+  if(l.kind==='day-one'){openLadderItem({id:l.id,kind:'dayone',ref:l.id,title:l.label});return;}
+  if(l.kind==='protocol-lab'){setLearnHost('protolab');return;}
+  if(l.kind==='academy'){setLearnHost('academy');return;}
+  if(l.kind==='dc-guide'){if(view!=='dc')onNavigate?.('datacenter');window.setTimeout(()=>startDcGuide(l.id==='expert'?'expert':'simple'),view==='dc'?0:500);}}
+ const hbLinkRef=useRef(openHbLink);hbLinkRef.current=openHbLink;
+ /* v46 Project Studio bridge: "Open in Builder / Diagram / DC / World" loads the design; a MOP step's Type it / Do it for me /
+    Verify / Roll back runs on the live board; the Field Handbook opens on a card from anywhere */
+ useEffect(()=>{
+  const doOpen=(o:StudioOpen|null)=>{if(!o)return;if(o.lab&&typeof o.lab==='object'){replace(o.lab,`Project Studio: ${o.name??'project'} — the planned network is on the map (Ctrl+Z restores the previous workspace).`);window.setTimeout(()=>fitRef.current(),160);}else if(o.lab){const l=LAB_PRESETS.find(x=>x.id===o.lab||x.label===o.lab);if(l)loadLab(l.id);}if(o.diagram)withViewTransition(()=>{setNet3d(false);setDiagramOn(true);},{kind:'view'});};
+  const doRun=(r:StudioRun|null)=>{if(!r)return;const b=boardRef.current??board,want=(r.device??'').toLowerCase();
+   const d=b.devices.find(x=>x.id===r.device||x.name.toLowerCase()===want)??b.devices.find(x=>x.kind==='switch'&&!noNetCfg(x));
+   if(!d){note(`${r.label}: there is no device on the map yet — open the design first (Design ▸ Open in Network Builder).`);return;}
+   if(r.device&&d.name.toLowerCase()!==want&&d.id!==r.device)note(`${r.label}: no "${r.device}" on this map — using ${d.name}.`);
+   select(d.id);if(r.mode==='type')guideTypeCli(d.id,r.lines);else runCommands({device:d.id,lines:r.lines});};
+  doOpen(takeOpen());window.setTimeout(()=>doRun(takeRun()),400);window.setTimeout(()=>{const l=takeLink();if(l)hbLinkRef.current(l);},300);
+  const fo=(e:Event)=>doOpen((e as CustomEvent<StudioOpen>).detail),fr=(e:Event)=>{takeRun();doRun((e as CustomEvent<StudioRun>).detail);},fh=(e:Event)=>{setHbCard((e as CustomEvent<string>).detail||undefined);setLearnHost('handbook');};
+  window.addEventListener('atlas:studio-open',fo);window.addEventListener('atlas:studio-run',fr);window.addEventListener('atlas:handbook',fh);const fl=(e:Event)=>{takeLink();hbLinkRef.current((e as CustomEvent<HandbookLinkReq>).detail);};window.addEventListener('atlas:handbook-link',fl);
+  return()=>{window.removeEventListener('atlas:studio-open',fo);window.removeEventListener('atlas:studio-run',fr);window.removeEventListener('atlas:handbook',fh);window.removeEventListener('atlas:handbook-link',fl);};
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[]);
  /* v43 QA P2-11: 3D tool keys (B box-select, WASD…) work as soon as the 3D view is shown and whenever the pointer is over it —
     the scene's canvas takes keyboard focus unless the user is typing somewhere */
  useEffect(()=>{const typingNow=()=>{const a=document.activeElement;return Boolean(a&&a!==document.body&&a.closest('input,textarea,select,[contenteditable],.terminal,.xterm,[role=dialog]'));};
@@ -515,7 +543,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  },[view,net3d,three]);
  /* v43 QA P2-15: cards that float over the map (coach, live guide) stack above the device tray on narrow screens */
  useEffect(()=>{const m=document.querySelector('main.builder') as HTMLElement|null,tr=document.querySelector('main.builder .device-tray') as HTMLElement|null;if(!m)return;
-  if(!tr){m.style.setProperty('--atlas-tray-h','0px');return;}const ro=new ResizeObserver(()=>m.style.setProperty('--atlas-tray-h',`${Math.round(tr.getBoundingClientRect().height)}px`));ro.observe(tr);return()=>ro.disconnect();
+  const rail=document.querySelector('main.builder .tool-rail') as HTMLElement|null;
+  const measure=()=>{m.style.setProperty('--atlas-tray-h',tr?`${Math.round(tr.getBoundingClientRect().height)}px`:'0px');
+   /* a horizontal rail (phone) that sits just above the tray also has to be cleared */
+   let rh=0;if(rail&&tr){const r=rail.getBoundingClientRect(),t=tr.getBoundingClientRect();if(r.width>r.height*2&&r.bottom<=t.top+4&&t.top-r.bottom<80)rh=Math.round(t.top-r.top);}m.style.setProperty('--atlas-rail-h',`${rh}px`);};
+  measure();const ro=new ResizeObserver(measure);if(tr)ro.observe(tr);if(rail)ro.observe(rail);return()=>ro.disconnect();
  });
  const [dockOpen,setDockOpen]=useState(false),[dockTab,setDockTab]=useState<DockTab>('events'),[dockH,setDockH]=useState(()=>{try{return Number(localStorage.getItem('atlas.dock.h'))||300;}catch{return 300;}});
  useEffect(()=>{try{localStorage.setItem('atlas.dock.h',String(Math.round(dockH)));}catch{/* private mode */}},[dockH]);
@@ -577,8 +609,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const sid=r.siteId??r.site;const el=(sid?document.querySelector(`[data-site-frame="${CSS.escape(String(sid))}"]`):document.querySelector('[data-site-frame]')) as HTMLElement|SVGElement|null;
   if(!el)return;el.style.viewTransitionName='atlas-site';const t=window.setTimeout(()=>{el.style.viewTransitionName='';},1200);return()=>{window.clearTimeout(t);el.style.viewTransitionName='';};
  },[worldReturnNow,worldMode]);
- const [learnHost,setLearnHost]=useState<null|'path'|'protolab'|'academy'>(null),[pingedOk,setPingedOk]=useState(false);
- const [checkOpen,setCheckOpen]=useState(false),[checkToken,setCheckToken]=useState(0);
+ const [learnHost,setLearnHost]=useState<null|'path'|'protolab'|'academy'|'handbook'>(null),[hbCard,setHbCard]=useState<string|undefined>(),[pingedOk,setPingedOk]=useState(false);
+ const [checkOpen,setCheckOpen]=useState(false),[checkToken,setCheckToken]=useState(0);const checkOpenRef=useRef(false);checkOpenRef.current=checkOpen;
  /* v41: the Check panel's current path for the 3D scenes (hardware's checkPath prop): the path's cables + the failing one */
  const checkPath3d=useMemo(()=>{if(!checkOpen||!hops.length)return null;const fail=hops.find(h=>!h.ok)?.cable;return {cables:hops.map(h=>h.cable),...(fail?{fail}:{})};},[checkOpen,hops]);
  const openCheck=()=>{setCheckOpen(true);setCheckToken(t=>t+1);};
@@ -593,6 +625,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const [quizSeed]=useState(()=>Date.now()%997);
  const [failOpen,setFailOpen]=useState(false),[unifiFor,setUnifiFor]=useState<string|null>(null);
  const [howtoOpen,setHowtoOpen]=useState(false);
+ const learnPanelLast=useRef<'howto'|'host'|null>(null);
+ /* v44 QA P1-4: one learning panel at a time — opening the How-to library closes the Academy / Learning path / Protocol Lab, and the reverse */
+ useEffect(()=>{if(howtoOpen&&learnPanelLast.current!=='howto'){learnPanelLast.current='howto';setLearnHost(null);}else if(!howtoOpen&&learnPanelLast.current==='howto')learnPanelLast.current=null;},[howtoOpen]);
+ useEffect(()=>{if(learnHost&&learnPanelLast.current!=='host'){learnPanelLast.current='host';setHowtoOpen(false);}else if(!learnHost&&learnPanelLast.current==='host')learnPanelLast.current=null;},[learnHost]);
  /* v39: the logical Diagram view (network workspace) */
  const [diagramOn,setDiagramOn]=useState(()=>{try{return localStorage.getItem('atlas.view.diagram')==='1';}catch{return false;}});
  useEffect(()=>{try{localStorage.setItem('atlas.view.diagram',diagramOn?'1':'0');}catch{/* private mode */}},[diagramOn]);
@@ -850,6 +886,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    if(e.defaultPrevented)return;
    if(e.key==='Escape'){
     if(pendingCable){setPendingCable(null);setCablePt(null);note('Cable put back in the tray.');return;}
+    if(checkOpenRef.current&&!(e.target instanceof Element&&e.target.closest('input,textarea,select'))){setCheckOpen(false);return;} // v44 QA P2: Esc closes Check my setup
     {const top=panelStack.current[panelStack.current.length-1];const tg=e.target instanceof Element?e.target:null;if(top&&!(tg?.closest('input,textarea,select')&&!tg.closest('.path-host,.planner,.traffic-panel,.fail-lab,.osi-panel,.history-panel,.dnd-proc-host'))){panelClose.current.get(top)?.();panelStack.current=panelStack.current.slice(0,-1);return;}}
     if(marquee||multi.length>1||selCables.length){setMarquee(null);setMulti([]);setSelCables([]);return;} // a group selection clears first (2D and 3D)
     if(focus){setFocus(null);setLiveOpen(false);return;}
@@ -1116,7 +1153,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  function fitMap(only?:readonly string[]){ // (sheetSnapRef: phone bottom-sheet height) · only: frame just these devices (World ▸ Open in Network Builder)
   const sf=siteFit.current&&Date.now()<siteFit.current.until?siteFit.current.ids:undefined; /* v44: just opened from the 3D city — any refit (view switch, workspace change) keeps framing that building */
   const keep=Array.isArray(only)&&only.length?new Set(only):sf?new Set(sf):undefined;
-  const boxes=board.devices.filter(v=>!keep||keep.has(v.id)).map(v=>{const [x,y]=nodeCoords(v),s=panelSpec(v),[kx,ky]=devScale2(v),w=s.w*kx,h=s.h*ky;return [x-w/2-20,y-h/2-30,x+w/2+20,y+h/2+70];});
+  const outl=view==='network'&&Boolean(board.sites?.length); /* v44: leave room for the site outline label above the gear */
+  const boxes=board.devices.filter(v=>!keep||keep.has(v.id)).map(v=>{const [x,y]=nodeCoords(v),s=panelSpec(v),[kx,ky]=devScale2(v),w=s.w*kx,h=s.h*ky;return [x-w/2-20-(outl&&v.site?14:0),y-h/2-30-(outl&&v.site?92:0),x+w/2+20,y+h/2+70];});
   if(view==='dc'){board.racks.forEach((r,i)=>boxes.push([rackX(i)-30,TRAY_Y-96,rackX(i)+RACK_W+110,RACK_TOP+r.units*uhOf(r)+24])); /* v37: tray band + headers + the Front/Rear control stay in view */}
   if(!boxes.length){glideCamera({x:0,y:0,zoom:1});return;}
   const minX=Math.min(...boxes.map(b=>b[0])),minY=Math.min(...boxes.map(b=>b[1])),maxX0=Math.max(...boxes.map(b=>b[2])),maxY0=Math.max(...boxes.map(b=>b[3]));
@@ -1147,7 +1185,12 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  useEffect(()=>{if(wsSeen.current===wsSigNow)return;wsSeen.current=wsSigNow;if(!show2D||!board.devices.length)return;const f=lastFit.current;if(f&&!(Math.abs(f.zoom-cam2d.zoom)<.002&&Math.abs(f.x-cam2d.x)<2&&Math.abs(f.y-cam2d.y)<2))return;const t=window.setTimeout(()=>fitRef.current(),140);return()=>window.clearTimeout(t);},[wsSigNow]); // eslint-disable-line react-hooks/exhaustive-deps
  const dockSeen=useRef(dockOpen);
  useEffect(()=>{if(dockSeen.current===dockOpen)return;dockSeen.current=dockOpen;if(!show2D||!board.devices.length)return;const f=lastFit.current;if(f&&!(Math.abs(f.zoom-cam2d.zoom)<.002&&Math.abs(f.x-cam2d.x)<2&&Math.abs(f.y-cam2d.y)<2))return;const t=window.setTimeout(()=>fitRef.current(),120);return()=>window.clearTimeout(t);},[dockOpen]); // eslint-disable-line react-hooks/exhaustive-deps
- useEffect(()=>{const t=window.setTimeout(()=>fitMap(),0);return()=>window.clearTimeout(t);},[view]);
+ /* v44 QA P1-1: each workspace keeps its own 2D camera — 2D → Data Center → 2D comes back to the same viewBox (as 2D → 3D → 2D
+    does); only a workspace seen for the first time, or a site just opened from the city, is fitted */
+ const viewCams=useRef(new Map<string,{x:number;y:number;zoom:number}>()),camView=useRef(view);
+ useEffect(()=>{const prev=camView.current;if(prev!==view){viewCams.current.set(prev,camRef.current);camView.current=view;}
+  const saved=viewCams.current.get(view),fresh=siteFit.current&&Date.now()<siteFit.current.until;
+  const t=window.setTimeout(()=>{if(saved&&!fresh)setCam2d(saved);else fitMap();},0);return()=>window.clearTimeout(t);},[view]);
  // v33 F1 (DC): fit every rack whenever the rack set changes (lab / preset loaded while the DC view is open), not just on view change
  const rackSig=view==='dc'?board.racks.map(r=>r.id+':'+r.units).join(','):'';
  useEffect(()=>{if(!rackSig)return;const t=window.setTimeout(()=>fitMap(),60);return()=>window.clearTimeout(t);},[rackSig]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -2020,7 +2063,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   {label:'Stacked lab & rack',run:()=>replace(unoverlap(stackStarter()),'Loaded a 3-switch stack and 2-server stack across Network Builder and Data Center.')}];
  const menus:Menu[]=[
   // v34 IA (§3): File · Edit · View · Insert · Simulate · Analyse · Labs · Learn — each action lives in exactly one menu
-  {label:'File',items:[{label:'New workspace',run:()=>{if(window.confirm('Start an empty workspace? Ctrl+Z can restore this one.'))replace(blank(),'New empty workspace. Ctrl+Z brings back the previous one.');}},{label:'Open layout…',shortcut:'Ctrl O',run:()=>fileRef.current?.click()},
+  {label:'File',items:[{label:'New workspace',run:()=>{if(window.confirm('Start an empty workspace? Ctrl+Z can restore this one.'))replace(blank(),'New empty workspace. Ctrl+Z brings back the previous one.');}},{label:'New project… (Project Studio)',run:()=>{newProject();onNavigate?.('studio');}},{label:'Open layout…',shortcut:'Ctrl O',run:()=>fileRef.current?.click()},
    {label:'Import',children:[{label:'Atlas layout (JSON)…',run:()=>fileRef.current?.click()},...interopItems('import')]},
    {label:'Export',children:[{label:'Atlas layout (JSON)',shortcut:'Ctrl S',run:exportBoard},{label:'Project report (ZIP: CSV, configs, SVG)…',run:()=>setExportOpen(true)},
     ...(board.sites?.some(x=>x.kind==='datacenter')?[{label:'Data-center design package (ZIP)',run:()=>exportDesignPackage(false)},{label:'Data-center design package — open printable',run:()=>exportDesignPackage(true)}] as MenuItem[]:[]),...interopItems('export')]},
@@ -2051,7 +2094,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   {label:'Simulate',items:[{label:'Realtime',checked:simMode==='realtime',run:()=>switchSim('realtime')},{label:'Simulation',checked:simMode==='simulation',run:()=>switchSim('simulation')},'-',{label:simPlaying?'Pause':'Play',disabled:simMode!=='simulation'||!simEvents.length,run:()=>setSimPlaying(p=>!p)},{label:'Step forward',disabled:simMode!=='simulation'||!simEvents.length,run:()=>{setSimPlaying(false);setSimCursor(c=>Math.min(simEvents.length-1,c+1));}},{label:'Reset playback',disabled:!simEvents.length,run:()=>{setSimPlaying(false);setSimCursor(-1);}},'-',{label:'Send test ping',shortcut:'P',checked:toolMode==='pdu',run:()=>chooseTool('pdu')},{label:'Complex PDU…',run:()=>{setComplexPdu({});}},{label:'Scenario',children:scenarioItems},{label:'Delete all PDUs',disabled:!pdus.length,run:()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}},'-',{label:'Event log',checked:dockOpen&&dockTab==='events',run:()=>openDock('events')},{label:'Event list & filters',checked:dockOpen&&dockTab==='sim',run:()=>openDock('sim')},{label:'PDU list',checked:dockOpen&&dockTab==='pdus',run:()=>openDock('pdus')}]},
   {label:'Analyze',items:[{label:'Check my setup — what fails and how to fix it',shortcut:'C',run:openCheck},'-',{label:`Health check${healthCount?` (${healthCount})`:''}`,shortcut:'K',run:()=>{setAssistTab('health');setPlannerOpen(true);}},{label:'Path, lengths & budgets…',run:()=>setPathFrom(sel?.id??'')},{label:'Test & tools',children:instrumentItems(undefined,chosenCable||undefined)},{label:'Capacity & limits',run:()=>{setAssistTab('capacity');setPlannerOpen(true);}},{label:'Traffic generator',shortcut:'T',checked:trafficOpen,run:()=>setTrafficOpen(o=>!o)},{label:'OSI layers…',shortcut:'O',checked:Boolean(osiOpen),run:()=>setOsiOpen(o=>o?null:{from:sel?.id})},{label:'Inspect tables',shortcut:'I',checked:toolMode==='inspect',run:()=>chooseTool('inspect')},{label:'Explain selected connection',disabled:!(focus?.kind==='port'||chosenCable),run:()=>{if(focus?.kind==='port')setExplain({kind:'port',e:{device:focus.device,port:focus.port}});else if(chosenCable)setExplain({kind:'cable',id:chosenCable});}},{label:'Check results',checked:dockOpen&&dockTab==='check',run:()=>openDock('check')},'-',{label:'Assistant: health, suggestions & skills…',shortcut:'L',checked:plannerOpen,run:()=>{setAssistTab(undefined);setPlannerOpen(o=>!o);}}]},
   {label:'Labs',items:[{label:'Load lab',children:labItems},{label:'Failure lab — break it, find it, fix it…',run:()=>setFailOpen(true)},{label:'AI job simulator (GPU fabric)…',run:()=>setAiOpen(true)},{label:'Assistant: plan a network…',run:()=>{setAssistTab('plan');setPlannerOpen(true);}},{label:'Reopen build guide',disabled:!lastGuide||Boolean(buildGuide),title:buildGuide?'The build guide is already open':!lastGuide?'Start a level or build a network to get a guide':undefined,run:()=>{if(lastGuide){setGuide(lastGuide);note(`Build guide reopened: ${lastGuide.title}. Your ticked steps are kept.`);}}}]},
-  {label:'Learn',items:[{label:'Start screen (I’m new / I know some / engineer)…',run:()=>{location.hash='start';}},{label:'Learning path (Day one → Expert)…',run:()=>setLearnHost('path')},{label:'Troubleshooting Academy — tickets, coach, review…',run:()=>setLearnHost('academy')},{label:'Day one · lesson 1: What is a network?',run:()=>openLadderItem({id:'dayone:'+DAY_ONE[0].id,kind:'dayone',ref:DAY_ONE[0].id,title:DAY_ONE[0].title})},{label:'Protocol Lab — which protocol and why?…',run:()=>setLearnHost('protolab')},{label:'App first run (add, cable, address, ping)',run:()=>{restartFirstRun();setPingedOk(false);}},...(ob.tier!=='all'?[{label:'Show everything (all tools)',run:()=>{setTier('all');note('Every tool is showing now. Learn ▸ Start screen brings the beginner view back.');}} as MenuItem]:[]),'-',{label:'Career path (home → data center)…',run:()=>setCareerOpen(true)},{label:'How-to guides…',run:()=>setHowtoOpen(true)},{label:'Guided exercises',shortcut:'G',checked:guideOpen,run:()=>setGuideOpen(o=>!o)},{label:'Procedures library (real-world steps)…',run:()=>openProcedures()},{label:'Walk me through it (hands-on)',children:[...new Set([...Object.keys(STEP_TARGETS),...Object.keys(WALK_BUILTIN)])].filter(id=>procedureById(id)).map(id=>({label:procedureById(id)?.title??id,run:()=>startWalk(id)}))},{label:'Take the guided tour',run:()=>setTourOpen(true)},{label:'Activities',children:[{label:board.activity?`Open: ${board.activity.title}`:'Open activity…',run:()=>{setActivityAuthor(false);setActivityView(true);openDock('check');}},{label:'Create / import activity (author)…',run:()=>{setActivityAuthor(true);setActivityView(true);openDock('check');}}]},'-',{label:'Learning level',children:(['beginner','intermediate','expert'] as const).map(v=>({label:v[0].toUpperCase()+v.slice(1),checked:level===v,run:()=>setLevel(v)}))},{label:'My skills & next steps',run:()=>{setAssistTab('skills');setPlannerOpen(true);}},{label:'Keyboard shortcuts',shortcut:'?',run:()=>setHelpOpen(true)}]},
+  {label:'Learn',items:[{label:'Start screen (I’m new / I know some / engineer)…',run:()=>{location.hash='start';}},{label:'Learning path (Day one → Expert)…',run:()=>setLearnHost('path')},{label:'Troubleshooting Academy — tickets, coach, review…',run:()=>setLearnHost('academy')},{label:'Field Handbook — tips from home to data center…',run:()=>{setHbCard(undefined);setLearnHost('handbook');}},{label:'Day one · lesson 1: What is a network?',run:()=>openLadderItem({id:'dayone:'+DAY_ONE[0].id,kind:'dayone',ref:DAY_ONE[0].id,title:DAY_ONE[0].title})},{label:'Protocol Lab — which protocol and why?…',run:()=>setLearnHost('protolab')},{label:'App first run (add, cable, address, ping)',run:()=>{restartFirstRun();setPingedOk(false);}},...(ob.tier!=='all'?[{label:'Show everything (all tools)',run:()=>{setTier('all');note('Every tool is showing now. Learn ▸ Start screen brings the beginner view back.');}} as MenuItem]:[]),'-',{label:'Career path (home → data center)…',run:()=>setCareerOpen(true)},{label:'How-to guides…',run:()=>setHowtoOpen(true)},{label:'Guided exercises',shortcut:'G',checked:guideOpen,run:()=>setGuideOpen(o=>!o)},{label:'Procedures library (real-world steps)…',run:()=>openProcedures()},{label:'Walk me through it (hands-on)',children:[...new Set([...Object.keys(STEP_TARGETS),...Object.keys(WALK_BUILTIN)])].filter(id=>procedureById(id)).map(id=>({label:procedureById(id)?.title??id,run:()=>startWalk(id)}))},{label:'Take the guided tour',run:()=>setTourOpen(true)},{label:'Activities',children:[{label:board.activity?`Open: ${board.activity.title}`:'Open activity…',run:()=>{setActivityAuthor(false);setActivityView(true);openDock('check');}},{label:'Create / import activity (author)…',run:()=>{setActivityAuthor(true);setActivityView(true);openDock('check');}}]},'-',{label:'Learning level',children:(['beginner','intermediate','expert'] as const).map(v=>({label:v[0].toUpperCase()+v.slice(1),checked:level===v,run:()=>setLevel(v)}))},{label:'My skills & next steps',run:()=>{setAssistTab('skills');setPlannerOpen(true);}},{label:'Keyboard shortcuts',shortcut:'?',run:()=>setHelpOpen(true)}]},
  ];
  let ctxItems:MenuItem[]=[],ctxTitle='';
  if(ctx){
@@ -2109,7 +2152,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const howSessions=useRef(new Map<string,CliSession>());
  const typedHow=useMemo(()=>{if(!howto)return null;howSessions.current=new Map();try{return withTyping(howto,()=>rtRef.current,howSessions.current);}catch{return howto;}},[howto]);
  /** "Type it in the CLI / shell" for a step without its own apply: host steps go to the host's shell (Desktop), never the device CLI (QA P0-2) */
- const panelCrumb=learnHost==='academy'?'Troubleshooting Academy':learnHost==='path'?'Learning path':learnHost==='protolab'?'Protocol Lab':typedHow?`How-to: ${typedHow.title}`:careerOpen?'Career':checkOpen?'Check my setup':'';
+ const panelCrumb=learnHost==='handbook'?'Field Handbook':learnHost==='academy'?'Troubleshooting Academy':learnHost==='path'?'Learning path':learnHost==='protolab'?'Protocol Lab':typedHow?`How-to: ${typedHow.title}`:careerOpen?'Career':checkOpen?'Check my setup':'';
  const crumbs=[...worldCrumbs,...crumbs0,...(panelCrumb&&!worldMode?[{label:panelCrumb,cls:'crumb-panel'}]:[])];
  const guideTypeCli=(device:string,lines:string[],shell?:'console'|'host')=>{const d=at(board,device);if(!d)return;
   if(shell==='host'||(isHost(d)&&!configurableByCli(d))){guideOpenCli(device,'host');let b=board;const out:string[]=[];for(const ln of lines){const r=runHostCommand(b,rt,device,ln);b=r.board;out.push(r.output.split('\n')[0]??'');}if(b!==board)update(b,`${d.name}: ${lines.join('; ')}`);else note(`${d.name}: ${out.filter(Boolean).slice(-1)[0]??'done'}`);return;}
@@ -2176,7 +2219,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const pxPerUnit=Math.min(mapSize.w/Math.max(1,vw),mapSize.h/Math.max(1,vh)); // screen px per map unit (faceplate micro-text LOD)
  // Contextual toolbar floating above the selected device: the most useful next tools, right where the learner is looking.
  let selToolbar:ReactNode=null;
- if(show2D&&view==='network'&&sel&&!quiet&&!pendingCable&&autoCable===undefined&&!chassisOpen&&!dragId&&!welcome&&!tourOpen&&!helpOpen&&!paletteOpen&&!historyOpen){const [sx,sy]=toScreen(...nodeCoords(sel)),k=Math.min(mapSize.w/vw,mapSize.h/vh),h=panelSpec(sel).h/2*k;
+ if(show2D&&view==='network'&&sel&&multi.length<2&&/* v44 QA P1-2: a group selection has its own bar */!quiet&&!pendingCable&&autoCable===undefined&&!chassisOpen&&!dragId&&!welcome&&!tourOpen&&!helpOpen&&!paletteOpen&&!historyOpen){const [sx,sy]=toScreen(...nodeCoords(sel)),k=Math.min(mapSize.w/vw,mapSize.h/vh),h=panelSpec(sel).h/2*k;
   // v33 (B2): stay inside the visible canvas (clear of the build guide / side panels) and on the side of the device
   // (above or below) that covers the fewest other devices
   // v38: the guide panel docks on the right (its live width), the tool rail stays on the left
@@ -2214,7 +2257,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const tryTeach=()=>{if(!teach)return;const m=teach.card.tryNext?.match(/ping\s+(\S+?)\s+from\s+([\w.-]+)/i);setTeach(null);if(!m){note(teach.card.tryNext??'');return;}const dv=board.devices.find(d=>d.name.toLowerCase()===m[2].toLowerCase());if(!dv){note(teach.card.tryNext??'');return;}if(isHost(dv)){const r=hostCommand(board,rt,dv.id,`ping ${m[1].replace(/[.,]$/,'')}`);update(r.board,`${dv.name}: ping ${m[1]} → ${r.output.split('\n').filter(Boolean).slice(-2).join(' ')}`);}else runCommands({device:dv.id,lines:[`ping ${m[1].replace(/[.,]$/,'')}`]});};
  /* v40: the guided first run watches what the learner actually does; the ladder is the persistent next step */
  // the header's Learn ▾ opens the Learning path / Protocol Lab here
- useEffect(()=>{const f=(e:Event)=>{const d=(e as CustomEvent<string>).detail;if(d==='path'||d==='protolab'||d==='academy')setLearnHost(d);};window.addEventListener('atlas:learn-open',f);return()=>window.removeEventListener('atlas:learn-open',f);},[]);
+ useEffect(()=>{const f=(e:Event)=>{const d=(e as CustomEvent<string>).detail;if(d==='path'||d==='protolab'||d==='academy'||d==='handbook')setLearnHost(d);};window.addEventListener('atlas:learn-open',f);return()=>window.removeEventListener('atlas:learn-open',f);},[]);
  // more of the app unlocks as the learner climbs learn's ladder (Day one → more tools; small business → everything)
  useEffect(()=>{syncTier(ladderDone(progress as LearnProgress),DAY_ONE.length);},[progress,ob.firstRun?.done]);
  // the start screen's "I'm new" door opens Day one, lesson 1, in the guide panel
@@ -2296,6 +2339,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       <option value="">— Not in a site —</option>{board.sites!.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
      {st&&zones.length>0&&<label><span>Room</span><select aria-label="Room" value={focusDevice.zone??''} onChange={e=>update(assignToSite(board,[focusDevice.id],st.id,e.target.value||undefined),`${focusDevice.name} → ${st.name}${e.target.value?` · ${zones.find(z=>z.id===e.target.value)?.name??''}`:''}.`)}><option value="">Any room</option>{zones.map(z=><option key={z.id} value={z.id}>{z.name}</option>)}</select></label>}
      {st&&<button type="button" className="ghost" title="Show this site in the 3D city" onClick={()=>onNavigate?.('world')}>Show in World</button>}</div>;})():null}
+   <div className="insp-protip"><ProTip compact ctx={{where:'inspector',kind:focusDevice.kind,model:focusDevice.modelKey??'',topic:`${focusDevice.kind} ${focusDevice.name}`}}/></div>
    {/* v41 QA: Why? chips sit on their own row under the tabs (in the tab bar they squeezed into a tall clipped column) */}<div className="insp-why"><WhyChips level={level} items={focus?.kind==='port'?whyForPort(board,focusDevice.id,focus.port,level):whyForDevice(board,focusDevice,level)}/></div>
    {(()=>{let n=0;try{n=noNetCfg(focusDevice)||isHost(focusDevice)?0:unsavedCount(focusDevice);}catch{n=0;}return n>0?<div className="unsaved-bar" role="region" aria-label="Unsaved changes"><span>● {n} unsaved change{n===1?'':'s'} — lost if {focusDevice.name} reloads</span><button onClick={()=>setDiffFor(focusDevice.id)}>Review</button><button className="primary" onClick={()=>runCommands({device:focusDevice.id,lines:['end','write memory']})}>Save</button></div>:null;})()}
    {(()=>{const tips=[<Fragment key="adv">{!(exState&&guideOpen)&&!buildGuide&&!swapJob&&!walk&&(()=>{const adv=allAdvice.filter(a=>a.target.device===focusDevice.id&&(focus.kind!=='port'||!a.target.port||a.target.port===focus.port)).sort((a,b)=>Number(focus.kind==='port'&&b.target.port===focus.port)-Number(focus.kind==='port'&&a.target.port===focus.port)||b.priority-a.priority);return adv.length?<NextStepCard board={board} advice={adv} level={level} dismissed={adviceDone} onDismiss={dismissAdvice}
@@ -2443,7 +2487,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       onOpenSite={sid=>{const ids=devicesIn(board,sid).map(d=>d.id),st=board.sites?.find(s=>s.id===sid);onNavigate?.(st?.kind==='datacenter'?'datacenter':'network');if(ids[0]){select(ids[0]);setMulti(ids.length>1?ids:[]);note(`${st?.name??'Site'}: ${ids.length} device${ids.length===1?'':'s'} selected and framed. Back to city returns to the 3D view.`);siteFit.current={ids,until:Date.now()+8000};window.setTimeout(()=>fitRef.current(ids),60);}}}
       health={sid=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));const bad=allAdvice.some(a=>ids.has(a.target.device)&&a.kind==='fix'&&a.priority>=85),warn=allAdvice.some(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60);return bad?'bad':warn?'warn':'ok';}}
       healthDetail={(sid:string)=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));return allAdvice.filter(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60).slice(0,3).map(a=>a.title).concat(siteWarnings(board,sid).slice(0,3));}}/></div>
-    :view==='dc'&&dcFloor&&!chassisOpen?<div className="dc-floor-host"><DcFloor board={board} siteId={dcFloorId} navTool={spacePan||toolMode==='pan'?'pan':'select'} {...(dcShow?{mode:dcShow.mode,view:dcShow.view,focus:dcShow.focus}:{})} insetLeft={0} onChange={(nb,m)=>update(nb,m)} {...({onMessage:(m:string)=>note(m)} as object)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcFloorId} hallId={hallId} onPortHover={onPortHover3d} {...({onOpenRack:(rid:string)=>{setDcFloor(false);setThree(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: elevation open — drag gear into it, or switch to 3D racks.`);}}} as object)} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
+    :view==='dc'&&dcFloor&&!chassisOpen?<div className="dc-floor-host"><span className="dc-floor-tip"><ProTip ctx={{where:'dc-floor',scale:'datacenter',topic:'cooling airflow power'}}/></span><DcFloor board={board} siteId={dcFloorId} navTool={spacePan||toolMode==='pan'?'pan':'select'} {...(dcShow?{mode:dcShow.mode,view:dcShow.view,focus:dcShow.focus}:{})} insetLeft={0} onChange={(nb,m)=>update(nb,m)} {...({onMessage:(m:string)=>note(m)} as object)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcFloorId} hallId={hallId} onPortHover={onPortHover3d} {...({onOpenRack:(rid:string)=>{setDcFloor(false);setThree(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: elevation open — drag gear into it, or switch to 3D racks.`);}}} as object)} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
     :chassisOpen&&d?<><StoreView store={poseStore}>{sp=><ChassisViewer board={board} device={d} onComponent={sceneComponent} onPatch={(delta,msg)=>patch(d.id,delta,msg)} initialDisassemble={initialDisassemble} swapPose={sp} onPartDrag={onPartDrag3d} onPortHover={onPortHover3d}/>}</StoreView>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}</>:!show2D?(view==='network'?<>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}<StoreView store={poseStore}>{sp=><NetworkScene swapPose={sp} onPartDrag={onPartDrag3d} onPortHover={onPortHover3d} checkPath={checkPath3d} handTool={toolMode==='pan'||spacePan}
       board={board}
       highlight={highlight}
@@ -2804,8 +2848,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {tourOpen&&<Tour onClose={closeTour}/>}
     {historyOpen&&<HistoryPanel past={hist.current.past} future={hist.current.future} onJump={jumpHistory} onClose={()=>setHistoryOpen(false)}/>}
     <Presence show={Boolean(howtoOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}<HowToLibrary onStart={(id,mode,vendor)=>startHowTo(id,mode,vendor)} onStartDc={mode=>startDcGuide(mode)} onClose={()=>setHowtoOpen(false)}/></div></Presence>
-    <Presence show={Boolean(learnHost&&!chassisOpen)}><div className={`path-host career-host learn-host-wrap${learnHost==='academy'?' academy-host':''} sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}
+    <Presence show={Boolean(learnHost&&!chassisOpen)}><div className={`path-host career-host learn-host-wrap${learnHost==='academy'||learnHost==='handbook'?' academy-host':''}${learnHost==='handbook'?' handbook-host':''} sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}
      {learnHost==='path'?<>{academyStrip}<LearnPath progress={progress as LearnProgress} onOpen={openLadderItem} onClose={()=>setLearnHost(null)}/></>
+     :learnHost==='handbook'?<HandbookPanel onLink={openHbLink} initial={hbCard} level={level==='intermediate'?'intermediate':level==='expert'?'expert':'beginner'} onClose={()=>setLearnHost(null)}/>
      :learnHost==='academy'?<Academy board={board} level={level} progress={(progress as LearnProgress&{learn?:{academy?:AcademyProgress}}).learn?.academy}
        onProgress={a=>setProgressRaw(cur=>{const c=cur as LearnProgress&{learn?:{academy?:AcademyProgress}};const n={...c,learn:{...(c.learn??{}),academy:a}} as unknown as Progress;saveProgress(n);return n;})}
        onBoard={(b,m)=>replace(b,m)} onShow={id=>{if(!at(board,id))return;select(id);zoomToDevice(id);const el=document.querySelector(`[data-device="${id}"]`);if(el)window.setTimeout(()=>ringElement(el,at(board,id)?.name??'',5000),360);}}

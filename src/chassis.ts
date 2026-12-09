@@ -1,4 +1,5 @@
 import {deviceRole,ROLE_STYLE} from './roles.ts';
+import {pbrFinish,addLedHalos,syncHalos,halosOf} from './graphics/pbr.ts';
 import {PHYSICAL} from './specs/physical.ts';
 import {frontPortNumber} from './panels.ts';
 import {activityHz,disabledPort,ledFamily,linkColour} from './ledBehavior.ts';
@@ -241,7 +242,7 @@ function catalystMesh(d:Device,b:Board):T.Group{
 /** 360° inspector mesh for any device, with port LEDs and plugs reflecting the board. */
 export function inspectMesh(d:Device,b:Board):T.Group{
  if(meshUsesPanel(d))return panelMesh(d,b,'inspect');
- const m=legacyInspectMesh(d,b);addExtraSockets(m,d,true);applyPortLive(m,b,d);return m;
+ const m=legacyInspectMesh(d,b);addExtraSockets(m,d,true);pbrFinish(m);addLedHalos(m);applyPortLive(m,b,d);return m;
 }
 function legacyInspectMesh(d:Device,b:Board):T.Group{
  const live=liveFromBoard(b,d);
@@ -370,7 +371,7 @@ function kindFinish(kind:Device['kind']):{body:number;face:number}{return FINISH
 /** Map/bench/rack-scale mesh for any device, with port LEDs and plugs reflecting the board. */
 export function applianceMesh(d:Device,b:Board):T.Group{
  if(meshUsesPanel(d))return panelMesh(d,b,'map');
- const m=d.reference?chassis(d.reference,false,liveFromBoard(b,d)):legacyApplianceMesh(d,b);addExtraSockets(m,d,false);applyPortLive(m,b,d);return m;
+ const m=d.reference?chassis(d.reference,false,liveFromBoard(b,d)):legacyApplianceMesh(d,b);addExtraSockets(m,d,false);pbrFinish(m);addLedHalos(m);applyPortLive(m,b,d);return m;
 }
 function legacyApplianceMesh(d:Device,b:Board):T.Group{
  const g=new T.Group(),online=deviceOnline(d),look=kindFinish(d.kind);
@@ -581,6 +582,7 @@ function applyPortViewsRaw(root:T.Object3D,views:ReadonlyMap<string,PortView>){
   if(o.userData?.plugRig)plugs.push(o as T.Group);
  });
  for(const p of plugs){const v=views.get(p.userData.plugRig.slot);if(v)buildPlug(p,v);else p.clear();}
+ syncHalos(halosOf(root));
 }
 const defaultCable=(c:Pick<Cable,'type'|'media'>):CableType=>c.type??(c.media==='fiber'?'om4-lc-lc':'cat6-ethernet');
 /** Per-slot views from the shared telemetry model (state, PoE, cable type, optic). */
@@ -1110,6 +1112,7 @@ export function panelMesh(d:Device,b:Board,scale:'map'|'inspect'):T.Group{
  else if(spec.shape==='ap'||spec.shape==='disk')buildAp(c,scale);
  else if(spec.shape==='phone')buildPhone(c,scale);
  else buildTower(c,scale);
+ pbrFinish(root);addLedHalos(root); // v45: PBR finishes by part name + soft additive LED halos
  applyPortLive(root,b,d);
  return root;
 }

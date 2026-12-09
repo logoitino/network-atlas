@@ -83,7 +83,7 @@ test('feature registry: one source of truth (export, PortSettings, CLI message)'
  const st=(id:string)=>FEATURES.find(f=>f.id===id)!.status;
  assert.equal(st('rf'),'simulated');assert.equal(st('fwha'),'simulated');assert.equal(st('qos'),'simulated');assert.equal(st('nbar'),'partial');
  for(const id of ['vpn','ips','mlag','vxlan','dtp'])assert.ok(FEATURES.some(f=>f.id===id),id);
- assert.equal(notSimulatedMessage('interface Serial0/1/0'),undefined);assert.equal(notSimulatedMessage('aaa new-model'),undefined);assert.match(notSimulatedMessage(' encapsulation frame-relay')!,/^% Not simulated in Network Atlas: Frame Relay/);assert.match(notSimulatedMessage(' dot1x pae authenticator')!,/802\.1X/);assert.equal(notSimulatedMessage('router ospf 1'),undefined);assert.equal(notSimulatedMessage('router eigrp 10'),undefined);
+ assert.equal(notSimulatedMessage('interface Serial0/1/0'),undefined);assert.equal(notSimulatedMessage('aaa new-model'),undefined);assert.match(notSimulatedMessage(' encapsulation frame-relay')!,/^% Not simulated in Network Atlas: Frame Relay/);assert.equal(notSimulatedMessage(' dot1x pae authenticator'),undefined,'802.1X is simulated since v45');assert.equal(notSimulatedMessage('ip multicast-routing distributed'),undefined,'multicast is simulated since v45');assert.equal(notSimulatedMessage('router ospf 1'),undefined);assert.equal(notSimulatedMessage('router eigrp 10'),undefined);
  assert.ok(!limitationLines().some(l=>/first-hop|HSRP|high availability|roaming/i.test(l)),'nothing simulated is listed as a limitation');
  assert.match(statusLine('l2'),/simulated in Network Atlas\.$/);
 });

@@ -14,8 +14,8 @@ import {runHostCommand} from '../src/hostShell.ts';
 /** The learner's fix: type each config fault's fix (rendered for that device) into its CLI; choose the right repair for hardware faults. */
 function solve(id:string){const t=TICKETS.find(x=>x.id===id)!;const st=startTicket(id,0);let b=st.board,s=st.session;
  for(const f of t.faults as TicketFault[]){if(f.kind==='catalog'){const r=applyRepair(t,b,s,repairFor(f.cause),st.faultIds);assert.ok(r.ok,`${id}: repair accepted`);b=r.board;s=r.session;continue;}
-  const devs=f.id==='hsrp20-typo'?['d-sw1','d-sw2']:f.id==='return-route'?['r1','r2']:[f.device];
-  for(const id2 of devs){const d=b.devices.find(x=>x.id===id2)!;const params={...(f.fix.params??{})} as Record<string,unknown>;if(f.id==='return-route')params.nextHop=id2==='r1'?'10.1.1.2':'10.1.2.2';if(f.id==='hsrp20-typo'&&id2==='d-sw2')Object.assign(params,{ip:'192.168.2.253',priority:100,preempt:false});
+  const devs=f.id==='hsrp20-typo'?['d-sw1','d-sw2']:f.id==='return-route'?['r1','r2']:f.id==='no-nhs'?['edge-a:10.255.0.11','edge-a:10.255.0.12','edge-b:10.255.0.11','edge-b:10.255.0.12']:[f.device];
+  for(const dv of devs){const [id2,nip]=dv.split(':');const d=b.devices.find(x=>x.id===id2)!;const params={...(f.fix.params??{})} as Record<string,unknown>;if(nip)params.neighbor={ip:nip,nextHopSelf:true};if(f.id==='return-route')params.nextHop=id2==='r1'?'10.1.1.2':'10.1.2.2';if(f.id==='hsrp20-typo'&&id2==='d-sw2')Object.assign(params,{ip:'192.168.2.253',priority:100,preempt:false});
    const r=commandsFor(d,f.fix.intent,params as never);if(r.kind!=='cli'){b=f.kind==='config'&&r.kind==='gui'?b:b;continue;}
    let ses=initialCli;const rt=createNetRuntime();for(const l of r.lines){const x=runLiveCli(b,id2,ses,l,rt);b=x.board;ses=x.session;s=recordCommand(s,id2,l);}}}
  return {t,st,b,s};}

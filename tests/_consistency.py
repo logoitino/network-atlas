@@ -49,12 +49,23 @@ def run(b, Lab, ART):
     assert vt() > n1 and crumbs(pg)[0] == 'Data Center', crumbs(pg); buttons_ok(pg, 'Data Center')
     pg.get_by_role('navigation', name='Lab workspaces').get_by_role('button', name='Network Builder').click(); pg.wait_for_timeout(1200)
     assert 'access-1' in crumbs(pg), ('selection survives Network ↔ DC', crumbs(pg))
+    assert pg.locator('svg.builder-diagram').get_attribute('viewBox') == vb, '2D camera survives Network ↔ DC (v44 QA P1-1)'
+    cur = pg.locator('nav.breadcrumb [aria-current=location]').first.evaluate("e=>getComputedStyle(e).color"); assert cur in ('rgb(248, 250, 252)',), ('current crumb contrast', cur)
     # panels: the open panel is the last crumb; one panel-title style; one close button
     L.menu('Learn', 'Troubleshooting Academy — tickets, coach, review…'); pg.wait_for_timeout(600)
     assert crumbs(pg)[-1] == 'Troubleshooting Academy', crumbs(pg)
     t = pg.locator('.acad header h3').first; assert t.evaluate("e=>[getComputedStyle(e).fontSize,getComputedStyle(e).fontWeight]") == ['15px', '650']
     buttons_ok(pg, 'Academy'); pg.locator('.acad .plab-close').first.click(); pg.wait_for_timeout(400)
-    L.menu('Learn', 'How-to guides…'); pg.wait_for_timeout(600); buttons_ok(pg, 'How-to library'); pg.keyboard.press('Escape'); pg.wait_for_timeout(300)
+    # one learning panel at a time; light inputs on light panels (v44 QA P1-4)
+    L.menu('Learn', 'Troubleshooting Academy — tickets, coach, review…'); pg.wait_for_timeout(500)
+    L.menu('Learn', 'How-to guides…'); pg.wait_for_timeout(600); buttons_ok(pg, 'How-to library')
+    expect(pg.locator('.learn-host-wrap.academy-host')).to_have_count(0)
+    srch = pg.locator('.howto-lib input').first
+    if srch.count(): assert srch.evaluate("e=>getComputedStyle(e).backgroundColor") == 'rgb(255, 255, 255)', 'light search field'
+    pg.keyboard.press('Escape'); pg.wait_for_timeout(300)
+    # Esc closes Check my setup (v44 QA P2)
+    pg.locator('.check-btn').first.click(); pg.wait_for_timeout(600); expect(pg.locator('.check-panel')).to_have_count(1)
+    pg.evaluate('document.activeElement && document.activeElement.blur()'); pg.keyboard.press('Escape'); pg.wait_for_timeout(300); expect(pg.locator('.check-panel')).to_have_count(0)
     # focus ring: one style for every button
     pg.locator('.check-btn').first.focus(); pg.keyboard.press('Shift+Tab'); pg.keyboard.press('Tab')
     ring = pg.evaluate("(()=>{const c=getComputedStyle(document.activeElement);return [c.outlineStyle,c.outlineWidth,c.outlineColor]})()")
@@ -91,6 +102,7 @@ def run(b, Lab, ART):
     assert vt() > nv; cw = crumbs(pg); assert cw[0].endswith('World') and len(cw) >= 3, cw
     assert not pg.locator('.world-crumb').is_visible(), 'only one breadcrumb'
     if pg.url.endswith('#network'): assert pg.locator('[data-site-frame]').count() >= 1, 'site frame in the 2D map'
+    if pg.locator('.sel-bar').count(): expect(pg.locator('.sel-toolbar')).to_have_count(0)  # v44 QA P1-2: the group bar alone
     pg.screenshot(path=str(ART / 'atlas-v44-world-handoff.png'))
     dv = next(d for d in L.board()['devices'] if d.get('site')); other = next((x for x in sites if x['id'] != dv['site']), None)
     pg.locator(f'[data-device="{dv["id"]}"]').first.click(button='right'); pg.wait_for_timeout(300)
@@ -104,3 +116,9 @@ def run(b, Lab, ART):
     pg.locator('nav.breadcrumb .crumb-world button').click(); pg.wait_for_selector('.world-view', timeout=8000)
     assert not L.errors, L.errors
     pg.close()
+    # phone: the "New switch" teach card starts below the horizontal tool rail (v44 QA P1-3)
+    ph = b.new_page(viewport={'width': 390, 'height': 844}); Lp = Lab(ph); ph.set_default_timeout(8000); ph.wait_for_timeout(1200)
+    ph.locator('.dtray-tile').first.click(); ph.wait_for_timeout(1200)
+    tt = ph.locator('.teach-toast').first; rl = ph.locator('.tool-rail').first
+    if tt.count() and tt.is_visible() and rl.count(): assert tt.bounding_box()['y'] >= rl.bounding_box()['y'] + rl.bounding_box()['height'] - 1, ('teach card under the rail', tt.bounding_box(), rl.bounding_box())
+    ph.screenshot(path=str(ART / 'atlas-v44-phone-teach.png')); ph.close()

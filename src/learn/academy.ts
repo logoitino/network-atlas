@@ -16,6 +16,7 @@ import {commandsFor,verifyFor} from '../cli/intents.ts';
 import {portDisplayName} from '../portNames.ts';
 import type {LearnerLevel} from './levels.ts';
 import {vendorize} from './vendorText.ts';
+import {protocolFaults,areaLabel,type ProtoArea} from '../net/diagnose45.ts';
 import {labEnableSecret} from '../cli/intents.ts';
 
 export type Tier='beginner'|'intermediate'|'advanced'|'expert';
@@ -24,17 +25,23 @@ type Layer=1|2|3|4|7;
 type ConfigFault={kind:'config';id:string;title:string;layer:Layer;device:string;port?:string;
  break:(b:Board)=>Board;rootCause:string;
  /** intents whose show/verify commands prove the cause on the device (rendered per vendor) */proveWith:string[];
+ /** exact show commands that prove it (on `proveOn`, default the fault's device) — used before proveWith */proofLines?:string[];proveOn?:string;
  /** the fix as an intent on the device (rendered per vendor for the review) */fix:{intent:string;params?:Record<string,unknown>;label:string}};
 /** A hardware / intermittent fault from the engine catalog, repaired by choosing the right physical action. */
 type CatalogFault={kind:'catalog';id:string;cause:Cause;target:(b:Board)=>{device?:string;port?:string;cable?:string};intermittent?:boolean};
 export type TicketFault=ConfigFault|CatalogFault;
 export type Ticket={id:string;tier:Tier;title:string;/** the user's words */symptom:string;reporter:string;scenario:ScenarioId;
+ /** a board other than the plain scenario (a variant of its design) */board?:()=>Board;
+ /** an extra expectation the engine's goal kinds do not cover (e.g. a multicast stream reaches its receivers) */expect?:{label:string;check:(b:Board)=>{ok:boolean;why:string}};
+ /** protocol areas whose engine faults (src/net/diagnose45.ts) must be gone too — faults already present in the design are ignored */protoAreas?:ProtoArea[];
  /** how wide the problem is — the first coach question */scope:'one'|'group'|'everyone';
  faults:TicketFault[];/** expectations that must work again (engine goals) */goals:Goal[];
  /** devices worth looking at first (for Show me / the coach) */start:string[];parMinutes:number;lesson:string;
  /** wrong root-cause choices shown next to the real ones */distractors:string[]};
 
 // ------------------------------------------------------------------------------------------------ helpers
+function protoIds(b:Board,t:Ticket):string[];function protoIds(b:Board,t:Ticket,full:true):{id:string;title:string;area:ProtoArea}[];
+function protoIds(b:Board,t:Ticket,full?:true):unknown[]{const out:{id:string;title:string;area:ProtoArea}[]=[];for(const a of t.protoAreas??[]){try{for(const f of protocolFaults(b,a))out.push({id:f.id,title:f.title,area:a});}catch{/* none */}}return full?out:out.map(x=>x.id);}
 const dev=(b:Board,id:string)=>b.devices.find(d=>d.id===id);
 const patch=(b:Board,id:string,f:(d:Device)=>void):Board=>({...b,devices:b.devices.map(d=>{if(d.id!==id)return d;const c=structuredClone(d);f(c);return c;})});
 const cableBetween=(b:Board,a:string,z:string)=>b.cables.find(c=>(c.a.device===a&&c.b.device===z)||(c.a.device===z&&c.b.device===a));
@@ -100,6 +107,45 @@ export const TICKETS:Ticket[]=[
    {kind:'catalog',id:'server-dupip',cause:'duplicate-ip',target:()=>({device:'server'}),intermittent:true}],
   goals:[{kind:'reach',from:'pc1',to:{ip:'192.168.4.10'}}],distractors:['STP root moved to an access switch','HSRP is flapping','ISP-1 is congested'],
   lesson:'Two tickets in one: separate the symptoms before you chase them. "Drops out every few minutes" for one host smells like a duplicate IP — check ARP for a second MAC.'},
+
+ // ---------------------------------------------------------------- v45 deep protocols
+ {id:'bgp-next-hop-self',tier:'expert',title:'"BGP is up, but nobody inside reaches the internet"',symptom:'After a cleanup of the edge routers\' iBGP config every BGP session shows Established, the route reflectors list 8.8.8.8 — yet HOST-1 cannot reach anything outside.',reporter:'NOC',scenario:'bgp-te',protoAreas:['bgp'],scope:'everyone',start:['core-1','rr-1','edge-a'],parMinutes:18,
+  faults:[{kind:'config',id:'no-nhs',title:'The edges stopped setting next-hop-self toward the route reflectors',layer:3,device:'edge-a',
+   break:b=>b.devices.filter(d=>/^EDGE-/.test(d.name)).reduce((bb,d)=>patch(bb,d.id,x=>{for(const n of ((x.net as {bgp?:{neighbors?:{nextHopSelf?:boolean}[]}}).bgp?.neighbors??[]))delete n.nextHopSelf;}),b),
+   rootCause:'Without next-hop-self the internet routes reach the reflectors and CORE-1 with the providers\' addresses (192.0.2.1, 198.51.100.1) as next hop. Those links are not in OSPF, so the next hop is unreachable and the routes are never installed: sessions up, routes in BGP, nothing in the routing table.',
+   proveWith:['bgp-neighbor'],proofLines:['show ip bgp 8.8.8.8','show ip route 8.8.8.8'],proveOn:'rr-1',fix:{intent:'bgp-neighbor',params:{neighbor:{ip:'10.255.0.11',nextHopSelf:true}},label:'neighbor <each RR> next-hop-self on EDGE-A and EDGE-B'}}],
+  goals:[{kind:'internet',host:'host-1'}],distractors:['ISP-A is down','The route reflectors lost their cluster ID','HOST-1 has the wrong gateway'],
+  lesson:'"Established" only means the session is up. Read the BGP table for the ">" best-path marker and check that the next hop resolves in the routing table.'},
+ {id:'vpn-rt-mismatch',tier:'expert',title:'"Customer RED\'s second site disappeared"',symptom:'RED-PC-1 cannot reach RED-PC-2 since a change on PE-2. BLUE is fine; the VPNv4 session between the PEs is up.',reporter:'Customer RED',scenario:'mpls-l3vpn',protoAreas:['vpn'],scope:'group',start:['pe-2','pe-1'],parMinutes:15,
+  faults:[{kind:'config',id:'rt-import',title:'PE-2 VRF RED imports route-target 65000:9 instead of 65000:1',layer:3,device:'pe-2',
+   break:b=>patch(b,'pe-2',d=>{const v=(d.net as {vrfs?:Record<string,{rtImport?:string[]}>}).vrfs?.RED;if(v)v.rtImport=['65000:9'];}),
+   rootCause:'PE-1 exports RED\'s routes with route-target 65000:1; PE-2 now imports only 65000:9, so the routes arrive in the VPNv4 table but are installed in no VRF. The session is up and nothing logs an error.',
+   proveWith:['vrf'],proofLines:['show ip bgp vpnv4 all','show ip route vrf RED','show running-config | section vrf definition RED'],fix:{intent:'vrf',params:{name:'RED',rd:'65000:1',rtImport:['65000:1'],rtExport:['65000:1']},label:'route-target import 65000:1 in VRF RED on PE-2'}}],
+  goals:[{kind:'reach',from:'red-pc-1',to:{ip:'10.2.0.10'}}],distractors:['LDP is down in the core','RED-CE-2 lost its BGP session','The RD on PE-2 is wrong'],
+  lesson:'RD makes routes unique; RT decides who imports them. When the VPNv4 table has the route but the VRF does not, compare export and import route-targets on both PEs.'},
+ {id:'vpn-ldp-missing',tier:'advanced',title:'"Both customers lost their far sites, but the core pings fine"',symptom:'Neither RED nor BLUE reaches its second site. From PE-1, a ping to PE-2\'s loopback works.',reporter:'Provider NOC',scenario:'mpls-l3vpn',protoAreas:['vpn'],scope:'everyone',start:['p-1','pe-1'],parMinutes:12,
+  faults:[{kind:'config',id:'no-ldp',title:'P-1\'s link to PE-2 has no MPLS/LDP',layer:3,device:'p-1',port:'Cu2',
+   break:b=>patch(b,'p-1',d=>{const i=d.net?.ifaces?.Cu2 as {mpls?:boolean}|undefined;if(i)delete i.mpls;}),
+   rootCause:'IP routing between the loopbacks is fine, so pings work. VPN packets need a label all the way to PE-2: without LDP on P-1\'s link there is no label, the packet is forwarded unlabelled and PE-2 cannot tell which VRF it belongs to.',
+   proveWith:['mpls-ldp'],proofLines:['show mpls ldp neighbor','show mpls interfaces','show mpls forwarding-table'],fix:{intent:'mpls-ldp',params:{port:'Cu2'},label:'mpls ip on P-1\'s interface toward PE-2'}}],
+  goals:[{kind:'reach',from:'red-pc-1',to:{ip:'10.2.0.10'}},{kind:'reach',from:'blue-pc-1',to:{ip:'10.2.0.10'}}],distractors:['A route-target mismatch','The VPNv4 session is down','OSPF lost a neighbor'],
+  lesson:'In MPLS a working ping between routers proves IP, not labels. Check show mpls ldp neighbor and the forwarding table hop by hop.'},
+ {id:'nac-radius-key',tier:'advanced',title:'"Nobody can log in to the network this morning"',symptom:'Every user on ACC-1 lands on a network that reaches nothing; phones and printers too. RADIUS-1 is up and pingable.',reporter:'Helpdesk',scenario:'dot1x-nac',protoAreas:['nac'],scope:'everyone',start:['acc-1','radius-1'],parMinutes:10,
+  faults:[{kind:'config',id:'radius-key',title:'ACC-1\'s RADIUS shared key does not match RADIUS-1',layer:7,device:'acc-1',
+   break:b=>patch(b,'acc-1',d=>{const r=(d.net as {aaa?:{radius?:{key?:string}[]}}).aaa?.radius;if(r?.[0])r[0].key='Old-Radius7';}),
+   rootCause:'The server drops requests whose authenticator does not match the shared key, so the switch sees no answer, declares the server dead and puts every port in the critical VLAN — which has no access in this design.',
+   proveWith:['radius-server'],proofLines:['show access-session','show aaa servers'],fix:{intent:'radius-server',params:{name:'RADIUS-1',ip:'10.0.99.20',key:'Lab-Radius1'},label:'Set the same RADIUS key on ACC-1 as on RADIUS-1'}}],
+  goals:[{kind:'reach',from:'pc-1',to:{ip:'10.0.50.10'}}],distractors:['The RADIUS server is down','PC-1\'s password expired','The access ports lost their VLAN'],
+  lesson:'If every port fails at once, look at what they share: the switch-to-RADIUS relationship (key, client entry, source address), not the users.'},
+
+ {id:'mcast-no-pim',tier:'expert',title:'"Building 3\'s screens went black"',symptom:'RX-2 (behind R3) lost the live stream on 239.1.1.1 after a change on R3; RX-1 still plays it. Pings from RX-2 to the source work.',reporter:'AV team',scenario:'multicast-video',protoAreas:['mcast'],scope:'group',start:['r3','r1'],parMinutes:15,
+  expect:{label:'RX-1 and RX-2 receive the stream',check:b=>{const src=b.devices.find(d=>d.name==='SRC-1');const r=src?createNetRuntime().mcastSend?.(b,src.id,'239.1.1.1',{count:1}):undefined;const miss=['rx-1','rx-2'].filter(x=>!r?.receivers.includes(x));return miss.length?{ok:false,why:`${miss.map(x=>x.toUpperCase()).join(', ')} get nothing${r?.missed.length?` — ${r.missed.map(m=>m.why).join('; ')}`:''}`}:{ok:true,why:''};}},
+  faults:[{kind:'config',id:'no-pim-rpf',title:'R3\'s uplink to R1 — its RPF interface — no longer runs PIM',layer:3,device:'r3',port:'Cu1',
+   break:b=>patch(b,'r3',d=>{const i=d.net?.ifaces?.Cu1 as {pim?:string}|undefined;if(i)delete i.pim;}),
+   rootCause:'R3 reaches the source and the RP through Cu1 (its RPF interface). Without PIM there, R3 has no PIM neighbor to send its join to and fails the RPF check, so the tree never reaches building 3 — unicast is untouched, which is why pings still work.',
+   proveWith:['pim-sparse'],proofLines:['show ip pim neighbor','show ip mroute 239.1.1.1','show ip rpf 10.10.10.10'],fix:{intent:'pim-sparse',params:{port:'Cu1'},label:'ip pim sparse-mode on R3\'s interface toward R1'}}],
+  goals:[],distractors:['The RP is down','RX-2 never joined the group','IGMP snooping on SW-3 blocks the stream'],
+  lesson:'Multicast follows the unicast path backwards (RPF). When pings work but the stream does not, check PIM on the RPF interface hop by hop: show ip rpf <source>, show ip pim neighbor.'},
 ];
 export const ticket=(id:string):Ticket|undefined=>TICKETS.find(t=>t.id===id)??GEN.get(id);
 export const ticketsByTier=(tier:Tier)=>TICKETS.filter(t=>t.tier===tier);
@@ -117,19 +163,20 @@ export const METHODS:Record<Method,{title:string;tip:string}>={
 };
 export type Session={ticket:string;startedAt:number;identifiedAt?:number;fixedAt?:number;hints:number;coach:Record<string,number>;commands:{device:string;line:string}[];
  wrongGuesses:number;repairs:{fault:string;choice:string;ok:boolean}[];identified:string[];fixed:string[];
- /** devices/cables the faults touched (changes elsewhere count as collateral) */scope:{devices:string[];cables:string[]};baseline:Record<string,string>;seed:number};
+ /** devices/cables the faults touched (changes elsewhere count as collateral) */scope:{devices:string[];cables:string[]};baseline:Record<string,string>;seed:number;
+ /** protocol fault ids present in the healthy design (ignored when judging) */protoBase?:string[]};
 type Built={board:Board;session:Session;faultIds:Record<string,string>};
 const sig=(x:unknown)=>JSON.stringify(x);
 /** Start a ticket: plan its scenario, break it, record the baseline. `seed` rotates distractor order. */
 export function startTicket(id:string,now=Date.now(),seed=0):Built{
  const t=ticket(id);if(!t)throw new Error(`Unknown ticket ${id}`);
- let b=planScenario(t.scenario).board;const touchedD=new Set<string>(),touchedC=new Set<string>(),ids:Record<string,string>={};
+ let b=t.board?t.board():planScenario(t.scenario).board;const protoBase=protoIds(b,t);const touchedD=new Set<string>(),touchedC=new Set<string>(),ids:Record<string,string>={};
  for(const f of t.faults){if(f.kind==='config'){const before=new Map(b.devices.map(d=>[d.id,sig(d)]));b=f.break(b);for(const d of b.devices)if(before.get(d.id)!==sig(d))touchedD.add(d.id);}
   else{const tg=f.target(b);if(!tg.device&&!tg.cable)continue;const n=faultsOf(b).length;b=injectFault(b,f.cause,tg);const af=faultsOf(b)[n];ids[f.id]=af.id;if(tg.device)touchedD.add(tg.device);if(tg.cable){touchedC.add(tg.cable);const c=b.cables.find(x=>x.id===tg.cable);if(c){touchedD.add(c.a.device);touchedD.add(c.b.device);}}
    if(tg.port&&tg.device){const c=b.cables.find(x=>(x.a.device===tg.device&&x.a.port===tg.port)||(x.b.device===tg.device&&x.b.port===tg.port));if(c){touchedC.add(c.id);touchedD.add(c.a.device===tg.device?c.b.device:c.a.device);}}}}
  b={...b,netFaults:faultsOf(b).map(f=>({...f,hidden:true}))} as Board;
  const baseline=Object.fromEntries([...b.devices.map(d=>[`d:${d.id}`,sig(d)]),...b.cables.map(c=>[`c:${c.id}`,sig(c)])]);
- return {board:b,faultIds:ids,session:{ticket:id,startedAt:now,hints:0,coach:{},commands:[],wrongGuesses:0,repairs:[],identified:[],fixed:[],scope:{devices:[...touchedD],cables:[...touchedC]},baseline,seed}};
+ return {board:b,faultIds:ids,session:{ticket:id,startedAt:now,hints:0,coach:{},commands:[],wrongGuesses:0,repairs:[],identified:[],fixed:[],scope:{devices:[...touchedD],cables:[...touchedC]},baseline,seed,...(protoBase.length?{protoBase}:{})}};
 }
 export const recordCommand=(s:Session,device:string,line:string):Session=>({...s,commands:[...s.commands,{device,line}]});
 
@@ -192,6 +239,8 @@ export type SolveCheck={solved:boolean;remaining:{goal:string;why:string}[];hard
 export function checkSolved(t:Ticket,b:Board,s:Session,faultIds:Record<string,string>,now=Date.now()):{session:Session;check:SolveCheck}{
  const rt=createNetRuntime();const remaining:SolveCheck['remaining']=[];
  for(const g of t.goals){try{const d=diagnoseGoal(b,rt,g);if(!d.ok)remaining.push({goal:d.label,why:d.faults[0]?.title??d.summary});}catch(e){remaining.push({goal:JSON.stringify(g),why:(e as Error).message});}}
+ if(t.expect){try{const x=t.expect.check(b);if(!x.ok)remaining.push({goal:t.expect.label,why:x.why});}catch(e){remaining.push({goal:t.expect.label,why:(e as Error).message});}}
+ for(const f of protoIds(b,t,true))if(!(s.protoBase??[]).includes(f.id))remaining.push({goal:areaLabel[f.area],why:f.title});
  const live=new Set(faultsOf(b).map(f=>f.id));const hardware=t.faults.filter((f):f is CatalogFault=>f.kind==='catalog'&&live.has(faultIds[f.id]??'')).map(f=>catalogEntry(f.cause).title);
  const fixed=t.faults.filter(f=>f.kind==='catalog'?!live.has(faultIds[f.id]??''):remaining.length===0).map(f=>f.id);
  const solved=!remaining.length&&!hardware.length;
@@ -205,7 +254,7 @@ export function coachQuestions(t:Ticket,b:Board):CoachQuestion[]{
  const layer=f.kind==='config'?f.layer:(catalogEntry(f.cause).layer||1);
  const L=['Layer 1 — cables, light, power, port status','Layer 2 — VLANs, trunks, spanning tree','Layer 3 — addresses, gateways, routes','Layer 7 — DHCP, DNS, services'];const li=layer<=1?0:layer===2?1:layer<=4?2:3;
  const proveDev=f.kind==='config'?dev(b,f.device):undefined;
- const proofs=f.kind==='config'&&proveDev?f.proveWith.flatMap(i=>{try{return verifyFor(proveDev,i,f.port?{port:f.port}:{});}catch{return [];}}).slice(0,1):[];
+ const proofs=f.kind==='config'&&f.proofLines?.length?f.proofLines.slice(0,1):f.kind==='config'&&proveDev?f.proveWith.flatMap(i=>{try{return verifyFor(proveDev,i,f.port?{port:f.port}:{});}catch{return [];}}).slice(0,1):[];
  const detect=f.kind==='catalog'?(()=>{try{return detectFor(b,{cause:f.cause,target:f.target(b)}).commands.slice(0,1);}catch{return [];}})():[];
  const proof=(proofs[0]??detect[0]??'show ip interface brief').replace(/<if>/g,'the interface');
  const wrongProofs=['show clock','show version','show users'];
@@ -269,7 +318,7 @@ export function review(t:Ticket,broken:Board,end:Board,s:Session,level:LearnerLe
  for(const e of incidentEvents(broken,4))evidence.push(`Log on ${e.device}: ${e.text}`);
  const seenEv=new Set<string>();for(let i=evidence.length-1;i>=0;i--){const k=evidence[i];if(seenEv.has(k))evidence.splice(i,1);else seenEv.add(k);}
  const rootCauses=t.faults.map(f=>f.kind==='config'?{title:f.title,layer:f.layer,explanation:vendorize(f.rootCause,dev(broken,f.device))}:{title:catalogEntry(f.cause).title,layer:catalogEntry(f.cause).layer||1,explanation:level==='beginner'?catalogEntry(f.cause).symptoms.join('; '):catalogEntry(f.cause).rootCause});
- const proofCommands=t.faults.flatMap(f=>{if(f.kind==='config'){const d=dev(broken,f.device);if(!d)return [];const lines=f.proveWith.flatMap(i=>{try{return verifyFor(d,i,f.port?{port:f.port}:{});}catch{return [];}});return [{device:d.name,lines:lines.length?lines:[`Open ${d.name}'s configuration and look for: ${f.title.toLowerCase()}`]}];}
+ const proofCommands=t.faults.flatMap(f=>{if(f.kind==='config'){const d=dev(broken,f.proveOn??f.device);if(!d)return [];if(f.proofLines?.length)return [{device:d.name,lines:f.proofLines}];const lines=f.proveWith.flatMap(i=>{try{return verifyFor(d,i,f.port?{port:f.port}:{});}catch{return [];}});return [{device:d.name,lines:lines.length?lines:[`Open ${d.name}'s configuration and look for: ${f.title.toLowerCase()}`]}];}
   try{const tg=f.target(broken);const r=detectFor(broken,{cause:f.cause,target:tg});const d=tg.device?dev(broken,tg.device):tg.cable?dev(broken,broken.cables.find(c=>c.id===tg.cable)?.a.device??''):undefined;const pn=tg.device&&tg.port&&d?portDisplayName(d,tg.port,'cli'):tg.cable&&d?portDisplayName(d,(()=>{const c=broken.cables.find(x=>x.id===tg.cable)!;return c.a.device===d.id?c.a.port:c.b.port;})(),'cli'):'';const sub=(x:string)=>pn?x.replace(/<(if|interface)>/g,pn):x;return [{device:d?.name??'the device',lines:[...r.commands.map(sub),...r.realGear.map(x=>`${sub(x)}   (on real gear)`)]}];}catch{return [];}});
  const fixCommands=t.faults.flatMap(f=>{if(f.kind==='catalog')return [{device:'',label:repairFor(f.cause),lines:[catalogEntry(f.cause).fix]}];const d=dev(broken,f.device);if(!d)return [];
   try{const r=commandsFor(d,f.fix.intent,(f.fix.params??{}) as never);return [{device:d.name,label:f.fix.label,lines:r.kind==='cli'?r.lines:r.kind==='gui'?r.steps:[f.fix.label]}];}catch{return [{device:d.name,label:f.fix.label,lines:[]}];}});

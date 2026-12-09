@@ -1,4 +1,6 @@
 import {SPRING,springAt,springDuration} from './motion/index';
+import {studioStage,type StudioStage} from './graphics/studioStage';
+import {syncHalos,halosOf} from './graphics/pbr';
 import {ledTableHz} from './ledMeaning';
 import {portDisplayName} from './portNames';
 const SETTLE_S=springDuration(SPRING.settle);
@@ -24,7 +26,7 @@ type Category='all'|'ports'|'modules'|'internals'|'power';
 export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onComponent,selectedComponent,swapPose,onPartDrag,onPortHover}:{/** Pointer enters a port socket (port name) or leaves it (null). */onPortHover?:(deviceId:string,port:string|null,/** v40: the socket's projected screen rect (viewport px) for the port card */rect?:{x:number;y:number;w:number;h:number})=>void;board:Board;device:Device;onPatch:(delta:Partial<Device>,message:string)=>void;initialDisassemble?:number;/** Pose one field-replaceable part (poses.ts stage → PartPose); null/undefined = everything seated. */swapPose?:SwapPose|null;/** Fired while the learner drags a swappable part (PSU, fan, optic, line card) along its insertion axis: deltaM > 0 = pulled out. */onPartDrag?:(deviceId:string,part:SwapPart,slot:string,deltaM:number)=>void;/** Hover/click on any anatomy part (LED, PSU, fan, console, button, module…) by deviceComponents() id. */onComponent?:(device:string,componentId:string)=>void;/** Highlights this component id. */selectedComponent?:string}){
  const compCb=useRef(onComponent);compCb.current=onComponent;const hovCb=useRef(onPortHover);hovCb.current=onPortHover;const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const selCompRef=useRef(selectedComponent);selCompRef.current=selectedComponent;
  const host=useRef<HTMLDivElement>(null),canvasLabels=useRef<Record<string,HTMLButtonElement|null>>({});
- const renderRef=useRef<{scene:T.Scene;camera:T.PerspectiveCamera;group:T.Group;renderer:T.WebGLRenderer;controls:RigControls}|null>(null),spinRef=useRef(false),labelsRef=useRef(false),physicalRef=useRef(physicalPortPositions(device));
+ const renderRef=useRef<{scene:T.Scene;camera:T.PerspectiveCamera;group:T.Group;renderer:T.WebGLRenderer;controls:RigControls;stage?:StudioStage}|null>(null),spinRef=useRef(false),labelsRef=useRef(false),physicalRef=useRef(physicalPortPositions(device));
  const [webglFailed,setWebglFailed]=useState(false),[view,setView]=useState<View>('orbit'),[spin,setSpin]=useState(false),[labels,setLabels]=useState(false),[explode,setExplode]=useState(initialDisassemble),[category,setCategory]=useState<Category>('ports'),[selected,setSelected]=useState('');
  spinRef.current=spin;labelsRef.current=labels;
  const reduced=useRef(false);
@@ -54,13 +56,14 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
   const camera=new T.PerspectiveCamera(38,1,.08,180),group=new T.Group();scene.add(group);
   renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1;renderer.outputColorSpace=T.SRGBColorSpace;
   const studio=applyStudio(scene,renderer,{span:14,exposure:1.05,env:.6,shadows:false});void studio;
-  const grid=new T.GridHelper(44,44,0x3f6c65,0x213b35);grid.position.y=-1.32;(grid.material as T.Material).transparent=true;(grid.material as T.Material).opacity=.25;scene.add(grid);
+  const grid=new T.GridHelper(44,44,0x3f6c65,0x213b35);grid.position.y=-1.32;(grid.material as T.Material).transparent=true;(grid.material as T.Material).opacity=.08;scene.add(grid);
+  const stage=studioStage(scene); // v45: seamless studio backdrop + satin turntable + contact shadow (re-fit per chassis)
   renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));renderer.outputColorSpace=T.SRGBColorSpace;renderer.domElement.setAttribute('aria-label',`${deviceModelLabel(device)} 360-degree hardware and port inspection`);mount.appendChild(renderer.domElement);
   const controls=new RigControls(camera,renderer.domElement,{surfaces:()=>scene,minPolar:.12,maxPolar:Math.PI-.12, /* QA39 A-17: no top-down pole where drags spin in place */
    // keep a press on the part the swap bench has open (it drags at once); everything else orbits until partDragGate says drag
    canDrag:e=>{const sp=swapRef.current;if(!sp||!dragCb.current)return true;ray.setFromCamera(ndc(e),camera);const h=ray.intersectObject(group,true).map(x=>swapPartAt(x.object)).find(Boolean);return !(h&&h.part===sp.part&&String(h.slot)===String(sp.slot));},
    front:new T.Vector3(0,0,1),selection:()=>new T.Box3().setFromObject(group),pick:(x,y)=>{const r=renderer.domElement.getBoundingClientRect();ray.setFromCamera(new T.Vector2(((x-r.left)/r.width)*2-1,1-((y-r.top)/r.height)*2),camera);const h=ray.intersectObject(group,true)[0];if(!h)return undefined;let o:T.Object3D=h.object;while(o.parent&&o.parent!==group&&!o.userData?.slot&&!o.userData?.component)o=o.parent;return new T.Box3().setFromObject(o);}});controls.enablePan=true;controls.screenSpacePanning=true;controls.minDistance=.8;controls.maxDistance=75;controls.minPolarAngle=0;controls.maxPolarAngle=Math.PI;controls.enableDamping=!reduced.current;
-  renderRef.current={scene,camera,group,renderer,controls};
+  renderRef.current={scene,camera,group,renderer,controls,stage};
   const z=device.reference?references[device.reference].ratio*5:device.modelKey==='c9300-48p'?2.22:device.kind==='workstation'?-1.95:device.kind==='patch'?2.4:5.6;
   const rendererLabels=physical.map(p=>{const object=new T.Object3D(),a=anchorsRef.current.get(p.label);if(a)object.position.set(a.x,a.y,a.z);else object.position.set(device.kind==='workstation'?2.1:p.x,device.kind==='workstation'?.92:p.y,z);group.add(object);return [p.label,object] as const;});
   const resize=()=>{const w=mount.clientWidth,h=mount.clientHeight;if(!w||!h)return;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);};
@@ -111,13 +114,13 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
   };
   const onUp=(e:PointerEvent)=>{pend=null;if(drag){drag=null;controls.enabled=true;down=null;return;}if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5){down=null;return;}down=null;const o=compAt(e);if(o){compCb.current?.(device.id,String(o.userData.component));controls.focusPart(new T.Box3().setFromObject(o));}};
   renderer.domElement.addEventListener('pointermove',onMove);renderer.domElement.addEventListener('pointerdown',onDown);renderer.domElement.addEventListener('pointerup',onUp);
-  let frame=0;
+  let frame=0,haloTick=0;
   const animate=()=>{const now=performance.now();
    {let target:T.Object3D|undefined;const id=selCompRef.current;if(id)group.traverse(o=>{if(!target&&o.userData?.component===id)target=o;});sel.set(target);sel.tick(performance.now());sel.sync();hover.sync();
     // Anatomy panel selection → glide the camera to that part (once per selection)
     if(id!==focusedComp){focusedComp=id;if(target)controls.focusPart(new T.Box3().setFromObject(target));}}
    // Blinking LEDs (beacon, booting) at ~2 Hz; pull-out/seat tweens for PSU and fan bays.
-   group.traverse(o=>{if(o.userData?.blinkLed)o.visible=reduced.current||Math.floor(now*((o.userData.blinkHz as number)||(o.userData.ledDev&&o.userData.statusLed?(o.userData.blinkHz=ledTableHz(o.userData.ledDev,String(o.userData.statusLed),String(o.userData.ledLook??''))):0)||2)*2/1000)%2===0;const tw=o.userData?.tween as {t0:number;from:T.Vector3;to:T.Vector3}|undefined;if(tw){const el=(now-tw.t0)/1000,f=el>=SETTLE_S?1:el/SETTLE_S,k=f>=1?1:springAt(SPRING.settle,el);/* shared motion spring (src/motion) */o.position.lerpVectors(tw.from,tw.to,k);if(f>=1)delete o.userData.tween;}});
+   if(++haloTick%4===0)syncHalos(halosOf(group.children[0]??group));group.traverse(o=>{if(o.userData?.blinkLed)o.visible=reduced.current||Math.floor(now*((o.userData.blinkHz as number)||(o.userData.ledDev&&o.userData.statusLed?(o.userData.blinkHz=ledTableHz(o.userData.ledDev,String(o.userData.statusLed),String(o.userData.ledLook??''))):0)||2)*2/1000)%2===0;const tw=o.userData?.tween as {t0:number;from:T.Vector3;to:T.Vector3}|undefined;if(tw){const el=(now-tw.t0)/1000,f=el>=SETTLE_S?1:el/SETTLE_S,k=f>=1?1:springAt(SPRING.settle,el);/* shared motion spring (src/motion) */o.position.lerpVectors(tw.from,tw.to,k);if(f>=1)delete o.userData.tween;}});
    controls.autoRotate=spinRef.current&&!reduced.current;controls.autoRotateSpeed=1.6;controls.update();grid.visible=camera.position.y>grid.position.y+.05; /* free orbit below: hide the floor grid */renderer.render(scene,camera);renderGlows(renderer,camera,[hover,sel]);if(labelsRef.current){for(const p of physicalRef.current){const el=canvasLabels.current[p.label];if(!el)continue;const pa=anchorsRef.current.get(p.label),anchor=(pa?new T.Vector3(pa.x,pa.y,pa.z):new T.Vector3(p.x,p.y,device.kind==='patch'?2.4:5.7)).project(camera);const visible=anchor.z>-1&&anchor.z<1&&anchor.x>-.98&&anchor.x<.98&&anchor.y>-.97&&anchor.y<.97;el.style.visibility=visible?'visible':'hidden';if(visible)el.style.transform=`translate(-50%,-50%) translate(${((anchor.x*.5+.5)*mount.clientWidth).toFixed(0)}px,${((1-anchor.y)*.5*mount.clientHeight).toFixed(0)}px)`;}}frame=requestAnimationFrame(animate);};frame=requestAnimationFrame(animate);
   return()=>{renderer.domElement.removeEventListener('pointermove',onMove);renderer.domElement.removeEventListener('pointerdown',onDown);renderer.domElement.removeEventListener('pointerup',onUp);cancelAnimationFrame(frame);observer.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();renderRef.current=null;};
  },[device.id,device.kind,device.modelKey,device.reference]);
@@ -130,7 +133,7 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
  const meshRef=useRef<T.Group|null>(null),boardRef=useRef(board),deviceRef=useRef(device);boardRef.current=board;deviceRef.current=device;
  useEffect(()=>{
   const api=renderRef.current;if(!api)return;while(api.group.children.length){const child=api.group.children[0];api.group.remove(child);disposeGroup(child);}
-  const mesh=inspectMesh(deviceRef.current,boardRef.current);mesh.name='inspectable-chassis';api.group.add(mesh);meshRef.current=mesh;
+  const mesh=inspectMesh(deviceRef.current,boardRef.current);mesh.name='inspectable-chassis';api.group.add(mesh);meshRef.current=mesh;api.stage?.fit(new T.Box3().setFromObject(mesh));
   {const cords=inspectCords(mesh,boardRef.current,deviceRef.current);cords.userData.noExplode=true;api.scene.add(cords);cordsRef.current?.removeFromParent();if(cordsRef.current)disposeGroup(cordsRef.current);cordsRef.current=cords;}
   api.controls.setBounds(new T.Box3().setFromObject(api.group).expandByScalar(2));applyDisassembly(api.group,explode);
   try{api.renderer.compile(api.scene,api.camera);}catch{/* shader warm-up: the first render compiles otherwise */}

@@ -1,6 +1,21 @@
-# Network Atlas v44 · City building outlines, consistent UI system, seamless transitions
+# Network Atlas v45 · Realistic 3D graphics, deep networking, Project Studio + Field Handbook
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v45 — realistic 3D graphics, deep networking, Project Studio + Field Handbook
+
+- **City graphics:** procedural textured homes, offices and data centers (roofs, chimneys, solar, HVAC, cooling towers, generators, fences); streets with lane markings, sidewalks, crosswalks, streetlights, trees and parks; soft shadows; a Daylight / Dusk / Night switch (warm window glow, lit streetlights); animated WAN data pulses (idle-pausing, reduced-motion aware); warmer cutaway interiors.
+- **3D hardware graphics:** procedural studio environment (`src/graphics/studioEnv.ts`), PBR finishes (`src/graphics/pbr.ts`: brushed aluminium, powder coat, stainless, gold contacts), rack U numbers, cage nuts, perforated side panels, contact shadows, LED glow halos at table blink rates, satin cable sheen, comet packet traces, a 360° studio stage (`src/graphics/studioStage.ts`).
+- **Deep networking** (engine `src/net/{bgp,l3vpn,nac,mcast,diagnose45}.ts`; CLI `src/cli/{deep45bgp,deep45vrf,deep45nac,junos45}.ts` for IOS-XE, NX-OS, EOS, Junos):
+  - **BGP traffic engineering:** full best-path order with the deciding step, route reflectors, next-hop-self, local-pref, MED, AS-path prepend, communities.
+  - **VRF-Lite and MPLS L3VPN:** per-VRF tables, LDP label push/swap/pop in Simulation, VPNv4 RD/RT.
+  - **802.1X / MAB / RADIUS:** real RADIUS exchange, dynamic/guest/fail/critical VLANs.
+  - **Multicast:** IGMP snooping, PIM-SM with RP and SPT switchover.
+  - New syslogs, Check my setup faults with vendor-correct Type it fixes.
+- **New labs, guides and training:** BGP traffic engineering, Service-provider MPLS L3VPN, Campus 802.1X NAC, Live multicast video (presets, how-tos, drills); 4 Protocol Lab comparisons; 5 Academy tickets; 15 new Why topics.
+- **Project Studio** (new workspace, File ▸ New project…): Plan → Design (checks: PoE, run lengths, rack space/power/weight/heat, UPS, cooling, oversubscription, IP plan, Wi-Fi AP count, single points of failure) → Materials → Build (phased tasks, checklists, hours, critical path) → Execute (MOPs with vendor-correct backup, change, verify and rollback, runnable on the live board) → Handover (project pack zip) (`src/planner/studio.ts`, `src/ui/studio/*`).
+- **Field Handbook** (Learn ▸ Field Handbook): 152 tips-and-tricks cards from home to AI pod, with materials, site factors, design, execution, troubleshooting and rules of thumb; contextual "Pro tip" chips in the tray, inspector, port card, guide steps, DC floor plan and Studio (`src/learn/handbook.ts`).
+- **Also:** campus/branch Wi-Fi sized by one shared rule; DC high-redundancy leaf pairs with dual-homed servers; NX-OS `feature` lines and VRRP; real config save/rollback on 7 platforms.
 
 ## v44 — city building outlines, consistent UI, seamless transitions
 

@@ -57,3 +57,26 @@ export function circuit(k:Kit,ispId:string,edge:string,block:string,mbps:number,
 }
 export {subnet};
 export type {Subnet,Draft,Kit};
+
+/* ── v45: configure a device by typing its IOS-family config through the lab's own CLI ─────────────────────────────
+   The deep features (BGP policy, VRF/MPLS, 802.1X, multicast) have rich config shapes owned by the CLI. Rather than
+   mirror those shapes here, a scenario types the commands a person would type, on the device as cabled, and keeps the
+   result. The design is therefore exactly what the CLI stores and renders, and the build guide — which types the
+   rendered running-config back — rebuilds it line for line. Any refused line is a planner bug and throws. */
+import {runLiveCli,consoleStartCli} from '../../manage.ts';
+import {cliName as cliNameOf} from '../../cli/common.ts';
+/** The interface name a person types for a cabled port on this device (`GigabitEthernet0/0/1`, `Ethernet3` …). */
+export const ifName=(k:Kit,id:string,port:string)=>cliNameOf(k.d(id),port);
+export function typeConfig(k:Kit,id:string,lines:string[],o:{flavor?:'ios'|'eos'|'nxos';license?:'network-advantage'|'network-premier'}={}):void{
+ const i=k.b.devices.findIndex(d=>d.id===id);if(i<0)throw new Error(`typeConfig: no device ${id}`);
+ // a Catalyst switch that routes BGP/VRFs needs Network Advantage active (the guide adds its own licence-and-reload step)
+ const d0=k.b.devices[i];k.b.devices[i]={...d0,net:{...(d0.net??{}),setupDone:true,...(o.license?{license:o.license}:{})} as never};
+ const enter=o.flavor==='nxos'?['configure terminal']:o.flavor==='eos'?['enable','configure']:['enable','configure terminal'];
+ let b=k.b,s=consoleStartCli(k.b.devices[i]);const bad:string[]=[];
+ for(const line of [...enter,...lines,'end']){const r=runLiveCli(b,id,s,line);b=r.board;s=r.session;
+  if(/% ?(Invalid|Incomplete|Ambiguous|Unknown)|^\s*\^/m.test(r.output))bad.push(`${line} → ${r.output.trim().split('\n').slice(0,2).join(' / ')}`);}
+ if(bad.length)throw new Error(`typeConfig ${d0.name}: the CLI refused ${bad.length} line(s): ${bad.slice(0,3).join(' | ')}`);
+ const d1=b.devices.find(d=>d.id===id)!;
+ // keep the device the CLI produced (net, port profiles, VLANs), on the same board object the kit holds
+ k.b.devices[i]={...k.b.devices[i],net:d1.net,portProfiles:d1.portProfiles,...(d1.vlan!==undefined?{vlan:d1.vlan}:{})};
+}

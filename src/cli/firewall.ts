@@ -2,6 +2,8 @@
    (ifaces/sub-interfaces, routes, DHCP pools, users, services, NAT) and turn zone security policy into
    stateful ACLs (inter-zone default deny, intra-zone allow on PAN-OS) so the engine enforces them. */
 import {fortiFw,panosFw} from './fwvendors.ts';
+import {snapDevice,restoreDevice} from './savecfg.ts';
+import {runningImage} from './firmware.ts';
 import {SIGNATURES} from '../net/ips.ts';
 import type {IpsecTunnel,HaCfg} from '../net/types.ts';
 import * as V from './vpnshow.ts';
@@ -196,6 +198,12 @@ name: ${f.name??'vip'}   extip: ${f.outside&&isIp(f.outside)?f.outside:'0.0.0.0'
    return out([`PING ${m[1]} (${m[1]}): 56 data bytes`,...good.map((x,i)=>`64 bytes from ${m![1]}: icmp_seq=${i} ttl=${x.ttl??64} time=${(x.rtt??1).toFixed(1)} ms`),'',`--- ${m[1]} ping statistics ---`,`5 packets transmitted, ${good.length} packets received, ${(5-good.length)*20}% packet loss`,...(good.length?[`round-trip min/avg/max = ${Math.min(...good.map(x=>x.rtt??1)).toFixed(1)}/${(good.reduce((a,x)=>a+(x.rtt??1),0)/good.length).toFixed(1)}/${Math.max(...good.map(x=>x.rtt??1)).toFixed(1)} ms`]:[])].join('\n'),b,{events:r.events});}
   if((m=line.match(/^execute traceroute (\S+)$/))){if(!rt)return out('% network engine not loaded');const r=rt.traceroute(b,d.id,m[1]);return out([`traceroute to ${m[1]} (${m[1]}), 32 hops max, 3 probe packets per hop, 84 byte packets`,...hopsFrom(r.output,r.events,r).map((h,i)=>` ${i+1}  ${h?`${h}  0.${300+i*90} ms  0.${280+i*90} ms  0.${270+i*90} ms`:'*  *  *'}`)].join('\n'),b,{events:r.events});}
   if(line==='execute dhcp lease-list')return out((extOf(d).dhcpPools??[]).map(p=>`${fosIfName(d,poolIface(d,p.network,p.mask)??'')}\n  IP                MAC-Address          Hostname   VCI  Expiry\n`+b.devices.filter(x=>x.net?.lease&&p.network&&netOf(x.net.lease.ip,p.mask)===p.network).map(x=>`  ${x.net!.lease!.ip.padEnd(17)} ${fmtMac(macFor(x.id,'Cu1')).padEnd(20)} ${hostLabel(x).padEnd(10)}      ${new Date(Date.now()+86400000).toUTCString().slice(0,25)}`).join('\n')).join('\n'));
+  /* v45 MOP restore points: config revisions in flash (`execute backup config flash <comment>`, `execute revision list config`, `execute restore config flash <revision-id>`) */
+  {type Rev={id:number;comment:string;at:string;snap:string};const revs=((extOf(d) as {fosRevisions?:Rev[]}).fosRevisions??[]);
+   if((m=line.match(/^execute backup config flash(?: (.+))?$/))){const id=(revs.at(-1)?.id??0)+1;const nr=[...revs,{id,comment:(m[1]??'').replace(/^"|"$/g,''),at:new Date().toISOString(),snap:snapDevice(d)}];return out('Config backed up to flash disk done.',patchDevice(b,d.id,{net:{...(d.net??{}),fosRevisions:nr} as never}));}
+   if(line==='execute revision list config')return out(['Last Firmware Version: '+(runningImage(d)?.version??'v7.4.4'),'ID  TIME                       ADMIN            FIRMWARE VERSION        SIZE(KB) COMMENT',...revs.map(r=>`${String(r.id).padEnd(4)}${r.at.replace('T',' ').slice(0,19).padEnd(27)}admin            ${(runningImage(d)?.version??'v7.4.4').padEnd(24)}${String(Math.ceil(r.snap.length/1024)).padStart(8)} ${r.comment}`)].join('\n'));
+   if((m=line.match(/^execute restore config flash (\S+)$/))){const r=revs.find(x=>String(x.id)===m![1])??revs.find(x=>x.comment===m![1]); /* real FortiOS takes the revision ID; the comment is accepted as a lab convenience */
+    if(!r)return out(`Revision ${m[1]} not found.\nCommand fail. Return code -1`);return out('This operation will overwrite the current setting and could possibly reboot the system!\nDo you want to continue? (y/n)y\n\nGetting file config from flash...\nRestoring config...\nSystem is rebooting...',restoreDevice(b,d.id,r.snap));}}
   if(/^execute (backup|reboot|factoryreset)/.test(line))return out(line.includes('reboot')?'This operation will reboot the system !\nDo you want to continue? (y/n)y\n\nSystem is rebooting...':'Command completed.');
   if(line==='get system sensor'||line==='execute sensor list'||line==='diagnose hardware sysinfo sensor')return out(P.fosSensors(b,d));
   {const nm2=line.match(/^diagnose hardware deviceinfo nic(?: (\S+))?$/);if(nm2){if(!nm2[1])return out(ports(d).map(p=>cliName(d,p)).join('\n'));const p=resolveIf(d,nm2[1]);if(!p)return out(`Invalid NIC name: ${nm2[1]}`);return out(P.fosNic(b,d,cliName(d,p),p));}}
@@ -470,6 +478,10 @@ export function runPanos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(line==='commit'){const r=compilePanos(d,cand);if(!r.ok)return keep(cand,`Commit job 7 is in progress. Use Ctrl+C to return to command prompt\n...0%\nValidation Error:\n${r.err}\nCommit failed\n[edit]`);
   return {board:patchDevice(b,d.id,{net:r.net,name:r.hostname??d.name}),session:{...s,candidate:cand},output:'Commit job 7 is in progress. Use Ctrl+C to return to command prompt\n....5%.....30%...........70%.......99%.......100%\nConfiguration committed successfully\n\n[edit]'};}
  if(/^revert config$/.test(line))return keep([...panosCommitted(d)],'Candidate configuration reverted to running.\n[edit]');
+ /* v45 MOP restore points: named configuration snapshots (`save config to FILE` saves the candidate; `load config from FILE` replaces the candidate; commit applies) */
+ {const files=((extOf(d) as {panosFiles?:Record<string,string[]>}).panosFiles??{});
+  if((m=line.match(/^save config to (\S+)$/))){if(!/^[\w.\-]+$/.test(m[1]))return keep(cand,caret(m[1],'Invalid syntax'));return {board:patchDevice(b,d.id,{net:{...(d.net??{}),panosFiles:{...files,[m[1]]:[...cand]}} as never}),session:{...s,candidate:cand},output:`Config saved to ${m[1]}\n[edit]`};}
+  if((m=line.match(/^load config from (\S+)$/))){const f=files[m[1]];if(!f)return keep(cand,`Server error : ${m[1]} file not found\n[edit]`);return keep([...f],`Config loaded from ${m[1]}\n[edit]`);}}
  if(/^(exit|quit)$/.test(line)){const dirty=cand.join('\n')!==panosCommitted(d).join('\n');return {board:b,session:{...s,mode:'exec',candidate:undefined},output:dirty?'There are uncommitted changes. Exit anyway? (y or n) y\nExiting configuration mode':'Exiting configuration mode'};}
  if((m=line.match(/^run (.+)$/))){const r=runPanos(b,d,{...s,mode:'exec'},m[1],rt);return {...r,session:{...s,candidate:cand}};}
  return keep(cand,caret(line.split(' ')[0],'Invalid syntax'));

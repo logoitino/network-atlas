@@ -8,7 +8,7 @@ import type {ApplianceModel,Reference} from '../references.ts';
 import {powerProfile,rackPower} from '../power.ts';
 import {routesFor} from '../net/engine.ts';
 import {simulateTraffic} from '../net/traffic.ts';
-import {Kit,subnet} from './kit.ts';
+import {fhrpEntry,Kit,subnet} from './kit.ts';
 import {modelSpec} from './advisor.ts';
 import {isp,wan,aristaKit,cat} from './campus.ts';
 import {flavorOf} from '../cli/common.ts';
@@ -72,11 +72,15 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
   downConn=['SFP28'];upConnLeaf=['QSFP28'];upConnSpine=['QSFP28'];
   planes=Math.min(planes,ls.qsfp||4);
  }
- const racks=Math.min(racksWanted,spineDown);
+ // High redundancy in an enterprise fabric: two leaves per rack and every server bonded to both (active-backup),
+ // with a shared first-hop gateway on the pair — losing a leaf, a cable or a NIC no longer darkens a rack.
+ // (Meta-style pods keep one RSW per rack by design: the rack is the failure domain.)
+ const pair=!meta&&req.redundancy==='high';
+ const racks=Math.min(racksWanted,pair?Math.floor((spineDown-2)/2):spineDown);
  if(racks<racksWanted)warnings.push(`${leaf.label.replace(/ leaf$/,'')} spines have ${spineDown} 100G ports, so one spine layer serves at most ${spineDown} leaves; ${racks} of ${racksWanted} racks are built. Larger fabrics need a bigger spine or a super-spine tier — not modeled here.`);
  // ---------------- per-rack sizing (physical U, ports, map budget)
  const srvU=server.modelKey==='yosemite-v3'?4:2,leafU=leaf.modelKey==='wedge400'?2:1;
- const fitU=Math.floor((rackUnits-leafU-(orv3?2:0))/srvU),fitPorts=leafPorts-planes,fitMap=Math.floor((240-planes)/racks)-(orv3?3:1);
+ const fitU=Math.floor((rackUnits-leafU*(pair?2:1)-(orv3?2:0))/srvU),fitPorts=leafPorts-planes-(pair?1:0),fitMap=Math.floor((240-planes)/racks)-(orv3?3:1);
  // power: 19-inch racks must run on one 4.99 kW PDU feed (A/B redundant); ORv3 sleds on the N+1 busbar (15 kW per shelf)
  const pw=(m:M)=>powerProfile({kind:m.kind,...(m.reference?{reference:m.reference}:{modelKey:m.modelKey})} as Device).typicalW;
  const fitPower=orv3?Math.floor(15000/Math.max(1,pw(server))):Math.floor((4500-pw(leaf))/Math.max(1,pw(server)));
@@ -100,11 +104,22 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
  for(let r=1;r<=racks;r++){
   const cx=Math.round(80+colW*(r-0.5)),rk=k.rack(meta?`ORv3 rack ${String(r).padStart(3,'0')}`:`Compute rack ${String(r).padStart(2,'0')}`,{units:rackUnits,standard:orv3?'orv3':'eia19',row:r<=Math.ceil(racks/2)?'B':'C'});rackIds.push(rk);
   const sn=subnet(`10.10.${r}.0`,24);
-  const lf=k.add('switch',meta?`rsw${String(r).padStart(3,'0')}.p001.f01`:`leaf-${String(r).padStart(2,'0')}`,cx,340,{...mk(leaf),rack:rk,vlan:10});leaves.push(lf);
-  const n=k.net(lf);n.ipRouting=true;n.vlans={'10':'servers'};n.svis={'10':{ip:sn.gw,mask:sn.mask,description:'rack server subnet'}};
-  n.loopbacks={'0':{ip:`10.254.1.${r}`,mask:'255.255.255.255'}};n.ifaces={};
-  if(meta)n.ospf={pid:1,routerId:`10.254.1.${r}`,networks:[OSPF_ALL],passive:['Vlan10']};
-  else{n.bgp={asn:LEAF_AS+r,routerId:`10.254.1.${r}`,neighbors:[],networks:[{prefix:sn.network,mask:sn.mask},{prefix:`10.254.1.${r}`,mask:'255.255.255.255'}]};mgmtBase(n,k.d(lf));}
+  const leafName=meta?`rsw${String(r).padStart(3,'0')}.p001.f01`:`leaf-${String(r).padStart(2,'0')}`;
+  const pairIds:string[]=[];
+  for(const side of pair?[0,1]:[0]){
+   const lf=k.add('switch',side?`${leafName}b`:leafName,pair?cx+(side?40:-40):cx,340,{...mk(leaf),rack:rk,vlan:10});leaves.push(lf);pairIds.push(lf);
+   const n=k.net(lf),lo=`10.254.1.${side?100+r:r}`;n.ipRouting=true;n.vlans={'10':'servers'};n.ifaces={};
+   // a pair shares the rack gateway (.1) with that vendor's first-hop redundancy; each leaf keeps its own address
+   if(pair){const fe=fhrpEntry(k.d(lf),10,{ip:sn.gw,active:side===0});n.svis={'10':{ip:sn.host(side?3:2),mask:sn.mask,description:'rack server subnet',standby:{[fe.key]:fe.value}}};}
+   else n.svis={'10':{ip:sn.gw,mask:sn.mask,description:'rack server subnet'}};
+   n.loopbacks={'0':{ip:lo,mask:'255.255.255.255'}};
+   if(meta)n.ospf={pid:1,routerId:lo,networks:[OSPF_ALL],passive:['Vlan10']};
+   else{n.bgp={asn:LEAF_AS+r+(side?100:0),routerId:lo,neighbors:[],networks:[{prefix:sn.network,mask:sn.mask},{prefix:lo,mask:'255.255.255.255'}]};mgmtBase(n,k.d(lf));}
+  }
+  const lf=pairIds[0];
+  if(pair){// the peer link carries the rack VLAN between the two leaves, so the shared gateway and the servers' active NICs meet whichever leaf they land on
+   const pl=k.link(pairIds[0],pairIds[1],[downType],{conA:downConn,conZ:downConn});k.trunk(pairIds[0],pl.pa,[10]);k.trunk(pairIds[1],pl.pz,[10]);
+   if(r===1)k.run('Leaf pair','Leaf pair','sfp28-dac','Peer link between the two leaves of a rack: it trunks the server VLAN so the pair acts as one gateway.');}
   if(orv3){k.add('power',`pwr${String(r).padStart(3,'0')} ORv3 shelf`,cx-30,880,{modelKey:'orv3-power-shelf',rack:rk});k.add('power',`bbu${String(r).padStart(3,'0')} BBU shelf`,cx+30,880,{modelKey:'orv3-bbu-shelf',rack:rk});}
   const list:string[]=[];servers.push(list);
   const cols=Math.max(1,Math.ceil(drawn/9)),dx=Math.min(44,(colW-20)/cols);
@@ -112,14 +127,17 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
    const col=(s-1)%cols,row=Math.floor((s-1)/cols);
    const sv=k.add('server',meta?`twshared${r}${String(s).padStart(2,'0')}.p001`:`srv-${String(r).padStart(2,'0')}-${String(s).padStart(2,'0')}`,Math.round(cx-(cols-1)*dx/2+col*dx),500+row*Math.min(40,340/Math.ceil(drawn/cols)),{...mk(server),rack:rk,vlan:10,net:{host:{mode:'static',ip:sn.host(10+s),mask:sn.mask,gateway:sn.gw}}});
    const l=k.link(sv,lf,[downType],{conA:meta?['QSFP28']:['SFP28'],conZ:downConn});k.access(lf,l.pz,10);list.push(sv);
+   if(pair){const l2=k.link(sv,pairIds[1],[downType],{conA:['SFP28'],conZ:downConn});k.access(pairIds[1],l2.pz,10);
+    // active-backup bond across the pair: one NIC forwards, the other takes over when its leaf, cable or NIC fails
+    const hx=((k.net(sv) as {hostExtra?:{bond?:unknown}}).hostExtra??={});hx.bond={name:'bond0',mode:'active-backup',members:[l.pa,l2.pa]};}
   }
-  spines.forEach((sp,pi)=>{
-   const l=k.link(lf,sp,['os2-lc-lc','mpo12-os2','om4-lc-lc'],{conA:upConnLeaf,conZ:upConnSpine}),b=2*pi;
-   Object.assign(k.iface(lf,l.pa),{ip:`10.200.${r}.${b+1}`,mask:P2P,routed:true,description:`to ${k.d(sp).name}`});
-   Object.assign(k.iface(sp,l.pz),{ip:`10.200.${r}.${b}`,mask:P2P,routed:true,description:`to ${k.d(lf).name}`});
-   if(!meta){k.net(lf).bgp!.neighbors.push({ip:`10.200.${r}.${b}`,remoteAs:SPINE_AS});k.net(sp).bgp!.neighbors.push({ip:`10.200.${r}.${b+1}`,remoteAs:LEAF_AS+r});}
+  pairIds.forEach((lf,side)=>spines.forEach((sp,pi)=>{
+   const l=k.link(lf,sp,['os2-lc-lc','mpo12-os2','om4-lc-lc'],{conA:upConnLeaf,conZ:upConnSpine}),b=2*pi,o3=side?100+r:r;
+   Object.assign(k.iface(lf,l.pa),{ip:`10.200.${o3}.${b+1}`,mask:P2P,routed:true,description:`to ${k.d(sp).name}`});
+   Object.assign(k.iface(sp,l.pz),{ip:`10.200.${o3}.${b}`,mask:P2P,routed:true,description:`to ${k.d(lf).name}`});
+   if(!meta){k.net(lf).bgp!.neighbors.push({ip:`10.200.${o3}.${b}`,remoteAs:SPINE_AS});k.net(sp).bgp!.neighbors.push({ip:`10.200.${o3}.${b+1}`,remoteAs:LEAF_AS+r+(side?100:0)});}
    if(r===1&&pi===0)k.run(meta?'RSW uplinks':'Leaf uplinks',meta?'Fabric switches (one per plane)':'Spines',l.type,meta?`Duplex single-mode with ${upG===200?'200G FR4 (QSFP-DD ↔ QSFP56)':'100G CWDM4'} optics: the fabric rack is rows away, beyond DAC/AOC reach.`:'Single-mode LC with 100G CWDM4/LR4 optics between racks.');
-  });
+  }));
  }
  if(!meta){
   try{
@@ -171,7 +189,7 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
   if(fwIds.length)k.item('Edge firewall (HA pair)',fwM.kind,mk(fwM),fwIds.length,'Active/standby pair in front of the edge routers: one policy, session pickup on failover.');
   k.item('Edge router','router',{modelKey:'c8300-2n2s-4t2x'},edgeN,edgeN>1?'One per edge: NAT and its own ISP circuit, so a circuit or a router can fail without taking the fabric offline.':'Internet edge: NAT for the fabric and the ISP hand-off (add a firewall pair for production).');
   probesExtra.push({label:'Server reaches the internet through the border leaf and edge router',from:servers[0][0],to:'8.8.8.8',expect:'reach'});
-  if(edgeN>1)rationale.push('High redundancy: two border leaves, an active/standby firewall pair and two edge routers on separate ISP circuits. Servers keep one 25G link to their own rack switch — dual-homing them needs two switches per rack (MLAG), which doubles the TOR count.');
+  if(edgeN>1)rationale.push('High redundancy: two border leaves, an active/standby firewall pair and two edge routers on separate ISP circuits. Every rack has a leaf pair and each server bonds one 25G link to each leaf (active-backup), with the rack gateway shared by the pair, so a leaf, a cable or a NIC can fail without the server losing the network.');
   }catch(e){warnings.push(`No internet edge: ${(e as Error).message.replace(/^planner: /,'')} — free a spine port for a border leaf.`);}
   // the OOB gateway is the edge router (10.99.0.1), which also routes the NMS to the fabric loopbacks for in-band checks.
   const er=k.b.devices.find(d=>d.name==='EDGE-RTR-1')?.id;
@@ -208,7 +226,7 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
  k.finishPower();
 
  // ---------------- BOM
- k.item(meta?'Rack switch (RSW / TOR)':'Leaf (TOR)','switch',mk(leaf),racksWanted,`One per rack: ${perRack} server downlinks + ${planes} fabric uplinks.`,meta?(leaf.modelKey==='wedge400'?'32×200G QSFP56 + 16×400G QSFP-DD':'32×100G QSFP28'):'48×25G SFP28 + 100G QSFP28 uplinks');
+ k.item(meta?'Rack switch (RSW / TOR)':'Leaf (TOR)','switch',mk(leaf),racksWanted*(pair?2:1),pair?`Two per rack: ${perRack} server downlinks each (every server bonded to both), ${planes} fabric uplinks each and a peer link.`:`One per rack: ${perRack} server downlinks + ${planes} fabric uplinks.`,meta?(leaf.modelKey==='wedge400'?'32×200G QSFP56 + 16×400G QSFP-DD':'32×100G QSFP28'):'48×25G SFP28 + 100G QSFP28 uplinks');
  k.item(meta?'Fabric switch (FSW), one per plane':'Spine','switch',mk(spine),planes,`${planes} ${meta?'planes':'spines'}: every ${meta?'RSW':'leaf'} uplinks once to each, so losing one costs only 1/${planes} of capacity.`,meta?'128 × QSFP ports':'QSFP28 spine ports');
  k.item('Server','server',mk(server),racksWanted*spr,`${spr} per rack × ${racksWanted} racks.`);
  if(orv3){k.item('ORv3 power shelf','power',{modelKey:'orv3-power-shelf'},racksWanted,'48 V busbar power for the rack (6 × 3 kW rectifiers, 15 kW at N+1).');k.item('ORv3 BBU shelf','power',{modelKey:'orv3-bbu-shelf'},racksWanted,'Battery backup rides through utility blips and generator start.');}
@@ -218,7 +236,7 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
  if(ratio>3)warnings.push(`Oversubscribed ${ratio.toFixed(1)}:1 at the ${meta?'RSW':'leaf'} uplink (${perRack}×${srvG}G down : ${planes}×${upG}G up). Add planes/spines or faster uplinks for east-west heavy work.`);
  if(ewDemand>fabric)warnings.push(`East-west demand ${ewDemand} Gb/s exceeds the ${racks}-rack fabric capacity ${fabric} Gb/s (racks × uplinks).`);
  if(req.redundancy==='none')warnings.push(`Only ${planes} ${meta?'planes':'spines'}: losing one halves cross-rack capacity.`);
- warnings.push(meta?'Servers are single-homed to one RSW by design: the rack is the failure domain, and services replicate across racks/fault domains rather than dual-homing.':'Servers are single-homed here; production enterprise DCs dual-home with vPC / MC-LAG / EVPN multihoming to a leaf pair.');
+ warnings.push(meta?'Servers are single-homed to one RSW by design: the rack is the failure domain, and services replicate across racks/fault domains rather than dual-homing.':pair?'Servers bond active-backup across the leaf pair: one link forwards at a time. Active-active (LACP) needs vPC / MC-LAG / EVPN multihoming on the pair, which this lab does not model yet.':'Servers are single-homed here (redundancy below high); production enterprise DCs dual-home with vPC / MC-LAG / EVPN multihoming to a leaf pair.');
  if(drawn<spr)warnings.push(`Map shows ${drawn} of ${spr} servers per rack to stay within ${240} devices; each server icon represents ${(spr/drawn).toFixed(1)} servers.`);
  rationale.push(
   meta?'Two-tier Clos like a Meta F16 pod: every RSW connects once to every fabric plane, so any rack reaches any other in exactly two switch hops (RSW → FSW → RSW) and adding a plane adds capacity linearly.':'Leaf/spine: every leaf connects to every spine, so any two servers are at most leaf → spine → leaf apart and spines can be added for bandwidth.',

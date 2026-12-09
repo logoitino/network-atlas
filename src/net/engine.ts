@@ -35,10 +35,10 @@ import {aclCheck,ifExtra,evalAcl,etherChannels as ecView,ospfInterfaces as ospfI
 import {portsWithLanes,ownerNear} from './topology.ts';
 import {svlState} from './topology.ts';
 import {failTimeline,type ConvItem,type FailTimeline} from './convergence.ts';
-import {wifiAssociations,isDfs,haRoles,haFailoverCount,BCAST,buildCtx,deliver,egressTag,flavorOf,hostAddressOf,ifName,isHostDev,isL2Port,isRouterDev,lookupRoute,Rec,shortIf,type Ctx,type L3If,type MacStore} from './topology.ts';
+import {vrfRib,wifiAssociations,isDfs,haRoles,haFailoverCount,BCAST,buildCtx,deliver,egressTag,flavorOf,hostAddressOf,ifName,isHostDev,isL2Port,isRouterDev,lookupRoute,Rec,shortIf,type Ctx,type L3If,type MacStore} from './topology.ts';
 export {buildCtx,hostAddressOf,ifName,isHostDev,isRouterDev,stackOf,stackMemberNumber,type StackInfo} from './topology.ts';
 
-type Pkt={src:string;dst:string;ttl:number;proto:'icmp'|'udp'|'tcp';type:number;code:number;size:number;seq:number;kind:PduKind;df?:boolean;label?:string;ident?:number;sport?:number;dport?:number;orig?:{src:string;dst:string;proto:'icmp'|'udp'|'tcp';ident?:number;sport?:number;dport?:number};tcp?:{seq:number;ack:number;flags:string;window:number;mss?:number};l7?:{layer:string;fields:[string,string][]}};
+type Pkt={/** MPLS label stack, top first */labels?:number[];/** VRF the next IP lookup uses (set when the egress PE pops the VPN label) */vrfCtx?:string;src:string;dst:string;ttl:number;proto:'icmp'|'udp'|'tcp';type:number;code:number;size:number;seq:number;kind:PduKind;df?:boolean;label?:string;ident?:number;sport?:number;dport?:number;orig?:{src:string;dst:string;proto:'icmp'|'udp'|'tcp';ident?:number;sport?:number;dport?:number};tcp?:{seq:number;ack:number;flags:string;window:number;mss?:number};l7?:{layer:string;fields:[string,string][]}};
 /** IP MTU of an interface: `ip mtu` / `mtu` on the port, SVI or subinterface, else the platform default (hosts: NIC MTU) */
 const ifMtu=(i:L3If):number=>{const d=i.dev,lim=limitsOf(d);const v=/^Vlan(\d+)$/i.exec(i.name)?.[1];
  const cf=(i.kind==='svi'&&v?d.net?.svis?.[v]:i.kind==='sub'?d.net?.ifaces?.[i.port??'']?.sub?.[String(i.vlan)]:i.port?d.net?.ifaces?.[i.port]:undefined) as {mtu?:number}|undefined;
@@ -51,7 +51,9 @@ const hex16=(n:number)=>'0x'+(n&0xffff).toString(16).padStart(4,'0');
    ICMP/HTTP(S) for every public name, at a deterministic address in a virtual 151.101.0.0/16 "web" block. */
 const PUB_NET='151.101.0.0',PUB_MASK='255.255.0.0',INTERNAL_TLD=/\.(lan|local|corp|home|internal|arpa|localdomain|intranet)$/i;
 /** syslog-diff snapshots per topology context (shared by runtimes; see snapOf) */
-const SNAP_MEMO=new WeakMap<Ctx,Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>;vips:Map<string,string>;stp:Map<number,string>;bgp:Map<string,string>}>>();
+type LogSnapT=Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>;vips:Map<string,string>;stp:Map<number,string>;bgp:Map<string,string>;
+  /** v45 */bgpWhy:Map<string,string>;vrfBgp:Map<string,string>;ldp:Map<string,string>;auth:Map<string,{status:string;method:string;vlan?:number;mac:string;cfgVlan?:number}>;radDead:Set<string>;pimNbr:Set<string>;pimDr:Map<string,string>}>;
+const SNAP_MEMO=new WeakMap<Ctx,LogSnapT>();
 export const isInternetNode=(c:Ctx,d:Device)=>(d.kind==='router'||d.kind==='firewall'||d.kind==='server')&&(/\b(internet|isp)\b/i.test(d.name)||(c.ifs.get(d.id)??[]).some(i=>i.ip==='8.8.8.8'||i.ip==='1.1.1.1'));
 export const publicIpFor=(name:string)=>{const h=hash(name.toLowerCase().replace(/\.$/,''));return `151.101.${1+h%254}.${1+(h>>>8)%254}`;};
 const isPublicName=(n:string)=>/^[a-z0-9-]+(\.[a-z0-9-]+)+\.?$/i.test(n)&&!INTERNAL_TLD.test(n.replace(/\.$/,''));
@@ -68,6 +70,8 @@ export type AppResult={ok:boolean;summary:string;details?:Record<string,string>;
 export type FwSession={dev:string;proto:string;src:string;dst:string;sport?:number;dport?:number;ingress:string;t:number;fp:string;acl:string};
 export type VpnSa={name:string;peer:string;state:'up'|'down'|'connecting';reason?:string;ikeSpi?:string;inSpi?:string;outSpi?:string;natT?:boolean;overhead?:number;mtu?:number;pktsEnc:number;pktsDec:number;bytesEnc:number;bytesDec:number;upSince?:number};
 export type WgPeerState={iface:string;publicKey:string;endpoint?:string;latestHandshakeS?:number;reason?:string;rx:number;tx:number};
+import {computeMcast,runMcast,isMcast,pimOn,type McastState} from './mcast.ts';
+import {computeNac,applyNac,authOf,hasAuthPorts,type AuthSession} from './nac.ts';
 export type NetRuntimeX=NetRuntime&{syslog(device:string):string[];
  /** IPsec security associations of a device (show crypto ipsec sa / diagnose vpn tunnel list / show vpn ipsec-sa) */vpnSas(board:Board,device:string):VpnSa[];
  /** WireGuard peers (wg show) */wgPeers(board:Board,device:string):WgPeerState[];
@@ -97,7 +101,7 @@ export function createNetRuntime():NetRuntimeX{
  const secCfg=new Map<string,string>(),secLast=new Map<string,string>();const secMacs=new Map<string,Set<string>>(),secDown=new Set<string>(),secViol=new Map<string,number>(),bpduDown=new Set<string>();
  const clearErr=(dev:string,port:string)=>{const k=dev+'|'+port;secDown.delete(k);secMacs.delete(k);bpduDown.delete(k);};
  const logRing=new Map<string,string[]>(),routeSeen=new Map<string,number>(),bgpSeen=new Map<string,{up:boolean;t:number}>();
- const onlineSeen=new Map<string,boolean>();let lastSnap:Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>;vips:Map<string,string>;stp:Map<number,string>;bgp:Map<string,string>}>|undefined;let lastSig='';
+ const onlineSeen=new Map<string,boolean>();let lastSnap:LogSnapT|undefined;let lastSig='';
  const stamp=()=>{const t=clock,ms=t%1000,s=Math.floor(t/1000),h=Math.floor(s/3600)%24,m=Math.floor(s/60)%60,sec=s%60;return `*Mar  1 ${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}.${String(ms).padStart(3,'0')}`;};
  const evRing:{dev:string;t:number;msg:string;seq:number;wall?:number;stamp?:string}[]=[];let evSeq=0,evOff=0; /* event time = runtime clock + the time state changes take to settle (never feeds back into the engine) */ /* typed event stream (events.ts renders it per vendor) */
  const log=(dev:string,msg:string)=>{let r=logRing.get(dev);if(!r)logRing.set(dev,r=[]);
@@ -108,11 +112,29 @@ export function createNetRuntime():NetRuntimeX{
  const macs=new Map<string,Map<string,{port:string;t:number}>>();
  const arps=new Map<string,Map<string,{mac:string;iface:string;t:number}>>();
  let lastBoard:Board|undefined;
- const ctxOf=(b:Board):Ctx=>{lastBoard=b;const c=buildCtx(b);
+ /** 802.1X / MAB: resolve every authenticating port with real RADIUS exchanges on a pre-auth network (all such ports
+     closed), then forward on the network those outcomes produce (nac.ts). Cached per board revision. */
+ const NAC=new WeakMap<Board,{eff:Board;sessions:Map<string,AuthSession[]>}>();
+ const nacResolve=(b0:Board)=>{let n=NAC.get(b0);if(n)return n;
+  const pending=new Map<string,AuthSession[]>();for(const d of b0.devices){const ps=Object.keys(d.net?.ifaces??{}).filter(p=>{const a=authOf(d,p);return !!a&&a.control!==undefined&&a.control!=='force-authorized';});if(ps.length)pending.set(d.id,ps.map(p=>({port:p,mac:'',method:'none' as const,status:'unauthorized' as const,reason:'authentication in progress'})));}
+  const c0=buildCtx(applyNac(b0,pending));const ownerOf=(ip:string)=>{for(const [id,l] of c0.ifs)if(l.some(i=>i.ip===ip))return at(c0.b,id);return undefined;};
+  const sessions=computeNac(b0,{
+   reach:(sw,ip)=>{const w=new Rec();const d=at(c0.b,sw.id)!;const o=sendIp(c0,w,d,{src:'',dst:ip,ttl:255,proto:'udp',type:0,code:0,size:120,seq:0,kind:'RADIUS',sport:1645,dport:1812},true);
+    if(o.status!=='delivered')return {ok:false,why:o.reason??'request lost'};const r=sendIp(c0,w,o.dev!,{src:ip,dst:o.pkt.src,ttl:64,proto:'udp',type:0,code:0,size:60,seq:0,kind:'RADIUS',sport:1812,dport:1645},true);
+    return r.status==='delivered'&&r.dev?.id===sw.id?{ok:true,src:o.pkt.src}:{ok:false,why:`no reply (${r.reason??'lost on the way back'})`,src:o.pkt.src};},
+   owner:ownerOf,
+   endpoint:(sw,p)=>{const pe=c0.peer.get(sw.id+'|'+p);if(!pe||!pe.link.up||!isHostDev(pe.peer.dev))return undefined;const nic=(c0.ifs.get(pe.peer.dev.id)??[]).find(i=>i.kind==='nic');return {dev:pe.peer.dev,mac:nic?.mac??''};},
+   accessVlan:(sw,p)=>{const q=portProfile(sw,p);return q.mode==='access'?q.vlan:undefined;}});
+  n={eff:applyNac(b0,sessions),sessions};NAC.set(b0,n);return n;};
+ /** multicast state per context and active sources (a source exists once it has sent) */
+ const mcastSrc=new Map<string,string>();const MC=new WeakMap<Ctx,{sig:string;st:McastState}>();
+ const mcastOf=(c:Ctx)=>{const sig=JSON.stringify([...mcastSrc].filter(([,h])=>c.b.devices.some(d=>d.id===h)));const m=MC.get(c);if(m&&m.sig===sig)return m.st;
+  const st=computeMcast(c,new Map([...mcastSrc].filter(([,h])=>c.b.devices.some(d=>d.id===h))));MC.set(c,{sig,st});return st;};
+ const ctxOf=(b0:Board):Ctx=>{const b=hasAuthPorts(b0)?nacResolve(b0).eff:b0;lastBoard=b0;const c=buildCtx(b);
   for(const d of b.devices)for(const p of d.disabled)if(secDown.has(d.id+'|'+p)||bpduDown.has(d.id+'|'+p)||secMacs.has(d.id+'|'+p))clearErr(d.id,p); // shutdown → no shutdown recovers
   for(const k of c.errDisabled)bpduDown.add(k);if(c.topo!==topo){topo=c.topo;macs.clear();}seedProtocolArp(c);diffLogs(c);return c;};
  /** Syslog from board-version diffs: link/protocol, OSPF adjacency, EtherChannel, config, CDP/STP conditions. */
- type LogSnap=Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>;vips:Map<string,string>;stp:Map<number,string>;bgp:Map<string,string>}>;
+ type LogSnap=LogSnapT;
  /** The state the syslog diff compares, per device. Pure for a context while no port is err-disabled by this runtime, so
      fresh runtimes on the same board revision (planner verification) share one snapshot. */
  const snapOf=(c:Ctx):LogSnap=>{const pure=!secDown.size&&!bpduDown.size;if(pure){const h=SNAP_MEMO.get(c);if(h)return h;}
@@ -146,9 +168,31 @@ export function createNetRuntime():NetRuntimeX{
    /* STP per VLAN: this switch's root port (or "root" when it is the root bridge) */
    const stp=new Map<number,string>();if(d.kind==='switch'){for(const [v,rb] of Object.entries(c.stpRes.rootBridge))if(rb===d.id)stp.set(Number(v),'root');for(const r of c.stpRes.ports)if(r.device===d.id&&r.role==='root')stp.set(r.vlan,r.port);}
    const bgp=new Map<string,string>((c.bgpInfo.get(d.id)??[]).map(x=>[x.peer,x.state] as [string,string]));
-   snap.set(d.id,{vips,stp,bgp,links,adj,cfg:JSON.stringify(d.net??{},(k,v)=>k==='startup'||k==='saved'?undefined:v),chans,cond}); /* saving (startup-config) is not a configuration change */
+   /* why a configured BGP neighbor is not up: wrong AS (OPEN rejected) or the session timed out / the interface went down */
+   const bgpWhy=new Map<string,string>();for(const n of (d.net?.bgp?.neighbors??[])){if(bgp.get(n.ip)==='Established')continue;const o=[...c.ifs.values()].flat().find(i=>i.ip===n.ip&&!i.vrf);
+    const oas=o?.dev.net?.bgp?.asn;if(o&&oas!==undefined&&oas!==n.remoteAs)bgpWhy.set(n.ip,'wrong-as');else{const me=(c.ifs.get(d.id)??[]).find(i=>i.ip&&i.mask&&sameNet(n.ip,i.ip,i.mask));bgpWhy.set(n.ip,me&&!me.up?'flap':'hold');}}
+   for(const [ip,w] of bgpWhy)if(w==='wrong-as'){const n=(d.net?.bgp?.neighbors??[]).find(x=>x.ip===ip)!;const real=[...c.ifs.values()].flat().find(i=>i.ip===ip)?.dev.net?.bgp?.asn;cond.add(`%BGP-3-NOTIFICATION: sent to neighbor ${ip} passive 2/2 (peer in wrong AS) 2 bytes ${(real??0).toString(16).toUpperCase().padStart(4,'0')}`);void n;}
+   const vrfBgp=new Map<string,string>();for(const [k,L] of c.vpn?.vrfInfo??[]){const [dev,vrf]=k.split('|');if(dev!==d.id)continue;for(const x of L)vrfBgp.set(`${vrf}|${x.peer}`,x.state);}
+   const ldp=new Map<string,string>((c.vpn?.ldp.get(d.id)??[]).map(x=>[x.routerId,x.state] as [string,string]));
+   const auth=new Map<string,{status:string;method:string;vlan?:number;mac:string;cfgVlan?:number}>();const radDead=new Set<string>();
+   if(lastBoard&&hasAuthPorts(lastBoard)){const lb=lastBoard;const ses=nacResolve(lb).sessions.get(d.id)??[];const d0=at(lb,d.id)??d;for(const x of ses){if(x.cause==='no-endpoint')continue;const q=portProfile(d0,x.port);auth.set(x.port,{status:x.status,method:x.method,vlan:x.vlan,mac:x.mac,cfgVlan:q.mode==='access'?q.vlan:undefined});
+     for(const t of x.tries??[])if(!t.ok&&/unreachable|discards|no RADIUS client/.test(t.why??''))radDead.add(t.ip);}
+    for(const x of ses)for(const t of x.tries??[])if(t.ok)radDead.delete(t.ip);}
+   const pimNbr=new Set<string>(),pimDr=new Map<string,string>();
+   if(isRouterDev(d)&&(d.net as {multicastRouting?:boolean}|undefined)?.multicastRouting){const st=mcastOf(c);for(const x of st.pimNbrs.get(d.id)??[])pimNbr.add(`${x.iface}|${x.neighbor}`);
+    for(const i of (c.ifs.get(d.id)??[]).filter(pimOn)){const nb=(st.pimNbrs.get(d.id)??[]).find(x=>x.iface===i.name&&x.dr);pimDr.set(i.name,nb?.neighbor??i.ip!);}}
+   snap.set(d.id,{bgpWhy,vrfBgp,ldp,auth,radDead,pimNbr,pimDr,vips,stp,bgp,links,adj,cfg:JSON.stringify(d.net??{},(k,v)=>k==='startup'||k==='saved'?undefined:v),chans,cond}); /* saving (startup-config) is not a configuration change */
   }
   if(pure)SNAP_MEMO.set(c,snap);return snap;};
+ /** 802.1X / MAB session logs: start, method result, VLAN assignment, authorization result */
+ const authLogs=(d:Device,port:string,a:{status:string;method:string;vlan?:number;mac:string;cfgVlan?:number},was?:{status:string}):void=>{const n=shortIf(ifName(d,port));const mac=dotted(a.mac);const id=(hash(d.id+'|'+port)>>>0).toString(16).toUpperCase().padStart(8,'0')+'0000000A'+(hash(port)%4096).toString(16).toUpperCase().padStart(4,'0').slice(0,4)+'1234'.slice(0,4);
+  const meth=a.method==='mab'?'mab':'dot1x';const tail=`for client (${mac}) on Interface ${n} AuditSessionID ${id}`;void was;
+  if(a.status==='force-authorized'||a.status==='disabled')return;
+  log(d.id,`%SESSION_MGR-5-START: Starting '${meth}' ${tail}`);
+  if(a.status==='authorized'){log(d.id,`%${meth==='mab'?'MAB':'DOT1X'}-5-SUCCESS: Authentication successful ${tail}`);if(a.vlan!==undefined&&a.vlan!==a.cfgVlan)log(d.id,`%AUTHMGR-5-VLANASSIGN: VLAN ${a.vlan} assigned to Interface ${n} AuditSessionID ${id}`);log(d.id,`%SESSION_MGR-5-SUCCESS: Authorization succeeded ${tail}`);return;}
+  if(a.status==='guest'||a.status==='auth-fail'||a.status==='critical'){if(a.status!=='critical')log(d.id,`%${meth==='mab'?'MAB':'DOT1X'}-5-FAIL: Authentication failed ${tail}`);if(a.vlan!==undefined)log(d.id,`%AUTHMGR-5-VLANASSIGN: VLAN ${a.vlan} assigned to Interface ${n} AuditSessionID ${id}`);return;}
+  log(d.id,`%${meth==='mab'?'MAB':'DOT1X'}-5-FAIL: Authentication failed ${tail}`);log(d.id,`%SESSION_MGR-5-FAIL: Authorization failed or unapplied ${tail} Failure Reason: Authc fail. Authc failure reason: ${meth==='mab'?'No Response from Client':'Cred Fail'}.`);};
+ const dotted=(m:string)=>{const h=m.toLowerCase().replace(/[^0-9a-f]/g,'').padStart(12,'0');return `${h.slice(0,4)}.${h.slice(4,8)}.${h.slice(8,12)}`;};
  const diffLogs=(c:Ctx)=>{const sig=c.sig;if(sig===lastSig)return;lastSig=sig;const snap=snapOf(c);if(lastSnap)evOff+=1000+(evSeq%7)*137; /* each change lands a moment after the previous one */
   for(const d of c.b.devices){const cur=snap.get(d.id);if(!cur)continue;const {links,adj,chans,cond}=cur;
    /* a powered-off box logs nothing; one that comes back prints its restart */const on=deviceOnline(d);const wasOn=lastSnap?onlineSeen.get(d.id):undefined;onlineSeen.set(d.id,on);
@@ -165,7 +209,21 @@ export function createNetRuntime():NetRuntimeX{
    if(prev){for(const [k] of cur.vips)if(!prev.vips.has(k)){const [ifn,g,pr]=k.split('|');log(d.id,pr==='vrrp'?`%VRRP-6-STATECHANGE: ${ifn} Grp ${g} state Backup -> Master`:`%HSRP-5-STATECHANGE: ${ifn} Grp ${g} state Standby -> Active`);} /* rendered per platform in events.ts */
     for(const [k] of prev.vips)if(!cur.vips.has(k)){const [ifn,g,pr]=k.split('|');log(d.id,pr==='vrrp'?`%VRRP-6-STATECHANGE: ${ifn} Grp ${g} state Master -> Backup`:`%HSRP-5-STATECHANGE: ${ifn} Grp ${g} state Active -> Speak`);}
     for(const [v,rp] of cur.stp){const was=prev.stp.get(v);if(was===undefined||was===rp)continue;log(d.id,rp==='root'?`%SPANTREE-5-ROOTCHANGE: Root Changed for vlan ${v}: New Root Port is local (this bridge is now root). New Root Mac Address is ${fmtBridge(d.id)}`:`%SPANTREE-5-ROOTCHANGE: Root Changed for vlan ${v}: New Root Port is ${shortIf(ifName(d,rp))}. New Root Mac Address is ${fmtBridge(c.stpRes.rootBridge[v]??'')}`);log(d.id,`%SPANTREE-5-TOPOTRAP: Topology Change Trap for vlan ${v}`);}
-    for(const [pe,stt] of cur.bgp){const was=prev.bgp.get(pe);if(was!==undefined&&was!==stt){if(stt==='Established')log(d.id,`%BGP-5-ADJCHANGE: neighbor ${pe} Up`);else if(was==='Established')log(d.id,`%BGP-5-ADJCHANGE: neighbor ${pe} Down ${stt==='Active'?'BGP Notification sent':'Peer closed the session'}`);}}}
+    for(const [pe,stt] of cur.bgp){const was=prev.bgp.get(pe);if(was!==undefined&&was!==stt){if(stt==='Established')log(d.id,`%BGP-5-ADJCHANGE: neighbor ${pe} Up`);else if(was==='Established'){const why=cur.bgpWhy.get(pe);
+      if(why==='flap')log(d.id,`%BGP-5-ADJCHANGE: neighbor ${pe} Down Interface flap`); /* fast-external-fallover */
+      else if(why==='hold'){log(d.id,`%BGP-3-NOTIFICATION: sent to neighbor ${pe} 4/0 (hold time expired) 0 bytes`);log(d.id,`%BGP-5-ADJCHANGE: neighbor ${pe} Down BGP Notification sent`);}
+      else log(d.id,`%BGP-5-ADJCHANGE: neighbor ${pe} Down ${stt==='Active'?'BGP Notification sent':'Peer closed the session'}`);}}}
+    for(const [k,stt] of cur.vrfBgp){const was=prev.vrfBgp.get(k);if(was===stt)continue;const [vrf,pe]=k.split('|');if(stt==='Established')log(d.id,`%BGP-5-ADJCHANGE: neighbor ${pe} vpn vrf ${vrf} Up`);else if(was==='Established')log(d.id,`%BGP-5-ADJCHANGE: neighbor ${pe} vpn vrf ${vrf} Down BGP Notification sent`);}
+    for(const [k,was] of prev.vrfBgp)if(!cur.vrfBgp.has(k)&&was==='Established'){const [vrf,pe]=k.split('|');log(d.id,`%BGP-5-ADJCHANGE: neighbor ${pe} vpn vrf ${vrf} Down Neighbor deleted`);}
+    {let n=0;for(const [rid,stt] of cur.ldp){n++;const was=prev.ldp.get(rid);if(stt==='Oper'&&was!=='Oper')log(d.id,`%LDP-5-NBRCHG: LDP Neighbor ${rid}:0 (${n}) is UP`);if(stt!=='Oper'&&was==='Oper')log(d.id,`%LDP-5-NBRCHG: LDP Neighbor ${rid}:0 (${n}) is DOWN (Session KeepAlive Timer expired)`);}
+     for(const [rid,was] of prev.ldp)if(!cur.ldp.has(rid)&&was==='Oper')log(d.id,`%LDP-5-NBRCHG: LDP Neighbor ${rid}:0 (${++n}) is DOWN (Session KeepAlive Timer expired)`);}
+    for(const k of cur.pimNbr)if(!prev.pimNbr.has(k)){const [ifn,nb]=k.split('|');log(d.id,`%PIM-5-NBRCHG: neighbor ${nb} UP on interface ${ifn}`);}
+    for(const k of prev.pimNbr)if(!cur.pimNbr.has(k)){const [ifn,nb]=k.split('|');log(d.id,`%PIM-5-NBRCHG: neighbor ${nb} DOWN on interface ${ifn} non DR`);}
+    for(const [ifn,dr] of cur.pimDr){const was=prev.pimDr.get(ifn);if(was!==undefined&&was!==dr)log(d.id,`%PIM-5-DRCHG: DR change from neighbor ${was} to ${dr} on interface ${ifn}`);}}
+   /* RADIUS liveness and 802.1X / MAB sessions (IOS-XE 16+ session manager), also at first sight: clients authenticate as the switch comes up */
+   for(const ip of cur.radDead)if(!prev?.radDead.has(ip))log(d.id,`%RADIUS-4-RADIUS_DEAD: RADIUS server ${ip}:1812,1813 is not responding.`);
+   for(const ip of prev?.radDead??[])if(!cur.radDead.has(ip))log(d.id,`%RADIUS-4-RADIUS_ALIVE: RADIUS server ${ip}:1812,1813 is being marked alive.`);
+   for(const [port,a] of cur.auth){const was=prev?.auth.get(port);if(was&&was.status===a.status&&was.method===a.method&&was.vlan===a.vlan&&was.mac===a.mac)continue;authLogs(d,port,a,was);}
    for(const m of cond)if(!prev?.cond.has(m))log(d.id,m);
   }
   lastSnap=snap;};
@@ -331,13 +389,28 @@ export function createNetRuntime():NetRuntimeX{
  function sendIp(c:Ctx,rec:Rec,dev:Device,pkt0:Pkt,warm=false):Out{
   let cur=dev,inIf:L3If|undefined,pkt={...pkt0},hops=0;
   const drop=(reason:string,extra:Partial<Out>={}):Out=>{rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst}`,layers:{in:ipLines(pkt),out:[]},headers:headers(pduOf(pkt)),action:'drop',reason});return {status:'dropped',pkt,dev:cur,reason,hops,...extra};};
-  const icmpErr=(type:number,code:number,reason:string):Out=>{const src=inIf?.ip;if(!src||(pkt.proto==='icmp'&&(pkt.type===3||pkt.type===11)))return drop(reason);
+  const icmpErr=(type:number,code:number,reason:string):Out=>{const src=pkt.vrfCtx&&inIf?.vrf!==pkt.vrfCtx?(ifsOf(c,cur).find(i=>i.vrf===pkt.vrfCtx&&i.ip&&i.up)?.ip??inIf?.ip):inIf?.ip; /* a labelled packet that expires at the egress PE is answered from the VRF */if(!src||(pkt.proto==='icmp'&&(pkt.type===3||pkt.type===11)))return drop(reason);
    // IOS default `ip icmp rate-limit unreachable 500`: at most one unreachable per 500 ms per router.
    if(type===3&&!isHostDev(cur)){const last=lastUnreach.get(cur.id);if(last!==undefined&&clock-last<500)return drop(reason+' (ICMP unreachable rate-limited)');lastUnreach.set(cur.id,clock);}
    return drop(reason,{err:{from:cur,pkt:{src,dst:pkt.src,ttl:255,proto:'icmp',type,code,size:56,seq:pkt.seq,kind:'ICMP',ident:pkt.ident,orig:{src:pkt.src,dst:pkt.dst,proto:pkt.proto,ident:pkt.ident,sport:pkt.sport,dport:pkt.dport}}}});};
   for(let step=0;step<300;step++){
    if(!deviceOnline(cur))return drop(`${cur.name} is powered off`);
    const own=ifsOf(c,cur);
+   // ---- MPLS: label switching by the LFIB (swap / penultimate-hop pop / untagged); the egress PE pops the VPN label into its VRF
+   if(pkt.labels?.length&&!isHostDev(cur)){const L0=pkt.labels;const top=L0[0];const t=c.vpn?.lfib.get(cur.id);const e=t?.get(top);const stk=(l:number[])=>l.length?`[${l.join(', ')}]`:'(none)';
+    if(!e)return drop(`MPLS: ${cur.name} has no LFIB entry for label ${top}${!t||!t.size?' — MPLS/LDP is not enabled on this router (mpls ip on its core interfaces)':' — no LDP binding for the FEC'}; labelled packet dropped`);
+    if(e.kind==='vpn'){const restV=L0.slice(1);pkt={...pkt,labels:restV,vrfCtx:e.vrf};rec.emit({device:cur.id,kind:pkt.kind,summary:`MPLS pop VPN label ${top} → IP lookup in VRF ${e.vrf} for ${pkt.dst}`,layers:{in:[`MPLS label stack ${stk(L0)}`,...ipLines(pkt)],out:ipLines(pkt)},headers:headers(pduOf(pkt)),action:'forward'});
+     if(restV.length)return drop(`MPLS: unexpected label ${restV[0]} under VPN label ${top}`);}
+    else{if(pkt.ttl<=1){const back=inIf?.ip;const errPkt={src:back??'',dst:pkt.src,ttl:255,proto:'icmp' as const,type:11,code:0,size:56,seq:pkt.seq,kind:'ICMP' as PduKind,ident:pkt.ident,labels:[...L0],orig:{src:pkt.src,dst:pkt.dst,proto:pkt.proto,ident:pkt.ident,sport:pkt.sport,dport:pkt.dport}};
+       /* RFC 3032 §2.3.2: the LSR builds the time-exceeded with the received label stack and switches it on down the LSP; the egress PE routes it back in the VRF */
+       return back?drop(`TTL exceeded in the LSP at ${cur.name} (label ${top}) — ICMP time exceeded sent on along the LSP`,{err:{from:cur,pkt:errPkt as Pkt}}):drop('TTL exceeded in transit (MPLS)');}
+     const rest=L0.slice(1);const out=e.outLabel==='pop'?rest:e.outLabel==='untagged'?[]:[e.outLabel,...rest];
+     const eg=own.find(i=>i.name===e.iface);if(!eg||!eg.up)return drop(`MPLS: outgoing interface ${e.iface} for label ${top} is down`);
+     rec.emit({device:cur.id,kind:pkt.kind,summary:e.outLabel==='pop'?`MPLS pop ${top} (penultimate hop for ${e.prefix}) → ${e.iface}`:e.outLabel==='untagged'?`MPLS untagged: label ${top} removed, ${e.prefix} has no downstream label → IP forward out ${e.iface}`:`MPLS swap ${top} → ${e.outLabel} → ${e.iface}`,layers:{in:[`MPLS label stack ${stk(L0)}`,...ipLines(pkt)],out:[`MPLS label stack ${stk(out)}`,...ipLines(pkt)]},headers:headers(pduOf(pkt)),action:'forward'});
+     pkt={...pkt,labels:out,ttl:pkt.ttl-1};hops++;rec.t+=0.1;
+     const nh=e.nextHop??pkt.dst;const ar=arpResolve(c,rec,eg,nh);if(!ar.mac)return drop(`ARP incomplete for MPLS next hop ${nh}`);
+     const nxt=deliver(c,macStore(c),rec,eg,{src:eg.mac,dst:ar.mac,kind:pkt.kind,summary:`MPLS ${stk(out)} ${pkt.src} → ${pkt.dst}`,l3:ipLines(pkt),pdu:pduOf(pkt),size:pkt.size+28+4*out.length}).find(i=>i.mac===ar.mac);
+     if(!nxt)return {status:'dropped',pkt,dev:cur,reason:'frame lost in the Layer 2 path',hops};cur=nxt.dev;inIf=nxt;rec.t+=0.02;continue;}}
    // asymmetric routing: the outbound packet took another path, so a stateful firewall sees replies with no session
    if(inIf&&cur.kind==='firewall'&&faultOn(c.b,'asymmetric-routing',cur.id)&&((pkt.proto==='icmp'&&pkt.type===0)||(pkt.proto==='tcp'&&(pkt as {flags?:string}).flags!=='SYN'&&ifExtra(inIf).nat==='outside')))return drop(`${cur.name}: no session for this reply (asymmetric routing — the request left by another path); TCP/ICMP out of state, denied`);
    if(inIf&&!isHostDev(cur)&&pkt.proto!=='icmp'&&pkt.dport!==undefined){const lb=lbOf(cur).find(l=>l.vip===pkt.dst&&l.proto===pkt.proto&&l.port===pkt.dport&&(!l.extIface||[inIf!.name,inIf!.port,shortIf(inIf!.name)].includes(l.extIface)));
@@ -376,7 +449,7 @@ export function createNetRuntime():NetRuntimeX{
    // replies to a hairpinned connection: undo both translations
    if(inIf&&!isHostDev(cur)&&pkt.proto!=='icmp'){const h=(natTable.get(nk(cur))??[]).find(x=>x.kind==='hairpin'&&x.insideGlobal===pkt.dst&&x.globalPort===pkt.dport&&x.insideLocal===pkt.src&&x.proto===pkt.proto);
     if(h){natEvent(rec,cur,pkt,'src',`${pkt.src}:${pkt.sport}`,`${h.outsideGlobal}:${pkt.sport}`);const fw=(cur.net?.nat?.forwards??[]).find(f=>f.inside===h.insideLocal);pkt={...pkt,src:h.outsideGlobal,sport:fw?fw.outsidePort+(pkt.sport!-(fw.insidePort??fw.outsidePort)):pkt.sport,dst:h.client!,dport:h.clientPort};}}
-   if(own.some(i=>i.ip===pkt.dst&&(i.up||!inIf))||(isInternetNode(c,cur)&&sameNet(pkt.dst,PUB_NET,PUB_MASK))){rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} received`,layers:{in:ipLines(pkt),out:[]},headers:headers(pduOf(pkt)),action:'receive'});return {status:'delivered',pkt,dev:cur,inIf,hops};}
+   if(own.some(i=>i.ip===pkt.dst&&(i.up||!inIf)&&(!inIf||!(pkt.vrfCtx??inIf.vrf)||(i.vrf??'')===(pkt.vrfCtx??inIf.vrf)||isHostDev(cur)))||(isInternetNode(c,cur)&&sameNet(pkt.dst,PUB_NET,PUB_MASK))){rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} received`,layers:{in:ipLines(pkt),out:[]},headers:headers(pduOf(pkt)),action:'receive'});return {status:'delivered',pkt,dev:cur,inIf,hops};}
    if(inIf){
     if(!isRouterDev(cur))return drop(isHostDev(cur)?'packet not addressed to this host (hosts do not route)':`${cur.name} is not routing (no ip routing)`);
     if(pkt.ttl<=1)return icmpErr(11,0,'TTL exceeded in transit');
@@ -390,7 +463,7 @@ export function createNetRuntime():NetRuntimeX{
     if(!eg.ip)return drop('no IP address configured (static or DHCP lease)');
     if(!eg.up)return drop(`${eg.name} link down (${eg.admin?'no carrier':'administratively down'})`);
    }else{
-    const vrf=inIf?.vrf??(cur===dev?own.find(i=>i.vrf&&i.ip===(pkt.src||pkt0.src))?.vrf:undefined); /* management VRF: own table, no leaking */
+    const vrf=pkt.vrfCtx??inIf?.vrf??(cur===dev?own.find(i=>i.vrf&&i.ip===(pkt.src||pkt0.src))?.vrf:undefined); /* management VRF: own table, no leaking */
     // policy routing first: IOS route-map on the ingress interface, then SD-WAN service rules (forwarded traffic only)
     const st=!vrf&&inIf?steer(c,cur,inIf,{src:pkt.src||pkt0.src,dst:pkt.dst,proto:pkt.proto,dport:pkt.dport,sport:pkt.sport,dscp:(pkt as {dscp?:number}).dscp,bytes:pkt.size+28},(dv,o)=>c.tracks?.get(dv)?.get(String(o))?.up??false,true):undefined;
     if(st)rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst}: ${st.why}`,layers:{in:ipLines(pkt),out:ipLines(pkt)},headers:headers(pduOf(pkt)),action:'forward'});
@@ -415,7 +488,10 @@ export function createNetRuntime():NetRuntimeX{
      cur=pv.peer!;inIf=(c.ifs.get(cur.id)??[]).find(i=>i.kind==='tun'&&i.name===pv.peerIfName)??{key:`${cur.id}|vpn:${pv.name}`,dev:cur,name:`${pv.kind==='wireguard'?'wg':'IPsec'} ${pv.name}`,kind:'tun',mac:'',up:true,admin:true,speed:1000,method:'manual'};
      rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} decrypted from ${label}`,layers:{in:ipLines(pkt),out:[]},headers:headers(pduOf(pkt)),action:'forward'});
      hops+=o.hops;continue;}
-    if(!r)return icmpErr(3,0,`no route to ${pkt.dst} in the routing table`);
+    if(!r)return icmpErr(3,0,`no route to ${pkt.dst} in the ${vrf?`VRF ${vrf} `:''}routing table`);
+    if(pkt.vrfCtx)pkt={...pkt,vrfCtx:undefined};
+    {const m=(r as {mpls?:{labels:number[];pe?:string;vpnLabel?:number;broken?:string}}).mpls; /* L3VPN ingress PE: push [transport, VPN] */
+     if(m){const lab=m.broken?[m.vpnLabel!]:m.labels;pkt={...pkt,labels:lab};rec.emit({device:cur.id,kind:pkt.kind,summary:`MPLS push [${lab.join(', ')}] — VRF ${vrf} route ${r.prefix}/${maskLen(r.mask)} via PE ${at(c.b,m.pe??'')?.name??r.nextHop} (${lab.length>1?`transport ${lab[0]}, VPN ${lab[lab.length-1]}`:m.broken?`VPN label only — ${m.broken}`:`VPN ${lab[0]}, PE is the next hop (implicit-null)`})`,layers:{in:ipLines(pkt),out:[`MPLS label stack [${lab.join(', ')}]`,...ipLines(pkt)]},headers:headers(pduOf(pkt)),action:'forward'});}}
     eg=own.find(i=>i.name===r.iface);if(!eg||!eg.up||!eg.ip)return drop(`egress interface ${r.iface} is down`);
     if(eg.kind==='loop')return drop(`${pkt.dst} is not reachable out of ${eg.name} (loopback)`);
     nh=r.via??r.nextHop??pkt.dst;
@@ -890,6 +966,22 @@ export function createNetRuntime():NetRuntimeX{
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),
   request,
   syslog:(id:string)=>[...(logRing.get(id)??[])],
+  /** v45 multicast: send a stream from a host to a group (IGMP snooping + PIM-SM trees, RPF checks); remembers the source for (S,G) state */
+  mcastSend:(b:Board,from:string,group:string,opts:{count?:number}={})=>{const c=ctxOf(b);const d=at(b,from);if(!d||!isMcast(group))return {events:[],ok:false,output:[`% ${group} is not an IPv4 multicast group (224.0.0.0/4)`],receivers:[],missed:[]};
+   mcastSrc.set(group,from);const st=mcastOf(c);const r=runMcast(c,st,at(c.b,from)??d,group,opts.count??1);return {events:r.events,ok:r.ok,output:r.output,receivers:r.receivers,missed:r.missed};},
+  mroutes:(b:Board,id:string)=>(mcastOf(ctxOf(b)).mroutes.get(id)??[]).map(m=>({...m,outgoing:[...m.outgoing]})),
+  igmpGroups:(b:Board,id:string)=>(mcastOf(ctxOf(b)).igmp.get(id)??[]).map(x=>({...x})),
+  igmpSnoopingGroups:(b:Board,id:string)=>(mcastOf(ctxOf(b)).snoop.get(id)??[]).map(x=>({...x,ports:[...x.ports]})),
+  pimNeighbors:(b:Board,id:string)=>(mcastOf(ctxOf(b)).pimNbrs.get(id)??[]).map(x=>({...x})),
+  mcastIssues:(b:Board)=>mcastOf(ctxOf(b)).issues.map(x=>({...x})),
+  /** `show access-session` / `show authentication sessions`: per port method, status, VLAN, server and why */
+  authSessions:(b:Board,id:string)=>hasAuthPorts(b)?(nacResolve(b).sessions.get(id)??[]).map(x=>({...x,...(x.tries?{tries:x.tries.map(t=>({...t}))}:{})})):[],
+  vrfRoutes:(b:Board,id:string,vrf:string)=>{const c=ctxOf(b);const d=at(b,id);return d?vrfRib(c,d,vrf).map(r=>({...r})):[];},
+  ldpNeighbors:(b:Board,id:string)=>(ctxOf(b).vpn?.ldp.get(id)??[]).map(x=>({...x})),
+  lfib:(b:Board,id:string)=>[...(ctxOf(b).vpn?.lfib.get(id)?.values()??[])].sort((x,y)=>x.inLabel-y.inLabel).map(e=>({inLabel:e.inLabel,outLabel:e.outLabel,prefix:e.prefix,len:e.mask?maskLen(e.mask):0,...(e.iface?{iface:e.iface}:{}),...(e.nextHop?{nextHop:e.nextHop}:{}),...(e.vrf?{vrf:e.vrf}:{})})),
+  vpnv4Table:(b:Board,id:string)=>(ctxOf(b).vpn?.vpnv4.get(id)??[]).map(r=>({...r,rtExport:[...r.rtExport],vrfsImported:[...r.vrfsImported],asPath:[...r.asPath]})),
+  /** `show ip bgp`: every path per prefix with its attributes, which one won and why (bgp.ts best-path order) */
+  bgpTable:(b:Board,id:string,vrf?:string)=>{const c=ctxOf(b);const t=vrf?c.vpn?.vrfBgp.get(id+'|'+vrf):c.bgpTable?.get(id);return (t??[]).map(x=>({prefix:x.prefix,len:x.len,paths:x.paths.map(p=>({nextHop:p.nextHop,metric:p.med,localPref:p.localPref,weight:p.weight,asPath:[...p.asPath],origin:p.origin,communities:[...p.communities],ibgp:p.ibgp,...(p.fromRrClient?{fromRrClient:true}:{}),...(p.originator?{originator:p.originator}:{}),...(p.clusterList?.length?{clusterList:[...p.clusterList]}:{}),valid:p.valid,best:!!p.best,...(p.multipath?{multipath:true}:{}),reason:p.reason??'',...(p.from?{from:p.from}:{}),routerId:p.routerId,igpMetric:p.igpMetric,local:p.local}))}));},
   /** the typed, vendor-formatted event stream (every device, or one) — refreshes the engine's view of `b` first */
   events:(b:Board,id?:string)=>{ctxOf(b);const out:NetEvent[]=[];for(const r of evRing){if(id&&r.dev!==id)continue;const d=at(b,r.dev);if(!d)continue;const e=makeEvent(d,r.t,r.msg,r.seq,r.wall,r.stamp);if(e)out.push(e);}return out;},
   svl:(b:Board,id:string)=>{const d=at(b,id);if(!d)return {formed:false,role:'standalone' as const,reason:'unknown device'};const x=svlState(b,d);return {formed:x.formed,role:x.role,peer:x.peer?.id,dualActive:x.dualActive,recovery:x.recovery,reason:x.reason};},

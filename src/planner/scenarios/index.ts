@@ -27,7 +27,7 @@
 import type {Plan,PlanRequest,NetworkTier} from '../types.ts';
 import type {Draft} from '../campus.ts';
 
-export type ScenarioId='home'|'small-office'|'sdwan-branch'|'app-hosting'|'campus'|'multisite-vpn'|'dc-evpn'|'ai-pod'|'colo-mmr'|'dr-pair'|'dual-isp-campus';
+export type ScenarioId='home'|'small-office'|'sdwan-branch'|'app-hosting'|'campus'|'multisite-vpn'|'dc-evpn'|'ai-pod'|'colo-mmr'|'dr-pair'|'dual-isp-campus'|'bgp-te'|'mpls-l3vpn'|'dot1x-nac'|'multicast-video';
 export type ScenarioInfo={
  id:ScenarioId;
  title:string;
@@ -78,6 +78,22 @@ export const SCENARIO_INFO:ScenarioInfo[]=[
   teaches:['One gateway address shared by two switches (HSRP)','Bundling two links with LACP into one EtherChannel','Routed links between the edge and the distribution layer','Dual-homed access switches and what spanning tree does with them','NAT to two providers with a backup default route'],
   request:req('commercial',{users:50,wiredDevices:50,wifi:false,voip:false,guestWifi:false,servers:1,redundancy:'high',internetMbps:1000,scenario:'dual-isp-campus'}),
   engineGaps:['HSRP interface tracking is configuration only in this lab: failover follows the switch, not its uplink.','The distribution pair is two independent switches (no stack or MLAG), so one access uplink is blocked by spanning tree, as in the drawing.']},
+ {id:'bgp-te',title:'Enterprise BGP traffic engineering',goal:'A dual-homed AS that chooses its exit with local-preference, steers inbound with AS-path prepend and MED, and uses route reflectors instead of a full mesh.',
+  teaches:['Local-preference for outbound path selection','AS-path prepend and MED for inbound','Route reflectors and cluster IDs','iBGP on loopbacks with next-hop-self','Reading a BGP best-path decision'],
+  request:req('enterprise',{users:10,wiredDevices:10,wifi:false,voip:false,guestWifi:false,servers:0,redundancy:'high',internetMbps:1000,scenario:'bgp-te'}),
+  engineGaps:['Every AS uses default best-path rules; real providers often override customer prepends with their own local-preference.']},
+ {id:'mpls-l3vpn',title:'Service provider MPLS L3VPN',goal:'Two customers with the same private addresses, carried across one MPLS core and kept apart by VRFs, route distinguishers and route targets.',
+  teaches:['VRFs and overlapping address space','Route distinguishers vs route targets','MP-BGP VPNv4 between PEs','LDP and label switching in the P core','PE–CE routing'],
+  request:req('enterprise',{users:4,wiredDevices:4,wifi:false,voip:false,guestWifi:false,servers:0,redundancy:'none',internetMbps:1000,scenario:'mpls-l3vpn'}),
+  engineGaps:['No inter-AS options, no Carrier Supporting Carrier, no traffic engineering tunnels.']},
+ {id:'dot1x-nac',title:'Campus 802.1X network access control',goal:'Every access port authenticates: 802.1X for managed PCs, MAB for phones and printers, a guest VLAN for failures and a critical VLAN when RADIUS is down.',
+  teaches:['802.1X, EAP and the RADIUS exchange','MAB for devices without a supplicant','Dynamic VLAN assignment','Guest and critical VLANs','Multi-domain ports (phone + PC)'],
+  request:req('commercial',{users:20,wiredDevices:20,wifi:false,voip:true,guestWifi:false,servers:2,redundancy:'none',internetMbps:500,scenario:'dot1x-nac'}),
+  engineGaps:['EAP methods are modelled as success/failure; certificates and posture assessment are not simulated.']},
+ {id:'multicast-video',title:'Live multicast video',goal:'One source streams to a group; PIM sparse mode with a rendezvous point builds the tree and IGMP snooping keeps the stream off ports that did not join.',
+  teaches:['IGMP joins and leaves','PIM-SM, the RP and the shortest-path tree','RPF checks','IGMP snooping and the querier','Why an unjoined host sees nothing'],
+  request:req('commercial',{users:10,wiredDevices:10,wifi:false,voip:false,guestWifi:false,servers:1,redundancy:'none',internetMbps:500,scenario:'multicast-video'}),
+  engineGaps:['No Auto-RP or BSR (the RP is static), no SSM ranges, no MSDP.']},
  {id:'colo-mmr',title:'Colocation cage and meet-me room',goal:'Your cage in a colo with two carriers, BGP to both, cross-connects through the meet-me room.',
   teaches:['Cross-connects and the demarcation point','eBGP to two carriers','Making one carrier primary','Single-mode optics and light budgets'],
   request:req('commercial',{users:0,wiredDevices:0,wifi:false,voip:false,guestWifi:false,servers:4,redundancy:'high',internetMbps:10000,scenario:'colo-mmr'}),

@@ -31,7 +31,7 @@ export function SiteFrames({board,box}:{board:Board;box:(d:Device)=>[number,numb
  const r=useSyncExternalStore(worldReturn.subscribe,worldReturn.get);
  const sites=board.sites??[];if(!sites.length)return null;
  return <g className="site-frames" pointerEvents="none">{sites.map(s=>{const ds=devicesIn(board,s.id);if(!ds.length)return null;const bs=ds.map(box);
-  const x0=Math.min(...bs.map(b=>b[0]))-34,y0=Math.min(...bs.map(b=>b[1]))-44,x1=Math.max(...bs.map(b=>b[2]))+34,y1=Math.max(...bs.map(b=>b[3]))+30,c=s.color??SITE_STYLE[s.kind].color,on=r?.siteId===s.id;
+  const x0=Math.min(...bs.map(b=>b[0]))-34,y0=Math.min(...bs.map(b=>b[1]))-92, /* room above the device headers for the outline's name label */x1=Math.max(...bs.map(b=>b[2]))+34,y1=Math.max(...bs.map(b=>b[3]))+30,c=s.color??SITE_STYLE[s.kind].color,on=r?.siteId===s.id;
   const label=`${s.name} · ${plural(ds.length,"device")}`,lw=label.length*9.4+38;
   return <g key={s.id} className={`site-frame site-outline${on?' on':''}`} data-site={s.id} data-site-frame={s.id} data-site-name={s.name}><title>{`Outline of the ${plural(ds.length,'device')} in ${s.name}`}</title>
    <rect x={x0} y={y0} width={x1-x0} height={y1-y0} rx={22} fill={c} fillOpacity={on?.07:.035} stroke={c} strokeWidth={on?3.5:2} strokeDasharray={on?undefined:'12 7'}/>

@@ -2081,7 +2081,7 @@ main.builder .dock-inspector .inspector-bar{flex-wrap:wrap!important;overflow:vi
 @media (max-width:600px){.learn-host-wrap.academy-host{right:0!important;width:100%!important;max-width:none}}
 .sel-bar.sel-bar-3d{position:absolute;left:50%;transform:translateX(-50%);top:62px;z-index:12}
 /* v43 QA P2-15: on a phone the floating live-guide / coach card sits above the device tray, never over its tabs */
-@media (max-width:600px){main.builder :is(.live-guide,.fr-coach,.first-run-coach,.teach-toast){bottom:calc(var(--atlas-tray-h,0px) + 8px)!important;max-height:calc(100dvh - var(--atlas-tray-h,0px) - 190px);overflow:auto}}
+@media (max-width:600px){main.builder :is(.live-guide,.fr-coach,.first-run-coach){bottom:calc(var(--atlas-tray-h,0px) + 8px)!important;max-height:calc(100dvh - var(--atlas-tray-h,0px) - 190px);overflow:auto}}
 /* v43 QA: the 3D view cube yields to cards docked at the top right (Check my setup panel, live guide moved top-right) like it does for the teach toast */
 .lab-stage:has(.live-guide.at-tr) .viewcube{right:calc(min(340px,100% - 24px) + 24px)!important;transition:right var(--atlas-dur-ui) var(--atlas-ease-out)}
 @media (min-width:601px){.lab-stage:has(.check-panel:not(.compact)) .viewcube{right:calc(min(400px,100% - 100px) + 24px)!important;transition:right var(--atlas-dur-ui) var(--atlas-ease-out)}}

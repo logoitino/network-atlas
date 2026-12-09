@@ -2,7 +2,7 @@
    reflections, a warm key with soft shadows, a cool fill and a rim light that separates chassis silhouettes from the
    backdrop — so real chassis colours (Cisco charcoal, Arista grey, UniFi white, NVIDIA black/green) read true. */
 import * as T from 'three';
-import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {studioEnvironment} from './graphics/studioEnv';
 
 export type Studio={key:T.DirectionalLight;fill:T.DirectionalLight;rim:T.DirectionalLight;hemi:T.HemisphereLight;shadows:boolean;dispose:()=>void};
 
@@ -13,7 +13,7 @@ export function softwareGL(renderer:T.WebGLRenderer):boolean{
 
 export function applyStudio(scene:T.Scene,renderer:T.WebGLRenderer,o:{span:number;exposure?:number;env?:number;shadows?:boolean;target?:T.Vector3}={span:4}):Studio{
  renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=o.exposure??1.0;
- const pm=new T.PMREMGenerator(renderer),env=pm.fromScene(new RoomEnvironment(),.04).texture;pm.dispose();
+ const env=studioEnvironment(renderer); // v45: procedural softbox studio (PMREM, cached per renderer, no assets)
  scene.environment=env;(scene as T.Scene&{environmentIntensity?:number}).environmentIntensity=o.env??.55;
  const shadows=o.shadows??!softwareGL(renderer);
  renderer.shadowMap.enabled=shadows;renderer.shadowMap.type=T.PCFSoftShadowMap;
@@ -26,7 +26,7 @@ export function applyStudio(scene:T.Scene,renderer:T.WebGLRenderer,o:{span:numbe
  key.castShadow=shadows;key.shadow.mapSize.set(2048,2048);key.shadow.radius=4;key.shadow.bias=-.0003;key.shadow.normalBias=.02;
  Object.assign(key.shadow.camera,{left:-s,right:s,top:s,bottom:-s,near:.1,far:s*5});
  for(const n of [hemi,key,fill,rim]){n.userData.studio=true;scene.add(n);}scene.add(key.target,fill.target,rim.target);
- return {key,fill,rim,hemi,shadows,dispose:()=>{env.dispose();if(scene.environment===env)scene.environment=null;}};
+ return {key,fill,rim,hemi,shadows,dispose:()=>{if(scene.environment===env)scene.environment=null;}};
 }
 /** Let every mesh under root cast and receive shadows (only matters when the studio has shadows on). */
 export function shadowCasting(root:T.Object3D){root.traverse(o=>{if(o instanceof T.Mesh){o.castShadow=true;o.receiveShadow=true;}});}

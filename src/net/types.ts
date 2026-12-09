@@ -12,6 +12,7 @@ export type SdwanRule={id:number;name?:string;/** destination / source prefixes 
  mode:'manual'|'priority'|'sla'|'load-balance';members:number[];healthCheck?:string;slaIds?:number[];metric?:'latency'|'jitter'|'loss';status?:'enable'|'disable'};
 export type Sdwan={enabled:boolean;vendor?:'fortios'|'meraki'|'ios';members:SdwanMember[];healthChecks:SdwanHealthCheck[];rules:SdwanRule[];/** what traffic matching no rule does: routing table (FortiOS implicit rule = source-ip load-balance over members in the default route) */implicit?:'route'|'load-balance'};
 /** Policy-based routing (IOS `route-map` + `ip policy route-map`): `set ip next-hop verify-availability A seq track N` picks the first next hop whose track is up. */
+export type BgpTableRow={prefix:string;len:number;paths:{nextHop:string;metric:number;localPref:number;weight:number;asPath:number[];origin:'i'|'e'|'?';communities:string[];ibgp:boolean;fromRrClient?:boolean;originator?:string;clusterList?:string[];valid:boolean;best:boolean;multipath?:boolean;reason:string;from?:string;routerId:string;igpMetric:number;local:boolean}[]};
 export type RouteMapEntry={seq:number;action:'permit'|'deny';matchAcl?:string[];/** `match interface X` (NAT route-maps: the exit interface) */matchInterface?:string[];setNextHop?:{ip:string;track?:number}[];setIface?:string[];setDefaultNextHop?:string[]};
 /** WAN emulation on an interface (netem-style): impairment every packet crossing it sees — for SLA labs */
 export type LinkImpair={latencyMs?:number;jitterMs?:number;lossPct?:number};
@@ -239,6 +240,19 @@ export interface NetRuntime{
  events?(board:Board,device?:string):import('./events.ts').NetEvent[];
  /** everything about one interface: hover card and show interfaces / transceiver detail / power inline / spanning-tree / port-security / neighbors (src/net/portDetail.ts) */
  portDetail?(board:Board,device:string,port:string):import('./portDetail.ts').PortDetail|undefined;
+ /** v45 `show ip bgp [vrf V]`: every path per prefix, attributes, best/multipath and the deciding best-path step */
+ bgpTable?(board:Board,device:string,vrf?:string):BgpTableRow[];
+ /** v45 multicast stream from a host to a group */mcastSend?(board:Board,from:string,group:string,opts?:{count?:number}):SimResult&{receivers:string[];missed:{host:string;why:string}[]};
+ /** v45 `show ip mroute` */mroutes?(board:Board,device:string):import('./mcast.ts').Mroute[];
+ /** v45 `show ip igmp groups` */igmpGroups?(board:Board,device:string):{group:string;iface:string;reporter:string;dr:boolean}[];
+ /** v45 `show ip igmp snooping groups` */igmpSnoopingGroups?(board:Board,device:string):{vlan:number;group:string;ports:string[]}[];
+ /** v45 `show ip pim neighbor` */pimNeighbors?(board:Board,device:string):{iface:string;neighbor:string;neighborName:string;dr:boolean}[];
+ /** v45 multicast control-plane problems (no RP, RPF failure, PIM missing …) */mcastIssues?(board:Board):{group:string;device:string;text:string;kind:string}[];
+ /** v45 `show access-session`: 802.1X / MAB per port */authSessions?(board:Board,device:string):import('./nac.ts').AuthSession[];
+ /** v45 `show ip route vrf V` */vrfRoutes?(board:Board,device:string,vrf:string):RouteEntry[];
+ /** v45 `show mpls ldp neighbor` */ldpNeighbors?(board:Board,device:string):{peer:string;peerName:string;routerId:string;iface:string;peerIface:string;state:'Oper'|'Down';reason?:string}[];
+ /** v45 `show mpls forwarding-table` */lfib?(board:Board,device:string):{inLabel:number;outLabel:number|'pop'|'untagged';prefix:string;len:number;iface?:string;nextHop?:string;vrf?:string}[];
+ /** v45 `show bgp vpnv4 unicast all` */vpnv4Table?(board:Board,device:string):{rd:string;prefix:string;len:number;nextHop:string;label:number;rtExport:string[];vrfsImported:string[];from:string;local:boolean;asPath:number[]}[];
  /** `show route-map`: policy-match packets / bytes per route-map entry (packets the engine forwarded) */
  pbrCounters?(board:Board,device:string):{map:string;seq:number;packets:number;bytes:number}[];
  /** firewall virtual servers (server load balancing): real servers with health-monitor verdict and pinned sessions */

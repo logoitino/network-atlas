@@ -115,3 +115,6 @@
 .cable-card .cc-note{margin:6px 0 0;color:#ffd58a;font-size:11px}
 .cable-card .pc-close{position:absolute;top:6px;right:8px;background:none;border:0;color:var(--pc-dim);font-size:16px;cursor:pointer}
 .cable-card.pc-pinned{max-height:calc(100vh - 150px);overflow-y:auto}
+/* v45: Pro tip slot — one quiet chip at the foot of the pinned / deep card */
+.port-card .pc-protip{display:flex;justify-content:flex-end;padding:4px 10px 6px;border-top:1px solid rgba(20,35,43,.08);position:relative}
+.port-card .pc-protip .pro-tip-pop{right:0;left:auto;bottom:calc(100% + 4px);top:auto;max-width:280px}

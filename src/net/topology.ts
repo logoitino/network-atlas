@@ -9,6 +9,8 @@ import {cableLength as sharedCableLength} from '../path/lengths.ts';
 import type {Board,Device} from '../board.ts';
 import {at,ports as basePorts} from '../board.ts';
 import {BREAKOUT,breakoutHead,isSerialCable,serialDce} from '../cabling.ts';
+import {computeBgp,type BgpSession,type BgpPrefix} from './bgp.ts';
+import {computeLdp,lspTo,vrfBase,vrfOspf,vpnExchange,pickBest,vrfsOf,type VpnState,type VrfNode} from './l3vpn.ts';
 import {breakoutPortName} from '../references.ts';
 /* Breakout heads: a QSFP head port carrying a breakout cable becomes one interface per lane ('Fo45/1' … 'Fo45/4');
    the active lane map is set per board (buildCtx / deliver) so every port walk below sees the lanes. */
@@ -80,7 +82,7 @@ export type StpState={role:StpPortRole['role'];state:StpPortRole['state'];cost:n
 export type Adj={me:L3If;nbr:L3If;area:number;state:'FULL'|'2WAY';role:'DR'|'BDR'|'DROTHER'|'-';myRole:'DR'|'BDR'|'DROTHER'|'-';dr:string;bdr:string;priority:number};
 export type Vtep={peer:Device;vni:number;vlan:number;remoteVlan:number;src:string;dst:string;mtu:number};
 export type Ctx={/** PPPoE sessions per client device */pppoe?:Map<string,{iface:string;dialer:string;state:'UP'|'PADI'|'AUTH-FAIL'|'DOWN';ip?:string;peer?:string;server?:string;reason?:string}[]>;/** object tracking: device → track id → state */tracks?:Map<string,Map<string,{up:boolean;what:string;detail:string}>>;/** RIP database / neighbours and EIGRP neighbours / topology per router (DV engines) */rip?:import('./dv.ts').RipResult;eigrp?:Map<number,import('./dv.ts').EigrpResult>;/** merged incremental context: the independent component context that owns each device */partOf?:Map<string,Ctx>;/** routing-input signature (routers' configs, L3 interfaces, router-to-router L2 reachability); undefined = not incremental */l3sig?:string;/** cables of a run whose light goes nowhere (unpatched far position) → reason */deadRuns?:Map<string,string>;/** control-plane CPU per device (storms) */cpu?:Map<string,{pct:number;pps:number;reason:string}>;/** MLAG pair state per member switch */mlag?:Map<string,MlagInfo>;/** VXLAN: per VTEP, the remote VTEPs sharing a VNI over a reachable underlay */vteps?:Map<string,Vtep[]>;b:Board;links:Link[];peer:Map<string,{link:Link;peer:Ep}>;stackPorts:Map<string,string[]>;ifs:Map<string,L3If[]>;macOwners:Map<string,L3If[]>;
- stp:Map<string,StpState>;stpRes:StpResult;vlans:number[];adj:Map<string,Adj[]>;rid:Map<string,string>;rib:Map<string,RouteEntry[]>;bgpUp:Map<string,string[]>;topo:string;sig:string;errDisabled:Set<string>;channels:Chan[];memberUp:Map<string,boolean>;bgpInfo:Map<string,{peer:string;remoteAs:number;state:'Established'|'Active'|'Idle';peerRouterId:string;pfxRcd:number;pfxSent:number}[]>;pvidMismatch:{dev:string;port:string;native:number;peer:string;peerPort:string;peerNative:number}[];poe:PoeGrant[];phys:PhysIssue[];ribOverflow:Map<string,{limit:number;dropped:RouteEntry[]}>;stpOverflow:Map<string,number[]>};
+ stp:Map<string,StpState>;stpRes:StpResult;vlans:number[];adj:Map<string,Adj[]>;rid:Map<string,string>;rib:Map<string,RouteEntry[]>;bgpUp:Map<string,string[]>;topo:string;sig:string;errDisabled:Set<string>;channels:Chan[];memberUp:Map<string,boolean>;bgpTable?:Map<string,BgpPrefix[]>;/** IGMP snooping filter: allowed egress ports for a multicast MAC in a VLAN (undefined = flood) */l2mcast?:(d:Device,vlan:number,mac:string)=>Set<string>|undefined;/** VRF / MPLS L3VPN state (vpn.ts) */vpn?:import('./l3vpn.ts').VpnState;bgpInfo:Map<string,{peer:string;remoteAs:number;state:'Established'|'Active'|'Idle';peerRouterId:string;pfxRcd:number;pfxSent:number}[]>;pvidMismatch:{dev:string;port:string;native:number;peer:string;peerPort:string;peerNative:number}[];poe:PoeGrant[];phys:PhysIssue[];ribOverflow:Map<string,{limit:number;dropped:RouteEntry[]}>;stpOverflow:Map<string,number[]>};
 
 /** Interface name as IOS/host CLIs print it; faceplate names with prose fall back to Cisco-style names. */
 /** Voice VLAN a phone on this port uses: `switchport voice vlan` (or equivalent), else the LLDP-MED network policy the
@@ -452,8 +454,8 @@ function buildIfs(b:Board,peer:Ctx['peer']){
   const list:L3If[]=[];out.set(d.id,list);
   if(d.kind==='patch')continue;
   const on=deviceOnline(d),cfg=d.net?.ifaces??{};
-  const phys=(p:string):L3If=>{const c=cfg[p]??{};return {key:pk(d.id,p),dev:d,name:ifName(d,p),kind:'phys',port:p,ip:isIp(c.ip)?c.ip:undefined,mask:isIp(c.mask)?c.mask:undefined,mac:macFor(d.id,p),up:on&&linkUp(d,p),admin:!d.disabled.includes(p),speed:portSpeed(d,p),cost:c.ospfCost,helper:d.net?.helpers?.[p]??c.helper,method:isIp(c.ip)?'manual':'unset'};};
-  const subs=(p:string,parent:L3If)=>{for(const [k,s] of Object.entries(cfg[p]?.sub??{}))list.push({...parent,key:pk(d.id,p+'.'+k),name:`${parent.name}.${k}`,kind:'sub',vlan:s.vlan,ip:isIp(s.ip)?s.ip:undefined,mask:isIp(s.mask)?s.mask:undefined,helper:d.net?.helpers?.[p+'.'+k]??d.net?.helpers?.[`${parent.name}.${k}`]??s.helper,method:isIp(s.ip)?'manual':'unset'});};
+  const phys=(p:string):L3If=>{const c=cfg[p]??{};return {key:pk(d.id,p),dev:d,name:ifName(d,p),kind:'phys',port:p,ip:isIp(c.ip)?c.ip:undefined,mask:isIp(c.mask)?c.mask:undefined,mac:macFor(d.id,p),up:on&&linkUp(d,p),admin:!d.disabled.includes(p),speed:portSpeed(d,p),cost:c.ospfCost,helper:d.net?.helpers?.[p]??c.helper,method:isIp(c.ip)?'manual':'unset',...((c as {vrf?:string}).vrf?{vrf:(c as {vrf?:string}).vrf}:{})};}; /* `vrf forwarding X` / `ip vrf forwarding X` */
+  const subs=(p:string,parent:L3If)=>{for(const [k,s] of Object.entries(cfg[p]?.sub??{}))list.push({...parent,...((s as {vrf?:string}).vrf?{vrf:(s as {vrf?:string}).vrf}:{}),key:pk(d.id,p+'.'+k),name:`${parent.name}.${k}`,kind:'sub',vlan:s.vlan,ip:isIp(s.ip)?s.ip:undefined,mask:isIp(s.mask)?s.mask:undefined,helper:d.net?.helpers?.[p+'.'+k]??d.net?.helpers?.[`${parent.name}.${k}`]??s.helper,method:isIp(s.ip)?'manual':'unset'});};
   if(isHostDev(d)){
    const bond=d.net?.hostExtra?.bond;const nic=bond?.members.length?(bond.members.find(p=>linkUp(d,p))??bond.members[0]):d.kind==='phone'?'Cu1':ports(d).find(p=>linkUp(d,p))??(peer.has(pk(d.id,'WLAN'))?'WLAN':undefined)??ports(d).find(p=>peer.has(pk(d.id,p)))??ports(d)[0];
    // an IP phone learns its voice VLAN from the switch (CDP/LLDP-MED) and tags its own traffic with it
@@ -463,7 +465,7 @@ function buildIfs(b:Board,peer:Ctx['peer']){
    for(const v of d.net?.hostExtra?.vlans??[])if(isIp(v.ip)&&isIp(v.mask))list.push({...list[0],key:pk(d.id,nic+'.'+v.vlan),name:`${list[0].name}.${v.vlan}`,kind:'sub',vlan:v.vlan,ip:v.ip,mask:v.mask,method:'manual'});
    continue;
   }
-  for(const [k,l] of Object.entries(d.net?.loopbacks??{}))if(isIp(l.ip)||l.ipv6)list.push({key:pk(d.id,'Loopback'+k),dev:d,name:'Loopback'+k,kind:'loop',ip:isIp(l.ip)?l.ip:undefined,mask:isIp(l.ip)?(isIp(l.mask)?l.mask:'255.255.255.255'):undefined,mac:'',up:on&&!l.shutdown,admin:!l.shutdown,speed:8000000,cost:1,method:'manual'});
+  for(const [k,l] of Object.entries(d.net?.loopbacks??{}))if(isIp(l.ip)||l.ipv6)list.push({...((l as {vrf?:string}).vrf?{vrf:(l as {vrf?:string}).vrf}:{}),key:pk(d.id,'Loopback'+k),dev:d,name:'Loopback'+k,kind:'loop',ip:isIp(l.ip)?l.ip:undefined,mask:isIp(l.ip)?(isIp(l.mask)?l.mask:'255.255.255.255'):undefined,mac:'',up:on&&!l.shutdown,admin:!l.shutdown,speed:8000000,cost:1,method:'manual'});
   // tunnel interfaces: IPsec VTI (tunnelIp) and WireGuard (address) — line protocol up only when the peer configuration matches
   for(const t of ipsecOf(d))if(t.kind==='vti'&&t.tunnelIp&&isIp(t.tunnelIp.ip)){const m=tunnelCfgMatch(b,d,t);list.push({key:pk(d.id,'tun:'+t.name),dev:d,name:t.name,kind:'tun',ip:t.tunnelIp.ip,mask:isIp(t.tunnelIp.mask)?t.tunnelIp.mask:'255.255.255.252',mac:'',up:on&&!t.shutdown&&!m.reason,admin:!t.shutdown,speed:1000,cost:1000,method:'manual'});}
   for(const w of wgOf(d))if(isIp(w.address?.ip)){const up=w.peers.some(pp=>!wgMatch(b,d,w,pp).reason);list.push({key:pk(d.id,'tun:'+w.iface),dev:d,name:w.iface,kind:'tun',ip:w.address.ip,mask:isIp(w.address.mask)?w.address.mask:'255.255.255.0',mac:'',up:on&&up,admin:true,speed:1000,cost:1000,method:'manual'});}
@@ -475,7 +477,7 @@ function buildIfs(b:Board,peer:Ctx['peer']){
    for(const [k,s] of Object.entries(d.net?.svis??{})){
     const v=Number(k);if(!Number.isInteger(v))continue;
     const auto=members.some(m=>ports(m).some(p=>isL2Port(m,p)&&linkUp(m,p)&&carries(m,p,v)));
-    list.push({key:pk(d.id,'Vlan'+v),dev:d,name:'Vlan'+v,kind:'svi',vlan:v,ip:isIp(s.ip)?s.ip:undefined,mask:isIp(s.mask)?s.mask:undefined,mac:macFor(d.id,'Vlan'+v),up:on&&!s.shutdown&&auto,admin:!s.shutdown,speed:1000,helper:d.net?.helpers?.['Vlan'+v]??d.net?.helpers?.['vlan'+v]??s.helper,method:isIp(s.ip)?'manual':'unset'});
+    list.push({...((s as {vrf?:string}).vrf?{vrf:(s as {vrf?:string}).vrf}:{}),key:pk(d.id,'Vlan'+v),dev:d,name:'Vlan'+v,kind:'svi',vlan:v,ip:isIp(s.ip)?s.ip:undefined,mask:isIp(s.mask)?s.mask:undefined,mac:macFor(d.id,'Vlan'+v),up:on&&!s.shutdown&&auto,admin:!s.shutdown,speed:1000,helper:d.net?.helpers?.['Vlan'+v]??d.net?.helpers?.['vlan'+v]??s.helper,method:isIp(s.ip)?'manual':'unset'});
    }
   }
  }
@@ -746,6 +748,7 @@ export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):
   const pe=c.peer.get(pk(d.id,port));
   if(!pe){drop(d,port,`${ifName(d,port)} has no cable connected`,tag,last);return;}
   if(!pe.link.up){drop(d,port,`Interface down: ${pe.link.reason}`,tag,last);return;}
+  {const nb=(d.net?.ifaces?.[port] as {nacBlocked?:string}|undefined)?.nacBlocked;if(nb){drop(d,port,nb,tag,last);return;}} /* 802.1X: an unauthorized port sends nothing but EAPOL */
   if(f.size&&d.kind==='switch'&&isL2Port(d,port)){const m=Math.min((d.net?.ifaces?.[port] as {mtu?:number}|undefined)?.mtu??limitsOf(d).mtu??1500,limitsOf(d).jumboMtu??9216);if(f.size>m){drop(d,port,`giant: ${f.size}-byte packet exceeds MTU ${m} on ${ifName(d,port)} (configure jumbo MTU)`,tag,last);return;}}
   if(mac?.down?.(d,port)||mac?.down?.(pe.peer.dev,pe.peer.port)){drop(d,port,'Interface err-disabled (port-security violation)',tag,last);return;}
   let far=pe.peer,mcab=pe.link.cables[0];
@@ -759,6 +762,7 @@ export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):
  const arrive=(ep:Ep,tag:number|null,link:Link,last:string)=>{
   if(--budget<0)return;const d=ep.dev,inL=inLayers(d,ep.port,tag);
   if(link.stack||isL2Port(d,ep.port)){
+   {const nb=(d.net?.ifaces?.[ep.port] as {nacBlocked?:string}|undefined)?.nacBlocked;if(nb){drop(d,ep.port,nb,tag,last);return;}}
    const v=link.stack?tag!:classify(d,ep.port,tag);
    if(typeof v==='string'){drop(d,ep.port,v,tag,last);return;}
    if(link.stack&&visited.has(d.id+'|'+v))return; /* already switched by this stack member: the ring copy is discarded before learning */
@@ -842,6 +846,8 @@ export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):
   // a bundle is one logical port: flood out one member per Port-channel (the hashing in sendOut spreads the traffic), never back into the bundle it came from
   {const inL2=c.peer.get(pk(d.id,inPort))?.link,seen=new Set<Link>();for(let i=outs.length-1;i>=0;i--){const lk=c.peer.get(pk(d.id,outs[i]))?.link;if(!lk?.members)continue;if(lk===inL2){outs.splice(i,1);continue;}}
    const keep:string[]=[];for(const p of outs){const lk=c.peer.get(pk(d.id,p))?.link;if(lk?.members){if(seen.has(lk))continue;seen.add(lk);const rep=lk.a.dev.id===d.id?lk.a.port:lk.b.dev.id===d.id?lk.b.port:p;keep.push(outs.includes(rep)?rep:p);}else keep.push(p);}outs.length=0;outs.push(...keep);}
+  /* IGMP snooping: IPv4 multicast (01:00:5e, not 224.0.0.x link-local) goes only to member and multicast-router ports (mcast.ts) */
+  if(c.l2mcast&&f.dst.startsWith('01:00:5e:')&&!f.dst.startsWith('01:00:5e:00:00:')){const ok=c.l2mcast(d,v,f.dst);if(ok){for(let i=outs.length-1;i>=0;i--)if(!outs[i].startsWith('Stack:')&&!outs[i].startsWith('Vxlan1:')&&!ok.has(outs[i]))outs.splice(i,1);}}
   if(!rec?.storm)for(const p of ports(d))if(p!==inPort&&c.peer.has(pk(d.id,p))&&isL2Port(d,p)&&egressTag(d,p,v)!==undefined&&!fwdOk(p)){const st=stpStateOf(c,d,p,v);drop(d,p,`not flooded out ${ifName(d,p)}: ${st?.reason??'port blocked by STP'}`,null,last);}
   for(const p of outs)egress(d,p,v,inL,'flood',last);
  };
@@ -969,7 +975,7 @@ function ospfExternals(c:Ctx,routers:Device[],pre:Map<string,RouteEntry[]>,spf:M
   const l:RouteEntry[]=[];for(const [k,b] of best){const [p,m]=k.split('/');for(const h of b.hops)l.push({code:b.type===1?'O E1':'O E2',prefix:p,mask:m,nextHop:h.nbr.ip,iface:h.me.name,ad:110,metric:b.m});}
   if(l.length)out.set(d.id,l);void devById;}
  return out;}
-type RouteHit={rip?:Ctx['rip'];eigrp?:Ctx['eigrp'];rid:Map<string,string>;adj:Map<string,Adj[]>;rib:Map<string,RouteEntry[]>;ribOverflow:Ctx['ribOverflow'];bgpUp:Map<string,string[]>;bgpInfo:Ctx['bgpInfo']};
+type RouteHit={vpn?:Ctx['vpn'];bgpTable?:Ctx['bgpTable'];rip?:Ctx['rip'];eigrp?:Ctx['eigrp'];rid:Map<string,string>;adj:Map<string,Adj[]>;rib:Map<string,RouteEntry[]>;ribOverflow:Ctx['ribOverflow'];bgpUp:Map<string,string[]>;bgpInfo:Ctx['bgpInfo']};
 const ROUTE_MEMO=new Map<string,RouteHit>();
 /** Incremental topology switch (property tests compare it against full rebuilds). */
 let INCR=true;export const setIncrementalTopology=(on:boolean)=>{INCR=on;};
@@ -992,7 +998,7 @@ function buildRouting(c:Ctx){
  // routing reuse: the router part (OSPF adjacencies + SPF, statics, BGP) is a pure function of the routers' configs, their L3
  // interfaces, which router interfaces hear each other over L2, CPU load and the board-level fault/config fields
  const dvH=dvHears(c,routers);for(const [k,v] of dvH)hears.set('dv:'+k,v);
- const RD=c.b.devices.filter(d=>isRouterDev(d));const rkey=INCR&&!ISOLATED&&!c.b.devices.some(d=>d.net?.vpn)?routingKey(c,RD,hears,cpu):undefined;c.l3sig=rkey;const hit=rkey?ROUTE_MEMO.get(rkey):undefined;
+ const RD=c.b.devices.filter(d=>isRouterDev(d));const rkey=INCR&&!ISOLATED&&!c.b.devices.some(d=>d.net?.vpn||(d.net as {ospfVrfs?:unknown}|undefined)?.ospfVrfs)?routingKey(c,RD,hears,cpu):undefined;c.l3sig=rkey;const hit=rkey?ROUTE_MEMO.get(rkey):undefined;
  for(const d of (hit?[]:routers))c.rid.set(d.id,routerId(d,c.ifs.get(d.id)!));
  const prio=(i:L3If)=>i.dev.net?.ifaces?.[i.port??'']?.ospfPriority??1;
  const mtuOf=(x:L3If)=>{const v=/^Vlan(\d+)$/i.exec(x.name)?.[1];return (v?(x.dev.net?.svis?.[v] as {mtu?:number}|undefined)?.mtu:x.port?(x.dev.net?.ifaces?.[x.port] as {mtu?:number}|undefined)?.mtu:undefined)??1500;};
@@ -1070,46 +1076,69 @@ function buildRouting(c:Ctx){
  if(!hit){const dv=routeDv(c,routers,pre,dvH);c.rip=dv.rip;c.eigrp=dv.eigrp;
   for(const [id,l] of dv.add){const cur=pre.get(id);if(cur)cur.push(...l);}
   for(const [id,l] of ospfExternals(c,routers,pre,spfOf,devById)){const cur=pre.get(id);if(cur)cur.push(...l);}}
- // eBGP/iBGP between directly connected peers; path-vector propagation with AS-path loop prevention.
- const bgpRouters=(hit?[]:routers).filter(d=>d.net?.bgp);
- const owner=(ip:string)=>{for(const d of bgpRouters)for(const i of c.ifs.get(d.id)!)if(i.ip===ip&&i.up)return {d,i};};
- const sessions=new Map<string,{peer:Device;ip:string;ebgp:boolean;iface:string}[]>();
- for(const d of bgpRouters){const s:{peer:Device;ip:string;ebgp:boolean;iface:string}[]=[];if(busy(d.id)){sessions.set(d.id,s);c.bgpUp.set(d.id,[]);continue;} /* keepalives missed under CPU saturation */
-  for(const n of d.net!.bgp!.neighbors??[]){if(!isIp(n.ip))continue;const o=owner(n.ip);if(!o||o.d.net!.bgp!.asn!==n.remoteAs||lost(d.id,o.d.id,3))continue;if(faultOn(c.b,'bgp-flap',d.id,o.d.id))continue; /* session flapping: down at this instant, routes withdrawn */const direct=viaIf(pre.get(d.id)!.filter(r=>r.code==='C'),n.ip);const ebgp=n.remoteAs!==d.net!.bgp!.asn;
+ // ---- VRF tables, LDP and the per-VRF BGP speakers (l3vpn.ts) ----
+ const VRFX=(d:Device)=>Object.keys(vrfsOf(d)).length>0||Object.values(d.net?.ifaces??{}).some(f=>(f as {mpls?:boolean;vrf?:string}).mpls||(f as {vrf?:string}).vrf)||Object.values(d.net?.svis??{}).some(f=>(f as {vrf?:string}).vrf)||Object.values(d.net?.loopbacks??{}).some(f=>(f as {vrf?:string}).vrf)||(d.net?.routes??[]).some(r=>(r as {vrf?:string}).vrf);
+ const vpnOn=!hit&&routers.some(VRFX);
+ const bgpVirt:Device[]=[];const vpre=new Map<string,RouteEntry[]>(),virtIfs=new Map<string,L3If[]>(),realOf=new Map<string,Device>(),vnodes:VrfNode[]=[];
+ let vst:VpnState|undefined;
+ if(vpnOn){const bestPre=new Map(routers.map(d=>[d.id,pickBest(pre.get(d.id)??[])] as [string,RouteEntry[]]));
+  const linkPeer=(i:{dev:Device;port?:string})=>{if(!i.port)return undefined;const pe=c.peer.get(pk(i.dev.id,i.port));if(!pe||!pe.link.up)return undefined;return (c.ifs.get(pe.peer.dev.id)??[]).find(x=>x.port===pe.peer.port&&(x.kind==='phys'));};
+  const L=computeLdp(routers,id=>c.ifs.get(id)??[],id=>bestPre.get(id)??[],linkPeer);
+  vst={vrfRib:new Map(),vrfBgp:new Map(),lfib:L.lfib,ldp:L.ldp,bind:L.bind,vpnv4:new Map(),vpnLabel:new Map(),issues:[...L.issues],bestPre} as VpnState;
+  // VRF names per router: configured VRFs + any VRF an interface or static route names (the OOB management VRF is handled separately)
+  const vrfNames=(d:Device)=>[...new Set([...Object.keys(vrfsOf(d)),...(c.ifs.get(d.id)??[]).map(i=>i.vrf).filter((v):v is string=>!!v&&v!=='management'),...(d.net?.routes??[]).map(r=>(r as {vrf?:string}).vrf).filter((v):v is string=>!!v)])].sort();
+  const ospfNodes:{d:Device;vrf:string;cfg:import('./types.ts').OspfCfg;ifs:L3If[]}[]=[];
+  for(const d of routers)for(const v of vrfNames(d)){vpre.set(d.id+'#'+v,vrfBase(d,v,c.ifs.get(d.id)??[]));const oc=((d.net as {ospfVrfs?:Record<string,import('./types.ts').OspfCfg>}).ospfVrfs??{})[v];if(oc)ospfNodes.push({d,vrf:v,cfg:oc,ifs:c.ifs.get(d.id)??[]});}
+  if(ospfNodes.length){const vh=vrfOspf(ospfNodes,i=>deliver(c,null,null,i as L3If,{src:i.mac,dst:'01:00:5e:00:00:05',kind:'OSPF',summary:'',l3:[]}),i=>ospfCostOf(i as L3If));for(const [k,r] of vh)vpre.get(k.replace('|','#'))!.push(...r);}
+  for(const d of routers){const g=d.net?.bgp as {vrfs?:Record<string,{neighbors?:unknown[];networks?:unknown[];redistribute?:string[]}>}|undefined;if(!g?.vrfs)continue;
+   for(const [v,cfg] of Object.entries(g.vrfs)){const id=d.id+'#'+v;if(!vpre.has(id))vpre.set(id,vrfBase(d,v,c.ifs.get(d.id)??[]));
+    const vd={...d,id,name:`${d.name} vrf ${v}`,net:{...d.net,bgp:{...(d.net!.bgp as object),neighbors:cfg.neighbors??[],networks:cfg.networks??[],redistribute:cfg.redistribute??[]}}} as unknown as Device;
+    virtIfs.set(id,(c.ifs.get(d.id)??[]).filter(i=>i.vrf===v));realOf.set(id,d);vnodes.push({d,vrf:v,id});vst.vpnLabel.set(id,10000+Object.keys(g.vrfs).sort().indexOf(v));(vd as {_vrf?:string})._vrf=v;bgpVirt.push(vd);}}}
+ // eBGP/iBGP between directly connected peers (and loopback iBGP over the IGP); per-VRF speakers peer with CEs on their VRF interfaces
+ const bgpRouters=[...(hit?[]:routers).filter(d=>d.net?.bgp),...bgpVirt];
+ const bIfs=(id:string)=>virtIfs.get(id)??c.ifs.get(id)!,bPre=(id:string)=>vpre.get(id)??pre.get(id)!,rOf=(id:string)=>realOf.get(id)?.id??id;
+ const owner=(ip:string)=>{for(const d of bgpRouters){const virt=virtIfs.has(d.id);for(const i of bIfs(d.id))if(i.ip===ip&&i.up&&(virt||!i.vrf))return {d,i};}};
+ const sessions=new Map<string,BgpSession[]>();
+ for(const d of bgpRouters){const s:BgpSession[]=[];if(busy(rOf(d.id))){sessions.set(d.id,s);c.bgpUp.set(d.id,[]);continue;} /* keepalives missed under CPU saturation */
+  for(const n of d.net!.bgp!.neighbors??[]){if(!isIp(n.ip))continue;const o=owner(n.ip);if(!o||o.d.net!.bgp!.asn!==n.remoteAs||lost(rOf(d.id),rOf(o.d.id),3))continue;if(faultOn(c.b,'bgp-flap',rOf(d.id),rOf(o.d.id)))continue; /* session flapping: down at this instant, routes withdrawn */const direct=viaIf(bPre(d.id).filter(r=>r.code==='C'),n.ip);const ebgp=n.remoteAs!==d.net!.bgp!.asn;
    // the TCP session's source address: update-source interface, else the egress interface toward the neighbour (IGP/static route)
-   const us=(n as {updateSource?:string}).updateSource;const usIf=us?c.ifs.get(d.id)!.find(i=>i.up&&(i.name===us||shortIf(i.name)===us||i.name.toLowerCase()===us.toLowerCase().replace(/^lo(?=\d)/,'loopback')||i.name.replace(/^Loopback/,'lo')===us)):undefined;
-   const via=direct??viaIf(pre.get(d.id)!,n.ip);if(!via)continue;
+   const us=(n as {updateSource?:string}).updateSource;const usIf=us?bIfs(d.id).find(i=>i.up&&(i.name===us||shortIf(i.name)===us||i.name.toLowerCase()===us.toLowerCase().replace(/^lo(?=\d)/,'loopback')||i.name.replace(/^Loopback/,'lo')===us)):undefined;
+   const via=direct??viaIf(bPre(d.id),n.ip);if(!via)continue;
    if(!direct&&ebgp&&!(n as {ebgpMultihop?:number}).ebgpMultihop)continue; /* eBGP to a non-connected address needs ebgp-multihop (TTL 1 otherwise) */
    {type NX={shutdown?:boolean;password?:string;maxPrefix?:number};const me=n as NX,them=(o.d.net!.bgp!.neighbors??[]).find(x=>x.remoteAs===d.net!.bgp!.asn) as NX|undefined;
     if(me.shutdown||them?.shutdown)continue; /* Idle (Admin) */
     if((me.password??'')!==(them?.password??''))continue; /* TCP MD5 signature mismatch: the SYN is dropped */
     if(me.maxPrefix!==undefined&&(o.d.net!.bgp!.networks??[]).length>me.maxPrefix)continue;} /* maximum-prefix exceeded: session torn down (Idle PfxCt) */
-   const myIp=usIf?.ip??c.ifs.get(d.id)!.find(i=>i.name===via)?.ip;
+   const myIp=usIf?.ip??bIfs(d.id).find(i=>i.name===via)?.ip;
    if(!o.d.net!.bgp!.neighbors?.some(x=>x.ip===myIp&&x.remoteAs===d.net!.bgp!.asn))continue; /* the peer only accepts the session from the address it is configured for */
-   s.push({peer:o.d,ip:n.ip,ebgp,iface:direct??via});}
+   s.push({peer:o.d,ip:n.ip,ebgp,iface:direct??via,local:myIp!});}
   sessions.set(d.id,s);c.bgpUp.set(d.id,s.map(x=>x.ip));}
  const cfgNbrs=(d:Device)=>(d.net!.bgp!.neighbors??[]).filter(n=>isIp(n.ip));
- type BR={prefix:string;mask:string;path:number[];nh?:string;iface?:string;ibgp:boolean};
- const loc=new Map<string,Map<string,BR>>();
- for(const d of bgpRouters){const m=new Map<string,BR>();for(const n of d.net!.bgp!.networks??[])if(isIp(n.prefix)&&isIp(n.mask)&&pre.get(d.id)!.some(r=>r.prefix===n.prefix&&r.mask===n.mask&&r.code!=='L'))m.set(n.prefix+'/'+n.mask,{prefix:n.prefix,mask:n.mask,path:[],ibgp:false});
-  {const rd=(d.net!.bgp as {redistribute?:string[]}).redistribute??[];if(rd.length)for(const r of pre.get(d.id)!){const ok=(rd.includes('connected')&&r.code==='C')||(rd.includes('static')&&r.code==='S')||(rd.includes('ospf')&&/^O/.test(r.code));if(ok&&!m.has(r.prefix+'/'+r.mask))m.set(r.prefix+'/'+r.mask,{prefix:r.prefix,mask:r.mask,path:[],ibgp:false});}} // redistribute connected|static|ospf
-  loc.set(d.id,m);}
- for(let round=0;round<12;round++){let changed=false;
-  for(const d of bgpRouters)for(const s of sessions.get(d.id)!){const peerLoc=loc.get(s.peer.id)!,myAs=d.net!.bgp!.asn,peerAs=s.peer.net!.bgp!.asn;
-   for(const [k,r] of peerLoc){if(r.ibgp&&!s.ebgp)continue;const path=s.ebgp?[peerAs,...r.path]:r.path;if(path.includes(myAs))continue;const cur=loc.get(d.id)!.get(k);
-    if(cur&&cur.path.length===0&&!cur.nh)continue;const cand:BR={prefix:r.prefix,mask:r.mask,path,nh:s.ip,iface:s.iface,ibgp:!s.ebgp};
-    if(!cur||(cur.ibgp&&!cand.ibgp)||(cur.ibgp===cand.ibgp&&(path.length<cur.path.length||(path.length===cur.path.length&&ip2n(s.ip)<ip2n(cur.nh!))))){if(!cur||cur.nh!==cand.nh||cur.path.join()!==cand.path.join()){loc.get(d.id)!.set(k,cand);changed=true;}}}}
-  if(!changed)break;}
- // BGP multipath: every session offering an equally good path (same eBGP/iBGP type and AS-path length) is installed, up to MAX_PATHS.
- // neighbor table with consistent prefix counts: what A sends B == what B receives from A
- const offered=(from:Device,to:Device,ebgp:boolean)=>[...loc.get(from.id)!.values()].filter(r=>!(r.ibgp&&!ebgp)&&!(ebgp?[from.net!.bgp!.asn,...r.path]:r.path).includes(to.net!.bgp!.asn)).length;
- for(const d of bgpRouters)c.bgpInfo.set(d.id,cfgNbrs(d).map(n=>{const s=sessions.get(d.id)!.find(x=>x.ip===n.ip),o=owner(n.ip);return s?{peer:n.ip,remoteAs:n.remoteAs,state:'Established' as const,peerRouterId:routerId(s.peer,c.ifs.get(s.peer.id)!),pfxRcd:offered(s.peer,d,s.ebgp),pfxSent:offered(d,s.peer,s.ebgp)}:{peer:n.ip,remoteAs:n.remoteAs,state:o?'Active' as const:'Idle' as const,peerRouterId:'0.0.0.0',pfxRcd:0,pfxSent:0};}));
- for(const d of bgpRouters)for(const [k,r] of loc.get(d.id)!){if(!r.nh)continue;const myAs=d.net!.bgp!.asn,alts:BR[]=[];
-  for(const s of sessions.get(d.id)!){const pr=loc.get(s.peer.id)!.get(k);if(!pr||(pr.ibgp&&!s.ebgp)||s.ebgp===r.ibgp)continue;const path=s.ebgp?[s.peer.net!.bgp!.asn,...pr.path]:pr.path;if(path.includes(myAs)||path.length!==r.path.length)continue;alts.push({...r,path,nh:s.ip,iface:s.iface});}
-  const all=(alts.some(x=>x.nh===r.nh)?alts:[r,...alts]).sort((x,y)=>ip2n(x.nh!)-ip2n(y.nh!)).slice(0,bgpMaxPaths(d));
-  for(const x of all){let via:string|undefined;const own=c.ifs.get(d.id)!;if(x.nh&&!own.some(i=>i.ip&&i.mask&&i.up&&sameNet(x.nh!,i.ip,i.mask))){ // recursive: resolve the BGP next hop through the IGP
-    let best:RouteEntry|undefined;for(const r of pre.get(d.id)!)if(r.code!=='B'&&r.code!=='L'&&sameNet(x.nh,r.prefix,r.mask)&&(!best||maskLen(r.mask)>maskLen(best.mask)))best=r;if(best?.nextHop)via=best.nextHop;}
-   pre.get(d.id)!.push({code:'B',prefix:x.prefix,mask:x.mask,nextHop:x.nh,iface:x.iface,ad:x.ibgp?200:20,metric:0,...(via?{via}:{})});}}
+ /* path selection, policy, route reflection and next-hop handling (bgp.ts); VPNv4 imports are injected into the importing VRF and re-run */
+ const preAll=new Map([...pre,...vpre]);const bRid=(d:Device)=>(d.net!.bgp as {routerId?:string}).routerId??routerId(realOf.get(d.id)??d,c.ifs.get(rOf(d.id))!);
+ const bgIn={routers:bgpRouters,sessions,pre:preAll,routerId:bRid,maxPaths:(d:Device)=>bgpMaxPaths(realOf.get(d.id)??d),
+  connected:(d:Device,ip:string)=>(virtIfs.get(d.id)??c.ifs.get(d.id)!.filter(i=>!i.vrf)).some(i=>i.ip&&i.mask&&i.up&&sameNet(ip,i.ip,i.mask))};
+ let bg=computeBgp(bgIn);
+ if(vst&&vnodes.length){const pes=[...new Set(vnodes.map(n=>n.d))];
+  const vpnIps=(pe:Device)=>((pe.net!.bgp as {vpnv4?:{neighbors?:string[]}}).vpnv4?.neighbors??[]).filter(isIp);
+  const peersOf=(pe:Device)=>pes.filter(q=>q!==pe&&vpnIps(pe).some(ip=>(c.bgpUp.get(pe.id)??[]).includes(ip)&&(c.ifs.get(q.id)??[]).some(i=>i.ip===ip&&!i.vrf))&&vpnIps(q).some(ip=>(c.ifs.get(pe.id)??[]).some(i=>i.ip===ip&&!i.vrf)));
+  const peLb=(pe:Device)=>(sessions.get(pe.id)??[]).find(x=>vpnIps(pe).includes(x.ip))?.local;
+  for(const pe of pes)for(const ip of vpnIps(pe))if(!(c.bgpUp.get(pe.id)??[]).includes(ip))vst.issues.push({device:pe.id,kind:'vpnv4',text:`${pe.name}: VPNv4 neighbor ${ip} is not an established BGP session (configure it under router bgp with update-source Loopback0 on both PEs)`});
+  let sig='';
+  for(let it=0;it<5;it++){const ex=vpnExchange(vnodes,id=>(bg.table.get(id)??[]).flatMap(t=>t.paths.filter(p=>p.best)),peersOf,peLb,n=>vst!.vpnLabel.get(n.id)!,pe=>bRid(pe));
+   for(const [id,ps] of ex.inject){const pe=realOf.get(id)!;for(const p of ps){const l=lspTo(vst,pe,vst.bestPre!.get(pe.id)??[],p.nextHop);if(!l){p.fixedValid=false;p.invalid=`next hop ${p.nextHop} (PE loopback) is not reachable in the IGP`;}else{const r=(vst.bestPre!.get(pe.id)??[]).find(x=>x.code!=='L'&&sameNet(p.nextHop,x.prefix,x.mask));p.igpMetric=r?.metric??0;}}}
+   const ns=JSON.stringify([...ex.inject].map(([k,v])=>[k,v.map(p=>[p.prefix,p.mask,p.nextHop,p.asPath,p.fixedValid])]));vst.vpnv4=ex.rows;if(ns===sig)break;sig=ns;bg=computeBgp({...bgIn,inject:ex.inject});}}
+ c.bgpTable=new Map([...bg.table].filter(([k])=>!realOf.has(k)));
+ for(const d of bgpRouters){const info=cfgNbrs(d).map(n=>{const s=sessions.get(d.id)!.find(x=>x.ip===n.ip),o=owner(n.ip);const k=bg.counts.get(d.id)?.get(n.ip);return s?{peer:n.ip,remoteAs:n.remoteAs,state:'Established' as const,peerRouterId:bRid(s.peer),pfxRcd:k?.rcd??0,pfxSent:k?.sent??0}:{peer:n.ip,remoteAs:n.remoteAs,state:o?'Active' as const:'Idle' as const,peerRouterId:'0.0.0.0',pfxRcd:0,pfxSent:0};});
+  if(realOf.has(d.id)){vst!.vrfInfo??=new Map();vst!.vrfInfo.set(d.id.replace('#','|'),info);c.bgpUp.delete(d.id);}else c.bgpInfo.set(d.id,info);}
+ for(const d of bgpRouters)if(!realOf.has(d.id))pre.get(d.id)!.push(...(bg.install.get(d.id)??[]));
+ if(vst){ // VRF routing tables: base (connected/static/OSPF) + BGP in the VRF (CE-learned) + VPNv4 imports through the LSP
+  for(const [id,base] of vpre){const pe=realOf.get(id)??at(c.b,id.split('#')[0])!;const list=[...base,...(bg.install.get(id)??[])];
+   for(const t of bg.table.get(id)??[])for(const p of t.paths){if(!p.vpn||!(p.best||p.multipath)||!p.valid)continue;const l=lspTo(vst,pe,vst.bestPre!.get(pe.id)??[],p.nextHop);if(!l)continue;
+    list.push({code:'B',prefix:p.prefix,mask:p.mask,nextHop:p.nextHop,iface:l.iface,...(l.nextHop&&l.nextHop!==p.nextHop?{via:l.nextHop}:{}),ad:200,metric:p.med,mpls:{labels:[...l.labels,p.vpnLabel!],pe:p.vpnPe,vpnLabel:p.vpnLabel,...(l.reason?{broken:l.reason}:{})}} as RouteEntry);}
+   vst.vrfRib.set(id.replace('#','|'),pickBest(list,bgpMaxPaths(pe)));if(bg.table.has(id))vst.vrfBgp.set(id.replace('#','|'),bg.table.get(id)!);}
+  for(const n of vnodes){let t=vst.lfib.get(n.d.id);if(!t)vst.lfib.set(n.d.id,t=new Map());const lb=vst.vpnLabel.get(n.id)!;t.set(lb,{inLabel:lb,outLabel:'pop',prefix:'vrf:'+n.vrf,mask:'',kind:'vpn',vrf:n.vrf});}
+  delete vst.bestPre;c.vpn=vst;}
  // best per prefix by AD then metric (equal-cost entries kept)
  for(const [id,list] of pre){const by=new Map<string,RouteEntry[]>();for(const r of list){const k=r.prefix+'/'+r.mask+(r.code==='L'?'L':'');const cur=by.get(k);if(!cur||r.ad<cur[0].ad||(r.ad===cur[0].ad&&r.metric<cur[0].metric))by.set(k,[r]);else if(r.ad===cur[0].ad&&(r.metric===cur[0].metric||((r as {unequal?:boolean}).unequal&&r.code===cur[0].code))&&r.code!=='C'&&r.code!=='L'&&!cur.some(x=>x.nextHop===r.nextHop)&&cur.length<(r.code==='B'&&at(c.b,id)?bgpMaxPaths(at(c.b,id)!):MAX_PATHS))cur.push(r);}
   let all=[...by.values()].flat();const dv0=at(c.b,id),lim=dv0?limitsOf(dv0).ipv4Routes:undefined;
@@ -1118,16 +1147,16 @@ function buildRouting(c:Ctx){
   if(hit){const byKey=new Map<string,L3If>();for(const l of c.ifs.values())for(const i of l)byKey.set(i.key,i);
   for(const [k,v] of hit.rid)c.rid.set(k,v);for(const [k,v] of hit.adj)c.adj.set(k,v.map(a=>({...a,me:byKey.get(a.me.key)??a.me,nbr:byKey.get(a.nbr.key)??a.nbr})));
   for(const [k,v] of hit.rib)c.rib.set(k,v.map(r=>({...r})));for(const [k,v] of hit.ribOverflow)c.ribOverflow.set(k,{limit:v.limit,dropped:v.dropped.map(r=>({...r}))});
-  c.rip=hit.rip;c.eigrp=hit.eigrp;for(const [k,v] of hit.bgpUp)c.bgpUp.set(k,[...v]);for(const [k,v] of hit.bgpInfo)c.bgpInfo.set(k,v.map(x=>({...x})));}
+  c.rip=hit.rip;c.eigrp=hit.eigrp;c.bgpTable=hit.bgpTable;c.vpn=hit.vpn;for(const [k,v] of hit.bgpUp)c.bgpUp.set(k,[...v]);for(const [k,v] of hit.bgpInfo)c.bgpInfo.set(k,v.map(x=>({...x})));}
  else if(rkey){const ids=new Set(RD.map(d=>d.id)),pick=<T,>(m:Map<string,T>)=>new Map([...m].filter(([k])=>ids.has(k)));
-  ROUTE_MEMO.set(rkey,{rip:c.rip,eigrp:c.eigrp,rid:pick(c.rid),adj:pick(c.adj),rib:new Map([...pick(c.rib)].map(([k,v])=>[k,v.map(r=>({...r}))])),ribOverflow:pick(c.ribOverflow),bgpUp:pick(c.bgpUp),bgpInfo:pick(c.bgpInfo)});if(ROUTE_MEMO.size>16)ROUTE_MEMO.delete(ROUTE_MEMO.keys().next().value!);}
+  ROUTE_MEMO.set(rkey,{vpn:c.vpn,bgpTable:c.bgpTable,rip:c.rip,eigrp:c.eigrp,rid:pick(c.rid),adj:pick(c.adj),rib:new Map([...pick(c.rib)].map(([k,v])=>[k,v.map(r=>({...r}))])),ribOverflow:pick(c.ribOverflow),bgpUp:pick(c.bgpUp),bgpInfo:pick(c.bgpInfo)});if(ROUTE_MEMO.size>16)ROUTE_MEMO.delete(ROUTE_MEMO.keys().next().value!);}
  // device order for every per-device table (same as a full build)
  const ord=(m:Map<string,unknown>)=>{const e=c.b.devices.filter(d=>m.has(d.id)).map(d=>[d.id,m.get(d.id)] as [string,unknown]);m.clear();for(const [k,v] of e)m.set(k,v);};
  ord(c.rib as Map<string,unknown>);ord(c.ribOverflow as Map<string,unknown>);ord(c.rid as Map<string,unknown>);ord(c.adj as Map<string,unknown>);ord(c.bgpUp as Map<string,unknown>);ord(c.bgpInfo as Map<string,unknown>);
 }
 /** Longest-prefix match; equal-cost paths are chosen per flow by a deterministic hash of src/dst. */
 /** Management VRF table: the mgmt port's connected subnet + its default gateway (nothing leaks from the global table). */
-export function vrfRib(c:Ctx,d:Device,vrf:string):RouteEntry[]{const out:RouteEntry[]=[];const m=mgmtCfg(d);
+export function vrfRib(c:Ctx,d:Device,vrf:string):RouteEntry[]{const vt=c.vpn?.vrfRib.get(d.id+'|'+vrf);if(vt)return vt;const out:RouteEntry[]=[];const m=mgmtCfg(d);
  for(const i of c.ifs.get(d.id)??[]){if(i.vrf!==vrf||!i.up||!i.ip||!i.mask)continue;out.push({code:'C',prefix:netOf(i.ip,i.mask),mask:i.mask,iface:i.name,ad:0,metric:0},{code:'L',prefix:i.ip,mask:'255.255.255.255',iface:i.name,ad:0,metric:0});
   if(isIp(m?.gateway)&&sameNet(m!.gateway!,i.ip,i.mask))out.push({code:'S*',prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:m!.gateway,iface:i.name,ad:1,metric:0});}
  return out;}
@@ -1232,7 +1261,9 @@ const domCache=new WeakMap<Ctx,{ofPort:(d:Device,p:string)=>string;find:(k:strin
 const natOutside=(d:Device,p:string)=>(d.net?.ifaces?.[p] as {nat?:string}|undefined)?.nat==='outside';
 function domains(c:Ctx){let x=domCache.get(c);if(x)return x;const par=new Map<string,string>();
  const find=(k:string):string=>{let r=k;while(par.has(r)&&par.get(r)!==r)r=par.get(r)!;let y=k;while(par.has(y)&&par.get(y)!==r){const n=par.get(y)!;par.set(y,r);y=n;}return r;};
- const ofPort=(d:Device,p:string)=>natOutside(d,p)?`${d.id}|out|${p}`:`${d.id}|in`;
+ /* a VRF interface belongs to that VRF's address space (VRF-Lite / L3VPN customers may reuse the same addresses) */
+ const portVrf=(d:Device,p:string)=>{const f=d.net?.ifaces?.[p] as {vrf?:string;sub?:Record<string,{vrf?:string}>}|undefined;if(f?.vrf)return f.vrf;const subs=Object.values(f?.sub??{});return subs.length&&subs.every(x=>x.vrf&&x.vrf===subs[0].vrf)?subs[0].vrf:undefined;};
+ const ofPort=(d:Device,p:string)=>{if(natOutside(d,p))return `${d.id}|out|${p}`;const v=portVrf(d,p);return v?`${d.id}|vrf|${v}`:`${d.id}|in`;};
  for(const l of c.links){if(!l.up)continue;const A=find(ofPort(l.a.dev,l.a.port)),B=find(ofPort(l.b.dev,l.b.port));if(A!==B)par.set(A,B);}
  x={ofPort,find};domCache.set(c,x);return x;}
 /** Address domain of an interface (NAT boundaries split domains; disconnected sites are separate). */
@@ -1240,6 +1271,7 @@ export function domainOf(c:Ctx,i:L3If):string{const D=domains(c);let out=false;c
  if(i.kind==='svi')out=(n?.svis?.[String(i.vlan)] as {nat?:string}|undefined)?.nat==='outside';
  else if(i.kind==='sub'&&i.port){const parent=n?.ifaces?.[i.port] as {nat?:string;sub?:Record<string,{vlan?:number;nat?:string}>}|undefined;const sb=Object.values(parent?.sub??{}).find(s=>s.vlan===i.vlan);out=(sb?.nat??parent?.nat)==='outside';}
  else if(i.port)out=natOutside(i.dev,i.port);
+ if(i.vrf&&i.vrf!=='management'&&!out)return D.find(`${i.dev.id}|vrf|${i.vrf}`);
  return D.find(out&&i.port?`${i.dev.id}|out|${i.port}`:`${i.dev.id}|in`);}
 /** The interface owning `ip`, preferring one in `near`'s address domain, then its site, then any (up first). */
 export function ownerNear(c:Ctx,ip:string,near?:L3If|Device):L3If|undefined{const all:L3If[]=[];for(const l of c.ifs.values())for(const i of l)if(i.ip===ip)all.push(i);if(all.length<2||!near)return all.find(i=>i.up)??all[0];

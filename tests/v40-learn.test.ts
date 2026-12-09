@@ -26,7 +26,7 @@ test('why layer: every how-to step (small office) gets a why chip; ports get chi
 test('protocol lab: every option configures cleanly through the CLI, the recommended option meets the goal, and the measurements tell the options apart',()=>{
  assert.ok(PROTOCOL_LAB.length>=8);
  for(const s of PROTOCOL_LAB){const t=Date.now();const r=compare(s);assert.ok(Date.now()-t<3000,`${s.id} ran in ${Date.now()-t} ms`);
-  assert.deepEqual(r.flatMap(x=>x.errors),[],`${s.id}: refused lines`);assert.ok(s.devices>=3&&s.devices<=10,s.id);
+  assert.deepEqual(r.flatMap(x=>x.errors),[],`${s.id}: refused lines`);assert.ok(s.devices>=3&&s.devices<=12,s.id);
   const rec=r.find(x=>x.option===s.recommended)!;assert.ok(rec.works,`${s.id}: recommended works`);if(rec.after)assert.ok(rec.after.works,`${s.id}: recommended survives ${s.failure!.label}`);
   const sig=(x:typeof rec)=>JSON.stringify([x.works,x.after?.works,x.after?.linkDown,x.extra?.value,x.path,x.lines,x.learned]);assert.ok(r.some(x=>x!==rec&&sig(x)!==sig(rec)),`${s.id}: options look identical`);
   const v=verdict(s,r,'intermediate');assert.ok(v.why&&v.whenOthers.every(o=>o.when),s.id);assert.equal(comparisonTable(s,r).rows.length,s.options.length);

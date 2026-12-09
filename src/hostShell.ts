@@ -2,6 +2,7 @@
    on IP phones / APs. All network behaviour comes from the NetRuntime; configuration lives on Device.net.host. */
 import {vendorDepot} from './cli/firmware.ts';
 import {netstat,host6,winIpv6Lines} from './cli/hostapps.ts';
+import {deepHostCommand} from './deepHost.ts';
 import {isIp6,net6} from './cli/v34.ts';
 import {liveCounters} from './cli/physical.ts';
 import {at,ports,type Board,type Device} from './board.ts';
@@ -47,6 +48,7 @@ export function runHostCommand(board:Board,rt:NetRuntime,deviceId:string,line:st
  if(!deviceOnline(d))return out(`${d.name} is powered off.`);
  const raw=line.trim();if(!raw)return out('');
  const os=hostOs(d);
+ {const x=deepHostCommand(board,rt,d,os==='linux'?raw.replace(/^sudo\s+/,''):raw,os,ifName(d,ports(d).find(p=>/^(Cu|Fo)\d/.test(p))??'Cu1'));if(x)return x;} /* v45: iperf multicast, 802.1X supplicant (src/deepHost.ts) */
  if(os==='windows')return windows(board,rt,d,raw,out);
  if(os==='linux')return linux(board,rt,d,raw.replace(/^sudo\s+/,''),out);
  return appliance(board,rt,d,raw,out);

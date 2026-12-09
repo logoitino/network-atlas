@@ -7,6 +7,7 @@
    - Orbit or Walk mode (first-person: WASD/arrows + drag to look; reduced motion: one tile per key press);
    - "Watch it get built" in 3D: the same 9 steps as the 2D sequence, scrubbable, cabinets rolling in from the dock.
    Props: {board, siteId, hallId?, heatMap?, onPickRack?, onOpenRack?} (onOpenRack wins over onPickRack: open the elevation). */
+import {studioEnvironment} from '../graphics/studioEnv';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {silhouetteGlow,renderGlows} from '../motion/glow';
 import * as T from 'three';
@@ -78,6 +79,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   let renderer:T.WebGLRenderer;try{renderer=new T.WebGLRenderer({antialias:view!=='walk'&&!isSoftwareGL(),powerPreference:'high-performance'});}catch{setFallback(true);return;}
   const maxPr=fixedPixelRatio??Math.min(view==='walk'?(isSoftwareGL()?.75:1.25):2,window.devicePixelRatio||1);let pr=maxPr;renderer.setPixelRatio(pr);el.appendChild(renderer.domElement);
   const IR=overlay==='ir',scene=new T.Scene();scene.background=new T.Color(IR?0x05060a:0xe9eef2);
+  if(!IR){scene.environment=studioEnvironment(renderer);(scene as T.Scene&{environmentIntensity?:number}).environmentIntensity=.32;} // v45: soft studio reflections on rack steel / doors (light touch; IR stays flat)
   scene.add(new T.HemisphereLight(0xffffff,0xc5ced3,IR?.4:1.5));const key=new T.DirectionalLight(0xffffff,IR?.3:1.6);key.position.set(20,40,25);scene.add(key);
   const cx=hall.x+hall.w/2,cz=hall.y+hall.d/2,g=new T.Group();g.position.set(-cx,0,-cz);scene.add(g);
   const mats=new Map<string,T.Material>(),mat=(color:number,o:Partial<T.MeshStandardMaterialParameters>={})=>{const k=`${color}|${JSON.stringify(o)}`;let mm=mats.get(k);if(!mm){mm=IR&&!o.vertexColors?new T.MeshBasicMaterial({color:o.transparent?color:0x101624,transparent:o.transparent,opacity:o.opacity,side:o.side}):new T.MeshLambertMaterial({color,...(({roughness:_r,metalness:_m,...rest})=>rest)(o) as T.MeshLambertMaterialParameters});mats.set(k,mm);}return mm;};

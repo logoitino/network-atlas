@@ -13,7 +13,7 @@ import type {Board} from '../src/board.ts';
 const CATALOG=new Set([...Object.values(applianceModels).flat().map(m=>(m as {key:string}).key),...Object.keys(references)]);
 
 test('every scenario builds a verified network from catalog hardware',()=>{
- assert.equal(SCENARIOS.length,11);
+ assert.equal(SCENARIOS.length,15);
  for(const s of SCENARIOS){
   const plan=planScenario(s.id);
   const bad=plan.checks.filter(c=>!c.ok);
@@ -222,4 +222,72 @@ test('dual-ISP campus: the summary speaks each vendor\'s own syntax (no Cisco-on
  // and Cisco keeps its own
  const c=planScenario('dual-isp-campus').config.join(' ');
  for(const re of [/root primary/,/standby <vlan> ip/,/channel-group 1 mode active/,/ip default-gateway/])assert.match(c,re);
+});
+
+/* ── v45 deep-networking scenarios: BGP TE, MPLS L3VPN, 802.1X NAC, multicast ──────────────────────────────────────── */
+import {scenarioBuilder} from '../src/planner/scenarios/build.ts';
+import {LAB_PRESETS} from '../src/labs.ts';
+import {runHostCommand} from '../src/hostShell.ts';
+import {runLiveCli,consoleStartCli} from '../src/manage.ts';
+const DEEP=['bgp-te','mpls-l3vpn','dot1x-nac','multicast-video'] as const;
+const NAMES45:Record<typeof DEEP[number],string[]>={
+ 'bgp-te':['ISP-A','ISP-B','INET','EDGE-A','EDGE-B','RR-1','RR-2','CORE-1','HOST-1'],
+ 'mpls-l3vpn':['PE-1','P-1','PE-2','RED-CE-1','RED-CE-2','BLUE-CE-1','BLUE-CE-2','RED-PC-1','RED-PC-2','BLUE-PC-1','BLUE-PC-2'],
+ 'dot1x-nac':['CORE-1','ACC-1','RADIUS-1','SRV-1','PC-1','PC-2','PHONE-1','PRN-1'],
+ 'multicast-video':['SRC-1','R1','RP-1','R2','R3','SW-2','SW-3','RX-1','RX-2','PC-NOJOIN']};
+const extraOf=(id:typeof DEEP[number])=>(scenarioBuilder(id) as unknown as (r:unknown)=>{extra:(b:Board)=>{label:string;ok:boolean}[]})(defaultRequest('commercial')).extra;
+const nid=(b:Board,n:string)=>b.devices.find(d=>d.name===n)!.id;
+const cutLink=(b:Board,a:string,z:string):Board=>({...b,cables:b.cables.filter(c=>!([c.a.device,c.b.device].includes(nid(b,a))&&[c.a.device,c.b.device].includes(nid(b,z))))});
+const powerOff=(b:Board,n:string):Board=>({...b,devices:b.devices.map(d=>d.name===n?{...d,power:false}:d)});
+
+test('v45 scenarios: stable names, every check (including the protocol checks) green, and a lab preset each',()=>{
+ for(const id of DEEP){
+  const p=planScenario(id);const have=new Set(p.board.devices.map(d=>d.name));
+  for(const n of NAMES45[id])assert.ok(have.has(n),`${id}: no device named ${n}`);
+  assert.deepEqual(p.checks.filter(c=>!c.ok).map(c=>c.label),[],`${id}: checks fail`);
+  assert.ok(p.checks.length>=7,`${id}: only ${p.checks.length} checks`);
+  const pre=LAB_PRESETS.find(x=>x.id===id);assert.ok(pre,`${id}: no lab preset`);
+  assert.deepEqual(pre!.make().devices.map(d=>d.name).sort(),p.board.devices.map(d=>d.name).sort(),`${id}: preset differs from the scenario`);
+ }
+});
+
+test('v45 scenarios replay from factory: 0 refusals, every verify step green, and the protocol checks hold on the rebuilt board',()=>{
+ for(const id of DEEP){
+  const u=planScenario(id,{},{unconfigured:true});
+  const r=runRemainingSteps(u.board,u.buildGuide,new Set(),createNetRuntime(),new Map());
+  assert.deepEqual(r.problems.map(p=>p.reason),[],`${id}: the guide did not apply cleanly`);
+  for(const v of u.buildGuide.filter(s=>s.phase==='verify'&&s.check)){const res=v.check!(r.board as Board);assert.ok(res.ok,`${id}: ${v.title} — ${res.detail}`);}
+  assert.deepEqual(extraOf(id)(r.board as Board).filter(c=>!c.ok).map(c=>c.label),[],`${id}: protocol checks fail after the rebuild`);
+ }
+});
+
+test('BGP TE drill: losing ISP-A moves outbound and inbound to ISP-B',()=>{
+ const b=cutLink(planScenario('bgp-te').board,'EDGE-A','ISP-A'),rt=createNetRuntime();
+ assert.ok(rt.ping(b,nid(b,'HOST-1'),'8.8.8.8',{count:4}).replies?.some(x=>x.type==='echo-reply'),'HOST-1 lost the internet');
+ const best=rt.bgpTable?.(b,nid(b,'INET'))?.find(r=>r.prefix==='203.0.113.0')?.paths.find(p=>p.best);
+ assert.equal(best?.asPath[0],64502,'INET should now reach the enterprise through ISP-B (the prepended path is the only one left)');
+});
+
+test('MPLS L3VPN drill: the VPN depends on the label-switched core',()=>{
+ const b=powerOff(planScenario('mpls-l3vpn').board,'P-1');
+ assert.ok(!createNetRuntime().ping(b,nid(b,'RED-PC-1'),'10.2.0.10',{count:3}).replies?.some(x=>x.type==='echo-reply'),'RED still crosses with P-1 down');
+});
+
+test('802.1X drill: with RADIUS down every port lands in the critical VLAN',()=>{
+ const b=powerOff(planScenario('dot1x-nac').board,'RADIUS-1');
+ const s=createNetRuntime().authSessions?.(b,nid(b,'ACC-1'))??[];
+ assert.ok(s.length>=4&&s.every(x=>x.vlan===950),`sessions: ${s.map(x=>`${x.method}/${x.status}/${x.vlan}`).join(' ')}`);
+});
+
+test('multicast drills: a receiver that leaves stops receiving; without IGMP snooping the unjoined PC is flooded',()=>{
+ let b=planScenario('multicast-video').board;
+ b=runHostCommand(b,createNetRuntime(),nid(b,'RX-2'),'pkill iperf').board;
+ const left=(createNetRuntime().mcastSend?.(b,nid(b,'SRC-1'),'239.1.1.1')?.receivers??[]).map(String);
+ assert.ok(left.includes(nid(b,'RX-1'))&&!left.includes(nid(b,'RX-2')),`receivers after RX-2 left: ${left.join(', ')}`);
+ let b2=planScenario('multicast-video').board;const sw=nid(b2,'SW-2');let s=consoleStartCli(b2.devices.find(d=>d.id===sw)!);
+ // the stream reaches PC-NOJOIN's port only when the switch stops snooping (the PC then discards it: it never joined)
+ const reaches=(b:Board)=>(createNetRuntime().mcastSend?.(b,nid(b,'SRC-1'),'239.1.1.1')?.events??[]).some(e=>e.device===nid(b,'PC-NOJOIN'));
+ assert.ok(!reaches(b2),'with snooping on the stream must not reach PC-NOJOIN');
+ for(const l of ['enable','Enable-2026!','configure terminal','no ip igmp snooping','end']){const r=runLiveCli(b2,sw,s,l);b2=r.board;s=r.session;}
+ assert.ok(reaches(b2),'with snooping off SW-2 floods the stream to PC-NOJOIN');
 });

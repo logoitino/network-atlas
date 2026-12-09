@@ -2,6 +2,7 @@
    simulates, sized by ports (+growth), PoE budget, uplink cages, PSUs and redundancy. Every number
    it quotes comes from the model data (ports by connector, PoE budget, PSU count, power); anything
    the data does not hold is said so in `assumptions`. No prices. */
+import {apCountFor} from './wifi.ts';
 import {make,ports,deviceUnits,type Device,type Kind} from '../board.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {poeBudget} from '../portTelemetry.ts';
@@ -79,7 +80,7 @@ export function recommendEquipment(req:RecRequest):Recommendation{return labelle
 function recommendEquipmentRaw(req:RecRequest):Recommendation{
  const items:RecItem[]=[],assumptions:string[]=[],limitations:string[]=[],tips:string[]=[];
  const U=Math.max(0,Math.round(req.users)),g=Math.max(20,req.growthPct??20),grow=(n:number)=>ceil(n*(1+g/100));
- const wired=Math.round(U*(req.wiredPerUser??1)),phones=req.voice?U:0,cameras=Math.max(0,req.cameras??0),aps=req.wifi?Math.max(1,ceil(U/25)):0,servers=Math.max(0,req.servers??0);
+ const wired=Math.round(U*(req.wiredPerUser??1)),phones=req.voice?U:0,cameras=Math.max(0,req.cameras??0),aps=req.wifi?apCountFor(U).aps:0,servers=Math.max(0,req.servers??0);
  const cam=cameraFor(req.vendor),apModel=apFor(req),poe=aps*(AP_W[apModel]??25.5)+phones*PHONE_W+cameras*cam.watts;
  const accessPortsNeed=grow(wired+phones+aps+cameras);
  const pair=req.redundancy==='none'?1:2,full=req.redundancy==='full';
@@ -96,7 +97,7 @@ function recommendEquipmentRaw(req:RecRequest):Recommendation{
   items.push({role:'Wi-Fi router (gateway)',model:'archer-ax55',qty:1,why:`One box for a home: Wi-Fi 6, NAT, firewall and DHCP, with ${lan} LAN ports and 1 WAN port (lab data) — about ${typicalHome(rt)} W.`,alternatives:[...(inCatalog('router','udm-pro')?[alt('udm-pro','UniFi Dream Machine Pro: rack-mount security gateway with VLANs and IDS for a prosumer/home office; no built-in Wi-Fi.')]:[]),alt('fortigate-100f','FortiGate 100F: business firewall — far more than a home needs.')]});
   const poeNeeded=cameras>0||phones>0||U>8;
   if(wiredNeed>lan||poeNeeded){const sw=inCatalog('switch','usw-pro-24-poe')?'usw-pro-24-poe':'c9200l-24p-4x',ss=spec(sw);items.push({role:'Small PoE switch',model:sw,qty:Math.max(1,ceil(wiredNeed/ss.rj45)),why:`${wiredNeed} wired devices with growth exceed the router's ${lan} LAN ports${poeNeeded?` and ${Math.round(poe)} W of PoE is needed (this switch has ${ss.poeW} W)`:''}.`,alternatives:sw==='usw-pro-24-poe'?[alt('c9200l-24p-4x',`Catalyst 9200L: ${spec('c9200l-24p-4x').poeW} W PoE, business-grade, managed CLI.`)]:[]});}
-  if(U>8){const a=inCatalog('ap','u6-pro')?'u6-pro':'cw9166i';items.push({role:'Extra Wi-Fi AP (coverage)',model:a,qty:Math.max(1,ceil(U/25)),why:`The router's Wi-Fi covers a small home; ${U} users or more floors need a wired AP (${AP_W[a]??25.5} W PoE).`,alternatives:[]});}
+  if(U>8){const a=inCatalog('ap','u6-pro')?'u6-pro':'cw9166i';items.push({role:'Extra Wi-Fi AP (coverage)',model:a,qty:apCountFor(U).aps,why:`The router's Wi-Fi covers a small home; ${U} users or more floors need a wired AP (${AP_W[a]??25.5} W PoE).`,alternatives:[]});}
   assumptions.push('Home routers forward between their LAN ports in hardware; the lab models the LAN through a switch port, so the built map shows a small switch even when the router has enough LAN ports.');
   tips.push('Put smart-home gadgets on the guest/IoT network; keep the router firmware updated.');
   return {items,assumptions,limitations:U>15?[`${U} users is more than a home design handles well; consider the small-business tier.`]:[],tips,needs:{accessPorts:wiredNeed,poeW:Math.round(poe),aps:U>8?Math.max(1,ceil(U/25)):0,phones,cameras,growthPct:g}};

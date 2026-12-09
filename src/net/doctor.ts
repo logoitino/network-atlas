@@ -21,6 +21,8 @@ import {plugCable} from '../liveGuide.ts';
 import type {NetRuntime,NetConfig,IfaceCfg} from './types.ts';
 import {buildCtx,deliver,ifName,isHostDev,isRouterDev,isL2Port,nativeOf,egressTag,stpOff,hostAddressOf,ospfArea,isPassive,BCAST,type Ctx,type L3If,type Link} from './topology.ts';
 import {ifExtra} from './features.ts';
+import {applyNac,hasAuthPorts,type AuthSession} from './nac.ts';
+import {createNetRuntime} from './engine.ts';
 import {wifiAssociations,revFps} from './topology.ts';
 import {v6Of,v6Configured} from './ipv6.ts';
 import {portMaxRate} from '../portTelemetry.ts';
@@ -43,11 +45,15 @@ const shortName=(d:Device,p:string)=>ifName(d,p).replace(/^GigabitEthernet/,'Gi'
 /* One edit cycle: the UI's Health tab, the advisor and the build plan all diagnose the same board revision. The topology context
    is memoised by board content, so a diagnosis keyed by that context is shared by every caller (without a live runtime). */
 const diagMemo=new WeakMap<object,Diagnosis>();
-export function diagnose(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{return withBoardCache(board,()=>{if(opts.rt)return diagnoseRaw(board,opts);const c=buildCtx(board);const hit=diagMemo.get(c);if(hit)return hit;const d=diagnoseRaw(board,opts);diagMemo.set(c,d);return d;});}
+/** 802.1X / MAB: check the network the switches actually run — authorized ports in their RADIUS-assigned (or guest / fail /
+    critical) VLAN, unauthorized ports closed — rather than the static access VLAN in the config. */
+function nacBoard(board:Board,rt?:NetRuntime):Board{if(!hasAuthPorts(board))return board;const r=rt??createNetRuntime();const m=new Map<string,AuthSession[]>();
+ for(const d of board.devices){const s=r.authSessions?.(board,d.id)??[];if(s.length)m.set(d.id,s);}return applyNac(board,m);}
+export function diagnose(board0:Board,opts:{rt?:NetRuntime}={}):Diagnosis{const board=nacBoard(board0,opts.rt);return withBoardCache(board,()=>{if(opts.rt)return diagnoseRaw(board,opts);const c=buildCtx(board);const hit=diagMemo.get(c);if(hit)return hit;const d=diagnoseRaw(board,opts);diagMemo.set(c,d);return d;});}
 function diagnoseRaw(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{const g=diagnoseSteps(board,opts);for(;;){const r=g.next();if(r.done)return r.value;}}
 /** Incremental diagnosis for idle-time scheduling: each next() runs one section (duplicate IPs, Layer 2, OSPF, …); partial() shows what
     was found so far. The finished result is shared with diagnose() (same board revision). */
-export function diagnoseIncremental(board:Board):{next():{done:boolean;section?:string;value?:Diagnosis};partial():Finding[]}{
+export function diagnoseIncremental(board0:Board):{next():{done:boolean;section?:string;value?:Diagnosis};partial():Finding[]}{const board=nacBoard(board0);
  const c=buildCtx(board),hit=diagMemo.get(c);if(hit)return {next:()=>({done:true,value:hit}),partial:()=>hit.findings};
  const sink=new Map<string,Finding>(),g=diagnoseSteps(board,{},sink);let fin:Diagnosis|undefined;
  return {next(){if(fin)return {done:true,value:fin};const r=withBoardCache(board,()=>g.next());if(r.done){fin=r.value;diagMemo.set(c,fin);return {done:true,value:fin};}return {done:false,section:r.value};},partial:()=>fin?fin.findings:[...sink.values()]};}
@@ -86,6 +92,8 @@ function* diagnoseSteps(board:Board,opts:{rt?:NetRuntime}={},sink?:Map<string,Fi
   if(!g){add({id:`l3:gw-missing:${h.id}`,severity:'error',area:'l3',title:`Nothing owns ${h.name}'s gateway ${a.gateway}`,detail:`No router interface or SVI is configured with ${a.gateway}, so ${h.name} gets "Destination host unreachable" for anything off-subnet.`,devices:[h.id],learn:'Configure the gateway address on a router interface, subinterface or SVI in the host VLAN.',fix:cands[0]&&cands[0].ip!==a.gateway?setGw(cands[0].ip!):undefined});continue;}
   if(g.mask&&g.mask!==a.mask&&sameNet(a.ip,g.ip!,g.mask))add({id:`l3:mask:${h.id}`,severity:'warning',area:'l3',title:`${h.name} mask /${maskLen(a.mask)} differs from its gateway's /${maskLen(g.mask)}`,detail:`${g.dev.name} ${g.name} uses ${g.mask}; mismatched masks make some neighbours look off-subnet.`,devices:[h.id,g.dev.id],learn:'All devices in one subnet must agree on the mask.',fix:st?setGw(a.gateway,g.mask):undefined});
   else if(g.mask&&!sameNet(a.ip,g.ip!,g.mask))add({id:`l3:host-not-in-gw-subnet:${h.id}`,severity:'error',area:'l3',title:`${h.name} (${a.ip}) is not in ${g.dev.name}'s subnet`,detail:`${g.name} is ${g.ip}/${maskLen(g.mask)}; the router will not answer ARP from ${a.ip}.`,devices:[h.id,g.dev.id],learn:'The host address must fall inside the gateway interface subnet.'});
+  {const pe=nic.port?c.peer.get(nic.dev.id+'|'+nic.port):undefined;const nb=pe?(pe.peer.dev.net?.ifaces?.[pe.peer.port] as {nacBlocked?:string}|undefined)?.nacBlocked:undefined;
+   if(nb){add({id:`l2:nac-blocked:${h.id}`,severity:'error',area:'l2',title:`${h.name} is not authorized on ${pe!.peer.dev.name} ${IF(pe!.peer.dev,pe!.peer.port)} (802.1X / MAB)`,detail:nb,devices:[h.id,pe!.peer.dev.id],learn:'An 802.1X port forwards nothing but EAPOL until the client authenticates (or MAB / a guest VLAN lets it in). Check the supplicant, the RADIUS server and the switch-to-server path.'});continue;}}
   if(nic.up&&g.up){const heard=flood(nic,'ARP');if(!heard.some(i=>i.key===g.key))add({id:`l2:gw-unreachable:${h.id}`,severity:'error',area:'l2',title:`${h.name} cannot reach its gateway ${a.gateway} at Layer 2`,detail:`An ARP broadcast from ${h.name} never reaches ${g.dev.name} ${g.name}. Check the VLAN on the access port, trunk allowed lists and blocked ports between them.`,devices:[h.id,g.dev.id],learn:'ARP is a broadcast: the host and its gateway must be in the same VLAN / broadcast domain.'});}
  }
  yield 'router interface sanity';

@@ -69,3 +69,14 @@ export function attachUnifi(b:Board,req:PlanRequest,vlans:Parameters<typeof unif
  return {board:out,notes};
 }
 export {len as _len};
+
+/** How many access points a site needs — the one rule the planner, the advisor and Project Studio share.
+    Clients ≈ 1.5 per user (a laptop and a phone each); an AP carries ~30 / 25 / 15 clients at low / normal / high
+    density, and covers ~250 / 150 / 100 m² of open office. The larger of the two answers wins. */
+export type WifiDensity='low'|'normal'|'high';
+export const AP_RULE={clientsPerUser:1.5,perAp:{low:30,normal:25,high:15},m2PerAp:{low:250,normal:150,high:100}} as const;
+export function apCountFor(users:number,o:{density?:WifiDensity;floorAreaM2?:number}={}):{aps:number;clients:number;byClients:number;byArea:number;perAp:number;m2PerAp:number}{
+ const d=o.density??'normal',perAp=AP_RULE.perAp[d],m2PerAp=AP_RULE.m2PerAp[d];
+ const clients=Math.ceil(Math.max(0,users)*AP_RULE.clientsPerUser),byClients=Math.ceil(clients/perAp),byArea=o.floorAreaM2?Math.ceil(o.floorAreaM2/m2PerAp):0;
+ return {aps:Math.max(1,byClients,byArea),clients,byClients,byArea,perAp,m2PerAp};
+}

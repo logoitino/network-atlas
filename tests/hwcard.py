@@ -126,3 +126,22 @@ with sync_playwright() as p:
  assert pg.evaluate("()=>[...document.querySelectorAll('[data-led-pad]')].length")>0
  assert not L.errors,L.errors[:3];b.close()
 print(f'v43 QA: {len(leds)} AP / phone / server LEDs hoverable with a meaning (hit pads, R760 UID): passed')
+
+# ---- v45: Pro tip slot on the pinned port card — one compact chip; the pop is fully visible; "More in the Handbook" opens the card
+with sync_playwright() as p:
+ b=launch(p);pg=b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce');L=Lab(pg);pg.set_default_timeout(8000)
+ L.load('Campus core / access');pg.wait_for_timeout(900)
+ pg.evaluate("()=>{window.__hb=[];addEventListener('atlas:handbook',e=>window.__hb.push(e.detail))}")
+ ports=pg.locator('[data-port]');ports.nth(4).hover();pg.wait_for_timeout(400);pg.keyboard.press('p');pg.wait_for_timeout(400)
+ card=pg.locator('.pc-pins .port-card').first;expect(card).to_be_visible()
+ slot=card.locator('.pc-protip');expect(slot).to_have_count(1);expect(slot.locator('.pro-tip-chip')).to_have_count(1)
+ sh=slot.bounding_box();assert sh['height']<=40,f'the tip slot stays compact {sh}'
+ slot.locator('.pro-tip-chip').click();pg.wait_for_timeout(250)
+ pop=slot.locator('.pro-tip-pop');expect(pop).to_be_visible();pb=pop.bounding_box()
+ assert pb['y']>=0 and pb['x']>=0 and pb['x']+pb['width']<=1440,f'pop inside the window {pb}'
+ cx,cy=pb['x']+pb['width']/2,pb['y']+pb['height']/2
+ assert pg.evaluate(f"()=>!!document.elementFromPoint({cx},{cy})?.closest('.pro-tip-pop')"),'pop not clipped by the card'
+ pop.get_by_role('button',name='More in the Handbook').click();pg.wait_for_timeout(300)
+ assert pg.evaluate('()=>window.__hb.length')==1 and pg.evaluate('()=>window.__hb[0]'),'Handbook opened on a card'
+ assert not L.errors,L.errors[:3];b.close()
+print('v45 port card Pro tip: one compact chip, pop visible, More in the Handbook opens the card: passed')

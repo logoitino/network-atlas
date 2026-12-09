@@ -74,7 +74,7 @@ test('QoS MQC: class-map match dscp/precedence, policy priority/bandwidth/police
 test('honest refusals: no misleading "did you mean"; known-missing features say "Not simulated in Network Atlas"; show interfaces speed/duplex match status',()=>{
  const rt=newRt();let b=board([dev('switch','s','SW','c9300-48p')]);
  const g=cli(b,'s',['configure terminal','glbp 1 ip 10.0.0.1'],rt).out;assert.doesNotMatch(g,/did you mean/);
- const x=cli(b,'s',['configure terminal','ip multicast-routing'],rt).out;assert.match(x,/Not simulated in Network Atlas/);assert.doesNotMatch(x,/did you mean/);
+ const x=cli(b,'s',['configure terminal','ip wccp web-cache'],rt).out;assert.match(x,/Not simulated in Network Atlas/);assert.doesNotMatch(x,/did you mean/);
  for(const l of ['vtp mode transparent','mls qos','mac address-table aging-time 300','track 1 interface Gi1/0/1 line-protocol'])assert.doesNotMatch(cli(b,'s',['configure terminal',l],rt).out,/Invalid input|did you mean/,l);
  b=cli(b,'s',['configure terminal','interface Gi1/0/1','speed 100','duplex half','end'],rt).b;assert.match(show(b,'s','show interfaces Gi1/0/1',rt),/Half-duplex, 100Mb\/s/);assert.match(show(b,'s','show interfaces status',rt),/Gi1\/0\/1\s.*half\s+100/);
 });

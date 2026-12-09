@@ -16,6 +16,10 @@ import {planMultisiteVpn} from './multisite.ts';
 import {planColoMmr} from './colo.ts';
 import {planDrPair} from './dr.ts';
 import {planDualIspCampus} from './dualisp.ts';
+import {planBgpTe} from './bgpte.ts';
+import {planMplsL3vpn} from './mplsvpn.ts';
+import {planDot1xNac} from './dot1x.ts';
+import {planMulticastVideo} from './mcast.ts';
 import {evpnOverlay,aiPod} from './dc-extras.ts';
 
 type Built=Draft|(Draft&{extra:(b:Board)=>Check[]});
@@ -31,6 +35,10 @@ const BUILDERS:Record<ScenarioId,Builder>={
  'colo-mmr':planColoMmr,
  'dr-pair':planDrPair,
  'dual-isp-campus':planDualIspCampus,
+ 'bgp-te':planBgpTe,
+ 'mpls-l3vpn':planMplsL3vpn,
+ 'dot1x-nac':planDot1xNac,
+ 'multicast-video':planMulticastVideo,
  'dc-evpn':req=>evpnOverlay(planDataCenter(req),req),
  'ai-pod':req=>aiPod(planDataCenter(req),req),
 };

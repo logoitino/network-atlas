@@ -7,6 +7,7 @@ import {applianceModels,type ApplianceModel,type Reference} from '../references.
 import {poeBudget,poePort} from '../portTelemetry.ts';
 import type {Acl,DhcpPool,NetConfig} from '../net/types.ts';
 import {portDisplayName} from '../portNames.ts';
+import {apCountFor,AP_RULE} from './wifi.ts';
 import {fhrpEntry,fhrpName,Kit,subnet,prefixFor,wildcard,type Subnet} from './kit.ts';
 import {modelSpec,cameraFor} from './advisor.ts';
 import type {Probe} from './verify.ts';
@@ -80,7 +81,8 @@ const mk=(m:M)=>m.reference?{reference:m.reference}:{modelKey:m.modelKey};
 export function demand(req:PlanRequest,users=req.users){
  const share=users/Math.max(1,req.users);
  const wired=Math.round((req.wiredDevices??req.users)*share),phones=req.voip?users:0;
- const aps=req.wifi?Math.max(1,ceil(users/25)):0,cams=Math.round((req.cameras??0)*share);
+ // the shared AP rule (clients per AP and area per AP); a site's share of the floor area follows its share of the users
+ const aps=req.wifi?apCountFor(users,{density:req.wifiDensity,floorAreaM2:req.floorAreaM2?req.floorAreaM2*share:undefined}).aps:0,cams=Math.round((req.cameras??0)*share);
  return {wired,phones,aps,cams,ports:wired+phones+aps+cams};
 }
 
@@ -322,7 +324,7 @@ export function planSmall(req:PlanRequest):Draft{
  // BOM
  k.item(m.fw.kind==='router'?'Security gateway / router':'Firewall / router',m.fw.kind,mk(m.fw),1,'Internet edge: NAT, stateful inspection and inter-VLAN routing on one LAN trunk (router-on-a-stick) — fine below ~1 Gb/s of inter-VLAN traffic.');
  k.item('PoE access switch','switch',mk(access),nAccess,`${need} ports needed (wired ${d.wired}, phones ${d.phones}, APs ${d.aps}, cameras ${d.cams}); each switch is planned at 80 % fill (${per} ports) to leave room to grow.`,(()=>{const sp=modelSpec(String(access.modelKey),'switch');return `${sp.rj45}× RJ-45${sp.poeW?` (${sp.poeW} W PoE)`:''}, ${sp.sfp+sp.sfp28}× SFP uplink cages`;})());
- if(d.aps)k.item('Wi-Fi AP','ap',mk(m.ap),d.aps,'About one AP per 25 users (and per ~2,500 ft²) keeps per-client airtime reasonable.');
+ if(d.aps)k.item('Wi-Fi AP','ap',mk(m.ap),d.aps,`About one AP per ${AP_RULE.perAp[req.wifiDensity??'normal']} clients (${AP_RULE.clientsPerUser} per user) or per ${AP_RULE.m2PerAp[req.wifiDensity??'normal']} m², whichever needs more, keeps per-client airtime reasonable; confirm with a predictive survey.`);
  if(d.phones)k.item('IP phone','phone',mk(m.phone),d.phones,'One per user, PoE-powered.');
  if(d.cams)k.item('IP camera (PoE, third-party)','camera',{},d.cams,'Not a lab model — drawn as a workstation stand-in on the CAMERAS VLAN.');
  if(req.servers)k.item('Server','server',mk(m.server),req.servers,'Static addresses in the SERVERS VLAN.');
@@ -585,7 +587,9 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
  const br=branchN?branches(k,dr,req,cores,branchN,Math.min(branchN,4),x1+60,2200,enterprise?450:490,enterprise?'10.50.50.10':'8.8.8.8'):{pcs:[]};
  // BOM shared
  k.item('Firewall','firewall',mk(m.fw),fwN,fwN===2?'Two firewalls, each with its own ISP link; the cores load-share default traffic across both (ECMP) and keep working if one fails.':'Single internet firewall (NAT, threat inspection).');
- if(d.aps)k.item('Wi-Fi AP','ap',mk(m.ap),d.aps+(branchN?branchN:0),'One AP per ~25 users, PoE-powered from the access switch.');
+ // HQ's APs plus each branch's own (sized by the same rule as HQ for the branch's users, not a flat one per site)
+ const brAps=branchN?demand(req,Math.max(5,Math.round(req.users*0.08))).aps:0;
+ if(d.aps)k.item('Wi-Fi AP','ap',mk(m.ap),d.aps+branchN*brAps,`About one AP per ${AP_RULE.perAp[req.wifiDensity??'normal']} clients (${AP_RULE.clientsPerUser} per user), PoE-powered from the access switch${branchN?`; ${d.aps} at HQ and ${brAps} per branch`:''}.`);
  if(d.phones)k.item('IP phone','phone',mk(m.phone),req.users,'One per user; voice VLAN.');
  if(d.cams)k.item('IP camera (PoE, third-party)','camera',{},req.cameras??0,'Drawn as a workstation stand-in on the CAMERAS VLAN.');
  if(req.servers)k.item('Server','server',mk(m.server),req.servers,'Server VLAN / block with static addressing.');

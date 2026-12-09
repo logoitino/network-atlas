@@ -75,7 +75,14 @@ export function inferDesign(b:Board):Design{
   else if(att.length){const a=att.sort((x,y)=>byName(x.dev,y.dev)||(x.port<y.port?-1:1))[0];blk=getBlock(`${a.dev.id}|${a.port}`,[a.dev],'sub',a.port);}
   if(!blk)continue;for(const x of isl){blk.sws.add(x.id);for(const n of N(x))if(isHostDev(n.peer)&&!P.has(n.peer.id))blk.hosts.push(n.peer);}
   for(const a of att)if(blk.gws.includes(a.dev))blk.trunkPorts.push({dev:a.dev,port:a.port},{dev:a.from,port:a.fromPort});}
- for(const g of l3)for(const n of N(g))if(isHostDev(n.peer)&&!P.has(n.peer.id)){const blk=g.kind==='switch'?getBlock(g.id,[g],'svi'):getBlock(`${g.id}|${n.port}`,[g],'port',n.port);blk.hosts.push(n.peer);if(g.kind==='switch')blk.sws.add(g.id);}
+ /* Layer 3 switches that serve the same hosts form one block (one subnet): a server bonded to both leaves of a pair, and
+    (in a fabric) leaves joined by a peer link (MLAG / vPC) */
+ const par=new Map<string,string>();const fnd=(k:string):string=>{let r=k;while(par.get(r)&&par.get(r)!==r)r=par.get(r)!;return r;};const uni=(a:string,z:string)=>{const A=fnd(a),Z=fnd(z);if(A!==Z)par.set(A<Z?Z:A,A<Z?A:Z);};
+ const l3sws=l3.filter(g=>g.kind==='switch');const hostsOn=(g:Device)=>N(g).filter(n=>isHostDev(n.peer)&&!P.has(n.peer.id)).map(n=>n.peer.id);
+ {const by=new Map<string,string[]>();for(const g of l3sws)for(const h of hostsOn(g))by.set(h,[...(by.get(h)??[]),g.id]);for(const L of by.values())for(const x of L.slice(1))uni(L[0],x);}
+ if(dc)for(const g of l3sws){if(!hostsOn(g).length)continue;for(const n of N(g))if(n.peer.kind==='switch'&&l3sws.includes(n.peer)&&hostsOn(n.peer).length&&!/^Mgmt/i.test(n.port)&&!/^Mgmt/i.test(n.peerPort))uni(g.id,n.peer.id);} /* an out-of-band management link is not a peer link */
+ const grp=(g:Device)=>l3sws.filter(x=>fnd(x.id)===fnd(g.id)).sort(byName);
+ for(const g of l3)for(const n of N(g))if(isHostDev(n.peer)&&!P.has(n.peer.id)){const gs=g.kind==='switch'?grp(g):[g];const blk=g.kind==='switch'?getBlock(gs.map(x=>x.id).join(','),gs,'svi'):getBlock(`${g.id}|${n.port}`,[g],'port',n.port);blk.hosts.push(n.peer);if(g.kind==='switch')for(const x of gs)blk.sws.add(x.id);}
  // wireless clients belong to the block of the AP they are meant to join (their VLANs must exist there too)
  for(const k of blocksBy.values())for(const ap of k.hosts.filter(h=>h.kind==='ap'))for(const cl of b.devices){const w=cl.net?.wifi;if(!w||P.has(cl.id)||k.hosts.includes(cl))continue;if(w.ap?(w.ap===ap.id||w.ap===ap.name):k.hosts.filter(h=>h.kind==='ap')[0]===ap)k.hosts.push(cl);}
  // consumer Wi-Fi router: clients meant to join the gateway's own radios. Home LAN clients bridge into its LAN block; the
@@ -95,7 +102,8 @@ export function inferDesign(b:Board):Design{
  const partner=(ip:string,mask:string)=>{const net=n2(ip).map((x,i)=>x&n2(mask)[i]).join('.');return len(mask)===31?ipAdd(net,ip===net?1:0):[1,2].map(k=>ipAdd(net,k)).find(x=>x!==ip)!;};
  for(const a of l3)for(const n of N(a)){if(n.port==='Mgmt0'||n.peerPort==='Mgmt0')continue; // OOB management cabling is never a routed core link
   const cf=carrier.includes(n.peer)?n.peer.net?.ifaces?.[n.peerPort]:undefined;if(cf?.ip&&cf.mask){p2p.push({a,pa:n.port,b:n.peer,pb:n.peerPort,ipA:partner(cf.ip,cf.mask),ipB:cf.ip,mask:cf.mask});continue;}
-  if(!L3.has(n.peer.id))continue;const k=[a.id+'|'+n.port,n.peer.id+'|'+n.peerPort].sort().join('~');if(linkSeen.has(k))continue;linkSeen.add(k);
+  if(!L3.has(n.peer.id))continue;if(blocks.some(k=>k.kind==='svi'&&k.gws.includes(a)&&k.gws.includes(n.peer)))continue; /* the peer link of a gateway pair stays Layer 2: it carries the rack VLAN between the two gateways */
+  const k=[a.id+'|'+n.port,n.peer.id+'|'+n.peerPort].sort().join('~');if(linkSeen.has(k))continue;linkSeen.add(k);
   // a parallel L2 link between two gateway switches of the same block stays L2 (HSRP hellos); other L3–L3 links are routed /31s
   while(taken.has(ipAdd(tBase,2*t))||taken.has(ipAdd(tBase,2*t+1)))t++; // skip /31s the carrier/provider already uses
   p2p.push({a,pa:n.port,b:n.peer,pb:n.peerPort,ipA:ipAdd(tBase,2*t),ipB:ipAdd(tBase,2*t+1)});t++;}
@@ -103,7 +111,11 @@ export function inferDesign(b:Board):Design{
   const net=n2(pi.ip!).map((x,i)=>x&n2(pi.mask!)[i]).join('.'),mine=[1,2,3,4,5,6].map(k=>ipAdd(net,k)).find(ip=>ip!==pi.ip)!;wan.push({edge:e,port:n.port,ip:mine,mask:pi.mask!,gw:pi.ip!});}
  const loop=new Map<string,string>();const cnt=[0,0,0];l3.forEach((d,i)=>{const grp=!dc?0:edges.includes(d)?2:l3sw.includes(d)&&!blocks.some(k=>k.gws.includes(d))?0:1;cnt[grp]++;loop.set(d.id,edges.includes(d)&&d.net?.loopbacks?.['0']?.ip?d.net.loopbacks['0'].ip:dc?`10.254.${grp}.${cnt[grp]}`:`10.254.0.${i+1}`);});
  const dhcpServer=new Map<string,Device>();for(const k of blocks){if(dc)continue;dhcpServer.set(k.key,k.kind!=='svi'?k.gws[0]:(edges[0]&&RELAY_SERVER.has(flavorOf(edges[0]))?edges[0]:k.gws[0]));}
- const asn=new Map<string,number>();if(dc){let li=0;for(const s of l3sw)asn.set(s.id,blocks.some(k=>k.gws.includes(s))?65100+(++li):65000);for(const e of edges)asn.set(e.id,65500);
+ const asn=new Map<string,number>();if(dc){let li=0,bi=0;const isGw=(x:Device)=>blocks.some(k=>k.gws.includes(x));
+  /* spines (the switches the rack leaves uplink to) share one AS; any other non-rack switch (border leaf, super-spine) runs its own:
+     two boxes in one AS would form iBGP, which carries the eBGP next hop unchanged and needs next-hop-self — a clean eBGP fabric needs none */
+  const spine=(x:Device)=>p2p.some(l=>(l.a.id===x.id&&isGw(l.b))||(l.b.id===x.id&&isGw(l.a)));
+  for(const s of l3sw)asn.set(s.id,isGw(s)?65100+(++li):spine(s)?65000:65300+(++bi));for(const e of edges)asn.set(e.id,65500);
   /* any other routed hop in the fabric (e.g. a firewall between the border leaves and the edge routers, cabled with preconfigured interfaces) runs its own AS */
   let fi=0;for(const d of l3)if(!asn.has(d.id))asn.set(d.id,65200+(++fi));
   for(const l of p2p)for(const x of [l.a,l.b])if(!asn.has(x.id)){const g=x.net?.bgp?.asn;asn.set(x.id,g??65200+(++fi));}}

@@ -9,6 +9,10 @@ import {runningImage,shortVer,imagesFor,flashFiles,fwState,imageByFile,compatibl
 import {registerV34,v34Inject,xPrompt,isIp6,type V34Api} from './v34.ts';
 import {registerL2,l2Inject,l2Prompt,type L2Api} from './v34b.ts';
 import {registerPbr,pbrInject,pbrPrompt} from './pbr.ts';
+import {registerDeepBgp,deepBgpInject,type DeepApi} from './deep45bgp.ts';
+import {registerDeepVrf,deepVrfInject,deepVrfPrompt} from './deep45vrf.ts';
+import {registerDeepNacMc,deepNacMcInject} from './deep45nac.ts';
+import {registerSaveCfg} from './savecfg.ts';
 import {portShow} from './portshow.ts';
 import {keepBaseline,saveStartup,eraseStartup,bootFromStartup,snapOf} from './startup.ts';
 import {fortiosConfig,panosConfig} from './firewall.ts';
@@ -105,7 +109,7 @@ export function prompt(d:Device,s:CliSession):string{
  const h=flavorOf(d)==='nxos'&&!d.name?'switch':hostLabel(d);
  const sub:Record<CliMode,string>={user:'>',exec:'#',config:'(config)#',if:'(config-if)#','if-range':'(config-if-range)#',subif:'(config-subif)#',svi:'(config-if)#',loop:'(config-if)#',po:'(config-if)#',bgp:'(config-router)#',bgpnbr:'(config-router-neighbor)#',mlag:'(config-mlag)#',isakmp:'(config-isakmp)#',x:'(config)#',mgmt:'(config-if)#',vrfctx:'(config-vrf)#',classmap:'(config-cmap)#',policymap:'(config-pmap)#',pmclass:'(config-pmap-c)#',copp:'(config-cp)#',tset:'(cfg-crypto-trans)#',ipsecprof:'(ipsec-profile)#',cmap:'(config-crypto-map)#',tunnel:'(config-if)#',vxlan:'(config-if-Vx1)#',macvrf:'(config-macvrf)#',hsrp:'(config-if-hsrp)#',acl:s.aclKind==='extended'?'(config-ext-nacl)#':'(config-std-nacl)#',vlan:'(config-vlan)#',router:'(config-router)#',dhcp:'(dhcp-config)#',line:'(config-line)#'};
  if(flavorOf(d)==='eos'&&s.mode==='if')return `${h}(config-if-${cliName(d,s.port).replace('Ethernet','Et')})#`;
- if(s.mode==='x')return h+(pbrPrompt(s.cobj)??l2Prompt(s.cobj)??xPrompt(s.cobj));
+ if(s.mode==='x')return h+((String(s.cobj??'').startsWith('radgrp:')?'(config-sg-radius)#':String(s.cobj??'').startsWith('eosmc:')?(String(s.cobj).endsWith('ipv4')?'(config-router-multicast-ipv4)#':'(config-router-multicast)#'):String(s.cobj??'').startsWith('eospim:')?(String(s.cobj).endsWith('ipv4')?'(config-router-pim-sparse-ipv4)#':'(config-router-pim-sparse)#'):undefined)??deepVrfPrompt(s.cobj)??pbrPrompt(s.cobj)??l2Prompt(s.cobj)??xPrompt(s.cobj));
  if(s.mode==='mgmt')return `${h}(config-if${flavorOf(d)==='eos'?'-Ma1':''})#`;
  if(s.mode==='vrfctx'&&s.cobj==='svl')return `${h}(config-stackwise-virtual)#`;
  if(flavorOf(d)==='eos'&&s.mode==='bgp')return `${h}(config-router-bgp${s.af?'-af':''})#`;
@@ -176,7 +180,7 @@ export function runningConfig(d:Device):string{
   for(const r of (n as NetExt&{natRules?:NatRule[]}).natRules??[]){const ifn=r.iface?(ports(d).includes(r.iface)?(f==='ios'?longIf(d,r.iface):cliName(d,r.iface)):r.iface):'';L.push(`ip nat inside source ${r.routeMap?`route-map ${r.routeMap}`:`list ${r.acl}`} ${r.iface?`interface ${ifn}`:`pool ${r.pool}`}${r.overload?' overload':''}`);}
   for(const st of n.nat?.static??[])L.push(`ip nat inside source static ${st.inside} ${st.outside}`);
   for(const fw of n.nat?.forwards??[]){const oi=fw.outside&&!isIp(fw.outside)?fw.outside:undefined;for(const pr of fw.proto==='both'?['tcp','udp']:[fw.proto])L.push(`ip nat inside source static ${pr} ${fw.inside} ${fw.insidePort??fw.outsidePort} ${oi?`interface ${f==='ios'?longIf(d,oi):cliName(d,oi)}`:fw.outside??''} ${fw.outsidePort}`.replace('  ',' '));}}
- for(const r of n.routes??[])L.push(f==='ios'?`ip route ${r.prefix} ${r.mask} ${(r as {viaIf?:string}).viaIf??(r.iface&&(!r.nextHop||r.nextHop==='0.0.0.0')?r.iface:'')}${(r as {viaIf?:string}).viaIf||(r.iface&&(!r.nextHop||r.nextHop==='0.0.0.0'))?(r.nextHop&&r.nextHop!=='0.0.0.0'?' '+r.nextHop:''):r.nextHop}${r.ad&&r.ad!==1?' '+r.ad:''}${(r as {track?:number}).track?' track '+(r as {track?:number}).track:''}`:`ip route ${r.prefix}/${mask2len(r.mask)} ${r.nextHop}${r.ad&&r.ad!==1?' '+r.ad:''}`); /* EOS / NX-OS: floating static keeps its distance */
+ for(const r of (n.routes??[]).filter(x=>!(x as {vrf?:string}).vrf))L.push(f==='ios'?`ip route ${r.prefix} ${r.mask} ${(r as {viaIf?:string}).viaIf??(r.iface&&(!r.nextHop||r.nextHop==='0.0.0.0')?r.iface:'')}${(r as {viaIf?:string}).viaIf||(r.iface&&(!r.nextHop||r.nextHop==='0.0.0.0'))?(r.nextHop&&r.nextHop!=='0.0.0.0'?' '+r.nextHop:''):r.nextHop}${r.ad&&r.ad!==1?' '+r.ad:''}${(r as {track?:number}).track?' track '+(r as {track?:number}).track:''}`:`ip route ${r.prefix}/${mask2len(r.mask)} ${r.nextHop}${r.ad&&r.ad!==1?' '+r.ad:''}`); /* EOS / NX-OS: floating static keeps its distance */
  L.push(...aclLines(n));
  L.push('!');
  {const sv=n.services??{};if(sv.http?.enabled)L.push('ip http server');if(sv.http?.https)L.push('ip http secure-server');if(sv.ssh?.version)L.push(`ip ssh version ${sv.ssh.version}`);
@@ -189,7 +193,7 @@ export function runningConfig(d:Device):string{
  if(n.banner)L.push(`banner motd ^C${n.banner}^C`,'!');
  if(f==='ios'){const con=n.lines?.con,vty=n.lines?.vty;const v2=n.vty;const tin=v2?(v2.transport.length===0?'none':v2.transport.length===2?'ssh telnet':v2.transport[0]):vty?.transport;const vtyBlock=()=>[...(v2?.acl?[` access-class ${v2.acl} in`]:[]),...(vty?.password?[` password ${enc(vty.password)}`]:[]),v2?.login==='local'?' login local':v2?.login==='none'||vty?.login===false?' no login':' login',...(tin?[` transport input ${tin}`]:[])];const lcx=(n.lines?.con??{}) as {sync?:boolean;timeout?:string};L.push('line con 0',...(lcx.timeout?[` exec-timeout ${lcx.timeout}`]:[]),...(con?.password?[` password ${enc(con.password)}`]:[]),...(lcx.sync?[' logging synchronous']:[]),...(con?.login?[' login']:[]),' stopbits 1','line vty 0 4',...vtyBlock(),'line vty 5 15',...vtyBlock(),'!');}
  L.push('end');
- if(f==='eos'||f==='ios'||f==='nxos'){eosInject(d,L);xInject(d,L);cryptoInject(d,L);mgmtInject(d,L);phys2Inject(d,L);coppInject(d,L);v34Inject(V34A,d,L);l2Inject(L2A,d,L);pbrInject(L2A,d,L);{const v=svlCfgOf(d);if(v){const i=L.findIndex(l=>/^interface /.test(l));L.splice(i<0?L.length-1:i,0,'stackwise-virtual',` domain ${v.domain}`,...(v.pagp?[' dual-active detection pagp',...v.pagp.trust.map(g=>` dual-active detection pagp trust channel-group ${g}`)]:[]),...(v.recoveryReloadDisable?[' dual-active recovery-reload-disable']:[]),...(v.recoveryExclude??[]).map(p=>` dual-active exclude interface ${longIf(d,p)}`),'!');
+ if(f==='eos'||f==='ios'||f==='nxos'){eosInject(d,L);xInject(d,L);cryptoInject(d,L);mgmtInject(d,L);phys2Inject(d,L);coppInject(d,L);v34Inject(V34A,d,L);l2Inject(L2A,d,L);pbrInject(L2A,d,L);deepBgpInject(DA,d,L,f);deepVrfInject(DA,d,L,f);deepNacMcInject(DA,d,L,f);if(f==='nxos')nxFeatureLines(L);{const v=svlCfgOf(d);if(v){const i=L.findIndex(l=>/^interface /.test(l));L.splice(i<0?L.length-1:i,0,'stackwise-virtual',` domain ${v.domain}`,...(v.pagp?[' dual-active detection pagp',...v.pagp.trust.map(g=>` dual-active detection pagp trust channel-group ${g}`)]:[]),...(v.recoveryReloadDisable?[' dual-active recovery-reload-disable']:[]),...(v.recoveryExclude??[]).map(p=>` dual-active exclude interface ${longIf(d,p)}`),'!');
   for(const p of v.links){const j=L.findIndex(x=>x===`interface ${longIf(d,p)}`);if(j>=0)L.splice(j+1,0,' stackwise-virtual link 1');}for(const p of v.dad??[]){const j=L.findIndex(x=>x===`interface ${longIf(d,p)}`);if(j>=0)L.splice(j+1,0,' stackwise-virtual dual-active-detection');}
   if(v.priority||v.switchNumber){/* switch number/priority live in rommon variables, not running-config (show switch) */}}}}
  const text=L.join('\n');return text.replace('####',`${text.length} bytes`);
@@ -272,7 +276,7 @@ function addExecCommon(G:G){
    else if(k==='ttl'&&c.f!=='ios'){const n=num(1,255);if(n===undefined)return ok(caretFor(c,c.raw.lastIndexOf(v??k)));ttl=n;}
    else return ok(caretFor(c,c.raw.lastIndexOf(t[i])));}
   return ping(c,a[0],count,src,undefined,{...(size?{size}:{}),...(df?{df}:{}),...(ttl?{ttl}:{})});});
- G.add('traceroute <HOST>',(c,a)=>trace(c,a[0])).add('traceroute ip <HOST>',(c,a)=>trace(c,a[0]));
+ G.add('traceroute <HOST>',(c,a)=>trace(c,a[0])).add('traceroute vrf <WORD> <HOST>',(c,a)=>trace(c,`vrf ${a[0]} ${a[1]}`)).add('traceroute ip <HOST>',(c,a)=>trace(c,a[0]));
  /* with console AAA, exit/logout ends the console session: IOS prints "Press RETURN to get started" and asks for the username again */
  const conEnd=(c:Ctx):R=>consoleAuthList(c.d)&&!c.s.remote?.length?{session:{mode:'user',port:'',history:c.s.history,confirm:'conret'},output:`\n${hostLabel(c.d)} con0 is now available\n\n\n\n\nPress RETURN to get started.`}:{session:{mode:'user',port:'',history:c.s.history},output:''};
  G.add('exit',conEnd).add('logout',conEnd);
@@ -566,7 +570,8 @@ type Rep={from?:string;kind?:string;ttl?:number;type?:string};
 function ping(c:Ctx,target:string,count:number,source?:string,vrf?:string,ex?:{size?:number;df?:boolean;ttl?:number}):R{
  {const vm=target.match(/^vrf (\S+) (?:ip )?(\S+)$/);if(vm){vrf=vm[1];target=vm[2];}}
  if(/\s/.test(target.trim())&&!c.b.devices.some(x=>x.name.toLowerCase()===target.trim().toLowerCase())){const w=target.trim().split(/\s+/)[1];return ok(caretFor(c,c.raw.lastIndexOf(w)));}
- if(vrf!==undefined){const mv=mgmtVrfOf(c);if(!mv||mv.toLowerCase()!==vrf.toLowerCase())return ok(c.f==='nxos'?`% VRF ${vrf} does not exist or has no interfaces`:`% VRF ${vrf} does not have a usable source address`);}
+ const userVrf=vrf!==undefined&&Boolean((extOf(c.d) as NetExt&{vrfs?:Record<string,unknown>}).vrfs?.[vrf]); /* v45: VRF-Lite / L3VPN customer VRFs */
+ if(vrf!==undefined&&!userVrf){const mv=mgmtVrfOf(c);if(!mv||mv.toLowerCase()!==vrf.toLowerCase())return ok(c.f==='nxos'?`% VRF ${vrf} does not exist or has no interfaces`:`% VRF ${vrf} does not have a usable source address`);}
  if(!c.rt){
   const q=target.toLowerCase(),t=c.b.devices.find(x=>x.id!==c.d.id&&(x.name.toLowerCase()===q||x.name.toLowerCase().includes(q)||x.id.toLowerCase()===q));
   if(!t)return ok(isIp(target)?`Type escape sequence to abort.\nSending ${count}, 100-byte ICMP Echos to ${target}, timeout is 2 seconds:\n${'.'.repeat(count)}\nSuccess rate is 0 percent (0/${count})`:unresolvedPing(c,target));
@@ -576,7 +581,7 @@ function ping(c:Ctx,target:string,count:number,source?:string,vrf?:string,ex?:{s
  const src=srcIp(c,source);if(source&&!src)return ok(`% Invalid source interface - ${source}`);
  const ip=isIp(target)||isIp6(target)?target:c.rt.resolve(c.b,target);
  if(!ip)return ok(unresolvedPing(c,target));
- const r=c.rt.ping(c.b,c.d.id,ip,{count,...(src?{source:src}:{}),...(vrf!==undefined?{vrf:'management'}:{}),...(ex?.size?{size:ex.size}:{}),...(ex?.df?{df:true}:{}),...(ex?.ttl?{ttl:ex.ttl}:{})} as never);
+ const r=c.rt.ping(c.b,c.d.id,ip,{count,...(src?{source:src}:{}),...(vrf!==undefined?{vrf:userVrf?vrf:'management'}:{}),...(ex?.size?{size:ex.size}:{}),...(ex?.df?{df:true}:{}),...(ex?.ttl?{ttl:ex.ttl}:{})} as never);
  if(c.f==='ios'&&isIp6(ip)){const reps=(r as {replies?:Rep[]}).replies;const t=pingTally(r.events,c.d.id,count,r.ok);const good=reps?reps.filter(x=>x.kind==='reply'||x.type==='echo-reply'||x.type==='reply').length:t.replies;const marks=reps?Array.from({length:count},(_,i)=>{const x=reps[i];return !x?'.':x.type==='echo-reply'||x.kind==='reply'||x.type==='reply'?'!':x.type?.startsWith('unreachable')?(x.type==='unreachable-admin'?'A':'U'):'.';}).join(''):'!'.repeat(good)+'.'.repeat(count-good);
   return {events:r.events,output:['Type escape sequence to abort.',`Sending ${count}, ${ex?.size??100}-byte ICMP Echos to ${ip.toUpperCase()}, timeout is 2 seconds:`,...(src?[`Packet sent with a source address of ${src.toUpperCase()}`]:[]),marks,`Success rate is ${Math.round(good/count*100)} percent (${good}/${count})${good?', round-trip min/avg/max = 0/1/1 ms':''}`].join('\n')};}
  if(c.f==='ios'&&r.output.length)return {events:r.events,output:(src?r.output.map(l=>l.startsWith('Sending')?l+`\nPacket sent with a source address of ${src} `:l):r.output).join('\n')};
@@ -593,11 +598,11 @@ function ping(c:Ctx,target:string,count:number,source?:string,vrf?:string,ex?:{s
 /* an unresolvable name, in each OS's words: IOS tries DNS, NX-OS refuses the host, EOS runs Linux ping/traceroute */
 const unresolvedPing=(c:Ctx,t:string)=>c.f==='nxos'?`% Invalid host/interface ${t}`:c.f==='eos'?`ping: ${t}: Name or service not known`:`Translating "${t}"...domain server (255.255.255.255)\n% Unrecognized host or address, or protocol not running.`;
 const unresolvedTrace=(c:Ctx,t:string)=>c.f==='nxos'?`% Invalid host/interface ${t}`:c.f==='eos'?`${t}: Name or service not known\nCannot handle "host" cmdline arg \`${t}' on position 1 (argc 1)`:`Translating "${t}"...domain server (255.255.255.255)\n% Unrecognized host or address, or protocol not running.`;
-function trace(c:Ctx,target:string):R{
+function trace(c:Ctx,target0:string):R{let target=target0;let vrf:string|undefined;{const vm=target.match(/^vrf (\S+) (?:ip )?(\S+)$/);if(vm){vrf=vm[1];target=vm[2];}}
  if(!c.rt)return ok('% Traceroute needs the network simulation engine (not loaded).');
  const ip=isIp(target)||isIp6(target)?target:c.rt.resolve(c.b,target);
  if(!ip)return ok(unresolvedTrace(c,target));
- const r=c.rt.traceroute(c.b,c.d.id,ip);
+ const r=(c.rt.traceroute as unknown as (b:Board,f:string,t:string,o?:{vrf?:string})=>ReturnType<NetRuntime["traceroute"]>)(c.b,c.d.id,ip,vrf?{vrf}:undefined);
  if(c.f==='ios'&&isIp6(ip)){const hops=hopsFrom(r.output,r.events,r);return {events:r.events,output:['Type escape sequence to abort.',`Tracing the route to ${ip.toUpperCase()}`,'',...hops.map((h,i)=>`  ${i+1} ${h?`${h.toUpperCase()} ${1+hash(h)%3} msec ${hash(h+'b')%2} msec ${1+hash(h+'c')%2} msec`:'*  *  *'}`)].join('\n')};}
  if(c.f==='ios'&&r.output.length)return {events:r.events,output:r.output.join('\n')};
  const hops=hopsFrom(r.output,r.events,r);
@@ -625,6 +630,7 @@ export function runIos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRun
 }
 function runIos0(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
  const f=flavorOf(d)==='nxos'?'nxos':flavorOf(d)==='eos'?'eos':'ios';
+ if(/^\s*!/.test(raw)&&session.mode!=='user'&&session.mode!=='exec')return {board:b,session,output:''}; /* `!` comment lines of a pasted running-config are ignored in configuration modes */
  if((f==='eos'||f==='nxos')&&session.mode!=='user'&&session.mode!=='exec'&&/^(sh(o(w)?)?|ping|traceroute|clear|dir|terminal)\b/i.test(raw.trim())&&!/^show\s*$/.test(raw.trim())){const r=runIos0(b,d,{...session,mode:'exec'},raw,rt);return {...r,session:{...session,history:r.session.history}};} /* EOS and NX-OS accept EXEC commands in configuration modes (no `do` needed) */
  const msgs=FLAV_MSG[f];
  const s:CliSession={...session};
@@ -1066,7 +1072,8 @@ function aclLines(n:NetExt):string[]{const L:string[]=[];const named:string[]=[]
 /** First-hop redundancy lines per vendor (one standby model: HSRP on IOS/NX-OS, VRRP on EOS or `vrrp` on IOS). */
 function fhrpLines(f:string,groups?:Record<string,{ip?:string;priority?:number;preempt?:boolean;proto?:'hsrp'|'vrrp'}>):string[]{const L:string[]=[];
  for(const [g,x] of Object.entries(groups??{})){
-  if(f==='nxos'){L.push(`  hsrp ${g}`);if(x.priority!==undefined&&x.priority!==100)L.push(`    priority ${x.priority}`);if(x.preempt)L.push('    preempt');if(x.ip)L.push(`    ip ${x.ip}`);}
+  if(f==='nxos'&&x.proto==='vrrp'){L.push(`  vrrp ${g}`);if(x.priority!==undefined&&x.priority!==100)L.push(`    priority ${x.priority}`);if(x.preempt===false)L.push('    no preempt');if(x.ip)L.push(`    address ${x.ip}`);L.push((x as {shutdown?:boolean}).shutdown?'    shutdown':'    no shutdown');}
+  else if(f==='nxos'){L.push(`  hsrp ${g}`);if(x.priority!==undefined&&x.priority!==100)L.push(`    priority ${x.priority}`);if(x.preempt)L.push('    preempt');if(x.ip)L.push(`    ip ${x.ip}`);}
   else if(f==='eos'||x.proto==='vrrp'){const kw=f==='eos'?'ipv4':'ip';if(x.ip)L.push(` vrrp ${g} ${kw} ${x.ip}`);if(x.priority!==undefined&&x.priority!==100)L.push(` vrrp ${g} ${f==='eos'?'priority-level':'priority'} ${x.priority}`);if(x.preempt===false)L.push(` no vrrp ${g} preempt`);}
   else{if(x.ip)L.push(` standby ${g} ip ${x.ip}`);if(x.priority!==undefined&&x.priority!==100)L.push(` standby ${g} priority ${x.priority}`);if(x.preempt)L.push(` standby ${g} preempt`);}}
  return L;}
@@ -1085,6 +1092,10 @@ hsrpG.add('ip <A.B.C.D>',(c,a)=>({...sbEdit(hsrpParent(c),hsrpGrp(c),x=>{x.ip=a[
 hsrpG.add('priority <N>',(c,a)=>({...sbEdit(hsrpParent(c),hsrpGrp(c),x=>{x.priority=Number(a[0]);}),session:c.s}));
 hsrpG.add('preempt',c=>({...sbEdit(hsrpParent(c),hsrpGrp(c),x=>{x.preempt=true;}),session:c.s})).add('no preempt',c=>({...sbEdit(hsrpParent(c),hsrpGrp(c),x=>{x.preempt=false;}),session:c.s}));
 hsrpG.add('authentication <LINE>',(c,a)=>({...sbEdit(hsrpParent(c),hsrpGrp(c),x=>{Object.assign(x,{auth:a[0].replace(/^(text|md5 key-string) /,'')});}),session:c.s})).add('timers <N> <N>',(c,a)=>{const h=Number(a[0]),hd=Number(a[1]);if(!(hd>h))return ok('% Hold time must be greater than hello time');return {...sbEdit(hsrpParent(c),hsrpGrp(c),x=>{Object.assign(x,{hello:h,hold:hd});}),session:c.s};}).add('name <WORD>',(c,a)=>({...sbEdit(hsrpParent(c),hsrpGrp(c),x=>{Object.assign(x,{name:a[0]});}),session:c.s}));
+/* NX-OS VRRP (`feature vrrp`, interface `vrrp N` sub-mode: address / priority / preempt / shutdown) onto the same standby model, proto 'vrrp' */
+ifG.add('vrrp <N>',(c,a)=>{if(c.f!=='nxos')return ok('% Incomplete command.');const e=needFeature(c,'vrrp',0);if(e)return ok(e);if(c.s.mode!=='svi'&&c.s.mode!=='if')return ok('% VRRP is supported on SVIs and routed ports');const r=sbEdit(c,a[0],x=>{x.proto='vrrp';});return {...r,session:{...c.s,mode:'hsrp',hsrp:`${a[0]}|${c.s.mode}`}};})
+ .add('no vrrp <N>',(c,a)=>edit(c,n=>{const t=c.s.mode==='svi'?n.svis?.[sviKey(c)]:n.ifaces?.[c.s.port];if(t?.standby)delete t.standby[a[0]];}));
+hsrpG.add('address <A.B.C.D>',(c,a)=>({...sbEdit(hsrpParent(c),hsrpGrp(c),x=>{x.ip=a[0];}),session:c.s})).add('shutdown',c=>({...sbEdit(hsrpParent(c),hsrpGrp(c),x=>{Object.assign(x,{shutdown:true});}),session:c.s})).add('no shutdown',c=>({...sbEdit(hsrpParent(c),hsrpGrp(c),x=>{delete (x as {shutdown?:boolean}).shutdown;}),session:c.s}));
 hsrpG.add('exit',c=>({session:{...c.s,mode:hsrpParent(c).s.mode,hsrp:undefined},output:''})).add('end',c=>cfgI(c));
 
 // ------------------------------------------------------------------ Arista EOS: MLAG, VARP, EVPN-VXLAN
@@ -1721,9 +1732,20 @@ const V34A:V34Api={confG,ifG,execG,xG,rtrG,edit,ok,caretFor,targets,ifc,sviKey,g
 registerV34(V34A);
 const L2A:L2Api={resolveRange:(d:Device,t:string)=>resolveRange(d,t).ports,confG,ifG,execG,xG,vlanG,edit,ok,caretFor,targets,ifc,sviKey,goto,cfgI,extOf,cliName,longIf,resolveIf,ports,linkUp,isIp,expandVlans:S.expandVlans,compress:S.compressVlans,fmtMac} as L2Api;
 registerL2(L2A);registerPbr(L2A);
+// ---- v45: BGP traffic engineering (src/cli/deep45bgp.ts)
+const DA:DeepApi={...L2A,bgpG,rtrG,netOf,len2mask,mask2len} as DeepApi;registerDeepBgp(DA);registerDeepVrf(DA);registerDeepNacMc(DA);registerSaveCfg({...L2A,runningConfig} as never); /* v45 MOP restore points (src/cli/savecfg.ts) */
+/** NX-OS: every feature the rendered configuration depends on gets its `feature …` line (replaying `show run` on a fresh switch
+    must not refuse hsrp / vrrp / interface vlan / LACP / vPC / BGP / OSPF / PIM … lines) */
+const NX_FEAT:[RegExp,string][]=[[/^router bgp\b/,'bgp'],[/^router ospf\b|^\s+ip router ospf\b/,'ospf'],[/^router eigrp\b|^\s+ip router eigrp\b/,'eigrp'],[/^\s+hsrp \d+/,'hsrp'],[/^\s+vrrp \d+/,'vrrp'],
+ [/^interface [Vv]lan\d+/,'interface-vlan'],[/^\s+channel-group \d+ mode (active|passive)/,'lacp'],[/^vpc domain\b|^\s+vpc (peer-link|\d+)\b/,'vpc'],[/^\s+ip pim sparse-mode|^ip pim rp-address/,'pim'],
+ [/^interface nve\d+/,'nv overlay'],[/^\s+vn-segment \d+/,'vn-segment-vlan-based'],[/^\s+dot1x\b|^dot1x\b/,'dot1x'],[/^mpls ldp configuration|^\s+mpls ip$/,'mpls ldp'],[/^\s+ip dhcp relay address|^ip dhcp relay\b/,'dhcp'],[/^\s+bfd\b|^bfd\b/,'bfd'],[/^\s+udld\b/,'udld'],[/^\s+lldp\b|^lldp\b/,'lldp']];
+function nxFeatureLines(L:string[]){const have=new Set(L.filter(l=>/^feature /.test(l)).map(l=>l.slice(8)));const need:string[]=[];
+ for(const l of L)for(const [re,f] of NX_FEAT)if(re.test(l)&&!have.has(f)&&!need.includes(f))need.push(f);if(!need.length)return;
+ const last=L.reduce((k,l,i)=>/^feature /.test(l)?i:k,-1);const at=last>=0?last+1:Math.max(0,L.findIndex(l=>/^hostname /.test(l))+1);
+ const all=[...have,...need].sort((a,b)=>a.localeCompare(b));const start=last>=0?L.findIndex(l=>/^feature /.test(l)):at;if(last>=0)L.splice(start,last-start+1,...all.map(x=>`feature ${x}`));else L.splice(at,0,...all.map(x=>`feature ${x}`));}
 /** Real IOS features Network Atlas does not model: refused honestly instead of a misleading "did you mean". */
-const NOT_SIM:[RegExp,string][]=[[/^glbp\b/,'GLBP (use HSRP or VRRP)'],[/^router isis\b|^isis\b|^ip router isis\b/,'IS-IS'],[/^(ip flow|flow (exporter|monitor|record)|ip nbar)\b/,'NetFlow / NBAR'],[/^(ip multicast-routing|ip pim|ip igmp|ipv6 multicast-routing)\b/,'IP multicast (PIM/IGMP)'],
- [/^(mpls|ip vrf|vrf definition .* rd)\b/,'MPLS / L3VPN'],[/^(zone security|zone-pair|zone-member|ip inspect)\b/,'IOS zone-based firewall / CBAC (use a firewall device or ACLs)'],[/^(dot1x|aaa authentication dot1x|authentication port-control|mab)\b/,'802.1X / MAB port authentication'],
+const NOT_SIM:[RegExp,string][]=[[/^glbp\b/,'GLBP (use HSRP or VRRP)'],[/^router isis\b|^isis\b|^ip router isis\b/,'IS-IS'],[/^(ip flow|flow (exporter|monitor|record)|ip nbar)\b/,'NetFlow / NBAR'],[/^(ipv6 multicast-routing|ip msdp|ip pim (bsr|autorp|send-rp))\b/,'IPv6 multicast / MSDP / BSR / Auto-RP (static RP PIM-SM is simulated)'],
+ [/^(mpls traffic-eng|mpls te|segment-routing)\b/,'MPLS traffic engineering / segment routing (LDP + L3VPN are simulated)'],[/^(zone security|zone-pair|zone-member|ip inspect)\b/,'IOS zone-based firewall / CBAC (use a firewall device or ACLs)'],
  [/^(ip nhrp|tunnel mode gre multipoint|crypto isakmp profile .* dmvpn)\b/,'DMVPN / NHRP'],[/^(ipv6 nat|nat64)\b/,'NAT64 / IPv6 NAT'],[/^(telephony-service|ephone|ephone-dn|dial-peer|voice)\b/,'CME / IP telephony'],[/^(frame-relay|encapsulation frame-relay)\b/,'Frame Relay'],[/^(ip wccp|ip sla responder)\b/,'WCCP / IP SLA responder'],[/^(crypto pki|crypto ca)\b/,'PKI certificate enrolment'],[/^(ip dhcp relay information|ip dhcp-client)\b/,'DHCP relay information / DHCP client options'],[/^(ip mobile|lisp|otv)\b/,'Mobile IP / LISP / OTV'],[/^(spanning-tree uplinkfast|spanning-tree backbonefast)\b/,'UplinkFast/BackboneFast (rapid-pvst converges without them)'],[/^(errdisable detect cause|udld)\b/,'UDLD']];
 function notSimulated(line:string):string|undefined{for(const [re,f] of NOT_SIM)if(re.test(line))return f;return undefined;}
 /** Console line AAA (aaa new-model): the list on `line con 0` (`login authentication LIST`) or the `default` login list; undefined = no AAA login on the console. */
