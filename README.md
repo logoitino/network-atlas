@@ -1,6 +1,13 @@
-# Network Atlas v47 · Polished tours, labels and Studio
+# Network Atlas v48 · Faster big worlds, smoother tours, cleaner labels
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v48 — faster big worlds, smoother tours, cleaner labels
+
+- **2000-device worlds rebuild ~2.3× faster** (270–350 ms per edit): sites joined only through the ISP POP's routed ports are built and cached as separate islands; faster STP and patch-panel handling.
+- **Bug fix:** HSRP/VRRP gateway elections no longer cross the internet between sites — sites that reuse one VIP plan each keep their own active gateway.
+- **Design tour:** no lag on big boards (stops frame and pulse instead of multi-selecting, pulses end and clear, advice bulbs stop after 3 beats), framing stays clear of the Mission Guide panel, small sets don't over-zoom.
+- **Labels after World → Builder:** site plates and outline borders are obstacles, names stay over their own device, outlines leave room for names.
 
 ## v47 — polished tours, labels and Studio
 

@@ -48,7 +48,7 @@ main.builder .scene-subbar .fine{font-size:var(--t-meta)}
 
 /* ---- 6. direct manipulation & feedback ---- */
 :is(main.builder,main.studio,.workspaces,.cmd-palette,.explain-card) button:not(:disabled):active{transform:scale(.97);transition:transform var(--dur-fast) var(--spring-fast)}
-main.builder .hud-status.fresh.ok::before{content:"✓";display:inline-grid;place-items:center;width:16px;height:16px;margin-right:6px;border-radius:50%;background:#16a34a;color:#fff;font-size:10px;font-weight:800;animation:atlas-tick var(--dur-spring) var(--spring) both}
+main.builder .hud-status.fresh.ok::before{content:"✓";display:inline-grid;place-items:center;width:16px;height:16px;margin-right:6px;border-radius:50%;background:#16a34a;color:#fff;font-size:10px;font-weight:800;animation:atlas-tick var(--dur-spring) var(--spring) backwards}
 @keyframes atlas-tick{from{transform:scale(.2);opacity:0}to{transform:none;opacity:1}}
 .atlas-done-flash{animation:atlas-glow var(--dur-gentle) var(--spring-gentle)}
 @keyframes atlas-glow{0%{box-shadow:0 0 0 0 rgba(22,163,74,.55)}100%{box-shadow:0 0 0 10px rgba(22,163,74,0)}}
@@ -57,13 +57,13 @@ main.builder .hud-status.fresh.ok::before{content:"✓";display:inline-grid;plac
 @keyframes atlas-pop{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
 @keyframes atlas-slide-r{from{opacity:0;transform:translateX(24px)}to{opacity:1;transform:none}}
 @keyframes atlas-slide-up{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
-:is(.menu-list,.context-menu,.pro-tip-pop,.explain-card,.led-tip,.cmd-palette){transform-origin:var(--pop-origin,top left);animation:atlas-pop var(--dur-spring) var(--spring) both}
+:is(.menu-list,.context-menu,.pro-tip-pop,.explain-card,.led-tip,.cmd-palette){transform-origin:var(--pop-origin,top left);animation:atlas-pop var(--dur-spring) var(--spring) backwards}
 .pro-tip-pop{--pop-origin:top right}
 .cmd-palette{--pop-origin:top center}
-main.builder :is(.learn-host-wrap,.guide2,.dock-inspector){animation:atlas-slide-r var(--dur-spring) var(--spring) both}
-main.builder :is(.sel-bar,.check-panel.sheet,.bottom-dock){animation:atlas-slide-up var(--dur-spring) var(--spring) both}
-main.studio .st-body{animation:atlas-slide-up var(--dur-spring) var(--spring) both}
-.st-hb{animation:atlas-slide-r var(--dur-spring) var(--spring) both}
+main.builder :is(.learn-host-wrap,.guide2,.dock-inspector){animation:atlas-slide-r var(--dur-spring) var(--spring) backwards}
+main.builder :is(.sel-bar,.check-panel.sheet,.bottom-dock){animation:atlas-slide-up var(--dur-spring) var(--spring) backwards}
+main.studio .st-body{animation:atlas-slide-up var(--dur-spring) var(--spring) backwards}
+.st-hb{animation:atlas-slide-r var(--dur-spring) var(--spring) backwards}
 
 /* ---- 9. empty states: one sentence, one action ---- */
 main.builder .empty-state .es-action,main.studio .empty-state .es-action{margin-top:var(--sp-2)}
@@ -77,7 +77,7 @@ main.builder .empty-workbench-html :is(p,.ew-fine,.ew-touch){color:#3d4f57}
 @media (prefers-reduced-motion:reduce){:is(.menu-list,.context-menu,.pro-tip-pop,.explain-card,.led-tip,.cmd-palette,main.builder .learn-host-wrap,main.builder .guide2,main.builder .dock-inspector,main.builder .sel-bar,main.studio .st-body,.st-hb){animation:none!important}}
 /* v46 Mission Guide hosted in the one right-dock guide surface — same edge, width and material as the guide panel */
 main.builder aside.mission-host{position:absolute;right:var(--sp-2);top:var(--sp-2);bottom:var(--sp-2);width:min(400px,calc(100% - 16px));z-index:20;display:flex;flex-direction:column;min-height:0;overflow:hidden;border-radius:14px;
- background:var(--mat-bg-strong);-webkit-backdrop-filter:var(--mat-blur);backdrop-filter:var(--mat-blur);border:1px solid var(--mat-border);box-shadow:var(--mat-shadow);color:#14232b;animation:atlas-slide-r var(--dur-spring) var(--spring) both}
+ background:var(--mat-bg-strong);-webkit-backdrop-filter:var(--mat-blur);backdrop-filter:var(--mat-blur);border:1px solid var(--mat-border);box-shadow:var(--mat-shadow);color:#14232b;animation:atlas-slide-r var(--dur-spring) var(--spring) backwards}
 main.builder aside.mission-host>*{min-height:0;flex:1;overflow:auto}
 @media (max-width:600px){main.builder aside.mission-host{left:0;right:0;top:auto;bottom:0;width:auto;max-height:70vh;border-radius:16px 16px 0 0}}
 /* the Mission Guide inside the dock speaks the app's type scale, spacing and buttons */

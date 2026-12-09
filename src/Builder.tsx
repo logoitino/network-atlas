@@ -536,17 +536,18 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const hit=[...document.querySelectorAll('main.builder [data-site-frame]')].some(f=>{const r=f.getBoundingClientRect();return r.width>0&&br.left<r.right&&br.right>r.left&&br.top<r.bottom&&br.bottom>r.top-6;});
   if(hit)bar.classList.add('sel-bar-low');});
  const pulseIv=useRef(0);
- const tourPulse=(ids:readonly string[])=>{const mark=()=>{const els=ids.flatMap(id=>[...document.querySelectorAll(`main.builder svg.builder-diagram [data-device="${CSS.escape(id)}"]`)]);
-   /* an attribute, not a class: React re-renders the device group's className, never an unmanaged data attribute; marked again
-      after the camera settles because a zoom-tier change re-mounts the faceplates */
-   for(const e of els)if(!e.hasAttribute('data-tour-pulse'))e.setAttribute('data-tour-pulse','');};
-  window.clearInterval(pulseIv.current);let n=0;pulseIv.current=window.setInterval(()=>{mark();if(++n>=10){window.clearInterval(pulseIv.current);document.querySelectorAll('main.builder [data-tour-pulse]').forEach(e=>e.removeAttribute('data-tour-pulse'));}},260);};
+ const clearPulse=()=>{window.clearInterval(pulseIv.current);pulseIv.current=0;document.querySelectorAll('main.builder [data-tour-pulse]').forEach(e=>e.removeAttribute('data-tour-pulse'));};
+ /* v48: one batched write per tick (no React state), the previous stop's pulse cleared first; a re-mounted faceplate (zoom tier
+    change after the glide) is re-marked on the next tick; the whole pulse ends after ~2.4 s */
+ const tourPulse=(ids:readonly string[])=>{clearPulse();if(!ids.length)return;const want=new Set(ids);let n=0;
+  const mark=()=>{const sv=diagram.current;if(!sv)return;for(const e of sv.querySelectorAll<SVGGElement>('g[data-device]'))if(!e.hasAttribute('data-tour-pulse')&&want.has(e.getAttribute('data-device')!))e.setAttribute('data-tour-pulse','');};
+  window.setTimeout(mark,380);pulseIv.current=window.setInterval(()=>{mark();if(++n>=8)clearPulse();},300);};
  useEffect(()=>registerTourHost({name:'2d-map',visible:()=>tour2d.current.show2D&&!worldModeRef.current&&!document.hidden&&Boolean(document.querySelector('main.builder svg.builder-diagram')),
   focusDevice:async id=>{const b=tour2d.current.board;if(!at(b,id))return {ok:false,reason:'not on this map'};select(id);zoomToDevice(id);tourPulse([id]);window.setTimeout(()=>{const el=document.querySelector(`[data-device="${id}"]`);if(el)ringElement(el,at(b,id)?.name??'',4000);},420);return {ok:true};},
-  focusBuilding:async sid=>{const ids=devicesIn(tour2d.current.board,sid).map(d=>d.id);if(!ids.length)return {ok:false,reason:'no devices in that building'};setMulti(ids);window.setTimeout(()=>fitRef.current(ids),40);tourPulse(ids);return {ok:true};},
+  focusBuilding:async sid=>{const ids=devicesIn(tour2d.current.board,sid).map(d=>d.id);if(!ids.length)return {ok:false,reason:'no devices in that building'};window.setTimeout(()=>fitRef.current(ids,{maxZoom:1.1}),40);tourPulse(ids);return {ok:true};},
   focusPath:async ids=>{const b=tour2d.current.board,cs:string[]=[];for(let i=0;i+1<ids.length;i++){const c=b.cables.find(c=>(c.a.device===ids[i]&&c.b.device===ids[i+1])||(c.b.device===ids[i]&&c.a.device===ids[i+1]));if(c)cs.push(c.id);}
-   setHighlight(cs);const on=ids.filter(x=>at(b,x));if(!on.length)return {ok:false,reason:'not on this map'};if(!cs.length||on.length>2)setMulti(on);window.setTimeout(()=>fitRef.current(on),40);tourPulse(on);return {ok:true};},
-  clear:()=>{setHighlight([]);clearRing();}}),[]);// eslint-disable-line react-hooks/exhaustive-deps
+   setHighlight(cs);const on=ids.filter(x=>at(b,x));if(!on.length)return {ok:false,reason:'not on this map'};window.setTimeout(()=>fitRef.current(on,{maxZoom:on.length<=3?1:1.2}),40);tourPulse(on);return {ok:true};},
+  clear:()=>{setHighlight([]);clearRing();clearPulse();}}),[]);// eslint-disable-line react-hooks/exhaustive-deps
  /* a mission owns the guide surface: other guides and learning panels step aside */
  function startMission(id:string,title?:string){setHowto(null);setLearnHost(null);setHowtoOpen(false);setCheckOpen(false);setMissionRef({id,title});setCliErrs(0);}
  useEffect(()=>{const f=()=>setPaletteOpen(true);window.addEventListener('atlas:palette',f);if((window as unknown as {__atlasPalettePending?:boolean}).__atlasPalettePending){(window as unknown as {__atlasPalettePending?:boolean}).__atlasPalettePending=false;window.setTimeout(()=>setPaletteOpen(true),200);}return()=>window.removeEventListener('atlas:palette',f);},[]);
@@ -1218,7 +1219,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const pendingGlide=useRef<Cam|null>(null),sheetSnapRef=useRef<'peek'|'half'|'full'>('half');
 
  const siteFit=useRef<{ids:string[];until:number;/** v46: first fit after arriving from the 3D city lands at once — the camera move already happened */instant?:boolean}|null>(null);
- function fitMap(only?:readonly string[]){ // (sheetSnapRef: phone bottom-sheet height) · only: frame just these devices (World ▸ Open in Network Builder)
+ function fitMap(only?:readonly string[],opt?:{maxZoom?:number}){ // (sheetSnapRef: phone bottom-sheet height) · only: frame just these devices (World ▸ Open in Network Builder)
   const sf=siteFit.current&&Date.now()<siteFit.current.until?siteFit.current.ids:undefined; /* v44: just opened from the 3D city — any refit (view switch, workspace change) keeps framing that building */
   const keep=Array.isArray(only)&&only.length?new Set(only):sf?new Set(sf):undefined;
   const outl=view==='network'&&Boolean(board.sites?.length); /* v44: leave room for the site outline label above the gear */
@@ -1234,7 +1235,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const left=minX-(show2D?60:30)-padL-padRail;
   const minYf=minY-(phone?(maxY0-minY)*.22+24:16)-(keep&&keep.size>1&&!phone?(maxY0-minY)*.09+24:0); // phone: the tool rail sits over the top strip · v46 QA P2-15: a framed group gets room for the selection bar above it
   // Keep gear clear of floating panels on the right and the legend/guide at the bottom.
-  const rightInset=!phone&&(guideOpen||plannerOpen||simMode==='simulation'||howto||buildGuide)?400:0;
+  /* v48: a docked Mission Guide (or any right dock) is measured, so framed gear lands in the map area you can actually see */
+  const dockEl=!phone?document.querySelector<HTMLElement>('main.builder .mission-host'):null,dockW=dockEl&&dockEl.offsetParent?Math.round(dockEl.getBoundingClientRect().width)+16:0;
+  const rightInset=!phone?Math.max(dockW,(guideOpen||plannerOpen||simMode==='simulation'||howto||buildGuide)?400:0):0;
   const padX=rightInset&&mapSize.w>rightInset+300?(maxX0-left)*rightInset/(mapSize.w-rightInset):0;
   // Data Center: fit the rack elevation to the height (legend/tray margins are not needed there), so U labels stay readable.
   // (DC: keep the rack bottoms above the model tray / toast strip at the bottom of the canvas)
@@ -1243,7 +1246,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const spanW=Math.max(view==='dc'?320:phone?260:520,maxX-left),spanH=Math.max(280,maxY-minYf);
   // the viewBox is letterboxed into the stage: fit against the base area actually visible (a portrait phone shows far more height than BASE_H)
   const ar=mapSize.w>0&&mapSize.h>0?mapSize.h/mapSize.w:BASE_H/BASE_W,effW=ar<BASE_H/BASE_W?BASE_H/ar:BASE_W,effH=ar>BASE_H/BASE_W?BASE_W*ar:BASE_H;
-  const z=Math.max(view==='dc'?.06:.16,Math.min(1.6,Math.min(effW/spanW,effH/spanH)));
+  const z=Math.max(view==='dc'?.06:.16,Math.min(opt?.maxZoom??1.6,Math.min(effW/spanW,effH/spanH)));
   const fitTo={zoom:Number(z.toFixed(3)),x:Math.round((left+maxX)/2-(BASE_W/z)/2),y:Math.round((minYf+maxY)/2-(BASE_H/z)/2)};lastFit.current=fitTo;if(siteFit.current?.instant&&sf){siteFit.current.instant=false;clearLive();setCam2d(fitTo);}else glideCamera(fitTo);
  }
  const lastFit=useRef<Cam|null>(null);
@@ -2492,12 +2495,20 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  // v46: after layout, a device name that sits across a drawn cable run is slid (up/down a line, or sideways) to the nearest spot
  // that crosses no run and no other name — measured on the real SVG geometry, so it matches what you see
  useLayoutEffect(()=>{const svg=diagram.current;if(!svg||view!=='network'||!show2D)return;
-  const key=`${board.cables.map(c=>c.id).join(',')}|${board.devices.map(d=>`${d.id}:${Math.round(d.x)},${Math.round(d.y)}`).join(';')}|${Math.round(kq*100)}|${[...labelPlace.values()].join('')}`;if(labelFixKey.current===key)return;labelFixKey.current=key;
-  const run=()=>{const pts:number[][]=[];for(const p of svg.querySelectorAll<SVGPathElement>('.cable-route')){const n=p.getTotalLength?.()??0,m=p.getScreenCTM();if(!n||!m)continue;const k=Math.min(240,Math.max(20,Math.round(n/6)));for(let i=0;i<=k;i++){const q=p.getPointAtLength(n*i/k);pts.push([m.a*q.x+m.c*q.y+m.e,m.b*q.x+m.d*q.y+m.f]);}}
-   const texts=[...svg.querySelectorAll<SVGTextElement>('text.dev-name[data-dev]:not(.is-crowded)')];const rect=(t:SVGTextElement)=>t.getBoundingClientRect();
+  const handoff=Boolean(siteFit.current&&Date.now()<siteFit.current.until); /* v48: only the World → Builder arrival re-measures on zoom */
+  const key=`${board.cables.map(c=>c.id).join(',')}|${board.devices.map(d=>`${d.id}:${Math.round(d.x)},${Math.round(d.y)}`).join(';')}|${Math.round(kq*100)}|${handoff?Math.round(cam2d.zoom*100):''}|${[...labelPlace.values()].join('')}`;if(labelFixKey.current===key)return; /* v48: re-measure when the map zoom changes too (the hand-off lands on a new zoom) */labelFixKey.current=key;
+  if(kScale>1.5)return; /* zoomed in on a device: keep the overview's layout */
+  void 0;
+  const run=()=>{const pts:number[][]=[];
+   /* v48 perf: sample only the cable runs whose box touches a label's neighbourhood (a big board has hundreds of runs; each sample is a layout read) */
+   const lblBoxes=[...svg.querySelectorAll<SVGTextElement>('text.dev-name[data-dev]:not(.is-crowded)')].map(t=>t.getBoundingClientRect()).filter(r=>r.width>0&&r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight /* on screen only */).map(r=>({l:r.left-r.width,r:r.right+r.width,t:r.top-3*r.height,b:r.bottom+3*r.height}));
+   for(const p of svg.querySelectorAll<SVGPathElement>('.cable-route')){const pr=p.getBoundingClientRect();if(!lblBoxes.some(q=>pr.left<q.r&&pr.right>q.l&&pr.top<q.b&&pr.bottom>q.t))continue;const n=p.getTotalLength?.()??0,m=p.getScreenCTM();if(!n||!m)continue;const k=Math.min(240,Math.max(20,Math.round(n/6)));for(let i=0;i<=k;i++){const q=p.getPointAtLength(n*i/k);pts.push([m.a*q.x+m.c*q.y+m.e,m.b*q.x+m.d*q.y+m.f]);}}
+   const texts=[...svg.querySelectorAll<SVGTextElement>('text.dev-name[data-dev]')].filter(t=>getComputedStyle(t).display!=='none' /* v48: 'crowded' names are drawn too (with a halo) — nudge them like the rest */).filter(t=>{const r=t.getBoundingClientRect();return r.width>0&&r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight;}); /* v48: off-screen names keep their spot until they scroll into view */const rect=(t:SVGTextElement)=>t.getBoundingClientRect();
    const boxes=new Map(texts.map(t=>[t,rect(t)]));
    /* role badges and chassis faces are obstacles too: a name never slides onto them */
-   const solid=[...svg.querySelectorAll<SVGGraphicsElement>('.role-badge,.advice-badge,.faceplate,.far-face')] /* v47: the advice bulb too */.map(e=>e.getBoundingClientRect()).filter(q=>q.width>0);const inside=(b:{left:number;right:number;top:number;bottom:number})=>pts.filter(([x,y])=>x>b.left+1&&x<b.right-1&&y>b.top+1&&y<b.bottom-1).length;
+   /* v48: building outlines — their name plates are solid, their border line must not run through a name */
+   const plates=[...svg.querySelectorAll<SVGGraphicsElement>('.site-plate')].map(e=>e.getBoundingClientRect()).filter(q=>q.width>0),frameR=[...svg.querySelectorAll<SVGRectElement>('[data-site-frame] > rect')].map(e=>e.getBoundingClientRect()).filter(q=>q.width>0);
+   const solidEls=[...svg.querySelectorAll<SVGGraphicsElement>('.role-badge,.advice-badge,.faceplate,.far-face')] /* v47: the advice bulb too */.map(e=>({e,r:e.getBoundingClientRect()})).filter(q=>q.r.width>0),solid=solidEls.map(q=>q.r);const inside=(b:{left:number;right:number;top:number;bottom:number})=>pts.filter(([x,y])=>x>b.left+1&&x<b.right-1&&y>b.top+1&&y<b.bottom-1).length;
    let changed=false;
    // v46 QA: offsets are ABSOLUTE from the plain spot (never accumulated across layouts) and bounded so the name stays on its own
    // device: at most one line further above/below, within the chassis' own width, and never nearer another device than its own
@@ -2509,20 +2520,33 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     if(!own)continue; /* no chassis drawn for this name: leave it exactly where it is */
     const others=faces.filter(f=>f.e!==ownEl).map(f=>f.r);
     const clashes=(q:typeof b)=>[...boxes].some(([o,ob])=>o!==t&&q.left<ob.right&&q.right>ob.left&&q.top<ob.bottom&&q.bottom>ob.top)||solid.some(ob=>q.left<ob.right-1&&q.right>ob.left+1&&q.top<ob.bottom-1&&q.bottom>ob.top+1);
-    const attached=(q:typeof b)=>!own||(q.left<own.right&&q.right>own.left&&gap(q,own)<=lh*2.7&&others.every(r=>gap(q,r)>gap(q,own)));
-    const base=inside(b);let best:[number,number]=[0,0];
+    const ovx=(q:{left:number;right:number},r:{left:number;right:number})=>Math.max(0,Math.min(q.right,r.right)-Math.max(q.left,r.left));
+    /* attached: mostly over its own chassis, close to it, and no other device clearly nearer (or more under it) — neighbours touching side by side are fine */
+    const attached=(q:typeof b)=>!own||(ovx(q,own)>=Math.min(own.width,q.right-q.left)*.35&&gap(q,own)<=lh*2.7&&others.every(r=>gap(q,r)+8>gap(q,own)||ovx(q,r)<ovx(q,own)));
+    const onBorder=(q:typeof b)=>frameR.some(f=>{const ix=q.left<f.right+3&&q.right>f.left-3&&q.top<f.bottom+3&&q.bottom>f.top-3,inside2=q.left>=f.left+3&&q.right<=f.right-3&&q.top>=f.top+3&&q.bottom<=f.bottom-3;return ix&&!inside2;});
+    const onPlate=(q:typeof b)=>plates.some(ob=>q.left<ob.right+2&&q.right>ob.left-2&&q.top<ob.bottom+2&&q.bottom>ob.top-2);
+    const mine=(e:Element)=>(g&&g!==svg&&g.contains(e)&&!e.matches('.faceplate,.far-face'))||(e as HTMLElement).dataset?.advice===id; /* its own role badge, and its own advice bulb (drawn after its name, outside its group) */
+    const others2=solidEls.filter(q=>!mine(q.e)).map(q=>q.r),ownBadges=solidEls.filter(q=>mine(q.e)).map(q=>q.r); /* every chassis (its own too) and other devices' badges; its own badge sits beside its name by design */
+    const onDevice=(q:typeof b)=>others2.some(ob=>q.left<ob.right-1&&q.right>ob.left+1&&q.top<ob.bottom-1&&q.bottom>ob.top+1);
+    /* cost of a spot: hard obstacles first (another chassis, a site plate, an outline border), then cable runs crossed */
+    const moved=(q:typeof b)=>Math.abs(q.left-b.left)>.5||Math.abs(q.top-b.top)>.5; /* a moved name must not cover its own badge either (its usual spot sits beside it) */
+    const cost=(q:typeof b)=>(onDevice(q)||(moved(q)&&ownBadges.some(ob=>q.left<ob.right-1&&q.right>ob.left+1&&q.top<ob.bottom-1&&q.bottom>ob.top+1))?1000:0)+(onPlate(q)?500:0)+(onBorder(q)?200:0)+inside(q);
+    const base=cost(b);let best:[number,number]=[0,0];
     if(base){let bestN=base;const span=own?Math.max(0,own.width-(b.right-b.left)):0;
-     const dxs=[0];for(let k=24*sc;k<=span+1;k+=24*sc)dxs.push(k);dxs.push(-12*sc);
+     const over=Math.max(0,(b.right-b.left)-(own?own.width:0)); /* a name wider than its chassis may also slide left by its overhang */
+     const dxs=[0];for(let k=24*sc;k<=span+1;k+=24*sc)dxs.push(k);for(let k=12*sc;k<=over+12*sc;k+=12*sc)dxs.push(-k);
      /* the other side of its own chassis (same small gap) is a candidate too */
      const flip=own?(b.bottom<=own.top+2?own.bottom+(own.top-b.bottom)-b.top:b.top>=own.bottom-2?own.top-(b.top-own.bottom)-b.bottom:0):0;
-     for(const dy of [0,-lh,lh,...(flip?[flip]:[]),-2*lh,2*lh])for(const dx of dxs){if(!dx&&!dy)continue;const q={left:b.left+dx,right:b.right+dx,top:b.top+dy,bottom:b.bottom+dy};if(clashes(q)||!attached(q))continue;const n=inside(q);if(n<bestN){bestN=n;best=[dx,dy];if(!n)break;}}}
+     for(const dy of [0,-lh,lh,...(flip?[flip]:[]),-2*lh,2*lh])for(const dx of dxs){if(!dx&&!dy)continue;const q={left:b.left+dx,right:b.right+dx,top:b.top+dy,bottom:b.bottom+dy};if(!attached(q)||[...boxes].some(([o,ob])=>o!==t&&q.left<ob.right&&q.right>ob.left&&q.top<ob.bottom&&q.bottom>ob.top))continue;const n=cost(q);if(n<bestN){bestN=n;best=[dx,dy];if(!n)break;}}}
     const nx=best[0]/sc,ny=best[1]/sc;if(Math.abs(nx-(labelDxRef.current.get(id)??0))>.01||Math.abs(ny-(labelDyRef.current.get(id)??0))>.01){if(nx)labelDxRef.current.set(id,nx);else labelDxRef.current.delete(id);if(ny)labelDyRef.current.set(id,ny);else labelDyRef.current.delete(id);changed=true;}
     boxes.set(t,{...b0,left:b.left+best[0],right:b.right+best[0],top:b.top+best[1],bottom:b.bottom+best[1]} as DOMRect);}
    if(changed)setLabelFix(v=>v+1);};
   // routes settle a frame after the devices render
-  const r1=requestAnimationFrame(()=>{const r2=requestAnimationFrame(run);labelRaf.current=r2;});labelRaf.current=r1;return ()=>cancelAnimationFrame(labelRaf.current);
+  const r1=requestAnimationFrame(()=>{const r2=requestAnimationFrame(run);labelRaf.current=r2;});labelRaf.current=r1;
+  /* and once more after the map has settled (a glide or the hand-off's fit can land after the first pass) */const t2=handoff?window.setTimeout(()=>{if(kScale<=1.5)run();},650):0; /* right after the World hand-off the map lands on a new zoom: measure again once it has settled */
+  return ()=>{cancelAnimationFrame(labelRaf.current);window.clearTimeout(t2);};
   // eslint-disable-next-line react-hooks/exhaustive-deps
- },[labelPlace,board.cables,board.devices,kq,view,show2D]);
+ },[labelPlace,board.cables,board.devices,kq,cam2d.zoom,view,show2D]);
  // v32: the compatible-port set is computed once per pickup (source endpoint + held cable/optic type) and reused for
  // every frame and every rebuild of the carry — compatibility checks never run per pointer move
  const matchSrc=pendingCable?`h:${pendingCable.type}:${pendingCable.from?.device??''}:${pendingCable.from?.port??''}`:heldOptic?`o:${JSON.stringify(heldOptic)}`:wireDrag?.from?`w:${wireDrag.from.device}:${wireDrag.from.port}`:connecting&&wireStart.port?`c:${wireStart.device}:${wireStart.port}`:'';
@@ -2940,7 +2964,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      {id:'exercises',label:'Guided exercises',key:'G',icon:'M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5M22 9v6',run:()=>setGuideOpen(o=>!o)},
      {id:'help',label:'Keyboard shortcuts',key:'?',icon:'M12 18h.01M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7v.5',run:()=>setHelpOpen(true)},
     ]}/>)}
-    {missionRef&&!chassisOpen&&<aside className="guide2 mission-host" aria-label="Mission guide">{(()=>{const vs=missionList().find(m=>m.id===missionRef.id)?.vendors??[];return vs.length>1?<div className="msn-vendor" role="group" aria-label="Vendor"><span>Build it with</span>{vs.map(v=><button key={v.id} type="button" aria-pressed={(missionRef.vendor??vs[0].id)===v.id} onClick={()=>setMissionRef({...missionRef,vendor:v.id})}>{v.label}</button>)}</div>:null;})()}<MissionGuide key={`${missionRef.id}:${missionRef.vendor??''}`} board={board} level={level} mission={missionRef} cliErrorCount={cliErrs}
+    {missionRef&&!chassisOpen&&<aside className="guide2 mission-host" aria-label="Mission guide" onClickCapture={e=>{const t=(e.target as HTMLElement).closest('button');if(t&&/^(Next|Back|End the tour|Walk me through)/.test((t.textContent||'').trim()))clearPulse();}}>{(()=>{const vs=missionList().find(m=>m.id===missionRef.id)?.vendors??[];return vs.length>1?<div className="msn-vendor" role="group" aria-label="Vendor"><span>Build it with</span>{vs.map(v=><button key={v.id} type="button" aria-pressed={(missionRef.vendor??vs[0].id)===v.id} onClick={()=>setMissionRef({...missionRef,vendor:v.id})}>{v.label}</button>)}</div>:null;})()}<MissionGuide key={`${missionRef.id}:${missionRef.vendor??''}`} board={board} level={level} mission={missionRef} cliErrorCount={cliErrs}
       onBoard={(b,m)=>{const fresh=b.devices.length!==board.devices.length||b.devices.some((d,i)=>board.devices[i]?.id!==d.id);update(b,m);if(fresh)window.setTimeout(()=>fitRef.current(),160);}} onType={(d,l)=>guideTypeCli(d,l)} onDoIt={t=>note(`Mission step done: ${t}`)} onClose={()=>setMissionRef(null)}
       onShow={t=>{if(t&&typeof t==='object'&&'ids' in t&&Array.isArray((t as {ids:string[]}).ids)){const x=t as {kind:'devices'|'path'|'building';ids:string[]};
         /* through the shared tour: the 3D bench / World springs its camera when it is the visible view, else the 2D map frames it */

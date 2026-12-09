@@ -59,11 +59,23 @@ with sync_playwright() as p:
  assert not veil,'no white veil during the hand-off'
  pitches=[q[1] for q in shot];assert len(pitches)>3 and pitches[-1]<.12,('settles top-down before the Builder appears',pitches[-5:])
  assert all(pitches[i+1]<=pitches[i]+.02 for i in range(len(pitches)-1)),'one continuous move (no back-and-forth)'
- page.wait_for_timeout(400);page.screenshot(path=str(SHOTS/'wt-3-builder.png'))
+ page.wait_for_timeout(1200)
  # every site outline's name plate sits clear of the other buildings' devices (DC-East's plate used to land on H1 PC-1)
  clash=page.evaluate("""()=>{const out=[];const frames=[...document.querySelectorAll('[data-site-frame]')];for(const f of frames){const pl=f.querySelector('.site-plate');if(!pl)continue;const b=pl.getBoundingClientRect();
   for(const g of document.querySelectorAll('g[aria-label^="Select "]')){const face=g.querySelector('.faceplate,.far-face');if(!face)continue;const r=face.getBoundingClientRect();if(r.width&&b.left<r.right-2&&b.right>r.left+2&&b.top<r.bottom-2&&b.bottom>r.top+2)out.push([f.dataset.siteName,g.getAttribute('aria-label')]);}}return out;}""")
  assert not clash,('site plates sit on devices',clash)
+ # v48: device names after the hand-off: none on a site plate, across an outline border, or on another device
+ page.wait_for_timeout(600)
+ bad=page.evaluate("""()=>{const svg=document.querySelector('svg.builder-diagram'),R=s=>[...svg.querySelectorAll(s)].map(e=>e.getBoundingClientRect()).filter(q=>q.width>0);
+  const plates=R('.site-plate'),frames=R('[data-site-frame] > rect'),out=[];const ov=(a,b,m=1)=>a.left<b.right-m&&a.right>b.left+m&&a.top<b.bottom-m&&a.bottom>b.top+m;
+  for(const t of svg.querySelectorAll('text.dev-name[data-dev]')){const b=t.getBoundingClientRect();if(!b.width||getComputedStyle(t).display==='none'||b.right<0||b.left>innerWidth||b.bottom<0||b.top>innerHeight)continue; /* what is on screen */const n=t.textContent.trim().slice(0,24);
+   let g=t.parentElement;while(g&&g!==svg&&!g.querySelector('.faceplate,.far-face'))g=g.parentElement;const own=g&&g!==svg?g.querySelector('.faceplate,.far-face'):null;
+   if(plates.some(p=>ov(b,p)))out.push([n,'plate']);
+   if(frames.some(f=>ov(b,f,-3)&&!(b.left>=f.left+3&&b.right<=f.right-3&&b.top>=f.top+3&&b.bottom<=f.bottom-3)))out.push([n,'outline border']);
+   for(const e of svg.querySelectorAll('.faceplate,.far-face,.role-badge')){if(g&&g!==svg&&g.contains(e)&&e.matches('.role-badge'))continue;const r=e.getBoundingClientRect();if(r.width&&ov(b,r))out.push([n,'device '+(e.closest('g[aria-label]')?.getAttribute('aria-label')||'')]);}}
+  return out;}""")
+ assert not bad,('device names after the hand-off',bad)
+ page.screenshot(path=str(SHOTS/'wt-3-builder.png'))
  # 6. back: reverse shot, no veil
  page.evaluate("()=>{window.__veil=false;const t0=performance.now();const tick=()=>{if(document.querySelector('.w3d-xfade.on'))window.__veil=true;if(performance.now()-t0<3000)requestAnimationFrame(tick);};requestAnimationFrame(tick);}")
  back=page.get_by_role('button',name='← Back to city')

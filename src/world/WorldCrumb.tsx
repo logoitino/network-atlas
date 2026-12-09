@@ -33,12 +33,22 @@ export function SiteFrames({board,box,scale=1}:{board:Board;box:(d:Device)=>[num
  const sites=board.sites??[];if(!sites.length)return null;
  type R={x0:number;y0:number;x1:number;y1:number};
  const frames=sites.map(s=>{const ds=devicesIn(board,s.id);if(!ds.length)return null;const bs=ds.map(box);
-  return {s,ds,bs,x0:Math.min(...bs.map(b=>b[0]))-34,y0:Math.min(...bs.map(b=>b[1]))-92, /* room above the device headers for the outline's name label */x1:Math.max(...bs.map(b=>b[2]))+34,y1:Math.max(...bs.map(b=>b[3]))+30};}).filter((f):f is NonNullable<typeof f>=>Boolean(f));
+  /* v48: the outline clears every device NAME too (names scale with the zoom and can run past a narrow chassis), so its border
+     never runs through a label: name row = 11 px × scale, width ≈ (name length + 8) × 6.4 px × scale */
+  const fs=11*scale, /* the names' real on-screen size; neighbours are protected by the edge clamp below */lab=ds.map((d,i)=>{const b=bs[i];return [b[0]-6,b[1]-fs*1.5-18,Math.max(b[2],b[0]+(d.name.length+8)*fs*.58+20*scale)+6,b[3]+fs*1.5+18];}); /* a name may sit a line above or below its chassis */
+  return {s,ds,bs,lab,x0:Math.min(...lab.map(b=>b[0]))-28,y0:Math.min(...lab.map(b=>b[1]))-40*Math.max(1,scale)-30, /* room above the names for the outline's own plate */x1:Math.max(...lab.map(b=>b[2]))+28,y1:Math.max(...lab.map(b=>b[3]))+22};}).filter((f):f is NonNullable<typeof f>=>Boolean(f));
  const hit=(q:R,o:R)=>q.x0<o.x1&&q.x1>o.x0&&q.y0<o.y1&&q.y1>o.y0;const placed:R[]=[];
+ // v48: an outline's padding never reaches into a neighbouring building's devices or names — the edge stops short of them
+ // (but never inside its own content), so no border line runs through another site's labels
+ for(const f of frames){const cx0=Math.min(...f.lab.map(b=>b[0])),cy0=Math.min(...f.lab.map(b=>b[1])),cx1=Math.max(...f.lab.map(b=>b[2])),cy1=Math.max(...f.lab.map(b=>b[3]));
+  for(const o of frames){if(o===f)continue;for(const b of o.lab){const q={x0:b[0]-8,y0:b[1]-8,x1:b[2]+8,y1:b[3]+8};if(!hit({x0:f.x0,y0:f.y0,x1:f.x1,y1:f.y1},q))continue;
+   const opts:[number,()=>void][]=[];if(q.x0>=cx1)opts.push([f.x1-q.x0,()=>{f.x1=Math.max(cx1+6,q.x0);}]);if(q.x1<=cx0)opts.push([q.x1-f.x0,()=>{f.x0=Math.min(cx0-6,q.x1);}]);if(q.y0>=cy1)opts.push([f.y1-q.y0,()=>{f.y1=Math.max(cy1+6,q.y0);}]);if(q.y1<=cy0)opts.push([q.y1-f.y0,()=>{f.y0=Math.min(cy0-6,q.y1);}]);
+   if(opts.length)opts.sort((p2,q2)=>p2[0]-q2[0])[0][1]();}}}
  // the opened site's plate is placed first; each plate takes the first spot along its top edge clear of other sites' devices and plates
  const order=[...frames].sort((p,q)=>Number(q.s.id===r?.siteId)-Number(p.s.id===r?.siteId));const at=new Map<string,number>();
  for(const f of order){const label=`${f.s.name} · ${plural(f.ds.length,'device')}`,lw=(label.length*9.4+38)*scale,lh=30*scale,others=board.devices.filter(d=>d.site!==f.s.id&&!d.stackOn).map(box).map(b=>({x0:b[0]-6,y0:b[1]-26,x1:b[2]+6,y1:b[3]+6})); /* every device of another building — or of none (street cabinets) */
-  let px=f.x0+14;for(let x=f.x0+14;x<=Math.max(f.x0+14,f.x1-lw-14);x+=Math.max(40,lw/4)){const q={x0:x,y0:f.y0+14-lh,x1:x+lw,y1:f.y0+14};if(!others.some(o=>hit(q,o))&&!placed.some(o=>hit(q,o))){px=x;break;}}
+  const areas=frames.filter(o=>o!==f).map(o=>({x0:o.x0,y0:o.y0,x1:o.x1,y1:o.y1})); /* prefer a spot outside other buildings' outlines too */
+  let px=f.x0+14,found=false;for(const strict of [true,false]){for(let x=f.x0+14;x<=Math.max(f.x0+14,f.x1-lw-14);x+=Math.max(40,lw/4)){const q={x0:x,y0:f.y0+14-lh,x1:x+lw,y1:f.y0+14};if(!others.some(o=>hit(q,o))&&!placed.some(o=>hit(q,o))&&(!strict||!areas.some(o=>hit(q,o)))){px=x;found=true;break;}}if(found)break;}
   placed.push({x0:px,y0:f.y0+14-lh,x1:px+lw,y1:f.y0+14});at.set(f.s.id,px);}
  return <g className="site-frames" pointerEvents="none">{frames.map(({s,ds,x0,y0,x1,y1})=>{const c=s.color??SITE_STYLE[s.kind].color,on=r?.siteId===s.id;
   const label=`${s.name} · ${plural(ds.length,"device")}`,lw=label.length*9.4+38;

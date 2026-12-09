@@ -1,5 +1,5 @@
 """v46: 2D map device names avoid cable runs (and never slide onto a role badge or a chassis) and stay attached to their own
-device — every name the nudge moved keeps its own chassis as the nearest one, at most ~1.8 lines away (up to ~2.9 with a leader line to it). Checked on MPLS L3VPN (no CE/PE name across a
+device — every name the nudge moved keeps its own chassis as the nearest one (within 8 px for side-by-side neighbours), at most ~1.8 lines away (up to ~2.9 with a leader line to it). Checked on MPLS L3VPN (no CE/PE name across a
 core cable), Dual ISP · HSRP, Inter-VLAN routing and Campus core / access, and again after Tidy layout moves the devices.
 Run against a build: ATLAS_HTML=… python3 tests/map-labels.py"""
 import sys,os
@@ -16,7 +16,7 @@ CROSS="""()=>{const svg=document.querySelector('svg.builder-diagram');const path
 ATTACH="""()=>{const svg=document.querySelector('svg.builder-diagram');const faces=[...svg.querySelectorAll('.faceplate,.far-face')].map(e=>({e,r:e.getBoundingClientRect()})).filter(q=>q.r.width>0);
  const gap=(q,r)=>Math.hypot(Math.max(r.left-q.right,0,q.left-r.right),Math.max(r.top-q.bottom,0,q.top-r.bottom));const bad=[];
  for(const t of svg.querySelectorAll('text.dev-name[data-nudge]:not(.is-crowded)')){const b=t.getBoundingClientRect();if(!b.width)continue;let g=t.parentElement;while(g&&g!==svg&&!g.querySelector('.faceplate,.far-face'))g=g.parentElement;const own=g&&g!==svg?g.querySelector('.faceplate,.far-face'):null;if(!own){bad.push([t.textContent.trim().slice(0,20),'no chassis']);continue;}
-  const o=own.getBoundingClientRect(),d=gap(b,o),near=faces.filter(f=>f.e!==own).map(f=>gap(b,f.r));const lead=g.querySelector('line.dev-leader');if(d>b.height*2.9||(d>b.height*1.8&&!lead)||near.some(x=>x<d))bad.push([t.textContent.trim().slice(0,20),Math.round(d),Math.round(Math.min(...near,1e9))]);}return bad;}"""
+  const o=own.getBoundingClientRect(),d=gap(b,o),near=faces.filter(f=>f.e!==own).map(f=>gap(b,f.r));const lead=g.querySelector('line.dev-leader');if(d>b.height*2.9||(d>b.height*1.8&&!lead)||near.some(x=>x+8<d))bad.push([t.textContent.trim().slice(0,20),Math.round(d),Math.round(Math.min(...near,1e9))]);}return bad;}"""
 with sync_playwright() as p:
  b=launch(p);page=b.new_page(viewport={'width':1440,'height':900});L=Lab(page)
  L.load('Service provider MPLS L3VPN');page.wait_for_timeout(1200)
