@@ -210,8 +210,15 @@ import {ExplainLayer,requestExplain} from './ui/ExplainLayer';
 import {MissionGuide} from './ui/MissionGuide';
 import {tour,registerTourHost} from './world/tour';
 import type {GuideTarget} from './learn/howto';
-import {missions as missionCatalog} from './learn/mission';
-const missionList=()=>{try{return missionCatalog();}catch{return [];}};
+import {missions as missionCatalog,MISSIONS} from './learn/mission';
+import {HOWTO_VARIANTS} from './learn/howtos';
+/* v48 QA P1-1: the catalogue plans every mission's network (≈2.3 s) — it is static, so build it once, lazily */
+let missionCache:ReturnType<typeof missionCatalog>|null=null;void missionCatalog;
+/* the palette and the vendor picker need only titles, level, minutes and vendors — read them from the static catalogue, never plan */
+type MissionLite={id:string;title:string;difficulty:string;minutes:number;milestones?:number;vendors:{id:string;label:string}[]};
+let missionLite:MissionLite[]|null=null;
+const missionList=():MissionLite[]=>{if(missionCache)return missionCache as unknown as MissionLite[];if(missionLite)return missionLite;
+ try{return missionLite=MISSIONS.map(m=>({id:m.id,title:m.title,difficulty:String(m.level),minutes:m.minutes,vendors:(HOWTO_VARIANTS[m.scenario as keyof typeof HOWTO_VARIANTS]??[{vendor:'cisco',label:'Cisco'}]).map(v=>({id:v.vendor,label:v.label}))}));}catch{return [];}};
 import {howToCards} from './learn/howtos';
 import {quickCommands} from './cli/complete';
 import {flavorOf as cliFlavorOf} from './cli/common';
@@ -315,6 +322,8 @@ function rearViewNote(b:Board):string{const rear=b.devices.filter(d=>d.rack&&(d.
  const names=rear.slice(0,3).map(d=>d.name).join(', ');return rear.length?`Rear view: PSUs, fans and airflow — and the rear ports of ${names}${rear.length>3?` and ${rear.length-3} more`:''} (NICs and BMC). Switch data ports are on the front.`:'Rear view: PSUs, fans and airflow. Data ports and cables are on the front.';}
 /** v44: messages of edits that remove something — they all get the Undo button */
 const DESTRUCTIVE=/^(removed|deleted|cleared|reset|erased|wiped|unplugged|disconnected)\b|\b(removed|deleted|cleared)\b|:\s*no (?!shut)\S|:\s*(erase|delete|clear|write erase)\b/i; // incl. config-pane removals ("SW1: no vlan 20") — never "no shutdown"
+/** v48: user-space samples of each drawn cable route (re-sampled only when its shape changes) */
+const routeSamples=new WeakMap<SVGPathElement,{d:string;u:number[]}>();
 export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'world';career?:boolean;onNavigate?:(p:'network'|'datacenter'|'world'|'studio')=>void}){
  const worldMode=viewProp==='world',view:'network'|'dc'=worldMode?'network':viewProp;
  const [tools,setTools]=useState(false),[chosenCable,setChosenCable]=useState(''),[board,setBoard]=useState(read),[undoBoard,setUndoBoard]=useState<Board|null>(null),[pick,setPick]=useState(''),[kind,setKind]=useState<Kind>('switch'),[modelChoice,setModelChoice]=useState('c9300-48p'),[tool,setTool]=useState<Step>('device'),[notice,note]=useState(viewProp==='dc'?'Data Center: click a rack or device, or add a rack from the tray (Racks → + Rack).':'Add gear from the tray (drag, or tap on a phone) — or load a lab from Labs ▸ Load lab.'),[saved,setSaved]=useState(true),[three,setThree]=useState(false),[net3d,setNet3d]=useState(false),[chassisOpen,setChassisOpen]=useState(false),[liveOpen,setLiveOpen]=useState(false),[initialDisassemble,setInitialDisassemble]=useState(0),[hover,setHoverRaw]=useState<HoverAnchor|null>(null),[quickTools,setQuickTools]=useState(false),[stageWidth,setStageWidth]=useState(1100),[cam2d,setCam2d]=useState({x:0,y:0,zoom:1}),[rackName,setRackName]=useState(''),[height,setHeight]=useState(24),[placement,setPlacement]=useState(''),[unit,setUnit]=useState('1'),[stackTarget,setStackTarget]=useState(''),[file,setFile]=useState<Board|null>(null),[fileMessage,setFileMessage]=useState('');
@@ -527,7 +536,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  useEffect(()=>{const m=mainRef.current;return m?watchStageFlags(m):undefined;},[]);
  const [paletteQuery,setPaletteQuery]=useState('');
  const worldModeRef=useRef(false);worldModeRef.current=viewProp==='world';
- const tour2d=useRef<{show2D:boolean;view:string;board:Board}>({show2D:true,view:viewProp,board:read()});
+ /* v48 QA P1-1: NOT read() here — useRef's argument is evaluated on every render, and read() parses the whole saved workspace
+    (4 MB on a 2000-device world, ~0.9 s per render). The ref is filled with the live board on every render below. */
+ const tour2d=useRef<{show2D:boolean;view:string;board:Board}|null>(null) as React.MutableRefObject<{show2D:boolean;view:string;board:Board}>;
  /* v47: a tour stop is always visible — the stop's devices pulse (and its cables glow), even when the camera is already framed */
  /* v47: the selection bar never covers a site frame or its name plate (World → Builder hand-off) — if it would, it docks at the
     bottom of the map instead; re-checked whenever the selection, the camera or the frames change */
@@ -2033,6 +2044,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  // v37 UX-14: phones let device names grow further when the map is zoomed out, so they stay ≥ ~11 px
  const lblCap=mapSize.w>0&&mapSize.w<=600?3.6:2.7;
  const mapS=kScale>1.5?1.5/kScale:kScale<.95?Math.min(lblCap,1/kScale):1;
+ const siteSig=board.sites?.length?`${board.sites.map(x=>`${x.id}:${x.name}`).join('|')}#${board.devices.map(d=>`${d.id}@${Math.round(d.x)},${Math.round(d.y)}:${d.site??''}:${d.kind}:${d.stackOn??''}`).join(';')}`:'';
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ const siteFramesEl=useMemo(()=>siteSig?<SiteFrames board={board} box={v=>{const [x,y]=nodeCoords(v),ps=panelSpec(v),[kx,ky]=devScale2(v);return [x-ps.w*kx/2,y-ps.h*ky/2,x+ps.w*kx/2,y+ps.h*ky/2];}} scale={mapS}/>:null,[siteSig,mapS]);
  useLayoutEffect(()=>{const sv=diagram.current,v=mapS.toFixed(4);if(sv&&sv.style.getPropertyValue('--map-s')!==v)sv.style.setProperty('--map-s',v);});
  // Rack elevation LOD: at low zoom, runs of ≥3 identical units get one bold group label instead of per-unit labels.
  // Group only while one rack unit is under ~22 screen pixels; closer in, every unit gets its own label.
@@ -2109,7 +2123,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   {id:'w-world',group:'Go to',label:'World — the 3D city',hint:'workspace',run:()=>onNavigate?.('world')},{id:'w-studio',group:'Go to',label:'Project Studio — plan, build and hand over a network',hint:'workspace',run:()=>onNavigate?.('studio')},
   {id:'w-new',group:'Go to',label:'New project… (Project Studio)',run:()=>{newProject();onNavigate?.('studio');}},
   {id:'v-2d',group:'Go to',label:'2D map',hint:'view',run:()=>withViewTransition(()=>{setNet3d(false);setDiagramOn(false);},{kind:'view'})},{id:'v-dg',group:'Go to',label:'Diagram (logical)',hint:'view',run:()=>withViewTransition(()=>{setNet3d(false);setDiagramOn(true);},{kind:'view'})},{id:'v-3d',group:'Go to',label:'3D bench',hint:'view',run:()=>withViewTransition(()=>{setNet3d(true);},{kind:'view'})},
-  ...missionList().map(m=>({id:'mi-'+m.id,group:'Missions',label:`Mission: ${m.title}`,hint:`${m.difficulty} · ${m.minutes} min · ${m.milestones} milestones`,run:()=>startMission(m.id,m.title)})),
+  ...missionList().map(m=>({id:'mi-'+m.id,group:'Missions',label:`Mission: ${m.title}`,hint:`${m.difficulty} · ${m.minutes} min${m.milestones?` · ${m.milestones} milestones`:''}`,run:()=>startMission(m.id,m.title)})),
   {id:'l-hb',group:'Learn',label:'Field Handbook — tips from home to data center',run:()=>{setHbCard(undefined);setLearnHost('handbook');}},{id:'l-ac',group:'Learn',label:'Troubleshooting Academy',run:()=>setLearnHost('academy')},
   {id:'l-path',group:'Learn',label:'Learning path',run:()=>setLearnHost('path')},{id:'l-plab',group:'Learn',label:'Protocol Lab — which protocol and why?',run:()=>setLearnHost('protolab')},
   ...howToCards().map(h=>({id:'h-'+h.id,group:'How-to guides',label:`How to: ${h.title}`,hint:`${h.minutes} min · ${h.level}`,run:()=>startHowTo(h.id as ScenarioId)})),
@@ -2502,31 +2516,43 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const run=()=>{const pts:number[][]=[];
    /* v48 perf: sample only the cable runs whose box touches a label's neighbourhood (a big board has hundreds of runs; each sample is a layout read) */
    const lblBoxes=[...svg.querySelectorAll<SVGTextElement>('text.dev-name[data-dev]:not(.is-crowded)')].map(t=>t.getBoundingClientRect()).filter(r=>r.width>0&&r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight /* on screen only */).map(r=>({l:r.left-r.width,r:r.right+r.width,t:r.top-3*r.height,b:r.bottom+3*r.height}));
-   for(const p of svg.querySelectorAll<SVGPathElement>('.cable-route')){const pr=p.getBoundingClientRect();if(!lblBoxes.some(q=>pr.left<q.r&&pr.right>q.l&&pr.top<q.b&&pr.bottom>q.t))continue;const n=p.getTotalLength?.()??0,m=p.getScreenCTM();if(!n||!m)continue;const k=Math.min(240,Math.max(20,Math.round(n/6)));for(let i=0;i<=k;i++){const q=p.getPointAtLength(n*i/k);pts.push([m.a*q.x+m.c*q.y+m.e,m.b*q.x+m.d*q.y+m.f]);}}
+   for(const p of svg.querySelectorAll<SVGPathElement>('.cable-route')){const pr=p.getBoundingClientRect();if(!lblBoxes.some(q=>pr.left<q.r&&pr.right>q.l&&pr.top<q.b&&pr.bottom>q.t))continue;const m=p.getScreenCTM();if(!m)continue;const d=p.getAttribute('d')??'';let c=routeSamples.get(p);if(!c||c.d!==d){const n=p.getTotalLength?.()??0;if(!n)continue;const k=Math.min(160,Math.max(8,Math.round(n/10))); /* v48 perf: a sample every ~10 px is finer than a name's height; cached per route shape */const u:number[]=[];for(let i=0;i<=k;i++){const q=p.getPointAtLength(n*i/k);u.push(q.x,q.y);}c={d,u};routeSamples.set(p,c);}for(let i=0;i<c.u.length;i+=2){const x=c.u[i],y=c.u[i+1];pts.push([m.a*x+m.c*y+m.e,m.b*x+m.d*y+m.f]);}}
    const texts=[...svg.querySelectorAll<SVGTextElement>('text.dev-name[data-dev]')].filter(t=>getComputedStyle(t).display!=='none' /* v48: 'crowded' names are drawn too (with a halo) — nudge them like the rest */).filter(t=>{const r=t.getBoundingClientRect();return r.width>0&&r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight;}); /* v48: off-screen names keep their spot until they scroll into view */const rect=(t:SVGTextElement)=>t.getBoundingClientRect();
    const boxes=new Map(texts.map(t=>[t,rect(t)]));
    /* role badges and chassis faces are obstacles too: a name never slides onto them */
    /* v48: building outlines — their name plates are solid, their border line must not run through a name */
    const plates=[...svg.querySelectorAll<SVGGraphicsElement>('.site-plate')].map(e=>e.getBoundingClientRect()).filter(q=>q.width>0),frameR=[...svg.querySelectorAll<SVGRectElement>('[data-site-frame] > rect')].map(e=>e.getBoundingClientRect()).filter(q=>q.width>0);
-   const solidEls=[...svg.querySelectorAll<SVGGraphicsElement>('.role-badge,.advice-badge,.faceplate,.far-face')] /* v47: the advice bulb too */.map(e=>({e,r:e.getBoundingClientRect()})).filter(q=>q.r.width>0),solid=solidEls.map(q=>q.r);const inside=(b:{left:number;right:number;top:number;bottom:number})=>pts.filter(([x,y])=>x>b.left+1&&x<b.right-1&&y>b.top+1&&y<b.bottom-1).length;
+   const solidEls=[...svg.querySelectorAll<SVGGraphicsElement>('.role-badge,.advice-badge,.faceplate,.far-face')] /* v47: the advice bulb too */.map(e=>({e,r:e.getBoundingClientRect()})).filter(q=>q.r.width>0),solid=solidEls.map(q=>q.r);void solid;
+   /* v48 QA P1-1 perf: every lookup below goes through a 48-px grid instead of scanning all points / names / chassis per candidate
+      (a 2000-device world was O(names × candidates × everything) — seconds per edit) */
+   type R4={left:number;right:number;top:number;bottom:number};const GS=48;
+   const cellsOf=(q:R4)=>{const out:number[]=[];for(let gx=Math.floor(q.left/GS);gx<=Math.floor(q.right/GS);gx++)for(let gy=Math.floor(q.top/GS);gy<=Math.floor(q.bottom/GS);gy++)out.push(gx*131071+gy);return out;};
+   const mkGrid=<T,>()=>{const m=new Map<number,T[]>();return {add(q:R4,v:T){for(const c of cellsOf(q)){const a=m.get(c);if(a)a.push(v);else m.set(c,[v]);}},near(q:R4){const out=new Set<T>();for(const c of cellsOf(q)){const a=m.get(c);if(a)for(const v of a)out.add(v);}return out;}};};
+   const ptGrid=new Map<number,number[][]>();for(const pt of pts){const c=Math.floor(pt[0]/GS)*131071+Math.floor(pt[1]/GS);const a=ptGrid.get(c);if(a)a.push(pt);else ptGrid.set(c,[pt]);}
+   const inside=(b:R4)=>{let n=0;for(const c of cellsOf(b)){const a=ptGrid.get(c);if(a)for(const [x,y] of a)if(x>b.left+1&&x<b.right-1&&y>b.top+1&&y<b.bottom-1)n++;}return n;};
+   const solidGrid=mkGrid<{e:SVGGraphicsElement;r:DOMRect}>();for(const q of solidEls)solidGrid.add(q.r,q);
    let changed=false;
    // v46 QA: offsets are ABSOLUTE from the plain spot (never accumulated across layouts) and bounded so the name stays on its own
    // device: at most one line further above/below, within the chassis' own width, and never nearer another device than its own
    const faces=[...svg.querySelectorAll<SVGGraphicsElement>('.faceplate,.far-face')].map(e=>({e,r:e.getBoundingClientRect()})).filter(q=>q.r.width>0);
+   const faceGrid=mkGrid<{e:SVGGraphicsElement;r:DOMRect}>();for(const f of faces)faceGrid.add(f.r,f);
+   const boxGrid=mkGrid<SVGTextElement>();for(const [tt,bb] of boxes)boxGrid.add(bb,tt);
+   const pad=(q:R4,d:number):R4=>({left:q.left-d,right:q.right+d,top:q.top-d,bottom:q.bottom+d});
+   const nameClash=(q:R4,self:SVGTextElement)=>{for(const o of boxGrid.near(q)){if(o===self)continue;const ob=boxes.get(o)!;if(q.left<ob.right&&q.right>ob.left&&q.top<ob.bottom&&q.bottom>ob.top)return true;}return false;};
    const gap=(q:{left:number;right:number;top:number;bottom:number},r:DOMRect)=>Math.hypot(Math.max(r.left-q.right,0,q.left-r.right),Math.max(r.top-q.bottom,0,q.top-r.bottom));
    for(const t of texts){const b0=boxes.get(t)!;if(!b0.width)continue;const id=t.dataset.dev!,sc=t.getScreenCTM()?.a||1,lh=b0.height+2;
     const cx=(labelDxRef.current.get(id)??0)*sc,cy=(labelDyRef.current.get(id)??0)*sc,b={left:b0.left-cx,right:b0.right-cx,top:b0.top-cy,bottom:b0.bottom-cy};
     let g:Element|null=t.parentElement;while(g&&g!==svg&&!g.querySelector('.faceplate,.far-face'))g=g.parentElement;const ownEl=g&&g!==svg?g.querySelector('.faceplate,.far-face'):null,own=ownEl?.getBoundingClientRect();
     if(!own)continue; /* no chassis drawn for this name: leave it exactly where it is */
-    const others=faces.filter(f=>f.e!==ownEl).map(f=>f.r);
-    const clashes=(q:typeof b)=>[...boxes].some(([o,ob])=>o!==t&&q.left<ob.right&&q.right>ob.left&&q.top<ob.bottom&&q.bottom>ob.top)||solid.some(ob=>q.left<ob.right-1&&q.right>ob.left+1&&q.top<ob.bottom-1&&q.bottom>ob.top+1);
+    const others=[...faceGrid.near(pad(b0,lh*3+(b0.right-b0.left)))].filter(f=>f.e!==ownEl).map(f=>f.r);
+    const clashes=(q:typeof b)=>nameClash(q,t)||[...solidGrid.near(q)].some(({r:ob})=>q.left<ob.right-1&&q.right>ob.left+1&&q.top<ob.bottom-1&&q.bottom>ob.top+1);void clashes;
     const ovx=(q:{left:number;right:number},r:{left:number;right:number})=>Math.max(0,Math.min(q.right,r.right)-Math.max(q.left,r.left));
     /* attached: mostly over its own chassis, close to it, and no other device clearly nearer (or more under it) — neighbours touching side by side are fine */
     const attached=(q:typeof b)=>!own||(ovx(q,own)>=Math.min(own.width,q.right-q.left)*.35&&gap(q,own)<=lh*2.7&&others.every(r=>gap(q,r)+8>gap(q,own)||ovx(q,r)<ovx(q,own)));
     const onBorder=(q:typeof b)=>frameR.some(f=>{const ix=q.left<f.right+3&&q.right>f.left-3&&q.top<f.bottom+3&&q.bottom>f.top-3,inside2=q.left>=f.left+3&&q.right<=f.right-3&&q.top>=f.top+3&&q.bottom<=f.bottom-3;return ix&&!inside2;});
     const onPlate=(q:typeof b)=>plates.some(ob=>q.left<ob.right+2&&q.right>ob.left-2&&q.top<ob.bottom+2&&q.bottom>ob.top-2);
     const mine=(e:Element)=>(g&&g!==svg&&g.contains(e)&&!e.matches('.faceplate,.far-face'))||(e as HTMLElement).dataset?.advice===id; /* its own role badge, and its own advice bulb (drawn after its name, outside its group) */
-    const others2=solidEls.filter(q=>!mine(q.e)).map(q=>q.r),ownBadges=solidEls.filter(q=>mine(q.e)).map(q=>q.r); /* every chassis (its own too) and other devices' badges; its own badge sits beside its name by design */
+    const near2=[...solidGrid.near(pad(b0,lh*3+(b0.right-b0.left)))],others2=near2.filter(q=>!mine(q.e)).map(q=>q.r),ownBadges=near2.filter(q=>mine(q.e)).map(q=>q.r); /* every chassis (its own too) and other devices' badges; its own badge sits beside its name by design */
     const onDevice=(q:typeof b)=>others2.some(ob=>q.left<ob.right-1&&q.right>ob.left+1&&q.top<ob.bottom-1&&q.bottom>ob.top+1);
     /* cost of a spot: hard obstacles first (another chassis, a site plate, an outline border), then cable runs crossed */
     const moved=(q:typeof b)=>Math.abs(q.left-b.left)>.5||Math.abs(q.top-b.top)>.5; /* a moved name must not cover its own badge either (its usual spot sits beside it) */
@@ -2537,9 +2563,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      const dxs=[0];for(let k=24*sc;k<=span+1;k+=24*sc)dxs.push(k);for(let k=12*sc;k<=over+12*sc;k+=12*sc)dxs.push(-k);
      /* the other side of its own chassis (same small gap) is a candidate too */
      const flip=own?(b.bottom<=own.top+2?own.bottom+(own.top-b.bottom)-b.top:b.top>=own.bottom-2?own.top-(b.top-own.bottom)-b.bottom:0):0;
-     for(const dy of [0,-lh,lh,...(flip?[flip]:[]),-2*lh,2*lh])for(const dx of dxs){if(!dx&&!dy)continue;const q={left:b.left+dx,right:b.right+dx,top:b.top+dy,bottom:b.bottom+dy};if(!attached(q)||[...boxes].some(([o,ob])=>o!==t&&q.left<ob.right&&q.right>ob.left&&q.top<ob.bottom&&q.bottom>ob.top))continue;const n=cost(q);if(n<bestN){bestN=n;best=[dx,dy];if(!n)break;}}}
+     for(const dy of [0,-lh,lh,...(flip?[flip]:[]),-2*lh,2*lh])for(const dx of dxs){if(!dx&&!dy)continue;const q={left:b.left+dx,right:b.right+dx,top:b.top+dy,bottom:b.bottom+dy};if(!attached(q)||nameClash(q,t))continue;const n=cost(q);if(n<bestN){bestN=n;best=[dx,dy];if(!n)break;}}}
     const nx=best[0]/sc,ny=best[1]/sc;if(Math.abs(nx-(labelDxRef.current.get(id)??0))>.01||Math.abs(ny-(labelDyRef.current.get(id)??0))>.01){if(nx)labelDxRef.current.set(id,nx);else labelDxRef.current.delete(id);if(ny)labelDyRef.current.set(id,ny);else labelDyRef.current.delete(id);changed=true;}
-    boxes.set(t,{...b0,left:b.left+best[0],right:b.right+best[0],top:b.top+best[1],bottom:b.bottom+best[1]} as DOMRect);}
+    const nb={...b0,left:b.left+best[0],right:b.right+best[0],top:b.top+best[1],bottom:b.bottom+best[1]} as DOMRect;boxes.set(t,nb);if(best[0]||best[1])boxGrid.add(nb,t);}
    if(changed)setLabelFix(v=>v+1);};
   // routes settle a frame after the devices render
   const r1=requestAnimationFrame(()=>{const r2=requestAnimationFrame(run);labelRaf.current=r2;});labelRaf.current=r1;
@@ -2790,7 +2816,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         const sid=`stack:${[x.id,under.id].sort().join(':')}`;
         return <path key={sid} d={`M${ux-56} ${uy} C ${ux-74} ${uy}, ${cx-74} ${cy}, ${cx-56} ${cy}`} fill="none" className={highlight.includes(sid)?'verified-cable':x.stackBackplane?'stack-ring':'copper-cable'}/>;
        })}
-       {view==='network'&&show2D&&<SiteFrames board={board} box={v=>{const [x,y]=nodeCoords(v),ps=panelSpec(v),[kx,ky]=devScale2(v);return [x-ps.w*kx/2,y-ps.h*ky/2,x+ps.w*kx/2,y+ps.h*ky/2];}} scale={mapS}/>/* v44: each building's devices in a labelled site frame */}
+       {view==='network'&&show2D&&siteFramesEl/* v44: each building's devices in a labelled site frame · v48: memoized on positions/sites, not re-drawn per edit */}
        {view==='network'&&svcCords()/* network map: power/console cords under the data cables */}
        {view==='network'&&cableLayer}
        {guideOpen&&exTask?.ghost&&show2D&&(()=>{const g=exTask.ghost,da=at(board,g.a.device),db=at(board,g.b.device);if(!da||!db||!ports(da).includes(g.a.port)||!ports(db).includes(g.b.port))return null;const [ax,ay]=portCoords(da,g.a.port),[bx,by]=portCoords(db,g.b.port),sg=60;const d=`M${ax} ${ay} C ${ax} ${ay+sg}, ${bx} ${by+sg}, ${bx} ${by}`;const col=cableColor(board,{id:'ghost',a:g.a,b:g.b,media:/cat6/.test(g.type)?'copper':'fiber',type:g.type} as Cable,'type').color;

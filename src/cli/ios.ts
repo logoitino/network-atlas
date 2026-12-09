@@ -1,4 +1,5 @@
 import {seatedOptic} from './opticinfo.ts';
+import {cableComp} from '../net/topology.ts';
 import type {QosClassMap,QosAction} from '../net/types.ts';
 /* Cisco IOS-XE / NX-OS / Arista EOS command line (Packet Tracer-style behaviour). */
 import {reloadLog,needsSetup} from './boot.ts';
@@ -1044,7 +1045,9 @@ export function hsrpState(b:Board,d:Device,rt?:NetRuntime):{iface:string;group:s
   for(const [p,ic] of Object.entries(n.ifaces??{}))for(const [g2,sb] of Object.entries(ic.standby??{}))if(sb.ip&&ic.ip&&ic.mask)entries.push({dev:x,iface:p,ip:ic.ip,mask:ic.mask,group:g2,vip:sb.ip,priority:eff(x,sb),preempt:!!sb.preempt,up:portStatUp(b,x,p)});
   for(const [v,sv] of Object.entries(n.svis??{}))for(const [g2,sb] of Object.entries(sv.standby??{}))if(sb.ip&&sv.ip&&sv.mask)entries.push({dev:x,iface:'Vlan'+v,ip:sv.ip,mask:sv.mask,group:g2,vip:sb.ip,priority:eff(x,sb),preempt:!!sb.preempt,up:!sv.shutdown&&deviceUp(x)});}
  const mine=entries.filter(e=>e.dev.id===d.id);
- return mine.map(e=>{const peers=entries.filter(o=>o.group===e.group&&o.vip===e.vip&&netOf(o.ip,o.mask)===netOf(e.ip,e.mask)&&o.up).sort((x,y)=>y.priority-x.priority||ip2n(y.ip)-ip2n(x.ip));
+ /* hellos reach only the routers cabled together: the engine's election scope (two sites reusing one VIP plan elect separately) */
+ const cc=cableComp(b),scope=cc.get(d.id)??d.id;
+ return mine.map(e=>{const peers=entries.filter(o=>(cc.get(o.dev.id)??o.dev.id)===scope&&o.group===e.group&&o.vip===e.vip&&netOf(o.ip,o.mask)===netOf(e.ip,e.mask)&&o.up).sort((x,y)=>y.priority-x.priority||ip2n(y.ip)-ip2n(x.ip));
   const act=peers[0],stb=peers[1];return {iface:e.iface,group:e.group,vip:e.vip,priority:e.priority,preempt:e.preempt,state:!e.up?'Init':act===e?'Active':'Standby',active:act?act===e?'local':act.ip:'unknown',standby:stb?stb===e?'local':stb.ip:'unknown'};});
 }
 const portStatUp=(b:Board,x:Device,p:string)=>portStat(b,x,p).state==='up';

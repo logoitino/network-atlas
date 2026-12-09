@@ -344,7 +344,7 @@ export function importAsSiteDetailed(board:Board,other:Board,kind:SiteKind,opts:
  const used=new Set<string>([...b.devices.map(d=>d.id),...b.racks.map(r=>r.id),...b.cables.map(c=>c.id)]);
  const idMap=new Map<string,string>();
  const fresh=(old:string)=>{if(opts.keepIds){used.add(old);idMap.set(old,old);return old;}let id=`${siteId}-${old}`;if(!ID_RE.test(id)||used.has(id))id=`${siteId}-${hashId(old)}`;let i=2;while(used.has(id)||!ID_RE.test(id))id=`${siteId}-${hashId(old+i++)}`.slice(0,64);used.add(id);idMap.set(old,id);return id;};
- for(const x of [...other.devices,...other.racks,...other.cables])fresh(x.id);
+ for(const x of [...other.devices,...other.racks,...other.cables,...(other.serviceCables??[])])fresh(x.id);
  const rid=(id:string)=>idMap.get(id)??id;
  // --- network map region
  const bounds=opts.mapBounds??{minX:MIN_X,maxX:MAX_X,minY:MIN_Y,maxY:MAX_Y};
@@ -369,6 +369,9 @@ export function importAsSiteDetailed(board:Board,other:Board,kind:SiteKind,opts:
   if(c.rack)c.rack=rid(c.rack);if(c.stackOn)c.stackOn=rid(c.stackOn);if(c.net?.wifi?.ap)c.net.wifi.ap=rid(c.net.wifi.ap);return c;});
  b.devices.push(...newDevs);
  for(const c of other.cables)b.cables.push({...structuredClone(c),id:rid(c.id),a:{...c.a,device:rid(c.a.device)},b:{...c.b,device:rid(c.b.device)}});
+ // v48 QA P1-2: power cords and console cables (board.serviceCables) come along too, ids remapped — without them every PSU behind a
+ // rack PDU reads unfed after syncPowerFeeds and the imported site comes up dark
+ if(other.serviceCables?.length){const ids=new Set(b.devices.map(d=>d.id));b.serviceCables=[...(b.serviceCables??[]),...other.serviceCables.map(c=>({...structuredClone(c),id:rid(c.id),a:{...c.a,device:rid(c.a.device)},b:{...c.b,device:rid(c.b.device)}})).filter(c=>ids.has(c.a.device)&&ids.has(c.b.device))];}
  // --- WAN: re-home onto the shared ISP POP
  if((opts.wan??'shared-isp')==='shared-isp'){
   // The provider's ONT/modem stays in the customer premises; only the internet stand-in is re-homed onto the POP.
