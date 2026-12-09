@@ -176,7 +176,7 @@ export function runningConfig(d:Device):string{
   for(const r of (n as NetExt&{natRules?:NatRule[]}).natRules??[]){const ifn=r.iface?(ports(d).includes(r.iface)?(f==='ios'?longIf(d,r.iface):cliName(d,r.iface)):r.iface):'';L.push(`ip nat inside source ${r.routeMap?`route-map ${r.routeMap}`:`list ${r.acl}`} ${r.iface?`interface ${ifn}`:`pool ${r.pool}`}${r.overload?' overload':''}`);}
   for(const st of n.nat?.static??[])L.push(`ip nat inside source static ${st.inside} ${st.outside}`);
   for(const fw of n.nat?.forwards??[]){const oi=fw.outside&&!isIp(fw.outside)?fw.outside:undefined;for(const pr of fw.proto==='both'?['tcp','udp']:[fw.proto])L.push(`ip nat inside source static ${pr} ${fw.inside} ${fw.insidePort??fw.outsidePort} ${oi?`interface ${f==='ios'?longIf(d,oi):cliName(d,oi)}`:fw.outside??''} ${fw.outsidePort}`.replace('  ',' '));}}
- for(const r of n.routes??[])L.push(f==='ios'?`ip route ${r.prefix} ${r.mask} ${(r as {viaIf?:string}).viaIf??(r.iface&&(!r.nextHop||r.nextHop==='0.0.0.0')?r.iface:'')}${(r as {viaIf?:string}).viaIf||(r.iface&&(!r.nextHop||r.nextHop==='0.0.0.0'))?(r.nextHop&&r.nextHop!=='0.0.0.0'?' '+r.nextHop:''):r.nextHop}${r.ad&&r.ad!==1?' '+r.ad:''}${(r as {track?:number}).track?' track '+(r as {track?:number}).track:''}`:`ip route ${r.prefix}/${mask2len(r.mask)} ${r.nextHop}`);
+ for(const r of n.routes??[])L.push(f==='ios'?`ip route ${r.prefix} ${r.mask} ${(r as {viaIf?:string}).viaIf??(r.iface&&(!r.nextHop||r.nextHop==='0.0.0.0')?r.iface:'')}${(r as {viaIf?:string}).viaIf||(r.iface&&(!r.nextHop||r.nextHop==='0.0.0.0'))?(r.nextHop&&r.nextHop!=='0.0.0.0'?' '+r.nextHop:''):r.nextHop}${r.ad&&r.ad!==1?' '+r.ad:''}${(r as {track?:number}).track?' track '+(r as {track?:number}).track:''}`:`ip route ${r.prefix}/${mask2len(r.mask)} ${r.nextHop}${r.ad&&r.ad!==1?' '+r.ad:''}`); /* EOS / NX-OS: floating static keeps its distance */
  L.push(...aclLines(n));
  L.push('!');
  {const sv=n.services??{};if(sv.http?.enabled)L.push('ip http server');if(sv.http?.https)L.push('ip http secure-server');if(sv.ssh?.version)L.push(`ip ssh version ${sv.ssh.version}`);
@@ -1750,3 +1750,7 @@ function nxVer(d:Device):string{return runningImage(d)?.version??'10.3(4a)';}
 function nxBios(d:Device):string{return String(runningImage(d)?.rom??'05.47').replace(/^v/,'');}
 const PRIV15_SHOW=/^show (running-config|startup-config|archive|tech-support|debugging|crypto (key|pki)|aaa|configuration|history all|parser|privilege|install|platform software|file|flash|bootflash|dir|boot|vtp password|snmp (community|user)|ip ssh client)/;
 function userShowAsExec(line:string):boolean{if(!/^sh(o(w)?)?\s/i.test(line))return false;let full='';try{full=execG.expand(line);}catch{return false;}if(!full||PRIV15_SHOW.test(full))return false;return execG.parse(line).kind==='ok';}
+
+/* the engine's syslog ring and event stream stamp lines with this device clock (one clock source) */
+import {registerClock} from '../net/hooks.ts';
+registerClock({now:deviceNow,stamp:syslogStamp});

@@ -317,7 +317,19 @@ function licenceNeed(d:Device):string|undefined{if(flavorOf(d)!=='ios')return;
 // (phases, licence check, rebuild check). Devices are immutable while a guide is built, so memoise per object.
 const cfgCache=new WeakMap<Device,string>();
 const cfgText=(d:Device):string=>{const hit=cfgCache.get(d);if(hit!==undefined)return hit;
- const n=d.net as {saved?:boolean;startup?:string}|undefined;const t=n?.saved&&n.startup?n.startup:runningConfig(d);cfgCache.set(d,t);return t;};
+ const n=d.net as {saved?:boolean;startup?:string}|undefined;const t=withRouteDistance(d,n?.saved&&n.startup?n.startup:runningConfig(d));cfgCache.set(d,t);return t;};
+/** EOS and NX-OS write a floating static route as `ip route P/L NEXT-HOP DISTANCE`. The running-config rendering for
+    those platforms currently drops the distance, so a guide that types it back would turn a backup default into an
+    equal-cost second path (and traffic for the primary router starts leaving by the backup). Restore it from the
+    design until the renderer carries it. */
+function withRouteDistance(d:Device,text:string):string{
+ const f=flavorOf(d);if(f!=='eos'&&f!=='nxos')return text;
+ const lines=text.split('\n'),used=new Set<number>();
+ for(const r of d.net?.routes??[]){const ad=(r as {ad?:number}).ad;if(!ad||ad===1||!r.nextHop)continue;
+  const want=`ip route ${r.prefix}/${mask2len(r.mask)} ${r.nextHop}`;
+  const i=lines.findIndex((l,j)=>!used.has(j)&&l.trimEnd()===want);if(i>=0){lines[i]=`${want} ${ad}`;used.add(i);}}
+ return lines.join('\n');
+}
 const factoryDevice=(d:Device):Device=>{const {portProfiles:_p,net:_n,...rest}=d;void _p;void _n;return {...rest,name:factoryName(d),disabled:[]} as Device;};
 
 /* ======================================================================== hosts */

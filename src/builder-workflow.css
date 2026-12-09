@@ -2009,7 +2009,7 @@ nav.workspaces{z-index:30}
 .chassis-reference>.chassis-header .chassis-title-row>button{flex:0 0 auto;white-space:nowrap;min-height:26px;padding:2px 8px;font-size:11.5px}
 .chassis-reference>.chassis-header .scroll-menu button,.chassis-reference>.chassis-header .scroll-menu b,.chassis-reference>.chassis-header .scroll-menu label{white-space:nowrap}
 /* v41 (QA P2-14): while a "what just happened" toast sits top-right, the 3D view cube steps left of it instead of under it */
-.lab-stage:has(.teach-toast:not(.docked)) .viewcube{right:388px!important;transition:right .2s ease}
+.lab-stage:has(.teach-toast:not(.docked)) .viewcube{right:388px!important;transition:right var(--atlas-dur-ui) var(--atlas-ease-out)}
 .lab-stage:has(> .dock-stepper):has(.teach-toast:not(.docked)) .viewcube{right:458px!important}
 @media (prefers-reduced-motion:reduce){.lab-stage .viewcube{transition:none}}
 .fp-optpn{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;fill:#e8edf0;paint-order:stroke;stroke:#111;stroke-width:.25px;pointer-events:none}
@@ -2080,3 +2080,8 @@ main.builder .dock-inspector .inspector-bar{flex-wrap:wrap!important;overflow:vi
 .learn-host-wrap.academy-host .acad-choice.ok{background:#e3f4e8!important;border-color:#7cc596!important}.learn-host-wrap.academy-host .acad-choice.bad{background:#fde5e5!important;border-color:#e6a3a3!important}
 @media (max-width:600px){.learn-host-wrap.academy-host{right:0!important;width:100%!important;max-width:none}}
 .sel-bar.sel-bar-3d{position:absolute;left:50%;transform:translateX(-50%);top:62px;z-index:12}
+/* v43 QA P2-15: on a phone the floating live-guide / coach card sits above the device tray, never over its tabs */
+@media (max-width:600px){main.builder :is(.live-guide,.fr-coach,.first-run-coach,.teach-toast){bottom:calc(var(--atlas-tray-h,0px) + 8px)!important;max-height:calc(100dvh - var(--atlas-tray-h,0px) - 190px);overflow:auto}}
+/* v43 QA: the 3D view cube yields to cards docked at the top right (Check my setup panel, live guide moved top-right) like it does for the teach toast */
+.lab-stage:has(.live-guide.at-tr) .viewcube{right:calc(min(340px,100% - 24px) + 24px)!important;transition:right var(--atlas-dur-ui) var(--atlas-ease-out)}
+@media (min-width:601px){.lab-stage:has(.check-panel:not(.compact)) .viewcube{right:calc(min(400px,100% - 100px) + 24px)!important;transition:right var(--atlas-dur-ui) var(--atlas-ease-out)}}

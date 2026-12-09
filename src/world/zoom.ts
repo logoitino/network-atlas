@@ -114,7 +114,18 @@ export function pinDevices<T extends Pick<DevPlace,'role'|'floor'>>(devices:read
 
 /* ------------------------------------------------------------------ city ↔ builder hand-off */
 export type Pose={target:[number,number,number];radius:number;yaw:number;pitch:number};
-export type WorldReturn={siteId:string;siteName:string;city:Pose;inside:Pose;returning?:boolean;at:number};
+export type WorldReturn={siteId:string;siteName:string;/** room / hall the camera was in ("Hall A") */zone?:string;city:Pose;inside:Pose;returning?:boolean;at:number};
+/** One set of durations for every World transition (ms): camera glides, the cross-fade (= --atlas-dur-view) and its start
+    so the fade ends exactly as the glide does; floor changes and hover emphasis are shorter. */
+export const WORLD_MOTION={glide:720,fade:260,step:420,emphasis:.12} as const;
+export const fadeStart=()=>WORLD_MOTION.glide-WORLD_MOTION.fade;
+/** Breadcrumb trail: World › Site › Room/Hall (room only once the camera is inside). */
+export function crumbTrail(site?:{name:string},zone?:string,level:ZoomLevel='city'):string[]{return ['World',...(site?[site.name]:[]),...(site&&zone&&level==='building'?[zone]:[])];}
+/** The room / hall that contains a point (site-relative units), on a floor; data-hall rows report their hall ("Hall A · Row 3" → "Hall A"). */
+export function zoneAt(site:Site,x:number,y:number,floor=1):string|undefined{
+ const z=(site.zones??[]).filter(q=>q.kind!=='yard'&&(q.floor??1)===floor).find(q=>x>=q.x&&x<=q.x+q.w&&y>=q.y&&y<=q.y+q.h);
+ if(!z)return undefined;return z.name.includes(' · ')?z.name.split(' · ')[0]:z.name;
+}
 let ret:WorldReturn|undefined;const subs=new Set<()=>void>();
 export const worldReturn={
  get:()=>ret,

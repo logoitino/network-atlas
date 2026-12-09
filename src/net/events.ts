@@ -30,7 +30,7 @@ const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','De
 function wall(d:Device,t:number):{date:Date;synced:boolean}{const ios=vendorOfDevice(d)==='ios';const synced=!ios||!!(d.net as {ntp?:{servers?:string[]}|string[]}|undefined)?.ntp||!!(d.net?.services as {ntp?:{client?:unknown;servers?:string[]}}|undefined)?.ntp;
  const base=synced?Date.UTC(2026,11,8,14,0,0):Date.UTC(1993,2,1,0,0,0);return {date:new Date(base+t),synced};}
 const p2=(n:number)=>String(n).padStart(2,'0');
-function stampOf(v:EventVendor,d:Device,t:number):string{const {date,synced}=wall(d,t);const mon=MON[date.getUTCMonth()],day=String(date.getUTCDate()).padStart(2,' '),hms=`${p2(date.getUTCHours())}:${p2(date.getUTCMinutes())}:${p2(date.getUTCSeconds())}`,ms=String(date.getUTCMilliseconds()).padStart(3,'0');
+function stampOf(v:EventVendor,d:Device,t:number,wallMs?:number):string{const w0=wall(d,t);const date=wallMs!==undefined?new Date(wallMs):w0.date,synced=wallMs!==undefined?true:w0.synced;const mon=MON[date.getUTCMonth()],day=String(date.getUTCDate()).padStart(2,' '),hms=`${p2(date.getUTCHours())}:${p2(date.getUTCMinutes())}:${p2(date.getUTCSeconds())}`,ms=String(date.getUTCMilliseconds()).padStart(3,'0');
  const iso=`${date.getUTCFullYear()}-${p2(date.getUTCMonth()+1)}-${p2(date.getUTCDate())}T${hms}.${ms}`;
  switch(v){case 'ios':return `${synced?'':'*'}${mon} ${day} ${hms}.${ms}`;case 'nxos':return `${date.getUTCFullYear()} ${mon} ${day} ${hms}`;case 'eos':case 'junos':return `${mon} ${day} ${hms}`;
   case 'nvue':return `${iso}000+00:00`;case 'aruba':return `${iso}Z`;case 'fortios':return `date=${iso.slice(0,10)} time=${hms}`;case 'panos':return `${mon} ${p2(date.getUTCDate())} ${hms}`;}}
@@ -78,8 +78,8 @@ function vendorBody(v:EventVendor,d:Device,ev:{facility:string;sev:number;mn:str
 const cap=(s:string)=>s.charAt(0)+s.slice(1).toLowerCase();
 
 /** Build a typed event from a canonical message logged by `dev` at runtime time t. */
-export function makeEvent(d:Device,t:number,message:string,seq:number):NetEvent|undefined{const m=PARSE.exec(message);const v=vendorOfDevice(d);
+export function makeEvent(d:Device,t:number,message:string,seq:number,wallMs?:number,iosStamp?:string):NetEvent|undefined{const m=PARSE.exec(message);const v=vendorOfDevice(d);
  const facility=m?.[1]??'SYS',sev=m?Number(m[2]):6,mn=m?.[3]??'MSG',body=m?.[4]??message;const port=portOf(d,body);
  const kind=(KIND.find(([re])=>re.test(facility))?.[1])??'other';const vb=vendorBody(v,d,{facility,sev,mn,body,port});if(vb==='')return undefined; /* a platform that prints one line where IOS prints two */
- const st=stampOf(v,d,t);const text=v==='ios'?`${st}: ${vb}`:v==='nxos'?`${st} ${d.name} ${vb}`:v==='fortios'?`${st} ${vb}`:v==='panos'?`${st} ${d.name} ${vb}`:`${st} ${d.name} ${vb}`;
+ const st=stampOf(v,d,t,wallMs);const text=v==='ios'?(iosStamp!==undefined?`${iosStamp}${vb}`:`${st}: ${vb}`):v==='nxos'?`${st} ${d.name} ${vb}`:v==='fortios'?`${st} ${vb}`:v==='panos'?`${st} ${d.name} ${vb}`:`${st} ${d.name} ${vb}`;
  return {id:`${d.id}#${seq}`,t,device:d.id,deviceName:d.name,...(port?{port}:{}),kind,facility,severity:sev,mnemonic:mn,message:`%${facility}-${sev}-${mn}: ${body}`,text,vendor:v};}

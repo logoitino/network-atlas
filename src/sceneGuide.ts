@@ -87,8 +87,11 @@ export function createGuide(ctx:GuideContext){
  const disposeLocal=(g:T.Group)=>{g.traverse(o=>{if(o instanceof T.Sprite){(o.material as T.SpriteMaterial).dispose();}else if(o instanceof T.Line&&o.userData.ownGeo){o.geometry.dispose();}else if(o instanceof T.Mesh&&o.userData.ownGeo){o.geometry.dispose();(o.material as T.Material).dispose();}});g.clear();};
 
  let headers:T.Sprite[]|null=null,labelSig='';
+ /* v43 QA P2: dense racks (GB300 trays) — tags that cannot get a free slot fold into one "+N more · zoom in" chip per rack
+    instead of piling up unreadably; they come back as soon as zooming in frees their slots. */
+ let summaries:Map<string,T.Sprite>|null=null;
  // QA hook: how many device labels exist / show (browser suites check that declutter never hides readable labels)
- if(typeof window!=='undefined')(window as unknown as {__atlas3dLabels?:()=>object}).__atlas3dLabels=()=>({total:labels.children.length,visible:labels.children.filter(s=>s.visible).length,readable:labels.children.filter(s=>s.userData.want).length,shown:showLabels});
+ if(typeof window!=='undefined')(window as unknown as {__atlas3dLabels?:()=>object}).__atlas3dLabels=()=>({total:labels.children.length,visible:labels.children.filter(s=>s.visible).length,readable:labels.children.filter(s=>s.userData.want).length,grouped:labels.children.filter(s=>s.userData.want&&!s.visible&&s.userData.grouped).length,summaries:summaries?[...summaries.values()].filter(s=>s.visible).map(s=>s.userData.summaryText):[],shown:showLabels});
  function buildLabels(){
   // unchanged labels (same devices, names, roles, rack state and positions) are kept: rebuilding them on every board
   // refresh disposed their sprite materials, which released and re-linked the sprite shader mid-orbit
@@ -271,13 +274,24 @@ export function createGuide(ctx:GuideContext){
      const list=(labels.children as T.Sprite[]).filter(s=>s.userData.want).map(s=>({s,d:ctx.cam.position.distanceTo(s.position)+pri(s)})).sort((a,b)=>a.d-b.d);
      for(const s of labels.children)s.visible=false;
      ctx.cam.updateMatrixWorld();const camUp=new T.Vector3().setFromMatrixColumn(ctx.cam.matrixWorld,1),tanF=Math.tan(T.MathUtils.degToRad(ctx.cam.fov)/2);
-     const steps=list.length>120?[0,-1,1]:[0,-1,1,-2,2,-3,3,-4,4];
+     const steps=list.length>120?[0,-1,1]:[0,-1,1,-2,2,-3,3,-4,4],grouped:T.Sprite[]=[];
      const ov=(r:[number,number,number,number])=>taken.reduce((a,t)=>a+Math.max(0,Math.min(r[2],t[2])-Math.max(r[0],t[0]))*Math.max(0,Math.min(r[3],t[3])-Math.max(r[1],t[1])),0);
      for(const {s} of list){const anchor=s.userData.anchor as T.Vector3,r0=screenRect(s,vw,vh);if(!r0)continue;const hpx=r0[3]-r0[1]+3,wpp=2*ctx.cam.position.distanceTo(anchor)*tanF/vh;
       let best:{k:number;r:[number,number,number,number];o:number}|null=null;
       for(const k of steps){s.position.copy(anchor).addScaledVector(camUp,-k*hpx*wpp);const q=k===0?r0:screenRect(s,vw,vh);if(!q)continue;const r:[number,number,number,number]=[q[0]-2,q[1]-2,q[2]+2,q[3]+2];const o=ov(r);if(!best||o<best.o)best={k,r,o};if(o===0)break;}
       if(!best){s.position.copy(anchor);continue;}
+      if(best.o>0&&pri(s)===0&&list.length>24){s.position.copy(anchor);s.userData.grouped=true;grouped.push(s);continue;}
+      s.userData.grouped=false;
       s.position.copy(anchor).addScaledVector(camUp,-best.k*hpx*wpp);taken.push(best.r);s.visible=true;s.userData.slid=best.k!==0;}
+     // one chip per rack for the folded tags, placed at the highest folded tag's free slot
+     {if(!summaries)summaries=new Map();const byRack=new Map<string,T.Sprite[]>();for(const g of grouped){const d=board?.devices.find(x=>x.id===g.userData.label),an0=g.userData.anchor as T.Vector3,rk=d?.rack||`bench ${Math.round(an0.x*1.5)},${Math.round(an0.z*1.5)}`;(byRack.get(rk)??byRack.set(rk,[]).get(rk)!).push(g);}
+      for(const [rk,sp] of summaries)if(!byRack.has(rk))sp.visible=false;
+      for(const [rk,gs] of byRack){const text=`+${gs.length} more`;let sm=summaries.get(rk);
+       if(!sm||sm.userData.summaryText!==text){if(sm){accents.remove(sm);(sm.material as T.SpriteMaterial).dispose();}const tex=labelTexture('server' as Role,text);if(!tex)continue;sm=new T.Sprite(new T.SpriteMaterial({map:tex,transparent:true,depthWrite:false,depthTest:false,sizeAttenuation:false,toneMapped:false}));sm.center.set(1,.5);sm.userData.px=20;sm.userData.summaryText=text;sm.userData.summary=rk;sm.raycast=()=>{};sm.renderOrder=31;sm.name=`label summary ${rk}`;accents.add(sm);summaries.set(rk,sm);}
+       const top=gs.reduce((a,b)=>(a.userData.anchor as T.Vector3).y>(b.userData.anchor as T.Vector3).y?a:b),an=top.userData.anchor as T.Vector3;sizeSprite(sm);
+       let placedR:[number,number,number,number]|null=null,bestK=0,bestO=Infinity;for(const k of [0,-1,1,-2,2,-3,3,-4,4,-6,6,-8,8]){sm.position.copy(an).addScaledVector(camUp,-k*24*2*ctx.cam.position.distanceTo(an)*tanF/vh);const q=screenRect(sm,vw,vh);if(!q)continue;const r:[number,number,number,number]=[q[0]-2,q[1]-2,q[2]+2,q[3]+2];const o=ov(r);if(o<bestO){bestO=o;bestK=k;placedR=r;}if(o===0)break;}
+       if(placedR&&bestO>0)sm.position.copy(an).addScaledVector(camUp,-bestK*24*2*ctx.cam.position.distanceTo(an)*tanF/vh); /* the chip always shows (least-crowded slot) so folded tags stay discoverable */
+       sm.visible=Boolean(placedR);if(placedR)taken.push(placedR);}}
      // a slid tag on floor gear gets a thin leader back to where it belongs (racked tags already have their ear leader)
      for(const s of labels.children as T.Sprite[]){let ln=s.userData.slideLeader as T.Line|undefined;const need=s.visible&&s.userData.slid&&!ctx.racked(s.userData.label);
       if(need&&!ln){ln=new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(),new T.Vector3()]),LEADER_MAT);ln.userData.ownGeo=true;ln.renderOrder=29;ln.raycast=()=>{};accents.add(ln);s.userData.slideLeader=ln;}

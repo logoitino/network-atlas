@@ -6,7 +6,7 @@ import {orderedPorts,hostLabel,cliName,serialOf,uptimeOf} from './common.ts';
 import {applianceModels} from '../references.ts';
 import {portMedium} from '../board.ts';
 import {portStat,poeSummary,fmtMac,hash} from '../portTelemetry.ts';
-import {seatedOptic} from './opticinfo.ts';
+import {seatedOptic,xcvrFacts} from './opticinfo.ts';
 import {specFor,poeBudgetFor} from '../specs/index.ts';
 import {hwStatus} from '../anatomy.ts';
 /** PoE only when the datasheet lists a PoE budget (else fall back to the telemetry model when no spec exists). */
@@ -69,7 +69,7 @@ export function nxEnv(b:Board,d:Device):string{const e=envOf(b,d);return ['Fan:'
  'Temperature:','--------------------------------------------------------------------','Module   Sensor        MajorThresh   MinorThres   CurTemp     Status','                       (Celsius)     (Celsius)    (Celsius)','--------------------------------------------------------------------',
  ...e.temps.map(t=>`1        ${pad(t.name==='Inlet'?'FRONT':t.name==='CPU'?'CPU':'Homewood',13)} ${lpad(t.crit,6)}        ${lpad(t.warn,6)}       ${lpad(t.value,6)}      ${t.state==='ok'?'Ok':t.state==='warning'?'Minor':'Major'}`)].join('\n');}
 export function nxTransceiverDetails(b:Board,d:Device,nm:Nm,only?:string):string{const list=(only?[only]:fiberPorts(d)).filter(p=>only||Boolean(domOf(b,d,p)?.present));if(!list.length)return only?`${nm(only)}\n    transceiver is not present`:'No transceivers are present.';return list.map(p=>{const r=domOf(b,d,p);if(!r||!r.present)return `${nm(p)}\n    transceiver is not present`;
- const hdr=[`${nm(p)}`,'    transceiver is present',`    type is ${r.dac?'QSFP-100G-CR4':r.pid.replace(/^QSFP-|^SFP-/,'')}`,`    name is ${r.vendor}`,`    part number is ${r.pid}`,'    revision is 01',`    serial number is ${r.serial}`,`    nominal bitrate is ${r.lanes>1?'25500':'10300'} MBit/sec`,`    Link length supported for ${r.wavelength===850?'50/125um OM4 fiber is 100 m':'9/125um fiber is 2 km'}`,`    cisco id is 17`,`    cisco extended id number is 16`];
+ const hdr=[`${nm(p)}`,'    transceiver is present',`    type is ${xcvrFacts(d,p,b)?.type??(r.dac?'QSFP-100G-CR4':r.pid.replace(/^QSFP-|^SFP-/,''))}`,`    name is ${r.vendor}`,`    part number is ${r.pid}`,'    revision is 01',`    serial number is ${r.serial}`,...((x=>x?[`    nominal bitrate is ${x.laneMbps} MBit/sec`,...x.reach.map(z=>`    Link length supported for ${z.text}`)]:[`    nominal bitrate is ${r.lanes>1?'25500':'10300'} MBit/sec`,`    Link length supported for ${r.wavelength===850?'50/125um OM4 fiber is 100 m':'9/125um fiber is 10 km'}`])(xcvrFacts(d,p,b))),`    cisco id is 17`,`    cisco extended id number is 16`];
  if(r.dac)return [...hdr,'    DOM is not supported'].join('\n');
  const row=(n:string,v:string,t:[number,number,number,number],fmt:(x:number)=>string,fl:string)=>`  ${pad(n,12)}${lpad(v,12)}   ${lpad(fmt(t[0]),9)}  ${lpad(fmt(t[3]),9)}   ${lpad(fmt(t[1]),9)}  ${lpad(fmt(t[2]),9)} ${fl}`;
  return [...hdr,'','           SFP Detail Diagnostics Information (internal calibration)','  ----------------------------------------------------------------------------','                Current              Alarms                  Warnings','                Measurement     High        Low         High          Low','  ----------------------------------------------------------------------------',

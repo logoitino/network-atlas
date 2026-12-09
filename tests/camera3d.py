@@ -93,7 +93,7 @@ with sync_playwright() as p:
  page.keyboard.press('Home');page.wait_for_timeout(1200);h2=L.rig()
  out['home_dist']=[round(h1['dist'],3),round(h2['dist'],3)];assert abs(h1['dist']-h2['dist'])<1e-3 and max(abs(a-c) for a,c in zip(h1['tgt'],h2['tgt']))<1e-3,f'Home not deterministic {h1} {h2}'
  page.wait_for_timeout(600);lab=page.evaluate('window.__atlas3dLabels&&window.__atlas3dLabels()');out['labels_at_fit']=lab
- if lab and lab['shown']:assert lab['visible']>=lab['readable'],f'labels hidden by declutter: {lab}'
+ if lab and lab['shown']:assert lab['visible']+lab.get('grouped',0)>=lab['readable'] and (not lab.get('grouped') or lab.get('summaries')),f'labels hidden by declutter (not folded into a rack chip): {lab}'
  box=L.rig_box();ex,ey=box[0]+box[2]*.08,box[1]+box[3]*.93;r0=L.rig();page.mouse.click(ex,ey);page.wait_for_timeout(900);r1=L.rig()
  out['click_dist']=[round(r0['dist'],3),round(r1['dist'],3)];assert abs(r0['dist']-r1['dist'])<1e-3 and r0['tgt']==r1['tgt'],f'a click moved the camera {r0} {r1}'
  pts=[q for q in page.evaluate('()=>(window.__atlas3dPorts&&window.__atlas3dPorts())||[]') if q.get('visible',True)]

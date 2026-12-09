@@ -54,18 +54,21 @@ with sync_playwright() as p:
  page.get_by_role('button',name='Open in Network Builder',exact=True).first.click()
  page.wait_for_timeout(200);z=page.evaluate(Z);assert z is None or z.get('entering')==site['id'],z
  page.wait_for_function("()=>location.hash==='#network'||location.hash==='#datacenter'",timeout=8000);page.wait_for_timeout(900)
- crumb=page.get_by_role('navigation',name='World breadcrumb');assert crumb.is_visible() and site['name'] in crumb.inner_text()
+ crumb=page.get_by_role('navigation',name='World breadcrumb')
+ ux=page.locator('main.builder .breadcrumb').filter(has=page.locator('.crumb-world'))  # UX's "You are here" trail takes over when present
+ trail=crumb if crumb.is_visible() else ux.first
+ assert trail.is_visible() and site['name'] in trail.inner_text() and 'World' in trail.inner_text(),'breadcrumb: World › site'
  assert 'selected and framed' in page.locator('.builder').inner_text(),'status reports the focused site'
  page.screenshot(path=str(SHOTS/'wz-3-builder.png'))
  # 4. Back to city: world 3D again, starting inside the building and pulling back out to the pose we left
- crumb.get_by_role('button',name='← Back to city').click()
+ (crumb.get_by_role('button',name='← Back to city') if crumb.is_visible() else ux.first.locator('.crumb-world').first).click()
  page.wait_for_selector('canvas.w3d-canvas');page.wait_for_function("()=>location.hash==='#world'")
  page.wait_for_timeout(1800)
  after=page.evaluate(f'()=>{{const r={RIG};return r.getPose()}}')
  assert abs(after['radius']-before['radius'])<before['radius']*.05 and math.dist(after['target'],before['target'])<before['radius']*.1,(before,after)
- assert not page.get_by_role('navigation',name='World breadcrumb').count(),'crumb clears once back'
+ assert not page.get_by_role('navigation',name='World breadcrumb').count() and not page.locator('.crumb-world').count(),'crumb clears once back'
  # 5. zooming out reverses smoothly to the city level
- page.get_by_role('navigation',name='Zoom level').get_by_role('button',name='City',exact=True).click();page.wait_for_timeout(1400)
+ page.get_by_role('navigation',name='Zoom level').get_by_role('button',name='World',exact=True).click();page.wait_for_timeout(1400)
  z=page.evaluate(Z);assert z['level']=='city' and z['devicesShown']==0,z
  assert not L.errors,L.errors
  b.close()

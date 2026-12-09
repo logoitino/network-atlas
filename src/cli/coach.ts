@@ -53,6 +53,8 @@ const isError=(out:string)=>/% (Invalid|Incomplete|Ambiguous|Unknown command|Unr
 /** One "% Tip:" line for an error, or '' when no tip adds value. */
 export function coachTip(d:Device,s:CliSession,line:string,output:string):string{
  if(!TIPS||!isError(output)||/Not simulated in Network Atlas/.test(output))return '';
+ /* the console already explained it (e.g. "HSRP isn't supported on … EOS uses VRRP / VARP"): one tip, never two that contradict */
+ if(/(^|\n)% Tip:/.test(output))return '';
  const raw=line.trim();if(!raw)return '';
  const f=flavorOf(d);
  if(f==='junos'){const cfg=s.mode!=='exec'&&s.mode!=='user';

@@ -390,6 +390,14 @@ export const haFailoverCount=(g:string)=>haFailovers.get(g)??0;
     HSRP-style group on such a device is treated as VRRP — the engine never runs HSRP where the platform cannot. */
 export function fhrpProtoOf(d:Device,x:{proto?:string}|undefined):'hsrp'|'vrrp'|'varp'{const p=String(x?.proto??'hsrp');if(p==='varp')return 'varp';if(p==='vrrp')return 'vrrp';
  const f=String(cliFlavor(d));return f==='ios'||f==='nxos'||f==='iosxr'||f==='asa'?'hsrp':'vrrp';}
+/** FHRP peers in the same group on the same segment configured with different virtual IPs (IOS %HSRP-4-DIFFVIP1 / VRRP
+    address mismatch): one router answers its VIP, the other's is dead — hosts using the dead one lose their gateway on failover. */
+export function fhrpVipMismatches(b:Board):{group:string;subnet:string;proto:string;members:{device:string;iface:string;port?:string;vlan?:number;vip:string;priority:number}[]}[]{
+ const by=new Map<string,{device:string;iface:string;port?:string;vlan?:number;vip:string;priority:number;proto:string}[]>();
+ for(const d of b.devices){const n=d.net;if(!n)continue;const sbs=[...Object.entries(n.svis??{}).map(([v,x])=>({iface:`Vlan${v}`,vlan:Number(v),port:undefined as string|undefined,sb:x.standby,ip:x.ip,mask:x.mask})),...Object.entries(n.ifaces??{}).map(([p,x])=>({iface:p,vlan:undefined as number|undefined,port:p,sb:x.standby,ip:x.ip,mask:x.mask}))];
+  for(const e of sbs)for(const [g,x] of Object.entries(e.sb??{})){if(!isIp(x.ip)||!isIp(e.ip)||!isIp(e.mask))continue;const proto=fhrpProtoOf(d,x as {proto?:string});if(proto==='varp')continue;const k=`${proto}|${g}|${netOf(e.ip!,e.mask!)}|${cableComp(b).get(d.id)??d.id}`;
+   by.set(k,[...(by.get(k)??[]),{device:d.id,iface:e.iface,...(e.port?{port:e.port}:{}),...(e.vlan!==undefined?{vlan:e.vlan}:{}),vip:x.ip!,priority:(x as {priority?:number}).priority??100,proto}]);}}
+ const out:ReturnType<typeof fhrpVipMismatches>=[];for(const [k,l] of by){if(l.length<2||new Set(l.map(x=>x.vip)).size<2)continue;const [proto,g,subnet]=k.split('|');out.push({group:g,subnet,proto,members:l.map(({proto:_p,...r})=>r)});}return out;}
 export function fhrpSplits(b:Board):{vip:string;group:string;devices:string[];why:string}[]{const by=new Map<string,{dev:string;sig:string;sigTxt:string}[]>();
  for(const d of b.devices){const n=d.net;if(!n)continue;const sbs=[...Object.entries(n.svis??{}).map(([v,x])=>[`Vlan${v}`,x.standby,x.ip,x.mask] as const),...Object.entries(n.ifaces??{}).map(([p,x])=>[p,x.standby,x.ip,x.mask] as const)];
   for(const [,sb,ip,mask] of sbs)for(const [g,x] of Object.entries(sb??{})){if(!isIp(x.ip)||!isIp(ip)||!isIp(mask))continue;const xx=x as {proto?:string;version?:number;auth?:string;advert?:number;adv?:number;hello?:number};const proto=fhrpProtoOf(d,xx);
@@ -472,15 +480,15 @@ function buildIfs(b:Board,peer:Ctx['peer']){
   }
  }
  // HSRP (standby): the highest-priority router whose interface is up owns the virtual IP (extra L3If flagged vip).
- const groups=new Map<string,{i:L3If;prio:number}[]>();
+ const groups=new Map<string,{i:L3If;prio:number;vip:string}[]>();
  for(const list of out.values())for(const i of [...list]){if(!i.ip||!i.mask||!i.up||(i.kind!=='phys'&&i.kind!=='svi'))continue;const n=i.dev.net;const sb=i.kind==='svi'?n?.svis?.[String(i.vlan)]?.standby:n?.ifaces?.[i.port??'']?.standby;
   for(const [g,x] of Object.entries(sb??{})){if(!isIp(x.ip))continue;
    // routers only hear each other with the same protocol + version + authentication (VRRP also discards adverts with another interval)
    const xx=x as {proto?:string;version?:number;auth?:string;advert?:number;adv?:number;hello?:number};const proto=fhrpProtoOf(i.dev,xx),ver=proto==='hsrp'?(xx.version??1):3,auth=xx.auth??(proto==='hsrp'?'cisco':''),adv=proto==='vrrp'?(xx.adv??xx.advert??1):0;
-   const k=`${g}|${x.ip}|${netOf(i.ip,i.mask)}|${proto}|${ver}|${auth}|${adv}|${cableComp(b).get(i.dev.id)??i.dev.id}`; /* hellos only reach routers cabled together: two sites reusing one VIP plan elect separately */const arr=groups.get(k)??[];const dec=(x.track??[]).filter(t=>TRACK_DOWN.has(`${i.dev.id}|${t.object}`)).reduce((s0,t)=>s0+(t.decrement??10),0);arr.push({i,prio:(x.priority??100)-dec});groups.set(k,arr);}}
- for(const [k,arr] of groups){const [g0,vip0,,proto0]=k.split('|');
-  if(proto0==='varp'){for(const m of arr){const vm=(m.i.dev.net as {varpMac?:string}|undefined)?.varpMac??'00:1c:73:00:00:99';out.get(m.i.dev.id)!.push({...m.i,key:m.i.key+'#varp'+g0,ip:vip0,mac:vm.toLowerCase(),vip:true,helper:undefined});}continue;} /* EOS VARP: every MLAG peer answers for the virtual gateway */
-  const win=arr.sort((a,b)=>b.prio-a.prio||ip2n(b.i.ip!)-ip2n(a.i.ip!))[0];const [g,vip,,proto,ver]=k.split('|');const gn=Number(g);
+   /* one group per group number on a segment (hellos carry the VIP, but routers elect regardless of it: a mistyped VIP is HSRP-4-DIFFVIP1, not a second group) */const k=`${g}|*|${netOf(i.ip,i.mask)}|${proto}|${ver}|${auth}|${adv}|${cableComp(b).get(i.dev.id)??i.dev.id}`; /* hellos only reach routers cabled together: two sites reusing one VIP plan elect separately */const arr=groups.get(k)??[];const dec=(x.track??[]).filter(t=>TRACK_DOWN.has(`${i.dev.id}|${t.object}`)).reduce((s0,t)=>s0+(t.decrement??10),0);arr.push({i,prio:(x.priority??100)-dec,vip:x.ip!});groups.set(k,arr);}}
+ for(const [k,arr] of groups){const [g0,,,proto0]=k.split('|');
+  if(proto0==='varp'){for(const m of arr){const vm=(m.i.dev.net as {varpMac?:string}|undefined)?.varpMac??'00:1c:73:00:00:99';out.get(m.i.dev.id)!.push({...m.i,key:m.i.key+'#varp'+g0,ip:m.vip,mac:vm.toLowerCase(),vip:true,helper:undefined});}continue;} /* EOS VARP: every MLAG peer answers for the virtual gateway */
+  const win=arr.sort((a,b)=>b.prio-a.prio||ip2n(b.i.ip!)-ip2n(a.i.ip!))[0];const [g,,,proto,ver]=k.split('|');const vip=win.vip; /* the active router answers only its own configured VIP */const gn=Number(g);
   const vmac=proto==='vrrp'?'00:00:5e:00:01:'+gn.toString(16).padStart(2,'0').slice(-2):ver==='2'?'00:00:0c:9f:f'+(gn>>8&15).toString(16)+':'+(gn&255).toString(16).padStart(2,'0'):'00:00:0c:07:ac:'+gn.toString(16).padStart(2,'0').slice(-2);
   out.get(win.i.dev.id)!.push({...win.i,key:win.i.key+'#hsrp'+g+'.'+proto+ver,ip:vip,mac:vmac,vip:true,helper:undefined});}
  // Out-of-band management port (mgmt0 / Management1 / GigabitEthernet0/0 / em0) in its own management VRF

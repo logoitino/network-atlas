@@ -1,0 +1,72 @@
+/* v44 — one UI system for every button, setting, panel header and state, layered last so it wins over older per-panel
+   rules. Tokens first; components below use only these. Sizes follow the measured app: xs 24 (chips, crumbs, compact
+   rows), sm 28 (panel and form buttons, close), md 32 (tool rail, primary actions), lg 34 (top bar). */
+:root{
+ --atlas-btn-xs:24px;--atlas-btn-sm:28px;--atlas-btn-md:32px;--atlas-btn-lg:34px;--atlas-btn-r:7px;--atlas-btn-px:10px;
+ --atlas-primary:#0b7a5a;--atlas-primary-hover:#096a4e;--atlas-primary-ink:#fff;
+ --atlas-danger:#b42318;--atlas-danger-hover:#912018;--atlas-danger-soft:#fef3f2;
+ --atlas-ghost-hover:rgba(15,30,38,.07);
+ --atlas-focus:#2563eb;--atlas-focus-ring:0 0 0 2px #fff,0 0 0 4px var(--atlas-focus);
+ --atlas-disabled-opacity:.45;
+ --atlas-field-h:30px;--atlas-field-r:6px;--atlas-field-border:#c9d5db;--atlas-field-invalid:#d92d20;--atlas-help:#5b6b73;
+ --atlas-panel-title:15px;--atlas-panel-title-w:650;
+}
+
+/* ---- buttons: variants ---- */
+main.builder :is(button.primary,button[data-variant=primary]):not(svg *):not(:disabled){background:var(--atlas-primary);border-color:var(--atlas-primary);color:var(--atlas-primary-ink)}
+main.builder :is(button.primary,button[data-variant=primary]):not(svg *):not(:disabled):hover{background:var(--atlas-primary-hover);border-color:var(--atlas-primary-hover)}
+main.builder :is(button.danger,button[data-variant=danger],.sb-del,.undo-danger):not(svg *):not(:disabled){color:var(--atlas-danger);border-color:#f3b8b2}
+main.builder :is(button.danger,button[data-variant=danger],.sb-del):not(svg *):not(:disabled):hover{background:var(--atlas-danger-soft);border-color:var(--atlas-danger);color:var(--atlas-danger-hover)}
+main.builder :is(button.ghost,button[data-variant=ghost]):not(svg *){background:transparent;border-color:transparent}
+main.builder :is(button.ghost,button[data-variant=ghost]):not(svg *):not(:disabled):hover{background:var(--atlas-ghost-hover)}
+
+/* ---- buttons: states (every button, every panel) ---- */
+main.builder :is(button,[role=button],select,input,textarea,summary):not(svg *):focus-visible,
+.workspaces :is(button,a):focus-visible,.explain-card button:focus-visible{outline:2px solid var(--atlas-focus)!important;outline-offset:2px}
+main.builder button:disabled:not(svg *),main.builder [aria-disabled=true]:is(button,[role=button],[role=menuitem]):not(svg *),.workspaces button:disabled{opacity:var(--atlas-disabled-opacity)!important;cursor:not-allowed!important;box-shadow:none!important;transform:none!important}
+main.builder button:disabled:not(svg *):hover{filter:none}
+/* loading: aria-busy keeps the size, hides the label, spins */
+main.builder button[aria-busy=true]:not(svg *){position:relative;color:transparent!important;pointer-events:none}
+main.builder button[aria-busy=true]:not(svg *)::after{content:"";position:absolute;inset:0;margin:auto;width:14px;height:14px;border-radius:50%;border:2px solid currentColor;border-color:#7a8a91 transparent #7a8a91 transparent;animation:atlas-spin .8s linear infinite}
+@keyframes atlas-spin{to{transform:rotate(360deg)}}
+
+/* ---- sizes: snap the measured outliers onto the scale ---- */
+:is(main.builder,body) :is(.breadcrumb button,.next-step .ns-title,.next-step .ns-toggle,.ws-menu-btn){min-height:var(--atlas-btn-xs)!important;display:inline-flex;align-items:center}
+main.builder .dg-panel header button{min-height:var(--atlas-btn-sm)}
+
+/* ---- one close button: 28×28, the same × glyph size, ghost style, top-right of its header ---- */
+:is(main.builder,.workspaces,body) :is(.plab-close,.howto-close,.inspector-close,.scene-hint-x,.ns-x,.lg-close,.ck-close,.world-crumb-x,.gf-close,.check-close,header>button[aria-label^="Close"],header>button[aria-label^="Hide"]):not(svg *){
+ min-width:var(--atlas-btn-sm)!important;min-height:var(--atlas-btn-sm)!important;width:var(--atlas-btn-sm);height:var(--atlas-btn-sm);padding:0!important;
+ display:inline-grid;place-items:center;font-size:18px!important;line-height:1!important;border-radius:var(--atlas-btn-r)!important;background:transparent!important;border:1px solid transparent!important;flex:0 0 auto}
+:is(main.builder,.workspaces,body) :is(.plab-close,.howto-close,.inspector-close,.scene-hint-x,.ns-x,.lg-close,.ck-close,.world-crumb-x,.gf-close,.check-close,header>button[aria-label^="Close"],header>button[aria-label^="Hide"]):not(svg *):hover{background:var(--atlas-ghost-hover)!important}
+
+/* ---- panel headers: one title size/weight everywhere ---- */
+main.builder :is(.path-host,.howto-lib,.guide2,.check-panel,.lpath,.acad,.plab,.career-host,.planner,.traffic-panel,.fail-lab,.osi-panel,.history-panel) header :is(h2,h3):not(svg *){font-size:var(--atlas-panel-title)!important;font-weight:var(--atlas-panel-title-w)!important;line-height:1.3}
+
+/* ---- forms / settings: one field look, help text, inline errors, units ---- */
+main.builder :is(.cfg-form,.cfg-grid3,.cfg-field,.workflow-form,.goal-builder) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]),select){min-height:var(--atlas-field-h);border-radius:var(--atlas-field-r)}
+main.builder :is(input,select,textarea)[aria-invalid=true]:not(svg *){border-color:var(--atlas-field-invalid)!important;box-shadow:0 0 0 1px var(--atlas-field-invalid)}
+main.builder :is(.field-error,.cfg-error,[role=alert].inline){color:var(--atlas-field-invalid);font-size:var(--fs-xs,11px);margin-top:2px}
+main.builder :is(.field-help,.cfg-help,.help-text){color:var(--atlas-help);font-size:var(--fs-xs,11px)}
+main.builder .field-unit{color:var(--atlas-help);font-size:var(--fs-xs,11px);margin-left:4px}
+main.builder :is(.cfg-form,.cfg-pane) .dirty-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#f59e0b;margin-left:6px;vertical-align:middle}
+
+/* ---- empty / loading / error states ---- */
+main.builder :is(.ev-list,.pdu-table,.srv-syslog,.check-panel,.cfg-pane,.acad)>p.fine:only-child,main.builder .empty-state{display:grid;place-items:center;text-align:center;min-height:72px;padding:16px;color:var(--atlas-help);border:1px dashed #d6dfe4;border-radius:10px;margin:8px}
+main.builder .loading-state{color:var(--atlas-help);display:flex;align-items:center;gap:8px}
+main.builder .loading-state::before{content:"";width:12px;height:12px;border-radius:50%;border:2px solid #9aa7ad;border-right-color:transparent;animation:atlas-spin .8s linear infinite}
+main.builder .error-state{color:var(--atlas-danger);background:var(--atlas-danger-soft);border:1px solid #f3b8b2;border-radius:10px;padding:10px 12px}
+
+/* ---- the single breadcrumb: World › site › workspace › view › device › port › panel ---- */
+main.builder .breadcrumb .crumb-world button{font-weight:600}
+main.builder .breadcrumb .crumb-world button::before{content:"🌐 ";font-size:11px}
+main.builder .breadcrumb .crumb-panel span{color:#0b7a5a;font-weight:600}
+/* when the builder breadcrumb leads with World, the world view's own crumb would repeat it */
+body:has(main.builder .breadcrumb .crumb-world) .world-crumb{display:none!important}
+
+@media (prefers-reduced-motion:reduce){main.builder button[aria-busy=true]::after,main.builder .loading-state::before{animation-duration:2.4s}}
+/* the tray category chips were the last buttons off the shared radius */
+main.builder .tray-cats button{border-radius:var(--atlas-btn-r)!important}
+/* tooltips carry their shortcut the same way everywhere ("Name (Key)") — see CONSISTENCY.md */
+/* reduced motion, once for the whole app: no animation or transition anywhere (view transitions already switch instantly) */
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}

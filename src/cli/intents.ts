@@ -65,7 +65,7 @@ function P(d:Device,p:IntentParams){const dp=dataPorts(d);const port=N(d,p.port?
   routerId:p.routerId??'1.1.1.1',area:p.area??'0',group:p.group??1,vip:p.vip??'10.10.10.254',priority:p.priority??110,channel:p.channel??p.id??1,lacp:p.lacp??'active',stpMode:p.stpMode??'rapid-pvst',
   poolName:p.poolName??p.name??'LAN',dns:p.dns??'8.8.8.8',helper:p.helper??p.server??'10.10.99.10',server:p.server??'10.10.99.10',aclName:p.aclName??p.acl??'WEB',dir:p.dir??'in',user:p.user??'admin',password:p.password??'Lab-Pass1',
   domain:p.domain??'lab.local',community:p.community??'labro',speed:p.speed??1000,duplex:p.duplex??'full',mtu:p.mtu??9000,target:p.target??'10.10.10.254',maxMac:p.maxMac??2,description:p.description??'to-host',ssid:p.ssid??'CORP',psk:p.psk??'Lab-Wifi-Pass1',
-  hostname:p.hostname??'LAB-SW1',route:pfx(p.prefix,'192.168.50.0/24'),
+  hostname:p.hostname??'LAB-SW1',route:(r=>({...r,ip:netOf(r.ip,r.mask)}))(pfx(p.prefix&&!/[/ ]/.test(p.prefix)&&p.mask?`${p.prefix} ${p.mask}`:p.prefix,'192.168.50.0/24')), /* {prefix, mask} (diagnose) or 'a.b.c.d/len'; a bare prefix without a mask is a host route */
   /* OSPF networks: [{network,wildcard,area}] (engine diagnose) or 'a.b.c.d/len' strings; default = the interface subnet */
   onets:(p.networks?.length?p.networks:[{network:p.network??netOf(ip,mask),mask,area:p.area??0}]).map(n=>{if(typeof n==='string'){const q=pfx(n);return {net:q.ip,wild:wild(q.mask),len:q.len,area:String(p.area??0)};}const m=n.mask??(n.wildcard?wild(n.wildcard):'255.255.255.0');return {net:n.network,wild:wild(m),len:len(m),area:String(n.area??p.area??0)};}),
   insideIf:N(d,p.insideIf??dp[1]??dp[0]),outsideIf:N(d,p.outsideIf??dp[0]),

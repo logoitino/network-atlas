@@ -160,3 +160,31 @@
 .w3d-pin.hov{border-color:#17a35f;box-shadow:0 0 0 2px rgba(23,163,95,.3);z-index:2}
 .w3d-floors{display:flex;align-items:center;gap:2px;pointer-events:auto;background:rgba(255,255,255,.94);border:1px solid #d3d9dc;border-radius:10px;padding:2px 4px}
 .w3d-floors button{border:0;box-shadow:none;background:none;min-width:26px;padding:3px 6px;border-radius:6px;font-weight:700}.w3d-floors button.on{background:#14232b;color:#fff}.w3d-floors small{color:#6b7c84;margin:0 4px}
+/* ---- v44 building grouping: plates, boundaries, hover card, outside group, WAN labels, drag-to-move ---- */
+.w3d-label{border-color:color-mix(in srgb,var(--site,#d3d9dc) 55%,#fff);transition:box-shadow var(--atlas-dur-hover,120ms),border-color var(--atlas-dur-hover,120ms)}
+.w3d-label .k{font:600 10.5px Inter,system-ui,sans-serif;color:#6b7c84;padding-left:2px}
+.w3d-label small{background:color-mix(in srgb,var(--site,#5c6f78) 14%,#fff);color:#22323a;border-radius:999px;padding:0 6px}
+.w3d-label.far .k,.w3d-label.far .u{display:none}
+.w3d-label.far{padding:2px 7px;gap:4px}
+.w3d-label.hl{border-color:var(--site,#17a35f);box-shadow:0 0 0 3px color-mix(in srgb,var(--site,#17a35f) 30%,transparent),0 4px 14px rgba(20,35,43,.16)}
+.w3d-outside{--site:#64748b;border-style:dashed}.w3d-outside i{background:#64748b}
+.w3d-wan{position:absolute;left:0;top:0;font:700 10px Inter,system-ui,sans-serif;color:#0369a1;background:rgba(255,255,255,.9);border:1px solid #bae6fd;border-radius:999px;padding:1px 7px;white-space:nowrap;pointer-events:auto;will-change:transform}
+.w3d-wan.fibre{color:#854d0e;border-color:#fde68a}
+.w3d-sitecard{position:absolute;left:0;top:0;z-index:6;width:256px;background:#fff;border:1px solid #d3d9dc;border-top:3px solid var(--site,#17a35f);border-radius:10px;box-shadow:0 10px 28px rgba(20,35,43,.18);padding:8px 10px;font:12px Inter,system-ui,sans-serif;pointer-events:none;animation:w3dIn var(--atlas-dur-ui,180ms) var(--atlas-ease-out,ease-out)}
+.w3d-sitecard header{display:flex;gap:7px;align-items:flex-start}.w3d-sitecard header>i{width:10px;height:10px;border-radius:3px;margin-top:4px;background:var(--site)}
+.w3d-sitecard header small{display:block;color:#5c6f78}
+.w3d-sitecard .roles{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}.w3d-sitecard .roles span{display:inline-flex;align-items:center;gap:4px;background:#f3f6f7;border-radius:6px;padding:1px 6px;font-size:11px}
+.w3d-sitecard .roles i,.w3d-sitecard li i{width:8px;height:8px;border-radius:3px;display:inline-block;flex:none}
+.w3d-sitecard ul{list-style:none;margin:0;padding:0;columns:2;column-gap:10px}.w3d-sitecard li{display:flex;align-items:center;gap:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11.5px;line-height:1.55}
+.w3d-sitecard li.more{color:#5c6f78}.w3d-sitecard footer{margin-top:5px;color:#6b7c84;font-size:10.5px}
+.w3d-drag{position:absolute;left:0;top:0;z-index:7;background:#14232b;color:#fff;font:600 11.5px Inter,system-ui,sans-serif;border-radius:8px;padding:4px 9px;pointer-events:none;white-space:nowrap}
+.w3d-drag.ok{background:#17a35f}
+.w3d-pin{touch-action:none}
+.w3d-sitepick{display:flex;align-items:center;gap:8px;margin:8px 0 2px;font:600 12px Inter,system-ui,sans-serif}.w3d-sitepick select{flex:1;min-width:0}
+.w3d-sitehint{margin:2px 0 0;color:#6b7c84;font-size:11px}
+.w3d-crumb-dot{display:inline-block;width:8px;height:8px;border-radius:3px;margin-right:5px;vertical-align:1px}
+@keyframes w3dIn{from{opacity:0;transform-origin:top;translate:0 4px}to{opacity:1;translate:0 0}}
+.w3d-xfade{transition-duration:var(--atlas-dur-view,260ms);transition-timing-function:var(--atlas-ease-in-out,cubic-bezier(.4,0,.2,1))}
+@media (prefers-reduced-motion:reduce){.w3d-sitecard{animation:none}.w3d-label{transition:none}}
+.world-crumb-step{display:inline-flex;align-items:center;gap:6px}.world-crumb-link{border:0;background:none;padding:0 2px;color:#0f6b40;font-weight:700;text-decoration:underline;text-underline-offset:2px}
+.site-frame rect,.site-frame text{transition:stroke-width var(--atlas-dur-ui,180ms),fill-opacity var(--atlas-dur-ui,180ms)}

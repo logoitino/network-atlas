@@ -8,7 +8,7 @@ import {syncPowerFeeds,serviceCables,servicePort,serviceTypesFor,serviceTargets,
 import {CABLE_STYLE,BREAKOUT,breakoutHead} from './cabling';
 import {ChassisViewer} from './ChassisViewer';
 import {isReference,references,deviceModelLabel,realPortName,applianceModels,isApplianceModel,type Reference} from './references';
-import {Fragment,cloneElement,memo,useCallback,useEffect,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointerEvent,type ReactElement,useMemo} from 'react';
+import {Fragment,cloneElement,memo,useCallback,useEffect,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointerEvent,type ReactElement,useMemo,useSyncExternalStore} from 'react';
 import {createPortal} from 'react-dom';
 import {defaultLayout,dockPanel,floatPanel,layoutSig,loadLayout,saveLayout,type PanelId,type WorkspaceLayout} from './ui/layout/workspaceLayout';
 import {PanelGrip,ResizeHandles,SnapOverlay,type LayoutApi} from './ui/layout/PanelChrome';
@@ -81,6 +81,7 @@ import {emptyAcademy,levelOf,dueDrills,nextTicket,BADGES,LEVELS,type AcademyProg
 import {onCommand} from './ui/commandBus';
 import {KIND_OF} from './ui/BottomDock';
 import {openDesktopApp} from './ui/DesktopTab';
+import {worldReturn} from './world/zoom';
 import {CheckPanel,type CheckHost} from './ui/check/CheckPanel';
 import {clearHighlight as clearRing,showTarget,ringElement} from './ui/highlight';
 import {withViewTransition} from './motion/viewTransition';
@@ -102,7 +103,7 @@ import {levelStartSummary,guideVerified,type BuildStep} from './planner/guide';
 import {learnerWifi} from './net/wifiClient';
 import './path/path.css';
 import WorldView from './world/WorldView';
-import {WorldCrumb} from './world/WorldCrumb';
+import {WorldCrumb,SiteFrames} from './world/WorldCrumb';
 import './world/world.css';
 import {devicesIn,importAsSiteDetailed} from './world/sites';
 import {siteWarnings} from './world/infra';
@@ -202,6 +203,7 @@ const NOTES_KEY='network-atlas-notes-v1';
 const loadNotes=():MapNote[]=>{try{const v=JSON.parse(localStorage.getItem(NOTES_KEY)||'[]');return Array.isArray(v)?v.filter(n=>n&&typeof n.id==='string'&&Number.isFinite(n.x)&&Number.isFinite(n.y)&&typeof n.text==='string').slice(0,200):[];}catch{return [];}};
 import {DeviceCard,PortCard,PanelPreview,libraryGroups,libraryItems,type LibraryItem,type MapFocus} from './MapCards';
 import {ExplainLayer,requestExplain} from './ui/ExplainLayer'; // v43: last — it pulls in ledMeaning, whose imports must not run before the CLI registry
+import './ui/system.css'; // v44: the one UI system — layered last
 
 type Step='device'|'configure'|'stack'|'cables'|'test'|'inspect'|'guide';
 const workflow=[['device','Add'],['cables','Connect'],['configure','Configure'],['test','Verify']] as const;
@@ -293,6 +295,8 @@ function wireType(d:Device,p:string):CableType{const pm=portMedium(d,p);if(pm===
 /** v41 (QA P2-11): the rear-view hint names gear whose network or service ports are on the rear (servers, PA-3220 HA, …). */
 function rearViewNote(b:Board):string{const rear=b.devices.filter(d=>d.rack&&(d.kind==='server'||panelSpec(d,{side:'rear'}).jacks.some(j=>j.slot&&j.slot!=='Mgmt0')));
  const names=rear.slice(0,3).map(d=>d.name).join(', ');return rear.length?`Rear view: PSUs, fans and airflow — and the rear ports of ${names}${rear.length>3?` and ${rear.length-3} more`:''} (NICs and BMC). Switch data ports are on the front.`:'Rear view: PSUs, fans and airflow. Data ports and cables are on the front.';}
+/** v44: messages of edits that remove something — they all get the Undo button */
+const DESTRUCTIVE=/^(removed|deleted|cleared|reset|erased|wiped|unplugged|disconnected)\b|\b(removed|deleted|cleared)\b|:\s*no (?!shut)\S|:\s*(erase|delete|clear|write erase)\b/i; // incl. config-pane removals ("SW1: no vlan 20") — never "no shutdown"
 export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'world';career?:boolean;onNavigate?:(p:'network'|'datacenter'|'world')=>void}){
  const worldMode=viewProp==='world',view:'network'|'dc'=worldMode?'network':viewProp;
  const [tools,setTools]=useState(false),[chosenCable,setChosenCable]=useState(''),[board,setBoard]=useState(read),[undoBoard,setUndoBoard]=useState<Board|null>(null),[pick,setPick]=useState(''),[kind,setKind]=useState<Kind>('switch'),[modelChoice,setModelChoice]=useState('c9300-48p'),[tool,setTool]=useState<Step>('device'),[notice,note]=useState(viewProp==='dc'?'Data Center: click a rack or device, or add a rack from the tray (Racks → + Rack).':'Add gear from the tray (drag, or tap on a phone) — or load a lab from Labs ▸ Load lab.'),[saved,setSaved]=useState(true),[three,setThree]=useState(false),[net3d,setNet3d]=useState(false),[chassisOpen,setChassisOpen]=useState(false),[liveOpen,setLiveOpen]=useState(false),[initialDisassemble,setInitialDisassemble]=useState(0),[hover,setHoverRaw]=useState<HoverAnchor|null>(null),[quickTools,setQuickTools]=useState(false),[stageWidth,setStageWidth]=useState(1100),[cam2d,setCam2d]=useState({x:0,y:0,zoom:1}),[rackName,setRackName]=useState(''),[height,setHeight]=useState(24),[placement,setPlacement]=useState(''),[unit,setUnit]=useState('1'),[stackTarget,setStackTarget]=useState(''),[file,setFile]=useState<Board|null>(null),[fileMessage,setFileMessage]=useState('');
@@ -500,6 +504,18 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const pduSeq=useRef(1),tidyNext=useRef(false);
  // ── v34: bottom dock (Events · Simulation · PDUs/Scenarios · Console · Check results), network event log, scenarios ──
  const evTyped=useRef(new Set<string>());
+ /* v43 QA P2-11: 3D tool keys (B box-select, WASD…) work as soon as the 3D view is shown and whenever the pointer is over it —
+    the scene's canvas takes keyboard focus unless the user is typing somewhere */
+ useEffect(()=>{const typingNow=()=>{const a=document.activeElement;return Boolean(a&&a!==document.body&&a.closest('input,textarea,select,[contenteditable],.terminal,.xterm,[role=dialog]'));};
+  const grab=(c:Element|null)=>{if(c instanceof HTMLCanvasElement&&!typingNow()&&document.activeElement!==c){if(c.tabIndex<0)c.tabIndex=0;c.focus({preventScroll:true});}};
+  const t=window.setTimeout(()=>grab(document.querySelector('main.builder .scene canvas, main.builder canvas')),350);
+  const over=(e:PointerEvent)=>{const c=e.target as Element|null;if(c?.tagName==='CANVAS'&&c.closest('main.builder'))grab(c);};
+  window.addEventListener('pointerover',over,true);return()=>{window.clearTimeout(t);window.removeEventListener('pointerover',over,true);};
+ },[view,net3d,three]);
+ /* v43 QA P2-15: cards that float over the map (coach, live guide) stack above the device tray on narrow screens */
+ useEffect(()=>{const m=document.querySelector('main.builder') as HTMLElement|null,tr=document.querySelector('main.builder .device-tray') as HTMLElement|null;if(!m)return;
+  if(!tr){m.style.setProperty('--atlas-tray-h','0px');return;}const ro=new ResizeObserver(()=>m.style.setProperty('--atlas-tray-h',`${Math.round(tr.getBoundingClientRect().height)}px`));ro.observe(tr);return()=>ro.disconnect();
+ });
  const [dockOpen,setDockOpen]=useState(false),[dockTab,setDockTab]=useState<DockTab>('events'),[dockH,setDockH]=useState(()=>{try{return Number(localStorage.getItem('atlas.dock.h'))||300;}catch{return 300;}});
  useEffect(()=>{try{localStorage.setItem('atlas.dock.h',String(Math.round(dockH)));}catch{/* private mode */}},[dockH]);
  const openDock=(t:DockTab)=>{setDockTab(t);setDockOpen(true);};
@@ -553,6 +569,13 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const [level,setLevelRaw]=useState<'beginner'|'intermediate'|'expert'>(()=>{try{const v=localStorage.getItem('network-atlas-level');return v==='intermediate'||v==='expert'?v:'beginner';}catch{return 'beginner';}});
  /* v40 first-day experience: start-screen answer, disclosure tier, first run, ladder; learn's Day-one / Protocol Lab homes */
  const ob=useOnboarding();
+ const worldReturnNow=useSyncExternalStore(worldReturn.subscribe,worldReturn.get);
+ /* v44: entering a site from the city — the site's 2D frame takes the shared view-transition name in the same commit as the
+    page change, so the city footprint (named atlas-site by the world view) morphs into it; cleared once the move is over */
+ useLayoutEffect(()=>{const r=worldReturnNow as (undefined|{at?:number;site?:string;siteId?:string});if(!r||worldMode||Date.now()-(r.at??0)>1500)return;
+  const sid=r.siteId??r.site;const el=(sid?document.querySelector(`[data-site-frame="${CSS.escape(String(sid))}"]`):document.querySelector('[data-site-frame]')) as HTMLElement|SVGElement|null;
+  if(!el)return;el.style.viewTransitionName='atlas-site';const t=window.setTimeout(()=>{el.style.viewTransitionName='';},1200);return()=>{window.clearTimeout(t);el.style.viewTransitionName='';};
+ },[worldReturnNow,worldMode]);
  const [learnHost,setLearnHost]=useState<null|'path'|'protolab'|'academy'>(null),[pingedOk,setPingedOk]=useState(false);
  const [checkOpen,setCheckOpen]=useState(false),[checkToken,setCheckToken]=useState(0);
  /* v41: the Check panel's current path for the 3D scenes (hardware's checkPath prop): the path's cables + the failing one */
@@ -735,7 +758,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  function update(next0:Board,message?:string,keepPath=false){
   setMoveUndo(null); // any other edit: "Undo move" would undo that edit instead
   const next=syncPowerFeeds(next0); // power cords decide PSU feed in racks with a PDU (service.ts)
-  setBoard(next);setUndoBoard(null);
+  setBoard(next);
+  /* v44: every destructive edit (remove / delete / clear / reset / erase / replace) gets the same Undo button, whichever panel made it */
+  if(message&&DESTRUCTIVE.test(message)&&next!==board){setUndoBoard(board);undoAfter.current=next;undoKind.current='delete';}else setUndoBoard(null);
   if(!keepPath){setHighlight([]);setHops([]);setTraceMessage('');}
   if(message)note(message);
  }
@@ -1086,8 +1111,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const to=zoomAt(target,b,factor,b.W/2,b.H/2,ZMIN(),ZMAX);pendingGlide.current=to;glideCamera(to,180);}
  const pendingGlide=useRef<Cam|null>(null),sheetSnapRef=useRef<'peek'|'half'|'full'>('half');
 
+ const siteFit=useRef<{ids:string[];until:number}|null>(null);
  function fitMap(only?:readonly string[]){ // (sheetSnapRef: phone bottom-sheet height) · only: frame just these devices (World ▸ Open in Network Builder)
-  const keep=Array.isArray(only)&&only.length?new Set(only):undefined;
+  const sf=siteFit.current&&Date.now()<siteFit.current.until?siteFit.current.ids:undefined; /* v44: just opened from the 3D city — any refit (view switch, workspace change) keeps framing that building */
+  const keep=Array.isArray(only)&&only.length?new Set(only):sf?new Set(sf):undefined;
   const boxes=board.devices.filter(v=>!keep||keep.has(v.id)).map(v=>{const [x,y]=nodeCoords(v),s=panelSpec(v),[kx,ky]=devScale2(v),w=s.w*kx,h=s.h*ky;return [x-w/2-20,y-h/2-30,x+w/2+20,y+h/2+70];});
   if(view==='dc'){board.racks.forEach((r,i)=>boxes.push([rackX(i)-30,TRAY_Y-96,rackX(i)+RACK_W+110,RACK_TOP+r.units*uhOf(r)+24])); /* v37: tray band + headers + the Front/Rear control stay in view */}
   if(!boxes.length){glideCamera({x:0,y:0,zoom:1});return;}
@@ -2063,7 +2090,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  },[showLegend,legendOpen,logicV]);
  // ── v34 header context: breadcrumb, unsaved work, selection chip ──
  const crumbSel=focus?('id' in focus?at(board,focus.id):at(board,focus.device)):pick?at(board,pick):undefined;
- const crumbs:{label:string;run?:()=>void}[]=worldMode?[{label:'World'}]:view==='network'?[{label:'Network Builder',run:()=>{setFocus(null);setPick('');}},{label:diagramShown?'Diagram':show2D?'2D map':'3D bench'},...(crumbSel?[{label:crumbSel.name}]:[]),...(focus?.kind==='port'&&crumbSel?[{label:realPortName(crumbSel,focus.port)}]:[])]
+ /* v44: one breadcrumb for where you are — World › site (when you came from the city) › workspace › view › device › port › panel */
+ const wr=worldReturnNow;
+ const worldCrumbs:{label:string;run?:()=>void;cls?:string}[]=!worldMode&&wr?[{label:'World',cls:'crumb-world',run:()=>{worldReturn.back();onNavigate?.('world');}},{label:wr.siteName}]:[];
+ const crumbs0:{label:string;run?:()=>void;cls?:string}[]=worldMode?[{label:'World'}]:view==='network'?[{label:'Network Builder',run:()=>{setFocus(null);setPick('');}},{label:diagramShown?'Diagram':show2D?'2D map':'3D bench'},...(crumbSel?[{label:crumbSel.name}]:[]),...(focus?.kind==='port'&&crumbSel?[{label:realPortName(crumbSel,focus.port)}]:[])]
   :[{label:'Data Center',run:()=>{setFocus(null);setPick('');}},...(board.sites?.find(x=>x.kind==='datacenter')?[{label:board.sites!.find(x=>x.kind==='datacenter')!.name}]:[]),{label:dcFloor?'Data hall floor plan':three?'3D racks':`Rack elevation (${dcSide})`},
    ...(crumbSel?.rack?[{label:board.racks.find(r=>r.id===crumbSel.rack)?.name??'Rack',run:()=>{setFocus(null);}},{label:crumbSel.zeroU?`0U ${crumbSel.zeroU.side}`:`U${crumbSel.unit}`},{label:crumbSel.name}]:crumbSel?[{label:'Staging bench'},{label:crumbSel.name}]:[])];
  const unsavedDevs=useMemo(()=>board.devices.flatMap(d=>{let n=0;try{n=noNetCfg(d)||isHost(d)?0:unsavedCount(d);}catch{n=0;}return n>0?[{id:d.id,name:d.name,n}]:[];}),
@@ -2078,6 +2108,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const howSessions=useRef(new Map<string,CliSession>());
  const typedHow=useMemo(()=>{if(!howto)return null;howSessions.current=new Map();try{return withTyping(howto,()=>rtRef.current,howSessions.current);}catch{return howto;}},[howto]);
  /** "Type it in the CLI / shell" for a step without its own apply: host steps go to the host's shell (Desktop), never the device CLI (QA P0-2) */
+ const panelCrumb=learnHost==='academy'?'Troubleshooting Academy':learnHost==='path'?'Learning path':learnHost==='protolab'?'Protocol Lab':typedHow?`How-to: ${typedHow.title}`:careerOpen?'Career':checkOpen?'Check my setup':'';
+ const crumbs=[...worldCrumbs,...crumbs0,...(panelCrumb&&!worldMode?[{label:panelCrumb,cls:'crumb-panel'}]:[])];
  const guideTypeCli=(device:string,lines:string[],shell?:'console'|'host')=>{const d=at(board,device);if(!d)return;
   if(shell==='host'||(isHost(d)&&!configurableByCli(d))){guideOpenCli(device,'host');let b=board;const out:string[]=[];for(const ln of lines){const r=runHostCommand(b,rt,device,ln);b=r.board;out.push(r.output.split('\n')[0]??'');}if(b!==board)update(b,`${d.name}: ${lines.join('; ')}`);else note(`${d.name}: ${out.filter(Boolean).slice(-1)[0]??'done'}`);return;}
   openCLI(device);runCommands({device,lines} as GuideCommands);};
@@ -2223,7 +2255,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        <span className="sb-count"><b>{multi.length}</b> selected{selCables.length?<> <small>· {selCables.length} cable{selCables.length===1?'':'s'}</small></>:null}</span>
        {multi.length>1&&<span className="sb-hint">{threeD?'Drag one on the bench to move all':'Drag one to move all'}</span>}
        {!threeD&&view==='network'&&!diagramShown&&multi.length>1&&<span className="sb-group" role="group" aria-label="Align"><button onClick={()=>alignSelection('top')} title="Align tops">Align tops</button><button onClick={()=>alignSelection('middle')} title="Put on one row">Same row</button><button onClick={()=>alignSelection('left')} title="Align left edges">Align left</button><button onClick={()=>alignSelection('distribute')} title="Even spacing left to right">Distribute</button></span>}
-       {!threeD&&view==='network'&&!diagramShown&&multi.length>0&&<span className="sb-group" role="group" aria-label="Edit"><button onClick={()=>duplicateSelection(multi)} title="Duplicate (Ctrl+D)">Duplicate</button><button onClick={()=>copySelection(multi)} title="Copy (Ctrl+C)">Copy</button><button onClick={pasteClip} disabled={!clip.current} title="Paste (Ctrl+V)">Paste</button></span>}
+       {view==='network'&&(threeD||!diagramShown)&&multi.length>0&&<span className="sb-group" role="group" aria-label="Edit"><button onClick={()=>duplicateSelection(multi)} title="Duplicate (Ctrl+D)">Duplicate</button><button onClick={()=>copySelection(multi)} title="Copy (Ctrl+C)">Copy</button><button onClick={pasteClip} disabled={!clip.current} title="Paste (Ctrl+V)">Paste</button></span>}
        <button className="sb-del" onClick={()=>removeSelection(multi,selCables)} title="Delete (Del / Backspace) — Undo with Ctrl+Z">Delete</button>
        <button onClick={()=>{setMulti([]);setSelCables([]);}} aria-label="Clear selection" title="Clear selection (Esc)">×</button>
       </div>);
@@ -2296,7 +2328,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     <div className="hud-status-bar v31-status">
      <div className={`notice hud-status${noticeStale?' stale':''}${noticeOpen?' open':''}${noticeToast?' fresh':''}${/^(Something just broke|Fault|Warning|No link|Doesn't fit|Can't|Cannot)/i.test(notice)?' warn':''}`} role="status" title={notice} onClick={()=>setNoticeOpen(o=>!o)}>{notice}</div>
      {moveUndo&&!(undoBoard&&board===undoAfter.current)&&<button className="undo-btn undo-move" title="Put the device back (Ctrl+Z)" onClick={()=>{setMoveUndo(null);undo();}}>Undo move</button>}
-     {undoBoard&&board===undoAfter.current&&<button className="undo-btn" onClick={()=>{setUndoBoard(null);undo();}}>{undoKind.current==='delete'?'Undo delete':'Restore previous workspace'}</button>} {/* v33 (B10): the button belongs to that delete only — any later change or an undo hides it */}
+     {undoBoard&&board===undoAfter.current&&<button className="undo-btn" title="Undo (Ctrl+Z)" onClick={()=>{setUndoBoard(null);undo();}}>{undoKind.current==='delete'?'Undo delete':'Restore previous workspace'}</button>} {/* v33 (B10): the button belongs to that delete only — any later change or an undo hides it */}
     </div>
  </>;
  live.current={connecting,view,multi,pick,toolMode,cam2d,board,showChassis,toolTap,selectOnCanvas,shift,removeById,point,onCtx,anchorFromDom,portTap,routeDragStart,mapCableDrag,openLink,cordCarry};
@@ -2354,7 +2386,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     <MenuBar menus={menus.filter(m=>menuShown(ob.tier,m.label))}/>
     {statusBar}
     {/* breadcrumb + selection live in the free right end of the workspace bar (one line, never squeezed by the menus) */}
-    {(crumbs.length>1||selChip)&&<div className="hud-context">{crumbs.length>1&&<nav className="breadcrumb" aria-label="You are here"><ol>{crumbs.map((c,i)=><li key={i}>{c.run&&i<crumbs.length-1?<button type="button" onClick={c.run}>{c.label}</button>:<span aria-current={i===crumbs.length-1?'location':undefined}>{c.label}</span>}</li>)}</ol></nav>}{selChip}</div>}
+    {(crumbs.length>1||selChip)&&<div className="hud-context">{crumbs.length>1&&<nav className="breadcrumb" aria-label="You are here"><ol>{crumbs.map((c,i)=><li key={i} className={c.cls}>{c.run&&i<crumbs.length-1?<button type="button" onClick={c.run} title={c.cls==='crumb-world'?'Glide back out to the 3D city':`Back to ${c.label}`}>{c.label}</button>:<span aria-current={i===crumbs.length-1?'location':undefined}>{c.label}</span>}</li>)}</ol></nav>}{selChip}</div>}
     <div className="hud-title">
      <h1>{worldMode?'World':view==='network'?'Network Builder':'Data Center'}</h1>
      <span className="workspace-counter">{board.devices.length} {board.devices.length===1?'device':'devices'} · {board.cables.length} {board.cables.length===1?'link':'links'}</span>
@@ -2401,7 +2433,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
 
     {worldMode&&!chassisOpen?<div className="world-host"><WorldView board={board} onChange={(nb,m)=>update(nb,m)} selectedDevice={sel?.id}
       onOpenDevice={id=>{select(id);setFocus({kind:'device',id});onNavigate?.('network');window.setTimeout(()=>zoomToDevice(id),60);}}
-      onOpenSite={sid=>{const ids=devicesIn(board,sid).map(d=>d.id),st=board.sites?.find(s=>s.id===sid);onNavigate?.(st?.kind==='datacenter'?'datacenter':'network');if(ids[0]){select(ids[0]);setMulti(ids.length>1?ids:[]);note(`${st?.name??'Site'}: ${ids.length} device${ids.length===1?'':'s'} selected and framed. Back to city returns to the 3D view.`);window.setTimeout(()=>fitRef.current(ids),60);}}}
+      onOpenSite={sid=>{const ids=devicesIn(board,sid).map(d=>d.id),st=board.sites?.find(s=>s.id===sid);onNavigate?.(st?.kind==='datacenter'?'datacenter':'network');if(ids[0]){select(ids[0]);setMulti(ids.length>1?ids:[]);note(`${st?.name??'Site'}: ${ids.length} device${ids.length===1?'':'s'} selected and framed. Back to city returns to the 3D view.`);siteFit.current={ids,until:Date.now()+8000};window.setTimeout(()=>fitRef.current(ids),60);}}}
       health={sid=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));const bad=allAdvice.some(a=>ids.has(a.target.device)&&a.kind==='fix'&&a.priority>=85),warn=allAdvice.some(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60);return bad?'bad':warn?'warn':'ok';}}
       healthDetail={(sid:string)=>{const ids=new Set(devicesIn(board,sid).map(d=>d.id));return allAdvice.filter(a=>ids.has(a.target.device)&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60).slice(0,3).map(a=>a.title).concat(siteWarnings(board,sid).slice(0,3));}}/></div>
     :view==='dc'&&dcFloor&&!chassisOpen?<div className="dc-floor-host"><DcFloor board={board} siteId={dcFloorId} navTool={spacePan||toolMode==='pan'?'pan':'select'} {...(dcShow?{mode:dcShow.mode,view:dcShow.view,focus:dcShow.focus}:{})} insetLeft={0} onChange={(nb,m)=>update(nb,m)} {...({onMessage:(m:string)=>note(m)} as object)} onOpenRack={rid=>{setDcFloor(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: drag gear into it, or open the 3D racks view.`);}}} onOpenDevice={id=>{setDcFloor(false);select(id);setFocus({kind:'device',id});}} render3D={hallId=><DcHall3D board={board} siteId={dcFloorId} hallId={hallId} onPortHover={onPortHover3d} {...({onOpenRack:(rid:string)=>{setDcFloor(false);setThree(false);const r=board.racks.find(x=>x.id===rid);if(r){setPlacement(r.id);note(`Rack ${r.name}: elevation open — drag gear into it, or switch to 3D racks.`);}}} as object)} heatMap onPickRack={rid=>note(`Rack ${board.racks.find(r=>r.id===rid)?.name??rid}`)}/>}/></div>
@@ -2564,6 +2596,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         const sid=`stack:${[x.id,under.id].sort().join(':')}`;
         return <path key={sid} d={`M${ux-56} ${uy} C ${ux-74} ${uy}, ${cx-74} ${cy}, ${cx-56} ${cy}`} fill="none" className={highlight.includes(sid)?'verified-cable':x.stackBackplane?'stack-ring':'copper-cable'}/>;
        })}
+       {view==='network'&&show2D&&<SiteFrames board={board} box={v=>{const [x,y]=nodeCoords(v),ps=panelSpec(v),[kx,ky]=devScale2(v);return [x-ps.w*kx/2,y-ps.h*ky/2,x+ps.w*kx/2,y+ps.h*ky/2];}}/>/* v44: each building's devices in a labelled site frame */}
        {view==='network'&&svcCords()/* network map: power/console cords under the data cables */}
        {view==='network'&&cableLayer}
        {guideOpen&&exTask?.ghost&&show2D&&(()=>{const g=exTask.ghost,da=at(board,g.a.device),db=at(board,g.b.device);if(!da||!db||!ports(da).includes(g.a.port)||!ports(db).includes(g.b.port))return null;const [ax,ay]=portCoords(da,g.a.port),[bx,by]=portCoords(db,g.b.port),sg=60;const d=`M${ax} ${ay} C ${ax} ${ay+sg}, ${bx} ${by+sg}, ${bx} ${by}`;const col=cableColor(board,{id:'ghost',a:g.a,b:g.b,media:/cat6/.test(g.type)?'copper':'fiber',type:g.type} as Cable,'type').color;

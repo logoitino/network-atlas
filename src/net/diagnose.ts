@@ -8,7 +8,7 @@
 import type {Board,Device,Cable} from '../board.ts';
 import {at,ports} from '../board.ts';
 import type {GuideTarget} from '../learn/howto.ts';
-import {buildCtx,deliver,hostAddressOf,isHostDev,isRouterDev,isL2Port,ospfArea,isPassive,wifiAssociations,ifName,shortIf,BCAST,Rec,voiceOf,type Ctx,type L3If} from './topology.ts';
+import {fhrpVipMismatches,fhrpSplits,buildCtx,deliver,hostAddressOf,isHostDev,isRouterDev,isL2Port,ospfArea,isPassive,wifiAssociations,ifName,shortIf,BCAST,Rec,voiceOf,type Ctx,type L3If} from './topology.ts';
 import {portProfile} from '../switching.ts';
 import {createNetRuntime,isInternetNode} from './engine.ts';
 import {isIp,sameNet,netOf,maskLen,ip2n,n2ip} from './ip.ts';
@@ -142,6 +142,7 @@ function gatewayFix(c:Ctx,h:Device):Pick<Fault,'fix'>{const a=hostAddressOf(h);i
 /** why a host cannot reach its gateway at Layer 2 (VLAN mismatch, trunk, missing VLAN, no gateway at all) */
 function gatewayL2(x:Ctx2,h:Device,nic:L3If,gw:string):boolean{const {b,c}=x;const {got,drops}=l2From(c,nic);if(got.some(i=>i.ip===gw))return false;
  const g=owner(c,gw);const acc=accessOf(b,h);const hv=acc&&isL2Port(acc.sw,acc.port)?portProfile(acc.sw,acc.port):undefined;const hvlan=hv?.mode==='access'?hv.vlan:undefined;
+ if(!g&&fhrpVipFaults(x,mm=>mm.members.some(m=>m.vip===gw)||sameNet(gw,mm.subnet,hostAddressOf(h).mask??'255.255.255.0')))return true;
  if(!g){const a=hostAddressOf(h);const l3=b.devices.find(d=>isRouterDev(d)&&d.kind==='switch'&&(c.ifs.get(d.id)??[]).length)??b.devices.find(d=>d.kind==='switch'&&got.some(i=>i.dev.id===d.id));
   add(x,{layer:'network',severity:'error',title:`Nothing answers ${h.name}'s gateway address ${gw}`,why:{beginner:`${h.name} sends off-network traffic to ${gw}, but no router or switch has that address.`,expert:`No interface owns ${gw} (expected an SVI / router interface in ${hvlan!==undefined?`VLAN ${hvlan}`:'this subnet'}).`},evidence:[`no ARP reply for ${gw}`],targets:[tDev(h.id)],hop:{device:h.id},
    ...(l3&&hvlan!==undefined&&a.mask?{fix:{label:`Create the VLAN ${hvlan} gateway ${gw} on ${l3.name}`,intents:[{device:l3.id,intent:'svi',params:{vlan:hvlan,ip:gw,mask:a.mask}},{device:l3.id,intent:'ip-routing',params:{}}],apply:edit(l3.id,y=>{const n=net(y);n.svis={...(n.svis??{}),[String(hvlan)]:{ip:gw,mask:a.mask!}} as never;n.ipRouting=true;})}}:{})});return true;}
@@ -175,6 +176,20 @@ function gatewayL2(x:Ctx2,h:Device,nic:L3If,gw:string):boolean{const {b,c}=x;con
  if(drops.length){const d0=drops[0];const sd=at(b,d0.device);add(x,{layer:'datalink',severity:'error',title:`${h.name} cannot reach its gateway ${gw} at Layer 2: ${d0.reason}`,why:{beginner:`Frames from ${h.name} stop at ${sd?.name??'a switch'} before reaching the gateway.`,expert:d0.reason},evidence:drops.slice(0,3).map(d=>d.reason),targets:sd?[d0.port?tPort(sd.id,d0.port):tDev(sd.id)]:[],hop:{device:d0.device,inPort:d0.port}});return true;}
  add(x,{layer:'datalink',severity:'error',title:`${h.name} is not in the same Layer 2 network as its gateway ${gw} (${g.dev.name} ${g.name})`,why:{beginner:`There is no switched path from ${h.name} to ${g.dev.name}.`,expert:`ARP for ${gw} from ${h.name} reaches no interface owning it.`},evidence:[`broadcast from ${h.name} reaches: ${got.map(i=>`${i.dev.name} ${i.name}`).slice(0,5).join(', ')||'nothing'}`],targets:[tDev(h.id),tDev(g.dev.id)],hop:{device:h.id}});return true;}
 
+// ------------------------------------------------------------------ FHRP
+/** HSRP/VRRP peers with different virtual IPs: which member is wrong (not the VIP the hosts use / the majority), and the fix */
+function fhrpVipFaults(x:Ctx2,filter:(m:ReturnType<typeof fhrpVipMismatches>[number])=>boolean):boolean{const {b,c}=x;let any=false;
+ for(const mm of fhrpVipMismatches(b).filter(filter)){const [net0,]=[mm.subnet];
+  const hostGw=new Map<string,number>();for(const h of b.devices.filter(d=>isHostDev(d))){const g=hostAddressOf(h).gateway;if(g&&mm.members.some(m=>sameNet(g,m.vip,'255.255.255.255')||m.vip===g))hostGw.set(g,(hostGw.get(g)??0)+1);}
+  const votes=new Map<string,number>();for(const m of mm.members)votes.set(m.vip,(votes.get(m.vip)??0)+1+(hostGw.get(m.vip)??0)*10);
+  const right=[...votes].sort((p,q)=>q[1]-p[1])[0][0];const wrong=mm.members.filter(m=>m.vip!==right);void net0;
+  const act=mm.members.find(m=>(c.ifs.get(m.device)??[]).some(i=>i.vip&&i.ip===m.vip));const P=mm.proto==='hsrp'?'HSRP':'VRRP';const N=(id:string)=>at(b,id)?.name??id;
+  const title=`${P} group ${mm.group}: ${mm.members.map(m=>`${N(m.device)} VIP ${m.vip.split('.').slice(-1)[0]==='0'?m.vip:'.'+m.vip.split('.').pop()}`).join(' vs ')} — split`;
+  add(x,{layer:'network',severity:'error',title,why:{beginner:`The routers sharing the default gateway disagree on its address. ${act?`${N(act.device)} is active and answers ${act.vip}`:'Only one address is answered'}; ${wrong.map(w=>`${N(w.device)} has ${w.vip}`).join(', ')}, so if the active router fails, hosts using ${right} lose their gateway.`,expert:`${mm.subnet}: ${P} group ${mm.group} virtual IPs differ (${mm.members.map(m=>`${N(m.device)} ${m.iface} ${m.vip}`).join(', ')}) — ${mm.proto==='hsrp'?'%HSRP-4-DIFFVIP1 on the standby':'VRRP address-list mismatch'}; hosts use ${right}.`},
+   evidence:mm.members.map(m=>`${N(m.device)} ${m.iface}: ${mm.proto==='hsrp'?'standby':'vrrp'} ${mm.group} ip ${m.vip} (priority ${m.priority})`),targets:mm.members.map(m=>tDev(m.device)),hop:{device:wrong[0].device},
+   fix:{label:`Set ${P} group ${mm.group} VIP to ${right} on ${wrong.map(w=>`${N(w.device)} ${w.iface}`).join(' and ')}`,intents:wrong.map(w=>({device:w.device,intent:mm.proto==='hsrp'?'hsrp':'vrrp',params:{...(w.vlan!==undefined?{vlan:w.vlan}:{port:w.port}),group:Number(mm.group),vip:right,priority:w.priority}})),
+    apply:(bb:Board)=>{let y=bb;for(const w of wrong)y=edit(w.device,d=>{const sb=w.vlan!==undefined?(d.net!.svis![String(w.vlan)] as {standby?:Record<string,{ip?:string}>}).standby:(d.net!.ifaces![w.port!] as {standby?:Record<string,{ip?:string}>}).standby;if(sb?.[mm.group])sb[mm.group].ip=right;})(y);return y;}}});any=true;}
+ return any;}
 // ------------------------------------------------------------------ routing / OSPF
 /** OSPF neighbors that should form on a device's segments but do not, with the cause */
 export function ospfIssues(c:Ctx,d:Device):{me:L3If;peer:L3If;cause:string;fix?:Fault['fix'];title:string}[]{const out:ReturnType<typeof ospfIssues>=[];if(!d.net?.ospf)return out;
@@ -271,7 +286,7 @@ function natFault(x:Ctx2,src:Device,isp:Device,R:string){const {b,c}=x;
 function labelOf(b:Board,g:Goal):string{const N=(id:string)=>at(b,id)?.name??id;const T=(t:string|{ip:string})=>typeof t==='string'?N(t):t.ip;
  switch(g.kind){case 'reach':return `${N(g.from)} ${g.expect==='block'?'cannot reach':'reaches'} ${T(g.to)}${g.port?` (${g.proto??'tcp'}/${g.port})`:''}`;case 'getDhcp':return `${N(g.host)} gets an address by DHCP`;case 'internet':return `${N(g.host)} reaches the internet`;
   case 'vlanMember':return `${N(g.host)} is in VLAN ${g.vlan}`;case 'redundancy':return `${N(g.from)} still reaches ${T(g.to)} when ${g.fail.device?N(g.fail.device):g.fail.cable?'that cable':`${N(g.fail.port!.device)} ${g.fail.port!.port}`} fails`;
-  case 'routeLearned':return `${N(g.device)} learns ${g.prefix}${g.protocol?` by ${g.protocol.toUpperCase()}`:''}`;case 'neighborUp':return `${N(g.device)} has a ${g.protocol.toUpperCase()} neighbor${g.peer?` ${N(g.peer)}`:''}`;case 'wifiJoin':return `${N(g.client)} joins Wi-Fi${g.ssid?` ${g.ssid}`:''}`;
+  case 'routeLearned':return `${N(g.device)} learns ${g.prefix}${g.protocol?` by ${g.protocol.toUpperCase()}`:''}`;case 'neighborUp':return g.protocol==='hsrp'?`${N(g.device)}'s gateway redundancy (HSRP/VRRP) peers agree`:`${N(g.device)} has a ${g.protocol.toUpperCase()} neighbor${g.peer?` ${N(g.peer)}`:''}`;case 'wifiJoin':return `${N(g.client)} joins Wi-Fi${g.ssid?` ${g.ssid}`:''}`;
   case 'linkUp':return `${N(g.a.device)} ↔ ${N(g.b.device)} link is up`;}}
 
 function pathOf(r:SimResult):Diagnosis['path']{const out:NonNullable<Diagnosis['path']>=[];for(const e of r.events){if(e.action!=='forward'&&e.action!=='send'&&e.action!=='receive')continue;if(e.kind==='ARP')continue;if(out.at(-1)?.device===e.device)continue;out.push({device:e.device,...(e.fromPort?{inPort:e.fromPort}:{}),...(e.toPort?{outPort:e.toPort}:{})});if(out.length>24)break;}return out;}
@@ -340,6 +355,9 @@ export function diagnoseGoal(b0:Board,rt0:NetRuntime|undefined,goal:Goal):Diagno
    if(goal.protocol==='bgp'){const s=x.c.bgpInfo.get(d.id)??[];const est=s.filter(p=>p.state==='Established');if(est.length&&(!goal.peer||est.some(p=>at(b0,goal.peer!)&&ipOf(x.c,at(b0,goal.peer!)!)===p.peer)))return done(b0,[],true,`Works: ${est.length} BGP session(s) Established`);
     for(const p of s.filter(q=>q.state!=='Established'))add(x,{layer:'network',severity:'error',title:`${d.name}: BGP neighbor ${p.peer} is ${p.state}`,why:{beginner:'The BGP session is not up: check the neighbor address, remote AS on both sides, and that the routers can reach each other.',expert:`neighbor ${p.peer} remote-as ${p.remoteAs}: ${p.state}`},evidence:[`${p.peer} ${p.state}`],targets:[tDev(d.id)]});
     if(!x.out.length)add(x,{layer:'network',severity:'error',title:`${d.name} has no BGP neighbors configured`,why:{beginner:'Add BGP neighbors.',expert:'no neighbors'},evidence:[],targets:[tDev(d.id)]});return done(b0,x.out,false,'');}
+   if(goal.protocol==='hsrp'){if(fhrpVipFaults(x,mm=>mm.members.some(m=>m.device===d.id)))return done(b0,x.out,false,'');const sp=fhrpSplits(b0).filter(f=>f.devices.includes(d.id));
+    for(const f of sp)add(x,{layer:'network',severity:'error',title:`Group ${f.group} (${f.vip}): two active gateways — ${f.why}`,why:{beginner:'The gateway routers do not hear each other, so both act as the active gateway.',expert:f.why},evidence:[f.why],targets:f.devices.map(tDev),hop:{device:d.id}});
+    return x.out.length?done(b0,x.out,false,''):done(b0,[],true,`Works: ${d.name}'s HSRP/VRRP groups agree with their peers`);}
    return done(b0,[],true,`${goal.protocol.toUpperCase()} check not modelled in detail`);}
   case 'wifiJoin':{const x=mk(b0);const cl=at(b0,goal.client);if(!cl)return done(b0,[],false,'unknown client');const a=wifiAssociations(b0).find(w=>w.client.id===cl.id);
    if(a?.ap&&(!goal.ssid||a.ssid===goal.ssid))return done(b0,[],true,`Works: ${cl.name} joined ${a.ssid} on ${a.ap.name}`);
@@ -382,7 +400,9 @@ export function inferGoals(b:Board):{goal:Goal;label:string;why:string}[]{const 
  if(inet)for(const h of reps)push({kind:'internet',host:h.id},'an internet connection exists');
  // same-subnet neighbors (switching only)
  if(!routing)for(const h of hosts)for(const o of hosts){if(h.id>=o.id)continue;const a=hostAddressOf(h),z=hostAddressOf(o);if(a.ip&&z.ip&&a.mask&&sameNet(z.ip,a.ip,a.mask)){push({kind:'reach',from:h.id,to:o.id},'hosts on the same network reach each other');break;}}
- const seen=new Set<string>();return out.filter(g=>{const k=JSON.stringify(g.goal);if(seen.has(k))return false;seen.add(k);return true;}).slice(0,24);}
+ /* every first-hop redundancy group: its peers must agree (VIP, version, auth) */
+ {const fh=new Set<string>();for(const d of b.devices){const n=d.net;if(!n||d.kind==='patch')continue;const has=Object.values(n.svis??{}).some(x=>x.standby&&Object.keys(x.standby).length)||Object.values(n.ifaces??{}).some(x=>x.standby&&Object.keys(x.standby).length);if(!has)continue;const nets=[...Object.values(n.svis??{}),...Object.values(n.ifaces??{})].filter(x=>x.standby&&x.ip&&x.mask).map(x=>netOf(x.ip!,x.mask!));if(nets.some(z=>fh.has(z)))continue;nets.forEach(z=>fh.add(z));push({kind:'neighborUp',device:d.id,protocol:'hsrp'},'gateway-redundancy peers must agree on the virtual IP, version and authentication');}}
+ const seen=new Set<string>();return out.filter(g=>{const k=JSON.stringify(g.goal);if(seen.has(k))return false;seen.add(k);return true;}).slice(0,30);}
 export function checkSetup(b:Board,rt?:NetRuntime):Diagnosis[]{const r=inferGoals(b).map(g=>{const d=diagnoseGoal(b,rt,g.goal);
   /* an inferred host-to-host goal that fails only on an access list / zone policy is most likely deliberate isolation (guest, cameras): report it, not as a failure */
   if(!d.ok&&((g.goal.kind==='reach'&&typeof g.goal.to==='string')||g.goal.kind==='internet')&&d.faults[0]?.layer==='policy'&&/access list|policy|zone/.test(d.faults[0].title)){return {...d,ok:true,faults:d.faults.map(f=>({...f,severity:'info' as const})),summary:`Blocked on purpose? ${d.faults[0].title} — keep it if this isolation is intended`};}

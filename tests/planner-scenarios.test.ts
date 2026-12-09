@@ -59,6 +59,10 @@ test('dual-ISP campus replays from factory on every vendor',()=>{
   assert.deepEqual(r.problems.map(p=>p.reason),[],`${vendor}: the guide did not apply cleanly`);
   for(const v of plan.buildGuide.filter(s=>s.phase==='verify'&&s.check)){
    const res=v.check!(r.board as Board);assert.ok(res.ok,`${vendor}: ${v.title} — ${res.detail}`);}
+  // backup defaults keep their distance through the rebuild: an equal-cost second default would send traffic for
+  // the primary router out through the backup one (EOS/NX-OS write it as `ip route P/L NH DISTANCE`)
+  for(const sw of ['D-SW1','D-SW2']){const rr=(r.board as Board).devices.find(d=>d.name===sw)!.net?.routes??[];
+   assert.ok(rr.some(x=>x.prefix==='0.0.0.0'&&(x as {ad?:number}).ad===10),`${vendor}: ${sw} lost the distance on its backup default`);}
   // the shared gateway survives the rebuild, in that vendor's own syntax
   const d1=(r.board as Board).devices.find(d=>d.name==='D-SW1')!;
   const sb=d1.net?.svis?.['10']?.standby?.['10'];

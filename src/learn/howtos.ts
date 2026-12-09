@@ -94,7 +94,7 @@ export const HOWTO_META:HowToMeta[]=[
    {title:'Microbursts drop RDMA',symptom:'Retransmits at low average load.',fix:'ECN marking thresholds; check buffer profile.',layer:2,drill:'microburst'}],
   realGear:[{title:'In-network reduction (SHARP)',why:'Not simulated.',how:['Enable SHARP on the IB fabric manager for the job partition']}],
   verify:['Every GPU NIC link up at 800G','Two spine paths for every leaf','The AI job reaches its bandwidth target']},
- {id:'dual-isp-campus',level:'intermediate',category:'WAN & sites',vendors:['Cisco','Dell'],minutes:90,
+ {id:'dual-isp-campus',level:'intermediate',category:'WAN & sites',vendors:['Cisco','Arista','Juniper','HPE Aruba','Dell'],minutes:90,
   routing:'R1 and R2 each have a circuit to both providers and NAT the campus behind their primary circuit; four routed /24 links join them to D-SW1 and D-SW2, which default to their own router and fall back to the other; the user VLANs live on the distribution SVIs.',
   security:'Only the edge routers face the internet (per-egress NAT overload: one rule per provider circuit, no inbound translations); the access layer is pure layer 2 with spanning tree blocking the redundant uplinks; management by SSH.',
   faults:[{title:'HSRP without preempt',symptom:'After D-SW1 comes back, D-SW2 keeps answering for the .1 gateway.',fix:'standby <vlan> preempt on D-SW1 (priority 110).',layer:3},
@@ -144,11 +144,11 @@ function enrich(s:GuideStep,target:Board):GuideStep{
 }
 /** Build a scenario how-to: the unconfigured start board, the planner's ordered steps (with Show-me targets), then the
     real-gear steps for what the lab cannot verify. `mode:'simple'` hides the pro-install extras and real-gear details. */
-export type HowToVendor='cisco'|'fortinet'|'meraki';
+export type HowToVendor='cisco'|'fortinet'|'meraki'|'arista'|'juniper'|'aruba';
 /** Vendor variants a scenario offers (the library's vendor filter picks one). */
-export const HOWTO_VARIANTS:Partial<Record<ScenarioId,{vendor:HowToVendor;label:string}[]>>={'sdwan-branch':[{vendor:'cisco',label:'Cisco C8300 (IP SLA + tracked routes, PBR)'},{vendor:'fortinet',label:'FortiGate SD-WAN (config system sdwan)'},{vendor:'meraki',label:'Meraki MX (SD-WAN & traffic shaping)'}]};
+export const HOWTO_VARIANTS:Partial<Record<ScenarioId,{vendor:HowToVendor;label:string}[]>>={'dual-isp-campus':[{vendor:'cisco',label:'Cisco (Catalyst, HSRP)'},{vendor:'arista',label:'Arista (7280, VRRP)'},{vendor:'juniper',label:'Juniper (EX4400, VRRP)'},{vendor:'aruba',label:'HPE Aruba (CX, VRRP)'}],'sdwan-branch':[{vendor:'cisco',label:'Cisco C8300 (IP SLA + tracked routes, PBR)'},{vendor:'fortinet',label:'FortiGate SD-WAN (config system sdwan)'},{vendor:'meraki',label:'Meraki MX (SD-WAN & traffic shaping)'}]};
 /** Library vendor name → variant. */
-export const variantFor=(id:ScenarioId,vendor?:string):HowToVendor|undefined=>{const v=HOWTO_VARIANTS[id];if(!v||!vendor)return;const k=vendor.toLowerCase();return v.find(x=>k.includes(x.vendor)||(x.vendor==='fortinet'&&/forti/.test(k)))?.vendor;};
+export const variantFor=(id:ScenarioId,vendor?:string):HowToVendor|undefined=>{const v=HOWTO_VARIANTS[id];if(!v||!vendor)return;const k=vendor.toLowerCase();return v.find(x=>k.includes(x.vendor)||(x.vendor==='fortinet'&&/forti/.test(k))||(x.vendor==='aruba'&&/hpe|aruba/.test(k)))?.vendor;};
 export function buildHowTo(id:ScenarioId,mode:GuideMode='simple',o:{vendor?:HowToVendor}={}):HowTo&{facts:ReturnType<typeof howToFacts>;meta:HowToMeta;vendor?:HowToVendor}{
  const info=scenarioInfo(id),meta=howToMeta(id);if(!info||!meta)throw new Error(`Unknown how-to ${id}`);
  const ov=o.vendor?{vendor:o.vendor} as never:{};

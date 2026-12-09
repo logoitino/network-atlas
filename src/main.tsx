@@ -140,9 +140,9 @@ function Workspace(){
  const [start,setStart]=useState(wantsStart);
  const [page,setPage]=useState<LabPage>(labPage);
  const ob=useOnboarding();
- useEffect(()=>{const update=()=>{if(location.hash==='#start'){setStart(true);return;}setPage(labPage());};addEventListener('hashchange',update);return()=>removeEventListener('hashchange',update);},[]);
+ useEffect(()=>{const update=()=>{if(location.hash==='#start'){setStart(true);return;}const next=labPage();withViewTransition(()=>setPage(next),{kind:'page'});};addEventListener('hashchange',update);return()=>removeEventListener('hashchange',update);},[]);
  const [drawer,setDrawer]=useState(()=>innerWidth>=1100);
- function go(next:LabPage){withViewTransition(()=>setPage(next));if(location.hash!=='#'+next)location.hash=next;}
+ function go(next:LabPage){withViewTransition(()=>setPage(next),{kind:'page'});if(location.hash!=='#'+next)location.hash=next;}
  return <>
   {start&&<StartScreen onDone={()=>{setStart(false);try{localStorage.setItem(FIRST_KEY,'1');}catch{/* */}go('network');}}/>}
   <nav className="workspaces" aria-label="Lab workspaces">

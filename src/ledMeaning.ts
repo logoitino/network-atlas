@@ -149,7 +149,11 @@ export const CATALYST_MODES=[{mode:'STAT',meaning:'link / activity (default)'},{
 
 /** What one LED means right now: `ledId` is 'led:SYST' (system) or 'port:<slot>' (port LED), on device `devId`. */
 export function ledMeaning(b:Board,devId:string,ledId:string,level:Level='beginner',lookHint?:string,rt?:unknown):LedMeaning|undefined{
- const d=at(b,devId);if(!d)return;const fam=familyOfBrand(panelSpec(d).brand),model=panelSpec(d).model;
+ const d=at(b,devId);
+ // a faceplate shown for a device that is not on this board (catalog / tray previews): explain the look from the generic tables
+ if(!d){if(!lookHint)return;const port=ledId.startsWith('port:'),name=ledId.replace(/^(led|port):/,''),rows=port?PORT_ROWS.generic:TABLE[ledRole(ledId)],row=pick(rows,lookHint)??(port?undefined:pick(TABLE.SYS,lookHint));if(!row)return;
+  return {id:ledId,device:devId,title:port?`${name} port LED`:`${name} LED`,look:lookHint,rowLook:row.look,colour:row.colour,hz:row.hz,meaning:say(row,level),causes:row.causes,check:row.check,related:{kind:port?'port':'system'}};}
+ const fam=familyOfBrand(panelSpec(d).brand),model=panelSpec(d).model;
  if(ledId.startsWith('port:')){
   const p=ledId.slice(5);if(!ports(d).includes(p))return;const st=portStat(b,d,p),pl=portLinkLed(fam,model,(st.state??'notconnect') as never,{speed:st.speed,util:st.counters?.util,reason:st.reason});
   const look=lookHint??lookOf(pl),row=pick(d.kind==='server'?NIC:PORT_ROWS[fam],look);if(!row)return;
@@ -160,12 +164,12 @@ export function ledMeaning(b:Board,devId:string,ledId:string,level:Level='beginn
   else if(st.state==='up')live=`${name} up at ${st.speed>=1000?`${st.speed/1000} Gb/s`:`${st.speed} Mb/s`}${st.counters?.util?` · ${Math.round(st.counters.util)} % busy`:''}`;
   else if(st.state==='disabled')live=`${name} is administratively shut down`;
   else if(st.reason)live=`${name}: ${st.reason}`;
-  return {id:ledId,device:d.id,title:`${name} port LED: ${look}`,look,rowLook:row.look,colour:row.colour,hz:pl.hz,meaning:say(row,level),causes:row.causes,check:row.check,...(live?{live}:{}),related:{kind:'port',ref:p}};
+  return {id:ledId,device:d.id,title:`${name} port LED`,look,rowLook:row.look,colour:row.colour,hz:pl.hz,meaning:say(row,level),causes:row.causes,check:row.check,...(live?{live}:{}),related:{kind:'port',ref:p}};
  }
  const role=ledRole(ledId);let ls;try{ls=ledState(b,d,ledId.startsWith('led:')?ledId:`led:${ledId}`);}catch{ls=undefined;}
  const look=(lookHint??ls?.look??'off').replace(/^solid off$/,'off'),bare=ledId.replace(/^led:/,'').replace(/#\d+$/,'');const rows=deviceRows(d,bare)??VENDOR[fam]?.[role]??TABLE[role];const row=pick(rows,look)??pick(TABLE.SYS,look);if(!row)return;
  const name=ledId.replace(/^led:/,'');
- return {id:ledId,device:d.id,title:`${name} LED: ${look}`,look,rowLook:row.look,colour:row.colour,hz:ls?.blink&&ls.hz&&!lookHint?ls.hz:row.hz,meaning:say(row,level),causes:row.causes,check:row.check,...(ls?.meaning?{live:ls.meaning}:{}),
+ return {id:ledId,device:d.id,title:`${name} LED`,look,rowLook:row.look,colour:row.colour,hz:ls?.blink&&ls.hz&&!lookHint?ls.hz:row.hz,meaning:say(row,level),causes:row.causes,check:row.check,...(ls?.meaning?{live:ls.meaning}:{}),
   related:{kind:role==='PSU'||role==='PWR'?'psu':role==='FAN'||role==='ENV'||role==='TMP'?'fan':role==='STACK'||role==='MST'?'stack':role==='POE'?'poe':'system'}};
 }
 /** Table blink rate (Hz) of a status LED look on this device — what the 3D and 2D renderers use when the live state carries

@@ -58,7 +58,7 @@ test('OSPF interface table + LSDB; syslog on link down, adjacency loss, config c
  assert.equal(ospfInterfaces(b,rs[0].id)[0].state,'DROTHER');assert.deepEqual(ospfInterfaces(b,rs[0].id)[0].neighbors,{full:2,total:3});
  const db=ospfDatabase(b,rs[0].id);assert.equal(db.filter(l=>l.type==='router').length,4);assert.deepEqual(db.filter(l=>l.type==='network').map(l=>[l.linkId,l.advRouter]),[['10.0.0.4','4.4.4.4']]);
  rt.logs(b,rs[0].id);rs[0].disabled=['Cu1'];const lg=rt.logs(b,rs[0].id);
- assert.ok(lg.some(l=>/^\*Mar  1 \d\d:\d\d:\d\d\.\d{3}: %LINK-3-UPDOWN: Interface GigabitEthernet0\/0\/0, changed state to administratively down$/.test(l)),lg.join('\n'));
+ assert.ok(lg.some(l=>/^\*?[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d\.\d{3}: %LINK-3-UPDOWN: Interface GigabitEthernet0\/0\/0, changed state to administratively down$/.test(l)),lg.join('\n'));
  assert.ok(lg.some(l=>/%OSPF-5-ADJCHG: Process 1, Nbr 4\.4\.4\.4 on GigabitEthernet0\/0\/0 from FULL to DOWN, Neighbor Down: Interface down or detached/.test(l)));
  rs[1].net!.ospf!.networks=[];assert.ok(rt.logs(b,rs[1].id).some(l=>/%SYS-5-CONFIG_I/.test(l)));
  assert.ok(rt.logs(b,rs[3].id).some(l=>/Nbr 2\.2\.2\.2 .*FULL to DOWN, Neighbor Down: Dead timer expired/.test(l)));

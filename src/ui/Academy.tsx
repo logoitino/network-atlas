@@ -2,7 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Board} from '../board';
 import type {LearnerLevel} from '../learn/levels';
 import {TICKETS,ticket,startTicket,causeChoices,identify,repairChoices,applyRepair,checkSolved,coachQuestions,answerCoach,hint,review,completeTicket,dueDrills,answerDrill,nextTicket,levelOf,BADGES,METHODS,emptyAcademy,recordCommand,
- type Session,type AcademyProgress,type Review,type Tier,type QuickDrill,generateTicket,startGenerated,checkGenerated,incidentOf,incidentEvents} from '../learn/academy';
+ type Session,type AcademyProgress,type Review,type Tier,type QuickDrill,generateTicket,startGenerated,checkGenerated,incidentOf,incidentEvents,labLogins,setJournalNote,type Ticket} from '../learn/academy';
 import {explainAny} from '../learn/explain';
 import {mentor} from '../learn/mentor';
 import './academy.css';
@@ -18,14 +18,17 @@ const mmss=(s:number)=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(
 export function Academy({board,level='beginner',progress,onProgress,onBoard,onShow,onCommands,onClose}:Props){
  const p=progress??emptyAcademy();
  const [run,setRun]=useState<{id:string;session:Session;faultIds:Record<string,string>;broken:Board}|null>(null);
+ const [saved,setSaved]=useState<{entry:string}|null>(null);
  const [now,setNow]=useState(Date.now()),[msg,setMsg]=useState<{text:string;ok?:boolean}|null>(null),[rev,setRev]=useState<Review|null>(null),[mine,setMine]=useState(''),[earned,setEarned]=useState<string[]>([]),[drill,setDrill]=useState<{d:QuickDrill;picked?:number}|null>(null);
- const t=run?ticket(run.id)!:undefined;const qs=useMemo(()=>t&&run?coachQuestions(t,run.broken):[],[t,run?.broken]);// eslint-disable-line react-hooks/exhaustive-deps
+ const t=run?ticket(run.id)!:undefined;
+ /* XP, streak, badges and the journal entry are saved the moment a ticket ends (solved or given up) — Back never loses them */
+ const finish=(tk:Ticket,ses:Session,rv:Review)=>{if(saved)return;const r=completeTicket(p,tk,ses,rv.score,{questions:qs});onProgress(r.progress);setSaved({entry:r.progress.journal[r.progress.journal.length-1].id});setEarned(r.earned.length?r.earned:['__saved']);if(r.levelUp)setMsg({text:mentor('level-up',{title:r.levelUp},level).text,ok:true});};const qs=useMemo(()=>t&&run?coachQuestions(t,run.broken):[],[t,run?.broken]);// eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!run||run.session.fixedAt)return;const h=window.setInterval(()=>setNow(Date.now()),1000);return()=>window.clearInterval(h);},[run]);
  const runRef=useRef(run);runRef.current=run;
  useEffect(()=>onCommands?.((d,l)=>{const r=runRef.current;if(r&&!r.session.fixedAt)setRun({...r,session:recordCommand(r.session,d,l)});}),[onCommands]);
  const lv=levelOf(p.xp),due=dueDrills(p);
- const generate=(tier:Tier)=>{const g=generateTicket({tier,seed:p.runs.length+Date.now()%997});if(!g){setMsg({text:'Could not make an incident on this network — try another tier.'});return;}const b=startGenerated(g);setRun({id:g.ticket.id,session:b.session,faultIds:b.faultIds,broken:b.board});setRev(null);setMsg(null);setEarned([]);onBoard(b.board,`Ticket: ${g.ticket.title}`);};
- const start=(id:string)=>{const b=startTicket(id,Date.now(),p.runs.length);setRun({id,session:b.session,faultIds:b.faultIds,broken:b.board});setRev(null);setMsg(null);setEarned([]);onBoard(b.board,`Ticket: ${ticket(id)!.title}`);};
+ const generate=(tier:Tier)=>{const g=generateTicket({tier,seed:p.runs.length+Date.now()%997});if(!g){setMsg({text:'Could not make an incident on this network — try another tier.'});return;}const b=startGenerated(g);setRun({id:g.ticket.id,session:b.session,faultIds:b.faultIds,broken:b.board});setRev(null);setMsg(null);setEarned([]);setSaved(null);setMine('');onBoard(b.board,`Ticket: ${g.ticket.title}`);};
+ const start=(id:string)=>{const b=startTicket(id,Date.now(),p.runs.length);setRun({id,session:b.session,faultIds:b.faultIds,broken:b.board});setRev(null);setMsg(null);setEarned([]);setSaved(null);setMine('');onBoard(b.board,`Ticket: ${ticket(id)!.title}`);};
  if(drill)return <section className="acad"><header><h3>Quick drill</h3></header><p>{drill.d.q}</p>
   {drill.d.choices.map((c,i)=><button key={c} className={`acad-choice${drill.picked===i?(i===drill.d.answer?' ok':' bad'):''}`} disabled={drill.picked!==undefined} onClick={()=>{setDrill({...drill,picked:i});onProgress(answerDrill(p,drill.d,i));}}>{c}</button>)}
   {drill.picked!==undefined&&<><p className="acad-mentor">{mentor(drill.picked===drill.d.answer?'drill-right':'drill-wrong',{},level).text} {drill.d.explain}</p><button onClick={()=>setDrill(null)}>Done</button></>}</section>;
@@ -39,13 +42,14 @@ export function Academy({board,level='beginner',progress,onProgress,onBoard,onSh
   <h4>Faster next time</h4><ul>{rev.fasterTips.map(x=><li key={x}>{x}</li>)}</ul>
   <details><summary>Score breakdown</summary><ul>{rev.score.parts.map(x=><li key={x.label}>{x.label}: {x.points>0?'+':''}{x.points}</li>)}</ul></details>
   <h4>Lesson learned</h4><p className="acad-lesson">{rev.lesson}</p>
-  <label className="acad-mine">In your own words (saved to your journal):<textarea value={mine} onChange={e=>setMine(e.target.value)} placeholder="What will you check first next time?"/></label>
-  {!earned.length&&<button className="primary" onClick={()=>{const r=completeTicket(p,t,run.session,rev.score,{mine,questions:qs});onProgress(r.progress);setEarned(r.earned.length?r.earned:['__saved']);if(r.levelUp)setMsg({text:mentor('level-up',{title:r.levelUp},level).text,ok:true});}}>Save to journal</button>}
+  <label className="acad-mine">In your own words (added to your journal):<textarea value={mine} onChange={e=>setMine(e.target.value)} onBlur={()=>{if(saved&&mine.trim())onProgress(setJournalNote(p,saved.entry,mine));}} placeholder="What will you check first next time?"/></label>
+  {saved&&<button onClick={()=>{if(mine.trim())onProgress(setJournalNote(p,saved.entry,mine));}} disabled={!mine.trim()}>Save note</button>}
   {earned.length>0&&<p className="acad-mentor">{earned.filter(b=>b!=='__saved').map(b=>`🏅 ${BADGES[b]?.title}`).join('  ')} {mentor('ticket-solved',{title:t.title},level,p.runs.length).text}</p>}
   <div className="g-actions"><button onClick={()=>{setRun(null);setRev(null);}}>Back to tickets</button>{earned.length>0&&<button className="primary" onClick={()=>start(nextTicket(p).id)}>Next ticket ▸</button>}</div></section>;
  if(run&&t){const s=run.session,el=Math.round(((s.fixedAt??now)-s.startedAt)/1000),cc=causeChoices(t,s.seed),rc=repairChoices(t,s.seed);
   return <section className="acad" aria-label={`Ticket ${t.title}`}><header><h3>{t.title}</h3><span className={`acad-tier t-${t.tier}`}>{t.tier}</span>{onClose&&<button className="plab-close" onClick={onClose} aria-label="Close">×</button>}</header>
    <blockquote className="acad-ticket"><p>{t.symptom}</p><cite>— {t.reporter}</cite></blockquote>
+   {(()=>{const l=labLogins(t,run.broken);return l.length?<p className="acad-login"><b>Lab login</b> (lab credentials — never reuse real ones): {l.map(x=><span key={x.deviceId}>{x.device} enable secret <code>{x.enable}</code></span>)}</p>:null;})()}
    <p className="acad-timer" aria-live="off">⏱ {mmss(el)} <small>par {t.parMinutes}:00</small> · {s.commands.length} command{s.commands.length===1?'':'s'}{s.hints?` · ${s.hints} hint${s.hints===1?'':'s'}`:''}</p>
    {onShow&&<div className="gf-actions">{t.start.map(id=><button key={id} onClick={()=>onShow(id)}>Show {run.broken.devices.find(d=>d.id===id)?.name??id}</button>)}</div>}
    <details className="acad-coach" open><summary>Coach</summary>{qs.map(q=>{const a=s.coach[q.id];return <fieldset key={q.id}><legend>{q.q}</legend>
@@ -57,9 +61,9 @@ export function Academy({board,level='beginner',progress,onProgress,onBoard,onSh
    {rc.length>0&&<fieldset className="acad-repair"><legend>Hands-on repair</legend>{rc.map(c=><button key={c} className="acad-choice" onClick={()=>{const r=applyRepair(t,board,s,c,run.faultIds);setRun({...run,session:r.session});setMsg({text:r.feedback,ok:r.ok});if(r.ok)onBoard(r.board,r.feedback);}}>{c}</button>)}</fieldset>}
    {(()=>{const ev=incidentEvents(board,6);return ev.length?<details className="acad-logs"><summary>Logs ({ev.length})</summary><ul>{ev.map((e,i)=>{const x=explainAny(e.message,level);return <li key={i}><code>{e.text}</code>{x&&<small> — {x.meaning}</small>}</li>;})}</ul></details>:null;})()}
    <div className="g-actions"><button className="primary" onClick={()=>{const r=incidentOf(t.id)?checkGenerated(t.id,board,s):checkSolved(t,board,s,run.faultIds);setRun({...run,session:r.session});
-     if(r.check.solved){setMsg({text:mentor('ticket-solved',{title:t.title},level,p.runs.length).text,ok:true});setRev(review(t,run.broken,board,r.session,level));}
+     if(r.check.solved){setMsg({text:mentor('ticket-solved',{title:t.title},level,p.runs.length).text,ok:true});const rv=review(t,run.broken,board,r.session,level);setRev(rv);finish(t,r.session,rv);}
      else setMsg({text:`${mentor('check-failed',{},level,s.commands.length).text} ${[...r.check.remaining.map(x=>`${x.goal}: ${x.why}`),...r.check.hardware.map(h=>`Still broken: ${h}`)].join(' · ')}`,ok:false});}}>I fixed it — verify</button>
-    <button onClick={()=>{setRev(review(t,run.broken,board,run.session,level));}}>Give up & review</button></div>
+    <button onClick={()=>{const rv=review(t,run.broken,board,run.session,level);setRev(rv);finish(t,run.session,rv);}}>Give up & review</button></div>
    {msg&&<p className={`acad-mentor ${msg.ok===true?'ok':msg.ok===false?'bad':''}`} role="status">{msg.text}</p>}</section>;}
  return <section className="acad" aria-label="Troubleshooting Academy"><header><h3>Troubleshooting Academy</h3>{onClose&&<button className="plab-close" onClick={onClose} aria-label="Close">×</button>}</header>
   <div className="acad-me"><b>{lv.title}</b> · {p.xp} XP{lv.next?` · ${lv.next.xp-p.xp} to ${lv.next.title}`:''}{p.streak.days>1?` · 🔥 ${p.streak.days}-day streak`:''}

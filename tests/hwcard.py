@@ -70,13 +70,13 @@ print('v42 breakout fan-out: 2D trunk + ×4 split boot, 3D split boots, cable ca
 with sync_playwright() as p:
  b=launch(p);pg=b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce');L=Lab(pg);pg.set_default_timeout(8000)
  L.load('Campus core / access');pg.wait_for_timeout(800)
- leds=pg.evaluate("()=>[...document.querySelectorAll('[data-led]')].map(e=>[e.dataset.led,e.dataset.ledLook,e.dataset.ledDevice||e.closest('[data-device]')?.dataset.device||''])")
+ leds=pg.evaluate("()=>[...document.querySelectorAll('[data-led]:not([data-led-pad])')].map(e=>[e.dataset.led,e.dataset.ledLook,e.dataset.ledDevice||e.closest('[data-device]')?.dataset.device||''])")
  sysl=[l for l in leds if l[0].startswith('led:')];portl=[l for l in leds if l[0].startswith('port:')]
  assert len(sysl)>=4 and len(portl)>=20,(len(sysl),len(portl))
  assert all(l[1] in ('off','solid green','blinking green','solid amber','blinking amber','solid red','solid blue','blinking blue','solid white','blinking white','blinking green/amber') for l in leds),{l[1] for l in leds}
  assert all(l[2] for l in leds),'every LED resolves its device'
  # rendered colour + blink must match the look (and the table Hz): fill hue ↔ colour word, led-blink ⇔ blinking, duration = 1/Hz
- rend=pg.evaluate('''()=>[...document.querySelectorAll('[data-led]')].map(e=>{const s=e.tagName==='g'?e.querySelector('circle,rect'):e;return [e.dataset.led,e.dataset.ledLook,Number(e.dataset.ledHz||0),s?.getAttribute('fill')||'',s?.classList.contains('led-blink')||false,(s?.style.animationDuration)||'']})''')
+ rend=pg.evaluate('''()=>[...document.querySelectorAll('[data-led]:not([data-led-pad])')].map(e=>{const s=e.tagName==='g'?e.querySelector('circle,rect'):e;return [e.dataset.led,e.dataset.ledLook,Number(e.dataset.ledHz||0),s?.getAttribute('fill')||'',s?.classList.contains('led-blink')||false,(s?.style.animationDuration)||'']})''')
  def hue(h):
   h=h.lstrip('#');
   if len(h)!=6:return '?'

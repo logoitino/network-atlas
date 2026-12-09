@@ -130,3 +130,17 @@ test('default-priority STP (no per-VLAN priorities): root = lowest bridge MAC, a
   const lowest=[...sws].sort((a,b)=>macFor(a.id,'bridge')<macFor(b.id,'bridge')?-1:1)[0];assert.equal(c.stpRes.rootBridge[10],lowest.id,`${vendor}: root by lowest MAC`);
   for(const ch of c.channels){const st=ch.members.map(m=>stpStateOf(c,f.devices.find(d=>d.id===ch.dev)!,m.port,10)?.state);assert.equal(new Set(st).size,1,`${vendor}: Po${ch.id} on ${ch.dev} members share one STP state (${st})`);}
   assert.deepEqual(checkSetup(f,createNetRuntime()).filter(r=>!r.ok).map(r=>r.summary),[],vendor);}});
+
+test('v43 QA P2-13: an HSRP VIP typo between peers is caught (both directions) with a fix; the engine elects one group and answers only the active VIP; DIFFVIP1 is logged',async()=>{
+ const {createNetRuntime}=await import('../src/net/engine.ts');
+ // typo on the ACTIVE router (D-SW1, priority 110): hosts using .1 lose their gateway
+ const act=mut(dual(),'D-SW1',d=>{(d.net!.svis!['10'] as {standby:Record<string,{ip:string}>}).standby['10'].ip='192.168.1.2';});
+ const r1=checkSetup(act).filter(r=>!r.ok);assert.ok(r1.length);const f1=r1.find(r=>/HSRP group 10: .*VIP .*vs.*— split/.test(r.faults[0].title))!;assert.ok(f1,r1.map(r=>r.faults[0].title).join(' | '));
+ assert.match(f1.faults[0].title,/D-SW1 VIP \.2 vs D-SW2 VIP \.1/);assert.deepEqual(f1.faults[0].fix!.intents[0],{device:D(act,'D-SW1').id,intent:'hsrp',params:{vlan:10,group:10,vip:'192.168.1.1',priority:110}});
+ assert.deepEqual(checkSetup(f1.faults[0].fix!.apply!(act)).filter(r=>!r.ok).map(r=>r.summary),[]);
+ // typo on the STANDBY: hosts still work, but redundancy is broken — still reported, and DIFFVIP1 appears in D-SW2's log
+ const sb=mut(dual(),'D-SW2',d=>{(d.net!.svis!['10'] as {standby:Record<string,{ip:string}>}).standby['10'].ip='192.168.1.2';});
+ const r2=checkSetup(sb).filter(r=>!r.ok);assert.equal(r2.length,1);assert.match(r2[0].faults[0].title,/HSRP group 10: D-SW1 VIP \.1 vs D-SW2 VIP \.2 — split/);
+ const rt=createNetRuntime();const lg=(rt as unknown as {logs:(b:unknown,id:string)=>string[]}).logs(sb,D(sb,'D-SW2').id);void lg;rt.ping(dual(),D(sb,'PC1').id,'192.168.1.1',{count:1});
+ const rt2=createNetRuntime();(rt2 as unknown as {logs:(b:unknown,id:string)=>string[]}).logs(dual(),'d-sw2');const after=(rt2 as unknown as {logs:(b:unknown,id:string)=>string[]}).logs(sb,'d-sw2');
+ assert.ok(after.some(l=>/%HSRP-4-DIFFVIP1: Vlan10 Grp 10 active routers virtual IP address 192\.168\.1\.1 is different to the locally configured address 192\.168\.1\.2/.test(l)),after.join('\n'));});

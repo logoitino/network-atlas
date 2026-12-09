@@ -3,7 +3,8 @@ import type {Board,Device} from '../board.ts';
 import {classifyQos,dscpOf} from './qos.ts';
 import {portDetail} from './portDetail.ts';
 import {makeEvent,type NetEvent} from './events.ts';
-import {fhrpProtoOf} from './topology.ts';
+import {HOOKS} from './hooks.ts';
+import {fhrpProtoOf,fhrpVipMismatches} from './topology.ts';
 const fmtBridge=(id:string)=>{const m=macFor(id,'bridge').replace(/:/g,'');return `${m.slice(0,4)}.${m.slice(4,8)}.${m.slice(8,12)}`;};
 import {steer,sdwanHealth,sdwanSteer,pbrCounters} from './sdwan.ts';
 import {secretOk} from '../cli/common.ts';
@@ -98,8 +99,12 @@ export function createNetRuntime():NetRuntimeX{
  const logRing=new Map<string,string[]>(),routeSeen=new Map<string,number>(),bgpSeen=new Map<string,{up:boolean;t:number}>();
  const onlineSeen=new Map<string,boolean>();let lastSnap:Map<string,{links:Map<string,boolean>;adj:Set<string>;cfg:string;chans:Map<number,boolean>;cond:Set<string>;vips:Map<string,string>;stp:Map<number,string>;bgp:Map<string,string>}>|undefined;let lastSig='';
  const stamp=()=>{const t=clock,ms=t%1000,s=Math.floor(t/1000),h=Math.floor(s/3600)%24,m=Math.floor(s/60)%60,sec=s%60;return `*Mar  1 ${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}.${String(ms).padStart(3,'0')}`;};
- const evRing:{dev:string;t:number;msg:string;seq:number}[]=[];let evSeq=0,evOff=0; /* event time = runtime clock + the time state changes take to settle (never feeds back into the engine) */ /* typed event stream (events.ts renders it per vendor) */
- const log=(dev:string,msg:string)=>{let r=logRing.get(dev);if(!r)logRing.set(dev,r=[]);r.push(`${stamp()}: ${msg}`);if(r.length>200)r.splice(0,r.length-200);evOff+=3;evRing.push({dev,t:clock+evOff,msg,seq:++evSeq});if(evRing.length>2000)evRing.splice(0,evRing.length-2000);};
+ const evRing:{dev:string;t:number;msg:string;seq:number;wall?:number;stamp?:string}[]=[];let evSeq=0,evOff=0; /* event time = runtime clock + the time state changes take to settle (never feeds back into the engine) */ /* typed event stream (events.ts renders it per vendor) */
+ const log=(dev:string,msg:string)=>{let r=logRing.get(dev);if(!r)logRing.set(dev,r=[]);
+  /* one clock: the device's own (as the console prints it), when the CLI layer is loaded; else the runtime uptime clock */
+  const dv=HOOKS.clock&&lastBoard?at(lastBoard,dev):undefined;evOff+=3;let wall:number|undefined,st:string;
+  if(dv&&HOOKS.clock){const w=HOOKS.clock.now(dv);wall=w.getTime();st=HOOKS.clock.stamp(dv,w);}else st=`${stamp()}: `;
+  r.push(`${st}${msg}`);if(r.length>200)r.splice(0,r.length-200);evRing.push({dev,t:clock+evOff,msg,seq:++evSeq,...(wall!==undefined?{wall,stamp:st}:{})});if(evRing.length>2000)evRing.splice(0,evRing.length-2000);};
  const macs=new Map<string,Map<string,{port:string;t:number}>>();
  const arps=new Map<string,Map<string,{mac:string;iface:string;t:number}>>();
  let lastBoard:Board|undefined;
@@ -111,7 +116,7 @@ export function createNetRuntime():NetRuntimeX{
  /** The state the syslog diff compares, per device. Pure for a context while no port is err-disabled by this runtime, so
      fresh runtimes on the same board revision (planner verification) share one snapshot. */
  const snapOf=(c:Ctx):LogSnap=>{const pure=!secDown.size&&!bpduDown.size;if(pure){const h=SNAP_MEMO.get(c);if(h)return h;}
-  const snap:LogSnap=new Map();
+  const snap:LogSnap=new Map();const vipMis=fhrpVipMismatches(c.b);
   for(const d of c.b.devices){if(d.kind==='patch'||isHostDev(d))continue;
    const links=new Map<string,boolean>();for(const p of catalogPorts(d)){const pe=c.peer.get(d.id+'|'+p);links.set(p,(c.memberUp.get(d.id+'|'+p)??(!!pe?.link.up&&!c.errDisabled.has(d.id+'|'+p)))&&!secDown.has(d.id+'|'+p)&&!bpduDown.has(d.id+'|'+p));}
    const adj=new Set((c.adj.get(d.id)??[]).filter(a=>a.state==='FULL'||a.state==='2WAY').map(a=>`${c.rid.get(a.nbr.dev.id)}|${a.nbr.ip}|${a.me.name}`));
@@ -124,9 +129,13 @@ export function createNetRuntime():NetRuntimeX{
    const hid=faultsOf(c.b).filter(f=>f.hidden),hidIds=new Set(hid.flatMap(f=>{const cb=f.target.cable?c.b.cables.find(k=>k.id===f.target.cable):undefined;return [f.target.device,cb?.a.device,cb?.b.device,...(f.target.rack?c.b.devices.filter(x=>x.rack===f.target.rack).map(x=>x.id):[])].filter((x):x is string=>!!x);}));
    for(const x of c.phys)if((x.device===d.id||x.peer===d.id)&&!(hidIds.has(x.device)||hidIds.has(x.peer??'')))cond.add(x.log);
    for(const f of faultsOf(c.b)){const cb=f.target.cable?c.b.cables.find(k=>k.id===f.target.cable):undefined;const mine=f.target.device===d.id||(cb&&(cb.a.device===d.id||cb.b.device===d.id))||(f.target.rack&&d.rack===f.target.rack);if(!mine)continue;
-    const port=f.target.port??(cb?(cb.a.device===d.id?cb.a.port:cb.b.port):undefined),pn=port?ifName(d,port):undefined;
+    /* a PoE fault targeted at the switch names the port of a powered device (phone / AP / camera), never a placeholder */
+    const poePd=f.cause==='poe-overload'&&!f.target.port&&!cb?c.b.cables.map(k=>k.a.device===d.id?{p:k.a.port,o:k.b.device}:k.b.device===d.id?{p:k.b.port,o:k.a.device}:undefined).find(x=>x&&['phone','ap','workstation'].includes(at(c.b,x.o)?.kind??'')&&(at(c.b,x.o)?.kind!=='workstation'||/g\d-|cam/i.test(String(at(c.b,x.o)?.modelKey??''))))?.p:undefined;
+    const port=f.target.port??poePd??(cb?(cb.a.device===d.id?cb.a.port:cb.b.port):undefined),pn=port?ifName(d,port):undefined;
     if(f.hidden)for(const l of symptomLogs(f,d.name,pn))cond.add(l);else cond.add(catalogEntry(f.cause).log(d.name,pn??port));}
    for(const g of c.poe)if(g.switch===d.id){const n=ifName(d,g.port);if(g.cycling)cond.add(`%ILPOWER-3-CONTROLLER_PORT_ERR: Controller port error, Interface ${shortIf(n)}: Power Controller reports power Imax error detected (${g.reason})`);else if(g.grant==='none')cond.add(`%ILPOWER-5-ILPOWER_POWER_DENY: Interface ${shortIf(n)}: inline power denied. Reason: ${g.reason}`);else if(g.grant==='reduced')cond.add(`%ILPOWER-5-POWER_GRANTED: Interface ${shortIf(n)}: Power granted in reduced mode (${g.reason})`);}
+   /* HSRP peers with different VIPs: the non-active router logs DIFFVIP1 against the active one's address */
+   for(const mm of vipMis)if(mm.proto==='hsrp'){const me=mm.members.filter(m=>m.device===d.id);const act=mm.members.find(m=>(c.ifs.get(m.device)??[]).some(i=>i.vip&&i.ip===m.vip));if(!act)continue;for(const m of me)if(m.vip!==act.vip)cond.add(`%HSRP-4-DIFFVIP1: ${m.iface.startsWith('Vlan')?m.iface:shortIf(ifName(d,m.iface))} Grp ${mm.group} active routers virtual IP address ${act.vip} is different to the locally configured address ${m.vip}`);}
    const ro=c.ribOverflow.get(d.id);if(ro)cond.add(`%IPRT-3-RIB_LIMIT: IPv4 routing table limit of ${ro.limit} routes reached; ${ro.dropped.length} route(s) not installed (e.g. ${ro.dropped[0].prefix}/${maskLen(ro.dropped[0].mask)})`);
    const so=c.stpOverflow.get(d.id);if(so)cond.add(`%SPANTREE-2-INSTANCE_LIMIT: Spanning-tree instance limit reached; VLAN ${so.join(',')} run without spanning tree`);
    for(const ch of c.channels)if(ch.dev===d.id)for(const m of ch.members)if(m.state==='H')cond.add(`%EC-5-STANDBY: Interface ${shortIf(ifName(d,m.port))} is in hot-standby: Port-channel${ch.id} already has its maximum active members`);
@@ -882,7 +891,7 @@ export function createNetRuntime():NetRuntimeX{
   request,
   syslog:(id:string)=>[...(logRing.get(id)??[])],
   /** the typed, vendor-formatted event stream (every device, or one) — refreshes the engine's view of `b` first */
-  events:(b:Board,id?:string)=>{ctxOf(b);const out:NetEvent[]=[];for(const r of evRing){if(id&&r.dev!==id)continue;const d=at(b,r.dev);if(!d)continue;const e=makeEvent(d,r.t,r.msg,r.seq);if(e)out.push(e);}return out;},
+  events:(b:Board,id?:string)=>{ctxOf(b);const out:NetEvent[]=[];for(const r of evRing){if(id&&r.dev!==id)continue;const d=at(b,r.dev);if(!d)continue;const e=makeEvent(d,r.t,r.msg,r.seq,r.wall,r.stamp);if(e)out.push(e);}return out;},
   svl:(b:Board,id:string)=>{const d=at(b,id);if(!d)return {formed:false,role:'standalone' as const,reason:'unknown device'};const x=svlState(b,d);return {formed:x.formed,role:x.role,peer:x.peer?.id,dualActive:x.dualActive,recovery:x.recovery,reason:x.reason};},
   cpu:(b:Board,id:string)=>{const c=ctxOf(b);const x=c.cpu?.get(id);return x?{pct:x.pct,pps:x.pps,reason:x.reason}:{pct:6,pps:0,reason:'idle'};},
   fail:(b:Board,id:string,opts:{recoverAfterS?:number}={})=>{

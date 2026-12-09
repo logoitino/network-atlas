@@ -19,6 +19,8 @@ type Drag={kind:'ap';id:string;sx:number;sy:number;moved:boolean}|{kind:'wall';x
 
 import World3DImpl from './World3D.tsx';
 import {worldReturn} from './zoom.ts';
+import {moveDeviceToSite} from './grouping.ts';
+import {withViewTransition} from '../motion/viewTransition.ts';
 // Imported statically: the offline single-file build cannot load split chunks.
 const World3D=World3DImpl;
 /** Keeps the world view alive if the 3D city fails (no WebGL, driver error). */
@@ -206,13 +208,13 @@ export default function WorldView(p:WorldViewProps){
  const floors=focused?.floors??1;
 
  if(mode3d)return <div className="world-view wv-3d" ref={wrap}>
-  <div className="wv-toolbar"><div className="wv-seg"><button onClick={()=>setMode3d(false)}>2D map</button><button className="on" aria-pressed>3D city</button></div><span className="wv-level">{sites.length} site{sites.length===1?'':'s'} · scroll toward a building to see inside</span></div>
+  <div className="wv-toolbar"><div className="wv-seg"><button onClick={()=>withViewTransition(()=>setMode3d(false))}>2D map</button><button className="on" aria-pressed>3D city</button></div><span className="wv-level">{sites.length} site{sites.length===1?'':'s'} · scroll toward a building to see inside</span></div>
   <Guard3D onFail={()=>setTimeout(()=>setMode3d(false),1500)}><Suspense fallback={<div className="wv-loading">Loading 3D city…</div>}><World3D board={board} onChange={p.onChange} onOpenDevice={p.onOpenDevice} onOpenSite={p.onOpenSite} selectedDevice={selDev} health={p.health} healthDetail={p.healthDetail}/></Suspense></Guard3D>
  </div>;
 
  return <div className="world-view" ref={wrap} tabIndex={0} onKeyDown={onKey} aria-label="World view: networks as places">
   <div className="wv-toolbar" role="toolbar">
-   <div className="wv-seg"><button className="on" aria-pressed>2D map</button><button onClick={()=>setMode3d(true)} title="3D city (orbit camera)">3D city</button></div>
+   <div className="wv-seg"><button className="on" aria-pressed>2D map</button><button onClick={()=>withViewTransition(()=>setMode3d(true))} title="3D city (orbit camera)">3D city</button></div>
    <span className={`wv-level lvl-${level.toLowerCase()}`} title="Level of detail follows the zoom">{level}</span>
    <div className="wv-group">
     <select aria-label="Add a site" className="wv-add" value="" onChange={e=>{const k=e.target.value as SiteKind;if(k){setAddKind(k);addNew(k);}}}><option value="">+ Add site…</option>{SITE_KINDS.map(k=><option key={k} value={k}>{SITE_STYLE[k].label}</option>)}</select>
@@ -288,6 +290,7 @@ export default function WorldView(p:WorldViewProps){
   </aside>}
   {dev&&<aside className="wv-callout" aria-label={`${dev.name} details`}>
    <DeviceCard board={board} d={dev} site={devSite}/>
+   <label className="w3d-sitepick"><span>Site</span><select aria-label={`Site of ${dev.name}`} value={dev.site&&devSite?dev.site:''} onChange={e=>{const r=moveDeviceToSite(board,dev.id,e.target.value||null);if(r.message)change(r.board,r.message);}}>{sites.map(s=><option key={s.id} value={s.id}>{s.name} · {SITE_STYLE[s.kind].label}</option>)}<option value="">Outside any building</option></select></label>
    <footer><button onClick={()=>setSelDev(undefined)}>Close</button>{devSite&&devPos&&<button onClick={()=>animateTo({cx:devPos.x,cy:devPos.y,k:Math.max(view.k,2.4)})}>Zoom to</button>}<button className="wv-primary" onClick={()=>p.onOpenDevice(dev.id)}>Open in network map</button></footer>
   </aside>}
   {sites.length>0&&<Minimap sites={sites} bounds={plan.bounds} view={view} size={size} sel={selSite} onJump={(x,y)=>animateTo({...viewRef.current,cx:x,cy:y})}/>}

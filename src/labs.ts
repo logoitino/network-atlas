@@ -38,7 +38,7 @@ export function withRackPower(b:Board):Board{
 }
 /** The reference campus of the v39 diagram, built by the planner scenario of the same name (one source of truth for
     the topology, its addressing and its verification). */
-export const dualIspCampusLab=():Board=>planScenario('dual-isp-campus').board;
+export const dualIspCampusLab=(vendor?:'arista'|'juniper'|'aruba'):Board=>planScenario('dual-isp-campus',vendor?{vendor} as never:{}).board;
 export type LabPreset={id:string;label:string;sub:string;make:()=>Board;message:string;/** the preset carries its own Network Builder layout (rack columns): loading it must not auto-tidy by role */keepLayout?:boolean};
 export const LAB_PRESETS:LabPreset[]=[
  {id:'meta-pod',label:'Meta F16-style pod',sub:'Wedge RSWs · Minipack2 fabric · Yosemite · ORv3',keepLayout:true,make:()=>rackColumns(withRackPower(metaPodPreset())),message:'Loaded a Meta F16-style pod: 2 Open Rack V3 racks with Wedge rack switches and Yosemite V3 sleds, uplinked to four Minipack2 fabric planes in a 19-inch network rack. The racks are in Data Center → Rack elevation.'},
@@ -46,6 +46,8 @@ export const LAB_PRESETS:LabPreset[]=[
  {id:'gb300-pod',label:'GB300 AI pod · 144 GPUs',sub:'2× NVL72 · Spectrum-X leaf/spine · eBGP · RoCE lossless',keepLayout:true,make:()=>rackColumns(withRackPower(gb300Nvl72PodPreset())),message:'Loaded a 2-rack GB300 AI pod: 144 GPUs in two NVLink domains, four SN5600 leaves and two spines (eBGP, RoCE lossless with PFC priority 3 + ECN). Open Tools → AI job simulator and run a 144-GPU all-reduce; then shut a spine uplink or remove PFC on a leaf and run it again.'},
  {id:'campus',label:'Campus core / access',sub:'Catalyst 9500 core · 9300 access · AP · phone',make:()=>withVlanDb(withRackPower(campusPreset())),message:'Loaded Campus core / access: a Catalyst 9500 core, two Catalyst 9300 access switches, an AP, an IP phone and PCs.'},
  {id:'dual-isp-campus',label:'Dual ISP · HSRP · EtherChannel campus',sub:'2 providers · R1/R2 NAT · HSRP gateways · LACP bundle · 4 dual-homed access switches',make:dualIspCampusLab,message:'Loaded the dual-ISP campus: two providers, R1 and R2 doing NAT per circuit, D-SW1/D-SW2 sharing each VLAN gateway with HSRP (and holding the spanning-tree root) over an EtherChannel, and A-SW1–A-SW4 dual-homed. Console in with enable secret Enable-2026! (admin / Admin-2026!). Ping 8.8.8.8 from PC1, then power off D-SW1 (or pull R1\'s ISP-1 cable) and watch it keep working.'},
+ ...(['arista','juniper','aruba'] as const).map(v=>({id:`dual-isp-campus-${v}`,label:`Dual ISP campus · ${v==='arista'?'Arista':v==='juniper'?'Juniper':'HPE Aruba'}`,sub:`Same design on ${v==='arista'?'Arista 7280':v==='juniper'?'Juniper EX4400':'Aruba CX'} distribution/access · VRRP gateways · LACP bundle`,make:()=>dualIspCampusLab(v),
+  message:`Loaded the dual-ISP campus on ${v==='arista'?'Arista':v==='juniper'?'Juniper':'HPE Aruba'}: the same two providers and NAT routers, with the distribution pair sharing each VLAN gateway with VRRP over an LACP bundle and dual-homed access switches.`})),
  {id:'routing',label:'Inter-VLAN routing',sub:'Router-on-a-stick · VLAN 10 & 20 · ping across',make:routingLab,message:'Loaded an inter-VLAN routing lab. Press P (send a test ping), click PC1 then PC2; switch to Simulation to watch every frame.'},
 ];
 // Every lab seats the transceivers its cabling uses (cages are empty unless a module is seated).

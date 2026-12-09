@@ -16,6 +16,7 @@ import {commandsFor,verifyFor} from '../cli/intents.ts';
 import {portDisplayName} from '../portNames.ts';
 import type {LearnerLevel} from './levels.ts';
 import {vendorize} from './vendorText.ts';
+import {labEnableSecret} from '../cli/intents.ts';
 
 export type Tier='beginner'|'intermediate'|'advanced'|'expert';
 type Layer=1|2|3|4|7;
@@ -132,6 +133,27 @@ export function startTicket(id:string,now=Date.now(),seed=0):Built{
 }
 export const recordCommand=(s:Session,device:string,line:string):Session=>({...s,commands:[...s.commands,{device,line}]});
 
+// ------------------------------------------------------------------------------------------------ lab logins & secrets
+/** "Lab login" for a ticket: the enable secret of the devices worth looking at (lab credentials, shown in the ticket). */
+export function labLogins(t:Ticket,b:Board):{device:string;deviceId:string;enable:string}[]{
+ const ids=[...new Set([...t.start,...t.faults.map(f=>f.kind==='config'?f.device:'').filter(Boolean)])];
+ return ids.flatMap(id=>{const d=dev(b,id);const e=d?labEnableSecret(d):undefined;return d&&e?[{device:d.name,deviceId:d.id,enable:e}]:[];});
+}
+/** Every secret on the board (enable secrets / passwords, local users, PSKs) — masked wherever the review shows text. */
+function secretsOf(b:Board):string[]{const out=new Set<string>();
+ for(const d of b.devices){const n=(d.net??{}) as {enableSecret?:string;enablePassword?:string;users?:{password?:string;secret?:string}[]|Record<string,{password?:string;secret?:string}>;vty?:{password?:string};console?:{password?:string}};
+  for(const v of [n.enableSecret,n.enablePassword,n.vty?.password,n.console?.password])if(v&&v.length>=4)out.add(v);
+  for(const u of Object.values(n.users??{}))for(const v of [u?.password,u?.secret])if(v&&v.length>=4)out.add(v);
+  try{const e=labEnableSecret(d);if(e&&e.length>=4)out.add(e);}catch{/* none */}}
+ return [...out].sort((a,z)=>z.length-a.length);
+}
+const MASK='••••••';
+/** Mask secrets in a line: known lab secrets anywhere, and the argument of password / secret / key commands. */
+export function maskSecrets(line:string,b?:Board):string{let s=line;for(const x of b?secretsOf(b):[])s=s.split(x).join(MASK);
+ return s.replace(/\b((?:enable )?(?:secret|password)(?: [05789])?|psksecret|pre-shared-key|key(?: [07])?|plaintext-password|passphrase) +(?!••)\S+/gi,(_m,k)=>`${k} ${MASK}`);}
+/** The line a learner typed at a Password: prompt is the password itself: mask it in the recorded trail. */
+export const recordSecretLine=(s:Session,device:string):Session=>({...s,commands:[...s.commands,{device,line:MASK}]});
+
 // ------------------------------------------------------------------------------------------------ identify the root cause
 const faultTitle=(f:TicketFault)=>f.kind==='config'?f.title:catalogEntry(f.cause).title;
 /** Root-cause choices: the real causes plus distractors, in a seeded order. */
@@ -243,8 +265,9 @@ export type Review={ticket:string;title:string;rootCauses:{title:string;layer:nu
     pro would have done, and how the learner's run compares. `broken` is the board as the ticket started. */
 export function review(t:Ticket,broken:Board,end:Board,s:Session,level:LearnerLevel='beginner',trail?:Evidence[]):Review{
  const rt=createNetRuntime();const evidence:string[]=[];
- for(const g of t.goals){try{const d=diagnoseGoal(broken,rt,g);evidence.push(`Expected: ${d.label} — ${d.ok?'worked':'failed'}`);for(const f of d.faults.slice(0,2))evidence.push(...f.evidence.slice(0,2).map(e=>`${f.title}: ${e}`));if(d.path?.length)evidence.push(`Path: ${d.path.map(p=>broken.devices.find(x=>x.id===p.device)?.name??p.device).join(' → ')}`);}catch{/* skip */}}
+ for(const g of t.goals){try{const d=diagnoseGoal(broken,rt,g);evidence.push(`Expected: ${d.label} — ${d.ok?'worked':'failed'}`);for(const f of d.faults.slice(0,2))evidence.push(...f.evidence.slice(0,2).map(e=>`${f.title}: ${e}`));if(d.path?.length)evidence.push(`Path: ${dedupePath(d.path.map(p=>broken.devices.find(x=>x.id===p.device)?.name??p.device))}`);}catch{/* skip */}}
  for(const e of incidentEvents(broken,4))evidence.push(`Log on ${e.device}: ${e.text}`);
+ const seenEv=new Set<string>();for(let i=evidence.length-1;i>=0;i--){const k=evidence[i];if(seenEv.has(k))evidence.splice(i,1);else seenEv.add(k);}
  const rootCauses=t.faults.map(f=>f.kind==='config'?{title:f.title,layer:f.layer,explanation:vendorize(f.rootCause,dev(broken,f.device))}:{title:catalogEntry(f.cause).title,layer:catalogEntry(f.cause).layer||1,explanation:level==='beginner'?catalogEntry(f.cause).symptoms.join('; '):catalogEntry(f.cause).rootCause});
  const proofCommands=t.faults.flatMap(f=>{if(f.kind==='config'){const d=dev(broken,f.device);if(!d)return [];const lines=f.proveWith.flatMap(i=>{try{return verifyFor(d,i,f.port?{port:f.port}:{});}catch{return [];}});return [{device:d.name,lines:lines.length?lines:[`Open ${d.name}'s configuration and look for: ${f.title.toLowerCase()}`]}];}
   try{const tg=f.target(broken);const r=detectFor(broken,{cause:f.cause,target:tg});const d=tg.device?dev(broken,tg.device):tg.cable?dev(broken,broken.cables.find(c=>c.id===tg.cable)?.a.device??''):undefined;const pn=tg.device&&tg.port&&d?portDisplayName(d,tg.port,'cli'):tg.cable&&d?portDisplayName(d,(()=>{const c=broken.cables.find(x=>x.id===tg.cable)!;return c.a.device===d.id?c.a.port:c.b.port;})(),'cli'):'';const sub=(x:string)=>pn?x.replace(/<(if|interface)>/g,pn):x;return [{device:d?.name??'the device',lines:[...r.commands.map(sub),...r.realGear.map(x=>`${sub(x)}   (on real gear)`)]}];}catch{return [];}});
@@ -252,7 +275,7 @@ export function review(t:Ticket,broken:Board,end:Board,s:Session,level:LearnerLe
   try{const r=commandsFor(d,f.fix.intent,(f.fix.params??{}) as never);return [{device:d.name,label:f.fix.label,lines:r.kind==='cli'?r.lines:r.kind==='gui'?r.steps:[f.fix.label]}];}catch{return [{device:d.name,label:f.fix.label,lines:[]}];}});
  const proPath=[`Scope it: ${t.scope==='one'?'one device':t.scope==='group'?'one group':'everyone'} — what do they share?`,...t.start.slice(0,2).map(id=>`Check ${dev(broken,id)?.name??id}: link, port status, VLAN, address`),
   ...proofCommands.map(p=>`Prove it on ${p.device}: ${p.lines[0]??''}`),...fixCommands.map(f=>`Fix${f.device?` on ${f.device}`:''}: ${f.label}`),'Re-test what the user reported'+(t.faults.length>1||/redundan|backup/i.test(t.lesson)?', then fail the primary to test the backup':'')];
- const yourPath=s.commands.slice(0,12).map(c=>`${dev(end,c.device)?.name??c.device}: ${c.line}`);
+ const yourPath=s.commands.slice(0,12).map(c=>`${dev(end,c.device)?.name??c.device}: ${maskSecrets(c.line,broken)}`);
  const sc=scoreSession(t,s,end);const tips:string[]=[];
  if(s.hints>=2)tips.push('Next time, try the coach\'s layer question before taking the answer hint.');
  if(sc.collateral.length)tips.push(`You changed ${sc.collateral.slice(0,3).join(', ')} — outside the fault. Change one thing at a time and undo what did not help.`);
@@ -262,7 +285,15 @@ export function review(t:Ticket,broken:Board,end:Board,s:Session,level:LearnerLe
  if(sc.identifyS!==undefined&&sc.identifyS>t.parMinutes*60)tips.push(`A pro finds this in ~${t.parMinutes} min by starting at ${dev(broken,t.start[0])?.name??t.start[0]} and working bottom-up.`);
  if(!tips.length)tips.push('That is how a pro does it: scope, evidence, one change, re-test.');
  const tti=trail&&INC.has(t.id)?identifyTimes(t.id,trail,s.startedAt):[];for(const x of tti)if(x.elapsedS!==undefined)tips.unshift(`You had evidence for "${x.fault.rootCause.split(/[;—]/)[0]}" after ${Math.round(x.elapsedS/6)/10} min${x.why?` — ${x.why}`:''}.`);
- return {ticket:t.id,title:t.title,rootCauses,evidence:evidence.slice(0,10),proofCommands,fixCommands,proPath,yourPath,fasterTips:tips,lesson:t.lesson,score:sc};
+ const mask=(x:string)=>maskSecrets(x,broken);
+ for(const c of proofCommands)c.lines=c.lines.map(mask);for(const c of fixCommands)c.lines=c.lines.map(mask);
+ return {ticket:t.id,title:t.title,rootCauses,evidence:evidence.slice(0,10).map(mask),proofCommands,fixCommands,proPath,yourPath,fasterTips:tips,lesson:t.lesson,score:sc};
+}
+
+/** A path for the review: consecutive repeats collapsed, a loop shown once ("R1 → R2 → R1 (loops)"). */
+export function dedupePath(names:string[]):string{
+ const out:string[]=[];for(const n of names){if(out[out.length-1]===n)continue;const i=out.indexOf(n);if(i>=0){out.push(n);return `${out.join(' → ')} (loops back to ${n})`;}out.push(n);}
+ return out.join(' → ');
 }
 
 // ------------------------------------------------------------------------------------------------ journal, spaced repetition, XP
@@ -292,6 +323,8 @@ export function completeTicket(p:AcademyProgress,t:Ticket,s:Session,sc:Score,o:{
  const xp=p.xp+sc.total+earned.length*100;const after=levelOf(xp);
  return {progress:{...p,runs,journal:[...p.journal,entry],xp,badges:[...p.badges,...earned],streak},earned,...(after.n>before.n?{levelUp:after.title}:{})};
 }
+/** Add the learner's own words to a saved journal entry (the run is recorded when the ticket ends). */
+export function setJournalNote(p:AcademyProgress,entryId:string,mine:string):AcademyProgress{return {...p,journal:p.journal.map(e=>e.id===entryId?{...e,mine:mine.trim().slice(0,400)}:e)};}
 export type QuickDrill={entry:string;ticket:string;q:string;choices:string[];answer:number;explain:string};
 /** Past lessons that are due again (Leitner boxes 1/3/7/14/30 days), as one-question drills. */
 export function dueDrills(p:AcademyProgress,now=Date.now(),max=3):QuickDrill[]{

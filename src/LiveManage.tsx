@@ -159,7 +159,9 @@ export function LiveManageDrawer({
  // Like a console session with logging on: new syslog lines appear as the network changes.
  const seenLogs=useRef<{dev:string;last:string}>({dev:'',last:''});
  useEffect(()=>{const l=rt?.logs?.(board,device.id)??[];const seen=seenLogs.current,last=l[l.length-1]??'';
-  if(seen.dev===device.id&&last&&last!==seen.last){const i=seen.last?l.lastIndexOf(seen.last):-1;const fresh=l.slice(i+1).filter(x=>!/SYS-5-CONFIG_I/.test(x));if(fresh.length)setLog(prev=>appendLog(prev,'\n'+fresh.join('\n')));}
+  if(seen.dev===device.id&&last&&last!==seen.last){const i=seen.last?l.lastIndexOf(seen.last):-1;const fresh=l.slice(i+1).filter(x=>!/SYS-5-CONFIG_I/.test(x));if(fresh.length)setLog(prev=>{
+   /* one message per state change: a line the command already printed (no shutdown → %LINK-3-UPDOWN) is not echoed again from the log */
+   const tail=String(prev).slice(-6000);const msgOf=(x:string)=>{const k=x.indexOf('%');return k>=0?x.slice(k):x;};const nw=fresh.filter(x=>!tail.includes(msgOf(x)));return nw.length?appendLog(prev,'\n'+nw.join('\n')):prev;});}
   seenLogs.current={dev:device.id,last};},[board,device.id]);
  // Suggested commands from the live guide run here, one after another, exactly as if typed.
  const lastQueued=useRef(0);

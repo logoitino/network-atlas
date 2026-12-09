@@ -35,6 +35,25 @@ def main():
         pg.keyboard.press('Escape'); pg.wait_for_timeout(150); expect(card).to_have_count(0)
         # Alt+E on the hovered line
         line.hover(); pg.wait_for_timeout(200); pg.keyboard.press('Alt+e'); expect(pg.get_by_role('dialog', name='Explain this')).to_be_visible(); pg.keyboard.press('Escape')
+        # v43 QA: status chips explain their state; toasts with nothing to explain get no "?"
+        pg.keyboard.press('Escape')
+        shut = pg.locator('.port-chip', has_text=re.compile(r'\bshut\b')).first
+        if shut.count() and shut.is_visible():
+            shut.hover(); pg.wait_for_timeout(250); expect(pg.locator('.explain-hot')).to_be_visible(); pg.locator('.explain-hot').click()
+            expect(pg.get_by_role('dialog', name='Explain this')).to_contain_text(re.compile('Administratively down', re.I)); pg.keyboard.press('Escape')
+        st = pg.locator('.hud-status').first
+        if st.is_visible() and re.search(r'^Live CLI', st.inner_text()):
+            st.hover(); pg.wait_for_timeout(250); expect(pg.locator('.explain-hot')).to_have_count(0)
+        # v43 QA P2-10/11: 3D bar has Duplicate/Copy/Paste; B works without clicking the canvas
+        L.view('2d'); pg.wait_for_timeout(500); pg.evaluate('document.activeElement && document.activeElement.blur()'); pg.keyboard.press('Control+a'); pg.wait_for_timeout(200); L.view('3d'); pg.wait_for_timeout(1500)
+        bar3 = pg.get_by_role('toolbar', name='Arrange selection')
+        for nm in ('Duplicate', 'Copy', 'Paste', 'Delete'): expect(bar3.get_by_role('button', name=nm, exact=True)).to_be_visible()
+        expect(bar3).to_contain_text('bench'); pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
+        boxb = pg.locator('button[title^="Box select (B)"]').first
+        if boxb.count():
+            was = boxb.get_attribute('aria-pressed'); pg.keyboard.press('b'); pg.wait_for_timeout(200); assert boxb.get_attribute('aria-pressed') != was, 'B toggles box mode without a click'
+            pg.keyboard.press('b'); pg.locator('.workspaces').first.click(position={'x': 5, 'y': 5}) if False else None
+        L.view('2d'); pg.wait_for_timeout(500)
         # Events view: the engine's events with severity chips, filters, click → map, Explain per line
         L.menu('View', 'Event log') if False else None
         pg.get_by_role('menubar', name='Builder menu').get_by_role('menuitem', name='Simulate', exact=True).click()
@@ -73,6 +92,12 @@ def main():
         assert p2.locator('.live-port-strip').bounding_box()['height'] >= 30 and p2.locator('.live-cli-chips').bounding_box()['height'] >= 26
         assert p2.evaluate("Math.max(...[...document.querySelectorAll('.dock-inspector .inspector-bar > *')].map(e=>e.getBoundingClientRect().right))") <= 1280
         p2.close()
+        # v43 QA P2-15: on a phone the floating coach / live-guide card stacks above the device tray
+        p3 = b.new_page(viewport={'width': 390, 'height': 844}); L3 = Lab(p3); p3.set_default_timeout(8000); p3.wait_for_timeout(1200)
+        lg = p3.locator('section.live-guide').first; tray = p3.locator('.device-tray').first
+        if lg.count() and lg.is_visible() and tray.count():
+            assert lg.bounding_box()['y'] + lg.bounding_box()['height'] <= tray.bounding_box()['y'] + 1, ('coach card over the tray', lg.bounding_box(), tray.bounding_box())
+        p3.screenshot(path=str(ART / 'atlas-v43qa-phone.png')); p3.close()
         assert not L.errors, L.errors
         b.close()
     print('Explain this + Events: console hover ? → card (severity, meaning, next commands), Alt+E, Events view (engine events, severity filter, click → map ring, Explain), LED This light means (2D hover, Alt+E card, 3D event), 3D selection bar + Esc/Delete/undo, 1280 live strips: passed')

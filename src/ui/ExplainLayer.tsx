@@ -28,6 +28,8 @@ function lineAt(pre:Element,x:number,y:number):string|undefined{
 function textOf(el:Element,x:number,y:number):string{
  if(el.matches('pre[role=log]')&&!el.querySelector('.hl-line'))return lineAt(el,x,y)??'';
  const own=el.getAttribute('data-explain');if(own)return own;
+ /* port chips speak in short words ("Gi1/0/1 shut · v30"): explain the state they show */
+ if(el.matches('.port-chip')){const t=`${el.textContent??''} ${el.getAttribute('title')??''} ${el.className}`;return /err-?dis|\berr\b/i.test(t)?'err-disabled':/\bshut\b|admin/i.test(t)?'administratively down':/\bsusp/i.test(t)?'suspended':/\bblk\b|block/i.test(t)?'blocking':/inactive/i.test(t)?'inactive':(el.textContent??'').trim();}
  return (el.textContent??'').replace(/\s+/g,' ').trim().slice(0,400);
 }
 function explain(text:string,d:Device|undefined,level:LearnerLevel){let ex:Explained|undefined;try{ex=d?explainLine(d,text):undefined;}catch{ex=undefined;}let any;if(!ex){try{any=explainAny(text,level,d);}catch{any=undefined;}}return {ex,any};}
@@ -38,6 +40,8 @@ export function ExplainLayer({board,rt,level,deviceOf,onType,onFix,onWhy}:{board
  /** which device a line belongs to: data-explain-device on an ancestor, else the selected device */deviceOf:(el:Element)=>string|undefined;
  onType:(device:string,lines:string[])=>void;onFix?:(device:string,lines:string[])=>void;onWhy?:(topic:string)=>void}){
  const [hot,setHot]=useState<{el:Element;r:DOMRect;x:number;y:number}|null>(null),[card,setCard]=useState<Card|null>(null),btn=useRef<HTMLButtonElement>(null),cardRef=useRef<HTMLDivElement>(null);
+ const exCache=useRef(new Map<string,boolean>());
+ const explainable=(text:string,d?:Device)=>{const k=`${d?.id??''}|${level}|${text}`;let v=exCache.current.get(k);if(v===undefined){const x=explain(text,d,level);v=Boolean(x.ex)||Boolean(x.any);if(exCache.current.size>400)exCache.current.clear();exCache.current.set(k,v);}return v;};
  const devFor=(el:Element)=>{const id=el.closest('[data-explain-device]')?.getAttribute('data-explain-device')??deviceOf(el);return id?board.devices.find(d=>d.id===id):undefined;};
  const open=(el:Element,x:number,y:number,textOverride?:string)=>{
   const led=el.closest('[data-led]');if(led&&!textOverride){const h=ledFrom(led);if(h){openLed(h);return;}}
@@ -47,7 +51,15 @@ export function ExplainLayer({board,rt,level,deviceOf,onType,onFix,onWhy}:{board
    const le=t.closest('[data-led]');if(le&&le.tagName!=='CANVAS'){const h=ledFrom(le);if(h){window.clearTimeout(ledOff.current);setLedHot(h);setHot(null);return;}}else if(!(t.tagName==='CANVAS')){window.clearTimeout(ledOff.current);ledOff.current=window.setTimeout(()=>setLedHot(h=>h&&h.r.width!==2&&!document.querySelector('.led-tip:hover')?null:h),260);}
    const el=t.closest(TARGETS);if(!el){setHot(h=>h&&!btn.current?.matches(':hover')?null:h);return;}
    const r=el.matches('pre[role=log]')?(()=>{const ln=lineAt(el,e.clientX,e.clientY);if(!ln)return undefined;const pr=el.getBoundingClientRect();return new DOMRect(pr.left,e.clientY-9,pr.width,18);})():el.getBoundingClientRect();
-   if(!r)return;setHot({el,r,x:e.clientX,y:e.clientY});};
+   if(!r)return;const tx=textOf(el,e.clientX,e.clientY);if(!tx||!explainable(tx,devFor(el))){setHot(null);return;}setHot({el,r,x:e.clientX,y:e.clientY});};
+  /* LED hit pad (v43 QA P2-12): port and beacon LEDs are 1–2 px at the default zoom — the nearest LED within 7 px of the
+     pointer counts; leaving them clears the tip (pointermove, not pointerover, so moving inside one faceplate updates) */
+  let raf=0;const move=(e:PointerEvent)=>{if(raf)return;const x=e.clientX,y=e.clientY,t=e.target as Element|null;raf=requestAnimationFrame(()=>{raf=0;
+   if(!t||t.closest('.led-tip,.explain-card')||t.tagName==='CANVAS')return;const host=t.closest('[data-device],.faceplate,.port-card,.rack-elev');
+   if(!host){return;}let best:Element|null=null,bd=49;for(const l of host.querySelectorAll('[data-led]')){const r=l.getBoundingClientRect();if(!r.width)continue;const dx=Math.max(r.left-x,0,x-r.right),dy=Math.max(r.top-y,0,y-r.bottom),d=dx*dx+dy*dy;if(d<bd){bd=d;best=l;}}
+   if(best){const h=ledFrom(best);if(h){window.clearTimeout(ledOff.current);setLedHot(cur=>cur&&cur.led===h.led&&cur.device===h.device?cur:h);setHot(null);}}
+   else setLedHot(cur=>cur&&cur.r.width!==2&&!document.querySelector('.led-tip:hover')?null:cur);});};
+  window.addEventListener('pointermove',move,{passive:true});
   const key=(e:KeyboardEvent)=>{if(e.key==='Escape'&&card){e.stopPropagation();setCard(null);return;}
    if(e.altKey&&(e.key==='e'||e.key==='E')&&ledHot){e.preventDefault();openLed(ledHot);return;}
    if(e.altKey&&(e.key==='e'||e.key==='E')){const sel=window.getSelection()?.toString().trim();const el=(sel&&window.getSelection()?.anchorNode?.parentElement)||hot?.el||(document.activeElement as Element|null)?.closest?.(TARGETS);
@@ -59,7 +71,7 @@ export function ExplainLayer({board,rt,level,deviceOf,onType,onFix,onWhy}:{board
   window.addEventListener('click',click,true);
   const down=(e:PointerEvent)=>{if(card&&!cardRef.current?.contains(e.target as Node)&&!btn.current?.contains(e.target as Node))setCard(null);};
   window.addEventListener('pointerover',over,true);window.addEventListener('keydown',key,true);window.addEventListener('focusin',focus,true);window.addEventListener('pointerdown',down,true);
-  return()=>{window.removeEventListener('pointerover',over,true);window.removeEventListener('keydown',key,true);window.removeEventListener('focusin',focus,true);window.removeEventListener('pointerdown',down,true);window.removeEventListener('atlas:explain',req);window.removeEventListener('click',click,true);};});
+  return()=>{window.removeEventListener('pointerover',over,true);window.removeEventListener('keydown',key,true);window.removeEventListener('focusin',focus,true);window.removeEventListener('pointerdown',down,true);window.removeEventListener('atlas:explain',req);window.removeEventListener('click',click,true);window.removeEventListener('pointermove',move);cancelAnimationFrame(raf);};});
  const [pos,setPos]=useState<{left:number;top:number}|null>(null);
  /* "This light means…": hovering an LED (2D faceplate, rack, port card, 360 — data-led attributes — or 3D via the atlas-led
     event) shows hardware's ledMeaning at once; click / Alt+E opens the full card (causes, what to check, live reason) */
@@ -79,7 +91,7 @@ export function ExplainLayer({board,rt,level,deviceOf,onType,onFix,onWhy}:{board
   {hot&&!card&&<button ref={btn} type="button" className="explain-hot" aria-label="Explain this" title="Explain this (Alt+E)" style={{left:Math.min(innerWidth-30,hot.r.right-24),top:hot.r.top+Math.max(0,hot.r.height/2-11)}}
    onClick={()=>open(hot.el,hot.x,hot.y)}>?</button>}
   {ledHot&&!card&&<div className="led-tip" role="tooltip" style={{left:Math.max(8,Math.min(innerWidth-300,ledHot.r.left+ledHot.r.width/2-140)),top:ledHot.r.top>140?ledHot.r.top-8:ledHot.r.bottom+8,transform:ledHot.r.top>140?'translateY(-100%)':'none'}}>
-   <b>This light means…</b>{ledHot.m?<><span className="lt-title"><i className="lt-dot" style={{background:ledHot.m.colour==='off'?'#9aa7ad':ledHot.m.colour}}/>{ledHot.m.title} — {ledHot.m.look}</span><span>{ledHot.m.meaning}</span>{ledHot.m.live&&<span className="lt-live">Now: {ledHot.m.live}</span>}</>:<span>{ledHot.look||'—'}</span>}
+   <b>This light means…</b>{ledHot.m?<><span className="lt-title"><i className="lt-dot" style={{background:ledHot.m.colour==='off'?'#9aa7ad':ledHot.m.colour}}/>{ledHot.m.title}{ledHot.m.title.toLowerCase().includes(ledHot.m.look.toLowerCase())?'':` — ${ledHot.m.look}`}</span><span>{ledHot.m.meaning}</span>{ledHot.m.live&&<span className="lt-live">Now: {ledHot.m.live}</span>}</>:<span>{ledHot.look||'—'}</span>}
    <button type="button" onClick={()=>openLed(ledHot)}>More (Alt+E)</button></div>}
   {card&&<div ref={cardRef} className="explain-card" role="dialog" aria-label="Explain this" style={pos?{left:pos.left,top:pos.top}:{left:-9999,top:0}}>
    <header><strong>{card.ex?.title??card.any?.title??'What this means'}</strong>{sev!==undefined&&<span className={`ex-sev s${sev}`} title={`RFC 5424 severity ${sev}`}>{sev} · {card.ex?.severityName??SEV_NAME[sev]}</span>}<button type="button" aria-label="Close" onClick={()=>setCard(null)}>×</button></header>

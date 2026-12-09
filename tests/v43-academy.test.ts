@@ -97,3 +97,25 @@ test('academy: generated incidents (engine makeIncident) become tickets — brok
   const rv=review(g.ticket,st.board,b,c1.session,'intermediate',trail);assert.ok(rv.rootCauses.length>=1&&rv.proPath.length>=3);assert.ok(Array.isArray(incidentEvents(st.board)));}
  assert.ok(made>=2,'the engine generated incidents');
 });
+
+import {labLogins,maskSecrets,dedupePath,setJournalNote} from '../src/learn/academy.ts';
+import {buildHowTo,HOWTO_VARIANTS,variantFor} from '../src/learn/howtos.ts';
+import {LAB_PRESETS} from '../src/labs.ts';
+test('QA v43: lab login shown in the ticket, never in the review; evidence paths deduped; journal note added after the run is saved',()=>{
+ const t=TICKETS.find(x=>x.id==='pc2-no-network')!;const st=startTicket(t.id,0);const l=labLogins(t,st.board);
+ assert.ok(l.some(x=>x.deviceId==='acc-2'&&x.enable.length>=4),'ACC-2 enable secret offered');const secret=l.find(x=>x.deviceId==='acc-2')!.enable;
+ assert.equal(maskSecrets(`enable secret ${secret}`,st.board),'enable secret ••••••');assert.equal(maskSecrets(secret,st.board),'••••••');assert.equal(maskSecrets('username admin secret Other-1'),'username admin secret ••••••');
+ const s={...st.session,commands:[{device:'acc-2',line:'enable'},{device:'acc-2',line:secret},{device:'acc-2',line:'show interfaces status'}]};
+ const rv=review(t,st.board,st.board,s,'expert');const all=JSON.stringify(rv);assert.ok(!all.includes(secret),'no plain-text password anywhere in the review');assert.ok(rv.yourPath.some(x=>/••••••/.test(x)));
+ assert.equal(dedupePath(['PC1','A-SW1','D-SW1','R1','D-SW1','R1','D-SW1']),'PC1 → A-SW1 → D-SW1 → R1 → D-SW1 (loops back to D-SW1)');assert.equal(dedupePath(['A','A','B']),'A → B');
+ for(const x of TICKETS){const r=review(x,startTicket(x.id,0).board,startTicket(x.id,0).board,startTicket(x.id,0).session);assert.equal(new Set(r.evidence).size,r.evidence.length,`${x.id}: duplicate evidence`);for(const e of r.evidence.filter(e=>e.startsWith('Path:')))assert.ok((e.match(/→/g)??[]).length<=12,e);}
+ let p=emptyAcademy();const sc=scoreSession(t,s,st.board);p=completeTicket(p,t,s,sc,{now:5}).progress;assert.ok(p.xp>0&&p.runs.length===1,'saved without a note');
+ p=setJournalNote(p,p.journal[0].id,'Check the port first');assert.equal(p.journal[0].mine,'Check the port first');assert.equal(p.runs.length,1,'adding the note does not record a second run');
+});
+test('QA v43: dual-ISP how-to and lab offer Cisco / Arista / Juniper / Aruba, each built from planScenario with that vendor',()=>{
+ assert.deepEqual(HOWTO_VARIANTS['dual-isp-campus']!.map(v=>v.vendor),['cisco','arista','juniper','aruba']);
+ assert.equal(variantFor('dual-isp-campus','Juniper'),'juniper');assert.equal(variantFor('dual-isp-campus','HPE Aruba'),'aruba');assert.equal(variantFor('dual-isp-campus','Arista'),'arista');
+ const models=(v?:'arista'|'juniper'|'aruba')=>buildHowTo('dual-isp-campus','simple',v?{vendor:v}:{}).start!().devices.filter(d=>/^D-SW/.test(d.name)).map(d=>String(d.modelKey??d.reference));
+ assert.ok(models().every(m=>/^c9/.test(m)));assert.ok(models('juniper').every(m=>/^ex/.test(m)));assert.ok(models('arista').every(m=>/^arista/.test(m)));assert.ok(models('aruba').every(m=>/cx/.test(m)));
+ for(const v of ['arista','juniper','aruba']){const l=LAB_PRESETS.find(x=>x.id===`dual-isp-campus-${v}`)!;assert.ok(l,v);const b=l.make();assert.ok(b.devices.some(d=>d.name==='D-SW1'));}
+});

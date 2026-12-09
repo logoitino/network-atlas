@@ -12,3 +12,8 @@ export type SeatedOptic={pn:string;vendor:string;brand?:Brand;serial:string;rev:
 export function seatedOptic(d:Device,p:string,b?:Board):SeatedOptic|undefined{let t;try{t=portDetail(b&&b.devices.some(x=>x.id===d.id)?b:{...blank(),devices:[d]},undefined,d.id,p)?.transceiver;}catch{t=undefined;}
  if(!t?.present)return;const mod=moduleByPn(t.pn);const hb=hostBrand(panelSpec(d).brand??'');
  return {pn:t.pn,vendor:t.vendor,...(mod?{brand:mod.brand,module:mod}:{}),serial:t.sn,rev:t.rev,descr:mod?(opticType(mod.type)?.standard??mod.type):t.type,chosen:Boolean(d.opticPn?.[p]),thirdParty:Boolean(hb&&mod&&mod.brand!==hb)};}
+
+import {xcvrFactsByPn,type XcvrFacts} from './xcvrfacts.ts';
+export {xcvrFactsByPn};
+/** EEPROM facts for the module seated in a cage (see xcvrfacts.ts) */
+export function xcvrFacts(d:Device,p:string,b?:Board):XcvrFacts|undefined{const so=seatedOptic(d,p,b);return so?.module?xcvrFactsByPn(so.module.pn):undefined;}

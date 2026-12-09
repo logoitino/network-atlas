@@ -9,6 +9,7 @@ from _legacy import Lab
 from playwright.sync_api import sync_playwright, expect
 
 CHROME = os.environ.get('CHROMIUM_EXECUTABLE', '/usr/lib64/chromium-browser/chromium-browser')
+ART = Path(os.environ.get('ATLAS_QA_DIR', str(Path(__file__).resolve().parents[1])))
 ACT = "document.activeElement.textContent.trim()"
 
 def main():
@@ -66,8 +67,10 @@ def main():
         assert hits == 0, hits
         expect(p2.get_by_role('button', name='Load a starter lab')).to_be_visible()
         assert not L.errors and not L2.errors, (L.errors, L2.errors)
+        # v44: one UI system + transitions (tests/_consistency.py)
+        import _consistency; _consistency.run(b, Lab, ART)
         b.close()
-    print('UI audit Part B: menubar keyboard, Settings modal, shortcuts sheet, type scale, career vs tray, 390 tray: passed')
+    print('UI audit Part B: menubar keyboard, Settings modal, shortcuts sheet, type scale, career vs tray, 390 tray; v44 consistency (buttons, close, disabled, focus ring, panel titles, breadcrumb, view transitions, context kept, no chrome jumps, undo, reduced motion): passed')
 
 if __name__ == '__main__':
     main()
