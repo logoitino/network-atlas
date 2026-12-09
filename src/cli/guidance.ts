@@ -1,0 +1,156 @@
+/* v46 guided CLI: inline ghost-text completion, `?` help with the most useful next words first, gentle error recovery
+   ("did you mean" for THIS vendor and mode, and this vendor's equivalent when another vendor's syntax was typed), mode breadcrumbs,
+   one-key exit to exec, and suggestNext() for the Mission Guide. Pure functions over the existing grammar-driven completions. */
+import type {Board,Device} from '../board.ts';
+import type {CliSession} from './ios.ts';
+import {completions} from './assist.ts';
+import {familyOf,commandsFor,fromIosLines,verifyFor,vendorLabel,showCommandsFor} from './intents.ts';
+import {flavorOf} from './common.ts';
+import {cliName,longIf} from './common.ts';
+type Any=any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+// ------------------------------------------------------------------ usefulness ranking + one-line meanings
+const USEFUL:Record<string,string[]>={
+ 'ios:user':['enable','show','ping','traceroute','ssh'],'ios:exec':['show','configure','ping','copy','traceroute','write','clear','debug','reload'],
+ 'ios:config':['interface','hostname','vlan','ip','router','no','line','username','spanning-tree','end'],
+ 'ios:if':['switchport','ip','description','shutdown','no','channel-group','spanning-tree','standby','vrrp','speed'],
+ 'ios:svi':['ip','description','no','shutdown','standby','vrrp','hsrp'],'ios:subif':['encapsulation','ip','description','no','shutdown'],
+ 'ios:router':['network','router-id','passive-interface','default-information','redistribute'],'ios:bgp':['neighbor','network','address-family','bgp','redistribute'],
+ 'ios:vlan':['name','exit','end'],'ios:line':['password','login','transport','exec-timeout','logging'],'ios:dhcp':['network','default-router','dns-server','lease','domain-name'],
+ 'junos:exec':['show','configure','ping','traceroute','request'],'junos:config':['set','delete','show','commit','run','rollback','exit'],
+ 'aruba:exec':['show','configure','ping','copy','write'],'aruba:config':['interface','vlan','hostname','ip','router','no','end'],
+ 'fortios:exec':['show','get','config','execute','diagnose'],'panos:exec':['show','configure','ping','request','test'],'panos:config':['set','delete','show','commit','exit']};
+const MEANING:Record<string,string>={enable:'privileged EXEC (needed to configure)',show:'look at state or configuration',configure:'enter configuration mode',ping:'test reachability',traceroute:'trace the path hop by hop',
+ interface:'configure a port, VLAN interface or loopback',hostname:'name this device',vlan:'create or edit a VLAN',ip:'IP settings (address, route, routing …)',router:'start a routing protocol',no:'remove / negate a setting',
+ line:'console / VTY login settings',username:'local user account',end:'back to privileged EXEC',exit:'up one level',switchport:'access / trunk port settings',description:'label this interface',shutdown:'disable the port',
+ 'channel-group':'bundle into a port-channel (LACP)','spanning-tree':'STP settings (portfast, BPDU guard …)',standby:'HSRP gateway redundancy',vrrp:'VRRP gateway redundancy',network:'advertise a network',
+ 'router-id':'fixed router identifier','passive-interface':'advertise but send no hellos',neighbor:'a BGP peer','address-family':'per-protocol (IPv4 / VPNv4 / VRF) settings',name:'name this VLAN',set:'add or change a statement',
+ delete:'remove a statement',commit:'apply the candidate configuration',run:'operational command from configuration mode',rollback:'reload an earlier configuration',copy:'copy or save configuration',write:'save the configuration',
+ request:'system actions (reboot, rescue save …)',get:'show settings / status (FortiOS)',config:'enter a configuration table (FortiOS)',execute:'run an action (ping, backup …)',encapsulation:'802.1Q VLAN tag on a sub-interface',
+ 'default-router':'gateway handed to DHCP clients','dns-server':'DNS server handed to DHCP clients',password:'line password',login:'require a login',transport:'allowed protocols (ssh / telnet)'};
+const famKey=(d:Device)=>{const f=String(flavorOf(d));return f==='nxos'||f==='eos'?'ios':f;};
+const modeKey=(s:CliSession)=>['if','if-range','po','loop'].includes(s.mode)?'if':s.mode;
+const rankOf=(d:Device,s:CliSession,w:string)=>{const L=USEFUL[`${famKey(d)}:${modeKey(s)}`]??[];const i=L.indexOf(w);return i<0?99:i;};
+export type HelpItem={word:string;meaning:string;kind:string};
+
+/** `?` help: the five most useful next words first (with one-line meanings), then the rest. */
+export function helpTop(d:Device,s:CliSession,partial:string,board?:Board):{top:HelpItem[];rest:HelpItem[];runnable:boolean}{
+ let c:Any[]=[];try{c=completions(d,s,partial,board);}catch{c=[];}
+ const runnable=c.some(x=>x.help==='<cr>');const items=c.filter(x=>x.word).map((x,i)=>({x,i})).sort((a,b)=>rankOf(d,s,a.x.word)-rankOf(d,s,b.x.word)||a.i-b.i).map(({x})=>({word:x.word,meaning:x.help||MEANING[x.word]||'',kind:x.kind}));
+ const args=c.filter(x=>!x.word&&x.help&&x.help!=='<cr>').map(x=>({word:x.help.split(/\s+/)[0],meaning:x.help.split(/\s+/).slice(1).join(' '),kind:'arg'}));
+ const all=[...items,...args];return {top:all.slice(0,5),rest:all.slice(5),runnable};}
+
+/** Inline ghost text: what Tab would add to `partial` (the rest of the current word, or the most useful next word after a space). */
+export function ghost(d:Device,s:CliSession,partial:string,board?:Board):{ghost:string;full:string}{
+ if(!partial.trim())return {ghost:'',full:partial};let c:Any[]=[];try{c=completions(d,s,partial,board);}catch{return {ghost:'',full:partial};}
+ const words=c.filter(x=>x.word&&!x.word.startsWith('<'));if(!words.length)return {ghost:'',full:partial};
+ const w=/\s$/.test(partial)?'':(partial.match(/\S+$/)?.[0]??'');const hits=words.filter(x=>x.word.toLowerCase().startsWith(w.toLowerCase())&&x.word.length>w.length);
+ if(!hits.length)return {ghost:'',full:partial};
+ const best=[...hits].sort((a,b)=>rankOf(d,s,a.word)-rankOf(d,s,b.word))[0];const g=best.word.slice(w.length);return {ghost:g,full:partial+g};}
+
+// ------------------------------------------------------------------ gentle error recovery
+const lev=(a:string,b:string)=>{const m=a.length,n=b.length;const dp=Array.from({length:m+1},(_,i)=>[i,...Array(n).fill(0)]);for(let j=1;j<=n;j++)dp[0][j]=j;for(let i=1;i<=m;i++)for(let j=1;j<=n;j++)dp[i][j]=Math.min(dp[i-1][j]+1,dp[i][j-1]+1,dp[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return dp[m][n];};
+export const isErrorOutput=(o:string)=>/% ?Invalid (input|command)|% ?Incomplete command|% ?Unknown command|Unknown command:|unknown command\.|syntax error|command parse error|Invalid syntax|% Ambiguous/i.test(o);
+/** Equivalent show / save commands across vendors (what the learner meant → what THIS device calls it). */
+const SHOW_EQ:{re:RegExp;key:string}[]=[
+ {re:/^(sh(ow)? ip (int(erface)?|i) br(ief)?|show interfaces terse|get system interface( physical)?|show interface all|nv show interface)$/i,key:'ip-int-brief'},
+ {re:/^(sh(ow)? run(ning-config)?|show configuration|show full-configuration|show config running|nv config show)$/i,key:'run'},
+ {re:/^(sh(ow)? ip route|show route|get router info routing-table all|show routing route|nv show vrf default router rib ipv4 route)$/i,key:'routes'},
+ {re:/^(sh(ow)? vlans?( brief)?|show vlans|nv show bridge domain br_default vlan)$/i,key:'vlans'},
+ {re:/^(wr(ite)?( mem(ory)?)?|copy run(ning-config)? start(up-config)?|commit|nv config save)$/i,key:'save'},
+ {re:/^(sh(ow)? (cdp|lldp) nei(ghbors)?|show lldp neighbors?|nv show interface lldp)$/i,key:'neighbors'},
+ {re:/^(sh(ow)? ip ospf nei(ghbor)?|show ospf neighbor|get router info ospf neighbor)$/i,key:'ospf'},
+ {re:/^(sh(ow)? (ip )?bgp summ(ary)?|show bgp summary|get router info bgp summary)$/i,key:'bgp'},
+ {re:/^(sh(ow)? (ip )?arp|show arp( no-resolve)?|get system arp)$/i,key:'arp'},
+ {re:/^(sh(ow)? mac( address-table|-address-table)?|show ethernet-switching table|show mac-address-table)$/i,key:'mac'}];
+const EQ_BY:Record<string,Record<string,string>>={
+ 'ip-int-brief':{ios:'show ip interface brief',nxos:'show ip interface brief',eos:'show ip interface brief',junos:'show interfaces terse',aruba:'show ip interface brief',fortios:'get system interface physical',panos:'show interface all',nvue:'nv show interface'},
+ run:{ios:'show running-config',nxos:'show running-config',eos:'show running-config',junos:'show configuration',aruba:'show running-config',fortios:'show full-configuration',panos:'show config running',nvue:'nv config show'},
+ routes:{ios:'show ip route',nxos:'show ip route',eos:'show ip route',junos:'show route',aruba:'show ip route',fortios:'get router info routing-table all',panos:'show routing route',nvue:'nv show vrf default router rib ipv4 route'},
+ vlans:{ios:'show vlan brief',nxos:'show vlan brief',eos:'show vlan',junos:'show vlans',aruba:'show vlan',nvue:'nv show bridge domain br_default vlan'},
+ save:{ios:'write memory',nxos:'copy running-config startup-config',eos:'write memory',junos:'commit',aruba:'write memory',panos:'commit',nvue:'nv config save'},
+ neighbors:{ios:'show cdp neighbors',nxos:'show cdp neighbors',eos:'show lldp neighbors',junos:'show lldp neighbors',aruba:'show lldp neighbor-info',nvue:'nv show interface lldp'},
+ ospf:{ios:'show ip ospf neighbor',nxos:'show ip ospf neighbors',eos:'show ip ospf neighbor',junos:'show ospf neighbor',aruba:'show ip ospf neighbors',fortios:'get router info ospf neighbor'},
+ bgp:{ios:'show ip bgp summary',nxos:'show bgp ipv4 unicast summary',eos:'show ip bgp summary',junos:'show bgp summary',aruba:'show bgp all summary',fortios:'get router info bgp summary'},
+ arp:{ios:'show ip arp',nxos:'show ip arp',eos:'show ip arp',junos:'show arp no-resolve',aruba:'show arp',fortios:'get system arp'},
+ mac:{ios:'show mac address-table',nxos:'show mac address-table',eos:'show mac address-table',junos:'show ethernet-switching table',aruba:'show mac-address-table'}};
+const fl=(d:Device)=>{const f=String(flavorOf(d));return f==='cumulus'?'nvue':f;};
+
+export type Recovery={didYouMean?:string;equivalent?:{line:string[];from:string;note:string};hint?:string};
+/** After an error: the closest valid command for this vendor and mode, and this vendor's equivalent of another vendor's syntax. */
+export function recover(d:Device,s:CliSession,line:string,output:string,board?:Board):Recovery|undefined{
+ const raw=line.trim();if(!raw||!isErrorOutput(output))return undefined;const out:Recovery={};const f=fl(d);
+ // 1) a show / save command from another vendor
+ for(const e of SHOW_EQ)if(e.re.test(raw)){const mine=EQ_BY[e.key][f];if(mine&&mine.toLowerCase()!==raw.toLowerCase()){out.equivalent={line:[mine],from:'another vendor',note:`${vendorLabel(d)} calls it \`${mine}\``};}break;}
+ // 2) IOS configuration syntax on a non-IOS device → this vendor's lines
+ const fam=familyOf(d);
+ if(!out.equivalent&&fam!=='ios-sw'&&fam!=='ios-rt'){const ctx=s.port?[`interface ${cliName(d,s.port)}`]:s.mode==='svi'&&s.vlan!==undefined?[`interface Vlan${s.vlan}`]:[];
+  let m:RegExpMatchArray|null;let lines:string[]=[];
+  if((m=raw.match(/^standby (\d+) (ip (\S+)|priority (\d+)|preempt)$/))){const g=m[1],what=m[2].startsWith('ip')?{k:'ip',v:m[3]}:m[4]?{k:'priority',v:m[4]}:{k:'preempt',v:''};
+   const f0=String(flavorOf(d));
+   lines=f0==='nxos'?['feature hsrp',`hsrp ${g}`,what.k==='ip'?`  ip ${what.v}`:what.k==='priority'?`  priority ${what.v}`:'  preempt']
+    :f0==='eos'?[what.k==='ip'?`vrrp ${g} ipv4 ${what.v}`:what.k==='priority'?`vrrp ${g} priority-level ${what.v}`:`vrrp ${g} preempt`]
+    :f0==='aruba'?[`vrrp ${g} address-family ipv4`,what.k==='ip'?`  address ${what.v} primary`:what.k==='priority'?`  priority ${what.v}`:'  preempt','  no shutdown']
+    :f0==='junos'?[`set interfaces irb unit <vlan> family inet address <this-ip/len> vrrp-group ${g} ${what.k==='ip'?`virtual-address ${what.v}`:what.k==='priority'?`priority ${what.v}`:'preempt'}`]:[];}
+  else{try{const t=fromIosLines(d,[...ctx,...(ctx.length?[' '+raw]:[raw])]);if(!t.untranslated.length)lines=t.lines;}catch{/* not IOS either */}}
+  if(lines.length)out.equivalent={line:lines,from:'Cisco IOS',note:`That is Cisco IOS syntax — on ${vendorLabel(d)} it is:`};}
+ // 3) Junos `set …` typed on a non-Junos device
+ if(!out.equivalent&&/^set (interfaces|vlans|routing-options|protocols|system)\b/.test(raw)&&!fam.startsWith('junos'))out.hint=`\`set …\` statements are Junos syntax — ${vendorLabel(d)} configures with ${fam.startsWith('ios')||fam==='nxos'||fam==='eos'||fam==='aoscx'?'`configure terminal` and IOS-style commands':'its own commands'} (type ? to list them).`;
+ // 3b) EXEC commands typed in IOS configuration mode need `do`
+ if(!out.equivalent&&fam.startsWith('ios')&&!['exec','user'].includes(s.mode)&&/^(show|sh|ping|traceroute|copy|write|wr|clear|dir)\b/i.test(raw))out.didYouMean=`do ${raw}`;
+ // 4) did you mean (closest valid word at the first wrong token, for THIS vendor + mode)
+ const words=raw.split(/\s+/);let lead='';
+ if(!out.didYouMean)for(let i=0;i<words.length;i++){let c:Any[]=[];try{c=completions(d,s,lead,board).filter(x=>x.word&&!x.word.startsWith('<'));}catch{break;}
+  const w=words[i].toLowerCase();if(!c.length)break;if(c.some(x=>x.word.toLowerCase()===w||(x.word.toLowerCase().startsWith(w)&&c.filter(y=>y.word.toLowerCase().startsWith(w)).length===1))||c.some(x=>x.kind!=='keyword')){lead+=words[i]+' ';continue;}
+  const best=c.map(x=>({k:x.word,dist:lev(w,x.word.toLowerCase().slice(0,Math.max(w.length,Math.min(x.word.length,w.length+1))))})).sort((a,b)=>a.dist-b.dist||rankOf(d,s,a.k)-rankOf(d,s,b.k))[0];
+  if(best&&w.length>=2&&best.dist<=(w.length<=4?1:2))out.didYouMean=[...lead.trim().split(/\s+/).filter(Boolean),best.k,...words.slice(i+1)].join(' ');break;}
+ if(out.didYouMean&&out.equivalent)delete out.didYouMean;
+ return Object.keys(out).length?out:undefined;}
+/** The recovery as console lines (shown under the device's own error). */
+export function recoveryText(r:Recovery|undefined):string{if(!r)return '';const L:string[]=[];if(r.didYouMean)L.push(`% Did you mean: ${r.didYouMean}`);if(r.equivalent)L.push(`% ${r.equivalent.note}`,...r.equivalent.line.map(l=>`    ${l}`));if(r.hint)L.push(`% ${r.hint}`);return L.join('\n');}
+
+// ------------------------------------------------------------------ breadcrumbs + exit to exec
+/** `R1 › config › interface Gi0/0/1` as segments. */
+export function breadcrumb(d:Device,s:CliSession):string[]{const host=d.name;const f=fl(d);const L=[host];
+ if(f==='junos'){L.push(s.mode==='config'?'configuration':'operational');return L;}
+ if(f==='fortios'){const p=(s as Any).fos as {sec:string;edit?:string}[]|undefined;if(p?.length){for(const x of p)L.push(x.edit?`${x.sec} › edit ${x.edit}`:x.sec);}else L.push('exec');return L;}
+ if(f==='panos'){L.push(s.mode==='config'?'configure':'operational');return L;}
+ if(s.mode==='user'){L.push('user');return L;}if(s.mode==='exec'){L.push('exec');return L;}L.push('config');
+ const pn=(p:string)=>{try{return longIf(d,p);}catch{try{return cliName(d,p);}catch{return p;}}};const cobj=String(s.cobj??'');
+ const sub:Record<string,()=>string|undefined>={if:()=>`interface ${pn(s.port)}`,'if-range':()=>`interface range ${(s.ports??[]).map(pn).join(', ')}`,subif:()=>`interface ${pn(s.port)}${s.sub?'.'+s.sub:''}`,svi:()=>`interface Vlan${s.vlan}`,loop:()=>`interface Loopback${s.port}`,po:()=>`interface Port-channel${s.port}`,
+  vlan:()=>`vlan ${(s.vlans??[s.vlan]).join(',')}`,router:()=>'router ospf',bgp:()=>'router bgp',bgpnbr:()=>`router bgp › neighbor ${s.nbr}`,line:()=>`line ${s.line==='con'?'console 0':'vty'}`,dhcp:()=>`ip dhcp pool ${s.pool??''}`,acl:()=>`access-list ${s.acl??''}`,hsrp:()=>`interface › hsrp ${String(s.hsrp??'').split('|')[0]}`,
+  x:()=>{const k=cobj.split(':');return k[0]==='rmap'?`route-map ${k[1]} ${k[2]}`:k[0]==='vrfdef'?`vrf ${k[1]}${k[2]==='af'?' › address-family ipv4':''}`:k[0]==='ospfvrf'?`router ospf vrf ${k[1]}`:k[0]==='radius'?`radius server ${k[1]}`:k[0]==='radgrp'?`aaa group server radius ${k[1]}`:k[0]||undefined;}};
+ const lab=sub[s.mode]?.();if(lab){L.push(lab);if(s.af&&(s.mode==='bgp'||s.mode==='bgpnbr'))L.push(`address-family ${s.af.replace(/^vrf:/,'ipv4 vrf ')}`);}
+ else if(s.mode!=='config')L.push(String(s.mode));
+ return L;}
+/** The keystrokes that return to privileged EXEC / operational mode from anywhere (empty when already there). */
+export function exitToExec(d:Device,s:CliSession):string[]{const f=fl(d);
+ if(f==='junos')return s.mode==='config'?['exit configuration-mode']:[];if(f==='panos')return s.mode==='config'?['exit']:[];
+ if(f==='fortios'){const n=((s as Any).fos as unknown[]|undefined)?.length??0;return Array(n).fill('end');}
+ if(['ios','nxos','eos','aruba'].includes(f))return s.mode==='exec'||s.mode==='user'?[]:['end'];return [];}
+
+// ------------------------------------------------------------------ Mission Guide
+export type NextStep={cmd:string;why:string};
+/** What to type next, given the mode and the last lines typed: finish the sub-mode's typical work, then verify, then save. */
+export function suggestNext(d:Device,mode:CliSession['mode']|string,lastLines:string[],board?:Board):NextStep[]{const f=fl(d);const last=lastLines.map(l=>l.trim()).filter(Boolean);const L=last.at(-1)??'';const out:NextStep[]=[];const has=(re:RegExp)=>last.some(l=>re.test(l));
+ const push=(cmd:string,why:string)=>{if(cmd&&!out.some(x=>x.cmd===cmd)&&!last.includes(cmd))out.push({cmd,why});};
+ if(f==='junos'){if(mode!=='config'){push('configure','enter configuration mode');for(const c of showCommandsFor(d).slice(0,2))push(c,'see the current state');}
+  else{if(last.some(l=>/^(set|delete) /.test(l))&&!has(/^commit/)){push('show | compare','review the change before committing');push('commit check','validate without applying');push('commit','apply the candidate configuration');}else push('set ','add a statement');}return out.slice(0,5);}
+ if(!['ios','nxos','eos','aruba'].includes(f)){for(const c of showCommandsFor(d).slice(0,3))push(c,'see the current state');return out.slice(0,5);}
+ const port=(L.match(/^interface (\S+)/)??[])[1];
+ if(mode==='user')push('enable','privileged EXEC is needed to configure and see everything');
+ if(mode==='exec'||mode==='user'){if(has(/^(configure|conf)( t(erminal)?)?$/)&&!has(/^(write|copy run)/)){const r=commandsFor(d,'save');push(r.kind==='cli'?r.body.join(' ; '):'write memory','save so the change survives a reload');}push('configure terminal','enter configuration mode');for(const c of showCommandsFor(d).slice(0,2))push(c,'see the current state');}
+ else if(['if','if-range','po'].includes(String(mode))){const sw=d.kind==='switch';if(port||/^interface /.test(L))push('description ','label the port (what is connected)');
+  if(sw&&!has(/^switchport mode/))push('switchport mode access','an end-device port (use trunk for a switch / AP uplink)');if(sw&&has(/^switchport mode access/)&&!has(/^switchport access vlan/))push('switchport access vlan ','put the port in its VLAN');
+  if(sw&&has(/^switchport mode trunk/)&&!has(/allowed vlan/))push('switchport trunk allowed vlan ','carry only the VLANs needed');if(!sw&&!has(/^ip address/))push('ip address ','address the routed interface');if(!has(/^no shutdown$/))push('no shutdown','enable the port');push('end','back to exec to verify');}
+ else if(mode==='svi'){if(!has(/^ip address/))push('ip address ','the VLAN gateway address');if(!has(/^no shutdown$/))push('no shutdown','bring the SVI up');push('end','back to exec to verify');}
+ else if(mode==='router'){push('router-id ','a fixed, predictable router ID');push('network ','advertise your connected networks');push('passive-interface ','no hellos toward hosts');push('end','back to exec to verify');}
+ else if(mode==='bgp'){push('neighbor ','add a peer (neighbor X remote-as N)');push('network ','advertise a prefix (exact mask)');push('end','back to exec to verify');}
+ else if(mode==='vlan'){if(!has(/^name /))push('name ','a readable VLAN name');push('exit','back to global configuration');}
+ else if(mode==='config'){const lastCmd=L.split(/\s+/)[0];if(/^(hostname|vlan|ip|router|interface)$/.test(lastCmd)||!last.length){push('interface ','configure a port');push('vlan ','create a VLAN');}push('end','finish and verify');}
+ if(/^(if|svi|router|bgp|vlan|config)$/.test(String(mode))&&last.length){const v=verifyAfter(d,last);if(v)push(`do ${v}`,'check it took effect without leaving config mode');}
+ void board;return out.slice(0,5);}
+function verifyAfter(d:Device,last:string[]):string|undefined{const t=last.join('\n');const V=(i:string,p:Any={})=>verifyFor(d,i,p)[0];
+ if(/switchport access vlan|switchport mode access/.test(t))return V('access-port');if(/trunk/.test(t))return V('trunk-port');if(/^router ospf|network .* area/m.test(t))return V('ospf');if(/^router bgp|neighbor /m.test(t))return V('bgp');
+ if(/^vlan /m.test(t))return V('vlan');if(/ip address/.test(t))return V('interface-ip');return undefined;}
+

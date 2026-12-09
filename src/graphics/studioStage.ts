@@ -21,7 +21,7 @@ export function studioStage(scene:T.Scene):StudioStage{
  const floorTex=radialTexture([[0,'rgba(48,60,68,1)'],[.55,'rgba(36,47,54,.85)'],[1,'rgba(21,28,33,0)']]);
  const floor=new T.Mesh(new T.CircleGeometry(1,64),new T.MeshBasicMaterial({map:floorTex??undefined,color:floorTex?0xffffff:0x26333b,transparent:true,depthWrite:false}));
  floor.rotation.x=-Math.PI/2;floor.name='studio floor';floor.raycast=()=>{};floor.renderOrder=-3;group.add(floor);
- const disc=new T.Mesh(new T.CylinderGeometry(1,1.012,1,96,1),new T.MeshPhysicalMaterial({color:0x1b2226,metalness:.12,roughness:.5,clearcoat:.45,clearcoatRoughness:.3,envMapIntensity:.7}));
+ const disc=new T.Mesh(new T.CylinderGeometry(1,1.012,1,96,1),new T.MeshPhysicalMaterial({color:0x1a2125,metalness:.08,roughness:.55,clearcoat:.3,clearcoatRoughness:.35,envMapIntensity:.35}));
  disc.name='turntable';disc.raycast=()=>{};group.add(disc);
  const rim=new T.Mesh(new T.TorusGeometry(1,.006,8,128),new T.MeshStandardMaterial({color:0x7d8a91,metalness:.85,roughness:.35}));rim.rotation.x=Math.PI/2;rim.name='turntable rim';rim.raycast=()=>{};group.add(rim);
  const shTex=radialTexture([[0,'rgba(0,0,0,.55)'],[.4,'rgba(0,0,0,.32)'],[.75,'rgba(0,0,0,.08)'],[1,'rgba(0,0,0,0)']]);

@@ -98,6 +98,22 @@ def main():
         p5.locator(f'[data-device="{srv["id"]}"]').first.click(button='right'); p5.wait_for_timeout(300)
         p5.locator('.context-menu').get_by_role('menuitem', name=re.compile('^Open (terminal|Command Prompt)')).click(); p5.wait_for_timeout(700)
         expect(p5.get_by_role('tab', name=re.compile('Terminal|Command Prompt'))).to_have_attribute('aria-selected', 'true'); p5.close()
+        # v45 QA P1-3/P1-4: the first cause is the protocol fault that explains the rest — never an unused BMC cable, never a CE static route
+        def first_cause(page):
+            page.locator('.check-btn').first.click(); page.wait_for_timeout(2500)
+            t = page.locator('.check-panel .ck-fault.first h4').first.inner_text() if page.locator('.check-panel .ck-fault.first h4').count() else ''
+            page.keyboard.press('Escape'); page.wait_for_timeout(200); return t
+        KEY = "Object.keys(localStorage).find(k=>k.startsWith('network-atlas-bu'))"
+        for lab, dev, js, bad in (('Service provider MPLS L3VPN', 'PE-2', "d.net.vrfs.RED.rtImport=[]", re.compile(r'idrac|bmc|no cable|static route', re.I)),
+                                  ('Live multicast video', 'R2', "delete d.net.ifaces.Cu1.pim", re.compile(r'idrac|bmc|no cable', re.I))):
+            pq = b.new_page(viewport={'width': 1440, 'height': 900}); LQ = Lab(pq); pq.set_default_timeout(10000); LQ.load(lab); pq.wait_for_timeout(1200)
+            pq.evaluate(f"(()=>{{const k={KEY};const b=JSON.parse(localStorage.getItem(k));const d=b.devices.find(x=>x.name==='{dev}');{js};localStorage.setItem(k,JSON.stringify(b));}})()"); pq.reload(); pq.wait_for_selector('main.builder'); pq.wait_for_timeout(1500)
+            fc = first_cause(pq); assert fc and not bad.search(fc), (lab, fc)
+            pq.screenshot(path=str(ART / f"atlas-v45qa-first-cause-{dev}.png")); pq.close()
+        # v45 QA P2-13: an idle Builder has no recurring long task
+        pi = b.new_page(viewport={'width': 1440, 'height': 900}); Lab(pi); pi.wait_for_timeout(2000)
+        pi.evaluate("window.__lag=[];(()=>{let last=performance.now();const t=()=>{const n=performance.now(),d=n-last-16;if(d>90)window.__lag.push(Math.round(d));last=n;setTimeout(t,16);};setTimeout(t,16);})()")
+        pi.wait_for_timeout(4000); lag = pi.evaluate('window.__lag'); assert len(lag) <= 1, ('idle long tasks', lag); pi.close()
         # v41 QA: on a 390×844 phone, Check is a bottom sheet above the other chrome; peek shows the first cause; it expands and scrolls
         ph = b.new_page(viewport={'width': 390, 'height': 844}); LP = Lab(ph); ph.set_default_timeout(8000)
         ph.set_viewport_size({'width': 1200, 'height': 844}); LP.load('Inter-VLAN routing'); ph.wait_for_timeout(600); ph.evaluate(BREAK); ph.set_viewport_size({'width': 390, 'height': 844}); ph.reload(); ph.wait_for_timeout(1500)

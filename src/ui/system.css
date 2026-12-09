@@ -62,7 +62,7 @@ main.builder .breadcrumb .crumb-world button{font-weight:600}
 main.builder .breadcrumb .crumb-world button::before{content:"🌐 ";font-size:11px}
 main.builder .breadcrumb .crumb-panel span{color:#0b7a5a;font-weight:600}
 /* when the builder breadcrumb leads with World, the world view's own crumb would repeat it */
-body:has(main.builder .breadcrumb .crumb-world) .world-crumb{display:none!important}
+body.has-crumb-world .world-crumb{display:none!important}
 
 @media (prefers-reduced-motion:reduce){main.builder button[aria-busy=true]::after,main.builder .loading-state::before{animation-duration:2.4s}}
 /* the tray category chips were the last buttons off the shared radius */

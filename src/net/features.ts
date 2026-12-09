@@ -1,5 +1,7 @@
 /* Pure, board-derived feature views: ACL evaluation, NAT config lookup, EtherChannel, OSPF interface/LSDB
    and BGP neighbor tables. The runtime (engine.ts) adds clocks, counters and logs on top. */
+import {uptimeOf} from '../cli/common.ts';
+import {hash} from '../portTelemetry.ts';
 import type {Board,Device} from '../board.ts';
 import {at} from '../board.ts';
 import type {Acl,AclRule} from './types.ts';
@@ -56,8 +58,10 @@ export function ospfDatabase(board:Board,device:string,ageS=0):OspfLsa[]{const c
   for(const a of c.adj.get(id)??[])if(a.myRole==='DR'&&a.state==='FULL'&&!nets.has(a.me.ip!))nets.set(a.me.ip!,{type:'network',linkId:a.me.ip!,advRouter:rid,seq:'0x80000001',age:ageS%3600});}
  return [...out.sort((x,y)=>ip2n(x.linkId)-ip2n(y.linkId)),...[...nets.values()].sort((x,y)=>ip2n(x.linkId)-ip2n(y.linkId))];}
 
-export type BgpNeighborRow={peer:string;remoteAs:number;state:'Established'|'Active'|'Idle';upDownS:number;peerRouterId:string;pfxRcd:number;pfxSent:number};
-export function bgpNeighbors(board:Board,device:string,upDown:(peer:string,up:boolean)=>number=()=>0):BgpNeighborRow[]{const c:Ctx=buildCtx(board);
- return (c.bgpInfo.get(device)??[]).map(n=>({...n,upDownS:upDown(n.peer,n.state==='Established')}));}
+export type BgpNeighborRow={peer:string;remoteAs:number;state:'Established'|'Active'|'Idle';upDownS:number;peerRouterId:string;pfxRcd:number;pfxSent:number;/** messages since the session came up: OPEN + keepalives every 60 s + one UPDATE per prefix (+ End-of-RIB) */msgRcvd?:number;msgSent?:number};
+/** a session up when first looked at has been up since shortly after the router booted (deterministic per peer) */
+export const bgpUpSince=(d:Device|undefined,peer:string)=>{if(!d)return 0;const u=uptimeOf(d);const boot=u.days*86400+u.h*3600+u.m*60;return Math.max(0,boot-45-(hash(d.id+'|'+peer)%40));};
+export function bgpNeighbors(board:Board,device:string,upDown:(peer:string,up:boolean)=>number=(peer,up)=>up?bgpUpSince(board.devices.find(x=>x.id===device),peer):0):BgpNeighborRow[]{const c:Ctx=buildCtx(board);
+ return (c.bgpInfo.get(device)??[]).map(n=>{const up=upDown(n.peer,n.state==='Established');const est=n.state==='Established';const ka=Math.floor(up/60);return {...n,upDownS:up,msgRcvd:est?2+ka+n.pfxRcd+1:0,msgSent:est?2+ka+n.pfxSent+1:0};});}
 export const prefixOf=(ip:string,mask:string)=>`${netOf(ip,mask)}/${maskLen(mask)}`;
 export type {Device};

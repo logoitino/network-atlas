@@ -6,6 +6,8 @@ import {runLiveCli,consoleStartCli,cliPrompt} from '../manage';
 import type {CliSession} from '../cli/ios';
 import {PDU_COLOR,type PduRecord} from './SimPanel';
 import {appendLog,splitPaste,paginate,pagerKey,tabStep,CliLog,useFocusOn,type Pager,type TabState} from './cliKit';
+import {ghostFor,GhostText,ModeCrumbs,helpBanner} from './cliGuide';
+import {exitToExec as exitCmds} from '../cli/guidance';
 
 /** v34: one bottom dock, like Packet Tracer's lower workspace — Events (always-on log) · Simulation · PDUs/Scenarios ·
     Console · Check results. Resizable by its top edge; it sits below the map (never over its centre). */
@@ -115,23 +117,27 @@ export function DockConsole({board,deviceId,rt,names,onBoard}:{board:Board;devic
  const runAll=(lines:string[],paged:boolean)=>{for(const l of lines)emitCommand(d.id,l);let b=board,ses=sessions.current.get(d.id)??consoleStartCli(d),out='',pg:Pager|null=null;
   for(const raw of lines){let p0=pr;try{p0=cliPrompt(b.devices.find(x=>x.id===d.id)??d,ses);}catch{/* keep */}
    if(!raw.trim()&&!ses.confirm&&!ses.setup&&!ses.pending){out+=`${p0}\n`;continue;} // blank Enter: a fresh prompt (or the answer to [confirm] / [default])
-   const r=runLiveCli(b,d.id,ses,raw,rt);ses=r.session;b=r.board;const st=(r as {stream?:{lines:string[]}}).stream;let body=st?st.lines.join('\n'):r.output;
+   const ses0=ses;const r=runLiveCli(b,d.id,ses,raw,rt);ses=r.session;b=r.board;const st=(r as {stream?:{lines:string[]}}).stream;let body=st?st.lines.join('\n'):r.output;
    if(paged&&lines.length===1){const P=paginate(body,ses);body=P.shown;pg=P.pager;}
-   out+=`${p0} ${raw}\n${body}${body&&!body.endsWith('\n')?'\n':''}`;if(raw.trim())hist.current=[raw,...hist.current.filter(x=>x!==raw)].slice(0,50);}
+   body=helpBanner(b.devices.find(x=>x.id===d.id)??d,ses0,raw,b)+body;out+=`${p0} ${raw}\n${body}${body&&!body.endsWith('\n')?'\n':''}`;if(raw.trim())hist.current=[raw,...hist.current.filter(x=>x!==raw)].slice(0,50);}
   sessions.current.set(d.id,ses);add(out);setPagers(m=>({...m,[d.id]:pg}));hIdx.current=-1;tabSt.current=null;force(x=>x+1);
   if(b!==board)onBoard(b,`${names(d.id)}: ${lines.length>1?`pasted ${lines.length} lines`:lines[0]}`);
   window.setTimeout(()=>inp.current?.focus({preventScroll:true}),0);};
+ const curSes=sessions.current.get(d.id)??consoleStartCli(d);const gh=pager?'':ghostFor(d,curSes,line,board);
  return <div className="dock-console"><CliLog className="dc-log" label={`${d.name} console output`} text={(logs[d.id]??`Connected to ${d.name}. Type ? for help.\n`)+(pager?' --More-- ':'')}/>
+  <ModeCrumbs d={d} s={curSes} onExit={ls=>runAll(ls,false)}/>
   <form onSubmit={e=>{e.preventDefault();if(pager&&!line)return;runAll([line],true);setLine('');}}><span className="dc-prompt">{pager?'--More--':pr}</span>
-   <input ref={inp} aria-label={`${d.name} console input`} value={line} autoComplete="off" spellCheck={false} placeholder={pager?'Space: next page · Enter: next line · q: quit':'Type a command (? for help · Tab completes)'}
+   <span className="cli-input-wrap"><GhostText cmd={line} ghostText={gh}/><input ref={inp} aria-label={`${d.name} console input`} value={line} autoComplete="off" spellCheck={false} placeholder={pager?'Space: next page · Enter: next line · q: quit':'Type a command (? for help · Tab completes)'}
     onChange={e=>{if(pager)setPagers(m=>({...m,[d.id]:null}));setLine(e.target.value);tabSt.current=null;}}
     onPaste={e=>{const sp=splitPaste(line,e.clipboardData.getData('text'));if(!sp)return;e.preventDefault();runAll(sp.lines,false);setLine(sp.rest);}}
     onKeyDown={e=>{const ses=sessions.current.get(d.id)??consoleStartCli(d);
      if(pager&&e.key.length===1&&e.key!==' '&&e.key.toLowerCase()!=='q'){setPagers(m=>({...m,[d.id]:null}));}
      else if(pager){e.preventDefault();const r=pagerKey(pager,e.key===' '||e.key==='Enter'?e.key:'q',ses);if(r.add)add(r.add.replace(/^\n/,'')+'\n');setPagers(m=>({...m,[d.id]:r.pager}));return;}
+     if((e.key==='z'||e.key==='Z')&&e.ctrlKey){e.preventDefault();runAll(exitCmds(d,ses),false);return;}
+     if((e.key==='Tab'&&!tabSt.current||e.key==='ArrowRight'&&(e.currentTarget as HTMLInputElement).selectionStart===line.length)&&gh){e.preventDefault();setLine(line+gh);return;}
      if(e.key==='Tab'){e.preventDefault();const r=tabStep(d,ses,line,board,tabSt.current);tabSt.current=r.state;setLine(r.cmd);if(r.list)add(`${pr} ${r.state?.base??line}\n${r.list.join("  ")}\n`);}
      else if(e.key==='ArrowUp'&&hist.current.length){e.preventDefault();hIdx.current=Math.min(hist.current.length-1,hIdx.current+1);setLine(hist.current[hIdx.current]);}
-     else if(e.key==='ArrowDown'){e.preventDefault();hIdx.current=Math.max(-1,hIdx.current-1);setLine(hIdx.current>=0?hist.current[hIdx.current]:'');}}}/>
+     else if(e.key==='ArrowDown'){e.preventDefault();hIdx.current=Math.max(-1,hIdx.current-1);setLine(hIdx.current>=0?hist.current[hIdx.current]:'');}}}/></span>
    <button type="submit">Run</button></form>
  </div>;
 }
@@ -150,7 +156,7 @@ const upText=(start:number)=>{const up=Math.floor((Date.now()-start)/1000),hh=St
 export function ModeRibbon({mode,t,cursor,total,playing,start,onOpen,onPlay,onStep}:{mode:'realtime'|'simulation';t?:number;cursor:number;total:number;playing:boolean;start:number;onOpen:()=>void;onPlay:()=>void;onStep:()=>void}){
  // v36: the uptime clock writes its own text once a second — no React commit (none may land mid-gesture)
  const clock=useRef<HTMLDivElement>(null);
- useEffect(()=>{if(mode!=='realtime')return;const h=window.setInterval(()=>{if(clock.current)clock.current.textContent=upText(start);},1000);return()=>window.clearInterval(h);},[mode,start]);
+ useEffect(()=>{if(mode!=='realtime')return;const h=window.setInterval(()=>{const c=clock.current;if(!c)return;const tx=c.firstChild;if(tx&&tx.nodeType===3)(tx as Text).nodeValue=upText(start);else c.textContent=upText(start);},1000); /* v45 QA P2-13: change the text node's value — replacing the node re-ran every :has() rule over the whole stage (~110 ms a second on large boards) */return()=>window.clearInterval(h);},[mode,start]);
  if(mode==='realtime')return <div ref={clock} className="mode-ribbon rt" role="timer" aria-label="Realtime clock">{upText(start)}</div>;
  return <div className="mode-ribbon sim" role="group" aria-live="polite" aria-label="Simulation status"><b>SIMULATION</b><span>t = {(t??0).toFixed(2)} ms</span><span>{Math.max(0,cursor+1)}/{total} events</span><span>{playing?'playing':total&&cursor>=total-1?'done':'paused'}</span>
   <button type="button" onClick={onPlay} aria-label={playing?'Pause simulation':'Play simulation'}>{playing?'❚❚':'▶'}</button><button type="button" onClick={onStep} aria-label="Step one event" disabled={!total||cursor>=total-1}>▶|</button><button type="button" onClick={onOpen}>Event list</button></div>;

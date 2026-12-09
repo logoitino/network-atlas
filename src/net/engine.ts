@@ -15,6 +15,7 @@ import {isSerialCable,serialDce} from '../cabling.ts';
 import {ping6,traceroute6,v6Of,isV6,v6norm,type Nd6Cache} from './ipv6.ts';
 import {at,ports as catalogPorts} from '../board.ts';
 import {portProfile} from '../switching.ts';
+import {uptimeOf} from '../cli/common.ts';
 import {deviceOnline} from '../hardware.ts';
 import {hash,macFor} from '../portTelemetry.ts';
 import type {PingReply,TraceHop,ArpEntry,IpBriefRow,MacEntry,NetRuntime,PduKind,RouteEntry,SimEvent,SimResult,StpResult} from './types.ts';
@@ -31,7 +32,7 @@ import {aiJob,type AiJobOpts,type AiJobResult} from './ai.ts';
 import {performanceReport,type PerfReport} from './perf.ts';
 import {simulateTraffic,type Flow,type TrafficResult} from './traffic.ts';
 import {thermals,type Thermal} from './phys.ts';
-import {aclCheck,ifExtra,evalAcl,etherChannels as ecView,ospfInterfaces as ospfIfView,ospfDatabase as ospfDbView,bgpNeighbors as bgpView} from './features.ts';
+import {aclCheck,ifExtra,evalAcl,etherChannels as ecView,ospfInterfaces as ospfIfView,ospfDatabase as ospfDbView,bgpNeighbors as bgpView,bgpUpSince} from './features.ts';
 import {portsWithLanes,ownerNear} from './topology.ts';
 import {svlState} from './topology.ts';
 import {failTimeline,type ConvItem,type FailTimeline} from './convergence.ts';
@@ -967,8 +968,8 @@ export function createNetRuntime():NetRuntimeX{
   request,
   syslog:(id:string)=>[...(logRing.get(id)??[])],
   /** v45 multicast: send a stream from a host to a group (IGMP snooping + PIM-SM trees, RPF checks); remembers the source for (S,G) state */
-  mcastSend:(b:Board,from:string,group:string,opts:{count?:number}={})=>{const c=ctxOf(b);const d=at(b,from);if(!d||!isMcast(group))return {events:[],ok:false,output:[`% ${group} is not an IPv4 multicast group (224.0.0.0/4)`],receivers:[],missed:[]};
-   mcastSrc.set(group,from);const st=mcastOf(c);const r=runMcast(c,st,at(c.b,from)??d,group,opts.count??1);return {events:r.events,ok:r.ok,output:r.output,receivers:r.receivers,missed:r.missed};},
+  mcastSend:(b:Board,from:string,group:string,opts:{count?:number;ttl?:number}={})=>{const c=ctxOf(b);const d=at(b,from);if(!d||!isMcast(group))return {events:[],ok:false,output:[`% ${group} is not an IPv4 multicast group (224.0.0.0/4)`],receivers:[],missed:[]};
+   mcastSrc.set(group,from);const st=mcastOf(c);const r=runMcast(c,st,at(c.b,from)??d,group,opts.count??1,opts.ttl??32);return {events:r.events,ok:r.ok,output:r.output,receivers:r.receivers,missed:r.missed};},
   mroutes:(b:Board,id:string)=>(mcastOf(ctxOf(b)).mroutes.get(id)??[]).map(m=>({...m,outgoing:[...m.outgoing]})),
   igmpGroups:(b:Board,id:string)=>(mcastOf(ctxOf(b)).igmp.get(id)??[]).map(x=>({...x})),
   igmpSnoopingGroups:(b:Board,id:string)=>(mcastOf(ctxOf(b)).snoop.get(id)??[]).map(x=>({...x,ports:[...x.ports]})),
@@ -1035,7 +1036,10 @@ export function createNetRuntime():NetRuntimeX{
   etherChannels:(b:Board,id:string)=>{ctxOf(b);return ecView(b,id);},
   ospfInterfaces:(b:Board,id:string)=>{ctxOf(b);return ospfIfView(b,id);},
   ospfDatabase:(b:Board,id:string)=>{ctxOf(b);return ospfDbView(b,id,Math.floor(clock/1000));},
-  bgpNeighbors:(b:Board,id:string)=>{ctxOf(b);return bgpView(b,id,(peer,up)=>{const k=id+'|'+peer,e=bgpSeen.get(k);if(!e||e.up!==up){bgpSeen.set(k,{up,t:clock});return 0;}return Math.floor((clock-e.t)/1000);});},
+  bgpNeighbors:(b:Board,id:string)=>{ctxOf(b);const dv=at(b,id);return bgpView(b,id,(peer,up)=>{const k=id+'|'+peer,e=bgpSeen.get(k);
+   /* a session already up when first seen has been up since shortly after the router booted (deterministic per peer); a change starts the clock at 0 */
+   if(!e){const since=up?bgpUpSince(dv,peer):0;bgpSeen.set(k,{up,t:clock-since*1000});return since;}
+   if(e.up!==up){bgpSeen.set(k,{up,t:clock});return 0;}return Math.floor((clock-e.t)/1000);});},
   fwSessions:(id:string)=>[...fwSess.values()].filter(x=>x.dev===id),
   aclHits:(b:Board,id:string)=>{const d=at(b,id),out:{acl:string;seq:number|'implicit';hits:number}[]=[];for(const [name,acl] of Object.entries(d?.net?.acls??{})){for(const r of acl.rules)out.push({acl:name,seq:r.seq,hits:aclHits.get(`${id}|${name}|${r.seq}`)??0});out.push({acl:name,seq:'implicit',hits:aclHits.get(`${id}|${name}|implicit`)??0});}return out;},
   natTranslations:(b:Board,id:string)=>{const d=at(b,id);return [...(d?.net?.nat?.static??[]).map(s=>({proto:'---',insideGlobal:s.outside,insideLocal:s.inside,outsideLocal:'---',outsideGlobal:'---'})),...(natTable.get(d?nk(d):id)??[]).map(e=>({proto:e.proto,insideGlobal:`${e.insideGlobal}:${e.globalPort}`,insideLocal:`${e.insideLocal}:${e.localPort}`,outsideLocal:`${e.outsideLocal}:${e.globalPort}`,outsideGlobal:`${e.outsideGlobal}:${e.globalPort}`}))];},

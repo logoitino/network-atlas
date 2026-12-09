@@ -312,10 +312,10 @@ export function velcroStraps(routes:readonly T.Vector3[][],managers:readonly Cab
     far end is off-screen). Returns a group to add beside the chassis (dispose with disposeGroup). */
 export function inspectCords(mesh:T.Object3D,b:Board,d:Device):T.Group{
  const g=new T.Group();g.name='inspect cords';mesh.updateMatrixWorld(true);
- const box=new T.Box3().setFromObject(mesh),size=box.getSize(new T.Vector3()),R=Math.max(size.x,size.y,size.z),floorY=box.min.y-R*.35;
+ const box=new T.Box3().setFromObject(mesh),size=box.getSize(new T.Vector3()),R=Math.max(size.x,size.y,size.z),floorY=box.min.y+R*.004; /* v45 QA: cords drop onto the 360° turntable the chassis stands on (never dangle off the stage) */
  const socket=(port:string):SceneAnchor|undefined=>{let o:T.Mesh|undefined;mesh.traverse(x=>{if(!o&&x instanceof T.Mesh&&x.userData?.socket===port)o=x;});if(!o)return;return worldSocket({mesh:o,side:(o.userData.side as 'front'|'rear')??'front'});};
  const tube=(a:SceneAnchor,color:number,r:number,lead:number,name:string)=>{
-  const p0=a.point.clone(),p1=p0.clone().addScaledVector(a.normal,lead),p2=p1.clone().addScaledVector(a.normal,lead*1.6);p2.y=Math.min(p2.y,p0.y)-R*.12;
+  const p0=a.point.clone(),p1=p0.clone().addScaledVector(a.normal,lead),p2=p1.clone().addScaledVector(a.normal,lead*1.6);p2.y=Math.max(floorY+R*.03,Math.min(p2.y,p0.y)-R*.12);
   const p3=new T.Vector3(p2.x,floorY,p2.z+a.normal.z*R*.25);
   const curve=new T.CurvePath<T.Vector3>();curve.add(new T.LineCurve3(p0,p1));curve.add(new T.CubicBezierCurve3(p1,p1.clone().addScaledVector(a.normal,lead),p2.clone().setY(p1.y),p2));curve.add(new T.QuadraticBezierCurve3(p2,new T.Vector3(p2.x,floorY,p2.z),p3));
   const m=new T.Mesh(new T.TubeGeometry(curve,40,r,8,false),new T.MeshStandardMaterial({color,roughness:.6,metalness:.04}));m.name=name;m.raycast=()=>{};g.add(m);};

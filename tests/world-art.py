@@ -30,7 +30,10 @@ with sync_playwright() as p:
  assert day>dusk>night and day-night>40,('day > dusk > night',day,dusk,night)
  assert page.evaluate(ART)['light']=='night' and page.locator('.w3d[data-light=night]').count()==1
  assert light.get_by_role('radio',name='Night').get_attribute('aria-checked')=='true'
- page.reload();page.get_by_role('button',name='3D city',exact=True).click();page.wait_for_timeout(1800);assert page.evaluate(ART)['light']=='night','lighting choice persists'
+ page.reload();page.get_by_role('button',name='3D city',exact=True).click()
+ # the saved choice is applied at mount (before the first frame); poll for the first frame's report under load instead of a fixed wait
+ page.wait_for_function("()=>window.__worldArt&&window.__worldArt.renders>0",timeout=15000);assert page.evaluate(ART)['light']=='night','lighting choice persists (applied on first mount)'
+ assert page.locator('.w3d[data-light=night]').count()==1,'toolbar shows the saved choice'
  # data pulses animate while you interact, then pause: on-demand rendering goes back to zero frames
  page.evaluate('()=>{window.__worldPulseIdleMs=1500}');page.mouse.move(700,500);page.mouse.move(720,520);page.wait_for_timeout(300)
  a=page.evaluate(ART);assert a['pulses'],a;r0=a['renders'];page.wait_for_timeout(700);assert page.evaluate(ART)['renders']>r0+3,'pulses animate'

@@ -10,7 +10,8 @@ import {plural} from './grouping.ts';
 import {WORLD_MOTION,crumbTrail,worldReturn} from './zoom.ts';
 export function WorldCrumb({onBack,fadeOnly}:{onBack:()=>void;/** UX's "You are here" trail shows the steps: render only the cross-fade */fadeOnly?:boolean}){
  const r=useSyncExternalStore(worldReturn.subscribe,worldReturn.get);
- const [fade,setFade]=useState(()=>Boolean(r&&Date.now()-r.at<2500&&!reducedMotion()));
+ /* v46: no veil on arrival — the 3D camera settles top-down over the site and the Builder opens on that same framing (one continuous shot) */
+ const [fade,setFade]=useState(false);void reducedMotion;
  useEffect(()=>{if(!fade)return;let b=0;const a=requestAnimationFrame(()=>{b=requestAnimationFrame(()=>setFade(false));});return ()=>{cancelAnimationFrame(a);cancelAnimationFrame(b);};},[fade]);
  /* the veil is removed once its fade is over, so a stalled CSS transition (busy compositor) can never leave the Builder washed out */
  const [veil,setVeil]=useState(fade);useEffect(()=>{if(!veil)return;const t=window.setTimeout(()=>setVeil(false),WORLD_MOTION.fade+140);return ()=>clearTimeout(t);},[veil]);

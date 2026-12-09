@@ -242,7 +242,7 @@ export interface NetRuntime{
  portDetail?(board:Board,device:string,port:string):import('./portDetail.ts').PortDetail|undefined;
  /** v45 `show ip bgp [vrf V]`: every path per prefix, attributes, best/multipath and the deciding best-path step */
  bgpTable?(board:Board,device:string,vrf?:string):BgpTableRow[];
- /** v45 multicast stream from a host to a group */mcastSend?(board:Board,from:string,group:string,opts?:{count?:number}):SimResult&{receivers:string[];missed:{host:string;why:string}[]};
+ /** v45 multicast stream from a host to a group */mcastSend?(board:Board,from:string,group:string,opts?:{count?:number;ttl?:number}):SimResult&{receivers:string[];missed:{host:string;why:string}[]};
  /** v45 `show ip mroute` */mroutes?(board:Board,device:string):import('./mcast.ts').Mroute[];
  /** v45 `show ip igmp groups` */igmpGroups?(board:Board,device:string):{group:string;iface:string;reporter:string;dr:boolean}[];
  /** v45 `show ip igmp snooping groups` */igmpSnoopingGroups?(board:Board,device:string):{vlan:number;group:string;ports:string[]}[];

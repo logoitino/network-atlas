@@ -8,6 +8,7 @@ import {deviceUnits,type Board,type Device,type Site,type SiteZone} from '../boa
 import {deviceRole,type Role} from '../roles.ts';
 import {devicesIn,zonesOnFloor} from './sites.ts';
 import {placeDevices} from './place.ts';
+import {springAt} from '../motion/index.ts';
 
 export type ZoomLevel='city'|'site'|'building';
 const clamp01=(v:number)=>Math.min(1,Math.max(0,v));
@@ -117,7 +118,13 @@ export type Pose={target:[number,number,number];radius:number;yaw:number;pitch:n
 export type WorldReturn={siteId:string;siteName:string;/** room / hall the camera was in ("Hall A") */zone?:string;city:Pose;inside:Pose;returning?:boolean;at:number};
 /** One set of durations for every World transition (ms): camera glides, the cross-fade (= --atlas-dur-view) and its start
     so the fade ends exactly as the glide does; floor changes and hover emphasis are shorter. */
-export const WORLD_MOTION={glide:720,fade:260,step:420,emphasis:.12} as const;
+/** v46: ONE spring for every World camera move (city → building → room → Builder, tour steps, zoom out): critically
+    damped — no overshoot, a soft start and a long gentle settle, the way iOS moves a camera. */
+export const WORLD_SPRING={stiffness:90,damping:2*Math.sqrt(90),mass:1};
+const SPRING_T=(()=>{let last=0;for(let t=0;t<4;t+=1/240){if(Math.abs(springAt(WORLD_SPRING,t)-1)>.002)last=t;}return last+1/240;})();
+/** The spring as an easing curve over its natural duration (0 → 1, monotonic, exactly 1 at the end). */
+export const worldEase=(p:number)=>p<=0?0:p>=1?1:Math.min(1,springAt(WORLD_SPRING,p*SPRING_T)/springAt(WORLD_SPRING,SPRING_T));
+export const WORLD_MOTION={glide:Math.round(SPRING_T*1000),fade:260,step:Math.round(SPRING_T*600),emphasis:.12} as const;
 export const fadeStart=()=>WORLD_MOTION.glide-WORLD_MOTION.fade;
 /** Breadcrumb trail: World › Site › Room/Hall (room only once the camera is inside). */
 export function crumbTrail(site?:{name:string},zone?:string,level:ZoomLevel='city'):string[]{return ['World',...(site?[site.name]:[]),...(site&&zone&&level==='building'?[zone]:[])];}

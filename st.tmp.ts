@@ -1,2 +1,0 @@
-import {opticsStarter,stackStarter} from './src/board.ts';import {linkDetail} from './src/hardware.ts';import {linkBudget} from './src/path/budget.ts';import {portStat} from './src/portTelemetry.ts';
-for(const b of [opticsStarter(),stackStarter()])for(const c of b.cables){const ld=linkDetail(b,c);let lb;try{lb=linkBudget(b,c);}catch(e){lb={speedMbps:String(e)} as any}console.log(c.a.port,'↔',c.b.port,ld.up,ld.reason.slice(0,110),'|',lb.speedMbps,lb.optic?.standard??'');}

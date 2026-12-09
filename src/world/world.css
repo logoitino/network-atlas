@@ -195,3 +195,20 @@
 .w3d-light .w3d-pulse{margin-left:4px;border-left:1px solid #e3e8ea;border-radius:0 7px 7px 0}.w3d-light .w3d-pulse.on{background:#e8f6ef;color:#0f6b40}
 .w3d[data-light=night] .w3d-hint,.w3d[data-light=dusk] .w3d-hint{background:rgba(15,26,43,.78);color:#e5edf5}
 .w3d-light button.on,.w3d-light button[aria-checked=true],.w3d-light button.on:hover{background:#14232b!important;color:#fff!important}
+/* ---- v46 calm city: the focused building keeps the full plate, the rest step back; nothing pops ---- */
+.w3d-label,.w3d-pin,.w3d-wan{transition:opacity var(--atlas-dur-ui,180ms) var(--atlas-ease-out,ease-out),box-shadow var(--atlas-dur-hover,120ms),border-color var(--atlas-dur-hover,120ms)}
+.w3d-label .k,.w3d-label .u{display:inline-block;overflow:hidden;white-space:nowrap;vertical-align:bottom;max-width:160px;transition:max-width var(--atlas-dur-ui,180ms) var(--atlas-ease-out,ease-out),opacity var(--atlas-dur-ui,180ms)}
+.w3d-label.far .k,.w3d-label.far .u,.w3d-label.calm .k,.w3d-label.calm .u{display:inline-block;max-width:0;opacity:0}
+.w3d-label.calm{opacity:.55;box-shadow:none}
+.w3d-label.focus{opacity:1;z-index:3}
+.w3d-label.hid,.w3d-pin.hid{opacity:0;pointer-events:none}
+.w3d-room{pointer-events:auto;cursor:pointer}.w3d-room:hover{background:#fff;box-shadow:0 2px 8px rgba(20,35,43,.16)}
+.w3d-pin.w3d-tour{border-color:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.28),0 4px 14px rgba(20,35,43,.18);z-index:3}
+@media (prefers-reduced-motion:reduce){.w3d-label,.w3d-pin,.w3d-wan,.w3d-label .k,.w3d-label .u{transition:none}}
+
+/* v45 QA P1-11: labels that lose the collision pass fade instead of overlapping; phone layout */
+.w3d-label.hid,.w3d-pin.hid,.w3d-room.hid,.w3d-wan.hid{opacity:0!important;pointer-events:none}
+.w3d-room,.w3d-wan{transition:opacity var(--atlas-dur-ui,180ms) var(--atlas-ease-out,ease-out)}
+@media (max-width:600px){.w3d-hint{white-space:normal;max-width:calc(100% - 24px);text-align:center;font-size:10.5px;bottom:8px}
+ .w3d-light{top:52px;bottom:auto;right:8px;padding:1px 2px}.w3d-light button{padding:3px 6px;font-size:11px}
+ .w3d:has(.wv-empty) .w3d-hint{display:none}}

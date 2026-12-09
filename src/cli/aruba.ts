@@ -68,7 +68,7 @@ function runAruba1(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime
  if(line==='enable')return out('');
  // ---- show / exec commands work in every mode
  if(/^(show|sh) /.test(line)||/^(ping|traceroute|write|copy) /.test(line)||line==='write memory'){const r=arubaShow(b,d,line.replace(/^sh /,'show '),rt);if(r!==undefined)return typeof r==='string'?out(r):out(r.output,r.board,{}, r.events?{events:r.events}:{});return bad(line.split(' ')[1]);}
- if((m=line.match(/^checkpoint rollback (\S+)$/))){const cp=((extOf(d) as {checkpoints?:Record<string,{snap:string}>}).checkpoints??{})[m[1]];if(!cp)return out(`Checkpoint ${m[1]} does not exist.`);return out('Success',restoreDevice(b,d.id,cp.snap),{mode:'exec',port:''});}
+ if((m=line.match(/^checkpoint rollback (\S+)$/))){const cp=((extOf(d) as {checkpoints?:Record<string,{snap:string}>}).checkpoints??{})[m[1]];if(!cp)return out(`Checkpoint ${m[1]} does not exist.\nTip: no restore point was taken. Run the pre-check first: copy running-config checkpoint ${m[1]}`);return out('Success',restoreDevice(b,d.id,cp.snap),{mode:'exec',port:''});}
  if(s.mode==='exec')return bad(line.split(' ')[0]);
  // ---- global config
  if((m=line.match(/^hostname (\S+)$/)))return edit(()=>{},{},m[1]);

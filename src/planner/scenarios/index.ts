@@ -27,7 +27,7 @@
 import type {Plan,PlanRequest,NetworkTier} from '../types.ts';
 import type {Draft} from '../campus.ts';
 
-export type ScenarioId='home'|'small-office'|'sdwan-branch'|'app-hosting'|'campus'|'multisite-vpn'|'dc-evpn'|'ai-pod'|'colo-mmr'|'dr-pair'|'dual-isp-campus'|'bgp-te'|'mpls-l3vpn'|'dot1x-nac'|'multicast-video';
+export type ScenarioId='home'|'small-office'|'sdwan-branch'|'app-hosting'|'campus'|'multisite-vpn'|'dc-evpn'|'ai-pod'|'colo-mmr'|'dr-pair'|'dual-isp-campus'|'bgp-te'|'mpls-l3vpn'|'dot1x-nac'|'multicast-video'|'capstone';
 export type ScenarioInfo={
  id:ScenarioId;
  title:string;
@@ -81,19 +81,23 @@ export const SCENARIO_INFO:ScenarioInfo[]=[
  {id:'bgp-te',title:'Enterprise BGP traffic engineering',goal:'A dual-homed AS that chooses its exit with local-preference, steers inbound with AS-path prepend and MED, and uses route reflectors instead of a full mesh.',
   teaches:['Local-preference for outbound path selection','AS-path prepend and MED for inbound','Route reflectors and cluster IDs','iBGP on loopbacks with next-hop-self','Reading a BGP best-path decision'],
   request:req('enterprise',{users:10,wiredDevices:10,wifi:false,voip:false,guestWifi:false,servers:0,redundancy:'high',internetMbps:1000,scenario:'bgp-te'}),
-  engineGaps:['Every AS uses default best-path rules; real providers often override customer prepends with their own local-preference.']},
+  engineGaps:['Every AS uses default best-path rules; real providers often override customer prepends with their own local-preference.','Cisco and Arista only: on Junos this lab does not keep a BGP group\'s local-address, so loopback-sourced iBGP never comes up.']},
  {id:'mpls-l3vpn',title:'Service provider MPLS L3VPN',goal:'Two customers with the same private addresses, carried across one MPLS core and kept apart by VRFs, route distinguishers and route targets.',
   teaches:['VRFs and overlapping address space','Route distinguishers vs route targets','MP-BGP VPNv4 between PEs','LDP and label switching in the P core','PE–CE routing'],
   request:req('enterprise',{users:4,wiredDevices:4,wifi:false,voip:false,guestWifi:false,servers:0,redundancy:'none',internetMbps:1000,scenario:'mpls-l3vpn'}),
   engineGaps:['No inter-AS options, no Carrier Supporting Carrier, no traffic engineering tunnels.']},
- {id:'dot1x-nac',title:'Campus 802.1X network access control',goal:'Every access port authenticates: 802.1X for managed PCs, MAB for phones and printers, a guest VLAN for failures and a critical VLAN when RADIUS is down.',
-  teaches:['802.1X, EAP and the RADIUS exchange','MAB for devices without a supplicant','Dynamic VLAN assignment','Guest and critical VLANs','Multi-domain ports (phone + PC)'],
+ {id:'dot1x-nac',title:'Campus 802.1X network access control',goal:'Every access port authenticates: 802.1X for managed PCs, MAB for phones and printers, a guest / auth-fail VLAN (900) for failures and a critical VLAN (950) when RADIUS is down.',
+  teaches:['802.1X, EAP and the RADIUS exchange','MAB for devices without a supplicant','Dynamic VLAN assignment','Guest / auth-fail and critical VLANs','Multi-domain ports (phone + PC)'],
   request:req('commercial',{users:20,wiredDevices:20,wifi:false,voip:true,guestWifi:false,servers:2,redundancy:'none',internetMbps:500,scenario:'dot1x-nac'}),
   engineGaps:['EAP methods are modelled as success/failure; certificates and posture assessment are not simulated.']},
  {id:'multicast-video',title:'Live multicast video',goal:'One source streams to a group; PIM sparse mode with a rendezvous point builds the tree and IGMP snooping keeps the stream off ports that did not join.',
   teaches:['IGMP joins and leaves','PIM-SM, the RP and the shortest-path tree','RPF checks','IGMP snooping and the querier','Why an unjoined host sees nothing'],
   request:req('commercial',{users:10,wiredDevices:10,wifi:false,voip:false,guestWifi:false,servers:1,redundancy:'none',internetMbps:500,scenario:'multicast-video'}),
   engineGaps:['No Auto-RP or BSR (the RP is static), no SSM ranges, no MSDP.']},
+ {id:'capstone',title:'Enterprise HQ + data centre + WAN (capstone)',goal:'One company with every hard design at once: 802.1X at HQ, dual-ISP BGP traffic engineering, an MPLS L3VPN to two branches, an EVPN/VXLAN data centre with dual-homed servers, and multicast video from the data centre to HQ.',
+  teaches:['How five designs fit together in one network','Where a VPN meets an enterprise (redistribution at the CE)','Why multicast needs a routed path, not a VPN','Reading one failure across several domains','Building in an order that lets you verify as you go'],
+  request:req('enterprise',{users:60,wiredDevices:40,wifi:false,voip:true,guestWifi:false,servers:3,redundancy:'high',internetMbps:1000,scenario:'capstone'}),
+  engineGaps:['Multicast VPN (mVPN) is not simulated: the stream crosses the dark fibre, not the L3VPN.','The HQ core is a single switch; a paired core with a shared gateway is the dual-ISP campus how-to.']},
  {id:'colo-mmr',title:'Colocation cage and meet-me room',goal:'Your cage in a colo with two carriers, BGP to both, cross-connects through the meet-me room.',
   teaches:['Cross-connects and the demarcation point','eBGP to two carriers','Making one carrier primary','Single-mode optics and light budgets'],
   request:req('commercial',{users:0,wiredDevices:0,wifi:false,voip:false,guestWifi:false,servers:4,redundancy:'high',internetMbps:10000,scenario:'colo-mmr'}),

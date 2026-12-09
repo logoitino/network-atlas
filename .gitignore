@@ -5,3 +5,4 @@
 /*.bundle
 /*.zip
 __pycache__/
+*.tmp.ts

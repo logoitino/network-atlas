@@ -994,7 +994,7 @@ button{transition:background-color var(--atlas-dur-hover),border-color var(--atl
 .tt-choices button{text-align:left;min-height:26px;padding:3px 10px;background:#fbfcfd!important;color:#14232b!important;border:1px solid #d3dde2!important;font-size:12px}
 .tt-choices button.right{background:#e3f6ec!important;border-color:#17a35f!important}.tt-choices button.wrong{background:#fde8e8!important;border-color:#d23b3b!important}
 .tt-ok{color:#147a46}.tt-bad{color:#b02a2a}
-.tour{position:fixed;inset:0;z-index:80;pointer-events:none}
+div.tour[role=dialog]{position:fixed;inset:0;z-index:80;pointer-events:none} /* scoped: only the onboarding tour overlay (the world view has its own .w3d-tour tag) */
 .tour-spot{position:fixed;border-radius:10px;box-shadow:0 0 0 9999px rgba(10,20,26,.55);outline:2px solid #34d399;transition:left var(--atlas-dur-settle) var(--atlas-ease-out),top var(--atlas-dur-settle) var(--atlas-ease-out),width var(--atlas-dur-settle) var(--atlas-ease-out),height var(--atlas-dur-settle) var(--atlas-ease-out)}
 .tour-card{position:fixed;pointer-events:auto;background:#fff;color:#14232b;border-radius:12px;box-shadow:0 20px 50px rgba(0,0,0,.35);padding:12px 14px;font-size:12.5px;transition:left var(--atlas-dur-settle),top var(--atlas-dur-settle)}
 .tour-card strong{font-size:14px}.tour-card p{margin:5px 0;line-height:1.45}.tour-step{font:600 10.5px system-ui;color:#17a35f;text-transform:uppercase;letter-spacing:.05em}
@@ -1836,13 +1836,13 @@ body :is(.map-card,.dock-inspector,.build-guide,.live-guide,.planner,.path-host,
 .inspector-bar{flex-wrap:wrap;row-gap:4px}
 .inspector-bar > button:last-child{margin-left:auto}
 /* v37 UX-3: the teaching card sits left of the 01–04 workflow stepper, never over it */
-.stage-fill:has(> .dock-stepper) .teach-toast,.map-stage:has(.dock-stepper) .teach-toast{right:84px!important}
+.lab-stage.has-stepper .stage-fill .teach-toast,.lab-stage.has-stepper .map-stage .teach-toast{right:84px!important}
 /* v37 UX-7: the device/link counter never truncates — it shrinks its font and the chips beside it give way first */
 .v31-hud .hud-title{flex:0 0 auto;min-width:max-content}
 .v31-hud .workspace-counter{white-space:nowrap;overflow:visible}
 .v31-hud .unsaved-chip{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.lab-stage:has(.dock-stepper) .teach-toast:not(.docked){right:84px!important}
-.lab-stage:has(.career-host) .map-stage > .mode-ribbon{visibility:hidden}
+.lab-stage.has-stepper .teach-toast:not(.docked){right:84px!important}
+.lab-stage.has-career .map-stage > .mode-ribbon{visibility:hidden}
 /* v37 UX-16: phone tool rail — a compact strip flush with the top-left of the map (the fit leaves room for it), no floating gap */
 @media (max-width:600px){
  .lab-stage .tool-rail{top:4px!important;bottom:auto!important;left:4px!important;right:auto!important;width:auto!important;max-width:calc(100% - 8px);padding:2px!important;gap:2px!important;justify-content:flex-start!important;border-radius:10px;box-shadow:0 2px 8px rgba(15,23,42,.12)}
@@ -1891,7 +1891,7 @@ main.builder button:not(.dtray-tile):not(.port-chip),.wv-icon{min-width:24px;min
 .live-guide.at-tr{bottom:auto!important;top:60px}
 /* v37 N11: on a phone a label with no free spot (top and bottom both taken) is hidden until its device is selected */
 .builder-diagram.phone-map [data-device] > [role=button]:not([aria-pressed=true]) .dev-name.is-crowded{display:none}
-.lab-stage:has(.level-complete-host) .teach-toast{visibility:hidden}
+.lab-stage.has-level-complete .teach-toast{visibility:hidden}
 /* v38: WAN emulation */
 .builder-diagram .impair-tag rect{fill:#fff7e6;stroke:#d48a00;stroke-width:1.2px;vector-effect:non-scaling-stroke}
 .builder-diagram .impair-tag text{fill:#7a4b00;font-weight:700;font-family:system-ui,sans-serif}
@@ -1907,7 +1907,7 @@ main.builder button:not(.dtray-tile):not(.port-chip),.wv-icon{min-width:24px;min
 .meraki-sdwan table input{width:100%;min-width:0}
 /* v39: the Diagram view covers the map; the map's own chrome steps aside */
 .map-stage.diagram-on > svg.builder-diagram,.map-stage.diagram-on > .mode-ribbon,.map-stage.diagram-on > .cable-legend,.map-stage.diagram-on > .legend-pill,.map-stage.diagram-on > .sel-toolbar{visibility:hidden}
-.scene.full-canvas:has(.map-stage.diagram-on) > .live-guide{display:none}
+.lab-stage.has-diagram .scene.full-canvas > .live-guide{display:none}
 /* v39 (B-1): shared dialog shell */
 .dlg-shell{display:flex;flex-direction:column;gap:0;padding:0!important;max-height:min(86vh,760px);overflow:hidden}
 .dlg-shell .dlg-head{display:flex;align-items:center;gap:12px;padding:14px 16px 10px;border-bottom:1px solid #e3eaee}
@@ -1919,7 +1919,7 @@ main.builder button:not(.dtray-tile):not(.port-chip),.wv-icon{min-width:24px;min
 .settings-dlg .dlg-body h5{margin:4px 0 0;font:650 var(--fs-sm,12px) system-ui,sans-serif;letter-spacing:.04em;text-transform:uppercase;color:#5b6b73}
 .settings-dlg .dlg-body p.fine{margin:0;line-height:1.45}
 /* v39 (B-6): the 3D view cube stands left of the workflow stepper, never on it; the floating action bar is a solid surface */
-.lab-stage:has(> .dock-stepper) .viewcube{right:84px!important}
+.lab-stage.has-stepper .viewcube{right:84px!important}
 .sel-toolbar{background:#14232b!important;backdrop-filter:none}.sel-toolbar.dim{opacity:.6!important}
 /* v39 (B-12): one type scale (11 / 12 / 13 / 15 / 18 / 22) and two radii (6 px controls, pill for chips & toggles),
    applied to the builder chrome — map / diagram / 3D drawing text is outside this scale. */
@@ -2009,8 +2009,8 @@ nav.workspaces{z-index:30}
 .chassis-reference>.chassis-header .chassis-title-row>button{flex:0 0 auto;white-space:nowrap;min-height:26px;padding:2px 8px;font-size:11.5px}
 .chassis-reference>.chassis-header .scroll-menu button,.chassis-reference>.chassis-header .scroll-menu b,.chassis-reference>.chassis-header .scroll-menu label{white-space:nowrap}
 /* v41 (QA P2-14): while a "what just happened" toast sits top-right, the 3D view cube steps left of it instead of under it */
-.lab-stage:has(.teach-toast:not(.docked)) .viewcube{right:388px!important;transition:right var(--atlas-dur-ui) var(--atlas-ease-out)}
-.lab-stage:has(> .dock-stepper):has(.teach-toast:not(.docked)) .viewcube{right:458px!important}
+.lab-stage.has-teach-float .viewcube{right:388px!important;transition:right var(--atlas-dur-ui) var(--atlas-ease-out)}
+.lab-stage.has-stepper.has-teach-float .viewcube{right:458px!important}
 @media (prefers-reduced-motion:reduce){.lab-stage .viewcube{transition:none}}
 .fp-optpn{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:600;fill:#e8edf0;paint-order:stroke;stroke:#111;stroke-width:.25px;pointer-events:none}
 .builder-diagram.micro-off .fp-optpn{display:none}
@@ -2083,5 +2083,26 @@ main.builder .dock-inspector .inspector-bar{flex-wrap:wrap!important;overflow:vi
 /* v43 QA P2-15: on a phone the floating live-guide / coach card sits above the device tray, never over its tabs */
 @media (max-width:600px){main.builder :is(.live-guide,.fr-coach,.first-run-coach){bottom:calc(var(--atlas-tray-h,0px) + 8px)!important;max-height:calc(100dvh - var(--atlas-tray-h,0px) - 190px);overflow:auto}}
 /* v43 QA: the 3D view cube yields to cards docked at the top right (Check my setup panel, live guide moved top-right) like it does for the teach toast */
-.lab-stage:has(.live-guide.at-tr) .viewcube{right:calc(min(340px,100% - 24px) + 24px)!important;transition:right var(--atlas-dur-ui) var(--atlas-ease-out)}
-@media (min-width:601px){.lab-stage:has(.check-panel:not(.compact)) .viewcube{right:calc(min(400px,100% - 100px) + 24px)!important;transition:right var(--atlas-dur-ui) var(--atlas-ease-out)}}
+.lab-stage.has-lg-tr .viewcube{right:calc(min(340px,100% - 24px) + 24px)!important;transition:right var(--atlas-dur-ui) var(--atlas-ease-out)}
+@media (min-width:601px){.lab-stage.has-check .viewcube{right:calc(min(400px,100% - 100px) + 24px)!important;transition:right var(--atlas-dur-ui) var(--atlas-ease-out)}}
+
+/* v46 guided CLI: ghost-text completion, mode breadcrumbs, exit-to-exec chip (src/ui/cliGuide.tsx) */
+.cli-input-wrap{position:relative;display:flex;flex:1 1 160px;min-width:0}
+.cli-input-wrap>input{flex:1 1 auto;min-width:0;width:100%}
+.cli-ghost{position:absolute;left:9px;top:50%;transform:translateY(-50%);pointer-events:none;white-space:pre;overflow:hidden;max-width:calc(100% - 18px);font:12.5px ui-monospace,monospace;display:flex;align-items:center;gap:0}
+.dock-console .cli-ghost{left:3px;font-size:12px}
+.cli-ghost-typed{visibility:hidden}
+.cli-ghost-rest{color:#8fb3ac;opacity:.75}
+.cli-ghost-key{margin-left:8px;padding:0 5px;border:1px solid #4c706a;border-radius:4px;font-size:10px;line-height:15px;color:#8fb3ac;opacity:.8}
+.cli-crumbs{box-sizing:border-box;width:100%;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px;font:11.5px Inter,system-ui,sans-serif;color:#5b6b7a;margin:0 0 2px}
+.cli-crumb{display:inline-flex;align-items:center;gap:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cli-crumb.is-here{color:#0f172a;font-weight:600}
+.cli-crumb-sep{color:#a0aec0}
+.cli-crumb-exit{margin-left:auto;padding:1px 8px;border:1px solid #cbd5e1;border-radius:999px;background:#fff;font:11px Inter,system-ui,sans-serif;color:#334155;cursor:pointer}
+.cli-crumb-exit:hover{background:#f1f5f9}
+.cli-crumb-exit kbd{margin-left:4px;font:10px ui-monospace,monospace;color:#64748b}
+.dock-console .cli-crumbs{padding:2px 6px 0}
+/* v45 QA P2-13: the once-a-second uptime text is its own layout + paint island (it used to relayout/repaint the whole map, ~120 ms on large boards) */
+.map-stage>.mode-ribbon.rt{contain:strict;width:196px;height:22px;justify-content:center;will-change:transform;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden}
+/* v45 QA P2-14: device names read over cables — a halo in the map colour behind each label */
+.builder-diagram text.dev-name{paint-order:stroke fill;stroke:#f3f6f7;stroke-width:3px;stroke-linejoin:round}

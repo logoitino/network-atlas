@@ -124,7 +124,7 @@ export function designChecks(b:Board,brief?:ProjectBrief,o:{plannedAps?:number}=
  if(c.coolingKw)out.push({id:'cooling:site',area:'cooling',title:'Cooling for the network',status:grade(heatW/1000,c.coolingKw),value:`${(heatW/1000).toFixed(2)} kW (${Math.round(heatW*3.412)} BTU/h)`,limit:`${c.coolingKw} kW of cooling`,...(heatW/1000>c.coolingKw*0.8?{fix:'More cooling (an in-row unit or a split system) or fewer devices in the room.'}:{})});
  // UPS runtime sizing
  const ups=upsSizing(drawW,c.upsMinutes??10);
- out.push({id:'ups',area:'power',title:'UPS sizing',status:brief&&brief.requirements.redundancy!=='none'&&!c.upsMinutes?'warn':'pass',value:`${ups.kva} kVA, ${ups.batteryWh} Wh battery`,limit:`${Math.round(drawW)} W load for ${ups.minutes} min at ≤ 80 % rating`,
+ if(drawW>0&&(c.upsMinutes||brief?.requirements.redundancy!=='none'))out.push({id:'ups',area:'power',title:'UPS sizing',status:brief&&brief.requirements.redundancy!=='none'&&!c.upsMinutes?'warn':'pass',value:`${ups.kva} kVA, ${ups.batteryWh} Wh battery`,limit:`${Math.round(drawW)} W load for ${ups.minutes} min at ≤ 80 % rating`,
   ...(brief&&brief.requirements.redundancy!=='none'&&!c.upsMinutes?{fix:'Agree the runtime the business needs (ride-through or clean shutdown); 10 minutes is assumed.'}:{})});
  // oversubscription
  const os=oversubscription(b)[0];
@@ -146,8 +146,12 @@ export function designChecks(b:Board,brief?:ProjectBrief,o:{plannedAps?:number}=
   out.push({id:'wifi:aps',area:'wifi',title:'Wi-Fi access points',status:have>=need?'pass':have>=Math.ceil(need*0.8)?'warn':'fail',value:`${have} planned`,limit:`${need} needed (${e.clients} clients at ${e.perAp}/AP${area?`, ${area} m² at ${e.m2PerAp} m²/AP`:''})`,
    ...(have<need?{fix:`Add ${need-have} AP(s); confirm with a predictive survey before ordering.`}:{})});}
  // single points of failure
- for(const s of suggestionsFor(b,{tier:brief?.request.tier}).filter(x=>/single|spof|only/i.test(x.id+' '+x.title)))
-  out.push({id:`spof:${s.id}`,area:'resilience',title:s.title,status:brief?.requirements.redundancy==='high'?'fail':'warn',value:'single point of failure',limit:brief?.requirements.redundancy==='none'?'accepted (no redundancy asked)':'redundancy requested',fix:s.detail});
+ for(const s of suggestionsFor(b,{tier:brief?.request.tier}).filter(x=>/single|spof|only/i.test(x.id+' '+x.title))){
+  // a branch site is planned around one router, so a second switch uplink would land on the same box: it is a known
+  // limit of the branch design (worth a warning), not a failure of the redundancy the brief asked for
+  const branch=/^BR\d+-/.test(s.title);
+  out.push({id:`spof:${s.id}`,area:'resilience',title:s.title,status:brief?.requirements.redundancy==='high'&&!branch?'fail':'warn',value:'single point of failure',
+   limit:brief?.requirements.redundancy==='none'?'accepted (no redundancy asked)':branch?'branch sites have one router (the SD-WAN branch how-to shows a dual-router branch)':'redundancy requested',fix:s.detail});}
  return out;
 }
 export function upsSizing(loadW:number,minutes:number):{kva:number;batteryWh:number;minutes:number}{
@@ -388,3 +392,49 @@ export function mops(_r:StudioRequirements,d:StudioDesign):StudioMop[]{
 }
 /** "Build it on the map": the planned board, configured and verified. */
 export function board(_r:StudioRequirements,d:StudioDesign):Board{return d.project.plan.board;}
+
+/* ═══════════════════════════════════════════════════════════════════════════════ v46: three-input planning */
+/* A beginner answers three questions — how big (scale), how many people (users), which vendor — and gets a complete,
+   sensible requirement set. Every inferred value is returned with the reason it was chosen, so the UI can show it
+   under "More options" and the user can change any of it. */
+
+export type QuickAnswers={scale:StudioScale;users:number;vendor?:StudioRequirements['vendor']};
+/** What the Plan form should show the moment a scale is picked, before the person types anything: the UX resets its
+    fields to these whenever the scale changes (a 40-person "home" is the bug this prevents). */
+export function defaultsFor(scale:StudioScale):{users:number;wired:number;wireless:boolean;voice:boolean;cameras:number;redundancy:StudioRequirements['redundancy'];budget:StudioRequirements['budget'];sites:number;servers?:number;upsMinutes?:number}{
+ const d=smartDefaults({scale,users:TYPICAL_USERS[scale]}).requirements;
+ return {users:d.users,wired:d.wired??d.users,wireless:d.wireless!==false,voice:Boolean(d.voice),cameras:d.cameras??0,redundancy:d.redundancy,budget:d.budget,sites:d.sites??1,
+  ...(d.servers!==undefined?{servers:d.servers}:{}),...(d.constraints?.upsMinutes?{upsMinutes:d.constraints.upsMinutes}:{})};
+}
+/** How many people each scale is normally planned for (the form's starting number). */
+export const TYPICAL_USERS:Record<StudioScale,number>={home:4,soho:15,branch:40,campus:400,datacenter:0,'ai-pod':0};
+export type InferredOption={key:keyof StudioRequirements|'constraints.floorAreaM2'|'constraints.upsMinutes';label:string;value:unknown;why:string};
+export type SmartPlan={requirements:StudioRequirements;inferred:InferredOption[]};
+
+/** Fill everything a beginner would not know to ask for, with the reason for each choice. */
+export function smartDefaults(q:QuickAnswers):SmartPlan{
+ const u=Math.max(1,Math.round(q.users)),s=q.scale,dc=s==='datacenter'||s==='ai-pod';
+ const inf:InferredOption[]=[];const set=<K extends InferredOption['key']>(key:K,label:string,value:unknown,why:string)=>{inf.push({key,label,value,why});return value;};
+ const name=String(set('name','Project name',`${({home:'Home',soho:'Small office',branch:'Branch office',campus:'Campus','datacenter':'Data centre','ai-pod':'AI pod'} as const)[s]} network`,'A working title; rename it any time.'));
+ const wired=Number(set('wired','Wired devices',dc?0:s==='home'?Math.max(2,Math.min(8,u*2)):u,dc?'A data centre counts servers, not desks.':s==='home'?'A few wired things per person at home: a TV, a console, a desktop.':'One wired port per person (desk PC or dock).'));
+ const wireless=Boolean(set('wireless','Wi-Fi',!dc,dc?'No Wi-Fi in a data hall.':'Everyone expects Wi-Fi.'));
+ const voice=Boolean(set('voice','Desk phones (VoIP)',s==='soho'||s==='branch'||s==='campus',s==='home'||dc?'Not usual at this scale.':'Offices usually have desk phones; turn it off for softphones only.'));
+ const cameras=Number(set('cameras','Security cameras',s==='campus'?Math.ceil(u/40):s==='branch'?2:0,s==='campus'?'About one camera per 40 people for entrances and common areas.':s==='branch'?'Two: the entrance and the back door.':'None by default.'));
+ const redundancy=set('redundancy','Redundancy',s==='home'||s==='soho'?'none':s==='branch'?'dual-uplink':s==='campus'?'dual-isp':'dual-uplink',
+  s==='home'||s==='soho'?'A single router and switch is normal at this size.':s==='branch'?'Two uplinks so one cable or switch cannot cut the office off.':s==='campus'?'Two providers and paired core switches: a campus cannot go offline for one failure.':'Servers on two leaves, so a leaf, cable or NIC can fail without an outage.') as StudioRequirements['redundancy'];
+ const budget=set('budget','Budget',s==='home'?'low':dc?'high':'medium','Matches the scale; change it to see cheaper or premium options.') as StudioRequirements['budget'];
+ const sites=Number(set('sites','Sites',s==='campus'&&u>=300?3:1,s==='campus'&&u>=300?'Large organisations usually have branch offices: HQ plus two.':'One site.'));
+ const growth=Number(set('growthPct','Growth headroom',u<20?20:30,'Spare ports, addresses and power for the next few years.'));
+ const servers=dc?Number(set('servers','Servers',Math.max(8,u?Math.ceil(u/2):32),'Sized from the users the data centre serves; set the real count if you know it.')):undefined;
+ const area=!dc&&wireless?Number(set('constraints.floorAreaM2','Floor area to cover',Math.max(50,u*8),'About 8 m² per person of office floor.')):undefined;
+ // a home has no UPS by default (and a 0 W / 0 Wh line would be nonsense); everywhere else sizes one
+ const ups=s==='home'?undefined:Number(set('constraints.upsMinutes','UPS runtime',dc?15:10,'Long enough to ride through a short outage or shut down cleanly.'));
+ const vendor=(q.vendor??'any') as StudioRequirements['vendor'];
+ return {requirements:{name,scale:s,users:u,wired,wireless,voice,cameras,redundancy,budget,sites,growthPct:growth,vendor,
+  ...(servers!==undefined?{servers}:{}),constraints:{...(area?{floorAreaM2:area}:{}),...(ups?{upsMinutes:ups}:{})}},inferred:inf};
+}
+/** Plan from the three quick answers, with any "More options" overrides on top. */
+export function quickDesign(q:QuickAnswers,overrides:Partial<StudioRequirements>={}):StudioDesign&{inferred:InferredOption[]}{
+ const sp=smartDefaults(q);const r={...sp.requirements,...overrides,constraints:{...sp.requirements.constraints,...(overrides.constraints??{})}};
+ return {...design(r),inferred:sp.inferred};
+}

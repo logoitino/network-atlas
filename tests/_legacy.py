@@ -42,6 +42,8 @@ class Lab:
   det.get_by_role('button',name=name,exact=True).click()
  def view(s,v):s.page.get_by_label('Workspace view',exact=True).select_option(v);s.page.wait_for_timeout(600)
  def select_device(s,name):
+  # the map may still be gliding after a lab load / fit: let the live camera settle so the click lands on the device
+  s.page.wait_for_function("()=>!document.querySelector('.builder-diagram.cam-live')",timeout=6000)
   b=s.page.get_by_role('button',name=f'Select {name}',exact=True).bounding_box()
   s.page.mouse.click(b['x']+6,b['y']+b['height']/2);s.page.wait_for_timeout(250)
  def path_check(s,src,dst):

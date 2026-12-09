@@ -201,6 +201,6 @@ export function junos45Mop(b:Board,d:Device,s:Any,line:string,setOf:(d:Device)=>
   if((m=line.match(/^file copy \/config\/juniper\.conf(?:\.gz)? (\/var\/tmp\/[\w.\-]+)$/)))return put({junosFiles:{...(n.junosFiles??{}),[m[1]]:setOf(d)}});
   if((m=line.match(/^file list (\/var\/tmp\/?)$/)))return {board:b,session:s,output:[`${m[1].replace(/\/?$/,'/')}:`,...Object.keys(n.junosFiles??{}).map(f=>f.replace(/^\/var\/tmp\//,''))].join('\n')};
   return undefined;}
- if(line==='rollback rescue'){if(!n.junosRescue)return {board:b,session:s,output:'error: No rescue configuration is set.\n\n[edit]'};return {board:b,session:{...s,candidate:[...n.junosRescue]},output:'load complete\n\n[edit]'};}
+ if(line==='rollback rescue'){if(!n.junosRescue)return {board:b,session:s,output:'error: No rescue configuration is set.\nTip: run the pre-check first (operational mode): request system configuration rescue save — or use rollback 1 for the previous commit.\n\n[edit]'};return {board:b,session:{...s,candidate:[...n.junosRescue]},output:'load complete\n\n[edit]'};}
  if((m=line.match(/^load override (\/var\/tmp\/[\w.\-]+)$/))){const f=n.junosFiles?.[m[1]];if(!f)return {board:b,session:s,output:`error: Could not open configuration file: ${m[1]}\n\n[edit]`};return {board:b,session:{...s,candidate:[...f]},output:'load complete\n\n[edit]'};}
  return undefined;}

@@ -6,9 +6,12 @@
    a pure `apply` ("fix it for me", also the test oracle) and a verify step. inferGoals proposes the expectations a free
    build most likely has, so "Check my setup" needs no typing. */
 import type {Board,Device,Cable} from '../board.ts';
-import {at,ports} from '../board.ts';
+import {at,ports,cableTypesForPair,type CableType} from '../board.ts';
+import {plugCable} from '../liveGuide.ts';
+import {linkDetail} from '../hardware.ts';
 import type {GuideTarget} from '../learn/howto.ts';
 import {protocolFaults,protocolAreas,areaLabel,type ProtoArea} from './diagnose45.ts';
+import {nacBoard} from './doctor.ts';
 import {fhrpProtoOf,fhrpVipMismatches,fhrpSplits,buildCtx,deliver,hostAddressOf,isHostDev,isRouterDev,isL2Port,ospfArea,isPassive,wifiAssociations,ifName,shortIf,BCAST,Rec,voiceOf,type Ctx,type L3If} from './topology.ts';
 import {portProfile} from '../switching.ts';
 import {createNetRuntime,isInternetNode} from './engine.ts';
@@ -129,7 +132,7 @@ function linkFaults(x:Ctx2,d:Device,port:string):boolean{const {b,c}=x;
 /** a host's own setup: address, mask, gateway, cable — returns its NIC when usable */
 function hostFaults(x:Ctx2,h:Device,dst?:string):L3If|undefined{const {b,c}=x;
  if(h.net?.wifi&&!accessOf(b,h)){if(wifiFault(x,h,h.net.wifi.ssid))return;}
- else if(linkFaults(x,h,(accessOf(b,h)?.hostPort)??ports(h)[0]))return;
+ else if(linkFaults(x,h,(accessOf(b,h)?.hostPort)??nicOf(c,h)?.port??ports(h).find(p=>cableAtP(b,h.id,p)&&!/idrac|ilo|bmc|ipmi|mgmt/i.test(String(p)))??ports(h)[0]))return; /* the data NIC, not the BMC (iDRAC/iLO) port */
  const a=hostAddressOf(h);
  if(!a.ip){add(x,{layer:'network',severity:'error',title:`${h.name} has no IP address`,why:{beginner:`${h.name} needs an address before it can talk to anything (static, or DHCP from a server).`,expert:`${h.name}: no IPv4 address (${a.mode==='dhcp'?'DHCP, no lease':'unset'}).`},evidence:[`${h.name}: IPv4 address — none`],targets:[{kind:'tab',deviceId:h.id,tab:'desktop'}],hop:{device:h.id},...addressFix(c,h)});return;}
  if(dst&&!(a.mask&&sameNet(dst,a.ip,a.mask))){
@@ -144,15 +147,32 @@ function gatewayFix(c:Ctx,h:Device):Pick<Fault,'fix'>{const a=hostAddressOf(h);i
   apply:edit(h.id,y=>{const n=net(y);if(n.host&&n.host.mode==='static'){n.host={...n.host,gateway:gw};}else if(n.lease){n.lease={...n.lease,gateway:gw};}else n.host={mode:'static',ip:a.ip,mask:a.mask,gateway:gw};})}};}
 
 /** why a host cannot reach its gateway at Layer 2 (VLAN mismatch, trunk, missing VLAN, no gateway at all) */
+/** Cable an isolated access switch to its gateway switch: a free uplink-class port at each end, the first cable type that
+    lights the link, both ends trunking the host VLAN. undefined when no free port pair works. */
+function uplinkFix(b0:Board,sw:Device,gw:Device,vlan:number):((b:Board)=>Board)|undefined{const used=(d:Device)=>new Set(b0.cables.flatMap(cb=>[cb.a.device===d.id?cb.a.port:'',cb.b.device===d.id?cb.b.port:'']).filter(Boolean));
+ const free=(d:Device)=>{const u=used(d);const ps=ports(d).filter(p=>!u.has(p)&&!/^Mgmt/i.test(p));return [...ps.filter(p=>/^(Fo|Te|Twe|Hu|Eth|Et|xe|et)/i.test(p)),...ps.filter(p=>!/^(Fo|Te|Twe|Hu|Eth|Et|xe|et)/i.test(p)).reverse()];};
+ for(const pa of free(sw).slice(0,4))for(const pz of free(gw).slice(0,6)){const A={device:sw.id,port:pa},Z={device:gw.id,port:pz};let types:CableType[]=[];try{types=cableTypesForPair(b0,A,Z);}catch{continue;}
+  for(const t of types){let r;try{r=plugCable(b0,A,Z,t);}catch{continue;}if(!r.board)continue;const nb=r.board;const nc=nb.cables.find(x=>!b0.cables.some(y=>y.id===x.id));if(!nc||!linkDetail(nb,nc).up)continue;
+   return (b:Board)=>{const q=plugCable(b,A,Z,t);if(!q.board)return b;const y=clone(q.board);for(const [id,p] of [[sw.id,pa],[gw.id,pz]] as const){const d=y.devices.find(z=>z.id===id)!;d.portProfiles={...(d.portProfiles??{}),[p]:{mode:'trunk',allowed:[vlan]} as never};}return y;};}}
+ return undefined;}
 function gatewayL2(x:Ctx2,h:Device,nic:L3If,gw:string):boolean{const {b,c}=x;const {got,drops}=l2From(c,nic);if(got.some(i=>i.ip===gw))return false;
  const g=owner(c,gw);const acc=accessOf(b,h);const hv=acc&&isL2Port(acc.sw,acc.port)?portProfile(acc.sw,acc.port):undefined;const hvlan=hv?.mode==='access'?hv.vlan:undefined;
  if(!g&&fhrpVipFaults(x,mm=>mm.members.some(m=>m.vip===gw)||sameNet(gw,mm.subnet,hostAddressOf(h).mask??'255.255.255.0')))return true;
  if(!g){const a=hostAddressOf(h);const l3=b.devices.find(d=>isRouterDev(d)&&d.kind==='switch'&&(c.ifs.get(d.id)??[]).length)??b.devices.find(d=>d.kind==='switch'&&got.some(i=>i.dev.id===d.id));
   add(x,{layer:'network',severity:'error',title:`Nothing answers ${h.name}'s gateway address ${gw}`,why:{beginner:`${h.name} sends off-network traffic to ${gw}, but no router or switch has that address.`,expert:`No interface owns ${gw} (expected an SVI / router interface in ${hvlan!==undefined?`VLAN ${hvlan}`:'this subnet'}).`},evidence:[`no ARP reply for ${gw}`],targets:[tDev(h.id)],hop:{device:h.id},
    ...(l3&&hvlan!==undefined&&a.mask?{fix:{label:`Create the VLAN ${hvlan} gateway ${gw} on ${l3.name}`,intents:[{device:l3.id,intent:'svi',params:{vlan:hvlan,ip:gw,mask:a.mask}},{device:l3.id,intent:'ip-routing',params:{}}],apply:edit(l3.id,y=>{const n=net(y);n.svis={...(n.svis??{}),[String(hvlan)]:{ip:gw,mask:a.mask!}} as never;n.ipRouting=true;})}}:{})});return true;}
+ // the access switch has no working uplink at all: a physical cause before any VLAN question
+ if(acc){const ups=c.links.filter(l=>(l.a.dev.id===acc.sw.id||l.b.dev.id===acc.sw.id)&&!isHostDev(l.a.dev.id===acc.sw.id?l.b.dev:l.a.dev));
+  if(!ups.some(l=>l.up)){const gd=g.dev;add(x,{layer:'physical',severity:'error',title:ups.length?`${acc.sw.name} has no working uplink: ${ups.map(l=>`${l.a.dev.id===acc.sw.id?pn(acc.sw,l.a.port):pn(acc.sw,l.b.port)} ${l.reason??'down'}`).join(', ')}`:`${acc.sw.name} has no uplink cable — ${h.name} cannot reach anything beyond it`,
+   why:{beginner:`${h.name}'s switch is not connected to the rest of the network${ups.length?' (its uplinks are down)':''}. Cable it to ${gd.name} (or its distribution switch) and bring the link up.`,expert:ups.length?`all uplinks of ${acc.sw.name} are down`:`no cable from ${acc.sw.name} toward ${gd.name}`},evidence:[`${acc.sw.name}: ${ups.length} uplink(s), none up`],targets:[tDev(acc.sw.id),tDev(gd.id)],hop:{device:acc.sw.id},
+   fix:{label:ups.length?`Bring ${acc.sw.name}'s uplink up`:`Cable ${acc.sw.name} to ${gd.name}`,intents:[],gui:[ups.length?`Check the uplink cable/optics of ${acc.sw.name}`:`Builder → Cable: ${acc.sw.name} uplink port → ${gd.name}`],...(!ups.length&&hvlan!==undefined?{apply:uplinkFix(b,acc.sw,gd,hvlan)}:{})}});return true;}}
  // VLAN mismatch: the gateway exists, in another VLAN
  const gv=vlanOfIf(c,g);
  if(acc&&hvlan!==undefined&&gv!==undefined&&gv!==hvlan){const a=hostAddressOf(h);
+  const authP=(acc.sw.net?.ifaces?.[acc.port] as {auth?:{control?:string}}|undefined)?.auth;
+  if(authP?.control&&authP.control!=='force-authorized'){const sw=protocolFaults(b,'nac').find(f=>/^nac:(key|dead|svc|sys|aaa):/.test(f.id)&&f.targets.some(t=>(t as {deviceId?:string}).deviceId===acc.sw.id));
+   if(sw){add(x,{...sw,verify:x.verify} as Fault);return true;} /* the switch cannot authenticate anyone: that is the cause, the fallback VLAN only its symptom */
+   add(x,{layer:'service',severity:'error',title:`${h.name} → ${acc.sw.name} ${pn(acc.sw,acc.port)}: 802.1X / MAB put the port in VLAN ${hvlan}, but ${h.name}'s gateway ${gw} is in VLAN ${gv}`,why:{beginner:`This port's VLAN comes from authentication (RADIUS), not from the switch config. Give ${h.name}'s user or MAC VLAN ${gv} on the RADIUS server — don't hard-set the port, that defeats NAC.`,expert:`dynamic VLAN ${hvlan} on an authenticating port; RADIUS Tunnel-Private-Group-ID should be ${gv} for this identity`},evidence:[`${acc.sw.name} ${pn(acc.sw,acc.port)}: VLAN ${hvlan} (from 802.1X / MAB)`,`${gw} is ${g.dev.name} ${g.name} in VLAN ${gv}`],targets:[tPort(acc.sw.id,acc.port),tDev(g.dev.id)],hop:{device:acc.sw.id,inPort:acc.port}});return true;}
   add(x,{layer:'datalink',severity:'error',title:`${h.name} → ${acc.sw.name} ${pn(acc.sw,acc.port)}: access VLAN ${hvlan}, but ${h.name}'s gateway ${gw} is in VLAN ${gv}`,why:{beginner:`${h.name} is plugged into a port in VLAN ${hvlan}, but its network (${a.ip}/${a.mask?maskLen(a.mask):''}) and gateway live in VLAN ${gv}. Put the port in VLAN ${gv}.`,expert:`${acc.sw.name} ${pn(acc.sw,acc.port)} is an access port in VLAN ${hvlan}; ${gw} is on ${g.dev.name} ${g.name} (VLAN ${gv}). Fix: ${say(acc.sw,'access-port',{port:acc.port,vlan:gv},`access VLAN ${gv}`)}.`},
    evidence:[`${acc.sw.name} ${pn(acc.sw,acc.port)}: access VLAN ${hvlan}`,`${gw} is ${g.dev.name} ${g.name} in VLAN ${gv}`],targets:[tPort(acc.sw.id,acc.port),tDev(g.dev.id)],hop:{device:acc.sw.id,inPort:acc.port},
    fix:{label:`Put ${acc.sw.name} ${pn(acc.sw,acc.port)} in VLAN ${gv}`,intents:[{device:acc.sw.id,intent:'access-port',params:{port:acc.port,vlan:gv}}],apply:edit(acc.sw.id,y=>{y.portProfiles={...y.portProfiles,[acc.port]:{mode:'access',vlan:gv}};})}});return true;}
@@ -312,7 +332,7 @@ export function diagnoseGoal(b0:Board,rt0:NetRuntime|undefined,goal:Goal):Diagno
  switch(goal.kind){
   case 'protocol':{const fs=protocolFaults(b0,goal.area).map(f=>({...f,verify}));return done(b0,fs as Fault[],!fs.some(f=>f.severity==='error'),fs.length?'':`Works: ${label}`);}
   case 'reach':case 'internet':case 'redundancy':{
-   let b=b0;
+   let b=nacBoard(b0); /* 802.1X / MAB: check the VLANs the switch really runs (RADIUS-assigned, guest, fail, critical) */
    if(goal.kind==='redundancy'){const f=goal.fail;b=clone(b0);if(f.device){const d=b.devices.find(x=>x.id===f.device);if(d)d.power=false;}if(f.cable)b.cables=b.cables.filter(cb=>cb.id!==f.cable);if(f.port){const d=b.devices.find(x=>x.id===f.port!.device);if(d)d.disabled=[...d.disabled,f.port.port];}}
    const from=goal.kind==='internet'?goal.host:goal.from;const to=goal.kind==='internet'?undefined:goal.to;const gport=goal.kind==='reach'?goal.port:undefined;let src=at(b,from);if(!src)return done(b,[],false,`unknown device ${from}`);
    const L=withLease(b,rt,src);b=L.board;src=at(b,from)!; /* the leased copy of the host */let x=mk(b);
@@ -419,6 +439,10 @@ export function checkSetup(b:Board,rt?:NetRuntime):Diagnosis[]{const r=inferGoal
   /* an inferred host-to-host goal that fails only on an access list / zone policy is most likely deliberate isolation (guest, cameras): report it, not as a failure */
   if(!d.ok&&((g.goal.kind==='reach'&&typeof g.goal.to==='string')||g.goal.kind==='internet')&&d.faults[0]?.layer==='policy'&&/access list|policy|zone/.test(d.faults[0].title)){return {...d,ok:true,faults:d.faults.map(f=>({...f,severity:'info' as const})),summary:`Blocked on purpose? ${d.faults[0].title} — keep it if this isolation is intended`};}
   return d;});
+ /* a control-plane fault (route-targets, LDP, VPNv4, BGP next hop, PIM, RADIUS) that explains a reachability failure is its cause:
+    when applying that fault's fix makes the failing goal pass, it becomes the goal's first fault (never a CE static route instead) */
+ {const proto=r.filter(d=>!d.ok&&d.goal.kind==='protocol'&&d.faults.some(f=>f.fix?.apply));
+  if(proto.length)for(const d of r){if(d.ok||d.goal.kind==='protocol')continue;for(const p of proto){const f=p.faults.find(q=>{if(!q.fix?.apply)return false;const z=diagnoseGoal(q.fix.apply(b),rt,d.goal);return z.ok||(((d.goal.kind==='reach'&&typeof d.goal.to==='string')||d.goal.kind==='internet')&&z.faults[0]?.layer==='policy'&&/access list|policy|zone/.test(z.faults[0].title));}); /* deliberate isolation left after the fix counts as resolved */if(f){d.faults=[{...f,verify:{goal:d.goal,label:d.label}},...d.faults];d.summary=`Fails: ${f.title}`;break;}}}}
  /* a symptom with no fix of its own is usually a consequence of a fault already listed: point it at that fix (re-check after it) */
  const firstFix=r.find(d=>!d.ok&&d.faults[0]?.fix?.apply)?.faults[0];
  if(firstFix)for(const d of r)if(!d.ok&&d.faults[0]&&!d.faults[0].fix){d.faults[0]={...d.faults[0],fix:{label:`Likely fixed by the step above (${firstFix.fix!.label}) — re-check after it`,intents:[],apply:firstFix.fix!.apply}};}return [...r.filter(d=>!d.ok),...r.filter(d=>d.ok)];}

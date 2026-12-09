@@ -35,6 +35,8 @@ export const pinPort=(device:string,port:string)=>{if(!pins.some(p=>p.device===d
 export const unpinPort=(device:string,port:string)=>{pins=pins.filter(p=>!(p.device===device&&p.port===port));emit();};
 export const pinnedPorts=()=>pins;
 const subscribe=(f:()=>void)=>{subs.add(f);return()=>{subs.delete(f);};};
+/** v46: listen to pin / unpin (the 3D views ease the camera back when the card they flew to closes). */
+export const onPinsChange=subscribe;
 
 /** Dispatches a quick action: the host's handler when given, else a window event `atlas:port-action` (detail = PortAction). */
 function fire(a:PortAction,on?:(a:PortAction)=>void){if(on)on(a);else if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('atlas:port-action',{detail:a}));}
@@ -69,12 +71,27 @@ export function DomBar({r,label}:{r:Reading;label:string}){
 function Led({l}:{l:PortView['leds'][number]}){return <span className="pc-led" title={l.pattern.meaning}><i style={{background:l.hex,...(l.pattern.hz>0?{animationDuration:`${(1/l.pattern.hz).toFixed(3)}s`}:{})}} className={l.pattern.hz>0?'blink':''}/>{l.name}<small>{l.pattern.meaning}</small></span>;}
 const Row=({k,v,warn}:{k:string;v:React.ReactNode;warn?:boolean})=>v===undefined||v===''||v===null?null:<><dt>{k}</dt><dd className={warn?'warn':undefined}>{v}</dd></>;
 
+/** v46 headline: the port's state as one plain sentence (Apple-style hierarchy — state first, details on demand). */
+export function headline(v:PortView):string{const o=v.status.oper,sp=Number(v.phy?.negotiated?.speed)||Number(v.stat?.speed)||0,dx=v.phy?.negotiated?.duplex;
+ const rate=sp?(sp>=1000?`${sp/1000} Gb/s`:`${sp} Mb/s`):'';
+ if(o==='up')return `Connected${rate?` · ${rate}`:''}${dx&&dx!=='—'?` ${dx} duplex`:''}`;
+ if(o==='err-disabled')return `Shut down by the switch${v.status.errDisabled?` — ${String(v.status.errDisabled.cause).replace(/-/g,' ')}`:''}`;
+ if(o==='disabled')return v.status.admin==='down'?'Shut down (administratively)':'Disabled';
+ if(o==='notconnect')return v.phy?.cable?'Cable in, no link':'Nothing connected';
+ if(o==='off')return 'No power';return 'No link';}
+/** v46: the one action that matters for this state (the rest stay one tap away, visually quiet). */
+export function primaryAction(v:PortView):PortAction['kind']|undefined{const a=v.actions,o=v.status.oper;
+ if((o==='err-disabled'||o==='disabled')&&a.noShut)return 'noshut';
+ if((o==='notconnect'||o==='down')&&v.phy?.cable&&a.cableTest)return 'cabletest';
+ if(o==='up'&&a.locate)return 'locate';
+ return a.cli?'cli':undefined;}
 function Header({v,device,mode,onPin,onClose,board}:{v:PortView;device:Device;mode:PortCardMode;onPin?:()=>void;onClose?:()=>void;board?:Board}){
  const chip=statusChip(v);
  return <header className="pc-head">
   {/* full interface name first (as `show interfaces` prints it), the short form beside it */}
   <div className="pc-title"><strong className="mono">{v.longName.split(' · ')[0]}</strong>{v.longName.split(' · ')[0]!==v.shortName&&<span className="pc-long mono">{v.shortName}</span>}<span className={`pc-chip ${chip.tone}`}>{chip.text}</span></div>
   <div className="pc-sub">{device.name} · {v.modelLabel}{v.description?<> · <i>“{v.description}”</i></>:null}</div>
+  {mode!=='tip'&&<div className={`pc-headline ${chip.tone}`} role="status">{headline(v)}</div> /* v46: the state, in words, first */}
   {v.status.oper!=='up'&&v.status.oper!=='notconnect'&&<div className={`pc-reason ${chip.tone}`}>{v.status.errDisabled?`err-disabled (${v.status.errDisabled.cause}) — `:''}{v.status.reason}</div>}
   {mode!=='tip'&&board&&<div className="pc-why"><WhyChips items={whyForPort(board,device.id,v.port,learnerLevel())} level={learnerLevel()}/></div> /* v40: learn's Why layer explains this port */}
   {mode==='pinned'&&<button type="button" className="pc-x" onClick={onClose??onPin} aria-label="Close port card" title="Close (Esc)">✕</button>}
@@ -175,13 +192,14 @@ function Actions({v,board,onAction}:{v:PortView;board:Board;onAction?:(a:PortAct
  const runTdr=()=>{const id=v.phy.cable?.id;if(!id){setTdr('No cable on this port');return;}const wm=runWiremap(board,id),cert=certifyCopper(board,id);
   const faults=wm?.faults??[],len=tdrReading(board,v.device,v.port).lengthM; /* same length as the Cable row and the CLI TDR (engine single truth) */
   setTdr(faults.length?`TDR: ${faults.map(f=>`${f.kind}${(f as {pair?:number}).pair?` pair ${(f as {pair?:number}).pair}`:''}`).join(', ')} · ~${len} m`:`TDR: pairs A–D normal · ~${len} m${cert?` · ${cert.verdict} (${cert.standard})`:''}`);};
- return <div className="pc-actions" role="group" aria-label="Port actions">
-  {a.shut&&<button type="button" onClick={()=>fire({kind:'shut',...base},onAction)}>Shut</button>}
-  {a.noShut&&<button type="button" onClick={()=>fire({kind:'noshut',...base},onAction)}>No shut</button>}
+ const pri=primaryAction(v),cls=(k:PortAction['kind'])=>k===pri?'primary':'pc-quiet',ord=(k:PortAction['kind'])=>({order:k===pri?-1:0});
+ return <div className="pc-actions" role="group" aria-label="Port actions" data-primary={pri??''}>
+  {a.shut&&<button type="button" className={cls('shut')} style={ord('shut')} onClick={()=>fire({kind:'shut',...base},onAction)}>Shut</button>}
+  {a.noShut&&<button type="button" className={cls('noshut')} style={ord('noshut')} onClick={()=>fire({kind:'noshut',...base},onAction)}>No shut</button>}
   {a.setVlan&&<span className="pc-vlan"><input aria-label="Access VLAN" inputMode="numeric" value={vlan} onChange={e=>setVlan(e.target.value.replace(/\D/g,'').slice(0,4))}/><button type="button" disabled={!(+vlan>=1&&+vlan<=4094)} onClick={()=>fire({kind:'vlan',vlan:+vlan,...base},onAction)}>Set VLAN</button></span>}
-  {a.cableTest&&<button type="button" onClick={()=>{runTdr();fire({kind:'cabletest',...base},onAction);}}>Cable test</button>}
-  {a.locate&&<button type="button" onClick={()=>fire({kind:'locate',...base},onAction)}>Locate LED</button>}
-  {a.cli&&<button type="button" onClick={()=>fire({kind:'cli',...base},onAction)}>CLI</button>}
+  {a.cableTest&&<button type="button" className={cls('cabletest')} style={ord('cabletest')} onClick={()=>{runTdr();fire({kind:'cabletest',...base},onAction);}}>Cable test</button>}
+  {a.locate&&<button type="button" className={cls('locate')} style={ord('locate')} onClick={()=>fire({kind:'locate',...base},onAction)}>Locate LED</button>}
+  {a.cli&&<button type="button" className={cls('cli')} style={ord('cli')} onClick={()=>fire({kind:'cli',...base},onAction)}>CLI</button>}
   {tdr&&<div className="pc-tdr" role="status">{tdr} <small>(simulated)</small></div>}
  </div>;
 }
@@ -200,13 +218,19 @@ export function PortCard({board,device,port,rt,mode='tip',onAction,onPin,onClose
  </section>;
  return <div className={`port-card pc-${mode}`} role={mode==='pinned'?'dialog':'tooltip'} aria-label={`Port ${v.shortName}`} tabIndex={mode==='pinned'?0:-1}>
   <Header v={v} device={device} mode={mode} onPin={onPin} onClose={onClose} board={board}/>
-  {mode==='tip'?<TipBody v={v} board={board} device={device}/>:<Body v={v} board={board} device={device} compact={false}/>}
+  {mode==='tip'?<TipBody v={v} board={board} device={device}/>:<PinnedBody v={v} board={board} device={device}/>}
   {mode==='tip'&&<div className="pc-foot"><span><kbd>P</kbd> pin · actions</span><span>click for full details</span></div>}
   {mode==='pinned'&&<Actions v={v} board={board} onAction={onAction}/>}
   {mode==='pinned'&&foot&&<div className="pc-protip">{foot}</div>}
  </div>;
 }
 
+/** v46 pinned body: the few facts that matter (same as the hover tip), the full detail one tap away. */
+function PinnedBody({v,board,device}:{v:PortView;board:Board;device:Device}){
+ const [more,setMore]=useState(false);
+ return <>{more?<Body v={v} board={board} device={device} compact={false}/>:<TipBody v={v} board={board} device={device}/>}
+  <button type="button" className="pc-more-toggle" aria-expanded={more} onClick={()=>setMore(m=>!m)}>{more?'Fewer details':'All details'}</button></>;
+}
 /** Hover tip with smart placement: pass the port's rect (container coordinates) and the container size. Press P to pin. */
 /** Hover tip with smart placement: `anchor` is the area the card must not cover (the device's faceplate, or the port), `target`
     the port itself (a thin leader line joins card and port), `bounds` the container size. Press P to pin. */

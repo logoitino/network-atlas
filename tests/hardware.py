@@ -73,3 +73,23 @@ with sync_playwright() as p:
  page.set_viewport_size({'width':390,'height':844});page.wait_for_timeout(300);assert L.no_hscroll()
  assert not L.errors,L.errors;b.close()
 print('Optical mismatch, 3D bench + view cube, port-card optic list + engine optic fix, hands-on PSU reseat, fan pull/reseat, 360° presets, recovered path and DC aisles passed')
+
+# ---- v45 QA P1-12: 3D hardware is never crushed to black under the studio look (SwiftShader, as the suites run): charcoal racks
+#      and chassis read well above black in the DC 3D racks, and the R760 rear (fans / PSUs) keeps its detail in the 360° view
+from _lum import luma_stats
+with sync_playwright() as p:
+ b=launch(p);pg=b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce');L=Lab(pg)
+ L.load('Optics & PSU lab');pg.wait_for_timeout(600);L.tools(False);L.view('2d');pg.get_by_role('button',name='Data Center',exact=True).first.click();pg.wait_for_timeout(1200);L.view('3d');pg.wait_for_timeout(4000);pg.mouse.move(5,890);pg.wait_for_timeout(800)
+ names={d['id']:d['name'] for d in L.board()['devices']};lum={}
+ for r in pg.evaluate('()=>window.__atlas3dDeviceRects()'):
+  if not names.get(r['id'],'').startswith(('Leaf','Compute')):continue
+  cx,cy=r['x']+r['w']/2,r['y']+r['h']/2;w,h=max(8,r['w']*.6),max(8,r['h']*.6)
+  m,p10=luma_stats(pg.screenshot(clip={'x':max(0,cx-w/2),'y':max(72,cy-h/2),'width':w,'height':h}));lum[names[r['id']]]=(round(m,1),p10)
+ assert lum and all(m>=50 and p10>=25 for m,p10 in lum.values()),f'racked chassis too dark (mean, p10 luma): {lum}'
+ L.view('2d');pg.get_by_role('button',name='Network Builder',exact=True).first.click();pg.wait_for_timeout(800)
+ L.select_device('Compute Node 01');pg.get_by_role('dialog',name='Device settings').get_by_role('button',name='360°').first.click();pg.wait_for_timeout(3000)
+ pg.get_by_role('button',name='Rear',exact=True).first.click();pg.wait_for_timeout(2000);pg.mouse.move(5,890);pg.wait_for_timeout(500)
+ m,p10=luma_stats(pg.screenshot(clip={'x':360,'y':330,'width':720,'height':120}));lum['360 rear']=(round(m,1),p10)
+ assert m>=55 and p10>=30,f'360° rear crushed to black: {lum}'
+ assert not L.errors,L.errors[:3];b.close()
+print(f'v45 QA luminance: racked chassis and 360° rear well above black {lum}: passed')

@@ -33,7 +33,7 @@ def run(page):
  def snap(): return page.evaluate('JSON.parse(localStorage.getItem("network-atlas-builder-v1"))')
  def port(dev,slot):return page.locator(f'[data-port="{dev}:{slot}"]')
  def summary(name):page.locator('summary').filter(has_text=name).first.click()
- status=page.locator('.builder [role=status]')
+ status=page.locator('.builder .hud-status[role=status]')  # the status line (port cards have their own role=status headline)
  # v31: the map opens canvas-first (tools panel closed); these flows drive the workflow panel, so open it like a learner would
  expect(page.get_by_role('complementary',name='Build workflow')).to_have_count(0)
  if button('Show tools').count():click('Show tools')
@@ -438,7 +438,8 @@ def guide_and_tray(page):
    for i in range(bt.count()):
     if bt.nth(i).is_visible():bt.nth(i).click()
   return guide
- expect(guide).to_contain_text('Start building')
+ # v46 calm mode: on an empty map the centre empty state is the one guide (the floating card would repeat it)
+ expect(page.locator('.empty-workbench-html')).to_contain_text('Add your first device')
  page.get_by_label('Search equipment').fill('C9300');click('Add Catalyst C9300-48P')
  page.get_by_label('Search equipment').fill('Precision');click('Add Precision 5680 Laptop');page.get_by_label('Search equipment').fill('')
  sw,ws=[d['id'] for d in snap()['devices']];nm={d['id']:d['name'] for d in snap()['devices']};click('Tidy layout');page.wait_for_timeout(600)

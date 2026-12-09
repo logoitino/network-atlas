@@ -19,6 +19,7 @@ import type {Board} from '../../board.ts';
 import type {Check} from '../verify.ts';
 import {Kit} from '../kit.ts';
 import {draft,mk,typeConfig,ifName,resetP2p,type Draft,type M} from './common.ts';
+import {configure,ROUTED_MODEL,type Vendor,type BgpNbr} from './dialect.ts';
 import {createNetRuntime} from '../../net/engine.ts';
 
 const RTR:M={kind:'router',modelKey:'c8300-2n2s-4t2x',label:'Cisco Catalyst C8300-2N2S-4T2X'};
@@ -28,14 +29,17 @@ export const OUR_AS=65010,AS_A=64501,AS_B=64502,AS_INET=64999,LAN='203.0.113.0';
 const LO:Record<string,string>={'EDGE-A':'10.255.0.1','EDGE-B':'10.255.0.2','RR-1':'10.255.0.11','RR-2':'10.255.0.12','CORE-1':'10.255.0.21'};
 
 export function planBgpTe(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
- void req;resetP2p();
+ resetP2p();
  const k=new Kit(),dr=draft(k);
  const edgeRack=k.rack('Edge',{units:42}),coreRack=k.rack('Core',{units:42});
  const isp=(name:string,x:number)=>k.add('router',name,x,60,{...mk(RTR)});
  const ispA=isp('ISP-A',500),ispB=isp('ISP-B',1300),inet=k.add('router','INET',900,-120,{...mk(RTR)});
- const edgeA=k.add('router','EDGE-A',500,260,{...mk(RTR),rack:edgeRack}),edgeB=k.add('router','EDGE-B',1300,260,{...mk(RTR),rack:edgeRack});
- const core=k.add('router','CORE-1',900,460,{...mk(CORE),rack:coreRack});
- const rr1=k.add('router','RR-1',600,640,{...mk(RTR),rack:coreRack}),rr2=k.add('router','RR-2',1200,640,{...mk(RTR),rack:coreRack});
+ // the enterprise routers follow the vendor (Cisco by default); the providers and the internet are always C8300s
+ const V:Vendor=req.vendor==='arista'||req.vendor==='juniper'?req.vendor:'cisco',EM=ROUTED_MODEL[V];
+ const ent=(name:string,x:number,y:number,rack:string)=>k.add(EM.kind,name,x,y,{modelKey:EM.modelKey,rack} as never);
+ const edgeA=ent('EDGE-A',500,260,edgeRack),edgeB=ent('EDGE-B',1300,260,edgeRack);
+ const core=ent('CORE-1',900,460,coreRack);
+ const rr1=ent('RR-1',600,640,coreRack),rr2=ent('RR-2',1200,640,coreRack);
  const host=k.add('workstation','HOST-1',900,820,{...mk(PC),net:{host:{mode:'static',ip:'203.0.113.10',mask:'255.255.255.0',gateway:'203.0.113.1',dns:'8.8.8.8'}}});
 
  // every link is copper: the C8300's four RJ-45 ports and the C9300's access ports carry it all
@@ -61,38 +65,33 @@ export function planBgpTe(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
  typeConfig(k,ispB,[...ifs(ispB,[[lBI.pa,'100.64.2.1',M30,'to INET'],[lAB.pz,'100.64.3.2',M30,'peering to ISP-A'],[lEB.pa,'198.51.100.1',M30,'customer AS 65010 (EDGE-B)']]),
   `router bgp ${AS_B}`,'bgp router-id 100.64.2.1',`neighbor 100.64.2.2 remote-as ${AS_INET}`,`neighbor 100.64.3.1 remote-as ${AS_A}`,`neighbor 198.51.100.2 remote-as ${OUR_AS}`,'exit']);
 
- // ── inside: OSPF for loopbacks and links, iBGP to the route reflectors on loopbacks
- const ospf=(rid:string,nets:string[])=>['router ospf 1',`router-id ${rid}`,...nets.map(n=>`network ${n} area 0`),'exit'];
- const toRRs=(src:string)=>[`router bgp ${OUR_AS}`,`bgp router-id ${src}`,...['10.255.0.11','10.255.0.12'].flatMap(rr=>[`neighbor ${rr} remote-as ${OUR_AS}`,`neighbor ${rr} update-source Loopback0`])];
- typeConfig(k,edgeA,[...lo(LO['EDGE-A']),...ifs(edgeA,[[lEA.pz,'192.0.2.2',M30,'ISP-A circuit (AS 64501)'],[lCA.pz,'10.0.1.2',M30,'to CORE-1']]),
-  // outbound: whatever ISP-A offers wins everywhere in the AS
-  'route-map ISP-A-IN permit 10','set local-preference 200','exit',
-  `interface ${ifName(k,edgeA,lC1.pa)}`,'description to RR-1','ip address 10.0.3.1 255.255.255.252','no shutdown','exit',
-  ...ospf(LO['EDGE-A'],['10.255.0.1 0.0.0.0','10.0.1.0 0.0.0.3','10.0.3.0 0.0.0.3']),
-  ...toRRs(LO['EDGE-A']),...['10.255.0.11','10.255.0.12'].map(rr=>`neighbor ${rr} next-hop-self`),
-  `neighbor 192.0.2.1 remote-as ${AS_A}`,'neighbor 192.0.2.1 route-map ISP-A-IN in',`network ${LAN} mask 255.255.255.0`,'exit']);
- typeConfig(k,edgeB,[...lo(LO['EDGE-B']),...ifs(edgeB,[[lEB.pz,'198.51.100.2',M30,'ISP-B circuit (AS 64502)'],[lCB.pz,'10.0.2.2',M30,'to CORE-1']]),
-  // inbound: make the path through ISP-B look longer (and worse by MED) to the rest of the internet
-  'route-map ISP-B-OUT permit 10',`set as-path prepend ${OUR_AS} ${OUR_AS}`,'set metric 200','exit',
-  `interface ${ifName(k,edgeB,lC2.pa)}`,'description to RR-2','ip address 10.0.4.1 255.255.255.252','no shutdown','exit',
-  ...ospf(LO['EDGE-B'],['10.255.0.2 0.0.0.0','10.0.2.0 0.0.0.3','10.0.4.0 0.0.0.3']),
-  ...toRRs(LO['EDGE-B']),...['10.255.0.11','10.255.0.12'].map(rr=>`neighbor ${rr} next-hop-self`),
-  `neighbor 198.51.100.1 remote-as ${AS_B}`,'neighbor 198.51.100.1 route-map ISP-B-OUT out',`network ${LAN} mask 255.255.255.0`,'exit']);
- for(const [rr,name,link,net] of [[rr1,'RR-1',lC1,'10.0.3.0'],[rr2,'RR-2',lC2,'10.0.4.0']] as const){
+ // ── inside: OSPF for loopbacks and links, iBGP to the route reflectors on loopbacks — one design, each vendor's CLI
+ const RRS=[LO['RR-1'],LO['RR-2']];
+ const toRR=(nhs:boolean):BgpNbr[]=>RRS.map(ip=>({ip,remoteAs:OUR_AS,updateSource:true,...(nhs?{nextHopSelf:true}:{})}));
+ const net=(prefix:string,len:number)=>({prefix,len});
+ // outbound TE: whatever ISP-A offers wins everywhere in the AS
+ configure(k,edgeA,V,{loopback:LO['EDGE-A'],policies:[{name:'ISP-A-IN',localPref:200}],
+  ifaces:[{port:lEA.pz,ip:'192.0.2.2',len:30,desc:'ISP-A circuit (AS 64501)'},{port:lCA.pz,ip:'10.0.1.2',len:30,desc:'to CORE-1'},{port:lC1.pa,ip:'10.0.3.1',len:30,desc:'to RR-1'}],
+  ospf:{routerId:LO['EDGE-A'],networks:[net(LO['EDGE-A'],32),net('10.0.1.0',30),net('10.0.3.0',30)]},
+  bgp:{asn:OUR_AS,routerId:LO['EDGE-A'],neighbors:[...toRR(true),{ip:'192.0.2.1',remoteAs:AS_A,policyIn:'ISP-A-IN'}],networks:[net(LAN,24)]}});
+ // inbound TE: make the path through ISP-B look longer (and worse by MED) to the rest of the internet
+ configure(k,edgeB,V,{loopback:LO['EDGE-B'],policies:[{name:'ISP-B-OUT',prepend:[OUR_AS,OUR_AS],med:200}],
+  ifaces:[{port:lEB.pz,ip:'198.51.100.2',len:30,desc:'ISP-B circuit (AS 64502)'},{port:lCB.pz,ip:'10.0.2.2',len:30,desc:'to CORE-1'},{port:lC2.pa,ip:'10.0.4.1',len:30,desc:'to RR-2'}],
+  ospf:{routerId:LO['EDGE-B'],networks:[net(LO['EDGE-B'],32),net('10.0.2.0',30),net('10.0.4.0',30)]},
+  bgp:{asn:OUR_AS,routerId:LO['EDGE-B'],neighbors:[...toRR(true),{ip:'198.51.100.1',remoteAs:AS_B,policyOut:'ISP-B-OUT'}],networks:[net(LAN,24)]}});
+ for(const [rr,name,link,lnet] of [[rr1,'RR-1',lC1,'10.0.3.0'],[rr2,'RR-2',lC2,'10.0.4.0']] as const){
   const me=LO[name],other=name==='RR-1'?LO['RR-2']:LO['RR-1'];
-  typeConfig(k,rr,[...lo(me),...ifs(rr,[[link.pz,net.replace(/0$/,'2'),M30,'to CORE-1']]),
-   ...ospf(me,[`${me} 0.0.0.0`,`${net} 0.0.0.3`]),
-   `router bgp ${OUR_AS}`,`bgp router-id ${me}`,'bgp cluster-id 10.255.0.11',
-   ...[LO['EDGE-A'],LO['EDGE-B'],LO['CORE-1']].flatMap(c=>[`neighbor ${c} remote-as ${OUR_AS}`,`neighbor ${c} update-source Loopback0`,`neighbor ${c} route-reflector-client`]),
-   `neighbor ${other} remote-as ${OUR_AS}`,`neighbor ${other} update-source Loopback0`,'exit']);
+  configure(k,rr,V,{loopback:me,ifaces:[{port:link.pz,ip:lnet.replace(/0$/,'2'),len:30,desc:name==='RR-1'?'to EDGE-A':'to EDGE-B'}],
+   ospf:{routerId:me,networks:[net(me,32),net(lnet,30)]},
+   bgp:{asn:OUR_AS,routerId:me,clusterId:me,networks:[],
+    neighbors:[...[LO['EDGE-A'],LO['EDGE-B'],LO['CORE-1']].map(ip=>({ip,remoteAs:OUR_AS,updateSource:true,rrClient:true})),{ip:other,remoteAs:OUR_AS,updateSource:true}]}});
  }
- typeConfig(k,core,['ip routing',...lo(LO['CORE-1']),
-  ...[[lCA.pa,'10.0.1.1','to EDGE-A'],[lCB.pa,'10.0.2.1','to EDGE-B']].flatMap(([p,ip,desc])=>[`interface ${ifName(k,core,p)}`,`description ${desc}`,`ip address ${ip} ${M30}`,'no shutdown','exit']),
-  `interface ${ifName(k,core,lH.pz)}`,'description enterprise LAN (public block)','ip address 203.0.113.1 255.255.255.0','no shutdown','exit',
-  ...ospf(LO['CORE-1'],['10.255.0.21 0.0.0.0','10.0.0.0 0.0.255.255','203.0.113.0 0.0.0.255']),
-  // the core is an iBGP client too: it follows the AS's best path (next hop = an edge loopback, reached over OSPF), so
-  // when ISP-A goes away it moves to EDGE-B with everyone else instead of sending traffic to an edge that lost its exit
-  ...toRRs(LO['CORE-1']),'exit']);
+ // the core is an iBGP client too: it follows the AS's best path (next hop = an edge loopback, reached over OSPF), so
+ // when ISP-A goes away it moves to EDGE-B with everyone else instead of sending traffic to an edge that lost its exit
+ configure(k,core,V,{loopback:LO['CORE-1'],
+  ifaces:[{port:lCA.pa,ip:'10.0.1.1',len:30,desc:'to EDGE-A'},{port:lCB.pa,ip:'10.0.2.1',len:30,desc:'to EDGE-B'},{port:lH.pz,ip:'203.0.113.1',len:24,desc:'enterprise LAN (public block)'}],
+  ospf:{routerId:LO['CORE-1'],networks:[net(LO['CORE-1'],32),net('10.0.0.0',16),net('203.0.113.0',24)]},
+  bgp:{asn:OUR_AS,routerId:LO['CORE-1'],neighbors:toRR(false),networks:[]}});
 
  for(const rk of k.b.racks)k.powerRack(rk.id);
  k.finishPower();k.opticItems();
@@ -109,12 +108,12 @@ export function planBgpTe(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
  dr.rationale.push(
   'Outbound traffic engineering is local: local-preference is shared across the AS by iBGP, so setting 200 on what EDGE-A hears from ISP-A is enough for every router — including EDGE-B — to prefer ISP-A.',
   'Inbound traffic engineering is a request to other people\'s routers: a longer AS path through ISP-B (prepend 65010 65010) is what INET compares first, and MED 200 is a tie-breaker ISP-B can use. Neither can be forced.',
-  'The route reflectors (cluster-id 10.255.0.11) reflect client routes to every client. The edges use next-hop-self so the core can reach the next hop through OSPF instead of needing the provider link addresses.',
+  'Each reflector is its own cluster, identified by its own loopback (cluster-id 10.255.0.11 on RR-1, 10.255.0.12 on RR-2), so a client can tell which reflector a route came through and a reflected route still cannot loop. The edges use next-hop-self so the core can reach the next hop through OSPF instead of needing the provider link addresses.',
   'iBGP sessions run between loopbacks over OSPF: a single failed link inside the AS does not drop a BGP session.');
  dr.config.push(
   'EDGE-A: `route-map ISP-A-IN permit 10` / `set local-preference 200`, `neighbor 192.0.2.1 route-map ISP-A-IN in`, `network 203.0.113.0 mask 255.255.255.0`, `neighbor <RR> next-hop-self`.',
   'EDGE-B: `route-map ISP-B-OUT permit 10` / `set as-path prepend 65010 65010` / `set metric 200`, `neighbor 198.51.100.1 route-map ISP-B-OUT out`.',
-  'RR-1 / RR-2: `bgp cluster-id 10.255.0.11`, `neighbor <client> route-reflector-client` for EDGE-A, EDGE-B and CORE-1, `update-source Loopback0` everywhere.',
+  'RR-1 / RR-2: `bgp cluster-id <own loopback>` (10.255.0.11 / 10.255.0.12), `neighbor <client> route-reflector-client` for EDGE-A, EDGE-B and CORE-1, `update-source Loopback0` everywhere.',
   'CORE-1: OSPF area 0 for every loopback and link, the LAN gateway 203.0.113.1, and iBGP to both reflectors — so it follows the AS-wide best path, including after a failover.');
  dr.warnings.push('Inbound traffic engineering only works as far as other networks honour it: a provider that sets its own local-preference on customer routes will ignore the prepend. In this lab every AS uses default best-path rules.');
  dr.scale={maxUsers:0,uplinkGbps:1,oversubscription:'1 Gb/s provider circuits'};

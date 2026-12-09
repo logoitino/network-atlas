@@ -163,7 +163,7 @@ body.ws-resizing,body.ws-resizing *{user-select:none!important}
 .lab-stage.ws-on.ws-tray-left .scene.full-canvas > .ws-rail.ws-dock.edge-left{left:calc(var(--ws-tray) + 10px)}
 .lab-stage.ws-on.ws-tray-right .scene.full-canvas > .ws-rail.ws-dock.edge-right{right:calc(var(--ws-tray) + 10px)}
 .lab-stage.ws-on.ws-tray-top .scene.full-canvas > .ws-rail.ws-dock:is(.edge-left,.edge-right){top:calc(var(--ws-tray) + 10px)}
-.scene.full-canvas:has(> .guide2.g2-dock:not(.g2-collapsed)) > .ws-rail.ws-dock.edge-right{right:calc(min(360px,46%) + 10px)}
+.lab-stage.has-g2dock .scene.full-canvas > .ws-rail.ws-dock.edge-right{right:calc(min(360px,46%) + 10px)}
 .ws-rail.ws-dock:is(.edge-top,.edge-bottom) .tool-rail{flex-direction:row!important;max-height:none!important;height:auto!important;flex-wrap:nowrap}
 .ws-rail.ws-dock:is(.edge-top,.edge-bottom) .tool-rail .rail-sep{width:1px;height:24px;margin:0 3px}
 .ws-rail.ws-dock:is(.edge-left,.edge-right){width:auto}

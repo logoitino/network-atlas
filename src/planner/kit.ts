@@ -50,9 +50,9 @@ export class Kit{
  }
  uid(base:string){let id=slug(base),n=2;while(this.ids.has(id))id=`${slug(base).slice(0,52)}-${n++}`;this.ids.add(id);return id;}
  /** Add a device; rack-mounted devices take the next free units from the top of the rack down. */
- add(kind:Kind,name:string,x:number,y:number,o:{modelKey?:ApplianceModel;reference?:Reference;rack?:string;vlan?:number;net?:NetConfig;unit?:number}={}):string{
+ add(kind:Kind,name:string,x:number,y:number,o:{modelKey?:ApplianceModel;reference?:Reference;rack?:string;vlan?:number;net?:NetConfig;unit?:number;/** ports shut on purpose (an unused BMC should not read as a fault) */disabled?:string[]}={}):string{
   const id=this.uid(name);
-  const d:Device={id,kind,name:name.slice(0,40),x:clampX(x),y:clampY(y),power:true,vlan:o.vlan??1,rack:'',unit:1,disabled:[],...(o.modelKey&&!o.reference?{modelKey:o.modelKey}:{}),...(o.reference?{reference:o.reference}:{}),...(o.net?{net:o.net}:{})};
+  const d:Device={id,kind,name:name.slice(0,40),x:clampX(x),y:clampY(y),power:true,vlan:o.vlan??1,rack:'',unit:1,disabled:o.disabled??[],...(o.modelKey&&!o.reference?{modelKey:o.modelKey}:{}),...(o.reference?{reference:o.reference}:{}),...(o.net?{net:o.net}:{})};
   const h=deviceUnits(d);
   if(o.rack&&h>0){
    if(o.unit){d.rack=o.rack;d.unit=o.unit;}

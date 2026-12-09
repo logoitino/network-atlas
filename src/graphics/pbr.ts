@@ -59,6 +59,9 @@ const RULES:[RegExp,Finish][]=[
 export function finishOf(name:string):Finish|undefined{return RULES.find(([re])=>re.test(name))?.[1];}
 const lum=(c:T.Color)=>.2126*c.r+.7152*c.g+.0722*c.b;
 const DONE=new WeakSet<T.Material>();
+/** v45 QA: near-black paint (racks, Cisco/Nexus charcoal) keeps its albedo but never renders as a void — a faint neutral self-light,
+    stronger the darker the paint, so edges and panels stay readable under any camera angle (rear faces included). */
+function liftCharcoal(m:T.MeshStandardMaterial,L:number){if(L>=.12)return;const k=(.12-L)/.12;if(lum(m.emissive)<.01){m.emissive.setHex(0x30363c);m.emissiveIntensity=.42*k+.08;}}
 
 function finishMaterial(m:T.MeshStandardMaterial,f:Finish){
  if(DONE.has(m))return;DONE.add(m);
@@ -69,9 +72,9 @@ function finishMaterial(m:T.MeshStandardMaterial,f:Finish){
   case 'heatsink':{m.metalness=.85;m.roughness=.36;const b=brushedMaps();if(b){m.normalMap=b.normal;m.normalScale.set(.35,.35);}break;}
   case 'aluminium':{const b=brushedMaps();
    if(L>.35){/* light / silver bodies: brushed anodised aluminium */m.metalness=.78;m.roughness=.36;if(b){m.roughnessMap=b.rough;m.normalMap=b.normal;m.normalScale.set(.22,.22);}}
-   else{/* dark painted chassis: satin powder coat with a hint of metal flake */const p=powderNormal();m.metalness=Math.max(.32,Math.min(m.metalness,.45));m.roughness=Math.min(Math.max(m.roughness,.42),.5);if(p){m.normalMap=p;m.normalScale.set(.05,.05);}m.envMapIntensity=Math.max(m.envMapIntensity??1,1.25);}
+   else{/* dark painted chassis: satin powder coat — mostly diffuse so charcoal reads as charcoal, with soft studio highlights */const p=powderNormal();m.metalness=.18;m.roughness=.52;if(p){m.normalMap=p;m.normalScale.set(.05,.05);}m.envMapIntensity=Math.max(m.envMapIntensity??1,1.5);liftCharcoal(m,L);}
    break;}
-  case 'powder':{const p=powderNormal();m.metalness=.22;m.roughness=.58;if(p){m.normalMap=p;m.normalScale.set(.06,.06);}m.envMapIntensity=Math.max(m.envMapIntensity??1,1.2);break;}
+  case 'powder':{const p=powderNormal();m.metalness=.12;m.roughness=.56;if(p){m.normalMap=p;m.normalScale.set(.06,.06);}m.envMapIntensity=Math.max(m.envMapIntensity??1,1.5);liftCharcoal(m,L);break;}
   case 'plastic':m.metalness=0;m.roughness=Math.max(m.roughness,.5);break;
  }
  m.needsUpdate=true;

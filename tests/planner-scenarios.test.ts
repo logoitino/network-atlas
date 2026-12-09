@@ -13,7 +13,7 @@ import type {Board} from '../src/board.ts';
 const CATALOG=new Set([...Object.values(applianceModels).flat().map(m=>(m as {key:string}).key),...Object.keys(references)]);
 
 test('every scenario builds a verified network from catalog hardware',()=>{
- assert.equal(SCENARIOS.length,15);
+ assert.equal(SCENARIOS.length,16);
  for(const s of SCENARIOS){
   const plan=planScenario(s.id);
   const bad=plan.checks.filter(c=>!c.ok);
@@ -290,4 +290,65 @@ test('multicast drills: a receiver that leaves stops receiving; without IGMP sno
  assert.ok(!reaches(b2),'with snooping on the stream must not reach PC-NOJOIN');
  for(const l of ['enable','Enable-2026!','configure terminal','no ip igmp snooping','end']){const r=runLiveCli(b2,sw,s,l);b2=r.board;s=r.session;}
  assert.ok(reaches(b2),'with snooping off SW-2 floods the stream to PC-NOJOIN');
+});
+
+/* ── v46: capstone, vendor variants and mission milestones ──────────────────────────────────────────────────────── */
+import {missionPlan,MISSION_SCENARIOS} from '../src/planner/mission.ts';
+import {milestoneStatus} from '../src/net/mission.ts';
+
+test('capstone: every design in one network, all checks green, and it replays from factory',()=>{
+ const plan=planScenario('capstone');
+ for(const n of ['ISP-A','ISP-B','HQ-EDGE-1','HQ-EDGE-2','HQ-CORE-1','HQ-ACC-1','HQ-PC-1','HQ-PHONE-1','HQ-RX-1','RADIUS-1','HQ-WAN-1','PE-1','P-1','PE-2','BR1-RTR','BR1-PC-1','BR2-RTR','BR2-PC-1','DC-BORDER-1','DC-SPINE-1','DC-LEAF-1','DC-LEAF-2','DC-SRV-1','DC-VIDEO-1'])
+  assert.ok(plan.board.devices.some(d=>d.name===n),`no device named ${n}`);
+ assert.deepEqual(plan.checks.filter(c=>!c.ok).map(c=>c.label),[],'capstone checks');
+ assert.ok(plan.checks.length>=15,`${plan.checks.length} checks`);
+ // every catalog model, A/B PDUs in each rack, nothing unfed
+ for(const d of plan.board.devices){const key=String(d.reference??d.modelKey??'');if(key)assert.ok(CATALOG.has(key),`${d.name} uses ${key}`);}
+ assert.deepEqual(plan.board.devices.filter(d=>(d.hw?.psus??[]).some(p=>p.unfed)).map(d=>d.name),[]);
+ const u=planScenario('capstone',{},{unconfigured:true});
+ const r=runRemainingSteps(u.board,u.buildGuide,new Set(),createNetRuntime(),new Map());
+ assert.deepEqual(r.problems.map(p=>p.reason),[],'capstone did not replay from factory');
+ for(const v of u.buildGuide.filter(s=>s.phase==='verify'&&s.check)){const res=v.check!(r.board as Board);assert.ok(res.ok,`${v.title} — ${res.detail}`);}
+ assert.ok(LAB_PRESETS.some(p=>p.id==='capstone'),'capstone lab preset');
+});
+
+test('capstone drills: a dead leaf or a dead edge router changes nothing a user sees',()=>{
+ const b=planScenario('capstone').board,id=(n:string)=>b.devices.find(d=>d.name===n)!.id;
+ for(const dead of ['DC-LEAF-1','DC-LEAF-2','HQ-EDGE-1']){
+  const off={...b,devices:b.devices.map(d=>d.name===dead?{...d,power:false}:d)},rt=createNetRuntime();
+  assert.ok(rt.ping(off,id('HQ-PC-1'),'10.60.10.11',{count:4}).replies?.some(x=>x.type==='echo-reply'),`${dead} down: HQ lost the data centre`);
+  assert.ok(rt.ping(off,id('HQ-PC-1'),'8.8.8.8',{count:4}).replies?.some(x=>x.type==='echo-reply'),`${dead} down: HQ lost the internet`);}
+});
+
+test('vendor variants: the hard scenarios build, verify and replay on each vendor the CLI supports',()=>{
+ // Junos is absent from bgp-te: `set protocols bgp group X local-address` is accepted but not stored, so the
+ // loopback-sourced iBGP sessions never establish (reported to the CLI agent)
+ const want:Record<string,string[]>={'bgp-te':['cisco','arista'],'multicast-video':['cisco','arista','juniper'],'dot1x-nac':['cisco','juniper'],'dual-isp-campus':['cisco','arista','juniper','aruba']};
+ for(const [id,vendors] of Object.entries(want))for(const vendor of vendors){
+  const plan=planScenario(id as ScenarioId,{vendor:vendor as never});
+  assert.deepEqual(plan.checks.filter(c=>!c.ok).map(c=>c.label),[],`${id}/${vendor}: checks`);
+  const u=planScenario(id as ScenarioId,{vendor:vendor as never},{unconfigured:true});
+  const r=runRemainingSteps(u.board,u.buildGuide,new Set(),createNetRuntime(),new Map());
+  assert.deepEqual(r.problems.map(p=>p.reason),[],`${id}/${vendor}: the guide did not apply cleanly`);
+  for(const v of u.buildGuide.filter(s=>s.phase==='verify'&&s.check)){const res=v.check!(r.board as Board);assert.ok(res.ok,`${id}/${vendor}: ${v.title} — ${res.detail}`);}
+ }
+});
+
+test('mission milestones: ordered, aligned with the guide, and every checkpoint true once its milestone is done',()=>{
+ for(const id of MISSION_SCENARIOS){
+  const ms=missionPlan(id as ScenarioId);
+  assert.ok(ms.length>=4,`${id}: ${ms.length} milestones`);
+  const u=planScenario(id as ScenarioId,{},{unconfigured:true}),steps=u.buildGuide;
+  // every guide step belongs to exactly one milestone, in order
+  const ids=ms.flatMap(m=>m.steps);assert.equal(ids.length,steps.length,`${id}: milestones cover every step`);
+  assert.deepEqual(ids,steps.map((_,i)=>`${id}:${i}`),`${id}: milestones are contiguous and in guide order`);
+  for(const m of ms){assert.ok(m.title&&m.why,`${id}/${m.id}: title and why`);
+   for(const c of m.checkpoint)assert.ok(c.id&&c.kind,`${id}/${m.id}: checkpoint shape`);}
+  // replay milestone by milestone: each checkpoint must hold once its own milestone is applied
+  let b=u.board as Board;const done=new Set<number>();const rt=createNetRuntime();
+  for(const m of ms){const idx=m.steps.map(s=>Number(s.split(':').pop()));
+   const r=runRemainingSteps(b,steps.slice(0,Math.max(...idx)+1),new Set(done),rt,new Map());b=r.board as Board;idx.forEach(i=>done.add(i));
+   const bad=milestoneStatus(b,m.checkpoint).filter(x=>!x.ok);
+   assert.deepEqual(bad.map(x=>`${x.id}: ${x.detail}`),[],`${id}/${m.id}: checkpoint not met after its own steps`);}
+ }
 });

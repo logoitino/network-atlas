@@ -1,4 +1,5 @@
 import {SPRING,springAt,springDuration} from './motion/index';
+import {tactileTick,onTactileWake} from './graphics/tactile';
 import {studioStage,type StudioStage} from './graphics/studioStage';
 import {syncHalos,halosOf} from './graphics/pbr';
 import {ledTableHz} from './ledMeaning';
@@ -23,6 +24,8 @@ const cableAtPort=(b:Board,d:Device,p:string)=>b.cables.some(c=>(c.a.device===d.
 type View='orbit'|'front'|'left'|'right'|'rear'|'top'|'bottom'|'focus';
 type Category='all'|'ports'|'modules'|'internals'|'power';
 
+/** v45 QA: seat the 360° turntable under the chassis and under where its cords end (they rest on the stage, never dangle off it). */
+function fitStage(api:{stage?:StudioStage},mesh:T.Object3D,cords:T.Object3D|null){if(!api.stage)return;const b=new T.Box3().setFromObject(mesh);if(cords){const cb=new T.Box3().setFromObject(cords);if(!cb.isEmpty())b.min.y=Math.min(b.min.y,cb.min.y);}api.stage.fit(b);}
 export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onComponent,selectedComponent,swapPose,onPartDrag,onPortHover}:{/** Pointer enters a port socket (port name) or leaves it (null). */onPortHover?:(deviceId:string,port:string|null,/** v40: the socket's projected screen rect (viewport px) for the port card */rect?:{x:number;y:number;w:number;h:number})=>void;board:Board;device:Device;onPatch:(delta:Partial<Device>,message:string)=>void;initialDisassemble?:number;/** Pose one field-replaceable part (poses.ts stage → PartPose); null/undefined = everything seated. */swapPose?:SwapPose|null;/** Fired while the learner drags a swappable part (PSU, fan, optic, line card) along its insertion axis: deltaM > 0 = pulled out. */onPartDrag?:(deviceId:string,part:SwapPart,slot:string,deltaM:number)=>void;/** Hover/click on any anatomy part (LED, PSU, fan, console, button, module…) by deviceComponents() id. */onComponent?:(device:string,componentId:string)=>void;/** Highlights this component id. */selectedComponent?:string}){
  const compCb=useRef(onComponent);compCb.current=onComponent;const hovCb=useRef(onPortHover);hovCb.current=onPortHover;const swapRef=useRef(swapPose);swapRef.current=swapPose;const dragCb=useRef(onPartDrag);dragCb.current=onPartDrag;const selCompRef=useRef(selectedComponent);selCompRef.current=selectedComponent;
  const host=useRef<HTMLDivElement>(null),canvasLabels=useRef<Record<string,HTMLButtonElement|null>>({});
@@ -55,7 +58,7 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
   const scene=new T.Scene();scene.background=new T.Color(0x23313a);
   const camera=new T.PerspectiveCamera(38,1,.08,180),group=new T.Group();scene.add(group);
   renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1;renderer.outputColorSpace=T.SRGBColorSpace;
-  const studio=applyStudio(scene,renderer,{span:14,exposure:1.05,env:.6,shadows:false});void studio;
+  const studio=applyStudio(scene,renderer,{span:14,exposure:1.15,env:1.05,shadows:false});void studio;
   const grid=new T.GridHelper(44,44,0x3f6c65,0x213b35);grid.position.y=-1.32;(grid.material as T.Material).transparent=true;(grid.material as T.Material).opacity=.08;scene.add(grid);
   const stage=studioStage(scene); // v45: seamless studio backdrop + satin turntable + contact shadow (re-fit per chassis)
   renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));renderer.outputColorSpace=T.SRGBColorSpace;renderer.domElement.setAttribute('aria-label',`${deviceModelLabel(device)} 360-degree hardware and port inspection`);mount.appendChild(renderer.domElement);
@@ -114,27 +117,28 @@ export function ChassisViewer({board,device,onPatch,initialDisassemble=0,onCompo
   };
   const onUp=(e:PointerEvent)=>{pend=null;if(drag){drag=null;controls.enabled=true;down=null;return;}if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>5){down=null;return;}down=null;const o=compAt(e);if(o){compCb.current?.(device.id,String(o.userData.component));controls.focusPart(new T.Box3().setFromObject(o));}};
   renderer.domElement.addEventListener('pointermove',onMove);renderer.domElement.addEventListener('pointerdown',onDown);renderer.domElement.addEventListener('pointerup',onUp);
-  let frame=0,haloTick=0;
+  let frame=0,haloTick=0;const unwake=onTactileWake(()=>{});
   const animate=()=>{const now=performance.now();
    {let target:T.Object3D|undefined;const id=selCompRef.current;if(id)group.traverse(o=>{if(!target&&o.userData?.component===id)target=o;});sel.set(target);sel.tick(performance.now());sel.sync();hover.sync();
     // Anatomy panel selection → glide the camera to that part (once per selection)
     if(id!==focusedComp){focusedComp=id;if(target)controls.focusPart(new T.Box3().setFromObject(target));}}
    // Blinking LEDs (beacon, booting) at ~2 Hz; pull-out/seat tweens for PSU and fan bays.
-   if(++haloTick%4===0)syncHalos(halosOf(group.children[0]??group));group.traverse(o=>{if(o.userData?.blinkLed)o.visible=reduced.current||Math.floor(now*((o.userData.blinkHz as number)||(o.userData.ledDev&&o.userData.statusLed?(o.userData.blinkHz=ledTableHz(o.userData.ledDev,String(o.userData.statusLed),String(o.userData.ledLook??''))):0)||2)*2/1000)%2===0;const tw=o.userData?.tween as {t0:number;from:T.Vector3;to:T.Vector3}|undefined;if(tw){const el=(now-tw.t0)/1000,f=el>=SETTLE_S?1:el/SETTLE_S,k=f>=1?1:springAt(SPRING.settle,el);/* shared motion spring (src/motion) */o.position.lerpVectors(tw.from,tw.to,k);if(f>=1)delete o.userData.tween;}});
+   tactileTick(now);   if(++haloTick%4===0)syncHalos(halosOf(group.children[0]??group));group.traverse(o=>{if(o.userData?.blinkLed)o.visible=reduced.current||Math.floor(now*((o.userData.blinkHz as number)||(o.userData.ledDev&&o.userData.statusLed?(o.userData.blinkHz=ledTableHz(o.userData.ledDev,String(o.userData.statusLed),String(o.userData.ledLook??''))):0)||2)*2/1000)%2===0;const tw=o.userData?.tween as {t0:number;from:T.Vector3;to:T.Vector3}|undefined;if(tw){const el=(now-tw.t0)/1000,f=el>=SETTLE_S?1:el/SETTLE_S,k=f>=1?1:springAt(SPRING.settle,el);/* shared motion spring (src/motion) */o.position.lerpVectors(tw.from,tw.to,k);if(f>=1)delete o.userData.tween;}});
    controls.autoRotate=spinRef.current&&!reduced.current;controls.autoRotateSpeed=1.6;controls.update();grid.visible=camera.position.y>grid.position.y+.05; /* free orbit below: hide the floor grid */renderer.render(scene,camera);renderGlows(renderer,camera,[hover,sel]);if(labelsRef.current){for(const p of physicalRef.current){const el=canvasLabels.current[p.label];if(!el)continue;const pa=anchorsRef.current.get(p.label),anchor=(pa?new T.Vector3(pa.x,pa.y,pa.z):new T.Vector3(p.x,p.y,device.kind==='patch'?2.4:5.7)).project(camera);const visible=anchor.z>-1&&anchor.z<1&&anchor.x>-.98&&anchor.x<.98&&anchor.y>-.97&&anchor.y<.97;el.style.visibility=visible?'visible':'hidden';if(visible)el.style.transform=`translate(-50%,-50%) translate(${((anchor.x*.5+.5)*mount.clientWidth).toFixed(0)}px,${((1-anchor.y)*.5*mount.clientHeight).toFixed(0)}px)`;}}frame=requestAnimationFrame(animate);};frame=requestAnimationFrame(animate);
-  return()=>{renderer.domElement.removeEventListener('pointermove',onMove);renderer.domElement.removeEventListener('pointerdown',onDown);renderer.domElement.removeEventListener('pointerup',onUp);cancelAnimationFrame(frame);observer.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();renderRef.current=null;};
+  return()=>{unwake();renderer.domElement.removeEventListener('pointermove',onMove);renderer.domElement.removeEventListener('pointerdown',onDown);renderer.domElement.removeEventListener('pointerup',onUp);cancelAnimationFrame(frame);observer.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();renderRef.current=null;};
  },[device.id,device.kind,device.modelKey,device.reference]);
  // Rebuild the mesh only when its structure changes (model, FRUs, power); port LEDs and plugs update in place.
  const structKey=`${device.id}|${device.kind}|${device.modelKey??''}|${device.reference??''}|${device.psus?.join()??''}|${device.pulledFan??''}|${device.power}|${JSON.stringify(device.hw??{})}|${device.airflow??''}`;
  const pulledRef=useRef(new Set<string>());
  const cordsRef=useRef<T.Group|null>(null);
  // cords follow cabling changes without a chassis rebuild
- useEffect(()=>{const api=renderRef.current,mesh=meshRef.current;if(!api||!mesh)return;const cords=inspectCords(mesh,board,device);api.scene.add(cords);if(cordsRef.current){cordsRef.current.removeFromParent();disposeGroup(cordsRef.current);}cordsRef.current=cords;},[board.cables,board.serviceCables,device.id]);
+ useEffect(()=>{const api=renderRef.current,mesh=meshRef.current;if(!api||!mesh)return;const cords=inspectCords(mesh,board,device);api.scene.add(cords);if(cordsRef.current){cordsRef.current.removeFromParent();disposeGroup(cordsRef.current);}cordsRef.current=cords;fitStage(api,mesh,cords);},[board.cables,board.serviceCables,device.id]);
  const meshRef=useRef<T.Group|null>(null),boardRef=useRef(board),deviceRef=useRef(device);boardRef.current=board;deviceRef.current=device;
  useEffect(()=>{
   const api=renderRef.current;if(!api)return;while(api.group.children.length){const child=api.group.children[0];api.group.remove(child);disposeGroup(child);}
-  const mesh=inspectMesh(deviceRef.current,boardRef.current);mesh.name='inspectable-chassis';api.group.add(mesh);meshRef.current=mesh;api.stage?.fit(new T.Box3().setFromObject(mesh));
+  const mesh=inspectMesh(deviceRef.current,boardRef.current);mesh.name='inspectable-chassis';api.group.add(mesh);meshRef.current=mesh;
   {const cords=inspectCords(mesh,boardRef.current,deviceRef.current);cords.userData.noExplode=true;api.scene.add(cords);cordsRef.current?.removeFromParent();if(cordsRef.current)disposeGroup(cordsRef.current);cordsRef.current=cords;}
+  fitStage(api,mesh,cordsRef.current); // v45 QA: the turntable sits under the chassis AND the cord ends — cables rest on the stage
   api.controls.setBounds(new T.Box3().setFromObject(api.group).expandByScalar(2));applyDisassembly(api.group,explode);
   try{api.renderer.compile(api.scene,api.camera);}catch{/* shader warm-up: the first render compiles otherwise */}
   // Animate bays that were just pulled (slide out) or reseated (slide in); skipped under reduced motion.

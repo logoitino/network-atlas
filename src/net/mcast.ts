@@ -99,10 +99,10 @@ export function computeMcast(c:Ctx,sources:Map<string,string>):McastState{
 
 export type McastRun={events:SimEvent[];receivers:string[];missed:{host:string;why:string}[];output:string[];ok:boolean};
 /** Send `count` packets of a stream from a host to a group and follow it: L2 (snooping) on each LAN, (S,G) RPF + OIL at each router. */
-export function runMcast(c:Ctx,st:McastState,src:Device,g:string,count=1):McastRun{const rec=new Rec();const nic=(c.ifs.get(src.id)??[]).find(i=>i.kind==='nic'&&i.ip);const out:string[]=[];
+export function runMcast(c:Ctx,st:McastState,src:Device,g:string,count=1,ttl0=32):McastRun{const rec=new Rec();const nic=(c.ifs.get(src.id)??[]).find(i=>i.kind==='nic'&&i.ip);const out:string[]=[];
  if(!nic)return {events:[],receivers:[],missed:[],output:[`% ${src.name} has no IP address`],ok:false};const S=nic.ip!;const mac=groupMac(g);
  const got=new Set<string>();const seenR=new Set<string>();
- const l3=[`Layer 3: IPv4 ${S} → ${g} (multicast, TTL 32)`,'Layer 4: UDP 5004 → 5004 (RTP stream)'];
+ const l3=[`Layer 3: IPv4 ${S} → ${g} (multicast, TTL ${ttl0})`,'Layer 4: UDP 5004 → 5004 (RTP stream)'];
  const frame=(from:L3If)=>({src:from.mac,dst:mac,kind:K,summary:`Multicast ${S} → ${g}`,l3});
  const prev=c.l2mcast;c.l2mcast=st.filter;
  try{
@@ -113,10 +113,10 @@ export function runMcast(c:Ctx,st:McastState,src:Device,g:string,count=1):McastR
     if(!mrOn(i.dev))continue;const k=i.dev.id;const e=(st.mroutes.get(k)??[]).find(x=>x.source===S&&x.group===g);
     if(!e){if(!seenR.has(k+'|no'))rec.emit({device:k,kind:K,summary:`${i.dev.name}: no (${S}, ${g}) state on ${i.name}`,layers:{in:l3,out:[]},headers:[],action:'drop',reason:pimOn(i)?`no multicast forwarding state for (${S}, ${g}) — not on the tree`:`${i.name} does not run PIM`});seenR.add(k+'|no');continue;}
     if(e.incoming!==i.name){rec.emit({device:k,kind:K,summary:`${i.dev.name}: RPF check failed for ${S} — arrived on ${i.name}, RPF interface is ${e.incoming||'(none)'}`,layers:{in:l3,out:[]},headers:[],action:'drop',reason:'RPF failure'});continue;}
-    if(seenR.has(k))continue;seenR.add(k);if(ttl<=1){rec.emit({device:k,kind:K,summary:'TTL expired',layers:{in:l3,out:[]},headers:[],action:'drop',reason:'multicast TTL expired'});continue;}
+    if(seenR.has(k))continue;seenR.add(k);if(ttl<=1){rec.emit({device:k,kind:K,summary:`${i.dev.name}: TTL expired — the sender's multicast TTL (${ttl0}) does not reach this far (iperf -T sets it; the default is 1)`,layers:{in:l3,out:[]},headers:[],action:'drop',reason:'multicast TTL expired'});continue;}
     rec.emit({device:k,kind:K,summary:`${i.dev.name}: (${S}, ${g}) iif ${e.incoming} → OIL ${e.outgoing.join(', ')||'(empty — pruned)'}`,layers:{in:l3,out:l3},headers:[],action:'forward'});
     for(const o of e.outgoing){const oi=(c.ifs.get(k)??[]).find(x=>x.name===o);if(oi&&oi.up)lan(oi,ttl-1);}}};
-  for(let n=0;n<Math.max(1,count);n++)lan(nic,32);
+  for(let n=0;n<Math.max(1,count);n++)lan(nic,ttl0);
  }finally{c.l2mcast=prev;}
  const wanted=c.b.devices.filter(d=>isHostDev(d)&&d.id!==src.id&&joinsOf(d).includes(g));const missed=wanted.filter(d=>!got.has(d.id)).map(d=>({host:d.id,why:st.issues.filter(x=>x.group===g).map(x=>x.text).join('; ')||'stream did not reach its LAN'}));
  out.push(`Stream ${S} → ${g}: ${got.size}/${wanted.length} member(s) received${missed.length?` — missed: ${missed.map(m=>c.b.devices.find(d=>d.id===m.host)!.name).join(', ')}`:''}`);

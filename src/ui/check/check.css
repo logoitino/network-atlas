@@ -46,7 +46,7 @@
 .ck-x{color:#33454d!important}.ck-x:hover{background:#eef3f5!important}
 .ck-nofix{margin:6px 0 0;color:#5b6b73}
 /* while Check is open, the live guide card steps aside */
-.scene:has(.check-panel:not(.compact)) .live-guide{display:none}
+.lab-stage.has-check .scene .live-guide{display:none}
 .ck-fail.current{border-color:#f87171}
 .ck-held-act{display:flex;gap:4px;flex-wrap:wrap}
 .ck-not{display:inline-flex;align-items:center;gap:4px;color:#33454d}
@@ -60,9 +60,10 @@
  .ck-handle i{display:block;width:40px;height:4px;margin:0 auto;border-radius:999px;background:#c9d5db}
  .ck-peek{display:grid;gap:2px;width:100%;text-align:left;padding:8px 10px;border:1px solid #fdba74!important;background:#fff7ed!important;border-radius:10px;color:#14232b}
  .ck-peek small{color:#5b6b73}
- main.builder:has(.check-panel.sheet) :is(.tool-rail,.ws-rail,.sel-toolbar,.live-guide,.teach-toast){display:none!important}
- body:has(.check-panel.sheet) .hl-mark{display:none}
+ main.builder.has-check-sheet :is(.tool-rail,.ws-rail,.sel-toolbar,.live-guide,.teach-toast){display:none!important}
+ body.has-check-sheet .hl-mark{display:none}
 }
 /* v41 QA (2): inside the guide panel the Check results share the height with the step card (each scrolls), never squeezing it */
 .guide2 .g2-body>.check-panel.compact{flex:0 1 auto;min-height:0;max-height:46%;overflow:auto;padding:8px 12px;border-top:1px solid #d6dfe4;box-shadow:0 -6px 8px -8px rgba(15,30,38,.35)}
 .guide2 .g2-body>.g2-card{min-height:140px}
+.ck-explained{margin:4px 0;padding:6px 8px;border-radius:8px;background:#fffbeb;color:#5a3b00;font-size:var(--fs-sm,12px)}

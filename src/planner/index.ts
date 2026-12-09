@@ -155,12 +155,13 @@ function arubaRouting(b:Board){
   const addressed=Object.values(n.svis??{}).some(x=>x.ip)||Object.values(n.ifaces??{}).some(x=>x.ip)||(n.routes??[]).length>0||Boolean(n.ospf)||Boolean(n.bgp);
   if(addressed)n.ipRouting=true;}
 }
-/** Management-plane hardening on every Cisco-style device (IOS / NX-OS / EOS): enable secret, a local admin, a domain
-    name (needed for RSA keys), SSH v2 only on the VTY lines. The DC fabric already sets its own netadmin account. */
+/** Management-plane hardening per platform: a local admin everywhere, a domain name (RSA keys need one) and SSH.
+    IOS also takes an enable secret; NX-OS and EOS have no enable password at all (the admin role is the privilege),
+    so one is never set on them. The DC fabric already sets its own netadmin account. */
 function secureMgmt(b:Board,tier:string){
  const dom=tier==='home'?'home.lan':tier==='small-business'?'office.lan':tier==='data-center'?'dc.lab':'corp.lan';
  for(const d of b.devices){if(!['switch','router','firewall'].includes(d.kind)||/^(ISP|MPLS-PE)/.test(d.name))continue;const f=flavorOf(d);if(!['ios','nxos','eos'].includes(f))continue;
-  const n=(d.net??={});n.enableSecret??='Enable-2026!';n.users??=[{name:'admin',privilege:15,secret:'Admin-2026!'}];n.domain??=dom;
+  const n=(d.net??={});if(f==='ios')n.enableSecret??='Enable-2026!';n.users??=[{name:'admin',privilege:15,secret:'Admin-2026!'}];n.domain??=dom;
   n.services={...n.services,ssh:{enabled:true,version:2}};n.vty={transport:['ssh'],login:'local'};}
 }
 

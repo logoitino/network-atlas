@@ -13,6 +13,18 @@ export const PHASES:{id:Phase;label:string;blurb:string}[]=[
 ];
 export type Requirements={name:string;scale:Scale;users:number;sites:number;wired:number;wireless:boolean;voice:boolean;cameras:number;
  redundancy:'none'|'dual-uplink'|'dual-isp';vendor:'cisco'|'arista'|'juniper'|'aruba'|'any';budget?:'low'|'medium'|'high';deadline?:string;notes?:string};
+/** v45 QA P1-10: sensible defaults per project type — the planner's defaultsFor(scale) when it has one */
+const SCALE_DEFAULTS:Record<Scale,Partial<Requirements>>={
+ home:{users:4,sites:1,wired:6,wireless:true,voice:false,cameras:2,redundancy:'none'},
+ soho:{users:15,sites:1,wired:20,wireless:true,voice:false,cameras:2,redundancy:'none'},
+ branch:{users:40,sites:1,wired:30,wireless:true,voice:false,cameras:4,redundancy:'dual-uplink'},
+ campus:{users:300,sites:3,wired:260,wireless:true,voice:true,cameras:20,redundancy:'dual-uplink'},
+ datacenter:{users:50,sites:1,wired:40,wireless:false,voice:false,cameras:8,redundancy:'dual-isp'},
+ 'ai-pod':{users:20,sites:1,wired:16,wireless:false,voice:false,cameras:4,redundancy:'dual-isp'}};
+export function defaultsFor(scale:Scale):Partial<Requirements>{
+ try{const f=(PL as unknown as {defaultsFor?:(s:string)=>Partial<Requirements>}).defaultsFor;if(f){const d=f(scale);if(d&&typeof d==='object')return {...SCALE_DEFAULTS[scale],...d};}}catch{/* fall back */}
+ return SCALE_DEFAULTS[scale]??{};
+}
 export const defaultRequirements=():Requirements=>({name:'New project',scale:'branch',users:40,sites:1,wired:30,wireless:true,voice:false,cameras:0,redundancy:'dual-uplink',vendor:'any'});
 export type DesignDevice={role:string;model:string;qty:number;why:string};
 export type CheckStatus='pass'|'warn'|'fail';
@@ -94,6 +106,7 @@ function stubTips(c:TipContext):HandbookCard[]{
 
 /* ---------------- the adapter the UI uses: the planner's engine, the stub only if it throws ---------------- */
 import * as P from '../../planner/studio';
+const PL=P;
 const toPlanner=(r:Requirements):P.StudioRequirements=>({...r});
 function safe<T>(real:()=>T,stub:()=>T):T{try{return real();}catch(e){console.warn('studio: planner engine failed, using preview data',e);return stub();}}
 export const studio={

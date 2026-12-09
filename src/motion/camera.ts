@@ -23,7 +23,9 @@
      part focus: rig.focusPart(box)    // zoom to a port / PSU / latch
      rig.dispose() on unmount            */
 import {Box3,MathUtils,type Object3D,PerspectiveCamera,Plane,Raycaster,Sphere,Spherical,Vector2,Vector3} from 'three';
-import {reducedMotion,ease} from './index.ts';
+import {reducedMotion,SPRING,springAt,springDuration} from './index.ts';
+/** v46: one camera curve everywhere — the `gentle` spring (critically damped), normalised over the glide's duration. */
+const GENTLE_D=springDuration(SPRING.gentle),SPRING_EASE=(t:number)=>t>=1?1:springAt(SPRING.gentle,t*GENTLE_D);
 
 /** Serializable camera pose (getPose / setPose). */
 export type CameraPose={target:[number,number,number];radius:number;yaw:number;pitch:number};
@@ -75,7 +77,7 @@ export class CameraRig{
  private o:Required<Omit<CameraRigOptions,'onChange'|'front'|'selection'|'pick'|'canDrag'|'surfaces'|'floorY'|'visibleRect'|'colliders'|'content'>>&{floorY?:number;content?:CameraRigOptions['content'];visibleRect?:CameraRigOptions['visibleRect'];colliders?:CameraRigOptions['colliders'];onChange?:()=>void;front:Vector3;selection?:CameraRigOptions['selection'];pick?:CameraRigOptions['pick'];canDrag?:CameraRigOptions['canDrag'];surfaces?:CameraRigOptions['surfaces']};
  private bounds=new Sphere(new Vector3(),5);private box:Box3|null=null;private minDist=0.05;private maxDist=200;
  private drag:{id:number;mode:'orbit'|'pan';x:number;y:number;moved:number;x0?:number;y0?:number;pivoted?:boolean}|null=null;private touches=new Map<number,{x:number;y:number}>();private pinch=0;
- private glide:{t0:number;dur:number;fromT:Vector3;toT:Vector3;fromS:Spherical;toS:Spherical}|null=null;
+ private glide:{t0:number;dur:number;fromT:Vector3;toT:Vector3;fromS:Spherical;toS:Spherical;ease?:(t:number)=>number}|null=null;
  private off:(()=>void)[]=[];private dirty=true;
  constructor(camera:PerspectiveCamera,dom:HTMLElement,opts:CameraRigOptions={}){
   this.camera=camera;this.dom=dom;
@@ -124,7 +126,7 @@ export class CameraRig{
  /** Advance damping/inertia/glides; returns true when the camera moved (render this frame). */
  update(dt:number):boolean{
   dt=Math.min(.1,Math.max(0,dt));let moved=this.dirty;this.dirty=false;
-  if(this.glide){const g=this.glide,p=g.dur<=0?1:Math.min(1,(performance.now()-g.t0)/g.dur),k=ease.inOutCubic(p);
+  if(this.glide){const g=this.glide,p=g.dur<=0?1:Math.min(1,(performance.now()-g.t0)/g.dur),k=(g.ease??SPRING_EASE)(p);
    this.target.lerpVectors(g.fromT,g.toT,k);this.sph.radius=Math.exp(MathUtils.lerp(Math.log(Math.max(1e-6,g.fromS.radius)),Math.log(Math.max(1e-6,g.toS.radius)),k)); /* log-radius: long fly-tos feel even */this.sph.phi=MathUtils.lerp(g.fromS.phi,g.toS.phi,k);this.sph.theta=g.fromS.theta+shortestAngle(g.fromS.theta,g.toS.theta)*k;
    if(p>=1)this.glide=null;moved=true;}
   // release coast: exponential decay (τ = 120 ms) — no overshoot, settles in ~0.5 s; nothing accumulates while dragging
@@ -145,6 +147,8 @@ export class CameraRig{
   this.o.onChange?.();for(const f of this.subs)f();return true;
  }
  /** True while orbiting/panning/zooming/gliding (scenes can pause hover picking). */
+ /** True while a glide (setPose / frame) is still travelling. */
+ get gliding(){return Boolean(this.glide);}
  get active(){return Boolean((this.effR>=0&&this.collCap>=this.sph.radius)||this.drag||this.glide||Math.abs(this.vTheta)+Math.abs(this.vPhi)>2e-3||this.zoomGoal||this.vPan.lengthSq()>1e-8);}
  dispose(){for(const f of this.off)f();this.off=[];const i=live.indexOf(this);if(i>=0){live.splice(i,1);for(const f of liveSubs)f();}}
  /** Current orbit angles (radians): theta around +Y from the front axis, phi from +Y. */
@@ -161,13 +165,13 @@ export class CameraRig{
  /** Camera pose: orbit target, distance, yaw (= theta, radians around +Y from the front axis) and pitch (= phi, radians from +Y). */
  getPose():CameraPose{return {target:[this.target.x,this.target.y,this.target.z],radius:this.sph.radius,yaw:this.sph.theta,pitch:this.sph.phi};}
  /** Restore a pose (e.g. after a scene rebuild): snaps by default, glides with {animate:true}; clamped to the rig's limits. */
- setPose(p:CameraPose,o:{animate?:boolean;duration?:number}={}){const s=new Spherical(MathUtils.clamp(p.radius,this.minDist,this.maxDist),MathUtils.clamp(p.pitch,this.o.minPolar,this.o.maxPolar),p.yaw);
-  this.glideTo(new Vector3(...p.target),s,o.animate?(o.duration??420):0);this.dirty=true;}
+ setPose(p:CameraPose,o:{animate?:boolean;duration?:number;/** easing for this glide (default inOutCubic); e.g. a spring curve */ease?:(t:number)=>number}={}){const s=new Spherical(MathUtils.clamp(p.radius,this.minDist,this.maxDist),MathUtils.clamp(p.pitch,this.o.minPolar,this.o.maxPolar),p.yaw);
+  this.glideTo(new Vector3(...p.target),s,o.animate?(o.duration??420):0,o.ease);this.dirty=true;}
  private subs=new Set<()=>void>();
  // ───────── internals ─────────
  private radiusInView(){return Math.max(this.minDist,this.sph.radius*Math.sin(MathUtils.degToRad(this.camera.fov)/2)/1.15);}
  private presetDir(v:ViewPreset){const [x,y,z]=PRESET_DIR[v];const f=this.o.front.clone().setY(0).normalize(),r=new Vector3().crossVectors(new Vector3(0,1,0),f).normalize();return new Vector3().addScaledVector(r,x).addScaledVector(new Vector3(0,1,0),y).addScaledVector(f,z).normalize();}
- private glideTo(t:Vector3,s:Spherical,dur:number){this.vTheta=this.vPhi=0;this.zoomGoal=null;this.vPan.set(0,0,0);if(reducedMotion()||dur<=0){this.target.copy(t);this.sph.copy(s);this.sph.phi=MathUtils.clamp(this.sph.phi,this.o.minPolar,this.o.maxPolar);this.glide=null;this.dirty=true;this.apply();return;}this.glide={t0:performance.now(),dur,fromT:this.target.clone(),toT:t,fromS:this.sph.clone(),toS:s};}
+ private glideTo(t:Vector3,s:Spherical,dur:number,ez?:(t:number)=>number){this.vTheta=this.vPhi=0;this.zoomGoal=null;this.vPan.set(0,0,0);if(reducedMotion()||dur<=0){this.target.copy(t);this.sph.copy(s);this.sph.phi=MathUtils.clamp(this.sph.phi,this.o.minPolar,this.o.maxPolar);this.glide=null;this.dirty=true;this.apply();return;}this.glide={t0:performance.now(),dur,fromT:this.target.clone(),toT:t,fromS:this.sph.clone(),toS:s,ease:ez};}
  /** Largest rectangle of the canvas that no overlay covers: a 12×8 grid of elementsFromPoint samples (only elements that
   take pointer events count — pass-through hint text does not hide content). Undefined when nothing covers the canvas. */
  visibleRegion():{left:number;top:number;width:number;height:number}|undefined{

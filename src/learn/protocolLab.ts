@@ -15,12 +15,14 @@ import type {WhyTopic} from './why.ts';
 
 export type LabProto='static'|'floating-static'|'rip'|'ospf'|'eigrp'|'ebgp'|'ibgp'|'none'|'hsrp'|'stp'|'lacp'|'routing'|'pbr'|'bgp-policy'|'nac'|'multicast';
 export type LabOption={id:string;label:string;proto:LabProto;/** CLI per device (typed in order, privileged, inside configure terminal) */cli:Record<string,string[]>;/** board edits that are not CLI (host gateway) */prep?:(b:Board)=>Board;
- /** how config grows when the network grows — shown in the comparison */scale:string;topic?:WhyTopic};
+ /** how config grows when the network grows — shown in the comparison */scale:string;topic?:WhyTopic;
+ /** the configuration a board-level `prep` stands for, per device (counted as config lines and shown as the option's config) */equiv?:Record<string,string[]>|(()=>Record<string,string[]>)};
 export type LabFailure={label:string;apply:(b:Board)=>Board;/** 'link' = a cable cut (the routers see link-down); 'node' = a device dies (neighbours notice by timers) */kind:'link'|'node'};
 export type LabScenario={id:string;title:string;goal:string;story:Record<LearnerLevel,string>;devices:number;setup:()=>Board;probes:{from:string;to:string;label:string}[];failure?:LabFailure;
  options:LabOption[];recommended:string;verdict:Record<LearnerLevel,string>;whenOthers:Record<string,string>;quiz:QuizQuestion[];/** an extra measured column (capacity, delay, ECMP paths …) */extra?:(b:Board)=>{label:string;value:string};
  /** projected numbers at a bigger size (DC fabric) */project?:{label:string;rows:{option:string;value:string}[]};
- /** extra goal the run must meet besides the probes (a path, who must be kept out …): fails with its reason */must?:(b:Board)=>{ok:boolean;why:string}};
+ /** extra goal the run must meet besides the probes (a path, who must be kept out …): fails with its reason */must?:(b:Board)=>{ok:boolean;why:string};
+ /** a scenario-specific route count instead of "routes learned" (e.g. routes on the P router) */learnedOf?:{label:string;count:(b:Board)=>number}};
 export type LabResult={option:string;label:string;proto:LabProto;works:boolean;failed:string[];path:string[];lines:number;learned:number;errors:string[];
  after?:{works:boolean;path:string[];linkDown:string;silent:string};extra?:{label:string;value:string};scale:string};
 
@@ -36,8 +38,11 @@ export function typeAt(b:Board,id:string,lines:string[]):{board:Board;errors:str
 export function applyOption(b:Board,o:LabOption):{board:Board;errors:string[];lines:number}{
  let bb=o.prep?o.prep(b):b;const errors:string[]=[];let lines=0;
  for(const [id,ls] of Object.entries(o.cli)){const r=typeAt(bb,id,ls);bb=r.board;errors.push(...r.errors);lines+=ls.filter(l=>l.trim()&&!/^(exit|!)$/.test(l.trim())).length;}
+ const eq=typeof o.equiv==='function'?o.equiv():o.equiv;for(const ls of Object.values(eq??{}))lines+=ls.filter(l=>l.trim()&&!/^(exit|!|end)$/.test(l.trim())).length;
  return {board:bb,errors,lines};
 }
+/** The configuration an option stands for (typed CLI plus what its board change represents), per device. */
+export const optionConfig=(o:LabOption):Record<string,string[]>=>{const eq=typeof o.equiv==='function'?o.equiv():o.equiv;const out:Record<string,string[]>={...o.cli};for(const [k,v] of Object.entries(eq??{}))out[k]=[...(out[k]??[]),...v];return out;};
 /** Routers an echo request crosses (device names, in order). */
 export function pathOf(b:Board,from:string,ip:string):string[]{
  try{const r=createNetRuntime().ping(b,from,ip,{count:2}) as {events?:{device:string;kind?:string;summary?:string}[]};const out:string[]=[];
@@ -72,7 +77,7 @@ export function runOption(s:LabScenario,optionId:string):LabResult{
  const o=s.options.find(x=>x.id===optionId);if(!o)throw new Error(`Unknown option ${optionId}`);
  const a=applyOption(s.setup(),o),b=a.board;
  const failed=s.probes.filter(p=>!reach(b,p.from,p.to)).map(p=>p.label);if(s.must){const m=s.must(b);if(!m.ok)failed.push(m.why);}
- const res:LabResult={option:o.id,label:o.label,proto:o.proto,works:!failed.length,failed,path:pathOf(b,s.probes[0].from,s.probes[0].to),lines:a.lines,learned:learnedRoutes(b),errors:a.errors,scale:o.scale,...(s.extra?{extra:s.extra(b)}:{})};
+ const res:LabResult={option:o.id,label:o.label,proto:o.proto,works:!failed.length,failed,path:pathOf(b,s.probes[0].from,s.probes[0].to),lines:a.lines,learned:s.learnedOf?s.learnedOf.count(b):learnedRoutes(b),errors:a.errors,scale:o.scale,...(s.extra?{extra:s.extra(b)}:{})};
  if(s.failure){const fb=s.failure.apply(b);const ok=s.probes.every(p=>reach(fb,p.from,p.to));res.after={works:ok,path:pathOf(fb,s.probes[0].from,s.probes[0].to),...timing(o,b,s.failure,ok)};}
  return res;
 }
@@ -271,6 +276,8 @@ const voicePath:LabScenario={id:'voice-better-link',title:'Send voice over the b
 
 // ================================================================ v45 deep protocols (boards from the planner scenarios)
 import {planScenario} from '../planner/index.ts';
+import {portDisplayName} from '../portNames.ts';
+import {ports} from '../board.ts';
 import {runHostCommand} from '../hostShell.ts';
 const byName=(b:Board,n:string)=>b.devices.find(d=>d.name===n);
 const idOf=(b:Board,n:string)=>byName(b,n)?.id??n;
@@ -310,6 +317,8 @@ const nacBase=()=>{const b=structuredClone(planScenario('dot1x-nac').board);cons
 const nacEdit=(f:(a:Record<string,unknown>)=>Record<string,unknown>|undefined)=>(b:Board):Board=>{const x=structuredClone(b);const acc=byName(x,'ACC-1')!;for(const i of Object.values(acc.net!.ifaces!) as {auth?:Record<string,unknown>}[]){if(!i.auth)continue;const n=f(i.auth);if(n)i.auth=n;else delete i.auth;}return x;};
 /** Every DHCP host asks again (after the port's VLAN changed), as a real client does when its link re-authenticates. */
 const renewAll=(b:Board):Board=>{let x=b;const rt=createNetRuntime();for(const d of b.devices)if((d.net?.host as {mode?:string}|undefined)?.mode==='dhcp'){try{x=runHostCommand(x,rt,d.id,'ipconfig /renew').board;}catch{/* keep */}}return x;};
+const NAC_AAA=['aaa new-model','radius server RADIUS-1',' address ipv4 10.0.99.20 auth-port 1812 acct-port 1813',' key ********','aaa group server radius NAC',' server name RADIUS-1','aaa authentication dot1x default group NAC','aaa authorization network default group NAC'];
+const nacPorts=()=>['Gi1/0/2','Gi1/0/3','Gi1/0/4','Gi1/0/5','Gi1/0/6'];
 const nacWho=(b:Board)=>{const ids=['pc-1','pc-2','phone-1','prn-1','rogue'];const srv='10.0.50.10';return ids.map(id=>({id,name:b.devices.find(d=>d.id===id)?.name??id,ok:reach(b,id,srv)}));};
 const nacModes:LabScenario={id:'nac-modes',title:'802.1X vs MAB vs an open port',goal:'Staff (PC-1) reaches the server; the phone and printer work; a wrong password (PC-2) and an unknown laptop (ROGUE-LAPTOP) do not get in.',devices:9,
  story:{beginner:'A visitor plugs a laptop into a free wall jack. Should it get the same network as staff? How do printers that cannot log in get on?',intermediate:'Compare an open port, MAC-only (MAB) and 802.1X with MAB fallback on the same access switch and RADIUS server.',expert:'Closed-mode 802.1X with MAB fallback, auth-fail/guest VLAN 900 and critical VLAN 950 vs MAB-only (spoofable identity) vs no NAC.'},
@@ -317,9 +326,10 @@ const nacModes:LabScenario={id:'nac-modes',title:'802.1X vs MAB vs an open port'
  must:b=>{const w=nacWho(b);const bad=w.filter(x=>(x.id==='rogue'||x.id==='pc-2')&&x.ok).map(x=>`${x.name} got in`);return bad.length?{ok:false,why:bad.join(', ')}:{ok:true,why:''};},
  extra:b=>({label:'Reaches the server',value:nacWho(b).map(x=>`${x.name} ${x.ok?'✓':'✕'}`).join(' · ')}),
  options:[
-  {id:'open',label:'Open ports (no NAC)',proto:'nac',topic:'dot1x',scale:'nothing to manage — and nothing stops anyone',cli:{},prep:b=>{const x=nacEdit(()=>undefined)(b);const acc=byName(x,'ACC-1')!;const ports=Object.keys(nacBase().devices.find(d=>d.name==='ACC-1')!.net!.ifaces!).filter(p=>(nacBase().devices.find(d=>d.name==='ACC-1')!.net!.ifaces![p] as {auth?:unknown}).auth);acc.portProfiles={...(acc.portProfiles??{}),...Object.fromEntries(ports.map(p=>[p,{mode:'access' as const,vlan:10}]))};return renewAll(x);}},
-  {id:'mab',label:'MAB only',proto:'nac',topic:'mab',scale:'every device MAC listed on RADIUS; a copied MAC gets in',cli:{},prep:b=>renewAll(nacEdit(a=>({...a,dot1x:false,mab:true,order:['mab'],priority:['mab']}))(b))},
-  {id:'dot1x',label:'802.1X with MAB fallback',proto:'nac',topic:'dot1x',scale:'users in the directory, devices in the MAB list; one policy on RADIUS for every switch',cli:{},prep:renewAll},
+  {id:'open',label:'Open ports (no NAC)',proto:'nac',topic:'dot1x',scale:'nothing to manage — and nothing stops anyone',cli:{},prep:b=>{const x=nacEdit(()=>undefined)(b);const acc=byName(x,'ACC-1')!;const ports=Object.keys(nacBase().devices.find(d=>d.name==='ACC-1')!.net!.ifaces!).filter(p=>(nacBase().devices.find(d=>d.name==='ACC-1')!.net!.ifaces![p] as {auth?:unknown}).auth);const roleVlan=(p:string)=>{const c=x.cables.find(k=>(k.a.device===acc.id&&k.a.port===p)||(k.b.device===acc.id&&k.b.port===p));const d=c?x.devices.find(v=>v.id===(c.a.device===acc.id?c.b.device:c.a.device)):undefined;return d?.kind==='phone'?20:/PRN/.test(d?.name??'')?40:10;};
+   acc.portProfiles={...(acc.portProfiles??{}),...Object.fromEntries(ports.map(p=>[p,{mode:'access' as const,vlan:roleVlan(p)}]))};return renewAll(x);},equiv:()=>({'acc-1':nacPorts().flatMap(p=>[`interface ${p}`,' switchport mode access',` switchport access vlan ${p==='Gi1/0/4'?20:p==='Gi1/0/5'?40:10}`])})},
+  {id:'mab',label:'MAB only',proto:'nac',topic:'mab',scale:'every device MAC listed on RADIUS; a copied MAC gets in',cli:{},prep:b=>renewAll(nacEdit(a=>({...a,dot1x:false,mab:true,order:['mab'],priority:['mab']}))(b)),equiv:()=>({'acc-1':[...NAC_AAA,...nacPorts().flatMap(p=>[`interface ${p}`,' authentication port-control auto',' authentication order mab',' mab',' authentication event fail action authorize vlan 900'])],'radius-1':['mab 002a.6aca.b256 vlan 20','mab f8bc.124d.66fa vlan 40']})},
+  {id:'dot1x',label:'802.1X with MAB fallback',proto:'nac',topic:'dot1x',scale:'users in the directory, devices in the MAB list; one policy on RADIUS for every switch',cli:{},prep:renewAll,equiv:()=>({'acc-1':[...NAC_AAA,'dot1x system-auth-control',...nacPorts().flatMap(p=>[`interface ${p}`,' authentication port-control auto',' authentication order dot1x mab',' authentication priority dot1x mab',' dot1x pae authenticator',' mab',' authentication event fail action authorize vlan 900',' authentication event no-response action authorize vlan 900',' authentication event server dead action authorize vlan 950'])],'radius-1':['user alice password ******** vlan 10','mab 002a.6aca.b256 vlan 20','mab f8bc.124d.66fa vlan 40']})},
  ],
  recommended:'dot1x',
  verdict:{beginner:'802.1X asks every computer to prove who it is; printers and phones that cannot log in are checked by their hardware address (MAB). Unknown or wrong logins end up in a guest network — not in yours.',
@@ -339,8 +349,8 @@ const mcSnoop:LabScenario={id:'igmp-snooping',title:'Flooding vs IGMP snooping',
  must:b=>{const m=mcSeen(b);const extra=m.seen.filter(x=>x==='tv3'||x==='tv4');return m.receivers.length===2&&!extra.length?{ok:true,why:''}:{ok:false,why:extra.length?`stream also floods to ${extra.map(x=>x.toUpperCase().replace('TV','TV-')).join(', ')}`:'joined TVs miss the stream'};},
  extra:b=>{const m=mcSeen(b);return {label:'Stream reaches',value:`${m.seen.length} of 4 TVs (${m.receivers.length} joined)`};},
  options:[
-  {id:'flood',label:'No snooping (flood)',proto:'multicast',topic:'igmp',scale:'every stream × every port in the VLAN',cli:{}},
-  {id:'snoop',label:'IGMP snooping',proto:'multicast',topic:'igmp-snooping',scale:'each stream only on ports that joined (plus router ports)',cli:{},prep:b=>({...b,devices:b.devices.map(d=>d.id==='sw'?{...d,net:{...d.net,igmpSnooping:true} as never}:d)})},
+  {id:'flood',label:'No snooping (flood)',proto:'multicast',topic:'igmp',scale:'every stream × every port in the VLAN',cli:{},equiv:{sw:['no ip igmp snooping']}},
+  {id:'snoop',label:'IGMP snooping',proto:'multicast',topic:'igmp-snooping',scale:'each stream only on ports that joined (plus router ports)',cli:{},prep:b=>({...b,devices:b.devices.map(d=>d.id==='sw'?{...d,net:{...d.net,igmpSnooping:true} as never}:d)}),equiv:{sw:['ip igmp snooping','ip igmp snooping querier']}},
  ],
  recommended:'snoop',
  verdict:{beginner:'With snooping the switch listens to which TVs asked for the channel and sends the video only to them. Without it, every TV gets the video whether it wants it or not.',
@@ -352,34 +362,64 @@ const mcSnoop:LabScenario={id:'igmp-snooping',title:'Flooding vs IGMP snooping',
 
 // 12 ── VRF-Lite vs MPLS L3VPN
 const vpnBase=()=>structuredClone(planScenario('mpls-l3vpn').board);
-/** Turn the L3VPN design into VRF-Lite: no MPLS/LDP/BGP in the core, both VRFs on EVERY hop, one link per VRF per hop, per-VRF static routes everywhere. */
-function toVrfLite(b0:Board):Board{const b=structuredClone(b0);const D=(n:string)=>byName(b,n)!;const M30='255.255.255.252';
- const pe1=D('PE-1'),p1=D('P-1'),pe2=D('PE-2');type N={ldp?:unknown;bgp?:unknown;ospf?:unknown;vrfs?:Record<string,object>;ifaces:Record<string,Record<string,unknown>>;routes?:unknown[]};const n=(d:typeof pe1)=>d.net as unknown as N;
- for(const d of [pe1,p1,pe2]){delete n(d).ldp;delete n(d).bgp;delete n(d).ospf;for(const i of Object.values(n(d).ifaces))delete i.mpls;}
- n(p1).vrfs={RED:{},BLUE:{}};for(const [d,p] of [[pe1,'Cu1'],[pe2,'Cu1'],[p1,'Cu1'],[p1,'Cu2']] as const)n(d).ifaces[p].vrf='RED';
- n(pe1).ifaces.Cu4={ip:'10.1.12.1',mask:M30,vrf:'BLUE',noShut:true};n(p1).ifaces.Cu3={ip:'10.1.12.2',mask:M30,vrf:'BLUE',noShut:true};n(p1).ifaces.Cu4={ip:'10.1.23.1',mask:M30,vrf:'BLUE',noShut:true};n(pe2).ifaces.Cu4={ip:'10.1.23.2',mask:M30,vrf:'BLUE',noShut:true};
- b.cables.push(wire('vl-blue-1',pe1.id,'Cu4',p1.id,'Cu3',cat6),wire('vl-blue-2',p1.id,'Cu4',pe2.id,'Cu4',cat6));
- const R=(vrf:string,prefix:string,nextHop:string)=>({prefix,mask:M24,nextHop,vrf});
- n(pe1).routes=[R('RED','10.1.0.0','172.16.1.2'),R('RED','10.2.0.0','10.0.12.2'),R('BLUE','10.1.0.0','172.17.1.2'),R('BLUE','10.2.0.0','10.1.12.2')];
- n(pe2).routes=[R('RED','10.2.0.0','172.16.2.2'),R('RED','10.1.0.0','10.0.23.1'),R('BLUE','10.2.0.0','172.17.2.2'),R('BLUE','10.1.0.0','10.1.23.1')];
- n(p1).routes=[R('RED','10.1.0.0','10.0.12.1'),R('RED','10.2.0.0','10.0.23.2'),R('BLUE','10.1.0.0','10.1.12.1'),R('BLUE','10.2.0.0','10.1.23.2')];
- for(const nm of ['RED-CE-1','RED-CE-2','BLUE-CE-1','BLUE-CE-2']){const c=D(nm);const cn=n(c);delete cn.bgp;const up=Object.values(cn.ifaces).find(i=>String(i.ip??'').startsWith('172.'));if(up)cn.routes=[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:String(up.ip).replace(/\.2$/,'.1')}];}
- return b;}
-const vpnState=(b:Board)=>{const p=byName(b,'P-1');const pn=p?.net as {vrfs?:Record<string,unknown>;routes?:unknown[]}|undefined;const core=b.cables.filter(c=>['PE-1','P-1','PE-2'].includes(b.devices.find(d=>d.id===c.a.device)?.name??'')&&['PE-1','P-1','PE-2'].includes(b.devices.find(d=>d.id===c.b.device)?.name??'')).length;
- return {pVrfs:Object.keys(pn?.vrfs??{}).length,pRoutes:(pn?.routes??[]).length,coreLinks:core};};
+
+/** The MPLS L3VPN configuration the planner types on the provider routers (PE-1, P-1, PE-2), minus the device baseline. */
+const l3vpnCfg=():Record<string,string[]>=>{const p=planScenario('mpls-l3vpn');const out:Record<string,string[]>={};for(const s of p.buildGuide??[]){if(!s.cli||!s.device||['console','base','firmware','save'].includes(s.phase))continue;const d=p.board.devices.find(x=>x.id===s.device);if(!d||!/^(PE|P)-\d+$/.test(d.name))continue;(out[d.id]??=[]).push(...s.cli.filter(l=>!/^(enable|configure terminal|end|exit|write memory|copy run|no service|description|no shutdown|no ip address)/.test(l.trim())));}
+ /* drop interface headers left with nothing under them (unused ports) */
+ for(const k of Object.keys(out))out[k]=out[k].filter((l,i,a)=>!(/^interface /.test(l.trim())&&(i+1>=a.length||/^interface /.test(a[i+1].trim())||!/^\s/.test(a[i+1]))));return out;};
+
+/** The provider chain PE-1 → P… → PE-2 (device + the ports facing the previous and next hop). */
+function coreChain(b:Board):{id:string;name:string;prev?:string;next?:string}[]{
+ const core=b.devices.filter(d=>/^(PE|P)-\d+$/.test(d.name)),ids=new Set(core.map(d=>d.id));const start=byName(b,'PE-1'),end=byName(b,'PE-2');if(!start||!end)return [];
+ const adj=(id:string)=>b.cables.filter(c=>(c.a.device===id&&ids.has(c.b.device))||(c.b.device===id&&ids.has(c.a.device))).map(c=>c.a.device===id?{peer:c.b.device,port:c.a.port,peerPort:c.b.port}:{peer:c.a.device,port:c.b.port,peerPort:c.a.port});
+ const prev=new Map<string,{from:string;port:string;peerPort:string}>();const q=[start.id];const seen=new Set(q);
+ while(q.length){const x=q.shift()!;for(const e of adj(x))if(!seen.has(e.peer)){seen.add(e.peer);prev.set(e.peer,{from:x,port:e.peerPort,peerPort:e.port});q.push(e.peer);}}
+ const path:string[]=[];for(let x:string|undefined=end.id;x;x=prev.get(x)?.from)path.unshift(x);if(path[0]!==start.id)return [];
+ return path.map((id,k)=>({id,name:b.devices.find(d=>d.id===id)!.name,...(k>0?{prev:prev.get(id)!.port}:{}),...(k<path.length-1?{next:prev.get(path[k+1])!.peerPort}:{})}));
+}
+/** Turn the L3VPN design into VRF-Lite: no MPLS/LDP/BGP in the core, both VRFs on EVERY hop, one link per VRF per hop, per-VRF
+    static routes everywhere. Works for any chain length; returns the board and the configuration it stands for. */
+function vrfLitePlan(b0:Board):{board:Board;cfg:Record<string,string[]>}{
+ const b=structuredClone(b0);const M30='255.255.255.252';const chain=coreChain(b);const cfg:Record<string,string[]>={};const line=(id:string,...l:string[])=>(cfg[id]??=[]).push(...l);
+ type N={ldp?:unknown;bgp?:unknown;ospf?:unknown;vrfs?:Record<string,object>;ifaces:Record<string,Record<string,unknown>>;routes?:unknown[]};const n=(id:string)=>b.devices.find(d=>d.id===id)!.net as unknown as N;
+ const dev=(id:string)=>b.devices.find(d=>d.id===id)!;const ifn=(id:string,p:string)=>portDisplayName(dev(id),p,'cli');
+ const used=(id:string)=>new Set(b.cables.flatMap(c=>[c.a.device===id?c.a.port:undefined,c.b.device===id?c.b.port:undefined]).filter(Boolean) as string[]);
+ const free=(id:string)=>ports(dev(id)).find(p=>!used(id).has(p))!;
+ for(const h of chain){const x=n(h.id);delete x.ldp;delete x.bgp;delete x.ospf;for(const f of Object.values(x.ifaces))delete f.mpls;x.vrfs={RED:{},BLUE:{}};x.routes=[];line(h.id,'vrf definition RED',' address-family ipv4','vrf definition BLUE',' address-family ipv4');}
+ // RED keeps the existing core links; BLUE gets a parallel link per hop
+ const red:{a:string;b:string}[]=[],blue:{a:string;b:string}[]=[];
+ for(let k=0;k<chain.length-1;k++){const A=chain[k],Z=chain[k+1];const ia=n(A.id).ifaces[A.next!],iz=n(Z.id).ifaces[Z.prev!];ia.vrf='RED';iz.vrf='RED';red.push({a:String(ia.ip),b:String(iz.ip)});
+  line(A.id,`interface ${ifn(A.id,A.next!)}`,' vrf forwarding RED',` ip address ${ia.ip} ${M30}`);line(Z.id,`interface ${ifn(Z.id,Z.prev!)}`,' vrf forwarding RED',` ip address ${iz.ip} ${M30}`);
+  const pa=free(A.id),pz=free(Z.id);const ipa=`10.1.${12+k}.1`,ipz=`10.1.${12+k}.2`;n(A.id).ifaces[pa]={ip:ipa,mask:M30,vrf:'BLUE',noShut:true};n(Z.id).ifaces[pz]={ip:ipz,mask:M30,vrf:'BLUE',noShut:true};
+  b.cables.push(wire(`vl-blue-${k+1}`,A.id,pa,Z.id,pz,cat6));blue.push({a:ipa,b:ipz});
+  line(A.id,`interface ${ifn(A.id,pa)}`,' vrf forwarding BLUE',` ip address ${ipa} ${M30}`);line(Z.id,`interface ${ifn(Z.id,pz)}`,' vrf forwarding BLUE',` ip address ${ipz} ${M30}`);}
+ // the CE behind each PE, per VRF: the other address of the PE's VRF interface (/30)
+ const ceOf=(pe:string,vrf:string)=>{const f=Object.values(n(pe).ifaces).find(i=>i.vrf===vrf&&String(i.ip??'').startsWith('172.'));if(!f)return '';const o=String(f.ip).split('.').map(Number);o[3]=o[3]%4===1?o[3]+1:o[3]-1;return o.join('.');};
+ const R=(id:string,vrf:string,pfx:string,nh:string)=>{(n(id).routes as unknown[]).push({prefix:pfx,mask:M24,nextHop:nh,vrf});line(id,`ip route vrf ${vrf} ${pfx} 255.255.255.0 ${nh}`);};
+ chain.forEach((h,k)=>{for(const [vrf,links] of [['RED',red],['BLUE',blue]] as const){
+  R(h.id,vrf,'10.1.0.0',k===0?ceOf(h.id,vrf):links[k-1].a);R(h.id,vrf,'10.2.0.0',k===chain.length-1?ceOf(h.id,vrf):links[k].b);}});
+ for(const nm of ['RED-CE-1','RED-CE-2','BLUE-CE-1','BLUE-CE-2']){const c=byName(b,nm);if(!c)continue;const cn=n(c.id);delete cn.bgp;const up=Object.values(cn.ifaces).find(i=>String(i.ip??'').startsWith('172.'));
+  if(up){const gw=String(up.ip).replace(/\.(\d+)$/,(_m,x:string)=>`.${Number(x)%4===2?Number(x)-1:Number(x)+1}`);cn.routes=[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:gw}];line(c.id,`ip route 0.0.0.0 0.0.0.0 ${gw}`);}}
+ return {board:b,cfg};
+}
+const toVrfLite=(b:Board)=>vrfLitePlan(b).board;
+const isCore=(b:Board,id:string)=>/^(PE|P)-\d+$/.test(b.devices.find(d=>d.id===id)?.name??'');const pRouters=(b:Board)=>b.devices.filter(d=>/^P-\d+$/.test(d.name));
+const vpnState=(b:Board)=>{const ps=pRouters(b);const pVrfs=Math.max(0,...ps.map(p=>Object.keys(((p.net as {vrfs?:object}|undefined)?.vrfs)??{}).length));const pRoutes=ps.reduce((k,p)=>k+(((p.net as {routes?:{vrf?:string}[]}|undefined)?.routes)??[]).filter(r=>r.vrf).length,0);
+ return {pVrfs,pRoutes,pCount:ps.length,coreLinks:b.cables.filter(c=>isCore(b,c.a.device)&&isCore(b,c.b.device)).length};};
 const vrfLab:LabScenario={id:'vrf-lite-vs-l3vpn',title:'VRF-Lite vs MPLS L3VPN',goal:'RED and BLUE both use 10.1.0.0/24 and 10.2.0.0/24; each must reach its own far site and never the other customer’s.',devices:11,
  story:{beginner:'Two customers chose the same addresses. How can one network carry both without mixing them up?',intermediate:'VRF-Lite keeps the customers apart hop by hop; MPLS L3VPN keeps them apart only at the edges and carries labels through the core.',expert:'VRF-Lite: VRF × hop × link state and per-VRF routing everywhere. L3VPN: VRFs on PEs, RD/RT + VPNv4 between PEs, LDP labels in a VRF-unaware P core.'},
  setup:vpnBase,probes:[{from:'red-pc-1',to:'10.2.0.10',label:'RED-PC-1 → RED site 2'},{from:'blue-pc-1',to:'10.2.0.10',label:'BLUE-PC-1 → BLUE site 2'}],
  must:b=>{const r=pathOf(b,'red-pc-1','10.2.0.10'),u=pathOf(b,'blue-pc-1','10.2.0.10');const bad=[...(r.includes('RED-CE-2')?[]:['RED does not land on RED-CE-2']),...(u.includes('BLUE-CE-2')?[]:['BLUE does not land on BLUE-CE-2'])];return bad.length?{ok:false,why:bad.join(', ')}:{ok:true,why:''};},
- extra:b=>{const s=vpnState(b);return {label:'Core state',value:`P-1: ${s.pVrfs} VRFs, ${s.pRoutes} customer routes · ${s.coreLinks} core links`};},
+ learnedOf:{label:'Routes on the P routers',count:b=>{const rt=createNetRuntime();return pRouters(b).reduce((tot,p)=>{const g=routesFor(b,p.id).filter(r=>!['C','L'].includes(r.code)).length;const v=Object.keys(((p.net as {vrfs?:object}|undefined)?.vrfs)??{}).reduce((n,vr)=>{try{return n+(rt.vrfRoutes?.(b,p.id,vr)??[]).filter(r=>!['C','L'].includes(r.code)).length;}catch{return n;}},0);return tot+g+v;},0);}},
+ extra:b=>{const s=vpnState(b);return {label:'Core state',value:`P routers (${s.pCount}): ${s.pVrfs} VRFs each, ${s.pRoutes} customer routes · ${s.coreLinks} core links`};},
  options:[
-  {id:'vrf-lite',label:'VRF-Lite (VRFs on every hop)',proto:'routing',topic:'vrf',scale:'every new customer: a VRF on every router, a link or subinterface on every hop, routes on every router',cli:{},prep:toVrfLite},
-  {id:'l3vpn',label:'MPLS L3VPN',proto:'routing',topic:'mpls-ldp',scale:'every new customer: a VRF on the PEs that host it — the core does not change',cli:{}},
+  {id:'vrf-lite',label:'VRF-Lite (VRFs on every hop)',proto:'routing',topic:'vrf',scale:'every new customer: a VRF on every router, a link or subinterface on every hop, routes on every router',cli:{},prep:toVrfLite,equiv:()=>vrfLitePlan(vpnBase()).cfg},
+  {id:'l3vpn',label:'MPLS L3VPN',proto:'routing',topic:'mpls-ldp',scale:'every new customer: a VRF on the PEs that host it — the core does not change',cli:{},equiv:()=>l3vpnCfg()},
  ],
  recommended:'l3vpn',
  project:{label:'At 50 customers across 10 core routers',rows:[{option:'VRF-Lite',value:'50 VRFs on all 10 routers, 50 links/subinterfaces per hop, ~1,000+ per-VRF routes to maintain'},{option:'MPLS L3VPN',value:'50 VRFs only on the PEs that host them; P routers keep 0 VRFs and only loopback labels'}]},
  verdict:{beginner:'Both work for two customers. With VRF-Lite every router in the middle must know every customer; with MPLS only the edge routers do, so adding customer number 50 changes nothing in the core.',
-  intermediate:'VRF-Lite needed both VRFs, a second link per hop and per-VRF static routes on P-1; L3VPN left P-1 with no customer state at all. VRF-Lite is fine inside one site or between two routers; L3VPN scales across a provider core.',
+  intermediate:'VRF-Lite needed both VRFs, a second link per hop and per-VRF static routes on every P router; L3VPN left the P routers with no customer state at all. VRF-Lite is fine inside one site or between two routers; L3VPN scales across a provider core.',
   expert:'VRF-Lite config is O(VRFs × hops) and needs per-VRF routing (static/OSPF/BGP per VRF) everywhere; L3VPN is O(VRFs × PEs) with RT-based topologies (hub-and-spoke, extranet) for free, at the cost of MPLS/LDP and MP-BGP. EVPN-VXLAN gives the same separation over an IP fabric.'},
  whenOthers:{'vrf-lite':'Small: separating guest and staff on one firewall–switch pair, or a handful of VRFs across two or three routers you own end to end.'},
  quiz:[{q:'Which routers need customer VRFs in an MPLS L3VPN?',choices:['Every router in the path','Only the PE routers that connect the customer','Only the P routers'],answer:1,explain:'The P core forwards on labels and holds no customer routes.'},
@@ -391,7 +431,7 @@ export const labScenario=(id:string)=>PROTOCOL_LAB.find(s=>s.id===id);
 export const labQuiz=():QuizQuestion[]=>PROTOCOL_LAB.flatMap(s=>s.quiz);
 /** Comparison table rows for the UI: one row per option, the measured columns, the recommended one flagged. */
 export function comparisonTable(s:LabScenario,results:LabResult[]){
- const cols=['Works',...(s.failure?[`After: ${s.failure.label}`,'Recovers (link down)','Recovers (silent fault)']:[]),'Config lines','Routes learned',...(s.extra?[results[0]?.extra?.label??'']:[]),'Path','As it grows'];
+ const cols=['Works',...(s.failure?[`After: ${s.failure.label}`,'Recovers (link down)','Recovers (silent fault)']:[]),'Config lines',s.learnedOf?.label??'Routes learned',...(s.extra?[results[0]?.extra?.label??'']:[]),'Path','As it grows'];
  const rows=results.map(r=>({option:r.label,recommended:r.option===s.recommended,cells:[r.works?'✓':`✕ ${r.failed.join(', ')}`,...(r.after?[r.after.works?'✓ still works':'✕ broken',r.after.linkDown,r.after.silent]:[]),String(r.lines),String(r.learned),...(r.extra?[r.extra.value]:[]),r.path.join(' → ')||'—',r.scale]}));
  return {cols,rows};
 }

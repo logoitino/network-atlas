@@ -77,7 +77,7 @@ export function configureEnterprise(rt:Rt){
   'set interfaces ge-0/0/45 unit 0 family ethernet-switching interface-mode trunk','set interfaces ge-0/0/45 unit 0 family ethernet-switching vlan members USERS-B','set interfaces ge-0/0/45 unit 0 family ethernet-switching vlan members PRINTERS-B',
   'set interfaces ge-0/0/0 unit 0 family ethernet-switching interface-mode access','set interfaces ge-0/0/0 unit 0 family ethernet-switching vlan members USERS-B','commit and-quit']);
  // ---- DC aggregation: NX-OS AGG1 (server VLAN 100), Arista AGG2 (server VLAN 200)
- C('agg1',['configure terminal','hostname AGG1','feature ospf','feature interface-vlan','feature lacp','username netops privilege 15 secret N3tops!','ip domain-name corp.example','ntp server 10.100.0.10','logging host 10.100.0.10',
+ C('agg1',['configure terminal','hostname AGG1','feature ospf','feature interface-vlan','feature lacp','username netops password N3tops! role network-admin' /* NX-OS: roles, not privilege levels */,'ip domain-name corp.example','ntp server 10.100.0.10','logging host 10.100.0.10',
   'interface Ethernet1/1','no switchport','ip address 10.0.3.1/31','ip router ospf 1 area 0.0.0.0','no shutdown','exit','interface Ethernet1/2','no switchport','ip address 10.0.3.3/31','ip router ospf 1 area 0.0.0.0','no shutdown','exit',
   'vlan 100','name SERVERS','exit','interface Ethernet1/10','switchport mode access','switchport access vlan 100','no shutdown','exit',
   'interface vlan 100','ip address 10.100.0.1/24','ip router ospf 1 area 0.0.0.0','no shutdown','exit','router ospf 1','router-id 10.255.3.1','passive-interface Vlan100','end','copy running-config startup-config']);

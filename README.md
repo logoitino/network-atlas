@@ -1,6 +1,17 @@
-# Network Atlas v45 · Realistic 3D graphics, deep networking, Project Studio + Field Handbook
+# Network Atlas v46 · Mission Guide for the hardest setups, the Apple way
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v46 — Mission Guide for the hardest setups, the Apple way
+
+- **Mission Guide** (Learn ▸ Guide me through a difficult setup…, ⌘K "Mission: …"; `src/learn/mission.ts`, `src/ui/MissionGuide.tsx`): 8 missions (EVPN-VXLAN fabric, dual-ISP campus, BGP TE, MPLS L3VPN, 802.1X/RADIUS, multicast, AI pod, capstone) as milestones with a goal, why, smallest next step, live engine checkpoint and lesson; vendor picker; adaptive help when stuck (nudge → hint → show me → do it); "Why isn't it working?" names the fix that unblocks most and walks the packet hop by hop; "Walk me through this design" tours any board with camera focus.
+- **Engine** (`src/net/mission.ts`): `rootCauses` (layer-first, verified by applying fixes), `milestoneStatus` (fast cached checkpoints), `explainPath` (layered packet narration incl. ARP, VLAN tags, lookups, ACL, NAT, MPLS).
+- **Apple-style UX** (`/tmp/atlas/qa46/APPLE.md`): calm mode, one primary action per context, tight type scale, translucent panels, spring motion with popovers growing from their control, success ticks, undo instead of confirms, ⌘K/Ctrl+K command palette, labelled controls, a click interrupts any camera glide.
+- **Tactile 3D** (`src/graphics/{tactile,sounds}.ts`): optics and plugs seat with a spring and glint, real link-negotiation LED timing, rack settle, one spring camera curve, double-click a port to fly in, optional UI sounds (off by default), port card headline + one primary action.
+- **World:** continuous city → building → room → Builder shot, calm labels, tour hooks (`src/world/tour.ts`), outlines ring whole buildings, arcs end on walls.
+- **Terminal** (`src/cli/guidance.ts`, `src/ui/cliGuide.tsx`): ghost-text completion (Tab), "Most useful next" `?` help, did-you-mean and other-vendor equivalents, mode breadcrumbs, Ctrl+Z exits to exec.
+- **Labs:** capstone "Enterprise HQ + DC + WAN" (36 devices); vendor variants for BGP TE, multicast, 802.1X and dual-ISP; `missionPlan`; Project Studio 3-input quick design.
+- **Tests:** adds apple.py, cliguide.py, world-tour.py, map-labels.py and engine/learn mission suites.
 
 ## v45 — realistic 3D graphics, deep networking, Project Studio + Field Handbook
 

@@ -25,6 +25,10 @@ def main():
         expect(steps.locator('.st-step')).to_have_count(6)
         expect(st.get_by_role('heading', name='Plan', exact=True)).to_be_visible()
         # Plan: requirements drive the design
+        # v45 QA P1-10: each project type brings its own defaults (a home is a few people, not 40)
+        st.get_by_text('Home', exact=True).click(); pg.wait_for_timeout(150); assert int(st.get_by_label('People', exact=True).input_value()) <= 6, st.get_by_label('People', exact=True).input_value()
+        st.get_by_text('Campus', exact=True).click(); pg.wait_for_timeout(150); assert int(st.get_by_label('People', exact=True).input_value()) >= 100
+        st.get_by_label('People', exact=True).fill('77'); st.get_by_text('Branch', exact=True).click(); pg.wait_for_timeout(150); assert st.get_by_label('People', exact=True).input_value() == '77', 'what the user typed is kept'
         st.get_by_label('Project name', exact=True).fill('Riverside branch'); st.get_by_text('Campus', exact=True).click()
         st.get_by_label('People', exact=True).fill('300'); st.get_by_label('Wired drops', exact=True).fill('260')
         st.get_by_label('Redundancy', exact=True).select_option('none')

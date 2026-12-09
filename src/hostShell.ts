@@ -55,6 +55,7 @@ export function runHostCommand(board:Board,rt:NetRuntime,deviceId:string,line:st
 }
 
 function windows(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Board,e?:SimEvent[])=>Out):Out{
+ if(/^ping\s/i.test(raw)&&/\s-t(\s|$)/i.test(raw)){const r=windows(b,rt,d,raw.replace(/\s-t(?=\s|$)/i,' -n 8').replace(/\s+/g,' '),out);return {...r,output:`${r.output}\nControl-C\n^C\n(continuous ping: the lab stops after 8 echoes — on a real PC press Ctrl+C)`};} /* ping -t: until Ctrl+C */
  const low=raw.toLowerCase().replace(/\s+/g,' ');const p=nic(b,d),mac=macFor(d.id,p),wifiUp=Boolean(d.net?.wifi&&wifiAssociations(b).find(w=>w.client.id===d.id)?.ap),up=linkUp(b,d,p)||wifiUp;
  const block=(all:boolean,bb=b,released=false)=>{const a=addr(bb,d,rt),n=extOf(at(bb,d.id)!);const L=['','Windows IP Configuration',''];
   if(all)L.push(`   Host Name . . . . . . . . . . . . : ${hostLabel(d)}`,'   Primary Dns Suffix  . . . . . . . : ','   Node Type . . . . . . . . . . . . : Hybrid','   IP Routing Enabled. . . . . . . . : No','   WINS Proxy Enabled. . . . . . . . : No','');

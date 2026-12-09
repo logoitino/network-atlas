@@ -118,3 +118,12 @@
 /* v45: Pro tip slot — one quiet chip at the foot of the pinned / deep card */
 .port-card .pc-protip{display:flex;justify-content:flex-end;padding:4px 10px 6px;border-top:1px solid rgba(20,35,43,.08);position:relative}
 .port-card .pc-protip .pro-tip-pop{right:0;left:auto;bottom:calc(100% + 4px);top:auto;max-width:280px}
+/* v46 Apple-style hierarchy: state headline first, one primary action, the rest quiet, details on demand */
+.port-card .pc-headline{margin:6px 0 2px;font-size:15px;font-weight:650;letter-spacing:-.01em;line-height:1.25;color:inherit}
+.port-card .pc-headline.up{color:#18a874}.port-card .pc-headline.err,.port-card .pc-headline.down{color:#e5484d}.port-card .pc-headline.off,.port-card .pc-headline.idle{color:inherit;opacity:.8}
+.port-card .pc-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.port-card .pc-actions button.primary{background:#0e8f6a;color:#fff;border-color:#0e8f6a;font-weight:600;padding:0 12px;border-radius:8px}
+.port-card .pc-actions button.pc-quiet{background:transparent;border-color:transparent;color:inherit;opacity:.82;padding:0 6px}
+.port-card .pc-actions button.pc-quiet:hover{background:rgba(14,143,106,.14);opacity:1}
+.port-card .pc-more-toggle{display:block;margin:4px 0 2px;padding:0;border:0;background:none;color:#0b7a5a;font-size:12px;font-weight:600;cursor:pointer}
+.port-card .pc-more-toggle:hover{text-decoration:underline}

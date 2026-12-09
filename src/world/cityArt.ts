@@ -18,11 +18,11 @@ export function saveLight(m:LightMode){try{localStorage.setItem(LKEY,m);}catch{/
 
 /* ------------------------------------------------------------------ street furniture (metres, ground x/z) */
 export type Road={x1:number;y1:number;x2:number;y2:number;w:number;kind?:string};
-/** Streetlights every `step` m on alternating sides of each road, set back past the sidewalk. */
+/** Streetlights every `step` m on alternating sides of each road, on the sidewalk just past the kerb; `yaw` points the arm over the road. */
 export function streetlights(roads:readonly Road[],step=34,S=.1):{x:number;z:number;yaw:number}[]{
  const out:{x:number;z:number;yaw:number}[]=[];
  for(const r of roads){const x1=r.x1*S,z1=r.y1*S,x2=r.x2*S,z2=r.y2*S,len=Math.hypot(x2-x1,z2-z1);if(len<step*.6)continue;const ux=(x2-x1)/len,uz=(z2-z1)/len,off=r.w*S/2+1.6;
-  const n=Math.floor(len/step);for(let i=0;i<=n;i++){const t=(i+.5)*len/(n+1),side=i%2?1:-1;out.push({x:x1+ux*t-uz*off*side,z:z1+uz*t+ux*off*side,yaw:Math.atan2(ux,uz)+(side>0?Math.PI:0)});}}
+  const n=Math.floor(len/step);for(let i=0;i<=n;i++){const t=(i+.5)*len/(n+1),side=i%2?1:-1,nx=-uz*side,nz=ux*side; /* (nx,nz): from the road out to the sidewalk */out.push({x:x1+ux*t+nx*off,z:z1+uz*t+nz*off,yaw:Math.atan2(-nx,-nz)});}} /* yaw: the arm points back over the road */
  return out.slice(0,600);
 }
 /** Crosswalks where two roads cross (axis-aligned plan roads): one stripe set on each approach. */
@@ -86,4 +86,25 @@ export function surfaceTexture(kind:Surface):T.CanvasTexture{
    case 'lane':g.clearRect(0,0,w,h);g.fillStyle='#f4f1e1';g.fillRect(0,h*.4,w*.55,h*.2);break;
   }
  });
+}
+
+/** Camera distance at which every corner of `box` fits the view from (yaw, pitch) with `pad` margin (1.12 = 12 %). */
+export function fitBoxDistance(box:{min:{x:number;y:number;z:number};max:{x:number;y:number;z:number}},yaw:number,pitch:number,fovDeg:number,aspect:number,pad=1.12):number{
+ const dir=[Math.sin(pitch)*Math.sin(yaw),Math.cos(pitch),Math.sin(pitch)*Math.cos(yaw)];const up0=[0,1,0];
+ const cross=(a:number[],b:number[])=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],norm=(a:number[])=>{const l=Math.hypot(a[0],a[1],a[2])||1;return a.map(x=>x/l);},dot=(a:number[],b:number[])=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+ const right=norm(cross(up0,dir)),up=norm(cross(dir,right)),c=[(box.min.x+box.max.x)/2,0,(box.min.z+box.max.z)/2];
+ const tv=Math.tan(fovDeg*Math.PI/360)/pad,th=tv*aspect;let need=0;
+ for(let i=0;i<8;i++){const p=[(i&1?box.max.x:box.min.x)-c[0],(i&2?box.max.y:box.min.y)-c[1],(i&4?box.max.z:box.min.z)-c[2]];const z=dot(p,dir);need=Math.max(need,z+Math.abs(dot(p,right))/th,z+Math.abs(dot(p,up))/tv);}
+ return need;
+}
+
+/** Height of a WAN arc's control point so the quadratic arc from `a` to `c` clears every box in between by `clear` metres
+    (it only ever rises — an arc is never routed around a building). */
+export function arcApex(a:[number,number,number],c:[number,number,number],boxes:readonly {min:[number,number,number];max:[number,number,number]}[],base:number,clear=3):number{
+ let my=base;const mx=(a[0]+c[0])/2,mz=(a[2]+c[2])/2;
+ for(let it=0;it<12;it++){let worst=0;
+  for(let i=1;i<40;i++){const t=i/40,u=1-t,x=u*u*a[0]+2*u*t*mx+t*t*c[0],y=u*u*a[1]+2*u*t*my+t*t*c[1],z=u*u*a[2]+2*u*t*mz+t*t*c[2];
+   for(const b of boxes){if(x<b.min[0]||x>b.max[0]||z<b.min[2]||z>b.max[2])continue;const need=b.max[1]+clear-y;if(need>0)worst=Math.max(worst,need/(2*u*t));}}
+  if(worst<=1e-6)break;my+=worst;}
+ return my;
 }

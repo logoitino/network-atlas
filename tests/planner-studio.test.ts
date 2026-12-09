@@ -118,3 +118,23 @@ test('data centre with high redundancy: a leaf pair per rack, every server bonde
  const basic=planNetwork({...defaultRequest('data-center'),redundancy:'basic'});
  assert.ok(!basic.board.devices.some(d=>/^leaf-\d+b$/.test(d.name)),'lower redundancy keeps one leaf per rack');
 });
+
+test('Studio: three answers are enough — everything else is inferred, with a reason, and overridable',async()=>{
+ const {smartDefaults,quickDesign}=await import('../src/planner/studio.ts');
+ for(const scale of ['home','soho','branch','campus','datacenter','ai-pod'] as const){
+  const sp=smartDefaults({scale,users:scale==='home'?3:scale==='campus'?400:30,vendor:'any'});
+  assert.ok(sp.inferred.length>=8,`${scale}: only ${sp.inferred.length} inferred answers`);
+  for(const i of sp.inferred)assert.ok(i.label&&i.why&&i.value!==undefined,`${scale}: ${i.key} needs a label, a value and a reason`);
+  const r=sp.requirements;assert.ok(r.name&&r.redundancy&&r.budget!==undefined,`${scale}: requirement gaps`);
+  const dc=scale==='datacenter'||scale==='ai-pod';assert.equal(r.wireless,!dc,`${scale}: Wi-Fi`);
+  const d=quickDesign({scale,users:scale==='home'?3:scale==='campus'?400:30,vendor:'any'});
+  assert.ok(d.devices.length&&d.checks.length&&d.lab,`${scale}: design`);
+  assert.deepEqual(d.checks.filter(c=>c.status==='fail').map(c=>c.title),[],`${scale}: a three-answer plan must not fail its own checks`);
+  assert.equal(d.inferred.length,sp.inferred.length);
+ }
+ // "More options" wins over every inferred value
+ const o=quickDesign({scale:'campus',users:200},{voice:false,cameras:0,redundancy:'none',constraints:{floorAreaM2:400}});
+ assert.equal(o.project.brief.requirements.apps.voip,false);
+ assert.equal(o.project.brief.requirements.constraints?.floorAreaM2,400);
+ assert.equal(o.project.brief.request.redundancy,'none');
+});

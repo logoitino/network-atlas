@@ -65,9 +65,9 @@
 .g2-body{overflow:hidden}.g2-card{overflow:auto;flex:1;min-height:0}
 @media (min-width:861px){
  /* overlays anchored to the right of the canvas step left of a docked guide */
- .scene.full-canvas:has(> .guide2.g2-dock:not(.g2-collapsed)) > :not(.guide2):not(.map-stage):not(.ws-tray):not(.ws-rail):not(.ws-panel){margin-right:min(360px,46%)}
- .scene.full-canvas:has(> .guide2.g2-dock:not(.g2-collapsed)) .map-stage > :is(.teach-toast,.live-guide,.dc-side-seg,.level-complete-host){margin-right:min(360px,46%)}
- .lab-stage:has(.guide2.g2-dock:not(.g2-collapsed)) .dock-stepper{display:none}
+ .lab-stage.has-g2dock .scene.full-canvas > :not(.guide2):not(.map-stage):not(.ws-tray):not(.ws-rail):not(.ws-panel){margin-right:min(360px,46%)}
+ .lab-stage.has-g2dock .scene.full-canvas .map-stage > :is(.teach-toast,.live-guide,.dc-side-seg,.level-complete-host){margin-right:min(360px,46%)}
+ .lab-stage.has-g2dock .dock-stepper{display:none}
 }
 .g2-kicker{font:700 10px system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#0e7a5b}
 .g2-foot{display:flex;align-items:center;gap:8px}.g2-foot span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -92,7 +92,7 @@
  .guide2.sheet-open{max-height:62vh}
  .guide2 .g2-head{padding:2px 8px 6px}
 }
-@media (max-width:860px){.lab-stage:has(aside.guide2) .teach-toast{display:none!important}}
+@media (max-width:860px){.lab-stage.has-g2 .teach-toast{display:none!important}}
 /* v41 QA: the step list and the step card are two separate scroll areas with a clear edge — a long step (the cable-label
    list) never reads as if it ran under the step list */
 .guide2 .g2-phases{position:relative;z-index:1;background:#fff;border-bottom:1px solid #d6dfe4;box-shadow:0 6px 8px -8px rgba(15,30,38,.35);scroll-padding-bottom:8px}

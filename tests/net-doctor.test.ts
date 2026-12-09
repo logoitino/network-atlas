@@ -99,3 +99,10 @@ test('Campus: vlan 40 + access ports on access-1 not allowed on the uplink trunk
  const f=fixes(b,'l2:trunk-vlan');assert.match(f.title,/VLAN 40 is not allowed on trunk access-1 .* → core-1/);
  const fixed=f.fix!.apply(b);for(const d of fixed.devices.filter(x=>x.name==='access-1'||x.name==='core-1'))assert.ok(Object.values(d.portProfiles!).some(p=>p.mode==='trunk'&&p.allowed.includes(40)),d.name);
  assert.ok(!has(campusPreset(),'l2:trunk-vlan'),'untouched campus is clean');});
+
+test('doctor: an EVPN/VXLAN anycast gateway (same SVI address on leaves stretching the VLAN over the same VNI) is not a duplicate IP; a different VNI or no overlay still is',async()=>{
+ const {LAB_PRESETS}=await import('../src/labs.ts');const {diagnose}=await import('../src/net/doctor.ts');const l=LAB_PRESETS.find(x=>x.id==='capstone');if(!l)return; /* capstone ships from v46 */
+ const dup=(b:import('../src/board.ts').Board)=>diagnose(b).findings.filter(f=>/^l3:dup-ip:10\.60\.10\.1/.test(f.id)).length;
+ const b=l.make();assert.equal(dup(b),0,'anycast gateway');
+ const c=structuredClone(b);const l2=c.devices.find(d=>d.name==='DC-LEAF-2')!;((l2.net as {eos:{vxlan:{vlanVni:Record<string,number>}}}).eos.vxlan.vlanVni)['10']=20999;assert.equal(dup(c),1,'different VNI: really a duplicate');
+ const e=structuredClone(b);for(const d of e.devices)if(/DC-LEAF/.test(d.name))delete (d.net as {eos?:unknown}).eos;assert.equal(dup(e),1,'no overlay: a duplicate');});

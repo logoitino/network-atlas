@@ -1,0 +1,19 @@
+.msn{display:flex;flex-direction:column;gap:10px;padding:14px 16px;background:#fff;color:#14232b;max-height:100%;overflow:auto;font-size:14px}
+.msn header{position:relative;padding-right:28px}.msn h3{margin:0;font-size:17px;font-weight:600}.msn h4{margin:2px 0 4px;font-size:15px}
+.msn-x{position:absolute;right:0;top:0;border:0;background:none;font-size:18px;cursor:pointer}
+.msn-rail{display:flex;gap:6px;list-style:none;margin:0;padding:0}.msn-rail li span{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#eef2f4;color:#5a6b74;font-size:11px;transition:background .2s}
+.msn-rail li.now span{background:#14232b;color:#fff}.msn-rail li.done span{background:#2f8a4e;color:#fff}
+.msn-card{border:1px solid #e3e9ec;border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.msn-kicker{margin:0;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#7a8a92}.msn-goal{margin:0;font-weight:500}.msn-why{margin:0;color:#4a5a62}
+.msn-progress{height:4px;border-radius:2px;background:#eef2f4;overflow:hidden}.msn-progress i{display:block;height:100%;background:#14232b;transition:width .3s}
+.msn-next pre{margin:4px 0;padding:8px 10px;background:#14232b;color:#e8f1f5;border-radius:8px;font-size:12px;overflow:auto}.msn-next ul{margin:2px 0;padding-left:18px}
+.msn-actions{display:flex;flex-wrap:wrap;gap:6px}.msn-actions button,.msn-foot button,.msn-check button{border:1px solid #d5dde1;background:#fff;border-radius:999px;padding:5px 12px;cursor:pointer}.msn .primary{background:#14232b;color:#fff;border-color:#14232b}
+.msn-check ul{list-style:none;margin:4px 0;padding:0}.msn-check li.ok{color:#1d6b35}.msn-check li.bad{color:#8a1f1f}.msn-check small{color:#5a6b74}
+.msn-explain{background:#f6f8f9;border-radius:10px;padding:8px 10px}.msn-explain p{margin:2px 0}
+.msn-help{border-radius:12px;background:#f3f6ff;padding:8px 10px}.msn-help p{margin:0 0 6px}
+.msn-learned{margin:0;padding:6px 10px;border-radius:10px;background:#eef8f1;color:#1d6b35}.msn-win{font-weight:500}
+.msn-tour{border-left:3px solid #14232b;padding:6px 10px}
+@media (prefers-reduced-motion:reduce){.msn-progress i,.msn-rail li span{transition:none}}
+.msn-walk ol{list-style:none;margin:4px 0;padding:0;display:flex;flex-direction:column;gap:3px}.msn-walk li button{display:flex;gap:8px;align-items:flex-start;width:100%;text-align:left;border:0;background:none;padding:4px 6px;border-radius:8px;cursor:pointer;font:inherit}
+.msn-walk li button:hover{background:#f3f6f8}.msn-walk li.bad button{background:#fdecec}.msn-walk li.after{opacity:.45}.msn-step{font-size:13px}.msn-sum{margin:2px 0 0;font-size:12px;color:#5a6b74}
+.msn-badge{flex:none;min-width:44px;text-align:center;font-size:10px;font-weight:600;padding:2px 6px;border-radius:999px;background:#eef2f4;color:#34444c}.msn-badge.l-L1{background:#fff2d9}.msn-badge.l-L2{background:#e3f0f7}.msn-badge.l-L3{background:#e7e3f7}.msn-badge.l-ARP{background:#e3f4e8}.msn-badge.l-NAT,.msn-badge.l-MPLS{background:#f7e3ef}.msn-badge.l-policy{background:#fde5e5}

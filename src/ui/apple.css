@@ -1,0 +1,103 @@
+/* v46 — "the Apple way": calm hierarchy, light materials over the canvas, one spring motion system, immediate feedback.
+   Layered after system.css (v44 tokens stay). See /tmp/atlas/qa46/APPLE.md. */
+:root{
+ /* type scale: display / title / panel heading / body / dense data / meta */
+ --t-display:28px;--t-title:20px;--t-head:15px;--t-body:13px;--t-dense:12px;--t-meta:11px;
+ /* 8-pt spacing */
+ --sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-6:24px;
+ /* springs (CSS linear() curves sampled from a damped spring) + their durations */
+ --spring-fast:linear(0,.227 7.6%,.651 17.9%,.905 27.7%,1.03 37.2%,1.06 46.4%,1.04 56%,1.01 67.6%,.997 81%,1);--dur-fast:180ms;
+ --spring:linear(0,.096 4.3%,.36 9.6%,.69 16.4%,.92 23.4%,1.04 30.6%,1.075 37.4%,1.06 45%,1.02 55%,.995 68%,1);--dur-spring:320ms;
+ --spring-gentle:linear(0,.06 4%,.24 10%,.5 18%,.75 27%,.92 36%,1.01 46%,1.03 56%,1.01 70%,1);--dur-gentle:520ms;
+ /* material */
+ --mat-bg:rgba(255,255,255,.78);--mat-bg-strong:rgba(255,255,255,.9);--mat-blur:saturate(180%) blur(20px);--mat-border:rgba(15,30,38,.08);
+ --mat-shadow:0 1px 1px rgba(15,30,38,.04),0 8px 28px rgba(15,30,38,.12);
+}
+
+/* ---- 1. one primary per context: on an empty board "Load a starter lab" is the primary, Check recedes ---- */
+main.builder.board-empty .check-btn{background:#fff!important;color:#0b6b4f!important;border:1px solid #9fd7c3!important;box-shadow:none!important}
+main.builder.in-guide .check-btn{background:#fff!important;color:#0b6b4f!important;border:1px solid #9fd7c3!important}
+main.builder .empty-workbench-html strong{font-size:var(--t-title);font-weight:650;letter-spacing:-.01em}
+main.builder .empty-workbench-html button,main.builder .empty-workbench-html .primary{background:var(--atlas-primary,#0b7a5a)!important;border-color:var(--atlas-primary,#0b7a5a)!important;color:#fff!important;min-height:var(--atlas-btn-md,32px);padding:0 var(--sp-4);border-radius:var(--atlas-btn-r,7px)}
+
+/* ---- 2. calm mode: say it once ---- */
+main.builder.calm.board-empty section.live-guide{display:none!important}
+main.builder.calm .hud-status.stale{opacity:.0;transition:opacity var(--dur-gentle) ease}
+main.builder.calm .hud-status.stale:hover{opacity:1}
+main.builder.calm .insp-why:not(.all) .why-chips>.why-chip:nth-child(n+2):not([open]){display:none}
+main.builder .insp-why:not(:has(.why-chip:nth-child(2))) .why-more{display:none}
+main.builder .dock-inspector .inspector-bar .insp-sec{background:transparent!important;border-color:transparent!important;opacity:.85}
+main.builder .dock-inspector .inspector-bar .insp-sec:hover{opacity:1;background:rgba(255,255,255,.08)!important}
+main.builder .insp-why .why-more{min-height:var(--atlas-btn-xs,24px);padding:0 var(--sp-2);border:0;background:transparent;color:#a9c0c7;font-size:var(--t-meta);cursor:pointer}
+main.builder:not(.calm) .insp-why .why-more{display:none}
+
+/* ---- 3. type scale: the few off-scale sizes snap to it ---- */
+.workspaces>button,.workspaces .learn-menu button{font-size:var(--t-dense)!important}
+.cmd-palette small{font-size:var(--t-meta)}
+main.builder .cfg-log :is(summary,pre){font-size:var(--t-dense)}
+main.builder .scene-subbar .fine{font-size:var(--t-meta)}
+
+/* ---- 5. deference: light translucent materials over the canvas (content stays opaque) ---- */
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+ :is(main.builder .sel-bar,main.builder .check-panel:not(.compact),main.builder .learn-host-wrap,main.builder .tool-rail,main.builder .hud-status,main.builder section.live-guide,main.builder .map-legend,.cmd-palette,.context-menu,.explain-card,.led-tip,.pro-tip-pop,.menu-list){
+  background:var(--mat-bg)!important;-webkit-backdrop-filter:var(--mat-blur);backdrop-filter:var(--mat-blur);border-color:var(--mat-border)!important;box-shadow:var(--mat-shadow)!important}
+ :is(.cmd-palette,.context-menu,.menu-list){background:var(--mat-bg-strong)!important}
+ .palette-backdrop{background:rgba(15,30,38,.18)!important;-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px)}
+}
+@media (prefers-reduced-transparency:reduce){:is(main.builder .sel-bar,main.builder .check-panel,main.builder .learn-host-wrap,main.builder .tool-rail,main.builder .hud-status,main.builder section.live-guide,.cmd-palette,.context-menu,.explain-card,.led-tip,.pro-tip-pop,.menu-list){background:#fff!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}}
+
+/* ---- 6. direct manipulation & feedback ---- */
+:is(main.builder,main.studio,.workspaces,.cmd-palette,.explain-card) button:not(:disabled):active{transform:scale(.97);transition:transform var(--dur-fast) var(--spring-fast)}
+main.builder .hud-status.fresh.ok::before{content:"✓";display:inline-grid;place-items:center;width:16px;height:16px;margin-right:6px;border-radius:50%;background:#16a34a;color:#fff;font-size:10px;font-weight:800;animation:atlas-tick var(--dur-spring) var(--spring) both}
+@keyframes atlas-tick{from{transform:scale(.2);opacity:0}to{transform:none;opacity:1}}
+.atlas-done-flash{animation:atlas-glow var(--dur-gentle) var(--spring-gentle)}
+@keyframes atlas-glow{0%{box-shadow:0 0 0 0 rgba(22,163,74,.55)}100%{box-shadow:0 0 0 10px rgba(22,163,74,0)}}
+
+/* ---- 7. motion: panels slide from their edge, popovers grow from the control that opened them ---- */
+@keyframes atlas-pop{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
+@keyframes atlas-slide-r{from{opacity:0;transform:translateX(24px)}to{opacity:1;transform:none}}
+@keyframes atlas-slide-up{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+:is(.menu-list,.context-menu,.pro-tip-pop,.explain-card,.led-tip,.cmd-palette){transform-origin:var(--pop-origin,top left);animation:atlas-pop var(--dur-spring) var(--spring) both}
+.pro-tip-pop{--pop-origin:top right}
+.cmd-palette{--pop-origin:top center}
+main.builder :is(.learn-host-wrap,.guide2,.dock-inspector){animation:atlas-slide-r var(--dur-spring) var(--spring) both}
+main.builder :is(.sel-bar,.check-panel.sheet,.bottom-dock){animation:atlas-slide-up var(--dur-spring) var(--spring) both}
+main.studio .st-body{animation:atlas-slide-up var(--dur-spring) var(--spring) both}
+.st-hb{animation:atlas-slide-r var(--dur-spring) var(--spring) both}
+
+/* ---- 9. empty states: one sentence, one action ---- */
+main.builder .empty-state .es-action,main.studio .empty-state .es-action{margin-top:var(--sp-2)}
+
+/* ---- 10. contrast fixes (real ≥ 4.5:1) ---- */
+main.builder .hud-status.stale{color:#33454d}
+main.studio .st-src{color:#5b6b73}
+main.builder .empty-workbench-html :is(p,.ew-fine,.ew-touch){color:#3d4f57}
+
+/* ---- calm toggle chip in View menu is a menu item; nothing else here ---- */
+@media (prefers-reduced-motion:reduce){:is(.menu-list,.context-menu,.pro-tip-pop,.explain-card,.led-tip,.cmd-palette,main.builder .learn-host-wrap,main.builder .guide2,main.builder .dock-inspector,main.builder .sel-bar,main.studio .st-body,.st-hb){animation:none!important}}
+/* v46 Mission Guide hosted in the one right-dock guide surface — same edge, width and material as the guide panel */
+main.builder aside.mission-host{position:absolute;right:var(--sp-2);top:var(--sp-2);bottom:var(--sp-2);width:min(400px,calc(100% - 16px));z-index:20;display:flex;flex-direction:column;min-height:0;overflow:hidden;border-radius:14px;
+ background:var(--mat-bg-strong);-webkit-backdrop-filter:var(--mat-blur);backdrop-filter:var(--mat-blur);border:1px solid var(--mat-border);box-shadow:var(--mat-shadow);color:#14232b;animation:atlas-slide-r var(--dur-spring) var(--spring) both}
+main.builder aside.mission-host>*{min-height:0;flex:1;overflow:auto}
+@media (max-width:600px){main.builder aside.mission-host{left:0;right:0;top:auto;bottom:0;width:auto;max-height:70vh;border-radius:16px 16px 0 0}}
+/* the Mission Guide inside the dock speaks the app's type scale, spacing and buttons */
+main.builder .mission-host .msn{background:transparent;font-size:var(--t-body);gap:var(--sp-3);padding:var(--sp-4)}
+main.builder .mission-host .msn h3{font-size:var(--t-head);font-weight:650}main.builder .mission-host .msn h4{font-size:var(--t-body);font-weight:650}
+main.builder .mission-host .msn-kicker{font-size:var(--t-meta)}
+main.builder .mission-host .msn-card{background:#fff;border-color:#e3e9ec}
+main.builder .mission-host :is(.msn-actions,.msn-foot,.msn-check) button{min-height:var(--atlas-btn-sm,28px);padding:0 var(--sp-3);border-radius:var(--atlas-btn-r,7px);font-size:var(--t-dense)}
+main.builder .mission-host :is(.msn-actions,.msn-foot) button.primary{background:var(--atlas-primary)!important;border-color:var(--atlas-primary)!important;color:#fff!important}
+main.builder .mission-host .msn-x{width:28px;height:28px;border-radius:7px;display:grid;place-items:center}
+main.builder .mission-host .msn-x:hover{background:var(--atlas-ghost-hover)}
+main.builder .mission-host .msn-vendor{display:flex;align-items:center;gap:var(--sp-1);flex-wrap:wrap;flex:0 0 auto;padding:var(--sp-3) var(--sp-4) 0;font-size:var(--t-meta);color:#5b6b73}
+main.builder .mission-host .msn-vendor button{min-height:var(--atlas-btn-xs,24px);padding:0 var(--sp-2);border-radius:999px;border:1px solid #d6dfe4;background:#fff;color:#33454d;font-size:var(--t-meta)}
+main.builder .mission-host .msn-vendor button[aria-pressed=true]{background:#0b7a5a;border-color:#0b7a5a;color:#fff}
+/* type scale: the remaining off-scale sizes (10 / 10.5 / 11.5 / 14) snap to 11 / 12 / 15 */
+main.builder :is(.dock-stepper b,.dock-stepper span,.an-group h6,.map-card-kicker,.port-card .pc-foot span,.port-card .pc-led small,.port-card .pc-led,.port-card .pc-chip,.port-card .pc-status){font-size:var(--t-meta)!important}
+main.builder :is(.pc-tipgrid dt,.pc-tipgrid dd,.dh-stats span,.dh-stats b,.port-card .pc-sub,.pc-rates span,.guide-cmds pre){font-size:var(--t-dense)!important}
+main.builder :is(.port-card .pc-title strong,.map-card-head strong){font-size:var(--t-head)!important}
+.cmd-palette li[role=option] span{font-size:var(--t-dense)}.cmd-palette li[role=option] small,.cmd-palette .cp-group,.cmd-palette footer{font-size:var(--t-meta)!important}
+main.studio .st-head h2{font-size:var(--t-title)}main.studio :is(small,.st-num,.field-help,.field-unit){font-size:var(--t-meta)}
+main.builder .viewcube-face{font-size:var(--t-meta)!important}
+.cmd-palette .cp-group,.cmd-palette li[role=option] small,.cmd-palette footer{color:#5b6b73!important}
+.menu-list.sub{animation:none!important}

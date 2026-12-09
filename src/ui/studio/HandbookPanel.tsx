@@ -32,6 +32,6 @@ export function HandbookPanel({onClose,initial,level,onLink}:{onClose:()=>void;i
     {c.vendor&&Object.keys(c.vendor).length>0&&<details className="hb-vendor"><summary>Vendor notes</summary><dl>{Object.entries(c.vendor).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></details>}
     {onLink&&c.links&&c.links.length>0&&<div className="hb-links" role="group" aria-label="Do it in the app">{c.links.map(l=><button key={`${l.kind}:${l.id}`} type="button" onClick={()=>onLink(l)}>▶ {l.label}{l.id&&l.kind!=='dc-guide'?`: ${l.id.replace(/-/g,' ')}`:''}</button>)}</div>}
     <p className="hb-tags">{c.scale.map(s=>SCALES.find(x=>x[0]===s)?.[1]).join(' · ')}</p></div>;})()}
-  </li>):<li className="empty-state">No cards match — clear a filter or try another word.</li>}</ol>
+  </li>):<li className="empty-state"><span>No cards match.</span><button type="button" className="es-action" onClick={()=>{setQ('');setPhase('');setScale('');setLv('');}}>Clear search and filters</button></li>}</ol>
  </section>;
 }

@@ -20,7 +20,8 @@ export function bgpLab(o:{nhs?:boolean;rr?:boolean;ispBAs?:number}={}):Lab{const
  return L;}
 /** CE1/CE3 — PE1 — P — PE2 — CE2/CE4. VRF A (RT 100:1): CE1 10.1.1.0/24 ↔ CE2 10.2.2.0/24. VRF B (RT 100:2): CE3 and CE4 reuse
     the very same prefixes. Core: OSPF + `mpls ip`, iBGP PE1↔PE2 over loopbacks with address-family vpnv4. */
-export function l3vpn():Lab{const L=newLab();for(const n of ['CE1','CE2','CE3','CE4','PE1','P','PE2'])rtr(L,n);
+/** wan: the CEs also advertise their PE–CE link (so traffic sourced from it, e.g. an unsourced ping, has a way back) */
+export function l3vpn(o:{wan?:boolean}={}):Lab{const L=newLab();for(const n of ['CE1','CE2','CE3','CE4','PE1','P','PE2'])rtr(L,n);
  wire(L,'PE1','Cu1','P','Cu1','10.0.1.0',{mpls:true});wire(L,'P','Cu2','PE2','Cu1','10.0.2.0',{mpls:true});
  lo(L,'pe1','0','2.2.2.1');lo(L,'p','0','2.2.2.9');lo(L,'pe2','0','2.2.2.2');
  for(const [id,rid] of [['pe1','2.2.2.1'],['p','2.2.2.9'],['pe2','2.2.2.2']])ospf(L,id,rid,[['10.0.0.0','0.255.255.255'],['2.2.2.0','0.0.0.255']]);
@@ -31,6 +32,7 @@ export function l3vpn():Lab{const L=newLab();for(const n of ['CE1','CE2','CE3','
  ce('ce1',65001,'172.16.1.1','10.1.1.1');ce('ce3',65003,'172.16.1.5','10.1.1.1');ce('ce2',65002,'172.16.2.1','10.2.2.1');ce('ce4',65004,'172.16.2.5','10.2.2.1');
  bgp(L,'pe1',{asn:100,routerId:'2.2.2.1',neighbors:[{ip:'2.2.2.2',remoteAs:100,updateSource:'Loopback0'}],networks:[],vpnv4:{neighbors:['2.2.2.2']},vrfs:{A:{neighbors:[{ip:'172.16.1.2',remoteAs:65001}]},B:{neighbors:[{ip:'172.16.1.6',remoteAs:65003}]}}});
  bgp(L,'pe2',{asn:100,routerId:'2.2.2.2',neighbors:[{ip:'2.2.2.1',remoteAs:100,updateSource:'Loopback0'}],networks:[],vpnv4:{neighbors:['2.2.2.1']},vrfs:{A:{neighbors:[{ip:'172.16.2.2',remoteAs:65002}]},B:{neighbors:[{ip:'172.16.2.6',remoteAs:65004}]}}});
+ if(o.wan)for(const [id,n] of [['ce1','172.16.1.0'],['ce2','172.16.2.0'],['ce3','172.16.1.4'],['ce4','172.16.2.4']] as const)patchNet(L,id,x=>{(x.bgp as unknown as {networks:{prefix:string;mask:string}[]}).networks.push({prefix:n,mask:'255.255.255.252'});});
  return L;}
 export function nacLab(o:{sysAuth?:boolean;key?:string;authz?:boolean}={}):Lab{const L=newLab();place(L,'switch','SW','c9300-48p' as never);setDev(L,'sw',d=>{d.name='SW';});
  host(L,'PC1','10.20.20.11','10.20.20.1');host(L,'PC2','10.99.0.12','10.99.0.1');host(L,'PR','10.10.10.13','10.10.10.1');host(L,'PC4','10.99.0.14','10.99.0.1');host(L,'PC5','10.10.10.15','10.10.10.1');host(L,'ISE','10.100.0.10','10.100.0.1');

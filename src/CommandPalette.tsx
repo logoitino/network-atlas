@@ -11,25 +11,38 @@ function score(q:string,text:string,label=''){
  if(l===qq)s+=1000;else if(l.startsWith(qq))s+=200;else if(l.split(/\s·\s|\s+·/)[0]===qq)s+=600;
  return s;
 }
+/** v46 fuzzy fallback: the query's letters in order ("chk" → Check, "dib" → Dual ISP · …); word starts count most. */
+function fuzzy(q:string,text:string):number{const t=text.toLowerCase(),qq=q.toLowerCase().replace(/\s+/g,'');if(qq.length<2)return -1;let i=0,s=0,prev=-2;
+ let first=-1;for(const ch of qq){const j=t.indexOf(ch,i);if(j<0)return -1;if(first<0)first=j;s+=(j===0||/[\s·/\-(]/.test(t[j-1]))?6:j===prev+1?3:1;prev=j;i=j+1;}return s+(first===0?8:0)-Math.min(10,t.length/20);}
+const RECENT='atlas.palette.recent';
+const recentIds=():string[]=>{try{return JSON.parse(localStorage.getItem(RECENT)??'[]');}catch{return [];}};
+const remember=(id:string)=>{try{localStorage.setItem(RECENT,JSON.stringify([id,...recentIds().filter(x=>x!==id)].slice(0,8)));}catch{/* */}};
 
-export function CommandPalette({items,onClose}:{items:PaletteItem[];onClose:()=>void}){
- const [q,setQ]=useState(''),[sel,setSel]=useState(0),input=useRef<HTMLInputElement>(null),list=useRef<HTMLUListElement>(null);
+export function CommandPalette({items,onClose,initial}:{items:PaletteItem[];onClose:()=>void;/** start with this query (Learn ▸ Guide me… opens on "Mission: ") */initial?:string}){
+ const [q,setQ]=useState(initial??''),[sel,setSel]=useState(0),input=useRef<HTMLInputElement>(null),list=useRef<HTMLUListElement>(null);
  const shown=useMemo(()=>{
-  if(!q.trim())return items.filter(i=>i.group!=='Ports'&&i.group!=='Add equipment').slice(0,40);
-  return items.map(i=>({i,s:score(q,`${i.label} ${i.hint??''} ${i.group}`,i.label)})).filter(x=>x.s>=0).sort((a,b)=>b.s-a.s).slice(0,40).map(x=>x.i);
+  if(!q.trim()){const rec=recentIds().map(id=>items.find(i=>i.id===id)).filter((x):x is PaletteItem=>!!x).map(i=>({...i,group:'Recent'}));const ids=new Set(rec.map(r=>r.id));
+   return [...rec,...items.filter(i=>!ids.has(i.id)&&!['Ports','Add equipment','Field Handbook','How-to guides','Configuration'].includes(i.group))].slice(0,40);}
+  const exact=items.map(i=>({i,s:score(q,`${i.label} ${i.hint??''} ${i.group}`,i.label)})).filter(x=>x.s>=0);
+  /* fuzzy: letters in order across the label ("chk" → Check). Short single-word queries rank by it too; an action whose label
+     matches fuzzily beats a model whose long hint merely contains the letters */
+  const short=!/\s/.test(q.trim())&&q.trim().length<=5;
+  const fz=(exact.length<8||short)?items.filter(i=>!exact.some(x=>x.i===i&&x.s>=20)).map(i=>({i,s:fuzzy(q,i.label)*(i.group==='Actions'||i.group==='Recent'||i.group==='Go to'||i.group==='Learn'?3:1)})).filter(x=>x.s>0):[];
+  const best=new Map<PaletteItem,number>();for(const x of [...exact,...fz])best.set(x.i,Math.max(best.get(x.i)??-1e9,x.s));
+  return [...best].sort((a,b)=>b[1]-a[1]).slice(0,40).map(x=>x[0]);
  },[q,items]);
  useEffect(()=>{input.current?.focus();},[]);
  useEffect(()=>{setSel(0);},[q]);
  useEffect(()=>{list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest'});},[sel]);
- const run=(i?:PaletteItem)=>{if(!i)return;onClose();i.run();};
+ const run=(i?:PaletteItem)=>{if(!i)return;remember(i.id);onClose();i.run();};
  let lastGroup='';
  return <div className="palette-backdrop" onPointerDown={e=>{if(e.target===e.currentTarget)onClose();}}>
   <div className="cmd-palette" role="dialog" aria-label="Command palette">
-   <input ref={input} value={q} onChange={e=>setQ(e.target.value)} placeholder="Search devices, ports, equipment, actions…" aria-label="Search commands"
+   <input ref={input} value={q} onChange={e=>setQ(e.target.value)} placeholder="Type anything — a device, a port, “check”, “how to dual ISP”, a Handbook topic…" aria-label="Search commands"
     onKeyDown={e=>{if(e.key==='ArrowDown'){e.preventDefault();setSel(s=>Math.min(shown.length-1,s+1));}else if(e.key==='ArrowUp'){e.preventDefault();setSel(s=>Math.max(0,s-1));}else if(e.key==='Enter'){e.preventDefault();run(shown[sel]);}else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();onClose();}}}/>
    <ul ref={list} role="listbox" aria-label="Results">
     {shown.map((i,k)=>{const head=i.group!==lastGroup?(lastGroup=i.group):'';return [head&&<li key={'g'+head} className="cp-group" role="presentation">{head}</li>,<li key={i.id} role="option" aria-selected={k===sel} onPointerEnter={()=>setSel(k)} onClick={()=>run(i)}><span>{i.label}</span>{i.hint&&<small>{i.hint}</small>}</li>];})}
-    {!shown.length&&<li className="cp-empty">No matches</li>}
+    {!shown.length&&<li className="cp-empty">Nothing matches “{q}”. Try a device name, a port (Gi1/0/1), “how to …”, or a word like VLAN or PoE.</li>}
    </ul>
    <footer><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Enter</kbd> run · <kbd>Esc</kbd> close</footer>
   </div>

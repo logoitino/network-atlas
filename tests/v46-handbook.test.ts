@@ -39,3 +39,10 @@ test('handbook: search, levels and contextual Pro tips',()=>{
  assert.ok(tipsFor({where:'guide-step',topic:'trunk'}).some(x=>x.id==='cfg-trunks'));assert.ok(tipsFor({where:'dc-floor',scale:'ai-pod'}).every(x=>x.scale.includes('ai-pod')));
  assert.ok(tipsFor({where:'inspector',kind:'switch',phase:'configure'}).every(x=>x.stage==='configure'||x.tags.some(t=>['vlan','trunk','stp'].includes(t))));
 });
+
+test('QA v45: handbook depth differs clearly by level — beginner short and plain, expert with every rule, pitfall and vendor note',()=>{
+ const len=(l:'beginner'|'intermediate'|'expert')=>cards().reduce((n,c)=>{const x=cardAt(c,l);return n+[x.body,x.why,...x.tips,...x.rules,...x.pitfalls,...Object.values(x.vendor??{})].join(' ').length;},0);
+ assert.ok(len('beginner')<len('intermediate')*0.75,'beginner noticeably shorter');assert.ok(len('expert')>len('intermediate'),'expert richer');
+ for(const c of cards()){const b=cardAt(c,'beginner'),e=cardAt(c,'expert');assert.equal(b.tips.length,1);assert.equal(b.rules.length,0);assert.equal(b.pitfalls.length,0);assert.doesNotMatch(b.body,/\(/,'no parenthetical detail');
+  assert.deepEqual(e.rules,c.rules);assert.deepEqual(e.pitfalls,c.pitfalls);if(c.vendor)assert.deepEqual(e.vendor,c.vendor);assert.ok(e.links.length>=b.links.length);}
+});

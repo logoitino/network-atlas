@@ -124,10 +124,10 @@ export const TICKETS:Ticket[]=[
   goals:[{kind:'reach',from:'red-pc-1',to:{ip:'10.2.0.10'}}],distractors:['LDP is down in the core','RED-CE-2 lost its BGP session','The RD on PE-2 is wrong'],
   lesson:'RD makes routes unique; RT decides who imports them. When the VPNv4 table has the route but the VRF does not, compare export and import route-targets on both PEs.'},
  {id:'vpn-ldp-missing',tier:'advanced',title:'"Both customers lost their far sites, but the core pings fine"',symptom:'Neither RED nor BLUE reaches its second site. From PE-1, a ping to PE-2\'s loopback works.',reporter:'Provider NOC',scenario:'mpls-l3vpn',protoAreas:['vpn'],scope:'everyone',start:['p-1','pe-1'],parMinutes:12,
-  faults:[{kind:'config',id:'no-ldp',title:'P-1\'s link to PE-2 has no MPLS/LDP',layer:3,device:'p-1',port:'Cu2',
+  faults:[{kind:'config',id:'no-ldp',title:'A core link on P-1 (toward PE-2) has no MPLS/LDP',layer:3,device:'p-1',port:'Cu2',
    break:b=>patch(b,'p-1',d=>{const i=d.net?.ifaces?.Cu2 as {mpls?:boolean}|undefined;if(i)delete i.mpls;}),
-   rootCause:'IP routing between the loopbacks is fine, so pings work. VPN packets need a label all the way to PE-2: without LDP on P-1\'s link there is no label, the packet is forwarded unlabelled and PE-2 cannot tell which VRF it belongs to.',
-   proveWith:['mpls-ldp'],proofLines:['show mpls ldp neighbor','show mpls interfaces','show mpls forwarding-table'],fix:{intent:'mpls-ldp',params:{port:'Cu2'},label:'mpls ip on P-1\'s interface toward PE-2'}}],
+   rootCause:'IP routing between the loopbacks is fine, so pings work. VPN packets need a label all the way to PE-2: without LDP on that core link there is no label path toward PE-2, the packet is forwarded unlabelled and PE-2 cannot tell which VRF it belongs to.',
+   proveWith:['mpls-ldp'],proofLines:['show mpls ldp neighbor','show mpls interfaces','show mpls forwarding-table'],fix:{intent:'mpls-ldp',params:{port:'Cu2'},label:'mpls ip on P-1\'s core interface toward PE-2'}}],
   goals:[{kind:'reach',from:'red-pc-1',to:{ip:'10.2.0.10'}},{kind:'reach',from:'blue-pc-1',to:{ip:'10.2.0.10'}}],distractors:['A route-target mismatch','The VPNv4 session is down','OSPF lost a neighbor'],
   lesson:'In MPLS a working ping between routers proves IP, not labels. Check show mpls ldp neighbor and the forwarding table hop by hop.'},
  {id:'nac-radius-key',tier:'advanced',title:'"Nobody can log in to the network this morning"',symptom:'Every user on ACC-1 lands on a network that reaches nothing; phones and printers too. RADIUS-1 is up and pingable.',reporter:'Helpdesk',scenario:'dot1x-nac',protoAreas:['nac'],scope:'everyone',start:['acc-1','radius-1'],parMinutes:10,
@@ -145,7 +145,7 @@ export const TICKETS:Ticket[]=[
    rootCause:'R3 reaches the source and the RP through Cu1 (its RPF interface). Without PIM there, R3 has no PIM neighbor to send its join to and fails the RPF check, so the tree never reaches building 3 — unicast is untouched, which is why pings still work.',
    proveWith:['pim-sparse'],proofLines:['show ip pim neighbor','show ip mroute 239.1.1.1','show ip rpf 10.10.10.10'],fix:{intent:'pim-sparse',params:{port:'Cu1'},label:'ip pim sparse-mode on R3\'s interface toward R1'}}],
   goals:[],distractors:['The RP is down','RX-2 never joined the group','IGMP snooping on SW-3 blocks the stream'],
-  lesson:'Multicast follows the unicast path backwards (RPF). When pings work but the stream does not, check PIM on the RPF interface hop by hop: show ip rpf <source>, show ip pim neighbor.'},
+  lesson:'Multicast follows the unicast path backwards (RPF). When pings work but the stream does not, send a test stream from the source (iperf -c 239.1.1.1 -u -T 32) and check PIM on the RPF interface hop by hop: show ip rpf <source>, show ip pim neighbor.'},
 ];
 export const ticket=(id:string):Ticket|undefined=>TICKETS.find(t=>t.id===id)??GEN.get(id);
 export const ticketsByTier=(tier:Tier)=>TICKETS.filter(t=>t.tier===tier);

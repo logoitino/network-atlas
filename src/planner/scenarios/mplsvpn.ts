@@ -32,18 +32,22 @@ export function planMplsL3vpn(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
  void req;resetP2p();
  const k=new Kit(),dr=draft(k);
  const pop=k.rack('Provider PoP',{units:42});
- const pe1=k.add('router','PE-1',600,300,{...mk(RTR),rack:pop}),p1=k.add('router','P-1',1000,300,{...mk(RTR),rack:pop}),pe2=k.add('router','PE-2',1400,300,{...mk(RTR),rack:pop});
+ // two P routers, not one: with a single core hop the label is pushed and popped and you never see a swap
+ const pe1=k.add('router','PE-1',520,300,{...mk(RTR),rack:pop}),p1=k.add('router','P-1',840,300,{...mk(RTR),rack:pop});
+ const p2=k.add('router','P-2',1160,300,{...mk(RTR),rack:pop}),pe2=k.add('router','PE-2',1480,300,{...mk(RTR),rack:pop});
  const L=(a:string,z:string)=>k.link(a,z,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});
- const c12=L(pe1,p1),c23=L(p1,pe2);
- k.run('PE-1 / PE-2','P-1','cat6-ethernet','The core links run OSPF and LDP only: labels are what crosses the core, not customer routes.');
+ const c12=L(pe1,p1),cpp=L(p1,p2),c23=L(p2,pe2);
+ k.run('PE-1 / PE-2','P-1 / P-2','cat6-ethernet','The core links run OSPF and LDP only: labels are what crosses the core, not customer routes. Two P routers mean a packet is pushed at the PE, swapped in the middle and popped at the last hop.');
 
  // ── core: loopbacks, OSPF, LDP
  const lo=(ip:string)=>['interface Loopback0',`ip address ${ip} ${M32}`,'exit'];
  const coreIf=(id:string,port:string,ip:string,desc:string)=>[`interface ${ifName(k,id,port)}`,`description ${desc}`,`ip address ${ip} ${M30}`,'mpls ip','no shutdown','exit'];
  const ldp=['mpls label protocol ldp','mpls ldp router-id Loopback0 force'];
  const ospf=(rid:string,nets:string[])=>['router ospf 1',`router-id ${rid}`,...nets.map(n=>`network ${n} area 0`),'exit'];
- typeConfig(k,p1,[...ldp,...lo('10.0.0.2'),...coreIf(p1,c12.pz,'10.0.12.2','core to PE-1'),...coreIf(p1,c23.pa,'10.0.23.1','core to PE-2'),
-  ...ospf('10.0.0.2',['10.0.0.2 0.0.0.0','10.0.12.0 0.0.0.3','10.0.23.0 0.0.0.3'])]);
+ typeConfig(k,p1,[...ldp,...lo('10.0.0.2'),...coreIf(p1,c12.pz,'10.0.12.2','core to PE-1'),...coreIf(p1,cpp.pa,'10.0.22.1','core to P-2'),
+  ...ospf('10.0.0.2',['10.0.0.2 0.0.0.0','10.0.12.0 0.0.0.3','10.0.22.0 0.0.0.3'])]);
+ typeConfig(k,p2,[...ldp,...lo('10.0.0.4'),...coreIf(p2,cpp.pz,'10.0.22.2','core to P-1'),...coreIf(p2,c23.pa,'10.0.23.1','core to PE-2'),
+  ...ospf('10.0.0.4',['10.0.0.4 0.0.0.0','10.0.22.0 0.0.0.3','10.0.23.0 0.0.0.3'])]);
 
  // ── customers: a CE and a PC per site, the same addresses for both customers
  const sites:{cust:keyof typeof CUST;n:1|2;pe:string;ce:string;pc:string;ceLink:{pa:string;pz:string};peLan:string}[]=[];
@@ -67,7 +71,7 @@ export function planMplsL3vpn(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
    ...ospf(me,[`${me} 0.0.0.0`,`${coreNet} 0.0.0.3`]),
    `router bgp ${PROVIDER_AS}`,`bgp router-id ${me}`,`neighbor ${peer} remote-as ${PROVIDER_AS}`,`neighbor ${peer} update-source Loopback0`,
    'address-family vpnv4',`neighbor ${peer} activate`,`neighbor ${peer} send-community extended`,'exit-address-family',
-   ...mine.flatMap(s=>[`address-family ipv4 vrf ${s.cust}`,`neighbor ${linkNet(s.cust,n)}.2 remote-as ${CUST[s.cust].as[s.n-1]}`,`neighbor ${linkNet(s.cust,n)}.2 activate`,'exit-address-family']),'exit']);
+   ...mine.flatMap(s=>[`address-family ipv4 vrf ${s.cust}`,'redistribute connected' /* PE-CE link into the VPN: `ping vrf` from the PE (sourced from that link) gets its replies */,`neighbor ${linkNet(s.cust,n)}.2 remote-as ${CUST[s.cust].as[s.n-1]}`,`neighbor ${linkNet(s.cust,n)}.2 activate`,'exit-address-family']),'exit']);
  }
  for(const s of sites){
   typeConfig(k,s.ce,[`interface ${ifName(k,s.ce,s.ceLink.pz)}`,`description to the provider (${s.n===1?'PE-1':'PE-2'})`,`ip address ${linkNet(s.cust,s.n)}.2 ${M30}`,'no shutdown','exit',
@@ -78,23 +82,23 @@ export function planMplsL3vpn(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
  for(const rk of k.b.racks)k.powerRack(rk.id);
  k.finishPower();k.opticItems();
  k.item('Provider edge (PE)','router',mk(RTR),2,'A VRF per customer, eBGP to each CE inside its VRF, and MP-BGP VPNv4 to the other PE over LDP.');
- k.item('Provider core (P)','router',mk(RTR),1,'OSPF and LDP only: swaps labels between the PEs and holds no customer route.');
+ k.item('Provider core (P)','router',mk(RTR),2,'OSPF and LDP only: P-1 swaps the label it receives, P-2 is the penultimate hop and pops it. Neither holds a customer route.');
  k.item('Customer edge (CE)','router',mk(RTR),4,'One per customer site: its LAN and an eBGP session to the provider.');
  k.item('Site PC','workstation',mk(PC),4,'10.1.0.10 at site 1 and 10.2.0.10 at site 2 — the same addresses in both customers.');
 
  dr.title='Service provider MPLS L3VPN';
  dr.summary='Two customers, RED and BLUE, use exactly the same addresses at their two sites. One MPLS core carries both: each PE keeps a VRF per customer, the route distinguisher keeps their identical routes apart in MP-BGP, and the route target decides which VRF imports them. RED-PC-1 reaches RED-PC-2, BLUE-PC-1 reaches BLUE-PC-2, and neither can ever reach the other customer — even though they ask for the same address.';
- dr.topology='RED / BLUE CE-1 ⇄ PE-1 ⇄ P-1 ⇄ PE-2 ⇄ RED / BLUE CE-2 (OSPF + LDP core, MP-BGP VPNv4 between the PEs)';
+ dr.topology='RED / BLUE CE-1 ⇄ PE-1 ⇄ P-1 ⇄ P-2 ⇄ PE-2 ⇄ RED / BLUE CE-2 (OSPF + LDP core, MP-BGP VPNv4 between the PEs)';
  dr.vlans=[];
  dr.rationale.push(
   'A VRF is a separate routing table on the PE: the same 10.2.0.0/24 can exist in RED and in BLUE because nothing ever compares them.',
   'The route distinguisher (65000:1 for RED, 65000:2 for BLUE) is prepended to each route in MP-BGP, so the two 10.2.0.0/24 routes are different VPNv4 prefixes and both survive best-path selection.',
   'The route target is the import/export policy: PE-2 imports into RED only the routes exported with 65000:1. Change BLUE\'s import target to 65000:1 and BLUE would see RED\'s routes — that is how extranets are built, on purpose.',
-  'LDP gives every PE loopback a label; the VPN label from MP-BGP rides underneath. P-1 switches on the outer label only and never needs to know a customer route.',
+  'LDP gives every PE loopback a label; the VPN label from MP-BGP rides underneath. The PE pushes two labels, P-1 swaps the outer one, and P-2 — the penultimate hop — pops it so the egress PE sees only the VPN label. Neither P router ever needs a customer route.',
   'Each site uses its own AS number so the CEs accept each other\'s routes (a CE drops a route whose AS path already contains its own AS).');
  dr.config.push(
   'PE-1 / PE-2: `vrf definition RED` / `rd 65000:1` / `route-target export|import 65000:1` (BLUE: 65000:2), `vrf forwarding RED` on the CE-facing port before its address, `mpls ip` on core links, `mpls ldp router-id Loopback0 force`, `address-family vpnv4` with the other PE activated, `address-family ipv4 vrf RED|BLUE` with the CE neighbour.',
-  'P-1: loopback, OSPF area 0, `mpls ip` on both core links — no BGP, no VRFs.',
+  'P-1 and P-2: a loopback, OSPF area 0 and `mpls ip` on both core links — no BGP, no VRFs. P-1 swaps the label, P-2 pops it one hop before the egress PE (penultimate-hop popping).',
   'CEs: LAN gateway 10.n.0.1, eBGP to the PE (172.16.n.1 for RED, 172.17.n.1 for BLUE), `network 10.n.0.0 mask 255.255.255.0`.');
  dr.warnings.push('The customers\' LANs overlap exactly (10.1.0.0/24 and 10.2.0.0/24 in both). Their PE–CE links use different subnets (172.16.n.0/30 RED, 172.17.n.0/30 BLUE); on real gear those could overlap too, since each lives in its own VRF.');
  dr.scale={maxUsers:0,uplinkGbps:1,oversubscription:'1 Gb/s core'};
@@ -108,14 +112,15 @@ export function planMplsL3vpn(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
  const chk=(label:string,ok:boolean,detail:string):Check=>({label:ok?label:`${label} — ${detail}`,ok});
  const extra=(b:Board):Check[]=>{
   const rt=createNetRuntime();const red=answeredBy(b,byName(b,'RED-PC-1'),'10.2.0.10'),blue=answeredBy(b,byName(b,'BLUE-PC-1'),'10.2.0.10');
-  const pRoutes=rt.routes(b,byName(b,'P-1')).filter(r=>/^10\.[12]\.0\.0$/.test(r.prefix)||/^172\.1[67]\./.test(r.prefix));
-  const lf=rt.lfib?.(b,byName(b,'P-1'))??[];
+  const pRoutes=[...rt.routes(b,byName(b,'P-1')),...rt.routes(b,byName(b,'P-2'))].filter(r=>/^10\.[12]\.0\.0$/.test(r.prefix)||/^172\.1[67]\./.test(r.prefix));
+  const lf=rt.lfib?.(b,byName(b,'P-1'))??[],lf2=rt.lfib?.(b,byName(b,'P-2'))??[];
+  const swap=lf.some(x=>typeof x.outLabel==='number');
   const vpn=((rt as {vpnv4Table?:(b:Board,d:string)=>{rd:string;prefix:string}[]}).vpnv4Table?.(b,byName(b,'PE-1'))??[]).filter(r=>r.prefix==='10.2.0.0');
   return [
    chk('Isolation: 10.2.0.10 asked from RED-PC-1 is answered by RED-PC-2, not BLUE-PC-2',red===byName(b,'RED-PC-2'),`answered by ${b.devices.find(d=>d.id===red)?.name??'nobody'}`),
    chk('Isolation: 10.2.0.10 asked from BLUE-PC-1 is answered by BLUE-PC-2, not RED-PC-2',blue===byName(b,'BLUE-PC-2'),`answered by ${b.devices.find(d=>d.id===blue)?.name??'nobody'}`),
-   chk('P-1 holds no customer route (it only switches labels)',pRoutes.length===0,`P-1 has ${pRoutes.map(r=>r.prefix).join(', ')}`),
-   chk('P-1 label-switches between the PE loopbacks (LFIB entries present)',lf.length>0,'no labels on P-1'),
+   chk('Neither P router holds a customer route (they only switch labels)',pRoutes.length===0,`a P router has ${pRoutes.map(r=>r.prefix).join(', ')}`),
+   chk('The core shows a real label swap: P-1 swaps, P-2 pops (penultimate hop)',swap&&lf2.some(x=>x.outLabel==='pop'),`P-1 ${lf.length} entries (swap ${swap?'yes':'no'}), P-2 ${lf2.length} entries`),
    chk('PE-1 carries both customers\' 10.2.0.0/24 as separate VPNv4 routes (two route distinguishers)',new Set(vpn.map(r=>r.rd)).size===2,`${vpn.length} VPNv4 route(s) for 10.2.0.0/24`)];};
  return Object.assign(dr,{extra});
 }

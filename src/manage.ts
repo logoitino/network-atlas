@@ -23,6 +23,7 @@ import {runHostCommand,hostPrompt,hostOs} from './hostShell.ts';
 import type {SimEvent} from './net/types.ts';
 import {hostLabel} from './cli/common.ts';
 import {coachTip,setCliTips,cliTipsOn,explainCommand,nextCommands,type NextCmd} from './cli/coach.ts';
+import {recover,recoveryText} from './cli/guidance.ts';
 export {completions,cliContextHelp,highlightCli,configDiff,unsavedChanges,currentConfig,type Completion,type Seg,type DiffLine} from './cli/assist.ts';
 export {setCliTips,cliTipsOn,explainCommand,nextCommands,type NextCmd};
 
@@ -143,7 +144,10 @@ export function runLiveCli(b:Board,deviceId:string,session:CliSession,raw:string
  const res=f==='junos'?runJunos(b,d,session,raw,rt):f==='fboss'?runFboss(b,d,session,raw,rt):f==='nvue'?runNvue(b,d,session,raw,rt):f==='fortios'?runFortios(b,d,session,raw,rt):f==='panos'?runPanos(b,d,session,raw,rt):f==='aruba'?runAruba(b,d,session,raw,rt):f==='ap'||f==='unifi'||f==='meraki'||f==='nvos'||f==='webui'||f==='none'?runAppliance(b,d,session,raw,rt):runIos(b,d,session,raw,rt);
  if(f==='ftd'&&session.ftd==='diag'&&!res.session.ftd)res.session={...res.session,ftd:'diag'};
  const tip=coachTip(d,session,raw,res.output);
- return tip?{...res,output:`${res.output}\n${tip}`}:res;
+ if(tip)return {...res,output:`${res.output}\n${tip}`};
+ /* v46 gentle recovery: did-you-mean for this vendor + mode, or this vendor's equivalent of another vendor's syntax */
+ if(cliTipsOn()&&!/(^|\n)% Tip:|Not simulated in Network Atlas/.test(res.output)){const rec=recoveryText(recover(d,session,raw,res.output,b));if(rec)return {...res,output:`${res.output}\n${rec}`};}
+ return res;
 }
 
 /** Stateful host console (Windows/Linux): like runHostCommand, but supports ssh/telnet into other devices. */

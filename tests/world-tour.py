@@ -1,0 +1,72 @@
+"""World choreography + calm city + guided-tour hooks (v46).
+- calm city: hovering/focusing a building keeps its full plate; the others step back (class calm), and come back after
+- tour hooks (window.__atlasTour, src/world/tour.ts): focusBuilding / focusDevice / focusPath ease the camera with the
+  World spring, resolve on arrival, then highlight (plate focus, device tag ring, glowing path); Esc clears
+- one continuous shot: Open in Network Builder never shows a veil; the camera settles top-down over the site before the
+  Builder appears, and the Builder opens already framed on that site's outline; Back to city reverses without a veil
+Run against a build: ATLAS_HTML=… python3 tests/world-tour.py"""
+import sys,os,json,math,subprocess,time
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from _legacy import launch,Lab,ROOT
+from playwright.sync_api import sync_playwright
+SHOTS=Path(os.environ.get('WZ_SHOTS','/tmp/atlas/wz'));SHOTS.mkdir(parents=True,exist_ok=True)
+board=subprocess.run(['node','--experimental-strip-types',str(ROOT/'tests/world-sites-board.ts')],capture_output=True,text=True,check=True).stdout
+B=json.loads(board);site={s['name']:s for s in B['sites']};HOME,DC=site['Smith House']['id'],site['DC-East']['id']
+RIG="(window.__atlasRigs||[]).filter(x=>x.dom.isConnected&&x.dom.offsetParent!==null).at(-1)"
+pose=lambda page:page.evaluate(f'()=>{{const r={RIG};return r&&r.getPose()}}')
+Z=lambda page:page.evaluate('()=>window.__worldZoom||null')
+pick=lambda sid,kinds:next(d for k in kinds for d in B['devices'] if d.get('site')==sid and d['kind']==k)
+with sync_playwright() as p:
+ b=launch(p);ctx=b.new_context(viewport={'width':1440,'height':900})
+ ctx.add_init_script('if(!sessionStorage.getItem("ws-seeded")){localStorage.setItem("network-atlas-builder-v1",'+json.dumps(board)+');sessionStorage.setItem("ws-seeded","1");}')
+ page=ctx.new_page();L=Lab(page,'world');page.get_by_role('button',name='3D city',exact=True).click();page.wait_for_selector('canvas.w3d-canvas');page.wait_for_timeout(1800)
+ assert '3d-city' in page.evaluate('()=>window.__atlasTour.hosts()')
+ plate=lambda n:page.locator('.w3d-label').filter(has_text=n).first
+ # 1. calm city
+ assert not page.locator('.w3d-label.calm').count(),'no focus → every plate full'
+ plate('DC-East').hover();page.wait_for_timeout(400)
+ assert 'focus' in plate('DC-East').get_attribute('class') and 'calm' in plate('Smith House').get_attribute('class'),'hover: focus keeps the full plate, the others step back'
+ page.screenshot(path=str(SHOTS/'wt-0-calm-city.png'))
+ page.mouse.move(720,100);page.wait_for_timeout(500);assert not page.locator('.w3d-label.calm').count(),'calm again after hover'  # pointer off the canvas
+ # 2. tour: building
+ t0=time.time();r=page.evaluate(f'()=>window.__atlasTour.focusBuilding({json.dumps(DC)})');dt=time.time()-t0
+ assert r['ok'] and r['host']=='3d-city' and dt>.4,(r,dt)
+ page.wait_for_timeout(900);z=Z(page);assert z['tour']['kind']=='building' and z['tour']['arrived'],z;assert 'focus' in plate('DC-East').get_attribute('class')
+ assert page.evaluate("()=>[...document.querySelectorAll('.w3d-label:not(.w3d-outside)')].filter(e=>e.style.display!=='none'&&!e.classList.contains('focus')).every(e=>e.classList.contains('calm')||e.classList.contains('hid'))"),'every other visible plate steps back'
+ # 3. tour: device — the camera lands on it, its tag gets the ring
+ dev=pick(DC,['router','firewall','switch'])
+ r=page.evaluate(f'()=>window.__atlasTour.focusDevice({json.dumps(dev["id"])})');assert r['ok'],r;page.wait_for_timeout(1500)
+ z=Z(page);assert z['site']==DC and z['level'] in ('site','building') and z['tour']['ids']==[dev['id']],z
+ tag=page.locator('.w3d-pin.w3d-tour');assert tag.count()==1 and dev['name'] in tag.inner_text(),tag.count()
+ page.screenshot(path=str(SHOTS/'wt-1-focus-device.png'))
+ # 4. tour: path across buildings
+ path=[pick(HOME,['router','switch'])['id'],dev['id']]
+ r=page.evaluate(f'()=>window.__atlasTour.focusPath({json.dumps(path)})');assert r['ok'],r;page.wait_for_timeout(1500)
+ z=Z(page);assert z['tour']['kind']=='path' and z['tour']['ids']==path,z
+ page.screenshot(path=str(SHOTS/'wt-2-focus-path.png'))
+ bad=page.evaluate('()=>window.__atlasTour.focusPath(["nope"])');assert not bad['ok'] and 'two devices' in bad['reason']
+ page.locator('canvas.w3d-canvas').focus();page.keyboard.press('Escape');page.wait_for_timeout(300);assert not Z(page).get('tour'),'Esc clears the tour highlight'
+ # 5. one continuous shot into the Builder: no veil, top-down framing reached before the view changes
+ page.evaluate(f'()=>window.__atlasTour.focusBuilding({json.dumps(HOME)})');page.evaluate('()=>window.__atlasTour.clear()')
+ page.evaluate("""()=>{window.__shot=[];window.__veil=false;const t0=performance.now();const tick=()=>{const r=(window.__atlasRigs||[]).filter(x=>x.dom.isConnected&&x.dom.offsetParent!==null).at(-1);
+   if(document.querySelector('.w3d-xfade.on'))window.__veil=true;if(r&&location.hash==='#world')window.__shot.push([performance.now()-t0,r.getPose().pitch]);if(performance.now()-t0<4000)requestAnimationFrame(tick);};requestAnimationFrame(tick);}""")
+ page.get_by_role('button',name='Open in Network Builder',exact=True).first.click()
+ page.wait_for_function("()=>location.hash==='#network'",timeout=8000);t_nav=time.time()
+ frame=page.locator(f'[data-site-frame="{HOME}"]');page.wait_for_function(f"""()=>{{const g=document.querySelector('[data-site-frame="{HOME}"]');if(!g)return false;const r=g.getBoundingClientRect();return r.width>150&&r.top+r.height/2>60&&r.top+r.height/2<900}}""",timeout=8000)
+ framed_in=time.time()-t_nav
+ shot=page.evaluate('()=>window.__shot');veil=page.evaluate('()=>window.__veil')
+ assert not veil,'no white veil during the hand-off'
+ pitches=[q[1] for q in shot];assert len(pitches)>3 and pitches[-1]<.12,('settles top-down before the Builder appears',pitches[-5:])
+ assert all(pitches[i+1]<=pitches[i]+.02 for i in range(len(pitches)-1)),'one continuous move (no back-and-forth)'
+ page.wait_for_timeout(400);page.screenshot(path=str(SHOTS/'wt-3-builder.png'))
+ # 6. back: reverse shot, no veil
+ page.evaluate("()=>{window.__veil=false;const t0=performance.now();const tick=()=>{if(document.querySelector('.w3d-xfade.on'))window.__veil=true;if(performance.now()-t0<3000)requestAnimationFrame(tick);};requestAnimationFrame(tick);}")
+ back=page.get_by_role('button',name='← Back to city')
+ if back.count() and back.first.is_visible():back.first.click()
+ else:page.locator('main.builder .breadcrumb .crumb-world').first.click()
+ page.wait_for_selector('canvas.w3d-canvas');page.wait_for_timeout(1600);assert not page.evaluate('()=>window.__veil'),'no veil on the way back'
+ p1=pose(page);assert p1['pitch']>.4,('back out of the top-down plan view',p1)
+ assert not L.errors,L.errors
+ b.close()
+print(f'world-tour: ok (Builder framed {framed_in:.2f}s after the hand-off)')

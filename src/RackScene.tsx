@@ -20,6 +20,9 @@ import {cableFx,type CableFx} from './motion/cablePick';
 import {attachBoxSelect,type BoxResult} from './motion/boxSelect';
 import {ledTableHz} from './ledMeaning';
 import {syncHalos,pbrFinish,perforationMap,tracePulse} from './graphics/pbr';
+import {tactileTick,onTactileWake,settleInto,tactileState} from './graphics/tactile';
+import {soundLog} from './graphics/sounds';
+import {pinPort,pinnedPorts,onPinsChange} from './ui/portview/PortCard';
 import * as T from 'three';
 import {SPRING,springAt,springDuration} from './motion/index.ts';
 const GLIDE_S=springDuration(SPRING.gentle);
@@ -65,7 +68,7 @@ function lightStage(scene:T.Scene,renderer:T.WebGLRenderer,span:number){
  scene.fog=new T.Fog(BACKGROUND,span*3.2,span*9);
  // Studio light (key/fill/rim + room environment, ACES). Soft shadow maps only on hardware GL; software GL keeps the
  // cheap blob contact shadows.
- const st=applyStudio(scene,renderer,{span:Math.max(3,span),exposure:1.3,env:.7});SHADOWS.on=st.shadows;
+ const st=applyStudio(scene,renderer,{span:Math.max(3,span),exposure:1.3,env:1.05});SHADOWS.on=st.shadows;
  const floor=new T.Mesh(new T.PlaneGeometry(span*14,span*14),new T.MeshStandardMaterial({color:0xf3f5f6,roughness:.95,metalness:0}));
  floor.rotation.x=-Math.PI/2;floor.position.y=-.002;floor.receiveShadow=true;floor.raycast=()=>{};floor.name='light floor';
  const grid=new T.GridHelper(span*4,Math.round(span*2),0xc4ced3,0xdfe5e8);
@@ -93,6 +96,26 @@ const SHADOWS={on:false};
 function castShadows(root:T.Object3D){if(SHADOWS.on)shadowCasting(root);}
 const BLOB_GEO=new T.PlaneGeometry(1,1).rotateX(-Math.PI/2);let BLOB_MAT:T.MeshBasicMaterial|undefined;
 /** Soft radial contact shadow on the floor under a device or rack (one shared texture/material). */
+/** v46 camera choreography: double-click a port flies in to it (one spring curve) and pins its port card; closing that card
+    (Esc) eases back to where you were. Double-click a device body: hero framing (3/4 front, roomy). Never a cut. */
+function flyToPort(controls:RigControls,appliances:Map<string,SceneAppliance>,wake:()=>void){
+ let back:ReturnType<RigControls['rig']['getPose']>|null=null,flown:PortRef|null=null;
+ const off=onPinsChange(()=>{if(!flown||!back)return;const still=pinnedPorts().some(p=>p.device===flown!.device&&p.port===flown!.port);if(still)return;controls.rig.setPose(back,{animate:true,duration:560});back=null;flown=null;wake();});
+ return {
+  port(pp:PortRef):boolean{const s=appliances.get(pp.device)?.sockets.get(pp.port);if(!s)return false;const a=worldSocket(s);back??=controls.rig.getPose();flown=pp;controls.focusPart(new T.Sphere(a.point.clone().addScaledVector(a.normal,.02),.075));pinPort(pp.device,pp.port);wake();return true;},
+  hero(mesh?:T.Object3D){if(!mesh)return;const b=new T.Box3().setFromObject(mesh);if(b.isEmpty())return;controls.rig.frame(b,{view:'iso',padding:1.5});wake();},
+  dispose:off};
+}
+/** v45 QA hook: client-px rect of every device on screen (for luminance checks of chassis regions). */
+function deviceRects(appliances:Map<string,SceneAppliance>,cam:T.Camera,el:HTMLElement){const cr=el.getBoundingClientRect(),out:{id:string;x:number;y:number;w:number;h:number}[]=[];
+ for(const [id,a] of appliances){const b=new T.Box3().setFromObject(a.mesh);if(b.isEmpty())continue;let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity,ok=true;
+  for(let k=0;k<8;k++){const v=new T.Vector3(k&1?b.max.x:b.min.x,k&2?b.max.y:b.min.y,k&4?b.max.z:b.min.z).project(cam);if(v.z>1){ok=false;break;}const sx=cr.left+(v.x+1)/2*cr.width,sy=cr.top+(1-v.y)/2*cr.height;x0=Math.min(x0,sx);y0=Math.min(y0,sy);x1=Math.max(x1,sx);y1=Math.max(y1,sy);}
+  if(ok&&x1>cr.left&&x0<cr.right&&y1>cr.top&&y0<cr.bottom)out.push({id,x:Math.round(x0),y:Math.round(y0),w:Math.round(x1-x0),h:Math.round(y1-y0)});}
+ return out;}
+/** v46: where each racked device sat at the last 3D racks build (new / moved gear settles in with a spring). */
+const RACKED_AT=new Map<string,string>();
+if(typeof window!=='undefined')(window as unknown as {__atlasTactile?:object}).__atlasTactile={state:()=>tactileState(),sounds:()=>[...soundLog]};
+const reduced3d=()=>typeof matchMedia!=='undefined'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** v45: printed U numbers for a rail (white on the black rail, every U; cached per height). */
 const U_TEX=new Map<number,T.Texture>();
 function uRailTexture(units:number):T.Texture|undefined{if(typeof document==='undefined')return;let t=U_TEX.get(units);if(t)return t;
@@ -297,7 +320,7 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
 const DESK_H=1.0,DESK_TOP_GEO=new T.BoxGeometry(1.8,.04,1.0),DESK_LEG_GEO=new T.BoxGeometry(.05,1,.05),DESK_MAT=new T.MeshStandardMaterial({color:0xc8b79a,roughness:.75}),DESK_LEG_MAT=new T.MeshStandardMaterial({color:0x50575d,metalness:.5,roughness:.4});
 const FLOOR_BOX_GEO=new T.BoxGeometry(.08,.012,.08),FLOOR_BOX_MAT=new T.MeshStandardMaterial({color:0x9aa3a9,metalness:.5,roughness:.4});
 const CORD_HEAD_GEO=new T.BoxGeometry(.034,.026,.024),CORD_HEAD_MAT=new T.MeshStandardMaterial({color:0x16181b,roughness:.6}),CON_HEAD_MAT=new T.MeshStandardMaterial({color:0x3b82f6,roughness:.55}),CLIP_GEO=new T.TorusGeometry(.026,.0018,4,12),CLIP_MAT=new T.MeshStandardMaterial({color:0xc9d1d6,metalness:.6,roughness:.35});
-const BLANK_GEO=new T.BoxGeometry(1.14,.086,.012),BLANK_MAT=new T.MeshStandardMaterial({color:0x111416,roughness:.7,metalness:.2});
+const BLANK_GEO=new T.BoxGeometry(1.14,.086,.012),BLANK_MAT=new T.MeshStandardMaterial({color:0x2a2f34,roughness:.62,metalness:.15,envMapIntensity:1.4}); /* v45 QA: blanking panels read charcoal, not void */
 const OUTLET_GEO=new T.BoxGeometry(.02,.016,.008),OUTLET_MAT=new T.MeshStandardMaterial({color:0x0a0b0c,roughness:.8});
 const CORD_MAT=new T.LineBasicMaterial({color:0x121417});
 /** Canvas-text sprite (browser only; returns undefined where no DOM canvas exists). */
@@ -656,6 +679,8 @@ export function RackScene({
     // Desktop unit on a cantilever shelf: it stands on the shelf tray (bottom of the shelf's U), towards the front.
     if(d.shelfU){const sh=board.devices.find(s0=>s0.rack===r.id&&/^shelf-/.test(s0.modelKey??'')&&s0.unit+deviceUnits(s0)===d.unit);if(sh){mesh.updateMatrixWorld(true);const bb=new T.Box3().setFromObject(mesh);const trayY=base+(sh.unit-1)*hU+hU*.07;mesh.position.y=trayY-(bb.min.y-mesh.position.y)+.001;mesh.position.z=.48-(bb.max.z-mesh.position.z);}}
     mesh.userData.deviceId=d.id;castShadows(mesh);addPortHitTargets(appliance,d.id);
+    // v46: gear that just went into this rack / U settles in with a soft spring (kept out of the rack batch so it can move)
+    {const at=`${r.id}|${d.unit}`,was=RACKED_AT.get(d.id);if(RACKED_AT.size&&was!==at&&!reduced3d()){mesh.traverse(o2=>{o2.userData.noBatch=true;});settleInto(mesh,hU*.9);}RACKED_AT.set(d.id,at);}
     scene.add(mesh);pickables.push(mesh);appliances.set(d.id,appliance);
     centers.set(d.id,{pos:new T.Vector3(x,y,0),halfH:(u*hU)/2+.06});
     rackSlots.set(d.id,{rack:r.id,x,half:.6*wS,z:rz});
@@ -826,12 +851,16 @@ export function RackScene({
   // QA39 A-8: double-click = fly-to focus (the camera rig does it); a second double-click on the already-focused device, or
   // Enter with a device selected, opens the 360° viewer
   let focusedDev='';
+  const fly=flyToPort(controls,appliances,()=>{demandRef.current.at=-1;});
   const pDbl=(e:MouseEvent)=>{
+   const pp=pick(e).port;if(pp&&fly.port(pp))return; // v46: double-click a port → fly in to it and pin its port card (Esc eases back)
    const hid=hitDevice(e);
-   if(hid&&hid===focusedDev)cbRef.current.onInspect360?.(hid);focusedDev=hid??'';
+   if(hid&&hid===focusedDev)cbRef.current.onInspect360?.(hid);else if(hid)fly.hero(appliances.get(hid)?.mesh);focusedDev=hid??'';
   };
   const pKey=(e:KeyboardEvent)=>{if(e.key==='Enter'&&cbRef.current.selected){e.preventDefault();cbRef.current.onInspect360?.(cbRef.current.selected);}};
   renderer.domElement.addEventListener('keydown',pKey);
+  const unwake=onTactileWake(()=>{demandRef.current.at=-1;}); // v46: a seat click / link negotiation wakes an idle scene
+  (window as unknown as {__atlas3dDeviceRects?:()=>unknown}).__atlas3dDeviceRects=()=>deviceRects(appliances,cam,renderer.domElement); // v45 QA: luminance checks
   const boxSel=attachBoxSelect({canvas:renderer.domElement,host,cam,objects:()=>[...appliances].map(([id,a])=>[id,a.mesh] as [string,T.Object3D]),blocked:e=>{const h=pick(e);return Boolean(h.device||h.port||cfx.hovered);},boxMode:()=>boxModeRef.current,disable:()=>{controls.enabled=false;},enable:()=>{controls.enabled=true;},onSelect:r=>boxCb.current?.(r)});
   const multiFx=silhouetteGlow(DEVICE_SELECTED,{strength:.75});scene.add(multiFx.obj);let multiKey='';
   const keyB=(e:KeyboardEvent)=>{if((e.key==='b'||e.key==='B')&&!e.ctrlKey&&!e.metaKey&&!e.altKey){setBoxMode(v=>!v);e.preventDefault();}};renderer.domElement.addEventListener('keydown',keyB);
@@ -880,14 +909,14 @@ export function RackScene({
    {const ids=[...new Set([hovId,cbRef.current.selected].filter(Boolean) as string[])];if(cfx.focus(ids,ids.map(i=>devMesh(i)).filter(Boolean) as T.Object3D[],cam,camMoved))demand.at=-1;} // v41: ghost emphasis / faceplate fades
    {const sm=devMesh(cbRef.current.selected);if(sm!==selFx.target&&selFx.set(sm))demand.at=-1;}if(selFx.tick(ts))demand.at=ts;if(cfx.tick(ts))demand.at=ts;
    {const ids=multiRef.current.filter(i=>i!==cbRef.current.selected),k=ids.join(',');if(k!==multiKey){multiKey=k;multiFx.set(ids.map(i=>devMesh(i)).filter(Boolean) as T.Object3D[],k);demand.at=-1;}} // glow follows rebuilt meshes; pulse frames
-   const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
+   const tact=tactileTick(ts),animating=tact||Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
    if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;selFx.sync();hovFx.sync();cfx.sync();renderer.render(scene,cam);multiFx.sync();renderGlows(renderer,cam,[hovFx,multiFx,selFx,...cfx.glows]);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);
   return()=>{perf.dispose();
    rackView.current={pos:cam.position.clone(),target:controls.target.clone()};
-   boxSel.detach();renderer.domElement.removeEventListener('keydown',keyB);cw.detach();cfxRef.current=null;overlayRef.current=null;unprobe();holeGeo.dispose();holeMat.dispose();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
+   fly.dispose();unwake();boxSel.detach();renderer.domElement.removeEventListener('keydown',keyB);cw.detach();cfxRef.current=null;overlayRef.current=null;unprobe();holeGeo.dispose();holeMat.dispose();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
  },[board,highlight,cableColorMode,cable3d]); /* selection is an outline (selFxRef), not a rebuild */
@@ -1331,12 +1360,16 @@ export function NetworkScene({
   };
   const onLeave=()=>{if(!drag){overlay.hover(null);emitHover(null);cw.clear();}};
   let focusedNode='';
+  const fly=flyToPort(controls,appliances,()=>{demandRef.current.at=-1;});
   const onDbl=(e:MouseEvent)=>{
+   const pp=pick(e).port;if(pp&&fly.port(pp))return; // v46: double-click a port → fly in to it and pin its port card (Esc eases back)
    const hid=hitNode(e);
-   if(hid&&hid===focusedNode)cb.current.onInspect360?.(hid);focusedNode=hid??'';
+   if(hid&&hid===focusedNode)cb.current.onInspect360?.(hid);else if(hid)fly.hero(appliances.get(hid)?.mesh);focusedNode=hid??'';
   };
   const onKey360=(e:KeyboardEvent)=>{if(e.key==='Enter'&&cb.current.selected){e.preventDefault();cb.current.onInspect360?.(cb.current.selected);}};
   renderer.domElement.addEventListener('keydown',onKey360);
+  const unwake=onTactileWake(()=>{demandRef.current.at=-1;}); // v46: a seat click / link negotiation wakes an idle scene
+  (window as unknown as {__atlas3dDeviceRects?:()=>unknown}).__atlas3dDeviceRects=()=>deviceRects(appliances,cam,renderer.domElement); // v45 QA: luminance checks
   const boxSel=attachBoxSelect({canvas:renderer.domElement,host,cam,objects:()=>[...appliances].map(([id,a])=>[id,a.mesh] as [string,T.Object3D]),blocked:e=>{const h=pick(e);return Boolean(h.device||h.port||cfx.hovered);},boxMode:()=>boxModeRef.current,disable:()=>{controls.enabled=false;},enable:()=>{controls.enabled=true;},onSelect:r=>boxCb.current?.(r)});
   const multiFx=silhouetteGlow(DEVICE_SELECTED,{strength:.75});scene.add(multiFx.obj);let multiKey='';
   const keyB=(e:KeyboardEvent)=>{if((e.key==='b'||e.key==='B')&&!e.ctrlKey&&!e.metaKey&&!e.altKey){setBoxMode(v=>!v);e.preventDefault();}};renderer.domElement.addEventListener('keydown',keyB);
@@ -1387,13 +1420,13 @@ export function NetworkScene({
    {const ids=[...new Set([netHovId,cb.current.selected].filter(Boolean) as string[])];if(cfx.focus(ids,ids.map(i=>appliances.get(i)?.mesh).filter(Boolean) as T.Object3D[],cam,camMoved))demand.at=-1;} // v41: ghost emphasis / faceplate fades
    {const sa=cb.current.selected?appliances.get(cb.current.selected)?.mesh:undefined;if(sa!==benchSel.target&&benchSel.set(sa))demand.at=-1;if(sa&&netHovId===cb.current.selected&&netHov.set(undefined))demand.at=-1;}if(benchSel.tick(ts))demand.at=ts;if(cfx.tick(ts))demand.at=ts;
    {const ids=multiRef.current.filter(i=>i!==cb.current.selected),k=ids.join(',');if(k!==multiKey){multiKey=k;multiFx.set(ids.map(i=>appliances.get(i)?.mesh).filter(Boolean) as T.Object3D[],k);demand.at=-1;}}
-   const animating=Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
+   const tact=tactileTick(ts),animating=tact||Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
    if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;benchSel.sync();netHov.sync();cfx.sync();renderer.render(scene,cam);multiFx.sync();renderGlows(renderer,cam,[netHov,multiFx,benchSel,...cfx.glows]);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);
   return()=>{perf.dispose();
-   boxSel.detach();renderer.domElement.removeEventListener('keydown',keyB);cw.detach();cfxRef.current=null;syncContent.current=null;overlayRef.current=null;unprobe();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
+   fly.dispose();unwake();boxSel.detach();renderer.domElement.removeEventListener('keydown',keyB);cw.detach();cfxRef.current=null;syncContent.current=null;overlayRef.current=null;unprobe();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
  },[]);

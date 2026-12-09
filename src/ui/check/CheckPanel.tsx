@@ -2,7 +2,9 @@
    as a docked panel (or inside the guide panel). Lists every expectation — the learner's own ("I expect…", board.goals)
    first, then the inferred ones — failing first, with the first cause highlighted; Show me rings it and draws the path
    (failing hop red); Type it / Do it for me / Re-check; "Blocked on purpose?" answers; and learn's success card. */
-import {useEffect,useMemo,useState} from 'react';
+import {rankWalk,isOobCable,explainedBy} from './rank';
+import {rootCauses} from '../../net/mission';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Board} from '../../board';
 import type {NetRuntime} from '../../net/types';
 import {expectations,startFixWalk,recheckFixWalk,fixWalkSuccess,renderFix,faultWhy,layerNum,GOAL_KINDS,goalFromForm,goalLabel,intendedBlock,notIntended,type FixWalk,type Goal,type Fault,type Diagnosis} from '../../learn/guidedFix';
@@ -18,10 +20,16 @@ export function CheckPanel({board,rt,level,host,compact,onClose,runToken}:{board
  const phone=typeof window!=='undefined'&&window.matchMedia?.('(max-width: 600px)').matches&&!compact;
  const [peek,setPeek]=useState(phone);
  const [walk,setWalk]=useState<FixWalk|null>(null),[open,setOpen]=useState<number|undefined>(undefined),[builder,setBuilder]=useState(false),[need,setNeed]=useState<false|'recheck'|'restart'>(false);
- const run=()=>{try{const w=startFixWalk(board,expectations(board).map(x=>({goal:x.goal,label:x.label,mine:x.mine})),rt);setWalk(w);setOpen(w.current?.goalIdx);}catch(e){console.error(e);}};
+ /* v45 QA P1-3/P1-4: the first cause is the protocol fault that explains the rest, never an unused OOB cable (rank.ts) — and, once the
+    engine's root causes are in (computed when the browser is idle), its order */
+ const prefer=useRef<string[]>([]);
+ const refine=(w:FixWalk)=>{const go=()=>{try{const rc=rootCauses(board,rt,{verify:3}).map(x=>x.id);prefer.current=rc;setWalk(cur=>cur===w?rankWalk(w,rc):cur);}catch{/* keep the heuristic */}};
+  const ric=(window as unknown as {requestIdleCallback?:(f:()=>void,o?:{timeout:number})=>number}).requestIdleCallback;if(ric)ric(go,{timeout:1500});else window.setTimeout(go,60);};
+ const take=(w0:FixWalk)=>{const w=rankWalk(w0,prefer.current);setWalk(w);setOpen(w.current?.goalIdx);refine(w);};
+ const run=()=>{try{prefer.current=[];take(startFixWalk(board,expectations(board).map(x=>({goal:x.goal,label:x.label,mine:x.mine})),rt));}catch(e){console.error(e);}};
  useEffect(()=>{run();},[runToken]); // eslint-disable-line react-hooks/exhaustive-deps
  // after a fix (or a goal change) the board changes: re-check against the new board
- useEffect(()=>{if(!need||!walk)return;const how=need;setNeed(false);if(how==='restart'){run();return;}const w=recheckFixWalk(walk,board,rt);setWalk(w);setOpen(w.current?.goalIdx);},[board,need]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(!need||!walk)return;const how=need;setNeed(false);if(how==='restart'){run();return;}take(recheckFixWalk(walk,board,rt));},[board,need]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>()=>host.onClearShow(),[]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{const c=walk?.current;if(c)host.onShow(walk!.results[c.goalIdx],c.fault);else host.onClearShow();},[walk]); // eslint-disable-line react-hooks/exhaustive-deps -- draw the current failing path as results arrive
  const own=(board.goals??[]) as unknown as Own[];
@@ -48,12 +56,13 @@ export function CheckPanel({board,rt,level,host,compact,onClose,runToken}:{board
       <button type="button" className="ck-goal" aria-expanded={open===i} onClick={()=>{setOpen(open===i?undefined:i);host.onShow(r,r.faults[0]);}}><span className="ck-dot bad" aria-hidden="true">✕</span><span>{r.label}</span></button>
       {open===i&&<div className="ck-detail">
        <p className="ck-summary">{r.summary}</p>
-       {r.faults.map((f,k)=><article key={f.id} className={`ck-fault sev-${f.severity}${k===0?' first':''}`}>
-        {k===0&&<span className="ck-first">First cause</span>}<span className="ck-layer">L{layerNum(f.layer)} · {f.layer}</span>
+       {explainedBy(walk,i)&&<p className="ck-explained">Probably a consequence of <b>{explainedBy(walk,i)}</b> — fix that first, then Re-check.</p>}
+       {r.faults.map((f,k)=>{const first=walk.current?.goalIdx===i?f.id===walk.current.fault.id:k===0&&!isOobCable(f,r.label)&&!explainedBy(walk,i);return <article key={f.id} className={`ck-fault sev-${f.severity}${first?' first':''}`}>
+        {first&&<span className="ck-first">First cause</span>}<span className="ck-layer">L{layerNum(f.layer)} · {f.layer}</span>
         <h4>{f.title}</h4><p>{faultWhy(f,lv)}</p>
         {f.evidence.length>0&&<details className="ck-ev"><summary>Evidence</summary><ul>{f.evidence.map((e,j)=><li key={j}><code>{e}</code></li>)}</ul></details>}
         <FixBox board={board} f={f} host={host} onShow={()=>host.onShow(r,f)} onAfter={()=>setNeed('recheck')}/>
-       </article>)}
+       </article>;})}
        {!r.faults.length&&<p className="ck-none">No single cause was found — Show me follows the path; Re-check after your next change.</p>}
        <div className="ck-actions"><button type="button" onClick={()=>host.onShow(r,r.faults[0])}>Show me</button><button type="button" onClick={()=>{const w=recheckFixWalk(walk,board,rt);setWalk(w);}}>Re-check</button></div>
       </div>}

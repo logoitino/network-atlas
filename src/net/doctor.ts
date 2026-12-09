@@ -47,7 +47,7 @@ const shortName=(d:Device,p:string)=>ifName(d,p).replace(/^GigabitEthernet/,'Gi'
 const diagMemo=new WeakMap<object,Diagnosis>();
 /** 802.1X / MAB: check the network the switches actually run — authorized ports in their RADIUS-assigned (or guest / fail /
     critical) VLAN, unauthorized ports closed — rather than the static access VLAN in the config. */
-function nacBoard(board:Board,rt?:NetRuntime):Board{if(!hasAuthPorts(board))return board;const r=rt??createNetRuntime();const m=new Map<string,AuthSession[]>();
+export function nacBoard(board:Board,rt?:NetRuntime):Board{if(!hasAuthPorts(board))return board;const r=rt??createNetRuntime();const m=new Map<string,AuthSession[]>();
  for(const d of board.devices){const s=r.authSessions?.(board,d.id)??[];if(s.length)m.set(d.id,s);}return applyNac(board,m);}
 export function diagnose(board0:Board,opts:{rt?:NetRuntime}={}):Diagnosis{const board=nacBoard(board0,opts.rt);return withBoardCache(board,()=>{if(opts.rt)return diagnoseRaw(board,opts);const c=buildCtx(board);const hit=diagMemo.get(c);if(hit)return hit;const d=diagnoseRaw(board,opts);diagMemo.set(c,d);return d;});}
 function diagnoseRaw(board:Board,opts:{rt?:NetRuntime}={}):Diagnosis{const g=diagnoseSteps(board,opts);for(;;){const r=g.next();if(r.done)return r.value;}}
@@ -73,6 +73,10 @@ function* diagnoseSteps(board:Board,opts:{rt?:NetRuntime}={},sink?:Map<string,Fi
  const byIpDomains=(ip:string)=>[...byIp].filter(([k,l])=>l.length>1&&k.endsWith('#'+ip)).length;
  for(const [key,list] of byIp){const ip=key.slice(key.lastIndexOf('#')+1);const devs=[...new Set(list.map(i=>i.dev.id))];if(list.length<2)continue;
   {const g=(id:string)=>(at(board,id)?.net?.ha as {group?:string}|undefined)?.group;if(devs.length>1&&g(devs[0])&&devs.every(id=>g(id)===g(devs[0])))continue;} // HA cluster members share their addresses by design
+  /* EVPN/VXLAN distributed anycast gateway: the same SVI address on every leaf that stretches the VLAN over the same VNI is the design
+     (each leaf answers for the gateway locally) — a duplicate only if the VLAN or the VNI mapping differs */
+  {const vni=(i:L3If)=>i.kind==='svi'&&i.vlan!==undefined?(((i.dev.net as {eos?:{vxlan?:{vlanVni?:Record<string,number>}};vxlan?:{vlanVni?:Record<string,number>}}|undefined)?.eos?.vxlan??(i.dev.net as {vxlan?:{vlanVni?:Record<string,number>}}|undefined)?.vxlan)?.vlanVni?.[String(i.vlan)]) /* the VXLAN VLAN→VNI map (EOS-style `eos.vxlan`, as the overlay reads it) */:undefined;
+   const v0=vni(list[0]);if(devs.length===list.length&&v0!==undefined&&list.every(i=>i.kind==='svi'&&i.vlan===list[0].vlan&&vni(i)===v0))continue;}
   const victim=list.slice(1).find(i=>i.kind==='nic'&&i.dev.net?.host?.mode==='static');
   let fix:Finding['fix'];if(victim&&victim.mask){const vd=domainOf(c,victim),used=new Set(allIfs.filter(i=>domainOf(c,i)===vd).map(i=>i.ip));let free:string|undefined;const base=ip2n(netOf(ip,victim.mask)),bc=ip2n(broadcastOf(ip,victim.mask));for(let n=base+2;n<bc&&!free;n++)if(!used.has(n2ip(n)))free=n2ip(n);
    if(free)fix={label:`Give ${victim.dev.name} ${free}`,apply:edit(victim.dev.id,d=>{d.net!.host!.ip=free;}),cli:[{device:victim.dev.id,lines:[`netsh interface ip set address "Ethernet" static ${free} ${victim.mask} ${hostAddressOf(victim.dev).gateway??''}`.trim()]}]};}

@@ -141,9 +141,19 @@ function nest(lines:string[]):string[]{
 function iosLike(d:Device):Record<'base'|'l2'|'l3'|'services',string[]>{
  const f=flavorOf(d),n=d.net??{};
  // what you type, not what the device prints: plain-text secrets (hashed in show run) and RSA keys before SSH v2
- const typed=cfgText(d).replace(/^username (\S+) privilege (\d+) secret \d+ \S+$/gm,(m,u:string,p:string)=>{const x=(n.users??[]).find(y=>y.name===u);return x?.secret?`username ${u} privilege ${p} secret ${x.secret}`:m;})
+ let typed=cfgText(d).replace(/^username (\S+) privilege (\d+) secret \d+ \S+$/gm,(m,u:string,p:string)=>{const x=(n.users??[]).find(y=>y.name===u);return x?.secret?`username ${u} privilege ${p} secret ${x.secret}`:m;})
   .replace(/^enable secret \d+ \S+$/m,m=>n.enableSecret?`enable secret ${n.enableSecret}`:m)
   .replace(/^ip ssh version 2$/m,f==='nxos'?'ip ssh version 2':`crypto key generate rsa modulus 2048\nip ssh version 2`);
+ // NX-OS says the same things differently: a role instead of a privilege level, `feature ssh` instead of an SSH
+ // version, a hyphen in `ip domain-name`, and no enable password at all (the network-admin role is the privilege).
+ // A routed spine with no VLANs has no spanning tree to set either. Type each platform's own words.
+ if(f==='nxos'){const routed=d.kind!=='switch'||!Object.keys(n.vlans??{}).length;
+  const plain=(u:string)=>(n.users??[]).find(y=>y.name===u)?.secret;
+  // the hashed password the config prints is not typeable: put the real one back, in either rendered form
+  typed=typed.replace(/^username (\S+) privilege (\d+) secret (?:\d+ )?(\S+)$/gm,(_m,u:string,p:string,sec:string)=>`username ${u} password ${plain(u)??sec} role ${Number(p)>=15?'network-admin':'network-operator'}`)
+   .replace(/^username (\S+) password (?:\d+ )?(\S+)\s+role (\S+)$/gm,(m,u:string,sec:string,role:string)=>plain(u)?`username ${u} password ${plain(u)} role ${role}`:m)
+   .replace(/^enable secret .*$/gm,'').replace(/^ip ssh version 2$/m,'feature ssh').replace(/^ip domain name /m,'ip domain-name ')
+   .replace(/^spanning-tree mode (?:rapid-)?pvst$/gm,routed?'':'spanning-tree mode rapid-pvst').replace(/\n{2,}/g,'\n');}
  const bl=blocks(typed).filter(x=>!DROP.test(x.head.trim()));
  const out={base:[] as string[],l2:[] as string[],l3:[] as string[],services:[] as string[]};
  for(const x of bl){if(f==='eos'&&/^spanning-tree mode/.test(x.head))continue;if(f==='aruba'&&/^https-server/.test(x.head))continue;const ph=phaseOf(x),lines=[x.head,...x.lines].filter(keepLine);if(!lines.length)continue;

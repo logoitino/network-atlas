@@ -121,6 +121,7 @@ print('3D camera (final QA): fly-to zooms in, click is still, Home deterministic
 with sync_playwright() as p:
  b=launch(p);page=b.new_page(viewport={'width':1440,'height':900});L=Lab(page);out={}
  L.load('Dual ISP · HSRP · EtherChannel campus');page.wait_for_timeout(600);L.select_device('R1');L.view('3d');page.wait_for_timeout(3000)
+ page.wait_for_function('()=>window.__atlas3dBenchGlow&&window.__atlas3dBenchGlow.selected()',timeout=9000)  # the first 3D frame (scene build + shader compile) can take > 3 s under SwiftShader
  g=page.evaluate('()=>window.__atlas3dBenchGlow&&{sel:window.__atlas3dBenchGlow.selected(),kind:window.__atlas3dBenchGlow.kind}')
  out['bench_glow']=g;assert g and g['sel'] and g['kind']=='silhouette',f'bench selection should glow along the silhouette {g}'
  assert page.evaluate("()=>{let n=0;window.__atlas3dRig?.scene?.traverse?.(o=>{if(o.isLineSegments&&o.parent?.name==='device outline'&&o.parent.visible)n++;});return n}")==0,'box outlines are gone'
@@ -226,3 +227,40 @@ with sync_playwright() as p:
   out['group_moved']=len(moved);assert len(moved)>=2,f'group move: only {moved} moved'
  assert not L.errors,L.errors[:3];print(json.dumps(out));b.close()
 print('3D box select: window / crossing, Shift adds, Alt subtracts, camera still, shared selection: passed')
+
+# ---- v46: double-click a port flies in + pins its card (headline + one primary action); Shut/No shut → link negotiation on the
+#      3D LEDs (amber → green) with a link chime; Esc eases the camera back; Settings ▸ UI sounds (off by default)
+with sync_playwright() as p:
+ b=launch(p);page=b.new_page(viewport={'width':1440,'height':900});L=Lab(page);out={}
+ L.load('Campus core / access');page.wait_for_timeout(600);L.tools(False);L.view('3d');page.locator('.network-webgl canvas').wait_for();page.wait_for_timeout(2500)
+ page.locator('canvas').last.focus();page.keyboard.press('Home');page.wait_for_timeout(1500)
+ bd=L.board();ends={f"{e['device']}:{e['port']}" for c in bd['cables'] for e in (c['a'],c['b'])};x,y,w,h=L.rig_box()
+ pts=[q for q in page.evaluate('()=>window.__atlas3dPorts()') if q.get('visible') and f"{q['device']}:{q['port']}" in ends and x+60<q['x']<x+w-380 and y+150<q['y']<y+h-40]
+ assert pts,'a visible cabled port'
+ r0=L.rig();q=pts[0];page.mouse.dblclick(q['x'],q['y']);page.wait_for_timeout(1200)
+ card=page.locator('.pc-pins .port-card');expect(card).to_have_count(1);r1=L.rig();out['fly_dist']=[round(r0['dist'],3),round(r1['dist'],3)]
+ assert r1['dist']<r0['dist']*.8,f'double-click a port flies in {out}'
+ expect(card.locator('.pc-headline')).to_contain_text(re.compile(r'Connected|link|connected',re.I))
+ assert card.locator('.pc-actions button.primary').count()==1,'one primary action'
+ expect(card.locator('.pc-more-toggle')).to_have_text('All details')
+ card.get_by_role('button',name='Shut',exact=True).click();page.wait_for_timeout(500)
+ card.get_by_role('button',name='No shut',exact=True).click();page.wait_for_timeout(250)
+ st=page.evaluate('()=>window.__atlasTactile.state()');out['tactile']=st;assert 'negotiate' in st,f'link negotiation runs on the LEDs {st}'
+ page.wait_for_timeout(3300);assert 'negotiate' not in page.evaluate('()=>window.__atlasTactile.state()');assert 'link' in page.evaluate('()=>window.__atlasTactile.sounds()'),'link-up cue requested'
+ page.mouse.move(x+20,y+h-20);page.evaluate('()=>document.activeElement&&document.activeElement.blur()');page.keyboard.press('Escape');page.wait_for_timeout(1200)
+ expect(card).to_have_count(0);r2=L.rig();out['back_dist']=round(r2['dist'],3)
+ assert abs(r2['dist']-r0['dist'])<r0['dist']*.05,f'Esc eases the camera back {r0} {r2}'
+ page.evaluate("()=>window.dispatchEvent(new Event('atlas:open-settings'))");page.wait_for_timeout(400)
+ sw=page.get_by_role('switch',name='UI sounds');expect(sw).not_to_be_checked();sw.check();assert page.evaluate("()=>localStorage.getItem('network-atlas-ui-sounds')")=='on';sw.uncheck()
+ assert not L.errors,L.errors[:3];print(json.dumps(out));b.close()
+print('v46: port double-click fly-in + pinned card hierarchy, link negotiation amber→green + chime cue, Esc eases back, UI sounds setting: passed')
+
+# ---- v45 QA P1-13: clicking a device on the 3D bench selects it (and its silhouette glows)
+with sync_playwright() as p:
+ b=launch(p);page=b.new_page(viewport={'width':1440,'height':900});L=Lab(page)
+ L.load('Dual ISP · HSRP · EtherChannel campus');page.wait_for_timeout(600);L.tools(False);L.view('3d');page.locator('.network-webgl canvas').wait_for()
+ page.wait_for_function('()=>window.__atlas3dDeviceRects&&window.__atlas3dDeviceRects().length>0',timeout=9000);page.wait_for_timeout(800)
+ r=[x for x in page.evaluate('()=>window.__atlas3dDeviceRects()') if x['id']=='r1'][0];page.mouse.click(r['x']+r['w']/2,r['y']+r['h']/2)
+ page.wait_for_function('()=>window.__atlas3dBenchGlow.selected()',timeout=6000)
+ assert not L.errors,L.errors[:3];b.close()
+print('v45 QA: click R1 on the 3D bench selects it and the silhouette glows: passed')

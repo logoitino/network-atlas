@@ -1,5 +1,7 @@
 import {deviceRole,ROLE_STYLE} from './roles.ts';
 import {pbrFinish,addLedHalos,syncHalos,halosOf} from './graphics/pbr.ts';
+import {seatPlug,negotiate,negotiationMs,onAllScenesGone} from './graphics/tactile.ts';
+import {uiSound} from './graphics/sounds.ts';
 import {PHYSICAL} from './specs/physical.ts';
 import {frontPortNumber} from './panels.ts';
 import {activityHz,disabledPort,ledFamily,linkColour} from './ledBehavior.ts';
@@ -242,7 +244,7 @@ function catalystMesh(d:Device,b:Board):T.Group{
 /** 360° inspector mesh for any device, with port LEDs and plugs reflecting the board. */
 export function inspectMesh(d:Device,b:Board):T.Group{
  if(meshUsesPanel(d))return panelMesh(d,b,'inspect');
- const m=legacyInspectMesh(d,b);addExtraSockets(m,d,true);pbrFinish(m);addLedHalos(m);applyPortLive(m,b,d);return m;
+ const m=legacyInspectMesh(d,b);m.userData.inspect=true;addExtraSockets(m,d,true);pbrFinish(m);addLedHalos(m);applyPortLive(m,b,d);return m;
 }
 function legacyInspectMesh(d:Device,b:Board):T.Group{
  const live=liveFromBoard(b,d);
@@ -572,16 +574,33 @@ export function applyPortViews(root:T.Object3D,views:ReadonlyMap<string,PortView
  if(root.userData.wantBatch){unbatch(root);applyPortViewsRaw(root,views);if(!root.userData.posing)rebatch(root);return;}
  applyPortViewsRaw(root,views);
 }
+/* v46 tactile: the previous port views per device+scale (a rebuilt rack scene keeps them), so a newly seated plug clicks home
+   and a fresh link negotiates on its LEDs; the first build of a model never animates. */
+type PrevPort={cable?:string;optic:string;up:boolean};
+const PREV_VIEWS=new Map<string,Map<string,PrevPort>>();onAllScenesGone(()=>PREV_VIEWS.clear());
 function applyPortViewsRaw(root:T.Object3D,views:ReadonlyMap<string,PortView>){
- const plugs:T.Group[]=[];
+ const plugs:T.Group[]=[],key=root.userData.tactileKey as string|undefined,prev=key?PREV_VIEWS.get(key):undefined,next=new Map<string,PrevPort>(),ledsBy=new Map<string,T.Mesh[]>();
+ for(const [s,v] of views)next.set(s,{cable:v.cable,optic:String(v.optic),up:v.state==='up'});
  root.traverse(o=>{
   const L=o.userData?.portLed as {slot:string;role:'link'|'act'|'poe'}|undefined;
+  if(L&&o instanceof T.Mesh&&L.role!=='poe')(ledsBy.get(L.slot)??ledsBy.set(L.slot,[]).get(L.slot)!).push(o);
+  if(L&&o instanceof T.Mesh&&o.userData.negotiating)return; /* mid-negotiation LEDs keep their amber until the tween hands over */
   if(L&&o instanceof T.Mesh){const v=views.get(L.slot);const col=v?ledFor(L.role,v):'off';o.material=ledMaterial(col);o.userData.ledColor=col;o.userData.blinkHz=L.role!=='poe'&&v?.hz?v.hz:0;o.userData.ledLook=col==='off'?'off':`${o.userData.blinkHz?'blinking':'solid'} ${col}`;
    // An unlit LED reads the same as the faceplate around it: skip its draw call (big win on 128-port chassis).
    o.visible=col!=='off';}
   if(o.userData?.plugRig)plugs.push(o as T.Group);
  });
  for(const p of plugs){const v=views.get(p.userData.plugRig.slot);if(v)buildPlug(p,v);else p.clear();}
+ if(prev&&key){
+  const empty=(o?:string)=>!o||o==='none'||o==='empty';
+  for(const p of plugs){const s=p.userData.plugRig.slot as string,a=prev.get(s),b=next.get(s);if(!b)continue;
+   const newCable=Boolean(b.cable&&!a?.cable),newOptic=!b.cable&&!empty(b.optic)&&empty(a?.optic);
+   if(newCable||newOptic){const f=p.userData.plugRig.frame as PortFrame;seatPlug(p,f.n,Math.min(f.w,f.h)*1.1,newCable?'cable':'optic');
+    if(newCable&&!b.up)setTimeout(()=>uiSound('error'),360); /* seated, but no link: a quiet error tick */}}
+  for(const [s,b] of next){const a=prev.get(s);if(!b.up||!a||a.up)continue;const v=views.get(s),leds=ledsBy.get(s)??[];if(!v||!leds.length)continue;
+   negotiate(leds,ledMaterial('amber'),negotiationMs(b.cable),()=>{for(const m of leds){const L=m.userData.portLed as {role:'link'|'act'|'poe'};const col=ledFor(L.role,v);m.material=ledMaterial(col);m.visible=col!=='off';}syncHalos(halosOf(root));});}
+ }
+ if(key)PREV_VIEWS.set(key,next);
  syncHalos(halosOf(root));
 }
 const defaultCable=(c:Pick<Cable,'type'|'media'>):CableType=>c.type??(c.media==='fiber'?'om4-lc-lc':'cat6-ethernet');
@@ -604,7 +623,7 @@ export function viewsFromLive(live:ChassisLive):Map<string,PortView>{
  return out;
 }
 /** Refresh every port LED and plug on an already-built mesh from the board (no rebuild, camera untouched). */
-export function applyPortLive(root:T.Object3D,b:Board,d:Device){applyPortViews(root,portViews(b,d));root.userData.portLiveKey=portLiveKey(b,d);}
+export function applyPortLive(root:T.Object3D,b:Board,d:Device){root.userData.tactileKey??=`${d.id}|${root.userData.inspect?'i':'m'}`;applyPortViews(root,portViews(b,d));root.userData.portLiveKey=portLiveKey(b,d);}
 /** A key that changes whenever anything a port LED or plug shows could change. */
 export function portLiveKey(b:Board,d:Device){
  const cab=b.cables.filter(c=>c.a.device===d.id||c.b.device===d.id).map(c=>{const o=c.a.device===d.id?c.b:c.a,od=b.devices.find(x=>x.id===o.device);return `${c.id}:${c.type??c.media}:${od?`${od.power}/${od.psus?.join()}/${od.disabled.join()}/${JSON.stringify(od.optics??{})}`:''}`;}).join('|');
@@ -1104,7 +1123,7 @@ function buildPhone(c:Ctx,scale:'map'|'inspect'){
 
 /** Map (`'map'`) or 360° inspector (`'inspect'`) mesh built from the model's panelSpec. */
 export function panelMesh(d:Device,b:Board,scale:'map'|'inspect'):T.Group{
- const pd=panelDevice(d),spec=panelSpec(pd),live=liveFromBoard(b,d),root=new T.Group();
+ const pd=panelDevice(d),spec=panelSpec(pd),live=liveFromBoard(b,d),root=new T.Group();if(scale==='inspect')root.userData.inspect=true;
  root.name=`${spec.brand} ${spec.model}`;root.userData.panelModel=pd.modelKey;
  const c:Ctx={d:{...d,...pd} as Device,spec,live,online:live.online,kit:new Kit(),root,detail:scale==='inspect',q:1,board:b};
  if(spec.shape==='rack')buildRack(c,scale);

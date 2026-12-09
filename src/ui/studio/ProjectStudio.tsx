@@ -3,7 +3,7 @@
    project (saved locally), opens the planned network in the Builder / Diagram / Data Center / World, and links to the
    Field Handbook for the why. Data: studioData.ts (planner's studio.ts + learn's handbook.ts when they land). */
 import {useEffect,useMemo,useState} from 'react';
-import {PHASES,studio,handbook,defaultRequirements,type Phase,type Requirements,type Scale,type CheckStatus,type Mop} from './studioData';
+import {PHASES,studio,handbook,defaultRequirements,defaultsFor,type Phase,type Requirements,type Scale,type CheckStatus,type Mop} from './studioData';
 import {requestRun,openHandbook,requestLink} from './bridge';
 import {withViewTransition} from '../../motion/viewTransition';
 import {ProTip} from './ProTip';
@@ -11,7 +11,7 @@ import {HandbookPanel} from './HandbookPanel';
 import {zip} from '../../export/files';
 import './studio.css';
 
-type Project={req:Requirements;step:Phase;done:Record<string,boolean>;mopDone:Record<string,boolean>;updated:number};
+type Project={req:Requirements;step:Phase;done:Record<string,boolean>;mopDone:Record<string,boolean>;updated:number;/** fields the user typed (scale changes keep them) */edited?:string[]};
 const KEY='atlas.studio.project';
 const load=():Project=>{try{const j=JSON.parse(localStorage.getItem(KEY)??'');if(j?.req)return j;}catch{/* fresh */}return {req:defaultRequirements(),step:'plan',done:{},mopDone:{},updated:Date.now()};};
 const SCALES:{id:Scale;label:string;hint:string}[]=[{id:'home',label:'Home',hint:'A house or flat: one router, mesh Wi-Fi'},{id:'soho',label:'Small office',hint:'Up to ~20 people'},{id:'branch',label:'Branch',hint:'A site of 20–200 people'},{id:'campus',label:'Campus',hint:'Several buildings, core + access'},{id:'datacenter',label:'Data center',hint:'Racks, leaf/spine, A+B power'},{id:'ai-pod',label:'AI pod',hint:'GPU racks, rail-optimised fabric'}];
@@ -20,6 +20,8 @@ export type StudioNav=(to:'network'|'datacenter'|'world',o?:{diagram?:boolean;la
 
 export function ProjectStudio({onNavigate}:{onNavigate:StudioNav}){
  const [p,setP]=useState<Project>(load);
+ /* Ctrl/⌘K works here too: it opens the command palette over the Builder */
+ useEffect(()=>{const k=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&(e.key==='k'||e.key==='K')){e.preventDefault();(window as unknown as {__atlasPalettePending?:boolean}).__atlasPalettePending=true;onNavigate('network');}};window.addEventListener('keydown',k);return()=>window.removeEventListener('keydown',k);},[onNavigate]);
  /* the workspace fills the window under the top bar exactly (nothing scrolls the page; each column scrolls) */
  useEffect(()=>{window.scrollTo(0,0);const w=document.querySelector('.workspaces') as HTMLElement|null;if(!w)return;const set=()=>document.documentElement.style.setProperty('--atlas-topbar-h',`${Math.round(w.getBoundingClientRect().height)}px`);set();const ro=new ResizeObserver(set);ro.observe(w);return()=>ro.disconnect();},[]);
  useEffect(()=>{try{localStorage.setItem(KEY,JSON.stringify(p));}catch{/* private mode */}},[p]);
@@ -29,7 +31,10 @@ export function ProjectStudio({onNavigate}:{onNavigate:StudioNav}){
  useEffect(()=>{const f=(e:Event)=>setHb({card:(e as CustomEvent<string>).detail||undefined});window.addEventListener('atlas:handbook',f);return()=>window.removeEventListener('atlas:handbook',f);},[]);
  const r=p.req,design=useMemo(()=>studio.design(r),[r]),materials=useMemo(()=>studio.materials(r,design),[r,design]),phases=useMemo(()=>studio.build(r,design),[r,design]),mops=useMemo(()=>studio.mops(r,design),[r,design]);
  const set=(patch:Partial<Project>)=>setP(x=>({...x,...patch,updated:Date.now()}));
- const setReq=(patch:Partial<Requirements>)=>set({req:{...r,...patch}});
+ const setReq=(patch:Partial<Requirements>)=>setP(x=>{const ed=new Set(x.edited??[]);for(const k of Object.keys(patch))if(k!=='scale')ed.add(k);
+  /* v45 QA P1-10: a new project type brings its own sensible defaults for everything the user has not typed */
+  let req={...x.req,...patch};if(patch.scale&&patch.scale!==x.req.scale){const d=defaultsFor(patch.scale);for(const [k,v] of Object.entries(d))if(!ed.has(k))(req as Record<string,unknown>)[k]=v;}
+  return {...x,req,edited:[...ed],updated:Date.now()};});
  const go=(s:Phase)=>withViewTransition(()=>set({step:s}),{kind:'studio-step'});
  const allTasks=phases.flatMap(ph=>ph.tasks.flatMap(t=>t.checklist.map((c,i)=>`${ph.id}/${t.id}/${i}`)));
  const doneN=allTasks.filter(k=>p.done[k]).length,mopN=mops.flatMap(m=>m.steps.map((_,i)=>`${m.id}/${i}`)),mopDoneN=mopN.filter(k=>p.mopDone[k]).length;

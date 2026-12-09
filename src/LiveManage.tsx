@@ -15,6 +15,8 @@ import {poeBudget} from './portTelemetry';
 import {portProfile,type Hop} from './switching';
 import {deviceModelLabel} from './references';
 import {appendLog,splitPaste,paginate,pagerKey,tabStep,CliLog,quickCommands,type Pager,type TabState} from './ui/cliKit';
+import {ghostFor,GhostText,ModeCrumbs,helpBanner} from './ui/cliGuide';
+import {exitToExec as exitCmds} from './cli/guidance';
 import {flavorOf} from './cli/common';
 
 export type HoverAnchor={id:string;x:number;y:number;topEdge:number;bottomEdge:number};
@@ -187,6 +189,7 @@ export function LiveManageDrawer({
   setSession(sess);setPager(null);setLog(prev=>appendLog(prev,'\n'+out));setHistory(h=>[...hist,...h].slice(0,50));setHistIdx(-1);tabSt.current=null;
   if(b!==board)onUpdateBoard(b,`Live CLI on ${device.name}: pasted ${lines.length} line${lines.length===1?'':'s'}${errs?` (${errs} with errors)`:''}`,Boolean(trace));if(trace)onTraceResult(trace.links,trace.hops,trace.message);
   window.setTimeout(()=>inRef.current?.focus({preventScroll:true}),0);}
+ const ghostTxt=useMemo(()=>pager||booting?'':ghostFor(device,session,cmd,board),[device,session,cmd,board,pager,booting]);
  function exec(raw:string,baseSession=session){
   emitCommand(device.id,raw);
   if(!raw.trim()&&!baseSession.confirm&&!baseSession.setup&&!baseSession.pending){setLog(prev=>appendLog(prev,`\n${cliPrompt(device,baseSession)}`));return;} /* Enter on an empty line: a fresh prompt; at a [confirm]/[default] prompt it answers it */
@@ -198,7 +201,8 @@ export function LiveManageDrawer({
   const st=(res as {stream?:{lines:string[];ms:number}}).stream;
   const shown=secret?'':raw;
   if(st){setLog(prev=>appendLog(prev,`\n\n${prompt} ${shown}`));startPlay(st.lines,st.ms);}
-  else{const pg=paginate(res.output,res.session);setLog(prev=>appendLog(prev,`\n\n${prompt} ${shown}${pg.shown?`\n${pg.shown}`:''}`));setPager(pg.pager);} // --More-- paging (terminal length)
+  else{if(/^\s*% ?(Invalid|Incomplete|Ambiguous|Unknown|Unrecognized)|^\s*(syntax error|unknown command|error:)/im.test(res.output))window.dispatchEvent(new Event('atlas:cli-error')); /* v46: the Mission Guide's stuck detection */
+   const pg=paginate(helpBanner(device,baseSession,raw,board)+res.output,res.session);setLog(prev=>appendLog(prev,`\n\n${prompt} ${shown}${pg.shown?`\n${pg.shown}`:''}`));setPager(pg.pager);} // --More-- paging (terminal length)
   if(!secret&&raw.trim())setHistory(h=>[raw,...h.filter(x=>x!==raw)].slice(0,25));
   setHistIdx(-1);
   setCmd('');
@@ -270,10 +274,12 @@ export function LiveManageDrawer({
    <div className="lg-actions"><span className="fine">{pasteText.split(/\r?\n/).filter(l=>l.trim()).length} lines · each runs in order, like pasting into a terminal</span><button type="button" onClick={()=>{setPasteOpen(false);setPasteText('');}}>Cancel</button><button type="button" className="primary" disabled={!pasteText.trim()} onClick={()=>{execLines(pasteText.replace(/\r\n?/g,'\n').replace(/\n+$/,'').split('\n'));setPasteText('');setPasteOpen(false);}}>Run lines</button></div></div>}
 
   <CliLog preRef={outRef} className="live-cli-log" label="Live console output" text={pager?log+'\n --More-- ':log} renderLine={ln=>{try{return highlightCli(ln,vendorOf(device)).map((sg,k)=><span key={k} className={`hl-${sg.cls}`}>{sg.text}</span>);}catch{return ln;}}}/>
+  <ModeCrumbs d={device} s={session} onExit={ls=>execLines(ls)}/>
   <form className="live-cli-form" onSubmit={e=>{e.preventDefault();setSugOpen(false);exec(cmd);}}>
    {sugOpen&&cmd.length>0&&sugs.length>0&&<ul className="cli-sugs" role="listbox" aria-label="Command suggestions">{sugs.slice(0,8).map((c,i)=><li key={c.word+i} role="option" aria-selected={i===sugIdx} className={i===sugIdx?'on':''} onMouseDown={ev=>{ev.preventDefault();acceptSug(c);}}><b className={`k-${c.kind}`}>{c.word}</b><span>{c.help}</span></li>)}<li className="cli-sugs-foot">↑↓ choose · Tab accept · Esc close</li></ul>}
    {booting&&<button type="button" className="cli-skip" onClick={finishPlay} title="Show the rest of the boot output now">Booting… skip ⏭</button>}
    <label htmlFor="live-cli-input">{booting?'':pager?'--More--':cliPrompt(device,session)}</label>
+   <span className="cli-input-wrap"><GhostText cmd={cmd} ghostText={ghostTxt}/>
    <input
     ref={inRef}
     id="live-cli-input"
@@ -289,6 +295,8 @@ export function LiveManageDrawer({
      if(open&&(e.key==='ArrowDown'||e.key==='ArrowUp')){e.preventDefault();setSugIdx(i=>(i+(e.key==='ArrowDown'?1:-1)+sugs.length)%sugs.length);return;}
      if(e.key==='Tab'&&open&&sugIdx>0){e.preventDefault();acceptSug(sugs[sugIdx]);return;} // a suggestion picked with the arrows
      if(e.key==='Escape'&&open){e.preventDefault();e.stopPropagation();setSugOpen(false);return;}
+     if((e.key==='z'||e.key==='Z')&&e.ctrlKey){e.preventDefault();execLines(exitCmds(device,session));return;} // v46: Ctrl+Z → back to exec (IOS habit), every vendor
+     if((e.key==='Tab'&&!tabSt.current||e.key==='ArrowRight'&&(e.currentTarget as HTMLInputElement).selectionStart===cmd.length)&&ghostTxt){e.preventDefault();setCmd(cmd+ghostTxt);setSugOpen(false);return;} // v46: accept the ghost text
      if(e.key==='Tab'){e.preventDefault();const r=tabStep(device,session,cmd,board,tabSt.current);tabSt.current=r.state;setCmd(r.cmd);if(r.list){const pr=cliPrompt(device,session);setLog(prev=>appendLog(prev,`\n\n${pr} ${r.state?.base??cmd}\n${r.list!.join("  ")}`));}setSugOpen(false);}
      else if(e.key==='ArrowUp'&&history.length){e.preventDefault();const n=Math.min(history.length-1,histIdx+1);setHistIdx(n);setCmd(history[n]);}
      else if(e.key==='ArrowDown'){e.preventDefault();const n=histIdx-1;setHistIdx(n);setCmd(n>=0?history[n]:'');}
@@ -297,7 +305,7 @@ export function LiveManageDrawer({
     autoComplete="off"
     spellCheck={false}
     placeholder="Type a command (? for help)" title={`? for help · Tab completes · conf t · int ${cliName(device,ports(device)[0]||'Cu1')} · sh ip int br · ping <ip>`}
-   />
+   /></span>
    <button type="button" className="cli-explain-btn" title="Explain this command in plain English" onClick={()=>{const line=cmd.trim()||history[0]||'';if(line)setLog(prev=>appendLog(prev,`\n\n# ${line}\n# ${explainCommand(device,line).replace(/\n/g,'\n# ')}`));}}>Explain</button>
    <button type="submit">Execute</button>
   </form>

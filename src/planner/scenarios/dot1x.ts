@@ -29,10 +29,13 @@ const NAMES:Record<number,string>={10:'DATA',20:'VOICE',40:'DEVICES',50:'SERVERS
 const net=(v:number)=>`10.0.${v===900?190:v===950?195:v}`; // 10.0.10.0/24 … guest 10.0.190.0/24, critical 10.0.195.0/24
 
 export function planDot1xNac(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
- void req;resetP2p();
+ resetP2p();
  const k=new Kit(),dr=draft(k);
  const idf=k.rack('IDF',{units:42}),mdf=k.rack('MDF',{units:42});
- const core=k.add('switch','CORE-1',900,200,{...mk(SW),rack:mdf}),acc=k.add('switch','ACC-1',900,460,{...mk(SW),rack:idf});
+ // the access switch (where 802.1X happens) follows the vendor; the core stays a Catalyst 9300 in every variant.
+ // Arista is not offered: this lab does not model RADIUS servers on EOS yet.
+ const JUN=req.vendor==='juniper',ACC:M=JUN?{kind:'switch',modelKey:'ex4300-48p',label:'Juniper EX4300-48P'}:SW;
+ const core=k.add('switch','CORE-1',900,200,{...mk(SW),rack:mdf}),acc=k.add('switch','ACC-1',900,460,{...mk(ACC),rack:idf});
  const radius=k.add('server','RADIUS-1',1300,120,{...mk(SRV),rack:mdf,net:{host:{mode:'static',ip:'10.0.99.20',mask:'255.255.255.0',gateway:'10.0.99.1'},
   services:{radius:{clients:[{ip:'10.0.99.2',key:RADIUS_KEY}],users:[{user:'alice',password:'Lab-Pass1',vlan:VL.DATA}],mab:[]}}} as never});
  const srv=k.add('server','SRV-1',1300,280,{...mk(SRV),rack:mdf,net:{host:{mode:'static',ip:'10.0.50.10',mask:'255.255.255.0',gateway:'10.0.50.1'},services:{http:{enabled:true}}} as never});
@@ -71,32 +74,49 @@ export function planDot1xNac(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
   ...vdef,`interface Vlan${VL.MGMT}`,'description switch management (RADIUS source)','ip address 10.0.99.2 255.255.255.0','no shutdown','exit',`ip default-gateway 10.0.99.1`,
   `interface ${ifName(k,acc,up.pa)}`,'description trunk to CORE-1','switchport mode trunk',`switchport trunk allowed vlan ${vlans.join(',')}`,'no shutdown','exit',
   ...portAuth(lp[0].l.pz,'PC-1'),...portAuth(lp[1].l.pz,'PC-2'),...portAuth(lp[2].l.pz,'PHONE-1 (IP phone, MAB)'),...portAuth(lp[3].l.pz,'PRN-1 (printer)')];
- typeConfig(k,acc,accLines());
+ if(JUN){
+  // Junos: VLANs by name, ethernet-switching on every port (the phone and printer ports sit in their VLANs: this lab
+  // applies RADIUS-assigned VLANs on Junos only to 802.1X logins, not to MAB), an access profile pointing at RADIUS, and per-port 802.1X
+  // with MAB (mac-radius), the guest VLAN for no supplicant, the reject VLAN for a failed login and the server-fail VLAN
+  const N=(port:string)=>ifName(k,acc,port),ports=lp.map(x=>x.l.pz);
+  typeConfig(k,acc,[...vlans.map(v=>`set vlans ${NAMES[v]} vlan-id ${v}`),`set vlans MGMT l3-interface irb.${VL.MGMT}`,
+   `set interfaces irb unit ${VL.MGMT} family inet address 10.0.99.2/24`,'set routing-options static route 0.0.0.0/0 next-hop 10.0.99.1',
+   `set interfaces ${N(up.pa)} description "trunk to CORE-1"`,`set interfaces ${N(up.pa)} unit 0 family ethernet-switching interface-mode trunk`,...vlans.map(v=>`set interfaces ${N(up.pa)} unit 0 family ethernet-switching vlan members ${NAMES[v]}`),
+   ...ports.flatMap((p,i)=>[`set interfaces ${N(p)} description "${['PC-1','PC-2','PHONE-1 (IP phone, MAB)','PRN-1 (printer)'][i]}"`,`set interfaces ${N(p)} unit 0 family ethernet-switching interface-mode access`,`set interfaces ${N(p)} unit 0 family ethernet-switching vlan members ${['DATA','DATA','VOICE','DEVICES'][i]}`]),
+   `set access radius-server 10.0.99.20 secret "${RADIUS_KEY}"`,'set access profile NAC authentication-order radius','set access profile NAC radius authentication-server 10.0.99.20',
+   'set protocols dot1x authenticator authentication-profile-name NAC',
+   ...ports.flatMap(p=>{const J=`set protocols dot1x authenticator interface ${N(p)}.0`;return [`${J} supplicant single`,`${J} mac-radius`,`${J} guest-vlan GUEST`,`${J} server-reject-vlan GUEST`,`${J} server-fail vlan-name CRITICAL`];})],{flavor:'junos'});
+ }else typeConfig(k,acc,accLines());
 
  // ── the RADIUS server learns the phone's and the printer's MAC addresses: read them as the switch sees them
+ // the design records the VLAN each port ends up in, so the lab's own health check reads the same answer the
+ // switch gives (`show authentication sessions`) instead of the static access VLAN underneath it
  const sess=createNetRuntime().authSessions?.(k.b,acc)??[];
  const macAt=(port:string)=>sess.find(s=>s.port===port)?.mac??'';
  const rdev=k.b.devices.find(d=>d.id===radius)!;
  (rdev.net as {services:{radius:{mab:{mac:string;vlan?:number}[]}}}).services.radius.mab=[{mac:macAt(lp[2].l.pz),vlan:VL.VOICE},{mac:macAt(lp[3].l.pz),vlan:VL.DEVICES}].filter(m=>m.mac);
+ {// re-read the sessions now that the MAB entries exist, and park each endpoint port in the VLAN it is authorised into
+  const after=createNetRuntime().authSessions?.(k.b,acc)??[];
+  for(const s2 of after)if(s2.vlan&&s2.vlan!==VL.DATA)k.access(acc,s2.port,s2.vlan);}
 
  for(const rk of k.b.racks)k.powerRack(rk.id);
  k.finishPower();k.opticItems();
  k.item('Core switch','switch',mk(SW),1,'Gateways and DHCP for every VLAN, and the guest ACL that keeps VLAN 900 out of the internal network.');
- k.item('Access switch','switch',mk(SW),1,'802.1X then MAB on every endpoint port, RADIUS-assigned VLANs, guest and critical fallbacks.');
+ k.item('Access switch','switch',mk(ACC),1,'802.1X then MAB on every endpoint port, RADIUS-assigned VLANs, guest and critical fallbacks.');
  k.item('RADIUS server','server',mk(SRV),1,'User accounts (802.1X) and MAC entries (MAB), each with the VLAN to assign.');
  k.item('File server','server',mk(SRV),1,'What an authorised user can reach and a guest cannot.');
  k.item('Desktop / printer stand-in','workstation',mk(PC),3,'PC-1 (valid account), PC-2 (unknown account) and PRN-1 (no supplicant; the catalog has no printer).');
  k.item('IP phone','phone',mk(PHONE),1,'No supplicant: let in by MAB, into the voice VLAN.');
 
  dr.title='Campus 802.1X network access control';
- dr.summary='Every access port authenticates before it forwards. PC-1 passes 802.1X and RADIUS places it in VLAN 10; the phone and the printer have no supplicant and are let in by MAB to VLAN 20 and VLAN 40; PC-2 is rejected and falls back to the guest VLAN, which cannot reach any internal address. When RADIUS stops answering, new sessions land in the critical VLAN instead of being locked out.';
+ dr.summary='Every access port authenticates before it forwards. PC-1 passes 802.1X and RADIUS places it in VLAN 10; the phone and the printer have no supplicant and are let in by MAB to VLAN 20 and VLAN 40; PC-2 is rejected and falls back to the guest / auth-fail VLAN 900, which cannot reach any internal address. When RADIUS stops answering, new sessions land in the critical VLAN instead of being locked out.';
  dr.topology='PC-1, PC-2, PHONE-1, PRN-1 ⇄ ACC-1 (802.1X / MAB) ⇄ CORE-1 ⇄ RADIUS-1, SRV-1';
  dr.vlans=vlans.map(v=>({id:v,name:NAMES[v],subnet:`${net(v)}.0/24`,gateway:`${net(v)}.1`,purpose:
-  v===VL.DATA?'Authenticated users (assigned by RADIUS)':v===VL.VOICE?'IP phones (MAB)':v===VL.DEVICES?'Printers and other headless devices (MAB)':v===VL.SERVERS?'Servers':v===VL.MGMT?'Switch management and RADIUS':v===VL.GUEST?'Failed or unknown endpoints: gateway only, no internal access':'Critical VLAN when RADIUS is unreachable'}));
+  v===VL.DATA?'Authenticated users (assigned by RADIUS)':v===VL.VOICE?'IP phones (MAB)':v===VL.DEVICES?'Printers and other headless devices (MAB)':v===VL.SERVERS?'Servers':v===VL.MGMT?'Switch management and RADIUS':v===VL.GUEST?'Guest / auth-fail: a rejected or unknown endpoint lands here — its gateway only, no internal access':'Critical VLAN when RADIUS is unreachable'}));
  dr.rationale.push(
   '`authentication order dot1x mab` tries 802.1X first and falls back to MAB only when the endpoint never answers EAPOL — a PC with a supplicant is never let in by its MAC.',
   'The VLAN comes from RADIUS (Tunnel-Private-Group-ID), not from the port: move PC-1 to any port and it still lands in VLAN 10.',
-  'A rejected login goes to the guest VLAN rather than being shut out: the user can still reach a portal or a helpdesk, but the guest ACL keeps them off every internal subnet.',
+  'A rejected login goes to the guest / auth-fail VLAN (900) rather than being shut out: the user can still reach a portal or a helpdesk, but the guest ACL keeps them off every internal subnet.',
   'The critical VLAN is the answer to "what if RADIUS is down?": without it, an outage of one server would stop every new login on the campus.',
   'MAB is the weakest method (a MAC can be copied), so MAB devices get their own VLANs with only the access they need.',
   'On a real desk the PC often plugs into the phone, and the port runs `authentication host-mode multi-domain` with a voice VLAN: one session for the phone (voice domain) and one for the PC (data domain). Here the phone has a port of its own.');
@@ -110,7 +130,7 @@ export function planDot1xNac(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
  dr.dhcp.push(pc1,pc2,phone,prn);
  dr.probes.push(
   {label:'PC-1 (802.1X, VLAN 10) reaches the file server',from:pc1,to:{dev:srv},expect:'reach'},
-  {label:'PC-2 (rejected, guest VLAN) cannot reach the file server',from:pc2,to:{dev:srv},expect:'block'},
+  {label:'PC-2 (rejected into guest / auth-fail VLAN 900) cannot reach the file server',from:pc2,to:{dev:srv},expect:'block'},
   {label:'PRN-1 (MAB, VLAN 40) reaches its gateway',from:prn,to:`${net(VL.DEVICES)}.1`,expect:'reach'});
  const byName=(b:Board,n:string)=>b.devices.find(d=>d.name===n)?.id??'';
  const chk=(label:string,ok:boolean,detail:string):Check=>({label:ok?label:`${label} — ${detail}`,ok});
@@ -120,7 +140,7 @@ export function planDot1xNac(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
   const one=(n:string,method:string,vlan:number,status='authorized')=>{const x=at(n);return chk(`${n}: ${method==='dot1x'?'802.1X':'MAB'} ${status} in VLAN ${vlan}`,Boolean(x&&x.method===method&&x.status===status&&x.vlan===vlan),x?`${x.method} ${x.status} VLAN ${x.vlan??'—'} (${x.reason})`:'no session');};
   const g=at('PC-2');
   return [one('PC-1','dot1x',VL.DATA),one('PHONE-1','mab',VL.VOICE),one('PRN-1','mab',VL.DEVICES),
-   chk(`PC-2: rejected and placed in the guest VLAN ${VL.GUEST}`,Boolean(g&&g.vlan===VL.GUEST),g?`${g.method} ${g.status} VLAN ${g.vlan??'—'} (${g.reason})`:'no session')];};
+   chk(`PC-2: rejected and placed in the guest / auth-fail VLAN ${VL.GUEST}`,Boolean(g&&g.vlan===VL.GUEST),g?`${g.method} ${g.status} VLAN ${g.vlan??'—'} (${g.reason})`:'no session')];};
  return Object.assign(dr,{extra});
 }
 export const DOT1X_NAC_DEVICES=['CORE-1','ACC-1','RADIUS-1','SRV-1','PC-1','PC-2','PHONE-1','PRN-1'] as const;
