@@ -109,3 +109,20 @@ with sync_playwright() as p:
  else:print('3D LED scan: no lit LED reachable at this zoom (2D attributes verified)')
  assert not L.errors,L.errors[:3];b.close()
 print(f'v43 LED attributes: {len(sysl)} system + {len(portl)} port LEDs tagged with look and device; 3D LED hover contract: passed')
+
+# ---- v43 QA: AP, phone and server (R760 UID + NIC) LEDs are hoverable at default zoom (hit pads) and every tip has a meaning
+with sync_playwright() as p:
+ b=launch(p);pg=b.new_page(viewport={'width':1440,'height':900},reduced_motion='reduce');L=Lab(pg);pg.set_default_timeout(8000)
+ L.load('Campus core / access');pg.wait_for_timeout(500)
+ pg.evaluate('b=>localStorage.setItem("network-atlas-builder-v1",b)',(Path(__file__).resolve().parent/'fixtures'/'led-ap-phone-server.json').read_text());pg.reload();pg.wait_for_selector('main.builder');pg.wait_for_timeout(1500)
+ leds=pg.evaluate("()=>[...document.querySelectorAll('[data-led]:not([data-led-pad])')].filter(e=>e.closest('[data-device]')).map(e=>{const r=e.getBoundingClientRect();return [e.dataset.led,e.closest('[data-device]').dataset.device,r.x+r.width/2,r.y+r.height/2]})")
+ assert {l[1] for l in leds}>={'srv','ap1','ph1'},leds
+ bad=[]
+ for led,dv,x,y in leds:
+  pg.mouse.move(5,5);pg.wait_for_timeout(100);pg.mouse.move(x,y);pg.wait_for_timeout(400)
+  t=pg.evaluate("()=>[...document.querySelectorAll('.led-tip,[class*=led-tip]')].map(e=>e.innerText).join(' | ')")
+  if 'LED' not in t or len(t.split('\n'))<3:bad.append((led,dv,t[:80]))
+ assert not bad,bad[:6]
+ assert pg.evaluate("()=>[...document.querySelectorAll('[data-led-pad]')].length")>0
+ assert not L.errors,L.errors[:3];b.close()
+print(f'v43 QA: {len(leds)} AP / phone / server LEDs hoverable with a meaning (hit pads, R760 UID): passed')

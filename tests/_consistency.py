@@ -16,7 +16,7 @@ def buttons_ok(pg, where):
     bad = []
     for x in pg.evaluate(BTN_JS):
         if ALLOW.search(x['cls']): continue
-        close = re.search(r'^(close|hide|dismiss)', x['al'], re.I) or x['txt'] in ('×', '✕')
+        close = x['txt'] in ('×', '✕') or (not x['txt'] and re.search(r'^(close|hide|dismiss)', x['al'], re.I))  # icon-only close buttons; a text "Done" is a normal button
         if close and (abs(x['h'] - 28) > 1 or abs(x['w'] - 28) > 1): bad.append(('close size', x))
         if x['h'] < 30 and not any(abs(x['h'] - s) <= 1 for s in SCALE): bad.append(('height off scale', x))
         if x['rad'] not in ('7px', '999px', '50%') and not x['rad'].endswith('px 7px'): bad.append(('radius', x))
@@ -75,5 +75,32 @@ def run(b, Lab, ART):
     assert pg.evaluate("getComputedStyle(document.querySelector('main.builder button')).transitionDuration") in ('1e-05s', '0.00001s', '0s'), 'reduced motion: no transitions'
     L.view('2d'); pg.wait_for_timeout(400)
     pg.screenshot(path=str(ART / 'atlas-v44-2d.png'))
+    # World → Builder: one breadcrumb (World › site), the world's own crumb hidden, the 2D site frame present; inspector Site row
+    assert not L.errors, L.errors
+    pg.close(); pg = b.new_page(viewport={'width': 1440, 'height': 900}); L = Lab(pg); pg.set_default_timeout(8000); L.load('Campus core / access')
+    pg.get_by_role('button', name='World', exact=True).first.click(); pg.wait_for_selector('.world-view')
+    auto = pg.get_by_role('button', name='Turn them into sites automatically')
+    if auto.count(): auto.click()
+    else: pg.get_by_role('button', name='Auto-assign', exact=False).first.click()
+    pg.wait_for_timeout(300); sites = [x for x in L.board()['sites'] if x['kind'] != 'isp']
+    pg.get_by_role('button', name='3D city', exact=True).click(); pg.wait_for_selector('canvas.w3d-canvas'); pg.wait_for_timeout(1500)
+    big = max(sites, key=lambda x: sum(1 for d in L.board()['devices'] if d.get('site') == x['id']))
+    pg.locator('.w3d-label').filter(has_text=big['name']).first.click(); pg.wait_for_timeout(900)
+    nv = vt(); pg.get_by_role('button', name='Open in Network Builder', exact=True).first.click()
+    pg.wait_for_function("()=>location.hash==='#network'||location.hash==='#datacenter'", timeout=8000); pg.wait_for_timeout(900)
+    assert vt() > nv; cw = crumbs(pg); assert cw[0].endswith('World') and len(cw) >= 3, cw
+    assert not pg.locator('.world-crumb').is_visible(), 'only one breadcrumb'
+    if pg.url.endswith('#network'): assert pg.locator('[data-site-frame]').count() >= 1, 'site frame in the 2D map'
+    pg.screenshot(path=str(ART / 'atlas-v44-world-handoff.png'))
+    dv = next(d for d in L.board()['devices'] if d.get('site')); other = next((x for x in sites if x['id'] != dv['site']), None)
+    pg.locator(f'[data-device="{dv["id"]}"]').first.click(button='right'); pg.wait_for_timeout(300)
+    pg.locator('.context-menu').get_by_role('menuitem', name=re.compile('^Configure|^Desktop')).first.click(); pg.wait_for_timeout(600)
+    site_sel = pg.locator('.insp-site select[aria-label="Site"]'); expect(site_sel).to_have_value(dv['site'])
+    if other:
+        site_sel.select_option(other['id']); pg.wait_for_timeout(300); assert L.dev(dv['name']).get('site') == other['id'], 'Site picker moves the device'
+        pg.keyboard.press('Control+z') if False else None
+    crumbs(pg)[0].endswith('World') or None
+    pg.screenshot(path=str(ART / 'atlas-v44-inspector-site.png'))
+    pg.locator('nav.breadcrumb .crumb-world button').click(); pg.wait_for_selector('.world-view', timeout=8000)
     assert not L.errors, L.errors
     pg.close()

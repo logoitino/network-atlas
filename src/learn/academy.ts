@@ -380,9 +380,22 @@ export function checkGenerated(id:string,b:Board,s:Session,now=Date.now()):{sess
 export const generatedAt=(id:string,tS:number,loadPct=0)=>{const inc=INC.get(id);return inc?incidentAt(inc,tS,loadPct):undefined;};
 /** Evidence trail from the session (commands typed) plus the event stream (rt.events) — input for timeToIdentify. */
 export function evidenceTrail(s:Session,b:Board,cmdOutputs:{device:string;line:string;output:string;t:number}[]=[]):Evidence[]{
- const ev:Evidence[]=cmdOutputs.map(c=>({t:c.t,source:'cli' as const,device:c.device,text:`${c.line}\n${c.output}`}));
- try{const rt=createNetRuntime() as {events?:(b:Board)=>{t:number;device:string;port?:string;text:string}[]};for(const e of rt.events?.(b)??[])ev.push({t:s.startedAt+e.t,source:'event',device:e.device,...(e.port?{port:e.port}:{}),text:e.text});}catch{/* no events */}
- return ev.sort((a,z)=>a.t-z.t);
+ const events:(Evidence&{mnemonic?:string})[]=[];
+ try{const rt=createNetRuntime() as {events?:(b:Board)=>{t:number;device:string;port?:string;text:string;mnemonic?:string}[]};for(const e of rt.events?.(b)??[])events.push({t:s.startedAt+e.t,source:'event',device:e.device,...(e.port?{port:e.port}:{}),text:e.text,...(e.mnemonic?{mnemonic:e.mnemonic}:{})});}catch{/* no events */}
+ // console output: drop log lines the console echoed that duplicate an event (same device + mnemonic + port, within a few seconds)
+ const cli:Evidence[]=cmdOutputs.map(c=>({t:c.t,source:'cli' as const,device:c.device,text:`${c.line}\n${dropEchoes(c.output,c.device,c.t,events)}`}));
+ return [...cli,...events.map(({mnemonic:_m,...e})=>e)].sort((a,z)=>a.t-z.t);
+}
+/** Mnemonic (FACILITY-SEV-NAME) and port of a log line, for matching console echoes to events. */
+export function logKey(line:string):{mnemonic?:string;port?:string}{
+ const m=/%([A-Z0-9_]+-[0-7]-[A-Z0-9_]+)/.exec(line)?.[1];const p=/\b(?:Interface |on |port )?((?:Gi|Te|Twe|Fo|Hu|Et|Ethernet|GigabitEthernet|TenGigabitEthernet|FastEthernet|ge-|xe-|et-|swp|Vlan|Port-channel|Po)[\w/.:-]*\d)/i.exec(line)?.[1];
+ return {...(m?{mnemonic:m}:{}),...(p?{port:p.replace(/[,.]$/,'')}:{})};
+}
+const normPort=(p?:string)=>(p??'').toLowerCase().replace(/^gigabitethernet/,'gi').replace(/^tengigabitethernet/,'te').replace(/^fastethernet/,'fa').replace(/^ethernet/,'eth').replace(/^port-channel/,'po');
+/** Remove console log lines that an event already reports (same device, mnemonic and port within `windowMs`). */
+export function dropEchoes(output:string,device:string,t:number,events:{device?:string;t:number;port?:string;text:string;mnemonic?:string}[],windowMs=5000):string{
+ return output.split('\n').filter(line=>{const k=logKey(line);if(!k.mnemonic)return true;
+  return !events.some(e=>e.device===device&&Math.abs(e.t-t)<=windowMs&&(e.mnemonic??logKey(e.text).mnemonic)===k.mnemonic&&normPort(e.port??logKey(e.text).port)===normPort(k.port));}).join('\n');
 }
 /** Events a learner can read as evidence on a broken board (each with its explanation key line). */
 export function incidentEvents(b:Board,max=12):{device:string;port?:string;text:string;message:string}[]{

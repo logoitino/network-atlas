@@ -19,3 +19,5 @@
 .led-tip button{justify-self:start;min-height:24px;padding:0 8px;font-size:var(--fs-xs,11px)}
 .lt-dot{display:inline-block;width:10px;height:10px;border-radius:999px;box-shadow:0 0 0 1px rgba(0,0,0,.2) inset}
 .ex-led{display:flex;align-items:center;gap:6px;margin:2px 0;font-weight:600}
+/* the LED tip never takes the pointer from the gear under it (right-click, drag); only its More button is clickable */
+.led-tip{pointer-events:none}.led-tip button{pointer-events:auto}

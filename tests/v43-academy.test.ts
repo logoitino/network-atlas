@@ -119,3 +119,15 @@ test('QA v43: dual-ISP how-to and lab offer Cisco / Arista / Juniper / Aruba, ea
  assert.ok(models().every(m=>/^c9/.test(m)));assert.ok(models('juniper').every(m=>/^ex/.test(m)));assert.ok(models('arista').every(m=>/^arista/.test(m)));assert.ok(models('aruba').every(m=>/cx/.test(m)));
  for(const v of ['arista','juniper','aruba']){const l=LAB_PRESETS.find(x=>x.id===`dual-isp-campus-${v}`)!;assert.ok(l,v);const b=l.make();assert.ok(b.devices.some(d=>d.name==='D-SW1'));}
 });
+
+import {dropEchoes,logKey} from '../src/learn/academy.ts';
+test('QA v43: the Academy log drops console echoes of a state change the event stream already reports',()=>{
+ const ev=[{device:'acc-2',t:10_000,port:'GigabitEthernet1/0/1',text:'Dec  8 17:40:01: %LINK-3-UPDOWN: Interface GigabitEthernet1/0/1, changed state to down',mnemonic:'LINK-3-UPDOWN'}];
+ const out=['show interfaces status','*Dec  8 17:40:01: %LINK-3-UPDOWN: Interface GigabitEthernet1/0/1, changed state to down','*Dec  8 17:40:02: %LINK-3-UPDOWN: Interface GigabitEthernet1/0/2, changed state to down','Gi1/0/1  notconnect'].join('\n');
+ const kept=dropEchoes(out,'acc-2',12_000,ev);
+ assert.doesNotMatch(kept,/GigabitEthernet1\/0\/1, changed state/,'the echo of the event is dropped');assert.match(kept,/GigabitEthernet1\/0\/2/,'a different port stays');assert.match(kept,/show interfaces status/);assert.match(kept,/notconnect/);
+ assert.match(dropEchoes(out,'acc-1',12_000,ev),/GigabitEthernet1\/0\/1, changed/,'another device keeps it');assert.match(dropEchoes(out,'acc-2',30_000,ev),/GigabitEthernet1\/0\/1, changed/,'outside the window it stays');
+ assert.equal(dropEchoes('%LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down','acc-2',10_000,[{...ev[0],port:undefined,mnemonic:undefined}]),'','short and long port names match; mnemonic read from the event text');
+ assert.deepEqual(logKey('%OSPF-5-ADJCHG: Process 1, Nbr 2.2.2.2 on GigabitEthernet0/0/0 from FULL to DOWN'),{mnemonic:'OSPF-5-ADJCHG',port:'GigabitEthernet0/0/0'});
+ const st=startTicket('pc2-no-network',0);const tr=evidenceTrail(st.session,st.board,[{device:'acc-2',line:'show logging',output:out,t:st.session.startedAt+1}]);assert.ok(tr.every(e=>e.text.length>0));
+});

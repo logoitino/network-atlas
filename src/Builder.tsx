@@ -105,7 +105,7 @@ import './path/path.css';
 import WorldView from './world/WorldView';
 import {WorldCrumb,SiteFrames} from './world/WorldCrumb';
 import './world/world.css';
-import {devicesIn,importAsSiteDetailed} from './world/sites';
+import {devicesIn,importAsSiteDetailed,assignToSite} from './world/sites';
 import {siteWarnings} from './world/infra';
 import {DcHall3D} from './dc/DcHall3D';
 import './dc/dc.css';
@@ -508,6 +508,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     the scene's canvas takes keyboard focus unless the user is typing somewhere */
  useEffect(()=>{const typingNow=()=>{const a=document.activeElement;return Boolean(a&&a!==document.body&&a.closest('input,textarea,select,[contenteditable],.terminal,.xterm,[role=dialog]'));};
   const grab=(c:Element|null)=>{if(c instanceof HTMLCanvasElement&&!typingNow()&&document.activeElement!==c){if(c.tabIndex<0)c.tabIndex=0;c.focus({preventScroll:true});}};
+  const is3d=view==='network'?net3d:view==='dc'?three:false;if(!is3d)return;
   const t=window.setTimeout(()=>grab(document.querySelector('main.builder .scene canvas, main.builder canvas')),350);
   const over=(e:PointerEvent)=>{const c=e.target as Element|null;if(c?.tagName==='CANVAS'&&c.closest('main.builder'))grab(c);};
   window.addEventListener('pointerover',over,true);return()=>{window.clearTimeout(t);window.removeEventListener('pointerover',over,true);};
@@ -2092,7 +2093,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const crumbSel=focus?('id' in focus?at(board,focus.id):at(board,focus.device)):pick?at(board,pick):undefined;
  /* v44: one breadcrumb for where you are — World › site (when you came from the city) › workspace › view › device › port › panel */
  const wr=worldReturnNow;
- const worldCrumbs:{label:string;run?:()=>void;cls?:string}[]=!worldMode&&wr?[{label:'World',cls:'crumb-world',run:()=>{worldReturn.back();onNavigate?.('world');}},{label:wr.siteName}]:[];
+ const worldCrumbs:{label:string;run?:()=>void;cls?:string}[]=!worldMode&&wr?[{label:'World',cls:'crumb-world',run:()=>{worldReturn.back();onNavigate?.('world');}},{label:wr.zone?`${wr.siteName} · ${wr.zone}`:wr.siteName}]:[];
  const crumbs0:{label:string;run?:()=>void;cls?:string}[]=worldMode?[{label:'World'}]:view==='network'?[{label:'Network Builder',run:()=>{setFocus(null);setPick('');}},{label:diagramShown?'Diagram':show2D?'2D map':'3D bench'},...(crumbSel?[{label:crumbSel.name}]:[]),...(focus?.kind==='port'&&crumbSel?[{label:realPortName(crumbSel,focus.port)}]:[])]
   :[{label:'Data Center',run:()=>{setFocus(null);setPick('');}},...(board.sites?.find(x=>x.kind==='datacenter')?[{label:board.sites!.find(x=>x.kind==='datacenter')!.name}]:[]),{label:dcFloor?'Data hall floor plan':three?'3D racks':`Rack elevation (${dcSide})`},
    ...(crumbSel?.rack?[{label:board.racks.find(r=>r.id===crumbSel.rack)?.name??'Rack',run:()=>{setFocus(null);}},{label:crumbSel.zeroU?`0U ${crumbSel.zeroU.side}`:`U${crumbSel.unit}`},{label:crumbSel.name}]:crumbSel?[{label:'Staging bench'},{label:crumbSel.name}]:[])];
@@ -2289,6 +2290,12 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     <span className="inspector-spacer"/>
     <button className="inspector-close" aria-label="Close inspector" onClick={()=>{setFocus(null);setLiveOpen(false);}}>Done</button>
    </div>
+   {/* v44: the device's site (building) in the World, with a picker to move it — same API as the World device card (assignToSite) */}
+   {board.sites?.length?(()=>{const st=board.sites!.find(x=>x.id===focusDevice.site);const zones=(st?.zones??[]).filter(z=>z.kind!=='yard');
+    return <div className="insp-site" role="group" aria-label="Site"><label><span>Site</span><select aria-label="Site" value={focusDevice.site??''} onChange={e=>{const v=e.target.value||null;update(assignToSite(board,[focusDevice.id],v),v?`${focusDevice.name} moved to ${board.sites!.find(x=>x.id===v)?.name??'site'}.`:`${focusDevice.name} is no longer in a site.`);}}>
+      <option value="">— Not in a site —</option>{board.sites!.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+     {st&&zones.length>0&&<label><span>Room</span><select aria-label="Room" value={focusDevice.zone??''} onChange={e=>update(assignToSite(board,[focusDevice.id],st.id,e.target.value||undefined),`${focusDevice.name} → ${st.name}${e.target.value?` · ${zones.find(z=>z.id===e.target.value)?.name??''}`:''}.`)}><option value="">Any room</option>{zones.map(z=><option key={z.id} value={z.id}>{z.name}</option>)}</select></label>}
+     {st&&<button type="button" className="ghost" title="Show this site in the 3D city" onClick={()=>onNavigate?.('world')}>Show in World</button>}</div>;})():null}
    {/* v41 QA: Why? chips sit on their own row under the tabs (in the tab bar they squeezed into a tall clipped column) */}<div className="insp-why"><WhyChips level={level} items={focus?.kind==='port'?whyForPort(board,focusDevice.id,focus.port,level):whyForDevice(board,focusDevice,level)}/></div>
    {(()=>{let n=0;try{n=noNetCfg(focusDevice)||isHost(focusDevice)?0:unsavedCount(focusDevice);}catch{n=0;}return n>0?<div className="unsaved-bar" role="region" aria-label="Unsaved changes"><span>● {n} unsaved change{n===1?'':'s'} — lost if {focusDevice.name} reloads</span><button onClick={()=>setDiffFor(focusDevice.id)}>Review</button><button className="primary" onClick={()=>runCommands({device:focusDevice.id,lines:['end','write memory']})}>Save</button></div>:null;})()}
    {(()=>{const tips=[<Fragment key="adv">{!(exState&&guideOpen)&&!buildGuide&&!swapJob&&!walk&&(()=>{const adv=allAdvice.filter(a=>a.target.device===focusDevice.id&&(focus.kind!=='port'||!a.target.port||a.target.port===focus.port)).sort((a,b)=>Number(focus.kind==='port'&&b.target.port===focus.port)-Number(focus.kind==='port'&&a.target.port===focus.port)||b.priority-a.priority);return adv.length?<NextStepCard board={board} advice={adv} level={level} dismissed={adviceDone} onDismiss={dismissAdvice}
@@ -2378,7 +2385,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   for(const m of (ls??sc).querySelectorAll('.map-stage'))t(m,'has-swap',Boolean(m.querySelector(':scope > .dnd-swap')));
  });
  return <main className="builder full-lab" data-tool={spacePan?'pan':toolMode} data-tier={ob.tier} data-first-run={ob.firstRun&&!ob.firstRun.done?'on':undefined}>
-  {!worldMode&&<WorldCrumb onBack={()=>onNavigate?.('world')}/>}
+  {!worldMode&&<WorldCrumb fadeOnly onBack={()=>onNavigate?.('world')}/>} {/* v44: the builder breadcrumb carries World › site; WorldCrumb keeps only its cross-fade */}
   <div className={`lab-stage workflow-stage${wideDock?' wide-dock':''}${mountTools?'':' tools-closed'}${chassisOpen?' is-chassis':''}${desk&&!chassisOpen?` ws-on ws-tray-${ws.tray.mode==='float'?'float':ws.tray.edge} ws-rail-${ws.rail.mode==='float'?'float':ws.rail.edge} ws-insp-${ws.inspector.maximized?'max':ws.inspector.mode==='float'?'float':ws.inspector.edge}${ws.inspector.collapsed?' ws-insp-collapsed':''}${trayOpen?'':' ws-tray-collapsed'}`:''}`} style={desk?{['--ws-tray' as string]:`${ws.tray.size}px`,['--ws-insp' as string]:`${ws.inspector.size}px`}:undefined}>
    {desk&&<div className="ws-layer" ref={wsLayer}><SnapOverlay/></div>}
    <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void openFile(f);}}/>

@@ -56,7 +56,7 @@ export function ExplainLayer({board,rt,level,deviceOf,onType,onFix,onWhy}:{board
      pointer counts; leaving them clears the tip (pointermove, not pointerover, so moving inside one faceplate updates) */
   let raf=0;const move=(e:PointerEvent)=>{if(raf)return;const x=e.clientX,y=e.clientY,t=e.target as Element|null;raf=requestAnimationFrame(()=>{raf=0;
    if(!t||t.closest('.led-tip,.explain-card')||t.tagName==='CANVAS')return;const host=t.closest('[data-device],.faceplate,.port-card,.rack-elev');
-   if(!host){return;}let best:Element|null=null,bd=49;for(const l of host.querySelectorAll('[data-led]')){const r=l.getBoundingClientRect();if(!r.width)continue;const dx=Math.max(r.left-x,0,x-r.right),dy=Math.max(r.top-y,0,y-r.bottom),d=dx*dx+dy*dy;if(d<bd){bd=d;best=l;}}
+   if(!host){return;}let best:Element|null=null,bd=20;for(const l of host.querySelectorAll('[data-led]')){const r=l.getBoundingClientRect();if(!r.width)continue;const dx=Math.max(r.left-x,0,x-r.right),dy=Math.max(r.top-y,0,y-r.bottom),d=dx*dx+dy*dy;if(d<bd){bd=d;best=l;}}
    if(best){const h=ledFrom(best);if(h){window.clearTimeout(ledOff.current);setLedHot(cur=>cur&&cur.led===h.led&&cur.device===h.device?cur:h);setHot(null);}}
    else setLedHot(cur=>cur&&cur.r.width!==2&&!document.querySelector('.led-tip:hover')?null:cur);});};
   window.addEventListener('pointermove',move,{passive:true});
@@ -69,7 +69,7 @@ export function ExplainLayer({board,rt,level,deviceOf,onType,onFix,onWhy}:{board
   window.addEventListener('atlas:explain',req);
   const click=(e:MouseEvent)=>{const le=(e.target as Element|null)?.closest?.('[data-led]');if(!le||!e.altKey)return;const h=le.tagName==='CANVAS'?ledHot:ledFrom(le);if(h){e.preventDefault();e.stopPropagation();openLed(h);}};
   window.addEventListener('click',click,true);
-  const down=(e:PointerEvent)=>{if(card&&!cardRef.current?.contains(e.target as Node)&&!btn.current?.contains(e.target as Node))setCard(null);};
+  const down=(e:PointerEvent)=>{if(!(e.target as Element|null)?.closest?.('.led-tip'))setLedHot(null);if(card&&!cardRef.current?.contains(e.target as Node)&&!btn.current?.contains(e.target as Node))setCard(null);};
   window.addEventListener('pointerover',over,true);window.addEventListener('keydown',key,true);window.addEventListener('focusin',focus,true);window.addEventListener('pointerdown',down,true);
   return()=>{window.removeEventListener('pointerover',over,true);window.removeEventListener('keydown',key,true);window.removeEventListener('focusin',focus,true);window.removeEventListener('pointerdown',down,true);window.removeEventListener('atlas:explain',req);window.removeEventListener('click',click,true);window.removeEventListener('pointermove',move);cancelAnimationFrame(raf);};});
  const [pos,setPos]=useState<{left:number;top:number}|null>(null);
