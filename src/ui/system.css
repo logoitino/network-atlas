@@ -122,3 +122,5 @@ main.builder .dc-floor-host{display:flex;flex-direction:column;background:#f6f9f
 main.builder .dc-floor-host>.dc-root{flex:1 1 auto;min-height:0;height:auto}
 main.builder .dc-floor-host .dc-setup-wrap{flex:1 1 auto;min-height:0;overflow:auto;display:grid;align-content:center;justify-items:center}
 main.builder .dc-floor-host .dc-setup-wrap .dc-setup{margin:24px auto;width:min(1000px,100%)}
+/* v51 QA P2: the folded Construct bar reads clearly (dark ink on its white pill) */
+main.builder .dc-setup-bar,main.builder .dc-setup-bar b,main.builder .dc-setup-bar span{color:#14232b}

@@ -551,9 +551,17 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const siteBlockers=useRef<()=>DOMRect[]>(()=>[]);
  /* v48 re-check P2: the floating live-guide card never covers a site's name plate — it moves to the other bottom corner */
  useLayoutEffect(()=>{const lg=document.querySelector('main.builder .live-guide') as HTMLElement|null;if(!lg)return;
-  const place=()=>{if(!lg.isConnected)return;const over=()=>{const r=lg.getBoundingClientRect();return [...document.querySelectorAll('main.builder .site-plate')].some(e=>{const q=e.getBoundingClientRect();return q.width>0&&r.left<q.right&&r.right>q.left&&r.top<q.bottom&&r.bottom>q.top;});}; /* plates only: a card over a hull's border line is fine, over its name is not */
-   const opts=[[],['lg-flip'],['lg-hflip'],['lg-flip','lg-hflip']];lg.classList.remove('lg-left','lg-flip','lg-hflip');if(!over())return;
-   for(const o of opts.slice(1)){lg.classList.remove('lg-flip','lg-hflip');lg.classList.add(...o);if(!over())return;}lg.classList.remove('lg-flip','lg-hflip');}; /* the other corners, in turn, until one covers no plate */
+  const place=()=>{if(!lg.isConnected)return;
+   /* plates first (a card over a hull's border line is fine, over its name is not); v51 QA P2: in the Data Center the rack devices
+      too (staging-bench PCs and phones) — the first corner that covers nothing, else the one that covers least */
+   const dc=Boolean(document.querySelector('main.builder .rack-elevation, main.builder [data-view=dc]'))||tour2d.current?.view==='dc';
+   const cost=()=>{const r=lg.getBoundingClientRect();const hit=(q:DOMRect)=>q.width>0&&r.left<q.right&&r.right>q.left&&r.top<q.bottom&&r.bottom>q.top;
+    let n=0;for(const e of document.querySelectorAll('main.builder .site-plate'))if(hit(e.getBoundingClientRect()))n+=1000;
+    if(dc)for(const e of document.querySelectorAll('main.builder g.schematic-device')){const q=e.getBoundingClientRect();if(!hit(q)||q.height>window.innerHeight*.5)continue; /* a whole rack is not one device */
+     n+=Math.max(0,Math.min(r.right,q.right)-Math.max(r.left,q.left))*Math.max(0,Math.min(r.bottom,q.bottom)-Math.max(r.top,q.top))/(q.width*q.height);}return n;}; /* the share of each device covered */
+   const opts=[[],['lg-flip'],['lg-hflip'],['lg-flip','lg-hflip']];let best:string[]=[],bc=Infinity;
+   for(const o of opts){lg.classList.remove('lg-left','lg-flip','lg-hflip');if(o.length)lg.classList.add(...o);const c=cost();if(c<bc){bc=c;best=o;}if(c===0)break;}
+   lg.classList.remove('lg-flip','lg-hflip');if(best.length)lg.classList.add(...best);};
   place();const t1=window.setTimeout(place,700),t2=window.setTimeout(place,1600);return ()=>{window.clearTimeout(t1);window.clearTimeout(t2);};});
  useLayoutEffect(()=>{const bar=document.querySelector('main.builder .map-stage > .sel-bar:not(.sel-bar-3d)') as HTMLElement|null;if(!bar)return;
   /* v48 QA P2-2: what matters is a site's name plate and its border line (the frame's inside is just map) — try the top spot,
@@ -584,20 +592,35 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const BG='.scene,.stage-fill,.rack-webgl,.lab-stage,main.builder,body,html,.dc-floor-host,.dc-root,.dc-canvas,.map-stage,.builder-diagram';
   /* the stage's own UI, found once per placement by hit-testing a 16 px grid: each hit climbs to its top-level box (the child of a
      background container), so a toolbar, a tip chip or the DC setup sheet counts as one rectangle */
+  /* v51 QA P1-1: what counts as an obstacle — anything you can use or read: controls, devices and rack slots (also inside the map's
+     SVG), sheets, guide cards, toasts; plain backgrounds and the empty 3D canvas are free */
+  const MEAN='button,a[href],input,select,textarea,summary,label,[role=button],[role=tab],[role=slider],[role=menuitem],[tabindex]:not([tabindex="-1"]),[data-device],[data-slot],[data-port],.dc-cab,.dc-setup,.dc-setup-sheet,.teach-toast,.status-toast,.live-guide,.map-card,.pro-tip,.next-step,.tour-card';
   const obstacles=(st:DOMRect,band:(x:number,y:number)=>boolean,step=20)=>{const seen=new Set<Element>(),out:DOMRect[]=[];for(let y=st.top+2;y<st.bottom;y+=step)for(let x=st.left+2;x<st.right;x+=step){if(!band(x,y))continue;
-    for(const e of document.elementsFromPoint(x,y)){if(e===el||el.contains(e))continue;if(e.tagName==='CANVAS'||e.closest('svg')||e.matches(BG))break;
-     let r:Element=e;while(r.parentElement&&!r.parentElement.matches(BG))r=r.parentElement;if(!seen.has(r)){seen.add(r);out.push(r.getBoundingClientRect());}break;}}return out;};
+    for(const e of document.elementsFromPoint(x,y)){if(e===el||el.contains(e))continue;if(e.tagName==='CANVAS')break;
+     const m=e.closest(MEAN);let r:Element|null=m&&!m.matches(BG)?m:null;
+     if(!r&&!e.closest('svg')&&!e.matches(BG)){r=e;while(r.parentElement&&!r.parentElement.matches(BG))r=r.parentElement;}
+     if(!r)break; /* a bare background or map line: free */
+     if(!seen.has(r)){seen.add(r);out.push(r.getBoundingClientRect());}break;}}return out;};
   const place=()=>{const st=(document.querySelector('.scene.full-canvas')??document.querySelector('main.builder'))?.getBoundingClientRect();if(!st)return;
-   const w=el.offsetWidth,h=el.offsetHeight,m=12,g=6;el.style.pointerEvents='none';
+   if(el.matches(':hover,:focus-within,.open'))return; /* never move a card the learner is using */
+   el.classList.remove('di-pill');const w=el.offsetWidth,h=el.offsetHeight,m=12,g=6;el.style.pointerEvents='none';
    /* a re-check (UI came or went) first looks only under the card itself: still clear → stay */
-   const cur=el.getBoundingClientRect();if(el.style.top&&cur.width){const here=obstacles(st,(x,y)=>x>=cur.left-g&&x<=cur.right+g&&y>=cur.top-g&&y<=cur.bottom+g,12);if(!here.length){el.style.pointerEvents='';return;}}
+   const cur=el.getBoundingClientRect();if(el.style.top&&cur.width&&!el.dataset.pill){const here=obstacles(st,(x,y)=>x>=cur.left-g&&x<=cur.right+g&&y>=cur.top-g&&y<=cur.bottom+g,12);if(!here.length){el.style.pointerEvents='';return;}}
    /* only the bands the card can sit in are scanned: the right and left columns, the top and bottom rows */
    const bw=w+m+g+56,bh=h+m+g;const obs=obstacles(st,(x,y)=>x>=st.right-bw||x<=st.left+bw||y<=st.top+bh||y>=st.bottom-bh);
    const area=(x:number,y:number)=>obs.reduce((a,r)=>a+Math.max(0,Math.min(x+w+g,r.right)-Math.max(x-g,r.left))*Math.max(0,Math.min(y+h+g,r.bottom)-Math.max(y-g,r.top)),0);
    const cands:[number,number][]=[];for(let y=st.top+m;y+h<=st.bottom-m;y+=14)cands.push([st.right-w-m,y]);for(let x=st.right-w-m-40;x>=st.left+m;x-=32)cands.push([x,st.top+m]);
    for(let y=st.top+m;y+h<=st.bottom-m;y+=14)cands.push([st.left+m+56,y]);for(let x=st.right-w-m-40;x>=st.left+m;x-=32)cands.push([x,st.bottom-h-m]);
-   let ok=cands[0]??[st.right-w-m,st.top+m],best=Infinity;for(const c of cands){const k=area(c[0],c[1]);if(k<best){best=k;ok=c;}if(k===0)break;} /* the first clear spot, else the one that covers least */
-   el.style.pointerEvents='';el.style.left=`${Math.round(ok[0])}px`;el.style.top=`${Math.round(ok[1])}px`;el.style.right='auto';};
+   let ok=cands[0]??[st.right-w-m,st.top+m],best=Infinity;for(const c of cands){const k=area(c[0],c[1]);if(k<best){best=k;ok=c;}if(k===0)break;} /* the first clear spot… */
+   /* …else it becomes a small pill ("access-1 ▸") in the clearest small spot, and opens on hover / click */
+   if(best>0){el.classList.add('di-pill');el.dataset.pill='1';const pw=el.offsetWidth,ph=el.offsetHeight;const areaP=(x:number,y:number)=>obs.reduce((a,r)=>a+Math.max(0,Math.min(x+pw+g,r.right)-Math.max(x-g,r.left))*Math.max(0,Math.min(y+ph+g,r.bottom)-Math.max(y-g,r.top)),0);
+    const pc:[number,number][]=[];for(let y=st.top+m;y+ph<=st.bottom-m;y+=10)pc.push([st.right-pw-m,y],[st.left+m+56,y]);for(let x=st.right-pw-m;x>=st.left+m;x-=24)pc.push([x,st.top+m],[x,st.bottom-ph-m]);
+    best=Infinity;for(const c of pc){const k=areaP(c[0],c[1]);if(k<best){best=k;ok=c;}if(k===0)break;}}else delete el.dataset.pill;
+   el.style.pointerEvents='';
+   if(el.dataset.pill){const pw=el.offsetWidth,ph=el.offsetHeight,rightSide=ok[0]+pw/2>st.left+st.width/2,low=ok[1]+ph/2>st.top+st.height/2; /* a pill opens toward the stage's middle */
+    el.style.left=rightSide?'auto':`${Math.round(ok[0])}px`;el.style.right=rightSide?`${Math.round(window.innerWidth-ok[0]-pw)}px`:'auto';
+    el.style.top=low?'auto':`${Math.round(ok[1])}px`;el.style.bottom=low?`${Math.round(window.innerHeight-ok[1]-ph)}px`:'auto';}
+   else{el.style.left=`${Math.round(ok[0])}px`;el.style.top=`${Math.round(ok[1])}px`;el.style.right='auto';el.style.bottom='auto';}};
   place();window.requestAnimationFrame(place);const ts=[500,1200,2500].map(d=>window.setTimeout(place,d)); /* other floating UI settles late (the stepper moves clear of the view cube) */
   /* and whenever floating UI appears or goes (a tip, a guide card): debounced, element additions/removals only */
   let deb=0;const mo=new MutationObserver(()=>{window.clearTimeout(deb);deb=window.setTimeout(place,500);});const host=document.querySelector('main.builder');if(host)mo.observe(host,{childList:true,subtree:true});
@@ -832,14 +855,13 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  /* v51: the right panel's collapsible sections start open while there is room for them (in order), so the panel's height is
     used; a section the learner closed stays closed */
  const userClosed=useRef(new Set<string>());
- useEffect(()=>{const form=dockScroll.current;if(!form||!mountTools)return;let auto=false;
+ useLayoutEffect(()=>{const form=dockScroll.current;if(!form||!mountTools)return; /* v51 QA P1-3: before the first paint — no closed→open flash */
   const keyOf=(d:HTMLDetailsElement)=>(d.querySelector('summary')?.textContent??'').replace(/·.*$/,'').trim();
-  const onToggle=(e:Event)=>{const d=e.target as HTMLDetailsElement;if(!auto&&d.tagName==='DETAILS'&&!d.open)userClosed.current.add(keyOf(d));if(!auto&&d.tagName==='DETAILS'&&d.open)userClosed.current.delete(keyOf(d));};
+  const onToggle=(e:Event)=>{const d=e.target as HTMLDetailsElement;if(d.tagName!=='DETAILS')return;if(d.dataset.autoOpen){delete d.dataset.autoOpen;return;}if(!d.open)userClosed.current.add(keyOf(d));else userClosed.current.delete(keyOf(d));};
   form.addEventListener('toggle',onToggle,true);
   const fill=()=>{const sc=(()=>{for(let e:HTMLElement|null=form;e;e=e.parentElement){const o=getComputedStyle(e).overflowY;if((o==='auto'||o==='scroll')&&e.clientHeight>0)return e;}return null;})();if(!sc)return;
-   auto=true;for(const d of [...form.querySelectorAll<HTMLDetailsElement>(':scope details:not([open])')]){if(d.parentElement?.closest('details'))continue;if(userClosed.current.has(keyOf(d)))continue;d.open=true;if(sc.scrollHeight>sc.clientHeight+1){d.open=false;break;}}
-   window.setTimeout(()=>{auto=false;},0);};
-  const t=window.setTimeout(fill,60);return ()=>{window.clearTimeout(t);form.removeEventListener('toggle',onToggle,true);};
+   for(const d of [...form.querySelectorAll<HTMLDetailsElement>(':scope details:not([open])')]){if(d.parentElement?.closest('details'))continue;if(userClosed.current.has(keyOf(d)))continue;d.dataset.autoOpen='1';d.open=true;if(sc.scrollHeight>sc.clientHeight+1){d.open=false;delete d.dataset.autoOpen;break;}}};
+  fill();return ()=>{form.removeEventListener('toggle',onToggle,true);};
  },[mountTools,tool,Boolean(focus),view,dcFloor,pick]);// eslint-disable-line react-hooks/exhaustive-deps
 
  // v32 perf: auto-save. Edits are saved as they land (several in one tick coalesce into one write); only a sustained
@@ -3243,8 +3265,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      <div className="role-legend">{[...new Set(board.devices.map(v=>deviceRole(v,board)))].slice(0,10).map(r=>{const s=ROLE_STYLE[r as Role];return <span key={r} title={s.label}><svg width="16" height="16" viewBox="-9 -9 18 18" aria-hidden="true"><circle r="9" fill={s.color}/><g transform="translate(-6.5 -6.5) scale(.54)"><path d={s.icon} fill="none" stroke={s.ink} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></g></svg>{s.label}</span>;})}</div>
      <button className="legend-x" aria-label="Hide legend" onClick={()=>setLegendOpen(false)}>×</button>
     </div>}
-    {view==='dc'&&!chassisOpen&&!focusCard&&!(mountTools&&!ws.inspector.collapsed)&&pick&&at(board,pick)&&(()=>{const dv=at(board,pick)!;return <aside key={`${dcFloor?"floor":three?"3d":"2d"}:${dv.id}`} ref={placeFloat} className="di-float" aria-label="Device identity">{devHeader(dv)}
-     <div className="di-float-acts">{!noNetCfg(dv)&&<button type="button" className="primary" onClick={()=>openConfig(dv.id,'config')}>Configure</button>}{hasFacilityPanel(dv)&&<button type="button" className="primary" onClick={()=>openConfig(dv.id,'config')}>Facility</button>}{!noNetCfg(dv)&&<button type="button" onClick={()=>openCLI(dv.id)}>CLI</button>}<button type="button" onClick={()=>openConfig(dv.id,'physical')}>Physical</button><button type="button" className="ghost" aria-label="Clear the selection" onClick={()=>setPick('')}>×</button></div></aside>;})()}
+    {view==='dc'&&!chassisOpen&&!focusCard&&!(mountTools&&!ws.inspector.collapsed)&&pick&&at(board,pick)&&(()=>{const dv=at(board,pick)!;return <aside key={`${dcFloor?"floor":three?"3d":"2d"}:${dv.id}`} ref={placeFloat} className="di-float" aria-label="Device identity"><button type="button" className="di-pill-chip" aria-label={`${dv.name}: show the device card`} onClick={e=>{const a=(e.currentTarget as HTMLElement).parentElement;a?.classList.toggle('open');}}><i className="di-dot" aria-hidden="true"/>{dv.name} <span aria-hidden="true">▸</span></button><div className="di-float-body">{devHeader(dv)}
+     <div className="di-float-acts">{!noNetCfg(dv)&&<button type="button" className="primary" onClick={()=>openConfig(dv.id,'config')}>Configure</button>}{hasFacilityPanel(dv)&&<button type="button" className="primary" onClick={()=>openConfig(dv.id,'config')}>Facility</button>}{!noNetCfg(dv)&&<button type="button" onClick={()=>openCLI(dv.id)}>CLI</button>}<button type="button" onClick={()=>openConfig(dv.id,'physical')}>Physical</button><button type="button" className="ghost" aria-label="Clear the selection" onClick={()=>setPick('')}>×</button></div></div></aside>;})()}
     {ctx&&ctxItems.length>0&&<ContextMenu x={ctx.x} y={ctx.y} title={ctxTitle} items={ctxItems} onClose={()=>setCtx(null)}/>}
     {/* v34: bottom dock — below the map, never over its centre */}
     {dockOpen&&!chassisOpen&&!floorMode&&<BottomDock tab={dockTab} setTab={t=>{setDockTab(t);if(t==='events')setEvUnread(0);if(t==='check'&&!board.activity){setActivityView(false);setActivityAuthor(false);}}} onClose={()=>setDockOpen(false)} height={dockH} setHeight={setDockH} escIdle={()=>escIdle.current()} restore={dockRestore}

@@ -100,3 +100,12 @@ main.builder svg.builder-diagram [data-tour-pulse] :is(.faceplate,.far-face){ani
 .di-flow .di-float-acts{padding:6px 2px 0}
 @media (prefers-reduced-motion:reduce){.di-flow .di-head{animation:none}}
 .di-float{right:auto}
+
+/* v51 QA P1-1: no clear spot → the card shrinks to a pill that opens on hover / focus / click */
+.di-float .di-pill-chip{display:none}
+.di-float.di-pill{width:auto;padding:0;border-radius:999px}
+.di-float.di-pill .di-pill-chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border-radius:999px;border:1px solid color-mix(in srgb,var(--hl-selected) 55%,#cfd9de);background:#fff;color:#14232b;font:600 12px/1 inherit;cursor:pointer;box-shadow:inset 3px 0 0 var(--hl-selected)}
+.di-float.di-pill .di-pill-chip .di-dot{width:8px;height:8px;border-radius:50%;background:var(--hl-selected)}
+.di-float.di-pill .di-float-body{display:none}
+.di-float.di-pill:is(:hover,:focus-within,.open){width:min(360px,calc(100vw - 32px));border-radius:14px;padding:4px 4px 8px;z-index:45}
+.di-float.di-pill:is(:hover,:focus-within,.open) .di-float-body{display:block}

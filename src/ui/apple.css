@@ -149,3 +149,9 @@ main.builder .live-guide.lg-hflip.at-bl,main.builder .live-guide.lg-hflip.at-tl{
 /* v50: context-menu submenus open on the side that fits */
 .context-menu.flip-x .menu-list.sub{left:auto!important;right:100%;margin:0 2px 0 0}
 .context-menu.flip-y .menu-list.sub{top:auto!important;bottom:-5px}
+/* v51 QA P1-2: teaching toasts stay above panels and clear of the Mission guide (they sit to its left) */
+main.builder .teach-toast{z-index:24}
+main.builder:has(aside.mission-host) .teach-toast:not(.docked):not(.shift){right:calc(min(400px,100% - 16px) + var(--sp-2,8px) + 14px)!important;width:min(360px,calc(100% - 560px));min-width:240px}
+/* v51 QA P2: the Mission guide is as tall as its content (up to the stage), not a column with a blank lower third */
+main.builder aside.mission-host{bottom:auto;max-height:calc(100% - 2 * var(--sp-2,8px))}
+main.builder aside.mission-host>*{flex:0 1 auto}
