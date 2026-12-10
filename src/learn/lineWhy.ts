@@ -12,6 +12,23 @@ const STRUCT:R[]=[
  [/^(write( memory)?|copy running-config startup-config|wr)$/,'Save the running configuration so it survives a reload.'],[/^exit-address-family$/,'Leave the address-family block.'],
 ];
 const LINES:R[]=[
+ // host networking (before the router rules: `ip route add default` is a host's gateway, not a router's static route)
+ [/^ip route add default|^route add 0\.0\.0\.0/,'The server\'s default gateway — the SVI or firewall interface for its VLAN.'],
+ [/^ip -br addr|^ip addr show|^ip a$/,'List the interfaces and their addresses — confirm the address landed on the right one.'],[/^resolvectl status/,'Show which DNS servers each interface uses.'],[/^ss -tlnp/,'List the listening TCP ports and which program owns each — proves the service is up.'],
+ [/^cat \/proc\/net\/bonding/,'Show the bond’s mode and each member’s link state.'],
+ [/^nmcli con(nection)? add type bond/,'NetworkManager: create the bond as a saved connection, so it survives a reboot.'],[/^nmcli con(nection)? add type ethernet .*(master|port-type bond)/,'NetworkManager: enslave this NIC to the bond (saved).'],
+ [/^nmcli con(nection)? mod(ify)? .*ipv4/,'NetworkManager: the bond’s static address, gateway and DNS — saved, unlike `ip addr`.'],[/^nmcli con(nection)? up/,'Activate the saved connection now.'],[/^nmcli (device|dev) status|^nmcli con(nection)? show/,'Check NetworkManager’s view of the interfaces.'],
+ [/^netplan (apply|try)/,'Apply the netplan file (persistent configuration on Ubuntu).'],
+ // FortiOS / PAN-OS / Junos specifics
+ [/^config system global$/,'FortiOS: global system settings (the hostname lives here).'],[/^config router static$/,'FortiOS: the static routing table.'],
+ [/^set dst 0\.0\.0\.0 0\.0\.0\.0$/,'The default route — every destination not known locally.'],[/^set dst /,'The destination network of this static route.'],[/^set device /,'Which interface the route (or rule) leaves by.'],[/^set gateway /,'The next hop for this route.'],
+ [/^config firewall vip$/,'FortiOS virtual IP: publish an inside server on a public address (destination NAT).'],[/^set extip /,'The public address the internet connects to.'],[/^set mappedip /,'The real (DMZ) address the firewall translates it to.'],[/^set extintf /,'The outside interface the published traffic arrives on.'],[/^set (extport|mappedport|portforward)/,'Publish only this port, not the whole address.'],
+ [/^set name "?[\w-]+-(out|in)"?$|^set name "?[\w-]+-to-[\w-]+"?$/,'A clear rule name (source → destination) — it shows in every log line.'],
+ [/^set (interfaces \S+ description|interfaces \S+ unit \d+ description)/,'Label the interface so the next engineer knows what it connects to.'],
+ [/^set deviceconfig system hostname/,'PAN-OS: the firewall’s name.'],[/^set network interface ethernet \S+ layer3 ip/,'PAN-OS: give this layer-3 interface its address.'],[/^set network interface ethernet \S+ layer3/,'PAN-OS: make this a layer-3 (routed) interface.'],
+ [/^set network virtual-router .*static-route .*0\.0\.0\.0\/0|^set network virtual-router .*destination 0\.0\.0\.0\/0/,'PAN-OS: the default route toward the edge router.'],[/^set network virtual-router .*static-route/,'PAN-OS: a static route in the virtual router.'],[/^set network virtual-router \S+ interface/,'PAN-OS: put the interface in the virtual router so it can route.'],
+ [/^interface [Pp]ort-?channel ?\d+$|^interface Port-Channel\d+$/,'Select the bundle (port-channel) interface — settings here apply to all its members.'],[/^interface [Vv]lan ?\d+$/,'A VLAN interface (SVI) — the routed gateway for that VLAN.'],
+ [/^interface (\S+) ?$|^interface \S+$/,'Select the interface to configure — the lines below apply to it.'],
  // DHCP / DNS server roles (specific first)
  [/^ip helper-address/,'Relay DHCP: a host’s DHCP request is a broadcast and broadcasts stop at the gateway, so the SVI forwards it as unicast to the central DHCP server — one server for every VLAN instead of a DHCP pool on every switch.'],
  [/^powershell$/,'Start PowerShell — the Windows commands below are PowerShell cmdlets.'],
@@ -32,7 +49,7 @@ const LINES:R[]=[
  [/^no$/,'Answer “no” to the setup dialog — you configure by hand.'],
  // identity, access, management
  [/^(hostname|set hostname|set system host-name)\b/,'Give the device its name — it appears in the prompt, logs and neighbour tables.'],
- [/^enable secret\b/,'Protect privileged mode with a hashed password.'],[/^(no )?service password-encryption/,'Hide passwords typed in clear in the configuration (weak obfuscation only).'],
+ [/^enable secret\b/,'Protect privileged mode with a hashed password.'],[/^no service password-encryption$/,'Disable type-7 password obfuscation (passwords stay in clear text in the config — keep enabled in production).'],[/^service password-encryption$/,'Hide passwords typed in clear in the configuration (weak type-7 obfuscation only).'],
  [/^username .* (secret|password)|^set system login user|^user .* password|^set admin|^config system admin/,'A named local admin account — used for SSH and as a fallback when AAA is down.'],
  [/^(ip )?domain[- ]name|^dns domain|^set system domain-name/,'A domain name is needed to generate the SSH key and to resolve short names.'],
  [/^crypto key generate rsa/,'Create the RSA key pair SSH needs.'],[/^ip ssh version 2/,'Allow only SSH version 2 (v1 is broken).'],[/^feature ssh/,'NX-OS: turn on the SSH feature.'],
@@ -62,6 +79,7 @@ const LINES:R[]=[
  [/^ip dhcp snooping/,'Only trusted ports may answer DHCP — stops rogue DHCP servers.'],[/^ip dhcp snooping trust/,'This port faces the real DHCP server: trust its replies.'],
  // routing
  [/^interface\s/,'Select the interface to configure.'],[/^description\s|^set description|^set alias/,'Label the interface so the next engineer knows what it connects to.'],
+ [/^no ip address$/,'Remove any IP address on this interface (for example, on a trunk or routed parent interface whose subinterfaces carry the IPs).'],
  [/^(ip address|set ip|ipv4 address)\s|^set interfaces .* family inet address/,'Give the interface its address and subnet.'],
  [/^no shutdown$|^delete interfaces .* disable$|^set status up$/,'Enable the interface — many ports start administratively down.'],
  [/^encapsulation dot1q/,'Tag this subinterface with its VLAN — one physical link carries several networks (router-on-a-stick).'],
@@ -105,5 +123,12 @@ export function lineWhy(line:string,level:LearnerLevel='beginner'):string|undefi
  if(/^show |^display |^get /.test(t))return 'Look at the current state to confirm the change.';
  return 'Part of this step’s configuration.';
 }
+/** Reasons for a whole block, with context: `exit` after `powershell` leaves PowerShell, after `config …` (FortiOS) `end` closes the block. */
+export function blockWhy(lines:string[],level:LearnerLevel='beginner'):string[]{const out:string[]=[];let ps=false,fos=0;
+ for(const l of lines){const t=l.trim();if(/^powershell$/i.test(t)){ps=true;out.push(lineWhy(t,level)??'');continue;}
+  if(ps&&/^exit$/i.test(t)){ps=false;out.push('Leave PowerShell and return to the command prompt.');continue;}
+  if(/^config /.test(t)){fos++;}else if(fos&&t==='end'){fos--;out.push('FortiOS: close this configuration block and save it.');continue;}
+  out.push(lineWhy(t,level)??'');}
+ return out;}
 /** Every line of a step with its reason (blank lines dropped). */
-export const linesWithWhy=(lines:string[],level:LearnerLevel='beginner')=>lines.filter(l=>l.trim()&&l.trim()!=='!').map(text=>({text,why:lineWhy(text,level)!}));
+export const linesWithWhy=(lines:string[],level:LearnerLevel='beginner')=>{const keep=lines.filter(l=>l.trim()&&l.trim()!=='!');const w=blockWhy(keep,level);return keep.map((text,i)=>({text,why:w[i]}));};

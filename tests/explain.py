@@ -49,10 +49,10 @@ def main():
         bar3 = pg.get_by_role('toolbar', name='Arrange selection')
         for nm in ('Duplicate', 'Copy', 'Paste', 'Delete'): expect(bar3.get_by_role('button', name=nm, exact=True)).to_be_visible()
         expect(bar3).to_contain_text('bench'); pg.keyboard.press('Escape'); pg.wait_for_timeout(200)
-        boxb = pg.locator('button[title^="Box select (B)"]').first
+        boxb = pg.locator('button[title^="Box select (Alt+B"]').first
         if boxb.count():
-            was = boxb.get_attribute('aria-pressed'); pg.keyboard.press('b'); pg.wait_for_timeout(200); assert boxb.get_attribute('aria-pressed') != was, 'B toggles box mode without a click'
-            pg.keyboard.press('b'); pg.locator('.workspaces').first.click(position={'x': 5, 'y': 5}) if False else None
+            was = boxb.get_attribute('aria-pressed'); pg.keyboard.press('Alt+b'); pg.wait_for_timeout(200); assert boxb.get_attribute('aria-pressed') != was, 'B toggles box mode without a click'
+            pg.keyboard.press('Alt+b'); pg.locator('.workspaces').first.click(position={'x': 5, 'y': 5}) if False else None
         L.view('2d'); pg.wait_for_timeout(500)
         # Events view: the engine's events with severity chips, filters, click → map, Explain per line
         L.menu('View', 'Event log') if False else None

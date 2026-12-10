@@ -120,3 +120,29 @@ test('A372 (reopened) the generic SR optic names the standard it runs: stepped d
  const B=dualIspCampusLab('arista');const D=B.devices.find(d=>d.name==='D-SW1')!;let t:Any=consoleStartCli(D);t=runLiveCli(B,D.id,t,'enable',rt).session;const o=runLiveCli(B,D.id,t,'show interfaces status',rt).output.split('\n');
  const hd=o.find(l=>/^Port\s+Name/.test(l))!,r1=o.find(l=>/^Et1\s/.test(l))!;for(const col of ['Name','Status','Vlan','Duplex','Speed','Type']){const i=hd.indexOf(col);assert.ok(i>0&&r1[i-1]===' '&&r1[i]!==' ',`${col} column at ${i}: "${r1}"`);}
  assert.ok(hd.includes('Flags')&&hd.includes('Encapsulation'));});
+
+test('v49 QA P1-1 (A057): campus 802.1X lab, wrong RADIUS key — 802.1X ports go critical, MAB ports (phone, printer) get Access-Reject: method mab, unauthorized (not the guest/auth-fail VLAN), %MAB-5-FAIL',async()=>{
+ const {planScenario}=await import('../src/planner/index.ts');const {createNetRuntime:mk}=await import('../src/net/engine.ts');const {runLiveCli:run,consoleStartCli:start}=await import('../src/manage.ts');const {labEnableSecret}=await import('../src/cli/intents.ts');
+ let b=planScenario('dot1x-nac').board;const rt=mk() as Any;const d=b.devices.find(x=>x.name==='ACC-1')!;rt.events(b);const n0=rt.syslog(d.id).length;
+ let s:Any=start(d);for(const l of ['enable',labEnableSecret(d)??'','configure terminal','radius server RADIUS-1','key WrongKey1','end']){const r=run(b,d.id,s,l,rt);b=r.board;s=r.session;}
+ const ss=rt.authSessions(b,d.id) as Any[];const by=(p:string)=>ss.find(x=>x.port===p);
+ for(const p of ['Cu2','Cu3']){assert.equal(by(p).method,'dot1x');assert.equal(by(p).status,'critical');}
+ for(const p of ['Cu4','Cu5']){assert.equal(by(p).method,'mab',p);assert.equal(by(p).status,'unauthorized',p);assert.equal(by(p).vlan,undefined,`${p}: no guest / auth-fail VLAN`);assert.match(by(p).reason,/Access-Reject/);}
+ rt.events(b);const log=rt.syslog(d.id).slice(n0).join('\n');assert.match(log,/%MAB-5-FAIL: Authentication failed for client \(\S+\) on Interface Gi1\/0\/4/);assert.doesNotMatch(log,/%DOT1X-5-FAIL: [^\n]*Gi1\/0\/[45]/);
+ const o=run(b,d.id,s,'show authentication sessions',rt).output;assert.match(o,/Gi1\/0\/4\s+\S+\s+mab\s+DATA\s+Unauth/);assert.match(o,/Gi1\/0\/5\s+\S+\s+mab\s+DATA\s+Unauth/);});
+
+test('v49 QA P1-2 (A067): `ip pim dr-priority 200` shows in show ip pim interface (DR Prior, Nbr Count, elected DR) and in the neighbor\'s show ip pim neighbor',async()=>{
+ const {planScenario}=await import('../src/planner/index.ts');const {createNetRuntime:mk}=await import('../src/net/engine.ts');const {runLiveCli:run,consoleStartCli:start}=await import('../src/manage.ts');const {labEnableSecret}=await import('../src/cli/intents.ts');
+ let b=planScenario('multicast-video').board;const rt=mk() as Any;const r2=b.devices.find(x=>x.name==='R2')!;const sh=(dev:Any,cmd:string)=>{let s:Any=start(dev);s=run(b,dev.id,s,'enable',rt).session;const sec=labEnableSecret(dev);if(sec)s=run(b,dev.id,s,sec,rt).session;return run(b,dev.id,s,cmd,rt).output;};
+ const row0=sh(r2,'show ip pim interface').split('\n').find(l=>/Gi0\/0\/0\s/.test(l))!;assert.ok(row0,sh(r2,'show ip pim interface'));const nbr=Number(row0.split(/\s+/)[3]);assert.ok(nbr>=1,`Nbr Count ${nbr}: ${row0}`);
+ let s:Any=start(r2);for(const l of ['enable',labEnableSecret(r2)??'','configure terminal','interface Gi0/0/0','ip pim dr-priority 200','end']){const r=run(b,r2.id,s,l,rt);b=r.board;s=r.session;}
+ const R2=b.devices.find(x=>x.id===r2.id)!;const row=sh(R2,'show ip pim interface').split('\n').find(l=>/Gi0\/0\/0\s/.test(l))!;const cols=row.trim().split(/\s+/);
+ assert.equal(cols[5],'200','DR Prior');assert.equal(cols[6],cols[0],'R2 is now the DR on that LAN (its own address)');
+ const peerIp=(rt.pimNeighbors(b,r2.id) as Any[]).find(x=>/0\/0\/0$/.test(x.iface))!.neighbor;const peer=b.devices.find(x=>Object.values(x.net?.ifaces??{}).some((f:Any)=>f.ip===peerIp))!;
+ assert.match(sh(peer,'show ip pim neighbor'),new RegExp(`${cols[0].replace(/\./g,'\\.')}\\s+\\S+\\s+\\S+ v2\\s+200 / DR`));});
+
+test('A395: on the egress PE a per-prefix VPN label of a CE-learned prefix is "No Label" to the CE interface / next hop, a connected VRF prefix is "Aggregate"; the data plane still crosses',()=>{
+ const L=l3vpn({wan:true});const lf=L.rt.lfib!(L.b,'pe2') as Any[];const vpn=lf.filter(x=>x.vrf==='A');
+ const ce=vpn.find(x=>x.prefix==='10.2.2.0');assert.ok(ce,JSON.stringify(vpn));assert.equal(ce.outLabel,'untagged');assert.ok(ce.iface&&ce.nextHop==='172.16.2.2',JSON.stringify(ce));
+ const con=vpn.find(x=>x.prefix==='172.16.2.0');assert.ok(con,JSON.stringify(vpn));assert.equal(con.outLabel,'aggregate');assert.equal(con.iface,undefined);
+ assert.ok(L.rt.ping(L.b,'ce1','10.2.2.1').ok);});

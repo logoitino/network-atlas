@@ -201,7 +201,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    let gap=3;for(const r2 of hall.rows){if(r2===q.row)continue;const rr=rowRect(r2),ov=Math.min(rr.x+rr.w,q.rect.x+q.rect.w)-Math.max(rr.x,q.rect.x);if(ov<=0)continue;const dz=south?rr.y-(q.rect.y+q.rect.d):q.rect.y-(rr.y+rr.d);if(dz>0)gap=Math.min(gap,dz);}
    // the devices' U span sets the height to look at
    const devs=board.devices.filter(dv=>dv.rack===rackId&&deviceUnits(dv)>0),U0=.04445,base=.04+Math.max(0,(h-.04-cab.units*U0)/2),lo=devs.length?Math.min(...devs.map(dv=>dv.unit-1)):cab.units*.4,hi=devs.length?Math.max(...devs.map(dv=>dv.unit-1+deviceUnits(dv))):cab.units*.6;
-   const ty=base+((lo+hi)/2)*U0,radius=Math.max(.9,Math.min(2.1,gap-.15,(hi-lo)*U0*2.4+.75));/* fit the occupied U span, never past the aisle */
+   const ty=base+((lo+hi)/2)*U0,radius=Math.max(1.2,Math.min(2.1,gap-.15,(hi-lo)*U0*2.4+.9));/* fit the occupied U span, never past the aisle */
    {const was=rig.getPose();rig.frame(new T.Sphere(new T.Vector3(fx,ty,fz),.5),{animate:false});rig.setPose(was,{animate:false});}/* frame() sets a cabinet-scale min distance; the pose is restored in the same tick, so nothing jumps */
    rig.setPose({target:[fx,ty,fz],radius,yaw:south?0:Math.PI,pitch:Math.PI/2-.12},{animate:!reduced,duration:650});};
   rigRef.current=rig?{frameSel:()=>{if(sel.box)faceCabinet(selRef.current?.rackId??null,sel.box);},frameHall:()=>rig.frame(hallBox,{view:'iso',padding:.72})}:undefined;
@@ -246,9 +246,12 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    hovRaf=requestAnimationFrame(()=>{hovRaf=0;const pt=hovPt;if(!pt||rig?.active){emitHover(null);return;}const r=renderer.domElement.getBoundingClientRect();ndc.set((pt.x-r.left)/r.width*2-1,-(pt.y-r.top)/r.height*2+1);ray.setFromCamera(ndc,cam);
     const pr=portFromHits(ray.intersectObjects(detail.hits,true));emitHover(pr,pr?portRect(pr):undefined);});};
   const leave=()=>emitHover(null);
+  // v50: right-click a cabinet → the floor plan's cabinet menu (its devices + the shared device actions)
+  const ctxMenu=(e:MouseEvent)=>{const o=pickAt(e),gq=slotGroupOf(o),sl=gq?.userData.slot as {rackId:string|null}|undefined;if(!sl?.rackId)return;e.preventDefault();e.stopPropagation();
+   window.dispatchEvent(new CustomEvent('atlas:dc-cabinet-menu',{detail:{rackId:sl.rackId,x:e.clientX,y:e.clientY}}));};
   const pdown=(e:PointerEvent)=>{emitHover(null);down={x:e.clientX,y:e.clientY,yaw:walker.yaw,pitch:walker.pitch};moved=false;};
   const pmove=(e:PointerEvent)=>{if(!down)return;const dx=e.clientX-down.x,dy=e.clientY-down.y;if(Math.hypot(dx,dy)>4)moved=true;if(vref.current==='walk'&&moved){walker.yaw=down.yaw-dx*.005;walker.pitch=Math.max(-1.2,Math.min(1.2,down.pitch-dy*.005));}};
-  const pup=(e:PointerEvent)=>{if(down&&!moved)act(pickAt(e));down=undefined;};
+  const pup=(e:PointerEvent)=>{if(down&&!moved&&e.button===0)act(pickAt(e));down=undefined;};
   const kd=(e:KeyboardEvent)=>{if(vref.current!=='walk'){if(e.key==='Enter'&&selRef.current?.rackId&&document.activeElement===cv)(cbRef.current.onOpenRack??cbRef.current.onPickRack)?.(selRef.current.rackId);return;}const k=e.key.toLowerCase();if(k==='shift'){keys.add('shift');return;}if(!['w','a','s','d','q','e','arrowup','arrowdown','arrowleft','arrowright'].includes(k))return;e.preventDefault();
    if(reduced){const turn=k==='q'||k==='arrowleft'?1:k==='e'||k==='arrowright'?-1:0;if(turn){walker.yaw+=turn*Math.PI/12;return;}const f=k==='w'||k==='arrowup'?1:k==='s'||k==='arrowdown'?-1:0,s2=k==='d'?1:k==='a'?-1:0;const p=walkMove({x:walker.x,z:walker.z},walker.yaw,{f,s:s2},.6,blockNow(),bounds);walker.x=p.x;walker.z=p.z;return;}
    keys.add(k);};
@@ -260,7 +263,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   el.addEventListener('wheel',wh,{passive:false});
   // pinch over the 3D toolbar / legends / cards (siblings of the canvas host) must not zoom the page either
   const shell=el.parentElement,whShell=(e:WheelEvent)=>{if((e.ctrlKey||e.metaKey)&&!el.contains(e.target as Node))e.preventDefault();};shell?.addEventListener('wheel',whShell,{passive:false});
-  const cv=renderer.domElement;cv.tabIndex=0;cv.style.touchAction='none';cv.addEventListener('pointerdown',pdown);cv.addEventListener('pointermove',hover);cv.addEventListener('pointerleave',leave);window.addEventListener('pointermove',pmove);window.addEventListener('pointerup',pup);window.addEventListener('keydown',kd);window.addEventListener('keyup',ku);
+  const cv=renderer.domElement;cv.tabIndex=0;cv.style.touchAction='none';cv.addEventListener('pointerdown',pdown);cv.addEventListener('contextmenu',ctxMenu);cv.addEventListener('pointermove',hover);cv.addEventListener('pointerleave',leave);window.addEventListener('pointermove',pmove);window.addEventListener('pointerup',pup);window.addEventListener('keydown',kd);window.addEventListener('keyup',ku);
   const ft:number[]=[],stats={calls:0,tris:0,pr,avgMs:0,merged};let prevT=performance.now();
   let raf=0,last=performance.now(),lastPose='';
   const draw=(now:number)=>{const dt=Math.min(.1,(now-last)/1000);last=now;const bt=bref.current;
@@ -292,7 +295,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   (window as unknown as {__atlasHallPorts?:()=>unknown}).__atlasHallPorts=hallPorts;
   (el as unknown as {__dc3d?:unknown}).__dc3d={walker,openAisles,staged:staged.length,stats,scene,kick:()=>{needRender=true;},selectRack,detailRack:()=>detail.rack,
    /** walk pose standing `dist` m in front of a cabinet, facing it */standBefore:(rackId:string,dist=1.1)=>{const q=slots.find(x=>x.slot.rackId===rackId);if(!q)return false;const south=q.row.facing==='south';walker.x=q.rect.x+q.rect.w/2;walker.z=south?q.rect.y+q.rect.d+dist:q.rect.y-dist;walker.yaw=south?0:Math.PI;walker.pitch=-.15;nfT=0;needRender=true;return true;}};
-  return()=>{if((window as unknown as {__atlasHallPorts?:unknown}).__atlasHallPorts===hallPorts)delete (window as unknown as {__atlasHallPorts?:unknown}).__atlasHallPorts;emitHover(null);cancelAnimationFrame(hovRaf);cv.removeEventListener('pointermove',hover);cv.removeEventListener('pointerleave',leave);window.removeEventListener('blur',blurK);if(rig)pose.cam=rig.getPose();el.removeEventListener('wheel',wh);shell?.removeEventListener('wheel',whShell);cancelAnimationFrame(raf);ro.disconnect();rig?.dispose();rigRef.current=undefined;window.removeEventListener('pointermove',pmove);window.removeEventListener('pointerup',pup);window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku);
+  return()=>{cv.removeEventListener('contextmenu',ctxMenu);if((window as unknown as {__atlasHallPorts?:unknown}).__atlasHallPorts===hallPorts)delete (window as unknown as {__atlasHallPorts?:unknown}).__atlasHallPorts;emitHover(null);cancelAnimationFrame(hovRaf);cv.removeEventListener('pointermove',hover);cv.removeEventListener('pointerleave',leave);window.removeEventListener('blur',blurK);if(rig)pose.cam=rig.getPose();el.removeEventListener('wheel',wh);shell?.removeEventListener('wheel',whShell);cancelAnimationFrame(raf);ro.disconnect();rig?.dispose();rigRef.current=undefined;window.removeEventListener('pointermove',pmove);window.removeEventListener('pointerup',pup);window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku);
    scene.traverse(o=>{const mm=o as T.Mesh;mm.geometry?.dispose();const ms=mm.material;if(Array.isArray(ms))ms.forEach(x=>x.dispose());else (ms as T.Material|undefined)?.dispose();});renderer.dispose();cv.remove();};
  },[buildKey,overlay,view,reduced,buildT!==null]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!hint)return;const t=setTimeout(()=>setHint(''),6000);return()=>clearTimeout(t);},[hint]);

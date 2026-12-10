@@ -10,7 +10,8 @@ import {REFUSED,vendorLabel} from './intents.ts';
 export type CliFailure={line:string;device:string;deviceName:string;vendor:string;mode:string;
  /** the device's own error text (without the console's tip / recovery lines) */error:string;
  recovery?:{didYouMean?:string;equivalent?:string[];note?:string;hint?:string};
- /** canonical intent (src/cli/intents.ts) the line most likely belongs to, with the cue that matched */intentGuess?:{intent:string;why:string}};
+ /** canonical intent (src/cli/intents.ts) the line most likely belongs to, with the cue that matched */intentGuess?:{intent:string;why:string};
+ /** when the caller passed the step's lines: the one this line was aiming at */stepLine?:string};
 
 /** keyword cues → canonical intent; first match wins (vendor-neutral: IOS / NX-OS / EOS / Junos set / AOS-CX / FortiOS / PAN-OS / NVUE / host shells) */
 const CUES:[RegExp,string,string][]=[
@@ -56,12 +57,31 @@ export function guessIntent(line:string):{intent:string;why:string}|undefined{co
 const errorOnly=(o:string)=>{const L=o.split('\n');const i=L.findIndex(l=>/^% (Tip:|Did you mean:|That is |In Junos configuration mode|.* calls it)/.test(l));return (i<0?L:L.slice(0,i)).join('\n').replace(/\n+$/,'');};
 export const isFailureOutput=(o:string)=>isErrorOutput(o)||REFUSED.test(errorOnly(o))||/is not recognized as (an internal|the name of a cmdlet)|: command not found|^\S+: not found$|Unknown host|bad command|Error: (invalid|either|Cannot)|RTNETLINK answers|Invalid (argument|parameter)/m.test(o); /* host shells (cmd / PowerShell / bash / iproute2) */
 
-export function failureFor(b:Board,d:Device,s:CliSession,raw:string,output:string):CliFailure|undefined{const line=raw.trim();if(!line||!isFailureOutput(output))return undefined;
+/** edit distance (keyword typos) */
+const lev=(a:string,b:string)=>{const m=a.length,n=b.length;if(Math.abs(m-n)>3)return 9;const D=Array.from({length:m+1},(_,i)=>[i,...Array(n).fill(0)]);for(let j=1;j<=n;j++)D[0][j]=j;for(let i=1;i<=m;i++)for(let j=1;j<=n;j++)D[i][j]=Math.min(D[i-1][j]+1,D[i][j-1]+1,D[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return D[m][n];};
+/** the console's own tip often carries the complete form (`… e.g. \`ip address 10.0.10.1 255.255.255.0\``): rebuild it with the learner's own
+    arguments — keywords from the example (abbreviations and typos corrected), values from what was typed, missing values from the example */
+function fromTip(line:string,output:string):string|undefined{const ex=[...output.matchAll(/`([^`]+)`/g)].map(m=>m[1]).find(x=>/^[a-z]/i.test(x)&&!/<|\|/.test(x));if(!ex)return undefined;
+ const T=line.split(/\s+/),E=ex.split(/\s+/);if(!E.length||!(E[0].startsWith(T[0])||lev(T[0],E[0])<=2))return undefined;const isVal=(w:string)=>/^[\d./:-]+$/.test(w)||/^[A-Z]/.test(w)&&/\d/.test(w);
+ const out:string[]=[];let i=0;for(;i<T.length&&i<E.length;i++){const t=T[i],e=E[i];if(isVal(e)){out.push(isVal(t)?t:e);continue;}if(e.startsWith(t)||lev(t,e)<=2)out.push(e);else return undefined;}
+ if(i<T.length)out.push(...T.slice(i));else out.push(...E.slice(i));const r=out.join(' ');return r!==line?r:undefined;}
+/** the step line a refused line was most likely aiming at (same intent; shares an address or a keyword) — for "type the right line" */
+export function matchStepLine(f:Pick<CliFailure,'line'|'intentGuess'>,stepLines:string[]):string|undefined{const g=f.intentGuess?.intent;const ips=f.line.match(/\d+\.\d+\.\d+\.\d+/g)??[];
+ const score=(l:string)=>(g&&guessIntent(l)?.intent===g?4:0)+ips.filter(ip=>l.includes(ip)).length*3+f.line.split(/\s+/).filter(w=>w.length>2&&l.split(/\s+/).some(x=>x===w||x.startsWith(w))).length;
+ const best=stepLines.map(l=>({l,s:score(l)})).sort((a,z)=>z.s-a.s)[0];return best&&best.s>=4?best.l:undefined;}
+/** `<interface>`-style placeholders in an equivalent filled from the step's own lines (e.g. Junos `set interfaces <interface> unit 0 …`) */
+function fillPlaceholders(eq:string[],stepLines:string[]):string[]{return eq.map(l=>{if(!/<interface>/.test(l))return l;const lead=l.split('<interface>')[0];const hit=stepLines.map(x=>x.startsWith(lead)?x.slice(lead.length).split(/\s+/)[0]:undefined).find(Boolean);return hit?l.replace('<interface>',hit):l;});}
+
+export function failureFor(b:Board,d:Device,s:CliSession,raw:string,output:string,stepLines?:string[]):CliFailure|undefined{const line=raw.trim();if(!line||!isFailureOutput(output))return undefined;
  let rc:ReturnType<typeof recover>;try{rc=recover(d,s,line,errorOnly(output),b);}catch{rc=undefined;}
+ if(!rc?.didYouMean&&!rc?.equivalent){const t=fromTip(line,output);if(t)rc={...(rc??{}),didYouMean:t};}
+ if(rc?.equivalent&&stepLines?.length)rc={...rc,equivalent:{...rc.equivalent,line:fillPlaceholders(rc.equivalent.line,stepLines)}};
  const recovery=rc&&(rc.didYouMean||rc.equivalent||rc.hint)?{...(rc.didYouMean?{didYouMean:rc.didYouMean}:{}),...(rc.equivalent?{equivalent:rc.equivalent.line,note:rc.equivalent.note}:{}),...(rc.hint?{hint:rc.hint}:{})}:undefined;
  let vendor='';try{vendor=vendorLabel(d);}catch{vendor='';}
  const g=guessIntent(line.replace(/^(nv |set |run |do )/,m=>m==='set '?'set ':''));
- return {line,device:d.id,deviceName:d.name,vendor,mode:String(s.mode??'exec'),error:errorOnly(output),...(recovery?{recovery}:{}),...(g?{intentGuess:g}:{})};}
+ const tipHint=!recovery?.hint?output.match(/^% Tip:\s*(.+)$/m)?.[1]:undefined;const rec=recovery||tipHint?{...(recovery??{}),...(tipHint?{hint:tipHint}:{})}:undefined;
+ const base={line,device:d.id,deviceName:d.name,vendor,mode:String(s.mode??'exec'),error:errorOnly(output),...(rec?{recovery:rec}:{}),...(g?{intentGuess:g}:{})};
+ const step=stepLines?.length?matchStepLine(base,stepLines):undefined;return {...base,...(step?{stepLine:step}:{})};}
 
 type Sub=(f:CliFailure)=>void;const SUBS=new Set<Sub>();
 /** subscribe to per-line CLI failures (every console, every vendor); returns the unsubscribe function */

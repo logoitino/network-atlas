@@ -60,8 +60,9 @@ export function MissionGuide({board,level='beginner',mission:mref,onBoard,onShow
   </div>}
   {refused&&<div className="msn-coach is-refused" role="status"><p className="msn-kicker">That line was refused on {refused.deviceName}</p><pre>{refused.line}{'\n'}{refused.error}</pre>
    {refused.recovery?.equivalent?<p>{refused.recovery.note??'On this device it is:'} <code>{refused.recovery.equivalent.join(' · ')}</code></p>:refused.recovery?.didYouMean?<p>Did you mean <code>{refused.recovery.didYouMean}</code>?</p>:null}
-   {refused.recovery?.hint&&<p>{refused.recovery.hint}</p>}<p><b>What it was for:</b> {refused.intent}</p>{refused.expected&&<p><b>This step’s line here:</b> <code>{refused.expected}</code></p>}
-   <div className="msn-actions">{refused.expected&&onType&&gl!=='solo'&&<button onClick={()=>onType(refused.device,[refused.expected!])}>Type the right line</button>}<button className="msn-link" onClick={()=>setRefused(null)}>Got it</button></div></div>}
+   {refused.recovery?.hint&&<p>{refused.recovery.hint}</p>}{refused.note&&<p>{refused.note}</p>}<p><b>What it was for:</b> {refused.intent}</p>{refused.expected&&<p><b>This step’s line here:</b> <code>{refused.expected}</code></p>}
+   {refused.block&&gl!=='solo'&&<details open={refused.block.length<=4}><summary>{refused.block.length<=4?'Which of these did you mean?':`This step’s lines on ${refused.deviceName} (${refused.block.length})`}</summary><pre>{refused.block.join('\n')}</pre></details>}
+   <div className="msn-actions">{refused.typeLines&&onType&&gl!=='solo'&&<button className="primary" onClick={()=>onType(refused.device,refused.typeLines!)}>Type the right line</button>}<button className="msn-link" onClick={()=>setRefused(null)}>Got it</button></div></div>}
   {checkCoach&&<div className="msn-coach is-check" role="status"><p className="msn-kicker">Why the check failed</p><p>{checkCoach.text}</p>
    {checkCoach.fix?.map(f=><div key={f.device}><p><b>Fix on {f.deviceName}:</b></p><pre>{f.lines.join('\n')}</pre>{onType&&gl!=='solo'&&<button onClick={()=>onType(f.device,f.lines)}>Type the fix</button>}</div>)}
    <div className="msn-actions"><button className="msn-link" onClick={()=>setCheckCoach(null)}>Got it</button></div></div>}

@@ -29,7 +29,7 @@ test('overlapping customers: VRF B reuses 10.1.1.0/24 and 10.2.2.0/24 — CE3 re
 test('LDP / LFIB / VPNv4 tables',()=>{
  const L=l3vpn();const n=L.rt.ldpNeighbors!(L.b,'p');assert.deepEqual(n.map(x=>[x.peerName,x.state]).sort(),[['PE1','Oper'],['PE2','Oper']]);
  const lf=L.rt.lfib!(L.b,'p');const toPe2=lf.find(e=>e.prefix==='2.2.2.2')!;assert.equal(toPe2.outLabel,'pop');assert.equal(toPe2.len,32);
- const lf1=L.rt.lfib!(L.b,'pe1');assert.ok(lf1.some(e=>e.vrf==='A'&&e.inLabel>=20000&&e.prefix==='10.1.1.0'&&e.outLabel==='pop') /* per-prefix VPN labels by default (AUDIT A045) */);
+ const lf1=L.rt.lfib!(L.b,'pe1');assert.ok(lf1.some(e=>e.vrf==='A'&&e.inLabel>=20000&&e.prefix==='10.1.1.0'&&e.outLabel==='untagged') /* per-prefix VPN labels by default (AUDIT A045) */);
  const v=L.rt.vpnv4Table!(L.b,'pe1');const loc=v.find(x=>x.local&&x.prefix==='10.1.1.0'&&x.rd==='100:11')!;assert.deepEqual(loc.rtExport,['100:1']);assert.ok(loc.label>=20000,'per-prefix VPN label (A045)');assert.deepEqual(loc.vrfsImported,['PE2:A']);
  const imp=v.find(x=>!x.local&&x.prefix==='10.2.2.0'&&x.vrfsImported[0]==='A')!;assert.equal(imp.nextHop,'2.2.2.2');assert.equal(imp.rd,'100:21');
  const t=L.rt.bgpTable!(L.b,'pe1','A').find(x=>x.prefix==='10.2.2.0')!;assert.equal(t.paths[0].best,true);assert.deepEqual(t.paths[0].asPath,[65002]);

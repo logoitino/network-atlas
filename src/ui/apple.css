@@ -146,3 +146,6 @@ main.builder .mission-host .msn-coach .msn-link{color:#0b5cad!important;backgrou
 main.builder .mission-host .msn-vendor select{flex:1;min-width:0;min-height:26px;border:1px solid #c9d5db;border-radius:8px;background:#fff;color:#14232b;font-size:var(--t-dense,12px)}
 main.builder .live-guide.lg-hflip.at-br,main.builder .live-guide.lg-hflip.at-tr{right:auto!important;left:calc(var(--atlas-rail-w,56px) + 12px)!important}
 main.builder .live-guide.lg-hflip.at-bl,main.builder .live-guide.lg-hflip.at-tl{left:auto!important;right:12px!important}
+/* v50: context-menu submenus open on the side that fits */
+.context-menu.flip-x .menu-list.sub{left:auto!important;right:100%;margin:0 2px 0 0}
+.context-menu.flip-y .menu-list.sub{top:auto!important;bottom:-5px}

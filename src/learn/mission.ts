@@ -13,8 +13,9 @@ import {missionPlan,MISSION_SCENARIOS,type Milestone as PlanMilestone} from '../
 import {initProgress,tickProgress,markStep,type GuideStep,type GuideProgress,type HowTo,type GuideTarget,targetOf} from './howto.ts';
 import {reach} from '../exercises/kit.ts';
 import {pathOf} from './protocolLab.ts';
-import {linesWithWhy,lineWhy} from './lineWhy.ts';
-import {failureFor,type CliFailure} from '../cli/failure.ts';
+import {linesWithWhy,lineWhy,blockWhy} from './lineWhy.ts';
+import {guessIntent} from '../cli/failure.ts';
+import {failureFor,matchStepLine,type CliFailure} from '../cli/failure.ts';
 import {renderFix} from './guidedFix.ts';
 import {commandsFor} from '../cli/intents.ts';
 import type {CliSession} from '../cli/ios.ts';
@@ -455,7 +456,8 @@ export type StepView={id:string;title:string;concept:string;device?:string;devic
 /** What the step card shows at the learner's guidance level. */
 export function stepView(run:MissionRun,s:GuideStep,level:LearnerLevel='beginner'):StepView|undefined{
  const g=run.guidance??'guided';if(g==='solo')return;const rv=run.revealed?.[s.id]??0;const cli=cliFor(run,s);
- const showLines=g==='guided'||rv>=2;const lines=showLines?(cli?cli.shown.map(x=>({text:x.text,kind:x.kind,why:x.kind==='password'?'The lab enable secret, typed at the Password: prompt.':!x.text.trim()?'Press Enter to confirm the prompt.':lineWhy(x.text,level)!})):[...(s.do.ui??[]),...(s.do.physical??[])].map(t=>({text:t,why:'',kind:'cmd' as const}))):undefined;
+ const showLines=g==='guided'||rv>=2;const bw=cli?blockWhy(cli.shown.map(x=>x.kind==='password'?'':x.text),level):[];
+ const lines=showLines?(cli?cli.shown.map((x,i)=>({text:x.text,kind:x.kind,why:x.kind==='password'?'The lab enable secret, typed at the Password: prompt.':!x.text.trim()?'Press Enter to confirm the prompt.':bw[i]||lineWhy(x.text,level)!})):[...(s.do.ui??[]),...(s.do.physical??[])].map(t=>({text:t,why:'',kind:'cmd' as const}))):undefined;
  return {id:s.id,title:s.title,concept:g==='guided'||rv>=1?s.why:'Think about what this step needs — ask for a hint if you are stuck.',...(cli?{device:cli.device,deviceName:cli.deviceName}:{}),...(lines?{lines}:{}),hintStage:(g==='guided'?2:rv) as 0|1|2,canShow:true,canType:g==='guided'&&!!cli,canDoIt:g==='guided'||rv>=2};
 }
 /** Hints level: the first press reveals the concept, the second the exact command lines. */
@@ -463,22 +465,63 @@ export function revealHint(run:MissionRun,stepId:string):MissionRun{const cur=ru
 
 export type RefusedCoaching={device:string;deviceName:string;line:string;error:string;recovery?:CliFailure['recovery'];
  /** what the refused line was trying to do */intent:string;
- /** the line this step expects for this device's platform, if the learner was following a step */expected?:string;lesson:string};
+ /** the one step line that matches what the learner meant (confident match only) */expected?:string;
+ /** no confident single match: the step's whole block for this device, so the learner picks the line themselves */block?:string[];
+ /** a short note when the error itself explains it (incomplete command) */note?:string;
+ /** what "Type the right line" types: the CLI's equivalent / did-you-mean, else the matched step line; absent when there is no confident fix */typeLines?:string[];lesson:string};
+const STRUCT_LINE=/^(enable|configure( terminal)?|conf t|end|exit|commit|next|write( memory)?|powershell|!|)$/i;
+const toks=(l:string)=>l.toLowerCase().replace(/["']/g,' ').split(/[\s/,]+/).filter(Boolean);
+const IPV4=/^\d{1,3}(\.\d{1,3}){3}$/;
+/** How well a step line matches what the learner typed: shared addresses and numbers weigh most, then the same intent (CLI
+    cue) or the same reason, then shared words and prefix-typos ("addres" ~ "address"). */
+function matchScore(typed:string,cand:string,intent?:string):number{
+ const a=toks(typed),b=toks(cand);if(!b.length)return 0;let sc=0;
+ for(const t of a){if(IPV4.test(t)&&b.includes(t))sc+=5;else if(/^\d+$/.test(t)&&t.length>1&&b.includes(t))sc+=2;else if(t.length>=3&&b.some(x=>x===t))sc+=1;else if(t.length>=4&&b.some(x=>x.startsWith(t)||t.startsWith(x)&&x.length>=4))sc+=0.75;}
+ // the same command, abbreviations and typos allowed ("ip addres" ~ "ip address"): every leading keyword of the typed line starts the step line's keyword
+ const kw=a.filter(t=>!/^[\d.\/:]+$/.test(t)).slice(0,3),kb=b.slice(0,kw.length);if(kw.length&&kw.every((t,i)=>kb[i]&&(kb[i].startsWith(t)||(t.length>=4&&kb[i].startsWith(t.slice(0,-1))))))sc+=kw.length>=2?3:1.5;
+ const gi=guessIntent(cand)?.intent;if(intent&&gi&&gi===intent)sc+=3;
+ const wa=lineWhy(typed),wb=lineWhy(cand);if(wa&&wb&&wa===wb&&!/Part of this|Select the interface/.test(wa))sc+=2;
+ return sc;
+}
 /** A typed line was refused (the CLI's failure context — `runLiveCli(...).failure` / `onCliFailure`): the device's own error,
-    the CLI's recovery (did-you-mean / other-vendor equivalent), what the line was for, and the step's line for this brand. */
+    the CLI's recovery (did-you-mean / other-vendor equivalent), what the line was for, and the step's line that matches what
+    the learner meant — never an unrelated line: without a confident match the step's whole block is shown instead. */
 export function coachFailure(f:CliFailure,o:{run?:MissionRun;level?:LearnerLevel}={}):RefusedCoaching{
- let expected:string|undefined;if(o.run&&!missionDone(o.run)){const step=milestoneState(o.run,o.run.current,{tick:false}).next;const cli=step?cliFor(o.run,step):undefined;
-  if(cli&&cli.device===f.device){const w0=f.line.trim().split(/\s+/)[0]?.toLowerCase();const words=new Set(f.line.toLowerCase().split(/\W+/).filter(Boolean));
-   expected=cli.lines.find(l=>l.trim().split(/\s+/)[0]?.toLowerCase()===w0&&l.trim()!==f.line.trim())??cli.lines.find(l=>l.toLowerCase().split(/\W+/).filter(x=>words.has(x)).length>=2&&l.trim()!==f.line.trim());}}
- const raw=f.intentGuess?.why??lineWhy(f.line,o.level)??'Part of this configuration.';const intent=raw.charAt(0).toUpperCase()+raw.slice(1).replace(/([^.])$/,'$1.');
- const fix=f.recovery?.equivalent?.join(' / ')??f.recovery?.didYouMean??expected;
- const dev=o.run?boardOf(o.run).devices.find(d=>d.id===f.device):undefined;const name=(dev&&(plannedNameOf(dev)??o.run!.tracks[o.run!.defs[0].scenario??'dr-pair']?.names?.[dev.id]))??f.deviceName;
- return {device:f.device,deviceName:name,line:f.line,error:f.error,...(f.recovery?{recovery:f.recovery}:{}),intent,...(expected?{expected}:{}),
-  lesson:`On ${f.vendor}, “${f.line.trim()}” was refused${fix?` — the right form is “${fix}”`:f.recovery?.hint?` — ${f.recovery.hint}`:''}. What it was for: ${intent}`};
+ let expected:string|undefined,block:string[]|undefined,matchedWhy:string|undefined;
+ // a password typed at the wrong prompt must never be echoed into the coaching or the journal
+ if(o.run&&!missionDone(o.run)){const st0=milestoneState(o.run,o.run.current,{tick:false}).next;const c0=st0?cliFor(o.run,st0):undefined;if(c0?.shown.some(x=>x.kind==='password'&&x.text.trim()===f.line.trim())||/^(Lab-)?Enable-\d{4}!$/.test(f.line.trim())){
+  return {device:f.device,deviceName:f.deviceName,line:'••••••••',error:f.error.replace(f.line.trim(),'••••••••'),intent:'That looks like a password typed at the command prompt. Type `enable` first — the password goes at the Password: prompt.',typeLines:['enable'],lesson:'A password typed at the command prompt is sent as a command (and can end up in logs): type `enable` first, then the password at the Password: prompt.'};}}
+ if(o.run&&!missionDone(o.run)){const step=milestoneState(o.run,o.run.current,{tick:false}).next;const cli=step?cliFor(o.run,step):undefined;
+  if(cli&&cli.device===f.device){const cands=cli.lines.map(l=>l.trim()).filter(l=>!STRUCT_LINE.test(l)&&l!==f.line.trim());
+   // each candidate with the interface it belongs to (an address line means nothing without its interface)
+   let ctx='';const withCtx=cli.lines.map(l=>{const t=l.trim();if(/^interface\s/.test(t))ctx=t;else if(/^(exit|end)$/.test(t))ctx='';return {l:t,ctx};}).filter(x=>!STRUCT_LINE.test(x.l)&&x.l!==f.line.trim());
+   const scored=withCtx.map(x=>({...x,sc:matchScore(f.line,x.l,f.intentGuess?.intent)})).sort((x,y)=>y.sc-x.sc);
+   const best=scored[0],second=scored[1];
+   // the CLI's own pick (failureFor with the step's lines / matchStepLine): used unless our scoring shows the match is ambiguous
+   let cliPick:string|undefined=f.stepLine;if(!cliPick){try{cliPick=matchStepLine(f,withCtx.map(x=>x.l));}catch{cliPick=undefined;}}if(cliPick&&!withCtx.some(x=>x.l===cliPick!.trim()))cliPick=undefined;
+   if(best&&best.sc>=3&&(!second||best.sc-second.sc>=1.5))expected=best.l;
+   else if(cliPick&&!(best&&best.sc>=3&&scored.filter(x=>best.sc-x.sc<1.5).length>1))expected=cliPick.trim();
+   else if(best&&best.sc>=3){const tied=scored.filter(x=>best.sc-x.sc<1.5);block=tied.map(x=>x.ctx&&x.ctx!==x.l?`${x.ctx} → ${x.l}`:x.l);matchedWhy=lineWhy(best.l,o.level);}
+   else if(withCtx.length)block=withCtx.map(x=>x.l);}}
+ const guessed=f.intentGuess?.why??lineWhy(f.line,o.level);const generic=!guessed||/Part of this/.test(guessed);
+ const raw=generic&&expected?lineWhy(expected,o.level)!:generic&&matchedWhy?matchedWhy:generic&&!f.recovery?'Not a command this device recognises here — compare with the step’s lines.':guessed??'Part of this configuration.';const intent=raw.charAt(0).toUpperCase()+raw.slice(1).replace(/([^.])$/,'$1.');
+ // a CLI equivalent with a placeholder (`<interface>`) cannot be typed as is: the step's own matching line wins then
+ const eq=f.recovery?.equivalent?.length?f.recovery.equivalent:undefined;const eqOk=eq&&!eq.some(l=>/<[a-z-]+>/i.test(l));
+ // a did-you-mean is typed only when it corrects keywords and adds no values the learner did not type (no invented mask/address)
+ const vals=(l:string)=>l.split(/\s+/).filter(w=>/^[\d.\/:]+$/.test(w));const dym=f.recovery?.didYouMean;const dymSafe=!!dym&&vals(dym).every(v=>vals(f.line).includes(v));
+ const typeLines=eqOk?eq:expected?[expected]:dymSafe?[dym!]:undefined;
+ const incomplete=/Incomplete command/i.test(f.error);
+ const fix=typeLines?.join(' / ');
+ const dev=o.run?boardOf(o.run).devices.find(d=>d.id===f.device):undefined;const name=(dev&&(plannedNameOf(dev)??o.run!.tracks[o.run!.defs[0].scenario??'full-build']?.names?.[dev.id]))??f.deviceName;
+ return {device:f.device,deviceName:name,line:f.line,error:f.error,...(f.recovery?{recovery:f.recovery}:{}),intent,...(expected?{expected}:{}),...(block?{block}:{}),...(typeLines?{typeLines}:{}),
+  ...(incomplete?{note:'The command is incomplete — it is missing a value (compare with the step’s line).'}:{}),
+  lesson:`On ${f.vendor}, “${f.line.trim()}” was refused${fix?` — the right form is “${fix}”`:incomplete?' — it was incomplete':f.recovery?.hint?` — ${f.recovery.hint}`:''}. What it was for: ${intent}`};
 }
 /** Same, from the raw console exchange (when no failure object is at hand). */
 export function coachRefused(b:Board,device:string,session:CliSession,line:string,output:string,o:{run?:MissionRun;level?:LearnerLevel}={}):RefusedCoaching|undefined{
- const d=b.devices.find(x=>x.id===device);if(!d)return;const f=failureFor(b,d,session,line,output);return f?coachFailure(f,o):undefined;
+ const d=b.devices.find(x=>x.id===device);if(!d)return;
+ const step=o.run&&!missionDone(o.run)?milestoneState(o.run,o.run.current,{tick:false}).next:undefined;const cli=step&&o.run?cliFor(o.run,step):undefined;
+ const f=failureFor(b,d,session,line,output,cli&&cli.device===device?cli.lines:undefined);return f?coachFailure(f,o):undefined;
 }
 export type CheckCoaching={text:string;walk?:Walk;fix?:{device:string;deviceName:string;lines:string[]}[];lesson:string};
 /** A checkpoint failed: the root cause first (physical, then the engine's rootCauses), the packet walk, and the exact fix lines

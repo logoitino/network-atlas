@@ -14,7 +14,7 @@ import {portProfile} from '../switching.ts';
 import {isIp,ip2n,sameNet} from './ip.ts';
 
 export type Mroute={source:'*'|string;group:string;rp?:string;incoming:string;rpfNbr?:string;outgoing:string[];flags:string};
-export type McastState={pimNbrs:Map<string,{iface:string;neighbor:string;neighborName:string;dr:boolean}[]>;igmp:Map<string,{group:string;iface:string;reporter:string;dr:boolean}[]>;
+export type McastState={pimNbrs:Map<string,{iface:string;neighbor:string;neighborName:string;dr:boolean;/** the neighbor's advertised DR priority (hello option 19) */drPriority?:number}[]>;igmp:Map<string,{group:string;iface:string;reporter:string;dr:boolean}[]>;
  snoop:Map<string,{vlan:number;group:string;ports:string[]}[]>;mrouterPorts:Map<string,Set<string>>;mroutes:Map<string,Mroute[]>;issues:{group:string;device:string;text:string;kind:string}[];
  /** l2 filter for deliver */filter:(d:Device,vlan:number,mac:string)=>Set<string>|undefined};
 const K:PduKind='UDP';
@@ -38,9 +38,9 @@ export function computeMcast(c:Ctx,sources:Map<string,string>):McastState{
  const evOf=(i:L3If)=>{hears(i);return (hearCache as Map<string,unknown>).get('ev:'+i.key) as SimEvent[];};
  const routers=c.b.devices.filter(mrOn);const pimIfs=routers.flatMap(d=>(c.ifs.get(d.id)??[]).filter(pimOn));
  // PIM neighbors + DR per segment
- const pimNbrs=new Map<string,{iface:string;neighbor:string;neighborName:string;dr:boolean}[]>();const drOf=new Map<string,L3If>();
+ const pimNbrs=new Map<string,{iface:string;neighbor:string;neighborName:string;dr:boolean;drPriority?:number}[]>();const drOf=new Map<string,L3If>();
  for(const i of pimIfs){const seg=hears(i).filter(o=>o.dev.id!==i.dev.id&&pimOn(o)&&o.mask===i.mask&&sameNet(o.ip!,i.ip!,i.mask!));const dr=[i,...seg].sort(drRank)[0];drOf.set(i.key,dr);
-  const L=pimNbrs.get(i.dev.id)??[];for(const o of seg)L.push({iface:i.name,neighbor:o.ip!,neighborName:o.dev.name,dr:dr.key===o.key});pimNbrs.set(i.dev.id,L);}
+  const L=pimNbrs.get(i.dev.id)??[];for(const o of seg)L.push({iface:i.name,neighbor:o.ip!,neighborName:o.dev.name,dr:dr.key===o.key,drPriority:drPrio(o)});pimNbrs.set(i.dev.id,L);}
  // IGMP membership: the PIM routers on the host's LAN; the DR acts
  const igmp=new Map<string,{group:string;iface:string;reporter:string;dr:boolean}[]>();const members=new Map<string,{lhr:L3If;hosts:L3If[]}[]>(); /* group → LHR interfaces */
  const hostNic=(d:Device)=>(c.ifs.get(d.id)??[]).find(i=>i.kind==='nic'&&i.ip);

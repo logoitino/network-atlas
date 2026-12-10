@@ -36,7 +36,7 @@ def main():
         expect(pg.locator('.hud-status.ok')).to_have_count(1)
         # a press during a camera glide stops it at the current pose and lands on what is under the pointer
         for _ in range(6): pg.mouse.move(700, 450); pg.mouse.wheel(0, -400); pg.wait_for_timeout(60)
-        pg.wait_for_timeout(900); pg.keyboard.press('0'); pg.wait_for_timeout(90)
+        pg.wait_for_timeout(900); pg.keyboard.press('Alt+0'); pg.wait_for_timeout(90)
         assert pg.evaluate("document.querySelector('svg.builder-diagram').classList.contains('cam-live')"), 'Fit glides'
         # press on the visible part of a device that no floating card covers (mid-glide the layer is still zoomed in)
         pt = pg.evaluate('''()=>{const st=document.querySelector('.map-stage').getBoundingClientRect();let best=null;
@@ -52,7 +52,7 @@ def main():
         if under:
             nm = next(d['name'] for d in L.board()['devices'] if d['id'] == under)
             expect(pg.locator('.sel-chip').first).to_contain_text(re.compile(re.escape(nm), re.I))
-        pg.keyboard.press('Escape'); pg.keyboard.press('Escape'); pg.keyboard.press('0'); pg.wait_for_timeout(900)
+        pg.keyboard.press('Escape'); pg.keyboard.press('Escape'); pg.keyboard.press('Alt+0'); pg.wait_for_timeout(900)
         # 3. materials + motion tokens
         assert pg.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--spring').includes('linear(')")
         pg.locator('.check-btn').first.click(); pg.wait_for_timeout(500)

@@ -62,7 +62,7 @@ test('QA P1-1: removing next-hop-self on EDGE-A (bgp-te) fails Check — inacces
 
 test('QA P1-2: a wrong RADIUS key on ACC-1 (dot1x-nac) fails the 802.1X goal with the key fault and fix; every failing reach goal names it first',async()=>{
  const {planScenario}=await import('../src/planner/index.ts');const b=structuredClone(planScenario('dot1x-nac').board) as Board;const ac=b.devices.find(d=>d.name==='ACC-1')!;for(const s of ((ac.net as {aaa:{radius:{key:string}[]}}).aaa.radius))s.key='Wrong1';
- const d=run(b,'nac');assert.equal(d.ok,false);assert.match(d.faults[0].title,/^ACC-1: RADIUS shared secret does not match RADIUS-1 — requests are silently discarded; 4 port\(s\) in the critical VLAN/);assert.equal(d.faults[0].fix!.intents[0].intent,'radius-server');
+ const d=run(b,'nac');assert.equal(d.ok,false);assert.match(d.faults[0].title,/^ACC-1: RADIUS shared secret does not match RADIUS-1 — 802\.1X requests are silently discarded \(2 port\(s\) in the critical VLAN\); MAB is answered with Access-Reject \(2 port\(s\) unauthorized\)/ /* A057: MAB gets Access-Reject */);assert.equal(d.faults[0].fix!.intents[0].intent,'radius-server');
  const r=checkSetup(b).filter(x=>!x.ok);assert.ok(r.length>1&&r.every(x=>/RADIUS shared secret/.test(x.faults[0].title)),r.map(x=>x.faults[0].title).join('\n'));
  assert.equal(checkSetup(d.faults[0].fix!.apply!(b)).filter(x=>!x.ok).length,0);});
 

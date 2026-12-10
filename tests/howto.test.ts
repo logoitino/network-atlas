@@ -148,7 +148,7 @@ test('dual-ISP campus how-to: four failover drills (incl. losing ISP-1 with per-
  assert.equal(drills[1].check!(kill('R2')).ok,false,'R1 drill fails once R2 is gone too');assert.equal(drills[0].check!(kill('D-SW2')).ok,false,'D-SW1 drill fails without D-SW2');
  const m=HOWTO_META.find(x=>x.id==='dual-isp-campus')!;assert.ok(!m.realGear.some(r=>/NAT/.test(r.title)),'per-egress NAT is a real step now');assert.ok(!m.faults.some(f=>/loses NAT/.test(f.title)));
  const nat=h.steps.filter(s=>s.id.startsWith('nat:'));assert.equal(nat.length,2);assert.ok(nat.every(s=>s.apply&&!s.realGear&&s.do.cli!.lines.some(l=>/route-map NAT-BACKUP/.test(l))&&s.check!(t).ok));
- const isp=h.steps.find(s=>s.id==='drill:isp1')!;const r=isp.check!(t);assert.ok(r.ok,r.detail);assert.match(r.detail,/4\.4\.4\.2/);
+ const isp=h.steps.find(s=>s.id==='drill:isp1')!;const r=isp.check!(t);assert.ok(r.ok,r.detail);assert.match(r.detail,/198\.51\.100\.6/,"RFC 5737: R1’s ISP-2 address");
  // without the backup rule R1 keeps translating to its ISP-1 address and the drill says so
  let one=t,ses=initialCli;for(const l of ['configure terminal','no ip nat inside source route-map NAT-BACKUP interface GigabitEthernet0/0/1 overload','end']){const x=runLiveCli(one,'r1',ses,l,createNetRuntime());one=x.board;ses=x.session;}
  assert.equal(nat[0].check!(one).ok,false,'one rule is not enough');assert.equal(isp.check!(one).ok,false,'drill fails without the backup rule');

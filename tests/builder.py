@@ -510,7 +510,7 @@ def deep_ports(page):
  # port numbers are hidden at overview zoom and appear when zoomed to a device
  expect(page.locator('[data-device="practice-access"] .fp-portno')).to_have_count(0)
  dev_click(page,page.locator('[data-device="practice-access"] [role=button]').first)
- page.keyboard.press('f');page.wait_for_timeout(500)
+ page.keyboard.press('Alt+f');page.wait_for_timeout(500)
  assert page.locator('[data-device="practice-access"] .fp-portno').count()>=56
  # v33: faceplate micro-text renders only once it would be ≥ 8 px on screen — zoom in further to read the legends
  for _ in range(6):
@@ -561,7 +561,7 @@ def pt_workflow(page):
  page.get_by_role('tab',name='Labs').click();click('Load Inter-VLAN routing');page.wait_for_timeout(900)
  ids={d['name']:d['id'] for d in snap()['devices']}
  # Send test ping in realtime: first try may lose a packet to router ARP; second succeeds
- page.keyboard.press('p')
+ page.keyboard.press('Alt+p')
  for _ in range(2):
   dev_click(page,page.locator(f'[data-device="{ids["PC1"]}"] [role=button]').first);dev_click(page,page.locator(f'[data-device="{ids["PC2"]}"] [role=button]').first)
  expect(status).to_contain_text('Successful')
@@ -572,7 +572,7 @@ def pt_workflow(page):
  sim.get_by_role('button',name='Pause').click() if sim.get_by_role('button',name='Pause').count() else None
  sim.locator('.sim-events tbody tr button').first.click()
  det=page.get_by_role('dialog',name='PDU information');expect(det).to_contain_text('Layer');page.screenshot(path=str(ART/'atlas-v19-sim.png'));det.get_by_role('button',name='Close PDU information').click()
- page.get_by_role('button',name='Realtime',exact=True).click();page.keyboard.press('v')
+ page.get_by_role('button',name='Realtime',exact=True).click();page.keyboard.press('Alt+v')
  # Desktop: Windows command prompt on PC1
  dev_click(page,page.locator(f'[data-device="{ids["PC1"]}"] [role=button]').first)
  page.get_by_role('tab',name='Desktop').click();page.get_by_role('tab',name='Command Prompt').click()
@@ -595,9 +595,9 @@ def pt_workflow(page):
  expect(cli.locator('.live-cli-log')).to_contain_text('VLAN0030')
  page.keyboard.press('Escape')
  # Inspect tool shows ARP/MAC tables learned from the pings
- page.keyboard.press('i');dev_click(page,page.locator(f'[data-device="{ids["SW1"]}"] [role=button]').first)
+ page.keyboard.press('Alt+i');dev_click(page,page.locator(f'[data-device="{ids["SW1"]}"] [role=button]').first)
  ins=page.get_by_role('dialog',name=re.compile('Inspect'));expect(ins).to_contain_text('MAC table');expect(ins.locator('td.mono').first).to_be_visible()
- page.keyboard.press('v')
+ page.keyboard.press('Alt+v')
  # Meta pod: FBOSS CLI on a rack switch
  page.get_by_role('tab',name='Labs').click();click('Load Meta F16-style pod');page.wait_for_timeout(900)
  rsw=next(d for d in snap()['devices'] if d['name'].startswith('rsw001'))
@@ -696,7 +696,7 @@ def assistant_health(page):
  # break it: shut the router uplink, then let the health check find and fix it
  r=next(d for d in snap()['devices'] if d['kind']=='router')
  page.evaluate("""id=>{const k='network-atlas-builder-v1',b=JSON.parse(localStorage.getItem(k));const d=b.devices.find(x=>x.id===id);d.disabled=['Cu1'];localStorage.setItem(k,JSON.stringify(b));}""",r['id']);page.reload()
- page.get_by_role('button',name='Hide tools').click() if page.get_by_role('button',name='Hide tools').count() else None;page.mouse.click(700,500);page.keyboard.press('k');a=page.get_by_role('dialog',name='Assistant');expect(a.locator('.health-head')).to_be_visible()
+ page.get_by_role('button',name='Hide tools').click() if page.get_by_role('button',name='Hide tools').count() else None;page.mouse.click(700,500);page.keyboard.press('Alt+k');a=page.get_by_role('dialog',name='Assistant');expect(a.locator('.health-head')).to_be_visible()
  expect(a.locator('.findings li.sev-err').first).to_be_visible()
  a.locator('.findings li.sev-err .f-head').first.click();a.locator('.f-body .primary').first.click()
  # v36: the fix is applied by the engine worker (async, a few ms): wait for the board to change

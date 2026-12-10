@@ -107,9 +107,11 @@ test('dual-ISP campus: the reference topology, address for address (v39)',()=>{
  const dev=(n:string)=>b.devices.find(d=>d.name===n);
  for(const n of ['ISP-1','ISP-2','R1','R2','D-SW1','D-SW2','A-SW1','A-SW2','A-SW3','A-SW4','PC1','PC2','PC3','PC4','PC5','Server'])assert.ok(dev(n),`missing ${n}`);
  const ip=(d:string,pred:(x:{ip?:string})=>boolean)=>Object.values(dev(d)!.net?.ifaces??{}).some(pred);
- // the provider circuits of the drawing
- for(const [rtr,net] of [['R1','1.1.1.'],['R1','4.4.4.'],['R2','2.2.2.'],['R2','3.3.3.']] as const)
-  assert.ok(ip(rtr,x=>Boolean(x.ip?.startsWith(net))),`${rtr} has no ${net}0/24 uplink`);
+ // the provider circuits of the drawing, in RFC 5737 documentation space (v49 QA): a /30 per circuit
+ for(const [rtr,addr] of [['R1','198.51.100.2'],['R1','198.51.100.6'],['R2','198.51.100.10'],['R2','198.51.100.14']] as const)
+  assert.ok(ip(rtr,x=>x.ip===addr),`${rtr} has no uplink on ${addr}`);
+ for(const d of ['ISP-1','ISP-2','R1','R2'])for(const x of Object.values(dev(d)!.net?.ifaces??{}))
+  if(x.ip)assert.ok(!/^(1\.1\.1\.|2\.2\.2\.|3\.3\.3\.|4\.4\.4\.|5\.5\.5\.)/.test(x.ip),`${d} still uses live address space (${x.ip})`);
  // routed links to both distribution switches
  for(const [rtr,net] of [['R1','10.1.1.'],['R1','10.1.3.'],['R2','10.1.2.'],['R2','10.1.4.']] as const)
   assert.ok(ip(rtr,x=>Boolean(x.ip?.startsWith(net))),`${rtr} has no ${net}0/24 link`);
@@ -161,12 +163,12 @@ test('dual-ISP campus: it survives a dead distribution switch, router or uplink'
   const rt=createNetRuntime(),r=rt.ping(board,id('PC1'),'8.8.8.8',{count:4});
   assert.ok(r.replies?.some(x=>x.type==='echo-reply'),`${label}: PC1 lost the internet`);
   const nat=(r.events??[]).map(e=>e.summary??'').find(x=>/NAT: inside local 192\.168\.1\.11/.test(x));
-  assert.match(nat??'',/inside global 4\.4\.4\.2/,`${label}: should translate to R1's ISP-2 address, not its dead ISP-1 one`);
+  assert.match(nat??'',/inside global 198\.51\.100\.6/,`${label}: should translate to R1's ISP-2 address, not its dead ISP-1 one`);
  }
  // and while both are up, the primary circuit's address is the one that goes out
  {const rt=createNetRuntime(),r=rt.ping(b,id('PC1'),'8.8.8.8',{count:3});
   const nat=(r.events??[]).map(e=>e.summary??'').find(x=>/NAT: inside local 192\.168\.1\.11/.test(x));
-  assert.match(nat??'',/inside global 1\.1\.1\.2/,'healthy: PC1 leaves by ISP-1');}
+  assert.match(nat??'',/inside global 198\.51\.100\.2/,'healthy: PC1 leaves by ISP-1');}
 });
 
 test('first-hop redundancy is the one that vendor really runs (HSRP / VRRP / VARP)',async()=>{

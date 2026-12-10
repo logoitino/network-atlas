@@ -25,7 +25,7 @@ def main():
         cp.get_by_role('button', name='Close Check').click(); expect(cp).to_have_count(0)
         pg.get_by_role('menubar', name='Builder menu').get_by_role('menuitem', name='Analyze', exact=True).click(); pg.locator('.menu-list').last.get_by_role('menuitem', name=re.compile('^Check my setup')).click()
         expect(cp).to_be_visible(); cp.get_by_role('button', name='Close Check').click()
-        pg.locator('body').click(position={'x': 300, 'y': 700}); pg.keyboard.press('c'); expect(cp).to_be_visible(); cp.get_by_role('button', name='Close Check').click()
+        pg.locator('body').click(position={'x': 300, 'y': 700}); pg.keyboard.press('Alt+c'); expect(cp).to_be_visible(); cp.get_by_role('button', name='Close Check').click()
         # a broken access VLAN: failing list, first cause, ring, red hop
         cid = pg.evaluate(BREAK); pg.reload(); pg.wait_for_timeout(1500)
         pg.get_by_role('button', name=re.compile('Check my setup')).click(); cp = pg.get_by_role('region', name='Check my setup')
@@ -65,7 +65,7 @@ def main():
         cp.get_by_role('button', name='Close Check').click()
         # inside a guide, the results sit in the guide panel
         L.menu('Learn', 'How-to guides…'); pg.get_by_role('button', name=re.compile('^Start Small office')).first.click(); pg.wait_for_timeout(1500)
-        pg.locator('body').click(position={'x': 300, 'y': 700}); pg.keyboard.press('c'); pg.wait_for_timeout(1200)
+        pg.locator('body').click(position={'x': 300, 'y': 700}); pg.keyboard.press('Alt+c'); pg.wait_for_timeout(1200)
         expect(pg.locator('aside.guide2 .check-panel.compact')).to_be_visible()
         # "Do the rest for me" says which real-gear steps are left
         g2 = pg.locator('aside.guide2'); g2.get_by_role('button', name='Guide options').click(); g2.get_by_role('menuitem', name='Do the rest for me').click()

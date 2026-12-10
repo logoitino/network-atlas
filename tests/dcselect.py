@@ -60,14 +60,14 @@ def main():
         drag(row[0][1] - 7, row[0][4] + 8, row[1][3] + 7, row[0][2] - 8); pg.locator('.dc-selbar .sb-del').click(); pg.wait_for_timeout(400)
         assert sum(len(r['racks']) for h in model()['halls'] for r in h['rows']) == n0 - 2; pg.keyboard.press('Control+z'); pg.wait_for_timeout(500)
         # 7. Hand (H): dragging a cabinet pans the plan, never moves or selects
-        pg.keyboard.press('Escape'); pg.locator('svg.dc-svg').hover(); pg.keyboard.press('h'); pg.wait_for_timeout(200)
+        pg.keyboard.press('Escape'); pg.locator('svg.dc-svg').hover(); pg.keyboard.press('Alt+h'); pg.wait_for_timeout(200)
         assert pg.locator('svg.dc-svg').get_attribute('data-nav') == 'pan'
         xs0 = [r['x'] for h in model()['halls'] for r in h['rows']]; c = cabs(); r1 = c[3]; b0 = r1[1]
         drag((r1[1] + r1[3]) / 2, (r1[2] + r1[4]) / 2, (r1[1] + r1[3]) / 2 + 150, (r1[2] + r1[4]) / 2 + 60); pg.wait_for_timeout(400)
         assert [r['x'] for h in model()['halls'] for r in h['rows']] == xs0, 'Hand never moves cabinets'
         assert sel_n() == 0 and abs(next(x for x in cabs() if x[0] == r1[0])[1] - b0) > 50, 'Hand pans'
         # 8. Space held from Select: pans, no box
-        pg.keyboard.press('v'); pg.wait_for_timeout(150); assert pg.locator('svg.dc-svg').get_attribute('data-nav') == 'select'
+        pg.keyboard.press('Alt+v'); pg.wait_for_timeout(150); assert pg.locator('svg.dc-svg').get_attribute('data-nav') == 'select'
         c = cabs(); b0 = c[0][1]; pg.keyboard.down('Space'); pg.wait_for_timeout(120); assert pg.locator('svg.dc-svg').get_attribute('data-nav') == 'pan'
         drag(X1 + 40, Y1 + 30, X1 - 160, Y1 - 40); pg.keyboard.up('Space'); pg.wait_for_timeout(400)
         assert sel_n() == 0 and abs(cabs()[0][1] - b0) > 50 and pg.locator('svg.dc-svg').get_attribute('data-nav') == 'select'

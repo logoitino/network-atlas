@@ -42,7 +42,16 @@ export const PUBLIC=PUB.server; // the address the DMZ server is published on
 export function planFullBuild(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
  resetP2p();
  const k=new Kit(),dr=draft(k);
- const V:Vendor=req.vendor==='arista'||req.vendor==='juniper'?req.vendor:'cisco',EM=ROUTED_MODEL[V];
+ const V:Vendor=req.vendor==='arista'||req.vendor==='juniper'?req.vendor:'cisco';
+ // the internet edge is a real router in every variant (the generic ROUTED_MODEL puts an access switch here, which
+ // is not what anyone buys for a WAN circuit — v49 QA): Juniper MX204, Arista 7280SR3, Cisco C8300.
+ const EDGE:Record<Vendor,M&{fibreOnly?:boolean}>={
+  cisco:{kind:'router',modelKey:'c8300-2n2s-4t2x',label:'Cisco Catalyst C8300-2N2S-4T2X'},
+  // the 7280R3 is Arista's routing platform; the catalog files it under `switch`, which is how EOS treats it too
+  // (its ports are routed with `no switchport`)
+  arista:{kind:'switch',modelKey:'arista-7280sr3-48yc8',label:'Arista 7280SR3-48YC8 (7280R3 routed edge)',fibreOnly:true},
+  juniper:{kind:'router',modelKey:'mx204',label:'Juniper MX204',fibreOnly:true}};
+ const EM=EDGE[V];
  const panos=req.budget==='high';
  const FW:M=panos?{kind:'firewall',modelKey:'pa-3220',label:'Palo Alto PA-3220'}:{kind:'firewall',modelKey:'fortigate-100f',label:'Fortinet FortiGate 100F'};
  // the switches stay Catalyst in every variant: this path teaches one switching CLI at a time, and the dual-ISP
@@ -57,29 +66,33 @@ export function planFullBuild(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
  const isp=k.add('router','ISP',700,40,{modelKey:'c8300-2n2s-4t2x'});
  const edge=k.add(EM.kind,'EDGE-RTR',700,200,{modelKey:EM.modelKey,rack} as never);
  const fw=k.add('firewall','FW-1',700,360,{...mk(FW),rack});
- const d1=k.add(DIST.kind,'DIST-1',520,540,{...mk(DIST),rack}),d2=k.add(DIST.kind,'DIST-2',880,540,{...mk(DIST),rack});
- const acc=k.add(ACC.kind,'ACC-1',520,720,{...mk(ACC),rack});
+ const d1=k.add(DIST.kind,'DIST-1',520,540,{...mk(DIST),rack}),d2=k.add(DIST.kind,'DIST-2',900,540,{...mk(DIST),rack});
+ const acc=k.add(ACC.kind,'ACC-1',700,720,{...mk(ACC),rack});
  // `server:'windows'` builds both servers as Windows Server (PowerShell: teaming, addressing, the DHCP and DNS roles)
  const win=(req as {server?:string}).server==='windows',OS=win?{os:'windows' as const}:{};
- const srv=k.add('server','SRV-1',1060,720,{...mk(SRV),rack,vlan:VL.DMZ,
+ const srv=k.add('server','SRV-1',1240,720,{...mk(SRV),rack,vlan:VL.DMZ,
   net:{host:{mode:'static',ip:`${net(VL.DMZ)}.10`,mask:M24,gateway:`${net(VL.DMZ)}.1`,dns:`${net(VL.DATA)}.10`,...OS},services:{http:{enabled:true}}} as never});
  // the inside services server: DHCP and DNS for the users, on the data VLAN, where the distribution pair relays to it
- const srv2=k.add('server','SRV-2',1060,900,{...mk(SRV),rack,vlan:VL.DATA,
+ const srv2=k.add('server','SRV-2',1240,540,{...mk(SRV),rack,vlan:VL.DATA,
   net:{host:{mode:'static',ip:`${net(VL.DATA)}.10`,mask:M24,gateway:`${net(VL.DATA)}.1`,dns:'127.0.0.1',...OS},
    dhcpPools:[VL.DATA,VL.VOICE].map(v=>({name:VN[v],network:`${net(v)}.0`,mask:M24,gateway:`${net(v)}.1`,dns:`${net(VL.DATA)}.10`,excluded:[`${net(v)}.1-${net(v)}.19`],leaseMin:8*60})),
    services:{dns:{enabled:true,records:[{name:'web.corp.lab',type:'A',value:`${net(VL.DMZ)}.10`},{name:'files.corp.lab',type:'A',value:`${net(VL.DATA)}.10`}]}}} as never});
- const pc=k.add('workstation','PC-1',380,900,{...mk(PC),net:{host:{mode:'dhcp'}} as never});
+ const pc=k.add('workstation','PC-1',560,900,{...mk(PC),net:{host:{mode:'dhcp'}} as never});
  // the phone tags into the voice VLAN of its access port (what `switchport voice vlan` is for). It takes a static
  // address here: a real deployment hands phones their VLAN and address by DHCP option 150 / LLDP-MED, which this
  // lab does not model, and a phone leasing from the data pool would be the wrong lesson.
- const phone=k.add('phone','PHONE-1',560,900,{...mk(PHONE),vlan:VL.VOICE,net:{host:{mode:'static',ip:`${net(VL.VOICE)}.11`,mask:M24,gateway:`${net(VL.VOICE)}.1`}} as never});
+ const phone=k.add('phone','PHONE-1',860,900,{...mk(PHONE),vlan:VL.VOICE,net:{host:{mode:'static',ip:`${net(VL.VOICE)}.11`,mask:M24,gateway:`${net(VL.VOICE)}.1`}} as never});
 
  const L=(a:string,z:string)=>k.link(a,z,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});
- const wan=L(isp,edge),ef=L(edge,fw),fd=L(fw,d1),fz=L(fw,d1);
+ // an MX204 or a 7280SR3 has no copper: its circuit and its link to the firewall are fibre, which is what a real
+ // hand-off at this size looks like anyway
+ const F=(a:string,z:string)=>k.link(a,z,['os2-lc-lc','om4-lc-lc'],{conA:['SFP+','SFP28'],conZ:['SFP+','SFP28']});
+ const EL=EM.fibreOnly?F:L;
+ const wan=EL(isp,edge),ef=EL(edge,fw),fd=L(fw,d1),fz=L(fw,d1);
  const peer=[0,1].map(()=>L(d1,d2));
  const a1=L(acc,d1),a2=L(acc,d2),lp=L(pc,acc),lph=L(phone,acc);
  const s1=L(srv,d1),s2=L(srv,d2),t1=L(srv2,d1),t2=L(srv2,d2);
- k.run('ISP','EDGE-RTR','cat6-ethernet','The provider hand-off. Everything upstream of this port belongs to the ISP; everything below it is yours to configure.');
+ k.run('ISP','EDGE-RTR',EM.fibreOnly?'os2-lc-lc':'cat6-ethernet','The provider hand-off. Everything upstream of this port belongs to the ISP; everything below it is yours to configure.');
  k.run('FW-1','DIST-1 / DIST-2','cat6-ethernet','Two legs from the firewall: the routed inside link the users leave by, and the DMZ VLAN the server sits in. The firewall, not the switches, is the DMZ gateway.');
  k.run('SRV-1','DIST-1 and DIST-2','cat6-ethernet','One NIC to each distribution switch, bonded active-backup: the server survives a switch, a cable or a NIC.');
 
@@ -177,7 +190,7 @@ export function planFullBuild(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
 
  for(const rk of k.b.racks)k.powerRack(rk.id);
  k.finishPower();k.opticItems();
- k.item('Edge router','router',{modelKey:EM.modelKey} as never,1,'The WAN circuit, a default route to the provider and the inside link to the firewall.');
+ k.item('Edge router',EM.kind,{modelKey:EM.modelKey} as never,1,'The WAN circuit, a default route to the provider and the inside link to the firewall.');
  k.item('Firewall',FW.kind,mk(FW),1,'Three zones — outside, inside and DMZ — with NAT for the users and the DMZ server published on a public address.');
  k.item('Distribution switch',DIST.kind,mk(DIST),2,`A pair: VLANs, an EtherChannel between them, a shared gateway per user VLAN (${fhrpName(k.d(d1))}) and a default route to the firewall.`);
  k.item('Access switch',ACC.kind,mk(ACC),1,'Access ports with a voice VLAN, and an uplink to each distribution switch.');

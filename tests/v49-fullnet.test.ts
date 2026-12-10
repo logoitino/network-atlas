@@ -96,3 +96,42 @@ test('logMistake tolerates a host with no Academy progress or no journal',()=>{
  for(const p of [undefined,null,{},{xp:5} as never]){const r=logMistake(p as never,'full-network','On IOS, “x” was refused.',0);assert.equal(r.journal.length,1);assert.equal(logMistake(r,'full-network','On IOS, “x” was refused.',1).journal.length,1);}
  assert.equal(logMistake({xp:5} as never,'full-network','L',0).xp,5,'keeps what was there');
 });
+
+// ---------------------------------------------------------------- v49 QA P1-4 / P2-8
+import type {CliFailure} from '../src/cli/failure.ts';
+const atStep=(v:string|undefined,re:RegExp)=>{let run=startMission('full-network',0,v?{vendor:v}:{});let g=0;while(!re.test(milestoneState(run,run.current,{tick:false}).next?.title??'')&&g++<200&&!missionDone(run))run=doThisStep(run).run;return run;};
+const fail=(run:MissionRun,line:string,extra:Partial<CliFailure>={}):CliFailure=>{const s=milestoneState(run,run.current,{tick:false}).next!;const c=cliFor(run,s)!;return {line,device:c.device,deviceName:c.deviceName,vendor:'x',mode:'config',error:'% Invalid input detected',...extra};};
+test('QA P1-4 A: Juniper edge — an IOS address line is matched to the step’s address line (never the description); a placeholder equivalent is not typed',()=>{
+ const run=atStep('juniper',/^EDGE-RTR: Layer 3/);
+ const c=coachFailure(fail(run,'ip address 203.0.113.2 255.255.255.252',{recovery:{equivalent:['set interfaces <interface> unit 0 family inet address 203.0.113.2/30'],note:'That is Cisco IOS syntax — on Junos it is:'},intentGuess:{intent:'interface-ip',why:'interface address'}}),{run});
+ assert.match(c.expected!,/family inet address 203\.0\.113\.2\/30$/);assert.doesNotMatch(c.expected!,/description/);assert.deepEqual(c.typeLines,[c.expected]);
+});
+test('QA P1-4 B: Cisco typo `ip addres 10.0.0.1` — no unrelated line; the matching address lines (with their interfaces) and the real purpose',()=>{
+ const run=atStep(undefined,/^EDGE-RTR: Layer 3/);const c=coachFailure(fail(run,'ip addres 10.0.0.1',{error:'% Incomplete command.'}),{run});
+ assert.equal(c.expected,undefined,'two address lines in the step: no single guess');assert.ok(c.block&&c.block.length>=1&&c.block.every(l=>/ip address/.test(l)),JSON.stringify(c.block));assert.ok(c.block!.every(l=>/^interface \S+ → /.test(l)));
+ assert.match(c.intent,/address and subnet/);assert.match(c.note!,/incomplete/);assert.equal(c.typeLines,undefined,'nothing typed without a confident line');
+ const d=coachFailure(fail(run,'ip rout 0.0.0.0 0.0.0.0 203.0.113.1'),{run});assert.equal(d.expected,'ip route 0.0.0.0 0.0.0.0 203.0.113.1');
+ const e=coachFailure(fail(run,'frobnicate'),{run});assert.equal(e.expected,undefined);assert.ok(e.block&&e.block.length>3,'unknown line: the step’s whole block');assert.match(e.intent,/Not a command/);
+});
+test('QA P2-8: Linux servers save their settings with NetworkManager; reasons fixed for host default routes and leaving PowerShell',()=>{
+ const run=startMission('full-network',0);const ix=run.defs.findIndex(d=>d.title.startsWith('Servers'));const steps=milestoneSteps(run,ix);const p=steps.find(s=>s.id==='persist:srv-1')!;
+ assert.ok(p.do.cli!.lines.some(l=>/^nmcli connection add type bond ifname bond0/.test(l)));assert.ok(p.do.cli!.lines.some(l=>/^nmcli connection add type ethernet ifname eno1 master bond0/.test(l)));assert.ok(p.do.cli!.lines.some(l=>/ipv4\.addresses 10\.0\.60\.10\/24/.test(l)));
+ assert.equal(p.check!(boardOf(run)).ok,false);assert.ok(p.check!(p.apply!(boardOf(run))).ok);
+ assert.match(lineWhy('ip route add default via 10.0.60.1')!,/default gateway/);assert.deepEqual(linesWithWhy(['powershell','Get-NetLbfoTeam','exit']).map(x=>x.why)[2],'Leave PowerShell and return to the command prompt.');
+ assert.match(linesWithWhy(['config firewall vip','edit "web"','set extip 203.0.113.11','end']).at(-1)!.why,/close this configuration block/);
+});
+
+test('QA P1-4 with the real CLI failure hook: Juniper address line (placeholder filled) and the Cisco typo',()=>{
+ for(const [v,typed,want] of [['juniper','ip address 203.0.113.2 255.255.255.252',/family inet address 203\.0\.113\.2\/30$/],[undefined,'ip addres 10.0.0.1',null]] as const){
+  const run=atStep(v,/^EDGE-RTR: Layer 3/);const s=milestoneState(run,run.current,{tick:false}).next!;const c=cliFor(run,s)!;let b=boardOf(run),ses=initialCli;const rt=createNetRuntime();
+  const pre=v==='juniper'?['configure']:['enable',...(c.shown.filter(x=>x.kind==='password').map(x=>x.text)),'configure terminal','interface GigabitEthernet0/0/0'];for(const l of pre){const r=runLiveCli(b,c.device,ses,l,rt);b=r.board;ses=r.session;}
+  const r=runLiveCli(b,c.device,ses,typed,rt);const k=coachRefused(b,c.device,ses,typed,r.output,{run});assert.ok(k,`${v??'cisco'}: refused`);
+  if(want){assert.match(k!.typeLines!.join(' '),want);assert.doesNotMatch(k!.typeLines!.join(' '),/description|<interface>/);}
+  else{assert.ok(k!.recovery?.didYouMean||k!.block,'a did-you-mean or the matching lines');if(k!.typeLines)for(const l of k!.typeLines)assert.ok(c.lines.map(x=>x.trim()).includes(l)||!/255\.255\.255\.0$/.test(l),`never types an invented value: ${l}`);}
+ }
+});
+
+test('a password typed at the command prompt is masked in the coaching and the journal lesson',()=>{
+ const run=atStep(undefined,/^EDGE-RTR: Layer 3/);const pw=cliFor(run,milestoneState(run,run.current,{tick:false}).next!)!.shown.find(x=>x.kind==='password')!.text;
+ const c=coachFailure(fail(run,pw,{error:`Translating "${pw}"...domain server (255.255.255.255)`}),{run});assert.equal(c.line,'••••••••');assert.ok(!JSON.stringify(c).includes(pw));assert.deepEqual(c.typeLines,['enable']);
+});

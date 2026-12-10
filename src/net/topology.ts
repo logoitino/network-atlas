@@ -1178,7 +1178,11 @@ function buildRouting(c:Ctx){
     list.push({code:'B',prefix:p.prefix,mask:p.mask,nextHop:p.nextHop,iface:l.iface,...(l.nextHop&&l.nextHop!==p.nextHop?{via:l.nextHop}:{}),ad:200,metric:p.med,mpls:{labels:[...l.labels,p.vpnLabel!],pe:p.vpnPe,vpnLabel:p.vpnLabel,...(l.reason?{broken:l.reason}:{})}} as RouteEntry);}
    vst.vrfRib.set(id.replace('#','|'),pickBest(list,bgpMaxPaths(pe)));if(bg.table.has(id))vst.vrfBgp.set(id.replace('#','|'),bg.table.get(id)!);}
   for(const n of vnodes){let t=vst.lfib.get(n.d.id);if(!t)vst.lfib.set(n.d.id,t=new Map());if(perVrf(n.d)){const lb=vst.vpnLabel.get(n.id)!;t.set(lb,{inLabel:lb,outLabel:'pop',prefix:'vrf:'+n.vrf,mask:'',kind:'vpn',vrf:n.vrf});continue;}
-   for(const e of (vst as {ppl?:Map<string,Map<string,{label:number;vrf:string;prefix:string;mask:string}>>}).ppl?.get(n.d.id)?.values()??[])if(e.vrf===n.vrf)t.set(e.label,{inLabel:e.label,outLabel:'pop',prefix:e.prefix,mask:e.mask,kind:'vpn',vrf:n.vrf});}
+   for(const e of (vst as {ppl?:Map<string,Map<string,{label:number;vrf:string;prefix:string;mask:string}>>}).ppl?.get(n.d.id)?.values()??[])if(e.vrf===n.vrf){
+    /* A395: what the egress PE does with a per-prefix VPN label — a connected VRF prefix is an aggregate (IP lookup in the VRF), a prefix learned
+       from the CE goes straight out unlabelled ("No Label") to the CE-facing interface and next hop */
+    const r=(vst.vrfRib.get(`${n.d.id}|${n.vrf}`)??[]).find(x=>x.prefix===e.prefix&&x.mask===e.mask&&x.code!=='L');
+    t.set(e.label,r&&r.code!=='C'&&r.iface?{inLabel:e.label,outLabel:'untagged',prefix:e.prefix,mask:e.mask,kind:'vpn',vrf:n.vrf,iface:r.iface,...(r.nextHop?{nextHop:r.nextHop}:{})}:{inLabel:e.label,outLabel:'aggregate',prefix:e.prefix,mask:e.mask,kind:'vpn',vrf:n.vrf});}}
   delete vst.bestPre;c.vpn=vst;}
  // best per prefix by AD then metric (equal-cost entries kept)
  for(const [id,list] of pre){const by=new Map<string,RouteEntry[]>();for(const r of list){const k=r.prefix+'/'+r.mask+(r.code==='L'?'L':'');const cur=by.get(k);if(!cur||r.ad<cur[0].ad||(r.ad===cur[0].ad&&r.metric<cur[0].metric))by.set(k,[r]);else if(r.ad===cur[0].ad&&(r.metric===cur[0].metric||((r as {unequal?:boolean}).unequal&&r.code===cur[0].code))&&r.code!=='C'&&r.code!=='L'&&!cur.some(x=>x.nextHop===r.nextHop)&&cur.length<(r.code==='B'&&at(c.b,id)?bgpMaxPaths(at(c.b,id)!):MAX_PATHS))cur.push(r);}

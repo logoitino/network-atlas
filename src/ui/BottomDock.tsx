@@ -14,22 +14,59 @@ import {exitToExec as exitCmds} from '../cli/guidance';
 export type DockTab='events'|'sim'|'pdus'|'console'|'check'|'tools';
 const TABS:[DockTab,string][]=[['events','Events'],['sim','Simulation'],['pdus','PDUs / Scenarios'],['console','Console'],['check','Check results'],['tools','Test & tools']];
 
-export function BottomDock({tab,setTab,onClose,height,setHeight,badges,children}:{tab:DockTab;setTab:(t:DockTab)=>void;onClose:()=>void;height:number;setHeight:(h:number)=>void;badges?:Partial<Record<DockTab,string|number>>;children:Partial<Record<DockTab,ReactNode>>}){
+/** v49 dock window state — docked (below the map), minimized (tab strip only) or floating (a movable, resizable panel) —
+    remembered per window-size class and clamped to the viewport on load and on every resize. */
+type DockWin={mode:'docked'|'minimized'|'floating';x:number;y:number;w:number;h:number};
+const winKey=()=>`atlas.dock.win.${Math.round(window.innerWidth/320)}x${Math.round(window.innerHeight/240)}`;
+const MIN_W=360,MIN_H=160;
+function clampWin(w:DockWin):DockWin{const W=window.innerWidth,H=window.innerHeight;const ww=Math.max(MIN_W,Math.min(w.w,W-16)),hh=Math.max(MIN_H,Math.min(w.h,H-80));
+ return {...w,w:ww,h:hh,x:Math.max(8,Math.min(w.x,W-ww-8)),y:Math.max(56,Math.min(w.y,H-hh-8))};}
+function loadWin():DockWin{const d:DockWin={mode:'docked',x:Math.round(window.innerWidth*.5-320),y:Math.round(window.innerHeight*.45),w:640,h:320};
+ try{const j=JSON.parse(localStorage.getItem(winKey())??'null');if(j&&typeof j==='object'&&['docked','minimized','floating'].includes(j.mode))return clampWin({...d,...j});}catch{/* private mode */}return clampWin(d);}
+/** docked height cap: the map keeps at least half of the column */
+export const dockCap=()=>Math.max(120,Math.round(Math.min(window.innerHeight*.5,window.innerHeight-360)));
+
+export function BottomDock({tab,setTab,onClose,height,setHeight,badges,children,restore}:{tab:DockTab;setTab:(t:DockTab)=>void;onClose:()=>void;height:number;setHeight:(h:number)=>void;badges?:Partial<Record<DockTab,string|number>>;children:Partial<Record<DockTab,ReactNode>>;/** bump to un-minimize (e.g. Simulation opened) */restore?:number}){
  const drag=useRef<{y:number;h:number}|null>(null);
- useEffect(()=>{const mv=(e:PointerEvent)=>{const d=drag.current;if(!d)return;setHeight(Math.max(120,Math.min(window.innerHeight*.6,window.innerHeight-360,d.h+(d.y-e.clientY))));};const up=()=>{drag.current=null;};
+ const [win,setWinRaw]=useState<DockWin>(loadWin);
+ const setWin=(f:(w:DockWin)=>DockWin)=>setWinRaw(w=>{const n=clampWin(f(w));try{localStorage.setItem(winKey(),JSON.stringify(n));}catch{/* private mode */}return n;});
+ useEffect(()=>{if(restore)setWin(w=>w.mode==='minimized'?{...w,mode:'docked'}:w);},[restore]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{const mv=(e:PointerEvent)=>{const d=drag.current;if(!d)return;setHeight(Math.max(120,Math.min(dockCap(),d.h+(d.y-e.clientY))));};const up=()=>{drag.current=null;};
   window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);return()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);};},[setHeight]);
- /* owner bug (v47/v48): a dock height saved on a taller window (or a dragged-out dock before a resize) could exceed the map's
-    space — the map collapsed to 0 px and only the dock showed. The drawn height is always capped so the map keeps ≥ 40 % of the
-    view, and a remembered height that no longer fits is clamped back on load and on every window resize. */
- useEffect(()=>{const fit=()=>{const cap=Math.max(120,Math.round(Math.min(window.innerHeight*.6,window.innerHeight-360)));if(height>cap)setHeight(cap);};fit();window.addEventListener('resize',fit);return ()=>window.removeEventListener('resize',fit);},[height,setHeight]);
- return <section className="bottom-dock" style={{height:`max(120px, min(${Math.round(height)}px, 60vh, calc(100vh - 360px)))`}} aria-label="Bottom dock">
-  <div className="bd-resize" role="separator" aria-orientation="horizontal" aria-label="Resize the bottom dock" title="Drag to resize · double-click to reset" tabIndex={0} onDoubleClick={()=>setHeight(300)} onPointerDown={e=>{drag.current={y:e.clientY,h:Math.min(height,window.innerHeight*.6,window.innerHeight-360)};e.preventDefault();}}
-   onKeyDown={e=>{if(e.key==='ArrowUp'){setHeight(Math.min(window.innerHeight*.6,window.innerHeight-360,height+24));e.preventDefault();}if(e.key==='ArrowDown'){setHeight(Math.max(120,height-24));e.preventDefault();}}}/>
-  <header className="bd-tabs" role="tablist" aria-label="Bottom dock tabs">
-   {TABS.map(([k,l])=><button key={k} type="button" role="tab" aria-selected={tab===k} onClick={()=>setTab(k)}>{l}{badges?.[k]!==undefined&&badges[k]!==0&&badges[k]!==''?<span className="bd-badge">{badges[k]}</span>:null}</button>)}
-   <span className="lg-spacer"/><button type="button" className="bd-close" aria-label="Close the bottom dock" onClick={onClose}>×</button>
+ /* owner bug (v47/v48): a saved height that no longer fits is clamped back on load and on every resize; the floating panel too */
+ useEffect(()=>{const fit=()=>{if(height>dockCap())setHeight(dockCap());setWinRaw(w=>{const k=loadWinFor();return k?clampWin(k):clampWin(w);});};fit();window.addEventListener('resize',fit);return ()=>window.removeEventListener('resize',fit);},[height,setHeight]);
+ const loadWinFor=()=>{try{const j=JSON.parse(localStorage.getItem(winKey())??'null');return j&&typeof j==='object'?{...win,...j} as DockWin:null;}catch{return null;}};
+ // floating: drag by the header, resize from the corner; dragging it to the bottom edge docks it again
+ const move=useRef<{kind:'move'|'size';px:number;py:number;w:DockWin}|null>(null);
+ useEffect(()=>{const mv=(e:PointerEvent)=>{const m=move.current;if(!m)return;const dx=e.clientX-m.px,dy=e.clientY-m.py;
+   setWinRaw(()=>clampWin(m.kind==='move'?{...m.w,x:m.w.x+dx,y:m.w.y+dy}:{...m.w,w:m.w.w+dx,h:m.w.h+dy}));};
+  const up=(e:PointerEvent)=>{const m=move.current;if(!m)return;move.current=null;if(m.kind==='move'&&e.clientY>window.innerHeight-24){setWin(w=>({...w,mode:'docked'}));return;}setWin(w=>w);};
+  window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);return ()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);};},[]);// eslint-disable-line react-hooks/exhaustive-deps
+ const mode=win.mode,floating=mode==='floating',minimized=mode==='minimized';
+ const style=floating?{position:'fixed' as const,left:win.x,top:win.y,width:win.w,height:win.h}:minimized?{height:'auto'}:{height:`max(120px, min(${Math.round(height)}px, 50vh, calc(100vh - 360px)))`};
+ /* Esc minimizes the dock when it is what you are working in (focus inside it, or your last click was in it) */
+ const ref=useRef<HTMLElement|null>(null),lastIn=useRef(false);
+ useEffect(()=>{const down=(e:PointerEvent)=>{lastIn.current=Boolean(ref.current&&e.target instanceof Node&&ref.current.contains(e.target));};
+  const key=(e:KeyboardEvent)=>{if(e.key!=='Escape'||!ref.current)return;const el=document.activeElement;const inside=el&&ref.current.contains(el);if(!(inside||lastIn.current))return;
+   if(el&&(el as HTMLElement).closest?.('input,textarea,select')&&(el as HTMLInputElement).value)return;if(document.querySelector('[role=dialog][aria-modal=true]'))return;
+   e.stopPropagation();lastIn.current=false;setWin(w=>w.mode==='minimized'?w:{...w,mode:'minimized'});};
+  window.addEventListener('pointerdown',down,true);window.addEventListener('keydown',key,true);return ()=>{window.removeEventListener('pointerdown',down,true);window.removeEventListener('keydown',key,true);};},[]);// eslint-disable-line react-hooks/exhaustive-deps
+ return <section ref={ref} className={`bottom-dock dock-${mode}`} style={style} aria-label="Bottom dock" data-dock-mode={mode}>
+  {!floating&&!minimized&&<div className="bd-resize" role="separator" aria-orientation="horizontal" aria-label="Resize the bottom dock" title="Drag to resize · double-click to reset" tabIndex={0} onDoubleClick={()=>setHeight(300)} onPointerDown={e=>{drag.current={y:e.clientY,h:Math.min(height,dockCap())};e.preventDefault();}}
+   onKeyDown={e=>{if(e.key==='ArrowUp'){setHeight(Math.min(dockCap(),height+24));e.preventDefault();}if(e.key==='ArrowDown'){setHeight(Math.max(120,height-24));e.preventDefault();}}}/>}
+  <header className="bd-tabs" role="tablist" aria-label="Bottom dock tabs" onPointerDown={e=>{if(!floating||(e.target as HTMLElement).closest('button'))return;move.current={kind:'move',px:e.clientX,py:e.clientY,w:win};e.preventDefault();}} onDoubleClick={e=>{if((e.target as HTMLElement).closest('button'))return;setWin(w=>({...w,mode:w.mode==='minimized'?'docked':'minimized'}));}}>
+   {floating&&<span className="bd-grip" aria-hidden="true" title="Drag to move · drag to the bottom edge to dock">⠿</span>}
+   {TABS.map(([k,l])=><button key={k} type="button" role="tab" aria-selected={tab===k} onClick={()=>{setTab(k);if(minimized)setWin(w=>({...w,mode:'docked'}));}}>{l}{badges?.[k]!==undefined&&badges[k]!==0&&badges[k]!==''?<span className="bd-badge">{badges[k]}</span>:null}</button>)}
+   <span className="lg-spacer"/>
+   <span className="bd-win" role="group" aria-label="Dock window">
+    <button type="button" className="bd-btn" aria-label={minimized?'Restore the bottom dock':'Minimize the bottom dock'} title={minimized?'Restore':'Minimize (Esc)'} onClick={()=>setWin(w=>({...w,mode:minimized?'docked':'minimized'}))}>{minimized?'▴':'▾'}</button>
+    {floating?<button type="button" className="bd-btn" aria-label="Dock the panel" title="Dock below the map" onClick={()=>setWin(w=>({...w,mode:'docked'}))}>⤓</button>
+     :<button type="button" className="bd-btn" aria-label="Pop out the bottom dock" title="Pop out as a floating panel" onClick={()=>setWin(w=>({...w,mode:'floating'}))}>⧉</button>}
+    <button type="button" className="bd-close" aria-label="Close the bottom dock" title="Close (⌘J / Ctrl+J toggles)" onClick={onClose}>×</button>
+   </span>
   </header>
-  <div className="bd-body" role="tabpanel" aria-label={TABS.find(t=>t[0]===tab)?.[1]}>{children[tab]??null}</div>
+  {!minimized&&<div className="bd-body" role="tabpanel" aria-label={TABS.find(t=>t[0]===tab)?.[1]}>{children[tab]??null}</div>}
+  {floating&&<div className="bd-corner" role="separator" aria-label="Resize the floating panel" onPointerDown={e=>{move.current={kind:'size',px:e.clientX,py:e.clientY,w:win};e.preventDefault();}}/>}
  </section>;
 }
 

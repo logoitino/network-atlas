@@ -163,7 +163,7 @@ export function vlanMembers(b:Board,d:Device,rt?:NetRuntime):Map<number,string[]
 }
 export function showVlanBrief(b:Board,d:Device,rt?:NetRuntime):string{
  const eff=effVlans(d,b,rt);const vname=(v:number)=>eff?.[String(v)]??vlanName(d,v);
- if(d.kind!=='switch')return "% Invalid input detected at '^' marker.\n% Tip: this is a router — VLANs are only modeled on switches (AUDIT-2 A197: real IOS-XE rejects the command on a router).";
+ if(d.kind!=='switch')return "% Invalid input detected at '^' marker.\n% Tip: this is a router — VLANs are only modeled on switches; real IOS-XE refuses this command on a router.";
  const wrap=(ps:string[])=>{const out:string[]=[];let cur='';for(const p of ps){const nx=cur?`${cur}, ${p}`:p;if(nx.length>31&&cur){out.push(cur+',');cur=p;}else cur=nx;}out.push(cur);return out;};
  if(flavorOf(d)==='nxos'){const lines=['','VLAN Name                             Status    Ports','---- -------------------------------- --------- -------------------------------'];for(const [v,ps] of vlanMembers(b,d,rt)){const w=wrap(ps);lines.push(`${String(v).padEnd(4)} ${vname(v).padEnd(32)} active    ${w[0]}`,...w.slice(1).map(x=>' '.repeat(48)+x));}return lines.join('\n');}
  const lines=['','VLAN Name                             Status    Ports','---- -------------------------------- --------- -------------------------------'];
@@ -173,7 +173,7 @@ export function showVlanBrief(b:Board,d:Device,rt?:NetRuntime):string{
 }
 const nativeOf=(d:Device,p:string)=>extOf(d).ifaces?.[p]?.nativeVlan??1;
 export function showTrunk(b:Board,d:Device,rt?:NetRuntime):string{
- if(d.kind!=='switch')return "% Invalid input detected at '^' marker.\n% Tip: this is a router — trunking is only modeled on switches (AUDIT-2 A197: real IOS-XE rejects the command on a router).";
+ if(d.kind!=='switch')return "% Invalid input detected at '^' marker.\n% Tip: this is a router — trunking is only modeled on switches; real IOS-XE refuses this command on a router.";
  const t=ports(d).filter(p=>!isL3Port(d,p)&&portProfile(d,p).mode==='trunk');
  if(!t.length)return '';
  const al=(p:string)=>{const pr=portProfile(d,p);return pr.mode==='trunk'?compressVlans(pr.allowed):'';};
@@ -239,7 +239,7 @@ export function showIntBriefNx(b:Board,d:Device):string{
 }
 
 export function showSpanningTree(b:Board,d:Device,rt?:NetRuntime,only?:number):string{
- if(d.kind!=='switch')return "% Invalid input detected at '^' marker.\n% Tip: this is a router — spanning tree is only modeled on switches (AUDIT-2 A197: real IOS-XE rejects the command on a router).";
+ if(d.kind!=='switch')return "% Invalid input detected at '^' marker.\n% Tip: this is a router — spanning tree is only modeled on switches; real IOS-XE refuses this command on a router.";
  const n=extOf(d),mode=n.stp?.mode??(flavorOf(d)==='ios'?'rapid-pvst':'pvst'),dis=new Set(((n.stp??{}) as {disabledVlans?:number[]}).disabledVlans??[]),vlans=[...vlanMembers(b,d,rt).keys()].filter(v=>(only===undefined||v===only)&&!dis.has(v));
  const res=rt?.stp(b);const out:string[]=[];
  if(only!==undefined&&!vlans.length)return `Spanning tree instance(s) for vlan ${only} does not exist.`;

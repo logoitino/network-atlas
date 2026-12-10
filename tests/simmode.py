@@ -30,5 +30,30 @@ with sync_playwright() as p:
             assert pg.locator('main.builder .bottom-dock').count() == 0, 'Realtime puts the dock back as it was (closed)'
         assert not errs, errs[:3]
         ctx.close()
+    # v49 dock window: minimize / pop out / move / resize / dock back / close / ⌘J, persisted; Simulation opens it at most 40 %
+    for w, h in ((1280, 720), (1840, 1000)):
+        ctx = b.new_context(viewport={'width': w, 'height': h}); pg = ctx.new_page(); L = Lab(pg); L.load('Campus core / access'); pg.wait_for_timeout(600)
+        pg.get_by_role('button', name='Simulation', exact=True).last.click(); pg.wait_for_timeout(500)
+        dk = pg.locator('main.builder .bottom-dock'); s = stage(pg)
+        assert s['dock'] <= h * .4 + 2 and s['stage'] >= s['dock'], ('Simulation opens the dock ≤ 40 % and the map keeps ≥ half the column', w, h, s)
+        pg.screenshot(path=f'/tmp/atlas/qa/v49/atlas-v49-dock-sim-{w}.png')
+        dk.get_by_role('button', name='Minimize the bottom dock').click(); pg.wait_for_timeout(200)
+        assert dk.get_attribute('data-dock-mode') == 'minimized' and dk.locator('.bd-body').count() == 0 and dk.bounding_box()['height'] < 60
+        dk.get_by_role('button', name='Restore the bottom dock').click(); pg.wait_for_timeout(200); assert dk.get_attribute('data-dock-mode') == 'docked'
+        dk.locator('.bd-body').click(position={'x': 20, 'y': 20}); pg.keyboard.press('Escape'); pg.wait_for_timeout(200); assert dk.get_attribute('data-dock-mode') == 'minimized', 'Esc minimizes'
+        dk.get_by_role('button', name='Restore the bottom dock').click(); dk.get_by_role('button', name='Pop out the bottom dock').click(); pg.wait_for_timeout(300)
+        assert dk.get_attribute('data-dock-mode') == 'floating'; b0 = dk.bounding_box(); hd = dk.locator('.bd-grip').bounding_box()
+        pg.mouse.move(hd['x'] + hd['width'] / 2, hd['y'] + hd['height'] / 2); pg.mouse.down(); pg.mouse.move(hd['x'] + hd['width'] / 2 - 200, hd['y'] + hd['height'] / 2 - 120, steps=6); pg.mouse.up(); pg.wait_for_timeout(200)
+        b1 = dk.bounding_box(); assert abs(b1['x'] - (b0['x'] - 200)) < 6 and abs(b1['y'] - (b0['y'] - 120)) < 6, (b0, b1)
+        cr = dk.locator('.bd-corner').bounding_box(); pg.mouse.move(cr['x'] + 8, cr['y'] + 8); pg.mouse.down(); pg.mouse.move(cr['x'] + 9000, cr['y'] + 9000, steps=4); pg.mouse.up(); pg.wait_for_timeout(200)
+        b2 = dk.bounding_box(); assert b2['x'] + b2['width'] <= w and b2['y'] + b2['height'] <= h, ('the floating panel stays within the viewport', b2)
+        assert stage(pg)['stage'] >= h * .5, 'a floating dock never shrinks the map'
+        pg.screenshot(path=f'/tmp/atlas/qa/v49/atlas-v49-dock-float-{w}.png')
+        pg.reload(); pg.wait_for_selector('main.builder'); pg.wait_for_timeout(500); pg.get_by_role('button', name='Simulation', exact=True).last.click(); pg.wait_for_timeout(400)
+        assert dk.get_attribute('data-dock-mode') == 'floating', 'the floating state persists'; b3 = dk.bounding_box(); pg.wait_for_timeout(400); b3 = dk.bounding_box(); assert abs(b3['x'] - b2['x']) < 4 and abs(b3['y'] - b2['y']) < 4, (b2, b3, pg.evaluate('JSON.stringify(Object.entries(localStorage).filter(([k])=>k.startsWith("atlas.dock.win")))'))
+        dk.get_by_role('button', name='Dock the panel').click(); pg.wait_for_timeout(200); assert dk.get_attribute('data-dock-mode') == 'docked'
+        dk.get_by_role('button', name='Close the bottom dock').click(); pg.wait_for_timeout(200); assert dk.count() == 0
+        pg.keyboard.press('Control+j'); pg.wait_for_timeout(200); assert dk.count() == 1; pg.keyboard.press('Control+j'); pg.wait_for_timeout(200); assert dk.count() == 0
+        ctx.close()
     b.close()
-print('Realtime ↔ Simulation ×3 from 2D (lab loaded), 3D bench and Data Center at 1840/1280/1024 px, incl. an oversized saved dock height: the map stays visible and the dock ≤ 60 % of the view: passed')
+print('Realtime ↔ Simulation ×3 from 2D (lab loaded), 3D bench and Data Center at 1840/1280/1024 px, incl. an oversized saved dock height: the map stays visible and the dock ≤ 60 % of the view; dock window minimize / Esc / pop out / move / resize within the viewport / persist / dock / close / ⌘J, Simulation ≤ 40 % at 1280×720 and 1840×1000: passed')

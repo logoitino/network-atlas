@@ -39,7 +39,9 @@ const S=0.1; // site units → metres
 const FLOOR_H=3.6;
 type Pin={el:HTMLDivElement;p:T.Vector3;place:DevPlace};
 type Interior={group:T.Group;floors:Map<number,T.Group>;floor:number;nf:number;mats:{m:T.Material;base:number}[];dev:{mesh:T.InstancedMesh;places:DevPlace[]}[];rooms:{el:HTMLDivElement;p:T.Vector3;floor:number}[];pins:Pin[];count:number};
-type SiteMeta={/** v49: silhouette edges (footprint + roof edge) and their screen-space outline */sil:[V3,V3][];silLine?:LineSegments2;silMat?:LineMaterial;ring:T.MeshBasicMaterial;glowMat:T.MeshBasicMaterial;hl:number;count:number;site:Site;shell:T.Material[];roof:{objs:T.Object3D[];mats:T.Material[];y0:number[]};center:T.Vector3;radius:number;top:number;box:T.Box3;interior?:Interior;reveal:number;goal:number};
+/** v50: what the hover card must never cover */
+const CARD_AVOID='.viewcube,.ws-panel,.ws-float,.ws-inspector,.ws-tray,.ws-rail,.dock-inspector,.guide-panel,.w3d-light,.w3d-crumbs,.w3d-devtip,.w3d-nosites,.wv-tabs';
+type SiteMeta={/** v50: meshes of the building shell (cast shadows only while solid) */shellMeshes:T.Object3D[];castOn?:boolean;/** v49: silhouette edges (footprint + roof edge) and their screen-space outline */sil:[V3,V3][];silLine?:LineSegments2;silMat?:LineMaterial;ring:T.MeshBasicMaterial;glowMat:T.MeshBasicMaterial;hl:number;count:number;site:Site;shell:T.Material[];roof:{objs:T.Object3D[];mats:T.Material[];y0:number[]};center:T.Vector3;radius:number;top:number;box:T.Box3;interior?:Interior;reveal:number;goal:number};
 export type World3DStats={fps:number;drawCalls:number;triangles:number};
 export type WorldArtStats={light:LightMode;shadows:boolean;pulses:boolean;streetlights:number;renders:number;windows:number};
 export type WorldZoomStats={tour?:{kind:string;ids:string[];arrived:boolean};zone?:string;level:ZoomLevel;site?:string;reveal:number;interiors:string[];devicesShown:number;hover?:string;entering?:string};
@@ -102,8 +104,15 @@ export default function World3D(p:WorldViewProps){
   let pulsesOn=!reducedMotion(),lastInput=performance.now(),lastPulse=0;const poke=()=>{lastInput=performance.now();autoFit=false;};let autoFit=true,worldReturnActive=false,relayoutUntil=0; /* the opening shot re-fits on resize until the user moves the camera */
   const room=new T.PointLight('#ffd9a8',0,60,1.6);scene.add(room); // soft warm interior light over the building you zoom into
   let light:LightMode=savedLight(),renders=0;const winMats:T.MeshLambertMaterial[]=[],glowMats:{m:T.MeshBasicMaterial;base:number;k:'arc'|'pool'|'head'}[]=[];
-  const fitShadow=()=>{const t=rig.target,r=Math.min(900,Math.max(40,rig.getPose().radius*1.15)),L=LIGHTING[light],dir=new T.Vector3(...L.sunDir).normalize();
-   sun.target.position.copy(t);sun.position.copy(t).addScaledVector(dir,r*2.2);const c=sun.shadow.camera;c.left=-r;c.right=r;c.top=r;c.bottom=-r;c.near=1;c.far=r*5;c.updateProjectionMatrix();renderer.shadowMap.needsUpdate=true;};
+  /* v50: the shadow frustum is a pure function of the pose — radius in 25 % steps, centre snapped to a grid an eighth of that
+     wide — re-fitted the moment that key changes, moving or not. A frame drawn mid-pan therefore has exactly the shadows of
+     the same pose at rest (the old fit happened only after the camera settled, so shadows were stale and blotchy in motion). */
+  let shadowKey='';
+  const shadowFit=()=>{const pr=rig.getPose().radius,r=Math.min(900,40*Math.pow(1.25,Math.max(0,Math.ceil(Math.log(Math.max(40,pr*1.6)/40)/Math.log(1.25))))),g=r/8,t=rig.target;
+   return {r,cx:Math.round(t.x/g)*g,cz:Math.round(t.z/g)*g,key:`${light}|${r.toFixed(1)}|${Math.round(t.x/g)}|${Math.round(t.z/g)}`};};
+  const fitShadow=(force=true)=>{const f=shadowFit();if(!force&&f.key===shadowKey)return;shadowKey=f.key;const r=f.r,L=LIGHTING[light],dir=new T.Vector3(...L.sunDir).normalize(),t=new T.Vector3(f.cx,0,f.cz);
+   sun.target.position.copy(t);sun.position.copy(t).addScaledVector(dir,r*2.2);const c=sun.shadow.camera;c.left=-r;c.right=r;c.top=r;c.bottom=-r;c.near=1;c.far=r*5;c.updateProjectionMatrix();
+   /* v50: the bias follows the shadow texel size, so a wide frustum never leaves acne stripes on flat, plain floors */const texel=2*r/sun.shadow.mapSize.x;sun.shadow.normalBias=Math.max(.4,texel*1.5);sun.shadow.bias=-.0004;renderer.shadowMap.needsUpdate=true;};
   const applyLight=(m:LightMode)=>{light=m;const L=LIGHTING[m];(scene.background as T.Color).set(L.sky);(scene.fog as T.Fog).color.set(L.fog);hemi.color.set(L.hemiSky);hemi.groundColor.set(L.hemiGround);hemi.intensity=L.hemi;sun.color.set(L.sun);sun.intensity=L.sunI;
    for(const w of winMats)w.emissiveIntensity=L.windows;for(const g of glowMats){g.m.opacity=g.k==='arc'?Math.min(1,g.base*L.arcs):g.k==='pool'?g.base*L.street:Math.min(1,.15+g.base*L.street);g.m.visible=g.k!=='pool'||L.street>0;}
    renderer.toneMappingExposure=L.exposure;fitShadow();needs=true;};
@@ -129,6 +138,9 @@ export default function World3D(p:WorldViewProps){
    content:()=>cityBox()});
 
   const box=(w:number,h:number,d:number,mat:T.Material,x:number,y:number,z:number)=>{const m=new T.Mesh(track(new T.BoxGeometry(w,h,d)),mat);m.position.set(x,y,z);return m;};
+  /* v50: a fading material is transparent only while it is actually see-through; fully shown it is opaque (depth-written, no
+     per-frame sort), so floors, row slabs and walls never flip order — and blotch — as the camera moves */
+  const setFade=(mt:T.Material,o:number)=>{const solid=o>=.999;if(mt.transparent===solid){mt.transparent=!solid;mt.needsUpdate=true;}mt.depthWrite=solid||o>.97;mt.opacity=o;};
   const disposeTree=(o:T.Object3D)=>o.traverse(x=>{const m=x as T.Mesh;if(m.geometry&&m.geometry!==unitBox&&m.geometry!==unitDisc)m.geometry.dispose();const mt=m.material as T.Material|T.Material[]|undefined;if(mt)(Array.isArray(mt)?mt:[mt]).forEach(q=>q.dispose());});
   /** Just the sites (buildings + their lots, roof height) — what the opening shot must show. */
   function sitesBox(){const ss=boardRef.current.sites??[];if(!ss.length)return new T.Box3(new T.Vector3(-60,0,-60),new T.Vector3(60,20,60));const tall=Math.max(...ss.map(s=>Math.max(1,s.floors??SITE_STYLE[s.kind].art.floors)))*FLOOR_H+4;
@@ -249,7 +261,7 @@ export default function World3D(p:WorldViewProps){
       const halo=new T.Mesh(new T.TubeGeometry(curve,Math.min(400,hull.length*4),th*2.6,6,true),glowMat);halo.renderOrder=11;root.add(halo);
       const sh=new T.Shape(hull.map(q=>new T.Vector2(q.x,-q.y)));const fill=new T.Mesh(new T.ShapeGeometry(sh),new T.MeshBasicMaterial({color,transparent:true,opacity:.09,depthWrite:false}));fill.rotation.x=-Math.PI/2;fill.position.y=.07;root.add(fill);}}
     const silGeo=new LineSegmentsGeometry().setPositions(sil.flatMap(([a,c])=>[...a,...c]));const silMat=hlLineMat(curHl().color,curHl().width*2.2);const silLine=new LineSegments2(silGeo,silMat);silLine.renderOrder=30;silLine.visible=false;silLine.userData.silhouette=s.id;root.add(silLine);
-    metas.set(s.id,{sil,silLine,silMat,ring:ringMat,glowMat,hl:0,count,site:s,shell,roof,center:bb.getCenter(new T.Vector3()).setY(Math.min(top*.3,4)),radius,top,box:bb,reveal:0,goal:0});
+    metas.set(s.id,{shellMeshes:[],sil,silLine,silMat,ring:ringMat,glowMat,hl:0,count,site:s,shell,roof,center:bb.getCenter(new T.Vector3()).setY(Math.min(top*.3,4)),radius,top,box:bb,reveal:0,goal:0});
     const lab=document.createElement('div');lab.className='w3d-label';lab.innerHTML=`<i style="background:${s.color??st.color}"></i><b></b><span class="k"></span><small><span class="n"></span><span class="u"></span></small><em></em>`;lab.dataset.site=s.id;lab.style.setProperty('--site',s.color??st.color);
     lab.querySelector('b')!.textContent=s.name;lab.querySelector('.k')!.textContent=st.label;lab.querySelector('.n')!.textContent=String(count);lab.querySelector('.u')!.textContent=count===1?'\u00a0device':'\u00a0devices';lab.setAttribute('aria-label',`${s.name} · ${plural(count,'device')}`);lab.dataset.outline=`Outline of the ${plural(count,'device')} in ${s.name}`;
     lab.onpointerenter=()=>{hoverLab=s.id;needs=true;};lab.onpointerleave=()=>{hoverLab=undefined;needs=true;};
@@ -287,6 +299,10 @@ export default function World3D(p:WorldViewProps){
     const w=document.createElement('div');w.className='w3d-wan'+(e.fibre?' fibre':'');w.textContent=e.label;w.title=`${A.site.name} ↔ ${Bm.site.name}: ${e.label}`;w.setAttribute('role','button');w.setAttribute('aria-pressed','false');w.dataset.wan=key;
     {const idx=arcs.length;w.onclick=()=>selectArc(idx);w.onpointerenter=()=>{hoverArc=idx;needs=true;};w.onpointerleave=()=>{if(hoverArc===idx)hoverArc=-1;needs=true;};}
     arcs.push({key,label:e.label,tag,el:w,tube:tubeMat,glow:gm,baseC,glowC,over,mat:lm,alpha:0});labelsRef.current?.appendChild(w);wanEls.push({el:w,p:curve.getPoint(.5),alts:[curve.getPoint(.5).add(new T.Vector3(0,Math.max(4,dist*.07),0)),curve.getPoint(.36),curve.getPoint(.64),curve.getPoint(.25),curve.getPoint(.75)]});}
+   // v50: see-through walls / roofs always draw after the interior they cover (a fixed order, not a per-frame distance sort)
+   {const shellMats=new Set<T.Material>();for(const m of metas.values()){for(const x of m.shell)shellMats.add(x);for(const x of m.roof.mats)shellMats.add(x);}
+    const owner=new Map<T.Material,SiteMeta>();for(const m of metas.values())for(const x of m.shell)owner.set(x,m);
+    root.traverse(o=>{const ms=(o as T.Mesh).material;if(!ms)return;const list=Array.isArray(ms)?ms:[ms];if(list.some(x=>shellMats.has(x)))o.renderOrder=6;const w=list.map(x=>owner.get(x)).find(Boolean);if(w&&o.castShadow)w.shellMeshes.push(o);});}
    // data pulses travelling along every WAN arc (one instanced mesh for the whole city)
    pulseMesh=undefined;{const total=pulses.reduce((a,x)=>a+Math.min(4,Math.max(1,x.n)),0);if(total){const pm=new T.MeshBasicMaterial({color:'#ffffff',transparent:true,opacity:.95,depthWrite:false,blending:T.AdditiveBlending});
     pulseMesh=new T.InstancedMesh(track(new T.SphereGeometry(1,10,8)),pm,total);pulseMesh.frustumCulled=false;root.add(pulseMesh);placePulses(0);}}
@@ -437,7 +453,16 @@ export default function World3D(p:WorldViewProps){
     const roles=document.createElement('div');roles.className='roles';for(const r of g.roles){const sp=document.createElement('span');sp.innerHTML='<i></i>';(sp.firstChild as HTMLElement).style.background=r.color;sp.append(`${r.n} ${r.label}`);roles.appendChild(sp);}c.appendChild(roles);
     const ul=document.createElement('ul');for(const x of g.sample){const li=document.createElement('li');li.innerHTML='<i></i>';(li.firstChild as HTMLElement).style.background=ROLE_STYLE[x.role].color;li.append(x.name);ul.appendChild(li);}if(g.more){const li=document.createElement('li');li.className='more';li.textContent=`+ ${g.more} more`;ul.appendChild(li);}c.appendChild(ul);
     const f=document.createElement('footer');f.textContent=key==='__outside'?'Open a device and choose a Site to move it into a building':'Click to fly in · double-click to open in the Network Builder';c.appendChild(f);}
-   const r=el.getBoundingClientRect();c.style.display='';c.style.transform=`translate(${Math.max(8,Math.min(ax-120,r.width-268)).toFixed(0)}px,${Math.max(8,Math.min(ay+8,r.height-230)).toFixed(0)}px)`;};
+   const r=el.getBoundingClientRect();c.style.display='';
+   /* v50: the card keeps clear of the view cube, the workspace panels (Configure / inspector, tray, rail — docked or floating),
+      the guide panel and the World's own toolbars: it takes the first spot around its anchor that touches none of them
+      (below, above, right, left), else the one with the least overlap */
+   const cw=c.offsetWidth||256,ch=c.offsetHeight||240,obst=[...document.querySelectorAll<HTMLElement>(CARD_AVOID)].filter(e=>e!==c&&!c.contains(e)&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden') /* offsetParent is null for fixed panels: test the box instead */.map(e=>e.getBoundingClientRect()).filter(q=>q.width>0&&q.height>0&&q.right>r.left&&q.left<r.right&&q.bottom>r.top&&q.top<r.bottom).map(q=>({x0:q.left-r.left-6,y0:q.top-r.top-6,x1:q.right-r.left+6,y1:q.bottom-r.top+6}));
+   const fit=(x:number,y:number)=>[Math.max(8,Math.min(x,r.width-cw-8)),Math.max(8,Math.min(y,r.height-ch-8))],over=(x:number,y:number)=>obst.reduce((a2,o)=>a2+Math.max(0,Math.min(x+cw,o.x1)-Math.max(x,o.x0))*Math.max(0,Math.min(y+ch,o.y1)-Math.max(y,o.y0)),0);
+   const cands=[[ax-cw/2,ay+14],[ax-cw/2,ay-ch-34],[ax+24,ay-ch/2],[ax-cw-24,ay-ch/2],[ax-cw/2,ay+60],[ax-cw/2,ay-ch-80]].map(([x,y])=>fit(x,y));
+   for(let x=8;x<r.width-cw;x+=Math.max(40,cw/2))for(const y of [8,r.height-ch-8])cands.push(fit(x,y)); /* last resorts along the free edges */
+   let best=cands[0],bo=Infinity;for(const [x,y] of cands){const o=over(x,y);if(o<bo-1){bo=o;best=[x,y];if(!o)break;}}
+   c.dataset.overlap=String(Math.round(bo));c.style.transform=`translate(${best[0].toFixed(0)}px,${best[1].toFixed(0)}px)`;};
 
   // ───────── guided tour hooks (src/world/tour.ts): eased camera + a subtle highlight that appears once the camera has arrived ─────────
   const OUTSIDE_NOTE='These devices are in no building yet: they stand together under “Outside any building”. Use “Turn them into sites” to group them into buildings.';
@@ -476,26 +501,32 @@ void 0;
   const discs=()=>[...metas.values()].map(m=>({id:m.site.id,cx:m.center.x,cz:m.center.z,radius:m.radius}));
   let discCache=discs(),shown=0,curZone:string|undefined,shadowDirty=true,camMoved=0;
   const loop=(now:number)=>{raf=requestAnimationFrame(loop);const dt=Math.min(.1,(now-last)/1000);last=now;
-   if(rig.update(dt)){needs=true;shadowDirty=true;camMoved=now;}
-   if(arrivals.length&&!rig.gliding){const a=arrivals.splice(0);for(const f of a)f();}else if(shadowDirty&&now-camMoved>140){shadowDirty=false;fitShadow();} /* shadows re-fit once the view settles */
+   if(rig.update(dt)){needs=true;camMoved=now;fitShadow(false);}
+   if(arrivals.length&&!rig.gliding){const a=arrivals.splice(0);for(const f of a)f();}else if(shadowDirty){shadowDirty=false;renderer.shadowMap.needsUpdate=true;} /* the scene's CONTENT changed (an interior appeared, a roof lifted): redraw the shadow map once it settles; the frustum itself follows the pose above */
    {const idle=window.__worldPulseIdleMs??30000;if(pulsesOn&&pulseMesh&&!reducedMotion()&&now-lastInput<idle&&!document.hidden){if(now-lastPulse>33){lastPulse=now;placePulses(now/1000);needs=true;}}}
    const red=reducedMotion();let moving=false;
    // goals: distance-driven reveal; a hovered/selected building peeks (x-ray) even from afar
    const reveals=new Map<string,number>();
-   for(const [id,m] of metas){let g=revealFor(cam.position.distanceTo(m.center),m.radius);if(id===hoverSite)g=Math.max(g,.42);if(tourSites.has(id)&&tourInfo&&tourInfo.kind!=='building')g=Math.max(g,.95);if(id===selId)g=Math.max(g,.3);if(id===entering)g=1;m.goal=g;
+   const orbitR=rig.getPose().radius,tgt=rig.target;
+   for(const [id,m] of metas){
+    /* v50: while the orbit target is over this building, its reveal follows the ZOOM (orbit radius) only — panning across a big
+       data center no longer changes the goal, so walls and floors don't fade in and out (see-through, blotchy) mid-pan */
+    const over=tgt.x>=m.box.min.x&&tgt.x<=m.box.max.x&&tgt.z>=m.box.min.z&&tgt.z<=m.box.max.z;
+    let g=revealFor(over?Math.min(orbitR,cam.position.distanceTo(m.center)):cam.position.distanceTo(m.center),m.radius);if(id===hoverSite)g=Math.max(g,.42);if(tourSites.has(id)&&tourInfo&&tourInfo.kind!=='building')g=Math.max(g,.95);if(id===selId)g=Math.max(g,.3);if(id===entering)g=1;m.goal=g;
     const nr=damp(m.reveal,g,dt,.16,red);if(nr!==m.reveal){m.reveal=nr;moving=true;}reveals.set(id,Math.max(m.reveal,m.goal));}
    const keep=interiorBudget(reveals,4);
    shown=0;
    for(const [id,m] of metas){const mix=layerMix(m.reveal);
     {const on=id===hoverSite||id===hoverLab||id===selId||id===dragTarget||tourSites.has(id)?1:0,nh=damp(m.hl,on,dt,WORLD_MOTION.emphasis,red);if(nh!==m.hl){m.hl=nh;moving=true;}{const k=(1-.82*mix.interior)*(id===focus&&level==='building'?0:1); /* the outline explains the city from outside; inside the building it would only get in the way */m.ring.opacity=.78*k;m.glowMat.opacity=.1*k;
       /* v49: hover / selection = the building's own silhouette (footprint + roof edge), in the highlight colour, width and opacity */
-      if(m.silLine&&m.silMat){const a=m.hl*hl.opacity*(1-mix.interior)*(id===focus&&level==='building'?0:1); /* inside the building its own outline would only cross the view */m.silLine.visible=a>.01;m.silMat.opacity=a;const c=id===selId?hl.select:hl.color;if(m.silMat.color.getHexString()!==new T.Color(c).getHexString())m.silMat.color.set(c);}{const thru=m.hl>.5||mix.interior>.25;if(m.ring.depthTest===thru){m.ring.depthTest=!thru;m.glowMat.depthTest=!thru;}}}}
-    for(const mt of m.shell){const o=mix.walls;if(Math.abs((mt.opacity??1)-o)>1e-3){mt.opacity=o;mt.depthWrite=o>.97;}}
+      if(m.silLine&&m.silMat){const a=m.hl*hl.stroke*(1-mix.interior)*(id===focus&&level==='building'?0:1); /* inside the building its own outline would only cross the view */m.silLine.visible=a>.01;m.silMat.opacity=a;const c=id===selId?hl.select:hl.color;if(m.silMat.color.getHexString()!==new T.Color(c).getHexString())m.silMat.color.set(c);}{const thru=m.hl>.5||mix.interior>.25;if(m.ring.depthTest===thru){m.ring.depthTest=!thru;m.glowMat.depthTest=!thru;}}}}
+    {const cast=mix.walls>.5;if(m.castOn!==cast){m.castOn=cast;for(const o of m.shellMeshes)o.castShadow=cast;shadowDirty=true;}} /* a see-through shell no longer shades its own interior */
+    for(const mt of m.shell){const o=mix.walls*((mt.userData.base as number|undefined)??1);if(Math.abs((mt.opacity??1)-o)>1e-3||mt.transparent===(o>=.999))setFade(mt,o);}
     m.roof.objs.forEach((o,i)=>{o.visible=mix.roof>.01;o.position.y=m.roof.y0[i]+mix.roofLift*Math.max(2,m.top*.25);});
-    for(const mt of m.roof.mats){mt.opacity=mix.roof;mt.depthWrite=mix.roof>.97;}
+    for(const mt of m.roof.mats)if(Math.abs(mt.opacity-mix.roof)>1e-3||mt.transparent===(mix.roof>=.999))setFade(mt,mix.roof);
     const want=keep.has(id)&&mix.interior>.005;
     if(want&&!m.interior)m.interior=buildInterior(m);
-    const it=m.interior;if(it){it.group.visible=want;if(want){for(const q of it.mats)q.m.opacity=q.base*mix.interior;it.group.position.y=-(1-mix.interior)*.5;shown+=it.count;}}}
+    const it=m.interior;if(it){if(it.group.visible!==want)shadowDirty=true;it.group.visible=want;if(want){for(const q of it.mats){const o=q.base*mix.interior;if(Math.abs(q.m.opacity-o)>1e-4||q.m.transparent===(o>=.999))setFade(q.m,o);}it.group.position.y=-(1-mix.interior)*.5;shown+=it.count;}}}
    // focus + level (hysteresis)
    if(moving||needs)discCache=discCache.length===metas.size?discCache:discs();
    const t=rig.target;let f=focusSite({x:t.x,z:t.z},discCache);if(!f){let br=.06;for(const [id,m] of metas)if(m.reveal>br){br=m.reveal;f=id;}}
@@ -503,10 +534,10 @@ void 0;
    if(lv!==level||f!==focus){level=lv;focus=f;setZs({level:lv,site:lv==='city'?undefined:f});const it=f?metas.get(f)?.interior:undefined;setFloorUi(lv!=='city'&&it&&it.nf>1?{site:f!,nf:it.nf,floor:it.floor}:undefined);}
    {let zn:string|undefined;const fm=focus?metas.get(focus):undefined;if(fm&&level==='building'){zn=zoneAt(fm.site,t.x/S-fm.site.x,t.z/S-fm.site.y,fm.interior?.floor??1);}if(zn!==curZone){curZone=zn;setZone(zn);}}
    // v49: WAN arc highlight (selected = full, hovered = half) and the selected/hovered device silhouette
-   arcs.forEach((a,j)=>{const goal=j===selArc?1:j===hoverArc?.5:0,na=damp(a.alpha,goal,dt,WORLD_MOTION.emphasis,red);if(na!==a.alpha){a.alpha=na;moving=true;}a.over.visible=a.alpha>.01&&level!=='building';a.mat.opacity=a.alpha*hl.opacity*.75;});
+   arcs.forEach((a,j)=>{const goal=j===selArc?1:j===hoverArc?.5:0,na=damp(a.alpha,goal,dt,WORLD_MOTION.emphasis,red);if(na!==a.alpha){a.alpha=na;moving=true;}a.over.visible=a.alpha>.01&&level!=='building';a.mat.opacity=a.alpha*Math.max(.35,hl.opacity)*hl.stroke; /* a translucent band: fill-ish, but never fainter than 35 % */});
    {const want=selDevRef.current??hoverDev;if(want!==devSilId){devSilId=want;const x=want?placeOf(want):undefined;if(x){const q=x.place,e=.06+q.w*.04,yb=x.m?.interior?.group.position.y??0;
       devSil.geometry.dispose();devSil.geometry=new LineSegmentsGeometry().setPositions(boxEdges([q.x-q.w/2-e,q.y-q.h/2-e+yb,q.z-q.d/2-e],[q.x+q.w/2+e,q.y+q.h/2+e+yb,q.z+q.d/2+e]).flatMap(([p1,p2])=>[...p1,...p2]));devSil.visible=true;}else devSil.visible=false;needs=true;}
-    if(devSil.visible){const sel=Boolean(selDevRef.current)&&devSilId===selDevRef.current;devSilMat.opacity=hl.opacity*(sel?1:.6);devSilMat.color.set(sel?hl.select:hl.color);}}
+    if(devSil.visible){const sel=Boolean(selDevRef.current)&&devSilId===selDevRef.current;devSilMat.opacity=hl.stroke*(sel?1:.6);devSilMat.color.set(sel?hl.select:hl.color);}}
    window.__worldHl={style:hl,building:[...metas].filter(([,m])=>m.silLine?.visible).map(([id,m])=>({id,opacity:+(m.silMat?.opacity??0).toFixed(2),width:m.silMat?.linewidth??0})),device:devSil.visible?{id:devSilId,width:devSilMat.linewidth}:undefined,
     wan:{selected:selArc>=0?arcs[selArc]?.key:undefined,hover:hoverArc>=0?arcs[hoverArc]?.key:undefined,width:arcs[0]?.mat.linewidth},tags:tagsOn?arcs.map(a=>a.tag.label):undefined};
    {const na=damp(tourAlpha,tourGoal,dt,.18,red);if(na!==tourAlpha){tourAlpha=na;moving=true;}tourMat.opacity=.32*tourAlpha;}
@@ -516,7 +547,12 @@ void 0;
    {const fm=focus?metas.get(focus):undefined,mi=fm?layerMix(fm.reveal).interior:0;const want=mi*(light==='day'?.7:1.6);if(fm&&Math.abs(room.intensity-want)>1e-3){room.position.set(fm.center.x,(fm.interior?.floor??1)*FLOOR_H-.6,fm.center.z);room.distance=Math.max(30,fm.radius*2.2);}room.intensity=want;}
    window.__worldArt={light,shadows:renderer.shadowMap.enabled,pulses:Boolean(pulsesOn&&pulseMesh&&!reducedMotion()&&now-lastInput<(window.__worldPulseIdleMs??30000)),streetlights:streetCount,renders,windows:winMats.length};
    if(now<relayoutUntil)needs=true; /* plates are animating their width: keep the label pass running until they settle */
+   /* v50: depth precision — the rig's near plane follows the whole city's bounds and can sit at a few cm, which at 150 m leaves
+      ~5 cm of depth resolution: the site pad, room floors and row slabs (stacked a few cm apart) z-fought and shimmered as the
+      camera moved. Near = 2 % of the orbit distance (a function of the zoom only, so a pan never changes it) */
+   {const nn=Math.max(cam.near,Math.min(5,rig.getPose().radius*.02));if(Math.abs(nn-cam.near)>1e-6){cam.near=nn;cam.updateProjectionMatrix();}}
    if(!needs&&!cont)return;needs=false;renderer.render(scene,cam);frames++;renders++;
+   {const cap=(window as unknown as {__worldCapture?:{max:number;frames:{pose:CameraPose;moving:boolean;state:string;url:string}[]}}).__worldCapture;if(cap&&cap.frames.length<cap.max)cap.frames.push({pose:rig.getPose(),moving:rig.active,state:[...metas.values()].map(m=>`${m.reveal.toFixed(3)}/${m.goal.toFixed(3)}/${m.interior?.group.visible?1:0}`).join(' ')+` lvl=${level} near=${cam.near.toFixed(3)} far=${cam.far.toFixed(0)} sh=${shadowKey}`,url:renderer.domElement.toDataURL('image/png')});} /* QA hook: exact frames + the pose they were drawn from */
    const r=renderer.domElement.getBoundingClientRect();
    {// ONE global label pass (v45 QA P1-11): building plates (priority) → device tags → room names → WAN pills. Each label tries a
     // few nearby spots and takes the first free one; if none is free it fades out — labels never sit on each other.

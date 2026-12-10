@@ -10,21 +10,22 @@ import {at} from '../board.ts';
 import {vlanColor} from '../cableColors.ts';
 import {portProfile} from '../switching.ts';
 
-export type HlStyle={color:string;select:string;wan:string;width:number;opacity:number};
-export const HL_DEFAULT:HlStyle={color:'#22c55e',select:'#2563eb',wan:'#d946ef' /* distinct from fibre yellow and copper blue */,width:2,opacity:.85};
+/** `opacity` = fills (translucent areas, glows); `stroke` = outlines and lines (UX's --hl-stroke-opacity) — kept apart so a faint fill setting never makes outlines faint */
+export type HlStyle={color:string;select:string;wan:string;width:number;opacity:number;stroke:number};
+export const HL_DEFAULT:HlStyle={color:'#22c55e',select:'#2563eb',wan:'#d946ef' /* distinct from fibre yellow and copper blue */,width:2,opacity:.85,stroke:1};
 const clamp=(v:number,a:number,b:number)=>Math.min(b,Math.max(a,v));
 /** Parse whatever the settings hold (CSS strings or JSON numbers) into a valid style; anything invalid falls back. */
-export function parseHl(src:{color?:unknown;select?:unknown;selectColor?:unknown;wan?:unknown;wanColor?:unknown;width?:unknown;opacity?:unknown}):HlStyle{
+export function parseHl(src:{color?:unknown;select?:unknown;selectColor?:unknown;wan?:unknown;wanColor?:unknown;width?:unknown;opacity?:unknown;stroke?:unknown;strokeOpacity?:unknown}):HlStyle{
  const col=(v:unknown,d:string)=>typeof v==='string'&&/^(#[0-9a-f]{3,8}|rgba?\(|hsla?\(|[a-z]+$)/i.test(v.trim())?v.trim():d;
  const num=(v:unknown)=>typeof v==='number'?v:typeof v==='string'&&v.trim()!==''?Number(v):NaN;
- const w=num(src.width),o=num(src.opacity);
+ const w=num(src.width),o=num(src.opacity),so=num(src.stroke??src.strokeOpacity);
  return {color:col(src.color,HL_DEFAULT.color),select:col(src.select??src.selectColor,HL_DEFAULT.select),wan:col(src.wan??src.wanColor,HL_DEFAULT.wan),
-  width:Number.isFinite(w)?clamp(w,1,4):HL_DEFAULT.width,opacity:Number.isFinite(o)?clamp(o,.15,1):HL_DEFAULT.opacity};
+  width:Number.isFinite(w)?clamp(w,1,4):HL_DEFAULT.width,opacity:Number.isFinite(o)?clamp(o,.15,1):HL_DEFAULT.opacity,stroke:Number.isFinite(so)?clamp(so,.2,1):HL_DEFAULT.stroke};
 }
 export function readHl():HlStyle{
  let j:Record<string,unknown>={};try{j=JSON.parse(localStorage.getItem('atlas.highlight')??'{}')??{};}catch{/* none */}
  if(typeof document!=='undefined'){const cs=getComputedStyle(document.documentElement),v=(k:string)=>cs.getPropertyValue(k).trim()||undefined;
-  j={...j,...Object.fromEntries(Object.entries({color:v('--atlas-hl-color'),select:v('--atlas-hl-color-select'),wan:v('--atlas-hl-color-wan'),width:v('--atlas-hl-width'),opacity:v('--atlas-hl-opacity')}).filter(([,x])=>x!==undefined))};}
+  j={...j,...Object.fromEntries(Object.entries({color:v('--atlas-hl-color'),select:v('--atlas-hl-color-select'),wan:v('--atlas-hl-color-wan'),width:v('--atlas-hl-width'),opacity:v('--atlas-hl-opacity'),stroke:v('--hl-stroke-opacity')}).filter(([,x])=>x!==undefined))};}
  return parseHl(j);
 }
 /** Call `f` whenever the highlight settings change. */

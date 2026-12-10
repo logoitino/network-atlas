@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 
 export type MenuItem={label:string;run?:()=>void;shortcut?:string;disabled?:boolean;checked?:boolean;children?:MenuItem[];danger?:boolean;
  /** why the item is disabled / what it does (tooltip) */title?:string}|'-';
@@ -63,11 +63,20 @@ export function MenuBar({menus}:{menus:Menu[]}){
 }
 
 /** Right-click menu at the pointer. */
+/** v50: where a context menu opens. It starts AT the pointer (its top-left on the click point); if it would leave the window it
+    flips to the other side of the pointer (its right / bottom edge on the click point), and only when it fits neither way is it
+    clamped (and scrolls) — never slid to some other spot. Exported for tests. */
+export function placeMenu(x:number,y:number,w:number,h:number,W=window.innerWidth,H=window.innerHeight,m=8):{x:number;y:number;maxH?:number;flipX:boolean;flipY:boolean}{
+ let px=x,flipX=false;if(px+w>W-m){if(x-w>=m){px=x-w;flipX=true;}else px=Math.max(m,W-m-w);}
+ let py=y,flipY=false,maxH:number|undefined;if(py+h>H-m){if(y-h>=m){py=y-h;flipY=true;}else{/* fits neither way: use the larger side and scroll */const below=H-m-y,above=y-m;if(above>below){flipY=true;maxH=above;py=y-above;}else maxH=below;}}
+ return {x:Math.round(px),y:Math.round(py),...(maxH?{maxH:Math.floor(maxH)}:{}),flipX,flipY};
+}
 export function ContextMenu({x,y,title,items,onClose}:{x:number;y:number;title?:string;items:MenuItem[];onClose:()=>void}){
- const ref=useRef<HTMLDivElement>(null);const [pos,setPos]=useState({x,y});
- useEffect(()=>{const r=ref.current?.getBoundingClientRect();if(r){setPos({x:Math.min(x,window.innerWidth-r.width-8),y:Math.min(y,window.innerHeight-r.height-8)});}},[x,y]);
+ const ref=useRef<HTMLDivElement>(null);const [pos,setPos]=useState<{x:number;y:number;maxH?:number;flipX?:boolean;flipY?:boolean}>({x,y});
+ /* measured before the first paint, so the menu never shows at a wrong spot first */
+ useLayoutEffect(()=>{const el=ref.current;if(!el)return;el.style.maxHeight='';/* layout size, not the on-screen box: the pop-in animation scales it */setPos(placeMenu(x,y,el.offsetWidth,el.offsetHeight));},[x,y,items.length]);
  useEffect(()=>{const off=(e:PointerEvent)=>{if(!ref.current?.contains(e.target as Node))onClose();};const esc=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.stopPropagation();onClose();}};window.addEventListener('pointerdown',off);window.addEventListener('keydown',esc,true);const sc=()=>onClose();window.addEventListener('wheel',sc,{passive:true});return()=>{window.removeEventListener('pointerdown',off);window.removeEventListener('keydown',esc,true);window.removeEventListener('wheel',sc);};},[onClose]);
- return <div ref={ref} className="context-menu" style={{left:pos.x,top:pos.y}} role="dialog" aria-label={title?`${title} actions`:'Actions'} onContextMenu={e=>e.preventDefault()}>
+ return <div ref={ref} className={`context-menu${pos.flipX?' flip-x':''}${pos.flipY?' flip-y':''}`} data-anchor-x={Math.round(x)} data-anchor-y={Math.round(y)} style={{left:pos.x,top:pos.y,...(pos.maxH?{maxHeight:pos.maxH,overflowY:'auto' as const}:{}),['--pop-origin' as string]:`${pos.flipY?'bottom':'top'} ${pos.flipX?'right':'left'}`}} role="dialog" aria-label={title?`${title} actions`:'Actions'} onContextMenu={e=>e.preventDefault()}>
   {title&&<div className="cm-title">{title}</div>}
   <Items items={items} close={onClose} focus="first" nav={{onEscape:onClose}}/>
  </div>;

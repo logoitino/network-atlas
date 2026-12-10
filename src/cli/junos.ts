@@ -397,7 +397,8 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(/^commit( and-quit| comment .*| confirmed( \d+)?)?$/.test(line)){
   const r=parseSet(d,cand);if(!r.ok)return keep(cand,r.err+'\n\n[edit]');
   const hist=[{at:new Date().toISOString().replace('T',' ').slice(0,19),set:cand},...commits(d)].slice(0,6);if(commits(d).length===0)hist.splice(1,0,{at:'(previous)',set:junosSet(d)});
-  const nb=patchDevice(b,d.id,{name:r.v.name,disabled:[...d.disabled.filter(p=>!ports(d).includes(p)),...r.v.disabled],portProfiles:r.v.portProfiles,net:{...r.v.net,junosCommits:hist.slice(0,6)} as NetExt});
+  // only a switch carries port profiles: an MX (a router) must not be given an empty map, which a board reload rejects
+  const nb=patchDevice(b,d.id,{name:r.v.name,disabled:[...d.disabled.filter(p=>!ports(d).includes(p)),...r.v.disabled],...(d.kind==='switch'?{portProfiles:r.v.portProfiles}:{}),net:{...r.v.net,junosCommits:hist.slice(0,6)} as NetExt});
   const quit=line.includes('and-quit');
   return {board:nb,session:quit?{...s,mode:'exec',candidate:undefined}:{...s,candidate:junosSet({...d,name:r.v.name,disabled:r.v.disabled,portProfiles:r.v.portProfiles,net:r.v.net})},output:`configuration check succeeds\ncommit complete${quit?'\nExiting configuration mode':'\n\n[edit]'}`};
  }

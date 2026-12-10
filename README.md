@@ -1,6 +1,15 @@
-# Network Atlas v49 · Fact-checked teaching, shape-following highlights, Build a complete network
+# Network Atlas v50 · Configure from any view, steady 3D data center, polish
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v50 — configure from any view, steady 3D data center, polish
+
+- **Configure from any view:** 2D map, Diagram, 3D bench/racks, Data Center (floor plan, 3D hall cabinet menu listing the rack's devices) and the 3D city share one right-click menu and one selection; Configure / CLI / Port / Explain open the same panel everywhere and the selection carries across views.
+- **Configure panel:** always opens on an explicit Configure (even if minimized before); sticky device header (name, role icon, vendor + model, site/room, management IP, status dot, selection colour; click to find it on the map); "CLI — <device>" tab titles; ⌘K "Configure · <device>".
+- **Right-click menus open at the pointer** and flip at screen edges instead of sliding away.
+- **3D data center no longer glitches while panning:** depth precision tied to zoom, pose-fitted shadows, stable transparency order, zoom-only reveal; mid-pan frames match frames at rest (tests/world-stability.py).
+- **World fills the workspace** (no dark column when the device tray is docked left); city site cards avoid the view cube and panels.
+- **Accuracy and polish:** real edge routers in Build a complete network (Juniper MX204, Arista 7280SR3, Cisco C8300); Optics lab leaves show their real faceplates; Dual ISP labs use RFC 5737 documentation prefixes; SRV-2 address and DHCP/DNS steps split; Linux settings saved with NetworkManager.
 
 ## v49 — fact-checked teaching, shape-following highlights, Build a complete network
 

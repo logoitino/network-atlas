@@ -289,3 +289,23 @@ with sync_playwright() as p:
  assert page.evaluate('()=>window.__atlas3dCables.state().sheath')==1,'selected cable sheath'
  page.evaluate("()=>localStorage.setItem('network-atlas-cable-mode','type')");assert not L.errors,L.errors[:3];b.close()
 print(f"v49 3D highlights: {st['vlanRings']} VLAN port rings, selected-cable sheath: passed")
+
+# ---- v50 (provisional hook names): right-click / double-click in 3D emit the shared select + context-menu events at the cursor with ids
+with sync_playwright() as p:
+ b=launch(p);page=b.new_page(viewport={'width':1440,'height':900});L=Lab(page)
+ L.load('Dual ISP · HSRP · EtherChannel campus');page.wait_for_timeout(600);L.tools(False);L.view('3d');page.locator('.network-webgl canvas').wait_for()
+ page.evaluate("()=>{window.__ev=[];for(const n of ['atlas:3d-context','atlas:3d-select'])addEventListener(n,e=>window.__ev.push([n,e.detail]))}")
+ page.wait_for_function('()=>window.__atlas3dDeviceRects&&window.__atlas3dDeviceRects().length>0',timeout=12000);page.wait_for_timeout(600)
+ r=[x for x in page.evaluate('()=>window.__atlas3dDeviceRects()') if x['id']=='r1'][0];cx,cy=r['x']+r['w']/2,r['y']+r['h']/2
+ page.mouse.click(cx,cy,button='right');page.wait_for_timeout(300)
+ ev=page.evaluate('()=>window.__ev');ctx=[d for n,d in ev if n=='atlas:3d-context']
+ assert ctx and ctx[-1]['view']=='3d-bench' and ctx[-1]['id']=='r1' and abs(ctx[-1]['x']-cx)<2 and abs(ctx[-1]['y']-cy)<2,ev
+ x,y,w,h=L.rig_box();page.mouse.move(x+w*.5,y+h*.9);page.mouse.down(button='right');page.mouse.move(x+w*.5+80,y+h*.9-30,steps=6);page.mouse.up(button='right');page.wait_for_timeout(300)
+ assert len([1 for n,d in page.evaluate('()=>window.__ev') if n=='atlas:3d-context'])==len(ctx),'a right-drag (pan) does not open the menu'
+ pts=[q for q in page.evaluate('()=>window.__atlas3dPorts()') if q.get('visible') and q['device']=='r1']
+ if pts:
+  q=pts[0];page.mouse.click(q['x'],q['y'],button='right');page.wait_for_timeout(300);last=[d for n,d in page.evaluate('()=>window.__ev') if n=='atlas:3d-context'][-1]
+  assert last['kind']=='port' and last['id']=='r1' and last['port'],last
+  page.mouse.dblclick(q['x'],q['y']);page.wait_for_timeout(400);sel=[d for n,d in page.evaluate('()=>window.__ev') if n=='atlas:3d-select'][-1];assert sel['kind']=='port' and sel['via']=='dblclick',sel
+ assert not L.errors,L.errors[:3];b.close()
+print('v50: 3D right-click → atlas:3d-context (device / port, cursor xy; pan drag ignored), double-click → atlas:3d-select: passed')

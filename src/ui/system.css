@@ -99,3 +99,20 @@ main.builder .dc-floor-host{position:relative}main.builder .dc-floor-tip{positio
 main.builder .device-tray .tray-cats .pro-tip{margin-left:auto;align-self:center}
 main.builder .guide2 .g2-card>h3 .pro-tip{margin-left:auto;font-weight:400}
 main.builder .learn-host-wrap.handbook-host{padding:0;overflow:hidden}
+
+/* v49: "Show everything" next to the workspace buttons when tools are tucked away */
+.workspaces .ws-more{margin-left:4px;min-height:28px;padding:0 10px;border-radius:999px;border:1px dashed rgba(232,242,242,.55);background:transparent;color:#e8f2f2;font-size:12px;cursor:pointer}
+.workspaces .ws-more:hover,.workspaces .ws-more:focus-visible{background:rgba(255,255,255,.1);border-style:solid}
+@media (max-width:600px){.workspaces .ws-more{display:none}}
+
+/* v49 bottom dock window: minimized = the tab strip only; floating = a movable, resizable panel over the map */
+.bottom-dock .bd-win{display:inline-flex;align-items:center;gap:2px;margin-left:4px}
+.bottom-dock .bd-btn{min-width:28px;min-height:28px;border:0;border-radius:6px;background:transparent;color:#33454d;font-size:14px;cursor:pointer}
+.bottom-dock .bd-btn:hover,.bottom-dock .bd-btn:focus-visible{background:#e8eef1}
+.bottom-dock.dock-minimized{min-height:0!important}
+.bottom-dock.dock-floating{z-index:40;min-height:0;border:1px solid #c9d5db;border-radius:12px;box-shadow:0 18px 48px rgba(10,20,25,.28);overflow:hidden}
+.bottom-dock.dock-floating .bd-tabs{cursor:move;user-select:none}.bottom-dock.dock-floating .bd-tabs button{cursor:pointer}
+.bottom-dock.dock-floating .bd-body{flex:1;min-height:0;overflow:auto}
+.bottom-dock .bd-corner{position:absolute;right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 50%,#9fb2ba 50%,#9fb2ba 60%,transparent 60%,transparent 72%,#9fb2ba 72%,#9fb2ba 82%,transparent 82%)}
+.bottom-dock .bd-grip{display:inline-flex;align-items:center;padding:0 6px;color:#7b8c94;cursor:move;font-size:14px;user-select:none}
+.bottom-dock.dock-floating{animation:atlas-pop var(--dur-spring,.24s) var(--spring,ease) backwards!important;transform:none!important}

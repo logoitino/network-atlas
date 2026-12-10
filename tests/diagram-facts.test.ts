@@ -37,11 +37,12 @@ test('Campus: SVIs on the core (VLAN n: IP/prefix), voice VLAN on the phone port
 test('Dual ISP · HSRP · EtherChannel campus (planner scenario dualisp.ts = the reference picture): every routed link subnet with both ends\' addresses, NAT public addresses, ISP clouds with 8.8.8.8, SVIs with HSRP VIP and the active switch, the LACP pair',()=>{
  const f=diagramFacts(planScenario('dual-isp-campus').board,createNetRuntime());assert.equal(JSON.stringify(diagramFacts(lab('dual-isp-campus')).vlanSubnets),JSON.stringify(f.vlanSubnets),'the lab preset is the same scenario');
  assert.deepEqual(f.tiers.slice(0,3),['internet','edge','distribution']);
- const want:[string,string,string,string,string][]=[['ISP-1','R1','1.1.1.0/24','1.1.1.1','1.1.1.2'],['ISP-2','R2','2.2.2.0/24','2.2.2.1','2.2.2.2'],['ISP-1','R2','3.3.3.0/24','3.3.3.1','3.3.3.2'],['ISP-2','R1','4.4.4.0/24','4.4.4.1','4.4.4.2'],
+ // the provider circuits are /30s in RFC 5737 documentation space (v49 QA)
+ const want:[string,string,string,string,string][]=[['ISP-1','R1','198.51.100.0/30','198.51.100.1','198.51.100.2'],['ISP-2','R2','198.51.100.8/30','198.51.100.9','198.51.100.10'],['ISP-1','R2','198.51.100.12/30','198.51.100.13','198.51.100.14'],['ISP-2','R1','198.51.100.4/30','198.51.100.5','198.51.100.6'],
   ['R1','D-SW1','10.1.1.0/24','10.1.1.1','10.1.1.2'],['R2','D-SW2','10.1.2.0/24','10.1.2.1','10.1.2.2'],['R1','D-SW2','10.1.3.0/24','10.1.3.1','10.1.3.2'],['R2','D-SW1','10.1.4.0/24','10.1.4.1','10.1.4.2']];
- for(const [x,y,net,ix,iy] of want){const l=link(f,x,y)[0];assert.ok(l,`${x}–${y}`);assert.equal(l.type,'routed');assert.equal(l.subnet,net,`${x}–${y}`);assert.equal(endOf(f,l,x).addr?.ip,ix);assert.equal(endOf(f,l,y).addr?.ip,iy);assert.equal(endOf(f,l,y).addr?.host,iy.split('.').at(-1)==='2'?'.2':'.1');}
+ for(const [x,y,net,ix,iy] of want){const l=link(f,x,y)[0];assert.ok(l,`${x}–${y}`);assert.equal(l.type,'routed');assert.equal(l.subnet,net,`${x}–${y}`);assert.equal(endOf(f,l,x).addr?.ip,ix);assert.equal(endOf(f,l,y).addr?.ip,iy);assert.equal(endOf(f,l,y).addr?.host,`.${iy.split('.').at(-1)}`);}
  assert.ok(dev(f,'ISP-1').ifaces.some(i=>i.addr?.ip==='8.8.8.8'));assert.equal(dev(f,'ISP-1').icon,'cloud');assert.ok(dev(f,'ISP-1').roles.some(r=>r.kind==='isp'));
- for(const r of ['R1','R2']){const d=dev(f,r);assert.ok(d.roles.some(x=>x.label==='NAT'));assert.ok(d.natPublic?.length);}assert.deepEqual(dev(f,'R1').natPublic,['1.1.1.2','4.4.4.2']);
+ for(const r of ['R1','R2']){const d=dev(f,r);assert.ok(d.roles.some(x=>x.label==='NAT'));assert.ok(d.natPublic?.length);}assert.deepEqual(dev(f,'R1').natPublic,['198.51.100.2','198.51.100.6']);
  const s1=dev(f,'D-SW1'),s2=dev(f,'D-SW2');
  assert.deepEqual(s1.svis.filter(s=>s.vlan<99).map(s=>`VLAN ${s.vlan}: ${s.addr.ip}`),['VLAN 10: 192.168.1.254','VLAN 20: 192.168.2.254','VLAN 30: 192.168.3.254','VLAN 40: 192.168.4.254']);
  assert.deepEqual(s2.svis.filter(s=>s.vlan<99).map(s=>s.addr.ip),['192.168.1.253','192.168.2.253','192.168.3.253','192.168.4.253']);

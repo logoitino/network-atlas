@@ -137,12 +137,15 @@ export function createNetRuntime():NetRuntimeX{
  /* one context per board revision: the CLI command, the log read and the event stream of one edit all ask for the same board object —
     reuse it while nothing outside the board that a build reads has changed (HA / incumbency history); ARP seeding re-runs only when the
     clock moved or the ARP cache was cleared */
- let CTX_LAST:{b0:Board;c:Ctx;hist:string;clock:number;arpEpoch:number}|undefined;let arpEpoch=0;
+ let CTX_LAST:{b0:Board;c:Ctx;hist:string;clock:number;arpEpoch:number}|undefined;let arpEpoch=0;const hwOf=new Map<string,string>();
  const ctxOf=(b0:Board):Ctx=>{const L=CTX_LAST;if(L&&L.b0===b0&&isImmutable(b0)&&L.hist===historyKey()){lastBoard=b0;const c=L.c;
    if(L.clock!==clock||L.arpEpoch!==arpEpoch){seedProtocolArp(c);L.clock=clock;L.arpEpoch=arpEpoch;}return c;}
   const c=ctxOf0(b0);CTX_LAST={b0,c,hist:historyKey(),clock,arpEpoch};return c;};
  const ctxOf0=(b0:Board):Ctx=>{const b=hasAuthPorts(b0)?nacResolve(b0).eff:b0;lastBoard=b0;const c=buildCtx(b);
   for(const d of b.devices)for(const p of d.disabled)if(secDown.has(d.id+'|'+p)||bpduDown.has(d.id+'|'+p)||secMacs.has(d.id+'|'+p))clearErr(d.id,p); // shutdown → no shutdown recovers
+  /* the same device ids on different hardware (another vendor variant of a scenario, a model swap): learned MAC / ARP state belongs to
+     the old hardware's addresses — start clean (v49 QA cross-variant "destination MAC does not match") */
+  {let changed=false;for(const d of b.devices){const k=`${d.kind}|${d.modelKey??''}`;const o=hwOf.get(d.id);if(o!==k){if(o!==undefined)changed=true;hwOf.set(d.id,k);}}if(changed){arps.clear();macs.clear();arpEpoch++;}}
   for(const k of c.errDisabled)bpduDown.add(k);if(c.topo!==topo){topo=c.topo;macs.clear();}seedProtocolArp(c);diffLogs(c);recordFhrp(c);return c;};
  /** Syslog from board-version diffs: link/protocol, OSPF adjacency, EtherChannel, config, CDP/STP conditions. */
  type LogSnap=LogSnapT;
@@ -212,7 +215,7 @@ export function createNetRuntime():NetRuntimeX{
   log(d.id,`%SESSION_MGR-5-START: Starting '${meth}' ${tail}`);
   if(a.status==='authorized'){log(d.id,`%${meth==='mab'?'MAB':'DOT1X'}-5-SUCCESS: Authentication successful ${tail}`);if(a.vlan!==undefined&&a.vlan!==a.cfgVlan)log(d.id,`%AUTHMGR-5-VLANASSIGN: VLAN ${a.vlan} assigned to Interface ${n} AuditSessionID ${id}`);log(d.id,`%SESSION_MGR-5-SUCCESS: Authorization succeeded ${tail}`);return;}
   if(a.status==='guest'||a.status==='auth-fail'||a.status==='critical'){if(a.status!=='critical')log(d.id,`%${meth==='mab'?'MAB':'DOT1X'}-5-FAIL: Authentication failed ${tail}`);if(a.vlan!==undefined)log(d.id,`%AUTHMGR-5-VLANASSIGN: VLAN ${a.vlan} assigned to Interface ${n} AuditSessionID ${id}`);return;}
-  log(d.id,`%${meth==='mab'?'MAB':'DOT1X'}-5-FAIL: Authentication failed ${tail}`);log(d.id,`%SESSION_MGR-5-FAIL: Authorization failed or unapplied ${tail} Failure Reason: Authc fail. Authc failure reason: ${meth==='mab'?'No Response from Client':'Cred Fail'}.`);};
+  log(d.id,`%${meth==='mab'?'MAB':'DOT1X'}-5-FAIL: Authentication failed ${tail}`);log(d.id,`%SESSION_MGR-5-FAIL: Authorization failed or unapplied ${tail} Failure Reason: Authc fail. Authc failure reason: Cred Fail.`);}; /* an Access-Reject (802.1X credentials, unknown MAB MAC, or a garbled MAB password from a wrong shared secret) is a credential failure */
  const dotted=(m:string)=>{const h=m.toLowerCase().replace(/[^0-9a-f]/g,'').padStart(12,'0');return `${h.slice(0,4)}.${h.slice(4,8)}.${h.slice(8,12)}`;};
  const diffLogs=(c:Ctx)=>{const sig=c.sig;if(sig===lastSig)return;lastSig=sig;const snap=snapOf(c);if(lastSnap)evOff+=1000+(evSeq%7)*137; /* each change lands a moment after the previous one */
   for(const d of c.b.devices){const cur=snap.get(d.id);if(!cur)continue;const {links,adj,chans,cond}=cur;
@@ -437,7 +440,7 @@ export function createNetRuntime():NetRuntimeX{
     else{if(pkt.ttl<=1){const back=inIf?.ip;const errPkt={src:back??'',dst:pkt.src,ttl:255,proto:'icmp' as const,type:11,code:0,size:56,seq:pkt.seq,kind:'ICMP' as PduKind,ident:pkt.ident,labels:[...L0],orig:{src:pkt.src,dst:pkt.dst,proto:pkt.proto,ident:pkt.ident,sport:pkt.sport,dport:pkt.dport}};
        /* RFC 3032 §2.3.2: the LSR builds the time-exceeded with the received label stack and switches it on down the LSP; the egress PE routes it back in the VRF */
        return back?drop(`TTL exceeded in the LSP at ${cur.name} (label ${top}) — ICMP time exceeded sent on along the LSP`,{err:{from:cur,pkt:errPkt as Pkt}}):drop('TTL exceeded in transit (MPLS)');}
-     const rest=L0.slice(1);const out=e.outLabel==='pop'?rest:e.outLabel==='untagged'?[]:[e.outLabel,...rest];
+     const rest=L0.slice(1);const out:number[]=e.outLabel==='pop'||e.outLabel==='aggregate'?rest:e.outLabel==='untagged'?[]:[e.outLabel,...rest];
      const eg=own.find(i=>i.name===e.iface);if(!eg||!eg.up)return drop(`MPLS: outgoing interface ${e.iface} for label ${top} is down`);
      rec.emit({device:cur.id,kind:pkt.kind,summary:e.outLabel==='pop'?`MPLS pop ${top} (penultimate hop for ${e.prefix}) → ${e.iface}`:e.outLabel==='untagged'?`MPLS untagged: label ${top} removed, ${e.prefix} has no downstream label → IP forward out ${e.iface}`:`MPLS swap ${top} → ${e.outLabel} → ${e.iface}`,layers:{in:[`MPLS label stack ${stk(L0)}`,...ipLines(pkt)],out:[`MPLS label stack ${stk(out)}`,...ipLines(pkt)]},headers:headers(pduOf(pkt)),action:'forward'});
      pkt={...pkt,labels:out,ttl:pkt.ttl-1};hops++;rec.t+=0.1;

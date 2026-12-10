@@ -16,7 +16,7 @@ import type {BgpPath,BgpPrefix} from './bgp.ts';
 
 type L3IfLike={key:string;dev:Device;name:string;kind:string;port?:string;ip?:string;mask?:string;mac:string;up:boolean;vip?:boolean;vrf?:string;cost?:number;speed:number};
 export type LdpNbr={peer:string;peerName:string;routerId:string;iface:string;peerIface:string;state:'Oper'|'Down';reason?:string};
-export type LfibEntry={inLabel:number;outLabel:number|'pop'|'untagged';prefix:string;mask:string;iface?:string;nextHop?:string;nhDev?:string;kind:'transport'|'vpn';vrf?:string};
+export type LfibEntry={inLabel:number;/** VPN labels on the egress PE: 'aggregate' = connected VRF prefix (per-VRF lookup), 'untagged' = CE-learned prefix forwarded to the CE */outLabel:number|'pop'|'untagged'|'aggregate';prefix:string;mask:string;iface?:string;nextHop?:string;nhDev?:string;kind:'transport'|'vpn';vrf?:string};
 export type Vpnv4Row={rd:string;prefix:string;len:number;nextHop:string;label:number;rtExport:string[];vrfsImported:string[];from:string;local:boolean;asPath:number[]};
 export type VrfCfg={rd?:string;rtImport?:string[];rtExport?:string[];description?:string};
 export type VpnState={vrfRib:Map<string,RouteEntry[]>;vrfBgp:Map<string,BgpPrefix[]>;lfib:Map<string,Map<number,LfibEntry>>;ldp:Map<string,LdpNbr[]>;

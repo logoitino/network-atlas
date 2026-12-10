@@ -1,4 +1,5 @@
 import {ProTip} from './studio/ProTip';
+import {altKey} from './keys';
 import {cableTooltip} from '../cableSpec';
 import {useEffect,useMemo,useRef,useState,type HTMLAttributes,type ReactElement} from 'react';
 import {make,type CableType,type Kind,type Device} from '../board';
@@ -106,7 +107,7 @@ export function ToolRail({mode,setMode,actions,forceOpen}:{mode:ToolMode;setMode
  useEffect(()=>{try{localStorage.setItem('atlas.rail.more',more?'1':'0');}catch{/* private mode */}},[more]);
  const open=more||Boolean(forceOpen);
  return <nav className={`tool-rail${open?' rail-open':''}`} aria-label="Tools">
-  {tools.map(([m,label,k,d])=><button key={m} aria-pressed={mode===m} title={TIPS[m]??`${label} (${k})`} aria-label={label} aria-keyshortcuts={k} onClick={()=>setMode(m)}>{I(d)}<kbd className="rail-key" aria-hidden="true">{k}</kbd></button>)}
+  {tools.map(([m,label,k,d])=><button key={m} aria-pressed={mode===m} title={`${TIPS[m]??label} (${altKey(k)})`} aria-label={label} aria-keyshortcuts={`Alt+${k}`} onClick={()=>setMode(m)}>{I(d)}<kbd className="rail-key" aria-hidden="true">{altKey(k)}</kbd></button>)}
   <span className="rail-sep"/>
   {/* v31: map actions fold away so the rail stays a 6-tool cluster over the canvas; every action is also in the top menus and Ctrl+K */}
   <button className={`rail-more${more?' open':''}`} aria-expanded={open} aria-label="More map tools" title="More map tools (zoom, fit, tidy, assistant…)" onClick={()=>setMore(m=>!m)}>{I(open?'M6 15l6-6 6 6':'M6 9l6 6 6-6')}</button>

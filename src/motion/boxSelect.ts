@@ -1,7 +1,8 @@
 /* v42: screen-space box select for the 3D bench / 3D racks. Window (drag left → right): devices whose projected bounding box
    lies fully inside the box; crossing (right → left): devices the box touches (dashed box). Shift adds, Alt / Ctrl / Cmd
-   subtracts. A box starts on empty space with a modifier (Shift / Alt / Ctrl) or, in Box mode (toolbar toggle / B key),
-   with a plain left drag — so plain left drag on empty space keeps orbiting the camera (the v39 navigation contract). */
+   subtracts. A box starts on empty space with a modifier (Shift / Alt / Ctrl) or, in Box mode (toolbar toggle / Alt+B),
+   with a plain left drag — so plain left drag on empty space keeps orbiting the camera (the v39 navigation contract).
+   v49 (UX): the Box mode key is Alt+B (bare letters never switch tools). */
 import * as T from 'three';
 
 export type BoxOp='replace'|'add'|'sub';

@@ -185,7 +185,7 @@ export function runningConfig(d:Device):string{
  for(const r of (n.routes??[]).filter(x=>!(x as {vrf?:string}).vrf))L.push(f==='ios'?`ip route ${r.prefix} ${r.mask} ${(r as {viaIf?:string}).viaIf??(r.iface&&(!r.nextHop||r.nextHop==='0.0.0.0')?r.iface:'')}${(r as {viaIf?:string}).viaIf||(r.iface&&(!r.nextHop||r.nextHop==='0.0.0.0'))?(r.nextHop&&r.nextHop!=='0.0.0.0'?' '+r.nextHop:''):r.nextHop}${r.ad&&r.ad!==1?' '+r.ad:''}${(r as {track?:number}).track?' track '+(r as {track?:number}).track:''}`:`ip route ${r.prefix}/${mask2len(r.mask)} ${r.nextHop}${r.ad&&r.ad!==1?' '+r.ad:''}`); /* EOS / NX-OS: floating static keeps its distance */
  L.push(...aclLines(n));
  L.push('!');
- {const sv=n.services??{};if(sv.http?.enabled)L.push('ip http server');if(sv.http?.https)L.push('ip http secure-server');if(sv.ssh?.version)L.push(`ip ssh version ${sv.ssh.version}`);
+ {const sv=n.services??{};if(sv.http?.enabled)L.push('ip http server');if(sv.http?.https)L.push('ip http secure-server');if(sv.ssh?.version&&f!=='eos')L.push(`ip ssh version ${sv.ssh.version}`); /* A198: never on EOS */
   if(f==='nxos'){const vr=(sv.syslog as {vrfs?:Record<string,string>}|undefined)?.vrfs??{};for(const h of sv.syslog?.hosts??[])L.push(`logging server ${h}${sv.syslog?.level!==undefined?` ${sv.syslog.level}`:''}${vr[h]?` use-vrf ${vr[h]}`:''}`);} /* A211: NX-OS prints `logging server` */
   else for(const h of sv.syslog?.hosts??[])L.push(`logging host ${h}`);if(f!=='nxos'&&sv.syslog?.level!==undefined)L.push(`logging trap ${['emergencies','alerts','critical','errors','warnings','notifications','informational','debugging'][sv.syslog.level]??sv.syslog.level}`);
   for(const c2 of sv.snmp?.communities??[])L.push(`snmp-server community ${c2.name} ${c2.mode.toUpperCase()}`);if(sv.snmp?.location)L.push(`snmp-server location ${sv.snmp.location}`);if(sv.snmp?.contact)L.push(`snmp-server contact ${sv.snmp.contact}`);
@@ -648,6 +648,9 @@ export function runIos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRun
  /* v45 QA P1-9: IOS-only lines are refused on NX-OS like the real parser, with the NX-OS way to do it */
  if(flavorOf(d)==='nxos'&&session.mode!=='user'&&session.mode!=='exec'){const l=raw.trim();const hit=NX_IOS_ONLY.find(([re])=>re.test(l));if(hit){const pr0=prompt(d,session);const tok=l.split(/\s+/);const at=hit[2]??0;const pos=tok.slice(0,at).join(' ').length+(at?1:0);
   return {board:b,session:{...session,history:[...(session.history??[]),l].slice(-50)},output:`${' '.repeat(pr0.length+1+pos)}^\n% Invalid command at '^' marker.\n% Tip: ${hit[1]}`};}}
+ /* v49 QA P1-3 (A198/A199): IOS SSH / domain lines on EOS — SSH is on by default and lives under `management ssh`; the domain is `dns domain` */
+ if(flavorOf(d)==='eos'&&session.mode!=='user'&&session.mode!=='exec'){const l=raw.trim();const hit=EOS_IOS_ONLY.find(([re])=>re.test(l));if(hit){const pr0=prompt(d,session);const tok=l.split(/\s+/);const at=hit[2]??0;const pos=tok.slice(0,at).join(' ').length+(at?1:0);
+  return {board:b,session:{...session,history:[...(session.history??[]),l].slice(-50)},output:`${' '.repeat(pr0.length+1+pos)}^\n% Invalid input\n% Tip: ${hit[1]}`};}}
  // datasheet enforcement: unsupported features are refused like the real OS; licence-gated ones warn
  if(session.mode!=='user'&&session.mode!=='exec'){const g=gateLine(d,raw.trim(),session);if(g?.deny){const pr0=prompt(d,session);return {board:b,session:{...session,history:[...(session.history??[]),raw.trim()].slice(-50)},output:`${' '.repeat(pr0.length+1)}^\n% Invalid input detected at '^' marker.\n% Tip: ${g.deny}`};}
   if(g?.refuse)return {board:b,session:{...session,history:[...(session.history??[]),raw.trim()].slice(-50)},output:g.refuse};
@@ -1795,8 +1798,14 @@ function nxosSyntax(L:string[]){for(let i=L.length-1;i>=0;i--){const l=L[i];let 
  else if(/^spanning-tree mode pvst$/.test(l))L[i]='spanning-tree mode rapid-pvst'; /* NX-OS has Rapid PVST+ (default) and MST only */
  else if(/^(ip ssh version \d|enable (secret|password) .*|service password-encryption)$/.test(l))L.splice(i,1);}}
 /** IOS-only configuration lines and their NX-OS equivalents (regex, tip, token index of the caret) */
+const EOS_IOS_ONLY:[RegExp,string,number?][]=[
+ [/^ip ssh version\b/,'EOS runs SSHv2 by default — SSH settings live under `management ssh` (e.g. `management ssh` / `idle-timeout 60`).',1],
+ [/^crypto key generate rsa\b/,'EOS creates its SSH host key automatically — nothing to generate; use `management ssh` for SSH settings.',0],
+ [/^ip domain[- ]?name\b|^ip domain name\b/,'EOS sets the DNS domain with `dns domain <name>`.',1],
+ [/^ip domain-lookup\b|^no ip domain-lookup\b/,'EOS uses `ip name-server` / `dns domain`; name lookup has no on/off switch.',0],
+ [/^line vty\b/,'EOS has no line vty: SSH access is set under `management ssh`, user login under `aaa authentication login`.',0]];
 const NX_IOS_ONLY:[RegExp,string,number?][]=[
- [/^logging host\b/,'NX-OS spells it `logging server <address> [severity 0-7] [use-vrf management]` (AUDIT-2 A211).',1],
+ [/^logging host\b/,'NX-OS spells it `logging server <address> [severity 0-7] [use-vrf management]`.',1],
  [/^enable (secret|password)\b/,'NX-OS has no enable password — access is role-based: `username <name> password <pw> role network-admin`.',0],
  [/^username \S+ privilege \d+\b/,'NX-OS uses roles, not privilege levels: `username <name> password <pw> role network-admin` (or network-operator).',2],
  [/^username \S+ secret\b/,'On NX-OS: `username <name> password <pw> role network-admin` (stored as a type-5 hash automatically).',2],

@@ -52,7 +52,7 @@ export function SiteFrames({board,box,scale=1}:{board:Board;box:(d:Device)=>[num
   const label=`${s.name} · ${plural(ds.length,"device")}`,lw=label.length*9.4+38;
   return <g key={s.id} className={`site-frame site-outline${on?' on':''}`} data-site={s.id} data-site-frame={s.id} data-site-name={s.name}><title>{`Outline of the ${plural(ds.length,'device')} in ${s.name}`}</title>
    <path className="site-hull" d={d} fill={c} fillOpacity={on?.06:.03} stroke={c} strokeWidth={2} strokeLinejoin="round" strokeDasharray={on?undefined:'12 7'}
-    style={on?{stroke:`var(--atlas-hl-color-select,${c})`,strokeWidth:'calc(1.6px * var(--atlas-hl-width,2) * var(--map-s,1))',strokeOpacity:'var(--atlas-hl-opacity,.9)'}:{strokeWidth:'calc(2px * var(--map-s,1))'}}/>
+    style={on?{stroke:`var(--atlas-hl-color-select,${c})`,strokeWidth:'calc(1.6px * var(--atlas-hl-width,2) * var(--map-s,1))',strokeOpacity:'var(--hl-stroke-opacity,1)'}:{strokeWidth:'calc(2px * var(--map-s,1))'}}/>
    {/* the name plate keeps the same on-screen size as device names at every zoom (--map-s), sitting inside the hull's top edge */}
    <g transform={`translate(${pl.x0} ${pl.y1})`}><g className="site-plate" style={{transform:'scale(var(--map-s,1))'}}><rect y={-30} width={lw} height={30} rx={15} fill="#fff" stroke={c} strokeWidth={on?2.5:1.5}/><rect x={10} y={-21} width={10} height={10} rx={3} fill={c}/><text x={27} y={-10} fontSize={16} fontWeight={700} fill="#14232b">{label}</text></g></g>
   </g>;})}</g>;

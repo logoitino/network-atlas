@@ -2,7 +2,7 @@
    cages, CRAH units, PDUs/busway, overhead trays and fibre raceway, trunks, MMR carriers; layers for power, cooling,
    cabling, airflow heat map and weight. Labels are drawn in screen pixels so they stay a constant size at any zoom. */
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type PointerEvent as RPE,type ReactNode} from 'react';
-import {MAX_RACKS,type Board} from '../board.ts';
+import {MAX_RACKS,deviceUnits,ports,type Board} from '../board.ts';
 import {CABINETS,CABINET_KEYS,COOLING_TYPES,COOLING_UNITS,TOPOLOGIES,TRAYS,TRAY_FILL_MAX_PCT,type CoolingType,type Topology,type TrayKind} from './catalog.ts';
 import {perfTilesOf,setPerfTiles,setHallCooling,cabinetDrop,cabinetOf,placeCabinet,serviceZone,type CabinetDrop,labelOf,crahRect,addCage,addDcSite,addRow,adoptBoardRacks,allSlots,autoRouteTrunks,calc,dcSite,ensureDc,issues,placeUnit,readDc,rowRect,setRedundancy,withDc,COLD_AISLE_M,HOT_AISLE_M,
  type DcCalc,type DcHall,type DcIssue,type DcModel,type Pt,type RackCalc,type Rect} from './model.ts';
@@ -70,6 +70,10 @@ function DcSetup({board,siteId,onChange,insetLeft}:{board:Board;siteId:string;on
 function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,onMessage,onOpenGuide,insetLeft=0,mode:modeProp,view:viewProp,focus,layers:layersProp,onModeChange,navTool:navProp,expert:expertProp}:DcFloorProps&{model:DcModel}){
  const [navLocal,setNavLocal]=useState<'select'|'pan'>('select'),[spaceDown,setSpaceDown]=useState(false),nav:'select'|'pan'=spaceDown?'pan':navProp??navLocal;
  const [msel,setMsel]=useState<Set<string>>(()=>new Set());
+ // v50 cabinet menu (right-click a cabinet in the floor plan or the 3D hall): its devices, each with the shared device actions
+ const [cabMenu,setCabMenu]=useState<{slotId:string;x:number;y:number}|null>(null);
+ useEffect(()=>{const h=(e:Event)=>{const d=(e as CustomEvent<{rackId:string;x:number;y:number}>).detail;const q=allSlots(model).find(x=>x.slot.rackId===d?.rackId);if(q)setCabMenu({slotId:q.slot.id,x:d.x,y:d.y});};
+  window.addEventListener('atlas:dc-cabinet-menu',h);return()=>window.removeEventListener('atlas:dc-cabinet-menu',h);},[model]);
  const [expertLocal,setExpertLocal]=useState(()=>{try{return localStorage.getItem('dc-expert')==='1';}catch{return false;}}),expert=expertProp??expertLocal;
  const setExpert=(v:boolean)=>{setExpertLocal(v);try{localStorage.setItem('dc-expert',v?'1':'0');}catch{/* private mode */}};
  const site=dcSite(board,siteId)!;
@@ -115,7 +119,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  const change=(b:Board,msg:string)=>onChange(b,msg);
  const hallAt=(p:Pt)=>model.halls.find(h=>p[0]>=h.x&&p[0]<=h.x+h.w&&p[1]>=h.y&&p[1]<=h.y+h.d);
 
- const down=(e:RPE<SVGSVGElement>)=>{const p=toM(e);(e.target as Element).setPointerCapture?.(e.pointerId);
+ const down=(e:RPE<SVGSVGElement>)=>{if(e.button===2)return;const p=toM(e);(e.target as Element).setPointerCapture?.(e.pointerId);
   if(tool==='select'){if(nav==='pan'||mode!=='design'){setDrag({start:p,cur:p,pan:{x:view.x,y:view.y,cx:e.clientX,cy:e.clientY}});return;}
    {const q=rawM(e);setDrag({start:q,cur:q,box:{mod:e.shiftKey?'add':e.altKey||e.ctrlKey||e.metaKey?'sub':'replace'}});}return;}
   if(tool==='hall'||tool==='cage')setDrag({start:p,cur:p});
@@ -175,7 +179,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
   if((k==='Delete'||k==='Backspace')&&msel.size){e.preventDefault();e.stopImmediatePropagation();deleteSel();return;}
   if((k==='a'||k==='A')&&(e.ctrlKey||e.metaKey)){e.preventDefault();e.stopImmediatePropagation();setMsel(new Set(allSlots(model).map(q=>q.slot.id)));setSel(undefined);return;}
   if(k==='Escape'&&msel.size){e.stopImmediatePropagation();setMsel(new Set());setSel(undefined);return;}
-  if(navProp===undefined&&!e.ctrlKey&&!e.metaKey&&!e.altKey){if(k==='v'||k==='V')setNavLocal('select');if(k==='h'||k==='H')setNavLocal('pan');if(k===' '&&!e.repeat){e.preventDefault();setSpaceDown(true);}}};
+  if(navProp===undefined&&!e.ctrlKey&&!e.metaKey){if(e.altKey&&e.code==='KeyV'){e.preventDefault();setNavLocal('select');}if(e.altKey&&e.code==='KeyH'){e.preventDefault();setNavLocal('pan');}if(!e.altKey&&k===' '&&!e.repeat){e.preventDefault();setSpaceDown(true);}}}; /* v49: Alt+V / Alt+H, never bare letters */
  useEffect(()=>{const kd=(e:KeyboardEvent)=>keyRef.current(e),ku=(e:KeyboardEvent)=>{if(e.key===' ')setSpaceDown(false);},bl=()=>setSpaceDown(false);
   window.addEventListener('keydown',kd,true);window.addEventListener('keyup',ku,true);window.addEventListener('blur',bl);return()=>{window.removeEventListener('keydown',kd,true);window.removeEventListener('keyup',ku,true);window.removeEventListener('blur',bl);};},[]);
  // the selection follows the model (deleted / undone positions drop out)
@@ -229,7 +233,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
        <text x={X(Math.min(rr.x,...(h.cdus??[]).filter(c=>c.row===row.name).map(c=>c.x)))-8} y={Y(rr.y+rr.d/2)+4} textAnchor="end" className="dc-rowlabel">{row.name}</text>
        {row.racks.map(s=>{const rc=rackCalc.get(s.id)!,r=rc.rect,cab=CABINETS[s.cabinet],fill=layers.has('heat')&&!isLive?heat(rc.inletC):layers.has('weight')?weightCol(rc.floorKgM2,c.floorLimitKgM2):s.rackId?(cab?.standard==='orv3'?'#eef2ff':'#ffffff'):'#f1f5f9';
         const fy=row.facing==='south'?r.y+r.d:r.y,flip=s.orientation==='front-hot';
-        return <g key={s.id} data-slot={s.id} className={`dc-cab${sel===s.id?' sel':''}${msel.has(s.id)?' msel':''}${!isLive&&issueSlots.has(s.id)?' bad':''}${s.rackId?'':' planned'}`} onPointerDown={e=>{if(tool!=='select'||nav==='pan'||mode!=='design')return;e.stopPropagation();hover.set({id:s.id,press:true});
+        return <g key={s.id} data-slot={s.id} onContextMenu={e=>{e.preventDefault();e.stopPropagation();setCabMenu({slotId:s.id,x:e.clientX,y:e.clientY});}} className={`dc-cab${sel===s.id?' sel':''}${msel.has(s.id)?' msel':''}${!isLive&&issueSlots.has(s.id)?' bad':''}${s.rackId?'':' planned'}`} onPointerDown={e=>{if(e.button!==0){e.stopPropagation();return;}/* right button: the cabinet menu (contextmenu), no select / move */if(tool!=='select'||nav==='pan'||mode!=='design')return;e.stopPropagation();hover.set({id:s.id,press:true});
           if(e.shiftKey){setMsel(m0=>{const n=new Set(m0);n.add(s.id);return n;});return;}if(e.altKey||e.ctrlKey||e.metaKey){setMsel(m0=>{const n=new Set(m0);n.delete(s.id);return n;});return;}
           const group=msel.has(s.id)&&msel.size>1?[...msel]:[s.id];if(!(msel.has(s.id)&&msel.size>1)){setMsel(new Set([s.id]));setSel(s.id);}
           svgRef.current?.setPointerCapture?.(e.pointerId);const p0=rawM(e);setDrag({start:p0,cur:p0,move:{ids:group,moved:false,cx:e.clientX,cy:e.clientY}});}} onPointerUp={()=>hover.set({id:s.id,press:false})} onDoubleClick={()=>s.rackId&&onOpenRack(s.rackId)}>
@@ -277,6 +281,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
   </div>
   <div className="dc-body">
    <div className="dc-canvas" style={{['--dc-inset' as string]:`${insetLeft}px`}}>
+    {cabMenu&&<CabinetMenu board={board} model={model} slotId={cabMenu.slotId} x={cabMenu.x} y={cabMenu.y} close={()=>setCabMenu(null)} onOpenRack={onOpenRack} onSelect={id=>{setShow3D(false);setSel(id);setMsel(new Set([id]));}} onOpenDevice={onOpenDevice}/>}
     {buildSeq&&mode==='design'&&<DcBuildSeq board={board} model={model} hallId={hall.id} onClose={()=>setBuildSeq(false)}/>}{show3D&&render3D&&!buildSeq?<div className="dc-3d">{render3D(hall.id)}</div>:<>
     {(()=>{const zs=zoneRects(),H=svgRef.current?.clientHeight??0,W=svgRef.current?.clientWidth??0;const off=zs.filter(z=>Y(z.y)>H-24||X(z.x)>W-24||Y(z.y+z.d)<0||X(z.x+z.w)<0);return H&&off.length&&!show3D?<button className="dc-below" onClick={fitSite} title="Fit the whole site: halls and support spaces">{Y(off[0].y)>H-24?'↓':'↗'} {off.length} support space{off.length>1?'s':''} off screen (Meet-me room, NOC, plant) — show site</button>:null;})()}
     <svg ref={svgRef} data-nav={nav} className={`dc-svg tool-${tool}${nav==='pan'?' nav-pan':''}${mode==='monitor'?' live':''}${reduced?' reduced':''}${dragCab?' dragging':''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={()=>hover.set(undefined)} onDoubleClick={()=>tool==='tray'&&finishTray()}>
@@ -473,4 +478,34 @@ function GhostHint({store,fallback}:{store:Store<GhostState>;fallback:string}){
 function HoverBox({store,rect,X,Y,S}:{store:Store<{id:string;press:boolean}|undefined>;rect:(id:string)=>{x:number;y:number;w:number;d:number}|undefined;X:(x:number)=>number;Y:(y:number)=>number;S:(m:number)=>number}){
  const h=useSyncExternalStore(store.sub,store.get),r=h?rect(h.id):undefined;if(!h||!r)return null;
  return <rect className={`dc-hoverbox${h.press?' press':''}`} x={X(r.x)-1} y={Y(r.y)-1} width={S(r.w)+2} height={S(r.d)+2}/>;
+}
+
+/* v50: right-click a cabinet → its devices (top U first), each with the shared device actions; plus the cabinet's own actions.
+   Device actions go through Builder's one device-action model (atlas:device-open / atlas:device-menu). */
+type DevWhat='config'|'cli'|'port'|'physical'|'explain';
+function CabinetMenu({board,model,slotId,x,y,close,onOpenRack,onSelect,onOpenDevice}:{board:Board;model:DcModel;slotId:string;x:number;y:number;close:()=>void;onOpenRack:(id:string)=>void;onSelect:(slotId:string)=>void;onOpenDevice:(id:string)=>void}){
+ const p=allSlots(model).find(q=>q.slot.id===slotId),rackId=p?.slot.rackId??null,ref=useRef<HTMLDivElement>(null);
+ const devs=rackId?board.devices.filter(d=>d.rack===rackId).sort((a,b)=>b.unit-a.unit):[];
+ const [pos,setPos]=useState({x,y});
+ useLayoutEffect(()=>{const el=ref.current;if(!el)return;const r=el.getBoundingClientRect(),W=window.innerWidth,H=window.innerHeight;setPos({x:Math.max(6,Math.min(x,W-r.width-6)),y:Math.max(6,Math.min(y,H-r.height-6))});el.querySelector<HTMLElement>('[role=menuitem]')?.focus();},[x,y]);
+ useEffect(()=>{const down=(e:PointerEvent)=>{if(!ref.current?.contains(e.target as Node))close();},key=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.stopPropagation();close();}};
+  window.addEventListener('pointerdown',down,true);window.addEventListener('keydown',key,true);window.addEventListener('wheel',close,{passive:true});
+  return()=>{window.removeEventListener('pointerdown',down,true);window.removeEventListener('keydown',key,true);window.removeEventListener('wheel',close);};},[close]);
+ if(!p)return null;
+ const label=p.slot.label??`${p.row.name}${String(p.slot.position+1).padStart(2,'0')}`,rk=board.racks.find(r=>r.id===rackId);
+ const open=(id:string,what:DevWhat)=>{close();const d=board.devices.find(v=>v.id===id);let port:string|undefined;
+  if(what==='port'&&d){const ps=ports(d),cabled=new Set(board.cables.flatMap(c=>[c.a,c.b]).filter(e=>e.device===id).map(e=>e.port));port=ps.find(q=>cabled.has(q))??ps[0];if(!port)what='config';}
+  onOpenDevice(id);/* leaves the floor plan and focuses the device, as the cabinet card does */
+  window.setTimeout(()=>window.dispatchEvent(new CustomEvent('atlas:device-open',{detail:{id,what,...(port?{port}:{})}})),0);};
+ const more=(id:string,e:{clientX:number;clientY:number})=>{close();window.dispatchEvent(new CustomEvent('atlas:device-menu',{detail:{id,x:e.clientX,y:e.clientY}}));};
+ const nav=(e:React.KeyboardEvent)=>{if(e.key!=='ArrowDown'&&e.key!=='ArrowUp')return;e.preventDefault();const items=[...(ref.current?.querySelectorAll<HTMLElement>('[role=menuitem]')??[])],i=items.indexOf(document.activeElement as HTMLElement);items[(i+(e.key==='ArrowDown'?1:items.length-1))%items.length]?.focus();};
+ return <div ref={ref} className="dc-cabmenu" role="menu" aria-label={`Cabinet ${label}`} style={{left:pos.x,top:pos.y}} onKeyDown={nav} onContextMenu={e=>e.preventDefault()}>
+  <div className="dcm-h"><b>{label}</b><small>{rk?rk.name:'Planned position — no cabinet built'}</small></div>
+  {rackId&&<button role="menuitem" onClick={()=>{close();onOpenRack(rackId);}}>Open rack elevation</button>}
+  <button role="menuitem" onClick={()=>{close();onSelect(slotId);}}>Select cabinet</button>
+  {rackId&&<div className="dcm-sec" role="presentation">{devs.length?`Devices (${devs.length})`:'No devices racked'}</div>}
+  {devs.length>0&&<div className="dcm-devs" role="group" aria-label="Devices in this cabinet">{devs.map(d=>{const u=deviceUnits(d),hasPorts=ports(d).length>0,net=!['patch','power'].includes(d.kind);
+   return <div key={d.id} className="dcm-dev" data-device={d.id}><span className="dcm-u">{u?`U${String(d.unit).padStart(2,'0')}`:'0U'}</span><span className="dcm-n" title={d.modelKey??d.kind}>{d.name}</span>
+    <span className="dcm-acts"><button role="menuitem" onClick={()=>open(d.id,'config')} title={`Configure ${d.name}`}>Configure</button>{net&&<button role="menuitem" onClick={()=>open(d.id,'cli')} title={`Open the CLI of ${d.name}`}>CLI</button>}{hasPorts&&<button role="menuitem" onClick={()=>open(d.id,'port')} title="Port card of the first cabled port">Port</button>}<button role="menuitem" aria-label={`More actions for ${d.name}`} title="All device actions" onClick={e=>more(d.id,e)}>⋯</button></span></div>;})}</div>}
+ </div>;
 }

@@ -61,3 +61,20 @@ main.builder svg.builder-diagram [data-tour-pulse] :is(.faceplate,.far-face){ani
 .builder-diagram .direct-link:focus{outline:none}.builder-diagram .direct-link:focus-visible .cable-route{stroke-width:calc(var(--hl-thickness) + 2px)}
 /* cable trace ends: a small marker in the path colour, sized to the jack */
 .builder-diagram .trace-flags .trace-end{fill:var(--hl-path);fill-opacity:var(--hl-fill-opacity);stroke:var(--hl-path);stroke-width:var(--hl-thickness);vector-effect:non-scaling-stroke}
+/* v50 Configure panel: which device this is, always visible, in the selection colour */
+.dock-inspector .di-head{position:sticky;top:0;z-index:4;background:var(--mat-bg-strong,#fff);border-bottom:1px solid #e3eaee;padding:8px 10px 6px;animation:di-in .22s var(--spring-gentle,ease) both}
+@keyframes di-in{from{opacity:.35;transform:translateY(-3px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.dock-inspector .di-head{animation:none}}
+.dock-inspector .di-id{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0!important;background:transparent!important;padding:6px 8px!important;border-radius:10px;cursor:pointer;color:#14232b!important;
+ box-shadow:inset 0 0 0 var(--hl-thickness,2px) color-mix(in srgb,var(--hl-selected) 55%,transparent),inset 4px 0 0 var(--hl-selected)}
+.dock-inspector .di-id:hover{background:color-mix(in srgb,var(--hl-selected) 6%,#fff)!important}
+.dock-inspector .di-id:focus-visible{outline:2px solid var(--hl-selected);outline-offset:2px}
+.dock-inspector .di-icon{flex:0 0 auto;display:grid;place-items:center;width:32px;height:32px;border-radius:50%}
+.dock-inspector .di-text{display:flex;flex-direction:column;min-width:0;gap:1px}
+.dock-inspector .di-name{display:flex;align-items:center;gap:6px;font-size:var(--t-head,15px);font-weight:700;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dock-inspector .di-model{font-size:var(--t-dense,12px);color:#3d4f57;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dock-inspector .di-meta{display:flex;gap:10px;flex-wrap:wrap;font-size:var(--t-meta,11px);color:#5b6b73}.dock-inspector .di-meta .mono{font-family:ui-monospace,monospace}
+.dock-inspector .di-dot{display:inline-block;width:9px;height:9px;border-radius:50%;flex:0 0 auto}
+.dock-inspector .di-dot.up{background:#16a34a}.dock-inspector .di-dot.down{background:#dc2626}.dock-inspector .di-dot.unconfigured{background:#d97706}
+.dock-inspector .inspector-bar [role=tab] .di-tab-dev{font-weight:400;opacity:.8;max-width:110px;display:inline-block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+.dock-inspector .inspector-bar [role=tab]:not([aria-selected=true]) .di-tab-dev{display:none}

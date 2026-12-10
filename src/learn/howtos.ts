@@ -109,7 +109,7 @@ export const HOWTO_META:HowToMeta[]=[
    {vendor:'arista',title:'VRRP uplink tracking (tracked object)',why:'In this lab VRRP fails over with the switch, not with its uplink: tracking an uplink is configuration only.',how:['track UPLINK interface Ethernet48 line-protocol','interface Vlan10','vrrp 10 tracked-object UPLINK decrement 20']},
    {vendor:'juniper',title:'VRRP interface tracking (track interface … priority-cost)',why:'In this lab VRRP fails over with the switch, not with its uplink: tracking an uplink is configuration only.',how:['set interfaces irb unit 10 family inet address 192.168.1.254/24 vrrp-group 10 track interface ge-0/0/47 priority-cost 20','commit']},
    {vendor:'aruba',title:'VRRP tracking (track … interface)',why:'In this lab VRRP fails over with the switch, not with its uplink: tracking an uplink is configuration only.',how:['vrrp track 1','track interface 1/1/48','interface vlan 10','vrrp 10 address-family ipv4','track 1']}],
-  verify:['PC1 reaches 8.8.8.8 through NAT','Pull R1’s ISP-1 circuit: PC1 still reaches 8.8.8.8, translated to 4.4.4.2','PCs in VLANs 10–40 reach each other through the HSRP gateway .1','The EtherChannel is up with both members bundled','Power off D-SW1: hosts keep their gateway','Power off R1: the campus stays online','Cut A-SW1’s D-SW1 uplink: PC1 stays online through D-SW2']},
+  verify:['PC1 reaches 8.8.8.8 through NAT','Pull R1’s ISP-1 circuit: PC1 still reaches 8.8.8.8, translated to 198.51.100.6 (R1’s ISP-2 address)','PCs in VLANs 10–40 reach each other through the HSRP gateway .1','The EtherChannel is up with both members bundled','Power off D-SW1: hosts keep their gateway','Power off R1: the campus stays online','Cut A-SW1’s D-SW1 uplink: PC1 stays online through D-SW2']},
 
  {id:'bgp-te',level:'expert',category:'WAN & sites',vendors:['Cisco','Arista'],minutes:120,
   routing:'AS 65010 is dual-homed to ISP-A (AS 64501) and ISP-B (AS 64502) from EDGE-A and EDGE-B; OSPF carries the loopbacks inside; iBGP runs on loopbacks to two route reflectors (RR-1, RR-2, one cluster ID) with next-hop-self on the edges. Local-preference 200 on routes from ISP-A makes it the outbound exit; AS-path prepend ×2 and MED 200 toward ISP-B make the internet come back through ISP-A.',
@@ -218,7 +218,9 @@ export function buildHowTo(id:ScenarioId,mode:GuideMode='simple',o:{vendor?:HowT
  // failover drills (dual-ISP campus): do it on the map, the check proves it on a copy of the board
  // v45 drills: prove the design's behaviour on a copy of the board (TE exit, VPN separation, NAC fallbacks, multicast)
  if(id==='bgp-te'||id==='mpls-l3vpn'||id==='dot1x-nac'||id==='multicast-video')steps.push(...deepDrills(id,target.board));
- if(id==='full-build'){const srv=serverSideSteps(target.board);for(const [after,list] of [[/^SRV-1: static/,srv.server],[/^PC-1: /,srv.client]] as const){const at=steps.findIndex(x=>after.test(x.title));steps.splice(at<0?steps.length:at+1,0,...list);}}
+ if(id==='full-build'){const srv=serverSideSteps(target.board);for(const [after,list] of [[/^SRV-1: static/,srv.server],[/^PC-1: /,srv.client]] as const){const at=steps.findIndex(x=>after.test(x.title));steps.splice(at<0?steps.length:at+1,0,...list);}
+  // P2-8: the address steps use `ip link`/`ip addr` (gone after a reboot) — follow each Linux server's with the persistent NetworkManager version
+  for(const sv of target.board.devices.filter(d=>d.kind==='server'&&(d.net?.host as {os?:string}|undefined)?.os!=='windows')){const at=steps.findIndex(x=>x.do.cli?.device===sv.id&&/static address/.test(x.title));if(at<0)continue;const p=persistStep(target.board,sv,steps[at].do.cli!.lines);if(p)steps.splice(at+1,0,p);}}
  if(id==='dual-isp-campus'){const at=steps.map(x=>x.phase).lastIndexOf('l3');const nat=perEgressNatSteps(target.board,bsteps,sessions);steps.splice(at<0?steps.length:at+1,0,...nat.filter(x=>x.phase!=='failover'));steps.push(...dualIspDrills(target.board),...nat.filter(x=>x.phase==='failover'));}
  // SD-WAN on the branch edges the variant actually built: a real, checked step (FortiOS CLI / Meraki dashboard)
  const sd=id==='sdwan-branch'?sdwanSteps(target.board):[];
@@ -385,19 +387,22 @@ export function perEgressNatSteps(target:Board,bsteps:BuildStep[],sessions:Map<s
   const lines=natLines(src.cli!);if(!lines.length)continue;const pseudo:BuildStep={...src,title:`${name}: per-egress NAT`,cli:['configure terminal',...lines,'end']};
   out.push(typed({id:`nat:${d.id}`,phase:'l3',source:'howto',title:`${name}: NAT on both provider circuits (one route-map per outside interface)`,
    why:'A single overload rule translates to one circuit’s address; if that provider fails, replies to that address cannot come back. A route-map per outside interface picks the address of whichever circuit the packet actually leaves by.',
-   do:{cli:{device:d.id,lines:pseudo.cli!,shell:'console'}},target:{kind:'tab',deviceId:d.id,tab:'cli'},expect:'show ip nat translations: inside global 1.1.1.2 normally, 4.4.4.2 when ISP-1 is down (R1)',
+   do:{cli:{device:d.id,lines:pseudo.cli!,shell:'console'}},target:{kind:'tab',deviceId:d.id,tab:'cli'},expect:'show ip nat translations: inside global 198.51.100.2 normally, 198.51.100.6 when ISP-1 is down (R1)',
    hints:[`${name} needs two "ip nat inside source route-map … interface … overload" rules.`,'route-map NAT-PRIMARY matches the NAT ACL and interface Gi0/0/0; NAT-BACKUP matches Gi0/0/1.'],
    check:(b:Board)=>{const r=natRule(b,d.id);return r.n>=2&&r.maps?{ok:true,detail:`${name}: ${r.n} per-circuit NAT rules`}:{ok:false,detail:r.n<2?`${name}: ${r.n} NAT rule(s) — one per provider circuit is needed`:`${name}: route-maps NAT-PRIMARY / NAT-BACKUP are missing`};}},pseudo,0,sessions));}
  // the provider drill: pull R1's ISP-1 circuit, PC1 keeps the internet and R1 now translates to its ISP-2 address
  const R1=named(target,'R1'),I1=named(target,'ISP-1'),PC1=named(target,'PC1');
- if(R1&&I1&&PC1)out.push({id:'drill:isp1',phase:'failover',source:'howto',onDemand:true,title:'Drill: pull R1’s ISP-1 cable — PC1 still reaches 8.8.8.8, translated to 4.4.4.2',
-  why:'Per-egress NAT at work: R1’s default moves to ISP-2 and the NAT-BACKUP rule translates to 4.4.4.2, an address ISP-2 routes back.',
-  do:{ui:['Keep ping -t 8.8.8.8 running on PC1',`Unplug the cable between R1 and ISP-1`,'On R1: show ip nat translations — inside global is now 4.4.4.2','Plug the cable back in']},target:{kind:'device',deviceId:R1.id},
-  expect:'Replies continue; R1 translates 192.168.1.x → 4.4.4.2',
+ // R1's two outside addresses, read from the plan (RFC 5737 space): the one facing ISP-1 and the backup facing ISP-2
+ const outIp=(isp:string)=>{const I=named(target,isp);if(!R1||!I)return undefined;const c=target.cables.find(x=>(x.a.device===R1.id&&x.b.device===I.id)||(x.b.device===R1.id&&x.a.device===I.id));const p=c?(c.a.device===R1.id?c.a.port:c.b.port):undefined;return p?(R1.net?.ifaces?.[p] as {ip?:string}|undefined)?.ip:undefined;};
+ const ip1=outIp('ISP-1')??'198.51.100.2',ip2=outIp('ISP-2')??'198.51.100.6';
+ if(R1&&I1&&PC1)out.push({id:'drill:isp1',phase:'failover',source:'howto',onDemand:true,title:`Drill: pull R1’s ISP-1 cable — PC1 still reaches 8.8.8.8, translated to ${ip2}`,
+  why:`Per-egress NAT at work: R1’s default moves to ISP-2 and the NAT-BACKUP rule translates to ${ip2}, an address ISP-2 routes back.`,
+  do:{ui:['Keep ping -t 8.8.8.8 running on PC1',`Unplug the cable between R1 and ISP-1`,`On R1: show ip nat translations — inside global is now ${ip2}`,'Plug the cable back in']},target:{kind:'device',deviceId:R1.id},
+  expect:`Replies continue; R1 translates 192.168.1.x → ${ip2}`,
   check:(b:Board)=>{const t={...b,cables:b.cables.filter(c=>!((c.a.device===R1.id&&c.b.device===I1.id)||(c.a.device===I1.id&&c.b.device===R1.id)))};
    let r:{ok?:boolean;events?:{device:string;summary?:string}[]};try{r=createNetRuntime().ping(t,PC1.id,'8.8.8.8',{count:3}) as never;}catch(e){return {ok:false,detail:(e as Error).message};}
    const g=/inside global (\S+)/.exec((r.events??[]).find(e=>e.device===R1.id&&/NAT: inside local/.test(e.summary??''))?.summary??'')?.[1];
-   return r.ok&&g?{ok:g==='4.4.4.2'||!g.startsWith('1.1.1.'),detail:g.startsWith('1.1.1.')?`R1 still translates to ${g} — ISP-2 cannot route that back: add the NAT-BACKUP rule`:`With ISP-1 down, PC1 reaches 8.8.8.8 translated to ${g}.`}:{ok:false,detail:'With ISP-1 down, PC1 cannot reach 8.8.8.8 — check R1’s backup default and the NAT-BACKUP rule'};}});
+   return r.ok&&g?{ok:g!==ip1,detail:g===ip1?`R1 still translates to ${g} — ISP-2 cannot route that back: add the NAT-BACKUP rule`:`With ISP-1 down, PC1 reaches 8.8.8.8 translated to ${g}.`}:{ok:false,detail:'With ISP-1 down, PC1 cannot reach 8.8.8.8 — check R1’s backup default and the NAT-BACKUP rule'};}});
  return out;
 }
 
@@ -433,4 +438,20 @@ export function serverSideSteps(target:Board):{server:GuideStep[];client:GuideSt
  const client=pc?[step('pc-web','PC-1: open the service on SRV-1','The end-to-end proof from a user’s seat: switch VLANs, the gateway, the firewall’s inside→DMZ policy and the host firewall all have to agree.',[`curl -I http://${host.ip??'10.0.60.10'}`],
    b=>{const o=runHostCommand(b,createNetRuntime(),pc.id,`curl -I http://${host.ip??'10.0.60.10'}`).output;const ok=!!o.trim()&&!/curl: \(\d+\)|Failed to connect|Connection refused|timed out|Could not resolve|not recognized/i.test(o);return {ok,detail:ok?'SRV-1 answers PC-1':o.split('\n')[0].slice(0,120)};},'The server’s page (HTTP 200)',pc.id)]:[];
  return {server,client};
+}
+
+/** Linux: the same bond, address, gateway and DNS saved with NetworkManager (nmcli), so they survive a reboot — the guide's
+    `ip` lines only change the running state. NIC names are the ones the address step used (eno1/eno2 …). */
+export function persistStep(target:Board,sv:Device,addrLines:string[]):GuideStep|undefined{
+ const h=(sv.net?.host??{}) as {ip?:string;mask?:string;gateway?:string;dns?:string};if(!h.ip)return;
+ const nics=addrLines.flatMap(l=>{const m=l.match(/^ip link set (\S+) master bond0/);return m?[m[1]]:[];});if(nics.length<2)return;
+ const len=(h.mask??'255.255.255.0').split('.').reduce((n,o)=>n+(Number(o).toString(2).match(/1/g)?.length??0),0);
+ const lines=['nmcli connection add type bond ifname bond0 con-name bond0 bond.options "mode=active-backup,miimon=100"',...nics.map(n=>`nmcli connection add type ethernet ifname ${n} master bond0`),
+  `nmcli connection modify bond0 ipv4.method manual ipv4.addresses ${h.ip}/${len}${h.gateway?` ipv4.gateway ${h.gateway}`:''}${h.dns?` ipv4.dns ${h.dns}`:''}`,'nmcli connection show'];
+ const run=(b:Board)=>{const rt=createNetRuntime();let x=b;for(const l of lines)x=runHostCommand(x,rt,sv.id,l).board;return x;};
+ return {id:`persist:${sv.id}`,phase:'endpoints',title:`${sv.name}: save the network settings (NetworkManager)`,why:'`ip link` and `ip addr` change only the running state — a reboot forgets them. NetworkManager saves the bond, its two NICs and the address as connections that come back on every boot (netplan on Ubuntu does the same from a YAML file).',source:'howto',
+  do:{cli:{device:sv.id,lines,shell:'host'}},target:{kind:'tab',deviceId:sv.id,tab:'cli'},apply:run,expect:'nmcli connection show: bond0 and one ethernet connection per NIC, all active',
+  check:(b:Board)=>{const nm=((b.devices.find(d=>d.id===sv.id)?.net as {hostExtra?:{nm?:Record<string,{type:string;ifname?:string;props?:Record<string,string>;active?:boolean}>}}|undefined)?.hostExtra?.nm)??{};
+   const bond=Object.values(nm).find(c=>c.type==='bond'&&c.ifname==='bond0');const ports=Object.values(nm).filter(c=>c.props?.['connection.master']==='bond0').length;const addr=bond?.props?.['ipv4.addresses']===`${h.ip}/${len}`;
+   const ok=!!bond&&ports>=2&&addr;return {ok,detail:!bond?'no saved bond0 connection':ports<2?`bond0 has ${ports} saved member connection${ports===1?'':'s'}`:!addr?'bond0 has no saved address':!bond.active?'bond0 not activated':'bond0 saved with both NICs and the address'};},topics:[]};
 }

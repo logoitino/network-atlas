@@ -117,7 +117,7 @@ function blocks(text:string):Block[]{
   if(/^[!:#]/.test(l))continue;out.push({head:l,lines:[]});}
  return out;
 }
-const DROP=/^(Building configuration|Current configuration|version |end$|no aaa new-model|spanning-tree extend system-id|ip forward-protocol nd|ip http|boot-|service timestamps|transceiver |hardware |platform |license udi|diagnostic |memory |redundancy|control-plane|ip ssh rsa|crypto pki|certificate|switch \d+ provision|system mtu routing|login on-|Cisco|interface Management|interface GigabitEthernet0\/0$|vrf definition Mgmt|exit-address-family|^ *quit$)/;
+const DROP=/^(Building configuration|Current configuration|version |end$|no aaa new-model|no service password-encryption|spanning-tree extend system-id|ip forward-protocol nd|ip http|boot-|service timestamps|transceiver |hardware |platform |license udi|diagnostic |memory |redundancy|control-plane|ip ssh rsa|crypto pki|certificate|switch \d+ provision|system mtu routing|login on-|Cisco|interface Management|interface GigabitEthernet0\/0$|vrf definition Mgmt|exit-address-family|^ *quit$)/;
 function phaseOf(b:Block):'base'|'l2'|'l3'|'services'{
  const h=b.head.trim();
  if(/^(hostname|enable |username|service password|ip domain|no ip domain|banner|line |crypto key|ip ssh|license boot|aaa|feature )/.test(h))return 'base';
@@ -360,7 +360,7 @@ const factoryDevice=(d:Device):Device=>{const {portProfiles:_p,net:_n,...rest}=d
 /* ======================================================================== hosts */
 /** A server's operating system: Windows Server when the design says so, Linux otherwise (audit-free design choice). */
 const h0=(d:Device)=>(d.net?.host as {os?:string}|undefined)?.os;
-function hostLines(b:Board,d:Device):{cli:string[];verify:string}{
+function hostLines(b:Board,d:Device):{cli:string[];verify:string;svc?:{cli:string[];verify:string;what:string}}{
  const h=d.net?.host,os=d.kind==='workstation'?'windows':d.kind==='server'?(h0(d)==='windows'?'winsrv':'linux'):'appliance',nicPort=(ports(d).find(p=>b.cables.some(c=>(c.a.device===d.id&&c.a.port===p)||(c.b.device===d.id&&c.b.port===p)))??ports(d)[0]),nic=d.kind==='server'?serverIfName(d,nicPort):ifName(d,nicPort);
  const svc:string[]=[];
  if(os==='linux'){for(const p of d.net?.dhcpPools??[]){const size=2**(32-mask2len(p.mask)),base=ip2n(p.network);let first=base+1;const ex=(p.excluded??[]).flatMap(e=>{const [a,z]=e.split('-');return [[ip2n(a),ip2n(z??a)]];});while(ex.some(([a,z])=>first>=a&&first<=z))first++;
@@ -394,14 +394,22 @@ function hostLines(b:Board,d:Device):{cli:string[];verify:string}{
     if(rec.type==='A'&&z)L.push(`Add-DnsServerResourceRecordA -ZoneName ${z} -Name ${hn} -IPv4Address ${rec.value}`);}
    L.push('Add-DnsServerForwarder -IPAddress 8.8.8.8');}
   if(pools.length||dns?.enabled)L.push('New-NetFirewallRule -DisplayName "Allow ICMPv4-In" -Protocol ICMPv4 -IcmpType 8 -Direction Inbound -Action Allow');
-  return {cli:['powershell',...L,'exit'],verify:pools.length?'Get-DhcpServerv4Scope':dns?.enabled?'Get-DnsServerZone':'Get-NetIPConfiguration'};
+  // the address and the server roles are two jobs: split them so a step's title matches what it does
+  const cut=L.findIndex(x=>/^Install-WindowsFeature/.test(x));
+  if(cut>0)return {cli:['powershell',...L.slice(0,cut),'exit'],verify:'Get-NetIPConfiguration',
+   svc:{cli:['powershell',...L.slice(cut),'exit'],verify:pools.length?'Get-DhcpServerv4Scope':'Get-DnsServerZone',what:pools.length&&dns?.enabled?'DHCP and DNS roles':pools.length?'DHCP role':'DNS role'}};
+  return {cli:['powershell',...L,'exit'],verify:'Get-NetIPConfiguration'};
  }
  if(h?.mode==='static'&&h.ip&&h.mask){const len=mask2len(h.mask);
   if(os==='windows')return {cli:[`netsh interface ip set address "Ethernet" static ${h.ip} ${h.mask}${h.gateway?` ${h.gateway}`:''}`,...(h.dns?[`netsh interface ip set dns "Ethernet" static ${h.dns}`]:[])],verify:'ipconfig /all'};
   // a bonded server: build the bond from its member NICs first, then address the bond (not a single NIC)
   const bond=(d.net?.hostExtra as {bond?:{name:string;mode:string;members:string[]}}|undefined)?.bond;
   const bondCli=bond?[`ip link add ${bond.name} type bond mode ${bond.mode}`,...bond.members.map(p=>`ip link set ${serverIfName(d,p)} master ${bond.name}`)]:[];
-  if(os==='linux')return {cli:[...bondCli,`ip addr add ${h.ip}/${len} dev ${bond?bond.name:nic}`,...(h.gateway?[`ip route add default via ${h.gateway}`]:[]),...svc],verify:bond?`cat /proc/net/bonding/${bond.name}`:svc.length?'cat /etc/dnsmasq.conf':'ip addr'};
+  if(os==='linux')return {cli:[...bondCli,`ip addr add ${h.ip}/${len} dev ${bond?bond.name:nic}`,...(h.gateway?[`ip route add default via ${h.gateway}`]:[])],
+   verify:bond?`cat /proc/net/bonding/${bond.name}`:'ip addr',
+   // installing and configuring dnsmasq is its own step: addressing a server and running a service on it are
+   // two different jobs, and a step's title should say which one it is
+   ...(svc.length?{svc:{cli:svc,verify:'cat /etc/dnsmasq.conf',what:d.net?.dhcpPools?.length&&d.net?.services?.dns?.enabled?'DHCP and DNS (dnsmasq)':d.net?.dhcpPools?.length?'DHCP (dnsmasq)':'DNS (dnsmasq)'}}:{})};
   return {cli:[`ip address ${h.ip} ${h.mask}${h.gateway?` ${h.gateway}`:''}`,...(h.dns?[`ip dns ${h.dns}`]:[])],verify:'show ip'};
  }
  if(os==='windows')return {cli:['ipconfig /renew'],verify:'ipconfig /all'};
@@ -498,6 +506,10 @@ function buildGuideIn(target:Board,probes:{label:string;from:string;ip?:string;t
    ui:[d.kind==='workstation'?'Network Connections → Ethernet → Properties → Authentication: enable IEEE 802.1X, method PEAP (EAP-MSCHAPv2)':`nmcli connection modify "Wired connection 1" 802-1x.eap ${sup.eap??'peap'} 802-1x.identity ${sup.user} 802-1x.phase2-auth mschapv2`,`Sign in as ${sup.user}`],
    apply:(b:Board)=>({...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...(x.net??{}),host:{...(x.net?.host??{mode:'dhcp'}),dot1x:structuredClone(sup)}} as Device['net']}:x)})});
   S.push({phase:'endpoints',device:d.id,check:(b:Board)=>addrCheck(b,d),title:`${d.name}: ${d.net?.host?.mode==='static'?'static address':'get an address by DHCP'}`,why:d.net?.host?.mode==='static'?'Servers and infrastructure keep fixed addresses so clients and DNS always find them.':'Clients lease an address, gateway and DNS server from the DHCP pool of their VLAN.',cli:h.cli,shell:'host',verify:h.verify});
+  // the address makes the machine reachable; the service step makes it a server. Two titles, two jobs.
+  if(h.svc)S.push({phase:'endpoints',device:d.id,title:`${d.name}: set up ${h.svc.what}`,
+   why:'Addressing a server and running a service on it are different jobs: this step installs the service and gives it its scopes and records.',
+   cli:h.svc.cli,shell:'host',verify:h.svc.verify});
   // a multicast receiver joins its groups once it has an address (iperf in server mode sends the IGMP report)
   const joins=(d.net?.host as {igmpJoins?:string[]}|undefined)?.igmpJoins??[];
   if(joins.length)S.push({phase:'endpoints',device:d.id,title:`${d.name}: join ${joins.join(', ')} (start the video receiver)`,

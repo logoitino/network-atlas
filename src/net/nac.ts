@@ -75,6 +75,9 @@ export function computeNac(b:Board,env:NacEnv):Map<string,AuthSession[]>{const o
      deadSeen=r;break;}}
    if(done&&done.status!=='unauthorized'){L.push(done);continue;}
    if(deadSeen){L.push(a.criticalVlan!==undefined?{...base,method:spokeEapol?'dot1x':'mab',status:'critical',vlan:a.criticalVlan,reason:`${deadSeen.why} — critical VLAN ${a.criticalVlan}`,cause:deadSeen.cause,tries:deadSeen.tries}:{...base,method:spokeEapol?'dot1x':'mab',status:'unauthorized',reason:deadSeen.why,cause:deadSeen.cause,tries:deadSeen.tries});continue;}
+   /* MAB rejected because of a wrong shared secret (A057): the port stays unauthorized — the guest VLAN is not an outage fallback
+      and the auth-fail VLAN is for rejected 802.1X supplicants */
+   if(done&&done.method==='mab'&&done.status==='unauthorized'&&done.cause==='radius-key'){L.push(done);continue;} /* an unknown MAC still falls back to the guest VLAN when one is configured (Cisco MAB guide) */
    if(!spokeEapol&&a.guestVlan!==undefined){L.push({...base,method:'none',status:'guest',vlan:a.guestVlan,reason:`${notes.join('; ')||'no EAPOL from the endpoint'} — guest VLAN ${a.guestVlan}`,...(done?.cause?{cause:done.cause}:{})});continue;}
    L.push(done??{...base,method:'none',status:'unauthorized',reason:notes.join('; ')||'no authentication method enabled on the port',cause:notes.some(x=>/supplicant/.test(x))?'no-supplicant':notes.some(x=>/system-auth/.test(x))?'system-auth-off':'no-method'});}
   out.set(sw.id,L);}

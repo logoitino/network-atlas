@@ -22,6 +22,7 @@ import {attachBoxSelect,type BoxResult} from './motion/boxSelect';
 import {ledTableHz} from './ledMeaning';
 import {syncHalos,pbrFinish,perforationMap,tracePulse} from './graphics/pbr';
 import {hlTokens} from './graphics/hlTokens';
+import {attach3dContext,emit3dSelect} from './motion/scene3dEvents';
 import {tactileTick,onTactileWake,settleInto,tactileState} from './graphics/tactile';
 import {soundLog} from './graphics/sounds';
 import {pinPort,pinnedPorts,onPinsChange} from './ui/portview/PortCard';
@@ -869,8 +870,8 @@ export function RackScene({
   const fly=flyToPort(controls,appliances,()=>{demandRef.current.at=-1;});
   const unTour=tourHost3d('3d-racks',controls,appliances,renderer.domElement,()=>{demandRef.current.at=-1;},site=>[...appliances.keys()].filter(id=>siteOfRef.current.get(id)===site));
   const pDbl=(e:MouseEvent)=>{
-   const pp=pick(e).port;if(pp&&fly.port(pp))return; // v46: double-click a port → fly in to it and pin its port card (Esc eases back)
-   const hid=hitDevice(e);
+   const pp=pick(e).port;if(pp){emit3dSelect({view:'3d-racks',kind:'port',id:pp.device,port:pp.port,x:e.clientX,y:e.clientY,via:'dblclick'});if(fly.port(pp))return;} // v46: double-click a port → fly in to it and pin its port card (Esc eases back)
+   const hid=hitDevice(e);if(hid)emit3dSelect({view:'3d-racks',kind:'device',id:hid,x:e.clientX,y:e.clientY,via:'dblclick'});
    if(hid&&hid===focusedDev)cbRef.current.onInspect360?.(hid);else if(hid)fly.hero(appliances.get(hid)?.mesh);focusedDev=hid??'';
   };
   const pKey=(e:KeyboardEvent)=>{if(e.key==='Enter'&&cbRef.current.selected){e.preventDefault();cbRef.current.onInspect360?.(cbRef.current.selected);}};
@@ -879,12 +880,13 @@ export function RackScene({
   (window as unknown as {__atlas3dDeviceRects?:()=>unknown}).__atlas3dDeviceRects=()=>deviceRects(appliances,cam,renderer.domElement); // v45 QA: luminance checks
   const boxSel=attachBoxSelect({canvas:renderer.domElement,host,cam,objects:()=>[...appliances].map(([id,a])=>[id,a.mesh] as [string,T.Object3D]),blocked:e=>{const h=pick(e);return Boolean(h.device||h.port||cfx.hovered);},boxMode:()=>boxModeRef.current,disable:()=>{controls.enabled=false;},enable:()=>{controls.enabled=true;},onSelect:r=>boxCb.current?.(r)});
   const multiFx=silhouetteGlow(hlTokens().multi.getHex(),{strength:.75,radius:2+hlTokens().thicknessPx*2});scene.add(multiFx.obj);let multiKey='';
-  const keyB=(e:KeyboardEvent)=>{if((e.key==='b'||e.key==='B')&&!e.ctrlKey&&!e.metaKey&&!e.altKey){setBoxMode(v=>!v);e.preventDefault();}};renderer.domElement.addEventListener('keydown',keyB);
+  const keyB=(e:KeyboardEvent)=>{if(e.code==='KeyB'&&e.altKey&&!e.ctrlKey&&!e.metaKey){ /* v49: Alt+B (bare letters never switch tools) */setBoxMode(v=>!v);e.preventDefault();}};renderer.domElement.addEventListener('keydown',keyB);
   renderer.domElement.addEventListener('pointerdown',pDown);
   renderer.domElement.addEventListener('pointermove',pMove);
   renderer.domElement.addEventListener('pointerup',pUp);
   renderer.domElement.addEventListener('pointerleave',pLeave);
   renderer.domElement.addEventListener('dblclick',pDbl);
+  const unCtx=attach3dContext(renderer.domElement,'3d-racks',e=>{const h=pick(e);return {device:h.device||undefined,port:h.port};}); // v50: right-click → shared context menu
 
   const lastCam=new Float32Array(16);let lastRender=-1e9,lastBlink=-1e9;const demand=demandRef.current;demand.at=-1;const kick=()=>{demand.at=-1;};
   // QA39: selection + hover outlines live outside the rebuild (selecting a device no longer rebuilds the racks)
@@ -932,7 +934,7 @@ export function RackScene({
   raf=requestAnimationFrame(draw);
   return()=>{perf.dispose();
    rackView.current={pos:cam.position.clone(),target:controls.target.clone()};
-   fly.dispose();unTour();unwake();boxSel.detach();renderer.domElement.removeEventListener('keydown',keyB);cw.detach();cfxRef.current=null;overlayRef.current=null;unprobe();holeGeo.dispose();holeMat.dispose();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
+   unCtx();fly.dispose();unTour();unwake();boxSel.detach();renderer.domElement.removeEventListener('keydown',keyB);cw.detach();cfxRef.current=null;overlayRef.current=null;unprobe();holeGeo.dispose();holeMat.dispose();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
  },[board,highlight,cableColorMode,cable3d]); /* selection is an outline (selFxRef), not a rebuild */
@@ -947,7 +949,7 @@ export function RackScene({
   <div className="scene-subbar">
    <SceneHint title="Click a port to configure it · Keys: WASD walk, Q/E down/up, arrows orbit (Shift pans), +/− zoom, 1–6 views, F frames the selection, Home fits all · Double-click focuses; double-click again or Enter opens 360°" text="Drag orbit · Right-drag pan · Wheel zoom · WASD walk · F frame · Home fit"/>
    <div className="scroll-menu" role="group" aria-label="3D rack camera">
-    <button aria-pressed={boxMode} onClick={()=>setBoxMode(v=>!v)} disabled={fallback} title="Box select (B): drag a box on empty space — left→right selects what is fully inside, right→left what it touches; Shift adds, Alt/Ctrl subtracts (also works without Box mode while holding Shift / Alt / Ctrl)">{boxMode?'Box select (on)':'Box select'}</button>
+    <button aria-pressed={boxMode} onClick={()=>setBoxMode(v=>!v)} disabled={fallback} title="Box select (Alt+B / ⌥B): drag a box on empty space — left→right selects what is fully inside, right→left what it touches; Shift adds, Alt/Ctrl subtracts (also works without Box mode while holding Shift / Alt / Ctrl)">{boxMode?'Box select (on)':'Box select'}</button>
     <button aria-pressed={panMode} onClick={()=>setPanMode(v=>!v)} disabled={fallback}>{panMode?'Pan mode (on)':'Pan mode'}</button>
     {/* generic views (iso / sides / top) live on the shared ViewCube; the aisle views stay because they are rack-specific */}
     <button onClick={()=>presetRef.current('front')} disabled={fallback}>Cold aisle (front)</button>
@@ -1380,8 +1382,8 @@ export function NetworkScene({
   const fly=flyToPort(controls,appliances,()=>{demandRef.current.at=-1;});
   const unTour=tourHost3d('3d-bench',controls,appliances,renderer.domElement,()=>{demandRef.current.at=-1;},site=>[...appliances.keys()].filter(id=>siteOfRef.current.get(id)===site));
   const onDbl=(e:MouseEvent)=>{
-   const pp=pick(e).port;if(pp&&fly.port(pp))return; // v46: double-click a port → fly in to it and pin its port card (Esc eases back)
-   const hid=hitNode(e);
+   const pp=pick(e).port;if(pp){emit3dSelect({view:'3d-bench',kind:'port',id:pp.device,port:pp.port,x:e.clientX,y:e.clientY,via:'dblclick'});if(fly.port(pp))return;} // v46: double-click a port → fly in to it and pin its port card (Esc eases back)
+   const hid=hitNode(e);if(hid)emit3dSelect({view:'3d-bench',kind:'device',id:hid,x:e.clientX,y:e.clientY,via:'dblclick'});
    if(hid&&hid===focusedNode)cb.current.onInspect360?.(hid);else if(hid)fly.hero(appliances.get(hid)?.mesh);focusedNode=hid??'';
   };
   const onKey360=(e:KeyboardEvent)=>{if(e.key==='Enter'&&cb.current.selected){e.preventDefault();cb.current.onInspect360?.(cb.current.selected);}};
@@ -1390,7 +1392,7 @@ export function NetworkScene({
   (window as unknown as {__atlas3dDeviceRects?:()=>unknown}).__atlas3dDeviceRects=()=>deviceRects(appliances,cam,renderer.domElement); // v45 QA: luminance checks
   const boxSel=attachBoxSelect({canvas:renderer.domElement,host,cam,objects:()=>[...appliances].map(([id,a])=>[id,a.mesh] as [string,T.Object3D]),blocked:e=>{const h=pick(e);return Boolean(h.device||h.port||cfx.hovered);},boxMode:()=>boxModeRef.current,disable:()=>{controls.enabled=false;},enable:()=>{controls.enabled=true;},onSelect:r=>boxCb.current?.(r)});
   const multiFx=silhouetteGlow(hlTokens().multi.getHex(),{strength:.75,radius:2+hlTokens().thicknessPx*2});scene.add(multiFx.obj);let multiKey='';
-  const keyB=(e:KeyboardEvent)=>{if((e.key==='b'||e.key==='B')&&!e.ctrlKey&&!e.metaKey&&!e.altKey){setBoxMode(v=>!v);e.preventDefault();}};renderer.domElement.addEventListener('keydown',keyB);
+  const keyB=(e:KeyboardEvent)=>{if(e.code==='KeyB'&&e.altKey&&!e.ctrlKey&&!e.metaKey){ /* v49: Alt+B (bare letters never switch tools) */setBoxMode(v=>!v);e.preventDefault();}};renderer.domElement.addEventListener('keydown',keyB);
   renderer.domElement.addEventListener('pointerdown',onDown);
   renderer.domElement.addEventListener('pointermove',onMovePtr);
   renderer.domElement.addEventListener('pointerup',endDrag);
@@ -1398,6 +1400,7 @@ export function NetworkScene({
   renderer.domElement.addEventListener('lostpointercapture',endDrag);
   renderer.domElement.addEventListener('pointerleave',onLeave);
   renderer.domElement.addEventListener('dblclick',onDbl);
+  const unCtx=attach3dContext(renderer.domElement,'3d-bench',e=>{const h=pick(e);return {device:h.device||undefined,port:h.port};}); // v50: right-click → shared context menu
   const cw=wireCableFx(cfx,renderer.domElement,cam,()=>cableCb.current,()=>{demandRef.current.at=-1;});
 
   const lastCam=new Float32Array(16);let lastRender=-1e9,lastBlink=-1e9;const demand=demandRef.current;demand.at=-1;const kick=()=>{demand.at=-1;};
@@ -1444,7 +1447,7 @@ export function NetworkScene({
   };
   raf=requestAnimationFrame(draw);
   return()=>{perf.dispose();
-   fly.dispose();unTour();unwake();boxSel.detach();renderer.domElement.removeEventListener('keydown',keyB);cw.detach();cfxRef.current=null;syncContent.current=null;overlayRef.current=null;unprobe();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
+   unCtx();fly.dispose();unTour();unwake();boxSel.detach();renderer.domElement.removeEventListener('keydown',keyB);cw.detach();cfxRef.current=null;syncContent.current=null;overlayRef.current=null;unprobe();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
  },[]);
@@ -1459,7 +1462,7 @@ export function NetworkScene({
   <div className="scene-subbar">
    <SceneHint title="Drag a device to move it · WASD walk, Q/E down/up, arrows orbit (Shift pans), +/− zoom, 1–6 views, F frames the selection, Home fits all · Double-click focuses; double-click again or Enter opens 360°" text="Drag orbit · Right-drag pan · Wheel zoom · WASD walk · F frame · Home fit"/>
    <div className="scroll-menu" role="group" aria-label="3D network camera">
-    <button aria-pressed={boxMode} onClick={()=>setBoxMode(v=>!v)} disabled={fallback} title="Box select (B): drag a box on empty space — left→right selects what is fully inside, right→left what it touches; Shift adds, Alt/Ctrl subtracts (also works without Box mode while holding Shift / Alt / Ctrl)">{boxMode?'Box select (on)':'Box select'}</button>
+    <button aria-pressed={boxMode} onClick={()=>setBoxMode(v=>!v)} disabled={fallback} title="Box select (Alt+B / ⌥B): drag a box on empty space — left→right selects what is fully inside, right→left what it touches; Shift adds, Alt/Ctrl subtracts (also works without Box mode while holding Shift / Alt / Ctrl)">{boxMode?'Box select (on)':'Box select'}</button>
     <button aria-pressed={panMode} onClick={()=>setPanMode(v=>!v)} disabled={fallback}>{panMode?'Pan mode (on)':'Pan mode'}</button>
     {/* the ViewCube covers iso / sides / top; this keeps the bench-framing presets (fit to the gear) in one small menu */}
     <select aria-label="Bench view" value="" onChange={e=>{const v=e.target.value as 'iso'|'front'|'left'|'right'|'rear'|'top';if(v)presetRef.current(v);}} disabled={fallback}>

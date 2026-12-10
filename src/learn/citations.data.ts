@@ -1890,9 +1890,9 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 "plan-power-budget"
 ]
 ],
-"url": "https://acdirect.com/blogs/learn/convert-btu-to-watts-calculator?srsltid=_removed_",
-"quote": "to convert watts to BTU/hr, multiply by 3.412 … 1 ton of cooling = 12,000 BTU/hr = 3,517 watts",
-"tier": "secondary",
+"url": "https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b9",
+"quote": "…m | to | Multiply by | | | --- | --- | --- | --- | | British thermal unitIT per hour (BtuIT/h) | watt (W) | 2.930 711 | E-01 | | British thermal unitth per hour (Btuth/h) | watt (W) | 2.928 751 | E-01 | | British thermal unitth per minute (Btuth/min) | watt (W) | 1.757 250 | E…",
+"tier": "primary",
 "verdict": "verified"
 },
 {
@@ -1905,9 +1905,9 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 "plan-power-budget"
 ]
 ],
-"url": "https://forums.mikeholt.com/threads/safe-percentage-utilized-of-1200-amp-service-disconect.2562014/",
-"quote": "the rating of the overcurrent device shall not be less than the noncontinuous load plus 125 percent of the continuous load.",
-"tier": "secondary",
+"url": "https://www.eaton.com/content/dam/eaton/products/electrical-circuit-protection/molded-case-circuit-breakers/eaton-mccb-100-percent-rating-application-note-ap01200008e-en-us.pdf",
+"quote": "…lied in an assembly, it must be sized at 125% of the continuous load per NEC 210.20(A). This results in an overcurrent device being applied at 80% of its nameplate rating. This application sizing rule accounts for the resulting higher ambient ##### temperatures found when an overcurrent device is contained within an enclosure. F…",
+"tier": "primary",
 "verdict": "verified",
 "fix": "(NEC 210.20(A): 125 % sizing ⇔ 80 % loading. Secondary source quoting the code.)"
 },
@@ -1921,9 +1921,9 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 "plan-cooling"
 ]
 ],
-"url": "https://granite.tech/blog/ideal-server-room-temperature",
-"quote": "sets a recommended dry-bulb range of 18 to 27°C, which is 64.4 to 80.6°F, for the four common equipment classes, A1 through A4.",
-"tier": "secondary",
+"url": "https://www.ashrae.org/File%20Library/Technical%20Resources/Bookstore/Supplemental%20Files/Therm-Gdlns-5th-R-E-RefCard.pdf",
+"quote": "…in ### this book for conditions outside this range.) A1 to –9°C DP to 15°C DP ##### and ### A4 18 to 27 70% rhn or 50% rhn ### Allowable –12°C DP and 8% rh ##### A1 15 to 32 to 17 3050 5/20 5 to 45 8 to 80k 17°C DP and 80% rhk –12°C DP and 8% rh ##### A2 10 to 35…",
+"tier": "primary",
 "verdict": "verified"
 },
 {
@@ -1999,8 +1999,8 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 "mat-loss-budget"
 ]
 ],
-"url": "https://payhip.com/ChenYuELVTemplates/blog/elv-design-notes/fiber-optic-link-loss-budget-how-to-calculate-it-formula-worked-example-and-excel-calculator",
-"quote": "Default values (TIA-568.3-D maximums) … Mated connector pair: 0.75 dB - - Splice (fusion or mechanical): 0.3 dB",
+"url": "https://www.thefoa.org/tech/lossbudg.htm",
+"quote": "…ector Loss | 0.3 dB (typical adhesive/polish conn) | 0.75 dB (TIA-568 max acceptable) | | --- | --- | --- | | Total # of Connectors | 3 | 3 | | Total Connector Loss | 0.9 dB | 2.25 dB | Note: When people say connector loss, they really mean \"con…",
 "tier": "secondary",
 "verdict": "verified",
 "fix": "(Secondary source; buy/cite TIA-568.3-D for the record.)"
@@ -2015,8 +2015,8 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 "mat-loss-budget"
 ]
 ],
-"url": "https://payhip.com/ChenYuELVTemplates/blog/elv-design-notes/fiber-optic-link-loss-budget-how-to-calculate-it-formula-worked-example-and-excel-calculator",
-"quote": "Single-mode inside plant: 1.0 dB/km; outside plant: 0.5 dB/km",
+"url": "https://www.thefoa.org/tech/lossbudg.htm",
+"quote": "…| | | Wavelength (nm) | 850 | 1300 | 1310 | 1550 | | Fiber Atten. dB/km | 3 [3.5] | 1 [1.5] | 0.4 [1/0.5] | 0.3 [1/0.5] | | Total Fiber Loss | 0.60 [0.7] | 0.20 [0.3] | | | (All specs in brackets are maximum values per EIA/TIA 568 standard. For singlemode fiber, a higher loss is…",
 "tier": "secondary",
 "verdict": "verified",
 "fixed": "Handbook loss-budget card: MM 3.5 dB/km @850 nm; SM 0.5 dB/km outside plant, 1.0 dB/km inside plant (TIA-568.3 maxima), typical cable measures lower.",
@@ -2032,8 +2032,8 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 "mat-loss-budget"
 ]
 ],
-"url": "https://www.l-com.com/resources/blog/insertion-loss-return-loss-fiber-links",
-"quote": "100GBASE-SR4: 1.8 dB over 70 m of OM3, or 1.9 dB over 100 m of OM4.",
+"url": "https://www.tiafotc.org/ieee-802-3-ethernet-standards-update/multimode-standards-update/100gbase-sr4/",
+"quote": "…Operating range: | 0.5 to 70 | 0.5 to 100 | | m | | Insertion loss (max): | 1.8 | 1.9 | | dB | | Cabling skew (max): | 79 | | | ns | | Cabling skew variation: | 2.4 | | | ns | **Key Application Capabilities:** - Defines a four-lane 100 Gb/s PHY…",
 "tier": "secondary",
 "verdict": "verified"
 },
@@ -2465,9 +2465,9 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 "src/opticsCatalog.ts:66"
 ]
 ],
-"url": "https://www.l-com.com/resources/blog/insertion-loss-return-loss-fiber-links",
-"quote": "40GBASE-SR4: 1.9 dB over 100 m of OM3, or 1.5 dB over 150 m of OM4.",
-"tier": "secondary",
+"url": "http://grouper.ieee.org/groups/802/3/ds/public/Ad_Hoc_Mar_03-2026/mi_3ds_adhoc_01_260303.pdf",
+"quote": "…me type of optical link | - 10GBASE-SR, up to 400m - 40GBASE-SR4，100GBASE-SR10，OM3 up to 100m, OM4 up to 150m - 100GBASE-SR4, OM3 up to 70m, OM4 up to 100m - 400GBASE-SR8，400GBASE-SR16, up to 100m (OM4, OM5); 400GBASE-SR4.2, up to 100m(OM4), upto 150m(OM5)- 800GBASE-SR…",
+"tier": "primary",
 "verdict": "verified"
 },
 {
@@ -4462,9 +4462,9 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 "area": "Planner — power, UPS and cooling",
 "claim": "Branch-circuit capacity = V × A (× √3 for 3Φ) × 0.8.",
 "targets": [],
-"url": "https://forums.mikeholt.com/threads/safe-percentage-utilized-of-1200-amp-service-disconect.2562014/",
-"quote": "…lways followed the rule of not loading a circuit or main breaker more then 80%. Is there a code article to back this up? Thank you - - #2 Yep. It's a little more complicated than just \"don't overload by more than 80%\", but that…",
-"tier": "secondary",
+"url": "https://www.eaton.com/content/dam/eaton/products/electrical-circuit-protection/molded-case-circuit-breakers/eaton-mccb-100-percent-rating-application-note-ap01200008e-en-us.pdf",
+"quote": "…0.20(A). This results in an overcurrent device being applied at 80% of its nameplate rating. This application sizing rule accounts for the resulting higher ambient ##### temperatures found when an overcurrent device is contained within an enclosure. F…",
+"tier": "primary",
 "verdict": "verified"
 },
 {
@@ -4475,7 +4475,9 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 "url": "https://electricalcabinet.net/nec-reference-tables-for-control-panels/",
 "quote": "…WG | 15 | 20 | 25 | — | — | — | | 12 AWG | 20 | 25 | 30 | 15 | 20 | 25 | | 10 AWG | 30 | 35 | 40 | 25 | 30 | 35 | | 8 AWG | 40 | 50 | 55 | 35 | 40 | 45 | | 6 AWG | 55 | 65 | 75 | 40 | 50 | 55 | | 4 AWG | 70 | 85 | 95 | 55 | 65 | 75 | | 2 AWG | 95…",
 "tier": "secondary",
-"verdict": "verified"
+"verdict": "unverified",
+"fix": "Only a reproduced NEC 310.16 table on a control-panel blog (electricalcabinet.net) was found; cite NFPA 70 Table 310.16 or a wire manufacturer (Southwire/Cerrowire) ampacity table.",
+"owner": "learn"
 },
 {
 "id": "A315",
@@ -4485,7 +4487,9 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 "url": "https://padmountsupply.com/charts/nema-plug-chart",
 "quote": "…5, 30 | Marinas, RV shore power | | L6 | 250 V | 2 pole, 3 wire | 20, 30 | L6-20 server PDUs, L6-30 welders | | L7 | 277 V | 2 pole, 3 wire | see maker catalog | Industrial lighting | | L14 | 125/250 V | 3 pole, 4 wire | 30 | Backup generators, audi…",
 "tier": "secondary",
-"verdict": "verified"
+"verdict": "unverified",
+"fix": "Only a supplier chart (padmountsupply.com) was found; cite a Hubbell or Leviton NEMA configuration chart.",
+"owner": "learn"
 },
 {
 "id": "A316",
@@ -4528,9 +4532,9 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 "area": "Planner — power, UPS and cooling",
 "claim": "1 ton of cooling = 3.517 kW.",
 "targets": [],
-"url": "https://granite.tech/blog/ideal-server-room-temperature",
-"quote": "…s fixed: one watt equals 3.412 BTU per hour, and one ton of cooling equals 12,000 BTU per hour. Enter what you run. Measured draw from your UPS or PDU display beats nameplate ratings, which run high. Equipment Qty Watts each Serversrac…",
-"tier": "secondary",
+"url": "https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b9",
+"quote": "…ond (kcalth/s) | watt (W) | **4.184** | **E+03** | | ton of refrigeration (12 000 BtuIT/h) | watt (W) | 3.516 853 | E+03 | ### Specific Heat Capacity and Specific Entropy | To convert from | to | Multiply by | | | --- | --- | --- | --- | [8957635714460290966] NIST Guide to…",
+"tier": "primary",
 "verdict": "verified"
 },
 {
@@ -4724,7 +4728,9 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 "url": "https://us.eufy.com/blogs/security-camera/cat-6-vs-6a",
 "quote": "…ly 2000s as an upgrade over Cat 5e, it offers higher bandwidths of up to **250 MHz**, as well as improved resistance to crosstalk and signal interference. In practice, Cat 6 comfortably supports **1 Gigabit Ethernet up to 100 meters…",
 "tier": "secondary",
-"verdict": "verified"
+"verdict": "unverified",
+"fix": "The 250/500 MHz figures were only on a consumer blog (eufy.com); cite TIA-568.2-D via Siemon/Fluke. (The ~55 m Cat6 figure is A112.)",
+"owner": "learn"
 },
 {
 "id": "A333",
@@ -4768,8 +4774,8 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 "labels"
 ]
 ],
-"url": "https://open-exam-prep.com/study-guides/comptia-server-plus/hardware-racking/thermal-cable-management",
-"quote": "…, and power cable must be permanently labeled at **both terminating ends** within **12 inches (300 mm)** of the connector plug. Labeling only one end forces technicians to physically tug cables through crowded conduits to identify origins. 2. **Machine-P…",
+"url": "https://www.cablinginstall.com/connectivity/article/16465694/boiling-down-the-606-a-labeling-standard",
+"quote": "…e building-backbone cable identifier shall be marked on each end of the cable within 300 mm (12 inches) of the end of the cable jacket. The backbone cable shall have the format **FS1/FS2-N**, where: - **FS1** is the TS identifier for the space containing the termination of one end of the backb…",
 "tier": "secondary",
 "verdict": "verified"
 },
@@ -5492,6 +5498,27 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 "quote": "Not compared.",
 "tier": "secondary",
 "verdict": "unverified"
+},
+{
+"id": "A395",
+"area": "Show-command formats — Cisco IOS / IOS-XE (QA P2)",
+"claim": "`show mpls forwarding-table` on a PE prints every per-prefix VPN label — including CE-learned VRF prefixes — as \"Pop Label  <prefix>[V]  aggregate/<VRF>\".",
+"targets": [
+[
+"file",
+"src/net/topology.ts:1181"
+],
+[
+"file",
+"src/cli/deep45vrf.ts:111"
+]
+],
+"url": "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9400/software/release/16-8/command_reference/b_168_9400_cr/b_168_9400_cr_chapter_01010.pdf",
+"quote": "…interface 17 Pop label 10.10.0.0/32 0 Et2/0 10.10.0.1 18 Pop label 10.10.10.0/24 0 Et2/0 10.10.0.1 19 Aggregate 10.10.20.0/24[V] 0 20 Pop label 10.10.200.1/32[V] 0 Et2/1 10.10.10.1 21 Aggregate 10.10.1.1/32[V] 0 22 0 192.168.101.101/32[V] \\\\ 0 Et2/1 192.168.101.101 23 0 192.168.101.100/32\\[V\\] \\\\ 0 Et2/1 192.168.101.100 | 25 0 192.168.102.125/32[V] 0 Et2/1 192.168.102.125 !outlabel | | | --- | --- | | value 0 | | | The table b… … 27 No Label 10.0.0.1/32[V] 0 AT1/1/0.1 point2point",
+"tier": "primary",
+"verdict": "verified",
+"fixed": "Re-verified end to end on the v45 L3VPN lab (engine LFIB → IOS CLI, pe2 `show mpls forwarding-table`): CE-learned VRF prefixes print \"20000 No Label 10.2.2.0/24[V] 0 Gi0/0/1 172.16.2.2\"; connected VRF prefixes print \"20001 Aggregate 172.16.2.0/30[V] 0\"; transport labels keep \"Pop Label\" (PHP). Matches the Cisco show mpls forwarding-table reference. net-v49-truth + cli-v49-qa pass in pilot and rel49 (20/20 each); ping across the VPN still succeeds.",
+"owner": "engine"
 }
 ];
 export type AuditClaim={id:string;area:string;claim:string;targets:['handbook'|'why'|'message'|'file',string][];url:string;quote:string;tier:'primary'|'secondary';verdict:'verified'|'simplified'|'wrong'|'unverified';fixed?:string;fix?:string;owner?:string;pending?:boolean;split?:Record<string,'verified'|'simplified'>};

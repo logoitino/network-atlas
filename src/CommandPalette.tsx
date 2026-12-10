@@ -1,3 +1,4 @@
+import {altKey as altK} from './ui/keys';
 import {useEffect,useMemo,useRef,useState} from 'react';
 
 export type PaletteItem={id:string;group:string;label:string;hint?:string;run:()=>void};
@@ -57,10 +58,10 @@ export function CommandPalette({items,onClose,initial}:{items:PaletteItem[];onCl
 
 export const SHORTCUTS:[string,string][]=[
  ['Ctrl/⌘ K','Command palette — find any device, port, model or action'],
- ['F','Zoom to the selected device'],['0','Fit the whole map'],
+ [`${altK('V')} · ${altK('H')} · ${altK('I')} · ${altK('D')} · ${altK('N')} · ${altK('P')}`,'Tools: select · hand (pan) · inspect · delete · note · test ping (Space held = hand)'],[altK('F'),'Zoom to the selected device'],[altK('0'),'Fit the whole map'],
  ['Shift + click / Shift + drag','Select several devices'],['Arrow keys','Nudge the focused device'],
  ['Delete','Remove the selected device (Undo in the status bar)'],['Esc','Put back a held cable · close the inspector · clear selection'],
- ['Double-click','360° hardware view'],['Right-click','Actions for a device, port, cable or the map'],['Shift/Ctrl + click ports','Select several ports and configure them together'],['Ctrl/⌘ Z · Ctrl/⌘ Shift Z','Undo · redo any change (Edit → Change history to jump back)'],['G · T · L · K · O','Exercises · Traffic · Assistant · Health check · OSI layers'],['Ctrl/⌘ E','Project details & export'],['Tab · ↑↓ (CLI)','Accept a suggestion · choose suggestion / history'],['Ctrl/⌘ O · S','Open · download layout'],['?','Show this list'],
+ ['Double-click','360° hardware view'],['Right-click','Actions for a device, port, cable or the map'],['Shift/Ctrl + click ports','Select several ports and configure them together'],['Ctrl/⌘ Z · Ctrl/⌘ Shift Z','Undo · redo any change (Edit → Change history to jump back)'],[`${altK('G')} · ${altK('T')} · ${altK('L')} · ${altK('K')} · ${altK('O')} · ${altK('C')}`,'Exercises · Traffic · Assistant · Health check · OSI layers · Check my setup'],[altK('R'),'Rotate the selected device 45°'],['Ctrl/⌘ J','Show / hide the bottom dock (Esc minimizes it)'],['Ctrl/⌘ E','Project details & export'],['Tab · ↑↓ (CLI)','Accept a suggestion · choose suggestion / history'],['Ctrl/⌘ O · S','Open · download layout'],['?','Show this list'],
 ];
 /* v39 (B-9): a context-aware sheet — the keys live where you are come first, each section says when it applies, and the
    3D camera keys (which win while a 3D view has focus) are listed, so "0" (fit the map) vs "0" (3D preset) is explained. */

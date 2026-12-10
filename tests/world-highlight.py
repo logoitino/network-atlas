@@ -28,12 +28,12 @@ with sync_playwright() as p:
  page.screenshot(path=str(SHOTS/'wh-1-building.png'))
  plate('DC-East').evaluate('e=>e.dispatchEvent(new PointerEvent("pointerleave"))');page.wait_for_timeout(800);assert page.evaluate(H)['building']==[],'fades out after hover'
  # 2. tokens: width/opacity/colour from Settings ▸ Highlights (CSS custom properties) apply live
- page.evaluate("()=>{const s=document.documentElement.style;s.setProperty('--atlas-hl-width','4');s.setProperty('--atlas-hl-opacity','.4');s.setProperty('--atlas-hl-color','#e11d48');window.dispatchEvent(new Event('atlas-highlight-change'))}")
+ page.evaluate("()=>{const s=document.documentElement.style;s.setProperty('--atlas-hl-width','4');s.setProperty('--hl-stroke-opacity','.4');s.setProperty('--atlas-hl-opacity','.35');s.setProperty('--atlas-hl-color','#e11d48');window.dispatchEvent(new Event('atlas-highlight-change'))}")
  page.wait_for_timeout(200);plate('DC-East').evaluate('e=>e.dispatchEvent(new PointerEvent("pointerenter"))');page.wait_for_timeout(700)
- h=page.evaluate(H);assert h['style']['width']==4 and h['style']['opacity']==.4 and h['style']['color']=='#e11d48',h['style']
+ h=page.evaluate(H);assert h['style']['width']==4 and h['style']['stroke']==.4 and h['style']['opacity']==.35 and h['style']['color']=='#e11d48',h['style']  # outlines follow the STROKE opacity, fills the fill opacity
  assert h['building'][0]['width']==8.8 and h['building'][0]['opacity']<=.41,h['building']
  plate('DC-East').evaluate('e=>e.dispatchEvent(new PointerEvent("pointerleave"))')
- page.evaluate("()=>{const s=document.documentElement.style;for(const k of ['--atlas-hl-width','--atlas-hl-opacity','--atlas-hl-color'])s.removeProperty(k);window.dispatchEvent(new Event('atlas-highlight-change'))}");page.wait_for_timeout(600)
+ page.evaluate("()=>{const s=document.documentElement.style;for(const k of ['--atlas-hl-width','--atlas-hl-opacity','--hl-stroke-opacity','--atlas-hl-color'])s.removeProperty(k);window.dispatchEvent(new Event('atlas-highlight-change'))}");page.wait_for_timeout(600)
  # 3. WAN link: click its pill → thicker translucent arc; Esc clears
  pill=page.locator('.w3d-wan:not(.hid):visible').first;key=pill.get_attribute('data-wan');pill.click();page.wait_for_timeout(500)
  h=page.evaluate(H);assert h['wan']['selected']==key and pill.get_attribute('aria-pressed')=='true',h['wan']

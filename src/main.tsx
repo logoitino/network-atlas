@@ -4,7 +4,7 @@ import './ui/highlight.css';
 import {ProjectStudio} from './ui/studio/ProjectStudio';
 import {requestOpen} from './ui/studio/bridge';
 import {StartScreen} from './ui/onboarding/StartScreen';
-import {onboarding,useOnboarding,workspaceShown} from './ui/onboarding/onboarding';
+import {onboarding,useOnboarding,workspaceShown,setTier} from './ui/onboarding/onboarding';
 import {createRoot} from 'react-dom/client';
 import {useEffect,useRef,useState} from 'react';
 import {Hardware} from './Hardware';
@@ -155,6 +155,8 @@ function Workspace(){
    {/* v34 IA: the top bar is about where you are (workspaces); what to study lives under Learn ▾ */}
    <LearnMenu page={page} go={go}/>
    {LABS.filter(([id])=>id!=='career'&&id!=='exercises'&&workspaceShown(ob.tier,id)).map(([id,name])=><button key={id} aria-pressed={page===id} onClick={()=>go(id)}>{name}</button>)}
+   {/* v49: workspaces tucked away while you learn are one visible click away (not only in Learn ▾) */}
+   {LABS.some(([id])=>id!=='career'&&id!=='exercises'&&!workspaceShown(ob.tier,id))&&<button type="button" className="ws-more" title="Some workspaces are tucked away while you learn — show them all" onClick={()=>setTier('all')}>Show everything</button>}
    {/* v33 (B14): on phones the workspace tabs become one select (shown by CSS ≤600 px) */}
    <select className="workspace-select" aria-label="Workspace" value={page==='guided'?'exercises':page} onChange={e=>go(e.target.value as LabPage)}>{LABS.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>
   </nav>

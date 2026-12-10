@@ -71,5 +71,24 @@ with sync_playwright() as p:
  page.wait_for_selector('canvas.w3d-canvas');page.wait_for_function("()=>location.hash==='#world'");page.wait_for_timeout(1600)
  assert plate('Smith House').count() and page.locator('.w3d-outside').count()
  assert not L.errors,L.errors
+ # v50: the site card keeps clear of the view cube (hardware's corner: top-right) and a docked / floating workspace panel
+ b.close();b=launch(p);ctx=b.new_context(viewport={'width':1440,'height':900})
+ ctx.add_init_script('if(!sessionStorage.getItem("card-seeded")){localStorage.setItem("network-atlas-builder-v1",'+json.dumps(subprocess.run(['node','--experimental-strip-types',str(ROOT/'tests/world-sites-board.ts'),'--city'],capture_output=True,text=True,check=True).stdout)+');sessionStorage.setItem("card-seeded","1");}')
+ page=ctx.new_page();L=Lab(page,'world');page.get_by_role('button',name='3D city',exact=True).click();page.wait_for_selector('canvas.w3d-canvas');page.wait_for_timeout(1800)
+ page.evaluate("""()=>{const sc=document.querySelector('.scene.full-canvas')||document.body;const r=sc.getBoundingClientRect();
+  if(!document.querySelector('.viewcube')){const v=document.createElement('div');v.className='viewcube';v.dataset.qa='1';Object.assign(v.style,{position:'fixed',right:'12px',top:(r.top+50)+'px',width:'84px',height:'104px',zIndex:7,background:'#fff'});document.body.appendChild(v);}
+  const f=document.createElement('div');f.className='ws-float ws-inspector';f.dataset.qa='1';Object.assign(f.style,{position:'fixed',right:'110px',top:(r.top+170)+'px',width:'360px',height:'520px',zIndex:7});document.body.appendChild(f);}""")
+ hits=[]
+ for el in page.locator('.w3d-label').all():
+  name=el.inner_text().split('\n')[0];el.evaluate('e=>e.dispatchEvent(new PointerEvent("pointerenter"))');page.wait_for_timeout(350)
+  r=page.evaluate("""()=>{const c=document.querySelector('.w3d-sitecard');if(!c||c.style.display==='none')return null;const a=c.getBoundingClientRect();const ov=[...document.querySelectorAll('.viewcube,.ws-float')].map(e=>e.getBoundingClientRect()).filter(b=>a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top).length;return {ov,a:[a.left,a.top,a.right,a.bottom].map(Math.round)}}""")
+  if name.startswith('DC-East'):page.screenshot(path=str(Path(os.environ.get('WZ_SHOTS','/tmp/atlas/wz'))/'wsc-card-clear.png'))
+  el.evaluate('e=>e.dispatchEvent(new PointerEvent("pointerleave"))');page.wait_for_timeout(150)
+  if r and r['ov']:hits.append((name,r))
+ assert not hits,('site card overlaps the view cube / workspace panel',hits)
  b.close()
-print('world-sites: ok')
+ # v50: the city fills the workspace with the tray docked on any edge, at 1280 / 1440 / 1840
+ from _world_fill import check_world_fills
+ from _legacy import URL as _U
+ fill=check_world_fills(p,launch,_U,board,shots=os.environ.get('WZ_SHOTS','/tmp/atlas/wz')+'/wsf-tray-left-1440.png')
+print('world-sites: ok',f'(fills the workspace: {len(fill)} layouts)')

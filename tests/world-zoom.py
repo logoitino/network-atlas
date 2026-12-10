@@ -72,4 +72,10 @@ with sync_playwright() as p:
  z=page.evaluate(Z);assert z['level']=='city' and z['devicesShown']==0,z
  assert not L.errors,L.errors
  b.close()
+ # v50: no empty dark column beside the city (tray docked left / right), at 1280 / 1440 / 1840
+ import subprocess
+ from _world_fill import check_world_fills
+ from _legacy import URL as _U,ROOT as _R
+ _b=subprocess.run(['node','--experimental-strip-types',str(_R/'tests/world-sites-board.ts'),'--city'],capture_output=True,text=True,check=True).stdout
+ check_world_fills(p,launch,_U,_b,edges=('left','right'))
 print('world-zoom: ok')

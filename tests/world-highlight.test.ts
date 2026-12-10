@@ -10,8 +10,9 @@ import type {Board} from '../src/board.ts';
 
 test('tokens: CSS strings or JSON numbers, clamped; invalid values fall back to the defaults',()=>{
  assert.deepEqual(parseHl({}),HL_DEFAULT);
- const s=parseHl({color:'#ff00aa',selectColor:'rgb(1,2,3)',wan:'orange',width:'3.5',opacity:'.4'});
- assert.deepEqual(s,{color:'#ff00aa',select:'rgb(1,2,3)',wan:'orange',width:3.5,opacity:.4});
+ const s=parseHl({color:'#ff00aa',selectColor:'rgb(1,2,3)',wan:'orange',width:'3.5',opacity:'.4',stroke:'.9'});
+ assert.deepEqual(s,{color:'#ff00aa',select:'rgb(1,2,3)',wan:'orange',width:3.5,opacity:.4,stroke:.9});
+ assert.equal(parseHl({opacity:.35}).stroke,1,'a faint FILL setting leaves outlines at full stroke opacity');assert.equal(parseHl({strokeOpacity:.1}).stroke,.2);
  assert.equal(parseHl({width:9}).width,4);assert.equal(parseHl({width:0}).width,1);assert.equal(parseHl({opacity:0}).opacity,.15);assert.equal(parseHl({opacity:5}).opacity,1);
  assert.equal(parseHl({color:'url(javascript:x)'}).color,HL_DEFAULT.color,'only colours');assert.equal(parseHl({width:'wide'}).width,HL_DEFAULT.width);
 });

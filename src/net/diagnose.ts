@@ -130,9 +130,15 @@ function linkFaults(x:Ctx2,d:Device,port:string):boolean{const {b,c}=x;
    optic?{fix:opticFix(b,cb,d,port,fd,o.port,why)}:{})});return true;}
 
 /** a host's own setup: address, mask, gateway, cable — returns its NIC when usable */
+/** A host on an 802.1X / MAB port of a switch that cannot authenticate anyone (wrong RADIUS key, dead server, no AAA method …):
+    that switch-level fault is the cause of whatever the host cannot do — it leads, once, before any symptom (v49 QA P1-1). */
+function nacLead(x:Ctx2,h:Device):boolean{const acc=accessOf(x.b,h);if(!acc)return false;const a=(acc.sw.net?.ifaces?.[acc.port] as {auth?:{control?:string}}|undefined)?.auth;
+ if(!a?.control||a.control==='force-authorized')return false;const sw=protocolFaults(x.b,'nac').find(f=>/^nac:(key|dead|svc|sys|aaa):/.test(f.id)&&f.targets.some(t=>(t as {deviceId?:string}).deviceId===acc.sw.id));
+ if(!sw)return false;add(x,{...sw,verify:x.verify} as Fault);return true;}
 function hostFaults(x:Ctx2,h:Device,dst?:string):L3If|undefined{const {b,c}=x;
  if(h.net?.wifi&&!accessOf(b,h)){if(wifiFault(x,h,h.net.wifi.ssid))return;}
  else if(linkFaults(x,h,(accessOf(b,h)?.hostPort)??nicOf(c,h)?.port??ports(h).find(p=>cableAtP(b,h.id,p)&&!/idrac|ilo|bmc|ipmi|mgmt/i.test(String(p)))??ports(h)[0]))return; /* the data NIC, not the BMC (iDRAC/iLO) port */
+ if(nacLead(x,h))return;
  const a=hostAddressOf(h);
  if(!a.ip){add(x,{layer:'network',severity:'error',title:`${h.name} has no IP address`,why:{beginner:`${h.name} needs an address before it can talk to anything (static, or DHCP from a server).`,expert:`${h.name}: no IPv4 address (${a.mode==='dhcp'?'DHCP, no lease':'unset'}).`},evidence:[`${h.name}: IPv4 address — none`],targets:[{kind:'tab',deviceId:h.id,tab:'desktop'}],hop:{device:h.id},...addressFix(c,h)});return;}
  if(dst&&!(a.mask&&sameNet(dst,a.ip,a.mask))){
@@ -387,6 +393,7 @@ export function diagnoseGoal(b0:Board,rt0:NetRuntime|undefined,goal:Goal):Diagno
    if(h.net?.wifi&&!accessOf(b0,h)?wifiFault(x,h,h.net.wifi.ssid):linkFaults(x,h,(accessOf(b0,h)?.hostPort)??ports(h)[0]))return done(b0,x.out,false,'');
    const r=(rt as unknown as {dhcpRenew:(b:Board,id:string)=>{board:Board;result:SimResult}}).dhcpRenew(b0,h.id);
    if(r.result.ok){const l=r.board.devices.find(d=>d.id===h.id)?.net?.lease;return done(b0,[],true,`Works: ${h.name} leased ${l?.ip??'an address'}`);}
+   if(nacLead(x,h))return done(b0,x.out,false,'');
    diagDhcp(x,h,r.result);return done(b0,x.out,false,'');}
   case 'vlanMember':{const h=at(b0,goal.host);const x=mk(b0);if(!h)return done(b0,[],false,'unknown host');const acc=accessOf(b0,h);
    if(!acc){linkFaults(x,h,ports(h)[0]);return done(b0,x.out,false,'');}const pr=portProfile(acc.sw,acc.port);const v=pr.mode==='access'?(h.kind==='phone'?voiceOf(acc.sw,acc.port)??pr.vlan:pr.vlan):undefined;

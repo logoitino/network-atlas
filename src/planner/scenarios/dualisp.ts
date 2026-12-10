@@ -2,8 +2,9 @@
    with HSRP and an EtherChannel, four access switches dual-homed to both, and five PCs plus a server across four VLANs.
 
    Exactly the drawing, address for address:
-     ISP-1 ─ 1.1.1.0/24 ─ R1        ISP-1 ─ 3.3.3.0/24 ─ R2        ISP-1 ⇄ ISP-2 (inter-provider link)
-     ISP-2 ─ 2.2.2.0/24 ─ R2        ISP-2 ─ 4.4.4.0/24 ─ R1        both ISPs answer on 8.8.8.8
+     ISP-1 ─ 198.51.100.0/30 ─ R1   ISP-1 ─ 198.51.100.12/30 ─ R2   ISP-1 ⇄ ISP-2 192.0.2.0/30 (inter-provider)
+     ISP-2 ─ 198.51.100.4/30 ─ R1   ISP-2 ─ 198.51.100.8/30 ─ R2    both ISPs answer on 8.8.8.8
+     (RFC 5737 documentation space throughout: nothing a learner copies can point at someone's real network)
      R1 ─ 10.1.1.0/24 ─ D-SW1       R1 ─ 10.1.3.0/24 ─ D-SW2
      R2 ─ 10.1.2.0/24 ─ D-SW2       R2 ─ 10.1.4.0/24 ─ D-SW1
      D-SW1 ⇄ D-SW2: two-member EtherChannel trunk (VLANs 10–40)
@@ -54,24 +55,27 @@ export function planDualIspCampus(req:PlanRequest):Draft{
  const isp2=k.add('router','ISP-2',1500,60,{...mk(RTR),net:{loopbacks:{'0':{ip:'8.8.4.4',mask:'255.255.255.255',description:'Internet test host (second provider)'}},ifaces:{}}});
  for(const i of [isp1,isp2])k.net(i).ipRouting=true;
  const peer=k.link(isp1,isp2,['os2-lc-lc','cat6-ethernet'],{conA:['SFP+','RJ45'],conZ:['SFP+','RJ45']});
- Object.assign(k.iface(isp1,peer.pa),{ip:'5.5.5.1',mask:M24,routed:true,description:'peering to ISP-2'});
- Object.assign(k.iface(isp2,peer.pz),{ip:'5.5.5.2',mask:M24,routed:true,description:'peering to ISP-1'});
+ Object.assign(k.iface(isp1,peer.pa),{ip:'192.0.2.1',mask:'255.255.255.252',routed:true,description:'peering to ISP-2'});
+ Object.assign(k.iface(isp2,peer.pz),{ip:'192.0.2.2',mask:'255.255.255.252',routed:true,description:'peering to ISP-1'});
  k.run('ISP-1','ISP-2',peer.type,'The two providers peer with each other: a packet that leaves through one can come back through the other, which is what makes the dual-homing worth having.');
 
  // ── the two edge routers, each with an uplink to BOTH providers
  const r1=k.add('router','R1',700,240,{...mk(RTR),rack:mdf});
  const r2=k.add('router','R2',1500,240,{...mk(RTR),rack:mdf});
  const up=(isp:string,rtr:string,block:string,label:string)=>{
-  const sn=subnet(block,24);
+  const sn=subnet(block,30);
   const l=k.link(isp,rtr,['cat6-ethernet','os2-lc-lc'],{conA:['RJ45','SFP+'],conZ:['RJ45','SFP+']});
   Object.assign(k.iface(isp,l.pa),{ip:sn.host(1),mask:sn.mask,description:`to ${k.d(rtr).name}`});
   Object.assign(k.iface(rtr,l.pz),{ip:sn.host(2),mask:sn.mask,nat:'outside',description:`${label} (${sn.cidr})`});
   return {sn,port:l.pz,ispIp:sn.host(1),type:l.type};
  };
- const r1a=up(isp1,r1,'1.1.1.0','uplink to ISP-1');      // 1.1.1.0/24
- const r1b=up(isp2,r1,'4.4.4.0','uplink to ISP-2');      // 4.4.4.0/24
- const r2a=up(isp2,r2,'2.2.2.0','uplink to ISP-2');      // 2.2.2.0/24
- const r2b=up(isp1,r2,'3.3.3.0','uplink to ISP-1');      // 3.3.3.0/24
+ // RFC 5737 reserves 192.0.2.0/24, 198.51.100.0/24 and 203.0.113.0/24 for documentation: a lab that prints an
+ // address a learner might copy should use those, never someone's real space (1.1.1.1 is a live resolver).
+ // Each circuit is a /30, which is what a provider actually hands over for a point-to-point link.
+ const r1a=up(isp1,r1,'198.51.100.0','uplink to ISP-1');   // 198.51.100.0/30
+ const r1b=up(isp2,r1,'198.51.100.4','uplink to ISP-2');   // 198.51.100.4/30
+ const r2a=up(isp2,r2,'198.51.100.8','uplink to ISP-2');   // 198.51.100.8/30
+ const r2b=up(isp1,r2,'198.51.100.12','uplink to ISP-1');  // 198.51.100.12/30
  k.run('R1 / R2','ISP-1 / ISP-2',r1a.type,'Each router takes a circuit from each provider: four uplinks in all, so one router and one provider can fail together and the campus is still online.');
 
  // each router prefers its "own" provider and keeps the other as a backup default
@@ -88,10 +92,10 @@ export function planDualIspCampus(req:PlanRequest):Draft{
   n.natRules=[{routeMap:'NAT-PRIMARY',iface:primary.port,overload:true},{routeMap:'NAT-BACKUP',iface:backup.port,overload:true}];
  }
  // the providers route the campus's public ranges back, and know each other's
- for(const [isp,mine,theirs] of [[isp1,['1.1.1.0','3.3.3.0'],['2.2.2.0','4.4.4.0']],[isp2,['2.2.2.0','4.4.4.0'],['1.1.1.0','3.3.3.0']]] as const){
-  for(const net of theirs)addRoute(k,isp,net,'255.255.255.0',isp===isp1?'5.5.5.2':'5.5.5.1');void mine;
+ for(const [isp,mine,theirs] of [[isp1,['198.51.100.0','198.51.100.12'],['198.51.100.4','198.51.100.8']],[isp2,['198.51.100.4','198.51.100.8'],['198.51.100.0','198.51.100.12']]] as const){
+  for(const net of theirs)addRoute(k,isp,net,'255.255.255.252',isp===isp1?'192.0.2.2':'192.0.2.1');void mine;
   // and each other's test address, so a packet that left through one provider can reach the other's host
-  addRoute(k,isp,isp===isp1?'8.8.4.4':'8.8.8.8','255.255.255.255',isp===isp1?'5.5.5.2':'5.5.5.1');
+  addRoute(k,isp,isp===isp1?'8.8.4.4':'8.8.8.8','255.255.255.255',isp===isp1?'192.0.2.2':'192.0.2.1');
  }
 
  // ── distribution pair: SVIs with HSRP, routed links to both routers, and the EtherChannel between them

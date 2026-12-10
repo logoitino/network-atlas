@@ -37,8 +37,11 @@ const frac=(s:string)=>hash(s)/4294967296;
    plugged in by src/net/portDetail.ts). Devices not yet seen fall back to a locally administered 02:… address. */
 const OUI_BY_ID=new Map<string,string>();let ouiOf:((d:Device)=>string|undefined)|undefined;
 export function setOuiResolver(f:(d:Device)=>string|undefined){ouiOf=f;}
-const NOTED=new WeakMap<Board,Board['devices']>(),OUI_OF_DEV=new WeakMap<Device,string>();
-export function noteDevices(b:Board){if(!ouiOf||NOTED.get(b)===b.devices)return;NOTED.set(b,b.devices);for(const d of b.devices){let o=OUI_OF_DEV.get(d);if(o===undefined){o=ouiOf(d)??'';OUI_OF_DEV.set(d,o);}if(o)OUI_BY_ID.set(d.id,o);else OUI_BY_ID.delete(d.id);}}
+/* The OUI follows the hardware: cached per device object AND its model (a device object whose model is swapped in place — a vendor
+   variant of the same scenario, an edge-router swap — gets its new vendor's OUI), and re-registered on every build: scenario ids repeat
+   across variants, so the id → OUI map always reflects the board being built (v49 QA: cross-variant "destination MAC does not match") */
+const OUI_OF_DEV=new WeakMap<Device,{k:string;o:string}>();
+export function noteDevices(b:Board){if(!ouiOf)return;for(const d of b.devices){const k=`${d.kind}|${d.modelKey??''}|${(d as {reference?:string}).reference??''}`;let e=OUI_OF_DEV.get(d);if(!e||e.k!==k){e={k,o:ouiOf(d)??''};OUI_OF_DEV.set(d,e);}if(e.o){if(OUI_BY_ID.get(d.id)!==e.o)OUI_BY_ID.set(d.id,e.o);}else OUI_BY_ID.delete(d.id);}}
 export function macFor(id:string,port=''){const h=hash(id+'|'+port),g=hash(port+'|'+id);const o=OUI_BY_ID.get(id);
  if(o)return `${o}:${[(h>>>8)&255,h&255,g&255].map(x=>x.toString(16).padStart(2,'0')).join(':')}`;
  const b=[0x02,(h>>>24)&255,(h>>>16)&255,(h>>>8)&255,h&255,g&255];return b.map(x=>x.toString(16).padStart(2,'0')).join(':');}
