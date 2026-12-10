@@ -1,3 +1,4 @@
+import {budget} from './timing.ts';
 import assert from 'node:assert/strict';import {test} from 'node:test';
 import {blank,make,carrier,type Board,type Device,type Cable} from '../src/board.ts';
 import {createNetRuntime} from '../src/net/engine.ts';
@@ -78,7 +79,7 @@ test('STP disabled per VLAN: a loop causes a bounded broadcast storm with MAC fl
  const s1=S('S1'),s2=S('S2'),s3=S('S3');wire(b,s1,'Cu2',s2,'Cu2');wire(b,s2,'Cu3',s3,'Cu3');wire(b,s3,'Cu2',s1,'Cu3');
  const a=pc(b,'PC1','10.0.10.11'),z=pc(b,'PC2','10.0.10.12');wire(b,a,'Cu1',s2,'Cu1');wire(b,z,'Cu1',s3,'Cu1');
  const rt=createNetRuntime();assert.equal(rt.stp(b).ports.filter(p=>p.vlan===10&&p.state==='blocking').length,0);
- const t0=performance.now(),r=rt.ping(b,a.id,'10.0.10.12',{count:1});assert.ok(performance.now()-t0<500);
+ const t0=performance.now(),r=rt.ping(b,a.id,'10.0.10.12',{count:1});assert.ok(performance.now()-t0<budget(500));
  assert.equal(r.ok,false);assert.equal(r.reason,'broadcast storm: frames loop forever without STP');
  assert.ok(r.events.filter(e=>e.action==='flood').length>=100&&r.events.length<1500,String(r.events.length));
  assert.ok(r.events.some(e=>/MACFLAP/.test(e.summary)));

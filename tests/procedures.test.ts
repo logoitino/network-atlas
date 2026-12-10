@@ -1,3 +1,4 @@
+import {budget} from './timing.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PROCEDURES,PROCEDURE_CATEGORIES,procedureFor,procedureById,searchProcedures,checkProcedure,rackLiftNotes} from '../src/learn/procedures.ts';
@@ -65,7 +66,7 @@ test('board checks: rack, PSU, fan, copper, optics, labels, A/B',()=>{
  const f=board([dev('a','switch','A',100,100),dev('z','switch','Z',300,100)]);const lit=plug(f,'a','Fo1','z','Fo1','om4-lc-lc');
  assert.equal(checkProcedure('optic',{board:lit})!.ok,true);assert.equal(checkProcedure('optic',{board:seat(lit,'z','Fo1','LR')})!.ok,false);
  assert.equal(checkProcedure('firmware',{board:b}),null,'firmware is not observable');
- const pod=metaPodPreset();const t0=performance.now();for(const p of PROCEDURES)checkProcedure(p,{board:pod});assert.ok(performance.now()-t0<2000);
+ const pod=metaPodPreset();const t0=performance.now();for(const p of PROCEDURES)checkProcedure(p,{board:pod});assert.ok(performance.now()-t0<budget(2000));
 });
 
 test('searchProcedures: text + category',()=>{

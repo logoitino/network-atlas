@@ -1,3 +1,4 @@
+import {budget} from './timing.ts';
 /* v39 logical Diagram facts: addressing first (routed subnets, interface IPs, SVIs + HSRP active, loopbacks, hosts, NAT
    public addresses, VLAN → subnet), then VLANs per link end / device / host, tiers, port-channels — on the built-in labs. */
 import {test} from 'node:test';
@@ -59,7 +60,7 @@ test('trunk ends report inactive VLANs (allowed but missing from the database); 
  const b=routingLab();const sw=b.devices.find(d=>d.name==='SW1')!;const p=Object.entries(sw.portProfiles).find(([,x])=>x.mode==='trunk')![0];sw.portProfiles[p]={mode:'trunk',allowed:[10,20,77]};
  const t=link(diagramFacts(b),'SW1','R1')[0];assert.deepEqual(endOf(diagramFacts(b),t,'SW1').inactive,[77]);assert.deepEqual(t.vlans,[10,20]);
  const e=planNetwork(defaultRequest('enterprise')).board;diagramFacts(e);const e2={...e,devices:[...e.devices]};const t0=performance.now();const f=diagramFacts(e2);const ms=performance.now()-t0;
- assert.ok(ms<150,`${ms} ms`);assert.ok(f.devices.some(d=>d.host?.mode==='dhcp'&&d.host.leased&&d.host.addr),'leased hosts');assert.ok(f.links.length>50);});
+ assert.ok(ms<budget(150),`${ms} ms`);assert.ok(f.devices.some(d=>d.host?.mode==='dhcp'&&d.host.leased&&d.host.addr),'leased hosts');assert.ok(f.links.length>50);});
 
 test('pings report the failure that decided the lost echo (cold ARP at a router), not a flood copy STP held back',()=>{
  const b=planScenario('dual-isp-campus').board,rt=createNetRuntime(),pc=b.devices.find(d=>d.name==='PC1')!;

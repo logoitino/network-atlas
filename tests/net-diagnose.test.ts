@@ -1,3 +1,4 @@
+import {budget} from './timing.ts';
 /* v41 goal diagnosis: each fault class on a broken variant of a real lab — the right first cause, a fix that makes the goal pass. */
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -90,7 +91,7 @@ test('VLAN deleted on the switch, vlanMember, linkUp, redundancy (survives one d
 test('free build: inferGoals proposes gateway / inter-VLAN / internet / DHCP expectations; checkSetup lists failures first',()=>{
  const b=dual();const g=inferGoals(b).map(x=>x.goal.kind);assert.ok(g.includes('reach')&&g.includes('internet'));
  const broken=mut(b,'A-SW1',d=>{d.portProfiles={...d.portProfiles,Cu3:{mode:'access',vlan:30}};});const r=checkSetup(broken);assert.equal(r[0].ok,false);assert.match(r[0].faults[0].title,/access VLAN 30/);
- const t=performance.now();checkSetup(dual());assert.ok(performance.now()-t<1500,'fast enough to run on a button click');});
+ const t=performance.now();checkSetup(dual());assert.ok(performance.now()-t<budget(1500),'fast enough to run on a button click');});
 
 test('v41 QA: the DHCP fix leases the host and the whole walk reaches success; NAT ACL matches the real inside networks; no-IP hosts get a fix',()=>{
  let b=LAB_PRESETS.find(l=>l.id==='routing')!.make();const pc1=b.devices.find(d=>d.name==='PC1')!;b=mut(b,'PC1',d=>{d.net!.host={mode:'dhcp'} as never;});

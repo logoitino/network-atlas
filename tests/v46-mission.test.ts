@@ -1,3 +1,4 @@
+import {budget} from './timing.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {MISSIONS,missions,startMission,doThisStep,missionDone,milestoneState,milestoneSteps,runChecks,boardOf,newStuck,noteProgress,noteCliError,noteCheckFail,stuckReason,nextHelp,STUCK,rootCauseFirst,unblockFirst,narrate,reflect} from '../src/learn/mission.ts';
@@ -133,8 +134,8 @@ test('v47: tour stops frame their own devices — Security the NAT/firewall/AAA 
 
 import {missionCount} from '../src/learn/mission.ts';
 test('v48: missions() is static and instant — milestone counts are computed per mission on first read and cached',()=>{
- let t=Date.now();const c=missions();assert.ok(Date.now()-t<50,`listing took ${Date.now()-t} ms`);assert.equal(c.length,9);assert.equal(missions(),c,'same cached catalogue');
+ let t=Date.now();const c=missions();assert.ok(Date.now()-t<budget(50),`listing took ${Date.now()-t} ms`);assert.equal(c.length,9);assert.equal(missions(),c,'same cached catalogue');
  for(const x of c)assert.ok(x.title&&x.vendors.length>=1&&x.difficulty);
- const one=c.find(x=>x.id==='bgp-te')!;t=Date.now();const n=one.milestones;assert.ok(n>=5);t=Date.now();assert.equal(one.milestones,n);assert.ok(Date.now()-t<5,'second read is cached');
+ const one=c.find(x=>x.id==='bgp-te')!;t=Date.now();const n=one.milestones;assert.ok(n>=5);t=Date.now();assert.equal(one.milestones,n);assert.ok(Date.now()-t<5,'second read is cached' /* a cache hit is ~0.001 ms vs ~150 ms cold: strict even under ATLAS_TIME_SCALE */);
  assert.equal(missionCount('bgp-te'),n);assert.equal(startMission('bgp-te',0).defs.length,n,'palette = guide');assert.equal(missionCount('nope'),0);
 });

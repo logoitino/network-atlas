@@ -1,3 +1,4 @@
+import {budget} from './timing.ts';
 import assert from 'node:assert/strict';import {test} from 'node:test';
 import {blank,make,type Board,type Device,type Cable} from '../src/board.ts';
 import {metaPodPreset,campusPreset} from '../src/presets.ts';
@@ -84,9 +85,9 @@ test('performance: < 40 ms on a 60-device board; deterministic ids; single uplin
  const b=blank(),core=dev(b,'switch','CORE60',{portProfiles:{Cu1:tr(10),Cu2:tr(10),Cu3:tr(10),Cu4:tr(10),Fo1:tr(10),Fo2:tr(10)},net:{ipRouting:true,svis:{'10':{ip:'10.0.10.1',mask:M}}}});
  for(let i=0;i<6;i++){const s=dev(b,'switch','E'+i,{portProfiles:{Cu1:acc(10),Cu2:acc(10),Cu3:acc(10),Fo1:tr(10)}});wire(b,core,i<4?'Cu'+(i+1):'Fo'+(i-3),s,'Fo1');for(let k=1;k<=3;k++)wire(b,pc(b,`H${i}${k}`,`10.0.10.${10+i*8+k}`,'10.0.10.1'),'Cu1',s,'Cu'+k);}
  while(b.devices.length<60)dev(b,'workstation','X'+b.devices.length,{net:{host:{mode:'static',ip:`10.9.0.${b.devices.length}`,mask:M,gateway:'10.9.0.1'}}});
- diagnose(b);const t0=performance.now();const d=diagnose(b);const ms=performance.now()-t0;assert.ok(ms<40,`${ms.toFixed(1)} ms`);
+ diagnose(b);const t0=performance.now();const d=diagnose(b);const ms=performance.now()-t0;assert.ok(ms<budget(40),`${ms.toFixed(1)} ms`);
  assert.deepEqual(diagnose(b).findings.map(f=>f.id),d.findings.map(f=>f.id));assert.ok(d.findings.some(f=>f.id.startsWith('design:single-uplink')));
- const pod=metaPodPreset(),t1=performance.now();diagnose(pod);assert.ok(performance.now()-t1<80);
+ const pod=metaPodPreset(),t1=performance.now();diagnose(pod);assert.ok(performance.now()-t1<budget(80));
 });
 test('security hardening: VTY no login / telnet, enable password only, HTTP server, SNMP RW public, clear-text passwords, default hostname, SSH v1',()=>{
  const b=blank(),r=dev(b,'router','Router',{net:{lines:{vty:{login:false,transport:'telnet',password:'cisco'}},enablePassword:'cisco',services:{http:{enabled:true},snmp:{communities:[{name:'private',mode:'rw'}]},ssh:{enabled:true,version:1}}}});void r;

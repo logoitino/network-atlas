@@ -1,3 +1,4 @@
+import {budget} from './timing.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {WHY,whyFor,whyForStep,whyForPort,topicsIn} from '../src/learn/why.ts';
@@ -25,7 +26,7 @@ test('why layer: every how-to step (small office) gets a why chip; ports get chi
 
 test('protocol lab: every option configures cleanly through the CLI, the recommended option meets the goal, and the measurements tell the options apart',()=>{
  assert.ok(PROTOCOL_LAB.length>=8);
- for(const s of PROTOCOL_LAB){const t=Date.now();const r=compare(s);assert.ok(Date.now()-t<3000,`${s.id} ran in ${Date.now()-t} ms`);
+ for(const s of PROTOCOL_LAB){const t=Date.now();const r=compare(s);assert.ok(Date.now()-t<budget(3000),`${s.id} ran in ${Date.now()-t} ms`);
   assert.deepEqual(r.flatMap(x=>x.errors),[],`${s.id}: refused lines`);assert.ok(s.devices>=3&&s.devices<=12,s.id);
   const rec=r.find(x=>x.option===s.recommended)!;assert.ok(rec.works,`${s.id}: recommended works`);if(rec.after)assert.ok(rec.after.works,`${s.id}: recommended survives ${s.failure!.label}`);
   const sig=(x:typeof rec)=>JSON.stringify([x.works,x.after?.works,x.after?.linkDown,x.extra?.value,x.path,x.lines,x.learned]);assert.ok(r.some(x=>x!==rec&&sig(x)!==sig(rec)),`${s.id}: options look identical`);

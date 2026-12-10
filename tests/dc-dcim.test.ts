@@ -1,3 +1,4 @@
+import {budget} from './timing.ts';
 import assert from 'node:assert/strict';import {test} from 'node:test';
 import {blank,make,type Board} from '../src/board.ts';
 import {addDcSite,allSlots,readDc,dcSite,withDc} from '../src/dc/model.ts';
@@ -73,5 +74,5 @@ test('telemetry stays fast on 40 racks',()=>{
  const {board,siteId}=addDcSite(blank(),'DC',{rowsPerHall:4,racksPerRow:10,kWPerRack:8});
  for(let i=0;i<40;i++)for(let k=0;k<12;k++)board.devices.push({...make('server',k),id:`d${i}-${k}`,name:`d${i}-${k}`,rack:board.racks[i].id,unit:1+k*2});
  dcimTelemetry(board,siteId,{t:0});const t0=performance.now();for(let i=0;i<10;i++)dcimTelemetry(board,siteId,{t:i*60});const ms=(performance.now()-t0)/10;
- assert.ok(ms<16,`${ms.toFixed(1)} ms per sample`);
+ assert.ok(ms<budget(16),`${ms.toFixed(1)} ms per sample`);
 });

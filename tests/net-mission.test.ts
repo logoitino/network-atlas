@@ -1,3 +1,4 @@
+import {budget} from './timing.ts';
 /* v46 Mission Guide engine: root causes (dependency-aware, verified by applying the fix), milestone checks, path narration. */
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -58,7 +59,7 @@ test('perf: milestoneStatus with 8 mixed checks on the enterprise plan (≈110 d
  const checks:Check[]=[{id:'l1',kind:'linkUp',a:{device:b.cables[0].a.device},b:{device:b.cables[0].b.device}},{id:'o1',kind:'neighborUp',device:rtrs[0].id,proto:'ospf'},{id:'r1',kind:'reach',from:hosts[0].id,to:hosts[hosts.length-1].id},{id:'r2',kind:'reach',from:hosts[1].id,to:'8.8.8.8'},
   {id:'rt',kind:'routePresent',device:rtrs[0].id,prefix:'0.0.0.0/0'},{id:'l2',kind:'linkUp',a:{device:b.cables[5].a.device},b:{device:b.cables[5].b.device}},{id:'r3',kind:'reach',from:hosts[2].id,to:hosts[3].id},{id:'n2',kind:'neighborUp',device:rtrs[1].id,proto:'ospf'}];
  milestoneStatus(b,checks);const ts:number[]=[];for(let i=0;i<7;i++){const x=structuredClone(b);buildCtx(x);const t0=performance.now();milestoneStatus(x,checks);ts.push(performance.now()-t0);}
- ts.sort((p,q)=>p-q);assert.ok(ts[3]<30,`median ${ts[3].toFixed(1)} ms`);
+ ts.sort((p,q)=>p-q);assert.ok(ts[3]<budget(30),`median ${ts[3].toFixed(1)} ms`);
  const t1=performance.now();milestoneStatus(b,checks);assert.ok(performance.now()-t1<2,'same board revision: cached');});
 
 test('rootCauses puts the physical cause first: an access switch with no uplink cable outranks a wrong gateway, and its fix cables + trunks it',()=>{

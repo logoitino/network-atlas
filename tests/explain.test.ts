@@ -1,3 +1,4 @@
+import {budget} from './timing.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {blank,make,type Board,type Device} from '../src/board.ts';
@@ -58,5 +59,5 @@ test('explainModule explains the seated optic and flags far-end mismatch', ()=>{
 test('explain calls are fast (< 2 ms each)', ()=>{
  const pod=metaPodPreset();let n=0;const t=performance.now();
  for(let k=0;k<5;k++)for(const c of pod.cables){explainCable(pod,c.id);explainEndpoint(pod,c.a);explainModule(pod,c.b);n+=3;}
- const per=(performance.now()-t)/n;assert.ok(per<2,`${per.toFixed(3)} ms per call`);
+ const per=(performance.now()-t)/n;assert.ok(per<budget(2),`${per.toFixed(3)} ms per call`);
 });

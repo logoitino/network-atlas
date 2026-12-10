@@ -19,6 +19,7 @@ In practice:
 ```
 npm ci                       # the committed lockfile uses registry.facebook.net; off the Meta network, rewrite to registry.npmjs.org locally and don't commit that
 npm test                     # unit tests (node:test); all must pass
+ATLAS_TIME_SCALE=3 npm test  # when another npm test may be running (parallel agents): scales the wall-clock bounds (tests/timing.ts); confirm a timing-only failure by rerunning that one file alone
 npx tsc --noEmit             # typecheck
 npm run build                # tsc + vite build → dist/
 python3 scripts/offline.py   # single-file network-atlas-uplink-pilot.html

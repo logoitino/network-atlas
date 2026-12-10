@@ -1,3 +1,4 @@
+import {budget} from './timing.ts';
 /* Performance budget: the UI runs diagnose / nextBestActions on every board change. */
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,12 +21,12 @@ const time=(f:()=>unknown)=>{const t=performance.now();f();return performance.no
 test('5-site world (≈180 devices): diagnose and nextBestActions < 200 ms per edit (shared test box)',()=>{
  const b=world();assert.ok(b.devices.length>=150,`${b.devices.length} devices`);diagnose(b);nextBestActions(b,{});
  const dg=[1,2,3].map(i=>time(()=>diagnose(edited(b,i)))),ad=[4,5,6].map(i=>time(()=>nextBestActions(edited(b,i),{})));
- assert.ok(median(dg)<200,`diagnose ${dg.map(x=>x.toFixed(0)).join('/')} ms`);assert.ok(median(ad)<200,`advisor ${ad.map(x=>x.toFixed(0)).join('/')} ms`);
+ assert.ok(median(dg)<budget(200),`diagnose ${dg.map(x=>x.toFixed(0)).join('/')} ms`);assert.ok(median(ad)<budget(200),`advisor ${ad.map(x=>x.toFixed(0)).join('/')} ms`);
 });
 
 test('≈2000-device world: topology rebuild after an edit stays well under a second; results stay correct after in-place edits',()=>{
  const b=world(1900);assert.ok(b.devices.length>=1900);buildCtx(b);
- const bc=[1,2,3].map(i=>time(()=>buildCtx(edited(b,i))));assert.ok(median(bc)<600,`buildCtx ${bc.map(x=>x.toFixed(0)).join('/')} ms`);
+ const bc=[1,2,3].map(i=>time(()=>buildCtx(edited(b,i))));assert.ok(median(bc)<budget(600),`buildCtx ${bc.map(x=>x.toFixed(0)).join('/')} ms`);
  // in-place mutation must never return stale link state (memo keys include the end devices' state)
  const rt=createNetRuntime(),pc=b.devices.find(d=>d.kind==='workstation'&&/PC-1/.test(d.name))!;const cab=b.cables.find(c=>c.a.device===pc.id||c.b.device===pc.id)!;
  const sw=b.devices.find(d=>d.id===(cab.a.device===pc.id?cab.b.device:cab.a.device))!,port=cab.a.device===pc.id?cab.b.port:cab.a.port;
@@ -53,7 +54,7 @@ test('v48 QA: show standby brief elects per site (every site has an Active core)
  for(const k of [1,2]){const st=['core-1','core-2'].map(c=>hsrpState(b,dev(`bldg-${k}-${c}`),rt));assert.ok(st[0].length>0);
   for(let g=0;g<st[0].length;g++)assert.deepEqual([st[0][g].state,st[1][g].state].sort(),['Active','Standby'],`bldg-${k} group ${st[0][g].group}`);}
  const sp=b.devices.find(d=>/^dc-\d+-spine-1$/.test(d.id))!;let s=consoleStartCli(sp);s=runLiveCli(b,sp.id,s,'enable',rt).session;
- const t0=performance.now();runLiveCli(b,sp.id,s,'show ip interface brief',rt);const ms=performance.now()-t0;assert.ok(ms<3000,`show ip interface brief ${ms.toFixed(0)} ms`);});
+ const t0=performance.now();runLiveCli(b,sp.id,s,'show ip interface brief',rt);const ms=performance.now()-t0;assert.ok(ms<budget(3000),`show ip interface brief ${ms.toFixed(0)} ms`);});
 
 test('v48 re-check: on a 10-site world a host ping, a core switch shutdown / no shutdown (CLI + events + live guide) and an unscoped faceplate read stay interactive',async()=>{
  const {createNetRuntime}=await import('../src/net/engine.ts');const {runLiveCli,consoleStartCli}=await import('../src/manage.ts');const {syncPowerFeeds}=await import('../src/service.ts');
@@ -64,10 +65,10 @@ test('v48 re-check: on a 10-site world a host ping, a core switch shutdown / no 
  // host ping (PC → its gateway and the internet): the result is right and the call is quick
  const pc=b.devices.find(d=>d.id==='bldg-2-pc-1')!;let s=consoleStartCli(pc);const gw=pc.net?.host?.gateway??pc.net?.lease?.gateway??'10.20.10.1';
  const pings:number[]=[];for(const t of [gw,'8.8.8.8',gw]){let out='';pings.push(time(()=>{const r=runLiveCli(b,pc.id,s,`ping ${t}`,rt);s=r.session;out=r.output;}));assert.match(out,/!!!|Reply from|bytes from|100 percent|0% packet loss|Received = [1-9]/,`ping ${t}: ${out.slice(-160)}`);}
- assert.ok(med(pings)<600,`host ping median ${med(pings).toFixed(0)} ms (${pings.map(x=>x.toFixed(0)).join('/')})`);
+ assert.ok(med(pings)<budget(600),`host ping median ${med(pings).toFixed(0)} ms (${pings.map(x=>x.toFixed(0)).join('/')})`);
  // a core switch: every port read outside any cache scope (a faceplate render) stays well under a second
- const core=b.devices.find(d=>d.id==='bldg-2-core-1')!;const fp=time(()=>{for(const p of ports(core))portStat(b,core,p);});assert.ok(fp<2000,`unscoped faceplate of ${ports(core).length} ports: ${fp.toFixed(0)} ms`);
+ const core=b.devices.find(d=>d.id==='bldg-2-core-1')!;const fp=time(()=>{for(const p of ports(core))portStat(b,core,p);});assert.ok(fp<budget(2000),`unscoped faceplate of ${ports(core).length} ports: ${fp.toFixed(0)} ms`);
  // shutdown / no shutdown on that core: the command plus the events refresh plus the live guide
  let cs=consoleStartCli(core);for(const c of ['enable','configure terminal',`interface ${Object.keys(core.net!.ifaces!)[0]}`])cs=runLiveCli(b,core.id,cs,c,rt).session;
  const edits:number[]=[];for(const c of ['shutdown','no shutdown','shutdown','no shutdown']){edits.push(time(()=>{const r=runLiveCli(b,core.id,cs,c,rt);cs=r.session;b=r.board;rt.events(b);liveSuggestion(b,{});}));}
- assert.ok(med(edits)<1000,`core edit median ${med(edits).toFixed(0)} ms (${edits.map(x=>x.toFixed(0)).join('/')})`);});
+ assert.ok(med(edits)<budget(1000),`core edit median ${med(edits).toFixed(0)} ms (${edits.map(x=>x.toFixed(0)).join('/')})`);});

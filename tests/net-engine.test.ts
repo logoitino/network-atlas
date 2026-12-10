@@ -1,3 +1,4 @@
+import {budget} from './timing.ts';
 import assert from 'node:assert/strict';import {test} from 'node:test';
 import {blank,make,carrier,type Board,type Device,type Cable} from '../src/board.ts';
 import {createNetRuntime} from '../src/net/engine.ts';
@@ -175,6 +176,6 @@ test('performance: 60 devices / 150 cables under 50 ms per op',()=>{
  for(let i=0;i<12;i++){wire(b,sws[i],'Cu3',sws[(i+1)%12],'Cu4');}
  const hosts:Device[]=[];for(let i=0;i<24;i++){const h=pc(b,'H'+i,`10.0.10.${i+20}`);hosts.push(h);wire(b,h,'Cu1',sws[i%12],i<12?'Cu1':'Cu2');}
  const rt=createNetRuntime();const t0=performance.now();const r=rt.ping(b,hosts[0].id,'10.0.10.43');const dt=performance.now()-t0;
- assert.equal(r.ok,true);assert.ok(dt<500,`first op ${dt}ms`);
- const t1=performance.now();rt.ping(b,hosts[1].id,'10.0.10.40');rt.stp(b);assert.ok(performance.now()-t1<100);
+ assert.equal(r.ok,true);assert.ok(dt<budget(500),`first op ${dt}ms`);
+ const t1=performance.now();rt.ping(b,hosts[1].id,'10.0.10.40');rt.stp(b);assert.ok(performance.now()-t1<budget(100));
 });

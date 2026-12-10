@@ -1,3 +1,4 @@
+import {budget} from './timing.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PROCEDURES,STEP_TARGETS,resolveStepTarget,checkStep,checkProcedure,procedureFor,procedureById,autoLabelCables} from '../src/learn/procedures.ts';
@@ -64,7 +65,7 @@ test('new procedure board checks: blanking, managers, shelf, keystone, MPO polar
  const ks=board([dev('k','patch','KS',300,200,{modelKey:'cat6a-24-stp' as never,rack:'r1',unit:38})],[],[R]);assert.match(checkProcedure('keystone-panel',{board:ks})!.detail,/nothing is patched/);
  const lit=plug(board([dev('a','switch','A',100,100),dev('z','switch','Z',300,100)]),'a','Fo1','z','Fo1','om4-lc-lc');
  assert.match(checkProcedure('trace-cable',{board:lit})!.detail,/no label/);assert.equal(checkProcedure('trace-cable',{board:autoLabelCables(lit).board})!.ok,true);
- const pod=metaPodPreset();for(const p of PROCEDURES){for(let i=0;i<p.steps.length;i++){const t0=performance.now();resolveStepTarget(pod,p.id,i);checkStep(p.id,i,{board:pod});assert.ok(performance.now()-t0<500,`${p.id}#${i} slow`);}}
+ const pod=metaPodPreset();for(const p of PROCEDURES){for(let i=0;i<p.steps.length;i++){const t0=performance.now();resolveStepTarget(pod,p.id,i);checkStep(p.id,i,{board:pod});assert.ok(performance.now()-t0<budget(500),`${p.id}#${i} slow`);}}
 });
 
 test('career: optional Hands-on badge per level, earned by a complete walkthrough, never gating completion',()=>{

@@ -1,3 +1,4 @@
+import {budget} from './timing.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {CAREER_LEVELS,levelStatus,nextLevel,isUnlocked,recordLevel,levelQuiz,startDrill,careerLevel,type CareerProgress} from '../src/learn/career.ts';
@@ -30,7 +31,7 @@ test('six levels, Home → AI pod, each fully specified',()=>{
 test('objectives are checked from the board: unconfigured builds start incomplete, designed builds pass most objectives',()=>{
  for(const l of CAREER_LEVELS){
   const t0=performance.now();const s=levelStatus(boardFor(l.id),undefined,l);const ms=performance.now()-t0;
-  assert.equal(s.total,l.objectives.length);assert.ok(ms<3000,`${l.id} took ${ms.toFixed(0)} ms`);
+  assert.equal(s.total,l.objectives.length);assert.ok(ms<budget(3000),`${l.id} took ${ms.toFixed(0)} ms`);
   for(const o of s.objectives)assert.ok(o.detail.length>5,`${l.id}/${o.id} needs a detail`);
   if(l.start.kind==='planner'){const u=levelStatus(boardFor(l.id,true),undefined,l);assert.equal(u.complete,false,`${l.id}: unconfigured build must not be complete`);assert.ok(u.done<s.done||s.done===0,`${l.id}: configuring improves the score (${u.done} → ${s.done})`);}
  }

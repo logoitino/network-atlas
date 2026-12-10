@@ -1,3 +1,4 @@
+import {budget} from './timing.ts';
 import assert from 'node:assert/strict';import {test} from 'node:test';
 import {blank,make,type Board,type Device,type Cable} from '../src/board.ts';
 import {metaPodPreset} from '../src/presets.ts';
@@ -18,7 +19,7 @@ test('ECMP spreads 8 east-west flows across the 4 fabric planes; deterministic; 
  assert.ok(r.flows.every(x=>x.hops===3&&x.lossPct===0&&x.deliveredMbps===1000));
  assert.deepEqual(simulateTraffic(b,flows).flows.map(x=>planeOf(b,x)),r.flows.map(x=>planeOf(b,x)));
  const many=Array.from({length:50},(_,i)=>({...flows[i%8],id:'m'+i}));simulateTraffic(b,many);
- const t0=performance.now();simulateTraffic(metaPodPreset(),many);assert.ok(performance.now()-t0<30,`${performance.now()-t0}ms`);
+ const t0=performance.now();simulateTraffic(metaPodPreset(),many);assert.ok(performance.now()-t0<budget(30),`${performance.now()-t0}ms`);
  assert.ok(defaultFlows(b).some(x=>x.app==='backup')&&defaultFlows(b).some(x=>x.app==='storage'));
 });
 

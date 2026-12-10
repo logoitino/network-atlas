@@ -1,3 +1,4 @@
+import {budget} from './timing.ts';
 import assert from 'node:assert/strict';import {test} from 'node:test';
 import {blank,make} from '../src/board.ts';
 import {addDcSite,allSlots,calc,dcSite,fibreY,readDc,rowRect,slotRect,withDc} from '../src/dc/model.ts';
@@ -7,7 +8,7 @@ const big=()=>{const r=addDcSite(blank(),'DC',{halls:2,rowsPerHall:10,racksPerRo
 const med=(f:()=>unknown,n=11)=>{f();const xs:number[]=[];for(let i=0;i<n;i++){const t=performance.now();f();xs.push(performance.now()-t);}return xs.sort((a,b)=>a-b)[n>>1];};
 test('telemetry at 400 positions: median sample well inside a frame budget (generous bound for shared CI boxes)',()=>{
  const {board,siteId}=big();assert.equal(allSlots(readDc(dcSite(board,siteId))!).length,400);let t=50000;
- const ms=med(()=>dcimTelemetry(board,siteId,{t:t+=60}));assert.ok(ms<40,`${ms.toFixed(1)} ms per sample`);
+ const ms=med(()=>dcimTelemetry(board,siteId,{t:t+=60}));assert.ok(ms<budget(40),`${ms.toFixed(1)} ms per sample`);
 });
 test('caches stay correct: in-place device edits and model edits invalidate calc / telemetry',()=>{
  const {board,siteId}=big(),a=calc(board,siteId)!,kw0=a.racks[0].kW;assert.equal(calc(board,siteId),a,'same board → cached object');
@@ -34,7 +35,7 @@ test('cabinet snap spring: critically damped (no overshoot), settles, frame-rate
 test('400-position generator builds all 400 board racks (board limit MAX_RACKS = 400)',async()=>{
  const {MAX_RACKS}=await import('../src/board.ts');const {board,siteId}=addDcSite(blank(),'DC',{halls:2,rowsPerHall:10,racksPerRow:20});
  assert.equal(MAX_RACKS,400);assert.equal(board.racks.length,400);assert.ok(allSlots(readDc(dcSite(board,siteId))!).every(p=>p.slot.rackId));
- const t=performance.now();dcimTelemetry(board,siteId,{t:50000});assert.ok(performance.now()-t<200);
+ const t=performance.now();dcimTelemetry(board,siteId,{t:50000});assert.ok(performance.now()-t<budget(200));
 });
 test('overhead pathways follow the rows: spine starts at the first row raceway, row raceways tee into it',async()=>{
  const {layoutTrays}=await import('../src/dc/model.ts');const {board,siteId}=addDcSite(blank(),'DC',{rowsPerHall:4,racksPerRow:8});const h=readDc(dcSite(board,siteId))!.halls[0];

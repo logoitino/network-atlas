@@ -1,3 +1,4 @@
+import {budget} from './timing.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {planNetwork,defaultRequest,PLAN_QUESTIONS,suggestionsFor,overlaps,type NetworkTier,type PlanRequest} from '../src/planner/index.ts';
@@ -88,7 +89,7 @@ test('key pings on a fresh runtime (independent of planner checks)',()=>{
 test('planNetwork is fast (< 300 ms per default tier)',()=>{
  for(const t of TIERS)planNetwork(defaultRequest(t)); // warm-up (module JIT)
  for(const t of TIERS){const times=[0,1,2].map(()=>{const t0=performance.now();planNetwork(defaultRequest(t));return performance.now()-t0;}).sort((a,b)=>a-b);
-  /* fastest of 3: one scheduler stall under parallel full-suite load can't fail it; a real regression is slow every run */assert.ok(times[0]<300,`${t} took ${times.map(x=>x.toFixed(0)).join('/')} ms`);}
+  /* fastest of 3: one scheduler stall under parallel full-suite load can't fail it; a real regression is slow every run */assert.ok(times[0]<budget(300),`${t} took ${times.map(x=>x.toFixed(0)).join('/')} ms`);}
 });
 
 test('questions and defaults cover every tier',()=>{
