@@ -158,3 +158,92 @@ test('AI fabric: BlueField-3 / DPU / frontend / storage ports are not backend ra
  // frontend links up but backend rails down → the job refuses to run over the frontend
  const F=aiFabric(1);const h=F.b.devices.find(d=>d.id==='g1')!;for(const p of ['Fo2','Fo3','Fo4','Fo5'])h.net={...h.net,ifaces:{...h.net?.ifaces,[p]:{description:'BlueField-3 frontend'}}};
  const r=createNetRuntime().aiJob(F.b,{gpus:32,sizeMB:64});assert.equal(r.ok,false);assert.match(r.reason!,/G1 has no working fabric NIC link/);});
+
+test('engine-protocols-1: `spanning-tree vlan 10 priority 4096` moves only VLAN 10 (PVST+); VLANs 1 and 20 keep their root, show/running-config/moment card agree',async()=>{
+ const {explainChange}=await import('../src/learn/moments.ts');
+ const L=newLab();for(const n of ['S1','S2','S3'])place(L,'switch',n,'c9300-48p');cable(L,'s1','Cu1','s2','Cu1');cable(L,'s2','Cu2','s3','Cu2');cable(L,'s3','Cu3','s1','Cu3');
+ for(const s of ['s1','s2','s3'])cli(L,s,['configure terminal','vlan 10','vlan 20','exit','interface range GigabitEthernet1/0/1-3','switchport mode trunk','switchport trunk allowed vlan 1,10,20','end']);
+ const before={...L.rt.stp(L.b).rootBridge};const b0=L.b;
+ cli(L,'s1',['configure terminal','spanning-tree vlan 10 priority 4096','end']);const after=L.rt.stp(L.b).rootBridge;
+ assert.equal(after[10],'s1','VLAN 10 root moves to S1');assert.equal(after[20],before[20],'VLAN 20 root unchanged');assert.equal(after[1],before[1],'VLAN 1 root unchanged');
+ assert.equal((L.b.devices.find(d=>d.id==='s1')!.net as {stp?:{priority?:number}}).stp?.priority,undefined,'no switch-wide priority side effect');
+ assert.match(cli(L,'s1',['show spanning-tree vlan 20']),/Bridge ID\s+Priority\s+32788\s+\(priority 32768 sys-id-ext 20\)/);
+ assert.match(cli(L,'s1',['show spanning-tree vlan 10']),/Bridge ID\s+Priority\s+4106\s+\(priority 4096 sys-id-ext 10\)/);
+ const card=explainChange(b0,L.b);assert.ok(card);assert.match(card!.what,/VLAN 10/);assert.match(card!.what,/4096/);
+ /* a list that includes VLAN 1 still touches only the listed VLANs */
+ cli(L,'s2',['configure terminal','spanning-tree vlan 1 priority 0','end']);const a2=L.rt.stp(L.b).rootBridge;assert.equal(a2[1],'s2');assert.equal(a2[20],before[20]);assert.equal(a2[10],'s1');});
+
+test('engine-protocols-1 (EOS, checker F3): EOS with no `spanning-tree mode` runs MSTP — `vlan-id 10 priority 4096` is stored but moves no root; show agrees with the engine; the Doctor pins MST0',()=>{
+ const L=newLab();for(const n of ['A1','A2','A3'])place(L,'switch',n,'arista-720xp-48zc2');cable(L,'a1','Cu1','a2','Cu1');cable(L,'a2','Cu2','a3','Cu2');cable(L,'a3','Cu3','a1','Cu3');
+ for(const s of ['a1','a2','a3'])cli(L,s,['configure terminal','vlan 10','exit','interface Ethernet1-3','switchport mode trunk','switchport trunk allowed vlan 1,10','end']);
+ const before={...L.rt.stp(L.b).rootBridge};assert.equal(before[1],before[10],'one MST0 instance: VLANs 1 and 10 share a root');
+ cli(L,'a2',['configure terminal','spanning-tree vlan-id 10 priority 4096','end']);const after=L.rt.stp(L.b).rootBridge;
+ assert.ok(/spanning-tree vlan-id 10 priority 4096/.test(cli(L,'a2',['show running-config'])),'accepted and stored');
+ assert.equal(after[10],before[10],'VLAN 10 root unchanged on EOS MSTP');assert.equal(after[1],before[1],'VLAN 1 root unchanged');
+ // show spanning-tree prints MST0 with the root the engine elected (priority 32768: the per-VLAN value does not apply to MST0)
+ const root=after[10];
+ for(const s of ['a1','a2','a3']){const o=cli(L,s,['show spanning-tree vlan 10']);assert.match(o,/^MST0$/m,s);assert.match(o,/Root ID\s+Priority\s+32768\b/,s);
+  assert.equal(/This bridge is the root/.test(o),s===root,`${s}: show says root=${/This bridge is the root/.test(o)}, engine root ${root}`);}
+ // Doctor STP-root fix on an EOS core: `spanning-tree mst 0 priority 24576` (the EOS MSTP command), and applying it moves MST0
+ const D=newLab();for(const n of ['C1','B1','B2','B3'])place(D,'switch',n,'arista-720xp-48zc2');for(const [x,p] of [['b1','Cu1'],['b2','Cu2'],['b3','Cu3']])cable(D,'c1',p,x,'Cu1');
+ place(D,'workstation','PC1');cable(D,'pc1','Cu1','b1','Cu10');cli(D,'b1',['configure terminal','spanning-tree mst 0 priority 28672','end']);assert.equal(D.rt.stp(D.b).rootBridge[1],'b1','an access switch won MST0');
+ const f=diagnose(D.b,{rt:D.rt}).findings.find(x=>x.id==='design:stp-root:c1');assert.ok(f,'Doctor flags the access-switch root');
+ assert.match(f!.fix!.label,/^spanning-tree mst 0 priority 24576 on /);assert.deepEqual(f!.fix!.cli![0].lines.filter(l=>/spanning-tree/.test(l)),['spanning-tree mst 0 priority 24576']);
+ assert.equal(D.rt.stp(f!.fix!.apply(D.b)).rootBridge[1],'c1','applying the Doctor fix moves the MST0 root to the core');
+ cli(D,'c1',f!.fix!.cli![0].lines);assert.equal(D.rt.stp(D.b).rootBridge[1],'c1','the CLI the Doctor shows is accepted by EOS and moves MST0 too');
+});
+
+test('engine-protocols-1 (checker F4): the root priority shown by IOS, Junos and AOS-CX matches the engine root after `spanning-tree vlan 1 priority 4096`',()=>{
+ const L=newLab();place(L,'switch','S1','c9300-48p');place(L,'switch','J1','ex4300-48p');place(L,'switch','X1','cx6300m-48p');
+ cable(L,'s1','Cu1','j1','Cu1');cable(L,'j1','Cu2','x1','Cu2');cable(L,'x1','Cu3','s1','Cu3');
+ cli(L,'s1',['configure terminal','spanning-tree vlan 1 priority 4096','end']);assert.equal(L.rt.stp(L.b).rootBridge[1],'s1');
+ assert.match(cli(L,'s1',['show spanning-tree vlan 1']),/Root ID\s+Priority\s+4097\b/,'IOS: 4096 + sys-id-ext 1');
+ assert.match(cli(L,'j1',['show spanning-tree bridge']),/Root ID\s+:\s+4096\./,'Junos shows the root bridge priority');
+ assert.match(cli(L,'x1',['show spanning-tree']),/Root ID\s+Priority\s+:\s+4096\b/,'AOS-CX shows the root bridge priority');
+});
+
+test('engine-protocols-4 (checker F7): one-sided `ip ospf network point-to-point` — show ip ospf interface follows the engine (DR still elected)',async()=>{
+ const K=await import('./net-v45-kit.ts');
+ const L=K.newLab();K.rtr(L,'R1');K.rtr(L,'R2');K.wire(L,'R1','Cu1','R2','Cu1','10.0.12.0');
+ for(const [id,rid] of [['r1','1.1.1.1'],['r2','2.2.2.2']])K.ospf(L,id,rid,[['10.0.12.0','0.0.0.3']]);
+ const i1=ifn(L,'r1','Cu1');cli(L,'r1',['configure terminal',`interface ${i1}`,'ip ospf network point-to-point','end']);
+ assert.deepEqual(L.rt.ospfNeighbors(L.b,'r1').map(x=>x.role),['DR'],'engine: one end only stays broadcast');
+ assert.doesNotMatch(cli(L,'r1',[`show ip ospf interface ${i1}`]),/POINT_TO_POINT/,'show must not claim point-to-point while the engine elects a DR');
+ cli(L,'r2',['configure terminal',`interface ${ifn(L,'r2','Cu1')}`,'ip ospf network point-to-point','end']);
+ assert.match(cli(L,'r1',[`show ip ospf interface ${i1}`]),/Network Type POINT_TO_POINT/,'both ends: point-to-point');
+});
+
+/* Checker NO-GO 2 (EOS MSTP ripple): every place that judges an STP priority follows the engine's rule (topology stpIsMst /
+   stpPriority) — on EOS with no `spanning-tree mode` only MST instance priorities count. */
+const eosRing=()=>{const L=newLab();for(const n of ['A1','A2','A3'])place(L,'switch',n,'arista-720xp-48zc2');cable(L,'a1','Cu1','a2','Cu1');cable(L,'a2','Cu2','a3','Cu2');cable(L,'a3','Cu3','a1','Cu3');
+ for(const s of ['a1','a2','a3'])cli(L,s,['configure terminal','vlan 10','exit','interface Ethernet1-3','switchport mode trunk','switchport trunk allowed vlan 1,10','end']);return L;};
+
+test('N3 (EOS MSTP): the moment card for `spanning-tree vlan-id 10 priority 4096` says it has no effect and names the MST command; `spanning-tree mst 0 priority 4096` gets a card',async()=>{
+ const {explainChange}=await import('../src/learn/moments.ts');const L=eosRing();
+ const b0=L.b;cli(L,'a2',['configure terminal','spanning-tree vlan-id 10 priority 4096','end']);
+ const c1=explainChange(b0,L.b);assert.ok(c1,'a card for the per-VLAN priority');
+ assert.doesNotMatch(`${c1!.what} ${c1!.why}`,/becomes root/,'must not promise a root move the engine does not make');
+ assert.match(`${c1!.what} ${c1!.why}`,/no effect/i);assert.match(`${c1!.what} ${c1!.why}`,/MSTP/);assert.match(`${c1!.what} ${c1!.why}`,/spanning-tree mst 0 priority/);
+ const b1=L.b;cli(L,'a3',['configure terminal','spanning-tree mst 0 priority 4096','end']);assert.equal(L.rt.stp(L.b).rootBridge[10],'a3','MST0 priority moves the root');
+ const c2=explainChange(b1,L.b);assert.ok(c2,'a card for the MST priority');assert.match(c2!.what,/MST 0|MST0/);assert.match(c2!.what,/4096/);
+});
+
+test('N5 (EOS MSTP): `show spanning-tree root` prints the priority `show spanning-tree` prints (MST instance as sys-id-ext, not the VLAN)',()=>{
+ const L=eosRing();cli(L,'a2',['configure terminal','spanning-tree mst 0 priority 8192','end']);assert.equal(L.rt.stp(L.b).rootBridge[10],'a2');
+ for(const s of ['a1','a2','a3']){const st=cli(L,s,['show spanning-tree vlan 10']),rp=/Root ID\s+Priority\s+(\d+)/.exec(st)?.[1];
+  const row=cli(L,s,['show spanning-tree root']).split('\n').find(l=>/^VLAN0010\b/.test(l))??'';const rr=/^VLAN0010\s+(\d+)/.exec(row)?.[1];
+  assert.ok(rp&&rr,`${s}: both shows print a VLAN 10 root priority (${rp} / ${rr})`);assert.equal(rr,rp,`${s}: show spanning-tree root ${rr} vs show spanning-tree ${rp}`);}
+});
+
+test('N6: "Spanning-tree root is left to chance" follows stpPriority — a no-op per-VLAN priority on an MST bridge does not pin the root, an MST priority does',async()=>{
+ const {suggestionsFor}=await import('../src/planner/suggest.ts');const tip=(b:Board)=>suggestionsFor(b,{tier:'commercial'}).some(s=>s.id==='stp-root');
+ // (Arista models are skipped by this tip as fabric switches, so the MST case is an IOS switch in `spanning-tree mode mst`)
+ const M=newLab();for(const n of ['S1','S2','S3'])place(M,'switch',n,'c9300-48p');cable(M,'s1','Cu1','s2','Cu1');cable(M,'s2','Cu2','s3','Cu2');
+ for(const s of ['s1','s2','s3'])cli(M,s,['configure terminal','spanning-tree mode mst','end']);assert.ok(tip(M.b),'MST defaults: left to chance');
+ cli(M,'s1',['configure terminal','spanning-tree vlan 1 priority 4096','end']);assert.equal(M.rt.stp(M.b).rootBridge[1],M.rt.stp({...M.b,devices:M.b.devices.map(d=>d.id==='s1'?{...d,net:{...d.net,stpVlan:{}}}:d)}).rootBridge[1],'the per-VLAN value moves nothing in MST');
+ assert.ok(tip(M.b),'MST ignores per-VLAN priority: still left to chance');
+ cli(M,'s1',['configure terminal','spanning-tree mst 0 priority 4096','end']);assert.equal(M.rt.stp(M.b).rootBridge[1],'s1');assert.ok(!tip(M.b),'an explicit MST0 priority pins the root');
+ const P=newLab();for(const n of ['S1','S2','S3'])place(P,'switch',n,'c9300-48p');cable(P,'s1','Cu1','s2','Cu1');cable(P,'s2','Cu2','s3','Cu2');
+ for(const s of ['s1','s2','s3'])cli(P,s,['configure terminal','vlan 10','end']); /* configured, so the tips are not folded into "not configured yet" */
+ assert.ok(tip(P.b),'IOS defaults: left to chance');cli(P,'s1',['configure terminal','spanning-tree vlan 1 priority 4096','end']);assert.ok(!tip(P.b),'IOS PVST+: a per-VLAN priority pins it');
+});

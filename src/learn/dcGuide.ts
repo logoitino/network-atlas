@@ -10,7 +10,7 @@ import {bringup,applyBringupFix,runBringupTest,commissioning} from '../dc/bringu
 import {siteSpaces,SPACE_ROLES,crossConnects,addCrossConnect,type SpaceRole} from '../dc/structured.ts';
 import {designPackage} from '../dc/package.ts';
 import {allIssues} from '../dc/review.ts';
-import {ASHRAE,UPS_UNITS} from '../dc/catalog.ts';
+import {ASHRAE,UPS_UNITS,coolingLadder} from '../dc/catalog.ts';
 import {sp} from '../dc/setpoints.ts';
 import {cabinetOf as rackCabinet} from './procedures.ts';
 import type {GuideStep,HowTo,GuideMode} from './howto.ts';
@@ -111,7 +111,7 @@ const DEFS:Def[]=[
  {id:'fuel',phase:'power',title:'On-site fuel for the Tier (12/24/48/96 h)',why:'Generators are only as good as their fuel.',ui:[`${DC} → Facility → Fuel`],view:'facility',expert:true,check:noIssue(/fuel/,'Fuel'),apply:(b,id)=>resizePlant(b,id)},
  {id:'ab',phase:'power',title:'Feed every rack from A and B (rack PDUs, PSU 1 → A, PSU 2 → B)',why:'A dual-corded device survives a whole feed failing only if its cords go to different feeds.',ui:[`${DC} → Bring-up → Network devices racked & powered`],view:'bringup',focus:'devices',check:stageDone('devices'),apply:fixStage('devices')},
  // ---- cooling
- {id:'cooling-type',phase:'cooling',title:'Choose the cooling strategy for the rack density',why:'Raised-floor CRAH to ~8 kW/rack, containment on slab to ~15, RDHx to ~40, direct liquid to 135 kW.',ui:[`${DC} → Design → Hall → Cooling`],view:'design',
+ {id:'cooling-type',phase:'cooling',title:'Choose the cooling strategy for the rack density',why:`Size it from the rack density (kW/rack): ${coolingLadder()}.`,ui:[`${DC} → Design → Hall → Cooling`],view:'design',
   check:(b,id)=>noIssue(/cooling-density|over-density|cooling-type/i,'Cooling strategy')(b,id),apply:(b,id)=>{const m=model(b,id);let nb=b;for(const h of m?.halls??[])nb=setHallCooling(nb,id,h.id,h.coolingType);return resizePlant(nb,id);}},
  {id:'crah',phase:'cooling',title:'Cooling units N+1 (or 2N for Tier IV)',why:'Losing one CRAH or CDU must not overheat the room.',ui:[`${DC} → Design → Cooling units`],view:'design',expert:true,check:noIssue(/crah|cooling-cap|tier-cool/i,'Cooling units'),apply:(b,id)=>resizePlant(b,id)},
  {id:'contain',phase:'cooling',title:'Contain the hot (or cold) aisle and fit blanking panels',why:'Containment stops hot exhaust mixing with supply air — the cheapest PUE gain.',ui:[`${DC} → Design → Containment`],view:'hall3d',check:(b,id)=>{const m=model(b,id);const none=m?.halls.filter(h=>h.containment==='none')??[];return ok(!none.length,'Aisles contained',`${none.map(h=>h.name).join(', ')}: no containment`);},

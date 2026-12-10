@@ -39,6 +39,9 @@ export function probeFailures(b:Board,probes:Probe[],skip?:(p:Probe)=>boolean):s
 const res=(bad:string[],okText:string):CheckResult=>bad.length?{ok:false,detail:bad.slice(0,6).join('; ')+(bad.length>6?` (+${bad.length-6} more)`:'')}:{ok:true,detail:okText};
 
 /** Commissioning steps for a designed board, keyed by where they go in the build guide. */
+/** The power-supply status command in this device's own OS (cli-vendors-6; the Junos one matches its Power & Temp quick chip); undefined = no CLI for it here. */
+/** The command that shows PSU status on this device's OS (procedures, coach marks and the commissioning test all name it from here). */
+export const psuShow=(d:Device):string|undefined=>({ios:'show environment power',nxos:'show environment power',eos:'show environment power',junos:'show chassis environment',aruba:'show environment power-supply',fortios:'execute sensor list',panos:'show system environmentals'} as Record<string,string>)[flavorOf(d)];
 export function commissioningSteps(target:Board,probes:Probe[],cabIn?:ReturnType<typeof cablingSchedule>):{early:Step[];afterCable:Step[];afterConsole:Step[];late:Step[]}{
  const devs=target.devices,net=devs.filter(isNet),racks=target.racks.filter(r=>devs.some(d=>d.rack===r.id));
  const early:Step[]=[],afterCable:Step[]=[],afterConsole:Step[]=[],late:Step[]=[];
@@ -98,7 +101,7 @@ export function commissioningSteps(target:Board,probes:Probe[],cabIn?:ReturnType
  const reach=probes.filter(p=>p.expect==='reach');
  const dual=net.filter(d=>psuBays(d).filter(p=>p.installed).length>=2);
  if(dual.length)late.push({phase:'failover',title:`Failover: pull one PSU on ${dual.length} dual-PSU device${dual.length===1?'':'s'}`,why:'Redundant power only counts if it was tested: with one supply (or one feed) removed, every device must stay up and traffic must keep flowing.',
-  ui:dual.slice(0,10).map(d=>`${d.name}: remove PSU1 (or switch off PDU A), confirm "show environment power" shows the other PSU carrying the load, then reinsert`),
+  ui:dual.slice(0,10).map(d=>{const c=psuShow(d);return `${d.name}: remove PSU1 (or switch off PDU A), confirm ${c?`"${c}"`:'the power status page'} shows the other PSU carrying the load, then reinsert`;}),
   verify:'All pings still succeed with PSU1 removed everywhere',apply:noop,
   check:b=>{const ids=new Set(dual.map(d=>d.id));const t={...b,devices:b.devices.map(d=>ids.has(d.id)?{...d,hw:{...(d.hw??{}),psus:[...((d.hw?.psus??[]).filter(p=>p.slot!==1)),{slot:1,installed:false}]}} as Device:d)};
    return res(probeFailures(t,reach),`${reach.length} reach tests still pass on one PSU.`);}});

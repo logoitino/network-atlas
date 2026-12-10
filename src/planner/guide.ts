@@ -162,7 +162,7 @@ function iosLike(d:Device):Record<'base'|'l2'|'l3'|'services',string[]>{
    .replace(/^spanning-tree mode (?:rapid-)?pvst$/gm,routed?'':'spanning-tree mode rapid-pvst').replace(/\n{2,}/g,'\n');}
  const bl=blocks(typed).filter(x=>!DROP.test(x.head.trim()));
  const out={base:[] as string[],l2:[] as string[],l3:[] as string[],services:[] as string[]};
- for(const x of bl){if(f==='eos'&&/^spanning-tree mode/.test(x.head))continue;if(f==='aruba'&&/^https-server/.test(x.head))continue;const ph=phaseOf(x),lines=[x.head,...x.lines].filter(keepLine);if(!lines.length)continue;
+ for(const x of bl){if(f==='eos'&&/^spanning-tree mode mstp$/.test(x.head.trim()))continue; /* MSTP is the EOS default: nothing to type; any other mode is a real step (checker N1) */if(f==='aruba'&&/^https-server/.test(x.head))continue;const ph=phaseOf(x),lines=[x.head,...x.lines].filter(keepLine);if(!lines.length)continue;
   // factory interfaces (SVIs, routed ports) can start shut: bring every configured interface up explicitly
   if(f!=='aruba'&&/^interface /.test(x.head)&&!lines.some(l=>/^\s*(no )?shutdown$/.test(l)))lines.push(' no shutdown');
   out[ph].push(...nest(lines));}

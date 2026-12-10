@@ -23,18 +23,20 @@ const COPPER_STD=(mbps:number)=>mbps<=100?'100BASE-TX':mbps<=1000?'1000BASE-T':m
 /** Twisted-pair channel reach (m) per category and speed; 0 = not specified for that category. */
 export function copperReach(m:Medium,mbps:number):{reachM:number;note:string}{
  const std=COPPER_STD(mbps);
- if(m==='cat8')return mbps<=10000?{reachM:100,note:`${std} to 100 m (Cat8 exceeds Cat6A).`}:mbps<=40000?{reachM:30,note:`${std} to 30 m (Cat8 two-connector channel, in-row only).`}:{reachM:0,note:`${std} is not a twisted-pair standard.`};
+ // TIA-568.2-D specifies Category 8 only as a 30 m two-connector channel (citation A113), whatever the rate: the engine enforces 30 m
+ if(m==='cat8')return mbps<=40000?{reachM:30,note:`${std} to 30 m: Cat8 is a 30 m two-connector channel at any speed (in-row only); use Cat6A for 100 m.`}:{reachM:0,note:`${std} is not a twisted-pair standard.`};
  if(mbps>10000)return {reachM:0,note:`${std} needs Cat8 (30 m); ${MEDIUM_LABEL[m]} cannot carry it.`};
  if(m==='cat6a')return {reachM:100,note:`${std} to 100 m (90 m permanent link + 10 m cords); 500 MHz.`};
  if(m==='cat6')return mbps<=5000?{reachM:100,note:`${std} to 100 m on Cat6 (250 MHz).`}:{reachM:55,note:'10GBASE-T on Cat6 only to 55 m (37–55 m depending on alien crosstalk, TIA TSB-155): use Cat6A for 100 m.'};
  if(m==='cat5e')return mbps===5000?{reachM:0,note:'5GBASE-T is qualified on Cat6 (Class E) to 100 m; on Cat5e only with alien-crosstalk mitigation — expect a down-shift to 2.5GBASE-T.'}:mbps<=5000?{reachM:100,note:`${std} to 100 m on Cat5e (${mbps>1000?'IEEE 802.3bz 2.5/5GBASE-T was designed for the installed Cat5e base':'100 MHz'}).`}:{reachM:0,note:'10GBASE-T is not specified on Cat5e: use Cat6A (100 m) or fibre.'};
  return {reachM:0,note:'Not a twisted-pair medium.'};
 }
-/** Direct-attach & active-cable reach: passive DAC 1–5 m (warn to 7 m), AEC ~7 m, AOC 30 m typical (to 100 m). */
+/** Direct-attach & active-cable reach, read from the engine's table (optics.ts QSFP_OPTICS.reachM) so the Link budget passes exactly
+    what the link engine brings up: passive DAC per rate, AEC ~7 m, AOC per rate (100G 100 m, 400G breakout 30 m). */
 export function attachReach(m:Medium,mbps:number):{reachM:number;warnM:number;note:string}{
- if(m==='dac'){const r=mbps>=400000?2.5:mbps>=200000?3:5;/* IEEE CR PMDs (802.3by/bj/cd/ck) specify passive cable to 5/3/2.5 m: past that, no SKU and no link — AEC or AOC */return {reachM:r,warnM:r,note:`Passive DAC ${mbps>=400000?'400GBASE-CR8 ≈ 2–2.5 m':mbps>=200000?'200GBASE-CR4 ≈ 3 m':`${mbps>=100000?'100GBASE-CR4':'25GBASE-CR'} 1–5 m (≥ 3 m needs RS-FEC)`}; longer runs need an AEC (~7 m) or AOC.`};}
+ if(m==='dac'){const r=mbps>=800000?QSFP_OPTICS.DAC800.reachM:mbps>=400000?QSFP_OPTICS.DAC400.reachM:mbps>=200000?QSFP_OPTICS.DAC200.reachM:mbps>=100000?QSFP_OPTICS.DAC100.reachM:mbps>=40000?QSFP_OPTICS.DAC40.reachM:5;/* IEEE CR PMDs (802.3by/ba/bj/cd) specify passive cable per rate: past that, no SKU and no link — AEC or AOC */return {reachM:r,warnM:r,note:`Passive DAC ${mbps>=800000?`800G ≈ ${r} m`:mbps>=400000?`400GBASE-CR8 ≈ 2–${r} m`:mbps>=200000?`200GBASE-CR4 ≈ ${r} m`:mbps>=100000?`100GBASE-CR4 1–${r} m (RS-FEC)`:mbps>=40000?`40GBASE-CR4 1–${r} m`:`25GBASE-CR 1–${r} m (≥ 3 m needs RS-FEC)`}; longer runs need an AEC (~7 m) or AOC.`};}
  if(m==='aec')return {reachM:7,warnM:7,note:'Active electrical cable (retimed) ≈ 7 m.'};
- if(m==='aoc')return {reachM:30,warnM:100,note:'AOC 1–30 m typical; some vendors build to 100 m.'};
+ if(m==='aoc'){const r=mbps>=400000?QSFP_OPTICS.AOC400.reachM:QSFP_OPTICS.AOC100.reachM;return {reachM:r,warnM:r,note:`${mbps>=400000?'400G breakout':'100G'} AOC: 1–${r} m (fixed-length SKUs); past that, structured fibre with optics.`};}
  return {reachM:0,warnM:0,note:''};
 }
 /** Reach of a fibre standard on a fibre type (IEEE engineered link lengths from the catalogue). */
@@ -46,7 +48,7 @@ export function reachCheck(m:Medium,speedMbps:number,lengthM:number,optic?:Optic
  const base={medium:m,speedMbps,lengthM:r1(lengthM)};
  const pct=(lim:number)=>lim?Math.round(lengthM/lim*100):999;
  if(m==='cat5e'||m==='cat6'||m==='cat6a'||m==='cat8'){const {reachM,note}=copperReach(m,speedMbps);return {...base,standard:COPPER_STD(speedMbps),limitM:reachM,pct:pct(reachM),verdict:verdictFor(lengthM,reachM),note};}
- if(m==='dac'||m==='aec'||m==='aoc'){const {reachM,warnM,note}=attachReach(m,speedMbps);return {...base,standard:m==='dac'?(speedMbps>=400000?'400GBASE-CR8':speedMbps>=100000?'100GBASE-CR4':'25GBASE-CR'):m==='aoc'?`${speedMbps/1000}G AOC`:'AEC',limitM:reachM,pct:pct(reachM),verdict:verdictFor(lengthM,reachM,warnM),note};}
+ if(m==='dac'||m==='aec'||m==='aoc'){const {reachM,warnM,note}=attachReach(m,speedMbps);return {...base,standard:m==='dac'?(speedMbps>=800000?'800G passive DAC':speedMbps>=400000?'400GBASE-CR8':speedMbps>=200000?'200GBASE-CR4':speedMbps>=100000?'100GBASE-CR4':speedMbps>=40000?'40GBASE-CR4':'25GBASE-CR'):m==='aoc'?`${speedMbps/1000}G AOC`:'AEC',limitM:reachM,pct:pct(reachM),verdict:verdictFor(lengthM,reachM,warnM),note};}
  if(m==='om3'||m==='om4'||m==='om5'||m==='os2'){
   const fibre=m.toUpperCase() as FibreType;
   if(!optic)return {...base,standard:'unknown optic',limitM:0,pct:0,verdict:'unknown',note:'No optic identified on this fibre.'};

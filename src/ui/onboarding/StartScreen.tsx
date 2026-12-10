@@ -1,13 +1,8 @@
 /* v40 start screen: the first thing someone new sees — what Network Atlas is in one line, and three doors. */
 import {useEffect,useRef} from 'react';
 import {chooseExperience,type Experience} from './onboarding';
+import {DOORS} from './doors.ts';
 import './onboarding.css';
-
-const DOORS:{id:Experience;title:string;sub:string;what:string}[]=[
- {id:'new',title:"I'm new to networking",sub:'Start from zero',what:'A 3-minute guided first run teaches the app by doing — add two devices, connect a cable, send a ping. Fewer tools at first; more unlock as you go.'},
- {id:'some',title:'I know some',sub:'Home or small-office basics',what:'Skip the very basics. The guided first run is short, and simulation, labs and the Data Center are ready when you are.'},
- {id:'engineer',title:"I'm an engineer",sub:'Give me everything',what:'Every tool, CLI and workspace from the start. Load a lab or start building — the guides are there if you want them.'},
-];
 
 function Art(){ // a tiny network that draws itself: cloud → router → switch → two PCs, with a packet travelling
  return <svg className="ss-art" viewBox="0 0 320 150" aria-hidden="true">

@@ -1,6 +1,7 @@
 /* Planner contract: request/plan types, the question list the UI renders, and per-tier defaults. */
 import type {Board} from '../board.ts';
 import type {BomLine,CableRow} from './kit.ts';
+import {AP_RULE} from './wifi.ts';
 
 export type NetworkTier='home'|'small-business'|'commercial'|'enterprise'|'data-center';
 export type PlanRequest={tier:NetworkTier;/** How-to scenario to build instead of the plain tier design (src/planner/scenarios). */scenario?:import('./scenarios/index.ts').ScenarioId;users:number;wiredDevices?:number;wifi:boolean;voip:boolean;cameras?:number;servers:number;guestWifi?:boolean;redundancy:'none'|'basic'|'high';sites?:number;internetMbps?:number;budget?:'low'|'medium'|'high';vendor?:'cisco'|'juniper'|'aruba'|'meta-ocp'|'mixed'|'unifi'|'arista'|'fortinet'|'meraki';racks?:number;serversPerRack?:number;east_west_gbps?:number;/** Spare-port headroom for growth, % (default and minimum 20). */growthPct?:number;
@@ -21,7 +22,7 @@ const ALL:NetworkTier[]=['home','small-business','commercial','enterprise','data
 const CAMPUS:NetworkTier[]=['home','small-business','commercial','enterprise'];
 export const PLAN_QUESTIONS:PlanQuestion[]=[
  {id:'tier',label:'What kind of network?',help:'Sets the design pattern. Each tier has different defaults for redundancy, VLANs and hardware.',kind:'choice',choices:TIERS.map(t=>({value:t.value,label:t.label})),default:'small-business',tiers:ALL},
- {id:'users',label:'How many people use the network?',help:'Drives switch-port count, Wi-Fi AP count (about 1 AP per 25 users) and subnet sizes.',kind:'number',min:1,max:20000,default:25,tiers:CAMPUS},
+ {id:'users',label:'How many people use the network?',help:`Drives switch-port count, Wi-Fi AP count (about 1 AP per ${AP_RULE.perAp.normal} clients at ${AP_RULE.clientsPerUser} devices per person, so about 1 per ${Math.round(AP_RULE.perAp.normal/AP_RULE.clientsPerUser)} people — the planner's AP rule) and subnet sizes.`,kind:'number',min:1,max:20000,default:25,tiers:CAMPUS},
  {id:'wiredDevices',label:'Wired devices (desktops, printers)',help:'Wired ports needed on access switches. Leave equal to users when everyone has a desk PC.',kind:'number',min:0,max:20000,default:25,tiers:CAMPUS},
  {id:'wifi',label:'Wi-Fi coverage?',help:'Adds PoE-powered access points; APs need PoE+ from the access switch.',kind:'boolean',default:true,tiers:CAMPUS},
  {id:'guestWifi',label:'Guest Wi-Fi?',help:'A separate guest VLAN that reaches the internet but is blocked from internal subnets by an ACL.',kind:'boolean',default:true,tiers:CAMPUS},

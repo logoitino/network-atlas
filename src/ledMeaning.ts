@@ -8,6 +8,8 @@ import type {Board,Device} from './board.ts';
 import {at,ports} from './board.ts';
 import {panelSpec} from './panels.ts';
 import {ledState} from './anatomy.ts';
+import {isPdu} from './service.ts';
+import {isPowerShelf} from './dc/powerMeter.ts';
 import {familyOfBrand,portLinkLed,isNexusModel,type LedFamily,type LedPattern} from './ledBehavior.ts';
 import {portStat} from './portTelemetry.ts';
 import {portDisplayName} from './portNames.ts';
@@ -149,8 +151,18 @@ const PHONE:LedRow[]=[/* Cisco IP Phone 8800 user guide: line and feature button
 const PDU:LedRow[]=[/* APC AP88xx metered PDU: load / status */
  R('solid green','green',0,'The power strip is working; the load is normal.','Load OK: below the near-overload threshold.',['Normal'],['Nothing to do']),
  R('solid amber','amber',0,'The power strip is close to its limit.','Near overload: load above the warning threshold (≈80 % of the breaker).',['Too many devices on this bank'],['Move load to another PDU or bank']),
- R('solid red','red',0,'The power strip is overloaded.','Overload: load above the breaker rating — the breaker may trip.',['Too much load','Failover put both PSUs on one feed'],['Shed load now; balance A/B feeds']),
+ R('solid red','red',0,'The power strip is overloaded.','Overload: phase or bank current at the critical threshold (default 90 % of the breaker); at 100 % the breaker trips.',['Too much load','Failover put both PSUs on one feed'],['Shed load now; balance A/B feeds']),
  R('off','off',0,'The power strip has no power.','No input power.',['Upstream breaker off','Inlet unplugged'],['Check the inlet and the upstream breaker'])];
+/* ORv3 / HPR power shelf: a rectifier shelf, not a PDU. The lab model mirrors the shelf's facility panel (AC, DC and Alarm LEDs,
+   alarms from dc/powerMeter); LED names and colours vary by shelf vendor. */
+const SHELF:Record<'AC'|'DC'|'ALM',LedRow[]>={
+ AC:[R('solid green','green',0,'The shelf has AC input.','AC input present (415 V 3Φ from the rack feed).',['Normal'],['Nothing to do']),
+  R('off','off',0,'The shelf has no AC input.','No AC input: the rack feed or its upstream breaker is off; the other shelves now carry the busbar.',['Feed lost','Upstream breaker off'],['Check the rack feed and its breaker'])],
+ DC:[R('solid green','green',0,'The shelf is powering the busbar.','48/50 V DC output on the rack busbar.',['Normal'],['Nothing to do']),
+  R('off','off',0,'The shelf is not powering the busbar.','No DC output.',['No AC input','Shelf off'],['Check AC input, then the shelf'])],
+ ALM:[R('off','off',0,'The shelf has no alarms.','No shelf alarms.',['Normal'],['Nothing to do']),
+  R('solid red','red',0,'The shelf has an alarm.','Shelf alarm: overloaded, below N+1 (the load needs every PSU module), a PSU module disabled or failed, or modules over temperature — the alarms its facility panel lists.',['Load above N+1 capacity','PSU module disabled or failed','High inlet temperature'],['Open the shelf facility panel → Alarms','Enable or replace the module, or move load'])],
+};
 const NIC:LedRow[]=[/* Dell PowerEdge / Broadcom / Intel NIC port LEDs */
  R('off','off',0,'No network link on this server port.','NIC link LED off: no link — cable, switch port, or speed/FEC mismatch.',['Cable unplugged','Switch port shut','Speed / FEC / optic mismatch'],['ethtool <nic> on the server','Check the switch side']),
  R('solid green','green',0,'The server port is linked at full speed.','Link green: link at the port\'s maximum speed.',['Normal'],['Nothing to do']),
@@ -163,9 +175,10 @@ function deviceRows(d:Device,name:string):LedRow[]|undefined{
  if(/palo alto/i.test(br))return PA[name];if(/fortinet/i.test(br))return FORTI[name];
  if(d.kind==='ap'&&/^STATUS$/.test(name))return AP[/ubiquiti|unifi/i.test(br)?'unifi':/aruba|hpe/i.test(br)?'aruba':'cisco'];
  if(/^LINE\d+$/.test(name))return PHONE;
- if(d.kind==='power'&&/^STATUS$/.test(name))return PDU;
+ if(isPowerShelf(d))return (SHELF as Record<string,LedRow[]>)[name];
+ if(isPdu(d)&&/^STATUS$/.test(name))return PDU;
 }
-export const DEVICE_LED_TABLES={PA,FORTI,AP,PHONE,PDU,NIC};
+export const DEVICE_LED_TABLES={PA,FORTI,AP,PHONE,PDU,SHELF,NIC};
 
 /* ───────────── port LEDs ───────────── */
 const P_OFF=R('off','off',0,'No link on this port.','No carrier: nothing plugged in, the far end is off or shut, a bad cable / optic, or a speed/FEC mismatch.',['Nothing connected','Far end off or shut down','Cable or optic fault','Speed / FEC / media mismatch'],['Check the cable and the far end','show interfaces status / transceiver detail']);

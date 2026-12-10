@@ -11,6 +11,11 @@ const FLAGS:[string,string,'stage'|'main'|'body'][]=[
  ['has-g2','aside.guide2','stage'],
  ['has-g2dock','.guide2.g2-dock:not(.g2-collapsed)','stage'],
  ['has-diagram','.map-stage.diagram-on','stage'],
+ /* the Build steps move clear of the view cube (builder-workflow.css `.lab-stage.has-viewcube .dock-stepper`). The cube mounts
+    on its own state once it finds the 3D rig, so these are watched here, not set in a Builder render (that left the steps
+    jumping at some later, unrelated render — after the device card had already been placed) */
+ ['has-viewcube','.viewcube','stage'],
+ ['has-subbar','.scene-subbar','stage'],
  ['has-check-sheet','.check-panel.sheet','main'],
  ['has-check-sheet','.check-panel.sheet','body'],
  ['has-crumb-world','main.builder .breadcrumb .crumb-world','body'],

@@ -234,12 +234,12 @@ function linkSuggestions(b:Board,h:PathHop,next:Device):Suggestion[]{
  if(r.verdict==='fail'){
   if(bud.medium==='cat5e'||bud.medium==='cat6'||bud.medium==='cat8'||bud.medium==='cat6a'){
    // Re-cable with the category that carries this speed at this length: Cat6A to 100 m at ≤ 10G, Cat8 to 30 m at 25/40G.
-   const want:CableType|undefined=bud.speedMbps>10000?(r.lengthM<=30?'cat8-ethernet':undefined):r.lengthM<=100&&bud.medium!=='cat6a'&&bud.medium!=='cat8'?'cat6a-ethernet':undefined;
+   const want:CableType|undefined=bud.speedMbps>10000?(r.lengthM<=30?'cat8-ethernet':undefined):r.lengthM<=100&&bud.medium!=='cat6a'?'cat6a-ethernet':undefined; /* Cat8 past 30 m at ≤ 10G → Cat6A (100 m) */
    const fix:FixAction|undefined=want&&cid&&(CABLE_TYPES as Record<string,unknown>)[want]&&canRetype(b,cid,want)?{kind:'cable-type',cableId:cid,to:want,label:`Change to ${CABLE_TYPES[want].label}`}:undefined;
    out.push({severity:'critical',text:`${MEDIUM_SHORT[bud.medium]} run of ${fmtM(r.lengthM)} will not carry ${r.standard}${r.limitM?` (limit ${r.limitM} m)`:''} — ${r.lengthM>100?'use fibre or move the switch closer (100 m channel limit)':'use Cat6A or fibre'}. (${where})`,cableId:cid,...(fix?{fix}:{})});
   }else{const fix=cid?bestReachFix(b,cid):undefined,with_=fix?{fix}:{};
    if(bud.medium==='dac')out.push({severity:'critical',text:`${where}: ${fmtM(r.lengthM)} passive DAC exceeds ${r.limitM} m — use an AEC (~7 m) or an AOC / optics.`,cableId:cid,...with_});
-   else if(bud.medium==='aoc')out.push({severity:'critical',text:`${where}: AOC ${fmtM(r.lengthM)} beyond 100 m — use structured fibre with optics.`,cableId:cid,...with_});
+   else if(bud.medium==='aoc')out.push({severity:'critical',text:`${where}: AOC ${fmtM(r.lengthM)} beyond its ${r.limitM} m reach — use structured fibre with optics.`,cableId:cid,...with_});
    else if(bud.optic){const alt=bud.medium==='om3'?'OM4 or a single-mode optic (FR4/LR on OS2)':bud.medium==='os2'?'a longer-reach optic (LR → ER → ZR)':`single-mode (${bud.speedMbps>=100000?'FR4/CWDM4':'LR'} on OS2)`;
     out.push({severity:'critical',text:`${r.standard} over ${bud.medium.toUpperCase()} at ${fmtM(r.lengthM)} exceeds ${fmtM(r.limitM)} — use ${alt}. (${where})`,cableId:cid,...with_});}}
  }else if(bud.downshift&&(bud.medium==='cat5e'||bud.medium==='cat6')){
@@ -270,7 +270,7 @@ function canRetype(b:Board,cableId:string,to:CableType):boolean{
     single-mode 500 m (DR/PSM4/CWDM4-OCP), 2 km (FR/CWDM4), 10 km (LR/LX/LR4), 40 km (ER/ER4), 70–80 km (ZX/ZR/ZR4), 120 km coherent.
     Keys not listed (new optics) rank after every listed one, never ahead. */
 export const OPTIC_ORDER:readonly string[]=['DAC','DAC100','DAC200','DAC400','DAC800','ACC800','AOC100',
- 'SR','BIDI40','BIDI100','SR4','SR4-200','SR4-400','SR42-400','SR8-400','SR8-800','2xSR4-800','2xVR4-800',
+ 'SR','BIDI40','BIDI100','SR4','SR4-200','VR4-400','SR4-400','SR42-400','SR8-400','VR8-800','SR8-800','2xSR4-800','2xVR4-800',
  'DR1','PSM4','CWDM4','DR4-200','DR4-400','DR4-400R','2xDR4-800','2xDR4-800R','DR8-800','DR8-800R','DR8-1600',
  'FR1','CWDM4-2K','FR4-200','FR4-400','2xFR4-400','DR4P-400','XDR4-400','FR8-800','2xFR4-800',
  'LR','LX','LR4','LR4-400','2xLR4-800',

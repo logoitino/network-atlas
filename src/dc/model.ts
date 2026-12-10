@@ -4,13 +4,14 @@
    Teaching values — see catalog.ts for sources and `approx` flags. */
 import {PDU_MODELS,isPdu,pduFeed} from '../service.ts';
 import {SPECS} from '../specs/data.ts';
-import {withBoardCache} from '../hardware.ts';
-import {MAX_RACKS,deviceUnits,rackStandard,type Board,type Cable,type Device,type Rack,type Site,type SiteZone} from '../board.ts';
+import {withBoardCache,cableReachM} from '../hardware.ts';
+import {QSFP_OPTICS,QSFP_OPTIC_KEYS,opticReachOn} from '../optics.ts';
+import {MAX_RACKS,deviceUnits,rackStandard,type Board,type Cable,type CableType,type Device,type Rack,type Site,type SiteZone} from '../board.ts';
 import {CABLE_TYPES,portOptic} from '../cabling.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {rackPower,rackThermal} from '../power.ts';
 import {TILE_AIRFLOW,type PerfOpenPct,RACK_U_MAX,LIQUID_MODEL_RE,TIERS,CDUS,ASHRAE,CABINETS,CASSETTES,CFM_PER_KW,COOLING_TYPES,COOLING_UNITS,ECONOMISERS,FIBRES,GENERATORS,KW_PER_TON,LOSS_DEFAULTS,OPTICS,RACK_PDUS,TILE_MM,TOPOLOGIES,TRAY_FILL_MAX_PCT,TRUNKS,UPS_UNITS,CHILLERS,DISTRIBUTION,
- connectorFitsOptic,opticFibreProblem,opticForSim,opticReach,type CabinetModel,type Connector,type CoolingType,type EconomiserKind,type FibreType,type OpticSpec,type Topology,type TrayKind} from './catalog.ts';
+ connectorFitsOptic,coolingLadder,opticFibreProblem,opticForSim,opticReach,type CabinetModel,type Connector,type CoolingType,type EconomiserKind,type FibreType,type OpticSpec,type Topology,type TrayKind} from './catalog.ts';
 
 export type Pt=[number,number];
 export type Rect={x:number;y:number;w:number;d:number};
@@ -518,6 +519,8 @@ export function virtualModel(board:Board):DcModel{
  rows.forEach((L,i)=>{const row=m.halls[0].rows[i];const rs=board.racks.filter(r=>(r.row??'A')===L);row.racks.forEach((s,j)=>{s.rackId=rs[j]?.id??null;if(rs[j]&&rackStandard(rs[j])==='orv3')s.cabinet='ocp-orv3';});});
  return m;
 }
+/** Engine reach (m) of a direct-attach / active cable type: the QSFP_OPTICS DAC/AEC/AOC kind it carries; SFP28 DAC is the engine's 'DAC'. */
+const attachKindReachM=(t:CableType):number|undefined=>{const k=QSFP_OPTIC_KEYS.find(k=>/^(DAC|AEC|AOC)\d/.test(k)&&QSFP_OPTICS[k].cable===t);return k?QSFP_OPTICS[k].reachM:/dac/.test(t)?opticReachOn('DAC'):undefined;};
 /** Structured-cabling plan for the board's inter-rack links: one trunk per rack pair (MPO-12/24/48/144 sized to the fibres
     needed ×2 for growth), MPO-LC (or MPO-SN / pass-through) cassettes at each end, length via routeTrunk, and a loss budget per link. */
 export function fibrePlan(board:Board,siteId?:string):FibrePlan{
@@ -530,7 +533,9 @@ export function fibrePlan(board:Board,siteId?:string):FibrePlan{
   const lengthM=manual?.lengthM??route.lengthM,t=c.type,material=t?CABLE_TYPES[t].material:c.media==='fiber'?'fiber':'copper';
   const oa=endOptic(A,c.a.port),ob=endOptic(B,c.b.port),optic=oa&&ob?(oa.speed<=ob.speed?oa:ob):oa??ob,problems:string[]=[];
   if(material==='copper'||t==='qsfp28-aoc'){ // DAC / AOC / copper: point-to-point, no structured trunk
-   const reach=t==='qsfp28-aoc'?30:t&&t.includes('dac')?(t==='qsfpdd-dac'?2.5:t==='sfp28-dac'?5:5):100;
+   /* DAC / AEC / AOC reach is the link engine's for this cable (hardware.cableReachM: the seated ends' QSFP_OPTICS.reachM), else
+      the engine kind that cable type is (optics.ts, as dc/catalog reads it); copper patch keeps the 100 m channel (checker F2) */
+   const reach=cableReachM(board,c)?.reachM??(t?attachKindReachM(t):undefined)??100;
    const direct=r1(Math.abs(centre(slotOfRack(m,A.rack)!.rect)[0]-centre(slotOfRack(m,B.rack)!.rect)[0])+Math.abs(centre(slotOfRack(m,A.rack)!.rect)[1]-centre(slotOfRack(m,B.rack)!.rect)[1])+2);
    if(direct>reach)problems.push(`${t??c.media} between ${A.name} and ${B.name} needs ≈${direct} m but reaches ${reach} m — use optics over structured fibre.`);
    links.push({cableId:c.id,fromRack:from,toRack:to,fromDevice:A.id,toDevice:B.id,cableType:t??c.media,connector:'twinax',fibres:0,lengthM:direct,lossDb:0,budgetDb:0,reachM:reach,problems});continue;
@@ -756,7 +761,7 @@ export function issues(board:Board,site:Site|string,pre?:DcCalc,o:{grouped?:bool
   if(r.feedAPct>80||r.feedBPct>80)add({id:`rpdu-${r.slotId}`,group:'rpdu',item:`${r.label} · ${Math.max(r.feedAPct,r.feedBPct)} %`,severity:'error',category:'power',title:`Rack ${r.label} PDU at ${Math.max(r.feedAPct,r.feedBPct)} %`,detail:`${load} kW per rack on ${r.rackPduKW} kW rack PDUs${r.feedB?' (A/B share)':''}. ${r.feedB&&load>r.rackPduKW?'One PDU cannot carry the rack alone on failover.':'Choose a higher-amp or 3-phase PDU.'}`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
   if(peak>r.rackPduKW/.8+1e-6||load>r.rackPduKW)add({id:`rpdu-fail-${r.slotId}`,group:'rpdu-fail',item:`${r.label} · ${peak} kW on ${r.rackPduKW} kW`,severity:'error',category:'power',title:`Rack ${r.label}: rack PDU capacity ${r.rackPduKW} kW < ${peak>load?'peak ':''}load ${peak} kW`,detail:`${r.feedB?'Each side must carry the whole rack on failover':'The rack PDUs cannot carry the load'}: add PDUs per side (e.g. 4 × 415 V 3Φ 60 A for a 135 kW rack) or feed it from power shelves / busway tap-offs.`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
   const p=allSlots(m).find(x=>x.slot.id===r.slotId)!,maxAir=COOLING_TYPES[p.hall.coolingType].maxRackKW;
-  if(r.cooling==='air'&&load>maxAir)add({id:`air-${r.slotId}`,group:'air',item:`${r.label} · ${load} kW`,severity:'error',category:'cooling',title:`Rack ${r.label} ${load} kW is beyond air cooling (${maxAir} kW)`,detail:`${COOLING_TYPES[p.hall.coolingType].label} handles ≈${maxAir} kW/rack. Above ~15 kW use a rear-door heat exchanger; above ~40 kW direct-to-chip liquid (CDU).`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
+  if(r.cooling==='air'&&load>maxAir)add({id:`air-${r.slotId}`,group:'air',item:`${r.label} · ${load} kW`,severity:'error',category:'cooling',title:`Rack ${r.label} ${load} kW is beyond air cooling (${maxAir} kW)`,detail:`${COOLING_TYPES[p.hall.coolingType].label} handles ≈${maxAir} kW/rack. Next steps: ${coolingLadder(maxAir)}.`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
   if(r.risk!=='ok')add({id:`inlet-${r.slotId}`,group:'inlet',item:`${r.label} · ${r.inletC} °C`,severity:r.risk==='high'?'error':'warn',category:'cooling',title:`Rack ${r.label} inlet ${r.inletC} °C`,detail:`ASHRAE recommended ${ASHRAE.recommended.minC}–${ASHRAE.recommended.maxC} °C; A1 allowable to ${ASHRAE.classes.A1.maxC} °C.`,target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
   if(p.slot.orientation==='front-hot')add({id:`orient-${r.slotId}`,group:'orient',item:r.label,severity:'error',category:'cooling',title:`Rack ${r.label} faces the hot aisle`,detail:'Its intake draws exhaust air. Turn the cabinet so the front faces the cold aisle.',target:{slotId:r.slotId,...(r.rackId?{rackId:r.rackId}:{})}});
   const rack=r.rackId?board.racks.find(x=>x.id===r.rackId):undefined;

@@ -12,7 +12,8 @@ A claim corrected in v49 and re-verified in the working tree counts as V here. I
 
 ## Headline
 
-- **394 claims audited** (A001–A394). Current: **V 351 · S 0 · W 0 · N 43** (89 % verified).
+- **395 claims audited** (A001–A395). Current: **V 349 · S 0 · W 0 · N 46** (88 % verified).
+- **Recounted 2026-12-10 from `src/learn/citations.data.ts`** (the data the app badges from; `tests/docs-planner-ui.test.ts` keeps this headline in step). Since the first build of this report, A314, A315 and A332 are N in the data (each had only a secondary source: a reproduced NEC table, a supplier plug chart, a consumer blog), and A395 (QA P2, verified) was added.
 - **86 corrections landed in v49 and re-verified.** They split by owner as: cli 34, learn 19, hardware 14, engine 11, planner 8.
 - **No wrong claims open.** All 24 W rows from both passes are fixed and re-verified.
 - **Truth gate (`tests/truth.test.ts`): green.** 20 of 20 truth tests pass. In the full suite, 1,679 of 1,684 tests pass; the 5 that failed are timing tests, and all of them pass on a rerun of their files (36 of 36).
@@ -23,10 +24,10 @@ A claim corrected in v49 and re-verified in the working tree counts as V here. I
 |---|---|---|---|---|---|
 | How-to commands | 86 | 0 | 0 | 9 | 95 |
 | Routing (BGP/OSPF/MPLS/VPN) | 45 | 0 | 0 | 6 | 51 |
-| Show-command formats | 32 | 0 | 0 | 8 | 40 |
+| Show-command formats | 33 | 0 | 0 | 8 | 41 |
 | Terminal intents & equivalents | 32 | 0 | 0 | 5 | 37 |
-| Why topics | 28 | 0 | 0 | 3 | 31 |
-| Planner rules | 22 | 0 | 0 | 5 | 27 |
+| Why topics | 27 | 0 | 0 | 4 | 31 |
+| Planner rules | 20 | 0 | 0 | 7 | 27 |
 | Handbook numbers | 24 | 0 | 0 | 0 | 24 |
 | FHRP (HSRP/VRRP/VARP) | 19 | 0 | 0 | 0 | 19 |
 | Hardware LEDs | 15 | 0 | 0 | 1 | 16 |
@@ -34,21 +35,21 @@ A claim corrected in v49 and re-verified in the working tree counts as V here. I
 | Optics & cabling | 13 | 0 | 0 | 1 | 14 |
 | Multicast | 12 | 0 | 0 | 1 | 13 |
 | Syslog & messages | 10 | 0 | 0 | 3 | 13 |
-| **All** | **351** | **0** | **0** | **43** | **394** |
+| **All** | **349** | **0** | **0** | **46** | **395** |
 
 ## Deltas since pass 1
 
 | | Pass 1 (AUDIT-1, 163 claims) | Same 163 claims now | Whole audit now |
 |---|---|---|---|
-| V | 112 | 148 | 351 |
+| V | 112 | 148 | 349 |
 | S | 18 | 0 | 0 |
 | W | 13 | 0 | 0 |
-| N | 20 | 15 | 43 |
+| N | 20 | 15 | 46 |
 
 - **Pass-1 wrong rows:** all 13 are fixed and re-verified.
 - **Pass-1 simplified rows:** 18 of 18 are fixed or labelled.
 - **Pass-1 unverifiable rows:** 5 of 20 are now resolved.
-- **Pass 2 added 231 claims** (A164–A394): the how-to commands for 8 vendors, terminal intents and equivalents, planner rules, the remaining Why topics and the most-used show outputs.
+- **Pass 2 added 231 claims** (A164–A394): the how-to commands for 8 vendors, terminal intents and equivalents, planner rules, the remaining Why topics and the most-used show outputs. QA P2 added A395.
 - **Secondary sources:** 8 of the 28 pass-1 secondary verdicts now cite a primary source and 1 partly; 18 remain secondary (paywalled TIA/NEC text, or vendor pages that would not open).
 
 ## What remains
@@ -95,8 +96,11 @@ None open: every simplified claim from both passes is fixed, or labelled in the 
 | A288 | learn | Syslog intent (PAN-OS): `set shared log-settings syslog SYSLOG server s1 server A`. | Only the path prefix appears on the opened page; confirm the `server <name> server <ip>` leaf. |
 | A290 | learn | Junos dhcp-security trusted: `vlans V forwarding-options dhcp-security group G overrides trusted`. | Cite the Junos ELS DHCP snooping example. |
 | A302 | — | "Few SSIDs — each costs airtime via beacons". | (Auto-downgraded: no verbatim evidence on the saved pages.) |
+| A314 | learn | Conductors: 30 A on 10 AWG, 50/60 A on 6 AWG copper. | Only a reproduced NEC 310.16 table on a control-panel blog (electricalcabinet.net) was found; cite NFPA 70 Table 310.16 or a wire manufacturer (Southwire/Cerrowire) ampacity table. |
+| A315 | learn | Receptacles: 208 V 1Φ 30 A L6-30; 208 V 3Φ 30 A L21-30; 415 V 3Φ 30 A L22-30; 50 A CS8365C. | Only a supplier chart (padmountsupply.com) was found; cite a Hubbell or Leviton NEMA configuration chart. |
 | A316 | hardware | 415 V 3Φ 60 A uses "IEC 60309 560P9". | IEC 60309 clock position 9h is 120/208 V (North America) and 6h is 230/400–240/415 V; a 415 V pin-and-sleeve is normally 560P6 (red). Confirm with a Hubbell/Mennekes chart and fix to 560P6 if so. |
 | A323 | learn | Private addressing 10/8, 172.16/12, 192.168/16 for internal plans. | Cite RFC 1918. |
+| A332 | learn | cable-category: Cat6 250 MHz, Cat6A 500 MHz; 10GBASE-T on Cat6 only ~55 m. | The 250/500 MHz figures were only on a consumer blog (eufy.com); cite TIA-568.2-D via Siemon/Fluke. (The ~55 m Cat6 figure is A112.) Shown as "Not yet verified" on the cable-category Why topic. |
 | A352 | learn | ecmp: per-flow hashing; resilient hashing limits reshuffles. | Cite a vendor ECMP/resilient hashing page. |
 | A353 | — | nat: per-egress NAT keeps return traffic on the owning provider. | (Auto-downgraded: no verbatim evidence on the saved pages.) |
 | A354 | — | dns: low TTLs before migrations; redundant resolvers. |  |

@@ -343,6 +343,9 @@ def library(page):
   cats.nth(c).click();tiles=page.locator('.dtray-tile:not(.dtray-cable)')
   for i in range(tiles.count()):tiles.nth(i).click();n+=1
  assert n>=20,n
+ # After more than 4 saves a second the next board change is saved 500 ms later (Builder auto-save), so wait for the last add to reach storage.
+ try:page.wait_for_function(f'(JSON.parse(localStorage.getItem("network-atlas-builder-v1"))?.devices?.length||0)>={n}',timeout=3000)
+ except Exception:pass  # the assertion below reports the real count
  devs=snap()['devices'];assert len(devs)==n,(len(devs),n,page.locator('.hud-status').last.inner_text(),sorted(d.get('modelKey') or d.get('reference') or '' for d in devs))
  assert len({(d['kind'],d.get('modelKey') or d.get('reference')) for d in devs})==n
  expect(page.locator('[data-device]')).to_have_count(n)

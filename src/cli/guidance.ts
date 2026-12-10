@@ -71,7 +71,7 @@ const EQ_BY:Record<string,Record<string,string>>={
  save:{ios:'write memory',nxos:'copy running-config startup-config',eos:'write memory',junos:'commit',aruba:'write memory',panos:'commit',nvue:'nv config save'},
  neighbors:{ios:'show cdp neighbors',nxos:'show cdp neighbors',eos:'show lldp neighbors',junos:'show lldp neighbors',aruba:'show lldp neighbor-info',nvue:'nv show interface lldp'},
  ospf:{ios:'show ip ospf neighbor',nxos:'show ip ospf neighbors',eos:'show ip ospf neighbor',junos:'show ospf neighbor',aruba:'show ip ospf neighbors',fortios:'get router info ospf neighbor'},
- bgp:{ios:'show ip bgp summary',nxos:'show bgp ipv4 unicast summary',eos:'show ip bgp summary',junos:'show bgp summary',aruba:'show bgp all summary',fortios:'get router info bgp summary'},
+ bgp:{ios:'show ip bgp summary',nxos:'show bgp ipv4 unicast summary',eos:'show ip bgp summary',junos:'show bgp summary',aruba:'show bgp all summary'}, /* no FortiOS entry: BGP on FortiOS is not modelled (intents.ts), so recover() must not offer a command the lab cannot run */
  arp:{ios:'show ip arp',nxos:'show ip arp',eos:'show ip arp',junos:'show arp no-resolve',aruba:'show arp',fortios:'get system arp'},
  mac:{ios:'show mac address-table',nxos:'show mac address-table',eos:'show mac address-table',junos:'show ethernet-switching table',aruba:'show mac-address-table'}};
 const fl=(d:Device)=>{const f=String(flavorOf(d));return f==='cumulus'?'nvue':f;};

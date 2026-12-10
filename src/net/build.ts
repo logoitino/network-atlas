@@ -4,7 +4,7 @@
 import type {Board,Device,PortProfile} from '../board.ts';
 import {ports} from '../board.ts';
 import type {NetConfig,IfaceCfg,DhcpPool,Acl} from './types.ts';
-import {topoKey,revFps,buildCtx,ifName,isHostDev,voiceOf,hasRadio,type Ctx,type Link} from './topology.ts';
+import {topoKey,revFps,buildCtx,ifName,isHostDev,voiceOf,hasRadio,stpIsMst,type Ctx,type Link} from './topology.ts';
 import {flavorOf} from '../cli/common.ts';
 import {portProfile} from '../switching.ts';
 import {ifExtra} from './features.ts';
@@ -158,11 +158,13 @@ const VERIFY:Record<string,Partial<Record<Fl,string>>>={
  route:{ios:'show ip route',nxos:'show ip route',eos:'show ip route',junos:'show route',aruba:'show ip route',fortios:'get router info routing-table all',panos:'show routing route',fboss:'fboss2 show route',gui:'Status › Routing'},
  ospf:{ios:'show ip ospf neighbor',nxos:'show ip ospf neighbors',eos:'show ip ospf neighbor',junos:'show ospf neighbor',aruba:'show ip ospf neighbors',fortios:'get router info ospf neighbor',panos:'show routing protocol ospf neighbor'},
  bgp:{ios:'show bgp ipv4 unicast summary',nxos:'show bgp ipv4 unicast summary',eos:'show ip bgp summary',junos:'show bgp summary',fboss:'fboss2 show bgp summary'},
- vlan:{ios:'show interfaces trunk',nxos:'show interface trunk',eos:'show interfaces trunk',junos:'show ethernet-switching interface',aruba:'show vlan',gui:'Ports › Port profiles'},
+ vlan:{ios:'show interfaces trunk',nxos:'show interface trunk',eos:'show interfaces trunk',junos:'show ethernet-switching table' /* same Junos check as intents.ts trunk-port */,aruba:'show vlan',gui:'Ports › Port profiles'},
  gw:{ios:'show standby brief',nxos:'show hsrp brief',eos:'show vrrp brief',junos:'show vrrp summary',aruba:'show vrrp brief',fortios:'get system interface',panos:'show interface all',gui:'LAN settings'},
  dhcp:{ios:'show ip dhcp binding',nxos:'show ip dhcp relay',eos:'show dhcp server leases',junos:'show dhcp server binding',aruba:'show dhcp-server leases',fortios:'execute dhcp lease-list',panos:'show dhcp server lease interface all',gui:'DHCP clients list'},
  nat:{ios:'show ip nat translations',fortios:'get system session list',panos:'show session all',junos:'show security nat source summary',gui:'Status › Internet'},
- wifi:{ios:'show wlan summary'},ssh:{ios:'show ip ssh',nxos:'show ssh server',eos:'show management ssh',junos:'show system services',aruba:'show ssh server',fortios:'get system admin',panos:'show system info'}};
+ wifi:{ios:'show wlan summary'},ssh:{ios:'show ip ssh',nxos:'show ssh server',eos:'show management ssh',junos:'show configuration system services' /* `show system services` is not a Junos operational command */,aruba:'show ssh server',fortios:'get system admin',panos:'show system info'}};
+/** read-only view for tests/cli-vendor-verify.test.ts: every Run command must parse on its vendor */
+export const BUILD_VERIFY:Readonly<typeof VERIFY>=VERIFY;
 const verify=(d:Device,k:keyof typeof VERIFY)=>({device:d.id,command:VERIFY[k][fl(d)]??VERIFY[k].ios??'show running-config'});
 
 // ------------------------------------------------------------------ the plan
@@ -240,7 +242,12 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
    cli:[{device:s.id,lines:cfgWrap(s,lines)}],verify:verify(s,'vlan'),
    apply:edit([s.id],g=>{const x=g(s.id),n=net(x);x.portProfiles={...(x.portProfiles??{}),...prof};n.vlans??={};for(const v of vl)if(v!==1)n.vlans[String(v)]=vNames[v]??`VLAN${v}`;
     for(const [p,e] of Object.entries(extra)){const i=ifc(x,p);if(e.voiceVlan)i.voiceVlan=e.voiceVlan;if(e.nativeVlan&&e.nativeVlan!==1)i.nativeVlan=e.nativeVlan;if(e.channelGroup)i.channelGroup=e.channelGroup;}
-    if(stpPrio){n.stp={...(n.stp??{}),priority:stpPrio};}})});}
+    /* Apply stores exactly what l2Cli's root line stores (checker B1), so running-config shows the line the step types:
+       EOS MSTP → MST0 priority; IOS / NX-OS / EOS rapid-pvst → the listed VLANs' priority; Junos / AOS-CX print the switch priority */
+    if(stpPrio){const f=fl(x),l2v=vl.filter(v=>v!==1); /* fl(), not flavorOf(): the same flavour l2Cli branches on */
+     if(f==='eos'&&stpIsMst(x))n.mst={instances:{},...(n.mst??{}),priority:{...(n.mst?.priority??{}),'0':stpPrio}};
+     else if(f==='eos'||f==='nxos'||f==='ios'){n.stpVlan??={};for(const v of f==='ios'?(l2v.length?l2v:[1]):Array.from({length:4094},(_,i)=>i+1))n.stpVlan[String(v)]=stpPrio;}
+     else n.stp={...(n.stp??{}),priority:stpPrio};}})});}
  // 4 · routing (OSPF campus / eBGP fabric)
  if(D.useOspf)for(const d of D.l3){const lo=D.loop.get(d.id)!,edge=D.edges.includes(d),passive=passiveIfs(D,d);
   step({check:()=>{const o=dv(d.id).net?.ospf;return !!o&&(!edge||!!o.defaultOriginate);},id:`build:ospf:${d.id}`,phase:'routing',priority:92,device:d.id,title:`Enable OSPF area 0 on ${d.name}${edge?' and originate the default route':''}`,
@@ -262,8 +269,10 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
    else if(k.kind==='sub')for(const v of k.vlans)lines.push(...subCli(g,k.gwPort!,v,gwIp(k,v),guestAcl&&(v===VL.guest||v===30)?'GUEST-IN':undefined));
    else lines.push(...cliIfIp(g,k.gwPort!,gwIp(k,k.vlans[0]),M24,{desc:'LAN'}));
    if(guestAcl)lines.unshift(...aclCli(g,'GUEST-IN',guestAcl));
-   step({check:()=>k.vlans.every(v=>{const ip=k.kind==='svi'?memberIp(k,v,gi):gwIp(k,v);return hasIp(g.id,ip)&&(k.gws.length<2||hasVip(g.id,v,gwIp(k,v)))&&(!helper||hasHelper(g.id,ip,helper))&&(!(D.useOspf&&['aruba','junos','nxos'].includes(fl(g))&&k.kind==='svi')||(dv(g.id).net?.ospf?.networks??[]).some(x=>x.net===ip||(x.wildcard!=='0.0.0.0'&&n2(ip).every((o,i)=>(o&~n2(x.wildcard)[i]&255)===(n2(x.net)[i]&~n2(x.wildcard)[i]&255)))));})&&(!guestAcl||['fortios','panos','junos'].includes(fl(g))||ifsOf(g.id).some(i=>i.vlan===(k.home?30:VL.guest)&&!!ifExtra(i).aclIn)),id:`build:gw:${k.key}:${g.id}`,phase:'gateway',priority:88,device:g.id,port:k.gwPort,title:`Gateways on ${g.name}: ${k.vlans.map(v=>`${k.home&&v===1?'LAN':'VLAN '+v} ${subnetOf(k,v)}/24`).join(', ')}${k.gws.length>1?' (HSRP)':''}`,
-    why:`${k.kind==='svi'?'SVIs on the Layer 3 switch route between VLANs at line rate':k.kind==='sub'?'Router-on-a-stick: one 802.1Q sub-interface per VLAN on the link to the switch':'The LAN port is the hosts\' default gateway'}${k.gws.length>1?`; HSRP shares the virtual gateway .1 between ${k.gws.map(x=>x.name).join(' and ')} so a failure is invisible to hosts`:''}${helper?`; ip helper-address relays DHCP to ${srv!.name} (${helper})`:''}${guestAcl?'; the guest VLAN gets an ACL that only allows its gateway and the internet':''}.`,
+   /* name the protocol sviCli really configures: HSRP is Cisco-only; Junos/EOS run VRRP; AOS-CX uses VSX active-gateway (active-active, not VRRP — A097) (engine-protocols-3) */
+   const fhrp=['ios','nxos'].includes(fl(g))?'HSRP':fl(g)==='aruba'?'VSX active gateway':'VRRP';
+   step({check:()=>k.vlans.every(v=>{const ip=k.kind==='svi'?memberIp(k,v,gi):gwIp(k,v);return hasIp(g.id,ip)&&(k.gws.length<2||hasVip(g.id,v,gwIp(k,v)))&&(!helper||hasHelper(g.id,ip,helper))&&(!(D.useOspf&&['aruba','junos','nxos'].includes(fl(g))&&k.kind==='svi')||(dv(g.id).net?.ospf?.networks??[]).some(x=>x.net===ip||(x.wildcard!=='0.0.0.0'&&n2(ip).every((o,i)=>(o&~n2(x.wildcard)[i]&255)===(n2(x.net)[i]&~n2(x.wildcard)[i]&255)))));})&&(!guestAcl||['fortios','panos','junos'].includes(fl(g))||ifsOf(g.id).some(i=>i.vlan===(k.home?30:VL.guest)&&!!ifExtra(i).aclIn)),id:`build:gw:${k.key}:${g.id}`,phase:'gateway',priority:88,device:g.id,port:k.gwPort,title:`Gateways on ${g.name}: ${k.vlans.map(v=>`${k.home&&v===1?'LAN':'VLAN '+v} ${subnetOf(k,v)}/24`).join(', ')}${k.gws.length>1?` (${fhrp})`:''}`,
+    why:`${k.kind==='svi'?'SVIs on the Layer 3 switch route between VLANs at line rate':k.kind==='sub'?'Router-on-a-stick: one 802.1Q sub-interface per VLAN on the link to the switch':'The LAN port is the hosts\' default gateway'}${k.gws.length>1?`; ${fhrp} shares the virtual gateway .1 between ${k.gws.map(x=>x.name).join(' and ')} so a failure is invisible to hosts`:''}${helper?`; ip helper-address relays DHCP to ${srv!.name} (${helper})`:''}${guestAcl?'; the guest VLAN gets an ACL that only allows its gateway and the internet':''}.`,
     cli:[{device:g.id,lines:cfgWrap(g,lines)}],verify:verify(g,'gw'),
     apply:edit([g.id],get=>{const x=get(g.id),n=net(x);if(guestAcl){n.acls??={};n.acls['GUEST-IN']=guestAcl;}
      if(k.kind==='svi'){n.ipRouting=true;n.svis??={};for(const v of k.vlans){const s=(n.svis[String(v)]??={}) as NonNullable<NetConfig['svis']>[string]&{aclIn?:string};s.ip=memberIp(k,v,gi);s.mask=M24;
@@ -386,7 +395,8 @@ function l2Cli(s:Device,vlans:[number,string][],prof:Record<string,PortProfile>,
  for(const [v,n] of vlans)out.push(`vlan ${v}`,` name ${n}`,'exit');
  for(const [p,pr] of P){out.push(`interface ${ifName(s,p)}`);if(pr.mode==='access')out.push(' switchport mode access',` switchport access vlan ${pr.vlan}`);else{out.push(' switchport mode trunk',` switchport trunk allowed vlan ${pr.allowed.join(',')}`);if(extra[p]?.nativeVlan)out.push(` switchport trunk native vlan ${extra[p].nativeVlan}`);}
   if(extra[p]?.voiceVlan)out.push(` switchport voice vlan ${extra[p].voiceVlan}`);if(pr.mode==='access')out.push(' spanning-tree portfast');if(extra[p]?.channelGroup)out.push(` channel-group ${extra[p].channelGroup!.id} mode active`);out.push('exit');}
- if(stp)out.push(f==='nxos'||f==='eos'?`spanning-tree vlan 1-4094 priority ${stp}`:`spanning-tree vlan ${vlans.map(v=>v[0]).join(',')||1} priority ${stp}`);return out;}
+ /* EOS defaults to MSTP, where per-VLAN priority does nothing: root the MST instance; `vlan-id` is EOS's per-VLAN spelling in rapid-pvst (A276) */
+ if(stp)out.push(f==='eos'?(stpIsMst(s)?`spanning-tree mst 0 priority ${stp}`:`spanning-tree vlan-id 1-4094 priority ${stp}`):f==='nxos'?`spanning-tree vlan 1-4094 priority ${stp}`:`spanning-tree vlan ${vlans.map(v=>v[0]).join(',')||1} priority ${stp}`);return out;}
 function sviCli(d:Device,v:number,ip:string,hsrp?:{vip:string;prio:number},helper?:string,acl?:string,ospf=false):string[]{const f=fl(d);
  if(f==='junos'){const A=`set interfaces irb unit ${v} family inet address ${ip}/24`;return [A,...(hsrp?[`${A} vrrp-group ${v} virtual-address ${hsrp.vip}`,`${A} vrrp-group ${v} priority ${hsrp.prio}`,`${A} vrrp-group ${v} preempt`]:[]),`set vlans ${({10:'DATA',20:'VOICE',30:'GUEST',50:'SERVERS',99:'MGMT'} as Record<number,string>)[v]??`VLAN${v}`} l3-interface irb.${v}`,
   ...(helper?[`set forwarding-options dhcp-relay server-group DHCP ${helper}`,`set forwarding-options dhcp-relay group G${v} active-server-group DHCP`,`set forwarding-options dhcp-relay group G${v} interface irb.${v}`]:[]),...(acl?[`set interfaces irb unit ${v} family inet filter input ${acl}`]:[]),...(ospf?[`set protocols ospf area 0.0.0.0 interface irb.${v} passive`]:[])];}

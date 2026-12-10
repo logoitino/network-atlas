@@ -3,7 +3,7 @@ import {serviceCables,servicePort,servicePorts,cordRetention,type ServiceConn} f
 import {pullTabColour,opticVendor} from './optics';
 import {opticLook,slotModule,type OpticLook} from './opticsCatalog';
 import {frontPortNumber,jackRow} from './panels';
-import {cableConnectors,type ConnectorSpec} from './cableSpec';
+import {cableConnectors,cableConnectorAt,type ConnectorSpec} from './cableSpec';
 import {CABLE_STYLE,breakoutHead,isBreakout} from './cabling';
 import {ledMeaning} from './ledMeaning';
 import {familyOfBrand,LED_HEX,portLinkLed,singlePortLed} from './ledBehavior';
@@ -215,7 +215,7 @@ function plugFor(board:Board,device:Device,slot?:string):Plug|undefined{
  const jc=String(panelSpec(device).jacks.find(x=>x.slot===slot)?.conn??''),rate=/SFP28/.test(jc)?25:/SFP56/.test(jc)?50:/SFP\+/.test(jc)?10:/^SFP$/.test(jc)?1:undefined;
  const mod=opt&&opt!=='empty'?slotModule(device,slot,opt,panelSpec(device).brand,rate):undefined,look=mod?opticLook(mod.type,mod,opticVendor(panelSpec(device).brand),opt):undefined;
  if(c){const ct=c.type??'',col=c.jacket??CABLE_COL[c.type??c.media]??(c.type?CABLE_STYLE[c.type]?.color:undefined)??'#64748b';
-  const ends=c.type?cableConnectors(c.type):undefined,conn=ends?(isBreakout(c.type)&&breakoutHead(board,c)?.device===device.id&&breakoutHead(board,c)?.port===slot?ends[0]:isBreakout(c.type)?ends[1]:ends[0]):undefined;
+  const ends=c.type?cableConnectors(c.type):undefined,conn=ends?(isBreakout(c.type)&&breakoutHead(board,c)?.device===device.id&&breakoutHead(board,c)?.port===slot?ends[0]:isBreakout(c.type)?ends[1]:cableConnectorAt(c.type!,opt)):undefined; /* GPON drop: SC/UPC plug in the OLT optic, SC/APC elsewhere */
   const r=((p:Plug|undefined)=>p?{...p,...(conn?{conn}:{}),...(look?{look}:{})}:p);if(/dac|aec/.test(ct)||/DAC|AEC/.test(opt??''))return r({kind:'dac',color:col,tag:/aec/.test(ct)?'AEC':'DAC'});if(opt&&hasBail(opt))return r({kind:'cable',color:col,bail:tab(device,opt),tag:opt.replace(/-\d+$/,'')});return r({kind:'cable',color:col,tag:/cat6a/.test(ct)?'6A':/cat6/.test(ct)?'C6':/mpo/.test(ct)?'MPO':/aoc/.test(ct)?'AOC':undefined});}
  if(opt&&hasBail(opt))return {kind:'optic',color:'#0b0e10',bail:look?.tab??tab(device,opt),tag:opt.replace(/-\d+$/,''),...(look?{look}:{})};
  if(opt&&/DAC|AEC/.test(opt))return {kind:'dac',color:'#3d434a',...(look?{look}:{})};

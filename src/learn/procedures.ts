@@ -8,6 +8,8 @@ import {linkDetail,deviceOnline} from '../hardware.ts';
 import {hwStatus} from '../anatomy.ts';
 import {specFor,liftInfo} from '../specs/index.ts';
 import {flavorOf} from '../cli/common.ts';
+// planner/commission imports this module too: psuShow is only called inside notesFor, after both modules have loaded
+import {psuShow} from '../planner/commission.ts';
 
 export type ProcCategory='Rack & power'|'Hardware'|'Optics & cabling'|'Console & boot'|'Software'|'Wireless'|'Data center';
 export type ProcCheck={ok:boolean;detail:string};
@@ -97,7 +99,7 @@ export const PROCEDURES:Procedure[]=[
  {id:'psu-hot-swap',title:'Install or hot-swap a power supply',category:'Hardware',summary:'Replace a failed PSU without taking the device down.',
   tools:['Replacement PSU with the same part number, wattage and airflow','ESD wrist strap'],
   safety:['Confirm the other PSU is healthy before pulling one (redundancy).','Unplug the power cord from the PSU being removed first.','Never mix AC and DC or different airflow directions.'],
-  steps:[{text:'Check redundancy: show environment power — the remaining PSU must carry the load.'},
+  steps:[{text:'Check redundancy: the power-supply status (e.g. "show environment power" on IOS / NX-OS / EOS, "show chassis environment" on Junos) — the remaining PSU must carry the load.'},
    {text:'Verify the replacement: same PID, wattage and airflow direction (port-side intake/exhaust).'},
    {text:'Disconnect the power cord (and release the cord retainer) from the failed PSU.'},
    {text:'Press the release latch and pull the PSU out by its handle, supporting it underneath.'},
@@ -106,7 +108,7 @@ export const PROCEDURES:Procedure[]=[
    {text:'Check the PSU LED is green and show environment reports both PSUs OK.',check:c=>psuCheck(c)}],
   mistakes:['Pulling the only working PSU.','Mixing airflow directions (triggers overheating alarms).','Both PSUs on the same PDU — no feed redundancy.'],
   triggers:['psu','power supply','hot-swap psu','insert psu'],check:psuCheck,
-  notesFor:d=>{const s=specFor(d)?.psu;return s?[`${d.name}: ${s.slots} PSU slot(s)${s.redundancy?`, ${s.redundancy}`:''}${s.fixed?' (fixed — not field-replaceable)':''}.`]:[];}},
+  notesFor:d=>{const s=specFor(d)?.psu,c=psuShow(d);return [...(s?[`${d.name}: ${s.slots} PSU slot(s)${s.redundancy?`, ${s.redundancy}`:''}${s.fixed?' (fixed — not field-replaceable)':''}.`]:[]),...(c?[`${d.name}: check the power supplies with "${c}".`]:[])];}},
  {id:'fan-swap',title:'Swap a fan tray',category:'Hardware',summary:'Replace a failed hot-swap fan tray while the device runs.',
   tools:['Replacement fan tray (same airflow)','ESD wrist strap'],safety:['Have the new tray ready — most chassis allow only 1–3 minutes without a tray before thermal shutdown (check the guide).','Keep hair and fingers away from spinning blades.'],
   steps:[{text:'Identify the failed tray: amber FAN LED, show environment fan.'},{text:'Unpack the replacement and confirm the airflow direction matches the other trays.'},

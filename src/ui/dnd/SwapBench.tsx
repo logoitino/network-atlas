@@ -26,7 +26,7 @@ function poseFor(part:SwapPart,stage:string,latch?:string):PartPose{
 /** Insertion wording: the pose tips describe removal, so arriving at a stage while inserting needs its own action. */
 const INSERT_TIP:Record<SwapPart,Record<string,string>>={
  optic:{sliding:'Remove the dust plugs, check the optic matches the fibre (SR = multimode, LR/FR = single-mode) and slide it straight into the cage until it clicks.',unlatched:'Close the bail clasp (or release the pull-tab) to lock the module.','cable-out':'Mate the cleaned fibre: push the LC/MPO in until the latch clicks.',seated:'Seated and latched; watch the port LED for link.'},
- psu:{sliding:'Match the airflow colour, support the PSU and slide it in on its guides.',unlatched:'Push until it seats in the backplane — the latch clicks / lever closes / thumbscrews tighten.','cord-out':'Plug the power cord in and close the retention clip.',seated:'PSU LED green: confirm with show environment power.'},
+ psu:{sliding:'Match the airflow colour, support the PSU and slide it in on its guides.',unlatched:'Push until it seats in the backplane — the latch clicks / lever closes / thumbscrews tighten.','cord-out':'Plug the power cord in and close the retention clip.',seated:'PSU LED green: confirm it in the power-supply status (e.g. "show environment power" on IOS / NX-OS / EOS, "show chassis environment" on Junos).'},
  fan:{sliding:'Match the airflow direction and slide the fan module in.',unlatched:'Push until the release latch clicks.',seated:'Rotors spin up; status LED green.'},
  module:{sliding:'Slide the new card in on its guides, supporting it underneath.','ejectors-open':'Close both ejector levers to seat it, then tighten the captive screws.',seated:'Card powers up (OIR); status LED green.'},
 };

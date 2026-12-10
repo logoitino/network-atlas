@@ -69,7 +69,7 @@ const LINES:R[]=[
  [/^switchport trunk native vlan|^vlan trunk native/,'Untagged frames on the trunk land in this VLAN — use an unused one, the same on both ends.'],
  [/^switchport nonegotiate/,'Stop DTP: the port will not try to negotiate a trunk on its own.'],
  [/^spanning-tree mode/,'Choose the spanning-tree version — rapid versions converge in seconds instead of 30–50 s.'],
- [/^spanning-tree vlan .* (root|priority)|^spanning-tree vlan-id|^set protocols (rstp|vstp|mstp) .*bridge-priority/,'Make this switch the spanning-tree root, so traffic takes the paths you designed.'],
+ [/^spanning-tree vlan .* (root|priority)|^spanning-tree vlan-id|^spanning-tree mst \d+ (root|priority)|^set protocols (rstp|vstp|mstp) .*bridge-priority/,'Make this switch the spanning-tree root, so traffic takes the paths you designed.'],
  [/^spanning-tree portfast|edge$/,'Edge port: skip the 30 s listening/learning wait for end devices.'],
  [/^spanning-tree bpduguard|bpdu-block|bpdu-guard/,'Shut this port if a switch is plugged in — protects against loops and rogue roots.'],
  [/^switchport port-security/,'Limit how many devices (MAC addresses) may use this port.'],

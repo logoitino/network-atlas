@@ -114,3 +114,28 @@ test('from scratch — home: the Wi-Fi router serves HOME + HOME-GUEST itself; g
  assert.match(ga.ip??'',/^192\.168\.30\./);assert.ok(rt.ping(b,g.id,'8.8.8.8',{count:2}).ok,'guest reaches the internet');
  assert.ok(!rt.ping(b,g.id,pa.ip!,{count:2}).ok,'guest cannot reach the home LAN');
  assert.ok(!r.titles.some(t=>t.includes(sw.name)),'no step for the unmanaged switch');assert.equal(sw.portProfiles,undefined);});
+
+test('engine-protocols-3: the redundant-gateway build step names the protocol its own CLI configures (HSRP on Cisco, VRRP on Junos, VSX active gateway on AOS-CX)',()=>{
+ const want:Record<string,{label:RegExp;cli:RegExp}>={cisco:{label:/HSRP/,cli:/standby \d+ ip|hsrp \d+/},juniper:{label:/VRRP/,cli:/vrrp-group \d+ virtual-address/},aruba:{label:/VSX active gateway/,cli:/active-gateway ip/}};
+ for(const [vendor,w] of Object.entries(want)){const b=unconfigured('enterprise',vendor as Vendor);const steps=buildPlan(b).steps.filter(s=>/^build:gw:/.test(s.id)&&(s.cli?.[0]?.lines??[]).some(l=>w.cli.test(l)));
+  assert.ok(steps.length,`${vendor}: a redundant gateway step`);
+  for(const s of steps){assert.match(s.title,w.label,`${vendor}: ${s.title}`);assert.match(s.why,w.label,`${vendor}: ${s.why}`);if(vendor!=='cisco'){assert.doesNotMatch(s.title,/HSRP/,`${vendor}: ${s.title}`);assert.doesNotMatch(s.why,/HSRP/,`${vendor}: ${s.why}`);}}}});
+
+test('checker follow-up: on Arista (EOS defaults to MSTP) the build plan roots the tree with the MST instance, never the no-op per-VLAN form or the IOS spelling',()=>{
+ const b=unconfigured('enterprise','arista' as Vendor);const lines=buildPlan(b).steps.flatMap(s=>(s.cli??[]).flatMap(c=>c.lines));
+ const stp=lines.filter(l=>/^spanning-tree (vlan|mst) .*priority/.test(l));
+ assert.ok(stp.length,'an Arista build plan pins the STP root');
+ for(const l of stp)assert.match(l,/^spanning-tree mst 0 priority \d+$/,`EOS MSTP root line: ${l}`);
+});
+
+test('checker B1: a build step\'s Apply leaves the same root line in running-config that its CLI types (EOS MST, IOS)',async()=>{
+ const {runningConfig}=await import('../src/cli/ios.ts');
+ for(const vendor of ['arista','cisco'] as const){const b=unconfigured('enterprise',vendor as Vendor);
+  for(const s of buildPlan(b).steps){const root=(s.cli??[]).flatMap(c=>c.lines).find(l=>/^spanning-tree (vlan|vlan-id|mst) \S+ priority \d+$/.test(l));if(!root||!s.apply)continue;
+   const after=s.apply(b),dev=after.devices.find(d=>JSON.stringify(d.net?.stp??null)+JSON.stringify(d.net?.mst??null)+JSON.stringify(d.net?.stpVlan??null)!==JSON.stringify(b.devices.find(o=>o.id===d.id)?.net?.stp??null)+JSON.stringify(b.devices.find(o=>o.id===d.id)?.net?.mst??null)+JSON.stringify(b.devices.find(o=>o.id===d.id)?.net?.stpVlan??null))!;assert.ok(dev,`${vendor}: ${s.title} changes a switch's STP`);
+   // compare per VLAN / instance, not text: IOS prints one line per VLAN where the step typed a list
+   const exp=(l:string)=>l.split(',').flatMap(r=>{const [a,z]=r.split('-').map(Number);return Array.from({length:(z??a)-a+1},(_,i)=>a+i);});
+   const cfg=runningConfig(dev).split('\n'),m=root.match(/^spanning-tree (vlan|vlan-id|mst) (\S+) priority (\d+)$/)!;
+   const have=new Map<string,string>();for(const l of cfg){const x=l.match(/^spanning-tree (vlan|vlan-id|mst) (\S+) priority (\d+)$/);if(x)for(const v of exp(x[2]))have.set(`${x[1]==='mst'?'mst':'vlan'}:${v}`,x[3]);}
+   for(const v of exp(m[2]))assert.equal(have.get(`${m[1]==='mst'?'mst':'vlan'}:${v}`),m[3],`${vendor} ${dev.name}: after Apply running-config gives ${m[1]} ${v} priority ${m[3]} (step types "${root}")`);}}
+});

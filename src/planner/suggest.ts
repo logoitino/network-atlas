@@ -3,23 +3,27 @@
    add-device action (or opens the planner for a whole-network design). */
 import {at,ports,type Board,type Cable,type Device} from '../board.ts';
 import {linkDetail} from '../hardware.ts';
-import {portMaxRate} from '../portTelemetry.ts';
+import {poeBudget,portMaxRate} from '../portTelemetry.ts';
 import {portProfile} from '../switching.ts';
+import {stpPriority} from '../net/topology.ts';
 import {rackPower} from '../power.ts';
 import {deviceModelLabel} from '../references.ts';
 import {deviceRole} from '../roles.ts';
 import type {NetworkTier} from './types.ts';
 import {factoryName,configurableByCli} from './guide.ts';
+import {PD_W,PD_CLASS,HEADROOM,POE_HEADROOM_WHY,pseWattsFor,poeNeed,poeFits} from './poe.ts';
+import {apCountFor,apRuleWhy} from './wifi.ts';
 
 export type PlannerSuggestion={id:string;tier:NetworkTier;title:string;detail:string;action?:{kind:'add-device';deviceKind:string;modelKey:string}|{kind:'open-planner';tier:NetworkTier}};
 
 const HOST=new Set(['workstation','server','ap','phone']);
 const NET=new Set(['switch','router','firewall']);
-const POE_W:Record<string,number>={'c9200l-24p-4x':370,'c9300-48p':437,'ex4300-48p':900,'cx6300m-48p':740};
-const DRAW_W:Record<string,number>={cw9166i:25.5,'ap-635':21.6,'cp-8841':6.5};
+/* PoE: the switch budget is the one Capacity uses (portTelemetry poeBudget) and it is spent in PSE class watts with poe.ts's one
+   headroom rule — never device draw, never a second threshold (audit A306/A308). How many fit on a C9200L-24P (370 W, one PSU): */
+const fitIn=(budgetW:number,model:string)=>Math.floor(budgetW*HEADROOM/pseWattsFor(PD_W[model],PD_CLASS[model]));
+const C9200L_W=370;
 const META_SW=/^(wedge|minipack|backpack|arista)/;
 const isFabricSwitch=(d:Device)=>d.kind==='switch'&&(META_SW.test(String(d.modelKey??''))||Boolean(d.reference));
-const model=(d:Device)=>String(d.reference??d.modelKey??d.kind);
 const label=(d:Device)=>deviceModelLabel(d);
 
 type View={b:Board;peers:Map<string,{cable:Cable;port:string;peer:Device;peerPort:string}[]>};
@@ -106,12 +110,13 @@ function suggestionsForRaw(b:Board,opts:{tier?:NetworkTier}={}):PlannerSuggestio
  if(hosts.some(h=>h.net?.host?.mode==='dhcp')&&!devs.some(d=>d.net?.dhcpPools?.length))add({id:'no-dhcp',tier,title:'DHCP clients but no DHCP server',detail:'Create one ip dhcp pool per VLAN on the gateway (or a central server reached with ip helper-address); otherwise clients fall back to 169.254.x.x and cannot route.'});
  // ---- PoE and access
  for(const ap of [...aps,...phones]){const l=links(v,ap.id)[0];if(!l)continue;const sw=l.peer;
-  if(!(model(sw) in POE_W))add({id:'no-poe',tier,title:`${ap.kind==='ap'?'APs':'IP phones'} need PoE: ${sw.name} supplies none`,detail:`${label(sw)} has no PoE. Plug ${ap.name} into a PoE+ access switch — the C9200L-24P supplies 370 W, enough for about 14 Wi-Fi 6E APs or 50 phones — or add a PoE injector.`,action:{kind:'add-device',deviceKind:'switch',modelKey:'c9200l-24p-4x'}});}
- for(const sw of switches){const budget=POE_W[model(sw)];if(!budget)continue;const draw=links(v,sw.id).reduce((s,l)=>s+(DRAW_W[String(l.peer.modelKey)]??0),0);
-  if(draw>budget*0.9)add({id:`poe-budget-${sw.id}`,tier,title:`${sw.name} PoE budget nearly exhausted (${Math.round(draw)} of ${budget} W)`,detail:'When the budget runs out the switch denies power to the lowest-priority ports. Add a second PSU, spread APs across switches, or use a higher-budget model.'});}
+  if(poeBudget(sw)===undefined)add({id:'no-poe',tier,title:`${ap.kind==='ap'?'APs':'IP phones'} need PoE: ${sw.name} supplies none`,detail:`${label(sw)} has no PoE. Plug ${ap.name} into a PoE+ access switch — the C9200L-24P supplies ${C9200L_W} W, enough for ${fitIn(C9200L_W,'cw9166i')} Wi-Fi 6E APs (${pseWattsFor(PD_W.cw9166i,PD_CLASS.cw9166i)} W reserved each) or ${fitIn(C9200L_W,'cp-8841')} phones within the ${Math.round(HEADROOM*100)} % headroom rule — or add a PoE injector.`,action:{kind:'add-device',deviceKind:'switch',modelKey:'c9200l-24p-4x'}});}
+ for(const sw of switches){const budget=poeBudget(sw);if(!budget)continue;
+  const need=poeNeed(links(v,sw.id).map(l=>({what:l.peer.name,n:1,pdEach:PD_W[String(l.peer.modelKey)]??0,cls:PD_CLASS[String(l.peer.modelKey)]}))),fit=poeFits(need,budget);
+  if(!fit.ok)add({id:`poe-budget-${sw.id}`,tier,title:`${sw.name} PoE budget nearly exhausted (${need.pseW} W reserved of ${budget} W)`,detail:`${fit.detail}: past the ${Math.round(HEADROOM*100)} % headroom rule (${POE_HEADROOM_WHY}). When the budget runs out the switch denies power to the lowest-priority ports. Add a second PSU, spread APs across switches, or use a higher-budget model.`});}
  for(const sw of switches){const used=links(v,sw.id).length,total=ports(sw).length;
   if(total>=8&&used/total>=0.9)add({id:`access-full-${sw.id}`,tier,title:`${sw.name} is ${Math.round(used/total*100)} % full`,detail:'Plan access switches at about 80 % fill so moves, adds and new APs do not need a new switch at short notice.',action:{kind:'add-device',deviceKind:'switch',modelKey:String(sw.modelKey??'c9300-48p')}});}
- if(pcs.length>=10&&!aps.length&&tier!=='data-center')add({id:'no-wifi',tier,title:`${pcs.length} users and no Wi-Fi`,detail:'Plan about one AP per 25 users (and per ~2,500 ft²) on PoE+ ports with a trunk carrying the SSID VLANs.',action:{kind:'add-device',deviceKind:'ap',modelKey:'cw9166i'}});
+ if(pcs.length>=10&&!aps.length&&tier!=='data-center')add({id:'no-wifi',tier,title:`${pcs.length} users and no Wi-Fi`,detail:`${pcs.length} users need about ${apCountFor(pcs.length).aps} AP${apCountFor(pcs.length).aps===1?'':'s'}: ${apRuleWhy()}. Connect APs to PoE+ ports on a trunk carrying the SSID VLANs.`,action:{kind:'add-device',deviceKind:'ap',modelKey:'cw9166i'}});
  // ---- Redundancy and loops
  const netDevs=devs.filter(d=>NET.has(d.kind));
  for(const sw of switches){if(isFabricSwitch(sw))continue;const hostLinks=links(v,sw.id).filter(l=>HOST.has(l.peer.kind)),up=links(v,sw.id).filter(l=>NET.has(l.peer.kind));
@@ -122,7 +127,10 @@ function suggestionsForRaw(b:Board,opts:{tier?:NetworkTier}={}):PlannerSuggestio
  const pairs=new Map<string,Cable[]>();for(const c of b.cables){const x=at(b,c.a.device),y=at(b,c.b.device);if(x?.kind!=='switch'||y?.kind!=='switch')continue;const k=[x.id,y.id].sort().join('|');pairs.set(k,[...(pairs.get(k)??[]),c]);}
  for(const [k,cs] of pairs)if(cs.length>=2&&cs.some(c=>!at(b,c.a.device)?.net?.ifaces?.[c.a.port]?.channelGroup||!at(b,c.b.device)?.net?.ifaces?.[c.b.port]?.channelGroup)&&!cs.every(c=>at(b,c.a.device)?.net?.ifaces?.[c.a.port]?.routed)){const [a,z]=k.split('|').map(id=>at(b,id)!);add({id:`lacp-${k}`,tier,title:`${cs.length} parallel links ${a.name} ↔ ${z.name} without EtherChannel`,detail:'Spanning tree blocks all but one parallel link. Bundle them (channel-group N mode active) so LACP forwards on every member and survives a member failure.'});}
  const l2=switches.filter(s=>!isFabricSwitch(s));
- if(l2.length>=3&&!l2.some(s=>s.net?.stp?.priority!==undefined||Object.keys(s.net?.stpVlan??{}).length))add({id:'stp-root',tier,title:'Spanning-tree root is left to chance',detail:'With default priorities the switch with the lowest MAC becomes root — often an old access switch. Set priority 4096 on the core/distribution switch (and 8192 on its partner) so traffic takes the intended paths.'});
+ /* pinned = some VLAN it carries elects with a non-default priority, by the engine's rule (stpPriority): an MST priority counts,
+    a per-VLAN priority on an MST bridge (EOS default, `spanning-tree mode mst`) does not (checker N6) */
+ const pinned=(s:Device)=>{const n=s.net;return [...new Set([1,...Object.keys(n?.vlans??{}),...Object.keys(n?.stpVlan??{}),...Object.values(n?.mst?.instances??{}).flat()].map(Number))].some(v=>stpPriority(s,v).prio!==32768);};
+ if(l2.length>=3&&!l2.some(pinned))add({id:'stp-root',tier,title:'Spanning-tree root is left to chance',detail:'With default priorities the switch with the lowest MAC becomes root — often an old access switch. Set priority 4096 on the core/distribution switch (and 8192 on its partner) so traffic takes the intended paths.'});
  const routers=devs.filter(d=>d.kind==='router'||d.kind==='firewall'||(d.kind==='switch'&&d.net?.ipRouting));
  if(routers.length>=3&&!routers.some(d=>d.net?.ospf||d.net?.bgp))add({id:'no-igp',tier,title:`${routers.length} routing devices with no dynamic routing`,detail:'Static routes do not scale and do not reroute around failures. Run OSPF (area 0, loopback router IDs, /31 point-to-point links) between L3 devices.'});
  const gateways=switches.filter(s=>s.net?.ipRouting&&Object.keys(s.net?.svis??{}).length>1);

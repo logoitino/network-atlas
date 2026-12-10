@@ -21,6 +21,7 @@ import {stackOf} from '../net/topology.ts';
 import * as S from './show.ts';
 import {bgpNeighbors} from '../net/features.ts';
 import type {CliSession,CliResult} from './ios.ts';
+import {hsrpState} from './ios.ts';
 
 export const junosPrompt=(d:Device,s:CliSession)=>`admin@${hostLabel(d)}${s.mode==='config'?'#':'>'}`;
 const ifn=(d:Device,p:string)=>cliName(d,p);
@@ -308,6 +309,16 @@ const OPS:[RegExp,(b:Board,d:Device,m:RegExpMatchArray,s:CliSession,rt?:NetRunti
  [/^sh(o(w)?)? conf\S*$/,(_b,d)=>`## Last commit: ${new Date().toISOString().replace('T',' ').slice(0,19)} UTC by admin\nversion 23.4R1.9;\n${renderTree(junosSet(d))}`],
  [/^sh(o(w)?)? conf\S* \| display set$/,(_b,d)=>junosSet(d).join('\n')],
  [/^sh(o(w)?)? ver\S*$/,(_b,d)=>[`fpc0:`,'--------------------------------------------------------------------------',`Hostname: ${hostLabel(d)}`,`Model: ${pidOf(d).toLowerCase()}`,`Junos: ${runningImage(d)?.version??'23.4R2.13'}`,`JUNOS OS Kernel 64-bit  [${(runningImage(d)?.compiled??'2024-04-12').replace(/-/g,'')}.f2b7de6_builder_stable]`].join('\n')],
+ /* cli-vendors-2: `show spanning-tree bridge|interface` — the commands the Junos coach tip and the Failure lab name — from the engine's single RSTP instance */
+ [/^sh(o(w)?)? spanning-tree bridge$/,(b,d,_m,_s,rt)=>{if(d.kind!=='switch')return 'warning: spanning-tree subsystem not running - not needed by configuration.';const x=S.stpInstance(b,d,rt);const self=x.root.id===d.id;
+  return ['STP bridge parameters','Routing instance name               : GLOBAL','Enabled protocol                    : RSTP',`  Root ID                           : ${x.rootPrio}.${x.mac(x.root)}`,...(self?[]:[`  Root cost                         : ${x.rootPort?.cost??0}`,`  Root port                         : ${x.rootPort?ifn(d,x.rootPort.port):''}`]),'  Hello time                        : 2 seconds','  Maximum age                       : 20 seconds','  Forward delay                     : 15 seconds',`  Message age                       : ${self?0:1}`,'  Number of topology changes        : 1','  Time since last topology change   : 754 seconds','  Local parameters',`    Bridge ID                       : ${x.myPrio}.${x.mac(d)}`,'    Extended system ID              : 0'].join('\n');}],
+ [/^sh(o(w)?)? spanning-tree interface$/,(b,d,_m,_s,rt)=>{if(d.kind!=='switch')return 'warning: spanning-tree subsystem not running - not needed by configuration.';const x=S.stpInstance(b,d,rt);const id=(p:string)=>`128:${ports(d).indexOf(p)+490}`;
+  return ['','Spanning tree interface parameters for instance 0','','Interface                  Port ID    Designated         Designated         Port    State  Role','                                        port ID           bridge ID          Cost',...x.rows.map(r=>`${ifn(d,r.port).padEnd(27)}${id(r.port).padEnd(11)}${id(r.port).padStart(10)}   ${`${r.role==='designated'?x.myPrio:x.rootPrio}.${(r.role==='designated'?x.mac(d):x.mac(x.root)).replace(/:/g,'')}`.padEnd(19)}${String(r.cost).padStart(5)}    ${(r.state==='forwarding'?'FWD':r.state==='disabled'?'DIS':'BLK').padEnd(7)}${({root:'ROOT',designated:'DESG',alternate:'ALT',disabled:'DIS'} as Record<string,string>)[r.role]??r.role.toUpperCase()}`)].join('\n');}],
+ /* cli-vendors-3/5: `show vrrp summary` (intents.ts / build.ts / the dual-ISP drills) — groups on irb units, elected across the peers like HSRP */
+ [/^sh(o(w)?)? vrrp( summary)?$/,(b,d,_m,_s,rt)=>{const rows=hsrpState(b,d,rt);return ['Interface     State       Group   VR state VR Mode   Type   Address',...rows.flatMap(r=>{const v=r.iface.replace(/^vlan\s*/i,'');const ip=extOf(d).svis?.[v]?.ip??'';return [`${`irb.${v}`.padEnd(14)}up    ${String(r.group).padStart(11)}   ${(r.state==='Active'?'master':r.state==='Standby'?'backup':'init').padEnd(9)}Active    lcl    ${ip}`,`${' '.repeat(53)}vip    ${r.vip}`];})].join('\n');}],
+ /* cli-vendors-5: `show dhcp server binding` — leases handed out from this switch's address-assignment pools (JDHCPD) */
+ [/^sh(o(w)?)? dhcp server binding$/,(b,d)=>{const pools=extOf(d).dhcpPools??[];const ls=b.devices.filter(x=>x.id!==d.id&&x.net?.lease&&pools.some(p=>p.network&&inSubnet(x.net!.lease!.ip,p.network,p.mask)));const irb=(ip:string)=>{const v=Object.entries(extOf(d).svis??{}).find(([,s])=>s.ip&&s.mask&&inSubnet(ip,s.ip,s.mask))?.[0];return v?`irb.${v}`:'';};
+  return ['IP address        Session Id  Hardware address   Expires     State      Interface',...ls.map((x,i)=>`${x.net!.lease!.ip.padEnd(18)}${String(i+1).padEnd(12)}${fmtMac(portStat(b,x,ports(x)[0]).mac).padEnd(19)}${'86353'.padEnd(12)}BOUND      ${irb(x.net!.lease!.ip)}`)].join('\n');}],
  [/^sh(o(w)?)? chassis environment$/,(b,d)=>P.junosChassisEnv(b,d)],
  [/^sh(o(w)?)? chassis alarms$/,(b,d)=>P.junosAlarms(b,d)],
  [/^sh(o(w)?)? system alarms$/,(b,d)=>P.junosAlarms(b,d)],

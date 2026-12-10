@@ -46,6 +46,11 @@ export function BottomDock({tab,setTab,onClose,height,setHeight,badges,children,
  const style=floating?{position:'fixed' as const,left:win.x,top:win.y,width:win.w,height:win.h}:minimized?{height:'auto'}:{height:`max(120px, min(${Math.round(height)}px, 50vh, calc(100vh - 360px)))`};
  /* Esc minimizes the dock when it is what you are working in (focus inside it, or your last click was in it) */
  const ref=useRef<HTMLElement|null>(null),lastIn=useRef(false),escIdleRef=useRef(escIdle);escIdleRef.current=escIdle;
+ /* publish live docked height as --ws-dock so bottom-anchored overlays (tool rail, guide pill) lift cleanly above the dock */
+ useEffect(()=>{const el=ref.current,m=el?.closest('main.builder') as HTMLElement|null;if(!el||!m)return;
+  const sync=()=>m.style.setProperty('--ws-dock',floating?'0px':`${Math.round(el.getBoundingClientRect().height)}px`);
+  sync();const ro=new ResizeObserver(sync);ro.observe(el);
+  return()=>{ro.disconnect();m.style.setProperty('--ws-dock','0px');};},[floating]);
  useEffect(()=>{const down=(e:PointerEvent)=>{lastIn.current=Boolean(ref.current&&e.target instanceof Node&&ref.current.contains(e.target));};
   const key=(e:KeyboardEvent)=>{if(e.key!=='Escape'||!ref.current)return;const el=document.activeElement;const inside=el&&ref.current.contains(el);
    const onMap=!inside&&!lastIn.current&&(!el||el===document.body||Boolean((el as HTMLElement).closest?.('.map-stage,.builder-diagram,.scene,main.builder'))&&!(el as HTMLElement).closest?.('input,textarea,select,[contenteditable],.terminal,.xterm,.dock-inspector'));

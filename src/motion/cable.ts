@@ -3,6 +3,9 @@
    Values are typical datasheet figures (TIA-568.2-D patch cords, Corning/Panduit fibre cordage, SFF-8665
    twinax) used as teaching approximations. */
 import {CABLE_TYPES,type CableType} from '../cabling.ts';
+import {minBendM} from '../cableSpec.ts';
+/** Fibre cords bend to the cable spec's minimum (one source with the 3D bend warning and the tooltip). */
+const bendMm=(t:CableType)=>Math.round(minBendM(t)*10000)/10;
 
 export type ConnectorFamily='rj45'|'rj45-shielded'|'lc-duplex'|'sc-apc'|'mpo'|'sfp-dac'|'qsfp-dac'|'osfp-dac'|'qsfp-aoc'|'c13'|'c19'|'nema'|'console-rj45'|'usb-c'|'stack';
 export interface CableMech{connector:ConnectorFamily;diameterMm:number;minBendMm:number;stiffness:number;color:string;label:string;
@@ -22,10 +25,10 @@ export function cableMech(t:CableType):CableMech{
  if(/aoc/.test(t))return {connector:'qsfp-aoc',diameterMm:3,minBendMm:30,stiffness:.35,color:'#00a3a1',label,medium:'aoc',procedure:'Active optical cable: transceivers are bonded to the fibre — no cleaning needed at the ends, but respect the 30 mm bend radius; a kink is a dead cable.'};
  if(/mpo/.test(t))return {connector:'mpo',diameterMm:3,minBendMm:30,stiffness:.3,color:/os2/.test(t)?'#f5d100':/om5/.test(t)?'#7ac142':'#00a3a1',label,medium:'fibre',
   procedure:'MPO: inspect and clean both ferrules (12/16/24 fibres) before mating, align the key (up/up for Type B), check polarity A/B/C and push until it latches. Never look into a lit MPO.'};
- if(/sc-apc/.test(t))return {connector:'sc-apc',diameterMm:3,minBendMm:30,stiffness:.25,color:'#f5d100',label,medium:'fibre',procedure:'SC/APC (green): angled 8° polish — never mate with a blue UPC connector. Inspect and clean, then push until the body clicks.'};
+ if(/sc-apc/.test(t))return {connector:'sc-apc',diameterMm:3,minBendMm:bendMm(t),stiffness:.25,color:'#f5d100',label,medium:'fibre',procedure:'SC/APC (green): angled 8° polish — never mate with a blue UPC connector. Inspect and clean, then push until the body clicks.'};
  if(/lc/.test(conn.toLowerCase())||/om\d|os2/.test(t)){const sm=/os2/.test(t),om=t.match(/om(\d)/)?.[1];
-  return {connector:'lc-duplex',diameterMm:t.includes('armored')?6:2,minBendMm:t.includes('armored')?60:t.startsWith('om')?7.5:10,stiffness:t.includes('armored')?.7:.22,color:sm?'#f5d100':om==='3'||om==='4'?'#00a3a1':om==='5'?'#7ac142':'#00a3a1',label,medium:'fibre',
-   procedure:`Fibre: inspect & clean both ends before mating (one-click cleaner, then scope). Check Tx→Rx polarity, ${sm?'use single-mode (yellow) with LR/FR optics':'use multimode with SR optics'}, push the LC duplex until the latch clicks. Keep bends above ${t.startsWith('om')?'7.5':'10'} mm.`};}
+  return {connector:'lc-duplex',diameterMm:t.includes('armored')?6:2,minBendMm:t.includes('armored')?60:bendMm(t),stiffness:t.includes('armored')?.7:.22,color:sm?'#f5d100':om==='3'||om==='4'?'#00a3a1':om==='5'?'#7ac142':'#00a3a1',label,medium:'fibre',
+   procedure:`Fibre: inspect & clean both ends before mating (one-click cleaner, then scope). Check Tx→Rx polarity, ${sm?'use single-mode (yellow) with LR/FR optics':'use multimode with SR optics'}, push the LC duplex until the latch clicks. Keep bends above ${bendMm(t)} mm.`};}
  const shielded=/sftp|cat8/.test(t),slim=t.includes('slim');
  return {connector:shielded?'rj45-shielded':'rj45',diameterMm:slim?3.8:t.startsWith('cat5e')?5.2:t.startsWith('cat6a')||t.startsWith('cat8')?7.2:6,minBendMm:slim?15:t.startsWith('cat6a')||t.startsWith('cat8')?29:24,stiffness:t.startsWith('cat6a')||t.startsWith('cat8')?.5:slim?.18:.35,color:'#2b6cb0',label,medium:'copper',
   procedure:`Copper: press the RJ-45 in until the latch clicks, then tug gently to confirm. Keep the bend radius ≥4× the jacket (${slim?'~15':t.startsWith('cat6a')?'~29':'~24'} mm) and stay under 100 m channel length${shielded?'; shielded cords need a bonded rack to drain the shield':''}.`};

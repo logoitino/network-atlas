@@ -185,6 +185,14 @@ export const portfastOn=(d:Device,p:string)=>{const ic=d.net?.ifaces?.[p];if(ic?
 export const bpduGuardOn=(d:Device,p:string)=>{const ic=d.net?.ifaces?.[p];if(ic?.bpduguard!==undefined)return !!ic.bpduguard;return !!d.net?.stpDefaults?.bpduguard&&portfastOn(d,p);};
 /** MST: instance carrying a VLAN (0 = IST) */
 export const mstInstance=(d:Device,v:number)=>{const m=d.net?.mst;if(!m)return 0;for(const [k,vs] of Object.entries(m.instances??{}))if(vs.includes(v))return Number(k);return 0;};
+/** MST bridge: `spanning-tree mode mst(p)`, or EOS with no mode — Arista's default is MSTP, as show / running-config print it
+    (checker F3). On an MST bridge `spanning-tree vlan(-id) N priority` is stored but has no effect: only MST instance priorities count. */
+export const stpIsMst=(d:Device)=>{const m=d.net?.stp?.mode as string|undefined;return m==='mst'||m==='mstp'||(m===undefined&&cliFlavor(d)==='eos');};
+/** Bridge priority (without the sys-id-ext) a switch sends for VLAN v: its MST instance's priority on MST bridges (`inst` forces one,
+    e.g. the IST at a region boundary), else the per-VLAN PVST priority. The one rule the STP election, show and the Doctor use. */
+export function stpPriority(d:Device,v:number,inst?:number):{mst:boolean;inst:number;prio:number}{const n=d.net;
+ if(stpIsMst(d)){const i=inst??mstInstance(d,v);return {mst:true,inst:i,prio:n?.mst?.priority?.[String(i)]??(i===0?n?.stp?.priority:undefined)??32768};}
+ return {mst:false,inst:v,prio:n?.stpVlan?.[String(v)]??n?.stp?.priority??32768};}
 const mstRegion=(d:Device)=>{const m=d.net?.mst;return JSON.stringify([m?.name??'',m?.revision??0,Object.entries(m?.instances??{}).sort()]);};
 export function classify(d:Device,p:string,tag:number|null):number|string{
  const pr=portProfile(d,p);
@@ -596,9 +604,9 @@ function buildStp(b:Board,links:Link[]):{stp:Map<string,StpState>;res:StpResult;
  /* per VLAN, only the links where at least one switch end could carry it (others contribute nothing for that VLAN); link order kept */
  const byVlan=new Map<number,Link[]>();for(const l of l2){const cs=new Set<number>();for(const e of [l.a,l.b])if(e.dev.kind==='switch'&&isL2Port(e.dev,e.port))for(const v of carryCand(e.dev,e.port))cs.add(v);for(const v of cs){const L=byVlan.get(v);if(L)L.push(l);else byVlan.set(v,[l]);}}
  for(const v of vlans){
-  const mstMode=sws.some(d=>d.net?.stp?.mode==='mst');const regions=new Set(sws.filter(d=>d.net?.stp?.mode==='mst').map(mstRegion));
-  const bid=(br:Bridge):[number,string]=>{const n=br.rep.net;if(n?.stp?.mode==='mst'){const inst=regions.size>1?0:mstInstance(br.rep,v); /* several MST regions: the VLAN follows the IST/CST at the boundary */
-    return [(n.mst?.priority?.[String(inst)]??(inst===0?n.stp?.priority:undefined)??32768)+inst,br.mac];}return [(n?.stpVlan?.[String(v)]??br.prio)+v,br.mac];};void mstMode;
+  const regions=new Set(sws.filter(stpIsMst).map(mstRegion));
+  /* several MST regions: the VLAN follows the IST/CST at the boundary; sys-id-ext = MST instance (MST) or VLAN (PVST) */
+  const bid=(br:Bridge):[number,string]=>{const p=stpPriority(br.rep,v,regions.size>1?0:undefined);return [p.prio+p.inst,br.mac];};
   const cmp=(x:(number|string)[],y:(number|string)[])=>{for(let i=0;i<x.length;i++){if(x[i]<y[i])return -1;if(x[i]>y[i])return 1;}return 0;};
   type E={l:Link;a:Ep;bb:Ep;A:Bridge;B:Bridge;cost:number};
   const edges:E[]=[];
@@ -1044,7 +1052,8 @@ function buildRouting(c:Ctx){
   const adj:Adj[]=[];
   for(const i of c.ifs.get(d.id)!){const me=oif.get(i.key);if(!me||isPassive(d,i))continue;
    const nbrs=[...(hears.get(i.key)??[])].filter(k=>compatible(i,me,k)).map(k=>oif.get(k)!.i);
-   const p2p=i.mask==='255.255.255.254'||i.mask==='255.255.255.255';
+   /* /31 or /32, or `ip ospf network point-to-point` on this end and every neighbor's (a one-sided network-type mismatch is not modelled: it stays broadcast) */
+   const p2p=i.mask==='255.255.255.254'||i.mask==='255.255.255.255'||(ospfP2pCfg(i)&&nbrs.every(ospfP2pCfg));
    // DR/BDR election on broadcast segments: highest priority, then highest router ID; priority 0 never elected.
    const seg=[i,...nbrs].filter(x=>prio(x)>0).sort((x,y)=>prio(y)-prio(x)||ip2n(c.rid.get(y.dev.id)!)-ip2n(c.rid.get(x.dev.id)!));
    const dr=p2p?undefined:seg[0],bdr=p2p?undefined:seg[1];
@@ -1209,6 +1218,8 @@ export function vrfRib(c:Ctx,d:Device,vrf:string):RouteEntry[]{const vt=c.vpn?.v
 const RIBN=new WeakMap<RouteEntry[],{n:number;keys:RouteEntry[];p:Uint32Array;m:Uint32Array;l:Uint8Array}>();
 function ribNum(rib:RouteEntry[]){let e=RIBN.get(rib);if(e&&e.n===rib.length&&e.keys.every((r,i)=>r===rib[i]))return e;const n=rib.length,p=new Uint32Array(n),m=new Uint32Array(n),l=new Uint8Array(n);
  for(let i=0;i<n;i++){const r=rib[i];m[i]=ip2n(r.mask);p[i]=(ip2n(r.prefix)&m[i])>>>0;l[i]=maskLen(r.mask);}e={n,keys:[...rib],p,m,l};RIBN.set(rib,e);return e;}
+/** `ip ospf network point-to-point` configured on this L3 interface (physical port or SVI). */
+export const ospfP2pCfg=(i:L3If)=>((i.kind==='svi'?i.dev.net?.svis?.[String(i.vlan)]:i.dev.net?.ifaces?.[i.port??'']) as {ospfNetwork?:string}|undefined)?.ospfNetwork==='point-to-point';
 export function lookupRoute(c:Ctx,d:Device,ip:string,src='',vrf?:string):RouteEntry|undefined{let best:RouteEntry[]=[];
  const rib=vrf?vrfRib(c,d,vrf):c.rib.get(d.id)??[];const nr=ribNum(rib),x=ip2n(ip);let bl=-1;
  for(let i=0;i<rib.length;i++){if(((x&nr.m[i])>>>0)!==nr.p[i])continue;const r=rib[i],l=nr.l[i];if(l>bl){best=[r];bl=l;}else if(l===bl&&r.code!=='L'&&best[0].code!=='L')best.push(r);}
@@ -1688,7 +1699,7 @@ for(const list of ifs.values())for(const i of list)if(i.mac)macOwners.set(i.mac,
  const c:Ctx={deadRuns,mlag,b,links,peer,stackPorts,ifs,macOwners,stp:s.stp,stpRes:s.res,vlans:s.vlans,adj:new Map(),rid:new Map(),rib:new Map(),bgpUp:new Map(),topo:'',sig,errDisabled,channels,memberUp,bgpInfo:new Map(),pvidMismatch:[],poe:poeCache.get(b)??[],phys:physCache.get(b)??[],ribOverflow:new Map(),stpOverflow:stpOverflowOut};
  for(const l of links){if(l.stack||!l.up)continue;const [x,y]=[l.a,l.b];if(x.dev.kind!=='switch'||y.dev.kind!=='switch'||!isL2Port(x.dev,x.port)||!isL2Port(y.dev,y.port))continue;const px=portProfile(x.dev,x.port),py=portProfile(y.dev,y.port);if(px.mode==='trunk'&&py.mode==='trunk'&&nativeOf(x.dev,x.port)!==nativeOf(y.dev,y.port))c.pvidMismatch.push({dev:x.dev.id,port:x.port,native:nativeOf(x.dev,x.port),peer:y.dev.id,peerPort:y.port,peerNative:nativeOf(y.dev,y.port)});}
  // PVST+ detects the mismatch from the SSTP BPDU's PVID TLV and blocks the port in both VLANs (%SPANTREE-2-RECV_PVID_ERR) instead of leaking frames
- for(const m of c.pvidMismatch){for(const [dv,pt] of [[m.dev,m.port],[m.peer,m.peerPort]] as const){const d=at(b,dv);if(!d||(d.net?.stp as {mode?:string}|undefined)?.mode==='mst')continue;
+ for(const m of c.pvidMismatch){for(const [dv,pt] of [[m.dev,m.port],[m.peer,m.peerPort]] as const){const d=at(b,dv);if(!d||stpIsMst(d))continue;
    for(const v of [m.native,m.peerNative]){if(stpOff(d,v))continue;{const row=c.stpRes.ports.find(r=>r.device===dv&&r.port===pt&&r.vlan===v);if(row){row.state='blocking';row.role='alternate';}}c.stp.set(`${dv}|${pt}|${v}`,{role:'alternate',state:'blocking',cost:0,reason:`PVID inconsistent: native VLAN ${m.native} on one end, ${m.peerNative} on the other (%SPANTREE-2-BLOCK_PVID_LOCAL) — port blocked in VLAN ${v}`});}}}
  if(!NOMEMO)c.topo=links.map(l=>l.id+(l.up?'1':'0')).join()+'|'+JSON.stringify(b.devices.filter(d=>d.kind==='switch').map(d=>[d.id,d.vlan,d.portProfiles,d.net?.ifaces,d.net?.stp]))+'|'+s.res.ports.filter(p=>p.state!=='forwarding').map(p=>p.device+p.port+p.vlan).join();
  yield 'spanning tree';

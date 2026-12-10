@@ -12,7 +12,7 @@ import {portStat,poeBudget,portMaxRate,rateLabel} from './portTelemetry.ts';
 import {realPortName} from './references.ts';
 import {cableAt,opposite} from './builderGuide.ts';
 import {powerProfile} from './power.ts';
-import {CABLE_SPEC,cableSpecLines,dacAwg} from './cableSpec.ts';
+import {CABLE_SPEC,cableSpecLines,dacAwg,FIBRE_CORD_MIN_BEND_MM,BEND_INSENSITIVE_MM} from './cableSpec.ts';
 
 export type ConnectorFamily='RJ45'|'LC'|'MPO'|'SFP'|'SFP28'|'QSFP28'|'QSFP56'|'QSFP-DD'|'DAC'|'AOC'|'USB'|'console'|'power';
 export type ConnectorImg='rj45'|'lc-duplex'|'mpo12'|'sfp-optic'|'qsfp-optic'|'dac'|'aoc'|'usb-c'|'c13'|'busbar';
@@ -22,7 +22,7 @@ type Info={name:string;family:ConnectorFamily;img:ConnectorImg;medium:string;sum
 const CLEAN='Inspect and clean every fibre end-face before mating (one-click cleaner or lint-free wipe + scope); one speck of dust can cost several dB.';
 const CAPS='Keep dust caps on unused optics, cassettes and cable ends.';
 const LABEL='Label both ends with the same ID (far device + port) before you dress the cable.';
-const BEND_FIBRE='Respect bend radius: ≥ 10× the cable diameter (≈ 30 mm for a 2 mm patch cord; bend-insensitive fibre tolerates 7.5 mm). Never zip-tie fibre tight — use hook-and-loop.';
+const BEND_FIBRE=`Respect bend radius: ≥ 10× the cable diameter and never under ${FIBRE_CORD_MIN_BEND_MM} mm for a 2 mm patch cord (TIA-568.3-D); only bend-insensitive fibre (G.657.A2) tolerates ${BEND_INSENSITIVE_MM} mm. Never zip-tie fibre tight — use hook-and-loop.`;
 const POLARITY='Keep polarity: the transmit (Tx) of one end must land on the receive (Rx) of the other (A-to-B duplex patch cords do this).';
 
 /** Per-cable-type knowledge. */
@@ -60,13 +60,13 @@ export const CABLE_INFO:Record<CableType,Info>={
   summary:'A fixed copper cable with SFP28 plugs on both ends for 10/25 Gb/s links of a few metres, typically server-to-top-of-rack.',
   specs:[['Standard','25GBASE-CR (IEEE 802.3by)'],['Speed','25 Gb/s (10 Gb/s capable)'],['Reach','up to 5 m passive (CA-25G-L with RS-FEC; 3 m CA-N without FEC)'],['Power','≈ 0.1 W per end (passive)'],['Optics','none — the plug is the transceiver']],
   why:['Inside one rack, a DAC is the cheapest, lowest-power and lowest-latency way to connect a server NIC to the TOR switch.','No optics to buy, clean or fail.'],
-  alternatives:[{option:'SR optics + OM4',tradeoff:'Any length up to 100 m and thinner cable, at the cost of two optics.'},{option:'AOC',tradeoff:'Longer (≤ 30 m), lighter cable; more power and cost.'}],
+  alternatives:[{option:'SR optics + OM4',tradeoff:'Any length up to 100 m and thinner cable, at the cost of two optics.'},{option:'AOC',tradeoff:`Longer (≤ ${QSFP_OPTICS.AOC100.reachM} m), lighter cable; more power and cost.`}], /* AOC reach from the engine table; it has no 25G AOC kind — every sub-400G AOC is rated on AOC100 (path/budget attachReach) */
   install:['Order the right length — DACs cannot be cut; coil slack loosely in the cable manager.','Push until the latch clicks; pull only on the tab.','Twinax is stiff: keep bend radius generous so the conductors are not kinked.',LABEL]},
  'qsfp28-dac':{name:'QSFP28 100G passive DAC',family:'DAC',img:'dac',medium:'8-pair twinax copper with QSFP28 plugs',
   summary:'A fixed copper cable with QSFP28 plugs for 100 Gb/s links of a few metres — RSW-to-server or switch-to-switch in one rack.',
-  specs:[['Standard','100GBASE-CR4 (IEEE 802.3bj)'],['Lanes','4 × 25 Gb/s NRZ'],['Reach','up to 5 m passive (RS-FEC)'],['Power','≈ 0.1 W per end'],['Breakout','also sold as 1×QSFP28 → 4×SFP28 (4 × 25G)']],
+  specs:[['Standard','100GBASE-CR4 (IEEE 802.3bj)'],['Lanes','4 × 25 Gb/s NRZ'],['Reach',`up to ${QSFP_OPTICS.DAC100.reachM} m passive (RS-FEC)`],['Power','≈ 0.1 W per end'],['Breakout','also sold as 1×QSFP28 → 4×SFP28 (4 × 25G)']],
   why:['A server sled sits a metre or two below its rack switch, so copper is cheapest and draws no optical power.','Meta-style racks connect multi-host server NICs to the RSW with short DACs.'],
-  alternatives:[{option:'100G-SR4 + MPO OM4',tradeoff:'Longer reach (100 m) for twice the optics cost.'},{option:'100G AOC',tradeoff:'Lighter and longer (≤ 30 m) but uses more power.'}],
+  alternatives:[{option:'100G-SR4 + MPO OM4',tradeoff:'Longer reach (100 m) for twice the optics cost.'},{option:'100G AOC',tradeoff:`Lighter and longer (≤ ${QSFP_OPTICS.AOC100.reachM} m) but uses more power.`}],
   install:['Fixed length — measure the U distance plus manager routing.','Support the weight of the cable; heavy DACs can pull a plug half out of its cage.',LABEL]},
  'qsfp56-dac':{name:'QSFP56 200G passive DAC',family:'DAC',img:'dac',medium:'Twinax copper with QSFP56 plugs',
   summary:'A 200 Gb/s copper cable (4 × 50G PAM4) for very short links between QSFP56 cages.',
@@ -76,15 +76,15 @@ export const CABLE_INFO:Record<CableType,Info>={
   install:['Keep it short (≤ 3 m) and avoid tight bends.',LABEL]},
  'qsfpdd-dac':{name:'QSFP-DD 400G passive DAC',family:'DAC',img:'dac',medium:'Twinax copper with QSFP-DD plugs (8 lanes)',
   summary:'A 400 Gb/s copper cable (8 × 50G PAM4) for links of a couple of metres between QSFP-DD cages.',
-  specs:[['Standard','400G-CR8 (QSFP-DD MSA; 8 × 50G PAM4 — simplified)'],['Lanes','8 × 50 Gb/s PAM4'],['Reach','≈ 2–2.5 m passive'],['Power','≈ 0.1 W per end']],
+  specs:[['Standard','400G-CR8 (QSFP-DD MSA; 8 × 50G PAM4 — simplified)'],['Lanes','8 × 50 Gb/s PAM4'],['Reach',`≈ 2–${QSFP_OPTICS.DAC400.reachM} m passive`],['Power','≈ 0.1 W per end']],
   why:['The cheapest 400G link when both cages are in the same rack.'],
   alternatives:[{option:'400G-DR4 / FR4 optics',tradeoff:'Room-scale reach; ≈ 10–12 W per optic.'}],
   install:['Very thick and heavy: route with a large radius and support it.',LABEL]},
  'qsfp28-aoc':{name:'QSFP28 100G active optical cable',family:'AOC',img:'aoc',medium:'Multimode fibre bundle with optics permanently attached',
   summary:'Two QSFP28 transceivers joined by built-in fibre: plug-and-play 100 Gb/s up to tens of metres.',
-  specs:[['Speed','100 Gb/s (4 × 25G, 850 nm VCSEL)'],['Reach','typically up to 30 m (some to 100 m)'],['Power','≈ 2–3 W per end'],['Connector','none exposed — nothing to clean']],
+  specs:[['Speed','100 Gb/s (4 × 25G, 850 nm VCSEL)'],['Reach',`1–${QSFP_OPTICS.AOC100.reachM} m (fixed-length SKUs; vendor-typical)`],['Power','≈ 2–3 W per end'],['Connector','none exposed — nothing to clean']],
   why:['Longer than a DAC, lighter and thinner, with no separate optics or connectors to clean.'],
-  alternatives:[{option:'DAC',tradeoff:'Cheaper and no power, but ≤ 5 m.'},{option:'SR4 + MPO trunk',tradeoff:'Structured cabling through patch panels; optics replaceable separately.'}],
+  alternatives:[{option:'DAC',tradeoff:`Cheaper and no power, but ≤ ${QSFP_OPTICS.DAC100.reachM} m.`},{option:'SR4 + MPO trunk',tradeoff:'Structured cabling through patch panels; optics replaceable separately.'}],
   install:['Fixed length; the whole cable is replaced if one end fails.','Do not pull on the fibre section; route like fibre (bend radius).',LABEL]},
  'mpo12-om4':{name:'MPO-12 OM4 multimode trunk (Type B)',family:'MPO',img:'mpo12',medium:'12-fibre 50/125 µm OM4 ribbon in one MPO ferrule',
   summary:'One connector carrying 12 multimode fibres; 100GBASE-SR4 uses 8 of them (4 transmit, 4 receive) at 850 nm.',
@@ -116,13 +116,13 @@ export const CABLE_INFO:Record<CableType,Info>={
   why:['Extends BiDi/SWDM duplex links over the same two fibres.'],alternatives:[{option:'OM4',tradeoff:'Same 850 nm reach, cheaper.'}],install:[CLEAN,POLARITY,BEND_FIBRE,CAPS]},
  'mpo16-om4':{name:'MPO-16 OM4 multimode trunk (Type B)',family:'MPO',img:'mpo12',medium:'16 multimode fibres in one ferrule (OM4)',
   summary:'The 16-fibre MPO used by 400GBASE-SR8: eight transmit and eight receive fibres.',
-  specs:[['Connector','MPO-16 (offset key)'],['Used by','400GBASE-SR8, 800G-SR8'],['Reach','70 m OM3 / 100 m OM4'],['Polarity','Type B (key-up to key-up)'],['Jacket colour','Aqua or violet (OM4)']],
+  specs:[['Connector','MPO-16 APC (offset key, 8° angled)'],['Used by','400GBASE-SR8, 800G-SR8'],['Reach','70 m OM3 / 100 m OM4'],['Polarity','Type B (key-up to key-up)'],['Jacket colour','Aqua or violet (OM4)']],
   why:['400G multimode links inside a row.'],alternatives:[{option:'400G-DR4 on MPO-12 OS2',tradeoff:'500 m on single-mode.'}],install:[CLEAN,'MPO-16 does not mate MPO-12; check the key offset.',CAPS]},
-  'os2-sc-apc':{name:'OS2 SC/APC simplex GPON drop',family:'LC',img:'lc-duplex',medium:'One 9/125 µm single-mode fibre (G.657.A2), green SC/APC connectors',
+  'os2-sc-apc':{name:'OS2 SC/APC simplex GPON drop',family:'LC',img:'lc-duplex',medium:'One 9/125 µm single-mode fibre (G.657.A2): green SC/APC in the plant and at the ONT, blue SC/UPC at the OLT optic',
   summary:'The provider\'s fibre into a home or office: one fibre from the street splitter to the ONT, carrying downstream 1490 nm and upstream 1310 nm on the same strand.',
-  specs:[['Standard','ITU-T G.984 GPON (class B+ optics)'],['Rates','2.488 Gb/s down / 1.244 Gb/s up, shared by up to 32–64 homes on the splitter'],['Reach / budget','20 km, 28 dB optical budget (class B+)'],['Connector','SC/APC, green, 8° angled polish'],['Jacket','Yellow (single-mode)']],
+  specs:[['Standard','ITU-T G.984 GPON (class B+ optics)'],['Rates','2.488 Gb/s down / 1.244 Gb/s up, shared by up to 32–64 homes on the splitter'],['Reach / budget','20 km, 28 dB optical budget (class B+)'],['Connector','SC/APC (green, 8° angled) at the splitter and ONT; SC/UPC (blue) at the OLT SFP — UPC at the OLT, APC in the plant'],['Jacket','Yellow (single-mode)']],
   why:['GPON shares one OLT port among many homes through a passive splitter: no powered gear in the street.'],alternatives:[{option:'XGS-PON (10G symmetric)',tradeoff:'Same fibre plant, newer optics.'},{option:'Cable (DOCSIS) or DSL',tradeoff:'Copper/coax, no fibre to the premises.'}],
-  install:['Never look into a lit fibre.','Keep the green APC dust cap on until you plug in.','APC only mates APC: a blue UPC connector in a green adapter loses light and can damage the end-face.','Respect the bend radius at corners; use the wall rosette.']},
+  install:['Never look into a lit fibre.','Keep the green APC dust cap on until you plug in.','The OLT SFP is SC/UPC: its end of the run is a blue SC/UPC plug; never push a green APC plug into it.','APC only mates APC: a blue UPC connector in a green adapter loses light and can damage the end-face.','Respect the bend radius at corners; use the wall rosette.']},
   'osfp-dac':{name:'OSFP 800G passive DAC',family:'DAC',img:'dac',medium:'Twinax copper, 8 × 100G PAM4 lanes',
   summary:'Copper direct-attach cable between two 800G OSFP cages in the same rack (GPU node to leaf, or switch to switch).',
   specs:[['Rate','800 Gb/s (8 × 100G PAM4)'],['Reach','≈ 1–2 m passive (approx)'],['Gauge','30 AWG ≤ 1 m, 26 AWG ≤ 2 m (approx)'],['Power','≈ 0.1 W (no optics)']],
@@ -166,7 +166,7 @@ const WHY:Record<string,string[]>={
  LX:['1G uplinks over single-mode inside a campus (10 km).'],'GPON-OLT':['The provider end of a GPON tree: one OLT port feeds up to 32–64 homes through a passive splitter.'],'GPON-ONT':['The subscriber end: an SFP-stick ONT, or the optic built into an ONT box.'],ZX:['1G links to remote sites over dark fibre without amplifiers.'],ER:['10G between buildings or metro sites up to 40 km.'],ZR:['10G metro/dark-fibre links up to 80 km.'],
  'CWDM4-2K':['Standard 2 km CWDM4 for campus/data-centre interconnect; the OCP 500 m variant is cheaper inside one hall.'],LR4:['The classic 100G 10 km duplex single-mode optic.'],ER4L:['100G metro links ~30–40 km over dark fibre (FEC needed beyond ~30 km).'],ZR4:['100G up to 80 km without external amplifiers (SOA inside the module).'],
  DR1:['Single-wavelength 100G for 500 m; the breakout partner of 400G-DR4.'],FR1:['Single-wavelength 100G for 2 km; the breakout partner of 400G-FR4/XDR4.'],BIDI40:['Re-uses existing duplex multimode (two fibres) for 40G instead of an 8-fibre MPO.'],BIDI100:['100G over existing duplex multimode LC.'],
- 'SR8-400':['400G multimode inside a row; breaks out to 8 × 50G or 2 × 200G.'],'2xSR4-800':['Two 400GBASE-SR4 multimode links from one OSFP cage (≤ 60 m OM3 / 100 m OM4).'],'2xVR4-800':['Two 400G VR4-class multimode links from one OSFP cage to GPU-node NICs in the same row (≤ 30 m OM3 / 50 m OM4).'],'2xDR4-800':['Two 400G single-mode links from one OSFP cage; the standard AI-fabric leaf/spine optic (500 m).'],'DR8-800':['One 800G link over 8 fibre pairs (500 m), or breakout to 8 × 100G DR.'],'2xFR4-800':['Two 400G 2 km duplex single-mode links from one cage (DCI inside a campus).'],'DR8-1600':['Placeholder for 1.6T (200G/lane) OSFP optics — values approximate.'],'LR4-400':['400G over 10 km duplex single-mode.'],'ZR-400':['400G data-centre interconnect over amplified DWDM (80–120 km), plugged straight into a router port.'],
+ 'SR8-400':['400G multimode inside a row; breaks out to 8 × 50G or 2 × 200G.'],'2xSR4-800':['Two 400GBASE-SR4 multimode links from one OSFP cage (≤ 60 m OM3 / 100 m OM4).'],'VR4-400':['400GBASE-VR4: the 50 m very-short-reach class (30 m OM3 / 50 m OM4-OM5) — vendor "SR4" parts such as NVIDIA MMA1Z00-NS400 are this class, not IEEE 400GBASE-SR4 (100 m).'],'VR8-800':['800GBASE-VR8: 8 × 100G multimode at the 50 m very-short-reach class (30 m OM3 / 50 m OM4-OM5); 800GBASE-SR8 reaches 100 m.'],'2xVR4-800':['Two 400G VR4-class multimode links from one OSFP cage to GPU-node NICs in the same row (≤ 30 m OM3 / 50 m OM4).'],'2xDR4-800':['Two 400G single-mode links from one OSFP cage; the standard AI-fabric leaf/spine optic (500 m).'],'DR8-800':['One 800G link over 8 fibre pairs (500 m), or breakout to 8 × 100G DR.'],'2xFR4-800':['Two 400G 2 km duplex single-mode links from one cage (DCI inside a campus).'],'DR8-1600':['Placeholder for 1.6T (200G/lane) OSFP optics — values approximate.'],'LR4-400':['400G over 10 km duplex single-mode.'],'ZR-400':['400G data-centre interconnect over amplified DWDM (80–120 km), plugged straight into a router port.'],
 };
 function modFromSpec(k:string):ModInfo{
  const s=opticSpec(k)!,q=isQsfpOptic(k)?QSFP_OPTICS[k]:undefined,reach=s.reachByFibre?Object.entries(s.reachByFibre).map(([f,m])=>`${m>=1000?`${m/1000} km`:`${m} m`} ${f}`).join(' / '):`${s.reachM} m`;
@@ -202,7 +202,7 @@ export const OPTIC_INFO:Record<OpticKind,ModInfo>={
   specs:[['Standard','400GBASE-DR4 (IEEE 802.3bs)'],['Wavelength','1311 nm'],['Reach','500 m'],['Connector','MPO-12 APC'],['Breakout','4 × 100G-DR (duplex LC)'],['Power','≈ 10 W']],
   why:['400G spine/fabric links that also need to break out to four 100G ports.'],alternatives:[{option:'400G-FR4',tradeoff:'Two fibres and 2 km; no breakout.'}],install:[CLEAN,'APC MPO only; check breakout cassette polarity.',CAPS]},
  ...Object.fromEntries((['LX','ZX','ER','ZR','CWDM4-2K','LR4','ER4L','ZR4','DR1','FR1','BIDI40','BIDI100','SR8-400','LR4-400','ZR-400','2xSR4-800','2xVR4-800','2xDR4-800','DR8-800','2xFR4-800','DR8-1600','GPON-OLT','GPON-ONT','SR4-40','LR4-40','LR1','ZRP-400','SR4-BO','DR4-BO','T1G','T10G','BX25-U','BX25-D','CWDM10','CWDM25','DWDM10T','DWDM25T'] as const).map(k=>[k,modFromSpec(k)])) as Record<'LX'|'ZX'|'ER'|'ZR'|'CWDM4-2K'|'LR4'|'ER4L'|'ZR4'|'DR1'|'FR1'|'BIDI40'|'BIDI100'|'SR8-400'|'LR4-400'|'ZR-400'|'2xSR4-800'|'2xVR4-800'|'2xDR4-800'|'DR8-800'|'2xFR4-800'|'DR8-1600'|'GPON-OLT'|'GPON-ONT'|'SR4-40'|'LR4-40'|'LR1'|'ZRP-400'|'SR4-BO'|'DR4-BO'|'T1G'|'T10G'|'BX25-U'|'BX25-D'|'CWDM10'|'CWDM25'|'DWDM10T'|'DWDM25T',ModInfo>,
- 'DAC40':{name:'QSFP+ 40G DAC plug',family:'DAC',img:'dac',summary:CABLE_INFO['qsfp28-dac'].summary,specs:[['Rate','40 Gb/s (4 × 10G)'],['Reach','≤ 5 m passive']],why:['Cheapest 40G link inside a rack.'],alternatives:[],install:CABLE_INFO['qsfp28-dac'].install},
+ 'DAC40':{name:'QSFP+ 40G DAC plug',family:'DAC',img:'dac',summary:CABLE_INFO['qsfp28-dac'].summary,specs:[['Rate','40 Gb/s (4 × 10G)'],['Reach',`≤ ${QSFP_OPTICS.DAC40.reachM} m passive (40GBASE-CR4)`]],why:['Cheapest 40G link inside a rack.'],alternatives:[],install:CABLE_INFO['qsfp28-dac'].install},
  'AEC400':{name:'400G AEC end',family:'DAC',img:'dac',summary:CABLE_INFO['qsfpdd-aec'].summary,specs:CABLE_INFO['qsfpdd-aec'].specs,why:CABLE_INFO['qsfpdd-aec'].why,alternatives:[],install:CABLE_INFO['qsfpdd-aec'].install},
  'AEC800':{name:'800G AEC end',family:'DAC',img:'dac',summary:CABLE_INFO['osfp-aec'].summary,specs:CABLE_INFO['osfp-aec'].specs,why:CABLE_INFO['osfp-aec'].why,alternatives:[],install:CABLE_INFO['osfp-aec'].install},
  'AOC400':{name:'400G AOC end',family:'AOC',img:'aoc',summary:CABLE_INFO['qsfpdd-4x100g-aoc'].summary,specs:CABLE_INFO['qsfpdd-4x100g-aoc'].specs,why:CABLE_INFO['qsfpdd-4x100g-aoc'].why,alternatives:[],install:CABLE_INFO['qsfpdd-4x100g-aoc'].install},
@@ -211,7 +211,7 @@ export const OPTIC_INFO:Record<OpticKind,ModInfo>={
  'DAC200':{name:'QSFP56 200G DAC plug',family:'DAC',img:'dac',summary:CABLE_INFO['qsfp56-dac'].summary,specs:CABLE_INFO['qsfp56-dac'].specs,why:CABLE_INFO['qsfp56-dac'].why,alternatives:CABLE_INFO['qsfp56-dac'].alternatives,install:CABLE_INFO['qsfp56-dac'].install},
  'DAC400':{name:'QSFP-DD 400G DAC plug',family:'DAC',img:'dac',summary:CABLE_INFO['qsfpdd-dac'].summary,specs:CABLE_INFO['qsfpdd-dac'].specs,why:CABLE_INFO['qsfpdd-dac'].why,alternatives:CABLE_INFO['qsfpdd-dac'].alternatives,install:CABLE_INFO['qsfpdd-dac'].install},
  'QSA28-SR':{...modFromSpec('QSA28-SR'),why:['Lets one 100G QSFP28 port serve a single 25G SFP28 peer: the QSA28 adapter carries a 25G-SR SFP28 and the port runs one lane at 25G.','The port must be set to that speed (NX-OS `speed 25000`; Junos channelizes the port).'],alternatives:[{option:'100G-SR4 + MPO→4×LC harness with breakout',tradeoff:'Serves four 25G peers from one port.'},{option:'Use a native SFP28 port',tradeoff:'No adapter, no speed config.'}]},
- /* v42 engine kinds (net/optics catalogue) */'SR4-200':modFromSpec('SR4-200'),'DR4-200':modFromSpec('DR4-200'),'SR42-400':modFromSpec('SR42-400'),'SR4-400':modFromSpec('SR4-400'),'DR4-400R':modFromSpec('DR4-400R'),'DR4P-400':modFromSpec('DR4P-400'),'XDR4-400':modFromSpec('XDR4-400'),'2xFR4-400':modFromSpec('2xFR4-400'),'SR8-800':modFromSpec('SR8-800'),'FR8-800':modFromSpec('FR8-800'),'2xLR4-800':modFromSpec('2xLR4-800'),'ZR-800':modFromSpec('ZR-800'),'ACC800':modFromSpec('ACC800'),'4WDM40':modFromSpec('4WDM40'),'2xDR4-800R':modFromSpec('2xDR4-800R'),'DR8-800R':modFromSpec('DR8-800R'),
+ /* v42 engine kinds (net/optics catalogue) */'SR4-200':modFromSpec('SR4-200'),'DR4-200':modFromSpec('DR4-200'),'SR42-400':modFromSpec('SR42-400'),'SR4-400':modFromSpec('SR4-400'),'VR4-400':modFromSpec('VR4-400'),'DR4-400R':modFromSpec('DR4-400R'),'DR4P-400':modFromSpec('DR4P-400'),'XDR4-400':modFromSpec('XDR4-400'),'2xFR4-400':modFromSpec('2xFR4-400'),'SR8-800':modFromSpec('SR8-800'),'VR8-800':modFromSpec('VR8-800'),'FR8-800':modFromSpec('FR8-800'),'2xLR4-800':modFromSpec('2xLR4-800'),'ZR-800':modFromSpec('ZR-800'),'ACC800':modFromSpec('ACC800'),'4WDM40':modFromSpec('4WDM40'),'2xDR4-800R':modFromSpec('2xDR4-800R'),'DR8-800R':modFromSpec('DR8-800R'),
  'QSA28-LR':{...modFromSpec('QSA28-LR'),why:['A 25G-LR SFP28 in a QSA28 adapter: one 25G single-mode link from a QSFP28 port (10 km).','Set the port speed to 25000.']},
  'AOC100':{name:'QSFP28 100G AOC end',family:'AOC',img:'aoc',summary:CABLE_INFO['qsfp28-aoc'].summary,specs:CABLE_INFO['qsfp28-aoc'].specs,why:CABLE_INFO['qsfp28-aoc'].why,alternatives:CABLE_INFO['qsfp28-aoc'].alternatives,install:CABLE_INFO['qsfp28-aoc'].install},
 };

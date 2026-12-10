@@ -3,6 +3,7 @@
 import {make,ports,type CableType,type Device,type Kind} from '../board.ts';
 import {jackFor} from '../panels.ts';
 import {unifiRole} from '../cli/unifi.ts';
+import {flavorOf} from '../cli/common.ts';
 import {applianceModels,type ApplianceModel,type Reference} from '../references.ts';
 import {poeBudget,poePort} from '../portTelemetry.ts';
 import type {Acl,DhcpPool,NetConfig} from '../net/types.ts';
@@ -246,7 +247,7 @@ export function planHome(req:PlanRequest):Draft{
  k.item('Internet gateway (Wi-Fi router)',gwM.kind,mk(gwM),1,gwM.modelKey==='fortigate-100f'||gwM.modelKey==='fpr-1140'?'Does NAT, firewalling, DHCP and DNS proxy in one box. The catalog has no consumer Wi-Fi router yet, so a small business firewall stands in — a home would use an ISP router or a consumer Wi-Fi 6 router.':'Consumer gateway: NAT, firewall, DHCP and DNS proxy for the house in one box.');
  k.item('ISP ONT / modem (provided by the ISP)','other',{},1,'The ISP\'s optical terminal or cable modem; it is the "ISP / Internet" node on the map and is not something you buy.');
  k.item(uniStack?'LAN switch':'LAN switch (used unmanaged)','switch',mk(swM),1,uniStack?'Adopted in UniFi Network: fans the LAN out to wired devices and powers the AP/phone over PoE.':'Plug-and-play: fans the router\'s LAN out to wired devices and powers the AP over PoE; it is never adopted, so it needs no configuration.');
- if(req.wifi)k.item(isMesh(apM)?'Wi-Fi mesh node':'Wi-Fi access point','ap',mk(apM),1,'One Wi-Fi 6E AP covers a typical home; add a second (wired backhaul) for large or multi-storey houses.');
+ if(req.wifi)k.item(isMesh(apM)?'Wi-Fi mesh node':'Wi-Fi access point','ap',mk(apM),1,`One ${isMesh(apM)?'mesh node':'access point'} covers a typical home; add a second (wired backhaul) for large or multi-storey houses.`); // no Wi-Fi generation here: the model chosen may be 6, 6E or 7
  if(req.voip)k.item('IP phone','phone',mk(m.phone),1,'Desk phone powered by PoE.');
  if(nas)k.item('NAS / home server','server',{modelKey:'r660'},1,'Static address so backups and shares always find it.');
  const pc=ids[0],laptop=ids[eps.findIndex(e=>e.name==='LAPTOP-1')]??(req.wifi?undefined:ids[1]),gIdx=eps.findIndex(e=>e.vlan===30);void 0;
@@ -274,6 +275,12 @@ export function planHome(req:PlanRequest):Draft{
 }
 
 /* ======================================================================== SMALL BUSINESS */
+/** Pin one spanning-tree root for every VLAN. EOS runs MSTP by default: there `spanning-tree vlan-id N priority` is stored but does
+    nothing and `spanning-tree priority` does not exist, so the root is MST instance 0 (`spanning-tree mst 0 priority P`), which
+    running-config prints and the engine elects on (checker N2). Elsewhere: the per-VLAN priority plus the bridge default. */
+function stpRoot(k:Kit,id:string,prio:number,vlans:number[]){const n=k.net(id);
+ if(flavorOf(k.d(id))==='eos'){n.mst={instances:{},priority:{'0':prio}};return;}
+ n.stp={priority:prio};n.stpVlan=Object.fromEntries([1,...vlans].map(v=>[String(v),prio]));}
 export function planSmall(req:PlanRequest):Draft{
  const k=new Kit(),dr=draft(k),m=campusModels(req),d=demand(req);
  let access=m.access,cap=m.accessPorts;
@@ -300,7 +307,7 @@ export function planSmall(req:PlanRequest):Draft{
  for(let i=0;i<shown;i++){
   const id=k.add('switch',`ACC-${i+1}`,xs(i),380,{...mk(access),rack});sw.push(id);
   const MG=mgVlan(req),n=k.net(id),mg=V(MG)!;n.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));n.svis={[String(MG)]:{ip:mg.sn.host(2+i),mask:mg.sn.mask,description:'management'}};
-  if(i===0){n.stp={priority:4096};n.stpVlan=Object.fromEntries([1,...vl.map(v=>v.id)].map(v=>[String(v),4096]));const l=k.link(fw,id,['cat6-ethernet'],{pa:lanPort,conZ:['RJ45']});k.trunk(id,l.pz,all);k.run('Firewall LAN','ACC-1',l.type,'802.1Q trunk carrying every VLAN to the firewall subinterfaces (router-on-a-stick).');}
+  if(i===0){stpRoot(k,id,4096,vl.map(v=>v.id));const l=k.link(fw,id,['cat6-ethernet'],{pa:lanPort,conZ:['RJ45']});k.trunk(id,l.pz,all);k.run('Firewall LAN','ACC-1',l.type,'802.1Q trunk carrying every VLAN to the firewall subinterfaces (router-on-a-stick).');}
   else{
    const links=req.redundancy==='none'?1:2;
    for(let j=0;j<links;j++){
@@ -392,7 +399,7 @@ function block(k:Kit,dr:Draft,req:PlanRequest,o:{name:string;gwModel:M;rack:stri
  const gws:string[]=[],mid=(o.x0+o.x1)/2;
  for(let i=0;i<o.pairs;i++){
   const id=k.add('switch',`${o.name}-${i+1}`,o.pairs===1?mid:mid+(i===0?-1:1)*Math.min(220,(o.x1-o.x0)/4),o.yGw,{...mk(o.gwModel),rack:o.rack});gws.push(id);
-  const n=k.net(id);n.ipRouting=true;n.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));n.svis={};n.stp={priority:i===0?4096:8192};n.stpVlan=Object.fromEntries([1,...vl.map(v=>v.id)].map(v=>[String(v),i===0?4096:8192]));
+  const n=k.net(id);n.ipRouting=true;n.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));n.svis={};stpRoot(k,id,i===0?4096:8192,vl.map(v=>v.id));
   n.ospf={pid:1,routerId:`10.254.${o.o2}.${i+1}`,networks:[OSPF_ALL],passive:vl.map(v=>`Vlan${v.id}`)}; /* every user/mgmt SVI is passive: OSPF peers only over transit links */
   n.loopbacks={'0':{ip:`10.254.${o.o2}.${i+1}`,mask:'255.255.255.255'}};
   for(const v of vl){
@@ -481,7 +488,7 @@ function firewalls(k:Kit,dr:Draft,req:PlanRequest,ids:{rack:string;cores:string[
 /** Branch sites over a carrier WAN: HQ edge router(s) and every branch router hand off to the carrier's
     MPLS/Metro-E PE (drawn as one node) on routed links running OSPF; each branch has a PoE switch with
     router-on-a-stick VLANs and local DHCP. */
-function branches(k:Kit,dr:Draft,req:PlanRequest,cores:string[],count:number,shown:number,x0:number,x1:number,yR:number,dns:string):{pcs:string[]}{
+function branches(k:Kit,dr:Draft,req:PlanRequest,cores:string[],count:number,shown:number,x0:number,x1:number,yR:number,dns:string):{pcs:string[];swPer:number;swLabel:string}{
  const m=campusModels(req),pcs:string[]=[];
  const pe=k.add('router','MPLS-PE (carrier)',Math.round((x0+x1)/2),yR-150,{...mk(m.router)});
  const pn=k.net(pe);pn.loopbacks={'0':{ip:'10.254.200.1',mask:'255.255.255.255'}};pn.ospf={pid:1,routerId:'10.254.200.1',networks:[OSPF_ALL]};
@@ -518,7 +525,7 @@ function branches(k:Kit,dr:Draft,req:PlanRequest,cores:string[],count:number,sho
  k.item('HQ WAN edge router','router',mk(m.router),edges.length,'Terminates the carrier WAN at HQ so branch traffic enters the core through a router, not straight into a core switch.');
  k.item('Branch PoE switch','switch',mk(swM),count*swPer,`${bd.ports} edge ports per branch (about ${bu} users) at 80 % fill = ${swPer} × ${swM.label} per branch.`);
  dr.warnings.push(...[drawnNote(count,shown,'branch sites'),swPer>1?`Each branch needs ${swPer} access switches; 1 is drawn per branch (the bill of materials counts ${count*swPer}).`:''].filter(Boolean));
- return {pcs};
+ return {pcs,swPer,swLabel:swM.label};
 }
 
 /** UniFi commercial edge: one UniFi gateway (UDM-Pro-Max) routes every network (UniFi Network site, router-on-a-stick on its
@@ -594,12 +601,12 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
   if(nAccess>shownBlocks*accShown)dr.warnings.push(drawnNote(nAccess,shownBlocks*accShown,'access switches'));
   ex.push('Central DHCP: the distribution SVIs relay DISCOVERs with ip helper-address to the DHCP-DNS server in the server block; the pool is chosen by the relay address (giaddr).');
  }
- const br=branchN?branches(k,dr,req,cores,branchN,Math.min(branchN,4),x1+60,2200,enterprise?450:490,enterprise?'10.50.50.10':'8.8.8.8'):{pcs:[]};
+ const br=branchN?branches(k,dr,req,cores,branchN,Math.min(branchN,4),x1+60,2200,enterprise?450:490,enterprise?'10.50.50.10':'8.8.8.8'):{pcs:[],swPer:0,swLabel:''};
  // BOM shared
  k.item('Firewall','firewall',mk(m.fw),fwN,fwN===2?'Two firewalls, each with its own ISP link; the cores load-share default traffic across both (ECMP) and keep working if one fails.':'Single internet firewall (NAT, threat inspection).');
  // HQ's APs plus each branch's own (sized by the same rule as HQ for the branch's users, not a flat one per site)
- const brAps=branchN?demand(req,Math.max(5,Math.round(req.users*0.08))).aps:0;
- if(d.aps)k.item('Wi-Fi AP','ap',mk(m.ap),d.aps+branchN*brAps,`${apRuleWhy()}. About one AP per ${AP_RULE.perAp[req.wifiDensity??'normal']} clients (${AP_RULE.clientsPerUser} per user), PoE-powered from the access switch${branchN?`; ${d.aps} at HQ and ${brAps} per branch`:''}.`);
+ const brAps=branchN?demand(req,Math.max(5,Math.round(req.users*0.08))).aps:0,apsAll=d.aps+branchN*brAps;
+ if(d.aps)k.item('Wi-Fi AP','ap',mk(m.ap),apsAll,`${apRuleWhy()}. About one AP per ${AP_RULE.perAp[req.wifiDensity??'normal']} clients (${AP_RULE.clientsPerUser} per user), PoE-powered from the access switch${branchN?`; ${d.aps} at HQ and ${brAps} per branch`:''}.`);
  if(d.phones)k.item('IP phone','phone',mk(m.phone),req.users,'One per user; voice VLAN.');
  if(d.cams)k.item('IP camera (PoE, third-party)','camera',{},req.cameras??0,'Drawn as a workstation stand-in on the CAMERAS VLAN.');
  if(req.servers)k.item('Server','server',mk(m.server),req.servers,'Server VLAN / block with static addressing.');
@@ -621,7 +628,7 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
  const nV=b0.vlans.length,upG=pairs===2?10:req.redundancy==='none'?10:20;
  dr.title=enterprise?'Enterprise campus network':'Commercial / branch network';
  dr.topology=enterprise?`Three-tier: routed core ${pairs===2?'pair':''} + distribution pairs + PoE access${fwN===2?', firewall pair':''}${branchN?`, ${branchN} WAN branch${branchN===1?'':'es'}`:''}`:`Collapsed core${pairs===2?' pair':''} (L3) + PoE access${fwN===2?', firewall pair':''}${branchN?`, ${branchN} branch${branchN===1?'':'es'}`:''}`;
- dr.summary=`${req.users} users${branchN?` across ${sites} sites`:''}: ${nAccess} × ${m.access.label} access switches, ${enterprise?`${pairs===2?'a pair of':'one'} routed ${m.core.label} core${pairs===2?'s':''} with ${blocks.length} distribution block${blocks.length===1?'':'s'} drawn and a server block`:`${pairs===2?'two':'one'} ${m.core.label} collapsed core${pairs===2?'s':''}`}, ${fwN} ${m.fw.label} firewall${fwN===2?'s':''}, ${d.aps} Wi-Fi APs and ${nV} VLANs per block. Each PC icon represents about ${Math.max(...repr,1)} users; endpoints shown are representatives (PC, phone, AP${d.cams?', camera':''}).`;
+ dr.summary=`${req.users} users${branchN?` across ${sites} sites`:''}: ${nAccess} × ${m.access.label} access switches${branchN?` at HQ (plus ${br.swPer} × ${br.swLabel} per branch)`:''}, ${enterprise?`${pairs===2?'a pair of':'one'} routed ${m.core.label} core${pairs===2?'s':''} with ${blocks.length} distribution block${blocks.length===1?'':'s'} drawn and a server block`:`${pairs===2?'two':'one'} ${m.core.label} collapsed core${pairs===2?'s':''}`}, ${fwN} ${m.fw.label} firewall${fwN===2?'s':''}, ${d.aps?apsAll:0} Wi-Fi APs${branchN&&d.aps?` (${d.aps} at HQ, ${brAps} per branch)`:''} and ${nV} VLANs per block. Each PC icon represents about ${Math.max(...repr,1)} users; endpoints shown are representatives (PC, phone, AP${d.cams?', camera':''}).`;
  dr.rationale.push(
   enterprise?'Three tiers keep each layer simple: access switches only switch, distribution pairs are the gateways (SVIs) for their building, and the core only routes between blocks — so a building can grow or fail without touching the others.':'Collapsed core: at this size one pair of L3 switches can be both core and distribution. Every VLAN is routed at the core (SVIs) at hardware speed, instead of hair-pinning through the firewall.',
   `VLANs per block: ${b0.vlans.map(v=>`${v.id} ${v.name}`).join(', ')}. Each is a separate broadcast domain sized with ~30 % headroom (${b0.vlans.map(v=>v.sn.cidr).join(', ')}).`,
@@ -633,7 +640,7 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
   ...(d.cams?['Cameras sit on their own VLAN behind the CAMERAS-IN ACL: they may talk only to the server/recorder VLAN, so user PCs and guests cannot open their video streams (replies from the cameras are dropped).']:[]),
   ...ex,
   ...(branchN?['Branches: a router with a routed WAN /31 to HQ (OSPF), router-on-a-stick to a small PoE switch, and local DHCP so the branch keeps handing out addresses if the WAN drops. Internet is backhauled through HQ firewalls here; direct internet breakout (SD-WAN) is common in production.']:[]));
- dr.config.push('Gateway switches: ip routing; vlan database; interface VlanN ip address (.1 on -1, .2 on -2); spanning-tree vlan 1-4094 priority 4096 / 8192.',
+ dr.config.push(`Gateway switches: ip routing; vlan database; interface VlanN ip address (.1 on -1, .2 on -2); ${flavorOf(dr.k.d(b0.gws[0]))==='eos'?'spanning-tree mst 0 priority 4096 / 8192 (EOS runs MSTP by default: one root for every VLAN)':'spanning-tree vlan 1-4094 priority 4096 / 8192'}.`,
   enterprise?'Distribution SVIs: ip helper-address 10.50.50.10 (DHCP-DNS server) on every user VLAN.':'Core-1: ip dhcp pool per VLAN (default-router .1, .1–.20 excluded).',
   'Gateway pair interconnect: two 100G DACs, channel-group 1 mode active, interface Port-channel1 switchport mode trunk.',
   'Access switches: trunks to both gateway switches allowed all VLANs; switchport access vlan 10/20/40 on desk, phone and camera ports; AP ports trunk native vlan 99.',

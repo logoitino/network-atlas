@@ -5,6 +5,7 @@
 import {deviceUnits,type Board,type Device,type Site} from '../board.ts';
 import {portDisplayName,portTitle} from '../portNames.ts';
 import {CABLE_TYPES} from '../cabling.ts';
+import {QSFP_OPTICS} from '../optics.ts';
 import {RACK_U_MAX,CONSOLE_SERVERS,OOB_SWITCHES,POLARITY,RACK_PDUS,TRAY_FILL_MAX_PCT,TRAYS,type PolarityMethod} from './catalog.ts';
 import {circuitForPdu} from './powerPlan.ts';
 import {allSlots,calc,dcSite,fibrePlan,labelOf,pdusPerSide,readDc,routeSlots,rowRect,slotOfRack,withDc,type DcIssue,type DcModel,type PlacedSlot} from './model.ts';
@@ -125,6 +126,9 @@ export function oobPlan(board:Board,site:Site|string):{rows:OobRow[];cables:Sche
 }
 
 // ───────────────────────────── TOR / EOR / MOR
+/** Server-run media bands read the link engine's reach table (optics.ts), not numbers of their own: an AEC (400G, 7 m) covers
+    DAC-length runs, a 400G AOC 30 m; past that, structured fibre with optics (checker AOC leftovers). Read at call time. */
+const AEC_M=()=>QSFP_OPTICS.AEC400.reachM,AOC_M=()=>QSFP_OPTICS.AOC400.reachM;
 export type LayoutOption={mode:'TOR'|'EOR'|'MOR';switches:number;serverCables:number;uplinks:number;serverMedia:string;avgServerM:number;longestServerM:number;totalCableM:number;trayLoadPct:number;notes:string};
 export function compareLayouts(board:Board,site:Site|string,o:{serversPerRack?:number;planes?:number}={}):LayoutOption[]{
  const s=typeof site==='string'?dcSite(board,site):site,m=readDc(s);if(!s||!m)return [];
@@ -139,7 +143,7 @@ export function compareLayouts(board:Board,site:Site|string,o:{serversPerRack?:n
    const ax=mode==='EOR'?rr.x+rr.w:rr.x+rr.w/2,servers=ps.reduce((a,p)=>a+srv(p),0),n=Math.max(2,Math.ceil(servers/48)*2);sw+=n;up+=n*planes;let area=0;
    for(const p of ps){const l=Math.ceil(Math.abs(p.rect.x+p.rect.w/2-ax)+2*1.5+2);sc+=srv(p);total+=srv(p)*l;sum+=srv(p)*l;longest=Math.max(longest,l);area+=srv(p)*(l>7?7:44);}
    worstRowArea=Math.max(worstRowArea,area);total+=n*planes*toNet(ps[ps.length-1]);}
-  const avg=sc?r1(sum/sc):0,media=mode==='TOR'?'DAC (in rack, ≤ 3 m)':longest>30?'Fibre + optics (beyond AOC/Cat6A)':longest>7?'AOC or Cat6A / fibre':'AEC / DAC (≤ 7 m)';
+  const avg=sc?r1(sum/sc):0,media=mode==='TOR'?'DAC (in rack, ≤ 3 m)':longest>AOC_M()?`Fibre + optics (beyond the ${AOC_M()} m AOC)`:longest>AEC_M()?`AOC (≤ ${AOC_M()} m) or Cat6A / fibre`:`AEC / DAC (≤ ${AEC_M()} m)`;
   return {mode,switches:sw,serverCables:sc,uplinks:up,serverMedia:media,avgServerM:avg,longestServerM:longest,totalCableM:Math.round(total),trayLoadPct:Math.round(worstRowArea/(300*100)*100),
    notes:mode==='TOR'?'Fewest horizontal cables; one switch per rack (more switches, more uplink optics). Rack is the failure domain.':mode==='EOR'?'Fewer, larger switches in the row-end HDA; every server port crosses the overhead tray: watch tray fill and reach.':'Switches mid-row halve the longest run vs EOR; same tray load, shorter cables.'};};
  return [opt('TOR'),opt('EOR'),opt('MOR')];
@@ -163,7 +167,7 @@ export function cablingIssues(board:Board,site:Site|string):DcIssue[]{
  for(const t of c.trays){if(t.fillPct>TRAY_FILL.recommended&&t.fillPct<=TRAY_FILL.max)out.push({id:`tia569-${t.id}`,group:'tia569',item:`${t.id.replace(/^tray-/,'')} · ${t.fillPct} %`,severity:'info',category:'cabling',title:`Tray ${t.id} at ${t.fillPct} % (> 40 % TIA-569 design)`,detail:'Plan new pathways at ≤ 40 % fill so growth stays under the 50 % maximum.'});}
  const pp=panelPositions(board,m,sp);for(const p of pp)if(p.conflict)out.push({id:`panel-${p.slotId}`,group:'panel',item:`${p.label} · ${p.conflict.split(' ')[0]}`,severity:'warn',category:'cabling',title:`Rack ${p.label}: no rack space for patch panels`,detail:p.conflict,target:{slotId:p.slotId}});
  if(!sp.some(x=>x.kind==='MDA'))out.push({id:'no-mda',severity:'warn',category:'cabling',title:'No MDA identified',detail:'Mark a network row (spines / core) as the main distribution area (TIA-942).'});
- const lay=compareLayouts(board,s).find(x=>x.mode===(m.structuredCabling.layout??'TOR'));if(lay&&lay.mode!=='TOR'&&lay.longestServerM>7)out.push({id:'eor-reach',severity:'info',category:'cabling',title:`${lay.mode}: longest server run ${lay.longestServerM} m`,detail:`Beyond DAC/AEC reach — plan ${lay.serverMedia}.`});
+ const lay=compareLayouts(board,s).find(x=>x.mode===(m.structuredCabling.layout??'TOR'));if(lay&&lay.mode!=='TOR'&&lay.longestServerM>AEC_M())out.push({id:'eor-reach',severity:'info',category:'cabling',title:`${lay.mode}: longest server run ${lay.longestServerM} m`,detail:`Beyond DAC/AEC reach — plan ${lay.serverMedia}.`});
  const oob=oobPlan(board,s);for(const r of oob?.rows??[])if(r.longestM>90)out.push({id:`oob-${r.row}`,severity:'warn',category:'cabling',title:`Row ${r.row} OOB copper run ${r.longestM} m`,detail:'Over the 90 m permanent-link limit (TIA-568): place the OOB switch mid-row.'});
  return out;
 }

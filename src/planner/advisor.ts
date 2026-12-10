@@ -3,7 +3,7 @@
    it quotes comes from the model data (ports by connector, PoE budget, PSU count, power); anything
    the data does not hold is said so in `assumptions`. No prices. */
 import {PD_W,PD_CLASS,poeNeed,poeFits,poeExplain,poeClassFor,pseWattsFor,HEADROOM,POE_HEADROOM_WHY} from './poe.ts';
-import {apCountFor,AP_RULE_WHY,apRuleWhy} from './wifi.ts';
+import {apCountFor,AP_RULE,AP_RULE_WHY,apRuleWhy} from './wifi.ts';
 import {make,ports,deviceUnits,type Device,type Kind} from '../board.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {poeBudget} from '../portTelemetry.ts';
@@ -91,7 +91,7 @@ function recommendEquipmentRaw(req:RecRequest):Recommendation{
  const poe=need.pseW;
  const accessPortsNeed=grow(wired+phones+aps+cameras);
  const pair=req.redundancy==='none'?1:2,full=req.redundancy==='full';
- assumptions.push(`Growth headroom ${g} % on every port count (minimum 20 %).`,`Wi-Fi sized at about 25 clients per AP (${aps} AP${aps===1?'':'s'} for ${U} users); dense spaces (lecture halls, events) need more.`);
+ assumptions.push(`Growth headroom ${g} % on every port count (minimum 20 %).`,`Wi-Fi sized at about ${AP_RULE.perAp.normal} clients per AP and ${AP_RULE.clientsPerUser} devices per person (${aps} AP${aps===1?'':'s'} for ${U} users); dense spaces (lecture halls, events) need more.`);
  if(cameras)assumptions.push(cam.source==='datasheet'?`${cam.label} cameras budgeted at ${cam.watts} W each (802.3af class ${cam.cls}, datasheet).`:`IP cameras budgeted at 12.95 W each (a generic 802.3af class 3 camera: 15.4 W reserved at the switch); pick a camera model to use its datasheet class.`);
  if(req.voice)assumptions.push(`One ${spec('cp-8841').label} per user at ${PHONE_W} W PoE (802.3af class 2 per the data sheet: 7 W reserved at the switch).`);
  assumptions.push('Firewall throughput, licence tiers, stacking bandwidth and routing feature sets are not in the lab model data — check vendor datasheets before ordering.','No prices are given; add yours in the project price list to cost the design.');
@@ -107,7 +107,7 @@ function recommendEquipmentRaw(req:RecRequest):Recommendation{
   if(U>8){const a=inCatalog('ap','u6-pro')?'u6-pro':'cw9166i';items.push({role:'Extra Wi-Fi AP (coverage)',model:a,qty:apCountFor(U).aps,why:`The router's Wi-Fi covers a small home; ${U} users or more floors need a wired AP (${AP_W[a]??25.5} W PoE).`,alternatives:[]});}
   assumptions.push('Home routers forward between their LAN ports in hardware; the lab models the LAN through a switch port, so the built map shows a small switch even when the router has enough LAN ports.');
   tips.push('Put smart-home gadgets on the guest/IoT network; keep the router firmware updated.');
-  return {items,assumptions,limitations:U>15?[`${U} users is more than a home design handles well; consider the small-business tier.`]:[],tips,needs:{accessPorts:wiredNeed,poeW:Math.round(poe),aps:U>8?Math.max(1,ceil(U/25)):0,phones,cameras,growthPct:g}};
+  return {items,assumptions,limitations:U>15?[`${U} users is more than a home design handles well; consider the small-business tier.`]:[],tips,needs:{accessPorts:wiredNeed,poeW:Math.round(poe),aps:U>8?apCountFor(U).aps:0,phones,cameras,growthPct:g}};
  }
  // ---------------- access switching: enough ports and PoE with headroom
  let best:{key:string;n:number}|undefined;
@@ -192,7 +192,7 @@ function dc(req:RecRequest,r:Recommendation):Recommendation{
 /** Questions for the equipment advisor (requirements-first, beginner wording). */
 export const planRequirementsQuestions:{id:keyof RecRequest;label:string;help:string;kind:'number'|'boolean'|'choice';choices?:{value:string;label:string}[];default:unknown}[]=[
  {id:'users',label:'How many people?',help:'Sets switch ports, Wi-Fi APs and phones.',kind:'number',default:25},
- {id:'wifi',label:'Wi-Fi?',help:'About one AP per 25 clients as a planning rule of thumb, powered by PoE; confirm with a survey.',kind:'boolean',default:true},
+ {id:'wifi',label:'Wi-Fi?',help:`About one AP per ${AP_RULE.perAp.normal} clients (${AP_RULE.clientsPerUser} devices per person) as a planning rule of thumb, powered by PoE; confirm with a survey.`,kind:'boolean',default:true},
  {id:'voice',label:'Desk phones (VoIP)?',help:'Adds phones and PoE budget.',kind:'boolean',default:true},
  {id:'cameras',label:'Security cameras',help:'PoE cameras on their own VLAN.',kind:'number',default:0},
  {id:'servers',label:'Servers',help:'On-site servers connect at 10/25G.',kind:'number',default:1},

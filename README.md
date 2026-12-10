@@ -1,6 +1,57 @@
-# Network Atlas v52 · Floor area in your units
+# Network Atlas v53 · One truth everywhere
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v53 — one truth everywhere
+
+A five-area contradiction sweep: each auditor's findings went to a skeptic, then fixes were built test-first and checked by an independent checker. **35 confirmed contradictions, 34 fixed; known leftovers are listed in `HANDOFF.md`.** Details: `docs/CONTRADICTIONS-2026-12-10.md`.
+
+- **Spanning tree, the way real gear does it:**
+  - `spanning-tree vlan N priority` moves only VLAN N's root on Rapid-PVST switches (IOS, EOS in rapid-pvst).
+  - Arista EOS defaults to MSTP, where a per-VLAN priority does nothing. The engine, `show spanning-tree` / `show spanning-tree root`, the Doctor fix, the stp-root intent, the build plan and the Arista planner configs use `spanning-tree mst 0 priority`; the Arista dual-ISP campus instead teaches `spanning-tree mode rapid-pvst`.
+  - Junos `show spanning-tree bridge|interface` work.
+  - Known gaps: the change card after a mode change, `show spanning-tree summary`, and the Configure tab's priority field.
+- **Protocols:**
+  - With equal-cost paths, RPF picks the highest-addressed PIM neighbour (and `show ip rpf` agrees).
+  - `ip ospf network point-to-point` is accepted, and a link with it on both ends skips the DR election.
+  - The 802.1X timeout follows the tx-period you set.
+  - The gateway step names HSRP, VRRP or VSX active gateway, whichever that vendor configures.
+- **Commands taught for the right vendor:**
+  - How-to drills give Junos/AOS-CX commands on Junos/AOS-CX gear.
+  - The PSU failover step names each OS's own command.
+  - The verify commands and did-you-mean equivalents the sweep flagged now run on that vendor's CLI.
+  - New, real handlers: IOS `show ip route rip`; NX-OS `show ip dhcp relay`, `show ssh server`, `show ip pim interface brief`; EOS `show management ssh`, `show dhcp server leases`; Junos `show vrrp`, `show pim interfaces`, `show dhcp server binding`; AOS-CX `show bgp all summary`, `show dhcp-server leases`; FortiOS `get system arp|admin`, `get router info ospf neighbor`; PAN-OS `show routing protocol ospf neighbor|bgp summary` (legacy routing engine).
+- **Optics and cabling from one table:**
+  - Optic and twinax reach comes from `QSFP_OPTICS` for tooltips, catalogue, link budget, Capacity, DC plan and the link engine: passive DAC 5 m at 100G and 7 m at 40G, 100G AOC 100 m, 400G VR4 / 800G VR8 50 m on OM4.
+  - Cat8 is 30 m at every speed everywhere.
+  - Ordinary fibre cords bend to 25 mm (7.5 mm only for bend-insensitive drop).
+  - GPON is drawn and labelled UPC at the OLT and APC in the plant.
+  - 400G-SR8 is MPO-16 APC.
+- **Data-center power:**
+  - GB300 power shelves are N+N across feeds A/B, with usable capacity of one feed.
+  - Cooling limits come from one table.
+  - PDU STATUS and the power-shelf ALM LED follow the facility panel's alarms.
+  - Metered PDU 60 A breaker: 17.3 kW continuous = 80 % of 21.6 kVA.
+  - Datasheet watts replace illustrative ones where a datasheet gives them, except on PoE switches.
+  - Lift cards no longer say both "never by hand" and "two-person lift".
+  - New power shelves are named `PS-n` and BBU shelves `BBU-n`, never `PDU-n`: busbar racks have no PDUs.
+- **Planner and UI:**
+  - One Wi-Fi rule: 25 clients per AP at 1.5 devices per person.
+  - Assistant PoE uses PSE class watts within 80 %.
+  - The menu bar shows the ⌥ shortcuts that actually work.
+  - Project Studio's More options shows growth, floor area (ft²/m², with Wi-Fi), UPS and servers (data-center scales).
+  - The start screen doors promise what they do.
+  - Multi-site summaries count every site.
+  - One "Colour cables by" picker.
+  - TRUTH counts recounted: 395 claims, 349 verified, 46 not yet verifiable.
+- **Glitches fixed:**
+  - In the Data Center 3D view the device card no longer lands on the Build steps when the view cube appears (`tests/dcspace.py`).
+  - The build on macOS no longer picks the wrong case-colliding file.
+  - `tests/builder.py` waits for the throttled auto-save.
+- **For whoever works on this next:**
+  - `HANDOFF.md` holds the live state, open tasks and file claims, and `AGENTS.md` the rules.
+  - An agent team lives in `.claude/agents/` (planner, builder, checker, contradiction auditor).
+  - `scripts/run-browser-suite.sh` runs the Playwright release suite (or the tests you name).
 
 ## v52 — floor area in your units
 
@@ -25,7 +76,7 @@ Offline TypeScript / React / Three.js networking practice. The Network Builder a
 
 ## v49 — fact-checked teaching, shape-following highlights, Build a complete network
 
-- **Fact-checked against real-world sources** (`docs/TRUTH-v49.md`): 394 high-risk claims audited against vendor documentation, RFCs, IEEE standards and datasheets — 351 verified, 0 wrong, 0 simplified, 43 not yet verifiable (paywalled standards or lab-only output). 86 corrections, including HSRP preempt default, BGP RR next-hop-self / oldest-path / step numbers, Cumulus VRR and Aruba active-gateway active-active, 802.1X MAB key reject and retries, PIM DR priority, per-prefix VPN labels, Catalyst/Nexus/Arista LED tables, 400G/800G SR vs VR reach, EOS SSH/show formats, NX-OS logging/MTU/feature lines, Junos equivalents, PoE PSE budgets, iperf2 multicast, ASHRAE 2021, fibre bend radius. Citations on Handbook cards, Why topics and messages; in-app "Verified · source" / "Simplified" badges; `tests/truth.test.ts` gate.
+- **Fact-checked against real-world sources** (`docs/TRUTH-v49.md`): 395 high-risk claims audited against vendor documentation, RFCs, IEEE standards and datasheets — 349 verified, 0 wrong, 0 simplified, 46 not yet verifiable (paywalled standards or lab-only output). 86 corrections, including HSRP preempt default, BGP RR next-hop-self / oldest-path / step numbers, Cumulus VRR and Aruba active-gateway active-active, 802.1X MAB key reject and retries, PIM DR priority, per-prefix VPN labels, Catalyst/Nexus/Arista LED tables, 400G/800G SR vs VR reach, EOS SSH/show formats, NX-OS logging/MTU/feature lines, Junos equivalents, PoE PSE budgets, iperf2 multicast, ASHRAE 2021, fibre bend radius. Citations on Handbook cards, Why topics and messages; in-app "Verified · source" / "Simplified" badges; `tests/truth.test.ts` gate.
 - **Highlights that follow the shape:** ports get a translucent fill over their own aperture (never neighbours), devices an outline on their own body (2D and 3D silhouettes), cables a band along their path, buildings an outline of their footprint and roof, 2D sites a rounded hull. View ▸ Highlights… (thickness 1–6 px, transparency, port style, glow, default / high-contrast / colour-blind themes, live preview). View ▸ Colour cables by type / VLAN / subnet / VRF / speed / link status with a colour-blind-safe legend, dash patterns and trunk styling; city WAN links follow.
 - **Build a complete network** (Learn menu / ⌘K): a 12-device lab (edge router, firewall with outside/inside/DMZ, distribution pair, access switch, DMZ web server, inside DHCP/DNS server) built device by device — cabling, switches, router, firewall, servers (network side), verify & drills — at Guided, Hints or Solo level, with a reason for every line and coaching for every refused command and failed check. Variants: Cisco / Arista / Juniper edge, FortiGate or Palo Alto firewall, Linux or Windows Server.
 - **Servers and firewalls:** Linux nmcli / netplan / resolvectl / dig / systemctl roles (isc-dhcp, Kea, dnsmasq, BIND) / ufw / firewalld / iptables / nft; Windows PowerShell (addressing, NIC teaming, VLAN, firewall rules) and Windows Server DHCP/DNS/IIS roles; host DHCP/DNS services and host firewalls enforced by the engine; FortiOS address ranges/groups, custom services, IP pools, debug flow; PAN-OS ranges, groups, logs; ping to published VIPs when allowed.

@@ -1,8 +1,11 @@
 /* Power and thermal model for the Data Center view. Typical/max watts and PSU ratings follow the public
-   datasheets/OCP material for each model where published; values marked `illustrative` are reasonable
-   class figures, not vendor numbers. All results are teaching values. */
+   datasheets/OCP material for each model where published: a non-PoE model whose specs/ record (confidence 'datasheet')
+   gives typical/max watts or a single PSU rating takes them from there (the overlay after POWER), so the device power card,
+   the rack math and the Datasheet tab show one number. Values marked `illustrative` are reasonable class figures, not
+   vendor numbers. All results are teaching values. */
 import {PHYSICAL} from './specs/physical.ts';
-import {isPdu,pduFeed,pduSummary,pduLoad,PDU_MODELS} from './service.ts';
+import {SPECS} from './specs/data.ts';
+import {isPdu,pduFeed,pduSummary,PDU_MODELS} from './service.ts';
 import {airflowProblems} from './psuSpec.ts';
 import {LIQUID_SPEC} from './panels.ts';
 import {deviceUnits,rackStandard,usesOrv3Adapter,type Board,type Device,type Rack} from './board.ts';
@@ -34,6 +37,14 @@ export const POWER:Record<string,PowerProfile>={
  'yosemite-v3':P(500,800,0,0,'busbar',true),'tioga-pass':P(300,500,0,0,'busbar',true),'grand-teton':P(7000,10500,0,0,'busbar',true),'bryce-canyon':P(600,1000,0,0,'busbar',true),
  'orv3-power-shelf':P(0,0,6,3000,'none',true),'orv3-bbu-shelf':P(0,0,0,0,'none',true),
 };
+/* One fact, one source: overlay the datasheet figures from specs/ onto POWER. PoE switches are skipped on purpose — their
+   datasheet "max" is often the system draw without the PoE load, which the POWER max includes. Fields a spec lists as
+   `approx` are skipped too. A row is no longer illustrative once both typical and max come from the datasheet. */
+for(const [k,p] of Object.entries(POWER)){
+ const s=SPECS[k];if(!s||s.confidence!=='datasheet'||p.feed==='none'||s.poeBudgetW||s.ports?.some(g=>g.poe))continue;const ax=s.approx??[],ok=(f:string)=>!ax.includes(f)&&!ax.includes(f.split('.')[0]);
+ const typ=ok('powerW.typical')?s.powerW?.typical:undefined,max=ok('powerW.max')?s.powerW?.max:undefined,ws=ok('psu.options')?[...new Set((s.psu?.options??[]).map(o=>o.watts))]:[];
+ POWER[k]={...p,...(typ!==undefined?{typicalW:typ}:{}),...(max!==undefined?{maxW:max}:{}),...(ws.length===1&&p.psuCount?{psuW:ws[0]}:{}),illustrative:Boolean(p.illustrative)&&!(typ!==undefined&&max!==undefined)};
+}
 export const KIND_MODEL:Record<Device['kind'],string>={switch:'c9300-48p',router:'c8300-2n2s-4t2x',server:'r760',firewall:'fpr-1140',patch:'cch-01u',workstation:'precision-5680',ap:'cw9166i',phone:'cp-8841',power:'orv3-power-shelf'};
 /** Models whose PSU is internal and fixed (not field-replaceable, no hot-swap bays). */
 export const FIXED_PSU=new Set(['udr7','ex2300-48p','cx6100-48g','opengear-cm8148','fpr-1140','udm-pro-max','usw-pro-aggregation','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-lite-16-poe','unvr','unvr-pro']);
@@ -59,6 +70,8 @@ export const PDU_FEED_W=4992;
 /** ORv3 power shelf: 6 × 3 kW rectifiers (18 kW nameplate, 15 kW with N+1); illustrative per the ORv3 spec family. */
 export const HPR_SHELF_W=33000,HPR_SHELF_N1_W=27500;
 export const ORV3_SHELF_W=18000,ORV3_SHELF_N1_W=15000,BBU_SHELF_HOLDUP_KWS=18*90;
+/** Feed of an ORv3 HPR power shelf: N+N across A/B, the lower shelf group (bottom half of the rack) on feed A, the upper on B. */
+export const shelfFeed=(r:Pick<Rack,'units'>|undefined,d:Pick<Device,'unit'>):'A'|'B'=>d.unit<=(r?.units??48)/2?'A':'B';
 export type RackPower={drawW:number;capacityW:number;usableW:number;feeds:'A/B'|'busbar 48V';headroomW:number;overloaded:boolean;holdupS?:number;/** Per-feed load from corded rack PDUs (A = left 0U / 'A' PDUs, B = right / 'B'). */feedLoad?:{A:{watts:number;capacityW:number};B:{watts:number;capacityW:number}};warnings:string[]};
 export function rackPower(board:Board,rackId:string,o:{traffic?:number}={}):RackPower{
  const r=board.racks.find(x=>x.id===rackId),devs=board.devices.filter(d=>d.rack===rackId&&deviceUnits(d)>0),warnings:string[]=[...rackStabilityWarnings(board,rackId)];
@@ -70,13 +83,18 @@ export function rackPower(board:Board,rackId:string,o:{traffic?:number}={}):Rack
   else if(p.feed==='ac'&&p.psus.count>=2&&p.psus.installed<2&&p.actualW>0)warnings.push(`${d.name} is running on one PSU (one feed): no A/B redundancy.`);
  }
  if(orv3){
-  // Standard ORv3 shelves are 18 kW (15 kW at N+1); ORv3 HPR shelves (GB300 NVL72) are 33 kW (27.5 kW at N+1).
+  // Standard ORv3 shelves are 18 kW (15 kW at N+1), one N+1 pool. ORv3 HPR shelves (GB300 NVL72) are 33 kW (27.5 kW at N+1)
+  // and N+N across the A/B feeds (specs/nvidia.ts): one feed's shelf group must carry the whole rack, so usable is the smaller group.
   const shelfDevs=devs.filter(d=>(d.modelKey==='orv3-power-shelf'||d.modelKey==='gb300-power-shelf')&&d.power),shelves=shelfDevs.length,bbus=devs.filter(d=>d.modelKey==='orv3-bbu-shelf'&&d.power).length;
   const shelfW=shelfDevs.reduce((s,d)=>s+(d.modelKey==='gb300-power-shelf'?HPR_SHELF_W:ORV3_SHELF_W),0),shelfN1=shelfDevs.reduce((s,d)=>s+(d.modelKey==='gb300-power-shelf'?HPR_SHELF_N1_W:ORV3_SHELF_N1_W),0);
+  const hpr=shelfDevs.filter(d=>d.modelKey==='gb300-power-shelf'),side=(f:'A'|'B')=>hpr.filter(d=>shelfFeed(r,d)===f).length*HPR_SHELF_W,hA=side('A'),hB=side('B');
+  const busUsable=hpr.length?(hA&&hB?Math.min(hA,hB):hA+hB)+(shelfN1-hpr.length*HPR_SHELF_N1_W):shelfN1;
   const busW=Math.round(pw.filter(x=>x.p.feed==='busbar').reduce((s,x)=>s+x.p.actualW,0)),acW=drawW-busW;
-  const capacityW=shelfW+(acW>0?2*PDU_FEED_W:0),usableW=shelfN1+(acW>0?PDU_FEED_W:0);
+  const capacityW=shelfW+(acW>0?2*PDU_FEED_W:0),usableW=busUsable+(acW>0?PDU_FEED_W:0);
   if(!shelves&&busW>0)warnings.push('No ORv3 power shelf in this rack: the 48 V busbar is unpowered.');
-  else if(busW>shelfW)warnings.push(`Busbar load ${busW} W exceeds ${shelves} power shelf${shelves===1?'':'s'} (${shelfW} W).`);
+  else if(busW>shelfW)warnings.push(`Busbar load ${busW} W exceeds ${shelves} power shel${shelves===1?'f':'ves'} (${shelfW} W).`);
+  else if(hpr.length&&!(hA&&hB))warnings.push(`HPR power shelves on feed ${hA?'A':'B'} only (feed ${hA?'B':'A'} shelves off or missing): no A/B redundancy — losing feed ${hA?'A':'B'} drops the busbar.`);
+  else if(hpr.length&&busW>busUsable)warnings.push(`Busbar load ${busW} W exceeds one feed's HPR shelves (${busUsable} W): if feed A or feed B fails, the other feed's shelves overload — not N+N at this load.`);
   else if(busW>shelfN1)warnings.push(`Busbar load ${busW} W exceeds N+1 shelf capacity (${shelfN1} W): one rectifier failure overloads the shelf.`);
   if(acW>PDU_FEED_W)warnings.push(`19-inch gear on the rack PDUs draws ${acW} W: one feed cannot carry it (${PDU_FEED_W} W).`);
   if(!bbus&&busW>0)warnings.push('No BBU shelf: an AC interruption drops the busbar immediately.');
@@ -176,25 +194,4 @@ export function mountWarning(board:Board,d:Device,rack:string,unit:number):strin
  const below=board.devices.filter(x=>x.id!==d.id&&x.rack===rack&&x.kind!=='power'&&x.kind!=='patch'&&deviceUnits(x)>0&&x.unit<unit).map(x=>({x,kg:deviceKg(x)})).filter(v=>v.kg!==undefined&&topHeavy(kg,v.kg!));
  if(below.length){const w=below.sort((a,b)=>a.kg!-b.kg!)[0];return `Rack stability: ${d.name} (${kg} kg) would sit above lighter ${w.x.name} (${w.kg} kg) — mount the heaviest gear lowest.`;}
  return '';
-}
-
-/* ───────── facility data hooks (rack PDUs, ORv3 power/BBU shelves): what the DC facility panel shows instead of a network
-   Config/CLI — outlets, feeds, loads, ratings, alarms. ───────── */
-export type FacilityData=
- {type:'pdu';metered:boolean;feed:'A'|'B';input:{volts:number;continuousW:number;ratedW:number;plug:string};loadW:number;loadPct:number;outlets:{outlet:string;conn:string;device?:string;watts:number;maxW:number}[];alarms:string[]}
-|{type:'power-shelf';outputW:number;capacityW:number;n1W:number;loadPct:number;efficiencyPct:number;busbarV:number;psus:number;alarms:string[]}
-|{type:'bbu';holdUpS:number;loadW:number;socPct:number;alarms:string[]};
-export function facilityData(board:Board,d:Device):FacilityData|undefined{
- if(d.kind!=='power')return;
- const m=PDU_MODELS[d.modelKey??''];
- if(m){const outs=pduLoad(board,d),loadW=outs.reduce((t,o)=>t+o.watts,0),pct=Math.round(loadW/m.inputW*100),alarms:string[]=[];
-  if(loadW>m.inputW)alarms.push(`Overload: ${loadW} W over the 80 % continuous limit (${m.inputW} W).`);else if(loadW>m.inputW*.9)alarms.push(`Near overload: ${pct} % of the continuous limit.`);
-  for(const o of outs)if(o.watts>o.maxW)alarms.push(`${o.outlet}: ${o.watts} W over the outlet rating (${o.maxW} W).`);
-  const plug=/CS8365/.test(m.note)?'CS8365 (3-phase 208 V 50 A)':/60 A/.test(m.note)?'IEC 60309 3-phase 60 A':'NEMA L5-30P';
-  return {type:'pdu',metered:d.modelKey!=='pdu-1u-nema',feed:pduFeed(d),input:{volts:m.volts,continuousW:m.inputW,ratedW:m.ratedW,plug},loadW,loadPct:pct,outlets:outs.map(o=>({outlet:o.outlet,conn:String(o.conn),...(o.device?{device:o.device}:{}),watts:o.watts,maxW:o.maxW})),alarms};}
- if(/bbu/.test(d.modelKey??'')){const rp=d.rack?rackPower(board,d.rack):undefined,load=rp?.drawW??0,cap=powerProfile(d).psuW*Math.max(1,powerProfile(d).psuCount)||6000,hold=load?Math.round(cap*90/load):0;
-  return {type:'bbu',holdUpS:Math.min(900,hold),loadW:load,socPct:100,alarms:hold&&hold<90?[`Hold-up ${hold} s below the 90 s target at ${load} W.`]:[]};}
- const sl=shelfLoad(board,d);if(!sl)return;
- const n1=sl.capacityW*(1-1/Math.max(2,powerProfile(d).psuCount)),alarms:string[]=[];if(sl.outputW>sl.capacityW)alarms.push('Shelf overloaded.');else if(sl.outputW>n1)alarms.push('Below N+1: one rectifier failure overloads the shelf.');
- return {type:'power-shelf',outputW:sl.outputW,capacityW:sl.capacityW,n1W:Math.round(n1),loadPct:sl.loadPct,efficiencyPct:sl.efficiencyPct,busbarV:51,psus:powerProfile(d).psuCount,alarms};
 }

@@ -64,7 +64,7 @@ export const PHYSICAL:Record<string,P>={
  'arista-710p-16p':{kg:2.27,d:248,ru:1,rails:'Half-width 1U; rack tray (two side by side), desk or wall mount'},
  // NVIDIA
  'sn5600':{kg:23.5,d:745,ru:2,rails:'Tool-less rail kit (4-post)',note:'Depth 720–745 mm depending on fan levers.'},
- 'q3400':{kg:60,d:850,ru:4,rails:'19-in rail kit (standard depth); two-person lift',note:'60 kg with 8 PSUs (NVIDIA Quantum-X800 datasheet).'},
+ 'q3400':{kg:60,d:850,ru:4,rails:'19-in rail kit (standard depth)',note:'60 kg with 8 PSUs (NVIDIA Quantum-X800 datasheet).'},
  'gb300-compute-tray':{kg:35,d:900,ru:1,rails:ORV3,a:true,note:'NVIDIA has not published tray weight; estimate. A full GB300/GB200 NVL72 rack weighs ≈ 1,360 kg (3,000 lb) — floor loading must be checked.'},
  'gb300-nvswitch-tray':{kg:20,d:900,ru:1,rails:ORV3,a:true},
  'gb300-power-shelf':{kg:35,empty:12,d:840,ru:1,rails:ORV3,note:'ORv3 HPR power shelf: 12 kg empty, ≤ 35 kg with 6 × 5.5 kW PSUs (3.3 kg each).',src:'Eaton ORv3 HPR power shelf data'},
@@ -73,8 +73,8 @@ export const PHYSICAL:Record<string,P>={
  // Meta / OCP
  'wedge100s-32x':{kg:8.8,d:507,ru:1,rails:'Front + rear post brackets (4-post)',a:true},
  'wedge400':{kg:16,d:509,ru:2,rails:'Front + rear post brackets (4-post)',a:true,note:'Estimate (the 1RU AS9516-32D variant is 11.35 kg).'},
- 'minipack':{kg:55,d:755,ru:4,rails:'L-shaped rack rails (ordered separately); two-person lift',note:'55 kg fully loaded (Minipack/AS8000 install guide).'},
- 'minipack2':{kg:55,d:755,ru:4,rails:'L-shaped rack rails; two-person lift',a:true},
+ 'minipack':{kg:55,d:755,ru:4,rails:'L-shaped rack rails (ordered separately)',note:'55 kg fully loaded (Minipack/AS8000 install guide).'},
+ 'minipack2':{kg:55,d:755,ru:4,rails:'L-shaped rack rails',a:true},
  'backpack':{kg:90,d:760,ru:8,rails:'Chassis rails; mechanical lift',a:true},
  'yosemite-v3':{kg:20,d:760,ru:4,rails:ORV3,a:true},
  'tioga-pass':{kg:15,d:865,ru:2,rails:ORV3,a:true},

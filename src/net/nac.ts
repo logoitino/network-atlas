@@ -10,7 +10,7 @@
    Pure: the engine supplies reachability and endpoint lookup and applies the outcome to the forwarding plane. */
 import type {Board,Device} from '../board.ts';
 
-export type AuthCfg={control?:'auto'|'force-authorized'|'force-unauthorized';dot1x?:boolean;mab?:boolean;hostMode?:string;order?:('dot1x'|'mab')[];guestVlan?:number;failVlan?:number;/** Access-Rejects before the auth-fail VLAN (`authentication event retry N`, default 3) */failRetry?:number;criticalVlan?:number};
+export type AuthCfg={control?:'auto'|'force-authorized'|'force-unauthorized';dot1x?:boolean;mab?:boolean;hostMode?:string;order?:('dot1x'|'mab')[];guestVlan?:number;failVlan?:number;/** Access-Rejects before the auth-fail VLAN (`authentication event retry N`, default 3) */failRetry?:number;criticalVlan?:number;/** `dot1x timeout tx-period N` (default 30 s): the EAPOL wait before MAB is (max-reauth-req 2 + 1) × tx-period (citation A053, Cisco) */txPeriod?:number};
 export type AuthStatus='authorized'|'unauthorized'|'guest'|'auth-fail'|'critical'|'force-authorized'|'disabled';
 export type AuthSession={port:string;mac:string;user?:string;method:'dot1x'|'mab'|'none';status:AuthStatus;vlan?:number;server?:string;reason:string;/** failed attempts before the auth-fail VLAN */attempts?:number;
  /** machine-readable cause for diagnose */cause?:'no-endpoint'|'no-supplicant'|'system-auth-off'|'no-aaa-method'|'radius-unreachable'|'radius-key'|'radius-no-service'|'bad-credentials'|'unknown-user'|'mab-unknown'|'force-unauthorized'|'no-method';
@@ -60,7 +60,7 @@ export function computeNac(b:Board,env:NacEnv):Map<string,AuthSession[]>{const o
    const order=a.order?.length?a.order:['dot1x','mab'];const notes:string[]=[];let done:AuthSession|undefined;let spokeEapol=false;let deadSeen:ReturnType<typeof ask>|undefined;
    for(const m of order){
     if(m==='dot1x'){if(a.dot1x===false)continue;if(!sysAuth){notes.push('802.1X is globally off (dot1x system-auth-control)');continue;}
-     const supp=(ep.dev.net?.host as {dot1x?:{user:string;password:string;eap?:string}}|undefined)?.dot1x;if(!supp){notes.push(`${ep.dev.name} has no 802.1X supplicant — EAPOL timed out (3 × 30 s)`);continue;}
+     const supp=(ep.dev.net?.host as {dot1x?:{user:string;password:string;eap?:string}}|undefined)?.dot1x;if(!supp){notes.push(`${ep.dev.name} has no 802.1X supplicant — EAPOL timed out (3 × ${a.txPeriod??30} s)`);continue;}
      spokeEapol=true;if(!aaaOk){done={...base,method:'dot1x',user:supp.user,status:'unauthorized',reason:'no AAA method for 802.1X (aaa new-model + aaa authentication dot1x default group radius)',cause:'no-aaa-method'};break;}
      const r=ask({user:supp.user,password:supp.password});
      if(r.res==='accept'){done={...base,method:'dot1x',user:supp.user,status:'authorized',vlan:(authz?r.vlan:undefined)??env.accessVlan(sw,p),server:r.server,reason:`${r.why}${r.vlan!==undefined?authz?` — VLAN ${r.vlan} assigned`:` (VLAN ${r.vlan} ignored: no aaa authorization network)`:''}`,tries:r.tries};break;}

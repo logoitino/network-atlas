@@ -1,6 +1,6 @@
 import {renderDiagramSvg} from '../diagram/export';
 import {dcSummary} from '../dc/summary';
-import LinkTable from '../path/LinkTable';
+import LinkTable from '../path/LinkTable.tsx';
 import {useMemo,useState} from 'react';
 import type {Board,Project} from '../board';
 import {bom,ipPlan,cablingSchedule,designReport,designPack,zip,csv} from '../export/index';

@@ -114,6 +114,9 @@ export function planDualIspCampus(req:PlanRequest):Draft{
     standby:fe(MGMT_VLAN,MGMT.gw)}};
   // STP root follows the HSRP active gateway: the forwarding path and the default gateway are then the same switch
   n.stpVlan=Object.fromEntries(ALL.map(v=>[String(v),isFirst?24576:28672]));
+  // EOS defaults to MSTP (one root for every VLAN; `spanning-tree vlan-id N priority` is stored but does nothing): a root per
+  // VLAN that follows the VRRP master needs rapid-pvst, so the Arista pair runs it (checker N1)
+  if(flavorOf(k.d(sw))==='eos')n.stp={...n.stp,mode:'rapid-pvst'};
  }
  // routed /24s to the routers, exactly as drawn
  const routedLink=(rtr:string,sw:string,block:string)=>{
@@ -186,12 +189,14 @@ export function planDualIspCampus(req:PlanRequest):Draft{
  k.item('Server','server',mk(SRV),1,'VLAN 40, serving HTTP and DNS to the campus.');
 
  const FHRP=fhrpName(k.d(d1));
+ const fv0=flavorOf(k.d(d1));
  dr.title=`Dual ISP · ${FHRP} · EtherChannel campus`;
  dr.summary=`Two providers, two NAT routers and a distribution pair that shares one gateway address per VLAN with ${FHRP} (and is the spanning-tree root, so the gateway and the forwarding path are the same switch). The distribution switches are joined by a two-member ${BUNDLE}, every access switch is dual-homed to both of them, and each router has a circuit to each provider — so a dead router, a dead uplink or a dead provider all leave the campus online. Log in with enable secret Enable-2026! (local admin: admin / Admin-2026!).`;
  dr.topology=`ISP-1 / ISP-2 ⇄ R1 / R2 (NAT, four uplinks) ⇄ D-SW1 / D-SW2 (${FHRP}, ${BUNDLE}) ⇄ A-SW1…A-SW4 ⇄ PCs and server`;
  dr.vlans=[...VLANS.map(v=>({id:v.id,name:v.name,subnet:v.sn.cidr,gateway:VIP(v.id/10),
   purpose:v.id===40?`Servers and PC4; the ${FHRP} gateway is .1, held by D-SW1`:`Users; the ${FHRP} gateway is .1 (D-SW1 .254 active, D-SW2 .253 standby)`})),
   {id:MGMT_VLAN,name:'MGMT',subnet:MGMT.cidr,gateway:MGMT.gw,purpose:'The switches themselves: every access switch has its SVI here and reaches the rest of the network through the .1 gateway'}];
+ if(fv0==='eos')dr.rationale.push('The Arista distribution pair runs `spanning-tree mode rapid-pvst`: EOS defaults to MSTP, where one root serves every VLAN and `spanning-tree vlan-id N priority` does nothing. Rapid-PVST gives each VLAN its own root, so the root can follow the VRRP master.');
  dr.rationale.push(
   'Every VLAN has one gateway address (.1) that lives on whichever distribution switch is up: D-SW1 answers for it at priority 110, D-SW2 takes it over when D-SW1 stops sending hellos. A PC never learns that anything happened.',
   'The links between the routers and the distribution switches are routed /24s rather than trunks, so a spanning-tree problem in the campus cannot reach the edge, and each switch has two ways north.',
@@ -202,7 +207,7 @@ export function planDualIspCampus(req:PlanRequest):Draft{
  // providers are Catalyst 8300s in every variant, so their line stays IOS)
  const fv=flavorOf(k.d(d1));
  const SUM:Record<'dist'|'acc',string>=fv==='eos'?{
-   dist:'Distribution: `spanning-tree vlan 10,20,30,40,99 priority 24576` on D-SW1 and `priority 28672` on D-SW2; VLANs 10–40 and 99 with an SVI each (.254 on D-SW1, .253 on D-SW2), `vrrp <vlan> ipv4 192.168.x.1` with `vrrp <vlan> priority-level 110` on D-SW1, `channel-group 1 mode active` on both members of the inter-switch Port-Channel1, trunks to every access switch, and two default routes (`ip route 0.0.0.0/0 <own router>`, then the other router with distance 10).',
+   dist:'Distribution: `spanning-tree mode rapid-pvst` with `spanning-tree vlan-id 10,20,30,40,99 priority 24576` on D-SW1 and `priority 28672` on D-SW2; VLANs 10–40 and 99 with an SVI each (.254 on D-SW1, .253 on D-SW2), `vrrp <vlan> ipv4 192.168.x.1` with `vrrp <vlan> priority-level 110` on D-SW1, `channel-group 1 mode active` on both members of the inter-switch Port-Channel1, trunks to every access switch, and two default routes (`ip route 0.0.0.0/0 <own router>`, then the other router with distance 10).',
    acc:'Access: VLANs 10–40 plus 99, trunk uplinks to both distribution switches carrying all of them, access ports for the PCs, a VLAN 99 management SVI and `ip route 0.0.0.0/0 192.168.99.1`.'}
   :fv==='junos'?{
    dist:'Distribution: `set protocols vstp vlan VLAN10 bridge-priority 24k` (and every other VLAN) on D-SW1, `28k` on D-SW2; VLANs 10–40 and 99 with an irb unit each (.254 on D-SW1, .253 on D-SW2), `vrrp-group <vlan> virtual-address 192.168.x.1` with `priority 110` and `preempt` on D-SW1, `set chassis aggregated-devices ethernet device-count`, `ether-options 802.3ad ae1` on both members and `aggregated-ether-options lacp active` on ae1, trunks to every access switch, and two static defaults (own router first, the other as a `qualified-next-hop … preference 10`).',

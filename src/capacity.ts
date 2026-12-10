@@ -7,10 +7,12 @@ import {at,ports,type Board,type Cable,type Device} from './board.ts';
 import {linkDetail,psuBays} from './hardware.ts';
 import {poeBudget,portMaxRate} from './portTelemetry.ts';
 import {PD_W,PD_CLASS,pseWattsFor,HEADROOM} from './planner/poe.ts';
+import {AP_RULE} from './planner/wifi.ts';
 import {devicePower,powerProfile,rackPower,rackThermal} from './power.ts';
 import {deviceRole} from './roles.ts';
 import {isRouterDev} from './net/topology.ts';
 import {cableLengthM} from './export/data.ts';
+import {attachReach,copperReach,mediumOfType} from './path/budget.ts';
 export {recommendEquipment,planRequirementsQuestions,modelSpec,type RecRequest,type Recommendation,type RecItem} from './planner/advisor.ts';
 
 export type CapacityDevice={device:string;ports:{used:number;total:number;pct:number};poe?:{usedW:number;budgetW:number};uplinkGbps:number;accessGbps:number;oversub?:number;psuRedundant:boolean;notes:string[]};
@@ -92,10 +94,10 @@ function capacityReportInner(b:Board):CapacityReport{
  // single core / single gateway
  const gws=b.devices.filter(d=>d.kind==='switch'&&isRouterDev(d)&&Object.keys(d.net?.svis??{}).length>1);
  if(!dc&&gws.length===1&&b.devices.filter(d=>d.kind==='switch').length>=3)lim({severity:'warning',title:`${gws[0].name} is the only L3 core`,detail:'Every VLAN gateway lives on one switch: if it fails, the whole site loses routing.',device:gws[0].id,fix:'Add a second core and dual-home the access switches (HSRP/VRRP or StackWise Virtual for the gateway).'});
- // Wi-Fi density and WAN per user
+ // Wi-Fi density and WAN per user (the board counts client devices, not people: AP_RULE's per-AP figure applies directly)
  const users=b.devices.filter(d=>d.kind==='workstation'&&!/camera/i.test(d.name)).length,aps=b.devices.filter(d=>d.kind==='ap').length;
- if(aps&&users/aps>30)lim({severity:'warning',title:`${Math.round(users/aps)} clients per Wi-Fi AP`,detail:`${users} user devices share ${aps} AP${aps===1?'':'s'}; above ~25–30 clients per AP airtime runs out and calls/video stutter.`,fix:`Add APs (about ${Math.ceil(users/25)} for ${users} users).`});
- if(!aps&&users>=10)lim({severity:'info',title:`${users} users and no Wi-Fi`,detail:'Most offices need Wi-Fi coverage; plan about one AP per 25 users.',fix:'Add PoE+ APs on trunk ports carrying the SSID VLANs.'});
+ if(aps&&users/aps>30)lim({severity:'warning',title:`${Math.round(users/aps)} clients per Wi-Fi AP`,detail:`${users} user devices share ${aps} AP${aps===1?'':'s'}; above ~25–30 clients per AP airtime runs out and calls/video stutter.`,fix:`Add APs (about ${Math.ceil(users/AP_RULE.perAp.normal)} for ${users} client devices).`});
+ if(!aps&&users>=10)lim({severity:'info',title:`${users} users and no Wi-Fi`,detail:`Most offices need Wi-Fi coverage; plan about one AP per ${AP_RULE.perAp.normal} client devices (the planner's rule: ${AP_RULE.clientsPerUser} devices per person).`,fix:'Add PoE+ APs on trunk ports carrying the SSID VLANs.'});
  const wan=b.cables.map(c=>{const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y)return 0;const i=[x,y].find(d=>deviceRole(d,b)==='internet');if(!i)return 0;const o=i===x?y:x,p=i===x?c.b.port:c.a.port;return rate(o,p);}).reduce((s,v)=>s+v,0);
  // planner boards carry the real circuit and user count on the WAN interface ("WAN to ISP (1 Gb/s circuit, 150 users)"):
  // icons on the map are representatives, so the planned numbers win
@@ -112,8 +114,12 @@ function capacityReportInner(b:Board):CapacityReport{
  // cable distance limits
  for(const c of b.cables){const m=cableLengthM(b,c),t=c.type??'';const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y)continue;
   const g=Math.min(rate(x,c.a.port),rate(y,c.b.port))/1000;
-  const max=/^cat6/.test(t)?(t==='cat6-ethernet'&&g>=10?55:100):t==='om4-lc-lc'?(g>=25?100:g>=10?400:550):/mpo12-om4/.test(t)?100:/dac/.test(t)?(g>=100?3:5):/aoc/.test(t)?30:/os2|mpo12-os2/.test(t)?(g>=100?2000:10000):Infinity;
-  if(m>max)lim({severity:'critical',title:`${x.name} ↔ ${y.name}: ${m} m exceeds the ${t} limit`,detail:`${t} at ${g} Gb/s reaches about ${max} m; this run is estimated at ${m} m.`,fix:/^cat6/.test(t)?'Use fibre (OM4/OS2) or add a switch closer to the device.':'Use single-mode optics (LR/CWDM4) for longer runs.'});
+  /* twisted pair, DAC, AEC and AOC reach come from the engine's one table (path/budget copperReach / attachReach → optics.ts
+     QSFP_OPTICS.reachM), so Capacity never flags a cable the link engine brings up (checker F1); 0 = not a standard at that rate */
+  const md=c.type?mediumOfType(c.type,c.media==='fiber'?'fiber':'copper'):undefined;
+  const eng=md==='cat5e'||md==='cat6'||md==='cat6a'||md==='cat8'?copperReach(md,g*1000).reachM:md==='dac'||md==='aec'||md==='aoc'?attachReach(md,g*1000).reachM:undefined;
+  const max=eng!==undefined?eng||Infinity:t==='om4-lc-lc'?(g>=25?100:g>=10?400:550):/mpo12-om4/.test(t)?100:/os2|mpo12-os2/.test(t)?(g>=100?2000:10000):Infinity;
+  if(m>max)lim({severity:'critical',title:`${x.name} ↔ ${y.name}: ${m} m exceeds the ${t} limit`,detail:`${t} at ${g} Gb/s reaches about ${max} m; this run is estimated at ${m} m.`,fix:/^cat/.test(t)?'Use fibre (OM4/OS2) or add a switch closer to the device.':'Use single-mode optics (LR/CWDM4) for longer runs.'});
  }
  // ---------------- performance tips tailored to the board
  const sw=b.devices.filter(d=>d.kind==='switch');

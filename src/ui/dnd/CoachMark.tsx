@@ -11,7 +11,7 @@ export const COACH_TEXT:Record<'device'|'rack'|'optic'|'psu',{title:string;body:
  device:{title:'Placing equipment',body:'Real installs start with a survey: check the rack has free U, rails that fit the depth, two power feeds and front-to-back airflow matching the aisle. Drop on the map, or in Data Center on a green slot.'},
  rack:{title:'Rack mounting',body:'Two people for anything over 2U. Fit rails at the same U front and rear, slide the chassis in until the rail latches click, then fit screws. Heaviest gear lowest; leave the slot green only if depth, rails and power all fit.'},
  optic:{title:'Seating an optic',body:'Match the optic to the port (SFP/QSFP generation) and to the fibre (SR = multimode, LR/FR = single-mode). Open the bail, slide in until it clicks, close the bail. Keep dust caps on until the fibre is clean and ready.'},
- psu:{title:'Hot-swap PSU',body:'Confirm the other PSU is OK first (green LED, show environment power). Unplug that PSU\'s cord, release the latch, pull the handle straight out. Insert the new one until the latch clicks, then reconnect power and confirm OK.'},
+ psu:{title:'Hot-swap PSU',body:'Confirm the other PSU is OK first: green LED, and the power-supply status (e.g. "show environment power" on IOS / NX-OS / EOS, "show chassis environment" on Junos). Unplug that PSU\'s cord, release the latch, pull the handle straight out. Insert the new one until the latch clicks, then reconnect power and confirm OK.'},
 };
 
 export function CoachMark({title,body,onClose,onMore,onWalk,cancel,style}:{title:string;body:string;onClose:()=>void;onMore?:()=>void;onWalk?:()=>void;

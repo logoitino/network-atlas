@@ -5,7 +5,7 @@ import {hash} from '../portTelemetry.ts';
 import type {Board,Device} from '../board.ts';
 import {at} from '../board.ts';
 import type {Acl,AclRule} from './types.ts';
-import {buildCtx,ospfArea,isPassive,ospfCostOf,shortIf,ifName,type Ctx,type L3If} from './topology.ts';
+import {buildCtx,ospfArea,isPassive,ospfCostOf,ospfP2pCfg,shortIf,ifName,type Ctx,type L3If} from './topology.ts';
 import {isIp,ip2n,netOf,wildcardMatch,maskLen} from './ip.ts';
 
 export type AclPkt={src:string;dst:string;proto:'icmp'|'tcp'|'udp';dport?:number};
@@ -44,7 +44,10 @@ export function ospfInterfaces(board:Board,device:string):OspfIfRow[]{const c=bu
  const out:OspfIfRow[]=[];const adj=c.adj.get(device)??[];
  for(const i of c.ifs.get(device)??[]){if(!i.ip||!i.mask)continue;const area=ospfArea(d,{...i,up:true});if(area===undefined)continue;
   const mine=adj.filter(a=>a.me.key===i.key),prio=d.net.ifaces?.[i.port??'']?.ospfPriority??1,passive=isPassive(d,i);
-  const state=i.kind==='loop'?'LOOP':!i.up?'DOWN':i.mask==='255.255.255.254'||i.mask==='255.255.255.255'?'P2P':mine[0]?.myRole&&mine[0].myRole!=='-'?mine[0].myRole:prio>0?'DR':'DROTHER';
+  /* point-to-point by the engine's rule (topology.ts DR election): /31 or /32, or `ip ospf network point-to-point` on this end AND every
+     neighbour's — a one-sided setting is not modelled and stays broadcast with a DR, so show must not print POINT_TO_POINT (checker F7) */
+  const p2p=i.mask==='255.255.255.254'||i.mask==='255.255.255.255'||(ospfP2pCfg(i)&&mine.every(a=>ospfP2pCfg(a.nbr)));
+  const state=i.kind==='loop'?'LOOP':!i.up?'DOWN':p2p?'P2P':mine[0]?.myRole&&mine[0].myRole!=='-'?mine[0].myRole:prio>0?'DR':'DROTHER';
   out.push({iface:i.name,area,ipCidr:`${i.ip}/${maskLen(i.mask)}`,cost:ospfCostOf(i),state:state as OspfIfRow['state'],neighbors:{full:mine.filter(a=>a.state==='FULL').length,total:mine.length},helloS:10,deadS:40,priority:prio,passive});}
  return out;}
 

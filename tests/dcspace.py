@@ -16,6 +16,15 @@ COVERS = '''()=>{const el=document.querySelector('.di-float');if(!el)return [];c
  const MEAN='button,a[href],input,select,textarea,summary,[role=button],[role=tab],[data-device],[data-slot],[data-port],.dc-cab,.dc-setup,.dc-setup-sheet,.teach-toast,.live-guide';
  const out=new Set();for(let x=r.left+2;x<r.right;x+=8)for(let y=r.top+2;y<r.bottom;y+=8){for(const e of document.elementsFromPoint(x,y)){if(el.contains(e))continue;const m=e.closest(MEAN);if(m)out.add((m.getAttribute('aria-label')||m.textContent||m.className.baseVal||m.className||'').toString().trim().slice(0,30));break;}}
  el.style.pointerEvents='';return [...out];}'''
+# 3D: the view cube mounts on its own state once it finds the camera rig, the Build steps then drop below it (has-viewcube) and
+# the card re-places 500 ms after that class flip — so wait for the cube, then for the card's box to hold still for 600 ms (cap 5 s)
+SETTLE = '''()=>new Promise(res=>{const t0=performance.now();let last=null,since=t0;const tick=()=>{const e=document.querySelector('.di-float'),r=e&&e.getBoundingClientRect();
+ const k=r?[r.left,r.top,r.width,r.height].map(Math.round).join(','):'';const now=performance.now();if(k!==last){last=k;since=now;}
+ if(now-since>=600||now-t0>=5000)return res({stable:now-since>=600,ms:Math.round(now-t0)});setTimeout(tick,50);};tick();})'''
+DIAG = '''()=>{const box=s=>{const e=document.querySelector(s);if(!e)return null;const r=e.getBoundingClientRect();return {x:Math.round(r.left),y:Math.round(r.top),w:Math.round(r.width),h:Math.round(r.height)};};
+ return {labStage:(document.querySelector('.lab-stage')||{}).className||null,stepper:box('nav.dock-stepper'),card:box('.di-float')};}'''
+def settle_3d(pg):
+    pg.wait_for_selector('.viewcube'); return pg.evaluate(SETTLE)
 def inter(a, b): return a and b and a['x'] < b['x'] + b['width'] and b['x'] < a['x'] + a['width'] and a['y'] < b['y'] + b['height'] and b['y'] < a['y'] + a['height']
 with sync_playwright() as p:
     b = launch(p)
@@ -27,14 +36,15 @@ with sync_playwright() as p:
             pg.goto(URL + '#datacenter'); pg.wait_for_selector('main.builder'); pg.wait_for_timeout(1000)
             for v in ('floor', '3d', '2d'):
                 pg.get_by_label('Workspace view', exact=True).select_option(v); pg.wait_for_timeout(2800)
+                settled = settle_3d(pg) if lab and v == '3d' else None
                 tag = f"{'lab' if lab else 'empty'}-{v}-{w}"; frac = pg.evaluate(BARE); pg.screenshot(path=str(ART / f'atlas-v51-space-{tag}.png'))
                 assert frac < 0.10, (tag, f'{frac:.0%} of the workspace is bare dark canvas')
                 if lab:  # the compact card avoids the stage's own UI
                     fl = pg.locator('.di-float'); expect(fl).to_be_visible(); expect(fl).to_contain_text('core-1'); fb = fl.bounding_box()
-                    cov = pg.evaluate(COVERS); assert not cov, (tag, 'the device card (or pill) covers', cov)  # v51 QA P1-1: nothing you can use or read
+                    cov = pg.evaluate(COVERS); assert not cov, (tag, 'the device card (or pill) covers', cov, pg.evaluate(DIAG), settled)  # v51 QA P1-1: nothing you can use or read
                     for sel in ('nav.dock-stepper', '.tool-rail', 'nav.workflow-tabs', '.pro-tip-chip'):
                         for o in pg.locator(sel).all():
-                            if o.is_visible(): assert not inter(fb, o.bounding_box()), (tag, 'the device card covers', sel)
+                            if o.is_visible(): assert not inter(fb, o.bounding_box()), (tag, 'the device card covers', sel, pg.evaluate(DIAG), settled)
             if lab:  # with the right panel open the header is its first section, above the workflow tabs
                 pg.get_by_label('Workspace view', exact=True).select_option('floor'); pg.wait_for_timeout(800)
                 pg.get_by_role('button', name='Show tools').click(); pg.wait_for_timeout(900)
@@ -54,8 +64,9 @@ with sync_playwright() as p:
         pg.goto(URL + '#datacenter'); pg.wait_for_selector('main.builder'); pg.wait_for_timeout(1000)
         for v in ('floor', '2d', '3d'):
             pg.get_by_label('Workspace view', exact=True).select_option(v); pg.wait_for_timeout(2800)
+            settled = settle_3d(pg) if v == '3d' and pg.locator('.di-float').count() else None
             if pg.locator('.di-float').count():
-                cov = pg.evaluate(COVERS); pg.screenshot(path=str(ART / f'atlas-v51qa-card-{v}-{w}.png')); assert not cov, (w, v, 'covers', cov)
+                cov = pg.evaluate(COVERS); pg.screenshot(path=str(ART / f'atlas-v51qa-card-{v}-{w}.png')); assert not cov, (w, v, 'covers', cov, pg.evaluate(DIAG), settled)
         # P1-3: More tools is open (or closed) from the first paint — never a closed→open flash
         pg.get_by_label('Workspace view', exact=True).select_option('2d'); pg.wait_for_timeout(500)
         if pg.get_by_role('button', name='Close inspector').count(): pg.get_by_role('button', name='Close inspector').first.click(); pg.wait_for_timeout(300)

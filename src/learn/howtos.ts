@@ -18,7 +18,8 @@ import type {BuildStep} from '../planner/guide.ts';
 import {createNetRuntime} from '../net/engine.ts';
 import {runHostCommand} from '../hostShell.ts';
 import {fhrpName} from '../planner/kit.ts';
-import {verifyFor} from '../cli/intents.ts';
+import {verifyFor,familyOf,commandsFor} from '../cli/intents.ts';
+import {stpPriority} from '../net/topology.ts';
 import {pathOf as lpPath} from './protocolLab.ts';
 import type {WhyTopic} from './why.ts';
 import {fromBuildSteps,phaseTitle,type GuideStep,type HowTo,type GuideMode,type GuideTarget} from './howto.ts';
@@ -229,9 +230,17 @@ export function buildHowTo(id:ScenarioId,mode:GuideMode='simple',o:{vendor?:HowT
  const variant=o.vendor??(HOWTO_VARIANTS[id]?'cisco':undefined);
  const real:GuideStep[]=meta.realGear.filter(r=>!done.has(r.title)&&(!r.vendor||r.vendor===variant)).map((r,i)=>({id:`${id}:real${i}`,phase:'real-gear',title:r.title,why:r.why,do:{cli:undefined,ui:r.how},realGear:true,expertOnly:mode==='simple'?false:undefined,source:'howto' as const}));
  const all=[...steps,...real];const phases:{id:string;title:string}[]=[];for(const s of all)if(!phases.some(p=>p.id===s.phase))phases.push({id:s.phase,title:phaseTitle(s.phase)});
- const out={...(o.vendor?{vendor:o.vendor}:{}),id:`howto-${id}${o.vendor?`-${o.vendor}`:''}`,title:o.vendor?`${info.title} — ${HOWTO_VARIANTS[id]?.find(v=>v.vendor===o.vendor)?.label??o.vendor}`:info.title,scenario:id,level:meta.level,mode,summary:info.goal,phases,steps:all,start:()=>structuredClone(start.board),facts:howToFacts(target),meta:{...meta,realGear:meta.realGear.filter(r=>!r.vendor||r.vendor===variant)}};
+ const out={...(o.vendor?{vendor:o.vendor}:{}),id:`howto-${id}${o.vendor?`-${o.vendor}`:''}`,title:o.vendor?`${info.title} — ${HOWTO_VARIANTS[id]?.find(v=>v.vendor===o.vendor)?.label??o.vendor}`:info.title,scenario:id,level:meta.level,mode,summary:info.goal,phases,steps:all,start:()=>structuredClone(start.board),facts:howToFacts(target),meta:{...meta,faults:id==='dual-isp-campus'?meta.faults.map(f=>f.drill==='stp-root-access'?{...f,fix:stpRootFix(target.board,f.fix)}:f):meta.faults,realGear:meta.realGear.filter(r=>!r.vendor||r.vendor===variant)}};
  return perVendorFhrp(out,target.board);
 }
+/** The dual-ISP "root on an access switch" fix in the variant's own commands, from the stp-root intent for D-SW1's OS: IOS keeps
+    `root primary`; EOS follows the switch's mode (its MST instance on MSTP, the EOS default); AOS-CX counts in steps of 4096. Junos's
+    intent sets the RSTP bridge priority, which this per-VLAN (VSTP) design does not elect on, so it gets plain words (checker N7). */
+function stpRootFix(b:Board,fix:string):string{const d1=named(b,'D-SW1'),plain='Make D-SW1 the root bridge for VLANs 10–40 (and D-SW2 the backup root).';if(!d1)return fix;const fam=familyOf(d1);
+ if(fam==='ios-sw')return fix;if(fam!=='eos'&&fam!=='aoscx')return plain;
+ const r=commandsFor(d1,'stp-root',{vlan:10},{wrap:false}),line=r.kind==='cli'?r.body.find(l=>/ priority \d+$/.test(l)):undefined;if(!line)return plain;
+ const p1=line.replace(/ (vlan(?:-id)?) 10 /,' $1 10,20,30,40 '),p2=p1.replace(/ priority (\d+)$/,(_m,p:string)=>` priority ${+p*2}`);
+ return `${p1} on D-SW1, ${p2} on D-SW2${stpPriority(d1,10).mst?' (MSTP, the EOS default, elects on the instance priority: a per-VLAN priority does nothing)':''}.`;}
 /** First-hop redundancy wording follows the vendor the variant built (HSRP on Cisco; VRRP on Arista/Juniper/Aruba, VARP
     on Arista MLAG pairs): titles, summaries, step text, drill and check messages, fault cards and facts. Typed CLI lines
     already come from the planner per vendor and are left alone. */
@@ -317,6 +326,8 @@ const pingOk=(b:Board,from:string,ip:string)=>{try{return reach(b,from,ip);}catc
 /** The reference campus's three drills: power off D-SW1, power off R1, cut A-SW1's uplink to D-SW1. Each check applies the
     failure to a copy of the current board and pings from the hosts that must survive it. */
 /** v45 drills on the deep-protocol scenarios: each check measures the behaviour on a copy of the board. */
+/** A drill's show command in the named device's own syntax (cli-vendors-1): the IOS text stands on IOS / NX-OS / EOS; Junos and AOS-CX get theirs. */
+const onOs=(d:Device|undefined,ios:string,o:{junos?:string;aoscx?:string}):string=>{const f=d?familyOf(d):undefined;return (f?.startsWith('junos')?o.junos:f==='aoscx'?o.aoscx:undefined)??ios;};
 export function deepDrills(id:ScenarioId,target:Board):GuideStep[]{
  const off=(n:string)=>(b:Board):Board=>({...b,devices:b.devices.map(d=>d.name===n?{...d,power:false}:d)});
  const cut=(a:string,z:string)=>(b:Board):Board=>{const A=named(b,a)?.id,Z=named(b,z)?.id;return {...b,cables:b.cables.filter(c=>!((c.a.device===A&&c.b.device===Z)||(c.a.device===Z&&c.b.device===A)))};};
@@ -341,12 +352,12 @@ export function deepDrills(id:ScenarioId,target:Board):GuideStep[]{
    return mk('vpn-ldp',`Drill: remove LDP on ${pn}’s link to PE-2 — VPN traffic stops, loopback pings do not`,'VPN packets need a label path end to end; plain IP still works, so this fault hides from pings between routers.',[`On ${pn}: interface ${ifn} → no mpls ip`,'From RED-PC-1: ping 10.2.0.10 — it fails','On PE-1: ping 10.0.0.3 source Loopback0 — it still works','Put mpls ip back'],pn,
     b=>{const t=structuredClone(b);const p=named(t,pn);const f=p?.net?.ifaces?.[port] as {mpls?:boolean}|undefined;if(f)delete f.mpls;const broke=!pingOk(t,named(t,'RED-PC-1')!.id,'10.2.0.10');return broke?{ok:true,detail:`Without LDP on ${pn}’s link to PE-2, RED-PC-1 loses RED-PC-2 — exactly as expected.`}:{ok:false,detail:'VPN traffic still flows without LDP — the label path is not where you think.'};},'RED-PC-1 → RED-PC-2 fails until mpls ip is back',['mpls-ldp']);})());
  if(id==='dot1x-nac')out.push(
-  mk('nac-who','Drill: who got in, and how?','Each port ends in a state you can explain: 802.1X user, MAB device, auth-fail VLAN.',['On ACC-1: show access-session','Compare each port: method (dot1x / mab), status and VLAN'],'ACC-1',
+  mk('nac-who','Drill: who got in, and how?','Each port ends in a state you can explain: 802.1X user, MAB device, auth-fail VLAN.',[`On ACC-1: ${onOs(named(target,'ACC-1'),'show access-session',{junos:verifyFor(named(target,'ACC-1')!,'dot1x-port')[0]})}`,'Compare each port: method (dot1x / mab), status and VLAN'],'ACC-1',
    b=>{const s=sessions(b,'ACC-1');const ok=s.some(x=>x.method==='dot1x'&&x.status==='authorized')&&s.some(x=>x.method==='mab'&&x.status==='authorized');return ok?{ok,detail:s.map(x=>`${x.port}: ${x.method} ${x.status}${x.vlan?` (VLAN ${x.vlan})`:''}`).join(' · ')}:{ok,detail:'No port authorized by both 802.1X and MAB yet — check RADIUS and the port settings.'};},'PC-1 by 802.1X, the phone and printer by MAB',['dot1x','mab']),
-  mk('nac-dead','Drill: power off RADIUS-1 — ports fall back to the critical VLAN','With no server the switch authorizes ports into the critical VLAN instead of locking everyone out.',['Select RADIUS-1 → Physical → power off','On ACC-1: show access-session — status critical, VLAN 950','Power RADIUS-1 back on: ports re-authenticate'],'RADIUS-1',
+  mk('nac-dead','Drill: power off RADIUS-1 — ports fall back to the critical VLAN','With no server the switch authorizes ports into the critical VLAN instead of locking everyone out.',['Select RADIUS-1 → Physical → power off',`On ACC-1: ${onOs(named(target,'ACC-1'),'show access-session',{junos:verifyFor(named(target,'ACC-1')!,'dot1x-port')[0]})} — status critical, VLAN 950`,'Power RADIUS-1 back on: ports re-authenticate'],'RADIUS-1',
    b=>{const s=sessions(off('RADIUS-1')(b),'ACC-1');return s.length&&s.every(x=>x.status==='critical')?{ok:true,detail:`With RADIUS down every port is critical (VLAN ${s[0].vlan}).`}:{ok:false,detail:'Ports do not move to the critical VLAN — configure authentication event server dead action authorize vlan 950.'};},'Every port shows critical',['nac-vlans','radius']));
  if(id==='multicast-video'){const src=target.devices.find(d=>/cam|src|source|video/i.test(d.name)&&['server','workstation'].includes(d.kind));
-  out.push(mk('mc-join','Drill: send the stream — who receives it?','Only hosts that joined the group get it; IGMP snooping keeps it off the other ports.',[`From ${src?.name??'the source'} (iperf2 — iperf3 has no multicast): iperf -c 239.1.1.1 -u -T 32 -t 30`,'On the switch: show ip igmp snooping groups','On the last-hop router: show ip mroute 239.1.1.1'],src?.name??'',
+  out.push(mk('mc-join','Drill: send the stream — who receives it?','Only hosts that joined the group get it; IGMP snooping keeps it off the other ports.',[`From ${src?.name??'the source'} (iperf2 — iperf3 has no multicast): iperf -c 239.1.1.1 -u -T 32 -t 30`,'On the switch: show ip igmp snooping groups',`On the last-hop router: ${onOs(named(target,'R3'),'show ip mroute 239.1.1.1',{junos:'show multicast route'})}`],src?.name??'',
    b=>{try{const r=createNetRuntime().mcastSend?.(b,src!.id,'239.1.1.1',{count:1});return r&&r.receivers.length?{ok:true,detail:`Receivers: ${r.receivers.map(x=>named(b,x)?.name??b.devices.find(d=>d.id===x)?.name??x).join(', ')}${r.missed.length?` · missed: ${r.missed.map(m=>m.why).join('; ')}`:''}`}:{ok:false,detail:'Nobody receives the stream — check IGMP joins, PIM on every routed link and the RP.'};}catch{return {ok:false,detail:'The engine could not send the stream.'};}},'Joined receivers get the stream',['igmp','pim-sm','igmp-snooping']));}
  return out.filter((x):x is GuideStep=>!!x);
 }
@@ -366,9 +377,9 @@ export function dualIspDrills(target:Board):GuideStep[]{
   mk2('dsw1','Drill: power off D-SW1 — hosts keep their gateway','D-SW1 is the HSRP active router (priority 110); when it dies D-SW2 takes over the .1 virtual gateway and the EtherChannel and access uplinks to D-SW2 carry the traffic.',
    [`Start a continuous ping from PC1: ping -t 8.8.8.8`,`Select D-SW1 → Physical → power off`,'Watch: one or two timeouts, then replies resume (D-SW2 is now HSRP active: show standby brief)','Power D-SW1 back on: with preempt it takes the gateway back'],{kind:'device',deviceId:D1.id},off(D1.id),'D-SW1 powered off'),
   mk2('r1','Drill: power off R1 — the campus stays online through R2','The distribution switches have a second default route through R2, and R2 NATs the campus behind its own circuit.',
-   [`Keep the ping from PC1 running`,`Select R1 → Physical → power off`,'Watch replies resume via R2 (show ip route 0.0.0.0 on D-SW1 shows the backup route)','Power R1 back on'],{kind:'device',deviceId:R1.id},off(R1.id),'R1 powered off'),
+   [`Keep the ping from PC1 running`,`Select R1 → Physical → power off`,`Watch replies resume via R2 (${onOs(D1,'show ip route 0.0.0.0',{junos:verifyFor(D1,'default-route')[0],aoscx:verifyFor(D1,'default-route')[0]})} on D-SW1 shows the backup route)`,'Power R1 back on'],{kind:'device',deviceId:R1.id},off(R1.id),'R1 powered off'),
   mk2('asw1','Drill: cut A-SW1’s uplink to D-SW1 — spanning tree unblocks the other uplink','A-SW1 is dual-homed: spanning tree blocks one uplink to stop a loop and opens it when the forwarding uplink fails.',
-   [`Keep the ping from PC1 running`,`Unplug the cable between A-SW1 and D-SW1 (select it → Delete, or pull it on the faceplate)`,'Watch: show spanning-tree on A-SW1 moves the other uplink to forwarding','Plug the cable back in'],{kind:'device',deviceId:A1.id},cut(A1.id,D1.id),'A-SW1’s D-SW1 uplink cut'),
+   [`Keep the ping from PC1 running`,`Unplug the cable between A-SW1 and D-SW1 (select it → Delete, or pull it on the faceplate)`,`Watch: ${onOs(A1,'show spanning-tree',{junos:'show spanning-tree interface'})} on A-SW1 moves the other uplink to forwarding`,'Plug the cable back in'],{kind:'device',deviceId:A1.id},cut(A1.id,D1.id),'A-SW1’s D-SW1 uplink cut'),
  ];
 }
 

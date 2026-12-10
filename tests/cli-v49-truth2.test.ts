@@ -9,6 +9,7 @@ import {planNetwork,defaultRequest} from '../src/planner/index.ts';
 import {createNetRuntime} from '../src/net/engine.ts';
 import {planScenario as planScenarioX} from '../src/planner/index.ts';
 import {labEnableSecret} from '../src/cli/intents.ts';
+import {lineWhy} from '../src/learn/lineWhy.ts';
 type Any=any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const dev=(m:string,k:Any='switch'):Device=>({...make(k,0),id:'d',name:'SW1',modelKey:m,net:{setupDone:true}} as Any);
 function cli(d:Device,lines:string[],b0?:Board,rt?:Any){let b:Board=b0??{...blank(),devices:[d]};let s:Any=consoleStartCli(d);const out:string[]=[];for(const l of lines){const r=runLiveCli(b,d.id,s,l,rt);b=r.board;s=r.session;out.push(r.output);}return {b,out};}
@@ -40,7 +41,13 @@ test('A392: PAN-OS `show high-availability state` prints the HA state for a plan
 test('A199 / A201 / A276: EOS accepts `dns domain` and `spanning-tree vlan-id N priority P` and renders them; the stp-root intent uses vlan-id',()=>{
  const t=cli(dev('arista-720xp-48zc2'),['enable','configure','dns domain corp.lan','spanning-tree vlan-id 10 priority 24576','end','show running-config']);
  for(const o of t.out.slice(2,4))assert.doesNotMatch(o,/Invalid|%/);assert.match(t.out.at(-1)!,/^dns domain corp\.lan$/m);assert.match(t.out.at(-1)!,/^spanning-tree vlan-id 10 priority 24576$/m);
- assert.ok((commandsFor(dev('arista-720xp-48zc2'),'stp-root',{vlan:10}) as Any).lines.includes('spanning-tree vlan-id 10 priority 4096'));
+ // A276's `vlan-id` syntax applies in rapid-pvst; EOS defaults to MSTP, where per-VLAN priority has no effect, so the root step sets the MST instance (checker F3 follow-up).
+ const pv=dev('arista-720xp-48zc2');(pv.net as Any).stp={mode:'rapid-pvst'};
+ assert.ok((commandsFor(pv,'stp-root',{vlan:10}) as Any).lines.includes('spanning-tree vlan-id 10 priority 4096'));
+ assert.deepEqual((commandsFor(dev('arista-720xp-48zc2'),'stp-root',{vlan:10}) as Any).lines.filter((l:string)=>/spanning-tree/.test(l)),['spanning-tree mst 0 priority 4096'],'EOS default MSTP: root via the MST instance');
+ const mt=cli(dev('arista-720xp-48zc2'),['enable','configure','spanning-tree mst 0 priority 4096','end','show running-config']);
+ assert.doesNotMatch(mt.out[2],/Invalid|%/);assert.match(mt.out.at(-1)!,/^spanning-tree mst 0 priority 4096$/m,'EOS accepts and renders the MST root line');
+ assert.match(lineWhy('spanning-tree mst 0 priority 4096')??'',/root/i,'the MST root line has its why');
  assert.match(cli(dev('c9300-48p'),['','enable','configure terminal','dns domain x.lan']).out[3],/Invalid input/,'IOS keeps ip domain name');});
 
 test('A211: NX-OS `logging server A [severity] use-vrf management` is accepted and running-config prints `logging server`; `logging host` is refused with the real NX-OS error and a logging-server tip',()=>{

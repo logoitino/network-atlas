@@ -166,10 +166,8 @@ const ADD:Partial<Record<Cause,Partial<Record<Vendor,string[]>>>>={
 const REAL_GEAR:Partial<Record<Cause,Partial<Record<Vendor,string[]>>>>={
  'mtu-blackhole':{ios:['ping <dst> size 1500 df-bit'],junos:['ping <dst> size 1472 do-not-fragment']},
  'fec-mismatch':{nxos:['show interface <if> fec'],eos:['show interfaces <if> error-correction']},
- 'stp-loop':{ios:['show mac address-table notification mac-move'],nxos:['show mac address-table notification mac-move'],junos:['show spanning-tree interface','show ethernet-switching mac-learning-log']},
- 'stp-root-access':{junos:['show spanning-tree bridge']},
+ 'stp-loop':{ios:['show mac address-table notification mac-move'],nxos:['show mac address-table notification mac-move'],junos:['show ethernet-switching mac-learning-log']}, /* Junos `show spanning-tree interface|bridge` run in the lab now (cli-vendors-2) */
  'unidirectional':{ios:['show udld neighbors'],nxos:['show udld neighbors'],junos:['show oam ethernet link-fault-management']},
- 'dhcp-exhaustion':{junos:['show dhcp server binding']},
  'rogue-dhcp':{ios:['show ip dhcp snooping statistics','show ip dhcp snooping binding']},
  'asymmetric-routing':{ios:['show policy-firewall sessions']},
  'ospf-mtu':{ios:['debug ip ospf adj']},

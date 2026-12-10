@@ -66,8 +66,17 @@ body.ws-resizing,body.ws-resizing *{user-select:none!important}
 .lab-stage.ws-on .ws-tray.ws-dock:is(.edge-bottom,.edge-top) > .ws-grip .ws-grip-dots{flex:0 0 14px;width:10px}
 .lab-stage.ws-on .ws-tray.ws-dock:is(.edge-bottom,.edge-top) > .ws-grip > .ws-btn[aria-expanded]{display:none} /* the tray keeps its own ▾ toggle */
 .lab-stage.ws-on .ws-tray.ws-dock:is(.edge-bottom,.edge-top).ws-collapsed{flex-basis:auto}
-/* docked left / right: the scene lays out in a row */
-.lab-stage.ws-on.ws-tray-left .scene.full-canvas,.lab-stage.ws-on.ws-tray-right .scene.full-canvas{flex-direction:row}
+/* docked left / right: 2-column grid so the tray spans full height while the stage (2D or 3D) and bottom dock stack cleanly beside it */
+.lab-stage.ws-on.ws-tray-left .scene.full-canvas{display:grid;grid-template-columns:var(--ws-tray) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+.lab-stage.ws-on.ws-tray-right .scene.full-canvas{display:grid;grid-template-columns:minmax(0,1fr) var(--ws-tray);grid-template-rows:minmax(0,1fr) auto}
+.lab-stage.ws-on.ws-tray-left.ws-tray-collapsed .scene.full-canvas{grid-template-columns:44px minmax(0,1fr)}
+.lab-stage.ws-on.ws-tray-right.ws-tray-collapsed .scene.full-canvas{grid-template-columns:minmax(0,1fr) 44px}
+.lab-stage.ws-on.ws-tray-left .scene.full-canvas > .ws-tray.ws-dock{grid-column:1;grid-row:1 / -1}
+.lab-stage.ws-on.ws-tray-right .scene.full-canvas > .ws-tray.ws-dock{grid-column:2;grid-row:1 / -1}
+.lab-stage.ws-on.ws-tray-left .scene.full-canvas > .stage-fill{grid-column:2;grid-row:1;min-width:0;min-height:0}
+.lab-stage.ws-on.ws-tray-right .scene.full-canvas > .stage-fill{grid-column:1;grid-row:1;min-width:0;min-height:0}
+.lab-stage.ws-on.ws-tray-left .scene.full-canvas > .bottom-dock:not(.dock-floating){grid-column:2;grid-row:2;min-width:0}
+.lab-stage.ws-on.ws-tray-right .scene.full-canvas > .bottom-dock:not(.dock-floating){grid-column:1;grid-row:2;min-width:0}
 .lab-stage.ws-on .ws-tray.ws-dock:is(.edge-left,.edge-right){flex-direction:column;border-right:1px solid #cfd9de}
 .lab-stage.ws-on .ws-tray.ws-dock.edge-left{order:-1}
 .lab-stage.ws-on .ws-tray.ws-dock.edge-right{order:2;border-right:0;border-left:1px solid #cfd9de}
@@ -140,12 +149,12 @@ body.ws-resizing,body.ws-resizing *{user-select:none!important}
 @media (prefers-reduced-motion:reduce){.ws-snap-zone{transition:none}}
 @media (min-width:601px){
 /* map overlays positioned against the canvas (guide card, coach, legend, explain panels…) move off a tray docked on
-   their side: left-anchored ones shift right of a left tray, right-anchored left of a right tray, top-anchored below a top tray */
-.lab-stage.ws-on.ws-tray-left .scene.full-canvas > :not(.ws-tray):not(.map-stage):not(.ws-rail){margin-left:var(--ws-tray)}
-.lab-stage.ws-on.ws-tray-right .scene.full-canvas > :not(.ws-tray):not(.map-stage):not(.ws-rail){margin-right:var(--ws-tray)}
-.lab-stage.ws-on.ws-tray-top .scene.full-canvas > :not(.ws-tray):not(.map-stage):not(.ws-rail){margin-top:var(--ws-tray)}
-.lab-stage.ws-on.ws-tray-left.ws-tray-collapsed .scene.full-canvas > :not(.ws-tray):not(.map-stage):not(.ws-rail){margin-left:44px}
-.lab-stage.ws-on.ws-tray-right.ws-tray-collapsed .scene.full-canvas > :not(.ws-tray):not(.map-stage):not(.ws-rail){margin-right:44px}
+   their side; in-flow stage/dock panels (.stage-fill, .bottom-dock) and pointer/port layers never take this offset */
+.lab-stage.ws-on.ws-tray-left .scene.full-canvas > :not(.ws-tray):not(.stage-fill):not(.map-stage):not(.bottom-dock):not(.ws-rail):not(.context-menu):not(.port3d-layer){margin-left:var(--ws-tray)}
+.lab-stage.ws-on.ws-tray-right .scene.full-canvas > :not(.ws-tray):not(.stage-fill):not(.map-stage):not(.bottom-dock):not(.ws-rail):not(.context-menu):not(.port3d-layer){margin-right:var(--ws-tray)}
+.lab-stage.ws-on.ws-tray-top .scene.full-canvas > :not(.ws-tray):not(.stage-fill):not(.map-stage):not(.bottom-dock):not(.ws-rail):not(.context-menu):not(.port3d-layer){margin-top:var(--ws-tray)}
+.lab-stage.ws-on.ws-tray-left.ws-tray-collapsed .scene.full-canvas > :not(.ws-tray):not(.stage-fill):not(.map-stage):not(.bottom-dock):not(.ws-rail):not(.context-menu):not(.port3d-layer){margin-left:44px}
+.lab-stage.ws-on.ws-tray-right.ws-tray-collapsed .scene.full-canvas > :not(.ws-tray):not(.stage-fill):not(.map-stage):not(.bottom-dock):not(.ws-rail):not(.context-menu):not(.port3d-layer){margin-right:44px}
 .lab-stage.ws-on.ws-tray-left.ws-tray-collapsed .ws-rail.ws-dock.edge-left{left:54px}
 .lab-stage.ws-on.ws-tray-right.ws-tray-collapsed .ws-rail.ws-dock.edge-right{right:54px}
 /* overlays that sat above a bottom tray drop to the canvas bottom when the tray lives elsewhere */
@@ -156,9 +165,13 @@ body.ws-resizing,body.ws-resizing *{user-select:none!important}
 .lab-stage.ws-on .scene.full-canvas > .ws-rail.ws-dock.edge-left{left:10px;right:auto;top:10px;bottom:auto;transform:none}
 .lab-stage.ws-on .scene.full-canvas > .ws-rail.ws-dock.edge-right{left:auto;right:10px;top:10px;bottom:auto;transform:none}
 .lab-stage.ws-on .scene.full-canvas > .ws-rail.ws-dock.edge-top{left:50%;right:auto;top:8px;bottom:auto;transform:translateX(-50%);flex-direction:row;height:auto}
-.lab-stage.ws-on .scene.full-canvas > .ws-rail.ws-dock.edge-bottom{left:50%;right:auto;top:auto;bottom:12px;transform:translateX(-50%);flex-direction:row;height:auto}
-.lab-stage.ws-on.ws-tray-bottom:not(.ws-tray-collapsed) .scene.full-canvas > .ws-rail.ws-dock.edge-bottom{bottom:calc(var(--ws-tray) + 12px)}
-.lab-stage.ws-on.ws-tray-bottom.ws-tray-collapsed .scene.full-canvas > .ws-rail.ws-dock.edge-bottom{bottom:50px}
+.lab-stage.ws-on .scene.full-canvas > .ws-rail.ws-dock.edge-bottom{left:50%;right:auto;top:auto;bottom:calc(var(--ws-dock,0px) + 12px);transform:translateX(-50%);flex-direction:row;height:auto}
+.lab-stage.ws-on.ws-tray-bottom:not(.ws-tray-collapsed) .scene.full-canvas > .ws-rail.ws-dock.edge-bottom{bottom:calc(var(--ws-tray) + var(--ws-dock,0px) + 12px)}
+.lab-stage.ws-on.ws-tray-bottom.ws-tray-collapsed .scene.full-canvas > .ws-rail.ws-dock.edge-bottom{bottom:calc(50px + var(--ws-dock,0px))}
+.lab-stage.ws-on.ws-tray-left.ws-tray-collapsed .ws-rail.ws-dock:is(.edge-top,.edge-bottom){margin-left:22px}
+.lab-stage.ws-on.ws-tray-right .ws-rail.ws-dock:is(.edge-top,.edge-bottom){margin-left:calc(var(--ws-tray) / -2)}
+.lab-stage.ws-on.ws-tray-right.ws-tray-collapsed .ws-rail.ws-dock:is(.edge-top,.edge-bottom){margin-left:-22px}
+.lab-stage.ws-on .scene.full-canvas > :is(.guide-pill,.live-guide:not(.at-tr)){margin-bottom:var(--ws-dock,0px)}
 .lab-stage.ws-on.ws-tray-top .scene.full-canvas > .ws-rail.ws-dock.edge-top{top:calc(var(--ws-tray) + 8px)}
 .lab-stage.ws-on.ws-tray-left .scene.full-canvas > .ws-rail.ws-dock.edge-left{left:calc(var(--ws-tray) + 10px)}
 .lab-stage.ws-on.ws-tray-right .scene.full-canvas > .ws-rail.ws-dock.edge-right{right:calc(var(--ws-tray) + 10px)}

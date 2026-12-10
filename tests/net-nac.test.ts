@@ -37,3 +37,11 @@ test('dot1x system-auth-control off: 802.1X never runs — PC1 falls to MAB (unk
  const M=nacLab({authz:false});const b=sess(M,'Cu1');assert.equal(b.status,'authorized');assert.equal(b.vlan,10,'configured access VLAN');assert.match(b.reason,/VLAN 20 ignored: no aaa authorization network/);});
 
 test('boards without 802.1X are untouched (same context, no auth sessions)',()=>{const L=newLab();place(L,'switch','S2','c9300-48p' as never);assert.deepEqual(L.rt.authSessions!(L.b,'s2'),[]);});
+
+test('engine-protocols-5: the EAPOL timeout in the session reason follows the configured tx-period (3 × tx-period; 3 × 30 s by default)',async()=>{
+ const S=await import('./scenario-net-kit.ts');const L=nacLab();
+ assert.match(sess(L,'Cu4').reason,/EAPOL timed out \(3 × 30 s\)/,'default tx-period 30');
+ S.cli(L as never,'sw',['configure terminal',`interface ${S.ifn(L as never,'sw','Cu4')}`,'dot1x timeout tx-period 3','end']);
+ assert.match(S.cli(L as never,'sw',['show dot1x all']),/TxPeriod\s+= 3/);
+ const g=sess(L,'Cu4');assert.equal(g.status,'guest');assert.match(g.reason,/EAPOL timed out \(3 × 3 s\)/);assert.doesNotMatch(g.reason,/30 s/);
+ assert.match(S.cli(L as never,'sw',['show authentication sessions interface '+S.ifn(L as never,'sw','Cu4')+' details']),/Reason: .*EAPOL timed out \(3 × 3 s\)/);});

@@ -33,7 +33,7 @@ export const CABLE_TYPES={
  'om3-lc-lc':{label:'OM3 multimode duplex',media:'fiber',material:'fiber',connector:'LC-LC',category:'Fiber'},
  'om5-lc-lc':{label:'OM5 wideband multimode duplex',media:'fiber',material:'fiber',connector:'LC-LC',category:'Fiber'},
  'mpo16-om4':{label:'MPO-16 OM4 multimode trunk (400G-SR8)',media:'fiber',material:'fiber',connector:'MPO-16 to MPO-16 (Type B)',category:'Fiber'},
- 'os2-sc-apc':{label:'OS2 SC/APC simplex drop (GPON)',media:'fiber',material:'fiber',connector:'SC/APC to SC/APC (simplex)',category:'Fiber'},
+ 'os2-sc-apc':{label:'OS2 SC/APC simplex drop (GPON)',media:'fiber',material:'fiber',connector:'SC/APC (plant / ONT) to SC/UPC (OLT), simplex',category:'Fiber'},
  'osfp-dac':{label:'OSFP 800G passive DAC',media:'fiber',material:'copper',connector:'OSFP to OSFP',category:'Direct attach'},
  'cat6a-sftp':{label:'Cat6A S/FTP shielded Ethernet',media:'copper',material:'copper',connector:'RJ-45 (shielded) to RJ-45',category:'Copper'},
  'cat6-slim28':{label:'Cat6 slim patch (28 AWG)',media:'copper',material:'copper',connector:'RJ-45 to RJ-45',category:'Copper'},

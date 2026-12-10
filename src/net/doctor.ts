@@ -1,7 +1,7 @@
 /* Network Doctor: deterministic diagnosis of a board with plain-English findings and pure one-click fixes.
    Reads the same topology model as the engine (buildCtx) so findings agree with ping/traffic results. */
 import type {Board,Device,Endpoint,CableType} from '../board.ts';
-import {voiceOf,vlanInDb} from './topology.ts';
+import {voiceOf,vlanInDb,stpIsMst,mstInstance} from './topology.ts';
 import {broadcastFrom,topoKey,domainOf,ownerNear,providerOwned,staticOnDownIf,tunnelCfgMatch,lookupRoute,haRoles,fhrpSplits,fhrpVipMismatches,svlState} from './topology.ts';
 import {ipsecOf,wgOf,wgMatch} from './vpn.ts';
 import {faultsOf,catalogEntry,clearFault,detectFor,symptomOf,symptomChecks,hiddenGiveaway} from './faults.ts';
@@ -210,7 +210,7 @@ for(const d of board.devices){const p=poeFromPlan(c,d);if(p&&p.used>p.budget)add
  for(const w of assoc){if(w.ap)continue;const want=board.devices.find(a=>a.kind==='ap'&&(a.net?.ssids??[]).some(x=>x.name===w.ssid))?.net?.ssids?.find(x=>x.name===w.ssid);const wrongKey=/pre-shared key/.test(w.reason);
   add({id:`svc:wifi-assoc:${w.client.id}`,severity:'error',area:'services',title:`${w.client.name} cannot join Wi-Fi "${w.ssid}"`,detail:w.reason.replace(/^./,ch=>ch.toUpperCase())+'.',devices:[w.client.id],learn:'A wireless client must use an SSID an AP broadcasts and, for WPA2/WPA3-Personal, the same pre-shared key.',
    ...(wrongKey&&want?.psk?{fix:{label:`Join "${w.ssid}" with its passphrase`,apply:edit(w.client.id,d=>{d.net!.wifi={...d.net!.wifi!,psk:want.psk};}),cli:[{device:w.client.id,lines:[w.client.kind==='server'||/linux|ubuntu/i.test(String(w.client.modelKey))?`nmcli dev wifi connect ${w.ssid} password ${want.psk}`:`netsh wlan connect name=${w.ssid} key=${want.psk}`]}]}}:{})});}
- for(const ap of board.devices.filter(d=>d.kind==='ap')){const n=assoc.filter(w=>w.ap?.id===ap.id).length;if(n>30)add({id:`design:ap-load:${ap.id}`,severity:'warning',area:'design',title:`${ap.name} has ${n} Wi-Fi clients`,detail:`Plan for about 25–30 active clients per AP; ${n} clients share one radio's airtime, so throughput and voice quality drop.`,devices:[ap.id],learn:'Add APs (about one per 25 users) so clients spread across radios.'});}
+ for(const ap of board.devices.filter(d=>d.kind==='ap')){const n=assoc.filter(w=>w.ap?.id===ap.id).length;if(n>30)add({id:`design:ap-load:${ap.id}`,severity:'warning',area:'design',title:`${ap.name} has ${n} Wi-Fi clients`,detail:`Plan for about 25–30 active clients per AP; ${n} clients share one radio's airtime, so throughput and voice quality drop.`,devices:[ap.id],learn:'Add APs (about one per 25 clients, as the planner sizes normal density) so clients spread across radios.'});}
  yield 'speed step-down on optical links';
  // ---------- speed step-down on optical links (1G SFP in a 10/25G cage)
  for(const l of c.links){if(l.stack||l.wifi||!l.up||l.members)continue;let ra=0,rb=0;try{ra=portMaxRate(l.a.dev,l.a.port);rb=portMaxRate(l.b.dev,l.b.port);}catch{continue;}const hi=Math.max(ra,rb);
@@ -447,6 +447,15 @@ function spofInternet(board:Board,c:Ctx,add:Add){
   // a single internet circuit
   const edges=devs.filter(d=>(adj.get(d.id)??new Set()).has(src.id));if(edges.length===1&&c.links.filter(l=>l.up&&((l.a.dev.id===edges[0].id&&l.b.dev.id===src.id)||(l.b.dev.id===edges[0].id&&l.a.dev.id===src.id))).length===1&&(cnt.get('core')??0)>=2)
    add({id:`design:spof-circuit:${edges[0].id}`,severity:'warning',area:'design',title:`${edges[0].name} has a single internet circuit`,detail:'The inside of the network is redundant but everything leaves on one ISP link: a fibre cut or provider outage takes the whole site offline.',devices:[edges[0].id],learn:'Add a second circuit (ideally a second provider) or a second edge device.'});}}
+/** Pin the STP root on `core` for VLANs `vl`, in the mode the engine runs it: an MST bridge (EOS default MSTP included) takes the
+    MST instance priority — `spanning-tree vlan(-id) N priority` is a no-op there (checker F3); PVST takes per-VLAN priority
+    (EOS spells it `vlan-id`). */
+function stpRootFix(core:Device,vl:number[]){
+ if(stpIsMst(core)){const insts=[...new Set(vl.map(v=>mstInstance(core,v)))].sort((x,y)=>x-y),cmd=`spanning-tree mst ${insts.join(',')} priority 24576`;
+  return {label:`${cmd} on ${core.name}`,apply:edit(core.id,d=>{const n=netOf_(d);n.mst={instances:{},...(n.mst??{}),priority:{...(n.mst?.priority??{}),...Object.fromEntries(insts.map(i=>[String(i),24576]))}};}),cli:[{device:core.id,lines:['configure terminal',cmd,'end']}]};}
+ const cmd=`spanning-tree ${flavorOf(core)==='eos'?'vlan-id':'vlan'} ${vl.join(',')} priority 24576`;
+ return {label:`${cmd} on ${core.name}`,apply:edit(core.id,d=>{const n=netOf_(d);n.stpVlan={...(n.stpVlan??{}),...Object.fromEntries(vl.map(v=>[String(v),24576]))};}),cli:[{device:core.id,lines:['configure terminal',cmd,'end']}]};
+}
 function stpDesign(board:Board,c:Ctx,add:Add){
  const sws=board.devices.filter(d=>d.kind==='switch'&&deviceOnline(d));if(sws.length<2)return;
  const nb=new Map<string,number>(),hh=new Set<string>();
@@ -456,7 +465,7 @@ function stpDesign(board:Board,c:Ctx,add:Add){
  const bad=Object.entries(c.stpRes.rootBridge).map(([vs,root])=>({v:Number(vs),r:at(board,root)})).filter(x=>x.r&&x.r.id!==core.id&&hasHosts(x.r)&&swNbrs(core)>swNbrs(x.r));
  if(bad.length){const vl=bad.map(x=>x.v),names=[...new Set(bad.map(x=>x.r!.name))];
   add({id:`design:stp-root:${core.id}`,severity:'tip',area:'design',title:`STP root for VLAN ${vl.join(', ')} is ${[...new Set(bad.map(x=>ROLE_STYLE[deviceRole(x.r!,board)]?.label.toLowerCase()??'switch'))].join('/')} ${names.join(', ')}`,detail:`The root was elected by lowest MAC, so traffic between access switches may detour through ${names.join(', ')}. ${core.name} is better connected.`,devices:[...new Set(bad.map(x=>x.r!.id)),core.id],learn:'Pin the root bridge on the core/distribution switch with a lower priority (e.g. 24576).',
-   fix:{label:`spanning-tree vlan ${vl.join(',')} priority 24576 on ${core.name}`,apply:edit(core.id,d=>{const n=netOf_(d);n.stpVlan={...(n.stpVlan??{}),...Object.fromEntries(vl.map(v=>[String(v),24576]))};}),cli:[{device:core.id,lines:['configure terminal',`spanning-tree vlan ${vl.join(',')} priority 24576`,'end']}]}});}
+   fix:stpRootFix(core,vl)});}
  // loops in a VLAN with STP disabled somewhere on the loop
  const vlans=new Set<number>(c.vlans.filter(v=>sws.some(s=>stpOff(s,v)))); /* only VLANs in use: STP may be off for all 4094 */
  for(const v of vlans){const ls=c.links.filter(l=>!l.stack&&l.up&&l.a.dev.kind==='switch'&&l.b.dev.kind==='switch'&&egressTag(l.a.dev,l.a.port,v)!==undefined&&egressTag(l.b.dev,l.b.port,v)!==undefined);

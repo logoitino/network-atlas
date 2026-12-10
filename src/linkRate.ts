@@ -1,7 +1,8 @@
 /* Negotiated line rate of a twisted-pair link (IEEE 802.3 clause 28/40 auto-negotiation, 802.3bz 2.5G/5GBASE-T,
    NBASE-T / Cisco mGig). Pure and dependency-free so telemetry, the topology builder and the link budget all agree.
    Rules (TIA-568.2-D channel, TIA TSB-155, IEEE 802.3bz):
-   - 10GBASE-T: Cat6A 100 m, Cat6 55 m, Cat5e not specified; Cat8 100 m (30 m for 25/40GBASE-T).
+   - 10GBASE-T: Cat6A 100 m, Cat6 55 m, Cat5e not specified.
+   - Cat8: TIA-568.2-D specifies it only as a 30 m two-connector channel, at every rate (25/40GBASE-T and slower).
    - 2.5GBASE-T: 100 m on Cat5e; 5GBASE-T: 100 m on Cat6 (on Cat5e only with alien-crosstalk mitigation — not assumed).
    - 1000BASE-T / 100BASE-TX: 100 m on Cat5e and better.
    An mGig / NBASE-T PHY advertises every rate up to its maximum and the link trains at the highest rate the channel
@@ -25,8 +26,9 @@ export function copperCategory(type:string|undefined,media?:string):CopperCat|un
 }
 /** Channel reach (m) of a category at a rate; 0 = not specified. */
 export function copperReachM(cat:CopperCat,mbps:number):number{
- if(mbps>10000)return cat==='cat8'&&mbps<=40000?30:0;
- if(mbps===10000)return cat==='cat6a'||cat==='cat8'?100:cat==='cat6'?55:0;
+ if(cat==='cat8')return mbps<=40000?30:0; /* a 30 m channel at any speed: the link engine (hardware.cableReachM) enforces the same */
+ if(mbps>10000)return 0;
+ if(mbps===10000)return cat==='cat6a'?100:cat==='cat6'?55:0;
  // 802.3bz qualifies 5GBASE-T on Class E (Cat6) 100 m; on Class D (Cat5e) only with alien-crosstalk mitigation
  if(mbps===5000)return cat==='cat5e'?0:100;
  return 100;

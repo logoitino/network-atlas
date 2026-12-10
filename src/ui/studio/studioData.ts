@@ -12,7 +12,8 @@ export const PHASES:{id:Phase;label:string;blurb:string}[]=[
  {id:'handover',label:'Handover',blurb:'The project pack: as-built, configs, tests and the materials list.'},
 ];
 export type Requirements={name:string;scale:Scale;users:number;sites:number;wired:number;wireless:boolean;voice:boolean;cameras:number;
- redundancy:'none'|'dual-uplink'|'dual-isp';vendor:'cisco'|'arista'|'juniper'|'aruba'|'any';budget?:'low'|'medium'|'high';deadline?:string;notes?:string};
+ redundancy:'none'|'dual-uplink'|'dual-isp';vendor:'cisco'|'arista'|'juniper'|'aruba'|'any';budget?:'low'|'medium'|'high';deadline?:string;notes?:string;
+ /** the rest of what smartDefaults chooses (shown under More options, each with its why) */growthPct?:number;servers?:number;constraints?:{floorAreaM2?:number;upsMinutes?:number}};
 /** v45 QA P1-10: sensible defaults per project type — the planner's defaultsFor(scale) when it has one */
 const SCALE_DEFAULTS:Record<Scale,Partial<Requirements>>={
  home:{users:4,sites:1,wired:6,wireless:true,voice:false,cameras:2,redundancy:'none'},
@@ -32,7 +33,8 @@ export const typicalUsers=(s:Scale)=>{const t=(PL as unknown as {TYPICAL_USERS?:
 export function smartFor(scale:Scale,users:number,vendor:Requirements['vendor']):Partial<Requirements>{const sm=smart(scale,users,vendor);if(!sm)return {...defaultsFor(scale),users};
  const {name:_n,...rest}=sm.requirements;void _n;return rest as Partial<Requirements>;}
 export const inferredFor=(scale:Scale,users:number,vendor:Requirements['vendor'])=>(smart(scale,users,vendor)?.inferred??[]).filter(x=>x.key!=='name');
-export const defaultRequirements=():Requirements=>({name:'New project',scale:'branch',users:40,sites:1,wired:30,wireless:true,voice:false,cameras:0,redundancy:'dual-uplink',vendor:'any'});
+/** A fresh project starts from the planner's own choices (smartDefaults), so each reason under More options describes the value beside it. */
+export const defaultRequirements=():Requirements=>({sites:1,wired:30,wireless:true,voice:false,cameras:0,redundancy:'dual-uplink',...smartFor('branch',typicalUsers('branch'),'any'),name:'New project',scale:'branch',users:typicalUsers('branch'),vendor:'any'});
 export type DesignDevice={role:string;model:string;qty:number;why:string};
 export type CheckStatus='pass'|'warn'|'fail';
 export type DesignCheck={id:string;title:string;status:CheckStatus;detail:string;fix?:string;handbook?:string};

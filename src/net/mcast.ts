@@ -9,7 +9,7 @@
    Deterministic, built from the ctx; the engine calls it for mcastSend / show commands. */
 import type {Device} from '../board.ts';
 import type {SimEvent,PduKind} from './types.ts';
-import {type Ctx,type L3If,Rec,deliver,lookupRoute,isRouterDev,isHostDev} from './topology.ts';
+import {type Ctx,type L3If,Rec,deliver,lookupRoute,ecmpRoutes,isRouterDev,isHostDev} from './topology.ts';
 import {portProfile} from '../switching.ts';
 import {isIp,ip2n,sameNet} from './ip.ts';
 
@@ -64,13 +64,18 @@ export function computeMcast(c:Ctx,sources:Map<string,string>):McastState{
  const entry0=(d:Device,s:'*'|string,g:string,init:Partial<Mroute>)=>{const L=mroutes.get(d.id)??[];let e=L.find(x=>x.source===s&&x.group===g);if(!e){e={source:s,group:g,incoming:'',outgoing:[],flags:s==='*'?'S':'T',...init};L.push(e);mroutes.set(d.id,L);}return e;};
  /** hop-by-hop join from `from` (adding oif `oif`) toward `target`; returns why it failed */
  const join=(from:Device,oif:string,target:string,s:'*'|string,g:string,rp?:string):string|undefined=>{const why=join0(from,oif,target,s,g,rp,false);if(why)return why;join0(from,oif,target,s,g,rp,true);return undefined;};
+ /** RPF route toward `target`: with several equal-cost routes, the one whose next hop is the highest-addressed PIM neighbor on a PIM interface
+     (IOS default without `ip multicast multipath`, Why "rpf" / citation A331) — not the unicast flow hash. Falls back to the unicast choice so failures still name it. */
+ const rpfRoute=(cur:Device,target:string)=>{const es=ecmpRoutes(c,cur,target);if(es.length<2)return lookupRoute(c,cur,target);const own=c.ifs.get(cur.id)??[];
+  const ok=es.filter(r=>{const iif=own.find(i=>i.name===r.iface),nh=r.via??r.nextHop,up=nh?owner(nh):undefined;return !!(iif&&pimOn(iif)&&nh&&up&&pimOn(up)&&hears(iif).some(x=>x.key===up.key));});
+  return ok.length?ok.sort((x,y)=>ip2n((y.via??y.nextHop)!)-ip2n((x.via??x.nextHop)!))[0]:lookupRoute(c,cur,target);};
  const join0=(from:Device,oif:string,target:string,s:'*'|string,g:string,rp:string|undefined,commit:boolean):string|undefined=>{let cur=from,o=oif;const seen=new Set<string>();
   const entry=(d:Device,s2:'*'|string,g2:string,init:Partial<Mroute>):Mroute=>commit?entry0(d,s2,g2,init):{source:s2,group:g2,incoming:'',outgoing:[],flags:'',...init};
   for(let k=0;k<64;k++){if(seen.has(cur.id))return `RPF loop at ${cur.name}`;seen.add(cur.id);const own=c.ifs.get(cur.id)??[];
    if(own.some(i=>i.ip===target)){const e=entry(cur,s,g,{rp,incoming:'Null'});if(!e.outgoing.includes(o))e.outgoing.push(o);if(s==='*')e.flags='S';return undefined;}
    const direct=own.find(i=>i.up&&i.ip&&i.mask&&i.kind!=='loop'&&sameNet(target,i.ip,i.mask));
    if(direct){if(!pimOn(direct))return `${cur.name} ${direct.name} (toward ${target}) does not run PIM`;const e=entry(cur,s,g,{rp,incoming:direct.name});e.incoming=direct.name;if(o!==direct.name&&!e.outgoing.includes(o))e.outgoing.push(o);if(s!=='*')e.flags='FT';return undefined;}
-   const r=lookupRoute(c,cur,target);if(!r)return `${cur.name} has no route to ${target} (RPF)`;const iif=own.find(i=>i.name===r.iface);if(!iif)return `${cur.name}: RPF interface ${r.iface} missing`;
+   const r=rpfRoute(cur,target);if(!r)return `${cur.name} has no route to ${target} (RPF)`;const iif=own.find(i=>i.name===r.iface);if(!iif)return `${cur.name}: RPF interface ${r.iface} missing`;
    if(!pimOn(iif))return `RPF failure on ${cur.name}: ${iif.name} toward ${target} does not run PIM (ip pim sparse-mode)`;const nh=r.via??r.nextHop;if(!nh)return `${cur.name}: no RPF neighbor toward ${target}`;
    const up=owner(nh);if(!up||!pimOn(up)||!hears(iif).some(x=>x.key===up.key))return `RPF failure on ${cur.name}: no PIM neighbor at ${nh} on ${iif.name}`;
    const e=entry(cur,s,g,{rp,incoming:iif.name,rpfNbr:nh});e.incoming=iif.name;e.rpfNbr=nh;if(o!==iif.name&&!e.outgoing.includes(o))e.outgoing.push(o);

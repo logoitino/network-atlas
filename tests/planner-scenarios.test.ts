@@ -211,7 +211,7 @@ test('dual-ISP campus: the summary speaks each vendor\'s own syntax (no Cisco-on
  // Junos and AOS-CX. The router line stays IOS on purpose: R1/R2 are Catalyst 8300s in every variant.
  const ciscoOnly=[/standby \S+ ip/,/root (primary|secondary)/,/ip default-gateway/,/\bHSRP\b/,/EtherChannel/];
  const want:Record<string,RegExp[]>={
-  arista:[/spanning-tree vlan [\d,]+ priority 24576/,/vrrp <vlan> ipv4/,/channel-group 1 mode active/,/ip route 0\.0\.0\.0\/0/],
+  arista:[/spanning-tree mode rapid-pvst/,/spanning-tree vlan-id [\d,]+ priority 24576/,/vrrp <vlan> ipv4/,/channel-group 1 mode active/,/ip route 0\.0\.0\.0\/0/],
   juniper:[/set protocols vstp vlan \S+ bridge-priority 24k/,/vrrp-group <vlan> virtual-address/,/802\.3ad ae1/,/set routing-options static route 0\.0\.0\.0\/0/],
   aruba:[/spanning-tree vlan [\d,]+ priority 6/,/router vrrp enable/,/interface lag 1/,/lag 1/,/no shutdown/]};
  for(const [vendor,need] of Object.entries(want)){
@@ -394,4 +394,41 @@ test('mission milestones: ordered, aligned with the guide, and every checkpoint 
    const bad=milestoneStatus(b,m.checkpoint).filter(x=>!x.ok);
    assert.deepEqual(bad.map(x=>`${x.id}: ${x.detail}`),[],`${id}/${m.id}: checkpoint not met after its own steps`);}
  }
+});
+
+test('N2 (EOS MSTP): the Arista commercial board\'s spanning-tree roots come from what running-config shows — replaying its spanning-tree lines onto wiped switches gives the same roots',async()=>{
+ const {runningConfig}=await import('../src/cli/ios.ts');const {flavorOf}=await import('../src/cli/common.ts');const K=await import('./scenario-net-kit.ts');
+ const plan=planNetwork({...defaultRequest('commercial'),vendor:'arista' as never,redundancy:'high'});const b=plan.board;
+ const eos=b.devices.filter(d=>d.kind==='switch'&&flavorOf(d)==='eos');assert.ok(eos.some(d=>/^CORE-1$/.test(d.name)),'the Arista variant has EOS cores');
+ const roots=createNetRuntime().stp(b).rootBridge,core1=b.devices.find(d=>d.name==='CORE-1')!.id;
+ for(const v of Object.keys(roots))assert.equal(roots[+v],core1,`VLAN ${v}: CORE-1 is the root the board text teaches`);
+ // every switch forgets its spanning-tree settings, then gets back exactly the global spanning-tree lines its running-config prints
+ const L=K.newLab();L.b={...b,devices:b.devices.map(d=>eos.includes(d)?{...d,net:{...d.net,stp:undefined,stpVlan:undefined,mst:undefined}}:d)};
+ for(const d of eos)K.cli(L,d.id,['configure terminal',...runningConfig(d).split('\n').filter(l=>/^spanning-tree /.test(l)),'end']);
+ assert.deepEqual(createNetRuntime().stp(L.b).rootBridge,roots,'running-config reproduces the roots');
+ // and no EOS switch prints a per-VLAN priority that MSTP ignores
+ for(const d of eos)assert.doesNotMatch(runningConfig(d),/^spanning-tree vlan-id \d+ priority/m,`${d.name}: a per-VLAN priority does nothing in MSTP`);
+});
+
+test('N1 (EOS): the Arista dual-ISP distribution pair runs rapid-pvst, so the taught per-VLAN priorities pick the root — in the plan, its running-config, the how-to / Mission steps and the board they rebuild',async()=>{
+ const {runningConfig}=await import('../src/cli/ios.ts');const {startMission,milestoneSteps}=await import('../src/learn/mission.ts');const K=await import('./scenario-net-kit.ts');
+ const roots=(b:Board)=>createNetRuntime().stp(b).rootBridge,id=(b:Board,n:string)=>b.devices.find(d=>d.name===n)!.id;
+ const plan=planScenario('dual-isp-campus',{vendor:'arista' as never}),b=plan.board,d1=b.devices.find(d=>d.name==='D-SW1')!;
+ for(const v of [10,20,30,40,99])assert.equal(roots(b)[v],d1.id,`D-SW1 is the planned root for VLAN ${v}`);
+ // swapping the taught priorities moves the root: they are what elects it, not MAC order
+ const sw={...b,devices:b.devices.map(d=>/^D-SW[12]$/.test(d.name)?{...d,net:{...d.net,stpVlan:Object.fromEntries(Object.keys(d.net!.stpVlan!).map(v=>[v,d.name==='D-SW1'?28672:24576]))}}:d)};
+ for(const v of [10,20,30,40,99])assert.equal(roots(sw)[v],id(b,'D-SW2'),`swapped priorities: D-SW2 roots VLAN ${v}`);
+ const cfg=runningConfig(d1);assert.match(cfg,/^spanning-tree mode rapid-pvst$/m);assert.match(cfg,/^spanning-tree vlan-id 10 priority 24576$/m);
+ const L=K.newLab();L.b=b;assert.match(K.cli(L,d1.id,['show spanning-tree vlan 10']),/Bridge ID\s+Priority\s+24586\s+\(priority 24576 sys-id-ext 10\)/,'show spanning-tree prints the taught priority');
+ // the how-to and the Mission guide type the mode before the per-VLAN priorities, and the board they rebuild elects the same roots
+ const start=planScenario('dual-isp-campus',{vendor:'arista' as never},{unconfigured:true});
+ const cl=start.buildGuide.find(s=>s.phase==='l2'&&/^D-SW1:/.test(s.title))!.cli??[];const mi=cl.indexOf('spanning-tree mode rapid-pvst'),pi=cl.findIndex(l=>/^spanning-tree vlan-id \d+ priority/.test(l));
+ assert.ok(mi>=0&&mi<pi,`guide: mode at ${mi}, first vlan-id priority at ${pi}`);
+ const r=runRemainingSteps(start.board,start.buildGuide,new Set(),createNetRuntime(),new Map());assert.deepEqual(r.problems.map(p=>p.reason),[]);
+ for(const v of [10,20,30,40,99])assert.equal(roots(r.board as Board)[v],id(r.board as Board,'D-SW1'),`rebuilt from the guide: D-SW1 roots VLAN ${v}`);
+ const run=startMission('dual-isp',0,{vendor:'arista'}),l2=run.defs.findIndex(d=>/l2|Layer 2|VLANs/i.test(`${d.id} ${d.title}`));assert.ok(l2>=0,run.defs.map(d=>d.id).join(','));
+ assert.ok(milestoneSteps(run,l2).some(s=>s.do.cli?.lines.includes('spanning-tree mode rapid-pvst')),'Mission l2 milestone teaches the mode');
+ // the other variants are unchanged: no mode forced on IOS / Junos / AOS-CX, and D-SW1 still roots every VLAN
+ for(const v of ['cisco','juniper','aruba'] as const){const p=planScenario('dual-isp-campus',{vendor:v as never}).board,x=p.devices.find(d=>d.name==='D-SW1')!;
+  assert.equal(x.net?.stp?.mode,undefined,`${v}: mode untouched`);for(const vl of [10,20,30,40,99])assert.equal(roots(p)[vl],x.id,`${v}: D-SW1 roots VLAN ${vl}`);}
 });

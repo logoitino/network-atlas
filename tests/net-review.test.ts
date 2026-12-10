@@ -89,3 +89,19 @@ test('STP disabled per VLAN: a loop causes a bounded broadcast storm with MAC fl
  assert.equal(rt.ipBrief(b,s2.id).find(x=>x.iface==='GigabitEthernet1/0/2')!.status,'down');
  assert.ok(rt.stp(b).ports.some(p=>p.device===s2.id&&p.port==='Cu2'&&p.state==='disabled'));
 });
+
+test('engine-protocols-4: `ip ospf network point-to-point` (IOS / EOS) is accepted, saved, and a /30 link with it on both ends holds no DR/BDR election',async()=>{
+ const K=await import('./net-v45-kit.ts'),S=await import('./scenario-net-kit.ts');
+ const L=K.newLab();K.rtr(L,'R1');K.rtr(L,'R2');K.wire(L,'R1','Cu1','R2','Cu1','10.0.12.0');
+ for(const [id,rid] of [['r1','1.1.1.1'],['r2','2.2.2.2']])K.ospf(L,id,rid,[['10.0.12.0','0.0.0.3']]);
+ const roles=()=>L.rt.ospfNeighbors(L.b,'r1').map(x=>`${x.state}/${x.role}`);assert.deepEqual(roles(),['FULL/DR'],'broadcast /30: DR/BDR elected');
+ const ifn=S.ifn(L,'r1','Cu1');S.cli(L,'r1',['configure terminal',`interface ${ifn}`,'ip ospf network point-to-point','end']);
+ assert.deepEqual(roles(),['FULL/DR'],'one end only: unchanged (mismatch not modelled)');
+ S.cli(L,'r2',['configure terminal',`interface ${S.ifn(L,'r2','Cu1')}`,'ip ospf network point-to-point','end']);
+ assert.deepEqual(roles(),['FULL/-'],'both ends point-to-point: no DR/BDR');assert.deepEqual(L.rt.ospfNeighbors(L.b,'r2').map(x=>`${x.state}/${x.role}`),['FULL/-']);
+ assert.match(S.cli(L,'r1',['show running-config']),/\ninterface GigabitEthernet0\/0\/0\n( [^\n]*\n)* ip ospf network point-to-point\n/);
+ assert.match(S.cli(L,'r1',[`show ip ospf interface ${ifn}`]),/Network Type POINT_TO_POINT/);
+ S.cli(L,'r1',['configure terminal',`interface ${ifn}`,'no ip ospf network','end']);assert.deepEqual(roles(),['FULL/DR'],'no ip ospf network: back to broadcast');
+ /* EOS spells it the same way */
+ const E=S.newLab();S.place(E,'switch','A1','arista-720xp-48zc2' as never);S.cli(E,'a1',['enable','configure terminal','interface Ethernet1','no switchport','ip address 10.9.9.1/30','ip ospf network point-to-point','end']);
+ assert.match(S.cli(E,'a1',['enable','show running-config']),/ip ospf network point-to-point/);});

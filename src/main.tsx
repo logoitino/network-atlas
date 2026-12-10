@@ -7,7 +7,7 @@ import {StartScreen} from './ui/onboarding/StartScreen';
 import {onboarding,useOnboarding,workspaceShown,setTier} from './ui/onboarding/onboarding';
 import {createRoot} from 'react-dom/client';
 import {useEffect,useRef,useState} from 'react';
-import {Hardware} from './Hardware';
+import {Hardware} from './Hardware.tsx';
 import {change,cli,initial,link,forwarding,scenario,trace,tutor,verifiedEvidence,type Mode,type NodeId,type Optic,type Change,type Exercise} from './model';
 import {Builder} from './Builder';
 import {Toolbox} from './Toolbox';

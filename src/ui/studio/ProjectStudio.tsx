@@ -9,6 +9,7 @@ import {withViewTransition} from '../../motion/viewTransition';
 import {ProTip} from './ProTip';
 import {HandbookPanel} from './HandbookPanel';
 import {zip} from '../../export/files';
+import {unitSystem,M2_TO_FT2} from '../../planner/units';
 import './studio.css';
 
 type Project={req:Requirements;step:Phase;done:Record<string,boolean>;mopDone:Record<string,boolean>;updated:number;/** fields the user typed (scale changes keep them) */edited?:string[]};
@@ -34,14 +35,19 @@ export function ProjectStudio({onNavigate}:{onNavigate:StudioNav}){
  const why=(k:string)=>{const x=inferred.find(i=>i.key===k);return x?<small className="st-why-line">{edited.has(k)?'Your choice.':x.why}</small>:null;};
  const r=p.req,design=useMemo(()=>studio.design(r),[r]),materials=useMemo(()=>studio.materials(r,design),[r,design]),phases=useMemo(()=>studio.build(r,design),[r,design]),mops=useMemo(()=>studio.mops(r,design),[r,design]);
  const set=(patch:Partial<Project>)=>setP(x=>({...x,...patch,updated:Date.now()}));
- const setReq=(patch:Partial<Requirements>)=>setP(x=>{const ed=new Set(x.edited??[]);for(const k of Object.keys(patch))if(k!=='scale')ed.add(k);
+ /* constraints are recorded per field (constraints.floorAreaM2 …) so a typed floor area survives a scale change while the UPS runtime still follows it */
+ const setReq=(patch:Partial<Requirements>)=>setP(x=>{const ed=new Set(x.edited??[]);for(const k of Object.keys(patch))if(k==='constraints'){for(const c of new Set([...Object.keys(patch.constraints??{}),...Object.keys(x.req.constraints??{})]))if((patch.constraints as Record<string,unknown>)[c]!==(x.req.constraints as Record<string,unknown>|undefined)?.[c])ed.add(`constraints.${c}`);}else if(k!=='scale')ed.add(k);
   /* v45 QA P1-10: a new project type brings its own sensible defaults for everything the user has not typed */
   let req={...x.req,...patch};
   if((patch.scale&&patch.scale!==x.req.scale)||(patch.users!==undefined&&patch.users!==x.req.users)||(patch.vendor&&patch.vendor!==x.req.vendor)){
    /* the three quick answers: the planner infers the rest (smartDefaults); a new scale also gets its typical head count unless typed */
    const users=patch.users??(patch.scale&&!ed.has('users')?typicalUsers(patch.scale):req.users);
-   const base=smartFor(req.scale,users,req.vendor);for(const [k,v] of Object.entries(base))if(k!=='scale'&&k!=='vendor'&&(k==='users'||!ed.has(k)))(req as Record<string,unknown>)[k]=v;req.users=users;}
+   const base=smartFor(req.scale,users,req.vendor);for(const [k,v] of Object.entries(base))if(k==='constraints'){const mine=Object.fromEntries(Object.entries(req.constraints??{}).filter(([c])=>ed.has(`constraints.${c}`)));req.constraints={...(v as Requirements['constraints']),...mine};}else if(k!=='scale'&&k!=='vendor'&&(k==='users'||!ed.has(k)))(req as Record<string,unknown>)[k]=v;req.users=users;
+   if(!('servers' in base)&&!ed.has('servers'))delete req.servers;} /* a data-centre server count does not follow you to a branch */
   return {...x,req,edited:[...ed],updated:Date.now()};});
+ const setC=(c:'floorAreaM2'|'upsMinutes',v:number|undefined)=>{const n={...(p.req.constraints??{})};if(v===undefined||!(v>0))delete n[c];else n[c]=v;setReq({constraints:n});};
+ /* floor area is stored in m² (the planner's unit) and typed in the reader's unit; no rounding on the way in, so ft² round-trips */
+ const us=unitSystem()==='us',areaUnit=us?'ft²':'m²',fa=r.constraints?.floorAreaM2,dcScale=r.scale==='datacenter'||r.scale==='ai-pod';
  const go=(s:Phase)=>withViewTransition(()=>set({step:s}),{kind:'studio-step'});
  const allTasks=phases.flatMap(ph=>ph.tasks.flatMap(t=>t.checklist.map((c,i)=>`${ph.id}/${t.id}/${i}`)));
  const doneN=allTasks.filter(k=>p.done[k]).length,mopN=mops.flatMap(m=>m.steps.map((_,i)=>`${m.id}/${i}`)),mopDoneN=mopN.filter(k=>p.mopDone[k]).length;
@@ -74,6 +80,10 @@ export function ProjectStudio({onNavigate}:{onNavigate:StudioNav}){
      <label className="st-check"><input type="checkbox" checked={r.voice} onChange={e=>setReq({voice:e.target.checked})}/><span>IP phones (PoE)</span>{why('voice')}</label>
      <label><span>Redundancy</span><select aria-label="Redundancy" value={r.redundancy} onChange={e=>setReq({redundancy:e.target.value as Requirements['redundancy']})}><option value="none">None — lowest cost</option><option value="dual-uplink">Dual uplinks</option><option value="dual-isp">Dual uplinks + dual ISP</option></select>{why('redundancy')}</label>
      <label><span>Budget</span><select aria-label="Budget" value={r.budget??''} onChange={e=>setReq({budget:(e.target.value||undefined) as Requirements['budget']})}><option value="">Not set</option><option value="low">Low — essentials</option><option value="medium">Medium — recommended</option><option value="high">High — best available</option></select>{why('budget')}</label>
+     <label><span>Growth headroom (%)</span><input aria-label="Growth headroom" type="number" min={20} value={r.growthPct??20} onChange={e=>setReq({growthPct:Math.max(20,+e.target.value)})}/>{why('growthPct')}</label>
+     {(r.wireless||inferred.some(i=>i.key==='constraints.floorAreaM2'))&&<label><span>Floor area to cover ({areaUnit})</span><input aria-label="Floor area" type="number" min={0} placeholder="Not set" value={fa?Math.round(us?fa*M2_TO_FT2:fa):''} onChange={e=>setC('floorAreaM2',e.target.value===''?undefined:(us?+e.target.value/M2_TO_FT2:+e.target.value))}/>{why('constraints.floorAreaM2')}</label>}
+     <label><span>UPS runtime (minutes)</span><input aria-label="UPS runtime" type="number" min={0} placeholder="None" value={r.constraints?.upsMinutes??''} onChange={e=>setC('upsMinutes',e.target.value===''?undefined:+e.target.value)}/>{why('constraints.upsMinutes')}</label>
+     {(dcScale||r.servers!==undefined)&&<label><span>Servers</span><input aria-label="Servers" type="number" min={0} value={r.servers??0} onChange={e=>setReq({servers:Math.max(0,+e.target.value)})}/>{why('servers')}</label>}
      <label><span>Go-live</span><input aria-label="Go-live" type="date" value={r.deadline??''} onChange={e=>setReq({deadline:e.target.value||undefined})}/></label>
      <label className="st-wide"><span>Notes</span><textarea aria-label="Notes" rows={2} value={r.notes??''} onChange={e=>setReq({notes:e.target.value})} placeholder="Anything special: listed building, outdoor APs, existing gear to reuse…"/></label>
       </div>

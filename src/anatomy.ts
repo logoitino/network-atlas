@@ -7,6 +7,8 @@ import type {Board,Device} from './board.ts';
 import {panelSpec,C9407R_SLOTS,BEACON_LEGENDS,type Extra,type Jack,type PanelSpec,modSig,modKey,MODULE_BAYS,bayCard,moduleOptions as cardOptions,type ModuleCard} from './panels.ts';
 import {deviceOnline,fanBays,psuBays,thermalShutdown,psuUnderpowered,psuCapacity,poweredDownModules} from './hardware.ts';
 import {powerProfile} from './power.ts';
+import {isPdu} from './service.ts';
+import {pduMeter,shelfMeter,isPowerShelf} from './dc/powerMeter.ts';
 import {airflowProblems,psuSpec} from './psuSpec.ts';
 import {poePort,poeSummary,portStat} from './portTelemetry.ts';
 import {carrier,ports} from './board.ts';
@@ -191,6 +193,10 @@ export function ledState(board:Board,d:Device,ledId:string,opts:{booting?:boolea
  const HEX:Record<string,string>={green:GREEN,amber:AMBER,blue:BLUE,off:OFF,red:'#ef4444',white:'#f4f6f8'};
  const boot=opts.bootMs!==undefined?statusLedAt(d,opts.bootMs):undefined;
  const sys=(okMeaning:string)=>boot&&boot.phase!=='ready'?{...L(`${boot.led.hz?'blinking':'solid'} ${boot.led.colour}`,HEX[boot.led.colour]??GREEN,boot.led.hz>0,`${boot.phase}: ${boot.led.meaning}`),hz:boot.led.hz}:opts.booting?L('blinking green',GREEN,true,'Booting'):fault?L('solid amber',AMBER,false,`Fault: ${psuBad?'PSU redundancy lost':''}${psuBad&&fanBad?', ':''}${fanBad?'fan tray failed or missing':''}`):L('solid green',GREEN,false,okMeaning);
+ // Rack PDU STATUS and power-shelf ALM follow the facility panel's own alarms (dc/powerMeter, one model): an overloaded PDU
+ // can't show a green "load normal" STATUS while its panel lights Overload. Imbalance alarms don't drive the load LED.
+ if(name==='STATUS'&&isPdu(d)){const al=pduMeter(board,d).alarms,c=al.find(a=>a.severity==='critical'),w=al.find(a=>/^(near|bankc)-/.test(a.id));return c?L('solid red',RED,false,`Overload: ${c.message}`):w?L('solid amber',AMBER,false,`Near overload: ${w.message}`):L('solid green',GREEN,false,'Load below the near-overload threshold');}
+ if(name==='ALM'&&isPowerShelf(d)){const al=shelfMeter(board,d).alarms.filter(a=>a.severity!=='info');return al.length?L('solid red',RED,false,al.map(a=>a.message).join(' · ')):L('off',OFF,false,'No shelf alarms');}
  switch(name){
   case 'SYST':case 'SYS':case 'HEALTH':case 'HLTH':return sys('System operating normally');
   case 'ALM':return opts.booting?L('off',OFF,false,'No alarms yet (booting)'):fault&&/palo/i.test(panelSpec(d).brand)?L('solid red',RED,false,'Hardware alarm: '+(psuBad?'power supply':'fan')+' failure'):fault?L('solid amber',AMBER,false,'Minor alarm: '+(psuBad?'PSU':'fan')+' redundancy lost'):L('off',OFF,false,'No alarms');

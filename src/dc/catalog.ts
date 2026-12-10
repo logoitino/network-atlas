@@ -120,6 +120,12 @@ export const COOLING_TYPES:Record<CoolingType,{label:string;maxRackKW:number;pue
  'dlc':{label:'Direct-to-chip liquid (CDU) + air for residual',maxRackKW:130,pue:[1.08,1.25],notes:'Cold plates on CPU/GPU take ~70–80 % of heat to water; residual on air.'},
  'immersion':{label:'Single-phase immersion tanks',maxRackKW:200,pue:[1.03,1.12],notes:'Servers submerged in dielectric fluid; no server fans.'},
 };
+/** Air-side cooling ladder, ascending maxRackKW. The DC guide and the 'beyond air cooling' issue build their density figures
+    from COOLING_TYPES through this, so they can't drift from the thresholds the engine applies. */
+export const AIR_COOLING_LADDER:[CoolingType,string][]=[['crah-raised-floor','raised-floor CRAH'],['crah-slab','containment on a slab floor'],['in-row','in-row coolers'],['rdhx','rear-door heat exchangers (RDHx)']];
+/** Density ladder text: every air-side step above `aboveKW`, then direct-to-chip liquid beyond the top step. */
+export function coolingLadder(aboveKW=0):string{const top=COOLING_TYPES[AIR_COOLING_LADDER[AIR_COOLING_LADDER.length-1][0]].maxRackKW;
+ return [...AIR_COOLING_LADDER.filter(([k])=>COOLING_TYPES[k].maxRackKW>aboveKW).map(([k,n])=>`up to ~${COOLING_TYPES[k].maxRackKW} kW, ${n}`),`above ~${top} kW, direct-to-chip liquid (CDU)`].join('; ');}
 export type CoolingUnit={key:string;vendor:string;model:string;kind:'crah'|'crac'|'in-row'|'rdhx'|'cdu'|'fan-wall'|'immersion';kW:number;cfm?:number;widthMm:number;depthMm:number;approx:true};
 export const COOLING_UNITS:Record<string,CoolingUnit>=Object.fromEntries(([
  {key:'liebert-pex4-100',vendor:'Vertiv',model:'Liebert PEX4 CRAH 100 kW',kind:'crah',kW:100,cfm:15000,widthMm:2550,depthMm:900},
@@ -213,11 +219,12 @@ export const COPPER:CopperMedia[]=[
  {key:'cat6a',label:'Cat6A F/UTP',maxGbps:10,reachM:100,connector:'RJ45',notes:'10GBASE-T to 100 m (90 m permanent link + cords).'},
  {key:'cat8',label:'Cat8.1/8.2 S/FTP',maxGbps:40,reachM:30,connector:'RJ45',notes:'25/40GBASE-T to 30 m (switch-to-server in row).'},
  {key:'dac-sfp28',label:'SFP28 passive DAC',maxGbps:25,reachM:5,connector:'twinax',notes:'25G-CR: 3 m CA-N (no FEC) / 5 m with RS-FEC.'},
- {key:'dac-qsfp28',label:'QSFP28 passive DAC',maxGbps:100,reachM:5,connector:'twinax',notes:'100GBASE-CR4 to 5 m; in-rack.'},
- {key:'dac-qsfp-dd',label:'QSFP-DD 400G passive DAC',maxGbps:400,reachM:2.5,connector:'twinax',notes:'400GBASE-CR8: ~2–2.5 m at 50G PAM4 lanes.'},
+ /* DAC / AOC reach is the link engine's (optics.ts QSFP_OPTICS.reachM): one table (contradiction sweep optics-cabling-1/-4) */
+ {key:'dac-qsfp28',label:'QSFP28 passive DAC',maxGbps:100,reachM:QSFP_OPTICS.DAC100.reachM,connector:'twinax',notes:`100GBASE-CR4 to ${QSFP_OPTICS.DAC100.reachM} m; in-rack.`},
+ {key:'dac-qsfp-dd',label:'QSFP-DD 400G passive DAC',maxGbps:400,reachM:QSFP_OPTICS.DAC400.reachM,connector:'twinax',notes:`400GBASE-CR8: ~2–${QSFP_OPTICS.DAC400.reachM} m at 50G PAM4 lanes.`},
  {key:'aec-400',label:'400G active electrical cable (AEC)',maxGbps:400,reachM:7,connector:'twinax',notes:'Retimed copper to ~7 m (adjacent racks).'},
- {key:'aoc-100',label:'QSFP28 100G AOC',maxGbps:100,reachM:30,connector:'aoc',notes:'Active optical, 1–30 m typical (up to 100 m).'},
- {key:'aoc-400',label:'QSFP-DD 400G AOC',maxGbps:400,reachM:30,connector:'aoc',notes:'Active optical, 1–30 m.'},
+ {key:'aoc-100',label:'QSFP28 100G AOC',maxGbps:100,reachM:QSFP_OPTICS.AOC100.reachM,connector:'aoc',notes:`Active optical, 1–${QSFP_OPTICS.AOC100.reachM} m (fixed-length SKUs).`},
+ {key:'aoc-400',label:'QSFP-DD 400G AOC',maxGbps:400,reachM:QSFP_OPTICS.AOC400.reachM,connector:'aoc',notes:`Active optical breakout, 1–${QSFP_OPTICS.AOC400.reachM} m.`},
 ];
 export type Trunk={key:string;label:string;connector:Connector;fibreCount:12|24|48|72|96|144|288;fibre:FibreType;approx?:boolean};
 export const TRUNKS:Trunk[]=(['OS2','OM4'] as FibreType[]).flatMap(f=>([
@@ -294,37 +301,37 @@ export const OPTICS:Record<string,OpticSpec>=Object.fromEntries([
  O('sfp28-25g-dwdm-t','SFP28',25,'25G tunable DWDM','OS2','LC',40000,1550,2.5,12,{simKey:'DWDM25T',approx:true}),
  O('qsfp-40g-sr4-sim','QSFP+',40,'40GBASE-SR4','OM4','MPO-12',150,850,1.5,1.9,{simKey:'SR4-40'}),
  O('qsfp-40g-lr4-sim','QSFP+',40,'40GBASE-LR4','OS2','LC',10000,1310,3.5,6.7,{simKey:'LR4-40'}),
- O('qsfp-40g-dac','QSFP+',40,'40GBASE-CR4','copper','twinax',5,0,.1,0,{simKey:'DAC40'}),
+ O('qsfp-40g-dac','QSFP+',40,'40GBASE-CR4','copper','twinax',QSFP_OPTICS.DAC40.reachM,0,.1,0,{simKey:'DAC40'}),
  O('qsfp28-100g-lr1','QSFP28',100,'100GBASE-LR1','OS2','LC',10000,1311,4,6.3,{simKey:'LR1',approx:true}),
  O('qsfpdd-400g-zrp','QSFP-DD',400,'OpenZR+','OS2','LC',120000,1550,22,20,{simKey:'ZRP-400',approx:true,notes:'Coherent; multi-span amplified reach over 1000 km.'}),
  O('qsfp28-100g-sr4-bo','QSFP28',100,'100GBASE-SR4 (4 × 25G breakout)','OM4','MPO-12',100,850,2.5,1.9,{simKey:'SR4-BO'}),
  O('qsfpdd-400g-dr4-bo','QSFP-DD',400,'400GBASE-DR4 (4 × 100G breakout)','OS2','MPO-12',500,1311,10,3.0,{simKey:'DR4-BO'}),
  O('qsfpdd-400g-aec','QSFP-DD',400,'400G AEC','copper','twinax',7,0,10,0,{simKey:'AEC400',approx:true}),
  O('osfp-800g-aec','OSFP',800,'800G AEC','copper','twinax',7,0,12,0,{simKey:'AEC800',approx:true}),
- O('qsfpdd-400g-aoc','QSFP-DD',400,'400G AOC','OM4','twinax',30,850,8,0,{simKey:'AOC400',approx:true}),
+ O('qsfpdd-400g-aoc','QSFP-DD',400,'400G AOC','OM4','twinax',QSFP_OPTICS.AOC400.reachM,850,8,0,{simKey:'AOC400',approx:true}),
  O('sfp-gpon-olt-bplus','SFP',1,'GPON OLT class B+','OS2','SC' as never,20000,1490,1.2,28,{simKey:'GPON-OLT',notes:'ITU-T G.984.2: 2.488G down / 1.244G up, 20 km, 28 dB budget.'}),
  O('sfp-gpon-ont-bplus','SFP',1,'GPON ONT class B+','OS2','SC' as never,20000,1310,1,28,{simKey:'GPON-ONT',notes:'ONT/ONU optic (built into the ONT or an SFP stick).'}),
  O('sfp-1g-zx','SFP',1,'1000BASE-ZX','OS2','LC',70000,1550,1.5,24,{simKey:'ZX',approx:true,notes:'Industry ZX; not an IEEE PMD.'}),
  O('qsfp28-100g-bidi','QSFP28',100,'100G-SR1.2 BiDi','OM4','LC',100,850,3.5,1.9,{simKey:'BIDI100',approx:true}),
  O('qsfp28-100g-swdm4','QSFP28',100,'100G-SWDM4','OM5','LC',150,850,3.5,1.9,{approx:true}),
- O('qsfp28-100g-dac','QSFP28',100,'100GBASE-CR4','copper','twinax',5,0,.1,0,{simKey:'DAC100'}),
- O('qsfp28-100g-aoc','QSFP28',100,'100G AOC','OM4','twinax',30,850,2.5,0,{simKey:'AOC100',notes:'Integrated fibre; no field connectors.'}),
+ O('qsfp28-100g-dac','QSFP28',100,'100GBASE-CR4','copper','twinax',QSFP_OPTICS.DAC100.reachM,0,.1,0,{simKey:'DAC100'}),
+ O('qsfp28-100g-aoc','QSFP28',100,'100G AOC','OM4','twinax',QSFP_OPTICS.AOC100.reachM,850,2.5,0,{simKey:'AOC100',notes:'Integrated fibre; no field connectors.'}),
  O('qsfp56-200g-fr4','QSFP56',200,'200GBASE-FR4','OS2','LC',2000,1311,6,4.0,{simKey:'FR4-200'}),
  O('qsfp56-200g-sr4','QSFP56',200,'200GBASE-SR4','OM4','MPO-12',100,850,5,1.9),
- O('qsfp56-200g-dac','QSFP56',200,'200GBASE-CR4','copper','twinax',3,0,.2,0,{simKey:'DAC200'}),
+ O('qsfp56-200g-dac','QSFP56',200,'200GBASE-CR4','copper','twinax',QSFP_OPTICS.DAC200.reachM,0,.2,0,{simKey:'DAC200'}),
  O('qsfpdd-400g-sr8','QSFP-DD',400,'400GBASE-SR8','OM4','MPO-16',100,850,10,1.9,{simKey:'SR8-400'}),
  O('qsfpdd-400g-dr4','QSFP-DD',400,'400GBASE-DR4','OS2','MPO-12',500,1311,10,3.0,{simKey:'DR4-400'}),
  O('qsfpdd-400g-fr4','QSFP-DD',400,'400GBASE-FR4','OS2','LC',2000,1311,12,4.0,{simKey:'FR4-400'}),
  O('qsfpdd-400g-lr4','QSFP-DD',400,'400GBASE-LR4-10','OS2','LC',10000,1311,12,6.3,{simKey:'LR4-400'}),
  O('qsfpdd-400g-zr','QSFP-DD',400,'400ZR (coherent DWDM)','OS2','LC',120000,1550,20,20,{simKey:'ZR-400',approx:true,notes:'Amplified DCI; budget is OSNR-limited.'}),
- O('qsfpdd-400g-dac','QSFP-DD',400,'400GBASE-CR8','copper','twinax',2.5,0,.2,0,{simKey:'DAC400'}),
+ O('qsfpdd-400g-dac','QSFP-DD',400,'400GBASE-CR8','copper','twinax',QSFP_OPTICS.DAC400.reachM,0,.2,0,{simKey:'DAC400'}),
  O('osfp-400g-dr4','OSFP',400,'400GBASE-DR4','OS2','MPO-12',500,1311,9,3.0),
  O('osfp-800g-2xdr4','OSFP',800,'800G-2xDR4','OS2','MPO-12',500,1311,15,3.0,{simKey:'2xDR4-800',approx:true,notes:'Twin-port OSFP: 2 × MPO-12 APC.'}),
  O('osfp-800g-2xfr4','OSFP',800,'800G-2xFR4','OS2','CS',2000,1311,16,4.0,{simKey:'2xFR4-800',approx:true,notes:'Lab cable: duplex LC per port.'}),
  O('osfp-800g-2xsr4','OSFP',800,'800G-2xSR4','OM4','MPO-12',100,850,16,1.9,{simKey:'2xSR4-800',approx:true,notes:'Twin-port OSFP: 2 × 400GBASE-SR4 over 2 × MPO-12 — 60 m OM3 / 100 m OM4 / 100 m OM5 (optics catalogue 800G-2xSR4).'}),
  O('osfp-800g-2xvr4','OSFP',800,'800G-2xVR4','OM4','MPO-12',50,850,16,1.9,{simKey:'2xVR4-800',approx:true,notes:'Twin-port OSFP: 2 × 400G VR4-class over 2 × MPO-12 (vendors often sell it as "2xSR4", e.g. NVIDIA MMA4Z00-NS) — 30 m OM3 / 50 m OM4 / 50 m OM5 (optics catalogue 800G-2xVR4).'}),
  O('osfp-800g-dr8','OSFP',800,'800GBASE-DR8','OS2','MPO-16',500,1311,16,3.0,{simKey:'DR8-800',approx:true}),
- O('osfp-800g-dac','OSFP',800,'800G OSFP DAC','copper','twinax',2,0,.1,0,{simKey:'DAC800',approx:true}),
+ O('osfp-800g-dac','OSFP',800,'800G OSFP DAC','copper','twinax',QSFP_OPTICS.DAC800.reachM,0,.1,0,{simKey:'DAC800',approx:true}),
  O('osfp-1600g-dr8','OSFP',1600,'1.6T DR8 (placeholder)','OS2','MPO-16',500,1311,25,3.0,{simKey:'DR8-1600',approx:true,notes:'IEEE 802.3dj in progress — placeholder.'}),
  O('osfp-800g-sr8','OSFP',800,'800G-SR8','OM4','MPO-16',100,850,13,1.9,{approx:true}),
  O('qsfpdd-800g-dr8','QSFP-DD',800,'800G-DR8','OS2','MPO-16',500,1311,16,3.0,{approx:true}),

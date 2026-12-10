@@ -30,6 +30,9 @@ test('power shelf: Vout / PSU enable / N+1 drive readouts and alarms; BBU hold-u
  for(const [k,ds] of Object.entries(DEVICE_SETPOINTS))for(const d of ds)assert.ok(d.effect.length>15,`${k}.${d.key}`);
 });
 test('passive gear: read-only fibre map',()=>{assert.deepEqual(fibreMap({kind:'patch',modelKey:'fhd-1u-4cas',ports:[]} as never).slice(0,1).length>=0,true);});
-test('GB300 pod preset: rack power within capacity at peak (no tripped breakers)',async()=>{
- const {rackPower}=await import('../src/power.ts');const b=pod();for(const r of b.racks){const p=rackPower(b,r.id,{traffic:1});assert.ok(p.drawW<=p.usableW,`${r.name} ${p.drawW} W > usable ${p.usableW} W`);assert.ok(!p.overloaded);}
+// HPR shelves are N+N across A/B (sweep 2026-12-10, dc-power-hardware-1): usable = one feed's 4 × 33 kW, not all 8 shelves pooled
+// at N+1. At typical load each rack fits on one feed; at the illustrative peak (143.1 kW) it trips no breaker but is not N+N.
+test('GB300 pod preset: rack power within capacity at peak (no tripped breakers), within one feed at typical load',async()=>{
+ const {rackPower}=await import('../src/power.ts');const b=pod();for(const r of b.racks){const p=rackPower(b,r.id,{traffic:1});assert.ok(p.drawW<=p.capacityW,`${r.name} ${p.drawW} W > capacity ${p.capacityW} W`);assert.ok(!p.overloaded);
+  const t=rackPower(b,r.id,{traffic:0});assert.ok(t.drawW<=t.usableW,`${r.name} ${t.drawW} W > usable ${t.usableW} W`);}
 });
