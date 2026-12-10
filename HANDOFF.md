@@ -1,10 +1,10 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-10 13:45 by Claude Code (Opus 5.5) on Ian's Mac._
+_Last updated: 2026-12-10 (afternoon) by Claude Code (Opus 5.5) on Ian's Mac._
 
 ## Status in one paragraph
 
-**One package** (Ian, 2026-12-10): `~/Downloads/network-atlas/repo` on branch `main` is the only copy we edit; no more versioned folders (see AGENTS.md, "One package, always"). Latest commit: v53 `4fe54e7` (contradiction sweep + glitch fixes + handoff process). Unit tests 1,819 green (the timing test passes alone); tsc clean. Browser: release suite 19/19 green (11:31); the 18 area tests were running at 13:40. **Next:** read their results and fix failures, then open task 6b (next contradiction round), committing each checked piece and running `scripts/package.sh`.
+**One package** (Ian, 2026-12-10): `~/Downloads/network-atlas/repo` on branch `main` is the only copy we edit; no more versioned folders (see AGENTS.md, "One package, always"). **The folder move is done** (13:32): the v52 drop is in `archive/v52/`, and the first `release/` was built from `6240d39` at 13:31 (`release/BUILD.txt`). Latest commit: `6240d39`. Unit tests 1,819 green; tsc clean. Browser: release suite 19/19 green twice (11:31, 13:50; `/tmp/atlas-qa/summary-release19-*.txt`). The 18 area tests (`fullnet check guide cliguide academy explain hwcard portcard instruments camera3d dcselect diagram altkeys onboarding studio highlights …`) **have not been run yet**. **Now:** open task 0 (Ian's toolbox-dismiss request), then 6b and 7.
 
 ## Claimed right now: other AIs, don't edit these files until the claim is removed
 
@@ -12,7 +12,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| _(none — Claude Code released its claims at 13:20)_ | | | |
+| Claude Code (Opus 5.5) | 2026-12-10 afternoon | `src/Builder.tsx` (context-switch entry points, dock/instrument state), `src/ui/BottomDock.tsx`, new `src/ui/contextSwitch.ts`, new tests | Task 0: toolbox dismiss on context switch |
 
 ## Where to continue
 
@@ -23,18 +23,11 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Change | Files | Proof |
 |---|---|---|
-| macOS build fix: two imports picked the wrong case-colliding file | `src/main.tsx` (`./Hardware.tsx`), `src/ui/ExportDialog.tsx` (`../path/LinkTable.tsx`) | `npm run build` passes; the output hash matched the shipped v52 `deploy/dist` (`index-CMnOV_gW.js`) before later changes |
-| Rack-power names no longer contradict the lesson "busbar racks have no PDUs": GB300 power shelf `PDU-n` → `PS-n`, ORv3 power shelf `V3-n` → `PS-n`, ORv3 BBU shelf `V3-n` → `BBU-n` | new `src/deviceNames.ts` (`newDeviceName`, moved out of `Builder.tsx` `hostnameFor`), `src/Builder.tsx` | new `tests/device-names.test.ts` failed before the fix and passes after; full `npm test` 1,768 pass |
-| `tests/builder.py` library check: waits for the throttled auto-save before reading `localStorage` (it failed 101/102 on a fast Mac) | `tests/builder.py` | **not yet rerun.** Needs a rebuild, then `scripts/run-browser-suite.sh builder` |
-| `dcspace` glitch: in the Data Center 3D view the device card covered the Build steps (01 Add / 02 Connect / 03 Configure) at 1280×900. Cause: `.lab-stage` `has-viewcube` / `has-subbar` (which drop the steps to `top:196px` / `top:248px`) were set in a Builder `useLayoutEffect` that runs only on a Builder render, while the view cube mounts on its own state, so the steps jumped at a random later render; the card's placement never re-ran on a class flip. Fix: those two `.lab-stage` flags now live in `watchStageFlags` (one owner; the `.scene` and `.stage-fill` `has-subbar` toggles stay in Builder), and `placeFloat` also re-places (same 500 ms debounce) on `class` changes of `.lab-stage` / `.scene.full-canvas` (no style, no subtree). Test: 3D waits for `.viewcube`, then for the card's box to hold still 600 ms (cap 5 s); failure messages add the `.lab-stage` className and the stepper/card boxes; the COVERS check is unchanged | `src/ui/stageFlags.ts` (FLAGS), `src/Builder.tsx` (placeFloat comments + class observer; Builder flag effect), `tests/dcspace.py` | `npm test` 1,768 pass / 0 fail, `tsc` and `build` pass, `offline.py` rebuilt. CSS check: the only `has-viewcube` / `has-subbar` selectors key off `.lab-stage` (stageFlags), `.scene`/`.full-canvas` and `.stage-fill` (Builder). **Not yet rerun in a browser:** `scripts/run-browser-suite.sh dcspace configure navigation stacking chassis swap uiaudit apple builder` |
-| Agent team, handoff process, repo-local browser runner | `.claude/agents/atlas-*.md`, `AGENTS.md`, `CLAUDE.md`, `HANDOFF.md`, `scripts/run-browser-suite.sh` | — |
-| `package-lock.json` registry rewritten to registry.npmjs.org (local install only) | `package-lock.json` | **Revert before committing** if the release machine uses registry.facebook.net (`git checkout package-lock.json`) |
-| Menus show the Alt shortcut form (⌥C …): bare letters did nothing — fixed independently test-first in this session, then **superseded by the docs-planner-ui merge** (13/14 stray lines identical to its patch; `tests/ui-glitch-fixes.test.ts` removed, coverage now in `tests/docs-planner-ui.test.ts`) | `src/Builder.tsx`, `src/planner/campus.ts:249` | new tests failed before/passed after at the time; targeted `npm test` 11 pass; `tsc` clean; `npm run build` + `offline.py` rebuilt (rebuild again after the merge) |
-| View menu offers one cables-by picker: removed the stale 4-mode 'Color cables by' (Workspace section), keeping the 6-mode 'Colour cables by' that opens the legend and matches the legend select + `highlights.py` | `src/Builder.tsx`, new `tests/ux-polish.test.ts` | test failed before (2 menus) / passes after; docs-planner-ui 8 pass; `tsc` clean; rebuilt |
-| Left/right-docked Device tray: fixed both the 1/3 dark void beside the 3D bench AND the Simulation bottom dock shoving halfway into the top-right corner. Root causes in `src/ui/layout/workspace.css`: (1) lines 144–148 excluded only `:not(.map-stage)` from the overlay margin offset, double-offsetting 3D `.stage-fill` and `.bottom-dock` by `--ws-tray`; (2) line 70 used `flex-direction: row` on `.scene.full-canvas`, placing `.bottom-dock` beside the stage instead of below it. Fix: 2-col × 2-row CSS Grid for `ws-tray-left`/`ws-tray-right` (tray spans `1 / -1`, `.stage-fill` in row 1, `.bottom-dock:not(.dock-floating)` in row 2), exclude `.stage-fill`/`.bottom-dock`/`.context-menu`/`.port3d-layer` from overlay margins, publish live `--ws-dock` height from `BottomDock.tsx` so bottom-docked `.ws-rail` and `.guide-pill`/`.live-guide` lift cleanly above Simulation, and measure `.stage-fill` in `openDock('sim')` | `src/ui/layout/workspace.css`, `src/ui/BottomDock.tsx`, `src/Builder.tsx:717`, `tests/ux-polish.test.ts`, `tests/benchvoid.py` | 2 new unit tests failed before / pass after (3/3 in `ux-polish.test.ts`); `npx tsc --noEmit` 0 errors; **build + `offline.py` held** while Ian's `run-browser-suite.sh` (PID 45824) finishes, then rebuild and run `scripts/run-browser-suite.sh benchvoid layout simmode` |
+| _(nothing: everything up to v53 is committed in `4fe54e7` / `6240d39`; the old rows are in git history)_ | | |
 
 ## Open tasks (priority order)
 
+0. **TOP PRIORITY: Ian's toolbox-dismiss request (2026-12-10).** In his words: "when i hit on exercise, it doesn't automatically exit out of toolboxes that i have open. for example, i open up the cable tester toolbox and i then later choose to open up an exercise, it doesn't want to pull up the exercise but it keeps the screen on the toolbox … all toolbox exits/minimize/cancels after opening up a different exercise, start a new build, project etc". Wanted: every context switch (an exercise/lab/mission/how-to start, File › New workspace or new build, loading a preset, opening Project Studio, World/DC/Builder navigation) dismisses every open toolbox (the dock's Test & tools instruments, tool panels, armed tools like a pending cable or probe) and shows the new screen. Opening a different toolbox brings it forward. Prove it test-first: a unit test on a `.ts` module and a browser test (open the cable tester, start an exercise, assert the exercise is visible and no tool panel covers it).
 1. **Contradiction sweep:** **34 of 35 fixed and merged** into `repo/` (1,803/1,803 unit tests, tsc clean, `dist/` and the offline HTML rebuilt at 09:47). Details are in `docs/CONTRADICTIONS-2026-12-10.md`; the patches are in `/tmp/atlas-patches/`.
    - **Checker NO-GO (10:05), now fixed (10:30):**
      - F1 / F2: Capacity and DC plan read the engine reach table.
@@ -113,7 +106,9 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
    - The AOS-CX make-root intent stores mode `mst`, so the root moves only through the sys-id-ext gap.
    - The Doctor's AOS-CX fix `spanning-tree vlan … priority 24576` is refused (the AOS-CX range is 0–15).
    - Fix the same way as EOS: one mode rule in `stpIsMst`, with the intent and Doctor following it.
-8. **Flaky timing test:** `tests/net-interaction-perf.test.ts:43` (a hard 25–80 ms wall-clock bound) fails when the machine is busy, e.g. parallel agents running `npm test`. Consider a relative bound or a retry, since it hides real failures in full runs.
+8. **Flaky timing tests: stalls fixed (committed); sustained overload still open.**
+   - **Fixed:** `exercises.test.ts:43`, `net-interaction-perf.test.ts` (idle analysis) and `planner.test.ts:91` now assert on the fastest of up to 3 runs. The idle-analysis retries replug a *different* cable, because re-analysing the same board hits warm WeakMap caches (≈2 ms vs ≈15 ms cold) and would hide a slow cold path (checker NO-GO, then GO after the fix; a /tmp copy with tiny thresholds proves a slow cold path still fails).
+   - **Still open:** with two full `npm test` runs at once (≈2× oversubscribed on 10 cores), real contention still trips hard bounds. Seen: planner enterprise 311–391 ms vs 300, and `net-traffic.test.ts:21` ECMP < 30 ms. About 20 tests have wall-clock bounds (`grep -n performance.now tests/*.test.ts`). Proposed fix: a shared `tests/timing.ts` `budget(ms)` that scales by `os.loadavg()[0]/os.cpus().length` when that ratio is above 1. Until then, don't run two full suites at the same time; run a single file to confirm a timing failure.
 9. ~~Cut v53~~: replaced by the **one-package rule** (AGENTS.md). v53 is committed on `main` (`4fe54e7`), and `scripts/package.sh` refreshes `release/`.
 
 ## Known environment facts (Ian's Mac)

@@ -40,7 +40,7 @@ function solveAll(e:Exercise):string[]{
   const g=task.ghost;if(g&&!b.cables.some(x=>x.type===g.type&&[[x.a,x.b],[x.b,x.a]].some(([p,q])=>p.device===g.a.device&&p.port===g.a.port&&q.device===g.b.device&&q.port===g.b.port)))out.push(`${key(e,task)} ghost cable does not match the solved board`);
  }
  for(const task of e.tasks){if(KNOWN_GAPS[key(e,task)]||INITIALLY_PASSING.has(key(e,task)))continue;const c=runCheck(e,task,b,rt);if(!c.ok&&!out.some(x=>x.startsWith(key(e,task))))out.push(`${key(e,task)} regressed by later tasks: ${c.detail}`);
-  const t0=performance.now();runCheck(e,task,b,rt);const ms=performance.now()-t0;if(ms>=20)out.push(`${key(e,task)} slow on solved board (${ms.toFixed(1)} ms)`);}
+  /* best of up to 3: a busy machine (parallel agents running npm test) stalls one run, a real regression is slow every run */let ms=Infinity;for(let k=0;k<3&&ms>=20;k++){const t0=performance.now();runCheck(e,task,b,rt);ms=Math.min(ms,performance.now()-t0);}if(ms>=20)out.push(`${key(e,task)} slow on solved board (${ms.toFixed(1)} ms)`);}
  try{const back=parseBoard(JSON.stringify(b));const norm=(x:Board)=>{const j=JSON.parse(JSON.stringify(x));for(const d of j.devices)if(d.net)delete d.net.startup;return j;};try{assert.deepEqual(norm(back),norm(b));}catch{if(!ROUNDTRIP_GAPS[e.id])out.push(`${e.id}: solved board does not survive save/load (a field the solution sets is dropped by parseBoard)`);}}catch(err){out.push(`solved board is not a valid save: ${(err as Error).message}`);}
  return out;
 }
