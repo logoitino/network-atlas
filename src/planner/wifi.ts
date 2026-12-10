@@ -3,6 +3,7 @@
    - web-UI / controller gateways get a local admin with a non-default password;
    - UniFi gateways carry the UniFi Network site (`net.unifi`: networks, Wi-Fi, port profiles, WAN) so the UniFi
      Network screen shows the design; home/SMB sites are compiled with compileUnifi (the design IS the compiled site). */
+import {areaText} from './units.ts';
 import {at,type Board,type Device} from '../board.ts';
 import {flavorOf} from '../cli/common.ts';
 import {compileUnifi,unifiRole,type USite,type UNetwork,type UWifi,type UPortProfile} from '../cli/unifi.ts';
@@ -90,6 +91,8 @@ export type WifiDensity='low'|'normal'|'high';
 export const AP_RULE={clientsPerUser:1.5,perAp:{low:30,normal:25,high:15},m2PerAp:{low:250,normal:150,high:100}} as const;
 /** One sentence a plan can print beside an AP count, so the number is never read as a survey result. */
 export const AP_RULE_WHY='a planning rule of thumb (about 1.5 devices per person, 25 clients or 150 m² per AP at normal density), not a survey: confirm the count and the placement with a predictive survey before ordering';
+/** v52: the same rule in the reader's area unit (ft² for US readers, m² elsewhere; node stays metric). */
+export const apRuleWhy=()=>AP_RULE_WHY.replace('150 m² per AP',`${areaText(AP_RULE.m2PerAp.normal)} per AP`);
 export function apCountFor(users:number,o:{density?:WifiDensity;floorAreaM2?:number}={}):{aps:number;clients:number;byClients:number;byArea:number;perAp:number;m2PerAp:number}{
  const d=o.density??'normal',perAp=AP_RULE.perAp[d],m2PerAp=AP_RULE.m2PerAp[d];
  const clients=Math.ceil(Math.max(0,users)*AP_RULE.clientsPerUser),byClients=Math.ceil(clients/perAp),byArea=o.floorAreaM2?Math.ceil(o.floorAreaM2/m2PerAp):0;

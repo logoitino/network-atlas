@@ -7,7 +7,7 @@ import {applianceModels,type ApplianceModel,type Reference} from '../references.
 import {poeBudget,poePort} from '../portTelemetry.ts';
 import type {Acl,DhcpPool,NetConfig} from '../net/types.ts';
 import {portDisplayName} from '../portNames.ts';
-import {apCountFor,AP_RULE,AP_RULE_WHY} from './wifi.ts';
+import {apCountFor,AP_RULE,AP_RULE_WHY,apRuleWhy} from './wifi.ts';
 import {areaText} from './units.ts';
 import {PD_W,PD_CLASS,poeNeed,poeFits,HEADROOM,POE_HEADROOM_WHY} from './poe.ts';
 import {fhrpEntry,fhrpName,Kit,subnet,prefixFor,wildcard,type Subnet} from './kit.ts';
@@ -599,7 +599,7 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
  k.item('Firewall','firewall',mk(m.fw),fwN,fwN===2?'Two firewalls, each with its own ISP link; the cores load-share default traffic across both (ECMP) and keep working if one fails.':'Single internet firewall (NAT, threat inspection).');
  // HQ's APs plus each branch's own (sized by the same rule as HQ for the branch's users, not a flat one per site)
  const brAps=branchN?demand(req,Math.max(5,Math.round(req.users*0.08))).aps:0;
- if(d.aps)k.item('Wi-Fi AP','ap',mk(m.ap),d.aps+branchN*brAps,`${AP_RULE_WHY}. About one AP per ${AP_RULE.perAp[req.wifiDensity??'normal']} clients (${AP_RULE.clientsPerUser} per user), PoE-powered from the access switch${branchN?`; ${d.aps} at HQ and ${brAps} per branch`:''}.`);
+ if(d.aps)k.item('Wi-Fi AP','ap',mk(m.ap),d.aps+branchN*brAps,`${apRuleWhy()}. About one AP per ${AP_RULE.perAp[req.wifiDensity??'normal']} clients (${AP_RULE.clientsPerUser} per user), PoE-powered from the access switch${branchN?`; ${d.aps} at HQ and ${brAps} per branch`:''}.`);
  if(d.phones)k.item('IP phone','phone',mk(m.phone),req.users,'One per user; voice VLAN.');
  if(d.cams)k.item('IP camera (PoE, third-party)','camera',{},req.cameras??0,'Drawn as a workstation stand-in on the CAMERAS VLAN.');
  if(req.servers)k.item('Server','server',mk(m.server),req.servers,'Server VLAN / block with static addressing.');

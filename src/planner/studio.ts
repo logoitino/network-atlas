@@ -31,7 +31,7 @@ import {rackPower,rackThermal} from '../power.ts';
 import {cableSpec,FIXED_LENGTHS} from '../cableSpec.ts';
 import {PHYSICAL} from '../specs/physical.ts';
 import {flavorOf} from '../cli/common.ts';
-import {apCountFor,AP_RULE_WHY} from './wifi.ts';
+import {apCountFor,AP_RULE_WHY,apRuleWhy} from './wifi.ts';
 import {commandsFor} from '../cli/intents.ts';
 import type {CableType} from '../board.ts';
 
@@ -145,7 +145,7 @@ export function designChecks(b:Board,brief?:ProjectBrief,o:{plannedAps?:number}=
   // the BOM count is what gets ordered: a large campus draws representative APs on the map, the BOM has them all
   const have=o.plannedAps??b.devices.filter(isAp).length,need=e.aps;
   out.push({id:'wifi:aps',area:'wifi',title:'Wi-Fi access points',status:have>=need?'pass':have>=Math.ceil(need*0.8)?'warn':'fail',value:`${have} planned`,limit:`${need} needed (${e.clients} clients at ${e.perAp}/AP${area?`, ${areaText(area)} at ${areaText(e.m2PerAp)}/AP`:''})`,
-   ...(have<need?{fix:`Add ${need-have} AP(s). The count is ${AP_RULE_WHY}.`}:{})});}
+   ...(have<need?{fix:`Add ${need-have} AP(s). The count is ${apRuleWhy()}.`}:{})});}
  // single points of failure
  for(const s of suggestionsFor(b,{tier:brief?.request.tier}).filter(x=>/single|spof|only/i.test(x.id+' '+x.title))){
   // a branch site is planned around one router, so a second switch uplink would land on the same box: it is a known

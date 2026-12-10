@@ -3,7 +3,7 @@
    it quotes comes from the model data (ports by connector, PoE budget, PSU count, power); anything
    the data does not hold is said so in `assumptions`. No prices. */
 import {PD_W,PD_CLASS,poeNeed,poeFits,poeExplain,poeClassFor,pseWattsFor,HEADROOM,POE_HEADROOM_WHY} from './poe.ts';
-import {apCountFor,AP_RULE_WHY} from './wifi.ts';
+import {apCountFor,AP_RULE_WHY,apRuleWhy} from './wifi.ts';
 import {make,ports,deviceUnits,type Device,type Kind} from '../board.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {poeBudget} from '../portTelemetry.ts';
@@ -145,7 +145,7 @@ function recommendEquipmentRaw(req:RecRequest):Recommendation{
  }
  // ---------------- wireless, phones, servers, branches
  if(aps){assumptions.push(`${spec(apModel).label} PoE draw ${AP_W[apModel]??25.5} W: ${AP_W_SOURCE[apModel]??'figure to confirm against the data sheet'}.`);}
- if(aps)items.push({role:'Wi-Fi access point',model:apModel,qty:aps,why:`${AP_RULE_WHY}. Each AP draws ${AP_W[apModel]??25.5} W (802.3at class ${poeClassFor(AP_W[apModel]??25.5,PD_CLASS[apModel]).cls}, so the switch reserves ${pseWattsFor(AP_W[apModel]??25.5,PD_CLASS[apModel])} W per port) — use a PoE+ port, Cat6A for multigigabit models.`,alternatives:['cw9166i','ap-635','fap-231f','u6-pro'].filter(k=>k!==apModel&&inCatalog('ap',k)).map(k=>alt(k,`${spec(k).label}: ${AP_W[k]} W PoE${k==='u6-pro'?' — lowest cost, UniFi controller':k==='fap-231f'?' — managed from a FortiGate':k==='ap-635'?' — Aruba Central / controller':' — Catalyst / Meraki management'}.`))});
+ if(aps)items.push({role:'Wi-Fi access point',model:apModel,qty:aps,why:`${apRuleWhy()}. Each AP draws ${AP_W[apModel]??25.5} W (802.3at class ${poeClassFor(AP_W[apModel]??25.5,PD_CLASS[apModel]).cls}, so the switch reserves ${pseWattsFor(AP_W[apModel]??25.5,PD_CLASS[apModel])} W per port) — use a PoE+ port, Cat6A for multigigabit models.`,alternatives:['cw9166i','ap-635','fap-231f','u6-pro'].filter(k=>k!==apModel&&inCatalog('ap',k)).map(k=>alt(k,`${spec(k).label}: ${AP_W[k]} W PoE${k==='u6-pro'?' — lowest cost, UniFi controller':k==='fap-231f'?' — managed from a FortiGate':k==='ap-635'?' — Aruba Central / controller':' — Catalyst / Meraki management'}.`))});
  if(phones)items.push({role:'IP phone',model:'cp-8841',qty:phones,why:`One per user on a voice VLAN, ${PHONE_W} W PoE each.`,alternatives:[]});
  if(servers){const sv=req.budget==='low'?'r660':'r760',ss=spec(sv);items.push({role:'Server',model:sv,qty:servers,why:`${ss.label}: ${ss.sfp28} × 25G SFP28 and ${ss.rj45} × RJ-45 data ports — connect it at 10/25G to the core/server switch, not to a 1G access port.`,alternatives:[alt(sv==='r660'?'r760':'r660',sv==='r660'?'2U R760: more drive and PCIe space, higher power.':`1U R660: half the rack space, ${spec('r660').typicalW} W typical vs ${ss.typicalW} W.`),alt('dl380-g11','HPE ProLiant DL380 Gen11 (2U) for HPE estates.')]});}
  const sites=Math.max(1,req.sites??1);

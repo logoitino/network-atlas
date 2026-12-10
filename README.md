@@ -4,7 +4,7 @@ Offline TypeScript / React / Three.js networking practice. The Network Builder a
 
 ## v52 — floor area in your units
 
-- **Square feet for US readers:** Project Studio's Wi-Fi access-point check, the AP line in the materials list and the floor-area reason now read in ft² when the browser's region is the US (e.g. "3,444 ft² at 1,615 ft²/AP"), and in m² everywhere else. A saved `atlas.units` setting ('us' or 'metric') overrides the locale. Plans keep their values in m², so exports, tests and calculations are unchanged (`src/planner/units.ts`, `tests/planner-units.test.ts`).
+- **Square feet for US readers:** Project Studio's Wi-Fi access-point reasons (materials list, AP check and its fix) and the floor-area reason now read in ft² when the browser's region is the US (e.g. "25 clients or 1,615 ft² per AP"), and in m² everywhere else. A saved `atlas.units` setting ('us' or 'metric') overrides the locale. Plans keep their values in m², and the audited wording is unchanged for metric readers, so exports, tests and the fact-check record stay the same (`src/planner/units.ts`, `tests/planner-units.test.ts`, `tests/studio-units.py`).
 
 ## v51 — space used wisely, calmer panels
 
