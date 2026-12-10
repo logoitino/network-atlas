@@ -2,6 +2,13 @@
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
+## v54 — a new context puts the tools away
+
+- **A new exercise, board, build or project puts away open tools.** Opening the exercise panel (⌥G, Learn ▸ Guided exercises) or starting an exercise (from the panel or the catalog), loading a lab, File ▸ New workspace / Open layout, a Project Studio design, a how-to, a mission, a walk-through or the data-center guide closes the bottom dock's Test & tools instrument (the cable certifier and the rest), the tool panels (Path, Failure lab, AI job, Traffic, OSI, Assistant, …) and any armed tool (a held cable, Automatic cable, a ping or inspect tool, a held optic, a swap). Starting an exercise or opening its panel also closes the How-to library, the learning panel (Academy, Learning path, Handbook) and the Career path, which sit on the same side; the exercise panel opens in front (an exercise that uses the traffic generator opens it again). Reopening the panel while you are still working an exercise (started on this board, no other lab, file or project since; closing the panel with × doesn't end it) only uncovers it: your dock, instrument and half-plugged cable stay. Loading another lab, file or project closes the old exercise's panel, the way its × does. In Simulation mode the Simulation dock stays.
+- **Switching views clears armed tools.** World / Data Center / Network Builder put down armed tools (a held cable or optic, Automatic cable, a ping or inspect tool) and close the Path, Failure lab and AI job panels; the dock and its instrument stay.
+- A dock left open on Test & tools comes back closed after a reload or a trip to another page (the instrument isn't saved, so it used to come back as an empty picker over the new screen).
+- Rules: `src/ui/contextSwitch.ts`; tests: `tests/context-switch.test.ts` (unit) and `tests/contextswitch.py` (browser).
+
 ## v53 — one truth everywhere
 
 A five-area contradiction sweep: each auditor's findings went to a skeptic, then fixes were built test-first and checked by an independent checker. **35 confirmed contradictions, 34 fixed; known leftovers are listed in `HANDOFF.md`.** Details: `docs/CONTRADICTIONS-2026-12-10.md`.
