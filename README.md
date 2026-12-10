@@ -1,6 +1,14 @@
-# Network Atlas v50 · Configure from any view, steady 3D data center, polish
+# Network Atlas v51 · Space used wisely, calmer panels
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v51 — space used wisely, calmer panels
+
+- **Data Center fills the workspace:** no dark void in the floor plan, 3D hall or rack views; a centred "Construct a data center" sheet with a live preview of the hall (rows, containment, CRAHs, PDUs) that folds to a slim bar.
+- **Device header in the right panel's flow** (above Add → Connect → Configure → Verify, never covering it); where there is no panel, a compact device card finds a clear spot on the stage.
+- **Right panel uses its height:** sections open by default while they fit; the ones you close stay closed.
+- **City data centers:** racks spread evenly along their hall rows; the first right-click after a tour works; Configure no longer opens a second card beside the panel.
+- **Bottom dock:** Esc from the map minimizes it once nothing else is pending; a popped-out dock comes back where you left it after a reload.
 
 ## v50 — configure from any view, steady 3D data center, polish
 

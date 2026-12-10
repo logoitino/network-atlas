@@ -347,7 +347,7 @@ export default function World3D(p:WorldViewProps){
     rooms.push({el:e,floor:z.floor??1,p:new T.Vector3((s.x+z.x+z.w/2)*S,((z.floor??1)-1)*FLOOR_H+1.5,(s.y+z.y+z.h/2)*S)});}
    for(let f=1;f<=nf;f++)for(const place of pinDevices(devices,f,40)){const d=b.devices.find(v=>v.id===place.id);if(!d)continue;const e=document.createElement('div');e.className='w3d-pin';e.innerHTML=`<i style="background:${roleStyle(d,b).color}"></i><span></span>`;e.querySelector('span')!.textContent=d.name;e.style.display='none';
     e.onpointerenter=ev=>{if(drag)return;hoverDev=d.id;tip({kind:'device',id:d.id,site:s.id,place},ev.clientX,ev.clientY);needs=true;};e.onpointerleave=()=>{hoverDev=undefined;tip();};e.onclick=()=>{if(dragDone){dragDone=false;return;}setDev(d.id);};e.ondblclick=()=>open(s.id,d.id);
-    e.onpointerdown=ev=>{if(ev.button!==0)return;ev.stopPropagation();drag={id:d.id,name:d.name,from:s.id,x:ev.clientX,y:ev.clientY,on:false};};
+    e.onpointerdown=ev=>{if(ev.button===2){setHoverNow(d.id);return;}if(ev.button!==0)return;ev.stopPropagation();drag={id:d.id,name:d.name,from:s.id,x:ev.clientX,y:ev.clientY,on:false};};
     labelsRef.current?.appendChild(e);pins.push({el:e,place,p:new T.Vector3(place.x,place.y+Math.max(.35,place.h/2+.2),place.z)});}
    group.visible=false;root.add(group);
    const it:Interior={group,floors,floor:defaultFloor(devices),nf,mats,dev,rooms,pins,count:devices.length};applyFloor(it);return it;
@@ -410,7 +410,10 @@ export default function World3D(p:WorldViewProps){
 
   // ───────── pointer ─────────
   let down={x:0,y:0};
-  const onDown=(e:PointerEvent)=>{down={x:e.clientX,y:e.clientY};};
+  /* v51: a right press names the device under the cursor NOW (the Builder's context menu reads __worldZoom.hover): right after a
+     tour focus the camera glides a tag under a still cursor and no hover event ever fired, so the first right-click was ignored */
+  const setHoverNow=(id:string|undefined)=>{hoverDev=id;if(window.__worldZoom)window.__worldZoom={...window.__worldZoom,hover:id};needs=true;};
+  const onDown=(e:PointerEvent)=>{down={x:e.clientX,y:e.clientY};if(e.button===2){const h=hitAt(e.clientX,e.clientY);setHoverNow(h?.kind==='device'?h.id:undefined);}};
   const onUp=(e:PointerEvent)=>{if(e.button!==0||Math.hypot(e.clientX-down.x,e.clientY-down.y)>5)return;const h=hitAt(e.clientX,e.clientY);
    if(h?.kind==='device'){setDev(h.id);return;}
    if(h?.kind==='wan'){selectArc(h.idx);return;}

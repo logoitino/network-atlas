@@ -92,6 +92,15 @@ with sync_playwright() as p:
     net = {d['id']: d['name'] for d in L.board()['devices'] if d['kind'] in ('switch', 'router', 'l3switch', 'firewall', 'server')}
     g = next(x for x in pg.locator('g.schematic-device').all() if x.get_attribute('data-device') in net and x.is_visible()); nm = g.get_attribute('data-device'); name = net[nm]; gb = g.bounding_box()
     gb = dev(None, nm); configure_from_menu(pg, name, gb['x'] + gb['width'] * .8, gb['y'] + gb['height'] * .5, 'dc', where=lambda: (lambda q: (q['x'] + q['width'] * .8, q['y'] + q['height'] * .5))(dev(None, nm)))
+    # v51: the Data Center floor plan and 3D racks have no Configure panel of their own: the selection shows the shared device header with its actions
+    for v in ('floor', '3d'):
+        L.view(v); pg.wait_for_timeout(1500)
+        if pg.get_by_role('button', name='Close inspector').count(): pg.get_by_role('button', name='Close inspector').first.click(); pg.wait_for_timeout(300)
+        fl = pg.locator('.di-float, #builder-workflow .di-flow').first; expect(fl).to_be_visible(); expect(fl).to_contain_text(name)  # a card, or the panel's first section when the panel is open
+        pg.screenshot(path=str(ART / f'atlas-v51-dc-{v}-header.png'))
+    fl.get_by_role('button', name='Configure', exact=True).click(); pg.wait_for_timeout(600)
+    expect(pg.locator('.dock-inspector .di-head')).to_contain_text(name); expect(pg.locator('.di-float, #builder-workflow .di-flow')).to_have_count(0)
+    L.view('2d'); pg.wait_for_timeout(600)
     # the 3D city: zoom into the busiest building until its device pins show, right-click one
     pg.goto(URL + '#network'); pg.wait_for_selector('main.builder'); pg.wait_for_timeout(600)
     pg.get_by_role('button', name='World', exact=True).first.click(); pg.wait_for_selector('.world-view')

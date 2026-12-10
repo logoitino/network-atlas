@@ -222,3 +222,6 @@
    workspace.css pushes every overlay in the scene off a docked tray (margin-left/right/top: var(--ws-tray)). The World does
    not show the tray, so that margin left a large empty dark column (the scene background) beside the city. */
 .lab-stage .scene.full-canvas > .world-host{margin:0!important;inset:0!important}
+/* v51: while the Configure panel / inspector is open, the World's own site summary card steps aside (the inspector already shows
+   the selection; both together squeezed the city to a narrow strip) */
+.lab-stage:not(.tools-closed) .world-host :is(.wv-card,.wv-callout){display:none}

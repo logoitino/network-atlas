@@ -576,6 +576,37 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  devApi.current={menu:(id,x,y,port)=>{if(!at(board,id))return;dismissHoverNow();select(id);setCtx({kind:port?'port':'device',id,...(port?{port}:{}),x,y});},
   open:(id,what,port)=>{if(!at(board,id))return;if(what==='cli')openCLI(id);else if(what==='port'&&port){inspectPort({device:id,port});revealInspector();}else if(what==='explain'&&port)setExplain({kind:'port',e:{device:id,port}});else if(what==='physical'||what==='explain')openConfig(id,'physical');else openConfig(id,'config');}};
  const diagramShownRef=useRef(false),keepFocus=useRef(false);
+ /* v51: the compact device card (views without a right panel) takes the first corner of the stage where it covers none of the
+    canvas's own floating UI (view cube, toolbars, rails, tips, guide cards); it re-places itself when the window resizes */
+ const placeFloat=useCallback((el:HTMLElement|null)=>{if(!el)return;
+  /* v51: the compact device card (views without a right panel) takes the first spot on the stage where it covers none of the
+     page's own UI — toolbars, rails, the view cube, tips, guide cards, the DC setup — found by hit-testing a grid of points */
+  const BG='.scene,.stage-fill,.rack-webgl,.lab-stage,main.builder,body,html,.dc-floor-host,.dc-root,.dc-canvas,.map-stage,.builder-diagram';
+  /* the stage's own UI, found once per placement by hit-testing a 16 px grid: each hit climbs to its top-level box (the child of a
+     background container), so a toolbar, a tip chip or the DC setup sheet counts as one rectangle */
+  const obstacles=(st:DOMRect,band:(x:number,y:number)=>boolean,step=20)=>{const seen=new Set<Element>(),out:DOMRect[]=[];for(let y=st.top+2;y<st.bottom;y+=step)for(let x=st.left+2;x<st.right;x+=step){if(!band(x,y))continue;
+    for(const e of document.elementsFromPoint(x,y)){if(e===el||el.contains(e))continue;if(e.tagName==='CANVAS'||e.closest('svg')||e.matches(BG))break;
+     let r:Element=e;while(r.parentElement&&!r.parentElement.matches(BG))r=r.parentElement;if(!seen.has(r)){seen.add(r);out.push(r.getBoundingClientRect());}break;}}return out;};
+  const place=()=>{const st=(document.querySelector('.scene.full-canvas')??document.querySelector('main.builder'))?.getBoundingClientRect();if(!st)return;
+   const w=el.offsetWidth,h=el.offsetHeight,m=12,g=6;el.style.pointerEvents='none';
+   /* a re-check (UI came or went) first looks only under the card itself: still clear → stay */
+   const cur=el.getBoundingClientRect();if(el.style.top&&cur.width){const here=obstacles(st,(x,y)=>x>=cur.left-g&&x<=cur.right+g&&y>=cur.top-g&&y<=cur.bottom+g,12);if(!here.length){el.style.pointerEvents='';return;}}
+   /* only the bands the card can sit in are scanned: the right and left columns, the top and bottom rows */
+   const bw=w+m+g+56,bh=h+m+g;const obs=obstacles(st,(x,y)=>x>=st.right-bw||x<=st.left+bw||y<=st.top+bh||y>=st.bottom-bh);
+   const area=(x:number,y:number)=>obs.reduce((a,r)=>a+Math.max(0,Math.min(x+w+g,r.right)-Math.max(x-g,r.left))*Math.max(0,Math.min(y+h+g,r.bottom)-Math.max(y-g,r.top)),0);
+   const cands:[number,number][]=[];for(let y=st.top+m;y+h<=st.bottom-m;y+=14)cands.push([st.right-w-m,y]);for(let x=st.right-w-m-40;x>=st.left+m;x-=32)cands.push([x,st.top+m]);
+   for(let y=st.top+m;y+h<=st.bottom-m;y+=14)cands.push([st.left+m+56,y]);for(let x=st.right-w-m-40;x>=st.left+m;x-=32)cands.push([x,st.bottom-h-m]);
+   let ok=cands[0]??[st.right-w-m,st.top+m],best=Infinity;for(const c of cands){const k=area(c[0],c[1]);if(k<best){best=k;ok=c;}if(k===0)break;} /* the first clear spot, else the one that covers least */
+   el.style.pointerEvents='';el.style.left=`${Math.round(ok[0])}px`;el.style.top=`${Math.round(ok[1])}px`;el.style.right='auto';};
+  place();window.requestAnimationFrame(place);const ts=[500,1200,2500].map(d=>window.setTimeout(place,d)); /* other floating UI settles late (the stepper moves clear of the view cube) */
+  /* and whenever floating UI appears or goes (a tip, a guide card): debounced, element additions/removals only */
+  let deb=0;const mo=new MutationObserver(()=>{window.clearTimeout(deb);deb=window.setTimeout(place,500);});const host=document.querySelector('main.builder');if(host)mo.observe(host,{childList:true,subtree:true});
+  window.addEventListener('resize',place);return ()=>{ts.forEach(t=>window.clearTimeout(t));window.clearTimeout(deb);mo.disconnect();window.removeEventListener('resize',place);};},[]);
+ /* v51: Esc from the map minimizes the dock only when nothing ahead of it in the Esc order is pending:
+    menus → dialogs → selection (devices, ports, cables, a held cable) → the dock */
+ const escIdle=useRef<()=>boolean>(()=>false);
+ escIdle.current=()=>!ctx&&!document.querySelector('.context-menu,.menu-list:not(.context-menu .menu-list),[role=dialog]:not(.bottom-dock [role=dialog]),.cmd-palette')
+  &&!(pick&&document.querySelector('.sel-chip,.sel-bar,[data-device] [role=button][aria-pressed=true]'))/* the remembered device alone is not a pending selection */&&!multi.length&&!focus&&!portSel.length&&!selCables.length&&!pendingCable&&!connecting;
  useEffect(()=>{const menu=(e:Event)=>{const d=(e as CustomEvent<{id:string;x:number;y:number;port?:string}>).detail;if(d?.id)devApi.current.menu(d.id,d.x,d.y,d.port);};
   const open=(e:Event)=>{const d=(e as CustomEvent<{id:string;what?:string;port?:string}>).detail;if(d?.id)devApi.current.open(d.id,d.what??'config',d.port);};
   const cm=(e:MouseEvent)=>{if(e.defaultPrevented)return;const t=e.target instanceof Element?e.target:null;if(!t)return;
@@ -659,7 +690,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    let rh=0;if(rail&&tr){const r=rail.getBoundingClientRect(),t=tr.getBoundingClientRect();if(r.width>r.height*2&&r.bottom<=t.top+4&&t.top-r.bottom<80)rh=Math.round(t.top-r.top);}m.style.setProperty('--atlas-rail-h',`${rh}px`);};
   measure();const ro=new ResizeObserver(measure);if(tr)ro.observe(tr);if(rail)ro.observe(rail);return()=>ro.disconnect();
  });
- const [dockOpen,setDockOpen]=useState(false),[dockTab,setDockTab]=useState<DockTab>('events'),[dockH,setDockH]=useState(()=>{try{const v=Number(localStorage.getItem('atlas.dock.h'))||300;return Math.max(120,Math.min(v,Math.round(Math.min(window.innerHeight*.5,window.innerHeight-360))));}catch{return 300;}}); /* a saved height that no longer fits this window is clamped */
+ const dockSaved=(()=>{try{const j=JSON.parse(localStorage.getItem('atlas.dock.open')??'null');return j&&typeof j==='object'?j as {open?:boolean;tab?:DockTab}:null;}catch{return null;}})();
+ const [dockOpen,setDockOpen]=useState(()=>Boolean(dockSaved?.open)),[dockTab,setDockTab]=useState<DockTab>(()=>dockSaved?.tab??'events'),[dockH,setDockH]=useState(()=>{try{const v=Number(localStorage.getItem('atlas.dock.h'))||300;return Math.max(120,Math.min(v,Math.round(Math.min(window.innerHeight*.5,window.innerHeight-360))));}catch{return 300;}}); /* a saved height that no longer fits this window is clamped */
+ useEffect(()=>{try{localStorage.setItem('atlas.dock.open',JSON.stringify({open:dockOpen,tab:dockTab}));}catch{/* private mode */}},[dockOpen,dockTab]);
  useEffect(()=>{try{localStorage.setItem('atlas.dock.h',String(Math.round(dockH)));}catch{/* private mode */}},[dockH]);
  const [dockRestore,setDockRestore]=useState(0);
  /* v49: opening the dock for a tab (Simulation…) un-minimizes it and opens it at most 40 % of the window when docked */
@@ -796,6 +829,18 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const fits=wireStart.port&&wireEnd.port?cableTypesForPair(board,wireStart,wireEnd):[];
  const cableType=fits.includes(preferredCable)?preferredCable:fits[0]??preferredCable;
  const mountTools=(worldMode?Boolean(focus):(tools||Boolean(focus)))&&!chassisOpen;
+ /* v51: the right panel's collapsible sections start open while there is room for them (in order), so the panel's height is
+    used; a section the learner closed stays closed */
+ const userClosed=useRef(new Set<string>());
+ useEffect(()=>{const form=dockScroll.current;if(!form||!mountTools)return;let auto=false;
+  const keyOf=(d:HTMLDetailsElement)=>(d.querySelector('summary')?.textContent??'').replace(/·.*$/,'').trim();
+  const onToggle=(e:Event)=>{const d=e.target as HTMLDetailsElement;if(!auto&&d.tagName==='DETAILS'&&!d.open)userClosed.current.add(keyOf(d));if(!auto&&d.tagName==='DETAILS'&&d.open)userClosed.current.delete(keyOf(d));};
+  form.addEventListener('toggle',onToggle,true);
+  const fill=()=>{const sc=(()=>{for(let e:HTMLElement|null=form;e;e=e.parentElement){const o=getComputedStyle(e).overflowY;if((o==='auto'||o==='scroll')&&e.clientHeight>0)return e;}return null;})();if(!sc)return;
+   auto=true;for(const d of [...form.querySelectorAll<HTMLDetailsElement>(':scope details:not([open])')]){if(d.parentElement?.closest('details'))continue;if(userClosed.current.has(keyOf(d)))continue;d.open=true;if(sc.scrollHeight>sc.clientHeight+1){d.open=false;break;}}
+   window.setTimeout(()=>{auto=false;},0);};
+  const t=window.setTimeout(fill,60);return ()=>{window.clearTimeout(t);form.removeEventListener('toggle',onToggle,true);};
+ },[mountTools,tool,Boolean(focus),view,dcFloor,pick]);// eslint-disable-line react-hooks/exhaustive-deps
 
  // v32 perf: auto-save. Edits are saved as they land (several in one tick coalesce into one write); only a sustained
  // stream (more than 4 saves in a second — e.g. bulk scripted changes) is throttled to one write per 500 ms. Drags and
@@ -1016,6 +1061,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     if(connecting&&(wireStart.device||wireEnd.device)){setWireStart(noEnd());setWireEnd(noEnd());return;}
     // Escape inside the tools panel closes it and returns focus to its toggle (keyboard users are not stranded)
     if(tools&&document.activeElement instanceof Element&&document.activeElement.closest('#builder-workflow')){e.preventDefault();refocusToggle.current=true;setTools(false);return;}
+    if(pick&&!(e.target instanceof Element&&e.target.closest('input,textarea,select,.bottom-dock,.terminal,.xterm'))){setPick('');return;} // v51: Esc clears the selection last, so the next Esc can reach the dock
    }
    const tag=(document.activeElement?.tagName||'').toUpperCase();
    if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA'||e.target instanceof Element&&e.target.closest('[role="button"]'))return;
@@ -2522,6 +2568,17 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    onNext={()=>{setWelcome(null);if(recEx)startExercise(recEx);}}/>;})():null;
  // One guidance surface at a time: first-use coach mark > teaching message > Live guide.
  const guide=!chassisOpen&&!floorMode&&!buildGuide&&!careerOpen&&learnHost!=='academy'&&!missionRef&&!(calm&&!board.devices.length&&view==='network')&&/* calm: the empty state already says it *//* v43: no live hints that give the ticket away */!dndCoach&&!teach&&!swapJob&&!walk&&portSel.length<2&&!(focus&&!(exState&&guideOpen)&&level!=='expert'&&allAdvice.some(a=>a.target.device===('id' in focus?focus.id:focus.device)&&!adviceDone.has(a.id)))&&!(quiet&&!pendingCable)&&<GuidePanel s={suggestion} armed={pendingCable?`Holding ${CABLE_TYPES[pendingCable.type].label}${pendingCable.from?` from ${endpointLabel(board,pendingCable.from)}`:''}`:undefined} onAction={runAction} onRun={runCommands} onCancelCable={()=>{setPendingCable(null);setCablePt(null);}}/>;
+ /* v50/51: the device identity header — the Configure panel's top, and on its own wherever a device is selected without the panel (Data Center) */
+ const devHeader=(dv:Device)=>{
+  const idRole=deviceRole(dv,board),idStyle=ROLE_STYLE[idRole as Role],idModel=(()=>{try{return deviceModelLabel(dv);}catch{return '';}})();
+  const idSite=dv.site?board.sites?.find(x=>x.id===dv.site):undefined,idZone=(dv as Device&{zone?:string}).zone;
+  const idIp=(()=>{const n=dv.net;if(n?.mgmt?.ip)return n.mgmt.ip;const svi=Object.values(n?.svis??{}).find(v=>v.ip);if(svi?.ip)return svi.ip;try{const h=hostAddressOf(dv);if(h.ip)return h.ip;}catch{/* */}return undefined;})();
+  const idState=!deviceOnline(dv)?'down':(!noNetCfg(dv)&&!isHost(dv)&&!dv.net)?'unconfigured':'up';
+  return <header className="di-head" key={dv.id}><button type="button" className="di-id" title="Show this device on the map" aria-label={`${dv.name}: show it on the map`} onClick={()=>{tourPulse([dv.id]);if(show2D)zoomToDevice(dv.id);}}>
+    <span className="di-icon" aria-hidden="true" style={{background:idStyle?.color}}><svg viewBox="-9 -9 18 18" width="22" height="22"><g transform="translate(-6.5 -6.5) scale(.54)"><path d={idStyle?.icon} fill="none" stroke={idStyle?.ink??'#fff'} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></g></svg></span>
+    <span className="di-text"><strong className="di-name">{dv.name}<i className={`di-dot ${idState}`} title={idState==='up'?'Up':idState==='down'?'Down / powered off':'Not configured yet'} aria-label={idState==='up'?'up':idState==='down'?'down':'not configured'}/></strong>
+     <span className="di-model">{[idModel,idStyle?.label].filter(Boolean).join(' · ')}</span>
+     {(idSite||idIp)&&<span className="di-meta">{idSite?<span>{idSite.name}{idZone?` · ${idZone}`:''}</span>:null}{idIp?<span className="mono">{idIp}</span>:null}</span>}</span></button></header>;};
  if(focus&&focusDevice&&!chassisOpen){
   const patchFocus=(delta:Partial<Device>,msg:string)=>patch(focusDevice.id,delta,msg);
   const devCli=(()=>{try{return cliAccess(focusDevice);}catch{return 'cli';}})();
@@ -2531,15 +2588,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const tab=inspTab==='desktop'&&!isHost(focusDevice)?'physical':inspTab==='config'&&noNetCfg(focusDevice)?(facility?'facility':'physical'):inspTab==='facility'&&!facility?'physical':inspTab;
   const setNet=(net:NetConfig,cmds:string[]|string)=>patch(focusDevice.id,{net},Array.isArray(cmds)?`${focusDevice.name}: ${cmds.filter(c=>!c.startsWith(' ')&&!/^(Destination|Building|\[OK)/.test(c)).slice(-1)[0]??'configuration updated'}`:cmds);
   /* v50: which device this is — always visible at the top of the panel (sticky), in the selection colour; click to find it on the map */
-  const idRole=deviceRole(focusDevice,board),idStyle=ROLE_STYLE[idRole as Role],idModel=(()=>{try{return deviceModelLabel(focusDevice);}catch{return '';}})();
-  const idSite=focusDevice.site?board.sites?.find(x=>x.id===focusDevice.site):undefined,idZone=(focusDevice as Device&{zone?:string}).zone;
-  const idIp=(()=>{const n=focusDevice.net;if(n?.mgmt?.ip)return n.mgmt.ip;const svi=Object.values(n?.svis??{}).find(v=>v.ip);if(svi?.ip)return svi.ip;try{const h=hostAddressOf(focusDevice);if(h.ip)return h.ip;}catch{/* */}return undefined;})();
-  const idState=!deviceOnline(focusDevice)?'down':(!noNetCfg(focusDevice)&&!isHost(focusDevice)&&!focusDevice.net)?'unconfigured':'up';
-  const idCard=<header className="di-head" key={focusDevice.id}><button type="button" className="di-id" title="Show this device on the map" aria-label={`${focusDevice.name}: show it on the map`} onClick={()=>{tourPulse([focusDevice.id]);if(show2D)zoomToDevice(focusDevice.id);}}>
-    <span className="di-icon" aria-hidden="true" style={{background:idStyle?.color}}><svg viewBox="-9 -9 18 18" width="22" height="22"><g transform="translate(-6.5 -6.5) scale(.54)"><path d={idStyle?.icon} fill="none" stroke={idStyle?.ink??'#fff'} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></g></svg></span>
-    <span className="di-text"><strong className="di-name">{focusDevice.name}<i className={`di-dot ${idState}`} title={idState==='up'?'Up':idState==='down'?'Down / powered off':'Not configured yet'} aria-label={idState==='up'?'up':idState==='down'?'down':'not configured'}/></strong>
-     <span className="di-model">{[idModel,idStyle?.label].filter(Boolean).join(' · ')}</span>
-     {(idSite||idIp)&&<span className="di-meta">{idSite?<span>{idSite.name}{idZone?` · ${idZone}`:''}</span>:null}{idIp?<span className="mono">{idIp}</span>:null}</span>}</span></button></header>;
+  const idCard=devHeader(focusDevice);
   focusCard=<section className={`dock-inspector${cli?' is-cli':''}`} role="dialog" aria-modal="false" aria-label={`${cli?'Device CLI':focus.kind==='port'?'Port settings':'Device settings'} — ${focusDevice.name}`}>
    {idCard}
    <div className="inspector-bar" role="tablist" aria-label="Inspector views">
@@ -3194,9 +3243,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      <div className="role-legend">{[...new Set(board.devices.map(v=>deviceRole(v,board)))].slice(0,10).map(r=>{const s=ROLE_STYLE[r as Role];return <span key={r} title={s.label}><svg width="16" height="16" viewBox="-9 -9 18 18" aria-hidden="true"><circle r="9" fill={s.color}/><g transform="translate(-6.5 -6.5) scale(.54)"><path d={s.icon} fill="none" stroke={s.ink} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></g></svg>{s.label}</span>;})}</div>
      <button className="legend-x" aria-label="Hide legend" onClick={()=>setLegendOpen(false)}>×</button>
     </div>}
+    {view==='dc'&&!chassisOpen&&!focusCard&&!(mountTools&&!ws.inspector.collapsed)&&pick&&at(board,pick)&&(()=>{const dv=at(board,pick)!;return <aside key={`${dcFloor?"floor":three?"3d":"2d"}:${dv.id}`} ref={placeFloat} className="di-float" aria-label="Device identity">{devHeader(dv)}
+     <div className="di-float-acts">{!noNetCfg(dv)&&<button type="button" className="primary" onClick={()=>openConfig(dv.id,'config')}>Configure</button>}{hasFacilityPanel(dv)&&<button type="button" className="primary" onClick={()=>openConfig(dv.id,'config')}>Facility</button>}{!noNetCfg(dv)&&<button type="button" onClick={()=>openCLI(dv.id)}>CLI</button>}<button type="button" onClick={()=>openConfig(dv.id,'physical')}>Physical</button><button type="button" className="ghost" aria-label="Clear the selection" onClick={()=>setPick('')}>×</button></div></aside>;})()}
     {ctx&&ctxItems.length>0&&<ContextMenu x={ctx.x} y={ctx.y} title={ctxTitle} items={ctxItems} onClose={()=>setCtx(null)}/>}
     {/* v34: bottom dock — below the map, never over its centre */}
-    {dockOpen&&!chassisOpen&&!floorMode&&<BottomDock tab={dockTab} setTab={t=>{setDockTab(t);if(t==='events')setEvUnread(0);if(t==='check'&&!board.activity){setActivityView(false);setActivityAuthor(false);}}} onClose={()=>setDockOpen(false)} height={dockH} setHeight={setDockH} restore={dockRestore}
+    {dockOpen&&!chassisOpen&&!floorMode&&<BottomDock tab={dockTab} setTab={t=>{setDockTab(t);if(t==='events')setEvUnread(0);if(t==='check'&&!board.activity){setActivityView(false);setActivityAuthor(false);}}} onClose={()=>setDockOpen(false)} height={dockH} setHeight={setDockH} escIdle={()=>escIdle.current()} restore={dockRestore}
      badges={{events:dockTab==='events'?0:evUnread,sim:simEvents.length||0,pdus:pdus.length||0,check:checkRows.length?`${checkRows.filter(r=>r.ok).length}/${checkRows.length}`:''}}>{{
      events:<EventLog events={netEvents} names={id=>at(board,id)?.name??id} portName={(id,pt)=>{const dv=at(board,id);try{return dv&&ports(dv).includes(pt)?portDisplayName(dv,pt,'short'):pt;}catch{return pt;}}} onFocus={(id,port)=>{const dv=at(board,id);if(!dv)return;select(id);zoomToDevice(id);const norm=(x:string)=>x.toLowerCase().replace(/\s+/g,''),pid=port?ports(dv).find(q=>q===port||norm(realPortName(dv,q))===norm(port)||norm(portDisplayName(dv,q,'short'))===norm(port)||norm(portDisplayName(dv,q,'long'))===norm(port)):undefined;
       const el=(pid&&document.querySelector(`[data-port="${id}:${pid}"]`))||document.querySelector(`[data-device="${id}"]`);if(el)window.setTimeout(()=>ringElement(el,`${dv.name}${port?` ${realPortName(dv,port)}`:''}`,5000),360);}} onClear={()=>{setNetEvents([]);setEvUnread(0);}} onExplain={(e,el)=>requestExplain(e.message??e.text,e.device,el)}/>,
@@ -3235,6 +3286,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      <span className="workflow-kicker">{focusCard?'INSPECTOR':'WORKFLOW'}</span><small>{saved?'Saved locally':'Not saved'}</small>
     </div>
     {focusCard?<>{focusCard}</>:<>
+    {pick&&at(board,pick)?(()=>{const dv=at(board,pick)!;return <div className="di-flow" aria-label="Device identity">{devHeader(dv)}<div className="di-float-acts">{hasFacilityPanel(dv)?<button type="button" className="primary" onClick={()=>openConfig(dv.id,'config')}>Facility</button>:!noNetCfg(dv)&&<button type="button" className="primary" onClick={()=>openConfig(dv.id,'config')}>Configure</button>}{!noNetCfg(dv)&&<button type="button" onClick={()=>openCLI(dv.id)}>CLI</button>}<button type="button" onClick={()=>openConfig(dv.id,'physical')}>Physical</button></div></div>;})():null}
     <nav className="workflow-tabs" aria-label="Build steps">{workflow.map(([step,label],i)=><button key={step} aria-current={tool===step?'step':undefined} aria-pressed={tool===step} onClick={()=>setStep(step)}><span>{String(i+1).padStart(2,'0')}</span>{label}</button>)}</nav>
     <section ref={dockScroll} className="builder-form workflow-form" aria-label={`${workflow.find(([k])=>k===tool)?.[1]??'Advanced'} tools`}>
      <>

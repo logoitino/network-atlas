@@ -4,7 +4,7 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type PointerEvent as RPE,type ReactNode} from 'react';
 import {MAX_RACKS,deviceUnits,ports,type Board} from '../board.ts';
 import {CABINETS,CABINET_KEYS,COOLING_TYPES,COOLING_UNITS,TOPOLOGIES,TRAYS,TRAY_FILL_MAX_PCT,type CoolingType,type Topology,type TrayKind} from './catalog.ts';
-import {perfTilesOf,setPerfTiles,setHallCooling,cabinetDrop,cabinetOf,placeCabinet,serviceZone,type CabinetDrop,labelOf,crahRect,addCage,addDcSite,addRow,adoptBoardRacks,allSlots,autoRouteTrunks,calc,dcSite,ensureDc,issues,placeUnit,readDc,rowRect,setRedundancy,withDc,COLD_AISLE_M,HOT_AISLE_M,
+import {newDcSite,slotRect,perfTilesOf,setPerfTiles,setHallCooling,cabinetDrop,cabinetOf,placeCabinet,serviceZone,type CabinetDrop,labelOf,crahRect,addCage,addDcSite,addRow,adoptBoardRacks,allSlots,autoRouteTrunks,calc,dcSite,ensureDc,issues,placeUnit,readDc,rowRect,setRedundancy,withDc,COLD_AISLE_M,HOT_AISLE_M,
  type DcCalc,type DcHall,type DcIssue,type DcModel,type Pt,type RackCalc,type Rect} from './model.ts';
 import {ClockBar,MonitorPanel,faultKey,faultLabel,useDcimSim} from './DcMonitor.tsx';
 import {CablingTab,FacilityTab} from './DcPanels.tsx';
@@ -51,20 +51,68 @@ function DcSetup({board,siteId,onChange,insetLeft}:{board:Board;siteId:string;on
  const [o,setO]=useState({halls:1,rowsPerHall:4,racksPerRow:10,rackModel:'apc-ar3100',kWPerRack:8,containment:'hot' as const,redundancy:'2N' as Topology,coolingType:'crah-slab' as CoolingType});
  const set=(k:string,v:unknown)=>setO(x=>({...x,[k]:v}));
  const build=()=>{const b=site?ensureDc(board,siteId,o):addDcSite(board,'Data center',{...o,id:siteId}).board;onChange(b,`Built ${o.halls} hall(s), ${o.rowsPerHall*o.racksPerRow*o.halls} cabinet positions (${o.redundancy}).`);};
- return <div className="dc-setup-wrap" style={{paddingLeft:insetLeft}}><div className="dc-setup"><h2>Construct a data center{site&&!/^data ?cent(er|re)$/i.test(site.name.trim())?<small className="dc-setup-site"> · {site.name}</small>:null}</h2>
-  {loose.length>0&&<div className="dc-adopt"><div><b>This board already has {loose.length} rack{loose.length>1?'s':''}</b><span>Rows {rowsOf.join(', ')} · {board.devices.filter(d=>loose.some(r=>r.id===d.rack)).length} devices. Put them on a data-hall floor (paired rows, containment, A/B power, cooling and trunks sized to the real gear).</span></div><button className="dc-primary" onClick={adopt}>Adopt the racks on this board</button></div>}
-  <p>{loose.length?'Or generate':'Generate'} halls, cabinet rows, power chain, cooling and a fibre plant. Everything stays editable afterwards.</p>
-  <div className="dc-form">
-   <label>Halls<input type="number" min={1} max={4} value={o.halls} onChange={e=>set('halls',+e.target.value)}/></label>
-   <label>Rows per hall<input type="number" min={1} max={12} value={o.rowsPerHall} onChange={e=>set('rowsPerHall',+e.target.value)}/></label>
-   <label>Cabinets per row<input type="number" min={1} max={40} value={o.racksPerRow} onChange={e=>set('racksPerRow',+e.target.value)}/></label>
-   <label>Cabinet<select value={o.rackModel} onChange={e=>set('rackModel',e.target.value)}>{CABINET_KEYS.map(k=><option key={k} value={k}>{CABINETS[k].vendor} {CABINETS[k].model}</option>)}</select></label>
-   <label>kW per rack<input type="number" min={1} max={150} value={o.kWPerRack} onChange={e=>set('kWPerRack',+e.target.value)}/></label>
-   <label>Containment<select value={o.containment} onChange={e=>set('containment',e.target.value)}><option value="hot">Hot aisle</option><option value="cold">Cold aisle</option><option value="none">None</option></select></label>
-   <label>Redundancy<select value={o.redundancy} onChange={e=>set('redundancy',e.target.value)}>{Object.entries(TOPOLOGIES).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></label>
-   <label>Cooling<select value={o.coolingType} onChange={e=>set('coolingType',e.target.value)}>{Object.entries(COOLING_TYPES).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></label>
-  </div><button className={loose.length?'dc-secondary':'dc-primary'} onClick={build}>{loose.length?'Build a new hall instead':'Build data center'}</button>
-  {board.racks.length>=MAX_RACKS&&<p className="dc-note">The board already holds {MAX_RACKS} racks: new positions are planned (not built) until racks are freed.</p>}</div></div>;
+ // v51: the sheet can fold to a slim bar (remembered); the floor grid always fills the workspace
+ const [folded,setFolded]=useState(()=>{try{return sessionStorage.getItem('dc-setup-folded')==='1';}catch{return false;}});
+ const fold=(v:boolean)=>{setFolded(v);try{sessionStorage.setItem('dc-setup-folded',v?'1':'0');}catch{/* private mode */}};
+ const title=<>Construct a data center{site&&!/^data ?cent(er|re)$/i.test(site.name.trim())?<small className="dc-setup-site"> · {site.name}</small>:null}</>;
+ const adoptEl=loose.length>0&&<div className="dc-adopt"><div><b>This board already has {loose.length} rack{loose.length>1?'s':''}</b><span>Rows {rowsOf.join(', ')} · {board.devices.filter(d=>loose.some(r=>r.id===d.rack)).length} devices. Put them on a data-hall floor (paired rows, containment, A/B power, cooling and cabling sized to them).</span></div><button className="dc-primary" onClick={adopt}>Adopt the racks on this board</button></div>;
+ return <div className="dc-setup-wrap dc-floorbg" style={{paddingLeft:insetLeft}}>
+  {folded?<div className="dc-setup-bar" role="region" aria-label="Construct a data center"><b>{title}</b>
+    {loose.length>0?<button className="dc-primary" onClick={adopt}>Adopt the {loose.length} rack{loose.length>1?'s':''} on this board</button>:<button className="dc-primary" onClick={build}>Build {o.halls} hall{o.halls>1?'s':''} · {o.rowsPerHall*o.racksPerRow*o.halls} cabinets</button>}
+    <button className="dc-secondary" onClick={()=>fold(false)} aria-expanded="false">Options ▾</button></div>
+  :<div className="dc-setup dc-setup-sheet" role="region" aria-label="Construct a data center">
+   <div className="dc-setup-head"><h2>{title}</h2><button className="dc-fold" onClick={()=>fold(true)} aria-expanded="true" title="Fold to a slim bar">Fold ▴</button></div>
+   {adoptEl}
+   <div className="dc-setup-cols">
+    <div className="dc-setup-left">
+     <p>{loose.length?'Or generate':'Generate'} halls, cabinet rows, power chain, cooling and a fibre plant. Everything stays editable afterwards.</p>
+     <div className="dc-form">
+      <label>Halls<input type="number" min={1} max={4} value={o.halls} onChange={e=>set('halls',Math.max(1,Math.min(4,+e.target.value||1)))}/></label>
+      <label>Rows per hall<input type="number" min={1} max={12} value={o.rowsPerHall} onChange={e=>set('rowsPerHall',Math.max(1,Math.min(12,+e.target.value||1)))}/></label>
+      <label>Cabinets per row<input type="number" min={1} max={40} value={o.racksPerRow} onChange={e=>set('racksPerRow',Math.max(1,Math.min(40,+e.target.value||1)))}/></label>
+      <label>kW per rack<input type="number" min={1} max={150} value={o.kWPerRack} onChange={e=>set('kWPerRack',Math.max(1,Math.min(150,+e.target.value||1)))}/></label>
+      <label className="wide">Cabinet<select value={o.rackModel} onChange={e=>set('rackModel',e.target.value)}>{CABINET_KEYS.map(k=><option key={k} value={k}>{CABINETS[k].vendor} {CABINETS[k].model}</option>)}</select></label>
+      <label>Containment<select value={o.containment} onChange={e=>set('containment',e.target.value)}><option value="hot">Hot aisle</option><option value="cold">Cold aisle</option><option value="none">None</option></select></label>
+      <label>Redundancy<select value={o.redundancy} onChange={e=>set('redundancy',e.target.value)}>{Object.entries(TOPOLOGIES).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></label>
+      <label className="wide">Cooling<select value={o.coolingType} onChange={e=>set('coolingType',e.target.value)}>{Object.entries(COOLING_TYPES).map(([k,v])=><option key={k} value={k}>{v.label}</option>)}</select></label>
+     </div>
+     <button className={loose.length?'dc-secondary':'dc-primary'} onClick={build}>{loose.length?'Build a new hall instead':'Build data center'}</button>
+     {board.racks.length>=MAX_RACKS&&<p className="dc-note">The board already holds {MAX_RACKS} racks: new positions are planned (not built) until racks are freed.</p>}
+    </div>
+    <SetupPreview o={o}/>
+   </div>
+  </div>}
+ </div>;
+}
+const pvShort=(n:string)=>n.replace(/\s*\(.*\)/,'').replace(/^Entrance room.*/,'ER').replace('Meet-me room','MMR').replace('Electrical room','Electrical').replace('Mechanical plant','Mechanical').replace('Battery room','Battery').replace('Loading dock & staging','Dock').replace('Generator yard','Generators');
+/** Live schematic of what "Build" will create: the generator's own layout (no racks created), drawn small. */
+function SetupPreview({o}:{o:{halls:number;rowsPerHall:number;racksPerRow:number;rackModel:string;kWPerRack:number;containment:'hot'|'cold'|'none';redundancy:Topology;coolingType:CoolingType}}){
+ const pv=useMemo(()=>{const {site}=newDcSite('preview',{...o,maxBoardRacks:0,id:'preview'});return {site,m:readDc(site)!};},[o.halls,o.rowsPerHall,o.racksPerRow,o.rackModel,o.kWPerRack,o.containment,o.redundancy,o.coolingType]); // eslint-disable-line react-hooks/exhaustive-deps
+ const {site,m}=pv,W=Math.max(1,site.w),H=Math.max(1,site.h),slots=allSlots(m),itKW=slots.reduce((a,p)=>a+p.slot.kWDesign,0);
+ const ups=m.electrical.ups,gen=m.electrical.generator,crahs=m.halls.reduce((a,h)=>a+h.crah.length,0),cdus=m.halls.reduce((a,h)=>a+(h.cdus?.length??0),0);
+ const zoneCol:Record<string,string>={mmr:'#dbeafe',noc:'#ede9fe',power:'#fee2e2',cooling:'#cffafe',yard:'#f1f5f9',room:'#fef9c3'};
+ return <figure className="dc-preview" aria-label="Preview of the hall this builds">
+  <svg viewBox={`-1 -1 ${W+2} ${H+2}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${o.halls} hall(s), ${o.rowsPerHall} rows of ${o.racksPerRow} cabinets`}>
+   <defs><pattern id="dcpv-grid" width={.6} height={.6} patternUnits="userSpaceOnUse"><path d="M .6 0 L 0 0 0 .6" fill="none" stroke="#e2e8f0" strokeWidth={.03}/></pattern></defs>
+   <rect x={0} y={0} width={W} height={H} fill="#fbfcfd" stroke="#cbd5e1" strokeWidth={.12} rx={.4}/>
+   {(site.zones??[]).filter(z=>z.kind!=='hall'&&z.kind!=='row').map(z=><g key={z.id}><rect x={z.x} y={z.y} width={z.w} height={z.h} fill={zoneCol[z.kind]??'#f8fafc'} stroke="#94a3b8" strokeWidth={.06} rx={.2}/>{(()=>{const t=pvShort(z.name),fs=Math.min(1.1,(z.w-.5)/(t.length*.58));return fs>=.5?<text x={z.x+z.w/2} y={z.y+z.h/2} className="pv-zl" style={{fontSize:fs}}>{t}</text>:null;})()}</g>)}
+   {m.halls.map(h=><g key={h.id}><rect x={h.x} y={h.y} width={h.w} height={h.d} fill="url(#dcpv-grid)" stroke="#475569" strokeWidth={.14} rx={.2}/>
+    {h.rows.map((r,i)=>{const rr=rowRect(r),cold=r.facing==='south'?{y:rr.y+rr.d,d:1.2}:{y:rr.y-1.2,d:1.2},hot=r.facing==='south'?{y:rr.y-1.2,d:1.2}:{y:rr.y+rr.d,d:1.2},cont=o.containment==='hot'?hot:o.containment==='cold'?cold:null;
+     return <g key={r.id}>{cont&&i%2===(o.containment==='hot'?1:0)&&<rect x={rr.x-.3} y={cont.y} width={rr.w+.6} height={cont.d} fill={o.containment==='hot'?'rgba(239,68,68,.14)':'rgba(59,130,246,.14)'} stroke={o.containment==='hot'?'#ef4444':'#3b82f6'} strokeWidth={.06} strokeDasharray=".3 .2"/>}
+      {r.racks.map(s=>{const sr=slotRect(r,s);return <rect key={s.id} x={sr.x+.03} y={sr.y+.03} width={sr.w-.06} height={sr.d-.06} fill="#334155" rx={.05}/>;})}</g>;})}
+    {h.crah.map(u=>{const b=crahRect(u);return <rect key={u.id} x={b.x} y={b.y} width={b.w} height={b.d} fill="#38bdf8" rx={.1}/>;})}
+    {h.pdus.map(p=><rect key={p.id} x={p.x} y={p.y} width={.8} height={1.2} fill={p.side==='A'?'#3b82f6':'#f97316'} rx={.08}/>)}
+    {(h.cdus??[]).map(c=><rect key={c.id} x={c.x} y={c.y} width={.6} height={1.2} fill="#06b6d4" rx={.08}/>)}
+   </g>)}
+  </svg>
+  <figcaption>
+   <span><b>{slots.length}</b> cabinets · {o.halls} hall{o.halls>1?'s':''} × {o.rowsPerHall} rows × {o.racksPerRow}</span>
+   <span><b>{Math.round(itKW).toLocaleString('en-US')} kW</b> IT · {o.containment==='none'?'no containment':`${o.containment}-aisle containment`}</span>
+   <span>Power {o.redundancy}: UPS × {ups.count}{ups.modules?` (${ups.modules} modules)`:''} · generators × {gen.count}</span>
+   <span>Cooling: {crahs} CRAH{cdus?` · ${cdus} CDU`:''} · {COOLING_TYPES[o.coolingType].label.split(',')[0]}</span>
+   <span className="pv-key"><i style={{background:'#334155'}}/>cabinet <i style={{background:'#38bdf8'}}/>CRAH <i style={{background:'#3b82f6'}}/>PDU A <i style={{background:'#f97316'}}/>PDU B {o.containment!=='none'&&<><i style={{background:o.containment==='hot'?'rgba(239,68,68,.35)':'rgba(59,130,246,.35)'}}/>contained aisle</>}</span>
+  </figcaption>
+ </figure>;
 }
 
 function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,onMessage,onOpenGuide,insetLeft=0,mode:modeProp,view:viewProp,focus,layers:layersProp,onModeChange,navTool:navProp,expert:expertProp}:DcFloorProps&{model:DcModel}){

@@ -377,3 +377,19 @@ i.k.cold{background:#dbeafe}i.k.hot{background:#fee2e2}i.k.front{background:#1f2
 .dc-cabmenu .dcm-dev{display:grid;grid-template-columns:38px 1fr auto;align-items:center;gap:6px;padding:2px 4px 2px 8px;border-radius:6px}.dc-cabmenu .dcm-dev:hover{background:#f7f9fb}
 .dc-cabmenu .dcm-u{color:#6b7785;font-variant-numeric:tabular-nums;font-size:11px}.dc-cabmenu .dcm-n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 .dc-cabmenu .dcm-acts{display:flex;gap:2px}.dc-cabmenu .dcm-acts button{border:1px solid #dbe3ea;background:#fff;border-radius:6px;padding:2px 7px;font:inherit;font-size:11.5px;cursor:pointer;color:#1f2933}
+/* v51 "use space wisely": the floor plan host fills the workspace (UX's system.css makes it position:relative inside a flex
+   section — stretch it), light floor grid behind the setup sheet, centred two-column sheet with a live preview, slim bar when folded */
+main.builder section.scene>.dc-floor-host{flex:1 1 0;min-width:0;align-self:stretch;height:100%;background:#f6f9fa}
+.dc-floorbg{position:absolute;inset:0;overflow:auto;background-color:#f6f9fa;background-image:linear-gradient(#e6ecf0 1px,transparent 1px),linear-gradient(90deg,#e6ecf0 1px,transparent 1px);background-size:24px 24px;display:flex;align-items:center;justify-content:center;padding:32px 24px}
+.dc-setup-wrap.dc-floorbg .dc-setup-sheet{margin:auto;max-width:min(1200px,96%);width:100%;padding:24px 28px;box-shadow:0 10px 30px rgba(15,23,42,.08)}
+.dc-setup-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.dc-fold{font:inherit;font-size:12px;border:1px solid #d6dde4;background:#fff;color:#334155;border-radius:7px;padding:4px 10px;cursor:pointer}
+.dc-setup-cols{display:grid;grid-template-columns:minmax(380px,1fr) minmax(320px,1.05fr);gap:28px;align-items:start}
+@media (max-width:1100px){.dc-setup-cols{grid-template-columns:1fr}}
+.dc-setup-left .dc-form{grid-template-columns:repeat(2,minmax(0,1fr))}.dc-setup-left .dc-form .wide{grid-column:span 2}
+.dc-preview{margin:0;border:1px solid #e3e8ee;border-radius:12px;background:#fff;padding:12px;display:flex;flex-direction:column;gap:10px}
+.dc-preview svg{width:100%;height:auto;max-height:46vh;display:block}
+.dc-preview .pv-zl{font:600 1.1px Inter,system-ui,sans-serif;fill:#334155;text-anchor:middle;dominant-baseline:middle}
+.dc-preview figcaption{display:flex;flex-direction:column;gap:3px;font-size:12px;color:#334155}.dc-preview figcaption b{color:#0f172a}
+.dc-preview .pv-key{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;color:#6b7785;font-size:11px;margin-top:2px}.dc-preview .pv-key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:-6px;vertical-align:-1px}
+.dc-setup-bar{position:absolute;top:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:12px;background:#fff;border:1px solid #d6dde4;border-radius:999px;padding:6px 8px 6px 16px;box-shadow:0 4px 14px rgba(15,23,42,.08);white-space:nowrap;max-width:calc(100% - 32px)}
+.dc-setup-bar b{font-size:13px}.dc-setup-bar .dc-primary{width:auto;border-radius:999px;border:1px solid}

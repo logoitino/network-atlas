@@ -49,9 +49,31 @@ with sync_playwright() as p:
         b2 = dk.bounding_box(); assert b2['x'] + b2['width'] <= w and b2['y'] + b2['height'] <= h, ('the floating panel stays within the viewport', b2)
         assert stage(pg)['stage'] >= h * .5, 'a floating dock never shrinks the map'
         pg.screenshot(path=f'/tmp/atlas/qa/v49/atlas-v49-dock-float-{w}.png')
-        pg.reload(); pg.wait_for_selector('main.builder'); pg.wait_for_timeout(500); pg.get_by_role('button', name='Simulation', exact=True).last.click(); pg.wait_for_timeout(400)
+        pg.reload(); pg.wait_for_selector('main.builder'); pg.wait_for_timeout(900)
+        # v51: a popped-out dock comes back popped out, where it was, after a reload — before anything reopens it
+        assert dk.count() == 1 and dk.get_attribute('data-dock-mode') == 'floating', 'the floating dock is back after reload'
+        b4 = dk.bounding_box(); assert abs(b4['x'] - b2['x']) < 4 and abs(b4['y'] - b2['y']) < 4, ('same place after reload', b2, b4)
+        pg.get_by_role('button', name='Simulation', exact=True).last.dispatch_event('click'); pg.wait_for_timeout(400)  # (the test parked the panel over the mode switch)
         assert dk.get_attribute('data-dock-mode') == 'floating', 'the floating state persists'; b3 = dk.bounding_box(); pg.wait_for_timeout(400); b3 = dk.bounding_box(); assert abs(b3['x'] - b2['x']) < 4 and abs(b3['y'] - b2['y']) < 4, (b2, b3, pg.evaluate('JSON.stringify(Object.entries(localStorage).filter(([k])=>k.startsWith("atlas.dock.win")))'))
         dk.get_by_role('button', name='Dock the panel').click(); pg.wait_for_timeout(200); assert dk.get_attribute('data-dock-mode') == 'docked'
+        # v51: Esc from the map minimizes the dock — but only after menus, dialogs and the selection have had their Esc
+        mp = pg.locator('svg.builder-diagram'); pt = pg.evaluate('''()=>{const sv=document.querySelector('svg.builder-diagram'),r=sv.getBoundingClientRect();for(let y=r.top+20;y<r.bottom-20;y+=12)for(let x=r.left+60;x<r.right-60;x+=12){const e=document.elementFromPoint(x,y);if(e&&(e===sv||e.getAttribute('data-bg')==='1'))return [x,y];}return null}''')
+        if pt:
+            pg.mouse.click(*pt); pg.wait_for_timeout(200)
+            # a menu first
+            pg.mouse.click(*pt, button='right'); pg.wait_for_timeout(250); assert pg.locator('.context-menu').count() == 1
+            pg.keyboard.press('Escape'); pg.wait_for_timeout(200); assert pg.locator('.context-menu').count() == 0 and dk.get_attribute('data-dock-mode') == 'docked', 'Esc closes the menu, not the dock'
+            # then a selection
+            sel = pg.locator('[role=button][aria-label^="Select "]').first; sb = sel.bounding_box(); pg.mouse.click(sb['x'] + sb['width'] / 2, sb['y'] + 4); pg.wait_for_timeout(300)
+            for _ in range(4):  # selection, inspector, …: each Esc peels one layer and the dock stays put
+                if pg.evaluate("!document.querySelector('.sel-chip,.dock-inspector,.sel-bar,.context-menu')"): break
+                assert dk.get_attribute('data-dock-mode') == 'docked', 'the selection gets Esc before the dock'
+                pg.keyboard.press('Escape'); pg.wait_for_timeout(250)
+            assert dk.get_attribute('data-dock-mode') == 'docked'
+            # nothing pending: Esc on the map minimizes the dock
+            pg.mouse.click(*pt); pg.wait_for_timeout(200); pg.keyboard.press('Escape'); pg.wait_for_timeout(250)
+            assert dk.get_attribute('data-dock-mode') == 'minimized', 'Esc from the map minimizes the dock when nothing else is pending'
+            dk.get_by_role('button', name='Restore the bottom dock').click(); pg.wait_for_timeout(200)
         dk.get_by_role('button', name='Close the bottom dock').click(); pg.wait_for_timeout(200); assert dk.count() == 0
         pg.keyboard.press('Control+j'); pg.wait_for_timeout(200); assert dk.count() == 1; pg.keyboard.press('Control+j'); pg.wait_for_timeout(200); assert dk.count() == 0
         ctx.close()

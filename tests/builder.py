@@ -32,7 +32,9 @@ def run(page):
  def select(label,value): page.get_by_label(label,exact=True).select_option(value)
  def snap(): return page.evaluate('JSON.parse(localStorage.getItem("network-atlas-builder-v1"))')
  def port(dev,slot):return page.locator(f'[data-port="{dev}:{slot}"]')
- def summary(name):page.locator('summary').filter(has_text=name).first.click()
+ def summary(name):  # open a section (v51: sections may already be open when the panel has room)
+  sm=page.locator('summary').filter(has_text=name).first
+  if not sm.evaluate('e=>e.parentElement.open'): sm.click()
  status=page.locator('.builder .hud-status[role=status]')  # the status line (port cards have their own role=status headline)
  # v31: the map opens canvas-first (tools panel closed); these flows drive the workflow panel, so open it like a learner would
  expect(page.get_by_role('complementary',name='Build workflow')).to_have_count(0)

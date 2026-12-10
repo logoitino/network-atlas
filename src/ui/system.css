@@ -89,13 +89,13 @@ main.builder :is(.howto-lib,.acad,.lpath,.plab,.check-panel,.career-host) input:
 @media (max-width:600px){main.builder .scene.has-rail :is(.teach-toast,.live-guide.at-tl,.live-guide.at-tr){top:calc(var(--atlas-rail-top-h,58px))!important;bottom:auto!important;max-height:calc(100% - var(--atlas-rail-top-h,58px) - var(--atlas-tray-h,0px) - 12px);overflow:auto}}
 /* v46 Pro tip placements */
 main.builder .dock-inspector .insp-protip{display:flex;justify-content:flex-end;padding:4px 12px 0}
-main.builder .dc-floor-host{position:relative}main.builder .dc-floor-tip{position:absolute;top:8px;right:12px;z-index:8}
+main.builder .dc-floor-host{position:absolute;inset:0}main.builder .dc-floor-tip{position:absolute;top:8px;right:12px;z-index:8}
 main.builder .device-tray .tray-cats .pro-tip{margin-left:auto;align-self:center}
 main.builder .guide2 .g2-card>h3 .pro-tip{margin-left:auto;font-weight:400}
 main.builder .learn-host-wrap.handbook-host{padding:0;overflow:hidden}
 /* v46 Pro tip placements */
 main.builder .dock-inspector .insp-protip{display:flex;justify-content:flex-end;padding:4px 12px 0}
-main.builder .dc-floor-host{position:relative}main.builder .dc-floor-tip{position:absolute;top:8px;right:12px;z-index:8}
+main.builder .dc-floor-host{position:absolute;inset:0}main.builder .dc-floor-tip{position:absolute;top:8px;right:12px;z-index:8}
 main.builder .device-tray .tray-cats .pro-tip{margin-left:auto;align-self:center}
 main.builder .guide2 .g2-card>h3 .pro-tip{margin-left:auto;font-weight:400}
 main.builder .learn-host-wrap.handbook-host{padding:0;overflow:hidden}
@@ -116,3 +116,9 @@ main.builder .learn-host-wrap.handbook-host{padding:0;overflow:hidden}
 .bottom-dock .bd-corner{position:absolute;right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 50%,#9fb2ba 50%,#9fb2ba 60%,transparent 60%,transparent 72%,#9fb2ba 72%,#9fb2ba 82%,transparent 82%)}
 .bottom-dock .bd-grip{display:inline-flex;align-items:center;padding:0 6px;color:#7b8c94;cursor:move;font-size:14px;user-select:none}
 .bottom-dock.dock-floating{animation:atlas-pop var(--dur-spring,.24s) var(--spring,ease) backwards!important;transform:none!important}
+
+/* v51 "use space wisely": the Data Center floor host fills the stage (no dark void); the construct form is a centred, light empty state */
+main.builder .dc-floor-host{display:flex;flex-direction:column;background:#f6f9fa}
+main.builder .dc-floor-host>.dc-root{flex:1 1 auto;min-height:0;height:auto}
+main.builder .dc-floor-host .dc-setup-wrap{flex:1 1 auto;min-height:0;overflow:auto;display:grid;align-content:center;justify-items:center}
+main.builder .dc-floor-host .dc-setup-wrap .dc-setup{margin:24px auto;width:min(1000px,100%)}

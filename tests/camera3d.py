@@ -309,3 +309,20 @@ with sync_playwright() as p:
   page.mouse.dblclick(q['x'],q['y']);page.wait_for_timeout(400);sel=[d for n,d in page.evaluate('()=>window.__ev') if n=='atlas:3d-select'][-1];assert sel['kind']=='port' and sel['via']=='dblclick',sel
  assert not L.errors,L.errors[:3];b.close()
 print('v50: 3D right-click → atlas:3d-context (device / port, cursor xy; pan drag ignored), double-click → atlas:3d-select: passed')
+
+# ---- v51 (v50 QA P2-3): 3D picking on STACKED gear goes by geometry — the nearest surface under the cursor decides. access-2 sits
+#      on access-1: access-1's rect centre is covered by access-2 (so it correctly picks access-2), while access-1's own visible face
+#      picks access-1; right-click there opens access-1's menu
+with sync_playwright() as p:
+ b=launch(p);page=b.new_page(viewport={'width':1440,'height':900});L=Lab(page)
+ L.load('Campus core / access');page.wait_for_timeout(600);L.tools(False);L.view('3d');page.locator('.network-webgl canvas').wait_for()
+ page.wait_for_function('()=>window.__atlas3dDeviceRects&&window.__atlas3dDeviceRects().length>0',timeout=12000);page.wait_for_timeout(800)
+ nm={d['id']:d['name'] for d in L.board()['devices']};rs={nm[r['id']]:r for r in page.evaluate('()=>window.__atlas3dDeviceRects()')}
+ a1,a2=rs['access-1'],rs['access-2'];ov=min(a1['y']+a1['h'],a2['y']+a2['h'])-max(a1['y'],a2['y']);assert ov>20,f'access-1/2 are stacked (rects overlap {ov}px)'
+ assert a1.get('pick') and a2.get('pick'),(a1,a2)
+ page.evaluate("()=>{window.__ev=[];addEventListener('atlas:3d-context',e=>window.__ev.push(e.detail))}")
+ for name,r in (('access-1',a1),('access-2',a2)):
+  hits=page.evaluate('([x,y])=>window.__atlas3dHitsAt(x,y)',[r['pick']['x'],r['pick']['y']]);assert hits and nm.get(hits[0]['dev'])==name,(name,hits[:2])
+  page.mouse.click(r['pick']['x'],r['pick']['y'],button='right');page.wait_for_timeout(250);assert nm.get(page.evaluate('()=>window.__ev.at(-1).id'))==name,name
+ assert not L.errors,L.errors[:3];b.close()
+print(f"v51: stacked 3D picking by geometry (rect overlap {ov}px): access-1 / access-2 each open their own menu: passed")

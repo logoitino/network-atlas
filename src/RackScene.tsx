@@ -121,10 +121,21 @@ function flyToPort(controls:RigControls,appliances:Map<string,SceneAppliance>,wa
   dispose:off};
 }
 /** v45 QA hook: client-px rect of every device on screen (for luminance checks of chassis regions). */
-function deviceRects(appliances:Map<string,SceneAppliance>,cam:T.Camera,el:HTMLElement){const cr=el.getBoundingClientRect(),out:{id:string;x:number;y:number;w:number;h:number}[]=[];
- for(const [id,a] of appliances){const b=new T.Box3().setFromObject(a.mesh);if(b.isEmpty())continue;let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity,ok=true;
+/** The device's BODY box: visible meshes only, without plugged connectors / cords, port hit targets, LED halos or labels (those hang
+    outside the chassis and made a stacked unit's screen rect spill over its neighbour). */
+function bodyBox(root:T.Object3D):T.Box3{const b=new T.Box3(),t=new T.Box3();root.updateMatrixWorld(true);
+ root.traverse(o=>{if(!(o instanceof T.Mesh)||!o.visible)return;for(let p:T.Object3D|null=o;p&&p!==root.parent;p=p.parent){const u=p.userData;if(!p.visible||u?.plugRig||u?.portHit||u?.plugBoot||u?.cableId||u?.portHighlight)return;}
+  if(!o.geometry.boundingBox)o.geometry.computeBoundingBox();t.copy(o.geometry.boundingBox!).applyMatrix4(o.matrixWorld);b.union(t);});
+ return b.isEmpty()?new T.Box3().setFromObject(root):b;}
+/** v51 (QA P2-3): `pick` = a point inside the rect where the NEAREST geometry under the cursor is this device (stacked gear occludes
+    the rect centre of the unit below it), found by raycasting a grid over the rect; undefined when the device is fully hidden. */
+function deviceRects(appliances:Map<string,SceneAppliance>,cam:T.Camera,el:HTMLElement,hitAt?:(x:number,y:number)=>string){const cr=el.getBoundingClientRect(),out:{id:string;x:number;y:number;w:number;h:number;pick?:{x:number;y:number}}[]=[];
+ for(const [id,a] of appliances){const b=bodyBox(a.mesh);if(b.isEmpty())continue;let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity,ok=true;
   for(let k=0;k<8;k++){const v=new T.Vector3(k&1?b.max.x:b.min.x,k&2?b.max.y:b.min.y,k&4?b.max.z:b.min.z).project(cam);if(v.z>1){ok=false;break;}const sx=cr.left+(v.x+1)/2*cr.width,sy=cr.top+(1-v.y)/2*cr.height;x0=Math.min(x0,sx);y0=Math.min(y0,sy);x1=Math.max(x1,sx);y1=Math.max(y1,sy);}
-  if(ok&&x1>cr.left&&x0<cr.right&&y1>cr.top&&y0<cr.bottom)out.push({id,x:Math.round(x0),y:Math.round(y0),w:Math.round(x1-x0),h:Math.round(y1-y0)});}
+  if(ok&&x1>cr.left&&x0<cr.right&&y1>cr.top&&y0<cr.bottom){const o:{id:string;x:number;y:number;w:number;h:number;pick?:{x:number;y:number}}={id,x:Math.round(x0),y:Math.round(y0),w:Math.round(x1-x0),h:Math.round(y1-y0)};
+   if(hitAt){const cx=(x0+x1)/2,cy=(y0+y1)/2,cand:{x:number;y:number;d:number}[]=[];for(let i=1;i<10;i++)for(let j=1;j<8;j++){const x=x0+(x1-x0)*i/10,y=y0+(y1-y0)*j/8;cand.push({x,y,d:Math.hypot(x-cx,y-cy)});}
+    cand.sort((a,b)=>a.d-b.d);const hit=cand.find(c=>hitAt(c.x,c.y)===id);if(hit)o.pick={x:Math.round(hit.x),y:Math.round(hit.y)};}
+   out.push(o);}}
  return out;}
 /** v46: where each racked device sat at the last 3D racks build (new / moved gear settles in with a spring). */
 const RACKED_AT=new Map<string,string>();
@@ -877,7 +888,7 @@ export function RackScene({
   const pKey=(e:KeyboardEvent)=>{if(e.key==='Enter'&&cbRef.current.selected){e.preventDefault();cbRef.current.onInspect360?.(cbRef.current.selected);}};
   renderer.domElement.addEventListener('keydown',pKey);
   const unwake=onTactileWake(()=>{demandRef.current.at=-1;}); // v46: a seat click / link negotiation wakes an idle scene
-  (window as unknown as {__atlas3dDeviceRects?:()=>unknown}).__atlas3dDeviceRects=()=>deviceRects(appliances,cam,renderer.domElement); // v45 QA: luminance checks
+  (window as unknown as {__atlas3dDeviceRects?:()=>unknown}).__atlas3dDeviceRects=()=>deviceRects(appliances,cam,renderer.domElement,(x,y)=>pick({clientX:x,clientY:y} as PointerEvent).device); // v45 QA: luminance checks
   const boxSel=attachBoxSelect({canvas:renderer.domElement,host,cam,objects:()=>[...appliances].map(([id,a])=>[id,a.mesh] as [string,T.Object3D]),blocked:e=>{const h=pick(e);return Boolean(h.device||h.port||cfx.hovered);},boxMode:()=>boxModeRef.current,disable:()=>{controls.enabled=false;},enable:()=>{controls.enabled=true;},onSelect:r=>boxCb.current?.(r)});
   const multiFx=silhouetteGlow(hlTokens().multi.getHex(),{strength:.75,radius:2+hlTokens().thicknessPx*2});scene.add(multiFx.obj);let multiKey='';
   const keyB=(e:KeyboardEvent)=>{if(e.code==='KeyB'&&e.altKey&&!e.ctrlKey&&!e.metaKey){ /* v49: Alt+B (bare letters never switch tools) */setBoxMode(v=>!v);e.preventDefault();}};renderer.domElement.addEventListener('keydown',keyB);
@@ -1389,7 +1400,7 @@ export function NetworkScene({
   const onKey360=(e:KeyboardEvent)=>{if(e.key==='Enter'&&cb.current.selected){e.preventDefault();cb.current.onInspect360?.(cb.current.selected);}};
   renderer.domElement.addEventListener('keydown',onKey360);
   const unwake=onTactileWake(()=>{demandRef.current.at=-1;}); // v46: a seat click / link negotiation wakes an idle scene
-  (window as unknown as {__atlas3dDeviceRects?:()=>unknown}).__atlas3dDeviceRects=()=>deviceRects(appliances,cam,renderer.domElement); // v45 QA: luminance checks
+  (window as unknown as {__atlas3dDeviceRects?:()=>unknown}).__atlas3dDeviceRects=()=>deviceRects(appliances,cam,renderer.domElement,(x,y)=>pick({clientX:x,clientY:y} as PointerEvent).device); // v45 QA: luminance checks
   const boxSel=attachBoxSelect({canvas:renderer.domElement,host,cam,objects:()=>[...appliances].map(([id,a])=>[id,a.mesh] as [string,T.Object3D]),blocked:e=>{const h=pick(e);return Boolean(h.device||h.port||cfx.hovered);},boxMode:()=>boxModeRef.current,disable:()=>{controls.enabled=false;},enable:()=>{controls.enabled=true;},onSelect:r=>boxCb.current?.(r)});
   const multiFx=silhouetteGlow(hlTokens().multi.getHex(),{strength:.75,radius:2+hlTokens().thicknessPx*2});scene.add(multiFx.obj);let multiKey='';
   const keyB=(e:KeyboardEvent)=>{if(e.code==='KeyB'&&e.altKey&&!e.ctrlKey&&!e.metaKey){ /* v49: Alt+B (bare letters never switch tools) */setBoxMode(v=>!v);e.preventDefault();}};renderer.domElement.addEventListener('keydown',keyB);
@@ -1400,6 +1411,7 @@ export function NetworkScene({
   renderer.domElement.addEventListener('lostpointercapture',endDrag);
   renderer.domElement.addEventListener('pointerleave',onLeave);
   renderer.domElement.addEventListener('dblclick',onDbl);
+  (window as unknown as {__atlas3dHitsAt?:(x:number,y:number)=>unknown}).__atlas3dHitsAt=(x:number,y:number)=>{setRay({clientX:x,clientY:y} as PointerEvent);return pickIndexed(ray,nodes).slice(0,8).map(h=>{let c:T.Object3D|null=h.object,dev='';while(c){if(c.userData?.deviceId){dev=String(c.userData.deviceId);break;}c=c.parent;}return {name:h.object.name,dev,d:+h.distance.toFixed(3),vis:h.object.visible,hit:Boolean(h.object.userData?.portHit)};});}; // QA hook
   const unCtx=attach3dContext(renderer.domElement,'3d-bench',e=>{const h=pick(e);return {device:h.device||undefined,port:h.port};}); // v50: right-click → shared context menu
   const cw=wireCableFx(cfx,renderer.domElement,cam,()=>cableCb.current,()=>{demandRef.current.at=-1;});
 

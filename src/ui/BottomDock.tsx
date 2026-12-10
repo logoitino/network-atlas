@@ -26,7 +26,7 @@ function loadWin():DockWin{const d:DockWin={mode:'docked',x:Math.round(window.in
 /** docked height cap: the map keeps at least half of the column */
 export const dockCap=()=>Math.max(120,Math.round(Math.min(window.innerHeight*.5,window.innerHeight-360)));
 
-export function BottomDock({tab,setTab,onClose,height,setHeight,badges,children,restore}:{tab:DockTab;setTab:(t:DockTab)=>void;onClose:()=>void;height:number;setHeight:(h:number)=>void;badges?:Partial<Record<DockTab,string|number>>;children:Partial<Record<DockTab,ReactNode>>;/** bump to un-minimize (e.g. Simulation opened) */restore?:number}){
+export function BottomDock({tab,setTab,onClose,height,setHeight,badges,children,restore,escIdle}:{/** v51: true when Esc on the map has nothing else to do (no menu, dialog or selection pending) */escIdle?:()=>boolean;tab:DockTab;setTab:(t:DockTab)=>void;onClose:()=>void;height:number;setHeight:(h:number)=>void;badges?:Partial<Record<DockTab,string|number>>;children:Partial<Record<DockTab,ReactNode>>;/** bump to un-minimize (e.g. Simulation opened) */restore?:number}){
  const drag=useRef<{y:number;h:number}|null>(null);
  const [win,setWinRaw]=useState<DockWin>(loadWin);
  const setWin=(f:(w:DockWin)=>DockWin)=>setWinRaw(w=>{const n=clampWin(f(w));try{localStorage.setItem(winKey(),JSON.stringify(n));}catch{/* private mode */}return n;});
@@ -45,9 +45,11 @@ export function BottomDock({tab,setTab,onClose,height,setHeight,badges,children,
  const mode=win.mode,floating=mode==='floating',minimized=mode==='minimized';
  const style=floating?{position:'fixed' as const,left:win.x,top:win.y,width:win.w,height:win.h}:minimized?{height:'auto'}:{height:`max(120px, min(${Math.round(height)}px, 50vh, calc(100vh - 360px)))`};
  /* Esc minimizes the dock when it is what you are working in (focus inside it, or your last click was in it) */
- const ref=useRef<HTMLElement|null>(null),lastIn=useRef(false);
+ const ref=useRef<HTMLElement|null>(null),lastIn=useRef(false),escIdleRef=useRef(escIdle);escIdleRef.current=escIdle;
  useEffect(()=>{const down=(e:PointerEvent)=>{lastIn.current=Boolean(ref.current&&e.target instanceof Node&&ref.current.contains(e.target));};
-  const key=(e:KeyboardEvent)=>{if(e.key!=='Escape'||!ref.current)return;const el=document.activeElement;const inside=el&&ref.current.contains(el);if(!(inside||lastIn.current))return;
+  const key=(e:KeyboardEvent)=>{if(e.key!=='Escape'||!ref.current)return;const el=document.activeElement;const inside=el&&ref.current.contains(el);
+   const onMap=!inside&&!lastIn.current&&(!el||el===document.body||Boolean((el as HTMLElement).closest?.('.map-stage,.builder-diagram,.scene,main.builder'))&&!(el as HTMLElement).closest?.('input,textarea,select,[contenteditable],.terminal,.xterm,.dock-inspector'));
+   if(!(inside||lastIn.current||(onMap&&escIdleRef.current?.())))return;
    if(el&&(el as HTMLElement).closest?.('input,textarea,select')&&(el as HTMLInputElement).value)return;if(document.querySelector('[role=dialog][aria-modal=true]'))return;
    e.stopPropagation();lastIn.current=false;setWin(w=>w.mode==='minimized'?w:{...w,mode:'minimized'});};
   window.addEventListener('pointerdown',down,true);window.addEventListener('keydown',key,true);return ()=>{window.removeEventListener('pointerdown',down,true);window.removeEventListener('keydown',key,true);};},[]);// eslint-disable-line react-hooks/exhaustive-deps

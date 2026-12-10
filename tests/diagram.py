@@ -43,7 +43,7 @@ def main():
         clash = sum(1 for i in range(len(mids)) for j in range(i + 1, len(mids)) if mids[i][0] < mids[j][2] and mids[j][0] < mids[i][2] and mids[i][1] < mids[j][3] and mids[j][1] < mids[i][3])
         assert clash == 0, f'{clash} stacked link labels'
         assert 'native 1' in text, 'trunk native VLAN'
-        assert pg.evaluate("[...document.querySelectorAll('svg.diagram-svg [data-mid=subnet] text')].map(t=>t.textContent)").count('3.3.3.0/24') == 1
+        assert pg.evaluate("[...document.querySelectorAll('svg.diagram-svg [data-mid=subnet] text')].map(t=>t.textContent)").count('198.51.100.12/30') == 1  # ISP-1 ─ R2 (RFC 5737 documentation prefix since v50; was 3.3.3.0/24)
         # browser print shows only the diagram
         pg.emulate_media(media='print'); pg.wait_for_timeout(200)
         assert pg.evaluate("getComputedStyle(document.querySelector('[role=menubar]')).visibility") == 'hidden'

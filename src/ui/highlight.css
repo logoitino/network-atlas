@@ -78,3 +78,25 @@ main.builder svg.builder-diagram [data-tour-pulse] :is(.faceplate,.far-face){ani
 .dock-inspector .di-dot.up{background:#16a34a}.dock-inspector .di-dot.down{background:#dc2626}.dock-inspector .di-dot.unconfigured{background:#d97706}
 .dock-inspector .inspector-bar [role=tab] .di-tab-dev{font-weight:400;opacity:.8;max-width:110px;display:inline-block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
 .dock-inspector .inspector-bar [role=tab]:not([aria-selected=true]) .di-tab-dev{display:none}
+/* v51: in the Data Center the selection shows the same device header, floating top-right over the stage, with its actions */
+.di-float{position:fixed;top:72px;right:16px;z-index:35;width:min(360px,calc(100vw - 32px));background:var(--mat-bg-strong,#fff);border:1px solid #d6e0e5;border-radius:14px;box-shadow:0 12px 30px rgba(15,30,38,.18);padding:4px 4px 8px;animation:atlas-pop var(--dur-spring,.24s) var(--spring,ease) backwards}
+.di-float .di-head{padding:6px 6px 4px;border:0;background:transparent;animation:di-in .22s ease both}
+.di-float :is(.di-id){display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0;background:transparent;padding:6px 8px;border-radius:10px;cursor:pointer;color:#14232b;box-shadow:inset 0 0 0 var(--hl-thickness,2px) color-mix(in srgb,var(--hl-selected) 55%,transparent),inset 4px 0 0 var(--hl-selected)}
+.di-float :is(.di-icon){flex:0 0 auto;display:grid;place-items:center;width:32px;height:32px;border-radius:50%}
+.di-float .di-text{display:flex;flex-direction:column;min-width:0;gap:1px}.di-float .di-name{display:flex;align-items:center;gap:6px;font-size:15px;font-weight:700}
+.di-float .di-model{font-size:12px;color:#3d4f57;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.di-float .di-meta{display:flex;gap:10px;font-size:11px;color:#5b6b73}
+.di-float .di-dot{display:inline-block;width:9px;height:9px;border-radius:50%}.di-float .di-dot.up{background:#16a34a}.di-float .di-dot.down{background:#dc2626}.di-float .di-dot.unconfigured{background:#d97706}
+.di-float-acts{display:flex;gap:6px;padding:4px 8px 0;flex-wrap:wrap}.di-float-acts .ghost{margin-left:auto}
+@media (prefers-reduced-motion:reduce){.di-float,.di-float .di-head{animation:none}}
+.di-float-acts .ghost{color:#3d4f57!important;background:transparent!important;border:1px solid transparent!important;width:28px;height:28px;min-width:28px;min-height:28px!important;padding:0!important;align-self:center}.di-float-acts .ghost:hover{background:#eef3f6!important}
+/* v51: in a right panel the selected device's header is the panel's first section (sticky), never over the workflow tabs */
+.di-flow{position:sticky;top:0;z-index:5;background:var(--mat-bg-strong,#fff);border-bottom:1px solid #e3eaee;padding:6px 6px 8px;margin:0 0 6px}
+.di-flow .di-head{padding:0;border:0;background:transparent;animation:di-in .22s ease both}
+.di-flow .di-id{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0!important;background:transparent!important;padding:6px 8px!important;border-radius:10px;cursor:pointer;color:#14232b!important;box-shadow:inset 0 0 0 var(--hl-thickness,2px) color-mix(in srgb,var(--hl-selected) 55%,transparent),inset 4px 0 0 var(--hl-selected)}
+.di-flow .di-icon{flex:0 0 auto;display:grid;place-items:center;width:32px;height:32px;border-radius:50%}
+.di-flow .di-text{display:flex;flex-direction:column;min-width:0;gap:1px}.di-flow .di-name{display:flex;align-items:center;gap:6px;font-size:15px;font-weight:700}
+.di-flow .di-model{font-size:12px;color:#3d4f57;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.di-flow .di-meta{display:flex;gap:10px;font-size:11px;color:#5b6b73}
+.di-flow .di-dot{display:inline-block;width:9px;height:9px;border-radius:50%}.di-flow .di-dot.up{background:#16a34a}.di-flow .di-dot.down{background:#dc2626}.di-flow .di-dot.unconfigured{background:#d97706}
+.di-flow .di-float-acts{padding:6px 2px 0}
+@media (prefers-reduced-motion:reduce){.di-flow .di-head{animation:none}}
+.di-float{right:auto}
