@@ -8,6 +8,7 @@ import {poeBudget,poePort} from '../portTelemetry.ts';
 import type {Acl,DhcpPool,NetConfig} from '../net/types.ts';
 import {portDisplayName} from '../portNames.ts';
 import {apCountFor,AP_RULE,AP_RULE_WHY} from './wifi.ts';
+import {areaText} from './units.ts';
 import {PD_W,PD_CLASS,poeNeed,poeFits,HEADROOM,POE_HEADROOM_WHY} from './poe.ts';
 import {fhrpEntry,fhrpName,Kit,subnet,prefixFor,wildcard,type Subnet} from './kit.ts';
 import {modelSpec,cameraFor} from './advisor.ts';
@@ -330,7 +331,7 @@ export function planSmall(req:PlanRequest):Draft{
  // BOM
  k.item(m.fw.kind==='router'?'Security gateway / router':'Firewall / router',m.fw.kind,mk(m.fw),1,'Internet edge: NAT, stateful inspection and inter-VLAN routing on one LAN trunk (router-on-a-stick) — fine below ~1 Gb/s of inter-VLAN traffic.');
  k.item('PoE access switch','switch',mk(access),nAccess,`${need} ports needed (wired ${d.wired}, phones ${d.phones}, APs ${d.aps}, cameras ${d.cams}); each switch is planned at 80 % fill (${per} ports) to leave room to grow.`,(()=>{const sp=modelSpec(String(access.modelKey),'switch');return `${sp.rj45}× RJ-45${sp.poeW?` (${sp.poeW} W PoE)`:''}, ${sp.sfp+sp.sfp28}× SFP uplink cages`;})());
- if(d.aps)k.item('Wi-Fi AP','ap',mk(m.ap),d.aps,`About one AP per ${AP_RULE.perAp[req.wifiDensity??'normal']} clients (${AP_RULE.clientsPerUser} per user) or per ${AP_RULE.m2PerAp[req.wifiDensity??'normal']} m², whichever needs more, keeps per-client airtime reasonable; confirm with a predictive survey.`);
+ if(d.aps)k.item('Wi-Fi AP','ap',mk(m.ap),d.aps,`About one AP per ${AP_RULE.perAp[req.wifiDensity??'normal']} clients (${AP_RULE.clientsPerUser} per user) or per ${areaText(AP_RULE.m2PerAp[req.wifiDensity??'normal'])}, whichever needs more, keeps per-client airtime reasonable; confirm with a predictive survey.`);
  if(d.phones)k.item('IP phone','phone',mk(m.phone),d.phones,'One per user, PoE-powered.');
  if(d.cams)k.item('IP camera (PoE, third-party)','camera',{},d.cams,'Not a lab model — drawn as a workstation stand-in on the CAMERAS VLAN.');
  if(req.servers)k.item('Server','server',mk(m.server),req.servers,'Static addresses in the SERVERS VLAN.');

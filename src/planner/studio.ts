@@ -15,6 +15,7 @@
 
    Every number is computed from the planned board (the same data the rest of the lab uses), never typed in by hand.
    Prices are never invented: costs come from the BOM only when it carries them. */
+import {areaText} from './units.ts';
 import type {Board,Device} from '../board.ts';
 import {deviceUnits} from '../board.ts';
 import type {Plan,PlanRequest,NetworkTier} from './types.ts';
@@ -143,7 +144,7 @@ export function designChecks(b:Board,brief?:ProjectBrief,o:{plannedAps?:number}=
   const area=brief?.requirements.constraints?.floorAreaM2,e=apCountFor(brief?.requirements.users??0,{density:dens,floorAreaM2:area});
   // the BOM count is what gets ordered: a large campus draws representative APs on the map, the BOM has them all
   const have=o.plannedAps??b.devices.filter(isAp).length,need=e.aps;
-  out.push({id:'wifi:aps',area:'wifi',title:'Wi-Fi access points',status:have>=need?'pass':have>=Math.ceil(need*0.8)?'warn':'fail',value:`${have} planned`,limit:`${need} needed (${e.clients} clients at ${e.perAp}/AP${area?`, ${area} m² at ${e.m2PerAp} m²/AP`:''})`,
+  out.push({id:'wifi:aps',area:'wifi',title:'Wi-Fi access points',status:have>=need?'pass':have>=Math.ceil(need*0.8)?'warn':'fail',value:`${have} planned`,limit:`${need} needed (${e.clients} clients at ${e.perAp}/AP${area?`, ${areaText(area)} at ${areaText(e.m2PerAp)}/AP`:''})`,
    ...(have<need?{fix:`Add ${need-have} AP(s). The count is ${AP_RULE_WHY}.`}:{})});}
  // single points of failure
  for(const s of suggestionsFor(b,{tier:brief?.request.tier}).filter(x=>/single|spof|only/i.test(x.id+' '+x.title))){
@@ -426,7 +427,7 @@ export function smartDefaults(q:QuickAnswers):SmartPlan{
  const sites=Number(set('sites','Sites',s==='campus'&&u>=300?3:1,s==='campus'&&u>=300?'Large organisations usually have branch offices: HQ plus two.':'One site.'));
  const growth=Number(set('growthPct','Growth headroom',u<20?20:30,'Spare ports, addresses and power for the next few years.'));
  const servers=dc?Number(set('servers','Servers',Math.max(8,u?Math.ceil(u/2):32),'Sized from the users the data centre serves; set the real count if you know it.')):undefined;
- const area=!dc&&wireless?Number(set('constraints.floorAreaM2','Floor area to cover',Math.max(50,u*8),'About 8 m² per person of office floor.')):undefined;
+ const area=!dc&&wireless?Number(set('constraints.floorAreaM2','Floor area to cover',Math.max(50,u*8),`About ${areaText(8)} per person of office floor.`)):undefined;
  // a home has no UPS by default (and a 0 W / 0 Wh line would be nonsense); everywhere else sizes one
  const ups=s==='home'?undefined:Number(set('constraints.upsMinutes','UPS runtime',dc?15:10,'Long enough to ride through a short outage or shut down cleanly.'));
  const vendor=(q.vendor??'any') as StudioRequirements['vendor'];

@@ -1,6 +1,10 @@
-# Network Atlas v51 · Space used wisely, calmer panels
+# Network Atlas v52 · Floor area in your units
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
+
+## v52 — floor area in your units
+
+- **Square feet for US readers:** Project Studio's Wi-Fi access-point check, the AP line in the materials list and the floor-area reason now read in ft² when the browser's region is the US (e.g. "3,444 ft² at 1,615 ft²/AP"), and in m² everywhere else. A saved `atlas.units` setting ('us' or 'metric') overrides the locale. Plans keep their values in m², so exports, tests and calculations are unchanged (`src/planner/units.ts`, `tests/planner-units.test.ts`).
 
 ## v51 — space used wisely, calmer panels
 
