@@ -45,6 +45,20 @@ scripts/run-browser-suite.sh [names…]   # Playwright browser suite → /tmp/at
 
 Loop: **plan → build → check → update HANDOFF.md.** Nothing counts as done without a checker GO and a green `npm test`. Browser tests are run by Ian from Terminal.
 
-## Releases
+## One package, always (Ian's rule since 2026-12-10)
 
-Each release is a folder `~/Downloads/network-atlas-vNN-source-and-deploy/` holding a git `.bundle`, a source zip, the offline HTML, `deploy/dist`, and the TRUTH report. Release notes go at the top of `README.md` as `## vNN — …`. Commit, bundle or push only when Ian asks.
+There are **no more versioned download folders**. Network Atlas is one package that we keep editing until it is perfect:
+
+```
+~/Downloads/network-atlas/
+  repo/       the code: git, branch `main`, every change is committed here
+  release/    the latest build, refreshed by `scripts/package.sh`
+              (network-atlas.html, dist/, network-atlas.bundle, network-atlas-source.zip, BUILD.txt)
+  archive/    old versioned drops, kept for reference only; never edit them
+  .venv/      Python Playwright for the browser suite
+```
+
+- **Work in `repo/` on `main`.** Commit each finished, checked piece of work (checker GO and green `npm test`), with a message that says what changed and how it was proven.
+- **After committing, run `scripts/package.sh`** so `release/` matches. Never while a browser run is going; the script refuses.
+- **Milestone notes go at the top of `README.md`** as `## vNN — …` (v53 is the first milestone of the single package). A milestone is a heading in the changelog, not a new folder.
+- **Push or share outside this Mac only when Ian asks.**

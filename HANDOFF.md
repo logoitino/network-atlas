@@ -1,10 +1,10 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-10 13:20 by Claude Code (Opus 5.5) on Ian's Mac._
+_Last updated: 2026-12-10 13:45 by Claude Code (Opus 5.5) on Ian's Mac._
 
 ## Status in one paragraph
 
-Base is **v52** (commit `c68ed75`). The working tree is a **v53 release candidate**, not committed. Unit tests: **1,817 / 1,817 pass**; tsc clean. `dist/` and the offline HTML were built at **12:54** with everything. **Browser: all 19 release tests pass** (Ian's run, 11:20–11:31, summary saved at `/tmp/atlas-qa/summary-release19-1131.txt`), including `builder` and `dcspace`, which failed in the morning. Running now: the 18 area tests (`fullnet check guide cliguide academy explain hwcard portcard instruments camera3d dcselect diagram altkeys onboarding studio highlights swap hardware`). README `## v53` notes are written and fact-checked (the checker's overclaims were reworded, and leftovers are listed as open task 6b). **Then:** fix any failures; Ian decides whether to package v53 (commit + bundle + zip + deploy folder; revert `package-lock.json` first).
+**One package** (Ian, 2026-12-10): `~/Downloads/network-atlas/repo` on branch `main` is the only copy we edit; no more versioned folders (see AGENTS.md, "One package, always"). Latest commit: v53 `4fe54e7` (contradiction sweep + glitch fixes + handoff process). Unit tests 1,819 green (the timing test passes alone); tsc clean. Browser: release suite 19/19 green (11:31); the 18 area tests were running at 13:40. **Next:** read their results and fix failures, then open task 6b (next contradiction round), committing each checked piece and running `scripts/package.sh`.
 
 ## Claimed right now: other AIs, don't edit these files until the claim is removed
 
@@ -114,11 +114,11 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
    - The Doctor's AOS-CX fix `spanning-tree vlan … priority 24576` is refused (the AOS-CX range is 0–15).
    - Fix the same way as EOS: one mode rule in `stpIsMst`, with the intent and Doctor following it.
 8. **Flaky timing test:** `tests/net-interaction-perf.test.ts:43` (a hard 25–80 ms wall-clock bound) fails when the machine is busy, e.g. parallel agents running `npm test`. Consider a relative bound or a retry, since it hides real failures in full runs.
-9. **Cut v53** when 1–4 are green: README `## v53` notes, build, `offline.py`, bundle, zip, deploy folder. Only when Ian asks.
+9. ~~Cut v53~~: replaced by the **one-package rule** (AGENTS.md). v53 is committed on `main` (`4fe54e7`), and `scripts/package.sh` refreshes `release/`.
 
 ## Known environment facts (Ian's Mac)
 
-- Playwright venv: `~/Downloads/network-atlas-v52-source-and-deploy/.venv`. `~/work` is not writable.
+- **The one package lives in `~/Downloads/network-atlas/`** (`repo/`, `release/`, `archive/`, `.venv/`). The old name `~/Downloads/network-atlas-v52-source-and-deploy` is a symlink to it, kept so older sessions keep working. `~/work` is not writable.
 - Chrome can't launch from Claude Code; Ian runs the suite in Terminal.app.
 - Browser suite results: `/tmp/atlas-qa/summary.txt` and `/tmp/atlas-qa/logs/`.
 
@@ -130,6 +130,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 - 2026-12-10 (Metamate): Independent full-suite rerun after all 5 merges: **1,806/1,808** — the 2 failures are timing-threshold only (`mgmt-address/gateway slow on solved board 22.9 ms ≥ 20 ms` in exercises.test.ts:43; `longest unit 70.2 ms` in net-interaction-perf; that file passes 3/3 alone). Zero functional failures. Follow-up: both files pass 146/146 alone — tree functionally fully green. A browser suite is running (11:22, fresh logs) — no rebuilds until it finishes.
 - 2026-12-10 (Metamate): Apple-polish pass: View's duplicate 'Color cables by' menu removed (one picker, per v34 IA), test-first in `tests/ux-polish.test.ts`; `tsc`/build/offline green. The doctor.ts:213 'per 25 users' follow-up is already gone (no occurrence in src/). Remaining UX merges (cli-vendors, dc-power-hardware, optics-cabling patches) are the agent team's lane — not touched.
 - 2026-12-10 (Metamate): UI-glitch session collided with the agent team's merge: my identical test-first fixes (menu ⌥ shortcuts, home AP reason) were taken as the builder's stray writes, reverted (STRAY-*), and merged canonically in docs-planner-ui 8/8 — verified my rows now say superseded, ran the c4ec1ed-diff check (all files explained), rebuilt dist+offline after the merge.
+- 2026-12-10 13:45: Ian: "merge everything together, keep editing one package until it's perfect". Committed all work as v53 on new branch `main` (`4fe54e7`, including Metamate's bench/dock fixes). Added `scripts/package.sh`. AGENTS.md now has the one-package rule. Folder move to `~/Downloads/network-atlas/` happens after the browser run.
 - 2026-12-10 13:20: v53 README notes fact-checked by the checker (no wrong numbers; 7 overclaims reworded). New leftovers recorded as open task 6b. Open tasks 2 and 3 are verified done.
 - 2026-12-10 13:00: All 19 release browser tests green. Rebuilt with B1. Drafted README v53 notes (checker verifying). Ian is running the 18 area tests.
 - 2026-12-10 11:40: Three checker rounds on the EOS default-MSTP ripple closed. Final focused check **GO**. 1,817/1,817 unit tests. B1 is not in dist yet: rebuild after Ian's 11:20 browser run, then rerun `fullnet check guide`.
