@@ -146,7 +146,10 @@ const IOS_EX:Ex[]=[
  [/^default-router (\S+)/,m=>`DHCP clients receive ${m[1]} as their default gateway.`],
  [/^dns-server (\S+)/,m=>`DHCP clients receive ${m[1]} as their DNS server.`],
  [/^ip dhcp excluded-address (\S+)( \S+)?/,m=>`Keeps ${m[1]}${m[2]?` – ${m[2].trim()}`:''} out of every DHCP pool (reserve them for gateways and servers).`],
- [/^spanning-tree mode (\S+)/,m=>`Runs ${m[1]==='rapid-pvst'?'Rapid PVST+ (802.1w, converges in about a second)':'PVST+ (classic 802.1D)'} for every VLAN.`],
+ /* name the protocol the mode really runs: mst/mstp is MSTP (802.1s, Arista EOS's default), not PVST+; EOS has no pvst mode */
+ [/^spanning-tree mode (\S+)/,(m,d)=>/^mstp?$/.test(m[1])?'Runs MSTP (802.1s, rapid convergence like 802.1w): VLANs share a few spanning-tree instances (all in MST0 until you map them), each with one root and one priority. It is the Arista EOS default.'
+  :m[1]==='pvst'&&flavorOf(d)==='eos'?'Arista EOS has no PVST+ mode (its modes are mstp, rapid-pvst, backup and none): use `spanning-tree mode rapid-pvst` for a spanning tree per VLAN.'
+  :`Runs ${m[1]==='rapid-pvst'||m[1]==='rpvst'?'Rapid PVST+ (802.1w, converges in about a second)':'PVST+ (classic 802.1D)'} for every VLAN.`],
  [/^spanning-tree vlan (\S+) priority (\d+)/,m=>`Sets this switch's bridge priority for VLAN ${m[1]} to ${m[2]}; the lowest priority becomes root bridge and decides which links forward or block.`],
  [/^spanning-tree vlan (\S+) root (primary|secondary)/,m=>`Makes this switch the ${m[2]} root for VLAN ${m[1]} (priority ${m[2]==='primary'?24576:28672}).`],
  [/^spanning-tree portfast$/,()=>'Lets an edge port skip listening/learning and forward immediately — only for ports to single hosts.'],

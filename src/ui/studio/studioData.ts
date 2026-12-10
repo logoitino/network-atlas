@@ -51,13 +51,15 @@ export type TipContext={where:'tray'|'port'|'inspector'|'dc-floor'|'guide-step'|
 
 /* ---------------- stubs (replaced by studio.ts / handbook.ts) ---------------- */
 const per=(n:number,k:number)=>Math.max(1,Math.ceil(n/k));
-function stubDesign(r:Requirements):Design{
- const access=per(r.wired+(r.voice?r.users:0)+r.cameras,44),aps=r.wireless?per(r.users,25):0,core=r.redundancy==='none'?1:2;
+/** The preview design when the planner throws. APs follow the planner's one rule (planner/wifi apCountFor: clients per AP at normal
+    density, or floor area), never one per 25 users. Exported for tests. */
+export function stubDesign(r:Requirements):Design{
+ const ap=apCountFor(r.users,{floorAreaM2:r.constraints?.floorAreaM2}),access=per(r.wired+(r.voice?r.users:0)+r.cameras,44),aps=r.wireless?ap.aps:0,core=r.redundancy==='none'?1:2;
  const devices:DesignDevice[]=[
   {role:'Edge / firewall',model:r.vendor==='juniper'?'SRX345':'FPR-1140',qty:r.redundancy==='dual-isp'?2:1,why:'Internet edge, NAT and policy.'},
   ...(r.scale!=='home'?[{role:'Core / distribution',model:r.vendor==='arista'?'7050SX3':r.vendor==='juniper'?'EX4650':'C9500-24Y4C',qty:core,why:core>1?'A pair, so one can fail or be upgraded.':'One core; add a second for redundancy.'}]:[]),
   {role:'Access switch',model:r.vendor==='arista'?'720XP-48ZC2':r.vendor==='juniper'?'EX4400-48P':r.vendor==='aruba'?'6300M 48G PoE':'C9300-48P',qty:access,why:`${access} × 48 ports covers ${r.wired} wired drops${r.voice?' plus phones':''} with spare.`},
-  ...(aps?[{role:'Wireless AP',model:r.vendor==='aruba'?'AP-635':'CW9166I',qty:aps,why:`About 25 clients per AP for ${r.users} users.`}]:[]),
+  ...(aps?[{role:'Wireless AP',model:r.vendor==='aruba'?'AP-635':'CW9166I',qty:aps,why:`${r.users} users ≈ ${ap.clients} clients at ${ap.perAp} per AP${ap.byArea>ap.byClients?`; the floor area needs ${ap.byArea}`:''}: ${apRuleWhy()}.`}]:[]),
  ];
  const checks:DesignCheck[]=[
   {id:'uplinks',title:'Every access switch has two uplinks',status:r.redundancy==='none'?'warn':'pass',detail:r.redundancy==='none'?'Single uplinks: one cable or optic takes a closet down.':'Dual uplinks in an EtherChannel/MLAG.',fix:r.redundancy==='none'?'Choose "dual uplink" in Plan.':undefined,handbook:'hb-redundancy'},
@@ -114,7 +116,8 @@ function stubTips(c:TipContext):HandbookCard[]{
 }
 
 /* ---------------- the adapter the UI uses: the planner's engine, the stub only if it throws ---------------- */
-import * as P from '../../planner/studio';
+import * as P from '../../planner/studio.ts';
+import {apCountFor,apRuleWhy} from '../../planner/wifi.ts';
 const PL=P;
 const toPlanner=(r:Requirements):P.StudioRequirements=>({...r});
 function safe<T>(real:()=>T,stub:()=>T):T{try{return real();}catch(e){console.warn('studio: planner engine failed, using preview data',e);return stub();}}
@@ -126,7 +129,7 @@ export const studio={
  board:(r:Requirements,d:Design)=>d.project?P.board(toPlanner(r),d as P.StudioDesign):undefined,
  pack:(d:Design)=>d.project?P.projectPack(d.project):undefined,
  source:'planner' as 'stub'|'planner'};
-import * as HB from '../../learn/handbook';
+import * as HB from '../../learn/handbook.ts';
 /* the learn agent's Field Handbook (152 cards); its scale names differ only in "small-office" ↔ our "soho" */
 const toHbScale=(s:Scale):HB.Scale=>(s==='soho'?'small-office':s) as HB.Scale;
 const fromHb=(c:HB.Card):HandbookCard=>({...c,scale:c.scale.map(x=>(x==='small-office'?'soho':x) as Scale)} as HandbookCard);

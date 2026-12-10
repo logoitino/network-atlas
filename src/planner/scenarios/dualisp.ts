@@ -114,8 +114,9 @@ export function planDualIspCampus(req:PlanRequest):Draft{
     standby:fe(MGMT_VLAN,MGMT.gw)}};
   // STP root follows the HSRP active gateway: the forwarding path and the default gateway are then the same switch
   n.stpVlan=Object.fromEntries(ALL.map(v=>[String(v),isFirst?24576:28672]));
-  // EOS defaults to MSTP (one root for every VLAN; `spanning-tree vlan-id N priority` is stored but does nothing): a root per
-  // VLAN that follows the VRRP master needs rapid-pvst, so the Arista pair runs it (checker N1)
+  // EOS defaults to MSTP (one root for every VLAN; `spanning-tree vlan-id N priority` is stored but does nothing). The access
+  // switches are Catalysts running Rapid PVST+, so the Arista pair runs rapid-pvst too: one per-VLAN protocol end to end, with a
+  // root per VLAN that follows the VRRP master (checker N1). The build plan (net/build.ts l2 step) applies the same rule.
   if(flavorOf(k.d(sw))==='eos')n.stp={...n.stp,mode:'rapid-pvst'};
  }
  // routed /24s to the routers, exactly as drawn
@@ -196,7 +197,7 @@ export function planDualIspCampus(req:PlanRequest):Draft{
  dr.vlans=[...VLANS.map(v=>({id:v.id,name:v.name,subnet:v.sn.cidr,gateway:VIP(v.id/10),
   purpose:v.id===40?`Servers and PC4; the ${FHRP} gateway is .1, held by D-SW1`:`Users; the ${FHRP} gateway is .1 (D-SW1 .254 active, D-SW2 .253 standby)`})),
   {id:MGMT_VLAN,name:'MGMT',subnet:MGMT.cidr,gateway:MGMT.gw,purpose:'The switches themselves: every access switch has its SVI here and reaches the rest of the network through the .1 gateway'}];
- if(fv0==='eos')dr.rationale.push('The Arista distribution pair runs `spanning-tree mode rapid-pvst`: EOS defaults to MSTP, where one root serves every VLAN and `spanning-tree vlan-id N priority` does nothing. Rapid-PVST gives each VLAN its own root, so the root can follow the VRRP master.');
+ if(fv0==='eos')dr.rationale.push('The Arista distribution pair runs `spanning-tree mode rapid-pvst`, the same per-VLAN protocol as the Catalyst access switches (Rapid PVST+). EOS defaults to MSTP, where one root serves every VLAN and `spanning-tree vlan-id N priority` does nothing. Rapid-PVST gives each VLAN its own root, so the root can follow the VRRP master.');
  dr.rationale.push(
   'Every VLAN has one gateway address (.1) that lives on whichever distribution switch is up: D-SW1 answers for it at priority 110, D-SW2 takes it over when D-SW1 stops sending hellos. A PC never learns that anything happened.',
   'The links between the routers and the distribution switches are routed /24s rather than trunks, so a spanning-tree problem in the campus cannot reach the edge, and each switch has two ways north.',
@@ -208,7 +209,8 @@ export function planDualIspCampus(req:PlanRequest):Draft{
  const fv=flavorOf(k.d(d1));
  const SUM:Record<'dist'|'acc',string>=fv==='eos'?{
    dist:'Distribution: `spanning-tree mode rapid-pvst` with `spanning-tree vlan-id 10,20,30,40,99 priority 24576` on D-SW1 and `priority 28672` on D-SW2; VLANs 10–40 and 99 with an SVI each (.254 on D-SW1, .253 on D-SW2), `vrrp <vlan> ipv4 192.168.x.1` with `vrrp <vlan> priority-level 110` on D-SW1, `channel-group 1 mode active` on both members of the inter-switch Port-Channel1, trunks to every access switch, and two default routes (`ip route 0.0.0.0/0 <own router>`, then the other router with distance 10).',
-   acc:'Access: VLANs 10–40 plus 99, trunk uplinks to both distribution switches carrying all of them, access ports for the PCs, a VLAN 99 management SVI and `ip route 0.0.0.0/0 192.168.99.1`.'}
+   /* the Arista variant's access switches are Catalyst 9200Ls (IOS): their running-config has `ip default-gateway` */
+   acc:'Access: Catalyst switches running IOS with VLANs 10–40 plus 99, trunk uplinks to both distribution switches carrying all of them, access ports for the PCs, a VLAN 99 management SVI and `ip default-gateway 192.168.99.1`.'}
   :fv==='junos'?{
    dist:'Distribution: `set protocols vstp vlan VLAN10 bridge-priority 24k` (and every other VLAN) on D-SW1, `28k` on D-SW2; VLANs 10–40 and 99 with an irb unit each (.254 on D-SW1, .253 on D-SW2), `vrrp-group <vlan> virtual-address 192.168.x.1` with `priority 110` and `preempt` on D-SW1, `set chassis aggregated-devices ethernet device-count`, `ether-options 802.3ad ae1` on both members and `aggregated-ether-options lacp active` on ae1, trunks to every access switch, and two static defaults (own router first, the other as a `qualified-next-hop … preference 10`).',
    acc:'Access: VLANs 10–40 plus 99, trunk uplinks to both distribution switches carrying all of them, access ports for the PCs, an irb.99 management address and `set routing-options static route 0.0.0.0/0 next-hop 192.168.99.1`.'}

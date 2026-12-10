@@ -2,6 +2,7 @@
 import {seatedOptic} from './opticinfo.ts';
 import {cdpCapabilityLetters} from '../net/portDetail.ts';
 import {vlanDatabase,stpIsMst,stpPriority} from '../net/topology.ts';
+import {stpModeOf,stpModeName} from '../net/stpMode.ts';
 import {runningImage,shortVer} from './firmware.ts';
 import {specFor,showInventoryLines} from '../specs/index.ts';
 import {carrier,medium,type Board,type Device} from '../board.ts';
@@ -240,7 +241,7 @@ export function showIntBriefNx(b:Board,d:Device):string{
 
 export function showSpanningTree(b:Board,d:Device,rt?:NetRuntime,only?:number):string{
  if(d.kind!=='switch')return "% Invalid input detected at '^' marker.\n% Tip: this is a router — spanning tree is only modeled on switches; real IOS-XE refuses this command on a router.";
- const n=extOf(d),mode=n.stp?.mode??(flavorOf(d)==='ios'?'rapid-pvst':'pvst'),dis=new Set(((n.stp??{}) as {disabledVlans?:number[]}).disabledVlans??[]),vlans=[...vlanMembers(b,d,rt).keys()].filter(v=>(only===undefined||v===only)&&!dis.has(v));
+ const n=extOf(d),mode=stpModeOf(d) /* one mode rule (net/stpMode) */,dis=new Set(((n.stp??{}) as {disabledVlans?:number[]}).disabledVlans??[]),vlans=[...vlanMembers(b,d,rt).keys()].filter(v=>(only===undefined||v===only)&&!dis.has(v));
  const res=rt?.stp(b);const out:string[]=[];
  if(only!==undefined&&!vlans.length)return `Spanning tree instance(s) for vlan ${only} does not exist.`;
  /* AUDIT-2 A373: EOS defaults to MSTP — one MST0 instance, "protocol mstp"; rapid-pvst prints "protocol rapid-pvst" ("ieee" is the IOS PVST+ label)
@@ -341,7 +342,7 @@ export function stpRoot(b:Board,d:Device,rt?:NetRuntime):string{const res=rt?.st
  const rows=[...vlanMembers(b,d,rt).keys()].map(v=>{const rootId=res?.rootBridge[v]??d.id,root=at(b,rootId)??d,sp=stpPriority(root,v),pr=sp.prio+sp.inst; /* sys-id-ext = MST instance on an MST bridge, VLAN in PVST (the engine's election; checker N5) */const rp=(res?.ports??[]).find(x=>x.device===d.id&&x.vlan===v&&x.role==='root');
   return `VLAN${String(v).padStart(4,'0')}         ${String(pr).padStart(5)} ${fmtMac(macFor(root.id,''),'cisco')}  ${String(rp?.cost??0).padStart(9)}    2   20  15  ${rp?cliName(d,rp.port):''}`;});
  return ['                                        Root    Hello Max Fwd','Vlan                   Root ID          Cost    Time  Age Dly  Root Port','---------------- -------------------- --------- ----- --- ---  ------------',...rows].join('\n');}
-export function stpSummary(b:Board,d:Device):string{const n=extOf(d),mode=n.stp?.mode??(flavorOf(d)==='ios'?'rapid-pvst':'pvst');const vs=[...vlanMembers(b,d)];
+export function stpSummary(b:Board,d:Device):string{const n=extOf(d),mode=stpModeName(d);const vs=[...vlanMembers(b,d)];
  const pf=ports(d).filter(p=>n.ifaces?.[p]?.portfast).length,bg=ports(d).filter(p=>n.ifaces?.[p]?.bpduguard).length;
  return [`Switch is in ${mode} mode`,`Root bridge for: ${vs.map(([v])=>`VLAN${String(v).padStart(4,'0')}`).join(', ')||'none'}`,'Extended system ID                      is enabled',`Portfast Default                        is disabled`,`Portfast Edge BPDU Guard Default        is disabled`,`Portfast ports configured               : ${pf}`,`BPDU Guard ports configured             : ${bg}`,'Loopguard Default                       is disabled','EtherChannel misconfig guard            is enabled','UplinkFast                              is disabled','BackboneFast                            is disabled','Pathcost method used                    is short','','Name                   Blocking Listening Learning Forwarding STP Active','---------------------- -------- --------- -------- ---------- ----------',...vs.map(([v,ps])=>`VLAN${String(v).padStart(4,'0')}                      0         0        0 ${String(ps.length).padStart(10)} ${String(ps.length).padStart(10)}`)].join('\n');}
 

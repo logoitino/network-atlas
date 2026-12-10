@@ -20,6 +20,7 @@ import {QSFP_OPTICS,SFP_OPTICS,isQsfpOptic,isSfpOptic,cableFibre} from '../optic
 import {isRouterDev,buildCtx,ifName,shortIf,isL2Port,nativeOf,voiceOf,vlanDatabase,stpStateOf,portfastOn,bpduGuardOn,isHostDev,hostAddressOf,portsWithLanes,type Ctx} from './topology.ts';
 import {limitsOf,poeBudgetNow} from './limits.ts';
 import {flavorOf} from '../cli/common.ts';
+import {stpModeOf} from './stpMode.ts';
 import {OUI,vendorOf} from './vendor.ts';
 import {HOOKS} from './hooks.ts';
 import {fecEffective,unsupportedOptic} from './optlink.ts';
@@ -170,7 +171,7 @@ export function portDetail(b:Board,rt:NetRuntime|undefined,devId:string,port:str
    switching={mode:'trunk',native:nativeOf(d,port),allowed,active,pruned,...chan};}
   const rows=c.stpRes.ports.filter(x=>x.device===d.id&&x.port===port).sort((x,y)=>x.vlan-y.vlan);const pf=portfastOn(d,port);
   const ic=(d.net?.ifaces?.[port]??{}) as {rootguard?:boolean;loopguard?:boolean;bpdufilter?:boolean;guard?:string};
-  stp={mode:(d.net?.stp as {mode?:string}|undefined)?.mode??(String(flavorOf(d))==='ios'?'rapid-pvst':'pvst'),portfast:pf,bpduguard:bpduGuardOn(d,port),bpdufilter:!!ic.bpdufilter,rootguard:!!ic.rootguard||ic.guard==='root',loopguard:!!ic.loopguard||ic.guard==='loop',
+  stp={mode:stpModeOf(d) /* the engine's mode rule: EOS with no mode is MST */,portfast:pf,bpduguard:bpduGuardOn(d,port),bpdufilter:!!ic.bpdufilter,rootguard:!!ic.rootguard||ic.guard==='root',loopguard:!!ic.loopguard||ic.guard==='loop',
    perVlan:rows.map(r=>({bpdu:(()=>{if(!isUp)return {sent:0,received:0};const age=Math.max(2,cb?.createdAt?(Date.now()-cb.createdAt)/1000:3600);const n=Math.floor(age/2),toSw=!!fd&&fd.kind==='switch';
     return r.role==='designated'?{sent:n,received:toSw?2:0}:r.role==='root'||r.role==='alternate'?{sent:2,received:n}:{sent:0,received:0};})(),vlan:r.vlan,role:r.role,state:r.state,cost:r.cost,priority:128,portId:r.portId??`128.${ports(d).indexOf(port)+1}`,type:(pf?(st.duplex==='half'?'Edge':'P2p Edge'):st.duplex==='half'?'Shr':'P2p') as 'P2p'|'Shr'|'Edge'|'P2p Edge'}))};}
  else if(c.ifs.get(d.id)?.some(i=>i.port===port&&i.ip))switching={mode:'routed'};

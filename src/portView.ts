@@ -41,6 +41,7 @@ export type PortDetail={
  macs:{mac:string;vlan:number;type:string}[];ipv4?:{ip:string;prefix:number}[];ipv6?:{addr:string;len:number}[];
 };
 type RtWithDetail=Omit<NetRuntime,'portDetail'>&{portDetail?:unknown};
+import {stpModeOf} from './net/stpMode.ts';
 import {portDetail as enginePortDetail,portDetailForView,type PortDetail as EnginePortDetail} from './net/portDetail.ts';
 import {registerLedPortDetail} from './ledMeaning.ts';
 registerLedPortDetail((b,rt,dev,port)=>enginePortDetail(b,rt as never,dev,port)); // v43: LED meanings get the engine's err-disable cause/time without importing the engine
@@ -155,7 +156,7 @@ export function portDetailFallback(b:Board,rt:NetRuntime|undefined,d:Device,p:st
   transceiver:transceiverOf(d,p,stat),
   ...(prof?{switching:{mode:prof.mode==='access'?(cfg.voiceVlan?'static access (voice)':'static access'):'trunk',accessVlan:prof.mode==='access'?prof.vlan:undefined,voiceVlan:cfg.voiceVlan,native:prof.mode==='trunk'?cfg.nativeVlan??1:undefined,allowed:prof.mode==='trunk'?prof.allowed.join(','):undefined,
    ...(cfg.channelGroup?{channel:{id:cfg.channelGroup.id,protocol:cfg.channelGroup.mode==='active'||cfg.channelGroup.mode==='passive'?'LACP':cfg.channelGroup.mode==='on'?'static':'PAgP',state:up?'bundled (P)':'down (D)'}}:{})}}:{}),
-  ...(prof?{stp:{mode:((d.net as {stp?:{mode?:string}}|undefined)?.stp?.mode)??'rapid-pvst',portfast:Boolean(cfg.portfast),bpduguard:Boolean(cfg.bpduguard),rootguard:cfg.guard==='root',loopguard:cfg.guard==='loop',
+  ...(prof?{stp:{mode:stpModeOf(d) /* the engine's mode rule (net/stpMode) */,portfast:Boolean(cfg.portfast),bpduguard:Boolean(cfg.bpduguard),rootguard:cfg.guard==='root',loopguard:cfg.guard==='loop',
    perVlan:stp.map(x=>({vlan:x.vlan,role:x.role,state:x.state,cost:x.cost,priority:128,portId:x.portId??'128.1',type:'P2p'}))}}:{}),
   ...(ps?{portSecurity:ps}:{}),
   ...(stat.poe?{poe:{capable:true,admin:cfg.poeMaxW?'static':'auto',oper:stat.poe.status==='delivering'?'on':stat.poe.status==='none'?'off':stat.poe.status,device:stat.poe.device||undefined,cls:stat.poe.cls||undefined,

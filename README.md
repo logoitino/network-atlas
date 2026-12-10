@@ -8,6 +8,17 @@ Offline TypeScript / React / Three.js networking practice. The Network Builder a
 - **Switching views clears armed tools.** World / Data Center / Network Builder put down armed tools (a held cable or optic, Automatic cable, a ping or inspect tool) and close the Path, Failure lab and AI job panels; the dock and its instrument stay.
 - A dock left open on Test & tools comes back closed after a reload or a trip to another page (the instrument isn't saved, so it used to come back as an empty picker over the new screen).
 - Rules: `src/ui/contextSwitch.ts`; tests: `tests/context-switch.test.ts` (unit) and `tests/contextswitch.py` (browser).
+- **Every verify command the app teaches runs on that device's own CLI** (`tests/verify-cmds.test.ts` runs every build-plan step's verify across every planner scenario and vendor variant):
+  - The DC border step verifies with the border router's own command (`show ip interface brief` on IOS, not Junos `show interfaces terse`).
+  - BGP verifies per OS: PAN-OS `show routing protocol bgp summary` (the legacy routing engine the lab models), FortiOS `get router info bgp summary`, AOS-CX `show bgp all summary`. FortiOS BGP is now modelled (`config router bgp`, neighbours, networks, the summary), with real lines in the build step and the BGP intent.
+  - A Junos MX edge no longer gets SRX `set security nat …` (MX has no `security nat`; the MX204 has inline NAT only). Its NAT step explains this instead of teaching lines the CLI refuses.
+  - Junos 802.1X verifies with `show network-access aaa statistics authentication`.
+  - The IOS DHCP-relay check reads the interface the helper went on (router port, L3 port or SVI).
+  - After a breakout the verify lists the four lanes (`show interfaces status` on EOS, `show interface brief` on NX-OS, `show interfaces terse` on Junos).
+  - `write memory` on PAN-OS or Junos in operational mode points to `configure`, then `commit`.
+- **Spanning-tree mode, one rule everywhere** (`src/net/stpMode.ts`, on the engine's `stpIsMst`): `show spanning-tree summary`, the running-config and the port detail data name the mode the engine runs. EOS with no mode reads `mstp`; NX-OS reads rapid-pvst (its default). EOS and NX-OS never offer `spanning-tree mode pvst` in `?`, and EOS refuses it at the token, as real EOS does. The coach no longer calls `mode mstp` "PVST+". The Arista dual-ISP summary says `ip default-gateway` for the IOS access switches, matching their running-config.
+- **Project Studio's quick estimate sizes APs with the planner's rule** (clients and floor area), not one per 25 users.
+- **⌘K palette hints show ⌥/Alt** (⌥C, ⌥0, ⌥P, ⌥G, ⌥T, ⌥L, ⌥O, ⌥K), the keys that actually work.
 
 ## v53 — one truth everywhere
 
@@ -15,9 +26,9 @@ A five-area contradiction sweep: each auditor's findings went to a skeptic, then
 
 - **Spanning tree, the way real gear does it:**
   - `spanning-tree vlan N priority` moves only VLAN N's root on Rapid-PVST switches (IOS, EOS in rapid-pvst).
-  - Arista EOS defaults to MSTP, where a per-VLAN priority does nothing. The engine, `show spanning-tree` / `show spanning-tree root`, the Doctor fix, the stp-root intent, the build plan and the Arista planner configs use `spanning-tree mst 0 priority`; the Arista dual-ISP campus instead teaches `spanning-tree mode rapid-pvst`.
+  - Arista EOS defaults to MSTP, where a per-VLAN priority does nothing. The engine, `show spanning-tree` / `show spanning-tree root`, the Doctor fix, the stp-root intent, the build plan and the Arista planner configs use `spanning-tree mst 0 priority`, unless the Arista gateways sit above access switches that run Rapid PVST+ (IOS / NX-OS), as in the Arista dual-ISP campus: there they type `spanning-tree mode rapid-pvst` and `spanning-tree vlan-id 1-4094 priority`.
   - Junos `show spanning-tree bridge|interface` work.
-  - Known gaps: the change card after a mode change, `show spanning-tree summary`, and the Configure tab's priority field.
+  - Known gaps: the change card after a mode change, and the Configure tab's priority field.
 - **Protocols:**
   - With equal-cost paths, RPF picks the highest-addressed PIM neighbour (and `show ip rpf` agrees).
   - `ip ospf network point-to-point` is accepted, and a link with it on both ends skips the DR election.

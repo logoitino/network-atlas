@@ -1,5 +1,6 @@
 import {seatedOptic} from './opticinfo.ts';
 import {cableComp} from '../net/topology.ts';
+import {stpModeName} from '../net/stpMode.ts';
 import type {QosClassMap,QosAction} from '../net/types.ts';
 /* Cisco IOS-XE / NX-OS / Arista EOS command line (Packet Tracer-style behaviour). */
 import {reloadLog,needsSetup} from './boot.ts';
@@ -139,7 +140,7 @@ export function runningConfig(d:Device):string{
  for(const p of n.dhcpPools??[]){L.push('!',`ip dhcp pool ${p.name}`);if(p.network)L.push(` network ${p.network} ${p.mask}`);if(p.gateway)L.push(` default-router ${p.gateway}`);if(p.dns)L.push(` dns-server ${p.dns}`);const lm=(p as {leaseMin?:number}).leaseMin;if(lm!==undefined&&lm!==1440)L.push(lm>=36500*1440?' lease infinite':` lease ${Math.floor(lm/1440)} ${Math.floor(lm%1440/60)} ${lm%60}`);}
  L.push('!');
  if(f==='nxos')for(const [p,bo] of Object.entries((n as NetExt&{breakout?:Record<string,{legs:number;speed:string}>}).breakout??{})){const nm=cliName(d,p).match(/^Ethernet(\d+)\/(\d+)/);if(nm)L.push(`interface breakout module ${nm[1]} port ${nm[2]} map ${bo.speed}-${bo.legs}x`);}
- if(isSw(d)){L.push(`spanning-tree mode ${f==='eos'&&(n.stp?.mode??'mst')==='mst'?'mstp':n.stp?.mode??(f==='ios'?'rapid-pvst':'pvst')}`,'spanning-tree extend system-id');const vk=f==='eos'?'vlan-id':'vlan'; /* AUDIT-2 A201: EOS spells it `spanning-tree vlan-id` */for(const v of ((n.stp??{}) as {disabledVlans?:number[]}).disabledVlans??[])L.push(`no spanning-tree ${vk} ${v}`);for(const [v,p] of Object.entries(n.stpVlan??{}))L.push(`spanning-tree ${vk} ${v} priority ${p}`);L.push('!');
+ if(isSw(d)){L.push(`spanning-tree mode ${stpModeName(d)}`, /* net/stpMode: the engine's rule; EOS prints mstp (its default) or rapid-pvst, never pvst */'spanning-tree extend system-id');const vk=f==='eos'?'vlan-id':'vlan'; /* AUDIT-2 A201: EOS spells it `spanning-tree vlan-id` */for(const v of ((n.stp??{}) as {disabledVlans?:number[]}).disabledVlans??[])L.push(`no spanning-tree ${vk} ${v}`);for(const [v,p] of Object.entries(n.stpVlan??{}))L.push(`spanning-tree ${vk} ${v} priority ${p}`);L.push('!');
   for(const [v,nm] of Object.entries(S.vlanDb(d)).sort((a,b)=>Number(a[0])-Number(b[0]))){if(v==='1')continue;L.push(`vlan ${v}`,...(nm===`VLAN${v.padStart(4,'0')}`?[]:[` name ${nm}`]),'!');}}
  for(const p of lanePorts(d).filter(x=>!/^Sk\d/.test(x)&&x!=='Mgmt0')){ // Mgmt0 is rendered by mgmtInject (management VRF)
   const c=n.ifaces?.[p]??{},pf=d.portProfiles?.[p];
@@ -339,7 +340,8 @@ confG.add('ip dhcp pool <WORD>',(c,a)=>{const r=edit(c,n=>{n.dhcpPools??=[];if(!
 confG.add('no ip dhcp pool <WORD>',(c,a)=>edit(c,n=>{n.dhcpPools=(n.dhcpPools??[]).filter(p=>p.name!==a[0]);}));
 confG.add('ip dhcp excluded-address <A.B.C.D>',(c,a)=>edit(c,n=>{n.dhcpExcluded=[...new Set([...(n.dhcpExcluded??[]),a[0]])];syncExcluded(n);})).add('ip dhcp excluded-address <A.B.C.D> <A.B.C.D>',(c,a)=>ip2n(a[1])<ip2n(a[0])?ok('% Invalid address range'):edit(c,n=>{n.dhcpExcluded=[...new Set([...(n.dhcpExcluded??[]),`${a[0]}-${a[1]}`])];syncExcluded(n);}));
 confG.add('no ip dhcp excluded-address <A.B.C.D>',(c,a)=>edit(c,n=>{n.dhcpExcluded=(n.dhcpExcluded??[]).filter(x=>x!==a[0]);syncExcluded(n);})).add('no ip dhcp excluded-address <A.B.C.D> <A.B.C.D>',(c,a)=>edit(c,n=>{n.dhcpExcluded=(n.dhcpExcluded??[]).filter(x=>x!==`${a[0]}-${a[1]}`);syncExcluded(n);}));
-for(const m of ['pvst','rapid-pvst'] as const)confG.add(`spanning-tree mode ${m}`,c=>edit(c,n=>{n.stp={...n.stp,mode:m};}));
+/* EOS has no PVST+ (its modes are mstp, rapid-pvst, backup and none): real EOS refuses `spanning-tree mode pvst` at the token */
+for(const m of ['pvst','rapid-pvst'] as const)confG.add(`spanning-tree mode ${m}`,c=>m==='pvst'&&c.f==='eos'?ok(caretFor(c,c.raw.lastIndexOf('pvst'))):edit(c,n=>{n.stp={...n.stp,mode:m};}));
 /* Arista EOS spells MST `mstp` (its default mode) */
 confG.add('spanning-tree mode mstp',c=>c.f!=='eos'?ok(caretFor(c,c.raw.lastIndexOf('mstp'))):edit(c,n=>{n.stp={...n.stp,mode:'mst'} as never;}));
 confG.add('spanning-tree vlan <VLIST> priority <PRIO>',(c,a)=>Number(a[1])%4096?ok('% Bridge Priority must be in increments of 4096.\n% Allowed values are:\n  0     4096  8192  12288 16384 20480 24576 28672\n  32768 36864 40960 45056 49152 53248 57344 61440'):edit(c,n=>{n.stpVlan??={};for(const v of S.expandVlans(a[0]))n.stpVlan[String(v)]=Number(a[1]); /* PVST+: only the listed VLANs' bridge IDs change — never the switch-wide default (engine-protocols-1) */}));
@@ -996,7 +998,7 @@ execG.add('show ip redirects',c=>ok(redirects(c)));userG.add('show ip redirects'
 /** Keywords IOS hides from `?` in this context (switchport on routers, encapsulation outside subinterfaces …). */
 export function helpHide(d:Device,s:CliSession):(k:string)=>boolean{const f=flavorOf(d);
  const routedIf=s.mode==='subif'||s.mode==='svi'||s.mode==='loop'||!isSw(d)||(s.mode==='if'&&Boolean(extOf(d).ifaces?.[s.port]?.routed));
- return (k:string)=>(routedIf&&(k==='switchport'||k==='spanning-tree')&&s.mode!=='if'||(!isSw(d)&&(k==='switchport'||k==='spanning-tree')))||(k==='encapsulation'&&s.mode!=='subif')||(k==='feature'&&f!=='nxos')||(['transceiver','optic','cable-test','speed','duplex'].includes(k)&&(s.mode==='subif'||s.mode==='svi'||s.mode==='loop'))||(k==='vlan'&&!isSw(d)&&s.mode==='config');}
+ return (k:string)=>(routedIf&&(k==='switchport'||k==='spanning-tree')&&s.mode!=='if'||(!isSw(d)&&(k==='switchport'||k==='spanning-tree')))||(k==='encapsulation'&&s.mode!=='subif')||(k==='feature'&&f!=='nxos')||(['transceiver','optic','cable-test','speed','duplex'].includes(k)&&(s.mode==='subif'||s.mode==='svi'||s.mode==='loop'))||(k==='vlan'&&!isSw(d)&&s.mode==='config')||(k==='pvst'&&(f==='eos'||f==='nxos'))||(k==='mstp'&&f!=='eos');} /* `spanning-tree mode ?`: EOS and NX-OS have no pvst (NX-OS refuses it at :1826), only EOS spells MST mstp */
 export type IosCand={kws:{k:string;help:string}[];args:{name:string;help:string;arg:Arg;iface:boolean}[];runnable:boolean;global:boolean};
 /** Structured view of what may follow `lead` in this mode (falls back to global config inside sub-modes, as IOS does). */
 export function iosCandidates(d:Device,s:CliSession,lead:string):IosCand|undefined{CUR=d;try{

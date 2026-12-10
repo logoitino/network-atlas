@@ -5,6 +5,8 @@ import type {Board,Device} from '../board.ts';
 import type {TrackObj} from '../net/types.ts';
 import {serialDce} from '../cabling.ts';
 import {type7Decode,flavorOf} from './common.ts';
+import {stpModeName} from '../net/stpMode.ts';
+import {stpPriority} from '../net/topology.ts';
 const mask2len=(m:string)=>String(m??'').split('.').reduce((a,x)=>a+Number(x).toString(2).replace(/0/g,'').length,0);
 
 type Any=any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -86,8 +88,10 @@ export function registerL2(A:L2Api){const {confG,ifG,execG,xG,edit,ok,caretFor}=
   .add('spanning-tree portfast disable',(c:Any)=>ifs(c,o=>{o.portfast=false;}))
   .add('spanning-tree mst <N> cost <N>',(c:Any)=>ok(notSim('per-instance MST port cost (MST instances use the port cost)')));
  execG.add('show spanning-tree mst configuration',(c:Any)=>{const m=net(c).mst??{instances:{}};return ok([`Name      [${m.name??''}]`,`Revision  ${m.revision??0}     Instances configured ${Object.keys(m.instances).length+1}`,'','Instance  Vlans mapped','--------  ---------------------------------------------------------------------',`0         ${mstRest(A,m)}`,...Object.entries(m.instances).map(([k,v]:[string,Any])=>`${k.padEnd(10)}${A.compress(v)}`),'-------------------------------------------------------------------------------'].join('\n'));})
-  .add('show spanning-tree summary',(c:Any)=>{const n=A.extOf(c.d);const d=n.stpDefaults??{};const md=n.stp?.mode??'rapid-pvst';const st=(c.rt as Any)?.stp?.(c.b) as {rootBridge:Record<string,string>}|undefined;const rootFor=Object.entries(st?.rootBridge??{}).filter(([,id])=>id===c.d.id).map(([v])=>`VLAN${String(v).padStart(4,'0')}`);
-   return ok([`Switch is in ${md==='mst'?'mst':md==='rapid-pvst'?'rapid-pvst':'pvst'} mode`,`Root bridge for: ${rootFor.length?rootFor.join(', '):'none'}`,`EtherChannel misconfig guard            is enabled`,`Extended system ID                      is enabled`,`Portfast Default                        is ${d.portfast?'enabled':'disabled'}`,`PortFast BPDU Guard Default             is ${d.bpduguard?'enabled':'disabled'}`,`Portfast BPDU Filter Default            is disabled`,`Loopguard Default                       is ${d.loopguard?'enabled':'disabled'}`,`UplinkFast                              is disabled`,`BackboneFast                            is disabled`,'Configured Pathcost method used is short'].join('\n'));});
+  /* the mode the engine runs (net/stpMode → stpIsMst): EOS with no mode is MSTP, its default; an EOS MST bridge is root of MST instances, not VLANs */
+  .add('show spanning-tree summary',(c:Any)=>{const n=A.extOf(c.d);const d=n.stpDefaults??{};const md=stpModeName(c.d);const st=(c.rt as Any)?.stp?.(c.b) as {rootBridge:Record<string,string>}|undefined;const rv=Object.entries(st?.rootBridge??{}).filter(([,id])=>id===c.d.id).map(([v])=>Number(v));
+   const rootFor=md==='mstp'?[...new Set(rv.map(v=>stpPriority(c.d,v).inst))].sort((x,y)=>x-y).map(i=>`MST${i}`):rv.map(v=>`VLAN${String(v).padStart(4,'0')}`);
+   return ok([`Switch is in ${md} mode`,`Root bridge for: ${rootFor.length?rootFor.join(', '):'none'}`,`EtherChannel misconfig guard            is enabled`,`Extended system ID                      is enabled`,`Portfast Default                        is ${d.portfast?'enabled':'disabled'}`,`PortFast BPDU Guard Default             is ${d.bpduguard?'enabled':'disabled'}`,`Portfast BPDU Filter Default            is disabled`,`Loopguard Default                       is ${d.loopguard?'enabled':'disabled'}`,`UplinkFast                              is disabled`,`BackboneFast                            is disabled`,'Configured Pathcost method used is short'].join('\n'));});
  // ---------------- SPAN
  const span=(c:Any,id:number,fn:(s:Any)=>string|void)=>edit(c,(n:Any)=>{n.span??=[];let s=n.span.find((x:Any)=>x.session===id);if(!s){s={session:id,sources:[]};n.span.push(s);}return fn(s);});
  confG.add('monitor session <N> source interface <LINE>',(c:Any,a:string[])=>{let t=a[1].trim();let dir='both';const m=t.match(/\s+(rx|tx|both)$/);if(m){dir=m[1];t=t.slice(0,-m[0].length);}const ps=A.resolveRange(c.d,t.replace(/\s*-\s*/g,'-').replace(/\s*,\s*/g,','));if(!ps?.length)return ok(caretFor(c,c.raw.indexOf('interface')+10));return spanSrc(c,[a[0],ps],dir);})
