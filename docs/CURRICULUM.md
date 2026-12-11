@@ -15,7 +15,7 @@ These are curriculum areas, not claims that every topic has a complete lab. The 
 
 | Chapter | Practice already available | Expand next |
 |---|---|---|
-| Day one | Cables and ports, IP addressing, ping, switching, routing, DHCP, saving, repairing an address fault | Read the first ARP exchange and contrast Ethernet carrier with IP reachability. |
+| Day one | Cables and ports, IP addressing, ping, switching, routing, DHCP, saving, repairing an address fault, ARP & default-gateway troubleshooting | Diagnose a wrong subnet mask vs. a wrong gateway without hints. |
 | Home | ISP handoff, Wi-Fi, guest separation | Diagnose DNS vs. IP connectivity; test a guest isolation failure. |
 | Small office | VLANs, 802.1Q, device access, ACLs | Tie a least-privilege policy to allowed and denied traffic and document the evidence. |
 | Campus | Spanning tree, link aggregation, gateway redundancy, dual ISPs | Compare vendor behavior from the same initial topology; verify recovery as well as failover. |

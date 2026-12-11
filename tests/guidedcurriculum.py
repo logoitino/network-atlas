@@ -12,6 +12,7 @@ with sync_playwright() as p:
         expect(path).to_be_visible()
         expect(path.get_by_role('button', name='Next: What is a network? ▸')).to_be_visible()
         expect(path.get_by_role('list', name='Day one checklist')).to_be_visible()
+        expect(path.get_by_role('button', name='Follow ARP and your default gateway', exact=True)).to_be_visible()
         expect(path.get_by_text('After Day one: Home', exact=True)).to_be_visible()
         chapter = path.locator('summary').filter(has_text='Expert')
         chapter.focus()

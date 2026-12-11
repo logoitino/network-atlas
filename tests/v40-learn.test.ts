@@ -13,7 +13,7 @@ import {SCENARIO_IDS} from '../src/planner/index.ts';
 test('why layer: every topic explained at three depths with a "what if you didn\'t"; depth changes the explanation',()=>{
  for(const w of WHY)for(const l of ['beginner','intermediate','expert'] as const){const x=whyFor(w.topic,l)!;assert.ok(x.why.length>20&&x.whatIf.length>10&&x.whatIf!=='—',`${w.topic}/${l}`);}
  assert.notEqual(whyFor('ospf','beginner')!.why,whyFor('ospf','expert')!.why);assert.match(whyFor('ospf','beginner')!.why,/maps/);assert.match(whyFor('ospf','expert')!.why,/LSA/);
- assert.deepEqual(topicsIn('standby 10 priority 110').slice(0,1),['hsrp']);assert.ok(topicsIn('channel-group 1 mode active').includes('etherchannel'));
+ assert.deepEqual(topicsIn('standby 10 priority 110').slice(0,1),['hsrp']);assert.ok(topicsIn('channel-group 1 mode active').includes('etherchannel'));assert.ok(topicsIn('arp -a').includes('arp'));
  const phys=WHY.filter(w=>w.kind==='physical').map(w=>w.topic);for(const t of ['cable-category','fiber-type','patch-panel','labels','ab-power','cable-management','airflow','grounding','optic-reach'])assert.ok(phys.includes(t as never),t);
 });
 
@@ -42,8 +42,8 @@ test('protocol lab: every option configures cleanly through the CLI, the recomme
  assert.ok(labQuiz().length>=16);
 });
 
-test('day one: eleven lessons from "what is a network" to first repair, each starts unfinished and assisted changes satisfy the checks; the ladder recommends what is next',()=>{
- assert.equal(DAY_ONE.length,11);assert.equal(DAY_ONE[0].title,'What is a network?');assert.ok(DAY_ONE.some(l=>/first ping/i.test(l.title)));
+test('day one: twelve lessons from "what is a network" to ARP & gateway repair, each starts unfinished and assisted changes satisfy the checks; the ladder recommends what is next',()=>{
+ assert.equal(DAY_ONE.length,12);assert.equal(DAY_ONE[0].title,'What is a network?');assert.ok(DAY_ONE.some(l=>/first ping/i.test(l.title)));
  for(const l of DAY_ONE){const h=dayOneHowTo(l.id),b=h.start!();assert.ok(l.win&&l.intro,l.id);
   assert.ok(h.steps.some(s=>!s.check!(b).ok)||h.steps.every(s=>s.onDemand),`${l.id}: something left to do`);
   const r=assistRest(h,initProgress(h,b),b);assert.deepEqual(h.steps.filter(s=>!s.check!(r.board).ok).map(s=>s.check!(r.board).detail),[],l.id);}

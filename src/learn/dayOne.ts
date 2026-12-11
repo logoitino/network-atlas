@@ -95,6 +95,29 @@ export const DAY_ONE:Lesson[]=[
      const src=a.net?.host,dst=z.net?.host;if(src?.mode!=='static'||src.ip!=='192.168.1.10'||src.mask!=='255.255.255.0'||dst?.mode!=='static'||dst.ip!=='192.168.1.11'||dst.mask!=='255.255.255.0')return {ok:false,detail:'Use 192.168.1.10/24 on PC1 and 192.168.1.11/24 on PC2. Each needs its own address.'};
      if(b.devices.length!==2||b.cables.length!==1||!linkUp(b,a,z))return {ok:false,detail:'Use the two original computers connected by one working Ethernet cable.'};
      return ok(reach(b,a.id,dst.ip),'PC1 received a ping reply from PC2 (192.168.1.11).','No reply from PC2. Check power, the cable, and both IPv4 settings.');}}]},
+ {id:'arp-gateway',n:12,title:'Follow ARP and your default gateway',intro:'PC1 can reach its local router (192.168.1.1), but cannot reach PC2 (192.168.2.10) across the router. See how ARP finds a local MAC address, fix PC1’s default gateway, and verify the routed reply.',win:'You separated local Ethernet/ARP delivery from routed IP forwarding — and saw why PC1’s ARP table holds the router’s MAC, not PC2’s.',terms:['ARP','MAC address','default gateway','routing'],
+  start:()=>board([
+   host('pc1','PC1',180,340,'192.168.1.10','255.255.255.0','192.168.1.254'),
+   dev('sw1','switch','SW1',360,340),
+   {...dev('r1','router','R1',550,180),disabled:[],net:{ipRouting:true,ifaces:{Cu1:{ip:'192.168.1.1',mask:'255.255.255.0'},Cu2:{ip:'192.168.2.1',mask:'255.255.255.0'}}}},
+   host('pc2','PC2',740,340,'192.168.2.10','255.255.255.0','192.168.2.1'),
+  ],[
+   wire('arp-pc1-sw1','pc1','Cu1','sw1','Cu1','cat6-ethernet'),
+   wire('arp-sw1-r1','sw1','Cu2','r1','Cu1','cat6-ethernet'),
+   wire('arp-r1-pc2','r1','Cu2','pc2','Cu1','cat6-ethernet'),
+  ]),
+  steps:[S('arp-gateway',0,'Point PC1 at the real default gateway (192.168.1.1)','Before sending a packet to another subnet, PC1 checks its subnet mask: 192.168.2.10 is not in 192.168.1.0/24, so PC1 uses ARP (RFC 826) to ask for its default gateway’s MAC address. Right now PC1 asks for 192.168.1.254 — which nobody owns — even though R1 answers locally at 192.168.1.1.',['Confirm local delivery works first: PC1 → Desktop → Command Prompt → ping 192.168.1.1, then run arp -a to see R1’s MAC.','Compare PC1’s default gateway (192.168.1.254) with R1’s LAN address (192.168.1.1).','Select PC1 → Desktop → IP Configuration → set Default gateway to 192.168.1.1 (keep 192.168.1.10 and mask 255.255.255.0).'],
+   b=>{const d=pcs(b).find(p=>p.id==='pc1'),h=d?.net?.host;return ok(h?.mode==='static'&&h.ip==='192.168.1.10'&&h.mask==='255.255.255.0'&&h.gateway==='192.168.1.1','PC1 now uses 192.168.1.1 as its default gateway. Now verify the routed path.',`PC1 currently has gateway ${h?.gateway||'none'} (address ${h?.ip??'unset'}). Set PC1 to 192.168.1.10 / 255.255.255.0 with default gateway 192.168.1.1.`);},
+   b=>setIp(b,pcs(b).find(p=>p.id==='pc1'),'192.168.1.10','192.168.1.1'),{kind:'tab',deviceId:'pc1',tab:'desktop'},{topics:['arp','gateway'],requiresCheck:true}),
+   {id:'day1:arp-gateway:1',phase:'arp-gateway',title:'Verify the routed ping and inspect ARP',why:'As a packet crosses R1, the IP header stays 192.168.1.10 → 192.168.2.10 while the Ethernet frame header is rewritten at each hop. That is why PC1’s ARP table only stores 192.168.1.1 (its local next hop), never PC2’s MAC.',do:{ui:['Select Check to send a routed test ping from PC1 to PC2 (192.168.2.10).','Try it yourself: PC1 → Desktop → Command Prompt → ping 192.168.2.10, then run arp -a and notice only 192.168.1.1 appears.']},target:{kind:'tab',deviceId:'pc1',tab:'desktop'},
+    expect:'A routed reply from PC2 (192.168.2.10) through R1 (192.168.1.1).',onDemand:true,requiresCheck:true,topics:['arp','verify'],source:'howto',
+    check:b=>{const a=pcs(b).find(p=>p.id==='pc1'),z=pcs(b).find(p=>p.id==='pc2'),sw=kind(b,'switch').find(x=>x.id==='sw1'),r=kind(b,'router').find(x=>x.id==='r1');
+     if(!a||!z||!sw||!r)return {ok:false,detail:'All four original devices (PC1, SW1, R1, PC2) are needed. Reopen the lesson from the learning path to restore the lab.'};
+     const src=a.net?.host,dst=z.net?.host;
+     if(src?.mode!=='static'||src.ip!=='192.168.1.10'||src.mask!=='255.255.255.0'||src.gateway!=='192.168.1.1'||dst?.mode!=='static'||dst.ip!=='192.168.2.10'||dst.mask!=='255.255.255.0'||dst.gateway!=='192.168.2.1')return {ok:false,detail:'Keep PC1 at 192.168.1.10/24 (gateway 192.168.1.1) and PC2 at 192.168.2.10/24 (gateway 192.168.2.1).'};
+     if(!routerIp(b,'192.168.1.1')||!routerIp(b,'192.168.2.1'))return {ok:false,detail:'R1 must keep 192.168.1.1 and 192.168.2.1 on its two router ports.'};
+     if(b.devices.length!==4||b.cables.length!==3||!linkUp(b,a,sw)||!linkUp(b,sw,r)||!linkUp(b,r,z))return {ok:false,detail:'Keep the original routed topology: PC1 → SW1 → R1 → PC2 with all three Ethernet links up.'};
+     return ok(reach(b,a.id,dst.ip),'PC1 received a routed reply from PC2 (192.168.2.10) via R1 (192.168.1.1).','No routed reply from PC2. Check PC1’s gateway, R1’s ports, and all three links.');}}]},
 ];
 /** The board a lesson starts from: earlier lessons completed, unless it needs its own controlled fault. */
 export function dayOneStart(lessonId:string):Board{

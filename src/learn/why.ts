@@ -13,7 +13,7 @@ import {citesFor,type Cite} from './citations.ts';
 export type WhyTopic=
  |'cable-category'|'fiber-type'|'optic-reach'|'patch-panel'|'labels'|'ab-power'|'cable-management'|'airflow'|'grounding'|'console'|'poe'|'rack-placement'
  |'vlan'|'trunk'|'native-vlan'|'stp'|'portfast'|'hsrp'|'etherchannel'|'nat'|'acl'|'dhcp'|'dhcp-relay'|'dns'|'ssh'|'svi'|'router-on-a-stick'
- |'network'|'switch'|'router'|'firmware'|'verify'|'static-route'|'default-route'|'floating-static'|'rip'|'ospf'|'eigrp'|'bgp'|'ecmp'|'vxlan'|'ssid'|'guest-isolation'|'qos'|'ipsec'|'sdwan'|'save-config'|'ip-address'|'gateway'
+ |'network'|'switch'|'router'|'firmware'|'verify'|'static-route'|'default-route'|'floating-static'|'rip'|'ospf'|'eigrp'|'bgp'|'ecmp'|'vxlan'|'ssid'|'guest-isolation'|'qos'|'ipsec'|'sdwan'|'save-config'|'ip-address'|'gateway'|'arp'
  |'bgp-attributes'|'route-reflector'|'next-hop-self'|'vrf'|'rd-rt'|'mpls-ldp'|'mp-bgp'|'dot1x'|'mab'|'radius'|'nac-vlans'|'igmp'|'igmp-snooping'|'pim-sm'|'rpf';
 type Depth={why:string;whatIf:string};
 export type WhyEntry={topic:WhyTopic;title:string;kind:'physical'|'network';beginner:Depth;intermediate:Depth;expert:Depth;/** glossary term / exercise to open for more */more?:string;
@@ -153,6 +153,10 @@ export const WHY:WhyEntry[]=[
   ['The gateway is the door out of your local network — usually the router.','Without it, you can talk to neighbours but not to the internet or other networks.'],
   ['Hosts send anything outside their subnet to the gateway\'s MAC; the gateway routes it on.','A wrong gateway sends traffic to a device that can\'t route — local works, everything else fails.'],
   ['Make the gateway redundant (HSRP/VRRP virtual IP) so a router failure does not strand hosts that cache one MAC.','A single physical gateway is a single point of failure for the whole VLAN.']),
+ W('arp','Why ARP (IP to MAC address)','network',
+  ['Ethernet delivers frames on your local network by hardware (MAC) address, not IP. ARP asks the local network "who has this IP?" so your PC knows which MAC to send the frame to.','Without an ARP reply, your PC cannot build an Ethernet frame and the packet never leaves the port.'],
+  ['ARP (RFC 826) resolves an IPv4 next hop on the same broadcast domain to a 48-bit MAC address. For remote subnets, a host ARPs for its default gateway — never for the distant server — because routers rewrite the Layer-2 header at every hop.','A wrong gateway IP means ARP asks for an address nobody owns: local pings work, while routed traffic fails with no ARP reply (Destination host unreachable).'],
+  ['ARP broadcasts stay within a Layer-2 domain (with proxy ARP under RFC 1027, a router answers locally with its own MAC rather than forwarding the broadcast). Use gratuitous ARP on failover to update stale neighbor caches, and Dynamic ARP Inspection (DAI) backed by DHCP snooping to protect Layer-2 access segments from spoofing.','Unchecked ARP spoofing redirects VLAN traffic through an attacker (MITM), stale caches blackhole failover traffic, and oversized L2 domains burn CPU on broadcast floods.']),
  W('vlan','Why VLANs','network',
   ['A VLAN splits one switch into separate groups, like walls between rooms.','Everyone shares one big room: guests see staff PCs, and a problem anywhere is felt everywhere.'],
   ['Each VLAN is its own broadcast domain and subnet; traffic between VLANs must go through a router or firewall, where you apply policy.','Flat networks spread broadcasts and malware, and you cannot filter staff from guests or cameras.'],
@@ -316,7 +320,7 @@ const RULES:[RegExp,WhyTopic][]=[
  [/router ospf|\bOSPF\b/i,'ospf'],[/router eigrp|\bEIGRP\b/i,'eigrp'],[/router rip|\bRIP\b/i,'rip'],[/router bgp|\bBGP\b|\beBGP\b|\biBGP\b/i,'bgp'],[/maximum-paths|\bECMP\b/i,'ecmp'],[/vxlan|\bvni\b|evpn/i,'vxlan'],
  [/ip route 0\.0\.0\.0 0\.0\.0\.0 \S+ \d+|floating|backup default/i,'floating-static'],[/ip route 0\.0\.0\.0|default route|default-gateway/i,'default-route'],[/ip route /i,'static-route'],
  [/crypto|ipsec|phase1|tunnel protection|\bVPN\b/i,'ipsec'],[/system sdwan|SD-WAN|ip sla|route-map .*verify-availability/i,'sdwan'],[/policy-map|service-policy|\bDSCP\b|priority percent|\bQoS\b/i,'qos'],
- [/firmware|software upgrade|image|release/i,'firmware'],[/^verify|\bverify\b|acceptance|burn-in/i,'verify'],[/\bSSID\b|Wi-Fi|wlan/i,'ssid'],[/guest/i,'guest-isolation'],[/copy running-config|write memory|\bsave\b/i,'save-config'],[/ip address|static address|get an address/i,'ip-address'],
+ [/firmware|software upgrade|image|release/i,'firmware'],[/^verify|\bverify\b|acceptance|burn-in/i,'verify'],[/\bSSID\b|Wi-Fi|wlan/i,'ssid'],[/guest/i,'guest-isolation'],[/copy running-config|write memory|\bsave\b/i,'save-config'],[/ip address|static address|get an address/i,'ip-address'],[/\barp\b|arp -a|show ip arp/i,'arp'],
  [/\bCat ?6A?\b|\bCat ?5e\b|copper|horizontal/i,'cable-category'],[/\bOM[34]\b|\bOS2\b|fiber|fibre|\bMPO\b|\bLC\b/i,'fiber-type'],[/optic|transceiver|\bSFP|\bQSFP|\bDAC\b|\bAOC\b/i,'optic-reach'],
  [/patch panel|keystone|patch cord/i,'patch-panel'],[/label/i,'labels'],[/\bPDU\b|\bPSU\b|A\/B|power feed|power cord/i,'ab-power'],[/cable manager|dress|velcro/i,'cable-management'],
  [/blank|airflow|containment|hot aisle|cold aisle/i,'airflow'],[/ground|bond|TMGB|TGB|SBB/i,'grounding'],[/console/i,'console'],[/\bPoE\b/i,'poe'],[/mount|rack unit|\bU\d+\b|rails?/i,'rack-placement'],
