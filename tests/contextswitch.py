@@ -5,7 +5,11 @@ A2) the same with the dock popped out; A3) the same with Path, lengths & budgets
 B) the top-bar Learn ▾ ▸ Guided exercises catalog: the exercise opens with no dock (a dock saved on Test & tools comes back closed);
 C) File ▸ New workspace clears the dock and the armed Automatic cable; D) File ▸ New project… and back: no dock;
 E) Data Center view: armed tools and the Path panel go, the dock may stay (a view switch is light);
-F) guard: in Simulation mode, loading a lab keeps the Simulation dock."""
+F) guard: in Simulation mode, loading a lab keeps the Simulation dock.
+Follow-up, one toolbox in front ("whatever the next toolbox i open"): G) Path over the certifier ends above the docked dock, and
+reopening the certifier puts Path away (1440 and 1280); H) How-to then the certifier: both visible; I) Explain ⇄ OSI; J) Traffic → OSI;
+K) a popped-out dock is minimized for Path and comes back floating; K2) not the Simulation dock in Simulation mode; L) a running
+exercise then the certifier: both visible; N) the Academy closes for Path and its ticket is still there when it reopens."""
 import re, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -33,6 +37,19 @@ def exercise_in_front(pg, why):
       for(const sel of ['header','.lg-body']){const e=g.querySelector(sel);if(!e){bad.push('missing '+sel);continue;}const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+Math.min(r.height/2,200);
         const at=document.elementFromPoint(x,y);if(!at||!g.contains(at))bad.push(sel+' covered by '+(at?at.className||at.tagName:'nothing'));}return bad}""")
     assert not hits, (why, hits)
+
+def uncovered(pg, sel, why):
+    """the centre of the element's first visible part is the element itself, not a panel over it"""
+    bad = pg.evaluate("""s=>{const g=document.querySelector(s);if(!g)return 'missing';const r=g.getBoundingClientRect();if(!r.width)return 'hidden';
+      const x=r.left+r.width/2,y=r.top+Math.min(r.height/2,60),at=document.elementFromPoint(x,y);return at&&g.contains(at)?'':'covered by '+(at?(at.className.baseVal??at.className)||at.tagName:'nothing')}""", sel)
+    assert not bad, (why, sel, bad)
+
+def above_dock(pg, sel, why):
+    gap = pg.evaluate("""s=>{const g=document.querySelector(s),d=document.querySelector('main.builder .bottom-dock');if(!g||!d)return 'missing';
+      return d.getBoundingClientRect().top-g.getBoundingClientRect().bottom}""", sel)
+    assert gap != 'missing' and gap >= -1, (why, sel, 'ends above the docked dock', gap)
+
+def certifier_region(pg): return pg.get_by_role('region', name='Cable certifier')
 
 def open_panel(L):
     L.menu('Learn'); L.page.locator('.menu-list').last.get_by_role('menuitem', name=re.compile(r'^Guided exercises')).click(); L.page.wait_for_timeout(400)
@@ -128,6 +145,74 @@ with sync_playwright() as p:
     assert pg.locator(DOCK).count() == 1 and pg.locator(sel).inner_text().startswith('Simulation'), 'F: the Simulation dock stays'
     errors += L.errors; ctx.close()
 
+    # G) certifier (docked) → Path: Path is in front and ends above the dock, the certifier stays visible; certifier again → Path goes
+    for vw, vh in ((1440, 900), (1280, 800)):
+        ctx, pg, L = fresh(); pg.set_viewport_size({'width': vw, 'height': vh}); pg.wait_for_timeout(300); certifier(L)
+        L.menu('Analyze', 'Path, lengths & budgets…'); pg.wait_for_timeout(400)
+        assert pg.locator('main.builder .path-host').count() == 1, f'G {vw}: Path opened'
+        above_dock(pg, 'main.builder .path-host', f'G {vw}'); uncovered(pg, 'main.builder .path-host', f'G {vw}')
+        expect(certifier_region(pg)).to_be_visible(); uncovered(pg, f'{DOCK} .bd-body', f'G {vw}: the certifier is not under Path')
+        certifier(L); assert pg.locator('main.builder .path-host').count() == 0, f'G {vw}: opening the certifier puts Path away'
+        errors += L.errors; ctx.close()
+
+    # H) How-to library → certifier: a learning panel stays, above the dock; the certifier is uncovered
+    ctx, pg, L = fresh(); L.menu('Learn', 'How-to guides…'); pg.wait_for_timeout(400); certifier(L)
+    expect(pg.get_by_role('region', name='How-to guides')).to_be_visible(); above_dock(pg, 'main.builder .path-host', 'H')
+    uncovered(pg, f'{DOCK} .bd-body', 'H'); errors += L.errors; ctx.close()
+
+    # I) Explain this cable → ⌥O: OSI in front (Explain and OSI share the top-left box); and the reverse
+    def explain_cable(pg):
+        cab = pg.locator('g.direct-link').first; cb = cab.locator('path.cable-route').first.bounding_box()
+        pg.mouse.move(5, 5); cab.dispatch_event('contextmenu', {'clientX': cb['x'] + cb['width'] / 2, 'clientY': cb['y'] + cb['height'] / 2, 'button': 2})
+        pg.get_by_role('menuitem', name='Explain this cable').click(); pg.wait_for_timeout(300)
+        expect(pg.get_by_role('dialog', name='Connection explainer')).to_be_visible()
+    ctx, pg, L = fresh(); explain_cable(pg); pg.evaluate('document.activeElement&&document.activeElement.blur()'); pg.keyboard.press('Alt+o'); pg.wait_for_timeout(400)
+    expect(pg.get_by_role('dialog', name='OSI layers')).to_be_visible(); uncovered(pg, '.osi-lens', 'I')
+    assert pg.get_by_role('dialog', name='Connection explainer').count() == 0, 'I: OSI puts Explain away'
+    explain_cable(pg); assert pg.get_by_role('dialog', name='OSI layers').count() == 0, 'I: Explain puts OSI away'
+    errors += L.errors; ctx.close()
+
+    # J) Traffic → OSI (the v33 pair, now through frontFor)
+    ctx, pg, L = fresh(); pg.evaluate('document.activeElement&&document.activeElement.blur()'); pg.keyboard.press('Alt+t'); pg.wait_for_timeout(300)
+    expect(pg.get_by_role('dialog', name='Traffic generator')).to_be_visible(); pg.keyboard.press('Alt+o'); pg.wait_for_timeout(300)
+    expect(pg.get_by_role('dialog', name='OSI layers')).to_be_visible(); assert pg.get_by_role('dialog', name='Traffic generator').count() == 0, 'J'
+    errors += L.errors; ctx.close()
+
+    # K) popped-out certifier → Path: the floating dock (z 40) is minimized, Path is uncovered; restoring brings it back floating
+    ctx, pg, L = fresh(); certifier(L); pg.locator(DOCK).get_by_role('button', name='Pop out the bottom dock').click(); pg.wait_for_timeout(300)
+    L.menu('Analyze', 'Path, lengths & budgets…'); pg.wait_for_timeout(400)
+    assert pg.locator(DOCK).get_attribute('data-dock-mode') == 'minimized', 'K: the floating dock is minimized'
+    uncovered(pg, 'main.builder .path-host', 'K'); above_dock(pg, 'main.builder .path-host', 'K: clear of the minimized tab strip')
+    pg.locator(DOCK).get_by_role('button', name='Restore the bottom dock').click(); pg.wait_for_timeout(300)
+    assert pg.locator(DOCK).get_attribute('data-dock-mode') == 'floating', 'K: restore puts it back where it was'
+    # checker NO-GO 1: the dock remounts with the old minimize count; reopening it (⌘J) must not minimize it again
+    pg.locator(DOCK).get_by_role('button', name='Close the bottom dock').click(); pg.wait_for_timeout(300); assert pg.locator(DOCK).count() == 0
+    pg.evaluate('document.activeElement&&document.activeElement.blur()'); pg.keyboard.press('ControlOrMeta+j'); pg.wait_for_timeout(400)
+    assert pg.locator(DOCK).get_attribute('data-dock-mode') == 'floating', 'K: a reopened dock comes back floating, not minimized'
+    errors += L.errors; ctx.close()
+
+    # K2 guard) Simulation mode: a floating Simulation dock stays floating when Path opens
+    ctx, pg, L = fresh(); pg.get_by_role('button', name='Simulation', exact=True).last.click(); pg.wait_for_timeout(500)
+    pg.locator(DOCK).get_by_role('button', name='Pop out the bottom dock').click(); pg.wait_for_timeout(300)
+    L.menu('Analyze', 'Path, lengths & budgets…'); pg.wait_for_timeout(400)
+    assert pg.locator(DOCK).get_attribute('data-dock-mode') == 'floating', 'K2: the Simulation dock stays'
+    errors += L.errors; ctx.close()
+
+    # L) a running exercise → certifier: the exercise panel stays and ends above the dock; the certifier is uncovered
+    ctx, pg, L = fresh(); start_first_exercise(L); certifier(L)
+    expect(pg.get_by_role('dialog', name='Exercise panel')).to_be_visible(); above_dock(pg, '.lab-guide', 'L')
+    uncovered(pg, f'{DOCK} .bd-body', 'L'); errors += L.errors; ctx.close()
+
+    # N) Academy ticket → Path: the Academy closes like any panel; reopening it shows the same running ticket
+    ctx, pg, L = fresh(); L.menu('Learn', 'Troubleshooting Academy — tickets, coach, review…'); pg.wait_for_timeout(700)
+    host = pg.locator('.learn-host-wrap.academy-host'); host.get_by_role('button', name=re.compile('My PC says no network')).click(); pg.wait_for_timeout(1500)
+    expect(host).to_contain_text('0 commands'); L.menu('Analyze', 'Path, lengths & budgets…'); pg.wait_for_timeout(500)
+    assert host.count() == 0, 'N: Path puts the Academy away'; uncovered(pg, 'main.builder .path-host', 'N')
+    L.menu('Learn', 'Troubleshooting Academy — tickets, coach, review…'); pg.wait_for_timeout(700)
+    expect(host).to_contain_text('0 commands'); expect(host).to_contain_text(re.compile(r'\d+:\d\d'))
+    assert pg.locator('main.builder .path-host:not(.learn-host-wrap)').count() == 0, 'N: the Academy puts Path away'
+    errors += L.errors; ctx.close()
+
     assert not errors, errors
     b.close()
-print('Context switch: exercise (docked, floating, Path open, catalog), New workspace, New project, Data Center, Simulation guard: passed')
+print('Context switch: exercise (docked, floating, Path open, catalog), New workspace, New project, Data Center, Simulation guard; one toolbox in front: Path over the dock (1440/1280), How-to + certifier, Explain ⇄ OSI, Traffic → OSI, floating dock minimized and restored, Simulation guard, exercise + certifier, Academy ticket kept: passed')

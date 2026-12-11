@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useMemo,useState} from 'react';
 import type {Board} from '../board';
 import type {LearnerLevel} from '../learn/levels';
 import {TICKETS,ticket,startTicket,causeChoices,identify,repairChoices,applyRepair,checkSolved,coachQuestions,answerCoach,hint,review,completeTicket,dueDrills,answerDrill,nextTicket,levelOf,BADGES,METHODS,emptyAcademy,recordCommand,
@@ -12,20 +12,31 @@ type Props={board:Board;level?:LearnerLevel;progress?:AcademyProgress;onProgress
  /** highlight a device (Show me) */onShow?:(deviceId:string)=>void;
  /** subscribe to CLI / host commands the learner types (for scoring) — return an unsubscribe */onCommands?:(cb:(device:string,line:string)=>void)=>()=>void;onClose?:()=>void};
 const TIERS:Tier[]=['beginner','intermediate','advanced','expert'];
+type Run={id:string;session:Session;faultIds:Record<string,string>;broken:Board}|null;
+/* Task 0 follow-up (Ian, 2026-12-10): opening another panel or tool closes the Academy like any panel, so a ticket in progress
+   lives here, outside the component, and comes back when the Academy reopens (one Academy is mounted at a time). */
+const kept:{run:Run;saved:{entry:string}|null;rev:Review|null;mine:string;earned:string[]}={run:null,saved:null,rev:null,mine:'',earned:[]};
+/** a new board (exercise, lab, File ▸ New / Open, project) leaves the ticket behind: Builder's dismissToolboxes calls this */
+export function forgetTicket(){Object.assign(kept,{run:null,saved:null,rev:null,mine:'',earned:[]});shown?.(null);} /* an open Academy goes back to its ticket board too */
+/* commands count for the running ticket while the Academy is closed too (checker NO-GO: Inspect, Path, OSI… now close it): one
+   subscription for the app's life, recording into `kept`; the mounted Academy, if any, mirrors it through `shown` */
+let tracking=false,shown:((r:Run)=>void)|null=null;
+function track(on?:(cb:(device:string,line:string)=>void)=>()=>void){if(!on||tracking)return;tracking=true;
+ on((d,l)=>{const r=kept.run;if(r&&!r.session.fixedAt){kept.run={...r,session:recordCommand(r.session,d,l)};shown?.(kept.run);}});}
 const mmss=(s:number)=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
 /** v43 Troubleshooting Academy: pick a ticket, investigate on the real board, answer the coach, name the cause, repair,
     verify, then read the post-incident review and save your lesson. */
 export function Academy({board,level='beginner',progress,onProgress,onBoard,onShow,onCommands,onClose}:Props){
  const p=progress??emptyAcademy();
- const [run,setRun]=useState<{id:string;session:Session;faultIds:Record<string,string>;broken:Board}|null>(null);
- const [saved,setSaved]=useState<{entry:string}|null>(null);
- const [now,setNow]=useState(Date.now()),[msg,setMsg]=useState<{text:string;ok?:boolean}|null>(null),[rev,setRev]=useState<Review|null>(null),[mine,setMine]=useState(''),[earned,setEarned]=useState<string[]>([]),[drill,setDrill]=useState<{d:QuickDrill;picked?:number}|null>(null);
+ const [run,setRun]=useState<Run>(()=>kept.run);
+ const [saved,setSaved]=useState<{entry:string}|null>(()=>kept.saved);
+ const [now,setNow]=useState(Date.now()),[msg,setMsg]=useState<{text:string;ok?:boolean}|null>(null),[rev,setRev]=useState<Review|null>(()=>kept.rev),[mine,setMine]=useState(()=>kept.mine),[earned,setEarned]=useState<string[]>(()=>kept.earned),[drill,setDrill]=useState<{d:QuickDrill;picked?:number}|null>(null);
  const t=run?ticket(run.id)!:undefined;
  /* XP, streak, badges and the journal entry are saved the moment a ticket ends (solved or given up) — Back never loses them */
  const finish=(tk:Ticket,ses:Session,rv:Review)=>{if(saved)return;const r=completeTicket(p,tk,ses,rv.score,{questions:qs});onProgress(r.progress);setSaved({entry:r.progress.journal[r.progress.journal.length-1].id});setEarned(r.earned.length?r.earned:['__saved']);if(r.levelUp)setMsg({text:mentor('level-up',{title:r.levelUp},level).text,ok:true});};const qs=useMemo(()=>t&&run?coachQuestions(t,run.broken):[],[t,run?.broken]);// eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!run||run.session.fixedAt)return;const h=window.setInterval(()=>setNow(Date.now()),1000);return()=>window.clearInterval(h);},[run]);
- const runRef=useRef(run);runRef.current=run;
- useEffect(()=>onCommands?.((d,l)=>{const r=runRef.current;if(r&&!r.session.fixedAt)setRun({...r,session:recordCommand(r.session,d,l)});}),[onCommands]);
+ useEffect(()=>{Object.assign(kept,{run,saved,rev,mine,earned});},[run,saved,rev,mine,earned]);
+ useEffect(()=>{track(onCommands);shown=setRun;return()=>{if(shown===setRun)shown=null;};},[onCommands]);
  const lv=levelOf(p.xp),due=dueDrills(p);
  const generate=(tier:Tier)=>{const g=generateTicket({tier,seed:p.runs.length+Date.now()%997});if(!g){setMsg({text:'Could not make an incident on this network — try another tier.'});return;}const b=startGenerated(g);setRun({id:g.ticket.id,session:b.session,faultIds:b.faultIds,broken:b.board});setRev(null);setMsg(null);setEarned([]);setSaved(null);setMine('');onBoard(b.board,`Ticket: ${g.ticket.title}`);};
  const start=(id:string)=>{const b=startTicket(id,Date.now(),p.runs.length);setRun({id,session:b.session,faultIds:b.faultIds,broken:b.board});setRev(null);setMsg(null);setEarned([]);setSaved(null);setMine('');onBoard(b.board,`Ticket: ${ticket(id)!.title}`);};

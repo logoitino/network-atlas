@@ -1,6 +1,6 @@
 # Plan: one toolbox in front (task 0 follow-up)
 
-_Planned 2026-12-10 by atlas-planner (Claude Code). Not built yet: it needs `src/Builder.tsx` and `src/builder-workflow.css`, which Metamate claimed at ~16:24 for World/curriculum work. Re-grep every line number before building: Builder.tsx had uncommitted edits when this was written._
+_Planned 2026-12-10 by atlas-planner (Claude Code). **Built 2026-12-10 evening** with Ian's calls below; the line numbers are from planning time. Changes from this plan, after the checker: every panel (Traffic, Inspect, Assistant, Explain, OSI, History too) ends above a docked dock; an instrument picked inside the dock keeps the panels; "from the dock" is a click or Enter/Space there, not a shortcut; the Academy keeps its ticket (and keeps counting commands) while closed, and a new board forgets it. Case M was dropped: Explain from an Events line opens the Explain card (ExplainLayer), not this panel._
 
 Ian's request, the part still open: "toolboxes automatically minimize or exit and shows … whatever the next toolbox i open". Context switches (exercise, lab, new, project…) are done (`c11db1e`, `src/ui/contextSwitch.ts`). This plan covers tool to tool.
 
@@ -39,7 +39,9 @@ Ian's request, the part still open: "toolboxes automatically minimize or exit an
 - Browser (`tests/contextswitch.py`, at 1440×900 and 1280×800): G) Path, then right-click a cable ▸ Test with ▸ certifier, so the certifier is uncovered; H) How-to, then the certifier; I) Explain, then ⌥O, so OSI is in front (and the reverse); J) Traffic, then OSI; K) popped-out certifier, then Path minimizes the dock, but a floating Simulation dock in Simulation mode stays; L) running exercise, then the certifier; M) Explain from an Events line in a floating dock leaves the dock.
 - Guarding tests: explain, uiaudit, simmode, toolbox, instruments, contextswitch, configure, swap, apple.
 
-## Decisions for Ian (before building)
+## Ian's decisions (2026-12-10, "let's do it")
+
+Answered: 1 lift, 2 minimize (restored to where it was), 3 close the Academy but keep its running ticket, 4 the strict rule. The original questions:
 
 1. The docked dock vs the right-side panels: lift the panels above the dock so both show (proposed), or close them.
 2. A floating dock when a panel opens: minimize it (proposed), or raise the panel above it.

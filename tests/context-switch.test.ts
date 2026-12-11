@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {TOOL_OVERLAYS,KEPT,LEARN_PANELS,dismissFor,nextExerciseLive,restoredDock,type SwitchKind} from '../src/ui/contextSwitch.ts';
+import {TOOL_OVERLAYS,KEPT,LEARN_PANELS,dismissFor,nextExerciseLive,restoredDock,FRONT_PANELS,TOOL_PANELS,LEARN_FRONT,frontFor,minimizeWin,restoreWin,type SwitchKind} from '../src/ui/contextSwitch.ts';
 
 const FULL:SwitchKind[]=['exercise','lab','new','open','project','guide','exercise-panel'];
 const src=readFileSync(new URL('../src/Builder.tsx',import.meta.url),'utf8');
@@ -101,4 +101,88 @@ test('a board switch that leaves the exercise behind closes the exercise panel; 
  for(const k of ['lab','new','open','project','guide','activity'] as SwitchKind[])assert.equal(dismissFor(k,st).closeExercisePanel,true,k);
  for(const k of ['exercise','exercise-panel','exercise-resume','view'] as SwitchKind[])assert.equal(dismissFor(k,st).closeExercisePanel,false,k);
  assert.match(fnBody('dismissToolboxes'),/if\(r\.closeExercisePanel&&guideOpen\)\{setGuideOpen\(false\);if\(exState\)setExState\(\{\.\.\.exState,open:false\}\);\}/);
+});
+
+/* Task 0 follow-up (Ian: "whatever the next toolbox i open"): opening a toolbox puts the others away so the new one is in front.
+   Ian's calls (2026-12-10, "let's do it"): the strict v33 rule (any tool panel closes every other one), panels sit above a docked
+   dock, a floating dock is minimized, and the Academy closes like any panel but keeps its running ticket. */
+const ST={dockOpen:true,dockMode:'docked' as const,dockTab:'events' as const,simMode:'realtime' as const,fromDock:false};
+test('opening a panel closes every other panel (tools and learning panels) and never itself',()=>{
+ for(const p of FRONT_PANELS){const r=frontFor(p,ST);assert.ok(!r.close.includes(p),p);
+  assert.deepEqual([...r.close].sort(),FRONT_PANELS.filter(k=>k!==p).sort(),p);}
+ for(const a of FRONT_PANELS)for(const b of FRONT_PANELS)if(a!==b)assert.equal(frontFor(a,ST).close.includes(b),frontFor(b,ST).close.includes(a),`${a}/${b} mutual`);
+ assert.ok(frontFor('osi',ST).close.includes('explain')&&frontFor('osi',ST).close.includes('inspect'),'OSI shares the top-left box with Explain and Inspect');
+ assert.ok(frontFor('unifi',ST).close.includes('path')&&frontFor('howto',ST).close.includes('path'),'path-host panels outside the old v33 list');
+});
+test('an instrument (or a dock tab opened from outside) closes the tool panels but keeps the learning panels',()=>{
+ for(const o of ['instrument','dock'] as const){const r=frontFor(o,ST);assert.deepEqual([...r.close].sort(),[...TOOL_PANELS].sort(),o);
+  for(const l of LEARN_FRONT)assert.ok(!r.close.includes(l),`${o} keeps ${l}`);assert.equal(r.minimizeDock,false,o);
+  /* checker NO-GO 5: picking another instrument in the dock's own picker is working in the dock, not opening a new toolbox */
+  assert.deepEqual(frontFor(o,{...ST,fromDock:true}).close,[],`${o} from inside the dock`);}
+});
+test('Builder.tsx: "from the dock" is a click in the dock, or Enter / Space on a dock control, never a shortcut typed while a dock tab has focus',()=>{
+ assert.match(src,/if\(e\.type==='keydown'&&\(e as KeyboardEvent\)\.key!=='Enter'&&\(e as KeyboardEvent\)\.key!==' '\)\{inDock\.current=false;return;\}/);
+});
+/* checker NO-GO 3: a kept Academy ticket belongs to the board it broke; any switch that brings a new board (other than the Academy's
+   own ticket board) forgets it, so "I fixed it — verify" never checks an old ticket against an unrelated board */
+test('board switches forget a kept Academy ticket; view and exercise-panel switches keep it',()=>{
+ const st={dockOpen:false,dockTab:'events' as const,simMode:'realtime' as const};
+ for(const k of ['exercise','lab','new','open','project','guide','activity'] as SwitchKind[])assert.equal(dismissFor(k,st).forgetTicket,true,k);
+ for(const k of ['view','exercise-panel','exercise-resume'] as SwitchKind[])assert.equal(dismissFor(k,st).forgetTicket,false,k);
+ assert.match(fnBody('dismissToolboxes'),/if\(r\.forgetTicket&&!academyOwn\.current\)forgetTicket\(\);/);
+ assert.match(src,/onBoard=\{\(b,m\)=>\{academyOwn\.current=true;try\{replace\(b,m\);\}finally\{academyOwn\.current=false;\}\}\}/);
+});
+test('a floating dock is minimized for a new panel; docked, opened-from-the-dock and the Simulation tab in Simulation are not',()=>{
+ assert.equal(frontFor('path',{...ST,dockMode:'floating'}).minimizeDock,true);
+ assert.equal(frontFor('howto',{...ST,dockMode:'floating'}).minimizeDock,true);
+ assert.equal(frontFor('path',ST).minimizeDock,false,'docked: the panels are lifted above it instead');
+ assert.equal(frontFor('explain',{...ST,dockMode:'floating',fromDock:true}).minimizeDock,false,'Explain from an Events line');
+ assert.equal(frontFor('path',{...ST,dockMode:'floating',dockTab:'sim',simMode:'simulation'}).minimizeDock,false);
+ assert.equal(frontFor('path',{...ST,dockMode:'floating',dockTab:'sim'}).minimizeDock,true,'the sim tab in Realtime is just a tab');
+ assert.equal(frontFor('path',{...ST,dockOpen:false,dockMode:'floating'}).minimizeDock,false,'a closed dock');
+});
+test('the exercise panel, Configure and the dock itself are never in a front-panel result',()=>{
+ for(const o of [...FRONT_PANELS,'instrument','dock'] as const)for(const k of frontFor(o,ST).close)assert.ok(!['guideOpen','workflow','sim','dock'].includes(k),`${o}→${k}`);
+});
+test('a dock minimized from floating comes back floating; from docked, docked',()=>{
+ const f={mode:'floating' as const,x:1,y:2,w:3,h:4};const m=minimizeWin(f);assert.equal(m.mode,'minimized');assert.equal(restoreWin(m).mode,'floating');assert.equal(restoreWin(m).x,1);
+ assert.equal(restoreWin(minimizeWin({...f,mode:'docked'})).mode,'docked');assert.equal(minimizeWin(m),m,'already minimized');
+ assert.equal(restoreWin({...f,mode:'minimized'}).mode,'docked','an old saved window without `back`');assert.equal(restoreWin(f),f);
+});
+test('Builder.tsx: the one-at-a-time effect uses frontFor before paint, and the dock is brought front by openInstrument / openDock',()=>{
+ const i=src.indexOf('const panelFlags:');assert.ok(i>=0);const flags=src.slice(i,src.indexOf('];',i));
+ for(const k of FRONT_PANELS)assert.match(flags,new RegExp(`\\['${k}',`),`panelFlags has ${k}`);
+ assert.match(src,/useLayoutEffect\(\(\)=>\{const open=panelFlags[^]*?frontFor\(top as FrontPanel,/);
+ assert.match(src,/function bringDockFront\(\)\{frontFor\('dock'/);
+ assert.match(src,/const openDock=\(t:DockTab\)=>\{bringDockFront\(\);/);
+ assert.match(fnBody('openInstrument'),/bringDockFront\(\)|openDock\(/);
+ assert.doesNotMatch(src,/learnPanelLast/,'the v44 how-to/learn pair is folded into the one rule');
+ assert.match(src,/minimize=\{dockMinimize\}/);
+ assert.doesNotMatch(src,/\.osi-panel/,'the class is .osi-lens');
+});
+test('BottomDock minimizes on the counter and restores to where it was; panels clear the docked dock; Academy keeps its ticket',()=>{
+ const bd=readFileSync(new URL('../src/ui/BottomDock.tsx',import.meta.url),'utf8');
+ /* checker NO-GO 1: the dock unmounts when closed and the counter never resets, so only a change after mount minimizes it */
+ assert.match(bd,/const minSeen=useRef\(minimize\);useEffect\(\(\)=>\{if\(minimize===minSeen\.current\)return;minSeen\.current=minimize;setWin\(w=>w\.mode==='floating'\?minimizeWin\(w\):w\);\},\[minimize\]\)/);
+ assert.doesNotMatch(bd,/mode:w\.mode==='minimized'\?'docked':'minimized'/,'double-clicking the tab strip uses the same restore rule');
+ assert.doesNotMatch(bd,/mode:'docked'\}:w\);\},\[restore\]/,'restore goes back to the saved mode');
+ const css=readFileSync(new URL('../src/builder-workflow.css',import.meta.url),'utf8');
+ assert.match(css,/\.path-host\{[^}]*bottom:calc\(10px \+ var\(--ws-below,0px\)\)/);
+ assert.match(css,/\.dnd-proc-host\{[^}]*bottom:calc\(10px \+ var\(--ws-below,0px\)\)/);
+ /* checker re-check 1: a bottom device tray sits under the dock, so the panels clear tray + dock (the tool rail's terms) */
+ assert.match(css,/\.lab-stage\.ws-on\.ws-tray-bottom:not\(\.ws-tray-collapsed\) \.scene\.full-canvas\{--ws-below:calc\(var\(--ws-tray\) \+ var\(--ws-dock,0px\)\)\}/);
+ assert.match(css,/\.lab-stage\.ws-on\.ws-tray-bottom\.ws-tray-collapsed \.scene\.full-canvas\{--ws-below:calc\(40px \+ var\(--ws-dock,0px\)\)\}/);
+ /* checker re-check 2: Traffic's cap matches its 144px bottom, so its top never goes above the stage */
+ assert.match(css,/\n\.traffic-panel\{position:absolute;[^}]*max-height:min\(56%,480px,calc\(100% - 154px - var\(--ws-dock,0px\)\)\)/);
+ /* checker NO-GO 4: Traffic and Inspect (z 7, drawn before the dock) went under it; the z 9 panels covered it */
+ for(const sel of ['inspect-panel','traffic-panel','explain-panel','planner','osi-lens','history-panel'])
+  assert.match(css,new RegExp(`\\n\\.${sel}\\{position:absolute;[^}]*var\\(--ws-(dock|below),0px\\)`),`${sel} ends above a docked dock`);
+ assert.match(css,/\n\.traffic-panel\{bottom:calc\(144px \+ var\(--ws-dock,0px\)\)\}/);
+ assert.doesNotMatch(readFileSync(new URL('../src/ui/system.css',import.meta.url),'utf8'),/\.osi-panel/);
+ const ac=readFileSync(new URL('../src/ui/Academy.tsx',import.meta.url),'utf8');
+ assert.match(ac,/useState<[^>]*>\(\(\)=>kept\.run\)/,'the running ticket survives the panel closing');
+ /* checker NO-GO 2: commands typed while the Academy is closed still count for the running ticket */
+ assert.match(ac,/function track\(on/);assert.match(ac,/kept\.run=\{\.\.\.r,session:recordCommand\(r\.session,d,l\)\}/);
+ assert.doesNotMatch(ac,/useEffect\(\(\)=>onCommands\?\.\(/,'no per-mount subscription that ends when the panel closes');
+ assert.match(ac,/export function forgetTicket\(\)/);
 });

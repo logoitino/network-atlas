@@ -85,7 +85,7 @@ import {impairActive,impairLabel} from './ui/ImpairControl';
 import type {LinkImpair} from './net/types';
 import {designPackage} from './dc/package';
 import {DiagramView} from './diagram/DiagramView';
-import {Academy} from './ui/Academy';
+import {Academy,forgetTicket} from './ui/Academy';
 import {emptyAcademy,levelOf,dueDrills,nextTicket,BADGES,LEVELS,type AcademyProgress} from './learn/academy';
 import {onCommand} from './ui/commandBus';
 import {KIND_OF} from './ui/BottomDock';
@@ -163,7 +163,7 @@ import {hostAddressOf} from './net/engine';
 import {isRouterDev} from './net/topology';
 import {deviceByIp} from './cli/remote';
 import {BottomDock,ModeRibbon,EventLog,PduTable,ComplexPduDialog,DockConsole,CheckResults,classifyLog,type DockTab,type NetEvent,type ComplexSpec,type Scenario} from './ui/BottomDock';
-import {dismissFor,nextExerciseLive,restoredDock,type SwitchKind,type ToolOverlay} from './ui/contextSwitch.ts';
+import {dismissFor,nextExerciseLive,restoredDock,frontFor,type SwitchKind,type ToolOverlay,type FrontPanel,type DockMode} from './ui/contextSwitch.ts';
 import {runChecks} from './planner/guide';
 import {ActivityPanel} from './ui/ActivityPanel';
 import {checkActivity} from './learn/activity';
@@ -714,9 +714,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const [dockOpen,setDockOpen]=useState(()=>Boolean(dockSaved?.open)),[dockTab,setDockTab]=useState<DockTab>(()=>dockSaved?.tab??'events'),[dockH,setDockH]=useState(()=>{try{const v=Number(localStorage.getItem('atlas.dock.h'))||300;return Math.max(120,Math.min(v,Math.round(Math.min(window.innerHeight*.5,window.innerHeight-360))));}catch{return 300;}}); /* a saved height that no longer fits this window is clamped */
  useEffect(()=>{try{localStorage.setItem('atlas.dock.open',JSON.stringify({open:dockOpen,tab:dockTab}));}catch{/* private mode */}},[dockOpen,dockTab]);
  useEffect(()=>{try{localStorage.setItem('atlas.dock.h',String(Math.round(dockH)));}catch{/* private mode */}},[dockH]);
- const [dockRestore,setDockRestore]=useState(0);
+ const [dockRestore,setDockRestore]=useState(0),[dockMinimize,setDockMinimize]=useState(0); /* bump to minimize a floating dock (a panel opened in front of it) */
  /* v49: opening the dock for a tab (Simulation…) un-minimizes it and opens it at most 40 % of the window when docked */
- const openDock=(t:DockTab)=>{setDockTab(t);setDockOpen(true);setDockRestore(x=>x+1);if(t==='sim'){const stg=document.querySelector('main.builder .stage-fill')?.getBoundingClientRect().height,dk=document.querySelector<HTMLElement>('main.builder .bottom-dock:not(.dock-floating)')?.getBoundingClientRect().height??0,col=stg!==undefined?stg+dk:window.innerHeight-150;setDockH(h=>Math.min(h,Math.round(window.innerHeight*.4),Math.round(col*.5)-4));} /* the stage (2D or 3D) keeps at least half of its column */};
+ const openDock=(t:DockTab)=>{bringDockFront();setDockTab(t);setDockOpen(true);setDockRestore(x=>x+1);if(t==='sim'){const stg=document.querySelector('main.builder .stage-fill')?.getBoundingClientRect().height,dk=document.querySelector<HTMLElement>('main.builder .bottom-dock:not(.dock-floating)')?.getBoundingClientRect().height??0,col=stg!==undefined?stg+dk:window.innerHeight-150;setDockH(h=>Math.min(h,Math.round(window.innerHeight*.4),Math.round(col*.5)-4));} /* the stage (2D or 3D) keeps at least half of its column */};
  useEffect(()=>{const k=(e:KeyboardEvent)=>{if((e.metaKey||e.ctrlKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='j'){e.preventDefault();setDockOpen(o=>!o);setDockRestore(x=>x+1);}};window.addEventListener('keydown',k);return ()=>window.removeEventListener('keydown',k);},[]);
  /** v36: field instruments (hardware agent's INSTRUMENTS) in the dock's "Test & tools" tab, one at a time; the selected cable / port pre-fills */
  const cableMediaOf=(c:Cable):'copper'|'fiber'=>c.media==='fiber'||/^(om\d|os\d|mpo|smf|mmf|lc|sc|fiber|fibre)/i.test(String(c.type??''))?'fiber':'copper';
@@ -796,11 +796,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  useEffect(()=>{const f=()=>setCliErrs(n=>n+1);window.addEventListener('atlas:cli-error',f);return()=>window.removeEventListener('atlas:cli-error',f);},[]);
  /* v46 calm mode (default on): each message said once, secondary chrome recedes; View ▸ Calm mode */
  const [calm,setCalmRaw]=useState(()=>{try{return localStorage.getItem('atlas.calm')!=='0';}catch{return true;}});const setCalm=(v:boolean)=>{setCalmRaw(v);try{localStorage.setItem('atlas.calm',v?'1':'0');}catch{/* */}};const [whyAll,setWhyAll]=useState(false);
- const learnPanelLast=useRef<'howto'|'host'|null>(null);
  const escPanels=useRef({howto:false,learn:false});escPanels.current={howto:howtoOpen,learn:Boolean(learnHost)&&learnHost!=='academy'}; /* a running ticket is work in progress: Esc never throws it away */
- /* v44 QA P1-4: one learning panel at a time — opening the How-to library closes the Academy / Learning path / Protocol Lab, and the reverse */
- useEffect(()=>{if(howtoOpen&&learnPanelLast.current!=='howto'){learnPanelLast.current='howto';setLearnHost(null);}else if(!howtoOpen&&learnPanelLast.current==='howto')learnPanelLast.current=null;},[howtoOpen]);
- useEffect(()=>{if(learnHost&&learnPanelLast.current!=='host'){learnPanelLast.current='host';setHowtoOpen(false);}else if(!learnHost&&learnPanelLast.current==='host')learnPanelLast.current=null;},[learnHost]);
+ /* v44 QA P1-4 (one learning panel at a time) is now part of the one-at-a-time rule below (panelFlags howto / learn) */
  /* v39: the logical Diagram view (network workspace) */
  const [diagramOn,setDiagramOn]=useState(()=>{try{return localStorage.getItem('atlas.view.diagram')==='1';}catch{return false;}});
  useEffect(()=>{try{localStorage.setItem('atlas.view.diagram',diagramOn?'1':'0');}catch{/* private mode */}},[diagramOn]);
@@ -910,9 +907,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  // Undo/redo for every board change (coalesces rapid edits such as drags into one step).
  const hist=useRef<{past:HistEntry[];future:HistEntry[];last:Board;skip:boolean}>({past:[],future:[],last:board,skip:false});
  const [histTick,setHistTick]=useState(0),[historyOpen,setHistoryOpen]=useState(false);
- // v33 (B1): side panels are exclusive — opening one closes the others — and Escape closes the most recent one.
+ // v33 (B1): side panels are exclusive — opening one closes the others — and Escape closes the most recent one. Task 0 follow-up:
+ // every panel is in the list (tool panels and learning panels), and frontFor (ui/contextSwitch.ts) says what goes and when a floating dock is minimized.
  const panelFlags:[string,boolean,()=>void][]=[['fail',failOpen,()=>setFailOpen(false)],['path',pathFrom!==null,()=>setPathFrom(null)],['planner',plannerOpen,()=>setPlannerOpen(false)],
-  ['traffic',trafficOpen,()=>setTrafficOpen(false)],['osi',Boolean(osiOpen),()=>setOsiOpen(null)],['history',historyOpen,()=>setHistoryOpen(false)],['proc',Boolean(procOpen),()=>setProcOpen(null)],['ai',aiOpen,()=>setAiOpen(false)],['career',careerOpen,()=>setCareerOpen(false)]];
+  ['traffic',trafficOpen,()=>setTrafficOpen(false)],['osi',Boolean(osiOpen),()=>setOsiOpen(null)],['history',historyOpen,()=>setHistoryOpen(false)],['proc',Boolean(procOpen),()=>setProcOpen(null)],['ai',aiOpen,()=>setAiOpen(false)],['career',careerOpen,()=>setCareerOpen(false)],
+  ['explain',Boolean(explain),()=>setExplain(null)],['inspect',Boolean(inspectId),()=>setInspectId('')],['unifi',Boolean(unifiFor),()=>setUnifiFor(null)],['howto',howtoOpen,()=>setHowtoOpen(false)],['learn',Boolean(learnHost),()=>setLearnHost(null)]];
  // v34: always-on network event log — new syslog lines from every device plus carrier up/down diffs, ring-buffered
  // (500), computed when the browser is idle after a board change (never on a drag frame)
  useEffect(()=>{let h=0;const tm=window.setTimeout(()=>{const run=()=>{const out:NetEvent[]=[],now=Date.now(),b=board;
@@ -942,12 +941,21 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const panelStack=useRef<string[]>([]),panelClose=useRef(new Map<string,()=>void>());
  for(const [k,,c] of panelFlags)panelClose.current.set(k,c);
  const panelSig=panelFlags.map(([k,o])=>o?k:'').join(',');
- useEffect(()=>{const open=panelFlags.filter(([,o])=>o).map(([k])=>k),st=panelStack.current;
+ /* a layout effect, so no frame ever shows the old panel over the new one */
+ useLayoutEffect(()=>{const open=panelFlags.filter(([,o])=>o).map(([k])=>k),st=panelStack.current;
   const fresh=open.filter(k=>!st.includes(k));
-  if(fresh.length){const top=fresh[fresh.length-1];for(const k of open)if(k!==top)panelClose.current.get(k)?.();panelStack.current=[top];}
+  if(fresh.length){const top=fresh[fresh.length-1];const f=frontFor(top as FrontPanel,{dockOpen,dockMode:dockModeNow(),dockTab,simMode,fromDock:inDock.current});
+   for(const k of open)if(k!==top&&f.close.includes(k as FrontPanel))panelClose.current.get(k)?.();if(f.minimizeDock)setDockMinimize(x=>x+1);panelStack.current=[top];}
   else panelStack.current=st.filter(k=>open.includes(k));
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[panelSig]);
+ /* was the last click (or Enter / Space) inside the bottom dock? Working in the dock (its instrument picker, a panel opened from it) leaves it alone */
+ const inDock=useRef(false);
+ useEffect(()=>{const f=(e:Event)=>{if(e.type==='keydown'&&(e as KeyboardEvent).key!=='Enter'&&(e as KeyboardEvent).key!==' '){inDock.current=false;return;}inDock.current=e.target instanceof Element&&Boolean(e.target.closest('.bottom-dock'));}; /* a shortcut typed while a dock tab has focus is not "from the dock" */
+  window.addEventListener('pointerdown',f,true);window.addEventListener('keydown',f,true);return()=>{window.removeEventListener('pointerdown',f,true);window.removeEventListener('keydown',f,true);};},[]);
+ const dockModeNow=()=>(document.querySelector('main.builder .bottom-dock')?.getAttribute('data-dock-mode')??null) as DockMode|null;
+ /** an instrument or a dock tab opened from outside the dock comes to the front: the tool panels go (the learning panels sit above it; from inside the dock nothing goes) */
+ function bringDockFront(){frontFor('dock',{dockOpen,dockMode:dockModeNow(),dockTab,simMode,fromDock:inDock.current}).close.forEach(k=>panelClose.current.get(k)?.());}
  useEffect(()=>{const h=hist.current;if(board===h.last||gliding.current)return;if(h.skip){h.skip=false;h.last=board;return;}
   const now=Date.now(),top=h.past[h.past.length-1],wasEmpty=!h.past.length,hadFuture=h.future.length>0;
   if(top&&now-top.t<600&&top.label===notice)top.t=now;else h.past.push({b:h.last,label:notice,t:now});
@@ -1071,7 +1079,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     if(pendingCable){setPendingCable(null);setCablePt(null);note('Cable put back in the tray.');return;}
     if(checkOpenRef.current&&!(e.target instanceof Element&&e.target.closest('input,textarea,select'))){setCheckOpen(false);return;} // v44 QA P2: Esc closes Check my setup
     {const typingHere=e.target instanceof Element&&Boolean(e.target.closest('input,textarea,select'));if(!typingHere&&escPanels.current.howto){setHowtoOpen(false);return;}if(!typingHere&&escPanels.current.learn){setLearnHost(null);return;}} // v46: Esc closes the open learning panel, like every other panel
-    {const top=panelStack.current[panelStack.current.length-1];const tg=e.target instanceof Element?e.target:null;if(top&&!(tg?.closest('input,textarea,select')&&!tg.closest('.path-host,.planner,.traffic-panel,.fail-lab,.osi-panel,.history-panel,.dnd-proc-host'))){panelClose.current.get(top)?.();panelStack.current=panelStack.current.slice(0,-1);return;}}
+    {const top=panelStack.current[panelStack.current.length-1];const tg=e.target instanceof Element?e.target:null;if(top&&top!=='howto'&&top!=='learn'/* their own Esc rule above (a running Academy ticket is never thrown away) */&&!(tg?.closest('input,textarea,select')&&!tg.closest('.path-host,.planner,.traffic-panel,.fail-lab,.osi-lens,.history-panel,.dnd-proc-host'))){panelClose.current.get(top)?.();panelStack.current=panelStack.current.slice(0,-1);return;}}
     if(marquee||multi.length>1||selCables.length){setMarquee(null);setMulti([]);setSelCables([]);return;} // a group selection clears first (2D and 3D)
     if(focus){setFocus(null);setLiveOpen(false);return;}
     if(chassisOpen){setChassisOpen(false);return;}
@@ -2093,9 +2101,10 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const [cable3d,setCable3d]=useState<{id:string;pt:{x:number;y:number}}|null>(null),[pinCable,setPinCable]=useState<{id:string;pt?:{x:number;y:number}}|null>(null),[replug,setReplug]=useState<'a'|'b'|null>(null),[cableMsg,setCableMsg]=useState(''),[traceN,setTraceN]=useState(0);
  /* Task 0 (Ian): a context switch puts every open tool away (rules: ui/contextSwitch.ts). Declared after the last tool's state; only
     handlers and effects call dismissToolboxes, so every setter exists by then. Each closer is that tool's own cancel. */
+ const academyOwn=useRef(false); /* the Academy's own ticket board is loading: its kept ticket stays */
  const exLive=useRef(false); /* an exercise is running on this board (nextExerciseLive): mid-exercise ⌥G only uncovers its panel */
  const closeTool:Record<ToolOverlay,()=>void>={instrument:()=>setInstr(null),traffic:()=>setTrafficOpen(false),osi:()=>setOsiOpen(null),path:()=>setPathFrom(null),explain:()=>setExplain(null),inspect:()=>setInspectId(''),planner:()=>setPlannerOpen(false),failureLab:()=>setFailOpen(false),aiJob:()=>setAiOpen(false),unifi:()=>setUnifiFor(null),configDiff:()=>setDiffFor(''),history:()=>setHistoryOpen(false),highlightSettings:()=>setHlOpen(false),complexPdu:()=>setComplexPdu(null),contextMenu:()=>setCtx(null),cable:()=>{setCable3d(null);setPinCable(null);setReplug(null);},pendingCable:()=>{setPendingCable(null);setCablePt(null);setCableGhost(null);setWhy3d('');},autoCable:()=>setAutoCable(undefined),toolMode:()=>{setToolMode('select');setPduFrom('');},heldOptic:()=>{setHeldOptic(null);setOptTarget('');},portSel:()=>setPortSel([]),swapJob:()=>setSwapJob(null)};
- function dismissToolboxes(k:SwitchKind){exLive.current=nextExerciseLive(exLive.current,k);const r=dismissFor(k,{dockOpen,dockTab,simMode});r.overlays.forEach(o=>closeTool[o]());if(r.closeDock)setDockOpen(false);if(r.learnPanels){setHowtoOpen(false);setLearnHost(null);setCareerOpen(false);}if(r.closeExercisePanel&&guideOpen){setGuideOpen(false);if(exState)setExState({...exState,open:false});}}
+ function dismissToolboxes(k:SwitchKind){exLive.current=nextExerciseLive(exLive.current,k);const r=dismissFor(k,{dockOpen,dockTab,simMode});r.overlays.forEach(o=>closeTool[o]());if(r.closeDock)setDockOpen(false);if(r.learnPanels){setHowtoOpen(false);setLearnHost(null);setCareerOpen(false);}if(r.closeExercisePanel&&guideOpen){setGuideOpen(false);if(exState)setExState({...exState,open:false});}if(r.forgetTicket&&!academyOwn.current)forgetTicket();}
  /** ⌥G / Learn ▸ Guided exercises / the welcome card: the exercise panel opens in front of a clean screen (closing it is a plain toggle) */
  function openExercisePanel(){dismissToolboxes(exState&&exLive.current?'exercise-resume':'exercise-panel');setGuideOpen(true);} /* mid-exercise ⌥G only uncovers the panel: the learner's dock, instrument and armed cable stay */
  // a World / Data Center / Network Builder switch clears armed tools and the right-side panels (not on mount: the restored dock stays)
@@ -2463,7 +2472,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  /** v38: put a dockable panel in its place — docked in the page flow with a grip and an inner resize border, or
      floating in the workspace layer as a window (grip, 8 resize handles); a phone keeps the original element. */
  /* v39 (B-10): the career / How-to panel stops above a bottom-docked device tray instead of covering it */
- const pathHostStyle=desk&&!chassisOpen&&!floorMode&&ws.tray.mode!=='float'&&ws.tray.edge==='bottom'&&trayOpen?{bottom:ws.tray.size+10}:undefined;
+ const pathHostStyle=desk&&!chassisOpen&&!floorMode&&ws.tray.mode!=='float'&&ws.tray.edge==='bottom'&&trayOpen?{bottom:`calc(${ws.tray.size+10}px + var(--ws-dock,0px))`}:undefined; /* and above a docked bottom dock, like .path-host */
  const wsWrap=(id:PanelId,el:ReactElement):ReactElement=>{
   if(!desk||chassisOpen)return el;
   const p=ws[id],floating=p.mode==='float'||Boolean(id==='inspector'&&p.maximized),ref=(n:HTMLDivElement|null)=>{panelEls.current[id]=n;},get=()=>panelEls.current[id];
@@ -3244,7 +3253,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      :learnHost==='handbook'?<HandbookPanel onLink={openHbLink} initial={hbCard} level={level==='intermediate'?'intermediate':level==='expert'?'expert':'beginner'} onClose={()=>setLearnHost(null)}/>
      :learnHost==='academy'?<Academy board={board} level={level} progress={(progress as LearnProgress&{learn?:{academy?:AcademyProgress}}).learn?.academy}
        onProgress={a=>setProgressRaw(cur=>{const c=cur as LearnProgress&{learn?:{academy?:AcademyProgress}};const n={...c,learn:{...(c.learn??{}),academy:a}} as unknown as Progress;saveProgress(n);return n;})}
-       onBoard={(b,m)=>replace(b,m)} onShow={id=>{if(!at(board,id))return;select(id);zoomToDevice(id);const el=document.querySelector(`[data-device="${id}"]`);if(el)window.setTimeout(()=>ringElement(el,at(board,id)?.name??'',5000),360);}}
+       onBoard={(b,m)=>{academyOwn.current=true;try{replace(b,m);}finally{academyOwn.current=false;}}} onShow={id=>{if(!at(board,id))return;select(id);zoomToDevice(id);const el=document.querySelector(`[data-device="${id}"]`);if(el)window.setTimeout(()=>ringElement(el,at(board,id)?.name??'',5000),360);}}
        onCommands={onCommand} onClose={()=>setLearnHost(null)}/>
      :learnHost==='protolab'?<ProtocolLab level={level} onClose={()=>setLearnHost(null)} onDone={id=>learnDone('labs',id)} onTry={(sc,opt)=>{try{replace(labBoard(sc,opt),`Protocol Lab: ${sc} · ${opt} on the map — try it, break a link, watch it recover.`);setLearnHost(null);window.setTimeout(()=>fitRef.current(),160);}catch(e){note(`Could not load that option: ${(e as Error).message}`);}}}/>:null}</div></Presence>
     <Presence show={Boolean(careerOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}<div className="career-head"><span className="lg-spacer"/><button onClick={()=>setCareerOpen(false)} aria-label="Close career path">×</button></div>
@@ -3276,7 +3285,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      <div className="di-float-acts">{!noNetCfg(dv)&&<button type="button" className="primary" onClick={()=>openConfig(dv.id,'config')}>Configure</button>}{hasFacilityPanel(dv)&&<button type="button" className="primary" onClick={()=>openConfig(dv.id,'config')}>Facility</button>}{!noNetCfg(dv)&&<button type="button" onClick={()=>openCLI(dv.id)}>CLI</button>}<button type="button" onClick={()=>openConfig(dv.id,'physical')}>Physical</button><button type="button" className="ghost" aria-label="Clear the selection" onClick={()=>setPick('')}>×</button></div></div></aside>;})()}
     {ctx&&ctxItems.length>0&&<ContextMenu x={ctx.x} y={ctx.y} title={ctxTitle} items={ctxItems} onClose={()=>setCtx(null)}/>}
     {/* v34: bottom dock — below the map, never over its centre */}
-    {dockOpen&&!chassisOpen&&!floorMode&&<BottomDock tab={dockTab} setTab={t=>{setDockTab(t);if(t==='events')setEvUnread(0);if(t==='check'&&!board.activity){setActivityView(false);setActivityAuthor(false);}}} onClose={()=>setDockOpen(false)} height={dockH} setHeight={setDockH} escIdle={()=>escIdle.current()} restore={dockRestore}
+    {dockOpen&&!chassisOpen&&!floorMode&&<BottomDock tab={dockTab} setTab={t=>{setDockTab(t);if(t==='events')setEvUnread(0);if(t==='check'&&!board.activity){setActivityView(false);setActivityAuthor(false);}}} onClose={()=>setDockOpen(false)} height={dockH} setHeight={setDockH} escIdle={()=>escIdle.current()} restore={dockRestore} minimize={dockMinimize}
      badges={{events:dockTab==='events'?0:evUnread,sim:simEvents.length||0,pdus:pdus.length||0,check:checkRows.length?`${checkRows.filter(r=>r.ok).length}/${checkRows.length}`:''}}>{{
      events:<EventLog events={netEvents} names={id=>at(board,id)?.name??id} portName={(id,pt)=>{const dv=at(board,id);try{return dv&&ports(dv).includes(pt)?portDisplayName(dv,pt,'short'):pt;}catch{return pt;}}} onFocus={(id,port)=>{const dv=at(board,id);if(!dv)return;select(id);zoomToDevice(id);const norm=(x:string)=>x.toLowerCase().replace(/\s+/g,''),pid=port?ports(dv).find(q=>q===port||norm(realPortName(dv,q))===norm(port)||norm(portDisplayName(dv,q,'short'))===norm(port)||norm(portDisplayName(dv,q,'long'))===norm(port)):undefined;
       const el=(pid&&document.querySelector(`[data-port="${id}:${pid}"]`))||document.querySelector(`[data-device="${id}"]`);if(el)window.setTimeout(()=>ringElement(el,`${dv.name}${port?` ${realPortName(dv,port)}`:''}`,5000),360);}} onClear={()=>{setNetEvents([]);setEvUnread(0);}} onExplain={(e,el)=>requestExplain(e.message??e.text,e.device,el)}/>,

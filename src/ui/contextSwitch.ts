@@ -28,15 +28,17 @@ const COVERING:readonly ToolOverlay[]=['contextMenu','path','failureLab','aiJob'
 /** A view switch keeps the dock and the instrument (the same board): only armed tools and the covering panels go. */
 const VIEW_LIGHT:readonly ToolOverlay[]=['pendingCable','autoCable','toolMode','heldOptic','portSel',...COVERING];
 
-export function dismissFor(kind:SwitchKind,s:{dockOpen:boolean;dockTab:DockTab;simMode:'realtime'|'simulation'}):{overlays:ToolOverlay[];closeDock:boolean;learnPanels:boolean;closeExercisePanel:boolean}{
+export function dismissFor(kind:SwitchKind,s:{dockOpen:boolean;dockTab:DockTab;simMode:'realtime'|'simulation'}):{overlays:ToolOverlay[];closeDock:boolean;learnPanels:boolean;closeExercisePanel:boolean;forgetTicket:boolean}{
+ /* a kept Academy ticket belongs to the board it broke: every switch that brings a new board forgets it (Builder skips the Academy's own) */
+ const forgetTicket=kind!=='view'&&kind!=='exercise-panel'&&kind!=='exercise-resume';
  const learnPanels=kind==='exercise'||kind==='exercise-panel'||kind==='exercise-resume';
  /* a board switch that leaves the exercise behind closes its panel (as its × does): the old exercise's tasks never sit over a new board */
  const closeExercisePanel=!learnPanels&&kind!=='view';
- if(kind==='view')return {overlays:[...VIEW_LIGHT],closeDock:false,learnPanels,closeExercisePanel};
- if(kind==='exercise-resume')return {overlays:[...COVERING],closeDock:false,learnPanels,closeExercisePanel};
+ if(kind==='view')return {overlays:[...VIEW_LIGHT],closeDock:false,learnPanels,closeExercisePanel,forgetTicket};
+ if(kind==='exercise-resume')return {overlays:[...COVERING],closeDock:false,learnPanels,closeExercisePanel,forgetTicket};
  // Simulation playback lives in the dock: while Simulation mode is on, its tab stays (Realtime closes it the usual way)
  const keepSim=s.dockTab==='sim'&&s.simMode==='simulation';
- return {overlays:[...TOOL_OVERLAYS],closeDock:kind!=='activity'&&s.dockOpen&&!keepSim,learnPanels,closeExercisePanel};
+ return {overlays:[...TOOL_OVERLAYS],closeDock:kind!=='activity'&&s.dockOpen&&!keepSim,learnPanels,closeExercisePanel,forgetTicket};
 }
 
 /** Is an exercise running on this board? Its start turns it on; a view switch or opening its panel leaves it; any other switch
@@ -52,3 +54,31 @@ export function nextExerciseLive(live:boolean,kind:SwitchKind):boolean{
 export function restoredDock<T extends {open?:boolean;tab?:DockTab}>(saved:T|null):T|{open:false;tab:DockTab}|null{
  return saved&&saved.open&&saved.tab==='tools'?{open:false,tab:'events'}:saved;
 }
+
+/* Task 0 follow-up (Ian: "toolboxes automatically minimize or exit and shows … whatever the next toolbox i open"). Tool to tool:
+   the panel just opened is in front and nothing covers it. Ian's calls (2026-12-10): the strict v33 rule (any panel closes every
+   other one, even where they don't overlap), panels are lifted above a docked dock (CSS --ws-dock), a floating dock (z 40, over
+   everything) is minimized, and the Academy closes like any panel but keeps its running ticket (Academy.tsx `kept`). */
+/** tool panels: the right-side .path-host ones (path, fail, ai, unifi), the top-left box (explain, inspect, osi, history), the
+    Assistant (planner), Traffic and the procedure library. Keys match panelFlags in Builder.tsx. */
+export const TOOL_PANELS=['path','fail','ai','unifi','planner','traffic','osi','history','explain','inspect','proc'] as const;
+/** learning panels: How-to library, learning host (Learning path / Academy / Handbook / Protocol Lab), Career path */
+export const LEARN_FRONT=['howto','learn','career'] as const;
+export const FRONT_PANELS=[...TOOL_PANELS,...LEARN_FRONT] as const;
+export type FrontPanel=typeof FRONT_PANELS[number];
+export type DockMode='docked'|'minimized'|'floating';
+/** What opening `opened` puts away. A panel: every other panel, and a floating dock is minimized unless the panel was opened from
+    inside it (Explain from an Events line) or it is the Simulation tab in Simulation mode (playback lives there). An instrument or a
+    dock tab opened from outside the dock: every tool panel (from inside the dock, e.g. its own instrument picker: nothing); the learning panels stay (they sit above a docked dock). The exercise
+    panel, Configure and a docked dock are never put away: a panel is drawn in front of the exercise panel and above the dock. */
+export function frontFor(opened:FrontPanel|'instrument'|'dock',s:{dockOpen:boolean;dockMode:DockMode|null;dockTab:DockTab;simMode:'realtime'|'simulation';fromDock:boolean}):{close:FrontPanel[];minimizeDock:boolean}{
+ if(opened==='instrument'||opened==='dock')return {close:s.fromDock?[]:[...TOOL_PANELS],minimizeDock:false};
+ const keepSim=s.dockTab==='sim'&&s.simMode==='simulation';
+ return {close:FRONT_PANELS.filter(k=>k!==opened),minimizeDock:s.dockOpen&&s.dockMode==='floating'&&!s.fromDock&&!keepSim};
+}
+
+/** the dock window (BottomDock.tsx DockWin). Minimizing remembers where the dock was, so restoring a dock that was floating puts it
+    back where the learner left it instead of docking it below the map. */
+export type DockWinLike={mode:DockMode;back?:'docked'|'floating'};
+export const minimizeWin=<T extends DockWinLike>(w:T):T=>w.mode==='minimized'?w:{...w,mode:'minimized',back:w.mode};
+export const restoreWin=<T extends DockWinLike>(w:T):T=>w.mode==='minimized'?{...w,mode:w.back??'docked'}:w;

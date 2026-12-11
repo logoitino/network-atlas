@@ -41,7 +41,7 @@ main.builder .dg-panel header button{min-height:var(--atlas-btn-sm)}
 :is(main.builder,.workspaces,body) :is(.plab-close,.howto-close,.scene-hint-x,.ns-x,.lg-close,.ck-close,.world-crumb-x,.gf-close,.check-close,.career-head>button[aria-label^="Close"],header>button[aria-label^="Close"],header>button[aria-label^="Hide"]):not(svg *):hover{background:var(--atlas-ghost-hover)!important}
 
 /* ---- panel headers: one title size/weight everywhere ---- */
-main.builder :is(.path-host,.howto-lib,.guide2,.check-panel,.lpath,.acad,.plab,.career-host,.planner,.traffic-panel,.fail-lab,.osi-panel,.history-panel) header :is(h2,h3):not(svg *){font-size:var(--atlas-panel-title)!important;font-weight:var(--atlas-panel-title-w)!important;line-height:1.3}
+main.builder :is(.path-host,.howto-lib,.guide2,.check-panel,.lpath,.acad,.plab,.career-host,.planner,.traffic-panel,.fail-lab,.osi-lens,.history-panel) header :is(h2,h3):not(svg *){font-size:var(--atlas-panel-title)!important;font-weight:var(--atlas-panel-title-w)!important;line-height:1.3}
 
 /* ---- forms / settings: one field look, help text, inline errors, units ---- */
 main.builder :is(.cfg-form,.cfg-grid3,.cfg-field,.workflow-form,.goal-builder) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]),select){min-height:var(--atlas-field-h);border-radius:var(--atlas-field-r)}

@@ -9,7 +9,7 @@ with sync_playwright() as p:
     b = launch(p); pg = b.new_page(viewport={'width': 1440, 'height': 900}); L = Lab(pg); pg.set_default_timeout(10000)
     L.load('Campus core / access'); pg.wait_for_timeout(700)
     tool = lambda: pg.evaluate("[...document.querySelectorAll('button[aria-pressed=true][aria-keyshortcuts^=\"Alt+\"]')].map(b=>b.getAttribute('aria-label')).join('|')")
-    panels = lambda: pg.evaluate("document.querySelectorAll('.check-panel,.traffic-panel,.planner,.osi-panel,.guide-panel,.lab-guide,.shortcuts-help,[aria-label=\"Keyboard shortcuts\"]').length")
+    panels = lambda: pg.evaluate("document.querySelectorAll('.check-panel,.traffic-panel,.planner,.osi-lens,.guide-panel,.lab-guide,.shortcuts-help,[aria-label=\"Keyboard shortcuts\"]').length")
     t0, p0 = tool(), panels()
     assert 'Select' in t0, t0
     # bare letters on the canvas: nothing changes
