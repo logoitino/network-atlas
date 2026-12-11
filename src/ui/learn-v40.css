@@ -30,3 +30,25 @@
 @keyframes g-pop{0%{transform:scale(.4);opacity:0}70%{transform:scale(1.12);opacity:1}100%{transform:scale(1)}}
 @keyframes g-fall{0%{opacity:1;transform:translateY(0) rotate(0)}100%{opacity:0;transform:translateY(180px) rotate(300deg)}}
 @media (prefers-reduced-motion:reduce){.g-badge{animation:none}.g-confetti{display:none}}
+/* ---- Procedural Skill Drills Studio (strictly matching _consistency.py button/header tokens) ---- */
+.drill-studio{display:flex;flex-direction:column;gap:10px;padding:12px 14px;background:#fff;color:#14232b;max-height:100%;overflow:auto}
+.drill-studio header{position:relative;padding-right:34px}.drill-studio header h3{margin:0;font-size:15px;font-weight:650}
+.drill-studio .plab-close{width:28px;height:28px;border-radius:7px;display:grid;place-items:center}
+.drill-decks{display:flex;flex-wrap:wrap;gap:6px}
+.drill-deck-btn{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:4px 10px;border:1px solid #c8d3d8;border-radius:999px;background:#f7fafb;color:#14232b;font-size:12px;cursor:pointer}
+.drill-deck-btn.is-on{background:#e3f0f7;border-color:#5b97ba;font-weight:600}
+.drill-deck-btn.is-mastered{border-color:#4f9d69}
+.drill-layer{font:700 10px ui-monospace,SFMono-Regular,monospace;padding:1px 5px;border-radius:999px;background:#e5edf1;color:#33454f}
+.drill-meta{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;padding:8px 10px;border:1px solid #dbe3e7;border-radius:10px;background:#f7fafb;font-size:12px}
+.drill-stats{font-weight:600;color:#1d6b35}
+.drill-card{display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid #dbe3e7;border-radius:10px;background:#fbfcfd}
+.drill-card-head{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#4a5a63}
+.drill-angle{font-weight:600;color:#14232b}
+.drill-prompt{margin:0;font-size:14px;line-height:1.45;font-weight:500}
+.drill-choices{display:grid;gap:6px}
+.drill-letter{display:inline-grid;place-items:center;width:20px;height:20px;margin-right:6px;border-radius:50%;background:#e6eef2;font:700 11px ui-monospace,SFMono-Regular,monospace;color:#14232b}
+.drill-feedback{display:grid;gap:5px;padding:10px 12px;border-radius:10px;border:1px solid #9fd0ad;background:#f3faf5;font-size:13px;line-height:1.45}
+.drill-feedback.bad{border-color:#e8b4b4;background:#fdf4f4}
+.drill-feedback p{margin:0}.drill-verdict{font-weight:700}
+.drill-feedback code{font-family:ui-monospace,SFMono-Regular,monospace;font-size:12px;padding:1px 5px;border-radius:5px;background:#eef2f4}
+.st-drills{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}

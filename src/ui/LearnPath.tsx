@@ -6,11 +6,11 @@ import type {Device} from '../board';
 import './learn-v40.css';
 
 /** v40 learning path: the Day-one lessons and the ladder (Day one → Home → … → Expert), with the recommended next item. */
-export function LearnPath({progress,onOpen,onClose}:{progress:LearnProgress;onOpen:(item:LadderItem)=>void;onClose?:()=>void}){
+export function LearnPath({progress,onOpen,onDrills,onClose}:{progress:LearnProgress;onOpen:(item:LadderItem)=>void;onDrills?:()=>void;onClose?:()=>void}){
  const done=ladderDone(progress),next=nextOnLadder(progress);
  return <section className="lpath" aria-label="Learning path">
   <header><h3>Your learning path</h3><p className="fine">From your first cable to advanced network design and operations.</p>{onClose&&<button className="plab-close" onClick={onClose} aria-label="Close learning path">×</button>}</header>
-  {next?<article className="lpath-next"><strong>Recommended next</strong><p className="fine">{next.stage.title} · {next.done} of {next.total} activities complete</p><button className="primary" onClick={()=>onOpen(next.item)}>Next: {next.item.title} ▸</button></article>:<p className="fine" role="status">Recommended path complete. Reopen any activity to practice again.</p>}
+  {next?<article className="lpath-next"><strong>Recommended next</strong><p className="fine">{next.stage.title} · {next.done} of {next.total} activities complete</p><div className="g-actions"><button className="primary" onClick={()=>onOpen(next.item)}>Next: {next.item.title} ▸</button>{onDrills&&<button type="button" onClick={onDrills}>Skill drills (repetition) ↻</button>}</div></article>:<p className="fine" role="status">Recommended path complete. Reopen any activity to practice again.{onDrills&&<> <button type="button" onClick={onDrills}>Open skill drills ↻</button></>}</p>}
   <nav aria-label="Learning chapters"><ol className="lpath-stages">{LADDER.map((st,idx)=>{const n=st.items.filter(i=>done.has(i.id)).length,current=next?.stage.id===st.id,following=LADDER[idx+1];return <li key={st.id} className={current?'is-current':n===st.items.length?'is-done':''}>
    <details open={current}><summary><strong>{st.title}</strong> <small>{n} of {st.items.length} complete</small></summary><p className="fine">{st.blurb}</p>
     <p className="lpath-proof"><strong>What you’ll prove</strong><br/>{st.proof}</p>
@@ -29,12 +29,12 @@ export function WhyChips({items,level='beginner',device}:{items:({topic:WhyTopic
 
 /** The win moment at the end of a guide (inside the guide panel): what you achieved, a small celebration (none with
     reduced motion), "Next lesson ▸" and "Back to path". */
-export function GuideCompleteCard({card,onNext,onBack}:{card:GuideCompletion;onNext?:(item:LadderItem)=>void;onBack?:()=>void}){
+export function GuideCompleteCard({card,onNext,onRepeat,onBack}:{card:GuideCompletion;onNext?:(item:LadderItem)=>void;onRepeat?:()=>void;onBack?:()=>void}){
  return <article className="g-complete" role="status" aria-live="polite">
   <div className="g-confetti" aria-hidden="true">{Array.from({length:14},(_,i)=><i key={i} style={{['--i' as string]:i}}/>)}</div>
   <div className="g-badge" aria-hidden="true">✓</div>
   <h3>{card.title}</h3><p className="g-win">{card.win}</p>
   {card.achieved.length>0&&<details><summary>What you did ({card.achieved.length})</summary><ul>{card.achieved.map(a=><li key={a}>{a}</li>)}</ul></details>}
-  <div className="g-actions">{card.next&&onNext&&<button className="primary" autoFocus onClick={()=>onNext(card.next!.item)}>{card.next.label}</button>}{onBack&&<button onClick={onBack}>{card.back}</button>}</div>
+  <div className="g-actions">{card.next&&onNext&&<button className="primary" autoFocus onClick={()=>onNext(card.next!.item)}>{card.next.label}</button>}{onRepeat&&<button type="button" onClick={onRepeat}>Practice again ↻</button>}{onBack&&<button onClick={onBack}>{card.back}</button>}</div>
  </article>;
 }

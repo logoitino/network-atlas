@@ -1,4 +1,5 @@
 import {withViewTransition} from './motion/viewTransition';
+import {requestLearnScreen,shouldRunHashTransition} from './motion/navTarget';
 import {initHighlight} from './ui/highlightTokens';
 import './ui/highlight.css';
 import {ProjectStudio} from './ui/studio/ProjectStudio';
@@ -128,11 +129,12 @@ function LearnMenu({page,go}:{page:LabPage;go:(p:LabPage)=>void}){
   {open&&<div className="learn-pop" role="menu" aria-label="Learn">
    <button role="menuitem" onClick={()=>{setOpen(false);go('career');}}>Career path</button>
    <button role="menuitem" onClick={()=>{setOpen(false);go('exercises');}}>Guided exercises</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);go('network');window.setTimeout(()=>window.dispatchEvent(new CustomEvent('atlas:learn-open',{detail:'path'})),60);}}>Learning path (Day one → Expert)</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);go('network');window.setTimeout(()=>window.dispatchEvent(new CustomEvent('atlas:learn-open',{detail:'protolab'})),60);}}>Protocol Lab — which protocol and why?</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);go('network');window.setTimeout(()=>window.dispatchEvent(new CustomEvent('atlas:learn-open',{detail:'academy'})),60);}}>Troubleshooting Academy — fix real tickets</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);if(page==='studio'){window.dispatchEvent(new CustomEvent('atlas:handbook',{detail:''}));return;}go('network');window.setTimeout(()=>window.dispatchEvent(new CustomEvent('atlas:learn-open',{detail:'handbook'})),60);}}>Field Handbook — tips from home to data center</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);go('network');window.setTimeout(()=>window.dispatchEvent(new CustomEvent('atlas:open-procedures')),60);}}>Procedures library</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'path'});go('network');}}>Learning path (Day one → Expert)</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'drills'});go('network');}}>Skill drills — unlimited repetition</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'protolab'});go('network');}}>Protocol Lab — which protocol and why?</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'academy'});go('network');}}>Troubleshooting Academy — fix real tickets</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);if(page==='studio'){window.dispatchEvent(new CustomEvent('atlas:handbook',{detail:''}));return;}requestLearnScreen({kind:'handbook'});go('network');}}>Field Handbook — tips from home to data center</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'procedures'});go('network');}}>Procedures library</button>
    <button role="menuitem" onClick={()=>{setOpen(false);location.hash='start';}}>Start screen…</button>
   </div>}</div>;
 }
@@ -144,12 +146,13 @@ function wantsStart():boolean{try{if(location.hash==='#start')return true;if(loc
 function Workspace(){
  const [start,setStart]=useState(wantsStart);
  const [page,setPage]=useState<LabPage>(labPage);
+ const pageRef=useRef<LabPage>(page);pageRef.current=page;
  const ob=useOnboarding();
- useEffect(()=>{const update=()=>{if(location.hash==='#start'){setStart(true);return;}const next=labPage();withViewTransition(()=>setPage(next),{kind:'page'});};addEventListener('hashchange',update);return()=>removeEventListener('hashchange',update);},[]);
+ useEffect(()=>{const update=()=>{if(location.hash==='#start'){withViewTransition(()=>setStart(true),{kind:'screen'});return;}const next=labPage();if(!shouldRunHashTransition(pageRef.current,next))return;pageRef.current=next;withViewTransition(()=>setPage(next),{kind:'page'});};addEventListener('hashchange',update);return()=>removeEventListener('hashchange',update);},[]);
  const [drawer,setDrawer]=useState(()=>innerWidth>=1100);
- function go(next:LabPage){withViewTransition(()=>setPage(next),{kind:'page'});if(location.hash!=='#'+next)location.hash=next;}
+ function go(next:LabPage){if(shouldRunHashTransition(pageRef.current,next)){pageRef.current=next;withViewTransition(()=>setPage(next),{kind:'page'});}if(location.hash!=='#'+next)location.hash=next;}
  return <>
-  {start&&<StartScreen onDone={()=>{setStart(false);try{localStorage.setItem(FIRST_KEY,'1');}catch{/* */}go('network');}}/>}
+  {start&&<StartScreen onDone={()=>{try{localStorage.setItem(FIRST_KEY,'1');}catch{/* */}pageRef.current='network';withViewTransition(()=>{setStart(false);setPage('network');},{kind:'screen'});if(location.hash!=='#network')location.hash='network';}}/>}
   <nav className="workspaces" aria-label="Lab workspaces">
    <span className="workspace-label">NETWORK ATLAS</span>
    {/* v34 IA: the top bar is about where you are (workspaces); what to study lives under Learn ▾ */}

@@ -1,6 +1,7 @@
 import {useMemo,useState} from 'react';
 import {PROTOCOL_LAB,compare,comparisonTable,verdict,labScenario,type LabResult} from '../learn/protocolLab';
 import type {LearnerLevel} from '../learn/levels';
+import {withViewTransition} from '../motion/viewTransition';
 import './learn-v40.css';
 
 /** v40 Protocol Lab: pick a goal, run every option on the same board, compare the measured results, read the verdict,
@@ -13,7 +14,7 @@ export function ProtocolLab({level='beginner',initialScenario,onTry,onDone,onClo
  const answered=s.quiz.every((_,i)=>picked[i]!==undefined),score=s.quiz.filter((q,i)=>picked[i]===q.answer).length;
  return <section className="plab" aria-label="Protocol lab">
   <header><h3>Which protocol and why?</h3>{onClose&&<button className="plab-close" onClick={onClose} aria-label="Close protocol lab">×</button>}</header>
-  <nav className="plab-goals" aria-label="Goals">{PROTOCOL_LAB.map((x,i)=><button key={x.id} className={x.id===id?'is-on':''} onClick={()=>{setId(x.id);setPicked({});}}><b>{i+1}</b> {x.title}</button>)}</nav>
+  <nav className="plab-goals" aria-label="Goals">{PROTOCOL_LAB.map((x,i)=><button key={x.id} className={x.id===id?'is-on':''} onClick={()=>withViewTransition(()=>{setId(x.id);setPicked({});},{kind:'screen'})}><b>{i+1}</b> {x.title}</button>)}</nav>
   <article className="plab-card">
    <h4>{s.title}</h4><p className="plab-goal"><strong>Goal:</strong> {s.goal}</p><p>{s.story[level]}</p>
    <div className="plab-options">{s.options.map(o=><span key={o.id} className={o.id===s.recommended&&r?'is-rec':''}>{o.label}{onTry&&<button onClick={()=>onTry(s.id,o.id)}>Try on the map</button>}</span>)}</div>

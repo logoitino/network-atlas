@@ -5,6 +5,7 @@ import {TICKETS,ticket,startTicket,causeChoices,identify,repairChoices,applyRepa
  type Session,type AcademyProgress,type Review,type Tier,type QuickDrill,generateTicket,startGenerated,checkGenerated,incidentOf,incidentEvents,labLogins,setJournalNote,type Ticket} from '../learn/academy';
 import {explainAny} from '../learn/explain';
 import {mentor} from '../learn/mentor';
+import {withViewTransition} from '../motion/viewTransition';
 import './academy.css';
 
 type Props={board:Board;level?:LearnerLevel;progress?:AcademyProgress;onProgress:(p:AcademyProgress)=>void;
@@ -38,8 +39,8 @@ export function Academy({board,level='beginner',progress,onProgress,onBoard,onSh
  useEffect(()=>{Object.assign(kept,{run,saved,rev,mine,earned});},[run,saved,rev,mine,earned]);
  useEffect(()=>{track(onCommands);shown=setRun;return()=>{if(shown===setRun)shown=null;};},[onCommands]);
  const lv=levelOf(p.xp),due=dueDrills(p);
- const generate=(tier:Tier)=>{const g=generateTicket({tier,seed:p.runs.length+Date.now()%997});if(!g){setMsg({text:'Could not make an incident on this network — try another tier.'});return;}const b=startGenerated(g);setRun({id:g.ticket.id,session:b.session,faultIds:b.faultIds,broken:b.board});setRev(null);setMsg(null);setEarned([]);setSaved(null);setMine('');onBoard(b.board,`Ticket: ${g.ticket.title}`);};
- const start=(id:string)=>{const b=startTicket(id,Date.now(),p.runs.length);setRun({id,session:b.session,faultIds:b.faultIds,broken:b.board});setRev(null);setMsg(null);setEarned([]);setSaved(null);setMine('');onBoard(b.board,`Ticket: ${ticket(id)!.title}`);};
+ const generate=(tier:Tier)=>{const g=generateTicket({tier,seed:p.runs.length+Date.now()%997});if(!g){setMsg({text:'Could not make an incident on this network — try another tier.'});return;}const b=startGenerated(g);withViewTransition(()=>{setRun({id:g.ticket.id,session:b.session,faultIds:b.faultIds,broken:b.board});setRev(null);setMsg(null);setEarned([]);setSaved(null);setMine('');},{kind:'screen'});onBoard(b.board,`Ticket: ${g.ticket.title}`);};
+ const start=(id:string)=>{const b=startTicket(id,Date.now(),p.runs.length);withViewTransition(()=>{setRun({id,session:b.session,faultIds:b.faultIds,broken:b.board});setRev(null);setMsg(null);setEarned([]);setSaved(null);setMine('');},{kind:'screen'});onBoard(b.board,`Ticket: ${ticket(id)!.title}`);};
  if(drill)return <section className="acad"><header><h3>Quick drill</h3></header><p>{drill.d.q}</p>
   {drill.d.choices.map((c,i)=><button key={c} className={`acad-choice${drill.picked===i?(i===drill.d.answer?' ok':' bad'):''}`} disabled={drill.picked!==undefined} onClick={()=>{setDrill({...drill,picked:i});onProgress(answerDrill(p,drill.d,i));}}>{c}</button>)}
   {drill.picked!==undefined&&<><p className="acad-mentor">{mentor(drill.picked===drill.d.answer?'drill-right':'drill-wrong',{},level).text} {drill.d.explain}</p><button onClick={()=>setDrill(null)}>Done</button></>}</section>;
@@ -56,7 +57,7 @@ export function Academy({board,level='beginner',progress,onProgress,onBoard,onSh
   <label className="acad-mine">In your own words (added to your journal):<textarea value={mine} onChange={e=>setMine(e.target.value)} onBlur={()=>{if(saved&&mine.trim())onProgress(setJournalNote(p,saved.entry,mine));}} placeholder="What will you check first next time?"/></label>
   {saved&&<button onClick={()=>{if(mine.trim())onProgress(setJournalNote(p,saved.entry,mine));}} disabled={!mine.trim()}>Save note</button>}
   {earned.length>0&&<p className="acad-mentor">{earned.filter(b=>b!=='__saved').map(b=>`🏅 ${BADGES[b]?.title}`).join('  ')} {mentor(run.session.fixedAt?'ticket-solved':'ticket-failed',{title:t.title},level,p.runs.length).text}</p>}
-  <div className="g-actions"><button onClick={()=>{setRun(null);setRev(null);}}>Back to tickets</button>{earned.length>0&&<button className="primary" onClick={()=>start(nextTicket(p).id)}>Next ticket ▸</button>}</div></section>;
+  <div className="g-actions"><button onClick={()=>withViewTransition(()=>{setRun(null);setRev(null);},{kind:'screen'})}>Back to tickets</button>{earned.length>0&&<button className="primary" onClick={()=>start(nextTicket(p).id)}>Next ticket ▸</button>}</div></section>;
  if(run&&t){const s=run.session,el=Math.round(((s.fixedAt??now)-s.startedAt)/1000),cc=causeChoices(t,s.seed),rc=repairChoices(t,s.seed);
   return <section className="acad" aria-label={`Ticket ${t.title}`}><header><h3>{t.title}</h3><span className={`acad-tier t-${t.tier}`}>{t.tier}</span>{onClose&&<button className="plab-close" onClick={onClose} aria-label="Close">×</button>}</header>
    <blockquote className="acad-ticket"><p>{t.symptom}</p><cite>— {t.reporter}</cite></blockquote>

@@ -6,6 +6,8 @@ import {useEffect,useMemo,useState} from 'react';
 import {PHASES,studio,handbook,defaultRequirements,smartFor,inferredFor,typicalUsers,type Phase,type Requirements,type Scale,type CheckStatus,type Mop} from './studioData';
 import {requestRun,openHandbook,requestLink} from './bridge';
 import {withViewTransition} from '../../motion/viewTransition';
+import {requestLearnScreen} from '../../motion/navTarget';
+import {DRILL_DECKS,PROJECT_DRILL_DECKS,type DrillDeckId} from '../../learn/drills';
 import {ProTip} from './ProTip';
 import {HandbookPanel} from './HandbookPanel';
 import {zip} from '../../export/files';
@@ -98,6 +100,10 @@ export function ProjectStudio({onNavigate}:{onNavigate:StudioNav}){
        <button type="button" onClick={()=>onNavigate('datacenter',{lab:design.lab,name:r.name})}>Data Center</button>
        <button type="button" onClick={()=>onNavigate('world',{lab:design.lab,name:r.name})}>World</button></div></div>
      <div className="st-card"><h3>Design checks <small>{design.checks.filter(c=>c.status==='fail').length} fail · {design.checks.filter(c=>c.status==='warn').length} warn · {design.checks.filter(c=>c.status==='pass').length} pass</small></h3><ul className="st-checks">{[...design.checks.filter(c=>c.status==='fail'),...design.checks.filter(c=>c.status==='warn'),...design.checks.filter(c=>c.status==='pass').slice(0,showPass?undefined:3)].map(c=><li key={c.id} className={`st-${c.status}`}><span className="st-badge" aria-label={c.status}>{ICON[c.status]}</span><div><b>{c.title}</b><p>{c.detail}</p>{c.fix&&c.status!=='pass'&&<p className="st-fix"><b>Fix:</b> {c.fix}{/Plan/.test(c.fix)&&<button type="button" className="ghost" onClick={()=>go('plan')}>Go to Plan</button>}</p>}</div>{c.handbook&&<button type="button" className="ghost st-why" onClick={()=>openHandbook(c.handbook)}>Why?</button>}</li>)}</ul>{design.checks.filter(c=>c.status==='pass').length>3&&<button type="button" className="ghost" onClick={()=>setShowPass(v=>!v)}>{showPass?'Fold the passing checks':`Show all ${design.checks.filter(c=>c.status==='pass').length} passing checks`}</button>}</div>
+     <div className="st-card"><h3>Protocols &amp; skill drills for this {SCALES.find(s=>s.id===r.scale)?.label.toLowerCase()} build</h3>
+      <p className="field-help">Drill the exact protocols this design relies on with fresh procedural reps, or compare protocols side-by-side before building.</p>
+      <div className="st-drills">{PROJECT_DRILL_DECKS[r.scale].map((did:DrillDeckId)=>{const dk=DRILL_DECKS.find(x=>x.id===did)!;return <button key={did} type="button" onClick={()=>{requestLearnScreen({kind:'drills',deck:did});onNavigate('network');}}>{dk.layer} · {dk.title} ↻</button>;})}
+       <button type="button" className="ghost" onClick={()=>{requestLearnScreen({kind:'protolab'});onNavigate('network');}}>Protocol Lab ▸</button></div></div>
     </>}
     {p.step==='materials'&&<div className="st-card"><h3>Materials <small>{materials.reduce((a,m)=>a+m.qty,0)} items</small></h3>
      <table className="st-table"><thead><tr><th>Item</th><th>Qty</th><th>Category</th><th>Why this</th><th aria-label="Handbook"/></tr></thead><tbody>{materials.map(m=><tr key={m.item}><td>{m.item}</td><td className="n">{m.qty} {m.unit}</td><td><span className={`st-cat c-${m.category}`}>{m.category}</span></td><td>{m.why}</td><td>{m.handbook&&<button type="button" className="ghost" onClick={()=>openHandbook(m.handbook)}>Handbook</button>}</td></tr>)}</tbody></table>
