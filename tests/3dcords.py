@@ -27,7 +27,8 @@ with sync_playwright() as p:
     page = browser.new_page(viewport={'width': 1440, 'height': 1000}, reduced_motion='reduce')
     lab = Lab(page)
     board = lab.board()
-    seed = board['devices'][0]
+    # Fresh workspaces are empty; use make()'s common defaults, without another model's optics or configuration.
+    seed = {'power': True, 'vlan': 1, 'disabled': []}
     sw = dict(seed, id='console-sw', name='Console switch', kind='switch', modelKey='c9300-48p', rack='', unit=1, x=220, y=160)
     pc = dict(seed, id='console-pc', name='Console laptop', kind='workstation', rack='', unit=1, x=650, y=160)
     for d in [sw, pc]:
@@ -39,6 +40,7 @@ with sync_playwright() as p:
     page.evaluate("b=>localStorage.setItem('network-atlas-builder-v1',JSON.stringify(b))", board)
     page.reload()
     page.wait_for_selector('main.builder')
+    page.wait_for_function("ids => { const b=JSON.parse(localStorage.getItem('network-atlas-builder-v1')||'null'); return b?.devices.length===ids.length && ids.every(id=>b.devices.some(d=>d.id===id)); }", arg=[d['id'] for d in board['devices']])
     lab.tools(False)
     lab.view('3d')
     page.wait_for_function('Boolean(window.__atlas3dPorts)')

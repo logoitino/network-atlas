@@ -41,7 +41,8 @@ with sync_playwright() as p:
     page = browser.new_page(viewport={'width': 1440, 'height': 1000})
     lab = Lab(page)
     board = lab.board()
-    seed = board['devices'][0]
+    # Fresh workspaces are empty; use make()'s common defaults, without another model's optics or configuration.
+    seed = {'power': True, 'vlan': 1, 'disabled': []}
     sw = dict(seed, id='rack-switch', name='Rack switch', kind='switch', modelKey='c9300-48p', rack='rack-a', unit=6, disabled=[], x=200, y=150)
     server = dict(seed, id='rack-server', name='Rack server', kind='server', modelKey='r660', rack='rack-a', unit=2, disabled=[], x=500, y=150)
     for d in [sw, server]:
@@ -57,6 +58,7 @@ with sync_playwright() as p:
     page.evaluate("b=>localStorage.setItem('network-atlas-builder-v1',JSON.stringify(b))", board)
     page.reload()
     page.wait_for_selector('main.builder')
+    page.wait_for_function("ids => { const b=JSON.parse(localStorage.getItem('network-atlas-builder-v1')||'null'); return b?.devices.length===ids.length && ids.every(id=>b.devices.some(d=>d.id===id)); }", arg=[d['id'] for d in board['devices']])
     page.get_by_role('button', name='Data Center', exact=True).first.click()
     lab.tools(False)
     lab.view('3d')
