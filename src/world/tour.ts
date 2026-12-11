@@ -13,16 +13,22 @@ export interface TourHost{
 }
 const hosts:TourHost[]=[];const waiters=new Set<()=>void>();
 export function registerTourHost(h:TourHost):()=>void{hosts.push(h);for(const w of [...waiters])w();return ()=>{const i=hosts.indexOf(h);if(i>=0)hosts.splice(i,1);};}
-function current():TourHost|undefined{for(let i=hosts.length-1;i>=0;i--){const h=hosts[i];if(!h.visible||h.visible())return h;}return undefined;}
-function withHost(run:(h:TourHost)=>Promise<TourResult>,timeoutMs=4000):Promise<TourResult>{
- const h=current();if(h)return run(h).then(r=>({...r,host:h.name}));
- return new Promise(res=>{const done=()=>{const x=current();if(!x)return;waiters.delete(done);clearTimeout(t);run(x).then(r=>res({...r,host:x.name}));};
-  const t=setTimeout(()=>{waiters.delete(done);res({ok:false,reason:'No map or 3D view is open'});},timeoutMs);waiters.add(done);});
+type TourOptions={timeoutMs?:number;host?:string;signal?:AbortSignal};
+function current(name?:string):TourHost|undefined{for(let i=hosts.length-1;i>=0;i--){const h=hosts[i];if((!name||h.name===name)&&(!h.visible||h.visible()))return h;}return undefined;}
+function withHost(run:(h:TourHost)=>Promise<TourResult>,{timeoutMs=4000,host,signal}:TourOptions={}):Promise<TourResult>{
+ const cancelled={ok:false,reason:'View changed before arrival'};
+ if(signal?.aborted)return Promise.resolve(cancelled);
+ const serve=(h:TourHost)=>Promise.resolve().then<TourResult>(()=>signal?.aborted?cancelled:run(h).then(r=>({...r,host:h.name}))).catch(()=>({ok:false,reason:'Could not frame the target',host:h.name}));
+ const h=current(host);if(h)return serve(h);
+ return new Promise(res=>{const clean=()=>{waiters.delete(done);clearTimeout(t);signal?.removeEventListener('abort',abort);};
+  const done=()=>{const x=current(host);if(!x)return;clean();void serve(x).then(res);};
+  const abort=()=>{clean();res(cancelled);};
+  const t=setTimeout(()=>{clean();res({ok:false,reason:'No map or 3D view is open'});},timeoutMs);waiters.add(done);signal?.addEventListener('abort',abort,{once:true});});
 }
 export const tour={
- focusDevice:(id:string,o?:{timeoutMs?:number})=>withHost(h=>h.focusDevice(id),o?.timeoutMs),
- focusBuilding:(siteId:string,o?:{timeoutMs?:number})=>withHost(h=>h.focusBuilding(siteId),o?.timeoutMs),
- focusPath:(ids:readonly string[],o?:{timeoutMs?:number})=>withHost(h=>h.focusPath(ids),o?.timeoutMs),
+ focusDevice:(id:string,o?:TourOptions)=>withHost(h=>h.focusDevice(id),o),
+ focusBuilding:(siteId:string,o?:TourOptions)=>withHost(h=>h.focusBuilding(siteId),o),
+ focusPath:(ids:readonly string[],o?:TourOptions)=>withHost(h=>h.focusPath(ids),o),
  clear:()=>{for(const h of hosts)h.clear();},
  hosts:()=>hosts.map(h=>h.name),
 };

@@ -9,12 +9,14 @@ import './learn-v40.css';
 export function LearnPath({progress,onOpen,onClose}:{progress:LearnProgress;onOpen:(item:LadderItem)=>void;onClose?:()=>void}){
  const done=ladderDone(progress),next=nextOnLadder(progress);
  return <section className="lpath" aria-label="Learning path">
-  <header><h3>Your learning path</h3>{onClose&&<button className="plab-close" onClick={onClose} aria-label="Close learning path">×</button>}</header>
-  {next&&<article className="lpath-next"><p className="fine">{next.done} of {next.total} done · {next.reason}</p><button className="primary" onClick={()=>onOpen(next.item)}>Next: {next.item.title} ▸</button></article>}
-  <ol className="lpath-stages">{LADDER.map(st=>{const n=st.items.filter(i=>done.has(i.id)).length;return <li key={st.id} className={next?.stage.id===st.id?'is-current':n===st.items.length?'is-done':''}>
-   <details open={next?.stage.id===st.id}><summary><strong>{st.title}</strong> <small>{n}/{st.items.length}</small></summary><p className="fine">{st.blurb}</p>
-    <ul>{st.items.map(i=><li key={i.id}><button className={done.has(i.id)?'is-done':''} onClick={()=>onOpen(i)}>{done.has(i.id)?'✓ ':''}{i.title}</button></li>)}</ul></details></li>;})}</ol>
-  <p className="fine">Day one has {DAY_ONE.length} short lessons — each ends with something working on your map.</p>
+  <header><h3>Your learning path</h3><p className="fine">From your first cable to advanced network design and operations.</p>{onClose&&<button className="plab-close" onClick={onClose} aria-label="Close learning path">×</button>}</header>
+  {next?<article className="lpath-next"><strong>Recommended next</strong><p className="fine">{next.stage.title} · {next.done} of {next.total} activities complete</p><button className="primary" onClick={()=>onOpen(next.item)}>Next: {next.item.title} ▸</button></article>:<p className="fine" role="status">Recommended path complete. Reopen any activity to practice again.</p>}
+  <nav aria-label="Learning chapters"><ol className="lpath-stages">{LADDER.map((st,idx)=>{const n=st.items.filter(i=>done.has(i.id)).length,current=next?.stage.id===st.id,following=LADDER[idx+1];return <li key={st.id} className={current?'is-current':n===st.items.length?'is-done':''}>
+   <details open={current}><summary><strong>{st.title}</strong> <small>{n} of {st.items.length} complete</small></summary><p className="fine">{st.blurb}</p>
+    <p className="lpath-proof"><strong>What you’ll prove</strong><br/>{st.proof}</p>
+    <ul aria-label={`${st.title} checklist`}>{st.items.map(i=>{const complete=done.has(i.id);return <li key={i.id}><button type="button" className={complete?'is-done':''} aria-current={next?.item.id===i.id?'step':undefined} onClick={()=>onOpen(i)}>{complete?<><span aria-hidden="true">✓ </span><span className="lpath-sr">Complete: </span></>:null}{i.title}</button></li>;})}</ul>
+    {following&&<p className="fine lpath-after">After {st.title}: {following.title}</p>}</details></li>;})}</ol></nav>
+  <p className="fine">Day one has {DAY_ONE.length} short lessons. Follow the recommended order or open any chapter. Progress here is simulator practice, not certification or practical sign-off.</p>
  </section>;
 }
 /** "Why?" chips (guide step card, port card, inspector): tap one to read why and what happens if you don't. */

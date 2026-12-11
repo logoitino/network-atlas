@@ -33,7 +33,7 @@ import {EmptyWorld,type WorldViewProps} from './WorldView.tsx';
 import {outlineHull,edgePoint,groupSummary,moveDeviceToSite,outsideDevices,plural,siteSummary3d,wanLinks,type SiteGroupSummary} from './grouping.ts';
 import {addSite,autoAssignSites,freeSpot} from './sites.ts';
 import type {SiteKind} from '../board.ts';
-import {WORLD_MOTION,worldEase,zoneAt,crumbTrail,damp,defaultFloor,pinDevices,focusSite,furnishSite,interiorBudget,layerMix,levelFor,revealFor,worldReturn,type DevPlace,type ZoomLevel} from './zoom.ts';
+import {WORLD_MOTION,worldEase,zoneAt,cityFitDistance,crumbTrail,damp,defaultFloor,pinDevices,focusSite,furnishSite,interiorBudget,layerMix,levelFor,revealFor,worldReturn,type DevPlace,type ZoomLevel} from './zoom.ts';
 
 const S=0.1; // site units → metres
 const FLOOR_H=3.6;
@@ -79,7 +79,7 @@ export default function World3D(p:WorldViewProps){
  const [lightUi,setLightUi]=useState<LightMode>(()=>savedLight()),[pulseUi,setPulseUi]=useState(()=>!reducedMotion());
  const [tagsUi,setTagsUi]=useState(()=>{try{const v=localStorage.getItem('atlas.world.wanTags');return v?v==='1':localStorage.getItem('network-atlas-cable-mode')==='vlan';}catch{return false;}});
  const selDevRef=useRef<string|undefined>(undefined);
- const api=useRef<{setTags:(on:boolean)=>void;setLight:(m:LightMode)=>void;setPulses:(on:boolean)=>void;flyTo:(id:string,close?:boolean)=>void;setFloor:(id:string,f:number)=>void;setSel:(id?:string)=>void;open:(id:string,device?:string)=>void;zoomOut:()=>void;fitAll:()=>void}|undefined>(undefined);
+ const api=useRef<{setTags:(on:boolean)=>void;setLight:(m:LightMode)=>void;setPulses:(on:boolean)=>void;flyTo:(id:string,close?:boolean)=>void;focusDevice:(id:string)=>void;setFloor:(id:string,f:number)=>void;setSel:(id?:string)=>void;open:(id:string,device?:string)=>void;zoomOut:()=>void;fitAll:()=>void}|undefined>(undefined);
  const boardRef=useRef(p.board);boardRef.current=p.board;
  const propsRef=useRef(p);propsRef.current=p;
  useEffect(()=>{if(p.selectedDevice)setDev(p.selectedDevice);},[p.selectedDevice]);
@@ -345,7 +345,7 @@ export default function World3D(p:WorldViewProps){
    const rooms:Interior['rooms']=[],pins:Pin[]=[];
    for(const z of (s.zones??[]).filter(z=>z.kind!=='yard')){const e=document.createElement('div');e.className='w3d-room'+(ZONE_STYLE[z.kind].network?' net':'');e.setAttribute('role','button');e.title=`Look into ${z.name}`;e.onclick=()=>{void focusRoom(s.id,z.id);};e.textContent=zoneGroup(z)?z.name.split(' · ')[1]:z.name;e.style.display='none';labelsRef.current?.appendChild(e);
     rooms.push({el:e,floor:z.floor??1,p:new T.Vector3((s.x+z.x+z.w/2)*S,((z.floor??1)-1)*FLOOR_H+1.5,(s.y+z.y+z.h/2)*S)});}
-   for(let f=1;f<=nf;f++)for(const place of pinDevices(devices,f,40)){const d=b.devices.find(v=>v.id===place.id);if(!d)continue;const e=document.createElement('div');e.className='w3d-pin';e.innerHTML=`<i style="background:${roleStyle(d,b).color}"></i><span></span>`;e.querySelector('span')!.textContent=d.name;e.style.display='none';
+   for(let f=1;f<=nf;f++)for(const place of pinDevices(devices,f,40)){const d=b.devices.find(v=>v.id===place.id);if(!d)continue;const e=document.createElement('div');e.className='w3d-pin';e.dataset.deviceId=d.id;e.setAttribute('role','button');e.tabIndex=0;e.setAttribute('aria-label',d.name);e.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();ev.stopPropagation();setDev(d.id);}};e.innerHTML=`<i style="background:${roleStyle(d,b).color}"></i><span></span>`;e.querySelector('span')!.textContent=d.name;e.style.display='none';
     e.onpointerenter=ev=>{if(drag)return;hoverDev=d.id;tip({kind:'device',id:d.id,site:s.id,place},ev.clientX,ev.clientY);needs=true;};e.onpointerleave=()=>{hoverDev=undefined;tip();};e.onclick=()=>{if(dragDone){dragDone=false;return;}setDev(d.id);};e.ondblclick=()=>open(s.id,d.id);
     e.onpointerdown=ev=>{if(ev.button===2){setHoverNow(d.id);return;}if(ev.button!==0)return;ev.stopPropagation();drag={id:d.id,name:d.name,from:s.id,x:ev.clientX,y:ev.clientY,on:false};};
     labelsRef.current?.appendChild(e);pins.push({el:e,place,p:new T.Vector3(place.x,place.y+Math.max(.35,place.h/2+.2),place.z)});}
@@ -376,7 +376,7 @@ export default function World3D(p:WorldViewProps){
   const fitAll=(animate=true)=>{const bx=sitesBox();if(outsideEl)bx.expandByPoint(outsidePos.clone().add(new T.Vector3(-14,0,-10))).expandByPoint(outsidePos.clone().add(new T.Vector3(14,0,10))); /* the "Outside any building" group is part of the city */const c=bx.getCenter(new T.Vector3()).setY(0);
    /* v45 QA P1-11: fit the 8 corners of the sites' box from the opening direction (yaw/pitch below) with a comfortable margin — the old
       bounding-sphere fit opened the city tiny in a mostly empty plane */
-   const yaw0=rig.getPose().yaw,pitch0=.88;const d=Math.max(40,fitBoxDistance(bx,yaw0,pitch0,cam.fov,cam.aspect||1,1.12));homeDist=d;const o=rig.getPose(),pose={target:[c.x,c.y,c.z] as [number,number,number],radius:d,yaw:o.yaw,pitch:.88};if(animate)void glide(pose);else rig.setPose(pose);needs=true;};
+   const yaw0=rig.getPose().yaw,pitch0=.88;const d=cityFitDistance(Math.max(40,fitBoxDistance(bx,yaw0,pitch0,cam.fov,cam.aspect||1,1.12)),{x:c.x,z:c.z},[...metas.values()].map(m=>({id:m.site.id,cx:m.center.x,cz:m.center.z,radius:m.radius})));homeDist=d;const o=rig.getPose(),pose={target:[c.x,c.y,c.z] as [number,number,number],radius:d,yaw:o.yaw,pitch:.88};if(animate)void glide(pose);else rig.setPose(pose);needs=true;};
   const flyTo=(id:string,close=false)=>{const m=metas.get(id);if(m)return glide(poseAt(m,m.radius*(close?1.5:2.05)));return Promise.resolve();};
   const zoomOut=()=>{const m=focus?metas.get(focus):undefined;if(m&&level!=='city')void glide(poseAt(m,m.radius*4.4));else fitAll();};
   /** Room: frame one room/hall of the focused building from above. */
@@ -391,7 +391,8 @@ export default function World3D(p:WorldViewProps){
       (destination framed first), then the view changes inside a view transition (the plate morphs into the site outline). */
   const open=(id:string,device?:string)=>{const m=metas.get(id);if(!m||entering)return;entering=id;
    const city=rig.getPose(),inside=planPose(m);
-   worldReturn.set({siteId:id,siteName:m.site.name,zone:curZone,city,inside,at:Date.now()});
+   const zone=device?m.site.zones?.find(z=>z.id===boardRef.current.devices.find(d=>d.id===device)?.zone)?.name:curZone;
+   worldReturn.set({siteId:id,siteName:m.site.name,zone,city,inside,at:Date.now()});
    const lab=labelEls.get(id);
    const go=()=>{const pp=propsRef.current;if(lab)lab.style.viewTransitionName='atlas-site'; /* shared element: the city plate morphs into the Builder's site outline */
     const fin=withViewTransition(()=>{if(lab)lab.style.viewTransitionName='';if(device)pp.onOpenDevice(device);else pp.onOpenSite(id);}) as unknown;
@@ -400,7 +401,7 @@ export default function World3D(p:WorldViewProps){
    void glide(inside).then(go);};
   const setLight=(m:LightMode)=>{saveLight(m);applyLight(m);setLightUi(m);};const setPulses=(on:boolean)=>{pulsesOn=on;poke();setPulseUi(on);if(!on)placePulses(.25);needs=true;};
   const setTags=(on:boolean)=>{tagsOn=on;try{localStorage.setItem('atlas.world.wanTags',on?'1':'0');}catch{/* private */}applyTags();setTagsUi(on);};
-  api.current={setTags,setLight,setPulses,flyTo,setFloor,setSel:(id?:string)=>{selId=id;setSel(id);needs=true;},open,zoomOut,fitAll:()=>fitAll()};
+  api.current={setTags,setLight,setPulses,flyTo,focusDevice:id=>{void tourHost.focusDevice(id);},setFloor,setSel:(id?:string)=>{selId=id;setSel(id);needs=true;},open,zoomOut,fitAll:()=>fitAll()};
   build();applyLight(light);applyTags();
   // returning from the Builder ("Back to city"): start inside that building and pull back out to where the user was
   const back=worldReturn.get();worldReturnActive=Boolean(back&&metas.has(back.siteId));
@@ -624,7 +625,7 @@ void 0;
     {target&&crumbTrail(target,zone,zs.level).length>2&&<><span aria-hidden>›</span><button className="on" aria-current="location" title={`You are in ${zone}`}>{zone}</button></>}
     {focusSiteObj&&zs.level!=='city'&&<em className={`w3d-lvl lvl-${zs.level}`}>{LEVEL_LABEL[zs.level]}</em>}
    </nav>
-   {target&&<button className="wv-primary w3d-open" onClick={()=>api.current?.open(target.id)} title="Glide into the building and open its devices in the Network Builder (double-click or Enter)">Open in Network Builder</button>}
+   {target&&<button className="wv-primary w3d-open" onClick={()=>api.current?.open(target.id)} title="Glide into the building and open its workspace (double-click or Enter)">{target.kind==='datacenter'?'Open in Data Center':'Open in Network Builder'}</button>}
    {zs.level!=='city'&&<button onClick={()=>api.current?.zoomOut()} title="Zoom back out (Esc)">Zoom out</button>}
    {floorUi&&floorUi.site===zs.site&&<div className="w3d-floors" role="radiogroup" aria-label="Cutaway floor">{Array.from({length:floorUi.nf},(_,i)=>i+1).map(f=><button key={f} role="radio" aria-checked={f===floorUi.floor} className={f===floorUi.floor?'on':''} onClick={()=>api.current?.setFloor(floorUi.site,f)} title={`Cut the building at ${f===1?'the ground floor':`floor ${f}`}`}>{f===1?'G':f}</button>)}<small>Floor</small></div>}
   </div>
@@ -637,8 +638,8 @@ void 0;
   {d&&<aside className="wv-callout w3d-callout"><div className="wv-devcard"><header><span className="wv-role" style={{background:roleStyle(d,p.board).color}}/><div><b>{d.name}</b><small>{roleStyle(d,p.board).label} · {devSite?.name??'Outside any building'}</small></div></header>
    <label className="w3d-sitepick"><span>Site</span><select aria-label={`Site of ${d.name}`} value={d.site&&devSite?d.site:''} onChange={e=>{const r=moveDeviceToSite(p.board,d.id,e.target.value||null);if(r.message)p.onChange(r.board,r.message);}}>
     {(p.board.sites??[]).map(s=><option key={s.id} value={s.id}>{s.name} · {SITE_STYLE[s.kind].label}</option>)}<option value="">Outside any building</option></select></label>
-   <p className="w3d-sitehint">Or drag its tag onto another building.</p></div><footer><button onClick={()=>setDev(undefined)}>Close</button><button className="wv-primary" onClick={()=>{if(devSite)api.current?.open(devSite.id,d.id);else p.onOpenDevice(d.id);}}>Open in Network Builder</button></footer></aside>}
-  <div className="w3d-hint">{zs.level==='city'?'Scroll toward a building to look inside · drag to orbit · right-drag to pan · double-click opens it in the Network Builder':'Hover a device for a summary · Enter or double-click opens the Network Builder · Esc zooms out'}</div>
+   <p className="w3d-sitehint">Or drag its tag onto another building.</p></div><footer><button onClick={()=>setDev(undefined)}>Close</button><button onClick={()=>api.current?.focusDevice(d.id)}>Zoom to</button><button className="wv-primary" onClick={()=>{if(devSite)api.current?.open(devSite.id,d.id);else p.onOpenDevice(d.id);}}>{devSite?.kind==='datacenter'?'Open in Data Center':'Open in Network Builder'}</button></footer></aside>}
+  <div className="w3d-hint">{zs.level==='city'?'Scroll toward a building to look inside · drag to orbit · right-drag to pan · double-click to open its workspace':'Hover a device for a summary · Enter or double-click to open its workspace · Esc zooms out'}</div>
   <div className="w3d-xfade" ref={fadeRef} aria-hidden/>
  </div>;
 }

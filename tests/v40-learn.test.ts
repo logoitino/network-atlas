@@ -42,8 +42,8 @@ test('protocol lab: every option configures cleanly through the CLI, the recomme
  assert.ok(labQuiz().length>=16);
 });
 
-test('day one: ten lessons from "what is a network" to routing, each starts unfinished and "Do it for me" completes it; the ladder recommends what is next',()=>{
- assert.equal(DAY_ONE.length,10);assert.equal(DAY_ONE[0].title,'What is a network?');assert.ok(DAY_ONE.some(l=>/first ping/i.test(l.title)));
+test('day one: eleven lessons from "what is a network" to first repair, each starts unfinished and assisted changes satisfy the checks; the ladder recommends what is next',()=>{
+ assert.equal(DAY_ONE.length,11);assert.equal(DAY_ONE[0].title,'What is a network?');assert.ok(DAY_ONE.some(l=>/first ping/i.test(l.title)));
  for(const l of DAY_ONE){const h=dayOneHowTo(l.id),b=h.start!();assert.ok(l.win&&l.intro,l.id);
   assert.ok(h.steps.some(s=>!s.check!(b).ok)||h.steps.every(s=>s.onDemand),`${l.id}: something left to do`);
   const r=assistRest(h,initProgress(h,b),b);assert.deepEqual(h.steps.filter(s=>!s.check!(r.board).ok).map(s=>s.check!(r.board).detail),[],l.id);}
@@ -51,7 +51,7 @@ test('day one: ten lessons from "what is a network" to routing, each starts unfi
  const ids=new Set(EXERCISES.map(e=>e.id)),car=new Set(CAREER_LEVELS.map(c=>c.id as string)),sc=new Set<string>(SCENARIO_IDS),labs=new Set(PROTOCOL_LAB.map(s=>s.id));
  for(const i of LADDER.flatMap(s=>s.items))assert.ok(i.kind==='dayone'||(i.kind==='exercise'&&ids.has(i.ref))||(i.kind==='career'&&car.has(i.ref))||(i.kind==='howto'&&sc.has(i.ref))||(i.kind==='lab'&&labs.has(i.ref)),i.id);
  let p={exercises:{}} as Parameters<typeof nextOnLadder>[0];assert.equal(nextOnLadder(p)!.item.id,'dayone:network');
- for(const l of DAY_ONE)p=markLearn(p,'dayOne',l.id);const n=nextOnLadder(p)!;assert.equal(n.stage.id,'home');assert.match(n.reason,/Start Home/);assert.equal(ladderDone(p).size,10);
+ for(const l of DAY_ONE)p=markLearn(p,'dayOne',l.id);const n=nextOnLadder(p)!;assert.equal(n.stage.id,'home');assert.match(n.reason,/Start Home/);assert.equal(ladderDone(p).size,DAY_ONE.length);
 });
 
 test('day one: every step shows Why? chips at beginner depth, from the very first lesson',()=>{

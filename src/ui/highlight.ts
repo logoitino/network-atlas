@@ -6,6 +6,7 @@ import type {GuideTarget} from '../learn/howto';
 import type {DcFocus} from '../dc/placement';
 
 export type HighlightHosts={
+ /** Optional active 3D representation; a device target can be framed without flattening to the map. */frameDevice3d?:(id:string)=>Promise<boolean>;
  /** 2D map: frame a device (pans / zooms it into the free area) */zoomToDevice:(id:string)=>void;
  select:(id:string)=>void;
  inspectPort:(e:{device:string;port:string})=>void;
@@ -86,6 +87,7 @@ export function ringElement(el:Element,label:string,ms=6000){
 /** "Show me": navigate, wait for the target to render, keep it clear of the guide panel, and ring it. Resolves true when
     something was highlighted. */
 export async function showTarget(t:GuideTarget,h:HighlightHosts):Promise<boolean>{
+ if(t.kind==='device'&&h.frameDevice3d&&await h.frameDevice3d(t.deviceId))return true;
  const label=navigateTo(t,h);
  // map targets: let the camera glide (zoom-to-device ≈ 320 ms) finish before measuring
  if(t.kind==='device'||t.kind==='port'||t.kind==='optic'||t.kind==='cable')await new Promise(r=>setTimeout(r,520));

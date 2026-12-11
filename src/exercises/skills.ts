@@ -87,6 +87,10 @@ const ORDER=PATH.flatMap(s=>s.exercises);
 
 export type ExerciseProgress={best:number;completedAt?:number;hintsUsed:number;answersShown:number;timeS:number};
 export type Progress={exercises:Record<string,ExerciseProgress>};
+/** Exercise updates own only their entry; the same store also holds career and learning history. */
+export function recordExerciseProgress<T extends Progress>(cur:T,id:string,p:Omit<ExerciseProgress,'completedAt'>&{completed:boolean},now=Date.now()):Omit<T,'exercises'>&Progress{
+ const prev=cur.exercises[id];return {...cur,exercises:{...cur.exercises,[id]:{best:Math.max(prev?.best??0,p.best),completedAt:prev?.completedAt??(p.completed?now:undefined),hintsUsed:Math.max(prev?.hintsUsed??0,p.hintsUsed),answersShown:Math.max(prev?.answersShown??0,p.answersShown),timeS:Math.max(prev?.timeS??0,p.timeS)}}};
+}
 export type SkillLevel=0|1|2|3;
 export const LEVEL_LABEL:Record<SkillLevel,string>={0:'new',1:'learning',2:'practiced',3:'mastered'};
 

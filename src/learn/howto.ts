@@ -41,6 +41,7 @@ export type GuideStep={/** gateway protocol of the vendor variant (Why chips say
  /** Optional pro-install extra (collapsed group). */extra?:boolean;
  /** Plug-and-play gear: the only action is to confirm it is plugged in. */plugIn?:boolean;
  /** Run the check only when asked (Check, "Do it for me", "Do the rest") — verify pings are too costly for every board change. */onDemand?:boolean;
+ /** No manual pass or Skip: completing this step requires its board check. */requiresCheck?:boolean;
  /** v40: Why topics this step teaches (shown as Why? chips before topics found in its text). */topics?:import('./why.ts').WhyTopic[];
  /** Expected outcome shown under the step ("Replies from 8.8.8.8"). */expect?:string;
  /** Shown only in expert mode. */expertOnly?:boolean;
@@ -130,6 +131,7 @@ export function tickProgress(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board):Guid
 /** "Do it for me" on one step: applies it, marks it done and assisted. */
 export function assistStep(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board,id:string):{board:Board;progress:GuideProgress}{
  const s=h.steps.find(x=>x.id===id);if(!s?.apply)return {board:b,progress:p};const nb=s.apply(b);
+ if(s.requiresCheck&&!safe(s,nb)?.ok)return {board:nb,progress:p};
  // everything the app's change satisfied is the app's work too (a step's apply often completes later steps as a side effect)
  const side=h.steps.filter(x=>x.id!==id&&!p.done.has(x.id)&&!x.realGear&&!x.onDemand&&safe(x,nb)?.ok).map(x=>x.id);
  return {board:nb,progress:{...p,done:new Set([...p.done,id,...side]),assisted:new Set([...p.assisted,id,...side])}};
@@ -168,9 +170,9 @@ export function toBuildSteps(h:Pick<HowTo,'steps'>,b:Board,mode:GuideMode='simpl
 /** Run every remaining "Do it for me" step (the app's work: all newly satisfied steps are assisted). */
 export function assistRest(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board):{board:Board;progress:GuideProgress}{
  // apply in order (no per-step side-effect scan: one scan at the end attributes everything newly satisfied to the app)
- let board=b,pr=p;const did:string[]=[];for(const s of h.steps){if(pr.done.has(s.id)||!s.apply||s.extra||s.realGear||s.onDemand)continue;board=s.apply(board);did.push(s.id);}
+ let board=b,pr=p;const did:string[]=[];for(const s of h.steps){if(pr.done.has(s.id)||!s.apply||s.extra||s.realGear||s.onDemand)continue;board=s.apply(board);if(!s.requiresCheck||safe(s,board)?.ok)did.push(s.id);}
  pr={...pr,done:new Set([...pr.done,...did]),assisted:new Set([...pr.assisted,...did])};
- const side=h.steps.filter(x=>!pr.done.has(x.id)&&!x.realGear&&safe(x,board)?.ok).map(x=>x.id);
+ const side=h.steps.filter(x=>!pr.done.has(x.id)&&!x.realGear&&!(x.onDemand&&x.requiresCheck)&&safe(x,board)?.ok).map(x=>x.id);
  return {board,progress:{...pr,done:new Set([...pr.done,...side]),assisted:new Set([...pr.assisted,...side])}};
 }
 /** What career scoring needs (learn/career.ts recordLevel): hands-on = total − assisted, where total excludes steps the build

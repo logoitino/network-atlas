@@ -6,7 +6,7 @@ import {blank,type Board} from '../src/board.ts';
 import {planNetwork,defaultRequest} from '../src/planner/index.ts';
 import {importAsSiteDetailed,devicesIn} from '../src/world/sites.ts';
 import {deviceRole} from '../src/roles.ts';
-import {REVEAL_FAR,REVEAL_NEAR,damp,defaultFloor,pinDevices,focusSite,furnishSite,interiorBudget,layerMix,levelFor,revealFor,worldReturn,type ZoomLevel} from '../src/world/zoom.ts';
+import {REVEAL_FAR,REVEAL_NEAR,cityFitDistance,damp,defaultFloor,pinDevices,focusSite,furnishSite,interiorBudget,layerMix,levelFor,revealFor,worldReturn,type ZoomLevel} from '../src/world/zoom.ts';
 
 test('reveal: 0 far away, 1 up close, continuous and monotonic',()=>{
  const r=20;assert.equal(revealFor(r*REVEAL_FAR*1.5,r),0);assert.equal(revealFor(r*REVEAL_NEAR*.8,r),1);
@@ -72,4 +72,15 @@ test('floors + pins: cutaway floor defaults to the gear, pins put network gear f
  assert.equal(defaultFloor(ds),2);assert.equal(defaultFloor([{floor:4,role:'pc'}]),4);assert.equal(defaultFloor([]),1);
  const many=Array.from({length:300},(_,i)=>({floor:1,role:(i%50===0?'router':'server') as 'router'|'server'}));
  const pins=pinDevices(many,1,20);assert.equal(pins.length,20);assert.equal(pins[0].role,'router');assert.equal(pins.filter(x=>x.role==='router').length,6);
+});
+
+test('cityFitDistance: fitting a single large site clears REVEAL_FAR so returning to World exits site hysteresis',()=>{
+ const single=[{id:'bldg-1',cx:0,cz:0,radius:32.2}];
+ // At 96.7 m, reveal is 0.099 — city on first open, but trapped in 'site' when zooming back out!
+ assert.equal(levelFor(revealFor(96.7,32.2),'site'),'site');
+ const d=cityFitDistance(96.7,{x:0,z:0},single);
+ // Account for m.center.y (~4 m) so cam.position.distanceTo(m.center) clears REVEAL_FAR with headroom
+ assert.equal(revealFor(d-4,32.2),0);assert.equal(levelFor(revealFor(d-4,32.2),'site'),'city');
+ // Distant multi-site fits stay untouched
+ assert.equal(cityFitDistance(180,{x:0,z:0},[{id:'a',cx:-60,cz:0,radius:20},{id:'b',cx:60,cz:0,radius:20}]),180);
 });

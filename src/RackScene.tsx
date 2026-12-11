@@ -107,9 +107,9 @@ const BLOB_GEO=new T.PlaneGeometry(1,1).rotateX(-Math.PI/2);let BLOB_MAT:T.MeshB
     a set, a path or a building's gear with the rig's own spring glide; the selection glow marks them. */
 /** device → site for the 3D tour hosts' focusBuilding (kept current by the scenes) */
 const siteOfRef={current:new Map<string,string>()};
-function tourHost3d(name:string,controls:RigControls,appliances:Map<string,SceneAppliance>,el:HTMLElement,wake:()=>void,idsOfSite:(site:string)=>string[]){
+function tourHost3d(name:string,controls:RigControls,appliances:Map<string,SceneAppliance>,el:HTMLElement,wake:()=>void,idsOfSite:(site:string)=>string[],claimCamera?:()=>void){
  const frameIds=async(ids:readonly string[],view?:'iso'):Promise<TourResult>=>{const b=new T.Box3();let n=0;for(const id of ids){const a=appliances.get(id);if(!a)continue;const bb=new T.Box3().setFromObject(a.mesh);if(!bb.isEmpty()){b.union(bb);n++;}}
-  if(!n)return {ok:false,reason:'not in this 3D view'};controls.rig.frame(b,{padding:ids.length>1?1.25:1.6,...(view?{view}:{})});wake();await new Promise(r=>setTimeout(r,620));return {ok:true};};
+  if(!n)return {ok:false,reason:'not in this 3D view'};claimCamera?.();controls.rig.frame(b,{padding:ids.length>1?1.25:1.6,...(view?{view}:{})});wake();await new Promise(r=>setTimeout(r,620));return {ok:true};};
  return registerTourHost({name,visible:()=>el.isConnected&&el.offsetParent!==null&&!document.hidden,
   focusDevice:id=>frameIds([id],'iso'),focusPath:ids=>frameIds(ids),focusBuilding:site=>frameIds(idsOfSite(site)),clear:()=>{}});
 }
@@ -1214,6 +1214,7 @@ export function NetworkScene({
   const guide=createGuide({scene,cam,controls,appliances,centers,selected:()=>cb.current.selected||undefined,hovered:()=>netHovId,reduced:()=>reduced.matches,racked:()=>false,viewportH:()=>renderer.domElement.clientHeight||host.clientHeight,viewportW:()=>renderer.domElement.clientWidth||host.clientWidth});guideRef.current=guide;let renderedMode:CableColorMode|undefined,fitted=false;let renderedC3:Cable3dMode|undefined,benchBoard:Board=board;const blinkers:T.Object3D[]=[];
   const focusProbe=()=>guide.probe();(window as unknown as {__atlas3dFocus?:()=>unknown}).__atlas3dFocus=focusProbe;
   // Keep the canvas, pointer capture, camera and controls alive across selection and drag updates.
+  let startupFitRevision=0; // a deliberate camera target supersedes the deferred whole-bench fit
   syncContent.current=(next,lit,pick)=>{
    useBoardForRender(next);
    if(renderedBoard&&!sameNetworkHardware(renderedBoard,next)&&samePhysicalLayout(renderedBoard,next)){
@@ -1351,7 +1352,7 @@ export function NetworkScene({
    if(!fitted&&poses.length){fitted=true;const box=new T.Box3();for(const {grp} of poses)box.expandByObject(grp);const c=box.getCenter(new T.Vector3()),sz=box.getSize(new T.Vector3()),tn=Math.tan(T.MathUtils.degToRad(cam.fov)/2),dist=Math.max(3,Math.max(sz.x/2/(tn*Math.max(.5,cam.aspect)),(sz.z/2+sz.y)/tn)*1.12);
     cam.near=Math.max(.03,dist/400);cam.far=Math.max(80,dist*8);cam.updateProjectionMatrix();controls.maxDistance=Math.max(60,dist*3);cam.position.copy(c).add(new T.Vector3(0,.62,.78).normalize().multiplyScalar(dist*1.08));controls.target.copy(c);controls.update(); /* QA39 A-9: fit the gear into the canvas area no panel covers, centred there */controls.rig.frame(box,{padding:1.08,animate:false});controls.update();
     // re-fit once the overlays (guide card, rails) have laid out — their size decides the visible region
-    const refit=()=>{if(!controls.rig.active){controls.rig.frame(box,{padding:1.08,animate:false});demandRef.current.at=-1;}};requestAnimationFrame(()=>requestAnimationFrame(refit));setTimeout(refit,700);}
+    const revision=++startupFitRevision;const refit=()=>{if(revision===startupFitRevision&&!controls.rig.active){controls.rig.frame(box,{padding:1.08,animate:false});demandRef.current.at=-1;}};requestAnimationFrame(()=>requestAnimationFrame(refit));setTimeout(refit,700);}
   };
 
   const ray=new T.Raycaster(),plane=new T.Plane(new T.Vector3(0,1,0),0),hitPt=new T.Vector3();
@@ -1456,7 +1457,7 @@ export function NetworkScene({
   const onLeave=()=>{if(!drag){overlay.hover(null);emitHover(null);cw.clear();}};
   let focusedNode='';
   const fly=flyToPort(controls,appliances,()=>{demandRef.current.at=-1;});
-  const unTour=tourHost3d('3d-bench',controls,appliances,renderer.domElement,()=>{demandRef.current.at=-1;},site=>[...appliances.keys()].filter(id=>siteOfRef.current.get(id)===site));
+  const unTour=tourHost3d('3d-bench',controls,appliances,renderer.domElement,()=>{demandRef.current.at=-1;},site=>[...appliances.keys()].filter(id=>siteOfRef.current.get(id)===site),()=>{startupFitRevision++;});
   const onDbl=(e:MouseEvent)=>{
    const pp=pick(e).port;if(pp){emit3dSelect({view:'3d-bench',kind:'port',id:pp.device,port:pp.port,x:e.clientX,y:e.clientY,via:'dblclick'});if(fly.port(pp))return;} // v46: double-click a port → fly in to it and pin its port card (Esc eases back)
    const hid=hitNode(e);if(hid)emit3dSelect({view:'3d-bench',kind:'device',id:hid,x:e.clientX,y:e.clientY,via:'dblclick'});
@@ -1523,7 +1524,7 @@ export function NetworkScene({
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);
-  return()=>{perf.dispose();
+  return()=>{perf.dispose();startupFitRevision++;
    unCtx();fly.dispose();unTour();unwake();boxSel.detach();renderer.domElement.removeEventListener('keydown',keyB);cw.detach();cfxRef.current=null;syncContent.current=null;overlayRef.current=null;unprobe();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
    detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };

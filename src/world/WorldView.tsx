@@ -12,7 +12,7 @@ import {BANDS,WALL_DB,heatmap,rssiColor,rssiLabel,signalAt,siteInfra,siteWarning
 import {SITE_STYLE,ZONE_STYLE,addSite,connectSiteToIsp,freeSpot,siteCode,assignToSite,autoAssignSites,cityPlan,deleteSite,devicesIn,interSiteCables,layoutWorld,siteSummary,updateSite,zoneGroup,zonesOnFloor} from './sites.ts';
 
 export type Health='ok'|'warn'|'bad';
-export type WorldViewProps={board:Board;onChange:(b:Board,msg:string)=>void;onOpenDevice:(id:string)=>void;onOpenSite:(siteId:string)=>void;selectedDevice?:string;health?:(siteId:string)=>Health;/** Top reasons behind the health colour (first 3 are shown in the dot tooltip and the site card). */healthDetail?:(siteId:string)=>string[];/** Start in the 3D city (lazy-loaded). */initial3D?:boolean};
+export type WorldViewProps={board:Board;onChange:(b:Board,msg:string)=>void;onOpenDevice:(id:string)=>void;onOpenSite:(siteId:string)=>void;selectedDevice?:string;health?:(siteId:string)=>Health;/** Top reasons behind the health colour (first 3 are shown in the dot tooltip and the site card). */healthDetail?:(siteId:string)=>string[];/** Start in the 3D city (lazy-loaded). */initial3D?:boolean;onModeChange?:(in3D:boolean)=>void};
 type View={cx:number;cy:number;k:number};
 type Rect={x:number;y:number;w:number;h:number};
 type Drag={kind:'ap';id:string;sx:number;sy:number;moved:boolean}|{kind:'wall';x:number;y:number;x2:number;y2:number}|{kind:'pan';sx:number;sy:number;v:View}|{kind:'site';id:string;sx:number;sy:number;orig:Rect;edge:string}|{kind:'device';id:string;sx:number;sy:number;x:number;y:number;moved:boolean};
@@ -61,6 +61,7 @@ export default function WorldView(p:WorldViewProps){
  const [band,setBand]=useState<Band>('5');
  const [whatIf,setWhatIf]=useState<WhatIf>({});
  const [wallMat,setWallMat]=useState<Material|''>('');
+ useEffect(()=>{p.onModeChange?.(mode3d);},[mode3d,p.onModeChange]);
  useEffect(()=>{if(p.selectedDevice)setSelDev(p.selectedDevice);},[p.selectedDevice]);
 
  useEffect(()=>{const el=stage.current;if(!el)return;const ro=new ResizeObserver(()=>{const r=el.getBoundingClientRect();if(r.width>0&&r.height>0)setSize({w:Math.max(320,r.width),h:Math.max(200,r.height),measured:true});});ro.observe(el);return ()=>ro.disconnect();},[mode3d]);
@@ -87,12 +88,12 @@ export default function WorldView(p:WorldViewProps){
 
  const siteById=(id?:string)=>sites.find(s=>s.id===id);
  /** Select a site and keep it clear of the docked side panel. */
- const selectSite=(s:Site)=>{setSelSite(s.id);if(size.w<=900)return;const r=(s.x+s.w-view.cx)*view.k+size.w/2,l=(s.x-view.cx)*view.k+size.w/2,lim=size.w-PANEL-24;
+ const selectSite=(s:Site)=>{setSelDev(undefined);setSelSite(s.id);if(size.w<=900)return;const r=(s.x+s.w-view.cx)*view.k+size.w/2,l=(s.x-view.cx)*view.k+size.w/2,lim=size.w-PANEL-24;
   if(r>lim){const shift=Math.min(r-lim,Math.max(0,l-24));if(shift>4)animateTo({...view,cx:view.cx+shift/view.k});}};
  const screenW=(s:Site)=>s.w*view.k;
  const interior=(s:Site)=>focus===s.id||screenW(s)>520;
  const level:'City'|'Site'|'Device'=selDev&&view.k>1.6?'Device':sites.some(s=>interior(s)&&s.x+s.w>view.cx-size.w/2/view.k&&s.x<view.cx+size.w/2/view.k)?'Site':'City';
- const enter=(s:Site)=>{fitMode.current=false;if(focus!==s.id)setWhatIf({});setSelSite(s.id);setFocus(s.id);setFloor(1);animateTo(fitRect({x:s.x-20,y:s.y-40,w:s.w+40,h:s.h+(devicesIn(board,s.id).some(d=>!d.zone)?110:60)},1,size.w>900?PANEL:0));};
+ const enter=(s:Site)=>{fitMode.current=false;if(focus!==s.id)setWhatIf({});setSelDev(undefined);setSelSite(s.id);setFocus(s.id);setFloor(1);animateTo(fitRect({x:s.x-20,y:s.y-40,w:s.w+40,h:s.h+(devicesIn(board,s.id).some(d=>!d.zone)?110:60)},1,size.w>900?PANEL:0));};
  const fitAll=()=>{fitMode.current=true;setFocus(undefined);animateTo(fitRect(allRect,1,(selSite||selDev)&&size.w>900?PANEL:0));};
  useEffect(()=>{if(sites.length)fitAll();},[sites.length]); // new site added → show the whole city
  const flash=(m:string)=>{setToast(m);setTimeout(()=>setToast(t=>t===m?'':t),2600);};
@@ -223,7 +224,7 @@ export default function WorldView(p:WorldViewProps){
     {renaming===selected.id?<input autoFocus defaultValue={selected.name} aria-label="Site name" maxLength={60} onKeyDown={e=>{if(e.key==='Enter'){const v=(e.target as HTMLInputElement).value.trim();if(v&&v!==selected.name)change(updateSite(board,selected.id,{name:v}),`Renamed site to ${v}`);setRenaming(undefined);}if(e.key==='Escape')setRenaming(undefined);}} onBlur={e=>{const v=e.target.value.trim();if(v&&v!==selected.name)change(updateSite(board,selected.id,{name:v}),`Renamed site to ${v}`);setRenaming(undefined);}}/>
      :<button onClick={()=>setRenaming(selected.id)} title="Rename site">Rename</button>}
     <button onClick={()=>enter(selected)} title="Zoom into the building (double-click)">Enter</button>
-    <button onClick={()=>p.onOpenSite(selected.id)} title="Open this site in the network map">Network map</button>
+    <button onClick={()=>p.onOpenSite(selected.id)} title="Open this site's workspace">{selected.kind==='datacenter'?'Data Center':'Network map'}</button>
     <button className="wv-danger" onClick={()=>{change(deleteSite(board,selected.id),`Deleted site ${selected.name} (its devices stay on the board, unassigned)`);setSelSite(undefined);setFocus(undefined);}} title="Delete site (devices are kept, unassigned)">Delete</button>
    </div>}
    <div className="wv-group wv-right">
@@ -286,12 +287,12 @@ export default function WorldView(p:WorldViewProps){
    {selWarn.length>0&&<details className="wv-findings" open={selWarn.length<=3}><summary>{selWarn.length} infrastructure finding{selWarn.length>1?'s':''}</summary><ul>{selWarn.slice(0,6).map((w,i)=><li key={i}>{w}</li>)}</ul></details>}
    {selected.kind!=='isp'&&sum.wanLinks===0&&sum.devices>0&&<div className="wv-nowan"><span>No WAN uplink — this site cannot reach the internet or other sites.</span><button className="wv-primary" onClick={()=>{const r=connectSiteToIsp(board,selected.id);change(r.board,r.warnings[0]??`Connected ${selected.name} to the ISP`);}}>Connect to ISP</button></div>}
    {!sum.devices&&<p className="wv-hint">Empty site. Select devices in the network map and assign them here, drag a device icon onto a room, or use Auto-assign.</p>}
-   <footer><button onClick={()=>enter(selected)}>Enter building</button><button className="wv-primary" onClick={()=>p.onOpenSite(selected.id)}>Open in network map</button></footer>
+   <footer><button onClick={()=>enter(selected)}>Enter building</button><button className="wv-primary" onClick={()=>p.onOpenSite(selected.id)}>{selected.kind==='datacenter'?'Open in Data Center':'Open in Network Builder'}</button></footer>
   </aside>}
   {dev&&<aside className="wv-callout" aria-label={`${dev.name} details`}>
    <DeviceCard board={board} d={dev} site={devSite}/>
    <label className="w3d-sitepick"><span>Site</span><select aria-label={`Site of ${dev.name}`} value={dev.site&&devSite?dev.site:''} onChange={e=>{const r=moveDeviceToSite(board,dev.id,e.target.value||null);if(r.message)change(r.board,r.message);}}>{sites.map(s=><option key={s.id} value={s.id}>{s.name} · {SITE_STYLE[s.kind].label}</option>)}<option value="">Outside any building</option></select></label>
-   <footer><button onClick={()=>setSelDev(undefined)}>Close</button>{devSite&&devPos&&<button onClick={()=>animateTo({cx:devPos.x,cy:devPos.y,k:Math.max(view.k,2.4)})}>Zoom to</button>}<button className="wv-primary" onClick={()=>p.onOpenDevice(dev.id)}>Open in network map</button></footer>
+   <footer><button onClick={()=>setSelDev(undefined)}>Close</button>{devSite&&devPos&&<button onClick={()=>animateTo({cx:devPos.x,cy:devPos.y,k:Math.max(view.k,2.4)})}>Zoom to</button>}<button className="wv-primary" onClick={()=>p.onOpenDevice(dev.id)}>{devSite?.kind==='datacenter'?'Open in Data Center':'Open in Network Builder'}</button></footer>
   </aside>}
   {sites.length>0&&<Minimap sites={sites} bounds={plan.bounds} view={view} size={size} sel={selSite} onJump={(x,y)=>animateTo({...viewRef.current,cx:x,cy:y})}/>}
   {!sites.length&&<EmptyWorld deviceCount={board.devices.length} onAdd={k=>addNew(k)} onAuto={()=>{const b=autoAssignSites(board);change(b,`Auto-assigned devices into ${b.sites?.length??0} sites`);setTimeout(fitAll,40);}}/>}

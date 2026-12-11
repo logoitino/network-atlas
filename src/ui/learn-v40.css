@@ -14,9 +14,11 @@
 .plab-quiz fieldset{border:0;padding:0;margin:0 0 8px}.plab-quiz legend{font-weight:600;font-size:13px;margin-bottom:2px}.plab-quiz label{display:block;font-size:13px}
 .plab-quiz .ok{color:#1d6b35;margin:2px 0}.plab-quiz .bad{color:#8a1f1f;margin:2px 0}
 .lpath-stages{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
-.lpath-stages>li{border:1px solid #dbe3e7;border-radius:10px;padding:6px 10px}.lpath-stages>li.is-current{border-color:#7fb0cc;background:#f3f9fc}.lpath-stages>li.is-done{opacity:.8}
-.lpath-stages ul{list-style:none;margin:4px 0 0;padding:0;display:grid;gap:3px}.lpath-stages ul button{width:100%;text-align:left;border:0;background:none;padding:2px 4px;font-size:13px;cursor:pointer}
-.lpath-stages ul button.is-done{color:#1d6b35}
+.lpath-stages>li{border:1px solid #dbe3e7;border-radius:10px;padding:4px 10px}.lpath-stages>li.is-current{border-color:#7fb0cc;background:#f3f9fc}
+.lpath-stages summary{min-height:32px;padding:6px 0;cursor:pointer;overflow-wrap:anywhere}.lpath-stages summary small{color:#4a5a63;margin-inline-start:6px}
+.lpath-stages ul{list-style:none;margin:4px 0 0;padding:0;display:grid;gap:3px}.lpath-stages ul button{display:block;width:100%;min-height:36px;text-align:left;white-space:normal;border:0;border-radius:8px;background:none;padding:4px 8px;font-size:13px;cursor:pointer}
+.lpath-stages ul button:hover,.lpath-stages ul button[aria-current=step]{background:#e6f1f6}.lpath :is(button,summary):focus-visible{outline:2px solid #0e6a54;outline-offset:2px}
+.lpath-stages ul button.is-done{color:#1d6b35}.lpath-proof{font-size:13px;line-height:1.45;margin:8px 0;padding:6px 8px;border-inline-start:2px solid #7fb0cc}.lpath-after{margin:8px 0}.lpath-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .why-chips{display:flex;flex-wrap:wrap;gap:6px}.why-chip{border:1px solid #c8d3d8;border-radius:8px;background:#f7fafb;font-size:12px;max-width:360px}
 .why-chip summary{cursor:pointer;padding:2px 8px;list-style:none}.why-chip[open]{background:#fff}.why-chip p{margin:4px 8px}.why-if{color:#5a3b00}
 .why-physical summary::before{content:"🔧 "}.why-network summary::before{content:"🌐 "}

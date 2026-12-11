@@ -1703,7 +1703,14 @@ body :is(.map-card,.dock-inspector,.build-guide,.live-guide,.planner,.path-host,
 .hud-context .breadcrumb button{color:#9fe0c8}.hud-context .breadcrumb [aria-current]{color:#fff}
 .hud-context .sel-chip{color:#cfe3dc;padding:0;max-width:340px;display:inline!important}.hud-context .sel-chip b{color:#fff}
 @media (max-width:1100px){.hud-context .sel-chip{display:none!important}}
-@media (max-width:600px){.hud-context{display:none}}
+.world-arrival-mobile{display:none}
+@media (max-width:600px){
+ .hud-context{display:none}
+ .world-arrival-mobile{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:7;display:flex;align-items:center;gap:8px;max-width:64%;padding:0 10px 0 3px;border:1px solid #d6e1e6;border-radius:10px;background:#fff;color:#20323b;box-shadow:0 2px 10px #16232a20;font-size:12px}
+ .world-arrival-mobile>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .world-arrival-mobile button{min-height:44px;white-space:nowrap;font:inherit;color:#075b54;background:none;border:0;cursor:pointer}
+ .world-arrival-mobile button:focus-visible{outline:2px solid #08786e;outline-offset:-2px;border-radius:8px}
+}
 /* v34: server Services (Packet Tracer-style list + one form per service) */
 .srv-services{display:grid;grid-template-columns:150px 1fr;gap:12px;min-height:0}
 .srv-list{display:flex;flex-direction:column;gap:2px;border-right:1px solid #e3eaed;padding-right:8px}

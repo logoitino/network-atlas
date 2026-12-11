@@ -50,6 +50,12 @@ export function focusSite(target:{x:number;z:number},sites:readonly SiteDisc[],w
  for(const s of sites){const d=Math.hypot(target.x-s.cx,target.z-s.cz)/Math.max(1,s.radius);if(d<within&&d<score){score=d;best=s.id;}}
  return best;
 }
+/** Minimum city-overview distance so any site centred under the camera clears REVEAL_FAR and exits site hysteresis. */
+export function cityFitDistance(baseDist:number,target:{x:number;z:number},sites:readonly SiteDisc[]):number{
+ let d=baseDist;
+ for(const s of sites){const off=Math.hypot(target.x-s.cx,target.z-s.cz);if(off<s.radius*1.6)d=Math.max(d,s.radius*(REVEAL_FAR+.25)+off+4);}
+ return d;
+}
 /** LOD budget: interiors are built and drawn only for the few most-revealed sites (smooth with 2000-device worlds). */
 export function interiorBudget(reveals:ReadonlyMap<string,number>,max=4,min=.01):Set<string>{
  return new Set([...reveals].filter(([,r])=>r>min).sort((a,b)=>b[1]-a[1]).slice(0,max).map(([id])=>id));

@@ -69,7 +69,7 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
    setResting({done:k,total:todo.length});
    if(k<todo.length){window.setTimeout(step,0);return;}
    const side=tickProgress(howTo,pr,b),extra=[...side.done].filter(id=>!pr.done.has(id));
-   g.setProgress({...side,assisted:new Set([...side.assisted,...extra])});onBoard(b,restMessage(steps.filter(x=>!side.done.has(x.id)&&x.realGear).length,todo.length));setResting(null);if(runCheck)setVerifyAfter(n=>n+1);};
+   g.setProgress({...side,assisted:new Set([...side.assisted,...extra])});onBoard(b,restMessage(steps.filter(x=>!side.done.has(x.id)&&x.realGear).length,todo.length,steps.some(x=>!side.done.has(x.id)&&x.onDemand&&x.requiresCheck)));setResting(null);if(runCheck)setVerifyAfter(n=>n+1);};
   window.setTimeout(step,0);};
  useEffect(()=>{if(!verifyAfter||!runCheck||!p)return;const t=window.setTimeout(()=>{for(const s of steps)if(!p.done.has(s.id)&&!s.check&&!s.apply&&s.do.cli){const r=runCheck(s);if(r?.ok)g.mark(s.id,true);}setVerifyAfter(0);},450);return()=>window.clearTimeout(t);},[verifyAfter,board]); // eslint-disable-line react-hooks/exhaustive-deps
  const checkStep=(s:GuideStep)=>{if(s.check){const r=g.check(s.id);if(r)setResult({id:s.id,...r});return;}const r=runCheck?.(s);if(!r)return;setResult({id:s.id,...r});if(r.ok)g.mark(s.id,true);};
@@ -158,8 +158,8 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
      {shown.check||(runCheck&&shown.do.cli&&!shown.apply)?<button type="button" className="primary" onClick={()=>checkStep(shown)}>{shown.check?'Check':'Run the check'}</button>
       :<button type="button" className="primary" onClick={()=>g.mark(shown.id,!p?.done.has(shown.id))}>{p?.done.has(shown.id)?'Mark not done':shown.plugIn?"Done — it's plugged in":'Mark done'}</button>}
      {shown.hints&&hint<3&&<button type="button" onClick={()=>g.moreHint(shown.id)}>{hint===0?'Hint':hint===1?'More hint':'Show the answer'}</button>}
-     {(shown.check||runCheck&&shown.do.cli&&!shown.apply)&&!p?.done.has(shown.id)&&<button type="button" className="g2-manual" title="Tick it yourself — e.g. you did it a different way" onClick={()=>g.mark(shown.id,true)}>Mark done</button>}
-     {g.mode==='expert'&&!p?.done.has(shown.id)&&<button type="button" onClick={()=>g.mark(shown.id,true)}>Skip</button>}
+     {!shown.requiresCheck&&(shown.check||runCheck&&shown.do.cli&&!shown.apply)&&!p?.done.has(shown.id)&&<button type="button" className="g2-manual" title="Tick it yourself — e.g. you did it a different way" onClick={()=>g.mark(shown.id,true)}>Mark done</button>}
+     {g.mode==='expert'&&!shown.requiresCheck&&!p?.done.has(shown.id)&&<button type="button" onClick={()=>g.mark(shown.id,true)}>Skip</button>}
     </div>
     {result&&result.id===shown.id&&<p className={`g2-result ${result.ok?'ok':'bad'}`} role="status">{result.ok?'✓ ':'✕ '}{result.detail}</p>}
     {result&&result.id===shown.id&&!result.ok&&(hasDiagnosis(board,shown,result.detail,level)

@@ -5,8 +5,8 @@ import './learn-v40.css';
 
 /** v40 Protocol Lab: pick a goal, run every option on the same board, compare the measured results, read the verdict,
     then take the quiz. `onTry(scenarioId, optionId)` loads that option's board on the map (the UX agent wires it). */
-export function ProtocolLab({level='beginner',onTry,onDone,onClose}:{level?:LearnerLevel;onTry?:(scenario:string,option:string)=>void;onDone?:(scenario:string)=>void;onClose?:()=>void}){
- const [id,setId]=useState(PROTOCOL_LAB[0].id),[results,setResults]=useState<Record<string,LabResult[]>>({}),[picked,setPicked]=useState<Record<number,number>>({});
+export function ProtocolLab({level='beginner',initialScenario,onTry,onDone,onClose}:{level?:LearnerLevel;initialScenario?:string;onTry?:(scenario:string,option:string)=>void;onDone?:(scenario:string)=>void;onClose?:()=>void}){
+ const [id,setId]=useState(()=>labScenario(initialScenario??'')?.id??PROTOCOL_LAB[0].id),[results,setResults]=useState<Record<string,LabResult[]>>({}),[picked,setPicked]=useState<Record<number,number>>({});
  const s=labScenario(id)!;const r=results[id];
  const table=useMemo(()=>r?comparisonTable(s,r):undefined,[r,s]);const v=r?verdict(s,r,level):undefined;
  const run=()=>{try{setResults({...results,[id]:compare(s)});}catch(e){console.error(e);}};
