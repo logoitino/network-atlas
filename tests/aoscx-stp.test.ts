@@ -49,15 +49,15 @@ test('parser: `spanning-tree instance N priority P` (MSTI, 0-15 × 4096) is acce
  assert.match(cfg(dev(),['spanning-tree instance 2 priority 16']).out[1],BAD);assert.match(cfg(dev(),['spanning-tree instance 65 priority 1']).out[1],BAD);
 });
 
-test('stp-root intent follows the mode: MSTP → `spanning-tree priority 1` (CIST) or the VLAN\'s instance; RPVST → per VLAN; it really moves the root',()=>{
+test('stp-root intent follows the mode: MSTP → `spanning-tree priority 6` (CIST, 6 × 4096 = 24576) or the VLAN\'s instance; RPVST → per VLAN; it really moves the root',()=>{
  const lines=(d:Device)=>(commandsFor(d,'stp-root',{vlan:10},{wrap:false}) as Any).body.filter((l:string)=>/priority/.test(l));
- assert.deepEqual(lines(dev()),['spanning-tree priority 1']);
- assert.deepEqual(lines(dev({setupDone:true,stp:{mode:'rapid-pvst'}})),['spanning-tree vlan 10 priority 1']);
- assert.deepEqual(lines(dev({setupDone:true,mst:{instances:{'2':[10,20]}}})),['spanning-tree instance 2 priority 1']);
+ assert.deepEqual(lines(dev()),['spanning-tree priority 6']);
+ assert.deepEqual(lines(dev({setupDone:true,stp:{mode:'rapid-pvst'}})),['spanning-tree vlan 10 priority 6']);
+ assert.deepEqual(lines(dev({setupDone:true,mst:{instances:{'2':[10,20]}}})),['spanning-tree instance 2 priority 6']);
  for(const net of [{setupDone:true},{setupDone:true,stp:{mode:'rapid-pvst'}}]){const d=dev(net);
   const body=(commandsFor(d,'stp-root',{vlan:10},{wrap:false}) as Any).body as string[];const r=cfg(d,body);
   for(const o of r.out.slice(1,1+body.length))assert.doesNotMatch(o,BAD,`${body.join(' | ')} → ${o}`);
-  assert.equal(stpPriority(r.d,10).prio,4096,`${JSON.stringify(net)}: VLAN 10 priority after the intent`);}
+  assert.equal(stpPriority(r.d,10).prio,24576,`${JSON.stringify(net)}: VLAN 10 priority after the intent`);}
 });
 
 test('stp-mode intent types the mode it names (mstp switches an RPVST switch back)',()=>{
@@ -79,7 +79,7 @@ test('Aruba dual-ISP: the distribution pair runs RPVST (stored, printed), so its
  const b=planScenario('dual-isp-campus',{vendor:'aruba' as never}).board;const d1=b.devices.find(d=>d.name==='D-SW1')!;
  assert.ok(!stpIsMst(d1),'RPVST');assert.equal(stpPriority(d1,10).prio,24576);
  const h=buildHowTo('dual-isp-campus','expert',{vendor:'aruba'});const f=h.meta.faults.find((x:Any)=>x.title==='Spanning-tree root on an access switch')!.fix;
- assert.match(f,/^spanning-tree vlan 10,20,30,40 priority 1 on D-SW1/);
+ assert.match(f,/^spanning-tree vlan 10,20,30,40 priority 6 on D-SW1, spanning-tree vlan 10,20,30,40 priority 7 on D-SW2/);
 });
 
 test('Aruba dual-ISP guide: D-SW1 types `spanning-tree mode rpvst` before its per-VLAN priorities, and the board it rebuilds elects D-SW1 for every VLAN',()=>{

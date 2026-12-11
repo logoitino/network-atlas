@@ -175,7 +175,7 @@ function nxos(d:Device,i:BaseIntent,x:R):Body{
   case 'varp':return {u:'VARP is Arista EOS; Nexus uses HSRP (or anycast gateway with VXLAN)'};
   case 'mlag':return {u:'vPC is not modelled on Nexus in this lab — use LACP to one switch'};
   case 'port-channel':return ['feature lacp',...x.ports.flatMap(p=>IF(p,'switchport',`channel-group ${x.channel} mode ${x.lacp}`,'no shutdown'))];
-  case 'stp-mode':return [`spanning-tree mode ${x.stpMode==='mst'?'mst':'rapid-pvst'}`];case 'stp-root':return [`spanning-tree vlan ${x.vlan} priority 4096`];
+  case 'stp-mode':return [`spanning-tree mode ${x.stpMode==='mst'?'mst':'rapid-pvst'}`];case 'stp-root':return [`spanning-tree vlan ${x.vlan} priority 24576`];
   case 'portfast':return IF(x.port,'switchport','spanning-tree port type edge');case 'bpduguard':return IF(x.port,'spanning-tree bpduguard enable');
   case 'dhcp-pool':return {u:'NX-OS has no DHCP server — relay to a server (dhcp-relay)'};
   case 'dhcp-relay':return ['feature dhcp','feature interface-vlan',...IF(`Vlan${x.vlan}`,`ip dhcp relay address ${x.helper}`)];
@@ -222,7 +222,7 @@ function eos(d:Device,i:BaseIntent,x:R):Body{const I=(n:string,...l:string[])=>[
   case 'mlag':return ['vlan 4094','exit',...x.ports.flatMap(p=>I(p,'channel-group 10 mode active')),...I(`Port-Channel10`,'switchport mode trunk'),...I('Vlan4094','ip address 10.255.255.1/30'),'mlag configuration','   domain-id MLAG1','   local-interface Vlan4094','   peer-address 10.255.255.2','   peer-link Port-Channel10','exit'];
   case 'port-channel':return x.ports.flatMap(p=>I(p,`channel-group ${x.channel} mode ${x.lacp}`));
   /* EOS modes are mstp (default), rapid-pvst, backup and none: a per-VLAN request is rapid-pvst, never PVST+ */
-  case 'stp-mode':return [`spanning-tree mode ${x.stpMode==='mst'?'mstp':'rapid-pvst'}`];case 'stp-root':{const sp=stpPriority(d,x.vlan);return [sp.mst?`spanning-tree mst ${sp.inst} priority 4096`:`spanning-tree vlan-id ${x.vlan} priority 4096`];} /* AUDIT-2 A276: EOS `vlan-id` in rapid-pvst; EOS defaults to MSTP, where per-VLAN priority does nothing, so set the VLAN's MST instance (same rule as the engine) */
+  case 'stp-mode':return [`spanning-tree mode ${x.stpMode==='mst'?'mstp':'rapid-pvst'}`];case 'stp-root':{const sp=stpPriority(d,x.vlan);return [sp.mst?`spanning-tree mst ${sp.inst} priority 24576`:`spanning-tree vlan-id ${x.vlan} priority 24576`];} /* AUDIT-2 A276: EOS `vlan-id` in rapid-pvst; EOS defaults to MSTP, where per-VLAN priority does nothing, so set the VLAN's MST instance (same rule as the engine) */
   case 'portfast':return I(x.port,'spanning-tree portfast');case 'bpduguard':return I(x.port,'spanning-tree bpduguard enable');
   /* AUDIT-2 A274: EOS has a DHCP server since 4.22.1 (ISC Kea backend, `dhcp server`) — this lab does not model it yet */
   case 'dhcp-pool':return {u:'EOS 4.22.1+ has a DHCP server (`dhcp server`), but this lab does not model it — relay to a server (dhcp-relay) instead'};
@@ -271,7 +271,7 @@ function junos(d:Device,i:BaseIntent,x:R,sw:boolean):Body{const V=`v${x.vlan}`;c
    return [...(x.ipGiven?[`set vlans ${V} vlan-id ${x.vlan}`,`set vlans ${V} l3-interface irb.${x.vlan}`]:[]),`set interfaces irb unit ${x.vlan} family inet address ${cur} vrrp-group ${x.group} virtual-address ${x.vip}`,`set interfaces irb unit ${x.vlan} family inet address ${cur} vrrp-group ${x.group} priority ${x.priority}`];}
   case 'varp':return {u:'VARP is Arista EOS — Junos uses VRRP'};case 'mlag':return {u:'MC-LAG is not modelled on Junos in this lab — use Virtual Chassis or LACP to one switch'};
   case 'port-channel':return ['set chassis aggregated-devices ethernet device-count 4',...x.ports.map(p=>`set interfaces ${p} ether-options 802.3ad ae${x.channel-1}`),`set interfaces ae${x.channel-1} aggregated-ether-options lacp ${x.lacp==='on'?'active':x.lacp}`];
-  case 'stp-mode':return noSw('Spanning tree')??['set protocols rstp'];case 'stp-root':return noSw('Spanning tree')??['set protocols rstp bridge-priority 4k'];
+  case 'stp-mode':return noSw('Spanning tree')??['set protocols rstp'];case 'stp-root':return noSw('Spanning tree')??['set protocols rstp bridge-priority 24k'];
   case 'portfast':return noSw('Edge ports')??[`set protocols rstp interface ${x.port} edge`];case 'bpduguard':return noSw('BPDU protection')??['set protocols rstp bpdu-block-on-edge'];
   case 'dhcp-pool':return [`set access address-assignment pool ${x.poolName} family inet network ${x.net}/${x.len}`,`set access address-assignment pool ${x.poolName} family inet dhcp-attributes router ${x.gw}`,`set access address-assignment pool ${x.poolName} family inet dhcp-attributes name-server ${x.dns}`,`set system services dhcp-local-server group LAN interface irb.${x.vlan}`];
   case 'dhcp-relay':return [`set forwarding-options dhcp-relay server-group SRV ${x.helper}`,`set forwarding-options dhcp-relay group LAN active-server-group SRV`,`set forwarding-options dhcp-relay group LAN interface irb.${x.vlan}`];
@@ -319,7 +319,7 @@ function aoscx(d:Device,i:BaseIntent,x:R):Body{const I=(n:string,...l:string[])=
   case 'mlag':return {u:'VSX pairs need two AOS-CX switches with an ISL — use the VSX wizard steps (inter-switch-link, role, keepalive) on both'};
   case 'port-channel':return [...I(`lag ${x.channel}`,'no shutdown',`lacp mode ${x.lacp==='on'?'active':x.lacp}`),...x.ports.flatMap(p=>I(p,'no shutdown',`lag ${x.channel}`))];
   case 'stp-mode':return ['spanning-tree',`spanning-tree mode ${x.stpMode==='mst'?'mstp':'rpvst'}`]; /* the mode always typed: a bare `spanning-tree` keeps the current one */
-  case 'stp-root':{const sp=stpPriority(d,x.vlan);return ['spanning-tree',sp.mst?(sp.inst===0?'spanning-tree priority 1':`spanning-tree instance ${sp.inst} priority 1`):`spanning-tree vlan ${x.vlan} priority 1`];} /* AUDIT-2 A277: under RPVST the root priority is per VLAN (value × 4096); AOS-CX defaults to MSTP, where it is the CIST (`spanning-tree priority`) or the VLAN's instance (task 7, the engine's rule) */
+  case 'stp-root':{const sp=stpPriority(d,x.vlan);return ['spanning-tree',sp.mst?(sp.inst===0?'spanning-tree priority 6':`spanning-tree instance ${sp.inst} priority 6`):`spanning-tree vlan ${x.vlan} priority 6`];} /* AUDIT-2 A277: under RPVST the root priority is per VLAN (value × 4096); AOS-CX defaults to MSTP, where it is the CIST (`spanning-tree priority`) or the VLAN's instance (task 7, the engine's rule) */
   case 'portfast':return I(x.port,'spanning-tree port-type admin-edge');case 'bpduguard':return I(x.port,'spanning-tree bpdu-guard');
   case 'dhcp-pool':{const h=x.net.split('.');return ['dhcp-server vrf default',`    pool ${x.poolName}`,`        range ${h[0]}.${h[1]}.${h[2]}.100 ${h[0]}.${h[1]}.${h[2]}.200 prefix-len ${x.len}`,`        default-router ${x.gw}`,`        dns-server ${x.dns}`,'        exit','    enable','    exit'];}
   case 'dhcp-relay':return [`vlan ${x.vlan}`,'exit',...I(`vlan ${x.vlan}`,`ip helper-address ${x.helper}`)];
@@ -463,7 +463,7 @@ function nvue(d:Device,i:BaseIntent,x:R):Body{const S=(s:string)=>`nv set ${s}`;
   case 'vrrp':return [...(x.ipGiven?[S(`bridge domain br_default vlan ${x.vlan}`),S(`interface vlan${x.vlan} ip address ${x.ip}/${x.len}`)]:[]),S(`interface vlan${x.vlan} ip vrrp virtual-router ${x.group} address ${x.vip}`),S(`interface vlan${x.vlan} ip vrrp virtual-router ${x.group} priority ${Math.max(1,Math.min(254,x.priority))}`)];
   case 'varp':return [...(x.ipGiven?[S(`bridge domain br_default vlan ${x.vlan}`),S(`interface vlan${x.vlan} ip address ${x.ip}/${x.len}`)]:[]),S(`interface vlan${x.vlan} ip vrr address ${x.vip}/${x.len}`),S(`interface vlan${x.vlan} ip vrr state up`)];
   case 'mlag':case 'port-channel':return {u:'bonds / MLAG on NVUE are not modelled in this lab'};
-  case 'stp-mode':return {u:'Cumulus runs RSTP on br_default by default'};case 'stp-root':return [S('bridge domain br_default stp priority 4096')];
+  case 'stp-mode':return {u:'Cumulus runs RSTP on br_default by default'};case 'stp-root':return [S('bridge domain br_default stp priority 24576')];
   case 'portfast':case 'bpduguard':return {u:'per-port STP edge/BPDU guard on NVUE is not modelled here'};
   case 'dhcp-pool':return {u:'Cumulus switches relay DHCP (dhcp-relay) rather than serving it'};
   case 'dhcp-relay':return [S(`service dhcp-relay default server ${x.helper}`),S(`service dhcp-relay default interface vlan${x.vlan}`)];

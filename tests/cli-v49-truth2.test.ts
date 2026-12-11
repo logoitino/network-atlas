@@ -43,8 +43,8 @@ test('A199 / A201 / A276: EOS accepts `dns domain` and `spanning-tree vlan-id N 
  for(const o of t.out.slice(2,4))assert.doesNotMatch(o,/Invalid|%/);assert.match(t.out.at(-1)!,/^dns domain corp\.lan$/m);assert.match(t.out.at(-1)!,/^spanning-tree vlan-id 10 priority 24576$/m);
  // A276's `vlan-id` syntax applies in rapid-pvst; EOS defaults to MSTP, where per-VLAN priority has no effect, so the root step sets the MST instance (checker F3 follow-up).
  const pv=dev('arista-720xp-48zc2');(pv.net as Any).stp={mode:'rapid-pvst'};
- assert.ok((commandsFor(pv,'stp-root',{vlan:10}) as Any).lines.includes('spanning-tree vlan-id 10 priority 4096'));
- assert.deepEqual((commandsFor(dev('arista-720xp-48zc2'),'stp-root',{vlan:10}) as Any).lines.filter((l:string)=>/spanning-tree/.test(l)),['spanning-tree mst 0 priority 4096'],'EOS default MSTP: root via the MST instance');
+ assert.ok((commandsFor(pv,'stp-root',{vlan:10}) as Any).lines.includes('spanning-tree vlan-id 10 priority 24576')); /* 24576 / 28672 everywhere (docs/PLAN-stp-priorities.md) */
+ assert.deepEqual((commandsFor(dev('arista-720xp-48zc2'),'stp-root',{vlan:10}) as Any).lines.filter((l:string)=>/spanning-tree/.test(l)),['spanning-tree mst 0 priority 24576'],'EOS default MSTP: root via the MST instance');
  const mt=cli(dev('arista-720xp-48zc2'),['enable','configure','spanning-tree mst 0 priority 4096','end','show running-config']);
  assert.doesNotMatch(mt.out[2],/Invalid|%/);assert.match(mt.out.at(-1)!,/^spanning-tree mst 0 priority 4096$/m,'EOS accepts and renders the MST root line');
  assert.match(lineWhy('spanning-tree mst 0 priority 4096')??'',/root/i,'the MST root line has its why');
@@ -76,8 +76,8 @@ test('A263 / A264 / A277: ACL prefixes render per vendor; Junos ACL terms match 
  const j=(commandsFor(dev('srx345','firewall'),'acl',{aclName:'A',rules}) as Any).lines??(commandsFor(dev('ex4300-48p'),'acl',{aclName:'A',rules}) as Any).lines;
  assert.ok(j.includes('set firewall family inet filter A term t2 from protocol tcp')&&j.includes('set firewall family inet filter A term t2 from destination-port 443')&&j.includes('set firewall family inet filter A term t1 then discard')&&j.includes('set firewall family inet filter A term t3 then discard'),j.join('|'));
  /* A277 holds under RPVST; AOS-CX defaults to MSTP, where the root is the CIST priority (task 7, tests/aoscx-stp.test.ts) */
- const cxPv=dev('cx-6300m-48lg4c');(cxPv.net as Any).stp={mode:'rapid-pvst'};assert.ok((commandsFor(cxPv,'stp-root',{vlan:10}) as Any).lines.includes('spanning-tree vlan 10 priority 1'));
- assert.ok((commandsFor(dev('cx-6300m-48lg4c'),'stp-root',{vlan:10}) as Any).lines.includes('spanning-tree priority 1'),'AOS-CX default MSTP: root via the CIST priority');});
+ const cxPv=dev('cx-6300m-48lg4c');(cxPv.net as Any).stp={mode:'rapid-pvst'};assert.ok((commandsFor(cxPv,'stp-root',{vlan:10}) as Any).lines.includes('spanning-tree vlan 10 priority 6'));
+ assert.ok((commandsFor(dev('cx-6300m-48lg4c'),'stp-root',{vlan:10}) as Any).lines.includes('spanning-tree priority 6'),'AOS-CX default MSTP: root via the CIST priority (6 × 4096 = 24576)');});
 
 test('A197 / A385 / A389: router show vlan → real IOS error + lab tip; Junos PIC descriptions are terse; AOS-CX VRRP state ACTIVE',()=>{
  const r=cli(dev('c8300-2n2s-4t2x','router'),['','enable','show vlan brief']).out[2];assert.match(r,/^% Invalid input detected at '\^' marker\.\n% Tip: this is a router/);

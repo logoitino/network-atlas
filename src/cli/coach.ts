@@ -35,7 +35,7 @@ const EXAMPLES:[RegExp,string][]=[
  [/^interface( range| vlan)?$/,'name the interface, e.g. `interface GigabitEthernet1/0/1`, `interface range g1/0/1 - 4` or `interface vlan 10`'],
  [/^ping$/,'give an IP address or hostname, e.g. `ping 10.0.10.1`'],
  [/^channel-group( \d+)?( mode)?$/,'e.g. `channel-group 1 mode active` (LACP)'],
- [/^spanning-tree vlan( \S+)?( priority)?$/,'e.g. `spanning-tree vlan 10 priority 4096` or `spanning-tree vlan 10 root primary`'],
+ [/^spanning-tree vlan( \S+)?( priority)?$/,'e.g. `spanning-tree vlan 10 priority 24576` or `spanning-tree vlan 10 root primary` (24576, unless the current root is already lower)'],
  [/^ip dhcp( pool| excluded-address)?$/,'e.g. `ip dhcp excluded-address 10.0.10.1 10.0.10.10` then `ip dhcp pool LAN`'],
  [/^(default-router|dns-server)$/,'give an IP address, e.g. `default-router 10.0.10.1`'],
  [/^encapsulation( dot1q)?$/,'e.g. `encapsulation dot1Q 10` (the VLAN this subinterface carries)'],

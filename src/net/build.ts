@@ -233,7 +233,7 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
    if(isTrunk){const allowed=homeL&&vl.length===1&&vl[0]===1?undefined:vl;if(allowed)prof[n.port]={mode:'trunk',allowed:allowed.includes(1)||!homeL?allowed:[1,...allowed]};
     // LACP for parallel L2 links to the same neighbour
     const par=(nb.get(s.id)??[]).filter(x=>x.peer.id===pd.id);if(par.length>1&&pd.kind==='switch'){const k=[s.id,pd.id].sort().join('~');let id=chanIds.get(k);if(id===undefined){id=++chan;chanIds.set(k,id);}extra[n.port]={...(extra[n.port]??{}),channelGroup:{id,mode:'active'}};}}}
-  const gwIdx=ks.flatMap(k=>k.gws.map(g=>g.id)).indexOf(s.id),stpPrio=gwIdx===0?4096:gwIdx===1?8192:undefined;
+  const gwIdx=ks.flatMap(k=>k.gws.map(g=>g.id)).indexOf(s.id),stpPrio=gwIdx===0?24576:gwIdx===1?28672:undefined; /* Cisco's root primary / secondary values, the app's one pair (Ian, docs/PLAN-stp-priorities.md) */
   const vNames:Record<string,string>={99:'MGMT',[VL.data]:'DATA',[VL.voice]:'VOICE',[VL.guest]:'GUEST',[VL.servers]:'SERVERS',30:'GUEST',1:'default'};
   /* EOS gateways above IOS / NX-OS switches (Rapid PVST+) run rapid-pvst too, as the Arista dual-ISP campus does: one per-VLAN
      protocol elects every VLAN's root. An all-EOS block keeps MSTP, the EOS default, and roots MST0. */
@@ -241,7 +241,7 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
   if(!Object.keys(prof).length&&!stpPrio)continue;
   lines.push(...l2Cli(s,vl.filter(v=>v!==1).map(v=>[v,vNames[v]??`VLAN${v}`] as [number,string]),prof,extra,stpPrio,eosPv));
   step({check:()=>{const x=dv(s.id);return Object.entries(prof).every(([p,pr])=>{const q=portProfile(x,p);return pr.mode==='access'?q.mode==='access'&&q.vlan===pr.vlan:q.mode==='trunk'&&pr.allowed.every(v=>q.allowed.includes(v));})&&Object.entries(extra).every(([p,e])=>(!e.voiceVlan||voiceOf(x,p)===e.voiceVlan)&&(!e.channelGroup||!!x.net?.ifaces?.[p]?.channelGroup));},id:`build:l2:${s.id}`,phase:'l2',priority:90,device:s.id,title:`Configure ${s.name}'s VLANs and ports (${vl.join(', ')}${Object.values(extra).some(e=>e.channelGroup)?', LACP':''})`,
-   why:`Each kind of endpoint gets its own VLAN (${vl.map(v=>vNames[v]??v).join(', ')}): access ports for hosts${Object.values(extra).some(e=>e.voiceVlan)?', a voice VLAN for phones':''}, 802.1Q trunks toward the gateway${Object.values(extra).some(e=>e.channelGroup)?', parallel uplinks bundled with LACP so both carry traffic':''}${stpPrio?`, and this switch as spanning-tree ${stpPrio===4096?'root':'backup root'} so the topology follows the gateways`:''}.`,
+   why:`Each kind of endpoint gets its own VLAN (${vl.map(v=>vNames[v]??v).join(', ')}): access ports for hosts${Object.values(extra).some(e=>e.voiceVlan)?', a voice VLAN for phones':''}, 802.1Q trunks toward the gateway${Object.values(extra).some(e=>e.channelGroup)?', parallel uplinks bundled with LACP so both carry traffic':''}${stpPrio?`, and this switch as spanning-tree ${stpPrio===24576?'root':'backup root'} so the topology follows the gateways`:''}.`,
    cli:[{device:s.id,lines:cfgWrap(s,lines)}],verify:verify(s,'vlan'),
    apply:edit([s.id],g=>{const x=g(s.id),n=net(x);x.portProfiles={...(x.portProfiles??{}),...prof};n.vlans??={};for(const v of vl)if(v!==1)n.vlans[String(v)]=vNames[v]??`VLAN${v}`;
     for(const [p,e] of Object.entries(extra)){const i=ifc(x,p);if(e.voiceVlan)i.voiceVlan=e.voiceVlan;if(e.nativeVlan&&e.nativeVlan!==1)i.nativeVlan=e.nativeVlan;if(e.channelGroup)i.channelGroup=e.channelGroup;}

@@ -275,6 +275,11 @@ export function planHome(req:PlanRequest):Draft{
 }
 
 /* ======================================================================== SMALL BUSINESS */
+/** The root line(s) for the config notes, in the root switch's own OS (24576 / 28672: the app's one pair, docs/PLAN-stp-priorities.md).
+    EOS and AOS-CX run MSTP by default (one root for every VLAN); Junos takes the RSTP bridge priority, as the build plan types it. */
+const rootNote=(d:Device,p:number[])=>{const f=flavorOf(d);return f==='eos'?`spanning-tree mst 0 priority ${p.join(' / ')} (EOS runs MSTP by default: one root for every VLAN)`
+ :f==='aruba'?`spanning-tree priority ${p.map(x=>x/4096).join(' / ')} (× 4096 = ${p.join(' / ')}; AOS-CX runs MSTP by default: one root for every VLAN)`
+ :f==='junos'?`set protocols rstp bridge-priority ${p.map(x=>`${x/1024}k`).join(' / ')}`:`spanning-tree vlan 1-4094 priority ${p.join(' / ')}`;};
 /** Pin one spanning-tree root for every VLAN. EOS (and AOS-CX, below) runs MSTP by default: there `spanning-tree vlan-id N priority` is stored but does
     nothing and `spanning-tree priority` does not exist, so the root is MST instance 0 (`spanning-tree mst 0 priority P`), which
     running-config prints and the engine elects on (checker N2). Elsewhere: the per-VLAN priority plus the bridge default. */
@@ -310,7 +315,7 @@ export function planSmall(req:PlanRequest):Draft{
  for(let i=0;i<shown;i++){
   const id=k.add('switch',`ACC-${i+1}`,xs(i),380,{...mk(access),rack});sw.push(id);
   const MG=mgVlan(req),n=k.net(id),mg=V(MG)!;n.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));n.svis={[String(MG)]:{ip:mg.sn.host(2+i),mask:mg.sn.mask,description:'management'}};
-  if(i===0){stpRoot(k,id,4096,vl.map(v=>v.id));const l=k.link(fw,id,['cat6-ethernet'],{pa:lanPort,conZ:['RJ45']});k.trunk(id,l.pz,all);k.run('Firewall LAN','ACC-1',l.type,'802.1Q trunk carrying every VLAN to the firewall subinterfaces (router-on-a-stick).');}
+  if(i===0){stpRoot(k,id,24576,vl.map(v=>v.id));const l=k.link(fw,id,['cat6-ethernet'],{pa:lanPort,conZ:['RJ45']});k.trunk(id,l.pz,all);k.run('Firewall LAN','ACC-1',l.type,'802.1Q trunk carrying every VLAN to the firewall subinterfaces (router-on-a-stick).');}
   else{
    const links=req.redundancy==='none'?1:2;
    for(let j=0;j<links;j++){
@@ -372,12 +377,12 @@ export function planSmall(req:PlanRequest):Draft{
   'The GUEST-IN ACL sits inbound on the guest subinterface: deny guest → 10.0.0.0/8, permit everything else. Guests get the internet and nothing internal.',
   'DHCP pools live on the firewall (one per VLAN, .1–.20 excluded). Servers stay static so their addresses never move.',
   `PoE+ switches power the APs, phones and cameras: ${poeN.pdW} W of device draw, for which the switches reserve ${poeN.pseW} W (PoE is budgeted per IEEE class, which allows for cable loss).`,
-  'Access switch 1 is the spanning-tree root (priority 4096) so the topology is predictable; uplinks are trunks and every desk port is an access port in one VLAN.',
+  'Access switch 1 is the spanning-tree root (priority 24576, what `root primary` sets) so the topology is predictable; uplinks are trunks and every desk port is an access port in one VLAN.',
   ...(nAccess>1&&req.redundancy!=='none'?['Extra switches uplink with two 10G fibres bundled by LACP: STP sees one logical link, so both fibres carry traffic and one can be cut without an outage.']:[]),
   'APs plug into trunk ports with native VLAN 99: the AP itself is managed on VLAN 99 while each SSID maps to its own tagged VLAN.');
  dr.config.push(`Firewall: Cu1 WAN 203.0.113.2/30 nat outside; default route to 203.0.113.1; NAT overload for 10.0.0.0/8.`,
   ...vl.map(v=>`Firewall: interface ${lanPort}.${v.id} encapsulation dot1Q ${v.id}, ip ${v.sn.gw} ${v.sn.mask}${v.id===30?', ip access-group GUEST-IN in':''}${v.id!==50?`; DHCP pool ${v.name}`:''}`),
-  `Switches: vlan ${all.join(',')}; uplinks switchport mode trunk allowed ${all.join(',')}; desk ports switchport access vlan N; spanning-tree vlan 1-4094 priority 4096 on Access switch 1.`,
+  `Switches: vlan ${all.join(',')}; uplinks switchport mode trunk allowed ${all.join(',')}; desk ports switchport access vlan N; ${rootNote(k.d(sw[0]),[24576])} on Access switch 1.`,
   ...(nAccess>1&&req.redundancy!=='none'?['Switch-to-switch uplinks: channel-group N mode active (LACP), then configure interface Port-channelN as the trunk.']:[]),
   'Hosts: DHCP. Verify with show ip dhcp binding on the firewall and ping across VLANs.');
  if(req.redundancy==='high')dr.warnings.push('High redundancy for a small business usually means a second firewall in active/standby HA and a second ISP; firewall HA is not simulated in this lab, so one firewall is drawn.');
@@ -402,7 +407,7 @@ function block(k:Kit,dr:Draft,req:PlanRequest,o:{name:string;gwModel:M;rack:stri
  const gws:string[]=[],mid=(o.x0+o.x1)/2;
  for(let i=0;i<o.pairs;i++){
   const id=k.add('switch',`${o.name}-${i+1}`,o.pairs===1?mid:mid+(i===0?-1:1)*Math.min(220,(o.x1-o.x0)/4),o.yGw,{...mk(o.gwModel),rack:o.rack});gws.push(id);
-  const n=k.net(id);n.ipRouting=true;n.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));n.svis={};stpRoot(k,id,i===0?4096:8192,vl.map(v=>v.id));
+  const n=k.net(id);n.ipRouting=true;n.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));n.svis={};stpRoot(k,id,i===0?24576:28672,vl.map(v=>v.id));
   n.ospf={pid:1,routerId:`10.254.${o.o2}.${i+1}`,networks:[OSPF_ALL],passive:vl.map(v=>`Vlan${v.id}`)}; /* every user/mgmt SVI is passive: OSPF peers only over transit links */
   n.loopbacks={'0':{ip:`10.254.${o.o2}.${i+1}`,mask:'255.255.255.255'}};
   for(const v of vl){
@@ -635,7 +640,7 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
  dr.rationale.push(
   enterprise?'Three tiers keep each layer simple: access switches only switch, distribution pairs are the gateways (SVIs) for their building, and the core only routes between blocks — so a building can grow or fail without touching the others.':'Collapsed core: at this size one pair of L3 switches can be both core and distribution. Every VLAN is routed at the core (SVIs) at hardware speed, instead of hair-pinning through the firewall.',
   `VLANs per block: ${b0.vlans.map(v=>`${v.id} ${v.name}`).join(', ')}. Each is a separate broadcast domain sized with ~30 % headroom (${b0.vlans.map(v=>v.sn.cidr).join(', ')}).`,
-  pairs===2?'Gateway pair: -1 owns the .1 gateway address and is the spanning-tree root (priority 4096), -2 holds .2 and priority 8192. In production run HSRP/VRRP for a shared virtual gateway — first-hop redundancy is not simulated here, so hosts point at .1.':'Single gateway switch: cheaper, but it is a single point of failure for the building.',
+  pairs===2?'Gateway pair: -1 owns the .1 gateway address and is the spanning-tree root (priority 24576, what `root primary` sets), -2 holds .2 and priority 28672 (`root secondary`). In production run HSRP/VRRP for a shared virtual gateway — first-hop redundancy is not simulated here, so hosts point at .1.':'Single gateway switch: cheaper, but it is a single point of failure for the building.',
   'Access uplinks are 802.1Q trunks; desk ports are access ports; AP ports are trunks with native VLAN 99 so the AP is managed on MGMT while SSIDs map to tagged VLANs.',
   'OSPF (single area 0) runs on every L3 device: loopbacks give stable router IDs, user SVIs are passive (no hellos to PCs), and point-to-point /31 links avoid wasting addresses. At hundreds of routers, split into areas with the core as area 0.',
   `The firewall${fwN===2?'s are':' is'} the only way out: cores carry a static default route to ${fwN===2?'both firewalls (equal cost)':'the firewall'}, and the firewall NATs 10.0.0.0/8 to its public address.`,
@@ -643,7 +648,7 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
   ...(d.cams?['Cameras sit on their own VLAN behind the CAMERAS-IN ACL: they may talk only to the server/recorder VLAN, so user PCs and guests cannot open their video streams (replies from the cameras are dropped).']:[]),
   ...ex,
   ...(branchN?['Branches: a router with a routed WAN /31 to HQ (OSPF), router-on-a-stick to a small PoE switch, and local DHCP so the branch keeps handing out addresses if the WAN drops. Internet is backhauled through HQ firewalls here; direct internet breakout (SD-WAN) is common in production.']:[]));
- dr.config.push(`Gateway switches: ip routing; vlan database; interface VlanN ip address (.1 on -1, .2 on -2); ${flavorOf(dr.k.d(b0.gws[0]))==='eos'?'spanning-tree mst 0 priority 4096 / 8192 (EOS runs MSTP by default: one root for every VLAN)':'spanning-tree vlan 1-4094 priority 4096 / 8192'}.`,
+ dr.config.push(`Gateway switches: ip routing; vlan database; interface VlanN ip address (.1 on -1, .2 on -2); ${rootNote(dr.k.d(b0.gws[0]),[24576,28672])}.`,
   enterprise?'Distribution SVIs: ip helper-address 10.50.50.10 (DHCP-DNS server) on every user VLAN.':'Core-1: ip dhcp pool per VLAN (default-router .1, .1–.20 excluded).',
   'Gateway pair interconnect: two 100G DACs, channel-group 1 mode active, interface Port-channel1 switchport mode trunk.',
   'Access switches: trunks to both gateway switches allowed all VLANs; switchport access vlan 10/20/40 on desk, phone and camera ports; AP ports trunk native vlan 99.',

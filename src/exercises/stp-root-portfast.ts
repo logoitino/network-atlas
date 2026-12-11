@@ -17,10 +17,10 @@ export const exercise:Exercise={
  ],[wire('l1','dsw1','Fo1','asw1','Fo1','om4-lc-lc'),wire('l2','dsw1','Fo2','asw2','Fo1','om4-lc-lc'),wire('l3','asw1','Fo2','asw2','Fo2','om4-lc-lc'),
   wire('h1','pc1','Cu1','asw1','Cu1','cat6-ethernet'),wire('h2','pc2','Cu1','asw2','Cu1','cat6-ethernet')]),
  tasks:[
-  {id:'root',title:'Make DSW1 the root bridge for VLAN 1 and VLAN 10 (priority 4096)',why:'The lowest bridge ID wins. Traffic should converge on the distribution layer, not an access closet switch.',
+  {id:'root',title:'Make DSW1 the root bridge for VLAN 1 and VLAN 10 (priority 24576)',why:'The lowest bridge ID wins. Traffic should converge on the distribution layer, not an access closet switch.',
    check:({board:b})=>{const r=stpFor(b).rootBridge;const bad=[1,10].filter(v=>r[v]!=='dsw1');return bad.length?fail(`Root for VLAN ${bad.join(' and ')} is ${b.devices.find(d=>d.id===r[bad[0]])?.name??'unknown'}, not DSW1.`):pass();},
-   hint:'On DSW1: spanning-tree vlan 1,10 priority 4096 (ASW1 currently has 28672).',
-   solution:[{device:'dsw1',mode:'cli',lines:['configure terminal','spanning-tree vlan 1,10 priority 4096','end']}],focus:{device:'dsw1'}},
+   hint:'On DSW1: spanning-tree vlan 1,10 priority 24576 (ASW1 currently has 28672).',
+   solution:[{device:'dsw1',mode:'cli',lines:['configure terminal','spanning-tree vlan 1,10 priority 24576','end']}],focus:{device:'dsw1'}},
   {id:'blocked',title:'Confirm the ASW1–ASW2 link (TenGigabitEthernet1/1/2) is the blocked alternate path',why:'With DSW1 as root, both access switches use their direct uplink and the cross-link is the one STP blocks.',
    check:({board:b})=>{const p=stpFor(b).ports.filter(x=>x.vlan===10&&x.role==='alternate');const ok=p.length===1&&['asw1','asw2'].includes(p[0].device)&&p[0].port==='Fo2';return ok?pass():fail(p.length?`VLAN 10 blocks ${pname(b,p[0].device,p[0].port)}, not the ASW1–ASW2 cross-link.`:'No alternate (blocking) port found in VLAN 10.');},
    hint:'show spanning-tree vlan 10 on ASW2 — look for Altn BLK.',solution:[{device:'asw2',mode:'cli',lines:['show spanning-tree vlan 10']}],focus:{device:'asw2',port:'Fo2'}},

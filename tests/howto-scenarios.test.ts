@@ -26,6 +26,6 @@ test('N7: the dual-ISP "root on an access switch" fault fix is in each variant\'
  {const {f}=fix('arista'),d1=planScenario('dual-isp-campus',{vendor:'arista' as never}).board.devices.find(d=>d.name==='D-SW1')!,sp=stpPriority(d1,10);
   const want=(commandsFor(d1,'stp-root',{vlan:10},{wrap:false}) as {body:string[]}).body.find(l=>/priority/.test(l))!;
   assert.ok(f.includes(sp.mst?want:want.replace(/ 10 /,' 10,20,30,40 ')),`EOS: ${f} (intent ${want})`);assert.doesNotMatch(f,/root primary|spanning-tree vlan 10/);}
- {const {f}=fix('aruba');assert.match(f,/^spanning-tree vlan 10,20,30,40 priority 1 on D-SW1, spanning-tree vlan 10,20,30,40 priority 2 on D-SW2/);}
+ {const {f}=fix('aruba');assert.match(f,/^spanning-tree vlan 10,20,30,40 priority 6 on D-SW1, spanning-tree vlan 10,20,30,40 priority 7 on D-SW2/);}
  {const {f}=fix('juniper');assert.match(f,/D-SW1 the root bridge for VLANs 10–40/);assert.doesNotMatch(f,/root primary|spanning-tree vlan/);}
 });
