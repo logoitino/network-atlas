@@ -235,3 +235,62 @@ export const CCNA_QUESTIONS:CcnaQuestion[]=[
 export function ccnaQuestionsForDomain(domain:CcnaDomainId):CcnaQuestion[]{
  return CCNA_QUESTIONS.filter(q=>q.domain===domain);
 }
+
+/** Persistent per-question CCNA study progress (`true` = answered correctly, `false` = missed/revealed). */
+export type CcnaProgress=Record<string,boolean>;
+const CCNA_STORAGE_KEY='atlas.ccna.v1';
+
+export function emptyCcnaProgress():CcnaProgress{return {};}
+
+export function loadCcnaProgress():CcnaProgress{
+ try{
+  const raw=JSON.parse(localStorage.getItem(CCNA_STORAGE_KEY)??'null') as Record<string,unknown>|null;
+  if(!raw||typeof raw!=='object')return {};
+  const valid=new Set(CCNA_QUESTIONS.map(q=>q.id)),out:CcnaProgress={};
+  for(const [k,v] of Object.entries(raw))if(valid.has(k)&&typeof v==='boolean')out[k]=v;
+  return out;
+ }catch{return {};}
+}
+
+export function saveCcnaProgress(p:CcnaProgress):void{
+ try{localStorage.setItem(CCNA_STORAGE_KEY,JSON.stringify(p));}catch{/* private mode */}
+}
+
+export function recordCcnaAnswer(p:CcnaProgress,questionId:string,ok:boolean):CcnaProgress{
+ return {...p,[questionId]:ok};
+}
+
+export function ccnaDomainStats(p:CcnaProgress,domain:CcnaDomainId):{total:number;answered:number;correct:number;accuracy:number}{
+ const qs=ccnaQuestionsForDomain(domain);
+ let answered=0,correct=0;
+ for(const q of qs)if(q.id in p){answered++;if(p[q.id])correct++;}
+ return {total:qs.length,answered,correct,accuracy:answered?Math.round((correct/answered)*100):0};
+}
+
+export function ccnaReadiness(p:CcnaProgress):{total:number;answered:number;correct:number;accuracy:number;pctDone:number}{
+ const total=CCNA_QUESTIONS.length;
+ let answered=0,correct=0;
+ for(const q of CCNA_QUESTIONS)if(q.id in p){answered++;if(p[q.id])correct++;}
+ return {total,answered,correct,accuracy:answered?Math.round((correct/answered)*100):0,pctDone:total?Math.round((answered/total)*100):0};
+}
+
+/** Build a balanced cross-domain CCNA mock quiz (guarantees at least 1 question from every one of the 6 domains when count >= 6). */
+export function buildCcnaMock(count=10,seed=1):CcnaQuestion[]{
+ let s=(seed>>>0)||1;
+ const rand=()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};
+ const shuffle=<T,>(arr:readonly T[]):T[]=>{const a=[...arr];for(let i=a.length-1;i>0;i--){const j=Math.floor(rand()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;};
+ const n=Math.max(1,Math.min(CCNA_QUESTIONS.length,Math.floor(count)));
+ const picked:CcnaQuestion[]=[],used=new Set<string>();
+ // First take 1 shuffled question per domain so all 6 exam domains are always tested
+ for(const d of CCNA_DOMAINS){
+  if(picked.length>=n)break;
+  const q=shuffle(ccnaQuestionsForDomain(d.id))[0];
+  if(q){picked.push(q);used.add(q.id);}
+ }
+ // Fill remaining slots from the full remaining pool
+ for(const q of shuffle(CCNA_QUESTIONS.filter(x=>!used.has(x.id)))){
+  if(picked.length>=n)break;
+  picked.push(q);used.add(q.id);
+ }
+ return shuffle(picked);
+}

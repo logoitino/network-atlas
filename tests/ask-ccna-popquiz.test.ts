@@ -2,8 +2,8 @@
    CCNA 200-301 practical + MCQ study plan, and inline GuidePanel2 Pop Quizzes with "Show me the answer". */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {answerQuestion,HOME_TIERS} from '../src/learn/askCoach.ts';
-import {CCNA_DOMAINS,CCNA_QUESTIONS,ccnaQuestionsForDomain} from '../src/learn/ccna.ts';
+import {answerQuestion,BUSINESS_TIERS,HOME_TIERS} from '../src/learn/askCoach.ts';
+import {CCNA_DOMAINS,CCNA_QUESTIONS,buildCcnaMock,ccnaDomainStats,ccnaQuestionsForDomain,ccnaReadiness,emptyCcnaProgress,recordCcnaAnswer} from '../src/learn/ccna.ts';
 import {popQuizForStep} from '../src/learn/popQuiz.ts';
 import {DAY_ONE} from '../src/learn/dayOne.ts';
 import {EXERCISES} from '../src/exercises/index.ts';
@@ -81,4 +81,47 @@ test('popQuizForStep matches live guide steps to relevant multiple-choice pop qu
   assert.ok(plan.board.devices.length>=3,`${t.id} builds live board`);
   assert.ok((plan.buildGuide?.length??0)>=2,`${t.id} builds step-by-step guide`);
  }
+});
+
+test('Ask Coach covers all 12 core networking topics including STP/LACP, HSRP, DHCP/NAT, IPv6, ACLs, Fiber/PoE/DC, and Branch/Campus/DC builds',()=>{
+ const cases:[string,string][]=[
+  ['how does spanning tree stp root bridge and lacp etherchannel work?','stp-lacp'],
+  ['what is hsrp and vrrp virtual gateway redundancy?','hsrp-fhrp'],
+  ['explain dhcp relay ip helper-address, dns, and nat pat overload','dhcp-dns-nat'],
+  ['how does ipv6 slaac fe80 link-local work vs ipv4?','ipv6'],
+  ['where do I place an extended acl vs standard acl and dhcp snooping?','security-acl'],
+  ['difference between single mode lr fiber, multimode sr, xgs-pon and poe budget','fiber-poe-dc'],
+  ['build a campus or branch office enterprise network with device benefits','business-build'],
+ ];
+ for(const [q,id] of cases){
+  const a=answerQuestion(q);
+  assert.equal(a.id,id,`query "${q}" routes to ${id}`);
+  assert.ok(a.what.length>30&&a.whyCompany.length>20&&a.setupSteps.length>=3);
+ }
+ // All BUSINESS_TIERS presets build cleanly through planNetwork
+ for(const t of BUSINESS_TIERS){
+  const base=defaultRequest(t.planPreset.tier);
+  const req={...base,users:t.planPreset.users,wiredDevices:t.planPreset.wired,wifi:t.planPreset.wireless,voip:t.planPreset.voip??false,cameras:t.planPreset.cameras,servers:t.planPreset.servers,redundancy:t.planPreset.redundancy,vendor:t.planPreset.vendor==='cisco'?'cisco':base.vendor};
+  const plan=planNetwork(req,{unconfigured:true});
+  assert.ok(plan.board.devices.length>=4,`${t.id} builds live board`);
+  assert.ok((plan.buildGuide?.length??0)>=2,`${t.id} builds step-by-step guide`);
+ }
+});
+
+test('CCNA readiness tracker records per-domain progress and builds a balanced 10-question cross-domain mock quiz',()=>{
+ let p=emptyCcnaProgress();
+ assert.equal(ccnaReadiness(p).answered,0);
+ p=recordCcnaAnswer(p,CCNA_QUESTIONS[0].id,true);
+ p=recordCcnaAnswer(p,CCNA_QUESTIONS[1].id,false);
+ assert.equal(ccnaReadiness(p).answered,2);
+ assert.equal(ccnaReadiness(p).correct,1);
+ assert.equal(ccnaReadiness(p).accuracy,50);
+ const d1=ccnaDomainStats(p,'fundamentals');
+ assert.equal(d1.answered,2);
+ assert.equal(d1.correct,1);
+ const mock=buildCcnaMock(10,42);
+ assert.equal(mock.length,10);
+ assert.equal(new Set(mock.map(q=>q.id)).size,10,'mock questions are unique');
+ // Covers all 6 CCNA domains in a 10-question mock
+ assert.equal(new Set(mock.map(q=>q.domain)).size,6,'10-question mock covers all 6 CCNA domains');
 });

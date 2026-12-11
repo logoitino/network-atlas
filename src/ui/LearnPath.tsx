@@ -6,11 +6,11 @@ import type {Device} from '../board';
 import './learn-v40.css';
 
 /** v40 learning path: the Day-one lessons and the ladder (Day one → Home → … → Expert), with the recommended next item. */
-export function LearnPath({progress,onOpen,onDrills,onClose}:{progress:LearnProgress;onOpen:(item:LadderItem)=>void;onDrills?:()=>void;onClose?:()=>void}){
+export function LearnPath({progress,onOpen,onDrills,onCcna,onClose}:{progress:LearnProgress;onOpen:(item:LadderItem)=>void;onDrills?:()=>void;onCcna?:()=>void;onClose?:()=>void}){
  const done=ladderDone(progress),next=nextOnLadder(progress);
  return <section className="lpath" aria-label="Learning path">
   <header><h3>Your learning path</h3><p className="fine">From your first cable to advanced network design and operations.</p>{onClose&&<button className="plab-close" onClick={onClose} aria-label="Close learning path">×</button>}</header>
-  {next?<article className="lpath-next"><strong>Recommended next</strong><p className="fine">{next.stage.title} · {next.done} of {next.total} activities complete</p><div className="g-actions"><button className="primary" onClick={()=>onOpen(next.item)}>Next: {next.item.title} ▸</button>{onDrills&&<button type="button" onClick={onDrills}>Skill drills (repetition) ↻</button>}</div></article>:<p className="fine" role="status">Recommended path complete. Reopen any activity to practice again.{onDrills&&<> <button type="button" onClick={onDrills}>Open skill drills ↻</button></>}</p>}
+  {next?<article className="lpath-next"><strong>Recommended next</strong><p className="fine">{next.stage.title} · {next.done} of {next.total} activities complete</p><div className="g-actions"><button className="primary" onClick={()=>onOpen(next.item)}>Next: {next.item.title} ▸</button>{onDrills&&<button type="button" onClick={onDrills}>Skill drills ↻</button>}{onCcna&&<button type="button" onClick={onCcna}>CCNA study plan</button>}</div></article>:<p className="fine" role="status">Recommended path complete. Reopen any activity to practice again.{onDrills&&<> <button type="button" onClick={onDrills}>Open skill drills ↻</button></>}{onCcna&&<> <button type="button" onClick={onCcna}>CCNA study plan</button></>}</p>}
   <nav aria-label="Learning chapters"><ol className="lpath-stages">{LADDER.map((st,idx)=>{const n=st.items.filter(i=>done.has(i.id)).length,current=next?.stage.id===st.id,following=LADDER[idx+1];return <li key={st.id} className={current?'is-current':n===st.items.length?'is-done':''}>
    <details open={current}><summary><strong>{st.title}</strong> <small>{n} of {st.items.length} complete</small></summary><p className="fine">{st.blurb}</p>
     <p className="lpath-proof"><strong>What you’ll prove</strong><br/>{st.proof}</p>

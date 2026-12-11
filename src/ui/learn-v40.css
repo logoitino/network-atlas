@@ -77,3 +77,5 @@
 .coach-lab-list button{width:100%;min-height:32px;text-align:left;padding:5px 10px;border:1px solid #c8d3d8;border-radius:7px;background:#fff;color:#14232b;font-size:12.5px;cursor:pointer}
 .coach-lab-list button:hover{background:#eef6fa;border-color:#7fb0cc}
 .coach-ccna-quiz{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid #dbe3e7;border-radius:10px;background:#fff}
+.coach-readiness-info{display:grid;gap:4px;flex:1;min-width:220px}
+.coach-readiness-info progress{width:100%;height:7px;accent-color:#17a35f}

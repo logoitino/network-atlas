@@ -98,7 +98,7 @@ import {consumeLearnScreen,subscribeLearnScreen,type LearnScreenTarget} from './
 import {DrillStudio} from './ui/DrillStudio';
 import type {DrillDeckId,DrillLabLink} from './learn/drills';
 import {AskCoach} from './ui/AskCoach';
-import {HOME_TIERS,type CoachAction,type HomeTierId} from './learn/askCoach';
+import {ALL_BUILD_TIERS,type BuildTierId,type CoachAction} from './learn/askCoach';
 import type {CcnaLabItem} from './learn/ccna';
 import {useOnboarding,menuShown,trayAllowed,setTier,restartFirstRun,setLadderFolded,clearPending,syncTier,LEVEL_OF,type FirstRunCtx} from './ui/onboarding/onboarding';
 import {FirstRunCoach,NextStepPill} from './ui/onboarding/FirstRun';
@@ -2402,6 +2402,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   {id:'v-2d',group:'Go to',label:'2D map',hint:'view',run:()=>withViewTransition(()=>{setNet3d(false);setDiagramOn(false);},{kind:'view'})},{id:'v-dg',group:'Go to',label:'Diagram (logical)',hint:'view',run:()=>withViewTransition(()=>{setNet3d(false);setDiagramOn(true);},{kind:'view'})},{id:'v-3d',group:'Go to',label:'3D bench',hint:'view',run:()=>withViewTransition(()=>{setNet3d(true);},{kind:'view'})},
   {id:'mi-full',group:'Missions',label:'Build a complete network…',hint:'Guided / Hints / Solo · every device role, one at a time',run:()=>startMission('full-network','Build a complete network')},
   ...missionList().map(m=>({id:'mi-'+m.id,group:'Missions',label:`Mission: ${m.title}`,hint:`${m.difficulty} · ${m.minutes} min${m.milestones?` · ${m.milestones} milestones`:''}`,run:()=>startMission(m.id,m.title)})),
+  {id:'l-ask',group:'Learn',label:'Ask Network Atlas — BGP, Home/Enterprise build & Q&A',run:()=>setLearnHost('coach','ask')},{id:'l-ccna',group:'Learn',label:'CCNA 200-301 Study Plan (Labs + Pop Quizzes)',run:()=>setLearnHost('coach','ccna')},{id:'l-drills',group:'Learn',label:'Skill drills — unlimited repetition',run:()=>setLearnHost('drills')},
   {id:'l-hb',group:'Learn',label:'Field Handbook — tips from home to data center',run:()=>{setHbCard(undefined);setLearnHost('handbook');}},{id:'l-ac',group:'Learn',label:'Troubleshooting Academy',run:()=>setLearnHost('academy')},
   {id:'l-path',group:'Learn',label:'Learning path',run:()=>setLearnHost('path')},{id:'l-plab',group:'Learn',label:'Protocol Lab — which protocol and why?',run:()=>setLearnHost('protolab')},
   ...howToCards().map(h=>({id:'h-'+h.id,group:'How-to guides',label:`How to: ${h.title}`,hint:`${h.minutes} min · ${h.level}`,run:()=>startHowTo(h.id as ScenarioId)})),
@@ -3357,7 +3358,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {historyOpen&&<HistoryPanel past={hist.current.past} future={hist.current.future} onJump={jumpHistory} onClose={()=>setHistoryOpen(false)}/>}
     <Presence show={Boolean(howtoOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}<HowToLibrary onStart={(id,mode,vendor)=>startHowTo(id,mode,vendor)} onStartDc={mode=>startDcGuide(mode)} onClose={()=>setHowtoOpen(false)}/></div></Presence>
     <Presence show={Boolean(learnHost&&!chassisOpen)}><div className={`path-host career-host learn-host-wrap${learnHost==='academy'||learnHost==='handbook'||learnHost==='drills'||learnHost==='coach'?' academy-host':''}${learnHost==='handbook'?' handbook-host':''} sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}
-     {learnHost==='path'?<>{academyStrip}<LearnPath progress={progress as LearnProgress} onOpen={openLadderItem} onDrills={()=>setLearnHost('drills')} onClose={()=>setLearnHost(null)}/></>
+     {learnHost==='path'?<>{academyStrip}<LearnPath progress={progress as LearnProgress} onOpen={openLadderItem} onDrills={()=>setLearnHost('drills')} onCcna={()=>setLearnHost('coach','ccna')} onClose={()=>setLearnHost(null)}/></>
      :learnHost==='drills'?<DrillStudio key={drillEntry.run} initialDeck={drillEntry.deck} onClose={()=>setLearnHost(null)} onOpenLab={(lab:DrillLabLink)=>{if(lab.kind==='protolab'){setLearnHost('protolab',lab.ref);return;}if(lab.kind==='academy'){setLearnHost('academy');return;}openLadderItem({id:`${lab.kind}:${lab.ref}`,kind:lab.kind,ref:lab.ref,title:lab.label});}}/>
      :learnHost==='coach'?<AskCoach key={coachEntry.run} initialTab={coachEntry.tab} initialQuery={coachEntry.query} onClose={()=>setLearnHost(null)}
        onOpenCcnaLab={(lab:CcnaLabItem)=>{if(lab.kind==='protolab'){setLearnHost('protolab',lab.ref);return;}if(lab.kind==='drills'){setLearnHost('drills',lab.ref);return;}openLadderItem({id:`${lab.kind}:${lab.ref}`,kind:lab.kind,ref:lab.ref,title:lab.label});}}
@@ -3366,9 +3367,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         if(act.kind==='drills'){setLearnHost('drills',act.ref);return;}
         if(act.kind==='dayone'||act.kind==='exercise'){openLadderItem({id:`${act.kind}:${act.ref}`,kind:act.kind,ref:act.ref,title:act.label});return;}
         if(act.kind==='build-home'||act.kind==='build-home-guided'){
-         const tierObj=HOME_TIERS.find(x=>x.id===act.tier as HomeTierId)??HOME_TIERS[1];
+         const tierObj=ALL_BUILD_TIERS.find(x=>x.id===act.tier as BuildTierId)??ALL_BUILD_TIERS[1];
          const base=defaultRequest(tierObj.planPreset.tier);
-         const req={...base,users:tierObj.planPreset.users,wiredDevices:tierObj.planPreset.wired,wifi:tierObj.planPreset.wireless,voip:false,cameras:tierObj.planPreset.cameras,servers:tierObj.planPreset.servers,redundancy:tierObj.planPreset.redundancy,vendor:tierObj.planPreset.vendor==='cisco'?'cisco':base.vendor};
+         const req={...base,users:tierObj.planPreset.users,wiredDevices:tierObj.planPreset.wired,wifi:tierObj.planPreset.wireless,voip:tierObj.planPreset.voip??false,cameras:tierObj.planPreset.cameras,servers:tierObj.planPreset.servers,redundancy:tierObj.planPreset.redundancy,vendor:tierObj.planPreset.vendor==='cisco'?'cisco':base.vendor};
          const uncfg=act.kind==='build-home-guided';
          try{
           const plan=planNetwork(req,{unconfigured:uncfg});
@@ -3376,7 +3377,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
           replace(plan.board,`Built ${tierObj.title}: ${plan.summary} Ctrl+Z restores your previous workspace.`);
           if(uncfg&&plan.buildGuide?.length)setGuide({title:`${tierObj.title} — Guided Build`,steps:plan.buildGuide});
           setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),80);
-         }catch(e){note(`Could not build that home setup: ${(e as Error).message}`);}
+         }catch(e){note(`Could not build that setup: ${(e as Error).message}`);}
         }
        }}/>
      :learnHost==='handbook'?<HandbookPanel onLink={openHbLink} initial={hbCard} level={level==='intermediate'?'intermediate':level==='expert'?'expert':'beginner'} onClose={()=>setLearnHost(null)}/>

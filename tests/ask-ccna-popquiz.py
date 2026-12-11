@@ -52,7 +52,7 @@ with sync_playwright() as p:
     pop.get_by_role('button', name='Next question ↻', exact=True).click()
     assert pop.locator('.g2-popquiz-q').inner_text() != q1
 
-    # 4. Open CCNA 200-301 Study Plan -> verify 6 domains & "I don't know — show me the answer"
+    # 4. Open CCNA 200-301 Study Plan -> verify 6 domains, readiness update, & 10-Q Mock Quiz
     page.get_by_role('button', name='Learn ▾', exact=True).click()
     page.get_by_role('menuitem', name='CCNA 200-301 Study Plan (Labs + Pop Quizzes)', exact=True).click()
     expect(coach).to_be_visible(timeout=8000)
@@ -60,6 +60,17 @@ with sync_playwright() as p:
     coach.get_by_role('button', name='I don’t know — show me the answer', exact=True).click()
     expect(coach.locator('.drill-feedback')).to_be_visible()
     assert 'Answer revealed' in coach.locator('.drill-feedback').inner_text()
+    assert '1/24 questions checked' in coach.locator('.coach-readiness').inner_text()
+
+    # 5. Start 10-question cross-domain CCNA Mock Quiz -> reveal answer -> advance to Q2
+    coach.get_by_role('button', name='Take 10-Q CCNA Mock', exact=True).click()
+    mock_card = coach.get_by_label('CCNA Mock Quiz', exact=True)
+    expect(mock_card).to_be_visible()
+    assert 'Question 1 of 10' in mock_card.inner_text()
+    mock_card.get_by_role('button', name='I don’t know — show me the answer', exact=True).click()
+    expect(mock_card.locator('.drill-feedback')).to_be_visible()
+    mock_card.get_by_role('button', name='Next mock question ▸', exact=True).click()
+    assert 'Question 2 of 10' in mock_card.inner_text()
     assert not lab.errors, lab.errors
     ctx.close()
     browser.close()
