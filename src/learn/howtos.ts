@@ -240,7 +240,7 @@ function stpRootFix(b:Board,fix:string):string{const d1=named(b,'D-SW1'),plain='
  if(fam==='ios-sw')return fix;if(fam!=='eos'&&fam!=='aoscx')return plain;
  const r=commandsFor(d1,'stp-root',{vlan:10},{wrap:false}),line=r.kind==='cli'?r.body.find(l=>/ priority \d+$/.test(l)):undefined;if(!line)return plain;
  const p1=line.replace(/ (vlan(?:-id)?) 10 /,' $1 10,20,30,40 '),p2=p1.replace(/ priority (\d+)$/,(_m,p:string)=>` priority ${+p*2}`);
- return `${p1} on D-SW1, ${p2} on D-SW2${stpPriority(d1,10).mst?' (MSTP, the EOS default, elects on the instance priority: a per-VLAN priority does nothing)':''}.`;}
+ return `${p1} on D-SW1, ${p2} on D-SW2${stpPriority(d1,10).mst?' (MSTP, the default on EOS and AOS-CX, elects on the instance priority: a per-VLAN priority does nothing)':''}.`;}
 /** First-hop redundancy wording follows the vendor the variant built (HSRP on Cisco; VRRP on Arista/Juniper/Aruba, VARP
     on Arista MLAG pairs): titles, summaries, step text, drill and check messages, fault cards and facts. Typed CLI lines
     already come from the planner per vendor and are left alone. */

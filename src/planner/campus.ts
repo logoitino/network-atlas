@@ -275,11 +275,14 @@ export function planHome(req:PlanRequest):Draft{
 }
 
 /* ======================================================================== SMALL BUSINESS */
-/** Pin one spanning-tree root for every VLAN. EOS runs MSTP by default: there `spanning-tree vlan-id N priority` is stored but does
+/** Pin one spanning-tree root for every VLAN. EOS (and AOS-CX, below) runs MSTP by default: there `spanning-tree vlan-id N priority` is stored but does
     nothing and `spanning-tree priority` does not exist, so the root is MST instance 0 (`spanning-tree mst 0 priority P`), which
     running-config prints and the engine elects on (checker N2). Elsewhere: the per-VLAN priority plus the bridge default. */
 function stpRoot(k:Kit,id:string,prio:number,vlans:number[]){const n=k.net(id);
  if(flavorOf(k.d(id))==='eos'){n.mst={instances:{},priority:{'0':prio}};return;}
+ /* AOS-CX runs MSTP by default too: its root is the CIST priority (`spanning-tree priority P/4096`); a per-VLAN priority would be a
+    taught line that does nothing (task 7 checker) */
+ if(flavorOf(k.d(id))==='aruba'){n.stp={priority:prio};return;}
  n.stp={priority:prio};n.stpVlan=Object.fromEntries([1,...vlans].map(v=>[String(v),prio]));}
 export function planSmall(req:PlanRequest):Draft{
  const k=new Kit(),dr=draft(k),m=campusModels(req),d=demand(req);

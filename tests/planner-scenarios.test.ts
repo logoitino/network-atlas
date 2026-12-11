@@ -430,7 +430,8 @@ test('N1 (EOS): the Arista dual-ISP distribution pair runs rapid-pvst, so the ta
  for(const v of [10,20,30,40,99])assert.equal(roots(r.board as Board)[v],id(r.board as Board,'D-SW1'),`rebuilt from the guide: D-SW1 roots VLAN ${v}`);
  const run=startMission('dual-isp',0,{vendor:'arista'}),l2=run.defs.findIndex(d=>/l2|Layer 2|VLANs/i.test(`${d.id} ${d.title}`));assert.ok(l2>=0,run.defs.map(d=>d.id).join(','));
  assert.ok(milestoneSteps(run,l2).some(s=>s.do.cli?.lines.includes('spanning-tree mode rapid-pvst')),'Mission l2 milestone teaches the mode');
- // the other variants are unchanged: no mode forced on IOS / Junos / AOS-CX, and D-SW1 still roots every VLAN
+ // IOS / Junos keep their default mode; AOS-CX, which defaults to MSTP like EOS, stores rapid-pvst (`spanning-tree mode rpvst`,
+ // task 7); D-SW1 still roots every VLAN in each
  for(const v of ['cisco','juniper','aruba'] as const){const p=planScenario('dual-isp-campus',{vendor:v as never}).board,x=p.devices.find(d=>d.name==='D-SW1')!;
-  assert.equal(x.net?.stp?.mode,undefined,`${v}: mode untouched`);for(const vl of [10,20,30,40,99])assert.equal(roots(p)[vl],x.id,`${v}: D-SW1 roots VLAN ${vl}`);}
+  assert.equal(x.net?.stp?.mode,v==='aruba'?'rapid-pvst':undefined,`${v}: mode`);for(const vl of [10,20,30,40,99])assert.equal(roots(p)[vl],x.id,`${v}: D-SW1 roots VLAN ${vl}`);}
 });

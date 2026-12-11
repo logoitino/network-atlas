@@ -450,7 +450,13 @@ function spofInternet(board:Board,c:Ctx,add:Add){
 /** Pin the STP root on `core` for VLANs `vl`, in the mode the engine runs it: an MST bridge (EOS default MSTP included) takes the
     MST instance priority — `spanning-tree vlan(-id) N priority` is a no-op there (checker F3); PVST takes per-VLAN priority
     (EOS spells it `vlan-id`). */
-function stpRootFix(core:Device,vl:number[]){
+export function stpRootFix(core:Device,vl:number[]){
+ /* AOS-CX takes priority 0-15 (× 4096), so 24576 is typed as 6; its CIST priority is `spanning-tree priority`, an MSTI's is
+    `spanning-tree instance N priority`. Apply stores what those lines store (stp.priority / mst.priority / stpVlan), as aruba.ts does (task 7). */
+ if(flavorOf(core)==='aruba'){const P=24576,m=P/4096,cfg=(lines:string[],fn:(n:ReturnType<typeof netOf_>)=>void)=>({label:`${lines.join(', ')} on ${core.name}`,apply:edit(core.id,d=>fn(netOf_(d))),cli:[{device:core.id,lines:['configure terminal',...lines,'end']}]});
+  if(stpIsMst(core)){const insts=[...new Set(vl.map(v=>mstInstance(core,v)))].sort((x,y)=>x-y);
+   return cfg(insts.map(i=>i===0?`spanning-tree priority ${m}`:`spanning-tree instance ${i} priority ${m}`),n=>{for(const i of insts)if(i===0)n.stp={...(n.stp??{}),priority:P};else n.mst={instances:{},...(n.mst??{}),priority:{...(n.mst?.priority??{}),[String(i)]:P}};});}
+  return cfg([`spanning-tree vlan ${vl.join(',')} priority ${m}`],n=>{n.stpVlan={...(n.stpVlan??{}),...Object.fromEntries(vl.map(v=>[String(v),P]))};});}
  if(stpIsMst(core)){const insts=[...new Set(vl.map(v=>mstInstance(core,v)))].sort((x,y)=>x-y),cmd=`spanning-tree mst ${insts.join(',')} priority 24576`;
   return {label:`${cmd} on ${core.name}`,apply:edit(core.id,d=>{const n=netOf_(d);n.mst={instances:{},...(n.mst??{}),priority:{...(n.mst?.priority??{}),...Object.fromEntries(insts.map(i=>[String(i),24576]))}};}),cli:[{device:core.id,lines:['configure terminal',cmd,'end']}]};}
  const cmd=`spanning-tree ${flavorOf(core)==='eos'?'vlan-id':'vlan'} ${vl.join(',')} priority 24576`;

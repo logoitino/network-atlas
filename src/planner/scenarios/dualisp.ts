@@ -117,7 +117,8 @@ export function planDualIspCampus(req:PlanRequest):Draft{
   // EOS defaults to MSTP (one root for every VLAN; `spanning-tree vlan-id N priority` is stored but does nothing). The access
   // switches are Catalysts running Rapid PVST+, so the Arista pair runs rapid-pvst too: one per-VLAN protocol end to end, with a
   // root per VLAN that follows the VRRP master (checker N1). The build plan (net/build.ts l2 step) applies the same rule.
-  if(flavorOf(k.d(sw))==='eos')n.stp={...n.stp,mode:'rapid-pvst'};
+  // AOS-CX also defaults to MSTP; its pair runs `spanning-tree mode rpvst`, as the plan's own summary says (task 7)
+  if(flavorOf(k.d(sw))==='eos'||flavorOf(k.d(sw))==='aruba')n.stp={...n.stp,mode:'rapid-pvst'};
  }
  // routed /24s to the routers, exactly as drawn
  const routedLink=(rtr:string,sw:string,block:string)=>{
@@ -155,6 +156,8 @@ export function planDualIspCampus(req:PlanRequest):Draft{
   // `ip default-gateway` is the IOS way; a Junos or Aruba switch takes a default static route instead
   if(flavorOf(k.d(sw))==='ios')(an as {defaultGateway?:string}).defaultGateway=MGMT.gw;
   else {an.ipRouting=true;addRoute(k,sw,'0.0.0.0','0.0.0.0',MGMT.gw);} // Junos/AOS-CX: a static default (the switch then routes its own traffic)
+  // AOS-CX defaults to MSTP: the access switches run rpvst like the distribution pair, one per-VLAN protocol end to end (task 7)
+  if(flavorOf(k.d(sw))==='aruba')an.stp={...an.stp,mode:'rapid-pvst'};
   for(const d of [d1,d2]){
    const l=k.link(sw,d,['cat6-ethernet','om4-lc-lc'],{conA:['RJ45','SFP+'],conZ:['RJ45','SFP28','SFP+']});
    k.trunk(sw,l.pa,ALL);k.trunk(d,l.pz,ALL);
@@ -216,7 +219,7 @@ export function planDualIspCampus(req:PlanRequest):Draft{
    acc:'Access: VLANs 10–40 plus 99, trunk uplinks to both distribution switches carrying all of them, access ports for the PCs, an irb.99 management address and `set routing-options static route 0.0.0.0/0 next-hop 192.168.99.1`.'}
   :fv==='aruba'?{
    dist:'Distribution: `spanning-tree mode rpvst` with `spanning-tree vlan 10,20,30,40,99 priority 6` on D-SW1 and `priority 7` on D-SW2 (×4096); VLANs 10–40 and 99 with an `interface vlan` each (.254 on D-SW1, .253 on D-SW2), `router vrrp enable` and `vrrp <vlan> address-family ipv4` / `address 192.168.x.1 primary` / `priority 110` / `no shutdown` on D-SW1, `interface lag 1` with `lacp mode active` and `lag 1` on both members, trunks to every access switch, and two default routes (`ip route 0.0.0.0/0 <own router>`, then the other router with distance 10).',
-   acc:'Access: VLANs 10–40 plus 99, trunk uplinks to both distribution switches carrying all of them, access ports for the PCs, an `interface vlan 99` management address and `ip route 0.0.0.0/0 192.168.99.1`.'}
+   acc:'Access: `spanning-tree mode rpvst` (the same per-VLAN protocol as the distribution pair), VLANs 10–40 plus 99, trunk uplinks to both distribution switches carrying all of them, access ports for the PCs, an `interface vlan 99` management address and `ip route 0.0.0.0/0 192.168.99.1`.'}
   :{
    dist:'Distribution: `spanning-tree vlan 10-40,99 root primary` on D-SW1 and `root secondary` on D-SW2; VLANs 10–40 and 99 with an SVI each (.254 on D-SW1, .253 on D-SW2), `standby <vlan> ip 192.168.x.1` with priority 110 and preempt on D-SW1, `channel-group 1 mode active` on both members of the inter-switch bundle, trunks to every access switch, and two default routes (own router first, the other at distance 10).',
    acc:'Access: VLANs 10–40 plus 99, trunk uplinks to both distribution switches carrying all of them, access ports for the PCs, a VLAN 99 management SVI and `ip default-gateway 192.168.99.1`.'};

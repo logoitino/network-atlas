@@ -147,10 +147,14 @@ const IOS_EX:Ex[]=[
  [/^dns-server (\S+)/,m=>`DHCP clients receive ${m[1]} as their DNS server.`],
  [/^ip dhcp excluded-address (\S+)( \S+)?/,m=>`Keeps ${m[1]}${m[2]?` – ${m[2].trim()}`:''} out of every DHCP pool (reserve them for gateways and servers).`],
  /* name the protocol the mode really runs: mst/mstp is MSTP (802.1s, Arista EOS's default), not PVST+; EOS has no pvst mode */
- [/^spanning-tree mode (\S+)/,(m,d)=>/^mstp?$/.test(m[1])?'Runs MSTP (802.1s, rapid convergence like 802.1w): VLANs share a few spanning-tree instances (all in MST0 until you map them), each with one root and one priority. It is the Arista EOS default.'
+ [/^spanning-tree mode (\S+)/,(m,d)=>/^mstp?$/.test(m[1])?'Runs MSTP (802.1s, rapid convergence like 802.1w): VLANs share a few spanning-tree instances (all in MST0 until you map them), each with one root and one priority. It is the default on Arista EOS and Aruba AOS-CX.'
   :m[1]==='pvst'&&flavorOf(d)==='eos'?'Arista EOS has no PVST+ mode (its modes are mstp, rapid-pvst, backup and none): use `spanning-tree mode rapid-pvst` for a spanning tree per VLAN.'
   :`Runs ${m[1]==='rapid-pvst'||m[1]==='rpvst'?'Rapid PVST+ (802.1w, converges in about a second)':'PVST+ (classic 802.1D)'} for every VLAN.`],
- [/^spanning-tree vlan (\S+) priority (\d+)/,m=>`Sets this switch's bridge priority for VLAN ${m[1]} to ${m[2]}; the lowest priority becomes root bridge and decides which links forward or block.`],
+ /* AOS-CX priorities are 0-15, a multiple of 4096 (citation A277); its CIST is `spanning-tree priority`, an MSTI `spanning-tree instance N priority` (task 7) */
+ [/^spanning-tree vlan (\S+) priority (\d+)/,(m,d)=>flavorOf(d)==='aruba'?`Sets this switch's bridge priority for VLAN ${m[1]} to ${m[2]} × 4096 = ${+m[2]*4096} (AOS-CX takes 0–15). It counts in \`spanning-tree mode rpvst\`; in MSTP, the AOS-CX default, use \`spanning-tree priority\`. The lowest priority becomes root bridge.`:`Sets this switch's bridge priority for VLAN ${m[1]} to ${m[2]}; the lowest priority becomes root bridge and decides which links forward or block.`],
+ [/^spanning-tree priority (\d+)$/,(m,d)=>flavorOf(d)==='aruba'?`Sets this switch's MSTP bridge priority for instance 0 (the CIST) to ${m[1]} × 4096 = ${+m[1]*4096} (AOS-CX takes 0–15). In MSTP, the AOS-CX default, the lowest priority becomes root for every VLAN in instance 0.`:''], /* '' → "not a command": IOS / EOS / NX-OS refuse it */
+ [/^spanning-tree instance (\d+) vlan (\S+)$/,(m,d)=>flavorOf(d)!=='aruba'?'':`Maps VLAN ${m[2]} to MST instance ${m[1]}: those VLANs then follow that instance's root and priority instead of instance 0's.`],
+ [/^spanning-tree instance (\d+) priority (\d+)$/,(m,d)=>flavorOf(d)!=='aruba'?'':`Sets this switch's bridge priority for MST instance ${m[1]} to ${m[2]} × 4096 = ${+m[2]*4096}; the lowest priority becomes root for every VLAN mapped to that instance.`],
  [/^spanning-tree vlan (\S+) root (primary|secondary)/,m=>`Makes this switch the ${m[2]} root for VLAN ${m[1]} (priority ${m[2]==='primary'?24576:28672}).`],
  [/^spanning-tree portfast$/,()=>'Lets an edge port skip listening/learning and forward immediately — only for ports to single hosts.'],
  [/^spanning-tree bpduguard enable$/,()=>'Err-disables the port if a BPDU arrives — protects against someone plugging a switch into an edge port.'],

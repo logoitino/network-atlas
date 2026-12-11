@@ -68,14 +68,16 @@ test('A095 note: NVUE accepts the Cumulus 5.19+ `ipv4 vrrp` spelling as well as 
  const t=cli(dev('sn5600'),['nv set bridge domain br_default vlan 10','nv set interface vlan10 ip address 10.10.10.2/24','nv set interface vlan10 ipv4 vrrp virtual-router 10 address 10.10.10.1','nv config apply']);
  assert.equal((t.b.devices[0].net as Any).svis['10'].standby['10'].ip,'10.10.10.1');});
 
-test('A263 / A264 / A277: ACL prefixes render per vendor; Junos ACL terms match protocol/port; AOS-CX root priority is per VLAN',()=>{
+test('A263 / A264 / A277: ACL prefixes render per vendor; Junos ACL terms match protocol/port; AOS-CX root priority is per VLAN under rpvst (the CIST priority in its default MSTP)',()=>{
  const rules=[{action:'deny',proto:'ip',src:'any',dst:'10.0.0.0/8'},{action:'permit',proto:'tcp',dst:'10.1.1.10',dport:443}];
  const ios=(commandsFor(dev('c9300-48p'),'acl',{aclName:'A',rules,port:'Cu1',dir:'in'}) as Any).lines;assert.ok(ios.includes(' deny ip any 10.0.0.0 0.255.255.255'),ios.join('|'));assert.ok(ios.includes(' permit tcp any host 10.1.1.10 eq 443'));
  const nx=(commandsFor(dev('nexus-9336c-fx2'),'acl',{aclName:'A',rules}) as Any).lines;assert.ok(nx.some((l:string)=>/deny ip any 10\.0\.0\.0\/8$/.test(l)),nx.join('|'));assert.ok(nx.some((l:string)=>/10\.1\.1\.10\/32 eq 443$/.test(l)));
  const eos=(commandsFor(dev('arista-720xp-48zc2'),'acl',{aclName:'A',rules}) as Any).lines;assert.ok(eos.some((l:string)=>/deny ip any 10\.0\.0\.0\/8$/.test(l)),eos.join('|'));
  const j=(commandsFor(dev('srx345','firewall'),'acl',{aclName:'A',rules}) as Any).lines??(commandsFor(dev('ex4300-48p'),'acl',{aclName:'A',rules}) as Any).lines;
  assert.ok(j.includes('set firewall family inet filter A term t2 from protocol tcp')&&j.includes('set firewall family inet filter A term t2 from destination-port 443')&&j.includes('set firewall family inet filter A term t1 then discard')&&j.includes('set firewall family inet filter A term t3 then discard'),j.join('|'));
- assert.ok((commandsFor(dev('cx-6300m-48lg4c'),'stp-root',{vlan:10}) as Any).lines.includes('spanning-tree vlan 10 priority 1'));});
+ /* A277 holds under RPVST; AOS-CX defaults to MSTP, where the root is the CIST priority (task 7, tests/aoscx-stp.test.ts) */
+ const cxPv=dev('cx-6300m-48lg4c');(cxPv.net as Any).stp={mode:'rapid-pvst'};assert.ok((commandsFor(cxPv,'stp-root',{vlan:10}) as Any).lines.includes('spanning-tree vlan 10 priority 1'));
+ assert.ok((commandsFor(dev('cx-6300m-48lg4c'),'stp-root',{vlan:10}) as Any).lines.includes('spanning-tree priority 1'),'AOS-CX default MSTP: root via the CIST priority');});
 
 test('A197 / A385 / A389: router show vlan → real IOS error + lab tip; Junos PIC descriptions are terse; AOS-CX VRRP state ACTIVE',()=>{
  const r=cli(dev('c8300-2n2s-4t2x','router'),['','enable','show vlan brief']).out[2];assert.match(r,/^% Invalid input detected at '\^' marker\.\n% Tip: this is a router/);

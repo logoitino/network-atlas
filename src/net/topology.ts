@@ -185,9 +185,10 @@ export const portfastOn=(d:Device,p:string)=>{const ic=d.net?.ifaces?.[p];if(ic?
 export const bpduGuardOn=(d:Device,p:string)=>{const ic=d.net?.ifaces?.[p];if(ic?.bpduguard!==undefined)return !!ic.bpduguard;return !!d.net?.stpDefaults?.bpduguard&&portfastOn(d,p);};
 /** MST: instance carrying a VLAN (0 = IST) */
 export const mstInstance=(d:Device,v:number)=>{const m=d.net?.mst;if(!m)return 0;for(const [k,vs] of Object.entries(m.instances??{}))if(vs.includes(v))return Number(k);return 0;};
-/** MST bridge: `spanning-tree mode mst(p)`, or EOS with no mode — Arista's default is MSTP, as show / running-config print it
-    (checker F3). On an MST bridge `spanning-tree vlan(-id) N priority` is stored but has no effect: only MST instance priorities count. */
-export const stpIsMst=(d:Device)=>{const m=d.net?.stp?.mode as string|undefined;return m==='mst'||m==='mstp'||(m===undefined&&cliFlavor(d)==='eos');};
+/** MST bridge: `spanning-tree mode mst(p)`, or EOS / AOS-CX with no mode — both default to MSTP, as their show / running-config
+    print it (checker F3; HANDOFF task 7). On an MST bridge `spanning-tree vlan(-id) N priority` is stored but has no effect: only MST
+    instance priorities count. */
+export const stpIsMst=(d:Device)=>{const m=d.net?.stp?.mode as string|undefined;if(m==='mst'||m==='mstp')return true;if(m!==undefined)return false;const f=cliFlavor(d);return f==='eos'||f==='aruba';};
 /** Bridge priority (without the sys-id-ext) a switch sends for VLAN v: its MST instance's priority on MST bridges (`inst` forces one,
     e.g. the IST at a region boundary), else the per-VLAN PVST priority. The one rule the STP election, show and the Doctor use. */
 export function stpPriority(d:Device,v:number,inst?:number):{mst:boolean;inst:number;prio:number}{const n=d.net;
