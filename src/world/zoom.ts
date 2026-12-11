@@ -62,27 +62,89 @@ export function interiorBudget(reveals:ReadonlyMap<string,number>,max=4,min=.01)
 }
 
 /* ------------------------------------------------------------------ furnishing (metres; 1 site unit = 0.1 m) */
-export type Item={kind:'desk'|'chair'|'table'|'sofa'|'bed'|'tvstand'|'shelf'|'rack'|'tray'|'wall'|'counter'|'rug'|'plant';floor?:number;x:number;y:number;z:number;w:number;h:number;d:number;color:string};
+export type Item={kind:'desk'|'chair'|'table'|'sofa'|'bed'|'tvstand'|'shelf'|'rack'|'tray'|'wall'|'counter'|'rug'|'plant'|'elevator'|'stairs'|'riser'|'doorframe';floor?:number;x:number;y:number;z:number;w:number;h:number;d:number;color:string};
 export type DevPlace={id:string;role:Role;x:number;y:number;z:number;w:number;h:number;d:number;shape:'box'|'disc';zone?:string;floor:number};
 const S=.1,FLOOR_H=3.6;
+/** Exterior shell height (metres) for a site — scales multi-floor homes and custom buildings accurately. */
+export function siteShellHeight(s:Pick<Site,'kind'|'floors'>):number{
+ const f=Math.max(1,s.floors??1);
+ if(s.kind==='home')return f<=1?3.2:f*FLOOR_H;
+ if(s.kind==='datacenter')return Math.max(9,f*FLOOR_H);
+ return f*FLOOR_H;
+}
+const WALL_COLOR:Record<string,string>={drywall:'#e3e7ea',brick:'#c47b60',concrete:'#94a3b8',glass:'#a5d8e8',wood:'#c6a074'};
 const homeRoom=(z:SiteZone)=>/living|lounge|family/i.test(z.name)?'living':/bed/i.test(z.name)?'bed':/office|study/i.test(z.name)?'office':/kitchen|dining/i.test(z.name)?'kitchen':'other';
+/** Split a 1D wall span [0, len] around opening intervals [lo, hi], returning solid wall segments. */
+function splitWallSpan(len:number,gaps:readonly [number,number][]):[number,number][]{
+ const clamped=gaps.map(([a,b])=>[Math.max(0.05,a),Math.min(len-0.05,b)] as [number,number]).filter(([a,b])=>b>a+0.05).sort((p,q)=>p[0]-q[0]);
+ const out:[number,number][]=[];let cur=0;
+ for(const [a,b] of clamped){if(a>cur+0.05)out.push([cur,a]);cur=Math.max(cur,b);}
+ if(len>cur+0.05)out.push([cur,len]);
+ return out;
+}
 /** Where everything inside a site goes in 3D: devices by role (APs on the ceiling, PCs and phones on desks, the TV on a
-    stand, rack gear at its rack unit), plus the furniture, racks, trays and cut-down walls around them. */
+    stand, rack gear at its rack unit), plus the furniture, racks, trays, explicit doors, elevators, stairs, risers and walls. */
 export function furnishSite(board:Board,site:Site):{items:Item[];devices:DevPlace[]}{
  const items:Item[]=[],devices:DevPlace[]=[];const floors=Math.max(1,site.floors??1),home=site.kind==='home';
  const ceil=home?2.7:3.2,all=devicesIn(board,site.id),racks=new Map(board.racks.map(r=>[r.id,r]));
  for(let f=1;f<=floors;f++){const yb=(f-1)*FLOOR_H,placed=placeDevices(board,site,f),i0=items.length;
   const zones=zonesOnFloor(site,f).filter(z=>z.kind!=='yard');
-  // cutaway walls: waist-height partitions on every room edge (a door gap on the long side)
-  for(const z of zones){const x0=(site.x+z.x)*S,z0=(site.y+z.y)*S,w=z.w*S,d=z.h*S,t=.12,h=home?1.1:1.2,c=home?'#efe7da':'#e3e7ea';
-   items.push({kind:'wall',x:x0+w/2,y:yb+h/2,z:z0,w,h,d:t,color:c},{kind:'wall',x:x0,y:yb+h/2,z:z0+d/2,w:t,h,d,color:c},{kind:'wall',x:x0+w,y:yb+h/2,z:z0+d/2,w:t,h,d,color:c});
-   const gap=Math.min(1.2,w*.3);items.push({kind:'wall',x:x0+(w-gap)/4,y:yb+h/2,z:z0+d,w:(w-gap)/2,h,d:t,color:c},{kind:'wall',x:x0+w-(w-gap)/4,y:yb+h/2,z:z0+d,w:(w-gap)/2,h,d:t,color:c});
+  const floorOpens=(site.openings??[]).filter(o=>o.floor===f);
+  // cutaway walls: waist-height partitions on every room edge (explicit openings punch exact walls; rooms without openings keep a south door gap)
+  for(const z of zones){const x0=(site.x+z.x)*S,z0=(site.y+z.y)*S,w=z.w*S,d=z.h*S,t=.12,h=home?1.1:1.2,c=z.kind==='elevator'||z.kind==='stairs'||z.kind==='riser'?'#94a3b8':home?'#efe7da':'#e3e7ea';
+   if(z.kind==='elevator'){
+    // Elevator shaft (3 solid structural walls + front jambs) and metallic cab inside
+    const sh=FLOOR_H*.88;
+    items.push({kind:'wall',x:x0+w/2,y:yb+sh/2,z:z0,w,h:sh,d:t,color:'#64748b'},{kind:'wall',x:x0,y:yb+sh/2,z:z0+d/2,w:t,h:sh,d,color:'#64748b'},{kind:'wall',x:x0+w,y:yb+sh/2,z:z0+d/2,w:t,h:sh,d,color:'#64748b'});
+    items.push({kind:'elevator',x:x0+w/2,y:yb+1.15,z:z0+d/2,w:Math.max(.6,w-.36),h:2.2,d:Math.max(.6,d-.36),color:'#cbd5e1'});
+    continue;
+   }
+   if(z.kind==='stairs'){
+    // Stepped flight of 6 treads climbing along the longer room axis
+    const steps=6,alongZ=d>=w;
+    for(let si=0;si<steps;si++){const frac=(si+1)/steps,sh=FLOOR_H*.82*frac;
+     if(alongZ)items.push({kind:'stairs',x:x0+w/2,y:yb+sh/2,z:z0+(si+.5)*(d/steps),w:Math.max(.5,w-.2),h:sh,d:Math.max(.18,d/steps*.92),color:si%2?'#cbd5e1':'#b8c4d0'});
+     else items.push({kind:'stairs',x:x0+(si+.5)*(w/steps),y:yb+sh/2,z:z0+d/2,w:Math.max(.18,w/steps*.92),h:sh,d:Math.max(.5,d-.2),color:si%2?'#cbd5e1':'#b8c4d0'});}
+    continue;
+   }
+   if(z.kind==='riser'){
+    // Telecom riser closet + vertical backbone conduits (orange fiber innerduct + steel conduit)
+    const sh=FLOOR_H*.85;
+    items.push({kind:'wall',x:x0+w/2,y:yb+h/2,z:z0,w,h,d:t,color:'#cbd5e1'},{kind:'wall',x:x0,y:yb+h/2,z:z0+d/2,w:t,h,d,color:'#cbd5e1'},{kind:'wall',x:x0+w,y:yb+h/2,z:z0+d/2,w:t,h,d,color:'#cbd5e1'});
+    items.push({kind:'riser',x:x0+w*.35,y:yb+sh/2,z:z0+d*.45,w:.18,h:sh,d:.18,color:'#ea580c'},{kind:'riser',x:x0+w*.65,y:yb+sh/2,z:z0+d*.45,w:.18,h:sh,d:.18,color:'#64748b'});
+    continue;
+   }
+   const roomOpens=floorOpens.filter(o=>o.zoneId===z.id||(!o.zoneId&&((o.edge==='n'&&Math.abs(o.y-z.y)<2&&o.x>=z.x&&o.x<=z.x+z.w)||(o.edge==='s'&&Math.abs(o.y-(z.y+z.h))<2&&o.x>=z.x&&o.x<=z.x+z.w)||(o.edge==='w'&&Math.abs(o.x-z.x)<2&&o.y>=z.y&&o.y<=z.y+z.h)||(o.edge==='e'&&Math.abs(o.x-(z.x+z.w))<2&&o.y>=z.y&&o.y<=z.y+z.h))));
+   const hasExplicit=roomOpens.length>0;
+   const edgeGaps=(edge:'n'|'s'|'e'|'w',span:number):[number,number][]=>{
+    const matched=roomOpens.filter(o=>o.edge===edge);
+    if(matched.length)return matched.map(o=>{const pos=(edge==='n'||edge==='s'?(o.x-z.x)*S:(o.y-z.y)*S),half=Math.min(span*.4,o.widthM/2);return [pos-half,pos+half] as [number,number];});
+    if(!hasExplicit&&edge==='s'){const g=Math.min(1.2,span*.3);return [[(span-g)/2,(span+g)/2]];}
+    return [];
+   };
+   for(const [a,b] of splitWallSpan(w,edgeGaps('n',w)))items.push({kind:'wall',x:x0+(a+b)/2,y:yb+h/2,z:z0,w:b-a,h,d:t,color:c});
+   for(const [a,b] of splitWallSpan(w,edgeGaps('s',w)))items.push({kind:'wall',x:x0+(a+b)/2,y:yb+h/2,z:z0+d,w:b-a,h,d:t,color:c});
+   for(const [a,b] of splitWallSpan(d,edgeGaps('w',d)))items.push({kind:'wall',x:x0,y:yb+h/2,z:z0+(a+b)/2,w:t,h,d:b-a,color:c});
+   for(const [a,b] of splitWallSpan(d,edgeGaps('e',d)))items.push({kind:'wall',x:x0+w,y:yb+h/2,z:z0+(a+b)/2,w:t,h,d:b-a,color:c});
+   for(const o of roomOpens){
+    const fc=o.kind==='window'?'#38bdf8':'#8b6b4a',fy=o.kind==='window'?yb+.35:yb+.06,fh=o.kind==='window'?.35:.08;
+    const ox=(site.x+o.x)*S,oz=(site.y+o.y)*S;
+    items.push({kind:'doorframe',x:ox,y:fy,z:oz,w:o.edge==='n'||o.edge==='s'?Math.min(w*.8,o.widthM):.16,h:fh,d:o.edge==='e'||o.edge==='w'?Math.min(d*.8,o.widthM):.16,color:fc});
+   }
    if(home){const k=homeRoom(z),cx=x0+w/2,cz=z0+d/2;
     if(k==='living'){items.push({kind:'rug',x:cx,y:yb+.13,z:cz,w:Math.min(3,w*.55),h:.02,d:Math.min(2.2,d*.45),color:'#b9837a'},{kind:'plant',x:x0+.5,y:yb+.45,z:z0+.5,w:.45,h:.9,d:.45,color:'#5f8f4a'});items.push({kind:'sofa',x:cx,y:yb+.4,z:z0+d*.72,w:Math.min(2.4,w*.5),h:.8,d:.9,color:'#8a9bb0'},{kind:'tvstand',x:cx,y:yb+.25,z:z0+.45,w:Math.min(1.8,w*.4),h:.5,d:.45,color:'#6b5a4b'});}
     else if(k==='bed')items.push({kind:'bed',x:cx,y:yb+.3,z:cz,w:Math.min(1.8,w*.5),h:.6,d:Math.min(2.1,d*.6),color:'#d9d2c5'});
     else if(k==='kitchen')items.push({kind:'counter',x:cx,y:yb+.45,z:z0+.4,w:w*.8,h:.9,d:.6,color:'#cfc8bd'});}
    if(z.kind==='mdf'||z.kind==='idf'||z.kind==='row'||z.kind==='cage'||z.kind==='mmr'||z.kind==='closet'&&!home)
     items.push({kind:'tray',x:x0+w/2,y:yb+ceil-.35,z:z0+Math.min(d*.3,1.6),w:w*.9,h:.08,d:.45,color:'#9aa6ad'});}
+  // Custom traced walls on this floor (axis-aligned or diagonal approximated via stepped box)
+  for(const cw of (site.walls??[]).filter(w=>w.floor===f)){
+   const ax=(site.x+cw.x1)*S,az=(site.y+cw.y1)*S,bx=(site.x+cw.x2)*S,bz=(site.y+cw.y2)*S,len=Math.hypot(bx-ax,bz-az);
+   if(len<0.1)continue;
+   const h=home?1.15:1.25,col=WALL_COLOR[cw.material]??'#cfd6dc';
+   if(Math.abs(bx-ax)>=Math.abs(bz-az))items.push({kind:'wall',x:(ax+bx)/2,y:yb+h/2,z:(az+bz)/2,w:Math.max(.15,Math.abs(bx-ax)),h,d:.14,color:col});
+   else items.push({kind:'wall',x:(ax+bx)/2,y:yb+h/2,z:(az+bz)/2,w:.14,h,d:Math.max(.15,Math.abs(bz-az)),color:col});
+  }
   // racks (standard 600 mm × 1070 mm × 42U), aligned in a row along the zone's top
   for(const [rid,r] of placed.rack){const rk=racks.get(rid);const cx=(r.x+r.w/2)*S,cz=r.y*S+.6;
    items.push({kind:'rack',x:cx,y:yb+1.0,z:cz,w:Math.min(.6,Math.max(.45,r.w*S*.8)),h:2.0,d:1.07,color:'#1f2d36'});

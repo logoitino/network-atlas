@@ -32,6 +32,7 @@ export const ZONE_STYLE:Record<SiteZoneKind,{fill:string;stroke:string;label:str
  hall:{fill:'#f1f4f7',stroke:'#94a3b8',label:'Hall'},row:{fill:'#eef2f6',stroke:'#7b8a9c',label:'Rack row',network:true},cage:{fill:'#f3eefc',stroke:'#7c3aed',label:'Cage',network:true},
  mmr:{fill:'#e6f1fa',stroke:'#0369a1',label:'Meet-me room',network:true},power:{fill:'#fdf6e3',stroke:'#a16207',label:'Electrical'},cooling:{fill:'#e8f6fb',stroke:'#0891b2',label:'Mechanical'},
  noc:{fill:'#eef3fe',stroke:'#2563eb',label:'NOC',network:true},yard:{fill:'#eef0e8',stroke:'#8a9278',label:'Yard'},floor:{fill:'#f7f7f5',stroke:'#b8b8b0',label:'Floor'},
+ elevator:{fill:'#e2e8f0',stroke:'#475569',label:'Elevator'},stairs:{fill:'#ede9fe',stroke:'#6d28d9',label:'Stairs'},riser:{fill:'#fef3c7',stroke:'#d97706',label:'Telecom riser',network:true},restroom:{fill:'#ecfeff',stroke:'#0891b2',label:'Restroom'},
 };
 
 /** The part of a zone name before " · " groups zones into a building / data hall ("Hall 1 · Row A" → "Hall 1"). */

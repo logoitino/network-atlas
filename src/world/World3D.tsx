@@ -31,16 +31,17 @@ import {interSiteCables as interSite} from './sites.ts';
 import {SITE_STYLE,ZONE_STYLE,cityPlan,devicesIn,interSiteCables,zoneGroup} from './sites.ts';
 import {EmptyWorld,type WorldViewProps} from './WorldView.tsx';
 import {outlineHull,edgePoint,groupSummary,moveDeviceToSite,outsideDevices,plural,siteSummary3d,wanLinks,type SiteGroupSummary} from './grouping.ts';
-import {addSite,autoAssignSites,freeSpot} from './sites.ts';
+import {addSite,autoAssignSites,deleteSite,freeSpot} from './sites.ts';
+import {floorPlanBounds} from './floorplan.ts';
 import type {SiteKind} from '../board.ts';
-import {WORLD_MOTION,worldEase,zoneAt,cityFitDistance,crumbTrail,damp,defaultFloor,pinDevices,focusSite,furnishSite,interiorBudget,layerMix,levelFor,revealFor,worldReturn,type DevPlace,type ZoomLevel} from './zoom.ts';
+import {WORLD_MOTION,worldEase,zoneAt,cityFitDistance,crumbTrail,damp,defaultFloor,pinDevices,focusSite,furnishSite,interiorBudget,layerMix,levelFor,revealFor,siteShellHeight,worldReturn,type DevPlace,type ZoomLevel} from './zoom.ts';
 
 const S=0.1; // site units → metres
 const FLOOR_H=3.6;
 type Pin={el:HTMLDivElement;p:T.Vector3;place:DevPlace};
 type Interior={group:T.Group;floors:Map<number,T.Group>;floor:number;nf:number;mats:{m:T.Material;base:number}[];dev:{mesh:T.InstancedMesh;places:DevPlace[]}[];rooms:{el:HTMLDivElement;p:T.Vector3;floor:number}[];pins:Pin[];count:number};
 /** v50: what the hover card must never cover */
-const CARD_AVOID='.viewcube,.ws-panel,.ws-float,.ws-inspector,.ws-tray,.ws-rail,.dock-inspector,.guide-panel,.w3d-light,.w3d-crumbs,.w3d-devtip,.w3d-nosites,.wv-tabs';
+const CARD_AVOID='.viewcube,.ws-panel,.ws-float,.ws-inspector,.ws-tray,.ws-rail,.dock-inspector,.guide-panel,.w3d-light,.w3d-crumbs,.w3d-addbar,.w3d-devtip,.w3d-nosites,.wv-tabs';
 type SiteMeta={/** v50: meshes of the building shell (cast shadows only while solid) */shellMeshes:T.Object3D[];castOn?:boolean;/** v49: silhouette edges (footprint + roof edge) and their screen-space outline */sil:[V3,V3][];silLine?:LineSegments2;silMat?:LineMaterial;ring:T.MeshBasicMaterial;glowMat:T.MeshBasicMaterial;hl:number;count:number;site:Site;shell:T.Material[];roof:{objs:T.Object3D[];mats:T.Material[];y0:number[]};center:T.Vector3;radius:number;top:number;box:T.Box3;interior?:Interior;reveal:number;goal:number};
 export type World3DStats={fps:number;drawCalls:number;triangles:number};
 export type WorldArtStats={light:LightMode;shadows:boolean;pulses:boolean;streetlights:number;renders:number;windows:number};
@@ -66,9 +67,10 @@ function windowTexture(kind:'band'|'curtain'|'house'):T.CanvasTexture{
 }
 const LEVEL_LABEL:Record<ZoomLevel,string>={city:'City',site:'Cutaway',building:'Inside'};
 
-export default function World3D(p:WorldViewProps){
+export default function World3D(p:WorldViewProps&{onEditFloorPlan?:(siteId:string,floor?:number)=>void}){
  const cardRef=useRef<HTMLDivElement>(null),ghostRef=useRef<HTMLDivElement>(null);
  const [zone,setZone]=useState<string>();
+ const [addKind,setAddKind]=useState<SiteKind>('home');
  const host=useRef<HTMLDivElement>(null),labelsRef=useRef<HTMLDivElement>(null),tipRef=useRef<HTMLDivElement>(null),fadeRef=useRef<HTMLDivElement>(null);
  const [fallback,setFallback]=useState(false);
  const [sel,setSel]=useState<string>();
@@ -156,7 +158,9 @@ export default function World3D(p:WorldViewProps){
   const selectArc=(i:number)=>{selArc=selArc===i?-1:i;arcs.forEach((a,j)=>{a.el.setAttribute('aria-pressed',String(j===selArc));a.el.classList.toggle('sel',j===selArc);});needs=true;};
   // the selected device in the city: a silhouette (the 12 edges of its chassis), not a ring or a box around it
   const devSilMat=hlLineMat(hl.select,hl.width*1.6);const devSil=new LineSegments2(new LineSegmentsGeometry(),devSilMat);devSil.renderOrder=32;devSil.visible=false;scene.add(devSil);let devSilId:string|undefined;
+  let buildGen=0;const buildDisposables:{dispose():void}[]=[];const trackBuild=<X extends {dispose():void}>(x:X)=>{buildDisposables.push(x);return x;};
   function build(){
+   buildGen++;while(buildDisposables.length)buildDisposables.pop()!.dispose();
    for(const m of metas.values()){m.interior?.rooms.forEach(r=>r.el.remove());m.interior?.pins.forEach(r=>r.el.remove());}
    disposeTree(root);root.clear();metas.clear();pickables.length=0;labelEls.forEach(e=>e.remove());labelEls.clear();
    winMats.length=0;glowMats.length=0;pulses.length=0;for(const m of [...hlMats])if(m!==devSilMat)hlMats.delete(m); /* the old city's line materials go with it */
@@ -197,7 +201,9 @@ export default function World3D(p:WorldViewProps){
     const pad=new T.Mesh(new T.PlaneGeometry(s.w*S,s.h*S),new T.MeshLambertMaterial({color:new T.Color(st.fill)}));pad.rotation.x=-Math.PI/2;pad.position.set(cx,0.04,cz);root.add(pad);
     const ringMat=new T.MeshBasicMaterial({color,transparent:true,opacity:.8,depthWrite:false,depthTest:false}),glowMat=new T.MeshBasicMaterial({color,transparent:true,opacity:.07,depthWrite:false,depthTest:false}); /* the outline reads through walls: you always see which devices belong together */
     const groups=new Map<string,{x:number;y:number;r:number;b:number}>();
-    for(const z of s.zones??[]){if(z.kind==='yard'||/vault/i.test(z.name)||(z.floor!==undefined&&z.floor!==1))continue;const g=s.kind==='enterprise'||s.kind==='campus'?zoneGroup(z):'main';const o=groups.get(g)??{x:Infinity,y:Infinity,r:-Infinity,b:-Infinity};groups.set(g,{x:Math.min(o.x,z.x),y:Math.min(o.y,z.y),r:Math.max(o.r,z.x+z.w),b:Math.max(o.b,z.y+z.h)});}
+    // Union building footprint across ALL floors (and uploaded floor plans) so multi-story upper floors never clip the exterior shell.
+    for(const z of s.zones??[]){if(z.kind==='yard'||/vault/i.test(z.name))continue;const g=s.kind==='enterprise'||s.kind==='campus'?zoneGroup(z):'main';const o=groups.get(g)??{x:Infinity,y:Infinity,r:-Infinity,b:-Infinity};groups.set(g,{x:Math.min(o.x,z.x),y:Math.min(o.y,z.y),r:Math.max(o.r,z.x+z.w),b:Math.max(o.b,z.y+z.h)});}
+    if(!(s.kind==='enterprise'||s.kind==='campus')||groups.has('main'))for(const fp of s.floorPlans??[]){const fb=floorPlanBounds(fp),o=groups.get('main')??{x:Infinity,y:Infinity,r:-Infinity,b:-Infinity};groups.set('main',{x:Math.min(o.x,fb.x),y:Math.min(o.y,fb.y),r:Math.max(o.r,fb.x+fb.w),b:Math.max(o.b,fb.y+fb.h)});}
     if(!groups.size)groups.set('main',{x:s.w*0.1,y:s.h*0.1,r:s.w*0.9,b:s.h*0.9});
     const shell:T.Material[]=[],roof={objs:[] as T.Object3D[],mats:[] as T.Material[],y0:[] as number[]};
     const mat=(list:T.Material[],t?:T.Texture,c='#eef0f2')=>{const mt=new T.MeshLambertMaterial({color:c,map:t??null,transparent:true,opacity:1});list.push(mt);return mt;};
@@ -210,13 +216,13 @@ export default function World3D(p:WorldViewProps){
     let top=0;const bb=new T.Box3();const sil:[V3,V3][]=[];
     for(const g of groups.values()){
      const w=(g.r-g.x)*S,d=(g.b-g.y)*S,bx=(s.x+(g.x+g.r)/2)*S,bz=(s.y+(g.y+g.b)/2)*S;
-     if(s.kind==='home'){const h=3.2;sil.push(...houseEdges([bx-w/2,0,bz-d/2],[bx+w/2,h,bz+d/2],h+h*.9));const body=box(w,h,d,facade(hash01(s.x,s.y)>.5?'brick':'siding',Math.max(1,w/6),1),bx,h/2,bz);body.userData.site=s.id;body.castShadow=body.receiveShadow=true;root.add(body);pickables.push(body);
-      const roofM=new T.Mesh(track(new T.ConeGeometry(Math.hypot(w,d)/2*1.02,h*0.9,4,1)),roofMat(roof.mats,'shingle',3,2,'#c46a50'));roofM.castShadow=true;
+     if(s.kind==='home'){const h=siteShellHeight(s),rh=2.9;sil.push(...houseEdges([bx-w/2,0,bz-d/2],[bx+w/2,h,bz+d/2],h+rh));const body=box(w,h,d,facade(hash01(s.x,s.y)>.5?'brick':'siding',Math.max(1,w/6),Math.max(1,floors)),bx,h/2,bz);body.userData.site=s.id;body.castShadow=body.receiveShadow=true;root.add(body);pickables.push(body);
+      const roofM=new T.Mesh(track(new T.ConeGeometry(Math.hypot(w,d)/2*1.02,rh,4,1)),roofMat(roof.mats,'shingle',3,2,'#c46a50'));roofM.castShadow=true;
       // chimney + a row of solar panels on the sunny slope
-      {const ch=box(.9,2.2,.9,roofMat(roof.mats,undefined,1,1,'#8a4b3a'),bx+w*.22,h+h*.62,bz-d*.12);ch.castShadow=true;addRoof(ch);
-       const sp=new T.Mesh(track(new T.BoxGeometry(Math.min(w*.5,6),.08,Math.min(d*.28,2.6))),roofMat(roof.mats,'solar',3,1,'#ffffff'));sp.rotation.x=.58;sp.position.set(bx-w*.08,h+h*.42,bz+d*.2);addRoof(sp);}roofM.rotation.y=Math.PI/4;roofM.scale.set(w/Math.hypot(w,d)*1.41,1,d/Math.hypot(w,d)*1.41);roofM.position.set(bx,h+h*0.45,bz);addRoof(roofM);pickables.push(roofM);
-      top=Math.max(top,h*1.9);bb.expandByPoint(new T.Vector3(bx-w/2,0,bz-d/2)).expandByPoint(new T.Vector3(bx+w/2,h*1.9,bz+d/2));continue;}
-     if(s.kind==='datacenter'){const h=9;sil.push(...boxEdges([bx-w/2,0,bz-d/2],[bx+w/2,h+.2,bz+d/2]));const body=box(w,h,d,facade('dc',Math.max(1,w/10),1),bx,h/2,bz);body.userData.site=s.id;body.castShadow=body.receiveShadow=true;root.add(body);pickables.push(body);
+      {const ch=box(.9,2.2,.9,roofMat(roof.mats,undefined,1,1,'#8a4b3a'),bx+w*.22,h+rh*.68,bz-d*.12);ch.castShadow=true;addRoof(ch);
+       const sp=new T.Mesh(track(new T.BoxGeometry(Math.min(w*.5,6),.08,Math.min(d*.28,2.6))),roofMat(roof.mats,'solar',3,1,'#ffffff'));sp.rotation.x=.58;sp.position.set(bx-w*.08,h+rh*.46,bz+d*.2);addRoof(sp);}roofM.rotation.y=Math.PI/4;roofM.scale.set(w/Math.hypot(w,d)*1.41,1,d/Math.hypot(w,d)*1.41);roofM.position.set(bx,h+rh*0.5,bz);addRoof(roofM);pickables.push(roofM);
+      top=Math.max(top,h+rh);bb.expandByPoint(new T.Vector3(bx-w/2,0,bz-d/2)).expandByPoint(new T.Vector3(bx+w/2,h+rh,bz+d/2));continue;}
+     if(s.kind==='datacenter'){const h=siteShellHeight(s);sil.push(...boxEdges([bx-w/2,0,bz-d/2],[bx+w/2,h+.2,bz+d/2]));const body=box(w,h,d,facade('dc',Math.max(1,w/10),Math.max(1,Math.round(h/9))),bx,h/2,bz);body.userData.site=s.id;body.castShadow=body.receiveShadow=true;root.add(body);pickables.push(body);
       addRoof(box(w-.4,.2,d-.4,roofMat(roof.mats,'roofgravel',w/8,d/8,'#ffffff'),bx,h+.1,bz));
       // cooling towers along the long side
       for(let i=0;i<Math.max(2,Math.floor(w/26));i++){const ct=new T.Mesh(track(new T.CylinderGeometry(2.4,3,5,14)),roofMat(roof.mats,undefined,1,1,'#c3cad0'));ct.position.set(bx-w/2+8+i*26,h+2.6,bz+d/2-5);ct.castShadow=true;addRoof(ct);
@@ -327,10 +333,24 @@ export default function World3D(p:WorldViewProps){
    const mt=<M extends T.Material>(x:M,base=1)=>{x.transparent=true;x.opacity=0;mats.push({m:x,base});return x;};
    const nf=Math.max(1,s.floors??1);const fg=(f:number)=>{let g=floors.get(f);if(!g){g=new T.Group();g.userData.floor=f;floors.set(f,g);group.add(g);}return g;};
    for(const z of s.zones??[]){if(z.kind==='yard')continue;const f=z.floor??1,yb=(f-1)*FLOOR_H,zs=ZONE_STYLE[z.kind];
-    const fk=floorKind(s.kind,z.kind,z.name),fmap=fk?track(surf(fk).clone()):null;if(fmap){const tile=fk==='wood'?2:fk==='raised'?1.2:fk==='tile'?1.2:3;fmap.repeat.set(Math.max(1,z.w*S/tile),Math.max(1,z.h*S/tile));fmap.needsUpdate=true;}
-    const pl=new T.Mesh(new T.PlaneGeometry(Math.max(.2,z.w*S-0.2),Math.max(.2,z.h*S-0.2)),mt(new T.MeshLambertMaterial({color:fmap?'#ffffff':zs.fill,map:fmap,side:T.DoubleSide})));pl.receiveShadow=true;pl.rotation.x=-Math.PI/2;pl.position.set((s.x+z.x+z.w/2)*S,yb+0.1,(s.y+z.y+z.h/2)*S);fg(f).add(pl);
+    const hasFp=Boolean(s.floorPlans?.some(q=>q.floor===f&&q.visible!==false));
+    const fk=floorKind(s.kind,z.kind,z.name),fmap=fk?trackBuild(surf(fk).clone()):null;if(fmap){const tile=fk==='wood'?2:fk==='raised'?1.2:fk==='tile'?1.2:3;fmap.repeat.set(Math.max(1,z.w*S/tile),Math.max(1,z.h*S/tile));fmap.needsUpdate=true;}
+    const pl=new T.Mesh(new T.PlaneGeometry(Math.max(.2,z.w*S-0.2),Math.max(.2,z.h*S-0.2)),mt(new T.MeshLambertMaterial({color:fmap?'#ffffff':zs.fill,map:fmap,side:T.DoubleSide,depthWrite:!hasFp}),hasFp?.52:1));pl.receiveShadow=true;pl.rotation.x=-Math.PI/2;pl.position.set((s.x+z.x+z.w/2)*S,yb+0.1,(s.y+z.y+z.h/2)*S);fg(f).add(pl);
     if(zs.network){const edge=new T.LineSegments(new T.EdgesGeometry(new T.PlaneGeometry(z.w*S,z.h*S)),mt(new T.LineBasicMaterial({color:zs.stroke})));edge.rotation.x=-Math.PI/2;edge.position.set(pl.position.x,yb+0.13,pl.position.z);fg(f).add(edge);}}
-   for(let f=2;f<=nf;f++){const slab=new T.Mesh(new T.BoxGeometry(m.box.max.x-m.box.min.x-.4,.12,m.box.max.z-m.box.min.z-.4),mt(new T.MeshLambertMaterial({color:'#e4e8ec'})));slab.position.set(m.center.x,(f-1)*FLOOR_H,m.center.z);fg(f).add(slab);}
+   for(let f=2;f<=nf;f++){
+    const fz=(s.zones??[]).filter(z=>z.kind!=='yard'&&(z.floor??1)===f),fp=(s.floorPlans??[]).find(q=>q.floor===f);
+    let sx0=m.box.min.x+.2,sx1=m.box.max.x-.2,sz0=m.box.min.z+.2,sz1=m.box.max.z-.2;
+    if(fz.length||fp){sx0=Infinity;sx1=-Infinity;sz0=Infinity;sz1=-Infinity;
+     for(const z of fz){sx0=Math.min(sx0,(s.x+z.x)*S);sx1=Math.max(sx1,(s.x+z.x+z.w)*S);sz0=Math.min(sz0,(s.y+z.y)*S);sz1=Math.max(sz1,(s.y+z.y+z.h)*S);}
+     if(fp){const fb=floorPlanBounds(fp);sx0=Math.min(sx0,(s.x+fb.x)*S);sx1=Math.max(sx1,(s.x+fb.x+fb.w)*S);sz0=Math.min(sz0,(s.y+fb.y)*S);sz1=Math.max(sz1,(s.y+fb.y+fb.h)*S);}}
+    const slab=new T.Mesh(new T.BoxGeometry(Math.max(1,sx1-sx0),.12,Math.max(1,sz1-sz0)),mt(new T.MeshLambertMaterial({color:'#e4e8ec'})));slab.position.set((sx0+sx1)/2,(f-1)*FLOOR_H,(sz0+sz1)/2);fg(f).add(slab);}
+   // Uploaded compressed floor-plan backdrops rendered on their corresponding 3D floor slabs (disposed per rebuild)
+   const gen=buildGen;
+   for(const fp of s.floorPlans??[]){if(fp.visible===false)continue;const fb=floorPlanBounds(fp),yb=(fp.floor-1)*FLOOR_H;
+    const img=new Image();const tex=trackBuild(new T.Texture(img));tex.colorSpace=T.SRGBColorSpace;
+    img.onload=()=>{if(gen!==buildGen)return;tex.needsUpdate=true;needs=true;};img.src=fp.dataUrl;
+    const bp=new T.Mesh(trackBuild(new T.PlaneGeometry(Math.max(.5,fb.w*S),Math.max(.5,fb.h*S))),mt(new T.MeshBasicMaterial({map:tex,side:T.DoubleSide,depthWrite:false}),fp.opacity??.65));
+    bp.rotation.x=-Math.PI/2;bp.position.set((s.x+fb.x+fb.w/2)*S,yb+0.085,(s.y+fb.y+fb.h/2)*S);fg(fp.floor).add(bp);}
    const {items,devices}=furnishSite(b,s);const mx=new T.Matrix4(),q=new T.Quaternion();
    for(let f=1;f<=nf;f++){const rk=items.filter(it=>(it.floor??1)===f&&it.kind==='rack');if(rk.length){const door=track(surf('rackdoor').clone());door.repeat.set(1,3);door.needsUpdate=true;
      const im=new T.InstancedMesh(unitBox,mt(new T.MeshLambertMaterial({color:'#ffffff',map:door})),rk.length);rk.forEach((it,i)=>im.setMatrixAt(i,mx.compose(new T.Vector3(it.x,it.y,it.z),q,new T.Vector3(it.w,it.h,it.d))));im.instanceMatrix.needsUpdate=true;im.castShadow=true;fg(f).add(im);}}
@@ -529,7 +549,7 @@ void 0;
     m.roof.objs.forEach((o,i)=>{o.visible=mix.roof>.01;o.position.y=m.roof.y0[i]+mix.roofLift*Math.max(2,m.top*.25);});
     for(const mt of m.roof.mats)if(Math.abs(mt.opacity-mix.roof)>1e-3||mt.transparent===(mix.roof>=.999))setFade(mt,mix.roof);
     const want=keep.has(id)&&mix.interior>.005;
-    if(want&&!m.interior)m.interior=buildInterior(m);
+    if(want&&!m.interior){m.interior=buildInterior(m);if(id===focus&&level!=='city'&&m.interior.nf>1)setFloorUi({site:id,nf:m.interior.nf,floor:m.interior.floor});}
     const it=m.interior;if(it){if(it.group.visible!==want)shadowDirty=true;it.group.visible=want;if(want){for(const q of it.mats){const o=q.base*mix.interior;if(Math.abs(q.m.opacity-o)>1e-4||q.m.transparent===(o>=.999))setFade(q.m,o);}it.group.position.y=-(1-mix.interior)*.5;shown+=it.count;}}}
    // focus + level (hysteresis)
    if(moving||needs)discCache=discCache.length===metas.size?discCache:discs();
@@ -600,6 +620,7 @@ void 0;
   return ()=>{offHl();devSil.geometry.dispose();devSilMat.dispose();offTour();clearTour();cancelAnimationFrame(raf);ro.disconnect();rig.dispose();timers.forEach(x=>clearTimeout(x));window.removeEventListener('pointermove',onWinMove);window.removeEventListener('pointerup',onWinUp);wanEls.forEach(w=>w.el.remove());outsideEl?.remove();
    labelsRef.current?.removeEventListener('wheel',fwdWheel);cv.removeEventListener('pointerdown',onDown);cv.removeEventListener('pointerup',onUp);cv.removeEventListener('pointermove',onMove);cv.removeEventListener('pointerleave',onLeave);cv.removeEventListener('dblclick',onDbl);cv.removeEventListener('keydown',onKey);
    for(const m of metas.values()){m.interior?.rooms.forEach(r=>r.el.remove());m.interior?.pins.forEach(r=>r.el.remove());}
+   buildGen++;while(buildDisposables.length)buildDisposables.pop()!.dispose();
    disposeTree(root);disposables.forEach(x=>x.dispose());labelEls.forEach(e=>e.remove());renderer.dispose();renderer.forceContextLoss();renderer.domElement.remove();rebuild.current=undefined;fit.current=undefined;window.__worldZoom=undefined;};
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[]);
@@ -610,6 +631,7 @@ void 0;
  const site=p.board.sites?.find(s=>s.id===sel),d=dev?p.board.devices.find(x=>x.id===dev):undefined;
  if(fallback)return <div className="w3d w3d-fallback"><p>3D needs WebGL, which is unavailable here. The 2D world map has the same information.</p></div>;
  const empty=!(p.board.sites??[]).length;
+ const unassigned=p.board.devices.filter(x=>!x.site||!(p.board.sites??[]).some(s=>s.id===x.site)).length;
  const addFirst=(k:SiteKind)=>{const r=addSite(p.board,k,{});const tpl=r.site,spot=freeSpot(p.board,tpl.w,tpl.h);const b=addSite(p.board,k,{x:spot.x,y:spot.y}).board;p.onChange(b,`Added ${tpl.name}`);setTimeout(()=>fit.current?.(),60);};
  const focusSiteObj=zs.site?p.board.sites?.find(s=>s.id===zs.site):undefined,target=focusSiteObj??site;
  const short=(n:string)=>n.length>22?n.slice(0,21)+'…':n;
@@ -626,7 +648,14 @@ void 0;
     {focusSiteObj&&zs.level!=='city'&&<em className={`w3d-lvl lvl-${zs.level}`}>{LEVEL_LABEL[zs.level]}</em>}
    </nav>
    {target&&<button className="wv-primary w3d-open" onClick={()=>api.current?.open(target.id)} title="Glide into the building and open its workspace (double-click or Enter)">{target.kind==='datacenter'?'Open in Data Center':'Open in Network Builder'}</button>}
+   {target&&p.onEditFloorPlan&&<button onClick={()=>p.onEditFloorPlan!(target.id,floorUi?.site===target.id?floorUi.floor:1)} title="Upload a floor plan or edit rooms, doors, elevators and stories">Floor plan</button>}
    {zs.level!=='city'&&<button onClick={()=>api.current?.zoomOut()} title="Zoom back out (Esc)">Zoom out</button>}
+   {!empty&&zs.level==='city'&&<div className="w3d-addbar" role="group" aria-label="City actions">
+    <select aria-label="New building kind" value={addKind} onChange={e=>setAddKind(e.target.value as SiteKind)}>{(Object.keys(SITE_STYLE) as SiteKind[]).map(k=><option key={k} value={k}>{SITE_STYLE[k].label}</option>)}</select>
+    <button onClick={()=>addFirst(addKind)} title="Add a building to the 3D city">+ Site</button>
+    {unassigned>0&&<button onClick={()=>{const b=autoAssignSites(p.board);p.onChange(b,`Auto-assigned devices into ${b.sites?.length??0} sites`);setTimeout(()=>fit.current?.(),60);}} title="Group unassigned devices into buildings">Auto-assign ({unassigned})</button>}
+    {target&&<button className="wv-danger" onClick={()=>{p.onChange(deleteSite(p.board,target.id),`Deleted site ${target.name} (devices kept unassigned)`);api.current?.setSel(undefined);}} title="Delete selected building (devices stay on the board)">Delete</button>}
+   </div>}
    {floorUi&&floorUi.site===zs.site&&<div className="w3d-floors" role="radiogroup" aria-label="Cutaway floor">{Array.from({length:floorUi.nf},(_,i)=>i+1).map(f=><button key={f} role="radio" aria-checked={f===floorUi.floor} className={f===floorUi.floor?'on':''} onClick={()=>api.current?.setFloor(floorUi.site,f)} title={`Cut the building at ${f===1?'the ground floor':`floor ${f}`}`}>{f===1?'G':f}</button>)}<small>Floor</small></div>}
   </div>
   {!empty&&<div className="w3d-light" role="radiogroup" aria-label="Lighting">{LIGHT_MODES.map(m=><button key={m} role="radio" aria-checked={lightUi===m} className={lightUi===m?'on':''} onClick={()=>api.current?.setLight(m)} title={`${LIGHTING[m].label} lighting`}>{LIGHTING[m].label}</button>)}

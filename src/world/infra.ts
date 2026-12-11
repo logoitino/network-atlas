@@ -48,7 +48,7 @@ export function wallsOf(s:Site,extra:Wall[]=[]):Wall[]{
  const ext:Material=isHome(s)?'brick':s.kind==='datacenter'||s.kind==='isp'?'concrete':'glass';
  for(let f=1;f<=floors;f++){
   for(const z of zonesOnFloor(s,f)){if(z.kind==='yard')continue;
-   const mat:Material=z.kind==='hall'&&/core|lift|stair/i.test(z.name)||z.kind==='mdf'||z.kind==='power'?'concrete':z.kind==='idf'||z.kind==='closet'?'drywall':'drywall';
+   const mat:Material=z.kind==='elevator'||z.kind==='stairs'||z.kind==='riser'||(z.kind==='hall'&&/core|lift|stair/i.test(z.name))||z.kind==='mdf'||z.kind==='power'?'concrete':z.kind==='idf'||z.kind==='closet'?'drywall':'drywall';
    const x0=s.x+z.x,y0=s.y+z.y,x1=x0+z.w,y1=y0+z.h;
    for(const [a,b,c,d] of [[x0,y0,x1,y0],[x1,y0,x1,y1],[x0,y1,x1,y1],[x0,y0,x0,y1]]){const k=`${f}|${Math.round(a)}|${Math.round(b)}|${Math.round(c)}|${Math.round(d)}`;if(seen.has(k))continue;seen.add(k);out.push({x1:a,y1:b,x2:c,y2:d,floor:f,material:mat});}
   }
@@ -56,6 +56,8 @@ export function wallsOf(s:Site,extra:Wall[]=[]):Wall[]{
   const bz=zonesOnFloor(s,f).filter(z=>z.kind!=='yard');if(bz.length){const x0=s.x+Math.min(...bz.map(z=>z.x))-2,y0=s.y+Math.min(...bz.map(z=>z.y))-2,x1=s.x+Math.max(...bz.map(z=>z.x+z.w))+2,y1=s.y+Math.max(...bz.map(z=>z.y+z.h))+2;
    for(const [a,b,c,d] of [[x0,y0,x1,y0],[x1,y0,x1,y1],[x0,y1,x1,y1],[x0,y0,x0,y1]])out.push({x1:a,y1:b,x2:c,y2:d,floor:f,material:ext,exterior:true});}
  }
+ // User-traced persistent structural walls from Floor-Plan Studio (site-relative -> world coordinates)
+ for(const w of s.walls??[])out.push({x1:s.x+w.x1,y1:s.y+w.y1,x2:s.x+w.x2,y2:s.y+w.y2,floor:w.floor,material:w.material,added:true});
  return [...out,...extra];
 }
 function crosses(a:Pt,b:Pt,w:Wall){const d=(px:number,py:number,qx:number,qy:number,rx:number,ry:number)=>(qx-px)*(ry-py)-(qy-py)*(rx-px);

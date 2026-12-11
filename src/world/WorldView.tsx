@@ -3,19 +3,21 @@
    CITY (buildings + network enclosures + WAN fibre) → SITE (walls, rooms, racks, devices, conduit) → DEVICE (callout).
    SVG only, React state only. Labels are drawn in screen space so they stay readable at every zoom. */
 import {Component,lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent,type ReactNode} from 'react';
-import {SITE_KINDS,deviceUnits,type Board,type Device,type Site,type SiteKind,type SiteZone} from '../board.ts';
+import {SITE_KINDS,deviceUnits,type Board,type Device,type Site,type SiteKind,type SiteOpening,type SiteWallMaterial,type SiteZone,type SiteZoneKind} from '../board.ts';
 import {deviceRole,roleStyle,ROLE_STYLE} from '../roles.ts';
 import {hostAddressOf} from '../net/engine.ts';
 import {deviceModelLabel} from '../references.ts';
 import {MIN_K,MAX_K,PANEL,fitView,sitesBounds} from './viewMath.ts';
 import {BANDS,WALL_DB,heatmap,rssiColor,rssiLabel,signalAt,siteInfra,siteWarnings,type Band,type Material,type SiteInfra,type WhatIf,type Wall} from './infra.ts';
 import {SITE_STYLE,ZONE_STYLE,addSite,connectSiteToIsp,freeSpot,siteCode,assignToSite,autoAssignSites,cityPlan,deleteSite,devicesIn,interSiteCables,layoutWorld,siteSummary,updateSite,zoneGroup,zonesOnFloor} from './sites.ts';
+import {addFloorToSite,addOpening,addRoom,addSiteWall,attachFloorPlan,calibrateScale,compressFloorImage,deleteOpening,deleteRoom,deleteSiteWall,feetToMeters,floorPlanBounds,removeFloorPlan,stampVerticalCore,updateFloorPlan} from './floorplan.ts';
 
 export type Health='ok'|'warn'|'bad';
 export type WorldViewProps={board:Board;onChange:(b:Board,msg:string)=>void;onOpenDevice:(id:string)=>void;onOpenSite:(siteId:string)=>void;selectedDevice?:string;health?:(siteId:string)=>Health;/** Top reasons behind the health colour (first 3 are shown in the dot tooltip and the site card). */healthDetail?:(siteId:string)=>string[];/** Start in the 3D city (lazy-loaded). */initial3D?:boolean;onModeChange?:(in3D:boolean)=>void};
 type View={cx:number;cy:number;k:number};
 type Rect={x:number;y:number;w:number;h:number};
-type Drag={kind:'ap';id:string;sx:number;sy:number;moved:boolean}|{kind:'wall';x:number;y:number;x2:number;y2:number}|{kind:'pan';sx:number;sy:number;v:View}|{kind:'site';id:string;sx:number;sy:number;orig:Rect;edge:string}|{kind:'device';id:string;sx:number;sy:number;x:number;y:number;moved:boolean};
+type Drag={kind:'ap';id:string;sx:number;sy:number;moved:boolean}|{kind:'wall';x:number;y:number;x2:number;y2:number}|{kind:'fp-room';x:number;y:number;x2:number;y2:number}|{kind:'fp-wall';x:number;y:number;x2:number;y2:number}|{kind:'pan';sx:number;sy:number;v:View}|{kind:'site';id:string;sx:number;sy:number;orig:Rect;edge:string}|{kind:'device';id:string;sx:number;sy:number;x:number;y:number;moved:boolean};
+type FpTool='select'|'room'|'door'|'elevator'|'stairs'|'riser'|'wall'|'scale'|'erase';
 
 import World3DImpl from './World3D.tsx';
 import {worldReturn} from './zoom.ts';
@@ -61,6 +63,20 @@ export default function WorldView(p:WorldViewProps){
  const [band,setBand]=useState<Band>('5');
  const [whatIf,setWhatIf]=useState<WhatIf>({});
  const [wallMat,setWallMat]=useState<Material|''>('');
+ // Floor-Plan Studio state (per-floor compressed upload, 2-point scale, onion-skin, room/door/elevator/wall builder)
+ const [fpOpen,setFpOpen]=useState(false);
+ const [fpTool,setFpTool]=useState<FpTool>('select');
+ const [fpRoomKind,setFpRoomKind]=useState<SiteZoneKind>('office');
+ const [fpRoomName,setFpRoomName]=useState('');
+ const [fpOpenKind,setFpOpenKind]=useState<SiteOpening['kind']>('door');
+ const [fpWallMat,setFpWallMat]=useState<SiteWallMaterial>('concrete');
+ const [fpStackAll,setFpStackAll]=useState(true);
+ const [fpOnion,setFpOnion]=useState(true);
+ const [fpCalA,setFpCalA]=useState<{x:number;y:number}|null>(null);
+ const [fpCalB,setFpCalB]=useState<{x:number;y:number}|null>(null);
+ const [fpCalLen,setFpCalLen]=useState('10');
+ const [fpCalUnit,setFpCalUnit]=useState<'m'|'ft'>('m');
+ const fpFileRef=useRef<HTMLInputElement>(null);
  useEffect(()=>{p.onModeChange?.(mode3d);},[mode3d,p.onModeChange]);
  useEffect(()=>{if(p.selectedDevice)setSelDev(p.selectedDevice);},[p.selectedDevice]);
 
@@ -110,10 +126,63 @@ export default function WorldView(p:WorldViewProps){
    default:used=false;}
   if(used)e.preventDefault();};
 
+ // Floor-Plan Studio helpers (snap doors to nearest room wall edge, handle compressed per-floor upload & 2-click scale)
+ const openFloorStudio=(s:Site,fl=1)=>{enter(s);setFloor(Math.max(1,Math.min(s.floors??1,fl)));setFpOpen(true);setFpTool('select');setFpCalA(null);setFpCalB(null);};
+ const handleFloorUpload=async(file:File)=>{const s=focused??selected;if(!s)return;
+  try{const img=await compressFloorImage(file);
+   const existing=s.floorPlans?.find(x=>x.floor===1);
+   const pxPerUnit=existing?.pxPerUnit??Math.max(0.5,img.widthPx/Math.max(80,s.w-20));
+   const nb=attachFloorPlan(board,s.id,floor,{dataUrl:img.dataUrl,widthPx:img.widthPx,heightPx:img.heightPx,pxPerUnit,offsetX:existing?.offsetX??10,offsetY:existing?.offsetY??10,label:floor===1?'Ground':`Floor ${floor}`});
+   change(nb,`Uploaded Floor ${floor} plan (${Math.round(img.dataUrl.length/1024)} KB compressed) onto ${s.name}`);
+  }catch(e){flash((e as Error).message||'Could not upload floor plan.');}};
+ const placeDoorAt=(s:Site,wx:number,wy:number)=>{
+  const rx=wx-s.x,ry=wy-s.y,zs=zonesOnFloor(s,floor).filter(z=>z.kind!=='yard');
+  let best:{z:SiteZone;edge:'n'|'s'|'e'|'w';x:number;y:number;d:number}|undefined;
+  for(const z of zs){
+   const cands:[('n'|'s'|'e'|'w'),number,number,number][]=[
+    ['n',clamp(rx,z.x+4,z.x+z.w-4),z.y,Math.abs(ry-z.y)+(rx<z.x-6||rx>z.x+z.w+6?999:0)],
+    ['s',clamp(rx,z.x+4,z.x+z.w-4),z.y+z.h,Math.abs(ry-(z.y+z.h))+(rx<z.x-6||rx>z.x+z.w+6?999:0)],
+    ['w',z.x,clamp(ry,z.y+4,z.y+z.h-4),Math.abs(rx-z.x)+(ry<z.y-6||ry>z.y+z.h+6?999:0)],
+    ['e',z.x+z.w,clamp(ry,z.y+4,z.y+z.h-4),Math.abs(rx-(z.x+z.w))+(ry<z.y-6||ry>z.y+z.h+6?999:0)],
+   ];
+   for(const [edge,x,y,d] of cands)if(!best||d<best.d)best={z,edge,x,y,d};
+  }
+  if(!best||best.d>30){flash('Click near a room wall edge to place a door or window.');return;}
+  const widthM=fpOpenKind==='double-door'?1.8:fpOpenKind==='window'?1.4:1.0;
+  const r=addOpening(board,s.id,{floor,kind:fpOpenKind,edge:best.edge,x:best.x,y:best.y,widthM,zoneId:best.z.id});
+  change(r.board,`Placed ${fpOpenKind} on ${best.z.name} (${best.edge.toUpperCase()} wall)`);
+ };
+ const eraseAt=(s:Site,wx:number,wy:number)=>{
+  const rx=wx-s.x,ry=wy-s.y;
+  const op=(s.openings??[]).find(o=>o.floor===floor&&Math.hypot(o.x-rx,o.y-ry)<12);
+  if(op){change(deleteOpening(board,s.id,op.id),`Removed ${op.kind}`);return;}
+  const wl=(s.walls??[]).find(w=>{if(w.floor!==floor)return false;const dx=w.x2-w.x1,dy=w.y2-w.y1,l2=dx*dx+dy*dy||1,t=clamp(((rx-w.x1)*dx+(ry-w.y1)*dy)/l2,0,1);return Math.hypot(rx-(w.x1+t*dx),ry-(w.y1+t*dy))<8;});
+  if(wl){change(deleteSiteWall(board,s.id,wl.id),'Removed wall');return;}
+  const z=[...zonesOnFloor(s,floor)].reverse().find(z=>rx>=z.x&&rx<=z.x+z.w&&ry>=z.y&&ry<=z.y+z.h);
+  if(z){change(deleteRoom(board,s.id,z.id),`Removed ${z.name}`);return;}
+  flash('Click a room, door, or wall on this floor to delete it.');
+ };
+
  // pointer interaction
- const onBgDown=(e:RPointerEvent)=>{if(e.button!==0)return;touched.current=true;fitMode.current=false;if(ov.whatif&&wallMat&&focused){const w=toWorld(local(e).x,local(e).y);(e.currentTarget as Element).setPointerCapture?.(e.pointerId);setDrag({kind:'wall',x:w.x,y:w.y,x2:w.x,y2:w.y});return;}(e.currentTarget as Element).setPointerCapture?.(e.pointerId);setDrag({kind:'pan',sx:e.clientX,sy:e.clientY,v:view});};
+ const onBgDown=(e:RPointerEvent)=>{if(e.button!==0)return;touched.current=true;fitMode.current=false;
+  if(fpOpen&&focused&&fpTool!=='select'){
+   const w=toWorld(local(e).x,local(e).y);
+   if(fpTool==='door'){placeDoorAt(focused,w.x,w.y);return;}
+   if(fpTool==='erase'){eraseAt(focused,w.x,w.y);return;}
+   if(fpTool==='scale'){if(!fpCalA||fpCalB){setFpCalA(w);setFpCalB(null);flash('Now click the second point of your reference measurement.');}else{setFpCalB(w);flash('Enter the real distance in the Floor plan panel and click Apply scale.');}return;}
+   if(fpTool==='elevator'||fpTool==='stairs'||fpTool==='riser'){
+    const def=fpTool==='elevator'?{w:28,h:28,name:'Elevator'}:fpTool==='stairs'?{w:28,h:44,name:'Stairs'}:{w:18,h:18,name:'IDF Riser'};
+    const nb=stampVerticalCore(board,focused.id,{kind:fpTool,name:fpRoomName.trim()||def.name,x:w.x-focused.x-def.w/2,y:w.y-focused.y-def.h/2,w:def.w,h:def.h,floor},fpStackAll);
+    change(nb,`Stamped ${def.name}${fpStackAll&&(focused.floors??1)>1?` across all ${focused.floors} floors`:` on Floor ${floor}`}`);return;
+   }
+   (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+   setDrag({kind:fpTool==='wall'?'fp-wall':'fp-room',x:w.x,y:w.y,x2:w.x,y2:w.y});return;
+  }
+  if(ov.whatif&&wallMat&&focused){const w=toWorld(local(e).x,local(e).y);(e.currentTarget as Element).setPointerCapture?.(e.pointerId);setDrag({kind:'wall',x:w.x,y:w.y,x2:w.x,y2:w.y});return;}
+  (e.currentTarget as Element).setPointerCapture?.(e.pointerId);setDrag({kind:'pan',sx:e.clientX,sy:e.clientY,v:view});};
  const onMove=(e:RPointerEvent)=>{if(!drag)return;
-  if(drag.kind==='wall'){const w=toWorld(local(e).x,local(e).y);const horiz=Math.abs(w.x-drag.x)>=Math.abs(w.y-drag.y);setDrag({...drag,x2:horiz?w.x:drag.x,y2:horiz?drag.y:w.y});return;}
+  if(drag.kind==='wall'||drag.kind==='fp-wall'){const w=toWorld(local(e).x,local(e).y);const horiz=Math.abs(w.x-drag.x)>=Math.abs(w.y-drag.y);setDrag({...drag,x2:horiz?w.x:drag.x,y2:horiz?drag.y:w.y});return;}
+  if(drag.kind==='fp-room'){const w=toWorld(local(e).x,local(e).y);setDrag({...drag,x2:w.x,y2:w.y});return;}
   if(drag.kind==='ap'){const w=toWorld(local(e).x,local(e).y);setWhatIf(o=>({...o,moveAp:{...o.moveAp,[drag.id]:{x:w.x,y:w.y}}}));if(!drag.moved)setDrag({...drag,moved:true});return;}
   const dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;
   if(drag.kind==='pan'){if(Math.abs(dx)+Math.abs(dy)>3)fitMode.current=false;cancelAnimationFrame(anim.current);setView({...drag.v,cx:drag.v.cx-dx/drag.v.k,cy:drag.v.cy-dy/drag.v.k});}
@@ -123,11 +192,15 @@ export default function WorldView(p:WorldViewProps){
   else if(drag.kind==='device'){if(Math.hypot(dx,dy)>4){const w=toWorld(local(e).x,local(e).y);setPreview({dev:drag.id,x:w.x,y:w.y});setDrag({...drag,moved:true});const hit=hitZone(w.x,w.y);setHoverZone(hit?.zone?.id);}}};
  const hitZone=(x:number,y:number):{site:Site;zone?:SiteZone}|undefined=>{for(const s of [...sites].reverse()){if(x<s.x||y<s.y||x>s.x+s.w||y>s.y+s.h)continue;const fl=focus===s.id?floor:1;const z=zonesOnFloor(s,fl).find(z=>x>=s.x+z.x&&x<=s.x+z.x+z.w&&y>=s.y+z.y&&y<=s.y+z.y+z.h);return {site:s,zone:z};}};
  const onUp=()=>{if(drag?.kind==='wall'){if(Math.hypot(drag.x2-drag.x,drag.y2-drag.y)>8&&wallMat){const wall:Wall={x1:drag.x,y1:drag.y,x2:drag.x2,y2:drag.y2,floor,material:wallMat,added:true};setWhatIf(o=>({...o,walls:[...(o.walls??[]),wall]}));flash(`What if: added a ${wallMat} wall (−${WALL_DB[wallMat]} dB)`);}setDrag(undefined);return;}
+  if(drag?.kind==='fp-wall'&&focused){if(Math.hypot(drag.x2-drag.x,drag.y2-drag.y)>6){const r=addSiteWall(board,focused.id,{floor,x1:drag.x-focused.x,y1:drag.y-focused.y,x2:drag.x2-focused.x,y2:drag.y2-focused.y,material:fpWallMat});change(r.board,`Added ${fpWallMat} wall on Floor ${floor}`);}setDrag(undefined);return;}
+  if(drag?.kind==='fp-room'&&focused){const rw=Math.abs(drag.x2-drag.x),rh=Math.abs(drag.y2-drag.y);if(rw>=8&&rh>=8){const nm=fpRoomName.trim()||`${ZONE_STYLE[fpRoomKind].label} ${zonesOnFloor(focused,floor).filter(z=>z.kind===fpRoomKind).length+1}`;const r=addRoom(board,focused.id,{name:nm,kind:fpRoomKind,x:Math.min(drag.x,drag.x2)-focused.x,y:Math.min(drag.y,drag.y2)-focused.y,w:rw,h:rh,floor});change(r.board,`Added ${r.zone.name} on Floor ${floor}`);}setDrag(undefined);return;}
   if(drag?.kind==='ap'){setDrag(undefined);return;}
   if(drag?.kind==='site'&&preview&&'rect' in preview){const s=siteById(drag.id)!,r=preview.rect;
    if(Math.abs(r.x-s.x)>0.5||Math.abs(r.y-s.y)>0.5||Math.abs(r.w-s.w)>0.5||Math.abs(r.h-s.h)>0.5){
     const sx=r.w/s.w,sy=r.h/s.h,zones=drag.edge==='move'?s.zones:s.zones?.map(z=>({...z,x:Math.round(z.x*sx*10)/10,y:Math.round(z.y*sy*10)/10,w:Math.round(z.w*sx*10)/10,h:Math.round(z.h*sy*10)/10}));
-    change(updateSite(board,s.id,{x:Math.round(r.x),y:Math.round(r.y),w:Math.round(r.w),h:Math.round(r.h),...(zones?{zones}:{})}),drag.edge==='move'?`Moved ${s.name}`:`Resized ${s.name} to ${(r.w/10).toFixed(0)} × ${(r.h/10).toFixed(0)} m`);}}
+    const openings=drag.edge==='move'?s.openings:s.openings?.map(o=>({...o,x:Math.round(o.x*sx*10)/10,y:Math.round(o.y*sy*10)/10}));
+    const walls=drag.edge==='move'?s.walls:s.walls?.map(w=>({...w,x1:Math.round(w.x1*sx*10)/10,y1:Math.round(w.y1*sy*10)/10,x2:Math.round(w.x2*sx*10)/10,y2:Math.round(w.y2*sy*10)/10}));
+    change(updateSite(board,s.id,{x:Math.round(r.x),y:Math.round(r.y),w:Math.round(r.w),h:Math.round(r.h),...(zones?{zones}:{}),...(openings?{openings}:{}),...(walls?{walls}:{})}),drag.edge==='move'?`Moved ${s.name}`:`Resized ${s.name} to ${(r.w/10).toFixed(0)} × ${(r.h/10).toFixed(0)} m`);}}
   if(drag?.kind==='device'&&drag.moved&&preview&&'dev' in preview){const hit=hitZone(preview.x,preview.y),d=board.devices.find(x=>x.id===drag.id);
    if(hit&&d){const nb=assignToSite(board,[d.id],hit.site.id,hit.zone?.id);change(nb,`${d.name} → ${hit.site.name}${hit.zone?` · ${hit.zone.name}`:''}`);}}
   setDrag(undefined);setPreview(undefined);setHoverZone(undefined);};
@@ -187,13 +260,18 @@ export default function WorldView(p:WorldViewProps){
    <circle cx={W+8} cy={-7} r={5} fill={hl?HEALTH_COLOR[hl]:'#b6c2c8'} stroke="#fff" strokeWidth={1.5}><title>{(hl?`Health: ${hl==='ok'?'healthy':hl==='warn'?'warnings':'problems'}`:'Health unknown')+(reasonsOf(s.id).length?'\n• '+reasonsOf(s.id).slice(0,3).join('\n• '):'')}</title></circle>
   </g>);}}
   if(inside)labels.push(...interiorLabels(board,s,fl,view.k,selDev,toScreen));
-  return <g key={s.id} className={`wv-site${isSel?' sel':''}`} onPointerDown={e=>{if(e.button!==0)return;e.stopPropagation();if(ov.whatif&&wallMat&&focus===s.id){onBgDown(e);return;}selectSite(s0);setDrag({kind:'pan',sx:e.clientX,sy:e.clientY,v:view});}} onDoubleClick={e=>{e.stopPropagation();enter(s0);}}>
-   {inside?<SiteInterior board={board} site={s} floor={fl} px={px} sel={selDev} hoverZone={hoverZone} drag={preview&&'dev' in preview?preview:undefined}
-     onDevDown={(id,e)=>{e.stopPropagation();if(e.button!==0)return;if(ov.whatif&&infra?.aps.some(a=>a.id===id)){(svg.current as Element|null)?.setPointerCapture?.(e.pointerId);setDrag({kind:'ap',id,sx:e.clientX,sy:e.clientY,moved:false});return;}setSelDev(id);setSelSite(s.id);const w=toWorld(local(e).x,local(e).y);setDrag({kind:'device',id,sx:e.clientX,sy:e.clientY,x:w.x,y:w.y,moved:false});}}
+  return <g key={s.id} className={`wv-site${isSel?' sel':''}`} onPointerDown={e=>{if(e.button!==0)return;e.stopPropagation();if((fpOpen&&fpTool!=='select'&&focus===s.id)||(ov.whatif&&wallMat&&focus===s.id)){onBgDown(e);return;}selectSite(s0);setDrag({kind:'pan',sx:e.clientX,sy:e.clientY,v:view});}} onDoubleClick={e=>{e.stopPropagation();enter(s0);}}>
+   {inside?<SiteInterior board={board} site={s} floor={fl} px={px} sel={selDev} hoverZone={hoverZone} onionSkin={fpOpen&&fpOnion&&focus===s.id&&fl>1} drag={preview&&'dev' in preview?preview:undefined}
+     onDevDown={(id,e)=>{e.stopPropagation();if(e.button!==0)return;if(fpOpen&&fpTool!=='select'&&focus===s.id){onBgDown(e);return;}if(ov.whatif&&infra?.aps.some(a=>a.id===id)){(svg.current as Element|null)?.setPointerCapture?.(e.pointerId);setDrag({kind:'ap',id,sx:e.clientX,sy:e.clientY,moved:false});return;}setSelDev(id);setSelSite(s.id);const w=toWorld(local(e).x,local(e).y);setDrag({kind:'device',id,sx:e.clientX,sy:e.clientY,x:w.x,y:w.y,moved:false});}}
 />
     :<BuildingArt site={s} px={px}/>}
    {inside&&focus===s.id&&infra&&<InfraLayer infra={infra} site={s} floor={fl} px={px} k={view.k} ov={ov} band={band} heat={heat} whatIfMoves={whatIf.moveAp} onApDown={(id,e)=>{e.stopPropagation();if(!ov.whatif)return;setDrag({kind:'ap',id,sx:e.clientX,sy:e.clientY,moved:false});}}/>}
-   {drag?.kind==='wall'&&focus===s.id&&<line x1={drag.x} y1={drag.y} x2={drag.x2} y2={drag.y2} stroke="#7c3aed" strokeWidth={4*px} strokeLinecap="round" strokeDasharray={`${8*px} ${4*px}`}/>}
+   {(drag?.kind==='wall'||drag?.kind==='fp-wall')&&focus===s.id&&<line x1={drag.x} y1={drag.y} x2={drag.x2} y2={drag.y2} stroke="#7c3aed" strokeWidth={4*px} strokeLinecap="round" strokeDasharray={`${8*px} ${4*px}`}/>}
+   {drag?.kind==='fp-room'&&focus===s.id&&<rect x={Math.min(drag.x,drag.x2)} y={Math.min(drag.y,drag.y2)} width={Math.abs(drag.x2-drag.x)} height={Math.abs(drag.y2-drag.y)} fill="rgba(23,163,95,.16)" stroke="#17a35f" strokeWidth={2*px} strokeDasharray={`${6*px} ${4*px}`}/>}
+   {fpOpen&&fpTool==='scale'&&focus===s.id&&fpCalA&&<g pointerEvents="none">
+    <circle cx={fpCalA.x} cy={fpCalA.y} r={5*px} fill="#2563eb" stroke="#fff" strokeWidth={1.5*px}/>
+    {fpCalB&&<><line x1={fpCalA.x} y1={fpCalA.y} x2={fpCalB.x} y2={fpCalB.y} stroke="#2563eb" strokeWidth={2.5*px} strokeDasharray={`${6*px} ${3*px}`}/><circle cx={fpCalB.x} cy={fpCalB.y} r={5*px} fill="#2563eb" stroke="#fff" strokeWidth={1.5*px}/></>}
+   </g>}
    <rect className="wv-enclosure" x={s.x-12} y={s.y-12} width={s.w+24} height={s.h+24} rx={10} fill="none" stroke={color} strokeWidth={(isSel?3:2)*px} strokeDasharray={`${10*px} ${6*px}`}/>
    {isSel&&['nw','n','ne','e','se','s','sw','w'].map(h=>{const hx=s.x-12+(h.includes('e')?s.w+24:h.includes('w')?0:(s.w+24)/2),hy=s.y-12+(h.includes('s')?s.h+24:h.includes('n')?0:(s.h+24)/2);
     return <rect key={h} className={`wv-handle wv-h-${h}`} x={hx-5*px} y={hy-5*px} width={10*px} height={10*px} rx={2*px} onPointerDown={e=>{e.stopPropagation();(e.currentTarget as Element).setPointerCapture?.(e.pointerId);setDrag({kind:'site',id:s.id,sx:e.clientX,sy:e.clientY,orig:{x:s0.x,y:s0.y,w:s0.w,h:s0.h},edge:h});}}/>;})}
@@ -210,7 +288,7 @@ export default function WorldView(p:WorldViewProps){
 
  if(mode3d)return <div className="world-view wv-3d" ref={wrap}>
   <div className="wv-toolbar"><div className="wv-seg"><button onClick={()=>withViewTransition(()=>setMode3d(false))}>2D map</button><button className="on" aria-pressed>3D city</button></div><span className="wv-level">{sites.length} site{sites.length===1?'':'s'} · scroll toward a building to see inside</span></div>
-  <Guard3D onFail={()=>setTimeout(()=>setMode3d(false),1500)}><Suspense fallback={<div className="wv-loading">Loading 3D city…</div>}><World3D board={board} onChange={p.onChange} onOpenDevice={p.onOpenDevice} onOpenSite={p.onOpenSite} selectedDevice={selDev} health={p.health} healthDetail={p.healthDetail}/></Suspense></Guard3D>
+  <Guard3D onFail={()=>setTimeout(()=>setMode3d(false),1500)}><Suspense fallback={<div className="wv-loading">Loading 3D city…</div>}><World3D board={board} onChange={p.onChange} onOpenDevice={p.onOpenDevice} onOpenSite={p.onOpenSite} selectedDevice={selDev} health={p.health} healthDetail={p.healthDetail} onEditFloorPlan={(sid,fl)=>{const s=siteById(sid);setMode3d(false);if(s)setTimeout(()=>openFloorStudio(s,fl??1),40);}}/></Suspense></Guard3D>
  </div>;
 
  return <div className="world-view" ref={wrap} tabIndex={0} onKeyDown={onKey} aria-label="World view: networks as places">
@@ -224,6 +302,7 @@ export default function WorldView(p:WorldViewProps){
     {renaming===selected.id?<input autoFocus defaultValue={selected.name} aria-label="Site name" maxLength={60} onKeyDown={e=>{if(e.key==='Enter'){const v=(e.target as HTMLInputElement).value.trim();if(v&&v!==selected.name)change(updateSite(board,selected.id,{name:v}),`Renamed site to ${v}`);setRenaming(undefined);}if(e.key==='Escape')setRenaming(undefined);}} onBlur={e=>{const v=e.target.value.trim();if(v&&v!==selected.name)change(updateSite(board,selected.id,{name:v}),`Renamed site to ${v}`);setRenaming(undefined);}}/>
      :<button onClick={()=>setRenaming(selected.id)} title="Rename site">Rename</button>}
     <button onClick={()=>enter(selected)} title="Zoom into the building (double-click)">Enter</button>
+    <button className={fpOpen&&focused?.id===selected.id?'on':''} aria-pressed={fpOpen&&focused?.id===selected.id} onClick={()=>{if(fpOpen&&focused?.id===selected.id){setFpOpen(false);setFpTool('select');}else openFloorStudio(selected,floor);}} title="Upload floor plans and build rooms, doors, elevators & multi-story floors">Floor plan</button>
     <button onClick={()=>p.onOpenSite(selected.id)} title="Open this site's workspace">{selected.kind==='datacenter'?'Data Center':'Network map'}</button>
     <button className="wv-danger" onClick={()=>{change(deleteSite(board,selected.id),`Deleted site ${selected.name} (its devices stay on the board, unassigned)`);setSelSite(undefined);setFocus(undefined);}} title="Delete site (devices are kept, unassigned)">Delete</button>
    </div>}
@@ -236,7 +315,7 @@ export default function WorldView(p:WorldViewProps){
    </div>
   </div>
   <div className={`wv-stage${(selected||dev)?' with-panel':''}`} ref={stage}>
-  <svg ref={svg} className={`wv-svg${drag?.kind==='pan'?' panning':''}`} width={size.w} height={size.h} onPointerDown={onBgDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={onUp} onDoubleClick={e=>{const l=local(e),w=toWorld(l.x,l.y),h=hitZone(w.x,w.y);if(h)enter(h.site);else zoomAt(1.6,l.x,l.y);}}>
+  <svg ref={svg} className={`wv-svg${drag?.kind==='pan'?' panning':''}`} width={size.w} height={size.h} onPointerDown={onBgDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onPointerLeave={onUp} onDoubleClick={e=>{const l=local(e),w=toWorld(l.x,l.y),h=hitZone(w.x,w.y);if(h)enter(h.site);else zoomAt(1.6,l.x,l.y);}}>
    <defs>
     <pattern id="wv-grass" width="24" height="24" patternUnits="userSpaceOnUse"><rect width="24" height="24" fill="#e4eedb"/><circle cx="6" cy="7" r="1" fill="#cfdfc2"/><circle cx="17" cy="16" r="1" fill="#cfdfc2"/></pattern>
     <pattern id="wv-water" width="40" height="16" patternUnits="userSpaceOnUse"><rect width="40" height="16" fill="#cfe5f2"/><path d="M0 8q10-5 20 0t20 0" fill="none" stroke="#b5d6ea" strokeWidth="1.5"/></pattern>
@@ -277,7 +356,7 @@ export default function WorldView(p:WorldViewProps){
    </div>;})}
   </div>}
   {focused&&floors>1&&<div className="wv-floors" role="radiogroup" aria-label={`Floors of ${focused.name}`}>{Array.from({length:floors},(_,i)=>floors-i).map(f=><button key={f} role="radio" aria-checked={f===floor} className={f===floor?'on':''} onClick={()=>setFloor(f)}>{f===1?'G':f}</button>)}<small>Floor</small></div>}
-  {selected&&sum&&!dev&&<aside className="wv-card" aria-label={`${selected.name} summary`}>
+  {selected&&sum&&!dev&&!fpOpen&&<aside className="wv-card" aria-label={`${selected.name} summary`}>
    <header><i style={{background:selected.color??SITE_STYLE[selected.kind].color}}/><div><b>{selected.name}</b><small>{SITE_STYLE[selected.kind].label}{selected.floors&&selected.floors>1?` · ${selected.floors} floors`:''} · {(selected.w/10).toFixed(0)} × {(selected.h/10).toFixed(0)} m</small></div></header>
    <dl><div><dt>Devices</dt><dd>{sum.devices}</dd></div><div><dt>Racks</dt><dd>{sum.racks}</dd></div><div><dt>Cables</dt><dd>{sum.cables}</dd></div><div><dt>WAN links</dt><dd>{sum.wanLinks}</dd></div></dl>
    {sum.subnets.length>0&&<p><b>Subnets</b> {sum.subnets.slice(0,4).join(', ')}{sum.subnets.length>4?` +${sum.subnets.length-4}`:''}</p>}
@@ -287,8 +366,68 @@ export default function WorldView(p:WorldViewProps){
    {selWarn.length>0&&<details className="wv-findings" open={selWarn.length<=3}><summary>{selWarn.length} infrastructure finding{selWarn.length>1?'s':''}</summary><ul>{selWarn.slice(0,6).map((w,i)=><li key={i}>{w}</li>)}</ul></details>}
    {selected.kind!=='isp'&&sum.wanLinks===0&&sum.devices>0&&<div className="wv-nowan"><span>No WAN uplink — this site cannot reach the internet or other sites.</span><button className="wv-primary" onClick={()=>{const r=connectSiteToIsp(board,selected.id);change(r.board,r.warnings[0]??`Connected ${selected.name} to the ISP`);}}>Connect to ISP</button></div>}
    {!sum.devices&&<p className="wv-hint">Empty site. Select devices in the network map and assign them here, drag a device icon onto a room, or use Auto-assign.</p>}
-   <footer><button onClick={()=>enter(selected)}>Enter building</button><button className="wv-primary" onClick={()=>p.onOpenSite(selected.id)}>{selected.kind==='datacenter'?'Open in Data Center':'Open in Network Builder'}</button></footer>
+   <footer><button onClick={()=>enter(selected)}>Enter building</button><button onClick={()=>openFloorStudio(selected,floor)}>Floor plan</button><button className="wv-primary" onClick={()=>p.onOpenSite(selected.id)}>{selected.kind==='datacenter'?'Open in Data Center':'Open in Network Builder'}</button></footer>
   </aside>}
+  {fpOpen&&focused&&!dev&&(()=>{const curFp=focused.floorPlans?.find(x=>x.floor===floor);const totalF=Math.max(1,focused.floors??1);
+   return <aside className="wv-card wv-fp-panel" aria-label={`Floor plan studio: ${focused.name}`}>
+    <header><i style={{background:focused.color??SITE_STYLE[focused.kind].color}}/><div><b>Floor plan · {focused.name}</b><small>Floor {floor} of {totalF} · 2D &amp; 3D synced</small></div>
+     <button type="button" className="wv-fp-x" aria-label="Close floor plan studio" onClick={()=>{setFpOpen(false);setFpTool('select');}}>×</button></header>
+    <div className="wv-fp-sec">
+     <div className="wv-fp-row"><b>Stories</b><button type="button" onClick={()=>{const nb=addFloorToSite(board,focused.id);const nf=totalF+1;change(nb,`Added Floor ${nf} to ${focused.name}`);setFloor(nf);}}>+ Add floor</button></div>
+     <div className="wv-fp-floors" role="radiogroup" aria-label="Building stories">{Array.from({length:totalF},(_,i)=>i+1).map(f=>{const hasImg=Boolean(focused.floorPlans?.some(q=>q.floor===f));
+      return <button key={f} type="button" role="radio" aria-checked={f===floor} className={f===floor?'on':''} onClick={()=>{setFloor(f);setFpCalA(null);setFpCalB(null);}}>{f===1?'G':`F${f}`}{hasImg?' · ▣':''}</button>;})}</div>
+     {floor>1&&<label className="wv-fp-check"><input type="checkbox" checked={fpOnion} onChange={e=>setFpOnion(e.target.checked)}/><span>Show Floor 1 outline &amp; shafts underneath (align floors)</span></label>}
+    </div>
+    <div className="wv-fp-sec">
+     <div className="wv-fp-row"><b>Floor {floor} blueprint</b>
+      <input ref={fpFileRef} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden aria-label="Upload floor plan image" onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void handleFloorUpload(f);}}/>
+      <button type="button" className="wv-primary" onClick={()=>fpFileRef.current?.click()}>{curFp?'Replace image':'Upload floor image'}</button></div>
+     {curFp?<div className="wv-fp-imgopts">
+      <label><span>Opacity {Math.round((curFp.opacity??0.65)*100)}%</span><input type="range" min={0.1} max={1} step={0.05} value={curFp.opacity??0.65} onChange={e=>change(updateFloorPlan(board,focused.id,floor,{opacity:Number(e.target.value)}),'Updated floor plan opacity')}/></label>
+      <div className="wv-fp-nudge"><span>Align X / Y</span>
+       <button type="button" onClick={()=>change(updateFloorPlan(board,focused.id,floor,{offsetX:(curFp.offsetX??0)-5}),'Shifted floor plan left')}>←</button>
+       <button type="button" onClick={()=>change(updateFloorPlan(board,focused.id,floor,{offsetX:(curFp.offsetX??0)+5}),'Shifted floor plan right')}>→</button>
+       <button type="button" onClick={()=>change(updateFloorPlan(board,focused.id,floor,{offsetY:(curFp.offsetY??0)-5}),'Shifted floor plan up')}>↑</button>
+       <button type="button" onClick={()=>change(updateFloorPlan(board,focused.id,floor,{offsetY:(curFp.offsetY??0)+5}),'Shifted floor plan down')}>↓</button>
+       <button type="button" onClick={()=>change(updateFloorPlan(board,focused.id,floor,{visible:curFp.visible===false}),curFp.visible===false?'Shown floor plan':'Hidden floor plan')}>{curFp.visible===false?'Show':'Hide'}</button>
+       <button type="button" className="wv-danger" onClick={()=>change(removeFloorPlan(board,focused.id,floor),`Removed Floor ${floor} blueprint`)}>Remove</button></div>
+      <div className="wv-fp-scale">
+       <button type="button" className={fpTool==='scale'?'on':''} onClick={()=>{setFpTool(t=>t==='scale'?'select':'scale');setFpCalA(null);setFpCalB(null);}}>{fpTool==='scale'?'Picking 2 points…':'2-click calibrate scale'}</button>
+       {fpCalA&&fpCalB&&<div className="wv-fp-calrow">
+        <input type="number" min="0.1" step="0.1" aria-label="Reference distance" value={fpCalLen} onChange={e=>setFpCalLen(e.target.value)}/>
+        <select aria-label="Scale unit" value={fpCalUnit} onChange={e=>setFpCalUnit(e.target.value as 'm'|'ft')}><option value="m">m</option><option value="ft">ft</option></select>
+        <button type="button" className="wv-primary" onClick={()=>{const v=Number(fpCalLen);const m=fpCalUnit==='ft'?feetToMeters(v):v;const worldSpan=Math.hypot(fpCalB.x-fpCalA.x,fpCalB.y-fpCalA.y);
+         if(!(m>0&&worldSpan>0.5)){flash('Pick two points and enter a positive length.');return;}
+         const pxSpan=worldSpan*Math.max(0.05,curFp.pxPerUnit);const cal=calibrateScale({x:0,y:0},{x:pxSpan,y:0},m);
+         change(updateFloorPlan(board,focused.id,floor,{pxPerUnit:cal.pxPerUnit}),`Calibrated Floor ${floor}: ${v} ${fpCalUnit}`);setFpCalA(null);setFpCalB(null);setFpTool('select');}}>Apply</button>
+       </div>}
+      </div>
+     </div>:<p className="wv-hint">Upload PNG, JPG, WebP, or SVG for each floor separately — compressed inline so your `.json` save stays portable.</p>}
+    </div>
+    <div className="wv-fp-sec">
+     <b>Build tools</b>
+     <div className="wv-fp-tools" role="radiogroup" aria-label="Floor plan build tools">
+      {([['select','Pan'],['room','Room'],['door','Door'],['elevator','Elevator'],['stairs','Stairs'],['riser','Riser'],['wall','Wall'],['erase','Delete']] as [FpTool,string][]).map(([k,lbl])=>
+       <button key={k} type="button" role="radio" aria-checked={fpTool===k} className={fpTool===k?'on':''} onClick={()=>setFpTool(k)}>{lbl}</button>)}
+     </div>
+     {fpTool==='room'&&<div className="wv-fp-sub">
+      <select aria-label="Room kind" value={fpRoomKind} onChange={e=>setFpRoomKind(e.target.value as SiteZoneKind)}>{(['office','room','lobby','hall','mdf','idf','closet','restroom','row','power','cooling','noc'] as SiteZoneKind[]).map(k=><option key={k} value={k}>{ZONE_STYLE[k].label}</option>)}</select>
+      <input type="text" placeholder="Room name (optional)" aria-label="Room name" value={fpRoomName} onChange={e=>setFpRoomName(e.target.value)} maxLength={50}/>
+      <small>Drag a rectangle on the floor to draw a room.</small></div>}
+     {fpTool==='door'&&<div className="wv-fp-sub">
+      <select aria-label="Opening kind" value={fpOpenKind} onChange={e=>setFpOpenKind(e.target.value as SiteOpening['kind'])}><option value="door">Single door</option><option value="double-door">Double door</option><option value="window">Window</option><option value="arch">Open arch</option></select>
+      <small>Click any room wall edge to place an opening (punches 2D &amp; 3D walls).</small></div>}
+     {(fpTool==='elevator'||fpTool==='stairs'||fpTool==='riser')&&<div className="wv-fp-sub">
+      <input type="text" placeholder="Core name (optional)" aria-label="Core name" value={fpRoomName} onChange={e=>setFpRoomName(e.target.value)} maxLength={50}/>
+      <label className="wv-fp-check"><input type="checkbox" checked={fpStackAll} onChange={e=>setFpStackAll(e.target.checked)}/><span>Stack on all {totalF} floor{totalF>1?'s':''}</span></label>
+      <small>Click on the floor to place an aligned vertical shaft.</small></div>}
+     {fpTool==='wall'&&<div className="wv-fp-sub">
+      <select aria-label="Wall material" value={fpWallMat} onChange={e=>setFpWallMat(e.target.value as SiteWallMaterial)}>{(['concrete','drywall','brick','glass','wood'] as SiteWallMaterial[]).map(m=><option key={m} value={m}>{m} (−{WALL_DB[m]} dB Wi-Fi)</option>)}</select>
+      <small>Drag across the floor to trace a structural wall (syncs to 3D &amp; Wi-Fi heatmap).</small></div>}
+     {fpTool==='erase'&&<p className="wv-hint">Click any room, door, or wall on Floor {floor} to delete it.</p>}
+    </div>
+    <footer><button type="button" onClick={()=>{setFpOpen(false);setFpTool('select');}}>Done</button><button type="button" className="wv-primary" onClick={()=>{setFpOpen(false);setFpTool('select');withViewTransition(()=>setMode3d(true));}}>View in 3D city</button></footer>
+   </aside>;})()}
   {dev&&<aside className="wv-callout" aria-label={`${dev.name} details`}>
    <DeviceCard board={board} d={dev} site={devSite}/>
    <label className="w3d-sitepick"><span>Site</span><select aria-label={`Site of ${dev.name}`} value={dev.site&&devSite?dev.site:''} onChange={e=>{const r=moveDeviceToSite(board,dev.id,e.target.value||null);if(r.message)change(r.board,r.message);}}>{sites.map(s=><option key={s.id} value={s.id}>{s.name} · {SITE_STYLE[s.kind].label}</option>)}<option value="">Outside any building</option></select></label>
@@ -352,22 +491,40 @@ function BuildingArt({site:s,px}:{site:Site;px:number}){
 const shade=(hex:string,f:number)=>{const n=parseInt(hex.slice(1,7),16);const ch=(s:number)=>Math.round(clamp(((n>>s)&255)*(1+f),0,255));return `rgb(${ch(16)},${ch(8)},${ch(0)})`;};
 
 /* ---------------------------------------------------------------- interior (SITE level) */
-function SiteInterior({board,site:s,floor,px,sel,hoverZone,drag,onDevDown}:{board:Board;site:Site;floor:number;px:number;sel?:string;hoverZone?:string;drag?:{dev:string;x:number;y:number};onDevDown:(id:string,e:RPointerEvent)=>void}){
+function SiteInterior({board,site:s,floor,px,sel,hoverZone,onionSkin,drag,onDevDown}:{board:Board;site:Site;floor:number;px:number;sel?:string;hoverZone?:string;onionSkin?:boolean;drag?:{dev:string;x:number;y:number};onDevDown:(id:string,e:RPointerEvent)=>void}){
  const zones=zonesOnFloor(s,floor),pl=useMemo(()=>placeDevices(board,s,floor),[board,s,floor]);
+ const fp=s.floorPlans?.find(q=>q.floor===floor&&q.visible!==false),fpBox=fp?floorPlanBounds(fp):undefined;
+ const floor1Zones=onionSkin?zonesOnFloor(s,1).filter(z=>z.kind!=='yard'):[];
+ const opens=(s.openings??[]).filter(o=>o.floor===floor);
+ const customWalls=(s.walls??[]).filter(w=>w.floor===floor);
  const ds=devicesIn(board,s.id).filter(d=>!pl.hidden.has(d.id)&&pl.dev.has(d.id));
  const ids=new Set(ds.map(d=>d.id));
  const groups=new Map<string,Rect>();for(const z of zones){const g=zoneGroup(z);if(!g)continue;const r=groups.get(g);const nx=Math.min(r?.x??Infinity,z.x),ny=Math.min(r?.y??Infinity,z.y);groups.set(g,{x:nx,y:ny,w:Math.max(r?r.x+r.w:0,z.x+z.w)-nx,h:Math.max(r?r.y+r.h:0,z.y+z.h)-ny});}
  const unz=devicesIn(board,s.id).some(d=>!d.zone);
  const icon=Math.min(22*px,26);
+ const WCOL:Record<SiteWallMaterial,string>={drywall:'#64748b',concrete:'#334155',brick:'#b45309',glass:'#0284c7',wood:'#92400e'};
  return <g className="wv-interior">
   <rect x={s.x} y={s.y} width={s.w} height={s.h} fill="#fdfcf9" stroke="#14232b" strokeWidth={Math.max(2,3*px)} rx={2}/>
+  {fp&&fpBox&&<image className="wv-fp-img" href={fp.dataUrl} x={s.x+fpBox.x} y={s.y+fpBox.y} width={fpBox.w} height={fpBox.h} opacity={fp.opacity??0.65} preserveAspectRatio="none" pointerEvents="none"/>}
+  {floor1Zones.length>0&&<g className="wv-onion" opacity={0.34} pointerEvents="none">{floor1Zones.map(z=><rect key={'on'+z.id} x={s.x+z.x} y={s.y+z.y} width={z.w} height={z.h} fill={z.shaftId?'rgba(71,85,105,.22)':'none'} stroke={z.shaftId?'#334155':'#64748b'} strokeWidth={1.4*px} strokeDasharray={`${5*px} ${3*px}`}/>)}</g>}
   {[...groups.values()].map((r,i)=><rect key={i} x={s.x+r.x-3} y={s.y+r.y-3} width={r.w+6} height={r.h+6} fill="none" stroke="#14232b" strokeWidth={Math.max(1.5,2.5*px)}/>)}
-  {zones.map(z=>{const zs=ZONE_STYLE[z.kind],hov=hoverZone===z.id;return <g key={z.id}>
-   <rect className={`wv-zone k-${z.kind}${hov?' drop':''}`} x={s.x+z.x} y={s.y+z.y} width={z.w} height={z.h} fill={hov?'#d5f2e2':zs.fill} stroke={hov?'#17a35f':zs.stroke} strokeWidth={(hov?2.5:1.2)*px}><title>{`${z.name} (${zs.label})`}</title></rect>
+  {zones.map(z=>{const zs=ZONE_STYLE[z.kind],hov=hoverZone===z.id,hasOpen=opens.some(o=>o.zoneId===z.id);return <g key={z.id}>
+   <rect className={`wv-zone k-${z.kind}${hov?' drop':''}`} x={s.x+z.x} y={s.y+z.y} width={z.w} height={z.h} fill={hov?'#d5f2e2':zs.fill} fillOpacity={fp?0.62:1} stroke={hov?'#17a35f':zs.stroke} strokeWidth={(hov?2.5:1.2)*px}><title>{`${z.name} (${zs.label})`}</title></rect>
    {z.kind==='row'&&<g opacity={.5}>{Array.from({length:Math.max(1,Math.floor(z.w/16))},(_,i)=><rect key={i} x={s.x+z.x+4+i*16} y={s.y+z.y+z.h*0.15} width={12} height={z.h*0.7} fill="#cdd5dd" stroke="#8a98a6" strokeWidth={0.6*px}/>)}</g>}
-   {/* door gap on the bottom wall */}
-   {z.kind!=='yard'&&z.w>30&&<line x1={s.x+z.x+z.w*0.42} y1={s.y+z.y+z.h} x2={s.x+z.x+z.w*0.42+Math.min(18,z.w*0.2)} y2={s.y+z.y+z.h} stroke="#fdfcf9" strokeWidth={3*px}/>}
+   {z.kind==='elevator'&&<g pointerEvents="none" stroke="#475569" strokeWidth={1.1*px} fill="none"><rect x={s.x+z.x+2} y={s.y+z.y+2} width={Math.max(2,z.w-4)} height={Math.max(2,z.h-4)}/><line x1={s.x+z.x+2} y1={s.y+z.y+2} x2={s.x+z.x+z.w-2} y2={s.y+z.y+z.h-2}/><line x1={s.x+z.x+z.w-2} y1={s.y+z.y+2} x2={s.x+z.x+2} y2={s.y+z.y+z.h-2}/></g>}
+   {z.kind==='stairs'&&<g pointerEvents="none" stroke="#6d28d9" strokeWidth={0.9*px}>{Array.from({length:6},(_,i)=>z.h>=z.w?<line key={i} x1={s.x+z.x+2} y1={s.y+z.y+(i+1)*z.h/7} x2={s.x+z.x+z.w-2} y2={s.y+z.y+(i+1)*z.h/7}/>:<line key={i} x1={s.x+z.x+(i+1)*z.w/7} y1={s.y+z.y+2} x2={s.x+z.x+(i+1)*z.w/7} y2={s.y+z.y+z.h-2}/>)}</g>}
+   {z.kind==='riser'&&<g pointerEvents="none"><circle cx={s.x+z.x+z.w*.35} cy={s.y+z.y+z.h*.5} r={Math.min(z.w,z.h)*.15} fill="#ea580c"/><circle cx={s.x+z.x+z.w*.65} cy={s.y+z.y+z.h*.5} r={Math.min(z.w,z.h)*.15} fill="#64748b"/></g>}
+   {/* default door gap only when the room has no explicit openings and is not a vertical shaft */}
+   {!hasOpen&&z.kind!=='yard'&&z.kind!=='elevator'&&z.kind!=='stairs'&&z.kind!=='riser'&&z.w>30&&<line x1={s.x+z.x+z.w*0.42} y1={s.y+z.y+z.h} x2={s.x+z.x+z.w*0.42+Math.min(18,z.w*0.2)} y2={s.y+z.y+z.h} stroke="#fdfcf9" strokeWidth={3*px}/>}
   </g>;})}
+  {customWalls.map(w=><line key={w.id} className="wv-custom-wall" x1={s.x+w.x1} y1={s.y+w.y1} x2={s.x+w.x2} y2={s.y+w.y2} stroke={WCOL[w.material]} strokeWidth={(w.material==='concrete'?3.6:2.4)*px} strokeLinecap="round"><title>{`${w.material} wall (−${WALL_DB[w.material]} dB)`}</title></line>)}
+  {opens.map(o=>{const ox=s.x+o.x,oy=s.y+o.y,span=o.widthM*10,h=span/2,horiz=o.edge==='n'||o.edge==='s';
+   if(o.kind==='window')return <line key={o.id} className="wv-opening wv-win" x1={horiz?ox-h:ox} y1={horiz?oy:oy-h} x2={horiz?ox+h:ox} y2={horiz?oy:oy+h} stroke="#0284c7" strokeWidth={3.4*px}><title>Window</title></line>;
+   const swing=o.edge==='n'?1:o.edge==='s'?-1:o.edge==='w'?1:-1;
+   return <g key={o.id} className="wv-opening wv-door">
+    <line x1={horiz?ox-h:ox} y1={horiz?oy:oy-h} x2={horiz?ox+h:ox} y2={horiz?oy:oy+h} stroke="#fdfcf9" strokeWidth={3.6*px}/>
+    {o.kind!=='arch'&&<path d={horiz?`M${ox-h} ${oy} L${ox-h} ${oy+swing*span*.75} A${span*.75} ${span*.75} 0 0 ${swing>0?0:1} ${ox-h+span*.75} ${oy}`:`M${ox} ${oy-h} L${ox+swing*span*.75} ${oy-h} A${span*.75} ${span*.75} 0 0 ${swing>0?1:0} ${ox} ${oy-h+span*.75}`} fill="none" stroke="#8b6b4a" strokeWidth={1.2*px}/>}
+    <title>{o.kind}</title></g>;})}
   {unz&&<g><rect x={s.x+8} y={s.y+s.h+14} width={s.w-16} height={60} rx={6} fill="#fff8e6" stroke="#d97706" strokeDasharray={`${6*px} ${4*px}`} strokeWidth={1.2*px}/></g>}
   {[...pl.rack].map(([id,r])=><g key={id}><rect x={r.x} y={r.y} width={r.w} height={r.h} rx={1} fill="#1f2d36" stroke="#0b151b" strokeWidth={px}><title>{board.racks.find(x=>x.id===id)?.name}</title></rect></g>)}
   {board.cables.filter(c=>ids.has(c.a.device)&&ids.has(c.b.device)).map(c=>{const a=pl.dev.get(c.a.device)!,b=pl.dev.get(c.b.device)!;const mx=(a.x+b.x)/2;
