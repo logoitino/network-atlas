@@ -39,3 +39,13 @@ test('⌘K palette shortcut hints show the ⌥/Alt form the key handler needs',(
  const bare=[...pal.matchAll(/hint:'([A-Z0-9])'/g)].map(m=>m[1]);assert.deepEqual(bare,[],`bare-letter hints: ${bare.join(', ')}`);
  for(const k of ['C','0','P','G','T','L','O','K'])assert.match(pal,new RegExp(`hint:altKey\\('${k}'\\)`),`palette shows ${k} as ⌥${k}`);
 });
+
+test('phone World return pill clears the top tool-rail, 3D subbar, and ViewCube without overlap',()=>{
+ const css=readFileSync(new URL('../src/builder-workflow.css',import.meta.url),'utf8');
+ assert.match(css,/\.full-canvas:is\(\.has-rail,\.has-subbar\)\s+\.world-arrival-mobile\{[^}]*top:(5[2-9]|6\d)px/,'mobile World pill must drop below the 44px phone tool-rail/subbar');
+ const m=css.match(/\.world-arrival-mobile\{[^}]*z-index:(\d+)/);
+ assert.ok(m&&Number(m[1])>=21,`mobile World pill z-index must clear .tool-rail (20), got ${m?.[1]}`);
+ assert.match(css,/@media \(min-width:861px\)\{\.lab-stage\.has-stepper \.viewcube\{right:84px!important\}\}/,'desktop stepper offset must not shove .viewcube into the phone viewport when .dock-stepper is hidden');
+ assert.match(css,/\.lab-stage\.has-viewcube \.world-arrival-mobile\{[^}]*max-width:calc\(100% - 16\d?px\)/,'mobile World pill must reserve full .viewcube width (~143px) when .has-viewcube is set');
+ assert.match(css,/\.full-canvas \.stage-fill>\.scene-subbar \.scroll-menu\{[^}]*flex-wrap:nowrap!important/,'3D subbar camera strip must stay single-row on phone so it never wraps under .world-arrival-mobile');
+});
