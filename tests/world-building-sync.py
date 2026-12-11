@@ -59,14 +59,23 @@ with sync_playwright() as p:
     page.wait_for_timeout(400)
     assert page.locator('.w3d-outside').count() == 0
 
-    # 4. Back to Network Builder -> right-click device -> Building -> assign to site
+    # 4. Back to Network Builder -> right-click device chassis -> Building -> assign to site
     page.evaluate("() => { location.hash = '#network'; }")
     page.wait_for_selector('svg.builder-diagram', timeout=10000)
     page.wait_for_timeout(400)
-    dev_el = page.locator('svg.builder-diagram [data-device] > [role="button"]').first
-    dev_el.click(button='right', position={'x': 4, 'y': 4}, force=True)
-    page.get_by_role('menuitem', name='Building', exact=True).hover()
-    page.get_by_role('menuitem', name=site['name'], exact=True).click()
+    dev_box = page.locator('svg.builder-diagram [data-device] > [role="button"]').first.bounding_box()
+    assert dev_box, 'device button bounding box'
+    page.mouse.click(dev_box['x'] + 10, dev_box['y'] + dev_box['height'] * 0.82, button='right')
+    cm = page.locator('.context-menu')
+    expect(cm).to_be_visible()
+    # If right-click landed on a port instead of chassis bezel, enter its Device submenu
+    dev_sub = cm.get_by_role('menuitem', name='Device:', exact=False)
+    if dev_sub.count():
+        dev_sub.first.click()
+    bldg = cm.get_by_role('menuitem', name='Building', exact=True)
+    expect(bldg).to_be_visible()
+    bldg.click()
+    cm.get_by_role('menuitem', name=site['name'], exact=True).click()
     page.wait_for_timeout(500)
     b2 = lab.board()
     assert b2['devices'][0].get('site') == site['id'], b2['devices'][0]
