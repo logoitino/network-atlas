@@ -9,6 +9,7 @@ export type LearnScreenTarget=
  |{kind:'academy'}
  |{kind:'handbook';card?:string}
  |{kind:'drills';deck?:string}
+ |{kind:'coach';tab?:'ask'|'ccna';query?:string}
  |{kind:'procedures'};
 
 let pending:LearnScreenTarget|null=null;

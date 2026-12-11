@@ -54,3 +54,26 @@
 .drill-feedback p{margin:0}.drill-verdict{font-weight:700}
 .drill-feedback code{font-family:ui-monospace,SFMono-Regular,monospace;font-size:12px;padding:1px 5px;border-radius:5px;background:#eef2f4}
 .st-drills{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+/* ---- Ask Network Atlas & CCNA Coach (matching _consistency.py light tokens & 15px/650 headers) ---- */
+.coach-panel{display:flex;flex-direction:column;gap:10px;padding:12px 14px;background:#fff;color:#14232b;max-height:100%;overflow:auto}
+.coach-panel header{position:relative;padding-right:34px}.coach-panel header h3{margin:0;font-size:15px;font-weight:650}
+.coach-panel .plab-close{width:28px;height:28px;border-radius:7px;display:grid;place-items:center}
+.coach-tabs,.coach-starters,.coach-tier-tabs{display:flex;flex-wrap:wrap;gap:6px}
+.coach-body{display:flex;flex-direction:column;gap:10px}
+.coach-search{display:flex;gap:6px}
+.coach-search input{flex:1;min-height:32px;padding:4px 10px;border:1px solid #c8d3d8;border-radius:7px;background:#fff;color:#14232b;font-size:13px}
+.coach-card{display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid #dbe3e7;border-radius:10px;background:#fbfcfd}
+.coach-card h4{margin:0;font-size:15px}.coach-card h5{margin:0 0 6px;font-size:13px;color:#24363f}
+.coach-kicker{font:600 11px ui-monospace,SFMono-Regular,monospace;text-transform:uppercase;letter-spacing:.04em;color:#4a5a63}
+.coach-grid{display:grid;gap:8px;font-size:13px;line-height:1.45}.coach-grid p{margin:3px 0 0}
+.coach-home-tiers{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid #cfdbe1;border-radius:10px;background:#fff}
+.coach-tier-detail{display:grid;gap:8px;font-size:13px;line-height:1.45}.coach-tier-detail p{margin:0}
+.coach-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.coach-two ul{margin:4px 0 0;padding-left:18px;display:grid;gap:4px}
+.coach-steps ol{margin:6px 0 0;padding-left:18px;display:grid;gap:6px;font-size:13px}
+.coach-cli{margin:4px 0 0;padding:6px 8px;border-radius:7px;background:#14232b;color:#eef6fa;font:12px/1.4 ui-monospace,SFMono-Regular,monospace;overflow:auto}
+.coach-pop-toggle{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:#14232b;cursor:pointer}
+.coach-ccna-split{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.coach-lab-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.coach-lab-list button{width:100%;min-height:32px;text-align:left;padding:5px 10px;border:1px solid #c8d3d8;border-radius:7px;background:#fff;color:#14232b;font-size:12.5px;cursor:pointer}
+.coach-lab-list button:hover{background:#eef6fa;border-color:#7fb0cc}
+.coach-ccna-quiz{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid #dbe3e7;border-radius:10px;background:#fff}

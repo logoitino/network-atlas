@@ -73,7 +73,7 @@
 .g2-foot{display:flex;align-items:center;gap:8px}.g2-foot span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .g2-foot .g2-rest{flex:0 0 auto;min-height:28px;padding:2px 10px;border:1px solid #9cc0e8;border-radius:7px;background:#f3f8ff;color:#1d4fa8;font:600 12px system-ui,sans-serif}
 .guide2 .g2-card{align-content:start}
-.guide2 :is(.g2-actions,.g2-cli-head,.g2-foot) button:not(.primary):not(.g2-rest){background:#fff;color:#14232b;border:1px solid #c9d5db}
+.guide2 :is(.g2-actions,.g2-cli-head,.g2-foot,.g2-popquiz-acts) button:not(.primary):not(.g2-rest){background:#fff;color:#14232b;border:1px solid #c9d5db}
 .guide2 :is(.g2-phase-head,.g2-step,.g2-icon,.g2-rail,.g2-mode button,.g2-menu button){border:0;background:none;color:inherit}
 .guide2 :is(.g2-phase-head,.g2-step):hover{background:#eef4f6!important;color:#14232b!important}
 .guide2 .g2-step.on{background:#e6f5ee!important;color:#0e3d2e!important}
@@ -87,7 +87,7 @@
  .g2-sheet-handle{display:grid;place-items:center;height:16px;border:0;background:none;padding:0}
  .g2-sheet-handle i{width:40px;height:4px;border-radius:2px;background:#b6c4cb}
  .guide2.sheet-peek{max-height:30vh}
- .guide2.sheet-peek .g2-why,.guide2.sheet-peek .g2-do,.guide2.sheet-peek .g2-expect,.guide2.sheet-peek .g2-hint,.guide2.sheet-peek .g2-foot span{display:none}
+ .guide2.sheet-peek .g2-why,.guide2.sheet-peek .g2-do,.guide2.sheet-peek .g2-expect,.guide2.sheet-peek .g2-hint,.guide2.sheet-peek .g2-popquiz,.guide2.sheet-peek .g2-foot span{display:none}
  .guide2.sheet-peek .g2-mode{display:none}
  .guide2.sheet-open{max-height:62vh}
  .guide2 .g2-head{padding:2px 8px 6px}
@@ -104,3 +104,19 @@
 .guide2 .g2-phases{-webkit-mask-image:linear-gradient(#000 calc(100% - 18px),transparent);mask-image:linear-gradient(#000 calc(100% - 18px),transparent);padding-bottom:14px;margin-bottom:6px}
 .guide2 .g2-card>h3:first-child{position:sticky;top:-12px;z-index:2;background:#fff;margin:-12px -12px 0;padding:10px 12px 8px;border-bottom:1px solid #eef2f4}
 .guide2 .g2-card{scroll-padding-top:64px}
+/* Live inline Pop Quiz inside GuidePanel2 */
+.g2-popquiz{margin-top:10px;padding:8px 10px;border:1px solid #cfe0ea;border-radius:10px;background:#f5fafd;font-size:12.5px}
+.g2-popquiz summary{cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:6px;color:#14232b}
+.g2-popquiz summary small{color:#4a5a63;font-weight:400}
+.g2-popquiz-body{display:grid;gap:7px;margin-top:8px}
+.g2-popquiz-q{margin:0;font-weight:600;line-height:1.4;color:#14232b}
+.g2-popquiz-choices{display:grid;gap:5px}
+.guide2 .g2-popquiz-choices .acad-choice{color:#14232b;background:#fff;border:1px solid #cfd8dd;min-height:32px;font-weight:500;text-align:left}
+.guide2 .g2-popquiz-choices .acad-choice:hover:not(:disabled){background:#eef6fa;border-color:#7fb0cc}
+.guide2 .g2-popquiz-choices .acad-choice.ok{background:#e6f6ec;border-color:#2f8a4e;color:#124a25}
+.guide2 .g2-popquiz-choices .acad-choice.bad{background:#fdecec;border-color:#c94a4a;color:#7a1c1c}
+.g2-popquiz-ans{padding:7px 9px;border-radius:8px;border:1px solid #9fd0ad;background:#eef8f1;color:#14232b;display:grid;gap:3px;font-size:12px;line-height:1.4}
+.g2-popquiz-ans.bad{border-color:#e8b4b4;background:#fdf4f4}
+.g2-popquiz-ans p{margin:0}.g2-popquiz-ans code{font-family:ui-monospace,SFMono-Regular,monospace;font-size:11.5px;background:#fff;color:#14232b;padding:1px 5px;border-radius:4px}
+.g2-popquiz-acts{display:flex;flex-wrap:wrap;gap:6px}
+.guide2 .g2-popquiz-acts button{min-height:28px;padding:3px 10px;border-radius:7px;font:600 12px system-ui,sans-serif}

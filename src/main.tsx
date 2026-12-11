@@ -129,6 +129,8 @@ function LearnMenu({page,go}:{page:LabPage;go:(p:LabPage)=>void}){
   {open&&<div className="learn-pop" role="menu" aria-label="Learn">
    <button role="menuitem" onClick={()=>{setOpen(false);go('career');}}>Career path</button>
    <button role="menuitem" onClick={()=>{setOpen(false);go('exercises');}}>Guided exercises</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'coach',tab:'ask'});go('network');}}>Ask Network Atlas — BGP, Home build &amp; Q&amp;A</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'coach',tab:'ccna'});go('network');}}>CCNA 200-301 Study Plan (Labs + Pop Quizzes)</button>
    <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'path'});go('network');}}>Learning path (Day one → Expert)</button>
    <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'drills'});go('network');}}>Skill drills — unlimited repetition</button>
    <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'protolab'});go('network');}}>Protocol Lab — which protocol and why?</button>

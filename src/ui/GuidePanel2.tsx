@@ -16,6 +16,7 @@ import type {HowTo,GuideStep,GuideCheck,GuideTarget} from '../learn/howto';
 import type {LearnerLevel} from '../learn/levels';
 import {useGuide} from './useGuide';
 import {assistStep,tickProgress} from '../learn/howto';
+import {loadPopQuizEnabled,popQuizForStep,savePopQuizEnabled} from '../learn/popQuiz';
 import {showTarget,clearHighlight,type HighlightHosts} from './highlight';
 import './guide-panel.css';
 
@@ -45,13 +46,15 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
  useEffect(()=>{if(!onScore)return;const sc=g.careerScore?.();if(sc)onScore(sc);},[g.progress]); // eslint-disable-line react-hooks/exhaustive-deps
  const [place,setPlaceRaw]=useState<Place>(loadPlace),[menu,setMenu]=useState(false),[result,setResult]=useState<{id:string;ok:boolean;detail:string}|null>(null);
  const [openPhase,setOpenPhase]=useState<string|null>(null),[viewId,setViewId]=useState<string|null>(null),[copied,setCopied]=useState(false);
+ const [popOn,setPopOn]=useState<boolean>(()=>loadPopQuizEnabled()),[popIdx,setPopIdx]=useState(0),[popPick,setPopPick]=useState<number|undefined>(undefined),[popShow,setPopShow]=useState(false);
  const panel=useRef<HTMLElement>(null);
  const setPlace=(f:(p:Place)=>Place)=>setPlaceRaw(p=>{const n=f(p);try{localStorage.setItem(POS_KEY,JSON.stringify(n));}catch{/* private mode */}return n;});
  const steps=g.steps,p=g.progress,core=steps.filter(s=>!s.extra),done=p?core.filter(s=>p.done.has(s.id)).length:0,total=core.length; /* optional extras are not counted in the ring */
  const current=g.current,shown:GuideStep|undefined=(viewId?steps.find(s=>s.id===viewId):undefined)??current;
  const phases=useMemo(()=>howTo.phases.filter(ph=>steps.some(s=>s.phase===ph.id&&!s.extra)),[howTo,steps]);
  const extras=steps.filter(s=>s.extra);
- useEffect(()=>{setResult(null);setCopied(false);},[shown?.id]);
+ useEffect(()=>{setResult(null);setCopied(false);setPopIdx(0);setPopPick(undefined);setPopShow(false);},[shown?.id]);
+ const popQuiz=useMemo(()=>shown&&popOn?popQuizForStep(shown,popIdx):undefined,[shown,popOn,popIdx]);
  useEffect(()=>{if(current)setOpenPhase(current.phase);},[current?.phase]);
  useEffect(()=>()=>clearHighlight(),[]);
  const allDone=total>0&&!current;
@@ -169,6 +172,23 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
       {shown.why&&<p>{shown.why}</p>}
       <p className="fine">Do what the step describes{shown.apply?', or press Do it for me':''}, then Check again.</p>
       <div className="gf-actions"><button type="button" onClick={()=>void showMe(shown)}>Show me</button>{shown.apply&&!p?.done.has(shown.id)&&<button type="button" onClick={()=>g.doIt(shown.id)}>Do it for me</button>}<button type="button" onClick={()=>checkStep(shown)}>Re-check</button></div></section>)}
+    {shown&&<details className="g2-popquiz" open={popOn} onToggle={e=>{const isOpen=(e.currentTarget as HTMLDetailsElement).open;setPopOn(isOpen);savePopQuizEnabled(isOpen);}}>
+     <summary><strong>Pop quiz</strong> <small>{popOn?'Test yourself on this step':'Off — click to test yourself'}</small></summary>
+     {popQuiz&&<div className="g2-popquiz-body">
+      <p className="g2-popquiz-q">{popQuiz.q}</p>
+      <div className="g2-popquiz-choices">{popQuiz.choices.map((c,i)=>{const done=popPick!==undefined||popShow;const cls=!done?'':i===popQuiz.answer?' ok':i===popPick?' bad':'';
+       return <button key={c} type="button" className={`acad-choice${cls}`} disabled={done} onClick={()=>setPopPick(i)}>{String.fromCharCode(65+i)}. {c}</button>;})}</div>
+      {(popPick!==undefined||popShow)&&<div className={`g2-popquiz-ans ${popPick===popQuiz.answer||popShow?'ok':'bad'}`} role="status">
+       <p><strong>{popShow?'Answer:':popPick===popQuiz.answer?'✓ Correct!':'✕ Answer:'}</strong> {popQuiz.choices[popQuiz.answer]}</p>
+       <p>{popQuiz.explain}</p>
+       {popQuiz.verifyCmd&&<p><code>{popQuiz.verifyCmd}</code></p>}
+      </div>}
+      <div className="g2-popquiz-acts">
+       {popPick===undefined&&!popShow&&<button type="button" onClick={()=>setPopShow(true)}>Reveal answer</button>}
+       <button type="button" onClick={()=>{setPopIdx(n=>n+1);setPopPick(undefined);setPopShow(false);}}>Next question ↻</button>
+      </div>
+     </div>}
+    </details>}
    </article>:<article className="g2-card g2-done"><h3>All steps done</h3><p>Everything in this guide checks out.</p></article>}
    {extra}
   </div>
