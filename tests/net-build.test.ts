@@ -16,7 +16,7 @@ import {flavorOf} from '../src/cli/common.ts';
 import {newLab,place,cable,cli,sh} from './scenario-net-kit.ts';
 
 type Tier='home'|'small-business'|'commercial'|'enterprise'|'data-center';
-type Vendor='cisco'|'juniper'|'aruba'|'mixed';
+type Vendor='cisco'|'juniper'|'aruba'|'mixed'|'arista';
 /** The planner's unconfigured build: devices placed and cabled with factory configs (hosts on DHCP, ISP side configured). */
 export function unconfigured(t:Tier,vendor?:Vendor):Board{return structuredClone(planNetwork({...defaultRequest(t),...(vendor?{vendor}:{})},{unconfigured:true}).board);}
 const BAD=/^% (Invalid|Incomplete|Ambiguous|Unknown|Bad|Inconsistent|Error|Please|Access VLAN does not exist)|% Invalid|% Incomplete|% Ambiguous|% Unknown|Command fail|Unknown action|Invalid syntax|Unknown command|unknown command|syntax error|error: configuration check-out failed|Commit failed|Validation Error|Cannot find device|Error: /m;
@@ -64,9 +64,11 @@ const VARIANTS:[Tier,Vendor|undefined,number,string][]=[
  ['commercial','cisco',70,'FortiGate + Catalyst 9500/9300'],
  ['commercial','aruba',70,'FortiGate + Aruba CX 8325/6300'],
  ['commercial','juniper',70,'FortiGate + Juniper QFX/EX'],
+ ['commercial','arista',70,'FortiGate + Arista campus (was built as a DC fabric; HANDOFF 8b)'],
  ['enterprise','cisco',200,'Palo Alto + Catalyst + ISR'],
  ['enterprise','juniper',200,'Palo Alto + Juniper QFX/EX access + ISR'],
  ['enterprise','aruba',200,'Palo Alto + Aruba CX + ISR'],
+ ['enterprise','arista',200,'Palo Alto + Arista campus + ISR'],
  ['data-center','cisco',90,'Nexus 9000 spine/leaf'],
  ['data-center','mixed',90,'Arista 7050/7280 spine/leaf'],
  ['data-center','juniper',90,'Juniper QFX spine/leaf'],

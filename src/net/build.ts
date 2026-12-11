@@ -55,7 +55,15 @@ export function inferDesign(b:Board):Design{
  const edges=b.devices.filter(d=>(d.kind==='router'||d.kind==='firewall')&&!P.has(d.id)&&N(d).some(x=>inet.has(x.peer.id))).sort(byName);
  // a data centre: every endpoint is a server; the fabric is the switches with two or more switch links (an out-of-band management switch has one uplink)
  const serverOnly=hosts.length>0&&hosts.every(h=>h.kind==='server');const swLinks=(x:Device)=>N(x).filter(y=>y.peer.kind==='switch').length;
- const dcSw=serverOnly?sws.filter(x=>swLinks(x)>=2):sws.filter(x=>DC_FLAV.has(flavorOf(x))),dc=dcSw.length>=2&&dcSw.length*2>=sws.length&&(serverOnly||dcSw.every(x=>DC_FLAV.has(flavorOf(x))));
+ /* a user endpoint (PC, phone, AP…) makes a board a campus, unless it sits only on the out-of-band network: a switch that other devices
+    reach on their Mgmt / Management port and that has no data link to another switch (a DC's management PC; an access switch that
+    also takes a firewall's Mgmt port keeps its users; checker, 2026-12-11) */
+ const MGP=/^(Mgmt|Management)/i;
+ const oob=new Set(sws.filter(s=>N(s).some(y=>MGP.test(y.peerPort))&&!N(s).some(y=>y.peer.kind==='switch'&&!MGP.test(y.peerPort)&&!MGP.test(y.port))).map(s=>s.id));
+ const userEnd=(h:Device)=>h.kind!=='server'&&!(N(h).length>0&&N(h).every(n=>oob.has(n.peer.id)));
+ const dcSw=serverOnly?sws.filter(x=>swLinks(x)>=2):sws.filter(x=>DC_FLAV.has(flavorOf(x))),dc=dcSw.length>=2&&dcSw.length*2>=sws.length&&(serverOnly||(!hosts.some(userEnd)&&dcSw.every(x=>DC_FLAV.has(flavorOf(x)))));
+ /* the DC-flavour rule (FBOSS / NX-OS / EOS) only for a fabric with no user endpoints yet: PCs, phones or APs make it a campus,
+    whatever the switch OS (an all-Arista campus was built as an eBGP fabric; HANDOFF 8b, docs/PLAN-arista-campus-dc.md) */
  let l3sw:Device[],access:Device[];
  const routable=(d:Device)=>!['unifi','webui','none'].includes(flavorOf(d));
  if(dc){l3sw=dcSw;access=sws.filter(s=>!dcSw.includes(s));} // non-fabric switches in a DC are the out-of-band management network

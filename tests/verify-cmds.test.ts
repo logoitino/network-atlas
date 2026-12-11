@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {dev,board,newRt,cli} from './enterprise-kit.ts';
 import {requestFor,HOWTO_VARIANTS} from '../src/learn/howtos.ts';
+import {planNetwork} from '../src/planner/index.ts';import {defaultRequest} from '../src/planner/types.ts';
 import {planScenario} from '../src/planner/scenarios/build.ts';
 import {SCENARIO_INFO} from '../src/planner/scenarios/index.ts';
 import {buildPlan,BUILD_VERIFY} from '../src/net/build.ts';
@@ -28,8 +29,12 @@ test('6b-1/2/3: every build-plan step\'s Run (verify) command runs on its device
 });
 
 test('6b-1: the DC border cable step verifies in the border router\'s own OS (IOS here), not Junos `show interfaces terse`',()=>{
- const b=planScenario('bgp-te',requestFor('arista') as never,{unconfigured:true}).board;const st=buildPlan(b).steps.find(x=>x.id.startsWith('build:cable:'));
- assert.ok(st,'the bgp-te Arista board still has an uncabled border router');const d=b.devices.find(x=>x.id===st!.verify.device)!;
+ /* a Junos DC fabric whose IOS border router (edge-rtr-1) is not cabled yet. (This used the bgp-te Arista board, which the build
+    wrongly classed as a DC fabric; with workstations on it, it's a campus now: HANDOFF 8b.) */
+ const dc=planNetwork({...defaultRequest('data-center'),vendor:'juniper'} as never,{unconfigured:true}).board,isSw=(id:string)=>dc.devices.find(d=>d.id===id)?.kind==='switch';
+ const b={...dc,cables:dc.cables.filter(c=>!((c.a.device==='edge-rtr-1'&&isSw(c.b.device))||(c.b.device==='edge-rtr-1'&&isSw(c.a.device))))};
+ const st=buildPlan(b).steps.find(x=>x.id.startsWith('build:cable:'));
+ assert.ok(st,'the Junos DC board with its border router uncabled has a cable step');const d=b.devices.find(x=>x.id===st!.verify.device)!;
  assert.equal(familyOf(d),'ios-rt');assert.equal(st!.verify.command,'show ip interface brief');assert.equal(rejected(b,d.id,st!.verify.command),undefined);
 });
 

@@ -60,11 +60,8 @@ test('Studio suggestion and the spanning-tree lesson recommend 24576 / 28672',()
    the build plan typed no root for it, so a from-scratch build left it at 32768 and it won only by MAC. A from-scratch build must
    pin exactly the switches the plan pins, in both directions (no root missing, none extra), apart from the named gaps below. */
 const KNOWN:Record<string,string[]>={
- // HANDOFF 8b: an all-Arista campus is classed as a data-centre fabric (EOS in DC_FLAV), so it roots the access pairs, not the cores
- 'commercial/arista':['CORE-1','CORE-2','ACC-1-1','ACC-1-2'],
- 'enterprise/arista':['B1-DIST-1','B1-DIST-2','B2-DIST-1','B2-DIST-2','B3-DIST-1','B3-DIST-2','B1-ACC-1-1','B1-ACC-2-1','B1-ACC-3-1','B2-ACC-1-1','B2-ACC-2-1','B2-ACC-3-1','B3-ACC-1-1','B3-ACC-2-1','B3-ACC-3-1'],
  // HANDOFF 8b: the build routes the DC-DIST pair link (/31s), so each DC-DIST roots its own VLAN 50; the planner bridges it (DC-DIST-2 backup)
- ...Object.fromEntries(['cisco','juniper','aruba','unifi','mixed'].map(v=>[`enterprise/${v}`,['DC-DIST-2']])),
+ ...Object.fromEntries(['cisco','arista','juniper','aruba','unifi','mixed'].map(v=>[`enterprise/${v}`,['DC-DIST-2']])),
  // HANDOFF 8b: UniFi / FortiSwitch: the build types no STP root line on them (the planner still pins one)
  ...Object.fromEntries(['small-business/unifi','small-business/mixed','sb3/unifi','sb8/unifi','sb8/mixed','sb60/unifi','sb120/unifi'].map(k=>[k,['ACC-1']])),
  'commercial/unifi':['CORE-1','CORE-2'],
