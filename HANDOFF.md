@@ -42,6 +42,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
+| Claude Code | 2026-12-11 16:00 | `src/net/build.ts`, `src/planner/{campus,dc,guide}.ts`, `src/planner/scenarios/{dualisp,fullbuild,apphosting,colo,capstone}.ts`, `src/cli/{firewall,intents,coach}.ts`, `tests/stp-priorities.test.ts`, new `tests/build-8b*.test.ts` | Task 8b, all items (Ian: "do all") |
 
 ## Where to continue
 
@@ -149,6 +150,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 ## Session log (newest first, one line each)
 
+- 2026-12-11 ~16:00 (Claude Code): Ian's browser run 4/4 green on the 15:51 release (`ask-ccna-popquiz guide guidedcurriculum uiaudit`): Metamate's Ask/CCNA/Pop Quiz work is browser-proven. Claude Code starting all of task 8b (claim added).
 - 2026-12-11 ~15:55 (Claude Code): Ian's browser run 6/6 green (`guidedcurriculum guide fullnet camera3d builder check`): the bgp-te INET change (`cc05573`) is browser-proven. Next 8b choice is Ian's: UniFi/FortiSwitch typed root (+ rootNote), DC-DIST pair, scenario planners pinning roots, colo-mmr panel wording.
 - 2026-12-11 ~15:48 (Metamate): Committed **Ask Network Atlas & CCNA 200-301 Coach + Live Inline Guide Pop Quizzes** (`src/learn/{askCoach.ts,ccna.ts,popQuiz.ts}`, `src/ui/{AskCoach.tsx,GuidePanel2.tsx}`, `src/Builder.tsx`, `src/main.tsx`): offline Q&A answering BGP what/how/when/why + alternatives comparison table, interactive Home network device-tier benefit picker + 1-click live or unconfigured guided build, 6-domain CCNA 200-301 practical + MCQ study plan (24 questions + "I don’t know — show me the answer"), and live inline step-matched Pop Quizzes inside `GuidePanel2` (`Reveal answer` + `Next question ↻` across all 21 topics); checker GO round 2, full unit suite **1,971/1,971** + targeted **15/15** + `tsc` + Vite build + `py_compile` green. Browser check for Ian: `scripts/run-browser-suite.sh ask-ccna-popquiz guide guidedcurriculum uiaudit`.
 - 2026-12-11 ~15:13 (Metamate): Browser-proven **3/3 green** in Chrome on `171a4b9` (`release/` refreshed 15:11 MST): `screen-transitions` (13s, including Junos vendor CLI + adaptive Mixed Review feedback lock + keyboard `1`/`Enter` rep advance), `world-floorplan` (13s), `world-building-sync` (18s).
