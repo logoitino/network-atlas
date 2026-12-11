@@ -42,7 +42,8 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate | 2026-12-11 ~09:10 | `src/board.ts`, `src/world/{floorplan.ts,sites.ts,zoom.ts,infra.ts,WorldView.tsx,World3D.tsx,world.css}`, `tests/world-floorplan.{test.ts,py}` | 3D City polish + compressed multi-floor floor-plan upload & 2D/3D room/door/elevator builder (this row only in HANDOFF) |
+| Claude Code | 2026-12-11 10:40 | `src/net/build.ts`, `tests/stp-priorities.test.ts`, new `tests/build-design.test.ts` (+ tests this breaks) | 8b: an all-Arista campus is a campus, not a DC fabric (`docs/PLAN-arista-campus-dc.md`) |
+| Metamate | 2026-12-11 ~10:05 | `src/world/{siteFrames.ts,WorldCrumb.tsx,WorldView.tsx,World3D.tsx,world.css}`, `src/Builder.tsx`, `tests/world-building-sync.{test.ts,py}`, `tests/world-sites.py` | World ↔ Network Builder live building outlines, drop/drag/menu assignment, and opt-in Show unassigned devices checkbox (this row only in HANDOFF) |
 
 ## Where to continue
 
@@ -53,7 +54,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Change | Files | Proof |
 |---|---|---|
-| *(none: task 7 `a73d73c` and the 24576/28672 change `dd16f56` are committed)* | — | — |
+| *(none: small-business root committed as `41d8863`)* | — | — |
 
 ## Open tasks (priority order)
 
@@ -133,6 +134,13 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 8. **Flaky timing tests: DONE** (`cb001a9` stalls, `4d2e76c` overload). Every wall-clock bound goes through `tests/timing.ts` `budget(ms)`: strict by default; `ATLAS_TIME_SCALE=3 npm test` when runs share the machine (AGENTS.md). Load-average scaling was rejected: on Ian's Mac loadavg sits at 100–200 (security agents), so it would always loosen every bound. History:
    - **Fixed:** `exercises.test.ts:43`, `net-interaction-perf.test.ts` (idle analysis) and `planner.test.ts:91` now assert on the fastest of up to 3 runs. The idle-analysis retries replug a *different* cable, because re-analysing the same board hits warm WeakMap caches (≈2 ms vs ≈15 ms cold) and would hide a slow cold path (checker NO-GO, then GO after the fix; a /tmp copy with tiny thresholds proves a slow cold path still fails).
    - **Still open:** with two full `npm test` runs at once (≈2× oversubscribed on 10 cores), real contention still trips hard bounds. Seen: planner enterprise 311–391 ms vs 300, and `net-traffic.test.ts:21` ECMP < 30 ms. About 20 tests have wall-clock bounds (`grep -n performance.now tests/*.test.ts`). Proposed fix: a shared `tests/timing.ts` `budget(ms)` that scales by `os.loadavg()[0]/os.cpus().length` when that ratio is above 1. Until then, don't run two full suites at the same time; run a single file to confirm a timing failure.
+8b. **Build plan vs planner design (found 2026-12-11 by Claude Code and the checker; named gaps in `tests/stp-priorities.test.ts` test 6):**
+   - **All-Arista campus classed as a data-centre fabric** (next task, plan `docs/PLAN-arista-campus-dc.md`). `build.ts` design (~line 58): a board is DC when 2+ EOS/NX-OS/FBOSS switches make up at least half the switches, whatever the endpoints. Commercial/arista and enterprise/arista (which also has IOS branch switches) are built as an eBGP fabric (12 / 25 `build:bgp:*` steps, every switch Layer 3), and the build roots the access pairs instead of the cores.
+   - **Enterprise DC-DIST pair:** the build routes the DC-DIST-1↔DC-DIST-2 link (/31s), so each roots its own VLAN 50 at 24576; the planner bridges VLAN 50 across it (LACP trunk, DC-DIST-2 at 28672). Decide which is right.
+   - **UniFi / FortiSwitch:** the build types no STP root line on them, so where the planner pins one (small-business ACC-1 on unifi/mixed, commercial/unifi CORE-1/2) a from-scratch build doesn't. Needs a typed root (FortiSwitch STP priority, UniFi setting) with parser support. Fix `rootNote` in `campus.ts` at the same time: it falls through to the IOS line for unifi/fortios (small business on UniFi prints `spanning-tree vlan 1-4094 priority 24576 on Access switch 1`).
+   - **Extra roots the scenario planners don't pin** (the build roots them, which is sensible, but the plan leaves them to MAC): from this change, app-hosting LEAF-1, colo-mmr CAGE-LEAF-1, capstone HQ-CORE-1 (the switch next to the router/firewall); already on HEAD, the gateway pairs and leaves in dc-evpn, ai-pod, dual-isp-campus, full-build, bgp-te, multicast-video and capstone DC-SPINE-1. Fix: have those scenario planners pin the same switches.
+   - **VLAN 1:** the build's IOS root line now includes VLAN 1 (as the campus planner and the stp-root-portfast lesson do), but the dual-ISP and full-build labs teach `spanning-tree vlan 10-40,99 root primary` (no VLAN 1).
+   - Also: the small-business plan puts VLANs 40 (cameras) and 99 (mgmt) on ACC-1, but the build's L2 step creates only 10/20/30/50.
 9. ~~Cut v53~~: replaced by the **one-package rule** (AGENTS.md). v53 is committed on `main` (`4fe54e7`), and `scripts/package.sh` refreshes `release/`.
 
 ## Known environment facts (Ian's Mac)
@@ -143,6 +151,8 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 ## Session log (newest first, one line each)
 
+- 2026-12-11 ~10:40 (Claude Code): small-business STP root in the build plan committed (`41d8863`, checker NO-GO then GO); new open task 8b (build vs planner gaps). Starting the all-Arista campus misclassification.
+- 2026-12-11 ~09:46 (Metamate): Committed `475b365` (3D City polish + multi-floor compressed Floor-Plan Studio — per-floor WebP/JPEG upload, 2-click ft/m scale, Floor-1 onion-skin alignment, 2D/3D rooms, doors/windows, stacked elevators/stairs/risers, persistent walls wired into Wi-Fi dB attenuation, 3D City site action bar; checker GO round 2, isolated 1,932/1,932 + tsc + vite build green). Claim removed; left `release/` unpackaged while Claude Code's small-business root fix is in the working tree. Browser check for Ian after next rebuild: `scripts/run-browser-suite.sh world-floorplan world-zoom world-sites world-context configure`.
 - 2026-12-11 ~09:50 (Claude Code): Ian's browser run 9/9 green (`fullnet check guide cliguide academy studio guidedcurriculum explain switching`) on the 09:35 release: task 7 and 24576/28672 browser-proven.
 - 2026-12-11 09:35 (Claude Code): Task 7 committed (`a73d73c`). Ian's root-priority decision (24576/28672 everywhere, each OS's spelling) committed as `dd16f56`; both had checker NO-GO then GO. `release/` rebuilt. Claim removed. Next for Claude Code: the small-business build-plan root gap, `no spanning-tree instance …` forms, then task 5/6.
 - 2026-12-11 ~09:00 (Metamate): Browser-proven green (`workspace-handoff` rc=0 106s desktop + 390px phone; `guidedcurriculum` rc=0 16s with Day one lesson 12). All 5 earlier regressions (`configure`, `swap`, `world-zoom`, `world-tour`, `workspace-handoff`) + `guidedcurriculum` are now Chrome-verified.
