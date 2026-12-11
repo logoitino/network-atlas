@@ -90,6 +90,36 @@ export function addFloorToSite(board:Board,siteId:string,_label?:string):Board{
  });
 }
 
+/** Copy non-yard, non-shaft rooms and their openings from one floor onto another (great for identical multi-story office plates).
+    Skips vertical shaft zones (elevator/stairs/riser) that already exist on `toFloor` so cores are never duplicated. */
+export function copyFloorRooms(board:Board,siteId:string,fromFloor:number,toFloor:number):{board:Board;copied:number}{
+ const src=Math.max(1,Math.min(200,Math.round(fromFloor))),dst=Math.max(1,Math.min(200,Math.round(toFloor)));
+ if(src===dst)return {board,copied:0};
+ const site=board.sites?.find(s=>s.id===siteId);if(!site)return {board,copied:0};
+ const baseZones=pinGroundZones(site.zones)??[];
+ const existingShafts=new Set(baseZones.filter(z=>(z.floor??1)===dst&&z.shaftId).map(z=>z.shaftId!));
+ const roomSig=(z:SiteZone)=>`${z.name}|${z.kind}|${z.x}|${z.y}|${z.w}|${z.h}`;
+ const existingSigs=new Set(baseZones.filter(z=>(z.floor??1)===dst).map(roomSig));
+ const srcRooms=baseZones.filter(z=>z.kind!=='yard'&&(z.floor??1)===src&&!(z.shaftId&&existingShafts.has(z.shaftId))&&!existingSigs.has(roomSig(z)));
+ if(!srcRooms.length)return {board,copied:0};
+ const idMap=new Map<string,string>();
+ const clonedZones:SiteZone[]=srcRooms.map(z=>{
+  const nid=z.shaftId?`${z.shaftId}-f${dst}`:`rm-${key().slice(0,8)}`;
+  idMap.set(z.id,nid);
+  return {...z,id:nid,floor:dst};
+ });
+ const clonedOpens:SiteOpening[]=(site.openings??[]).filter(o=>o.floor===src&&(!o.zoneId||idMap.has(o.zoneId))).map(o=>({
+  ...o,id:`op-${key().slice(0,8)}`,floor:dst,...(o.zoneId&&idMap.has(o.zoneId)?{zoneId:idMap.get(o.zoneId)!}:{}),
+ }));
+ const next=mapSite(board,siteId,s=>({
+  ...s,
+  floors:Math.max(s.floors??1,dst),
+  zones:[...baseZones,...clonedZones],
+  openings:[...(s.openings??[]),...clonedOpens],
+ }));
+ return {board:next,copied:clonedZones.length};
+}
+
 /** Add a traced or stamped room to a specific floor of a building. */
 export function addRoom(board:Board,siteId:string,room:{name:string;kind:SiteZoneKind;x:number;y:number;w:number;h:number;floor?:number;shaftId?:string}):{board:Board;zone:SiteZone}{
  const f=Math.max(1,Math.min(200,Math.round(room.floor??1)));

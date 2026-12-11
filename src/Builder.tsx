@@ -1403,8 +1403,15 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const sf=arrival?.ids;
   const keep=Array.isArray(only)&&only.length?new Set(only):sf?.length?new Set(sf):undefined;
   const outl=view==='network'&&Boolean(board.sites?.length); /* v44: leave room for the site outline label above the gear */
-  const boxes=board.devices.filter(v=>!keep||keep.has(v.id)).map(v=>{const [x,y]=nodeCoords(v),s=panelSpec(v),[kx,ky]=devScale2(v),w=s.w*kx,h=s.h*ky;return [x-w/2-20-(outl&&v.site?14:0),y-h/2-(v.kind==='power'||h>w*1.6?64:30)-(outl&&v.site?92:0),x+w/2+20,y+h/2+70];});
+  // Opening an empty building from World frames solely that building's drop zone, even when other devices exist elsewhere on the board
+  const emptyTarget=view==='network'&&arrival?.siteId&&!keep?siteFramesRef.current.find(f=>f.site.id===arrival.siteId&&f.empty):undefined;
+  const boxes=emptyTarget?[[emptyTarget.bounds.x0-24,emptyTarget.bounds.y0-24,emptyTarget.bounds.x1+24,emptyTarget.bounds.y1+24]]
+   :board.devices.filter(v=>!keep||keep.has(v.id)).map(v=>{const [x,y]=nodeCoords(v),s=panelSpec(v),[kx,ky]=devScale2(v),w=s.w*kx,h=s.h*ky;return [x-w/2-20-(outl&&v.site?14:0),y-h/2-(v.kind==='power'||h>w*1.6?64:30)-(outl&&v.site?92:0),x+w/2+20,y+h/2+70];});
   if(view==='dc')board.racks.forEach((r,i)=>{if(arrival?.siteId&&r.site!==arrival.siteId&&!board.devices.some(d=>keep?.has(d.id)&&d.rack===r.id))return;boxes.push([rackX(i)-30,TRAY_Y-96,rackX(i)+RACK_W+110,RACK_TOP+r.units*uhOf(r)+24]);});
+  // Include empty World building outlines when fitting the whole 2D map
+  if(view==='network'&&!emptyTarget&&!keep&&siteFramesRef.current.length){
+   for(const f of siteFramesRef.current)if(f.empty)boxes.push([f.bounds.x0-24,f.bounds.y0-24,f.bounds.x1+24,f.bounds.y1+24]);
+  }
   if(!boxes.length){glideCamera({x:0,y:0,zoom:1});return;}
   const minX=Math.min(...boxes.map(b=>b[0])),minY=Math.min(...boxes.map(b=>b[1])),maxX0=Math.max(...boxes.map(b=>b[2])),maxY0=Math.max(...boxes.map(b=>b[3]));
   // Keep gear clear of the tool rail and, when the build guide is docked on the left, of the guide too.

@@ -12,6 +12,7 @@ import {
  addSiteWall,
  attachFloorPlan,
  calibrateScale,
+ copyFloorRooms,
  deleteOpening,
  deleteRoom,
  feetToMeters,
@@ -138,4 +139,27 @@ test('adding Floor 2 to a 1-story home pins Ground rooms to Floor 1, deleteRoom 
  assert.ok(!ps.zones!.some(z=>z.id==='bad1'||z.id==='bad2'));
  assert.equal(ps.openings?.length??0,0);
  assert.equal(ps.walls?.length??0,0);
+});
+
+test('copyFloorRooms clones Floor 1 rooms and openings onto Floor 2 without duplicating stacked vertical shafts',()=>{
+ const {board:b0,site}=addSite(blank(),'commercial',{name:'Office Tower',x:0,y:0,floors:1});
+ let b:Board={...b0,sites:b0.sites!.map(s=>s.id===site.id?{...s,floors:1,zones:[]}:s)};
+ const rm=addRoom(b,site.id,{name:'Suite 101',kind:'office',x:20,y:20,w:90,h:70,floor:1});
+ b=rm.board;
+ b=addOpening(b,site.id,{floor:1,kind:'door',edge:'s',x:65,y:90,widthM:1.0,zoneId:rm.zone.id}).board;
+ b=stampVerticalCore(b,site.id,{kind:'elevator',name:'Main Lift',x:120,y:20,w:26,h:26,floor:1},true);
+ b=addFloorToSite(b,site.id);
+ // Copy Floor 1 rooms onto Floor 2: Suite 101 + its door copy cleanly; Main Lift shaft is NOT duplicated
+ const cp=copyFloorRooms(b,site.id,1,2);
+ assert.equal(cp.copied,1);
+ const s=cp.board.sites!.find(x=>x.id===site.id)!;
+ const f2Rooms=s.zones!.filter(z=>z.floor===2);
+ assert.equal(f2Rooms.filter(z=>z.kind==='office').length,1,'Suite 101 copied to Floor 2');
+ assert.equal(f2Rooms.filter(z=>z.kind==='elevator').length,1,'stacked elevator not duplicated on Floor 2');
+ const f2Opens=(s.openings??[]).filter(o=>o.floor===2);
+ assert.equal(f2Opens.length,1,'door copied with rebound Floor 2 zoneId');
+ assert.equal(f2Opens[0].zoneId,f2Rooms.find(z=>z.kind==='office')!.id);
+ // Copying again is idempotent (no duplicate rooms/doors on Floor 2)
+ const cp2=copyFloorRooms(cp.board,site.id,1,2);
+ assert.equal(cp2.copied,0,'second copyFloorRooms call skips already-copied rooms');
 });

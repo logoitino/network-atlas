@@ -254,3 +254,11 @@
 .world-view .wv-unassigned-toggle input{accent-color:#17a35f;cursor:pointer;min-height:0;height:14px;width:14px;padding:0;margin:0;border:0}
 .site-frame.empty .site-hull{transition:fill-opacity 160ms ease,stroke-width 160ms ease}
 .sb-site{padding:3px 7px;border:1px solid #cfd9de;border-radius:6px;background:#fff;font:600 11.5px Inter,system-ui,sans-serif;color:#14232b;cursor:pointer}
+.wv-svg.fp-draw,.wv-svg.fp-draw .wv-site,.wv-svg.fp-draw .wv-dev{cursor:crosshair}
+.wv-svg.fp-erase,.wv-svg.fp-erase .wv-site,.wv-svg.fp-erase .wv-dev{cursor:not-allowed}
+.wv-fp-row-btns{display:flex;gap:4px;align-items:center}
+.wv-fp-dim{font-size:11px;color:#475569;font-family:ui-monospace,SFMono-Regular,monospace}
+.wv-fp-rooms summary{cursor:pointer;font-size:12px;color:#24363f}
+.wv-fp-roomlist{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px;max-height:150px;overflow-y:auto}
+.wv-fp-roomlist li{display:grid;grid-template-columns:1fr auto auto;gap:4px;align-items:center}
+.world-view .wv-fp-roomlist input,.world-view .wv-fp-roomlist select,.world-view .wv-fp-roomlist button{min-height:26px;padding:0 6px;font-size:11.5px}

@@ -3,11 +3,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
  DRILL_DECKS,
+ DRILL_VENDORS,
  PROJECT_DRILL_DECKS,
  deckStats,
  emptyDrillProgress,
  generateDrill,
+ pickMixedDeck,
  recordDrillAttempt,
+ verifyForVendor,
 } from '../src/learn/drills.ts';
 import {DAY_ONE} from '../src/learn/dayOne.ts';
 import {EXERCISES} from '../src/exercises/index.ts';
@@ -76,5 +79,20 @@ test('every DRILL_DECKS lab link resolves to a real Day One lesson, Exercise, or
    assert.ok(host>net&&host<bc,`host .${host} must not be network .${net} or broadcast .${bc}`);
    for(const ch of q.choices)assert.ok(!ch.includes('broadcast .0,'),`no bogus .0 broadcast in "${ch}"`);
   }
+ }
+});
+
+test('adaptive Mixed Review prioritizes unmastered decks, lastRep advances cleanly, and all 4 vendor CLI verification tables return commands',()=>{
+ let p=emptyDrillProgress();
+ // Master the first 6 decks; Mixed Review should prioritize the remaining 2 unmastered decks
+ for(const d of DRILL_DECKS.slice(0,6))for(let i=0;i<5;i++)p=recordDrillAttempt(p,d.id,true,i);
+ assert.equal(p[DRILL_DECKS[0].id].lastRep,5);
+ const picked=new Set([0,1,2,3].map(step=>pickMixedDeck(p,step)));
+ assert.equal(picked.size,2);
+ assert.ok(picked.has(DRILL_DECKS[6].id)&&picked.has(DRILL_DECKS[7].id),'mixed review focuses on remaining unmastered decks');
+ // All 8 decks × 4 modes × 4 vendors return non-empty CLI verify strings
+ for(const d of DRILL_DECKS)for(const v of DRILL_VENDORS)for(let m=0;m<4;m++){
+  const cmd=verifyForVendor(d.id,m,v.id);
+  assert.ok(cmd.length>4,`${d.id} mode ${m} ${v.id}`);
  }
 });

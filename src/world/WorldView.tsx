@@ -10,7 +10,7 @@ import {deviceModelLabel} from '../references.ts';
 import {MIN_K,MAX_K,PANEL,fitView,sitesBounds} from './viewMath.ts';
 import {BANDS,WALL_DB,heatmap,rssiColor,rssiLabel,signalAt,siteInfra,siteWarnings,type Band,type Material,type SiteInfra,type WhatIf,type Wall} from './infra.ts';
 import {SITE_STYLE,ZONE_STYLE,addSite,connectSiteToIsp,freeSpot,siteCode,assignToSite,autoAssignSites,cityPlan,deleteSite,devicesIn,interSiteCables,layoutWorld,siteSummary,updateSite,zoneGroup,zonesOnFloor} from './sites.ts';
-import {addFloorToSite,addOpening,addRoom,addSiteWall,attachFloorPlan,calibrateScale,compressFloorImage,deleteOpening,deleteRoom,deleteSiteWall,feetToMeters,floorPlanBounds,removeFloorPlan,stampVerticalCore,updateFloorPlan} from './floorplan.ts';
+import {addFloorToSite,addOpening,addRoom,addSiteWall,attachFloorPlan,calibrateScale,compressFloorImage,copyFloorRooms,deleteOpening,deleteRoom,deleteSiteWall,feetToMeters,floorPlanBounds,removeFloorPlan,stampVerticalCore,updateFloorPlan,updateRoom} from './floorplan.ts';
 import {visibleOutsideDevices} from './siteFrames.ts';
 
 export type Health='ok'|'warn'|'bad';
@@ -327,7 +327,7 @@ export default function WorldView(p:WorldViewProps){
    </div>
   </div>
   <div className={`wv-stage${(selected||dev)?' with-panel':''}`} ref={stage}>
-  <svg ref={svg} className={`wv-svg${drag?.kind==='pan'?' panning':''}`} width={size.w} height={size.h} onPointerDown={onBgDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onPointerLeave={onUp} onDoubleClick={e=>{const l=local(e),w=toWorld(l.x,l.y),h=hitZone(w.x,w.y);if(h)enter(h.site);else zoomAt(1.6,l.x,l.y);}}>
+  <svg ref={svg} className={`wv-svg${drag?.kind==='pan'?' panning':''}${fpOpen&&fpTool==='erase'?' fp-erase':fpOpen&&fpTool!=='select'?' fp-draw':''}`} width={size.w} height={size.h} onPointerDown={onBgDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onPointerLeave={onUp} onDoubleClick={e=>{const l=local(e),w=toWorld(l.x,l.y),h=hitZone(w.x,w.y);if(h)enter(h.site);else zoomAt(1.6,l.x,l.y);}}>
    <defs>
     <pattern id="wv-grass" width="24" height="24" patternUnits="userSpaceOnUse"><rect width="24" height="24" fill="#e4eedb"/><circle cx="6" cy="7" r="1" fill="#cfdfc2"/><circle cx="17" cy="16" r="1" fill="#cfdfc2"/></pattern>
     <pattern id="wv-water" width="40" height="16" patternUnits="userSpaceOnUse"><rect width="40" height="16" fill="#cfe5f2"/><path d="M0 8q10-5 20 0t20 0" fill="none" stroke="#b5d6ea" strokeWidth="1.5"/></pattern>
@@ -393,12 +393,12 @@ export default function WorldView(p:WorldViewProps){
    {!sum.devices&&<p className="wv-hint">Empty site. Select devices in the network map and assign them here, drag a device icon onto a room, or use Auto-assign.</p>}
    <footer><button onClick={()=>enter(selected)}>Enter building</button><button onClick={()=>openFloorStudio(selected,floor)}>Floor plan</button><button className="wv-primary" onClick={()=>p.onOpenSite(selected.id)}>{selected.kind==='datacenter'?'Open in Data Center':'Open in Network Builder'}</button></footer>
   </aside>}
-  {fpOpen&&focused&&!dev&&(()=>{const curFp=focused.floorPlans?.find(x=>x.floor===floor);const totalF=Math.max(1,focused.floors??1);
+  {fpOpen&&focused&&!dev&&(()=>{const curFp=focused.floorPlans?.find(x=>x.floor===floor);const totalF=Math.max(1,focused.floors??1);const floorRooms=zonesOnFloor(focused,floor).filter(z=>z.kind!=='yard');const fpDim=curFp?floorPlanBounds(curFp):undefined;
    return <aside className="wv-card wv-fp-panel" aria-label={`Floor plan studio: ${focused.name}`}>
     <header><i style={{background:focused.color??SITE_STYLE[focused.kind].color}}/><div><b>Floor plan · {focused.name}</b><small>Floor {floor} of {totalF} · 2D &amp; 3D synced</small></div>
      <button type="button" className="wv-fp-x" aria-label="Close floor plan studio" onClick={()=>{setFpOpen(false);setFpTool('select');}}>×</button></header>
     <div className="wv-fp-sec">
-     <div className="wv-fp-row"><b>Stories</b><button type="button" onClick={()=>{const nb=addFloorToSite(board,focused.id);const nf=totalF+1;change(nb,`Added Floor ${nf} to ${focused.name}`);setFloor(nf);}}>+ Add floor</button></div>
+     <div className="wv-fp-row"><b>Stories</b><div className="wv-fp-row-btns">{floor>1&&<button type="button" onClick={()=>{const r=copyFloorRooms(board,focused.id,1,floor);if(r.copied)change(r.board,`Copied ${r.copied} room${r.copied===1?'':'s'} from Floor 1 to Floor ${floor}`);else flash('No new Floor 1 rooms to copy.');}} title="Copy Floor 1 rooms and doors onto this floor (skips already-stacked shafts)">Copy F1 rooms</button>}<button type="button" onClick={()=>{const nb=addFloorToSite(board,focused.id);const nf=totalF+1;change(nb,`Added Floor ${nf} to ${focused.name}`);setFloor(nf);}}>+ Add floor</button></div></div>
      <div className="wv-fp-floors" role="radiogroup" aria-label="Building stories">{Array.from({length:totalF},(_,i)=>i+1).map(f=>{const hasImg=Boolean(focused.floorPlans?.some(q=>q.floor===f));
       return <button key={f} type="button" role="radio" aria-checked={f===floor} className={f===floor?'on':''} onClick={()=>{setFloor(f);setFpCalA(null);setFpCalB(null);}}>{f===1?'G':`F${f}`}{hasImg?' · ▣':''}</button>;})}</div>
      {floor>1&&<label className="wv-fp-check"><input type="checkbox" checked={fpOnion} onChange={e=>setFpOnion(e.target.checked)}/><span>Show Floor 1 outline &amp; shafts underneath (align floors)</span></label>}
@@ -408,12 +408,14 @@ export default function WorldView(p:WorldViewProps){
       <input ref={fpFileRef} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden aria-label="Upload floor plan image" onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void handleFloorUpload(f);}}/>
       <button type="button" className="wv-primary" onClick={()=>fpFileRef.current?.click()}>{curFp?'Replace image':'Upload floor image'}</button></div>
      {curFp?<div className="wv-fp-imgopts">
+      {fpDim&&<small className="wv-fp-dim">Calibrated size: {(fpDim.w/10).toFixed(1)} × {(fpDim.h/10).toFixed(1)} m ({Math.round(fpDim.w/3.048)} × {Math.round(fpDim.h/3.048)} ft)</small>}
       <label><span>Opacity {Math.round((curFp.opacity??0.65)*100)}%</span><input type="range" min={0.1} max={1} step={0.05} value={curFp.opacity??0.65} onChange={e=>change(updateFloorPlan(board,focused.id,floor,{opacity:Number(e.target.value)}),'Updated floor plan opacity')}/></label>
       <div className="wv-fp-nudge"><span>Align X / Y</span>
        <button type="button" onClick={()=>change(updateFloorPlan(board,focused.id,floor,{offsetX:(curFp.offsetX??0)-5}),'Shifted floor plan left')}>←</button>
        <button type="button" onClick={()=>change(updateFloorPlan(board,focused.id,floor,{offsetX:(curFp.offsetX??0)+5}),'Shifted floor plan right')}>→</button>
        <button type="button" onClick={()=>change(updateFloorPlan(board,focused.id,floor,{offsetY:(curFp.offsetY??0)-5}),'Shifted floor plan up')}>↑</button>
        <button type="button" onClick={()=>change(updateFloorPlan(board,focused.id,floor,{offsetY:(curFp.offsetY??0)+5}),'Shifted floor plan down')}>↓</button>
+       <button type="button" onClick={()=>change(updateFloorPlan(board,focused.id,floor,{offsetX:Math.max(0,Math.round((focused.w-(fpDim?.w??0))/2)),offsetY:Math.max(0,Math.round((focused.h-(fpDim?.h??0))/2))}),'Centered floor plan')}>Center</button>
        <button type="button" onClick={()=>change(updateFloorPlan(board,focused.id,floor,{visible:curFp.visible===false}),curFp.visible===false?'Shown floor plan':'Hidden floor plan')}>{curFp.visible===false?'Show':'Hide'}</button>
        <button type="button" className="wv-danger" onClick={()=>change(removeFloorPlan(board,focused.id,floor),`Removed Floor ${floor} blueprint`)}>Remove</button></div>
       <div className="wv-fp-scale">
@@ -451,6 +453,12 @@ export default function WorldView(p:WorldViewProps){
       <small>Drag across the floor to trace a structural wall (syncs to 3D &amp; Wi-Fi heatmap).</small></div>}
      {fpTool==='erase'&&<p className="wv-hint">Click any room, door, or wall on Floor {floor} to delete it.</p>}
     </div>
+    {floorRooms.length>0&&<details className="wv-fp-sec wv-fp-rooms"><summary><b>Rooms on Floor {floor}</b> ({floorRooms.length})</summary>
+     <ul className="wv-fp-roomlist">{floorRooms.map(z=><li key={z.id}>
+      <input key={`${z.id}:${z.name}`} type="text" aria-label={`Name of ${z.name}`} defaultValue={z.name} maxLength={60} onBlur={e=>{const v=e.target.value.trim();if(!v){e.target.value=z.name;return;}if(v!==z.name)change(updateRoom(board,focused.id,z.id,{name:v}),`Renamed room to ${v}`);}} onKeyDown={e=>{if(e.key==='Enter')(e.target as HTMLInputElement).blur();}}/>
+      <select aria-label={`Kind of ${z.name}`} value={z.kind} onChange={e=>change(updateRoom(board,focused.id,z.id,{kind:e.target.value as SiteZoneKind}),`Updated ${z.name} type`)}>{(['office','room','lobby','hall','mdf','idf','closet','restroom','row','power','cooling','noc','elevator','stairs','riser'] as SiteZoneKind[]).map(k=><option key={k} value={k}>{ZONE_STYLE[k].label}</option>)}</select>
+      <button type="button" className="wv-danger" aria-label={`Delete ${z.name}`} onClick={()=>change(deleteRoom(board,focused.id,z.id),`Removed ${z.name}`)}>×</button>
+     </li>)}</ul></details>}
     <footer><button type="button" onClick={()=>{setFpOpen(false);setFpTool('select');}}>Done</button><button type="button" className="wv-primary" onClick={()=>{setFpOpen(false);setFpTool('select');withViewTransition(()=>setMode3d(true));}}>View in 3D city</button></footer>
    </aside>;})()}
   {dev&&<aside className="wv-callout" aria-label={`${dev.name} details`}>

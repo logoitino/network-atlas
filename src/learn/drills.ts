@@ -32,9 +32,16 @@ export interface DrillQuestion{
  trap:string;
 }
 
-export interface DeckRecord{attempts:number;correct:number;streak:number;bestStreak:number}
+export interface DeckRecord{attempts:number;correct:number;streak:number;bestStreak:number;lastRep?:number}
 export type DrillProgress=Record<DrillDeckId,DeckRecord>;
 export type MasteryLevel='new'|'practicing'|'solid'|'mastered';
+export type DrillVendor='cisco'|'arista'|'juniper'|'aruba';
+export const DRILL_VENDORS:{id:DrillVendor;label:string}[]=[
+ {id:'cisco',label:'Cisco IOS'},
+ {id:'arista',label:'Arista EOS'},
+ {id:'juniper',label:'Junos'},
+ {id:'aruba',label:'Aruba AOS-CX'},
+];
 
 export const DRILL_DECKS:DrillDeck[]=[
  {id:'subnetting',title:'IPv4 Subnetting & CIDR',layer:'L3',summary:'Network IDs, broadcasts, usable host counts, prefix sizing & same-subnet checks.',lab:{label:'Practice subnetting on map',kind:'dayone',ref:'repair'}},
@@ -60,7 +67,7 @@ export const PROJECT_DRILL_DECKS:Record<'home'|'soho'|'branch'|'campus'|'datacen
 const DRILL_STORAGE_KEY='atlas.drills.v1';
 
 export function emptyDrillProgress():DrillProgress{
- return Object.fromEntries(DRILL_DECKS.map(d=>[d.id,{attempts:0,correct:0,streak:0,bestStreak:0}])) as DrillProgress;
+ return Object.fromEntries(DRILL_DECKS.map(d=>[d.id,{attempts:0,correct:0,streak:0,bestStreak:0,lastRep:0}])) as DrillProgress;
 }
 
 export function loadDrillProgress():DrillProgress{
@@ -70,7 +77,7 @@ export function loadDrillProgress():DrillProgress{
   if(!raw||typeof raw!=='object')return base;
   for(const d of DRILL_DECKS){
    const r=raw[d.id];
-   if(r&&typeof r.attempts==='number'&&typeof r.correct==='number')base[d.id]={attempts:Math.max(0,r.attempts),correct:Math.max(0,r.correct),streak:Math.max(0,r.streak??0),bestStreak:Math.max(0,r.bestStreak??0)};
+   if(r&&typeof r.attempts==='number'&&typeof r.correct==='number')base[d.id]={attempts:Math.max(0,r.attempts),correct:Math.max(0,r.correct),streak:Math.max(0,r.streak??0),bestStreak:Math.max(0,r.bestStreak??0),lastRep:Math.max(0,Math.floor(r.lastRep??0))};
   }
  }catch{/* ignore storage errors */}
  return base;
@@ -80,10 +87,80 @@ export function saveDrillProgress(p:DrillProgress):void{
  try{localStorage.setItem(DRILL_STORAGE_KEY,JSON.stringify(p));}catch{/* ignore private mode */}
 }
 
-export function recordDrillAttempt(p:DrillProgress,deck:DrillDeckId,ok:boolean):DrillProgress{
- const cur=p[deck]??{attempts:0,correct:0,streak:0,bestStreak:0};
+export function recordDrillAttempt(p:DrillProgress,deck:DrillDeckId,ok:boolean,rep?:number):DrillProgress{
+ const cur=p[deck]??{attempts:0,correct:0,streak:0,bestStreak:0,lastRep:0};
  const streak=ok?cur.streak+1:0;
- return {...p,[deck]:{attempts:cur.attempts+1,correct:cur.correct+(ok?1:0),streak,bestStreak:Math.max(cur.bestStreak,streak)}};
+ const lastRep=rep!==undefined?Math.max(0,Math.floor(rep)+1):(cur.lastRep??0)+1;
+ return {...p,[deck]:{attempts:cur.attempts+1,correct:cur.correct+(ok?1:0),streak,bestStreak:Math.max(cur.bestStreak,streak),lastRep}};
+}
+
+/** Pick the next deck for adaptive Mixed Review: prioritizes unmastered / lowest-accuracy decks while rotating cleanly. */
+export function pickMixedDeck(p:DrillProgress,step:number):DrillDeckId{
+ const scored=DRILL_DECKS.map((d,idx)=>{
+  const st=deckStats(p,d.id);
+  const weight=st.mastery==='new'?0:st.mastery==='practicing'?1:st.mastery==='solid'?2:3;
+  return {id:d.id,weight,accuracy:st.accuracy,attempts:st.attempts,idx};
+ }).sort((a,b)=>a.weight-b.weight||a.accuracy-b.accuracy||a.attempts-b.attempts||a.idx-b.idx);
+ // Rotate across the top 4 weakest decks (or all 8 once everything is mastered) so reps stay varied
+ const pool=scored.filter(x=>x.weight<3);
+ const active=pool.length>=2?pool.slice(0,Math.min(4,pool.length)):scored;
+ return active[Math.abs(Math.floor(step))%active.length].id;
+}
+
+/** Authentic vendor-specific CLI verification command for each (deck, mode = rep % 4, vendor). */
+const VENDOR_VERIFY:Record<DrillDeckId,Record<DrillVendor,[string,string,string,string]>>={
+ subnetting:{
+  cisco:['show ip interface brief  |  ip addr','show ip route connected','show ip arp  |  arp -a','show ip interface brief'],
+  arista:['show ip interface brief  |  ip addr','show ip route connected','show ip arp  |  arp -a','show ip interface brief'],
+  juniper:['show interfaces terse  |  ip addr','show route protocol direct','show arp  |  arp -a','show interfaces terse'],
+  aruba:['show ip interface brief  |  ip addr','show ip route connected','show arp  |  arp -a','show ip interface brief'],
+ },
+ vlans:{
+  cisco:['show interfaces trunk  |  show vlan brief','show interfaces trunk  |  show cdp neighbors detail','show ip interface brief  |  show ip route','show interfaces Gi1/0/5 switchport'],
+  arista:['show interfaces trunk  |  show vlan','show interfaces trunk  |  show lldp neighbors detail','show ip interface brief  |  show ip route','show interfaces Ethernet1 switchport'],
+  juniper:['show vlans  |  show ethernet-switching interfaces','show lldp neighbors detail  |  show vlans','show interfaces terse irb  |  show route','show ethernet-switching interfaces'],
+  aruba:['show vlan  |  show interface brief','show lldp neighbor-info detail  |  show vlan','show ip interface brief  |  show ip route','show interface 1/1/5'],
+ },
+ 'arp-l2':{
+  cisco:['show ip arp  |  arp -a','show ip route  |  ipconfig / ip route','show mac address-table  |  show ip arp','show mac address-table dynamic'],
+  arista:['show ip arp  |  arp -a','show ip route  |  ipconfig / ip route','show mac address-table  |  show ip arp','show mac address-table dynamic'],
+  juniper:['show arp  |  arp -a','show route  |  ipconfig / ip route','show ethernet-switching table  |  show arp','show ethernet-switching table'],
+  aruba:['show arp  |  arp -a','show ip route  |  ipconfig / ip route','show mac-address-table  |  show arp','show mac-address-table dynamic'],
+ },
+ routing:{
+  cisco:['show ip route','show ip route','show ip ospf neighbor  |  show ip ospf interface','show ip bgp  |  show ip bgp summary'],
+  arista:['show ip route','show ip route','show ip ospf neighbor  |  show ip ospf interface','show ip bgp  |  show ip bgp summary'],
+  juniper:['show route','show route','show ospf neighbor  |  show ospf interface','show bgp summary  |  show route protocol bgp'],
+  aruba:['show ip route','show ip route','show ip ospf neighbors  |  show ip ospf interface','show bgp all summary'],
+ },
+ redundancy:{
+  cisco:['show spanning-tree root  |  show spanning-tree summary','show spanning-tree interface Gi1/0/1 detail','show etherchannel summary','show standby brief  |  show vrrp brief'],
+  arista:['show spanning-tree root  |  show spanning-tree','show spanning-tree interface Ethernet1 detail','show port-channel summary','show vrrp brief  |  show ip virtual-router'],
+  juniper:['show spanning-tree bridge','show spanning-tree interface','show lacp interfaces','show vrrp summary'],
+  aruba:['show spanning-tree  |  show spanning-tree summary root','show spanning-tree detail','show lacp aggregates','show vrrp'],
+ },
+ services:{
+  cisco:['show ip dhcp binding  |  show running-config interface','show ip nat translations  |  show ip nat statistics','nslookup example.com  |  dig example.com','show ipv6 interface brief  |  show ipv6 neighbors'],
+  arista:['show ip dhcp relay  |  show running-config interface Vlan10','show ip nat translation','nslookup example.com  |  dig example.com','show ipv6 interface brief  |  show ipv6 neighbors'],
+  juniper:['show dhcp relay binding','show security nat source summary','nslookup example.com  |  dig example.com','show ipv6 neighbors  |  show interfaces terse'],
+  aruba:['show dhcp-relay  |  show running-config interface vlan 10','show ip route  |  show running-config','nslookup example.com  |  dig example.com','show ipv6 interface brief  |  show ipv6 neighbors'],
+ },
+ security:{
+  cisco:['show access-lists  |  show ip interface','show ip interface','show access-lists','show ip dhcp snooping  |  show ip arp inspection'],
+  arista:['show ip access-lists  |  show ip interface','show ip interface','show ip access-lists','show dhcp snooping  |  show arp inspection'],
+  juniper:['show firewall  |  show configuration firewall','show interfaces detail','show firewall','show dhcp-security binding'],
+  aruba:['show access-list all','show access-list hitcounts ip <name>','show access-list all','show dhcpv4-snooping  |  show arp inspection'],
+ },
+ 'physical-dc':{
+  cisco:['show interfaces transceiver detail','show port xcvr  |  show pon onu status','show power inline','show cable-diagnostics tdr interface <if>  |  show environment power'],
+  arista:['show interfaces transceiver detail','show port xcvr  |  show pon onu status','show poe','show interfaces phy detail  |  show environment power'],
+  juniper:['show interfaces diagnostics optics','show port xcvr  |  show pon onu status','show poe controller','show chassis environment'],
+  aruba:['show interface transceiver detail','show port xcvr  |  show pon onu status','show power-over-ethernet','show environment power-supply'],
+ },
+};
+
+export function verifyForVendor(deck:DrillDeckId,rep:number,vendor:DrillVendor):string{
+ return VENDOR_VERIFY[deck][vendor][Math.abs(Math.floor(rep))%4];
 }
 
 export function deckStats(p:DrillProgress,deck:DrillDeckId):DeckRecord&{accuracy:number;mastery:MasteryLevel}{
