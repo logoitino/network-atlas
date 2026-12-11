@@ -28,6 +28,7 @@ import './physical-hardware.css';
 import './builder-workflow.css';
 import {portProfile,type Hop} from './switching';
 import {RackScene,NetworkScene} from './RackScene';
+import {applyRackDrop} from './rackManipulation.ts';
 import {HoverTools,LiveManageDrawer,type HoverAnchor} from './LiveManage';
 import {deleteDevice} from './manage';
 import {deviceOnline,hardwareCoach,linkDetail,seatedPhrase} from './hardware';
@@ -2874,6 +2875,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       cableColorMode={cableMode} labels={labels3d} xray={xray} exerciseFocus={guideOpen&&exTask?.focus?{...exTask.focus,label:exTask.title,zoom:exZoom}:null} ghostCable={guideOpen?exTask?.ghost??null:null} heldCable={pendingCable?.from?{a:pendingCable.from,type:pendingCable.type}:null}
      />}</StoreView></>:<><StoreView store={poseStore}>{sp=><RackScene swapPose={sp} onPartDrag={onPartDrag3d} onPortHover={onPortHover3d} checkPath={checkPath3d} handTool={toolMode==='pan'||spacePan}
       board={board}
+      onPlace={(id,drop)=>{const result=applyRackDrop(board,id,drop);if(result.issue)return note(result.issue);const v=at(result.board,id);update(result.board,drop.rack?`Mounted ${v?.name} at U${drop.unit}. Connected cables follow its ports.`:`${v?.name} moved off-rack. Connected cables remain attached.`);}}
       highlight={highlight}
       selected={pick}
       onSelect={selectOnCanvas}

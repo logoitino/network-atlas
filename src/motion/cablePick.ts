@@ -7,8 +7,8 @@
      solid; Indicators = no runs — a coloured boot in each plugged port with a link dot, and a thin dashed run only for the
      hovered / selected cable. On-demand rendering is kept: tick() / focus() say when a frame is needed. */
 import * as T from 'three';
-import {hlTokens} from '../graphics/hlTokens';
-import {silhouetteGlow} from './glow';
+import {hlTokens} from '../graphics/hlTokens.ts';
+import {silhouetteGlow} from './glow.ts';
 import type {Cable3dMode} from '../cable3d';
 
 type Entry={id:string;mesh:T.Mesh;pts:T.Vector3[];curve:T.Curve<T.Vector3>;r:number;stub?:T.Group;stubSegs?:[T.Vector3,T.Vector3][]};
@@ -86,7 +86,7 @@ export function cableFx(root:T.Object3D,opts:CableFxOpts){
  const rebatch=()=>{for(const b of [...unbatched]){const srcs=b.userData.sources as T.Mesh[];if(srcs.some(s=>faded.has(s.userData.cableId)))continue;b.visible=true;for(const s of srcs)s.visible=false;unbatched.delete(b);}};
  return {obj:fx,glows:[pathG,failG,hov,sel],
   get hovered(){return hovered;},get selected(){return selected;},
-  invalidate(){list=null;if(selected&&!entry(selected))selected=undefined;hov.set(glowTarget(hovered),hovered);sel.set(glowTarget(selected),selected);applyCheck();place();syncDashes();},
+  invalidate(){list=null;if(selected&&!entry(selected))selected=undefined;hov.set(glowTarget(hovered),hovered);sel.set(glowTarget(selected),selected);sheath(selected);applyCheck();place();syncDashes();},
   /** Check my setup: glow the diagnosed path green and its failing cable red (null clears). True when something changed. */
   checkPath(c:{cables:string[];fail?:string}|null){const k=JSON.stringify(c??null);if(k===JSON.stringify(check))return false;check=c&&(c.cables.length||c.fail)?{cables:[...c.cables],...(c.fail?{fail:c.fail}:{})}:null;applyCheck();syncDashes();focusKey='';return true;},
   get check(){return check;},

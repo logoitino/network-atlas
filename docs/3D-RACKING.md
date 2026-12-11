@@ -1,0 +1,9 @@
+# Direct 3D racking
+
+The Data Center rack workspace supports grabbing a device body and dragging it to another U or rack. Move outside a rack face to stage it off-rack. The target outlines the entire device; green means it fits, red means the same rack rules used in 2D reject it. A release commits one undoable edit. Escape, pointer cancellation or losing window focus restores the original placement. A port press still operates the port, and removable parts keep their existing insertion-axis gestures. Drag empty space to orbit; the Hand tool pans.
+
+Connected data cables and actual console/power cords follow the device's sockets during the preview. Their saved endpoint records stay unchanged. Cable selection markers, traces and Indicators boots refresh with the new geometry. Unrelated cables retain batching. Illustrative automatic PSU lines are hidden for the moving device while actual service connections remain visible. Final placement stays seated at its U without a vertical settling animation that could separate cable ends from sockets.
+
+The opposite physical face now uses its own shared 2D panel specification for jacks, extras and printed legends in the rack workspace, Network Builder bench, detailed data hall and 360° inspector. World buildings open the appropriate workspace through the existing handoff. The hall overview selects a rack and opens its elevation; direct manipulation occurs in that elevation.
+
+Proof: `tests/rack-manipulation.test.ts` covers placement rules and connected endpoint preservation. `tests/panel-face-parity.test.ts` records front/rear texture lettering in map and inspector meshes. `tests/rackmanipulation.py` exercises live alignment, saving on release, collisions, Escape and cross-rack movement. Run after packaging with `scripts/run-browser-suite.sh rackmanipulation camera3d chassis cords`. Runtime browser proof is pending until that suite runs against this build.

@@ -985,15 +985,16 @@ function buildRack(c:Ctx,scale:'map'|'inspect'){
  const fans=spec.fans??FAN_COUNT[d.kind]??0;
  // The other face is drawn from panelSpec(d,{side}) so PSU/fan bays, console/mgmt/USB, ground lug, drive bays and
  // buttons line up with the 2D rear/front drawing and with deviceComponents().
- const other=panelSpec(d,{side:rearIO?'front':'rear'}),os=rearIO?front:rear;
- setLedNames(c,other);
+ const other=panelSpec(d,{side:rearIO?'front':'rear'}),os=rearIO?front:rear,oc={...c,spec:other};
+ setLedNames(oc,other);
  let psuK=0;
  for(const e of other.extras){
   const fan=e.kind==='module'&&/^FAN\s*(\d+)/i.exec(e.text??'');
-  if(fan)addFanTray(c,os,Number(fan[1]),e.x+e.w/2,e.w,e.h);
-  else addExtra(c,os,e,e.kind==='psu'?++psuK:0,psuBody);
+  if(fan)addFanTray(oc,os,Number(fan[1]),e.x+e.w/2,e.w,e.h);
+  else addExtra(oc,os,e,e.kind==='psu'?++psuK:0,psuBody);
  }
- for(const j of other.jacks)addJack(c,os,j,j.x+j.w/2,j.y+j.h/2,belowOf(other.jacks,j));
+ for(const j of other.jacks)addJack(oc,os,j,j.x+j.w/2,j.y+j.h/2,belowOf(other.jacks,j));
+ panelDecal(oc,os,scale);
  if(rearIO&&c.detail){
   const fs:Surface={o:V(0,0,zF-D*.3),u:V(1,0,0),v:V(0,-1,0),n:V(0,0,1),su:sx,sv:sy},span=260/Math.max(1,fans);
   for(let i=1;i<=fans;i++)addFanTray(c,fs,i,-130+(i-.5)*span,span-5,spec.h*.7);
@@ -1139,7 +1140,6 @@ export function panelMesh(d:Device,b:Board,scale:'map'|'inspect'):T.Group{
 /** Engraved face decal for a panel model: port numbers, LED legends, badge text, vent perforation, brand/model. */
 function panelDecal(c:Ctx,s:Surface,scale:'map'|'inspect'){
  const {spec,d}=c,face=s.n.z<0?'rear':'front';
- if(face==='rear'&&!/^rear/i.test(spec.view)&&spec.shape==='rack')return;
  const f:PortFrame={c:surfPoint(s,0,0,0),u:s.u.clone(),v:s.v.clone().negate(),n:s.n.clone(),w:spec.w*s.su,h:spec.h*s.sv,lift:.35*c.q};
  decal(c.root,`${d.kind}/${d.modelKey??'legacy'}|${modSig(d)}|${face}|${scale}`,f,scale==='map'?1024:2048,(g,W)=>{
   const k=W/spec.w,X=(x:number)=>(x+spec.w/2)*k,Y=(y:number)=>(y+spec.h/2)*k,font=(px:number,wt=600)=>`${wt} ${Math.max(6,px*k).toFixed(1)}px Arial, Helvetica, sans-serif`;
