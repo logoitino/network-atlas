@@ -13,7 +13,7 @@ import {CableGlyph,trayItems} from '../LiveGuideUI';
    One compact row; collapses to a 30 px bar so it never dominates the workspace. */
 export type TrayCategory={id:string;label:string;icon:ReactElement;match:(it:LibraryItem)=>boolean};
 const I=(d:string)=><svg viewBox="0 0 24 24" aria-hidden="true" className="tray-ico"><path d={d} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>;
-const META=/^(wedge|minipack|backpack|yosemite|tioga|grand-teton|grand-canyon|bryce|orv3|arista-7368|power-shelf|bbu)/;
+const META=/^(wedge|minipack|backpack|yosemite|tioga|grand-teton|grand-canyon|bryce|orv3|arista-7368|arista-7388|power-shelf|bbu)/;
 const isMeta=(it:LibraryItem)=>META.test(it.model.replace(/^reference:/,''))||/\b(meta|ocp|open compute|facebook)\b/i.test(`${it.brand} ${it.label}`);
 export const TRAY_CATEGORIES:TrayCategory[]=[
  {id:'switch',label:'Switches',icon:I('M3 9h18v6H3zM6 12h.01M9 12h.01M12 12h.01M15 12h.01M18 12h.01'),match:it=>it.kind==='switch'&&!isMeta(it)},

@@ -149,7 +149,7 @@ export function nextBreakoutLane(b:Board,head:Endpoint,type:CableType):number|un
 /** QSFP cage class of a slot (QSFP28 / QSFP56 / QSFP-DD), undefined for SFP/RJ-45/LC/legacy QSFP. */
 export function cageClass(d:Pick<Device,'kind'|'reference'|'modelKey'>,port:string):CageClass|undefined{const c=physicalPortForSlot(d,port)?.connector;return isCageClass(c)?c:undefined;}
 /** Seated optic; an unset QSFP cage on Meta/OCP gear holds its OCP duplex-LC default, older models keep the legacy 'SR' default so existing labs link as before. */
-export const portOptic=(d:Device,port:string):OpticKind=>{const set=d.optics?.[port];if(set)return set;if(physicalPortForSlot(d,port)?.connector==='PON')return 'GPON-ONT';const cls=cageClass(d,port);if(cls)return d.modelKey&&Object.hasOwn(META_SLOTS,d.modelKey)?DEFAULT_CAGE_OPTIC[cls]:'empty'; /* an unseated QSFP-family cage holds nothing — no implicit SFP "SR" (a QSFP cage takes an SFP only in a QSA) */
+export const portOptic=(d:Device,port:string):OpticKind=>{const set=d.optics?.[port];if(set)return set;if(physicalPortForSlot(d,port)?.connector==='PON')return d.modelKey==='ciena-3803-mtl'?'XGSPON-ONU':'GPON-ONT';const cls=cageClass(d,port);if(cls)return d.modelKey&&Object.hasOwn(META_SLOTS,d.modelKey)?DEFAULT_CAGE_OPTIC[cls]:'empty'; /* an unseated QSFP-family cage holds nothing — no implicit SFP "SR" (a QSFP cage takes an SFP only in a QSA) */
  const ph=physicalPortForSlot(d,port)?.connector;return ph==='SFP'||ph==='SFP+'||ph==='SFP28'||ph==='SFP56'?'empty':'SR'; /* SFP-family cages too: empty unless seated (boards seat explicitly: src/opticsSeat.ts) */};
 /** Optics a tech could seat in this cage for this cable, the currently seated one first if it fits. */
 export function opticChoicesFor(d:Device,port:string,type:CableType):QsfpOptic[]{
@@ -209,13 +209,40 @@ function dacProblem(d:Device,e:Endpoint):string{
  return optic==='DAC'?'':`${title(d,e)} has ${optic==='empty'?'an empty cage':`${optic} selected`}. Select DAC at both ends; the integrated twinax plugs take the place of optical modules.`;
 }
 
-/** GPON point-to-point (lab model of OLT port → splitter → ONT): one OLT optic and one ONT end on an OS2 SC/APC drop. */
-export const gponRole=(d:Device,p:string):'olt'|'ont'|undefined=>{const ph=physicalPortForSlot(d,p);if(ph?.connector==='PON')return 'ont';const o=portOptic(d,p);return o==='GPON-OLT'?'olt':o==='GPON-ONT'?'ont':undefined;};
+/** PON point-to-point (GPON G.984.2 or XGS-PON G.9807.1; OLT ↔ passive splitter ↔ ONU/ONT) on an OS2 SC/APC drop. */
+export const gponRole=(d:Device,p:string):'olt'|'ont'|undefined=>{
+ if(d.modelKey==='pon-splitter-1x32')return p==='Fo1'?'ont':'olt';
+ const ph=physicalPortForSlot(d,p);if(ph?.connector==='PON')return 'ont';
+ const o=portOptic(d,p);return o==='GPON-OLT'||o==='XGSPON-OLT'?'olt':o==='GPON-ONT'||o==='XGSPON-ONU'?'ont':undefined;
+};
+const ponGen=(d:Device,p:string):'xgs'|'gpon'|'passive'|undefined=>{
+ if(d.modelKey==='pon-splitter-1x32')return 'passive';
+ const o=portOptic(d,p);if(o==='XGSPON-OLT'||o==='XGSPON-ONU')return 'xgs';if(o==='GPON-OLT'||o==='GPON-ONT')return 'gpon';
+ return physicalPortForSlot(d,p)?.connector==='PON'?(d.modelKey==='ciena-3803-mtl'?'xgs':'gpon'):undefined;
+};
 function gponProblem(x:Device,a:Endpoint,y:Device,z:Endpoint,type?:CableType):string{
- if(type!=='os2-sc-apc')return `A GPON PON port only takes the provider's OS2 SC/APC simplex drop; ${CABLE_TYPES[type??'os2-lc-lc']?.label??'this cable'} does not fit SC/APC.`;
+ if(type!=='os2-sc-apc')return `A PON port only takes an OS2 SC/APC simplex drop; ${CABLE_TYPES[type??'os2-lc-lc']?.label??'this cable'} does not fit SC/APC.`;
  const ra=gponRole(x,a.port),rz=gponRole(y,z.port);
- for(const [d,e,r] of [[x,a,ra],[y,z,rz]] as const)if(!r)return `${title(d,e)} is ${endpointConnectorText(d,e.port)}: an SC/APC GPON drop needs a PON port or a GPON SFP (OLT/ONT) in an SFP cage.`;
- if(ra===rz)return ra==='olt'?'Two GPON OLT optics face each other: an OLT transmits 1490 nm and listens on 1310 nm, so it must meet an ONT.':'Two ONTs face each other: each transmits 1310 nm and listens on 1490 nm — connect one end to the provider OLT.';
+ for(const [d,e,r] of [[x,a,ra],[y,z,rz]] as const)if(!r)return `${title(d,e)} is ${endpointConnectorText(d,e.port)}: an SC/APC PON drop needs a PON port or a GPON / XGS-PON SFP (OLT/ONU) in an SFP/SFP+ cage.`;
+ if(ra===rz)return ra==='olt'?'Two PON OLT optics face each other: an OLT must meet a passive splitter trunk or an ONU/ONT.':'Two ONUs/ONTs face each other: connect one end to an OLT (or passive PON splitter branch).';
+ const ga=ponGen(x,a.port),gz=ponGen(y,z.port);
+ if(ga&&gz&&ga!=='passive'&&gz!=='passive'&&ga!==gz)return 'PON wavelength mismatch: GPON uses 1490/1310 nm while XGS-PON uses 1577/1270 nm — match GPON↔GPON or XGS-PON Micro-OLT (XGSPON-OLT)↔XGS-PON ONU.';
+ return '';
+}
+function ponProblem(b:Board,c:Cable,x:Device,y:Device):string{
+ const local=gponProblem(x,c.a,y,c.b,c.type);if(local)return local;
+ // Passive 1×32 PON splitter: check wavelength/role across Fo1 (trunk) ↔ branch ports against connected active peers.
+ for(const [spl,splPort,actDev,actEnd] of [[x,c.a.port,y,c.b],[y,c.b.port,x,c.a]] as const){
+  if(spl.modelKey!=='pon-splitter-1x32'||actDev.modelKey==='pon-splitter-1x32')continue;
+  for(const k of b.cables){
+   if(k.id===c.id)continue;
+   const onA=k.a.device===spl.id,onB=k.b.device===spl.id;if(!onA&&!onB)continue;
+   const sp=onA?k.a.port:k.b.port,peerEnd=onA?k.b:k.a;
+   if((splPort==='Fo1')===(sp==='Fo1'))continue; // opposite side of the splitter only
+   const peer=at(b,peerEnd.device);if(!peer||peer.modelKey==='pon-splitter-1x32')continue;
+   const pr=gponProblem(actDev,actEnd,peer,peerEnd,k.type??c.type);if(pr)return pr;
+  }
+ }
  return '';
 }
 /** Stacking family of a model (StackWise-480, StackWise-1T, Virtual Chassis …), from its rear stack ports. */
@@ -338,7 +365,7 @@ function fiberRun(b:Board,c:Cable):FiberRun{
    const d=at(b,end.device);
    if(d?.kind!=='patch'){result.active.push(end);break;}
    if(PATCH_SPEC[d.modelKey??'']?.cassettes?.length){result.cassette=true;break;} // LC → cassette → MPO trunk: structured path
-   const other=patchPartner(end.port);
+   const other=d.modelKey==='pon-splitter-1x32'?(end.port==='Fo1'?b.cables.map(k=>k.a.device===d.id?k.a.port:k.b.device===d.id?k.b.port:'').find(p=>p&&p!=='Fo1'):'Fo1'):patchPartner(end.port);
    if(!other){result.open.push(end);break;}
    const nextEnd={device:d.id,port:other},next=installedAt(b,nextEnd);
    if(!next){result.open.push(nextEnd);break;}
@@ -363,7 +390,7 @@ export function inspectCableCompatibility(b:Board,c:Cable,allowOpen=false):Cable
  if(isServiceCable(c.type))return result(`${CABLE_TYPES[c.type!].label} is a console/power cord: it belongs on board.serviceCables (service plane), not the data plane.`);
  // Duplex LC polarity: a straight (A-to-A) cord between two transceivers puts Tx on Tx — no light at either Rx.
  if(c.cordPolarity==='A-A'&&isLcFiber(c.type)&&x.kind!=='patch'&&y.kind!=='patch')return result('Duplex polarity A-to-A: transmit lands on transmit, so neither receiver sees light (Rx LOS). Use an A-to-B (crossed) duplex cord, or flip one uniboot connector.');
- if(c.type==='os2-sc-apc'||physicalPortForSlot(x,c.a.port)?.connector==='PON'||physicalPortForSlot(y,c.b.port)?.connector==='PON')return result(gponProblem(x,c.a,y,c.b,c.type),[c.a,c.b]);
+ if(c.type==='os2-sc-apc'||physicalPortForSlot(x,c.a.port)?.connector==='PON'||physicalPortForSlot(y,c.b.port)?.connector==='PON')return result(ponProblem(b,c,x,y),[c.a,c.b]);
  // Serial WAN: Smart Serial ports take only serial cables (and serial cables only Smart Serial ports); one end is DCE.
  {const sx=physicalPortForSlot(x,c.a.port)?.connector==='SmartSerial',sy=physicalPortForSlot(y,c.b.port)?.connector==='SmartSerial',st=isSerialCable(c.type);
   if(st||sx||sy){if(!st)return result(`${sx?title(x,c.a):title(y,c.b)} is a Smart Serial WAN port: use a serial cable (V.35 DTE↔DCE or a Smart Serial back-to-back cable).`);

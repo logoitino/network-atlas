@@ -14,7 +14,7 @@ export type FormFactor='SFP'|'SFP+'|'SFP28'|'SFP56'|'QSFP+'|'QSFP28'|'QSFP56'|'Q
 export type Fibre='OM3'|'OM4'|'OM5'|'OS2';
 export type OptConnector='LC duplex'|'LC simplex'|'SC'|'CS'|'SN'|'MPO-12'|'MPO-12 APC'|'MPO-16'|'MPO-16 APC'|'MPO-24'|'2×MPO-12'|'2×MPO-12 APC'|'2×LC duplex'|'RJ-45'|'twinax'|'AOC';
 export type Family='MMF'|'SMF'|'BiDi'|'coherent'|'DAC'|'ACC'|'AEC'|'AOC'|'copper';
-export type Fec='none'|'RS(528,514) KR4'|'RS(544,514) KP4'|'KP4 + inner FEC'|'cFEC'|'oFEC';
+export type Fec='none'|'RS(248,216)'|'RS(528,514) KR4'|'RS(544,514) KP4'|'KP4 + inner FEC'|'cFEC'|'oFEC';
 /** DOM alarm/warn thresholds [lowAlarm, lowWarn, highWarn, highAlarm] (SFF-8636 / CMIS pages; dBm, °C, V, mA). */
 export type Dom={tempC:[number,number,number,number];vcc:[number,number,number,number];txDbm?:[number,number,number,number];rxDbm?:[number,number,number,number];biasMa?:[number,number,number,number]};
 export type OpticType={id:string;speedG:number;ff:FormFactor[];standard:string;family:Family;
@@ -53,6 +53,8 @@ export const OPTIC_TYPES:Record<string,OpticType>=Object.fromEntries([
  T({id:'25G-DWDM-T',speedG:25,ff:['SFP28'],standard:'25G tunable DWDM SFP28',family:'SMF',lanes:{n:1,gbps:25.78,mod:'NRZ'},wavelengthsNm:[1550.12],reach:{OS2:40000},connector:'LC duplex',fec:'RS(528,514) KR4',powerW:2.5,dom:D_SM,engineKind:'DWDM25T',printed:'25G DWDM tunable',approx:true}),
  T({id:'GPON-OLT-B+',speedG:2.5,ff:['SFP'],standard:'ITU-T G.984.2 GPON OLT class B+',family:'SMF',lanes:{n:1,gbps:2.488,mod:'NRZ'},wavelengthsNm:[1490,1310],reach:{OS2:20000},connector:'SC',fec:'none',powerW:1.2,dom:D_SM,engineKind:'GPON-OLT',printed:'GPON OLT B+'}),
  T({id:'GPON-ONT-B+',speedG:2.5,ff:['SFP'],standard:'ITU-T G.984.2 GPON ONT class B+',family:'SMF',lanes:{n:1,gbps:1.244,mod:'NRZ'},wavelengthsNm:[1310,1490],reach:{OS2:20000},connector:'SC',fec:'none',powerW:1,dom:D_SM,engineKind:'GPON-ONT',printed:'GPON ONT B+'}),
+ T({id:'XGSPON-OLT-N1',speedG:10,ff:['SFP+'],standard:'ITU-T G.9807.1 XGS-PON Micro-OLT class N1',family:'SMF',lanes:{n:1,gbps:9.953,mod:'NRZ'},wavelengthsNm:[1577,1270],reach:{OS2:20000},connector:'SC',fec:'RS(248,216)',powerW:2.4,dom:D_SM,engineKind:'XGSPON-OLT',printed:'XGS-PON OLT N1'}),
+ T({id:'XGSPON-ONU-N1',speedG:10,ff:['SFP+'],standard:'ITU-T G.9807.1 XGS-PON ONU class N1',family:'SMF',lanes:{n:1,gbps:9.953,mod:'NRZ'},wavelengthsNm:[1270,1577],reach:{OS2:20000},connector:'SC',fec:'RS(248,216)',powerW:1.5,dom:D_SM,engineKind:'XGSPON-ONU',printed:'XGS-PON ONU N1'}),
  T({id:'100G-ER4-OCP',speedG:100,ff:['QSFP28'],standard:'100G 4WDM-40 (ER4)',family:'SMF',lanes:{n:4,gbps:25.78,mod:'NRZ'},wavelengthsNm:[1271,1291,1311,1331],reach:{OS2:40000},connector:'LC duplex',fec:'RS(528,514) KR4',powerW:4.5,dom:D_SM,engineKind:'4WDM40',printed:'100G 4WDM-40',approx:true}),
  // ── 1 / 10 / 25G (SFP family) ──
  T({id:'1000BASE-SX',speedG:1,ff:['SFP'],standard:'IEEE 802.3z 1000BASE-SX',family:'MMF',lanes:{n:1,gbps:1.25,mod:'NRZ'},wavelengthsNm:[850],reach:{OM3:550,OM4:550},reachVendor:{OM3:1000,OM4:1000},reachNote:'550 m is the IEEE figure (50 µm, 500 MHz·km); vendors (e.g. Cisco GLC-SX-MMD) quote up to 1 km on laser-optimised OM3/OM4',audit:'A148',connector:'LC duplex',fec:'none',powerW:1,dom:D_MM,engineKind:'SR',printed:'1000BASE-SX'}),

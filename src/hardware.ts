@@ -26,8 +26,10 @@ export const transceivers={
  ...Object.fromEntries((['T1G','T10G','BX25-U','BX25-D','CWDM10','CWDM25','DWDM10T','DWDM25T'] as const).map(k=>[k,{label:SFP_OPTICS[k].label,short:SFP_OPTICS[k].short,color:SFP_OPTICS[k].color,tab:SFP_OPTICS[k].tab}])) as Record<'T1G'|'T10G'|'BX25-U'|'BX25-D'|'CWDM10'|'CWDM25'|'DWDM10T'|'DWDM25T',{label:string;short:string;color:number;tab:number}>,
  'GPON-OLT':{label:SFP_OPTICS['GPON-OLT'].label,short:SFP_OPTICS['GPON-OLT'].short,color:SFP_OPTICS['GPON-OLT'].color,tab:SFP_OPTICS['GPON-OLT'].tab},
  'GPON-ONT':{label:SFP_OPTICS['GPON-ONT'].label,short:SFP_OPTICS['GPON-ONT'].short,color:SFP_OPTICS['GPON-ONT'].color,tab:SFP_OPTICS['GPON-ONT'].tab},
+ 'XGSPON-OLT':{label:SFP_OPTICS['XGSPON-OLT'].label,short:SFP_OPTICS['XGSPON-OLT'].short,color:SFP_OPTICS['XGSPON-OLT'].color,tab:SFP_OPTICS['XGSPON-OLT'].tab},
+ 'XGSPON-ONU':{label:SFP_OPTICS['XGSPON-ONU'].label,short:SFP_OPTICS['XGSPON-ONU'].short,color:SFP_OPTICS['XGSPON-ONU'].color,tab:SFP_OPTICS['XGSPON-ONU'].tab},
 };
-export type OpticKind='SR'|'LR'|'LX'|'ZX'|'ER'|'ZR'|'GPON-OLT'|'GPON-ONT'|'T1G'|'T10G'|'BX25-U'|'BX25-D'|'CWDM10'|'CWDM25'|'DWDM10T'|'DWDM25T'|'DAC'|'empty'|QsfpOptic;
+export type OpticKind='SR'|'LR'|'LX'|'ZX'|'ER'|'ZR'|'GPON-OLT'|'GPON-ONT'|'XGSPON-OLT'|'XGSPON-ONU'|'T1G'|'T10G'|'BX25-U'|'BX25-D'|'CWDM10'|'CWDM25'|'DWDM10T'|'DWDM25T'|'DAC'|'empty'|QsfpOptic;
 export const isOptic=(v:unknown):v is OpticKind=>typeof v==='string'&&Object.hasOwn(transceivers,v);
 
 export const hasDualPsu=(kind:Kind)=>kind==='switch'||kind==='router'||kind==='server'||kind==='firewall';
@@ -75,7 +77,7 @@ export function fanBays(d:Device):FanBay[]{
  return Array.from({length:n},(_,i)=>{const slot=i+1,h=d.hw?.fans?.find(x=>x.slot===slot),installed=h?h.installed:d.pulledFan!==slot,failed=Boolean(h?.failed);return {slot,installed,failed,ok:installed&&!failed};});
 }
 /** Units whose fans are fixed inside the chassis (or fanless): no field-replaceable fan trays (vendor hardware guides). */
-export const FIXED_FANS=new Set(['c9200l-24p-4x','fortigate-100f','ex2300-48p','cx6100-48g','fs-148f-poe','ms120-48lp','mx68','r660','udm-pro-max','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-pro-aggregation','usw-pro-24-poe','udm-pro','unvr','unvr-pro','usw-lite-16-poe','usw-flex-25g-8-poe','usw-lite-8-poe','arista-710p-16p','ucg-ultra','ucg-max','udr7','ux7','opengear-cm8148','pdu-1u-c13c19','pdu-1u-nema']);
+export const FIXED_FANS=new Set(['c9200l-24p-4x','fortigate-100f','ex2300-48p','cx6100-48g','fs-148f-poe','ms120-48lp','mx68','r660','udm-pro-max','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-pro-aggregation','usw-pro-24-poe','udm-pro','unvr','unvr-pro','usw-lite-16-poe','usw-flex-25g-8-poe','usw-lite-8-poe','arista-710p-16p','ucg-ultra','ucg-max','udr7','ux7','opengear-cm8148','zpe-nodegrid-t48r','ciena-3803-mtl','pon-splitter-1x32','fap-ose-4u','pdu-1u-c13c19','pdu-1u-nema']);
 const fanTrayCount=(d:Device)=>{if(FIXED_FANS.has(d.modelKey??''))return 0;const f=(panelSpec(d) as {fans?:number}).fans;return f??(d.kind==='switch'?3:d.kind==='server'?4:d.kind==='router'?4:2);};
 /** Legacy two-bay view (PSU 1 / PSU 2 working). */
 export const psuPair=(d:Device):[boolean,boolean]=>{if(!d.hw?.psus)return d.psus?[Boolean(d.psus[0]),Boolean(d.psus[1])]:[true,true];const b=psuBays(d);return [Boolean(b[0]?.ok),Boolean(b[1]?.ok)];};
@@ -218,7 +220,7 @@ export function opticsForPort(d:Device,port:string):OpticKind[]{
  if(c!=='SFP'&&c!=='SFP+'&&c!=='SFP28'&&c!=='SFP56')return [];
  // SR/LR run at any rate the cage supports; LX/ZX are 1G-only, ER/ZR 10G-only.
  const rates=physicalPortForSlot(d,port)?.opticalRates??[];
- const fixed=(['LX','ZX','ER','ZR','CWDM10','CWDM25','DWDM10T','DWDM25T','BX25-U','BX25-D','T1G','T10G','GPON-OLT','GPON-ONT'] as const).filter(o=>SFP_OPTICS[o].rates.some(r=>rates.includes(r)));
+ const fixed=(['LX','ZX','ER','ZR','CWDM10','CWDM25','DWDM10T','DWDM25T','BX25-U','BX25-D','T1G','T10G','GPON-OLT','GPON-ONT','XGSPON-OLT','XGSPON-ONU'] as const).filter(o=>SFP_OPTICS[o].rates.some(r=>rates.includes(r)));
  return ['SR','LR',...fixed,'DAC','empty'];
 }
 

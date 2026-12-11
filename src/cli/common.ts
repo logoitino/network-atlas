@@ -36,13 +36,13 @@ const FLAVOR_MEMO=new Map<string,Flavor>();
 export function flavorOf(d:Device):Flavor{const k=`${d.modelKey??''}|${d.reference??''}|${d.kind}`;let f=FLAVOR_MEMO.get(k);if(f===undefined){f=flavorOfRaw(d);FLAVOR_MEMO.set(k,f);}return f;}
 function flavorOfRaw(d:Device):Flavor{
  const m=modelKey(d),r=String(d.reference??'');
- if(/^opengear/.test(m))return 'opengear';
+ if(/^opengear|^zpe-nodegrid/.test(m))return 'opengear';
  if(/^(wedge|minipack|backpack)/.test(m))return 'fboss';
  if(/^(sn\d|nvidia-sn|spectrum)/i.test(m))return 'nvue';
  if(/^(q\d{4}|qm\d|quantum|gb\d+-nvswitch)/i.test(m))return 'nvos';
  if(/^(ms\d|mr\d|mg\d|mv\d|mx(6[4-8]|75|8[45]|95|105|250|450)\b)/.test(m))return 'meraki';
  if(r.startsWith('nexus')||/^(n9k|nexus)/.test(m))return 'nxos';
- if(r.startsWith('qfx')||/^(ex|qfx|mx|srx)\d/.test(m))return 'junos';
+ if(r.startsWith('qfx')||/^(ex|qfx|mx|srx|ptx)\d/.test(m))return 'junos';
  if(/7368|arista|^dcs-/.test(m))return 'eos';
  if(/^cx-?\d/.test(m)||r.startsWith('cx-'))return 'aruba';
  if(/^(fortigate|fg-|fs-\d)/.test(m))return 'fortios';
@@ -51,7 +51,7 @@ function flavorOfRaw(d:Device):Flavor{
  if(/^(udm|ucg|udr|uxg|usg|usw|ux\d|ux7|unvr|uck|express)/i.test(m))return 'unifi';
  if(d.kind==='ap')return 'ap';
  if(/^(archer|deco)/.test(m))return 'webui';
- if(/^nokia-g|ont/.test(m))return 'none';
+ if(/^nokia-g|ont|ciena-3803|ciena-rls|ciena-waveserver|polatis-/.test(m))return 'none';
  if(d.kind==='switch'||d.kind==='router'||d.kind==='firewall')return 'ios';
  return 'host';
 }

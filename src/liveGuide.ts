@@ -153,10 +153,11 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
   return {ok:false,reason:`${CABLE_TYPES[type].label} is a ${type.startsWith('pwr-')?'power cord: it plugs a PSU inlet (Pwr n) into a rack PDU outlet':'console cable: it runs from the device console jack (RJ-45 or USB console) to a terminal-server serial port or a laptop USB'}. Use the device's Anatomy panel (console port / PSU inlet) to patch it.`};}
  if(type==='os2-sc-apc'){
   if(conn==='PON')return {ok:true,reason:''};
-  if(conn==='SFP'||conn==='SFP+'||conn==='SFP28'){const cur=portOptic(d,e.port);return {ok:true,reason:'',optic:cur==='GPON-OLT'||cur==='GPON-ONT'?undefined:'GPON-OLT',choices:['GPON-OLT','GPON-ONT']};}
-  return {ok:false,reason:`An OS2 SC/APC GPON drop plugs into a PON port or a GPON SFP; ${name} is ${conn??'a different port'}.`};
+  if(conn==='SFP'||conn==='SFP+'||conn==='SFP28'){const cur=portOptic(d,e.port),xgs=d.modelKey==='ciena-8112';const isPon=cur==='GPON-OLT'||cur==='GPON-ONT'||cur==='XGSPON-OLT'||cur==='XGSPON-ONU';
+   return {ok:true,reason:'',optic:isPon?undefined:(xgs?'XGSPON-OLT':'GPON-OLT'),choices:conn==='SFP'?['GPON-OLT','GPON-ONT']:['XGSPON-OLT','XGSPON-ONU','GPON-OLT','GPON-ONT']};}
+  return {ok:false,reason:`An OS2 SC/APC PON drop plugs into a PON port or a GPON / XGS-PON SFP; ${name} is ${conn??'a different port'}.`};
  }
- if(conn==='PON')return {ok:false,reason:`${name} is a GPON PON port (SC/APC): use the OS2 SC/APC simplex drop.`};
+ if(conn==='PON')return {ok:false,reason:`${name} is a PON port (SC/APC): use the OS2 SC/APC simplex drop.`};
  if(type==='serial-v35'||type==='serial-ss-2626x')return conn==='SmartSerial'?{ok:true,reason:''}:{ok:false,reason:`A ${CABLE_TYPES[type].label} plugs only into a Smart Serial WAN port (NIM-2T / NIM-4T); ${name} is ${conn??'a different port'}.`};
  if(conn==='SmartSerial')return {ok:false,reason:`${name} is a Smart Serial WAN port: use a serial cable (V.35 DTE↔DCE or a Smart Serial back-to-back cable).`};
  if(type==='stack-cable')return conn==='STACK'?{ok:true,reason:''}:{ok:false,reason:`A stacking cable plugs only into a dedicated rear stack port; ${name} is ${conn??'a different port'}.`};
@@ -205,7 +206,18 @@ export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType):{board?:
  const ea=acceptsCable(b,a,type),ez=acceptsCable(b,z,type);
  if(!ea.ok)return {reason:ea.reason,seated:[]};if(!ez.ok)return {reason:ez.reason,seated:[]};
  const seated:string[]=[];let next=b;
- if(type==='os2-sc-apc'&&ea.choices&&ez.choices){ea.optic=portOptic(at(b,a.device)!,a.port)==='GPON-OLT'?undefined:'GPON-OLT';ez.optic=portOptic(at(b,z.device)!,z.port)==='GPON-ONT'?undefined:'GPON-ONT';ea.choices=undefined;ez.choices=undefined;}
+ if(type==='os2-sc-apc'){
+  const da=at(b,a.device)!,dz=at(b,z.device)!;
+  const xgsEnd=(d:Device,p:string)=>d.modelKey==='ciena-3803-mtl'||d.modelKey==='ciena-8112'||portOptic(d,p)==='XGSPON-OLT'||portOptic(d,p)==='XGSPON-ONU';
+  const xgs=xgsEnd(da,a.port)||xgsEnd(dz,z.port);
+  if(ea.choices&&ez.choices){
+   const olt:OpticKind=xgs?'XGSPON-OLT':'GPON-OLT',ont:OpticKind=xgs?'XGSPON-ONU':'GPON-ONT';
+   ea.optic=portOptic(da,a.port)===olt?undefined:olt;ez.optic=portOptic(dz,z.port)===ont?undefined:ont;ea.choices=undefined;ez.choices=undefined;
+  }else if(xgs){
+   if(ea.choices&&ea.optic==='GPON-OLT'&&ea.choices.includes('XGSPON-OLT'))ea.optic='XGSPON-OLT';
+   if(ez.choices&&ez.optic==='GPON-OLT'&&ez.choices.includes('XGSPON-OLT'))ez.optic='XGSPON-OLT';
+  }
+ }
  // QSFP cage ↔ SFP port over one duplex LC: the QSFP end takes a QSA28 adapter carrying the same SFP optic (port then runs 25G).
  if(ea.choices&&ez.choices){const qa=(ea.choices as string[]).filter(o=>qsaInner(o)),qz=(ez.choices as string[]).filter(o=>qsaInner(o));
   const sfpA=!(ea.choices as string[]).some(o=>isQsfpOptic(o)),sfpZ=!(ez.choices as string[]).some(o=>isQsfpOptic(o));

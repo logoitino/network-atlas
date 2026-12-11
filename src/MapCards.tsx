@@ -15,7 +15,7 @@ import {deviceRole} from './roles';
 /** v33: the Model list only offers swaps of the same form and role (a laptop never lists towers or cameras). */
 function sameFormModels(d:Device){if(d.kind==='switch'||d.kind==='router'||d.kind==='firewall')return applianceModels[d.kind];let cur='',role='';try{cur=panelSpec(d).shape;role=deviceRole(d);}catch{return applianceModels[d.kind];}
  // same product family too: a console server or an AI compute tray is not a swap for a general-purpose server (QA37 HW-4)
- const fam=(k:string)=>/^opengear/.test(k)?'console':/^gb300|^q3400|^sn5600/.test(k)?'ai':/^(yosemite|tioga|grand-teton|bryce)/.test(k)?'ocp':'general',curFam=fam(d.modelKey||applianceModels[d.kind][0].key);
+ const fam=(k:string)=>/^opengear|^zpe-nodegrid/.test(k)?'console':/^gb300|^q3400|^sn5600/.test(k)?'ai':/^(yosemite|tioga|grand-teton|bryce)/.test(k)?'ocp':'general',curFam=fam(d.modelKey||applianceModels[d.kind][0].key);
  return applianceModels[d.kind].filter(m=>{if(m.key===(d.modelKey||applianceModels[d.kind][0].key))return true;if(fam(m.key)!==curFam)return false;try{const t={...d,modelKey:m.key,reference:undefined};return panelSpec(t).shape===cur&&deviceRole(t)===role;}catch{return true;}});}
 import {portProfile} from './switching';
 import {SwitchProfileEditor} from './PortSettings';

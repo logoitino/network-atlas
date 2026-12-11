@@ -44,6 +44,15 @@ export function cableFor(d:Device,slot:string):{type:CableType;peer:string;port:
   return;
  }
  if(d.kind==='patch'){
+  if(physicalPortForSlot(d,slot)?.connector==='PON'){
+   const olt={...make('switch',1),id:'o',name:'OLT',modelKey:'ciena-8112' as Device['modelKey']} as Device;
+   const onu={...make('switch',2),id:'u',name:'ONU',modelKey:'ciena-3803-mtl' as Device['modelKey']} as Device;
+   const branch=slot==='Fo1'?'Fo2':slot;
+   let b:Board={...blank(),devices:[{...d},olt,onu]};
+   const r1=plugCable(b,{device:'o',port:'Fo1'},{device:'dut',port:'Fo1'},'os2-sc-apc');if(!r1.board)return;b=r1.board;
+   const r2=plugCable(b,{device:'dut',port:branch},{device:'u',port:'Fo1'},'os2-sc-apc');
+   return r2.board&&r2.board.cables.every(c=>carrier(r2.board!,c))?{type:'os2-sc-apc',peer:'switch/ciena-8112 + ciena-3803-mtl',port:'Fo1'}:undefined;
+  }
   // A passive panel only has carrier end to end: optic → this adapter → paired adapter → optic.
   const partner=patchPartner(slot)!,cu=slot.startsWith('Cu'),far=cu?'Cu1':'Fo1';
   const a={...make('switch',1),id:'a',name:'A'} as Device,z={...make('switch',2),id:'z',name:'Z'} as Device;

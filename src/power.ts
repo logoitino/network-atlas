@@ -36,6 +36,15 @@ export const POWER:Record<string,PowerProfile>={
  'minipack':P(1300,2000,4,1500,'ac',true),'minipack2':P(1600,2600,4,2000,'ac',true),'backpack':P(2200,3400,4,2000,'ac',true),'arista-7368x4':P(1100,2000,4,1900,'ac',true),
  'yosemite-v3':P(500,800,0,0,'busbar',true),'tioga-pass':P(300,500,0,0,'busbar',true),'grand-teton':P(7000,10500,0,0,'busbar',true),'bryce-canyon':P(600,1000,0,0,'busbar',true),
  'orv3-power-shelf':P(0,0,6,3000,'none',true),'orv3-bbu-shelf':P(0,0,0,0,'none',true),
+ 'ciena-8112':P(210,400,2,650,'ac',true),'ciena-3803-mtl':P(9,15,0,0,'adapter',true),'pon-splitter-1x32':P(0,0,0,0,'none'),
+ 'ciena-rls':P(450,900,2,1200,'ac',true),'ciena-waveserver-5':P(750,1400,2,1600,'ac',true),
+ 'wedge400c':P(420,850,2,1500,'ac',true),'arista-7060dx4-32':P(380,760,2,1100,'ac',true),'minipack3':P(1500,2800,4,3000,'ac',true),
+ 'arista-7388x5':P(1800,3600,4,3000,'ac',true),'arista-7808r3':P(4800,9200,8,3000,'ac',true),
+ 'zpe-nodegrid-t48r':P(30,55,2,100,'ac',true),'qfx10002-72q':P(650,1100,2,1600,'ac',true),'mx304':P(600,1200,2,1600,'ac',true),
+ 'srx1500':P(110,220,2,400,'ac',true),'asr9902':P(450,850,2,1200,'ac',true),'asr9001':P(320,550,2,750,'ac',true),
+ 'c9800-40':P(150,350,2,750,'ac',true),'c9500-32c':P(350,750,2,1600,'ac',true),'arista-720xp-48txh':P(180,1900,2,1050,'ac',true),
+ 'arista-7010tx-48':P(48,85,2,150,'ac',true),'arista-7050sx3-48yc8':P(195,390,2,500,'ac',true),'arista-7304x3':P(1600,3200,4,3000,'ac',true),
+ 'ptx10008':P(4200,8800,6,5500,'ac',true),'cisco-8808':P(4800,9600,8,4800,'ac',true),'polatis-7000n':P(90,150,2,200,'ac',true),'fap-ose-4u':P(0,0,0,0,'none'),
 };
 /* One fact, one source: overlay the datasheet figures from specs/ onto POWER. PoE switches are skipped on purpose — their
    datasheet "max" is often the system draw without the PoE load, which the POWER max includes. Fields a spec lists as
@@ -47,7 +56,7 @@ for(const [k,p] of Object.entries(POWER)){
 }
 export const KIND_MODEL:Record<Device['kind'],string>={switch:'c9300-48p',router:'c8300-2n2s-4t2x',server:'r760',firewall:'fpr-1140',patch:'cch-01u',workstation:'precision-5680',ap:'cw9166i',phone:'cp-8841',power:'orv3-power-shelf'};
 /** Models whose PSU is internal and fixed (not field-replaceable, no hot-swap bays). */
-export const FIXED_PSU=new Set(['udr7','ex2300-48p','cx6100-48g','opengear-cm8148','fpr-1140','udm-pro-max','usw-pro-aggregation','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-lite-16-poe','unvr','unvr-pro']);
+export const FIXED_PSU=new Set(['udr7','ex2300-48p','cx6100-48g','opengear-cm8148','zpe-nodegrid-t48r','ciena-3803-mtl','fpr-1140','udm-pro-max','usw-pro-aggregation','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-lite-16-poe','unvr','unvr-pro']);
 /** Default PSU part number per model (datasheet). */
 export const PSU_PID:Record<string,string>={'c9200l-24p-4x':'PWR-C5-600WAC','c9200-48p':'PWR-C6-1KWAC','c9300-48p':'PWR-C1-715WAC-P','c9300x-48hx':'PWR-C1-1900WAC-P'};
 export const powerProfile=(d:Pick<Device,'kind'|'reference'|'modelKey'>):PowerProfile=>POWER[d.reference??d.modelKey??KIND_MODEL[d.kind]]??POWER[KIND_MODEL[d.kind]];

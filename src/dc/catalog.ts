@@ -311,6 +311,8 @@ export const OPTICS:Record<string,OpticSpec>=Object.fromEntries([
  O('qsfpdd-400g-aoc','QSFP-DD',400,'400G AOC','OM4','twinax',QSFP_OPTICS.AOC400.reachM,850,8,0,{simKey:'AOC400',approx:true}),
  O('sfp-gpon-olt-bplus','SFP',1,'GPON OLT class B+','OS2','SC' as never,20000,1490,1.2,28,{simKey:'GPON-OLT',notes:'ITU-T G.984.2: 2.488G down / 1.244G up, 20 km, 28 dB budget.'}),
  O('sfp-gpon-ont-bplus','SFP',1,'GPON ONT class B+','OS2','SC' as never,20000,1310,1,28,{simKey:'GPON-ONT',notes:'ONT/ONU optic (built into the ONT or an SFP stick).'}),
+ O('sfpp-xgspon-olt-n1','SFP+',10,'XGS-PON Micro-OLT class N1','OS2','SC' as never,20000,1577,2.4,29,{simKey:'XGSPON-OLT',notes:'ITU-T G.9807.1: 10G symmetrical XGS-PON Micro-OLT SFP+, Tx 1577 nm / Rx 1270 nm, 29 dB budget.'}),
+ O('sfpp-xgspon-onu-n1','SFP+',10,'XGS-PON ONU class N1','OS2','SC' as never,20000,1270,1.5,29,{simKey:'XGSPON-ONU',notes:'ITU-T G.9807.1: 10G symmetrical XGS-PON ONU optic, Tx 1270 nm / Rx 1577 nm.'}),
  O('sfp-1g-zx','SFP',1,'1000BASE-ZX','OS2','LC',70000,1550,1.5,24,{simKey:'ZX',approx:true,notes:'Industry ZX; not an IEEE PMD.'}),
  O('qsfp28-100g-bidi','QSFP28',100,'100G-SR1.2 BiDi','OM4','LC',100,850,3.5,1.9,{simKey:'BIDI100',approx:true}),
  O('qsfp28-100g-swdm4','QSFP28',100,'100G-SWDM4','OM5','LC',150,850,3.5,1.9,{approx:true}),

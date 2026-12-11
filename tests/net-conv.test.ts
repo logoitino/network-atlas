@@ -27,8 +27,8 @@ test('HSRP: default hold 10 s vs tuned 1/3 s; preempt brings the active back on 
 
 test('MLAG: the survivor keeps forwarding at once; a reloading peer holds its MLAG ports down for reload-delay',async()=>{
  const {newLab:nl}=await import('./scenario-net-kit.ts');void nl;
- const L=newLab();place(L,'switch','A','arista-7050sx3-48yc8');place(L,'switch','B','arista-7050sx3-48yc8');cable(L,'a','Cu47','b','Cu47');
- for(const id of ['a','b'])dev(L,id).net={ifaces:{Cu47:{channelGroup:{id:1000,mode:'active'}}},eos:{mlag:{domain:'M1',peerLink:'Port-Channel1000',reloadDelay:240}}} as never;
+ const L=newLab();place(L,'switch','A','arista-7050sx3-48yc8');place(L,'switch','B','arista-7050sx3-48yc8');cable(L,'a','Fo49','b','Fo49','qsfp28-dac');
+ for(const id of ['a','b'])dev(L,id).net={ifaces:{Fo49:{channelGroup:{id:1000,mode:'active'}}},eos:{mlag:{domain:'M1',peerLink:'Port-Channel1000',reloadDelay:240}}} as never;
  const m=convergenceOf(L.b).find(x=>x.kind==='mlag')!;assert.ok(m.failoverMs<1000);assert.equal(m.recoverMs,240000);
  const r=(createNetRuntime() as NetRuntimeX).fail(L.b,m.active,{recoverAfterS:10});assert.ok(r.timeline.some(t=>t.tMs===250000&&/reload-delay over/.test(t.event)));});
 

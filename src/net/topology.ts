@@ -63,7 +63,7 @@ export type Flavor='ios'|'nxos'|'junos'|'eos'|'fboss'|'host';
 /** Vendor OS by model (mirrors src/cli flavorOf). */
 export function flavorOf(d:Device):Flavor{const m=String(d.modelKey??''),r=String(d.reference??'');
  if(/^(wedge|minipack|backpack)/.test(m))return 'fboss';if(r.startsWith('nexus')||/^(n9k|nexus)/.test(m))return 'nxos';
- if(r.startsWith('qfx')||/^(ex|qfx|mx|srx)\d/.test(m))return 'junos';if(/7368|arista|^dcs-/.test(m))return 'eos';
+ if(r.startsWith('qfx')||/^(ex|qfx|mx|srx|ptx)\d/.test(m))return 'junos';if(/7368|arista|^dcs-/.test(m))return 'eos';
  return d.kind==='switch'||d.kind==='router'||d.kind==='firewall'?'ios':'host';}
 /** FBOSS, Junos and NX-OS route natively; IOS/EOS switches need `ip routing`. */
 export const isRouterDev=(d:Device)=>d.kind==='router'||d.kind==='firewall'||(d.kind==='switch'&&(!!d.net?.ipRouting||['fboss','junos','nxos'].includes(flavorOf(d))));
@@ -329,6 +329,7 @@ function* buildLinksSteps(b:Board):Generator<string,Link[],void>{
      else if(rm&&lane!==undefined){const k=Number(rm[1]);const l2=remapLane(lane,ci.lcPerCassette,trunkType(cur),nearType??ci.type,ci.type);if(l2!==lane)remapped=true;other=`Fo${(k-1)*ci.lcPerCassette+l2}`;crossed.push({d,kind:'cassette'});lane=undefined;}
      else{ok=false;break;}}
     else if(isMpoAdapter(d)){other=mpoPartner(end.port);crossed.push({d,kind:'mpo'});}
+    else if(d.modelKey==='pon-splitter-1x32'){other=end.port==='Fo1'?b.cables.map(x=>x.a.device===d.id?x.a.port:x.b.device===d.id?x.b.port:'').find(p=>p&&p!=='Fo1'):'Fo1';crossed.push({d,kind:'lc'});}
     // A patch panel joins each adapter to its through-run partner (Fo1↔Fo2, Fo3↔Fo4 …), not to any other port.
     else{other=patchPartner(end.port)??ports(d).find(p=>p!==end.port);crossed.push({d,kind:'lc'});}
     const cand=I.byEnd.get(d.id+'|'+other),next=cand&&cand!==cur?cand:b.cables.find(x=>x!==cur&&((x.a.device===d.id&&x.a.port===other)||(x.b.device===d.id&&x.b.port===other)));

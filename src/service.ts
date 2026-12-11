@@ -29,7 +29,7 @@ export const PDU_MODELS:Record<string,{outlets:{conn:'C13'|'C19'|'5-15R'|'L6-30R
  'pdu-1u-nema':{outlets:[{conn:'5-15R',n:8,maxW:1440},{conn:'L6-30R',n:2,maxW:4990}],volts:120,inputW:5760,ratedW:7200,note:'Basic 1U power distribution: 8 × NEMA 5-15R (120 V 15 A) and 2 × NEMA L6-30R (208 V 30 A) receptacles (illustrative).'},
 };
 export const isPdu=(d:Pick<Device,'modelKey'>|undefined)=>Boolean(d?.modelKey&&PDU_MODELS[d.modelKey]);
-export const isTerminalServer=(d:Pick<Device,'modelKey'>|undefined)=>d?.modelKey==='opengear-cm8148';
+export const isTerminalServer=(d:Pick<Device,'modelKey'>|undefined)=>d?.modelKey==='opengear-cm8148'||d?.modelKey==='zpe-nodegrid-t48r';
 export const SERIAL_PORTS=48;
 /** Feed (A/B) of a PDU: from its name ("PDU-A", "… B feed") or rack position, default A. */
 export const pduFeed=(d:Pick<Device,'name'>&{zeroU?:Device['zeroU']})=>d.zeroU?(d.zeroU.side==='left'?'A':'B'):/(^|[^a-z])b([^a-z]|$)|feed\s*b|-b$/i.test(d.name)?'B':'A';
