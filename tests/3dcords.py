@@ -41,6 +41,7 @@ with sync_playwright() as p:
     page.reload()
     page.wait_for_selector('main.builder')
     page.wait_for_function("ids => { const b=JSON.parse(localStorage.getItem('network-atlas-builder-v1')||'null'); return b?.devices.length===ids.length && ids.every(id=>b.devices.some(d=>d.id===id)); }", arg=[d['id'] for d in board['devices']])
+    assert lab.board()['serviceCables'][0]['lengthM'] == 2.4, 'reload lost the measured console-cord length'
     lab.tools(False)
     lab.view('3d')
     page.wait_for_function('Boolean(window.__atlas3dPorts)')
@@ -79,6 +80,12 @@ with sync_playwright() as p:
     expect(card).to_contain_text('Connected')
     page.keyboard.press('Escape')
     expect(card).to_have_count(0)
+    page.reload()
+    page.wait_for_selector('main.builder')
+    restored = lab.board()['serviceCables'][0]
+    assert restored['id'] == original['id']
+    assert restored['label'] == 'Console lead'
+    assert restored['lengthM'] == 2.4, 'reload lost the reconnected cord length'
     assert not lab.errors, lab.errors
     browser.close()
 print('3D console: socket picks select cord, unplug carries far end, reconnect stays service-only: passed')

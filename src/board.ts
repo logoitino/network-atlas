@@ -235,7 +235,7 @@ function parseBoardRaw(raw:string):Board{
  if(Array.isArray(j.serviceCables)){const sv:Cable[]=[];
   for(const c of j.serviceCables.slice(0,4000)){if(!c||!id(c.id)||ids.has(c.id)||!c.a||!c.b||(c.media!=='console'&&c.media!=='power')||!cableTypeIsValid(c.type))continue;
    const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y||!servicePort(x,c.a.port)||!servicePort(y,c.b.port))continue;
-   ids.add(c.id);sv.push({id:c.id,a:{device:c.a.device,port:c.a.port},b:{device:c.b.device,port:c.b.port},media:c.media,type:c.type,...(int(c.createdAt,0,8.64e15)?{createdAt:c.createdAt}:{})});}
+   ids.add(c.id);sv.push({id:c.id,a:{device:c.a.device,port:c.a.port},b:{device:c.b.device,port:c.b.port},media:c.media,type:c.type,...(int(c.createdAt,0,8.64e15)?{createdAt:c.createdAt}:{}),...(typeof c.label==='string'&&c.label.length>0&&c.label.length<=80?{label:c.label}:{}),...(typeof c.lengthM==='number'&&Number.isFinite(c.lengthM)&&c.lengthM>0&&c.lengthM<=200000?{lengthM:Math.round(c.lengthM*10)/10}:{}),...(Array.isArray(c.routeVia)&&c.routeVia.length<=8&&c.routeVia.every((x:unknown)=>typeof x==='string'&&x.length>0&&x.length<=120)?{routeVia:[...c.routeVia] as string[]}:{}),...(typeof c.jacket==='string'&&/^#[0-9a-f]{6}$/i.test(c.jacket)?{jacket:c.jacket}:{})});}
   if(sv.length)b.serviceCables=sv;}
  if(Array.isArray(j.sites)){const sites:Site[]=[],sid=new Set<string>();const num=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<1e7;
   for(const x of j.sites.slice(0,200)){if(!x||typeof x.id!=='string'||!x.id||x.id.length>80||sid.has(x.id)||typeof x.name!=='string'||!SITE_KINDS.includes(x.kind)||![x.x,x.y,x.w,x.h].every(num)||x.w<=0||x.h<=0)fail(`Invalid site ${JSON.stringify(x?.name??x?.id)}.`);sid.add(x.id);
