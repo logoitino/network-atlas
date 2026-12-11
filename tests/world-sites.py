@@ -24,6 +24,9 @@ with sync_playwright() as p:
  assert plate('Smith House').get_attribute('aria-label')==f'Smith House · {n(HOME)} devices',plate('Smith House').get_attribute('aria-label')
  assert plate('DC-East').get_attribute('aria-label')==f'DC-East · {n(DC)} devices'
  assert 'Outline of the' in (plate('DC-East').get_attribute('data-outline') or '')
+ # Unassigned devices stay hidden in World by default until the user ticks "Show unassigned"
+ assert page.locator('.w3d-outside').count()==0,'unassigned devices hidden in World until opted in'
+ page.locator('.wv-unassigned-toggle input[type="checkbox"]').check();page.wait_for_timeout(400)
  out=page.locator('.w3d-outside');assert out.is_visible() and out.get_attribute('aria-label')=='Outside any building · 1 device',out.get_attribute('aria-label')
  assert page.locator('.w3d-wan').count()>=2 and re.match(r'^(Fibre|Copper) WAN · \d+ links?$',page.locator('.w3d-wan').first.inner_text())
  # 2. hover a building: its outline is emphasised and its devices are listed

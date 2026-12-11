@@ -11,6 +11,7 @@ import {MIN_K,MAX_K,PANEL,fitView,sitesBounds} from './viewMath.ts';
 import {BANDS,WALL_DB,heatmap,rssiColor,rssiLabel,signalAt,siteInfra,siteWarnings,type Band,type Material,type SiteInfra,type WhatIf,type Wall} from './infra.ts';
 import {SITE_STYLE,ZONE_STYLE,addSite,connectSiteToIsp,freeSpot,siteCode,assignToSite,autoAssignSites,cityPlan,deleteSite,devicesIn,interSiteCables,layoutWorld,siteSummary,updateSite,zoneGroup,zonesOnFloor} from './sites.ts';
 import {addFloorToSite,addOpening,addRoom,addSiteWall,attachFloorPlan,calibrateScale,compressFloorImage,deleteOpening,deleteRoom,deleteSiteWall,feetToMeters,floorPlanBounds,removeFloorPlan,stampVerticalCore,updateFloorPlan} from './floorplan.ts';
+import {visibleOutsideDevices} from './siteFrames.ts';
 
 export type Health='ok'|'warn'|'bad';
 export type WorldViewProps={board:Board;onChange:(b:Board,msg:string)=>void;onOpenDevice:(id:string)=>void;onOpenSite:(siteId:string)=>void;selectedDevice?:string;health?:(siteId:string)=>Health;/** Top reasons behind the health colour (first 3 are shown in the dot tooltip and the site card). */healthDetail?:(siteId:string)=>string[];/** Start in the 3D city (lazy-loaded). */initial3D?:boolean;onModeChange?:(in3D:boolean)=>void};
@@ -38,6 +39,8 @@ const clamp=(v:number,a:number,b:number)=>Math.min(b,Math.max(a,v));
 
 export {placeDevices} from './place.ts';
 import {placeDevices} from './place.ts';
+/** Remember the "Show unassigned devices" checkbox across World ↔ Builder hops within the session (off by default on load). */
+let savedShowUnassigned=false;
 
 export default function WorldView(p:WorldViewProps){
  const {board}=p,sites=board.sites??[];
@@ -57,6 +60,8 @@ export default function WorldView(p:WorldViewProps){
  const [query,setQuery]=useState('');
  const [addKind,setAddKind]=useState<SiteKind>('home');
  const [mode3d,setMode3d]=useState(()=>Boolean(p.initial3D)||Boolean(worldReturn.get())); // back from the Builder: reopen the 3D city inside that building
+ const [showUnassigned,setShowUnassignedState]=useState(()=>savedShowUnassigned);
+ const setShowUnassigned=(v:boolean)=>{savedShowUnassigned=v;setShowUnassignedState(v);};
  const [toast,setToast]=useState('');
  const [hintDone,setHintDone]=useState(false);
  const [ov,setOv]=useState({wifi:false,cabling:false,power:false,whatif:false});
@@ -83,7 +88,11 @@ export default function WorldView(p:WorldViewProps){
  useEffect(()=>{const el=stage.current;if(!el)return;const ro=new ResizeObserver(()=>{const r=el.getBoundingClientRect();if(r.width>0&&r.height>0)setSize({w:Math.max(320,r.width),h:Math.max(200,r.height),measured:true});});ro.observe(el);return ()=>ro.disconnect();},[mode3d]);
  const plan=useMemo(()=>cityPlan(board),[board]);
  const fitRect=useCallback((r:Rect,_margin=1,inset=0):View=>{void _margin;return fitView(r,size,inset);},[size]);
- const allRect=useMemo<Rect>(()=>sitesBounds(sites)??(plan.bounds.w>0?plan.bounds:{x:-500,y:-300,w:1000,h:600}),[sites,plan]);
+ const sitesRect=useMemo<Rect>(()=>sitesBounds(sites)??(plan.bounds.w>0?plan.bounds:{x:-500,y:-300,w:1000,h:600}),[sites,plan]);
+ const outsideDevs=useMemo(()=>visibleOutsideDevices(board,showUnassigned),[board,showUnassigned]);
+ const outsidePad=useMemo(()=>{if(!outsideDevs.length)return undefined;const cols=Math.min(8,Math.max(1,outsideDevs.length)),rows=Math.ceil(outsideDevs.length/cols),cell=44,padX=20,padY=34;
+  return {x:sitesRect.x,y:sitesRect.y+sitesRect.h+46,w:Math.max(220,cols*cell+padX*2),h:rows*cell+padY+18,cols,cell,padX,padY};},[outsideDevs.length,sitesRect]);
+ const allRect=useMemo<Rect>(()=>{if(!outsidePad)return sitesRect;const x0=Math.min(sitesRect.x,outsidePad.x),y0=Math.min(sitesRect.y,outsidePad.y),x1=Math.max(sitesRect.x+sitesRect.w,outsidePad.x+outsidePad.w),y1=Math.max(sitesRect.y+sitesRect.h,outsidePad.y+outsidePad.h);return {x:x0,y:y0,w:x1-x0,h:y1-y0};},[sitesRect,outsidePad]);
  const animateTo=useCallback((t:View)=>{cancelAnimationFrame(anim.current);const s=viewRef.current;
   if(reduced()){setView(t);return;}
   const t0=performance.now(),dur=520,lk0=Math.log(s.k),lk1=Math.log(t.k);
@@ -202,7 +211,8 @@ export default function WorldView(p:WorldViewProps){
     const walls=drag.edge==='move'?s.walls:s.walls?.map(w=>({...w,x1:Math.round(w.x1*sx*10)/10,y1:Math.round(w.y1*sy*10)/10,x2:Math.round(w.x2*sx*10)/10,y2:Math.round(w.y2*sy*10)/10}));
     change(updateSite(board,s.id,{x:Math.round(r.x),y:Math.round(r.y),w:Math.round(r.w),h:Math.round(r.h),...(zones?{zones}:{}),...(openings?{openings}:{}),...(walls?{walls}:{})}),drag.edge==='move'?`Moved ${s.name}`:`Resized ${s.name} to ${(r.w/10).toFixed(0)} × ${(r.h/10).toFixed(0)} m`);}}
   if(drag?.kind==='device'&&drag.moved&&preview&&'dev' in preview){const hit=hitZone(preview.x,preview.y),d=board.devices.find(x=>x.id===drag.id);
-   if(hit&&d){const nb=assignToSite(board,[d.id],hit.site.id,hit.zone?.id);change(nb,`${d.name} → ${hit.site.name}${hit.zone?` · ${hit.zone.name}`:''}`);}}
+   if(hit&&d){if(hit.zone){change(assignToSite(board,[d.id],hit.site.id,hit.zone.id),`${d.name} → ${hit.site.name} · ${hit.zone.name}`);}
+    else{const r=moveDeviceToSite(board,d.id,hit.site.id);change(r.board,r.message||`${d.name} → ${hit.site.name}`);}}}
   setDrag(undefined);setPreview(undefined);setHoverZone(undefined);};
 
  const addNew=(kind:SiteKind=addKind)=>{fitMode.current=false;const c=toWorld((size.w-(selSite?PANEL:0))/2,size.h/2);const st=SITE_STYLE[kind];const n=sites.filter(x=>x.kind===kind).length+1;
@@ -287,8 +297,9 @@ export default function WorldView(p:WorldViewProps){
  const floors=focused?.floors??1;
 
  if(mode3d)return <div className="world-view wv-3d" ref={wrap}>
-  <div className="wv-toolbar"><div className="wv-seg"><button onClick={()=>withViewTransition(()=>setMode3d(false))}>2D map</button><button className="on" aria-pressed>3D city</button></div><span className="wv-level">{sites.length} site{sites.length===1?'':'s'} · scroll toward a building to see inside</span></div>
-  <Guard3D onFail={()=>setTimeout(()=>setMode3d(false),1500)}><Suspense fallback={<div className="wv-loading">Loading 3D city…</div>}><World3D board={board} onChange={p.onChange} onOpenDevice={p.onOpenDevice} onOpenSite={p.onOpenSite} selectedDevice={selDev} health={p.health} healthDetail={p.healthDetail} onEditFloorPlan={(sid,fl)=>{const s=siteById(sid);setMode3d(false);if(s)setTimeout(()=>openFloorStudio(s,fl??1),40);}}/></Suspense></Guard3D>
+  <div className="wv-toolbar"><div className="wv-seg"><button onClick={()=>withViewTransition(()=>setMode3d(false))}>2D map</button><button className="on" aria-pressed>3D city</button></div><span className="wv-level">{sites.length} site{sites.length===1?'':'s'} · scroll toward a building to see inside</span>
+   <label className="wv-unassigned-toggle" title="Show devices that are not assigned to any building yet"><input type="checkbox" checked={showUnassigned} onChange={e=>setShowUnassigned(e.target.checked)}/><span>Show unassigned{unassigned?` (${unassigned})`:''}</span></label></div>
+  <Guard3D onFail={()=>setTimeout(()=>setMode3d(false),1500)}><Suspense fallback={<div className="wv-loading">Loading 3D city…</div>}><World3D board={board} onChange={p.onChange} onOpenDevice={p.onOpenDevice} onOpenSite={p.onOpenSite} selectedDevice={selDev} health={p.health} healthDetail={p.healthDetail} showUnassigned={showUnassigned} onEditFloorPlan={(sid,fl)=>{const s=siteById(sid);setMode3d(false);if(s)setTimeout(()=>openFloorStudio(s,fl??1),40);}}/></Suspense></Guard3D>
  </div>;
 
  return <div className="world-view" ref={wrap} tabIndex={0} onKeyDown={onKey} aria-label="World view: networks as places">
@@ -307,6 +318,7 @@ export default function WorldView(p:WorldViewProps){
     <button className="wv-danger" onClick={()=>{change(deleteSite(board,selected.id),`Deleted site ${selected.name} (its devices stay on the board, unassigned)`);setSelSite(undefined);setFocus(undefined);}} title="Delete site (devices are kept, unassigned)">Delete</button>
    </div>}
    <div className="wv-group wv-right">
+    <label className="wv-unassigned-toggle" title="Show devices that are not assigned to any building yet"><input type="checkbox" checked={showUnassigned} onChange={e=>setShowUnassigned(e.target.checked)}/><span>Show unassigned{unassigned?` (${unassigned})`:''}</span></label>
     <div className="wv-search"><input type="search" placeholder="Search sites" aria-label="Search sites" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&matches[0]){enter(matches[0]);setQuery('');}}}/>
      {matches.length>0&&<ul className="wv-results">{matches.slice(0,8).map(s=><li key={s.id}><button onClick={()=>{enter(s);setQuery('');}}><i style={{background:s.color??SITE_STYLE[s.kind].color}}/>{s.name}<small>{SITE_STYLE[s.kind].label}</small></button></li>)}</ul>}</div>
     <button onClick={()=>{const b=autoAssignSites(board);change(b,`Auto-assigned devices into ${b.sites?.length??0} sites`);}} title="Infer sites from the topology (groups split at ISP/WAN nodes)" disabled={!unassigned}>Auto-assign{unassigned?` (${unassigned})`:''}</button>
@@ -333,6 +345,19 @@ export default function WorldView(p:WorldViewProps){
     {wan.map(l=>{const a=siteById(l.a),b=siteById(l.b);if(!a||!b)return null;const ax=a.x+a.w/2,ay=a.y+a.h/2,bx=b.x+b.w/2,by=b.y+b.h/2,mx=(ax+bx)/2,my=(ay+by)/2-Math.hypot(bx-ax,by-ay)*0.12;
      return <g key={l.a+l.b} className="wv-wan"><path d={`M${ax} ${ay}Q${mx} ${my} ${bx} ${by}`} fill="none" stroke="#fff" strokeWidth={9*px} strokeLinecap="round"/><path d={`M${ax} ${ay}Q${mx} ${my} ${bx} ${by}`} fill="none" stroke={l.fibre?'#eab308':'#0369a1'} strokeWidth={4.5*px} strokeLinecap="round" strokeDasharray={l.fibre?undefined:`${10*px} ${6*px}`}><title>{`${a.name} ↔ ${b.name}: ${l.n} ${l.fibre?'fibre':'copper'} WAN link${l.n>1?'s':''}`}</title></path></g>;})}
     {siteLayers}
+    {outsidePad&&<g className="wv-outside-pad" aria-label={`Unassigned devices (${outsideDevs.length})`}>
+     <rect x={outsidePad.x} y={outsidePad.y} width={outsidePad.w} height={outsidePad.h} rx={10} fill="rgba(148,163,184,.14)" stroke="#64748b" strokeWidth={2*px} strokeDasharray={`${8*px} ${5*px}`}/>
+     <text x={outsidePad.x+12} y={outsidePad.y+20} fontSize={Math.max(12,13*px)} fontWeight={700} fill="#475569">{`Outside any building · ${outsideDevs.length} device${outsideDevs.length===1?'':'s'} (drag onto a building)`}</text>
+     {outsideDevs.map((od,idx)=>{const col=idx%outsidePad.cols,row=Math.floor(idx/outsidePad.cols);
+      const q=preview&&'dev' in preview&&preview.dev===od.id?preview:{x:outsidePad.x+outsidePad.padX+(col+0.5)*outsidePad.cell,y:outsidePad.y+outsidePad.padY+(row+0.5)*outsidePad.cell};
+      const rs=roleStyle(od,board),r=Math.min(12*px,14),isSel=od.id===selDev;
+      return <g key={od.id} className={`wv-dev wv-outside-dev${isSel?' sel':''}`} transform={`translate(${q.x},${q.y})`} onPointerDown={e=>{e.stopPropagation();if(e.button!==0)return;setSelDev(od.id);const w=toWorld(local(e).x,local(e).y);setDrag({kind:'device',id:od.id,sx:e.clientX,sy:e.clientY,x:w.x,y:w.y,moved:false});}}>
+       {isSel&&<circle r={r*1.6} fill="none" stroke="#17a35f" strokeWidth={2*px}/>}
+       <rect x={-r} y={-r} width={2*r} height={2*r} rx={r*0.35} fill={rs.color} stroke="#fff" strokeWidth={1.5*px}/>
+       <path d={rs.icon} transform={`translate(${-r*0.72},${-r*0.72}) scale(${r*1.44/24})`} fill="none" stroke={rs.ink} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round"/>
+       <title>{`${od.name} · ${rs.label} (unassigned — drag onto a building)`}</title>
+      </g>;})}
+    </g>}
     {preview&&'dev' in preview&&<circle cx={preview.x} cy={preview.y} r={12*px} fill="#17a35f" opacity={.5}/>}
    </g>
    <g className="wv-labels" pointerEvents="none">{labels.filter(l=>!(l as {key?:string}).key?.startsWith('l'))}</g>

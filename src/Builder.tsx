@@ -115,6 +115,8 @@ import WorldView from './world/WorldView';
 import {WorldCrumb,SiteFrames} from './world/WorldCrumb';
 import './world/world.css';
 import {devicesIn,importAsSiteDetailed,assignToSite} from './world/sites';
+import {moveDeviceToSite} from './world/grouping';
+import {assignDeviceByDrop,computeSiteFrames,siteFrameAtPoint,type SiteFrameGeom} from './world/siteFrames';
 import {siteWarnings} from './world/infra';
 import {DcHall3D} from './dc/DcHall3D';
 import './dc/dc.css';
@@ -417,14 +419,34 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const lead=g.group.find(mm=>mm.id===g.id)!,ddx=snap.x-lead.x,ddy=snap.y-lead.y;
   const pos=new Map(g.group.map(mm=>[mm.id,[mm.x+ddx,mm.y+ddy]]));const roots=new Set(g.group.map(mm=>mm.id));const next=new Map<string,{x:number;y:number}>();
   for(const v of board.devices){const r=v.stackOn?stackRoot(board,v).id:v.id;const to=pos.get(r);if(roots.has(r)&&to)next.set(v.id,{x:Math.round(Math.max(MIN_X,Math.min(MAX_X,to[0]))),y:Math.round(Math.max(MIN_Y,Math.min(MAX_Y,to[1])))});}
-  dragPosRef.current=next;dragDomMove(next);}
+  dragPosRef.current=next;dragDomMove(next);
+  if(view==='network'&&siteFramesRef.current.length){const lp=next.get(g.id);const hit=lp?siteFrameAtPoint(siteFramesRef.current,lp.x,lp.y)?.site.id??'':'';setDragSiteId(cur=>cur===hit?cur:hit);}}
  /** Drop: write the board once. The lifted copy stays on the drag layer while React commits the new positions under it
   (originals stay hidden), and is removed two frames later — so the commit render and the map repaint land in
   separate frames instead of one long drop frame. */
- function commitDrag(){if(dragRaf.current){cancelAnimationFrame(dragRaf.current);dragRaf.current=0;dragStep();}const m=dragPosRef.current;dragPosRef.current=null;if(!m){dragDomEnd();setDragPos(null);return;}
+ function commitDrag(){if(dragRaf.current){cancelAnimationFrame(dragRaf.current);dragRaf.current=0;dragStep();}const m=dragPosRef.current;dragPosRef.current=null;setDragSiteId('');if(!m){dragDomEnd();setDragPos(null);return;}
   const st=dragDom.current;if(st)st.ending=true;
-  {const moved=[...m].filter(([id,q])=>{const d=at(board,id);return d&&!d.stackOn&&(d.x!==q.x||d.y!==q.y);});if(moved.length){note(moved.length===1?`Moved ${at(board,moved[0][0])?.name}.`:`Moved ${moved.length} devices.`);setMoveUndo(u=>({n:(u?.n??0)+1,label:moved.length===1?at(board,moved[0][0])?.name??'device':`${moved.length} devices`}));}} /* the history entry is named after the move, not the selection */
-  setBoard(old=>({...old,devices:old.devices.map(d=>{const q=m.get(d.id);return q&&(q.x!==d.x||q.y!==d.y)?{...d,x:q.x,y:q.y}:d;})}));setDragPos(null);
+  const moved=[...m].filter(([id,q])=>{const d=at(board,id);return d&&!d.stackOn&&(d.x!==q.x||d.y!==q.y);});
+  // Drop inside a building outline in Network Builder assigns the device (and any stacked children) to that building immediately.
+  const dropAssigns:Map<string,string>=new Map();
+  if(view==='network'&&siteFramesRef.current.length){
+   for(const [id,q] of moved){const d=at(board,id),hit=siteFrameAtPoint(siteFramesRef.current,q.x,q.y);
+    if(d&&hit&&d.site!==hit.site.id)dropAssigns.set(id,hit.site.id);}
+  }
+  if(moved.length){
+   const assignList=[...dropAssigns];
+   const aMsg=assignList.length===1?`Assigned ${at(board,assignList[0][0])?.name} to ${board.sites?.find(s=>s.id===assignList[0][1])?.name} (synced to World).`:assignList.length>1?`Assigned ${assignList.length} devices to buildings (synced to World).`:'';
+   note(aMsg||(moved.length===1?`Moved ${at(board,moved[0][0])?.name}.`:`Moved ${moved.length} devices.`));
+   setMoveUndo(u=>({n:(u?.n??0)+1,label:moved.length===1?at(board,moved[0][0])?.name??'device':`${moved.length} devices`}));
+  } /* the history entry is named after the move, not the selection */
+  setBoard(old=>{
+   let next:Board={...old,devices:old.devices.map(d=>{const q=m.get(d.id);return q&&(q.x!==d.x||q.y!==d.y)?{...d,x:q.x,y:q.y}:d;})};
+   for(const [id,sid] of dropAssigns){
+    next=assignDeviceByDrop(next,id,sid).board;
+    for(const child of next.devices)if(child.stackOn&&stackRoot(next,child).id===id&&child.site!==sid)next=assignDeviceByDrop(next,child.id,sid).board;
+   }
+   return next;
+  });setDragPos(null);
   if(st)requestAnimationFrame(()=>requestAnimationFrame(()=>{if(dragDom.current===st)dragDomEnd();}));else dragDomEnd();}
  const [traceFull,setTraceFull]=useState(false),dcTraceOverlay=useRef<SVGGElement>(null);
  // Data Center: cords run in front of the gear, but the cable layer sits under the rack faces; mirror the traced / walkthrough runs on top (display only).
@@ -1543,7 +1565,11 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     if(side){x.rack=r.id;x.unit=1;x.zeroU={side};x.name=`PDU ${side==="left"?"A":"B"}${board.devices.filter(v=>v.zeroU?.side===side).length+1}`;}}
    else if(deviceUnits(x)){for(let u=r.units-deviceUnits(x)+1;u>=1;u--){if(!mountIssue(board,x,r.id,u)&&!depthFit(x,r).refuse){x.rack=r.id;x.unit=u;break;}}}}
   if(view==='dc'&&pos){const slot=rackSlotAt(x,pos.x,pos.y,board);if(typeof slot==='string')note(slot);else if(slot){x.rack=slot.rack;x.unit=slot.unit;if(slot.shelf){x.shelfU=shelfUnitsFor(x);}if(slot.side){x.zeroU={side:slot.side};x.name=`PDU ${slot.side==='left'?'A':'B'}${board.devices.filter(v=>v.zeroU?.side===slot.side).length+1}`;}}}
-  update({...board,devices:[...board.devices,x]},`${familyOf(x)==='ios-rt'?'Router interfaces start shut down, as on real IOS-XE — use no shutdown (Config tab or CLI). ':''}Added ${x.name}${x.rack?` in ${board.racks.find(r=>r.id===x.rack)?.name} ${x.zeroU?`0U in the ${x.zeroU.side==='left'?'left rear channel (feed A)':'right rear channel (feed B)'}`:x.shelfU?`at U${x.unit}, standing on the shelf below (keep its vents clear)`:`at U${x.unit}`}`:''}. ${board.devices.length?'Drag from one of its port dots to another device to cable it.':'Add a second device, then drag between port dots to cable them.'}`);
+  // Assign automatically to the building outline dropped into (or the active World building when clicking + Add inside one)
+  const targetSite=view==='network'&&(board.sites?.length??0)>0?(pos?siteFrameAtPoint(siteFramesRef.current,x.x,x.y)?.site:(() => {const sid=worldReturn.get()?.siteId??activePlace?.siteId;return sid?board.sites?.find(s=>s.id===sid):undefined;})()):undefined;
+  let nextBoard:Board={...board,devices:[...board.devices,x]};
+  if(targetSite)nextBoard=assignDeviceByDrop(nextBoard,x.id,targetSite.id).board;
+  update(nextBoard,`${familyOf(x)==='ios-rt'?'Router interfaces start shut down, as on real IOS-XE — use no shutdown (Config tab or CLI). ':''}Added ${x.name}${targetSite?` in ${targetSite.name} (synced to World)`:''}${x.rack?` in ${board.racks.find(r=>r.id===x.rack)?.name} ${x.zeroU?`0U in the ${x.zeroU.side==='left'?'left rear channel (feed A)':'right rear channel (feed B)'}`:x.shelfU?`at U${x.unit}, standing on the shelf below (keep its vents clear)`:`at U${x.unit}`}`:''}. ${board.devices.length?'Drag from one of its port dots to another device to cable it.':'Add a second device, then drag between port dots to cable them.'}`);
   setPick(x.id);setConfigPort('');setChassisOpen(false);setPlacement('');setUnit('1');setFocus(null);
   // v33 (B9): the new device is selected, brought into view if it landed off-screen, and pulses once
   if(!pos&&view==='network'){setSettle(x.id);const w=BASE_W/cam2d.zoom,h=BASE_H/cam2d.zoom,ps=panelSpec(x);
@@ -2269,9 +2295,13 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  // v37 UX-14: phones let device names grow further when the map is zoomed out, so they stay ≥ ~11 px
  const lblCap=mapSize.w>0&&mapSize.w<=600?3.6:2.7;
  const mapS=kScale>1.5?1.5/kScale:kScale<.95?Math.min(lblCap,1/kScale):1;
- const siteSig=board.sites?.length?`${board.sites.map(x=>`${x.id}:${x.name}`).join('|')}#${board.devices.map(d=>`${d.id}@${Math.round(d.x)},${Math.round(d.y)}:${d.site??''}:${d.kind}:${d.stackOn??''}`).join(';')}`:'';
+ const siteSig=board.sites?.length?`${board.sites.map(x=>`${x.id}:${x.name}:${x.color??''}:${x.kind}`).join('|')}#${board.devices.map(d=>`${d.id}:${d.name}@${Math.round(d.x)},${Math.round(d.y)}:${d.site??''}:${d.kind}:${d.stackOn??''}`).join(';')}`:'';
+ const [dragSiteId,setDragSiteId]=useState('');
+ const siteFramesRef=useRef<SiteFrameGeom[]>([]);
  // eslint-disable-next-line react-hooks/exhaustive-deps
- const siteFramesEl=useMemo(()=>siteSig?<SiteFrames board={board} box={v=>{const [x,y]=nodeCoords(v),ps=panelSpec(v),[kx,ky]=devScale2(v);return [x-ps.w*kx/2,y-ps.h*ky/2,x+ps.w*kx/2,y+ps.h*ky/2];}} scale={mapS}/>:null,[siteSig,mapS]);
+ const siteFrames=useMemo(()=>{const f=siteSig?computeSiteFrames(board,v=>{const [x,y]=nodeCoords(v),ps=panelSpec(v),[kx,ky]=devScale2(v);return [x-ps.w*kx/2,y-ps.h*ky/2,x+ps.w*kx/2,y+ps.h*ky/2];},mapS,worldReturnNow?.siteId):[];siteFramesRef.current=f;return f;},[siteSig,mapS,worldReturnNow?.siteId]);
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ const siteFramesEl=useMemo(()=>siteFrames.length?<SiteFrames board={board} box={v=>{const [x,y]=nodeCoords(v),ps=panelSpec(v),[kx,ky]=devScale2(v);return [x-ps.w*kx/2,y-ps.h*ky/2,x+ps.w*kx/2,y+ps.h*ky/2];}} scale={mapS} frames={siteFrames} dropTargetSiteId={dragSiteId||undefined}/>:null,[siteFrames,dragSiteId,mapS]);
  useLayoutEffect(()=>{const sv=diagram.current,v=mapS.toFixed(4);if(sv&&sv.style.getPropertyValue('--map-s')!==v)sv.style.setProperty('--map-s',v);});
  // Rack elevation LOD: at low zoom, runs of ≥3 identical units get one bold group label instead of per-unit labels.
  // Group only while one rack unit is under ~22 screen pixels; closer in, every unit gets its own label.
@@ -2436,6 +2466,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {label:'Connect automatically to',disabled:!others.length,children:others.slice(0,20).map(v=>({label:v.name,run:()=>autoConnect(dv.id,v.id)}))},
     ...(hasIp(dv.id)?[{label:'Ping from here to',children:(()=>{const out:Device[]=[];for(const v of board.devices){if(out.length>=20)break;if(v.id!==dv.id&&hasIp(v.id))out.push(v);}return out;})().map(v=>({label:`${v.name} (${targetIp(v.id)})`,run:()=>runPdu(dv.id,v.id)}))} as MenuItem,{label:'Send traffic to',children:(()=>{const out:Device[]=[];for(const v of board.devices){if(out.length>=20)break;if(v.id!==dv.id&&hasIp(v.id))out.push(v);}return out;})().map(v=>({label:v.name,run:()=>{setFlows(f=>[...f,{id:'f'+Date.now().toString(36),src:dv.id,dst:v.id,proto:'tcp',rateMbps:100,app:'web'}]);setTrafficOn(true);setTrafficOpen(true);}}))} as MenuItem]:[]),'-',
     ...(dv.kind!=='patch'?[{label:dv.power?'Power off':'Power on',run:()=>patch(dv.id,{power:!dv.power},`${dv.name}: power ${dv.power?'off':'on'}.`)} as MenuItem]:[]),(show2D&&!worldMode&&!diagramShownRef.current?{label:'Rotate',run:()=>rotateDevice(dv.id)}:{label:'Rotate',disabled:true,title:'Rotation is set on the 2D network map — switch to it to turn this device'}),{label:'Duplicate',run:()=>duplicateDevice(dv.id)},...(dv.kind==='switch'?[{label:'Stack another switch on top',run:()=>addOnTopOf(dv.id)} as MenuItem]:[]),
+    ...(board.sites?.length?[{label:'Building',children:[...board.sites.map(s=>({label:s.name,checked:dv.site===s.id,run:()=>{const r=moveDeviceToSite(board,dv.id,s.id);let nb=r.board;for(const ch of nb.devices)if(ch.stackOn&&stackRoot(nb,ch).id===dv.id&&ch.site!==s.id)nb=assignDeviceByDrop(nb,ch.id,s.id).board;if(r.message)update(nb,r.message);}})),...(dv.site?['-' as MenuItem,{label:'Remove from building',run:()=>{const r=moveDeviceToSite(board,dv.id,null);let nb=r.board;for(const ch of nb.devices)if(ch.stackOn&&stackRoot(nb,ch).id===dv.id&&ch.site)nb=assignDeviceByDrop(nb,ch.id,null).board;if(r.message)update(nb,r.message);}}]:[])]} as MenuItem]:[]),
     ...(board.racks.length&&deviceUnits(dv)?[{label:'Mount in rack',children:[...board.racks.map(r=>({label:`${rackLabel(board,r.id)} · ${r.name}`,checked:dv.rack===r.id,run:()=>mountTo(dv.id,r.id)})),...(dv.rack?['-' as MenuItem,{label:'Move to staging bench',run:()=>patch(dv.id,{rack:'',unit:1},`${dv.name} moved off-rack.`)}]:[])]} as MenuItem]:[]),'-',
     {label:'Delete',danger:true,run:()=>removeById(dv.id)}];};
   if(ctx.kind==='device'&&dv){ctxTitle=dv.name;ctxItems=devMenu(dv);}
@@ -2638,6 +2669,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        {multi.length>1&&<span className="sb-hint">{threeD?'Drag one on the bench to move all':'Drag one to move all'}</span>}
        {!threeD&&view==='network'&&!diagramShown&&multi.length>1&&<span className="sb-group" role="group" aria-label="Align"><button onClick={()=>alignSelection('top')} title="Align tops">Align tops</button><button onClick={()=>alignSelection('middle')} title="Put on one row">Same row</button><button onClick={()=>alignSelection('left')} title="Align left edges">Align left</button><button onClick={()=>alignSelection('distribute')} title="Even spacing left to right">Distribute</button></span>}
        {view==='network'&&(threeD||!diagramShown)&&multi.length>0&&<span className="sb-group" role="group" aria-label="Edit"><button onClick={()=>duplicateSelection(multi)} title="Duplicate (Ctrl+D)">Duplicate</button><button onClick={()=>copySelection(multi)} title="Copy (Ctrl+C)">Copy</button><button onClick={pasteClip} disabled={!clip.current} title="Paste (Ctrl+V)">Paste</button></span>}
+       {multi.length>0&&(board.sites?.length??0)>0&&<select className="sb-site" aria-label="Assign selection to building" value="" onChange={e=>{const v=e.target.value;if(!v)return;const target=v==='__none__'?null:v;let nb=board,n=0;for(const id of multi){const r=assignDeviceByDrop(nb,id,target);if(r.changed){nb=r.board;n++;}for(const ch of nb.devices)if(ch.stackOn&&stackRoot(nb,ch).id===id){const rc=assignDeviceByDrop(nb,ch.id,target);if(rc.changed)nb=rc.board;}}if(n)update(nb,target?`Assigned ${n} device${n===1?'':'s'} to ${board.sites?.find(s=>s.id===target)?.name} (synced to World).`:`Removed ${n} device${n===1?'':'s'} from their building.`);}}><option value="">Building…</option>{board.sites!.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}<option value="__none__">Remove from building</option></select>}
        <button className="sb-del" onClick={()=>removeSelection(multi,selCables)} title="Delete (Del / Backspace) — Undo with Ctrl+Z">Delete</button>
        <button onClick={()=>{setMulti([]);setSelCables([]);}} aria-label="Clear selection" title="Clear selection (Esc)">×</button>
       </div>);

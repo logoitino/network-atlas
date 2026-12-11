@@ -33,6 +33,7 @@ import {EmptyWorld,type WorldViewProps} from './WorldView.tsx';
 import {outlineHull,edgePoint,groupSummary,moveDeviceToSite,outsideDevices,plural,siteSummary3d,wanLinks,type SiteGroupSummary} from './grouping.ts';
 import {addSite,autoAssignSites,deleteSite,freeSpot} from './sites.ts';
 import {floorPlanBounds} from './floorplan.ts';
+import {visibleOutsideDevices} from './siteFrames.ts';
 import type {SiteKind} from '../board.ts';
 import {WORLD_MOTION,worldEase,zoneAt,cityFitDistance,crumbTrail,damp,defaultFloor,pinDevices,focusSite,furnishSite,interiorBudget,layerMix,levelFor,revealFor,siteShellHeight,worldReturn,type DevPlace,type ZoomLevel} from './zoom.ts';
 
@@ -67,10 +68,11 @@ function windowTexture(kind:'band'|'curtain'|'house'):T.CanvasTexture{
 }
 const LEVEL_LABEL:Record<ZoomLevel,string>={city:'City',site:'Cutaway',building:'Inside'};
 
-export default function World3D(p:WorldViewProps&{onEditFloorPlan?:(siteId:string,floor?:number)=>void}){
+export default function World3D(p:WorldViewProps&{showUnassigned?:boolean;onEditFloorPlan?:(siteId:string,floor?:number)=>void}){
  const cardRef=useRef<HTMLDivElement>(null),ghostRef=useRef<HTMLDivElement>(null);
  const [zone,setZone]=useState<string>();
  const [addKind,setAddKind]=useState<SiteKind>('home');
+ const showUnassignedRef=useRef(Boolean(p.showUnassigned));showUnassignedRef.current=Boolean(p.showUnassigned);
  const host=useRef<HTMLDivElement>(null),labelsRef=useRef<HTMLDivElement>(null),tipRef=useRef<HTMLDivElement>(null),fadeRef=useRef<HTMLDivElement>(null);
  const [fallback,setFallback]=useState(false);
  const [sel,setSel]=useState<string>();
@@ -158,7 +160,7 @@ export default function World3D(p:WorldViewProps&{onEditFloorPlan?:(siteId:strin
   const selectArc=(i:number)=>{selArc=selArc===i?-1:i;arcs.forEach((a,j)=>{a.el.setAttribute('aria-pressed',String(j===selArc));a.el.classList.toggle('sel',j===selArc);});needs=true;};
   // the selected device in the city: a silhouette (the 12 edges of its chassis), not a ring or a box around it
   const devSilMat=hlLineMat(hl.select,hl.width*1.6);const devSil=new LineSegments2(new LineSegmentsGeometry(),devSilMat);devSil.renderOrder=32;devSil.visible=false;scene.add(devSil);let devSilId:string|undefined;
-  let buildGen=0;const buildDisposables:{dispose():void}[]=[];const trackBuild=<X extends {dispose():void}>(x:X)=>{buildDisposables.push(x);return x;};
+  let buildGen=0,tourOutside=false;const buildDisposables:{dispose():void}[]=[];const trackBuild=<X extends {dispose():void}>(x:X)=>{buildDisposables.push(x);return x;};
   function build(){
    buildGen++;while(buildDisposables.length)buildDisposables.pop()!.dispose();
    for(const m of metas.values()){m.interior?.rooms.forEach(r=>r.el.remove());m.interior?.pins.forEach(r=>r.el.remove());}
@@ -312,8 +314,8 @@ export default function World3D(p:WorldViewProps&{onEditFloorPlan?:(siteId:strin
    // data pulses travelling along every WAN arc (one instanced mesh for the whole city)
    pulseMesh=undefined;{const total=pulses.reduce((a,x)=>a+Math.min(4,Math.max(1,x.n)),0);if(total){const pm=new T.MeshBasicMaterial({color:'#ffffff',transparent:true,opacity:.95,depthWrite:false,blending:T.AdditiveBlending});
     pulseMesh=new T.InstancedMesh(track(new T.SphereGeometry(1,10,8)),pm,total);pulseMesh.frustumCulled=false;root.add(pulseMesh);placePulses(0);}}
-   // devices outside every building: street cabinets on a dashed pad at the edge of the city, labelled as such
-   outsideEl?.remove();outsideEl=undefined;outsidePlaces.clear();const out=outsideDevices(b),OUT_MAX=400;
+   // devices outside every building: hidden by default unless "Show unassigned" is ticked (or an active guided tour frames them)
+   outsideEl?.remove();outsideEl=undefined;outsidePlaces.clear();const out=visibleOutsideDevices(b,showUnassignedRef.current||tourOutside),OUT_MAX=400;
    if(out.length){const cb=cityBox(),ox=cb.min.x+6,oz=cb.max.z+8,cols=Math.min(out.length>60?20:10,out.length),rows=Math.ceil(Math.min(out.length,OUT_MAX)/cols),pw=cols*2.4+4,pd=rows*2.4+4;
     const padO=new T.Mesh(new T.PlaneGeometry(pw,pd),new T.MeshBasicMaterial({color:'#94a3b8',transparent:true,opacity:.18,depthWrite:false}));padO.rotation.x=-Math.PI/2;padO.position.set(ox+pw/2,.05,oz+pd/2);root.add(padO);
     const edge=new T.LineSegments(new T.EdgesGeometry(new T.PlaneGeometry(pw,pd)),new T.LineDashedMaterial({color:'#64748b',dashSize:1.2,gapSize:.8}));edge.rotation.x=-Math.PI/2;edge.position.copy(padO.position).setY(.08);edge.computeLineDistances();root.add(edge);
@@ -492,23 +494,24 @@ export default function World3D(p:WorldViewProps&{onEditFloorPlan?:(siteId:strin
   const OUTSIDE_NOTE='These devices are in no building yet: they stand together under “Outside any building”. Use “Turn them into sites” to group them into buildings.';
   const tourSites=new Set<string>(),tourDevs=new Set<string>();const tourGroup=new T.Group();scene.add(tourGroup);let tourAlpha=0,tourGoal=0,tourInfo:{kind:string;ids:string[];arrived:boolean}|undefined;
   const tourMat=new T.MeshBasicMaterial({color:'#34d399',transparent:true,opacity:0,depthWrite:false,depthTest:false,blending:T.AdditiveBlending});
-  const clearTour=()=>{setTourOn(false);for(const c of [...tourGroup.children]){tourGroup.remove(c);(c as T.Mesh).geometry?.dispose();}tourSites.clear();tourDevs.clear();tourGoal=0;tourAlpha=0;tourInfo=undefined;needs=true;};
+  const clearTour=(keepOutside=false)=>{setTourOn(false);for(const c of [...tourGroup.children]){tourGroup.remove(c);(c as T.Mesh).geometry?.dispose();}tourSites.clear();tourDevs.clear();tourGoal=0;tourAlpha=0;tourInfo=undefined;if(tourOutside!==keepOutside){tourOutside=keepOutside;build();applyLight(light);applyTags();}needs=true;};
   /** Where a device is in the 3D city (metres), from its building's furnishing; floor too. */
   const placeOf=(id:string):{m?:SiteMeta;place:DevPlace}|undefined=>{const d=boardRef.current.devices.find(v=>v.id===id),m=d?.site?metas.get(d.site):undefined;if(!m){const o=outsidePlaces.get(id);return o?{place:o}:undefined;} /* devices in no building: the "Outside any building" cluster */
    const p=m.interior?m.interior.dev.flatMap(g=>g.places).find(q=>q.id===id):furnishSite(boardRef.current,m.site).devices.find(q=>q.id===id);return p?{m,place:p}:undefined;};
   const ringAt=(q:DevPlace)=>{const r=new T.Mesh(new T.RingGeometry(Math.max(.45,q.w*.8),Math.max(.6,q.w*.8)+.18,40),tourMat);r.rotation.x=-Math.PI/2;r.position.set(q.x,(q.floor-1)*FLOOR_H+.16,q.z);r.renderOrder=20;tourGroup.add(r);};
   const arrive=(info:{kind:string;ids:string[]}):TourResult=>{tourGoal=1;setTourOn(true);tourInfo={...info,arrived:true};if(window.__worldZoom)window.__worldZoom.tour=tourInfo;needs=true;return {ok:true};};
   const showFloor=(m:SiteMeta,f:number)=>{if(m.interior&&m.interior.floor!==f){m.interior.floor=f;applyFloor(m.interior);setFloorUi(u=>u&&u.site===m.site.id?{...u,floor:f}:u);}};
-  const tourHost={name:'3d-city',visible:()=>el.isConnected&&el.offsetParent!==null,clear:clearTour,
-   async focusBuilding(siteId:string):Promise<TourResult>{if(siteId==='__outside'&&outsidePlaces.size){clearTour();tourInfo={kind:'building',ids:[siteId],arrived:false};const pts=[...outsidePlaces.values()].map(q=>new T.Vector3(q.x,q.y,q.z)),sph=new T.Box3().setFromPoints(pts).getBoundingSphere(new T.Sphere()),o=rig.getPose();
+  const tourHost={name:'3d-city',visible:()=>el.isConnected&&el.offsetParent!==null,clear:()=>clearTour(false),
+   async focusBuilding(siteId:string):Promise<TourResult>{if(siteId==='__outside'){if(!outsideDevices(boardRef.current).length)return {ok:false,reason:'No unassigned devices in the city'};clearTour(!showUnassignedRef.current);if(!outsidePlaces.size)return {ok:false,reason:'No unassigned devices in the city'};tourInfo={kind:'building',ids:[siteId],arrived:false};const pts=[...outsidePlaces.values()].map(q=>new T.Vector3(q.x,q.y,q.z)),sph=new T.Box3().setFromPoints(pts).getBoundingSphere(new T.Sphere()),o=rig.getPose();
      await glide({target:[sph.center.x,0,sph.center.z],radius:Math.max(12,framingDistance(Math.max(4,sph.radius),cam.fov,cam.aspect||1,1.3)),yaw:o.yaw,pitch:Math.min(Math.max(o.pitch,.7),1.0)});return {...arrive({kind:'building',ids:[siteId]}),note:OUTSIDE_NOTE};}
-    const m=metas.get(siteId);if(!m)return {ok:false,reason:'No such building in the city'};clearTour();tourSites.add(siteId);tourInfo={kind:'building',ids:[siteId],arrived:false};selId=siteId;setSel(siteId);
+    if(!metas.has(siteId))return {ok:false,reason:'No such building in the city'};clearTour(false);const m=metas.get(siteId);if(!m)return {ok:false,reason:'No such building in the city'};tourSites.add(siteId);tourInfo={kind:'building',ids:[siteId],arrived:false};selId=siteId;setSel(siteId);
     await glide(poseAt(m,m.radius*1.9));return arrive({kind:'building',ids:[siteId]});},
-   async focusDevice(id:string):Promise<TourResult>{const x=placeOf(id);if(!x)return {ok:false,reason:'That device is not in the city'};clearTour();if(x.m)tourSites.add(x.m.site.id);tourDevs.add(id);tourInfo={kind:'device',ids:[id],arrived:false};
+   async focusDevice(id:string):Promise<TourResult>{const d=boardRef.current.devices.find(v=>v.id===id);if(!d)return {ok:false,reason:'That device is not in the city'};const isOut=!d.site||!metas.has(d.site);clearTour(isOut&&!showUnassignedRef.current);const x=placeOf(id);if(!x)return {ok:false,reason:'That device is not in the city'};if(x.m)tourSites.add(x.m.site.id);tourDevs.add(id);tourInfo={kind:'device',ids:[id],arrived:false};
     if(x.m)showFloor(x.m,x.place.floor);const o=rig.getPose();await glide({target:[x.place.x,x.place.y,x.place.z],radius:Math.max(8,x.place.w*16),yaw:o.yaw,pitch:Math.min(Math.max(o.pitch,.7),1.0)});
     if(x.m)showFloor(x.m,x.place.floor);ringAt(x.place);const res=arrive({kind:'device',ids:[id]});return x.m?res:{...res,note:OUTSIDE_NOTE};},
-   async focusPath(ids:readonly string[]):Promise<TourResult>{const xs=ids.map(placeOf).filter((x):x is {m?:SiteMeta;place:DevPlace}=>Boolean(x));if(xs.length<2)return {ok:false,reason:'A path needs at least two devices that are in the city'};
-    clearTour();for(const x of xs){if(x.m)tourSites.add(x.m.site.id);tourDevs.add(x.place.id);}tourInfo={kind:'path',ids:[...ids],arrived:false};
+   async focusPath(ids:readonly string[]):Promise<TourResult>{const devs=ids.map(id=>boardRef.current.devices.find(v=>v.id===id)).filter((d):d is Device=>Boolean(d));if(devs.length<2)return {ok:false,reason:'A path needs at least two devices that are in the city'};
+    const needOut=devs.some(d=>!d.site||!metas.has(d.site));clearTour(needOut&&!showUnassignedRef.current);const xs=ids.map(placeOf).filter((x):x is {m?:SiteMeta;place:DevPlace}=>Boolean(x));if(xs.length<2)return {ok:false,reason:'A path needs at least two devices that are in the city'};
+    for(const x of xs){if(x.m)tourSites.add(x.m.site.id);tourDevs.add(x.place.id);}tourInfo={kind:'path',ids:[...ids],arrived:false};
     const pts=xs.map(x=>new T.Vector3(x.place.x,x.place.y+.5,x.place.z)),sph=new T.Box3().setFromPoints(pts).getBoundingSphere(new T.Sphere());const o=rig.getPose();
     await glide({target:[sph.center.x,sph.center.y,sph.center.z],radius:Math.max(9,framingDistance(Math.max(3,sph.radius),cam.fov,cam.aspect||1,1.3)),yaw:o.yaw,pitch:Math.min(Math.max(o.pitch,.7),1.0)});
     // the path: a soft glowing line through every hop (lifted where it crosses between buildings), a ring under each device
@@ -626,7 +629,7 @@ void 0;
  },[]);
  const rebuild=useRef<(()=>void)|undefined>(undefined),fit=useRef<(()=>void)|undefined>(undefined);
  const firstBoard=useRef(true);
- useEffect(()=>{if(firstBoard.current){firstBoard.current=false;return;}rebuild.current?.();},[p.board]);
+ useEffect(()=>{if(firstBoard.current){firstBoard.current=false;return;}rebuild.current?.();},[p.board,p.showUnassigned]);
 
  const site=p.board.sites?.find(s=>s.id===sel),d=dev?p.board.devices.find(x=>x.id===dev):undefined;
  if(fallback)return <div className="w3d w3d-fallback"><p>3D needs WebGL, which is unavailable here. The 2D world map has the same information.</p></div>;
