@@ -64,7 +64,7 @@ with sync_playwright() as p:
     page.wait_for_selector('svg.builder-diagram', timeout=10000)
     page.wait_for_timeout(400)
     dev_el = page.locator('svg.builder-diagram [data-device] > [role="button"]').first
-    dev_el.click(button='right')
+    dev_el.click(button='right', position={'x': 4, 'y': 4}, force=True)
     page.get_by_role('menuitem', name='Building', exact=True).hover()
     page.get_by_role('menuitem', name=site['name'], exact=True).click()
     page.wait_for_timeout(500)

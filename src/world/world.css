@@ -249,7 +249,8 @@
 .wv-fp-sub{display:grid;gap:5px;padding:7px 8px;background:#f7fafb;border:1px solid #e2eaee;border-radius:8px}
 .wv-fp-sub :is(select,input[type=text]){padding:4px 7px;border:1px solid #cfd9de;border-radius:6px;font-size:12px}
 .wv-fp-sub small{font-size:11px;color:#5b6d76}
-.wv-unassigned-toggle{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border:1px solid #d3d9dc;border-radius:8px;background:#fff;font:600 12px Inter,system-ui,sans-serif;color:#24363f;cursor:pointer;white-space:nowrap}
-.wv-unassigned-toggle input{accent-color:#17a35f;cursor:pointer;min-height:auto;padding:0}
+.wv-3d .wv-toolbar{flex-wrap:nowrap}
+.wv-unassigned-toggle{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:2px 9px;border:1px solid #d3d9dc;border-radius:8px;background:#fff;font:600 12px Inter,system-ui,sans-serif;color:#24363f;cursor:pointer;white-space:nowrap}
+.world-view .wv-unassigned-toggle input{accent-color:#17a35f;cursor:pointer;min-height:0;height:14px;width:14px;padding:0;margin:0;border:0}
 .site-frame.empty .site-hull{transition:fill-opacity 160ms ease,stroke-width 160ms ease}
 .sb-site{padding:3px 7px;border:1px solid #cfd9de;border-radius:6px;background:#fff;font:600 11.5px Inter,system-ui,sans-serif;color:#14232b;cursor:pointer}
