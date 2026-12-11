@@ -315,7 +315,7 @@ export function planSmall(req:PlanRequest):Draft{
  for(let i=0;i<shown;i++){
   const id=k.add('switch',`ACC-${i+1}`,xs(i),380,{...mk(access),rack});sw.push(id);
   const MG=mgVlan(req),n=k.net(id),mg=V(MG)!;n.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));n.svis={[String(MG)]:{ip:mg.sn.host(2+i),mask:mg.sn.mask,description:'management'}};
-  if(i===0){stpRoot(k,id,24576,vl.map(v=>v.id));const l=k.link(fw,id,['cat6-ethernet'],{pa:lanPort,conZ:['RJ45']});k.trunk(id,l.pz,all);k.run('Firewall LAN','ACC-1',l.type,'802.1Q trunk carrying every VLAN to the firewall subinterfaces (router-on-a-stick).');}
+  if(i===0){if(shown>1)stpRoot(k,id,24576,vl.map(v=>v.id)); /* one switch: no loop to steer; the build plan pins only 2+ (build.ts edgeRoot) */const l=k.link(fw,id,['cat6-ethernet'],{pa:lanPort,conZ:['RJ45']});k.trunk(id,l.pz,all);k.run('Firewall LAN','ACC-1',l.type,'802.1Q trunk carrying every VLAN to the firewall subinterfaces (router-on-a-stick).');}
   else{
    const links=req.redundancy==='none'?1:2;
    for(let j=0;j<links;j++){
@@ -377,12 +377,12 @@ export function planSmall(req:PlanRequest):Draft{
   'The GUEST-IN ACL sits inbound on the guest subinterface: deny guest → 10.0.0.0/8, permit everything else. Guests get the internet and nothing internal.',
   'DHCP pools live on the firewall (one per VLAN, .1–.20 excluded). Servers stay static so their addresses never move.',
   `PoE+ switches power the APs, phones and cameras: ${poeN.pdW} W of device draw, for which the switches reserve ${poeN.pseW} W (PoE is budgeted per IEEE class, which allows for cable loss).`,
-  'Access switch 1 is the spanning-tree root (priority 24576, what `root primary` sets) so the topology is predictable; uplinks are trunks and every desk port is an access port in one VLAN.',
+  shown>1?'Access switch 1 is the spanning-tree root (priority 24576, what `root primary` sets) so the topology is predictable; uplinks are trunks and every desk port is an access port in one VLAN.':'Uplinks are trunks and every desk port is an access port in one VLAN (one switch: no spanning-tree loop to steer, so no root to pin).',
   ...(nAccess>1&&req.redundancy!=='none'?['Extra switches uplink with two 10G fibres bundled by LACP: STP sees one logical link, so both fibres carry traffic and one can be cut without an outage.']:[]),
   'APs plug into trunk ports with native VLAN 99: the AP itself is managed on VLAN 99 while each SSID maps to its own tagged VLAN.');
  dr.config.push(`Firewall: Cu1 WAN 203.0.113.2/30 nat outside; default route to 203.0.113.1; NAT overload for 10.0.0.0/8.`,
   ...vl.map(v=>`Firewall: interface ${lanPort}.${v.id} encapsulation dot1Q ${v.id}, ip ${v.sn.gw} ${v.sn.mask}${v.id===30?', ip access-group GUEST-IN in':''}${v.id!==50?`; DHCP pool ${v.name}`:''}`),
-  `Switches: vlan ${all.join(',')}; uplinks switchport mode trunk allowed ${all.join(',')}; desk ports switchport access vlan N; ${rootNote(k.d(sw[0]),[24576])} on Access switch 1.`,
+  `Switches: vlan ${all.join(',')}; uplinks switchport mode trunk allowed ${all.join(',')}; desk ports switchport access vlan N${shown>1?`; ${rootNote(k.d(sw[0]),[24576])} on Access switch 1`:''}.`,
   ...(nAccess>1&&req.redundancy!=='none'?['Switch-to-switch uplinks: channel-group N mode active (LACP), then configure interface Port-channelN as the trunk.']:[]),
   'Hosts: DHCP. Verify with show ip dhcp binding on the firewall and ping across VLANs.');
  if(req.redundancy==='high')dr.warnings.push('High redundancy for a small business usually means a second firewall in active/standby HA and a second ISP; firewall HA is not simulated in this lab, so one firewall is drawn.');

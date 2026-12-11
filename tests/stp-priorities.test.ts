@@ -55,3 +55,39 @@ test('Studio suggestion and the spanning-tree lesson recommend 24576 / 28672',()
  const ex=(EXERCISES as Any[]).find(e=>e.id==='stp-root-portfast');const t=ex.tasks.find((x:Any)=>x.id==='root');
  assert.match(`${t.title} ${t.hint} ${t.solution[0].lines.join(' ')}`,/24576/);assert.doesNotMatch(`${t.title} ${t.hint} ${t.solution[0].lines.join(' ')}`,/4096/);
 });
+
+/* Small-business gap (found by the checker, 2026-12-11): the planner pins ACC-1 (the switch behind the firewall) at 24576, but
+   the build plan typed no root for it, so a from-scratch build left it at 32768 and it won only by MAC. A from-scratch build must
+   pin exactly the switches the plan pins, in both directions (no root missing, none extra), apart from the named gaps below. */
+const KNOWN:Record<string,string[]>={
+ // HANDOFF 8b: an all-Arista campus is classed as a data-centre fabric (EOS in DC_FLAV), so it roots the access pairs, not the cores
+ 'commercial/arista':['CORE-1','CORE-2','ACC-1-1','ACC-1-2'],
+ 'enterprise/arista':['B1-DIST-1','B1-DIST-2','B2-DIST-1','B2-DIST-2','B3-DIST-1','B3-DIST-2','B1-ACC-1-1','B1-ACC-2-1','B1-ACC-3-1','B2-ACC-1-1','B2-ACC-2-1','B2-ACC-3-1','B3-ACC-1-1','B3-ACC-2-1','B3-ACC-3-1'],
+ // HANDOFF 8b: the build routes the DC-DIST pair link (/31s), so each DC-DIST roots its own VLAN 50; the planner bridges it (DC-DIST-2 backup)
+ ...Object.fromEntries(['cisco','juniper','aruba','unifi','mixed'].map(v=>[`enterprise/${v}`,['DC-DIST-2']])),
+ // HANDOFF 8b: UniFi / FortiSwitch: the build types no STP root line on them (the planner still pins one)
+ ...Object.fromEntries(['small-business/unifi','small-business/mixed','sb3/unifi','sb8/unifi','sb8/mixed','sb60/unifi','sb120/unifi'].map(k=>[k,['ACC-1']])),
+ 'commercial/unifi':['CORE-1','CORE-2'],
+};
+test('build plan reproduces the planned roots both ways: a from-scratch build pins the same switches as the plan, none missing or extra',()=>{
+ const boards:[string,(u:boolean)=>Any][]=[];
+ for(const t of ['home','small-business','commercial','enterprise'] as const)for(const v of [...VENDORS,'unifi','mixed'])boards.push([`${t}/${v}`,u=>planNetwork({...defaultRequest(t),vendor:v} as never,u?{unconfigured:true}:undefined).board]);
+ for(const users of [3,8,60,120])for(const v of ['cisco','juniper','aruba','unifi','mixed'])boards.push([`sb${users}/${v}`,u=>planNetwork({...defaultRequest('small-business'),users,vendor:v} as never,u?{unconfigured:true}:undefined).board]);
+ const bad:string[]=[];
+ for(const [label,mk] of boards){const planned=mk(false);let b=mk(true);
+  for(let i=0;i<300;i++){const st=buildPlan(b).steps.find(s=>!s.done&&s.apply);if(!st)break;b=st.apply!(b);}
+  for(const d of planned.devices.filter((x:Device)=>x.kind==='switch')){const x=b.devices.find((y:Device)=>y.id===d.id);if(!x||KNOWN[label]?.includes(d.name))continue;
+   for(const vl of [1,...Object.keys(x.net?.vlans??{}).map(Number)]){const want=stpPriority(d,vl).prio,got=stpPriority(x,vl).prio; /* every VLAN the build creates on the switch */
+    if(want!==got){bad.push(`${label} ${d.name} VLAN ${vl}: planned ${want}, built ${got}`);break;}}}}
+ assert.deepEqual(bad,[]);
+});
+
+test('checker round 1: a build step that stores a root types one (FortiSwitch / UniFi get neither); an edge root keeps its block\'s STP mode',async()=>{
+ const {planScenario}=await import('../src/planner/index.ts');
+ for(const [label,b0] of [['sb/unifi',planNetwork({...defaultRequest('small-business'),vendor:'unifi'} as never,{unconfigured:true}).board],['sb/mixed',planNetwork({...defaultRequest('small-business'),vendor:'mixed'} as never,{unconfigured:true}).board],['sb/cisco',planNetwork({...defaultRequest('small-business'),vendor:'cisco'} as never,{unconfigured:true}).board],['app-hosting',planScenario('app-hosting' as never,{},{unconfigured:true}).board]] as const){
+  for(const st of buildPlan(b0).steps.filter(s=>/^build:l2:/.test(s.id))){const d=b0.devices.find(x=>x.id===st.device)!;const after=st.apply!(b0).devices.find(x=>x.id===d.id)!;
+   const stored=stpPriority(after,1).prio!==stpPriority(d,1).prio,typed=(st.cli??[]).some(c=>c.lines.some(l=>prioOf(d,l)!==undefined));
+   assert.equal(stored,typed,`${label} ${st.title}: Apply ${stored?'stores':'does not store'} a root, the CLI ${typed?'types':'does not type'} one`);}}
+ const b=planScenario('app-hosting' as never,{},{unconfigured:true}).board;const st=buildPlan(b).steps.find(s=>/^build:l2:/.test(s.id)&&(s.cli??[]).some(c=>c.lines.some(l=>/priority/.test(l))))!;
+ assert.ok(st,'app-hosting: an edge root step');assert.ok(!(st.cli??[]).some(c=>c.lines.includes('spanning-tree mode rapid-pvst')),'an edge root does not switch mode alone');
+});

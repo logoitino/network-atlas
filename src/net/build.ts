@@ -221,6 +221,13 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
  const unmanaged=(d:Device)=>/unmanaged/i.test(d.name)||flavorOf(d)==='none'; /* an unmanaged switch has nothing to configure: it forwards every VLAN-less frame as is */
  const swList=b.devices.filter(d=>d.kind==='switch'&&!unmanaged(d)&&(D.access.includes(d)||D.blocks.some(k=>k.gws.includes(d)))&&blkOfSw(d.id).length);
  let chan=0;const chanIds=new Map<string,number>();
+ /* a block whose gateway is not a switch (small business: router-on-a-stick on the firewall) roots spanning tree on the first switch
+    cabled to that gateway, as the planner pins it (campus.ts stpRoot on ACC-1); before, the build plan typed no root there and the
+    switch won only by MAC (checker, 2026-12-11) */
+ const edgeRoot=new Set<string>();for(const k of D.blocks){if(k.gws.some(g=>g.kind==='switch'))continue;
+  if(swList.filter(x=>k.sws.has(x.id)).length<2)continue; /* one switch: no loop to steer (a branch PoE switch behind its router) */
+  const r=swList.find(x=>k.sws.has(x.id)&&(nb.get(x.id)??[]).some(n=>k.gws.some(g=>g.id===n.peer.id)));
+  if(r&&fl(r)!=='fortios'&&fl(r)!=='gui')edgeRoot.add(r.id);} /* FortiSwitch / UniFi: l2Cli types no STP line, so Apply must not store one (checker B1 rule) */
  for(const s of swList){const ks=blkOfSw(s.id),vl=[...new Set(ks.flatMap(k=>k.vlans))].sort((a,b)=>a-b),homeL=ks[0].home;
   const prof:Record<string,PortProfile>={},extra:Record<string,{voiceVlan?:number;nativeVlan?:number;channelGroup?:{id:number;mode:'active'}}>={};const lines:string[]=[];
   const dataV=homeL?1:VL.data;
@@ -233,15 +240,15 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
    if(isTrunk){const allowed=homeL&&vl.length===1&&vl[0]===1?undefined:vl;if(allowed)prof[n.port]={mode:'trunk',allowed:allowed.includes(1)||!homeL?allowed:[1,...allowed]};
     // LACP for parallel L2 links to the same neighbour
     const par=(nb.get(s.id)??[]).filter(x=>x.peer.id===pd.id);if(par.length>1&&pd.kind==='switch'){const k=[s.id,pd.id].sort().join('~');let id=chanIds.get(k);if(id===undefined){id=++chan;chanIds.set(k,id);}extra[n.port]={...(extra[n.port]??{}),channelGroup:{id,mode:'active'}};}}}
-  const gwIdx=ks.flatMap(k=>k.gws.map(g=>g.id)).indexOf(s.id),stpPrio=gwIdx===0?24576:gwIdx===1?28672:undefined; /* Cisco's root primary / secondary values, the app's one pair (Ian, docs/PLAN-stp-priorities.md) */
+  const gwIdx=ks.flatMap(k=>k.gws.map(g=>g.id)).indexOf(s.id),stpPrio=gwIdx===0?24576:gwIdx===1?28672:edgeRoot.has(s.id)?24576:undefined; /* Cisco's root primary / secondary values, the app's one pair (Ian, docs/PLAN-stp-priorities.md) */
   const vNames:Record<string,string>={99:'MGMT',[VL.data]:'DATA',[VL.voice]:'VOICE',[VL.guest]:'GUEST',[VL.servers]:'SERVERS',30:'GUEST',1:'default'};
   /* EOS gateways above IOS / NX-OS switches (Rapid PVST+) run rapid-pvst too, as the Arista dual-ISP campus does: one per-VLAN
      protocol elects every VLAN's root. An all-EOS block keeps MSTP, the EOS default, and roots MST0. */
-  const eosPv=stpPrio!==undefined&&fl(s)==='eos'&&ks.some(k=>swList.some(x=>x.id!==s.id&&k.sws.has(x.id)&&(fl(x)==='ios'||fl(x)==='nxos')&&!stpIsMst(x)));
+  const eosPv=gwIdx>=0&&stpPrio!==undefined&&fl(s)==='eos'&&ks.some(k=>swList.some(x=>x.id!==s.id&&k.sws.has(x.id)&&(fl(x)==='ios'||fl(x)==='nxos')&&!stpIsMst(x)));
   if(!Object.keys(prof).length&&!stpPrio)continue;
   lines.push(...l2Cli(s,vl.filter(v=>v!==1).map(v=>[v,vNames[v]??`VLAN${v}`] as [number,string]),prof,extra,stpPrio,eosPv));
   step({check:()=>{const x=dv(s.id);return Object.entries(prof).every(([p,pr])=>{const q=portProfile(x,p);return pr.mode==='access'?q.mode==='access'&&q.vlan===pr.vlan:q.mode==='trunk'&&pr.allowed.every(v=>q.allowed.includes(v));})&&Object.entries(extra).every(([p,e])=>(!e.voiceVlan||voiceOf(x,p)===e.voiceVlan)&&(!e.channelGroup||!!x.net?.ifaces?.[p]?.channelGroup));},id:`build:l2:${s.id}`,phase:'l2',priority:90,device:s.id,title:`Configure ${s.name}'s VLANs and ports (${vl.join(', ')}${Object.values(extra).some(e=>e.channelGroup)?', LACP':''})`,
-   why:`Each kind of endpoint gets its own VLAN (${vl.map(v=>vNames[v]??v).join(', ')}): access ports for hosts${Object.values(extra).some(e=>e.voiceVlan)?', a voice VLAN for phones':''}, 802.1Q trunks toward the gateway${Object.values(extra).some(e=>e.channelGroup)?', parallel uplinks bundled with LACP so both carry traffic':''}${stpPrio?`, and this switch as spanning-tree ${stpPrio===24576?'root':'backup root'} so the topology follows the gateways`:''}.`,
+   why:`Each kind of endpoint gets its own VLAN (${vl.map(v=>vNames[v]??v).join(', ')}): access ports for hosts${Object.values(extra).some(e=>e.voiceVlan)?', a voice VLAN for phones':''}, 802.1Q trunks toward the gateway${Object.values(extra).some(e=>e.channelGroup)?', parallel uplinks bundled with LACP so both carry traffic':''}${stpPrio?gwIdx<0?', and this switch (the uplink to the gateway) as spanning-tree root so the tree centres on it':`, and this switch as spanning-tree ${stpPrio===24576?'root':'backup root'} so the topology follows the gateways`:''}.`,
    cli:[{device:s.id,lines:cfgWrap(s,lines)}],verify:verify(s,'vlan'),
    apply:edit([s.id],g=>{const x=g(s.id),n=net(x);x.portProfiles={...(x.portProfiles??{}),...prof};n.vlans??={};for(const v of vl)if(v!==1)n.vlans[String(v)]=vNames[v]??`VLAN${v}`;
     for(const [p,e] of Object.entries(extra)){const i=ifc(x,p);if(e.voiceVlan)i.voiceVlan=e.voiceVlan;if(e.nativeVlan&&e.nativeVlan!==1)i.nativeVlan=e.nativeVlan;if(e.channelGroup)i.channelGroup=e.channelGroup;}
@@ -250,7 +257,7 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
     if(stpPrio){const f=fl(x),l2v=vl.filter(v=>v!==1); /* fl(), not flavorOf(): the same flavour l2Cli branches on */
      if(f==='eos'&&eosPv)n.stp={...(n.stp??{}),mode:'rapid-pvst'}; /* l2Cli types `spanning-tree mode rapid-pvst` first */
      if(f==='eos'&&stpIsMst(x))n.mst={instances:{},...(n.mst??{}),priority:{...(n.mst?.priority??{}),'0':stpPrio}};
-     else if(f==='eos'||f==='nxos'||f==='ios'){n.stpVlan??={};for(const v of f==='ios'?(l2v.length?l2v:[1]):Array.from({length:4094},(_,i)=>i+1))n.stpVlan[String(v)]=stpPrio;}
+     else if(f==='eos'||f==='nxos'||f==='ios'){n.stpVlan??={};for(const v of f==='ios'?[1,...l2v]:Array.from({length:4094},(_,i)=>i+1))n.stpVlan[String(v)]=stpPrio;}
      else n.stp={...(n.stp??{}),priority:stpPrio};}})});}
  // 4 · routing (OSPF campus / eBGP fabric)
  if(D.useOspf)for(const d of D.l3){const lo=D.loop.get(d.id)!,edge=D.edges.includes(d),passive=passiveIfs(D,d);
@@ -401,7 +408,7 @@ function l2Cli(s:Device,vlans:[number,string][],prof:Record<string,PortProfile>,
   if(extra[p]?.voiceVlan)out.push(` switchport voice vlan ${extra[p].voiceVlan}`);if(pr.mode==='access')out.push(' spanning-tree portfast');if(extra[p]?.channelGroup)out.push(` channel-group ${extra[p].channelGroup!.id} mode active`);out.push('exit');}
  /* EOS defaults to MSTP, where per-VLAN priority does nothing: root the MST instance; `vlan-id` is EOS's per-VLAN spelling in rapid-pvst (A276),
     which an EOS gateway above Rapid PVST+ switches moves to first (eosPv) */
- if(stp)out.push(...(f==='eos'?(eosPv&&stpIsMst(s)?['spanning-tree mode rapid-pvst',`spanning-tree vlan-id 1-4094 priority ${stp}`]:[stpIsMst(s)?`spanning-tree mst 0 priority ${stp}`:`spanning-tree vlan-id 1-4094 priority ${stp}`]):[f==='nxos'?`spanning-tree vlan 1-4094 priority ${stp}`:`spanning-tree vlan ${vlans.map(v=>v[0]).join(',')||1} priority ${stp}`]));return out;}
+ if(stp)out.push(...(f==='eos'?(eosPv&&stpIsMst(s)?['spanning-tree mode rapid-pvst',`spanning-tree vlan-id 1-4094 priority ${stp}`]:[stpIsMst(s)?`spanning-tree mst 0 priority ${stp}`:`spanning-tree vlan-id 1-4094 priority ${stp}`]):[f==='nxos'?`spanning-tree vlan 1-4094 priority ${stp}`:`spanning-tree vlan ${[1,...vlans.map(v=>v[0])].join(',')} priority ${stp}`]));return out;}
 function sviCli(d:Device,v:number,ip:string,hsrp?:{vip:string;prio:number},helper?:string,acl?:string,ospf=false):string[]{const f=fl(d);
  if(f==='junos'){const A=`set interfaces irb unit ${v} family inet address ${ip}/24`;return [A,...(hsrp?[`${A} vrrp-group ${v} virtual-address ${hsrp.vip}`,`${A} vrrp-group ${v} priority ${hsrp.prio}`,`${A} vrrp-group ${v} preempt`]:[]),`set vlans ${({10:'DATA',20:'VOICE',30:'GUEST',50:'SERVERS',99:'MGMT'} as Record<number,string>)[v]??`VLAN${v}`} l3-interface irb.${v}`,
   ...(helper?[`set forwarding-options dhcp-relay server-group DHCP ${helper}`,`set forwarding-options dhcp-relay group G${v} active-server-group DHCP`,`set forwarding-options dhcp-relay group G${v} interface irb.${v}`]:[]),...(acl?[`set interfaces irb unit ${v} family inet filter input ${acl}`]:[]),...(ospf?[`set protocols ospf area 0.0.0.0 interface irb.${v} passive`]:[])];}
