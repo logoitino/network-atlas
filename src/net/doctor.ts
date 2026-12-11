@@ -438,14 +438,15 @@ function spofInternet(board:Board,c:Ctx,add:Add){
   // a DC fabric's spines don't make its single border leaf / edge router a redundant design
   const dcSite=board.sites?.find(x=>x.id===site)?.kind==='datacenter'||devs.length>0&&board.devices.filter(h=>isHostDev(h)&&(h.site??'')===site&&h.kind!=='ap').every(h=>h.kind==='server');
   const claims=(cnt.get('firewall')??0)>=2||(cnt.get('router')??0)>=2||(!dcSite&&(cnt.get('core')??0)>=2);if(!claims)continue;
-  const src=inet.find(i=>reach(i.id,'').has(devs[0].id));if(!src)continue;const base=reach(src.id,'');
+  const src=inet.find(i=>reach(i.id,'').has(devs[0].id));if(!src)continue;const base=reach(src.id,'');const P=new Set(inet.map(i=>i.id));
   const need=devs.filter(d=>base.has(d.id)&&d.kind==='switch');
   for(const x of devs){if(!role(x)||!base.has(x.id))continue;const r=reach(src.id,x.id);const cut=need.filter(d=>d.id!==x.id&&!r.has(d.id));
    // only where the design intended redundancy: something cut off is itself multi-homed (≥ 2 network uplinks)
    if(!cut.some(d=>[...(adj.get(d.id)??[])].filter(y=>{const yd=at(board,y);return yd&&!isHostDev(yd);}).length>=2))continue;
    add({id:`design:spof-internet:${x.id}`,severity:'warning',area:'design',title:`${x.name} is a single point of failure on the internet path`,detail:`The design is redundant elsewhere, but if ${x.name} fails ${cut.length} switch${cut.length>1?'es':''} (${cut.slice(0,3).map(d=>d.name).join(', ')}${cut.length>3?' …':''}) lose internet access.`,devices:[x.id,...cut.slice(0,3).map(d=>d.id)],learn:'Redundant designs pair every device on the path (two firewalls/edges, two cores, dual-homed distribution) so any single failure leaves a path; the Path tool lists the same single points of failure.'});}
   // a single internet circuit
-  const edges=devs.filter(d=>(adj.get(d.id)??new Set()).has(src.id));if(edges.length===1&&c.links.filter(l=>l.up&&((l.a.dev.id===edges[0].id&&l.b.dev.id===src.id)||(l.b.dev.id===edges[0].id&&l.a.dev.id===src.id))).length===1&&(cnt.get('core')??0)>=2)
+  /* edges next to any provider, and every circuit to any provider: EDGE-A to ISP-A and EDGE-B to ISP-B are two circuits (bgp-te) */
+  const edges=devs.filter(d=>[...(adj.get(d.id)??[])].some(y=>P.has(y)));if(edges.length===1&&c.links.filter(l=>l.up&&((l.a.dev.id===edges[0].id&&P.has(l.b.dev.id))||(l.b.dev.id===edges[0].id&&P.has(l.a.dev.id)))).length===1&&(cnt.get('core')??0)>=2)
    add({id:`design:spof-circuit:${edges[0].id}`,severity:'warning',area:'design',title:`${edges[0].name} has a single internet circuit`,detail:'The inside of the network is redundant but everything leaves on one ISP link: a fibre cut or provider outage takes the whole site offline.',devices:[edges[0].id],learn:'Add a second circuit (ideally a second provider) or a second edge device.'});}}
 /** Pin the STP root on `core` for VLANs `vl`, in the mode the engine runs it: an MST bridge (EOS default MSTP included) takes the
     MST instance priority — `spanning-tree vlan(-id) N priority` is a no-op there (checker F3); PVST takes per-VLAN priority

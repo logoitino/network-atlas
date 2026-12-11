@@ -49,7 +49,8 @@ export type BuildStep={phase:BuildPhase;device?:string;title:string;why:string;
 const NET=new Set(['switch','router','firewall']);
 const HOST=new Set(['workstation','server','ap','phone']);
 /** ISP / carrier gear is provisioned by the provider: kept as-is in the factory build and not part of the guide. */
-export const providerOwned=(d:Device)=>/^(ISP|MPLS-PE)/.test(d.name)||/carrier|internet/i.test(d.name);
+/* INET: a lab's stand-in for the rest of the internet (bgp-te AS 64999), the provider's like ISP-A / ISP-B (HANDOFF 8b) */
+export const providerOwned=(d:Device)=>/^(ISP|MPLS-PE|INET\b)/.test(d.name)||/carrier|internet/i.test(d.name);
 const isNet=(d:Device)=>NET.has(d.kind)&&!providerOwned(d);
 /** A device name without its descriptive suffix: "Home switch (unmanaged)" → "Home switch", "ISP ONT (carrier)" → "ISP ONT". */
 export const shortName=(n:string)=>n.replace(/\s*\([^)]*\)\s*$/,'');
@@ -448,8 +449,22 @@ function buildGuideIn(target:Board,probes:{label:string;from:string;ip?:string;t
   const ends=list.flatMap(c=>[devByName.get(c.from.device),devByName.get(c.to.device)]).filter((x):x is Device=>Boolean(x));
   const cliEnd=ends.find(x=>!providerOwned(x)&&configurableByCli(x)),mine=ends.find(x=>!providerOwned(x));
   const check=(b:Board)=>{const miss=list.filter(c=>!cableKey(b,c));return miss.length?{ok:false,detail:`${miss.length} of ${list.length} not cabled yet`}:{ok:true,detail:`All ${list.length} cabled`};};
-  if(prov){S.push({phase:'cable',apply:onMap,check,device:mine?.id,title:`ISP fiber drop to the ${[...new Set(list.map(c=>/\bONT\b/i.test(c.to.device)?'ONT':shortName(c.to.device)))].join(', ')} (your ISP installs it)`,why:'The provider runs the fiber from its OLT to the ONT\'s PON port; you never cable or configure their side.',
-    ui:list.map(c=>`${c.id}: ISP fiber → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),verify:'The ONT\'s PON light is solid green (signal from the ISP); its LAN light turns green once your router is plugged in.'});continue;}
+  if(prov){
+   /* only the provider's cables into the learner's side (or an ONT): its own peering (ISP-A↔ISP-B, INET↔ISPs) comes cabled and is
+      not the learner's step; and "fiber drop / PON" only for fibre or an ONT; a copper handoff says so (checker, 2026-12-11) */
+   const isOnt=(n:string)=>/\bONT\b/i.test(n),own=list.filter(c=>[c.from.device,c.to.device].some(n=>{const x=devByName.get(n);return !!x&&(!providerOwned(x)||isOnt(x.name));}));
+   if(!own.length)continue;
+   const chk=(b:Board)=>{const miss=own.filter(c=>!cableKey(b,c));return miss.length?{ok:false,detail:`${miss.length} of ${own.length} not cabled yet`}:{ok:true,detail:`All ${own.length} cabled`};};
+   const to=[...new Set(own.map(c=>isOnt(c.to.device)?'ONT':shortName(c.to.device)))].join(', ');
+   const pon=own.some(c=>isOnt(c.to.device)||isOnt(c.from.device)||/GPON|\bPON\b/i.test(String(c.type))),fibre=!pon&&own.some(c=>!/ethernet|\bcat ?\d|copper|dac|twinax/i.test(String(c.type)));
+   /* PON (an ONT or a GPON drop): OLT / ONT wording; other fibre: a fibre handoff into your optic; copper: a handoff */
+   if(fibre)S.push({phase:'cable',apply:onMap,check:chk,device:mine?.id,title:`ISP fiber handoff to the ${to} (your ISP installs it)`,why:'The provider brings its fibre circuit to your edge\'s optic on the port below; you never cable or configure their side.',
+    ui:own.map(c=>`${c.id}: ISP fiber → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),verify:'Link up at both ends and the optic\'s receive level in range (show interfaces transceiver, or the port card).'});
+   else if(pon)S.push({phase:'cable',apply:onMap,check:chk,device:mine?.id,title:`ISP fiber drop to the ${to} (your ISP installs it)`,why:'The provider runs the fiber from its OLT to the ONT\'s PON port; you never cable or configure their side.',
+    ui:own.map(c=>`${c.id}: ISP fiber → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),verify:'The ONT\'s PON light is solid green (signal from the ISP); its LAN light turns green once your router is plugged in.'});
+   else S.push({phase:'cable',apply:onMap,check:chk,device:mine?.id,title:`ISP handoff to the ${to} (your ISP installs it)`,why:'The provider brings its circuit to your edge on the port below; you never cable or configure their side.',
+    ui:own.map(c=>`${c.id}: ISP handoff → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),verify:'Link lights green at both ends of each handoff; your edge sees the provider\'s address on that port.'});
+   continue;}
   const peers=[...new Set(list.map(c=>shortName(c.to.device)))],sw=d0&&d0.kind==='switch';
   S.push({phase:'cable',apply:onMap,check,device:(cliEnd??mine)?.id,title:ont?`Connect the ONT to the router's WAN (Internet) port`:list.length===1?`Connect ${sd} to ${peers[0]}`:sw?`Patch ${list.length} devices into ${sd}`:`Cable ${sd}: ${list.length} links`,why:'Exact ports and cable types so every link comes up; label both ends with the cable ID.',ui:list.map(c=>`${c.id}: ${c.from.device} ${pn(c.from.device,c.from.port)} → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),
    verify:cliEnd?`Link LEDs green on both ends (on ${cliEnd.name}: ${(sc=>[sc[0],sc.find(l=>/lldp|neighbor|cdp/.test(l))].filter(Boolean).join(' / '))(showCommandsFor(cliEnd))})`.replace(/ \(on [^:]+: \)/,''):'Link lights green at both ends; the router\'s status page shows the internet (WAN) connected — then on a PC run ipconfig and ping 8.8.8.8.'});}

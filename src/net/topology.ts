@@ -57,7 +57,7 @@ import type {IpsecTunnel,HaCfg} from './types.ts';
 export const BCAST='ff:ff:ff:ff:ff:ff';
 export const HOST_KINDS=new Set(['workstation','server','ap','phone']);
 /** Provider-owned gear (same rule as planner/guide providerOwned, plus devices in an ISP site): never given configuration or hardening advice. */
-export const providerOwned=(d:Device,b?:Board)=>/^(ISP|MPLS-PE)/.test(d.name)||/carrier|internet/i.test(d.name)||!!(b&&d.site&&b.sites?.some(s=>s.id===d.site&&s.kind==='isp'));
+export const providerOwned=(d:Device,b?:Board)=>/^(ISP|MPLS-PE|INET\b)/.test(d.name)||/carrier|internet/i.test(d.name)||!!(b&&d.site&&b.sites?.some(s=>s.id===d.site&&s.kind==='isp'));
 export const isHostDev=(d:Device)=>HOST_KINDS.has(d.kind);
 export type Flavor='ios'|'nxos'|'junos'|'eos'|'fboss'|'host';
 /** Vendor OS by model (mirrors src/cli flavorOf). */

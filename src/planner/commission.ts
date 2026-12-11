@@ -7,7 +7,7 @@ import {at,ports,rackLabel,type Board,type Device} from '../board.ts';
 import {portDisplayName} from '../portNames.ts';
 import {flavorOf} from '../cli/common.ts';
 import {createNetRuntime} from '../net/engine.ts';
-import {hostAddressOf} from '../net/topology.ts';
+import {hostAddressOf,providerOwned} from '../net/topology.ts';
 import {rackPower} from '../power.ts';
 import {psuBays} from '../hardware.ts';
 import {linkTable} from '../path/linkTable.ts';
@@ -23,7 +23,7 @@ export type Probe={label:string;from:string;ip?:string;target?:string;expect:'re
 type Step={phase:string;device?:string;title:string;why:string;ui?:string[];verify?:string;apply?:(b:Board)=>Board;check?:(b:Board)=>CheckResult};
 
 const NET=new Set(['switch','router','firewall']);
-const provider=(d:Device)=>/^(ISP|MPLS-PE)/.test(d.name)||/carrier|internet/i.test(d.name);
+const provider=(d:Device)=>providerOwned(d); /* the one provider rule (INET included), not a third copy */
 const isNet=(d:Device)=>NET.has(d.kind)&&!provider(d);
 const noop=(b:Board)=>b;
 
@@ -60,11 +60,13 @@ export function commissioningSteps(target:Board,probes:Probe[],cabIn?:ReturnType
   check:b=>res(b.devices.filter(d=>(isNet(d)||d.kind==='server')&&!d.modelKey&&!d.reference).map(d=>`${d.name} has no model`),`${b.devices.filter(d=>isNet(d)||d.kind==='server').length} network devices and servers all map to a SKU.`)});
  // ---- labeling (TIA-606)
  const cab=cabIn??cablingSchedule(target),labelled=target.cables.every(c=>(c as {label?:string}).label)?target:autoLabelCables(target).board;void cab;
+ /* the providers' own peering cables (provider gear at both ends) are theirs to label, not the learner's */
+ const ours=labelled.cables.filter(c=>{const a=at(labelled,c.a.device),z=at(labelled,c.b.device);return !(a&&z&&provider(a)&&provider(z));});
  afterCable.push({phase:'label',title:'Label racks, devices, ports and both ends of every cable (TIA-606)',why:'Labels are how the next engineer finds a cable at 3 a.m.: TIA-606 identifiers name the space, rack, unit and port, and the same ID is printed on both ends of the cable and in the cabling schedule.',
   ui:[...net.slice(0,12).map(d=>{const r=target.racks.find(x=>x.id===d.rack);return `${d.name}: label "${r?`${r.name}-U${String(d.unit).padStart(2,'0')}`:'SHELF'} ${d.name}" on the front and rear`;}),...(net.length>12?[`… and ${net.length-12} more devices`]:[]),
-   ...labelled.cables.slice(0,8).map(c=>`Cable label (both ends): ${c.label}`),...(labelled.cables.length>8?[`… ${labelled.cables.length-8} more cables — print all labels from the cabling schedule (cabling.csv)`]:[])],
+   ...ours.slice(0,8).map(c=>`Cable label (both ends): ${c.label}`),...(ours.length>8?[`… ${ours.length-8} more cables — print all labels from the cabling schedule (cabling.csv)`]:[])],
   verify:'Every cable has a unique schedule ID and a TIA-606 label at both ends',apply:(b)=>autoLabelCables(b).board,
-  check:b=>{const ids=cablingSchedule(b).map(c=>c.id),un=b.cables.filter(c=>!(c as {label?:string}).label).length;return ids.length!==new Set(ids).size?{ok:false,detail:'Duplicate cable IDs in the schedule.'}:un?{ok:false,detail:`${un} cable(s) have no label yet.`}:{ok:true,detail:`${ids.length} cables, all labelled at both ends.`};}});
+  check:b=>{const ids=cablingSchedule(b).map(c=>c.id),un=b.cables.filter(c=>{const a=at(b,c.a.device),z=at(b,c.b.device);return !(a&&z&&provider(a)&&provider(z))&&!(c as {label?:string}).label;}).length; /* the same cables the list shows: not the providers' own */return ids.length!==new Set(ids).size?{ok:false,detail:'Duplicate cable IDs in the schedule.'}:un?{ok:false,detail:`${un} cable(s) have no label yet.`}:{ok:true,detail:`${ids.length} cables, all labelled at both ends.`};}});
  // ---- fibre inspection & cleaning
  const fibre=target.cables.filter(c=>c.media==='fiber');
  if(fibre.length)afterCable.push({phase:'inspect',title:`Inspect and clean ${fibre.length} fibre connector pair${fibre.length===1?'':'s'}`,why:'A speck of dust on a fibre end-face adds loss or reflections and is the top cause of flapping optics; inspect every connector with a scope (IEC 61300-3-35 pass/fail) and clean with a one-click cleaner before mating — "inspect, clean, inspect, connect".',

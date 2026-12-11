@@ -199,7 +199,7 @@ function* nextSteps(board:Board,sel:{device?:string;port?:string;rt?:NetRuntime;
  yield 'hosts';
  // ---- hosts: address, gateway, DHCP pools
  for(const h of hosts){const a=hostAddressOf(h),nic=nicOf(h);if(!nic||!nic.up)continue;
-  const heard=broadcastFrom(c,{...nic,ip:a.ip??'0.0.0.0'}).filter(i=>!isHostDev(i.dev)&&i.ip&&i.mask);const gw=heard.find(i=>i.kind!=='loop');
+  const heard=broadcastFrom(c,{...nic,ip:a.ip??'0.0.0.0'}).filter(i=>!isHostDev(i.dev)&&!providerOwned(i.dev,board)&&i.ip&&i.mask); /* a provider's router is never a host's gateway to configure (bgp-te: HOST-1's broadcast reached ISP-A over factory-default switches) */const gw=heard.find(i=>i.kind!=='loop');
   if(!a.ip){
    const pool=gw&&board.devices.some(d=>(d.net?.dhcpPools??[]).some(p=>isIp(p.network)&&isIp(p.mask)&&sameNet(gw.ip!,p.network,p.mask)))||(gw?.helper??[]).length;
    if(a.mode==='dhcp'&&gw&&!pool){const key=gw.kind==='svi'?gw.name:gw.kind==='sub'?`${gw.port}.${gw.vlan}`:gw.port!;void key;const net=netOf(gw.ip!,gw.mask!);
