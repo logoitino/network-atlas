@@ -4,7 +4,11 @@ _Last updated: 2026-12-11 (morning, ~07:22) by Metamate on Ian's Mac._
 
 **18:50 (Claude Code):** Ian's browser run (18:19–18:34) of `contextswitch simmode instruments builder altkeys toolbox cliguide guide switching portcard studio configure fullnet check`: **13/14 passed**, so task 0 and 6b are browser-proven. `configure` failed in the 3D city (`tests/configure.py:113`: no `.w3d-label` for the busiest site; it passed at 13:50). That is in the World 3D code, which has Metamate's uncommitted 16:42 World changes: **Metamate, please check it.** Task 8 is done (`4d2e76c`: `tests/timing.ts` `budget()`, `ATLAS_TIME_SCALE=3` for parallel runs, in AGENTS.md). **19:10:** the task 0 follow-up (one toolbox in front) is committed as `8dd3f1e` (checker GO after two NO-GO rounds), and `release/` was rebuilt from it at 19:10 (the HTML/dist also hold 54 uncommitted files from the other AIs). **Ian, from Terminal:** `scripts/run-browser-suite.sh contextswitch simmode instruments toolbox explain academy builder altkeys guide check configure uiaudit apple swap` (contextswitch cases G–N are new and have never run).
 
+**2026-12-11 ~08:30 (Claude Code):** Ian's 19:38–20:07 run passed every test asked for: `contextswitch` (all toolbox-in-front cases G–N), `simmode instruments toolbox explain academy builder altkeys guide check uiaudit apple`, and `configure swap` at 22:14 (the World 3D label failure is gone). So the task 0 follow-up is **browser-proven**. **Task 7 (AOS-CX STP) is committed as `a73d73c`** (checker NO-GO round 1 with 5 findings, all fixed, then **GO** in round 2). `release/` not rebuilt yet: Ian's browser run was going; run `scripts/package.sh` after it. **Ian decided the root priorities:** 24576 / 28672 everywhere (`docs/PLAN-stp-priorities.md`); that is the next change, after task 7 is committed.
+
 ## 2026-12-11 — 3D service cords and rebuild cleanup (Codex)
+
+**Browser run in progress (~09:07):** Ian is running `3dcords rackmanipulation camera3d chassis cords`; `camera3d` is still active. The first two tests failed before exercising gestures because both assumed `Lab.board()["devices"][0]` exists on a fresh empty workspace (`3dcords.py:30`, `rackmanipulation.py:44`). Fix their fixture setup to load a known board first, then rerun after this suite completes. Do not rebuild while the current suite is running.
 
 Power and console sockets now work in the 3D rack workspace and Network Builder bench, including vertical rack PDU outlets. Click a connected service socket to select its cord; click a free socket to carry a compatible lead and click its far-end socket to connect. The cable card now handles service cords, with accurate Connected / No power status, labels, compatible type changes, tracing, unplug and replug. Refused replug attempts keep the cord and action intact. Carried leads, ghosts, focus highlights and live rack-drag previews use actual front/rear service sockets. Unplug/reconnect preserves the original cord ID, label, age, length, routing metadata and endpoint orientation while keeping engine PSU-feed updates.
 
@@ -34,8 +38,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Codex | 2026-12-11 | `src/RackScene.tsx`, `src/sceneCableAnchors.ts`, `src/cableView.ts`, service-cord hooks in `src/Builder.tsx`, new scene-cord helpers/tests, `docs/3D-RACKING.md` | 3D power/console socket and cord interaction; preserve Metamate UI work; handoff edits limited to this row/new session note |
-| Metamate | 2026-12-10 ~22:23 | `HANDOFF.md`, `src/builder-workflow.css`, `tests/ux-polish.test.ts` | Fix phone `.world-arrival-mobile` overlap under `.tool-rail` (`workspace-handoff.py:57`) |
+| Claude Code | 2026-12-11 09:20 | `src/net/build.ts`, `src/planner/campus.ts`, `src/planner/suggest.ts`, `src/cli/intents.ts`, `src/cli/coach.ts`, `src/exercises/stp-root-portfast.ts`, `src/learn/howtos.ts`, the tests they break, new `tests/stp-priorities.test.ts` | Ian's decision: root/backup priorities 24576 / 28672 everywhere (`docs/PLAN-stp-priorities.md`) |
 
 ## Where to continue
 
@@ -46,7 +49,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Change | Files | Proof |
 |---|---|---|
-| *(none — working tree clean on `main`)* | — | — |
+| *(none: task 7 committed as `a73d73c`)* | — | — |
 
 ## Open tasks (priority order)
 
@@ -87,12 +90,12 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
      - **From the B1 GO (non-blocking):**
        - Junos Apply stores `{priority}` while the CLI commit also stores `mode:'rapid-pvst'` (no visible difference).
        - FBOSS (DC meta-ocp) l2 steps fall through to IOS lines, which bash rejects: the whole step is invalid on FBOSS.
-     - **N4 open:** citation A276's "fixed" note (`src/learn/citations.data.ts`, generated from audit.json by tools/gencite2.py, not in this repo) still says the EOS intent types `vlan-id`. Regenerate it with a note covering both modes.
+     - **N4 open:** citation A276's "fixed" note (`src/learn/citations.data.ts`, generated from audit.json by tools/gencite2.py, not in this repo) still says the EOS intent types `vlan-id`. Regenerate it with a note covering both modes. Same for **A277** (task 7): its note must cover AOS-CX rpvst (`spanning-tree vlan N priority 1`) and MSTP, the default (`spanning-tree priority 1`).
    - **Known side effects:**
      - The app-hosting preset's VLAN 199 root moved from OOB-SW to LEAF-2: EOS now advertises its MST0 priority.
      - F7 means one-sided `ip ospf network point-to-point` shows BROADCAST. Real IOS would show P2P on that end. Modelling the network-type mismatch is the proper fix.
    - **Open from builders:**
-     - AOS-CX may have the same mode split EOS had: `aruba.ts` treats no mode as MSTP, the engine treats it as PVST.
+     - ~~AOS-CX may have the same mode split EOS had~~: it did; fixed as task 7.
      - SwapBench can't name the device's own PSU command: it needs the caller in Builder.tsx to pass `psuShow(d)`.
      - The DC plan treats `qsfpdd-4x100g-aoc` as a structured trunk.
    - **Browser run to do (Ian, Terminal):** `scripts/run-browser-suite.sh builder dcspace browser tour swap chassis hardware manage navigation stacking switching toolbox cords apple studio-units world-stability dccabmenu configure uiaudit diagram hwcard explain dcselect camera3d cliguide guide academy portcard instruments altkeys onboarding studio fullnet check highlights`
@@ -118,7 +121,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
    - **Decision for Ian:** the generic build plan pins roots at 4096/8192, while the dual-ISP preset uses 24576/28672. Mode, command family and root order now agree for every vendor; only the numbers differ.
    - Cosmetic: FortiOS `get router info bgp summary` prints "N BGP AS-PATH entries" using the neighbour count.
    - Junos NAT on MX (inline NAT or `services nat`) is not modelled; the MX204 NAT step teaches nothing until it is.
-7. **AOS-CX STP (pre-existing, found by the checker):**
+7. **AOS-CX STP: DONE, committed `a73d73c`** (2026-12-11, Claude Code; checker NO-GO round 1, GO round 2). `stpIsMst` treats AOS-CX with no mode as MSTP, like EOS; every item below follows that rule now, and so do the campus planner and the dual-ISP access switches (checker round 1). **Side effects:** a saved board with an AOS-CX switch that has no mode and only per-VLAN priorities now runs MSTP, so its root falls back to the CIST priority (before, the stored state had no mode either, but running-config printed rpvst). Citation A277's "fixed" note (`src/learn/citations.data.ts`, generated by tools/gencite2.py outside the repo, like N4) still says the AOS-CX intent types `spanning-tree vlan 10 priority 1`; it now does that only under rpvst: regenerate it with N4. Low, open: `no spanning-tree instance N vlan …` / `no spanning-tree instance N priority` aren't parsed (a student can't undo them). Pre-existing, found by the checker: the `campus` and `gb300-pod` lab presets pin no root, so their roots follow random device MACs and change between loads. Unverified: AOS-CX gateways above IOS/NX-OS access now run MSTP over Rapid PVST+ (EOS got `eosPv` for this; no planner board has the mix). Not changed: real AOS-CX ships with spanning tree *disabled* until `spanning-tree` is typed, but the simulator runs STP on every switch (changing that would open loops in every lab). Also unchanged: under rpvst the engine still falls back to `spanning-tree priority` for VLANs with no per-VLAN priority (unverified against real AOS-CX). The original findings:
    - `aruba.ts` shows MSTP when no mode is set, while the engine runs PVST for AOS-CX (`stpIsMst` is false). Running-config prints `rpvst` whenever `stpVlan` exists.
    - The AOS-CX make-root intent stores mode `mst`, so the root moves only through the sys-id-ext gap.
    - The Doctor's AOS-CX fix `spanning-tree vlan … priority 24576` is refused (the AOS-CX range is 0–15).
@@ -136,6 +139,9 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 ## Session log (newest first, one line each)
 
+- 2026-12-11 ~09:00 (Metamate): Browser-proven green (`workspace-handoff` rc=0 106s desktop + 390px phone; `guidedcurriculum` rc=0 16s with Day one lesson 12). All 5 earlier regressions (`configure`, `swap`, `world-zoom`, `world-tour`, `workspace-handoff`) + `guidedcurriculum` are now Chrome-verified.
+- 2026-12-11 ~08:56 (Metamate): Committed `ae9513d` (phone 390px World return pill clearing `.tool-rail`, single-row 3D `.scene-subbar`, and `.viewcube`, checker GO) and Day one lesson 12 (`arp-gateway` + 3-depth RFC 826/1027 `'arp'` Why topic, checker GO, isolated 1,888/1,888 + tsc + build green). Claim removed; left `release/` unpackaged while Claude Code's Task 7 is in the working tree.
+- 2026-12-11 ~08:30 (Claude Code): Ian's overnight browser run all green (toolbox-in-front browser-proven). Task 7 (AOS-CX STP mode rule) built test-first: 12 new tests (9 red on HEAD); checker NO-GO round 1 (campus plans taught dead per-VLAN lines, explainer explained AOS-CX-only lines on IOS/EOS, A277 note, mixed modes in the Aruba dual-ISP lab, HANDOFF counts), all fixed; also fixed the explainer calling `spanning-tree priority N` (taught by the build plan) "not a command". Checker next.
 - 2026-12-10 19:10 (Claude Code): Task 0 follow-up committed (`8dd3f1e`) after checker GO (rounds: 7 findings → tray lift + Traffic cap → GO), and `release/` rebuilt. Codex committed its rack work as `ef191d5` at 18:37 meanwhile; no overlap. Claim removed.
 - 2026-12-10 ~18:50 (Claude Code): Metamate's claim gone, so HANDOFF synced (task 8 done, browser results: 13/14, `configure` World 3D failure handed to Metamate). Built the task 0 follow-up (one toolbox in front) with Ian's four calls; unit + clean-copy proof green; checker running. Codex holds the rack hook in Builder.tsx: its two lines are kept out of my patch.
 
