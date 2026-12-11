@@ -67,8 +67,9 @@ with sync_playwright() as p:
  after=page.evaluate(f'()=>{{const r={RIG};return r.getPose()}}')
  assert abs(after['radius']-before['radius'])<before['radius']*.05 and math.dist(after['target'],before['target'])<before['radius']*.1,(before,after)
  assert not page.get_by_role('navigation',name='World breadcrumb').count() and not page.locator('.crumb-world').count(),'crumb clears once back'
- # 5. zooming out reverses smoothly to the city level
- page.get_by_role('navigation',name='Zoom level').get_by_role('button',name='World',exact=True).click();page.wait_for_timeout(1400)
+ # 5. zooming out reverses smoothly to the city level (glide ~900 ms + reveal damp ~450 ms; wait for settle under software WebGL)
+ page.get_by_role('navigation',name='Zoom level').get_by_role('button',name='World',exact=True).click()
+ wait_for(page,"()=>{const z=window.__worldZoom;return Boolean(z&&z.level==='city'&&z.devicesShown===0)}",6000)
  z=page.evaluate(Z);assert z['level']=='city' and z['devicesShown']==0,z
  assert not L.errors,L.errors
  b.close()
