@@ -49,6 +49,11 @@ with sync_playwright() as p:
         d.pop('stackOn', None)
         d.pop('stackBackplane', None)
     board.update(devices=[sw, server], racks=[{'id': 'rack-a', 'name': 'Rack A', 'units': 12}, {'id': 'rack-b', 'name': 'Rack B', 'units': 12}], cables=[{'id': 'connected', 'a': {'device': sw['id'], 'port': 'Cu1'}, 'b': {'device': server['id'], 'port': 'Cu1'}, 'media': 'copper', 'type': 'cat6-ethernet'}], serviceCables=[])
+    pdu = dict(seed, id='rack-pdu', name='Rack PDU', kind='power', modelKey='pdu-1u-c13c19', rack='rack-a', unit=1, x=700, y=150)
+    for key in ['reference', 'stackOn', 'stackBackplane']:
+        pdu.pop(key, None)
+    board['devices'].append(pdu)
+    board['serviceCables'] = [{'id': 'feed', 'a': {'device': sw['id'], 'port': 'Pwr1'}, 'b': {'device': pdu['id'], 'port': 'Out1'}, 'media': 'power', 'type': 'pwr-c15-c14'}]
     page.evaluate("b=>localStorage.setItem('network-atlas-builder-v1',JSON.stringify(b))", board)
     page.reload()
     page.wait_for_selector('main.builder')
@@ -68,6 +73,7 @@ with sync_playwright() as p:
     page.mouse.up()
     page.wait_for_timeout(900)
     assert lab.dev('Rack switch')['unit'] == 9
+    assert lab.board()['serviceCables'] == before['serviceCables']
     assert lab.board()['cables'] == before['cables'], 'move changed cable endpoints'
 
     saved = lab.board()
@@ -92,6 +98,7 @@ with sync_playwright() as p:
     page.mouse.up()
     page.wait_for_timeout(900)
     assert lab.dev('Rack switch')['rack'] == 'rack-b'
+    assert lab.board()['serviceCables'] == before['serviceCables']
     assert lab.board()['cables'] == before['cables']
     assert not lab.errors, lab.errors
     browser.close()

@@ -10,10 +10,11 @@ import {acceptsCable,plugCable} from './liveGuide.ts';
 import {patchPartner} from './panels.ts';
 import {isMpoTrunk,BREAKOUT,breakoutHead} from './cabling.ts';
 import {cableFibre} from './optics.ts';
+import {servicePort,serviceProblem,plugService,unplugService,syncPowerFeeds,isPdu} from './service.ts';
 
 export type CableEndView={end:'a'|'b';device:string;deviceName:string;port:string;name:string;short:string;panel:boolean};
 export type CableView={id:string;type?:CableType;typeLabel:string;media:Cable['media'];lengthM:number;lengthBasis:string;estimated:boolean;
- ends:[CableEndView,CableEndView];label:string;labelSet:boolean;printed:[string,string];up:boolean;reason:string;
+ statusLabel?:string;ends:[CableEndView,CableEndView];label:string;labelSet:boolean;printed:[string,string];up:boolean;reason:string;
  /** the full patched path end to end, device:port hops through patch panels (both directions from this cable) */path:string[];
  /** cable types both ends accept, current first */types:CableType[];
  /** v42: MPO trunk build "MPO-12 trunk · Type B · female/female · OM4"; breakout "1 × QSFP-DD → 4 legs (leg 2 of 4)" */mpo?:string;breakout?:string};
@@ -44,7 +45,8 @@ export function breakoutLine(b:Board,c:Cable):string|undefined{
  return `${bo.head.join('/')} head → ${bo.legs} × ${bo.leg.join('/')} legs at ${bo.legRate}G · leg ${c.lane??1} of ${bo.legs}${n<bo.legs?` (${n} plugged)`:''}`;
 }
 export function cableView(b:Board,id:string):CableView|undefined{
- const c=b.cables.find(x=>x.id===id);if(!c)return;
+ const c=b.cables.find(x=>x.id===id)??b.serviceCables?.find(x=>x.id===id);if(!c)return;
+ if(c.media==='console'||c.media==='power')return serviceCableView(b,c);
  const A=endView(b,c.a,'a'),B=endView(b,c.b,'b'),L=cableLength(b,c),ld=linkDetailOf(b,c),printed=cableEndLabels(b,c) as [string,string];
  const left=walk(b,c.a,c).reverse(),right=walk(b,c.b,c);
  const path=[...left,`${A.deviceName}:${A.short}`,`${B.deviceName}:${B.short}`,...right];
@@ -57,12 +59,24 @@ export function cableView(b:Board,id:string):CableView|undefined{
   up:carrier(b,c),reason:ld.reason,path,types,...(mpoLine(c)?{mpo:mpoLine(c)}:{}),...(breakoutLine(b,c)?{breakout:breakoutLine(b,c)}:{})};
 }
 
+/** Service cords have physical sockets and feed state, rather than Ethernet carrier or patch-panel walks. */
+function serviceCableView(b:Board,c:Cable):CableView{
+ const A=endView(b,c.a,'a'),B=endView(b,c.b,'b'),L=cableLength(b,c),printed=cableEndLabels(b,c),rest={...b,serviceCables:(b.serviceCables??[]).filter(x=>x.id!==c.id)};
+ const devices=[at(b,c.a.device),at(b,c.b.device)],sockets=devices.map((d,i)=>servicePort(d,i?c.b.port:c.a.port));
+ let reason=devices.some(d=>!d)?'A cable endpoint is no longer on the board.':sockets.some(p=>!p)?'A cable endpoint is not a service socket.':c.type?serviceProblem(rest,c.a,c.b,c.type):'';
+ let statusLabel=reason?'Disconnected':'Connected';
+ if(!reason&&c.media==='power'){const outlet=sockets.findIndex(p=>p?.kind==='outlet'),pdu=devices[outlet];if(outlet<0||!pdu||!isPdu(pdu)){reason='A power cord needs a rack PDU outlet.';statusLabel='Disconnected';}else if(!pdu.power){reason=`${pdu.name} has no power; its outlet is not supplying this cord.`;statusLabel='No power';}}
+ const all=Object.keys(CABLE_TYPES) as CableType[],fits=all.filter(t=>t===c.type||!serviceProblem(rest,c.a,c.b,t)),types=c.type?[c.type,...fits.filter(t=>t!==c.type)]:fits;
+ return {id:c.id,type:c.type,typeLabel:c.type?CABLE_TYPES[c.type].label:c.media==='power'?'Power cord':'Console cable',media:c.media,lengthM:Math.round(L.meters*10)/10,lengthBasis:L.basis,estimated:Boolean(L.estimated),ends:[A,B],label:c.label??printed[0],labelSet:Boolean(c.label),printed,up:!reason,reason,statusLabel,path:[`${A.deviceName}:${A.short}`,`${B.deviceName}:${B.short}`],types};
+}
+
 export type CableAction={kind:'unplug';end?:'a'|'b'}|{kind:'type';type:CableType}|{kind:'label';label:string}|{kind:'replug';end:'a'|'b';to:Endpoint}|{kind:'trace'};
 export type CableResult={board?:Board;reason:string;/** after unplugging one end: the end still plugged (the cord hangs from it) */held?:Endpoint};
 
 /** Apply a cable-card action. Unplugging one end frees the link (the other end keeps the cord, reported as `held`). */
 export function applyCableAction(b:Board,id:string,act:CableAction):CableResult{
- const c=b.cables.find(x=>x.id===id);if(!c)return {reason:'That cable is no longer on the board.'};
+ const c=b.cables.find(x=>x.id===id)??b.serviceCables?.find(x=>x.id===id);if(!c)return {reason:'That cable is no longer on the board.'};
+ if(c.media==='console'||c.media==='power')return applyServiceAction(b,c,act);
  const rest={...b,cables:b.cables.filter(x=>x.id!==id)};
  const nm=(e:Endpoint)=>{const d=at(b,e.device);return d?`${d.name}:${portDisplayName(d,e.port,'short')}`:e.port;};
  switch(act.kind){
@@ -84,4 +98,29 @@ export function applyCableAction(b:Board,id:string,act:CableAction):CableResult{
    const nc=r.board.cables.find(x=>!rest.cables.includes(x));
    return {board:{...r.board,cables:r.board.cables.map(x=>x===nc?{...c,a:act.end==='a'?act.to:c.a,b:act.end==='b'?act.to:c.b,media:nc.media}:x)},reason:`Moved the ${nm(from)} end to ${nm(act.to)}.`};}
  }
+}
+
+
+/** Service actions retain the original cord record; plugService performs connector/occupancy validation and feed synchronization. */
+function applyServiceAction(b:Board,c:Cable,act:CableAction):CableResult{
+ const nm=(e:Endpoint)=>{const d=at(b,e.device);return d?`${d.name}:${portDisplayName(d,e.port,'short')}`:e.port;};
+ if(act.kind==='trace')return {board:b,reason:`Tracing ${nm(c.a)} ↔ ${nm(c.b)}.`};
+ if(act.kind==='label'){const label=act.label.trim().slice(0,80),next={...c};if(label)next.label=label;else delete next.label;return {board:{...b,serviceCables:(b.serviceCables??[]).map(x=>x.id===c.id?next:x)},reason:label?`Label set: ${label}`:'Label cleared (the printed TIA-606 label is used).'};}
+ if(act.kind==='unplug'){const board=unplugService(b,c.id);if(!act.end)return {board,reason:`Unplugged ${nm(c.a)} ↔ ${nm(c.b)}.`};const held=act.end==='a'?c.b:c.a;return {board,held,reason:`Unplugged the ${nm(act.end==='a'?c.a:c.b)} end; the cord still hangs from ${nm(held)}.`};}
+ if(act.kind==='type'&&act.type===c.type)return {board:b,reason:'Same cable type.'};
+ if(act.kind==='replug'){const from=act.end==='a'?c.a:c.b,keep=act.end==='a'?c.b:c.a;if(same(act.to,from))return {board:b,reason:'Already plugged there.'};if(same(act.to,keep))return {reason:'A cable cannot loop back into its own other end.'};}
+ const type=act.kind==='type'?act.type:c.type;if(!type)return {reason:'Pick a cable type first.'};
+ const a=act.kind==='replug'&&act.end==='a'?act.to:c.a,z=act.kind==='replug'&&act.end==='b'?act.to:c.b,rest=unplugService(b,c.id),r=plugService(rest,a,z,type);if(!r.board||!r.cable)return {reason:r.reason};
+ const next={...c,a,b:z,type,media:r.cable.media},board=syncPowerFeeds({...r.board,serviceCables:(r.board.serviceCables??[]).map(x=>x.id===r.cable!.id?next:x)});
+ return {board,reason:act.kind==='type'?`Swapped to ${CABLE_TYPES[type].label}.`:`Moved the ${nm(act.end==='a'?c.a:c.b)} end to ${nm(act.to)}.`};
+}
+
+/** Reconnecting a carried cord seats the same labelled cable, while retaining any device changes made by plugCable. */
+export function reconnectCarriedCable(before:Board,connected:Board,original:Cable,held:Endpoint):Board{
+ if([...before.cables,...(before.serviceCables??[])].some(c=>c.id===original.id))return connected;
+ const heldA=same(held,original.a),heldB=same(held,original.b);if(!heldA&&!heldB)return connected;
+ const service=original.media==='power'||original.media==='console',prior=service?before.serviceCables??[]:before.cables,cords=service?connected.serviceCables??[]:connected.cables,ids=new Set(prior.map(c=>c.id));
+ const added=cords.find(c=>!ids.has(c.id)&&(same(c.a,held)||same(c.b,held)));if(!added)return connected;
+ const far=same(added.a,held)?added.b:added.a,restored:Cable={...original,a:heldA?original.a:far,b:heldA?far:original.b,type:added.type,media:added.media},next=cords.map(c=>c===added?restored:c);
+ return service?{...connected,serviceCables:next}:{...connected,cables:next};
 }

@@ -12,6 +12,8 @@ import {applianceMesh,applyPortLive,meshUsesPanel,portRig} from './chassis.ts';
 
 export type PortSocket={mesh:T.Mesh;side:'front'|'rear'};
 export type SceneAppliance={mesh:T.Group;sockets:ReadonlyMap<string,PortSocket>;/** Service ports (console, PSU inlets, PDU outlets) for console cables and power cords. */service?:ReadonlyMap<string,PortSocket>};
+/** Shared physical lookup keeps service leads and picking on the actual front/rear socket. */
+export function sceneSocket(appliance:SceneAppliance|undefined,port:string):PortSocket|undefined{return appliance?.sockets.get(port)??appliance?.service?.get(port);}
 export type SceneAnchor={point:T.Vector3;normal:T.Vector3};
 
 /** Use the ports on the actual map mesh, not the differently scaled 360° teardown. */
@@ -162,13 +164,14 @@ function socketBounds(socket:PortSocket){
  * so the click target and the cable anchor share one transform. It is wider/taller than the bore and
  * protrudes outward from the face, so a ray from the front reaches it before the chassis.
  */
-export function addPortHitTargets(appliance:SceneAppliance,deviceId:string):T.Mesh[]{
+export function addPortHitTargets(appliance:SceneAppliance,deviceId:string,includeService=false):T.Mesh[]{
  const out:T.Mesh[]=[];
  // Forgiving targets (1.45 × bore wide, 1.8 × tall) clamped to half the gap to the nearest port on the same face, so a
  // click at 48-port pitch never lands on the neighbour.
  appliance.mesh.updateMatrixWorld(true);
- const all=[...appliance.sockets].map(([p,s])=>{const b=socketBounds(s);return {p,s,c:b.getCenter(new T.Vector3()),z:b.getSize(new T.Vector3())};});
- for(const [port,socket] of appliance.sockets){
+ const sockets=includeService?new Map([...appliance.sockets,...appliance.service??[]]):appliance.sockets;
+ const all=[...sockets].map(([p,s])=>{const b=socketBounds(s);return {p,s,c:b.getCenter(new T.Vector3()),z:b.getSize(new T.Vector3())};});
+ for(const [port,socket] of sockets){
   const bounds=socketBounds(socket),size=bounds.getSize(new T.Vector3()),center=bounds.getCenter(new T.Vector3());
   let hx=size.x*.725,hy=size.y*.9;
   for(const o of all){if(o.p===port||o.s.side!==socket.side)continue;const dx=Math.abs(o.c.x-center.x),dy=Math.abs(o.c.y-center.y);

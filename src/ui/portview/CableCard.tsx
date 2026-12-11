@@ -22,7 +22,7 @@ export function CableCard({board,cableId,mode,point,bounds,onAction,onClose,repl
  useEffect(()=>{if(mode!=='pinned')return;const k=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!(e.target as HTMLElement)?.closest?.('input,select'))onClose?.();};window.addEventListener('keydown',k,true);return()=>window.removeEventListener('keydown',k,true);},[mode,onClose]); // capture: the workspace's own Escape handling must not swallow it
  if(!v)return null;
  const act=(a:CableAction|{kind:'replug-start';end:'a'|'b'})=>onAction?onAction(v.id,a):window.dispatchEvent(new CustomEvent('atlas:cable-action',{detail:{id:v.id,...a}}));
- const [A,B]=v.ends,status=v.up?'Link up':'No link';
+ const [A,B]=v.ends,status=v.statusLabel??(v.up?'Link up':'No link');
  const body=<>
   <header className="pc-head"><div className="cc-title"><b>{v.typeLabel}</b><span className={`pc-chip ${v.up?"up":"down"}`}>{status}</span></div>
    <small className="cc-sub">{v.lengthM} m{v.estimated?' (estimated)':''} · {v.media}</small></header>

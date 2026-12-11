@@ -12,7 +12,7 @@ type GuideControls={target:T.Vector3;update:()=>unknown};
 import {at,CABLE_TYPES,type Board,type Cable,type CableType,type Endpoint} from './board.ts';
 import {deviceRole,ROLE_STYLE,type Role} from './roles.ts';
 import {cableColor} from './cableColors.ts';
-import {sceneCableCurve,worldSocket,type SceneAnchor,type SceneAppliance} from './sceneCableAnchors.ts';
+import {sceneCableCurve,sceneSocket,worldSocket,type SceneAnchor,type SceneAppliance} from './sceneCableAnchors.ts';
 
 /** `zoom: true` = close-up on the port (second step); default frames the whole device with the port highlighted. */
 export type ExerciseFocus={device:string;port?:string;label?:string;zoom?:boolean}|null;
@@ -25,7 +25,7 @@ export type GuideContext={scene:T.Scene;cam:T.PerspectiveCamera;controls:GuideCo
 export const labelTextureKey=(role:Role,name:string,planned?:string)=>`${role}|${name}${planned?`|→${planned}`:''}`;
 /** World anchors (point + outward normal) of both ends of a ghost cable, or undefined when a socket is missing. */
 export function ghostAnchors(appliances:ReadonlyMap<string,SceneAppliance>,g:NonNullable<GhostCable>):{a:SceneAnchor;b:SceneAnchor}|undefined{
- const sa=appliances.get(g.a.device)?.sockets.get(g.a.port),sb=appliances.get(g.b.device)?.sockets.get(g.b.port);
+ const sa=sceneSocket(appliances.get(g.a.device),g.a.port),sb=sceneSocket(appliances.get(g.b.device),g.b.port);
  return sa&&sb?{a:worldSocket(sa),b:worldSocket(sb)}:undefined;
 }
 /** Smoothstep ease used by the focus glide (0..1 → 0..1). */
@@ -131,7 +131,7 @@ export function createGuide(ctx:GuideContext){
  }
 
  function focusPoint(f:NonNullable<ExerciseFocus>):{p:T.Vector3;n:T.Vector3;port:boolean}|undefined{
-  const s=f.port?ctx.appliances.get(f.device)?.sockets.get(f.port):undefined;
+  const s=f.port?sceneSocket(ctx.appliances.get(f.device),f.port):undefined;
   if(s){const a=worldSocket(s);return {p:a.point,n:a.normal,port:true};}
   const c=ctx.centers.get(f.device);return c?{p:c.pos.clone(),n:new T.Vector3(0,1,0),port:false}:undefined;
  }
@@ -142,7 +142,7 @@ export function createGuide(ctx:GuideContext){
   const app=ctx.appliances.get(focus.device);if(app)app.mesh.updateMatrixWorld(true);
   const dbox=app?new T.Box3().setFromObject(app.mesh):new T.Box3().setFromCenterAndSize(fp.p,new T.Vector3(.5,.3,.5)),dsize=dbox.getSize(new T.Vector3()),dcenter=dbox.getCenter(new T.Vector3());
   // Port size from its socket (world), so beacon/arrow stay 1.5–3× the cage.
-  const sock=focus.port?app?.sockets.get(focus.port):undefined;const cage=sock?new T.Box3().setFromObject(sock.mesh).getSize(new T.Vector3()):new T.Vector3(.03,.02,.02);
+  const sock=focus.port?sceneSocket(app,focus.port):undefined;const cage=sock?new T.Box3().setFromObject(sock.mesh).getSize(new T.Vector3()):new T.Vector3(.03,.02,.02);
   const cw=Math.max(.012,Math.min(.08,Math.max(cage.x,cage.z))),ch=Math.max(.008,Math.min(.06,cage.y));
   const beacon=new T.Mesh(TORUS,roleMat('#facc15',.95));beacon.position.copy(fp.p).addScaledVector(fp.n,.004);beacon.lookAt(fp.p.clone().add(fp.n));
   const bs=fp.port?(cw*1.6)/.16:Math.max(dsize.x,dsize.z)*.42/.16;beacon.userData.base=bs;beacon.scale.setScalar(bs);
@@ -195,7 +195,7 @@ export function createGuide(ctx:GuideContext){
  // and a short lead drooping towards the floor, in the cable's jacket colour.
  function applyHeld(){
   disposeLocal(heldG);if(!held||!board)return;
-  const s=ctx.appliances.get(held.a.device)?.sockets.get(held.a.port);if(!s)return;const an=worldSocket(s);
+  const s=sceneSocket(ctx.appliances.get(held.a.device),held.a.port);if(!s)return;const an=worldSocket(s);
   const tmp:Cable={id:'held',a:held.a,b:held.a,media:CABLE_TYPES[held.type].media,type:held.type},col=cableColor(board,tmp,'type').color;
   const boot=new T.Mesh(BOOT,roleMat(col,.95));boot.scale.setScalar(.6);boot.position.copy(an.point).addScaledVector(an.normal,.024);boot.lookAt(an.point.clone().addScaledVector(an.normal,2));boot.raycast=()=>{};boot.name='held plug';heldG.add(boot);
   const out=an.point.clone().addScaledVector(an.normal,.05),low=out.clone().addScaledVector(an.normal,.12);low.y=Math.max(.01,an.point.y-.22);
@@ -228,7 +228,7 @@ export function createGuide(ctx:GuideContext){
   fadeRemoved(layer:T.Object3D,keep:ReadonlySet<string>){
    const gone=layer.children.filter(o=>o instanceof T.Mesh&&typeof o.userData.cableId==='string'&&!keep.has(o.userData.cableId)) as T.Mesh[];
    if(ctx.reduced())return;
-   for(const m of gone){layer.remove(m);const mat=(m.material as T.MeshStandardMaterial).clone();mat.transparent=true;m.material=mat;m.userData.ownGeo=true;m.userData.fadeT0=performance.now();fx.add(m);}
+   for(const m of gone){const fade=m.clone();fade.geometry=m.geometry.clone();fade.material=(m.material as T.MeshStandardMaterial).clone();fade.material.transparent=true;fade.userData={ownGeo:true,fadeT0:performance.now()};fade.name='removed cable fade';fx.add(fade);}
   },
   /** Down links in status colour mode pulse. */
   registerPulse(m:T.Mesh){pulses.push(m);},
@@ -314,9 +314,9 @@ export function createGuide(ctx:GuideContext){
    if(!focus||!target)return {device:focus?.device??'',port:focus?.port??'',visible:false};
    const p=target.clone().project(ctx.cam);return {device:focus.device,port:focus.port??'',visible:p.z<1&&Math.abs(p.x)<=1&&Math.abs(p.y)<=1};
   },
-  dispose(){clearFocus();disposeLocal(labels);disposeLocal(accents);disposeLocal(ghostG);fx.clear();ctx.scene.remove(root);pulses.length=0;grows.length=0;},
+  dispose(){clearFocus();disposeLocal(labels);disposeLocal(accents);disposeLocal(ghostG);disposeLocal(heldG);disposeLocal(fx);ctx.scene.remove(root);pulses.length=0;grows.length=0;},
  };
 }
 export type Guide=ReturnType<typeof createGuide>;
 /** Ids on `next` that were not on `prev` (plug-in animation trigger). */
-export const newCableIds=(prev:Board|undefined,next:Board)=>prev?new Set(next.cables.filter(c=>!prev.cables.some(p=>p.id===c.id)).map(c=>c.id)):new Set<string>();
+export const newCableIds=(prev:Board|undefined,next:Board)=>prev?new Set([...next.cables,...next.serviceCables??[]].filter(c=>![...prev.cables,...prev.serviceCables??[]].some(p=>p.id===c.id)).map(c=>c.id)):new Set<string>();

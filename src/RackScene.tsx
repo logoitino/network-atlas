@@ -5,7 +5,10 @@ import {SceneHint} from './ui/SceneHint';
 import {applyStudio,shadowCasting} from './studioLight';
 import {partDragGate} from './poses';
 import {rackDropAt,type RackDrop} from './rackManipulation.ts';
-import {serviceCables,cordRetention} from './service';
+import {serviceCables} from './service';
+import {cableView} from './cableView';
+import {addSceneServiceCables} from './sceneServiceCables';
+import {removeSceneCableObjects} from './sceneCableLifecycle';
 import {applySwapPose,resetSwapPoses,swapPartAt,swapTargets,worldPerMetre,type SwapPart,type SwapPose} from './chassis';
 import {minBendM} from './cableSpec';
 import {curveMinRadius,BEND_WARNINGS} from './sceneCableAnchors';
@@ -59,7 +62,7 @@ import {cableColor,type CableColorMode} from './cableColors';
 import {createGuide,newCableIds,type ExerciseFocus,type GhostCable,type HeldCable,type Guide} from './sceneGuide';
 import {linkDetail,useBoardForRender} from './hardware';
 import {portVlanRing} from './sceneCableAnchors';
-import {type SceneAnchor,mergeStatic,addPortHitTargets,CABLE_COLORS,portFromHits,portHighlight,sceneAppliance,sceneCableAppearance,sceneCableCurve,worldSocket,routeVia,roundedPath,serviceLoop,velcroStraps,type CableManager,type PortRef,type SceneAppliance} from './sceneCableAnchors';
+import {type SceneAnchor,mergeStatic,sceneSocket,addPortHitTargets,CABLE_COLORS,portFromHits,portHighlight,sceneAppliance,sceneCableAppearance,sceneCableCurve,worldSocket,routeVia,roundedPath,serviceLoop,velcroStraps,type CableManager,type PortRef,type SceneAppliance} from './sceneCableAnchors';
 import {stackChain} from './stacking';
 import type {HoverAnchor} from './LiveManage';
 
@@ -117,7 +120,7 @@ function flyToPort(controls:RigControls,appliances:Map<string,SceneAppliance>,wa
  let back:ReturnType<RigControls['rig']['getPose']>|null=null,flown:PortRef|null=null;
  const off=onPinsChange(()=>{if(!flown||!back)return;const still=pinnedPorts().some(p=>p.device===flown!.device&&p.port===flown!.port);if(still)return;controls.rig.setPose(back,{animate:true,duration:560});back=null;flown=null;wake();});
  return {
-  port(pp:PortRef):boolean{const s=appliances.get(pp.device)?.sockets.get(pp.port);if(!s)return false;const a=worldSocket(s);back??=controls.rig.getPose();flown=pp;controls.focusPart(new T.Sphere(a.point.clone().addScaledVector(a.normal,.02),.075));pinPort(pp.device,pp.port);wake();return true;},
+  port(pp:PortRef):boolean{const s=sceneSocket(appliances.get(pp.device),pp.port);if(!s)return false;const a=worldSocket(s);back??=controls.rig.getPose();flown=pp;controls.focusPart(new T.Sphere(a.point.clone().addScaledVector(a.normal,.02),.075));if(appliances.get(pp.device)?.sockets.has(pp.port))pinPort(pp.device,pp.port);wake();return true;},
   hero(mesh?:T.Object3D){if(!mesh)return;const b=new T.Box3().setFromObject(mesh);if(b.isEmpty())return;controls.rig.frame(b,{view:'iso',padding:1.5});wake();},
   dispose:off};
 }
@@ -161,7 +164,7 @@ const portKey=(r:PortRef|null|undefined)=>r?`${r.device}\u0000${r.port}`:'';
 function portOverlay(appliances:Map<string,SceneAppliance>,reduced:boolean){
  let hoverKey='',hoverObj:T.Group|null=null,selKey='',selObj:T.Group|null=null;
  const drop=(o:T.Group|null)=>{if(o){o.parent?.remove(o);disposeGroup(o);}};
- const socket=(r:PortRef)=>appliances.get(r.device)?.sockets.get(r.port);
+ const socket=(r:PortRef)=>sceneSocket(appliances.get(r.device),r.port);
  return {
   hover(r:PortRef|null){
    const k=portKey(r);if(k===hoverKey)return;
@@ -184,7 +187,7 @@ function portOverlay(appliances:Map<string,SceneAppliance>,reduced:boolean){
  };
 }
 
-export type Atlas3dPort={scene:'network'|'rack';device:string;port:string;x:number;y:number;visible:boolean};
+export type Atlas3dPort={scene:'network'|'rack';device:string;port:string;x:number;y:number;visible:boolean;service?:boolean};
 declare global{interface Window{__atlas3dPorts?:()=>Atlas3dPort[]}}
 
 /** Test hook: viewport (client) coordinates of every simulated socket face, and whether a click there hits it. */
@@ -194,7 +197,7 @@ function registerPortProbe(kind:Atlas3dPort['scene'],appliances:Map<string,Scene
   const rect=canvas.getBoundingClientRect(),out:Atlas3dPort[]=[];
   cam.updateMatrixWorld();
   for(const r of roots())r.updateMatrixWorld(true);
-  for(const [device,a] of appliances)for(const [port,s] of a.sockets){
+  for(const [device,a] of appliances)for(const [port,s] of new Map([...a.sockets,...a.service??[]])){
    const ndc=worldSocket(s).point.project(cam);
    const x=rect.left+(ndc.x*.5+.5)*rect.width,y=rect.top+(1-(ndc.y*.5+.5))*rect.height;
    let visible=false;
@@ -203,7 +206,7 @@ function registerPortProbe(kind:Atlas3dPort['scene'],appliances:Map<string,Scene
     const hit=portFromHits(ray.intersectObjects(roots(),true));
     visible=hit?.device===device&&hit.port===port;
    }
-   out.push({scene:kind,device,port,x:Math.round(x),y:Math.round(y),visible});
+   out.push({scene:kind,device,port,x:Math.round(x),y:Math.round(y),visible,...(a.service?.has(port)?{service:true}:{})});
   }
   return out;
  };
@@ -326,26 +329,11 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
  }
  // Hook-and-loop straps where dressed cables share a manager (black velcro rings around the bundle).
  if(routes.length&&routing?.managers&&look.display?.mode!=='indicators'){const all=[...routing.managers.values()].flat();for(const s of velcroStraps(routes,all,radius)){const ring=new T.Mesh(new T.TorusGeometry(s.r,radius*.45,5,14),VELCRO_MAT);ring.position.copy(s.at);if(s.axis==='x')ring.rotation.y=Math.PI/2;else ring.rotation.x=Math.PI/2;ring.name='velcro strap';ring.raycast=()=>{};layer.add(ring);}}
- // Service plane: console cables and power cords between service sockets (thin, jacket colour; never data links).
- for(const c of look.noService?[]:serviceCables(board)){
-  const startN=layer.children.length;
-  const a=appliances.get(c.a.device)?.service?.get(c.a.port),z=appliances.get(c.b.device)?.service?.get(c.b.port);if(!a||!z)continue;
-  // Cords dressed like real ones: straight out of the inlet, across to the outlet's side, down/up the frame, into the outlet.
-  const A=worldSocket(a),Z=worldSocket(z),ao=A.point.clone().addScaledVector(A.normal,.06),zo=Z.point.clone().addScaledVector(Z.normal,.06);
-  const cpts=[A.point.clone(),ao,new T.Vector3(zo.x,ao.y,ao.z),new T.Vector3(zo.x,zo.y,ao.z),zo,Z.point.clone()].filter((p,i,arr)=>i===0||p.distanceTo(arr[i-1])>1e-4);
-  const curve=cpts.length>2?roundedPath(cpts,.03):sceneCableCurve(A,Z,false,c.type?minBendM(c.type):0);
-  const cord=new T.Mesh(new T.TubeGeometry(curve,24,radius*(c.media==='power'?1.3:.8),6,false),new T.MeshStandardMaterial({color:new T.Color(CABLE_STYLE[c.type!]?.color??'#64748b'),roughness:.6,metalness:.05}));
-  cord.raycast=()=>{};cord.name=`${c.media} cord ${c.id}`;cord.userData.serviceCableId=c.id;layer.add(cord);
-  // cord heads seated in both sockets (moulded C13/C15/C19 body along the socket normal), plus the vendor retention clip
-  for(const [sk,end] of [[a,c.a],[z,c.b]] as const){const w=worldSocket(sk),dv=at(board,end.device);const head=new T.Mesh(CORD_HEAD_GEO,c.media==='power'?CORD_HEAD_MAT:CON_HEAD_MAT);head.position.copy(w.point).addScaledVector(w.normal,.012);head.lookAt(w.point.clone().add(w.normal));head.raycast=()=>{};head.name=`cord head ${c.id}`;layer.add(head);
-   const ret=dv?cordRetention(dv,end.port):'none';if(ret!=='none'){const clip=new T.Mesh(CLIP_GEO,CLIP_MAT);clip.position.copy(head.position).addScaledVector(w.normal,-.004);clip.quaternion.copy(head.quaternion);clip.raycast=()=>{};clip.name=`cord retention ${ret}`;layer.add(clip);}}
-  for(let i=startN;i<layer.children.length;i++)layer.children[i].userData.ownerCable=c.id;
- }
+ if(!look.noService)addSceneServiceCables(layer,board,appliances,{radius,mode:look.display?.mode,curves});
 }
 
 const DESK_H=1.0,DESK_TOP_GEO=new T.BoxGeometry(1.8,.04,1.0),DESK_LEG_GEO=new T.BoxGeometry(.05,1,.05),DESK_MAT=new T.MeshStandardMaterial({color:0xc8b79a,roughness:.75}),DESK_LEG_MAT=new T.MeshStandardMaterial({color:0x50575d,metalness:.5,roughness:.4});
 const FLOOR_BOX_GEO=new T.BoxGeometry(.08,.012,.08),FLOOR_BOX_MAT=new T.MeshStandardMaterial({color:0x9aa3a9,metalness:.5,roughness:.4});
-const CORD_HEAD_GEO=new T.BoxGeometry(.034,.026,.024),CORD_HEAD_MAT=new T.MeshStandardMaterial({color:0x16181b,roughness:.6}),CON_HEAD_MAT=new T.MeshStandardMaterial({color:0x3b82f6,roughness:.55}),CLIP_GEO=new T.TorusGeometry(.026,.0018,4,12),CLIP_MAT=new T.MeshStandardMaterial({color:0xc9d1d6,metalness:.6,roughness:.35});
 const BLANK_GEO=new T.BoxGeometry(1.14,.086,.012),BLANK_MAT=new T.MeshStandardMaterial({color:0x2a2f34,roughness:.62,metalness:.15,envMapIntensity:1.4}); /* v45 QA: blanking panels read charcoal, not void */
 const OUTLET_GEO=new T.BoxGeometry(.02,.016,.008),OUTLET_MAT=new T.MeshStandardMaterial({color:0x0a0b0c,roughness:.8});
 const CORD_MAT=new T.LineBasicMaterial({color:0x121417});
@@ -697,7 +685,7 @@ export function RackScene({
      const wMm=d.modelKey==='vcm-10in'?254:d.modelKey==='vcm-6in'?152:56,mm=hU/44.45,H=r.units*hU*(vcm?1:.92);
      mesh.scale.set(sz.x?wMm*mm/sz.x:1,sz.y?H/sz.y:1,vcm?(sz.z?1.0/sz.z:1):1);
      const vx=x+sd*(.6*wS+(vcm?wMm*mm/2+.01:-.09));mesh.position.set(vx,base+r.units*hU/2,vcm?0:-.6);if(!vcm)mesh.rotation.y=Math.PI;
-     mesh.userData.deviceId=d.id;castShadows(mesh);scene.add(mesh);pickables.push(mesh);appliances.set(d.id,appliance);centers.set(d.id,{pos:new T.Vector3(vx,base+r.units*hU/2,0),halfH:H/2});
+     mesh.userData.deviceId=d.id;castShadows(mesh);addPortHitTargets(appliance,d.id,true);scene.add(mesh);pickables.push(mesh);appliances.set(d.id,appliance);centers.set(d.id,{pos:new T.Vector3(vx,base+r.units*hU/2,0),halfH:H/2});
      if(vcm){const lm=localMgrs[sd>0?1:0];lm.m={...lm.m,x:vx,w:wMm*mm};lm.dev=d.id;}
      continue;
     }
@@ -709,7 +697,7 @@ export function RackScene({
     mesh.position.set(x,y,0);
     // Desktop unit on a cantilever shelf: it stands on the shelf tray (bottom of the shelf's U), towards the front.
     if(d.shelfU){const sh=board.devices.find(s0=>s0.rack===r.id&&/^shelf-/.test(s0.modelKey??'')&&s0.unit+deviceUnits(s0)===d.unit);if(sh){mesh.updateMatrixWorld(true);const bb=new T.Box3().setFromObject(mesh);const trayY=base+(sh.unit-1)*hU+hU*.07;mesh.position.y=trayY-(bb.min.y-mesh.position.y)+.001;mesh.position.z=.48-(bb.max.z-mesh.position.z);}}
-    mesh.userData.deviceId=d.id;castShadows(mesh);addPortHitTargets(appliance,d.id);
+    mesh.userData.deviceId=d.id;castShadows(mesh);addPortHitTargets(appliance,d.id,true);
     // Keep the physical U position fixed: a settling animation separates seated cable ends from their sockets.
     scene.add(mesh);pickables.push(mesh);appliances.set(d.id,appliance);
     centers.set(d.id,{pos:new T.Vector3(x,y,0),halfH:(u*hU)/2+.06});
@@ -750,7 +738,7 @@ export function RackScene({
      const centerY=d.kind==='workstation'?yCursor:yCursor+th/2;
      mesh.position.set(bx,centerY,zPos);
      const yaw=T.MathUtils.degToRad(d.yaw??root.yaw??0);mesh.rotation.y=yaw;
-     mesh.userData.deviceId=d.id;castShadows(mesh);addPortHitTargets(appliance,d.id);
+     mesh.userData.deviceId=d.id;castShadows(mesh);addPortHitTargets(appliance,d.id,true);
      scene.add(mesh);pickables.push(mesh);appliances.set(d.id,appliance);
      centers.set(d.id,{pos:new T.Vector3(bx,centerY,zPos),halfH:th/2+.06});
      rearCenters.set(d.id,new T.Vector3(bx-Math.sin(yaw)*.46,centerY,zPos-Math.cos(yaw)*.46));
@@ -797,7 +785,7 @@ export function RackScene({
   guide.refresh(board);guide.setLabels(gp.current.labels!==false);guide.setXray(Boolean(gp.current.xray));guide.setGhost(gp.current.ghostCable??null);guide.setFocus(gp.current.exerciseFocus??null);
   {const fresh=newCableIds(prevBoard.current,board);guide.animateNew(scene,fresh);batchStaticCables(cableLayer,new Set(fresh));}prevBoard.current=board;
   // v40: cable hover / click / keyboard + selected-cable glow, end markers and trace pulse
-  const cfx=cableFx(scene,{reduced:()=>reduced.matches,mode:cable3dMode,ghostOpacity:GHOST_OPACITY,ends:id=>{const c=board.cables.find(x=>x.id===id);return c?[c.a.device,c.b.device]:undefined;},up:id=>{const c=board.cables.find(x=>x.id===id);return c?linkDetail(board,c).up:false;}});scene.add(cfx.obj);cfxRef.current=cfx;cfx.select(selCableRef.current||undefined);cfx.checkPath(checkRef.current??null);
+  const cfx=cableFx(scene,{reduced:()=>reduced.matches,mode:cable3dMode,ghostOpacity:GHOST_OPACITY,ends:id=>{const c=[...board.cables,...serviceCables(board)].find(x=>x.id===id);return c?[c.a.device,c.b.device]:undefined;},up:id=>{const c=[...board.cables,...serviceCables(board)].find(x=>x.id===id);return c?c.media==='power'||c.media==='console'?Boolean(cableView(board,c.id)?.up):linkDetail(board,c).up:false;}});scene.add(cfx.obj);cfxRef.current=cfx;cfx.select(selCableRef.current||undefined);cfx.checkPath(checkRef.current??null);
   const cw=wireCableFx(cfx,renderer.domElement,cam,()=>cableCb.current,()=>{demandRef.current.at=-1;});
   // Fit everything on first open (racks, bench, tray); later rebuilds keep the user's camera.
   pbrFinish(scene); // v45: brushed / powder-coat / stainless finishes on rack steel and every chassis built above
@@ -845,17 +833,17 @@ export function RackScene({
    }
    return {device:'',port,component};
   };
-  pickBox=(x,y)=>{const r=pick({clientX:x,clientY:y} as MouseEvent);if(r.port){const sk=appliances.get(r.port.device)?.sockets.get(r.port.port);if(sk)return new T.Box3().setFromObject(sk.mesh).expandByScalar(.02);}const a=r.device?appliances.get(r.device):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;};
+  pickBox=(x,y)=>{const r=pick({clientX:x,clientY:y} as MouseEvent);if(r.port){const sk=sceneSocket(appliances.get(r.port.device),r.port.port);if(sk)return new T.Box3().setFromObject(sk.mesh).expandByScalar(.02);}const a=r.device?appliances.get(r.device):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;};
   const hitDevice=(e:MouseEvent|PointerEvent)=>pick(e).device;
   let lastHov='';const emitHover=(p:PortRef|null)=>{const k=p?`${p.device}|${p.port}`:'';if(k===lastHov)return;const prev=lastHov;lastHov=k;if(p)hovCb.current?.(p.device,p.port,portRect(p));else if(prev)hovCb.current?.(prev.split('|')[0],null);};
   /* v40: the hovered socket's projected rect (viewport px), so the port card is placed beside it, never over it */
-  const portRect=(p:PortRef)=>{const sk=appliances.get(p.device)?.sockets.get(p.port);if(!sk)return undefined;const bx=new T.Box3().setFromObject(sk.mesh),cr=renderer.domElement.getBoundingClientRect();let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  const portRect=(p:PortRef)=>{const sk=sceneSocket(appliances.get(p.device),p.port);if(!sk)return undefined;const bx=new T.Box3().setFromObject(sk.mesh),cr=renderer.domElement.getBoundingClientRect();let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
    for(const cx of [bx.min.x,bx.max.x])for(const cy of [bx.min.y,bx.max.y])for(const cz of [bx.min.z,bx.max.z]){const q=toPx(new T.Vector3(cx,cy,cz));x0=Math.min(x0,q.x);y0=Math.min(y0,q.y);x1=Math.max(x1,q.x);y1=Math.max(y1,q.y);}
    if(!Number.isFinite(x0))return undefined;const pad=4;return {x:cr.left+x0-pad,y:cr.top+y0-pad,w:Math.max(8,x1-x0)+pad*2,h:Math.max(8,y1-y0)+pad*2};};
   type RackGrab={id:string;pid:number;x:number;y:number;mesh:T.Group;origin:T.Vector3;rotation:T.Quaternion;plane:T.Plane;offset:T.Vector3;active:boolean;drop:RackDrop|null;issue:string;hidden:{o:T.Object3D;visible:boolean}[];slot?:RackSlot};
   let grab:RackGrab|null=null,previewRaf=0;const preview=new T.Group();preview.name='moving device cables';scene.add(preview);
   const targetGlow=new T.Box3Helper(new T.Box3(),0x0e8f6a);targetGlow.visible=false;targetGlow.raycast=()=>{};scene.add(targetGlow);
-  const clearPreview=()=>{for(const o of preview.children.slice()){o.removeFromParent();o.traverse(x=>{if(x instanceof T.Mesh&&x.geometry instanceof T.TubeGeometry){x.geometry.dispose();if(!Array.isArray(x.material))x.material.dispose();}else if(x instanceof T.Mesh&&(x.geometry instanceof T.TorusGeometry||x.userData.breakoutBoot))x.geometry.dispose();});}};
+  const clearPreview=()=>removeSceneCableObjects(preview.children.slice());
   const drawPreview=()=>{previewRaf=0;clearPreview();const g=grab;if(!g?.active)return;
    const connected=(c:Cable)=>c.a.device===g.id||c.b.device===g.id;
    addPhysicalCables(preview,{...board,cables:board.cables.filter(connected),serviceCables:serviceCables(board).filter(connected)},appliances,highlight,new Map(),.011,routing,{mode:gp.current.cableColorMode,display:{mode:cable3dMode(),unitsPerM:S3}});cfx.invalidate();demandRef.current.at=-1;};
@@ -948,7 +936,7 @@ export function RackScene({
    return {grab:grab?{id:grab.id,active:grab.active,drop:grab.drop,issue:grab.issue}:null,
     targets:rackTargets.flatMap(t=>Array.from({length:board.racks.find(r=>r.id===t.id)!.units},(_,i)=>({rack:t.id,unit:i+1,...screen(new T.Vector3(t.x,base+(i+.5)*t.hU,.51).applyMatrix4(t.group.matrixWorld))}))),
     devices:deviceRects(appliances,cam,renderer.domElement,(x,y)=>{const h=pick({clientX:x,clientY:y} as PointerEvent);return h.port||partUnderRay()?'':h.device;}),
-    cables:[...preview.children,...cableLayer.children].filter(o=>o.visible&&o.userData.cableId).map(o=>{const c=board.cables.find(c=>c.id===o.userData.cableId)!,curve=o.userData.curve as T.Curve<T.Vector3>,a=appliances.get(c.a.device)?.sockets.get(c.a.port),b=appliances.get(c.b.device)?.sockets.get(c.b.port);return {id:c.id,start:curve.getPoint(0).toArray(),end:curve.getPoint(1).toArray(),a:a?worldSocket(a).point.toArray():null,b:b?worldSocket(b).point.toArray():null};})};};
+    cables:[...preview.children,...cableLayer.children].filter(o=>o.visible&&o.userData.cableId).map(o=>{const c=[...board.cables,...serviceCables(board)].find(c=>c.id===o.userData.cableId)!,curve=o.userData.curve as T.Curve<T.Vector3>,a=sceneSocket(appliances.get(c.a.device),c.a.port),b=sceneSocket(appliances.get(c.b.device),c.b.port);return {id:c.id,start:curve.getPoint(0).toArray(),end:curve.getPoint(1).toArray(),a:a?worldSocket(a).point.toArray():null,b:b?worldSocket(b).point.toArray():null};})};};
   (window as unknown as {__atlasRackDrag?:()=>unknown}).__atlasRackDrag=rackProbe;
 
   const boxSel=attachBoxSelect({canvas:renderer.domElement,host,cam,objects:()=>[...appliances].map(([id,a])=>[id,a.mesh] as [string,T.Object3D]),blocked:e=>{const h=pick(e);return Boolean(h.device||h.port||cfx.hovered);},boxMode:()=>boxModeRef.current,disable:()=>{controls.enabled=false;},enable:()=>{controls.enabled=true;},onSelect:r=>boxCb.current?.(r)});
@@ -1205,7 +1193,7 @@ export function NetworkScene({
   const poses:{id:string;rootId:string;grp:T.Group;centerY:number;selBox:T.Object3D}[]=[];
   const rackFrames:{grp:T.Group;rootId:string}[]=[];
   const equipment=new T.Group(),wires=new T.Group();scene.add(equipment,wires);
-  const cfx=cableFx(wires,{reduced:()=>reduced.matches,mode:cable3dMode,ghostOpacity:GHOST_OPACITY,ends:id=>{const c=benchBoard.cables.find(x=>x.id===id);return c?[c.a.device,c.b.device]:undefined;},up:id=>{const c=benchBoard.cables.find(x=>x.id===id);return c?linkDetail(benchBoard,c).up:false;}});scene.add(cfx.obj);cfxRef.current=cfx;
+  const cfx=cableFx(wires,{reduced:()=>reduced.matches,mode:cable3dMode,ghostOpacity:GHOST_OPACITY,ends:id=>{const c=[...benchBoard.cables,...serviceCables(benchBoard)].find(x=>x.id===id);return c?[c.a.device,c.b.device]:undefined;},up:id=>{const c=[...benchBoard.cables,...serviceCables(benchBoard)].find(x=>x.id===id);return c?c.media==='power'||c.media==='console'?Boolean(cableView(benchBoard,c.id)?.up):linkDetail(benchBoard,c).up:false;}});scene.add(cfx.obj);cfxRef.current=cfx;
   const pulse=tracePulse(.075,PULSE);
   pulse.visible=false;scene.add(pulse);
   let ordered:T.Curve<T.Vector3>[]=[],renderedBoard:Board|undefined,renderedHighlight:string[]|undefined;
@@ -1243,11 +1231,11 @@ export function NetworkScene({
      frame.add(blobShadow(1.7,1.4,0,0));pbrFinish(frame);equipment.add(frame);rackFrames.push({grp:frame,rootId:anchor.id});
      for(const z of zeroIn.get(rid)??[]){const appliance=sceneAppliance(z,next),{mesh}=appliance;mesh.updateMatrixWorld(true);const sz=new T.Box3().setFromObject(mesh).getSize(new T.Vector3()),sd=z.zeroU?.side==='right'?1:-1,vcm=z.modelKey?.startsWith('vcm-');
       const H=top*(vcm?1:.92),W=vcm?(z.modelKey==='vcm-10in'?.254:.152)*2:.056*2;mesh.scale.set(sz.x?W/sz.x:1,sz.y?H/sz.y:1,vcm?(sz.z?1/sz.z:1):1);mesh.position.set(sd*(.62+W/2+.01),top/2,vcm?0:-.42);if(!vcm)mesh.rotation.y=Math.PI;
-      const grp=new T.Group();grp.add(mesh);castShadows(grp);addPortHitTargets(appliance,z.id);const selBox=outlineSized(W+.04,H+.02,.12);selBox.position.copy(mesh.position);selBox.raycast=()=>{};grp.add(selBox);
+      const grp=new T.Group();grp.add(mesh);castShadows(grp);addPortHitTargets(appliance,z.id,true);const selBox=outlineSized(W+.04,H+.02,.12);selBox.position.copy(mesh.position);selBox.raycast=()=>{};grp.add(selBox);
       grp.userData.deviceId=z.id;equipment.add(grp);nodes.push(grp);appliances.set(z.id,appliance);poses.push({id:z.id,rootId:anchor.id,grp,centerY:0,selBox});centers.set(z.id,{pos:mesh.position.clone(),halfH:H/2});}
      for(const {d,appliance,mesh} of built){
       const grp=new T.Group(),u=Math.max(1,deviceUnits(d)),centerY=(d.unit-1)*U3+u*U3/2,th=u*U3;
-      mesh.position.y=centerY;grp.add(mesh);castShadows(grp);addPortHitTargets(appliance,d.id);
+      mesh.position.y=centerY;grp.add(mesh);castShadows(grp);addPortHitTargets(appliance,d.id,true);
       const selBox=outlineSized(1.36,th+.01,1.12);selBox.position.y=centerY;selBox.raycast=()=>{};grp.add(selBox);
       grp.userData.deviceId=d.id;equipment.add(grp);nodes.push(grp);appliances.set(d.id,appliance);
       poses.push({id:d.id,rootId:anchor.id,grp,centerY,selBox});centers.set(d.id,{pos:new T.Vector3(0,centerY,0),halfH:th/2+.05});
@@ -1275,7 +1263,7 @@ export function NetworkScene({
        }
       }
       const midY=d.kind==='workstation'?yCursor+.22:centerY;
-      castShadows(grp);addPortHitTargets(appliance,d.id);
+      castShadows(grp);addPortHitTargets(appliance,d.id,true);
       const selBox=outlineSized(1.36,th+.03,1.12);
       selBox.position.y=midY;selBox.raycast=()=>{};grp.add(selBox);
       grp.rotation.y=yawRad;grp.userData.deviceId=d.id;
@@ -1304,10 +1292,10 @@ export function NetworkScene({
     rearCenters.set(id,grp.localToWorld(new T.Vector3(0,centerY,-.48)));
    }
 
-   guide.fadeRemoved(wires,new Set(next.cables.map(c=>c.id)));
+   guide.fadeRemoved(wires,new Set([...next.cables,...serviceCables(next)].map(c=>c.id)));
    // Incremental cables: keep every cable whose ends, look and lane did not change and whose floor run does not cross a
    // device that moved; rebuild only the rest (plus stack links and cords, which are few).
-   if(hwRebuilt){wireCache.clear();hwRebuilt=false;}
+   if(hwRebuilt){removeSceneCableObjects([...wireCache.values()].flatMap(e=>e.objs));wireCache.clear();hwRebuilt=false;}
    const posKey=(id:string)=>{const d=next.devices.find(v=>v.id===id);return d?`${d.x},${d.y},${d.yaw??0},${d.rack??''},${d.unit},${d.stackOn??''}`:'';};
    const moved:Footprint[]=[];const nowPos=new Map<string,string>();
    const fpOf=(id:string):Footprint|undefined=>{const p=poses.find(x=>x.id===id);if(!p)return;const bx=worldBox(p.grp,new T.Box3());return {minX:bx.min.x,maxX:bx.max.x,minZ:bx.min.z,maxZ:bx.max.z};};
@@ -1317,12 +1305,13 @@ export function NetworkScene({
    for(const p of poses)if(p.rootId===p.id&&!rackFrames.some(r=>r.rootId===p.id)){const f=fpOf(p.id);if(f){fpNow.set(p.id,f);obstacles.push({ids:new Set(next.devices.filter(v=>v.id===p.id||v.stackOn===p.id).map(v=>v.id)),f});}}
    const frames=new Map<string,{minX:number;maxX:number;minZ:number;maxZ:number;top:number}>();for(const {grp,rootId} of rackFrames){const bx=worldBox(grp,new T.Box3()),rk=next.devices.find(z=>z.id===rootId)?.rack,f={minX:bx.min.x,maxX:bx.max.x,minZ:bx.min.z,maxZ:bx.max.z,top:bx.max.y};for(const v of next.devices)if(v.rack&&v.rack===rk)frames.set(v.id,f);}
    const lanes=new Map<string,number>(),pairN=new Map<string,number>();for(const c of next.cables){const pk=[c.a.device,c.b.device].sort().join('|'),k=pairN.get(pk)??0;pairN.set(pk,k+1);lanes.set(c.id,k);}
-   const keyOf=(c:Cable)=>`${JSON.stringify(c)}|${lit.includes(c.id)}|${gp.current.cableColorMode??''}|${linkDetail(next,c).up}|${lanes.get(c.id)}|${posKey(c.a.device)}|${posKey(c.b.device)}|${cable3dMode()}`;
+   const anchorKey=(e:PortRef)=>{const sk=sceneSocket(appliances.get(e.device),e.port);return sk?worldSocket(sk).point.toArray().join(','):'';};
+   const keyOf=(c:Cable)=>`${JSON.stringify(c)}|${lit.includes(c.id)}|${gp.current.cableColorMode??''}|${linkDetail(next,c).up}|${lanes.get(c.id)}|${posKey(c.a.device)}|${posKey(c.b.device)}|${anchorKey(c.a)}|${anchorKey(c.b)}|${cable3dMode()}`;
    const hitsMoved=(f?:Footprint)=>Boolean(f)&&moved.some(m=>f!.minX<=m.maxX&&f!.maxX>=m.minX&&f!.minZ<=m.maxZ&&f!.maxZ>=m.minZ);
    const keep=new Set<string>(),dirty:Cable[]=[];
    for(const c of next.cables){const e=wireCache.get(c.id),k=keyOf(c);if(e&&e.key===k&&!hitsMoved(e.fp))keep.add(c.id);else dirty.push(c);}
-   for(const [id,e] of [...wireCache])if(!keep.has(id)){for(const o of e.objs){o.removeFromParent();if(!(o as T.Mesh).geometry||o.userData.cableId){const g=new T.Group();g.add(o);disposeGroup(g);}}wireCache.delete(id);}
-   for(const o of [...wires.children])if(!o.userData.ownerCable){wires.remove(o);const g=new T.Group();g.add(o);disposeGroup(g);}
+   for(const [id,e] of [...wireCache])if(!keep.has(id)){removeSceneCableObjects(e.objs);wireCache.delete(id);}
+   removeSceneCableObjects(wires.children.filter(o=>!o.userData.ownerCable));
    lastPos.clear();for(const [k,v] of nowPos)lastPos.set(k,v);lastFp.clear();for(const [k,v] of fpNow)lastFp.set(k,v);for(const p of poses)if(!lastFp.has(p.id)){const f=fpOf(p.id);if(f)lastFp.set(p.id,f);}
    const curves:CableCurves=new Map();for(const id of keep){const cv=wireCache.get(id)?.curve;if(cv)curves.set(id,cv);}
    for(const d of next.devices){
@@ -1334,7 +1323,7 @@ export function NetworkScene({
     const curve=new T.CatmullRomCurve3([a,new T.Vector3(a.x-.25,(a.y+b.y)/2,a.z-.24),b]);
     curves.set(sid,curve);
     const stack=new T.Mesh(new T.TubeGeometry(curve,16,isVer?.032:.022,7,false),new T.MeshStandardMaterial({color:isVer?CABLE_COLORS.verified:STACK_CABLE,roughness:.45,emissive:isVer?CABLE_COLORS.verified:0,emissiveIntensity:isVer?.32:0}));
-    stack.castShadow=true;stack.raycast=()=>{};wires.add(stack);
+    stack.userData.ownCableGeometry=true;stack.userData.ownCableMaterial=true;stack.castShadow=true;stack.raycast=()=>{};wires.add(stack);
    }
    {appRef.current=appliances;const sp=swapRef.current,m=sp?appliances.get(sp.deviceId)?.mesh:undefined;if(sp&&m){m.updateMatrixWorld(true);applySwapPose(m,sp);}}
    {const bb=new T.Box3(),t=new T.Box3();for(const g of nodes)bb.union(worldBox(g,t));if(!bb.isEmpty())controls.setBounds(bb.expandByScalar(1.5));}
@@ -1377,11 +1366,11 @@ export function NetworkScene({
    }
    return {device:'',port,component};
   };
-  pickBox=(x,y)=>{const r=pick({clientX:x,clientY:y} as MouseEvent);if(r.port){const sk=appliances.get(r.port.device)?.sockets.get(r.port.port);if(sk)return new T.Box3().setFromObject(sk.mesh).expandByScalar(.02);}const a=r.device?appliances.get(r.device):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;};
+  pickBox=(x,y)=>{const r=pick({clientX:x,clientY:y} as MouseEvent);if(r.port){const sk=sceneSocket(appliances.get(r.port.device),r.port.port);if(sk)return new T.Box3().setFromObject(sk.mesh).expandByScalar(.02);}const a=r.device?appliances.get(r.device):undefined;return a?new T.Box3().setFromObject(a.mesh):undefined;};
   const hitNode=(e:MouseEvent|PointerEvent)=>pick(e).device;
   let lastHov='';const emitHover=(p:PortRef|null)=>{const k=p?`${p.device}|${p.port}`:'';if(k===lastHov)return;const prev=lastHov;lastHov=k;if(p)hovCb.current?.(p.device,p.port,portRect(p));else if(prev)hovCb.current?.(prev.split('|')[0],null);};
   /* v40: the hovered socket's projected rect (viewport px), so the port card is placed beside it, never over it */
-  const portRect=(p:PortRef)=>{const sk=appliances.get(p.device)?.sockets.get(p.port);if(!sk)return undefined;const bx=new T.Box3().setFromObject(sk.mesh),cr=renderer.domElement.getBoundingClientRect();let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  const portRect=(p:PortRef)=>{const sk=sceneSocket(appliances.get(p.device),p.port);if(!sk)return undefined;const bx=new T.Box3().setFromObject(sk.mesh),cr=renderer.domElement.getBoundingClientRect();let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
    for(const cx of [bx.min.x,bx.max.x])for(const cy of [bx.min.y,bx.max.y])for(const cz of [bx.min.z,bx.max.z]){const q=toPx(new T.Vector3(cx,cy,cz));x0=Math.min(x0,q.x);y0=Math.min(y0,q.y);x1=Math.max(x1,q.x);y1=Math.max(y1,q.y);}
    if(!Number.isFinite(x0))return undefined;const pad=4;return {x:cr.left+x0-pad,y:cr.top+y0-pad,w:Math.max(8,x1-x0)+pad*2,h:Math.max(8,y1-y0)+pad*2};};
   const onDown=(e:PointerEvent)=>{
