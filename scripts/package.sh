@@ -9,7 +9,7 @@
 set -e
 REPO=${0:A:h:h}; OUT=${REPO:h}/release
 cd "$REPO"
-if ps aux | grep -q "[t]ests/.*\.py"; then echo "A browser test run is going; wait for it to finish (a rebuild would mix versions)."; exit 1; fi
+if ps aux | grep -Eq "[p]ython[^ ]*[[:space:]].*tests/[^[:space:]]+\.py"; then echo "A browser test run is going; wait for it to finish (a rebuild would mix versions)."; exit 1; fi
 npm run build
 python3 scripts/offline.py
 mkdir -p "$OUT"; rm -rf "$OUT/dist"
