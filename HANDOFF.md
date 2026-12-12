@@ -42,6 +42,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
+| Claude Code | 2026-12-12 | `src/net/{doctor,build,engine}.ts`, `src/planner/{campus,guide}.ts`, `src/cli/coach.ts`, `README.md`, new `tests/followups-12-12*.test.ts`, `docs/PLAN-followups-12-12.md` | Doctor false SPOF, camera + management-SSH access lists, FortiSwitch explainer, FBOSS lines, colo cross-connect, NX-OS VLAN range (Ian: "do all") |
 
 ## Where to continue
 
