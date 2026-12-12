@@ -42,6 +42,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
+| Claude Code | 2026-12-11 17:15 | `src/net/build.ts`, `src/planner/{campus,guide}.ts`, `src/cli/intents.ts`, `tests/net-build.test.ts`, new `tests/build-mgmt-vlan.test.ts`, `docs/PLAN-mgmt-vlan.md` | VLAN 99 management build phase (Ian: "let's build vlan 99") |
 
 ## Where to continue
 
