@@ -51,7 +51,9 @@ function healthy(t:Tier,b:Board,rt:RT){
  const hosts=b.devices.filter(h=>isHostDev(h)&&!prov.has(h.id)&&h.kind!=='ap');
  for(const h of hosts){const a=rt.hostAddress(b,h.id);assert.ok(a.ip&&a.gateway,`${t}: ${h.name} has an address (${JSON.stringify(a)})`);
   assert.ok(rt.ping(b,h.id,a.gateway!,{count:2}).ok,`${t}: ${h.name} reaches its gateway ${a.gateway}`);
-  if(t!=='data-center')assert.ok(rt.ping(b,h.id,'8.8.8.8',{count:3}).ok,`${t}: ${h.name} reaches the internet`);}
+  /* cameras are isolated (CAMERAS-IN, 2026-12-12): their gateway and the server VLAN only, no internet */
+  const cam=/(^|-)CAM-\d/.test(h.name);
+  if(t!=='data-center')assert.equal(rt.ping(b,h.id,'8.8.8.8',{count:3}).ok,!cam,`${t}: ${h.name} ${cam?'does not reach':'reaches'} the internet`);}
  if(t==='data-center'){const s=hosts.filter(h=>h.kind==='server');const far=rt.hostAddress(b,s[s.length-1].id).ip!;assert.ok(rt.ping(b,s[0].id,far,{count:3}).ok,'server to server across the fabric (ECMP)');}
  return d;}
 

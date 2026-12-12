@@ -281,7 +281,7 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
     if(stpPrio){const f=fl(x),l2v=vl.filter(v=>v!==1); /* fl(), not flavorOf(): the same flavour l2Cli branches on */
      if(f==='eos'&&eosPv)n.stp={...(n.stp??{}),mode:'rapid-pvst'}; /* l2Cli types `spanning-tree mode rapid-pvst` first */
      if(f==='eos'&&stpIsMst(x))n.mst={instances:{},...(n.mst??{}),priority:{...(n.mst?.priority??{}),'0':stpPrio}};
-     else if(f==='eos'||f==='nxos'||f==='ios'){n.stpVlan??={};for(const v of f==='ios'?[1,...l2v]:Array.from({length:4094},(_,i)=>i+1))n.stpVlan[String(v)]=stpPrio;}
+     else if(f==='eos'||f==='nxos'||f==='ios'){n.stpVlan??={};for(const v of f==='ios'?[1,...l2v]:Array.from({length:f==='nxos'?3967:4094},(_,i)=>i+1))n.stpVlan[String(v)]=stpPrio;}
      else n.stp={...(n.stp??{}),priority:stpPrio,...(f==='junos'?{mode:'rapid-pvst' as const}:{})};}})});} /* junos.ts stores `rstp` as rapid-pvst with the priority */
  // 4 · routing (OSPF campus / eBGP fabric)
  if(D.useOspf)for(const d of D.l3){const lo=D.loop.get(d.id)!,edge=D.edges.includes(d),passive=passiveIfs(D,d);
@@ -299,20 +299,23 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
  for(const k of D.blocks){const srv=D.dhcpServer.get(k.key),helper=srv&&!k.gws.includes(srv)&&D.mode!=='dc'?D.loop.get(srv.id):undefined;
   for(const [gi,g] of k.gws.entries()){const lines:string[]=[];
    const guestAcl=k.vlans.includes(k.home?30:VL.guest)?guestAclOf(k):undefined;
+   /* cameras talk to their gateway and the recorder / server VLAN only, as the planner's CAMERAS-IN (HANDOFF 2026-12-12) */
+   const camAcl=!k.home&&k.vlans.includes(VL.cameras)?camAclOf(k,D):undefined;
+   const aclFor=(v:number)=>guestAcl&&(v===VL.guest||(k.home&&v===30))?'GUEST-IN':camAcl&&v===VL.cameras?'CAMERAS-IN':undefined;
    const ospfHere=D.useOspf&&['aruba','junos','nxos'].includes(fl(g));
-   if(k.kind==='svi')for(const v of k.vlans){lines.push(...sviCli(g,v,memberIp(k,v,gi),k.gws.length>1?{vip:gwIp(k,v),prio:gi===0?110:100}:undefined,helper,guestAcl&&v===VL.guest?'GUEST-IN':undefined,ospfHere));}
-   else if(k.kind==='sub')for(const v of k.vlans)lines.push(...subCli(g,k.gwPort!,v,gwIp(k,v),guestAcl&&(v===VL.guest||v===30)?'GUEST-IN':undefined));
+   if(k.kind==='svi')for(const v of k.vlans){lines.push(...sviCli(g,v,memberIp(k,v,gi),k.gws.length>1?{vip:gwIp(k,v),prio:gi===0?110:100}:undefined,helper,aclFor(v),ospfHere));}
+   else if(k.kind==='sub')for(const v of k.vlans)lines.push(...subCli(g,k.gwPort!,v,gwIp(k,v),aclFor(v)));
    else lines.push(...cliIfIp(g,k.gwPort!,gwIp(k,k.vlans[0]),M24,{desc:'LAN'}));
-   if(guestAcl)lines.unshift(...aclCli(g,'GUEST-IN',guestAcl));
+   if(camAcl)lines.unshift(...aclCli(g,'CAMERAS-IN',camAcl));if(guestAcl)lines.unshift(...aclCli(g,'GUEST-IN',guestAcl));
    /* name the protocol sviCli really configures: HSRP is Cisco-only; Junos/EOS run VRRP; AOS-CX uses VSX active-gateway (active-active, not VRRP — A097) (engine-protocols-3) */
    const fhrp=['ios','nxos'].includes(fl(g))?'HSRP':fl(g)==='aruba'?'VSX active gateway':'VRRP';
-   step({check:()=>k.vlans.every(v=>{const ip=k.kind==='svi'?memberIp(k,v,gi):gwIp(k,v);return hasIp(g.id,ip)&&(k.gws.length<2||hasVip(g.id,v,gwIp(k,v)))&&(!helper||hasHelper(g.id,ip,helper))&&(!(D.useOspf&&['aruba','junos','nxos'].includes(fl(g))&&k.kind==='svi')||(dv(g.id).net?.ospf?.networks??[]).some(x=>x.net===ip||(x.wildcard!=='0.0.0.0'&&n2(ip).every((o,i)=>(o&~n2(x.wildcard)[i]&255)===(n2(x.net)[i]&~n2(x.wildcard)[i]&255)))));})&&(!guestAcl||['fortios','panos','junos'].includes(fl(g))||ifsOf(g.id).some(i=>i.vlan===(k.home?30:VL.guest)&&!!ifExtra(i).aclIn)),id:`build:gw:${k.key}:${g.id}`,phase:'gateway',priority:88,device:g.id,port:k.gwPort,title:`Gateways on ${g.name}: ${k.vlans.map(v=>`${k.home&&v===1?'LAN':'VLAN '+v} ${subnetOf(k,v)}/24`).join(', ')}${k.gws.length>1?` (${fhrp})`:''}`,
-    why:`${k.kind==='svi'?'SVIs on the Layer 3 switch route between VLANs at line rate':k.kind==='sub'?'Router-on-a-stick: one 802.1Q sub-interface per VLAN on the link to the switch':'The LAN port is the hosts\' default gateway'}${k.gws.length>1?`; ${fhrp} shares the virtual gateway .1 between ${k.gws.map(x=>x.name).join(' and ')} so a failure is invisible to hosts`:''}${helper?`; ip helper-address relays DHCP to ${srv!.name} (${helper})`:''}${guestAcl?'; the guest VLAN gets an ACL that only allows its gateway and the internet':''}.`,
+   step({check:()=>k.vlans.every(v=>{const ip=k.kind==='svi'?memberIp(k,v,gi):gwIp(k,v);return hasIp(g.id,ip)&&(k.gws.length<2||hasVip(g.id,v,gwIp(k,v)))&&(!helper||hasHelper(g.id,ip,helper))&&(!(D.useOspf&&['aruba','junos','nxos'].includes(fl(g))&&k.kind==='svi')||(dv(g.id).net?.ospf?.networks??[]).some(x=>x.net===ip||(x.wildcard!=='0.0.0.0'&&n2(ip).every((o,i)=>(o&~n2(x.wildcard)[i]&255)===(n2(x.net)[i]&~n2(x.wildcard)[i]&255)))));})&&(!guestAcl||['fortios','panos','junos'].includes(fl(g))||ifsOf(g.id).some(i=>i.vlan===(k.home?30:VL.guest)&&!!ifExtra(i).aclIn))&&(!camAcl||['fortios','panos','junos'].includes(fl(g))||ifsOf(g.id).some(i=>i.vlan===VL.cameras&&!!ifExtra(i).aclIn)),id:`build:gw:${k.key}:${g.id}`,phase:'gateway',priority:88,device:g.id,port:k.gwPort,title:`Gateways on ${g.name}: ${k.vlans.map(v=>`${k.home&&v===1?'LAN':'VLAN '+v} ${subnetOf(k,v)}/24`).join(', ')}${k.gws.length>1?` (${fhrp})`:''}`,
+    why:`${k.kind==='svi'?'SVIs on the Layer 3 switch route between VLANs at line rate':k.kind==='sub'?'Router-on-a-stick: one 802.1Q sub-interface per VLAN on the link to the switch':'The LAN port is the hosts\' default gateway'}${k.gws.length>1?`; ${fhrp} shares the virtual gateway .1 between ${k.gws.map(x=>x.name).join(' and ')} so a failure is invisible to hosts`:''}${helper?`; ip helper-address relays DHCP to ${srv!.name} (${helper})`:''}${guestAcl?'; the guest VLAN gets an ACL that only allows its gateway and the internet':''}${camAcl?'; the camera VLAN gets one that only allows its gateway and the server VLAN (the recorder), so a hijacked camera reaches nothing else':''}.`,
     cli:[{device:g.id,lines:cfgWrap(g,lines)}],verify:verify(g,'gw'),
-    apply:edit([g.id],get=>{const x=get(g.id),n=net(x);if(guestAcl){n.acls??={};n.acls['GUEST-IN']=guestAcl;}
+    apply:edit([g.id],get=>{const x=get(g.id),n=net(x);if(guestAcl){n.acls??={};n.acls['GUEST-IN']=guestAcl;}if(camAcl){n.acls??={};n.acls['CAMERAS-IN']=camAcl;}
      if(k.kind==='svi'){n.ipRouting=true;n.svis??={};for(const v of k.vlans){const s=(n.svis[String(v)]??={}) as NonNullable<NetConfig['svis']>[string]&{aclIn?:string};s.ip=memberIp(k,v,gi);s.mask=M24;
-       if(k.gws.length>1)s.standby={...(s.standby??{}),[String(v)]:{ip:gwIp(k,v),priority:gi===0?110:100,preempt:true}};if(helper)s.helper=[helper];if(guestAcl&&v===VL.guest)s.aclIn='GUEST-IN';}}
-     else if(k.kind==='sub'){const i=ifc(x,k.gwPort!);for(const v of k.vlans){if(k.home&&v===1){i.ip=gwIp(k,1);i.mask=M24;continue;}i.sub??={};const s=(i.sub[String(v)]??={vlan:v,ip:'',mask:M24}) as {vlan:number;ip:string;mask:string;aclIn?:string};s.vlan=v;s.ip=gwIp(k,v);s.mask=M24;if(guestAcl&&(v===VL.guest||v===30))s.aclIn='GUEST-IN';}}
+       if(k.gws.length>1)s.standby={...(s.standby??{}),[String(v)]:{ip:gwIp(k,v),priority:gi===0?110:100,preempt:true}};if(helper)s.helper=[helper];const a=aclFor(v);if(a)s.aclIn=a;}}
+     else if(k.kind==='sub'){const i=ifc(x,k.gwPort!);for(const v of k.vlans){if(k.home&&v===1){i.ip=gwIp(k,1);i.mask=M24;continue;}i.sub??={};const s=(i.sub[String(v)]??={vlan:v,ip:'',mask:M24}) as {vlan:number;ip:string;mask:string;aclIn?:string};s.vlan=v;s.ip=gwIp(k,v);s.mask=M24;const a=aclFor(v);if(a)s.aclIn=a;}}
      else{const i=ifc(x,k.gwPort!);i.ip=gwIp(k,k.vlans[0]);i.mask=M24;}})});}}
  // 6 · DHCP pools on each DHCP server
  const pools=new Map<string,{srv:Device;list:DhcpPool[]}>(),poolIf=new Map<string,string>();for(const k of D.blocks){const srv=D.dhcpServer.get(k.key);if(!srv)continue;const e=pools.get(srv.id)??{srv,list:[]};
@@ -371,11 +374,16 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
     if(f==='fortios')n.defaultGateway=m.gw; /* firewall.ts mirrors a FortiSwitch's default route into defaultGateway */
     if(f==='aruba'||f==='junos')n.ipRouting=true;})});} /* an AOS-CX / Junos SVI address turns routing on in aruba.ts / junos.ts (checker B1) */
  // 10 · secure management (SSH only) on every managed network device
- for(const d of b.devices.filter(x=>(x.kind==='switch'||x.kind==='router'||x.kind==='firewall')&&!prov.has(x.id)&&['ios','nxos','eos','junos','aruba','fortios','panos'].includes(fl(x))))
-  step({check:()=>{const n=dv(d.id).net;return !!n&&(n.users??[]).length>0&&((n.vty?.transport??[]).includes('ssh')||!!n.services?.ssh?.enabled);},id:`build:mgmt:${d.id}`,phase:'mgmt',priority:65,device:d.id,title:`SSH-only management on ${d.name}`,
-   why:'A local admin account, an enable secret, RSA keys and SSH-only VTY lines: management sessions are encrypted and authenticated instead of open or in clear text.',
-   cli:[{device:d.id,lines:cfgWrap(d,mgmtCli(d,hostnameFor(full,d)))}],verify:verify(d,'ssh'),
-   apply:edit([d.id],g=>{const x0=g(d.id);if(FACTORY.test(x0.name.trim()))x0.name=hostnameFor(full,d);const n=net(x0);n.enableSecret??='Ch@ngeMe-Lab1';n.domain??='lab.local';if((n.rsaKeyBits??0)<2048)n.rsaKeyBits=2048;if(!(n.users??[]).length)n.users=[{name:'admin',privilege:15,secret:'Ch@ngeMe-Lab1'}];n.vty={transport:['ssh'],login:'local'};})});
+ /* who may log in (Ian, 2026-12-12: restrict, as real networks do, and teach how to open it): the management VLANs and the server VLANs
+    (where an admin station or NMS lives). IOS takes it as `access-class` on the VTY lines; the other OSes' SSH access lists are not
+    modelled yet. A refused SSH names the list and the line that admits the learner's host (engine.ts) */
+ const mgmtNets=[...new Set([...D.blocks.filter(k=>k.vlans.includes(VL.mgmt)).map(k=>subnetOf(k,VL.mgmt)),...D.blocks.filter(k=>k.vlans.includes(VL.servers)).map(k=>subnetOf(k,VL.servers))])];
+ for(const d of b.devices.filter(x=>(x.kind==='switch'||x.kind==='router'||x.kind==='firewall')&&!prov.has(x.id)&&['ios','nxos','eos','junos','aruba','fortios','panos'].includes(fl(x)))){const vtyAcl=fl(d)==='ios'&&flavorOf(d)==='ios'&&mgmtNets.length>0;
+  step({check:()=>{const n=dv(d.id).net;return !!n&&(n.users??[]).length>0&&((n.vty?.transport??[]).includes('ssh')||!!n.services?.ssh?.enabled)&&(!vtyAcl||n.vty?.acl==='MGMT-SSH');},id:`build:mgmt:${d.id}`,phase:'mgmt',priority:65,device:d.id,title:`SSH-only management on ${d.name}`,
+   why:`A local admin account, an enable secret, RSA keys and SSH-only VTY lines: management sessions are encrypted and authenticated instead of open or in clear text.${vtyAcl?` access-class MGMT-SSH lets only the management and server networks (${mgmtNets.join(', ')}) log in; to practise from a PC, add \`permit host <its address>\` to MGMT-SSH.`:''}`,
+   cli:[{device:d.id,lines:cfgWrap(d,mgmtCli(d,hostnameFor(full,d),vtyAcl?mgmtNets:undefined))}],verify:verify(d,'ssh'),
+   apply:edit([d.id],g=>{const x0=g(d.id);if(FACTORY.test(x0.name.trim()))x0.name=hostnameFor(full,d);const n=net(x0);n.enableSecret??='Ch@ngeMe-Lab1';n.domain??='lab.local';if((n.rsaKeyBits??0)<2048)n.rsaKeyBits=2048;if(!(n.users??[]).length)n.users=[{name:'admin',privilege:15,secret:'Ch@ngeMe-Lab1'}];n.vty={transport:['ssh'],login:'local',...(vtyAcl?{acl:'MGMT-SSH'}:{})};
+    if(vtyAcl){n.acls??={};n.acls['MGMT-SSH']={type:'standard',rules:mgmtNets.map((x,i)=>({seq:10*(i+1),action:'permit' as const,src:x,srcWild:'0.0.0.255'}))} as Acl;}})});}
  const active=consistent(b,D)&&steps.some(s=>!s.done);
  return {design:D,steps,active};
 }
@@ -406,6 +414,13 @@ function insideIfs(D:Design,e:Device,wanPort:string):{port:string;sub?:string}[]
  for(const l of D.p2p){if(l.a.id===e.id)out.push({port:l.pa});if(l.b.id===e.id)out.push({port:l.pb});}
  for(const k of D.blocks)if(k.gws.includes(e)&&k.gwPort){if(k.kind==='sub'){for(const v of k.vlans)out.push(k.home&&v===1?{port:k.gwPort}:{port:k.gwPort,sub:String(v)});}else out.push({port:k.gwPort});}
  return out.filter(x=>x.port!==wanPort);}
+/** CAMERAS-IN, as the planner's cameraAcl: the camera VLAN reaches its gateway(s) and every server VLAN (the recorder), nothing else */
+function camAclOf(k:Block,D:Design):Acl{const netw=subnetOf(k,VL.cameras),srv=D.blocks.filter(x=>x.vlans.includes(VL.servers)).map(x=>subnetOf(x,VL.servers));
+ /* DHCP first: an inbound interface ACL also filters the DISCOVER (0.0.0.0 → 255.255.255.255, UDP 67), so without it no camera leases (checker) */
+ return {type:'extended',rules:[{seq:3,action:'permit',proto:'udp',src:'any',dst:'any',dport:67},{seq:5,action:'permit',proto:'ip',src:netw,srcWild:'0.0.0.255',dst:`host ${gwIp(k,VL.cameras)}`},
+  ...k.gws.map((_,i)=>({seq:6+i,action:'permit' as const,proto:'ip' as const,src:netw,srcWild:'0.0.0.255',dst:`host ${memberIp(k,VL.cameras,i)}`})),
+  ...srv.map((s,i)=>({seq:10+i,action:'permit' as const,proto:'ip' as const,src:netw,srcWild:'0.0.0.255',dst:s,dstWild:'0.0.0.255'})),
+  {seq:90,action:'deny',proto:'ip',src:'any',dst:'any'}]} as Acl;}
 function guestAclOf(k:Block):Acl{const v=k.home?30:VL.guest,netw=subnetOf(k,v);return {type:'extended',rules:[
  {seq:5,action:'permit',proto:'ip',src:netw,srcWild:'0.0.0.255',dst:`host ${gwIp(k,v)}`},
  ...k.gws.map((_,i)=>({seq:6+i,action:'permit' as const,proto:'ip' as const,src:netw,srcWild:'0.0.0.255',dst:`host ${memberIp(k,v,i)}`})),
@@ -431,6 +446,9 @@ function loopCli(d:Device,ip:string):string[]{switch(fl(d)){
  default:return ['interface Loopback0',` ip address ${ip} 255.255.255.255`,'exit'];}}
 function l2Cli(s:Device,vlans:[number,string][],prof:Record<string,PortProfile>,extra:Record<string,{voiceVlan?:number;nativeVlan?:number;channelGroup?:{id:number;mode:string}}>,stp?:number,eosPv=false):string[]{
  const f=fl(s),out:string[]=[];const P=Object.entries(prof);
+ /* FBOSS takes its configuration from the agent config (JSON pushed by fleet tooling), not a CLI: describe the change in that form,
+    as the other FBOSS steps do, instead of IOS lines its shell refuses (HANDOFF 8b, 2026-12-12) */
+ if(f==='fboss')return [...vlans.map(([v,n])=>`# agent config: vlans += {id: ${v}, name: "${n}"}`),...P.map(([p,pr])=>`# agent config: ports[${ifName(s,p)}] ${pr.mode==='access'?`ingressVlan = ${pr.vlan} (untagged)`:`vlanMembers = [${pr.allowed.join(', ')}] (tagged)`}`)];
  if(f==='junos'){for(const [v,n] of vlans)out.push(`set vlans ${n} vlan-id ${v}`);const aes=new Map<number,PortProfile>();
   for(const [p,pr] of P){const n=ifName(s,p),cg=extra[p]?.channelGroup;if(cg){out.push(`set interfaces ${n} ether-options 802.3ad ae${cg.id-1}`);aes.set(cg.id-1,pr);continue;}
    out.push(`delete interfaces ${n} unit 0 family ethernet-switching vlan members`,`set interfaces ${n} unit 0 family ethernet-switching interface-mode ${pr.mode}`,...(pr.mode==='access'?[pr.vlan]:pr.allowed).map(v=>`set interfaces ${n} unit 0 family ethernet-switching vlan members ${v}`));
@@ -455,9 +473,9 @@ function l2Cli(s:Device,vlans:[number,string][],prof:Record<string,PortProfile>,
   if(extra[p]?.voiceVlan)out.push(` switchport voice vlan ${extra[p].voiceVlan}`);if(pr.mode==='access')out.push(' spanning-tree portfast');if(extra[p]?.channelGroup)out.push(` channel-group ${extra[p].channelGroup!.id} mode active`);out.push('exit');}
  /* EOS defaults to MSTP, where per-VLAN priority does nothing: root the MST instance; `vlan-id` is EOS's per-VLAN spelling in rapid-pvst (A276),
     which an EOS gateway above Rapid PVST+ switches moves to first (eosPv) */
- if(stp)out.push(...(f==='eos'?(eosPv&&stpIsMst(s)?['spanning-tree mode rapid-pvst',`spanning-tree vlan-id 1-4094 priority ${stp}`]:[stpIsMst(s)?`spanning-tree mst 0 priority ${stp}`:`spanning-tree vlan-id 1-4094 priority ${stp}`]):[f==='nxos'?`spanning-tree vlan 1-4094 priority ${stp}`:`spanning-tree vlan ${[1,...vlans.map(v=>v[0])].join(',')} priority ${stp}`]));return out;}
+ if(stp)out.push(...(f==='eos'?(eosPv&&stpIsMst(s)?['spanning-tree mode rapid-pvst',`spanning-tree vlan-id 1-4094 priority ${stp}`]:[stpIsMst(s)?`spanning-tree mst 0 priority ${stp}`:`spanning-tree vlan-id 1-4094 priority ${stp}`]):[f==='nxos'?`spanning-tree vlan 1-3967 priority ${stp}` /* NX-OS reserves VLANs 3968-4094 */:`spanning-tree vlan ${[1,...vlans.map(v=>v[0])].join(',')} priority ${stp}`]));return out;}
 function sviCli(d:Device,v:number,ip:string,hsrp?:{vip:string;prio:number},helper?:string,acl?:string,ospf=false):string[]{const f=fl(d);
- if(f==='junos'){const A=`set interfaces irb unit ${v} family inet address ${ip}/24`;return [A,...(hsrp?[`${A} vrrp-group ${v} virtual-address ${hsrp.vip}`,`${A} vrrp-group ${v} priority ${hsrp.prio}`,`${A} vrrp-group ${v} preempt`]:[]),`set vlans ${({10:'DATA',20:'VOICE',30:'GUEST',50:'SERVERS',99:'MGMT'} as Record<number,string>)[v]??`VLAN${v}`} l3-interface irb.${v}`,
+ if(f==='junos'){const A=`set interfaces irb unit ${v} family inet address ${ip}/24`;return [A,...(hsrp?[`${A} vrrp-group ${v} virtual-address ${hsrp.vip}`,`${A} vrrp-group ${v} priority ${hsrp.prio}`,`${A} vrrp-group ${v} preempt`]:[]),`set vlans ${({10:'DATA',20:'VOICE',30:'GUEST',40:'CAMERAS',50:'SERVERS',99:'MGMT'} as Record<number,string>)[v]??`VLAN${v}`} l3-interface irb.${v}`,
   ...(helper?[`set forwarding-options dhcp-relay server-group DHCP ${helper}`,`set forwarding-options dhcp-relay group G${v} active-server-group DHCP`,`set forwarding-options dhcp-relay group G${v} interface irb.${v}`]:[]),...(acl?[`set interfaces irb unit ${v} family inet filter input ${acl}`]:[]),...(ospf?[`set protocols ospf area 0.0.0.0 interface irb.${v} passive`]:[])];}
  if(f==='aruba')return [`interface vlan ${v}`,' no shutdown',` ip address ${ip}/24`,...(hsrp?[` active-gateway ip ${hsrp.vip} mac 12:00:00:00:${v.toString(16).padStart(2,'0')}:01`]:[]),...(helper?[` ip helper-address ${helper}`]:[]),...(acl?[` apply access-list ip ${acl} in`]:[]),...(ospf?[' ip ospf 1 area 0.0.0.0']:[]),'exit'];
  if(f==='eos')return [`interface Vlan${v}`,` ip address ${ip}/24`,...(hsrp?[` vrrp ${v} ipv4 ${hsrp.vip}`,` vrrp ${v} priority-level ${hsrp.prio}`]:[]),...(helper?[` ip helper-address ${helper}`]:[]),...(acl?[` ip access-group ${acl} in`]:[]),'exit'];
@@ -467,7 +485,7 @@ function sviCli(d:Device,v:number,ip:string,hsrp?:{vip:string;prio:number},helpe
 function subCli(d:Device,p:string,v:number,ip:string,acl?:string):string[]{const n=ifName(d,p),f=fl(d);
  if(v===1)return cliIfIp(d,p,ip,M24,{desc:'LAN'});
  if(f==='fortios')return ['config system interface',` edit "vlan${v}"`,'  set vdom "root"',`  set interface "${n}"`,`  set vlanid ${v}`,`  set ip ${ip} 255.255.255.0`,'  set allowaccess ping https ssh',' next','end'];
- if(f==='panos')return [`set network interface ethernet ${n} layer3 units ${n}.${v} tag ${v} ip ${ip}/24`,`set zone ${v===VL.guest?'guest':'trust'} network layer3 ${n}.${v}`];
+ if(f==='panos')return [`set network interface ethernet ${n} layer3 units ${n}.${v} tag ${v} ip ${ip}/24`,`set zone ${v===VL.guest?'guest':v===VL.cameras?'cameras':'trust'} network layer3 ${n}.${v}`];
  if(f==='junos')return [`set interfaces ${n} vlan-tagging`,`set interfaces ${n} unit ${v} vlan-id ${v} family inet address ${ip}/24`];
  if(f==='gui')return [`Web UI › Network › LAN › Add VLAN ${v} ${ip}/24`];
  return [`interface ${n}`,' no shutdown','exit',`interface ${n}.${v}`,` encapsulation dot1Q ${v}`,` ip address ${ip} 255.255.255.0`,...(acl?[` ip access-group ${acl} in`]:[]),'exit'];}
@@ -499,21 +517,24 @@ function dhcpCli(d:Device,p:DhcpPool,idx=1,ifn=''):string[]{const ex=(p.excluded
  case 'aruba':return ['dhcp-server vrf default',` pool ${p.name}`,`  range ${ipAdd(p.network,21)} ${ipAdd(p.network,254)} prefix-len ${len(p.mask)}`,`  default-router ${p.gateway}`,`  dns-server ${p.dns}`,'  exit',' enable','exit'];
  case 'gui':return [`Web UI › LAN › DHCP server: ${ipAdd(p.network,21)}–${ipAdd(p.network,254)}, gateway ${p.gateway}, DNS ${p.dns}`];
  default:return [...(ex.length===2?[`ip dhcp excluded-address ${ex[0]} ${ex[1]}`]:[]),`ip dhcp pool ${p.name}`,` network ${p.network} ${p.mask}`,` default-router ${p.gateway}`,` dns-server ${p.dns}`,'exit'];}}
-function aclCli(d:Device,name:string,a:Acl):string[]{const r=a.rules.map(x=>x as {action:string;src:string;srcWild?:string;dst?:string;dstWild?:string});const sp=(ip:string,w?:string)=>ip==='any'||ip.startsWith('host ')?ip:`${ip} ${w}`;
+function aclCli(d:Device,name:string,a:Acl):string[]{const r=a.rules.map(x=>x as {action:string;proto?:string;dport?:number;src:string;srcWild?:string;dst?:string;dstWild?:string});const P=(x:{proto?:string})=>x.proto&&x.proto!=='ip'?x.proto:undefined;const sp=(ip:string,w?:string)=>ip==='any'||ip.startsWith('host ')?ip:`${ip} ${w}`;
  switch(fl(d)){case 'fortios':return []; // FortiOS denies inter-interface traffic unless a policy allows it: the guest VLAN simply gets no policy toward the LAN
- case 'panos':return ['set rulebase security rules guest-isolation from guest to trust source any destination any action deny'];
- case 'junos':{const px=(ip:string,w?:string)=>ip.startsWith('host ')?`${ip.slice(5)}/32`:`${ip}/${32-len(w??'0.0.0.0')}`;return a.rules.flatMap(x0=>{const x=x0 as {seq:number;action:string;src:string;srcWild?:string;dst?:string;dstWild?:string};const T=`set firewall family inet filter ${name} term t${x.seq}`;return [...(x.src!=='any'?[`${T} from source-address ${px(x.src,x.srcWild)}`]:[]),...(x.dst&&x.dst!=='any'?[`${T} from destination-address ${px(x.dst,x.dstWild)}`]:[]),`${T} then ${x.action==='permit'?'accept':'discard'}`];});}
+ case 'panos':return name==='CAMERAS-IN'?r.filter(x=>x.action==='permit'&&x.dstWild).map((x,i)=>`set rulebase security rules cameras-to-servers-${i+1} from cameras to trust source ${x.src}/${32-len(x.srcWild??'0.0.0.0')} destination ${x.dst}/${32-len(x.dstWild??'0.0.0.0')} application any service any action allow`) /* the cameras zone has no other rule: PAN-OS denies interzone traffic by default */
+  :['set rulebase security rules guest-isolation from guest to trust source any destination any action deny'];
+ case 'junos':{const px=(ip:string,w?:string)=>ip.startsWith('host ')?`${ip.slice(5)}/32`:`${ip}/${32-len(w??'0.0.0.0')}`;return a.rules.flatMap(x0=>{const x=x0 as {seq:number;action:string;src:string;srcWild?:string;dst?:string;dstWild?:string};const T=`set firewall family inet filter ${name} term t${x.seq}`;const xp=x0 as {proto?:string;dport?:number};return [...(P(xp)?[`${T} from protocol ${xp.proto}`]:[]),...(xp.dport?[`${T} from destination-port ${xp.dport}`]:[]),...(x.src!=='any'?[`${T} from source-address ${px(x.src,x.srcWild)}`]:[]),...(x.dst&&x.dst!=='any'?[`${T} from destination-address ${px(x.dst,x.dstWild)}`]:[]),`${T} then ${x.action==='permit'?'accept':'discard'}`];});}
  case 'gui':return ['Web UI › Wireless › Guest network › Isolate from LAN: on'];
- case 'aruba':{const ar=(ip:string,w?:string)=>ip==='any'?'any':ip.startsWith('host ')?ip.slice(5):`${ip}/${32-len(w??'0.0.0.0')}`;return [`access-list ip ${name}`,...r.map((x,i)=>` ${(i+1)*10} ${x.action} any ${ar(x.src,x.srcWild)} ${ar(x.dst??'any',x.dstWild)}`),'exit'];}
- default:return [`ip access-list extended ${name}`,...r.map(x=>` ${x.action} ip ${sp(x.src,x.srcWild)} ${sp(x.dst??'any',x.dstWild)}`),'exit'];}}
+ case 'aruba':{const ar=(ip:string,w?:string)=>ip==='any'?'any':ip.startsWith('host ')?ip.slice(5):`${ip}/${32-len(w??'0.0.0.0')}`;return [`access-list ip ${name}`,...r.map((x,i)=>` ${(i+1)*10} ${x.action} ${P(x)??'any'} ${ar(x.src,x.srcWild)} ${ar(x.dst??'any',x.dstWild)}${x.dport?` eq ${x.dport}`:''}`),'exit'];}
+ default:return [`ip access-list extended ${name}`,...r.map(x=>` ${x.action} ${P(x)??'ip'} ${sp(x.src,x.srcWild)} ${sp(x.dst??'any',x.dstWild)}${x.dport?` eq ${x.dport===67?'bootps':x.dport}`:''}`),'exit'];}}
 /* Junos source NAT: SRX firewalls use `security nat source` (verify: `show security nat source summary`); an MX router has no
    `security nat` hierarchy, and port translation there is a `services nat` service set on a services card (MS-MPC / MX-SPC3),
    which a fixed MX204 cannot take. The lab's Junos CLI models neither, so the step teaches no lines it would refuse. */
 const JUNOS_NAT_WHY=' On Junos, PAT is `security nat source` on an SRX firewall; an MX router has no `security nat`, and port translation there needs a services card (`services nat` on an MS-MPC or MX-SPC3). This lab does not model Junos NAT: press Apply, or do the PAT on the firewall.';
 function natCli(d:Device,wan:string,inside:{port:string;sub?:string}[]):string[]{const w=ifName(d,wan);switch(fl(d)){
- case 'fortios':{const nm=(i:{port:string;sub?:string})=>i.sub?`vlan${i.sub}`:ifName(d,i.port);const all=inside.map(nm),lan=inside.filter(i=>i.sub!==String(VL.guest)&&i.sub!=='30').map(nm);
+ case 'fortios':{const nm=(i:{port:string;sub?:string})=>i.sub?`vlan${i.sub}`:ifName(d,i.port);const cam=inside.find(i=>i.sub===String(VL.cameras)),srv=inside.find(i=>i.sub===String(VL.servers));
+  /* cameras get no internet and no inter-VLAN policy, only cameras → servers (the recorder), as CAMERAS-IN elsewhere */
+  const all=inside.filter(i=>i!==cam).map(nm),lan=inside.filter(i=>i.sub!==String(VL.guest)&&i.sub!=='30'&&i!==cam).map(nm);
   return ['config firewall policy',' edit 1','  set name "inside-to-internet"',`  set srcintf ${all.map(x=>`"${x}"`).join(' ')}`,`  set dstintf "${w}"`,'  set srcaddr "all"','  set dstaddr "all"','  set action accept','  set schedule "always"','  set service "ALL"','  set nat enable',' next',
-   ...(lan.length>1?[' edit 2','  set name "inter-vlan"',`  set srcintf ${lan.map(x=>`"${x}"`).join(' ')}`,`  set dstintf ${lan.map(x=>`"${x}"`).join(' ')}`,'  set srcaddr "all"','  set dstaddr "all"','  set action accept','  set schedule "always"','  set service "ALL"',' next']:[]),'end'];}
+   ...(lan.length>1?[' edit 2','  set name "inter-vlan"',`  set srcintf ${lan.map(x=>`"${x}"`).join(' ')}`,`  set dstintf ${lan.map(x=>`"${x}"`).join(' ')}`,'  set srcaddr "all"','  set dstaddr "all"','  set action accept','  set schedule "always"','  set service "ALL"',' next']:[]),...(cam&&srv?[' edit 3','  set name "cameras-to-servers"',`  set srcintf "${nm(cam)}"`,`  set dstintf "${nm(srv)}"`,'  set srcaddr "all"','  set dstaddr "all"','  set action accept','  set schedule "always"','  set service "ALL"',' next']:[]),'end'];}
  case 'panos':return ['set rulebase nat rules PAT from trust to untrust source any destination any service any',`set rulebase nat rules PAT source-translation dynamic-ip-and-port interface-address interface ${w}`,'set rulebase security rules inside-out from trust to untrust source any destination any application any service application-default action allow'];
  case 'junos':return []; /* `security nat source` is SRX-only syntax (an MX refuses it) and this lab's Junos CLI models no NAT: the step explains it and Apply does it (JUNOS_NAT_WHY) */
  case 'gui':return ['Web UI › Advanced › NAT: enabled (default on consumer routers)'];
@@ -525,14 +546,14 @@ export function hostnameFor(b:Board,d:Device):string{const clean=(x:string)=>x.r
  if(d.name&&!FACTORY.test(d.name.trim()))return clean(d.name);
  if(/^[a-z][a-z0-9-]{1,30}$/i.test(d.id)&&!/^[0-9a-f]{8}-/.test(d.id))return clean(d.id.toUpperCase());
  const pre=d.kind==='firewall'?'FW':d.kind==='router'?'RTR':'SW',same=b.devices.filter(x=>x.kind===d.kind);return `${pre}-${same.indexOf(d)+1}`;}
-function mgmtCli(d:Device,hn:string):string[]{switch(fl(d)){
+function mgmtCli(d:Device,hn:string,nets?:string[]):string[]{switch(fl(d)){
  case 'junos':return ['set system root-authentication plain-text-password-value Ch@ngeMe-Lab1','set system login user admin class super-user authentication plain-text-password-value Ch@ngeMe-Lab1','set system services ssh'];
  case 'fortios':return ['config system admin',' edit "admin"','  set password Ch@ngeMe-Lab1','  set accprofile "super_admin"',' next','end'];
  case 'panos':return ['set mgt-config users admin password Ch@ngeMe-Lab1','set mgt-config users admin permissions role-based superuser yes','set deviceconfig system service disable-telnet yes','set deviceconfig system service disable-http yes'];
  case 'nxos':return [`hostname ${hn}`,'username admin password Ch@ngeMe-Lab1 role network-admin','feature ssh','ssh key rsa 2048'];
  case 'eos':return [`hostname ${hn}`,'username admin privilege 15 secret Ch@ngeMe-Lab1','enable secret Ch@ngeMe-Lab1','management ssh','exit'];
  case 'aruba':return ['user admin group administrators password plaintext Ch@ngeMe-Lab1','ssh server vrf default'];
- default:return [`hostname ${hn}`,'enable secret Ch@ngeMe-Lab1','username admin privilege 15 secret Ch@ngeMe-Lab1','ip domain-name lab.local','crypto key generate rsa modulus 2048','ip ssh version 2','line vty 0 4',' transport input ssh',' login local','exit'];}}
+ default:return [`hostname ${hn}`,'enable secret Ch@ngeMe-Lab1','username admin privilege 15 secret Ch@ngeMe-Lab1','ip domain-name lab.local','crypto key generate rsa modulus 2048','ip ssh version 2',...(nets?['ip access-list standard MGMT-SSH',...nets.map(x=>` permit ${x} 0.0.0.255`),'exit']:[]),'line vty 0 4',' transport input ssh',' login local',...(nets?[' access-class MGMT-SSH in']:[]),'exit'];}}
 const hostDhcpCli=(b:Board,h:Device)=>h.kind==='phone'||h.kind==='ap'?'ip address dhcp':/windows/i.test(hostOs(h))?'netsh interface ip set address "Ethernet" dhcp':`dhclient ${hostNicName(b,h)}`;
 /** Border routing for an already-built site whose edge router has an ISP uplink but no routed path into the site
     (e.g. a data centre the world connected to the ISP POP): cable it in, address /31s, join the site's routing

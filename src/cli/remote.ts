@@ -42,6 +42,9 @@ export function startRemote(b:Board,from:Device,s:CliSession,proto:'ssh'|'telnet
   {const tA=ip?deviceByIp(b,ip):undefined;if(tA&&(extOf(tA) as {aaa?:{newModel?:boolean}}).aaa?.newModel&&!/refused|RST|closed|timed out|unreachable|no route/i.test(sum)&&(rt as unknown as {aaaLogin?:unknown})?.aaaLogin){const f=flavorOf(tA);if((f==='ios'||f==='eos'||f==='nxos')&&!vtyOf(tA).transport.includes(proto))return {session:s,output:refused(`transport input does not include ${proto}`)};return prompt(b,s,from,proto,ip??target,tA.id,user);}}
   if(/Password required, but none set/i.test(sum))return {session:s,output:`Trying ${ip??target} ... Open\n\nPassword required, but none set\n\n[Connection to ${ip??target} closed by foreign host]`};
   if(AUTH.test(sum)){const tid=(ip&&deviceByIp(b,ip)?.id)??'';return prompt(b,s,from,proto,ip??target,tid,user);}
+  /* a VTY access-class refusal carries a teaching line (which networks may log in, how to admit this host): show it on every client */
+  if(/refused|RST|closed/i.test(sum)&&/access-class/.test(sum)){const [first,...rest]=sum.split('\n');const why=first.replace(/^% Connection refused(?: by remote host)?:?\s*\(?|\)$/g,'').trim();
+   return {session:s,output:`${host?`${refused()} (${why})`:refused(why)}${rest.length?`\n${rest.join('\n')}`:''}`};}
   if(/refused|RST|closed/i.test(sum))return {session:s,output:refused(sum.replace(/^% Connection refused(?: by remote host)?:?\s*\(?|\)$/g,'').trim())};
   return {session:s,output:timeout};
  }

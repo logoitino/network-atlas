@@ -432,7 +432,11 @@ function spofInternet(board:Board,c:Ctx,add:Add){
  const adj=new Map<string,Set<string>>();for(const l of c.links){if(!l.up||l.wifi)continue;const a=l.a.dev.id,z=l.b.dev.id;(adj.get(a)??adj.set(a,new Set()).get(a)!).add(z);(adj.get(z)??adj.set(z,new Set()).get(z)!).add(a);}
  const reach=(from:string,skip:string)=>{const seen=new Set([from]),q=[from];while(q.length){const x=q.shift()!;for(const y of adj.get(x)??[])if(y!==skip&&!seen.has(y)){seen.add(y);q.push(y);}}return seen;};
  const bySite=new Map<string,Device[]>();for(const d of board.devices)if(!providerOwned(d,board)&&!isHostDev(d)&&d.kind!=='patch'&&d.kind!=='power')bySite.set(d.site??'',[...(bySite.get(d.site??'')??[]),d]);
- for(const [site,devs] of bySite){const role=(d:Device)=>d.kind==='firewall'?'firewall':d.kind==='router'?'router':d.kind==='switch'&&(d.net?.ipRouting||isRouterDev(d)&&Object.values(d.net?.svis??{}).some(x=>x.ip))?'core':'';
+ /* an access switch with only a management address (one SVI, no routed port, no routing protocol, no FHRP, at most a default route)
+    is not a core, even where its OS turns routing on with that SVI (AOS-CX) or always routes (Junos): counting it made a small
+    office with two access switches look "redundant" and drew false single-point warnings (HANDOFF, 2026-12-12) */
+ const mgmtOnly=(d:Device)=>{const n=d.net;if(!n)return false;const sv=Object.values(n.svis??{}).filter(x=>x.ip);return sv.length===1&&!sv.some(x=>x.standby&&Object.keys(x.standby).length)&&!Object.values(n.ifaces??{}).some(i=>i.ip)&&!n.ospf&&!n.bgp&&!(n as {eigrp?:unknown}).eigrp&&!(n as {rip?:unknown}).rip&&(n.routes??[]).every(r=>r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0');};
+ for(const [site,devs] of bySite){const role=(d:Device)=>d.kind==='firewall'?'firewall':d.kind==='router'?'router':d.kind==='switch'&&!mgmtOnly(d)&&(d.net?.ipRouting||isRouterDev(d)&&Object.values(d.net?.svis??{}).some(x=>x.ip))?'core':'';
   const cnt=new Map<string,number>();for(const d of devs){const r=role(d);if(r)cnt.set(r,(cnt.get(r)??0)+1);}
   // redundancy is claimed by the tiers on the internet path: two edges/firewalls/routers, or (campus) two cores;
   // a DC fabric's spines don't make its single border leaf / edge router a redundant design

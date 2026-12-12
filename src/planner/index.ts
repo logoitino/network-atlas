@@ -64,7 +64,7 @@ export function planNetwork(input:PlanRequest,opts:{unconfigured?:boolean}={}):P
   case 'data-center':{const d=planDataCenter(req);dr=d;extra=d.extra;break;}
  }
  seatCabledOptics(dr.k.b); /* every cabled SFP-family cage gets its transceiver seated explicitly */
- enableDns(dr.k.b);secureMgmt(dr.k.b,req.tier);defaultLast(dr.k.b);designWifi(dr.k.b,req,dr.vlans);arubaRouting(dr.k.b);
+ enableDns(dr.k.b);{const nets=secureMgmt(dr.k.b,req.tier);if(nets.length)dr.config.push(`Management access: on IOS devices \`ip access-list standard MGMT-SSH\` permitting ${nets.join(', ')} (the management and server networks) and \`access-class MGMT-SSH in\` on the VTY lines, so only those networks can log in. To practise from a PC, add \`permit host <its address>\` to MGMT-SSH (or use the console).`);}defaultLast(dr.k.b);designWifi(dr.k.b,req,dr.vlans);arubaRouting(dr.k.b);
  // UniFi: the gateway hosts the UniFi Network site; home / SMB designs are the compiled site, larger ones carry it as the controller view
  let v:ReturnType<typeof verify>|undefined;
  if(dr.k.b.devices.some(d=>unifiRole(d)==='gateway')){
@@ -158,11 +158,20 @@ function arubaRouting(b:Board){
 /** Management-plane hardening per platform: a local admin everywhere, a domain name (RSA keys need one) and SSH.
     IOS also takes an enable secret; NX-OS and EOS have no enable password at all (the admin role is the privilege),
     so one is never set on them. The DC fabric already sets its own netadmin account. */
-function secureMgmt(b:Board,tier:string){
+function secureMgmt(b:Board,tier:string):string[]{
  const dom=tier==='home'?'home.lan':tier==='small-business'?'office.lan':tier==='data-center'?'dc.lab':'corp.lan';
  for(const d of b.devices){if(!['switch','router','firewall'].includes(d.kind)||/^(ISP|MPLS-PE)/.test(d.name))continue;const f=flavorOf(d);if(!['ios','nxos','eos'].includes(f))continue;
-  const n=(d.net??={});if(f==='ios')n.enableSecret??='Enable-2026!';n.users??=[{name:'admin',privilege:15,secret:'Admin-2026!'}];n.domain??=dom;
+  const n=(d.net??={});if(f==='ios'){n.enableSecret??='Enable-2026!';n.rsaKeyBits??=2048;} /* SSH v2 needs an RSA key: without it nobody could log in, not even from an allowed network (checker) */n.users??=[{name:'admin',privilege:15,secret:'Admin-2026!'}];n.domain??=dom;
   n.services={...n.services,ssh:{enabled:true,version:2}};n.vty={transport:['ssh'],login:'local'};}
+ /* who may log in (Ian, 2026-12-12): the networks of the management and server VLANs (by VLAN name: MGMT, OOB-MGMT, SERVERS), as
+    the build plan's access-class MGMT-SSH. IOS models it on the VTY lines; the other OSes' SSH access lists are not modelled yet */
+ const nets=new Set<string>();for(const d of b.devices){const n=d.net;if(!n)continue;const names=n.vlans??{};const mg=(v:string)=>/^(MGMT|OOB-MGMT|SERVERS?)$/i.test(names[v]??'');
+  for(const [v,x] of Object.entries(n.svis??{}))if(x.ip&&x.mask==='255.255.255.0'&&mg(v))nets.add(x.ip.replace(/\.\d+$/,'.0'));
+  for(const i of Object.values(n.ifaces??{}))for(const [v,x] of Object.entries(i.sub??{}))if(x.ip&&x.mask==='255.255.255.0'&&/^(99|50|999)$/.test(v))nets.add(x.ip.replace(/\.\d+$/,'.0'));}
+ const list=[...nets].sort();if(!list.length)return [];let any=false;
+ for(const d of b.devices){if(!['switch','router','firewall'].includes(d.kind)||/^(ISP|MPLS-PE)/.test(d.name)||flavorOf(d)!=='ios'||!d.net?.vty)continue;
+  d.net.acls={...(d.net.acls??{}),'MGMT-SSH':{type:'standard',rules:list.map((x,i)=>({seq:10*(i+1),action:'permit' as const,src:x,srcWild:'0.0.0.255'}))} as never};d.net.vty={...d.net.vty,acl:'MGMT-SSH'};any=true;}
+ return any?list:[];
 }
 
 /** Static default routes go last: a more-specific static whose next hop sits on a link that is down must then fail to

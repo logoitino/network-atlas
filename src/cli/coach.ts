@@ -199,6 +199,21 @@ const IOS_EX:Ex[]=[
  [/^feature (\S+)/,m=>`Enables the NX-OS ${m[1]} feature so its commands become available.`],
  [/^no (.+)/,m=>`Removes or reverts \`${m[1]}\` — the opposite of the command without \`no\`.`],
 ];
+/* FortiOS / FortiSwitchOS edit configuration in tables: `config <table>` → `edit <entry>` → `set <key> <value>` → `next` → `end`.
+   Before, every one of these lines was called "not a command" (HANDOFF 8b, 2026-12-12) */
+const FOS_TABLE:Record<string,string>={'system interface':'interfaces: addresses, VLAN interfaces (vlanid on a parent port) and who may manage the device on each (allowaccess)','switch vlan':'the switch\'s VLANs','switch interface':'the switch ports: native and allowed VLANs, edge (PortFast) mode, PoE, LLDP','switch trunk':'link aggregation groups (LACP bundles)','switch lldp-profile':'LLDP-MED profiles, such as the voice VLAN a phone learns','switch stp instance':'spanning-tree (MSTP) instances; instance 0 carries every VLAN, so its priority picks the root','switch stp settings':'spanning-tree timers and settings','router static':'static routes','router ospf':'OSPF','router bgp':'BGP','firewall policy':'the policies that allow traffic between interfaces (FortiOS denies anything no policy allows)','firewall address':'named addresses for policies','system dhcp server':'DHCP servers per interface','system admin':'administrator accounts','system ha':'the high-availability cluster','system global':'global settings such as the hostname','vpn ipsec phase1-interface':'IPsec tunnels (phase 1)','vpn ipsec phase2-interface':'IPsec selectors (phase 2)','system sdwan':'SD-WAN members, health checks and rules'};
+const FOS_KEY:Record<string,string>={'native-vlan':'the untagged VLAN of this port','allowed-vlans':'the tagged VLANs this port carries','vlanid':'the VLAN ID of this VLAN interface','interface':'the parent interface (internal = the switch itself)','ip':'the address and mask','allowaccess':'which management protocols this interface answers (ping, https, ssh…)','gateway':'the next hop','dst':'the destination prefix','edge-port':'edge (PortFast) mode: the port forwards at once, for end devices only','description':'a description','mode':'the mode','members':'the member ports','status':'enable or disable','srcintf':'where the traffic comes in','dstintf':'where it goes out','action':'accept or deny','nat':'source NAT on the way out','service':'the services (ports) it matches','schedule':'when it applies','vdom':'the virtual domain','password':'the password','accprofile':'the admin profile (rights)','hostname':'the hostname'};
+const FOS_EX:Ex[]=[
+ [/^config (.+)$/,m=>`Opens the \`${m[1]}\` table${FOS_TABLE[m[1]]?` (${FOS_TABLE[m[1]]})`:''}. FortiOS edits configuration in tables: \`edit\` an entry, \`set\` its values, \`next\`, then \`end\`.`],
+ [/^edit (.+)$/,m=>`Selects entry ${m[1]} in the open table, creating it if it does not exist.`],
+ [/^next$/,()=>'Finishes this entry; you stay in the table to edit another.'],
+ [/^end$/,()=>'Closes the table. FortiOS applies the change at once (there is no separate save).'],
+ [/^set priority (\d+)$/,m=>+m[1]>255?`Sets the bridge priority of this spanning-tree instance to ${m[1]} (steps of 4096; the lowest wins root: 24576 is the usual root, 28672 the backup).`:`Sets this entry's priority to ${m[1]}: on a FortiGate HA unit, the higher priority is preferred as primary (uptime is compared first unless \`override\` is enabled); on a spanning-tree instance, 0 is the most preferred root.`],
+ [/^set (\S+) (.+)$/,m=>`Sets ${FOS_KEY[m[1]]?`${FOS_KEY[m[1]]} (\`${m[1]}\`)`:`\`${m[1]}\``} to ${m[2]} on this entry.`],
+ [/^unset (\S+)$/,m=>`Clears \`${m[1]}\` on this entry, back to its default.`],
+ [/^show (.+)$/,m=>`Shows the configuration of \`${m[1]}\` (the commands that build it).`],
+ [/^(get|diagnose) (.+)$/,m=>`Shows live state: \`${m[1]} ${m[2]}\`.`],
+];
 const JUNOS_EX:Ex[]=[
  [/^configure$/,()=>'Enters Junos configuration mode. Changes go to a candidate configuration and do nothing until `commit`.'],
  [/^set interfaces (\S+) unit (\d+) family inet address (\S+)/,m=>`Stages IP ${m[3]} on ${m[1]}.${m[2]} in the candidate configuration (applied on commit).`],
@@ -264,6 +279,7 @@ export function explainCommand(d:Device,line:string):string{
   for(const [re,t] of U)if(re.test(raw))return t;return `${d.name} runs UniFi firmware and is configured from the UniFi Network application (Config tab), not by CLI.`;}
  const tryEx=(list:Ex[],text:string)=>{for(const [re,fn] of list){const m=text.match(re);if(m)return fn(m,d);}return '';};
  if(f==='junos')return tryEx(JUNOS_EX,raw)||`\`${raw}\` is not a command this Junos lab understands — try \`?\`.`;
+ if(f==='fortios')return tryEx(FOS_EX,raw)||`\`${raw}\` is not a command this FortiOS lab understands — try \`?\`.`;
  if(f==='fboss')return tryEx(FBOSS_EX,raw)||`\`${raw}\` is not a command this FBOSS lab understands — try \`fboss2 --help\`.`;
  if(f==='host'||d.kind==='workstation'||d.kind==='server')return tryEx(HOST_EX,raw)||tryEx(IOS_EX,raw)||`\`${raw}\` is not a recognised command on this host.`;
  let exp=raw.replace(/^do /,'');
@@ -312,8 +328,12 @@ export function nextCommands(board:Board,deviceId:string,session:CliSession):Nex
    if(sw&&hostPort&&portProfile(d,hostPort).mode!=='access')add(`interface ${cliName(d,hostPort)}`,`configure the port to ${'the host'}`);
    if(sw&&swPort&&portProfile(d,swPort).mode!=='trunk')add(`interface ${cliName(d,swPort)}`,'make the switch-to-switch link a trunk');
    if(sw&&!vlanIds.length)add('vlan 10','create a VLAN for users');
-   if(sw&&Object.keys(n.svis??{}).some(v=>n.svis![v].ip)&&!n.ipRouting&&!n.defaultGateway)add('ip default-gateway 10.0.10.1','let the switch\'s management SVI reach other subnets (L2 switch)');
-   if(sw&&Object.keys(n.svis??{}).some(v=>n.svis![v].ip)&&!n.ipRouting)add('ip routing','your SVIs have addresses — enable routing between VLANs');
+   /* a management SVI wants a way off its subnet, in this OS's spelling (EOS has no `ip default-gateway`: a static default route);
+      `ip routing` only when the switch looks like a gateway (two SVIs, or a .1 address), not for one management address (2026-12-12) */
+   {const sv=Object.values(n.svis??{}).filter(x=>x.ip),gw=sv[0]?.ip?.replace(/\.\d+$/,'.1')??'10.0.10.1';
+    const gwLike=sv.length>=2||sv.some(x=>/\.1$/.test(x.ip!)); /* two SVIs, or a .1 address: it is meant to be a gateway */
+    if(sw&&sv.length&&!gwLike&&!n.ipRouting&&!n.defaultGateway&&!(n.routes??[]).some(r=>r.mask==='0.0.0.0'))add(f==='eos'?`ip route 0.0.0.0/0 ${gw}`:`ip default-gateway ${gw}`,'let the switch\'s management SVI reach other subnets (L2 switch)');
+    if(sw&&gwLike&&!n.ipRouting)add('ip routing','your SVIs have addresses — enable routing between VLANs');}
    if(!sw&&d.kind==='router'&&!ports.some(p=>n.ifaces?.[p]?.ip))add(`interface ${cliName(d,ports[0])}`,'give the router an interface address');
    if(!n.ospf&&(d.kind==='router'||n.ipRouting))add('router ospf 1','advertise your subnets dynamically');
    add('end','back to privileged EXEC');

@@ -113,7 +113,8 @@ const pool=(v:V,gw:string,dns:string):DhcpPool=>({name:v.name,network:v.sn.netwo
 const guestAcl=(v:V,internal:string,len:number):Acl=>({type:'extended',rules:[...[v.sn.gw,(v.sn as {gw2?:string}).gw2].filter(Boolean).map((g,i)=>({seq:5+i,action:'permit' as const,proto:'ip' as const,src:v.sn.network,srcWild:wildcard(v.sn.len),dst:`host ${g}`})),{seq:10,action:'deny',proto:'ip',src:v.sn.network,srcWild:wildcard(v.sn.len),dst:internal,dstWild:wildcard(len)},{seq:20,action:'permit',proto:'ip',src:'any',dst:'any'}]});
 /** Cameras talk only to the recorder/server VLAN; everything else (user PCs, guests, internet) is denied in both directions
     because replies from the camera are filtered too. */
-const cameraAcl=(v:V,servers?:Subnet):Acl=>({type:'extended',rules:[...[v.sn.gw,v.sn.gw2].map((g,i)=>({seq:5+i,action:'permit' as const,proto:'ip' as const,src:v.sn.network,srcWild:wildcard(v.sn.len),dst:`host ${g}`})),...(servers?[{seq:10,action:'permit' as const,proto:'ip' as const,src:v.sn.network,srcWild:wildcard(v.sn.len),dst:servers.network,dstWild:wildcard(servers.len)}]:[]),{seq:20,action:'deny',proto:'ip',src:'any',dst:'any'}]});
+/* DHCP first: an inbound interface ACL also filters the camera's DISCOVER (UDP 67), so the deny at the end would stop every lease (checker, 2026-12-12) */
+const cameraAcl=(v:V,servers?:Subnet):Acl=>({type:'extended',rules:[{seq:3,action:'permit' as const,proto:'udp' as const,src:'any',dst:'any',dport:67},...[v.sn.gw,v.sn.gw2].map((g,i)=>({seq:5+i,action:'permit' as const,proto:'ip' as const,src:v.sn.network,srcWild:wildcard(v.sn.len),dst:`host ${g}`})),...(servers?[{seq:10,action:'permit' as const,proto:'ip' as const,src:v.sn.network,srcWild:wildcard(v.sn.len),dst:servers.network,dstWild:wildcard(servers.len)}]:[]),{seq:20,action:'deny',proto:'ip',src:'any',dst:'any'}]});
 /** "9 access switches needed; 8 drawn" — one consistent sentence for every representative count. */
 export const drawnNote=(needed:number,drawn:number,noun:string)=>needed>drawn?`${needed} ${noun} needed; ${drawn} drawn on the map (each icon stands for ${(needed/drawn).toFixed(1)}; the bill of materials counts all ${needed}).`:'';
 /** First catalog model of `kind` whose key or name matches (new consumer/SMB models are used as soon as they exist). */
@@ -282,7 +283,8 @@ export const rootNote=(d:Device,p:number[])=>{const f=flavorOf(d);return f==='eo
  :f==='junos'?`set protocols rstp bridge-priority ${p.map(x=>`${x/1024}k`).join(' / ')}`
  /* FortiSwitch (standalone FortiSwitchOS) roots MST instance 0, every VLAN; UniFi sets it per switch in the UniFi Network app (HANDOFF 8b) */
  :f==='fortios'?`config switch stp instance › edit "0" › set priority ${p.join(' / ')} (FortiSwitch runs MSTP: instance 0 covers every VLAN)`
- :f==='unifi'?`UniFi Network › Devices › the switch › Settings › Spanning Tree › Priority ${p.join(' / ')}`:`spanning-tree vlan 1-4094 priority ${p.join(' / ')}`;};
+ :f==='unifi'?`UniFi Network › Devices › the switch › Settings › Spanning Tree › Priority ${p.join(' / ')}`
+ :f==='nxos'?`spanning-tree vlan 1-3967 priority ${p.join(' / ')} (NX-OS reserves VLANs 3968-4094)`:`spanning-tree vlan 1-4094 priority ${p.join(' / ')}`;};
 /** Pin one spanning-tree root for every VLAN. EOS (and AOS-CX, below) runs MSTP by default: there `spanning-tree vlan-id N priority` is stored but does
     nothing and `spanning-tree priority` does not exist, so the root is MST instance 0 (`spanning-tree mst 0 priority P`), which
     running-config prints and the engine elects on (checker N2). Elsewhere: the per-VLAN priority plus the bridge default. */

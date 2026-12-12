@@ -1,0 +1,11 @@
+# Plan: follow-ups after the VLAN 99 work (Ian, 2026-12-12: "do all")
+
+| # | Item | Fix |
+|---|---|---|
+| 1 | Doctor: false "single internet circuit" / "single point of failure" on small-business Juniper and Aruba | `doctor.ts spofInternet`: a switch with only a management address (one SVI, no routed port, no routing protocol, no FHRP, at most a default route) is not a "core", even when its OS routes (Junos) or turns routing on with an SVI (AOS-CX). |
+| 2 | Cameras reach everything in the build (the planner's CAMERAS-IN isolates them) | `build.ts camAclOf`: CAMERAS-IN on the VLAN 40 gateway (permit its gateway(s) and every server VLAN, deny the rest), per OS like GUEST-IN; FortiGate: no internet / inter-VLAN policy for vlan40, a cameras-to-servers policy; PAN-OS: a cameras zone with cameras-to-servers rules. |
+| 3 | Who may log in (Ian: restrict as real networks do, but teach how to allow) | IOS: `ip access-list standard MGMT-SSH` (management + server networks) and `access-class MGMT-SSH in` on the VTY lines, in the build's SSH step and the planner (`index.ts secureMgmt`, with a config note). A refused SSH (engine + `remote.ts`) names the list and the exact lines to admit the host (`enable` → `configure terminal` → `ip access-list standard MGMT-SSH` → `permit host <ip>`), or says to use the console. Other OSes: their SSH access lists are not modelled yet (open). The mission tour ignores a login-only list when framing Security. |
+| 4 | Explainer calls FortiOS / FortiSwitchOS lines "not a command"; coach offers IOS management lines to EOS | `coach.ts FOS_EX` (config / edit / set / next / end with table and key meanings; an STP priority vs an HA priority); EOS gets `ip route 0.0.0.0/0 <gw>`, and `ip routing` is suggested only when the switch looks like a gateway (two SVIs or a .1 address). |
+| 5 | FBOSS L2 steps type IOS lines; colo cross-connect step had home-router wording; NX-OS `1-4094` | FBOSS: `# agent config:` descriptions; a panel-to-panel cable group is a colo cross-connect (LOA, light at the edge, the edge's own optics command); NX-OS roots `1-3967` (3968-4094 are reserved). |
+
+Tests: `tests/followups-12-12.test.ts` (7, all red on HEAD); `tests/net-build.test.ts` now expects cameras to have no internet.

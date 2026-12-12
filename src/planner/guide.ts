@@ -445,6 +445,13 @@ function buildGuideIn(target:Board,probes:{label:string;from:string;ip?:string;t
  /** Port as the learner sees it: CLI name on CLI gear, the faceplate label (e.g. "PON · SC/APC") on appliances. */
  const pn=(devName:string,port:string)=>{const d=devByName.get(devName);if(!d||configurableByCli(d))return port;const id=ports(d).find(p=>cliName(d,p)===port);const real=id?realPortName(d,id).split(' (')[0]:port;return real;};
  const cableKey=(b:Board,c:typeof cab[number])=>{const A=devByName.get(c.from.device),Z=devByName.get(c.to.device);if(!A||!Z)return true;const pa=ports(A).find(p=>cliName(A,p)===c.from.port),pz=ports(Z).find(p=>cliName(Z,p)===c.to.port);return b.cables.some(x=>(x.a.device===A.id&&x.a.port===pa&&x.b.device===Z.id&&x.b.port===pz)||(x.b.device===A.id&&x.b.port===pa&&x.a.device===Z.id&&x.a.port===pz));};
+ /** the OS of the first edge router / firewall behind a run of passive panels (colo: MMR-PANEL → CAGE-PANEL → EDGE-RTR), and its optics command */
+ const osBehind=(start:string[])=>{const seen=new Set<string>(),q=[...start];while(q.length){const n=q.shift()!;if(seen.has(n))continue;seen.add(n);
+  for(const c of cab)for(const [a,z] of [[c.from.device,c.to.device],[c.to.device,c.from.device]])if(a===n){const x=devByName.get(z);if(!x||providerOwned(x))continue;if(x.kind==='patch')q.push(z);else if(x.kind==='router'||x.kind==='firewall')return flavorOf(x);}}return undefined;};
+ /** the first CLI switch reached through a run of passive panels (an IDF↔MDF backbone ends on switches) */
+ const switchBehind=(start:string[])=>{const seen=new Set<string>(),q=[...start];while(q.length){const n=q.shift()!;if(seen.has(n))continue;seen.add(n);
+  for(const c of cab)for(const [a,z] of [[c.from.device,c.to.device],[c.to.device,c.from.device]])if(a===n){const x=devByName.get(z);if(!x)continue;if(x.kind==='patch')q.push(z);else if(x.kind==='switch'&&configurableByCli(x))return x;}}return undefined;};
+ const opticsCmd=(f?:string)=>f==='junos'?'show interfaces diagnostics optics':f==='fortios'?'get system interface transceiver':'show interfaces transceiver';
  for(const [dev,list] of groups){const d0=devByName.get(dev),sd=shortName(dev),ont=Boolean(d0&&/\bONT\b/i.test(d0.name)),prov=Boolean(d0&&providerOwned(d0)&&!ont);
   const ends=list.flatMap(c=>[devByName.get(c.from.device),devByName.get(c.to.device)]).filter((x):x is Device=>Boolean(x));
   const cliEnd=ends.find(x=>!providerOwned(x)&&configurableByCli(x)),mine=ends.find(x=>!providerOwned(x));
@@ -462,9 +469,7 @@ function buildGuideIn(target:Board,probes:{label:string;from:string;ip?:string;t
       colo's cross-connect carries it on to your cage (HANDOFF 8b, colo-mmr MMR-PANEL) */
    const panel=fibre&&own.some(c=>[c.from.device,c.to.device].some(n=>devByName.get(n)?.kind==='patch'));
    /* the optics command of the edge router behind the panel (colo-mmr: Junos), found through the cross-connect */
-   const edgeOs=()=>{const seen=new Set<string>();let q=own.map(c=>[c.from.device,c.to.device].find(x=>devByName.get(x)?.kind==='patch')!).filter(Boolean);
-    while(q.length){const n=q.shift()!;if(seen.has(n))continue;seen.add(n);for(const c of cab)for(const [a,z] of [[c.from.device,c.to.device],[c.to.device,c.from.device]])if(a===n){const x=devByName.get(z);if(!x||providerOwned(x))continue;if(x.kind==='patch')q.push(z);else if(x.kind==='router'||x.kind==='firewall')return flavorOf(x);}}};
-   const optics=((f?:string)=>f==='junos'?'show interfaces diagnostics optics':f==='eos'||f==='nxos'?'show interfaces transceiver':f==='fortios'?'get system interface transceiver':'show interfaces transceiver')(panel?edgeOs():undefined);
+   const optics=opticsCmd(panel?osBehind(own.map(c=>[c.from.device,c.to.device].find(x=>devByName.get(x)?.kind==='patch')!).filter(Boolean)):undefined);
    if(panel)S.push({phase:'cable',apply:onMap,check:chk,device:mine?.id,title:`${sd} fiber to the ${to} (the carrier installs it)`,why:'The carrier brings its fibre to its port on the demarcation panel; from there the cross-connect runs to your cage. You never cable or configure the carrier\'s side.',
     ui:own.map(c=>`${c.id}: carrier fiber → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),verify:`Check the cross-connect at the panel: the right panel port for this carrier, then link up and the receive level in range on your edge router's optic (${optics}).`});
    else if(fibre)S.push({phase:'cable',apply:onMap,check:chk,device:mine?.id,title:`ISP fiber handoff to the ${to} (your ISP installs it)`,why:'The provider brings its fibre circuit to your edge\'s optic on the port below; you never cable or configure their side.',
@@ -475,6 +480,19 @@ function buildGuideIn(target:Board,probes:{label:string;from:string;ip?:string;t
     ui:own.map(c=>`${c.id}: ISP handoff → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),verify:'Link lights green at both ends of each handoff; your edge sees the provider\'s address on that port.'});
    continue;}
   const peers=[...new Set(list.map(c=>shortName(c.to.device)))],sw=d0&&d0.kind==='switch';
+  /* panel to panel (a colo cross-connect, MMR-PANEL → CAGE-PANEL): the facility runs it on your order; verify light at the edge,
+     not a home router's status page (HANDOFF 8b, 2026-12-12) */
+  const panelRun=d0?.kind==='patch'&&list.every(c=>devByName.get(c.from.device)?.kind==='patch'&&devByName.get(c.to.device)?.kind==='patch');
+  /* only a run that reaches a carrier is a colo cross-connect (a panel cabled to a provider device: the meet-me room); an IDF↔MDF
+     backbone between your own fibre panels is your cabling (checker, 2026-12-12) */
+  const carrierPanel=panelRun&&list.some(c=>[c.from.device,c.to.device].some(p=>cab.some(x=>[x.from.device,x.to.device].includes(p)&&[x.from.device,x.to.device].some(o=>{const od=devByName.get(o);return !!od&&o!==p&&providerOwned(od);}))));
+  if(panelRun&&!carrierPanel){S.push({phase:'cable',apply:onMap,check,device:mine?.id,title:list.length===1?`Connect ${sd} to ${peers[0]}`:`Cable ${sd}: ${list.length} links`,why:'Exact ports and cable types so every link comes up; label both ends with the cable ID.',ui:list.map(c=>`${c.id}: ${c.from.device} ${pn(c.from.device,c.from.port)} → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),
+   /* verify on a switch the panels join, in that switch's own commands (Junos / AOS-CX spell them differently; checker round 2) */
+   verify:(sw0=>`Light end to end through the panels: the switches they join show those links up and see each other as neighbours${sw0?` (on ${sw0.name}: ${(sc=>[sc[0],sc.find(l=>/lldp|neighbor|cdp/.test(l))].filter(Boolean).join(' / '))(showCommandsFor(sw0))})`:''}.`)(switchBehind([dev]))});continue;}
+  if(carrierPanel){
+   S.push({phase:'cable',apply:onMap,check,device:mine?.id,title:`Cross-connect ${sd} ↔ ${peers.join(', ')}: ${list.length} link${list.length>1?'s':''} (the colo runs it on your order)`,why:'In a colocation site the facility runs the cross-connect from the carrier\'s port on the meet-me-room panel to your cage panel; you order it with a letter of authority (LOA) naming both panel ports. Place it here as the colo technician would.',
+    ui:list.map(c=>`${c.id}: ${c.from.device} ${pn(c.from.device,c.from.port)} → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),verify:`Light end to end: on each edge router these panels feed, link up and the receive level in range (${opticsCmd(osBehind([dev]))}). A dark port usually means the cross-connect landed on the wrong panel port.`});
+   continue;}
   S.push({phase:'cable',apply:onMap,check,device:(cliEnd??mine)?.id,title:ont?`Connect the ONT to the router's WAN (Internet) port`:list.length===1?`Connect ${sd} to ${peers[0]}`:sw?`Patch ${list.length} devices into ${sd}`:`Cable ${sd}: ${list.length} links`,why:'Exact ports and cable types so every link comes up; label both ends with the cable ID.',ui:list.map(c=>`${c.id}: ${c.from.device} ${pn(c.from.device,c.from.port)} → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),
    verify:cliEnd?`Link LEDs green on both ends (on ${cliEnd.name}: ${(sc=>[sc[0],sc.find(l=>/lldp|neighbor|cdp/.test(l))].filter(Boolean).join(' / '))(showCommandsFor(cliEnd))})`.replace(/ \(on [^:]+: \)/,''):'Link lights green at both ends; the router\'s status page shows the internet (WAN) connected — then on a PC run ipconfig and ping 8.8.8.8.'});}
  // console + config per device (network gear), phased

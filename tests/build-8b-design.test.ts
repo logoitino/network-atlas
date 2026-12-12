@@ -39,14 +39,14 @@ test('cameras: the build puts a CAM-n host in VLAN 40 (CAMERAS) with its own poo
 });
 
 test('colo-mmr: the carrier fibre into the meet-me-room panel says to check the cross-connect, not "your edge\'s optic"',()=>{
- const st=buildGuide(planScenario('colo-mmr' as never,{vendor:'cisco'} as never).board).filter(s=>/MMR-PANEL/.test(s.title));
+ const st=buildGuide(planScenario('colo-mmr' as never,{vendor:'cisco'} as never).board).filter(s=>/fiber to the MMR-PANEL/.test(s.title)); /* the carrier steps (the cross-connect has its own step since 2026-12-12) */
  assert.ok(st.length>=1,'a step for the carrier fibre');
  for(const s of st){assert.doesNotMatch(`${s.title} ${s.why}`,/your edge's optic|ISP fiber handoff/,s.title);assert.match(String(s.verify),/cross-connect at the panel/);}
  const app=buildGuide(planScenario('app-hosting' as never,{vendor:'cisco'} as never).board).find(s=>/^ISP fiber handoff/.test(s.title));assert.ok(app,'a plain fibre handoff keeps its wording');
 });
 
 test('checker round 1: the colo carrier steps name their carrier and verify optics in the edge router\'s own OS; the app-hosting how-to has no MLAG fault; the DC plan says spanning tree stays inside each rack',async()=>{
- const g=buildGuide(planScenario('colo-mmr' as never,{vendor:'cisco'} as never).board).filter(s=>/MMR-PANEL/.test(s.title));
+ const g=buildGuide(planScenario('colo-mmr' as never,{vendor:'cisco'} as never).board).filter(s=>/fiber to the MMR-PANEL/.test(s.title));
  assert.equal(new Set(g.map(s=>s.title)).size,g.length,'one title per carrier: '+g.map(s=>s.title).join(' | '));
  for(const s of g){assert.doesNotMatch(String(s.verify),/show interfaces transceiver/,'EDGE-RTR is Junos');assert.match(String(s.verify),/show interfaces diagnostics optics/);}
  const {HOWTO_META}=await import('../src/learn/howtos.ts') as Any;const ah=(HOWTO_META as Any[]).find(h=>h.id==='app-hosting');assert.ok(ah,'app-hosting how-to');assert.doesNotMatch(JSON.stringify(ah.faults),/MLAG peer link|check the MLAG domain/);
