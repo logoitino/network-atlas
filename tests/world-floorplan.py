@@ -59,13 +59,20 @@ with tempfile.TemporaryDirectory() as td:
         page.mouse.click(cx + 95, cy - 30)
         expect(page.locator('.wv-opening').first).to_be_visible()
 
-        # 5. Verify saved board state has 1 multi-story site with compressed floorPlans + stacked elevator + opening
+        # 4b. Verify Snap 0.5 m grid checkbox & Rotate 90° clockwise (swaps 64x48 -> 48x64)
+        expect(panel.get_by_label('Snap 0.5 m grid')).to_be_checked()
+        panel.get_by_role('button', name='Rotate 90° ↻', exact=True).click()
+        page.wait_for_timeout(400)
+
+        # 5. Verify saved board state has 1 multi-story site with compressed floorPlans + rotated F2 + stacked elevator + opening
         page.wait_for_timeout(600)
         b = lab.board()
         assert len(b['sites']) == 1, b['sites']
         s = b['sites'][0]
         assert s['floors'] >= 2, s['floors']
         assert len(s.get('floorPlans', [])) == 2, s.get('floorPlans')
+        f2 = next(fp for fp in s['floorPlans'] if fp['floor'] == s['floors'])
+        assert f2['widthPx'] == 48 and f2['heightPx'] == 64, f2
         for fp in s['floorPlans']:
             assert fp['dataUrl'].startswith(('data:image/webp;base64,', 'data:image/jpeg;base64,', 'data:image/png;base64,')), fp['dataUrl'][:40]
             assert len(fp['dataUrl']) <= 350_000
@@ -73,10 +80,12 @@ with tempfile.TemporaryDirectory() as td:
         assert len(elevs) == s['floors'], elevs
         assert len(s.get('openings', [])) >= 1
 
-        # 6. Live sync to 3D City
+        # 6. Live sync to 3D City & verify direct Upload map button exists on selected building
         panel.get_by_role('button', name='View in 3D city', exact=True).click()
         expect(page.locator('canvas.w3d-canvas')).to_be_visible(timeout=15000)
         page.wait_for_timeout(1000)
+        page.locator('.w3d-label').first.click()
+        expect(page.get_by_role('button', name='Upload map', exact=True)).to_be_visible(timeout=5000)
         assert not lab.errors, lab.errors
         ctx.close()
         browser.close()

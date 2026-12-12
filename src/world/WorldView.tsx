@@ -10,7 +10,7 @@ import {deviceModelLabel} from '../references.ts';
 import {MIN_K,MAX_K,PANEL,fitView,sitesBounds} from './viewMath.ts';
 import {BANDS,WALL_DB,heatmap,rssiColor,rssiLabel,signalAt,siteInfra,siteWarnings,type Band,type Material,type SiteInfra,type WhatIf,type Wall} from './infra.ts';
 import {SITE_STYLE,ZONE_STYLE,addSite,connectSiteToIsp,freeSpot,siteCode,assignToSite,autoAssignSites,cityPlan,deleteSite,devicesIn,interSiteCables,layoutWorld,siteSummary,updateSite,zoneGroup,zonesOnFloor} from './sites.ts';
-import {addFloorToSite,addOpening,addRoom,addSiteWall,attachFloorPlan,calibrateScale,compressFloorImage,copyFloorRooms,deleteOpening,deleteRoom,deleteSiteWall,feetToMeters,floorPlanBounds,removeFloorPlan,stampVerticalCore,updateFloorPlan,updateRoom} from './floorplan.ts';
+import {addFloorToSite,addOpening,addRoom,addSiteWall,attachFloorPlan,calibrateScale,compressFloorImage,copyFloorRooms,deleteOpening,deleteRoom,deleteSiteWall,feetToMeters,floorPlanBounds,removeFloorPlan,rotateFloorPlanImage,snapRect,snapUnit,stampVerticalCore,updateFloorPlan,updateRoom} from './floorplan.ts';
 import {visibleOutsideDevices} from './siteFrames.ts';
 
 export type Health='ok'|'warn'|'bad';
@@ -71,6 +71,7 @@ export default function WorldView(p:WorldViewProps){
  // Floor-Plan Studio state (per-floor compressed upload, 2-point scale, onion-skin, room/door/elevator/wall builder)
  const [fpOpen,setFpOpen]=useState(false);
  const [fpTool,setFpTool]=useState<FpTool>('select');
+ const [fpSnap,setFpSnap]=useState(true);
  const [fpRoomKind,setFpRoomKind]=useState<SiteZoneKind>('office');
  const [fpRoomName,setFpRoomName]=useState('');
  const [fpOpenKind,setFpOpenKind]=useState<SiteOpening['kind']>('door');
@@ -181,7 +182,8 @@ export default function WorldView(p:WorldViewProps){
    if(fpTool==='scale'){if(!fpCalA||fpCalB){setFpCalA(w);setFpCalB(null);flash('Now click the second point of your reference measurement.');}else{setFpCalB(w);flash('Enter the real distance in the Floor plan panel and click Apply scale.');}return;}
    if(fpTool==='elevator'||fpTool==='stairs'||fpTool==='riser'){
     const def=fpTool==='elevator'?{w:28,h:28,name:'Elevator'}:fpTool==='stairs'?{w:28,h:44,name:'Stairs'}:{w:18,h:18,name:'IDF Riser'};
-    const nb=stampVerticalCore(board,focused.id,{kind:fpTool,name:fpRoomName.trim()||def.name,x:w.x-focused.x-def.w/2,y:w.y-focused.y-def.h/2,w:def.w,h:def.h,floor},fpStackAll);
+    const sx=fpSnap?snapUnit(w.x-focused.x-def.w/2):w.x-focused.x-def.w/2,sy=fpSnap?snapUnit(w.y-focused.y-def.h/2):w.y-focused.y-def.h/2;
+    const nb=stampVerticalCore(board,focused.id,{kind:fpTool,name:fpRoomName.trim()||def.name,x:sx,y:sy,w:def.w,h:def.h,floor},fpStackAll);
     change(nb,`Stamped ${def.name}${fpStackAll&&(focused.floors??1)>1?` across all ${focused.floors} floors`:` on Floor ${floor}`}`);return;
    }
    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
@@ -201,8 +203,8 @@ export default function WorldView(p:WorldViewProps){
   else if(drag.kind==='device'){if(Math.hypot(dx,dy)>4){const w=toWorld(local(e).x,local(e).y);setPreview({dev:drag.id,x:w.x,y:w.y});setDrag({...drag,moved:true});const hit=hitZone(w.x,w.y);setHoverZone(hit?.zone?.id);}}};
  const hitZone=(x:number,y:number):{site:Site;zone?:SiteZone}|undefined=>{for(const s of [...sites].reverse()){if(x<s.x||y<s.y||x>s.x+s.w||y>s.y+s.h)continue;const fl=focus===s.id?floor:1;const z=zonesOnFloor(s,fl).find(z=>x>=s.x+z.x&&x<=s.x+z.x+z.w&&y>=s.y+z.y&&y<=s.y+z.y+z.h);return {site:s,zone:z};}};
  const onUp=()=>{if(drag?.kind==='wall'){if(Math.hypot(drag.x2-drag.x,drag.y2-drag.y)>8&&wallMat){const wall:Wall={x1:drag.x,y1:drag.y,x2:drag.x2,y2:drag.y2,floor,material:wallMat,added:true};setWhatIf(o=>({...o,walls:[...(o.walls??[]),wall]}));flash(`What if: added a ${wallMat} wall (−${WALL_DB[wallMat]} dB)`);}setDrag(undefined);return;}
-  if(drag?.kind==='fp-wall'&&focused){if(Math.hypot(drag.x2-drag.x,drag.y2-drag.y)>6){const r=addSiteWall(board,focused.id,{floor,x1:drag.x-focused.x,y1:drag.y-focused.y,x2:drag.x2-focused.x,y2:drag.y2-focused.y,material:fpWallMat});change(r.board,`Added ${fpWallMat} wall on Floor ${floor}`);}setDrag(undefined);return;}
-  if(drag?.kind==='fp-room'&&focused){const rw=Math.abs(drag.x2-drag.x),rh=Math.abs(drag.y2-drag.y);if(rw>=8&&rh>=8){const nm=fpRoomName.trim()||`${ZONE_STYLE[fpRoomKind].label} ${zonesOnFloor(focused,floor).filter(z=>z.kind===fpRoomKind).length+1}`;const r=addRoom(board,focused.id,{name:nm,kind:fpRoomKind,x:Math.min(drag.x,drag.x2)-focused.x,y:Math.min(drag.y,drag.y2)-focused.y,w:rw,h:rh,floor});change(r.board,`Added ${r.zone.name} on Floor ${floor}`);}setDrag(undefined);return;}
+  if(drag?.kind==='fp-wall'&&focused){if(Math.hypot(drag.x2-drag.x,drag.y2-drag.y)>6){const x1=fpSnap?snapUnit(drag.x-focused.x):drag.x-focused.x,y1=fpSnap?snapUnit(drag.y-focused.y):drag.y-focused.y,x2=fpSnap?snapUnit(drag.x2-focused.x):drag.x2-focused.x,y2=fpSnap?snapUnit(drag.y2-focused.y):drag.y2-focused.y;if(Math.hypot(x2-x1,y2-y1)>3){const r=addSiteWall(board,focused.id,{floor,x1,y1,x2,y2,material:fpWallMat});change(r.board,`Added ${fpWallMat} wall on Floor ${floor}`);}}setDrag(undefined);return;}
+  if(drag?.kind==='fp-room'&&focused){const rw=Math.abs(drag.x2-drag.x),rh=Math.abs(drag.y2-drag.y);if(rw>=8&&rh>=8){const nm=fpRoomName.trim()||`${ZONE_STYLE[fpRoomKind].label} ${zonesOnFloor(focused,floor).filter(z=>z.kind===fpRoomKind).length+1}`;const raw={x:Math.min(drag.x,drag.x2)-focused.x,y:Math.min(drag.y,drag.y2)-focused.y,w:rw,h:rh};const box=fpSnap?snapRect(raw):raw;const r=addRoom(board,focused.id,{name:nm,kind:fpRoomKind,...box,floor});change(r.board,`Added ${r.zone.name} on Floor ${floor}`);}setDrag(undefined);return;}
   if(drag?.kind==='ap'){setDrag(undefined);return;}
   if(drag?.kind==='site'&&preview&&'rect' in preview){const s=siteById(drag.id)!,r=preview.rect;
    if(Math.abs(r.x-s.x)>0.5||Math.abs(r.y-s.y)>0.5||Math.abs(r.w-s.w)>0.5||Math.abs(r.h-s.h)>0.5){
@@ -416,6 +418,7 @@ export default function WorldView(p:WorldViewProps){
        <button type="button" onClick={()=>change(updateFloorPlan(board,focused.id,floor,{offsetY:(curFp.offsetY??0)-5}),'Shifted floor plan up')}>↑</button>
        <button type="button" onClick={()=>change(updateFloorPlan(board,focused.id,floor,{offsetY:(curFp.offsetY??0)+5}),'Shifted floor plan down')}>↓</button>
        <button type="button" onClick={()=>change(updateFloorPlan(board,focused.id,floor,{offsetX:Math.max(0,Math.round((focused.w-(fpDim?.w??0))/2)),offsetY:Math.max(0,Math.round((focused.h-(fpDim?.h??0))/2))}),'Centered floor plan')}>Center</button>
+       <button type="button" onClick={async()=>{try{const rot=await rotateFloorPlanImage(curFp.dataUrl,90);const scaledPx=curFp.pxPerUnit*(rot.widthPx/Math.max(1,curFp.heightPx));change(attachFloorPlan(board,focused.id,floor,{dataUrl:rot.dataUrl,widthPx:rot.widthPx,heightPx:rot.heightPx,pxPerUnit:scaledPx,offsetX:curFp.offsetX??0,offsetY:curFp.offsetY??0,opacity:curFp.opacity??0.65,visible:curFp.visible!==false,label:curFp.label}),`Rotated Floor ${floor} blueprint 90°`);}catch(err){flash((err as Error).message||'Could not rotate blueprint.');}}} title="Rotate uploaded floor plan 90° clockwise">Rotate 90° ↻</button>
        <button type="button" onClick={()=>change(updateFloorPlan(board,focused.id,floor,{visible:curFp.visible===false}),curFp.visible===false?'Shown floor plan':'Hidden floor plan')}>{curFp.visible===false?'Show':'Hide'}</button>
        <button type="button" className="wv-danger" onClick={()=>change(removeFloorPlan(board,focused.id,floor),`Removed Floor ${floor} blueprint`)}>Remove</button></div>
       <div className="wv-fp-scale">
@@ -432,7 +435,7 @@ export default function WorldView(p:WorldViewProps){
      </div>:<p className="wv-hint">Upload PNG, JPG, WebP, or SVG for each floor separately — compressed inline so your `.json` save stays portable.</p>}
     </div>
     <div className="wv-fp-sec">
-     <b>Build tools</b>
+     <div className="wv-fp-row"><b>Build tools</b><label className="wv-fp-check"><input type="checkbox" checked={fpSnap} onChange={e=>setFpSnap(e.target.checked)}/><span>Snap 0.5 m grid</span></label></div>
      <div className="wv-fp-tools" role="radiogroup" aria-label="Floor plan build tools">
       {([['select','Pan'],['room','Room'],['door','Door'],['elevator','Elevator'],['stairs','Stairs'],['riser','Riser'],['wall','Wall'],['erase','Delete']] as [FpTool,string][]).map(([k,lbl])=>
        <button key={k} type="button" role="radio" aria-checked={fpTool===k} className={fpTool===k?'on':''} onClick={()=>setFpTool(k)}>{lbl}</button>)}

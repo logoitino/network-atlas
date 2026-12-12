@@ -227,8 +227,10 @@
 .lab-stage:has(.bottom-dock:not(.dock-floating)) .scene.full-canvas > .world-host{bottom:var(--ws-dock,0px)!important}
 /* v51: while the Configure panel / inspector is open, the World's own site summary card steps aside (the inspector already shows
    the selection; both together squeezed the city to a narrow strip) */
-/* v51: while the Configure panel / inspector is open, the World's own site summary / floor-plan card steps aside */
+/* While Configure OR any right-side learning/tool overlay is open over World, World's right-side cards & lighting pill step aside cleanly so no toolbox hides another */
 .lab-stage:not(.tools-closed) .world-host :is(.wv-card,.wv-callout,.wv-fp-panel){display:none}
+.lab-stage:has(.scene.full-canvas > :is(.path-host,.lab-guide,.planner,.history-panel),.scene.full-canvas > .atlas-presence.is-in > :is(.path-host,.planner)) .world-host :is(.wv-card,.wv-callout,.wv-fp-panel,.w3d-light){display:none}
+@media (min-width:721px){.world-host :is(.wv-card,.w3d-callout,.w3d-wancallout,.wv-fp-panel){max-height:calc(100% - 28px);overflow-y:auto}}
 /* ---- Floor-Plan Studio (2D editor + 3D city quick actions) ---- */
 .w3d-addbar{pointer-events:auto;display:inline-flex;align-items:center;gap:4px;background:rgba(255,255,255,.92);border:1px solid #d3d9dc;border-radius:10px;padding:2px 4px;box-shadow:0 2px 8px rgba(20,35,43,.1)}
 .w3d-addbar select{border:0;background:transparent;font:600 11.5px Inter,system-ui,sans-serif;color:#14232b;padding:2px 4px;max-width:128px}

@@ -45,6 +45,9 @@ with sync_playwright() as p:
     page.get_by_role('menuitem', name='Cable certifier (copper)', exact=True).click()
     cert = page.get_by_role('region', name='Cable certifier')
     expect(cert).to_be_visible(timeout=8000)
+    # Zero overlap: World city sits cleanly above the docked BottomDock
+    wb = page.locator('.world-host').bounding_box(); db = page.locator('.bottom-dock').bounding_box()
+    assert wb and db and wb['y'] + wb['height'] <= db['y'] + 2, (wb, db)
     assert 'Where to use:' in cert.inner_text()
     sugg = cert.locator('.instr-sugg-btn').first
     expect(sugg).to_be_visible()

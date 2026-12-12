@@ -11,6 +11,12 @@ const round1=(n:number)=>Math.round(n*10)/10;
 
 export const isSafeFloorPlanDataUrl=(u:string):boolean=>typeof u==='string'&&u.length<=MAX_FLOORPLAN_DATA_URL_LEN&&SAFE_DATA_URL.test(u);
 export const feetToMeters=(ft:number):number=>ft*0.3048;
+/** Snap a site-local coordinate to an architectural grid (default 5 world units = 0.5 m) so traced rooms/walls align cleanly. */
+export const snapUnit=(n:number,step=5):number=>step>0?round1(Math.round(n/step)*step):round1(n);
+export const snapRect=(r:{x:number;y:number;w:number;h:number},step=5):{x:number;y:number;w:number;h:number}=>{
+ const x=snapUnit(r.x,step),y=snapUnit(r.y,step);
+ return {x,y,w:Math.max(step>0?step*2:8,snapUnit(r.w,step)),h:Math.max(step>0?step*2:8,snapUnit(r.h,step))};
+};
 
 /** Compute source pixels per world unit (1 unit = 0.1 m) from a two-point reference span. */
 export function calibrateScale(p1:{x:number;y:number},p2:{x:number;y:number},realMeters:number):{pxPerUnit:number;metersPerPx:number;widthUnits:(px:number)=>number;heightUnits:(px:number)=>number}{
@@ -203,4 +209,30 @@ export async function compressFloorImage(file:Blob,maxDim=1400):Promise<{dataUrl
   if(fallback.length>MAX_FLOORPLAN_DATA_URL_LEN)throw new Error('Floor plan is still too large after compression.');
   return {dataUrl:fallback,widthPx:canvas.width,heightPx:canvas.height};
  }finally{URL.revokeObjectURL(url);}
+}
+
+/** Browser-only helper: rotate an existing inline floor plan image clockwise by 90°/180°/270° and keep it within the inline size cap. */
+export async function rotateFloorPlanImage(dataUrl:string,cwDegrees:90|180|270=90):Promise<{dataUrl:string;widthPx:number;heightPx:number}>{
+ const img=await new Promise<HTMLImageElement>((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error('Could not rotate floor plan image.'));i.src=dataUrl;});
+ const sw=img.naturalWidth||img.width||800,sh=img.naturalHeight||img.height||600;
+ const swap=cwDegrees===90||cwDegrees===270;
+ const dw=swap?sh:sw,dh=swap?sw:sh;
+ const canvas=document.createElement('canvas');
+ const render=(s:number,mime:string,q:number)=>{
+  const cw=Math.max(1,Math.round(dw*s)),ch=Math.max(1,Math.round(dh*s));
+  canvas.width=cw;canvas.height=ch;
+  const g=canvas.getContext('2d')!;
+  g.fillStyle='#ffffff';g.fillRect(0,0,cw,ch);
+  g.translate(cw/2,ch/2);g.rotate(cwDegrees*Math.PI/180);
+  g.drawImage(img,-(swap?ch:cw)/2,-(swap?cw:ch)/2,swap?ch:cw,swap?cw:ch);
+  return {out:canvas.toDataURL(mime,q),w:cw,h:ch};
+ };
+ for(const [s,q] of [[1,0.78],[1,0.62],[0.78,0.58],[0.55,0.5]] as const){
+  let r=render(s,'image/webp',q);
+  if(!r.out.startsWith('data:image/webp'))r=render(s,'image/jpeg',q);
+  if(r.out.length<=MAX_FLOORPLAN_DATA_URL_LEN)return {dataUrl:r.out,widthPx:r.w,heightPx:r.h};
+ }
+ const fb=render(0.45,'image/jpeg',0.45);
+ if(fb.out.length>MAX_FLOORPLAN_DATA_URL_LEN)throw new Error('Rotated floor plan exceeded size limit.');
+ return {dataUrl:fb.out,widthPx:fb.w,heightPx:fb.h};
 }

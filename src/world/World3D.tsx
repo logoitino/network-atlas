@@ -34,7 +34,7 @@ import {SITE_STYLE,ZONE_STYLE,cityPlan,devicesIn,interSiteCables,zoneGroup} from
 import {EmptyWorld,type WorldViewProps} from './WorldView.tsx';
 import {outlineHull,edgePoint,groupSummary,moveDeviceToSite,outsideDevices,plural,siteSummary3d,wanLinks,type SiteGroupSummary} from './grouping.ts';
 import {addSite,autoAssignSites,deleteSite,freeSpot} from './sites.ts';
-import {floorPlanBounds} from './floorplan.ts';
+import {attachFloorPlan,compressFloorImage,floorPlanBounds} from './floorplan.ts';
 import {visibleOutsideDevices} from './siteFrames.ts';
 import {WORLD_MOTION,worldEase,zoneAt,cityFitDistance,crumbTrail,damp,defaultFloor,pinDevices,focusSite,furnishSite,interiorBudget,layerMix,levelFor,revealFor,siteShellHeight,worldReturn,type DevPlace,type ZoomLevel} from './zoom.ts';
 
@@ -76,6 +76,7 @@ export default function World3D(p:WorldViewProps&{showUnassigned?:boolean;onEdit
  const [selWan,setSelWan]=useState<{key:string;siteA:string;siteB:string;colorA:string;colorB:string;label:string;fibre:boolean;tagLabel:string;cables:Cable[]}|null>(null);
  const [toolsPop,setToolsPop]=useState(false);
  const toolsPopRef=useRef<HTMLDivElement>(null);
+ const mapFileRef=useRef<HTMLInputElement>(null);
  useEffect(()=>{if(!toolsPop)return;const off=(e:PointerEvent)=>{if(!toolsPopRef.current?.contains(e.target as Node))setToolsPop(false);};const esc=(e:KeyboardEvent)=>{if(e.key==='Escape')setToolsPop(false);};window.addEventListener('pointerdown',off);window.addEventListener('keydown',esc);return()=>{window.removeEventListener('pointerdown',off);window.removeEventListener('keydown',esc);};},[toolsPop]);
  const clearArcRef=useRef<()=>void>(()=>{});
  const showUnassignedRef=useRef(Boolean(p.showUnassigned));showUnassignedRef.current=Boolean(p.showUnassigned);
@@ -355,18 +356,22 @@ export default function World3D(p:WorldViewProps&{showUnassigned?:boolean;onEdit
      for(const z of fz){sx0=Math.min(sx0,(s.x+z.x)*S);sx1=Math.max(sx1,(s.x+z.x+z.w)*S);sz0=Math.min(sz0,(s.y+z.y)*S);sz1=Math.max(sz1,(s.y+z.y+z.h)*S);}
      if(fp){const fb=floorPlanBounds(fp);sx0=Math.min(sx0,(s.x+fb.x)*S);sx1=Math.max(sx1,(s.x+fb.x+fb.w)*S);sz0=Math.min(sz0,(s.y+fb.y)*S);sz1=Math.max(sz1,(s.y+fb.y+fb.h)*S);}}
     const slab=new T.Mesh(new T.BoxGeometry(Math.max(1,sx1-sx0),.12,Math.max(1,sz1-sz0)),mt(new T.MeshLambertMaterial({color:'#e4e8ec'})));slab.position.set((sx0+sx1)/2,(f-1)*FLOOR_H,(sz0+sz1)/2);fg(f).add(slab);}
-   // Uploaded compressed floor-plan backdrops rendered on their corresponding 3D floor slabs (disposed per rebuild)
-   const gen=buildGen;
+   // Uploaded compressed floor-plan backdrops rendered crisply (anisotropic filtering + architectural framing border) on their 3D floor slabs
+   const gen=buildGen;const maxAniso=Math.min(8,renderer.capabilities.getMaxAnisotropy?.()??4);
    for(const fp of s.floorPlans??[]){if(fp.visible===false)continue;const fb=floorPlanBounds(fp),yb=(fp.floor-1)*FLOOR_H;
-    const img=new Image();const tex=trackBuild(new T.Texture(img));tex.colorSpace=T.SRGBColorSpace;
+    const img=new Image();const tex=trackBuild(new T.Texture(img));tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=maxAniso;tex.minFilter=T.LinearMipmapLinearFilter;
     img.onload=()=>{if(gen!==buildGen)return;tex.needsUpdate=true;needs=true;};img.src=fp.dataUrl;
-    const bp=new T.Mesh(trackBuild(new T.PlaneGeometry(Math.max(.5,fb.w*S),Math.max(.5,fb.h*S))),mt(new T.MeshBasicMaterial({map:tex,side:T.DoubleSide,depthWrite:false}),fp.opacity??.65));
-    bp.rotation.x=-Math.PI/2;bp.position.set((s.x+fb.x+fb.w/2)*S,yb+0.085,(s.y+fb.y+fb.h/2)*S);fg(fp.floor).add(bp);}
-   const {items,devices}=furnishSite(b,s);const mx=new T.Matrix4(),q=new T.Quaternion();
+    const bw=Math.max(.5,fb.w*S),bd=Math.max(.5,fb.h*S),bx=(s.x+fb.x+fb.w/2)*S,bz=(s.y+fb.y+fb.h/2)*S;
+    const bp=new T.Mesh(trackBuild(new T.PlaneGeometry(bw,bd)),mt(new T.MeshBasicMaterial({map:tex,side:T.DoubleSide,depthWrite:false}),fp.opacity??.72));
+    bp.rotation.x=-Math.PI/2;bp.position.set(bx,yb+0.085,bz);fg(fp.floor).add(bp);
+    const frame=new T.LineSegments(trackBuild(new T.EdgesGeometry(trackBuild(new T.PlaneGeometry(bw,bd)))),mt(new T.LineBasicMaterial({color:'#0ea5e9'}),.7));
+    frame.rotation.x=-Math.PI/2;frame.position.set(bx,yb+0.095,bz);fg(fp.floor).add(frame);}
+   const {items,devices}=furnishSite(b,s);const mx=new T.Matrix4(),q=new T.Quaternion(),UP=new T.Vector3(0,1,0);
    for(let f=1;f<=nf;f++){const rk=items.filter(it=>(it.floor??1)===f&&it.kind==='rack');if(rk.length){const door=track(surf('rackdoor').clone());door.repeat.set(1,3);door.needsUpdate=true;
-     const im=new T.InstancedMesh(unitBox,mt(new T.MeshLambertMaterial({color:'#ffffff',map:door})),rk.length);rk.forEach((it,i)=>im.setMatrixAt(i,mx.compose(new T.Vector3(it.x,it.y,it.z),q,new T.Vector3(it.w,it.h,it.d))));im.instanceMatrix.needsUpdate=true;im.castShadow=true;fg(f).add(im);}}
+     const im=new T.InstancedMesh(unitBox,mt(new T.MeshLambertMaterial({color:'#ffffff',map:door})),rk.length);rk.forEach((it,i)=>{q.setFromAxisAngle(UP,it.rotY??0);im.setMatrixAt(i,mx.compose(new T.Vector3(it.x,it.y,it.z),q,new T.Vector3(it.w,it.h,it.d)));});im.instanceMatrix.needsUpdate=true;im.castShadow=true;fg(f).add(im);}}
    for(let f=1;f<=nf;f++){const its=items.filter(it=>(it.floor??1)===f&&it.kind!=='rack');if(!its.length)continue;const im=new T.InstancedMesh(unitBox,mt(new T.MeshLambertMaterial({color:'#ffffff'})),its.length);im.castShadow=true;im.receiveShadow=true;
-    its.forEach((it,i)=>{im.setMatrixAt(i,mx.compose(new T.Vector3(it.x,it.y,it.z),q,new T.Vector3(it.w,it.h,it.d)));im.setColorAt(i,new T.Color(it.color));});im.instanceMatrix.needsUpdate=true;fg(f).add(im);}
+    its.forEach((it,i)=>{q.setFromAxisAngle(UP,it.rotY??0);im.setMatrixAt(i,mx.compose(new T.Vector3(it.x,it.y,it.z),q,new T.Vector3(it.w,it.h,it.d)));im.setColorAt(i,new T.Color(it.color));});im.instanceMatrix.needsUpdate=true;fg(f).add(im);}
+   q.identity();
    const dev:Interior['dev']=[];
    for(let f=1;f<=nf;f++)for(const shape of ['box','disc'] as const){const ps=devices.filter(x=>x.shape===shape&&x.floor===f);if(!ps.length)continue;
     const im=new T.InstancedMesh(shape==='box'?unitBox:unitDisc,mt(new T.MeshLambertMaterial({color:'#ffffff',emissive:'#1b2a33',emissiveIntensity:.15})),ps.length);
@@ -661,7 +666,8 @@ void 0;
     {focusSiteObj&&zs.level!=='city'&&<em className={`w3d-lvl lvl-${zs.level}`}>{LEVEL_LABEL[zs.level]}</em>}
    </nav>
    {target&&<button className="wv-primary w3d-open" onClick={()=>api.current?.open(target.id)} title="Glide into the building and open its workspace (double-click or Enter)">{target.kind==='datacenter'?'Open in Data Center':'Open in Network Builder'}</button>}
-   {target&&p.onEditFloorPlan&&<button onClick={()=>p.onEditFloorPlan!(target.id,floorUi?.site===target.id?floorUi.floor:1)} title="Upload a floor plan or edit rooms, doors, elevators and stories">Floor plan</button>}
+   {target&&p.onEditFloorPlan&&<button onClick={()=>p.onEditFloorPlan!(target.id,floorUi?.site===target.id?floorUi.floor:1)} title="Open Floor-Plan Studio to trace rooms, doors, elevators and stories">Floor plan</button>}
+   {target&&<><input ref={mapFileRef} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden aria-label="Upload floor map directly in 3D city" onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(!file||!target)return;try{const img=await compressFloorImage(file);const fl=floorUi?.site===target.id?floorUi.floor:1;const existing=target.floorPlans?.find(x=>x.floor===1);const pxPerUnit=existing?.pxPerUnit??Math.max(0.5,img.widthPx/Math.max(80,target.w-20));const nb=attachFloorPlan(p.board,target.id,fl,{dataUrl:img.dataUrl,widthPx:img.widthPx,heightPx:img.heightPx,pxPerUnit,offsetX:existing?.offsetX??10,offsetY:existing?.offsetY??10,label:fl===1?'Ground':`Floor ${fl}`});p.onChange(nb,`Uploaded Floor ${fl} map directly onto ${target.name}`);}catch{/** ignore bad image */}}}/><button type="button" onClick={()=>mapFileRef.current?.click()} title="Upload a floor plan image directly onto this building in 3D City">Upload map</button></>}
    {zs.level!=='city'&&<button onClick={()=>api.current?.zoomOut()} title="Zoom back out (Esc)">Zoom out</button>}
    {!empty&&zs.level==='city'&&<div className="w3d-addbar" role="group" aria-label="City actions">
     <select aria-label="New building kind" value={addKind} onChange={e=>setAddKind(e.target.value as SiteKind)}>{(Object.keys(SITE_STYLE) as SiteKind[]).map(k=><option key={k} value={k}>{SITE_STYLE[k].label}</option>)}</select>

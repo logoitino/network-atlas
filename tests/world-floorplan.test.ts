@@ -10,6 +10,8 @@ import {
  addOpening,
  addRoom,
  addSiteWall,
+ snapRect,
+ snapUnit,
  attachFloorPlan,
  calibrateScale,
  copyFloorRooms,
@@ -162,4 +164,26 @@ test('copyFloorRooms clones Floor 1 rooms and openings onto Floor 2 without dupl
  // Copying again is idempotent (no duplicate rooms/doors on Floor 2)
  const cp2=copyFloorRooms(cp.board,site.id,1,2);
  assert.equal(cp2.copied,0,'second copyFloorRooms call skips already-copied rooms');
+});
+
+test('snapUnit/snapRect align to 0.5 m grid and furnishSite renders diagonal walls with exact length & rotY plus architectural cores',()=>{
+ assert.equal(snapUnit(12.3,5),10);
+ assert.equal(snapUnit(12.6,5),15);
+ assert.deepEqual(snapRect({x:12.2,y:17.8,w:42.1,h:28.9},5),{x:10,y:20,w:40,h:30});
+
+ const {board:b0,site}=addSite(blank(),'commercial',{name:'Angled Tower',x:0,y:0,floors:1});
+ let b:Board={...b0,sites:b0.sites!.map(s=>s.id===site.id?{...s,floors:1,zones:[]}:s)};
+ // 3-4-5 diagonal wall (30 x 40 world units = 3 m x 4 m -> true length 5.0 m in 3D!)
+ b=addSiteWall(b,site.id,{floor:1,x1:10,y1:10,x2:40,y2:50,material:'glass'}).board;
+ b=stampVerticalCore(b,site.id,{kind:'elevator',name:'Lift A',x:60,y:10,w:26,h:26,floor:1},false);
+ b=stampVerticalCore(b,site.id,{kind:'stairs',name:'Stair A',x:95,y:10,w:24,h:44,floor:1},false);
+ b=stampVerticalCore(b,site.id,{kind:'riser',name:'Riser A',x:130,y:10,w:20,h:20,floor:1},false);
+
+ const items=furnishSite(b,b.sites![0]).items;
+ const diag=items.find(it=>it.kind==='wall'&&it.rotY!==undefined&&Math.abs(it.w-5.0)<0.05);
+ assert.ok(diag,'diagonal wall rendered with true 5.0 m length and non-zero rotY');
+ assert.ok(Math.abs(diag!.rotY!+Math.atan2(4,3))<1e-3,'rotY matches -atan2(dz,dx)');
+ assert.ok(items.filter(it=>it.kind==='elevator').length>=3,'elevator renders cab + brushed-steel split doors');
+ assert.equal(items.filter(it=>it.kind==='stairs').length,8,'stairs render 8 crisp stepped treads');
+ assert.ok(items.filter(it=>it.kind==='riser').length>=4,'riser renders collar plate + OS2/OM4/steel conduits');
 });

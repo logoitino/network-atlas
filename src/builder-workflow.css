@@ -602,7 +602,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .tool-rail button:focus:not([aria-pressed=true]){background:transparent!important;color:#30454f!important}
 .pdu-pill{color:#30454f}
 /* v20 floating exercise panel */
-.lab-guide{position:absolute;z-index:8;top:10px;right:12px;width:min(370px,calc(100% - 80px));max-height:calc(100% - 150px - var(--ws-dock,0px));display:flex;flex-direction:column;background:#fff;color:#14232b;border:1px solid #cfd9de;border-top:4px solid #17a35f;border-radius:12px;box-shadow:0 14px 36px rgba(15,30,38,.22);font-size:12.5px}
+.lab-guide{position:absolute;z-index:8;top:10px;right:12px;width:min(370px,calc(100% - 80px));max-height:calc(100% - 24px - var(--ws-below,0px));display:flex;flex-direction:column;background:#fff;color:#14232b;border:1px solid #cfd9de;border-top:4px solid #17a35f;border-radius:12px;box-shadow:0 14px 36px rgba(15,30,38,.22);font-size:12.5px}
 .lab-guide header{display:flex;align-items:center;gap:6px;padding:7px 9px;border-bottom:1px solid #e3eaee;cursor:grab;user-select:none;touch-action:none}
 .lab-guide header strong{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lab-guide header button{min-height:24px;min-width:24px;padding:0 6px;background:#f0f4f6;color:#14232b;border:1px solid #cfd9de;border-radius:6px}
@@ -698,7 +698,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .art-callout circle{fill:#e0457b}.art-callout path{stroke:#e0457b;stroke-width:1;fill:none}.art-callout text{font:600 10.5px system-ui;fill:#24363f}
 .art-mod{font:700 12px ui-monospace,monospace;fill:#55636b}
 /* explainer */
-.explain-panel{position:absolute;z-index:9;top:10px;left:60px;width:min(430px,calc(100% - 80px));max-height:calc(100% - 140px - var(--ws-dock,0px));display:flex;flex-direction:column;background:#fff;color:#14232b;border:1px solid #cfd9de;border-top:4px solid #e0457b;border-radius:12px;box-shadow:0 14px 36px rgba(15,30,38,.22);font-size:12.5px}
+.explain-panel{position:absolute;z-index:9;top:10px;left:60px;width:min(430px,calc(100% - 80px));max-height:calc(100% - 24px - var(--ws-below,0px));display:flex;flex-direction:column;background:#fff;color:#14232b;border:1px solid #cfd9de;border-top:4px solid #e0457b;border-radius:12px;box-shadow:0 14px 36px rgba(15,30,38,.22);font-size:12.5px}
 .explain-panel header{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid #e3eaee;cursor:grab;user-select:none;touch-action:none}
 .explain-panel header div{display:grid;min-width:0}.explain-panel header strong{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.explain-panel header small{color:#5b6d76}
 .explain-panel header button{min-height:24px;min-width:24px;padding:0 6px;background:#f0f4f6;color:#14232b;border:1px solid #cfd9de;border-radius:6px}
@@ -718,7 +718,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .workflow-stage .builder-diagram .fp-plugtag{font:700 2.6px ui-monospace,monospace;fill:#ffcf5a;paint-order:stroke;stroke:#111;stroke-width:.5px;pointer-events:none}
 .cable-label rect{fill:#fff;stroke:#b9c7ce;stroke-width:1}.cable-label text{font:600 10px system-ui;fill:#24363f}
 /* planner */
-.planner{position:absolute;z-index:9;top:10px;right:12px;width:min(470px,calc(100% - 80px));max-height:calc(100% - 140px - var(--ws-dock,0px));display:flex;flex-direction:column;background:#fff;color:#14232b;border:1px solid #cfd9de;border-top:4px solid #2f6fd6;border-radius:12px;box-shadow:0 14px 36px rgba(15,30,38,.22);font-size:12.5px}
+.planner{position:absolute;z-index:9;top:10px;right:12px;width:min(470px,calc(100% - 80px));max-height:calc(100% - 24px - var(--ws-below,0px));display:flex;flex-direction:column;background:#fff;color:#14232b;border:1px solid #cfd9de;border-top:4px solid #2f6fd6;border-radius:12px;box-shadow:0 14px 36px rgba(15,30,38,.22);font-size:12.5px}
 .planner header{display:flex;align-items:center;gap:6px;padding:7px 10px;border-bottom:1px solid #e3eaee;cursor:grab;user-select:none;touch-action:none}
 .planner header>button{min-height:24px;min-width:24px;padding:0 6px;background:#f0f4f6;color:#14232b;border:1px solid #cfd9de;border-radius:6px}
 .pl-steps{display:flex;gap:2px;padding:2px;background:#eef3f5;border-radius:8px}.pl-steps button{min-height:24px;padding:0 8px;font-size:11px;background:transparent;border:1px solid transparent;color:#30454f;border-radius:6px}.pl-steps button[aria-selected=true]{background:#fff!important;color:#1d4fa8!important;border-color:#c9d6f0;font-weight:650}
@@ -762,6 +762,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .sim-panel{bottom:144px}
 .full-canvas.has-tray-collapsed .live-guide,.full-canvas.has-tray-collapsed .sim-panel,.full-canvas.has-tray-collapsed .cable-legend{bottom:96px}
 .traffic-panel{bottom:calc(144px + var(--ws-dock,0px))}
+.lab-stage.ws-on .traffic-panel{bottom:calc(12px + var(--ws-below,0px));max-height:min(56%,480px,calc(100% - 70px - var(--ws-below,0px)))}
 .ghost-cable path{fill:none;stroke-width:4;stroke-dasharray:8 6;opacity:.75}
 .ghost-cable circle{fill:none;stroke:#e0457b;stroke-width:2.5}
 .ghost-cable text{font:700 11px system-ui;fill:#a3204f;text-anchor:middle;paint-order:stroke;stroke:#fff;stroke-width:3px}
@@ -770,7 +771,13 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 @media (prefers-reduced-motion:no-preference){.ghost-cable path{animation:ghostFlow 1s linear infinite}.ex-focus circle{animation:ringSpin 3s linear infinite}.ghost-cable circle{animation:ghostPulse 1.2s ease-in-out infinite}.ex-focus path{animation:arrowBob 1.1s ease-in-out infinite}}
 @keyframes ghostFlow{to{stroke-dashoffset:-28}}@keyframes ghostPulse{50%{stroke-width:5;opacity:.6}}@keyframes arrowBob{50%{transform:translateY(-4px)}}
 .lg-actions button.on3d{background:#eef4ff!important;color:#1d4fa8!important}
-.full-canvas.has-subbar .lab-guide,.full-canvas.has-subbar .lab-guide-pill,.full-canvas.has-subbar .planner,.full-canvas.has-subbar .explain-panel{top:58px}
+/* Every floating panel clears the 3D scene camera bar (48 px) so no toolbox hides the 3D controls */
+.full-canvas.has-subbar :is(.lab-guide,.lab-guide-pill,.planner,.explain-panel,.osi-lens,.inspect-panel,.history-panel,.guide-host,.path-host,.dnd-proc-host){top:58px}
+.full-canvas.has-subbar :is(.lab-guide,.planner,.explain-panel,.osi-lens,.inspect-panel,.history-panel){max-height:calc(100% - 72px - var(--ws-below,0px))}
+/* Side-by-side space sharing: when Build Guide is open on the left, left-anchored toolboxes sit cleanly beside it instead of underneath it */
+@media (min-width:1180px){
+ .full-canvas.has-guide-host:has(.guide-host:not(.is-rail)) :is(.explain-panel,.inspect-panel,.osi-lens,.traffic-panel){left:min(496px,calc(100% - 444px));width:min(430px,calc(100% - 510px))}
+}
 /* v23 assistant: health, skills, adaptive help */
 .rail-badge{position:absolute;top:1px;right:1px;min-width:14px;height:14px;padding:0 3px;border-radius:7px;background:#d23b3b;color:#fff;font:700 9px/14px system-ui;text-align:center}
 .tool-rail button{position:relative}
@@ -848,7 +855,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .an-bay{display:grid;gap:2px;padding:6px 8px;border:1px solid #cfe6d9;border-radius:8px;background:#f4fbf7}.an-bay.empty{background:#f3f6f8;border-style:dashed;border-color:#c8d3d8}.an-bay.failed{background:#fff1f1;border-color:#e6b8b8}
 .an-bay small{color:#4f626b}.an-bay div{display:flex;gap:3px}.an-bay button{min-height:22px;padding:0 7px;font-size:10.5px}
 .an-group h6{margin:6px 0 3px;font-size:10.5px;color:#53656e}.an-group div{display:flex;flex-wrap:wrap;gap:3px}.an-group button{min-height:22px;padding:0 7px;font-size:11px}.an-group button.on{background:#fff0f5!important;color:#a3204f!important}
-.osi-lens{position:absolute;z-index:9;top:10px;left:60px;width:min(470px,calc(100% - 80px));max-height:calc(100% - 150px - var(--ws-dock,0px));display:flex;flex-direction:column;background:#fff;color:#14232b;border:1px solid #cfd9de;border-top:4px solid #7c3aed;border-radius:12px;box-shadow:0 14px 36px rgba(15,30,38,.22);font-size:12.5px}
+.osi-lens{position:absolute;z-index:9;top:10px;left:60px;width:min(470px,calc(100% - 80px));max-height:calc(100% - 24px - var(--ws-below,0px));display:flex;flex-direction:column;background:#fff;color:#14232b;border:1px solid #cfd9de;border-top:4px solid #7c3aed;border-radius:12px;box-shadow:0 14px 36px rgba(15,30,38,.22);font-size:12.5px}
 .osi-lens header{display:flex;align-items:center;padding:7px 10px;border-bottom:1px solid #e3eaee}.osi-lens header button{min-height:24px;min-width:24px;padding:0 6px}
 .osi-pick{display:flex;gap:5px;align-items:center;padding:7px 10px}.osi-pick select{min-height:28px;padding:2px 6px;border:1px solid #c8d3d8;border-radius:6px;background:#fff;color:#14232b;flex:1}
 .osi-body{overflow:auto;padding:0 10px 8px;display:grid;gap:4px}
@@ -905,7 +912,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .ex-card.next{box-shadow:0 0 0 2px #17a35f}
 /* v25 configuring: bulk ports, history */
 .bulk-ports{display:grid;gap:8px}.bulk-ports header{display:flex;align-items:center;gap:8px}.bulk-ports header .fine{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bulk-ports header button{min-height:24px;padding:0 9px}
-.history-panel{position:absolute;z-index:9;top:10px;right:10px;width:330px;max-height:calc(100% - 170px - var(--ws-dock,0px));display:flex;flex-direction:column;background:#fff;color:#14232b;border:1px solid #cfd9de;border-top:4px solid #14232b;border-radius:12px;box-shadow:0 14px 36px rgba(15,30,38,.22);font-size:12.5px}
+.history-panel{position:absolute;z-index:9;top:10px;right:10px;width:330px;max-height:calc(100% - 24px - var(--ws-below,0px));display:flex;flex-direction:column;background:#fff;color:#14232b;border:1px solid #cfd9de;border-top:4px solid #14232b;border-radius:12px;box-shadow:0 14px 36px rgba(15,30,38,.22);font-size:12.5px}
 .history-panel header{display:flex;align-items:center;padding:7px 10px;border-bottom:1px solid #e3eaee}.history-panel header button{min-height:24px;min-width:24px;padding:0 6px}
 .history-panel>p{margin:6px 10px}
 .hist-list{list-style:none;margin:0;padding:0 8px 8px;overflow:auto;display:grid;gap:2px}
@@ -1080,7 +1087,7 @@ div.tour[role=dialog]{position:fixed;inset:0;z-index:80;pointer-events:none} /* 
 .fl-active h5{margin:0 0 6px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#45606b}.fl-active ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}.fl-active li{border:1px solid #f1c6c2;background:#fffafa;border-radius:8px;padding:8px 10px}
 .fl-active code{background:#eef3f5;border-radius:4px;padding:0 4px;margin-right:4px;font-size:11px}.fl-mystery{border:1px solid #f0d9a0;background:#fffbf0;border-radius:8px;padding:8px 10px;margin-bottom:8px}.fl-ok{color:#147a46}.fl-bad{color:#b4231d}
 .bg-step:hover{background:#f3f8ff}.bg-step:hover .bg-title{color:#14232b}
-.guide-host{bottom:96px}
+.guide-host{bottom:calc(10px + var(--ws-below,0px))}
 .fail-lab,.fail-lab p,.fail-lab .fine,.fail-lab small{color:#22343c}.fail-lab .fine{color:#3e525b}.fail-lab>header button,.ai-job>header button,.career-head button{color:#22343c;opacity:1;font-weight:600}
 .fl-active li{background:#fff}.fl-active code{color:#14232b}
 .unifi-host{width:min(1060px,calc(100% - 80px))}.unifi-wrap{padding:12px}
