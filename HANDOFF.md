@@ -42,7 +42,6 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate | 2026-12-12 ~14:32 | `src/world/{floorplan.ts,zoom.ts,WorldView.tsx,World3D.tsx,world.css}`, `src/builder-workflow.css`, `tests/{world-floorplan.test.ts,world-floorplan.py,world-tools-rack.py}` | Floor-Plan Studio mechanics & 3D architectural visuals (snap-to-grid, rotate 90, direct 3D upload, angled 3D walls, anisotropic crisp blueprints) + zero-overlap toolbox space sharing across 2D/3D/World (this row only in HANDOFF) |
 
 ## Where to continue
 
@@ -155,6 +154,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 ## Session log (newest first, one line each)
 
+- 2026-12-12 ~15:15 (Metamate): Committed `b129e4d` (Floor-Plan Studio 0.5 m Snap-to-Grid, Rotate 90° preserving scale, direct 3D City `Upload map`, anisotropic crisp blueprints + framing, exact `rotY` diagonal 3D walls, upgraded 3D elevator/8-tread stairs/multi-conduit risers, and zero-overlap toolbox space sharing across 2D/3D/World; round-2 checker GO, 1,998/1,998 unit tests) and `97b6b8a` (unmistakable `"Go to device"` spotlight beacon + free-area framing across 2D/Diagram/3D/World, plus flexible Rack/Shelf/Up-Down U-nudge/Unrack/0U side-channel/Stack tools everywhere; round-2 checker GO, 2,011/2,011 full unit tests + 40/40 targeted). Claim removed; refreshing `release/`. Browser check for Ian: `scripts/run-browser-suite.sh rack-goto-flex world-floorplan world-tools-rack builder`.
 - 2026-12-12 14:53 (Claude Code): `release/` rebuilt from `54ad69c` (the HTML/dist also hold 13 uncommitted files from Metamate's in-progress World work; the bundle and zip hold only committed work). Ian, from Terminal: `scripts/run-browser-suite.sh guide builder fullnet check cliguide guidedcurriculum`.
 - 2026-12-12 (Claude Code): follow-ups committed (checker NO-GO ×2, GO round 3): Doctor ignores management-only switches (no false single-point warnings), cameras isolated in the build (CAMERAS-IN with DHCP first; FortiGate / PAN-OS by policy), IOS logins limited to management + server networks with a refusal that teaches how to admit a host (Ian: "restrict but allow otherwise"), FortiOS explainer, EOS coach route, FBOSS agent-config lines, colo cross-connect step, NX-OS 1-3967. Claim removed. Ian, from Terminal: `scripts/run-browser-suite.sh guide builder fullnet check cliguide guidedcurriculum`.
 - 2026-12-12 ~13:53 (Metamate): Browser-proven **4/4 PASS** in Chrome on the 18:48 release (`world-tools-rack` 25s, `instruments` 13s, `camera3d` 301s, `world-sites` 258s — 12 layouts): verified 3D Data Center rack blank-space camera fit/orbit (`Fit racks`), 3D City clickable WAN cable callout card (`.w3d-wancallout`), 3D City pop-out `Tools ▾` menu over World, and field instrument `Where to use` + ranked cable suggestion pills (`0302ff0`).
