@@ -13,6 +13,15 @@
 .instr-go{background:#0f766e;color:#fff;border:0;border-radius:6px;padding:6px 12px;font-weight:600;cursor:pointer;align-self:flex-start}
 .instr-go:disabled{opacity:.45;cursor:default}
 .instr-meta{margin:0;color:#475569}
+.instr-pick-wrap{display:flex;flex-direction:column;gap:6px}
+.instr-guide{margin:0;padding:6px 8px;border-radius:7px;background:#f5fafd;border:1px solid #d5e4ed;color:#24363f;font-size:12px;line-height:1.4}
+.instr-sugg{display:flex;flex-direction:column;gap:4px}.instr-sugg small{color:#475569;font-weight:600;font-size:11.5px}
+.instr-sugg-list{display:flex;flex-wrap:wrap;gap:5px}
+.instr-sugg-btn{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:3px 9px;border:1px solid #cbd5e1;border-radius:999px;background:#fff;color:#14232b;font-size:11.5px;cursor:pointer}
+.instr-sugg-btn:hover{background:#eef6fa;border-color:#7fb0cc}.instr-sugg-btn.on{background:#e6f6ec;border-color:#17a35f;font-weight:600}
+.instr-sugg-badge{font:700 10px ui-monospace,SFMono-Regular,monospace;padding:1px 5px;border-radius:999px;background:#e5edf1;color:#33454f}
+.instr-sugg-btn.tone-warn .instr-sugg-badge{background:#fee2e2;color:#991b1b}
+.instr-sugg-btn.tone-wan .instr-sugg-badge{background:#fef3c7;color:#92400e}
 .instr-big{margin:0;font-size:22px;font-weight:700}.instr-big small{font-size:12px;font-weight:400;color:#475569}
 .instr-msg{margin:0;color:#0f766e}
 .instr-table{border-collapse:collapse;width:100%;font-size:12px}

@@ -1017,6 +1017,7 @@ export function RackScene({
     <button aria-pressed={panMode} onClick={()=>setPanMode(v=>!v)} disabled={fallback}>{panMode?'Pan mode (on)':'Pan mode'}</button>
     {/* generic views (iso / sides / top) live on the shared ViewCube; the aisle views stay because they are rack-specific */}
     <button onClick={()=>presetRef.current('front')} disabled={fallback}>Cold aisle (front)</button>
+    <button onClick={()=>presetRef.current('iso')} disabled={fallback} title="Reset and fit all racks cleanly (Home)">Fit racks</button>
     <button onClick={()=>presetRef.current('rear')} disabled={fallback}>Hot aisle (rear)</button>
     {selected&&<button onClick={()=>presetRef.current('focus')} disabled={fallback}>Focus selected</button>}
     <button aria-pressed={spin} onClick={()=>setSpin(v=>!v)} disabled={fallback}>Orbit motion</button>

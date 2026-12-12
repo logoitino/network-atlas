@@ -1592,7 +1592,7 @@ body button[class*=pill],body button[class*=chip]{border-radius:999px!important}
 body :is(.map-card,.dock-inspector,.build-guide,.live-guide,.planner,.path-host,.fail-lab,.career,.dc-root,.traffic-panel,.teach-toast,.next-step,.status-toast,.context-menu,.ex-page,.tour-card,.dnd-coach,.dnd-swap,.walk-card,.lab-hud-top,.v31-hud,.tray-actions,.tray-side) button:not([class*=pill]):not([class*=chip]):not([role=menuitem]):not(.sheet-handle){min-height:var(--atlas-btn-sm)}
 
 /* ===== v34: bottom dock, mode ribbon, simulation tint, event log, PDU table, complex PDU ===== */
-.bottom-dock{position:relative;z-index:7;flex-shrink:0;display:flex;flex-direction:column;min-height:120px;background:#fff;border-top:1px solid #cfd9de;box-shadow:0 -6px 18px rgba(15,30,38,.08);color:#14232b}
+.bottom-dock{position:relative;z-index:25;flex-shrink:0;display:flex;flex-direction:column;min-height:120px;background:#fff;border-top:1px solid #cfd9de;box-shadow:0 -6px 18px rgba(15,30,38,.08);color:#14232b}
 .bottom-dock .bd-resize{position:absolute;left:0;right:0;top:-4px;height:8px;cursor:ns-resize;z-index:2}
 .bottom-dock .bd-resize:focus-visible{outline:2px solid var(--atlas-selected);outline-offset:-2px}
 .bd-tabs{display:flex;align-items:stretch;gap:2px;padding:0 6px;border-bottom:1px solid #e3eaed;background:#f6f9fa;flex-shrink:0}

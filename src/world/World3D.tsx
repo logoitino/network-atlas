@@ -10,7 +10,9 @@
    1 three.js unit = 1 metre (site units / 10). */
 import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
-import type {Device,Site} from '../board.ts';
+import type {Cable,Device,Site,SiteKind} from '../board.ts';
+import {linkDetail} from '../hardware.ts';
+import {portTitle} from '../portNames.ts';
 import {deviceRole,roleStyle,ROLE_STYLE} from '../roles.ts';
 import {hostAddressOf} from '../net/engine.ts';
 import {deviceModelLabel} from '../references.ts';
@@ -34,7 +36,6 @@ import {outlineHull,edgePoint,groupSummary,moveDeviceToSite,outsideDevices,plura
 import {addSite,autoAssignSites,deleteSite,freeSpot} from './sites.ts';
 import {floorPlanBounds} from './floorplan.ts';
 import {visibleOutsideDevices} from './siteFrames.ts';
-import type {SiteKind} from '../board.ts';
 import {WORLD_MOTION,worldEase,zoneAt,cityFitDistance,crumbTrail,damp,defaultFloor,pinDevices,focusSite,furnishSite,interiorBudget,layerMix,levelFor,revealFor,siteShellHeight,worldReturn,type DevPlace,type ZoomLevel} from './zoom.ts';
 
 const S=0.1; // site units → metres
@@ -42,7 +43,7 @@ const FLOOR_H=3.6;
 type Pin={el:HTMLDivElement;p:T.Vector3;place:DevPlace};
 type Interior={group:T.Group;floors:Map<number,T.Group>;floor:number;nf:number;mats:{m:T.Material;base:number}[];dev:{mesh:T.InstancedMesh;places:DevPlace[]}[];rooms:{el:HTMLDivElement;p:T.Vector3;floor:number}[];pins:Pin[];count:number};
 /** v50: what the hover card must never cover */
-const CARD_AVOID='.viewcube,.ws-panel,.ws-float,.ws-inspector,.ws-tray,.ws-rail,.dock-inspector,.guide-panel,.w3d-light,.w3d-crumbs,.w3d-addbar,.w3d-devtip,.w3d-nosites,.wv-tabs';
+const CARD_AVOID='.viewcube,.ws-panel,.ws-float,.ws-inspector,.ws-tray,.ws-rail,.dock-inspector,.guide-panel,.w3d-light,.w3d-crumbs,.w3d-addbar,.w3d-tools-pop,.w3d-devtip,.w3d-nosites,.wv-tabs';
 type SiteMeta={/** v50: meshes of the building shell (cast shadows only while solid) */shellMeshes:T.Object3D[];castOn?:boolean;/** v49: silhouette edges (footprint + roof edge) and their screen-space outline */sil:[V3,V3][];silLine?:LineSegments2;silMat?:LineMaterial;ring:T.MeshBasicMaterial;glowMat:T.MeshBasicMaterial;hl:number;count:number;site:Site;shell:T.Material[];roof:{objs:T.Object3D[];mats:T.Material[];y0:number[]};center:T.Vector3;radius:number;top:number;box:T.Box3;interior?:Interior;reveal:number;goal:number};
 export type World3DStats={fps:number;drawCalls:number;triangles:number};
 export type WorldArtStats={light:LightMode;shadows:boolean;pulses:boolean;streetlights:number;renders:number;windows:number};
@@ -72,6 +73,11 @@ export default function World3D(p:WorldViewProps&{showUnassigned?:boolean;onEdit
  const cardRef=useRef<HTMLDivElement>(null),ghostRef=useRef<HTMLDivElement>(null);
  const [zone,setZone]=useState<string>();
  const [addKind,setAddKind]=useState<SiteKind>('home');
+ const [selWan,setSelWan]=useState<{key:string;siteA:string;siteB:string;colorA:string;colorB:string;label:string;fibre:boolean;tagLabel:string;cables:Cable[]}|null>(null);
+ const [toolsPop,setToolsPop]=useState(false);
+ const toolsPopRef=useRef<HTMLDivElement>(null);
+ useEffect(()=>{if(!toolsPop)return;const off=(e:PointerEvent)=>{if(!toolsPopRef.current?.contains(e.target as Node))setToolsPop(false);};const esc=(e:KeyboardEvent)=>{if(e.key==='Escape')setToolsPop(false);};window.addEventListener('pointerdown',off);window.addEventListener('keydown',esc);return()=>{window.removeEventListener('pointerdown',off);window.removeEventListener('keydown',esc);};},[toolsPop]);
+ const clearArcRef=useRef<()=>void>(()=>{});
  const showUnassignedRef=useRef(Boolean(p.showUnassigned));showUnassignedRef.current=Boolean(p.showUnassigned);
  const host=useRef<HTMLDivElement>(null),labelsRef=useRef<HTMLDivElement>(null),tipRef=useRef<HTMLDivElement>(null),fadeRef=useRef<HTMLDivElement>(null);
  const [fallback,setFallback]=useState(false);
@@ -154,10 +160,13 @@ export default function World3D(p:WorldViewProps&{showUnassigned?:boolean;onEdit
    return new T.Box3(new T.Vector3(Math.min(...ss.map(s=>s.x))*S-20,-1,Math.min(...ss.map(s=>s.y))*S-20),new T.Vector3(Math.max(...ss.map(s=>s.x+s.w))*S+20,tall,Math.max(...ss.map(s=>s.y+s.h))*S+20));}
 
   // v49 WAN arc selection + VLAN/VRF overlay
-  type Arc={key:string;label:string;tag:WanTag;el:HTMLDivElement;tube:T.MeshBasicMaterial;glow:T.MeshBasicMaterial;baseC:string;glowC:string;over:Line2;mat:LineMaterial;alpha:number};
+  type Arc={key:string;label:string;siteA:string;siteB:string;colorA:string;colorB:string;fibre:boolean;cables:Cable[];tag:WanTag;el:HTMLDivElement;tube:T.MeshBasicMaterial;glow:T.MeshBasicMaterial;baseC:string;glowC:string;over:Line2;mat:LineMaterial;alpha:number};
   const arcs:Arc[]=[],wanPick:T.Object3D[]=[];let selArc=-1,hoverArc=-1,tagsOn=(()=>{try{const v=localStorage.getItem('atlas.world.wanTags');return v?v==='1':localStorage.getItem('network-atlas-cable-mode')==='vlan';}catch{return false;}})();
   const applyTags=()=>{for(const a of arcs){a.tube.color.set(tagsOn?a.tag.color:a.baseC);a.glow.color.set(tagsOn?a.tag.color:a.glowC);a.el.textContent=tagsOn?`${a.label} · ${a.tag.label}`:a.label;a.el.style.borderColor=tagsOn?a.tag.color:'';a.el.style.color=tagsOn?a.tag.color:'';a.el.classList.toggle('tagged',tagsOn);delete a.el.dataset.w;delete a.el.dataset.h;}needs=true;};
-  const selectArc=(i:number)=>{selArc=selArc===i?-1:i;arcs.forEach((a,j)=>{a.el.setAttribute('aria-pressed',String(j===selArc));a.el.classList.toggle('sel',j===selArc);});needs=true;};
+  const selectArc=(i:number)=>{selArc=selArc===i?-1:i;arcs.forEach((a,j)=>{a.el.setAttribute('aria-pressed',String(j===selArc));a.el.classList.toggle('sel',j===selArc);});
+   if(selArc>=0&&arcs[selArc]){const a=arcs[selArc];setDev(undefined);setSelWan({key:a.key,siteA:a.siteA,siteB:a.siteB,colorA:a.colorA,colorB:a.colorB,label:a.label,fibre:a.fibre,tagLabel:a.tag.label,cables:a.cables});}else setSelWan(null);
+   needs=true;};
+  clearArcRef.current=()=>{if(selArc>=0)selectArc(selArc);else setSelWan(null);};
   // the selected device in the city: a silhouette (the 12 edges of its chassis), not a ring or a box around it
   const devSilMat=hlLineMat(hl.select,hl.width*1.6);const devSil=new LineSegments2(new LineSegmentsGeometry(),devSilMat);devSil.renderOrder=32;devSil.visible=false;scene.add(devSil);let devSilId:string|undefined;
   let buildGen=0,tourOutside=false;const buildDisposables:{dispose():void}[]=[];const trackBuild=<X extends {dispose():void}>(x:X)=>{buildDisposables.push(x);return x;};
@@ -306,7 +315,7 @@ export default function World3D(p:WorldViewProps&{showUnassigned?:boolean;onEdit
     for(const q of [a3,c3]){const dot=new T.Mesh(new T.SphereGeometry(Math.max(.6,dist*.003),14,10),new T.MeshBasicMaterial({color:e.fibre?'#eab308':'#0369a1'}));dot.position.copy(q);root.add(dot);} /* a small termination on the facade */
     const w=document.createElement('div');w.className='w3d-wan'+(e.fibre?' fibre':'');w.textContent=e.label;w.title=`${A.site.name} ↔ ${Bm.site.name}: ${e.label}`;w.setAttribute('role','button');w.setAttribute('aria-pressed','false');w.dataset.wan=key;
     {const idx=arcs.length;w.onclick=()=>selectArc(idx);w.onpointerenter=()=>{hoverArc=idx;needs=true;};w.onpointerleave=()=>{if(hoverArc===idx)hoverArc=-1;needs=true;};}
-    arcs.push({key,label:e.label,tag,el:w,tube:tubeMat,glow:gm,baseC,glowC,over,mat:lm,alpha:0});labelsRef.current?.appendChild(w);wanEls.push({el:w,p:curve.getPoint(.5),alts:[curve.getPoint(.5).add(new T.Vector3(0,Math.max(4,dist*.07),0)),curve.getPoint(.36),curve.getPoint(.64),curve.getPoint(.25),curve.getPoint(.75)]});}
+    arcs.push({key,label:e.label,siteA:A.site.name,siteB:Bm.site.name,colorA:A.site.color??SITE_STYLE[A.site.kind].color,colorB:Bm.site.color??SITE_STYLE[Bm.site.kind].color,fibre:e.fibre,cables:cs,tag,el:w,tube:tubeMat,glow:gm,baseC,glowC,over,mat:lm,alpha:0});labelsRef.current?.appendChild(w);wanEls.push({el:w,p:curve.getPoint(.5),alts:[curve.getPoint(.5).add(new T.Vector3(0,Math.max(4,dist*.07),0)),curve.getPoint(.36),curve.getPoint(.64),curve.getPoint(.25),curve.getPoint(.75)]});}
    // v50: see-through walls / roofs always draw after the interior they cover (a fixed order, not a per-frame distance sort)
    {const shellMats=new Set<T.Material>();for(const m of metas.values()){for(const x of m.shell)shellMats.add(x);for(const x of m.roof.mats)shellMats.add(x);}
     const owner=new Map<T.Material,SiteMeta>();for(const m of metas.values())for(const x of m.shell)owner.set(x,m);
@@ -367,8 +376,8 @@ export default function World3D(p:WorldViewProps&{showUnassigned?:boolean;onEdit
    const rooms:Interior['rooms']=[],pins:Pin[]=[];
    for(const z of (s.zones??[]).filter(z=>z.kind!=='yard')){const e=document.createElement('div');e.className='w3d-room'+(ZONE_STYLE[z.kind].network?' net':'');e.setAttribute('role','button');e.title=`Look into ${z.name}`;e.onclick=()=>{void focusRoom(s.id,z.id);};e.textContent=zoneGroup(z)?z.name.split(' · ')[1]:z.name;e.style.display='none';labelsRef.current?.appendChild(e);
     rooms.push({el:e,floor:z.floor??1,p:new T.Vector3((s.x+z.x+z.w/2)*S,((z.floor??1)-1)*FLOOR_H+1.5,(s.y+z.y+z.h/2)*S)});}
-   for(let f=1;f<=nf;f++)for(const place of pinDevices(devices,f,40)){const d=b.devices.find(v=>v.id===place.id);if(!d)continue;const e=document.createElement('div');e.className='w3d-pin';e.dataset.deviceId=d.id;e.setAttribute('role','button');e.tabIndex=0;e.setAttribute('aria-label',d.name);e.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();ev.stopPropagation();setDev(d.id);}};e.innerHTML=`<i style="background:${roleStyle(d,b).color}"></i><span></span>`;e.querySelector('span')!.textContent=d.name;e.style.display='none';
-    e.onpointerenter=ev=>{if(drag)return;hoverDev=d.id;tip({kind:'device',id:d.id,site:s.id,place},ev.clientX,ev.clientY);needs=true;};e.onpointerleave=()=>{hoverDev=undefined;tip();};e.onclick=()=>{if(dragDone){dragDone=false;return;}setDev(d.id);};e.ondblclick=()=>open(s.id,d.id);
+   for(let f=1;f<=nf;f++)for(const place of pinDevices(devices,f,40)){const d=b.devices.find(v=>v.id===place.id);if(!d)continue;const e=document.createElement('div');e.className='w3d-pin';e.dataset.deviceId=d.id;e.setAttribute('role','button');e.tabIndex=0;e.setAttribute('aria-label',d.name);e.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();ev.stopPropagation();clearArcRef.current();setDev(d.id);}};e.innerHTML=`<i style="background:${roleStyle(d,b).color}"></i><span></span>`;e.querySelector('span')!.textContent=d.name;e.style.display='none';
+    e.onpointerenter=ev=>{if(drag)return;hoverDev=d.id;tip({kind:'device',id:d.id,site:s.id,place},ev.clientX,ev.clientY);needs=true;};e.onpointerleave=()=>{hoverDev=undefined;tip();};e.onclick=()=>{if(dragDone){dragDone=false;return;}clearArcRef.current();setDev(d.id);};e.ondblclick=()=>open(s.id,d.id);
     e.onpointerdown=ev=>{if(ev.button===2){setHoverNow(d.id);return;}if(ev.button!==0)return;ev.stopPropagation();drag={id:d.id,name:d.name,from:s.id,x:ev.clientX,y:ev.clientY,on:false};};
     labelsRef.current?.appendChild(e);pins.push({el:e,place,p:new T.Vector3(place.x,place.y+Math.max(.35,place.h/2+.2),place.z)});}
    group.visible=false;root.add(group);
@@ -438,8 +447,9 @@ export default function World3D(p:WorldViewProps&{showUnassigned?:boolean;onEdit
   const setHoverNow=(id:string|undefined)=>{hoverDev=id;if(window.__worldZoom)window.__worldZoom={...window.__worldZoom,hover:id};needs=true;};
   const onDown=(e:PointerEvent)=>{down={x:e.clientX,y:e.clientY};if(e.button===2){const h=hitAt(e.clientX,e.clientY);setHoverNow(h?.kind==='device'?h.id:undefined);}};
   const onUp=(e:PointerEvent)=>{if(e.button!==0||Math.hypot(e.clientX-down.x,e.clientY-down.y)>5)return;const h=hitAt(e.clientX,e.clientY);
-   if(h?.kind==='device'){setDev(h.id);return;}
+   if(h?.kind==='device'){clearArcRef.current();setDev(h.id);return;}
    if(h?.kind==='wan'){selectArc(h.idx);return;}
+   if(selArc>=0)selectArc(selArc);
    if(h){api.current!.setSel(h.id);if(level==='city'||focus!==h.id)flyTo(h.id);}else api.current!.setSel(undefined);};
   const tip=(h?:Hit,x=0,y=0)=>{const t=tipRef.current;if(!t)return;if(h?.kind!=='device'){t.style.display='none';return;}
    const b=boardRef.current,d=b.devices.find(v=>v.id===h.id);if(!d){t.style.display='none';return;}
@@ -619,7 +629,7 @@ void 0;
     window.__worldLabels={placed:placed.length,boxes:placed.map(q=>[Math.round(q.x),Math.round(q.y),Math.round(q.w),Math.round(q.h)])};}
    if(now-fpsT>1000){window.__world3d={fps:Math.round(frames*1000/(now-fpsT)),drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};frames=0;fpsT=now;}};
   raf=requestAnimationFrame(loop);
-  rebuild.current=()=>{build();applyLight(light);applyTags();selArc=-1;discCache=discs();needs=true;};fit.current=()=>{fitAll();needs=true;};
+  rebuild.current=()=>{build();applyLight(light);applyTags();selArc=-1;setSelWan(null);discCache=discs();needs=true;};fit.current=()=>{fitAll();needs=true;};
   return ()=>{offHl();devSil.geometry.dispose();devSilMat.dispose();offTour();clearTour();cancelAnimationFrame(raf);ro.disconnect();rig.dispose();timers.forEach(x=>clearTimeout(x));window.removeEventListener('pointermove',onWinMove);window.removeEventListener('pointerup',onWinUp);wanEls.forEach(w=>w.el.remove());outsideEl?.remove();
    labelsRef.current?.removeEventListener('wheel',fwdWheel);cv.removeEventListener('pointerdown',onDown);cv.removeEventListener('pointerup',onUp);cv.removeEventListener('pointermove',onMove);cv.removeEventListener('pointerleave',onLeave);cv.removeEventListener('dblclick',onDbl);cv.removeEventListener('keydown',onKey);
    for(const m of metas.values()){m.interior?.rooms.forEach(r=>r.el.remove());m.interior?.pins.forEach(r=>r.el.remove());}
@@ -659,6 +669,13 @@ void 0;
     {unassigned>0&&<button onClick={()=>{const b=autoAssignSites(p.board);p.onChange(b,`Auto-assigned devices into ${b.sites?.length??0} sites`);setTimeout(()=>fit.current?.(),60);}} title="Group unassigned devices into buildings">Auto-assign ({unassigned})</button>}
     {target&&<button className="wv-danger" onClick={()=>{p.onChange(deleteSite(p.board,target.id),`Deleted site ${target.name} (devices kept unassigned)`);api.current?.setSel(undefined);}} title="Delete selected building (devices stay on the board)">Delete</button>}
    </div>}
+   {p.onOpenTool&&<div className="w3d-tools-pop" ref={toolsPopRef}>
+    <button type="button" aria-haspopup="menu" aria-expanded={toolsPop} onClick={()=>setToolsPop(o=>!o)} title="Pop out field test instruments (Cable certifier, OTDR, Light meter…)">Tools ▾</button>
+    {toolsPop&&<div className="w3d-tools-menu" role="menu" aria-label="3D city field tools">
+     {([['certifier','Cable certifier (copper)'],['olts','Light source & power meter (fiber)'],['otdr','OTDR fiber trace'],['vfl','Visual fault locator (650 nm)'],['tone','Tone & probe'],['crimp','Crimp & punch-down'],['labels','Label maker (TIA-606)']] as const).map(([tid,lbl])=>
+      <button key={tid} type="button" role="menuitem" onClick={()=>{setToolsPop(false);p.onOpenTool!(tid,selWan?.cables[0]?.id);}}>{lbl}</button>)}
+    </div>}
+   </div>}
    {floorUi&&floorUi.site===zs.site&&<div className="w3d-floors" role="radiogroup" aria-label="Cutaway floor">{Array.from({length:floorUi.nf},(_,i)=>i+1).map(f=><button key={f} role="radio" aria-checked={f===floorUi.floor} className={f===floorUi.floor?'on':''} onClick={()=>api.current?.setFloor(floorUi.site,f)} title={`Cut the building at ${f===1?'the ground floor':`floor ${f}`}`}>{f===1?'G':f}</button>)}<small>Floor</small></div>}
   </div>
   {!empty&&<div className="w3d-light" role="radiogroup" aria-label="Lighting">{LIGHT_MODES.map(m=><button key={m} role="radio" aria-checked={lightUi===m} className={lightUi===m?'on':''} onClick={()=>api.current?.setLight(m)} title={`${LIGHTING[m].label} lighting`}>{LIGHTING[m].label}</button>)}
@@ -667,6 +684,26 @@ void 0;
   <div className="w3d-devtip" ref={tipRef} role="tooltip" style={{display:'none'}}/>
   <div className="w3d-sitecard" ref={cardRef} role="tooltip" style={{display:'none'}}/>
   <div className="w3d-drag" ref={ghostRef} aria-live="polite" style={{display:'none'}}/>
+  {selWan&&!d&&<aside className="wv-callout w3d-callout w3d-wancallout" aria-label={`WAN connection ${selWan.siteA} to ${selWan.siteB}`}>
+   <div className="wv-devcard">
+    <header><span className="wv-role" style={{background:selWan.fibre?'#eab308':'#0369a1'}}/><div><b>{selWan.siteA} ↔ {selWan.siteB}</b><small>{selWan.label}{selWan.tagLabel?` · ${selWan.tagLabel}`:''}</small></div></header>
+    <ul className="w3d-wan-list">{selWan.cables.slice(0,6).map(c=>{
+     const da=p.board.devices.find(x=>x.id===c.a.device),db=p.board.devices.find(x=>x.id===c.b.device);
+     const pa=da?portTitle(da,c.a.port):c.a.port,pb=db?portTitle(db,c.b.port):c.b.port;
+     let up=true;try{up=linkDetail(p.board,c).up;}catch{/* keep default */}
+     const isFo=c.media==='fiber';
+     return <li key={c.id}>
+      <div className="w3d-wan-row"><span><b>{pa}</b> ↔ <b>{pb}</b></span><span className={`w3d-wan-st ${up?'up':'down'}`}>{up?'Up':'Down'}</span></div>
+      <div className="w3d-wan-meta"><small>{isFo?'Fiber':'Copper'} · {c.type??c.media}{c.label?` · ${c.label}`:''}</small>
+       <span className="w3d-wan-acts">
+        {p.onOpenTool&&<button type="button" onClick={()=>p.onOpenTool!(isFo?'otdr':'certifier',c.id)}>{isFo?'Test (OTDR)':'Test (Certifier)'}</button>}
+        {p.onExplainCable&&<button type="button" onClick={()=>p.onExplainCable!(c.id)}>Explain</button>}
+        {p.onInspectCable&&<button type="button" onClick={()=>p.onInspectCable!(c.id)}>Inspect</button>}
+       </span></div>
+     </li>;})}</ul>
+   </div>
+   <footer><button type="button" onClick={()=>clearArcRef.current()}>Close</button>{p.onOpenTool&&selWan.cables[0]&&(()=>{const pc=(selWan.fibre?selWan.cables.find(c=>c.media==='fiber'):selWan.cables[0])??selWan.cables[0];return <button type="button" className="wv-primary" onClick={()=>p.onOpenTool!(selWan.fibre?'otdr':'certifier',pc.id)}>{selWan.fibre?'Test fiber (OTDR)':'Test copper (Certifier)'}</button>;})()}</footer>
+  </aside>}
   {d&&<aside className="wv-callout w3d-callout"><div className="wv-devcard"><header><span className="wv-role" style={{background:roleStyle(d,p.board).color}}/><div><b>{d.name}</b><small>{roleStyle(d,p.board).label} · {devSite?.name??'Outside any building'}</small></div></header>
    <label className="w3d-sitepick"><span>Site</span><select aria-label={`Site of ${d.name}`} value={d.site&&devSite?d.site:''} onChange={e=>{const r=moveDeviceToSite(p.board,d.id,e.target.value||null);if(r.message)p.onChange(r.board,r.message);}}>
     {(p.board.sites??[]).map(s=><option key={s.id} value={s.id}>{s.name} · {SITE_STYLE[s.kind].label}</option>)}<option value="">Outside any building</option></select></label>

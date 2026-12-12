@@ -4,6 +4,7 @@ import {useMemo,useState,type ReactNode} from 'react';
 import {portTitle} from '../../portNames';
 import type {Board,Cable,Endpoint} from '../../board';
 import * as I from '../../tools/instruments';
+import {INSTRUMENT_GUIDE,suggestInstrumentTargets} from '../../tools/instrumentSuggestions';
 import {copperCategory,type CopperCat} from '../../linkRate';
 import './instruments.css';
 
@@ -20,9 +21,18 @@ function Shell({title,icon,children,onClose,verdict}:{title:string;icon:string;c
   <footer className="instr-sim">{I.SIMULATED}</footer>
  </section>;
 }
-function CablePick({board,value,onChange,filter,label}:{board:Board;value?:string;onChange:(id:string)=>void;filter:(c:Cable)=>boolean;label:string}){
+function CablePick({board,value,onChange,filter,label,toolId,media}:{board:Board;value?:string;onChange:(id:string)=>void;filter:(c:Cable)=>boolean;label:string;toolId?:string;media?:'copper'|'fiber'|'any'}){
  const list=board.cables.filter(filter);
- return <label className="instr-pick">{label}<select value={value??''} onChange={e=>onChange(e.target.value)}><option value="" disabled>Choose a cable…</option>{list.map(c=><option key={c.id} value={c.id}>{c.label?`${c.label} — `:''}{cableName(board,c)}</option>)}</select>{!list.length&&<small>No suitable cable on the board.</small>}</label>;
+ const tips=useMemo(()=>suggestInstrumentTargets(board,media??'any',4),[board,media]);
+ const guide=toolId?INSTRUMENT_GUIDE[toolId]?.where:undefined;
+ return <div className="instr-pick-wrap">
+  <label className="instr-pick">{label}<select value={value??''} onChange={e=>onChange(e.target.value)}><option value="" disabled>Choose a cable…</option>{list.map(c=><option key={c.id} value={c.id}>{c.label?`${c.label} — `:''}{cableName(board,c)}</option>)}</select>{!list.length&&<small>No suitable {media==='fiber'?'fiber':media==='copper'?'copper':''} cable on this board yet.</small>}</label>
+  {guide&&<p className="instr-guide"><b>Where to use:</b> {guide}</p>}
+  {tips.length>0&&<div className="instr-sugg" aria-label="Suggested cables to test">
+   <small>Suggested on this map:</small>
+   <div className="instr-sugg-list">{tips.map(t=><button key={t.cableId} type="button" className={`instr-sugg-btn tone-${t.tone}${value===t.cableId?' on':''}`} onClick={()=>onChange(t.cableId)} title={t.reason}><span className="instr-sugg-badge">{t.badge}</span> {t.label}</button>)}</div>
+  </div>}
+ </div>;
 }
 const isCopper=(c:Cable)=>Boolean(copperCategory(c.type,c.media));
 const isFibre=(c:Cable)=>Boolean(I.fibreKindOf(c));
@@ -33,7 +43,7 @@ export function CableCertifier(p:InstrumentProps){
  const [id,setId]=useCable(p,isCopper),[limit,setLimit]=useState<'auto'|I.CertLimit>('auto'),[cat,setCat]=useState<'auto'|CopperCat>('auto'),[run,setRun]=useState(0);
  const r=useMemo(()=>id&&run?I.certifyCopper(p.board,id,{...(limit!=='auto'?{limit}:{}),...(cat!=='auto'?{category:cat}:{})}):undefined,[p.board,id,limit,cat,run]);
  return <Shell title="Cable certifier" icon="✓" onClose={p.onClose} verdict={r?{text:r.verdict,tone:r.verdict.startsWith('PASS')?(r.verdict==='PASS'?'pass':'warn'):'fail'}:undefined}>
-  <CablePick board={p.board} value={id} onChange={x=>{setId(x);setRun(0);}} filter={isCopper} label="Copper run"/>
+  <CablePick board={p.board} value={id} onChange={x=>{setId(x);setRun(0);}} filter={isCopper} label="Copper run" toolId="certifier" media="copper"/>
   <div className="instr-row"><label>Limit<select value={limit} onChange={e=>setLimit(e.target.value as typeof limit)}><option value="auto">Auto (Perm. Link through a panel, else Channel)</option><option value="permanent">Permanent Link</option><option value="channel">Channel</option></select></label>
    <label>Category<select value={cat} onChange={e=>setCat(e.target.value as typeof cat)}><option value="auto">Cable's own</option><option value="cat5e">Cat5e</option><option value="cat6">Cat6</option><option value="cat6a">Cat6A</option><option value="cat8">Cat8</option></select></label>
    <button className="instr-go" disabled={!id} onClick={()=>setRun(n=>n+1)}>Autotest</button></div>
@@ -60,7 +70,7 @@ export function CrimpTool(p:InstrumentProps){
  const c=p.board.cables.find(x=>x.id===id),ends=c?[c.a,c.b].map(e=>p.board.devices.find(d=>d.id===e.device)):[];
  const preview=c?I.wiremapOf([end==='a'?{scheme,...(mistake!=='none'&&mistake!=='untwisted'?{fault:mistake,pair:mistake==='split'?3:mistake==='reversed'?2:mistake==='open'?4:1}:{}),...(mistake==='untwisted'?{untwistMm:25}:{})} as never:I.wireEndOf(c,'a'),end==='b'?{scheme,...(mistake!=='none'&&mistake!=='untwisted'?{fault:mistake,pair:mistake==='split'?3:mistake==='reversed'?2:mistake==='open'?4:1}:{}),...(mistake==='untwisted'?{untwistMm:25}:{})} as never:I.wireEndOf(c,'b')]):undefined;
  return <Shell title="Crimp & punch-down" icon="✂" onClose={p.onClose}>
-  <CablePick board={p.board} value={id} onChange={setId} filter={isCopper} label="Cable"/>
+  <CablePick board={p.board} value={id} onChange={setId} filter={isCopper} label="Cable" toolId="crimp" media="copper"/>
   {c&&<><div className="instr-row"><label>End<select value={end} onChange={e=>setEnd(e.target.value as 'a'|'b')}><option value="a">A · {portName(p.board,c.a.device,c.a.port)}{ends[0]?.kind==='patch'?' (punch-down)':' (RJ-45 crimp)'}</option><option value="b">B · {portName(p.board,c.b.device,c.b.port)}{ends[1]?.kind==='patch'?' (punch-down)':' (RJ-45 crimp)'}</option></select></label>
    <label>Scheme<select value={scheme} onChange={e=>setScheme(e.target.value as 'T568A'|'T568B')}><option>T568B</option><option>T568A</option></select></label>
    <label>Workmanship<select value={mistake} onChange={e=>setMistake(e.target.value as I.CrimpMistake)}><option value="none">Clean termination</option><option value="untwisted">Untwisted 25 mm (&gt; 13 mm)</option><option value="split">Split pair (3/6 on two pairs)</option><option value="reversed">Reversed pair 1/2</option><option value="open">Open pair 7/8 (not seated)</option><option value="short">Short on pair 4/5</option></select></label></div>
@@ -78,6 +88,7 @@ export function ToneProbe(p:InstrumentProps){
  const pe=probe?{device:probe.split('|')[0],port:probe.split('|')[1]}:undefined,level=se&&pe?I.probeAt(p.board,se,pe):undefined;
  const allPorts=p.board.devices.flatMap(d=>[...new Set(p.board.cables.flatMap(c=>[c.a,c.b]).filter(e=>e.device===d.id).map(e=>e.port))].map(port=>({v:`${d.id}|${port}`,label:portName(p.board,d.id,port)})));
  return <Shell title="Tone & probe" icon="♪" onClose={p.onClose} verdict={r?{text:r.found?'Tone traced':'No tone',tone:r.found?'pass':'warn'}:undefined}>
+  <p className="instr-guide"><b>Where to use:</b> {INSTRUMENT_GUIDE.tone.where}</p>
   <label className="instr-pick">Tone generator on<select value={src} onChange={e=>setSrc(e.target.value)}><option value="" disabled>Choose a jack…</option>{jacks.map(j=><option key={`${j.e.device}|${j.e.port}`} value={`${j.e.device}|${j.e.port}`}>{j.label}</option>)}</select></label>
   {r&&<><p className="instr-meta">{r.note}</p>{r.path.length>0&&<ol className="instr-notes">{r.path.map(x=><li key={x}>{x}</li>)}</ol>}
    <label className="instr-pick">Probe at<select value={probe} onChange={e=>setProbe(e.target.value)}><option value="">Touch a jack…</option>{allPorts.map(x=><option key={x.v} value={x.v}>{x.label}</option>)}</select></label>
@@ -91,7 +102,7 @@ export function FiberLightMeter(p:InstrumentProps){
  const c=p.board.cables.find(x=>x.id===id),kind=c?I.fibreKindOf(c):undefined,r=id&&run?I.oltsTest(p.board,id,nm):undefined;
  const live=p.endpoint?I.powerMeter(p.board,p.endpoint):c?I.powerMeter(p.board,c.b):undefined;
  return <Shell title="Light source & power meter" icon="◉" onClose={p.onClose} verdict={r?{text:r.pass?`PASS ${r.marginDb} dB margin`:'FAIL',tone:r.pass?'pass':'fail'}:undefined}>
-  <CablePick board={p.board} value={id} onChange={x=>{setId(x);setRun(0);}} filter={isFibre} label="Fibre run"/>
+  <CablePick board={p.board} value={id} onChange={x=>{setId(x);setRun(0);}} filter={isFibre} label="Fibre run" toolId="olts" media="fiber"/>
   {kind&&<div className="instr-row"><label>Wavelength<select value={nm??I.WAVELENGTHS[kind][0]} onChange={e=>setNm(Number(e.target.value))}>{I.WAVELENGTHS[kind].map(w=><option key={w} value={w}>{w} nm</option>)}</select></label><button className="instr-go" onClick={()=>setRun(n=>n+1)}>Measure loss</button></div>}
   {r&&<><p className="instr-big">{r.lossDb} dB <small>loss @ {r.wavelengthNm} nm · allowed {r.allowedDb} dB · {r.lengthM} m</small></p>
    {r.app&&<p className="instr-meta">Application {r.app.standard}: channel budget {r.app.budgetDb} dB — {r.app.pass?'within':'exceeded'}.</p>}
@@ -105,7 +116,7 @@ export function FiberLightMeter(p:InstrumentProps){
 export function VisualFaultLocator(p:InstrumentProps){
  const [id,setId]=useCable(p,isFibre),r=id?I.vflInspect(p.board,id):undefined;
  return <Shell title="Visual fault locator (650 nm)" icon="✦" onClose={p.onClose} verdict={r?{text:r.exitsFarEnd?(r.glows.length?'Light leaks':'Continuity OK'):'No light at far end',tone:r.exitsFarEnd?(r.glows.length?'warn':'pass'):'fail'}:undefined}>
-  <CablePick board={p.board} value={id} onChange={setId} filter={isFibre} label="Fibre"/>
+  <CablePick board={p.board} value={id} onChange={setId} filter={isFibre} label="Fibre" toolId="vfl" media="fiber"/>
   {r&&<><p className="instr-meta">{r.note}</p>{r.glows.length>0&&<ul className="instr-glows">{r.glows.map((g,i)=><li key={i} className={g.kind.replace(' ','-')}><i/>{g.kind}: {g.where}</li>)}</ul>}</>}
  </Shell>;
 }
@@ -117,7 +128,7 @@ export function OtdrTrace(p:InstrumentProps){
  const W=420,H=150,maxX=r?Math.max(...r.trace.map(t=>t[0])):1,minY=r?Math.min(-36,...r.trace.map(t=>t[1])):-36;
  const sx=(x:number)=>8+x/maxX*(W-16),sy=(y:number)=>8+(y/minY)*(H-24);
  return <Shell title="OTDR" icon="⌁" onClose={p.onClose} verdict={r?{text:r.events.every(e=>e.pass)?'All events pass':'Event fails',tone:r.events.every(e=>e.pass)?'pass':'fail'}:undefined}>
-  <CablePick board={p.board} value={id} onChange={setId} filter={isFibre} label="Fibre"/>
+  <CablePick board={p.board} value={id} onChange={setId} filter={isFibre} label="Fibre" toolId="otdr" media="fiber"/>
   {kind&&<label className="instr-pick">Wavelength<select value={nm??I.WAVELENGTHS[kind][0]} onChange={e=>setNm(Number(e.target.value))}>{I.WAVELENGTHS[kind].map(w=><option key={w} value={w}>{w} nm</option>)}</select></label>}
   {r&&<><svg className="instr-trace" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`OTDR trace at ${r.wavelengthNm} nm`}>
     <polyline fill="none" stroke="currentColor" strokeWidth="1.4" points={r.trace.map(([x,y])=>`${sx(x).toFixed(1)},${sy(y).toFixed(1)}`).join(' ')}/>

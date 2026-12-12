@@ -242,9 +242,11 @@ export class CameraRig{
   // gentle: 60 % of the release speed over ≥ 50 ms, and the coast never travels more than half of the last 60 ms of motion
   const span=Math.max(50,t-tr[0].t)/1000,k=Math.min(.6/span,.5/.12);
   this.vTheta=tr.reduce((s,x)=>s+x.dTheta,0)*k;this.vPhi=tr.reduce((s,x)=>s+x.dPhi,0)*k;this.vPan=tr.reduce((s,x)=>s.add(x.pan),new Vector3()).multiplyScalar(k);this.dirty=true;}
- /** Orbit pivot on the surface under the press: retarget to the hit point without moving the camera. */
- private pivotAt(cx:number,cy:number){const cam=this.camera.position.clone(),hit=this.surfaceAt(cx,cy,cam);if(!hit)return;
-  // keep the view exactly as it is (no jump on press): the new pivot is on the view axis at the depth of the surface under the press
+ /** Orbit pivot on a picked object under the press: retarget to the object depth without moving the camera;
+     dragging on blank space keeps the existing target and distance steady (never collapses into the floor or behind a rack). */
+ private pivotAt(cx:number,cy:number){const picked=this.o.pick?.(cx,cy);if(!picked)return;
+  const cam=this.camera.position.clone(),hit=this.surfaceAt(cx,cy,cam);if(!hit)return;
+  // keep the view exactly as it is (no jump on press): the new pivot is on the view axis at the depth of the picked object
   const dir=this.camera.getWorldDirection(new Vector3()),depth=hit.point.clone().sub(cam).dot(dir);if(depth<=this.minDist*1.01)return;
   const p=cam.clone().addScaledVector(dir,depth);if(p.distanceTo(this.target)<1e-6)return;this.target.copy(p);this.frameOffset.set(0,0,0);this.sph.setFromVector3(cam.clone().sub(p));this.sph.makeSafe();}
  /** Wheel / pinch / Q·E dolly. Each notch (deltaY 100) moves ~12 % of the way to the SURFACE under the cursor
@@ -306,7 +308,8 @@ export class CameraRig{
    if(e.pointerType==='touch'&&this.touches.size===1){const [[id,p]]=[...this.touches.entries()];this.drag={id,mode:'orbit',x:p.x,y:p.y,moved:0};return;}
    if(this.drag?.id===e.pointerId){if(this.drag.mode==='pan'&&this.drag.moved>3)this.ctxGuard=performance.now()+300;this.drag=null;this.release();}};
   on('pointerup',end);on('pointercancel',end);on('lostpointercapture',end); /* alt-tab / OS gesture: never stick to the pointer (A-14) */
-  on('dblclick',e=>{const b=this.o.pick?.(e.clientX,e.clientY);if(b)this.flyTo(b);else{const pt=this.cursorPoint(e.clientX,e.clientY);if(pt)this.glideTo(pt,this.sph.clone(),420);}});
+  // Double-click a picked device/port to fly in; double-click blank space to smoothly fit all (instant escape if zoomed in tight)
+  on('dblclick',e=>{const b=this.o.pick?.(e.clientX,e.clientY);if(b)this.flyTo(b);else this.fitAll();});
   // wheel: zoom to cursor; a trackpad two-finger scroll (horizontal component or fractional pixel deltas without ctrl) pans
   // instead (Sketchfab / Figma convention); ctrl+wheel (= pinch on trackpads) zooms
   on('wheel',e=>{e.preventDefault();const px=e.deltaMode===1?16:1,d=e.deltaY*px,trackpad=!e.ctrlKey&&e.deltaMode===0&&(Math.abs(e.deltaX)>0||(d!==0&&Math.abs(d)<40&&!Number.isInteger(d)));
