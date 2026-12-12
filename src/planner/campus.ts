@@ -286,6 +286,11 @@ export const rootNote=(d:Device,p:number[])=>{const f=flavorOf(d);return f==='eo
 /** Pin one spanning-tree root for every VLAN. EOS (and AOS-CX, below) runs MSTP by default: there `spanning-tree vlan-id N priority` is stored but does
     nothing and `spanning-tree priority` does not exist, so the root is MST instance 0 (`spanning-tree mst 0 priority P`), which
     running-config prints and the engine elects on (checker N2). Elsewhere: the per-VLAN priority plus the bridge default. */
+/** An access switch's way off its management subnet (the gateway owns .1): IOS `ip default-gateway`; EOS, AOS-CX, Junos and FortiSwitch a
+    default static route. UniFi switches get theirs from the controller (compileUnifi). Before, planned access switches had a management
+    address but no gateway, so nothing outside VLAN 99 could reach them (docs/PLAN-mgmt-vlan.md, checker) */
+function mgmtGateway(k:Kit,id:string,gw:string){const f=flavorOf(k.d(id)),n=k.net(id) as NetConfig&{defaultGateway?:string};if(f==='unifi'||f==='none'||f==='webui')return;
+ if(f==='ios'){n.defaultGateway=gw;return;}n.routes=[...(n.routes??[]).filter(r=>!(r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0')),{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:gw}];if(f==='fortios')n.defaultGateway=gw;}
 export function stpRoot(k:Kit,id:string,prio:number,vlans:number[]){const n=k.net(id);
  if(flavorOf(k.d(id))==='eos'){n.mst={instances:{},priority:{'0':prio}};return;}
  /* AOS-CX runs MSTP by default too: its root is the CIST priority (`spanning-tree priority P/4096`); a per-VLAN priority would be a
@@ -319,7 +324,7 @@ export function planSmall(req:PlanRequest):Draft{
  const xs=(i:number)=>shown===1?1100:Math.round(300+i*(1600/(shown-1)));
  for(let i=0;i<shown;i++){
   const id=k.add('switch',`ACC-${i+1}`,xs(i),380,{...mk(access),rack});sw.push(id);
-  const MG=mgVlan(req),n=k.net(id),mg=V(MG)!;n.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));n.svis={[String(MG)]:{ip:mg.sn.host(2+i),mask:mg.sn.mask,description:'management'}};
+  const MG=mgVlan(req),n=k.net(id),mg=V(MG)!;n.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));n.svis={[String(MG)]:{ip:mg.sn.host(2+i),mask:mg.sn.mask,description:'management'}};mgmtGateway(k,id,mg.sn.gw);
   if(i===0){if(shown>1)stpRoot(k,id,24576,vl.map(v=>v.id)); /* one switch: no loop to steer; the build plan pins only 2+ (build.ts edgeRoot) */const l=k.link(fw,id,['cat6-ethernet'],{pa:lanPort,conZ:['RJ45']});k.trunk(id,l.pz,all);k.run('Firewall LAN','ACC-1',l.type,'802.1Q trunk carrying every VLAN to the firewall subinterfaces (router-on-a-stick).');}
   else{
    const links=req.redundancy==='none'?1:2;
@@ -447,7 +452,7 @@ function block(k:Kit,dr:Draft,req:PlanRequest,o:{name:string;gwModel:M;rack:stri
   const x=Math.round(o.x0+w*(i+0.5));
   if(idfRack!==o.rack&&inFloor===1)k.panelPair(idfRack,`${o.ep??''}IDF-${floor}-FO`,x,o.yAcc+60); // fibre enclosure at the top of the IDF rack
   const sw=k.add('switch',`${o.ep??''}ACC-${floor}-${inFloor}`,x,o.yAcc,{...mk(o.accessModel),rack:idfRack});b.access.push(sw);
-  const MG=vl.some(v=>v.id===99)?99:1,an=k.net(sw),mg=V(MG)!;an.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));an.svis={[String(MG)]:{ip:mg.sn.host(11+i),mask:mg.sn.mask,description:'management'}};
+  const MG=vl.some(v=>v.id===99)?99:1,an=k.net(sw),mg=V(MG)!;an.vlans=Object.fromEntries(vl.map(v=>[String(v.id),v.name]));an.svis={[String(MG)]:{ip:mg.sn.host(11+i),mask:mg.sn.mask,description:'management'}};mgmtGateway(k,sw,mg.sn.gw);
   const ups=o.pairs===2?gws:req.redundancy==='none'?[gws[0]]:[gws[0],gws[0]];
   ups.forEach((g,j)=>{
    // riser: access switch → IDF fibre enclosure → backbone fibre → MDF/distribution enclosure → gateway switch

@@ -1117,7 +1117,11 @@ function buildRouting(c:Ctx){
    while(added){added=false;todo.forEach((s,i)=>{if(done.has(i))return;const pfx=netOf(s.prefix,s.mask);const iface=viaIf(list.filter(r=>!(r.prefix===pfx&&r.mask===s.mask&&r.code!=='C')),s.nextHop);if(!iface)return;
     list.push({code:s.prefix==='0.0.0.0'&&s.mask==='0.0.0.0'?'S*':'S',prefix:pfx,mask:s.mask,nextHop:s.nextHop,iface,ad:s.ad??1,metric:0});done.add(i);added=true;});}}
   {const m=mgmtCfg(d);if(m&&!mgmtInVrf(d)&&isIp(m.gateway)&&!isHostDev(d)){const iface=viaIf(list,m.gateway!);if(iface&&!list.some(r=>r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'))list.push({code:'S*',prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:m.gateway,iface,ad:254,metric:0});}} /* management port in the default table (Junos em0/fxp0, EOS Management1, FBOSS eth0): its gateway is the last-resort route */
-  if(d.kind==='switch'&&!isRouterDev(d)&&isIp(d.net?.defaultGateway)){const iface=viaIf(list,d.net!.defaultGateway!);if(iface)list.push({code:'S*',prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:d.net!.defaultGateway!,iface,ad:1,metric:0});}
+  /* a Layer 2 switch's own way off its management subnet: IOS `ip default-gateway`; EOS takes a static default route with routing off
+     (`ip route 0.0.0.0/0 <gw>`, the usual in-band management; docs/PLAN-mgmt-vlan.md). AOS-CX turns routing on with an SVI address when
+     typed (aruba.ts); this covers stored states such as planner boards that carry the route without the flag */
+  {const dg=d.kind==='switch'&&!isRouterDev(d)?(isIp(d.net?.defaultGateway)?d.net!.defaultGateway!:['eos','aruba'].includes(cliFlavor(d))?(d.net?.routes??[]).find(r=>r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'&&isIp(r.nextHop))?.nextHop:undefined):undefined;
+   if(dg){const iface=viaIf(list,dg);if(iface)list.push({code:'S*',prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:dg,iface,ad:1,metric:0});}}
   pre.set(d.id,list);
  }
  // RIP / EIGRP (distance vector) and OSPF external routes (redistribution), on top of connected + static + OSPF internal

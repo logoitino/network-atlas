@@ -22,12 +22,12 @@ function findUplink(b:Board,x:Device,y:Device):{a:{device:string;port:string};b:
 export type BuildStep={id:string;phase:string;priority:number;title:string;why:string;device:string;port?:string;
  cli:{device:string;lines:string[]}[];verify:{device:string;command:string};apply:(b:Board)=>Board;done:boolean;check?:()=>boolean};
 type Nb={peer:Device;port:string;peerPort:string};
-type Block={key:string;idx:number;home:boolean;kind:'svi'|'sub'|'port';gws:Device[];gwPort?:string;vlans:number[];hosts:Device[];sws:Set<string>;trunkPorts:{dev:Device;port:string}[]};
+type Block={key:string;idx:number;home:boolean;kind:'svi'|'sub'|'port';gws:Device[];gwPort?:string;vlans:number[];hosts:Device[];sws:Set<string>;trunkPorts:{dev:Device;port:string}[];/** carries the management VLAN 99 */mgmt?:boolean};
 export type Design={mode:'campus'|'dc'|'none';provider:Device[];edges:Device[];l3:Device[];access:Device[];blocks:Block[];
  p2p:{a:Device;pa:string;b:Device;pb:string;ipA:string;ipB:string;mask?:string}[];wan:{edge:Device;port:string;ip:string;mask:string;gw:string}[];loop:Map<string,string>;
  hostVlan:Map<string,number>;dhcpServer:Map<string,Device>;useOspf:boolean;asn:Map<string,number>;needCable:{edge:Device;to:Device[]}[]};
 
-const VL={data:10,voice:20,guest:30,cameras:40,servers:50};
+const VL={data:10,voice:20,guest:30,cameras:40,servers:50,mgmt:99};
 const n2=(s:string)=>s.split('.').map(Number);const ipAdd=(net:string,k:number)=>{const p=n2(net);const v=((p[0]<<24)>>>0)+(p[1]<<16)+(p[2]<<8)+p[3]+k;return [v>>>24,(v>>>16)&255,(v>>>8)&255,v&255].join('.');};
 const isProvider=(c:Ctx,d:Device)=>(c.b.sites??[]).some(st=>st.id===d.site&&st.kind==='isp')||((d.kind==='router'||d.kind==='firewall'||d.kind==='server'||d.kind==='switch')&&(/\b(internet|isp)\b/i.test(d.name)||(c.ifs.get(d.id)??[]).some(i=>i.ip==='8.8.8.8'||i.ip==='1.1.1.1')));
 const DC_FLAV=new Set(['fboss','nxos','eos']);
@@ -109,6 +109,11 @@ export function inferDesign(b:Board):Design{
  blocks.forEach((k,i)=>{k.idx=i+1;k.hosts=[...new Set(k.hosts)].sort(byName);k.vlans=[...new Set(k.hosts.map(h=>hostVlan.get(h.id)!))].sort((a,b)=>a-b);if(!k.vlans.length)k.vlans=[home?1:VL.data];if(k.kind==='sub'&&k.vlans.length===1&&k.vlans[0]===1)k.kind='port';
   if(dc&&k.kind==='svi')k.vlans=[k.key.endsWith('#oob')?99:VL.data];});
  if(dc)for(const k of blocks)for(const h of k.hosts)hostVlan.set(h.id,k.vlans[0]);
+ /* the management network the planner draws (docs/PLAN-mgmt-vlan.md): a campus block with a CLI-managed access switch or AP carries
+    VLAN 99; its gateway owns 10.<block>.99.1, access switches take .11 upward, APs are managed on native 99. An all-UniFi block keeps
+    the Default network (VLAN 1), as the planner's mgVlan does; so do unmanaged switches */
+ if(!dc)for(const k of blocks){if(k.home||k.kind==='port')continue;const cliMg=(d:Device)=>!['unifi','webui','none','fboss'].includes(flavorOf(d))&&!/unmanaged/i.test(d.name);
+  if(sws.some(s=>k.sws.has(s.id)&&!k.gws.includes(s)&&cliMg(s))||k.hosts.some(h=>h.kind==='ap'&&cliMg(h))){k.mgmt=true;k.vlans=[...new Set([...k.vlans,VL.mgmt])].sort((a,z)=>a-z);}}
  // ---- point-to-point routed links, WAN, loopbacks
  const p2p:Design['p2p']=[];let t=0;const tBase=dc?'10.200.0.0':'10.255.0.0';const linkSeen=new Set<string>();
  const taken=new Set<string>();for(const d of b.devices)if(P.has(d.id))for(const f of Object.values(d.net?.ifaces??{}))if(f.ip&&f.mask){const nt=n2(f.ip).map((x,i)=>x&n2(f.mask!)[i]).join('.');for(let k=0;k<2**(32-len(f.mask));k++)taken.add(ipAdd(nt,k));}
@@ -251,6 +256,8 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
   for(const n of nb.get(s.id)??[]){const pd=n.peer;
    if(isHostDev(pd)&&!prov.has(pd.id)){const v=D.hostVlan.get(pd.id)!;
     if(pd.kind==='phone'){if(fl(s)==='aruba'&&!homeL){prof[n.port]={mode:'trunk',allowed:[dataV,VL.voice]};extra[n.port]={voiceVlan:VL.voice,nativeVlan:dataV};}else{prof[n.port]={mode:'access',vlan:dataV};if(!homeL)extra[n.port]={voiceVlan:VL.voice};}}
+    /* management block: the AP is managed on native VLAN 99 (its own lease) and the SSID VLANs ride tagged, as the planner cables it */
+    else if(pd.kind==='ap'&&ks.some(k=>k.mgmt&&k.hosts.includes(pd))){prof[n.port]={mode:'trunk',allowed:[dataV,...(vl.includes(VL.guest)?[VL.guest]:[]),VL.mgmt]};extra[n.port]={nativeVlan:VL.mgmt};}
     else if(pd.kind==='ap'&&vl.includes(homeL?30:VL.guest)){prof[n.port]={mode:'trunk',allowed:[dataV,homeL?30:VL.guest]};extra[n.port]={nativeVlan:dataV};}
     else prof[n.port]={mode:'access',vlan:pd.kind==='ap'?dataV:v};continue;}
    const isTrunk=ks.some(k=>k.trunkPorts.some(t=>t.dev.id===s.id&&t.port===n.port))||(pd.kind==='switch'&&ks.some(k=>k.sws.has(pd.id)));
@@ -309,7 +316,7 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
      else{const i=ifc(x,k.gwPort!);i.ip=gwIp(k,k.vlans[0]);i.mask=M24;}})});}}
  // 6 · DHCP pools on each DHCP server
  const pools=new Map<string,{srv:Device;list:DhcpPool[]}>(),poolIf=new Map<string,string>();for(const k of D.blocks){const srv=D.dhcpServer.get(k.key);if(!srv)continue;const e=pools.get(srv.id)??{srv,list:[]};
-  for(const v of k.vlans){if(v===VL.servers)continue;const name=`${k.home?(v===1?'HOME':'GUEST'):`B${k.idx}-${({10:'DATA',20:'VOICE',30:'GUEST',40:'CAMERAS'} as Record<number,string>)[v]??v}`}`;poolIf.set(subnetOf(k,v),k.kind==='sub'&&!(k.home&&v===1)?(fl(srv)==='fortios'?`vlan${v}`:`${ifName(srv,k.gwPort!)}.${v}`):k.gwPort?ifName(srv,k.gwPort):fl(srv)==='junos'?`irb.${v}`:`Vlan${v}`);e.list.push({name,network:subnetOf(k,v),mask:M24,gateway:gwIp(k,v),dns:'8.8.8.8',excluded:[`${ipAdd(subnetOf(k,v),1)}-${ipAdd(subnetOf(k,v),20)}`]} as DhcpPool);}
+  for(const v of k.vlans){if(v===VL.servers||(v===VL.mgmt&&!k.hosts.some(h=>h.kind==='ap')))continue; /* VLAN 99 leases only to APs; switches there are static */const name=`${k.home?(v===1?'HOME':'GUEST'):`B${k.idx}-${({10:'DATA',20:'VOICE',30:'GUEST',40:'CAMERAS',99:'MGMT'} as Record<number,string>)[v]??v}`}`;poolIf.set(subnetOf(k,v),k.kind==='sub'&&!(k.home&&v===1)?(fl(srv)==='fortios'?`vlan${v}`:`${ifName(srv,k.gwPort!)}.${v}`):k.gwPort?ifName(srv,k.gwPort):fl(srv)==='junos'?`irb.${v}`:`Vlan${v}`);e.list.push({name,network:subnetOf(k,v),mask:M24,gateway:gwIp(k,v),dns:'8.8.8.8',excluded:[`${ipAdd(subnetOf(k,v),1)}-${ipAdd(subnetOf(k,v),20)}`]} as DhcpPool);}
   pools.set(srv.id,e);}
  for(const {srv,list} of pools.values())if(list.length)step({check:()=>list.every(p=>(dv(srv.id).net?.dhcpPools??[]).some(q=>q.network===p.network)),id:`build:dhcp:${srv.id}`,phase:'dhcp',priority:86,device:srv.id,title:`DHCP on ${srv.name}: ${list.length} pool${list.length>1?'s':''} (${list.map(p=>p.name).join(', ')})`,
   why:`Hosts, phones and APs lease their address, gateway and DNS (8.8.8.8) automatically; .1–.20 are excluded for gateways and static gear.${D.blocks.some(k=>D.dhcpServer.get(k.key)===srv&&!k.gws.includes(srv))?' Remote VLANs reach this server through the gateways\' ip helper-address relay.':''}`,
@@ -338,7 +345,7 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
   for(const cl of full.devices){const w=cl.net?.wifi;if(!w||(w.ap&&w.ap!==ap.id&&w.ap!==ap.name))continue;const v=D.hostVlan.get(cl.id)??(isGuest(cl)&&guest?guest:dataV);if(!want.has(w.ssid))want.set(w.ssid,{name:w.ssid,vlan:v,security:'wpa2',psk:w.psk??'Ch@ngeMe-Lab1'});}
   const ssids=want.size?[...want.values()]:[{name:k.home?'HOME':'CORP',vlan:dataV,security:'wpa2' as const,psk:'Ch@ngeMe-Lab1'},...(guest?[{name:'GUEST',vlan:guest,security:'wpa2' as const,psk:'Guest-Wifi-2026'}]:[])];
   step({check:()=>ssids.every(x=>(dv(ap.id).net?.ssids??[]).some(q=>q.name===x.name&&q.vlan===x.vlan)),id:`build:wifi:${ap.id}`,phase:'wifi',priority:80,device:ap.id,title:`Wi-Fi on ${ap.name}: SSID ${ssids.map(s=>`${s.name}→VLAN ${s.vlan}`).join(', ')} (WPA2)`,
-   why:`Each SSID maps to a VLAN so wireless users land in the right subnet${guest?'; the guest SSID is isolated by the guest VLAN ACL':''}. The AP itself leases its management address by DHCP.`,
+   why:`Each SSID maps to a VLAN so wireless users land in the right subnet${guest?'; the guest SSID is isolated by the guest VLAN ACL':''}. ${D.blocks.some(k=>k.mgmt&&k.hosts.includes(ap))?'The AP itself leases its management address on VLAN 99, its port\'s native VLAN.':'The AP itself leases its management address by DHCP.'}`,
    cli:[{device:ap.id,lines:['ip address dhcp',...ssids.map(s=>`wlan ${s.name} ${s.vlan} wpa2 ${s.psk}`)]}],verify:{device:ap.id,command:'show wlan summary'},
    apply:edit([ap.id],g=>{const n=net(g(ap.id));n.ssids=ssids;n.host={...(n.host??{}),mode:'dhcp'} as NetConfig['host'];})});}
  // 9 · hosts: DHCP (servers static in their subnet)
@@ -351,6 +358,18 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
    why:'Servers keep fixed addresses (DNS records, firewall rules and monitoring point at them); .11 upward stays outside the DHCP range.',
    cli:srvs.map((h,i)=>({device:h.id,lines:[`ip addr add ${ipAdd(subnetOf(k,sv),11+i)}/24 dev ${hostNicName(full,h)}`,`ip route add default via ${gwIp(k,sv)}`]})),verify:{device:srvs[0].id,command:`ping -c 3 ${gwIp(k,sv)}`},
    apply:edit(srvs.map(h=>h.id),g=>{srvs.forEach((h,i)=>{const n=net(g(h.id));n.host={mode:'static',ip:ipAdd(subnetOf(k,sv),11+i),mask:M24,gateway:gwIp(k,sv)};});})});}
+ // 9b · management addresses: every CLI-managed access switch in a management block gets VLAN 99 .11 upward and a default route to .1
+ for(const m of mgmtAddrs(D)){const s=m.sw,f=fl(s);
+  const lines=[...mgmtSviCli(s,m.ip),...(f==='ios'?[`ip default-gateway ${m.gw}`]:routeCli(s,'0.0.0.0','0.0.0.0',m.gw))];
+  step({check:()=>{const x=dv(s.id),sv=x.net?.svis?.[String(VL.mgmt)];return sv?.ip===m.ip&&(f==='ios'?x.net?.defaultGateway===m.gw:(x.net?.routes??[]).some(r=>r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'&&r.nextHop===m.gw));},
+   id:`build:mgmtip:${s.id}`,phase:'mgmt',priority:87,device:s.id,title:`Management address on ${s.name}: VLAN 99 ${m.ip}/24`,
+   why:`The switch needs an address of its own to be reached for SSH, SNMP and syslog once it is in the rack. It lives in the management VLAN (99), away from user traffic, with ${m.gw} (the block gateway) as its way to every other subnet, so a management station anywhere can reach it.`,
+   cli:[{device:s.id,lines:cfgWrap(s,lines)}],verify:{device:s.id,command:`ping ${m.gw}`},
+   apply:edit([s.id],g=>{const n=net(g(s.id));n.svis??={};n.svis[String(VL.mgmt)]={...(n.svis[String(VL.mgmt)]??{}),ip:m.ip,mask:M24}; /* VLAN 99 itself comes from the L2 step; AOS-CX and FortiSwitch create it with the SVI when it is missing, as their CLIs do */
+    if(f==='aruba'||f==='fortios'){n.vlans??={};n.vlans[String(VL.mgmt)]??=(f==='aruba'?'VLAN0099':'VLAN99');}
+    if(f==='ios')n.defaultGateway=m.gw;else n.routes=[...(n.routes??[]).filter(r=>!(r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0')),{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:m.gw}];
+    if(f==='fortios')n.defaultGateway=m.gw; /* firewall.ts mirrors a FortiSwitch's default route into defaultGateway */
+    if(f==='aruba'||f==='junos')n.ipRouting=true;})});} /* an AOS-CX / Junos SVI address turns routing on in aruba.ts / junos.ts (checker B1) */
  // 10 · secure management (SSH only) on every managed network device
  for(const d of b.devices.filter(x=>(x.kind==='switch'||x.kind==='router'||x.kind==='firewall')&&!prov.has(x.id)&&['ios','nxos','eos','junos','aruba','fortios','panos'].includes(fl(x))))
   step({check:()=>{const n=dv(d.id).net;return !!n&&(n.users??[]).length>0&&((n.vty?.transport??[]).includes('ssh')||!!n.services?.ssh?.enabled);},id:`build:mgmt:${d.id}`,phase:'mgmt',priority:65,device:d.id,title:`SSH-only management on ${d.name}`,
@@ -361,9 +380,17 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
  return {design:D,steps,active};
 }
 
+/** Management addresses in VLAN 99 (docs/PLAN-mgmt-vlan.md): per management block, its CLI-managed access switches by id take .11-.20,
+    then .4-.10 (all inside the DHCP pools' .1-.20 exclusion; the gateways hold .1-.3); a block with more than 17 gets none past that. */
+function mgmtAddrs(D:Design):{sw:Device;ip:string;gw:string}[]{const out:{sw:Device;ip:string;gw:string}[]=[];
+ for(const k of D.blocks){if(!k.mgmt)continue;const list=D.access.filter(s=>k.sws.has(s.id)&&!k.gws.includes(s)&&!['gui','fboss'].includes(fl(s))&&flavorOf(s)!=='none'&&!/unmanaged/i.test(s.name)).sort(byName);
+  list.forEach((s,i)=>{const h=i<10?11+i:i<17?4+i-10:0;if(h)out.push({sw:s,ip:ipAdd(subnetOf(k,VL.mgmt),h),gw:gwIp(k,VL.mgmt)});});}
+ return out;}
+/** a management SVI on a Layer 2 switch (no FHRP, no routing): FortiSwitchOS puts it on the internal switch interface */
+function mgmtSviCli(d:Device,ip:string):string[]{if(fl(d)==='fortios')return ['config system interface',' edit "mgmt99"','  set vlanid 99','  set interface "internal"',`  set ip ${ip} 255.255.255.0`,'  set allowaccess ping https ssh',' next','end'];return sviCli(d,VL.mgmt,ip);}
 /** The plan only drives the advisor while the board's addressing is a subset of the design (factory-fresh or built by the plan). */
 function consistent(b:Board,D:Design):boolean{const ok=new Set<string>();const P=new Set(D.provider.map(d=>d.id));
- for(const w of D.wan)ok.add(w.ip);for(const l of D.p2p){ok.add(l.ipA);ok.add(l.ipB);}for(const v of D.loop.values())ok.add(v);
+ for(const w of D.wan)ok.add(w.ip);for(const l of D.p2p){ok.add(l.ipA);ok.add(l.ipB);}for(const v of D.loop.values())ok.add(v);for(const m of mgmtAddrs(D))ok.add(m.ip);
  for(const k of D.blocks)for(const v of k.vlans){ok.add(gwIp(k,v));k.gws.forEach((_,i)=>ok.add(memberIp(k,v,i)));for(let h=11;h<11+k.hosts.length;h++)ok.add(ipAdd(subnetOf(k,v),h));}
  for(const d of b.devices){if(P.has(d.id))continue;const n=d.net;if(!n)continue;
   if(n.host?.mode==='static'&&n.host.ip&&!ok.has(n.host.ip))return false;
