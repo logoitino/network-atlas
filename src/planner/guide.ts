@@ -458,7 +458,16 @@ function buildGuideIn(target:Board,probes:{label:string;from:string;ip?:string;t
    const to=[...new Set(own.map(c=>isOnt(c.to.device)?'ONT':shortName(c.to.device)))].join(', ');
    const pon=own.some(c=>isOnt(c.to.device)||isOnt(c.from.device)||/GPON|\bPON\b/i.test(String(c.type))),fibre=!pon&&own.some(c=>!/ethernet|\bcat ?\d|copper|dac|twinax/i.test(String(c.type)));
    /* PON (an ONT or a GPON drop): OLT / ONT wording; other fibre: a fibre handoff into your optic; copper: a handoff */
-   if(fibre)S.push({phase:'cable',apply:onMap,check:chk,device:mine?.id,title:`ISP fiber handoff to the ${to} (your ISP installs it)`,why:'The provider brings its fibre circuit to your edge\'s optic on the port below; you never cable or configure their side.',
+   /* a fibre that lands on a passive patch panel (a colo meet-me room) ends at the demarcation point, not at an optic of yours: the
+      colo's cross-connect carries it on to your cage (HANDOFF 8b, colo-mmr MMR-PANEL) */
+   const panel=fibre&&own.some(c=>[c.from.device,c.to.device].some(n=>devByName.get(n)?.kind==='patch'));
+   /* the optics command of the edge router behind the panel (colo-mmr: Junos), found through the cross-connect */
+   const edgeOs=()=>{const seen=new Set<string>();let q=own.map(c=>[c.from.device,c.to.device].find(x=>devByName.get(x)?.kind==='patch')!).filter(Boolean);
+    while(q.length){const n=q.shift()!;if(seen.has(n))continue;seen.add(n);for(const c of cab)for(const [a,z] of [[c.from.device,c.to.device],[c.to.device,c.from.device]])if(a===n){const x=devByName.get(z);if(!x||providerOwned(x))continue;if(x.kind==='patch')q.push(z);else if(x.kind==='router'||x.kind==='firewall')return flavorOf(x);}}};
+   const optics=((f?:string)=>f==='junos'?'show interfaces diagnostics optics':f==='eos'||f==='nxos'?'show interfaces transceiver':f==='fortios'?'get system interface transceiver':'show interfaces transceiver')(panel?edgeOs():undefined);
+   if(panel)S.push({phase:'cable',apply:onMap,check:chk,device:mine?.id,title:`${sd} fiber to the ${to} (the carrier installs it)`,why:'The carrier brings its fibre to its port on the demarcation panel; from there the cross-connect runs to your cage. You never cable or configure the carrier\'s side.',
+    ui:own.map(c=>`${c.id}: carrier fiber → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),verify:`Check the cross-connect at the panel: the right panel port for this carrier, then link up and the receive level in range on your edge router's optic (${optics}).`});
+   else if(fibre)S.push({phase:'cable',apply:onMap,check:chk,device:mine?.id,title:`ISP fiber handoff to the ${to} (your ISP installs it)`,why:'The provider brings its fibre circuit to your edge\'s optic on the port below; you never cable or configure their side.',
     ui:own.map(c=>`${c.id}: ISP fiber → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),verify:'Link up at both ends and the optic\'s receive level in range (show interfaces transceiver, or the port card).'});
    else if(pon)S.push({phase:'cable',apply:onMap,check:chk,device:mine?.id,title:`ISP fiber drop to the ${to} (your ISP installs it)`,why:'The provider runs the fiber from its OLT to the ONT\'s PON port; you never cable or configure their side.',
     ui:own.map(c=>`${c.id}: ISP fiber → ${c.to.device} ${pn(c.to.device,c.to.port)} · ${c.type} · ${c.length_m} m`),verify:'The ONT\'s PON light is solid green (signal from the ISP); its LAN light turns green once your router is plugged in.'});

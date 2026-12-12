@@ -277,17 +277,22 @@ export function planHome(req:PlanRequest):Draft{
 /* ======================================================================== SMALL BUSINESS */
 /** The root line(s) for the config notes, in the root switch's own OS (24576 / 28672: the app's one pair, docs/PLAN-stp-priorities.md).
     EOS and AOS-CX run MSTP by default (one root for every VLAN); Junos takes the RSTP bridge priority, as the build plan types it. */
-const rootNote=(d:Device,p:number[])=>{const f=flavorOf(d);return f==='eos'?`spanning-tree mst 0 priority ${p.join(' / ')} (EOS runs MSTP by default: one root for every VLAN)`
+export const rootNote=(d:Device,p:number[])=>{const f=flavorOf(d);return f==='eos'?`spanning-tree mst 0 priority ${p.join(' / ')} (EOS runs MSTP by default: one root for every VLAN)`
  :f==='aruba'?`spanning-tree priority ${p.map(x=>x/4096).join(' / ')} (× 4096 = ${p.join(' / ')}; AOS-CX runs MSTP by default: one root for every VLAN)`
- :f==='junos'?`set protocols rstp bridge-priority ${p.map(x=>`${x/1024}k`).join(' / ')}`:`spanning-tree vlan 1-4094 priority ${p.join(' / ')}`;};
+ :f==='junos'?`set protocols rstp bridge-priority ${p.map(x=>`${x/1024}k`).join(' / ')}`
+ /* FortiSwitch (standalone FortiSwitchOS) roots MST instance 0, every VLAN; UniFi sets it per switch in the UniFi Network app (HANDOFF 8b) */
+ :f==='fortios'?`config switch stp instance › edit "0" › set priority ${p.join(' / ')} (FortiSwitch runs MSTP: instance 0 covers every VLAN)`
+ :f==='unifi'?`UniFi Network › Devices › the switch › Settings › Spanning Tree › Priority ${p.join(' / ')}`:`spanning-tree vlan 1-4094 priority ${p.join(' / ')}`;};
 /** Pin one spanning-tree root for every VLAN. EOS (and AOS-CX, below) runs MSTP by default: there `spanning-tree vlan-id N priority` is stored but does
     nothing and `spanning-tree priority` does not exist, so the root is MST instance 0 (`spanning-tree mst 0 priority P`), which
     running-config prints and the engine elects on (checker N2). Elsewhere: the per-VLAN priority plus the bridge default. */
-function stpRoot(k:Kit,id:string,prio:number,vlans:number[]){const n=k.net(id);
+export function stpRoot(k:Kit,id:string,prio:number,vlans:number[]){const n=k.net(id);
  if(flavorOf(k.d(id))==='eos'){n.mst={instances:{},priority:{'0':prio}};return;}
  /* AOS-CX runs MSTP by default too: its root is the CIST priority (`spanning-tree priority P/4096`); a per-VLAN priority would be a
     taught line that does nothing (task 7 checker) */
  if(flavorOf(k.d(id))==='aruba'){n.stp={priority:prio};return;}
+ /* FortiSwitch and UniFi set one bridge priority for the switch (FortiSwitchOS MST instance 0; the UniFi switch setting), as the build plan types it */
+ if(['fortios','unifi'].includes(flavorOf(k.d(id)))){n.stp={priority:prio};return;}
  n.stp={priority:prio};n.stpVlan=Object.fromEntries([1,...vlans].map(v=>[String(v),prio]));}
 export function planSmall(req:PlanRequest):Draft{
  const k=new Kit(),dr=draft(k),m=campusModels(req),d=demand(req);

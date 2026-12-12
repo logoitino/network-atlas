@@ -154,7 +154,7 @@ export function planFullBuild(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
   n.svis=Object.fromEntries(userVlans.map(v=>{const fe=fhrpEntry(k.d(sw),v,{ip:`${net(v)}.1`,active:first});
    return [String(v),{ip:`${net(v)}.${first?2:3}`,mask:M24,description:`${VN[v]} gateway`,standby:{[fe.key]:fe.value}}];}));
   // VLAN 60 is trunked but has no SVI here: the firewall is the DMZ gateway, which is the point of a DMZ
-  n.stpVlan=Object.fromEntries(allVlans.map(v=>[String(v),first?24576:28672]));
+  n.stpVlan=Object.fromEntries([1,...allVlans].map(v=>[String(v),first?24576:28672])); /* VLAN 1 too: it still runs on every trunk (HANDOFF 8b) */
  }
  typeConfig(k,d1,[
   ...allVlans.flatMap(v=>[`vlan ${v}`,`name ${VN[v]}`,'exit']),

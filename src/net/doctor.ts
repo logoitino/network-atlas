@@ -31,7 +31,7 @@ import {simulateTraffic,type Flow} from './traffic.ts';
 import {isIp,ip2n,n2ip,netOf,sameNet,maskLen,wildcardMatch,broadcastOf} from './ip.ts';
 
 export type Finding={id:string;severity:'error'|'warning'|'tip';area:'physical'|'l2'|'l3'|'services'|'security'|'design'|'power';title:string;detail:string;devices:string[];port?:{device:string;port:string};cable?:string;learn?:string;
- fix?:{label:string;apply:(b:Board)=>Board;cli?:{device:string;lines:string[]}[]}};
+ fix?:{label:string;apply:(b:Board)=>Board;cli?:{device:string;lines:string[]}[];/** the device a GUI-only fix is done on (no CLI to name it) */device?:string}};
 export type Diagnosis={findings:Finding[];score:number;summary:string};
 
 const clone=(b:Board):Board=>JSON.parse(JSON.stringify(b));
@@ -458,6 +458,13 @@ export function stpRootFix(core:Device,vl:number[]){
   if(stpIsMst(core)){const insts=[...new Set(vl.map(v=>mstInstance(core,v)))].sort((x,y)=>x-y);
    return cfg(insts.map(i=>i===0?`spanning-tree priority ${m}`:`spanning-tree instance ${i} priority ${m}`),n=>{for(const i of insts)if(i===0)n.stp={...(n.stp??{}),priority:P};else n.mst={instances:{},...(n.mst??{}),priority:{...(n.mst?.priority??{}),[String(i)]:P}};});}
   return cfg([`spanning-tree vlan ${vl.join(',')} priority ${m}`],n=>{n.stpVlan={...(n.stpVlan??{}),...Object.fromEntries(vl.map(v=>[String(v),P]))};});}
+ /* FortiSwitchOS roots MST instance 0 (every VLAN); Junos RSTP takes one bridge priority. Both store the switch priority, as the
+    build plan's root step does (HANDOFF 8b; before, both were offered the IOS per-VLAN line, which neither OS has) */
+ /* UniFi: a Settings step in the UniFi Network app (no CLI to type), storing the switch priority like the build plan's root step */
+ if(flavorOf(core)==='unifi')return {label:`Devices › ${core.name} › Settings › Spanning Tree › Priority 24576`,apply:edit(core.id,d=>{const n=netOf_(d);n.stp={...(n.stp??{}),priority:24576};}),device:core.id};
+ if(flavorOf(core)==='fortios'||flavorOf(core)==='junos'){const fos=flavorOf(core)==='fortios';
+  const lines=fos?['config switch stp instance',' edit "0"','  set priority 24576',' next','end']:['configure','set protocols rstp bridge-priority 24k','commit and-quit'];
+  return {label:`${fos?'config switch stp instance › edit "0" › set priority 24576':'set protocols rstp bridge-priority 24k'} on ${core.name}`,apply:edit(core.id,d=>{const n=netOf_(d);n.stp={...(n.stp??{}),priority:24576,...(fos?{}:{mode:'rapid-pvst' as const})};}),cli:[{device:core.id,lines}]};} /* junos.ts stores the mode with the priority */
  if(stpIsMst(core)){const insts=[...new Set(vl.map(v=>mstInstance(core,v)))].sort((x,y)=>x-y),cmd=`spanning-tree mst ${insts.join(',')} priority 24576`;
   return {label:`${cmd} on ${core.name}`,apply:edit(core.id,d=>{const n=netOf_(d);n.mst={instances:{},...(n.mst??{}),priority:{...(n.mst?.priority??{}),...Object.fromEntries(insts.map(i=>[String(i),24576]))}};}),cli:[{device:core.id,lines:['configure terminal',cmd,'end']}]};}
  const cmd=`spanning-tree ${flavorOf(core)==='eos'?'vlan-id':'vlan'} ${vl.join(',')} priority 24576`;

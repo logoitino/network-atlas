@@ -135,6 +135,8 @@ export function planCapstone(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
   ...hqVlans.flatMap(v=>[`ip dhcp excluded-address ${hqNet(v)}.1 ${hqNet(v)}.9`,`ip dhcp pool ${VN[v]}`,`network ${hqNet(v)}.0 ${M24}`,`default-router ${hqNet(v)}.1`,'dns-server 8.8.8.8','exit']),
   'ip access-list extended GUEST-IN',`permit ip any host ${hqNet(VL.GUEST)}.1`,'deny ip any 10.0.0.0 0.255.255.255','permit ip any any','exit',
   ...hqVlans.flatMap(v=>[`interface Vlan${v}`,`description ${VN[v]} gateway`,`ip address ${hqNet(v)}.1 ${M24}`,...(v===VL.VIDEO?['ip pim sparse-mode','ip igmp version 2']:[]),...(v===VL.GUEST?['ip access-group GUEST-IN in']:[]),'no shutdown','exit']),
+  /* the core is the HQ gateway, so it is the spanning-tree root too (the build plan pins it; HANDOFF 8b) */
+  `spanning-tree vlan 1,${hqVlans.join(',')} priority 24576`,
   `interface ${ifName(k,core,ca.pa)}`,'description trunk to HQ-ACC-1','switchport mode trunk',`switchport trunk allowed vlan ${hqVlans.join(',')}`,'no shutdown','exit',
   `interface ${ifName(k,core,cr.pz)}`,'description RADIUS-1','switchport mode access',`switchport access vlan ${VL.MGMT}`,'no shutdown','exit',
   ...[[e1c.pz,'10.0.1.2','to HQ-EDGE-1'],[e2c.pz,'10.0.2.2','to HQ-EDGE-2'],[cw.pa,'10.0.3.1','to HQ-WAN-1 (L3VPN)'],[dci.pa,'10.0.4.1','dark fibre to the data centre']].flatMap(([p,ip,desc])=>
@@ -265,7 +267,7 @@ export function planCapstone(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
   'In the data centre the two leaves share one anycast gateway and every server bonds a link to each: a leaf, a cable or a NIC can fail with no outage, and VXLAN with EVPN stretches the server VLAN across the pair.');
  dr.config.push(
   'HQ edge: NAT list, `route-map ISP-A-IN` with local-preference 200 inbound on HQ-EDGE-1, `route-map ISP-B-OUT` with `set as-path prepend` and `set metric 200` outbound on HQ-EDGE-2, iBGP between the two with next-hop-self, OSPF with `default-information originate always` into the campus.',
-  'HQ core: SVIs and DHCP pools for VLANs 10/20/30/99/900, `ip pim rp-address 10.255.0.21` with the RP on its own loopback, PIM on the video VLAN and the dark fibre, and `ip access-group GUEST-IN in` on the guest VLAN.',
+  'HQ core: SVIs and DHCP pools for VLANs 10/20/30/99/900, `spanning-tree vlan 1,10,20,30,99,900 priority 24576` (the gateway is the root), `ip pim rp-address 10.255.0.21` with the RP on its own loopback, PIM on the video VLAN and the dark fibre, and `ip access-group GUEST-IN in` on the guest VLAN.',
   'HQ access: `aaa new-model`, the RADIUS server and group, `dot1x system-auth-control`, and per-port `authentication order dot1x mab` with the guest VLAN on failure.',
   'Provider: `vrf definition CORP` with RD/RT 65000:10 on both PEs, `mpls ip` on the core links, `mpls ldp router-id Loopback0 force`, MP-BGP `address-family vpnv4`, and an `address-family ipv4 vrf CORP` neighbour per site.',
   'Data centre: eBGP leaf↔spine↔border, Loopback1 VTEPs with VXLAN VNI 10010 and EVPN between them, one anycast gateway address on both leaves, and `active-backup` bonds on the servers.');

@@ -17,6 +17,8 @@ const OK=new Set([24576,28672]);
 const TIERS=['small-business','commercial','enterprise'] as const,VENDORS=['cisco','arista','juniper','aruba'] as const;
 /** the bridge priority a taught line sets, in 802.1D units */
 function prioOf(d:Device,line:string):number|undefined{let m=line.match(/bridge-priority (\d+)k\b/);if(m)return +m[1]*1024;
+ m=line.match(/Spanning Tree › Priority (\d+)$/);if(m)return +m[1]; /* UniFi: the switch's Settings step (HANDOFF 8b) */
+ if(flavorOf(d)==='fortios'){m=line.match(/^\s*set priority (\d+)$/);return m?+m[1]:undefined;} /* FortiSwitchOS: config switch stp instance / edit "0" */
  m=line.match(/(?:^|\s)priority (\d+)$/);if(!m||!/spanning-tree|stp/.test(line))return undefined;return flavorOf(d)==='aruba'?+m[1]*4096:+m[1];}
 
 test('planner: every pinned root/backup in every tier and vendor is 24576 or 28672',()=>{
@@ -59,12 +61,7 @@ test('Studio suggestion and the spanning-tree lesson recommend 24576 / 28672',()
 /* Small-business gap (found by the checker, 2026-12-11): the planner pins ACC-1 (the switch behind the firewall) at 24576, but
    the build plan typed no root for it, so a from-scratch build left it at 32768 and it won only by MAC. A from-scratch build must
    pin exactly the switches the plan pins, in both directions (no root missing, none extra), apart from the named gaps below. */
-const KNOWN:Record<string,string[]>={
- // HANDOFF 8b: the build routes the DC-DIST pair link (/31s), so each DC-DIST roots its own VLAN 50; the planner bridges it (DC-DIST-2 backup)
- ...Object.fromEntries(['cisco','arista','juniper','aruba','unifi','mixed'].map(v=>[`enterprise/${v}`,['DC-DIST-2']])),
- // HANDOFF 8b: UniFi / FortiSwitch: the build types no STP root line on them (the planner still pins one)
- ...Object.fromEntries(['small-business/unifi','small-business/mixed','sb3/unifi','sb8/unifi','sb8/mixed','sb60/unifi','sb120/unifi'].map(k=>[k,['ACC-1']])),
- 'commercial/unifi':['CORE-1','CORE-2'],
+const KNOWN:Record<string,string[]>={ /* none left: UniFi / FortiSwitch type their root and the DC-DIST pair is bridged since HANDOFF 8b */
 };
 test('build plan reproduces the planned roots both ways: a from-scratch build pins the same switches as the plan, none missing or extra',()=>{
  const boards:[string,(u:boolean)=>Any][]=[];
@@ -79,7 +76,7 @@ test('build plan reproduces the planned roots both ways: a from-scratch build pi
  assert.deepEqual(bad,[]);
 });
 
-test('checker round 1: a build step that stores a root types one (FortiSwitch / UniFi get neither); an edge root keeps its block\'s STP mode',async()=>{
+test('checker round 1: a build step that stores a root types one (FortiSwitch / UniFi type theirs since HANDOFF 8b); an edge root keeps its block\'s STP mode',async()=>{
  const {planScenario}=await import('../src/planner/index.ts');
  for(const [label,b0] of [['sb/unifi',planNetwork({...defaultRequest('small-business'),vendor:'unifi'} as never,{unconfigured:true}).board],['sb/mixed',planNetwork({...defaultRequest('small-business'),vendor:'mixed'} as never,{unconfigured:true}).board],['sb/cisco',planNetwork({...defaultRequest('small-business'),vendor:'cisco'} as never,{unconfigured:true}).board],['app-hosting',planScenario('app-hosting' as never,{},{unconfigured:true}).board]] as const){
   for(const st of buildPlan(b0).steps.filter(s=>/^build:l2:/.test(s.id))){const d=b0.devices.find(x=>x.id===st.device)!;const after=st.apply!(b0).devices.find(x=>x.id===d.id)!;

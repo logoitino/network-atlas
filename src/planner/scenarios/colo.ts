@@ -8,6 +8,7 @@
    CAGE-LEAF-2, CAGE-SRV-1, CAGE-SRV-2. */
 import type {PlanRequest} from '../types.ts';
 import {Kit} from '../kit.ts';
+import {stpRoot,rootNote} from '../campus.ts';
 import {draft,mk,routed,addRoute,natAcl,subnet,resetP2p,type Draft,type M} from './common.ts';
 
 const OUR_AS=65510,C1_AS=64501,C2_AS=64502;
@@ -95,6 +96,7 @@ export function planColoMmr(req:PlanRequest):Draft{
  void inside;
  // the leaf pair is one layer-2 fabric: the peer link trunks both VLANs so either leaf can deliver to a server
  {const pl=k.link(leaves[0],leaves[1],['qsfp28-dac','os2-lc-lc'],{conA:['QSFP28'],conZ:['QSFP28']});k.trunk(leaves[0],pl.pa,[10,99]);k.trunk(leaves[1],pl.pz,[10,99]);
+  leaves.forEach((id,i)=>stpRoot(k,id,i?28672:24576,[10,99])); /* root CAGE-LEAF-1, backup CAGE-LEAF-2: both cabled to the firewall, as the build plan pins them (HANDOFF 8b) */
   k.run('CAGE-LEAF-1','CAGE-LEAF-2','qsfp28-dac','100G peer link trunking the cage VLANs: the pair acts as one switch, so a reply that arrives on either leaf reaches the server.');}
  const servers=[1,2].map(n=>{
   const id=k.add('server',`CAGE-SRV-${n}`,1150+n*200,700,{...mk(SRVM),rack:cage,vlan:10,net:{host:{mode:'static',ip:SRV.host(10+n),mask:SRV.mask,gateway:SRV.gw},services:{http:{enabled:true,https:true}}}});
@@ -124,7 +126,7 @@ export function planColoMmr(req:PlanRequest):Draft{
  dr.config.push(
   `Edge routers: the cross-connect address from the carrier's /30, eBGP to the carrier AS, `+`network ${PI.cidr} announced, a default route from the carrier, and a lower distance on edge 1.`,
   'Firewall: outside interfaces to both edges, inside interfaces to both leaves, NAT for the management network, and the policy for what the servers publish.',
-  'Leaves: server VLAN with a VRRP gateway, management VLAN, default route to the firewall.');
+  `Leaves: server VLAN with a VRRP gateway, management VLAN, ${rootNote(k.d(leaves[0]),[24576,28672])} on CAGE-LEAF-1 / CAGE-LEAF-2, default route to the firewall.`);
  dr.warnings.push(
   'The LOA/CFA cross-connect paperwork (letter of authority, connection facility assignment, demarc port ids) is documentation here: those records are not modelled.',
   'BGP communities, prefix filtering and full-table behaviour are summarised: the carriers announce a default, not the internet table.');

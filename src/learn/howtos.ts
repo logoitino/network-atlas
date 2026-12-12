@@ -64,7 +64,7 @@ export const HOWTO_META:HowToMeta[]=[
   routing:'The edge firewall publishes the site with destination NAT; the two web servers announce the same address with BGP so the leaves load-share (ECMP); app and database tiers route through the internal firewall.',
   security:'Internet → web on 443 only; web → app on 8443; app → database on 5432; everyone → DNS/NTP; SSH only from the bastion; everything else denied and logged; firewall HA.',
   faults:[{title:'DNAT without a security rule',symptom:'The VIP answers ping from inside but the internet times out.',fix:'Add the allow rule for the post-NAT destination zone.',layer:3},
-   {title:'MLAG peer link down',symptom:'Half the servers lose their gateway.',fix:'Restore the peer link; check the MLAG domain on both leaves.',layer:2},
+   {title:'Leaf peer link down',symptom:'Half the servers lose their gateway.',fix:'Restore the LEAF-1↔LEAF-2 trunk: the tier VLANs and the VRRP hellos cross it (the lab pair is two switches, not an MLAG domain).',layer:2},
    {title:'DNS points at the private address',symptom:'Works inside, fails outside.',fix:'Publish the public VIP in the external zone.',layer:7,drill:'dns-misconfig'}],
   realGear:[{title:'Load-balancer health checks',why:'No load-balancer appliance in the catalog; ECMP removes a dead server only when its BGP session drops.',how:['On a real LB: pool with HTTP health check GET /health every 5 s, 3 failures to mark down']},
    {title:'TLS certificates',why:'HTTPS is a service flag in the lab; certificate chains and expiry are not checked.',how:['Install the certificate and full chain on both web servers','Check expiry and SANs with openssl s_client -connect www.example.lab:443']}],

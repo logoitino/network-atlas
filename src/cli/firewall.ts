@@ -119,6 +119,7 @@ const FOS:Record<string,{keys:string[];table:boolean;subs?:Record<string,string[
  'switch vlan':{table:true,keys:['description','dhcp-snooping','igmp-snooping']},
  'switch interface':{table:true,keys:['native-vlan','allowed-vlans','untagged-vlans','description','stp-state','edge-port','snmp-index','speed','poe-status','lldp-status','storm-control-policy']},
  'switch trunk':{table:true,keys:['members','mode','description']},
+ 'switch stp instance':{table:true,keys:['priority','vlan-range']}, /* FortiSwitchOS MSTP: instance "0" (the CIST) roots every VLAN (HANDOFF 8b) */
  'switch lldp-profile':{table:true,keys:['med-tlvs','auto-isl','description'],subs:{'med-network-policy':['status','vlan','assign-vlan','priority','dscp']}},
  'vpn ipsec phase1-interface':{table:true,keys:['interface','ike-version','peertype','net-device','proposal','dhgrp','remote-gw','psksecret','keylife','dpd','nattraversal','comments','mode']},
  'vpn ipsec phase2-interface':{table:true,keys:['phase1name','proposal','dhgrp','pfs','keylifeseconds','src-subnet','dst-subnet','auto-negotiate','replay']},
@@ -138,7 +139,8 @@ function decompileFos(d:Device):FosNode{const n=extOf(d);const root=nodeNew();co
   for(const [vid,sb] of Object.entries(c.sub??{})){if(!sb.ip)continue;const vn=`vlan${vid}`;set('system interface',vn,{vdom:['root'],ip:[sb.ip,sb.mask],allowaccess:['ping','https','ssh'],type:['vlan'],interface:[nm],vlanid:[vid]});names[`${p}.${vid}`]=vn;}}
  if(d.kind==='switch'){for(const [v,nm] of Object.entries(n.vlans??{}))set('switch vlan',v,{description:[nm]});
   for(const [v,x] of Object.entries(n.svis??{}))if(x.ip&&x.mask)set('system interface',`vlan${v}`,{vlanid:[v],interface:['internal'],ip:[x.ip,x.mask],allowaccess:['ping','https','ssh']});
-  for(const p of ports(d)){const pf=d.portProfiles?.[p];if(!pf)continue;const nat=n.ifaces?.[p]?.nativeVlan;set('switch interface',cliName(d,p),pf.mode==='access'?{'native-vlan':[String(pf.vlan)]}:{...(nat&&nat!==1?{'native-vlan':[String(nat)]}:{}),'allowed-vlans':pf.allowed.filter(v=>v!==nat).map(String)});}}
+  for(const p of ports(d)){const pf=d.portProfiles?.[p];if(!pf)continue;const nat=n.ifaces?.[p]?.nativeVlan;set('switch interface',cliName(d,p),pf.mode==='access'?{'native-vlan':[String(pf.vlan)]}:{...(nat&&nat!==1?{'native-vlan':[String(nat)]}:{}),'allowed-vlans':pf.allowed.filter(v=>v!==nat).map(String)});}
+  if(n.stp?.priority!==undefined)set('switch stp instance','0',{priority:[String(n.stp.priority)]});}
  (n.routes??[]).forEach((r,i)=>set('router static',String(i+1),{...(r.mask==='0.0.0.0'?{}:{dst:[r.prefix,r.mask]}),gateway:[r.nextHop]}));
  /* SD-WAN built outside the CLI (planner / engine scenarios): render it as the config system sdwan tree */
  {const sw=(n as {sdwan?:{enabled:boolean;members:{id:number;iface:string;gateway?:string;cost?:number;status?:string}[];healthChecks:{name:string;server:string[];protocol?:string;members:number[];sla:{id:number;latencyMs?:number;jitterMs?:number;lossPct?:number}[];intervalMs?:number;failtime?:number;recoverytime?:number}[];rules:{id:number;name?:string;mode:string;members:number[];proto?:string;dport?:[number,number][];dscp?:number[];healthCheck?:string;slaIds?:number[];metric?:string;status?:string}[]}}).sdwan;
@@ -319,6 +321,8 @@ function validateFos(d:Device,path:{sec:string;edit?:string}[],k:string,v:string
  if((k==='router-id'||(k==='area'&&top==='router ospf'))&&!isIp(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(k==='prefix'&&!ipMask(v))return `invalid ip address ${v.join(' ')}\nvalue parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(k==='vlan'&&top==='switch lldp-profile'&&!(+v[0]>=1&&+v[0]<=4094))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
+ if(top==='switch stp instance'&&k==='priority'&&!(/^\d+$/.test(v[0])&&+v[0]<=61440&&+v[0]%4096===0))return bad651(v[0]); /* 0-61440 in steps of 4096, as on the switch */
+ if(top==='switch stp instance'&&path[0].edit&&!/^(\d|1[0-5])$/.test(path[0].edit))return `entry not found in datasource\nCommand fail. Return code -3`;
  if(k==='mode'&&top==='switch trunk'&&!['static','lacp-active','lacp-passive','fortinet-trunk'].includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(k==='members'&&top==='switch trunk'){const badM=v.find(x=>!resolveIf(d,x));if(badM)return `entry not found in datasource\nvalue parse error before '${badM}'\nCommand fail. Return code -3`;}
  if(k==='speed'&&!/^(auto|10half|10full|100half|100full|1000full|1000auto|2500auto|10000full|10000auto|25000full|40000full|100000full)$/.test(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
@@ -371,6 +375,7 @@ export function compileFortios(d:Device,root:FosNode):NetExt&{fosHostname?:strin
   {let vv:number|undefined,dscp:number|undefined;for(const pr of Object.values(S('switch lldp-profile')?.edits??{}))for(const [nm,e] of Object.entries(pr.sections['med-network-policy']?.edits??{}))if(/voice/i.test(nm)&&e.settings.status?.[0]==='enable'&&e.settings.vlan){vv=Number(e.settings.vlan[0]);dscp=e.settings.dscp?Number(e.settings.dscp[0]):undefined;}
    if(vv){(n as NetExt&{lldpMed?:{voiceVlan?:number;dscp?:number}}).lldpMed={voiceVlan:vv,...(dscp!==undefined?{dscp}:{})};}else delete (n as NetExt&{lldpMed?:unknown}).lldpMed;}
   let tid=0;for(const [,e] of Object.entries(S('switch trunk')?.edits??{})){tid++;const md=e.settings.mode?.[0];for(const x of e.settings.members??[]){const p=resolveIf(d,x);if(!p)continue;n.ifaces??={};(n.ifaces[p]??={}).channelGroup={id:tid,mode:md==='lacp-passive'?'passive':md==='lacp-active'?'active':'on'};}}
+  {const pr=S('switch stp instance')?.edits['0']?.settings.priority?.[0];if(pr!==undefined)n.stp={...(n.stp??{}),priority:Number(pr)};else if(n.stp)delete n.stp.priority;}
   (n as {__pp?:unknown}).__pp=pp;}
  const p1=S('vpn ipsec phase1-interface')?.edits??{};
  for(const e of Object.values(p1)){const k=keyOf[e.settings.interface?.[0]??''];if(k)mgmt[k]=[...new Set([...(mgmt[k]??[]),'udp/500','udp/4500'])];}

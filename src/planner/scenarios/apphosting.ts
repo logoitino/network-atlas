@@ -9,6 +9,7 @@
    SVC-DNS, MON-1, BASTION-1, OOB-SW, CONSOLE-1. */
 import type {PlanRequest} from '../types.ts';
 import {Kit} from '../kit.ts';
+import {stpRoot,rootNote} from '../campus.ts';
 import {draft,mk,routed,addRoute,natAcl,circuit,subnet,resetP2p,type Draft,type M} from './common.ts';
 
 const DMZ=subnet('10.20.110.0',24),APP=subnet('10.20.120.0',24),DB=subnet('10.20.130.0',24),SVC=subnet('10.20.140.0',24),MGMT=subnet('10.20.199.0',24);
@@ -57,11 +58,13 @@ export function planAppHosting(req:PlanRequest):Draft{
   const svi=(v:number,sn:ReturnType<typeof subnet>,desc:string)=>({ip:sn.host(n+1),mask:sn.mask,description:desc,standby:{'1':{ip:sn.gw,priority:n===1?110:100,proto:'vrrp' as const,...(n===1?{preempt:true}:{})}}});
   net.svis={'110':svi(110,DMZ,'DMZ gateway'),'120':svi(120,APP,'app gateway'),'130':svi(130,DB,'database gateway'),'140':svi(140,SVC,'services gateway'),'199':svi(199,MGMT,'management gateway')};
   return id;});
- // MLAG peer link between the leaves, and each leaf to each firewall
+ // a trunked peer link between the leaves (VRRP across it; this lab models no MLAG domain), and each leaf to each firewall
  // the peer link is a trunk carrying every tier VLAN: that is what makes the pair one layer-2 fabric, so a server
  // on either leaf shares its subnet with the VRRP gateway
  const peerL=k.link(leaves[0],leaves[1],['qsfp28-dac','os2-lc-lc'],{conA:['QSFP28'],conZ:['QSFP28']});
  const VLANS=[110,120,130,140,199];k.trunk(leaves[0],peerL.pa,VLANS);k.trunk(leaves[1],peerL.pz,VLANS);
+ /* spanning-tree root on LEAF-1, backup LEAF-2: the two switches cabled to the firewalls, as the build plan pins them (HANDOFF 8b) */
+ leaves.forEach((id,i)=>stpRoot(k,id,i?28672:24576,VLANS));
  // every leaf reaches every firewall: losing one uplink (or one leaf, or one firewall) still leaves a path
  for(const [i,fw] of fws.entries())for(const [j,lf] of leaves.entries()){
   const l=routed(k,fw,lf,['om4-lc-lc','os2-lc-lc'],{conA:['SFP','SFP+','SFP28'],conZ:['SFP28','SFP+','SFP']});
@@ -111,7 +114,7 @@ export function planAppHosting(req:PlanRequest):Draft{
  k.finishPower();
  k.opticItems();
  k.item('Edge firewall (HA pair)','firewall',mk(FW),2,'Active/passive: the published address, destination NAT and the policy between the internet and the DMZ.');
- k.item('Server leaf','switch',mk(LEAF),2,'25G server access with the tier gateways (VRRP) and an MLAG peer link.');
+ k.item('Server leaf','switch',mk(LEAF),2,'25G server access with the tier gateways (VRRP) and a trunked peer link.');
  k.item('Web server','server',mk(SRV),2,'Two servers answer the same service address, so one can fail without taking the site down.');
  k.item('Application server','server',mk(SRV),2,'Reachable only from the DMZ, only on its application port.');
  k.item('Database server','server',mk(DBS),1,'Reachable only from the application tier, only on its database port.');
@@ -141,7 +144,7 @@ export function planAppHosting(req:PlanRequest):Draft{
   'Management lives on its own VLAN with a bastion in front: the only SSH that reaches a switch comes from a host someone had to log in to first.');
  dr.config.push(
   `Edge firewalls: zones (outside, DMZ, APP, DB, SVC, MGMT), a destination-NAT rule per published address (${PUBLIC[0]} → ${WEB_IPS[0]}, ${PUBLIC[1]} → ${WEB_IPS[1]}), source NAT for outbound, the tier policy matrix with a logged deny at the end, and HA active/passive with session pickup.`,
-  'Leaves: VLANs 110–199, an SVI per tier with VRRP so the gateway survives a leaf, MLAG peer link, default route to the firewall.',
+  `Leaves: VLANs 110–199, an SVI per tier with VRRP so the gateway survives a leaf, a trunked peer link, ${rootNote(k.d(leaves[0]),[24576,28672])} on LEAF-1 / LEAF-2 (two switches here, not an MLAG domain, whose peers would share one priority), default route to the firewall.`,
   'Web servers: HTTP and HTTPS enabled, service address announced; app servers listen on 8443; the database listens on 5432.',
   'Services: DNS with an A record for the published name, NTP master; monitoring collects syslog and polls SNMP; the bastion is the only SSH source for management.');
  dr.warnings.push(

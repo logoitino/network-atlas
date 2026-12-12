@@ -27,13 +27,15 @@ export type Design={mode:'campus'|'dc'|'none';provider:Device[];edges:Device[];l
  p2p:{a:Device;pa:string;b:Device;pb:string;ipA:string;ipB:string;mask?:string}[];wan:{edge:Device;port:string;ip:string;mask:string;gw:string}[];loop:Map<string,string>;
  hostVlan:Map<string,number>;dhcpServer:Map<string,Device>;useOspf:boolean;asn:Map<string,number>;needCable:{edge:Device;to:Device[]}[]};
 
-const VL={data:10,voice:20,guest:30,servers:50};
+const VL={data:10,voice:20,guest:30,cameras:40,servers:50};
 const n2=(s:string)=>s.split('.').map(Number);const ipAdd=(net:string,k:number)=>{const p=n2(net);const v=((p[0]<<24)>>>0)+(p[1]<<16)+(p[2]<<8)+p[3]+k;return [v>>>24,(v>>>16)&255,(v>>>8)&255,v&255].join('.');};
 const isProvider=(c:Ctx,d:Device)=>(c.b.sites??[]).some(st=>st.id===d.site&&st.kind==='isp')||((d.kind==='router'||d.kind==='firewall'||d.kind==='server'||d.kind==='switch')&&(/\b(internet|isp)\b/i.test(d.name)||(c.ifs.get(d.id)??[]).some(i=>i.ip==='8.8.8.8'||i.ip==='1.1.1.1')));
 const DC_FLAV=new Set(['fboss','nxos','eos']);
 /** Edges that serve DHCP to relayed (remote) subnets; firewalls (FortiOS, PAN-OS, FTD) serve only their own interfaces, so the block's first gateway hosts the pools instead. */
 const RELAY_SERVER=new Set(['ios','nxos','eos','junos','aruba']);
 const isGuest=(d:Device)=>/guest/i.test(d.name);
+/** a camera: the planners draw one as a host named CAM-n (enterprise B1-CAM-1) and put it in VLAN 40, CAMERAS (HANDOFF 8b) */
+const isCam=(d:Device)=>/(^|-)CAM-\d|camera/i.test(d.name);
 /** Stable order by id: hostnames change during the build (factory 'Switch' → CORE-1), the design must not. */
 const byName=(a:Device,b:Device)=>a.id<b.id?-1:a.id>b.id?1:0;
 
@@ -72,7 +74,7 @@ export function inferDesign(b:Board):Design{
  const routers=b.devices.filter(d=>(d.kind==='router'||d.kind==='firewall')&&!P.has(d.id)).sort(byName);
  const l3=[...new Set([...edges,...routers,...l3sw])].sort(byName),L3=new Set(l3.map(d=>d.id));
  const home=!dc&&edges.length===1&&!l3sw.length&&['webui','unifi','none'].includes(flavorOf(edges[0]))||(!dc&&edges.length===1&&/wi-?fi router|home/i.test(edges[0].name)&&!l3sw.length);
- const hostVlan=new Map<string,number>();for(const h of hosts){const v=h.kind==='server'?VL.servers:h.kind==='phone'?VL.voice:isGuest(h)?VL.guest:VL.data;hostVlan.set(h.id,home?(v===VL.guest?30:1):v);}
+ const hostVlan=new Map<string,number>();for(const h of hosts){const v=h.kind==='server'?VL.servers:h.kind==='phone'?VL.voice:isGuest(h)?VL.guest:isCam(h)?VL.cameras:VL.data;hostVlan.set(h.id,home?(v===VL.guest?30:1):v);}
  // ---- blocks: L2 islands of access switches (+ hosts directly on an L3 device), grouped by their gateway(s)
  const blocksBy=new Map<string,Block>();const getBlock=(key:string,gws:Device[],kind:Block['kind'],gwPort?:string)=>{let k=blocksBy.get(key);if(!k){k={key,idx:0,home,kind,gws,gwPort,vlans:[],hosts:[],sws:new Set(),trunkPorts:[]};blocksBy.set(key,k);}return k;};
  const seen=new Set<string>();
@@ -88,7 +90,10 @@ export function inferDesign(b:Board):Design{
  const par=new Map<string,string>();const fnd=(k:string):string=>{let r=k;while(par.get(r)&&par.get(r)!==r)r=par.get(r)!;return r;};const uni=(a:string,z:string)=>{const A=fnd(a),Z=fnd(z);if(A!==Z)par.set(A<Z?Z:A,A<Z?A:Z);};
  const l3sws=l3.filter(g=>g.kind==='switch');const hostsOn=(g:Device)=>N(g).filter(n=>isHostDev(n.peer)&&!P.has(n.peer.id)).map(n=>n.peer.id);
  {const by=new Map<string,string[]>();for(const g of l3sws)for(const h of hostsOn(g))by.set(h,[...(by.get(h)??[]),g.id]);for(const L of by.values())for(const x of L.slice(1))uni(L[0],x);}
- if(dc)for(const g of l3sws){if(!hostsOn(g).length)continue;for(const n of N(g))if(n.peer.kind==='switch'&&l3sws.includes(n.peer)&&hostsOn(n.peer).length&&!/^Mgmt/i.test(n.port)&&!/^Mgmt/i.test(n.peerPort))uni(g.id,n.peer.id);} /* an out-of-band management link is not a peer link */
+ /* two host-facing Layer 3 switches cabled to each other are a gateway pair joined by a peer link: one subnet, a shared gateway, the link
+    stays Layer 2. In a fabric that is a leaf pair; in a campus it is a server-distribution pair (enterprise DC-DIST-1/2: the planner
+    trunks the server VLAN across that link with the backup root on DC-DIST-2; the build routed it, HANDOFF 8b) */
+ for(const g of l3sws){if(!hostsOn(g).length)continue;for(const n of N(g))if(n.peer.kind==='switch'&&l3sws.includes(n.peer)&&hostsOn(n.peer).length&&!/^Mgmt/i.test(n.port)&&!/^Mgmt/i.test(n.peerPort))uni(g.id,n.peer.id);} /* an out-of-band management link is not a peer link */
  const grp=(g:Device)=>l3sws.filter(x=>fnd(x.id)===fnd(g.id)).sort(byName);
  for(const g of l3)for(const n of N(g))if(isHostDev(n.peer)&&!P.has(n.peer.id)){const gs=g.kind==='switch'?grp(g):[g];const blk=g.kind==='switch'?getBlock(gs.map(x=>x.id).join(','),gs,'svi'):getBlock(`${g.id}|${n.port}`,[g],'port',n.port);blk.hosts.push(n.peer);if(g.kind==='switch')for(const x of gs)blk.sws.add(x.id);}
  // wireless clients belong to the block of the AP they are meant to join (their VLANs must exist there too)
@@ -232,10 +237,14 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
  /* a block whose gateway is not a switch (small business: router-on-a-stick on the firewall) roots spanning tree on the first switch
     cabled to that gateway, as the planner pins it (campus.ts stpRoot on ACC-1); before, the build plan typed no root there and the
     switch won only by MAC (checker, 2026-12-11) */
- const edgeRoot=new Set<string>();for(const k of D.blocks){if(k.gws.some(g=>g.kind==='switch'))continue;
-  if(swList.filter(x=>k.sws.has(x.id)).length<2)continue; /* one switch: no loop to steer (a branch PoE switch behind its router) */
-  const r=swList.find(x=>k.sws.has(x.id)&&(nb.get(x.id)??[]).some(n=>k.gws.some(g=>g.id===n.peer.id)));
-  if(r&&fl(r)!=='fortios'&&fl(r)!=='gui')edgeRoot.add(r.id);} /* FortiSwitch / UniFi: l2Cli types no STP line, so Apply must not store one (checker B1 rule) */
+ /* The backup root (28672) is a second switch cabled to the gateway (a leaf pair under the firewalls), else the root's neighbour
+    that itself fans out to other switches of the block (a core pair: CORE-2 under a UniFi gateway). A switch that only hangs off the
+    root (small business ACC-2) gets none, as the planner pins none there. FortiSwitch and UniFi type it too (HANDOFF 8b). */
+ const edgeRoot=new Map<string,number>();for(const k of D.blocks){if(k.gws.some(g=>g.kind==='switch'))continue;
+  const inB=swList.filter(x=>k.sws.has(x.id));if(inB.length<2)continue; /* one switch: no loop to steer (a branch PoE switch behind its router) */
+  const nbs=(x:Device)=>(nb.get(x.id)??[]).filter(n=>n.peer.kind==='switch'&&inB.some(y=>y.id===n.peer.id)).map(n=>n.peer.id);
+  const up=inB.filter(x=>(nb.get(x.id)??[]).some(n=>k.gws.some(g=>g.id===n.peer.id)));const r=up[0];if(!r)continue;edgeRoot.set(r.id,24576);
+  const bk=up[1]??inB.find(x=>x.id!==r.id&&nbs(r).includes(x.id)&&nbs(x).some(y=>y!==r.id));if(bk)edgeRoot.set(bk.id,28672);}
  for(const s of swList){const ks=blkOfSw(s.id),vl=[...new Set(ks.flatMap(k=>k.vlans))].sort((a,b)=>a-b),homeL=ks[0].home;
   const prof:Record<string,PortProfile>={},extra:Record<string,{voiceVlan?:number;nativeVlan?:number;channelGroup?:{id:number;mode:'active'}}>={};const lines:string[]=[];
   const dataV=homeL?1:VL.data;
@@ -248,15 +257,15 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
    if(isTrunk){const allowed=homeL&&vl.length===1&&vl[0]===1?undefined:vl;if(allowed)prof[n.port]={mode:'trunk',allowed:allowed.includes(1)||!homeL?allowed:[1,...allowed]};
     // LACP for parallel L2 links to the same neighbour
     const par=(nb.get(s.id)??[]).filter(x=>x.peer.id===pd.id);if(par.length>1&&pd.kind==='switch'){const k=[s.id,pd.id].sort().join('~');let id=chanIds.get(k);if(id===undefined){id=++chan;chanIds.set(k,id);}extra[n.port]={...(extra[n.port]??{}),channelGroup:{id,mode:'active'}};}}}
-  const gwIdx=ks.flatMap(k=>k.gws.map(g=>g.id)).indexOf(s.id),stpPrio=gwIdx===0?24576:gwIdx===1?28672:edgeRoot.has(s.id)?24576:undefined; /* Cisco's root primary / secondary values, the app's one pair (Ian, docs/PLAN-stp-priorities.md) */
-  const vNames:Record<string,string>={99:'MGMT',[VL.data]:'DATA',[VL.voice]:'VOICE',[VL.guest]:'GUEST',[VL.servers]:'SERVERS',30:'GUEST',1:'default'};
+  const gwIdx=ks.flatMap(k=>k.gws.map(g=>g.id)).indexOf(s.id),stpPrio=fl(s)==='fboss'?undefined:gwIdx===0?24576:gwIdx===1?28672:edgeRoot.get(s.id); /* FBOSS runs no spanning tree: an RSW's rack VLAN ends at the RSW */ /* Cisco's root primary / secondary values, the app's one pair (Ian, docs/PLAN-stp-priorities.md) */
+  const vNames:Record<string,string>={99:'MGMT',[VL.data]:'DATA',[VL.voice]:'VOICE',[VL.guest]:'GUEST',[VL.cameras]:'CAMERAS',[VL.servers]:'SERVERS',30:'GUEST',1:'default'};
   /* EOS gateways above IOS / NX-OS switches (Rapid PVST+) run rapid-pvst too, as the Arista dual-ISP campus does: one per-VLAN
      protocol elects every VLAN's root. An all-EOS block keeps MSTP, the EOS default, and roots MST0. */
   const eosPv=gwIdx>=0&&stpPrio!==undefined&&fl(s)==='eos'&&ks.some(k=>swList.some(x=>x.id!==s.id&&k.sws.has(x.id)&&(fl(x)==='ios'||fl(x)==='nxos')&&!stpIsMst(x)));
   if(!Object.keys(prof).length&&!stpPrio)continue;
   lines.push(...l2Cli(s,vl.filter(v=>v!==1).map(v=>[v,vNames[v]??`VLAN${v}`] as [number,string]),prof,extra,stpPrio,eosPv));
   step({check:()=>{const x=dv(s.id);return Object.entries(prof).every(([p,pr])=>{const q=portProfile(x,p);return pr.mode==='access'?q.mode==='access'&&q.vlan===pr.vlan:q.mode==='trunk'&&pr.allowed.every(v=>q.allowed.includes(v));})&&Object.entries(extra).every(([p,e])=>(!e.voiceVlan||voiceOf(x,p)===e.voiceVlan)&&(!e.channelGroup||!!x.net?.ifaces?.[p]?.channelGroup));},id:`build:l2:${s.id}`,phase:'l2',priority:90,device:s.id,title:`Configure ${s.name}'s VLANs and ports (${vl.join(', ')}${Object.values(extra).some(e=>e.channelGroup)?', LACP':''})`,
-   why:`Each kind of endpoint gets its own VLAN (${vl.map(v=>vNames[v]??v).join(', ')}): access ports for hosts${Object.values(extra).some(e=>e.voiceVlan)?', a voice VLAN for phones':''}, 802.1Q trunks toward the gateway${Object.values(extra).some(e=>e.channelGroup)?', parallel uplinks bundled with LACP so both carry traffic':''}${stpPrio?gwIdx<0?', and this switch (the uplink to the gateway) as spanning-tree root so the tree centres on it':`, and this switch as spanning-tree ${stpPrio===24576?'root':'backup root'} so the topology follows the gateways`:''}.`,
+   why:`Each kind of endpoint gets its own VLAN (${vl.map(v=>vNames[v]??v).join(', ')}): access ports for hosts${Object.values(extra).some(e=>e.voiceVlan)?', a voice VLAN for phones':''}, 802.1Q trunks toward the gateway${Object.values(extra).some(e=>e.channelGroup)?', parallel uplinks bundled with LACP so both carry traffic':''}${stpPrio?gwIdx<0?(stpPrio===24576?', and this switch (the uplink to the gateway) as spanning-tree root so the tree centres on it':', and this switch as the backup spanning-tree root, next in line if the root fails'):`, and this switch as spanning-tree ${stpPrio===24576?'root':'backup root'} so the topology follows the gateways`:''}.`,
    cli:[{device:s.id,lines:cfgWrap(s,lines)}],verify:verify(s,'vlan'),
    apply:edit([s.id],g=>{const x=g(s.id),n=net(x);x.portProfiles={...(x.portProfiles??{}),...prof};n.vlans??={};for(const v of vl)if(v!==1)n.vlans[String(v)]=vNames[v]??`VLAN${v}`;
     for(const [p,e] of Object.entries(extra)){const i=ifc(x,p);if(e.voiceVlan)i.voiceVlan=e.voiceVlan;if(e.nativeVlan&&e.nativeVlan!==1)i.nativeVlan=e.nativeVlan;if(e.channelGroup)i.channelGroup=e.channelGroup;}
@@ -266,7 +275,7 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
      if(f==='eos'&&eosPv)n.stp={...(n.stp??{}),mode:'rapid-pvst'}; /* l2Cli types `spanning-tree mode rapid-pvst` first */
      if(f==='eos'&&stpIsMst(x))n.mst={instances:{},...(n.mst??{}),priority:{...(n.mst?.priority??{}),'0':stpPrio}};
      else if(f==='eos'||f==='nxos'||f==='ios'){n.stpVlan??={};for(const v of f==='ios'?[1,...l2v]:Array.from({length:4094},(_,i)=>i+1))n.stpVlan[String(v)]=stpPrio;}
-     else n.stp={...(n.stp??{}),priority:stpPrio};}})});}
+     else n.stp={...(n.stp??{}),priority:stpPrio,...(f==='junos'?{mode:'rapid-pvst' as const}:{})};}})});} /* junos.ts stores `rstp` as rapid-pvst with the priority */
  // 4 · routing (OSPF campus / eBGP fabric)
  if(D.useOspf)for(const d of D.l3){const lo=D.loop.get(d.id)!,edge=D.edges.includes(d),passive=passiveIfs(D,d);
   step({check:()=>{const o=dv(d.id).net?.ospf;return !!o&&(!edge||!!o.defaultOriginate);},id:`build:ospf:${d.id}`,phase:'routing',priority:92,device:d.id,title:`Enable OSPF area 0 on ${d.name}${edge?' and originate the default route':''}`,
@@ -300,7 +309,7 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
      else{const i=ifc(x,k.gwPort!);i.ip=gwIp(k,k.vlans[0]);i.mask=M24;}})});}}
  // 6 · DHCP pools on each DHCP server
  const pools=new Map<string,{srv:Device;list:DhcpPool[]}>(),poolIf=new Map<string,string>();for(const k of D.blocks){const srv=D.dhcpServer.get(k.key);if(!srv)continue;const e=pools.get(srv.id)??{srv,list:[]};
-  for(const v of k.vlans){if(v===VL.servers)continue;const name=`${k.home?(v===1?'HOME':'GUEST'):`B${k.idx}-${({10:'DATA',20:'VOICE',30:'GUEST'} as Record<number,string>)[v]??v}`}`;poolIf.set(subnetOf(k,v),k.kind==='sub'&&!(k.home&&v===1)?(fl(srv)==='fortios'?`vlan${v}`:`${ifName(srv,k.gwPort!)}.${v}`):k.gwPort?ifName(srv,k.gwPort):fl(srv)==='junos'?`irb.${v}`:`Vlan${v}`);e.list.push({name,network:subnetOf(k,v),mask:M24,gateway:gwIp(k,v),dns:'8.8.8.8',excluded:[`${ipAdd(subnetOf(k,v),1)}-${ipAdd(subnetOf(k,v),20)}`]} as DhcpPool);}
+  for(const v of k.vlans){if(v===VL.servers)continue;const name=`${k.home?(v===1?'HOME':'GUEST'):`B${k.idx}-${({10:'DATA',20:'VOICE',30:'GUEST',40:'CAMERAS'} as Record<number,string>)[v]??v}`}`;poolIf.set(subnetOf(k,v),k.kind==='sub'&&!(k.home&&v===1)?(fl(srv)==='fortios'?`vlan${v}`:`${ifName(srv,k.gwPort!)}.${v}`):k.gwPort?ifName(srv,k.gwPort):fl(srv)==='junos'?`irb.${v}`:`Vlan${v}`);e.list.push({name,network:subnetOf(k,v),mask:M24,gateway:gwIp(k,v),dns:'8.8.8.8',excluded:[`${ipAdd(subnetOf(k,v),1)}-${ipAdd(subnetOf(k,v),20)}`]} as DhcpPool);}
   pools.set(srv.id,e);}
  for(const {srv,list} of pools.values())if(list.length)step({check:()=>list.every(p=>(dv(srv.id).net?.dhcpPools??[]).some(q=>q.network===p.network)),id:`build:dhcp:${srv.id}`,phase:'dhcp',priority:86,device:srv.id,title:`DHCP on ${srv.name}: ${list.length} pool${list.length>1?'s':''} (${list.map(p=>p.name).join(', ')})`,
   why:`Hosts, phones and APs lease their address, gateway and DNS (8.8.8.8) automatically; .1–.20 are excluded for gateways and static gear.${D.blocks.some(k=>D.dhcpServer.get(k.key)===srv&&!k.gws.includes(srv))?' Remote VLANs reach this server through the gateways\' ip helper-address relay.':''}`,
@@ -405,8 +414,11 @@ function l2Cli(s:Device,vlans:[number,string][],prof:Record<string,PortProfile>,
   out.push('config switch interface',...P.flatMap(([p,pr])=>[` edit "${ifName(s,p)}"`,...(pr.mode==='access'?[`  set native-vlan ${pr.vlan}`]:[`  set native-vlan ${extra[p]?.nativeVlan??1}`,`  set allowed-vlans ${pr.allowed.filter(v=>v!==(extra[p]?.nativeVlan??1)).join(' ')}`]),...(pr.mode==='access'?['  set edge-port enabled']:[]),' next']),'end');
   const lags=new Map<number,string[]>();for(const [p,e] of Object.entries(extra))if(e.channelGroup){const l=lags.get(e.channelGroup.id)??[];l.push(p);lags.set(e.channelGroup.id,l);}
   if(vv)out.push('config switch lldp-profile',' edit "default"','  config med-network-policy','   edit "voice"','    set status enable',`    set vlan ${vv}`,'    set assign-vlan enable','    set dscp 46','   next','  end',' next','end');
-  if(lags.size)out.push('config switch trunk',...[...lags].flatMap(([id,ps])=>[` edit "LAG${id}"`,'  set mode lacp-active',`  set members ${ps.map(p=>`"${ifName(s,p)}"`).join(' ')}`,' next']),'end');return out;}
- if(f==='gui'){out.push(...vlans.map(([v,n])=>`Settings › Networks › Create VLAN ${v} "${n}"`),...P.map(([p,pr])=>`Ports › ${ifName(s,p)} › ${pr.mode==='access'?`Native VLAN ${pr.vlan}`:`Tagged VLANs ${pr.allowed.join(',')}`}`));return out;}
+  if(lags.size)out.push('config switch trunk',...[...lags].flatMap(([id,ps])=>[` edit "LAG${id}"`,'  set mode lacp-active',`  set members ${ps.map(p=>`"${ifName(s,p)}"`).join(' ')}`,' next']),'end');
+  /* FortiSwitchOS runs MSTP: instance 0 (the CIST) carries every VLAN, so its priority roots them all */
+  if(stp)out.push('config switch stp instance',' edit "0"',`  set priority ${stp}`,' next','end');return out;}
+ if(f==='gui'){out.push(...vlans.map(([v,n])=>`Settings › Networks › Create VLAN ${v} "${n}"`),...P.map(([p,pr])=>`Ports › ${ifName(s,p)} › ${pr.mode==='access'?`Native VLAN ${pr.vlan}`:`Tagged VLANs ${pr.allowed.join(',')}`}`));
+  if(stp)out.push(`Devices › ${s.name} › Settings › Spanning Tree › Priority ${stp}`);return out;}
  if(f==='aruba'){const voice=new Set(Object.values(extra).map(e=>e.voiceVlan).filter(Boolean));for(const [v,n] of vlans)out.push(`vlan ${v}`,` name ${n}`,...(voice.has(v)?[' voice']:[]),'exit');
   const lags=new Set(Object.values(extra).map(e=>e.channelGroup?.id).filter((x):x is number=>!!x));for(const id of lags)out.push(`interface lag ${id}`,' no shutdown',' no routing',' lacp mode active','exit');
   for(const [p,pr] of P){out.push(`interface ${ifName(s,p)}`,' no shutdown',' no routing');if(pr.mode==='access')out.push(` vlan access ${pr.vlan}`);else{out.push(` vlan trunk native ${extra[p]?.nativeVlan??1}`,` vlan trunk allowed ${[...new Set([extra[p]?.nativeVlan??1,...pr.allowed])].sort((a,b)=>a-b).join(',')}`);}if(extra[p]?.channelGroup)out.push(` lag ${extra[p].channelGroup!.id}`);out.push('exit');}

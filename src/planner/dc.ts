@@ -10,7 +10,7 @@ import {routesFor} from '../net/engine.ts';
 import {simulateTraffic} from '../net/traffic.ts';
 import {fhrpEntry,Kit,subnet} from './kit.ts';
 import {modelSpec} from './advisor.ts';
-import {isp,wan,aristaKit,cat} from './campus.ts';
+import {isp,wan,aristaKit,cat,stpRoot,rootNote} from './campus.ts';
 import {flavorOf} from '../cli/common.ts';
 import {portDisplayName} from '../portNames.ts';
 import type {NetConfig} from '../net/types.ts';
@@ -116,6 +116,10 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
    if(meta)n.ospf={pid:1,routerId:lo,networks:[OSPF_ALL],passive:['Vlan10']};
    else{n.bgp={asn:LEAF_AS+r+(side?100:0),routerId:lo,neighbors:[],networks:[{prefix:sn.network,mask:sn.mask},{prefix:lo,mask:'255.255.255.255'}]};mgmtBase(n,k.d(lf));}
   }
+  /* spanning tree: the rack VLAN spans a pair over its peer link, so the root follows the active gateway (side 0, 24576) with the
+     other leaf as backup (28672), as the build plan pins a gateway pair; a lone TOR roots its rack. A server bridge then never
+     becomes root (HANDOFF 8b) */
+  if(!meta)pairIds.forEach((id,side)=>stpRoot(k,id,side?28672:24576,[10])); /* FBOSS RSWs run no spanning tree */
   const lf=pairIds[0];
   if(pair){// the peer link carries the rack VLAN between the two leaves, so the shared gateway and the servers' active NICs meet whichever leaf they land on
    const pl=k.link(pairIds[0],pairIds[1],[downType],{conA:downConn,conZ:downConn});k.trunk(pairIds[0],pl.pa,[10]);k.trunk(pairIds[1],pl.pz,[10]);
@@ -196,6 +200,7 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
   const ms=k.add('switch','MGMT-SW-1',2000,110,{modelKey:'c9300-48p',rack:netRacks[0]}),nms=k.add('server','NMS-1',2150,300,{modelKey:'r660',rack:netRacks[0],vlan:999,net:{host:{mode:'static',ip:MGMT.host(10),mask:MGMT.mask,gateway:MGMT.gw}}});
   const mn=k.net(ms);mn.vlans={'999':'OOB-MGMT'};mn.svis={'999':{ip:MGMT.host(2),mask:MGMT.mask,description:'management'}};(mn as {defaultGateway?:string}).defaultGateway=MGMT.gw;mgmtBase(mn,k.d(ms));
   const l0=k.link(nms,ms,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(ms,l0.pz,999);
+  stpRoot(k,ms,24576,[999]); /* the hub of the out-of-band network roots it, as the build plan pins it */
   const oobNote:string[]=[];
   // every edge router joins the management LAN; with two of them HSRP holds 10.99.0.1, so either can be the OOB
   // gateway and the management network never depends on one box
@@ -240,13 +245,14 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
  if(drawn<spr)warnings.push(`Map shows ${drawn} of ${spr} servers per rack to stay within ${240} devices; each server icon represents ${(spr/drawn).toFixed(1)} servers.`);
  rationale.push(
   meta?'Two-tier Clos like a Meta F16 pod: every RSW connects once to every fabric plane, so any rack reaches any other in exactly two switch hops (RSW → FSW → RSW) and adding a plane adds capacity linearly.':'Leaf/spine: every leaf connects to every spine, so any two servers are at most leaf → spine → leaf apart and spines can be added for bandwidth.',
-  'Each rack is its own /24 routed at the TOR (SVI 10 as the gateway). No VLAN spans racks, so there is no spanning tree in the fabric and a rack failure stays local.',
+  `Each rack is its own /24 routed at the TOR (SVI 10 as the gateway). No VLAN spans racks, so spanning tree never crosses the fabric${pair?' (it runs only inside a rack, across the leaf pair\'s peer link)':''} and a rack failure stays local.`,
   meta?'Point-to-point /31s on every uplink, OSPF area 0 with loopback router IDs and passive server SVIs. Equal-cost paths through all planes are installed (ECMP), and flows hash across them.':`eBGP underlay: every spine shares AS ${SPINE_AS}, each leaf has its own AS (${LEAF_AS+1}…) and peers with every spine over a /31; leaves advertise their rack subnet and Loopback0. Equal AS-path lengths through every spine are installed as ECMP (maximum-paths), and flows hash across them.`,
   meta?'Meta runs eBGP in production (a private ASN per RSW and per plane, BGP ECMP); OSPF ECMP is used here because it converges identically for the lab and is easier to read.':'Management: MGMT-SW-1 carries VLAN 999 with the NMS (NTP, syslog, SNMP, SSH jump host); every switch is SSH-only with a local admin and sends time/logs/SNMP to the NMS. Add EVPN/VXLAN later when VLANs must span racks.',
   `In-rack: ${downType==='qsfp28-dac'?'100G QSFP28':'25G SFP28'} DACs (cheap, short, no optics). Rack-to-fabric: single-mode duplex LC optics, because fabric racks are far away and single-mode is what modern DC plant is built on.`,
   `Oversubscription ${ratio.toFixed(2)}:1 at the ${meta?'RSW':'leaf'} (${perRack} × ${srvG}G server-facing : ${planes} × ${upG}G uplinks). A design target, not a standard: vendor leaf/spine guides aim at 2:1–3:1 for general compute, and 1:1 for storage or AI fabrics where every flow can run at line rate.`,
   orv3?'Open Rack V3: sleds take 48 V from the rear busbar fed by the power shelf; the BBU shelf provides hold-up time. The RSW sits on 19-inch adapter brackets.':'19-inch racks fed by A/B PDUs: keep rack draw under one feed (4.99 kW) so either feed can carry the rack alone.');
  config.push(`${meta?'RSW':'Leaf'}: vlan 10, interface Vlan10 10.10.<rack>.1/24, server ports switchport access vlan 10.`,
+  meta?'Spanning tree: none. FBOSS runs no spanning tree; each rack VLAN ends at its RSW and every uplink is routed.':`Spanning tree: ${rootNote(k.d(leaves[0]),pair?[24576,28672]:[24576])}${pair?" on the rack's first leaf (the active gateway) / its partner, so the root follows the gateway across the peer link":' on every leaf, so no server bridge can become root'}.`,
   `Uplinks: no switchport; ip address 10.200.<rack>.<2·plane+1>/31 (the ${meta?'FSW':'spine'} side is the even address).`,
   meta?'router ospf 1: router-id Loopback0, network 10.0.0.0 0.255.255.255 area 0, passive-interface Vlan10; maximum-paths ≥ number of planes.':`router bgp ${LEAF_AS}+rack: router-id Loopback0, neighbor <spine /31> remote-as ${SPINE_AS} on every uplink, network 10.10.<rack>.0/24 and the loopback; spines: router bgp ${SPINE_AS} with every leaf as a neighbor.`,
   'Servers: static 10.10.<rack>.11+ /24, gateway .1.','Verify: show ip route 10.10.2.0 on rack 1 shows one next hop per plane; ping server-to-server across racks.');

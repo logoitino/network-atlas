@@ -30,7 +30,7 @@ test('checker: a DC with a management PC on its out-of-band switch stays a DC (e
 
 test('an all-Nexus campus (the Cisco commercial plan on Nexus 93180s) is a campus too',()=>{
  const b=plan('commercial','cisco');const nx={...b,devices:b.devices.map((d:Any)=>d.kind==='switch'?{...d,modelKey:'nexus-93180yc-fx',reference:undefined}:d)};
- assert.equal(mode(nx),'campus');assert.ok((buildPlan(nx).design as Any).blocks.length>=2,'campus blocks found');
+ assert.equal(mode(nx),'campus');assert.ok((buildPlan(nx).design as Any).blocks.some((k:Any)=>k.vlans.includes(10)&&k.gws.length===2),'a campus user block on the core pair'); /* one block since HANDOFF 8b: the cores' servers share it (VLAN 50), as the planner draws it */
 });
 
 test('checker round 2: an Arista office whose firewall Mgmt port is patched into an access switch stays a campus (that switch has data uplinks, so it is not an OOB switch)',async()=>{

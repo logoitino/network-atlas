@@ -40,8 +40,8 @@ function niceTitle(t:string){t=shortNames(t);const m=/^no shutdown (\S+)$/i.exec
 function fromFinding(f:Finding):A{
  const pr=f.id.startsWith('phys:')&&f.severity!=='tip'?95:IDENTITY.test(f.id)?(f.id.startsWith('design:hostname')?40:39):f.severity==='error'?90:f.severity==='warning'?70:22;
  const kind:Advice['kind']=IDENTITY.test(f.id)?'setup':f.severity==='tip'?'improve':'fix';
- // the device that owns the change: the fix's CLI device, else the finding's port owner, else the first device
- const owner=f.fix?.cli?.[0]?.device??f.port?.device??f.devices[0]??'';const target=f.port&&f.port.device===owner?f.port:{device:owner};
+ // the device that owns the change: the fix's CLI device (or a GUI fix's device), else the finding's port owner, else the first device
+ const owner=f.fix?.cli?.[0]?.device??f.fix?.device??f.port?.device??f.devices[0]??'';const target=f.port&&f.port.device===owner?f.port:{device:owner};
  const secret=f.id.startsWith('sec:enable-secret');
  return {id:`doctor:${f.id}`,title:cut(secret?'Set enable secret (Ch@ngeMe-Lab1)':niceTitle(f.fix?.label??f.title)),why:secret?'Protects privileged mode; sets the placeholder secret Ch@ngeMe-Lab1 — change it to your own.':firstSentence(shortNames(f.detail)),kind,priority:pr,target,involves:f.devices,...(f.fix?{apply:f.fix.apply,...(f.fix.cli?{cli:f.fix.cli}:{})}:{})};
 }
