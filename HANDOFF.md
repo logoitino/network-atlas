@@ -42,7 +42,6 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate | 2026-12-11 ~17:26 | `src/motion/camera.ts`, `src/RackScene.tsx`, `src/tools/instrumentSuggestions.ts`, `src/ui/instruments/{index.tsx,instruments.css}`, `src/world/{World3D.tsx,WorldView.tsx,world.css}`, `src/Builder.tsx`, `src/builder-workflow.css`, `tests/{ux-3d-tools.test.ts,world-tools-rack.py}` | 3D rack blank-space camera polish, 3D City WAN cable callout card, pop-out Test & tools menu over World, and smart instrument target suggestions (this row only in HANDOFF) |
 
 ## Where to continue
 
@@ -154,6 +153,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 ## Session log (newest first, one line each)
 
+- 2026-12-11 ~17:49 (Metamate): Committed `0302ff0` (3D Data Center rack blank-space camera fix — `pivotAt` only pivots on picked objects, blank-space `dblclick` calls `fitAll()`, added `Fit racks` button; 3D City clickable WAN fiber/copper cable card `.w3d-wancallout` with Test/Explain/Inspect; enabled `<BottomDock>` over World full-width with 3D City `Tools ▾` pop-out menu + ranked `Suggested on this map` pills & `Where to use` guidance in field instruments; isolated 1,991/1,991 + 17/17 targeted + tsc + Vite build + py_compile green, checker verified). Claim removed; refreshing `release/`. Browser check for Ian: `scripts/run-browser-suite.sh world-tools-rack instruments camera3d world-sites`.
 - 2026-12-11 ~18:30 (Claude Code): VLAN 99 management network committed (checker NO-GO round 1, GO round 2): campus blocks carry VLAN 99, a management-address step per access switch, APs on native 99 with a MGMT pool, the planner's access switches get their missing management gateway, EOS routing-off static default in the engine. Claim removed. Ian, from Terminal: `scripts/run-browser-suite.sh builder fullnet guide check cliguide guidedcurriculum`.
 - 2026-12-11 ~17:45 (Claude Code): Ian's browser run 7/7 green on the 17:06 release (`builder fullnet guide guidedcurriculum check cliguide wan`): task 8b (`449b253`) is browser-proven. Building the VLAN 99 management phase (claim added).
 - 2026-12-11 ~17:19 (Metamate): Browser-proven **PASS** in Chrome on the 17:06 release (`ask-ccna-popquiz` rc=0 62s): verified 12-topic Ask Network Atlas, Home/Enterprise device-benefit builds, inline `GuidePanel2` Pop Quiz (`Reveal answer`), CCNA Readiness tracker (`1/24 questions checked`), and 10-Q cross-domain CCNA Mock Quiz.
