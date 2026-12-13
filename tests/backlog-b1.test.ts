@@ -60,11 +60,11 @@ test('B1-2: typed PAN-OS sessions on Apply-built firewalls keep OSPF, the admin 
 });
 
 /* ---- 3 · B1 rule: the build plan's PAN-OS lines commit when typed, and store what Apply stores ---- */
-function typedFirewall(b0:Board){let b=b0;const rt=createNetRuntime();const fws=new Set(b.devices.filter(d=>flavorOf(d)==='panos').map(d=>d.id));const refused:string[]=[],undone:string[]=[];
+function typedFirewall(b0:Board,os:string[]=['panos']){let b=b0;const rt=createNetRuntime();const fws=new Set(b.devices.filter(d=>d.kind==='firewall'&&os.includes(flavorOf(d))).map(d=>d.id));const refused:string[]=[],undone:string[]=[];
  for(let i=0;i<400;i++){const st=buildPlan(b).steps.find(s=>!s.done&&s.apply);if(!st)break;
   if(!fws.has(st.device??'')){b=st.apply!(b);continue;}
   for(const c of st.cli){const s=sess(b,c.device,rt,c.lines);b=s.b;s.out.forEach((o,k)=>{if(REFUSED.test(o))refused.push(`${st.id} \`${c.lines[k]}\`: ${o.split('\n').filter(x=>/Error|not a valid|failed|Invalid/i.test(x)).slice(0,2).join(' ')}`);});}
-  if(!buildPlan(b).steps.find(x=>x.id===st.id)?.done){undone.push(st.id);b=st.apply!(b);}}
+  const P=buildPlan(b);if(P.active&&!P.steps.find(x=>x.id===st.id)?.done){undone.push(st.id);b=st.apply!(b);}} /* an inactive plan is a finished build (its last step was done) */
  return {b,refused,undone};}
 const subView=(d:Device)=>Object.fromEntries(Object.entries(d.net?.ifaces??{}).filter(([,c])=>c.sub).map(([p,c])=>[p,Object.fromEntries(Object.entries(c.sub!).map(([v,s])=>[v,{vlan:s.vlan,ip:s.ip,mask:s.mask}]))]));
 test('B1-3: typing the build plan\'s PAN-OS lines commits every step (sub-interfaces `tag` and `ip` one leaf per line, DHCP on the real interface) and stores what Apply stores',()=>{
@@ -108,3 +108,49 @@ test('B1-6: A295 agrees with the app: recover() offers each FortiOS command SHOW
   const r=recover(fg.devices[0],initialCli,ios,runLiveCli(fg,'x',initialCli,ios,rt).output,fg);assert.deepEqual(r?.equivalent?.line,[fos],ios);assert.deepEqual(cli(fg,'x',[fos],rt).errors,[],fos);}
 });
 
+
+/* ======== checker round 1, pre-existing (the backlog): FortiOS keeps OSPF / loopbacks / the VLAN 99 return rule, stored lines follow a later Apply,
+   leases and split ranges survive a commit, PAN-OS shows a hash, FortiGates that are not the WAN edge pass traffic when typed ======== */
+const fosEdit=(b:Board,id:string,rt:Rt)=>sess(b,id,rt,['config system global',`set hostname ${b.devices.find(d=>d.id===id)!.name}`,'end']).b;
+test('B1-7: a FortiOS edit on Apply-built FortiGates keeps OSPF (the default route), the loopback and who reaches what (AP→PC stays closed)',()=>{
+ for(const [lab,mk] of [['commercial/cisco',()=>applyAll(tier('commercial','cisco',true))],['small-business/juniper',()=>applyAll(tier('small-business','juniper',true))],['dr-pair',()=>applyAll(planScenario('dr-pair' as never,{} as never,{unconfigured:true}).board)]] as [string,()=>Board][]){
+  let b=mk();const rt=createNetRuntime();b=renewAll(b,rt).b;const fws=b.devices.filter(d=>d.kind==='firewall'&&flavorOf(d)==='fortios');assert.ok(fws.length,lab);const before=matrix(b,rt),n0=fws.map(f=>f.net!);
+  for(const k of [1,2]){for(const f of fws)b=fosEdit(b,f.id,rt);b=renewAll(b,rt).b;assert.deepEqual(matrix(b,rt),before,`${lab}: who reaches what after edit ${k}`);}
+  for(const [i,f] of fws.entries()){const n=b.devices.find(d=>d.id===f.id)!.net!;assert.equal(n.ospf?.routerId,n0[i].ospf?.routerId,`${lab} ${f.name} OSPF`);assert.equal(!!n.ospf?.defaultOriginate,!!n0[i].ospf?.defaultOriginate,`${lab} ${f.name} default route`);assert.deepEqual(n.loopbacks,n0[i].loopbacks,`${lab} ${f.name} loopback`);}}
+});
+test('B1-8: a PAN-OS commit on the Apply-built dc-evpn firewalls keeps who reaches what (BGP-learned server networks and NMS-1 stayed reachable only by luck of zones)',()=>{
+ let b=applyAll(planScenario('dc-evpn' as never,{} as never,{unconfigured:true}).board);const rt=createNetRuntime();b=renewAll(b,rt).b;const fws=b.devices.filter(d=>flavorOf(d)==='panos');assert.equal(fws.length,2);const before=matrix(b,rt);
+ for(const k of [1,2]){for(const f of fws)b=sess(b,f.id,rt,['configure','commit','exit']).b;assert.deepEqual(matrix(b,rt),before,`dc-evpn after session ${k}`);}
+});
+test('B1-9: a later Apply on a firewall whose config was typed is not undone by the next commit / edit (the stored lines follow the state)',()=>{
+ for(const [lab,os,b0] of [['small-business/PA-3220','panos',pa(tier('small-business','cisco',true))],['small-business/FortiGate','fortios',tier('small-business','juniper',true)]] as [string,string,Board][]){
+  const fwId=b0.devices.find(d=>d.kind==='firewall')!.id;const rt=createNetRuntime();let b=b0;
+  /* type the first firewall step (its WAN), Apply everything after it */
+  for(let i=0;i<400;i++){const st=buildPlan(b).steps.find(s=>!s.done&&s.apply);if(!st)break;if(st.device===fwId&&!b.devices.find(d=>d.id===fwId)!.net?.ifaces){for(const c of st.cli)b=sess(b,c.device,rt,c.lines).b;if(!buildPlan(b).steps.find(x=>x.id===st.id)?.done)b=st.apply!(b);}else b=st.apply!(b);}
+  b=renewAll(b,rt).b;const want=matrix(b,rt),pools=poolView(b.devices.find(d=>d.id===fwId)!);assert.ok(pools.length>=4,`${lab}: Apply made the pools`);
+  b=os==='panos'?sess(b,fwId,rt,['configure','commit','exit']).b:fosEdit(b,fwId,rt);
+  assert.deepEqual(poolView(b.devices.find(d=>d.id===fwId)!),pools,`${lab}: the pools Apply added survive the next ${os==='panos'?'commit':'edit'}`);b=renewAll(b,rt).b;assert.deepEqual(matrix(b,rt),want,`${lab}: who reaches what`);}
+});
+test('B1-10: lease times and a split range survive a commit / edit; the stored exclusions keep Apply\'s form (.1-.20)',()=>{
+ const leasable=(p:DhcpPool)=>{const out:string[]=[];let q={...p};for(let k=0;k<300;k++){const f=firstLease(q);if(!f)break;out.push(f);q={...q,excluded:[...(q.excluded??[]),f]};}return out.join(',');};
+ for(const [lab,os,mk] of [['small-office/PA-3220 (planner)','panos',()=>pa(planScenario('small-office' as never,{vendor:'cisco'} as never).board)],['small-office/FortiGate (planner)','fortios',()=>planScenario('small-office' as never,{vendor:'cisco'} as never).board]] as [string,string,()=>Board][]){
+  let b=mk();const fw=b.devices.find(d=>d.kind==='firewall')!;assert.equal(flavorOf({...fw}),os==='panos'?'panos':flavorOf(fw));
+  if(flavorOf(fw)!==os)continue; /* the native small-office firewall is whatever the planner picks; the PA swap always covers PAN-OS */
+  /* split one pool: .100-.110 kept out as well, as an admin would for printers */
+  b={...b,devices:b.devices.map(d=>d.id===fw.id?{...d,net:{...d.net!,dhcpPools:d.net!.dhcpPools!.map((p,i)=>i===0?{...p,excluded:[...(p.excluded??[]),`${p.network.replace(/\.0$/,'')}.100-${p.network.replace(/\.0$/,'')}.110`]}:p)}}:d)};
+  const p0=b.devices.find(d=>d.id===fw.id)!.net!.dhcpPools!;const rt=createNetRuntime();
+  b=os==='panos'?sess(b,fw.id,rt,['configure','commit','exit']).b:fosEdit(b,fw.id,rt);const p1=b.devices.find(d=>d.id===fw.id)!.net!.dhcpPools!;
+  assert.deepEqual(p1.map(p=>[p.network,p.leaseMin]),p0.map(p=>[p.network,p.leaseMin]),`${lab}: lease times`);
+  assert.deepEqual(p1.map(leasable),p0.map(leasable),`${lab}: the leasable addresses (split range included)`);
+  assert.deepEqual(p1.slice(1).map(p=>p.excluded),p0.slice(1).map(p=>p.excluded),`${lab}: exclusions stored as Apply stores them`);}
+});
+test('B1-11: PAN-OS `show config running` shows the admin password as a hash (phash), never in clear text',()=>{
+ let b=applyAll(pa(tier('small-business','cisco',true)));const rt=createNetRuntime();const fw=b.devices.find(d=>flavorOf(d)==='panos')!;b=sess(b,fw.id,rt,['configure','commit','exit']).b;
+ const o=sess(b,fw.id,rt,['show config running']).out[0];assert.doesNotMatch(o,/Ch@ngeMe-Lab1/);assert.match(o,/phash \S{10,}/);
+ const c=sess(b,fw.id,rt,['configure','show']).out[1];assert.doesNotMatch(c,/Ch@ngeMe-Lab1/);
+});
+test('B1-12: typed FortiOS build lines: no refused line, and FortiGates that are not the WAN edge (full-build, dr-pair, colo-mmr) pass what Apply passes',()=>{
+ for(const sc of ['full-build','dr-pair','colo-mmr','app-hosting']){const b0=planScenario(sc as never,{} as never,{unconfigured:true}).board;const T=typedFirewall(b0,['fortios','panos']);
+  assert.deepEqual(T.refused,[],`${sc}: refused`);assert.deepEqual(T.undone,sc==='app-hosting'?['build:mgmt:edge-fw-2']:[],`${sc}: undone`); /* known, not B1: the build never addresses EDGE-FW-2's links to the leaves, so it has no inside interface to allow SSH on (its WAN allows ping only) */
+  const rt=createNetRuntime(),bt=renewAll(T.b,rt).b,ba=renewAll(applyAll(b0),createNetRuntime()).b;assert.deepEqual(matrix(bt,rt),matrix(ba,createNetRuntime()),`${sc}: typed = Apply`);}
+});
