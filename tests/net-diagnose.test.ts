@@ -7,6 +7,7 @@ import {diagnoseGoal,inferGoals,checkSetup,type Goal,type Diagnosis} from '../sr
 import {planScenario} from '../src/planner/index.ts';
 import {LAB_PRESETS} from '../src/labs.ts';
 import {dev,board,link,cli,newRt} from './enterprise-kit.ts';
+import {hostAddressOf} from '../src/net/topology.ts';
 
 const dual=()=>planScenario('dual-isp-campus').board;
 const D=(b:Board,name:string)=>b.devices.find(d=>d.name===name)!;
@@ -56,7 +57,9 @@ test('routing: a missing static route on the core → "R1 has no route to …" w
 test('NAT missing at the edge: private source reaches the ISP untranslated → nat-pat intent; applying it restores internet',()=>{
  let b=dual();for(const n of ['R1','R2'])b=mut(b,n,d=>{delete (d.net as {nat?:unknown}).nat;delete (d.net as {natRules?:unknown}).natRules;for(const f of Object.values(d.net!.ifaces??{}))delete (f as {nat?:string}).nat;});
  b=mut(b,'R2',d=>{d.power=false;});
- const d=brokenThenFixed(b,{kind:'internet',host:D(b,'PC1').id},/No NAT on R1/,'policy');assert.equal(d.faults[0].fix!.intents[0].intent,'nat-pat');});
+ const d=brokenThenFixed(b,{kind:'internet',host:D(b,'PC1').id},/No NAT on R1/,'policy');assert.equal(d.faults[0].fix!.intents[0].intent,'nat-pat');
+ /* backlog (B5 checker r3): the expert text quotes this site's inside networks, not the intent's 10.10.10.0 placeholder */
+ const pc=hostAddressOf(D(b,'PC1')).ip!;assert.match(d.faults[0].why.expert,new RegExp(`permit ${pc.split('.').slice(0,3).join('\\.')}\\.0 `));assert.doesNotMatch(d.faults[0].why.expert,/10\.10\.10\.0/);});
 
 test('DHCP: no pool for the host\'s network → dhcp-pool intent on its gateway; Inter-VLAN routing lab',()=>{
  let b=LAB_PRESETS.find(l=>l.id==='routing')!.make();const pc1=b.devices.find(d=>d.name==='PC1')!;
