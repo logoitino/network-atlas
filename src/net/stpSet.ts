@@ -52,6 +52,6 @@ export function stpCfgLines(d:Device,lines:string[]):string[]{const f=String(fla
 export const hasStpPriority=(d:Device)=>{const f=String(flavorOf(d));return d.kind==='switch'&&['ios','nxos','eos','aruba','junos','fortios','unifi'].includes(f);};
 /** The priority the switch elects with for VLAN 1 (its MST 0 / CIST on an MST bridge), and whether something set it: what the
     Config tab shows, so a hidden value from an old save is visible rather than a blank 32768. */
-export function stpShown(d:Device):{prio:number;configured:boolean;scope:string}{const p=stpPriority(d,1),f=String(flavorOf(d));
+export function stpShown(d:Device,b?:Board):{prio:number;configured:boolean;scope:string}{const p=stpPriority(d,1,undefined,b),f=String(flavorOf(d)); /* with the board: what the election uses (Junos RSTP-only in a VSTP VLAN bids the default) */
  return {prio:p.prio,configured:p.prio!==32768||(p.mst?d.net?.mst?.priority?.['0']!==undefined||d.net?.stp?.priority!==undefined:d.net?.stpVlan?.['1']!==undefined||d.net?.stp?.priority!==undefined),
   scope:p.mst?(f==='aruba'?'MSTP: the CIST (every VLAN not mapped to an instance)':'MSTP: MST instance 0 (every VLAN not mapped to an instance)'):f==='junos'?(Object.keys(d.net?.stpVlan??{}).length?'VSTP: every VLAN':'RSTP: the whole switch'):'Rapid PVST+: every VLAN'};}

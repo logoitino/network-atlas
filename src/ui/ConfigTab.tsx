@@ -8,7 +8,7 @@ import {ImpairControl} from './ImpairControl';
 /** v37 N5: a host's ports by the name its OS / CLI prints (eno3, ens1f1), never the simulator slot id (Cu3, Fo2). */
 function hostPortName(b:Board,d:Device,p:string):string{const n=realPortName(d,p);if(!(d.kind==='server'||d.kind==='workstation'))return n;try{return cliPortName(b,d,p)||n;}catch{return n;}} /* hosts: the CLI name is the single source (faceplate = CLI) */
 import {portProfile} from '../switching';
-import {hasStpPriority,stpPrioritySet,stpShown} from '../net/stpSet.ts';
+import {hasStpPriority,stpPrioritySet,stpShown,junosVstp} from '../net/stpSet.ts';
 import type {NetRuntime} from '../net/types';
 import {ServicesForm} from './ServicesForm';
 import {ServerServices,PppoeServerForm} from './ServerServices';
@@ -53,7 +53,7 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli,
  return <section className={`cfg-tab${cur==='srv'||cur==='pppoe'||cur==='sdwan'?' cfg-wide':''}`} aria-label="Device configuration">
   <nav className="cfg-nav" aria-label="Configuration sections">{sections.map(s=>{const h=s.group!==group?(group=s.group):'';return <div key={s.id}>{h&&<h5>{h}</h5>}<button aria-pressed={cur===s.id} onClick={()=>setSec(s.id)}>{s.label}</button></div>;})}{ports(d).length>12&&<button className="cfg-more" onClick={()=>setShowAllPorts(v=>!v)}>{showAllPorts?'Show used ports only':`Show all ${ports(d).length} ports`}</button>}</nav>
   <div className="cfg-pane">
-   {cur==='global'&&<GlobalForm d={d} net={net} apply={apply} onPatch={onPatch} note={note}/>}
+   {cur==='global'&&<GlobalForm board={board} d={d} net={net} apply={apply} onPatch={onPatch} note={note}/>}
    {cur==='templates'&&<TemplatesForm device={d} onRunCli={lines=>onRunCli?onRunCli(lines):note('Open the CLI to run these commands.')}/>}
    {cur==='interfaces'&&<InterfacesTable board={board} device={d} onOpen={p=>setSec('if:'+p)} onRunCli={lines=>onRunCli?onRunCli(lines):note('Open the CLI to run these commands.')}/>}
    {cur==='services'&&<ServicesForm device={d} apply={apply} note={note}/>}
@@ -83,7 +83,7 @@ function Field({label,value,onCommit,placeholder,validate,hint}:{label:string;va
 const vIp=(v:string)=>okIp(v)?'':'Use a dotted IPv4 address, e.g. 10.0.10.1';
 const vMask=(v:string)=>okMask(v)?'':'Use a contiguous subnet mask, e.g. 255.255.255.0';
 
-function GlobalForm({d,net,apply,onPatch,note}:{d:Device;net:NetConfig;apply:(n:NetConfig,c:string[])=>void;onPatch:(delta:Partial<Device>,msg:string)=>void;note:(m:string)=>void}){
+function GlobalForm({board,d,net,apply,onPatch,note}:{board:Board;d:Device;net:NetConfig;apply:(n:NetConfig,c:string[])=>void;onPatch:(delta:Partial<Device>,msg:string)=>void;note:(m:string)=>void}){
  return <div className="cfg-form">
   <h4>Global settings</h4>
   <Field label="Display name / hostname" value={d.name} onCommit={v=>{if(!v)return note('Hostname cannot be empty.');if(!/^[A-Za-z][\w.-]{0,39}$/.test(v))return note('Hostnames start with a letter and use letters, digits, - _ .');onPatch({name:v},`hostname ${v}`);}} hint="Same as the CLI hostname command."/>
@@ -93,7 +93,7 @@ function GlobalForm({d,net,apply,onPatch,note}:{d:Device;net:NetConfig;apply:(n:
    {d.kind==='switch'&&<label className="cfg-check"><input type="checkbox" checked={Boolean(net.ipRouting)} onChange={e=>apply({...net,ipRouting:e.target.checked},[e.target.checked?'ip routing':'no ip routing'])}/> IP routing (Layer 3 switch)</label>}
    {/* B3: the value the switch elects with (a hidden one from an old save included), stored as its own typed line stores it (net/stpSet.ts);
        the log line is the IOS form, which the log translates to this switch's syntax */}
-   {hasStpPriority(d)&&(()=>{const sh=stpShown(d);return <Field label="Spanning-tree priority" value={sh.configured?String(sh.prio):''} placeholder="32768" hint={sh.scope} validate={v=>/^\d+$/.test(v)&&Number(v)%4096===0&&Number(v)<=61440?'':'Use a multiple of 4096 (0–61440)'} onCommit={v=>{const r=stpPrioritySet(d,v?Number(v):undefined);if(r)apply(r.net,[v?`spanning-tree vlan 1-4094 priority ${v}`:'no spanning-tree vlan 1-4094 priority']);}}/>;})()}
+   {hasStpPriority(d)&&(()=>{const sh=stpShown(d,board),vstp=junosVstp(board)||undefined; /* a VSTP design (the Juniper dual-ISP) takes VSTP lines, as the drill does */return <Field label="Spanning-tree priority" value={sh.configured?String(sh.prio):''} placeholder="32768" hint={sh.scope} validate={v=>/^\d+$/.test(v)&&Number(v)%4096===0&&Number(v)<=61440?'':'Use a multiple of 4096 (0–61440)'} onCommit={v=>{const r=stpPrioritySet(d,v?Number(v):undefined,{vstp});if(r)apply(r.net,[v?`spanning-tree vlan 1-4094 priority ${v}`:'no spanning-tree vlan 1-4094 priority']);}}/>;})()}
    <div className="cfg-row"><button onClick={()=>apply({...net,saved:true,startup:currentConfig(d)},['copy running-config startup-config','Destination filename [startup-config]?','Building configuration...','[OK]'])}>Save (copy run start)</button><span className="fine">{net.saved?'Startup config saved.':'Running config not saved.'}</span></div>
   </>}
  </div>;

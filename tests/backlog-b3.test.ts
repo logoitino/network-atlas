@@ -175,3 +175,28 @@ test('round 1 #7/#8/IOS: an undone fault leaves the Failure lab list; STP-off VL
  assert.equal(typed(sw('c9300-48p'),['spanning-tree vlan-id 10 priority 4096']).out.filter(o=>BAD.test(o)).length,1,'IOS has no `vlan-id` form');
  assert.equal(typed(sw('arista-7050cx3-32s',{setupDone:true,stp:{mode:'rapid-pvst'}}),['spanning-tree vlan-id 10 priority 4096']).out.filter(o=>BAD.test(o)).length,0,'EOS does');
 });
+
+/* ---- checker round 2 (on 77c57f2): each test failed there ---- */
+test('round 2 #1: in a VSTP design the Config tab field types VSTP, and what it shows is what the switch elects with (RSTP-only Junos bids the default in a VSTP VLAN)',async()=>{
+ const {stpPrioritySet,stpShown,junosVstp}=await import('../src/net/stpSet.ts');
+ const b=planScenario('dual-isp-campus' as never,{vendor:'juniper'} as Any).board,a=b.devices.find(x=>x.id==='a-sw1')!,r=stpPrioritySet(a,0,{vstp:junosVstp(b)})!;
+ assert.ok(r.lines.every(l=>/^set protocols vstp vlan \S+ bridge-priority 0$/.test(l)),r.lines.join(' / '));
+ const nb={...b,devices:b.devices.map(x=>x.id==='a-sw1'?{...x,net:r.net}:x)} as Board,na=nb.devices.find(x=>x.id==='a-sw1')!;
+ assert.ok(['10','20','30','40','99'].every(v=>rootsOf(nb)[v]==='a-sw1'),'the field moves the VSTP roots');assert.equal((stpShown as Any)(na,nb).prio,0);assert.match((stpShown as Any)(na,nb).scope,/VSTP/);
+ /* a switch-wide RSTP priority on that switch (typed, or an old save): shown, stpPriority and the election agree on the default */
+ const rs={...a,net:{...a.net,stp:{priority:0,mode:'rapid-pvst'}}} as Device,rb={...b,devices:b.devices.map(x=>x.id==='a-sw1'?rs:x)} as Board;
+ assert.equal((stpPriority as Any)(rs,10,undefined,rb).prio,32768,'stpPriority with the board = the engine bid');assert.equal((stpShown as Any)(rs,rb).prio,32768);assert.ok(['10','20'].every(v=>rootsOf(rb)[v]==='d-sw1'));
+ const {readFileSync}=await import('node:fs');assert.match(readFileSync(new URL('../src/ui/ConfigTab.tsx',import.meta.url),'utf8'),/vstp=junosVstp\(board\)[\s\S]{0,800}stpPrioritySet\(d,v\?Number\(v\):undefined,\{vstp\}\)/,'the Config tab passes the board\'s design');
+});
+test('round 2 #2/#3: an access switch at 24576 under an identifiable gateway is flagged; on a router-on-a-stick the switch on the uplink to the router is the reference',()=>{
+ const set=(b:Board,name:string,f:(n:Any)=>Any)=>({...b,devices:b.devices.map(d=>d.name===name?{...d,net:f(structuredClone(d.net??{}))}:d)}) as Board;
+ const b=planNetwork({...defaultRequest('commercial'),vendor:'cisco'} as never).board;
+ const tie=set(b,'ACC-1-1',n=>({...n,stpVlan:Object.fromEntries(['1','10','20','30','40','99'].map(v=>[v,24576]))}));const acc=tie.devices.find(d=>d.name==='ACC-1-1')!;
+ if(Object.values(rootsOf(tie)).includes(acc.id)){const f=stpF(tie).find(x=>/ACC-1-1/.test(x.title));assert.ok(f,'a 24576 access root that ties the gateway is flagged');assert.match(f!.detail,/tie at priority 24576, so the lower MAC won/);
+  assert.ok(!Object.values(rootsOf(f!.fix!.apply!(tie))).includes(acc.id),f!.fix!.label);}
+ const beat=set(set(b,'CORE-1',n=>({...n,stpVlan:{}})),'ACC-1-1',n=>({...n,stpVlan:{'10':24576}}));assert.equal(rootsOf(beat)['10'],acc.id);
+ const f2=stpF(beat).find(x=>/ACC-1-1/.test(x.title));assert.ok(f2,'a 24576 access root that beats the gateway is flagged');assert.notEqual(rootsOf(f2!.fix!.apply!(beat))['10'],acc.id,f2!.fix!.label);
+ const s=planNetwork({...defaultRequest('small-business'),vendor:'cisco'} as never).board,rt=createNetRuntime() as Any,si:Board=rt.inject(s,{cause:'stp-root-access',target:{device:'acc-2'}});
+ assert.ok(Object.values(rootsOf(si)).includes('acc-2'));const f3=stpF(si)[0];assert.ok(f3,'router-on-a-stick: the daisy-chained ACC-2 at priority 0 is flagged against ACC-1, the uplink to the firewall');
+ assert.match(f3.detail,/ACC-1/);assert.ok(!Object.values(rootsOf(f3.fix!.apply!(si))).includes('acc-2'),f3.fix!.label);
+});

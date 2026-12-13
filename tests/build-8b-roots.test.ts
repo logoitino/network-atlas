@@ -76,8 +76,8 @@ test('scenarios: app-hosting and colo-mmr root the leaf pair under the firewall,
 });
 
 /* both ways, like stp-priorities test 6, for the data-centre tier and the scenario labs: a from-scratch build pins the switches the
-   plan pins. The scenarios use their own VLAN numbers (the build infers a generic 10/20/30/50 design), so a scenario switch is
-   compared on VLAN 1 and on the VLANs both boards carry. */
+   plan pins. The scenarios use their own VLAN numbers (the build infers a generic 10/20/30/50 design), so a switch is compared on
+   VLAN 1 and on the VLANs both boards carry. */
 const KNOWN:Record<string,string[]>={
  /* the generic build reads the capstone's routed EVPN spine as the leaves' Layer 2 gateway and roots it; the plan rightly does not
     (spine–leaf links are routed /31s with an anycast gateway on the leaves) */
@@ -92,9 +92,9 @@ test('build plan reproduces the planned roots both ways on the data-centre tier 
   if(inferDesign(b).mode==='none')continue; /* no generic build plan for this board (e.g. full-build on Arista): nothing to compare */
   b=built(b);
   for(const d of planned.devices.filter(x=>x.kind==='switch')){const x=b.devices.find(y=>y.id===d.id);if(!x||KNOWN[lab]?.includes(d.name))continue;
-   /* B3 round 1: on the DC tier a switch whose plan has its own VLAN numbers (MGMT-SW-1: the plan's OOB VLAN 999, the build's VLAN 10)
-      is compared like a scenario switch: before, a hidden switch-wide priority made VLAN 10 "planned 24576" on a switch with no VLAN 10 */
-   const pv=new Set(Object.keys(d.net?.vlans??{}));const vl=[1,...Object.keys(x.net?.vlans??{}).filter(v=>(lab.startsWith('data-center')&&(!pv.size||pv.has('10')))||pv.has(v)).map(Number)];
+   /* VLAN 1 and the VLANs both boards carry, on every board (B3 rounds 1-2): before, the DC tier compared every built VLAN, and a hidden
+      switch-wide priority made VLAN 10 "planned 24576" on MGMT-SW-1, whose plan has only its OOB VLAN 999 */
+   const pv=new Set(Object.keys(d.net?.vlans??{}));const vl=[1,...Object.keys(x.net?.vlans??{}).filter(v=>pv.has(v)).map(Number)];
    for(const v of vl){const want=stpPriority(d,v).prio,got=stpPriority(x,v).prio;if(want!==got){bad.push(`${lab} ${d.name} VLAN ${v}: planned ${want}, built ${got}`);break;}}}}
  assert.deepEqual(bad,[]);
 });

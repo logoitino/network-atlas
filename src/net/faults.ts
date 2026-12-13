@@ -73,7 +73,7 @@ export const FAULT_CATALOG:CatalogEntry[]=[
      learner can find and remove it; before, a hidden switch-wide priority 0 that no fix could beat or see */
   log:(n)=>`%SPANTREE-2-ROOTGUARD_BLOCK/SPANTREE-6-ROOTCHANGE: new root ${n}`,inject:(b,t,M)=>{const d=M.dev(t.device!);const r=stpPrioritySet(d,0,{vstp:junosVstp(b)||undefined}) /* a VSTP design gets VSTP lines (checker round 1) */;if(r){d.net=r.net;return;}d.net??={} as NonNullable<Device['net']>;d.net.stp={...(d.net.stp??{}),priority:0} as never;},
   undo:(b,t)=>{const d=b.devices.find(x=>x.id===t.device),r=d&&stpPrioritySet(d,undefined);if(!d||!r)return undefined;return {label:`${r.lines.map(l=>l.trim()).join(' › ')} on ${d.name}`,cli:r.gui?[]:[{device:d.id,lines:stpCfgLines(d,r.lines)}]};},
-  gone:(b,t)=>{const d=b.devices.find(x=>x.id===t.device);return !d||![1,...Object.keys(d.net?.vlans??{}).map(Number)].some(v=>stpPriority(d,v).prio===0);}},
+  gone:(b,t)=>{const d=b.devices.find(x=>x.id===t.device);return !d||![1,...Object.keys(d.net?.vlans??{}).map(Number)].some(v=>stpPriority(d,v,undefined,b).prio===0);}},
  {cause:'unidirectional',layer:1,title:'Unidirectional link (one fibre strand broken)',needs:'cable',symptoms:['one end shows up/up, the other down — or both up but traffic one way','spanning tree may unblock the port → loop'],
   detect:{ios:['show udld neighbors','show interfaces <if> transceiver'],nxos:['show udld neighbors'],junos:['show oam ethernet link-fault-management']},
   rootCause:'A broken Tx strand: the far end never hears our frames (including BPDUs).',fix:'Replace the fiber. On real gear also run UDLD aggressive (or LFM) so a one-way link err-disables instead of looping (UDLD is not simulated in this lab yet).',

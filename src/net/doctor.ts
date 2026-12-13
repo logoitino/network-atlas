@@ -505,28 +505,35 @@ function stpDesign(board:Board,c:Ctx,add:Add){
   const seen=new Set([root]),q=[root];while(q.length){const x=q.shift()!;for(const y of adj.get(x)??[])if(!seen.has(y)){seen.add(y);q.push(y);}}return [...seen];};
  /* the VLAN's gateway: a routing switch with an address on it and either an FHRP group or several routed VLANs; an access switch's
     one management SVI (VLAN 99, often with a static default and routing on) is not a gateway */
- const gw=(d:Device,v:number)=>{const n=d.net,x=n?.svis?.[String(v)];return !!(n?.ipRouting&&x?.ip&&(Object.keys(x.standby??{}).length||Object.values(n.svis??{}).filter(y=>y.ip).length>1));},pr=(d:Device,v:number)=>stpPriority(d,v).prio;
+ const gw=(d:Device,v:number)=>{const n=d.net,x=n?.svis?.[String(v)];return !!(n?.ipRouting&&x?.ip&&(Object.keys(x.standby??{}).length||Object.values(n.svis??{}).filter(y=>y.ip).length>1));},pr=(d:Device,v:number)=>stpPriority(d,v,undefined,board).prio; /* with the board: the priority the election uses */
  /* Which roots to flag (the right teaching for each case):
     - a root below the root value the fix sets (24576), e.g. the drill's priority 0: someone pinned an access switch under every
       design, so the fix takes that line back first, then pins the gateway;
     - a root between 24576 and the gateway's priority (an access switch at 28672, the gateway at the default): 24576 on the gateway
       beats it, nothing to take back;
     - a root that ties the gateway at the default 32768: nobody chose it, the lower MAC did, so pin the gateway;
-    - a root at exactly 24576 (the fix's own value: it would only tie), or tied with the gateway on a priority someone set: a design
-      choice (a leaf pair, the OOB switch); the Doctor does not undo one design to make way for another. */
+    - an access switch at exactly 24576 when the VLAN has an identifiable reference (its gateway, or on a router-on-a-stick the switch
+      on the uplink to the router): it ties or beats that reference, and the fix's own 24576 would only tie, so the fix takes the access
+      switch's line back first (checker round 2);
+    - otherwise a root at exactly 24576, or tied with the reference on a priority someone set: a design choice (a leaf pair, the OOB
+      switch); the Doctor does not undo one design to make way for another. */
+ /* router-on-a-stick (small business): no switch is a gateway, so the switch cabled to the routing device is the reference, not the
+    one with the most switch neighbours (checker round 2: a daisy-chained ACC-2 at priority 0 got no finding) */
+ const upl=new Set<string>();for(const l of c.links){if(!l.up)continue;for(const [x,y] of [[l.a,l.b],[l.b,l.a]] as const)if(x.dev.kind==='switch'&&(y.dev.kind==='router'||y.dev.kind==='firewall'))upl.add(x.dev.id);}
  const bad:{v:number;r:Device;core:Device;low:boolean;under:boolean}[]=[];
  for(const [vs,rootId] of Object.entries(c.stpRes.rootBridge)){const v=Number(vs),r=at(board,rootId);if(!r||!hasHosts(r)||gw(r,v))continue;
   const tree=treeOf(v,r.id).map(id=>at(board,id)).filter((d):d is Device=>!!d&&d.kind==='switch'&&deviceOnline(d));
-  const core=[...tree].sort((x,y)=>Number(gw(y,v))-Number(gw(x,v))||swNbrs(y)-swNbrs(x)||Number(hasHosts(x))-Number(hasHosts(y))||x.name.localeCompare(y.name))[0];
-  if(!core||core.id===r.id||!(gw(core,v)||swNbrs(core)>swNbrs(r)))continue;
-  const rp=pr(r,v),cp=pr(core,v);if(rp<24576||(rp>24576&&rp<cp))bad.push({v,r,core,low:true,under:rp<24576});else if(rp===cp&&rp===32768)bad.push({v,r,core,low:false,under:false});}
+  const core=[...tree].sort((x,y)=>Number(gw(y,v))-Number(gw(x,v))||Number(upl.has(y.id))-Number(upl.has(x.id))||swNbrs(y)-swNbrs(x)||Number(hasHosts(x))-Number(hasHosts(y))||x.name.localeCompare(y.name))[0];
+  if(!core||core.id===r.id)continue;const ref=gw(core,v)||(upl.has(core.id)&&!upl.has(r.id));if(!ref&&swNbrs(core)<=swNbrs(r))continue;
+  const rp=pr(r,v),cp=pr(core,v);
+  if(rp<24576||(rp===24576&&ref))bad.push({v,r,core,low:rp<cp,under:true});else if(rp>24576&&rp<cp)bad.push({v,r,core,low:true,under:false});else if(rp===cp&&rp===32768)bad.push({v,r,core,low:false,under:false});}
  for(const core of [...new Map(bad.map(x=>[x.core.id,x.core])).values()]){const mine=bad.filter(x=>x.core.id===core.id),vl=mine.map(x=>x.v),names=[...new Set(mine.map(x=>x.r.name))];
-  /* only a priority strictly below the fix's 24576 is taken back: the drill's 0, never a designed 24576 / 28672 */
+  /* taken back: a priority below the fix's 24576 (the drill's 0), or an access switch's 24576 under an identifiable reference */
   const cf=stpRootFix(core,vl),undos=[...new Map(mine.filter(x=>x.under).map(x=>[x.r.id,x.r])).values()].flatMap(d=>{const r=stpPrioritySet(d,undefined);return r?[{d,r}]:[];});
-  const lows=mine.filter(x=>x.low),ties=mine.filter(x=>!x.low),why=gw(core,mine[0].v)?`${core.name} is the VLAN's gateway.`:`${core.name} is better connected.`;
+  const lows=mine.filter(x=>x.low),ties=mine.filter(x=>!x.low),why=gw(core,mine[0].v)?`${core.name} is the VLAN's gateway.`:upl.has(core.id)?`${core.name} is the uplink to the gateway.`:`${core.name} is better connected.`;
   add({id:`design:stp-root:${core.id}`,severity:'tip',area:'design',title:`STP root for VLAN ${vl.join(', ')} is ${[...new Set(mine.map(x=>ROLE_STYLE[deviceRole(x.r,board)]?.label.toLowerCase()??'switch'))].join('/')} ${names.join(', ')}`,
    detail:[...(lows.length?[`${[...new Set(lows.map(x=>`${x.r.name} has bridge priority ${pr(x.r,x.v)}`))].join(', ')}, below ${core.name}'s ${pr(core,lows[0].v)}: the lowest bridge ID wins.`]:[]),
-    ...(ties.length?[`${[...new Set(ties.map(x=>x.r.name))].join(', ')} and ${core.name} tie at priority 32768, so the lower MAC won.`]:[]),
+    ...[...new Set(ties.map(x=>`${x.r.name} and ${core.name} tie at priority ${pr(x.r,x.v)}, so the lower MAC won.`))],
     `Traffic between access switches may detour through ${names.join(', ')}. ${why}`].join(' '),
    devices:[...new Set(mine.map(x=>x.r.id)),core.id],learn:`Pin the root bridge on the gateway / distribution switch with a lower priority (e.g. 24576)${undos.length?', after removing the lower priority from the access switch':''}.`,
    fix:undos.length?{label:`${undos.map(u=>`${u.r.lines.map(l=>l.trim()).join(' › ')} on ${u.d.name}`).join(', ')}, then ${cf.label}`,
