@@ -158,7 +158,7 @@ const changedIfs=(o:Facts,c:Facts)=>[...new Set([...Object.keys(o.ifs),...Object
 /** a stale stored FortiOS tree: what the later Apply changed wins, everything else stays as typed. A changed routing table / OSPF / BGP / pool list / admin
     list is the current one; a changed interface address is updated, a removed one dropped, a new interface added; typed policies stay, and a policy for a
     new interface joins only if it names nothing else that is missing (an interface nobody wrote a policy for is denied, as on a FortiGate) */
-function fosMerge(S:FosNode,D:FosNode,o:Facts,c:Facts,d:Device):FosNode{const ch=(k:keyof Facts)=>JSON.stringify(o[k])!==JSON.stringify(c[k]);
+function fosMerge(S:FosNode,D:FosNode,o:Facts,c:Facts,d:Device):FosNode{const polEver=!!(d.net as {fosPolEver?:boolean}|undefined)?.fosPolEver;const ch=(k:keyof Facts)=>JSON.stringify(o[k])!==JSON.stringify(c[k]);
  const swap=(name:string)=>{if(D.sections[name])S.sections[name]=D.sections[name];else delete S.sections[name];};
  if(ch('routes'))swap('router static');if(ch('ospf'))swap('router ospf');if(ch('bgp'))swap('router bgp');
  /* pools / admins merge per entry (checker round 3): the entry for the same interface / admin takes the fields the rebuild writes, keeps the ones only typed
@@ -178,7 +178,7 @@ function fosMerge(S:FosNode,D:FosNode,o:Facts,c:Facts,d:Device):FosNode{const ch
   for(const nm of Object.keys(di.edits))if(di.edits[nm].settings.type?.[0]==='loopback'){if(!si.edits[nm])si.order.push(nm);si.edits[nm]=di.edits[nm];}}
  /* policies stay as typed: a new interface is denied until a policy names it, as on a FortiGate (checker round 3: decompiled zone-wide policies naming
     it also reopened guest / camera paths the typed policies close). Only a FortiGate with no policy typed at all takes the decompiled ones */
- const sp=S.sections['firewall policy']??=secNew(),dp=D.sections['firewall policy'];const have=new Set(Object.keys(si.edits));const none=Object.keys(sp.edits).length===0;void fresh;
+ const sp=S.sections['firewall policy']??=secNew(),dp=D.sections['firewall policy'];const have=new Set(Object.keys(si.edits));const none=Object.keys(sp.edits).length===0&&!polEver;void fresh;
  for(const e of Object.values(dp?.edits??{})){const ifs=[...(e.settings.srcintf??[]),...(e.settings.dstintf??[])];if(!none||!ifs.every(x=>have.has(x)))continue;
   {const sa=S.sections['firewall address']??=secNew(),da=D.sections['firewall address'];for(const a of [...(e.settings.srcaddr??[]),...(e.settings.dstaddr??[])])if(da?.edits[a]&&!sa.edits[a]){sa.edits[a]=da.edits[a];sa.order.push(a);} /* the address objects it names */
    const nk=String(Math.max(0,...Object.keys(sp.edits).map(Number).filter(Number.isFinite))+1);sp.edits[nk]=e;sp.order.push(nk);}}
@@ -223,19 +223,22 @@ function decompileFos(d:Device):FosNode{const n=extOf(d);const root=nodeNew();co
  (n.dhcpPools??[]).forEach((p,i)=>{const k=Object.entries(names).find(([key])=>{const x=ifNets(n).find(y=>y.key===key);return x&&netOf(x.ip,p.mask)===p.network;})?.[0];if(!k)return;const sp=poolSpans(p);if(!sp.length)return; /* the excluded list holds ranges ('A-B'): matching single addresses against it moved the start to .1 (B1) */
   set('system dhcp server',String(i+1),{...(p.dns?{'dns-server1':[p.dns]}:{}),...(p.gateway?{'default-gateway':[p.gateway]}:{}),netmask:[p.mask],interface:[names[k]],...(p.leaseMin?{'lease-time':[String(p.leaseMin*60)]}:{})},{'ip-range':{settings:{},edits:Object.fromEntries(sp.map((r,j)=>[String(j+1),{settings:{'start-ip':[r.a],'end-ip':[r.z]},sections:{}}])),order:sp.map((_,j)=>String(j+1))}});});
  for(const u of n.users??[])set('system admin',u.name,{accprofile:[u.privilege===15?'super_admin':'prof_admin'],...(u.secret?{password:[u.secret]}:{}),...Object.fromEntries((u.trusthosts??[]).slice(0,10).map((h,i)=>[`trusthost${i+1}`,h.split(/\s+/)]))}); /* trusted hosts given outside the CLI (planner / build) print as set trusthostN, so the next edit keeps them */
- const inside=Object.keys(names).filter(k=>k!==outside);let id=1;
+ /* an interface whose only list is a ZONE-* list (what a commit derived from typed policies) gets no rebuilt policy, in or out: rebuilding would turn a
+    deliberate lockdown into allow-all (checker round 4); its policies are the typed ones or none */
+ const polEver=!!(n as {fosPolEver?:boolean}).fosPolEver;const derived=(k:string)=>{if(!polEver)return false;const [p,sb]=k.split('.');const c=n.ifaces?.[p];return /^ZONE-/.test(((sb?c?.sub?.[sb]:c) as {aclIn?:string}|undefined)?.aclIn??'');};const pk=Object.keys(names).filter(k=>!derived(k));const wan=outside&&pk.includes(outside)?outside:undefined;
+ const inside=pk.filter(k=>k!==outside);let id=1;
  // interface ACLs (e.g. guest / camera isolation on VLAN sub-interfaces) become ordered policies from that interface
  const addrName=(a?:string,w?:string)=>{if(!a||a==='any')return 'all';const ip=a.replace(/^host /,''),len=a.startsWith('host ')?32:mask2len(maskToWild(w&&isIp(w)?w:'0.0.0.0'));const nm=`net-${ip}-${len}`;if(!sec('firewall address').edits[nm])set('firewall address',nm,{subnet:[ip,len2mask(len)]});return nm;};
  const svcOf2=(r:AclRule)=>!r.proto||r.proto==='ip'?'ALL':r.proto==='icmp'?'ALL_ICMP':r.dport===80?'HTTP':r.dport===443?'HTTPS':r.dport===22?'SSH':r.dport===53?'DNS':r.dport!==undefined?`${r.proto}/${r.dport}`:'ALL';
  const pmUser=(k:string)=>{const [p,sb]=k.split('.');const c=n.ifaces?.[p];return ((sb?c?.sub?.[sb]:c) as {aclIn?:string}|undefined)?.aclIn==='PROTECT-MGMT';}; /* expressed below as `users-internal` */
- for(const k of Object.keys(names)){const [p,sb]=k.split('.');const c=n.ifaces?.[p];const x=(sb?c?.sub?.[sb]:c) as {aclIn?:string}|undefined;const acl=x?.aclIn&&!/^ZONE-/.test(x.aclIn)?n.acls?.[x.aclIn]:undefined; /* ZONE-* lists are what a commit derived from policies, not interface lists (checker round 2) */if(!acl||pmUser(k))continue;
-  const dsts=[...(outside&&names[outside]&&k!==outside?[names[outside]]:[]),...Object.keys(names).filter(o=>o!==k&&o!==outside).map(o=>names[o])];
+ for(const k of pk){const [p,sb]=k.split('.');const c=n.ifaces?.[p];const x=(sb?c?.sub?.[sb]:c) as {aclIn?:string}|undefined;const acl=x?.aclIn&&!/^ZONE-/.test(x.aclIn)?n.acls?.[x.aclIn]:undefined; /* ZONE-* lists are what a commit derived from policies, not interface lists (checker round 2) */if(!acl||pmUser(k))continue;
+  const dsts=[...(wan&&names[wan]&&k!==wan?[names[wan]]:[]),...pk.filter(o=>o!==k&&o!==outside).map(o=>names[o])];
   for(const r of [...acl.rules].sort((a,z)=>a.seq-z.seq))set('firewall policy',String(id++),{name:[`${x!.aclIn}-${r.seq}`],srcintf:[names[k]],dstintf:dsts,srcaddr:[addrName(r.src,r.srcWild)],dstaddr:[acl.type==='standard'?'all':addrName(r.dst,r.dstWild)],action:[r.action==='permit'?'accept':'deny'],schedule:['always'],service:[svcOf2(r)],...(r.action==='permit'&&n.nat?.overload&&outside&&k!==outside?{nat:['enable']}:{})});
   set('firewall policy',String(id++),{name:[`${x!.aclIn}-implicit-deny`],srcintf:[names[k]],dstintf:dsts,srcaddr:['all'],dstaddr:['all'],action:['deny'],schedule:['always'],service:['ALL']});}
- if(outside&&names[outside]&&inside.length)set('firewall policy',String(id++),{name:['LAN-to-WAN'],srcintf:inside.map(k=>names[k]),dstintf:[names[outside]],srcaddr:['all'],dstaddr:['all'],action:['accept'],schedule:['always'],service:['ALL'],...(n.nat?.overload?{nat:['enable']}:{})});
+ if(wan&&names[wan]&&inside.length)set('firewall policy',String(id++),{name:['LAN-to-WAN'],srcintf:inside.map(k=>names[k]),dstintf:[names[wan]],srcaddr:['all'],dstaddr:['all'],action:['accept'],schedule:['always'],service:['ALL'],...(n.nat?.overload?{nat:['enable']}:{})});
  // a stateless interface ACL also blocks the replies of traffic sent *to* that interface's network: deny those flows explicitly
- for(const X of Object.keys(names)){const [p,sb]=X.split('.');const c=n.ifaces?.[p];const xa=(sb?c?.sub?.[sb]:c) as {aclIn?:string;ip?:string;mask?:string}|undefined;const acl=xa?.aclIn&&!/^ZONE-/.test(xa.aclIn)?n.acls?.[xa.aclIn]:undefined;if(!acl||!xa?.ip||!xa.mask)continue; /* PROTECT-MGMT too: it drops the replies to VLAN 99, so VLAN 99 opens no session to the users (checker round 1: AP→PC reached) */
-  for(const Y of Object.keys(names)){if(Y===X||Y===outside)continue;const [py,sy]=Y.split('.');const cy=n.ifaces?.[py];const ya=(sy?cy?.sub?.[sy]:cy) as {ip?:string;mask?:string}|undefined;if(!ya?.ip||!ya.mask)continue;
+ for(const X of pk){const [p,sb]=X.split('.');const c=n.ifaces?.[p];const xa=(sb?c?.sub?.[sb]:c) as {aclIn?:string;ip?:string;mask?:string}|undefined;const acl=xa?.aclIn&&!/^ZONE-/.test(xa.aclIn)?n.acls?.[xa.aclIn]:undefined;if(!acl||!xa?.ip||!xa.mask)continue; /* PROTECT-MGMT too: it drops the replies to VLAN 99, so VLAN 99 opens no session to the users (checker round 1: AP→PC reached) */
+  for(const Y of pk){if(Y===X||Y===outside)continue;const [py,sy]=Y.split('.');const cy=n.ifaces?.[py];const ya=(sy?cy?.sub?.[sy]:cy) as {ip?:string;mask?:string}|undefined;if(!ya?.ip||!ya.mask)continue;
    const r=evalAcl(acl,{src:n2ip(ip2n(netOf(xa.ip,xa.mask))+5),dst:n2ip(ip2n(netOf(ya.ip,ya.mask))+5),proto:'icmp'});if(!r.permit)set('firewall policy',String(id++),{name:[`${xa.aclIn}-return-${names[Y]}`],srcintf:[names[Y]],dstintf:[names[X]],srcaddr:['all'],dstaddr:['all'],action:['deny'],schedule:['always'],service:['ALL']});}}
  /* PROTECT-MGMT (the build's / planner's list inbound on the user VLANs: deny the management networks, permit the rest; Ian, 2026-12-13): the user
     interfaces reach every inside interface but the management VLANs, the others keep `internal`. No explicit deny, so a policy that admits one more
@@ -266,7 +269,7 @@ export function runFortios(b:Board,d:Device,session:CliSession,raw:string,rt?:Ne
  if(!line)return out('');
  const err=(t:string)=>out(`command parse error before '${t}'\nCommand fail. Return code -61`);
  const t=tok(line);const path=s.fos!;let root=fosRoot(d);
- const save=(r:FosNode,msg=''):CliResult=>{const n=compileFortios(d,r) as NetExt&{fosHostname?:string;__pp?:Device['portProfiles']};const pp=n.__pp;delete n.__pp;(n as {fosSig?:string}).fosSig=cfgSig(n);return out(msg,patchDevice(b,d.id,{net:n,name:n.fosHostname??d.name,...(pp?{portProfiles:pp}:{})}));};
+ const save=(r:FosNode,msg=''):CliResult=>{const n=compileFortios(d,r) as NetExt&{fosHostname?:string;__pp?:Device['portProfiles']};const pp=n.__pp;delete n.__pp;(n as {fosSig?:string}).fosSig=cfgSig(n);(n as {fosPolEver?:boolean}).fosPolEver=!!(d.net as {fosPolEver?:boolean}|undefined)?.fosPolEver||Object.keys(r.sections['firewall policy']?.edits??{}).length>0; /* once a policy existed, an emptied policy table is a lockdown, not a blank (checker round 4) */return out(msg,patchDevice(b,d.id,{net:n,name:n.fosHostname??d.name,...(pp?{portProfiles:pp}:{})}));};
  if(path.length===0){
   /* v49: after a failed `config <unknown>` the lines of that block (edit/set/next/end) are skipped quietly, so one typo does not cascade into a screen of parse errors */
   if((s as {fosSkip?:number}).fosSkip){const k=(s as {fosSkip?:number}).fosSkip!;if(t[0]==='config'){(s as {fosSkip?:number}).fosSkip=k+1;return out('');}if(t[0]==='end'){(s as {fosSkip?:number}).fosSkip=k-1||undefined;return out(k===1?'(skipped the rest of the failed config block — back at the top level)':'');}if(['edit','set','unset','next','append','select','unselect','delete'].includes(t[0]))return out('');(s as {fosSkip?:number}).fosSkip=undefined;}
@@ -595,18 +598,18 @@ function panosMerge(S:string[],D:string[],o:Facts,c:Facts,d:Device):string[]{con
  const zonesOf=(ls:string[])=>new Set(ls.flatMap(l=>zoneLine(l)?.[1]??[])),zS=zonesOf(S),zL=zonesOf(L);const rule=(l:string)=>l.match(/^set rulebase (security|nat) rules (\S+) (.+)$/);const names=new Set(L.flatMap(l=>rule(l)?.[2]??[]));
  /* rules stay as typed: a new zone is denied until a rule names it (checker round 3). Only lines with no security (or NAT) rule typed at all take the
     decompiled ones whose zones all exist */
- const typedSec=S.some(l=>/^set rulebase security /.test(l)),typedNat=S.some(l=>/^set rulebase nat /.test(l));void zS;
+ const ever=(d.net as {panosEver?:{sec?:boolean;nat?:boolean}}|undefined)?.panosEver,typedSec=!!ever?.sec||S.some(l=>/^set rulebase security /.test(l)),typedNat=!!ever?.nat||S.some(l=>/^set rulebase nat /.test(l));void zS;
  for(const l of D){const m=rule(l);if(!m||names.has(m[2])||(m[1]==='security'?typedSec:typedNat))continue;const t=ptok(m[3]);const zs=t.flatMap((w,i)=>t[i-1]==='from'||t[i-1]==='to'?listOf(w):[]);if(!zs.every(z=>z==='any'||zL.has(z)))continue;L.push(l);names.add(m[2]);}
  return [...new Set(L)];}
-function decompilePanos(d:Device):string[]{const n=extOf(d);if(!n.ifaces&&!n.routes)return [];const L:string[]=[`set deviceconfig system hostname ${hostLabel(d)}`];const outside=Object.entries(n.ifaces??{}).find(([,c])=>c.nat==='outside')?.[0]??n.nat?.overload?.iface;const zone:Record<string,string>={};const mem:Record<string,{ip:string;mask:string;acl?:Acl}[]>={};
+function decompilePanos(d:Device):string[]{const n=extOf(d);if(!n.ifaces&&!n.routes)return [];const L:string[]=[`set deviceconfig system hostname ${hostLabel(d)}`];const outside=Object.entries(n.ifaces??{}).find(([,c])=>c.nat==='outside')?.[0]??n.nat?.overload?.iface;const zone:Record<string,string>={};const mem:Record<string,{ip:string;mask:string;acl?:Acl}[]>={};const derivedZ=new Set<string>(),ever=!!(n as {panosEver?:{sec?:boolean}}).panosEver?.sec; /* zones whose interfaces carry only a list a commit derived from typed rules (once any rule existed): no rebuilt rule names them (checker round 4) */
  /* a routed port is `trust` (one zone, as Apply forwards between them all, BGP / OSPF-learned networks too: checker round 1, dc-evpn), the outside one
     `untrust`; a port or VLAN with its own inbound list (PROTECT-MGMT, GUEST-IN, CAMERAS-IN …) is a zone of its own, so the rules below can follow the list.
     Every inside interface answers ping (allow-ping), as under Apply hosts ping their gateway */
  const acl=(x:{aclIn?:string})=>x.aclIn&&!/^ZONE-/.test(x.aclIn)?n.acls?.[x.aclIn]:undefined;const prof=(ifn:string,units?:string)=>`set network interface ethernet ${ifn} layer3 ${units?`units ${units} `:''}interface-management-profile allow-ping`;
  if(Object.entries(n.ifaces??{}).some(([p,c])=>ports(d).includes(p)&&((c.ip&&p!==outside)||Object.values(c.sub??{}).some(sb=>sb.ip))))L.push('set network profiles interface-management-profile allow-ping ping yes');
  for(const [p,c] of Object.entries(n.ifaces??{})){if(!ports(d).includes(p))continue;const nm=cliName(d,p);if(c.ip){const a=acl(c as {aclIn?:string});L.push(`set network interface ethernet ${nm} layer3 ip ${c.ip}/${mask2len(c.mask!)}`,...(p===outside?[]:[prof(nm)]),`set network virtual-router default interface ${nm}`);
-   zone[nm]=p===outside?'untrust':a?`zone-${nm.replace(/\//g,'-')}`:'trust';(mem[zone[nm]]??=[]).push({ip:c.ip,mask:c.mask!,...(a?{acl:a}:{})});}
-  for(const [vid,sb] of Object.entries(c.sub??{}))if(sb.ip){L.push(`set network interface ethernet ${nm} layer3 units ${nm}.${vid} tag ${vid}`,`set network interface ethernet ${nm} layer3 units ${nm}.${vid} ip ${sb.ip}/${mask2len(sb.mask)}`,prof(nm,`${nm}.${vid}`));zone[`${nm}.${vid}`]=`vlan${vid}`;const a=acl(sb as {aclIn?:string});(mem[`vlan${vid}`]??=[]).push({ip:sb.ip,mask:sb.mask,...(a?{acl:a}:{})});}}
+   zone[nm]=p===outside?'untrust':a?`zone-${nm.replace(/\//g,'-')}`:'trust';if(ever&&/^ZONE-/.test((c as {aclIn?:string}).aclIn??''))derivedZ.add(zone[nm]);(mem[zone[nm]]??=[]).push({ip:c.ip,mask:c.mask!,...(a?{acl:a}:{})});}
+  for(const [vid,sb] of Object.entries(c.sub??{}))if(sb.ip){L.push(`set network interface ethernet ${nm} layer3 units ${nm}.${vid} tag ${vid}`,`set network interface ethernet ${nm} layer3 units ${nm}.${vid} ip ${sb.ip}/${mask2len(sb.mask)}`,prof(nm,`${nm}.${vid}`));zone[`${nm}.${vid}`]=`vlan${vid}`;if(ever&&/^ZONE-/.test((sb as {aclIn?:string}).aclIn??''))derivedZ.add(`vlan${vid}`);const a=acl(sb as {aclIn?:string});(mem[`vlan${vid}`]??=[]).push({ip:sb.ip,mask:sb.mask,...(a?{acl:a}:{})});}}
  for(const [ifn,z] of Object.entries(zone))L.push(`set zone ${z} network layer3 ${ifn}`);
  /* B1 (2026-12-13): everything else Apply or the planner stores that these lines can say, so a typed commit keeps it: it dropped the loopbacks, OSPF (the
     cores lost their default route when the second firewall committed: all traffic cut), the DHCP pools (hosts lost their leases) and the admin account */
@@ -649,13 +652,14 @@ function decompilePanos(d:Device):string[]{const n=extOf(d);if(!n.ifaces&&!n.rou
    write(A,B,sc?.cidr??'any',tc?.cidr??'any',svs,vv,true,`c${++ck}`);}
   return {svs,gen};};
  const pairs:{A:string;B:string;svs:Sv[];gen:(s:Sv)=>boolean}[]=[];
- for(const A of ins)for(const a of mem[A]){if(zs.includes('untrust'))pairs.push({A,B:'untrust',...pair(A,'untrust',a,undefined)});for(const B of ins)if(B!==A)for(const b of mem[B])pairs.push({A,B,...pair(A,B,a,b)});}
+ const rIns=ins.filter(z=>!derivedZ.has(z)),toNet=zs.includes('untrust')&&!derivedZ.has('untrust');
+ for(const A of rIns)for(const a of mem[A]){if(toNet)pairs.push({A,B:'untrust',...pair(A,'untrust',a,undefined)});for(const B of rIns)if(B!==A)for(const b of mem[B])pairs.push({A,B,...pair(A,B,a,b)});}
  L.push(...R);R.length=0; /* the host / network / port classes first: they decide before the zone-wide rules below */
  const allOpen=(x:{svs:Sv[];gen:(s:Sv)=>boolean})=>x.svs.every(s=>x.gen(s)),inP=pairs.filter(x=>x.B!=='untrust'),net=pairs.filter(x=>x.B==='untrust');
- const out=ins.filter(A=>{const x=net.filter(y=>y.A===A);return x.length>0&&x.every(allOpen);});
+ const out=rIns.filter(A=>{const x=net.filter(y=>y.A===A);return x.length>0&&x.every(allOpen);});
  if(out.length)L.push(`set rulebase security rules inside-out from [ ${out.join(' ')} ] to untrust source any destination any application any service application-default action allow`);
  for(const x of net)if(!out.includes(x.A))write(x.A,'untrust','any','any',x.svs,x.gen,false,'rest');
- if(ins.length>1&&inP.length&&inP.every(allOpen))R.push(`set rulebase security rules internal from [ ${ins.join(' ')} ] to [ ${ins.join(' ')} ] source any destination any application any service application-default action allow`);
+ if(rIns.length>1&&inP.length&&inP.every(allOpen))R.push(`set rulebase security rules internal from [ ${rIns.join(' ')} ] to [ ${rIns.join(' ')} ] source any destination any application any service application-default action allow`);
  else for(const x of inP)write(x.A,x.B,'any','any',x.svs,x.gen,false,'rest');
  L.push(...[...new Set(R)]);
  if(n.nat?.overload&&outside)L.push(`set rulebase nat rules outbound from [ ${ins.join(' ')} ] to untrust source any destination any service any source-translation dynamic-ip-and-port interface-address interface ${cliName(d,outside)}`);
@@ -731,7 +735,7 @@ export function runPanos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if((m=line.match(/^delete (.+)$/))){const pfx=`set ${m[1]}`;const next=cand.filter(l=>!(l===pfx||l.startsWith(pfx+' ')));return keep(next,next.length===cand.length?'Invalid syntax.\n[edit]':'[edit]');}
  if(line==='show'||line==='show config candidate')return keep(cand,panosTree(cand)+'\n[edit]');
  if(line==='validate full'||line==='commit check'){const r=compilePanos(d,cand);return keep(cand,r.ok?'Validate job enqueued with jobid 3\nValidation succeeded.\n[edit]':`Validation Error:\n${r.err}\nValidation failed.\n[edit]`);}
- if(line==='commit'){const r=compilePanos(d,cand);if(r.ok)(r.net as {panosSig?:string}).panosSig=cfgSig(r.net);if(!r.ok)return keep(cand,`Commit job 7 is in progress. Use Ctrl+C to return to command prompt\n...0%\nValidation Error:\n${r.err}\nCommit failed\n[edit]`);
+ if(line==='commit'){const r=compilePanos(d,cand);if(r.ok){(r.net as {panosSig?:string}).panosSig=cfgSig(r.net);const was=(d.net as {panosEver?:{sec?:boolean;nat?:boolean}}|undefined)?.panosEver;(r.net as {panosEver?:{sec:boolean;nat:boolean}}).panosEver={sec:!!was?.sec||cand.some(l=>/^set rulebase security /.test(l)),nat:!!was?.nat||cand.some(l=>/^set rulebase nat /.test(l))};} /* once rules existed, deleting them all is a lockdown, not a blank (checker round 4) */if(!r.ok)return keep(cand,`Commit job 7 is in progress. Use Ctrl+C to return to command prompt\n...0%\nValidation Error:\n${r.err}\nCommit failed\n[edit]`);
   return {board:patchDevice(b,d.id,{net:r.net,name:r.hostname??d.name}),session:{...s,candidate:cand},output:'Commit job 7 is in progress. Use Ctrl+C to return to command prompt\n....5%.....30%...........70%.......99%.......100%\nConfiguration committed successfully\n\n[edit]'};}
  if(/^revert config$/.test(line))return keep([...panosCommitted(d)],'Candidate configuration reverted to running.\n[edit]');
  /* v45 MOP restore points: named configuration snapshots (`save config to FILE` saves the candidate; `load config from FILE` replaces the candidate; commit applies) */
@@ -886,6 +890,7 @@ export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostna
   const sX=(names:string[],seen=new Set<string>()):string[]=>names.flatMap(x=>{if(seen.has(x))return [];seen.add(x);if(panSgrp[x])return sX(panSgrp[x],seen);if(panSvcPorts[x])return panSvcPorts[x];return [x];});
   for(const x of [...listOf(r.source??'any'),...listOf(r.destination??'any')])if(!/^(any)$/.test(x)&&!addresses[x]&&!panAgrp[x]&&!panRanges[x]&&!panFqdn[x]&&!parseCidr(x)&&!isIp(x))errs.push(` rulebase -> security -> rules -> ${name} -> source/destination '${x}' is not a valid reference`);
   r.source=`[ ${aX(listOf(r.source??'any')).join(' ')||'any'} ]`;r.destination=`[ ${aX(listOf(r.destination??'any')).join(' ')||'any'} ]`;
+  for(const x of [...listOf(r.application??''),...listOf(r.service??'')])if(/^(tcp|udp)\/any$/i.test(x))errs.push(` rulebase -> security -> rules -> ${name} -> service '${x}' is not a valid reference`); /* the lab's internal name for a 1-65535 service object (tcp-all), not something to type (checker round 4) */
   const apps=listOf(r.application??'any'),svcs=sX(listOf(r.service??'application-default'));const svc=apps.includes('any')?svcs:apps;for(const x of svc)if(!knownService(x))errs.push(` rulebase -> security -> rules -> ${name} -> application '${x}' is not a valid reference`);
   policies.push({name,from,to,src:listOf(r.source??'any'),dst:listOf(r.destination??'any'),svc,action:r.action==='allow'?'allow':'deny',disabled:r.disabled==='yes'});}
  const natRules:ZoneModel['natRules']=[];

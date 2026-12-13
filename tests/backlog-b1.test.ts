@@ -183,6 +183,12 @@ test('B1-13: on a typed firewall, a later Apply that widens an exclusion, change
   if(os==='panos'){const trunk=Object.entries(fw(b).net!.ifaces!).find(([,c])=>c.sub)![0];let x=patchNet(b,fwId,n=>{delete n.ifaces[trunk].sub['30'];n.dhcpPools=n.dhcpPools.filter((p:Any)=>p.network!=='10.1.30.0');});
    for(const k of [1,2]){const o=sess(x,fwId,rt,['configure','commit','exit']);x=o.b;assert.match(o.out[1],/committed successfully/,`commit ${k} after the guest VLAN was removed: ${o.out[1].slice(0,300)}`);}
    assert.ok(!fw(x).net!.ifaces![trunk].sub!['30'],'the guest VLAN stays removed');}
+  /* checker round 4: a deliberate lockdown (every policy / rule deleted) survives an unrelated Apply and the next session: nothing is rebuilt allow-all */
+  {let x=b;if(os==='panos'){const names=[...new Set((fw(x).net as Any).panos.flatMap((l:string)=>{const m=l.match(/^set rulebase (security|nat) rules (\S+) /);return m?[`${m[1]} rules ${m[2]}`]:[];}))];x=sess(x,fwId,rt,['configure',...names.map(n=>`delete rulebase ${n}`),'commit','exit']).b;}
+   else{const ids=Object.keys((fw(x).net as Any).fos.sections['firewall policy']?.edits??{});x=sess(x,fwId,rt,['config firewall policy',...ids.map(i=>`delete ${i}`),'end']).b;}
+   const r0=createNetRuntime();x=renewAll(x,r0).b;const locked=matrix(x,r0);assert.ok(!Object.entries(locked).some(([k,v])=>/→internet/.test(k)&&v==='reaches'),`${lab}: the lockdown cuts the internet`);
+   x=patchNet(x,fwId,n=>{n.users=[...(n.users??[]),{name:'ops',privilege:15,secret:'Ops!2345'}];});x=os==='panos'?sess(x,fwId,rt,['configure','set deviceconfig system hostname FWX','commit','exit']).b:sess(x,fwId,rt,['config system global','set hostname FWX','end']).b;
+   x=renewAll(x,r0).b;assert.deepEqual(matrix(x,r0),locked,`${lab}: the lockdown survives an unrelated Apply and the next session`);assert.equal(((fw(x).net as Any).fwModel?.policies??[]).length,0,`${lab}: no policy rebuilt`);}
   /* what the user deleted stays deleted: a later, unrelated Apply does not bring a typed rule back */
   if(os==='panos'){let x=sess(b,fwId,rt,['configure','delete rulebase security rules inside-out','commit','exit']).b;x=patchNet(x,fwId,n=>{n.users=[...n.users,{name:'ops',privilege:15,secret:'X1y2z3!!'}];});x=sess(x,fwId,rt,['configure','set deviceconfig system hostname FW-X','commit','exit']).b;
    assert.ok(!(fw(x).net as Any).fwModel.policies.some((p:Any)=>p.name==='inside-out'),'the deleted inside-out rule stays deleted');assert.ok(fw(x).net!.users!.some(u=>u.name==='ops'),'and the Apply-added admin is kept');}}
@@ -221,6 +227,17 @@ test('B1-16: a typed-back phash that matches no password stays an unmatchable se
   b=patchNet(b,fwId,n=>{const p=n.dhcpPools.find((x:Any)=>x.network==='10.1.20.0');p.excluded=['10.1.20.1-10.1.20.40'];});b=fosEdit(b,fwId,rt);
   const o=sess(b,fwId,rt,['show system dhcp server']).out[0];assert.match(o,/set domain "?corp\.example"?/,'the typed domain stays');assert.match(o,/set dns-service default/,'the typed dns-service stays');
   assert.match(o,/set start-ip 10\.1\.20\.41/,'and the Apply change wins');}
+});
+/* ======== checker round 4 ======== */
+test('B1-18: `tcp/any` is not a service a typed rule may name; CAMERAS-IN lets cameras send DHCP only to the broadcast address (not UDP 67 to every VLAN and the internet), and cameras still lease',async()=>{
+ const {evalAcl:ev}=await import('../src/net/features.ts');
+ {const b=applyAll(pa(tier('small-business','cisco',true)));const fw=b.devices.find(d=>flavorOf(d)==='panos')!;const o=sess(b,fw.id,createNetRuntime(),['configure','set rulebase security rules X from vlan10 to vlan50 source any destination any application any service tcp/any action allow','commit']);
+  assert.match(o.out[2],/not a valid reference|Commit failed/,'tcp/any typed in a rule is refused');}
+ for(const [lab,mk] of [['build small-business/cisco',()=>applyAll(tier('small-business','cisco',true))],['build small-business/juniper',()=>applyAll(tier('small-business','juniper',true))],['planner small-business/cisco',()=>tier('small-business','cisco')],['build commercial/cisco',()=>applyAll(tier('commercial','cisco',true))]] as [string,()=>Board][]){
+  let b=mk();const gw=b.devices.find(d=>d.net?.acls?.['CAMERAS-IN'])!;assert.ok(gw,`${lab}: a gateway with CAMERAS-IN`);const acl=gw.net!.acls!['CAMERAS-IN'];
+  assert.equal(ev(acl,{src:'0.0.0.0',dst:'255.255.255.255',proto:'udp',dport:67}).permit,true,`${lab}: the DISCOVER passes`);
+  for(const dst of ['8.8.8.8','10.1.10.21','10.10.10.21','10.1.20.21'])assert.equal(ev(acl,{src:'10.1.40.21',dst,proto:'udp',dport:67}).permit,false,`${lab}: no UDP 67 from a camera to ${dst}`);
+  const rt=createNetRuntime();const cams=b.devices.filter(d=>/^CAM-/.test(d.name)&&d.net?.host?.mode==='dhcp');assert.ok(cams.length,`${lab}: cameras`);for(const c of cams){const r=rt.dhcpRenew(b,c.id);b=r.board;assert.ok(r.result.ok,`${lab}: ${c.name} leases: ${r.result.output.join(' ').slice(0,200)}`);}}
 });
 test('B1-17: a FortiOS edit keeps an HA cluster given outside the CLI (config system ha: group, mode, priority, override, heartbeat)',()=>{
  let b=planScenario('app-hosting' as never,{} as never).board;const rt=createNetRuntime();const fws=b.devices.filter(d=>flavorOf(d)==='fortios'&&(d.net as Any)?.ha);assert.ok(fws.length,'the planner gives the edges HA');

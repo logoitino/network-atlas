@@ -443,8 +443,9 @@ function insideIfs(D:Design,e:Device,wanPort:string):{port:string;sub?:string}[]
 function protectMgmtAclOf(D:Design):Acl{return protectMgmtAcl([...new Set(D.blocks.filter(x=>x.vlans.includes(VL.mgmt)).map(x=>subnetOf(x,VL.mgmt)))]);}
 /** CAMERAS-IN, as the planner's cameraAcl: the camera VLAN reaches its gateway(s) and every server VLAN (the recorder), nothing else */
 function camAclOf(k:Block,D:Design):Acl{const netw=subnetOf(k,VL.cameras),srv=D.blocks.filter(x=>x.vlans.includes(VL.servers)).map(x=>subnetOf(x,VL.servers));
- /* DHCP first: an inbound interface ACL also filters the DISCOVER (0.0.0.0 → 255.255.255.255, UDP 67), so without it no camera leases (checker) */
- return {type:'extended',rules:[{seq:3,action:'permit',proto:'udp',src:'any',dst:'any',dport:67},{seq:5,action:'permit',proto:'ip',src:netw,srcWild:'0.0.0.255',dst:`host ${gwIp(k,VL.cameras)}`},
+ /* DHCP first: an inbound interface ACL also filters the DISCOVER (0.0.0.0 → 255.255.255.255, UDP 67), so without it no camera leases (checker); only
+    to the broadcast address — `any any eq 67` let cameras send UDP 67 to every VLAN and the internet (checker round 4). Renewals go to the gateway (seq 5) */
+ return {type:'extended',rules:[{seq:3,action:'permit',proto:'udp',src:'any',dst:'host 255.255.255.255',dport:67},{seq:5,action:'permit',proto:'ip',src:netw,srcWild:'0.0.0.255',dst:`host ${gwIp(k,VL.cameras)}`},
   ...k.gws.map((_,i)=>({seq:6+i,action:'permit' as const,proto:'ip' as const,src:netw,srcWild:'0.0.0.255',dst:`host ${memberIp(k,VL.cameras,i)}`})),
   ...srv.map((s,i)=>({seq:10+i,action:'permit' as const,proto:'ip' as const,src:netw,srcWild:'0.0.0.255',dst:s,dstWild:'0.0.0.255'})),
   {seq:90,action:'deny',proto:'ip',src:'any',dst:'any'}]} as Acl;}
