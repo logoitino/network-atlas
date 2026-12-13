@@ -174,6 +174,15 @@ test('B1-13: on a typed firewall, a later Apply that widens an exclusion, change
   const fwId=b0.devices.find(d=>d.kind==='firewall')!.id;const rt=createNetRuntime();const b=typedFw(b0,fwId,rt);
   const edit=(x:Board)=>os==='panos'?sess(x,fwId,rt,['configure','commit','exit']).b:fosEdit(x,fwId,rt);const fw=(x:Board)=>x.devices.find(d=>d.id===fwId)!;
   for(const [nm,f] of cases){const b1=patchNet(b,fwId,f);const want=stateView(fw(b1));const b2=edit(b1);assert.equal(stateView(fw(b2)),want,`${lab} ${nm}: kept by the next ${os==='panos'?'commit':'edit'}`);assert.equal(stateView(fw(edit(b2))),want,`${lab} ${nm}: and the one after`);}
+  /* checker round 3: Apply adds a VLAN 60 sub-interface (no hosts yet), then an edit: the typed policies stay as they were (the decompiled zone-wide
+     ones would have opened guest / camera / VLAN 99 paths), so who reaches what is unchanged; VLAN 60 is denied until a policy names it */
+  {const trunk=Object.entries(fw(b).net!.ifaces!).find(([,c])=>c.sub)![0];let x=patchNet(b,fwId,n=>{n.ifaces[trunk].sub['60']={vlan:60,ip:'10.1.60.1',mask:'255.255.255.0'};});const r0=createNetRuntime();x=renewAll(x,r0).b;const want=matrix(x,r0);
+   for(const k of [1,2]){x=edit(x);x=renewAll(x,r0).b;assert.deepEqual(matrix(x,r0),want,`${lab}: who reaches what after VLAN 60 was applied and edit ${k}`);}
+   assert.equal(fw(x).net!.ifaces![trunk].sub!['60']?.ip,'10.1.60.1',`${lab}: VLAN 60 kept`);}
+  /* checker round 3: Apply removes the guest VLAN; the guest zone stays (empty, as PAN-OS keeps it) so every later commit still validates */
+  if(os==='panos'){const trunk=Object.entries(fw(b).net!.ifaces!).find(([,c])=>c.sub)![0];let x=patchNet(b,fwId,n=>{delete n.ifaces[trunk].sub['30'];n.dhcpPools=n.dhcpPools.filter((p:Any)=>p.network!=='10.1.30.0');});
+   for(const k of [1,2]){const o=sess(x,fwId,rt,['configure','commit','exit']);x=o.b;assert.match(o.out[1],/committed successfully/,`commit ${k} after the guest VLAN was removed: ${o.out[1].slice(0,300)}`);}
+   assert.ok(!fw(x).net!.ifaces![trunk].sub!['30'],'the guest VLAN stays removed');}
   /* what the user deleted stays deleted: a later, unrelated Apply does not bring a typed rule back */
   if(os==='panos'){let x=sess(b,fwId,rt,['configure','delete rulebase security rules inside-out','commit','exit']).b;x=patchNet(x,fwId,n=>{n.users=[...n.users,{name:'ops',privilege:15,secret:'X1y2z3!!'}];});x=sess(x,fwId,rt,['configure','set deviceconfig system hostname FW-X','commit','exit']).b;
    assert.ok(!(fw(x).net as Any).fwModel.policies.some((p:Any)=>p.name==='inside-out'),'the deleted inside-out rule stays deleted');assert.ok(fw(x).net!.users!.some(u=>u.name==='ops'),'and the Apply-added admin is kept');}}
@@ -199,4 +208,23 @@ test('B1-15: zones: a host-specific deny in a VLAN\'s list closes only that host
   d0.net={ifaces:{Cu1:{ip:'203.0.113.2',mask:'255.255.255.252',nat:'outside'},Cu2:{sub:{'10':{vlan:10,ip:'10.1.10.1',mask:'255.255.255.0',aclIn:'U'},'50':{vlan:50,ip:'10.1.50.1',mask:'255.255.255.0'}}}},routes:[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'203.0.113.1'}],acls:{U:{type:'extended',rules}}};
   const b:Board={...pa(tier('small-business','cisco',true)),devices:[d0]};const c=sess(b,d0.id,createNetRuntime(),['configure','commit']);assert.ok(!c.out.some(x=>REFUSED.test(x)),`${nm}: ${c.out[1]}`);const z=(c.b.devices[0].net as Any).acls['ZONE-vlan10'];
   for(const [dst,proto,dport,want] of probe)assert.equal(ev(z,{src:'10.1.10.21',dst,proto,...(dport?{dport}:{})} as Any).permit,want,`${nm}: 10.1.10.21 → ${dst} ${proto}${dport??''}`);}
+});
+
+/* ======== checker round 3 ======== */
+test('B1-16: a typed-back phash that matches no password stays an unmatchable secret (show keeps that hash); a pool / admin change keeps typed extras (FortiOS domain, dns-service; PAN-OS extra DHCP options)',()=>{
+ {let b=applyAll(pa(tier('small-business','cisco',true)));const rt=createNetRuntime();const fw=b.devices.find(d=>flavorOf(d)==='panos')!;const h='$5$abcdefgh$0123456789012345678901234567890123456789012';
+  b=sess(b,fw.id,rt,['configure',`set mgt-config users ops phash ${h}`,'set mgt-config users ops permissions role-based superuser yes','commit','exit']).b;const u=b.devices.find(d=>d.id===fw.id)!.net!.users!.find(x=>x.name==='ops');
+  assert.ok(u?.secret&&u.secret!=='Ch@ngeMe-Lab1','ops has a secret no typed password matches');assert.ok(sess(b,fw.id,rt,['show config running']).out[0].includes(`phash ${h}`),'show prints the hash that was typed');
+  b=patchNet(b,fw.id,n=>{n.users=[...n.users,{name:'ops2',privilege:15,secret:'Zz9!zz9z'}];});b=sess(b,fw.id,rt,['configure','commit','exit']).b;assert.ok(sess(b,fw.id,rt,['show config running']).out[0].includes(`phash ${h}`),'and keeps it after an admin change');}
+ {const b0=tier('small-business','juniper',true);const fwId=b0.devices.find(d=>d.kind==='firewall')!.id;const rt=createNetRuntime();let b=typedFw(b0,fwId,rt);
+  b=sess(b,fwId,rt,['config system dhcp server','edit 1','set domain "corp.example"','set dns-service default','next','end']).b;
+  b=patchNet(b,fwId,n=>{const p=n.dhcpPools.find((x:Any)=>x.network==='10.1.20.0');p.excluded=['10.1.20.1-10.1.20.40'];});b=fosEdit(b,fwId,rt);
+  const o=sess(b,fwId,rt,['show system dhcp server']).out[0];assert.match(o,/set domain "?corp\.example"?/,'the typed domain stays');assert.match(o,/set dns-service default/,'the typed dns-service stays');
+  assert.match(o,/set start-ip 10\.1\.20\.41/,'and the Apply change wins');}
+});
+test('B1-17: a FortiOS edit keeps an HA cluster given outside the CLI (config system ha: group, mode, priority, override, heartbeat)',()=>{
+ let b=planScenario('app-hosting' as never,{} as never).board;const rt=createNetRuntime();const fws=b.devices.filter(d=>flavorOf(d)==='fortios'&&(d.net as Any)?.ha);assert.ok(fws.length,'the planner gives the edges HA');
+ const view=(d:Device)=>{const h=(d.net as Any).ha;return JSON.stringify([h.mode,h.group,h.priority,!!h.preempt,h.hbPorts,!!h.sessionPickup]);};const want=fws.map(view);
+ for(const f of fws)b=fosEdit(b,f.id,rt);assert.deepEqual(fws.map(f=>view(b.devices.find(d=>d.id===f.id)!)),want);
+ assert.match(sess(b,fws[0].id,rt,['show system ha']).out[0],/set group-name|set mode a-p/);
 });
