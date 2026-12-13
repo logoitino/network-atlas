@@ -763,6 +763,12 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .full-canvas.has-tray-collapsed .live-guide,.full-canvas.has-tray-collapsed .sim-panel,.full-canvas.has-tray-collapsed .cable-legend{bottom:96px}
 .traffic-panel{bottom:calc(144px + var(--ws-dock,0px))}
 .lab-stage.ws-on .traffic-panel{bottom:calc(12px + var(--ws-below,0px));max-height:min(56%,480px,calc(100% - 70px - var(--ws-below,0px)))}
+/* B4 checker r1: the bottom tray resizes to 380 px, so on the desktop workspace the Simulation panel, the live guide and the cable legend sit on
+   --ws-below (tray + docked dock) instead of a fixed 144 px: 66 = 144 − the default 78 px tray, 56 = the 96 px collapsed bottom − the 40 px strip.
+   The live guide drops its dock margin (workspace.css) because --ws-below already holds the dock. */
+.lab-stage.ws-on .scene.full-canvas :is(.sim-panel,.cable-legend){bottom:calc(66px + var(--ws-below,0px))}
+.lab-stage.ws-on .scene.full-canvas.has-tray .live-guide:not(.at-tr){bottom:calc(66px + var(--ws-below,0px));margin-bottom:0}
+.lab-stage.ws-on.ws-tray-bottom.ws-tray-collapsed .scene.full-canvas :is(.sim-panel,.cable-legend),.lab-stage.ws-on.ws-tray-bottom.ws-tray-collapsed .scene.full-canvas.has-tray .live-guide:not(.at-tr){bottom:calc(56px + var(--ws-below,0px))}
 .ghost-cable path{fill:none;stroke-width:4;stroke-dasharray:8 6;opacity:.75}
 .ghost-cable circle{fill:none;stroke:#e0457b;stroke-width:2.5}
 .ghost-cable text{font:700 11px system-ui;fill:#a3204f;text-anchor:middle;paint-order:stroke;stroke:#fff;stroke-width:3px}

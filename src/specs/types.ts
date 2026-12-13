@@ -25,7 +25,9 @@ export type DeviceSpec={
  rackUnits?:number;dimensionsMm?:{w:number;d:number;h:number};/** Shipping configuration weight (typical: chassis + PSUs/fans as shipped). */weightKg?:number;
  /** Fully loaded weight (all cards/PSUs/drives) when it differs materially. */weightKgLoaded?:number;/** Chassis-only (empty) weight for modular gear. */weightKgEmpty?:number;weightNote?:string;
  /** Rail / mounting kit: '2-post', '4-post', 'tool-less sliding', 'wall', 'ceiling', 'desk' … */rails?:string;airflow?:string[];operatingTempC?:{min:number;max:number};
- psu?:{slots:number;options:PsuOption[];redundancy?:string;fixed?:boolean;/** PID shipped by default (what the lab's PSU bays hold). */default?:string};fans?:{trays:number;hotSwap:boolean};powerW?:{typical?:number;max?:number;/** the datasheet figures are the switch's own draw, without the PoE load (power.ts keeps a PoE-inclusive max; the Datasheet tab says so) */excludesPoe?:true};mtbfHours?:number;
+ psu?:{slots:number;options:PsuOption[];redundancy?:string;fixed?:boolean;/** PID shipped by default (what the lab's PSU bays hold). */default?:string};fans?:{trays:number;hotSwap:boolean};powerW?:{typical?:number;max?:number;/** the datasheet figures are the switch's own draw, without the PoE load (power.ts keeps a PoE-inclusive max; the Datasheet tab says so) */excludesPoe?:true;
+  /** both datasheet figures are measured under full PoE load (e.g. FortiSwitch average / maximum): the max is the PoE-inclusive max, but the typical
+      is no idle figure, so power.ts keeps its own no-PoE typical (hardware psuCapacity baseW; world/infra adds the PoE load on top) and the Datasheet tab says so */underPoeLoad?:true};mtbfHours?:number;
  // ports
  ports?:PortGroup[];uplinkModules?:UplinkModule[];/** Module the faceplate draws in the uplink bay. */modelledModule?:string;/** `ports` already lists the full module population (modular chassis). */modulesCounted?:true;
  console?:string;mgmt?:string;usb?:string;

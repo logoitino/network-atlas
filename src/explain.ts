@@ -12,6 +12,7 @@ import {portStat,poeBudget,portMaxRate,rateLabel} from './portTelemetry.ts';
 import {realPortName} from './references.ts';
 import {cableAt,opposite} from './builderGuide.ts';
 import {powerProfile} from './power.ts';
+import {CAT8_REACH_M} from './linkRate.ts';
 import {CABLE_SPEC,cableSpecLines,dacAwg,FIBRE_CORD_MIN_BEND_MM,BEND_INSENSITIVE_MM} from './cableSpec.ts';
 
 export type ConnectorFamily='RJ45'|'LC'|'MPO'|'SFP'|'SFP28'|'QSFP28'|'QSFP56'|'QSFP-DD'|'DAC'|'AOC'|'USB'|'console'|'power';
@@ -103,9 +104,9 @@ export const CABLE_INFO:Record<CableType,Info>={
   specs:[['Standard','TIA-568.2-D Category 5e'],['Bandwidth','100 MHz'],['1000BASE-T','100 m'],['2.5G/5GBASE-T','100 m (IEEE 802.3bz, installation-dependent)'],['10GBASE-T','not supported'],['Jacket colour','no standard (grey shown)']],
   why:['Most existing office cabling is Cat5e; it still carries 1 Gb/s and multigig 2.5/5G to Wi-Fi 6 APs.'],alternatives:[{option:'Cat6A',tradeoff:'Needed for 10GBASE-T at 100 m.'}],install:[LABEL,'Keep untwisting at terminations under 13 mm.','Keep runs under 100 m channel.']},
  'cat8-ethernet':{name:'Cat8 S/FTP patch cord · shielded RJ-45',family:'RJ45',img:'rj45',medium:'4 individually foil-shielded pairs, 2000 MHz (TIA-568 Category 8)',
-  summary:'Short, fully shielded copper for 25G/40GBASE-T inside a row: 30 m maximum.',
-  specs:[['Standard','TIA-568.2-D Category 8 (ISO Class I/II)'],['Bandwidth','2000 MHz'],['25G/40GBASE-T','30 m (IEEE 802.3bq)'],['10GBASE-T','100 m-class performance is not specified beyond 30 m channels'],['Shielding','S/FTP, bonded to shielded jacks']],
-  why:['Server-to-top-of-rack copper at 25/40 Gb/s where optics or DAC are not wanted (rarely deployed).'],alternatives:[{option:'SFP28/QSFP DAC',tradeoff:'Cheaper and lower power at 25/100G.'}],install:[LABEL,'Use shielded jacks and ground the shield at both ends.','30 m maximum channel.']},
+  summary:`Short, fully shielded copper for 25G/40GBASE-T inside a row: ${CAT8_REACH_M} m maximum.`,
+  specs:[['Standard','TIA-568.2-D Category 8 (ISO Class I/II)'],['Bandwidth','2000 MHz'],['25G/40GBASE-T',`${CAT8_REACH_M} m (IEEE 802.3bq)`],['10GBASE-T',`100 m-class performance is not specified beyond ${CAT8_REACH_M} m channels`],['Shielding','S/FTP, bonded to shielded jacks']],
+  why:['Server-to-top-of-rack copper at 25/40 Gb/s where optics or DAC are not wanted (rarely deployed).'],alternatives:[{option:'SFP28/QSFP DAC',tradeoff:'Cheaper and lower power at 25/100G.'}],install:[LABEL,'Use shielded jacks and ground the shield at both ends.',`${CAT8_REACH_M} m maximum channel.`]},
  'om3-lc-lc':{name:'OM3 multimode duplex patch cord · LC/UPC',family:'LC',img:'lc-duplex',medium:'50/125 µm laser-optimised multimode (OM3, 2000 MHz·km)',
   summary:'Aqua multimode fibre for SR optics; shorter reach than OM4 at 10G and above.',
   specs:[['Standard','ISO/IEC 11801 OM3, TIA-492AAAC'],['10GBASE-SR','300 m'],['25GBASE-SR','70 m'],['40G-SR-BD / 100G BiDi','100 m / 70 m'],['Jacket colour','Aqua (TIA-598-C)'],['Attenuation','≤ 3.5 dB/km @ 850 nm']],

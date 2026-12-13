@@ -41,7 +41,7 @@ const res=(bad:string[],okText:string):CheckResult=>bad.length?{ok:false,detail:
 /** Commissioning steps for a designed board, keyed by where they go in the build guide. */
 /** The power-supply status command in this device's own OS (cli-vendors-6; the Junos one matches its Power & Temp quick chip); undefined = no CLI for it here. */
 /** The command that shows PSU status on this device's OS (procedures, coach marks and the commissioning test all name it from here). */
-export const psuShow=(d:Device):string|undefined=>({ios:'show environment power',nxos:'show environment power',eos:'show environment power',junos:'show chassis environment',aruba:'show environment power-supply',fortios:'execute sensor list',panos:'show system environmentals'} as Record<string,string>)[flavorOf(d)];
+export const psuShow=(d:Device):string|undefined=>d.kind==='switch'&&flavorOf(d)==='fortios'?undefined /* FortiSwitchOS: no sourced PSU command (execute sensor list is FortiGate FortiOS): the power status page */:({ios:'show environment power',nxos:'show environment power',eos:'show environment power',junos:'show chassis environment',aruba:'show environment power-supply',fortios:'execute sensor list',panos:'show system environmentals'} as Record<string,string>)[flavorOf(d)];
 export function commissioningSteps(target:Board,probes:Probe[],cabIn?:ReturnType<typeof cablingSchedule>):{early:Step[];afterCable:Step[];afterConsole:Step[];late:Step[]}{
  const devs=target.devices,net=devs.filter(isNet),racks=target.racks.filter(r=>devs.some(d=>d.rack===r.id));
  const early:Step[]=[],afterCable:Step[]=[],afterConsole:Step[]=[],late:Step[]=[];

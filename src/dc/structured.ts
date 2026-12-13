@@ -6,6 +6,7 @@ import {deviceUnits,type Board,type Device,type Site} from '../board.ts';
 import {portDisplayName,portTitle} from '../portNames.ts';
 import {CABLE_TYPES} from '../cabling.ts';
 import {QSFP_OPTICS} from '../optics.ts';
+import {FIXED_LENGTHS} from '../cableSpec.ts';
 import {RACK_U_MAX,CONSOLE_SERVERS,OOB_SWITCHES,POLARITY,RACK_PDUS,TRAY_FILL_MAX_PCT,TRAYS,type PolarityMethod} from './catalog.ts';
 import {circuitForPdu} from './powerPlan.ts';
 import {allSlots,calc,dcSite,fibrePlan,labelOf,pdusPerSide,readDc,routeSlots,rowRect,slotOfRack,withDc,type DcIssue,type DcModel,type PlacedSlot} from './model.ts';
@@ -80,7 +81,7 @@ export function cableSchedule(board:Board,site:Site|string):{rows:ScheduleRow[];
  // patch cords device ↔ top-of-rack panel, both ends of every structured link (+ MDA cross-connect jumpers)
  let pc=0;
  for(const l of fp.links){const c=board.cables.find(x=>x.id===l.cableId)!,A=dev.get(c.a.device)!,B=dev.get(c.b.device)!;
-  if(!l.fibres){rows.push({id:`D${String(++pc).padStart(4,'0')}`,kind:'dac',labelA:tia606(code(A.rack),lab(A.rack),A.unit,portDisplayName(A,c.a.port,'label')),labelB:tia606(code(B.rack),lab(B.rack),B.unit,portDisplayName(B,c.b.port,'label')),from:portTitle(A,c.a.port),to:portTitle(B,c.b.port),type:l.cableType,connector:'—',fibres:0,polarity:'—',lengthM:stdLen(l.lengthM,DAC_LENGTHS),slackM:0,route:'point-to-point',notes:l.problems.join(' ')||'Inter-rack DAC/AOC'});continue;}
+  if(!l.fibres){rows.push({id:`D${String(++pc).padStart(4,'0')}`,kind:'dac',labelA:tia606(code(A.rack),lab(A.rack),A.unit,portDisplayName(A,c.a.port,'label')),labelB:tia606(code(B.rack),lab(B.rack),B.unit,portDisplayName(B,c.b.port,'label')),from:portTitle(A,c.a.port),to:portTitle(B,c.b.port),type:l.cableType,connector:'—',fibres:0,polarity:'—',lengthM:stdLen(l.lengthM,FIXED_LENGTHS[c.type as keyof typeof FIXED_LENGTHS]??DAC_LENGTHS) /* the cable's own stocked lengths (an AOC comes in 7, 10, 15 … m), B4 checker r1 */,slackM:0,route:'point-to-point',notes:l.problems.join(' ')||'Inter-rack DAC/AOC'});continue;}
   for(const [d,port] of [[A,c.a.port],[B,c.b.port]] as [Device,string][]){const u=panelU(d.rack),len=stdLen(Math.abs(u-d.unit)*U_M+1.2);
    rows.push({id:`P${String(++pc).padStart(4,'0')}`,kind:'patch',labelA:tia606(code(d.rack),lab(d.rack),d.unit,portDisplayName(d,port,'label')),labelB:tia606(code(d.rack),lab(d.rack),u,pc),from:portTitle(d,port),to:`${lab(d.rack)} panel U${u}`,type:l.fibre==='OS2'?'OS2 duplex patch cord':'OM4 duplex patch cord',connector:l.connector,fibres:l.fibres,polarity:l.connector.startsWith('MPO')?`Method ${pol} MPO cord`:'A-to-B duplex',lengthM:len,slackM:r1(len-(Math.abs(u-d.unit)*U_M+.6)),route:'in-rack (vertical manager)',notes:''});}
   if(cc&&mda)rows.push({id:`J${String(++pc).padStart(4,'0')}`,kind:'jumper',labelA:`MDA.XC.${pc}`,labelB:`MDA.XC.${pc+1}`,from:'MDA cross-connect (equipment side)',to:'MDA cross-connect (trunk side)',type:`${l.fibre} jumper`,connector:l.connector,fibres:l.fibres,polarity:'A-to-B',lengthM:3,slackM:1,route:'MDA patch field',notes:'Cross-connect: re-patch without touching active equipment'});

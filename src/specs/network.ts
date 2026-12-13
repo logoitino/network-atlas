@@ -90,7 +90,7 @@ export const NETWORK_SPECS:Record<string,DeviceSpec>={
   ports:[g(48,'RJ45',[0.01,0.1,1],{poe:'802.3at',role:'access'}),g(4,'SFP+',[1,10],{role:'uplink'})],poeBudgetW:{1:370},switchingCapacityGbps:176,forwardingMpps:98.6,bufferMB:12.38,
   macEntries:8192,arpEntries:1024,ipv4Routes:512,ipv6Routes:512,aclEntries:256,vlansMax:512,jumboMtu:9198,features:FS_AOSCX_6100,
   source:{title:'HPE Aruba Networking CX 6100 Switch Series QuickSpecs',url:'https://www.hpe.com/psnow/doc/a00021859enw'},confidence:'datasheet',approx:['vlansMax','jumboMtu','psu']},
- 'fs-148f-poe':{vendor:'Fortinet',model:'FortiSwitch 148F-POE',sku:['FS-148F-POE'],family:'FortiSwitch 100F',osFamily:'FortiSwitchOS',rackUnits:1,weightKg:4.68,powerW:{typical:474.8,max:476.3},
+ 'fs-148f-poe':{vendor:'Fortinet',model:'FortiSwitch 148F-POE',sku:['FS-148F-POE'],family:'FortiSwitch 100F',osFamily:'FortiSwitchOS',rackUnits:1,weightKg:4.68,powerW:{typical:474.8,max:476.3,underPoeLoad:true},
   ports:[g(24,'RJ45',[0.01,0.1,1],{poe:'802.3at',role:'access PoE'}),g(24,'RJ45',[0.01,0.1,1],{role:'access (no PoE)'}),g(4,'SFP+',[1,10],{role:'FortiLink uplink'})],poeBudgetW:{1:370},
   switchingCapacityGbps:176,forwardingMpps:260,latencyUs:1,bufferMB:2,macEntries:32000,vlansMax:4000,lagGroups:16,lagMembersMax:8,aclEntries:640,jumboMtu:9216,features:FS_FORTISWITCH,
   notes:['Datasheet: "48 GE RJ45 + 4 10G SFP+ ports, 24 port PoE" — only 24 ports deliver PoE.'],

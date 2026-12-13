@@ -49,10 +49,11 @@ export const POWER:Record<string,PowerProfile>={
 /* One fact, one source: overlay the datasheet figures from specs/ onto POWER, so the power card and the Datasheet tab show one number
    (PoE switches too, B4-2). A PoE switch whose datasheet figures leave out the PoE load (`powerW.excludesPoe`, e.g. CX 6300M) keeps the
    POWER max, which includes PoE, and the Datasheet tab labels its max "without PoE load"; its typical (no PoE load) still comes from the
-   datasheet. Fields a spec lists as `approx` are skipped. A row is no longer illustrative once both typical and max come from the datasheet. */
+   datasheet. One whose figures are both under full PoE load (`powerW.underPoeLoad`, FortiSwitch 148F-POE) gives its max but not its typical,
+   which must stay the no-PoE idle draw (B4 checker r1). Fields a spec lists as `approx` are skipped. A row is no longer illustrative once both typical and max come from the datasheet. */
 for(const [k,p] of Object.entries(POWER)){
  const s=SPECS[k];if(!s||s.confidence!=='datasheet'||p.feed==='none')continue;const ax=s.approx??[],ok=(f:string)=>!ax.includes(f)&&!ax.includes(f.split('.')[0]);
- const typ=ok('powerW.typical')?s.powerW?.typical:undefined,max=ok('powerW.max')&&!s.powerW?.excludesPoe?s.powerW?.max:undefined,ws=ok('psu.options')?[...new Set((s.psu?.options??[]).map(o=>o.watts))]:[];
+ const typ=ok('powerW.typical')&&!s.powerW?.underPoeLoad?s.powerW?.typical:undefined,max=ok('powerW.max')&&!s.powerW?.excludesPoe?s.powerW?.max:undefined,ws=ok('psu.options')?[...new Set((s.psu?.options??[]).map(o=>o.watts))]:[];
  POWER[k]={...p,...(typ!==undefined?{typicalW:typ}:{}),...(max!==undefined?{maxW:max}:{}),...(ws.length===1&&p.psuCount?{psuW:ws[0]}:{}),illustrative:Boolean(p.illustrative)&&!(typ!==undefined&&max!==undefined)};
 }
 export const KIND_MODEL:Record<Device['kind'],string>={switch:'c9300-48p',router:'c8300-2n2s-4t2x',server:'r760',firewall:'fpr-1140',patch:'cch-01u',workstation:'precision-5680',ap:'cw9166i',phone:'cp-8841',power:'orv3-power-shelf'};
