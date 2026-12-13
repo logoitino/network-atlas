@@ -8,6 +8,7 @@ import {type SfpOptic,DEFAULT_CAGE_OPTIC,QSFP_ONLY_CABLES,QSFP_OPTICS,SFP_OPTICS
 import {wiringProblem} from './tools/instruments/wiremap.ts';
 import {impliedOptic} from './opticsSeat.ts';
 import {portDisplayName,portTitle} from './portNames.ts';
+import {CAT8_REACH_M} from './linkRate.ts';
 
 // `media` is the v1 slot lane. A DAC goes in a transceiver (Fo) slot but is copper.
 export const CABLE_TYPES={
@@ -29,7 +30,7 @@ export const CABLE_TYPES={
  'qsfp28-4x25g-dac':{label:'QSFP28 → 4 × SFP28 breakout DAC',media:'fiber',material:'copper',connector:'QSFP28 to 4 × SFP28',category:'Breakout'},
  'qsfpdd-2x100g-dac':{label:'QSFP-DD → 2 × QSFP28 breakout DAC',media:'fiber',material:'copper',connector:'QSFP-DD to 2 × QSFP28',category:'Breakout'},
  'cat5e-ethernet':{label:'Cat5e Ethernet',media:'copper',material:'copper',connector:'RJ-45 to RJ-45',category:'Copper'},
- 'cat8-ethernet':{label:'Cat8.1 Ethernet (S/FTP, RJ-45, 30 m)',media:'copper',material:'copper',connector:'RJ-45 to RJ-45',category:'Copper'},
+ 'cat8-ethernet':{label:`Cat8.1 Ethernet (S/FTP, RJ-45, ${CAT8_REACH_M} m)`,media:'copper',material:'copper',connector:'RJ-45 to RJ-45',category:'Copper'},
  'om3-lc-lc':{label:'OM3 multimode duplex',media:'fiber',material:'fiber',connector:'LC-LC',category:'Fiber'},
  'om5-lc-lc':{label:'OM5 wideband multimode duplex',media:'fiber',material:'fiber',connector:'LC-LC',category:'Fiber'},
  'mpo16-om4':{label:'MPO-16 OM4 multimode trunk (400G-SR8)',media:'fiber',material:'fiber',connector:'MPO-16 to MPO-16 (Type B)',category:'Fiber'},

@@ -9,6 +9,8 @@
    carries — it comes up slower instead of failing. Beyond 100 m the channel itself is out of spec (net/phys copperLength). */
 
 export type CopperCat='cat5e'|'cat6'|'cat6a'|'cat8';
+/** Cat8 channel reach (m) at every rate: the one source the engine, budget, spec card, DC catalogue, labels and handbook read (tests/backlog-b4 B4-1). */
+export const CAT8_REACH_M=30;
 export const COPPER_RATES=[40000,25000,10000,5000,2500,1000,100] as const;
 const STD:Record<number,string>={100:'100BASE-TX',1000:'1000BASE-T',2500:'2.5GBASE-T',5000:'5GBASE-T',10000:'10GBASE-T',25000:'25GBASE-T',40000:'40GBASE-T'};
 export const copperStd=(mbps:number)=>STD[mbps]??`${mbps/1000}GBASE-T`;
@@ -26,7 +28,7 @@ export function copperCategory(type:string|undefined,media?:string):CopperCat|un
 }
 /** Channel reach (m) of a category at a rate; 0 = not specified. */
 export function copperReachM(cat:CopperCat,mbps:number):number{
- if(cat==='cat8')return mbps<=40000?30:0; /* a 30 m channel at any speed: the link engine (hardware.cableReachM) enforces the same */
+ if(cat==='cat8')return mbps<=40000?CAT8_REACH_M:0; /* a 30 m channel at any speed: the link engine (hardware.cableReachM) enforces the same */
  if(mbps>10000)return 0;
  if(mbps===10000)return cat==='cat6a'?100:cat==='cat6'?55:0;
  // 802.3bz qualifies 5GBASE-T on Class E (Cat6) 100 m; on Class D (Cat5e) only with alien-crosstalk mitigation

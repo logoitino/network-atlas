@@ -11,6 +11,7 @@ import {panelSpec,modSig} from './panels.ts';
 import {moduleOfPort,moduleInstalled} from './anatomy.ts';
 import {QSFP_OPTICS,QSFP_OPTIC_KEYS,isCageClass,isQsfpOptic,opticFitsCage,type QsfpOptic,SFP_OPTICS,cableFibre,opticReachOn,opticSpec,CAGE_RATE,isSfpOptic} from './optics.ts';
 import {copperChannelProblem} from './path/lengths.ts';
+import {CAT8_REACH_M} from './linkRate.ts';
 export {portOptic} from './cabling.ts';
 
 export const transceivers={
@@ -141,7 +142,7 @@ function linkMemoKey(b:Board,c:Cable):string|undefined{const x=at(b,c.a.device),
 /** Reach of the optic/cable on a direct cable (m), or undefined when it does not apply (patch runs, untyped cables). */
 export function cableReachM(b:Board,c:Cable):{reachM:number;what:string}|undefined{
  const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y||!c.type)return;
- if(c.type==='cat8-ethernet')return {reachM:30,what:'Cat8 (25G/40GBASE-T channel)'};
+ if(c.type==='cat8-ethernet')return {reachM:CAT8_REACH_M,what:'Cat8 (25G/40GBASE-T channel)'};
  if(c.media==='copper'&&[portOptic(x,c.a.port),portOptic(y,c.b.port)].includes('T10G')&&[x,y].some((d,i)=>physicalPortForSlot(d,(i?c.b:c.a).port)?.connector!=='RJ45'&&portOptic(d,(i?c.b:c.a).port)==='T10G'))return {reachM:30,what:'10GBASE-T SFP+ module'};
  if(x.kind==='patch'||y.kind==='patch'||c.media!=='fiber')return;
  const ox=portOptic(x,c.a.port),oy=portOptic(y,c.b.port),fibre=cableFibre(c.type);
@@ -163,7 +164,7 @@ export function tooShortProblem(b:Board,c:Cable):string{
 export function reachProblem(b:Board,c:Cable):string{
  const m=(c as {lengthM?:number}).lengthM;if(m===undefined)return '';
  const r=cableReachM(b,c);if(!r||m<=r.reachM)return '';
- return `${Math.round(m*10)/10} m exceeds the ${r.reachM>=1000?`${r.reachM/1000} km`:`${r.reachM} m`} reach of ${r.what} (no link): ${r.what.startsWith('Cat8')?'Cat8 is a 30 m channel; use fibre or Cat6A for longer runs':r.what.includes('DAC')||r.what.includes('AOC')?'use optics and fibre for this distance':`use a longer-reach optic${r.what.includes(' on OM')?' or single-mode fibre':''}`}.`;
+ return `${Math.round(m*10)/10} m exceeds the ${r.reachM>=1000?`${r.reachM/1000} km`:`${r.reachM} m`} reach of ${r.what} (no link): ${r.what.startsWith('Cat8')?`Cat8 is a ${CAT8_REACH_M} m channel; use fibre or Cat6A for longer runs`:r.what.includes('DAC')||r.what.includes('AOC')?'use optics and fibre for this distance':`use a longer-reach optic${r.what.includes(' on OM')?' or single-mode fibre':''}`}.`;
 }
 /** Multi-hop fibre verdict (engine: cassettes, MPO trunks, polarity method, reach, loss budget). Registered by src/net/topology;
     applied on top of the per-cable result so every consumer (port status, DOM, trace, cable panel, CLI) agrees with the engine. */

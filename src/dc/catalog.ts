@@ -4,6 +4,7 @@
    not a vendor quotation. No prices anywhere. All values are teaching values. */
 import type {CableType} from '../board.ts';
 import {QSFP_OPTICS,type QsfpOptic} from '../optics.ts';
+import {CAT8_REACH_M} from '../linkRate.ts';
 
 // ───────────────────────────── racks & cabinets
 export type RackFamily='cabinet'|'orv3'|'two-post'|'four-post-open';
@@ -217,7 +218,7 @@ export type CopperMedia={key:string;label:string;maxGbps:number;reachM:number;co
 export const COPPER:CopperMedia[]=[
  {key:'cat6',label:'Cat6 U/UTP',maxGbps:10,reachM:55,connector:'RJ45',notes:'10GBASE-T to 55 m; 1G to 100 m.'},
  {key:'cat6a',label:'Cat6A F/UTP',maxGbps:10,reachM:100,connector:'RJ45',notes:'10GBASE-T to 100 m (90 m permanent link + cords).'},
- {key:'cat8',label:'Cat8.1/8.2 S/FTP',maxGbps:40,reachM:30,connector:'RJ45',notes:'25/40GBASE-T to 30 m (switch-to-server in row).'},
+ {key:'cat8',label:'Cat8.1/8.2 S/FTP',maxGbps:40,reachM:CAT8_REACH_M,connector:'RJ45',notes:`25/40GBASE-T to ${CAT8_REACH_M} m (switch-to-server in row).`},
  {key:'dac-sfp28',label:'SFP28 passive DAC',maxGbps:25,reachM:5,connector:'twinax',notes:'25G-CR: 3 m CA-N (no FEC) / 5 m with RS-FEC.'},
  /* DAC / AOC reach is the link engine's (optics.ts QSFP_OPTICS.reachM): one table (contradiction sweep optics-cabling-1/-4) */
  {key:'dac-qsfp28',label:'QSFP28 passive DAC',maxGbps:100,reachM:QSFP_OPTICS.DAC100.reachM,connector:'twinax',notes:`100GBASE-CR4 to ${QSFP_OPTICS.DAC100.reachM} m; in-rack.`},

@@ -4,6 +4,7 @@
    IEC 60332/61034 (LSZH), TIA TSB-184-A (PoE bundling), SFF-8402/8665 (DAC). Vendor-typical values are marked approx. */
 import {CABLE_TYPES,CABLE_STYLE,type CableType} from './cabling.ts';
 import {QSFP_OPTICS} from './optics.ts';
+import {CAT8_REACH_M} from './linkRate.ts';
 /* One table: DAC / AOC Max length is the link engine's reach (optics.ts QSFP_OPTICS.reachM), so the tooltip, the SKU list and the
    engine cannot drift (contradiction sweep optics-cabling-1/-4). Read lazily: the spec table is built on first use. */
 const R=(k:keyof typeof QSFP_OPTICS)=>QSFP_OPTICS[k].reachM;
@@ -51,7 +52,7 @@ const specTable=():Record<CableType,CableSpec>=>SPEC_TABLE??=({
  'cat5e-ethernet':cu('cat5e-ethernet','TIA-568.2-D Category 5e (100 MHz)',[24,26],'U/UTP',5.2,100,{notes:['1G / 2.5G / 5GBASE-T to 100 m; not rated for 10GBASE-T.']}),
  'cat6-ethernet':cu('cat6-ethernet','TIA-568.2-D Category 6 (250 MHz)',[23,24,28],'U/UTP',6.1,100,{notes:['10GBASE-T only to ~55 m.']}),
  'cat6a-ethernet':cu('cat6a-ethernet','TIA-568.2-D Category 6A (500 MHz)',[23,26,28],'U/UTP',7.5,100,{notes:['10GBASE-T to 100 m; F/UTP variants for alien-crosstalk/noisy spaces.','Preferred for PoE++ (Type 3/4) in large bundles.']}),
- 'cat8-ethernet':cu('cat8-ethernet','TIA-568.2-D Category 8 (2000 MHz)',[22,24],'S/FTP',7.2,30,{notes:['25G/40GBASE-T, 30 m channel (two connectors).']}),
+ 'cat8-ethernet':cu('cat8-ethernet','TIA-568.2-D Category 8 (2000 MHz)',[22,24],'S/FTP',7.2,CAT8_REACH_M,{notes:[`25G/40GBASE-T, ${CAT8_REACH_M} m channel (two connectors).`]}),
  'om3-lc-lc':fib('om3-lc-lc','TIA-492AAAC OM3 (2000 MHz·km @850 nm)','50/125 µm multimode','#18c3d1',2,300,[LCU('beige/aqua'),LCU('beige/aqua')],2),
  'om4-lc-lc':fib('om4-lc-lc','TIA-492AAAD OM4 (4700 MHz·km @850 nm)','50/125 µm multimode','#12a5b8',2,400,[LCU('aqua'),LCU('aqua')],2),
  'om5-lc-lc':fib('om5-lc-lc','TIA-492AAAE OM5 (wideband 850–953 nm)','50/125 µm wideband multimode','#84cc16',2,400,[LCU('lime'),LCU('lime')],2),

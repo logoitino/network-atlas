@@ -9,6 +9,7 @@ import {portMaxRate,portStat,poePort,boardCopperRate} from '../portTelemetry.ts'
 import {linkDetail} from '../hardware.ts';
 import {QSFP_OPTICS,isQsfpOptic,qsaInner} from '../optics.ts';
 import {cableLength,ACCESS_LABEL,type AccessKind,type CableLength} from './lengths.ts';
+import {CAT8_REACH_M} from '../linkRate.ts';
 
 export type Medium='cat5e'|'cat6'|'cat6a'|'cat8'|'dac'|'aec'|'aoc'|'om3'|'om4'|'om5'|'os2'|'stack'|'wifi';
 export type Verdict='pass'|'warn'|'fail'|'unknown';
@@ -24,8 +25,8 @@ const COPPER_STD=(mbps:number)=>mbps<=100?'100BASE-TX':mbps<=1000?'1000BASE-T':m
 export function copperReach(m:Medium,mbps:number):{reachM:number;note:string}{
  const std=COPPER_STD(mbps);
  // TIA-568.2-D specifies Category 8 only as a 30 m two-connector channel (citation A113), whatever the rate: the engine enforces 30 m
- if(m==='cat8')return mbps<=40000?{reachM:30,note:`${std} to 30 m: Cat8 is a 30 m two-connector channel at any speed (in-row only); use Cat6A for 100 m.`}:{reachM:0,note:`${std} is not a twisted-pair standard.`};
- if(mbps>10000)return {reachM:0,note:`${std} needs Cat8 (30 m); ${MEDIUM_LABEL[m]} cannot carry it.`};
+ if(m==='cat8')return mbps<=40000?{reachM:CAT8_REACH_M,note:`${std} to ${CAT8_REACH_M} m: Cat8 is a ${CAT8_REACH_M} m two-connector channel at any speed (in-row only); use Cat6A for 100 m.`}:{reachM:0,note:`${std} is not a twisted-pair standard.`};
+ if(mbps>10000)return {reachM:0,note:`${std} needs Cat8 (${CAT8_REACH_M} m); ${MEDIUM_LABEL[m]} cannot carry it.`};
  if(m==='cat6a')return {reachM:100,note:`${std} to 100 m (90 m permanent link + 10 m cords); 500 MHz.`};
  if(m==='cat6')return mbps<=5000?{reachM:100,note:`${std} to 100 m on Cat6 (250 MHz).`}:{reachM:55,note:'10GBASE-T on Cat6 only to 55 m (37–55 m depending on alien crosstalk, TIA TSB-155): use Cat6A for 100 m.'};
  if(m==='cat5e')return mbps===5000?{reachM:0,note:'5GBASE-T is qualified on Cat6 (Class E) to 100 m; on Cat5e only with alien-crosstalk mitigation — expect a down-shift to 2.5GBASE-T.'}:mbps<=5000?{reachM:100,note:`${std} to 100 m on Cat5e (${mbps>1000?'IEEE 802.3bz 2.5/5GBASE-T was designed for the installed Cat5e base':'100 MHz'}).`}:{reachM:0,note:'10GBASE-T is not specified on Cat5e: use Cat6A (100 m) or fibre.'};

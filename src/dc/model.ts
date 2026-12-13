@@ -532,7 +532,7 @@ export function fibrePlan(board:Board,siteId?:string):FibrePlan{
   const [from,to]=A.rack<B.rack?[A.rack,B.rack]:[B.rack,A.rack],route=routeTrunk(m,from,to)!,manual=m.structuredCabling.trunks.find(t=>t.manual&&(t.from===from&&t.to===to||t.from===to&&t.to===from));
   const lengthM=manual?.lengthM??route.lengthM,t=c.type,material=t?CABLE_TYPES[t].material:c.media==='fiber'?'fiber':'copper';
   const oa=endOptic(A,c.a.port),ob=endOptic(B,c.b.port),optic=oa&&ob?(oa.speed<=ob.speed?oa:ob):oa??ob,problems:string[]=[];
-  if(material==='copper'||t==='qsfp28-aoc'){ // DAC / AOC / copper: point-to-point, no structured trunk
+  if(material==='copper'||/aoc/.test(t??'')){ // DAC / AOC (straight or breakout, e.g. qsfpdd-4x100g-aoc: factory-terminated, B4-4) / copper: point-to-point, no structured trunk
    /* DAC / AEC / AOC reach is the link engine's for this cable (hardware.cableReachM: the seated ends' QSFP_OPTICS.reachM), else
       the engine kind that cable type is (optics.ts, as dc/catalog reads it); copper patch keeps the 100 m channel (checker F2) */
    const reach=cableReachM(board,c)?.reachM??(t?attachKindReachM(t):undefined)??100;

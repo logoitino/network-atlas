@@ -181,6 +181,7 @@ import type {GuideView} from './liveGuide';
 import {isPdu} from './service';
 import {linkStateOf} from './net/topology';
 import {SwapBench,type SwapJob} from './ui/dnd/SwapBench';
+import {psuShow} from './planner/commission.ts';
 import {swapPlan} from './poses';
 import {psuBays as psuBaysOf,fanBays as fanBaysOf,psuCapacity,opticsForPort,portOptic} from './hardware';
 import {specFor} from './specs/index';
@@ -1043,7 +1044,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   for(const b0 of pb){const b1=pa.find(x=>x.slot===b0.slot);if(!b1||b0.installed===b1.installed)continue;
    const dir=b0.installed?'remove':'insert',plan=swapPlan(before,'psu',b0.slot),extra:string[]=[];
    if(dir==='remove'){const c=psuCapacity(before),rem=c.availableW-(b0.ok?b0.ratingW||0:0);if(b0.ok&&c.ok>1&&c.baseW>0&&rem<c.baseW)extra.push(`Remaining PSU capacity ${Math.round(rem)} W is below the ${Math.round(c.baseW)} W typical load — expect brown-out or PoE shedding.`);if(!plan.hotSwap&&before.power&&plan.allowed&&!plan.warnings.length)extra.push('Not hot-swappable here: power the device down first.');}
-   setSwapJob({id:Date.now(),part:'psu',dir,deviceId:before.id,slot:b0.slot,deviceName:before.name,slotLabel:`PSU ${b0.slot}`,plan:dir==='insert'?{...plan,warnings:[]}:plan,extra,commit});return true;}
+   setSwapJob({id:Date.now(),part:'psu',dir,deviceId:before.id,slot:b0.slot,deviceName:before.name,slotLabel:`PSU ${b0.slot}`,plan:dir==='insert'?{...plan,warnings:[]}:plan,extra,commit,psuCmd:psuShow(before)??null});return true;}
   // Line card / network module swap (Anatomy's module picker): eject the old card (its ports go down), slide the new one in.
   {const mb=before.hw?.modules??[],ma=after.hw?.modules??[];const ch=ma.find(m=>{const o=mb.find(x=>x.slot===m.slot);return m.installed&&(!o||o.model!==m.model||!o.installed);});
    if(ch&&ch.model){const old=mb.find(x=>x.slot===ch.slot),plan=swapPlan(before,'module',ch.slot),steps=moduleSwapSteps(boardRef.current??board,before,ch.slot,ch.model),apply=(i:number,msg:string)=>{const st=steps[i];if(!st)return;const b=boardRef.current??board,drop=new Set(st.dropCables);update({...b,cables:b.cables.filter(c=>!drop.has(c.id)),devices:b.devices.map(x=>x.id===before.id?{...x,...st.device}:x)},msg);};

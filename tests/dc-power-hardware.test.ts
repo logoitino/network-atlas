@@ -125,6 +125,7 @@ test('-9 PSU hot-swap: procedure, coach mark and swap bench give the per-OS powe
  const proc=procedureById('psu-hot-swap')!;assert.ok(proc.steps[0].text.includes(generic),proc.steps[0].text);
  // with a device known, the procedure names that device's own command
  for(const d of [ios,junos,eos]){const p=procedureFor({action:'psu-hot-swap',device:d})!;assert.ok(p.notes.some(n=>n.includes(`"${psuShow(d)}"`)),`${d.modelKey}: ${p.notes.join(' | ')}`);}
- for(const f of ['src/ui/dnd/CoachMark.tsx','src/ui/dnd/SwapBench.tsx']){const t=readFileSync(new URL(`../${f}`,import.meta.url),'utf8');
+ // the swap bench's generic line lives in ui/dnd/psuTip.ts (B4-3: with a device it names that device's own command)
+ for(const f of ['src/ui/dnd/CoachMark.tsx','src/ui/dnd/psuTip.ts','src/ui/dnd/SwapBench.tsx']){const t=readFileSync(new URL(`../${f}`,import.meta.url),'utf8');if(f.endsWith('SwapBench.tsx')){assert.doesNotMatch(t,/show environment power/);assert.match(t,/psuSeatedTip\(job\.psuCmd\)/);continue;}
   assert.doesNotMatch(t.replace(generic,''),/show environment power/,`${f}: a bare IOS-only command`);assert.ok(t.includes(generic),`${f} uses the per-OS wording`);}
 });

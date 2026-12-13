@@ -23,6 +23,7 @@ import {cableLength,environmentOf,ENDPOINT_ROLES,type CableLength,type Environme
 import {fmtTime} from './format.ts';
 import {pathPerformance,type PathPerformance,type PerfOptions} from './performance.ts';
 import {linkBudget,maxPoeClassAt,MEDIUM_AWG,type LinkBudget,type Verdict} from './budget.ts';
+import {CAT8_REACH_M} from '../linkRate.ts';
 
 export type Assumption={kind:'length'|'wan'|'wifi'|'wifi-client'|'rtt';text:string;cableId?:string;deviceId?:string;
  /** set-length: open the cable's length editor; place-sites: put devices in world sites/zones; none: informational. */action:'set-length'|'place-sites'|'none'};
@@ -234,7 +235,7 @@ function linkSuggestions(b:Board,h:PathHop,next:Device):Suggestion[]{
  if(r.verdict==='fail'){
   if(bud.medium==='cat5e'||bud.medium==='cat6'||bud.medium==='cat8'||bud.medium==='cat6a'){
    // Re-cable with the category that carries this speed at this length: Cat6A to 100 m at ≤ 10G, Cat8 to 30 m at 25/40G.
-   const want:CableType|undefined=bud.speedMbps>10000?(r.lengthM<=30?'cat8-ethernet':undefined):r.lengthM<=100&&bud.medium!=='cat6a'?'cat6a-ethernet':undefined; /* Cat8 past 30 m at ≤ 10G → Cat6A (100 m) */
+   const want:CableType|undefined=bud.speedMbps>10000?(r.lengthM<=CAT8_REACH_M?'cat8-ethernet':undefined):r.lengthM<=100&&bud.medium!=='cat6a'?'cat6a-ethernet':undefined; /* Cat8 past 30 m at ≤ 10G → Cat6A (100 m) */
    const fix:FixAction|undefined=want&&cid&&(CABLE_TYPES as Record<string,unknown>)[want]&&canRetype(b,cid,want)?{kind:'cable-type',cableId:cid,to:want,label:`Change to ${CABLE_TYPES[want].label}`}:undefined;
    out.push({severity:'critical',text:`${MEDIUM_SHORT[bud.medium]} run of ${fmtM(r.lengthM)} will not carry ${r.standard}${r.limitM?` (limit ${r.limitM} m)`:''} — ${r.lengthM>100?'use fibre or move the switch closer (100 m channel limit)':'use Cat6A or fibre'}. (${where})`,cableId:cid,...(fix?{fix}:{})});
   }else{const fix=cid?bestReachFix(b,cid):undefined,with_=fix?{fix}:{};

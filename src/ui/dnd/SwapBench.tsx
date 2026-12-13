@@ -8,10 +8,12 @@ import {opticPose,psuPose,fanPose,modulePose,type PartPose,type SwapPlan,type Sw
 import {animate,ease,reducedMotion,springElement,SPRING} from '../../motion/index';
 import {useStore,type Store} from '../../motion/store';
 import {FibreScope} from './FibreScope';
+import {psuSeatedTip} from './psuTip.ts';
 
 export type SwapPart='optic'|'psu'|'fan'|'module';
 export interface SwapJob{id:number;part:SwapPart;/** Device and slot for the 3D views (PSU/fan number, optic port, module bay). */deviceId:string;slot:string|number;dir:'remove'|'insert'|'replace';deviceName:string;slotLabel:string;plan:SwapPlan;
  /** Extra warnings computed by the host (e.g. remaining PSU capacity below load). */extra:string[];
+ /** PSU jobs: the device's own power-supply command (planner/commission psuShow); null = no CLI for it; absent = unknown device (B4-3). */psuCmd?:string|null;
  latch?:string;
  /** Optic insert: whether the fibre end-face starts dirty (active fault or seeded), for the hands-on scope step. */startsDirty?:boolean;
  /** The part was already carried to the bay (optics-tray drop): skip the drag-in step. */skipDrag?:boolean;
@@ -26,7 +28,7 @@ function poseFor(part:SwapPart,stage:string,latch?:string):PartPose{
 /** Insertion wording: the pose tips describe removal, so arriving at a stage while inserting needs its own action. */
 const INSERT_TIP:Record<SwapPart,Record<string,string>>={
  optic:{sliding:'Remove the dust plugs, check the optic matches the fibre (SR = multimode, LR/FR = single-mode) and slide it straight into the cage until it clicks.',unlatched:'Close the bail clasp (or release the pull-tab) to lock the module.','cable-out':'Mate the cleaned fibre: push the LC/MPO in until the latch clicks.',seated:'Seated and latched; watch the port LED for link.'},
- psu:{sliding:'Match the airflow colour, support the PSU and slide it in on its guides.',unlatched:'Push until it seats in the backplane — the latch clicks / lever closes / thumbscrews tighten.','cord-out':'Plug the power cord in and close the retention clip.',seated:'PSU LED green: confirm it in the power-supply status (e.g. "show environment power" on IOS / NX-OS / EOS, "show chassis environment" on Junos).'},
+ psu:{sliding:'Match the airflow colour, support the PSU and slide it in on its guides.',unlatched:'Push until it seats in the backplane — the latch clicks / lever closes / thumbscrews tighten.','cord-out':'Plug the power cord in and close the retention clip.',seated:'' /* psuSeatedTip(job.psuCmd): the device's own command */},
  fan:{sliding:'Match the airflow direction and slide the fan module in.',unlatched:'Push until the release latch clicks.',seated:'Rotors spin up; status LED green.'},
  module:{sliding:'Slide the new card in on its guides, supporting it underneath.','ejectors-open':'Close both ejector levers to seat it, then tighten the captive screws.',seated:'Card powers up (OIR); status LED green.'},
 };
@@ -105,7 +107,7 @@ export function SwapBench({job,onCommit,onDone,onCancel,onSkipClean,onCleanResul
    </g>
    {dragging&&<text x="250" y="-28" textAnchor="middle" className="cap hint">← drag the {job.part==='optic'?'optic':job.part==='module'?'card':job.part==='psu'?'PSU':'fan'} into the {job.part==='optic'?'cage':'bay'}</text>}
   </svg>
-  <ol className="dnd-swap-steps">{steps.slice(1).map((s,i)=><li key={i} className={i+1<=idx||phase==='done'&&job.plan.allowed?'done':i===idx&&phase==='run'?'now':''}>{s.ins?(INSERT_TIP[job.part][s.stage]??poseFor(job.part,s.stage,job.latch).tip):poseFor(job.part,s.stage,job.latch).tip}<span>{(s.ms/1000).toFixed(1)} s</span></li>)}</ol>
+  <ol className="dnd-swap-steps">{steps.slice(1).map((s,i)=><li key={i} className={i+1<=idx||phase==='done'&&job.plan.allowed?'done':i===idx&&phase==='run'?'now':''}>{s.ins?(job.part==='psu'&&s.stage==='seated'?psuSeatedTip(job.psuCmd):INSERT_TIP[job.part][s.stage]??poseFor(job.part,s.stage,job.latch).tip):poseFor(job.part,s.stage,job.latch).tip}<span>{(s.ms/1000).toFixed(1)} s</span></li>)}</ol>
   {!job.plan.allowed&&<p className="dnd-swap-warn">⛔ {job.plan.reason}</p>}
   {phase!=='confirm'&&job.plan.allowed&&warn.length>0&&<p className="dnd-swap-note">ℹ {warn.join(' ')}</p>}
   {phase==='confirm'&&<div className="dnd-swap-gate"><p className="dnd-swap-warn">⚠ {warn.join(' ')}</p><button className="danger" onClick={()=>setPhase('run')}>Continue anyway</button><button onClick={onCancel}>Cancel</button></div>}

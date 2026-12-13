@@ -1,5 +1,5 @@
 /* Power and thermal model for the Data Center view. Typical/max watts and PSU ratings follow the public
-   datasheets/OCP material for each model where published: a non-PoE model whose specs/ record (confidence 'datasheet')
+   datasheets/OCP material for each model where published: a model whose specs/ record (confidence 'datasheet')
    gives typical/max watts or a single PSU rating takes them from there (the overlay after POWER), so the device power card,
    the rack math and the Datasheet tab show one number. Values marked `illustrative` are reasonable class figures, not
    vendor numbers. All results are teaching values. */
@@ -46,12 +46,13 @@ export const POWER:Record<string,PowerProfile>={
  'arista-7010tx-48':P(48,85,2,150,'ac',true),'arista-7050sx3-48yc8':P(195,390,2,500,'ac',true),'arista-7304x3':P(1600,3200,4,3000,'ac',true),
  'ptx10008':P(4200,8800,6,5500,'ac',true),'cisco-8808':P(4800,9600,8,4800,'ac',true),'polatis-7000n':P(90,150,2,200,'ac',true),'fap-ose-4u':P(0,0,0,0,'none'),
 };
-/* One fact, one source: overlay the datasheet figures from specs/ onto POWER. PoE switches are skipped on purpose — their
-   datasheet "max" is often the system draw without the PoE load, which the POWER max includes. Fields a spec lists as
-   `approx` are skipped too. A row is no longer illustrative once both typical and max come from the datasheet. */
+/* One fact, one source: overlay the datasheet figures from specs/ onto POWER, so the power card and the Datasheet tab show one number
+   (PoE switches too, B4-2). A PoE switch whose datasheet figures leave out the PoE load (`powerW.excludesPoe`, e.g. CX 6300M) keeps the
+   POWER max, which includes PoE, and the Datasheet tab labels its max "without PoE load"; its typical (no PoE load) still comes from the
+   datasheet. Fields a spec lists as `approx` are skipped. A row is no longer illustrative once both typical and max come from the datasheet. */
 for(const [k,p] of Object.entries(POWER)){
- const s=SPECS[k];if(!s||s.confidence!=='datasheet'||p.feed==='none'||s.poeBudgetW||s.ports?.some(g=>g.poe))continue;const ax=s.approx??[],ok=(f:string)=>!ax.includes(f)&&!ax.includes(f.split('.')[0]);
- const typ=ok('powerW.typical')?s.powerW?.typical:undefined,max=ok('powerW.max')?s.powerW?.max:undefined,ws=ok('psu.options')?[...new Set((s.psu?.options??[]).map(o=>o.watts))]:[];
+ const s=SPECS[k];if(!s||s.confidence!=='datasheet'||p.feed==='none')continue;const ax=s.approx??[],ok=(f:string)=>!ax.includes(f)&&!ax.includes(f.split('.')[0]);
+ const typ=ok('powerW.typical')?s.powerW?.typical:undefined,max=ok('powerW.max')&&!s.powerW?.excludesPoe?s.powerW?.max:undefined,ws=ok('psu.options')?[...new Set((s.psu?.options??[]).map(o=>o.watts))]:[];
  POWER[k]={...p,...(typ!==undefined?{typicalW:typ}:{}),...(max!==undefined?{maxW:max}:{}),...(ws.length===1&&p.psuCount?{psuW:ws[0]}:{}),illustrative:Boolean(p.illustrative)&&!(typ!==undefined&&max!==undefined)};
 }
 export const KIND_MODEL:Record<Device['kind'],string>={switch:'c9300-48p',router:'c8300-2n2s-4t2x',server:'r760',firewall:'fpr-1140',patch:'cch-01u',workstation:'precision-5680',ap:'cw9166i',phone:'cp-8841',power:'orv3-power-shelf'};
