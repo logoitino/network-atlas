@@ -22,6 +22,7 @@ import * as S from './show.ts';
 import {bgpNeighbors} from '../net/features.ts';
 import type {CliSession,CliResult} from './ios.ts';
 import {hsrpState} from './ios.ts';
+import {poolSpan} from '../net/dhcpPool.ts';
 
 export const junosPrompt=(d:Device,s:CliSession)=>`admin@${hostLabel(d)}${s.mode==='config'?'#':'>'}`;
 const ifn=(d:Device,p:string)=>cliName(d,p);
@@ -65,7 +66,7 @@ export function junosSet(d:Device):string[]{
  {// DHCP relay (helpers) and DHCP server pools
   const relay=Object.entries(n.svis??{}).map(([v,s])=>({v,h:s.helper??n.helpers?.[`Vlan${v}`]??[]})).filter(x=>x.h.length);const groups=new Map<string,string>();
   for(const x of relay){const k=x.h.join(' ');let g=groups.get(k);if(!g){g=`RELAY${groups.size+1}`;groups.set(k,g);for(const h of x.h)L.push(`set forwarding-options dhcp-relay server-group ${g} ${h}`);L.push(`set forwarding-options dhcp-relay group ${g} active-server-group ${g}`);}L.push(`set forwarding-options dhcp-relay group ${g} interface irb.${x.v}`);}
-  for(const p of n.dhcpPools??[]){if(!p.network)continue;const ex=new Set(p.excluded??[]);const hosts=2**(32-mask2len(p.mask));let lo='',hi='';for(let x=ip2n(p.network)+1;x<ip2n(p.network)+hosts-1;x++){const ip=[24,16,8,0].map(sh=>Math.floor(x/2**sh)%256).join('.');if(!ex.has(ip)){if(!lo)lo=ip;hi=ip;}}
+  for(const p of n.dhcpPools??[]){if(!p.network)continue;const sp=poolSpan(p),lo=sp?.first??'',hi=sp?.last??''; /* runs or single addresses (src/net/dhcpPool.ts, B6-1) */
    const P=`set access address-assignment pool ${p.name} family inet`;L.push(`${P} network ${p.network}/${mask2len(p.mask)}`);if(lo)L.push(`${P} range R1 low ${lo} high ${hi}`);if(p.gateway)L.push(`${P} dhcp-attributes router ${p.gateway}`);if(p.dns)L.push(`${P} dhcp-attributes name-server ${p.dns}`);
    const v=Object.entries(n.svis??{}).find(([,s])=>s.ip&&s.mask&&inSubnet(s.ip,p.network,p.mask))?.[0];if(v)L.push(`set system services dhcp-local-server group ${p.name} interface irb.${v}`);}}
  for(const [k,l] of Object.entries(n.loopbacks??{}))if(l.ip&&l.mask)L.push(`set interfaces lo0 unit ${k} family inet address ${l.ip}/${mask2len(l.mask)}`);

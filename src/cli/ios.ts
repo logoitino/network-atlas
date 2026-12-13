@@ -48,6 +48,7 @@ import {configDiff} from './diff.ts';
 import {portTraffic} from '../net/trafficStore.ts';
 import {etherChannels,ospfInterfaces,ospfDatabase as ospfDb,bgpNeighbors} from '../net/features.ts';
 import {typeCol} from './show.ts';
+import {exclRuns} from '../net/dhcpPool.ts';
 
 export type CliMode='user'|'exec'|'config'|'if'|'if-range'|'subif'|'svi'|'loop'|'po'|'acl'|'vlan'|'router'|'bgp'|'bgpnbr'|'dhcp'|'line'|'hsrp'|'mlag'|'vxlan'|'macvrf'|'isakmp'|'tset'|'ipsecprof'|'cmap'|'tunnel'|'mgmt'|'vrfctx'|'classmap'|'policymap'|'pmclass'|'copp'|'x';
 export type CliSession={mode:CliMode;port:string;cobj?:string;af?:string;macvrf?:string;termLen?:number;termMon?:boolean;ftd?:'clish'|'diag';fos?:{sec:string;edit?:string}[];hsrp?:string;ports?:string[];sub?:string;vlan?:number;vlans?:number[];pool?:string;line?:'con'|'vty';history?:string[];confirm?:'reload'|'reloadsave'|'password'|'rsa'|'conuser'|'conpass'|'conret'|'fwgo'|'copytftp'|'jreboot'|'fosimage'|'panrestart'|'allowxcvr';/** firmware prompt state (install / copy) */fwPlan?:Record<string,unknown>;/** console AAA login: username typed so far */conUser?:string;tries?:number;nbr?:string;setup?:{step:number;wait?:boolean;vals:Record<string,string>};remote?:RemoteHop[];pending?:PendingLogin;acl?:string;aclKind?:'standard'|'extended';candidate?:string[]};
@@ -104,6 +105,13 @@ const caretFor=(c:Ctx,pos:number)=>caret(prompt(c.d,c.s),pos);
 /** create VLAN v in the database (net.vlans) and clear a previous `no vlan v` (net.vlansRemoved); true when it did not exist */
 const ensureVlan=(n:NetExt,v:number)=>{const x=n as NetExt&{vlansRemoved?:number[]};if(x.vlansRemoved){x.vlansRemoved=x.vlansRemoved.filter(y=>y!==v);if(!x.vlansRemoved.length)delete x.vlansRemoved;}if(v===1||(v>=1002&&v<=1005))return false;n.vlans??={};if(!n.vlans[String(v)]){n.vlans[String(v)]=`VLAN${String(v).padStart(4,'0')}`;return true;}return false;};
 const needFeature=(c:Ctx,feat:string,pos=0)=>c.f==='nxos'&&!(extOf(c.d).features??[]).includes(feat)?caret(prompt(c.d,c.s),pos,'% Invalid command at \'^\' marker.'):'';
+/* IOS holds `ip dhcp excluded-address` globally; Apply and the planners store a pool's own exclusions on the pool ('x.1-x.20'). The
+   running-config prints those as global lines, and the first typed exclusion edit folds them into the global list, so the edit
+   (which rebuilds every pool's list from the global one) keeps them (B6-1) */
+function poolOwnExcl(n:NetExt):{lo:string;hi:string}[]{const g=exclRuns(n.dhcpExcluded);const out:[number,number][]=[];
+ for(const [a0,z] of exclRuns((n.dhcpPools??[]).flatMap(p=>p.excluded??[]))){let a=a0;for(const [x,y] of g){if(y<a||x>z)continue;if(x>a)out.push([a,x-1]);a=Math.max(a,y+1);}if(a<=z)out.push([a,z]);}
+ return out.map(([a,z])=>({lo:n2ip(a),hi:n2ip(z)}));}
+function foldExcluded(n:NetExt){const own=poolOwnExcl(n);if(own.length)n.dhcpExcluded=[...(n.dhcpExcluded??[]),...own.map(r=>r.lo===r.hi?r.lo:`${r.lo}-${r.hi}`)];}
 function syncExcluded(n:NetExt){
  for(const pool of n.dhcpPools??[]){const ex:string[]=[];for(const e of n.dhcpExcluded??[]){const [a,z]=e.split('-');for(let x=ip2n(a);x<=ip2n(z??a)&&ex.length<512;x++){const ip=n2ip(x);if(pool.network&&pool.mask&&inSubnet(ip,pool.network,pool.mask))ex.push(ip);}}pool.excluded=ex.length?ex:undefined;}
 }
@@ -136,7 +144,7 @@ export function runningConfig(d:Device):string{
  if(n.noDomainLookup)L.push('no ip domain lookup');if(n.domain)L.push(f==='eos'?`dns domain ${n.domain}`:`ip domain name ${n.domain}`); /* AUDIT-2 A199: EOS `dns domain` */
  {const sv=n.services??{};for(const r of sv.dns?.records??[])if(r.type==='A')L.push(`ip host ${r.name} ${r.value}`);if(n.nameServers?.length)L.push(`ip name-server ${n.nameServers.join(' ')}`);if(sv.dns?.enabled)L.push('ip dns server');}
  for(const u of n.users??[]){const pwType=(u as {type?:string}).type==='password';L.push(`username ${u.name} privilege ${u.privilege}${pwType?` password ${enc(u.secret??'')}`:` secret 9 ${(u as {secretType?:string}).secretType?u.secret:secret9(u.secret??'')}`}`);}
- for(const e of n.dhcpExcluded??[])L.push(`ip dhcp excluded-address ${e.replace('-',' ')}`);
+ for(const e of n.dhcpExcluded??[])L.push(`ip dhcp excluded-address ${e.replace('-',' ')}`);for(const r of poolOwnExcl(n))L.push(`ip dhcp excluded-address ${r.lo}${r.lo===r.hi?'':` ${r.hi}`}`);
  for(const p of n.dhcpPools??[]){L.push('!',`ip dhcp pool ${p.name}`);if(p.network)L.push(` network ${p.network} ${p.mask}`);if(p.gateway)L.push(` default-router ${p.gateway}`);if(p.dns)L.push(` dns-server ${p.dns}`);const lm=(p as {leaseMin?:number}).leaseMin;if(lm!==undefined&&lm!==1440)L.push(lm>=36500*1440?' lease infinite':` lease ${Math.floor(lm/1440)} ${Math.floor(lm%1440/60)} ${lm%60}`);}
  L.push('!');
  if(f==='nxos')for(const [p,bo] of Object.entries((n as NetExt&{breakout?:Record<string,{legs:number;speed:string}>}).breakout??{})){const nm=cliName(d,p).match(/^Ethernet(\d+)\/(\d+)/);if(nm)L.push(`interface breakout module ${nm[1]} port ${nm[2]} map ${bo.speed}-${bo.legs}x`);}
@@ -341,8 +349,8 @@ execG.add('show ip name-server',c=>c.f!=='eos'?ok(caretFor(c,c.raw.indexOf('name
 confG.add('feature <WORD>',(c,a)=>c.f!=='nxos'?ok(caretFor(c,0)):edit(c,n=>{n.features=[...new Set([...(n.features??[]),a[0].toLowerCase()])];})).add('no feature <WORD>',(c,a)=>c.f!=='nxos'?ok(caretFor(c,3)):edit(c,n=>{n.features=(n.features??[]).filter(x=>x!==a[0].toLowerCase());}));
 confG.add('ip dhcp pool <WORD>',(c,a)=>{const r=edit(c,n=>{n.dhcpPools??=[];if(!n.dhcpPools.some(p=>p.name===a[0]))n.dhcpPools.push({name:a[0],network:'',mask:''});});return {...r,session:{mode:'dhcp',port:'',pool:a[0],history:c.s.history}};});
 confG.add('no ip dhcp pool <WORD>',(c,a)=>edit(c,n=>{n.dhcpPools=(n.dhcpPools??[]).filter(p=>p.name!==a[0]);}));
-confG.add('ip dhcp excluded-address <A.B.C.D>',(c,a)=>edit(c,n=>{n.dhcpExcluded=[...new Set([...(n.dhcpExcluded??[]),a[0]])];syncExcluded(n);})).add('ip dhcp excluded-address <A.B.C.D> <A.B.C.D>',(c,a)=>ip2n(a[1])<ip2n(a[0])?ok('% Invalid address range'):edit(c,n=>{n.dhcpExcluded=[...new Set([...(n.dhcpExcluded??[]),`${a[0]}-${a[1]}`])];syncExcluded(n);}));
-confG.add('no ip dhcp excluded-address <A.B.C.D>',(c,a)=>edit(c,n=>{n.dhcpExcluded=(n.dhcpExcluded??[]).filter(x=>x!==a[0]);syncExcluded(n);})).add('no ip dhcp excluded-address <A.B.C.D> <A.B.C.D>',(c,a)=>edit(c,n=>{n.dhcpExcluded=(n.dhcpExcluded??[]).filter(x=>x!==`${a[0]}-${a[1]}`);syncExcluded(n);}));
+confG.add('ip dhcp excluded-address <A.B.C.D>',(c,a)=>edit(c,n=>{foldExcluded(n);n.dhcpExcluded=[...new Set([...(n.dhcpExcluded??[]),a[0]])];syncExcluded(n);})).add('ip dhcp excluded-address <A.B.C.D> <A.B.C.D>',(c,a)=>ip2n(a[1])<ip2n(a[0])?ok('% Invalid address range'):edit(c,n=>{foldExcluded(n);n.dhcpExcluded=[...new Set([...(n.dhcpExcluded??[]),`${a[0]}-${a[1]}`])];syncExcluded(n);}));
+confG.add('no ip dhcp excluded-address <A.B.C.D>',(c,a)=>edit(c,n=>{foldExcluded(n);n.dhcpExcluded=(n.dhcpExcluded??[]).filter(x=>x!==a[0]);syncExcluded(n);})).add('no ip dhcp excluded-address <A.B.C.D> <A.B.C.D>',(c,a)=>edit(c,n=>{foldExcluded(n);n.dhcpExcluded=(n.dhcpExcluded??[]).filter(x=>x!==`${a[0]}-${a[1]}`);syncExcluded(n);}));
 /* EOS has no PVST+ (its modes are mstp, rapid-pvst, backup and none): real EOS refuses `spanning-tree mode pvst` at the token */
 for(const m of ['pvst','rapid-pvst'] as const)confG.add(`spanning-tree mode ${m}`,c=>m==='pvst'&&c.f==='eos'?ok(caretFor(c,c.raw.lastIndexOf('pvst'))):edit(c,n=>{n.stp={...n.stp,mode:m};}));
 /* Arista EOS spells MST `mstp` (its default mode) */

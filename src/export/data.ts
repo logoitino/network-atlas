@@ -15,6 +15,7 @@ import {cliName,flavorOf} from '../cli/common.ts';
 import {runningConfig} from '../cli/ios.ts';
 import {junosSet} from '../cli/junos.ts';
 import {cableLength} from '../path/lengths.ts';
+import {poolSpan} from '../net/dhcpPool.ts';
 
 const byName=(a:Device,b:Device)=>a.name.localeCompare(b.name,'en',{numeric:true})||a.id.localeCompare(b.id);
 const ip2n=(ip:string)=>ip.split('.').reduce((a,o)=>a*256+Number(o),0);
@@ -147,7 +148,7 @@ export function ipPlan(b:Board):IpPlanRow[]{
   const gateway=[...gwVotes].sort((x,y)=>y[1]-x[1]||ip2n(x[0])-ip2n(y[0]))[0]?.[0]??(e.len<=30?e.rows.filter(r=>r.kind!=='host').sort((x,y)=>ip2n(x.ip)-ip2n(y.ip))[0]?.ip:undefined);
   const pool=pools.find(x=>isIp(x.p.network)&&isIp(x.p.mask)&&maskLen(x.p.mask)===e.len&&netOf(x.p.network,e.len)===e.net);
   let dhcp:string|undefined;
-  if(pool){const ex=(pool.p.excluded??[]).flatMap(s=>{const [a,z]=s.split('-').map(t=>t.trim());return isIp(a)?[[ip2n(a),isIp(z)?ip2n(z):ip2n(a)]]:[];});const base=ip2n(e.net);let first=base+1;while(ex.some(([a,z])=>first>=a&&first<=z))first++;dhcp=`${pool.p.name} on ${pool.d.name}: ${n2ip(first)}–${n2ip(base+size-2)}`;}
+  if(pool){const sp=poolSpan(pool.p); /* runs, IOS 'A B' or single addresses (src/net/dhcpPool.ts, B6-1) */if(sp)dhcp=`${pool.p.name} on ${pool.d.name}: ${sp.first}–${sp.last}`;}
   const used=[...new Map(e.rows.map(r=>[`${r.device}:${r.ip}`,r])).values()].sort((x,y)=>ip2n(x.ip)-ip2n(y.ip)).map(r=>`${r.device}:${r.ip}`);
   const name=vlan!==undefined?vlanName(vlan)??(vlan===1?'default':`VLAN${String(vlan).padStart(4,'0')}`):e.len===32?'loopback':e.len>=30?'point-to-point':pool?.p.name;
   out.push({...(vlan!==undefined?{vlan}:{}),...(name?{name}:{}),subnet:k,...(gateway?{gateway}:{}),...(dhcp?{dhcp}:{}),hosts,used,free:Math.max(0,hosts-used.length)});

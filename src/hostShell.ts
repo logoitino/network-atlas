@@ -17,6 +17,7 @@ import {portTraffic} from './net/trafficStore.ts';
 import {cliTipsOn} from './cli/coach.ts';
 import {wifiAssociations} from './net/topology.ts';
 import {ethtoolModule} from './cli/phys-show.ts';
+import {poolSpan} from './net/dhcpPool.ts';
 
 export type HostOs='windows'|'linux'|'appliance';
 export function hostOs(d:Device):HostOs{
@@ -251,7 +252,7 @@ function linux(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Board,
    if(!p){p={name:tag,network:net,mask};pools.push(p);}p.network=net;p.mask=mask;p.excluded=excl;}
   else{const [opt,val]=args;if(!p)return out(`dnsmasq: dhcp-option for unknown tag ${tag} (define dhcp-range first)`);if(!isIp(val??''))return out('dnsmasq: bad dhcp-option value');if(opt==='3'||opt==='option:router')p.gateway=val;else if(opt==='6'||opt==='option:dns-server')p.dns=val;else return out(`dnsmasq: option ${opt} not modelled (use 3=router or 6=dns-server)`);}
   return out('',{...b,devices:b.devices.map(x=>x.id===d.id?{...x,net:{...x.net,dhcpPools:pools}}:x)});}
- if(low==='cat /etc/dnsmasq.conf'){const base=((): string=>{return ((d.net?.dhcpPools??[]).flatMap(p=>{const hosts=2**(32-mask2len(p.mask));const ex=new Set(p.excluded??[]);let st='',en='';for(let x=ip2n(p.network)+1;x<ip2n(p.network)+hosts-1;x++)if(!ex.has(n2ip(x))){if(!st)st=n2ip(x);en=n2ip(x);}return [`dhcp-range=${p.name},${st},${en},${p.mask}`,...(p.gateway?[`dhcp-option=${p.name},3,${p.gateway}`]:[]),...(p.dns?[`dhcp-option=${p.name},6,${p.dns}`]:[])];}).join('\n'));})();const extra=((d.net as {hostExtra?:{files?:Record<string,string>}}|undefined)?.hostExtra?.files?.['/etc/dnsmasq.conf']??'').split('\n').filter(l=>l&&!/^dhcp-(range|option)=/.test(l));return out([base,...extra].filter(Boolean).join('\n'));}
+ if(low==='cat /etc/dnsmasq.conf'){const base=((): string=>{return ((d.net?.dhcpPools??[]).flatMap(p=>{const sp=poolSpan(p),st=sp?.first??'',en=sp?.last??''; /* runs or single addresses (src/net/dhcpPool.ts, B6-1) */return [`dhcp-range=${p.name},${st},${en},${p.mask}`,...(p.gateway?[`dhcp-option=${p.name},3,${p.gateway}`]:[]),...(p.dns?[`dhcp-option=${p.name},6,${p.dns}`]:[])];}).join('\n'));})();const extra=((d.net as {hostExtra?:{files?:Record<string,string>}}|undefined)?.hostExtra?.files?.['/etc/dnsmasq.conf']??'').split('\n').filter(l=>l&&!/^dhcp-(range|option)=/.test(l));return out([base,...extra].filter(Boolean).join('\n'));}
  if(/^(?:sudo\s+)?nmcli\s+(?:dev|device)\s+wifi(\s+list)?$/.test(low)){const n=wifiScan(b,d);return out(['IN-USE  SSID'.padEnd(30)+'MODE   CHAN  SIGNAL  SECURITY',...n.map(x=>`${x.inUse?'*':' '}       ${x.ssid.padEnd(22)}Infra  ${String(x.channel).padEnd(6)}${String(x.signal).padEnd(8)}${x.security==='open'?'--':x.security==='wpa3'?'WPA3':'WPA2'}`)].join('\n'));}
  if((m=raw.trim().match(/^(?:sudo\s+)?nmcli\s+(?:dev|device)\s+wifi\s+connect\s+("[^"]+"|\S+)(?:\s+password\s+(\S+))?$/)))return wifiJoin(b,rt,d,m[1].replace(/"/g,''),m[2],out,`Device 'wlan0' successfully activated.`);
  if(/^(?:sudo\s+)?nmcli\s+(?:dev|device)\s+disconnect\s+wlan0$/.test(low))return out(`Device 'wlan0' successfully disconnected.`,setWifi(b,d,undefined));

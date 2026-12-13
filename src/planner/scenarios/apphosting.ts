@@ -42,12 +42,21 @@ export function planAppHosting(req:PlanRequest):Draft{
    // one-to-one: the public address maps to the whole server, so the site answers on 443 and the address answers a
    // ping — which is how a guide proves the service is really published before it tries the browser
    static:WEB_IPS.map((ip,j)=>({inside:ip,outside:PUBLIC[j]}))};
-  (net as {ha?:{mode:'active-passive';group:string;priority:number;preempt?:boolean;hbPorts:string[];peerDevice?:string;sessionPickup?:boolean}}).ha={mode:'active-passive',group:'1',priority:n===1?150:100,preempt:n===1,hbPorts:[],peerDevice:`EDGE-FW-${n===1?2:1}`,sessionPickup:true};
+  (net as {ha?:{mode:'active-passive';group:string;priority:number;preempt?:boolean;hbPorts:string[];peerDevice?:string;sessionPickup?:boolean}}).ha={mode:'active-passive',group:'1',priority:n===1?150:100,preempt:n===1,hbPorts:[] /* the heartbeat port, set when the link is cabled below */,sessionPickup:true};
   addRoute(k,id,'0.0.0.0','0.0.0.0',w.ispIp);
   return id;});
+ /* the HA heartbeat (FGCP hbdev): without it both units run as primary (split brain), each forwards, and a reply that comes back
+    through the unit that never saw the request is dropped once FortiOS tracks sessions (B6-2). One copper link between the same port
+    on both units; the lab's 100F has no dedicated HA1/HA2 jacks, so port16 carries it. EDGE-FW-1 (priority 150) is active and
+    EDGE-FW-2 stands by with its interfaces down until it takes over */
+ {const hb=k.link(fws[0],fws[1],['cat6-ethernet'],{pa:'Cu18',pz:'Cu18'});
+  fws.forEach((id,i)=>{const p=i?hb.pz:hb.pa;Object.assign(k.iface(id,p),{description:'HA heartbeat'});const ha=(k.net(id) as {ha?:{hbPorts:string[];peerDevice?:string}}).ha!;ha.hbPorts=[p];ha.peerDevice=fws[1-i]; /* the peer's device id, as the HA status reads it (was its name) */});
+  k.run('EDGE-FW-1','EDGE-FW-2','cat6-ethernet','HA heartbeat: the pair elects one active unit over it and syncs configuration and sessions; without it both act as primary.');}
 
  // the ISP routes the published /30 to the active firewall: a VIP outside the circuit subnet needs a route to it
  for(const pub of PUBLIC)addRoute(k,isp,pub,'255.255.255.255','198.51.100.2');
+ /* …and to EDGE-FW-2 as a floating route, used once EDGE-FW-1's circuit drops: the published addresses follow the unit that is active (B6-2) */
+ for(const pub of PUBLIC)addRoute(k,isp,pub,'255.255.255.255','198.51.100.10',{ad:250});
  // ---- leaf pair: the server fabric, with the tier SVIs
  const leaves=[1,2].map(n=>{
   const id=k.add('switch',`LEAF-${n}`,1050+n*180,340,{...mk(LEAF),rack:rack2});
@@ -69,7 +78,10 @@ export function planAppHosting(req:PlanRequest):Draft{
  for(const [i,fw] of fws.entries())for(const [j,lf] of leaves.entries()){
   const l=routed(k,fw,lf,['om4-lc-lc','os2-lc-lc'],{conA:['SFP','SFP+','SFP28'],conZ:['SFP28','SFP+','SFP']});
   Object.assign(k.iface(fw,l.pa),{nat:'inside'});
-  addRoute(k,lf,'0.0.0.0','0.0.0.0',l.aIp);
+  /* the default route points at the active unit; the standby's is a floating static (AD 250): a standby keeps its interfaces down, but the
+     leaf's side of that link stays up, so an equal route would send half the traffic to a unit that never answers ARP (B6-2). When EDGE-FW-1
+     dies its links drop, the primary route goes with them and the floating one takes over towards EDGE-FW-2, now active */
+  addRoute(k,lf,'0.0.0.0','0.0.0.0',l.aIp,i?{ad:250}:{});
   for(const sn of [DMZ,APP,DB,SVC,MGMT])addRoute(k,fw,sn.network,sn.mask,l.zIp);
  }
 

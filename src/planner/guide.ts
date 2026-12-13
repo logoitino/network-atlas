@@ -25,6 +25,7 @@ import {powerProfile} from '../power.ts';
 import {featureSupport} from '../specs/index.ts';
 import {commissioningSteps} from './commission.ts';
 import {compileUnifi,isUnifi,type USite} from '../cli/unifi.ts';
+import {poolSpan} from '../net/dhcpPool.ts';
 
 export type BuildPhase='survey'|'receiving'|'rack'|'power'|'cable'|'label'|'inspect'|'certify'|'console'|'firmware'|'base'|'l2'|'l3'|'services'|'endpoints'|'verify'|'save'|'burnin'|'failover'|'acceptance'|'handover';
 /** Guide order (commissioning phases around the configuration phases). */
@@ -228,9 +229,8 @@ function ftdLines(d:Device):Record<'base'|'l2'|'l3'|'services',string[]>{
  for(const [name,acl] of Object.entries(n.acls??{})){if(name==='NAT'||/^ZONE-|^NAT-ZONE$/.test(name))continue;
   for(const r of [...acl.rules].sort((x,y)=>x.seq-y.seq))l3.push(acl.type==='standard'?`access-list ${name} standard ${r.action} ${a(r.src,r.srcWild)}`:`access-list ${name} extended ${r.action} ${r.proto??'ip'} ${a(r.src,r.srcWild)} ${a(r.dst,r.dstWild)}`);}
  for(const p of ports(d)){const c=n.ifaces?.[p];if(c?.aclIn&&c.ip)l3.push(`access-group ${c.aclIn} in interface ${nm(p,c)}`);for(const [k,s2] of Object.entries(c?.sub??{}))if((s2 as {aclIn?:string}).aclIn)l3.push(`access-group ${(s2 as {aclIn?:string}).aclIn} in interface vlan${k}`);}
- for(const p of n.dhcpPools??[]){const k=keys.find(x=>x.ip===p.gateway);if(!k)continue;const size=2**(32-mask2len(p.mask)),base0=n2(p.network);let first=base0+1;
-  const ex=(p.excluded??[]).map(e=>{const [x,z]=e.split('-');return [n2(x),n2(z??x)];});while(ex.some(([x,z])=>first>=x&&first<=z))first++;
-  svc.push(`dhcpd address ${n2ip(first)}-${n2ip(base0+size-2)} ${k.name}`,...(p.dns?[`dhcpd dns ${p.dns} interface ${k.name}`]:[]),`dhcpd enable ${k.name}`);}
+ for(const p of n.dhcpPools??[]){const k=keys.find(x=>x.ip===p.gateway),sp=poolSpan(p);if(!k||!sp)continue; /* exclusions as runs, IOS 'A B' or single addresses: src/net/dhcpPool.ts (B6-1) */
+  svc.push(`dhcpd address ${sp.first}-${sp.last} ${k.name}`,...(p.dns?[`dhcpd dns ${p.dns} interface ${k.name}`]:[]),`dhcpd enable ${k.name}`);}
  if(n.services?.dns?.enabled&&n.nameServers?.length)svc.push(`dns server-group DefaultDNS`,` name-server ${n.nameServers[0]}`,'exit');
  return {base,l2:[],l3,services:svc};
 }
@@ -364,8 +364,8 @@ const h0=(d:Device)=>(d.net?.host as {os?:string}|undefined)?.os;
 function hostLines(b:Board,d:Device):{cli:string[];verify:string;svc?:{cli:string[];verify:string;what:string}}{
  const h=d.net?.host,os=d.kind==='workstation'?'windows':d.kind==='server'?(h0(d)==='windows'?'winsrv':'linux'):'appliance',nicPort=(ports(d).find(p=>b.cables.some(c=>(c.a.device===d.id&&c.a.port===p)||(c.b.device===d.id&&c.b.port===p)))??ports(d)[0]),nic=d.kind==='server'?serverIfName(d,nicPort):ifName(d,nicPort);
  const svc:string[]=[];
- if(os==='linux'){for(const p of d.net?.dhcpPools??[]){const size=2**(32-mask2len(p.mask)),base=ip2n(p.network);let first=base+1;const ex=(p.excluded??[]).flatMap(e=>{const [a,z]=e.split('-');return [[ip2n(a),ip2n(z??a)]];});while(ex.some(([a,z])=>first>=a&&first<=z))first++;
-   svc.push(`echo "dhcp-range=${p.name},${n2ip(first)},${n2ip(base+size-2)},${p.mask}" >> /etc/dnsmasq.conf`,...(p.gateway?[`echo "dhcp-option=${p.name},3,${p.gateway}" >> /etc/dnsmasq.conf`]:[]),...(p.dns?[`echo "dhcp-option=${p.name},6,${p.dns}" >> /etc/dnsmasq.conf`]:[]));}
+ if(os==='linux'){for(const p of d.net?.dhcpPools??[]){const sp=poolSpan(p);if(!sp)continue;
+   svc.push(`echo "dhcp-range=${p.name},${sp.first},${sp.last},${p.mask}" >> /etc/dnsmasq.conf`,...(p.gateway?[`echo "dhcp-option=${p.name},3,${p.gateway}" >> /etc/dnsmasq.conf`]:[]),...(p.dns?[`echo "dhcp-option=${p.name},6,${p.dns}" >> /etc/dnsmasq.conf`]:[]));}
   // dnsmasq stores a name→address pair as host-record, which is what the lab's shell reads back
   for(const rec of d.net?.services?.dns?.records??[])if(rec.type==='A')svc.push(`echo "host-record=${rec.name},${rec.value}" >> /etc/dnsmasq.conf`);
   if(svc.length||d.net?.services?.dns?.enabled)svc.unshift('apt-get install -y dnsmasq'),svc.push('systemctl enable --now dnsmasq');}
@@ -384,9 +384,8 @@ function hostLines(b:Board,d:Device):{cli:string[];verify:string;svc?:{cli:strin
   else L.push(`Set-NetIPInterface -InterfaceAlias ${alias} -Dhcp Enabled`);
   const pools=d.net?.dhcpPools??[],dns=d.net?.services?.dns;
   if(pools.length)L.push('Install-WindowsFeature DHCP -IncludeManagementTools');
-  for(const p of pools){const size=2**(32-mask2len(p.mask)),base=ip2n(p.network);let first=base+1;
-   const ex=(p.excluded??[]).flatMap(e=>{const [a,z]=e.split('-');return [[ip2n(a),ip2n(z??a)]];});while(ex.some(([a,z])=>first>=a&&first<=z))first++;
-   L.push(`Add-DhcpServerv4Scope -Name "${p.name}" -StartRange ${n2ip(first)} -EndRange ${n2ip(base+size-2)} -SubnetMask ${p.mask}`,
+  for(const p of pools){const sp=poolSpan(p);if(!sp)continue;
+   L.push(`Add-DhcpServerv4Scope -Name "${p.name}" -StartRange ${sp.first} -EndRange ${sp.last} -SubnetMask ${p.mask}`,
     ...(p.gateway||p.dns?[`Set-DhcpServerv4OptionValue -ScopeId ${p.network}${p.gateway?` -Router ${p.gateway}`:''}${p.dns?` -DnsServer ${p.dns}`:''}`]:[]));}
   if(dns?.enabled){L.push('Install-WindowsFeature DNS -IncludeManagementTools');
    const zones=[...new Set((dns.records??[]).map(x=>x.name.split('.').slice(1).join('.')).filter(Boolean))];

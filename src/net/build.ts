@@ -3,7 +3,7 @@
    per-vendor CLI, a verify command and a reason. Pure: every step's apply returns a new board. */
 import type {Board,Device,PortProfile} from '../board.ts';
 import {ports} from '../board.ts';
-import type {NetConfig,IfaceCfg,DhcpPool,Acl} from './types.ts';
+import type {NetConfig,IfaceCfg,DhcpPool,Acl,HaCfg} from './types.ts';
 import {topoKey,revFps,buildCtx,ifName,isHostDev,voiceOf,hasRadio,stpIsMst,type Ctx,type Link} from './topology.ts';
 import {flavorOf} from '../cli/common.ts';
 import {portProfile} from '../switching.ts';
@@ -26,7 +26,8 @@ type Nb={peer:Device;port:string;peerPort:string};
 type Block={key:string;idx:number;home:boolean;kind:'svi'|'sub'|'port';gws:Device[];gwPort?:string;vlans:number[];hosts:Device[];sws:Set<string>;trunkPorts:{dev:Device;port:string}[];/** carries the management VLAN 99 */mgmt?:boolean};
 export type Design={mode:'campus'|'dc'|'none';provider:Device[];edges:Device[];l3:Device[];access:Device[];blocks:Block[];
  p2p:{a:Device;pa:string;b:Device;pb:string;ipA:string;ipB:string;mask?:string}[];wan:{edge:Device;port:string;ip:string;mask:string;gw:string}[];loop:Map<string,string>;
- hostVlan:Map<string,number>;dhcpServer:Map<string,Device>;useOspf:boolean;asn:Map<string,number>;needCable:{edge:Device;to:Device[]}[]};
+ hostVlan:Map<string,number>;dhcpServer:Map<string,Device>;useOspf:boolean;asn:Map<string,number>;needCable:{edge:Device;to:Device[]}[];
+ /** FortiGate HA pairs: primary `a`, secondary `b`, joined by the heartbeat link pa–pb (B6-3) */ha:{a:Device;pa:string;b:Device;pb:string}[]};
 
 const VL={data:10,voice:20,guest:30,cameras:40,servers:50,mgmt:99};
 const n2=(s:string)=>s.split('.').map(Number);const ipAdd=(net:string,k:number)=>{const p=n2(net);const v=((p[0]<<24)>>>0)+(p[1]<<16)+(p[2]<<8)+p[3]+k;return [v>>>24,(v>>>16)&255,(v>>>8)&255,v&255].join('.');};
@@ -48,7 +49,7 @@ function neighbours(c:Ctx):Map<string,Nb[]>{const m=new Map<string,Nb[]>();const
 /** Infer the intended design from cabling alone (never from current config, so the plan is stable while it is applied). */
 export function inferDesign(b:Board):Design{
  const c=buildCtx(b),nb=neighbours(c),N=(d:Device)=>nb.get(d.id)??[];
- const empty:Design={mode:'none',provider:[],edges:[],l3:[],access:[],blocks:[],p2p:[],wan:[],loop:new Map(),hostVlan:new Map(),dhcpServer:new Map(),useOspf:false,asn:new Map(),needCable:[]};
+ const empty:Design={mode:'none',provider:[],edges:[],l3:[],access:[],blocks:[],p2p:[],wan:[],loop:new Map(),hostVlan:new Map(),dhcpServer:new Map(),useOspf:false,asn:new Map(),needCable:[],ha:[]};
  const provider=b.devices.filter(d=>isProvider(c,d)),inet=new Set(provider.map(d=>d.id));
  // a carrier's PE comes configured by the carrier: we address our side of its links from its addresses and never configure it
  const carrier=b.devices.filter(d=>(d.kind==='router'||d.kind==='switch')&&!inet.has(d.id)&&/carrier|\bmpls\b/i.test(d.name)&&Object.values(d.net?.ifaces??{}).some(f=>f.ip));
@@ -56,7 +57,12 @@ export function inferDesign(b:Board):Design{
  const hosts=b.devices.filter(d=>isHostDev(d)&&!P.has(d.id));
  const sws=b.devices.filter(d=>d.kind==='switch'&&!P.has(d.id)).sort(byName);
  const hasHost=(d:Device)=>N(d).some(x=>isHostDev(x.peer)&&!P.has(x.peer.id));
- const edges=b.devices.filter(d=>(d.kind==='router'||d.kind==='firewall')&&!P.has(d.id)&&N(d).some(x=>inet.has(x.peer.id))).sort(byName);
+ /* an HA pair (B6-3): two FortiGates of one model cabled straight to each other (the heartbeat link, FGCP hbdev) are one logical firewall.
+    FGCP copies the primary's configuration to the secondary, so the build configures the primary and joins the pair: it never addresses
+    the heartbeat link or gives the secondary a WAN, NAT, routing or SSH step of its own (it had no inside interface to put SSH on) */
+ const ha:Design['ha']=[],haSec=new Set<string>();for(const x of b.devices.filter(d=>d.kind==='firewall'&&!P.has(d.id)&&flavorOf(d)==='fortios').sort(byName))for(const n of N(x)){const y=n.peer;
+  if(y.kind==='firewall'&&byName(x,y)<0&&(y.modelKey??'')===(x.modelKey??'')&&flavorOf(y)==='fortios'&&!P.has(y.id)&&![x.id,y.id].some(id=>haSec.has(id)||ha.some(h=>h.a.id===id))){ha.push({a:x,pa:n.port,b:y,pb:n.peerPort});haSec.add(y.id);}}
+ const edges=b.devices.filter(d=>(d.kind==='router'||d.kind==='firewall')&&!P.has(d.id)&&!haSec.has(d.id)&&N(d).some(x=>inet.has(x.peer.id))).sort(byName);
  // a data centre: every endpoint is a server; the fabric is the switches with two or more switch links (an out-of-band management switch has one uplink)
  const serverOnly=hosts.length>0&&hosts.every(h=>h.kind==='server');const swLinks=(x:Device)=>N(x).filter(y=>y.peer.kind==='switch').length;
  /* a user endpoint (PC, phone, AP…) makes a board a campus, unless it sits only on the out-of-band network: a switch that other devices
@@ -78,7 +84,7 @@ export function inferDesign(b:Board):Design{
  if(dc){l3sw=dcSw;access=sws.filter(s=>!dcSw.includes(s));} // non-fabric switches in a DC are the out-of-band management network
  else{l3sw=sws.filter(s=>routable(s)&&((!hasHost(s)&&N(s).some(x=>x.peer.kind==='switch'||x.peer.kind==='router'||x.peer.kind==='firewall'))||N(s).filter(x=>x.peer.kind==='switch').length>=3));access=sws.filter(s=>!l3sw.includes(s));}
  if(!dc&&!edges.length)return empty;
- const routers=b.devices.filter(d=>(d.kind==='router'||d.kind==='firewall')&&!P.has(d.id)).sort(byName);
+ const routers=b.devices.filter(d=>(d.kind==='router'||d.kind==='firewall')&&!P.has(d.id)&&!haSec.has(d.id)).sort(byName);
  const l3=[...new Set([...edges,...routers,...l3sw])].sort(byName),L3=new Set(l3.map(d=>d.id));
  const home=!dc&&edges.length===1&&!l3sw.length&&['webui','unifi','none'].includes(flavorOf(edges[0]))||(!dc&&edges.length===1&&/wi-?fi router|home/i.test(edges[0].name)&&!l3sw.length);
  const hostVlan=new Map<string,number>();for(const h of hosts){const v=h.kind==='server'?VL.servers:h.kind==='phone'?VL.voice:isGuest(h)?VL.guest:isCam(h)?VL.cameras:VL.data;hostVlan.set(h.id,home?(v===VL.guest?30:1):v);}
@@ -146,7 +152,7 @@ export function inferDesign(b:Board):Design{
   for(const l of p2p)for(const x of [l.a,l.b])if(!asn.has(x.id)){const g=x.net?.bgp?.asn;asn.set(x.id,g??65200+(++fi));}}
  // DC border: an edge that is not yet cabled into the fabric uplinks to two spines (the switches without servers)
  const needCable:Design['needCable']=[];if(dc)for(const e of edges)if(!N(e).some(x=>x.peer.kind==='switch')){const spines=l3sw.filter(s=>!blocks.some(k=>k.gws.includes(s)));needCable.push({edge:e,to:(spines.length?spines:l3sw).slice(0,2)});}
- return {mode:dc?'dc':'campus',provider:[...provider,...carrier],edges,l3,access,blocks,p2p,wan,loop,hostVlan,dhcpServer,useOspf:!dc&&l3.length>=2,asn,needCable};
+ return {mode:dc?'dc':'campus',provider:[...provider,...carrier],edges,l3,access,blocks,p2p,wan,loop,hostVlan,dhcpServer,useOspf:!dc&&l3.length>=2,asn,needCable,ha};
 }
 
 // ------------------------------------------------------------------ addressing helpers
@@ -241,6 +247,13 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
     Apply's open router forwards it all: it gets the edge's policies toward its routed uplinks, without the NAT, on its last step (checker round 1) */
  const fwInner=(d:Device)=>['fortios','panos'].includes(fl(d))&&!D.wan.some(w=>w.edge.id===d.id);
  const innerFwCli=(d:Device)=>natCli(d,'',D.blocks.filter(x=>x.gws.includes(d)).flatMap(x=>x.kind==='sub'?x.vlans.map(v=>({port:x.gwPort!,sub:String(v)})):[{port:x.gwPort!}]),D.blocks.filter(x=>x.vlans.includes(VL.servers)).map(x=>subnetOf(x,VL.servers)),D.p2p.flatMap(l=>l.a.id===d.id?[l.pa]:l.b.id===d.id?[l.pb]:[]));
+ // 1b · HA pairs: elect the primary over the heartbeat link; the secondary stands by (B6-3)
+ for(const h of D.ha){const pr=(x:Device)=>x===h.a?150:100,hb=(x:Device)=>x===h.a?h.pa:h.pb;
+  step({check:()=>[h.a,h.b].every(x=>{const c=dv(x.id).net?.ha as HaCfg|undefined;return !!c&&c.mode==='active-passive'&&(c.hbPorts??[]).includes(hb(x));}),id:`build:ha:${h.a.id}`,phase:'ha',priority:96,device:h.a.id,port:h.pa,
+   title:`Join ${h.b.name} to ${h.a.name} as an HA pair (heartbeat ${IFN(h.a,h.pa)})`,
+   why:`Two firewalls cabled to each other are one logical firewall: over the heartbeat link they elect ${h.a.name} active (priority 150, override on) and ${h.b.name} keeps its interfaces down until it takes over. FGCP copies the primary's configuration and sessions to the secondary, so every later step is typed on ${h.a.name} only, and ${h.b.name} is managed through it (execute ha manage). The lab does not copy configuration across: ${h.b.name} keeps only its HA settings here.`,
+   cli:[h.a,h.b].map(x=>({device:x.id,lines:['config system ha','  set group-name "HA-1"','  set mode a-p',`  set hbdev "${IFN(x,hb(x))}" 50`,'  set session-pickup enable',...(x===h.a?['  set override enable']:[]),`  set priority ${pr(x)}`,'end']})),verify:{device:h.a.id,command:'get system ha status'},
+   apply:edit([h.a.id,h.b.id],g=>{for(const x of [h.a,h.b])(net(g(x.id)) as {ha?:HaCfg}).ha={mode:'active-passive',group:'HA-1',priority:pr(x),preempt:x===h.a,hbPorts:[hb(x)],monitorPorts:[],sessionPickup:true,vendor:'fortios'};})});} /* what firewall.ts compiles from the typed lines */
  // 2 · routed core: /31s, loopback, ip routing
  for(const d of D.l3){const mine=D.p2p.flatMap(l=>l.a.id===d.id?[{p:l.pa,ip:l.ipA,peer:l.b,m:l.mask??M31}]:l.b.id===d.id?[{p:l.pb,ip:l.ipB,peer:l.a,m:l.mask??M31}]:[]);const lo=D.loop.get(d.id)!;const needLo=D.useOspf||D.mode==='dc'||mine.length>0;if(!needLo)continue;
   step({check:()=>mine.every(m=>hasIp(d.id,m.ip))&&ifsOf(d.id).some(i=>i.ip===lo),id:`build:core:${d.id}`,phase:'core',priority:94,device:d.id,title:`Address ${d.name}'s routed links${mine.length?` (${mine.length} × /31)`:''} and Loopback0 ${lo}`,
@@ -403,7 +416,7 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
  /* a data-centre build puts the servers (each leaf pair) and the out-of-band management switch on their block's VLAN 10: those are its
     management and server networks, as the DC planners' MGMT-SSH (servers + OOB-MGMT) (2026-12-13) */
  const mgmtNets=D.mode==='dc'?[...new Set(D.blocks.filter(k=>k.vlans.length).map(k=>subnetOf(k,k.vlans[0])))]:[...new Set([...D.blocks.filter(k=>k.vlans.includes(VL.mgmt)).map(k=>subnetOf(k,VL.mgmt)),...D.blocks.filter(k=>k.vlans.includes(VL.servers)).map(k=>subnetOf(k,VL.servers))])];
- for(const d of b.devices.filter(x=>(x.kind==='switch'||x.kind==='router'||x.kind==='firewall')&&!prov.has(x.id)&&['ios','nxos','eos','junos','aruba','fortios','panos'].includes(fl(x)))){const vtyAcl=mgmtNets.length>0&&(RESTRICT_OS as readonly string[]).includes(fl(d))&&(fl(d)!=='ios'||flavorOf(d)==='ios'); /* every CLI OS that models a login list (2026-12-13); FTD speaks IOS lines but not this */
+ for(const d of b.devices.filter(x=>(x.kind==='switch'||x.kind==='router'||x.kind==='firewall')&&!prov.has(x.id)&&!D.ha.some(h=>h.b.id===x.id)&&['ios','nxos','eos','junos','aruba','fortios','panos'].includes(fl(x)))){const vtyAcl=mgmtNets.length>0&&(RESTRICT_OS as readonly string[]).includes(fl(d))&&(fl(d)!=='ios'||flavorOf(d)==='ios'); /* every CLI OS that models a login list (2026-12-13); FTD speaks IOS lines but not this */
   step({check:()=>{const n=dv(d.id).net;return !!n&&(n.users??[]).length>0&&((n.vty?.transport??[]).includes('ssh')||!!n.services?.ssh?.enabled)&&(!vtyAcl||!!mgmtGate(dv(d.id)));},id:`build:mgmt:${d.id}`,phase:'mgmt',priority:65,device:d.id,title:`SSH-only management on ${d.name}`,
    why:`A local admin account, an enable secret, RSA keys and SSH-only VTY lines: management sessions are encrypted and authenticated instead of open or in clear text.${vtyAcl?` ${fl(d)==='fortios'?'Trusted hosts on the admin account let':'The MGMT-SSH list lets'} only the management and server networks (${mgmtNets.join(', ')}) log in; to practise from a PC, admit its address (a refused SSH shows the line on this OS).`:''}`,
    cli:[{device:d.id,lines:cfgWrap(d,mgmtCli(d,hostnameFor(full,d),vtyAcl?mgmtNets:undefined))}],verify:verify(d,'ssh'),

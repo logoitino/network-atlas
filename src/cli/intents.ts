@@ -10,6 +10,7 @@ import {featureSupport,licenceOf} from '../specs/index.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {stpPriority} from '../net/topology.ts';
 import {stpPrioritySet} from '../net/stpSet.ts';
+import {exclPairs} from '../net/dhcpPool.ts';
 
 export type Intent=
  |'hostname'|'mgmt-ip'|'save'
@@ -125,9 +126,9 @@ function ios(d:Device,i:BaseIntent,x:R,sw:boolean):Body{
   case 'stp-root':return noSw('Spanning tree')??[`spanning-tree vlan ${x.vlan} root primary`];
   case 'portfast':return noSw('PortFast')??IF(x.port,'spanning-tree portfast');
   case 'bpduguard':return noSw('BPDU guard')??IF(x.port,'spanning-tree bpduguard enable');
-  case 'dhcp-pool':{const h=x.net.split('.');const ex=(x.excluded??[]).flatMap(e=>String(e).trim().split(/\s+/)).filter(Boolean);const lo=ex[0]??`${h[0]}.${h[1]}.${h[2]}.1`,hi=ex[1]??(ex.length?lo:`${h[0]}.${h[1]}.${h[2]}.10`);
-   /* IOS: `ip dhcp excluded-address low [high]` — one address or one range */
-   return [lo===hi?`ip dhcp excluded-address ${lo}`:`ip dhcp excluded-address ${lo} ${hi}`,`ip dhcp pool ${x.poolName}`,` network ${x.net} ${x.mask}`,` default-router ${x.gw}`,` dns-server ${x.dns}`,'exit'];}
+  case 'dhcp-pool':{const h=x.net.split('.');const ex=exclPairs((x.excluded??[]).map(String));const runs=ex.length?ex:[{lo:`${h[0]}.${h[1]}.${h[2]}.1`,hi:`${h[0]}.${h[1]}.${h[2]}.10`}];
+   /* IOS: `ip dhcp excluded-address low [high]` — one address or one range per line; exclusions come as runs ('A-B', Apply), IOS 'A B' (the Doctor) or single addresses (B6-1) */
+   return [...runs.map(({lo,hi})=>lo===hi?`ip dhcp excluded-address ${lo}`:`ip dhcp excluded-address ${lo} ${hi}`),`ip dhcp pool ${x.poolName}`,` network ${x.net} ${x.mask}`,` default-router ${x.gw}`,` dns-server ${x.dns}`,'exit'];}
   case 'dhcp-relay':return IF(x.iosRelayIf,`ip helper-address ${x.helper}`);
   case 'nat-pat':{if(sw)return {u:'Catalyst switches do not do PAT for the LAN — configure NAT on the router or firewall'};const acl=String(x.natAcl);const nets=x.natNets;
    const aclLines=/^\d+$/.test(acl)?nets.map(n=>`access-list ${acl} permit ${n.net} ${n.wild}`):[`ip access-list standard ${acl}`,...nets.map(n=>` permit ${n.net} ${n.wild}`),'exit'];

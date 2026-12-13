@@ -9,6 +9,7 @@ import {flavorOf,cliName,netOf,mask2len,len2mask,maskToWild,ip2n,n2ip,isIp,parse
 import {specFor} from '../specs/index.ts';
 import {panelSpec} from '../panels.ts';
 import {applianceModels} from '../references.ts';
+import {isExcluded} from '../net/dhcpPool.ts';
 
 export type UZone='internal'|'hotspot'|'dmz'|'external'|'vpn'|'gateway';
 export type UNetwork={id:string;name:string;vlan:number;subnet:string;purpose:'corporate'|'guest'|'iot';zone?:UZone;
@@ -82,8 +83,8 @@ function wanLease(b:Board,gw:Device,w:UWan):{ip:string;mask:string;gw:string;via
  const used=new Set(b.devices.flatMap(x=>Object.values(x.net?.ifaces??{}).map(i=>i.ip).filter(Boolean) as string[]));
  const pool=(fd.net?.dhcpPools??[]).find(p=>p.mask&&netOf(fi.ip!,p.mask)===p.network);
  if(w.mode==='dhcp'&&!pool&&!isp)return {error:`no DHCP offer on the WAN: ${fd.name} runs no DHCP server for ${netOf(fi.ip,fi.mask)}/${mask2len(fi.mask)}`};
- const mask=pool?.mask??fi.mask,net=ip2n(netOf(fi.ip,mask)),size=2**(32-mask2len(mask)),ex=new Set(pool?.excluded??[]);
- for(let x=net+1;x<net+size-1;x++){const ip=n2ip(x);if(ip!==fi.ip&&!used.has(ip)&&!ex.has(ip))return {ip,mask,gw:pool?.gateway??fi.ip,via:w.mode==='pppoe'?`PPPoE session (${w.pppoe!.user})`:pool?`DHCP from ${fd.name}`:`ISP DHCP (${fd.name})`};}
+ const mask=pool?.mask??fi.mask,net=ip2n(netOf(fi.ip,mask)),size=2**(32-mask2len(mask)),ex=pool?.excluded; /* runs ('x.1-x.20') as Apply stores them, or single addresses (B6-1) */
+ for(let x=net+1;x<net+size-1;x++){const ip=n2ip(x);if(ip!==fi.ip&&!used.has(ip)&&!isExcluded(ip,ex))return {ip,mask,gw:pool?.gateway??fi.ip,via:w.mode==='pppoe'?`PPPoE session (${w.pppoe!.user})`:pool?`DHCP from ${fd.name}`:`ISP DHCP (${fd.name})`};}
  return {error:'the upstream DHCP pool is exhausted'};}
 
 /** Compile the site onto the gateway + adopted devices. Returns the new board (or problems). */

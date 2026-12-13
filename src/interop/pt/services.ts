@@ -5,6 +5,7 @@
    EMAIL_SERVER (SMTP/POP3 domain and users). Everything here is read from the element shapes a decoded file shows. */
 import type {NetConfig,DhcpPool} from '../../net/types.ts';
 import {all,kid,kids,mk,txt,type XNode} from './xml.ts';
+import {poolSpan} from '../../net/dhcpPool.ts';
 
 type Services=NonNullable<NetConfig['services']>;
 const on=(s:string)=>/^(1|true|yes|on)$/i.test(s.trim());
@@ -91,9 +92,7 @@ export function writePtServices(net:NetConfig|undefined,port='FastEthernet0'):{n
  return {nodes,dropped};
 }
 /** PT's pool start address: the first address our pool hands out (after any excluded range). */
-function startOf(p:DhcpPool):string{const ex=(p.excluded??[]).map(r=>r.trim().split(/\s+/)).find(r=>r.length===2&&r[0]===p.network);return ex?next(ex[1]):p.network;}
-function next(a:string):string{const q=a.split('.').map(Number);if(q.length!==4||q.some(n=>!Number.isFinite(n)))return a;
- for(let i=3;i>=0;i--){if(q[i]<255){q[i]++;break;}q[i]=0;}return q.join('.');}
+function startOf(p:DhcpPool):string{return p.excluded?.length?poolSpan(p)?.first??p.network:p.network;} /* any stored shape: PT's own `net prev(start)`, Apply's runs ('x.1-x.20'), single addresses (B6-1) */
 
 /** Service names, for the import report. */
 export const serviceSummary=(s:Services|undefined,pools:DhcpPool[]=[]):string[]=>{
