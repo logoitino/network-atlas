@@ -1157,7 +1157,7 @@ export function NetworkScene({
   presetRef.current=p=>{
    const anchor=cb.current.selected&&centers.has(cb.current.selected)?centers.get(cb.current.selected)!.pos.clone():defaultTarget.clone();
    let destTarget=anchor.clone(),destPos=new T.Vector3(0,6.8,10.2);
-   if(p==='iso'){destTarget=defaultTarget.clone();destPos=new T.Vector3(0,6.8,10.2);}
+   if(p==='iso'){const b=new T.Box3();for(const a of appliances.values())b.union(new T.Box3().setFromObject(a.mesh));if(!b.isEmpty()){move=null;controls.rig.frame(b,{view:'iso',padding:1.1});return;}destTarget=defaultTarget.clone();destPos=new T.Vector3(0,6.8,10.2);}
    else if(p==='top'){destTarget=defaultTarget.clone();destPos=new T.Vector3(0,14.5,.01);}
    else if(p==='front'||p==='rear'){
     // Fit the camera to the gear's bounding box (the selected device, else every device), looking straight at the
@@ -1532,6 +1532,7 @@ export function NetworkScene({
    <div className="scroll-menu" role="group" aria-label="3D network camera">
     <button aria-pressed={boxMode} onClick={()=>setBoxMode(v=>!v)} disabled={fallback} title="Box select (Alt+B / ⌥B): drag a box on empty space — left→right selects what is fully inside, right→left what it touches; Shift adds, Alt/Ctrl subtracts (also works without Box mode while holding Shift / Alt / Ctrl)">{boxMode?'Box select (on)':'Box select'}</button>
     <button aria-pressed={panMode} onClick={()=>setPanMode(v=>!v)} disabled={fallback}>{panMode?'Pan mode (on)':'Pan mode'}</button>
+    <button onClick={()=>presetRef.current('iso')} disabled={fallback} title="Reset and fit all bench devices cleanly (Home)">Fit bench</button>
     {/* the ViewCube covers iso / sides / top; this keeps the bench-framing presets (fit to the gear) in one small menu */}
     <select aria-label="Bench view" value="" onChange={e=>{const v=e.target.value as 'iso'|'front'|'left'|'right'|'rear'|'top';if(v)presetRef.current(v);}} disabled={fallback}>
      <option value="">View…</option><option value="front">Bench front</option><option value="rear">Rear</option><option value="left">Left side</option><option value="right">Right side</option><option value="top">Top map</option><option value="iso">3D Isometric</option>

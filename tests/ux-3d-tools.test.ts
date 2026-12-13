@@ -43,6 +43,21 @@ test('3D CameraRig: double-clicking blank space fits the whole scene cleanly ins
  dom.fire('pointerup',{clientX:160,clientY:110});
  rig.update(1/60);
  assert.ok(Math.abs(rig.orientation.radius-beforeOrbitR)<0.05,'blank-space orbit drag keeps camera distance steady');
+
+ // Regression for runaway floor zoom: wheel-zooming over distant empty floor at a shallow angle must NOT teleport target past the racks
+ rig.setPose({target:[0,1.1,0],radius:8,yaw:0,pitch:1.35},{animate:false});
+ rig.update(1/60);
+ const startTarget=rig.target.clone();
+ for(let i=0;i<15;i++){dom.fire('wheel',{deltaY:-180,clientX:650,clientY:320});rig.update(1/60);}
+ const t1=performance.now();while(performance.now()-t1<450)rig.update(1/60);
+ assert.ok(rig.target.distanceTo(startTarget)<0.1,`empty-floor wheel zoom must stay anchored on racks (drifted ${rig.target.distanceTo(startTarget).toFixed(2)} m)`);
+ assert.ok(cam.position.y>=0.15,'camera stays cleanly above the floor');
+ // Extreme pan drag & WASD walk stay anchored inside the content comfort envelope (never leave racks 50 m behind)
+ dom.fire('pointerdown',{button:2,clientX:400,clientY:300});
+ for(let i=1;i<=25;i++)dom.fire('pointermove',{button:2,clientX:400+i*120,clientY:300});
+ dom.fire('pointerup',{button:2});
+ const t2=performance.now();while(performance.now()-t2<400)rig.update(1/60);
+ assert.ok(rig.target.length()<6,`pan target must stay anchored near content bounds (got ${rig.target.length().toFixed(2)} m)`);
  rig.dispose();
 });
 

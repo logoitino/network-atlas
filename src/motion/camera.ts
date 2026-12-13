@@ -132,7 +132,7 @@ export class CameraRig{
   // release coast: exponential decay (τ = 120 ms) — no overshoot, settles in ~0.5 s; nothing accumulates while dragging
   const f=reducedMotion()?0:Math.exp(-dt/.12);
   if(!this.drag&&(Math.abs(this.vTheta)>1e-3||Math.abs(this.vPhi)>1e-3)){this.sph.theta+=this.vTheta*dt;this.sph.phi+=this.vPhi*dt;this.vTheta*=f;this.vPhi*=f;if(Math.abs(this.vTheta)+Math.abs(this.vPhi)<=2e-3)this.vTheta=this.vPhi=0;moved=true;}
-  if(!this.drag&&this.vPan.lengthSq()>1e-8){this.target.addScaledVector(this.vPan,dt);this.vPan.multiplyScalar(f);if(this.vPan.lengthSq()<=1e-8)this.vPan.set(0,0,0);moved=true;}
+  if(!this.drag&&this.vPan.lengthSq()>1e-8){this.target.addScaledVector(this.vPan,dt);this.clampTarget(this.target);this.vPan.multiplyScalar(f);if(this.vPan.lengthSq()<=1e-8)this.vPan.set(0,0,0);moved=true;}
   if(this.zoomGoal){const g=this.zoomGoal,k=reducedMotion()?1:1-dampFactor(.72,dt);
    this.target.lerp(g.t,k);this.sph.radius=MathUtils.lerp(this.sph.radius,g.r,k);
    if(this.target.distanceToSquared(g.t)<1e-8*Math.max(1,g.r*g.r)&&Math.abs(this.sph.radius-g.r)<1e-4*Math.max(1,g.r)){this.target.copy(g.t);this.sph.radius=g.r;this.zoomGoal=null;}
@@ -216,8 +216,8 @@ export class CameraRig{
   cursor — 1 px of cursor = 1 px on screen. `coast` records it for the release inertia. */
  private panBy(dx:number,dy:number,coast=true){const r=this.dom.getBoundingClientRect(),h=r.height||1,dist=this.effR>=0?this.effR:this.sph.radius,world=2*dist*Math.tan(MathUtils.degToRad(this.camera.fov)/2)/h*this.o.panSpeed;
   this.camera.updateMatrixWorld();const right=new Vector3().setFromMatrixColumn(this.camera.matrixWorld,0),up=new Vector3().setFromMatrixColumn(this.camera.matrixWorld,1);
-  const d=new Vector3().addScaledVector(right,-dx*world).addScaledVector(up,dy*world);this.target.add(d);this.frameOffset.set(0,0,0);this.zoomGoal=null;this.glide=null;this.dirty=true;
-  if(coast)this.record(0,0,d);else this.apply();}
+  const prev=this.target.clone(),d=new Vector3().addScaledVector(right,-dx*world).addScaledVector(up,dy*world);this.target.add(d);this.clampTarget(this.target);const actual=this.target.clone().sub(prev);this.frameOffset.set(0,0,0);this.zoomGoal=null;this.glide=null;this.dirty=true;
+  if(coast)this.record(0,0,actual);else this.apply();}
  /** Orbit, applied immediately (≈ 0.45° per px at a 800 px canvas, scaled by the canvas height as before). */
  private orbitBy(dx:number,dy:number,coast=true){const r=this.dom.getBoundingClientRect(),k=2*Math.PI/(r.height||1)*this.o.rotateSpeed*.6,dT=-dx*k,dP=-dy*k;
   this.sph.theta+=dT;this.sph.phi=MathUtils.clamp(this.sph.phi+dP,this.o.minPolar,this.o.maxPolar);this.glide=null;this.dirty=true;if(coast)this.record(dT,dP,new Vector3());else this.apply();}
@@ -233,7 +233,7 @@ export class CameraRig{
   if(kind==='orbit'){const r=this.dom.getBoundingClientRect(),k=2*Math.PI/(r.height||1)*this.o.rotateSpeed*.6;this.vTheta+=-dx*k*per;this.vPhi+=-dy*k*per;}
   else{const r=this.dom.getBoundingClientRect(),h=r.height||1,world=2*this.sph.radius*Math.tan(MathUtils.degToRad(this.camera.fov)/2)/h;this.camera.updateMatrixWorld();
    this.vPan.addScaledVector(new Vector3().setFromMatrixColumn(this.camera.matrixWorld,0),-dx*world*per).addScaledVector(new Vector3().setFromMatrixColumn(this.camera.matrixWorld,1),dy*world*per);}
-  if(reducedMotion()){this.sph.theta+=this.vTheta*.12;this.sph.phi=MathUtils.clamp(this.sph.phi+this.vPhi*.12,this.o.minPolar,this.o.maxPolar);this.target.addScaledVector(this.vPan,.12);this.vTheta=this.vPhi=0;this.vPan.set(0,0,0);this.apply();}this.dirty=true;this.o.onChange?.();}
+  if(reducedMotion()){this.sph.theta+=this.vTheta*.12;this.sph.phi=MathUtils.clamp(this.sph.phi+this.vPhi*.12,this.o.minPolar,this.o.maxPolar);this.target.addScaledVector(this.vPan,.12);this.clampTarget(this.target);this.vTheta=this.vPhi=0;this.vPan.set(0,0,0);this.apply();}this.dirty=true;this.o.onChange?.();}
  private record(dT:number,dP:number,pan:Vector3){const t=performance.now();this.trail.push({t,dTheta:dT,dPhi:dP,pan});while(this.trail.length&&t-this.trail[0].t>60)this.trail.shift();this.apply();}
  /** Push the current pose to the camera now (direct manipulation must not wait a frame). */
  private apply(){this.sph.radius=MathUtils.clamp(this.sph.radius,this.minDist,this.maxDist);this.camera.position.setFromSpherical(this.effR>=0?new Spherical(this.effR,this.sph.phi,this.sph.theta):this.sph).add(this.target);this.collSettled=false;this.camera.lookAt(this.target);this.camera.updateMatrixWorld();this.o.onChange?.();for(const f of this.subs)f();}
@@ -257,12 +257,26 @@ export class CameraRig{
   const cam=new Vector3().setFromSpherical(new Spherical(base.r,this.sph.phi,this.sph.theta)).add(base.t);
   if(notches>0||cx===undefined||cy===undefined){const r=MathUtils.clamp(base.r*Math.pow(1.12,Math.max(notches,-6)),this.minDist,this.maxDist);this.zoomGoal={t:this.clampTarget(base.t.clone()),r};if(notches<0&&r===this.minDist)this.atLimit=true;return;}
   const hit=this.surfaceAt(cx,cy,cam);
-  if(!hit){const r=MathUtils.clamp(base.r*Math.pow(.88,-notches),this.minDist,this.maxDist);this.zoomGoal={t:base.t.clone(),r};return;}
-  const d=cam.distanceTo(hit.point),step=1-Math.pow(.88,-notches);        // fraction of the way to the surface
+  if(!hit||hit.kind==='floor'){
+   // Cursor is over empty floor or open air: dolly smoothly toward the current orbit target (never leap out to a distant floor point 30–100 m behind the racks)
+   let r=MathUtils.clamp(base.r*Math.pow(.88,-notches),this.minDist,this.maxDist);
+   const fy=this.floorY();
+   if(fy!==null){
+    const cosPhi=Math.cos(this.sph.phi);
+    const minY=fy+0.2;
+    if(cosPhi>1e-4&&base.t.y+r*cosPhi<minY)r=Math.min(this.maxDist,Math.max(r,Math.min(base.r,(minY-base.t.y)/cosPhi)));
+    // Keep vertical clearance above floor without ever jumping outward past the starting radius
+    if(hit?.kind==='floor'&&base.t.y<=fy+0.05)r=Math.max(r,Math.min(base.r,this.maxDist,hit.margin));
+   }
+   this.atLimit=r>=base.r-1e-6;
+   this.zoomGoal={t:this.clampTarget(base.t.clone()),r};
+   return;
+  }
+  const d=cam.distanceTo(hit.point),step=1-Math.pow(.88,-notches);        // fraction of the way to the picked device/rack
   const maxFrac=Math.max(0,1-hit.margin/d),frac=Math.min(step,maxFrac);
   this.atLimit=frac<step-1e-6;
   if(frac<=1e-6)return;
-  // move the camera along the cursor ray toward the hit point: the orbit target slides toward it by the same fraction
+  // move the camera along the cursor ray toward the picked object: the orbit target slides toward it by the same fraction
   const t=base.t.clone().lerp(hit.point,frac),r=MathUtils.clamp(base.r*(1-frac),this.minDist,this.maxDist); /* a reachable goal: it always settles (A-4) */
   this.zoomGoal={t:this.clampTarget(t),r};this.frameOffset.set(0,0,0);
  }
@@ -271,21 +285,26 @@ export class CameraRig{
  /** Floor height for floor-standing scenes (orbit clamped above the horizon): explicit option, else y=0 when the
   padded scene bounds straddle it (scenes stand gear on y=0), else the bounds' bottom. Free-floating views have none. */
  private floorY():number|null{if(this.o.floorY!==undefined)return this.o.floorY;if(this.o.maxPolar>Math.PI/2+1e-3)return null;if(this.box)return this.box.min.y<0&&this.box.max.y>0?0:this.box.min.y;return this.bounds.center.y-this.bounds.radius;}
- private clampTarget(t:Vector3){const fy=this.floorY()??-Infinity;if(t.y<fy)t.y=fy;if(this.box){const b=this.box.clone().expandByScalar(this.bounds.radius*.1);b.clampPoint(t,t);}else{const c=this.bounds.center,R=this.bounds.radius*1.1;if(t.distanceTo(c)>R)t.sub(c).setLength(R).add(c);}return t;}
- private surfaceAt(cx:number,cy:number,cam:Vector3):{point:Vector3;margin:number}|null{
+ private clampTarget(t:Vector3){const fy=this.floorY()??-Infinity;if(t.y<fy)t.y=fy;
+  const content=this.o.content?.();
+  if(content&&!content.isEmpty()){const cs=content.getBoundingSphere(new Sphere());const b=content.clone().expandByScalar(Math.max(2.0,cs.radius*.45));b.clampPoint(t,t);if(t.y<fy)t.y=fy;return t;}
+  if(this.box){const b=this.box.clone().expandByScalar(this.bounds.radius*.1);b.clampPoint(t,t);}else{const c=this.bounds.center,R=this.bounds.radius*1.1;if(t.distanceTo(c)>R)t.sub(c).setLength(R).add(c);}return t;}
+ private surfaceAt(cx:number,cy:number,cam:Vector3):{point:Vector3;margin:number;kind:'object'|'floor'}|null{
   const r=this.dom.getBoundingClientRect(),ndc=new Vector2(((cx-r.left)/(r.width||1))*2-1,-((cy-r.top)/(r.height||1))*2+1),rc=new Raycaster();
   const saved=this.camera.position.clone();this.camera.position.copy(cam);this.camera.lookAt(this.zoomGoal?.t??this.target);this.camera.updateMatrixWorld();rc.setFromCamera(ndc,this.camera);this.camera.position.copy(saved);this.camera.lookAt(this.target);this.camera.updateMatrixWorld();
-  const ray=rc.ray;let best:{point:Vector3;margin:number;d:number}|null=null;
+  const ray=rc.ray;let best:{point:Vector3;margin:number;d:number;kind:'object'|'floor'}|null=null;
   const picked=this.o.pick?.(cx,cy);
   if(picked){const bx=picked instanceof Box3?picked:new Box3().setFromCenterAndSize(picked.center,new Vector3(1,1,1).multiplyScalar(picked.radius*2));const p=ray.intersectBox(bx,new Vector3());
-   const size=bx.getSize(new Vector3()).length();if(p){const d=p.distanceTo(ray.origin);best={point:p,margin:Math.max(.02,Math.min(size*.2,this.bounds.radius*.2)),d};}}
+   const size=bx.getSize(new Vector3()).length();if(p){const d=p.distanceTo(ray.origin);best={point:p,margin:Math.max(.02,Math.min(size*.2,this.bounds.radius*.2)),d,kind:'object'};}}
   const roots=this.o.surfaces?.();
   if(roots){const hits=rc.intersectObjects(Array.isArray(roots)?roots:[roots],true).filter(h=>(h.object as {isMesh?:boolean}).isMesh&&h.object.visible);
-   const h=hits[0];if(h&&(!best||h.distance<best.d)){let own:Object3D=h.object;for(let q:Object3D|null=h.object;q;q=q.parent){if(q.userData?.deviceId||q.userData?.rackFrame||/^rack /.test(q.name)){own=q;break;}}const bb=new Box3().setFromObject(own), /* margin from the owning device / rack, not the sub-mesh (A-5) */size=bb.isEmpty()?.2:bb.getSize(new Vector3()).length();best={point:h.point.clone(),margin:Math.max(.02,Math.min(size*.25,this.bounds.radius*.15)),d:h.distance};}}
+   const h=hits[0];if(h&&(!best||h.distance<best.d)){let own:Object3D|null=null;for(let q:Object3D|null=h.object;q;q=q.parent){if(q.userData?.deviceId||q.userData?.rackFrame||q.userData?.slot||q.userData?.component||q.name==='inspectable-chassis'||/^rack /.test(q.name)){own=q;break;}}
+    if(own){const bb=new Box3().setFromObject(own), /* margin from the owning device / rack, not the sub-mesh (A-5) */size=bb.isEmpty()?.2:bb.getSize(new Vector3()).length();best={point:h.point.clone(),margin:Math.max(.02,Math.min(size*.25,this.bounds.radius*.15)),d:h.distance,kind:'object'};}
+    else{best={point:h.point.clone(),margin:Math.max(.5,this.bounds.radius*.5),d:h.distance,kind:'floor'};}}}
   // the floor (bottom of the scene bounds) is a hard surface too
   const floorY=this.floorY();
-  if(floorY!==null&&ray.direction.y<-1e-4){const tf=(floorY-ray.origin.y)/ray.direction.y;if(tf>0){const p=ray.at(tf,new Vector3()),m=Math.max(.5,this.bounds.radius*.5); /* empty floor: stop well above it so the view keeps context (never a blank close-up of the floor) */if(!best||tf<best.d)best={point:p,margin:m,d:tf};}}
-  return best?{point:best.point,margin:best.margin}:null;
+  if(floorY!==null&&ray.direction.y<-1e-4){const tf=(floorY-ray.origin.y)/ray.direction.y;if(tf>0){const p=ray.at(tf,new Vector3()),m=Math.max(.5,this.bounds.radius*.5); /* empty floor: stop well above it so the view keeps context (never a blank close-up of the floor) */if(!best||tf<best.d)best={point:p,margin:m,d:tf,kind:'floor'};}}
+  return best?{point:best.point,margin:best.margin,kind:best.kind}:null;
  }
  private attach(){
   const el=this.dom,on=<K extends keyof HTMLElementEventMap>(t:K,f:(e:HTMLElementEventMap[K])=>void,o?:AddEventListenerOptions)=>{el.addEventListener(t,f as EventListener,o);this.off.push(()=>el.removeEventListener(t,f as EventListener,o));};

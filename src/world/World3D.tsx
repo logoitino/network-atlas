@@ -229,6 +229,9 @@ export default function World3D(p:WorldViewProps&{showUnassigned?:boolean;onEdit
     for(const g of groups.values()){
      const w=(g.r-g.x)*S,d=(g.b-g.y)*S,bx=(s.x+(g.x+g.r)/2)*S,bz=(s.y+(g.y+g.b)/2)*S;
      if(s.kind==='home'){const h=siteShellHeight(s),rh=2.9;sil.push(...houseEdges([bx-w/2,0,bz-d/2],[bx+w/2,h,bz+d/2],h+rh));const body=box(w,h,d,facade(hash01(s.x,s.y)>.5?'brick':'siding',Math.max(1,w/6),Math.max(1,floors)),bx,h/2,bz);body.userData.site=s.id;body.castShadow=body.receiveShadow=true;root.add(body);pickables.push(body);
+      // Front entrance porch canopy + warm front door framing (fades cleanly with the exterior shell)
+      const porch=box(Math.min(w*.28,2.8),.14,1.1,mat(shell,undefined,'#e2ddd5'),bx,2.35,bz+d/2+.5);porch.castShadow=true;root.add(porch);
+      root.add(box(1.1,2.1,.12,mat(shell,undefined,'#7c4a32'),bx,1.05,bz+d/2+.05));
       const roofM=new T.Mesh(track(new T.ConeGeometry(Math.hypot(w,d)/2*1.02,rh,4,1)),roofMat(roof.mats,'shingle',3,2,'#c46a50'));roofM.castShadow=true;
       // chimney + a row of solar panels on the sunny slope
       {const ch=box(.9,2.2,.9,roofMat(roof.mats,undefined,1,1,'#8a4b3a'),bx+w*.22,h+rh*.68,bz-d*.12);ch.castShadow=true;addRoof(ch);
@@ -236,6 +239,12 @@ export default function World3D(p:WorldViewProps&{showUnassigned?:boolean;onEdit
       top=Math.max(top,h+rh);bb.expandByPoint(new T.Vector3(bx-w/2,0,bz-d/2)).expandByPoint(new T.Vector3(bx+w/2,h+rh,bz+d/2));continue;}
      if(s.kind==='datacenter'){const h=siteShellHeight(s);sil.push(...boxEdges([bx-w/2,0,bz-d/2],[bx+w/2,h+.2,bz+d/2]));const body=box(w,h,d,facade('dc',Math.max(1,w/10),Math.max(1,Math.round(h/9))),bx,h/2,bz);body.userData.site=s.id;body.castShadow=body.receiveShadow=true;root.add(body);pickables.push(body);
       addRoof(box(w-.4,.2,d-.4,roofMat(roof.mats,'roofgravel',w/8,d/8,'#ffffff'),bx,h+.1,bz));
+      // Full 4-side steel roof parapet rim + exterior fiber demarc entry box
+      addRoof(box(w+.3,.45,.32,roofMat(roof.mats,undefined,1,1,'#334155'),bx,h+.35,bz-d/2));
+      addRoof(box(w+.3,.45,.32,roofMat(roof.mats,undefined,1,1,'#334155'),bx,h+.35,bz+d/2));
+      addRoof(box(.32,.45,d+.3,roofMat(roof.mats,undefined,1,1,'#334155'),bx-w/2,h+.35,bz));
+      addRoof(box(.32,.45,d+.3,roofMat(roof.mats,undefined,1,1,'#334155'),bx+w/2,h+.35,bz));
+      root.add(box(1.4,1.2,.45,mat(shell,undefined,'#475569'),bx-w*.35,.6,bz+d/2+.22));
       // cooling towers along the long side
       for(let i=0;i<Math.max(2,Math.floor(w/26));i++){const ct=new T.Mesh(track(new T.CylinderGeometry(2.4,3,5,14)),roofMat(roof.mats,undefined,1,1,'#c3cad0'));ct.position.set(bx-w/2+8+i*26,h+2.6,bz+d/2-5);ct.castShadow=true;addRoof(ct);
        const fan=new T.Mesh(track(new T.CylinderGeometry(2.1,2.1,.2,14)),roofMat(roof.mats,undefined,1,1,'#3c464e'));fan.position.set(ct.position.x,h+5.2,ct.position.z);addRoof(fan);}
@@ -245,10 +254,18 @@ export default function World3D(p:WorldViewProps&{showUnassigned?:boolean;onEdit
      sil.push(...boxEdges([bx-w/2-.3,0,bz-d/2-.3],[bx+w/2+.3,h+.6,bz+d/2+.3]));const body=box(w,h,d,facade(fk,Math.max(1,w/8),floors),bx,h/2,bz);body.userData.site=s.id;body.castShadow=body.receiveShadow=true;root.add(body);pickables.push(body);
      addRoof(box(w+0.6,0.6,d+0.6,roofMat(roof.mats,'roofgravel',w/8,d/8,s.kind==='commercial'?'#cfd8e3':'#ffffff'),bx,h+0.3,bz));
      if(s.kind==='commercial'||s.kind==='enterprise'){const core=box(w*0.3,2.4,d*0.3,roofMat(roof.mats,undefined,1,1,'#b9c8d9'),bx,h+1.6,bz);core.castShadow=true;addRoof(core);
+      const canopy=box(Math.min(w*.38,6.5),.22,1.9,mat(shell,undefined,'#334155'),bx,3.1,bz+d/2+.9);canopy.castShadow=true;root.add(canopy);
       const ant=new T.Mesh(track(new T.CylinderGeometry(.08,.14,7,6)),roofMat(roof.mats,undefined,1,1,'#55606a'));ant.position.set(bx+w*.1,h+6,bz);addRoof(ant);
+      const bcn=new T.Mesh(track(new T.SphereGeometry(.26,10,8)),roofMat(roof.mats,undefined,1,1,'#ef4444'));bcn.position.set(bx+w*.1,h+9.6,bz);addRoof(bcn);
       for(let i=0;i<Math.max(2,Math.floor(w/12));i++)units.push(new T.Matrix4().compose(new T.Vector3(bx-w/2+4+i*12,h+1.2,bz+d*.3),new T.Quaternion(),new T.Vector3(2.6,1.4,2)));}
      if(s.kind!=='commercial'&&s.kind!=='enterprise')for(let i=0;i<Math.max(1,Math.floor(w/10));i++)units.push(new T.Matrix4().compose(new T.Vector3(bx-w/2+4+i*10,h+1,bz-d/4),new T.Quaternion(),new T.Vector3(3,1.4,2.2)));
-     if(s.kind==='isp'){const mast=new T.Mesh(track(new T.CylinderGeometry(0.25,0.9,36,4)),mat(shell,undefined,'#5b6670'));mast.position.set((s.x+s.w*0.8)*S,18,(s.y+s.h*0.82)*S);root.add(mast);}
+     if(s.kind==='isp'){const mx=(s.x+s.w*0.8)*S,mz=(s.y+s.h*0.82)*S;
+      const mast=new T.Mesh(track(new T.CylinderGeometry(0.25,0.9,36,4)),mat(shell,undefined,'#5b6670'));mast.position.set(mx,18,mz);root.add(mast);
+      // Twin directional microwave backhaul drums with mounting arms + top red aviation beacon on the ISP POP tower
+      for(const [dy,dx] of [[27,1.0],[31,-1.0]] as const){
+       root.add(box(Math.abs(dx),.16,.16,mat(shell,undefined,'#5b6670'),mx+dx/2,dy,mz));
+       const dish=new T.Mesh(track(new T.CylinderGeometry(1.05,1.05,.45,12)),mat(shell,undefined,'#e2e8f0'));dish.rotation.z=Math.PI/2;dish.position.set(mx+dx,dy,mz);root.add(dish);}
+      const tip=new T.Mesh(track(new T.SphereGeometry(.42,10,8)),mat(shell,undefined,'#ef4444'));tip.position.set(mx,36.4,mz);root.add(tip);}
      top=Math.max(top,h+2);bb.expandByPoint(new T.Vector3(bx-w/2,0,bz-d/2)).expandByPoint(new T.Vector3(bx+w/2,h,bz+d/2));
     }
     if(units.length){const im=new T.InstancedMesh(unitBox,mat(roof.mats,undefined,'#b7c0c7'),units.length);units.forEach((m,i)=>im.setMatrixAt(i,m));im.instanceMatrix.needsUpdate=true;im.castShadow=true;addRoof(im);}

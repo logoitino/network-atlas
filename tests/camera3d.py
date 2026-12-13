@@ -105,9 +105,11 @@ with sync_playwright() as p:
  page.wait_for_timeout(800);t1=L.rig();moved=sum((a-c)**2 for a,c in zip(t0['tgt'],t1['tgt']))**.5
  out['wasd_target_moved']=round(moved,3);assert moved>.1 and abs(t1['theta']-t0['theta'])<1e-3 and abs(t1['phi']-t0['phi'])<1e-3,f'WASD should walk (move target, keep angles) {t0} {t1}'
  page.keyboard.press('ArrowRight');page.wait_for_timeout(700);t2=L.rig();assert abs(t2['theta']-t1['theta'])>1e-3,'arrows orbit'
- # zoom to cursor: the surface point under the cursor stays under it
- page.keyboard.press('Home');page.wait_for_timeout(1200);cx,cy=box[0]+box[2]*.45,box[1]+box[3]*.55
- hit=page.evaluate(f"""([x,y])=>{{const r={RIG};const h=r.surfaceAt(x,y,r.camera.position.clone());return h?[h.point.x,h.point.y,h.point.z]:null;}}""",[cx,cy])
+ # zoom to cursor: a picked device/port surface point under the cursor stays anchored under it
+ page.keyboard.press('Home');page.wait_for_timeout(1200)
+ pts2=page.evaluate('()=>(window.__atlas3dPorts?.()||[]).filter(q=>q.visible)')
+ cx,cy=(pts2[0]['x'],pts2[0]['y']) if pts2 else (box[0]+box[2]*.45,box[1]+box[3]*.55)
+ hit=page.evaluate(f"""([x,y])=>{{const r={RIG};const h=r.surfaceAt(x,y,r.camera.position.clone());return h&&h.kind==='object'?[h.point.x,h.point.y,h.point.z]:null;}}""",[cx,cy])
  if hit:
   page.mouse.move(cx,cy)
   for _ in range(3):page.mouse.wheel(0,-100);page.wait_for_timeout(60)

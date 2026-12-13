@@ -46,7 +46,7 @@ export function Hardware({lab,selected,onSelect}:{lab:Lab;selected:NodeId;onSele
   const controls=new RigControls(camera,renderer.domElement,{surfaces:()=>scene,front:new T.Vector3(0,0,1)});
 
   // the switch on a bench mat
-  let b=benchBoard(state.current.lab),dev=b.devices[0];const sw=inspectMesh(dev,b);scene.add(sw);sw.updateMatrixWorld(true);
+  let b=benchBoard(state.current.lab),dev=b.devices[0];const sw=inspectMesh(dev,b);sw.userData.deviceId=dev.id;scene.add(sw);sw.updateMatrixWorld(true);
   const studio=applyStudio(scene,renderer,{span:new T.Box3().setFromObject(sw).getSize(new T.Vector3()).length(),exposure:1.05});if(studio.shadows)shadowCasting(sw);
   const box=new T.Box3().setFromObject(sw),size=box.getSize(new T.Vector3()),c=box.getCenter(new T.Vector3()),R=size.length();
   const mat=new T.Mesh(new T.BoxGeometry(size.x*1.6,R*.01,size.z*2.4),new T.MeshStandardMaterial({color:0x1d2a30,roughness:.9}));mat.position.set(c.x,box.min.y-R*.006,c.z);scene.add(mat);
