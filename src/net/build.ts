@@ -60,12 +60,13 @@ export function inferDesign(b:Board):Design{
  // a data centre: every endpoint is a server; the fabric is the switches with two or more switch links (an out-of-band management switch has one uplink)
  const serverOnly=hosts.length>0&&hosts.every(h=>h.kind==='server');const swLinks=(x:Device)=>N(x).filter(y=>y.peer.kind==='switch').length;
  /* a user endpoint (PC, phone, AP…) makes a board a campus, unless it sits only on the out-of-band network: a switch that other devices
-    reach on their Mgmt / Management port more than it links to other switches for data (a DC's management PC; an access switch that
+    reach on their Mgmt / Management port more than it has other links (a DC's management PC; an access switch that
     also takes a firewall's Mgmt port keeps its users; checker, 2026-12-11) */
  const MGP=/^(Mgmt|Management)/i;
- /* OOB when the devices reaching it on their Mgmt port outnumber its data links to switches: a DC's OOB switch may also have a data
-    uplink into the fabric (HANDOFF 8b edge case, B5), while an access switch that takes one firewall Mgmt port has two uplinks */
- const oob=new Set(sws.filter(s=>{const m=N(s).filter(y=>MGP.test(y.peerPort)).length;return m>0&&m>N(s).filter(y=>y.peer.kind==='switch'&&!MGP.test(y.peerPort)&&!MGP.test(y.port)).length;}).map(s=>s.id));
+ /* OOB when the devices reaching it on their Mgmt port outnumber all its other links (uplinks, users, servers): a DC's OOB switch may
+    also have a data uplink into the fabric and an NMS (HANDOFF 8b edge case, B5), while an access switch that takes a firewall pair's
+    Mgmt ports keeps its users and uplink and stays an access switch (checker round 1: counting only switch links made it OOB) */
+ const oob=new Set(sws.filter(s=>{const m=N(s).filter(y=>MGP.test(y.peerPort)).length;return m>0&&m>N(s).filter(y=>!MGP.test(y.peerPort)&&!MGP.test(y.port)).length;}).map(s=>s.id));
  const userEnd=(h:Device)=>h.kind!=='server'&&!(N(h).length>0&&N(h).every(n=>oob.has(n.peer.id)));
  const dcSw=serverOnly?sws.filter(x=>swLinks(x)>=2):sws.filter(x=>DC_FLAV.has(flavorOf(x))),dc=dcSw.length>=2&&dcSw.length*2>=sws.length&&(serverOnly||(!hosts.some(userEnd)&&dcSw.every(x=>DC_FLAV.has(flavorOf(x)))));
  /* the DC-flavour rule (FBOSS / NX-OS / EOS) only for a fabric with no user endpoints yet: PCs, phones or APs make it a campus,
@@ -337,7 +338,7 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
   apply:edit([srv.id],g=>{const n=net(g(srv.id));n.dhcpPools=[...(n.dhcpPools??[]).filter(p=>!list.some(q=>q.name===p.name)),...list];})});
  // 7 · NAT on each edge
  for(const w of D.wan){const e=w.edge;const inside=insideIfs(D,e,w.port);
-  step({check:()=>{const n=dv(e.id).net as (NetConfig&{fwModel?:{natRules?:unknown[]}})|undefined;return !!n&&(!!n.nat?.overload||(n.fwModel?.natRules?.length??0)>0)&&n.ifaces?.[w.port]?.nat==='outside';},id:`build:nat:${e.id}`,phase:'nat',priority:84,device:e.id,title:`NAT overload (PAT) on ${e.name}: inside ${inside.length} interface${inside.length===1?'':'s'}, outside ${IFN(e,w.port)}`,
+  step({check:()=>{const n=dv(e.id).net as (NetConfig&{fwModel?:{natRules?:unknown[]}})|undefined;return !!n&&(!!n.nat?.overload||(n.fwModel?.natRules?.length??0)>0)&&n.ifaces?.[w.port]?.nat==='outside';},id:`build:nat:${e.id}`,phase:'nat',priority:84,device:e.id,title:e.modelKey==='mx204'?`Internet NAT for ${e.name} (on a real network: an SRX or the firewall)` /* an MX204 cannot PAT (junosNatWhy) */:`NAT overload (PAT) on ${e.name}: inside ${inside.length} interface${inside.length===1?'':'s'}, outside ${IFN(e,w.port)}`,
    why:'Private RFC 1918 addresses are not routed on the internet; PAT rewrites them to the WAN address with unique ports so every inside host can browse through one public IP.'+(fl(e)==='junos'?junosNatWhy(e):''),
    cli:fl(e)==='junos'?[]:[{device:e.id,lines:cfgWrap(e,natCli(e,w.port,inside,D.blocks.filter(x=>x.vlans.includes(VL.servers)).map(x=>subnetOf(x,VL.servers))))}],verify:verify(e,'nat'),
    apply:edit([e.id],g=>{const x=g(e.id),n=net(x);ifc(x,w.port).nat='outside';for(const i of inside){const c2=ifc(x,i.port);if(i.sub){c2.sub??={};const s=c2.sub[i.sub] as {nat?:string}|undefined;if(s)s.nat='inside';else c2.nat='inside';}else c2.nat='inside';}
@@ -608,7 +609,7 @@ export function borderSteps(full:Board):BuildStep[]{const c=buildCtx(full),nb=ne
     else if(bgp)n.bgp={asn:myAs,routerId:n.loopbacks?.['0']?.ip??pairs[0].ip[0],neighbors:pairs.map(p=>({ip:p.ip[1],remoteAs:p.x.peer.net!.bgp!.asn})),networks:[{prefix:'0.0.0.0',mask:'0.0.0.0'}]};
     else{n.routes??=[];}})});
   natStep(pairs.map(p=>({port:p.x.port})));
-  function natStep(ins:{port:string}[]){step({id:`border:nat:${e.id}`,phase:'nat',priority:84,device:e.id,title:`NAT overload (PAT) on ${e.name} toward the ISP`,why:'Site addresses are private (10/8); PAT rewrites them to the WAN address so the servers can reach the internet and replies come back.'+(fl(e)==='junos'?junosNatWhy(e):''), /* a Junos edge gets no lines here either (natCli), so it says why */
+  function natStep(ins:{port:string}[]){step({id:`border:nat:${e.id}`,phase:'nat',priority:84,device:e.id,title:e.modelKey==='mx204'?`Internet NAT for ${e.name} (on a real network: an SRX or the firewall)`:`NAT overload (PAT) on ${e.name} toward the ISP`,why:'Site addresses are private (10/8); PAT rewrites them to the WAN address so the servers can reach the internet and replies come back.'+(fl(e)==='junos'?junosNatWhy(e):''), /* a Junos edge gets no lines here either (natCli), so it says why */
    cli:[{device:e.id,lines:cfgWrap(e,natCli(e,wan!.port,ins))}],verify:{device:e.id,command:VERIFY.nat[fl(e)]??'show ip nat translations'},
    apply:edit([e.id],g=>{const x=g(e.id),n=net(x);ifc(x,wan!.port).nat='outside';for(const i of ins)ifc(x,i.port).nat='inside';n.acls??={};n.acls['NAT']={type:'standard',rules:[{seq:10,action:'permit',src:'10.0.0.0',srcWild:'0.255.255.255'},{seq:20,action:'permit',src:'172.16.0.0',srcWild:'0.15.255.255'},{seq:30,action:'permit',src:'192.168.0.0',srcWild:'0.0.255.255'}]} as Acl;n.nat={...(n.nat??{}),overload:{acl:'NAT',iface:wan!.port}};})});}}
  return out;}

@@ -84,3 +84,43 @@ test('5: the MX204 NAT step gives the platform reason (no PAT without a services
  assert.ok(r.unsupported??r.u??r.kind==='unsupported',JSON.stringify(r));
  const nat=NETWORK_SPECS['mx204']!.features!.nat as Any;assert.doesNotMatch(String(nat.note),/Carrier-grade/,'the MX204 feature card agrees: no CGNAT without a card');assert.match(String(nat.note),/one-to-one/);assert.doesNotMatch(JSON.stringify(r),/not on this EX\/QFX\/MX lab model/);assert.match(JSON.stringify(r),/services card/);
 });
+
+/* ---- checker round 1 (NO-GO on 46333e1) ---- */
+test('checker 1: an EOS campus whose access switch takes both firewall Mgmt ports, with two PCs and one uplink, stays a campus (users count against the OOB rule)',()=>{
+ let n=0;const D=(kind:Any,model:string,id:string)=>({...make(kind,n++),id,name:id.toUpperCase(),modelKey:model,net:{setupDone:true}} as Any);
+ const devs=[D('switch','arista-7050cx3-32s','core1'),D('switch','arista-7050cx3-32s','core2'),D('switch','arista-720xp-48zc2','acc1'),D('workstation','optiplex-7010t','pc1'),D('workstation','optiplex-7010t','pc2'),D('firewall','fortigate-100f','fw1'),D('firewall','fortigate-100f','fw2'),D('router','c8300-2n2s-4t2x','isp')];
+ devs.find(d=>d.id==='isp').name='ISP';const P=(id:string)=>ports(devs.find(d=>d.id===id));const fwM=P('fw1').find((p:string)=>/^(Mgmt|Management)/i.test(p))!;
+ let k=0;const C=(a:string,pa:string,b:string,pb:string)=>({id:'c'+(k++),a:{device:a,port:pa},b:{device:b,port:pb},type:'cat6a-ethernet'});const a=P('acc1'),c1=P('core1'),c2=P('core2'),f1=P('fw1');
+ const cables=[C('core1',c1[0],'core2',c2[0]),C('core1',c1[1],'core2',c2[1]),C('acc1',a[0],'core1',c1[2]),C('pc1',P('pc1')[0],'acc1',a[1]),C('pc2',P('pc2')[0],'acc1',a[2]),C('fw1',fwM,'acc1',a[3]),C('fw2',fwM,'acc1',a[4]),C('fw1',f1[0],'core1',c1[3]),C('fw2',f1[0],'core2',c2[3]),C('fw1',f1[1],'isp',P('isp')[0]),C('fw2',f1[1],'isp',P('isp')[1])];
+ assert.equal((buildPlan({version:1,racks:[],devices:devs,cables} as Any).design as Any).mode,'campus','2 Mgmt peers do not outnumber 1 uplink + 2 PCs');
+});
+
+test('checker 3: the MX204 NAT step title does not promise PAT on the MX204',()=>{
+ const b=planScenario('full-build',requestFor('juniper') as never,{unconfigured:true}).board;const st=buildPlan(b).steps.find(x=>x.id.startsWith('build:nat:'))!;const e=b.devices.find(x=>x.id===st.device)!;
+ assert.doesNotMatch(st.title,/NAT overload \(PAT\) on/);assert.match(st.title,/SRX or the firewall/);assert.ok(st.title.includes(e.name));
+ const c=planScenario('full-build',requestFor('cisco') as never,{unconfigured:true}).board;assert.match(buildPlan(c).steps.find(x=>x.id.startsWith('build:nat:'))!.title,/^NAT overload \(PAT\) on /,'IOS keeps its title');
+});
+
+test('checker 4: when the broadcast end cannot take `ip ospf network point-to-point` (Junos), the fix removes it from the IOS end',async()=>{
+ const K=await import('./net-v45-kit.ts');
+ const L=K.newLab();K.rtr(L,'R1');K.rtr(L,'R2','mx204');K.wire(L,'R1','Fo1','R2','Fo1','10.0.12.0'); /* SFP+ both ends: the MX204 has no copper data port to pair with */
+ for(const [id,rid] of [['r1','1.1.1.1'],['r2','2.2.2.2']])K.ospf(L,id,rid,[['10.0.12.0','0.0.0.3']]);
+ const i1=ifn(L,'r1','Fo1');cli(L,'r1',['configure terminal',`interface ${i1}`,'ip ospf network point-to-point','end']);
+ const f=diagnose(L.b).findings.find(x=>/^l3:ospf-nettype:/.test(x.id));assert.ok(f,'mismatch named');
+ const fx=f!.fix?.cli?.[0];assert.ok(fx,'a fix is offered');assert.equal(fx!.device,'r1','on the IOS (point-to-point) end');assert.ok(fx!.lines.includes(' no ip ospf network point-to-point'),fx!.lines.join(' | '));
+ const M=structuredClone(L.b);cli(L,'r1',fx!.lines);assert.ok(!diagnose(L.b).findings.some(x=>/ospf-nettype/.test(x.id)),'the typed fix clears it');
+ assert.ok(!diagnose(f!.fix!.apply!(M)).findings.some(x=>/ospf-nettype/.test(x.id)),'the one-click fix too');
+});
+
+test('checker 5: no Junos MX / PTX feature card promises carrier-grade NAT',async()=>{
+ const {FS_JUNOS_MX}=await import('../src/specs/features.ts');const {SITE_HARDWARE_SPECS:S}=await import('../src/specs/siteHardware.ts') as Any;
+ assert.doesNotMatch(String((FS_JUNOS_MX.nat as Any).note),/Carrier-grade/);assert.match(String((FS_JUNOS_MX.nat as Any).note),/one-to-one/);
+ for(const k of ['mx304','ptx10008']){assert.ok(S[k],k);assert.doesNotMatch(JSON.stringify(S[k].features.nat),/Carrier-grade/,k);}
+ assert.equal(S.ptx10008.features.nat.s,'no','a core router: no NAT');
+});
+
+test('checker 6 / 7: A278 says its 24k form rests on knowledge; A201 quotes the EOS root lines the app types (vlan-id in rapid-pvst, mst 0 in MSTP)',()=>{
+ assert.match(String(claim('A278').fixed),/page title/);assert.match(String(claim('A278').fixed),/knowledge/);
+ const how=JSON.stringify(buildHowTo('dual-isp-campus','expert',{vendor:'arista'}).steps);const made=new Set([...rootLines(dev('arista-720xp-48zc2')),...(how.match(/spanning-tree vlan-id [\d,]+ priority \d+/g)??[])]);
+ const q=quoted('A201');assert.ok(q.some(l=>/vlan-id/.test(l))&&q.some(l=>/mst 0/.test(l)),q.join(' | '));for(const l of q)assert.ok(made.has(l),`A201 quotes \`${l}\`, which the app does not type`);
+});

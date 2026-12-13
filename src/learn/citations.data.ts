@@ -3125,13 +3125,13 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 {
 "id": "A201",
 "area": "How-to commands — Arista EOS",
-"claim": "EOS STP root: `spanning-tree vlan 10 priority 24576`.",
+"claim": "EOS STP root: `spanning-tree mst 0 priority 24576` in the default MSTP, `spanning-tree vlan-id 1,10,20,30,40,99 priority 24576` in rapid-pvst (the dual-ISP how-to).",
 "targets": [],
 "url": "https://www.arista.com/en/um-eos/eos-spanning-tree-protocol",
 "quote": "…tch(config)# spanning-tree mst 4 priority 4096 ``` and ``` switch(config)# spanning-tree vlan-id 3 priority 4096 ``` **Show** commands (such as **show spanning-tree**) displays the RSTP instance as `MST0` (MST instance ***0***). **Example** - This command, while…",
 "tier": "primary",
 "verdict": "verified",
-"fixed": "Headless re-dump: EOS steps type `spanning-tree vlan-id N priority P` (10). tests/cli-v49-truth2.test.ts (13/13 pass)",
+"fixed": "Re-run 2026-12-13 (hand edit: the generator tools/gencite2.py is not in this repo): EOS root lines follow the mode, as A276: the Arista dual-ISP how-to (rapid-pvst) types `spanning-tree vlan-id 1,10,20,30,40,99 priority 24576` (28672 on the backup); a switch in the default MSTP is rooted with `spanning-tree mst 0 priority 24576`. The claim said `vlan` and VLAN 10 only. Both forms are in the quote above (mst 4 / vlan-id 3 priority 4096). tests/backlog-b5.test.ts",
 "owner": "learn"
 },
 {
@@ -3979,7 +3979,7 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 "quote": "…t:80/documentation/us/en/software/junos/cli-reference/topics/ref/statement/bridge-priority-edit-protocols-stp.html TITLE: [1171078432138908554] bridge-priority | Junos OS | Hewlett Packard Enterprise (http://www.juniper.net:80/documentation…",
 "tier": "primary",
 "verdict": "verified",
-"fixed": "Re-run 2026-12-13 (hand edit: the generator tools/gencite2.py is not in this repo): the intent types `set protocols rstp bridge-priority 24k` since the 24576 / 28672 decision (docs/PLAN-stp-priorities.md); the claim said 4k. Same page as A224 (VSTP 24k / 28k). tests/backlog-b5.test.ts"
+"fixed": "Re-run 2026-12-13 (hand edit: the generator tools/gencite2.py is not in this repo): the intent types `set protocols rstp bridge-priority 24k` since the 24576 / 28672 decision (docs/PLAN-stp-priorities.md); the claim said 4k. The stored quote is only the page title, so the 24k spelling (bridge-priority in 4k steps) rests on knowledge, not on the quote; same page as A224 (VSTP 24k / 28k). tests/backlog-b5.test.ts"
 },
 {
 "id": "A279",

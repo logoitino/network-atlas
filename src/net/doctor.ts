@@ -143,11 +143,13 @@ function* diagnoseSteps(board:Board,opts:{rt?:NetRuntime}={},sink?:Map<string,Fi
      end elects a DR the point-to-point end ignores and the two ends describe the link differently. Each end shows its own type
      (features.ts); the engine keeps routing over the link, so the detail says what real routers do instead of claiming the lab shows it (B5) */
   const pp=(x:L3If)=>ospfP2pCfg(x)&&x.mask!=='255.255.255.254'&&x.mask!=='255.255.255.255';
-  if(aa===ab&&pp(A)!==pp(B)){const [p,q]=pp(A)?[A,B]:[B,A];const cliOk=['ios','nxos','eos'].includes(flavorOf(q.dev) as string); /* only these CLIs take `ip ospf network` here */
+  if(aa===ab&&pp(A)!==pp(B)){const [p,q]=pp(A)?[A,B]:[B,A];const ok=(x:L3If)=>['ios','nxos','eos'].includes(flavorOf(x.dev) as string)&&!!x.port,cliOk=ok(q); /* only these CLIs take `ip ospf network` here */
+   /* the broadcast end can't take the line (Junos / AOS-CX): take it off the point-to-point end instead, so both run broadcast (checker round 1) */
+   const back=!cliOk&&ok(p)?{label:`no ip ospf network point-to-point on ${p.dev.name} ${p.name}`,apply:edit(p.dev.id,d=>{const f=d.net?.ifaces?.[p.port!] as {ospfNetwork?:string}|undefined;if(f)delete f.ospfNetwork;}),cli:[{device:p.dev.id,lines:['configure terminal',`interface ${p.name}`,' no ip ospf network point-to-point','end']}]}:undefined;
    add({id:`l3:ospf-nettype:${l.id}`,severity:'warning',area:'l3',title:`OSPF network type mismatch: ${p.dev.name} ${p.name} (POINT_TO_POINT) – ${q.dev.name} ${q.name} (BROADCAST)`,
     detail:`Only ${p.dev.name} has \`ip ospf network point-to-point\`. The hello and dead timers still match, so the two routers become neighbours, but ${q.dev.name} elects a DR that ${p.dev.name} ignores, and each describes the link differently in its router LSA. On real routers that usually stops routes across this link from being installed. This lab still routes over it, so fix it before you trust the routing table.`,
     devices:[p.dev.id,q.dev.id],cable:l.cables[0],learn:'Both ends of a link need the same OSPF network type: point-to-point on both (no DR election on a two-router link) or the default broadcast on both.',
-    fix:cliOk&&q.port?{label:`ip ospf network point-to-point on ${q.dev.name} ${q.name}`,apply:edit(q.dev.id,d=>{const f=((d.net!.ifaces??={})[q.port!]??={}) as {ospfNetwork?:string};f.ospfNetwork='point-to-point';}),cli:[{device:q.dev.id,lines:['configure terminal',`interface ${q.name}`,' ip ospf network point-to-point','end']}]}:undefined});}}
+    fix:cliOk?{label:`ip ospf network point-to-point on ${q.dev.name} ${q.name}`,apply:edit(q.dev.id,d=>{const f=((d.net!.ifaces??={})[q.port!]??={}) as {ospfNetwork?:string};f.ospfNetwork='point-to-point';}),cli:[{device:q.dev.id,lines:['configure terminal',`interface ${q.name}`,' ip ospf network point-to-point','end']}]}:back});}}
  yield 'static routes';
  // ---------- static routes
  for(const d of board.devices){if(!isRouterDev(d))continue;const rib=c.rib.get(d.id)??[];

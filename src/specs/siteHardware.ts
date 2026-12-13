@@ -175,7 +175,7 @@ export const SITE_HARDWARE_SPECS:Record<string,DeviceSpec>={
  'ptx10008':{vendor:'Juniper',model:'PTX10008 Modular Core Router (MPOE / EB)',keys:['ptx10008','juniper-ptx10008'],sku:['PTX10008-PREM3'],family:'PTX10000',osFamily:'Junos',licenceTiers:JUNOS_LIC,rackUnits:13,modulesCounted:true,
   psu:{slots:6,options:[{watts:5500,type:'AC'},{watts:5500,type:'DC'}],redundancy:'N+N'},fans:{trays:2,hotSwap:true},
   ports:[g(72,'QSFP-DD',[100,400],{role:'2 × 36×400G QSFP-DD line cards (drawn population of 8-slot chassis)'})],
-  switchingCapacityGbps:230400,powerW:{typical:4200,max:8800},features:{...FS_JUNOS_MX,mpls:Y('MPLS / SR-MPLS / SRv6'),isis:Y()},
+  switchingCapacityGbps:230400,powerW:{typical:4200,max:8800},features:{...FS_JUNOS_MX,mpls:Y('MPLS / SR-MPLS / SRv6'),isis:Y(),nat:N('Core / backbone router: translate at the edge')} /* not the MX services NAT note (B5 checker round 1) */,
   notes:['13RU 8-slot Express-silicon core/backbone router (MPOE / Express Backbone / DR class); dual routing engines, hot-swap SIBs and 400G/800G line cards.'],
   source:{title:'Juniper PTX10004 / PTX10008 / PTX10016 Modular Routers Data Sheet',url:'https://www.juniper.net/us/en/products/routers/ptx-series/ptx10004-ptx10008-ptx10016-routers-datasheet.html'},confidence:'approx'},
 
