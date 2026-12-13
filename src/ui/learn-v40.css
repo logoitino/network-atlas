@@ -79,3 +79,17 @@
 .coach-ccna-quiz{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid #dbe3e7;border-radius:10px;background:#fff}
 .coach-readiness-info{display:grid;gap:4px;flex:1;min-width:220px}
 .coach-readiness-info progress{width:100%;height:7px;accent-color:#17a35f}
+.coach-subtabs{display:flex;flex-wrap:wrap;gap:6px}
+.coach-journey-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.coach-journey-steps{display:flex;flex-wrap:wrap;gap:4px}
+.coach-jstep{min-width:28px;min-height:28px;padding:0 6px;border:1px solid #c8d3d8;border-radius:7px;background:#fff;color:#24363f;font:600 11.5px ui-monospace,SFMono-Regular,monospace;cursor:pointer}
+.coach-jstep:hover{background:#eef6fa;border-color:#7fb0cc}
+.coach-jstep.is-done{background:#e6f6ec;border-color:#17a35f;color:#0e5c3a}
+.coach-jstep.is-on{background:#14232b;border-color:#14232b;color:#fff}
+.coach-facts{padding:8px 10px;border:1px solid #dbe3e7;border-radius:8px;background:#fff}
+.coach-facts ul{margin:4px 0 0;padding-left:18px;display:grid;gap:4px;font-size:12.5px;line-height:1.45}
+.coach-flashcard{display:grid;gap:10px;padding:14px;border:1px solid #cfdbe1;border-radius:10px;background:#fff}
+.coach-flash-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.coach-flash-front{margin:0;font-size:15px;font-weight:600;line-height:1.45;color:#14232b}
+.coach-flash-back{padding:10px 12px;border-radius:8px;background:#f2faf6;border:1px solid #9fd3b8;font-size:13px;line-height:1.5;color:#14232b}
+.coach-flash-back p{margin:0 0 6px}.coach-flash-back p:last-child{margin:0}

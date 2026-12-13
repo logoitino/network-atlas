@@ -60,7 +60,23 @@ with sync_playwright() as p:
     coach.get_by_role('button', name='I don’t know — show me the answer', exact=True).click()
     expect(coach.locator('.drill-feedback')).to_be_visible()
     assert 'Answer revealed' in coach.locator('.drill-feedback').inner_text()
-    assert '1/24 questions checked' in coach.locator('.coach-readiness').inner_text()
+    assert '1/60 questions checked' in coach.locator('.coach-readiness').inner_text()
+
+    # 4b. Day-by-Day CCNA Journey (Lesson 1 -> Complete & Next -> Lesson 2) + Anki Flashcards flip/rate
+    coach.get_by_role('tab', name='Day-by-Day Journey (0/20)', exact=True).click()
+    journey_card = coach.get_by_label('CCNA Day-by-Day Bootcamp Journey', exact=True)
+    expect(journey_card).to_be_visible()
+    assert 'Lesson 1 of 20' in journey_card.inner_text()
+    journey_card.get_by_role('button', name='Complete & Next lesson ▸', exact=True).click()
+    assert 'Lesson 2 of 20' in journey_card.inner_text()
+
+    coach.get_by_role('tab', name='Anki Flashcards (0/48)', exact=True).click()
+    fc_card = coach.get_by_label('CCNA Spaced-Repetition Flashcards', exact=True)
+    expect(fc_card).to_be_visible()
+    fc_card.get_by_role('button', name='Show answer', exact=True).click()
+    expect(fc_card.locator('.coach-flash-back')).to_be_visible()
+    fc_card.get_by_role('button', name='Easy (Mastered) ✓', exact=True).click()
+    assert '1/48 mastered' in fc_card.inner_text()
 
     # 5. Start 10-question cross-domain CCNA Mock Quiz -> reveal answer -> advance to Q2
     coach.get_by_role('button', name='Take 10-Q CCNA Mock', exact=True).click()

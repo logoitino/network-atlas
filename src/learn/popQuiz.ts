@@ -44,13 +44,15 @@ const TOPIC_RULES:[RegExp,string][]=[
  [/shutdown|no shut|interface|up\/down/i,'interfaces'],
  [/subnet|cidr|\/24|\/26|\/30|mask|ip address|ping/i,'subnetting'],
  [/route|routing|next-hop|static/i,'routing'],
- [/\bqos\b|dscp|voice|ntp|syslog/i,'services'],
- [/rest\b|json|ansible|sd-wan|sdn|controller|api/i,'automation'],
+ [/\bqos\b|dscp|voice|ntp|syslog|snmp/i,'qos'],
+ [/wi-?fi|wireless|802\.11|capwap|wlc|wpa[23]|ssid|channel\s*1/i,'wireless'],
+ [/rest\b|json|yaml|yang|netconf|ansible|sd-wan|sdn|controller|api/i,'automation'],
 ];
 
 const EXTRA_QUIZ:Record<string,PopQuizItem[]>={
  bgp:[
   {id:'pq-bgp-1',topic:'bgp',q:'Why does a dual-homed enterprise run eBGP to two ISPs instead of static routes?',choices:['BGP encrypts internet packets','BGP dynamically withdraws/reroutes your public prefix on ISP failure and lets you steer traffic policy','Static routes cannot carry HTTPS','BGP replaces ARP on LANs'],answer:1,explain:'eBGP lets your AS advertise its own public prefixes to multiple providers, fail over automatically when an ISP link drops, and control outbound/inbound path policy.',verifyCmd:'show ip bgp summary'},
+  {id:'pq-bgp-2',topic:'bgp',q:'Which transport protocol and TCP port does BGP use to establish neighbor sessions?',choices:['UDP port 520','TCP port 179','IP protocol 89','UDP port 1985'],answer:1,explain:'BGP establishes reliable peering sessions over TCP port 179 (eBGP between different ASNs; iBGP within the same AS).',verifyCmd:'show ip bgp summary'},
  ],
  ospf:[
   {id:'pq-ospf-1',topic:'ospf',q:'In OSPF, which area is the mandatory backbone that all other areas connect to?',choices:['Area 1','Area 0','Area 51','Area 255'],answer:1,explain:'OSPF requires Area 0 (backbone) to prevent inter-area routing loops; all non-backbone areas connect to Area 0.',verifyCmd:'show ip ospf neighbor'},
@@ -67,7 +69,7 @@ function poolForTopic(topic:string):PopQuizItem[]{
  const out:PopQuizItem[]=[];
  const add=(item:PopQuizItem)=>{if(!out.some(x=>x.q===item.q))out.push(item);};
  for(const q of CCNA_QUESTIONS){
-  if(q.topic===topic||(topic==='subnetting'&&q.topic==='subnetting')||(topic==='vlan'&&q.topic==='trunk'))
+  if(q.topic===topic||(topic==='subnetting'&&q.topic==='subnetting')||(topic==='vlan'&&q.topic==='trunk')||(topic==='qos'&&q.topic==='services'))
    add({id:q.id,topic:q.topic,q:q.q,choices:[...q.choices],answer:q.answer,explain:q.explain,verifyCmd:q.verifyCmd});
  }
  for(const x of EXTRA_QUIZ[topic]??[])add(x);

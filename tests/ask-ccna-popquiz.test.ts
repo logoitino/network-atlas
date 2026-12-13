@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {answerQuestion,BUSINESS_TIERS,HOME_TIERS} from '../src/learn/askCoach.ts';
 import {CCNA_DOMAINS,CCNA_QUESTIONS,buildCcnaMock,ccnaDomainStats,ccnaQuestionsForDomain,ccnaReadiness,emptyCcnaProgress,recordCcnaAnswer} from '../src/learn/ccna.ts';
+import {bootcampSummary,CCNA_BOOTCAMP_MODULES,CCNA_FLASHCARDS,flashcardStats,pickNextFlashcards,rateFlashcard,setBootcampDone} from '../src/learn/ccnaBootcamp.ts';
 import {popQuizForStep} from '../src/learn/popQuiz.ts';
 import {DAY_ONE} from '../src/learn/dayOne.ts';
 import {EXERCISES} from '../src/exercises/index.ts';
@@ -122,6 +123,70 @@ test('CCNA readiness tracker records per-domain progress and builds a balanced 1
  const mock=buildCcnaMock(10,42);
  assert.equal(mock.length,10);
  assert.equal(new Set(mock.map(q=>q.id)).size,10,'mock questions are unique');
- // Covers all 6 CCNA domains in a 10-question mock
+ // Covers all 6 CCNA domains in both 10-question and 25-question mocks
  assert.equal(new Set(mock.map(q=>q.domain)).size,6,'10-question mock covers all 6 CCNA domains');
+ const mini=buildCcnaMock(25,99);
+ assert.equal(mini.length,25);
+ assert.equal(new Set(mini.map(q=>q.id)).size,25,'25-Q mini exam has 25 unique questions');
+ assert.equal(new Set(mini.map(q=>q.domain)).size,6,'25-Q mini exam covers all 6 domains');
+});
+
+test('CCNA 200-301 Bootcamp: 60 exam questions, 20 Day-by-Day modules with valid live lab & question refs, 48 SRS flashcards & journey tracker',()=>{
+ assert.equal(CCNA_QUESTIONS.length,60,'60 CCNA exam questions (10 per domain)');
+ assert.equal(new Set(CCNA_QUESTIONS.map(q=>q.id)).size,60,'all 60 question IDs are unique');
+ for(const d of CCNA_DOMAINS)assert.equal(ccnaQuestionsForDomain(d.id).length,10,`${d.id} has 10 questions`);
+
+ const exIds=new Set(EXERCISES.map(e=>e.id));
+ const d1Ids=new Set(DAY_ONE.map(d=>d.id));
+ const plIds=new Set(PROTOCOL_LAB.map(p=>p.id));
+ const drIds=new Set(DRILL_DECKS.map(d=>d.id));
+ const qIds=new Set(CCNA_QUESTIONS.map(q=>q.id));
+
+ // All 6 domain lab lists resolve to live simulator labs
+ for(const d of CCNA_DOMAINS){
+  for(const l of d.labs){
+   const ok=l.kind==='exercise'?exIds.has(l.ref):l.kind==='dayone'?d1Ids.has(l.ref):l.kind==='protolab'?plIds.has(l.ref):drIds.has(l.ref);
+   assert.ok(ok,`domain ${d.id} lab ${l.kind}:${l.ref} exists`);
+  }
+ }
+
+ // All 20 Day-by-Day Bootcamp modules cover all 60 questions and valid live labs
+ assert.equal(CCNA_BOOTCAMP_MODULES.length,20,'20 sequential Day-by-Day Bootcamp modules');
+ const coveredQs=new Set<string>();
+ for(const m of CCNA_BOOTCAMP_MODULES){
+  assert.ok(m.keyFacts.length>=3,`${m.id} has >=3 exam takeaways`);
+  assert.ok(m.labs.length>=1,`${m.id} has >=1 hands-on lab`);
+  assert.ok(m.questionIds.length>=1,`${m.id} has >=1 exam question`);
+  for(const l of m.labs){
+   const ok=l.kind==='exercise'?exIds.has(l.ref):l.kind==='dayone'?d1Ids.has(l.ref):l.kind==='protolab'?plIds.has(l.ref):drIds.has(l.ref);
+   assert.ok(ok,`bootcamp ${m.id} lab ${l.kind}:${l.ref} exists`);
+  }
+  for(const qid of m.questionIds){
+   assert.ok(qIds.has(qid),`bootcamp ${m.id} question ${qid} exists`);
+   coveredQs.add(qid);
+  }
+ }
+ assert.equal(coveredQs.size,60,'all 60 CCNA questions are mapped across the 20 Bootcamp modules');
+
+ // Journey progression advances cleanly from mod-01 through mod-20
+ let j={};
+ assert.equal(bootcampSummary(j).nextId,'mod-01');
+ j=setBootcampDone(j,'mod-01',true);
+ assert.equal(bootcampSummary(j).done,1);
+ assert.equal(bootcampSummary(j).nextId,'mod-02');
+
+ // 48 Anki-style flashcards & SRS ordering (again -> unseen -> good -> easy)
+ assert.equal(CCNA_FLASHCARDS.length,48,'48 CCNA flashcards (8 per domain)');
+ assert.equal(new Set(CCNA_FLASHCARDS.map(c=>c.id)).size,48);
+ let fp={};
+ fp=rateFlashcard(fp,'fc-01','easy');
+ fp=rateFlashcard(fp,'fc-02','again');
+ fp=rateFlashcard(fp,'fc-03','good');
+ const ordered=pickNextFlashcards(fp);
+ assert.equal(ordered[0].id,'fc-02','card rated Again comes back first');
+ assert.equal(ordered[ordered.length-1].id,'fc-01','card rated Easy moves to the end');
+ const st=flashcardStats(fp);
+ assert.equal(st.reviewed,3);
+ assert.equal(st.mastered,2);
+ assert.equal(st.dueAgain,1);
 });
