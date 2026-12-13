@@ -48,7 +48,7 @@ test('B4-2 power card = Datasheet tab for every datasheet model, PoE switches in
  assert.ok(powerProfile({kind:'switch',modelKey:'cx6300m-48p'}).maxW>96,'the rack math still counts PoE on the CX 6300M');
  // FS-148F-POE: the datasheet's 474.8 / 476.3 W are both under full PoE load: the max is taken, the idle typical stays a no-PoE figure
  const fs=powerProfile({kind:'switch',modelKey:'fs-148f-poe'});assert.equal(fs.maxW,476.3);assert.ok(fs.typicalW<100,`idle FortiSwitch ${fs.typicalW} W`);
- assert.match(datasheetRows('fs-148f-poe').flatMap(x=>x.rows).find(r=>r[0]==='Power draw')![1],/474\.8 W typical \/ 476\.3 W max \(both under full PoE load\)/);
+ assert.match(datasheetRows('fs-148f-poe').flatMap(x=>x.rows).find(r=>r[0]==='Power draw')![1],/474\.8 W average \/ 476\.3 W max \(both under full PoE load\)/);
  assert.doesNotMatch(datasheetRows('usw-pro-max-24-poe').flatMap(x=>x.rows).find(r=>r[0]==='Power draw')![1],/without PoE/,'450 W covers the 400 W PoE budget');
 });
 
@@ -102,9 +102,11 @@ test('B4-8 Explain / Assistant / OSI lens / History / Traffic end above the tray
 
 // B4-8b (checker r1): the Simulation panel, the live guide and the cable legend sat at a fixed 144 px with the device tray, so a tray past ~144 px
 // (it resizes to 380) covered them; on the desktop workspace they sit on --ws-below too (66 = 144 − the default 78 px tray; 56 = 96 − the 40 px collapsed strip)
-test('B4-8b Simulation panel, live guide and cable legend end above a tall tray through --ws-below',()=>{
+test('B4-8b live guide, cable legend and its closed pill end above a tall tray through --ws-below',()=>{
  const css=src('src/builder-workflow.css');
- assert.ok(css.includes('.lab-stage.ws-on .scene.full-canvas :is(.sim-panel,.cable-legend){bottom:calc(66px + var(--ws-below,0px))}'));
+ assert.ok(css.includes('.lab-stage.ws-on .scene.full-canvas .legend-pill{bottom:calc(6px + var(--ws-below,0px))}'),'the closed legend pill (bottom 84 px, z 5) hid under a tall tray (z 6), so the legend could not be reopened');
+ assert.ok(!/ws-on[^{]*sim-panel/.test(css),'the Simulation panel is static inside the dock: a bottom rule for it does nothing');
+ assert.ok(css.includes('.lab-stage.ws-on .scene.full-canvas .cable-legend{bottom:calc(66px + var(--ws-below,0px))}'));
  assert.ok(css.includes('.lab-stage.ws-on .scene.full-canvas.has-tray .live-guide:not(.at-tr){bottom:calc(66px + var(--ws-below,0px));margin-bottom:0}'),'--ws-below already holds the dock: drop the workspace.css dock margin');
- assert.ok(css.includes('.lab-stage.ws-on.ws-tray-bottom.ws-tray-collapsed .scene.full-canvas :is(.sim-panel,.cable-legend),.lab-stage.ws-on.ws-tray-bottom.ws-tray-collapsed .scene.full-canvas.has-tray .live-guide:not(.at-tr){bottom:calc(56px + var(--ws-below,0px))}'));
+ assert.ok(css.includes('.lab-stage.ws-on.ws-tray-bottom.ws-tray-collapsed .scene.full-canvas .cable-legend,.lab-stage.ws-on.ws-tray-bottom.ws-tray-collapsed .scene.full-canvas.has-tray .live-guide:not(.at-tr){bottom:calc(56px + var(--ws-below,0px))}'));
 });
