@@ -43,7 +43,6 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 | Claimed by | Since | Files | For |
 |---|---|---|---|
 | Claude Code | 2026-12-13 00:30 | src/ui/apple.css, src/net/build.ts, src/roles.ts, src/net/engine.ts, src/cli/* (NX-OS / EOS / AOS-CX / Junos / FortiOS management access), src/planner/index.ts, src/planner/campus.ts, src/manage.ts, src/ui/contextSwitch.ts, new tests/open-items-12-13.test.ts, docs/PLAN-open-items-12-13.md | Ian: "let's do all" (the open items from the 8b / VLAN 99 / follow-ups work) |
-| Metamate | 2026-12-13 ~00:05 | `src/motion/camera.ts`, `src/RackScene.tsx`, `src/Hardware.tsx`, `src/world/World3D.tsx`, `tests/{ux-3d-tools.test.ts,camera3d.py}` | Fix 3D Network Builder/Data Center runaway floor-zoom & target drift + elevate 3D City architectural details (this row only in HANDOFF) |
 
 ## Where to continue
 
