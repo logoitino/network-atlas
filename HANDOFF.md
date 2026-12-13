@@ -42,6 +42,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
+| Claude Code | 2026-12-13 | backlog batches B1–B5 (`docs/PLAN-backlog-12-13.md`): firewall.ts, mgmtAccess.ts, engine.ts, build.ts, planner/*, ConfigTab.tsx, learn/moments.ts, aruba.ts, hardware/power/optics files, citations.data.ts, guide.ts, CSS | Ian: clear the backlog |
 
 ## Where to continue
 
@@ -156,6 +157,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 ## Session log (newest first, one line each)
 
+- 2026-12-13 ~14:02 (Metamate): Committed `3e6c665` (Dedicated top-level **Certification Exam Center `#exams`** right in the Lab workspaces nav bar, Learn menu, and AskCoach CCNA tab — 124 original Cisco-format items across **CCNA 200-301 v1.1** [80 items: Single, Choose-Two, 8 CLI Exhibits, 5 Drag-and-Drop matches], **CCNP ENCOR 350-401** [24 items], and **CCNP ENARSI 300-410** [20 items]; live toggleable 3-step **Tips & Tricks Question Dissection Coach**; Guided Study Mode + Timed Cisco Simulation with No-Backtrack lock & 300–1000 Scaled Score Report; checker & contradiction auditor verified, 31/31 exam/CCNA/truth tests + tsc + Vite build + py_compile green). Claim removed; refreshing `release/`. Browser check for Ian: `scripts/run-browser-suite.sh exam-center ask-ccna-popquiz screen-transitions`.
 - 2026-12-13 ~13:16 (Metamate): Browser-proven **PASS** in Chrome on the 12:16 release (`ask-ccna-popquiz` rc=0 12s): verified 60-question CCNA 200-301 Readiness (`1/60 questions checked`), 20-lesson Day-by-Day CCNA Journey (`Lesson 1 of 20` → `Complete & Next lesson ▸` → `Lesson 2 of 20`), 48 Anki-style SRS Flashcards (`Show answer` → `Easy (Mastered) ✓` → `1/48 mastered`), 10-Q/25-Q Mock Exams, and live inline Pop Quizzes (`9704302`).
 - 2026-12-13 (Claude Code): Ian's browser run 13/13 green on the rebuilt release (`guide cliguide fullnet configure manage explain builder check contextswitch simmode apple uiaudit guidedcurriculum`): the open items (`59f7bc2`) are browser-proven.
 - 2026-12-13 (Claude Code): open items committed as `59f7bc2` (checker NO-GO ×2, GO round 3; npm test 2,042/2,042): logins limited on every CLI OS, users kept out of VLAN 99 with teach-allow on every gateway OS (Ian's choice), and the small fixes; see Open task 8b. Claim removed. Ian, from Terminal: `scripts/run-browser-suite.sh guide cliguide fullnet configure manage explain builder check contextswitch simmode apple uiaudit guidedcurriculum`.
