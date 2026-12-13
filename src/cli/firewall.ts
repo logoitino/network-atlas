@@ -8,7 +8,7 @@ import {SIGNATURES} from '../net/ips.ts';
 import type {IpsecTunnel,HaCfg} from '../net/types.ts';
 import * as V from './vpnshow.ts';
 import {ports,type Board,type Device} from '../board.ts';
-import type {NetRuntime,AclRule,Acl} from '../net/types.ts';
+import type {NetRuntime,AclRule,Acl,DhcpPool} from '../net/types.ts';
 import {evalAcl,bgpNeighbors} from '../net/features.ts';
 import {resolveIf,cliName,extOf,cloneNet,patchDevice,isIp,isMask,netOf,mask2len,len2mask,parseCidr,maskToWild,ip2n,n2ip,hostLabel,serialOf,uptimeOf,pidOf,hopsFrom,linkUp,type NetExt} from './common.ts';
 import {portStat,fmtMac,macFor} from '../portTelemetry.ts';
@@ -31,6 +31,12 @@ const SVC:Record<string,{proto:'ip'|'tcp'|'udp'|'icmp';dport?:number}[]>={any:[{
 export const knownService=(s:string)=>Boolean(SVC[s.toLowerCase()])||/^(tcp|udp)\/\d+$/i.test(s);
 const svcOf=(s:string)=>{const m=s.match(/^(tcp|udp)\/(\d+)$/i);if(m)return [{proto:m[1].toLowerCase() as 'tcp'|'udp',dport:Number(m[2])}];return SVC[s.toLowerCase()]??[];};
 function ifNets(n:NetExt):IfNet[]{const out:IfNet[]=[];for(const [p,c] of Object.entries(n.ifaces??{})){if(c.ip&&c.mask)out.push({key:p,ip:c.ip,mask:c.mask});for(const [k,s] of Object.entries(c.sub??{}))if(s.ip&&s.mask)out.push({key:`${p}.${k}`,ip:s.ip,mask:s.mask});}return out;}
+/** First and last address a pool leases, as the engine leases (dhcpRenew): never the gateway or an excluded address ('A-B', IOS-style 'A B' or 'A'), inside
+    its range if it has one. Both decompilers write the range from this, so a FortiOS / PAN-OS commit keeps what Apply stored ('.1-.20' excluded → .21-.254) */
+export function poolSpan(p:DhcpPool):{a:string;z:string}|undefined{const gw=p.gateway&&isIp(p.gateway)?ip2n(p.gateway):-1;
+ const ex=(x:number)=>x===gw||(p.excluded??[]).some(e=>{const [a,z]=e.trim().split(/\s*-\s*|\s+/);if(!isIp(a))return false;return z&&isIp(z)?x>=ip2n(a)&&x<=ip2n(z):x===ip2n(a);});
+ const lo=p.range?ip2n(p.range.start):ip2n(p.network)+1,hi=p.range?ip2n(p.range.end):ip2n(p.network)+2**(32-mask2len(p.mask))-2;let a=-1,z=-1;for(let x=lo;x<=hi;x++)if(!ex(x)){if(a<0)a=x;z=x;}
+ return a<0?undefined:{a:n2ip(a),z:n2ip(z)};}
 const wildRule=(spec:string,addr:Record<string,string>):{a:string;w?:string}|undefined=>{const v=(addr[spec]??spec).trim();if(/^(any|all)$/i.test(v))return {a:'any'};const c=parseCidr(v.includes('/')?v:`${v}/32`);if(!c)return;return c.len===32?{a:`host ${c.ip}`}:{a:netOf(c.ip,c.mask),w:maskToWild(c.mask)};};
 const inNet=(spec:{a:string;w?:string},net:string,mask:string)=>{if(spec.a==='any')return true;const ip=spec.a.replace(/^host /,'');const m=spec.w?n2ip(0xffffffff-ip2n(spec.w)):'255.255.255.255';return mask2len(m)>=mask2len(mask)&&netOf(ip,mask)===netOf(net,mask);};
 /** Regenerate ZONE-* ACLs, their interface bindings and NAT from the zone model. */
@@ -156,7 +162,7 @@ function decompileFos(d:Device):FosNode{const n=extOf(d);const root=nodeNew();co
  /* BGP given outside the CLI (build-plan Apply, engine scenarios): render it as config router bgp so the next FortiOS edit keeps it */
  if(n.bgp){const bg=n.bgp;const tbl=(rows:[string,Record<string,string[]>][]):FosSection=>({settings:{},edits:Object.fromEntries(rows.map(([k,st])=>[k,{settings:st,sections:{}}])),order:rows.map(r=>r[0])});
   root.sections['router bgp']={settings:{},edits:{'':{settings:{as:[String(bg.asn)],...(bg.routerId?{'router-id':[bg.routerId]}:{})},sections:{neighbor:tbl(bg.neighbors.map(x=>[x.ip,{'remote-as':[String(x.remoteAs)]}])),network:tbl((bg.networks??[]).map((x,i)=>[String(i+1),{prefix:[x.prefix,x.mask]}]))}}},order:[]};}
- (n.dhcpPools??[]).forEach((p,i)=>{const k=Object.entries(names).find(([key])=>{const x=ifNets(n).find(y=>y.key===key);return x&&netOf(x.ip,p.mask)===p.network;})?.[0];if(!k)return;const ex=new Set(p.excluded??[]);const hosts=2**(32-mask2len(p.mask));let a='',z='';for(let x=ip2n(p.network)+1;x<ip2n(p.network)+hosts-1;x++)if(!ex.has(n2ip(x))){if(!a)a=n2ip(x);z=n2ip(x);}
+ (n.dhcpPools??[]).forEach((p,i)=>{const k=Object.entries(names).find(([key])=>{const x=ifNets(n).find(y=>y.key===key);return x&&netOf(x.ip,p.mask)===p.network;})?.[0];if(!k)return;const sp=poolSpan(p);if(!sp)return;const {a,z}=sp; /* the excluded list holds ranges ('A-B'): matching single addresses against it moved the start to .1 (B1) */
   set('system dhcp server',String(i+1),{...(p.dns?{'dns-server1':[p.dns]}:{}),...(p.gateway?{'default-gateway':[p.gateway]}:{}),netmask:[p.mask],interface:[names[k]]},{'ip-range':{settings:{},edits:{'1':{settings:{'start-ip':[a],'end-ip':[z]},sections:{}}},order:['1']}});});
  for(const u of n.users??[])set('system admin',u.name,{accprofile:[u.privilege===15?'super_admin':'prof_admin'],...(u.secret?{password:[u.secret]}:{}),...Object.fromEntries((u.trusthosts??[]).slice(0,10).map((h,i)=>[`trusthost${i+1}`,h.split(/\s+/)]))}); /* trusted hosts given outside the CLI (planner / build) print as set trusthostN, so the next edit keeps them */
  const inside=Object.keys(names).filter(k=>k!==outside);let id=1;
@@ -222,7 +228,9 @@ export function runFortios(b:Board,d:Device,session:CliSession,raw:string,rt?:Ne
   /* 6b: VERIFY.bgp / intents bgp / recover() — FortiOS's BGP summary, from the engine's sessions */
   if(line==='get router info bgp summary'){const bg=extOf(d).bgp;if(!bg)return out('');let rows:{peer:string;state:string;upDownS?:number;pfxRcd?:number;msgRcvd?:number;msgSent?:number}[]=[];try{rows=rt?bgpNeighbors(b,d.id) as typeof rows:[];}catch{rows=[];}
    const hms=(t=0)=>[Math.floor(t/3600),Math.floor(t/60)%60,t%60].map(x=>String(x).padStart(2,'0')).join(':');
-   return out([`VRF 0 BGP router identifier ${bg.routerId??'0.0.0.0'}, local AS number ${bg.asn}`,'BGP table version is 1',`${bg.neighbors.length} BGP AS-PATH entries`,'0 BGP community entries','','Neighbor        V         AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd',...bg.neighbors.map(x=>{const r=rows.find(y=>y.peer===x.ip);const up=r?.state==='Established';return `${x.ip.padEnd(15)} 4 ${String(x.remoteAs).padStart(10)} ${String(r?.msgRcvd??0).padStart(7)} ${String(r?.msgSent??0).padStart(7)} ${String(up?1:0).padStart(8)} ${'0'.padStart(4)} ${'0'.padStart(4)} ${up?hms(r?.upDownS):'never   '} ${up?String(r?.pfxRcd??0).padStart(12):(r?.state??'Active').padStart(12)}`;}),'',`Total number of neighbors ${bg.neighbors.length}`].join('\n'));}
+   /* FortiOS's routing daemon (Zebra lineage) counts the distinct AS paths it holds, the empty one of its own networks included: not the neighbours (B1) */
+   let asPaths=0;try{const t=(rt as unknown as {bgpTable?:(b:Board,id:string)=>{paths:{asPath:number[]}[]}[]})?.bgpTable?.(b,d.id)??[];asPaths=new Set(t.flatMap(r=>r.paths.map(p=>p.asPath.join(' ')))).size;}catch{asPaths=0;}
+   return out([`VRF 0 BGP router identifier ${bg.routerId??'0.0.0.0'}, local AS number ${bg.asn}`,'BGP table version is 1',`${asPaths} BGP AS-PATH entries`,'0 BGP community entries','','Neighbor        V         AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd',...bg.neighbors.map(x=>{const r=rows.find(y=>y.peer===x.ip);const up=r?.state==='Established';return `${x.ip.padEnd(15)} 4 ${String(x.remoteAs).padStart(10)} ${String(r?.msgRcvd??0).padStart(7)} ${String(r?.msgSent??0).padStart(7)} ${String(up?1:0).padStart(8)} ${'0'.padStart(4)} ${'0'.padStart(4)} ${up?hms(r?.upDownS):'never   '} ${up?String(r?.pfxRcd??0).padStart(12):(r?.state??'Active').padStart(12)}`;}),'',`Total number of neighbors ${bg.neighbors.length}`].join('\n'));}
   if(line==='get system admin'){const us=[...new Set(['admin',...(extOf(d).users??[]).map(u=>u.name)])];return out(us.map(u=>`== [ ${u} ]\nname: ${u}`).join('\n'));} /* the factory `admin` account always exists */
   if(line==='get firewall vip'||line==='diagnose firewall vip list'){const f2=extOf(d).nat?.forwards??[];const lb2=(extOf(d).nat?.loadBalancers??[]).map(l=>`== [ ${l.name} ]\nname: ${l.name}   type: server-load-balance   extip: ${l.vip}   extintf: ${l.extIface?cliName(d,l.extIface):'any'}   server-type: ${l.port===443?'https':l.proto==='udp'?'udp':l.port===80?'http':'tcp'}   extport: ${l.port}   ldb-method: ${l.method}   monitor: ${l.monitor?.name?`"${l.monitor.name}"`:''}   realservers: ${l.servers.map((x,i)=>`${i+1}(${x.ip}:${x.port??l.port})`).join(' ')}`);return out([...lb2,...f2.map(f=>`== [ ${f.name??'vip'} ]
 name: ${f.name??'vip'}   extip: ${f.outside&&isIp(f.outside)?f.outside:'0.0.0.0'}   mappedip: ${f.inside}   portforward: enable   protocol: ${f.proto}   extport: ${f.outsidePort}${f.outsidePortEnd?'-'+f.outsidePortEnd:''}   mappedport: ${f.insidePort??f.outsidePort}`)].join('\n')||'');}
@@ -512,18 +520,38 @@ function decompilePanos(d:Device):string[]{const n=extOf(d);if(!n.ifaces&&!n.rou
  for(const [p,c] of Object.entries(n.ifaces??{})){if(!ports(d).includes(p))continue;const nm=cliName(d,p);if(c.ip){L.push(`set network interface ethernet ${nm} layer3 ip ${c.ip}/${mask2len(c.mask!)}`,`set network virtual-router default interface ${nm}`);zone[nm]=p===outside?'untrust':c.nat==='inside'?'trust':`zone-${nm.replace(/\//g,'-')}`;}
   for(const [vid,sb] of Object.entries(c.sub??{}))if(sb.ip){L.push(`set network interface ethernet ${nm} layer3 units ${nm}.${vid} tag ${vid}`,`set network interface ethernet ${nm} layer3 units ${nm}.${vid} ip ${sb.ip}/${mask2len(sb.mask)}`);zone[`${nm}.${vid}`]=`vlan${vid}`;}}
  for(const [ifn,z] of Object.entries(zone))L.push(`set zone ${z} network layer3 ${ifn}`);
+ /* B1 (2026-12-13): everything else Apply or the planner stores that these lines can say, so a typed commit keeps it: it dropped the loopbacks, OSPF (the
+    cores lost their default route when the second firewall committed: all traffic cut), the DHCP pools (hosts lost their leases) and the admin account */
+ const lbs=Object.entries(n.loopbacks??{}).filter(([k,lb])=>/^\d+$/.test(k)&&lb.ip);for(const [k,lb] of lbs)L.push(`set network interface loopback units loopback.${k} ip ${lb.ip}/${mask2len(lb.mask)}`,`set network virtual-router default interface loopback.${k}`);
  if(n.bgp){const B='set network virtual-router default protocol bgp';L.push(`${B} enable yes`,`${B} local-as ${n.bgp.asn}`,...(n.bgp.routerId?[`${B} router-id ${n.bgp.routerId}`]:[]),`${B} install-route yes`,`${B} peer-group FABRIC type ebgp`,
   ...n.bgp.neighbors.flatMap((x,i)=>[`${B} peer-group FABRIC peer P${i+1} peer-address ip ${x.ip}`,`${B} peer-group FABRIC peer P${i+1} peer-as ${x.remoteAs}`]),...(n.bgp.networks??[]).map(x=>`${B} redist-rules ${x.prefix}/${mask2len(x.mask)} enable yes`));}
+ if(n.ospf){const O='set network virtual-router default protocol ospf',os=n.ospf;const covers=(x:{net:string;wildcard:string},ip:string)=>((ip2n(ip)^ip2n(x.net))&~ip2n(x.wildcard))===0; /* IOS-style network statements → the interfaces they enable */
+  const ifs=[...Object.entries(n.ifaces??{}).filter(([p])=>ports(d).includes(p)).flatMap(([p,c])=>[...(c.ip?[{k:p,nm:cliName(d,p),ip:c.ip}]:[]),...Object.entries(c.sub??{}).filter(([,sb])=>sb.ip).map(([v,sb])=>({k:`${p}.${v}`,nm:`${cliName(d,p)}.${v}`,ip:sb.ip!}))]),...lbs.map(([k,lb])=>({k,nm:`loopback.${k}`,ip:lb.ip}))];
+  L.push(...(os.routerId?[`${O} router-id ${os.routerId}`]:[]),`${O} enable yes`,...(os.defaultOriginate?[`${O} allow-redist-default-route yes`]:[]));
+  for(const x of ifs){const a=os.networks.find(y=>covers(y,x.ip));if(a)L.push(`${O} area ${n2ip(a.area>>>0)} interface ${x.nm} ${(os.passive??[]).some(q=>q===x.k||q===x.nm)?'passive':'enable'} yes`);}}
  (n.routes??[]).forEach((r,i)=>L.push(`set network virtual-router default routing-table ip static-route r${i+1} destination ${r.prefix}/${mask2len(r.mask)}`,`set network virtual-router default routing-table ip static-route r${i+1} nexthop ip-address ${r.nextHop}`));
+ for(const p of n.dhcpPools??[]){const x=ifNets(n).find(y=>ports(d).includes(y.key.split('.')[0])&&netOf(y.ip,p.mask)===p.network),sp=poolSpan(p);if(!x||!sp)continue;const D=`set network dhcp interface ${pName(d,x.key)} server`;
+  L.push(`${D} ip-pool ${sp.a}-${sp.z}`,...(p.gateway?[`${D} option gateway ${p.gateway}`]:[]),`${D} option subnet-mask ${p.mask}`,...(p.dns?[`${D} option dns primary ${p.dns}`]:[]));}
+ for(const u of n.users??[])L.push(...(u.secret?[`set mgt-config users ${u.name} password ${u.secret}`]:[]),`set mgt-config users ${u.name} permissions role-based ${(u.privilege??15)>=15?'superuser':'superreader'} yes`);
+ if(n.services?.ssh?.enabled===false)L.push('set deviceconfig system service disable-ssh yes');
  const zs=[...new Set(Object.values(zone))];const ins=zs.filter(z=>z!=='untrust');
- if(zs.includes('untrust')&&ins.length)L.push(`set rulebase security rules inside-out from [ ${ins.join(' ')} ] to untrust source any destination any application any service application-default action allow`);
+ /* a VLAN with its own inbound list (GUEST-IN, CAMERAS-IN …) is a zone of its own: its rules are that list, entry by entry, in order (B1: a commit
+    used to put guests and cameras in `internal`, so they reached every inside network) */
+ const aclZ=new Map<string,string>();for(const [p,c] of Object.entries(n.ifaces??{})){if(!ports(d).includes(p))continue;for(const [vid,sb] of Object.entries(c.sub??{})){const a=(sb as {aclIn?:string}).aclIn;if(sb.ip&&a&&a!=='PROTECT-MGMT'&&!/^ZONE-/.test(a)&&n.acls?.[a])aclZ.set(`vlan${vid}`,a);}}
+ const open=ins.filter(z=>!aclZ.has(z));
+ if(zs.includes('untrust')&&open.length)L.push(`set rulebase security rules inside-out from [ ${open.join(' ')} ] to untrust source any destination any application any service application-default action allow`);
  /* PROTECT-MGMT on a user VLAN (deny the management networks, permit the rest; Ian, 2026-12-13): user zones reach every inside zone but the management
     VLANs, the others keep `internal`; interzone traffic is denied by default, so a rule admitting one more host can simply be added */
  const pm=n.acls?.['PROTECT-MGMT'];const userZ=new Set<string>(),protZ=new Set<string>();for(const [p,c] of Object.entries(n.ifaces??{})){if(!ports(d).includes(p))continue;for(const [vid,sb] of Object.entries(c.sub??{})){if(!sb.ip)continue;
   if((sb as {aclIn?:string}).aclIn==='PROTECT-MGMT')userZ.add(`vlan${vid}`);if(pm?.rules.some(r=>r.action==='deny'&&r.dst&&r.dst!=='any'&&netOf(sb.ip!,sb.mask)===r.dst))protZ.add(`vlan${vid}`);}}
  const grp=(zs:string[])=>zs.length===1?zs[0]:`[ ${zs.join(' ')} ]`;
- if(ins.length>1)L.push(`set rulebase security rules internal from ${grp(ins.filter(z=>!userZ.has(z)))} to [ ${ins.join(' ')} ] source any destination any application any service application-default action allow`);
+ if(ins.length>1&&open.some(z=>!userZ.has(z)))L.push(`set rulebase security rules internal from ${grp(open.filter(z=>!userZ.has(z)))} to [ ${ins.join(' ')} ] source any destination any application any service application-default action allow`);
  if(userZ.size&&ins.length>1&&ins.some(z=>!protZ.has(z)))L.push(`set rulebase security rules users-internal from ${grp([...userZ])} to [ ${ins.filter(z=>!protZ.has(z)).join(' ')} ] source any destination any application any service application-default action allow`);
+ {const pfx=(a:string,w?:string)=>a==='any'?'any':a.startsWith('host ')?a.slice(5):`${a}/${w?mask2len(n2ip((~ip2n(w))>>>0)):32}`;const svcs=new Set<string>();
+  for(const [z,a] of aclZ)for(const r0 of n.acls![a].rules){const r=r0 as {seq:number;action:string;proto?:string;dport?:number;src:string;srcWild?:string;dst?:string;dstWild?:string};
+   const pr=r.proto&&r.proto!=='ip'?r.proto:'';const svc=(pr==='tcp'||pr==='udp')&&r.dport?`${pr}-${r.dport}`:pr==='icmp'?'application-default':'any'; /* tcp / udp with no port stays `any`: a 1-65535 service would not fit the lab's port list */
+   if(svc.includes('-')&&svc!=='application-default'&&!svcs.has(svc)){svcs.add(svc);L.push(`set service ${svc} protocol ${pr} port ${r.dport}`);}
+   L.push(`set rulebase security rules ${z}-${a}-${r.seq} from ${z} to any source ${pfx(r.src,r.srcWild)} destination ${pfx(r.dst??'any',r.dstWild)} application ${pr==='icmp'?'ping':'any'} service ${svc} action ${r.action==='permit'?'allow':'deny'}`);}}
  if(n.nat?.overload&&outside)L.push(`set rulebase nat rules outbound from [ ${ins.join(' ')} ] to untrust source any destination any service any source-translation dynamic-ip-and-port interface-address interface ${cliName(d,outside)}`);
  return L;}
 export const panosConfig=(d:Device)=>panosTree(panosCommitted(d));

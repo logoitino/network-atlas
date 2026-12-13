@@ -1,0 +1,108 @@
+/* Backlog batch B1, firewalls (docs/PLAN-backlog-12-13.md; found by the checker on 2026-12-13, all reproduced at a9c9a91):
+   a PAN-OS commit on a firewall whose state came from Apply or the planner must keep that state (DHCP pools, OSPF, admins, the
+   guest / camera isolation), the build plan's PAN-OS lines must commit and store what Apply stores, a FortiOS edit must keep the
+   DHCP range, and FortiOS `get router info bgp summary` counts AS paths, not neighbours. */
+import test from 'node:test';import assert from 'node:assert/strict';
+import {type Board,type Device} from '../src/board.ts';
+import {planNetwork} from '../src/planner/index.ts';
+import {planScenario} from '../src/planner/scenarios/build.ts';
+import {defaultRequest} from '../src/planner/types.ts';
+import {buildPlan} from '../src/net/build.ts';
+import {createNetRuntime} from '../src/net/engine.ts';
+import {runLiveCli,consoleStartCli,initialCli} from '../src/manage.ts';
+import {recover} from '../src/cli/guidance.ts';
+import {flavorOf,ip2n,n2ip} from '../src/cli/common.ts';
+import type {DhcpPool} from '../src/net/types.ts';
+import {dev,board,link,cli,newRt} from './enterprise-kit.ts';
+type Any=any; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Rt=ReturnType<typeof createNetRuntime>;
+const tier=(t:string,v:string,u=false)=>planNetwork({...defaultRequest(t as never),vendor:v} as never,u?{unconfigured:true}:undefined).board;
+/** the same board with every firewall a Palo Alto PA-3220 (no planner tier draws one below enterprise / high redundancy) */
+const pa=(b:Board):Board=>({...b,devices:b.devices.map(d=>d.kind==='firewall'?{...d,modelKey:'pa-3220' as never}:d)});
+function applyAll(b:Board){for(let i=0;i<400;i++){const st=buildPlan(b).steps.find(s=>!s.done&&s.apply);if(!st)break;b=st.apply!(b);}return b;}
+function renewAll(b:Board,rt:Rt){let ok=0,n=0;for(const d of b.devices)if(d.net?.host?.mode==='dhcp'){n++;const r=rt.dhcpRenew(b,d.id);if(r.result.ok)ok++;b=r.board;}return {b,ok,n};}
+/** one console session on a device; returns the board and every output */
+function sess(b:Board,id:string,rt:Rt,lines:string[]){let s:Any=consoleStartCli(b.devices.find(d=>d.id===id)!);const out:string[]=[];for(const l of lines){let r=runLiveCli(b,id,s,l,rt);b=r.board;s=r.session;if(/Password:\s*$/.test(r.output)){r=runLiveCli(b,id,s,'Ch@ngeMe-Lab1',rt);b=r.board;s=r.session;}out.push(r.output);}return {b,out};}
+const REFUSED=/Validation Error|Commit failed|Invalid syntax|Unknown command|not a valid|command parse error|Command fail/;
+/** first address a pool leases: not the network, broadcast, gateway or an excluded address ('A-B', 'A B' or 'A'), inside its range if it has one */
+function firstLease(p:DhcpPool){const ex=(ip:string)=>(p.excluded??[]).some(e=>{const [a,z]=e.trim().split(/\s*-\s*|\s+/);return z?ip2n(ip)>=ip2n(a)&&ip2n(ip)<=ip2n(z):ip===a;});
+ const lo=p.range?ip2n(p.range.start):ip2n(p.network)+1,hi=p.range?ip2n(p.range.end):ip2n(p.network)+2**(32-p.mask.split('.').reduce((a,o)=>a+(+o).toString(2).replace(/0/g,'').length,0))-2;
+ for(let x=lo;x<=hi;x++){const ip=n2ip(x);if(ip!==p.gateway&&!ex(ip))return ip;}return undefined;}
+const poolView=(d:Device)=>(d.net?.dhcpPools??[]).map(p=>({network:p.network,mask:p.mask,gateway:p.gateway,dns:p.dns,first:firstLease(p)})).sort((a,b)=>ip2n(a.network)-ip2n(b.network));
+/** who reaches what: every DHCP host to the internet, the first server and an access switch's management address (VLAN 99) */
+function probes(b:Board,rt:Rt,only?:(d:Device)=>boolean){const srv=b.devices.find(d=>d.kind==='server'),sw=b.devices.find(d=>d.kind==='switch'&&(d.net?.svis?.['99'] as Any)?.ip);
+ const targets=['8.8.8.8',...(srv?[rt.hostAddress(b,srv.id).ip!]:[]),...(sw?[(sw.net!.svis!['99'] as Any).ip as string]:[])].filter(Boolean);
+ return b.devices.filter(d=>d.net?.host?.mode==='dhcp'&&d.kind!=='server'&&(!only||only(d))).flatMap(h=>targets.map(t=>`${h.name}→${t}: ${rt.ping(b,h.id,t,{count:2}).ok?'reaches':'refused'}`));}
+
+/* ---- 1 · an Apply-built (or planner-built) PAN-OS firewall keeps its DHCP pools through a typed commit ---- */
+test('B1-1: a PAN-OS commit after Apply keeps the DHCP pools (same networks, gateway, DNS and first lease .21), so every host still renews',()=>{
+ for(const [lab,mk] of [['small-business/PA-3220 (Apply)',()=>applyAll(pa(tier('small-business','cisco',true)))],['small-office/PA-3220 (planner)',()=>pa(planScenario('small-office' as never,{vendor:'cisco'} as never).board)]] as [string,()=>Board][]){
+  let b=mk();const rt=createNetRuntime();const fw=b.devices.find(d=>flavorOf(d)==='panos')!;const want=poolView(fw);assert.ok(want.length>=4,`${lab}: pools to keep`);assert.ok(want.every(p=>/\.21$/.test(p.first??'')),`${lab}: ${JSON.stringify(want)}`);
+  const r0=renewAll(b,rt);b=r0.b;assert.equal(r0.ok,r0.n,`${lab}: every host leases before`);
+  for(const k of [1,2]){const s=sess(b,fw.id,rt,['configure','commit','exit']);b=s.b;assert.match(s.out[1],/Configuration committed successfully/,`${lab} commit ${k}: ${s.out[1]}`);
+   assert.deepEqual(poolView(b.devices.find(d=>d.id===fw.id)!),want,`${lab}: the pools after commit ${k}`);const r=renewAll(b,rt);b=r.b;assert.equal(r.ok,r.n,`${lab}: every host renews after commit ${k}`);}}
+});
+
+/* ---- 2 · a typed PAN-OS session (configure, commit, exit) changes nothing that was already working ---- */
+test('B1-2: typed PAN-OS sessions on Apply-built firewalls keep OSPF, the admin account and who-reaches-what (the second firewall used to cut all traffic)',()=>{
+ {let b=applyAll(pa(tier('commercial','cisco',true)));const rt=createNetRuntime();b=renewAll(b,rt).b;const fws=b.devices.filter(d=>flavorOf(d)==='panos');assert.equal(fws.length,2);
+  const ws=(d:Device)=>d.kind==='workstation';const before=probes(b,rt,ws);assert.ok(before.filter(x=>/8\.8\.8\.8: reaches/.test(x)).length>=5,before.join('\n'));
+  const ospf0=fws.map(f=>f.net?.ospf),users0=fws.map(f=>f.net?.users);
+  for(const k of [1,2])for(const f of fws){const s=sess(b,f.id,rt,['configure','commit','exit']);b=s.b;assert.ok(!s.out.some(o=>REFUSED.test(o)),s.out.join('\n'));assert.deepEqual(probes(b,rt,ws),before,`commercial: who reaches what after session ${k} on ${f.name}`);}
+  for(const [i,f] of fws.entries()){const n=b.devices.find(d=>d.id===f.id)!.net!;assert.equal(n.ospf?.routerId,ospf0[i]?.routerId,`${f.name} OSPF router-id`);assert.ok(n.ospf?.defaultOriginate,`${f.name} still originates the default route (the cores' way out)`);
+   assert.deepEqual(n.users?.map(u=>[u.name,u.privilege]),users0[i]?.map(u=>[u.name,u.privilege]),`${f.name} keeps its admin`);}}
+ /* router-on-a-stick: guests reach only the internet, cameras only the servers, users not VLAN 99 — before and after */
+ {let b=applyAll(pa(tier('small-business','cisco',true)));const rt=createNetRuntime();b=renewAll(b,rt).b;const fw=b.devices.find(d=>flavorOf(d)==='panos')!;const before=probes(b,rt);
+  assert.ok(before.some(x=>/refused/.test(x))&&before.some(x=>/reaches/.test(x)),before.join('\n'));
+  for(const k of [1,2]){b=sess(b,fw.id,rt,['configure','commit','exit']).b;b=renewAll(b,rt).b;assert.deepEqual(probes(b,rt),before,`small-business: who reaches what after session ${k}`);}}
+});
+
+/* ---- 3 · B1 rule: the build plan's PAN-OS lines commit when typed, and store what Apply stores ---- */
+function typedFirewall(b0:Board){let b=b0;const rt=createNetRuntime();const fws=new Set(b.devices.filter(d=>flavorOf(d)==='panos').map(d=>d.id));const refused:string[]=[],undone:string[]=[];
+ for(let i=0;i<400;i++){const st=buildPlan(b).steps.find(s=>!s.done&&s.apply);if(!st)break;
+  if(!fws.has(st.device??'')){b=st.apply!(b);continue;}
+  for(const c of st.cli){const s=sess(b,c.device,rt,c.lines);b=s.b;s.out.forEach((o,k)=>{if(REFUSED.test(o))refused.push(`${st.id} \`${c.lines[k]}\`: ${o.split('\n').filter(x=>/Error|not a valid|failed|Invalid/i.test(x)).slice(0,2).join(' ')}`);});}
+  if(!buildPlan(b).steps.find(x=>x.id===st.id)?.done){undone.push(st.id);b=st.apply!(b);}}
+ return {b,refused,undone};}
+const subView=(d:Device)=>Object.fromEntries(Object.entries(d.net?.ifaces??{}).filter(([,c])=>c.sub).map(([p,c])=>[p,Object.fromEntries(Object.entries(c.sub!).map(([v,s])=>[v,{vlan:s.vlan,ip:s.ip,mask:s.mask}]))]));
+test('B1-3: typing the build plan\'s PAN-OS lines commits every step (sub-interfaces `tag` and `ip` one leaf per line, DHCP on the real interface) and stores what Apply stores',()=>{
+ const b0=pa(tier('small-business','cisco',true));const fwId=b0.devices.find(d=>flavorOf(d)==='panos')!.id;
+ const gw=(()=>{let b=b0;for(let i=0;i<400;i++){const s=buildPlan(b).steps.find(x=>!x.done&&x.apply);if(!s)break;if(s.id.startsWith('build:gw:')&&s.device===fwId)return s;b=s.apply!(b);}return undefined;})()!;
+ const lines=gw.cli.flatMap(c=>c.lines);assert.ok(lines.includes('set network interface ethernet ethernet1/2 layer3 units ethernet1/2.10 tag 10'),lines.join('\n'));assert.ok(lines.includes('set network interface ethernet ethernet1/2 layer3 units ethernet1/2.10 ip 10.1.10.1/24'),lines.join('\n'));
+ const T=typedFirewall(b0);assert.deepEqual(T.refused,[],'no typed PAN-OS line is refused');assert.deepEqual(T.undone,[],'every firewall step is done by its own lines');
+ const A=applyAll(b0);const ft=T.b.devices.find(d=>d.id===fwId)!,fa=A.devices.find(d=>d.id===fwId)!;
+ assert.deepEqual(subView(ft),subView(fa),'sub-interfaces: typed = Apply');assert.deepEqual(poolView(ft),poolView(fa),'DHCP pools: typed = Apply');
+ assert.deepEqual(ft.net?.routes?.map(r=>[r.prefix,r.mask,r.nextHop]),fa.net?.routes?.map(r=>[r.prefix,r.mask,r.nextHop]),'routes');
+ assert.equal(Object.entries(ft.net?.ifaces??{}).find(([,c])=>c.nat==='outside')?.[0],Object.entries(fa.net?.ifaces??{}).find(([,c])=>c.nat==='outside')?.[0],'NAT outside');
+ /* and it behaves the same: guests browse but stay off the LAN, cameras reach only the servers, users stay out of VLAN 99 */
+ const rt=createNetRuntime();const bt=renewAll(T.b,rt),ba=renewAll(A,createNetRuntime());assert.equal(bt.ok,bt.n,'every host leases from the typed firewall');
+ assert.deepEqual(probes(bt.b,rt),probes(ba.b,createNetRuntime()),'who reaches what: typed = Apply');
+});
+
+/* ---- 4 · FortiOS: an edit keeps the DHCP range Apply stored ---- */
+test('B1-4: a FortiOS edit on an Apply-built FortiGate keeps the DHCP range at .21-.254 (it moved to .1, so leases started at .2)',()=>{
+ let b=applyAll(tier('small-business','juniper',true));const rt=createNetRuntime();const fw=b.devices.find(d=>flavorOf(d)==='fortios'&&d.kind==='firewall')!;const want=poolView(fw);assert.ok(want.length>=4&&want.every(p=>/\.21$/.test(p.first??'')),JSON.stringify(want));
+ const shown=sess(b,fw.id,rt,['show system dhcp server']).out[0];assert.match(shown,/set start-ip 10\.1\.10\.21\n\s+set end-ip 10\.1\.10\.254/,shown.slice(0,400));
+ b=sess(b,fw.id,rt,['config system global','set hostname FW-EDGE','end']).b;const f2=b.devices.find(d=>d.id===fw.id)!;assert.equal(f2.name,'FW-EDGE');
+ assert.deepEqual(poolView(f2),want,'the pools after the edit');
+ const pc=b.devices.find(d=>d.kind==='workstation'&&d.net?.host?.mode==='dhcp')!;const r=rt.dhcpRenew(b,pc.id);assert.ok(r.result.ok);assert.match(rt.hostAddress(r.board,pc.id).ip??'',/\.(2[1-9]|[3-9]\d|1\d\d|2[0-4]\d|25[0-4])$/,'the lease is in .21-.254');
+});
+
+/* ---- 5 · FortiOS `get router info bgp summary`: "N BGP AS-PATH entries" counts AS paths ---- */
+test('B1-5: FortiOS `get router info bgp summary` counts the distinct AS paths in the BGP table, not the neighbours',()=>{
+ const rt=newRt();let b=board([dev('firewall','fg','FG1','fortigate-100f'),dev('router','r2','R2','c8300-2n2s-4t2x')]);b=link(b,'fg','port1','r2','Gi0/0/0');
+ const r2=cli(b,'r2',['configure terminal','interface Gi0/0/0','ip address 10.0.0.2 255.255.255.0','no shutdown','interface Loopback1','ip address 172.16.1.1 255.255.255.0','interface Loopback2','ip address 172.16.2.1 255.255.255.0','exit',
+  'router bgp 65002','neighbor 10.0.0.1 remote-as 65001','network 172.16.1.0 mask 255.255.255.0','network 172.16.2.0 mask 255.255.255.0','end'],rt);b=r2.b;assert.deepEqual(r2.errors,[]);
+ const fg=cli(b,'fg',['config system interface','edit "port1"','set ip 10.0.0.1 255.255.255.0','set allowaccess ping','next','end','config router bgp','set as 65001','set router-id 1.1.1.1','config neighbor','edit "10.0.0.2"','set remote-as 65002','next','end','config network','edit 1','set prefix 10.0.0.0 255.255.255.0','next','end','end'],rt);b=fg.b;assert.deepEqual(fg.errors,[]);
+ const o=runLiveCli(b,'fg',initialCli,'get router info bgp summary',rt).output;assert.match(o,/10\.0\.0\.2\s+4\s+65002 .* +2$/m,`R2 is up and sent 2 prefixes:\n${o}`);
+ /* the table holds the local 10.0.0.0/24 (empty path) and R2's two prefixes (path 65002): two AS paths, one neighbour */
+ assert.match(o,/^2 BGP AS-PATH entries$/m,o);assert.match(o,/Total number of neighbors 1/);
+});
+
+/* ---- 6 · citation A295: the FortiOS commands SHOW_EQ lists are what recover() offers, and they run ---- */
+test('B1-6: A295 agrees with the app: recover() offers each FortiOS command SHOW_EQ lists (incl. `get router info bgp summary`), and each runs on a FortiGate',()=>{
+ const fg=board([dev('firewall','x','X1','fortigate-100f',{net:{setupDone:true}} as never)]);const rt=newRt();
+ for(const [ios,fos] of [['show ip interface brief','get system interface physical'],['show ip route','get router info routing-table all'],['show ip arp','get system arp'],['show running-config','show full-configuration'],['show ip bgp summary','get router info bgp summary'],['show ip ospf neighbor','get router info ospf neighbor']]){
+  const r=recover(fg.devices[0],initialCli,ios,runLiveCli(fg,'x',initialCli,ios,rt).output,fg);assert.deepEqual(r?.equivalent?.line,[fos],ios);assert.deepEqual(cli(fg,'x',[fos],rt).errors,[],fos);}
+});
+
