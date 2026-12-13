@@ -3,6 +3,7 @@ import {requestLearnScreen,shouldRunHashTransition} from './motion/navTarget';
 import {initHighlight} from './ui/highlightTokens';
 import './ui/highlight.css';
 import {ProjectStudio} from './ui/studio/ProjectStudio';
+import {ExamCenter} from './ui/ExamCenter';
 import {requestOpen} from './ui/studio/bridge';
 import {StartScreen} from './ui/onboarding/StartScreen';
 import {onboarding,useOnboarding,workspaceShown,setTier} from './ui/onboarding/onboarding';
@@ -116,7 +117,7 @@ function App(){
 }
 
 // v31: the "Guided exercises" tab is the full 36-exercise catalog; #guided stays as the classic uplink lab (deep link)
-const LABS=[['career','Career path'],['world','World'],['network','Network Builder'],['datacenter','Data Center'],['studio','Project Studio'],['exercises','Guided exercises']] as const;
+const LABS=[['career','Career path'],['world','World'],['network','Network Builder'],['datacenter','Data Center'],['studio','Project Studio'],['exams','Exam Center'],['exercises','Guided exercises']] as const;
 type LabPage=(typeof LABS)[number][0]|'guided';
 // v33 (B26): a first visit with no saved work opens the Career path (the beginner's front door); afterwards the app
 // reopens wherever the hash says, else the Network Builder
@@ -131,6 +132,7 @@ function LearnMenu({page,go}:{page:LabPage;go:(p:LabPage)=>void}){
    <button role="menuitem" onClick={()=>{setOpen(false);go('exercises');}}>Guided exercises</button>
    <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'coach',tab:'ask'});go('network');}}>Ask Network Atlas — BGP, Home build &amp; Q&amp;A</button>
    <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'coach',tab:'ccna'});go('network');}}>CCNA 200-301 Study Plan (Labs + Pop Quizzes)</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);go('exams');}}>Certification Exam Center (CCNA &amp; CCNP)</button>
    <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'path'});go('network');}}>Learning path (Day one → Expert)</button>
    <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'drills'});go('network');}}>Skill drills — unlimited repetition</button>
    <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'protolab'});go('network');}}>Protocol Lab — which protocol and why?</button>
@@ -140,7 +142,7 @@ function LearnMenu({page,go}:{page:LabPage;go:(p:LabPage)=>void}){
    <button role="menuitem" onClick={()=>{setOpen(false);location.hash='start';}}>Start screen…</button>
   </div>}</div>;
 }
-function labPage():LabPage{const hash=location.hash.slice(1);if(hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='career'||hash==='network'||hash==='studio')return hash;
+function labPage():LabPage{const hash=location.hash.slice(1);if(hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='career'||hash==='network'||hash==='studio'||hash==='exams')return hash;
  try{const first=!localStorage.getItem(FIRST_KEY)&&!localStorage.getItem('network-atlas-builder-v1');localStorage.setItem(FIRST_KEY,'1');if(first&&!hash)return 'career';}catch{/* private mode */}
  return 'network';}
 /* v40: the start screen greets a first visit (no saved work, no deep link), and #start opens it on demand */
@@ -179,7 +181,13 @@ function Workspace(){
    {page==='guided'&&<div className="guided-lab"><App/></div>}
   </div>
   {page==='studio'&&<ProjectStudio onNavigate={(to,o)=>{requestOpen({...(o?.lab?{lab:o.lab}:{}),...(o?.diagram?{diagram:true}:{}),...(o?.name?{name:o.name}:{})});go(to);}}/>}
-  {page!=='guided'&&page!=='exercises'&&page!=='studio'&&<Builder view={page==='datacenter'?'dc':page==='world'?'world':'network'} career={page==='career'} onNavigate={p=>go(p as LabPage)}/>}
+  {page==='exams'&&<ExamCenter onBack={()=>go('network')} onOpenLab={l=>{
+   if(l.kind==='exercise'){saveExerciseState({id:l.ref,startedAt:Date.now(),fresh:true,open:true});go('network');}
+   else if(l.kind==='protolab'){requestLearnScreen({kind:'protolab',scenario:l.ref});go('network');}
+   else if(l.kind==='drills'){requestLearnScreen({kind:'drills',deck:l.ref});go('network');}
+   else{requestLearnScreen({kind:'path'});go('network');}
+  }}/>}
+  {page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams'&&<Builder view={page==='datacenter'?'dc':page==='world'?'world':'network'} career={page==='career'} onNavigate={p=>go(p as LabPage)}/>}
  </>;
 }
 initHighlight(); /* v49: the saved highlight settings before the first paint */

@@ -269,6 +269,7 @@ export function AskCoach({
      <label className="coach-pop-toggle"><input type="checkbox" checked={popOn} onChange={e=>togglePop(e.target.checked)}/><span>Pop quizzes in labs</span></label>
      <button type="button" className={mock?'':'primary'} onClick={()=>startMock(10)}>{mock?'Restart 10-Q Mock':'Take 10-Q CCNA Mock'}</button>
      <button type="button" onClick={()=>startMock(25)} title="Balanced 25-question CCNA Mini Exam across all 6 domains">25-Q Mini Exam</button>
+     <button type="button" onClick={()=>{location.hash='exams';}} title="Open the dedicated full-screen CCNA & CCNP Exam Center with Tips & Tricks Dissection Coach">Open Exam Center (CCNA &amp; CCNP) ▸</button>
     </div>
    </div>
 
