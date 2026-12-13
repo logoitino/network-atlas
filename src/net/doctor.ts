@@ -2,10 +2,10 @@
    Reads the same topology model as the engine (buildCtx) so findings agree with ping/traffic results. */
 import type {Board,Device,Endpoint,CableType} from '../board.ts';
 import {voiceOf,vlanInDb,stpIsMst,mstInstance,stpPriority} from './topology.ts';
-import {stpPrioritySet,stpCfgLines} from './stpSet.ts';
+import {stpPrioritySet,stpCfgLines,junosVlanName} from './stpSet.ts';
 import {broadcastFrom,topoKey,domainOf,ownerNear,providerOwned,staticOnDownIf,tunnelCfgMatch,lookupRoute,haRoles,fhrpSplits,fhrpVipMismatches,svlState} from './topology.ts';
 import {ipsecOf,wgOf,wgMatch} from './vpn.ts';
-import {faultsOf,catalogEntry,clearFault,detectFor,symptomOf,symptomChecks,hiddenGiveaway} from './faults.ts';
+import {liveFaults,catalogEntry,clearFault,detectFor,symptomOf,symptomChecks,hiddenGiveaway} from './faults.ts';
 import {deviceRole,ROLE_STYLE} from '../roles.ts';
 import {mgmtOf} from './mgmt.ts';
 import {cliAccess} from '../cli/appliance.ts';
@@ -234,7 +234,7 @@ for(const d of board.devices){const p=poeFromPlan(c,d);if(p&&p.used>p.budget)add
    ...(/budget/.test(g.reason)?{fix:{label:`power inline priority high on ${shortName(sw,g.port)}`,apply:edit(sw.id,d=>{(ifc(d,g.port) as {poePriority?:string}).poePriority='high';}),cli:[{device:sw.id,lines:['configure terminal',`interface ${IF(sw,g.port)}`,' power inline priority high','end']}]}}:{})});}
  yield 'injected / observed failure causes';
  // ---------- injected / observed failure causes: symptoms, root cause, fix (catalogue)
- for(const f of faultsOf(board)){if(f.hidden||catalogEntry(f.cause).gone?.(board,f.target))continue;const e=catalogEntry(f.cause),tgt=f.target.device??f.target.cable??f.target.rack??'',cb=f.target.cable?board.cables.find(k=>k.id===f.target.cable):undefined;
+ for(const f of liveFaults(board)){if(f.hidden)continue;const e=catalogEntry(f.cause),tgt=f.target.device??f.target.cable??f.target.rack??'',cb=f.target.cable?board.cables.find(k=>k.id===f.target.cable):undefined;
   const devs=[...(f.target.device?[f.target.device]:[]),...(cb?[cb.a.device,cb.b.device]:[]),...(f.target.rack?board.devices.filter(d=>d.rack===f.target.rack).map(d=>d.id):[])].filter(id=>board.devices.some(d=>d.id===id));
   add({id:`fault:${f.cause}:${tgt}`,severity:e.layer<=1||['stp-loop','dhcp-exhaustion','rogue-dhcp','asymmetric-routing','nat-exhaustion','pfc-storm','bgp-flap','ospf-mtu','mtu-blackhole'].includes(f.cause)?'error':'warning',area:e.layer===0?'power':e.layer===1?'physical':e.layer===2?'l2':e.layer===3?'l3':'services',
    title:e.title,detail:`Symptoms: ${e.symptoms.join('; ')}. Detect with: ${detectFor(board,f).commands.join(' · ')}.`,devices:devs,...(cb?{cable:cb.id}:{}),...(f.target.device&&f.target.port?{port:{device:f.target.device,port:f.target.port}}:{}),learn:e.rootCause,
@@ -293,7 +293,7 @@ for(const d of board.devices){const p=poeFromPlan(c,d);if(p&&p.used>p.budget)add
     learn:dup?'Duplicate Address Detection: before using an address the interface sends a neighbor solicitation for it; an answer means another node owns it, so the address stays unused.':/router-id/.test(x.msg)?'OSPFv3 and EIGRPv6 identify routers by a 32-bit router ID taken from an IPv4 address; an IPv6-only router needs `router-id A.B.C.D` (or `eigrp router-id`).':'Without `ipv6 unicast-routing` a Cisco router neither forwards IPv6 packets nor sends router advertisements, so hosts get no SLAAC prefix or default gateway.'});}}
  yield 'mystery faults';
  // ---------- mystery faults (Failure lab): symptoms + detection only; findings that would name the cause are withheld
- for(const f of faultsOf(board).filter(x=>x.hidden&&!catalogEntry(x.cause).gone?.(board,x.target))){const cb=f.target.cable?board.cables.find(k=>k.id===f.target.cable):undefined;
+ for(const f of liveFaults(board).filter(x=>x.hidden)){const cb=f.target.cable?board.cables.find(k=>k.id===f.target.cable):undefined;
   const ids=new Set([...(f.target.device?[f.target.device]:[]),...(cb?[cb.a.device,cb.b.device]:[]),...(f.target.rack?board.devices.filter(d=>d.rack===f.target.rack).map(d=>d.id):[])]);
   for(const [k,x] of F)if(/^(phys:|l3:dup-ip|design:stp-root|power:|l2:stp-off-loop|l3:static-nh|l3:rib-limit|design:spof|design:oversub)/.test(k)&&(x.devices.some(d=>ids.has(d))||(cb&&x.cable===cb.id)))F.delete(k);
   const e=catalogEntry(f.cause),checks=symptomChecks(board,f);
@@ -302,7 +302,7 @@ for(const d of board.devices){const p=poeFromPlan(c,d);if(p&&p.used>p.budget)add
    learn:'Mystery fault: gather evidence with the detection commands (counters, logs, neighbour and routing tables), form a hypothesis, then reveal the fault to check it.'});}
  {const gw=hiddenGiveaway(board);if(gw)for(const [k,x] of F)if(!k.startsWith('symptom:')&&(gw.test(x.title)||gw.test(x.detail??'')||gw.test(x.learn??'')))F.delete(k);} /* nothing that names a hidden cause */
  const findings=[...F.values()].sort((x,y)=>RANK[y.severity]-RANK[x.severity]||x.id.localeCompare(y.id));
- const hiddenN=faultsOf(board).filter(f=>f.hidden).length;
+ const hiddenN=liveFaults(board).filter(f=>f.hidden).length;
  // an active (hidden) fault is service impact: 10 points on top of its error, and the score never reads as healthy (< 85)
  const score0=Math.max(0,100-findings.reduce((s,f)=>s+W[f.severity],0)-10*hiddenN),score=hiddenN?Math.min(score0,80):score0;
  const n=(sev:Finding['severity'])=>findings.filter(f=>f.severity===sev).length;
@@ -479,6 +479,10 @@ export function stpRootFix(core:Device,vl:number[]){
     build plan's root step does (HANDOFF 8b; before, both were offered the IOS per-VLAN line, which neither OS has) */
  /* UniFi: a Settings step in the UniFi Network app (no CLI to type), storing the switch priority like the build plan's root step */
  if(flavorOf(core)==='unifi')return {label:`Devices › ${core.name} › Settings › Spanning Tree › Priority 24576`,apply:edit(core.id,d=>{const n=netOf_(d);n.stp={...(n.stp??{}),priority:24576};}),device:core.id};
+ /* Junos running VSTP (the dual-ISP Juniper pair): one `vstp vlan` line per VLAN; an RSTP bridge priority does not elect a VSTP VLAN
+    (B3 checker round 1: the fix used to say rstp on a VSTP D-SW1) */
+ if(flavorOf(core)==='junos'&&Object.keys(core.net?.stpVlan??{}).length){const ls=vl.map(v=>`set protocols vstp vlan ${junosVlanName(core,v)} bridge-priority 24k`);
+  return {label:`${ls.join(' › ')} on ${core.name}`,apply:edit(core.id,d=>{const n=netOf_(d);n.stpVlan={...(n.stpVlan??{}),...Object.fromEntries(vl.map(v=>[String(v),24576]))};}),cli:[{device:core.id,lines:['configure',...ls,'commit and-quit']}]};}
  if(flavorOf(core)==='fortios'||flavorOf(core)==='junos'){const fos=flavorOf(core)==='fortios';
   const lines=fos?['config switch stp instance',' edit "0"','  set priority 24576',' next','end']:['configure','set protocols rstp bridge-priority 24k','commit and-quit'];
   return {label:`${fos?'config switch stp instance › edit "0" › set priority 24576':'set protocols rstp bridge-priority 24k'} on ${core.name}`,apply:edit(core.id,d=>{const n=netOf_(d);n.stp={...(n.stp??{}),priority:24576,...(fos?{}:{mode:'rapid-pvst' as const})};}),cli:[{device:core.id,lines}]};} /* junos.ts stores the mode with the priority */
@@ -492,19 +496,39 @@ function stpDesign(board:Board,c:Ctx,add:Add){
  const nb=new Map<string,number>(),hh=new Set<string>();
  for(const l of c.links){if(!l.up)continue;for(const [x,y] of [[l.a,l.b],[l.b,l.a]] as const){if(!l.stack&&y.dev.kind==='switch')nb.set(x.dev.id,(nb.get(x.dev.id)??0)+1);if(isHostDev(y.dev))hh.add(x.dev.id);}}
  const swNbrs=(d:Device)=>nb.get(d.id)??0,hasHosts=(d:Device)=>hh.has(d.id);
- const core=[...sws].sort((x,y)=>swNbrs(y)-swNbrs(x)||Number(hasHosts(x))-Number(hasHosts(y))||x.name.localeCompare(y.name))[0];
- /* only VLANs the core itself runs spanning tree in: a routed spine (the GB300 pod) carries none, so it cannot be their root (B3) */
- const inStp=(d:Device,v:number)=>c.stpRes.ports.some(p=>p.device===d.id&&p.vlan===v);
- const bad=Object.entries(c.stpRes.rootBridge).map(([vs,root])=>({v:Number(vs),r:at(board,root)})).filter(x=>x.r&&x.r.id!==core.id&&hasHosts(x.r)&&swNbrs(core)>swNbrs(x.r)&&inStp(core,x.v));
- if(bad.length){const vl=bad.map(x=>x.v),names=[...new Set(bad.map(x=>x.r!.name))],pr=(d:Device,v:number)=>stpPriority(d,v).prio;
-  /* B3: say why it won. A root with a lower priority than the core won on priority, not MAC; one at 24576 or below also beats (or ties)
-     the fix's 24576, so the fix first removes its priority line (the stp-root-access drill: priority 0 on A-SW1) */
-  const low=bad.filter(x=>pr(x.r!,x.v)<pr(core,x.v)),beat=[...new Set(bad.filter(x=>pr(x.r!,x.v)<=24576).map(x=>x.r!))],cf=stpRootFix(core,vl);
-  const undos=beat.flatMap(d=>{const r=stpPrioritySet(d,undefined);return r?[{d,r}]:[];});
-  add({id:`design:stp-root:${core.id}`,severity:'tip',area:'design',title:`STP root for VLAN ${vl.join(', ')} is ${[...new Set(bad.map(x=>ROLE_STYLE[deviceRole(x.r!,board)]?.label.toLowerCase()??'switch'))].join('/')} ${names.join(', ')}`,
-   detail:low.length?`${[...new Set(low.map(x=>`${x.r!.name} has bridge priority ${pr(x.r!,x.v)}`))].join(', ')}, below ${core.name}'s ${pr(core,low[0].v)}: the lowest bridge ID wins, so traffic between access switches may detour through ${names.join(', ')}. ${core.name} is better connected.`
-    :`Every candidate has the same priority, so the root was elected by lowest MAC, and traffic between access switches may detour through ${names.join(', ')}. ${core.name} is better connected.`,
-   devices:[...new Set(bad.map(x=>x.r!.id)),core.id],learn:`Pin the root bridge on the core/distribution switch with a lower priority (e.g. 24576)${undos.length?', after removing the lower priority from the access switch':''}.`,
+ /* B3 checker round 1: judge each VLAN's root against a switch in that VLAN's own tree (the switches the root reaches over links that
+    run STP for the VLAN), preferring the VLAN's gateway (an SVI with an address), then the best connected. Before, one board-wide
+    "core" was used: a DC leaf (VLAN 10's gateway) was "detouring" against MGMT-SW-1, which is not in VLAN 10's tree at all. */
+ const rows=new Set(c.stpRes.ports.map(p=>`${p.device}|${p.port}|${p.vlan}`));
+ const treeOf=(v:number,root:string)=>{const adj=new Map<string,string[]>();for(const l of c.links){if(!l.up||l.stack||!rows.has(`${l.a.dev.id}|${l.a.port}|${v}`)||!rows.has(`${l.b.dev.id}|${l.b.port}|${v}`))continue;
+  for(const [x,y] of [[l.a.dev.id,l.b.dev.id],[l.b.dev.id,l.a.dev.id]])adj.set(x,[...(adj.get(x)??[]),y]);}
+  const seen=new Set([root]),q=[root];while(q.length){const x=q.shift()!;for(const y of adj.get(x)??[])if(!seen.has(y)){seen.add(y);q.push(y);}}return [...seen];};
+ /* the VLAN's gateway: a routing switch with an address on it and either an FHRP group or several routed VLANs; an access switch's
+    one management SVI (VLAN 99, often with a static default and routing on) is not a gateway */
+ const gw=(d:Device,v:number)=>{const n=d.net,x=n?.svis?.[String(v)];return !!(n?.ipRouting&&x?.ip&&(Object.keys(x.standby??{}).length||Object.values(n.svis??{}).filter(y=>y.ip).length>1));},pr=(d:Device,v:number)=>stpPriority(d,v).prio;
+ /* Which roots to flag (the right teaching for each case):
+    - a root below the root value the fix sets (24576), e.g. the drill's priority 0: someone pinned an access switch under every
+      design, so the fix takes that line back first, then pins the gateway;
+    - a root between 24576 and the gateway's priority (an access switch at 28672, the gateway at the default): 24576 on the gateway
+      beats it, nothing to take back;
+    - a root that ties the gateway at the default 32768: nobody chose it, the lower MAC did, so pin the gateway;
+    - a root at exactly 24576 (the fix's own value: it would only tie), or tied with the gateway on a priority someone set: a design
+      choice (a leaf pair, the OOB switch); the Doctor does not undo one design to make way for another. */
+ const bad:{v:number;r:Device;core:Device;low:boolean;under:boolean}[]=[];
+ for(const [vs,rootId] of Object.entries(c.stpRes.rootBridge)){const v=Number(vs),r=at(board,rootId);if(!r||!hasHosts(r)||gw(r,v))continue;
+  const tree=treeOf(v,r.id).map(id=>at(board,id)).filter((d):d is Device=>!!d&&d.kind==='switch'&&deviceOnline(d));
+  const core=[...tree].sort((x,y)=>Number(gw(y,v))-Number(gw(x,v))||swNbrs(y)-swNbrs(x)||Number(hasHosts(x))-Number(hasHosts(y))||x.name.localeCompare(y.name))[0];
+  if(!core||core.id===r.id||!(gw(core,v)||swNbrs(core)>swNbrs(r)))continue;
+  const rp=pr(r,v),cp=pr(core,v);if(rp<24576||(rp>24576&&rp<cp))bad.push({v,r,core,low:true,under:rp<24576});else if(rp===cp&&rp===32768)bad.push({v,r,core,low:false,under:false});}
+ for(const core of [...new Map(bad.map(x=>[x.core.id,x.core])).values()]){const mine=bad.filter(x=>x.core.id===core.id),vl=mine.map(x=>x.v),names=[...new Set(mine.map(x=>x.r.name))];
+  /* only a priority strictly below the fix's 24576 is taken back: the drill's 0, never a designed 24576 / 28672 */
+  const cf=stpRootFix(core,vl),undos=[...new Map(mine.filter(x=>x.under).map(x=>[x.r.id,x.r])).values()].flatMap(d=>{const r=stpPrioritySet(d,undefined);return r?[{d,r}]:[];});
+  const lows=mine.filter(x=>x.low),ties=mine.filter(x=>!x.low),why=gw(core,mine[0].v)?`${core.name} is the VLAN's gateway.`:`${core.name} is better connected.`;
+  add({id:`design:stp-root:${core.id}`,severity:'tip',area:'design',title:`STP root for VLAN ${vl.join(', ')} is ${[...new Set(mine.map(x=>ROLE_STYLE[deviceRole(x.r,board)]?.label.toLowerCase()??'switch'))].join('/')} ${names.join(', ')}`,
+   detail:[...(lows.length?[`${[...new Set(lows.map(x=>`${x.r.name} has bridge priority ${pr(x.r,x.v)}`))].join(', ')}, below ${core.name}'s ${pr(core,lows[0].v)}: the lowest bridge ID wins.`]:[]),
+    ...(ties.length?[`${[...new Set(ties.map(x=>x.r.name))].join(', ')} and ${core.name} tie at priority 32768, so the lower MAC won.`]:[]),
+    `Traffic between access switches may detour through ${names.join(', ')}. ${why}`].join(' '),
+   devices:[...new Set(mine.map(x=>x.r.id)),core.id],learn:`Pin the root bridge on the gateway / distribution switch with a lower priority (e.g. 24576)${undos.length?', after removing the lower priority from the access switch':''}.`,
    fix:undos.length?{label:`${undos.map(u=>`${u.r.lines.map(l=>l.trim()).join(' › ')} on ${u.d.name}`).join(', ')}, then ${cf.label}`,
     apply:(b:Board)=>cf.apply({...b,devices:b.devices.map(d=>{const u=undos.find(x=>x.d.id===d.id);return u?{...d,net:stpPrioritySet(d,undefined)!.net}:d;})}),
     cli:[...undos.filter(u=>!u.r.gui).map(u=>({device:u.d.id,lines:stpCfgLines(u.d,u.r.lines)})),...('cli' in cf?cf.cli:[])],...('device' in cf&&cf.device?{device:cf.device}:{})}:cf});}

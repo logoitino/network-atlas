@@ -9,7 +9,7 @@
    (spaced repetition); XP, levels, streaks and badges keep people coming back. Pure: the UI calls these functions. */
 import type {Board,Device} from '../board.ts';
 import {planScenario,type ScenarioId} from '../planner/index.ts';
-import {injectFault,clearFault,faultsOf,catalogEntry,detectFor,FAULT_CATALOG,type Cause} from '../net/faults.ts';
+import {injectFault,clearFault,faultsOf,liveFaults,catalogEntry,detectFor,FAULT_CATALOG,type Cause} from '../net/faults.ts';
 import {diagnoseGoal,type Goal} from '../net/diagnose.ts';
 import {createNetRuntime} from '../net/engine.ts';
 import {commandsFor,verifyFor} from '../cli/intents.ts';
@@ -241,7 +241,7 @@ export function checkSolved(t:Ticket,b:Board,s:Session,faultIds:Record<string,st
  for(const g of t.goals){try{const d=diagnoseGoal(b,rt,g);if(!d.ok)remaining.push({goal:d.label,why:d.faults[0]?.title??d.summary});}catch(e){remaining.push({goal:JSON.stringify(g),why:(e as Error).message});}}
  if(t.expect){try{const x=t.expect.check(b);if(!x.ok)remaining.push({goal:t.expect.label,why:x.why});}catch(e){remaining.push({goal:t.expect.label,why:(e as Error).message});}}
  for(const f of protoIds(b,t,true))if(!(s.protoBase??[]).includes(f.id))remaining.push({goal:areaLabel[f.area],why:f.title});
- const live=new Set(faultsOf(b).map(f=>f.id));const hardware=t.faults.filter((f):f is CatalogFault=>f.kind==='catalog'&&live.has(faultIds[f.id]??'')).map(f=>catalogEntry(f.cause).title);
+ const live=new Set(liveFaults(b).map(f=>f.id)); /* a config fault undone by hand counts as fixed (B3) */const hardware=t.faults.filter((f):f is CatalogFault=>f.kind==='catalog'&&live.has(faultIds[f.id]??'')).map(f=>catalogEntry(f.cause).title);
  const fixed=t.faults.filter(f=>f.kind==='catalog'?!live.has(faultIds[f.id]??''):remaining.length===0).map(f=>f.id);
  const solved=!remaining.length&&!hardware.length;
  return {session:{...s,fixed,...(solved&&!s.fixedAt?{fixedAt:now}:{})},check:{solved,remaining,hardware}};

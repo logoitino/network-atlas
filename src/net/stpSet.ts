@@ -7,7 +7,7 @@
    EOS MSTP → `spanning-tree mst 0 priority P` (mst.priority['0']); AOS-CX MSTP → `spanning-tree priority P/4096` (stp.priority);
    AOS-CX rpvst → `spanning-tree vlan <its VLANs> priority P/4096` (stpVlan); Junos → `set protocols rstp bridge-priority Pk`
    (stp.priority + mode); FortiSwitchOS → instance 0 `set priority P`; UniFi → its Settings step (stp.priority). */
-import type {Device} from '../board.ts';
+import type {Board,Device} from '../board.ts';
 import type {NetConfig} from './types.ts';
 import {flavorOf} from '../cli/common.ts';
 import {stpIsMst,stpPriority} from './topology.ts';
@@ -21,15 +21,27 @@ const usable=(d:Device)=>{if(flavorOf(d)!=='nxos')return ALL;const res=specFor(d
 const cxVlans=(d:Device)=>[...new Set([1,...Object.keys(d.net?.vlans??{}).map(Number)])].sort((a,z)=>a-z);
 /** The form for `prio` (a multiple of 4096, 0-61440), or the `no` form when undefined; undefined for a switch with no modelled CLI
     priority (FBOSS runs no spanning tree, NVOS switch trays and Cumulus here store none). */
-export function stpPrioritySet(d:Device,prio:number|undefined):StpSet|undefined{
+/** Junos: does this board's design run VSTP (per-VLAN priorities on a Junos switch, the dual-ISP Juniper distribution pair)? Then a
+    priority belongs in VSTP: an RSTP bridge priority does not take part in a VSTP VLAN's election (checker round 1) */
+export const junosVstp=(b:Board)=>b.devices.some(x=>x.kind==='switch'&&flavorOf(x)==='junos'&&Object.keys(x.net?.stpVlan??{}).length>0);
+/** Junos VLAN names as junos.ts prints them in `set protocols vstp vlan <name>`: VLAN 1 is the factory `default` */
+export const junosVlanName=(d:Device,v:number)=>d.net?.vlans?.[String(v)]??(v===1?'default':`vlan${v}`);
+/* Junos writes 0 as `0` (it takes 0 or 4k…60k), every other priority in k */
+const jk=(p:number)=>p===0?'0':`${p/1024}k`;
+export function stpPrioritySet(d:Device,prio:number|undefined,o:{vstp?:boolean}={}):StpSet|undefined{
  const f=String(flavorOf(d)),n:NetConfig=structuredClone(d.net??{}),P=prio;
  const perVlan=(vs:number[],v:number|undefined)=>{const m={...(n.stpVlan??{})};for(const x of vs)if(v===undefined)delete m[String(x)];else m[String(x)]=v;n.stpVlan=m;};
  const swPrio=(v:number|undefined,extra:Partial<NonNullable<NetConfig['stp']>>={})=>{const s={...(n.stp??{}),...extra};if(v===undefined)delete s.priority;else s.priority=v;n.stp=s;};
- if(f==='ios'||f==='nxos'||(f==='eos'&&!stpIsMst(d))){const k=f==='eos'?'vlan-id':'vlan';perVlan(usable(d),P);return {net:n,lines:[P===undefined?`no spanning-tree ${k} 1-4094 priority`:`spanning-tree ${k} 1-4094 priority ${P}`]};}
- if(f==='eos'){const pr={...(n.mst?.priority??{})};if(P===undefined)delete pr['0'];else pr['0']=P;n.mst={instances:{},...(n.mst??{}),priority:pr};return {net:n,lines:[P===undefined?'no spanning-tree mst 0 priority':`spanning-tree mst 0 priority ${P}`]};}
+ /* MST bridges (EOS default; IOS / NX-OS after `spanning-tree mode mst`) elect on MST 0: a per-VLAN priority does nothing there */
+ if((f==='ios'||f==='nxos')&&!stpIsMst(d)||(f==='eos'&&!stpIsMst(d))){const k=f==='eos'?'vlan-id':'vlan';perVlan(usable(d),P);return {net:n,lines:[P===undefined?`no spanning-tree ${k} 1-4094 priority`:`spanning-tree ${k} 1-4094 priority ${P}`]};}
+ if(f==='eos'||f==='ios'||f==='nxos'){const pr={...(n.mst?.priority??{})};if(P===undefined)delete pr['0'];else pr['0']=P;n.mst={instances:{},...(n.mst??{}),priority:pr};return {net:n,lines:[P===undefined?'no spanning-tree mst 0 priority':`spanning-tree mst 0 priority ${P}`]};}
  if(f==='aruba'){if(stpIsMst(d)){swPrio(P);return {net:n,lines:[P===undefined?'no spanning-tree priority':`spanning-tree priority ${P/4096}`]};}
   const vs=cxVlans(d);perVlan(vs,P);return {net:n,lines:[P===undefined?`no spanning-tree vlan ${vs.join(',')} priority`:`spanning-tree vlan ${vs.join(',')} priority ${P/4096}`]};}
- if(f==='junos'){swPrio(P,P===undefined?{}:{mode:'rapid-pvst'});return {net:n,lines:[P===undefined?'delete protocols rstp bridge-priority':`set protocols rstp bridge-priority ${P/1024}k`]};} /* junos.ts stores the mode with the priority */
+ if(f==='junos'){
+  /* a switch already running VSTP, or one in a VSTP design: one `vstp vlan` line per VLAN it has (junos.ts stores stpVlan) */
+  if(o.vstp??Object.keys(d.net?.stpVlan??{}).length>0){const vs=[...new Set([1,...Object.keys(d.net?.vlans??{}).map(Number),...Object.keys(d.net?.stpVlan??{}).map(Number)])].sort((a,z)=>a-z);perVlan(vs,P);
+   return {net:n,lines:vs.map(v=>P===undefined?`delete protocols vstp vlan ${junosVlanName(d,v)} bridge-priority`:`set protocols vstp vlan ${junosVlanName(d,v)} bridge-priority ${jk(P)}`)};}
+  swPrio(P,P===undefined?{}:{mode:'rapid-pvst'});return {net:n,lines:[P===undefined?'delete protocols rstp bridge-priority':`set protocols rstp bridge-priority ${jk(P)}`]};} /* junos.ts stores the mode with the priority */
  if(f==='fortios'&&d.kind==='switch'){swPrio(P);return {net:n,lines:['config switch stp instance',' edit "0"',P===undefined?'  unset priority':`  set priority ${P}`,' next','end']};}
  if(f==='unifi'){swPrio(P);return {net:n,lines:[`Devices › ${d.name} › Settings › Spanning Tree › Priority ${P??32768}`],gui:true};}
  return undefined;}
@@ -42,4 +54,4 @@ export const hasStpPriority=(d:Device)=>{const f=String(flavorOf(d));return d.ki
     Config tab shows, so a hidden value from an old save is visible rather than a blank 32768. */
 export function stpShown(d:Device):{prio:number;configured:boolean;scope:string}{const p=stpPriority(d,1),f=String(flavorOf(d));
  return {prio:p.prio,configured:p.prio!==32768||(p.mst?d.net?.mst?.priority?.['0']!==undefined||d.net?.stp?.priority!==undefined:d.net?.stpVlan?.['1']!==undefined||d.net?.stp?.priority!==undefined),
-  scope:p.mst?(f==='aruba'?'MSTP: the CIST (every VLAN not mapped to an instance)':'MSTP: MST instance 0 (every VLAN not mapped to an instance)'):f==='junos'?'RSTP: the whole switch':'Rapid PVST+: every VLAN'};}
+  scope:p.mst?(f==='aruba'?'MSTP: the CIST (every VLAN not mapped to an instance)':'MSTP: MST instance 0 (every VLAN not mapped to an instance)'):f==='junos'?(Object.keys(d.net?.stpVlan??{}).length?'VSTP: every VLAN':'RSTP: the whole switch'):'Rapid PVST+: every VLAN'};}

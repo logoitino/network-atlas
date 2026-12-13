@@ -728,7 +728,8 @@ export function bulkPortIntents(ports:string[],o:{description?:string;mode?:'acc
 /** The Config tab echoes what each form did as IOS lines (Packet Tracer style). On other platforms, re-express those lines through
     the intents so the learner sees THIS device's syntax; lines with no catalogued equivalent are reported, never shown as IOS. */
 export function fromIosLines(d:Device,ios:string[]):{lines:string[];untranslated:string[]}{const fam=familyOf(d);
- if(fam==='ios-sw'||fam==='ios-rt')return {lines:ios,untranslated:[]};
+ /* the Config tab's bridge priority line on an IOS switch in MST mode is `spanning-tree mst 0 priority` (net/stpSet.ts; B3 round 1) */
+ if(fam==='ios-sw'||fam==='ios-rt')return {lines:ios.flatMap(l=>{const m=l.match(/^(no )?spanning-tree vlan 1-4094 priority(?: (\d+))?$/);const r=m&&!m[1]===!!m[2]?stpPrioritySet(d,m[2]?Number(m[2]):undefined):undefined;return r?r.lines:[l];}),untranslated:[]};
  const items:{intent:Intent;params:IntentParams}[]=[];const untranslated:string[]=[],stpBody:string[]=[],stpGui:string[]=[];let ifn:string|undefined,vlanCtx:number|undefined,ospf=false;
  const mask2len=(m:string)=>m.split('.').reduce((a,x)=>a+Number(x).toString(2).replace(/0/g,'').length,0);
  for(const raw of ios){const l=raw.trim();let m:RegExpMatchArray|null;

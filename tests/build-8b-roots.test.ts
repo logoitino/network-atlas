@@ -92,7 +92,9 @@ test('build plan reproduces the planned roots both ways on the data-centre tier 
   if(inferDesign(b).mode==='none')continue; /* no generic build plan for this board (e.g. full-build on Arista): nothing to compare */
   b=built(b);
   for(const d of planned.devices.filter(x=>x.kind==='switch')){const x=b.devices.find(y=>y.id===d.id);if(!x||KNOWN[lab]?.includes(d.name))continue;
-   const pv=new Set(Object.keys(d.net?.vlans??{}));const vl=[1,...Object.keys(x.net?.vlans??{}).filter(v=>lab.startsWith('data-center')||pv.has(v)).map(Number)];
+   /* B3 round 1: on the DC tier a switch whose plan has its own VLAN numbers (MGMT-SW-1: the plan's OOB VLAN 999, the build's VLAN 10)
+      is compared like a scenario switch: before, a hidden switch-wide priority made VLAN 10 "planned 24576" on a switch with no VLAN 10 */
+   const pv=new Set(Object.keys(d.net?.vlans??{}));const vl=[1,...Object.keys(x.net?.vlans??{}).filter(v=>(lab.startsWith('data-center')&&(!pv.size||pv.has('10')))||pv.has(v)).map(Number)];
    for(const v of vl){const want=stpPriority(d,v).prio,got=stpPriority(x,v).prio;if(want!==got){bad.push(`${lab} ${d.name} VLAN ${v}: planned ${want}, built ${got}`);break;}}}}
  assert.deepEqual(bad,[]);
 });

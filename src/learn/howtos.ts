@@ -20,7 +20,7 @@ import {runHostCommand} from '../hostShell.ts';
 import {fhrpName} from '../planner/kit.ts';
 import {verifyFor,familyOf,commandsFor} from '../cli/intents.ts';
 import {stpPriority} from '../net/topology.ts';
-import {stpPrioritySet} from '../net/stpSet.ts';
+import {stpPrioritySet,junosVstp} from '../net/stpSet.ts';
 import {pathOf as lpPath} from './protocolLab.ts';
 import type {WhyTopic} from './why.ts';
 import {fromBuildSteps,phaseTitle,type GuideStep,type HowTo,type GuideMode,type GuideTarget} from './howto.ts';
@@ -240,7 +240,7 @@ export function buildHowTo(id:ScenarioId,mode:GuideMode='simple',o:{vendor?:HowT
 /* B3: the drill's fault is a priority 0 line on the access switch, which no root priority on D-SW1 can beat, so the fix first takes that
    line back in the access switch's own syntax (net/stpSet.ts, the line the Doctor's fault card types), then pins the root */
 function stpRootFix(b:Board,fix:string):string{const d1=named(b,'D-SW1'),a1=named(b,'A-SW1'),plain='make D-SW1 the root bridge for VLANs 10–40 (and D-SW2 the backup root).';if(!d1)return fix;const fam=familyOf(d1);
- const u=a1&&stpPrioritySet(a1,undefined),first=`${u&&!u.gui?u.lines.map(l=>l.trim()).join(' › '):'Remove the lower priority'} on the access switch that took the root, then `;
+ const u=a1&&stpPrioritySet(a1,undefined,{vstp:junosVstp(b)||undefined}),first=`${u&&!u.gui?u.lines.map(l=>l.trim()).join(' › '):'Remove the lower priority'} on the access switch that took the root, then `;
  if(fam==='ios-sw')return first+'spanning-tree vlan 10-40 root primary on D-SW1, secondary on D-SW2.';if(fam!=='eos'&&fam!=='aoscx')return first+plain;
  const r=commandsFor(d1,'stp-root',{vlan:10},{wrap:false}),line=r.kind==='cli'?r.body.find(l=>/ priority \d+$/.test(l)):undefined;if(!line)return first+plain;
  const p1=line.replace(/ (vlan(?:-id)?) 10 /,' $1 10,20,30,40 '),p2=p1.replace(/ priority (\d+)$/,(_m,p:string)=>` priority ${+p+(+p>15?4096:1)}`); /* backup root = one step (4096) above the root: 24576 → 28672, AOS-CX 6 → 7 */

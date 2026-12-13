@@ -300,7 +300,12 @@ export function stpRoot(k:Kit,id:string,prio:number,vlans:number[]){const n=k.ne
  if(flavorOf(k.d(id))==='aruba'){n.stp={priority:prio};return;}
  /* FortiSwitch and UniFi set one bridge priority for the switch (FortiSwitchOS MST instance 0; the UniFi switch setting), as the build plan types it */
  if(['fortios','unifi'].includes(flavorOf(k.d(id)))){n.stp={priority:prio};return;}
- n.stp={priority:prio};n.stpVlan=Object.fromEntries([1,...vlans].map(v=>[String(v),prio]));}
+ /* B3 checker round 1: store what the taught line stores (checker B1 rule). IOS / NX-OS `spanning-tree vlan … priority` stores the
+    VLANs only: the extra switch-wide priority was hidden, so clearing the line still elected 24576. Junos types RSTP
+    (`set protocols rstp bridge-priority 24k`, as the build plan does), which stores the priority with its mode, not VSTP too. */
+ const f=flavorOf(k.d(id));if(f==='junos'){n.stp={priority:prio,mode:'rapid-pvst'};return;}
+ const pv=Object.fromEntries([1,...vlans].map(v=>[String(v),prio]));if(f==='ios'||f==='nxos'){n.stpVlan=pv;return;}
+ n.stp={priority:prio};n.stpVlan=pv;}
 export function planSmall(req:PlanRequest):Draft{
  const k=new Kit(),dr=draft(k),m=campusModels(req),d=demand(req);
  let access=m.access,cap=m.accessPorts;

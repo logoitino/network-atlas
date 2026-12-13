@@ -29,7 +29,7 @@ export {osiView,type OsiLayer} from './osi.ts';
 import {limitsOf} from './limits.ts';
 import {ipsecOf,wgOf,ipsecMatch,wgMatch,localIpOf,espOverhead,policyMatches,inPrefixList} from './vpn.ts';
 import type {IpsecTunnel,WgIface,HaCfg} from './types.ts';
-import {faultOn,faultsOf,catalogEntry,injectFault,clearFault,detectFor,symptomOf,symptomLogs,setFaultHidden,FAULT_CATALOG,type Cause,type FaultTarget} from './faults.ts';
+import {faultOn,faultsOf,liveFaults,catalogEntry,injectFault,clearFault,detectFor,symptomOf,symptomLogs,setFaultHidden,FAULT_CATALOG,type Cause,type FaultTarget} from './faults.ts';
 import {aiJob,type AiJobOpts,type AiJobResult} from './ai.ts';
 import {performanceReport,type PerfReport} from './perf.ts';
 import {simulateTraffic,type Flow,type TrafficResult} from './traffic.ts';
@@ -1087,7 +1087,7 @@ export function createNetRuntime():NetRuntimeX{
    return {iface:p.name,publicKey:pk2,...(p.outerDst&&!p.reason?{endpoint:`${p.outerDst}:${p.port}`}:{}),...(!p.reason?{latestHandshakeS:Math.max(1,Math.round((clock-(st?.up??clock))/1000))%120}:{}),...(p.reason?{reason:p.reason}:{}),rx:st?.bDec??0,tx:st?.bEnc??0};});},
   inject:(b:Board,f:{cause:Cause;target:FaultTarget;hidden?:boolean})=>{const r=injectFault(b,f.cause,f.target);return f.hidden?setFaultHidden(r,faultsOf(r).at(-1)!.id,true):r;},
   clear:(b:Board,which?:string|{cause:Cause;target?:FaultTarget})=>clearFault(b,which),
-  faults:(b:Board)=>faultsOf(b).map(f=>({id:f.id,cause:f.cause,target:f.target,hidden:!!f.hidden,title:f.hidden?'Mystery fault':catalogEntry(f.cause).title,symptom:symptomOf(b,f),detect:detectFor(b,f)})),
+  faults:(b:Board)=>liveFaults(b).map(f=>({id:f.id,cause:f.cause,target:f.target,hidden:!!f.hidden,title:f.hidden?'Mystery fault':catalogEntry(f.cause).title,symptom:symptomOf(b,f),detect:detectFor(b,f)})),
   reveal:(b:Board,id:string,hidden=false)=>setFaultHidden(b,id,hidden),
   counters:(b:Board,id:string,port?:string)=>{const c=ctxOf(b);const ph=c.phys.filter(x=>(x.device===id||x.peer===id)&&(!port||x.port===port||c.b.cables.find(k=>k.id===x.cable&&((k.a.device===id&&k.a.port===port)||(k.b.device===id&&k.b.port===port)))));
    const crc=ph.reduce((t,x)=>t+(x.crcPerMin??0),0),late=ph.some(x=>x.kind==='duplex'&&x.device===id)?240:0,flaps=ph.filter(x=>x.kind==='flap').length*12;

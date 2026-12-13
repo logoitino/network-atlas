@@ -10,7 +10,7 @@ import {tunnelFor} from './traffic.ts';
 const hostIp=(b:Board,id:string)=>{const d=b.devices.find(x=>x.id===id);return d?.net?.host?.ip??d?.net?.lease?.ip??(isIpLike(id)?id:undefined);};const isIpLike=(s:string)=>/^\d+\.\d+\.\d+\.\d+$/.test(s);
 import {SPECS} from '../specs/data.ts';
 import type {DeviceSpec} from '../specs/types.ts';
-import {faultOn,faultsOf,symptomOf} from './faults.ts';
+import {faultOn,faultsOf,liveFaults,symptomOf} from './faults.ts';
 import {limitsOf} from './limits.ts';
 import {applyQos,type QosCounter} from './qos.ts';
 
@@ -65,7 +65,7 @@ export function performanceReport(b:Board,flows0?:Flow[]):PerfReport{
   const mb=devs.find(d=>faultOn(b,'microburst',d.id));if(mb){const busy=r.path.some(h=>h.cable&&(tr.links[h.cable]?.util??0)>0.3);if(busy){loss+=1.5;jit+=3;if(f.proto==='tcp')thr*=0.7;factor='buffer (microbursts)';detail=`${mb.name} tail-drops microbursts (shallow buffer) even though average utilisation is moderate`;sugg.unshift('Deep-buffer switch for incast-heavy tiers, ECN/QoS buffer tuning, more uplinks.');}}
   if(factor==='none'){factor='link speed';detail='no constraint below the offered rate';}
   // a hidden (mystery) fault on this path: report what is observed, never the cause or its remedy
-  {const hf=faultsOf(b).find(x=>x.hidden&&(devs.some(d=>d.id===x.target.device)||r.path.some(h=>h.cable===x.target.cable)));
+  {const hf=liveFaults(b).find(x=>x.hidden&&(devs.some(d=>d.id===x.target.device)||r.path.some(h=>h.cable===x.target.cable)));
    if(hf&&['buffer (microbursts)','PMTUD black hole','NAT/firewall sessions','Wi-Fi airtime','link errors'].includes(factor)){factor='under investigation';detail=symptomOf(b,hf);sugg.length=0;sugg.push('Gather evidence: interface counters, logs and a traceroute along this path.');}}
   const routers=r.hops,arps=routers+1,cold=routers>0?(f.proto==='tcp'?1000:0)+rtt*(f.proto==='tcp'?1.5:1):rtt*0.5+0.5;
   return {...base,coldStart:{arps,droppedAtRouters:routers,firstPacketMs:r3(cold)},throughputMbps:r3(Math.max(0,thr)),latencyMs:r3(lat),rttMs:r3(rtt),jitterMs:r3(jit),lossPct:r3(Math.min(100,loss)),limit:{factor,detail},suggestions:[...new Set(sugg)]};});

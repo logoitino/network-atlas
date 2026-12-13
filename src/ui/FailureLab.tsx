@@ -1,6 +1,6 @@
 import {useMemo,useState} from 'react';
 import type {Board} from '../board';
-import {FAULT_CATALOG,faultTargets,pickMystery,faultsOf,injectFault,clearFault,catalogEntry,detectFor,type Cause,type FaultTarget,type CatalogEntry} from '../net/faults';
+import {FAULT_CATALOG,faultTargets,pickMystery,faultsOf,liveFaults,injectFault,clearFault,catalogEntry,detectFor,type Cause,type FaultTarget,type CatalogEntry} from '../net/faults';
 
 const LAYER:Record<number,string>={0:'Facility / power',1:'L1 physical',2:'L2 switching',3:'L3 routing',4:'L4 transport',7:'L7 services'};
 
@@ -10,7 +10,7 @@ const targetsFor=(b:Board,e:CatalogEntry)=>faultTargets(b,e.cause);
 /** Failure lab: break the network on purpose (29 real causes), see the symptoms, find it with the right commands, fix it. "Mystery" mode hides which fault was injected. */
 export function FailureLab({board,onChange,onFocus,onClose}:{board:Board;onChange:(b:Board,msg:string)=>void;onFocus:(deviceId:string)=>void;onClose:()=>void}){
  const [cause,setCause]=useState<Cause>(FAULT_CATALOG[0].cause),[ti,setTi]=useState(0),[mystery,setMystery]=useState<string|null>(null),[reveal,setReveal]=useState(false),[guess,setGuess]=useState<Cause|''>('');
- const entry=catalogEntry(cause),targets=useMemo(()=>targetsFor(board,entry),[board,entry]),active=faultsOf(board);
+ const entry=catalogEntry(cause),targets=useMemo(()=>targetsFor(board,entry),[board,entry]),active=liveFaults(board); /* B3: a fault the learner undid by hand is no longer listed */
  const groups=useMemo(()=>{const m=new Map<number,CatalogEntry[]>();FAULT_CATALOG.forEach(e=>{const a=m.get(e.layer)??[];a.push(e);m.set(e.layer,a);});return [...m.entries()].sort((a,b)=>(a[0]||9)-(b[0]||9));},[]);
  const focusOf=(t:FaultTarget)=>t.device??(t.cable?board.cables.find(c=>c.id===t.cable)?.a.device:undefined);
  function inject(c:Cause,t:FaultTarget,hidden=false){let nb=injectFault(board,c,t);let f=faultsOf(nb).at(-1);if(hidden&&f){const nf=faultsOf(nb).map(x=>x.id===f!.id?{...x,hidden:true}:x);nb={...nb,netFaults:nf} as Board;f=nf.at(-1);}onChange(nb,hidden?'Something just broke. Use ping, the CLI and the Health tab to find it.':`Injected: ${catalogEntry(c).title}`);if(hidden&&f){setMystery(f.id);setReveal(false);setGuess('');}}

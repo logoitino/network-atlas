@@ -32,7 +32,9 @@ const stpOf=(d:Device)=>{const n:Any=d.net??{},e=(o:Any)=>o&&Object.keys(o).leng
 const BAD=/Invalid input|syntax error|error:|Unknown command|Command fail|Incomplete/i;
 const rootsOf=(b:Board)=>(createNetRuntime() as Any).stp(b).rootBridge as Record<string,string>;
 const OSES:[string,Device][]=[['IOS',sw('c9300-48p')],['NX-OS',sw('nexus-9336c-fx2')],['EOS MSTP',sw('arista-7050cx3-32s')],['EOS rapid-pvst',sw('arista-7050cx3-32s',{setupDone:true,stp:{mode:'rapid-pvst'}})],
- ['AOS-CX MSTP',sw('cx-6300m')],['AOS-CX rpvst',sw('cx-6300m',{setupDone:true,stp:{mode:'rapid-pvst'},vlans:{'10':'DATA','20':'VOICE'}})],['Junos',sw('ex4300-48p')],['FortiSwitch',sw('fs-148f-poe')]];
+ ['AOS-CX MSTP',sw('cx-6300m')],['AOS-CX rpvst',sw('cx-6300m',{setupDone:true,stp:{mode:'rapid-pvst'},vlans:{'10':'DATA','20':'VOICE'}})],['Junos',sw('ex4300-48p')],['FortiSwitch',sw('fs-148f-poe')],
+ /* checker round 1: IOS / NX-OS in MST mode elect on MST 0 (a per-VLAN priority does nothing there); a Junos switch already running VSTP keeps VSTP */
+ ['IOS MST',sw('c9300-48p',{setupDone:true,stp:{mode:'mst'}})],['NX-OS MST',sw('nexus-9336c-fx2',{setupDone:true,stp:{mode:'mst'}})],['Junos VSTP',sw('ex4300-48p',{setupDone:true,vlans:{'10':'DATA'},stpVlan:{'10':28672}})]];
 
 test('item 1: the Config tab bridge priority stores what its typed line stores on every OS, shows the priority the switch uses, and clears like the `no` form',async()=>{
  const {stpPrioritySet,stpShown,hasStpPriority}=await import('../src/net/stpSet.ts');
@@ -62,7 +64,7 @@ test('item 2: after `spanning-tree mode rapid-pvst` + `vlan-id … priority` on 
 test('item 3: the stp-root-access fault is a line in the access switch\'s running-config; the Doctor says why it won, and the taught fixes make D-SW1 root again',()=>{
  for(const v of [undefined,'arista','juniper','aruba']){const V=v??'cisco',b=planScenario('dual-isp-campus' as never,v?{vendor:v} as Any:{}).board,rt=createNetRuntime() as Any;
   const bi:Board=rt.inject(b,{cause:'stp-root-access',target:{device:'a-sw1'}}),a=bi.devices.find(x=>x.id==='a-sw1')!;
-  assert.match(currentConfig(a),/^\s*spanning-tree (vlan \S+ |mst 0 )?priority 0$|bridge-priority 0k/m,`${V}: the fault is visible in A-SW1's running-config`);
+  assert.match(currentConfig(a),/^\s*spanning-tree (vlan \S+ |mst 0 )?priority 0$|bridge-priority 0$/m,`${V}: the fault is visible in A-SW1's running-config`);
   assert.equal(a.net?.stp?.priority===0&&!['junos','aruba','fortios','unifi'].includes(flavorOf(a)),false,`${V}: no hidden switch-wide priority on a per-VLAN OS`);
   const all=(b:Board,id:string)=>['10','20','30','40','99'].every(v=>rootsOf(b)[v]===id); /* the VLANs A-SW1's trunks carry (VLAN 1 is not allowed on them) */
   assert.ok(all(bi,'a-sw1'),`${V}: A-SW1 is root`);
@@ -120,4 +122,56 @@ test('item 7: AOS-CX gateways above IOS / NX-OS access switches build Rapid PVST
  const d1=b.devices.find(x=>x.id==='d-sw1')!;assert.equal(stpIsMst(d1),false,'D-SW1 runs rpvst');assert.ok(Object.values(rootsOf(b)).every(r=>r==='d-sw1'),JSON.stringify(rootsOf(b)));
  const ar=planNetwork({...defaultRequest('commercial'),vendor:'aruba'} as never,{unconfigured:true}).board;
  const ls=buildPlan(ar).steps.filter(s=>/^build:l2:/.test(s.id)).flatMap(s=>s.cli?.[0]?.lines??[]);assert.ok(ls.includes('spanning-tree priority 6')&&!ls.includes('spanning-tree mode rpvst'),'all AOS-CX: MSTP, the CIST priority');
+});
+
+/* ---- checker round 1 (NO-GO on d024e0c): each test failed on d024e0c ---- */
+const built=(b:Board)=>{for(let i=0;i<600;i++){const st=buildPlan(b).steps.find(s=>!s.done&&s.apply);if(!st)break;b=st.apply!(b);}return b;};
+const stpF=(b:Board)=>diagnose(b).findings.filter(f=>f.id.startsWith('design:stp-root:'));
+test('round 1 #1/#3/#6: the Doctor judges each VLAN against a switch in that VLAN\'s own tree (its gateway first), leaves designed roots alone, and names a tie as a tie',()=>{
+ for(const v of ['cisco','arista','juniper','aruba']){const b=built(planNetwork({...defaultRequest('data-center'),vendor:v} as never,{unconfigured:true}).board);
+  assert.deepEqual(stpF(b).map(f=>f.title),[],`DC ${v}: LEAF-03, VLAN 10's gateway and designed root, is not "detouring" against MGMT-SW-1, which is not in VLAN 10's tree`);}
+ for(const v of ['cisco','arista']){let b=planNetwork({...defaultRequest('enterprise'),vendor:v} as never).board; /* every priority cleared: the roots fall to MACs */
+  b={...b,devices:b.devices.map(d=>d.kind==='switch'&&d.net?{...d,net:{...d.net,stpVlan:{},stp:{...(d.net.stp??{}),priority:undefined},...(d.net.mst?{mst:{...d.net.mst,priority:{}}}:{})}}:d)} as Board;
+  const roots=rootsOf(b),acc=Object.entries(roots).filter(([vl,r])=>+vl>1&&/ACC/.test(b.devices.find(d=>d.id===r)!.name));assert.ok(acc.length,`${v}: an access switch won some VLAN by MAC`);
+  const fs=stpF(b);assert.ok(acc.every(([vl])=>fs.some(f=>new RegExp(`VLAN [\\d, ]*\\b${vl}\\b`).test(f.title))),`${v}: every access-switch root is reported (${fs.map(f=>f.title).join(' | ')})`);
+  for(const f of fs){assert.match(f.detail,/ tie at priority 32768, so the lower MAC won/,f.detail);let nb=f.fix!.apply!(b);assert.ok(!stpF(nb).some(x=>x.id===f.id),`${v}: the fix settles ${f.title}`);}}
+ /* two designed roots at 24576 (an access switch pinned like the gateway): a design choice, not a fault: nothing strips either */
+ const b=planScenario('dual-isp-campus' as never,{}).board,t={...b,devices:b.devices.map(d=>d.id==='a-sw1'?{...d,net:{...d.net,stpVlan:Object.fromEntries([1,10,20,30,40,99].map(x=>[String(x),24576]))}}:d)} as Board;
+ assert.ok(!stpF(t).some(f=>/A-SW1/.test(f.fix?.label??'')&&/no spanning-tree/.test(f.fix?.label??'')),'a 24576 root is never removed to make way for a 24576 fix');
+ /* every one-click root fix on every plan leaves no root finding behind */
+ for(const tier of ['commercial','enterprise','data-center'])for(const v of ['cisco','juniper','aruba','arista']){const pb=planNetwork({...defaultRequest(tier as never),vendor:v} as never).board;
+  for(const f of stpF(pb))assert.deepEqual(stpF(f.fix!.apply!(pb)).map(x=>x.title),[],`${tier}/${v}: ${f.fix!.label}`);}
+});
+test('round 1 #2: IOS in MST mode: the drill and the field use `spanning-tree mst 0 priority`',()=>{
+ let b=planScenario('dual-isp-campus' as never,{}).board;
+ b={...b,devices:b.devices.map(d=>d.kind==='switch'?{...d,net:{...d.net,stpVlan:{},stp:{...(d.net?.stp??{}),mode:'mst'},mst:{instances:{},priority:d.id==='d-sw1'?{'0':24576}:d.id==='d-sw2'?{'0':28672}:{}}}}:d)} as Board;
+ const bi:Board=(createNetRuntime() as Any).inject(b,{cause:'stp-root-access',target:{device:'a-sw1'}});
+ assert.match(currentConfig(bi.devices.find(x=>x.id==='a-sw1')!),/^spanning-tree mst 0 priority 0$/m);assert.ok(Object.values(rootsOf(bi)).includes('a-sw1'),'the fault makes A-SW1 root');
+ const f=stpF(bi)[0];assert.ok(f&&/no spanning-tree mst 0 priority on A-SW1/.test(f.fix!.label),f?.fix?.label);assert.ok(!Object.values(rootsOf(f.fix!.apply!(bi))).includes('a-sw1'));
+});
+test('round 1 #4: Juniper dual-ISP (VSTP): the drill, the engine and the Doctor speak VSTP; an RSTP priority does not win a VSTP VLAN',()=>{
+ const b=planScenario('dual-isp-campus' as never,{vendor:'juniper'} as Any).board,rt=createNetRuntime() as Any,bi:Board=rt.inject(b,{cause:'stp-root-access',target:{device:'a-sw1'}});
+ const cfg=currentConfig(bi.devices.find(x=>x.id==='a-sw1')!);assert.match(cfg,/^set protocols vstp vlan \S+ bridge-priority 0$/m);assert.doesNotMatch(cfg,/rstp bridge-priority/);
+ const f=stpF(bi)[0];assert.ok(f,'finding');assert.doesNotMatch(f.fix!.label,/rstp/,f.fix!.label);assert.match(f.fix!.label,/set protocols vstp vlan \S+ bridge-priority 24k on D-SW1/);
+ const r=type(b,'a-sw1',['configure','set protocols rstp bridge-priority 0','commit','exit']);assert.deepEqual(r.out.filter(o=>BAD.test(o)),[]);
+ assert.ok(['10','20','30','40','99'].every(v=>rootsOf(r.b)[v]==='d-sw1'),`an RSTP priority 0 on A-SW1 does not take VSTP VLANs from D-SW1: ${JSON.stringify(rootsOf(r.b))}`);
+ /* Junos takes `bridge-priority 0`, not `0k` (#9) */
+ assert.match(currentConfig(r.d),/^set protocols rstp bridge-priority 0$/m);
+});
+test('round 1 #5: the campus planner stores a root as its typed line does: per-VLAN only on IOS / NX-OS, RSTP only on Junos',async()=>{
+ const {stpPrioritySet}=await import('../src/net/stpSet.ts');
+ for(const t of ['commercial','enterprise'])for(const v of ['cisco','juniper']){const b=planNetwork({...defaultRequest(t as never),vendor:v} as never).board;
+  for(const d of b.devices.filter(x=>x.kind==='switch'&&stpPriority(x,1).prio<32768)){const f=flavorOf(d);
+   if(f==='ios'||f==='nxos'){assert.equal(d.net?.stp?.priority,undefined,`${t}/${v} ${d.name}: no hidden priority`);assert.equal(stpPriority({...d,net:stpPrioritySet(d,undefined)!.net},10).prio,32768,`${d.name}: clearing the field un-roots it`);}
+   if(f==='junos')assert.deepEqual(Object.keys(d.net?.stpVlan??{}),[],`${t}/${v} ${d.name}: RSTP, as the build types it, not VSTP too`);}}
+});
+test('round 1 #7/#8/IOS: an undone fault leaves the Failure lab list; STP-off VLANs get their own card; IOS refuses EOS `vlan-id`',async()=>{
+ const {liveFaults}=await import('../src/net/faults.ts') as Any;
+ const b=planScenario('dual-isp-campus' as never,{}).board,rt=createNetRuntime() as Any,bi:Board=rt.inject(b,{cause:'stp-root-access',target:{device:'a-sw1'}});
+ const u=type(bi,'a-sw1',['configure terminal','no spanning-tree vlan 1-4094 priority','end']).b;assert.equal(liveFaults(bi).length,1);assert.equal(liveFaults(u).length,0,'undone by hand: not live');
+ assert.equal(rt.faults(u).length,0,'the runtime (Failure lab, detect panel) no longer lists it');
+ const n=sw('nexus-9336c-fx2'),nb:Board={...blank(),devices:[n]},c=explainChange(nb,type(nb,n.id,wrap(n,['no spanning-tree vlan 1-10'])).b)!;
+ assert.match(`${c.title} ${c.what}`,/off|without spanning tree/i);assert.doesNotMatch(c.what,/Bridge priority/);
+ assert.equal(typed(sw('c9300-48p'),['spanning-tree vlan-id 10 priority 4096']).out.filter(o=>BAD.test(o)).length,1,'IOS has no `vlan-id` form');
+ assert.equal(typed(sw('arista-7050cx3-32s',{setupDone:true,stp:{mode:'rapid-pvst'}}),['spanning-tree vlan-id 10 priority 4096']).out.filter(o=>BAD.test(o)).length,0,'EOS does');
 });

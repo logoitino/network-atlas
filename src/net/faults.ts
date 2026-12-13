@@ -7,7 +7,7 @@ import {portDisplayName} from '../portNames.ts';
 import {flavorOf,cliName} from '../cli/common.ts';
 import {realPortName} from '../references.ts';
 import {psuBays} from '../hardware.ts';
-import {stpPrioritySet,stpCfgLines} from './stpSet.ts';
+import {stpPrioritySet,stpCfgLines,junosVstp} from './stpSet.ts';
 import {stpPriority} from './topology.ts';
 
 export type FaultTarget={device?:string;port?:string;cable?:string;rack?:string};
@@ -71,7 +71,7 @@ export const FAULT_CATALOG:CatalogEntry[]=[
   fix:'Remove the priority line from the access switch (IOS: no spanning-tree vlan 1-4094 priority), then pin root primary/secondary on the core/distribution pair; root guard on the access uplinks stops it happening again.',
   /* B3: injected as the line someone typed (stpSet: what that line stores in this OS), so it shows in the running-config and the
      learner can find and remove it; before, a hidden switch-wide priority 0 that no fix could beat or see */
-  log:(n)=>`%SPANTREE-2-ROOTGUARD_BLOCK/SPANTREE-6-ROOTCHANGE: new root ${n}`,inject:(b,t,M)=>{const d=M.dev(t.device!);const r=stpPrioritySet(d,0);if(r){d.net=r.net;return;}d.net??={} as NonNullable<Device['net']>;d.net.stp={...(d.net.stp??{}),priority:0} as never;},
+  log:(n)=>`%SPANTREE-2-ROOTGUARD_BLOCK/SPANTREE-6-ROOTCHANGE: new root ${n}`,inject:(b,t,M)=>{const d=M.dev(t.device!);const r=stpPrioritySet(d,0,{vstp:junosVstp(b)||undefined}) /* a VSTP design gets VSTP lines (checker round 1) */;if(r){d.net=r.net;return;}d.net??={} as NonNullable<Device['net']>;d.net.stp={...(d.net.stp??{}),priority:0} as never;},
   undo:(b,t)=>{const d=b.devices.find(x=>x.id===t.device),r=d&&stpPrioritySet(d,undefined);if(!d||!r)return undefined;return {label:`${r.lines.map(l=>l.trim()).join(' › ')} on ${d.name}`,cli:r.gui?[]:[{device:d.id,lines:stpCfgLines(d,r.lines)}]};},
   gone:(b,t)=>{const d=b.devices.find(x=>x.id===t.device);return !d||![1,...Object.keys(d.net?.vlans??{}).map(Number)].some(v=>stpPriority(d,v).prio===0);}},
  {cause:'unidirectional',layer:1,title:'Unidirectional link (one fibre strand broken)',needs:'cable',symptoms:['one end shows up/up, the other down — or both up but traffic one way','spanning tree may unblock the port → loop'],
@@ -199,6 +199,9 @@ export const catalogEntry=(c:Cause)=>FAULT_CATALOG.find(x=>x.cause===c)!;
 // ------------------------------------------------------------------ injection state on the board
 export const faultsOf=(b:Board):ActiveFault[]=>((b as {netFaults?:ActiveFault[]}).netFaults)??[];
 /** Is `cause` active on this device / cable (target matches any of the given ids)? */
+/** The faults still in effect: a configuration fault the learner has undone by hand (`gone`) is over, even before anyone presses
+    "Fix it" (B3 checker round 1: the Failure lab, the runtime's fault list, the Doctor and the path report all read this). */
+export const liveFaults=(b:Board):ActiveFault[]=>faultsOf(b).filter(f=>!catalogEntry(f.cause)?.gone?.(b,f.target));
 export function faultOn(b:Board,cause:Cause,...ids:(string|undefined)[]):boolean{return faultsOf(b).some(f=>f.cause===cause&&ids.some(id=>id&&(f.target.device===id||f.target.cable===id||f.target.rack===id)));}
 export function injectFault(b:Board,cause:Cause,target:FaultTarget):Board{
  const e=catalogEntry(cause);if(!e)throw new Error(`unknown fault cause ${cause}`);
@@ -366,8 +369,8 @@ export const GIVEAWAY:Record<Cause,RegExp>={
  'asymmetric-routing':/asymmetric|state table|stateful|session (missing|not found)/i,'nat-exhaustion':/\bNAT\b|\bPAT\b|translation|port pool/i,'ospf-mtu':/\bMTU\b|EXSTART|database description/i,'bgp-flap':/\bBGP\b|flap|keepalive|hold.timer/i,
  'ecmp-polarization':/ECMP|polari[sz]|hash/i,'microburst':/microburst|burst|buffer/i,'pfc-storm':/\bPFC\b|pause|RoCE|watchdog|lossless/i,'wifi-interference':/interference|co-channel|channel|noise|airtime/i,
  'dns-misconfig':/\bDNS\b|name server|resolver/i,'ntp-drift':/\bNTP\b|clock|time ?source/i,'poe-overload':/\bPoE\b|power budget|inline power/i,'thermal':/thermal|temperature|inlet|overheat|°C/i,'psu-loss':/\bPSU\b|power supply/i,'feed-loss':/\bfeed\b|\bPDU\b|breaker/i};
-export function hiddenGiveaway(b:Board):RegExp|undefined{const hs=faultsOf(b).filter(f=>f.hidden);if(!hs.length)return;return new RegExp(hs.map(f=>GIVEAWAY[f.cause].source).join('|'),'i');}
+export function hiddenGiveaway(b:Board):RegExp|undefined{const hs=liveFaults(b).filter(f=>f.hidden);if(!hs.length)return;return new RegExp(hs.map(f=>GIVEAWAY[f.cause].source).join('|'),'i');}
 /** Active faults that touch none of the given devices / cables (e.g. "1 fault elsewhere on the board" beside a path verdict). */
 export function faultsOffPath(b:Board,deviceIds:Iterable<string>,cableIds:Iterable<string>):number{const ds=new Set(deviceIds),cs=new Set(cableIds);
- return faultsOf(b).filter(f=>{const t=f.target;if(t.cable&&cs.has(t.cable))return false;if(t.device&&ds.has(t.device))return false;if(t.cable){const c=b.cables.find(x=>x.id===t.cable);if(c&&(ds.has(c.a.device)&&ds.has(c.b.device)))return false;}
+ return liveFaults(b).filter(f=>{const t=f.target;if(t.cable&&cs.has(t.cable))return false;if(t.device&&ds.has(t.device))return false;if(t.cable){const c=b.cables.find(x=>x.id===t.cable);if(c&&(ds.has(c.a.device)&&ds.has(c.b.device)))return false;}
   if(t.rack&&b.devices.some(d=>d.rack===t.rack&&ds.has(d.id)))return false;if(f.cause==='stp-loop'||f.cause==='rogue-dhcp')return ![...ds].some(id=>b.devices.find(d=>d.id===id)?.kind==='switch');return true;}).length;}

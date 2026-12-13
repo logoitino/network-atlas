@@ -608,7 +608,10 @@ function buildStp(b:Board,links:Link[]):{stp:Map<string,StpState>;res:StpResult;
  for(const v of vlans){
   const regions=new Set(sws.filter(stpIsMst).map(mstRegion));
   /* several MST regions: the VLAN follows the IST/CST at the boundary; sys-id-ext = MST instance (MST) or VLAN (PVST) */
-  const bid=(br:Bridge):[number,string]=>{const p=stpPriority(br.rep,v,regions.size>1?0:undefined);return [p.prio+p.inst,br.mac];};
+  /* Junos: a switch running only RSTP takes no part in a VSTP VLAN's election (its RSTP BPDUs belong to the CST), so where some Junos
+     switch runs VSTP for v, a Junos switch with no VSTP priority for v bids the default, not its RSTP bridge priority (B3 checker round 1) */
+  const vstpV=sws.some(s=>cliFlavor(s)==='junos'&&s.net?.stpVlan?.[String(v)]!==undefined);
+  const bid=(br:Bridge):[number,string]=>{const p=stpPriority(br.rep,v,regions.size>1?0:undefined);const rstpOnly=vstpV&&cliFlavor(br.rep)==='junos'&&br.rep.net?.stpVlan?.[String(v)]===undefined;return [(rstpOnly?32768:p.prio)+p.inst,br.mac];};
   const cmp=(x:(number|string)[],y:(number|string)[])=>{for(let i=0;i<x.length;i++){if(x[i]<y[i])return -1;if(x[i]>y[i])return 1;}return 0;};
   type E={l:Link;a:Ep;bb:Ep;A:Bridge;B:Bridge;cost:number};
   const edges:E[]=[];
