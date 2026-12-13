@@ -200,3 +200,11 @@ test('round 2 #2/#3: an access switch at 24576 under an identifiable gateway is 
  assert.ok(Object.values(rootsOf(si)).includes('acc-2'));const f3=stpF(si)[0];assert.ok(f3,'router-on-a-stick: the daisy-chained ACC-2 at priority 0 is flagged against ACC-1, the uplink to the firewall');
  assert.match(f3.detail,/ACC-1/);assert.ok(!Object.values(rootsOf(f3.fix!.apply!(si))).includes('acc-2'),f3.fix!.label);
 });
+/* checker round 3 (lead): a hand-typed Junos RSTP priority in a VSTP design gets a card that says it does not elect the VSTP VLANs */
+test('round 3: moments card — Junos RSTP priority in a VSTP design names the VLANs it does not elect',()=>{
+ const b=planScenario('dual-isp-campus' as never,{vendor:'juniper'} as Any).board,a=b.devices.find(x=>x.id==='a-sw1')!;
+ /* the state the typed line stores (typing it on a planner board also re-stores remote access, which combines the card) */
+ const z={...a,net:{...a.net,stp:{...(a.net as Any).stp,priority:0,mode:'rapid-pvst'}}} as Device,c=explainChange(b,{...b,devices:b.devices.map(x=>x.id===a.id?z:x)} as Board)!;
+ assert.match(c.what,/Bridge priority 0\. It applies only outside VSTP: VLAN [\d,-]+ runs? VSTP, where A-SW1 keeps 32768/);
+ const p=sw('ex4300-48p'),pb:Board={...blank(),devices:[p]},p2={...p,net:{...p.net,stp:{priority:4096,mode:'rapid-pvst'}}} as Device;assert.equal(explainChange(pb,{...pb,devices:[p2]})!.what,'Bridge priority 4096.','no VSTP anywhere: no note');
+});

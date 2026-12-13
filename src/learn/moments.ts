@@ -6,7 +6,7 @@ import {realPortName} from '../references.ts';
 import type {NetConfig} from '../net/types.ts';
 import {psuFeeds,isPdu,pduFeed,servicePort} from '../service.ts';
 import {flavorOf} from '../cli/common.ts';
-import {stpIsMst,mstInstance} from '../net/topology.ts';
+import {stpIsMst,mstInstance,junosVstpVlan} from '../net/topology.ts';
 import {stpModeOf} from '../net/stpMode.ts';
 import {compressVlans} from '../cli/show.ts';
 
@@ -203,7 +203,9 @@ function deviceCard(before:Board,after:Board,a:Device|undefined,z:Device|undefin
    what:[...(off.length?[`VLAN ${compressVlans(off)} now run${off.length>1?'':'s'} without spanning tree on ${name}.`]:[]),...(on.length?[`VLAN ${compressVlans(on)} run${on.length>1?'':'s'} spanning tree again.`]:[])].join(' '),
    why:off.length?'Without spanning tree, any redundant link in those VLANs is a loop: one broadcast circles forever and becomes a storm.':'Spanning tree blocks the redundant links in those VLANs again, so a looped topology stays loop-free.',
    layer:2,concept:'STP prevents Layer 2 loops (broadcast storms).',tryNext:'Run show spanning-tree',topics:['stp']}));}
- else if(A.stp?.priority!==Z.stp?.priority||!eq(A.stpVlan,Z.stpVlan))push(card({title:`Spanning-tree priority on ${name}`,what:(()=>{const ch=[...new Set([...Object.keys(A.stpVlan??{}),...Object.keys(Z.stpVlan??{})])].filter(v=>A.stpVlan?.[v]!==Z.stpVlan?.[v]).sort((x,y)=>+x-+y); /* per-VLAN priority: name the VLANs that changed, not the switch-wide default (engine-protocols-1) */return eq(A.stp,Z.stp)&&ch.length?vText(Z.stpVlan,ch)+'.':`Bridge priority ${Z.stp?.priority??32768}.`;})(),why:'The lowest bridge priority becomes root; all paths are built towards it and redundant links are blocked.',layer:2,concept:'STP prevents Layer 2 loops (broadcast storms).',tryNext:'Run show spanning-tree',topics:['stp']}));
+ else if(A.stp?.priority!==Z.stp?.priority||!eq(A.stpVlan,Z.stpVlan))push(card({title:`Spanning-tree priority on ${name}`,what:(()=>{const ch=[...new Set([...Object.keys(A.stpVlan??{}),...Object.keys(Z.stpVlan??{})])].filter(v=>A.stpVlan?.[v]!==Z.stpVlan?.[v]).sort((x,y)=>+x-+y); /* per-VLAN priority: name the VLANs that changed, not the switch-wide default (engine-protocols-1) *//* a Junos RSTP priority in a VSTP design (some Junos switch runs VSTP in these VLANs) does not elect them: say so (B3 checker r3) */
+  const vs=eq(A.stp,Z.stp)?[]:flavorOf(z)==='junos'?[...new Set([...after.devices.flatMap(x=>Object.keys(x.net?.stpVlan??{}))])].map(Number).filter(v=>z.net?.stpVlan?.[String(v)]===undefined&&junosVstpVlan(after,v)).sort((x,y)=>x-y):[];
+  return eq(A.stp,Z.stp)&&ch.length?vText(Z.stpVlan,ch)+'.':`Bridge priority ${Z.stp?.priority??32768}.`+(vs.length?` It applies only outside VSTP: VLAN ${compressVlans(vs)} run${vs.length>1?'':'s'} VSTP, where ${name} keeps 32768 until you set protocols vstp vlan <name> bridge-priority.`:'');})(),why:'The lowest bridge priority becomes root; all paths are built towards it and redundant links are blocked.',layer:2,concept:'STP prevents Layer 2 loops (broadcast storms).',tryNext:'Run show spanning-tree',topics:['stp']}));
  // hosts (Layer 3)
  if(!eq(A.host,Z.host)||!eq(A.lease,Z.lease)){const h=Z.host,l=Z.lease;
   if(l&&!eq(A.lease,l))push(card({title:`${name} got a DHCP lease`,what:`${l.ip} ${l.mask}, gateway ${l.gateway??'-'} from ${l.server}.`,why:'DHCP (Discover, Offer, Request, Ack) gives hosts an address, mask, gateway and DNS automatically.',layer:7,tryNext:l.gateway?`Ping ${l.gateway} from ${name}`:undefined,topics:['dhcp']}));

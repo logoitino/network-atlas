@@ -129,7 +129,7 @@ function suggestionsForRaw(b:Board,opts:{tier?:NetworkTier}={}):PlannerSuggestio
  const l2=switches.filter(s=>!isFabricSwitch(s));
  /* pinned = some VLAN it carries elects with a non-default priority, by the engine's rule (stpPriority): an MST priority counts,
     a per-VLAN priority on an MST bridge (EOS default, `spanning-tree mode mst`) does not (checker N6) */
- const pinned=(s:Device)=>{const n=s.net;return [...new Set([1,...Object.keys(n?.vlans??{}),...Object.keys(n?.stpVlan??{}),...Object.values(n?.mst?.instances??{}).flat()].map(Number))].some(v=>stpPriority(s,v).prio!==32768);};
+ const pinned=(s:Device)=>{const n=s.net;return [...new Set([1,...Object.keys(n?.vlans??{}),...Object.keys(n?.stpVlan??{}),...Object.values(n?.mst?.instances??{}).flat()].map(Number))].some(v=>stpPriority(s,v,undefined,b).prio!==32768);};
  if(l2.length>=3&&!l2.some(pinned))add({id:'stp-root',tier,title:'Spanning-tree root is left to chance',detail:'With default priorities the switch with the lowest MAC becomes root — often an old access switch. Set priority 24576 on the core/distribution switch (and 28672 on its partner: what `root primary` / `root secondary` set) so traffic takes the intended paths.'});
  const routers=devs.filter(d=>d.kind==='router'||d.kind==='firewall'||(d.kind==='switch'&&d.net?.ipRouting));
  if(routers.length>=3&&!routers.some(d=>d.net?.ospf||d.net?.bgp))add({id:'no-igp',tier,title:`${routers.length} routing devices with no dynamic routing`,detail:'Static routes do not scale and do not reroute around failures. Run OSPF (area 0, loopback router IDs, /31 point-to-point links) between L3 devices.'});
