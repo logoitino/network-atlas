@@ -107,7 +107,8 @@ const ensureVlan=(n:NetExt,v:number)=>{const x=n as NetExt&{vlansRemoved?:number
 const needFeature=(c:Ctx,feat:string,pos=0)=>c.f==='nxos'&&!(extOf(c.d).features??[]).includes(feat)?caret(prompt(c.d,c.s),pos,'% Invalid command at \'^\' marker.'):'';
 /* IOS holds `ip dhcp excluded-address` globally; Apply and the planners store a pool's own exclusions on the pool ('x.1-x.20'). The
    running-config prints those as global lines, and the first typed exclusion edit folds them into the global list, so the edit
-   (which rebuilds every pool's list from the global one) keeps them (B6-1) */
+   (which rebuilds every pool's list from the global one) keeps them (B6-1); so does every pool sub-mode edit (checker round 1). Folding is
+   done before each edit, not inside syncExcluded: after a `no ip dhcp excluded-address` the pools still hold the run being removed */
 function poolOwnExcl(n:NetExt):{lo:string;hi:string}[]{const g=exclRuns(n.dhcpExcluded);const out:[number,number][]=[];
  for(const [a0,z] of exclRuns((n.dhcpPools??[]).flatMap(p=>p.excluded??[]))){let a=a0;for(const [x,y] of g){if(y<a||x>z)continue;if(x>a)out.push([a,x-1]);a=Math.max(a,y+1);}if(a<=z)out.push([a,z]);}
  return out.map(([a,z])=>({lo:n2ip(a),hi:n2ip(z)}));}
@@ -479,7 +480,7 @@ rtrG.add('default-information originate',c=>osp(c,o=>{o.defaultOriginate=true;})
  .add('no auto-cost reference-bandwidth',c=>osp(c,o=>{delete (o as {refBw?:number}).refBw;}))
  .add('log-adjacency-changes',c=>osp(c,o=>{(o as {logAdj?:string}).logAdj='on';})).add('log-adjacency-changes detail',c=>osp(c,o=>{(o as {logAdj?:string}).logAdj='detail';})).add('no log-adjacency-changes',c=>osp(c,o=>{(o as {logAdj?:string}).logAdj='off';}));
 const dhcpG=g();dhcpG.add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
-const pool=(c:Ctx,fn:(p:NonNullable<NetExt['dhcpPools']>[number])=>string|void)=>edit(c,n=>{const p=n.dhcpPools?.find(x=>x.name===c.s.pool);if(!p)return '% Pool removed';const r=fn(p);syncExcluded(n);return r;});
+const pool=(c:Ctx,fn:(p:NonNullable<NetExt['dhcpPools']>[number])=>string|void)=>edit(c,n=>{const p=n.dhcpPools?.find(x=>x.name===c.s.pool);if(!p)return '% Pool removed';foldExcluded(n);const r=fn(p);syncExcluded(n);return r;}); /* fold before the edit: syncExcluded rebuilds every pool's list from the global one (checker round 1) */
 dhcpG.add('network <A.B.C.D> <MASK>',(c,a)=>isMask(a[1])?pool(c,p=>{p.network=netOf(a[0],a[1]);p.mask=a[1];}):ok('% Invalid mask'));
 dhcpG.add('network <A.B.C.D> <SLASH>',(c,a)=>pool(c,p=>{p.mask=len(Number(a[1].slice(1)));p.network=netOf(a[0],p.mask);}));
 dhcpG.add('network <CIDR>',(c,a)=>{const [ip,l]=a[0].split('/');return pool(c,p=>{p.mask=len(Number(l));p.network=netOf(ip,p.mask);});});

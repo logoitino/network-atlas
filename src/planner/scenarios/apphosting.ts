@@ -55,7 +55,9 @@ export function planAppHosting(req:PlanRequest):Draft{
 
  // the ISP routes the published /30 to the active firewall: a VIP outside the circuit subnet needs a route to it
  for(const pub of PUBLIC)addRoute(k,isp,pub,'255.255.255.255','198.51.100.2');
- /* …and to EDGE-FW-2 as a floating route, used once EDGE-FW-1's circuit drops: the published addresses follow the unit that is active (B6-2) */
+ /* …and to EDGE-FW-2 as a floating route, used once EDGE-FW-1 fails (its links drop): the published addresses follow the unit that is active
+    (B6-2). A circuit that drops while EDGE-FW-1 runs does not fail over: no monitored port is set, and a monitored WAN would not help
+    here, because the leaves route to each unit's own address and would keep sending traffic to the demoted unit (checker round 1) */
  for(const pub of PUBLIC)addRoute(k,isp,pub,'255.255.255.255','198.51.100.10',{ad:250});
  // ---- leaf pair: the server fabric, with the tier SVIs
  const leaves=[1,2].map(n=>{

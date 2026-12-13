@@ -92,7 +92,7 @@ export function writePtServices(net:NetConfig|undefined,port='FastEthernet0'):{n
  return {nodes,dropped};
 }
 /** PT's pool start address: the first address our pool hands out (after any excluded range). */
-function startOf(p:DhcpPool):string{return p.excluded?.length?poolSpan(p)?.first??p.network:p.network;} /* any stored shape: PT's own `net prev(start)`, Apply's runs ('x.1-x.20'), single addresses (B6-1) */
+function startOf(p:DhcpPool):string{return poolSpan(p)?.first??p.network;} /* the first usable address, whatever the exclusions' shape (PT's own `net prev(start)`, Apply's runs, single addresses) and with none (checker round 1: was the network address) */
 
 /** Service names, for the import report. */
 export const serviceSummary=(s:Services|undefined,pools:DhcpPool[]=[]):string[]=>{

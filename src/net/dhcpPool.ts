@@ -16,10 +16,10 @@ export const isExcluded=(ip:string,list:readonly string[]|undefined)=>{const n=i
 
 /** The first and last address a pool can lease: its host range minus the exclusions (undefined when nothing is left).
     The pool's dynamic range (`range`, Kea / isc-dhcp / dnsmasq / Windows) bounds it too, as it bounds the engine's allocation. */
-export function poolSpan(p:{network:string;mask:string;excluded?:string[];range?:{start:string;end:string}}):{first:string;last:string}|undefined{
+export function poolSpan(p:{network:string;mask:string;excluded?:string[];range?:{start:string;end:string}},o:{skip?:(string|undefined)[]}={}):{first:string;last:string}|undefined{
  if(!isIp(p.network)||!isIp(p.mask))return;const base=ip2n(netOf(p.network,p.mask)),bc=ip2n(broadcastOf(p.network,p.mask));
  let lo=base+1,hi=bc-1;if(p.range&&isIp(p.range.start))lo=Math.max(lo,ip2n(p.range.start));if(p.range&&isIp(p.range.end))hi=Math.min(hi,ip2n(p.range.end));
- const runs=exclRuns(p.excluded);for(const [a,z] of runs)if(lo>=a&&lo<=z)lo=z+1;for(const [a,z] of [...runs].reverse())if(hi>=a&&hi<=z)hi=a-1;
+ const runs=exclRuns([...(p.excluded??[]),...(o.skip??[]).filter((x):x is string=>isIp(x))]); /* `skip`: addresses the server holds itself (an ASA / FTD range must not contain its interface address) */for(const [a,z] of runs)if(lo>=a&&lo<=z)lo=z+1;for(const [a,z] of [...runs].reverse())if(hi>=a&&hi<=z)hi=a-1;
  return lo<=hi?{first:n2ip(lo),last:n2ip(hi)}:undefined;}
 
 /** The exclusion runs as address pairs, for a CLI that prints one line per run (IOS `ip dhcp excluded-address A [B]`). */

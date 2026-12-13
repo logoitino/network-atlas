@@ -71,7 +71,8 @@ test('1: a UniFi gateway WAN in DHCP mode leases past an upstream Apply-built po
 test('1: the Packet Tracer export starts an Apply-built pool at .21 (START_IP), and PT\'s own form still round-trips',async()=>{
  const {writePtServices}=await import('../src/interop/pt/services.ts');const start=(p:Any)=>JSON.stringify(writePtServices({dhcpPools:[p]} as Any).nodes).match(/"START_IP","attrs":\{\},"text":"([\d.]+)"/)?.[1];
  assert.equal(start(POOL()),`${N}.21`,'Apply\'s run (was the network address: only PT\'s own `net prev` form was read)');assert.equal(start({...POOL(),excluded:[`${N}.0 ${N}.99`]}),`${N}.100`,'PT\'s own import form still round-trips');
- assert.equal(start({...POOL(),excluded:undefined}),`${N}.0`,'no exclusion: unchanged');
+ /* checker round 1: no exclusion and tail-only exclusions agree — START_IP is the first usable address (was the network address with none) */
+ assert.equal(start({...POOL(),excluded:undefined}),`${N}.1`,'no exclusion');assert.equal(start({...POOL(),excluded:[`${N}.250-${N}.254`]}),`${N}.1`,'tail-only exclusion');
 });
 
 /** the app-hosting board as Apply builds it, WEB-1 pinging the internet test host */
@@ -114,4 +115,49 @@ test('3: the generic build treats EDGE-FW-2 as EDGE-FW-1\'s HA member: no addres
  r.rt.ping(r.b,'web-1','8.8.8.8',{count:1});const pg=r.rt.ping(r.b,'web-1','8.8.8.8',{count:3});assert.ok(pg.ok,'the typed build reaches the internet');assert.ok(!(pg.events??[]).some((e:Any)=>e.device==='edge-fw-2'),'through the primary only');
  assert.equal(r.rt.haStatus(r.b,'edge-fw-1').role,'primary');assert.equal(r.rt.haStatus(r.b,'edge-fw-2').role,'secondary');
  const applied=st.reduce((b:Any,s:Any)=>s.apply(b),u);assert.equal(r.rt.haStatus(applied,'edge-fw-2').role,'secondary','Apply stores what the typed lines store');
+});
+
+/* ---- checker round 1 (NO-GO on a65e5f6) ---- */
+test('R1-2: an IOS pool sub-mode edit (dns-server, network, lease…) keeps Apply\'s exclusions on every pool (commercial/cisco CORE-1)',async()=>{
+ const {planNetwork}=await import('../src/planner/index.ts');const {createNetRuntime}=await import('../src/net/engine.ts');
+ const L:Lab={b:planNetwork({tier:'commercial',vendor:'cisco'} as Any).board,rt:createNetRuntime(),log:[]};
+ const core=L.b.devices.find((d:Any)=>d.net?.dhcpPools?.length&&d.kind!=='server')!,p0=(core.net as Any).dhcpPools[0],pfx=p0.network.split('.').slice(0,3).join('.')+'.';
+ const pc=L.b.devices.find((d:Any)=>d.net?.lease?.ip?.startsWith(pfx))!;assert.equal(pc.net!.lease!.ip,`${pfx}21`,'Apply leases .21');
+ const runs=()=>cli(L,core.id,['show running-config']).split('\n').filter(l=>/^ip dhcp excluded-address/.test(l)).length;const before=runs();assert.ok(before>=5,'one line per pool');
+ cli(L,core.id,['configure terminal',`ip dhcp pool ${p0.name}`,'dns-server 1.1.1.1','end']);
+ assert.equal(runs(),before,'every pool keeps its exclusion in the running-config (the edit used to rebuild all pools from the empty global list)');
+ L.b={...L.b,devices:L.b.devices.map(d=>d.id===pc.id?{...d,net:{...d.net,lease:undefined}}:d) as Any};L.b=L.rt.dhcpRenew(L.b,pc.id).board;
+ assert.equal(dev(L,pc.id).net?.lease?.ip,`${pfx}21`,'a renewing PC still gets .21, not .4');
+});
+
+/** ISP – FW-A, FW-A – FW-B (two FortiGate-100F cabled directly), each with its own LAN switch and PC: an internal segmentation firewall, not an HA pair */
+function segLab(){const L=newLab();place(L,'router','ISP','c8300-2n2s-4t2x' as never,{name:'ISP'});place(L,'firewall','FW-A','fortigate-100f' as never,{name:'FW-A'});place(L,'firewall','FW-B','fortigate-100f' as never,{name:'FW-B'});
+ place(L,'switch','SW-A',undefined,{name:'SW-A'});place(L,'workstation','PC-A','optiplex-7010t' as never);place(L,'switch','SW-B',undefined,{name:'SW-B'});place(L,'workstation','PC-B','optiplex-7010t' as never);
+ L.b={...L.b,devices:L.b.devices.map((d:Any)=>d.id==='isp'?{...d,net:{setupDone:true,ifaces:{Cu1:{ip:'8.8.8.8',mask:'255.255.255.255'},Cu2:{ip:'203.0.113.1',mask:'255.255.255.252'}}}}:d)};
+ cable(L,'isp','Cu2','fw-a','Cu1');cable(L,'fw-a','Cu5','fw-b','Cu5');cable(L,'fw-a','Cu3','sw-a','Cu1');cable(L,'sw-a','Cu2','pc-a','Cu1');cable(L,'fw-b','Cu3','sw-b','Cu1');cable(L,'sw-b','Cu2','pc-b','Cu1');return L;}
+
+test('R1-3: two FortiGates cabled to each other are an HA pair only when they serve the same neighbours: a segmentation firewall keeps its own LAN block',async()=>{
+ const {buildPlan}=await import('../src/net/build.ts');const D=buildPlan(segLab().b).design;
+ assert.deepEqual(D.ha,[],'FW-B has its own LAN (SW-B, PC-B): not a standby of FW-A');
+ assert.ok(D.blocks.some((k:Any)=>k.hosts.some((h:Any)=>h.id==='pc-b')),'PC-B\'s LAN is still built');assert.ok(D.l3.some((d:Any)=>d.id==='fw-b'),'FW-B routes');
+});
+
+test('R1-5/7: each pair gets its own HA group name (two pairs never merge), and the HA step tells the twin units apart by role',async()=>{
+ const {planScenario}=await import('../src/planner/index.ts');const {buildPlan}=await import('../src/net/build.ts');
+ const u=planScenario('app-hosting' as never,{} as never,{unconfigured:true}).board;const ha=buildPlan(u).steps.find((s:Any)=>s.id==='build:ha:edge-fw-1')!;
+ const gn=ha.cli.map((c:Any)=>c.lines.find((l:string)=>/set group-name/.test(l)));assert.equal(gn[0],gn[1],'one name on both units');assert.doesNotMatch(gn[0],/"HA-1"/,'not a fixed name every pair would share');
+ assert.match(gn[0],/"HA-EDGE-FW-1"/,'named after the primary');
+ const applied=ha.apply(u);assert.equal((applied.devices.find((d:Any)=>d.id==='edge-fw-2').net as Any).ha.group,'HA-EDGE-FW-1','Apply stores the same name');
+ /* both units are "FortiGate-100F" on an unconfigured board: the text names them by role and the heartbeat port, never "FortiGate-100F to FortiGate-100F" */
+ assert.doesNotMatch(ha.title,/FortiGate-100F to FortiGate-100F/);assert.match(ha.title,/primary/);assert.match(ha.title,/secondary/);assert.doesNotMatch(ha.why,/elect FortiGate-100F active and FortiGate-100F/);
+});
+
+test('R1-9/11: UniFi DHCP starts at the pool\'s first leasable address; FTD never leases its own interface address',async()=>{
+ const {unifiSiteFor}=await import('../src/planner/wifi.ts');
+ const L=newLab();place(L,'router','UDM','udm-pro' as never);L.b={...L.b,devices:L.b.devices.map(d=>({...d,net:{dhcpPools:[{...POOL(),excluded:[`${N}.1-${N}.20`,`${N}.250-${N}.254`]}]}})) as Any};
+ const s=unifiSiteFor(L.b,'udm',{} as Any,[{id:10,name:'USERS',subnet:`${N}.0/24`,gateway:`${N}.1`,purpose:''}])!;
+ assert.equal(s.networks[0].dhcp.start,`${N}.21`,'first leasable (was the highest exclusion end + 1, capped near the top)');
+ const fw=(ex?:string[])=>ftdRunning(box('firewall','fpr-1140',{ifaces:{Cu2:{ip:`${N}.1`,mask:'255.255.255.0',nat:'inside'}},dhcpPools:[{...POOL(),excluded:ex}]}));
+ assert.match(fw(undefined),new RegExp(`dhcpd address ${N}\\.2-${N}\\.254 inside`),'no exclusions: the range skips the interface\'s own .1 (ASA/FTD refuse a range that holds it)');
+ assert.match(fw([`${N}.200-${N}.254`]),new RegExp(`dhcpd address ${N}\\.2-${N}\\.199 inside`),'and stays inside the subnet\'s leasable span');
 });

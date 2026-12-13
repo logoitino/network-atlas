@@ -8,7 +8,7 @@ import {at,type Board,type Device} from '../board.ts';
 import {flavorOf} from '../cli/common.ts';
 import {compileUnifi,unifiRole,type USite,type UNetwork,type UWifi,type UPortProfile} from '../cli/unifi.ts';
 import type {PlanRequest} from './types.ts';
-import {exclRuns} from '../net/dhcpPool.ts';
+import {poolSpan} from '../net/dhcpPool.ts';
 
 export type Ssid={name:string;vlan:number;security:'open'|'wpa2'|'wpa3';psk?:string};
 const RADIO=/^(archer|udr|ux7|ux\b|eero|nighthawk|deco)/i;
@@ -40,8 +40,8 @@ export function unifiSiteFor(b:Board,gwId:string,req:PlanRequest,vlans:{id:numbe
  const wanPort=Object.entries(n.ifaces??{}).find(([,c])=>c.nat==='outside')?.[0],lanPort=Object.entries(n.ifaces??{}).find(([,c])=>c.nat==='inside'||Object.keys(c.sub??{}).length)?.[0];
  const wanIf=wanPort?n.ifaces![wanPort]:undefined,wanGw=(n.routes??[]).find(r=>r.mask==='0.0.0.0')?.nextHop;
  const pools=b.devices.flatMap(d=>d.net?.dhcpPools??[]);
- const nets:UNetwork[]=vlans.map(v=>{const [net,l]=v.subnet.split('/'),size=2**(32-Number(l)),pool=pools.find(p=>p.network===net),ex=exclRuns(pool?.excluded).flatMap(r=>r); /* runs, IOS 'A B' or single addresses (src/net/dhcpPool.ts, B6-1) */
-  const start=ex.length?Math.max(...ex)+1:n2(net)+100;
+ const nets:UNetwork[]=vlans.map(v=>{const [net,l]=v.subnet.split('/'),size=2**(32-Number(l)),pool=pools.find(p=>p.network===net),sp=pool?.excluded?.length?poolSpan(pool):undefined; /* the first leasable address: runs, IOS 'A B' or single addresses, any order (B6-1, checker round 1) */
+  const start=sp?n2(sp.first):n2(net)+100;
   return {id:`net${v.id}`,name:v.name.replace(/-BR\d+$/,''),vlan:v.id,subnet:`${v.gateway}/${l}`,purpose:/guest/i.test(v.name)?'guest':/camera|iot/i.test(v.name)?'iot':'corporate',zone:/guest/i.test(v.name)?'hotspot':'internal',
    dhcp:{enabled:Boolean(pool),start:ip(Math.min(start,n2(net)+size-3)),end:ip(n2(net)+size-2),dns:pool?.dns?[pool.dns]:undefined,leaseH:/guest/i.test(v.name)?8:24}};});
  const netOfVlan=(id:number)=>nets.find(x=>x.vlan===id)?.id;

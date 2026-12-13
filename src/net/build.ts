@@ -59,9 +59,12 @@ export function inferDesign(b:Board):Design{
  const hasHost=(d:Device)=>N(d).some(x=>isHostDev(x.peer)&&!P.has(x.peer.id));
  /* an HA pair (B6-3): two FortiGates of one model cabled straight to each other (the heartbeat link, FGCP hbdev) are one logical firewall.
     FGCP copies the primary's configuration to the secondary, so the build configures the primary and joins the pair: it never addresses
-    the heartbeat link or gives the secondary a WAN, NAT, routing or SSH step of its own (it had no inside interface to put SSH on) */
+    the heartbeat link or gives the secondary a WAN, NAT, routing or SSH step of its own (it had no inside interface to put SSH on).
+    A pair serves the same neighbours (each unit cabled to the same ISP / switches), or is already configured as one; a FortiGate behind
+    another with a LAN of its own is a segmentation firewall and is routed (checker round 1) */
  const ha:Design['ha']=[],haSec=new Set<string>();for(const x of b.devices.filter(d=>d.kind==='firewall'&&!P.has(d.id)&&flavorOf(d)==='fortios').sort(byName))for(const n of N(x)){const y=n.peer;
-  if(y.kind==='firewall'&&byName(x,y)<0&&(y.modelKey??'')===(x.modelKey??'')&&flavorOf(y)==='fortios'&&!P.has(y.id)&&![x.id,y.id].some(id=>haSec.has(id)||ha.some(h=>h.a.id===id))){ha.push({a:x,pa:n.port,b:y,pb:n.peerPort});haSec.add(y.id);}}
+  const nbs=(d:Device)=>[...new Set(N(d).map(m=>m.peer.id).filter(id=>id!==x.id&&id!==y.id))].sort().join(),twins=nbs(x)!==''&&nbs(x)===nbs(y),cfg=!!(x.net?.ha&&y.net?.ha);
+  if(y.kind==='firewall'&&byName(x,y)<0&&(y.modelKey??'')===(x.modelKey??'')&&flavorOf(y)==='fortios'&&!P.has(y.id)&&(twins||cfg)&&![x.id,y.id].some(id=>haSec.has(id)||ha.some(h=>h.a.id===id))){ha.push({a:x,pa:n.port,b:y,pb:n.peerPort});haSec.add(y.id);}}
  const edges=b.devices.filter(d=>(d.kind==='router'||d.kind==='firewall')&&!P.has(d.id)&&!haSec.has(d.id)&&N(d).some(x=>inet.has(x.peer.id))).sort(byName);
  // a data centre: every endpoint is a server; the fabric is the switches with two or more switch links (an out-of-band management switch has one uplink)
  const serverOnly=hosts.length>0&&hosts.every(h=>h.kind==='server');const swLinks=(x:Device)=>N(x).filter(y=>y.peer.kind==='switch').length;
@@ -249,11 +252,16 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
  const innerFwCli=(d:Device)=>natCli(d,'',D.blocks.filter(x=>x.gws.includes(d)).flatMap(x=>x.kind==='sub'?x.vlans.map(v=>({port:x.gwPort!,sub:String(v)})):[{port:x.gwPort!}]),D.blocks.filter(x=>x.vlans.includes(VL.servers)).map(x=>subnetOf(x,VL.servers)),D.p2p.flatMap(l=>l.a.id===d.id?[l.pa]:l.b.id===d.id?[l.pb]:[]));
  // 1b · HA pairs: elect the primary over the heartbeat link; the secondary stands by (B6-3)
  for(const h of D.ha){const pr=(x:Device)=>x===h.a?150:100,hb=(x:Device)=>x===h.a?h.pa:h.pb;
+  /* one group name per pair, after the primary: haRoles groups by name (and cabling), so a fixed name would merge two pairs (checker round 1) */
+  const hn=(x:Device)=>{const n0=hostnameFor(full,x);return full.devices.some(d=>d!==x&&d.kind==='firewall'&&hostnameFor(full,d)===n0)?(/^[a-z][a-z0-9-]{1,30}$/i.test(x.id)&&!/^[0-9a-f]{8}-/.test(x.id)?x.id.toUpperCase():`FW-${full.devices.filter(d=>d.kind==='firewall').indexOf(x)+1}`):n0;};
+  const grp=`HA-${hn(h.a)}`.slice(0,32);
+  /* twin units carry the same model name on an unconfigured board: name them by role and by the heartbeat port (checker round 1) */
+  const same=h.a.name===h.b.name,A=same?`the primary ${h.a.name}`:`${h.a.name} (primary)`,Bn=same?`the ${h.b.name} on its ${IFN(h.a,h.pa)}`:`${h.b.name}`,Bs=same?`the secondary`:h.b.name;
   step({check:()=>[h.a,h.b].every(x=>{const c=dv(x.id).net?.ha as HaCfg|undefined;return !!c&&c.mode==='active-passive'&&(c.hbPorts??[]).includes(hb(x));}),id:`build:ha:${h.a.id}`,phase:'ha',priority:96,device:h.a.id,port:h.pa,
-   title:`Join ${h.b.name} to ${h.a.name} as an HA pair (heartbeat ${IFN(h.a,h.pa)})`,
-   why:`Two firewalls cabled to each other are one logical firewall: over the heartbeat link they elect ${h.a.name} active (priority 150, override on) and ${h.b.name} keeps its interfaces down until it takes over. FGCP copies the primary's configuration and sessions to the secondary, so every later step is typed on ${h.a.name} only, and ${h.b.name} is managed through it (execute ha manage). The lab does not copy configuration across: ${h.b.name} keeps only its HA settings here.`,
-   cli:[h.a,h.b].map(x=>({device:x.id,lines:['config system ha','  set group-name "HA-1"','  set mode a-p',`  set hbdev "${IFN(x,hb(x))}" 50`,'  set session-pickup enable',...(x===h.a?['  set override enable']:[]),`  set priority ${pr(x)}`,'end']})),verify:{device:h.a.id,command:'get system ha status'},
-   apply:edit([h.a.id,h.b.id],g=>{for(const x of [h.a,h.b])(net(g(x.id)) as {ha?:HaCfg}).ha={mode:'active-passive',group:'HA-1',priority:pr(x),preempt:x===h.a,hbPorts:[hb(x)],monitorPorts:[],sessionPickup:true,vendor:'fortios'};})});} /* what firewall.ts compiles from the typed lines */
+   title:`HA pair: ${A} and ${Bn} (secondary), heartbeat ${IFN(h.a,h.pa)}`,
+   why:`Two firewalls cabled to each other and to the same neighbours are one logical firewall: over the heartbeat link they elect ${A} active (priority 150, override on) and ${Bs} keeps its interfaces down until it takes over. FGCP copies the primary's configuration and sessions to the secondary, so every later step is typed on the primary only, and ${Bs} is managed through it (execute ha manage). The lab does not copy configuration across: ${Bs} keeps only its HA settings here, so a failover in this build reaches nothing until the secondary is configured too.`,
+   cli:[h.a,h.b].map(x=>({device:x.id,lines:['config system ha',`  set group-name "${grp}"`,'  set mode a-p',`  set hbdev "${IFN(x,hb(x))}" 50`,'  set session-pickup enable',...(x===h.a?['  set override enable']:[]),`  set priority ${pr(x)}`,'end']})),verify:{device:h.a.id,command:'get system ha status'},
+   apply:edit([h.a.id,h.b.id],g=>{for(const x of [h.a,h.b])(net(g(x.id)) as {ha?:HaCfg}).ha={mode:'active-passive',group:grp,priority:pr(x),preempt:x===h.a,hbPorts:[hb(x)],monitorPorts:[],sessionPickup:true,vendor:'fortios'};})});} /* what firewall.ts compiles from the typed lines */
  // 2 · routed core: /31s, loopback, ip routing
  for(const d of D.l3){const mine=D.p2p.flatMap(l=>l.a.id===d.id?[{p:l.pa,ip:l.ipA,peer:l.b,m:l.mask??M31}]:l.b.id===d.id?[{p:l.pb,ip:l.ipB,peer:l.a,m:l.mask??M31}]:[]);const lo=D.loop.get(d.id)!;const needLo=D.useOspf||D.mode==='dc'||mine.length>0;if(!needLo)continue;
   step({check:()=>mine.every(m=>hasIp(d.id,m.ip))&&ifsOf(d.id).some(i=>i.ip===lo),id:`build:core:${d.id}`,phase:'core',priority:94,device:d.id,title:`Address ${d.name}'s routed links${mine.length?` (${mine.length} × /31)`:''} and Loopback0 ${lo}`,
