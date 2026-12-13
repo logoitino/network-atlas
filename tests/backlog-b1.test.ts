@@ -29,10 +29,10 @@ function firstLease(p:DhcpPool){const ex=(ip:string)=>(p.excluded??[]).some(e=>{
  const lo=p.range?ip2n(p.range.start):ip2n(p.network)+1,hi=p.range?ip2n(p.range.end):ip2n(p.network)+2**(32-p.mask.split('.').reduce((a,o)=>a+(+o).toString(2).replace(/0/g,'').length,0))-2;
  for(let x=lo;x<=hi;x++){const ip=n2ip(x);if(ip!==p.gateway&&!ex(ip))return ip;}return undefined;}
 const poolView=(d:Device)=>(d.net?.dhcpPools??[]).map(p=>({network:p.network,mask:p.mask,gateway:p.gateway,dns:p.dns,first:firstLease(p)})).sort((a,b)=>ip2n(a.network)-ip2n(b.network));
-/** who reaches what: every DHCP host to the internet, the first server and an access switch's management address (VLAN 99) */
-function probes(b:Board,rt:Rt,only?:(d:Device)=>boolean){const srv=b.devices.find(d=>d.kind==='server'),sw=b.devices.find(d=>d.kind==='switch'&&(d.net?.svis?.['99'] as Any)?.ip);
- const targets=['8.8.8.8',...(srv?[rt.hostAddress(b,srv.id).ip!]:[]),...(sw?[(sw.net!.svis!['99'] as Any).ip as string]:[])].filter(Boolean);
- return b.devices.filter(d=>d.net?.host?.mode==='dhcp'&&d.kind!=='server'&&(!only||only(d))).flatMap(h=>targets.map(t=>`${h.name}→${t}: ${rt.ping(b,h.id,t,{count:2}).ok?'reaches':'refused'}`));}
+/** who reaches what, both directions (checker round 1): one host per subnet (up to 10, firewalls / routers / switches left out) pings every other
+    one, the internet and its own gateway; a typed commit or typed build must give exactly the matrix Apply gives */
+function matrix(b:Board,rt:Rt){const H:{d:Device;ip:string;gw?:string}[]=[];const seen=new Set<string>();for(const d of b.devices){if(['switch','router','firewall'].includes(d.kind))continue;const a=rt.hostAddress(b,d.id);if(!a?.ip)continue;const k=a.ip.split('.').slice(0,3).join('.');if(seen.has(k))continue;seen.add(k);H.push({d,ip:a.ip,gw:(a as Any).gateway});}
+ const res:Record<string,string>={};for(const h of H.slice(0,10)){for(const [n,ip] of [...H.slice(0,10).filter(x=>x!==h).map(x=>[x.d.name,x.ip]),['internet','8.8.8.8'],...(h.gw?[['gw',h.gw]]:[])])res[`${h.d.name}→${n}`]=rt.ping(b,h.d.id,ip,{count:2}).ok?'reaches':'refused';}return res;}
 
 /* ---- 1 · an Apply-built (or planner-built) PAN-OS firewall keeps its DHCP pools through a typed commit ---- */
 test('B1-1: a PAN-OS commit after Apply keeps the DHCP pools (same networks, gateway, DNS and first lease .21), so every host still renews',()=>{
@@ -46,15 +46,17 @@ test('B1-1: a PAN-OS commit after Apply keeps the DHCP pools (same networks, gat
 /* ---- 2 · a typed PAN-OS session (configure, commit, exit) changes nothing that was already working ---- */
 test('B1-2: typed PAN-OS sessions on Apply-built firewalls keep OSPF, the admin account and who-reaches-what (the second firewall used to cut all traffic)',()=>{
  {let b=applyAll(pa(tier('commercial','cisco',true)));const rt=createNetRuntime();b=renewAll(b,rt).b;const fws=b.devices.filter(d=>flavorOf(d)==='panos');assert.equal(fws.length,2);
-  const ws=(d:Device)=>d.kind==='workstation';const before=probes(b,rt,ws);assert.ok(before.filter(x=>/8\.8\.8\.8: reaches/.test(x)).length>=5,before.join('\n'));
+  const before=matrix(b,rt);assert.ok(Object.entries(before).filter(([k,v])=>/→internet/.test(k)&&v==='reaches').length>=4,JSON.stringify(before));
   const ospf0=fws.map(f=>f.net?.ospf),users0=fws.map(f=>f.net?.users);
-  for(const k of [1,2])for(const f of fws){const s=sess(b,f.id,rt,['configure','commit','exit']);b=s.b;assert.ok(!s.out.some(o=>REFUSED.test(o)),s.out.join('\n'));assert.deepEqual(probes(b,rt,ws),before,`commercial: who reaches what after session ${k} on ${f.name}`);}
+  for(const k of [1,2])for(const f of fws){const s=sess(b,f.id,rt,['configure','commit','exit']);b=s.b;assert.ok(!s.out.some(o=>REFUSED.test(o)),s.out.join('\n'));assert.deepEqual(matrix(b,rt),before,`commercial: who reaches what after session ${k} on ${f.name}`);}
   for(const [i,f] of fws.entries()){const n=b.devices.find(d=>d.id===f.id)!.net!;assert.equal(n.ospf?.routerId,ospf0[i]?.routerId,`${f.name} OSPF router-id`);assert.ok(n.ospf?.defaultOriginate,`${f.name} still originates the default route (the cores' way out)`);
    assert.deepEqual(n.users?.map(u=>[u.name,u.privilege]),users0[i]?.map(u=>[u.name,u.privilege]),`${f.name} keeps its admin`);}}
- /* router-on-a-stick: guests reach only the internet, cameras only the servers, users not VLAN 99 — before and after */
- {let b=applyAll(pa(tier('small-business','cisco',true)));const rt=createNetRuntime();b=renewAll(b,rt).b;const fw=b.devices.find(d=>flavorOf(d)==='panos')!;const before=probes(b,rt);
-  assert.ok(before.some(x=>/refused/.test(x))&&before.some(x=>/reaches/.test(x)),before.join('\n'));
-  for(const k of [1,2]){b=sess(b,fw.id,rt,['configure','commit','exit']).b;b=renewAll(b,rt).b;assert.deepEqual(probes(b,rt),before,`small-business: who reaches what after session ${k}`);}}
+ /* router-on-a-stick: guests reach only the internet, cameras only the servers, users not VLAN 99, nobody opens a session into the guest / camera
+    VLANs their inbound lists close (checker round 1: PC→CAM, AP→PC, SRV→GUEST reached after a commit), every host pings its gateway */
+ for(const [lab,mk] of [['small-business',()=>applyAll(pa(tier('small-business','cisco',true)))],['small-office (planner)',()=>pa(planScenario('small-office' as never,{vendor:'cisco'} as never).board)]] as [string,()=>Board][]){
+  let b=mk();const rt=createNetRuntime();b=renewAll(b,rt).b;const fw=b.devices.find(d=>flavorOf(d)==='panos')!;const before=matrix(b,rt);
+  assert.ok(Object.values(before).includes('refused')&&Object.values(before).includes('reaches'),JSON.stringify(before));
+  for(const k of [1,2]){b=sess(b,fw.id,rt,['configure','commit','exit']).b;b=renewAll(b,rt).b;assert.deepEqual(matrix(b,rt),before,`${lab}: who reaches what after session ${k}`);}}
 });
 
 /* ---- 3 · B1 rule: the build plan's PAN-OS lines commit when typed, and store what Apply stores ---- */
@@ -76,7 +78,7 @@ test('B1-3: typing the build plan\'s PAN-OS lines commits every step (sub-interf
  assert.equal(Object.entries(ft.net?.ifaces??{}).find(([,c])=>c.nat==='outside')?.[0],Object.entries(fa.net?.ifaces??{}).find(([,c])=>c.nat==='outside')?.[0],'NAT outside');
  /* and it behaves the same: guests browse but stay off the LAN, cameras reach only the servers, users stay out of VLAN 99 */
  const rt=createNetRuntime();const bt=renewAll(T.b,rt),ba=renewAll(A,createNetRuntime());assert.equal(bt.ok,bt.n,'every host leases from the typed firewall');
- assert.deepEqual(probes(bt.b,rt),probes(ba.b,createNetRuntime()),'who reaches what: typed = Apply');
+ assert.deepEqual(matrix(bt.b,rt),matrix(ba.b,createNetRuntime()),'who reaches what: typed = Apply (servers reach the cameras, every host its gateway)');
 });
 
 /* ---- 4 · FortiOS: an edit keeps the DHCP range Apply stored ---- */

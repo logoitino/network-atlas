@@ -516,9 +516,15 @@ export const panosPrompt=(d:Device,s:CliSession)=>`admin@${hostLabel(d)}${s.mode
 const ptok=(line:string)=>{const out:string[]=[];const re=/\[([^\]]*)\]|"([^"]*)"|(\S+)/g;let m:RegExpExecArray|null;while((m=re.exec(line)))out.push(m[1]!==undefined?`[${m[1].trim()}]`:m[2]??m[3]);return out;};
 const listOf=(v?:string)=>!v?[]:v.startsWith('[')?v.slice(1,-1).trim().split(/\s+/).filter(Boolean):[v];
 const panosCommitted=(d:Device)=>((d.net??{}) as {panos?:string[]}).panos??decompilePanos(d);
-function decompilePanos(d:Device):string[]{const n=extOf(d);if(!n.ifaces&&!n.routes)return [];const L:string[]=[`set deviceconfig system hostname ${hostLabel(d)}`];const outside=Object.entries(n.ifaces??{}).find(([,c])=>c.nat==='outside')?.[0]??n.nat?.overload?.iface;const zone:Record<string,string>={};
- for(const [p,c] of Object.entries(n.ifaces??{})){if(!ports(d).includes(p))continue;const nm=cliName(d,p);if(c.ip){L.push(`set network interface ethernet ${nm} layer3 ip ${c.ip}/${mask2len(c.mask!)}`,`set network virtual-router default interface ${nm}`);zone[nm]=p===outside?'untrust':c.nat==='inside'?'trust':`zone-${nm.replace(/\//g,'-')}`;}
-  for(const [vid,sb] of Object.entries(c.sub??{}))if(sb.ip){L.push(`set network interface ethernet ${nm} layer3 units ${nm}.${vid} tag ${vid}`,`set network interface ethernet ${nm} layer3 units ${nm}.${vid} ip ${sb.ip}/${mask2len(sb.mask)}`);zone[`${nm}.${vid}`]=`vlan${vid}`;}}
+function decompilePanos(d:Device):string[]{const n=extOf(d);if(!n.ifaces&&!n.routes)return [];const L:string[]=[`set deviceconfig system hostname ${hostLabel(d)}`];const outside=Object.entries(n.ifaces??{}).find(([,c])=>c.nat==='outside')?.[0]??n.nat?.overload?.iface;const zone:Record<string,string>={};const mem:Record<string,{ip:string;mask:string;acl?:Acl}[]>={};
+ /* a routed port is `trust` (one zone, as Apply forwards between them all, BGP / OSPF-learned networks too: checker round 1, dc-evpn), the outside one
+    `untrust`; a port or VLAN with its own inbound list (PROTECT-MGMT, GUEST-IN, CAMERAS-IN …) is a zone of its own, so the rules below can follow the list.
+    Every inside interface answers ping (allow-ping), as under Apply hosts ping their gateway */
+ const acl=(x:{aclIn?:string})=>x.aclIn&&!/^ZONE-/.test(x.aclIn)?n.acls?.[x.aclIn]:undefined;const prof=(ifn:string,units?:string)=>`set network interface ethernet ${ifn} layer3 ${units?`units ${units} `:''}interface-management-profile allow-ping`;
+ if(Object.entries(n.ifaces??{}).some(([p,c])=>ports(d).includes(p)&&((c.ip&&p!==outside)||Object.values(c.sub??{}).some(sb=>sb.ip))))L.push('set network profiles interface-management-profile allow-ping ping yes');
+ for(const [p,c] of Object.entries(n.ifaces??{})){if(!ports(d).includes(p))continue;const nm=cliName(d,p);if(c.ip){const a=acl(c as {aclIn?:string});L.push(`set network interface ethernet ${nm} layer3 ip ${c.ip}/${mask2len(c.mask!)}`,...(p===outside?[]:[prof(nm)]),`set network virtual-router default interface ${nm}`);
+   zone[nm]=p===outside?'untrust':a?`zone-${nm.replace(/\//g,'-')}`:'trust';(mem[zone[nm]]??=[]).push({ip:c.ip,mask:c.mask!,...(a?{acl:a}:{})});}
+  for(const [vid,sb] of Object.entries(c.sub??{}))if(sb.ip){L.push(`set network interface ethernet ${nm} layer3 units ${nm}.${vid} tag ${vid}`,`set network interface ethernet ${nm} layer3 units ${nm}.${vid} ip ${sb.ip}/${mask2len(sb.mask)}`,prof(nm,`${nm}.${vid}`));zone[`${nm}.${vid}`]=`vlan${vid}`;const a=acl(sb as {aclIn?:string});(mem[`vlan${vid}`]??=[]).push({ip:sb.ip,mask:sb.mask,...(a?{acl:a}:{})});}}
  for(const [ifn,z] of Object.entries(zone))L.push(`set zone ${z} network layer3 ${ifn}`);
  /* B1 (2026-12-13): everything else Apply or the planner stores that these lines can say, so a typed commit keeps it: it dropped the loopbacks, OSPF (the
     cores lost their default route when the second firewall committed: all traffic cut), the DHCP pools (hosts lost their leases) and the admin account */
@@ -534,24 +540,16 @@ function decompilePanos(d:Device):string[]{const n=extOf(d);if(!n.ifaces&&!n.rou
   L.push(`${D} ip-pool ${sp.a}-${sp.z}`,...(p.gateway?[`${D} option gateway ${p.gateway}`]:[]),`${D} option subnet-mask ${p.mask}`,...(p.dns?[`${D} option dns primary ${p.dns}`]:[]));}
  for(const u of n.users??[])L.push(...(u.secret?[`set mgt-config users ${u.name} password ${u.secret}`]:[]),`set mgt-config users ${u.name} permissions role-based ${(u.privilege??15)>=15?'superuser':'superreader'} yes`);
  if(n.services?.ssh?.enabled===false)L.push('set deviceconfig system service disable-ssh yes');
- const zs=[...new Set(Object.values(zone))];const ins=zs.filter(z=>z!=='untrust');
- /* a VLAN with its own inbound list (GUEST-IN, CAMERAS-IN …) is a zone of its own: its rules are that list, entry by entry, in order (B1: a commit
-    used to put guests and cameras in `internal`, so they reached every inside network) */
- const aclZ=new Map<string,string>();for(const [p,c] of Object.entries(n.ifaces??{})){if(!ports(d).includes(p))continue;for(const [vid,sb] of Object.entries(c.sub??{})){const a=(sb as {aclIn?:string}).aclIn;if(sb.ip&&a&&a!=='PROTECT-MGMT'&&!/^ZONE-/.test(a)&&n.acls?.[a])aclZ.set(`vlan${vid}`,a);}}
- const open=ins.filter(z=>!aclZ.has(z));
- if(zs.includes('untrust')&&open.length)L.push(`set rulebase security rules inside-out from [ ${open.join(' ')} ] to untrust source any destination any application any service application-default action allow`);
- /* PROTECT-MGMT on a user VLAN (deny the management networks, permit the rest; Ian, 2026-12-13): user zones reach every inside zone but the management
-    VLANs, the others keep `internal`; interzone traffic is denied by default, so a rule admitting one more host can simply be added */
- const pm=n.acls?.['PROTECT-MGMT'];const userZ=new Set<string>(),protZ=new Set<string>();for(const [p,c] of Object.entries(n.ifaces??{})){if(!ports(d).includes(p))continue;for(const [vid,sb] of Object.entries(c.sub??{})){if(!sb.ip)continue;
-  if((sb as {aclIn?:string}).aclIn==='PROTECT-MGMT')userZ.add(`vlan${vid}`);if(pm?.rules.some(r=>r.action==='deny'&&r.dst&&r.dst!=='any'&&netOf(sb.ip!,sb.mask)===r.dst))protZ.add(`vlan${vid}`);}}
- const grp=(zs:string[])=>zs.length===1?zs[0]:`[ ${zs.join(' ')} ]`;
- if(ins.length>1&&open.some(z=>!userZ.has(z)))L.push(`set rulebase security rules internal from ${grp(open.filter(z=>!userZ.has(z)))} to [ ${ins.join(' ')} ] source any destination any application any service application-default action allow`);
- if(userZ.size&&ins.length>1&&ins.some(z=>!protZ.has(z)))L.push(`set rulebase security rules users-internal from ${grp([...userZ])} to [ ${ins.filter(z=>!protZ.has(z)).join(' ')} ] source any destination any application any service application-default action allow`);
- {const pfx=(a:string,w?:string)=>a==='any'?'any':a.startsWith('host ')?a.slice(5):`${a}/${w?mask2len(n2ip((~ip2n(w))>>>0)):32}`;const svcs=new Set<string>();
-  for(const [z,a] of aclZ)for(const r0 of n.acls![a].rules){const r=r0 as {seq:number;action:string;proto?:string;dport?:number;src:string;srcWild?:string;dst?:string;dstWild?:string};
-   const pr=r.proto&&r.proto!=='ip'?r.proto:'';const svc=(pr==='tcp'||pr==='udp')&&r.dport?`${pr}-${r.dport}`:pr==='icmp'?'application-default':'any'; /* tcp / udp with no port stays `any`: a 1-65535 service would not fit the lab's port list */
-   if(svc.includes('-')&&svc!=='application-default'&&!svcs.has(svc)){svcs.add(svc);L.push(`set service ${svc} protocol ${pr} port ${r.dport}`);}
-   L.push(`set rulebase security rules ${z}-${a}-${r.seq} from ${z} to any source ${pfx(r.src,r.srcWild)} destination ${pfx(r.dst??'any',r.dstWild)} application ${pr==='icmp'?'ping':'any'} service ${svc} action ${r.action==='permit'?'allow':'deny'}`);}}
+ const zs=[...new Set(Object.values(zone))];const ins=zs.filter(z=>z!=='untrust');const grp=(zs:string[])=>zs.length===1?zs[0]:`[ ${zs.join(' ')} ]`;
+ /* who may open a session to whom, as Apply's stateless inbound lists decide it (checker round 1): under Apply a packet from A to B passes A's list and
+    B's reply passes B's list, so zone A reaches zone B only if both lists permit it (PC→camera, AP→PC, server→guest stay closed; server→camera stays
+    open); the internet only if A's list lets it out. With no list anywhere this is the one `internal` rule. A rule admitting one more host can simply
+    be added (interzone traffic is denied by default) */
+ const rep=(x:{ip:string;mask:string})=>n2ip(ip2n(netOf(x.ip,x.mask))+5),ok=(x:{ip:string;mask:string;acl?:Acl},dst:string)=>!x.acl||evalAcl(x.acl,{src:rep(x),dst,proto:'icmp'}).permit;
+ const to=Object.fromEntries(ins.map(A=>[A,ins.filter(B=>B!==A&&mem[A].every(a=>mem[B].every(b=>ok(a,rep(b))&&ok(b,rep(a)))))]));const out=ins.filter(A=>mem[A].every(a=>ok(a,'8.8.8.8')));
+ if(zs.includes('untrust')&&out.length)L.push(`set rulebase security rules inside-out from [ ${out.join(' ')} ] to untrust source any destination any application any service application-default action allow`);
+ if(ins.length>1&&ins.every(A=>to[A].length===ins.length-1))L.push(`set rulebase security rules internal from [ ${ins.join(' ')} ] to [ ${ins.join(' ')} ] source any destination any application any service application-default action allow`);
+ else for(const A of ins)if(to[A].length)L.push(`set rulebase security rules ${A}-to-inside from ${A} to ${grp(to[A])} source any destination any application any service application-default action allow`);
  if(n.nat?.overload&&outside)L.push(`set rulebase nat rules outbound from [ ${ins.join(' ')} ] to untrust source any destination any service any source-translation dynamic-ip-and-port interface-address interface ${cliName(d,outside)}`);
  return L;}
 export const panosConfig=(d:Device)=>panosTree(panosCommitted(d));
