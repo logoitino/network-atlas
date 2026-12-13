@@ -66,7 +66,9 @@ export function inferDesign(b:Board):Design{
  /* OOB when the devices reaching it on their Mgmt port outnumber all its other links (uplinks, users, servers): a DC's OOB switch may
     also have a data uplink into the fabric and an NMS (HANDOFF 8b edge case, B5), while an access switch that takes a firewall pair's
     Mgmt ports keeps its users and uplink and stays an access switch (checker round 1: counting only switch links made it OOB) */
- const oob=new Set(sws.filter(s=>{const m=N(s).filter(y=>MGP.test(y.peerPort)).length;return m>0&&m>N(s).filter(y=>!MGP.test(y.peerPort)&&!MGP.test(y.port)).length;}).map(s=>s.id));
+ /* …and a switch with Mgmt peers but no data link to another switch is OOB whatever hosts sit on it (a jump PC and an NMS on a small
+    DC's OOB switch; checker round 2) */
+ const oob=new Set(sws.filter(s=>{const m=N(s).filter(y=>MGP.test(y.peerPort)).length,data=N(s).filter(y=>!MGP.test(y.peerPort)&&!MGP.test(y.port));return m>0&&(!data.some(y=>y.peer.kind==='switch')||m>data.length);}).map(s=>s.id));
  const userEnd=(h:Device)=>h.kind!=='server'&&!(N(h).length>0&&N(h).every(n=>oob.has(n.peer.id)));
  const dcSw=serverOnly?sws.filter(x=>swLinks(x)>=2):sws.filter(x=>DC_FLAV.has(flavorOf(x))),dc=dcSw.length>=2&&dcSw.length*2>=sws.length&&(serverOnly||(!hosts.some(userEnd)&&dcSw.every(x=>DC_FLAV.has(flavorOf(x)))));
  /* the DC-flavour rule (FBOSS / NX-OS / EOS) only for a fabric with no user endpoints yet: PCs, phones or APs make it a campus,

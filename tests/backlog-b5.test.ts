@@ -124,3 +124,29 @@ test('checker 6 / 7: A278 says its 24k form rests on knowledge; A201 quotes the 
  const how=JSON.stringify(buildHowTo('dual-isp-campus','expert',{vendor:'arista'}).steps);const made=new Set([...rootLines(dev('arista-720xp-48zc2')),...(how.match(/spanning-tree vlan-id [\d,]+ priority \d+/g)??[])]);
  const q=quoted('A201');assert.ok(q.some(l=>/vlan-id/.test(l))&&q.some(l=>/mst 0/.test(l)),q.join(' | '));for(const l of q)assert.ok(made.has(l),`A201 quotes \`${l}\`, which the app does not type`);
 });
+
+/* ---- checker round 2 (NO-GO on 5ff1111) ---- */
+test('checker A: a small EOS DC (two leaves with a server each, an OOB switch with both Mgmt0s, a jump PC and an NMS, no uplink) stays a DC',()=>{
+ let n=0;const D=(kind:Any,model:string,id:string)=>({...make(kind,n++),id,name:id.toUpperCase(),modelKey:model,net:{setupDone:true}} as Any);
+ const devs=[D('switch','arista-7050cx3-32s','leaf1'),D('switch','arista-7050cx3-32s','leaf2'),D('switch','arista-720xp-48zc2','oob1'),D('server','poweredge-r760','srv1'),D('server','poweredge-r760','srv2'),D('workstation','optiplex-7010t','jump'),D('server','poweredge-r760','nms')];
+ const P=(id:string)=>ports(devs.find(d=>d.id===id));const M=(id:string)=>P(id).find((p:string)=>/^(Mgmt|Management)/i.test(p))!;
+ let k=0;const C=(a:string,pa:string,b:string,pb:string)=>({id:'c'+(k++),a:{device:a,port:pa},b:{device:b,port:pb},type:'cat6a-ethernet'});const l1=P('leaf1'),l2=P('leaf2'),o=P('oob1');
+ const cables=[C('leaf1',l1[0],'leaf2',l2[0]),C('leaf1',l1[1],'leaf2',l2[1]),C('srv1',P('srv1')[0],'leaf1',l1[2]),C('srv2',P('srv2')[0],'leaf2',l2[2]),C('leaf1',M('leaf1'),'oob1',o[0]),C('leaf2',M('leaf2'),'oob1',o[1]),C('jump',P('jump')[0],'oob1',o[2]),C('nms',P('nms')[0],'oob1',o[3])];
+ assert.equal((buildPlan({version:1,racks:[],devices:devs,cables} as Any).design as Any).mode,'dc','an OOB switch with no switch data link stays OOB, however many hosts sit on it');
+});
+
+test('checker B: Check setup on the Juniper full-build before NAT does not promise PAT on the MX204 and has no dangling " — ."',async()=>{
+ const {applyGuide}=await import('../src/planner/guide.ts');const {checkSetup}=await import('../src/net/diagnose.ts');
+ const faults=(v:string)=>{const b0=planScenario('full-build',requestFor(v as never) as never,{unconfigured:true}).board;const steps=buildPlan(b0).steps;
+  const {board}=applyGuide(b0,steps,undefined,{phases:[...new Set(steps.map(s=>s.phase))].filter(p=>p!=='nat') as never});return checkSetup(board).flatMap(d=>d.faults).filter((f:Any)=>/^No NAT on/.test(f.title)) as Any[];};
+ const j=faults('juniper');assert.ok(j.length,'the missing NAT is found');
+ for(const f of j){assert.doesNotMatch(f.why.expert,/ — \.$/);assert.doesNotMatch(f.why.expert,/needs inside\/outside NAT with port overload/);assert.match(f.why.expert,/MX204 cannot PAT/);assert.match(f.why.expert,/SRX or the firewall/);
+  assert.doesNotMatch(String(f.fix?.label),/Configure NAT overload/);assert.match(String(f.fix?.label),/stand-in/);}
+ for(const f of faults('cisco'))assert.match(f.why.expert,/needs inside\/outside NAT with port overload \(PAT\) — \S/,'IOS keeps its PAT line');
+});
+
+test('checker C: no Junos feature card says "Inline IPsec on MX204" except where it is the MX204\'s own; the PTX core router has none',async()=>{
+ const {FS_JUNOS_MX}=await import('../src/specs/features.ts');const {SITE_HARDWARE_SPECS:S}=await import('../src/specs/siteHardware.ts') as Any;
+ assert.doesNotMatch(String((FS_JUNOS_MX.ipsec as Any).note),/MX204/,'the shared MX card names no model');
+ assert.doesNotMatch(JSON.stringify(S.mx304.features.ipsec),/MX204/);assert.equal(S.ptx10008.features.ipsec.s,'no');
+});
