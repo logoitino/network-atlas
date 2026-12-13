@@ -65,7 +65,7 @@ export function planNetwork(input:PlanRequest,opts:{unconfigured?:boolean}={}):P
   case 'data-center':{const d=planDataCenter(req);dr=d;extra=d.extra;break;}
  }
  seatCabledOptics(dr.k.b); /* every cabled SFP-family cage gets its transceiver seated explicitly */
- enableDns(dr.k.b);{const {nets,dmz}=secureMgmt(dr.k.b,req.tier);if(nets.length&&guardMgmtVlan(dr.k.b))dr.config.push('Management VLAN: on each gateway, `PROTECT-MGMT` (inbound on the gateway interfaces that serve users; a policy on FortiGate / PAN-OS) keeps the user networks out of VLAN 99, so a user PC cannot even reach a switch\'s management address; server networks and VLAN 99 itself are not filtered. To practise from a PC, admit its address there: a refused ping shows the gateway\'s line.');if(nets.length)dr.config.push(`Management access: only the management and server networks (${nets.join(', ')}) may log in. IOS: \`ip access-list standard MGMT-SSH\` + \`access-class MGMT-SSH in\` on the VTY lines; NX-OS: \`access-class MGMT-SSH in\` under \`line vty\`; EOS: \`ip access-group MGMT-SSH in\` under \`management ssh\`; AOS-CX: \`apply access-list ip MGMT-SSH control-plane vrf default\`; Junos: filter MGMT-SSH on lo0; FortiOS: trusted hosts on the admin account. To practise from a PC, admit its address: a refused SSH shows the line on that device's OS (or use the console).${dmz.length?` The DMZ (${dmz.join(', ')}) is left out on purpose: its servers are published to the internet, so one that is broken into must not be able to log in to the network.`:''}`);}defaultLast(dr.k.b);designWifi(dr.k.b,req,dr.vlans);arubaRouting(dr.k.b);
+ enableDns(dr.k.b);{const {nets,dmz,byHost}=secureMgmt(dr.k.b,req.tier);if(nets.length&&guardMgmtVlan(dr.k.b))dr.config.push('Management VLAN: on each gateway, `PROTECT-MGMT` (inbound on the gateway interfaces that serve users; a policy on FortiGate / PAN-OS) keeps the user networks out of VLAN 99, so a user PC cannot even reach a switch\'s management address; server networks and VLAN 99 itself are not filtered. To practise from a PC, admit its address there: a refused ping shows the gateway\'s line.');if(nets.length)dr.config.push(`Management access: ${byHost?`no management network is drawn, so only the networks where the admins' servers live (${nets.join(', ')}: servers that offer a service, with no user in the network) may log in`:`only the management and server networks (${nets.join(', ')}) may log in`}. IOS: \`ip access-list standard MGMT-SSH\` + \`access-class MGMT-SSH in\` on the VTY lines; NX-OS: \`access-class MGMT-SSH in\` under \`line vty\`; EOS: \`ip access-group MGMT-SSH in\` under \`management ssh\`; AOS-CX: \`apply access-list ip MGMT-SSH control-plane vrf default\`; Junos: filter MGMT-SSH on lo0; FortiOS: trusted hosts on the admin account. To practise from a PC, admit its address: a refused SSH shows the line on that device's OS (or use the console).${dmz.length?` The DMZ (${dmz.join(', ')}) is left out on purpose: its servers are published to the internet, so one that is broken into must not be able to log in to the network.`:''}`);}defaultLast(dr.k.b);designWifi(dr.k.b,req,dr.vlans);arubaRouting(dr.k.b);
  // UniFi: the gateway hosts the UniFi Network site; home / SMB designs are the compiled site, larger ones carry it as the controller view
  let v:ReturnType<typeof verify>|undefined;
  if(dr.k.b.devices.some(d=>unifiRole(d)==='gateway')){
@@ -179,7 +179,7 @@ function guardMgmtVlan(b:Board):boolean{const mg=new Set<string>();const n24=(ip
    if(d.kind!=='switch'&&i.nat!=='outside'&&serves(i.ip,i.mask)&&!i.aclIn&&!Object.keys(i.sub??{}).length&&!transit(d.id,i))tgt.push(i);}
   if(!tgt.length)continue;n.acls={...(n.acls??{}),[PROTECT_MGMT_ACL]:structuredClone(acl)};for(const t of tgt)t.aclIn=PROTECT_MGMT_ACL;any=true;}
  return any;}
-function secureMgmt(b:Board,tier:string):{nets:string[];dmz:string[]}{
+function secureMgmt(b:Board,tier:string):{nets:string[];dmz:string[];byHost?:boolean}{
  const dom=tier==='home'?'home.lan':tier==='small-business'?'office.lan':tier==='data-center'?'dc.lab':'corp.lan';
  for(const d of b.devices){if(!['switch','router','firewall'].includes(d.kind)||/^(ISP|MPLS-PE)/.test(d.name))continue;const f=flavorOf(d);if(!['ios','nxos','eos'].includes(f))continue;
   const n=(d.net??={});if(f==='ios')n.enableSecret??='Enable-2026!';n.rsaKeyBits??=2048; /* SSH v2 needs a host key: without it nobody could log in, not even from an allowed network (checker). EOS / NX-OS make theirs themselves, which the lab stores as this key (as build.ts Apply does); app-hosting's bastion was refused by LEAF-1/2 (checker round 1) */n.users??=[{name:'admin',privilege:15,secret:'Admin-2026!'}];n.domain??=dom;
@@ -207,16 +207,17 @@ function secureMgmt(b:Board,tier:string):{nets:string[];dmz:string[]}{
  for(const d of b.devices){const ip=d.net?.host?.ip;if(!ip||d.kind!=='server')continue;
   for(const c of b.cables){const me=c.a.device===d.id?c.a:c.b.device===d.id?c.b:undefined;if(!me)continue;const far=me===c.a?c.b:c.a;const sw=b.devices.find(x=>x.id===far.device&&x.kind==='switch');if(!sw)continue;
    const pp=sw.portProfiles?.[far.port];const v=pp?.mode==='access'?pp.vlan:d.vlan;if(/\bDMZ\b/i.test(sw.net?.vlans?.[String(v)]??''))dmz.add(n24(ip));}}
- if(!nets.size)for(const x of serving)if(owned.has(x)&&!users.has(x)&&!dmz.has(x))nets.add(x);
+ const byHost=!nets.size;if(byHost)for(const x of serving)if(owned.has(x)&&!users.has(x)&&!dmz.has(x))nets.add(x);
  const dmzSrv=[...servers].filter(x=>dmz.has(x)&&!nets.has(x)).sort();
  const list=[...nets].sort();if(!list.length)return {nets:[],dmz:[]};let any=false;
  for(const d of b.devices){const f=flavorOf(d);if(!['switch','router','firewall'].includes(d.kind)||/^(ISP|MPLS-PE)/.test(d.name)||!(RESTRICT_OS as readonly string[]).includes(f)||!d.net)continue;
   if(f==='ios'&&!d.net.vty)continue;if(f==='fortios'&&!(d.net.users??[]).length)d.net.users=[{name:'admin',privilege:15,secret:'Admin-2026!'}]; /* trusted hosts belong to an admin account (FortiGate / FortiSwitch) */
   /* a FortiGate held in state only (no FortiOS tree) listens on SSH as the tree it shows does (firewall.ts: `allowaccess ping https ssh` on every inside
      interface); without it a trusted host was refused with "port 22 closed" (dr-pair PRI-FW / DR-FW; checker round 1) */
-  if(f==='fortios'&&!(d.net as {fos?:unknown}).fos&&!d.net.services?.ssh){d.net.services={...d.net.services,ssh:{enabled:true,version:2}};d.net.domain??=dom;d.net.rsaKeyBits??=2048;} /* its host key, as firewall.ts's FortiOS compile stores it */
+  if(f==='fortios'&&!(d.net as {fos?:unknown}).fos&&!d.net.services?.ssh){d.net.services={...d.net.services,ssh:{enabled:true,version:2}};d.net.domain??=dom;d.net.rsaKeyBits??=2048; /* its host key, as firewall.ts's FortiOS compile stores it */
+   d.net.vty??={transport:['ssh'],login:'local'};} /* admins log in with their own account (as build.ts Apply stores it): without it the engine fell back to an unset line password, "Password required, but none set" (checker round 2). The outside port shows `allowaccess ping` only, so the engine answers no SSH there (engine.ts fosNoAdmin) */
   restrictState(d.net,f,list);any=true;}
- return any?{nets:list,dmz:dmzSrv}:{nets:[],dmz:[]};
+ return any?{nets:list,dmz:dmzSrv,byHost}:{nets:[],dmz:[]};
 }
 
 /** Static default routes go last: a more-specific static whose next hop sits on a link that is down must then fail to

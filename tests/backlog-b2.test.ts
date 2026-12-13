@@ -54,9 +54,9 @@ test('checker round 1 (pre-existing): an admitted host logs in: app-hosting BAST
  const ah=plan('app-hosting').board;const rt=createNetRuntime();const own=new Map<string,string>();
  for(const d of net(ah)){const n=d.net??{};const ips=[...Object.values(n.svis??{}).map((x:Any)=>x.ip),...Object.values(n.ifaces??{}).flatMap((i:Any)=>[i.ip,...Object.values(i.sub??{}).map((x:Any)=>x.ip)])].filter(Boolean);
   for(const ip of ips){assert.ok(!own.has(ip)||own.get(ip)===d.name,`${ip} is owned by ${own.get(ip)} and ${d.name}`);own.set(ip,d.name);}}
- for(const n of ['LEAF-1','LEAF-2','OOB-SW']){const ip=(byName(ah,n).net!.svis!['199'] as Any).ip;const o=runHostSession(ah,rt,byName(ah,'BASTION-1').id,{},`ssh admin@${ip}`).output;assert.match(o,/password/i,`BASTION-1 → ${n} ${ip}: ${o.slice(0,160)}`);}
+ for(const n of ['LEAF-1','LEAF-2','OOB-SW']){const ip=(byName(ah,n).net!.svis!['199'] as Any).ip;const o=runHostSession(ah,rt,byName(ah,'BASTION-1').id,{},`ssh admin@${ip}`).output;assert.match(o,/admin@[\d.]+'s password:/,`BASTION-1 → ${n} ${ip}: ${o.slice(0,160)}`);}
  const dr=plan('dr-pair').board;for(const [s,f] of [['PRI-APP-1','PRI-FW'],['DR-APP-1','DR-FW']]){const fw=byName(dr,f);const ip=Object.values(fw.net!.ifaces!).map((i:Any)=>i.ip).find(Boolean);
-  const o=runHostSession(dr,rt,byName(dr,s).id,{},`ssh admin@${ip}`).output;assert.match(o,/password/i,`${s} → ${f} ${ip}: ${o.slice(0,160)}`);}
+  const o=runHostSession(dr,rt,byName(dr,s).id,{},`ssh admin@${ip}`).output;assert.match(o,/admin@[\d.]+'s password:/,`${s} → ${f} ${ip}: ${o.slice(0,160)}`);}
 });
 
 test('item 3: sdwan-branch, multisite-vpn and dr-pair: plan and build restrict the same devices (the plans found no network to admit before)',()=>{
@@ -79,4 +79,29 @@ test('item 4: PROTECT-MGMT sits on the same gateway and VLANs in plan and build 
   if(n.acls?.['PROTECT-MGMT']&&!out.some(o=>o.startsWith(d.id+':')))out.push(`${d.id}:list`);return out;}).sort();
  for(const id of ['small-office','colo-mmr'])for(const v of ['cisco','arista','juniper','aruba','fortinet','unifi']){const p=plan(id,v).board,b=built(plan(id,v,true).board);
   assert.deepEqual(where(b),where(p),`${id}/${v}`);if(id==='small-office'&&v!=='unifi')assert.deepEqual(where(p).map(x=>x.split(':')[1]),['vlan10','vlan20'],`${id}/${v}: the user VLANs on FW-1`);}
+});
+
+/* ---- checker round 2: a FortiGate held in state (no FortiOS tree) ---- */
+import {planNetwork} from '../src/planner/index.ts';
+import {runLiveCli} from '../src/manage.ts';
+const PW=/admin@[\d.]+'s password:/,BAD=/none set|refused|timed out/i;
+const commercial=()=>planNetwork({tier:'commercial',users:120,wifi:true,voip:true,servers:1,redundancy:'none',vendor:'cisco'} as never).board;
+const fwAddr=(fw:Device,outside:boolean)=>{for(const i of Object.values(fw.net!.ifaces!) as Any[]){if(i.ip&&(i.nat==='outside')===outside)return i.ip as string;if(!outside)for(const x of Object.values(i.sub??{}) as Any[])if(x.ip)return x.ip as string;}return '';};
+test('checker round 2: an admitted server gets the FortiGate\'s password prompt (it printed "Password required, but none set"), dr-pair and commercial',()=>{
+ const rt=createNetRuntime();const dr=plan('dr-pair').board;
+ for(const [s,f] of [['PRI-APP-1','PRI-FW'],['DR-APP-1','DR-FW']]){const o=runHostSession(dr,rt,byName(dr,s).id,{},`ssh admin@${fwAddr(byName(dr,f),false)}`).output;assert.match(o,PW,`${s} → ${f}: ${o.slice(0,160)}`);assert.doesNotMatch(o,BAD,`${s} → ${f}`);}
+ const b=commercial();const fw=b.devices.find(d=>d.kind==='firewall')!;const srv=b.devices.find(d=>d.kind==='server')!;
+ const o=runHostSession(b,rt,srv.id,{},`ssh admin@${fwAddr(fw,false)}`).output;assert.match(o,PW,`commercial ${srv.name} → ${fw.name}: ${o.slice(0,160)}`);assert.doesNotMatch(o,BAD);
+});
+test('checker round 2: no admin SSH on a state-held FortiGate\'s outside port (it shows `allowaccess ping` there): the internet and an inside host get no answer and no trusted-host teaching',()=>{
+ const b=commercial();const rt=createNetRuntime();const fw=b.devices.find(d=>d.kind==='firewall')!;const wan=fwAddr(fw,true);assert.ok(wan,'a WAN address');
+ const isp=b.devices.find(d=>/^ISP/.test(d.name))!;let s:Any={mode:'exec',history:[]};let out='';for(const c of ['enable',`ssh -l admin ${wan}`]){const r=runLiveCli(b,isp.id,s,c,rt);s=r.session??s;out=r.output;}
+ assert.doesNotMatch(out,/password:|trusted host|To allow this host/i,`ISP → ${fw.name} ${wan}: ${out.slice(0,200)}`);assert.match(out,/timed out/i,out.slice(0,200));
+ const srv=b.devices.find(d=>d.kind==='server')!;const o=runHostSession(b,rt,srv.id,{},`ssh admin@${wan}`).output;
+ assert.doesNotMatch(o,/password:|trusted host|To allow this host/i,`${srv.name} → ${fw.name} WAN ${wan}: ${o.slice(0,200)}`);
+});
+test('checker round 2: dr-pair\'s notes say whose servers may log in (not "the management and server networks": its database networks stay out) and that each firewall is managed from its own site',()=>{
+ const p=plan('dr-pair');const m=mnote(p);assert.match(m,/no management network is drawn, so only the networks where the admins' servers live \(10\.60\.10\.0, 10\.70\.10\.0: servers that offer a service/);assert.doesNotMatch(m,/only the management and server networks/);
+ assert.ok(p.config.some((c:string)=>/each site's firewall is managed from its own site's servers/.test(c)),'the per-site firewall sentence');
+ assert.match(mnote(plan('small-office')),/only the management and server networks \(10\.10\.50\.0, 10\.10\.99\.0\) may log in/,'a named management network keeps the old sentence');
 });

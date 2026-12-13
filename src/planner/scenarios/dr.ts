@@ -97,7 +97,9 @@ export function planDrPair(req:PlanRequest):Draft{
  dr.config.push(
   'Edge routers: internet circuit and default route; the inter-site /31 with routes to the other site’s subnets; an IPsec VTI with the same routes at distance 20.',
   'Firewalls: NAT for internet traffic, policy allowing the replication flow between the database subnets, and the application published at each site.',
-  'DNS: an A record for the live site with a short TTL, and a second name for the DR copy so a drill can be tested before the switch.');
+  'DNS: an A record for the live site with a short TTL, and a second name for the DR copy so a drill can be tested before the switch.',
+  /* B2 checker round 2: the inter-site link and tunnel carry only the server networks, so a firewall's transit address is reachable from its own site only */
+  'Management: each site\'s firewall is managed from its own site\'s servers; the inter-site link carries only the server networks, so the other site\'s firewall addresses are not reachable from here.');
  dr.warnings.push(
   'Health-checked DNS (GSLB) is not simulated: nothing here moves the record for you — the guide treats failover as a human step and measures it.',
   'BGP conditional advertisement (announcing the public address from DR only when the primary is down) is not simulated.',

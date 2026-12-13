@@ -9,7 +9,7 @@ import {HOOKS} from './hooks.ts';
 import {fhrpProtoOf,fhrpVipMismatches,recordFhrp,resetFhrpHistory,historyKey,isImmutable} from './topology.ts';
 const fmtBridge=(id:string)=>{const m=macFor(id,'bridge').replace(/:/g,'');return `${m.slice(0,4)}.${m.slice(4,8)}.${m.slice(8,12)}`;};
 import {steer,sdwanHealth,sdwanSteer,pbrCounters} from './sdwan.ts';
-import {secretOk} from '../cli/common.ts';
+import {secretOk,flavorOf as cliFlavor} from '../cli/common.ts';
 import {MGMT_PORT,mgmtVrfServices,slaReach} from './topology.ts';
 import type {LoadBalancer} from './types.ts';
 import {vtpOf,serialDown,serialState} from './topology.ts';
@@ -62,6 +62,11 @@ export const publicIpFor=(name:string)=>{const h=hash(name.toLowerCase().replace
 const isPublicName=(n:string)=>/^[a-z0-9-]+(\.[a-z0-9-]+)+\.?$/i.test(n)&&!INTERNAL_TLD.test(n.replace(/\.$/,''));
 const round3=(n:number)=>Math.round(n*1000)/1000;
 const HOST_ARP_AGE=300_000,IOS_ARP_AGE=14_400_000;
+/* a FortiGate held in state (planner-built, no FortiOS tree) shows `allowaccess ping` only on its outside port (firewall.ts decompileFos), so it offers
+   no admin login at that port's address, from outside or inside, and drops the SYN unanswered (B2 checker round 2). A FortiGate with a tree enforces
+   each interface's allowaccess through its zone ACLs already */
+const fosNoAdmin=(d:Device,addr:string)=>{const n=d.net;if(!n||cliFlavor(d)!=='fortios'||(n as {fos?:unknown}).fos)return false;const out=Object.entries(n.ifaces??{}).find(([,c])=>c.nat==='outside')?.[0]??n.nat?.overload?.iface;
+ return !!out&&n.ifaces?.[out]?.ip===addr;};
 const initTtl=(d:Device)=>d.kind==='workstation'?128:isHostDev(d)||['junos','fboss'].includes(flavorOf(d))?64:255;
 const styleOf=(d:Device):Style=>d.kind==='workstation'?'win':isHostDev(d)?'linux':'ios';
 const pduOf=(p:Pkt):Pdu=>({ip:{src:p.src||'0.0.0.0',dst:p.dst,ttl:p.ttl,proto:p.proto==='udp'?17:p.proto==='tcp'?6:1,len:20+8+p.size},...(p.l7?{l7:p.l7}:{}),...(p.proto==='tcp'?{tcp:{sport:p.sport??0,dport:p.dport??0,...(p.tcp??{seq:0,ack:0,flags:'ACK',window:65535})}}:p.proto==='udp'?{udp:{sport:p.sport??67,dport:p.dport??67}}:{icmp:{type:p.type,code:p.code,id:p.ident??hash(p.src+p.dst)%65536,seq:p.seq}})});
@@ -986,6 +991,7 @@ export function createNetRuntime():NetRuntimeX{
      firewall's session translates the reply back to the public address */
   const sv=syn.dev,me=syn.pkt.src,rsp=syn.pkt.sport??sport,sAddr=syn.pkt.dst||dst,sPort=syn.pkt.dport??dport,back=(flags:string,lab?:string,l7?:{layer:string;fields:[string,string][]},len=0,mss?:number)=>tx(sv,sAddr,me,sPort,rsp,flags,lab,l7,len,mss);
   const pubWeb=isInternetNode(c,sv)&&(req.app==='http'||req.app==='https')&&sameNet(dst,PUB_NET,PUB_MASK);
+  if((req.app==='ssh'||req.app==='telnet')&&fosNoAdmin(sv,sAddr))return done({ok:false,summary:'% Connection timed out; remote host not responding'}); /* no answer, no trusted-host advice: the outside port offers no admin login to anyone */
   if(!listening(sv,req.app)&&!pubWeb){back('RST, ACK');return done({ok:false,summary:`% Connection refused by remote host (${dst} port ${dport}/tcp closed — TCP RST)`});}
   {const g=req.app==='ssh'||req.app==='telnet'?mgmtGate(sv):undefined;if(g&&!evalAcl(g.acl,{src:me,dst,proto:'tcp',dport}).permit){if(!g.drop)back('RST, ACK');
    return done({ok:false,summary:mgmtRefusal(sv,g,req.app as 'ssh'|'telnet',me)});}} /* who may log in, per OS (src/net/mgmtAccess.ts): teach how to open it, not only that it is shut (Ian, 2026-12-12) */
