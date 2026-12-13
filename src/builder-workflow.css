@@ -1384,6 +1384,9 @@ svg.builder-diagram.is-panning{background:transparent!important}
 .lab-stage.has-subbar.has-viewcube .dock-stepper{top:248px}
 @media (max-width:860px){.lab-stage.workflow-stage .v31-hud .menu-bar{flex:1 1 100%;min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:none}.lab-stage.workflow-stage .lab-hud-top.v31-hud{max-width:100vw}.menu-bar>.menu-top>.menu-list{position:fixed;top:72px;left:8px;right:8px;max-height:calc(100dvh - 90px);overflow:auto}.menu-list.sub{position:static;box-shadow:none;margin-left:12px}}
 .lab-stage.workflow-stage .lab-hud-top.v31-hud{position:relative;z-index:40}
+/* A menu or pop-up open from the top bar is in front of a floating (popped-out) dock: both sat at z 40 and the dock, later in the page,
+   won, so a long menu (Learn ▸ Guided exercises) opened underneath it (contextswitch A2). The bar is lifted only while one is open. */
+.lab-stage.workflow-stage .lab-hud-top.v31-hud:has(.menu-list,.unsaved-pop,.bell-pop){z-index:42}
 /* v31: Guided exercises tab = full catalog page */
 .ex-page{min-height:calc(100dvh - 34px);background:#f4f7f8;color:#14232b;padding:18px clamp(12px,3vw,40px) 40px;display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:18px;align-items:start}
 .ex-page .ex-catalog{max-width:none}
