@@ -1,0 +1,86 @@
+/* Backlog batch B5 (docs/PLAN-backlog-12-13.md): learning text, guides, design classification, OSPF network type, Junos NAT.
+   1. Citations A276 / A277 / A278 / A237 quote the lines the app types today (the generator tools/gencite2.py is not in this repo,
+      so citations.data.ts is edited by hand): each test runs the intent / how-to and compares it with the citation's backticked lines.
+   2. colo-mmr: the carrier fibre lands on MMR-PANEL (a passive panel), so its step says to check the cross-connect at the panel.
+   3. 8b edge case: an OOB switch with a data uplink into the fabric and a management PC on it keeps an EOS / NX-OS DC a DC.
+   4. One-sided `ip ospf network point-to-point`: each end shows its own network type (IOS), and the Doctor names the mismatch.
+   5. An MX204 cannot PAT (inline NAT is one-to-one; NAPT needs a services card the fixed MX204 has no slot for): the step says so. */
+import test from 'node:test';import assert from 'node:assert/strict';
+import {make,ports,type Device} from '../src/board.ts';
+import {commandsFor} from '../src/cli/intents.ts';
+import {AUDIT_CLAIMS} from '../src/learn/citations.data.ts';
+import {buildHowTo,requestFor} from '../src/learn/howtos.ts';
+import {buildGuide} from '../src/planner/guide.ts';
+import {planScenario,planNetwork} from '../src/planner/index.ts';
+import {defaultRequest} from '../src/planner/types.ts';
+import {buildPlan} from '../src/net/build.ts';
+import {diagnose} from '../src/net/doctor.ts';
+import {cli,ifn} from './scenario-net-kit.ts';
+import {NETWORK_SPECS} from '../src/specs/network.ts';
+type Any=any; // eslint-disable-line @typescript-eslint/no-explicit-any
+const claim=(id:string)=>AUDIT_CLAIMS.find(c=>c.id===id)!;
+/** the config lines a citation quotes: backticked spans that start like an STP root line */
+const quoted=(id:string)=>{const c=claim(id);return [...`${c.claim} ${c.fixed??''}`.matchAll(/`([^`]+)`/g)].map(m=>m[1]).filter(s=>/^(spanning-tree|set protocols)/.test(s));};
+const dev=(m:string,net:Any={setupDone:true}):Device=>({...make('switch',0),id:'d',name:'SW1',modelKey:m,net} as Any);
+const rootLines=(d:Device)=>((commandsFor(d,'stp-root',{vlan:10},{wrap:false}) as Any).body as string[]).filter(l=>/priority/.test(l));
+
+test('1: citations A276 (EOS), A277 (AOS-CX), A278 (Junos) quote exactly the root lines the stp-root intent types, in each mode',()=>{
+ const cases:[string,Device[]][]=[['A276',[dev('arista-720xp-48zc2'),dev('arista-720xp-48zc2',{setupDone:true,stp:{mode:'rapid-pvst'}})]],
+  ['A277',[dev('cx-6300m-48lg4c'),dev('cx-6300m-48lg4c',{setupDone:true,stp:{mode:'rapid-pvst'}})]],['A278',[dev('ex4300-48p')]]];
+ for(const [id,ds] of cases){const made=new Set(ds.flatMap(rootLines)),q=quoted(id);
+  assert.ok(q.length,`${id} quotes a line`);for(const l of q)assert.ok(made.has(l),`${id} quotes \`${l}\`, which the intent no longer types (types: ${[...made].join(' | ')})`);
+  for(const l of made)assert.ok(q.includes(l),`${id} does not mention \`${l}\`, which the intent types`);}
+});
+
+test('1: citation A237 quotes the Aruba dual-ISP root lines as typed (VLAN 1 is rooted too since HANDOFF 8b)',()=>{
+ const h=buildHowTo('dual-isp-campus','expert',{vendor:'aruba'});const made=new Set((JSON.stringify(h.steps).match(/spanning-tree vlan [\d,]+ priority \d+/g)??[]));
+ const q=quoted('A237').filter(l=>/vlan/.test(l));assert.ok(q.length,'A237 quotes a per-VLAN line');
+ for(const l of q)assert.ok(made.has(l),`A237 quotes \`${l}\`; the how-to types ${[...made].join(' | ')}`);for(const l of made)assert.ok(q.includes(l),`A237 misses \`${l}\``);
+});
+
+test('2: colo-mmr, every vendor, plan guide and how-to: the carrier fibre into MMR-PANEL says "check the cross-connect at the panel", never "your edge\'s optic"',()=>{
+ for(const v of ['cisco','arista','juniper','aruba'] as const){
+  const g=buildGuide(planScenario('colo-mmr' as never,{vendor:v} as never).board).filter(s=>/fiber to the MMR-PANEL/.test(s.title));
+  const h=buildHowTo('colo-mmr','expert',{vendor:v}).steps.filter((s:Any)=>/fiber to the MMR-PANEL/.test(s.title)) as Any[];
+  assert.equal(g.length,2,`${v}: one guide step per carrier`);assert.equal(h.length,2,`${v}: one how-to step per carrier`);
+  for(const s of g)assert.match(String(s.verify),/^Check the cross-connect at the panel/);for(const s of h)assert.match(String(s.expect),/^Check the cross-connect at the panel/);
+  assert.doesNotMatch(JSON.stringify([g,h]),/your edge's optic|ISP fiber handoff/,v);}
+});
+
+test('3: an EOS / NX-OS DC whose OOB switch also has a data uplink into the fabric, with a management PC on it, stays a DC',()=>{
+ for(const v of ['arista','cisco']){const dc=planNetwork({...defaultRequest('data-center'),vendor:v} as never,{unconfigured:true}).board;
+  const used=new Set(dc.cables.flatMap((c:Any)=>[`${c.a.device}|${c.a.port}`,`${c.b.device}|${c.b.port}`]));const free=(d:Device)=>ports(d).find(p=>!used.has(`${d.id}|${p}`)&&!/^(Mgmt|Management|Console)/i.test(p))!;
+  const oob=dc.devices.find((d:Any)=>d.id==='mgmt-sw-1')!;
+  /* a fabric switch (two or more data links to switches) that is not the OOB switch takes the extra uplink */
+  const leaf=dc.devices.find((d:Any)=>d.kind==='switch'&&d.id!==oob.id&&dc.cables.filter((c:Any)=>[c.a.device,c.b.device].includes(d.id)).length>=3)!;
+  const b={...dc,devices:dc.devices.map((d:Any)=>d.id==='nms-1'?{...d,kind:'workstation'}:d),cables:[...dc.cables,{...dc.cables[0],id:'oob-uplink',a:{device:oob.id,port:free(oob)},b:{device:leaf.id,port:free(leaf)},type:'cat6a-ethernet'}]};
+  assert.equal((buildPlan(b).design as Any).mode,'dc',`data-center/${v}: OOB switch with a data uplink to ${leaf.name} + a management PC`);}
+});
+
+test('4: one-sided `ip ospf network point-to-point` — the configured end shows POINT_TO_POINT, the other BROADCAST; the Doctor names the mismatch',async()=>{
+ const K=await import('./net-v45-kit.ts');
+ const L=K.newLab();K.rtr(L,'R1');K.rtr(L,'R2');K.wire(L,'R1','Cu1','R2','Cu1','10.0.12.0');
+ for(const [id,rid] of [['r1','1.1.1.1'],['r2','2.2.2.2']])K.ospf(L,id,rid,[['10.0.12.0','0.0.0.3']]);
+ const i1=ifn(L,'r1','Cu1'),i2=ifn(L,'r2','Cu1');
+ assert.ok(!diagnose(L.b).findings.some(f=>/ospf-nettype/.test(f.id)),'no finding while both ends are broadcast');
+ cli(L,'r1',['configure terminal',`interface ${i1}`,'ip ospf network point-to-point','end']);
+ assert.match(cli(L,'r1',[`show ip ospf interface ${i1}`]),/Network Type POINT_TO_POINT/,'R1 is configured point-to-point and says so');
+ assert.match(cli(L,'r2',[`show ip ospf interface ${i2}`]),/Network Type BROADCAST/,'R2 keeps the default broadcast type');
+ assert.match(cli(L,'r1',['show ip ospf neighbor']),/FULL\/\s*-\s/,'a point-to-point interface lists its neighbour with no DR role');
+ assert.match(cli(L,'r2',['show ip ospf neighbor']),/FULL\/(DR|BDR)/,'the broadcast end still runs its DR election');
+ const f=diagnose(L.b).findings.find(x=>/^l3:ospf-nettype:/.test(x.id));assert.ok(f,'Doctor: network-type mismatch');
+ assert.match(f!.title,/network type mismatch/i);assert.match(f!.title,/POINT_TO_POINT/);assert.match(f!.title,/BROADCAST/);assert.match(f!.detail,/DR/);
+ const fx=f!.fix!.cli![0];assert.equal(fx.device,'r2','fix: the same type on the broadcast end');assert.ok(fx.lines.includes(' ip ospf network point-to-point'));
+ const M=structuredClone(L.b);cli(L,'r2',fx.lines);assert.ok(!diagnose(L.b).findings.some(x=>/ospf-nettype/.test(x.id)),'the typed fix runs and clears it');
+ assert.match(cli(L,'r2',[`show ip ospf interface ${i2}`]),/Network Type POINT_TO_POINT/);
+ assert.ok(!diagnose(f!.fix!.apply!(M)).findings.some(x=>/ospf-nettype/.test(x.id)),'the one-click fix stores what the typed line stores');
+});
+
+test('5: the MX204 NAT step gives the platform reason (no PAT without a services card), not "not modelled"; the Junos nat intent agrees',()=>{
+ const b=planScenario('full-build',requestFor('juniper') as never,{unconfigured:true}).board;const st=buildPlan(b).steps.find(x=>x.id.startsWith('build:nat:'))!;
+ assert.equal(b.devices.find(x=>x.id===st.device)!.modelKey,'mx204');
+ assert.doesNotMatch(st.why,/not model/i,'the reason is the platform, not the lab');assert.match(st.why,/MX204/);assert.match(st.why,/services card/);assert.match(st.why,/one address to one address/);assert.match(st.why,/SRX|firewall/);
+ const mx:Any={...make('router',0),id:'m',name:'EDGE',modelKey:'mx204',net:{setupDone:true}};const r=commandsFor(mx,'nat-pat',{}) as Any;
+ assert.ok(r.unsupported??r.u??r.kind==='unsupported',JSON.stringify(r));
+ const nat=NETWORK_SPECS['mx204']!.features!.nat as Any;assert.doesNotMatch(String(nat.note),/Carrier-grade/,'the MX204 feature card agrees: no CGNAT without a card');assert.match(String(nat.note),/one-to-one/);assert.doesNotMatch(JSON.stringify(r),/not on this EX\/QFX\/MX lab model/);assert.match(JSON.stringify(r),/services card/);
+});

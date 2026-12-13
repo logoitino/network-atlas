@@ -1054,13 +1054,13 @@ function buildRouting(c:Ctx){
   const adj:Adj[]=[];
   for(const i of c.ifs.get(d.id)!){const me=oif.get(i.key);if(!me||isPassive(d,i))continue;
    const nbrs=[...(hears.get(i.key)??[])].filter(k=>compatible(i,me,k)).map(k=>oif.get(k)!.i);
-   /* /31 or /32, or `ip ospf network point-to-point` on this end and every neighbor's (a one-sided network-type mismatch is not modelled: it stays broadcast) */
+   /* /31 or /32, or `ip ospf network point-to-point` on this end and every neighbor's (one-sided: the routes still treat the link as broadcast; each end only shows its own type and the Doctor names the mismatch, B5) */
    const p2p=i.mask==='255.255.255.254'||i.mask==='255.255.255.255'||(ospfP2pCfg(i)&&nbrs.every(ospfP2pCfg));
    // DR/BDR election on broadcast segments: highest priority, then highest router ID; priority 0 never elected.
    const seg=[i,...nbrs].filter(x=>prio(x)>0).sort((x,y)=>prio(y)-prio(x)||ip2n(c.rid.get(y.dev.id)!)-ip2n(c.rid.get(x.dev.id)!));
    const dr=p2p?undefined:seg[0],bdr=p2p?undefined:seg[1];
    const role=(x:L3If)=>p2p?'-' as const:x===dr?'DR' as const:x===bdr?'BDR' as const:'DROTHER' as const;
-   for(const n of nbrs){if(lost(d.id,n.dev.id,4))continue; /* CPU overload: every hello of the dead interval missed */const mr=role(i),nr=role(n);adj.push({me:i,nbr:n,area:me.area,state:p2p||mr!=='DROTHER'||nr!=='DROTHER'?'FULL':'2WAY',role:nr,myRole:mr,dr:dr?.ip??'0.0.0.0',bdr:bdr?.ip??'0.0.0.0',priority:prio(n)});}}
+   for(const n of nbrs){if(lost(d.id,n.dev.id,4))continue; /* CPU overload: every hello of the dead interval missed */const mr=role(i),nr=role(n);adj.push({me:i,nbr:n,area:me.area,state:p2p||mr!=='DROTHER'||nr!=='DROTHER'?'FULL':'2WAY',role:ospfP2pCfg(i)?'-':nr /* a point-to-point interface lists no DR role, even when its neighbour runs broadcast (B5) */,myRole:mr,dr:dr?.ip??'0.0.0.0',bdr:bdr?.ip??'0.0.0.0',priority:prio(n)});}}
   c.adj.set(d.id,adj.sort((x,y)=>ip2n(x.nbr.ip!)-ip2n(y.nbr.ip!)));
  }
  const spfOf=new Map<string,{dist:Map<string,number>;first:Map<string,Adj[]>}>();const ospfRoutes=new Map<string,RouteEntry[]>(),oifByDev=new Map<string,{i:L3If;area:number}[]>();for(const x of oif.values()){const l=oifByDev.get(x.i.dev.id)??[];l.push(x);oifByDev.set(x.i.dev.id,l);}

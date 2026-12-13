@@ -19,7 +19,7 @@ const poeFromPlan=(c:Ctx,d:Device)=>{if(!limitsOf(d).poe)return;const gs=c.poe.f
 import {rackPower,rackThermal} from '../power.ts';
 import {plugCable} from '../liveGuide.ts';
 import type {NetRuntime,NetConfig,IfaceCfg} from './types.ts';
-import {buildCtx,deliver,ifName,isHostDev,isRouterDev,isL2Port,nativeOf,egressTag,stpOff,hostAddressOf,ospfArea,isPassive,BCAST,type Ctx,type L3If,type Link} from './topology.ts';
+import {buildCtx,deliver,ifName,isHostDev,isRouterDev,isL2Port,nativeOf,egressTag,stpOff,hostAddressOf,ospfArea,isPassive,ospfP2pCfg,BCAST,type Ctx,type L3If,type Link} from './topology.ts';
 import {ifExtra} from './features.ts';
 import {applyNac,hasAuthPorts,type AuthSession} from './nac.ts';
 import {createNetRuntime} from './engine.ts';
@@ -138,7 +138,16 @@ function* diagnoseSteps(board:Board,opts:{rt?:NetRuntime}={},sink?:Map<string,Fi
    fix:{label:`Put ${B.dev.name} ${B.name} in area ${aa}`,apply:edit(B.dev.id,d=>{d.net!.ospf!.networks=[{net:B.ip!,wildcard:'0.0.0.0',area:aa},...d.net!.ospf!.networks];}),cli:[{device:B.dev.id,lines:['configure terminal',`router ospf ${B.dev.net!.ospf!.pid}`,` network ${B.ip} 0.0.0.0 area ${aa}`,'end']}]}});
   for(const [x,y] of [[A,B],[B,A]] as const)if(isPassive(x.dev,x)&&!isPassive(y.dev,y)){const nameP=(x.dev.net!.ospf!.passive??[]).find(p=>p.toLowerCase()!=='default'&&[x.name,x.port].map(s=>String(s).toLowerCase()).includes(p.toLowerCase()));
    add({id:`l3:ospf-passive:${x.dev.id}:${x.name}`,severity:'warning',area:'l3',title:`${x.dev.name} ${x.name} is passive towards OSPF neighbour ${y.dev.name}`,detail:'A passive interface sends no hellos, so the adjacency to the router on the other side never forms.',devices:[x.dev.id,y.dev.id],learn:'Make only host-facing interfaces passive; links to other routers must send hellos.',
-    fix:nameP?{label:`no passive-interface ${x.name}`,apply:edit(x.dev.id,d=>{d.net!.ospf!.passive=(d.net!.ospf!.passive??[]).filter(p=>p!==nameP);}),cli:[{device:x.dev.id,lines:['configure terminal',`router ospf ${x.dev.net!.ospf!.pid}`,` no passive-interface ${x.name}`,'end']}]}:undefined});}}
+    fix:nameP?{label:`no passive-interface ${x.name}`,apply:edit(x.dev.id,d=>{d.net!.ospf!.passive=(d.net!.ospf!.passive??[]).filter(p=>p!==nameP);}),cli:[{device:x.dev.id,lines:['configure terminal',`router ospf ${x.dev.net!.ospf!.pid}`,` no passive-interface ${x.name}`,'end']}]}:undefined});}
+  /* `ip ospf network point-to-point` on one end only: the hello / dead timers match (10 / 40), so the adjacency forms, but the broadcast
+     end elects a DR the point-to-point end ignores and the two ends describe the link differently. Each end shows its own type
+     (features.ts); the engine keeps routing over the link, so the detail says what real routers do instead of claiming the lab shows it (B5) */
+  const pp=(x:L3If)=>ospfP2pCfg(x)&&x.mask!=='255.255.255.254'&&x.mask!=='255.255.255.255';
+  if(aa===ab&&pp(A)!==pp(B)){const [p,q]=pp(A)?[A,B]:[B,A];const cliOk=['ios','nxos','eos'].includes(flavorOf(q.dev) as string); /* only these CLIs take `ip ospf network` here */
+   add({id:`l3:ospf-nettype:${l.id}`,severity:'warning',area:'l3',title:`OSPF network type mismatch: ${p.dev.name} ${p.name} (POINT_TO_POINT) – ${q.dev.name} ${q.name} (BROADCAST)`,
+    detail:`Only ${p.dev.name} has \`ip ospf network point-to-point\`. The hello and dead timers still match, so the two routers become neighbours, but ${q.dev.name} elects a DR that ${p.dev.name} ignores, and each describes the link differently in its router LSA. On real routers that usually stops routes across this link from being installed. This lab still routes over it, so fix it before you trust the routing table.`,
+    devices:[p.dev.id,q.dev.id],cable:l.cables[0],learn:'Both ends of a link need the same OSPF network type: point-to-point on both (no DR election on a two-router link) or the default broadcast on both.',
+    fix:cliOk&&q.port?{label:`ip ospf network point-to-point on ${q.dev.name} ${q.name}`,apply:edit(q.dev.id,d=>{const f=((d.net!.ifaces??={})[q.port!]??={}) as {ospfNetwork?:string};f.ospfNetwork='point-to-point';}),cli:[{device:q.dev.id,lines:['configure terminal',`interface ${q.name}`,' ip ospf network point-to-point','end']}]}:undefined});}}
  yield 'static routes';
  // ---------- static routes
  for(const d of board.devices){if(!isRouterDev(d))continue;const rib=c.rib.get(d.id)??[];

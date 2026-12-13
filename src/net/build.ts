@@ -60,10 +60,12 @@ export function inferDesign(b:Board):Design{
  // a data centre: every endpoint is a server; the fabric is the switches with two or more switch links (an out-of-band management switch has one uplink)
  const serverOnly=hosts.length>0&&hosts.every(h=>h.kind==='server');const swLinks=(x:Device)=>N(x).filter(y=>y.peer.kind==='switch').length;
  /* a user endpoint (PC, phone, AP…) makes a board a campus, unless it sits only on the out-of-band network: a switch that other devices
-    reach on their Mgmt / Management port and that has no data link to another switch (a DC's management PC; an access switch that
+    reach on their Mgmt / Management port more than it links to other switches for data (a DC's management PC; an access switch that
     also takes a firewall's Mgmt port keeps its users; checker, 2026-12-11) */
  const MGP=/^(Mgmt|Management)/i;
- const oob=new Set(sws.filter(s=>N(s).some(y=>MGP.test(y.peerPort))&&!N(s).some(y=>y.peer.kind==='switch'&&!MGP.test(y.peerPort)&&!MGP.test(y.port))).map(s=>s.id));
+ /* OOB when the devices reaching it on their Mgmt port outnumber its data links to switches: a DC's OOB switch may also have a data
+    uplink into the fabric (HANDOFF 8b edge case, B5), while an access switch that takes one firewall Mgmt port has two uplinks */
+ const oob=new Set(sws.filter(s=>{const m=N(s).filter(y=>MGP.test(y.peerPort)).length;return m>0&&m>N(s).filter(y=>y.peer.kind==='switch'&&!MGP.test(y.peerPort)&&!MGP.test(y.port)).length;}).map(s=>s.id));
  const userEnd=(h:Device)=>h.kind!=='server'&&!(N(h).length>0&&N(h).every(n=>oob.has(n.peer.id)));
  const dcSw=serverOnly?sws.filter(x=>swLinks(x)>=2):sws.filter(x=>DC_FLAV.has(flavorOf(x))),dc=dcSw.length>=2&&dcSw.length*2>=sws.length&&(serverOnly||(!hosts.some(userEnd)&&dcSw.every(x=>DC_FLAV.has(flavorOf(x)))));
  /* the DC-flavour rule (FBOSS / NX-OS / EOS) only for a fabric with no user endpoints yet: PCs, phones or APs make it a campus,
@@ -181,7 +183,7 @@ const VERIFY:Record<string,Partial<Record<Fl,string>>>={
  vlan:{ios:'show interfaces trunk',nxos:'show interface trunk',eos:'show interfaces trunk',junos:'show ethernet-switching table' /* same Junos check as intents.ts trunk-port */,aruba:'show vlan',gui:'Ports › Port profiles'},
  gw:{ios:'show standby brief',nxos:'show hsrp brief',eos:'show vrrp brief',junos:'show vrrp summary',aruba:'show vrrp brief',fortios:'get system interface',panos:'show interface all',gui:'LAN settings'},
  dhcp:{ios:'show ip dhcp binding',nxos:'show ip dhcp relay',eos:'show dhcp server leases',junos:'show dhcp server binding',aruba:'show dhcp-server leases',fortios:'execute dhcp lease-list',panos:'show dhcp server lease interface all',gui:'DHCP clients list'},
- nat:{ios:'show ip nat translations',fortios:'get system session list',panos:'show session all',junos:'show route 0.0.0.0/0' /* Junos NAT is not modelled (natCli): check the default route the translated traffic leaves by; `show security nat source summary` is SRX-only */,gui:'Status › Internet'},
+ nat:{ios:'show ip nat translations',fortios:'get system session list',panos:'show session all',junos:'show route 0.0.0.0/0' /* no Junos NAT lines (natCli; an MX204 cannot PAT, junosNatWhy): check the default route the translated traffic leaves by; `show security nat source summary` is SRX-only */,gui:'Status › Internet'},
  wifi:{ios:'show wlan summary'},ssh:{ios:'show ip ssh',nxos:'show ssh server',eos:'show management ssh',junos:'show configuration system services' /* `show system services` is not a Junos operational command */,aruba:'show ssh server',fortios:'get system admin',panos:'show system info'}};
 /** read-only view for tests/cli-vendor-verify.test.ts: every Run command must parse on its vendor */
 export const BUILD_VERIFY:Readonly<typeof VERIFY>=VERIFY;
@@ -336,7 +338,7 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
  // 7 · NAT on each edge
  for(const w of D.wan){const e=w.edge;const inside=insideIfs(D,e,w.port);
   step({check:()=>{const n=dv(e.id).net as (NetConfig&{fwModel?:{natRules?:unknown[]}})|undefined;return !!n&&(!!n.nat?.overload||(n.fwModel?.natRules?.length??0)>0)&&n.ifaces?.[w.port]?.nat==='outside';},id:`build:nat:${e.id}`,phase:'nat',priority:84,device:e.id,title:`NAT overload (PAT) on ${e.name}: inside ${inside.length} interface${inside.length===1?'':'s'}, outside ${IFN(e,w.port)}`,
-   why:'Private RFC 1918 addresses are not routed on the internet; PAT rewrites them to the WAN address with unique ports so every inside host can browse through one public IP.'+(fl(e)==='junos'?JUNOS_NAT_WHY:''),
+   why:'Private RFC 1918 addresses are not routed on the internet; PAT rewrites them to the WAN address with unique ports so every inside host can browse through one public IP.'+(fl(e)==='junos'?junosNatWhy(e):''),
    cli:fl(e)==='junos'?[]:[{device:e.id,lines:cfgWrap(e,natCli(e,w.port,inside,D.blocks.filter(x=>x.vlans.includes(VL.servers)).map(x=>subnetOf(x,VL.servers))))}],verify:verify(e,'nat'),
    apply:edit([e.id],g=>{const x=g(e.id),n=net(x);ifc(x,w.port).nat='outside';for(const i of inside){const c2=ifc(x,i.port);if(i.sub){c2.sub??={};const s=c2.sub[i.sub] as {nat?:string}|undefined;if(s)s.nat='inside';else c2.nat='inside';}else c2.nat='inside';}
     n.acls??={};n.acls['NAT']={type:'standard',rules:[{seq:10,action:'permit',src:'10.0.0.0',srcWild:'0.255.255.255'},{seq:20,action:'permit',src:'172.16.0.0',srcWild:'0.15.255.255'},{seq:30,action:'permit',src:'192.168.0.0',srcWild:'0.0.255.255'}]} as Acl;n.nat={...(n.nat??{}),overload:{acl:'NAT',iface:w.port}};})});}
@@ -544,9 +546,12 @@ function aclCli(d:Device,name:string,a:Acl):string[]{const r=a.rules.map(x=>x as
  case 'aruba':{const ar=(ip:string,w?:string)=>ip==='any'?'any':ip.startsWith('host ')?ip.slice(5):`${ip}/${32-len(w??'0.0.0.0')}`;return [`access-list ip ${name}`,...a.rules.map((x0,i)=>{const x=r[i];return ` ${x0.seq} ${x.action} ${P(x)??'any'} ${ar(x.src,x.srcWild)} ${ar(x.dst??'any',x.dstWild)}${x.dport?` eq ${x.dport}`:''}`;}),'exit'];}
  default:return [`ip access-list extended ${name}`,...a.rules.map((x0,i)=>{const x=r[i];return ` ${x0.seq} ${x.action} ${P(x)??'ip'} ${sp(x.src,x.srcWild)} ${sp(x.dst??'any',x.dstWild)}${x.dport?` eq ${x.dport===67?'bootps':x.dport}`:''}`;}),'exit'];}} /* numbered, so a host admitted later can go above a deny */
 /* Junos source NAT: SRX firewalls use `security nat source` (verify: `show security nat source summary`); an MX router has no
-   `security nat` hierarchy, and port translation there is a `services nat` service set on a services card (MS-MPC / MX-SPC3),
-   which a fixed MX204 cannot take. The lab's Junos CLI models neither, so the step teaches no lines it would refuse. */
-const JUNOS_NAT_WHY=' On Junos, PAT is `security nat source` on an SRX firewall; an MX router has no `security nat`, and port translation there needs a services card (`services nat` on an MS-MPC or MX-SPC3). This lab does not model Junos NAT: press Apply, or do the PAT on the firewall.';
+   `security nat` hierarchy, and port translation there is a `services nat` service set on a services card (MS-MPC / MX-SPC3).
+   The fixed 1U MX204 takes no card: its inline NAT (Trio) is one-to-one only, so it cannot PAT at all, and the step says that
+   rather than "not modelled" (B5). The lab's Junos CLI models no NAT, so the step teaches no lines it would refuse. */
+const junosNatWhy=(d:Device)=>d.modelKey==='mx204'
+ ?' An MX204 cannot do this PAT itself: its inline NAT translates one address to one address only (static source or destination NAT), and port translation needs a services card (`services nat` on an MS-MPC or MX-SPC3) that the fixed MX204 has no slot for. A real design does the PAT on an SRX (`security nat source`) or on the firewall; an MX has no `security nat`. Apply stands in for it here so the build can go on.'
+ :' On Junos, PAT is `security nat source` on an SRX firewall; an MX router has no `security nat`, and port translation there needs a services card (`services nat` on an MS-MPC or MX-SPC3). This lab does not model Junos NAT: press Apply, or do the PAT on the firewall.';
 function natCli(d:Device,wan:string,inside:{port:string;sub?:string}[],srvNets:string[]=[]):string[]{const w=ifName(d,wan);switch(fl(d)){
  case 'fortios':{const nm=(i:{port:string;sub?:string})=>i.sub?`vlan${i.sub}`:ifName(d,i.port);const cam=inside.find(i=>i.sub===String(VL.cameras)),srv=inside.find(i=>i.sub===String(VL.servers)),mg=inside.find(i=>i.sub===String(VL.mgmt));
   /* cameras get no internet and no inter-VLAN policy, only cameras → servers (the recorder), as CAMERAS-IN elsewhere */
@@ -556,7 +561,7 @@ function natCli(d:Device,wan:string,inside:{port:string;sub?:string}[],srvNets:s
    ...(mg&&srv?[' edit 4','  set name "servers-to-mgmt"',`  set srcintf "${nm(srv)}"`,`  set dstintf "${nm(mg)}"`,'  set srcaddr "all"','  set dstaddr "all"','  set action accept','  set schedule "always"','  set service "ALL"',' next',
     ' edit 5','  set name "mgmt-to-servers"',`  set srcintf "${nm(mg)}"`,`  set dstintf "${nm(srv)}"`,'  set srcaddr "all"','  set dstaddr "all"','  set action accept','  set schedule "always"','  set service "ALL"',' next']:[]),'end'];}
  case 'panos':return [...(inside.some(i=>i.sub===String(VL.mgmt))?srvNets.flatMap((x,i)=>[`set rulebase security rules servers-to-mgmt-${i+1} from trust to mgmt source ${x}/24 destination any application any service any action allow`,`set rulebase security rules mgmt-to-servers-${i+1} from mgmt to trust source any destination ${x}/24 application any service any action allow`]):[]),'set rulebase nat rules PAT from trust to untrust source any destination any service any',`set rulebase nat rules PAT source-translation dynamic-ip-and-port interface-address interface ${w}`,'set rulebase security rules inside-out from trust to untrust source any destination any application any service application-default action allow'];
- case 'junos':return []; /* `security nat source` is SRX-only syntax (an MX refuses it) and this lab's Junos CLI models no NAT: the step explains it and Apply does it (JUNOS_NAT_WHY) */
+ case 'junos':return []; /* `security nat source` is SRX-only syntax (an MX refuses it) and this lab's Junos CLI models no NAT: the step explains it and Apply does it (junosNatWhy) */
  case 'gui':return ['Web UI › Advanced › NAT: enabled (default on consumer routers)'];
  default:return ['ip access-list standard NAT',' permit 10.0.0.0 0.255.255.255',' permit 172.16.0.0 0.15.255.255',' permit 192.168.0.0 0.0.255.255','exit',
   ...inside.flatMap(i=>[`interface ${ifName(d,i.port)}${i.sub?'.'+i.sub:''}`,' ip nat inside','exit']),`interface ${w}`,' ip nat outside','exit',`ip nat inside source list NAT interface ${w} overload`];}}
@@ -603,7 +608,7 @@ export function borderSteps(full:Board):BuildStep[]{const c=buildCtx(full),nb=ne
     else if(bgp)n.bgp={asn:myAs,routerId:n.loopbacks?.['0']?.ip??pairs[0].ip[0],neighbors:pairs.map(p=>({ip:p.ip[1],remoteAs:p.x.peer.net!.bgp!.asn})),networks:[{prefix:'0.0.0.0',mask:'0.0.0.0'}]};
     else{n.routes??=[];}})});
   natStep(pairs.map(p=>({port:p.x.port})));
-  function natStep(ins:{port:string}[]){step({id:`border:nat:${e.id}`,phase:'nat',priority:84,device:e.id,title:`NAT overload (PAT) on ${e.name} toward the ISP`,why:'Site addresses are private (10/8); PAT rewrites them to the WAN address so the servers can reach the internet and replies come back.',
+  function natStep(ins:{port:string}[]){step({id:`border:nat:${e.id}`,phase:'nat',priority:84,device:e.id,title:`NAT overload (PAT) on ${e.name} toward the ISP`,why:'Site addresses are private (10/8); PAT rewrites them to the WAN address so the servers can reach the internet and replies come back.'+(fl(e)==='junos'?junosNatWhy(e):''), /* a Junos edge gets no lines here either (natCli), so it says why */
    cli:[{device:e.id,lines:cfgWrap(e,natCli(e,wan!.port,ins))}],verify:{device:e.id,command:VERIFY.nat[fl(e)]??'show ip nat translations'},
    apply:edit([e.id],g=>{const x=g(e.id),n=net(x);ifc(x,wan!.port).nat='outside';for(const i of ins)ifc(x,i.port).nat='inside';n.acls??={};n.acls['NAT']={type:'standard',rules:[{seq:10,action:'permit',src:'10.0.0.0',srcWild:'0.255.255.255'},{seq:20,action:'permit',src:'172.16.0.0',srcWild:'0.15.255.255'},{seq:30,action:'permit',src:'192.168.0.0',srcWild:'0.0.255.255'}]} as Acl;n.nat={...(n.nat??{}),overload:{acl:'NAT',iface:wan!.port}};})});}}
  return out;}

@@ -3495,12 +3495,13 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 {
 "id": "A237",
 "area": "How-to commands — HPE Aruba AOS-CX",
-"claim": "AOS-CX RPVST root: `spanning-tree mode rpvst`, `spanning-tree vlan 10,20,30,40,99 priority 6|7` (multiplier).",
+"claim": "AOS-CX RPVST root: `spanning-tree mode rpvst`, `spanning-tree vlan 1,10,20,30,40,99 priority 6` / `spanning-tree vlan 1,10,20,30,40,99 priority 7` (multiplier).",
 "targets": [],
 "url": "https://arubanetworking.hpe.com/techdocs/AOS-CX/10.13/HTML/l2_bridging_8100-83xx-9300-10000/Content/Chp_stp/rpvst_cmds/spa-tre-vla.htm",
 "quote": "…ies the priority for the RPVST instance. Priority value is configured as a multiple of 4096. Range: 0-15. Default: 8 which is 32768. | Examples Creating an RPVST instance for a list of VLANs and configuring various time parameters: switch# **config** switch(config)#…",
 "tier": "primary",
-"verdict": "verified"
+"verdict": "verified",
+"fixed": "Re-run 2026-12-13 (hand edit: the generator tools/gencite2.py is not in this repo): the Aruba dual-ISP how-to roots VLAN 1 too since HANDOFF 8b, so the lines are `spanning-tree vlan 1,10,20,30,40,99 priority 6` (D-SW1) and `spanning-tree vlan 1,10,20,30,40,99 priority 7` (D-SW2); before, VLAN 1 was missing here. tests/backlog-b5.test.ts"
 },
 {
 "id": "A238",
@@ -3948,36 +3949,37 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 {
 "id": "A276",
 "area": "Terminal intents — generated config per vendor",
-"claim": "STP root intent (EOS): `spanning-tree vlan 10 priority 4096`.",
+"claim": "STP root intent (EOS): `spanning-tree mst 0 priority 24576` in the default MSTP, `spanning-tree vlan-id 10 priority 24576` in rapid-pvst.",
 "targets": [],
 "url": "https://www.arista.com/en/um-eos/eos-spanning-tree-protocol",
 "quote": "…s command configures bridge priority for ***vlan 4***. ``` switch(config)# spanning-tree vlan-id 4 priority 4096 switch(config)# ``` - This command enables MSTP PVST+ border ports. Use this command only if enabling MSTP. ``` switch(config)# spanning-tree mst pvs…",
 "tier": "primary",
 "verdict": "verified",
-"fixed": "Headless re-dump: stp-root intent (EOS) → `spanning-tree vlan-id 10 priority 4096`. tests/cli-v49-truth2.test.ts (13/13 pass)",
+"fixed": "Re-run 2026-12-13 (hand edit: the generator tools/gencite2.py is not in this repo): stp-root intent (EOS) follows the mode (checker F3 follow-up, 24576 since docs/PLAN-stp-priorities.md): no mode = MSTP → `spanning-tree mst 0 priority 24576`; rapid-pvst → `spanning-tree vlan-id 10 priority 24576`. The vlan-id form is in the quote above; the same page shows the MST form, mst 4 priority 4096 (quote of A201). tests/backlog-b5.test.ts, tests/cli-v49-truth2.test.ts",
 "owner": "cli"
 },
 {
 "id": "A277",
 "area": "Terminal intents — generated config per vendor",
-"claim": "STP root intent (AOS-CX): global `spanning-tree priority 1` while how-tos run RPVST.",
+"claim": "STP root intent (AOS-CX): the priority is a multiplier of 4096 (6 = 24576), set for the mode the switch runs: `spanning-tree priority 6` in the default MSTP, `spanning-tree vlan 10 priority 6` under RPVST.",
 "targets": [],
 "url": "https://arubanetworking.hpe.com/techdocs/AOS-CX/10.13/HTML/l2_bridging_8100-83xx-9300-10000/Content/Chp_stp/rpvst_cmds/spa-tre-vla.htm",
 "quote": "…s. | | priority *<VALUE>* | Specifies the priority for the RPVST instance. Priority value is configured as a multiple of 4096. Range: 0-15. Default: 8 which is 32768. | Examples Creating an RPVST instance for a list of VLANs and configuring various time parameters: switch# *…",
 "tier": "primary",
 "verdict": "verified",
-"fixed": "Headless re-dump: stp-root intent (AOS-CX) → `spanning-tree vlan 10 priority 1` (per-VLAN multiplier). tests/cli-v49-truth2.test.ts (13/13 pass)",
+"fixed": "Re-run 2026-12-13 (hand edit: the generator tools/gencite2.py is not in this repo): stp-root intent (AOS-CX) follows the mode (task 7, `a73d73c`; 24576 = 6 × 4096 since docs/PLAN-stp-priorities.md): no mode = MSTP → `spanning-tree priority 6` (the CIST priority); rpvst → `spanning-tree vlan 10 priority 6`. Was: a global CIST priority of 1 while how-tos ran RPVST. The quote covers the RPVST form and the multiplier; the MSTP form is not in this page's quote. tests/backlog-b5.test.ts, tests/aoscx-stp.test.ts",
 "owner": "cli"
 },
 {
 "id": "A278",
 "area": "Terminal intents — generated config per vendor",
-"claim": "STP root intent (Junos EX): `set protocols rstp bridge-priority 4k`.",
+"claim": "STP root intent (Junos EX): `set protocols rstp bridge-priority 24k`.",
 "targets": [],
 "url": "http://www.juniper.net:80/documentation/us/en/software/junos/cli-reference/topics/ref/statement/bridge-priority-edit-protocols-stp.html",
 "quote": "…t:80/documentation/us/en/software/junos/cli-reference/topics/ref/statement/bridge-priority-edit-protocols-stp.html TITLE: [1171078432138908554] bridge-priority | Junos OS | Hewlett Packard Enterprise (http://www.juniper.net:80/documentation…",
 "tier": "primary",
-"verdict": "verified"
+"verdict": "verified",
+"fixed": "Re-run 2026-12-13 (hand edit: the generator tools/gencite2.py is not in this repo): the intent types `set protocols rstp bridge-priority 24k` since the 24576 / 28672 decision (docs/PLAN-stp-priorities.md); the claim said 4k. Same page as A224 (VSTP 24k / 28k). tests/backlog-b5.test.ts"
 },
 {
 "id": "A279",

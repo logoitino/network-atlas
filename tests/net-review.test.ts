@@ -97,7 +97,7 @@ test('engine-protocols-4: `ip ospf network point-to-point` (IOS / EOS) is accept
  for(const [id,rid] of [['r1','1.1.1.1'],['r2','2.2.2.2']])K.ospf(L,id,rid,[['10.0.12.0','0.0.0.3']]);
  const roles=()=>L.rt.ospfNeighbors(L.b,'r1').map(x=>`${x.state}/${x.role}`);assert.deepEqual(roles(),['FULL/DR'],'broadcast /30: DR/BDR elected');
  const ifn=S.ifn(L,'r1','Cu1');S.cli(L,'r1',['configure terminal',`interface ${ifn}`,'ip ospf network point-to-point','end']);
- assert.deepEqual(roles(),['FULL/DR'],'one end only: unchanged (mismatch not modelled)');
+ assert.deepEqual(roles(),['FULL/-'],'one end only: R1 is point-to-point, so it lists no DR role (B5)');assert.deepEqual(L.rt.ospfNeighbors(L.b,'r2').map(x=>`${x.state}/${x.role}`),['FULL/BDR'],'R2 stays broadcast and still elects (the mismatch: tests/backlog-b5.test.ts)');
  S.cli(L,'r2',['configure terminal',`interface ${S.ifn(L,'r2','Cu1')}`,'ip ospf network point-to-point','end']);
  assert.deepEqual(roles(),['FULL/-'],'both ends point-to-point: no DR/BDR');assert.deepEqual(L.rt.ospfNeighbors(L.b,'r2').map(x=>`${x.state}/${x.role}`),['FULL/-']);
  assert.match(S.cli(L,'r1',['show running-config']),/\ninterface GigabitEthernet0\/0\/0\n( [^\n]*\n)* ip ospf network point-to-point\n/);

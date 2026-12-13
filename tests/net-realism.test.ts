@@ -202,13 +202,14 @@ test('engine-protocols-1 (checker F4): the root priority shown by IOS, Junos and
  assert.match(cli(L,'x1',['show spanning-tree']),/Root ID\s+Priority\s+:\s+4096\b/,'AOS-CX shows the root bridge priority');
 });
 
-test('engine-protocols-4 (checker F7): one-sided `ip ospf network point-to-point` — show ip ospf interface follows the engine (DR still elected)',async()=>{
+test('engine-protocols-4 (checker F7, B5): one-sided `ip ospf network point-to-point` — each end shows its own type; the engine still elects a DR for its routes',async()=>{
  const K=await import('./net-v45-kit.ts');
  const L=K.newLab();K.rtr(L,'R1');K.rtr(L,'R2');K.wire(L,'R1','Cu1','R2','Cu1','10.0.12.0');
  for(const [id,rid] of [['r1','1.1.1.1'],['r2','2.2.2.2']])K.ospf(L,id,rid,[['10.0.12.0','0.0.0.3']]);
  const i1=ifn(L,'r1','Cu1');cli(L,'r1',['configure terminal',`interface ${i1}`,'ip ospf network point-to-point','end']);
- assert.deepEqual(L.rt.ospfNeighbors(L.b,'r1').map(x=>x.role),['DR'],'engine: one end only stays broadcast');
- assert.doesNotMatch(cli(L,'r1',[`show ip ospf interface ${i1}`]),/POINT_TO_POINT/,'show must not claim point-to-point while the engine elects a DR');
+ /* B5 (tests/backlog-b5.test.ts): IOS shows the configured type per end; the point-to-point end lists its neighbour with no role */
+ assert.deepEqual(L.rt.ospfNeighbors(L.b,'r1').map(x=>x.role),['-'],'R1 is point-to-point: no DR role');assert.deepEqual(L.rt.ospfNeighbors(L.b,'r2').map(x=>x.role),['BDR'],'R2 (broadcast) still elects');
+ assert.match(cli(L,'r1',[`show ip ospf interface ${i1}`]),/POINT_TO_POINT/,'the configured end shows point-to-point');assert.match(cli(L,'r2',[`show ip ospf interface ${ifn(L,'r2','Cu1')}`]),/Network Type BROADCAST/,'the other end stays broadcast');
  cli(L,'r2',['configure terminal',`interface ${ifn(L,'r2','Cu1')}`,'ip ospf network point-to-point','end']);
  assert.match(cli(L,'r1',[`show ip ospf interface ${i1}`]),/Network Type POINT_TO_POINT/,'both ends: point-to-point');
 });
