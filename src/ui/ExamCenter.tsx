@@ -17,9 +17,20 @@ import {
  type ExamResponse,
  type ExamTrackId,
 } from '../learn/examCenter';
+import {consumeExamFocus,examItemsForTopics,type ExamFocusHandoff} from '../learn/examContext';
 import type {CcnaLabItem} from '../learn/ccna';
 import {withViewTransition} from '../motion/viewTransition';
 import './exam-center.css';
+
+const CIDR_REF:[string,string,string,string,string][]=[
+ ['/24','255.255.255.0','0.0.0.255','256','254'],
+ ['/25','255.255.255.128','0.0.0.127','128','126'],
+ ['/26','255.255.255.192','0.0.0.63','64','62'],
+ ['/27','255.255.255.224','0.0.0.31','32','30'],
+ ['/28','255.255.255.240','0.0.0.15','16','14'],
+ ['/29','255.255.255.248','0.0.0.7','8','6'],
+ ['/30','255.255.255.252','0.0.0.3','4','2'],
+];
 
 type FormatFilter='all'|'exhibit'|'multi'|'match';
 type ExamStage='lobby'|'active'|'report';
@@ -60,9 +71,32 @@ export function ExamCenter({
  const [responses,setResponses]=useState<Record<string,ExamResponse>>({});
  const [checked,setChecked]=useState<Record<string,boolean>>({});
  const [revealed,setRevealed]=useState<Record<string,boolean>>({});
+ const [flagged,setFlagged]=useState<Record<string,boolean>>({});
+ const [scratchOpen,setScratchOpen]=useState(false);
+ const [scratchText,setScratchText]=useState('');
+ const [focusBanner,setFocusBanner]=useState<ExamFocusHandoff|null>(null);
  const [dragRight,setDragRight]=useState<string|null>(null);
  const [secLeft,setSecLeft]=useState(0);
  const [history,setHistory]=useState<ExamAttemptRecord[]>(()=>loadExamHistory());
+
+ // Consume any Builder -> Exam Center topic deep-link handoff cleanly on mount
+ useEffect(()=>{
+  const f=consumeExamFocus();
+  if(!f||!f.topics.length)return;
+  const focused=examItemsForTopics(f.topics,12);
+  if(!focused.length)return;
+  setFocusBanner(f);
+  setMode('study');
+  setNoBacktrack(false);
+  setItems(focused);
+  setIdx(0);
+  setResponses({});
+  setChecked({});
+  setRevealed({});
+  setFlagged({});
+  setTipsOn(true);
+  setStage('active');
+ },[]);
 
  const track=useMemo(()=>examTrackById(trackId),[trackId]);
  const fullBank=useMemo(()=>examItemsForTrack(trackId),[trackId]);
@@ -90,11 +124,13 @@ export function ExamCenter({
    :filteredPool.slice(0,want);
   if(!session.length)return;
   withViewTransition(()=>{
+   setFocusBanner(null);
    setItems(session);
    setIdx(0);
    setResponses({});
    setChecked({});
    setRevealed({});
+   setFlagged({});
    setTipsOn(mode==='study');
    setSecLeft(Math.max(60,session.length*75));
    setStage('active');
@@ -103,18 +139,21 @@ export function ExamCenter({
 
  const finishExam=()=>{
   const res=scoreExam(trackId,items,responses);
-  const rec:ExamAttemptRecord={
-   id:`ex-${Date.now().toString(36)}`,
-   track:trackId,
-   mode,
-   at:Date.now(),
-   correct:res.correct,
-   total:res.total,
-   pct:res.pct,
-   scaled:res.scaled,
-   passed:res.passed,
-  };
-  setHistory(saveExamAttempt(rec));
+  // Save single-track attempts into Exam History (skip cross-track focused Builder drills so track history stays pure)
+  if(!focusBanner){
+   const rec:ExamAttemptRecord={
+    id:`ex-${Date.now().toString(36)}`,
+    track:trackId,
+    mode,
+    at:Date.now(),
+    correct:res.correct,
+    total:res.total,
+    pct:res.pct,
+    scaled:res.scaled,
+    passed:res.passed,
+   };
+   setHistory(saveExamAttempt(rec));
+  }
   withViewTransition(()=>setStage('report'),{kind:'screen'});
  };
 
@@ -152,24 +191,62 @@ export function ExamCenter({
   return false;
  };
 
+ // Keyboard speed flow during an active exam: 1-4 / A-D picks choices, Enter checks/advances, T toggles Tips, R reveals, F flags
+ useEffect(()=>{
+  if(stage!=='active'||!active)return;
+  const onKey=(e:KeyboardEvent)=>{
+   if(e.metaKey||e.ctrlKey||e.altKey)return;
+   const t=e.target as HTMLElement|null;
+   if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT'||t.isContentEditable))return;
+   const k=e.key.toLowerCase();
+   if(k==='t'){e.preventDefault();setTipsOn(v=>!v);return;}
+   if(k==='f'){e.preventDefault();setFlagged(fl=>({...fl,[active.id]:!fl[active.id]}));return;}
+   if(k==='r'&&mode==='study'&&!isChecked){
+    e.preventDefault();
+    setRevealed(r=>({...r,[active.id]:true}));
+    setResponses(r=>{const n={...r};delete n[active.id];return n;});
+    return;
+   }
+   const pickMap:Record<string,number>={'1':0,'2':1,'3':2,'4':3,a:0,b:1,c:2,d:3};
+   if(k in pickMap&&(active.format==='single'||active.format==='multi')&&active.choices&&pickMap[k]<active.choices.length){
+    e.preventDefault();
+    if(active.format==='single')setSingle(pickMap[k]);else toggleMulti(pickMap[k]);
+    return;
+   }
+   if(e.key==='Enter'){
+    // Never hijack native Enter activation on focused buttons, links, summaries, or radio controls
+    if(t?.closest('button,a,summary,[role="button"],[role="radio"]'))return;
+    e.preventDefault();
+    if(mode==='study'&&!isChecked&&hasAnswer(active,activeResp)){setChecked(c=>({...c,[active.id]:true}));return;}
+    if(mode==='timed'&&noBacktrack&&!hasAnswer(active,activeResp))return;
+    if(idx+1<items.length)withViewTransition(()=>setIdx(i=>i+1),{kind:'screen'});
+    else finishExam();
+   }
+  };
+  window.addEventListener('keydown',onKey);
+  return()=>window.removeEventListener('keydown',onKey);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[stage,active,activeResp,isChecked,idx,items.length,mode]);
+
  const report=useMemo(()=>stage==='report'?scoreExam(trackId,items,responses):null,[stage,trackId,items,responses]);
 
  return <main className="exam-center" aria-label="Certification Exam Center">
   <header className="exam-topbar">
    <div className="exam-brand">
     <span className="exam-kicker">CERTIFICATION EXAM CENTER</span>
-    <h1>{track.title}</h1>
+    <h1>{focusBanner?`${focusBanner.deviceName?`${focusBanner.deviceName} · `:''}${focusBanner.label}`:track.title}</h1>
    </div>
    <div className="exam-top-actions">
     {stage==='active'&&<>
      {mode==='timed'&&<span className={`exam-clock${secLeft<120?' low':''}`} aria-live="polite">⏱ {fmtClock(secLeft)}</span>}
-     <button type="button" className={tipsOn?'primary':undefined} aria-pressed={tipsOn} onClick={()=>setTipsOn(v=>!v)}>
+     <button type="button" aria-pressed={scratchOpen} onClick={()=>setScratchOpen(v=>!v)} title="Open subnetting, wildcard & scratchpad whiteboard">Scratchpad</button>
+     <button type="button" className={tipsOn?'primary':undefined} aria-pressed={tipsOn} onClick={()=>setTipsOn(v=>!v)} title="Toggle 3-step Question Dissection Coach (T)">
       {tipsOn?'Tips & Tricks: ON':'Tips & Tricks: OFF'}
      </button>
      <button type="button" onClick={finishExam}>Finish &amp; Score</button>
     </>}
-    {stage!=='lobby'&&<button type="button" onClick={()=>withViewTransition(()=>setStage('lobby'),{kind:'screen'})}>Exam Lobby</button>}
-    <button type="button" onClick={onBack}>← Network Builder</button>
+    {stage!=='lobby'&&<button type="button" onClick={()=>withViewTransition(()=>{setFocusBanner(null);setStage('lobby');},{kind:'screen'})}>Exam Lobby</button>}
+    <button type="button" onClick={onBack}>{focusBanner?.deviceName?`← Back to ${focusBanner.deviceName}`:'← Network Builder'}</button>
    </div>
   </header>
 
@@ -247,14 +324,37 @@ export function ExamCenter({
    </section>}
   </div>}
 
-  {stage==='active'&&active&&<div className={`exam-stage${tipsOn?' has-tips':''}`}>
+  {stage==='active'&&active&&<>
+   {focusBanner&&<div className="exam-focus-banner" role="status">
+    <span><strong>Focused from Network Builder:</strong> {focusBanner.deviceName?`${focusBanner.deviceName} · `:''}{focusBanner.label} ({items.length} matching CCNA/CCNP questions)</span>
+    <button type="button" onClick={()=>withViewTransition(()=>{setFocusBanner(null);setStage('lobby');},{kind:'screen'})}>Switch Track</button>
+   </div>}
+   {scratchOpen&&<section className="exam-scratch" aria-label="Subnetting and Wildcard Scratchpad">
+    <div className="exam-scratch-head"><strong>Subnetting &amp; Wildcard Whiteboard</strong><button type="button" onClick={()=>setScratchOpen(false)}>Close</button></div>
+    <div className="exam-scratch-grid">
+     <table><thead><tr><th>CIDR</th><th>Subnet Mask</th><th>Wildcard</th><th>Block</th><th>Usable</th></tr></thead>
+      <tbody>{CIDR_REF.map(([c,m,w,b,u])=><tr key={c}><td><code>{c}</code></td><td><code>{m}</code></td><td><code>{w}</code></td><td>{b}</td><td>{u}</td></tr>)}</tbody>
+     </table>
+     <textarea aria-label="Exam scratch notes" placeholder="Scratchpad notes (subnet boundaries, binary math, STP tie-breakers)…" value={scratchText} onChange={e=>setScratchText(e.target.value)}/>
+    </div>
+   </section>}
+   <div className={`exam-stage${tipsOn?' has-tips':''}`}>
    <article className="exam-q-card" aria-label="Exam question" key={active.id}>
     <div className="exam-q-head">
      <span className="exam-badge">{active.exhibit?'CLI Exhibit':active.format==='multi'?`Choose ${active.pickCount??2}`:active.format==='match'?'Drag & Drop Match':'Single Choice'}</span>
-     <span className="exam-dom-lbl">Domain {track.domains.find(d=>d.id===active.domain)?.number}: {track.domains.find(d=>d.id===active.domain)?.title}</span>
+     <span className="exam-dom-lbl">{focusBanner?active.track.toUpperCase():`Domain ${track.domains.find(d=>d.id===active.domain)?.number}: ${track.domains.find(d=>d.id===active.domain)?.title}`}</span>
+     <button type="button" className={`exam-flag-btn${flagged[active.id]?' is-flag':''}`} aria-pressed={Boolean(flagged[active.id])} onClick={()=>setFlagged(fl=>({...fl,[active.id]:!fl[active.id]}))} title="Flag this question for review (F)">{flagged[active.id]?'⚑ Flagged':'⚐ Flag'}</button>
      <strong className="exam-counter">Question {idx+1} of {items.length}</strong>
     </div>
     <progress className="exam-prog" max={items.length} value={idx+1} aria-label="Exam progress"/>
+    {!(mode==='timed'&&noBacktrack)&&items.length>1&&<nav className="exam-nav-strip" aria-label="Question navigator">
+     {items.map((it,i)=>{
+      const ans=hasAnswer(it,responses[it.id]);
+      const fl=Boolean(flagged[it.id]);
+      const navLabel=`Question ${i+1}${ans?', answered':''}${fl?', flagged':''}`;
+      return <button key={it.id} type="button" aria-label={navLabel} className={`exam-nav-pill${i===idx?' is-on':''}${ans?' is-ans':''}${fl?' is-flag':''}`} aria-current={i===idx?'step':undefined} onClick={()=>withViewTransition(()=>setIdx(i),{kind:'screen'})}>{i+1}{fl?'⚑':''}</button>;
+     })}
+    </nav>}
 
     <p className="exam-prompt">{active.q}</p>
 
@@ -352,19 +452,20 @@ export function ExamCenter({
      <strong>CLI command to remember</strong>
      <code>{active.verifyCmd}</code>
     </div>}
+    <small className="exam-kb-hint">Shortcuts: 1–4 / A–D select · Enter check/next · T tips · F flag · R reveal</small>
    </aside>}
-  </div>}
+  </div></>}
 
   {stage==='report'&&report&&<div className="exam-shell" aria-label="Cisco-style Score Report">
    <section className={`exam-score-hero ${report.passed?'pass':'fail'}`}>
     <div>
-     <span className="exam-kicker">{track.title} · {mode==='timed'?'TIMED SIMULATION':'GUIDED PRACTICE'}</span>
+     <span className="exam-kicker">{focusBanner?`FOCUSED DRILL · ${focusBanner.label}`:`${track.title} · ${mode==='timed'?'TIMED SIMULATION':'GUIDED PRACTICE'}`}</span>
      <h2>{report.scaled} / 1000 — {report.passed?'PASS':'KEEP PRACTICING'}</h2>
      <p>{report.correct} of {report.total} correct ({report.pct}%) · Target passing score: {report.passScaled} / 1000 <small>(original simulator practice, not an official Cisco score)</small></p>
     </div>
     <div className="exam-score-btns">
      <button type="button" className="primary" onClick={startExam}>Take Fresh Shuffle ↻</button>
-     <button type="button" onClick={()=>withViewTransition(()=>setStage('lobby'),{kind:'screen'})}>Change Track / Settings</button>
+     <button type="button" onClick={()=>withViewTransition(()=>{setFocusBanner(null);setStage('lobby');},{kind:'screen'})}>Change Track / Settings</button>
     </div>
    </section>
 

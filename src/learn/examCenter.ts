@@ -816,11 +816,19 @@ export function scoreExam(
  const total=items.length;
  const pct=total?Math.round((correct/total)*100):0;
  const scaled=total?300+Math.round((correct/total)*700):300;
- const byDomain=track.domains.map(d=>{
-  const sub=items.filter(x=>x.domain===d.id);
+ const trackIds=[...new Set(items.map(i=>i.track))];
+ const multiTrack=trackIds.length>1||(trackIds.length===1&&trackIds[0]!==trackId);
+ const activeTracks=multiTrack?trackIds.map(id=>examTrackById(id)):[track];
+ const byDomain=activeTracks.flatMap(tr=>tr.domains.map(d=>{
+  const sub=items.filter(x=>x.track===tr.id&&x.domain===d.id);
   const ok=sub.filter(x=>gradeExamItem(x,responses[x.id])).length;
-  return {id:d.id,number:d.number,title:d.title,weightPct:d.weightPct,correct:ok,total:sub.length,pct:sub.length?Math.round((ok/sub.length)*100):0};
- });
+  return {
+   id:`${tr.id}:${d.id}`,number:d.number,
+   title:multiTrack?`${tr.code} · ${d.title}`:d.title,
+   weightPct:d.weightPct,correct:ok,total:sub.length,
+   pct:sub.length?Math.round((ok/sub.length)*100):0,
+  };
+ }));
  return {correct,total,pct,scaled,passScaled:track.passScaled,passed:scaled>=track.passScaled,byDomain,missed};
 }
 

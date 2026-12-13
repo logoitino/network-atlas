@@ -7,6 +7,11 @@ import {
  buildExamSession,examItemsForTrack,gradeExamItem,scoreExam,
  type ExamResponse,
 } from '../src/learn/examCenter.ts';
+import {
+ consumeExamFocus,detectDeviceExamTopics,examItemsForTopics,
+ requestExamFocus,suggestExamItemsForDevice,
+} from '../src/learn/examContext.ts';
+import {blank,make,type Board} from '../src/board.ts';
 import {EXERCISES} from '../src/exercises/index.ts';
 import {DAY_ONE} from '../src/learn/dayOne.ts';
 import {PROTOCOL_LAB} from '../src/learn/protocolLab.ts';
@@ -90,4 +95,49 @@ test('gradeExamItem and scoreExam grade Single, Choose-Two Multi, and Drag-Drop 
  assert.equal(res.scaled,1000);
  assert.equal(res.passed,true);
  assert.equal(res.missed.length,0);
+});
+
+test('examContext detects live device protocols (BGP/OSPF/HSRP/Helper/ACL/Trunk/STP/Fiber) and cross-track scoreExam reports all domains',()=>{
+ const b:Board=blank();
+ const r1={
+  ...make('router',0),id:'r1',name:'EDGE-1',
+  net:{
+   bgp:{asn:65010,routerId:'1.1.1.1',neighbors:[{ip:'198.51.100.1',remoteAs:65100}],networks:[]},
+   ospf:{pid:1,routerId:'1.1.1.1',networks:[]},
+   ifaces:{Gi0:{ip:'10.0.0.1/24',standby:{'10':{ip:'10.0.0.254',priority:110}},helper:'10.99.0.10'}},
+   acls:{'WAN-IN':{type:'extended' as const,rules:[]}},
+  },
+ };
+ const sw1={
+  ...make('switch',1),id:'sw1',name:'SW1',
+  portProfiles:{Fo1:{mode:'trunk' as const,native:1}},
+  net:{stpVlan:{'1':24576}},
+ };
+ b.devices=[r1,sw1];
+ b.cables=[{id:'c1',media:'fiber',type:'os2-smf',a:{device:'r1',port:'Fo1'},b:{device:'sw1',port:'Fo1'}}];
+
+ const rTopics=detectDeviceExamTopics(b,r1);
+ assert.equal(rTopics[0].topic,'bgp','BGP detected #1 on EDGE-1');
+ assert.ok(rTopics.some(t=>t.topic==='ospf'),'OSPF detected on EDGE-1');
+ assert.ok(rTopics.some(t=>t.topic==='hsrp'),'HSRP standby detected on EDGE-1');
+ assert.ok(rTopics.some(t=>t.topic==='dhcp'),'DHCP helper detected on EDGE-1');
+ assert.ok(rTopics.some(t=>t.topic==='acl'),'ACL detected on EDGE-1');
+
+ const swTopics=detectDeviceExamTopics(b,sw1);
+ assert.ok(swTopics.some(t=>t.topic==='trunk'&&t.reason.includes('802.1Q')),'portProfiles trunk detected live on SW1');
+ assert.ok(swTopics.some(t=>t.topic==='stp'&&t.reason.includes('Spanning Tree configured')),'stpVlan detected live on SW1');
+
+ const {items}=suggestExamItemsForDevice(b,r1,{max:6,singleOnly:true});
+ assert.ok(items.length>=4,'surfaces >=4 context-matched exam questions');
+ assert.ok(items.every(i=>i.format==='single'));
+
+ const focused=examItemsForTopics(['bgp','ospf'],10);
+ assert.ok(focused.length>=6&&focused.every(i=>i.topic==='bgp'||i.topic==='ospf'));
+ const crossScore=scoreExam('ccna-200-301',focused,{});
+ assert.equal(crossScore.byDomain.reduce((a,d)=>a+d.total,0),focused.length,'cross-track scoreExam accounts for every focused item');
+
+ requestExamFocus({topics:['bgp','ospf'],label:'BGP & OSPF',deviceName:'EDGE-1'});
+ const got=consumeExamFocus();
+ assert.equal(got?.deviceName,'EDGE-1');
+ assert.equal(consumeExamFocus(),null,'handoff consumed once');
 });

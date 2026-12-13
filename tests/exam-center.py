@@ -30,7 +30,7 @@ with sync_playwright() as p:
     q_card = ec.get_by_label('Exam question', exact=True)
     expect(q_card).to_be_visible()
 
-    # 3. Tips & Tricks Dissection Coach is visible ON by default in Study mode and toggles cleanly OFF/ON
+    # 3. Tips & Tricks Dissection Coach is visible ON by default, keyboard T toggles it, Scratchpad & Flag work
     tips = ec.get_by_label('Tips and Tricks Dissection Coach', exact=True)
     expect(tips).to_be_visible()
     assert 'Where to look first' in tips.inner_text()
@@ -38,6 +38,13 @@ with sync_playwright() as p:
     expect(tips).to_have_count(0)
     ec.get_by_role('button', name='Tips & Tricks: OFF', exact=True).click()
     expect(tips).to_be_visible()
+
+    # Scratchpad & Flag-for-review
+    ec.get_by_role('button', name='Scratchpad', exact=True).click()
+    expect(ec.get_by_label('Subnetting and Wildcard Scratchpad', exact=True)).to_be_visible()
+    ec.get_by_label('Subnetting and Wildcard Scratchpad', exact=True).get_by_role('button', name='Close', exact=True).click()
+    ec.locator('.exam-flag-btn').click()
+    expect(ec.locator('.exam-nav-pill.is-flag')).to_have_count(1)
 
     # Reveal answer and advance to Finish & Score -> verify 300-1000 Cisco-style Score Report
     q_card.get_by_role('button', name='I don’t know — show me the answer', exact=True).click()
@@ -59,6 +66,23 @@ with sync_playwright() as p:
         sels.nth(i).select_option(index=1)
     ec.get_by_role('button', name='Check answer', exact=True).click()
     expect(ec.locator('.exam-feedback')).to_be_visible()
+
+    # 5. Network Builder -> Device Inspector inline Exam Coach -> topic-focused deep-link back into Exam Center!
+    ec.get_by_role('button', name='← Network Builder', exact=True).click()
+    page.wait_for_timeout(600)
+    lab.load('Campus core / access')
+    page.wait_for_timeout(800)
+    b = lab.board()
+    sw = next(d for d in b['devices'] if d['kind'] == 'switch')
+    lab.select_device(sw['name'])
+    page.wait_for_timeout(400)
+    quick = page.locator('.exam-quick')
+    expect(quick).to_be_visible(timeout=8000)
+    quick.locator('summary').click()
+    expect(quick.locator('.exam-quick-q')).to_be_visible()
+    quick.get_by_role('button', name='Practice in Exam Center ▸', exact=True).click()
+    expect(page.locator('.exam-focus-banner')).to_be_visible(timeout=8000)
+    assert sw['name'] in page.locator('.exam-focus-banner').inner_text()
     assert not lab.errors, lab.errors
     ctx.close()
     browser.close()
