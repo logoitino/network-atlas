@@ -20,6 +20,7 @@ import {runHostCommand} from '../hostShell.ts';
 import {fhrpName} from '../planner/kit.ts';
 import {verifyFor,familyOf,commandsFor} from '../cli/intents.ts';
 import {stpPriority} from '../net/topology.ts';
+import {stpPrioritySet} from '../net/stpSet.ts';
 import {pathOf as lpPath} from './protocolLab.ts';
 import type {WhyTopic} from './why.ts';
 import {fromBuildSteps,phaseTitle,type GuideStep,type HowTo,type GuideMode,type GuideTarget} from './howto.ts';
@@ -72,7 +73,7 @@ export const HOWTO_META:HowToMeta[]=[
  {id:'campus',level:'intermediate',category:'Home & office',vendors:['Cisco','Fortinet','Juniper','HPE Aruba'],minutes:120,
   routing:'OSPF area 0 between core and distribution with /31 links; HSRP gateways on the distribution SVIs with uplink tracking; the firewall pair originates the default route.',
   security:'Voice and data separated; DHCP snooping and dynamic ARP inspection on access; guest in its own VRF to the internet only; AAA for device logins.',
-  faults:[{title:'Spanning-tree root on an access switch',symptom:'Traffic between floors takes the long way; one uplink is idle.',fix:'Set the distribution switches as root primary/secondary.',layer:2,drill:'stp-root-access'},
+  faults:[{title:'Spanning-tree root on an access switch',symptom:'Traffic between floors takes the long way; one uplink is idle.',fix:'Remove the lower priority from the access switch that took the root, then set the distribution switches as root primary/secondary (nothing beats priority 0).',layer:2,drill:'stp-root-access'},
    {title:'HSRP without preempt',symptom:'After a repair the backup keeps the gateway.',fix:'standby <n> preempt on the primary.',layer:3},
    {title:'OSPF MTU mismatch',symptom:'Neighbours stuck in EXSTART.',fix:'Match the interface MTU on both ends.',layer:3,drill:'ospf-mtu'}],
   realGear:[{title:'802.1X / MAB with dynamic VLANs',why:'Identity-based access needs a NAC server (ISE/ClearPass), not in the catalog and not simulated.',how:['aaa authentication dot1x default group radius','authentication order dot1x mab','authentication event fail action authorize vlan 40']},
@@ -105,7 +106,7 @@ export const HOWTO_META:HowToMeta[]=[
   security:'Only the edge routers face the internet (per-egress NAT overload: one rule per provider circuit, no inbound translations); the access layer is pure layer 2 with spanning tree blocking the redundant uplinks; management by SSH.',
   faults:[{title:'HSRP without preempt',symptom:'After D-SW1 comes back, D-SW2 keeps answering for the .1 gateway.',fix:'standby <vlan> preempt on D-SW1 (priority 110).',layer:3},
    {title:'EtherChannel member mismatch',symptom:'show etherchannel summary shows one port (I) individual or (s) suspended.',fix:'Same speed, mode trunk and allowed VLANs on both members; channel-group 1 mode active on both ends.',layer:2},
-   {title:'Spanning-tree root on an access switch',symptom:'Inter-VLAN traffic hairpins through an access switch; the EtherChannel sits idle.',fix:'spanning-tree vlan 10-40 root primary on D-SW1, secondary on D-SW2.',layer:2,drill:'stp-root-access'}],
+   {title:'Spanning-tree root on an access switch',symptom:'Inter-VLAN traffic hairpins through an access switch; the EtherChannel sits idle.',fix:'no spanning-tree vlan 1-4094 priority on the access switch that took the root, then spanning-tree vlan 10-40 root primary on D-SW1, secondary on D-SW2.',layer:2,drill:'stp-root-access'}],
   realGear:[{vendor:'cisco',title:'HSRP interface tracking (standby track)',why:'In this lab HSRP fails over with the switch, not with its uplink: tracking an uplink is configuration only.',how:['track 1 interface GigabitEthernet1/0/48 line-protocol','interface Vlan10','standby 10 track 1 decrement 20']},
    {vendor:'arista',title:'VRRP uplink tracking (tracked object)',why:'In this lab VRRP fails over with the switch, not with its uplink: tracking an uplink is configuration only.',how:['track UPLINK interface Ethernet48 line-protocol','interface Vlan10','vrrp 10 tracked-object UPLINK decrement 20']},
    {vendor:'juniper',title:'VRRP interface tracking (track interface … priority-cost)',why:'In this lab VRRP fails over with the switch, not with its uplink: tracking an uplink is configuration only.',how:['set interfaces irb unit 10 family inet address 192.168.1.254/24 vrrp-group 10 track interface ge-0/0/47 priority-cost 20','commit']},
@@ -236,11 +237,14 @@ export function buildHowTo(id:ScenarioId,mode:GuideMode='simple',o:{vendor?:HowT
 /** The dual-ISP "root on an access switch" fix in the variant's own commands, from the stp-root intent for D-SW1's OS: IOS keeps
     `root primary`; EOS follows the switch's mode (its MST instance on MSTP, the EOS default); AOS-CX counts in steps of 4096. Junos's
     intent sets the RSTP bridge priority, which this per-VLAN (VSTP) design does not elect on, so it gets plain words (checker N7). */
-function stpRootFix(b:Board,fix:string):string{const d1=named(b,'D-SW1'),plain='Make D-SW1 the root bridge for VLANs 10–40 (and D-SW2 the backup root).';if(!d1)return fix;const fam=familyOf(d1);
- if(fam==='ios-sw')return fix;if(fam!=='eos'&&fam!=='aoscx')return plain;
- const r=commandsFor(d1,'stp-root',{vlan:10},{wrap:false}),line=r.kind==='cli'?r.body.find(l=>/ priority \d+$/.test(l)):undefined;if(!line)return plain;
+/* B3: the drill's fault is a priority 0 line on the access switch, which no root priority on D-SW1 can beat, so the fix first takes that
+   line back in the access switch's own syntax (net/stpSet.ts, the line the Doctor's fault card types), then pins the root */
+function stpRootFix(b:Board,fix:string):string{const d1=named(b,'D-SW1'),a1=named(b,'A-SW1'),plain='make D-SW1 the root bridge for VLANs 10–40 (and D-SW2 the backup root).';if(!d1)return fix;const fam=familyOf(d1);
+ const u=a1&&stpPrioritySet(a1,undefined),first=`${u&&!u.gui?u.lines.map(l=>l.trim()).join(' › '):'Remove the lower priority'} on the access switch that took the root, then `;
+ if(fam==='ios-sw')return first+'spanning-tree vlan 10-40 root primary on D-SW1, secondary on D-SW2.';if(fam!=='eos'&&fam!=='aoscx')return first+plain;
+ const r=commandsFor(d1,'stp-root',{vlan:10},{wrap:false}),line=r.kind==='cli'?r.body.find(l=>/ priority \d+$/.test(l)):undefined;if(!line)return first+plain;
  const p1=line.replace(/ (vlan(?:-id)?) 10 /,' $1 10,20,30,40 '),p2=p1.replace(/ priority (\d+)$/,(_m,p:string)=>` priority ${+p+(+p>15?4096:1)}`); /* backup root = one step (4096) above the root: 24576 → 28672, AOS-CX 6 → 7 */
- return `${p1} on D-SW1, ${p2} on D-SW2${stpPriority(d1,10).mst?' (MSTP, the default on EOS and AOS-CX, elects on the instance priority: a per-VLAN priority does nothing)':''}.`;}
+ return `${first}${p1} on D-SW1, ${p2} on D-SW2${stpPriority(d1,10).mst?' (MSTP, the default on EOS and AOS-CX, elects on the instance priority: a per-VLAN priority does nothing)':''}.`;}
 /** First-hop redundancy wording follows the vendor the variant built (HSRP on Cisco; VRRP on Arista/Juniper/Aruba, VARP
     on Arista MLAG pairs): titles, summaries, step text, drill and check messages, fault cards and facts. Typed CLI lines
     already come from the planner per vendor and are left alone. */

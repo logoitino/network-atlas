@@ -1,7 +1,8 @@
 /* Network Doctor: deterministic diagnosis of a board with plain-English findings and pure one-click fixes.
    Reads the same topology model as the engine (buildCtx) so findings agree with ping/traffic results. */
 import type {Board,Device,Endpoint,CableType} from '../board.ts';
-import {voiceOf,vlanInDb,stpIsMst,mstInstance} from './topology.ts';
+import {voiceOf,vlanInDb,stpIsMst,mstInstance,stpPriority} from './topology.ts';
+import {stpPrioritySet,stpCfgLines} from './stpSet.ts';
 import {broadcastFrom,topoKey,domainOf,ownerNear,providerOwned,staticOnDownIf,tunnelCfgMatch,lookupRoute,haRoles,fhrpSplits,fhrpVipMismatches,svlState} from './topology.ts';
 import {ipsecOf,wgOf,wgMatch} from './vpn.ts';
 import {faultsOf,catalogEntry,clearFault,detectFor,symptomOf,symptomChecks,hiddenGiveaway} from './faults.ts';
@@ -233,11 +234,12 @@ for(const d of board.devices){const p=poeFromPlan(c,d);if(p&&p.used>p.budget)add
    ...(/budget/.test(g.reason)?{fix:{label:`power inline priority high on ${shortName(sw,g.port)}`,apply:edit(sw.id,d=>{(ifc(d,g.port) as {poePriority?:string}).poePriority='high';}),cli:[{device:sw.id,lines:['configure terminal',`interface ${IF(sw,g.port)}`,' power inline priority high','end']}]}}:{})});}
  yield 'injected / observed failure causes';
  // ---------- injected / observed failure causes: symptoms, root cause, fix (catalogue)
- for(const f of faultsOf(board)){if(f.hidden)continue;const e=catalogEntry(f.cause),tgt=f.target.device??f.target.cable??f.target.rack??'',cb=f.target.cable?board.cables.find(k=>k.id===f.target.cable):undefined;
+ for(const f of faultsOf(board)){if(f.hidden||catalogEntry(f.cause).gone?.(board,f.target))continue;const e=catalogEntry(f.cause),tgt=f.target.device??f.target.cable??f.target.rack??'',cb=f.target.cable?board.cables.find(k=>k.id===f.target.cable):undefined;
   const devs=[...(f.target.device?[f.target.device]:[]),...(cb?[cb.a.device,cb.b.device]:[]),...(f.target.rack?board.devices.filter(d=>d.rack===f.target.rack).map(d=>d.id):[])].filter(id=>board.devices.some(d=>d.id===id));
   add({id:`fault:${f.cause}:${tgt}`,severity:e.layer<=1||['stp-loop','dhcp-exhaustion','rogue-dhcp','asymmetric-routing','nat-exhaustion','pfc-storm','bgp-flap','ospf-mtu','mtu-blackhole'].includes(f.cause)?'error':'warning',area:e.layer===0?'power':e.layer===1?'physical':e.layer===2?'l2':e.layer===3?'l3':'services',
    title:e.title,detail:`Symptoms: ${e.symptoms.join('; ')}. Detect with: ${detectFor(board,f).commands.join(' · ')}.`,devices:devs,...(cb?{cable:cb.id}:{}),...(f.target.device&&f.target.port?{port:{device:f.target.device,port:f.target.port}}:{}),learn:e.rootCause,
-   fix:{label:e.fix.split(/[.;]/)[0],apply:(b:Board)=>clearFault(b,f.id)}});}
+   fix:(()=>{const u=e.undo?.(board,f.target); /* a typed-config fault: name the line that takes it back (B3), not the whole catalogue advice */
+    return {label:u?.label??e.fix.split(/[.;]/)[0],apply:(b:Board)=>clearFault(b,f.id),...(u?.cli.length?{cli:u.cli}:{})};})()});}
  for(const x of c.phys)add({id:`phys:${x.kind}:${x.device}:${x.port??''}:${x.cable??''}`,severity:x.severity,area:x.kind==='thermal'||x.kind==='airflow'?'power':'physical',title:x.title,detail:x.detail+(x.crcPerMin?` About ${x.crcPerMin} CRC errors/min.`:''),devices:[x.device,...(x.peer?[x.peer]:[])],...(x.port?{port:{device:x.device,port:x.port}}:{}),...(x.cable?{cable:x.cable}:{}),
   learn:({fec:'Both ends of a 25G+ link must use the same forward-error-correction mode (RS-FEC is the IEEE default for 25G/100G and mandatory for 200/400G PAM4).',speed:'Optics run at one fixed rate: set the same speed on both ends or leave both on auto.',duplex:'Never hard-set speed/duplex on one end only: the auto end falls back to half duplex. Use auto on both ends (or hard-set both).',optical:'Optical budget = Tx power − Rx sensitivity; fibre, connectors, splices and bends eat it. Clean connectors and keep bend radius ≥ 10× the cable diameter.',flap:'A link with negative optical margin bounces; `errdisable detect cause link-flap` shuts it after too many flaps — replace the fibre/optic, then `shutdown`/`no shutdown`.',copper:'Twisted pair is specified to 100 m (90 m permanent link + 10 m cords).',thermal:'Keep inlet temperature inside the datasheet range; failed fans, blocked airflow or a hot aisle push devices into throttling and protective shutdown.',airflow:'All devices in a rack must breathe the same way (front-to-back or back-to-front) or one of them inhales hot-aisle exhaust.','poe-cycle':'A PD that browns out or exceeds its police limit power-cycles; shorten the run, use 23 AWG Cat6A, or raise the limit.'} as Record<string,string>)[x.kind]});
  for(const g of c.poe)if(g.cycling){const sw=dv(g.switch),pd=dv(g.device);add({id:`power:poe-cycle:${g.switch}:${g.port}`,severity:'error',area:'power',title:`${pd.name} keeps power-cycling on ${sw.name} ${IF(sw,g.port)}`,detail:g.reason.replace(/^./,ch=>ch.toUpperCase())+'.',devices:[sw.id,pd.id],port:{device:sw.id,port:g.port}});}
@@ -291,7 +293,7 @@ for(const d of board.devices){const p=poeFromPlan(c,d);if(p&&p.used>p.budget)add
     learn:dup?'Duplicate Address Detection: before using an address the interface sends a neighbor solicitation for it; an answer means another node owns it, so the address stays unused.':/router-id/.test(x.msg)?'OSPFv3 and EIGRPv6 identify routers by a 32-bit router ID taken from an IPv4 address; an IPv6-only router needs `router-id A.B.C.D` (or `eigrp router-id`).':'Without `ipv6 unicast-routing` a Cisco router neither forwards IPv6 packets nor sends router advertisements, so hosts get no SLAAC prefix or default gateway.'});}}
  yield 'mystery faults';
  // ---------- mystery faults (Failure lab): symptoms + detection only; findings that would name the cause are withheld
- for(const f of faultsOf(board).filter(x=>x.hidden)){const cb=f.target.cable?board.cables.find(k=>k.id===f.target.cable):undefined;
+ for(const f of faultsOf(board).filter(x=>x.hidden&&!catalogEntry(x.cause).gone?.(board,x.target))){const cb=f.target.cable?board.cables.find(k=>k.id===f.target.cable):undefined;
   const ids=new Set([...(f.target.device?[f.target.device]:[]),...(cb?[cb.a.device,cb.b.device]:[]),...(f.target.rack?board.devices.filter(d=>d.rack===f.target.rack).map(d=>d.id):[])]);
   for(const [k,x] of F)if(/^(phys:|l3:dup-ip|design:stp-root|power:|l2:stp-off-loop|l3:static-nh|l3:rib-limit|design:spof|design:oversub)/.test(k)&&(x.devices.some(d=>ids.has(d))||(cb&&x.cable===cb.id)))F.delete(k);
   const e=catalogEntry(f.cause),checks=symptomChecks(board,f);
@@ -491,10 +493,21 @@ function stpDesign(board:Board,c:Ctx,add:Add){
  for(const l of c.links){if(!l.up)continue;for(const [x,y] of [[l.a,l.b],[l.b,l.a]] as const){if(!l.stack&&y.dev.kind==='switch')nb.set(x.dev.id,(nb.get(x.dev.id)??0)+1);if(isHostDev(y.dev))hh.add(x.dev.id);}}
  const swNbrs=(d:Device)=>nb.get(d.id)??0,hasHosts=(d:Device)=>hh.has(d.id);
  const core=[...sws].sort((x,y)=>swNbrs(y)-swNbrs(x)||Number(hasHosts(x))-Number(hasHosts(y))||x.name.localeCompare(y.name))[0];
- const bad=Object.entries(c.stpRes.rootBridge).map(([vs,root])=>({v:Number(vs),r:at(board,root)})).filter(x=>x.r&&x.r.id!==core.id&&hasHosts(x.r)&&swNbrs(core)>swNbrs(x.r));
- if(bad.length){const vl=bad.map(x=>x.v),names=[...new Set(bad.map(x=>x.r!.name))];
-  add({id:`design:stp-root:${core.id}`,severity:'tip',area:'design',title:`STP root for VLAN ${vl.join(', ')} is ${[...new Set(bad.map(x=>ROLE_STYLE[deviceRole(x.r!,board)]?.label.toLowerCase()??'switch'))].join('/')} ${names.join(', ')}`,detail:`The root was elected by lowest MAC, so traffic between access switches may detour through ${names.join(', ')}. ${core.name} is better connected.`,devices:[...new Set(bad.map(x=>x.r!.id)),core.id],learn:'Pin the root bridge on the core/distribution switch with a lower priority (e.g. 24576).',
-   fix:stpRootFix(core,vl)});}
+ /* only VLANs the core itself runs spanning tree in: a routed spine (the GB300 pod) carries none, so it cannot be their root (B3) */
+ const inStp=(d:Device,v:number)=>c.stpRes.ports.some(p=>p.device===d.id&&p.vlan===v);
+ const bad=Object.entries(c.stpRes.rootBridge).map(([vs,root])=>({v:Number(vs),r:at(board,root)})).filter(x=>x.r&&x.r.id!==core.id&&hasHosts(x.r)&&swNbrs(core)>swNbrs(x.r)&&inStp(core,x.v));
+ if(bad.length){const vl=bad.map(x=>x.v),names=[...new Set(bad.map(x=>x.r!.name))],pr=(d:Device,v:number)=>stpPriority(d,v).prio;
+  /* B3: say why it won. A root with a lower priority than the core won on priority, not MAC; one at 24576 or below also beats (or ties)
+     the fix's 24576, so the fix first removes its priority line (the stp-root-access drill: priority 0 on A-SW1) */
+  const low=bad.filter(x=>pr(x.r!,x.v)<pr(core,x.v)),beat=[...new Set(bad.filter(x=>pr(x.r!,x.v)<=24576).map(x=>x.r!))],cf=stpRootFix(core,vl);
+  const undos=beat.flatMap(d=>{const r=stpPrioritySet(d,undefined);return r?[{d,r}]:[];});
+  add({id:`design:stp-root:${core.id}`,severity:'tip',area:'design',title:`STP root for VLAN ${vl.join(', ')} is ${[...new Set(bad.map(x=>ROLE_STYLE[deviceRole(x.r!,board)]?.label.toLowerCase()??'switch'))].join('/')} ${names.join(', ')}`,
+   detail:low.length?`${[...new Set(low.map(x=>`${x.r!.name} has bridge priority ${pr(x.r!,x.v)}`))].join(', ')}, below ${core.name}'s ${pr(core,low[0].v)}: the lowest bridge ID wins, so traffic between access switches may detour through ${names.join(', ')}. ${core.name} is better connected.`
+    :`Every candidate has the same priority, so the root was elected by lowest MAC, and traffic between access switches may detour through ${names.join(', ')}. ${core.name} is better connected.`,
+   devices:[...new Set(bad.map(x=>x.r!.id)),core.id],learn:`Pin the root bridge on the core/distribution switch with a lower priority (e.g. 24576)${undos.length?', after removing the lower priority from the access switch':''}.`,
+   fix:undos.length?{label:`${undos.map(u=>`${u.r.lines.map(l=>l.trim()).join(' › ')} on ${u.d.name}`).join(', ')}, then ${cf.label}`,
+    apply:(b:Board)=>cf.apply({...b,devices:b.devices.map(d=>{const u=undos.find(x=>x.d.id===d.id);return u?{...d,net:stpPrioritySet(d,undefined)!.net}:d;})}),
+    cli:[...undos.filter(u=>!u.r.gui).map(u=>({device:u.d.id,lines:stpCfgLines(u.d,u.r.lines)})),...('cli' in cf?cf.cli:[])],...('device' in cf&&cf.device?{device:cf.device}:{})}:cf});}
  // loops in a VLAN with STP disabled somewhere on the loop
  const vlans=new Set<number>(c.vlans.filter(v=>sws.some(s=>stpOff(s,v)))); /* only VLANs in use: STP may be off for all 4094 */
  for(const v of vlans){const ls=c.links.filter(l=>!l.stack&&l.up&&l.a.dev.kind==='switch'&&l.b.dev.kind==='switch'&&egressTag(l.a.dev,l.a.port,v)!==undefined&&egressTag(l.b.dev,l.b.port,v)!==undefined);

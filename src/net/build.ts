@@ -273,9 +273,11 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
     const par=(nb.get(s.id)??[]).filter(x=>x.peer.id===pd.id);if(par.length>1&&pd.kind==='switch'){const k=[s.id,pd.id].sort().join('~');let id=chanIds.get(k);if(id===undefined){id=++chan;chanIds.set(k,id);}extra[n.port]={...(extra[n.port]??{}),channelGroup:{id,mode:'active'}};}}}
   const gwIdx=ks.flatMap(k=>k.gws.map(g=>g.id)).indexOf(s.id),stpPrio=fl(s)==='fboss'?undefined:gwIdx===0?24576:gwIdx===1?28672:edgeRoot.get(s.id); /* FBOSS runs no spanning tree: an RSW's rack VLAN ends at the RSW */ /* Cisco's root primary / secondary values, the app's one pair (Ian, docs/PLAN-stp-priorities.md) */
   const vNames:Record<string,string>={99:'MGMT',[VL.data]:'DATA',[VL.voice]:'VOICE',[VL.guest]:'GUEST',[VL.cameras]:'CAMERAS',[VL.servers]:'SERVERS',30:'GUEST',1:'default'};
-  /* EOS gateways above IOS / NX-OS switches (Rapid PVST+) run rapid-pvst too, as the Arista dual-ISP campus does: one per-VLAN
-     protocol elects every VLAN's root. An all-EOS block keeps MSTP, the EOS default, and roots MST0. */
-  const eosPv=gwIdx>=0&&stpPrio!==undefined&&fl(s)==='eos'&&ks.some(k=>swList.some(x=>x.id!==s.id&&k.sws.has(x.id)&&(fl(x)==='ios'||fl(x)==='nxos')&&!stpIsMst(x)));
+  /* EOS / AOS-CX gateways above IOS / NX-OS switches (Rapid PVST+) run rapid-pvst / rpvst too, as the Arista and Aruba dual-ISP campuses
+     do: one per-VLAN protocol elects every VLAN's root. An all-EOS / all-AOS-CX block keeps MSTP, their default, and roots MST0 / the CIST.
+     B3 (item 7): AOS-CX joined; before, an AOS-CX gateway above Catalysts was taught MSTP (`spanning-tree priority 6`) over Rapid PVST+,
+     the mix the planner avoids everywhere */
+  const eosPv=gwIdx>=0&&stpPrio!==undefined&&(fl(s)==='eos'||fl(s)==='aruba')&&ks.some(k=>swList.some(x=>x.id!==s.id&&k.sws.has(x.id)&&(fl(x)==='ios'||fl(x)==='nxos')&&!stpIsMst(x)));
   if(!Object.keys(prof).length&&!stpPrio)continue;
   lines.push(...l2Cli(s,vl.filter(v=>v!==1).map(v=>[v,vNames[v]??`VLAN${v}`] as [number,string]),prof,extra,stpPrio,eosPv));
   step({check:()=>{const x=dv(s.id);return Object.entries(prof).every(([p,pr])=>{const q=portProfile(x,p);return pr.mode==='access'?q.mode==='access'&&q.vlan===pr.vlan:q.mode==='trunk'&&pr.allowed.every(v=>q.allowed.includes(v));})&&Object.entries(extra).every(([p,e])=>(!e.voiceVlan||voiceOf(x,p)===e.voiceVlan)&&(!e.channelGroup||!!x.net?.ifaces?.[p]?.channelGroup));},id:`build:l2:${s.id}`,phase:'l2',priority:90,device:s.id,title:`Configure ${s.name}'s VLANs and ports (${vl.join(', ')}${Object.values(extra).some(e=>e.channelGroup)?', LACP':''})`,
@@ -286,9 +288,9 @@ function planFor(b:Board,full:Board):{design:Design;steps:BuildStep[];active:boo
     /* Apply stores exactly what l2Cli's root line stores (checker B1), so running-config shows the line the step types:
        EOS MSTP → MST0 priority; IOS / NX-OS / EOS rapid-pvst → the listed VLANs' priority; Junos / AOS-CX print the switch priority */
     if(stpPrio){const f=fl(x),l2v=vl.filter(v=>v!==1); /* fl(), not flavorOf(): the same flavour l2Cli branches on */
-     if(f==='eos'&&eosPv)n.stp={...(n.stp??{}),mode:'rapid-pvst'}; /* l2Cli types `spanning-tree mode rapid-pvst` first */
+     if((f==='eos'||f==='aruba')&&eosPv)n.stp={...(n.stp??{}),mode:'rapid-pvst'}; /* l2Cli types `spanning-tree mode rapid-pvst` / `rpvst` first */
      if(f==='eos'&&stpIsMst(x))n.mst={instances:{},...(n.mst??{}),priority:{...(n.mst?.priority??{}),'0':stpPrio}};
-     else if(f==='eos'||f==='nxos'||f==='ios'){n.stpVlan??={};for(const v of f==='ios'?[1,...l2v]:Array.from({length:f==='nxos'?3967:4094},(_,i)=>i+1))n.stpVlan[String(v)]=stpPrio;}
+     else if(f==='eos'||f==='nxos'||f==='ios'||(f==='aruba'&&!stpIsMst(x))){n.stpVlan??={};for(const v of f==='ios'||f==='aruba'?[1,...l2v]:Array.from({length:f==='nxos'?3967:4094},(_,i)=>i+1))n.stpVlan[String(v)]=stpPrio;} /* AOS-CX rpvst: `spanning-tree vlan 1,… priority N` (× 4096) */
      else n.stp={...(n.stp??{}),priority:stpPrio,...(f==='junos'?{mode:'rapid-pvst' as const}:{})};}})});} /* junos.ts stores `rstp` as rapid-pvst with the priority */
  // 4 · routing (OSPF campus / eBGP fabric)
  if(D.useOspf)for(const d of D.l3){const lo=D.loop.get(d.id)!,edge=D.edges.includes(d),passive=passiveIfs(D,d);
@@ -484,7 +486,8 @@ function l2Cli(s:Device,vlans:[number,string][],prof:Record<string,PortProfile>,
  if(f==='aruba'){const voice=new Set(Object.values(extra).map(e=>e.voiceVlan).filter(Boolean));for(const [v,n] of vlans)out.push(`vlan ${v}`,` name ${n}`,...(voice.has(v)?[' voice']:[]),'exit');
   const lags=new Set(Object.values(extra).map(e=>e.channelGroup?.id).filter((x):x is number=>!!x));for(const id of lags)out.push(`interface lag ${id}`,' no shutdown',' no routing',' lacp mode active','exit');
   for(const [p,pr] of P){out.push(`interface ${ifName(s,p)}`,' no shutdown',' no routing');if(pr.mode==='access')out.push(` vlan access ${pr.vlan}`);else{out.push(` vlan trunk native ${extra[p]?.nativeVlan??1}`,` vlan trunk allowed ${[...new Set([extra[p]?.nativeVlan??1,...pr.allowed])].sort((a,b)=>a-b).join(',')}`);}if(extra[p]?.channelGroup)out.push(` lag ${extra[p].channelGroup!.id}`);out.push('exit');}
-  if(stp)out.push(`spanning-tree priority ${stp/4096}`);return out;}
+  /* MSTP (the AOS-CX default) roots the CIST; rpvst, or a gateway above Rapid PVST+ switches (eosPv), roots each VLAN (aruba.ts stores × 4096) */
+  if(stp)out.push(...(stpIsMst(s)&&!eosPv?[`spanning-tree priority ${stp/4096}`]:[...(stpIsMst(s)?['spanning-tree mode rpvst']:[]),`spanning-tree vlan ${[1,...vlans.map(v=>v[0])].join(',')} priority ${stp/4096}`]));return out;}
  for(const [v,n] of vlans)out.push(`vlan ${v}`,` name ${n}`,'exit');
  for(const [p,pr] of P){out.push(`interface ${ifName(s,p)}`);if(pr.mode==='access')out.push(' switchport mode access',` switchport access vlan ${pr.vlan}`);else{out.push(' switchport mode trunk',` switchport trunk allowed vlan ${pr.allowed.join(',')}`);if(extra[p]?.nativeVlan)out.push(` switchport trunk native vlan ${extra[p].nativeVlan}`);}
   if(extra[p]?.voiceVlan)out.push(` switchport voice vlan ${extra[p].voiceVlan}`);if(pr.mode==='access')out.push(' spanning-tree portfast');if(extra[p]?.channelGroup)out.push(` channel-group ${extra[p].channelGroup!.id} mode active`);out.push('exit');}

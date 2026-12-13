@@ -7,6 +7,8 @@ import {portDisplayName} from '../portNames.ts';
 import {flavorOf,cliName} from '../cli/common.ts';
 import {realPortName} from '../references.ts';
 import {psuBays} from '../hardware.ts';
+import {stpPrioritySet,stpCfgLines} from './stpSet.ts';
+import {stpPriority} from './topology.ts';
 
 export type FaultTarget={device?:string;port?:string;cable?:string;rack?:string};
 export type ActiveFault={/** Failure-lab "mystery" mode: doctor/advisor show symptoms only until revealed */hidden?:boolean;id:string;cause:Cause;target:FaultTarget;snap:{devices:Record<string,Device|null>;cables:Record<string,Cable|null>}};
@@ -16,7 +18,10 @@ export type Cause='dirty-connector'|'bend-radius'|'mpo-polarity'|'wavelength-mis
 type Vendor='ios'|'nxos'|'eos'|'junos'|'aruba'|'fortios'|'panos'|'linux'|'windows';
 export type CatalogEntry={cause:Cause;layer:1|2|3|4|7|0;title:string;needs:'cable'|'device'|'port'|'rack';symptoms:string[];detect:Partial<Record<Vendor,string[]>>;
  /** Commands that real gear has but the lab CLI does not run yet: shown as "on real gear", never as something to type here. */realGear?:Partial<Record<Vendor,string[]>>;rootCause:string;fix:string;
- log:(name:string,port?:string)=>string;inject:(b:Board,t:FaultTarget,M:Mut)=>void};
+ log:(name:string,port?:string)=>string;inject:(b:Board,t:FaultTarget,M:Mut)=>void;
+ /** A configuration fault the learner can see and take back by hand: the line(s) that undo it on the target (the Doctor's fault fix
+     names them), and when the board no longer has it (undone by hand, so the fault card goes; B3). */
+ undo?:(b:Board,t:FaultTarget)=>{label:string;cli:{device:string;lines:string[]}[]}|undefined;gone?:(b:Board,t:FaultTarget)=>boolean};
 type Mut={dev:(id:string)=>Device;cab:(id:string)=>Cable;board:Board};
 
 const ifc=(d:Device,p:string)=>{d.net??={} as NonNullable<Device['net']>;d.net.ifaces??={};return (d.net.ifaces[p]??={}) as Record<string,unknown>;};
@@ -61,9 +66,14 @@ export const FAULT_CATALOG:CatalogEntry[]=[
   rootCause:'Redundant switch links without spanning tree forward broadcasts in a circle forever.',fix:'Re-enable spanning tree (rapid-pvst/MST), add storm-control and BPDU guard on edge ports.',
   log:(n)=>`%SW_MATM-4-MACFLAP_NOTIF: Host flapping between ports on ${n}`,inject:(b,t,M)=>{for(const s of b.devices.filter(x=>x.kind==='switch')){const d=M.dev(s.id);d.net??={} as NonNullable<Device['net']>;d.net.stp={...(d.net.stp??{}),disabledVlans:Array.from({length:4094},(_,i)=>i+1)} as never;}}},
  {cause:'stp-root-access',layer:2,title:'Spanning-tree root bridge on an access switch',needs:'device',symptoms:['inter-switch traffic takes a detour through an access switch','uplinks idle while an access link is saturated'],
-  detect:{ios:['show spanning-tree root','show spanning-tree vlan <n>'],nxos:['show spanning-tree root'],junos:['show spanning-tree bridge']},
-  rootCause:'Lowest bridge ID wins: an access switch with priority 0 (or the lowest MAC by default) becomes root.',fix:'Pin root primary/secondary on the core/distribution pair (spanning-tree vlan X root primary) and enable root guard on access uplinks.',
-  log:(n)=>`%SPANTREE-2-ROOTGUARD_BLOCK/SPANTREE-6-ROOTCHANGE: new root ${n}`,inject:(b,t,M)=>{const d=M.dev(t.device!);d.net??={} as NonNullable<Device['net']>;d.net.stp={...(d.net.stp??{}),priority:0} as never;}},
+  detect:{ios:['show spanning-tree root','show spanning-tree vlan <n>','show running-config | include spanning-tree'],nxos:['show spanning-tree root'],junos:['show spanning-tree bridge']},
+  rootCause:'Lowest bridge ID wins: an access switch configured with priority 0, the lowest there is, becomes root. Nothing set on the core can go below 0, so root primary there cannot win until that line is removed.',
+  fix:'Remove the priority line from the access switch (IOS: no spanning-tree vlan 1-4094 priority), then pin root primary/secondary on the core/distribution pair; root guard on the access uplinks stops it happening again.',
+  /* B3: injected as the line someone typed (stpSet: what that line stores in this OS), so it shows in the running-config and the
+     learner can find and remove it; before, a hidden switch-wide priority 0 that no fix could beat or see */
+  log:(n)=>`%SPANTREE-2-ROOTGUARD_BLOCK/SPANTREE-6-ROOTCHANGE: new root ${n}`,inject:(b,t,M)=>{const d=M.dev(t.device!);const r=stpPrioritySet(d,0);if(r){d.net=r.net;return;}d.net??={} as NonNullable<Device['net']>;d.net.stp={...(d.net.stp??{}),priority:0} as never;},
+  undo:(b,t)=>{const d=b.devices.find(x=>x.id===t.device),r=d&&stpPrioritySet(d,undefined);if(!d||!r)return undefined;return {label:`${r.lines.map(l=>l.trim()).join(' › ')} on ${d.name}`,cli:r.gui?[]:[{device:d.id,lines:stpCfgLines(d,r.lines)}]};},
+  gone:(b,t)=>{const d=b.devices.find(x=>x.id===t.device);return !d||![1,...Object.keys(d.net?.vlans??{}).map(Number)].some(v=>stpPriority(d,v).prio===0);}},
  {cause:'unidirectional',layer:1,title:'Unidirectional link (one fibre strand broken)',needs:'cable',symptoms:['one end shows up/up, the other down — or both up but traffic one way','spanning tree may unblock the port → loop'],
   detect:{ios:['show udld neighbors','show interfaces <if> transceiver'],nxos:['show udld neighbors'],junos:['show oam ethernet link-fault-management']},
   rootCause:'A broken Tx strand: the far end never hears our frames (including BPDUs).',fix:'Replace the fiber. On real gear also run UDLD aggressive (or LFM) so a one-way link err-disables instead of looping (UDLD is not simulated in this lab yet).',

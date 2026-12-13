@@ -68,6 +68,9 @@ const LINES:R[]=[
  [/^switchport trunk allowed vlan|^vlan trunk allowed/,'Only carry the VLANs this link needs — smaller broadcast and spanning-tree domains.'],
  [/^switchport trunk native vlan|^vlan trunk native/,'Untagged frames on the trunk land in this VLAN — use an unused one, the same on both ends.'],
  [/^switchport nonegotiate/,'Stop DTP: the port will not try to negotiate a trunk on its own.'],
+ /* B3: the undo forms the stp-root-access drill and the Doctor teach: before, `no spanning-tree vlan-id …` read as a VLAN tag line */
+ [/^no spanning-tree (vlan(-id)? \S+ |mst \d+ |instance \d+ )?priority$|^delete protocols (rstp|vstp \S+ \S+) bridge-priority$/,'Take this switch’s bridge priority back to the default (32768), so it stops winning the root election.'],
+ [/^no spanning-tree instance \d+( vlan \S+)?$/,'Move these VLANs back to the CIST (MST instance 0), which every switch in the region shares.'],
  [/^spanning-tree mode/,'Choose the spanning-tree version — rapid versions converge in seconds instead of 30–50 s.'],
  [/^spanning-tree vlan .* (root|priority)|^spanning-tree vlan-id|^spanning-tree mst \d+ (root|priority)|^spanning-tree (instance \d+ )?priority \d+$|^set protocols (rstp|vstp|mstp) .*bridge-priority|^set priority \d{4,5}$/,'Make this switch the spanning-tree root, so traffic takes the paths you designed.'], /* `set priority 24576`: FortiSwitch STP instance 0 (HANDOFF 8b); a FortiGate HA priority is 0-255, the HA rule below */
  [/^spanning-tree portfast|edge$/,'Edge port: skip the 30 s listening/learning wait for end devices.'],

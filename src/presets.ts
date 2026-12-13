@@ -73,7 +73,9 @@ function campusPresetRaw():Board{
  const b=blank(),mdf:Rack={id:key(),name:'MDF · core',units:24},idf:Rack={id:key(),name:'IDF-1 · access',units:24};
  b.racks=[mdf,idf];
  const core=dev('switch','core-1',520,80,{modelKey:'c9500-48y4c',rack:mdf.id,unit:20,portProfiles:{Fo1:{mode:'trunk',allowed:[10,20,30]},Fo2:{mode:'trunk',allowed:[10,20,30]}},
-  net:{ipRouting:true,vlans:{'10':'users','20':'voice','30':'wireless'},svis:{'10':{ip:'10.10.10.1',mask:LAN},'20':{ip:'10.10.20.1',mask:LAN},'30':{ip:'10.10.30.1',mask:LAN}}}});
+  /* the gateway is the root (docs/PLAN-stp-priorities.md: 24576), stored as `spanning-tree vlan 1,10,20,30 priority 24576` stores it on IOS
+     (B3); before, the root followed random MACs and an access switch won on some loads. One core: no backup root to pin. */
+  net:{ipRouting:true,vlans:{'10':'users','20':'voice','30':'wireless'},stpVlan:{'1':24576,'10':24576,'20':24576,'30':24576},svis:{'10':{ip:'10.10.10.1',mask:LAN},'20':{ip:'10.10.20.1',mask:LAN},'30':{ip:'10.10.30.1',mask:LAN}}}});
  const acc=[1,2].map(n=>dev('switch',`access-${n}`,300+(n-1)*440,220,{modelKey:'c9300-48p',rack:idf.id,unit:18+n,portProfiles:{Fo1:{mode:'trunk',allowed:[10,20,30]},Cu1:{mode:'access',vlan:n===1?30:10},Cu2:{mode:'access',vlan:n===1?20:10},Cu3:{mode:'access',vlan:10}}}));
  for(const [i,a] of acc.entries()){seat(a,'Fo1','SR');seat(core,`Fo${i+1}`,'SR');b.cables.push(wire(a,'Fo1',core,`Fo${i+1}`,'om4-lc-lc'));}
  const ap=dev('ap','ap-1f-01',180,360,{modelKey:'cw9166i',vlan:30,net:{host:{mode:'static',ip:'10.10.30.11',mask:LAN,gateway:'10.10.30.1'}}});
@@ -106,7 +108,9 @@ function nvl72Rack(b:Board,n:number,x0:number):Nvl{
 }
 /** OOB: Cat6 from every tray BMC, switch-tray MGMT and power-shelf PMC to a 48 × 1G switch (Cu1…), uplinked over 10G SR. */
 function oob(b:Board,codes:Record<string,string>,nvl:Nvl,fab:Rack,unit:number,y:number,uplink?:{dev:Device;port:string}):Device{
- const sw=dev('switch',`oob-${nvl.code.toLowerCase()}`,1300,y,{modelKey:'c9300-48p',rack:fab.id,unit});b.devices.push(sw);let p=1;
+ /* the OOB switch roots its management island (`spanning-tree vlan 1 priority 24576`, IOS per-VLAN, B3): before, the island's root was
+    whichever of it and the nine NVLink switch trays' MGMT ports had the lowest random MAC. Each rack's island is separate: no backup to pin. */
+ const sw=dev('switch',`oob-${nvl.code.toLowerCase()}`,1300,y,{modelKey:'c9300-48p',rack:fab.id,unit,net:{stpVlan:{'1':24576}}});b.devices.push(sw);let p=1;
  for(const d of [...nvl.trays,...nvl.nvsw,...nvl.shelves])b.cables.push(labelled(codes,d,'Cu1',sw,`Cu${p++}`,'cat6-ethernet'));
  // The fabric switch's out-of-band port (SN5600 eth0 = board Mgmt0, RJ-45) joins the OOB switch — never a data port.
  if(uplink)b.cables.push(labelled(codes,uplink.dev,uplink.port,sw,`Cu${p++}`,'cat6-ethernet'));

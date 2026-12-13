@@ -356,6 +356,7 @@ confG.add('spanning-tree vlan-id <VLIST> priority <PRIO>',(c,a)=>Number(a[1])%40
 confG.add('no spanning-tree vlan-id <VLIST>',(c,a)=>stpDis(c,S.expandVlans(a[0]),true)).add('spanning-tree vlan-id <VLIST>',(c,a)=>stpDis(c,S.expandVlans(a[0]),false));
 const stpDis=(c:Ctx,vs:number[],dis:boolean)=>edit(c,n=>{const st=(n.stp??={}) as NonNullable<NetExt['stp']>&{disabledVlans?:number[]};const cur=new Set(st.disabledVlans??[]);for(const v of vs)dis?cur.add(v):cur.delete(v);st.disabledVlans=[...cur].sort((x,y)=>x-y);if(!st.disabledVlans.length)delete st.disabledVlans;});
 confG.add('no spanning-tree vlan <VLIST>',(c,a)=>stpDis(c,S.expandVlans(a[0]),true)).add('spanning-tree vlan <VLIST>',(c,a)=>stpDis(c,S.expandVlans(a[0]),false));
+confG.add('no spanning-tree vlan-id <VLIST> priority',(c,a)=>edit(c,n=>{for(const v of S.expandVlans(a[0]))if(n.stpVlan)delete n.stpVlan[String(v)];})); /* B3: EOS's spelling of the undo below */
 confG.add('no spanning-tree vlan <VLIST> priority',(c,a)=>edit(c,n=>{for(const v of S.expandVlans(a[0]))if(n.stpVlan)delete n.stpVlan[String(v)];}));
 confG.add('line console <LINE0>',c=>goto(c,'line',{line:'con'})).add('line vty <LINE0> <LINE1>',c=>goto(c,'line',{line:'vty'}));
 /* NX-OS has no line numbers: `line vty` alone enters the vty lines (where `access-class X in` limits SSH / telnet logins); IOS still needs `0 4` (EOS is refused earlier, see EOS_IOS_ONLY) */

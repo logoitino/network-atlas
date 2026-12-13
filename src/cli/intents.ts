@@ -9,6 +9,7 @@ import {portDisplayName} from '../portNames.ts';
 import {featureSupport,licenceOf} from '../specs/index.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import {stpPriority} from '../net/topology.ts';
+import {stpPrioritySet} from '../net/stpSet.ts';
 
 export type Intent=
  |'hostname'|'mgmt-ip'|'save'
@@ -728,7 +729,7 @@ export function bulkPortIntents(ports:string[],o:{description?:string;mode?:'acc
     the intents so the learner sees THIS device's syntax; lines with no catalogued equivalent are reported, never shown as IOS. */
 export function fromIosLines(d:Device,ios:string[]):{lines:string[];untranslated:string[]}{const fam=familyOf(d);
  if(fam==='ios-sw'||fam==='ios-rt')return {lines:ios,untranslated:[]};
- const items:{intent:Intent;params:IntentParams}[]=[];const untranslated:string[]=[];let ifn:string|undefined,vlanCtx:number|undefined,ospf=false;
+ const items:{intent:Intent;params:IntentParams}[]=[];const untranslated:string[]=[],stpBody:string[]=[],stpGui:string[]=[];let ifn:string|undefined,vlanCtx:number|undefined,ospf=false;
  const mask2len=(m:string)=>m.split('.').reduce((a,x)=>a+Number(x).toString(2).replace(/0/g,'').length,0);
  for(const raw of ios){const l=raw.trim();let m:RegExpMatchArray|null;
   if(!raw.startsWith(' ')){ifn=undefined;vlanCtx=undefined;ospf=false;}
@@ -739,6 +740,8 @@ export function fromIosLines(d:Device,ios:string[]):{lines:string[];untranslated
   if(l==='ip routing'){items.push({intent:'ip-routing',params:{}});continue;}
   if((m=l.match(/^ip route (\S+) (\S+) (\S+)(?: (\d+))?$/))){items.push({intent:m[4]?'floating-route':'static-route',params:{prefix:`${m[1]}/${mask2len(m[2])}`,nextHop:m[3],...(m[4]?{distance:Number(m[4])}:{})}});continue;}
   if(/^router ospf/.test(l)){ospf=true;continue;}
+  /* the Config tab's bridge priority (B3): the switch's own line from the one place that stores it (net/stpSet.ts) */
+  if(!ifn&&(m=l.match(/^(no )?spanning-tree vlan 1-4094 priority(?: (\d+))?$/))&&!m[1]===!!m[2]){const r=stpPrioritySet(d,m[2]?Number(m[2]):undefined);if(r){(r.gui?stpGui:stpBody).push(...r.lines);continue;}}
   if((m=l.match(/^network (\S+) (\S+) area (\S+)$/))&&ospf){items.push({intent:'ospf',params:{networks:[{network:m[1],wildcard:m[2],area:m[3]}]}});continue;}
   if(ifn){const vl=ifn.match(/^vlan\s*(\d+)$/i);
    if(l==='shutdown'||l==='no shutdown'){items.push({intent:l==='shutdown'?'shutdown':'no-shutdown',params:{port:ifn}});continue;}
@@ -756,7 +759,7 @@ export function fromIosLines(d:Device,ios:string[]):{lines:string[];untranslated
    if((m=l.match(/^mtu (\d+)$/))){items.push({intent:'interface-mtu',params:{port:ifn,mtu:Number(m[1])}});continue;}
    if(/^switchport port-security/.test(l)){if(!items.some(x=>x.intent==='port-security'&&x.params.port===ifn))items.push({intent:'port-security',params:{port:ifn}});continue;}}
   untranslated.push(l);}
- const c=combineIntents(d,items);return {lines:c.kind==='cli'?c.lines:c.steps,untranslated:[...untranslated,...c.unsupported]};}
+ const c=combineIntents(d,items);return {lines:[...(c.kind==='cli'?c.lines:c.steps),...(stpBody.length?cfgWrap(fam,stpBody):[]),...stpGui],untranslated:[...untranslated,...c.unsupported]};}
 
 /** A short, vendor-worded phrase for prose and status toasts: the key command(s) of the intent on THIS device
     ("no shutdown", "delete interfaces ge-0/0/1 disable", "set status up", or the GUI step). */

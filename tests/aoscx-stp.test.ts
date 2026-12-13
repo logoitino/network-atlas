@@ -79,7 +79,7 @@ test('Aruba dual-ISP: the distribution pair runs RPVST (stored, printed), so its
  const b=planScenario('dual-isp-campus',{vendor:'aruba' as never}).board;const d1=b.devices.find(d=>d.name==='D-SW1')!;
  assert.ok(!stpIsMst(d1),'RPVST');assert.equal(stpPriority(d1,10).prio,24576);
  const h=buildHowTo('dual-isp-campus','expert',{vendor:'aruba'});const f=h.meta.faults.find((x:Any)=>x.title==='Spanning-tree root on an access switch')!.fix;
- assert.match(f,/^spanning-tree vlan 10,20,30,40 priority 6 on D-SW1, spanning-tree vlan 10,20,30,40 priority 7 on D-SW2/);
+ assert.match(f,/, then spanning-tree vlan 10,20,30,40 priority 6 on D-SW1, spanning-tree vlan 10,20,30,40 priority 7 on D-SW2/); /* B3: after taking the access switch's priority back */
 });
 
 test('Aruba dual-ISP guide: D-SW1 types `spanning-tree mode rpvst` before its per-VLAN priorities, and the board it rebuilds elects D-SW1 for every VLAN',()=>{
