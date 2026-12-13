@@ -46,8 +46,25 @@ with sync_playwright() as p:
     cert = page.get_by_role('region', name='Cable certifier')
     expect(cert).to_be_visible(timeout=8000)
     # Zero overlap: World city sits cleanly above the docked BottomDock
-    wb = page.locator('.world-host').bounding_box(); db = page.locator('.bottom-dock').bounding_box()
-    assert wb and db and wb['y'] + wb['height'] <= db['y'] + 2, (wb, db)
+    # The dock publishes its height (--ws-dock) from an effect + ResizeObserver after it paints, so the city settles a frame or two
+    # after the certifier appears: poll for up to 3 s, then fail with the computed layout so the cause is in the log.
+    def clear_of_dock():
+        wb = page.locator('.world-host').bounding_box(); db = page.locator('.bottom-dock').bounding_box()
+        return bool(wb and db and wb['y'] + wb['height'] <= db['y'] + 2), (wb, db)
+    for _ in range(30):
+        ok, boxes = clear_of_dock()
+        if ok: break
+        page.wait_for_timeout(100)
+    if not ok:
+        why = page.evaluate('''() => { const w = document.querySelector('.world-host'), d = document.querySelector('.bottom-dock'),
+          m = document.querySelector('main.builder'), st = document.querySelector('.lab-stage'), sc = w && w.parentElement, cs = w && getComputedStyle(w);
+          return { hostBottom: cs && cs.bottom, hostPosition: cs && cs.position, wsDockOnHost: cs && cs.getPropertyValue('--ws-dock'),
+            wsDockOnMain: m && m.style.getPropertyValue('--ws-dock'), dockClass: d && d.className, dockTransform: d && getComputedStyle(d).transform, dockAnimations: d && d.getAnimations().length, dockInMain: !!(m && d && m.contains(d)),
+            stageHasDock: !!(st && st.matches(':has(.bottom-dock:not(.dock-floating))')),
+            ruleMatches: !!(w && w.matches('.lab-stage:has(.bottom-dock:not(.dock-floating)) .scene.full-canvas > .world-host')),
+            hostParent: sc && sc.className, offsetParent: w && w.offsetParent && w.offsetParent.className,
+            sceneRect: sc && JSON.stringify(sc.getBoundingClientRect()), stageClass: st && st.className } }''')
+        raise AssertionError(f'World city overlaps the docked tool: {boxes}; layout: {why}')
     assert 'Where to use:' in cert.inner_text()
     sugg = cert.locator('.instr-sugg-btn').first
     expect(sugg).to_be_visible()

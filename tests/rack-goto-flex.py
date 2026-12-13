@@ -3,7 +3,7 @@
 2. Flexible Rack, Shelf, Up/Down U-nudge, Unrack, and Desk/Bench Stacking from right-click menu on ANY device (including auto-installing a 1U cantilever shelf for a desktop unit!).
 Run from Terminal.app: scripts/run-browser-suite.sh rack-goto-flex world-floorplan world-tools-rack
 """
-import sys
+import re, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _legacy import launch, Lab
@@ -16,7 +16,8 @@ with sync_playwright() as p:
     page.set_default_timeout(12000)
 
     # 1. Start a guided exercise and click "Go to device" -> unmistakable spotlight ring + badge appear!
-    lab.menu('Learn', 'Guided exercises')
+    # the item carries its ⌥G shortcut in a <kbd>, so its accessible name is "Guided exercises⌥G" (as contextswitch.py notes): match the start
+    lab.menu('Learn'); page.locator('.menu-list').last.get_by_role('menuitem', name=re.compile(r'^Guided exercises')).click()
     page.locator('.lab-guide .lg-catalog button').first.click()
     go_btn = page.locator('.lab-guide').get_by_role('button', name='Go to device', exact=True).first
     expect(go_btn).to_be_visible(timeout=8000)
