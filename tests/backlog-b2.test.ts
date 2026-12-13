@@ -1,6 +1,6 @@
 /* Backlog B2, management access, plan vs build (Ian, 2026-12-13: "do all of it"; docs/PLAN-backlog-12-13.md, docs/PLAN-open-items-12-13.md).
-   2. A server network is recognised by its hosts being servers (not only by a VLAN named SERVERS), in the planner as in the build; a DMZ is not
-      a management source (full-build: SRV-1 is the published DMZ server, and FW-1 lets the DMZ start nothing towards the inside but DNS).
+   2. With no MGMT / SERVERS network named, a server network is recognised by its hosts (servers that serve), as the build does; a DMZ is not
+      a management source (its servers are published; one that is broken into must not log in). Checker round 1 tests follow item 2.
    3. sdwan-branch, multisite-vpn and dr-pair: the plan restricts the same devices the build does (it found no server network before).
    4. PROTECT-MGMT sits on the same gateway, on the same VLANs, in plan and build (small-office, colo-mmr). */
 import test from 'node:test';import assert from 'node:assert/strict';
@@ -18,17 +18,45 @@ const restricted=(b:Board)=>net(b).filter(d=>mgmtGate(d)).map(d=>d.id).sort();
 const permits=(d:Device)=>mgmtGate(d)!.acl.rules.filter(r=>r.action==='permit'&&r.src!=='any').map(r=>r.src);
 const byName=(b:Board,n:string)=>b.devices.find(d=>d.name===n)!;
 
-test('item 2: the planner recognises a server network by its hosts (sdwan HQ-SERVERS, the dr-pair app and database networks), as the build does',()=>{
+test('item 2: with no MGMT / SERVERS network named, the planner falls back to the networks whose hosts are servers that serve (sdwan HQ servers, the dr-pair app / DNS networks), as the build does',()=>{
  const sd=plan('sdwan-branch').board;assert.deepEqual(permits(byName(sd,'BR1-SW')),['10.40.10.0'],'sdwan: the HQ server network (HQ-SRV-1 / -2) may log in');
- const dr=plan('dr-pair').board;assert.deepEqual(permits(byName(dr,'DR-SW')),['10.60.10.0','10.60.20.0','10.70.10.0','10.70.20.0'],'dr-pair: the four server networks');
+ const dr=plan('dr-pair').board;assert.deepEqual(permits(byName(dr,'DR-SW')),['10.60.10.0','10.70.10.0'],'dr-pair: the app / DNS networks (the database hosts serve nothing the lab models)');
  /* a network that also holds users stays out (the dual-ISP server shares VLAN 40 with PC4; full-build SRV-2 shares VLAN 10 with PC-1's DHCP pool) */
  for(const v of ['cisco','juniper'])assert.ok(!permits(byName(plan('dual-isp-campus',v).board,'A-SW1')).some(x=>/\.40\.0$/.test(x)),`dual-isp/${v}: the shared server/user VLAN stays out`);
 });
 
-test('item 2: full-build: SRV-1\'s DMZ (VLAN 60) is not a management source, because the firewall lets the DMZ start nothing inside but DNS',()=>{
+const mnote=(p:Any)=>p.config.find((c:string)=>/^Management access:/.test(c))??'';
+test('item 2: a DMZ is never a management source, and the note says why in words true for both labs (full-build SRV-1, app-hosting WEB-1 / -2)',()=>{
  for(const v of ['cisco','juniper']){const p=plan('full-build',v);const b=p.board;
   for(const d of net(b).filter(x=>mgmtGate(x)))assert.deepEqual(permits(d),['10.0.99.0'],`full-build/${v} ${d.name}`);
-  assert.match(p.config.find((c:string)=>/^Management access:/.test(c))??'',/DMZ/,'the management-access note says why the DMZ is left out');}
+  assert.match(mnote(p),/The DMZ \(10\.0\.60\.0\) is left out on purpose: its servers are published to the internet, so one that is broken into must not be able to log in to the network\./,`full-build/${v}`);}
+ /* checker round 1: full-build allows dmz-to-dns and app-hosting's DMZ-IN permits DMZ → APP 8443, so "the DMZ starts nothing" was false */
+ for(const id of ['full-build','app-hosting'])assert.doesNotMatch(mnote(plan(id)),/start nothing/,id);
+ const ah=plan('app-hosting');for(const d of net(ah.board).filter(x=>mgmtGate(x)))assert.ok(!permits(d).includes('10.20.110.0'),`app-hosting ${d.name}: the DMZ is never admitted`);
+ assert.match(mnote(ah),/The DMZ \(10\.20\.110\.0\) is left out on purpose/,'app-hosting: the note names its DMZ');
+});
+
+test('checker round 1: the host rule is only a fallback: a named management network keeps the list to it (app-hosting: "the bastion is the only SSH source"; capstone)',()=>{
+ for(const d of net(plan('app-hosting').board).filter(x=>mgmtGate(x)))assert.deepEqual(permits(d),['10.20.199.0'],`app-hosting ${d.name}`);
+ for(const d of net(plan('capstone').board).filter(x=>mgmtGate(x)))assert.deepEqual(permits(d),['10.50.99.0'],`capstone ${d.name}`);
+ /* a server that serves nothing is not where admins work: multicast-video's stream source SRC-1 ("this lab has no management network") restricts nothing */
+ assert.deepEqual(restricted(plan('multicast-video').board),[],'multicast-video: no login list');
+});
+
+test('checker round 1: multisite-vpn: HQ-SRV-1 has its own server network (10.40.10.0), so HQ staff on the HQ LAN are not admitted; the probes still pass',()=>{
+ const p=plan('multisite-vpn');const b=p.board;assert.equal(byName(b,'HQ-SRV-1').net?.host?.ip,'10.40.10.10');
+ for(const d of net(b).filter(x=>mgmtGate(x)))assert.deepEqual(permits(d),['10.40.10.0'],`multisite ${d.name}`);
+ assert.ok(p.checks.every((c:Any)=>c.ok),p.checks.filter((c:Any)=>!c.ok).map((c:Any)=>c.label).join('; '));
+ assert.ok(p.vlans.some((v:Any)=>v.name==='HQ-SERVERS'&&v.subnet==='10.40.10.0/24'),'the VLAN table names the server network');
+});
+
+test('checker round 1 (pre-existing): an admitted host logs in: app-hosting BASTION-1 to LEAF-1 / LEAF-2 / OOB-SW (no duplicate address), dr-pair servers to their FortiGate',()=>{
+ const ah=plan('app-hosting').board;const rt=createNetRuntime();const own=new Map<string,string>();
+ for(const d of net(ah)){const n=d.net??{};const ips=[...Object.values(n.svis??{}).map((x:Any)=>x.ip),...Object.values(n.ifaces??{}).flatMap((i:Any)=>[i.ip,...Object.values(i.sub??{}).map((x:Any)=>x.ip)])].filter(Boolean);
+  for(const ip of ips){assert.ok(!own.has(ip)||own.get(ip)===d.name,`${ip} is owned by ${own.get(ip)} and ${d.name}`);own.set(ip,d.name);}}
+ for(const n of ['LEAF-1','LEAF-2','OOB-SW']){const ip=(byName(ah,n).net!.svis!['199'] as Any).ip;const o=runHostSession(ah,rt,byName(ah,'BASTION-1').id,{},`ssh admin@${ip}`).output;assert.match(o,/password/i,`BASTION-1 → ${n} ${ip}: ${o.slice(0,160)}`);}
+ const dr=plan('dr-pair').board;for(const [s,f] of [['PRI-APP-1','PRI-FW'],['DR-APP-1','DR-FW']]){const fw=byName(dr,f);const ip=Object.values(fw.net!.ifaces!).map((i:Any)=>i.ip).find(Boolean);
+  const o=runHostSession(dr,rt,byName(dr,s).id,{},`ssh admin@${ip}`).output;assert.match(o,/password/i,`${s} → ${f} ${ip}: ${o.slice(0,160)}`);}
 });
 
 test('item 3: sdwan-branch, multisite-vpn and dr-pair: plan and build restrict the same devices (the plans found no network to admit before)',()=>{

@@ -40,9 +40,12 @@ export function planMultisiteVpn(req:PlanRequest):Draft{
  hqSwNet.svis={'10':{ip:HQ_LAN.host(2),mask:HQ_LAN.mask,description:'management'}};
  (hqSwNet as {defaultGateway?:string}).defaultGateway=HQ_LAN.gw;
  k.access(hqSw,hqIn.pz,10);
- // the server sits on the HQ LAN behind the firewall (one subnet keeps the site-to-site routing legible)
- const srv=k.add('server','HQ-SRV-1',1340,480,{...mk(SRV),rack:hqRack,vlan:10,net:{host:{mode:'static',ip:HQ_LAN.host(10),mask:HQ_LAN.mask,gateway:HQ_LAN.gw},services:{dns:{enabled:true,records:[{name:'files.hq.lab',type:'A',value:HQ_LAN.host(10)}]},http:{enabled:true}}}});
- const sl=k.link(srv,hqSw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(hqSw,sl.pz,10);
+ /* the server has its own network, HQ-SERVERS 10.40.10.0/24, on a second HQ-FW port (VLAN 20 on HQ-SW): staff and servers apart, so the login lists
+    can admit the servers without the staff LAN (checker round 1, B2). 10.40.0.0/16 already covers it in every site route, NAT and tunnel */
+ const hqSrvL=k.link(hqFw,hqSw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});
+ Object.assign(k.iface(hqFw,hqSrvL.pa),{ip:HQ_SRV.gw,mask:HQ_SRV.mask,nat:'inside',description:'HQ servers'});k.access(hqSw,hqSrvL.pz,20);
+ const srv=k.add('server','HQ-SRV-1',1340,480,{...mk(SRV),rack:hqRack,vlan:20,net:{host:{mode:'static',ip:HQ_SRV.host(10),mask:HQ_SRV.mask,gateway:HQ_SRV.gw},services:{dns:{enabled:true,records:[{name:'files.hq.lab',type:'A',value:HQ_SRV.host(10)}]},http:{enabled:true}}}});
+ const sl=k.link(srv,hqSw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(hqSw,sl.pz,20);
 
  const hubTunnels:IpsecTunnel[]=[];
  const remotes:{pc:string;name:string}[]=[];
@@ -59,7 +62,7 @@ export function planMultisiteVpn(req:PlanRequest):Draft{
   Object.assign(k.iface(rtr,lan.pa),{ip:sn.gw,mask:sn.mask,nat:'inside',description:`SITE${i} LAN`});
   k.access(sw,lan.pz,1);
   const swn=k.net(sw);swn.svis={'1':{ip:sn.host(2),mask:sn.mask,description:'management'}};(swn as {defaultGateway?:string}).defaultGateway=sn.gw;
-  const pc=k.add('workstation',`SITE${i}-PC-1`,x,480,{...mk(PC),vlan:1,net:{host:{mode:'static',ip:sn.host(10),mask:sn.mask,gateway:sn.gw,dns:HQ_LAN.host(10)}}});
+  const pc=k.add('workstation',`SITE${i}-PC-1`,x,480,{...mk(PC),vlan:1,net:{host:{mode:'static',ip:sn.host(10),mask:sn.mask,gateway:sn.gw,dns:HQ_SRV.host(10)}}});
   const pl=k.link(pc,sw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(sw,pl.pz,1);
   // one tunnel per site, addressed out of 169.254.i.0/30 so tunnel numbering reads like the site number
   const t=subnet(`169.254.${i}.0`,30);
@@ -90,7 +93,7 @@ export function planMultisiteVpn(req:PlanRequest):Draft{
  dr.title='Multi-site VPN';
  dr.summary=`A head office and ${sites} sites over the internet. Each site has one IPsec VTI to HQ; HQ holds DNS and files. Site-to-site traffic goes through HQ, so adding a site means one tunnel, not one per pair.`;
  dr.topology=`HQ firewall + switch + server; ${sites} sites, each a router, a switch and a tunnel to HQ`;
- dr.vlans=[{id:10,name:'HQ-USERS',subnet:HQ_LAN.cidr,gateway:HQ_LAN.gw,purpose:'HQ staff and the file/DNS server'},
+ dr.vlans=[{id:10,name:'HQ-USERS',subnet:HQ_LAN.cidr,gateway:HQ_LAN.gw,purpose:'HQ staff'},{id:20,name:'HQ-SERVERS',subnet:HQ_SRV.cidr,gateway:HQ_SRV.gw,purpose:'The file/DNS server'},
   ...Array.from({length:sites},(_,i)=>({id:1,name:`SITE${i+1}-LAN`,subnet:subnet(`10.4${i+1}.0.0`,24).cidr,gateway:subnet(`10.4${i+1}.0.0`,24).gw,purpose:`Site ${i+1} users`}))];
  dr.rationale.push(
   'Every tunnel is a routed VTI, so the routing table decides what crosses it. A policy-based VPN would need its selector list updated every time a subnet appears.',

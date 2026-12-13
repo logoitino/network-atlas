@@ -65,7 +65,7 @@ export function planNetwork(input:PlanRequest,opts:{unconfigured?:boolean}={}):P
   case 'data-center':{const d=planDataCenter(req);dr=d;extra=d.extra;break;}
  }
  seatCabledOptics(dr.k.b); /* every cabled SFP-family cage gets its transceiver seated explicitly */
- enableDns(dr.k.b);{const {nets,dmz}=secureMgmt(dr.k.b,req.tier);if(nets.length&&guardMgmtVlan(dr.k.b))dr.config.push('Management VLAN: on each gateway, `PROTECT-MGMT` (inbound on the gateway interfaces that serve users; a policy on FortiGate / PAN-OS) keeps the user networks out of VLAN 99, so a user PC cannot even reach a switch\'s management address; server networks and VLAN 99 itself are not filtered. To practise from a PC, admit its address there: a refused ping shows the gateway\'s line.');if(nets.length)dr.config.push(`Management access: only the management and server networks (${nets.join(', ')}) may log in. IOS: \`ip access-list standard MGMT-SSH\` + \`access-class MGMT-SSH in\` on the VTY lines; NX-OS: \`access-class MGMT-SSH in\` under \`line vty\`; EOS: \`ip access-group MGMT-SSH in\` under \`management ssh\`; AOS-CX: \`apply access-list ip MGMT-SSH control-plane vrf default\`; Junos: filter MGMT-SSH on lo0; FortiOS: trusted hosts on the admin account. To practise from a PC, admit its address: a refused SSH shows the line on that device's OS (or use the console).${dmz.length?` The DMZ (${dmz.join(', ')}) is left out on purpose: its server is published to the internet, and the firewall lets the DMZ start nothing towards the inside.`:''}`);}defaultLast(dr.k.b);designWifi(dr.k.b,req,dr.vlans);arubaRouting(dr.k.b);
+ enableDns(dr.k.b);{const {nets,dmz}=secureMgmt(dr.k.b,req.tier);if(nets.length&&guardMgmtVlan(dr.k.b))dr.config.push('Management VLAN: on each gateway, `PROTECT-MGMT` (inbound on the gateway interfaces that serve users; a policy on FortiGate / PAN-OS) keeps the user networks out of VLAN 99, so a user PC cannot even reach a switch\'s management address; server networks and VLAN 99 itself are not filtered. To practise from a PC, admit its address there: a refused ping shows the gateway\'s line.');if(nets.length)dr.config.push(`Management access: only the management and server networks (${nets.join(', ')}) may log in. IOS: \`ip access-list standard MGMT-SSH\` + \`access-class MGMT-SSH in\` on the VTY lines; NX-OS: \`access-class MGMT-SSH in\` under \`line vty\`; EOS: \`ip access-group MGMT-SSH in\` under \`management ssh\`; AOS-CX: \`apply access-list ip MGMT-SSH control-plane vrf default\`; Junos: filter MGMT-SSH on lo0; FortiOS: trusted hosts on the admin account. To practise from a PC, admit its address: a refused SSH shows the line on that device's OS (or use the console).${dmz.length?` The DMZ (${dmz.join(', ')}) is left out on purpose: its servers are published to the internet, so one that is broken into must not be able to log in to the network.`:''}`);}defaultLast(dr.k.b);designWifi(dr.k.b,req,dr.vlans);arubaRouting(dr.k.b);
  // UniFi: the gateway hosts the UniFi Network site; home / SMB designs are the compiled site, larger ones carry it as the controller view
  let v:ReturnType<typeof verify>|undefined;
  if(dr.k.b.devices.some(d=>unifiRole(d)==='gateway')){
@@ -182,30 +182,39 @@ function guardMgmtVlan(b:Board):boolean{const mg=new Set<string>();const n24=(ip
 function secureMgmt(b:Board,tier:string):{nets:string[];dmz:string[]}{
  const dom=tier==='home'?'home.lan':tier==='small-business'?'office.lan':tier==='data-center'?'dc.lab':'corp.lan';
  for(const d of b.devices){if(!['switch','router','firewall'].includes(d.kind)||/^(ISP|MPLS-PE)/.test(d.name))continue;const f=flavorOf(d);if(!['ios','nxos','eos'].includes(f))continue;
-  const n=(d.net??={});if(f==='ios'){n.enableSecret??='Enable-2026!';n.rsaKeyBits??=2048;} /* SSH v2 needs an RSA key: without it nobody could log in, not even from an allowed network (checker) */n.users??=[{name:'admin',privilege:15,secret:'Admin-2026!'}];n.domain??=dom;
+  const n=(d.net??={});if(f==='ios')n.enableSecret??='Enable-2026!';n.rsaKeyBits??=2048; /* SSH v2 needs a host key: without it nobody could log in, not even from an allowed network (checker). EOS / NX-OS make theirs themselves, which the lab stores as this key (as build.ts Apply does); app-hosting's bastion was refused by LEAF-1/2 (checker round 1) */n.users??=[{name:'admin',privilege:15,secret:'Admin-2026!'}];n.domain??=dom;
   n.services={...n.services,ssh:{enabled:true,version:2}};n.vty={transport:['ssh'],login:'local'};}
  /* who may log in (Ian, 2026-12-12): the networks of the management and server VLANs (by VLAN name: MGMT, OOB-MGMT, SERVERS), as
     the build plan's MGMT-SSH: every CLI OS that models a login list since 2026-12-13 (src/net/mgmtAccess.ts restrictState, shared with the build) */
  const nets=new Set<string>();for(const d of b.devices){const n=d.net;if(!n)continue;const names=n.vlans??{};const mg=(v:string)=>/^(MGMT|OOB-MGMT|SERVERS?)$/i.test(names[v]??'');
   for(const [v,x] of Object.entries(n.svis??{}))if(x.ip&&x.mask==='255.255.255.0'&&mg(v))nets.add(x.ip.replace(/\.\d+$/,'.0'));
   for(const i of Object.values(n.ifaces??{}))for(const [v,x] of Object.entries(i.sub??{}))if(x.ip&&x.mask==='255.255.255.0'&&/^(99|50|999)$/.test(v))nets.add(x.ip.replace(/\.\d+$/,'.0'));}
- /* B2 (2026-12-13): a server network is also known by its hosts, as the build knows it (build.ts puts every server, and only servers, in VLAN 50):
-    a /24 a gateway owns whose hosts are all servers, with no user host and no DHCP pool (DHCP users have no address yet). Before, only a VLAN
-    named SERVERS counted, so sdwan HQ-SERVERS, the dr-pair app / database networks and the multisite HQ file server were never admitted.
-    A DMZ is left out on purpose: the server there is published to the internet, and the firewall lets the DMZ start nothing towards the inside
-    (full-build: only DNS to SRV-2), so admitting it would teach a login path that is both wrong practice and blocked (full-build SRV-1) */
+ /* B2 (2026-12-13; checker round 1): with no MGMT / SERVERS network named, fall back to the networks known by their hosts, as the build knows them
+    (build.ts puts every server, and only servers, in VLAN 50): a /24 a gateway owns whose hosts are all servers, at least one of which serves something
+    (DNS, web, SSH, syslog …: an admin's tools live on a server that serves; a stream source is not one, multicast-video SRC-1), with no user host and
+    no DHCP pool (DHCP users have no address yet). Only a fallback: a lab that names its management network keeps the list to it (app-hosting teaches
+    "the bastion is the only SSH source"; the capstone manages from VLAN 99). Before, sdwan-branch, multisite-vpn and dr-pair admitted nothing.
+    A DMZ is never admitted: its servers are published to the internet, so one that is broken into must not be able to log in */
  const n24=(ip:string)=>ip.replace(/\.\d+$/,'.0');const dmz=new Set<string>(),owned=new Set<string>();
  for(const d of b.devices){const n=d.net;if(!n||!['switch','router','firewall'].includes(d.kind)||/^(ISP|MPLS-PE)/.test(d.name))continue;type L={ip?:string;mask?:string;aclIn?:string;description?:string};
   const see=(x:L,vname?:string)=>{if(!x.ip||x.mask!=='255.255.255.0')return;owned.add(n24(x.ip));if(/^ZONE-dmz$/i.test(x.aclIn??'')||/\bDMZ\b/i.test(x.description??'')||/\bDMZ\b/i.test(vname??''))dmz.add(n24(x.ip));};
   for(const [v,x] of Object.entries(n.svis??{}))see(x as L,n.vlans?.[v]);for(const i of Object.values(n.ifaces??{})){see(i as L);for(const x of Object.values(i.sub??{}))see(x as L);}}
- const users=new Set<string>(),servers=new Set<string>();for(const d of b.devices){const ip=d.net?.host?.ip;if(ip)(d.kind==='server'?servers:users).add(n24(ip));for(const p of d.net?.dhcpPools??[])users.add(n24(p.network));}
- /* a FortiGate names its zones after ports (full-build Juniper: the DMZ leg is `wan2`): the server's own VLAN, named DMZ on its switches, says it too */
- for(const d of b.devices){const ip=d.net?.host?.ip;if(ip&&d.kind==='server'&&b.devices.some(s=>s.kind==='switch'&&/\bDMZ\b/i.test(s.net?.vlans?.[String(d.vlan)]??'')))dmz.add(n24(ip));}
- for(const x of servers)if(owned.has(x)&&!users.has(x)&&!dmz.has(x))nets.add(x);
+ const users=new Set<string>(),servers=new Set<string>(),serving=new Set<string>();
+ const serves=(d:Board['devices'][number])=>Object.values(d.net?.services??{}).some(v=>{const x=v as {enabled?:boolean;master?:boolean;server?:boolean;communities?:unknown[]}|undefined;return !!x&&(!!x.enabled||!!x.master||!!x.server||!!x.communities?.length);});
+ for(const d of b.devices){const ip=d.net?.host?.ip;if(ip){(d.kind==='server'?servers:users).add(n24(ip));if(d.kind==='server'&&serves(d))serving.add(n24(ip));}for(const p of d.net?.dhcpPools??[])users.add(n24(p.network));}
+ /* a FortiGate names its zones after ports (full-build Juniper: the DMZ leg is `wan2`): the server's access VLAN, named DMZ on the switch it is cabled to,
+    says it too (only that switch: VLAN numbers are per site; checker round 1) */
+ for(const d of b.devices){const ip=d.net?.host?.ip;if(!ip||d.kind!=='server')continue;
+  for(const c of b.cables){const me=c.a.device===d.id?c.a:c.b.device===d.id?c.b:undefined;if(!me)continue;const far=me===c.a?c.b:c.a;const sw=b.devices.find(x=>x.id===far.device&&x.kind==='switch');if(!sw)continue;
+   const pp=sw.portProfiles?.[far.port];const v=pp?.mode==='access'?pp.vlan:d.vlan;if(/\bDMZ\b/i.test(sw.net?.vlans?.[String(v)]??''))dmz.add(n24(ip));}}
+ if(!nets.size)for(const x of serving)if(owned.has(x)&&!users.has(x)&&!dmz.has(x))nets.add(x);
  const dmzSrv=[...servers].filter(x=>dmz.has(x)&&!nets.has(x)).sort();
  const list=[...nets].sort();if(!list.length)return {nets:[],dmz:[]};let any=false;
  for(const d of b.devices){const f=flavorOf(d);if(!['switch','router','firewall'].includes(d.kind)||/^(ISP|MPLS-PE)/.test(d.name)||!(RESTRICT_OS as readonly string[]).includes(f)||!d.net)continue;
   if(f==='ios'&&!d.net.vty)continue;if(f==='fortios'&&!(d.net.users??[]).length)d.net.users=[{name:'admin',privilege:15,secret:'Admin-2026!'}]; /* trusted hosts belong to an admin account (FortiGate / FortiSwitch) */
+  /* a FortiGate held in state only (no FortiOS tree) listens on SSH as the tree it shows does (firewall.ts: `allowaccess ping https ssh` on every inside
+     interface); without it a trusted host was refused with "port 22 closed" (dr-pair PRI-FW / DR-FW; checker round 1) */
+  if(f==='fortios'&&!(d.net as {fos?:unknown}).fos&&!d.net.services?.ssh){d.net.services={...d.net.services,ssh:{enabled:true,version:2}};d.net.domain??=dom;d.net.rsaKeyBits??=2048;} /* its host key, as firewall.ts's FortiOS compile stores it */
   restrictState(d.net,f,list);any=true;}
  return any?{nets:list,dmz:dmzSrv}:{nets:[],dmz:[]};
 }

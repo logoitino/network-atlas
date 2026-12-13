@@ -91,7 +91,7 @@ export function planAppHosting(req:PlanRequest):Draft{
 
  // ---- out-of-band: console server and a management switch, as every hosting rack has
  const oob=k.add('switch','OOB-SW',1950,340,{...mk(OOB),rack:rack1});
- const oobNet=k.net(oob);oobNet.vlans={'199':'MGMT'};oobNet.svis={'199':{ip:MGMT.host(2),mask:MGMT.mask,description:'out-of-band management'}};
+ const oobNet=k.net(oob);oobNet.vlans={'199':'MGMT'};oobNet.svis={'199':{ip:MGMT.host(4),mask:MGMT.mask,description:'out-of-band management'}}; /* .1 is the VRRP gateway, .2 / .3 the leaves' SVIs: OOB-SW took .2 too, a duplicate address (checker round 1) */
  (oobNet as {defaultGateway?:string}).defaultGateway=MGMT.gw;
  const con=k.add('server','CONSOLE-1',2100,340,{...mk(CON),rack:rack1,vlan:199,net:{host:{mode:'static',ip:MGMT.host(40),mask:MGMT.mask,gateway:MGMT.gw}}});
  const cl=k.link(con,oob,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});k.access(oob,cl.pz,199);
@@ -157,7 +157,7 @@ export function planAppHosting(req:PlanRequest):Draft{
   {label:'The internet reaches the second published web server',from:isp,to:PUBLIC[1],expect:'reach'},
   {label:'A web server reaches the application tier',from:web[0],to:{dev:app[0]},expect:'reach'},
   {label:'The application tier reaches the database',from:app[0],to:{dev:db},expect:'reach'},
-  {label:'The bastion reaches the management switch',from:bastion,to:MGMT.host(2),expect:'reach'},
+  {label:'The bastion reaches the management switch',from:bastion,to:MGMT.host(4),expect:'reach'},
   {label:'Monitoring reaches the services host',from:mon,to:{dev:dns},expect:'reach'});
  dr.dhcp=[];
  return dr;
