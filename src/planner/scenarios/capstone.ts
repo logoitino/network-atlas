@@ -281,7 +281,7 @@ export function planCapstone(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
   {label:'HQ user reaches the data centre over the dark fibre',from:pc,to:{dev:srv},expect:'reach'},
   {label:'Branch 1 reaches the data centre across the L3VPN',from:brLinks[0].pc,to:{dev:srv},expect:'reach'},
   {label:'Branch 2 reaches the data centre across the L3VPN',from:brLinks[1].pc,to:{dev:srv},expect:'reach'},
-  {label:'Branch 1 reaches HQ across the L3VPN',from:brLinks[0].pc,to:`${hqNet(VL.MGMT)}.20`,expect:'reach'},
+  {label:'Branch 1 reaches the HQ user across the L3VPN',from:brLinks[0].pc,to:{dev:pc},expect:'reach'}, /* was HQ's VLAN 99, which PROTECT-MGMT keeps users out of since 2026-12-13 */
   {label:'The data centre reaches the internet',from:srv,to:'8.8.8.8',expect:'reach'});
  const byName=(b:Board,n:string)=>b.devices.find(d=>d.name===n)?.id??'';
  const chk=(label:string,ok:boolean,detail:string):Check=>({label:ok?label:`${label} — ${detail}`,ok});

@@ -27,7 +27,9 @@ test('small business (Cisco): VLAN 99 end to end: firewall sub-interface .1, bot
  const c=b.cables.find(x=>x.a.device===ap.id||x.b.device===ap.id)!;const sw=b.devices.find(d=>d.id===(c.a.device===ap.id?c.b.device:c.a.device))!;const port=c.a.device===ap.id?c.b.port:c.a.port;
  const pp=portProfile(sw,port) as Any;assert.equal(pp.mode,'trunk');assert.ok(pp.allowed.includes(99)&&pp.allowed.includes(10),JSON.stringify(pp));assert.equal(sw.net?.ifaces?.[port]?.nativeVlan,99,'AP port native 99');
  const lease=rt.hostAddress(b,ap.id);assert.ok(lease.ip&&inNet(lease.ip,net99),`AP lease ${lease.ip} in ${net99}`);
- assert.ok(rt.ping(b,pc.id,ips[1],{count:2}).ok,`PC-1 reaches ACC-2's management address ${ips[1]}`);
+ /* VLAN 99 is reached only from the management and server networks (Ian, 2026-12-13: block, and teach allow; tests/open-items-12-13.test.ts) */
+ const srv=b.devices.find(d=>d.kind==='server'&&(rt.hostAddress(b,d.id).ip??'').includes('.50.'))!;assert.ok(rt.ping(b,srv.id,ips[1],{count:2}).ok,`a server reaches ACC-2's management address ${ips[1]}`);
+ const no=rt.ping(b,pc.id,ips[1],{count:2});assert.ok(!no.ok,'PC-1 is refused');assert.match(no.output.join('\n'),/PROTECT-MGMT on .* To allow this host for the lab/);
 });
 
 test('every campus tier and vendor: each managed access switch has a VLAN 99 address and a default route to the block gateway, which owns .1',()=>{
@@ -39,7 +41,9 @@ test('every campus tier and vendor: each managed access switch has a VLAN 99 add
     const sv=(s.net?.svis?.['99'] as Any)?.ip;assert.ok(sv&&inNet(sv,`10.${k.idx}.99.0`),`${t}/${v} ${nm}: VLAN 99 address (${sv})`);assert.equal(defRoute(s),gw,`${t}/${v} ${nm}: default route`);
     assert.ok(rt.ping(b,k.gws[0].id,sv,{count:2}).ok,`${t}/${v}: ${names.devices.find(d=>d.id===k.gws[0].id)!.name} reaches ${nm} at ${sv}`);
     /* from another subnet too: the switch answers through its default route (EOS / AOS-CX use a static default route with routing off) */
-    const pc=b.devices.find(d=>d.kind==='workstation'&&(rt.hostAddress(b,d.id).ip??'').startsWith(`10.${k.idx}.10.`));if(pc)assert.ok(rt.ping(b,pc.id,sv,{count:2}).ok,`${t}/${v}: ${pc.name} (VLAN 10) reaches ${nm} at ${sv}`);}}}
+    /* VLAN 99 admits only the management and server networks (2026-12-13): a server reaches the switch through its default route, a user PC is refused */
+    const srv=b.devices.find(d=>d.kind==='server'&&/\.50\./.test(rt.hostAddress(b,d.id).ip??''));if(srv)assert.ok(rt.ping(b,srv.id,sv,{count:2}).ok,`${t}/${v}: ${srv.name} (servers) reaches ${nm} at ${sv}`);
+    const pc=b.devices.find(d=>d.kind==='workstation'&&(rt.hostAddress(b,d.id).ip??'').startsWith(`10.${k.idx}.10.`));if(pc)assert.ok(!rt.ping(b,pc.id,sv,{count:2}).ok,`${t}/${v}: ${pc.name} (VLAN 10) is refused at ${nm}`);}}}
 });
 
 test('UniFi below enterprise manages on VLAN 1 (the Default network), as the planner does: no VLAN 99 in the build',()=>{
@@ -74,5 +78,7 @@ test('checker round 1: the planner\'s access switches have a management gateway 
  for(const t of ['small-business','commercial','enterprise'])for(const v of ['cisco','arista','juniper','aruba','mixed']){let b=tier(t,v);for(const d of b.devices)if(d.net?.host?.mode==='dhcp')b=rt.dhcpRenew(b,d.id).board;
   const pc=b.devices.find(d=>d.kind==='workstation'&&/(^|-)PC-1$/.test(d.name))!;const acc=b.devices.filter(d=>d.kind==='switch'&&/ACC-/.test(d.name)&&!['unifi'].includes(flavorOf(d))&&(d.net?.svis?.['99'] as Any)?.ip);
   assert.ok(acc.length,`${t}/${v}: access switches with a VLAN 99 address`);
-  for(const s of acc){assert.ok(defRoute(s),`${t}/${v} ${s.name}: a management gateway`);assert.ok(rt.ping(b,pc.id,(s.net!.svis!['99'] as Any).ip,{count:2}).ok,`${t}/${v}: ${pc.name} reaches ${s.name}`);}}
+  /* the planner draws PROTECT-MGMT too (2026-12-13): a server reaches the access switches through their gateway, a user PC is refused */
+  const srv=b.devices.find(d=>d.kind==='server'&&/\.50\./.test(rt.hostAddress(b,d.id).ip??''));
+  for(const s of acc){assert.ok(defRoute(s),`${t}/${v} ${s.name}: a management gateway`);const ip=(s.net!.svis!['99'] as Any).ip;if(srv)assert.ok(rt.ping(b,srv.id,ip,{count:2}).ok,`${t}/${v}: ${srv.name} reaches ${s.name}`);assert.ok(!rt.ping(b,pc.id,ip,{count:2}).ok,`${t}/${v}: ${pc.name} is refused at ${s.name}`);}}
 });

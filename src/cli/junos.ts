@@ -58,8 +58,10 @@ export function junosSet(d:Device):string[]{
   const sx=s as {aclIn?:string;aclOut?:string};if(sx.aclIn)L.push(`set interfaces irb unit ${v} family inet filter input ${sx.aclIn}`);if(sx.aclOut)L.push(`set interfaces irb unit ${v} family inet filter output ${sx.aclOut}`);}
  {// firewall filters from ACLs
   const pfx=(a?:string,w?:string)=>!a||a==='any'?undefined:a.startsWith('host ')?`${a.slice(5)}/32`:`${a}/${mask2len(maskToWild(w&&isIp(w)?w:'0.0.0.0'))}`;
-  for(const [name,acl] of Object.entries(n.acls??{})){if(/^ZONE-|^NAT-ZONE$/.test(name))continue;for(const r of [...acl.rules].sort((a,z)=>a.seq-z.seq)){const T=`set firewall family inet filter ${name} term t${r.seq}`;const sa=pfx(r.src,r.srcWild),da=acl.type==='extended'?pfx(r.dst,r.dstWild):undefined;
-   if(sa)L.push(`${T} from source-address ${sa}`);if(da)L.push(`${T} from destination-address ${da}`);if(r.proto&&r.proto!=='ip')L.push(`${T} from protocol ${r.proto}`);if(r.dport!==undefined)L.push(`${T} from destination-port ${r.dport}`);L.push(`${T} then ${r.action==='permit'?'accept':'discard'}`);}}}
+  /* rules that came from one named term (a term with two source-addresses is two rules) print back as that term, so a typed name such as SSH-ALLOWED survives the commit and the next `set … term SSH-ALLOWED …` extends it in place instead of adding a term at the end */
+  for(const [name,acl] of Object.entries(n.acls??{})){if(/^ZONE-|^NAT-ZONE$/.test(name))continue;const terms=new Map<string,typeof acl.rules>();for(const r of [...acl.rules].sort((a,z)=>a.seq-z.seq)){const k=(r as {term?:string}).term??`t${r.seq}`;terms.set(k,[...(terms.get(k)??[]),r]);}
+   for(const [tn,rs] of terms){const T=`set firewall family inet filter ${name} term ${tn}`,r=rs[0];for(const sa of new Set(rs.map(x=>pfx(x.src,x.srcWild))))if(sa)L.push(`${T} from source-address ${sa}`);if(acl.type==='extended')for(const da of new Set(rs.map(x=>pfx(x.dst,x.dstWild))))if(da)L.push(`${T} from destination-address ${da}`);
+    if(r.proto&&r.proto!=='ip')L.push(`${T} from protocol ${r.proto}`);if(r.dport!==undefined)L.push(`${T} from destination-port ${r.dport}`);L.push(`${T} then ${r.action==='permit'?'accept':'discard'}`);}}}
  {// DHCP relay (helpers) and DHCP server pools
   const relay=Object.entries(n.svis??{}).map(([v,s])=>({v,h:s.helper??n.helpers?.[`Vlan${v}`]??[]})).filter(x=>x.h.length);const groups=new Map<string,string>();
   for(const x of relay){const k=x.h.join(' ');let g=groups.get(k);if(!g){g=`RELAY${groups.size+1}`;groups.set(k,g);for(const h of x.h)L.push(`set forwarding-options dhcp-relay server-group ${g} ${h}`);L.push(`set forwarding-options dhcp-relay group ${g} active-server-group ${g}`);}L.push(`set forwarding-options dhcp-relay group ${g} interface irb.${x.v}`);}
@@ -67,6 +69,7 @@ export function junosSet(d:Device):string[]{
    const P=`set access address-assignment pool ${p.name} family inet`;L.push(`${P} network ${p.network}/${mask2len(p.mask)}`);if(lo)L.push(`${P} range R1 low ${lo} high ${hi}`);if(p.gateway)L.push(`${P} dhcp-attributes router ${p.gateway}`);if(p.dns)L.push(`${P} dhcp-attributes name-server ${p.dns}`);
    const v=Object.entries(n.svis??{}).find(([,s])=>s.ip&&s.mask&&inSubnet(s.ip,p.network,p.mask))?.[0];if(v)L.push(`set system services dhcp-local-server group ${p.name} interface irb.${v}`);}}
  for(const [k,l] of Object.entries(n.loopbacks??{}))if(l.ip&&l.mask)L.push(`set interfaces lo0 unit ${k} family inet address ${l.ip}/${mask2len(l.mask)}`);
+ if(n.mgmtAcl)L.push(`set interfaces lo0 unit 0 family inet filter input ${n.mgmtAcl}`); /* the lo0 input filter guards the Routing Engine: Junos's way of limiting who may open SSH/telnet (net.mgmtAcl) */
  for(const [v,nm] of Object.entries(n.vlans??{})){L.push(`set vlans ${nm} vlan-id ${v}`);if(n.svis?.[v])L.push(`set vlans ${nm} l3-interface irb.${v}`);}
  for(const r of (n.routes??[]).filter(x=>!(x as {vrf?:string}).vrf))L.push(r.ad&&r.ad!==5?`set routing-options static route ${r.prefix}/${mask2len(r.mask)} qualified-next-hop ${r.nextHop} preference ${r.ad}`:`set routing-options static route ${r.prefix}/${mask2len(r.mask)} next-hop ${r.nextHop}`); /* a backup next-hop with its own preference is a qualified-next-hop (two plain next-hops = ECMP) */
  {const x=n as NetExt&{ipv6Routes?:{prefix:string;len:number;nextHop?:string}[];loopbacks?:Record<string,{ipv6?:Ip6If}>};const v6=(nm:string,u:string,v?:Ip6If)=>{if(!v)return;for(const a of v.addresses??[])L.push(`set interfaces ${nm} unit ${u} family inet6 address ${a.addr}/${a.len}${a.eui64?' eui-64':''}`);if((v.addresses?.length)&&!v.nd?.suppressRa)L.push(`set protocols router-advertisement interface ${nm}.${u}`);if(v.ospf)L.push(`set protocols ospf3 area ${areaDot(v.ospf.area)} interface ${nm}.${u}`);};
@@ -110,7 +113,7 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
  let name=d.name;const disabled:string[]=[],pp:Record<string,PortProfile>={},members:Record<string,string[]>={},modes:Record<string,'access'|'trunk'>={};
  const aeRate:Record<string,string>={},aeMin:Record<string,number>={};const hashL:Record<string,boolean>={};let mgmtInst=false;const mgmtX:{ip?:string;mask?:string;gateway?:string}={};const vlanStorm:Record<string,number>={},vlanStormName:Record<string,string>={};const aeMode:Record<string,'active'|'passive'>={},aeOf:Record<string,string>={};let asn:number|undefined;const groups:Record<string,{type?:string;peerAs?:number;nbrs:Record<string,number|undefined>;exports:string[]}>={};const policies:Record<string,{prefix:string;mask:string}[]>={};let bgpRid:string|undefined;delete n.bgp;
  for(const p of Object.keys(n.ifaces??{}))void p;
- const vlanIds:Record<string,number>={};const filters:Record<string,{term:string;src?:{ip:string;mask:string};dst?:{ip:string;mask:string};proto?:string;dport?:number;action?:'permit'|'deny'}[]>={};const relayServers:Record<string,string[]>={},relayGroups:Record<string,{sg?:string;ifs:string[]}>={};const pools:Record<string,{net?:string;mask?:string;lo?:string;hi?:string;gw?:string;dns?:string}>={};
+ const vlanIds:Record<string,number>={};const filters:Record<string,{term:string;src?:{ip:string;mask:string}[];dst?:{ip:string;mask:string}[];proto?:string;dport?:number;action?:'permit'|'deny'}[]>={};let loFilter:string|undefined;delete n.mgmtAcl;const relayServers:Record<string,string[]>={},relayGroups:Record<string,{sg?:string;ifs:string[]}>={};const pools:Record<string,{net?:string;mask?:string;lo?:string;hi?:string;gw?:string;dns?:string}>={};
  const stormProfiles:Record<string,number>={};
  for(const l of lines){const m=l.match(/^set vlans (\S+) vlan-id (\d+)/);if(m)vlanIds[m[1]]=Number(m[2]);const sm=l.match(/^set forwarding-options storm-control-profiles (\S+) all bandwidth-percentage (\d+)/);if(sm)stormProfiles[sm[1]]=Number(sm[2]);}
  const ordered=[...lines.filter(l=>!/^set protocols ospf/.test(l)),...lines.filter(l=>/^set protocols ospf/.test(l))];
@@ -140,12 +143,13 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
   else if((m=l.match(/^set policy-options policy-statement (\S+) term \S+ from route-filter (\S+) (exact|orlonger)/))){const cd=parseCidr(m[2]);if(!cd)return {ok:false,err:bad(l,m[2])};(policies[m[1]]??=[]).push({prefix:netOf(cd.ip,cd.mask),mask:cd.mask});}
   else if(/^set policy-options /.test(l))continue;
   else if((m=l.match(/^set interfaces lo0 unit (\d+) family inet address (\S+)/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:bad(l,m[2])};n.loopbacks??={};n.loopbacks[m[1]]={ip:c.ip,mask:c.mask};}
+  else if((m=l.match(/^set interfaces lo0 unit 0 family inet filter input (\S+)$/)))loFilter=m[1]; /* lo0 is not a port: only its input filter is kept, as net.mgmtAcl (who may log in) */
   else if((m=l.match(/^set interfaces irb unit (\d+) description "?([^"]*)"?$/))){const sv=n.svis![m[1]]??={};sv.description=m[2];}
   else if((m=l.match(/^set interfaces irb unit (\d+) family inet address (\S+) vrrp-group (\d+) (virtual-address (\S+)|priority (\d+)|preempt|accept-data)$/))){const sv=n.svis![m[1]]??={};sv.standby??={};const g=sv.standby[m[3]]??={proto:'vrrp'};if(m[5])g.ip=m[5];if(m[6])g.priority=Number(m[6]);if(m[4]==='preempt')g.preempt=true;}
   else if((m=l.match(/^set interfaces irb unit (\d+) family inet address (\S+)/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:bad(l,m[2])};n.svis![m[1]]={...n.svis![m[1]],ip:c.ip,mask:c.mask};}
   else if((m=l.match(/^set interfaces irb unit (\d+) family inet filter (input|output) (\S+)/))){const sv=n.svis![m[1]]??={};(sv as {aclIn?:string;aclOut?:string})[m[2]==='input'?'aclIn':'aclOut']=m[3];}
   else if((m=l.match(/^set firewall family inet filter (\S+) term (\S+) (from (source-address|destination-address) (\S+)|from protocol (\S+)|from destination-port (\S+)|then (accept|discard|reject))$/))){const f=(filters[m[1]]??=[]);let t=f.find(x=>x.term===m![2]);if(!t){t={term:m[2]};f.push(t);}
-   if(m[4]==='source-address'||m[4]==='destination-address'){const c=parseCidr(m[5].includes('/')?m[5]:m[5]+'/32');if(!c)return {ok:false,err:bad(l,m[5])};if(m[4]==='source-address')t.src=c;else t.dst=c;}else if(m[6])t.proto=m[6];else if(m[7])t.dport=Number(m[7].replace(/^http$/,'80').replace(/^https$/,'443').replace(/^ssh$/,'22'));else if(m[8])t.action=m[8]==='accept'?'permit':'deny';}
+   if(m[4]==='source-address'||m[4]==='destination-address'){const c=parseCidr(m[5].includes('/')?m[5]:m[5]+'/32');if(!c)return {ok:false,err:bad(l,m[5])};const k=m[4]==='source-address'?'src':'dst';if(!(t[k]??=[]).some(x=>x.ip===c.ip&&x.mask===c.mask))t[k]!.push(c);} /* a term matches any of its source-addresses: a second one admits another host in the same place */else if(m[6])t.proto=m[6];else if(m[7])t.dport=Number(m[7].replace(/^http$/,'80').replace(/^https$/,'443').replace(/^ssh$/,'22'));else if(m[8])t.action=m[8]==='accept'?'permit':'deny';}
   else if((m=l.match(/^set forwarding-options (?:enhanced-)?hash-key family inet (layer-3|layer-4)$/)))hashL[m[1]]=true;
   else if(l==='set system management-instance')mgmtInst=true;
   else if((m=l.match(/^set interfaces (?:em0|fxp0) unit 0 family inet address (\S+)\/(\d+)$/))){if(!isIp(m[1])||+m[2]>32)return {ok:false,err:bad(l,m[1])};mgmtX.ip=m[1];mgmtX.mask=len2mask(+m[2]);}
@@ -220,7 +224,11 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
  // firewall filters → ACLs; dhcp-relay → helpers; address-assignment pools → DHCP pools
  const wild=(m:string)=>m.split('.').map(x=>String(255-Number(x))).join('.');
  for(const k of Object.keys(n.acls??{}))if(!/^ZONE-|^NAT-ZONE$/.test(k))delete n.acls![k];
- for(const [name,terms] of Object.entries(filters)){n.acls??={};n.acls[name]={type:'extended',rules:terms.map((t,i)=>({seq:Number(t.term.replace(/\D/g,''))||(i+1)*10,action:t.action??'permit',...(t.proto?{proto:t.proto as 'tcp'}:{}),src:t.src?(t.src.mask==='255.255.255.255'?`host ${t.src.ip}`:netOf(t.src.ip,t.src.mask)):'any',...(t.src&&t.src.mask!=='255.255.255.255'?{srcWild:wild(t.src.mask)}:{}),dst:t.dst?(t.dst.mask==='255.255.255.255'?`host ${t.dst.ip}`:netOf(t.dst.ip,t.dst.mask)):'any',...(t.dst&&t.dst.mask!=='255.255.255.255'?{dstWild:wild(t.dst.mask)}:{}),...(t.dport!==undefined?{dport:t.dport}:{})}))};}
+ const ad=(c?:{ip:string;mask:string})=>!c?{a:'any'}:c.mask==='255.255.255.255'?{a:`host ${c.ip}`}:{a:netOf(c.ip,c.mask),w:wild(c.mask)};
+ /* one rule per source × destination address of a term, numbered from the term's place (seq, seq+1 …) so evaluation keeps term order; a name that isn't t<seq> is kept for junosSet */
+ for(const [name,terms] of Object.entries(filters)){n.acls??={};n.acls[name]={type:'extended',rules:terms.flatMap((t,i)=>{const base=Number(t.term.replace(/\D/g,''))||(i+1)*10;return (t.src?.length?t.src:[undefined]).flatMap(sc=>(t.dst?.length?t.dst:[undefined]).map(dc=>({sc,dc}))).map(({sc,dc},j)=>{const sa=ad(sc),da=ad(dc),seq=base+j;
+  return {seq,action:t.action??'permit',...(t.proto?{proto:t.proto as 'tcp'}:{}),src:sa.a,...(sa.w?{srcWild:sa.w}:{}),dst:da.a,...(da.w?{dstWild:da.w}:{}),...(t.dport!==undefined?{dport:t.dport}:{}),...(t.term!==`t${seq}`?{term:t.term}:{})};});})};}
+ if(loFilter){if(!filters[loFilter])return {ok:false,err:`[edit interfaces lo0 unit 0 family inet]\n  'filter'\n    Referenced filter '${loFilter}' is not defined\nerror: configuration check-out failed`};n.mgmtAcl=loFilter;}
  n.helpers={};for(const g of Object.values(relayGroups)){const hs=relayServers[g.sg??'']??[];for(const v of g.ifs){const sv=n.svis![v]??={};sv.helper=hs;n.helpers[`Vlan${v}`]=hs;}}
  n.dhcpPools=Object.entries(pools).filter(([,p])=>p.net&&p.mask).map(([nm,p])=>{const hosts=2**(32-mask2len(p.mask!));const ex:string[]=[];const lo=p.lo?ip2n(p.lo):0,hi=p.hi?ip2n(p.hi):Infinity;for(let x=ip2n(p.net!)+1;x<ip2n(p.net!)+hosts-1&&ex.length<4096;x++)if(x<lo||x>hi)ex.push([24,16,8,0].map(sh=>Math.floor(x/2**sh)%256).join('.'));return {name:nm,network:p.net!,mask:p.mask!,...(p.gw?{gateway:p.gw}:{}),...(p.dns?{dns:p.dns}:{}),...(ex.length?{excluded:ex}:{})};});
  if(!n.dhcpPools.length)delete n.dhcpPools;
@@ -240,13 +248,13 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
 const bad=(l:string,tok:string)=>`syntax error: ${tok}\n  ${l}\nerror: configuration check-out failed`;
 
 /** Hierarchical `show configuration` rendering of set statements. */
-const LEAF2=new Set(['address','host-name','vlan-id','members','next-hop','interface-mode','description','router-id','l3-interface','bridge-priority','encrypted-password']);
-const PAIR=new Set(['unit','family','area','interface','route','community','host','user','server','class']);
-const stmtSplit=(l:string)=>{const t0=l.split(/\s+/).slice(1);const k=t0.length>=2&&LEAF2.has(t0[t0.length-2])?2:1;const raw=t0.slice(0,t0.length-k),path:string[]=[];for(let i=0;i<raw.length;i++){if(PAIR.has(raw[i])&&i+1<raw.length&&!(raw[i]==='interface'&&raw[i-1]==='protocols')){path.push(`${raw[i]} ${raw[i+1]}`);i++;}else path.push(raw[i]);}return {path,leaf:t0.slice(t0.length-k).join(' ')};};
+const LEAF2=new Set(['address','host-name','vlan-id','members','next-hop','interface-mode','description','router-id','l3-interface','bridge-priority','encrypted-password','protocol','destination-port','then','input','output']); /* Junos prints `protocol tcp;`, `then accept;`, `filter { input X; }` on one line */
+const PAIR=new Set(['unit','family','area','interface','route','community','host','user','server','class','term']);
+const stmtSplit=(l:string)=>{const t0=l.split(/\s+/).slice(1);const k=t0.length>=2&&LEAF2.has(t0[t0.length-2])?2:1;const raw=t0.slice(0,t0.length-k),path:string[]=[];for(let i=0;i<raw.length;i++){if((PAIR.has(raw[i])||raw[i]==='filter'&&raw[0]==='firewall' /* `filter NAME {` under firewall; under an interface `filter {` holds input/output */)&&i+1<raw.length&&!(raw[i]==='interface'&&raw[i-1]==='protocols')){path.push(`${raw[i]} ${raw[i+1]}`);i++;}else path.push(raw[i]);}return {path,leaf:t0.slice(t0.length-k).join(' ')};};
 export function renderTree(lines:string[]):string{
  type T={kids:Map<string,T>;leaves:string[]};const root:T={kids:new Map(),leaves:[]};
  for(const l of lines){const {path,leaf}=stmtSplit(l);let n=root;for(const p of path){let k=n.kids.get(p);if(!k){k={kids:new Map(),leaves:[]};n.kids.set(p,k);}n=k;}n.leaves.push(leaf);}
- const out:string[]=[];const walk=(n:T,ind:string)=>{for(const l of n.leaves)out.push(`${ind}${l};`);for(const [k,v] of n.kids){out.push(`${ind}${k} {`);walk(v,ind+'    ');out.push(`${ind}}`);}};
+ const out:string[]=[];const walk=(n:T,ind:string)=>{const th=n.leaves.filter(l=>/^then /.test(l));for(const l of n.leaves)if(!th.includes(l))out.push(`${ind}${l};`);for(const [k,v] of n.kids){out.push(`${ind}${k} {`);walk(v,ind+'    ');out.push(`${ind}}`);}for(const l of th)out.push(`${ind}${l};`);}; /* a term's `then` follows its `from { }` block, as Junos prints it */
  walk(root,'');return out.join('\n');
 }
 function compare(run:string[],cand:string[]):string{
@@ -381,7 +389,7 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
   for(const [re,fn] of OPS){const mm=line.match(re);if(mm){const r=fn(b,d,mm,s,rt);return typeof r==='string'?out(r):{board:b,session:s,output:'',...r};}}
   if(/^rollback\b/.test(line))return out(`${' '.repeat(pr.length+1)}^\nerror: 'rollback' is a configuration-mode command — type \`configure\` first`);
   if(/^commit\b/.test(line))return out(`${' '.repeat(pr.length+1)}^\nerror: 'commit' is a configuration-mode command — type \`configure\` first`);
-  if((mm2=line.match(/^sh(?:o(?:w)?)? conf\S* ((?:interfaces|vlans|protocols|routing-options|system|snmp)(?: \S+)*)$/))){const pre=`set ${mm2[1]}`;const sel=junosSet(d).filter(l=>l===pre||l.startsWith(pre+' ')).map(l=>'set '+l.slice(pre.length+1));return out(sel.length?renderTree(sel.filter(l=>l!=='set ')):'');}
+  if((mm2=line.match(/^sh(?:o(?:w)?)? conf\S* ((?:interfaces|vlans|protocols|routing-options|system|snmp|firewall)(?: \S+)*)$/))){const pre=`set ${mm2[1]}`;const sel=junosSet(d).filter(l=>l===pre||l.startsWith(pre+' ')).map(l=>'set '+l.slice(pre.length+1));return out(sel.length?renderTree(sel.filter(l=>l!=='set ')):'');}
   if(/^(sh|sho|show)\b/.test(line)){const tok=line.split(' ')[1]??'';return out(syntax(tok,`syntax error, expecting <command>.`));}
   return out(syntax(line.split(' ')[0],'unknown command.'));
  }
@@ -397,6 +405,11 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
   let next=cand;if(unique.test(st)){const head=st.replace(/ (\S+ ?"?[^"]*"?)$/,'');const key=st.match(unique)![0];next=cand.filter(l=>!(l.startsWith(st.split(key)[0]+key)));void head;}
   {const ad=st.match(/ family inet address (\S+)/)?.[1];if(ad&&!parseCidr(ad))return keep(cand,syntax(ad,'error: invalid prefix length / address'));}
   return keep(next.includes(st)?next:[...next,st],'\n[edit]');}
+ /* `insert <path> <kw> <A> before|after <kw> <B>`: move A's statements next to B's (a filter term's order is the order it is matched in) (2026-12-13) */
+ m=line.match(/^insert (.+) (\S+) (\S+) (before|after) (\S+) (\S+)$/);
+ if(m){const [,base,kw,a,pos,kw2,bb]=m;if(kw!==kw2)return keep(cand,syntax(kw2,'error: syntax error'));const isOf=(nm:string)=>(l:string)=>l===`set ${base} ${kw} ${nm}`||l.startsWith(`set ${base} ${kw} ${nm} `);
+  const A=cand.filter(isOf(a)),rest=cand.filter(l=>!isOf(a)(l));if(!A.length||!rest.some(isOf(bb)))return keep(cand,`error: statement not found: ${!A.length?a:bb}\n\n[edit]`);
+  const at=pos==='before'?rest.findIndex(isOf(bb)):rest.length-[...rest].reverse().findIndex(isOf(bb));return keep([...rest.slice(0,at),...A,...rest.slice(at)],'\n[edit]');}
  m=line.match(/^(delete|del) (.+)$/);
  if(m){const pfx=`set ${m[2]}`;const next=cand.filter(l=>!(l===pfx||l.startsWith(pfx+' ')));if(next.length===cand.length)return keep(cand,`warning: statement not found\n\n[edit]`);return keep(next,'\n[edit]');}
  if(/^sh(o(w)?)? \| compare$/.test(line)||/^sh(o(w)?)? \| compare rollback 0$/.test(line))return keep(cand,compare(junosSet(d),cand)+'\n\n[edit]');

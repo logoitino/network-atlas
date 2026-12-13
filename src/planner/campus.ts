@@ -376,7 +376,8 @@ export function planSmall(req:PlanRequest):Draft{
  if(phones[0])dr.probes.push({label:'PC 1 → Phone 1 across VLANs (inter-VLAN routing)',from:pc,to:{dev:phones[0]},expect:'reach'});
  if(servers[0])dr.probes.push({label:'PC 1 reaches Server 1',from:pc,to:{dev:servers[0]},expect:'reach'});
  if(pcs.length>1)dr.probes.push({label:`PC 1 reaches PC ${pcs.length} on another switch`,from:pc,to:{dev:pcs.at(-1)!},expect:'reach'});
- if(aps[0])dr.probes.push({label:'PC 1 reaches AP 1 management',from:pc,to:{dev:aps[0]},expect:'reach'});
+ /* the user VLANs are kept out of VLAN 99 (PROTECT-MGMT, 2026-12-13); UniFi below enterprise manages on VLAN 1, which stays open */
+ if(aps[0]){if(mgVlan(req)===99){dr.probes.push({label:'PC 1 → AP 1 management (PROTECT-MGMT keeps users out of VLAN 99)',from:pc,to:{dev:aps[0]},expect:'block'});if(servers[0])dr.probes.push({label:'Server reaches AP 1 management',from:servers[0],to:{dev:aps[0]},expect:'reach'});}else dr.probes.push({label:'PC 1 reaches AP 1 management',from:pc,to:{dev:aps[0]},expect:'reach'});}
  if(guests[0])dr.probes.push({label:'Guest laptop reaches the internet',from:guests[0],to:'8.8.8.8',expect:'reach'},{label:'Guest laptop → PC 1',from:guests[0],to:{dev:pc},expect:'block'});
  if(cams[0]){dr.probes.push({label:'PC 1 → camera (CAMERAS-IN isolates cameras)',from:pc,to:{dev:cams[0]},expect:'block'});if(servers[0])dr.probes.push({label:'Server/NVR reaches the camera',from:servers[0],to:{dev:cams[0]},expect:'reach'});}
  dr.probes.push({label:'Firewall reaches ACC-1 management',from:fw,to:V(mgVlan(req))!.sn.host(2),expect:'reach'});
@@ -641,7 +642,7 @@ export function planCampus(req:PlanRequest,enterprise:boolean):Draft{
  const g=b0.guests[0]??last.guests[0];
  if(g){probes.push({label:'Guest device reaches the internet',from:g,to:'8.8.8.8',expect:'reach'});if(serverBlock?.servers[0])probes.push({label:'Guest device → server',from:g,to:{dev:serverBlock.servers[0]},expect:'block'});else probes.push({label:'Guest device → PC',from:g,to:{dev:pc},expect:'block'});}
  if(b0.cams[0]){probes.push({label:'PC → camera (CAMERAS-IN isolates cameras)',from:pc,to:{dev:b0.cams[0]},expect:'block'});if(serverBlock?.servers[0])probes.push({label:'Server/NVR reaches the camera',from:serverBlock.servers[0],to:{dev:b0.cams[0]},expect:'reach'});}
- if(b0.aps[0])probes.push({label:'PC → AP management (VLAN 99)',from:pc,to:{dev:b0.aps[0]},expect:'reach'});
+ if(b0.aps[0]&&!b0.vlans.some(v=>v.id===99))probes.push({label:'PC → AP management',from:pc,to:{dev:b0.aps[0]},expect:'reach'});else if(b0.aps[0]){probes.push({label:'PC → AP management (PROTECT-MGMT keeps users out of VLAN 99)',from:pc,to:{dev:b0.aps[0]},expect:'block'});if(serverBlock?.servers[0])probes.push({label:'Server reaches AP management (VLAN 99)',from:serverBlock.servers[0],to:{dev:b0.aps[0]},expect:'reach'});}
  probes.push({label:'Gateway switch reaches access switch management',from:b0.gws[0],to:b0.vlans.some(v=>v.id===99)?b0.vlans.find(v=>v.id===99)!.sn.host(11):{dev:b0.access[0]},expect:'reach'});
  if(br.pcs[0]){probes.push({label:'Branch 1 PC reaches HQ over the WAN',from:br.pcs[0],to:serverBlock?.servers[0]?{dev:serverBlock.servers[0]}:{dev:pc},expect:'reach'},{label:'Branch 1 PC reaches the internet via HQ',from:br.pcs[0],to:'8.8.8.8',expect:'reach'});}
  // narrative

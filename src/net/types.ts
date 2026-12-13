@@ -149,8 +149,13 @@ export type NetConfig={
   ntp?:{master?:boolean;stratum?:number;servers?:string[]};
   /** AAA server (RADIUS/TACACS+) */aaa?:{enabled:boolean;radius?:boolean;tacacs?:boolean;clients:{name:string;ip:string;key:string}[];users:{name:string;password:string;privilege?:number}[]};
   /** e-mail server */email?:{smtp:boolean;pop3:boolean;domain:string;users:{name:string;password:string}[]};snmp?:{communities?:{name:string;mode:'ro'|'rw'}[];location?:string;contact?:string};syslog?:{server?:boolean;hosts?:string[];level?:number};tftp?:{enabled:boolean};ftp?:{enabled:boolean}};
- users?:{name:string;privilege:number;secret?:string}[];
+ /** FortiOS `config system admin` › `set trusthostN <ip> <mask>`: an admin with trusted hosts logs in only from them (FortiOS: an admin without any trusts every address) */
+ users?:{name:string;privilege:number;secret?:string;trusthosts?:string[]}[];
  vty?:{transport:('ssh'|'telnet')[];login:'local'|'line'|'none';acl?:string};
+ /** The ACL (in `acls`) that limits who may open a management session (SSH / telnet) on NX-OS (`line vty` › `access-class X in`), EOS (`management ssh` ›
+     `ip access-group X in`), AOS-CX (`apply access-list ip X control-plane vrf default`) and Junos (`set interfaces lo0 unit 0 family inet filter input X`,
+     evaluated for SSH / telnet only). IOS keeps `vty.acl`. (2026-12-13, docs/PLAN-open-items-12-13.md) */
+ mgmtAcl?:string;
  ssids?:{name:string;vlan:number;security:'open'|'wpa2'|'wpa3';psk?:string}[]; // AP: SSID → VLAN map (wlan NAME VLAN)
  wifi?:{ssid:string;psk?:string;ap?:string}; // wireless client: associate to an AP broadcasting this SSID (instead of a cable)
  nameServers?:string[];                   // ip name-server

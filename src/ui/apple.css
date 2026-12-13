@@ -74,7 +74,7 @@ main.studio .st-src{color:#5b6b73}
 main.builder .empty-workbench-html :is(p,.ew-fine,.ew-touch){color:#3d4f57}
 
 /* ---- calm toggle chip in View menu is a menu item; nothing else here ---- */
-@media (prefers-reduced-motion:reduce){:is(.menu-list,.context-menu,.pro-tip-pop,.explain-card,.led-tip,.cmd-palette,main.builder .learn-host-wrap,main.builder .guide2,main.builder .dock-inspector,main.builder .sel-bar,main.studio .st-body,.st-hb){animation:none!important}}
+@media (prefers-reduced-motion:reduce){:is(.menu-list,.context-menu,.pro-tip-pop,.explain-card,.led-tip,.cmd-palette,main.builder .learn-host-wrap,main.builder .guide2,main.builder .dock-inspector,main.builder .sel-bar,main.builder .check-panel.sheet,main.builder .bottom-dock,main.builder aside.mission-host,main.studio .st-body,.st-hb){animation:none!important}} /* every slide-in above, incl. the dock, the Check sheet and the Mission guide (2026-12-13) */
 /* v46 Mission Guide hosted in the one right-dock guide surface — same edge, width and material as the guide panel */
 main.builder aside.mission-host{position:absolute;right:var(--sp-2);top:var(--sp-2);bottom:var(--sp-2);width:min(400px,calc(100% - 16px));z-index:20;display:flex;flex-direction:column;min-height:0;overflow:hidden;border-radius:14px;
  background:var(--mat-bg-strong);-webkit-backdrop-filter:var(--mat-blur);backdrop-filter:var(--mat-blur);border:1px solid var(--mat-border);box-shadow:var(--mat-shadow);color:#14232b;animation:atlas-slide-r var(--dur-spring) var(--spring) backwards}

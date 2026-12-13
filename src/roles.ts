@@ -34,7 +34,7 @@ export function deviceRole(d:Device,b?:Board):Role{
   case 'patch':return 'patch';
   case 'ap':return 'ap';
   case 'phone':return 'phone';
-  case 'workstation':return /camera/.test(n)?'camera':/5680|laptop|precision/.test(m)||/laptop/.test(n)?'laptop':'pc';
+  case 'workstation':return /camera/.test(n)||/^g5-(bullet|dome)/.test(m)?'camera':/5680|laptop|precision/.test(m)||/laptop/.test(n)?'laptop':'pc';
   case 'server':return /grand-teton|gpu/.test(m)?'gpu':/bryce|grand-canyon|storage/.test(m)?'storage':'server';
   case 'switch':{
    if(/minipack|backpack|7368/.test(m)||/^fsw|fabric|spine/.test(n))return 'fabric';

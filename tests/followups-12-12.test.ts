@@ -42,9 +42,12 @@ test('cameras in the build: gateway and server VLAN only (no PC, no internet, no
 });
 
 test('management SSH (build): a PC is refused with the list named and the line that admits it; a server logs in; typing that line admits the PC',()=>{
- const names=tier('small-business','cisco'),r0=built(tier('small-business','cisco',true));let b=r0.b;const rt=r0.rt;
- const acc=b.devices.find(d=>d.id===idOf(names,'ACC-2'))!,ip=(acc.net!.svis!['99'] as Any).ip,pc=idOf(names,'PC-1'),srv=idOf(names,'SRV-1');const pcIp=rt.hostAddress(b,pc).ip!;
+ const names=tier('commercial','cisco'),r0=built(tier('commercial','cisco',true));let b=r0.b;const rt=r0.rt; /* an IOS gateway (the small-business FTD sets its VLAN 99 rule in FDM) */
+ const acc=b.devices.find(d=>d.id===idOf(names,'ACC-1-2'))!,ip=(acc.net!.svis!['99'] as Any).ip,pc=b.devices.find(d=>d.kind==='workstation'&&(rt.hostAddress(b,d.id).ip??'').includes('.10.'))!.id,srv=b.devices.find(d=>d.kind==='server'&&(rt.hostAddress(b,d.id).ip??'').includes('.50.'))!.id;const pcIp=rt.hostAddress(b,pc).ip!;
  assert.equal(acc.net?.vty?.acl,'MGMT-SSH');
+ /* two layers since 2026-12-13: the gateway's PROTECT-MGMT refuses the PC first (and teaches its line); then the switch's own list */
+ {const t=rt.ping(b,pc,ip,{count:1}).output.join('\n').match(/To allow this host for the lab: on ([^,]+), (.*?)\. Until then/)!;assert.ok(t,'VLAN 99 refuses the PC first');const gw=b.devices.find(d=>d.name===t[1])!;
+  let s0:Any=consoleStartCli(gw);for(const l of [...t[2].matchAll(/`([^`]+)`/g)].map(x=>x[1])){let r=runLiveCli(b,gw.id,s0,l,rt);b=r.board;s0=r.session;if(/Password:\s*$/.test(r.output)){r=runLiveCli(b,gw.id,s0,'Ch@ngeMe-Lab1',rt);b=r.board;s0=r.session;}}}
  const no=runHostSession(b,rt,pc,{},`ssh admin@${ip}`).output;assert.match(no,/Connection refused \(access-class MGMT-SSH on the VTY lines\)/);assert.match(no,new RegExp(`permit host ${pcIp.replace(/\./g,'\\.')}`));assert.match(no,/console/);
  assert.match(runHostSession(b,rt,srv,{},`ssh admin@${ip}`).output,/password/i,'a server (allowed network) gets the login prompt');
  let s:Any=consoleStartCli(acc);for(const l of ['enable','Ch@ngeMe-Lab1','configure terminal','ip access-list standard MGMT-SSH',` permit host ${pcIp}`,'end']){const r=runLiveCli(b,acc.id,s,l,rt);b=r.board;s=r.session;}
@@ -55,7 +58,7 @@ test('management SSH (planner): IOS devices carry MGMT-SSH on the VTY lines, the
  for(const t of ['small-business','commercial','enterprise']){const p=planNetwork({...defaultRequest(t as never),vendor:'cisco'} as never) as Any;
   const ios=p.board.devices.filter((d:Device)=>d.kind==='switch'&&d.net?.vty&&/^(c9|c3|c2)/.test(d.modelKey??''));assert.ok(ios.length&&ios.every((d:Device)=>d.net?.vty?.acl==='MGMT-SSH'),`${t}: IOS switches restricted`);
   const acl=ios[0].net.acls['MGMT-SSH'];assert.ok(acl.rules.length>=1&&acl.rules.every((r:Any)=>r.action==='permit'),`${t}: permits only`);
-  assert.match(JSON.stringify(p.config),/access-class MGMT-SSH in/);assert.match(JSON.stringify(p.config),/permit host <its address>/);}
+  assert.match(JSON.stringify(p.config),/access-class MGMT-SSH in/);assert.match(JSON.stringify(p.config),/admit its address: a refused SSH shows the line on that device's OS/);} /* every OS since 2026-12-13: the note names each OS's command */
  const u=planNetwork({...defaultRequest('small-business'),vendor:'unifi'} as never) as Any;assert.doesNotMatch(JSON.stringify(u.config),/MGMT-SSH/);
 });
 
@@ -103,11 +106,14 @@ test('checker round 1: only a fibre run that reaches a carrier is a colo cross-c
 });
 
 test('checker round 1: a planned board can be logged into from an allowed network, and from a PC once `permit host` is added (RSA key set); telnet gets no permit-host advice',()=>{
- const rt=createNetRuntime();let b=tier('small-business','cisco');for(const d of b.devices)if(d.net?.host?.mode==='dhcp')b=rt.dhcpRenew(b,d.id).board;
- const acc=b.devices.find(d=>d.name==='ACC-2')!,ip=(acc.net!.svis!['99'] as Any).ip,pc=b.devices.find(d=>d.name==='PC-1')!.id,srv=b.devices.find(d=>d.name==='SRV-1')!.id,pcIp=rt.hostAddress(b,pc).ip!;
+ const rt=createNetRuntime();let b=tier('commercial','cisco');for(const d of b.devices)if(d.net?.host?.mode==='dhcp')b=rt.dhcpRenew(b,d.id).board; /* IOS gateways (the small-business FTD sets its VLAN 99 rule in FDM) */
+ const typeOn=(d:Device,lines:string[])=>{let s:Any=consoleStartCli(d);for(const l of lines){let r=runLiveCli(b,d.id,s,l,rt);b=r.board;s=r.session;if(/Password:\s*$/.test(r.output)){r=runLiveCli(b,d.id,s,'Enable-2026!',rt);b=r.board;s=r.session;}}};
+ const acc=b.devices.find(d=>d.name==='ACC-1-2')!,ip=(acc.net!.svis!['99'] as Any).ip,pc=b.devices.find(d=>d.kind==='workstation'&&(rt.hostAddress(b,d.id).ip??'').includes('.10.'))!.id,srv=b.devices.find(d=>d.kind==='server'&&(rt.hostAddress(b,d.id).ip??'').includes('.50.'))!.id,pcIp=rt.hostAddress(b,pc).ip!;
  assert.match(runHostSession(b,rt,srv,{},`ssh admin@${ip}`).output,/password/i,'server (allowed) reaches the password prompt');
+ /* two layers since 2026-12-13: the gateway's PROTECT-MGMT first (a refused ping teaches its line), then the switch's own list */
+ {const t=rt.ping(b,pc,ip,{count:1}).output.join('\n').match(/To allow this host for the lab: on ([^,]+), (.*?)\. Until then/)!;assert.ok(t,'PROTECT-MGMT refuses the PC first');typeOn(b.devices.find(d=>d.name===t[1])!,[...t[2].matchAll(/`([^`]+)`/g)].map(x=>x[1]));}
  const no=runHostSession(b,rt,pc,{},`ssh admin@${ip}`).output;assert.match(no,/permit host/);
- let s:Any=consoleStartCli(acc);for(const l of ['enable','Enable-2026!','configure terminal','ip access-list standard MGMT-SSH',` permit host ${pcIp}`,'end']){const r=runLiveCli(b,acc.id,s,l,rt);b=r.board;s=r.session;}
+ assert.doesNotMatch(runHostSession(b,rt,pc,{},`telnet ${ip}`).output,/permit host/,'telnet: no permit-host advice');
+ typeOn(b.devices.find(d=>d.id===acc.id)!,['enable','configure terminal','ip access-list standard MGMT-SSH',` permit host ${pcIp}`,'end']);
  assert.match(runHostSession(b,rt,pc,{},`ssh admin@${ip}`).output,/password/i,'PC after permit host');
- assert.doesNotMatch(runHostSession(tier('small-business','cisco'),rt,pc,{},`telnet ${ip}`).output,/permit host/,'telnet: no permit-host advice');
 });

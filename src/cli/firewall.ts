@@ -8,7 +8,7 @@ import {SIGNATURES} from '../net/ips.ts';
 import type {IpsecTunnel,HaCfg} from '../net/types.ts';
 import * as V from './vpnshow.ts';
 import {ports,type Board,type Device} from '../board.ts';
-import type {NetRuntime,AclRule} from '../net/types.ts';
+import type {NetRuntime,AclRule,Acl} from '../net/types.ts';
 import {evalAcl,bgpNeighbors} from '../net/features.ts';
 import {resolveIf,cliName,extOf,cloneNet,patchDevice,isIp,isMask,netOf,mask2len,len2mask,parseCidr,maskToWild,ip2n,n2ip,hostLabel,serialOf,uptimeOf,pidOf,hopsFrom,linkUp,type NetExt} from './common.ts';
 import {portStat,fmtMac,macFor} from '../portTelemetry.ts';
@@ -110,7 +110,7 @@ const FOS:Record<string,{keys:string[];table:boolean;subs?:Record<string,string[
  'firewall ldb-monitor':{table:true,keys:['type','port','http-get','http-match','interval','timeout','retry']},
  'ips sensor':{table:true,keys:['comment','block-malicious-url'],subs:{entries:['rule','status','action','severity']}},
  'system dhcp server':{table:true,keys:['default-gateway','netmask','interface','dns-service','dns-server1','dns-server2','lease-time','status','domain'],subs:{'ip-range':['start-ip','end-ip']}},
- 'system admin':{table:true,keys:['password','accprofile','trusthost1','vdom']},
+ 'system admin':{table:true,keys:['password','accprofile',...Array.from({length:10},(_,i)=>`trusthost${i+1}`),'vdom']}, /* FortiOS has trusthost1 … trusthost10 per admin */
  'system ntp':{table:false,keys:['ntpsync','type','syncinterval','server-mode'],subs:{ntpserver:['server']}},
  'log syslogd setting':{table:false,keys:['status','server','mode','port','facility']},
  'system snmp community':{table:true,keys:['name','status','query-v2c-status'],subs:{hosts:['ip']}},
@@ -158,23 +158,37 @@ function decompileFos(d:Device):FosNode{const n=extOf(d);const root=nodeNew();co
   root.sections['router bgp']={settings:{},edits:{'':{settings:{as:[String(bg.asn)],...(bg.routerId?{'router-id':[bg.routerId]}:{})},sections:{neighbor:tbl(bg.neighbors.map(x=>[x.ip,{'remote-as':[String(x.remoteAs)]}])),network:tbl((bg.networks??[]).map((x,i)=>[String(i+1),{prefix:[x.prefix,x.mask]}]))}}},order:[]};}
  (n.dhcpPools??[]).forEach((p,i)=>{const k=Object.entries(names).find(([key])=>{const x=ifNets(n).find(y=>y.key===key);return x&&netOf(x.ip,p.mask)===p.network;})?.[0];if(!k)return;const ex=new Set(p.excluded??[]);const hosts=2**(32-mask2len(p.mask));let a='',z='';for(let x=ip2n(p.network)+1;x<ip2n(p.network)+hosts-1;x++)if(!ex.has(n2ip(x))){if(!a)a=n2ip(x);z=n2ip(x);}
   set('system dhcp server',String(i+1),{...(p.dns?{'dns-server1':[p.dns]}:{}),...(p.gateway?{'default-gateway':[p.gateway]}:{}),netmask:[p.mask],interface:[names[k]]},{'ip-range':{settings:{},edits:{'1':{settings:{'start-ip':[a],'end-ip':[z]},sections:{}}},order:['1']}});});
- for(const u of n.users??[])set('system admin',u.name,{accprofile:[u.privilege===15?'super_admin':'prof_admin'],...(u.secret?{password:[u.secret]}:{})});
+ for(const u of n.users??[])set('system admin',u.name,{accprofile:[u.privilege===15?'super_admin':'prof_admin'],...(u.secret?{password:[u.secret]}:{}),...Object.fromEntries((u.trusthosts??[]).slice(0,10).map((h,i)=>[`trusthost${i+1}`,h.split(/\s+/)]))}); /* trusted hosts given outside the CLI (planner / build) print as set trusthostN, so the next edit keeps them */
  const inside=Object.keys(names).filter(k=>k!==outside);let id=1;
  // interface ACLs (e.g. guest / camera isolation on VLAN sub-interfaces) become ordered policies from that interface
  const addrName=(a?:string,w?:string)=>{if(!a||a==='any')return 'all';const ip=a.replace(/^host /,''),len=a.startsWith('host ')?32:mask2len(maskToWild(w&&isIp(w)?w:'0.0.0.0'));const nm=`net-${ip}-${len}`;if(!sec('firewall address').edits[nm])set('firewall address',nm,{subnet:[ip,len2mask(len)]});return nm;};
  const svcOf2=(r:AclRule)=>!r.proto||r.proto==='ip'?'ALL':r.proto==='icmp'?'ALL_ICMP':r.dport===80?'HTTP':r.dport===443?'HTTPS':r.dport===22?'SSH':r.dport===53?'DNS':r.dport!==undefined?`${r.proto}/${r.dport}`:'ALL';
- for(const k of Object.keys(names)){const [p,sb]=k.split('.');const c=n.ifaces?.[p];const x=(sb?c?.sub?.[sb]:c) as {aclIn?:string}|undefined;const acl=x?.aclIn?n.acls?.[x.aclIn]:undefined;if(!acl)continue;
+ const pmUser=(k:string)=>{const [p,sb]=k.split('.');const c=n.ifaces?.[p];return ((sb?c?.sub?.[sb]:c) as {aclIn?:string}|undefined)?.aclIn==='PROTECT-MGMT';}; /* expressed below as `users-internal` */
+ for(const k of Object.keys(names)){const [p,sb]=k.split('.');const c=n.ifaces?.[p];const x=(sb?c?.sub?.[sb]:c) as {aclIn?:string}|undefined;const acl=x?.aclIn?n.acls?.[x.aclIn]:undefined;if(!acl||pmUser(k))continue;
   const dsts=[...(outside&&names[outside]&&k!==outside?[names[outside]]:[]),...Object.keys(names).filter(o=>o!==k&&o!==outside).map(o=>names[o])];
   for(const r of [...acl.rules].sort((a,z)=>a.seq-z.seq))set('firewall policy',String(id++),{name:[`${x!.aclIn}-${r.seq}`],srcintf:[names[k]],dstintf:dsts,srcaddr:[addrName(r.src,r.srcWild)],dstaddr:[acl.type==='standard'?'all':addrName(r.dst,r.dstWild)],action:[r.action==='permit'?'accept':'deny'],schedule:['always'],service:[svcOf2(r)],...(r.action==='permit'&&n.nat?.overload&&outside&&k!==outside?{nat:['enable']}:{})});
   set('firewall policy',String(id++),{name:[`${x!.aclIn}-implicit-deny`],srcintf:[names[k]],dstintf:dsts,srcaddr:['all'],dstaddr:['all'],action:['deny'],schedule:['always'],service:['ALL']});}
  if(outside&&names[outside]&&inside.length)set('firewall policy',String(id++),{name:['LAN-to-WAN'],srcintf:inside.map(k=>names[k]),dstintf:[names[outside]],srcaddr:['all'],dstaddr:['all'],action:['accept'],schedule:['always'],service:['ALL'],...(n.nat?.overload?{nat:['enable']}:{})});
  // a stateless interface ACL also blocks the replies of traffic sent *to* that interface's network: deny those flows explicitly
- for(const X of Object.keys(names)){const [p,sb]=X.split('.');const c=n.ifaces?.[p];const xa=(sb?c?.sub?.[sb]:c) as {aclIn?:string;ip?:string;mask?:string}|undefined;const acl=xa?.aclIn?n.acls?.[xa.aclIn]:undefined;if(!acl||!xa?.ip||!xa.mask)continue;
+ for(const X of Object.keys(names)){const [p,sb]=X.split('.');const c=n.ifaces?.[p];const xa=(sb?c?.sub?.[sb]:c) as {aclIn?:string;ip?:string;mask?:string}|undefined;const acl=xa?.aclIn?n.acls?.[xa.aclIn]:undefined;if(!acl||!xa?.ip||!xa.mask||xa.aclIn==='PROTECT-MGMT')continue;
   for(const Y of Object.keys(names)){if(Y===X||Y===outside)continue;const [py,sy]=Y.split('.');const cy=n.ifaces?.[py];const ya=(sy?cy?.sub?.[sy]:cy) as {ip?:string;mask?:string}|undefined;if(!ya?.ip||!ya.mask)continue;
    const r=evalAcl(acl,{src:n2ip(ip2n(netOf(xa.ip,xa.mask))+5),dst:n2ip(ip2n(netOf(ya.ip,ya.mask))+5),proto:'icmp'});if(!r.permit)set('firewall policy',String(id++),{name:[`${xa.aclIn}-return-${names[Y]}`],srcintf:[names[Y]],dstintf:[names[X]],srcaddr:['all'],dstaddr:['all'],action:['deny'],schedule:['always'],service:['ALL']});}}
- if(inside.length>1)set('firewall policy',String(id++),{name:['internal'],srcintf:inside.map(k=>names[k]),dstintf:inside.map(k=>names[k]),srcaddr:['all'],dstaddr:['all'],action:['accept'],schedule:['always'],service:['ALL']});
+ /* PROTECT-MGMT (the build's / planner's list inbound on the user VLANs: deny the management networks, permit the rest; Ian, 2026-12-13): the user
+    interfaces reach every inside interface but the management VLANs, the others keep `internal`. No explicit deny, so a policy that admits one more
+    host can simply be added (src/net/mgmtAccess.ts vlanTeach) */
+ {const pm=n.acls?.['PROTECT-MGMT'];const users=inside.filter(k=>pmUser(k));const ipm=(k:string)=>{const [p,sb]=k.split('.');const c=n.ifaces?.[p];return (sb?c?.sub?.[sb]:c) as {ip?:string;mask?:string}|undefined;};
+  const prot=pm?inside.filter(k=>{const x=ipm(k);const ip=x?.ip,m=x?.mask;return !!ip&&!!m&&pm.rules.some(r=>r.action==='deny'&&!!r.dst&&r.dst!=='any'&&netOf(ip,m)===r.dst);}):[];
+  if(inside.length>1)set('firewall policy',String(id++),{name:['internal'],srcintf:inside.filter(k=>!users.includes(k)).map(k=>names[k]),dstintf:inside.map(k=>names[k]),srcaddr:['all'],dstaddr:['all'],action:['accept'],schedule:['always'],service:['ALL']});
+  const to=inside.filter(k=>!prot.includes(k));if(users.length&&inside.length>1&&to.length)set('firewall policy',String(id++),{name:['users-internal'],srcintf:users.map(k=>names[k]),dstintf:to.map(k=>names[k]),srcaddr:['all'],dstaddr:['all'],action:['accept'],schedule:['always'],service:['ALL']});}
  return root;}
 export const fortiosConfig=(d:Device)=>renderFos(fosRoot(d),'',FOS);
+/** FortiOS lines that let one host reach the management VLAN through this FortiGate: an address object and an accept policy from the host's VLAN
+    interface (the next free policy id); VLAN 99 has no inter-VLAN policy, so the implicit deny is what it passes (src/net/mgmtAccess.ts vlanTeach) */
+export function fosAdmitLines(d:Device,src:string,dst:string):string[]{const root=fosRoot(d);const ifs=root.sections['system interface']?.edits??{};
+ const inNet=(ip:string,e?:{settings:Record<string,string[]>})=>{const [a,m]=e?.settings.ip??[];return !!a&&!!m&&netOf(a,m)===netOf(ip,m);};
+ const sIf=Object.keys(ifs).find(k=>inNet(src,ifs[k]))??'lan',dIf=Object.keys(ifs).find(k=>inNet(dst,ifs[k]))??'vlan99';
+ const next=Math.max(0,...Object.keys(root.sections['firewall policy']?.edits??{}).map(Number).filter(Number.isFinite))+1;const a=`admit-${src}`;
+ return ['config firewall address',`edit "${a}"`,`set subnet ${src} 255.255.255.255`,'next','end','config firewall policy',`edit ${next}`,`set name "${a}-to-mgmt"`,`set srcintf "${sIf}"`,`set dstintf "${dIf}"`,`set srcaddr "${a}"`,'set dstaddr "all"','set action accept','set schedule "always"','set service "ALL"','next','end'];}
 const tok=(line:string)=>[...line.matchAll(/"([^"]*)"|(\S+)/g)].map(m=>m[1]??m[2]);
 export const fosPrompt=(d:Device,s:CliSession)=>{const st=s.fos??[];const last=st[st.length-1];const tag=!last?'':last.edit?last.edit:last.sec.split(' ').at(-1)!;return `${hostLabel(d)}${tag?` (${tag})`:''} #`;};
 function fosCtx(root:FosNode,path:{sec:string;edit?:string}[]):{node:FosNode;sec?:FosSection;secName?:string}{let node=root;let sec:FosSection|undefined,secName:string|undefined;
@@ -271,7 +285,7 @@ name: ${f.name??'vip'}   extip: ${f.outside&&isIp(f.outside)?f.outside:'0.0.0.0'
   if(path.length===2&&path[1].edit!==undefined&&top?.subs2?.[path[1].sec]?.[sub]){s.fos=[...path,{sec:sub}];fosCtx(root,s.fos);return out('');} /* e.g. health-check "HQ" → config sla */
   if(!top?.subs?.[sub]||path.length>1||path[0].edit===undefined)return err(t[1]);s.fos=[...path,{sec:sub}];fosCtx(root,s.fos);return out('');}
  if(t[0]==='set'||t[0]==='unset'){const k=t[1];if(!k||!keys.includes(k))return err(k??'set');const target=path[path.length-1].edit===undefined&&ctx.sec?ctx.sec.settings:ctx.node.settings;
-  if(t[0]==='unset'){delete target[k];return out('');}
+  if(t[0]==='unset'){delete target[k];return out('',patchDevice(b,d.id,{net:{...cloneNet(d),fos:root} as NetExt}));} /* keep the tree like set does: end/next rebuild from the device, so an unset that only touched the local copy was lost */
   const v=t.slice(2);if(!v.length)return err(k);
   const bad=validateFos(d,path,k,v,root);if(bad)return out(bad);
   target[k]=v;return out('',patchDevice(b,d.id,{net:{...cloneNet(d),fos:root} as NetExt}));}
@@ -321,6 +335,7 @@ function validateFos(d:Device,path:{sec:string;edit?:string}[],k:string,v:string
  if((k==='router-id'||(k==='area'&&top==='router ospf'))&&!isIp(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(k==='prefix'&&!ipMask(v))return `invalid ip address ${v.join(' ')}\nvalue parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(k==='vlan'&&top==='switch lldp-profile'&&!(+v[0]>=1&&+v[0]<=4094))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
+ if(top==='system admin'&&/^trusthost\d+$/.test(k)&&!(v.length===2?isIp(v[0])&&isMask(v[1]):v.length===1&&parseCidr(v[0])))return `invalid ip address ${v.join(' ')}\nvalue parse error before '${v[0]}'\nCommand fail. Return code -651`; /* <ip> <mask> or <ip>/<len>; a bare address or a non-contiguous mask is refused, as on FortiOS */
  if(top==='switch stp instance'&&k==='priority'&&!(/^\d+$/.test(v[0])&&+v[0]<=61440&&+v[0]%4096===0))return bad651(v[0]); /* 0-61440 in steps of 4096, as on the switch */
  if(top==='switch stp instance'&&path[0].edit&&!/^(\d|1[0-5])$/.test(path[0].edit))return `entry not found in datasource\nCommand fail. Return code -3`;
  if(k==='mode'&&top==='switch trunk'&&!['static','lacp-active','lacp-passive','fortinet-trunk'].includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
@@ -391,7 +406,9 @@ export function compileFortios(d:Device,root:FosNode):NetExt&{fosHostname?:strin
   const ranges=Object.values(e.sections['ip-range']?.edits??{}).map(r=>[ip2n(r.settings['start-ip']?.[0]??'0.0.0.0'),ip2n(r.settings['end-ip']?.[0]??'0.0.0.0')]);const hosts=2**(32-mask2len(mask));const excl:string[]=[];
   for(let x=ip2n(net)+1;x<ip2n(net)+hosts-1&&excl.length<4096;x++)if(ranges.length&&!ranges.some(([a,z])=>x>=a&&x<=z))excl.push(n2ip(x));
   return [{name:`FGT-DHCP-${id}`,network:net,mask,...(st['default-gateway']?{gateway:st['default-gateway'][0]}:{}),...(st['dns-server1']?{dns:st['dns-server1'][0]}:{}),...(excl.length?{excluded:excl}:{})}];});
- n.users=Object.entries(S('system admin')?.edits??{}).map(([u,e])=>({name:u,privilege:(e.settings.accprofile?.[0]??'super_admin')==='super_admin'?15:1,secret:e.settings.password?.[0]}));
+ /* trusthost1 … trusthost10 → trusthosts ("<ip> <mask>", by N); 0.0.0.0 0.0.0.0 is FortiOS's unset value, and an admin with none trusts every address, so the field is left out */
+ const trusted=(e:FosNode)=>Array.from({length:10},(_,i)=>e.settings[`trusthost${i+1}`]).flatMap(v=>{const x=!v?undefined:v.length>=2?{ip:v[0],mask:v[1]}:parseCidr(v[0]);return x&&x.mask!=='0.0.0.0'?[`${x.ip} ${x.mask}`]:[];});
+ n.users=Object.entries(S('system admin')?.edits??{}).map(([u,e])=>{const th=trusted(e);return {name:u,privilege:(e.settings.accprofile?.[0]??'super_admin')==='super_admin'?15:1,secret:e.settings.password?.[0],...(th.length?{trusthosts:th}:{})};});
  n.services??={};const sv=n.services;const anyAccess=(x:string)=>Object.values(mgmt).some(a=>a.includes(x));
  sv.ssh={enabled:anyAccess('ssh'),version:2};sv.http={enabled:anyAccess('http')||anyAccess('https'),https:anyAccess('https')};
  const ntpS=Object.values(S('system ntp')?.edits['']?.sections.ntpserver?.edits??{}).map(e=>e.settings.server?.[0]).filter((x):x is string=>!!x);if(ntpS.length||S('system ntp'))sv.ntp={...sv.ntp,servers:ntpS};
@@ -500,10 +517,22 @@ function decompilePanos(d:Device):string[]{const n=extOf(d);if(!n.ifaces&&!n.rou
  (n.routes??[]).forEach((r,i)=>L.push(`set network virtual-router default routing-table ip static-route r${i+1} destination ${r.prefix}/${mask2len(r.mask)}`,`set network virtual-router default routing-table ip static-route r${i+1} nexthop ip-address ${r.nextHop}`));
  const zs=[...new Set(Object.values(zone))];const ins=zs.filter(z=>z!=='untrust');
  if(zs.includes('untrust')&&ins.length)L.push(`set rulebase security rules inside-out from [ ${ins.join(' ')} ] to untrust source any destination any application any service application-default action allow`);
- if(ins.length>1)L.push(`set rulebase security rules internal from [ ${ins.join(' ')} ] to [ ${ins.join(' ')} ] source any destination any application any service application-default action allow`);
+ /* PROTECT-MGMT on a user VLAN (deny the management networks, permit the rest; Ian, 2026-12-13): user zones reach every inside zone but the management
+    VLANs, the others keep `internal`; interzone traffic is denied by default, so a rule admitting one more host can simply be added */
+ const pm=n.acls?.['PROTECT-MGMT'];const userZ=new Set<string>(),protZ=new Set<string>();for(const [p,c] of Object.entries(n.ifaces??{})){if(!ports(d).includes(p))continue;for(const [vid,sb] of Object.entries(c.sub??{})){if(!sb.ip)continue;
+  if((sb as {aclIn?:string}).aclIn==='PROTECT-MGMT')userZ.add(`vlan${vid}`);if(pm?.rules.some(r=>r.action==='deny'&&r.dst&&r.dst!=='any'&&netOf(sb.ip!,sb.mask)===r.dst))protZ.add(`vlan${vid}`);}}
+ const grp=(zs:string[])=>zs.length===1?zs[0]:`[ ${zs.join(' ')} ]`;
+ if(ins.length>1)L.push(`set rulebase security rules internal from ${grp(ins.filter(z=>!userZ.has(z)))} to [ ${ins.join(' ')} ] source any destination any application any service application-default action allow`);
+ if(userZ.size&&ins.length>1&&ins.some(z=>!protZ.has(z)))L.push(`set rulebase security rules users-internal from ${grp([...userZ])} to [ ${ins.filter(z=>!protZ.has(z)).join(' ')} ] source any destination any application any service application-default action allow`);
  if(n.nat?.overload&&outside)L.push(`set rulebase nat rules outbound from [ ${ins.join(' ')} ] to untrust source any destination any service any source-translation dynamic-ip-and-port interface-address interface ${cliName(d,outside)}`);
  return L;}
 export const panosConfig=(d:Device)=>panosTree(panosCommitted(d));
+/** PAN-OS lines that let one host reach the management VLAN: an address object and an allow rule from the host's zone to the VLAN 99 zone, with the
+    zone names this firewall really has (`trust` / `mgmt` as the build types them, `vlanN` when the config came from elsewhere) */
+export function panosAdmitLines(d:Device,src:string,dst:string):string[]{const L=panosCommitted(d);const ipOf=new Map<string,string>(),zoneOf=new Map<string,string>();
+ for(const l of L){const m=l.match(/^set network interface ethernet \S+ layer3 (?:units (\S+) (?:tag \d+ )?)?ip (\S+)$/);if(m)ipOf.set(m[1]??l.split(' ')[4],m[2]);const z=l.match(/^set zone (\S+) network layer3 (\S+)$/);if(z)zoneOf.set(z[2],z[1]);}
+ const zoneFor=(ip:string)=>{for(const [ifn,cidr] of ipOf){const [a,len]=cidr.split('/');const m=len2mask(Number(len));if(netOf(a,m)===netOf(ip,m))return zoneOf.get(ifn);}return undefined;};
+ const a=`admit-${src.replace(/\./g,'-')}`;return ['configure',`set address ${a} ip-netmask ${src}/32`,`set rulebase security rules ${a}-to-mgmt from ${zoneFor(src)??'trust'} to ${zoneFor(dst)??'mgmt'} source ${a} destination any application any service any action allow`,'commit'];}
 export function runPanos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
  const line=raw.trim().replace(/\s+/g,' ');const s:CliSession={...session,history:line?[...(session.history??[]),line].slice(-50):session.history};
  const out=(output:string,board=b,extra:Partial<CliResult>={}):CliResult=>({board,session:s,output,...extra});

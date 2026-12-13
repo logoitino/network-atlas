@@ -233,11 +233,12 @@ export function planDualIspCampus(req:PlanRequest):Draft{
   `${FHRP} here tracks only the gateway itself. Tracking the uplink (so a switch that loses its path north hands the gateway over) is one line per SVI and a worthwhile exercise.`,
   'Each router prefers its own provider; losing that circuit moves traffic to the second one and the translation address moves with it.',
   `D-SW1 is the spanning-tree root for every VLAN and D-SW2 the backup, which puts the forwarding path and the shared gateway on the same switch: if they disagreed, traffic would cross the ${BUNDLE} to reach its own gateway.`,
-  'VLAN 99 is the switches\' own network: each access switch has an address on it and a default gateway, so you can SSH to them from anywhere in the campus. Every device takes the enable secret Enable-2026! and the local admin account admin / Admin-2026!.');
+  'VLAN 99 is the switches\' own network: each access switch has an address on it and a default gateway. PROTECT-MGMT on the distribution pair keeps every other VLAN (the server shares VLAN 40 with PC4) out of it, and MGMT-SSH lets only VLAN 99 log in, so manage the switches from D-SW1 / D-SW2 or the console. To practise from a PC, admit its address in both lists: a refused ping or SSH shows the line. Every device takes the enable secret Enable-2026! and the local admin account admin / Admin-2026!.');
  dr.scale={maxUsers:200,uplinkGbps:1,oversubscription:'1 Gb/s access uplinks; two per switch, one forwarding'};
  dr.probes.push(
   {label:'PC1 reaches the internet through the campus (NAT)',from:pc1,to:'8.8.8.8',expect:'reach'},
-  {label:'PC1 reaches A-SW1 on the management VLAN',from:pc1,to:MGMT.host(11),expect:'reach'},
+  {label:'PC1 → A-SW1 management (PROTECT-MGMT keeps users out of VLAN 99)',from:pc1,to:MGMT.host(11),expect:'block'},
+  {label:'D-SW1 reaches A-SW1 on the management VLAN',from:d1,to:MGMT.host(11),expect:'reach'},
   {label:'PC2 reaches the server in VLAN 40',from:pc2,to:{dev:srv},expect:'reach'},
   {label:'PC3 reaches PC1 across VLANs',from:pc3,to:{dev:pc1},expect:'reach'},
   {label:'PC4 reaches the internet',from:pc4,to:'8.8.8.8',expect:'reach'},

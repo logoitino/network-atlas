@@ -420,11 +420,11 @@ test('N1 (EOS): the Arista dual-ISP distribution pair runs rapid-pvst, so the ta
  // swapping the taught priorities moves the root: they are what elects it, not MAC order
  const sw={...b,devices:b.devices.map(d=>/^D-SW[12]$/.test(d.name)?{...d,net:{...d.net,stpVlan:Object.fromEntries(Object.keys(d.net!.stpVlan!).map(v=>[v,d.name==='D-SW1'?28672:24576]))}}:d)};
  for(const v of [10,20,30,40,99])assert.equal(roots(sw)[v],id(b,'D-SW2'),`swapped priorities: D-SW2 roots VLAN ${v}`);
- const cfg=runningConfig(d1);assert.match(cfg,/^spanning-tree mode rapid-pvst$/m);assert.match(cfg,/^spanning-tree vlan-id 10 priority 24576$/m);
+ const cfg=runningConfig(d1);assert.match(cfg,/^spanning-tree mode rapid-pvst$/m);assert.match(cfg,/^spanning-tree vlan-id (?:[\d,-]+,)?10(?:,[\d,-]+)? priority 24576$/m); /* EOS prints one compressed list per priority (2026-12-13) */
  const L=K.newLab();L.b=b;assert.match(K.cli(L,d1.id,['show spanning-tree vlan 10']),/Bridge ID\s+Priority\s+24586\s+\(priority 24576 sys-id-ext 10\)/,'show spanning-tree prints the taught priority');
  // the how-to and the Mission guide type the mode before the per-VLAN priorities, and the board they rebuild elects the same roots
  const start=planScenario('dual-isp-campus',{vendor:'arista' as never},{unconfigured:true});
- const cl=start.buildGuide.find(s=>s.phase==='l2'&&/^D-SW1:/.test(s.title))!.cli??[];const mi=cl.indexOf('spanning-tree mode rapid-pvst'),pi=cl.findIndex(l=>/^spanning-tree vlan-id \d+ priority/.test(l));
+ const cl=start.buildGuide.find(s=>s.phase==='l2'&&/^D-SW1:/.test(s.title))!.cli??[];const mi=cl.indexOf('spanning-tree mode rapid-pvst'),pi=cl.findIndex(l=>/^spanning-tree vlan-id [\d,-]+ priority/.test(l));
  assert.ok(mi>=0&&mi<pi,`guide: mode at ${mi}, first vlan-id priority at ${pi}`);
  const r=runRemainingSteps(start.board,start.buildGuide,new Set(),createNetRuntime(),new Map());assert.deepEqual(r.problems.map(p=>p.reason),[]);
  for(const v of [10,20,30,40,99])assert.equal(roots(r.board as Board)[v],id(r.board as Board,'D-SW1'),`rebuilt from the guide: D-SW1 roots VLAN ${v}`);

@@ -45,7 +45,12 @@ export function startRemote(b:Board,from:Device,s:CliSession,proto:'ssh'|'telnet
   /* a VTY access-class refusal carries a teaching line (which networks may log in, how to admit this host): show it on every client */
   if(/refused|RST|closed/i.test(sum)&&/access-class/.test(sum)){const [first,...rest]=sum.split('\n');const why=first.replace(/^% Connection refused(?: by remote host)?:?\s*\(?|\)$/g,'').trim();
    return {session:s,output:`${host?`${refused()} (${why})`:refused(why)}${rest.length?`\n${rest.join('\n')}`:''}`};}
+  /* EOS / AOS-CX / Junos / FortiOS drop a login their list denies: the client times out, then the same teaching lines (src/net/mgmtAccess.ts) */
+  if(/^% Connection timed out; remote host not responding \(/.test(sum)){const [first,...rest]=sum.split('\n');const why=first.replace(/^[^(]*\(|\)$/g,'');
+   return {session:s,output:`${timeout} (${why})${rest.length?`\n${rest.join('\n')}`:''}`};}
   if(/refused|RST|closed/i.test(sum))return {session:s,output:refused(sum.replace(/^% Connection refused(?: by remote host)?:?\s*\(?|\)$/g,'').trim())};
+  /* the management VLAN's filter refused it on the way in: the gateway answers administratively prohibited, then why and how to admit this host */
+  if(/\nPROTECT-MGMT on /.test(sum)){const rest=sum.split('\n').slice(1).join('\n');const head=/prohibited|unreachable/i.test(sum.split('\n')[0])?(host?`${proto}: connect to host ${ip??target} port ${port}: No route to host`:`Trying ${ip??target} ...\n% Destination unreachable; gateway or host down`):timeout;return {session:s,output:`${head}\n${rest}`};}
   return {session:s,output:timeout};
  }
  if(!ip)return {session:s,output:unresolved};

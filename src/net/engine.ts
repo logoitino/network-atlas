@@ -75,6 +75,7 @@ export type VpnSa={name:string;peer:string;state:'up'|'down'|'connecting';reason
 export type WgPeerState={iface:string;publicKey:string;endpoint?:string;latestHandshakeS?:number;reason?:string;rx:number;tx:number};
 import {computeMcast,runMcast,isMcast,pimOn,type McastState} from './mcast.ts';
 import {computeNac,applyNac,authOf,hasAuthPorts,type AuthSession} from './nac.ts';
+import {mgmtGate,mgmtRefusal,vlanTeach,PROTECT_MGMT_ACL} from './mgmtAccess.ts';
 export type NetRuntimeX=NetRuntime&{syslog(device:string):string[];
  /** IPsec security associations of a device (show crypto ipsec sa / diagnose vpn tunnel list / show vpn ipsec-sa) */vpnSas(board:Board,device:string):VpnSa[];
  /** WireGuard peers (wg show) */wgPeers(board:Board,device:string):WgPeerState[];
@@ -675,6 +676,8 @@ export function createNetRuntime():NetRuntimeX{
   else if(st==='linux'){const mdev=n?Math.sqrt(rtts.reduce((a,b)=>a+(b-avg)**2,0)/n):0;out.push('',`--- ${named?target:ip} ping statistics ---`,`${count} packets transmitted, ${n} received,${errors?` +${errors} errors,`:''} ${Math.round((count-n)*100/count)}% packet loss, time ${(count-1)*1000+Math.round(mx)}ms`);
    if(n)out.push(`rtt min/avg/max/mdev = ${mn.toFixed(3)}/${avg.toFixed(3)}/${mx.toFixed(3)}/${mdev.toFixed(3)} ms`);}
   else{out.push(marks,`Success rate is ${Math.round(n*100/count)} percent (${n}/${count})${n?`, round-trip min/avg/max = ${Math.max(1,Math.round(mn))}/${Math.max(1,Math.round(avg))}/${Math.max(1,Math.round(mx))} ms`:''}`);}
+  {const mv=n<count?rec.events.find(e=>e.action==='drop'&&new RegExp(`denied by ACL ${PROTECT_MGMT_ACL}\\b`).test(e.reason??'')):undefined;const gw=mv?at(b,mv.device):undefined;const me0=src??(isHostDev(d)?hostAddressOf(d).ip:ifsOf(c,d)[0]?.ip);
+   if(gw&&me0)out.push('',vlanTeach(gw,me0,ip));} /* the management VLAN refused it: why, and how to admit this host (Ian, 2026-12-13) */
   logFlaps(rec);
   // result explainer: a timeout at the start of an otherwise good run is the ARP resolution, not a fault
   const arpLoss=n>0&&n<count&&rec.events.filter(e=>e.action==='drop'&&/while ARP completes/.test(e.reason??'')).map(e=>at(b,e.device)?.name??e.device);
@@ -972,7 +975,10 @@ export function createNetRuntime():NetRuntimeX{
   const isn=hash(from+dst+sport)>>>1,ssn=hash(dst+from+dport)>>>1;let cseq=isn,sseq=ssn;
   const tx=(src:Device,from_:string,to:string,sp:number,dp:number,flags:string,lab?:string,l7?:{layer:string;fields:[string,string][]},len=0,mss?:number)=>{const cl=src===d,dlen=cl&&len>0&&req.size?req.size:len;const p:Pkt={src:from_,dst:to,ttl:cl&&req.ttl?req.ttl:initTtl(src),proto:'tcp',sport:sp,dport:dp,tcp:{seq:src===d?cseq:sseq,ack:src===d?sseq:cseq,flags,window:src===d?64240:65535,...(mss?{mss}:{})},type:0,code:0,size:40+dlen,seq:1,kind:K,label:lab,l7,...(cl&&req.df?{df:true}:{})};
    const o=src===d?xmit(src,p):sendR(src,p);if(src===d)cseq+=len||(flags.includes('SYN')||flags.includes('FIN')?1:0);else sseq+=len||(flags.includes('SYN')||flags.includes('FIN')?1:0);return o;};
-  const syn=tx(d,'',dst,sport,dport,'SYN',undefined,undefined,0,1460);if(syn.status!=='delivered'||!syn.dev)return done({ok:false,summary:`${req.app.toUpperCase()} to ${dst}:${dport} failed: ${errText(syn)}`});
+  const ev0=rec.events.length;const syn=tx(d,'',dst,sport,dport,'SYN',undefined,undefined,0,1460);if(syn.status!=='delivered'||!syn.dev){
+   /* refused on the way in by the management VLAN's filter: say why and how to admit this host (src/net/mgmtAccess.ts) */
+   const mv=rec.events.slice(ev0).find(e=>e.action==='drop'&&new RegExp(`denied by ACL ${PROTECT_MGMT_ACL}\\b`).test(e.reason??''));const gw=mv?at(b,mv.device):undefined;const src0=(isHostDev(d)?hostAddressOf(d).ip:undefined)??syn.pkt.src;
+   return done({ok:false,summary:`${req.app.toUpperCase()} to ${dst}:${dport} failed: ${errText(syn)}${gw&&src0?`\n${vlanTeach(gw,src0,dst)}`:''}`});}
   // the server sees the (possibly NAT/hairpin-translated) source `me`; the client keeps sending from its own address, so every
   // later segment matches the same NAT/firewall session as the SYN
   const mine=(isHostDev(d)?hostAddressOf(d).ip:undefined)??syn.pkt.src;
@@ -981,7 +987,8 @@ export function createNetRuntime():NetRuntimeX{
   const sv=syn.dev,me=syn.pkt.src,rsp=syn.pkt.sport??sport,sAddr=syn.pkt.dst||dst,sPort=syn.pkt.dport??dport,back=(flags:string,lab?:string,l7?:{layer:string;fields:[string,string][]},len=0,mss?:number)=>tx(sv,sAddr,me,sPort,rsp,flags,lab,l7,len,mss);
   const pubWeb=isInternetNode(c,sv)&&(req.app==='http'||req.app==='https')&&sameNet(dst,PUB_NET,PUB_MASK);
   if(!listening(sv,req.app)&&!pubWeb){back('RST, ACK');return done({ok:false,summary:`% Connection refused by remote host (${dst} port ${dport}/tcp closed — TCP RST)`});}
-  const vtyAcl=sv.net?.vty?.acl;if((req.app==='ssh'||req.app==='telnet')&&vtyAcl&&sv.net?.acls?.[vtyAcl]&&!evalAcl(sv.net.acls[vtyAcl],{src:me,dst,proto:'tcp',dport}).permit){back('RST, ACK');return done({ok:false,summary:req.app==='telnet'?`% Connection refused by remote host (access-class ${vtyAcl} on the VTY lines)`:`% Connection refused by remote host (access-class ${vtyAcl} on the VTY lines)\nOnly the networks in ${vtyAcl} may log in to ${sv.name} (normally the management and server VLANs). To allow this host for the lab: on ${sv.name} (from its console, or a host that may log in), \`enable\` → \`configure terminal\` → \`ip access-list standard ${vtyAcl}\` → \`permit host ${me}\`. Until then, log in from the console or from a host in an allowed network.`});} /* teach how to open it, not only that it is shut (Ian, 2026-12-12) */
+  {const g=req.app==='ssh'||req.app==='telnet'?mgmtGate(sv):undefined;if(g&&!evalAcl(g.acl,{src:me,dst,proto:'tcp',dport}).permit){if(!g.drop)back('RST, ACK');
+   return done({ok:false,summary:mgmtRefusal(sv,g,req.app as 'ssh'|'telnet',me)});}} /* who may log in, per OS (src/net/mgmtAccess.ts): teach how to open it, not only that it is shut (Ian, 2026-12-12) */
   const sa=back('SYN, ACK',undefined,undefined,0,1460);if(sa.status!=='delivered')return done({ok:false,summary:'SYN-ACK lost: '+sa.reason});tx(d,mine,dst,sport,dport,'ACK');out.push(`TCP connection established ${me}:${sport} → ${dst}:${dport}`);
   if(req.app==='http'||req.app==='https'){
    if(req.app==='https'&&(faultOn(c.b,'ntp-drift',d.id)||faultOn(c.b,'ntp-drift',sv.id)))return done({ok:false,summary:`TLS handshake failed: certificate is not yet valid (clock skew of about 7 hours on ${faultOn(c.b,'ntp-drift',d.id)?d.name:sv.name})`});

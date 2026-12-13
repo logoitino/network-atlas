@@ -28,6 +28,9 @@ const COVERING:readonly ToolOverlay[]=['contextMenu','path','failureLab','aiJob'
 /** A view switch keeps the dock and the instrument (the same board): only armed tools and the covering panels go. */
 const VIEW_LIGHT:readonly ToolOverlay[]=['pendingCable','autoCable','toolMode','heldOptic','portSel',...COVERING];
 
+/* Simulation playback lives in the dock: in Simulation mode its Simulation tab and its PDUs / Scenarios tab (the captured frames and the
+   scenario list) stay; before 2026-12-13 a lab load closed the dock on PDUs / Scenarios (HANDOFF task 0 'Still open') */
+export const simKeeps=(s:{dockTab:DockTab;simMode:'realtime'|'simulation'})=>s.simMode==='simulation'&&(s.dockTab==='sim'||s.dockTab==='pdus');
 export function dismissFor(kind:SwitchKind,s:{dockOpen:boolean;dockTab:DockTab;simMode:'realtime'|'simulation'}):{overlays:ToolOverlay[];closeDock:boolean;learnPanels:boolean;closeExercisePanel:boolean;forgetTicket:boolean}{
  /* a kept Academy ticket belongs to the board it broke: every switch that brings a new board forgets it (Builder skips the Academy's own) */
  const forgetTicket=kind!=='view'&&kind!=='exercise-panel'&&kind!=='exercise-resume';
@@ -37,7 +40,7 @@ export function dismissFor(kind:SwitchKind,s:{dockOpen:boolean;dockTab:DockTab;s
  if(kind==='view')return {overlays:[...VIEW_LIGHT],closeDock:false,learnPanels,closeExercisePanel,forgetTicket};
  if(kind==='exercise-resume')return {overlays:[...COVERING],closeDock:false,learnPanels,closeExercisePanel,forgetTicket};
  // Simulation playback lives in the dock: while Simulation mode is on, its tab stays (Realtime closes it the usual way)
- const keepSim=s.dockTab==='sim'&&s.simMode==='simulation';
+ const keepSim=simKeeps(s);
  return {overlays:[...TOOL_OVERLAYS],closeDock:kind!=='activity'&&s.dockOpen&&!keepSim,learnPanels,closeExercisePanel,forgetTicket};
 }
 
@@ -73,7 +76,7 @@ export type DockMode='docked'|'minimized'|'floating';
     panel, Configure and a docked dock are never put away: a panel is drawn in front of the exercise panel and above the dock. */
 export function frontFor(opened:FrontPanel|'instrument'|'dock',s:{dockOpen:boolean;dockMode:DockMode|null;dockTab:DockTab;simMode:'realtime'|'simulation';fromDock:boolean}):{close:FrontPanel[];minimizeDock:boolean}{
  if(opened==='instrument'||opened==='dock')return {close:s.fromDock?[]:[...TOOL_PANELS],minimizeDock:false};
- const keepSim=s.dockTab==='sim'&&s.simMode==='simulation';
+ const keepSim=simKeeps(s);
  return {close:FRONT_PANELS.filter(k=>k!==opened),minimizeDock:s.dockOpen&&s.dockMode==='floating'&&!s.fromDock&&!keepSim};
 }
 

@@ -20,7 +20,7 @@ import {withBoardCache} from '../hardware.ts';
 import {scenarioBuilder} from './scenarios/build.ts';
 import {defaultRequest,PLAN_QUESTIONS,TIERS,type NetworkTier,type Plan,type PlanItem,type PlanQuestion,type PlanRequest} from './types.ts';
 import type {Board} from '../board.ts';
-import {flavorOf} from '../cli/common.ts';
+import {flavorOf,mask2len} from '../cli/common.ts';
 import {runningConfig} from '../cli/ios.ts';
 import {junosSet} from '../cli/junos.ts';
 import {ROLE_STYLE,deviceRole} from '../roles.ts';
@@ -28,6 +28,7 @@ import {powerProfile} from '../power.ts';
 import {deviceModelLabel} from '../references.ts';
 import {moduleOfPort,moduleSlots} from '../anatomy.ts';
 import {psuBays} from '../hardware.ts';
+import {restrictState,RESTRICT_OS,protectMgmtAcl,PROTECT_MGMT_ACL} from '../net/mgmtAccess.ts';
 
 export {defaultRequest,PLAN_QUESTIONS,TIERS};
 export {SCENARIOS,SCENARIO_INFO,SCENARIO_IDS,scenarioInfo,type ScenarioId,type ScenarioInfo} from './scenarios/index.ts';
@@ -64,7 +65,7 @@ export function planNetwork(input:PlanRequest,opts:{unconfigured?:boolean}={}):P
   case 'data-center':{const d=planDataCenter(req);dr=d;extra=d.extra;break;}
  }
  seatCabledOptics(dr.k.b); /* every cabled SFP-family cage gets its transceiver seated explicitly */
- enableDns(dr.k.b);{const nets=secureMgmt(dr.k.b,req.tier);if(nets.length)dr.config.push(`Management access: on IOS devices \`ip access-list standard MGMT-SSH\` permitting ${nets.join(', ')} (the management and server networks) and \`access-class MGMT-SSH in\` on the VTY lines, so only those networks can log in. To practise from a PC, add \`permit host <its address>\` to MGMT-SSH (or use the console).`);}defaultLast(dr.k.b);designWifi(dr.k.b,req,dr.vlans);arubaRouting(dr.k.b);
+ enableDns(dr.k.b);{const nets=secureMgmt(dr.k.b,req.tier);if(nets.length&&guardMgmtVlan(dr.k.b))dr.config.push('Management VLAN: on each gateway, `PROTECT-MGMT` (inbound on the gateway interfaces that serve users; a policy on FortiGate / PAN-OS) keeps the user networks out of VLAN 99, so a user PC cannot even reach a switch\'s management address; server networks and VLAN 99 itself are not filtered. To practise from a PC, admit its address there: a refused ping shows the gateway\'s line.');if(nets.length)dr.config.push(`Management access: only the management and server networks (${nets.join(', ')}) may log in. IOS: \`ip access-list standard MGMT-SSH\` + \`access-class MGMT-SSH in\` on the VTY lines; NX-OS: \`access-class MGMT-SSH in\` under \`line vty\`; EOS: \`ip access-group MGMT-SSH in\` under \`management ssh\`; AOS-CX: \`apply access-list ip MGMT-SSH control-plane vrf default\`; Junos: filter MGMT-SSH on lo0; FortiOS: trusted hosts on the admin account. To practise from a PC, admit its address: a refused SSH shows the line on that device's OS (or use the console).`);}defaultLast(dr.k.b);designWifi(dr.k.b,req,dr.vlans);arubaRouting(dr.k.b);
  // UniFi: the gateway hosts the UniFi Network site; home / SMB designs are the compiled site, larger ones carry it as the controller view
  let v:ReturnType<typeof verify>|undefined;
  if(dr.k.b.devices.some(d=>unifiRole(d)==='gateway')){
@@ -158,19 +159,40 @@ function arubaRouting(b:Board){
 /** Management-plane hardening per platform: a local admin everywhere, a domain name (RSA keys need one) and SSH.
     IOS also takes an enable secret; NX-OS and EOS have no enable password at all (the admin role is the privilege),
     so one is never set on them. The DC fabric already sets its own netadmin account. */
+/** VLAN 99 (Ian, 2026-12-13: block, and teach allow), as the build plan's PROTECT-MGMT: inbound on every gateway interface that serves users (an SVI on a
+    switch that routes several VLANs, a router / firewall sub-interface or LAN port), denying the management networks and permitting the rest. Left out:
+    VLAN 99 itself, networks that hold servers and no user host, uplinks (/30 and smaller), the outside interface, interfaces with their own list (checker) */
+function guardMgmtVlan(b:Board):boolean{const mg=new Set<string>();const n24=(ip:string)=>ip.replace(/\.\d+$/,'.0');
+ for(const d of b.devices){const n=d.net;if(!n)continue;const s99=n.svis?.['99'] as {ip?:string;mask?:string}|undefined;if(s99?.ip&&s99.mask==='255.255.255.0')mg.add(n24(s99.ip));
+  for(const i of Object.values(n.ifaces??{}))for(const x of Object.values(i.sub??{}))if((x as {vlan?:number}).vlan===99&&(x as {ip?:string}).ip)mg.add(n24((x as {ip:string}).ip));}
+ if(!mg.size)return false;const acl=protectMgmtAcl([...mg].sort());let any=false;
+ const hostNet=(kinds:string[])=>new Set(b.devices.filter(d=>kinds.includes(d.kind)&&d.net?.host?.ip).map(d=>n24(d.net!.host!.ip!)));const srvNets=hostNet(['server']),userNets=hostNet(['workstation','phone']); /* DHCP users have no address yet: a network with a DHCP pool serves users too (checker) */
+ for(const d of b.devices)for(const p of d.net?.dhcpPools??[])userNets.add(n24(p.network));
+ const serves=(ip?:string,mask?:string)=>!!ip&&!!mask&&mask2len(mask)<=29&&!mg.has(n24(ip))&&!(srvNets.has(n24(ip))&&!userNets.has(n24(ip)));
+ for(const d of b.devices){const n=d.net;if(!n||!['switch','router','firewall'].includes(d.kind)||/^(ISP|MPLS-PE)/.test(d.name)||['unifi','webui','none'].includes(flavorOf(d))||(n as {fos?:unknown}).fos)continue; /* a FortiOS tree shows and recompiles: a list only in state would be invisible there */
+  type L3={ip?:string;mask?:string;aclIn?:string;nat?:string};const tgt:L3[]=[];
+  /* a router port cabled to another router, firewall or Layer 3 switch is a transit link, not a user network, whatever its mask (checker) */
+  const transit=(id:string,i:L3)=>{const p=Object.entries(n.ifaces??{}).find(([,x])=>x===i)?.[0];const c=b.cables.find(x=>(x.a.device===id&&x.a.port===p)||(x.b.device===id&&x.b.port===p));const peer=c&&b.devices.find(x=>x.id===(c.a.device===id?c.b.device:c.a.device));
+   return !!peer&&(peer.kind==='router'||peer.kind==='firewall'||(peer.kind==='switch'&&(!!peer.net?.ipRouting||Object.values(peer.net?.svis??{}).filter(x=>(x as L3).ip).length>=2)));};
+  if(Object.values(n.svis??{}).filter(x=>(x as L3).ip).length>=2)for(const x of Object.values(n.svis??{}) as L3[])if(serves(x.ip,x.mask)&&!x.aclIn)tgt.push(x);
+  for(const i of Object.values(n.ifaces??{}) as (L3&{sub?:Record<string,L3>})[]){for(const x of Object.values(i.sub??{}))if(serves(x.ip,x.mask)&&!x.aclIn)tgt.push(x);
+   if(d.kind!=='switch'&&i.nat!=='outside'&&serves(i.ip,i.mask)&&!i.aclIn&&!Object.keys(i.sub??{}).length&&!transit(d.id,i))tgt.push(i);}
+  if(!tgt.length)continue;n.acls={...(n.acls??{}),[PROTECT_MGMT_ACL]:structuredClone(acl)};for(const t of tgt)t.aclIn=PROTECT_MGMT_ACL;any=true;}
+ return any;}
 function secureMgmt(b:Board,tier:string):string[]{
  const dom=tier==='home'?'home.lan':tier==='small-business'?'office.lan':tier==='data-center'?'dc.lab':'corp.lan';
  for(const d of b.devices){if(!['switch','router','firewall'].includes(d.kind)||/^(ISP|MPLS-PE)/.test(d.name))continue;const f=flavorOf(d);if(!['ios','nxos','eos'].includes(f))continue;
   const n=(d.net??={});if(f==='ios'){n.enableSecret??='Enable-2026!';n.rsaKeyBits??=2048;} /* SSH v2 needs an RSA key: without it nobody could log in, not even from an allowed network (checker) */n.users??=[{name:'admin',privilege:15,secret:'Admin-2026!'}];n.domain??=dom;
   n.services={...n.services,ssh:{enabled:true,version:2}};n.vty={transport:['ssh'],login:'local'};}
  /* who may log in (Ian, 2026-12-12): the networks of the management and server VLANs (by VLAN name: MGMT, OOB-MGMT, SERVERS), as
-    the build plan's access-class MGMT-SSH. IOS models it on the VTY lines; the other OSes' SSH access lists are not modelled yet */
+    the build plan's MGMT-SSH: every CLI OS that models a login list since 2026-12-13 (src/net/mgmtAccess.ts restrictState, shared with the build) */
  const nets=new Set<string>();for(const d of b.devices){const n=d.net;if(!n)continue;const names=n.vlans??{};const mg=(v:string)=>/^(MGMT|OOB-MGMT|SERVERS?)$/i.test(names[v]??'');
   for(const [v,x] of Object.entries(n.svis??{}))if(x.ip&&x.mask==='255.255.255.0'&&mg(v))nets.add(x.ip.replace(/\.\d+$/,'.0'));
   for(const i of Object.values(n.ifaces??{}))for(const [v,x] of Object.entries(i.sub??{}))if(x.ip&&x.mask==='255.255.255.0'&&/^(99|50|999)$/.test(v))nets.add(x.ip.replace(/\.\d+$/,'.0'));}
  const list=[...nets].sort();if(!list.length)return [];let any=false;
- for(const d of b.devices){if(!['switch','router','firewall'].includes(d.kind)||/^(ISP|MPLS-PE)/.test(d.name)||flavorOf(d)!=='ios'||!d.net?.vty)continue;
-  d.net.acls={...(d.net.acls??{}),'MGMT-SSH':{type:'standard',rules:list.map((x,i)=>({seq:10*(i+1),action:'permit' as const,src:x,srcWild:'0.0.0.255'}))} as never};d.net.vty={...d.net.vty,acl:'MGMT-SSH'};any=true;}
+ for(const d of b.devices){const f=flavorOf(d);if(!['switch','router','firewall'].includes(d.kind)||/^(ISP|MPLS-PE)/.test(d.name)||!(RESTRICT_OS as readonly string[]).includes(f)||!d.net)continue;
+  if(f==='ios'&&!d.net.vty)continue;if(f==='fortios'&&!(d.net.users??[]).length)d.net.users=[{name:'admin',privilege:15,secret:'Admin-2026!'}]; /* trusted hosts belong to an admin account (FortiGate / FortiSwitch) */
+  restrictState(d.net,f,list);any=true;}
  return any?list:[];
 }
 

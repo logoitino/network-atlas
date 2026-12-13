@@ -140,7 +140,9 @@ export function runningConfig(d:Device):string{
  for(const p of n.dhcpPools??[]){L.push('!',`ip dhcp pool ${p.name}`);if(p.network)L.push(` network ${p.network} ${p.mask}`);if(p.gateway)L.push(` default-router ${p.gateway}`);if(p.dns)L.push(` dns-server ${p.dns}`);const lm=(p as {leaseMin?:number}).leaseMin;if(lm!==undefined&&lm!==1440)L.push(lm>=36500*1440?' lease infinite':` lease ${Math.floor(lm/1440)} ${Math.floor(lm%1440/60)} ${lm%60}`);}
  L.push('!');
  if(f==='nxos')for(const [p,bo] of Object.entries((n as NetExt&{breakout?:Record<string,{legs:number;speed:string}>}).breakout??{})){const nm=cliName(d,p).match(/^Ethernet(\d+)\/(\d+)/);if(nm)L.push(`interface breakout module ${nm[1]} port ${nm[2]} map ${bo.speed}-${bo.legs}x`);}
- if(isSw(d)){L.push(`spanning-tree mode ${stpModeName(d)}`, /* net/stpMode: the engine's rule; EOS prints mstp (its default) or rapid-pvst, never pvst */'spanning-tree extend system-id');const vk=f==='eos'?'vlan-id':'vlan'; /* AUDIT-2 A201: EOS spells it `spanning-tree vlan-id` */for(const v of ((n.stp??{}) as {disabledVlans?:number[]}).disabledVlans??[])L.push(`no spanning-tree ${vk} ${v}`);for(const [v,p] of Object.entries(n.stpVlan??{}))L.push(`spanning-tree ${vk} ${v} priority ${p}`);L.push('!');
+ if(isSw(d)){L.push(`spanning-tree mode ${stpModeName(d)}`, /* net/stpMode: the engine's rule; EOS prints mstp (its default) or rapid-pvst, never pvst */'spanning-tree extend system-id');const vk=f==='eos'?'vlan-id':'vlan'; /* AUDIT-2 A201: EOS spells it `spanning-tree vlan-id` */for(const v of ((n.stp??{}) as {disabledVlans?:number[]}).disabledVlans??[])L.push(`no spanning-tree ${vk} ${v}`);/* one line per priority with the VLANs compressed, as IOS / NX-OS / EOS print it (`spanning-tree vlan 1-3967 priority 24576`, not 3,967 lines) */
+   {const by=new Map<number,number[]>();for(const [v,p] of Object.entries(n.stpVlan??{})){const k=Number(p);by.set(k,[...(by.get(k)??[]),Number(v)]);}
+    for(const [p,vs] of [...by].sort((a,b)=>Math.min(...a[1])-Math.min(...b[1])))L.push(`spanning-tree ${vk} ${S.compressVlans(vs)} priority ${p}`);}L.push('!');
   for(const [v,nm] of Object.entries(S.vlanDb(d)).sort((a,b)=>Number(a[0])-Number(b[0]))){if(v==='1')continue;L.push(`vlan ${v}`,...(nm===`VLAN${v.padStart(4,'0')}`?[]:[` name ${nm}`]),'!');}}
  for(const p of lanePorts(d).filter(x=>!/^Sk\d/.test(x)&&x!=='Mgmt0')){ // Mgmt0 is rendered by mgmtInject (management VRF)
   const c=n.ifaces?.[p]??{},pf=d.portProfiles?.[p];
@@ -184,7 +186,7 @@ export function runningConfig(d:Device):string{
   for(const st of n.nat?.static??[])L.push(`ip nat inside source static ${st.inside} ${st.outside}`);
   for(const fw of n.nat?.forwards??[]){const oi=fw.outside&&!isIp(fw.outside)?fw.outside:undefined;for(const pr of fw.proto==='both'?['tcp','udp']:[fw.proto])L.push(`ip nat inside source static ${pr} ${fw.inside} ${fw.insidePort??fw.outsidePort} ${oi?`interface ${f==='ios'?longIf(d,oi):cliName(d,oi)}`:fw.outside??''} ${fw.outsidePort}`.replace('  ',' '));}}
  for(const r of (n.routes??[]).filter(x=>!(x as {vrf?:string}).vrf))L.push(f==='ios'?`ip route ${r.prefix} ${r.mask} ${(r as {viaIf?:string}).viaIf??(r.iface&&(!r.nextHop||r.nextHop==='0.0.0.0')?r.iface:'')}${(r as {viaIf?:string}).viaIf||(r.iface&&(!r.nextHop||r.nextHop==='0.0.0.0'))?(r.nextHop&&r.nextHop!=='0.0.0.0'?' '+r.nextHop:''):r.nextHop}${r.ad&&r.ad!==1?' '+r.ad:''}${(r as {track?:number}).track?' track '+(r as {track?:number}).track:''}`:`ip route ${r.prefix}/${mask2len(r.mask)} ${r.nextHop}${r.ad&&r.ad!==1?' '+r.ad:''}`); /* EOS / NX-OS: floating static keeps its distance */
- L.push(...aclLines(n));
+ L.push(...aclLines(n,f));
  L.push('!');
  {const sv=n.services??{};if(sv.http?.enabled)L.push('ip http server');if(sv.http?.https)L.push('ip http secure-server');if(sv.ssh?.version&&f!=='eos')L.push(`ip ssh version ${sv.ssh.version}`); /* A198: never on EOS */
   if(f==='nxos'){const vr=(sv.syslog as {vrfs?:Record<string,string>}|undefined)?.vrfs??{};for(const h of sv.syslog?.hosts??[])L.push(`logging server ${h}${sv.syslog?.level!==undefined?` ${sv.syslog.level}`:''}${vr[h]?` use-vrf ${vr[h]}`:''}`);} /* A211: NX-OS prints `logging server` */
@@ -196,6 +198,7 @@ export function runningConfig(d:Device):string{
  if(n.bannerExec)L.push(`banner exec ^C${n.bannerExec}^C`);if(n.bannerLogin)L.push(`banner login ^C${n.bannerLogin}^C`);
  if(n.banner)L.push(`banner motd ^C${n.banner}^C`,'!');
  if(f==='ios'){const con=n.lines?.con,vty=n.lines?.vty;const v2=n.vty;const tin=v2?(v2.transport.length===0?'none':v2.transport.length===2?'ssh telnet':v2.transport[0]):vty?.transport;const vtyBlock=()=>[...(v2?.acl?[` access-class ${v2.acl} in`]:[]),...(vty?.password?[` password ${enc(vty.password)}`]:[]),v2?.login==='local'?' login local':v2?.login==='none'||vty?.login===false?' no login':' login',...(tin?[` transport input ${tin}`]:[])];const lcx=(n.lines?.con??{}) as {sync?:boolean;timeout?:string};L.push('line con 0',...(lcx.timeout?[` exec-timeout ${lcx.timeout}`]:[]),...(con?.password?[` password ${enc(con.password)}`]:[]),...(lcx.sync?[' logging synchronous']:[]),...(con?.login?[' login']:[]),' stopbits 1','line vty 0 4',...vtyBlock(),'line vty 5 15',...vtyBlock(),'!');}
+ if(n.mgmtAcl){if(f==='nxos')L.push('line vty',`  access-class ${n.mgmtAcl} in`,'!');else if(f==='eos')L.push('management ssh',`   ip access-group ${n.mgmtAcl} in`,'!');} /* the management-login ACL in each OS's own block and indent */
  L.push('end');
  if(f==='eos'||f==='ios'||f==='nxos'){eosInject(d,L);xInject(d,L);cryptoInject(d,L);mgmtInject(d,L);phys2Inject(d,L);coppInject(d,L);v34Inject(V34A,d,L);l2Inject(L2A,d,L);pbrInject(L2A,d,L);deepBgpInject(DA,d,L,f);deepVrfInject(DA,d,L,f);deepNacMcInject(DA,d,L,f);if(f==='nxos'){nxosSyntax(L);nxFeatureLines(L);}{const v=svlCfgOf(d);if(v){const i=L.findIndex(l=>/^interface /.test(l));L.splice(i<0?L.length-1:i,0,'stackwise-virtual',` domain ${v.domain}`,...(v.pagp?[' dual-active detection pagp',...v.pagp.trust.map(g=>` dual-active detection pagp trust channel-group ${g}`)]:[]),...(v.recoveryReloadDisable?[' dual-active recovery-reload-disable']:[]),...(v.recoveryExclude??[]).map(p=>` dual-active exclude interface ${longIf(d,p)}`),'!');
   for(const p of v.links){const j=L.findIndex(x=>x===`interface ${longIf(d,p)}`);if(j>=0)L.splice(j+1,0,' stackwise-virtual link 1');}for(const p of v.dad??[]){const j=L.findIndex(x=>x===`interface ${longIf(d,p)}`);if(j>=0)L.splice(j+1,0,' stackwise-virtual dual-active-detection');}
@@ -344,14 +347,19 @@ confG.add('no ip dhcp excluded-address <A.B.C.D>',(c,a)=>edit(c,n=>{n.dhcpExclud
 for(const m of ['pvst','rapid-pvst'] as const)confG.add(`spanning-tree mode ${m}`,c=>m==='pvst'&&c.f==='eos'?ok(caretFor(c,c.raw.lastIndexOf('pvst'))):edit(c,n=>{n.stp={...n.stp,mode:m};}));
 /* Arista EOS spells MST `mstp` (its default mode) */
 confG.add('spanning-tree mode mstp',c=>c.f!=='eos'?ok(caretFor(c,c.raw.lastIndexOf('mstp'))):edit(c,n=>{n.stp={...n.stp,mode:'mst'} as never;}));
-confG.add('spanning-tree vlan <VLIST> priority <PRIO>',(c,a)=>Number(a[1])%4096?ok('% Bridge Priority must be in increments of 4096.\n% Allowed values are:\n  0     4096  8192  12288 16384 20480 24576 28672\n  32768 36864 40960 45056 49152 53248 57344 61440'):edit(c,n=>{n.stpVlan??={};for(const v of S.expandVlans(a[0]))n.stpVlan[String(v)]=Number(a[1]); /* PVST+: only the listed VLANs' bridge IDs change — never the switch-wide default (engine-protocols-1) */}));
+/* NX-OS takes a VLAN range that crosses its reserved VLANs (3968-4095 on the 9000s; the datasheet's list when it has one) and keeps only the
+   usable ones: `spanning-tree vlan 1-4094 priority 24576` shows as `spanning-tree vlan 1-3967 priority 24576` (2026-12-13) */
+const stpUsable=(d:Device,vs:number[])=>{if(flavorOf(d)!=='nxos')return vs;const res=specFor(d)?.reservedVlans??[[3968,4095]];return vs.filter(v=>!res.some(([a,z])=>v>=a&&v<=z));};
+confG.add('spanning-tree vlan <VLIST> priority <PRIO>',(c,a)=>Number(a[1])%4096?ok('% Bridge Priority must be in increments of 4096.\n% Allowed values are:\n  0     4096  8192  12288 16384 20480 24576 28672\n  32768 36864 40960 45056 49152 53248 57344 61440'):edit(c,n=>{n.stpVlan??={};for(const v of stpUsable(c.d,S.expandVlans(a[0])))n.stpVlan[String(v)]=Number(a[1]); /* PVST+: only the listed VLANs' bridge IDs change — never the switch-wide default (engine-protocols-1) */}));
 /* AUDIT-2 A201/A276: EOS `spanning-tree vlan-id <list> priority <n>` (Arista STP chapter); the IOS `vlan` form stays accepted */
-confG.add('spanning-tree vlan-id <VLIST> priority <PRIO>',(c,a)=>Number(a[1])%4096?ok('% Bridge Priority must be in increments of 4096.\n% Allowed values are:\n  0     4096  8192  12288 16384 20480 24576 28672\n  32768 36864 40960 45056 49152 53248 57344 61440'):edit(c,n=>{n.stpVlan??={};for(const v of S.expandVlans(a[0]))n.stpVlan[String(v)]=Number(a[1]); /* PVST+: only the listed VLANs' bridge IDs change — never the switch-wide default (engine-protocols-1) */}));
+confG.add('spanning-tree vlan-id <VLIST> priority <PRIO>',(c,a)=>Number(a[1])%4096?ok('% Bridge Priority must be in increments of 4096.\n% Allowed values are:\n  0     4096  8192  12288 16384 20480 24576 28672\n  32768 36864 40960 45056 49152 53248 57344 61440'):edit(c,n=>{n.stpVlan??={};for(const v of stpUsable(c.d,S.expandVlans(a[0])))n.stpVlan[String(v)]=Number(a[1]); /* PVST+: only the listed VLANs' bridge IDs change — never the switch-wide default (engine-protocols-1) */}));
 confG.add('no spanning-tree vlan-id <VLIST>',(c,a)=>stpDis(c,S.expandVlans(a[0]),true)).add('spanning-tree vlan-id <VLIST>',(c,a)=>stpDis(c,S.expandVlans(a[0]),false));
 const stpDis=(c:Ctx,vs:number[],dis:boolean)=>edit(c,n=>{const st=(n.stp??={}) as NonNullable<NetExt['stp']>&{disabledVlans?:number[]};const cur=new Set(st.disabledVlans??[]);for(const v of vs)dis?cur.add(v):cur.delete(v);st.disabledVlans=[...cur].sort((x,y)=>x-y);if(!st.disabledVlans.length)delete st.disabledVlans;});
 confG.add('no spanning-tree vlan <VLIST>',(c,a)=>stpDis(c,S.expandVlans(a[0]),true)).add('spanning-tree vlan <VLIST>',(c,a)=>stpDis(c,S.expandVlans(a[0]),false));
 confG.add('no spanning-tree vlan <VLIST> priority',(c,a)=>edit(c,n=>{for(const v of S.expandVlans(a[0]))if(n.stpVlan)delete n.stpVlan[String(v)];}));
 confG.add('line console <LINE0>',c=>goto(c,'line',{line:'con'})).add('line vty <LINE0> <LINE1>',c=>goto(c,'line',{line:'vty'}));
+/* NX-OS has no line numbers: `line vty` alone enters the vty lines (where `access-class X in` limits SSH / telnet logins); IOS still needs `0 4` (EOS is refused earlier, see EOS_IOS_ONLY) */
+confG.add('line vty',c=>c.f==='nxos'?goto(c,'line',{line:'vty'}):ok(FLAV_MSG.ios.inc));
 confG.add('stack backplane on',c=>stackBp(c,true)).add('stack backplane off',c=>stackBp(c,false));
 const len=(l:number)=>n2ip(l===0?0:0xffffffff-(2**(32-l)-1));
 
@@ -481,7 +489,9 @@ const vtyE=(c:Ctx,fn:(v:Vty)=>void,lineFn:(l:{password?:string;login?:boolean;tr
 lineG.add('login',c=>vtyE(c,v=>{v.login='line';},l=>{l.login=true;})).add('no login',c=>vtyE(c,v=>{v.login='none';},l=>{l.login=false;})).add('login local',c=>vtyE(c,v=>{v.login='local';},l=>{l.login=true;}));
 for(const tp of ['ssh','telnet','all','none'] as const)lineG.add(`transport input ${tp}`,c=>vtyE(c,v=>{v.transport=tp==='all'?['ssh','telnet']:tp==='none'?[]:[tp];},l=>{l.transport=tp;}));
 lineG.add('transport input ssh telnet',c=>vtyE(c,v=>{v.transport=['ssh','telnet'];})).add('transport input telnet ssh',c=>vtyE(c,v=>{v.transport=['ssh','telnet'];}));
-lineG.add('access-class <WORD> in',(c,a)=>vtyE(c,v=>{v.acl=a[0];})).add('no access-class <WORD> in',c=>vtyE(c,v=>{delete v.acl;}));
+/* IOS stores the vty ACL in `vty.acl`; NX-OS (`line vty`) and EOS (`management ssh` › `ip access-group X in`) store `mgmtAcl`, the field every non-IOS OS shares (the engine reads `vty.acl ?? mgmtAcl`) */
+lineG.add('access-class <WORD> in',(c,a)=>c.f==='nxos'?edit(c,n=>{n.mgmtAcl=a[0];}):vtyE(c,v=>{v.acl=a[0];})).add('no access-class <WORD> in',c=>c.f==='nxos'?edit(c,n=>{delete n.mgmtAcl;}):vtyE(c,v=>{delete v.acl;}));
+lineG.add('ip access-group <WORD> in',(c,a)=>c.f!=='eos'?ok(caretFor(c,0)):edit(c,n=>{n.mgmtAcl=a[0];})).add('no ip access-group <WORD> in',c=>c.f!=='eos'?ok(caretFor(c,0)):edit(c,n=>{delete n.mgmtAcl;}));
 lineG.add('exec-timeout <N> <N>',(c,a)=>lin(c,l=>{(l as {timeout?:string}).timeout=`${a[0]} ${a[1]}`;})).add('logging synchronous',c=>lin(c,l=>{(l as {sync?:boolean}).sync=true;}));
 
 const aclG=g();const bgpG=g(),bgpNbrG=g(),hsrpG=g(),mlagG=g(),vxlanG=g(),macvrfG=g(),isakmpG=g(),tsetG=g(),iprofG=g(),cmapG=g(),tunG=g(),mgmtG=g(),xG=g(),vrfctxG=g(),classmapG=g(),policymapG=g(),pmclassG=g(),coppG=g();aclG.add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
@@ -786,7 +796,7 @@ execG.add('show lacp neighbor',c=>{const gs=poShow(c).filter(g2=>g2.mode==='acti
 execG.add('show interfaces port-channel <N>',(c,a)=>{const ms=members(c.d,Number(a[0]));if(!ms.length)return ok(caretFor(c,c.raw.trim().lastIndexOf(' ')+1));const up=ms.some(p=>portStat(c.b,c.d,p).state==='up');const sp=ms.filter(p=>portStat(c.b,c.d,p).state==='up').reduce((t,p)=>t+portStat(c.b,c.d,p).speed,0);
  return ok([`Port-channel${a[0]} is ${up?'up':'down'}, line protocol is ${up?'up (connected)':'down (notconnect)'}`,`  Hardware is EtherChannel, address is ${fmtMac(portStat(c.b,c.d,ms[0]).mac,'cisco')}`,`  MTU 1500 bytes, BW ${(sp||1000)*1000} Kbit/sec, DLY 10 usec,`,`  Full-duplex, ${sp>=1000?sp/1000+'Gb/s':sp+'Mb/s'}, media type is N/A`,`  Members in this channel: ${ms.filter(p=>portStat(c.b,c.d,p).state==='up').map(p=>cliName(c.d,p)).join(' ')}`,'  ARP type: ARPA, ARP Timeout 04:00:00'].join('\n'));});
 // ---- spanning-tree root primary/secondary
-confG.add('spanning-tree vlan <VLIST> root primary',(c,a)=>edit(c,n=>{n.stpVlan??={};for(const v of S.expandVlans(a[0]))n.stpVlan[String(v)]=24576;})).add('spanning-tree vlan <VLIST> root secondary',(c,a)=>edit(c,n=>{n.stpVlan??={};for(const v of S.expandVlans(a[0]))n.stpVlan[String(v)]=28672;}));
+confG.add('spanning-tree vlan <VLIST> root primary',(c,a)=>edit(c,n=>{n.stpVlan??={};for(const v of stpUsable(c.d,S.expandVlans(a[0])))n.stpVlan[String(v)]=24576;})).add('spanning-tree vlan <VLIST> root secondary',(c,a)=>edit(c,n=>{n.stpVlan??={};for(const v of stpUsable(c.d,S.expandVlans(a[0])))n.stpVlan[String(v)]=28672;}));
 // ---- port security (IfaceCfg.portSecurity present = enabled)
 type PS=NonNullable<NonNullable<NetExt['ifaces']>[string]['portSecurity']>;
 const ps=(c:Ctx,fn:(x:PS)=>void)=>{for(const p of targets(c))if(portProfile(c.d,p).mode!=='access'||needSwitchport(c,p))return ok(`Command rejected: ${longIf(c.d,p)} is a dynamic port.`);return edit(c,n=>{for(const p of targets(c)){const x=ifx(n,p);x.portSecurity??={max:1,violation:'shutdown'};fn(x.portSecurity);}});};
@@ -1116,7 +1126,9 @@ confG.add('management ssh',c=>{if(c.f!=='eos')return ok(caretFor(c,0));const r=s
 
 const PORTN:Record<number,string>={80:'www',23:'telnet',53:'domain',25:'smtp',21:'ftp',69:'tftp',161:'snmp',123:'ntp',110:'pop3',514:'syslog',179:'bgp'};
 /** ACLs as IOS prints them: numbered `access-list N …` and named `ip access-list standard|extended NAME` blocks. */
-function aclLines(n:NetExt):string[]{const L:string[]=[];const named:string[]=[],numbered:string[]=[];
+/* NX-OS / EOS print `ip access-list NAME` (EOS keeps `standard` for a standard list) with prefixes and sequence numbers: they have no `extended`
+   keyword and the guides type what running-config shows (checker, 2026-12-13) */
+function aclLines(n:NetExt,f?:Flavor):string[]{if(f==='nxos'||f==='eos')return aclLinesNx(n,f);const L:string[]=[];const named:string[]=[],numbered:string[]=[];
  const addr=(a?:string,w?:string)=>!a||a==='any'?'any':a.startsWith('host ')?a:w&&w!=='0.0.0.0'?`${a} ${w}`:`host ${a}`;
  for(const [name,acl] of Object.entries(n.acls??{})){if(/^ZONE-|^NAT-ZONE$/.test(name))continue;const std=acl.type==='standard';
   const rule=(r:AclRule)=>std?`${r.action} ${!r.src||r.src==='any'?'any':r.src.startsWith('host ')?r.src.slice(5):r.srcWild&&r.srcWild!=='0.0.0.0'?`${r.src} ${r.srcWild}`:r.src}${r.log?' log':''}`
@@ -1125,6 +1137,11 @@ function aclLines(n:NetExt):string[]{const L:string[]=[];const named:string[]=[]
   if(/^\d+$/.test(name))numbered.push(...rules.map(r=>`access-list ${name} ${rule(r)}`));
   else named.push(`ip access-list ${acl.type} ${name}`,...rules.map((r,i)=>` ${r.seq!==(i+1)*10?`${r.seq} `:''}${rule(r)}`));}
  if(named.length)L.push('!',...named);if(numbered.length)L.push('!',...numbered);return L;}
+function aclLinesNx(n:NetExt,f:'nxos'|'eos'):string[]{const L:string[]=[];const ind=f==='eos'?'   ':'  ';
+ const pf=(a?:string,w?:string)=>!a||a==='any'?'any':a.startsWith('host ')?(f==='eos'?a:`${a.slice(5)}/32`):`${a}/${mask2len(w&&w!=='0.0.0.0'?n2ip((~ip2n(w))>>>0):'255.255.255.255')}`;
+ for(const [name,acl] of Object.entries(n.acls??{})){if(/^ZONE-|^NAT-ZONE$/.test(name))continue;const std=acl.type==='standard';
+  L.push('!',`ip access-list ${std&&f==='eos'?'standard ':''}${name}`,...[...acl.rules].sort((a,b)=>a.seq-b.seq).map(r=>`${ind}${r.seq} ${r.action} ${std?pf(r.src,r.srcWild):`${r.proto??'ip'} ${pf(r.src,r.srcWild)} ${pf(r.dst,r.dstWild)}${r.dport!==undefined?` eq ${PORTN[r.dport]??(r.dport===67?'bootps':r.dport)}`:''}`}${r.log?' log':''}`));}
+ return L;}
 
 /** First-hop redundancy lines per vendor (one standby model: HSRP on IOS/NX-OS, VRRP on EOS or `vrrp` on IOS). */
 function fhrpLines(f:string,groups?:Record<string,{ip?:string;priority?:number;preempt?:boolean;proto?:'hsrp'|'vrrp'}>):string[]{const L:string[]=[];

@@ -72,7 +72,9 @@ export function osiView(board:Board,fromId:string,toTargetIp:string,app='icmp'):
   const tgt=r.path[r.path.length-1]?.device??fromId;
   const stop=(n:4|5|6|7,msg:string)=>{const ly=L[n-1];ly.blocked=true;ly.summary=`BLOCKED at Layer ${n}: ${msg}`;ly.hops.push({device:tgt,detail:`✖ ${msg}`});for(const x of L)if(x.n>n)x.summary=`Not reached (stops at Layer ${n}). Would be: ${x.summary}`;};
   if(!res.app.ok){
-   if(/refused|RST|unreachable|closed|no response|no DNS service|agent not configured/i.test(why)&&!/transport input|access-class|domain-name/.test(why))stop(4,`${at(board,tgt)?.name??toTargetIp} has no ${app.toUpperCase()} service on ${a.proto}/${a.port} — ${why}`);
+   /* a login list that drops the SYN (EOS / AOS-CX / Junos / FortiOS) or a gateway list (PROTECT-MGMT): blocked by a filter, not a missing service (checker, 2026-12-13) */
+   if(/timed out; remote host not responding \(/.test(why)||/administratively prohibited/i.test(why))stop(4,why.split('\n')[0]);
+   else if(/refused|RST|unreachable|closed|no response|no DNS service|agent not configured/i.test(why)&&!/transport input|access-class|domain-name/.test(why))stop(4,`${at(board,tgt)?.name??toTargetIp} has no ${app.toUpperCase()} service on ${a.proto}/${a.port} — ${why}`);
    else if(/prohibited|ACL/.test(why))stop(4,why);
    else if(/domain-name and an RSA key/.test(why))stop(6,why);
    else if(/transport input|access-class/.test(why))stop(5,why);
