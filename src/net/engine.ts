@@ -65,8 +65,8 @@ const HOST_ARP_AGE=300_000,IOS_ARP_AGE=14_400_000;
 /* a FortiGate held in state (planner-built, no FortiOS tree) shows `allowaccess ping` only on its outside port (firewall.ts decompileFos), so it offers
    no admin login at that port's address, from outside or inside, and drops the SYN unanswered (B2 checker round 2). A FortiGate with a tree enforces
    each interface's allowaccess through its zone ACLs already */
-const fosNoAdmin=(d:Device,addr:string)=>{const n=d.net;if(!n||cliFlavor(d)!=='fortios'||(n as {fos?:unknown}).fos)return false;const out=Object.entries(n.ifaces??{}).find(([,c])=>c.nat==='outside')?.[0]??n.nat?.overload?.iface;
- return !!out&&n.ifaces?.[out]?.ip===addr;};
+const fosNoAdmin=(d:Device,addr:string)=>{const n=d.net;if(!n||cliFlavor(d)!=='fortios'||(n as {fos?:unknown}).fos)return false;const outs=Object.entries(n.ifaces??{}).filter(([,c])=>c.nat==='outside').map(([p])=>p);if(!outs.length&&n.nat?.overload?.iface)outs.push(n.nat.overload.iface);
+ return outs.some(p=>n.ifaces?.[p]?.ip===addr);}; /* every outside port (sdwan-branch/fortinet branch firewalls have two circuits; checker round 3) */
 const initTtl=(d:Device)=>d.kind==='workstation'?128:isHostDev(d)||['junos','fboss'].includes(flavorOf(d))?64:255;
 const styleOf=(d:Device):Style=>d.kind==='workstation'?'win':isHostDev(d)?'linux':'ios';
 const pduOf=(p:Pkt):Pdu=>({ip:{src:p.src||'0.0.0.0',dst:p.dst,ttl:p.ttl,proto:p.proto==='udp'?17:p.proto==='tcp'?6:1,len:20+8+p.size},...(p.l7?{l7:p.l7}:{}),...(p.proto==='tcp'?{tcp:{sport:p.sport??0,dport:p.dport??0,...(p.tcp??{seq:0,ack:0,flags:'ACK',window:65535})}}:p.proto==='udp'?{udp:{sport:p.sport??67,dport:p.dport??67}}:{icmp:{type:p.type,code:p.code,id:p.ident??hash(p.src+p.dst)%65536,seq:p.seq}})});

@@ -105,3 +105,13 @@ test('checker round 2: dr-pair\'s notes say whose servers may log in (not "the m
  assert.ok(p.config.some((c:string)=>/each site's firewall is managed from its own site's servers/.test(c)),'the per-site firewall sentence');
  assert.match(mnote(plan('small-office')),/only the management and server networks \(10\.10\.50\.0, 10\.10\.99\.0\) may log in/,'a named management network keeps the old sentence');
 });
+import {consoleStartCli} from '../src/manage.ts';
+test('checker round 3: every outside port of a state-held FortiGate offers no admin SSH, and its display says `allowaccess ping` (sdwan-branch/fortinet BR1-FW / BR2-FW, two circuits each)',()=>{
+ const b=plan('sdwan-branch','fortinet').board;const rt=createNetRuntime();const isp=b.devices.find(d=>/^ISP-A/.test(d.name))!;
+ for(const n of ['BR1-FW','BR2-FW']){const fw=byName(b,n);const outs=Object.values(fw.net!.ifaces!).filter((i:Any)=>i.nat==='outside'&&i.ip).map((i:Any)=>i.ip as string);assert.ok(outs.length>=2,`${n}: two circuits`);
+  for(const ip of outs){let s:Any={mode:'exec',history:[]};let out='';for(const c of ['enable',`ssh -l admin ${ip}`]){const r=runLiveCli(b,isp.id,s,c,rt);s=r.session??s;out=r.output;}
+   assert.doesNotMatch(out,/trusted host|To allow this host|password:/i,`ISP → ${n} ${ip}: ${out.slice(0,200)}`);assert.match(out,/timed out/i,`ISP → ${n} ${ip}: ${out.slice(0,200)}`);}
+  /* the display agrees: `show full-configuration` gives every outside port `set allowaccess ping` only */
+  const cfg=runLiveCli(b,fw.id,consoleStartCli(fw) as Any,'show full-configuration',rt).output;const blocks=cfg.split(/\n\s*next\b/);
+  for(const ip of outs){const blk=blocks.find(x=>new RegExp(`set ip ${ip.replace(/\./g,'\\.')} `).test(x))??'';assert.match(blk,/set allowaccess ping\s*$/m,`${n} ${ip} display: ${blk.slice(-200)}`);}}
+});
