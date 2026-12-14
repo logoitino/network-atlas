@@ -42,7 +42,7 @@ export function planAppHosting(req:PlanRequest):Draft{
    // one-to-one: the public address maps to the whole server, so the site answers on 443 and the address answers a
    // ping — which is how a guide proves the service is really published before it tries the browser
    static:WEB_IPS.map((ip,j)=>({inside:ip,outside:PUBLIC[j]}))};
-  (net as {ha?:{mode:'active-passive';group:string;priority:number;preempt?:boolean;hbPorts:string[];peerDevice?:string;sessionPickup?:boolean}}).ha={mode:'active-passive',group:'1',priority:n===1?150:100,preempt:n===1,hbPorts:[] /* the heartbeat port, set when the link is cabled below */,sessionPickup:true};
+  (net as {ha?:{mode:'active-passive';group:string;priority:number;preempt?:boolean;hbPorts:string[];peerDevice?:string;sessionPickup?:boolean}}).ha={mode:'active-passive',group:'HA-EDGE-FW-1' /* the name the build's HA step gives the pair (after its primary) */,priority:n===1?150:100,preempt:n===1,hbPorts:[] /* the heartbeat port, set when the link is cabled below */,sessionPickup:true};
   addRoute(k,id,'0.0.0.0','0.0.0.0',w.ispIp);
   return id;});
  /* the HA heartbeat (FGCP hbdev): without it both units run as primary (split brain), each forwards, and a reply that comes back

@@ -16,11 +16,18 @@ export const isExcluded=(ip:string,list:readonly string[]|undefined)=>{const n=i
 
 /** The first and last address a pool can lease: its host range minus the exclusions (undefined when nothing is left).
     The pool's dynamic range (`range`, Kea / isc-dhcp / dnsmasq / Windows) bounds it too, as it bounds the engine's allocation. */
-export function poolSpan(p:{network:string;mask:string;excluded?:string[];range?:{start:string;end:string}},o:{skip?:(string|undefined)[]}={}):{first:string;last:string}|undefined{
- if(!isIp(p.network)||!isIp(p.mask))return;const base=ip2n(netOf(p.network,p.mask)),bc=ip2n(broadcastOf(p.network,p.mask));
- let lo=base+1,hi=bc-1;if(p.range&&isIp(p.range.start))lo=Math.max(lo,ip2n(p.range.start));if(p.range&&isIp(p.range.end))hi=Math.min(hi,ip2n(p.range.end));
- const runs=exclRuns([...(p.excluded??[]),...(o.skip??[]).filter((x):x is string=>isIp(x))]); /* `skip`: addresses the server holds itself (an ASA / FTD range must not contain its interface address) */for(const [a,z] of runs)if(lo>=a&&lo<=z)lo=z+1;for(const [a,z] of [...runs].reverse())if(hi>=a&&hi<=z)hi=a-1;
- return lo<=hi?{first:n2ip(lo),last:n2ip(hi)}:undefined;}
+type PoolLike={network:string;mask:string;excluded?:string[];range?:{start:string;end:string}};
+/** Every free stretch a pool leases from, in order: its host range (bounded by `range`) minus the exclusions and any `skip` addresses
+    (ones the server holds itself: an ASA / FTD range must not contain its interface address, FortiOS leaves the gateway out). FortiOS
+    and PAN-OS print one ip-range per stretch (firewall.ts poolSpans); the other OSes print the first and last (`poolSpan`). */
+export function freeSpans(p:PoolLike,o:{skip?:(string|undefined)[]}={}):{first:string;last:string}[]{
+ if(!isIp(p.network)||!isIp(p.mask))return [];const base=ip2n(netOf(p.network,p.mask)),bc=ip2n(broadcastOf(p.network,p.mask));
+ let lo=base+1;const hi0=p.range&&isIp(p.range.end)?Math.min(bc-1,ip2n(p.range.end)):bc-1;if(p.range&&isIp(p.range.start))lo=Math.max(lo,ip2n(p.range.start));
+ const out:{first:string;last:string}[]=[];for(const [a,z] of exclRuns([...(p.excluded??[]),...(o.skip??[]).filter((x):x is string=>isIp(x))])){if(z<lo)continue;if(a>hi0)break;if(a>lo)out.push({first:n2ip(lo),last:n2ip(a-1)});lo=z+1;}
+ if(lo<=hi0)out.push({first:n2ip(lo),last:n2ip(hi0)});return out;}
+
+/** The first and last address a pool can lease (undefined when nothing is left): the ends of `freeSpans`. */
+export function poolSpan(p:PoolLike,o:{skip?:(string|undefined)[]}={}):{first:string;last:string}|undefined{const f=freeSpans(p,o);return f.length?{first:f[0].first,last:f[f.length-1].last}:undefined;}
 
 /** The exclusion runs as address pairs, for a CLI that prints one line per run (IOS `ip dhcp excluded-address A [B]`). */
 export const exclPairs=(list:readonly string[]|undefined):{lo:string;hi:string}[]=>exclRuns(list).map(([a,z])=>({lo:n2ip(a),hi:n2ip(z)}));

@@ -153,7 +153,7 @@ test('B1-11: PAN-OS `show config running` shows the admin password as a hash (ph
 });
 test('B1-12: typed FortiOS build lines: no refused line, and FortiGates that are not the WAN edge (full-build, dr-pair, colo-mmr) pass what Apply passes',()=>{
  for(const sc of ['full-build','dr-pair','colo-mmr','app-hosting']){const b0=planScenario(sc as never,{} as never,{unconfigured:true}).board;const T=typedFirewall(b0,['fortios','panos']);
-  assert.deepEqual(T.refused,[],`${sc}: refused`);assert.deepEqual(T.undone,sc==='app-hosting'?['build:mgmt:edge-fw-2']:[],`${sc}: undone`); /* known, not B1: the build never addresses EDGE-FW-2's links to the leaves, so it has no inside interface to allow SSH on (its WAN allows ping only) */
+  assert.deepEqual(T.refused,[],`${sc}: refused`);assert.deepEqual(T.undone,[],`${sc}: undone`); /* app-hosting's EDGE-FW-2 used to stay undone (no inside interface to allow SSH on); B6-3 makes it the HA secondary, with no SSH step of its own */
   const rt=createNetRuntime(),bt=renewAll(T.b,rt).b,ba=renewAll(applyAll(b0),createNetRuntime()).b;assert.deepEqual(matrix(bt,rt),matrix(ba,createNetRuntime()),`${sc}: typed = Apply`);}
 });
 

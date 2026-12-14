@@ -161,3 +161,31 @@ test('R1-9/11: UniFi DHCP starts at the pool\'s first leasable address; FTD neve
  assert.match(fw(undefined),new RegExp(`dhcpd address ${N}\\.2-${N}\\.254 inside`),'no exclusions: the range skips the interface\'s own .1 (ASA/FTD refuse a range that holds it)');
  assert.match(fw([`${N}.200-${N}.254`]),new RegExp(`dhcpd address ${N}\\.2-${N}\\.199 inside`),'and stays inside the subnet\'s leasable span');
 });
+
+/* ---- FortiOS checks once B1 is on main (checker findings 1 and 4) ---- */
+test('R1-1: a FortiGate shows an Apply-built pool from .21 (start-ip) and still leases ≥ .21 after a FortiOS edit (small-business/juniper FW-1); firewall.ts reads the shared helper',async()=>{
+ const {planNetwork}=await import('../src/planner/index.ts');const {createNetRuntime}=await import('../src/net/engine.ts');const {poolSpans}=await import('../src/cli/firewall.ts');const {freeSpans}=await import('../src/net/dhcpPool.ts');
+ const L:Lab={b:planNetwork({tier:'small-business',vendor:'juniper'} as Any).board,rt:createNetRuntime(),log:[]};const fw=L.b.devices.find(d=>d.name==='FW-1')!,p0=(fw.net as Any).dhcpPools[0],pfx=p0.network.split('.').slice(0,3).join('.')+'.';
+ const start=new RegExp(`set start-ip ${pfx.replace(/\./g,'\\.')}21\\b`);
+ assert.match(cli(L,fw.id,['show system dhcp server']),start,'start-ip .21 (the excluded list holds runs)');
+ cli(L,fw.id,['config system global','set hostname FW-1','end']);
+ assert.match(cli(L,fw.id,['show system dhcp server']),start,'still .21 after an edit recompiles the FortiOS config');
+ const pc=L.b.devices.find(d=>d.net?.lease?.ip?.startsWith(pfx))!;L.b={...L.b,devices:L.b.devices.map(d=>d.id===pc.id?{...d,net:{...d.net,lease:undefined}}:d) as Any};L.b=L.rt.dhcpRenew(L.b,pc.id).board;
+ const ip=dev(L,pc.id).net?.lease?.ip!;assert.ok(Number(ip.split('.')[3])>=21,`lease after the edit: ${ip}`);
+ /* one exclusion reader: FortiOS ip-ranges are the shared free stretches, gateway left out */
+ const P={...POOL(),excluded:[`${N}.1-${N}.20`,`${N}.100 ${N}.110`]};assert.deepEqual(poolSpans(P as Any),freeSpans(P,{skip:[P.gateway]}).map(x=>({a:x.first,z:x.last})));assert.deepEqual(poolSpans(P as Any).map(x=>x.a),[`${N}.21`,`${N}.111`]);
+});
+
+test('R1-4: app-hosting HA survives FortiOS: `show system ha` prints the cluster, roles stay primary / secondary after an edit on either unit, and the build\'s Apply equals its typed lines',async()=>{
+ const L=await appHosting();const sh=cli(L,'edge-fw-1',['show system ha']);
+ for(const l of [/config system ha/,/set mode a-p/,/set hbdev "?port16"? 50/,/set session-pickup enable/,/set priority 150/,/set override enable/])assert.match(sh,l,'show system ha prints the cluster');
+ cli(L,'edge-fw-1',['config system global','set hostname EDGE-FW-1','end']);cli(L,'edge-fw-2',['config system global','set hostname EDGE-FW-2','end']);
+ assert.equal(L.rt.haStatus(L.b,'edge-fw-1').role,'primary','EDGE-FW-1 stays primary after FortiOS edits');assert.equal(L.rt.haStatus(L.b,'edge-fw-2').role,'secondary','EDGE-FW-2 stays secondary');
+ const r=out(L);assert.ok(r.ok&&!r.devs.has('edge-fw-2'),'and the path still avoids the standby');
+ /* the build's HA step: Apply stores what typing the step's lines stores */
+ const {planScenario}=await import('../src/planner/index.ts');const {buildPlan}=await import('../src/net/build.ts');const {runLiveCli,initialCli}=await import('../src/manage.ts');const {createNetRuntime}=await import('../src/net/engine.ts');
+ const u=planScenario('app-hosting' as never,{} as never,{unconfigured:true}).board;const st=buildPlan(u).steps.find((s:Any)=>s.id==='build:ha:edge-fw-1')!;
+ let typed=u;const rt=createNetRuntime();for(const c of st.cli){let s:Any=initialCli;for(const l of c.lines){const x=runLiveCli(typed,c.device,s,l,rt);typed=x.board;s=x.session;}}
+ const applied=st.apply(u),pick=(b:Any,id:string)=>({...(b.devices.find((d:Any)=>d.id===id).net as Any).ha});
+ for(const id of ['edge-fw-1','edge-fw-2'])assert.deepEqual(pick(applied,id),pick(typed,id),`${id}: Apply == typed`);
+});

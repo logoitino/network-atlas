@@ -19,6 +19,7 @@ import {envOf} from './physical.ts';
 const hwOf=(d:Device)=>{try{return hwStatus(d) as unknown as {psus:{slot?:number|string;ok?:boolean;blank?:boolean;watts?:number}[];fans:{slot?:number|string;ok?:boolean;rpm:number}[];temps:{inlet:number;cpu:number;asic:number}};}catch{return {psus:[],fans:[],temps:{inlet:24,cpu:45,asic:52}};}};
 
 import type {CliSession,CliResult} from './ios.ts';
+import {freeSpans} from '../net/dhcpPool.ts';
 
 // ================================================================== zone policy → stateful ACLs
 export type FwPolicy={name:string;from:string[];to:string[];src:string[];dst:string[];svc:string[];action:'allow'|'deny';nat?:boolean;disabled?:boolean};
@@ -34,10 +35,7 @@ function ifNets(n:NetExt):IfNet[]{const out:IfNet[]=[];for(const [p,c] of Object
 /** The address runs a pool leases, as the engine leases (dhcpRenew): never the gateway or an excluded address ('A-B', IOS-style 'A B' or 'A'), inside
     its range if it has one. Both decompilers write their ranges from this (FortiOS one ip-range per run, PAN-OS one ip-pool member per run), so a commit keeps
     what Apply stored: '.1-.20' excluded → .21-.254, and a mid-pool exclusion stays out (checker round 1) */
-export function poolSpans(p:DhcpPool):{a:string;z:string}[]{const gw=p.gateway&&isIp(p.gateway)?ip2n(p.gateway):-1;
- const ex=(x:number)=>x===gw||(p.excluded??[]).some(e=>{const [a,z]=e.trim().split(/\s*-\s*|\s+/);if(!isIp(a))return false;return z&&isIp(z)?x>=ip2n(a)&&x<=ip2n(z):x===ip2n(a);});
- const lo=p.range?ip2n(p.range.start):ip2n(p.network)+1,hi=p.range?ip2n(p.range.end):ip2n(p.network)+2**(32-mask2len(p.mask))-2;const out:{a:string;z:string}[]=[];let a=-1;
- for(let x=lo;x<=hi+1;x++){const free=x<=hi&&!ex(x);if(free&&a<0)a=x;if(!free&&a>=0){out.push({a:n2ip(a),z:n2ip(x-1)});a=-1;}}return out;}
+export function poolSpans(p:DhcpPool):{a:string;z:string}[]{return freeSpans(p,{skip:[p.gateway]}).map(x=>({a:x.first,z:x.last}));} /* one exclusion reader for every OS (src/net/dhcpPool.ts, B6): same spans as before, gateway left out */
 /** The CLIs' ranges back to the excluded list Apply stores: every host address outside them, as compact 'A-B' runs (was one entry per address) */
 function exclOf(net:string,mask:string,ranges:[number,number][]):string[]{const out:string[]=[];const lo=ip2n(net)+1,hi=ip2n(net)+2**(32-mask2len(mask))-2;let a=-1;
  for(let x=lo;x<=hi+1;x++){const out_=x<=hi&&!ranges.some(([r0,r1])=>x>=r0&&x<=r1);if(out_&&a<0)a=x;if(!out_&&a>=0){out.push(a===x-1?n2ip(a):`${n2ip(a)}-${n2ip(x-1)}`);a=-1;}}return out;}
