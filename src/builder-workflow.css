@@ -2068,6 +2068,11 @@ main.builder[data-tool=pan] svg.builder-diagram.is-panning,main.builder[data-too
 .cable-armed-bar{display:flex;align-items:center;gap:8px;background:#14232b;color:#fff;border-color:#0e7a5b}
 .cable-armed-bar .sb-count{color:#e6f4ef}
 .cable-armed-bar button{background:#fff;color:#14232b;border-color:#cfd9de}
+/* Clear Data Center 2D Front|Rear segmented toggle and top-docked tool rail so floating selection / held-cable bars never sit behind them */
+.workflow-stage .scene.full-canvas:has(> .dc-side-seg) .map-stage .align-bar,
+.lab-stage.ws-on:has(.ws-rail.ws-dock.edge-top) .map-stage .align-bar{top:54px}
+.lab-stage.ws-on.ws-tray-left:not(.ws-tray-collapsed) .scene.full-canvas > .dc-side-seg{left:calc(var(--ws-tray) + 64px)!important}
+.lab-stage.ws-on.ws-tray-left.ws-tray-collapsed .scene.full-canvas > .dc-side-seg{left:108px!important}
 .sel-bar .sb-count{font-size:var(--fs-sm,12px)}.sel-bar .sb-hint{font-size:var(--fs-xs,11px);color:#5b6b73}
 .sel-bar .sb-group{display:inline-flex;gap:2px;padding-left:6px;border-left:1px solid #dbe3e7}
 .sel-bar .sb-del{background:#fee2e2!important;color:#991b1b!important;border-color:#fecaca!important}

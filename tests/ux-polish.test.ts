@@ -56,4 +56,6 @@ test('vertical/grid Device Tray keeps category tabs and ProTip cleanly above dev
  assert.match(css,/\.device-tray\.tray-grid \.tray-cats > button\{[^}]*height:auto!important;[^}]*min-height:var\(--atlas-btn-sm,28px\)/,'wrapped category buttons override horizontal tray height:100% and stay on the 28px scale');
  const tip=readFileSync(new URL('../src/ui/studio/ProTip.tsx',import.meta.url),'utf8');
  assert.match(tip,/onPointerDown=\{onDown\}[\s\S]*onPointerMove=\{onMove\}/,'ProTip chip supports pointer drag to move out of the way');
+ const wf=readFileSync(new URL('../src/builder-workflow.css',import.meta.url),'utf8');
+ assert.match(wf,/\.scene\.full-canvas:has\(> \.dc-side-seg\) \.map-stage \.align-bar[\s\S]*top:54px/,'floating held-cable / selection bar drops cleanly below Data Center Front|Rear toggle');
 });

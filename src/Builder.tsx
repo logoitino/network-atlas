@@ -2776,9 +2776,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    <span className="sb-count"><b>{pendingCable?CABLE_TYPES[pendingCable.type].label:'Automatic cable'}</b>{pendingCable?.from?` · from ${endpointLabel(board,pendingCable.from)} — click far port/device`:autoCable?` · from ${endpointLabel(board,autoCable)} — click far port/device`:' · click a port or device'}</span>
    <button type="button" onClick={()=>cancelHeldCable()}>Put down (Esc)</button>
   </div>;
-  return <>
-   {armedBar}
-   {(multi.length>1||selCables.length>0)&&(threeD||view==='network'||view==='dc')&&<div className={`align-bar sel-bar${threeD?' sel-bar-3d':''}`} role="toolbar" aria-label={singleCab?'Manage selected cable':'Arrange selection'}>
+  return armedBar||((multi.length>1||selCables.length>0)&&(threeD||view==='network'||view==='dc')&&<div className={`align-bar sel-bar${threeD?' sel-bar-3d':''}`} role="toolbar" aria-label={singleCab?'Manage selected cable':'Arrange selection'}>
     {singleCab?<>
      <span className="sb-count"><b>{cableTitle(singleCab)}</b> <small>· {endpointLabel(board,singleCab.a)} ↔ {endpointLabel(board,singleCab.b)} · {carrier(board,singleCab)?'Up':'Down'}</small></span>
      <span className="sb-group" role="group" aria-label="Cable actions">
@@ -2795,8 +2793,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     </>}
     <button className="sb-del" onClick={()=>removeSelection(multi,selCables)} title="Delete (Del / Backspace) — Undo with Ctrl+Z">Delete</button>
     <button onClick={()=>{setMulti([]);setSelCables([]);setPinCable(null);}} aria-label="Clear selection" title="Clear selection (Esc)">×</button>
-   </div>}
-  </>;
+   </div>);
  };
  const ladderCard=view==='network'&&!chassisOpen&&!worldMode&&!careerOpen&&!howtoOpen&&!learnHost&&!typedHow&&!buildHow?<NextStepPill progress={progress as LearnProgress} onOpen={openLadderItem} onPath={()=>setLearnHost('path')}/>:null;
  const welcomeCard=welcome&&board.devices.length>0&&!chassisOpen&&level!=='expert'?(()=>{const ex=exState?findEx(exState.id):undefined;const pr=ex?progress.exercises[ex.id]:undefined;let rec:{exercise:string;reason:string}|undefined;try{rec=recommend(progress)[0];}catch{rec=undefined;}const recEx=rec?findEx(rec.exercise):undefined;
