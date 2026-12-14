@@ -45,8 +45,8 @@ test('EOS: modular 7804R4 Ethernet<slot>/<port>/1 naming and 800G 8×100G breako
  const rt=newRt();let b=board([dev('switch','m','CORE','arista-7804r4'),dev('switch','x','AI-LEAF','arista-7060x6-64pe')]);
  let r=cli(b,'m',['enable','configure terminal','interface Ethernet3/1/1','description slot3-port1','no switchport','ip address 10.1.1.1/31','end','show ip interface brief'],rt);
  assert.match(r.out,/CORE\(config-if-Et3\/1\/1\)#/);assert.match(r.out,/Ethernet3\/1\/1\s+10\.1\.1\.1(\/31)?\s/);assert.match(runningConfig(r.b.devices[0]),/interface Ethernet3\/1\/1\n description slot3-port1/);
- r=cli(b,'x',['enable','configure terminal','interface Ethernet1/1','speed 100g-8','interface Ethernet1/1/8','description lane8','end','show interfaces status'],rt);b=r.b;
- assert.doesNotMatch(r.out,/not found|Invalid/);assert.match(r.out,/Et1\/1\/8|Ethernet1\/1\/8/);
+ r=cli(b,'x',['enable','configure terminal','interface Ethernet1/1','speed 100g-1' /* 8×100G from one 800G OSFP: one lane per interface (Meta EBB HLD: PSM_8x100G speed 100g-1) */,'interface Ethernet1/8','description lane8','end','show interfaces status'],rt);b=r.b;
+ assert.doesNotMatch(r.out,/not found|Invalid/);assert.match(r.out,/Et1\/8\s|Ethernet1\/8\s/);
  assert.match(show(b,'x','show version',rt),/7060X6/i);assert.match(show(b,'m','show inventory',rt),/7804/);
  assert.match(show(b,'m','show environment cooling',rt),/System cooling status is/);
 });

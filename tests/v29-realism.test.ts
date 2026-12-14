@@ -12,12 +12,13 @@ import {opticPose,psuPose,fanPose,modulePose,swapPlan} from '../src/poses.ts';
 import {cableConnectors,lengthChoices,orderedLength,snapFixedLength,minBendM,breakoutLegLabel,JACKET_OPTIONS,cableTooltip} from '../src/cableSpec.ts';
 import {cableEndLabels} from '../src/cabling.ts';
 import {psuSpec} from '../src/psuSpec.ts';
+import {specFor} from '../src/specs/index.ts';
 
 const dev=(id:string,kind:Device['kind'],modelKey:string,o:Partial<Device>={})=>({...make(kind,0),id,name:id.toUpperCase(),modelKey,...o}) as Device;
 
 test('device realism: UniFi rear has no console, 7804R4 8 PSUs + 6 fabric, PA-3220 2U, 710P half-width, real PSU PIDs, PoE budgets', ()=>{
  for(const m of ['udm-pro-max','usw-pro-max-24-poe','usw-enterprise-24-poe','unvr']){const r=panelSpec(dev('u','switch',m),{side:'rear'});assert.ok(!r.jacks.some(j=>/console|mgmt0/i.test(j.label)),m);assert.ok(r.jacks.some(j=>/AC power inlet/.test(j.label)),m);}
- const r4=dev('r','switch','arista-7804r4');assert.equal(panelSpec(r4).extras.filter(e=>e.kind==='psu').length,8);assert.equal(panelSpec(r4,{side:'rear'}).extras.filter(e=>/^FM/.test(e.text??'')).length,6);
+ const r4=dev('r','switch','arista-7804r4');assert.equal(panelSpec(r4).extras.filter(e=>e.kind==='psu').length,8);assert.equal(specFor({modelKey:'arista-7804r4',kind:'switch'} as never)?.psu?.slots,8,'Datasheet tab = Anatomy: 8 PSU bays (Meta asset data)');assert.equal(panelSpec(r4,{side:'rear'}).extras.filter(e=>/^FM/.test(e.text??'')).length,6);
  assert.equal(panelSpec(dev('p','firewall','pa-3220')).u,2);const h=panelSpec(dev('a','switch','arista-710p-16p'));assert.equal(h.u,1);assert.equal(h.w,180);
  assert.equal(psuSpec(dev('c','switch','c9200-48p'))?.pid,'PWR-C6-1KWAC');assert.equal(psuSpec(dev('x','switch','arista-722xpm-48zy8'))?.pid,'PWR-1021-AC-RED');
  assert.match(panelSpec(dev('m','switch','usw-pro-max-24-poe')).jacks.find(j=>j.slot==='Cu9')!.label,/PoE\+\+/);

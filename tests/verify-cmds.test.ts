@@ -74,7 +74,7 @@ test('6b-5: the IOS DHCP-relay verify reads the interface the helper was put on 
   const o=cli(c.b,'x',c.verify,c.rt,c.s);assert.deepEqual(o.errors,[],c.verify[0]);assert.match(o.out,/ip helper-address 10\.0\.0\.5/,`${m}: the verify shows the helper`);}
 });
 
-test('6b-6: after a breakout (EOS `speed 25g-4`, NX-OS `map 25g-4x`, Junos channel-speed) the verify lists the lanes and runs',()=>{
+test('6b-6: after a breakout (EOS `speed forced 25gfull` per lane, NX-OS `map 25g-4x`, Junos channel-speed) the verify lists the lanes and runs',()=>{
  for(const [m,lane] of [['arista-7050cx3-32s',/Et1\/4\s/],['arista-7368x4',/Et1\/1\/4\s/],['nexus-9336c-fx2',/Eth1\/1\/4\s/],['qfx5120-48y',/xe-0\/0\/48:3\s/]] as const){
   const c=cfgThen('switch',m,'interface-breakout',{legs:4,speed:'25g'});assert.ok(c.verify.length>0,m);
   for(const v of c.verify){const o=cli(c.b,'x',[v],c.rt,c.s);assert.deepEqual(o.errors,[],`${m}: ${v}`);assert.match(o.out,lane,`${m}: ${v} shows lane 4`);}}
