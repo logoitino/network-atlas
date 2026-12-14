@@ -23,6 +23,7 @@ export const CABLE_TYPES={
  'qsfpdd-dac':{label:'QSFP-DD 400G passive DAC',media:'fiber',material:'copper',connector:'QSFP-DD to QSFP-DD',category:'Direct attach'},
  'qsfp28-aoc':{label:'QSFP28 100G active optical cable',media:'fiber',material:'fiber',connector:'QSFP28 to QSFP28 (integrated fiber)',category:'Active optical'},
  'mpo12-om4':{label:'MPO-12 OM4 multimode trunk',media:'fiber',material:'fiber',connector:'MPO-12 to MPO-12 (Type B)',category:'Fiber'},
+ 'mpo12-om4-apc':{label:'MPO-12 APC OM4 multimode trunk',media:'fiber',material:'fiber',connector:'MPO-12 APC to MPO-12 APC (Type B)',category:'Fiber'},
  'mpo12-os2':{label:'MPO-12 OS2 single-mode trunk',media:'fiber',material:'fiber',connector:'MPO-12 APC to MPO-12 APC (Type B)',category:'Fiber'},
  'stack-cable':{label:'Stacking cable (StackWise / Virtual Chassis)',media:'copper',material:'copper',connector:'Stack port to stack port',category:'Stacking'},
  'serial-v35':{label:'Serial V.35 DTE ↔ DCE (CAB-SS-V35MT + CAB-SS-V35FC)',media:'copper',material:'copper',connector:'Smart Serial to Smart Serial (V.35 male DTE ↔ female DCE)',category:'Serial WAN'},
@@ -65,7 +66,7 @@ export const isLcFiber=(t:CableType|undefined):t is FiberType=>t==='om3-lc-lc'||
 /** Console and power cords: documented, but service jacks are not lab data ports (never part of the data plane). */
 export const isServiceCable=(t:CableType|undefined):boolean=>Boolean(t&&(t.startsWith('console-')||t.startsWith('pwr-')));
 /** MPO trunks whose polarity (TIA-568.3-D Type A/B/C) matters on a direct optic-to-optic link. */
-export const isMpoTrunk=(t:CableType|undefined):boolean=>t==='mpo12-om4'||t==='mpo12-os2'||t==='mpo12-om5'||t==='mpo16-om4'||t==='mpo24-om4';
+export const isMpoTrunk=(t:CableType|undefined):boolean=>t==='mpo12-om4'||t==='mpo12-om4-apc'||t==='mpo12-os2'||t==='mpo12-om5'||t==='mpo16-om4'||t==='mpo24-om4';
 /** RJ-45 copper patch cords (all mate RJ-45 data jacks; category limits speed/reach, checked by the reach engine). */
 export const isRj45Cable=(t:CableType|undefined):boolean=>t==='cat5e-ethernet'||t==='cat6-ethernet'||t==='cat6a-ethernet'||t==='cat8-ethernet'||t==='cat6a-sftp'||t==='cat6-slim28';
 const cableTypes=Object.keys(CABLE_TYPES) as CableType[];
@@ -91,6 +92,7 @@ export const CABLE_STYLE:Record<CableType,{color:string;connector:string;label:s
  'qsfpdd-dac':{color:'#1f2a33',connector:'QSFP-DD',label:CABLE_TYPES['qsfpdd-dac'].label,short:'400G DAC'},
  'qsfp28-aoc':{color:'#22b8cf',connector:'QSFP28',label:CABLE_TYPES['qsfp28-aoc'].label,short:'100G AOC'},
  'mpo12-om4':{color:'#12a5b8',connector:'MPO-12',label:CABLE_TYPES['mpo12-om4'].label,short:'MPO OM4'},
+ 'mpo12-om4-apc':{color:'#12a5b8',connector:'MPO-12 APC',label:CABLE_TYPES['mpo12-om4-apc'].label,short:'MPO OM4 APC'},
  'mpo12-os2':{color:'#facc15',connector:'MPO-12 APC',label:CABLE_TYPES['mpo12-os2'].label,short:'MPO OS2'},
  'stack-cable':{color:'#4b5563',connector:'Stack',label:CABLE_TYPES['stack-cable'].label,short:'Stack'},
  'serial-v35':{color:'#1e3a8a',connector:'Smart Serial · V.35',label:CABLE_TYPES['serial-v35'].label,short:'V.35'},

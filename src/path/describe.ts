@@ -14,10 +14,10 @@ export function cableDescription(b:Board,c:Cable,len?:CableLength):string{
  if(!t)return (c.media==='fiber'?'Fibre cable (untyped legacy record)':'Copper Ethernet cable')+tail;
  if(t.startsWith('cat'))return `${CABLE_TYPES[t].label.replace(' Ethernet','')} ${m!==undefined&&m>10?'horizontal cable':'patch cord'} · RJ-45${tail}`;
  if(FIBRE[t])return `${FIBRE[t]} duplex LC ${m!==undefined&&m>10?'cable':'jumper'} · 2 fibres${tail}`;
- if(t==='mpo12-om4'||t==='mpo12-os2'){
+ if(t==='mpo12-om4'||t==='mpo12-om4-apc'||t==='mpo12-os2'){
   const optic=[x&&portOptic(x,c.a.port),y&&portOptic(y,c.b.port)].find(o=>o&&o!=='empty');
   const used=optic&&PARALLEL8.has(optic)?8:optic==='DR8-800'||optic==='DR8-1600'?12:undefined;
-  return `MPO-12 ${t.endsWith('os2')?'OS2 single-mode':'OM4 multimode'} trunk (Type B)${used?` · ${used} of 12 fibres lit`:' · 12 fibres'}${tail}`;
+  return `MPO-12 ${t.endsWith('os2')?'OS2 single-mode':t==='mpo12-om4-apc'?'APC OM4 multimode':'OM4 multimode'} trunk (Type B)${used?` · ${used} of 12 fibres lit`:' · 12 fibres'}${tail}`;
  }
  if(t==='mpo16-om4'as string)return `MPO-16 OM4 multimode trunk · 16 fibres (SR8)${tail}`;
  return CABLE_TYPES[t].label+tail;

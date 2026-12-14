@@ -209,7 +209,7 @@ export const FIBRE_REACH:ReachRow[]=[
  {standard:'400GBASE-SR4.2 (BiDi)',speed:400,fibre:'OM4',connector:'MPO-12',reachM:100,fibresUsed:8},{standard:'400GBASE-SR4.2 (BiDi)',speed:400,fibre:'OM5',connector:'MPO-12',reachM:150,fibresUsed:8},
  {standard:'400GBASE-DR4',speed:400,fibre:'OS2',connector:'MPO-12',reachM:500,fibresUsed:8},{standard:'400GBASE-FR4',speed:400,fibre:'OS2',connector:'LC',reachM:2000,fibresUsed:2},{standard:'400GBASE-LR4-10',speed:400,fibre:'OS2',connector:'LC',reachM:10000,fibresUsed:2},
  {standard:'400ZR',speed:400,fibre:'OS2',connector:'LC',reachM:120000,fibresUsed:2},
- {standard:'800G-DR8',speed:800,fibre:'OS2',connector:'MPO-16',reachM:500,fibresUsed:16},{standard:'800G-2xFR4',speed:800,fibre:'OS2',connector:'CS',reachM:2000,fibresUsed:4},{standard:'800G-2xSR4',speed:800,fibre:'OM3',connector:'MPO-12',reachM:60,fibresUsed:16},{standard:'800G-2xSR4',speed:800,fibre:'OM4',connector:'MPO-12',reachM:100,fibresUsed:16},{standard:'800G-2xSR4',speed:800,fibre:'OM5',connector:'MPO-12',reachM:100,fibresUsed:16},
+ {standard:'800G-DR8',speed:800,fibre:'OS2',connector:'MPO-16',reachM:500,fibresUsed:16},{standard:'800G-2xFR4',speed:800,fibre:'OS2',connector:'LC',reachM:2000,fibresUsed:4},{standard:'800G-2xSR4',speed:800,fibre:'OM3',connector:'MPO-12',reachM:60,fibresUsed:16},{standard:'800G-2xSR4',speed:800,fibre:'OM4',connector:'MPO-12',reachM:100,fibresUsed:16},{standard:'800G-2xSR4',speed:800,fibre:'OM5',connector:'MPO-12',reachM:100,fibresUsed:16},
  {standard:'800G-2xVR4',speed:800,fibre:'OM3',connector:'MPO-12',reachM:30,fibresUsed:16},{standard:'800G-2xVR4',speed:800,fibre:'OM4',connector:'MPO-12',reachM:50,fibresUsed:16},{standard:'800G-2xVR4',speed:800,fibre:'OM5',connector:'MPO-12',reachM:50,fibresUsed:16},
  {standard:'800G-SR8',speed:800,fibre:'OM4',connector:'MPO-16',reachM:100,fibresUsed:16},
  {standard:'800G-VR8',speed:800,fibre:'OM3',connector:'MPO-16',reachM:30,fibresUsed:16},{standard:'800G-VR8',speed:800,fibre:'OM4',connector:'MPO-16',reachM:50,fibresUsed:16},
@@ -331,14 +331,14 @@ export const OPTICS:Record<string,OpticSpec>=Object.fromEntries([
  O('qsfpdd-400g-dac','QSFP-DD',400,'400GBASE-CR8','copper','twinax',QSFP_OPTICS.DAC400.reachM,0,.2,0,{simKey:'DAC400'}),
  O('osfp-400g-dr4','OSFP',400,'400GBASE-DR4','OS2','MPO-12',500,1311,9,3.0),
  O('osfp-800g-2xdr4','OSFP',800,'800G-2xDR4','OS2','MPO-12',500,1311,15,3.0,{simKey:'2xDR4-800',approx:true,notes:'Twin-port OSFP: 2 × MPO-12 APC.'}),
- O('osfp-800g-2xfr4','OSFP',800,'800G-2xFR4','OS2','CS',2000,1311,16,4.0,{simKey:'2xFR4-800',approx:true,notes:'Lab cable: duplex LC per port.'}),
- O('osfp-800g-2xsr4','OSFP',800,'800G-2xSR4','OM4','MPO-12',100,850,16,1.9,{simKey:'2xSR4-800',approx:true,notes:'Twin-port OSFP: 2 × 400GBASE-SR4 over 2 × MPO-12 APC (incompatible with legacy UPC) — 60 m OM3 / 100 m OM4 / 100 m OM5 (optics catalogue 800G-2xSR4).'}),
- O('osfp-800g-2xvr4','OSFP',800,'800G-2xVR4','OM4','MPO-12',50,850,16,1.9,{simKey:'2xVR4-800',approx:true,notes:'Twin-port OSFP: 2 × 400G VR4-class over 2 × MPO-12 APC (Arista OSFP-800G-2VSR4 / NVIDIA MMA4Z00-NS; APC does not mate legacy UPC) — 30 m OM3 / 50 m OM4 / 50 m OM5 (optics catalogue 800G-2xVR4).'}),
- O('osfp-800g-dr8','OSFP',800,'800GBASE-DR8','OS2','MPO-16',500,1311,16,3.0,{simKey:'DR8-800',approx:true}),
+ O('osfp-800g-2xfr4','OSFP',800,'800G-2xFR4','OS2','LC',2000,1311,16,4.0,{simKey:'2xFR4-800',approx:true,notes:'Twin-port OSFP: 2 × LC duplex (secondary summary citing the Arista 800G Optics FAQ: OSFP-800G-2FR4).'}),
+ O('osfp-800g-2xsr4','OSFP',800,'800G-2xSR4','OM4','MPO-12',100,850,16,1.9,{simKey:'2xSR4-800',approx:true,notes:'Twin-port OSFP: 2 × 400GBASE-SR4 over 2 × MPO-12 APC (taken from the twin-port VR-class part; APC does not mate legacy UPC) — 60 m OM3 / 100 m OM4 / 100 m OM5 (optics catalogue 800G-2xSR4).'}),
+ O('osfp-800g-2xvr4','OSFP',800,'800G-2xVR4','OM4','MPO-12',50,850,16,1.9,{simKey:'2xVR4-800',approx:true,notes:'Twin-port OSFP: 2 × 400G VR4-class over 2 × MPO-12 APC (Arista OSFP-800G-2VSR4, per a secondary summary citing the Arista 800G Optics FAQ / NVIDIA MMA4Z00-NS; APC does not mate legacy UPC) — 30 m OM3 / 50 m OM4 / 50 m OM5 (optics catalogue 800G-2xVR4).'}),
+ O('osfp-800g-dr8','OSFP',800,'800GBASE-DR8','OS2','MPO-16',500,1311,16,3.0,{simKey:'DR8-800',approx:true,notes:'MPO-16 APC (secondary summary citing the Arista 800G Optics FAQ: LPO-800G-DR8).'}),
  O('osfp-800g-dac','OSFP',800,'800G OSFP DAC','copper','twinax',QSFP_OPTICS.DAC800.reachM,0,.1,0,{simKey:'DAC800',approx:true}),
  O('osfp-1600g-dr8','OSFP',1600,'1.6T DR8 (placeholder)','OS2','MPO-16',500,1311,25,3.0,{simKey:'DR8-1600',approx:true,notes:'IEEE 802.3dj in progress — placeholder.'}),
- O('osfp-800g-sr8','OSFP',800,'800G-SR8','OM4','MPO-16',100,850,15,1.9,{approx:true,notes:'MPO-16 APC (Arista 800G Optics FAQ: 800G parallel MMF uses angled APC connectors, not compatible with legacy UPC).'}),
- O('qsfpdd-800g-dr8','QSFP-DD',800,'800G-DR8','OS2','MPO-16',500,1311,16,3.0,{approx:true}),
+ O('osfp-800g-sr8','OSFP',800,'800G-SR8','OM4','MPO-16',100,850,15,1.9,{approx:true,notes:'MPO-16 APC, taken from 800GBASE-VR8 (secondary summary citing the Arista 800G Optics FAQ: OSFP-800G-VSR8; SR8 itself is not in it). APC does not mate a flat UPC MPO.'}),
+ O('qsfpdd-800g-dr8','QSFP-DD',800,'800G-DR8','OS2','MPO-16',500,1311,16,3.0,{approx:true,notes:'MPO-16 APC (secondary summary citing the Arista 800G Optics FAQ: LPO-800G-DR8).'}),
 ].map(o=>[o.key,o]));
 export const OPTIC_KEYS=Object.keys(OPTICS);
 /** Catalogue optic for a simulator optic key (SR/LR/DAC + QSFP_OPTICS keys). */
@@ -378,7 +378,7 @@ export function connectorFitsOptic(o:OpticSpec,c:Connector):boolean{
  return o.connector==='MPO-12'&&c==='MPO-8'||o.connector==='MPO-8'&&c==='MPO-12';
 }
 /** CableType in src/cabling.ts that carries a simulator optic, for cross-checks. */
-export const simCableFibre=(t:CableType):FibreType|undefined=>t==='os2-lc-lc'||t==='mpo12-os2'?'OS2':t==='om4-lc-lc'||t==='mpo12-om4'?'OM4':undefined;
+export const simCableFibre=(t:CableType):FibreType|undefined=>t==='os2-lc-lc'||t==='mpo12-os2'?'OS2':t==='om4-lc-lc'||t==='mpo12-om4'||t==='mpo12-om4-apc'?'OM4':undefined;
 /** Sanity bridge: every simulator QSFP optic has a catalogue entry. */
 export const SIM_OPTICS_COVERED=(Object.keys(QSFP_OPTICS) as QsfpOptic[]).every(k=>Boolean(opticForSim(k)));
 

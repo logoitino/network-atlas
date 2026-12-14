@@ -1,11 +1,13 @@
-/* Test-first proof for all 7 official vendor-sourced items (2026-12-14, ~/Downloads/atlas-sources/*.pdf):
-   1. Arista 800G SR8/VR8/2VSR4 APC connector specs (Arista-800G_Optics_FAQ.pdf)
-   2. PAN-OS permitted-ip (MGT multi-entry + Interface Mgmt Profile) & mgmtGate/admitLines (PAN-OS 11.1/12.1 + KB 252003)
-   3. PAN-OS DHCP lease timeout & unlimited (PAN-OS 11.1 DHCP Server)
-   4. PAN-OS admin phash display & round-trip (Palo Alto KB 2237)
-   5. Cisco FTD CLISH configure/show ssh-access-list & https-access-list + overwrite semantics + mgmtGate (Cisco TechNote 222872)
-   6. UniFi Device SSH Authentication has no per-device source-IP allow-list (Ubiquiti Help Center 204909374)
-   7. Juniper MX204 Inline NAT is 1:1 static only; PAT needs MS-MPC/services card (Juniper Support KB + Junos Next Gen Services) */
+/* Proof for the 7 vendor-sourced items (2026-12-14). Sources: ~/Downloads/network-atlas/sources/*.pdf, which are SECONDARY SUMMARIES citing the
+   vendor pages named below (not the vendor pages themselves):
+   1. Arista 800G VSR8 / 2VSR4 / 400G-VSR4 APC connectors, 2FR4 2 × LC duplex, DR8 MPO-16 APC (summary citing the Arista 800G Optics FAQ)
+   2. PAN-OS permitted-ip: MGT interface list + interface management profile list (summary citing PAN-OS 11.1/12.1 docs and KB 252003)
+   3. PAN-OS DHCP `option lease timeout <minutes>` / `option lease unlimited` (summary citing PAN-OS 11.1 DHCP docs)
+   4. PAN-OS admin phash display & round-trip
+   5. Cisco FTD CLISH ssh-access-list / https-access-list on the Management interface, overwrite semantics (summary citing Cisco TechNote 222872)
+   6. UniFi Device SSH Authentication has no per-device source-IP allow-list (summary citing Ubiquiti Help Center 204909374)
+   7. Juniper MX204 inline NAT is static 1:1 only; PAT needs an MS-MPC / services card (summary citing Juniper's MX inline NAT pages)
+   The "NO-GO" tests at the end cover the checker's findings on 9040612 (all red on a09ec24). */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {blank,make,type Board} from '../src/board.ts';
@@ -15,7 +17,14 @@ import {OPTICS as DC_OPTICS,FIBRE_REACH} from '../src/dc/catalog.ts';
 import {consoleStartCli,runLiveCli} from '../src/manage.ts';
 import {admitLines,mgmtGate,mgmtRefusal,RESTRICT_OS,restrictLines,restrictState} from '../src/net/mgmtAccess.ts';
 import {createNetRuntime} from '../src/net/engine.ts';
-import {panosConfig} from '../src/cli/firewall.ts';
+import {panosConfig,cfgSig} from '../src/cli/firewall.ts';
+import {qsfpChoices} from '../src/optics.ts';
+import {lineWhy} from '../src/learn/lineWhy.ts';
+import {planScenario} from '../src/planner/index.ts';
+import {buildPlan} from '../src/net/build.ts';
+import {flavorOf} from '../src/cli/common.ts';
+import {CABLE_SPEC,cableConnectors} from '../src/cableSpec.ts';
+import {dev,board,link,cli,host,newRt} from './enterprise-kit.ts';
 import {commandsFor} from '../src/cli/intents.ts';
 
 function runSeq(b:Board,devId:string,cmds:string[]){
@@ -53,7 +62,7 @@ test('2-4. PAN-OS multi-entry permitted-ip, Interface Mgmt Profile permitted-ip,
   'set network profiles interface-management-profile MGMT-PROF permitted-ip 10.99.0.0/24',
   'set network interface ethernet ethernet1/1 layer3 ip 10.10.10.1/24',
   'set network dhcp interface ethernet1/1 server ip-pool 10.10.10.50-10.10.10.100',
-  'set network dhcp interface ethernet1/1 server lease unlimited',
+  'set network dhcp interface ethernet1/1 server option lease unlimited',
   'set mgt-config users netops password SuperSecret1!',
   'set mgt-config users netops permissions role-based superuser yes',
   'commit',
@@ -89,9 +98,8 @@ test('5. Cisco FTD CLISH configure/show ssh-access-list & https-access-list over
  assert.ok(g&&g.os==='ftd'&&g.acl.rules.length===2,'FTD mgmtGate enforces ssh-access-list');
  // Cisco TechNote 222872: admitLines must preserve existing CIDRs + new host in ONE comma-separated overwrite command
  assert.deepEqual(admitLines(d1,g,'10.20.0.5'),['configure ssh-access-list 10.99.0.0/24,10.50.0.0/24,10.20.0.5/32']);
- assert.deepEqual(restrictLines('ftd',['10.99.0.0','10.50.0.0']),['configure ssh-access-list 10.99.0.0/24,10.50.0.0/24']);
- const n2={};restrictState(n2,'ftd',['10.99.0.0']);
- assert.deepEqual((n2 as {ftdSshAcl?:string[]}).ftdSshAcl,['10.99.0.0/24']);
+ assert.ok(!(RESTRICT_OS as readonly string[]).includes('ftd'),'the build / planner never configure FTD from the CLI (FDM / FMC), so there are no FTD restrict helpers storing something typed CLI does not');
+ assert.ok(!restrictLines('panos',['10.99.0.0']).some(l=>/ssh-access-list/.test(l)));
 });
 
 test('6. UniFi has no per-device source-IP SSH allow-list (confirmed out of RESTRICT_OS)',()=>{
@@ -115,16 +123,16 @@ test('7. PAN-OS Apply -> panosConfig -> admitLines preserves existing permitted-
   'configure',
   'set network interface ethernet ethernet1/1 layer3 ip 10.10.10.1/24',
   'set network dhcp interface ethernet1/1 server ip-pool 10.10.10.50-10.10.10.100',
-  'set network dhcp interface ethernet1/1 server lease timeout 60',
-  'set network dhcp interface ethernet1/1 server lease unlimited',
+  'set network dhcp interface ethernet1/1 server option lease timeout 60',
+  'set network dhcp interface ethernet1/1 server option lease unlimited',
   'commit','exit',
  ]);
  const d3=r2.board.devices[0];
  assert.equal(d3.net?.dhcpPools?.[0]?.leaseMin,0);
- assert.match(panosConfig(d3),/lease unlimited/);
- assert.doesNotMatch(panosConfig(d3),/lease timeout 60/);
+ assert.match(panosConfig(d3),/option \{\s*lease (\{\s*)?unlimited;/);
+ assert.doesNotMatch(panosConfig(d3),/timeout 60/);
  d3.net!.dhcpPools![0].dns='1.1.1.1'; // simulate later Apply updating pool DNS → triggers panosMerge
- assert.match(panosConfig(d3),/lease unlimited/,'lease unlimited survives panosMerge');
+ assert.match(panosConfig(d3),/option \{\s*lease (\{\s*)?unlimited;/,'lease unlimited survives panosMerge, under option');
 
  // F5: FTD IPv6-only ::/0 emits no malformed IPv4 rule and CLISH help lists ssh-access-list
  const ftd2={...make('firewall',0),id:'ftd2',name:'FPR-2',modelKey:'fpr-1140'};
@@ -136,4 +144,112 @@ test('7. PAN-OS Apply -> panosConfig -> admitLines preserves existing permitted-
  const mx={...make('router',0),id:'mx1',name:'MX204-1',modelKey:'mx204'};
  const res=commandsFor(mx,'nat-pat',{insideIf:'Fo1',outsideIf:'Fo2',aclName:'NAT',networks:[]});
  assert.ok(res.kind==='unsupported'&&/MX204 cannot PAT/.test(res.reason)&&/MS-MPC/.test(res.reason));
+});
+
+/* ---- checker NO-GO on 9040612 (2026-12-14). Sources: ~/Downloads/network-atlas/sources/*.pdf, secondary summaries citing the vendor pages ---- */
+test('NO-GO 1: PAN-OS keeps the DHCP lease under the server options; typed `option lease`, the legacy bare form and Apply store the identical line and show it under option { lease … }',()=>{
+ const typed=(lease:string)=>{const fw={...make('firewall',0),id:'pa',name:'PA-L',modelKey:'pa-1410'};return runSeq({...blank(),devices:[fw]},'pa',['configure','set deviceconfig system hostname PA-L',
+  'set network interface ethernet ethernet1/1 layer3 ip 10.10.10.1/24','set network dhcp interface ethernet1/1 server ip-pool 10.10.10.50-10.10.10.100',`set network dhcp interface ethernet1/1 server ${lease}`,'commit','exit']).board.devices[0];};
+ const pan=(d:{net?:unknown})=>((d.net as {panos?:string[]}).panos??[]).filter(l=>/ lease /.test(l));
+ for(const [kind,min] of [['timeout 60',60],['unlimited',0]] as const){
+  const opt=typed(`option lease ${kind}`),bare=typed(`lease ${kind}`);
+  assert.equal(opt.net?.dhcpPools?.[0]?.leaseMin,min);assert.equal(bare.net?.dhcpPools?.[0]?.leaseMin,min);
+  assert.deepEqual(pan(opt),[`set network dhcp interface ethernet1/1 server option lease ${kind}`],'typed option form stored as typed');
+  assert.deepEqual(pan(bare),pan(opt),'the legacy bare form is stored as the option form');
+  assert.match(lineWhy(pan(opt)[0])??'',/option lease unlimited/,'the explainer reads the option form');
+  /* Apply: the same pool held in state (no typed lines) shows the same lease line under option */
+  const ap={...make('firewall',0),id:'pa2',name:'PA-L',modelKey:'pa-1410',net:{ifaces:{Cu1:{ip:'10.10.10.1',mask:'255.255.255.0'}},dhcpPools:[{name:'P',network:'10.10.10.0',mask:'255.255.255.0',excluded:['10.10.10.1-10.10.10.49','10.10.10.101-10.10.10.254'],leaseMin:min}]}};
+  const leaf=kind==='unlimited'?'unlimited;':'timeout 60;';const re=new RegExp(`option \\{\\s*lease (\\{\\s*)?${leaf}`);
+  assert.match(panosConfig(ap as never),re,`Apply ${kind}: under option`);assert.match(panosConfig(opt),re,`typed ${kind}: under option`);
+  assert.doesNotMatch(panosConfig(ap as never),/server \{\s*(ip-pool \S+;\s*)?lease /,'no bare lease leaf under server');
+  /* a later Apply that changes the pool keeps one option-form lease line (panosMerge does not swap in another form) */
+  const later={...opt,net:{...opt.net!,dhcpPools:opt.net!.dhcpPools!.map(p=>({...p,dns:'1.1.1.1'}))}};const sh=panosConfig(later);
+  assert.match(sh,re);assert.equal((sh.match(/\blease\b/g)??[]).length,1,sh);
+  /* a typed commit of that merged config compiles the same lease and stores the same line */
+  const again=runSeq({...blank(),devices:[later]},'pa',['configure','commit','exit']).board.devices[0];assert.equal(again.net?.dhcpPools?.[0]?.leaseMin,min);assert.deepEqual(pan(again).map(l=>l.toLowerCase()),pan(opt)); /* the rebuilt pool lines name the port as the decompiler does (Ethernet1/1, pre-existing) */}
+});
+
+test('NO-GO 2/3: APC 800G optics use an APC cable (no UPC alternative); a UPC MPO-12 no longer fits them; the 400G-VSR4 class is APC; 2xFR4 is 2 × LC duplex; DR8 is MPO-16 APC',()=>{
+ const apc=(t:string)=>(CABLE_SPEC as Record<string,{connectors:{polish?:string}[]}>)[t]?.connectors.every(c=>c.polish==='APC');
+ assert.ok(apc('mpo12-om4-apc'),'the APC trunk is APC at both ends');
+ assert.ok(cableConnectors('mpo12-om4-apc').every(c=>c.polish==='APC'),'and is drawn APC');
+ assert.ok(CABLE_SPEC['mpo12-om4'].connectors.every(c=>c.polish==='UPC'),'the 40G/100G SR4 trunk stays UPC');
+ for(const k of ['2xSR4-800','2xVR4-800','VR4-400'] as const){const o=QSFP_OPTICS[k] as {cable:string;alt?:readonly string[];connector:string};
+  assert.equal(o.cable,'mpo12-om4-apc',k);assert.match(o.connector,/APC/,k);for(const a of o.alt??[])assert.ok(apc(a),`${k} alt ${a} must be APC`);}
+ for(const k of ['SR8-800','VR8-800'] as const){const o=QSFP_OPTICS[k] as {cable:string;alt?:readonly string[]};assert.ok(apc(o.cable),`${k} cable APC`);for(const a of o.alt??[])assert.ok(apc(a),`${k} alt ${a} must be APC`);}
+ assert.ok(!qsfpChoices('OSFP','mpo12-om4').some(o=>/^2x[SV]R4-800$/.test(o)),'a UPC MPO-12 never lands on an APC twin-port optic');
+ assert.ok(['2xSR4-800','2xVR4-800'].every(o=>(qsfpChoices('OSFP','mpo12-om4-apc') as string[]).includes(o)),'the APC trunk fits both twin-port optics');
+ assert.ok(!qsfpChoices('QSFP-DD800','mpo24-om4').some(o=>/^[SV]R8-800$/.test(o)),'no UPC MPO-24 on the APC 800G SR8 / VR8');
+ assert.ok((qsfpChoices('QSFP112','mpo12-om4-apc') as string[]).includes('VR4-400'),'400G VR4 (the Arista 400G-VSR4 class) takes the APC trunk, so a 2xVR4 breaks out to it');
+ assert.ok((qsfpChoices('QSFP112','mpo12-om4') as string[]).includes('SR4-400')&&(qsfpChoices('QSFP28','mpo12-om4') as string[]).includes('SR4'),'UPC SR4 optics keep the UPC trunk');
+ assert.equal(OPTIC_TYPES['400GBASE-VR4'].connector,'MPO-12 APC');
+ assert.equal(DC_OPTICS['osfp-800g-2xfr4'].connector,'LC');assert.match(DC_OPTICS['osfp-800g-2xfr4'].notes??'',/2 × LC duplex/);
+ assert.ok(FIBRE_REACH.filter(r=>r.standard==='800G-2xFR4').every(r=>r.connector==='LC'));
+ for(const k of ['osfp-800g-dr8','qsfpdd-800g-dr8'])assert.match(DC_OPTICS[k].notes??'',/MPO-16 APC/,k);
+ /* citations stay inside what the summary covers: Arista is cited for VSR8 / 2VSR4 / 400G-VSR4 / 2FR4 / DR8, never as the source of SR8 or the 100 m 2xSR4 */
+ assert.doesNotMatch(QSFP_OPTICS['SR8-800'].source,/arista\.com/);assert.match(QSFP_OPTICS['SR8-800'].source,/not in that summary/);
+ assert.match(DC_OPTICS['osfp-800g-sr8'].notes??'',/SR8 itself is not in it/);
+ assert.match(OPTIC_TYPES['800G-2xSR4'].reachNote??'',/covers OSFP-800G-2VSR4, not this one/);
+});
+
+test('NO-GO 4: PAN-OS permitted-ip and the FTD ssh-access-list judge only sessions to the management interface; a PAN-OS data interface follows its own profile list',()=>{
+ const fw={...make('firewall',0),id:'pa',name:'PA-G',modelKey:'pa-1410'};
+ const {board:b1,outs}=runSeq({...blank(),devices:[fw]},'pa',['configure','set deviceconfig system permitted-ip 10.99.0.0/24',
+  'set network interface ethernet ethernet1/1 layer3 ip 10.10.10.1/24','set network interface ethernet ethernet1/2 layer3 ip 10.20.20.1/24',
+  'set network profiles interface-management-profile ADMIN ssh yes','set network profiles interface-management-profile ADMIN permitted-ip 10.10.10.50/32',
+  'set network interface ethernet ethernet1/1 layer3 interface-management-profile ADMIN',
+  'set network profiles interface-management-profile OPEN ssh yes','set network interface ethernet ethernet1/2 layer3 interface-management-profile OPEN','commit','exit']);
+ assert.ok(outs.some(o=>/committed successfully/.test(o)),outs.join('\n'));
+ const pa={...b1.devices[0],net:{...b1.devices[0].net!,mgmt:{ip:'10.99.0.5',mask:'255.255.255.0'}}};
+ const gm=mgmtGate(pa,'10.99.0.5');assert.ok(gm&&gm.name==='permitted-ip','a session to the MGT address is judged by the MGT list');
+ assert.match(mgmtRefusal(pa,gm,'ssh','10.20.0.5'),/MGT/);
+ const gd=mgmtGate(pa,'10.10.10.1');assert.ok(gd&&gd.name==='ADMIN','a data address is judged by its own profile list, not the MGT list');
+ assert.deepEqual(gd.acl.rules.map(r=>r.src),['10.10.10.50']);
+ assert.deepEqual(admitLines(pa,gd,'10.10.10.77'),['configure','set network profiles interface-management-profile ADMIN permitted-ip 10.10.10.77/32','commit']);
+ assert.match(mgmtRefusal(pa,gd,'ssh','10.10.10.77'),/profile ADMIN/);
+ assert.equal(mgmtGate(pa,'10.20.20.1'),undefined,'a profile with an empty permitted-ip list does not limit the address');
+ /* no profile list: a data address is not judged by the MGT list (as before 9040612) */
+ assert.equal(mgmtGate({...pa,net:{...pa.net,panosIfProfile:{}} as never},'10.10.10.1'),undefined);
+ /* restrictState (build Apply / planner) writes only the MGT list: a data address stays unjudged */
+ const st={...make('firewall',0),id:'pa3',name:'PA-S',modelKey:'pa-1410',net:{ifaces:{Cu1:{ip:'10.30.0.1',mask:'255.255.255.0'}}}};restrictState(st.net,'panos',['10.99.0.0']);
+ assert.ok(mgmtGate(st as never),'restricted (MGT list set)');assert.equal(mgmtGate(st as never,'10.30.0.1'),undefined,'the data interface is not covered by the MGT list');
+ /* FTD: the Management interface (configure network ipv4 manual) is judged, a data address is not */
+ const ftd={...make('firewall',0),id:'ftd',name:'FPR-G',modelKey:'fpr-1140'};
+ const f=runSeq({...blank(),devices:[ftd]},'ftd',['configure network ipv4 manual 192.168.45.45 255.255.255.0 192.168.45.1','configure ssh-access-list 10.99.0.0/24']).board.devices[0];
+ const gf=mgmtGate(f,'192.168.45.45');assert.ok(gf&&gf.os==='ftd');assert.match(mgmtRefusal(f,gf,'ssh','10.1.1.1'),/Management interface/);
+ assert.equal(mgmtGate(f,'10.0.0.1'),undefined,'the FTD ssh-access-list does not cover a data interface');
+ /* the build step and the plan's note state that scope (the lab reaches a PAN-OS on its data interfaces) */
+ const dc=planScenario('dc-evpn' as never,{redundancy:'high'} as never);const note=dc.config.find((c:string)=>/^Management access:/.test(c))??'';
+ assert.ok(dc.board.devices.some(d=>flavorOf(d)==='panos'&&mgmtGate(d)),'dc-evpn restricts its PAN-OS firewalls');
+ assert.match(note,/PAN-OS: `set deviceconfig system permitted-ip` limits only the MGT \(management\) port, so it does not restrict the data interfaces/);
+ const cp=planScenario('campus' as never,{vendor:'cisco',redundancy:'high',internetMbps:8000} as never,{unconfigured:true});
+ const ms=buildPlan(cp.board).steps.find(s=>/^build:mgmt:/.test(s.id)&&flavorOf(cp.board.devices.find(d=>d.id===s.device)!)==='panos');
+ assert.ok(ms,'a PAN-OS management step');assert.match(ms!.why,/log in through the management port\. It does not cover the data interfaces/);assert.doesNotMatch(ms!.why,/a refused SSH shows the line/);
+});
+
+test('NO-GO 4 (engine): an SSH to a PAN-OS data address is refused by that interface profile list, which the refusal names; an admitted host gets through it',()=>{
+ const rt=newRt();let b=board([dev('firewall','fw','PA','pa-1410'),dev('workstation','pc','PC1','optiplex-7010t')]);
+ b=link(b,'fw','ethernet1/1','pc','Ethernet');
+ const r=cli(b,'fw',['configure','set deviceconfig system hostname PA','set deviceconfig system permitted-ip 10.99.0.0/24',
+  'set network interface ethernet ethernet1/1 layer3 ip 10.10.10.1/24',
+  'set network profiles interface-management-profile ADMIN ssh yes','set network profiles interface-management-profile ADMIN ping yes','set network profiles interface-management-profile ADMIN permitted-ip 10.10.10.50/32',
+  'set network interface ethernet ethernet1/1 layer3 interface-management-profile ADMIN','set zone inside network layer3 ethernet1/1','set network virtual-router default interface ethernet1/1','commit'],rt);b=r.b;
+ assert.match(r.out,/committed successfully/,r.out);
+ b=host(b,'pc',['netsh interface ip set address "Ethernet" static 10.10.10.77 255.255.255.0 10.10.10.1'],rt).b;
+ const no=rt.request(b,'pc',{app:'ssh',target:'10.10.10.1'}).app;assert.equal(no.ok,false);assert.match(no.summary,/interface management profile ADMIN/,no.summary);
+ assert.match(no.summary,/set network profiles interface-management-profile ADMIN permitted-ip 10\.10\.10\.77\/32/);
+ b=host(b,'pc',['netsh interface ip set address "Ethernet" static 10.10.10.50 255.255.255.0 10.10.10.1'],rt).b;
+ const yes=rt.request(b,"pc",{app:"ssh",target:"10.10.10.1"}).app;assert.doesNotMatch(yes.summary,/permitted-ip|profile ADMIN|timed out/,yes.summary);assert.match(yes.summary,/Password/,"the session reached the login (past the profile list)");
+});
+
+test('NO-GO 7: a PAN-OS config saved before permitted-ip was modelled (old signature, no permittedIps fact) keeps its typed permitted-ip line',()=>{
+ const fw={...make('firewall',0),id:'pa',name:'PA-OLD',modelKey:'pa-1410'};
+ const d=runSeq({...blank(),devices:[fw]},'pa',['configure','set deviceconfig system hostname PA-OLD','set network interface ethernet ethernet1/1 layer3 ip 10.10.10.1/24',
+  'set deviceconfig system permitted-ip 10.99.0.0/24','commit','exit']).board.devices[0];
+ /* as saved before 9040612: the compile kept no panosPermittedIps, and the signature had no permittedIps key */
+ const net={...d.net!} as Record<string,unknown>;delete net.panosPermittedIps;const old=JSON.parse(cfgSig(net as never)) as Record<string,unknown>;delete old.permittedIps;net.panosSig=JSON.stringify(old);
+ const sh=panosConfig({...d,net:net as never});
+ assert.match(sh,/permitted-ip 10\.99\.0\.0\/24;/,'the typed line survives');assert.match(sh,/hostname PA-OLD;/);
+ /* and a board with the list modelled keeps it through an unrelated later Apply */
+ const later={...d,net:{...d.net!,routes:[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'10.10.10.254'}]}};assert.match(panosConfig(later),/permitted-ip 10\.99\.0\.0\/24;/);
 });

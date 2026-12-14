@@ -125,7 +125,7 @@ export function rackPowerStep(b:Board,d:Device,view?:GuideView):{title:string;bo
 }
 
 /* ---------------- cable tray rules ---------------- */
-export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','cat5e-ethernet','cat8-ethernet','cat6a-sftp','cat6-slim28','om3-lc-lc','om4-lc-lc','om5-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-os2','mpo12-om5','mpo16-om4','mpo24-om4','os2-sc-apc','os2-armored-osp','osfp-dac','qsfpdd-aec','osfp-aec','mpo12-lc-harness-om4','mpo12-lc-harness-os2','qsfpdd-4x100g-dac','qsfpdd-4x100g-aoc','osfp-2x400g-dac','osfp-8x100g-dac','qsfpp-dac','qsfp28-4x25g-dac','qsfpdd-2x100g-dac','stack-cable','serial-v35','serial-ss-2626x'];
+export const TRAY:CableType[]=['cat6-ethernet','cat6a-ethernet','cat5e-ethernet','cat8-ethernet','cat6a-sftp','cat6-slim28','om3-lc-lc','om4-lc-lc','om5-lc-lc','os2-lc-lc','sfp28-dac','qsfp28-dac','qsfp56-dac','qsfpdd-dac','qsfp28-aoc','mpo12-om4','mpo12-om4-apc','mpo12-os2','mpo12-om5','mpo16-om4','mpo24-om4','os2-sc-apc','os2-armored-osp','osfp-dac','qsfpdd-aec','osfp-aec','mpo12-lc-harness-om4','mpo12-lc-harness-os2','qsfpdd-4x100g-dac','qsfpdd-4x100g-aoc','osfp-2x400g-dac','osfp-8x100g-dac','qsfpp-dac','qsfp28-4x25g-dac','qsfpdd-2x100g-dac','stack-cable','serial-v35','serial-ss-2626x'];
 /** `optic` is the module to seat (undefined = keep what is there); `choices` are every QSFP optic that fits, preferred first. */
 export type Accept={ok:boolean;reason:string;optic?:OpticKind;choices?:OpticKind[]};
 /** Can one end of this cable type plug into this port? Seats the transceiver a real tech would insert. */
@@ -259,7 +259,7 @@ export function autoLink(b:Board,fromId:string,toId:string):{board?:Board;reason
  const x=at(b,fromId),y=at(b,toId);
  if(!x||!y||x.id===y.id)return {reason:'Choose two different devices to link.',seated:[]};
  const sameRack=Boolean(x.rack&&x.rack===y.rack);
- const order:CableType[]=sameRack?['qsfpdd-dac','qsfp56-dac','qsfp28-dac','sfp28-dac','os2-lc-lc','om4-lc-lc','mpo12-os2','mpo12-om4','qsfp28-aoc','cat6a-ethernet','cat6-ethernet']:['os2-lc-lc','om4-lc-lc','mpo12-os2','mpo12-om4','qsfp28-aoc','qsfpdd-dac','qsfp56-dac','qsfp28-dac','sfp28-dac','cat6a-ethernet','cat6-ethernet'];
+ const order:CableType[]=sameRack?['qsfpdd-dac','qsfp56-dac','qsfp28-dac','sfp28-dac','os2-lc-lc','om4-lc-lc','mpo12-os2','mpo12-om4','mpo12-om4-apc','qsfp28-aoc','cat6a-ethernet','cat6-ethernet']:['os2-lc-lc','om4-lc-lc','mpo12-os2','mpo12-om4','mpo12-om4-apc','qsfp28-aoc','qsfpdd-dac','qsfp56-dac','qsfp28-dac','sfp28-dac','cat6a-ethernet','cat6-ethernet'];
  const fits=(d:Device)=>ports(d).filter(p=>p!=='Mgmt0'&&!cableAt(b,{device:d.id,port:p})).map(p=>({p,t:new Set(cablesForPort(b,{device:d.id,port:p}))}));
  const fx=fits(x),fy=fits(y);let last='';
  // Quick-link never improvises copper SFP modules: RJ-45 cords only between real RJ-45 jacks.

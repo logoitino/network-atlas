@@ -993,7 +993,7 @@ export function createNetRuntime():NetRuntimeX{
   const pubWeb=isInternetNode(c,sv)&&(req.app==='http'||req.app==='https')&&sameNet(dst,PUB_NET,PUB_MASK);
   if((req.app==='ssh'||req.app==='telnet')&&fosNoAdmin(sv,sAddr))return done({ok:false,summary:'% Connection timed out; remote host not responding'}); /* no answer, no trusted-host advice: the outside port offers no admin login to anyone */
   if(!listening(sv,req.app)&&!pubWeb){back('RST, ACK');return done({ok:false,summary:`% Connection refused by remote host (${dst} port ${dport}/tcp closed — TCP RST)`});}
-  {const g=req.app==='ssh'||req.app==='telnet'?mgmtGate(sv):undefined;if(g&&!evalAcl(g.acl,{src:me,dst,proto:'tcp',dport}).permit){if(!g.drop)back('RST, ACK');
+  {const g=req.app==='ssh'||req.app==='telnet'?mgmtGate(sv,sAddr):undefined; /* sAddr: the box's own address the SYN reached (PAN-OS / FTD lists cover only their management interface) */if(g&&!evalAcl(g.acl,{src:me,dst,proto:'tcp',dport}).permit){if(!g.drop)back('RST, ACK');
    return done({ok:false,summary:mgmtRefusal(sv,g,req.app as 'ssh'|'telnet',me)});}} /* who may log in, per OS (src/net/mgmtAccess.ts): teach how to open it, not only that it is shut (Ian, 2026-12-12) */
   const sa=back('SYN, ACK',undefined,undefined,0,1460);if(sa.status!=='delivered')return done({ok:false,summary:'SYN-ACK lost: '+sa.reason});tx(d,mine,dst,sport,dport,'ACK');out.push(`TCP connection established ${me}:${sport} → ${dst}:${dport}`);
   if(req.app==='http'||req.app==='https'){

@@ -507,7 +507,7 @@ export function routeSlots(a:PlacedSlot,b:PlacedSlot):Route{
 export type PlanLink={cableId:string;fromRack:string;toRack:string;fromDevice:string;toDevice:string;cableType:string;optic?:OpticSpec;fibre?:FibreType;connector:Connector|'twinax';fibres:number;lengthM:number;lossDb:number;budgetDb:number;reachM:number;problems:string[]};
 export type PlanTrunk={id:string;from:string;to:string;fromName:string;toName:string;fibre:FibreType;fibreCount:number;fibresUsed:number;type:string;cassette:string;lengthM:number;lossDb:number;trays:string[];links:number;path:Pt[]};
 export type FibrePlan={trunks:PlanTrunk[];links:PlanLink[];virtual:boolean};
-const cableFibre=(c:Cable):FibreType|undefined=>{const t=c.type;if(!t)return c.media==='fiber'?'OM4':undefined;if(t==='os2-lc-lc'||t==='mpo12-os2')return 'OS2';if(t==='om4-lc-lc'||t==='mpo12-om4')return 'OM4';};
+const cableFibre=(c:Cable):FibreType|undefined=>{const t=c.type;if(!t)return c.media==='fiber'?'OM4':undefined;if(t==='os2-lc-lc'||t==='mpo12-os2')return 'OS2';if(t==='om4-lc-lc'||t==='mpo12-om4'||t==='mpo12-om4-apc')return 'OM4';};
 function endOptic(d:Device|undefined,port:string):OpticSpec|undefined{
  if(!d)return;const k=portOptic(d,port);if(k==='empty')return;const rates=physicalPortForSlot(d,port)?.opticalRates;
  return opticForSim(k,rates&&!rates.includes(25)?10:25);

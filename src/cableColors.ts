@@ -16,6 +16,7 @@ export const CABLE_TYPE_COLOR:Record<string,{color:string;label:string}>={
  'os2-sc-apc':{color:'#eab308',label:'OS2 SC/APC drop (yellow jacket, green APC connectors)'},
  'os2-armored-osp':{color:'#1f2937',label:'OS2 armoured outside plant (black jacket)'},
  'mpo12-om4':{color:'#0ea5b7',label:'MPO-12 OM4 trunk (aqua, TIA-598)'},
+ 'mpo12-om4-apc':{color:'#0ea5b7',label:'MPO-12 APC OM4 trunk (aqua jacket, green APC connectors)'},
  'mpo24-om4':{color:'#0ea5b7',label:'MPO-24 OM4 trunk (aqua, TIA-598)'},
  'mpo12-om5':{color:'#65a30d',label:'MPO-12 OM5 trunk (lime green)'},
  'mpo12-os2':{color:'#eab308',label:'MPO-12 OS2 trunk (yellow, TIA-598)'},

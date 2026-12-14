@@ -23,7 +23,7 @@ import {ledState} from './anatomy';
 export {panelSpec,jackFor,faceplatePort,RACK_FACE_W,U_H,type PanelSpec,type Jack} from './panels';
 
 type Plug={/** v42: the seated module's look (opticsCatalog: shell, pull tab, connector face, fins, WDM bands, PN) */look?:OpticLook;kind:'cable'|'optic'|'dac';color:string;bail?:string;lc?:boolean;tag?:string;/** Connector body seen in the cage/jack (cableSpec.cableConnectors). */conn?:ConnectorSpec};
-const CABLE_COL:Record<string,string>={'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a','qsfp28-dac':'#3d434a','qsfp56-dac':'#3d434a','qsfpdd-dac':'#3d434a','mpo12-om4':'#12a5b8','mpo12-os2':'#e8c21a','qsfp28-aoc':'#22b8cf',copper:'#2f6fd6',fiber:'#12a5b8'};
+const CABLE_COL:Record<string,string>={'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a','qsfp28-dac':'#3d434a','qsfp56-dac':'#3d434a','qsfpdd-dac':'#3d434a','mpo12-om4':'#12a5b8','mpo12-om4-apc':'#12a5b8','mpo12-os2':'#e8c21a','qsfp28-aoc':'#22b8cf',copper:'#2f6fd6',fiber:'#12a5b8'};
 /* Which optics show a bail / pull tab (colour always from optics.pullTabColour via tab()). */
 const hasBail=(o:string)=>Boolean(o)&&o!=='empty'&&!/^(DAC|AEC|AOC|T1G|T10G)/.test(o);
 export const portNo=(label:string)=>{const n=frontPortNumber(label);return Number.isFinite(n)?String(n):'';};

@@ -58,6 +58,9 @@ const specTable=():Record<CableType,CableSpec>=>SPEC_TABLE??=({
  'om5-lc-lc':fib('om5-lc-lc','TIA-492AAAE OM5 (wideband 850–953 nm)','50/125 µm wideband multimode','#84cc16',2,400,[LCU('lime'),LCU('lime')],2),
  'os2-lc-lc':fib('os2-lc-lc','ITU-T G.652.D / G.657.A1 OS2','9/125 µm single-mode','#d9a400',2,10000,[LCU('blue (UPC)'),LCU('blue (UPC)')],2,{notes:['APC (green, 8° angled) LC is used on PON and some DCI links; never mate APC to UPC.']}),
  'mpo12-om4':fib('mpo12-om4','IEC 61754-7 MPO-12, OM4','50/125 µm multimode','#8e44ad',3,150,[{name:'MPO-12',gender:'female',polish:'UPC'},{name:'MPO-12',gender:'female',polish:'UPC'}],12,{notes:['Pinned (male) ports on transceivers and cassettes take unpinned (female) cords.','Polarity Type B (key-up to key-up) for SR4 direct links.']}),
+ /* 800G twin-port multimode (OSFP-800G-2VSR4 class) and Arista 400G-VSR4 use angled MPO-12 on multimode, which does not mate the flat (UPC) MPO-12 of
+    40G / 100G-SR4 (secondary summary citing the Arista 800G Optics FAQ) */
+ 'mpo12-om4-apc':fib('mpo12-om4-apc','IEC 61754-7 MPO-12 APC, OM4','50/125 µm multimode','#12a5b8',3,100,[{name:'MPO-12',gender:'female',polish:'APC',boot:'green'},{name:'MPO-12',gender:'female',polish:'APC',boot:'green'}],12,{notes:['Angled (APC, 8°, green) MPO-12 on multimode: 800G twin-port VR/SR optics and 400G-VSR4. Never mate it to a flat (UPC) MPO-12 of a 40G/100G-SR4 optic.','Polarity Type B (key-up to key-up) for direct links.']}),
  'mpo12-os2':fib('mpo12-os2','IEC 61754-7 MPO-12 APC, OS2','9/125 µm single-mode','#c99a00',3,2000,[{name:'MPO-12',gender:'female',polish:'APC',boot:'green'},{name:'MPO-12',gender:'female',polish:'APC',boot:'green'}],12,{notes:['Single-mode MPO is always APC (green boot).']}),
  'mpo16-om4':fib('mpo16-om4','IEC 61754-7-2 MPO-16 (offset key), OM4','50/125 µm multimode','#7c3aed',3.2,100,[{name:'MPO-16',gender:'female',polish:'APC'},{name:'MPO-16',gender:'female',polish:'APC'}],16,{notes:['MPO-16 has an offset key and does not mate MPO-12.','400GBASE-SR8 QSFP-DD/OSFP modules (e.g. Cisco QDD-400G-SR8-S) use an MPO-16 APC (8° angled, green) interface even on multimode.']}),
  'sfp28-dac':dac('sfp28-dac','SFF-8402 SFP28, 25GBASE-CR (IEEE 802.3by)','SFP28 plug',[{maxM:2,awg:30},{maxM:3,awg:28},{maxM:5,awg:26}],4.5,5),
@@ -167,7 +170,7 @@ export function cableConnectors(t:CableType):[ConnectorSpec,ConnectorSpec]{
  if(t==='mpo16-om4')return [c('mpo16'),c('mpo16')];
  if(t==='mpo24-om4')return [c('mpo24'),c('mpo24')];
  if(t.startsWith('mpo12-lc-harness'))return [{...c('mpo12'),...(t.endsWith('os2')?{polish:'APC' as const,body:'#16a34a'}:{})},c('lc-duplex')];
- if(t.startsWith('mpo12'))return [{...c('mpo12'),...(t==='mpo12-os2'?{polish:'APC' as const,body:'#16a34a'}:{})},{...c('mpo12'),...(t==='mpo12-os2'?{polish:'APC' as const,body:'#16a34a'}:{})}];
+ if(t.startsWith('mpo12')){const apc=t==='mpo12-os2'||t==='mpo12-om4-apc';return [{...c('mpo12'),...(apc?{polish:'APC' as const,body:'#16a34a'}:{})},{...c('mpo12'),...(apc?{polish:'APC' as const,body:'#16a34a'}:{})}];}
  if(t.endsWith('lc-lc')||t==='os2-armored-osp')return [c(t==='os2-lc-lc'?'lc-uniboot':'lc-duplex'),c(t==='os2-lc-lc'?'lc-uniboot':'lc-duplex')];
  if(t==='sfp28-dac')return [c('sfp-head'),c('sfp-head')];
  if(t==='qsfp28-4x25g-dac')return [c('qsfp-head'),c('sfp-head')];
@@ -198,6 +201,7 @@ export const JACKET_OPTIONS:Partial<Record<CableType,{name:string;hex:string}[]>
  'om5-lc-lc':[{name:'Lime green (OM5)',hex:'#84cc16'}],
  'os2-lc-lc':[{name:'Yellow (OS2)',hex:'#facc15'}],
  'mpo12-om4':[{name:'Aqua (OM4)',hex:'#12a5b8'},{name:'Heather violet (OM4)',hex:'#a855f7'}],
+ 'mpo12-om4-apc':[{name:'Aqua (OM4)',hex:'#12a5b8'},{name:'Heather violet (OM4)',hex:'#a855f7'}],
  ...Object.fromEntries((['cat5e-ethernet','cat6-ethernet','cat6a-ethernet','cat6-slim28','cat6a-sftp'] as CableType[]).map(t=>[t,[{name:'Blue (data)',hex:'#2f6fd6'},{name:'Yellow (PoE / AP)',hex:'#eab308'},{name:'Red (crossover / critical)',hex:'#dc2626'},{name:'Green (uplink)',hex:'#16a34a'},{name:'Grey',hex:'#9ca3af'},{name:'White',hex:'#f3f4f6'},{name:'Black',hex:'#111827'},{name:'Orange (OOB / mgmt)',hex:'#f97316'},{name:'Purple',hex:'#7c3aed'}]])),
 };
 /** DAC/AOC/AEC and stacking cables come only in fixed lengths (m); none longer than the cable's Max length (= engine reach). */

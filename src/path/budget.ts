@@ -165,7 +165,7 @@ export function mediumOfType(t:CableType|undefined,media:'copper'|'fiber',simOpt
  switch(t){
   case 'cat5e-ethernet':return 'cat5e';case 'cat6-ethernet':case 'cat6-slim28':return 'cat6';case 'cat6a-sftp':return 'cat6a';case 'mpo12-om5':return 'om5';case 'mpo24-om4':case 'mpo12-lc-harness-om4':return 'om4';case 'os2-armored-osp':case 'mpo12-lc-harness-os2':return 'os2';case 'qsfpp-dac':case 'qsfpdd-4x100g-dac':case 'osfp-2x400g-dac':case 'osfp-8x100g-dac':return 'dac';case 'qsfpdd-aec':case 'osfp-aec':return 'aec';case 'qsfpdd-4x100g-aoc':return 'aoc';case 'cat6a-ethernet':return 'cat6a';case 'cat8-ethernet':return 'cat8';
   case 'om3-lc-lc':return 'om3';case 'om5-lc-lc':return 'om5';
-  case 'om4-lc-lc':case 'mpo12-om4':case 'mpo16-om4':return 'om4';case 'os2-lc-lc':case 'mpo12-os2':case 'os2-sc-apc':return 'os2';
+  case 'om4-lc-lc':case 'mpo12-om4':case 'mpo12-om4-apc':case 'mpo16-om4':return 'om4';case 'os2-lc-lc':case 'mpo12-os2':case 'os2-sc-apc':return 'os2';
   case 'sfp28-dac':case 'qsfp28-dac':case 'qsfp56-dac':case 'qsfpdd-dac':case 'qsfp28-4x25g-dac':case 'qsfpdd-2x100g-dac':case 'osfp-dac':return 'dac';
   case 'qsfp28-aoc':return 'aoc';case 'stack-cable':return 'stack';
  }

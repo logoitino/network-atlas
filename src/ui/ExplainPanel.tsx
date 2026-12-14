@@ -4,7 +4,7 @@ import type {Board,Endpoint} from '../board';
 import {explainCable,explainEndpoint,explainModule,type Explain} from '../explain';
 import {ConnectorArt,type ArtKind} from './ConnectorArt';
 
-const JACKET:Record<string,string>={'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a','qsfp28-dac':'#3d434a','qsfp56-dac':'#3d434a','qsfpdd-dac':'#3d434a','mpo12-om4':'#7c3aa8','mpo12-os2':'#c9a000','qsfp28-aoc':'#e07a1f'};
+const JACKET:Record<string,string>={'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a','qsfp28-dac':'#3d434a','qsfp56-dac':'#3d434a','qsfpdd-dac':'#3d434a','mpo12-om4':'#7c3aa8','mpo12-om4-apc':'#7c3aa8','mpo12-os2':'#c9a000','qsfp28-aoc':'#e07a1f'};
 
 function Section({ex,art,color}:{ex:Explain;art?:boolean;color?:string}){
  return <div className="ex-section">
