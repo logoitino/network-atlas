@@ -170,6 +170,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 ## Session log (newest first, one line each)
 
+- 2026-12-14 ~12:06 (Metamate): Browser-proven **PASS** in Chrome (`cable-ux` rc=0 13s on the 11:44 release): verified concise 1-line Connections tooltip, empty-canvas drop/click cancel (zero stuck-on-mouse cables), floating `Put down (Esc)` bar clearing Data Center `Front | Rear`, click-to-highlight + floating Cable Management Bar (`Inspect · Test · Explain · Delete`), `Delete` key + `Ctrl+Z` undo, Delete-tool cable click, and drag-onto-device-body auto-port reconnection (`120f65d`, `59f5dca`, `2467716`, `b79c40c`, `e79d576`).
 - 2026-12-14 (Claude Code): Ian's run `builder cliguide hwcard check` 4/4 green: the EOS breakout + 7804R4 change is browser-proven.
 
 - 2026-12-14 (Claude Code): sourced items via Meta-internal knowledge (web is blocked by policy): EOS breakout is per lane (`speed forced 25gfull` on Et<n>/1-4; `speed <rate>g-<lanes>` for 100/200/400G legs) with one cage table `src/cageLanes.ts` for lab, intents, Doctor fix text and running-config (`42ea180`, `f3941fc`, `201a45c`; checker NO-GO round 1 with 26 broken cable × cage pairs, GO round 2 + two follow-ups); 7804R4 Datasheet 8 PSU bays. npm test 2,139/2,139. Not found internally: 800G SR8/VR8 polish, PAN-OS permitted-ip / DHCP lease / phash, FTD ssh-access-list, UniFi SSH, MX204 NAT — Ian can save vendor pages as PDF into `~/Downloads/atlas-sources/`. Ian, from Terminal: `scripts/run-browser-suite.sh builder cliguide hwcard check`.
