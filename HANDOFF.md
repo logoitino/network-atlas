@@ -170,6 +170,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 ## Session log (newest first, one line each)
 
+- 2026-12-14 ~10:37 (Metamate): Committed `06183a6` (**Device Tray Category/Tip Overlap Fix + Draggable ProTip** — kept wrapped `.tray-cats` strictly above `.tray-strip` with `height: auto!important; min-height: var(--atlas-btn-sm, 28px)` on `.tray-cats > button` so `End devices` and `💡 Tip` never spill behind or on top of device tiles; anchored `.pro-tip-pop` per dock edge; added viewport-clamped pointer drag + double-click / `Reset position` to `ProTip.tsx`; checker verified, 31/31 tests + tsc + Vite build + py_compile green). Claim removed; refreshing `release/`. Browser check for Ian: `scripts/run-browser-suite.sh benchvoid uiaudit toolbox`.
 - 2026-12-14 ~10:22 (Metamate): Browser-proven **4/4 PASS** in Chrome on the 10:18 release (`world-tools-rack` 37s, `world-context` 25s, `world-floorplan` 12s, `world-labels` 49s): live bounding-box assertions confirmed zero overlap between 3D City `ViewCube` (`Iso / Frame / Fit`), World toolbar, WAN & device callouts, and `Daylight / Dusk / Night` bar, with zero footer button clipping (`ba4fdaf`).
 - 2026-12-14 (Claude Code): Ian decided: DMZ stays out of login lists; dual-ISP Aruba build/guide STP mode difference stays documented. Still blocked: web tools (relaunch with `META_CLAUDE_ENABLE_WEB_TOOLS=1`) for the sourced items, and a lab for TRUTH-v49 (this Mac is an M1 Pro: the CML 2.10 amd64 package can't run here).
 
