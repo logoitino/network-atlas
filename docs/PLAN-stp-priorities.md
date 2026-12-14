@@ -27,7 +27,7 @@ Every place the app *designs* or *recommends* a spanning-tree root uses Cisco's 
 
 - Exercise *setup* boards that pre-set 4096 (traffic-bottleneck, etherchannel-lacp): board state, not a recommendation.
 - Typed CLI inputs in tests: 4096 stays a valid priority.
-- The `stp-root-access` drill (hidden priority 0) is a separate open item in HANDOFF.
+- The `stp-root-access` drill: since backlog B3 (2026-12-13) the fault is a typed priority-0 line the learner can see and undo; the Doctor and how-tos remove it first, then pin 24576 on the gateway.
 
 ## Tests
 
