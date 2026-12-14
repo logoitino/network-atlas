@@ -42,6 +42,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
+| Claude Code | 2026-12-14 | `src/cli/firewall.ts`, `src/optics.ts`, `src/opticsCatalog.ts`, `src/cableSpec.ts`, `src/dc/catalog.ts`, `src/net/mgmtAccess.ts`, `src/net/build.ts`, `src/learn/lineWhy.ts`, `src/planner/index.ts`, `tests/sourced-vendor-12-14.test.ts`, `README.md`, `docs/PLAN-*-12-13.md` | Fix checker NO-GO on 9040612 (PAN-OS `option lease`, 800G APC cables, 2xFR4 LC, mgmt gate scope, docs/citations) |
 
 ## Where to continue
 
