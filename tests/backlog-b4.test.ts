@@ -110,3 +110,9 @@ test('B4-8b live guide, cable legend and its closed pill end above a tall tray t
  assert.ok(css.includes('.lab-stage.ws-on .scene.full-canvas.has-tray .live-guide:not(.at-tr){bottom:calc(66px + var(--ws-below,0px));margin-bottom:0}'),'--ws-below already holds the dock: drop the workspace.css dock margin');
  assert.ok(css.includes('.lab-stage.ws-on.ws-tray-bottom.ws-tray-collapsed .scene.full-canvas .cable-legend,.lab-stage.ws-on.ws-tray-bottom.ws-tray-collapsed .scene.full-canvas.has-tray .live-guide:not(.at-tr){bottom:calc(56px + var(--ws-below,0px))}'));
 });
+/* browser uiaudit (2026-12-13, Ian's run): the in-builder Exam quick card (91cfc83) put a 10 px badge on the inspector screen, off the 6-step
+   type scale (11/12/13/15/18/22 px) that tests/uiaudit.py holds main.builder to; every .exam-quick rule stays on it */
+test('B4-9 the Exam quick card in the builder stays on the type scale',()=>{
+ const css=src('src/ui/exam-center.css'),rules=[...css.matchAll(/\.exam-quick[^{]*\{([^}]*)\}/g)].map(m=>m[1]);assert.ok(rules.length>5);
+ for(const r of rules)for(const m of r.matchAll(/font(?:-size)?:\s*(?:\d{3}\s+)?([\d.]+)px/g))assert.ok(['11','12','13','15','18','22'].includes(m[1]),`${m[1]}px in ${r.slice(0,60)}`);
+});
