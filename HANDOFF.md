@@ -170,6 +170,8 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 ## Session log (newest first, one line each)
 
+- 2026-12-14 (Claude Code): Ian's run `builder cliguide hwcard check` 4/4 green: the EOS breakout + 7804R4 change is browser-proven.
+
 - 2026-12-14 (Claude Code): sourced items via Meta-internal knowledge (web is blocked by policy): EOS breakout is per lane (`speed forced 25gfull` on Et<n>/1-4; `speed <rate>g-<lanes>` for 100/200/400G legs) with one cage table `src/cageLanes.ts` for lab, intents, Doctor fix text and running-config (`42ea180`, `f3941fc`, `201a45c`; checker NO-GO round 1 with 26 broken cable × cage pairs, GO round 2 + two follow-ups); 7804R4 Datasheet 8 PSU bays. npm test 2,139/2,139. Not found internally: 800G SR8/VR8 polish, PAN-OS permitted-ip / DHCP lease / phash, FTD ssh-access-list, UniFi SSH, MX204 NAT — Ian can save vendor pages as PDF into `~/Downloads/atlas-sources/`. Ian, from Terminal: `scripts/run-browser-suite.sh builder cliguide hwcard check`.
 
 - 2026-12-14 ~11:42 (Metamate): Fixed Data Center 2D `Front | Rear` (`.dc-side-seg`) overlapping `.cable-armed-bar` / `.sel-bar` (`src/builder-workflow.css`, `src/Builder.tsx`, `tests/ux-polish.test.ts`): dropped `.align-bar` to `top: 54px` whenever `.dc-side-seg` or top-docked `.ws-rail` is present, shifted `.dc-side-seg` cleanly right of left-docked Device Tray, and made `armedBar` / `sel-bar` mutually exclusive so they never stack. 31/31 tests + tsc + Vite build green. Refreshing `release/`. Browser check for Ian: `scripts/run-browser-suite.sh cable-ux`.
