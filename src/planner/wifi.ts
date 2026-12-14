@@ -43,7 +43,7 @@ export function unifiSiteFor(b:Board,gwId:string,req:PlanRequest,vlans:{id:numbe
  const nets:UNetwork[]=vlans.map(v=>{const [net,l]=v.subnet.split('/'),size=2**(32-Number(l)),pool=pools.find(p=>p.network===net),sp=pool?.excluded?.length?poolSpan(pool):undefined; /* the first leasable address: runs, IOS 'A B' or single addresses, any order (B6-1, checker round 1) */
   const start=sp?n2(sp.first):n2(net)+100;
   return {id:`net${v.id}`,name:v.name.replace(/-BR\d+$/,''),vlan:v.id,subnet:`${v.gateway}/${l}`,purpose:/guest/i.test(v.name)?'guest':/camera|iot/i.test(v.name)?'iot':'corporate',zone:/guest/i.test(v.name)?'hotspot':'internal',
-   dhcp:{enabled:Boolean(pool),start:ip(Math.min(start,n2(net)+size-3)),end:ip(n2(net)+size-2),dns:pool?.dns?[pool.dns]:undefined,leaseH:/guest/i.test(v.name)?8:24}};});
+   dhcp:{enabled:Boolean(pool),start:ip(Math.min(start,n2(net)+size-3)),end:ip(sp?Math.max(n2(sp.last),Math.min(start,n2(net)+size-3)):n2(net)+size-2) /* exclusions at the top of the pool trim its end too */,dns:pool?.dns?[pool.dns]:undefined,leaseH:/guest/i.test(v.name)?8:24}};});
  const netOfVlan=(id:number)=>nets.find(x=>x.vlan===id)?.id;
  const wifi:UWifi[]=ssidsFor(req,vlans).map((s,i)=>({id:`wifi${i+1}`,name:s.name,network:netOfVlan(s.vlan)??nets[0]?.id??'default',security:s.security==='wpa3'?'wpa3':'wpa2-wpa3',psk:s.psk,bands:s.security==='wpa3'?['2.4','5','6']:['2.4','5'],enabled:true}));
  // port profiles from the design's switch ports (access VLAN → that network; trunks → a profile per allowed set)

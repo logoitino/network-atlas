@@ -560,9 +560,9 @@ export function compileFortios(d:Device,root:FosNode):NetExt&{fosHostname?:strin
   if(pool&&n.nat?.overload&&pool.settings.startip){(n.nat.overload as {pool?:{name:string;start:string;end:string;type:string}}).pool={name:pe!.settings.poolname![0],start:pool.settings.startip[0],end:(pool.settings.endip??pool.settings.startip)[0],type:pool.settings.type?.[0]??'overload'};}}
  return n;
 }
-const QUOTE=new Set(['srcintf','dstintf','srcaddr','dstaddr','service','schedule','name','alias','interface','device','hostname','server','comments','description','location','contact-info','accprofile','associated-interface','extintf','monitor','health-check','zone','sdwan-zone','http-get']);
+const QUOTE=new Set(['srcintf','dstintf','srcaddr','dstaddr','service','schedule','name','alias','interface','device','hostname','server','comments','description','location','contact-info','accprofile','associated-interface','extintf','monitor','health-check','zone','sdwan-zone','http-get','group-name']);
 function renderFos(root:FosNode,ind:string,spec:typeof FOS):string{const L:string[]=[];
- const val=(k:string,v:string[])=>QUOTE.has(k)||((k==='dst'||k==='src')&&v.every(x=>!isIp(x)))?v.map(x=>`"${x}"`).join(' '):k==='password'?`ENC SH2${btoa(v.join('')).slice(0,24)}`:v.join(' ');
+ const val=(k:string,v:string[])=>k==='hbdev'?v.map((x,i)=>i%2?x:`"${x}"`).join(' ') /* hbdev "port16" 50: interface names quoted, priorities not */:QUOTE.has(k)||((k==='dst'||k==='src')&&v.every(x=>!isIp(x)))?v.map(x=>`"${x}"`).join(' '):k==='password'?`ENC SH2${btoa(v.join('')).slice(0,24)}`:v.join(' ');
  const sec=(name:string,s:FosSection,i:string)=>{L.push(`${i}config ${name}`);for(const [k,v] of Object.entries(s.settings))L.push(`${i}    set ${k} ${val(k,v)}`);
   const inl=s.edits[''];if(inl){for(const [k,v] of Object.entries(inl.settings))L.push(`${i}    set ${k} ${val(k,v)}`);for(const [sn,ss] of Object.entries(inl.sections))sec(sn,ss,i+'    ');}
   for(const e of (s.order.length?s.order:Object.keys(s.edits)).filter(x=>x!=='')){const nd=s.edits[e];if(!nd)continue;L.push(`${i}    edit ${/^\d+$/.test(e)?e:`"${e}"`}`);for(const [k,v] of Object.entries(nd.settings))L.push(`${i}        set ${k} ${val(k,v)}`);for(const [sn,ss] of Object.entries(nd.sections))sec(sn,ss,i+'        ');L.push(`${i}    next`);}

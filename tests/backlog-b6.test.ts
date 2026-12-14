@@ -108,7 +108,7 @@ test('3: the generic build treats EDGE-FW-2 as EDGE-FW-1\'s HA member: no addres
  assert.deepEqual(st.filter((s:Any)=>s.device==='edge-fw-2'||s.cli.some((c:Any)=>c.device==='edge-fw-2')).map((s:Any)=>s.id),['build:ha:edge-fw-1'],'EDGE-FW-2 appears only in the HA step');
  assert.ok(!JSON.stringify(st).includes('port16"\\n  set ip')&&!st.some((s:Any)=>s.cli.some((c:Any)=>c.lines.some((l:string)=>/edit "port16"/.test(l)))),'the heartbeat link is not addressed as a routed /31');
  const ha=st.find((s:Any)=>s.id==='build:ha:edge-fw-1')!;assert.deepEqual(ha.cli.map((c:Any)=>c.device),['edge-fw-1','edge-fw-2'],'typed on both units');
- for(const c of ha.cli){assert.ok(c.lines.includes('config system ha')&&c.lines.includes('  set mode a-p')&&c.lines.includes('  set hbdev "port16" 50'),c.lines.join('|'));}
+ for(const c of ha.cli){assert.ok(c.lines.includes('config system ha')&&c.lines.includes('  set mode a-p')&&c.lines.includes('  set hbdev "port16" 50')&&c.lines.includes('  set override enable'),c.lines.join('|')); /* override is per unit (not synced): on both */}
  assert.ok(ha.cli[0].lines.includes('  set priority 150')&&ha.cli[1].lines.includes('  set priority 100'),'the primary wins the election');
  const r=await typeBuild(u);assert.equal(r.stuck?.id,undefined,`a step that typing cannot complete: ${r.stuck?.id} (${r.errs.join(' | ')})`);assert.deepEqual(r.errs,[],'no FortiOS line refused');
  {const P=buildPlan(r.b);assert.ok(!P.active&&P.design.mode==='campus'&&P.steps.every((x:Any)=>x.done),'the plan is finished, not abandoned');}
@@ -157,6 +157,7 @@ test('R1-9/11: UniFi DHCP starts at the pool\'s first leasable address; FTD neve
  const L=newLab();place(L,'router','UDM','udm-pro' as never);L.b={...L.b,devices:L.b.devices.map(d=>({...d,net:{dhcpPools:[{...POOL(),excluded:[`${N}.1-${N}.20`,`${N}.250-${N}.254`]}]}})) as Any};
  const s=unifiSiteFor(L.b,'udm',{} as Any,[{id:10,name:'USERS',subnet:`${N}.0/24`,gateway:`${N}.1`,purpose:''}])!;
  assert.equal(s.networks[0].dhcp.start,`${N}.21`,'first leasable (was the highest exclusion end + 1, capped near the top)');
+ assert.equal(s.networks[0].dhcp.end,`${N}.249`,'exclusions at the top of the pool trim its end (B6 checker r2)');
  const fw=(ex?:string[])=>ftdRunning(box('firewall','fpr-1140',{ifaces:{Cu2:{ip:`${N}.1`,mask:'255.255.255.0',nat:'inside'}},dhcpPools:[{...POOL(),excluded:ex}]}));
  assert.match(fw(undefined),new RegExp(`dhcpd address ${N}\\.2-${N}\\.254 inside`),'no exclusions: the range skips the interface\'s own .1 (ASA/FTD refuse a range that holds it)');
  assert.match(fw([`${N}.200-${N}.254`]),new RegExp(`dhcpd address ${N}\\.2-${N}\\.199 inside`),'and stays inside the subnet\'s leasable span');
@@ -178,7 +179,7 @@ test('R1-1: a FortiGate shows an Apply-built pool from .21 (start-ip) and still 
 
 test('R1-4: app-hosting HA survives FortiOS: `show system ha` prints the cluster, roles stay primary / secondary after an edit on either unit, and the build\'s Apply equals its typed lines',async()=>{
  const L=await appHosting();const sh=cli(L,'edge-fw-1',['show system ha']);
- for(const l of [/config system ha/,/set mode a-p/,/set hbdev "?port16"? 50/,/set session-pickup enable/,/set priority 150/,/set override enable/])assert.match(sh,l,'show system ha prints the cluster');
+ for(const l of [/config system ha/,/set mode a-p/,/set hbdev "port16" 50/,/set group-name "HA-EDGE-FW-1"/,/set session-pickup enable/,/set priority 150/,/set override enable/])assert.match(sh,l,'show system ha prints the cluster');
  cli(L,'edge-fw-1',['config system global','set hostname EDGE-FW-1','end']);cli(L,'edge-fw-2',['config system global','set hostname EDGE-FW-2','end']);
  assert.equal(L.rt.haStatus(L.b,'edge-fw-1').role,'primary','EDGE-FW-1 stays primary after FortiOS edits');assert.equal(L.rt.haStatus(L.b,'edge-fw-2').role,'secondary','EDGE-FW-2 stays secondary');
  const r=out(L);assert.ok(r.ok&&!r.devs.has('edge-fw-2'),'and the path still avoids the standby');
