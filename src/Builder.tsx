@@ -1698,7 +1698,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  function inspectPort(e:Endpoint){
   if(shiftRef.current&&focus?.kind==='port'&&focus.device===e.device){shiftRef.current=false;const base=portSel.length?portSel:[focus.port];const next=base.includes(e.port)?base.filter(p=>p!==e.port):[...base,e.port];setPortSel(next);if(next.length)setFocus({kind:'port',device:e.device,port:next[next.length-1]});note(`${next.length} port${next.length===1?'':'s'} selected — configure them together in the inspector.`);return;}
   shiftRef.current=false;setPortSel([]);
-  select(e.device);setConfigPort(e.port);setFocus({kind:'port',...e});setLiveOpen(false);setMulti([]);dismissHoverNow();
+  select(e.device);setConfigPort(e.port);setFocus({kind:'port',...e});setLiveOpen(false);setMulti([]);setSelCables([]);dismissHoverNow();
   // Clicking a cabled port traces its whole physical run (through patch panels); a free port clears the trace.
   setTraceId(cableAt(board,e)?.id??'');setTraceFull(true);
  }
@@ -1721,7 +1721,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  }
  function selectOnCanvas(id:string){
   if(!connecting&&toolTap(id))return;
-  if(!connecting){select(id);return;}
+  if(!connecting){setSelCables([]);select(id);return;}
   if(!wireStart.port||wireStart.device===id){if(wireStart.device!==id)setWireStart({device:id,port:''});}
   else if(wireEnd.device!==id)setWireEnd({device:id,port:''});
  }

@@ -46,10 +46,10 @@ with sync_playwright() as p:
     expect(page.locator('.cable-ghost')).to_have_count(0)
     expect(page.locator('.cable-armed-bar')).to_have_count(0)
 
-    # 3. Click Cat6 -> armed bar appears -> click empty canvas puts it down cleanly
+    # 3. Click Cat6 -> armed bar appears -> click empty canvas (bottom-right, clear of top-left tool rail) puts it down cleanly
     cat6.click()
     expect(page.locator('.cable-armed-bar')).to_be_visible()
-    page.mouse.click(svg['x'] + 30, svg['y'] + 30)
+    page.mouse.click(svg['x'] + svg['width'] * 0.85, svg['y'] + svg['height'] * 0.85)
     page.wait_for_timeout(200)
     expect(page.locator('.cable-armed-bar')).to_have_count(0)
 
