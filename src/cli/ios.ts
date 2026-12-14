@@ -4,7 +4,7 @@ import {stpModeName} from '../net/stpMode.ts';
 import type {QosClassMap,QosAction} from '../net/types.ts';
 /* Cisco IOS-XE / NX-OS / Arista EOS command line (Packet Tracer-style behaviour). */
 import {reloadLog,needsSetup} from './boot.ts';
-import {cageClass as cageClassOf} from '../cabling.ts';import {isQsfpOptic as isQsfpOpt} from '../optics.ts';
+import {cageClass as cageClassOf,BREAKOUT,breakoutHead} from '../cabling.ts';import {cageLanes,laneRates,eosLegSpeed} from '../cageLanes.ts';import {isQsfpOptic as isQsfpOpt} from '../optics.ts';
 import {notSimulatedMessage} from '../features.ts';
 import {registerFw,fwConfirm,type FwApi} from './fwcli.ts';
 import {runningImage,shortVer,imagesFor,flashFiles,fwState,imageByFile,compatible,serverFiles,bootSelect,fsName,type FwState} from './firmware.ts';
@@ -157,7 +157,7 @@ export function runningConfig(d:Device):string{
   const c=n.ifaces?.[p]??{},pf=d.portProfiles?.[p];
   L.push(`interface ${f==='ios'?longIf(d,p):cliName(d,p)}`);
   if(c.description)L.push(` description ${c.description}`);
-  {const bo=(n as NetExt&{breakout?:Record<string,{legs:number;speed:string}>}).breakout?.[p.split('/')[0]];if(bo&&f==='eos'&&p.includes('/')&&Number(p.split('/').pop())<=bo.legs)L.push(parseInt(bo.speed)<=50?` speed forced ${bo.speed}full`:` speed ${bo.speed}-${(headRate(d,p.split('/')[0])>=400?8:4)/bo.legs}`);} /* 25G lanes as the fleet types them; 100/200G legs by lane count (`speed 100g-1` on an 8×100G OSFP, `speed 100g-2` on a 4×100G QSFP-DD) */ /* EOS breaks a port out by forcing each lane's rate (Meta fleet configs: `speed forced 25gfull` on Et16/1-4); the `-N` suffix (`speed 100g-4`) is lanes per interface, not a breakout */
+  {const bo=(n as BoX).breakout?.[p.split('/')[0]];if(bo&&f==='eos'&&p.includes('/')&&Number(p.split('/').pop())<=bo.legs)L.push(` ${eosSpeedLine(d,p.split('/')[0],bo)}`);} /* each leg's EOS speed line (Meta fleet configs: `speed forced 25gfull` on Et16/1-4, `speed 100g-1` on an 8×100G OSFP): what was typed, so running-config types back to the same breakout */
   if(isSw(d)&&!c.routed){
    if(f==='nxos')L.push(' switchport');
    const dtp=(c as {dtp?:string}).dtp;if(dtp){const av=(c as {dtpAccessVlan?:number}).dtpAccessVlan;if(av&&av!==1)L.push(` switchport access vlan ${av}`);L.push(` switchport mode dynamic ${dtp}`);}
@@ -396,7 +396,7 @@ const shut=(c:Ctx,down:boolean):R=>{
 };
 ifG.add('shutdown',c=>shut(c,true)).add('no shutdown',c=>shut(c,false));
 for(const sp of ['10','100','1000','10000','25000','40000','100000','auto'] as const)ifG.add(`speed ${sp}`,c=>edit(c,n=>{for(const p of targets(c))ifc(n,p).speed=sp;}));
-ifG.add('no speed',c=>edit(c,n=>{for(const p of targets(c))delete ifc(n,p).speed;const bx=n as NetExt&{breakout?:Record<string,unknown>};delete bx.breakout?.[c.s.port.split('/')[0]];}));
+for(const k of ['no speed','no speed <WORD>','no speed forced <WORD>','default speed','default speed <WORD>','default speed forced <WORD>'])ifG.add(k,c=>c.f==='eos'?eosNoSpeed(c):edit(c,n=>{for(const p of targets(c))delete ifc(n,p).speed;const bx=n as NetExt&{breakout?:Record<string,unknown>};delete bx.breakout?.[c.s.port.split('/')[0]];})); /* `no speed forced 25gfull` / `default speed` undo like `no speed` (EOS: eosNoSpeed joins the lanes again) */
 for(const dp of ['auto','full','half'] as const)ifG.add(`duplex ${dp}`,c=>edit(c,n=>{for(const p of targets(c))ifc(n,p).duplex=dp;}));
 ifG.add('no duplex',c=>edit(c,n=>{for(const p of targets(c))delete ifc(n,p).duplex;}));
 ifG.add('switchport',c=>edit(c,n=>{for(const p of targets(c))delete ifc(n,p).routed;}));
@@ -1757,27 +1757,59 @@ const licText=(c:Ctx)=>[...showLicenseLines({...c.d}),...(pendOf(c.d)?.license?[
 for(const k of ['license summary','license usage','license status','license all'])execG.add(`show ${k}`,c=>ok(licText(c)));
 execG.add('show platform',c=>ok(showPlatformLines(c.d).join('\n')));execG.add('show module',c=>ok(showPlatformLines(c.d).join('\n')));
 // ---- breakout (no-op validations: lanes appear when a breakout cable is fitted)
-type BoX=NetExt&{breakout?:Record<string,{legs:number;speed:string}>};
+type BoRec={legs:number;speed:string;/** EOS: lanes per interface */lanes?:number;/** EOS: the speed form typed, printed back by running-config */form?:'forced'|'bare'|'lanes'};
+type BoX=NetExt&{breakout?:Record<string,BoRec>};
 const qsfpHead=(d:Device,p:string)=>portMedium(d,p)==='fiber'&&/QSFP|OSFP/i.test(String((portStat as unknown as (b:Board,d:Device,p:string)=>{connector?:string})({version:1,devices:[d],racks:[],cables:[]} as never,d,p).connector??''));
 /* NX-OS `interface breakout module 1 port 49[-50] map 25g-4x` and EOS `speed forced 25gfull` per lane: the legs exist (and keep their own config) before the breakout cable is fitted */
 confG.add('interface breakout module <N> port <WORD> map <WORD>',(c,a)=>{if(c.f!=='nxos')return ok(caretFor(c,0));const m=a[2].match(/^(10g|25g|50g|100g)-([24])x$/);if(!m)return ok(caretFor(c,c.raw.indexOf(a[2])));const [x,y]=a[1].split('-').map(Number);const nums=Array.from({length:(y??x)-x+1},(_,i)=>x+i);
  const slots=nums.map(k=>resolveIf(c.d,`Ethernet${a[0]}/${k}`)?.split('/')[0]);if(slots.some(p=>!p||!qsfpHead(c.d,p!)))return ok(`ERROR: Invalid port ${a[1]} for breakout (QSFP ports only)`);
  return edit(c,n=>{const bx=n as BoX;bx.breakout??={};for(const p of slots)bx.breakout[p!]={legs:Number(m[2]),speed:m[1]};});});
 confG.add('no interface breakout module <N> port <WORD>',(c,a)=>{const [x,y]=a[1].split('-').map(Number);return edit(c,n=>{const bx=n as BoX;for(let k=x;k<=(y??x);k++){const p=resolveIf(c.d,`Ethernet${a[0]}/${k}/1`)?.split('/')[0]??resolveIf(c.d,`Ethernet${a[0]}/${k}`);if(p)delete bx.breakout?.[p];}});});
-/* EOS breakout = each lane's rate forced (`speed forced 25gfull`, or `speed 25g` on newer EOS) on the lanes Et<n>/1-4 of a QSFP head.
-   `speed <rate>-<lanes>` (`100g-4`, `100g-2`, `400g-8`) is one interface's rate over that many lanes: valid only when rate/lanes is a real
-   lane rate (10/25/50/100/200G) and never a breakout, so `speed 25g-4` (a 25G interface on four lanes) is refused (Meta EOS configs, D133593673) */
-const EOS_LANE=new Set([10,25,50,100,200]);
-/** a QSFP/OSFP head's native rate (QSFP+ 40, QSFP28 100, QSFP56 200, QSFP-DD 400, OSFP 800: the 800G 7060X6 / 7800R4 cages) */
-const headRate=(d:Device,p:string)=>{const k=String((portStat as unknown as (b:Board,d:Device,p:string)=>{connector?:string})({version:1,devices:[d],racks:[],cables:[]} as never,d,p).connector??'');return /OSFP/.test(k)?800:/QSFP-DD/.test(k)?400:/QSFP56/.test(k)?200:/QSFP28/.test(k)?100:40;};
-/* typed on a lane of a QSFP/OSFP head: an interface rate below the head's native rate is a breakout into native/rate interfaces (2, 4 or 8);
-   the native rate itself (`speed 100g-4` on a QSFP28) undoes it; a fixed-rate SFP port keeps the optic's rate in this lab */
-const eosBreak=(c:Parameters<Parameters<typeof ifG.add>[1]>[0],rate:number)=>{const head=c.s.port.split('/')[0];if(!qsfpHead(c.d,head))return ok('');const legs=headRate(c.d,head)/rate;
- if(legs===1)return edit(c,n=>{delete (n as BoX).breakout?.[head];});if(![2,4,8].includes(legs))return ok(`% Speed ${rate}G is not supported on this port`);
- return edit(c,n=>{const bx=n as BoX;bx.breakout??={};bx.breakout[head]={legs,speed:`${rate}g`};});};
-ifG.add('speed forced <WORD>',(c,a)=>{const m=a[0].match(/^(\d+)gfull$/);if(!m||c.f!=='eos'||!EOS_LANE.has(Number(m[1])))return ok(caretFor(c,c.raw.indexOf(a[0])));return eosBreak(c,Number(m[1]));});
-ifG.add('speed <WORD>',(c,a)=>{if(c.f!=='eos')return ok(caretFor(c,c.raw.indexOf(a[0])));const m=a[0].match(/^(\d+)g(?:-(\d))?$/);if(!m)return ok(caretFor(c,c.raw.indexOf(a[0])));const r=Number(m[1]),l=m[2]?Number(m[2]):1;
- if(!EOS_LANE.has(r/l)||l>8)return ok(caretFor(c,c.raw.indexOf(a[0])));return eosBreak(c,r);});
+/* EOS breakout (Meta fleet Arista configs): a QSFP/OSFP head breaks out when its legs each use fewer lanes than the cage has. Legs of 50G and
+   slower are typed as the lane's forced rate (`speed forced 25gfull`, or `speed 25g`, on Et16/1-4); faster legs as rate over lanes per interface
+   (`speed 100g-1` × 8 on an 800G OSFP, `speed 100g-2` × 4 on a 400G QSFP-DD, `speed 400g-4` × 2 on an OSFP). `speed <rate>g-<lanes>` is one
+   interface's rate over that many lanes: legs = cage lanes ÷ lanes, so `speed 100g-4` on a QSFP28 or `speed 400g-8` on an OSFP is one interface
+   (no breakout) and `speed 25g-4` (a 25G interface on four lanes) is refused. Cage rates and lanes: the one table in cageLanes.ts. */
+const EOS_LANE=new Set([10,25,50,100,200]),EOS_RATE=new Set([10,25,40,50,100,200,400,800]);
+const headCage=(d:Device,p:string)=>cageLanes((portStat as unknown as (b:Board,d:Device,p:string)=>{connector?:string})({version:1,devices:[d],racks:[],cables:[]} as never,d,p).connector);
+/** the breakout cable fitted on a head, if any: its legs decide how many legs a forced lane rate makes (a 2 × 100G DAC in a QSFP-DD) */
+const fittedBreakout=(b:Board,d:Device,head:string)=>{for(const c of b.cables){const s=c.type?BREAKOUT[c.type]:undefined;if(!s)continue;const h=breakoutHead(b,c);if(h&&h.device===d.id&&h.port===head)return s;}return undefined;};
+/** legs and lanes per interface for an EOS speed typed on a head. `-N` typed: N lanes per interface, legs = cage lanes ÷ N. A forced / bare rate
+    takes the fewest lanes that carry it, with NRZ (≤ 25G) lanes counted on a 4-lane module's worth (a 4 × 25G or 4 × 10G cable in an 8-lane
+    QSFP-DD is 4 legs, not 16), and the fitted breakout cable's legs when its leg rate is the one typed. */
+function eosLegs(b:Board,d:Device,head:string,rate:number,typed?:number):{legs:number;lanes:number}|undefined{const c=headCage(d,head);if(!c)return;const lr=laneRates(c);
+ if(typed)return [1,2,4,8].includes(typed)&&typed<=c.lanes&&lr.includes(rate/typed)?{legs:c.lanes/typed,lanes:typed}:undefined;
+ const per=[1,2,4,8].find(p=>p<=c.lanes&&lr.includes(rate/p));if(!per)return;const cab=fittedBreakout(b,d,head);
+ return {legs:cab&&cab.legRate===rate?cab.legs:Math.max(1,(rate/per<=25?Math.min(c.lanes,4):c.lanes)/per),lanes:per};}
+const laneOf=(p:string)=>p.includes('/')?Number(p.split('/').pop()):1;
+/** EOS keeps Et<n>/1's config when the port breaks out or joins again (one interface name, Et<n>/1): move it between the head slot and lane 1 */
+function moveIf(n:NetExt,d:Device,from:string,to:string):Partial<Device>{const f=n.ifaces?.[from];if(f){n.ifaces![to]={...f,...(n.ifaces![to]??{})};delete n.ifaces![from];}
+ const x:Partial<Device>={};if(d.disabled.includes(from))x.disabled=[...d.disabled.filter(q=>q!==from&&q!==to),to];
+ const pp=d.portProfiles?.[from];if(pp){const {[from]:_drop,...rest}=d.portProfiles!;void _drop;x.portProfiles={...rest,[to]:{...pp,...(d.portProfiles?.[to]??{})}};}return x;}
+type IfCtx=Parameters<Parameters<typeof ifG.add>[1]>[0];
+/** undo a head's breakout: lane 1's config back on the head, the session with it */
+const eosUnbreak=(c:IfCtx,head:string):R=>{const n=cloneNet(c.d) as BoX;n.saved=false;delete n.breakout?.[head];const x=moveIf(n,c.d,`${head}/1`,head);
+ return {board:patchDevice(c.b,c.d.id,{net:n,...x}),session:{...c.s,port:c.s.port===`${head}/1`?head:c.s.port},output:''};};
+const eosBreak=(c:IfCtx,rate:number,typed:number|undefined,form:'forced'|'bare'|'lanes'):R=>{const head=c.s.port.split('/')[0],lane=laneOf(c.s.port);
+ if(!qsfpHead(c.d,head))return ok(typed&&typed>1?'% Breakout speeds are only valid on QSFP ports':''); /* a fixed-rate SFP port keeps the optic's rate in this lab */
+ const r=eosLegs(c.b,c.d,head,rate,typed);if(!r)return ok(`% Speed ${typed?`${rate}g-${typed}`:`${rate}G`} is not supported on ${cliName(c.d,c.s.port)}`);
+ const cur=(extOf(c.d) as BoX).breakout?.[head];
+ /* a lane past the first is one interface of the breakout: it can restate the layout, never undo or reshape the whole port from there */
+ if(lane>1&&(r.legs<lane||(cur&&cur.legs!==r.legs)))return ok(`% ${cliName(c.d,c.s.port)} is lane ${lane} of a ${cur?.legs??r.legs}-way breakout: set the port's speed on ${cliName(c.d,`${head}/1`)}`);
+ if(r.legs===1)return cur?eosUnbreak(c,head):ok('');
+ const n=cloneNet(c.d) as BoX;n.saved=false;n.breakout??={};n.breakout[head]={legs:r.legs,speed:`${rate}g`,lanes:r.lanes,form};const x=cur?{}:moveIf(n,c.d,head,`${head}/1`);
+ return {board:patchDevice(c.b,c.d.id,{net:n,...x}),session:{...c.s,port:c.s.port===head?`${head}/1`:c.s.port},output:''};}; /* the session follows to Et<n>/1: later lines land on lane 1, which running-config prints */
+/** EOS `no speed` / `default speed`: on lane 1 (or the head) it joins the lanes again; another lane cannot undo the port's breakout */
+const eosNoSpeed=(c:IfCtx):R=>{const head=c.s.port.split('/')[0],lane=laneOf(c.s.port),cur=(extOf(c.d) as BoX).breakout?.[head];
+ if(!cur)return edit(c,n=>{for(const p of targets(c))delete ifc(n,p).speed;});
+ if(lane>1)return ok(`% ${cliName(c.d,c.s.port)} is lane ${lane} of a ${cur.legs}-way breakout: undo it with \`no speed\` on ${cliName(c.d,`${head}/1`)}`);
+ return eosUnbreak(c,head);};
+/** the speed line running-config prints on each leg: what was typed, else (diagnose "apply", NX-OS-style records) the line the intent types */
+const eosSpeedLine=(d:Device,head:string,bo:BoRec)=>{const g=parseInt(bo.speed);if(bo.form==='forced')return `speed forced ${g}gfull`;if(bo.form==='bare')return `speed ${g}g`;
+ if(bo.form==='lanes'&&bo.lanes)return `speed ${g}g-${bo.lanes}`;const c=headCage(d,head);return (c&&eosLegSpeed(c,bo.legs,g))??`speed forced ${g}gfull`;};
+ifG.add('speed forced <WORD>',(c,a)=>{const m=a[0].match(/^(\d+)gfull$/);if(!m||c.f!=='eos'||!EOS_RATE.has(Number(m[1])))return ok(caretFor(c,c.raw.indexOf(a[0])));return eosBreak(c,Number(m[1]),undefined,'forced');});
+ifG.add('speed <WORD>',(c,a)=>{if(c.f!=='eos')return ok(caretFor(c,c.raw.indexOf(a[0])));const m=a[0].match(/^(\d+)g(?:-(\d))?$/);if(!m)return ok(caretFor(c,c.raw.indexOf(a[0])));const r=Number(m[1]),l=m[2]?Number(m[2]):undefined;
+ if(l?(!EOS_LANE.has(r/l)||l>8):!EOS_RATE.has(r))return ok(caretFor(c,c.raw.indexOf(a[0])));return eosBreak(c,r,l,l?'lanes':'bare');});
 // ---- stacking (IOS StackWise)
 execG.add('show switch',c=>{if(!svlOf(c.d)&&pendOf(c.d)&&!stackOf(c.b,c.d.id)){const mac=fmtMac(macFor(c.d.id,'bridge'),'cisco');return ok([`Switch/Stack Mac Address : ${mac} - Local Mac Address`,'Mac persistency wait time: Indefinite','                                             H/W   Current','Switch#   Role    Mac Address     Priority Version  State','-------------------------------------------------------------------------------------',`*${String(swNum(c.d)).padEnd(8)}Active  ${mac.padEnd(16)}1        V02      Ready`,'',...pendNote(c.d)].join('\n'));}
  if(svlOf(c.d)){const r=svlRt(c);const peer=r?.peer?at(c.b,r.peer):undefined;const mac=(d:Device)=>fmtMac(macFor(d.id,'bridge'),'cisco');

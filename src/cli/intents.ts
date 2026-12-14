@@ -8,6 +8,7 @@ import {flavorOf,resolveIf,orderedPorts} from './common.ts';
 import {portDisplayName} from '../portNames.ts';
 import {featureSupport,licenceOf} from '../specs/index.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
+import {cageLanes,eosBreakoutLines} from '../cageLanes.ts';
 import {stpPriority} from '../net/topology.ts';
 import {stpPrioritySet} from '../net/stpSet.ts';
 import {exclPairs} from '../net/dhcpPool.ts';
@@ -640,12 +641,12 @@ function optics(d:Device,fam:Fam,i:Intent,p:IntentParams):Body{
   default:return {u:'this platform does not lock optics to its own vendor coding'};}
  const head=(p.port&&resolveIf(d,p.port))??ports(d).find(q=>/QSFP|OSFP/.test(String(physicalPortForSlot(d,q)?.connector??'')));
  if(!head||!/QSFP|OSFP/.test(String(physicalPortForSlot(d,head)?.connector??'')))return {u:'no QSFP/OSFP port to break out on this model'};
- const conn=String(physicalPortForSlot(d,head)?.connector??''),rate=/QSFP-DD|OSFP/.test(conn)?400:/QSFP28/.test(conn)?100:/QSFP56/.test(conn)?200:40;
+ const conn=String(physicalPortForSlot(d,head)?.connector??''),cage=cageLanes(conn)!,rate=cage.gbps; /* one cage table (cageLanes.ts): OSFP 800G, QSFP-DD 400G, QSFP56 200G, QSFP28 100G, QSFP+ 40G */
  const legs=p.legs??4,leg=Number(String(p.speed??p.legSpeed??rate/legs).replace(/g$/i,''));const n=N(d,head);const k=n.match(/(\d+)\/(\d+)\/(\d+)$/)??n.match(/()(\d+)\/(\d+)$/);
  switch(fam){
   case 'ios-sw':return [`hw-module breakout ${n.match(/(\d+)$/)?.[1]}`];
   case 'nxos':return [`interface breakout module ${k?.[2]||1} port ${k?.[3]??1} map ${leg}g-${legs}x`];
-  case 'eos':return Array.from({length:legs},(_,i)=>[`interface ${n.replace(/\d+$/,String(i+1))}`,`   speed forced ${leg}gfull`,'exit']).flat(); /* each lane's rate forced (Meta fleet EOS configs) */
+  case 'eos':{const L=eosBreakoutLines(n,cage,legs,leg);return L?L.flatMap(l=>/^interface /.test(l)?[l]:[`   ${l}`,'exit']):{u:`${legs} × ${leg}G does not fit this ${conn} port (${cage.gbps}G over ${cage.lanes} lanes)`};} /* each leg's speed (Meta fleet EOS configs): ≤50G legs forced per lane, faster legs as rate over lanes per interface */
   case 'junos-sw':case 'junos-rt':{const j=n.match(/^\w+-(\d+)\/(\d+)\/(\d+)/);return j?[`set chassis fpc ${j[1]} pic ${j[2]} port ${j[3]} channel-speed ${leg}g`]:{u:'port has no FPC/PIC/port address'};}
   case 'nvue':return [`nv set interface ${n} link breakout ${legs}x`];
   default:return {u:'breakout on this platform is not modelled here'};}}

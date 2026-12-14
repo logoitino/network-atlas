@@ -14,6 +14,8 @@ import {panelSpec} from '../panels.ts';
 import {flavorOf} from '../cli/common.ts';
 import {portMaxRate} from '../portTelemetry.ts';
 import {setOpticRateHook} from '../hardware.ts';
+import {cageLanes,eosBreakoutLines} from '../cageLanes.ts';
+import {physicalPortForSlot} from '../physicalPorts.ts';
 import type {PhysIssue} from './phys.ts';
 
 type End={dev:Device;port:string};
@@ -38,9 +40,11 @@ export function fecEffective(d:Device,port:string,rateMbps:number,cable?:Cable,l
  const mode:FecMode=cfg==='auto'?def.mode:cfg==='off'?'none':cfg==='fc'?'fc':def.mode==='rs544'?'rs544':'rs';return {mode,configured:cfg,required:def.required,why:def.why};}
 
 const nm=(e:End)=>`${e.dev.name} ${portDisplayName(e.dev,e.port,'cli')}`;
-/** `interface breakout` / `speed 100g-4` / `channel-speed` per platform, as the reason text shows it */
+/** `hw-module breakout` / `interface breakout … map` / EOS per-lane speed / `channel-speed` per platform, as the reason text shows it.
+    EOS: the same per-leg lines the interface-breakout intent types (cageLanes.ts), joined with " / " (`interface Ethernet1/1 / speed forced 25gfull / …`). */
 export function breakoutCommand(d:Device,port:string,legs:number,legGbps:number):string{const f=String(flavorOf(d)),n=portDisplayName(d,port,'cli');
- const mod=/(\d+)\/(\d+)/.exec(n);return f==='ios'?`hw-module breakout ${mod?.[2]??1}`:f==='nxos'?`interface breakout module ${mod?.[1]??1} port ${mod?.[2]??1} map ${legGbps}g-${legs}x`:f==='eos'?`interface ${n} / speed ${legGbps}g-${legs}`:f==='junos'?`set chassis fpc 0 pic 0 port ${mod?.[2]??0} channel-speed ${legGbps}g`:f==='nvue'||f==='cumulus'?`nv set interface ${n} link breakout ${legs}x${legGbps}G`:f==='aoscx'?`interface ${n} / split ${legs}x${legGbps}G`:`breakout ${legs}x${legGbps}G on ${n}`;}
+ const mod=/(\d+)\/(\d+)/.exec(n);const cage=f==='eos'?cageLanes(physicalPortForSlot(d,port)?.connector):undefined;
+ return f==='ios'?`hw-module breakout ${mod?.[2]??1}`:f==='nxos'?`interface breakout module ${mod?.[1]??1} port ${mod?.[2]??1} map ${legGbps}g-${legs}x`:f==='eos'?((cage&&eosBreakoutLines(n,cage,legs,legGbps))??[`interface ${n}`,`speed forced ${legGbps}gfull`]).join(' / '):f==='junos'?`set chassis fpc 0 pic 0 port ${mod?.[2]??0} channel-speed ${legGbps}g`:f==='nvue'||f==='cumulus'?`nv set interface ${n} link breakout ${legs}x${legGbps}G`:f==='aoscx'?`interface ${n} / split ${legs}x${legGbps}G`:`breakout ${legs}x${legGbps}G on ${n}`;}
 /** Platforms that keep a QSFP head as one port until breakout is configured. */
 const BREAKOUT_CFG=new Set(['nxos','eos','ios','junos','nvue','cumulus']); /* NX-OS, EOS, Catalyst hw-module breakout, Junos channel-speed, NVUE link breakout: all store net.breakout[head] */
 const BREAKOUT_OPTIC:Record<string,{legs:number;legGbps:number}>={'SR4-BO':{legs:4,legGbps:25},'DR4-BO':{legs:4,legGbps:100}};
