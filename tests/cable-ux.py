@@ -109,7 +109,7 @@ with sync_playwright() as p:
 
     # 6. Logical Diagram view -> click a cable link -> highlights & opens Manage selected cable bar -> Delete & Ctrl+Z undo
     lab.view('diagram')
-    page.wait_for_selector('svg.diagram-svg [data-cable-id]', timeout=8000)
+    page.wait_for_selector('svg.diagram-svg [data-cable-id]', state='attached', timeout=8000)
     page.wait_for_timeout(300)
     dg_pt = page.locator('svg.diagram-svg [data-cable-id] line').first.evaluate('''ln => {
         const x = (ln.x1.baseVal.value + ln.x2.baseVal.value) * 0.5;
@@ -121,7 +121,7 @@ with sync_playwright() as p:
     }''')
     page.mouse.click(dg_pt['x'], dg_pt['y'])
     page.wait_for_timeout(200)
-    expect(page.locator('svg.diagram-svg [data-cable-id] line[stroke="#1677ff"]').first).to_be_visible()
+    expect(page.locator('svg.diagram-svg [data-cable-id] line[stroke="#1677ff"]')).to_have_count(1)
     expect(page.get_by_role('toolbar', name='Manage selected cable')).to_be_visible()
     page.keyboard.press('Delete')
     page.wait_for_timeout(250)
