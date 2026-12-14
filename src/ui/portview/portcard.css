@@ -125,6 +125,11 @@
 .port-card .pc-actions button.primary{background:#0e8f6a;color:#fff;border-color:#0e8f6a;font-weight:600;padding:0 12px;border-radius:8px}
 .port-card .pc-actions button.pc-quiet{background:transparent;border-color:transparent;color:inherit;opacity:.82;padding:0 6px}
 .port-card .pc-actions button.pc-quiet:hover{background:rgba(14,143,106,.14);opacity:1}
+.port-card .pc-actions button{min-height:var(--atlas-btn-xs,24px);border-radius:var(--atlas-btn-r,7px)}
+.port-card .pc-actions button.pc-danger{color:#ffb4b4;border-color:#9e3232;background:#5c1717}
+.port-card .pc-actions button.pc-danger:hover{background:#7f1d1d;border-color:#dc2626;color:#fff}
+.port-card.pc-deep .pc-actions button.pc-danger{color:#b91c1c;border-color:#fca5a5;background:#fef2f2}
+.port-card.pc-deep .pc-actions button.pc-danger:hover{background:#fee2e2;border-color:#ef4444;color:#991b1b}
 .port-card .pc-more-toggle{display:block;margin:4px 0 2px;padding:0;border:0;background:none;color:#0b7a5a;font-size:12px;font-weight:600;cursor:pointer}
 .port-card .pc-more-toggle:hover{text-decoration:underline}
 /* v49 highlights: the port card close-up marks the port's own aperture (translucent fill + inset outline), never a box over its neighbours */

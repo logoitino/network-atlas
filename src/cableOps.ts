@@ -41,3 +41,9 @@ export function toggleCableSelection(current:readonly string[],id:string,additiv
  if(!additive)return [id];
  return current.includes(id)?current.filter(x=>x!==id):[...current,id];
 }
+
+/** Resolve a Logical Diagram link id (`c.id` or `po:...#<cableId>`) back to its real board cable id, or null for virtual/grouped links. */
+export function diagramLinkCableId(linkId:string,board:Board):string|null{
+ const raw=linkId.includes('#')?linkId.slice(linkId.indexOf('#')+1):linkId;
+ return board.cables.some(c=>c.id===raw)?raw:null;
+}

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {blank,make,type Board} from '../src/board.ts';
-import {pickAutoPortForDevice,pickDropPortForCable,toggleCableSelection} from '../src/cableOps.ts';
+import {diagramLinkCableId,pickAutoPortForDevice,pickDropPortForCable,toggleCableSelection} from '../src/cableOps.ts';
 
 test('pickDropPortForCable selects first free compatible data port, skips occupied/same-device ports, and rejects incompatible media',()=>{
  const b:Board=blank();
@@ -40,4 +40,14 @@ test('pickAutoPortForDevice picks first free compatible data port for Automatic 
  assert.equal(pickAutoPortForDevice(b,'sw1'),'Cu1');
  assert.equal(pickAutoPortForDevice(b,'pc1',{device:'sw1',port:'Cu1'}),'Cu1');
  assert.equal(pickAutoPortForDevice(b,'sw1',{device:'sw1',port:'Cu1'}),null);
+});
+
+test('diagramLinkCableId resolves direct and port-channel member links to real board cable ids and ignores virtual links',()=>{
+ const b:Board=blank();
+ b.cables=[{id:'cab-42',media:'copper',type:'cat6-ethernet',a:{device:'a',port:'Cu1'},b:{device:'b',port:'Cu1'}}];
+ assert.equal(diagramLinkCableId('cab-42',b),'cab-42');
+ assert.equal(diagramLinkCableId('po:sw1:1#cab-42',b),'cab-42');
+ assert.equal(diagramLinkCableId('wifi:pc1',b),null);
+ assert.equal(diagramLinkCableId('tun:a~b',b),null);
+ assert.equal(diagramLinkCableId('agg:a|b|access',b),null);
 });

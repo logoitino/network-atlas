@@ -1337,13 +1337,16 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    return fully?inBox(...pa)&&inBox(...pb):seg(pa[0],pa[1],pb[0],pb[1]);}).map(c=>c.id);
   return {devices:devs,cables:cabs,fully};
  }
- /** Delete everything selected (devices with their cables, plus selected cables) as one undoable change. */
+ /** Delete everything selected (devices with their cables, plus selected data & service cables) as one undoable change. */
  function removeSelection(ids:string[],cables:string[]=[]){
   let b=board;const names:string[]=[];for(const id of ids){const r=deleteDevice(b,id);if(r.removed){b=r.board;names.push(at(board,id)?.name??id);}}
   const cs=cables.filter(c=>b.cables.some(x=>x.id===c));if(cs.length)b={...b,cables:b.cables.filter(x=>!cs.includes(x.id))};
+  const scIds=cables.filter(c=>serviceCables(b).some(x=>x.id===c));
+  for(const sid of scIds){const r=applyCableAction(b,sid,{kind:'unplug'});if(r.board)b=r.board;}
+  const cabCount=cs.length+scIds.length;
   if(b===board)return;setUndoBoard(board);undoAfter.current=b;undoKind.current='delete';setBoard(b);
-  setMulti([]);setSelCables([]);setHighlight([]);setHops([]);setTraceMessage('');setHover(null);setFocus(null);setLiveOpen(false);if(ids.includes(pick))setPick('');
-  note(`Deleted ${names.length?`${names.length} device${names.length===1?'':'s'}`:''}${names.length&&cs.length?' and ':''}${cs.length?`${cs.length} cable${cs.length===1?'':'s'}`:''}. Undo (Ctrl+Z) restores ${names.length+cs.length===1?'it':'them'}.`);
+  setMulti([]);setSelCables([]);setPinCable(null);setReplug(null);setHighlight([]);setHops([]);setTraceMessage('');setHover(null);setFocus(null);setLiveOpen(false);if(ids.includes(pick))setPick('');
+  note(`Deleted ${names.length?`${names.length} device${names.length===1?'':'s'}`:''}${names.length&&cabCount?' and ':''}${cabCount?`${cabCount} cable${cabCount===1?'':'s'}`:''}. Undo (Ctrl+Z) restores ${names.length+cabCount===1?'it':'them'}.`);
  }
  /** Copy / paste / duplicate a selection: devices keep their configuration; cables between copied devices come along. */
  const clip=useRef<{devices:Device[];cables:Board['cables']}|null>(null);
@@ -2776,7 +2779,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    <span className="sb-count"><b>{pendingCable?CABLE_TYPES[pendingCable.type].label:'Automatic cable'}</b>{pendingCable?.from?` · from ${endpointLabel(board,pendingCable.from)} — click far port/device`:autoCable?` · from ${endpointLabel(board,autoCable)} — click far port/device`:' · click a port or device'}</span>
    <button type="button" onClick={()=>cancelHeldCable()}>Put down (Esc)</button>
   </div>;
-  return armedBar||((multi.length>1||selCables.length>0)&&(threeD||view==='network'||view==='dc')&&<div className={`align-bar sel-bar${threeD?' sel-bar-3d':''}`} role="toolbar" aria-label={singleCab?'Manage selected cable':'Arrange selection'}>
+  const suppress3dBar=threeD&&Boolean(pinCable)&&!multi.length&&selCables.length===1&&selCables[0]===pinCable!.id;
+  return armedBar||(!suppress3dBar&&(multi.length>1||selCables.length>0)&&(threeD||view==='network'||view==='dc')&&<div className={`align-bar sel-bar${threeD?' sel-bar-3d':''}`} role="toolbar" aria-label={singleCab?'Manage selected cable':'Arrange selection'}>
     {singleCab?<>
      <span className="sb-count"><b>{cableTitle(singleCab)}</b> <small>· {endpointLabel(board,singleCab.a)} ↔ {endpointLabel(board,singleCab.b)} · {carrier(board,singleCab)?'Up':'Down'}</small></span>
      <span className="sb-group" role="group" aria-label="Cable actions">
@@ -3102,7 +3106,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       cableColorMode={cableMode} labels={labels3d} xray={xray} exerciseFocus={guideOpen&&exTask?.focus?{...exTask.focus,label:exTask.title,zoom:exZoom}:null} ghostCable={guideOpen?exTask?.ghost??null:null} heldCable={pendingCable?.from?{a:pendingCable.from,type:pendingCable.type}:null}
      />}</StoreView>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}</>):(
      <div className={`stage-fill map-stage${simMode==='simulation'?' sim-mode':''}${diagramShown?' diagram-on':''}`} ref={mapStage}>
-      {diagramShown&&<DiagramView board={board} rt={rt} title={board.project?.site||board.project?.company||'Network diagram'} selected={pick||undefined} tool={toolMode==='pan'||spacePan?'pan':'select'} multi={multi} onMulti={ids=>{setMulti(ids);setSelCables([]);if(ids.length)note(`Selected ${ids.length} device${ids.length===1?'':'s'} — drag one to move them together, Delete removes them, Esc clears.`);}} lit={highlight.length?highlight:undefined} fail={hops.filter(h=>!h.ok).map(h=>h.cable)}
+      {diagramShown&&<DiagramView board={board} rt={rt} title={board.project?.site||board.project?.company||'Network diagram'} selected={pick||undefined} selectedCables={selCables} onCable={(cid,shift)=>openLink(cid,{shift,openPanel:false})} tool={toolMode==='pan'||spacePan?'pan':'select'} multi={multi} onMulti={ids=>{setMulti(ids);setSelCables([]);if(ids.length)note(`Selected ${ids.length} device${ids.length===1?'':'s'} — drag one to move them together, Delete removes them, Esc clears.`);}} lit={highlight.length?highlight:undefined} fail={hops.filter(h=>!h.ok).map(h=>h.cable)}
        packet={simMode==='simulation'&&simEvents[simCursor]?.cable?{cable:simEvents[simCursor].cable!,from:simEvents[simCursor].device,n:simCursor}:undefined}
        onSelect={id=>{const d=at(board,id);if(!d)return;if(noNetCfg(d)){select(id);setFocus({kind:'device',id});setLiveOpen(false);setInspTab('physical');}else openConfig(id,'config');}}
        onPort={(device,port)=>inspectPort({device,port})}
@@ -3440,8 +3444,12 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      return <div className="port3d-layer" aria-live="polite"><PortCardTip board={board} device={hd} port={port3d.port} rt={rt} anchor={{x:port3d.rect.x-sec.left,y:port3d.rect.y-sec.top,w:port3d.rect.w,h:port3d.rect.h}} bounds={{w:sec.width,h:sec.height}}/></div>;})():hoverSummary3d}
     {(!show2D||(view==='dc'&&!dcFloor&&three))&&!chassisOpen&&(pinCable||(cable3d&&!port3d&&!quietTips))?(()=>{const sec=canvasRef.current?.getBoundingClientRect();const c=pinCable??cable3d!;if(!sec||![...board.cables,...serviceCables(board)].some(x=>x.id===c.id))return null;
      const pt=c.pt?{x:c.pt.x-sec.left,y:c.pt.y-sec.top}:{x:sec.width*.5,y:sec.height*.4};
-     const onAct=(id:string,a:CableAction|{kind:'replug-start';end:'a'|'b'})=>{
+     const onAct=(id:string,a:CableAction|{kind:'replug-start';end:'a'|'b'}|{kind:'remove'})=>{
       if(a.kind==='replug-start'){setReplug(r=>r===a.end?null:a.end);setCableMsg('');return;}
+      if(a.kind==='remove'){
+       removeSelection([],[id]);
+       setPinCable(null);setSelCables([]);setReplug(null);setCableMsg('');return;
+      }
       if(a.kind==='trace'){setTraceN(n=>n+1);return;}
       const cb=[...board.cables,...serviceCables(board)].find(x=>x.id===id),r=applyCableAction(board,id,a);setCableMsg(r.reason);if(!r.board||r.board===board)return;update(r.board,r.reason);
       if(a.kind==='unplug'){setPinCable(null);setReplug(null);if(r.held&&cb?.type)setPendingCable({type:cb.type,from:r.held,original:cb});}};

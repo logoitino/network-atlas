@@ -11,7 +11,7 @@ import './portcard.css';
 
 export type CableCardProps={board:Board;cableId:string;mode:'tip'|'pinned';
  /** where the pointer met the cable (container px) — the card stays clear of it */point?:{x:number;y:number};bounds?:{w:number;h:number};
- onAction?:(id:string,a:CableAction|{kind:'replug-start';end:'a'|'b'})=>void;onClose?:()=>void;
+ onAction?:(id:string,a:CableAction|{kind:'replug-start';end:'a'|'b'}|{kind:'remove'})=>void;onClose?:()=>void;
  /** re-plug in progress: which end is waiting for a port click */replugEnd?:'a'|'b'|null;message?:string};
 
 export function CableCard({board,cableId,mode,point,bounds,onAction,onClose,replugEnd,message}:CableCardProps){
@@ -21,7 +21,7 @@ export function CableCard({board,cableId,mode,point,bounds,onAction,onClose,repl
   const p=placeCard({x:point.x-16,y:point.y-16,w:32,h:32},sz,bounds,12);setPos({left:p.left,top:p.top});},[point?.x,point?.y,bounds?.w,bounds?.h,cableId,mode]);
  useEffect(()=>{if(mode!=='pinned')return;const k=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!(e.target as HTMLElement)?.closest?.('input,select'))onClose?.();};window.addEventListener('keydown',k,true);return()=>window.removeEventListener('keydown',k,true);},[mode,onClose]); // capture: the workspace's own Escape handling must not swallow it
  if(!v)return null;
- const act=(a:CableAction|{kind:'replug-start';end:'a'|'b'})=>onAction?onAction(v.id,a):window.dispatchEvent(new CustomEvent('atlas:cable-action',{detail:{id:v.id,...a}}));
+ const act=(a:CableAction|{kind:'replug-start';end:'a'|'b'}|{kind:'remove'})=>onAction?onAction(v.id,a):window.dispatchEvent(new CustomEvent('atlas:cable-action',{detail:{id:v.id,...a}}));
  const [A,B]=v.ends,status=v.statusLabel??(v.up?'Link up':'No link');
  const body=<>
   <header className="pc-head"><div className="cc-title"><b>{v.typeLabel}</b><span className={`pc-chip ${v.up?"up":"down"}`}>{status}</span></div>
@@ -42,6 +42,7 @@ export function CableCard({board,cableId,mode,point,bounds,onAction,onClose,repl
     <button type="button" onClick={()=>act({kind:'unplug',end:'b'})} title={`Unplug at ${B.deviceName} ${B.short}`}>Unplug B</button>
     <button type="button" aria-pressed={replugEnd==='a'} onClick={()=>act({kind:'replug-start',end:'a'})}>Re-plug A…</button>
     <button type="button" aria-pressed={replugEnd==='b'} onClick={()=>act({kind:'replug-start',end:'b'})}>Re-plug B…</button>
+    <button type="button" className="pc-danger" onClick={()=>act({kind:'remove'})} title="Remove this cable completely (Delete / Backspace)">Remove cable</button>
    </div>
    <label className="cc-field">Cable type<select aria-label="Cable type" value={v.type??''} onChange={e=>e.target.value&&act({kind:'type',type:e.target.value as keyof typeof CABLE_TYPES})}>
     {!v.type&&<option value="">Choose…</option>}{v.types.map(t=><option key={t} value={t}>{CABLE_TYPES[t].label}</option>)}</select></label>

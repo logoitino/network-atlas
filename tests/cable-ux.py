@@ -106,6 +106,29 @@ with sync_playwright() as p:
     page.wait_for_timeout(250)
     assert len(lab.board()['cables']) == c_before, 'Dragging onto device body + clicking far device must complete link'
     expect(page.locator('.cable-armed-bar')).to_have_count(0)
+
+    # 6. Logical Diagram view -> click a cable link -> highlights & opens Manage selected cable bar -> Delete & Ctrl+Z undo
+    lab.view('diagram')
+    page.wait_for_selector('svg.diagram-svg [data-cable-id]', timeout=8000)
+    page.wait_for_timeout(300)
+    dg_pt = page.locator('svg.diagram-svg [data-cable-id] line').first.evaluate('''ln => {
+        const x = (ln.x1.baseVal.value + ln.x2.baseVal.value) * 0.5;
+        const y = (ln.y1.baseVal.value + ln.y2.baseVal.value) * 0.5;
+        const svg = ln.ownerSVGElement, p = svg.createSVGPoint();
+        p.x = x; p.y = y;
+        const q = p.matrixTransform(ln.getScreenCTM());
+        return { x: q.x, y: q.y };
+    }''')
+    page.mouse.click(dg_pt['x'], dg_pt['y'])
+    page.wait_for_timeout(200)
+    expect(page.locator('svg.diagram-svg [data-cable-id] line[stroke="#1677ff"]').first).to_be_visible()
+    expect(page.get_by_role('toolbar', name='Manage selected cable')).to_be_visible()
+    page.keyboard.press('Delete')
+    page.wait_for_timeout(250)
+    assert len(lab.board()['cables']) == c_before - 1, 'Delete key must remove selected cable in Logical Diagram'
+    page.keyboard.press('Control+z')
+    page.wait_for_timeout(250)
+    assert len(lab.board()['cables']) == c_before, 'Undo must restore cable in Logical Diagram'
     assert not lab.errors, lab.errors
     ctx.close()
     browser.close()
