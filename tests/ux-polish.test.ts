@@ -49,3 +49,11 @@ test('phone World return pill clears the top tool-rail, 3D subbar, and ViewCube 
  assert.match(css,/\.lab-stage\.has-viewcube \.world-arrival-mobile\{[^}]*max-width:calc\(100% - 16\d?px\)/,'mobile World pill must reserve full .viewcube width (~143px) when .has-viewcube is set');
  assert.match(css,/\.full-canvas \.stage-fill>\.scene-subbar \.scroll-menu\{[^}]*flex-wrap:nowrap!important/,'3D subbar camera strip must stay single-row on phone so it never wraps under .world-arrival-mobile');
 });
+
+test('vertical/grid Device Tray keeps category tabs and ProTip cleanly above device tiles (never overlapping)',()=>{
+ const css=readFileSync(new URL('../src/ui/layout/workspace.css',import.meta.url),'utf8');
+ assert.match(css,/\.device-tray\.tray-grid \.tray-cats\{[^}]*flex:0 0 auto;[^}]*border-bottom:1px solid #d6e0e4/,'wrapped .tray-cats header reserves its full height above .tray-strip');
+ assert.match(css,/\.device-tray\.tray-grid \.tray-cats > button\{[^}]*height:auto!important;[^}]*min-height:var\(--atlas-btn-sm,28px\)/,'wrapped category buttons override horizontal tray height:100% and stay on the 28px scale');
+ const tip=readFileSync(new URL('../src/ui/studio/ProTip.tsx',import.meta.url),'utf8');
+ assert.match(tip,/onPointerDown=\{onDown\}[\s\S]*onPointerMove=\{onMove\}/,'ProTip chip supports pointer drag to move out of the way');
+});

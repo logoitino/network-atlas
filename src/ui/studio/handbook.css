@@ -21,11 +21,14 @@
 .handbook .empty-state{display:grid;place-items:center;min-height:72px;color:#5b6b73;border:1px dashed #d6dfe4;border-radius:10px;padding:12px;text-align:center}
 /* Pro tip chip */
 .pro-tip{position:relative;display:inline-flex;align-items:center}
-.pro-tip-chip{min-height:var(--atlas-btn-xs,24px)!important;padding:0 9px!important;border-radius:999px!important;border:1px solid #f2d36b!important;background:#fff8d6!important;color:#6b4e00!important;font:600 var(--fs-xs,11px)/1 system-ui,sans-serif!important;white-space:nowrap;cursor:pointer}
+.pro-tip.moved,.pro-tip.dragging{z-index:20}
+.pro-tip-chip{min-height:var(--atlas-btn-xs,24px)!important;padding:0 9px!important;border-radius:999px!important;border:1px solid #f2d36b!important;background:#fff8d6!important;color:#6b4e00!important;font:600 var(--fs-xs,11px)/1 system-ui,sans-serif!important;white-space:nowrap;cursor:grab;touch-action:none;user-select:none}
+.pro-tip.dragging .pro-tip-chip{cursor:grabbing;box-shadow:0 4px 12px rgba(15,30,38,.18)}
 .pro-tip-chip:hover{background:#ffefa3!important}
 .pro-tip.compact .pro-tip-chip{padding:0 7px!important}
 .pro-tip-pop{position:absolute;z-index:60;top:calc(100% + 6px);right:0;width:min(300px,80vw);display:grid;gap:4px;padding:10px 12px;background:#fff;color:#14232b;border:1px solid #f2d36b;border-radius:10px;box-shadow:0 10px 26px rgba(15,30,38,.2);font:var(--fs-sm,12px)/1.45 system-ui,sans-serif;text-align:left;animation:ex-in var(--atlas-dur-hover,120ms) var(--atlas-ease-out,ease-out)}
 .pro-tip-pop .pt-more{color:#33454d}
+.pro-tip-pop .pt-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .pro-tip-pop button{justify-self:start;min-height:var(--atlas-btn-xs,24px);padding:0 8px;font-size:var(--fs-xs,11px);border:1px solid transparent;background:transparent;color:#0b7a5a}
 
 .handbook>header .plab-close{position:static!important;inset:auto!important;min-width:28px;min-height:28px;width:28px;height:28px;padding:0;display:grid;place-items:center;font-size:18px;line-height:1;border-radius:7px;background:transparent;border:1px solid transparent;color:#33454d;cursor:pointer;flex:0 0 auto}

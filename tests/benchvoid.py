@@ -35,6 +35,41 @@ with sync_playwright() as p:
     assert abs(canvas['x'] - tray['r']) <= 2 and abs(canvas['r'] - 1440) <= 2, ('3D canvas must span full remaining width', tray, canvas)
     assert bare < 0.05, ('bare dark void in 3D bench', bare, tray, stage)
 
+    # 1b. Left-docked Device Tray: category tabs (incl. End devices) & ProTip chip sit strictly ABOVE .tray-strip with 0 overlap on device tiles, and ProTip drags cleanly
+    pg.locator('.device-tray .tray-cats [role="tab"][aria-label="End devices"]').click(); pg.wait_for_timeout(200)
+    tray_chk = pg.evaluate('''() => {
+      const strip = document.querySelector('.device-tray .tray-strip')?.getBoundingClientRect();
+      const firstTile = document.querySelector('.device-tray .dtray-tile')?.getBoundingClientRect();
+      const cats = [...document.querySelectorAll('.device-tray .tray-cats button')].map(b => {
+        const r = b.getBoundingClientRect();
+        return { label: (b.getAttribute('aria-label') || b.textContent || '').trim(), top: Math.round(r.top), bottom: Math.round(r.bottom) };
+      });
+      return { stripTop: strip && Math.round(strip.top), tileTop: firstTile && Math.round(firstTile.top), cats };
+    }''')
+    assert tray_chk['stripTop'] is not None and tray_chk['tileTop'] is not None, tray_chk
+    bad_cats = [c for c in tray_chk['cats'] if c['bottom'] > tray_chk['stripTop'] + 2 or c['bottom'] > tray_chk['tileTop'] + 1]
+    assert not bad_cats, ('Device tray category tabs or Tip overlap device tiles', bad_cats, tray_chk)
+    tip_btn = pg.locator('.device-tray .pro-tip-chip').first
+    t0 = tip_btn.bounding_box()
+    assert t0, 'ProTip chip visible in tray'
+    pg.mouse.move(t0['x'] + t0['width'] / 2, t0['y'] + t0['height'] / 2)
+    pg.mouse.down()
+    pg.mouse.move(t0['x'] + t0['width'] / 2 + 45, t0['y'] + t0['height'] / 2 + 25, steps=6)
+    pg.mouse.up()
+    pg.wait_for_timeout(150)
+    t1 = tip_btn.bounding_box()
+    assert t1 and abs((t1['x'] - t0['x']) - 45) <= 6 and abs((t1['y'] - t0['y']) - 25) <= 6, ('ProTip drag did not move chip', t0, t1)
+    tip_btn.dblclick()
+    pg.wait_for_timeout(150)
+    t2 = tip_btn.bounding_box()
+    assert t2 and abs(t2['x'] - t0['x']) <= 3 and abs(t2['y'] - t0['y']) <= 3, ('ProTip double-click did not reset position', t0, t2)
+    assert tip_btn.get_attribute('aria-expanded') == 'false', 'ProTip stays closed after double-click reset'
+    # Verify ProTip popover stays inside viewport on left-docked tray
+    tip_btn.click(); pg.wait_for_timeout(120)
+    pop_l = pg.locator('.device-tray .pro-tip-pop').bounding_box()
+    assert pop_l and pop_l['x'] >= 0 and pop_l['x'] + pop_l['width'] <= 1440, ('Left tray ProTip popover clipped', pop_l)
+    tip_btn.click(); pg.wait_for_timeout(100)
+
     # 2. Click Simulation: bottom dock spans full width along the bottom below the 3D bench; tool rail lifts cleanly above it
     pg.get_by_role('button', name='Simulation', exact=True).last.click(); pg.wait_for_timeout(600)
     dock = pg.evaluate(BOX, '.bottom-dock'); stage2 = pg.evaluate(BOX, '.scene.full-canvas > .stage-fill')
