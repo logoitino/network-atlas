@@ -4,6 +4,7 @@
    QSFP+ 40G over 4 × 10G. EOS rule (Meta fleet Arista configs): `speed <rate>g-<lanes>` is one interface's rate over that many lanes, and a
    breakout is interfaces that each use fewer lanes than the cage has: legs = cage lanes ÷ lanes per interface. Legs of 50G and slower are typed
    as the lane's forced rate (`speed forced 25gfull` on Et16/1-4). */
+import type {Device} from './board.ts';
 export type CageLanes={gbps:number;lanes:number};
 export const CAGE_LANES:Record<string,CageLanes>={OSFP1600:{gbps:1600,lanes:8},OSFP:{gbps:800,lanes:8},'QSFP-DD':{gbps:400,lanes:8},QSFP56:{gbps:200,lanes:4},QSFP28:{gbps:100,lanes:4},'QSFP+':{gbps:40,lanes:4}};
 /** The cage a connector string names (`QSFP28`, `OSFP`, `QSFP-DD`…); any other QSFP is a 40G QSFP+; undefined = not a QSFP/OSFP cage. */
@@ -17,3 +18,9 @@ export function eosLegSpeed(c:CageLanes,legs:number,leg:number):string|undefined
 /** The EOS lines that break a head out: each leg's interface (Ethernet<n>/1..legs: the head's name with its last number counted up) and its speed. */
 export function eosBreakoutLines(head:string,c:CageLanes,legs:number,leg:number):string[]|undefined{const s=eosLegSpeed(c,legs,leg);if(!s)return;
  return Array.from({length:legs},(_,i)=>[`interface ${head.replace(/\d+$/,String(i+1))}`,s]).flat();}
+/** EOS keeps Et<n>/1's config when the port breaks out or joins again (one interface name, Et<n>/1): move a port's config between the head slot
+    and lane 1 (`from` → `to`). Mutates `n` (the device's net being edited) and returns the Device fields to patch (shutdown state, port profile).
+    Used by the CLI (`speed …` on the head, `no speed`) and the diagnose "apply" breakout fix, so both leave the config where running-config prints it. */
+export function moveLaneConfig(n:{ifaces?:Record<string,object>},d:Pick<Device,'disabled'|'portProfiles'>,from:string,to:string):Partial<Device>{const f=n.ifaces?.[from];if(f){n.ifaces![to]={...f,...(n.ifaces![to]??{})};delete n.ifaces![from];}
+ const x:Partial<Device>={};if(d.disabled.includes(from))x.disabled=[...d.disabled.filter(q=>q!==from&&q!==to),to];
+ const pp=d.portProfiles?.[from];if(pp){const {[from]:_drop,...rest}=d.portProfiles!;void _drop;x.portProfiles={...rest,[to]:{...pp,...(d.portProfiles?.[to]??{})}};}return x;}

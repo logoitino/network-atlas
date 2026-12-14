@@ -4,7 +4,7 @@ import {stpModeName} from '../net/stpMode.ts';
 import type {QosClassMap,QosAction} from '../net/types.ts';
 /* Cisco IOS-XE / NX-OS / Arista EOS command line (Packet Tracer-style behaviour). */
 import {reloadLog,needsSetup} from './boot.ts';
-import {cageClass as cageClassOf,BREAKOUT,breakoutHead} from '../cabling.ts';import {cageLanes,laneRates,eosLegSpeed} from '../cageLanes.ts';import {isQsfpOptic as isQsfpOpt} from '../optics.ts';
+import {cageClass as cageClassOf,BREAKOUT,breakoutHead} from '../cabling.ts';import {cageLanes,laneRates,eosLegSpeed,moveLaneConfig} from '../cageLanes.ts';import {isQsfpOptic as isQsfpOpt} from '../optics.ts';
 import {notSimulatedMessage} from '../features.ts';
 import {registerFw,fwConfirm,type FwApi} from './fwcli.ts';
 import {runningImage,shortVer,imagesFor,flashFiles,fwState,imageByFile,compatible,serverFiles,bootSelect,fsName,type FwState} from './firmware.ts';
@@ -1782,10 +1782,7 @@ function eosLegs(b:Board,d:Device,head:string,rate:number,typed?:number):{legs:n
  const per=[1,2,4,8].find(p=>p<=c.lanes&&lr.includes(rate/p));if(!per)return;const cab=fittedBreakout(b,d,head);
  return {legs:cab&&cab.legRate===rate?cab.legs:Math.max(1,(rate/per<=25?Math.min(c.lanes,4):c.lanes)/per),lanes:per};}
 const laneOf=(p:string)=>p.includes('/')?Number(p.split('/').pop()):1;
-/** EOS keeps Et<n>/1's config when the port breaks out or joins again (one interface name, Et<n>/1): move it between the head slot and lane 1 */
-function moveIf(n:NetExt,d:Device,from:string,to:string):Partial<Device>{const f=n.ifaces?.[from];if(f){n.ifaces![to]={...f,...(n.ifaces![to]??{})};delete n.ifaces![from];}
- const x:Partial<Device>={};if(d.disabled.includes(from))x.disabled=[...d.disabled.filter(q=>q!==from&&q!==to),to];
- const pp=d.portProfiles?.[from];if(pp){const {[from]:_drop,...rest}=d.portProfiles!;void _drop;x.portProfiles={...rest,[to]:{...pp,...(d.portProfiles?.[to]??{})}};}return x;}
+const moveIf=moveLaneConfig; /* cageLanes.ts: shared with the diagnose apply */
 type IfCtx=Parameters<Parameters<typeof ifG.add>[1]>[0];
 /** undo a head's breakout: lane 1's config back on the head, the session with it */
 const eosUnbreak=(c:IfCtx,head:string):R=>{const n=cloneNet(c.d) as BoX;n.saved=false;delete n.breakout?.[head];const x=moveIf(n,c.d,`${head}/1`,head);

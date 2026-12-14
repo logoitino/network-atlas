@@ -13,6 +13,7 @@ import {BREAKOUT,cageClass} from '../src/cabling.ts';
 import {ports,type Board,type CableType} from '../src/board.ts';
 import {plugCable} from '../src/liveGuide.ts';
 import {CAGE_LANES} from '../src/cageLanes.ts';
+import {diagnoseGoal} from '../src/net/diagnose.ts';
 
 type Bo={legs:number;speed:string;lanes?:number;form?:string};
 const bo=(b:Board,id='x')=>(b.devices.find(d=>d.id===id)!.net as {breakout?:Record<string,Bo>}|undefined)?.breakout??{};
@@ -90,4 +91,19 @@ test('finding 7: SFP refuses lane forms; a 100G speed on lane 3 does not wipe th
  t=typeCfg(br,['interface Ethernet1/3','speed forced 25gfull']);assert.deepEqual(t.bad,[]);assert.equal(bo(t.b).Fo1?.legs,4,'retyping a lane\'s own rate is fine');
  t=typeCfg(br,['interface Ethernet1/3','no speed']);assert.equal(t.bad.length,1,'another lane cannot undo the whole port');assert.equal(bo(t.b).Fo1?.legs,4);
  for(const undo of ['no speed forced 25gfull','default speed','no speed']){t=typeCfg(br,['interface Ethernet1/1',undo]);assert.deepEqual(t.bad,[],undo);assert.equal(bo(t.b).Fo1,undefined,undo);}
+});
+
+test('checker round 2 (1): the diagnose "apply" breakout moves the head\'s config onto lane 1 on EOS, as typing the speed does',()=>{
+ let b=board([dev('switch','x','X1','arista-7050cx3-32s'),dev('server','s','S1','r760')]);
+ b=typeCfg(b,['interface Ethernet1/1','description uplink','no switchport','ip address 10.0.0.1/31']).b;assert.equal(b.devices[0].net?.ifaces?.Fo1?.ip,'10.0.0.1');
+ const r=plugCable(b,{device:'s',port:'Fo1'},{device:'x',port:'Fo1'},'qsfp28-4x25g-dac' as CableType);assert.ok(r.board,r.reason);b=r.board!;
+ const g={kind:'linkUp' as const,a:{device:'s',port:'Fo1'},b:{device:'x'}};const dg=diagnoseGoal(b,undefined,g);const f=dg.faults.find(x=>/breakout/.test(x.title));assert.ok(f?.fix?.apply,JSON.stringify(dg.faults.map(x=>x.title)));
+ const ap=f!.fix!.apply!(b);const x=ap.devices.find(d=>d.id==='x')!;assert.equal(bo(ap).Fo1?.legs,4);assert.equal(x.net?.ifaces?.['Fo1/1']?.ip,'10.0.0.1');assert.equal(x.net?.ifaces?.Fo1,undefined);
+ assert.match(runningConfig(x),/interface Ethernet1\/1\n description uplink\n speed forced 25gfull\n no switchport\n ip address 10\.0\.0\.1\/31/);
+ assert.match(cli(ap,'x',['show ip interface brief'],newRt()).out,/Ethernet1\/1\s+10\.0\.0\.1\/31/);
+});
+
+test('checker round 2 (2): before a cable is fitted, show ip interface brief keeps lane 1\'s address (no empty head row wins the de-dup)',()=>{
+ const t=typeCfg(one('arista-7050cx3-32s'),['interface Ethernet1/1','speed forced 25gfull','no switchport','ip address 10.0.0.1/31','interface Ethernet1/2','no switchport','ip address 10.0.0.3/31']);assert.deepEqual(t.bad,[]);
+ const out=cli(t.b,'x',['show ip interface brief'],newRt()).out;assert.match(out,/Ethernet1\/1\s+10\.0\.0\.1\/31/);assert.match(out,/Ethernet1\/2\s+10\.0\.0\.3\/31/);
 });

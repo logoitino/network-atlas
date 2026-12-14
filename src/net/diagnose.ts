@@ -20,6 +20,7 @@ import {portDisplayName} from '../portNames.ts';
 import {actionPhrase} from '../cli/intents.ts';
 import {flavorOf as cliFlavor} from '../cli/common.ts';
 import {breakoutRequirement} from './optlink.ts';
+import {moveLaneConfig} from '../cageLanes.ts';
 import {portOptic,cageClass} from '../cabling.ts';
 import {panelSpec} from '../panels.ts';
 import {QSFP_OPTICS,QSFP_OPTIC_KEYS,isQsfpOptic,opticFitsCage,cableFibre} from '../optics.ts';
@@ -110,7 +111,7 @@ function linkFaults(x:Ctx2,d:Device,port:string):boolean{const {b,c}=x;
  {const iss=c.phys.filter(i=>i.cable===cb.id&&i.down);const t=(i:{device:string;port?:string}):GuideTarget[]=>i.port?[tPort(i.device,i.port)]:[tDev(i.device)];
   const bo=iss.find(i=>i.kind==='breakout');if(bo){const r=breakoutRequirement(b,cb);const hd=at(b,bo.device)!;const hp=bo.port!;
    add(x,{layer:'physical',severity:'error',title:bo.title,why:{beginner:`A breakout cable splits one fast port into ${r?.legs??4} slower ones, but ${hd.name} still treats the port as one interface. Tell the switch to break the port out.`,expert:bo.detail},evidence:[bo.log],targets:t(bo),hop:{device:hd.id,outPort:hp},
-    ...(r?{fix:{label:`Configure ${r.legs} × ${r.leg}G breakout on ${hd.name} ${pn(hd,hp)}`,intents:[{device:hd.id,intent:'interface-breakout',params:{port:hp,legs:r.legs,speed:`${r.leg}g`}}],apply:edit(hd.id,y=>{const n=net(y) as {breakout?:Record<string,{legs:number;speed:string}>};n.breakout={...(n.breakout??{}),[hp]:{legs:r.legs,speed:`${r.leg}g`}};})}}:{})});return true;}
+    ...(r?{fix:{label:`Configure ${r.legs} × ${r.leg}G breakout on ${hd.name} ${pn(hd,hp)}`,intents:[{device:hd.id,intent:'interface-breakout',params:{port:hp,legs:r.legs,speed:`${r.leg}g`}}],apply:edit(hd.id,y=>{const n=net(y) as {breakout?:Record<string,{legs:number;speed:string}>};const had=!!n.breakout?.[hp];n.breakout={...(n.breakout??{}),[hp]:{legs:r.legs,speed:`${r.leg}g`}};if(!had&&cliFlavor(y)==='eos')Object.assign(y,moveLaneConfig(n as never,y,hp,`${hp}/1`));}) /* EOS: the head's config stays on Et<n>/1 (lane 1), as typing the speed leaves it */}}:{})});return true;}
   const fe=iss.find(i=>i.kind==='fec');if(fe){const ends=[[cb.a.device,cb.a.port],[cb.b.device,cb.b.port]] as const;
    add(x,{layer:'physical',severity:'error',title:fe.title,why:{beginner:'Both ends of a fast link must use the same error-correction (FEC) setting, or they cannot understand each other. Set both to the default (auto).',expert:fe.detail},evidence:[fe.log],targets:ends.map(([dv,p])=>tPort(dv,p)),hop:{device:fe.device,outPort:fe.port},
     fix:{label:'Set FEC back to auto (the optic\'s default) on both ends',intents:ends.map(([dv,p])=>({device:dv,intent:'interface-fec',params:{port:p,mode:'auto'}})),apply:(bb:Board)=>{const y=clone(bb);for(const [dv,p] of ends){const f=y.devices.find(q=>q.id===dv)?.net?.ifaces?.[p] as {fec?:string}|undefined;if(f)delete f.fec;}return y;}}});return true;}

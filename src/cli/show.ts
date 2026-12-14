@@ -36,7 +36,9 @@ export function showIpIntBrief(b:Board,d:Device,rt?:NetRuntime):string{
  const local=computeBrief(b,d);let rows=rt?[...rt.ipBrief(b,d.id)]:local;
  /* one row per interface: runtime rows carry CLI names, local rows slot ids — compare on the slot; stack ports are not interfaces */
  const keyOf=(n:string)=>ports(d).includes(n)?n:(resolveIf(d,n)??n.toLowerCase());rows=rows.filter(r=>!/^Sk\d/.test(r.iface));
- if(rt)for(const r of local)if((/^(Vlan|Loopback)/.test(r.iface)||ports(d).includes(r.iface))&&!/^Sk\d/.test(r.iface)&&!rows.some(x=>keyOf(x.iface)===keyOf(r.iface)))rows.push(r);
+ if(rt)for(const r of local)if((/^(Vlan|Loopback)/.test(r.iface)||ports(d).includes(r.iface))&&!/^Sk\d/.test(r.iface)){const i=rows.findIndex(x=>keyOf(x.iface)===keyOf(r.iface));if(i<0)rows.push(r);
+  /* a broken-out EOS head the runtime still lists as one port (no cable fitted yet) shares lane 1's name (Ethernet1/1): keep lane 1's address */
+  else if((!rows[i].ip||rows[i].ip==='unassigned')&&r.ip&&r.ip!=='unassigned')rows[i]={...rows[i],ip:r.ip,ok:r.ok,method:r.method,...((r as {mask?:string}).mask?{mask:(r as {mask?:string}).mask}:{})};}
  {const seen=new Set<string>();rows=rows.filter(r=>{const k=keyOf(r.iface);if(seen.has(k))return false;seen.add(k);return true;});} /* physical ports the runtime omits (e.g. a PPPoE-client port) still list */
  {const dl=(extOf(d) as {dialers?:Record<string,{ip:string}>}).dialers??{};rows=rows.map(r=>{const m=/^Dialer(\d+)$/.exec(r.iface);return m&&dl[m[1]]?.ip==='negotiated'?{...r,method:'IPCP' as never}:r;});}
  const order=(k:string)=>/^Dialer/.test(k)?3e6+Number(k.slice(6)):/^Vlan/.test(k)?2e6+Number(k.slice(4)):/^Loopback/.test(k)?1e6+Number(k.slice(8)):ports(d).indexOf(k.split('.')[0])*1000+Number(k.split('.')[1]??0);
