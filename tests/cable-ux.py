@@ -86,7 +86,7 @@ with sync_playwright() as p:
     page.mouse.click(pt1['x'], pt1['y'])
     page.wait_for_timeout(250)
     assert len(lab.board()['cables']) == c_before - 1, 'Delete tool click must remove cable'
-    page.get_by_role('navigation', name='Tools').get_by_role('button', name='Select', exact=True).click()
+    page.get_by_role('navigation', name='Tools').get_by_role('button', name='Select / move', exact=True).click()
     # Drag Cat6 onto the disconnected device body -> auto-plugs free compatible port -> click switch body completes link
     b_now = lab.board()
     used = {(e['device'], e['port']) for c in b_now['cables'] for e in (c['a'], c['b'])}
