@@ -50,6 +50,7 @@ import {PinnedPortCards,PortCardTip,type PortAction} from './ui/portview/PortCar
 import {CableCard} from './ui/portview/CableCard';
 import {useCable3dMode,setCable3dMode,CABLE3D_MODES} from './cable3d';
 import {applyCableAction,reconnectCarriedCable,mpoLine,breakoutLine,type CableAction} from './cableView';
+import {pickAutoPortForDevice,pickDropPortForCable,toggleCableSelection} from './cableOps';
 import {CommandPalette,ShortcutsHelp,type PaletteItem} from './CommandPalette';
 import {DeviceTray,ToolRail,TRAY_CATEGORIES,type ToolMode} from './ui/DeviceTray';
 import {MenuBar,ContextMenu,type Menu,type MenuItem} from './ui/Menus';
@@ -281,9 +282,9 @@ function trayPart(k:string,conn:string):string{
  cable layer and the transform-only drag, so a dragged device's cables follow it without a React render. */
 function netRoute(x1:number,y1:number,x2:number,y2:number,i:number){const sag=46+Math.min(140,Math.abs(x2-x1)*.18+Math.abs(y2-y1)*.12)+6*(i%3);return `M${x1} ${y1} C ${x1} ${y1+sag}, ${x2} ${y2+sag}, ${x2} ${y2}`;}
 /** Latest state/functions device & port handlers read at event time (see the device element cache in Builder). */
-type LiveDeps={connecting:boolean;view:'network'|'dc';multi:string[];pick:string;toolMode:ToolMode;cam2d:{x:number;y:number;zoom:number};board:Board;
+type LiveDeps={connecting:boolean;view:'network'|'dc';multi:string[];pick:string;toolMode:ToolMode;cam2d:{x:number;y:number;zoom:number};board:Board;pendingCable:{type:CableType;from:Endpoint|null;original?:Cable}|null;autoCable:Endpoint|null|undefined;
  showChassis:(id:string,explode?:number)=>void;toolTap:(id:string)=>boolean;selectOnCanvas:(id:string)=>void;shift:(id:string,x:number,y:number)=>void;removeById:(id:string)=>void;
- point:(e:ReactPointerEvent<SVGElement>)=>{x:number;y:number};onCtx:(e:React.MouseEvent,c:{kind:'device'|'port'|'cable'|'canvas';id?:string;port?:string;pt?:{x:number;y:number}})=>void;anchorFromDom:(id:string,el:Element)=>void;portTap:(e:Endpoint)=>void;routeDragStart:(ev:React.PointerEvent,id:string)=>void;cordCarry:(ev:React.PointerEvent,el:Element)=>void;mapCableDrag:(ev:React.PointerEvent,id:string)=>void;openLink:(id:string)=>void};
+ point:(e:ReactPointerEvent<SVGElement>)=>{x:number;y:number};onCtx:(e:React.MouseEvent,c:{kind:'device'|'port'|'cable'|'canvas';id?:string;port?:string;pt?:{x:number;y:number}})=>void;anchorFromDom:(id:string,el:Element)=>void;portTap:(e:Endpoint)=>void;cablePortClick:(e:Endpoint)=>void;routeDragStart:(ev:React.PointerEvent,id:string)=>void;cordCarry:(ev:React.PointerEvent,el:Element)=>void;mapCableDrag:(ev:React.PointerEvent,id:string)=>void;openLink:(id:string,opts?:{shift?:boolean;openPanel?:boolean})=>void};
 /** v32 perf: a faceplate's drawing depends on the device and on the board's *logic* (cables, configs, power), never on
  where devices sit on the map. `logic` is a version number that only moves when something other than x/y changed, so
  moving, aligning or tidying devices re-renders nothing but transforms. */
@@ -501,8 +502,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  function mapCableDrag(ev:React.PointerEvent,cableId:string){const sx=ev.clientX,sy=ev.clientY,g=ev.currentTarget as Element;let chip:HTMLDivElement|null=null;void cableId;
   const mv=(e:PointerEvent)=>{if(!chip&&Math.hypot(e.clientX-sx,e.clientY-sy)<6)return;if(!chip){routeDragged.current=true;chip=document.createElement('div');chip.className='dnd-route-chip';chip.textContent='Map cords route themselves — edit routes through cable managers in Data Center';document.body.appendChild(chip);}
    chip.style.left=`${e.clientX+14}px`;chip.style.top=`${e.clientY+12}px`;};
-  const up=()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);g.classList.remove('is-pressed');if(chip){chip.remove();note('Cords on the network map follow the channel router automatically. To route a cord through a cable manager, open the rack in Data Center and drag it there.');}};
-  window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);}
+  const up=()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);g.classList.remove('is-pressed');if(chip){chip.remove();note('Cords on the network map follow the channel router automatically. To route a cord through a cable manager, open the rack in Data Center and drag it there.');}};
+  window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up);}
  function routeDragStart(ev:React.PointerEvent,cableId:string){
   ev.stopPropagation();const sx=ev.clientX,sy=ev.clientY;let moved=false,over='';
   const mgrAt=(x:number,y:number)=>{for(const el of document.elementsFromPoint(x,y)){const id=el.closest('[data-device]')?.getAttribute('data-device')??'',d=id?at(boardRef.current??board,id):undefined;if(d&&/^hcm-/.test(d.modelKey??''))return d.id;}return '';};
@@ -1075,7 +1076,20 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   }
  }
  function openPort(e:Endpoint){select(e.device);setConfigPort(e.port);setStep('configure');}
- function openLink(id:string){setChosenCable(id);setStep('inspect');setTraceId(id);setTraceFull(true);}
+ function cancelHeldCable(msg='Cable put back in the tray.'){
+  if(!pendingCable&&autoCable===undefined&&!cableGhost)return false;
+  cableDrag.current=null;setPendingCable(null);setCablePt(null);setCableGhost(null);setAutoCable(undefined);setWhy3d('');
+  if(msg)note(msg);
+  return true;
+ }
+ function openLink(id:string,opts:{shift?:boolean;openPanel?:boolean}={}){
+  if(toolMode==='delete'){removeSelection([],[id]);return;}
+  const openPanel=opts.openPanel??true;
+  setSelCables(cur=>toggleCableSelection(cur,id,Boolean(opts.shift)));
+  setMulti([]);setPick('');setFocus(null);setLiveOpen(false);
+  setChosenCable(id);setTraceId(id);setTraceFull(true);
+  if(openPanel)setStep('inspect');
+ }
  function showChassis(id:string,disassemble=0){select(id);setInitialDisassemble(disassemble);setChassisOpen(true);setLiveOpen(false);dismissHoverNow();}
  function startWiring(id='',port=''){
   // Quick link from a device: start from its first free data port (not a management/console jack) so the map
@@ -1113,7 +1127,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const onKey=(e:KeyboardEvent)=>{
    if(e.defaultPrevented)return;
    if(e.key==='Escape'){
-    if(pendingCable){setPendingCable(null);setCablePt(null);note('Cable put back in the tray.');return;}
+    if(pendingCable||autoCable!==undefined){cancelHeldCable();return;}
     if(checkOpenRef.current&&!(e.target instanceof Element&&e.target.closest('input,textarea,select'))){setCheckOpen(false);return;} // v44 QA P2: Esc closes Check my setup
     {const typingHere=e.target instanceof Element&&Boolean(e.target.closest('input,textarea,select'));if(!typingHere&&escPanels.current.howto){setHowtoOpen(false);return;}if(!typingHere&&escPanels.current.learn){setLearnHost(null);return;}} // v46: Esc closes the open learning panel, like every other panel
     {const top=panelStack.current[panelStack.current.length-1];const tg=e.target instanceof Element?e.target:null;if(top&&top!=='howto'&&top!=='learn'/* their own Esc rule above (a running Academy ticket is never thrown away) */&&!(tg?.closest('input,textarea,select')&&!tg.closest('.path-host,.planner,.traffic-panel,.fail-lab,.osi-lens,.history-panel,.dnd-proc-host'))){panelClose.current.get(top)?.();panelStack.current=panelStack.current.slice(0,-1);return;}}
@@ -1128,13 +1142,15 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     if(pick&&!(e.target instanceof Element&&e.target.closest('input,textarea,select,.bottom-dock,.terminal,.xterm'))){setPick('');return;} // v51: Esc clears the selection last, so the next Esc can reach the dock
    }
    const tag=(document.activeElement?.tagName||'').toUpperCase();
-   if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA'||e.target instanceof Element&&e.target.closest('[role="button"]'))return;
-   if((e.key==='Delete'||e.key==='Backspace')&&selActsRef.current.del()){e.preventDefault();return;} /* v42: a multi-selection deletes as one undoable change */
+   const inForm=tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA'||(e.target instanceof Element&&Boolean(e.target.closest('[contenteditable],.terminal,.xterm')));
+   const onUiBtn=e.target instanceof Element&&Boolean(e.target.closest('button,[role="button"]'))&&!e.target.closest('svg.builder-diagram [data-cable],svg.builder-diagram [data-device]');
+   if(inForm||onUiBtn)return;
+   if((e.key==='Delete'||e.key==='Backspace')&&selActsRef.current.del()){e.preventDefault();return;} /* v42: selected cables & devices delete cleanly as one undoable change */
    if((e.key==='Delete'||e.key==='Backspace')&&pick){e.preventDefault();removeById(pick);}
   };
   window.addEventListener('keydown',onKey);
   return()=>window.removeEventListener('keydown',onKey);
- },[pick,hover,focus,pendingCable,multi.length,marquee,connecting,wireStart.device,wireEnd.device,chassisOpen,liveOpen,removeById,dismissHoverNow,tools]);
+ },[pick,hover,focus,pendingCable,autoCable,multi.length,marquee,connecting,wireStart.device,wireEnd.device,chassisOpen,liveOpen,removeById,dismissHoverNow,tools]);
 
  useEffect(()=>{
   const onKey=(e:KeyboardEvent)=>{
@@ -1757,12 +1773,25 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   select(dv.id);setFocus(f=>f&&('id' in f?f.id:f.device)===dv.id?f:{kind:'device',id:dv.id});setLiveOpen(true);setCliQueue({id:Date.now(),lines:c.lines});
  }
  function dropCable(clientX:number,clientY:number,type:CableType){
-  const id=document.elementFromPoint(clientX,clientY)?.closest('[data-port]')?.getAttribute('data-port');
-  setPendingCable({type,from:null});
-  if(!id){note(`Holding ${CABLE_TYPES[type].label}: click a highlighted port, or press Esc to put it back.`);return;}
-  const i=id.lastIndexOf(':'),e={device:id.slice(0,i),port:id.slice(i+1)},acc=acceptsCable(board,e,type);
-  if(!acc.ok){note(acc.reason);setPortFlash({e,why:acc.reason,n:Date.now()});return;}
-  setPendingCable({type,from:e});note(`${CABLE_TYPES[type].label} plugged into ${endpointLabel(board,e)}${acc.optic?` (seats ${seatedPhrase(acc.optic)})`:''}. Now click the far-end port.`);
+  const hit=document.elementFromPoint(clientX,clientY);
+  const id=hit?.closest('[data-port]')?.getAttribute('data-port');
+  if(id){
+   const i=id.lastIndexOf(':'),e={device:id.slice(0,i),port:id.slice(i+1)},acc=acceptsCable(board,e,type);
+   if(!acc.ok){setPendingCable(null);setCablePt(null);note(acc.reason);setPortFlash({e,why:acc.reason,n:Date.now()});return;}
+   setPendingCable({type,from:e});note(`${CABLE_TYPES[type].label} plugged into ${endpointLabel(board,e)}${acc.optic?` (seats ${seatedPhrase(acc.optic)})`:''}. Now click the far-end port or device (Esc or empty space cancels).`);
+   return;
+  }
+  const devId=hit?.closest('[data-device]')?.getAttribute('data-device');
+  if(devId){
+   const p=pickDropPortForCable(board,devId,type);
+   if(!p){setPendingCable(null);setCablePt(null);note(`${at(board,devId)?.name??'That device'} has no free compatible port for ${CABLE_TYPES[type].label}.`);return;}
+   const e={device:devId,port:p},acc=acceptsCable(board,e,type);
+   setPendingCable({type,from:e});note(`${CABLE_TYPES[type].label} plugged into ${endpointLabel(board,e)}${acc.optic?` (seats ${seatedPhrase(acc.optic)})`:''}. Now click the far-end port or device (Esc or empty space cancels).`);
+   return;
+  }
+  // Dropped on empty canvas: put the cable cleanly back so it never gets stuck on the mouse
+  setPendingCable(null);setCablePt(null);setCableGhost(null);
+  note(`Drop ${CABLE_TYPES[type].label} onto a device or port — or click it in the tray, then click two ports.`);
  }
  function exportBoard(){exportedBoard.current=board;const url=URL.createObjectURL(new Blob([serializeBoardForHumans(board,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='network-atlas-layout.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 
@@ -2010,7 +2039,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         const label=`${cableTitle(c)}: ${endpointLabel(board,c.a)} ↔ ${endpointLabel(board,c.b)}${mpoLine(c)?`\n${mpoLine(c)}`:''}${breakoutLine(board,c)?`\n${breakoutLine(board,c)}`:''}`; // v42: MPO build + breakout leg on hover
         const load=traffic?.links[c.id],lu=load?load.util:0,mbps=load?Math.max(load.aToBMbps,load.bToAMbps):0;
         return <g onContextMenu={e=>live.current.onCtx(e,{kind:'cable',id:c.id})} key={c.id} data-cable={c.id} data-util={load?lu.toFixed(2):undefined} data-end-a={`${c.a.device}:${c.a.port}`} data-end-b={`${c.b.device}:${c.b.port}`} role="button" tabIndex={0} aria-label={`Inspect ${label}`} className="direct-link" onPointerDown={ev=>{if(ev.button!==0)return;const L=live.current;ev.currentTarget.classList.add('is-pressed'); /* immediate (<1 frame) press feedback, no React render */
-          if(L.view!=='dc'){L.mapCableDrag(ev,c.id);return;}L.routeDragStart(ev,c.id);}} onClick={ev=>{ev.currentTarget.classList.remove('is-pressed');if(routeDragged.current){routeDragged.current=false;return;}live.current.openLink(c.id);}} onPointerLeave={ev=>ev.currentTarget.classList.remove('is-pressed')} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();live.current.openLink(c.id);}}}>
+          if(L.view!=='dc'){L.mapCableDrag(ev,c.id);return;}L.routeDragStart(ev,c.id);}} onClick={ev=>{ev.currentTarget.classList.remove('is-pressed');if(routeDragged.current){routeDragged.current=false;return;}live.current.openLink(c.id,{shift:ev.shiftKey,openPanel:false});}} onPointerLeave={ev=>ev.currentTarget.classList.remove('is-pressed')} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();live.current.openLink(c.id,{openPanel:true});}}}>
          <title>{label}</title>
          <path d={route} className="cable-hit"/>
          {/* v49: a selected cable gets a wider translucent stroke along its own path (no box) */}{(tool==='inspect'&&chosenCable===c.id)||selCables.includes(c.id)?<path d={route} className={`cable-halo${selCables.includes(c.id)?' multi':''}`}/>:null}
@@ -2053,12 +2082,13 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    if(e.key==='Enter'){e.preventDefault();addDevice(item.kind,undefined,item.model);}},
  };}
  function trayCableProps(type:CableType){return {
-  onPointerDown:(e:React.PointerEvent<HTMLButtonElement>)=>{if(e.button!==0)return;cableDrag.current={type,pid:e.pointerId,sx:e.clientX,sy:e.clientY,moved:false};e.currentTarget.setPointerCapture(e.pointerId);},
-  onPointerMove:(e:React.PointerEvent<HTMLButtonElement>)=>{const g2=cableDrag.current;if(!g2||g2.pid!==e.pointerId)return;if(!g2.moved&&Math.hypot(e.clientX-g2.sx,e.clientY-g2.sy)<6)return;if(!g2.moved){setPendingCable({type:g2.type,from:null});setFocus(null);coachForCable(g2.type);}g2.moved=true;const r=mapStage.current?.getBoundingClientRect();if(r)setCableGhost({type:g2.type,x:e.clientX-r.left,y:e.clientY-r.top});},
-  onPointerUp:(e:React.PointerEvent<HTMLButtonElement>)=>{const g2=cableDrag.current;cableDrag.current=null;setCableGhost(null);if(!g2||g2.pid!==e.pointerId)return;if(g2.moved&&mapStage.current)dropCable(e.clientX,e.clientY,g2.type);else if(pendingCable?.type===g2.type){setPendingCable(null);setCablePt(null);note('Cable put back in the tray.');}else{setPendingCable({type:g2.type,from:null});setCablePt(null);setFocus(null);coachForCable(g2.type);note(`Holding ${CABLE_TYPES[g2.type].label}: click a highlighted port, then the far-end port.`);}},
-  onPointerCancel:()=>{cableDrag.current=null;setCableGhost(null);},
+  onPointerDown:(e:React.PointerEvent<HTMLButtonElement>)=>{if(e.button!==0)return;cableDrag.current={type,pid:e.pointerId,sx:e.clientX,sy:e.clientY,moved:false};try{e.currentTarget.setPointerCapture(e.pointerId);}catch{/* synthetic */}},
+  onPointerMove:(e:React.PointerEvent<HTMLButtonElement>)=>{const g2=cableDrag.current;if(!g2||g2.pid!==e.pointerId)return;if(!g2.moved&&Math.hypot(e.clientX-g2.sx,e.clientY-g2.sy)<6)return;if(!g2.moved){setAutoCable(undefined);setPendingCable({type:g2.type,from:null});setFocus(null);coachForCable(g2.type);}g2.moved=true;const r=mapStage.current?.getBoundingClientRect();if(r)setCableGhost({type:g2.type,x:e.clientX-r.left,y:e.clientY-r.top});},
+  onPointerUp:(e:React.PointerEvent<HTMLButtonElement>)=>{const g2=cableDrag.current;cableDrag.current=null;setCableGhost(null);try{e.currentTarget.releasePointerCapture(e.pointerId);}catch{/* ignore */}if(!g2||g2.pid!==e.pointerId)return;if(g2.moved){if(mapStage.current)dropCable(e.clientX,e.clientY,g2.type);else{setPendingCable(null);setCablePt(null);note(`Click ${CABLE_TYPES[g2.type].label} in the tray, then click two ports in 3D.`);}}else if(pendingCable?.type===g2.type){cancelHeldCable();}else{setAutoCable(undefined);setPendingCable({type:g2.type,from:null});setCablePt(null);setFocus(null);coachForCable(g2.type);note(`Holding ${CABLE_TYPES[g2.type].label}: click a highlighted port or device, then the far end (Esc or empty space cancels).`);}},
+  onPointerCancel:()=>{cableDrag.current=null;setCableGhost(null);setPendingCable(p=>p&&!p.from?null:p);},
+  onLostPointerCapture:()=>{cableDrag.current=null;setCableGhost(null);},
   // Keyboard pickup gives the same feedback as the mouse: status line, first-use coach, put-back on a second press.
-  onKeyDown:(e:React.KeyboardEvent<HTMLButtonElement>)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();if(pendingCable?.type===type){setPendingCable(null);setCablePt(null);note('Cable put back in the tray.');return;}setPendingCable({type,from:null});setCablePt(null);setFocus(null);coachForCable(type);note(`Holding ${CABLE_TYPES[type].label}: Tab to a highlighted port and press Enter, then the far-end port. Esc puts it back.`);}},
+  onKeyDown:(e:React.KeyboardEvent<HTMLButtonElement>)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();if(pendingCable?.type===type){cancelHeldCable();return;}setAutoCable(undefined);setPendingCable({type,from:null});setCablePt(null);setFocus(null);coachForCable(type);note(`Holding ${CABLE_TYPES[type].label}: Tab to a highlighted port and press Enter, then the far-end port. Esc puts it back.`);}},
  };}
  function setCareerOpen(v:boolean){setCareerOpenRaw(v);if(!v&&career)onNavigate?.('network');}
  /** First run "do it for me": address the first two computers (192.168.1.10/.11 /24) so the ping step can succeed. */
@@ -2220,7 +2250,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   setMulti(nm);setSelCables([]);if(nm.length===1)select(nm[0]);
   note(nm.length?`Selected ${nm.length} device${nm.length===1?'':'s'} in 3D — drag one to move them together on the bench, Delete removes them, Esc clears.`:(r.fully?'Nothing fully inside the box (drag right-to-left to pick everything it touches).':'Nothing touches the box.'));};
  const onCableHover3d=useCallback((id:string|null,pt?:{x:number;y:number})=>{setCable3d(id&&pt?{id,pt}:null);},[]);
- const onCableClick3d=useCallback((id:string,pt?:{x:number;y:number})=>{setPinCable({id,pt});setReplug(null);setCableMsg('');setCable3d(null);},[]);
+ const onCableClick3d=useCallback((id:string,pt?:{x:number;y:number})=>{setPinCable({id,pt});setSelCables([id]);setReplug(null);setCableMsg('');setCable3d(null);},[]);
  const onPortHover3d=useCallback((device:string,port:string|null,rect?:{x:number;y:number;w:number;h:number})=>{setPort3d(port&&rect?{device,port,rect}:null);},[]);
  const hoverKey=`${hoverDev}|${hoverPort?.device??''}:${hoverPort?.port??''}|${hover3d?.id??''}|${port3d?.device??''}:${port3d?.port??''}`; // v40: a new 3D port hover (DC hall too) re-arms the tips
  useEffect(()=>{setTipsHidden(false);if(hoverKey==='|:||:')return;const tm=window.setTimeout(()=>whenSettled(()=>setTipsHidden(true)),2500);return()=>window.clearTimeout(tm);},[hoverKey]);
@@ -2739,16 +2769,35 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    <div className="as-actions"><button type="button" className="primary" onClick={()=>setLearnHost('academy')}>{a.runs.length?`Next ticket: ${nextTicket(a).title}`:'Start the Troubleshooting Academy'}</button>
     <button type="button" onClick={()=>setLearnHost('academy')}>Journal{a.journal.length?` (${a.journal.length})`:''} &amp; drills{due?` · ${due} due`:''}</button></div>
   </section>;})();
- /* v42/v43: the selection bar — 2D map / rack / Diagram, and in 3D for hardware's box select (shared `multi`) */
- const selBar=(threeD:boolean)=>((multi.length>1||selCables.length>0)&&(threeD||view==='network'||view==='dc')&&<div className={`align-bar sel-bar${threeD?' sel-bar-3d':''}`} role="toolbar" aria-label="Arrange selection">
-       <span className="sb-count"><b>{multi.length}</b> selected{selCables.length?<> <small>· {selCables.length} cable{selCables.length===1?'':'s'}</small></>:null}</span>
-       {multi.length>1&&<span className="sb-hint">{threeD?'Drag one on the bench to move all':'Drag one to move all'}</span>}
-       {!threeD&&view==='network'&&!diagramShown&&multi.length>1&&<span className="sb-group" role="group" aria-label="Align"><button onClick={()=>alignSelection('top')} title="Align tops">Align tops</button><button onClick={()=>alignSelection('middle')} title="Put on one row">Same row</button><button onClick={()=>alignSelection('left')} title="Align left edges">Align left</button><button onClick={()=>alignSelection('distribute')} title="Even spacing left to right">Distribute</button></span>}
-       {view==='network'&&(threeD||!diagramShown)&&multi.length>0&&<span className="sb-group" role="group" aria-label="Edit"><button onClick={()=>duplicateSelection(multi)} title="Duplicate (Ctrl+D)">Duplicate</button><button onClick={()=>copySelection(multi)} title="Copy (Ctrl+C)">Copy</button><button onClick={pasteClip} disabled={!clip.current} title="Paste (Ctrl+V)">Paste</button></span>}
-       {multi.length>0&&(board.sites?.length??0)>0&&<select className="sb-site" aria-label="Assign selection to building" value="" onChange={e=>{const v=e.target.value;if(!v)return;const target=v==='__none__'?null:v;let nb=board,n=0;for(const id of multi){const r=assignDeviceByDrop(nb,id,target);if(r.changed){nb=r.board;n++;}for(const ch of nb.devices)if(ch.stackOn&&stackRoot(nb,ch).id===id){const rc=assignDeviceByDrop(nb,ch.id,target);if(rc.changed)nb=rc.board;}}if(n)update(nb,target?`Assigned ${n} device${n===1?'':'s'} to ${board.sites?.find(s=>s.id===target)?.name} (synced to World).`:`Removed ${n} device${n===1?'':'s'} from their building.`);}}><option value="">Building…</option>{board.sites!.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}<option value="__none__">Remove from building</option></select>}
-       <button className="sb-del" onClick={()=>removeSelection(multi,selCables)} title="Delete (Del / Backspace) — Undo with Ctrl+Z">Delete</button>
-       <button onClick={()=>{setMulti([]);setSelCables([]);}} aria-label="Clear selection" title="Clear selection (Esc)">×</button>
-      </div>);
+ /* v42/v43: the selection bar — 2D map / rack / Diagram, and in 3D for hardware's box select (shared `multi`) & selected cables */
+ const selBar=(threeD:boolean)=>{
+  const singleCab=!multi.length&&selCables.length===1?board.cables.find(x=>x.id===selCables[0]):undefined;
+  const armedBar=(pendingCable||autoCable!==undefined)&&!cableGhost&&!(threeD&&pendingCable)&&<div className={`align-bar cable-armed-bar${threeD?' sel-bar-3d':''}`} role="status" aria-label="Held cable">
+   <span className="sb-count"><b>{pendingCable?CABLE_TYPES[pendingCable.type].label:'Automatic cable'}</b>{pendingCable?.from?` · from ${endpointLabel(board,pendingCable.from)} — click far port/device`:autoCable?` · from ${endpointLabel(board,autoCable)} — click far port/device`:' · click a port or device'}</span>
+   <button type="button" onClick={()=>cancelHeldCable()}>Put down (Esc)</button>
+  </div>;
+  return <>
+   {armedBar}
+   {(multi.length>1||selCables.length>0)&&(threeD||view==='network'||view==='dc')&&<div className={`align-bar sel-bar${threeD?' sel-bar-3d':''}`} role="toolbar" aria-label={singleCab?'Manage selected cable':'Arrange selection'}>
+    {singleCab?<>
+     <span className="sb-count"><b>{cableTitle(singleCab)}</b> <small>· {endpointLabel(board,singleCab.a)} ↔ {endpointLabel(board,singleCab.b)} · {carrier(board,singleCab)?'Up':'Down'}</small></span>
+     <span className="sb-group" role="group" aria-label="Cable actions">
+      <button type="button" onClick={()=>{setChosenCable(singleCab.id);setStep('inspect');}}>Inspect</button>
+      <button type="button" onClick={()=>openInstrument(singleCab.media==='fiber'?'otdr':'certifier',singleCab.id)}>Test</button>
+      <button type="button" onClick={()=>setExplain({kind:'cable',id:singleCab.id})}>Explain</button>
+     </span>
+    </>:<>
+     <span className="sb-count"><b>{multi.length||selCables.length}</b> {multi.length?'selected':`cable${selCables.length===1?'':'s'}`}{multi.length&&selCables.length?<> <small>· {selCables.length} cable{selCables.length===1?'':'s'}</small></>:null}</span>
+     {multi.length>1&&<span className="sb-hint">{threeD?'Drag one on the bench to move all':'Drag one to move all'}</span>}
+     {!threeD&&view==='network'&&!diagramShown&&multi.length>1&&<span className="sb-group" role="group" aria-label="Align"><button onClick={()=>alignSelection('top')} title="Align tops">Align tops</button><button onClick={()=>alignSelection('middle')} title="Put on one row">Same row</button><button onClick={()=>alignSelection('left')} title="Align left edges">Align left</button><button onClick={()=>alignSelection('distribute')} title="Even spacing left to right">Distribute</button></span>}
+     {view==='network'&&(threeD||!diagramShown)&&multi.length>0&&<span className="sb-group" role="group" aria-label="Edit"><button onClick={()=>duplicateSelection(multi)} title="Duplicate (Ctrl+D)">Duplicate</button><button onClick={()=>copySelection(multi)} title="Copy (Ctrl+C)">Copy</button><button onClick={pasteClip} disabled={!clip.current} title="Paste (Ctrl+V)">Paste</button></span>}
+     {multi.length>0&&(board.sites?.length??0)>0&&<select className="sb-site" aria-label="Assign selection to building" value="" onChange={e=>{const v=e.target.value;if(!v)return;const target=v==='__none__'?null:v;let nb=board,n=0;for(const id of multi){const r=assignDeviceByDrop(nb,id,target);if(r.changed){nb=r.board;n++;}for(const ch of nb.devices)if(ch.stackOn&&stackRoot(nb,ch).id===id){const rc=assignDeviceByDrop(nb,ch.id,target);if(rc.changed)nb=rc.board;}}if(n)update(nb,target?`Assigned ${n} device${n===1?'':'s'} to ${board.sites?.find(s=>s.id===target)?.name} (synced to World).`:`Removed ${n} device${n===1?'':'s'} from their building.`);}}><option value="">Building…</option>{board.sites!.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}<option value="__none__">Remove from building</option></select>}
+    </>}
+    <button className="sb-del" onClick={()=>removeSelection(multi,selCables)} title="Delete (Del / Backspace) — Undo with Ctrl+Z">Delete</button>
+    <button onClick={()=>{setMulti([]);setSelCables([]);setPinCable(null);}} aria-label="Clear selection" title="Clear selection (Esc)">×</button>
+   </div>}
+  </>;
+ };
  const ladderCard=view==='network'&&!chassisOpen&&!worldMode&&!careerOpen&&!howtoOpen&&!learnHost&&!typedHow&&!buildHow?<NextStepPill progress={progress as LearnProgress} onOpen={openLadderItem} onPath={()=>setLearnHost('path')}/>:null;
  const welcomeCard=welcome&&board.devices.length>0&&!chassisOpen&&level!=='expert'?(()=>{const ex=exState?findEx(exState.id):undefined;const pr=ex?progress.exercises[ex.id]:undefined;let rec:{exercise:string;reason:string}|undefined;try{rec=recommend(progress)[0];}catch{rec=undefined;}const recEx=rec?findEx(rec.exercise):undefined;
   return <WelcomeBack board={board} mem={welcome} exercise={ex&&!pr?.completedAt?{title:ex.title,done:Math.round((pr?.best??0)*ex.tasks.length),total:ex.tasks.length}:undefined} next={recEx&&!ex?{title:recEx.title,why:rec!.reason}:undefined}
@@ -2843,7 +2892,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      {undoBoard&&board===undoAfter.current&&<button className="undo-btn" title="Undo (Ctrl+Z)" onClick={()=>{setUndoBoard(null);undo();}}>{undoKind.current==='delete'?'Undo delete':'Restore previous workspace'}</button>} {/* v33 (B10): the button belongs to that delete only — any later change or an undo hides it */}
     </div>
  </>;
- live.current={connecting,view,multi,pick,toolMode,cam2d,board,showChassis,toolTap,selectOnCanvas,shift,removeById,point,onCtx,anchorFromDom,portTap,routeDragStart,mapCableDrag,openLink,cordCarry};
+ live.current={connecting,view,multi,pick,toolMode,cam2d,board,pendingCable,autoCable,showChassis,toolTap,selectOnCanvas,shift,removeById,point,onCtx,anchorFromDom,portTap,cablePortClick,routeDragStart,mapCableDrag,openLink,cordCarry};
  const farRef=useRef<number|undefined>(undefined),farTier=zoomTier(kScale,farRef.current,[.45]);farRef.current=farTier;
  // v36: the rack elevation gets a far tier too — at fit on big pods (GB300: ~0.25 px per mm) each device is one cached
  // silhouette with its linked jacks (≈4 nodes instead of ~200); faceplates, port targets and LEDs come back as you zoom in
@@ -3069,12 +3118,13 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
        viewBox={`${cam2d.x} ${cam2d.y} ${vw} ${vh}`}
        role="group"
        aria-label="Editable network diagram"
-       onContextMenu={e=>{const tg=e.target as Element;if(tg===diagram.current||tg.getAttribute('data-bg')==='1'){const p=point(e as unknown as ReactPointerEvent<SVGElement>);onCtx(e,{kind:'canvas',pt:{x:p.x,y:p.y}});}}}
+       onContextMenu={e=>{if(pendingCable||autoCable!==undefined){e.preventDefault();cancelHeldCable();return;}const tg=e.target as Element;if(tg===diagram.current||tg.getAttribute('data-bg')==='1'){const p=point(e as unknown as ReactPointerEvent<SVGElement>);onCtx(e,{kind:'canvas',pt:{x:p.x,y:p.y}});}}}
        onPointerDown={e=>{
         if(e.button!==0)return;
         const t=e.target as Element;
         if(t===diagram.current||t.getAttribute('data-bg')==='1'){
          dismissHoverNow();
+         if(pendingCable||autoCable!==undefined){cancelHeldCable();return;}
          if(toolMode==='note'){const p=point(e);const n:MapNote={id:'n'+Date.now().toString(36),x:Math.round(p.x),y:Math.round(p.y),text:'Note',view};setNotes(v=>[...v,n]);note('Note added. Double-click it to edit; Delete tool removes it.');return;}
          /* v42 Select (V): a drag on empty canvas draws a selection box (Shift adds, Alt/Ctrl subtracts); Hand (H), Space held,
             touch and the middle button pan instead */
@@ -3202,10 +3252,12 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
           /* v32: hover is CSS-only (instant highlight); the status card and its cable labels follow after a short rest so sweeping the pointer across a big board re-renders nothing */
           hoverIntent.current=window.setTimeout(()=>{if(drag.current?.moved||panDrag.current)return;setHoverDev(x.id);live.current.anchorFromDom(x.id,el);},110);}} onPointerMove={clearHoverTimer} onPointerLeave={()=>{window.clearTimeout(hoverIntent.current);if(drag.current?.moved)return;setHoverDev(h=>h===x.id?'':h);scheduleHoverClose();}}>
          <g onContextMenu={e=>live.current.onCtx(e,{kind:'device',id:x.id})} role="button" tabIndex={0} aria-label={'Select '+x.name} aria-pressed={pick===x.id} onDoubleClick={()=>{const {connecting,showChassis}=live.current;if(!connecting)showChassis(x.id);}}
-          onPointerDown={e=>{const {connecting,view,multi,pick,toolMode,cam2d,board,showChassis,toolTap,selectOnCanvas,shift,removeById,point}=live.current;
+          onPointerDown={e=>{const {connecting,view,multi,pick,toolMode,cam2d,board,pendingCable:pc,autoCable:ac,showChassis,toolTap,selectOnCanvas,shift,removeById,point,cablePortClick:cpc,portTap:ptap}=live.current;
            if(e.button!==0)return;e.stopPropagation();dismissHoverNow();
            {const sp=(e.target as Element).closest?.('[data-service-port]');if(sp&&!connecting){live.current.cordCarry(e,sp);return;}} /* a PSU inlet / PDU outlet starts a cord, never a device drag */
            if(e.shiftKey&&!connecting&&view==='network'){const r=stackRoot(board,x).id;setMulti(m=>m.includes(r)?m.filter(v=>v!==r):[...(m.length?m:pick&&at(board,pick)?[stackRoot(board,at(board,pick)!).id]:[]),r]);return;}
+           if(pc){const p=pickDropPortForCable(board,x.id,pc.type,pc.from);if(p)cpc({device:x.id,port:p});else note(`${x.name} has no free compatible port for ${CABLE_TYPES[pc.type].label}.`);return;}
+           if(ac!==undefined){const p=pickAutoPortForDevice(board,x.id,ac);if(p)ptap({device:x.id,port:p});else note(`${x.name} has no free compatible port for Automatic connection.`);return;}
            if(!connecting&&!spacePan&&toolTap(x.id))return;
            if((toolMode==='pan'||spacePan)&&!connecting){panDrag.current={pid:e.pointerId,sx:e.clientX,sy:e.clientY,cx:cam2d.x,cy:cam2d.y,moved:false};diagram.current?.setPointerCapture(e.pointerId);return;} /* Hand never moves or selects devices */
            selectOnCanvas(x.id);
@@ -3385,7 +3437,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {trafficOpen&&!chassisOpen&&<TrafficPanel board={board} flows={flows} setFlows={setFlows} running={trafficOn} setRunning={on=>{setTrafficOn(on);note(on?'Traffic running: cables show load (green → red) and every port counter reflects it.':'Traffic stopped.');}} result={traffic} onClose={()=>setTrafficOpen(false)} onShowPath={c=>setHighlight(c)}/>}
     {inspectId&&at(board,inspectId)&&<InspectPanel board={board} device={at(board,inspectId)!} rt={rt} onClose={()=>setInspectId('')}/>}
     {!show2D&&!typedHow&&!buildHow?checkEl:null /* v41: Check stays open (and its path drawn) in 3D */}
-    {!show2D?selBar(true):null}
+    {!show2D&&!chassisOpen&&!worldMode?selBar(true):null}
     {!show2D&&<PinnedPortCards board={board} rt={rt} onAction={portAction}/> /* v46: pinned port cards in 3D (P on a hovered port, or double-click a port to fly in) */}
     {port3d&&(!show2D||chassisOpen||(view==='dc'&&dcFloor))&&!quietTips?(()=>{const hd=at(board,port3d.device),sec=canvasRef.current?.getBoundingClientRect();if(!hd||!sec||!ports(hd).includes(port3d.port))return null;
      return <div className="port3d-layer" aria-live="polite"><PortCardTip board={board} device={hd} port={port3d.port} rt={rt} anchor={{x:port3d.rect.x-sec.left,y:port3d.rect.y-sec.top,w:port3d.rect.w,h:port3d.rect.h}} bounds={{w:sec.width,h:sec.height}}/></div>;})():hoverSummary3d}
@@ -3396,7 +3448,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       if(a.kind==='trace'){setTraceN(n=>n+1);return;}
       const cb=[...board.cables,...serviceCables(board)].find(x=>x.id===id),r=applyCableAction(board,id,a);setCableMsg(r.reason);if(!r.board||r.board===board)return;update(r.board,r.reason);
       if(a.kind==='unplug'){setPinCable(null);setReplug(null);if(r.held&&cb?.type)setPendingCable({type:cb.type,from:r.held,original:cb});}};
-     return <div className="port3d-layer cable3d-layer"><CableCard board={board} cableId={c.id} mode={pinCable?'pinned':'tip'} point={pt} bounds={{w:sec.width,h:sec.height}} replugEnd={pinCable?replug:null} message={pinCable?cableMsg:undefined} onAction={onAct} onClose={()=>{setPinCable(null);setReplug(null);setCableMsg('');}}/></div>;})():null}
+     return <div className="port3d-layer cable3d-layer"><CableCard board={board} cableId={c.id} mode={pinCable?'pinned':'tip'} point={pt} bounds={{w:sec.width,h:sec.height}} replugEnd={pinCable?replug:null} message={pinCable?cableMsg:undefined} onAction={onAct} onClose={()=>{setPinCable(null);setSelCables([]);setReplug(null);setCableMsg('');}}/></div>;})():null}
     {paletteOpen&&<CommandPalette items={paletteItems} initial={paletteQuery} onClose={()=>{setPaletteOpen(false);setPaletteQuery('');}}/>}
     <ExplainLayer board={board} rt={rt} level={level} deviceOf={()=>focusDevice?.id??(pick||undefined)} onType={(d,l)=>guideTypeCli(d,l)}/> {/* v43: Explain this — consoles, Events, toasts, status chips, errors */}
     {helpOpen&&<ShortcutsHelp context={diagramShown?'diagram':view==='dc'?(three||dcFloor?'3d':'dc'):net3d?'3d':'map'} onClose={()=>setHelpOpen(false)}/>}

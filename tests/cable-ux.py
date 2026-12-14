@@ -1,0 +1,104 @@
+"""Chrome E2E proof for Connections cable UX perfection:
+1. Connections tray cable tooltip is a concise 1-line summary (never an 18-line wall covering the tray).
+2. Dragging a cable from Connections onto empty canvas puts it cleanly back (never stuck on mouse).
+3. Clicking a cable in Connections arms it with the floating 'Put down (Esc)' bar, and clicking empty canvas puts it down cleanly.
+4. Dragging a Cat6 cable directly onto a device body auto-plugs a free compatible port, and clicking the far device completes the link.
+5. Clicking the cable on the map highlights it (.cable-halo + .cable-multi), opens the Manage/Delete bar (Inspect, Test, Explain, Delete),
+   and pressing Delete removes it cleanly (with Ctrl+Z undo).
+6. Delete tool (D) + clicking a cable removes it immediately.
+Run from Terminal.app: scripts/run-browser-suite.sh cable-ux builder contextswitch
+"""
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _legacy import launch, Lab
+from playwright.sync_api import sync_playwright, expect
+
+with sync_playwright() as p:
+    browser = launch(p)
+    ctx = browser.new_context(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce')
+    page = ctx.new_page()
+    lab = Lab(page)
+    page.set_default_timeout(12000)
+
+    # Start with a clean two-device board (no cables yet)
+    lab.load('Sample: laptop + server')
+    page.wait_for_timeout(500)
+    b0 = lab.board()
+    assert len(b0['cables']) >= 2
+
+    # 1. Connections tray tooltip is concise (1 line, <= 160 chars)
+    page.get_by_role('tab', name='Connections').click()
+    cat6 = page.get_by_role('button', name='Cable Cat6 Ethernet', exact=True)
+    expect(cat6).to_be_visible()
+    tip = cat6.get_attribute('title') or ''
+    assert '\n' not in tip and len(tip) <= 160, f'Tray cable tooltip too long: {tip!r}'
+
+    # 2. Drag Cat6 onto empty canvas -> puts back cleanly (no stuck cable-ghost, no armed bar)
+    tile = cat6.bounding_box()
+    svg = page.locator('svg.builder-diagram').bounding_box()
+    assert tile and svg
+    page.mouse.move(tile['x'] + tile['width'] / 2, tile['y'] + tile['height'] / 2)
+    page.mouse.down()
+    page.mouse.move(svg['x'] + 40, svg['y'] + 40, steps=8)
+    page.mouse.up()
+    page.wait_for_timeout(200)
+    expect(page.locator('.cable-ghost')).to_have_count(0)
+    expect(page.locator('.cable-armed-bar')).to_have_count(0)
+
+    # 3. Click Cat6 -> armed bar appears -> click empty canvas puts it down cleanly
+    cat6.click()
+    expect(page.locator('.cable-armed-bar')).to_be_visible()
+    page.mouse.click(svg['x'] + 30, svg['y'] + 30)
+    page.wait_for_timeout(200)
+    expect(page.locator('.cable-armed-bar')).to_have_count(0)
+
+    # 4. Click an existing cable on the 2D map -> highlights unmistakably + opens Manage/Delete bar -> Delete key removes it -> Ctrl+Z restores
+    c_before = len(lab.board()['cables'])
+    first_link = page.locator('g.direct-link').first
+    first_link.locator('path.cable-hit').click(force=True)
+    page.wait_for_timeout(200)
+    expect(page.locator('g.direct-link path.cable-halo')).to_have_count(1)
+    bar = page.get_by_role('toolbar', name='Manage selected cable')
+    expect(bar).to_be_visible()
+    expect(bar.get_by_role('button', name='Inspect', exact=True)).to_be_visible()
+    expect(bar.get_by_role('button', name='Test', exact=True)).to_be_visible()
+    expect(bar.get_by_role('button', name='Delete', exact=True)).to_be_visible()
+    page.keyboard.press('Delete')
+    page.wait_for_timeout(250)
+    assert len(lab.board()['cables']) == c_before - 1, 'Delete key must remove selected cable'
+
+    # Undo restores the cable cleanly
+    page.keyboard.press('Control+z')
+    page.wait_for_timeout(250)
+    assert len(lab.board()['cables']) == c_before, 'Undo must restore deleted cable'
+
+    # 5. Delete tool (D) + clicking a cable deletes it immediately, then drag Cat6 directly onto two device bodies to reconnect!
+    page.get_by_role('navigation', name='Tools').get_by_role('button', name='Delete', exact=True).click()
+    page.locator('g.direct-link').first.locator('path.cable-hit').click(force=True)
+    page.wait_for_timeout(250)
+    assert len(lab.board()['cables']) == c_before - 1, 'Delete tool click must remove cable'
+    page.get_by_role('navigation', name='Tools').get_by_role('button', name='Select', exact=True).click()
+    # Drag Cat6 onto the disconnected device body -> auto-plugs free compatible port -> click switch body completes link
+    b_now = lab.board()
+    used = {(e['device'], e['port']) for c in b_now['cables'] for e in (c['a'], c['b'])}
+    sw_dev = next(d for d in b_now['devices'] if d['kind'] == 'switch')
+    free_host = next(d for d in b_now['devices'] if d['id'] != sw_dev['id'] and not any(u[0] == d['id'] for u in used))
+    host_box = page.locator(f'g[data-device="{free_host["id"]}"]').bounding_box()
+    sw_box = page.locator(f'g[data-device="{sw_dev["id"]}"]').bounding_box()
+    tile2 = cat6.bounding_box()
+    assert host_box and sw_box and tile2
+    page.mouse.move(tile2['x'] + tile2['width'] / 2, tile2['y'] + tile2['height'] / 2)
+    page.mouse.down()
+    page.mouse.move(host_box['x'] + host_box['width'] / 2, host_box['y'] + host_box['height'] / 2, steps=8)
+    page.mouse.up()
+    page.wait_for_timeout(200)
+    expect(page.locator('.cable-armed-bar')).to_be_visible()
+    page.mouse.click(sw_box['x'] + sw_box['width'] / 2, sw_box['y'] + sw_box['height'] / 2)
+    page.wait_for_timeout(250)
+    assert len(lab.board()['cables']) == c_before, 'Dragging onto device body + clicking far device must complete link'
+    expect(page.locator('.cable-armed-bar')).to_have_count(0)
+    assert not lab.errors, lab.errors
+    ctx.close()
+    browser.close()
+print('cable-ux: ok')

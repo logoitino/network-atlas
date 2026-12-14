@@ -2065,6 +2065,9 @@ main.builder[data-tool=pan] svg.builder-diagram.is-panning,main.builder[data-too
 .tool-rail button[aria-pressed=true] svg path{stroke:#fff}
 .tool-rail button[aria-pressed=false]:hover{background:#eef6f2!important}
 .sel-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.cable-armed-bar{display:flex;align-items:center;gap:8px;background:#14232b;color:#fff;border-color:#0e7a5b}
+.cable-armed-bar .sb-count{color:#e6f4ef}
+.cable-armed-bar button{background:#fff;color:#14232b;border-color:#cfd9de}
 .sel-bar .sb-count{font-size:var(--fs-sm,12px)}.sel-bar .sb-hint{font-size:var(--fs-xs,11px);color:#5b6b73}
 .sel-bar .sb-group{display:inline-flex;gap:2px;padding-left:6px;border-left:1px solid #dbe3e7}
 .sel-bar .sb-del{background:#fee2e2!important;color:#991b1b!important;border-color:#fecaca!important}
@@ -2117,7 +2120,7 @@ main.builder .dock-inspector .inspector-bar{flex-wrap:wrap!important;overflow:vi
 .learn-host-wrap.academy-host .acad-choice:hover{background:#eef6ff!important;border-color:#93c5fd!important}
 .learn-host-wrap.academy-host .acad-choice.ok{background:#e3f4e8!important;border-color:#7cc596!important}.learn-host-wrap.academy-host .acad-choice.bad{background:#fde5e5!important;border-color:#e6a3a3!important}
 @media (max-width:600px){.learn-host-wrap.academy-host{right:0!important;width:100%!important;max-width:none}}
-.sel-bar.sel-bar-3d{position:absolute;left:50%;transform:translateX(-50%);top:62px;z-index:12}
+.align-bar.sel-bar-3d{position:absolute;left:50%;transform:translateX(-50%);top:62px;z-index:12}
 /* v43 QA P2-15: on a phone the floating live-guide / coach card sits above the device tray, never over its tabs */
 @media (max-width:600px){main.builder :is(.live-guide,.fr-coach,.first-run-coach){bottom:calc(var(--atlas-tray-h,0px) + 8px)!important;max-height:calc(100dvh - var(--atlas-tray-h,0px) - 190px);overflow:auto}}
 /* v43 QA: the 3D view cube yields to cards docked at the top right (Check my setup panel, live guide moved top-right) like it does for the teach toast */

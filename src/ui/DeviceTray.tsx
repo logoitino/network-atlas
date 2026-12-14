@@ -1,6 +1,5 @@
 import {ProTip} from './studio/ProTip';
 import {altKey} from './keys';
-import {cableTooltip} from '../cableSpec';
 import {useEffect,useMemo,useRef,useState,type HTMLAttributes,type ReactElement} from 'react';
 import {make,type CableType,type Kind,type Device} from '../board';
 import {roleStyle} from '../roles';
@@ -58,7 +57,7 @@ export function DeviceTray({allowCats,layout='strip',scope,autoArmed,onAuto,labs
     <PanelPreview kind={it.kind} model={it.model}/>{(()=>{const [fam,mdl]=splitModel(it.label);return <span className="tile-text"><strong><RoleDot it={it}/>{mdl}</strong><small>{[it.brand,fam].filter(Boolean).join(' ')}</small></span>;})()}
    </button>)}
    {!query&&cat==='cables'&&onAuto&&<button className={`palette-tile dtray-tile dtray-cable dtray-auto${autoArmed?' armed':''}`} aria-pressed={Boolean(autoArmed)} aria-label="Automatic connection" title="Automatically choose the connection type: click a port, then the far-end port" onClick={onAuto}><svg viewBox="0 0 44 18" className="cable-glyph" aria-hidden="true"><path d="M24 1 L14 10 H21 L18 17 L30 7 H23 Z" fill="#e0a400" stroke="#8a6400" strokeWidth=".8"/></svg><span className="tile-text"><strong>Automatic</strong><small>Picks the right cable</small></span></button>}
-   {showCables&&cables.map(t=><button key={t.type} className={`palette-tile dtray-tile dtray-cable${armedCable===t.type?' armed':''}`} aria-pressed={armedCable===t.type} aria-label={`Cable ${t.label}`} title={`${cableTooltip(t.type)}\n\nDrag onto a port, or click then click two ports.`} {...cableProps(t.type)}>
+   {showCables&&cables.map(t=><button key={t.type} className={`palette-tile dtray-tile dtray-cable${armedCable===t.type?' armed':''}`} aria-pressed={armedCable===t.type} aria-label={`Cable ${t.label}`} title={`${t.label} (${t.sub}) — Drag onto a device or port, or click two ports.`} {...cableProps(t.type)}>
     <CableGlyph type={t.type}/><span className="tile-text"><strong>{t.label}</strong><small>{t.sub}</small></span>
    </button>)}
    {!items.length&&!showCables&&!(cat==='labs'&&!query)&&<span className="tray-empty">No matches</span>}
