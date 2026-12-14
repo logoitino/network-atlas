@@ -53,10 +53,17 @@ with sync_playwright() as p:
     page.wait_for_timeout(200)
     expect(page.locator('.cable-armed-bar')).to_have_count(0)
 
+    # Helper: compute an exact real screen coordinate ON the SVG cable stroke (midpoint along path length)
+    def cable_mid_screen(idx=0):
+        return page.locator('g.direct-link path.cable-route').nth(idx).evaluate('''p => {
+            const pt = p.getPointAtLength(p.getTotalLength() * 0.5).matrixTransform(p.getScreenCTM());
+            return { x: pt.x, y: pt.y };
+        }''')
+
     # 4. Click an existing cable on the 2D map -> highlights unmistakably + opens Manage/Delete bar -> Delete key removes it -> Ctrl+Z restores
     c_before = len(lab.board()['cables'])
-    first_link = page.locator('g.direct-link').first
-    first_link.locator('path.cable-hit').click(force=True)
+    pt0 = cable_mid_screen(0)
+    page.mouse.click(pt0['x'], pt0['y'])
     page.wait_for_timeout(200)
     expect(page.locator('g.direct-link path.cable-halo')).to_have_count(1)
     bar = page.get_by_role('toolbar', name='Manage selected cable')
@@ -75,7 +82,8 @@ with sync_playwright() as p:
 
     # 5. Delete tool (D) + clicking a cable deletes it immediately, then drag Cat6 directly onto two device bodies to reconnect!
     page.get_by_role('navigation', name='Tools').get_by_role('button', name='Delete', exact=True).click()
-    page.locator('g.direct-link').first.locator('path.cable-hit').click(force=True)
+    pt1 = cable_mid_screen(0)
+    page.mouse.click(pt1['x'], pt1['y'])
     page.wait_for_timeout(250)
     assert len(lab.board()['cables']) == c_before - 1, 'Delete tool click must remove cable'
     page.get_by_role('navigation', name='Tools').get_by_role('button', name='Select', exact=True).click()

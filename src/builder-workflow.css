@@ -1037,7 +1037,7 @@ div.tour[role=dialog]{position:fixed;inset:0;z-index:80;pointer-events:none} /* 
 .pl-equip h6{margin:6px 0 2px;font-size:10.5px;text-transform:uppercase;color:#5b6d76}
 .cap-inline{padding:6px 10px;font-size:11.5px;background:#fff8e6;border-bottom:1px solid #f0dfae;color:#5c4300;line-height:1.4}.cap-inline button{min-height:20px!important;padding:0 6px!important;margin-left:6px;font-size:11px;background:none!important;border:0!important;color:#1d4fa8!important;text-decoration:underline}
 /* labels and device bodies win over cable hit areas */
-.builder-diagram .cable-hit{stroke-width:9}
+.builder-diagram .cable-hit{stroke-width:14px}
 .builder-diagram .dev-name,.builder-diagram .role-badge{pointer-events:auto}
 /* v27 datasheet */
 .ds-wrap>.datasheet{padding:0 10px 10px}
