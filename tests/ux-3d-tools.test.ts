@@ -1,6 +1,7 @@
 /* Unit tests for 3D rack camera blank-space stability and smart field-instrument cable suggestions. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {Box3,PerspectiveCamera,Sphere,Vector3} from 'three';
 import {CameraRig} from '../src/motion/camera.ts';
 import {blank,make,type Board} from '../src/board.ts';
@@ -88,4 +89,13 @@ test('suggestInstrumentTargets ranks down links and ISP WAN fiber/copper links f
  assert.deepEqual(copperOnly.map(x=>x.cableId),['c-down']);
 
  for(const id of ['certifier','crimp','tone','light','otdr','vfl','label'])assert.ok(INSTRUMENT_GUIDE[id].where.length>20,id);
+});
+
+test('3D City HUD clearance rules prevent ViewCube, device/WAN callout, and Daylight/Dusk/Night overlaps',()=>{
+ const css=readFileSync(new URL('../src/world/world.css',import.meta.url),'utf8');
+ assert.match(css,/\.world-host \.w3d-callout\{[^}]*bottom:auto;[^}]*max-height:calc\(100% - 96px\)/,'3D callouts float compactly above .w3d-light');
+ assert.match(css,/\.scene\.full-canvas:has\(> \.world-host \.w3d\) > \.viewcube\{top:58px!important/,'ViewCube clears World toolbar in 3D City');
+ assert.match(css,/\.lab-stage\.tools-closed \.scene\.full-canvas:has\(> \.world-host :is\(\.wv-card,\.wv-callout,\.wv-fp-panel\)\) > \.viewcube\{right:364px!important\}/,'ViewCube shifts left of open right-side World panels');
+ assert.match(css,/\.lab-stage\.tools-closed \.world-view:has\(\.wv-card,\.wv-fp-panel\) \.w3d-light\{right:352px/,'Daylight/Dusk/Night shifts left of full-height Site & Floor-Plan panels');
+ assert.match(css,/\.wv-card footer,\.wv-callout footer\{display:flex;flex-wrap:wrap/,'callout footer wraps instead of clipping buttons');
 });

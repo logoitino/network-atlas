@@ -43,7 +43,7 @@ const FLOOR_H=3.6;
 type Pin={el:HTMLDivElement;p:T.Vector3;place:DevPlace};
 type Interior={group:T.Group;floors:Map<number,T.Group>;floor:number;nf:number;mats:{m:T.Material;base:number}[];dev:{mesh:T.InstancedMesh;places:DevPlace[]}[];rooms:{el:HTMLDivElement;p:T.Vector3;floor:number}[];pins:Pin[];count:number};
 /** v50: what the hover card must never cover */
-const CARD_AVOID='.viewcube,.ws-panel,.ws-float,.ws-inspector,.ws-tray,.ws-rail,.dock-inspector,.guide-panel,.w3d-light,.w3d-crumbs,.w3d-addbar,.w3d-tools-pop,.w3d-devtip,.w3d-nosites,.wv-tabs';
+const CARD_AVOID='.viewcube,.ws-panel,.ws-float,.ws-inspector,.ws-tray,.ws-rail,.dock-inspector,.guide-panel,.w3d-light,.w3d-crumbs,.w3d-addbar,.w3d-tools-pop,.w3d-devtip,.w3d-nosites,.wv-tabs,.wv-callout,.wv-card,.wv-fp-panel';
 type SiteMeta={/** v50: meshes of the building shell (cast shadows only while solid) */shellMeshes:T.Object3D[];castOn?:boolean;/** v49: silhouette edges (footprint + roof edge) and their screen-space outline */sil:[V3,V3][];silLine?:LineSegments2;silMat?:LineMaterial;ring:T.MeshBasicMaterial;glowMat:T.MeshBasicMaterial;hl:number;count:number;site:Site;shell:T.Material[];roof:{objs:T.Object3D[];mats:T.Material[];y0:number[]};center:T.Vector3;radius:number;top:number;box:T.Box3;interior?:Interior;reveal:number;goal:number};
 export type World3DStats={fps:number;drawCalls:number;triangles:number};
 export type WorldArtStats={light:LightMode;shadows:boolean;pulses:boolean;streetlights:number;renders:number;windows:number};

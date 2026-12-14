@@ -24,21 +24,57 @@ with sync_playwright() as p:
         'sessionStorage.setItem("wtr-seeded","1");}'
     )
     page = ctx.new_page()
-    lab = Lab(page, 'world')
+    # Start in 3D Network Builder then switch to World -> 3D City so ViewCube is mounted in 3D City (reproducing the exact real user path)
+    lab = Lab(page, 'network')
+    lab.view('3d')
+    page.wait_for_selector('.viewcube', timeout=15000)
+    page.get_by_role('navigation', name='Lab workspaces').get_by_role('button', name='World', exact=True).click()
     expect(page.locator('.world-view')).to_be_visible()
     page.get_by_role('button', name='3D city', exact=True).click()
     expect(page.locator('canvas.w3d-canvas')).to_be_visible(timeout=15000)
     page.wait_for_timeout(1200)
 
-    # 1. Click a WAN link pill in 3D City -> WAN connection detail card opens with endpoints & Test button
+    # 1. Click a WAN link pill in 3D City -> WAN connection detail card opens with ZERO overlap against ViewCube, toolbar & Daylight/Dusk/Night bar
+    def overlaps(a, b):
+        return bool(a and b and a['x'] < b['x'] + b['width'] - 1 and b['x'] < a['x'] + a['width'] - 1 and a['y'] < b['y'] + b['height'] - 1 and b['y'] < a['y'] + a['height'] - 1)
+
     wan_pill = page.locator('.w3d-wan').first
     expect(wan_pill).to_be_visible()
     wan_pill.click()
     wan_card = page.locator('.w3d-wancallout')
     expect(wan_card).to_be_visible(timeout=5000)
+    page.wait_for_timeout(250)
     assert '↔' in wan_card.inner_text()
+    vc_box = page.locator('.viewcube').bounding_box()
+    tb_box = page.locator('.wv-toolbar').bounding_box()
+    lt_box = page.locator('.w3d-light').bounding_box()
+    wc_box = wan_card.bounding_box()
+    assert not overlaps(vc_box, wc_box), f'ViewCube overlaps WAN callout: vc={vc_box}, card={wc_box}'
+    assert not overlaps(vc_box, tb_box), f'ViewCube overlaps World toolbar: vc={vc_box}, tb={tb_box}'
+    assert not overlaps(wc_box, lt_box), f'WAN callout overlaps Daylight/Dusk/Night bar: card={wc_box}, light={lt_box}'
     wan_card.get_by_role('button', name='Close', exact=True).click()
     expect(wan_card).to_have_count(0)
+
+    # 1b. Zoom into a building & click a device tag -> device callout clears ViewCube, Daylight/Dusk/Night bar, and never clips its footer buttons
+    page.locator('.w3d-label').first.click()
+    page.wait_for_timeout(1400)
+    pin = page.locator('.w3d-pin:visible').first
+    expect(pin).to_be_visible(timeout=5000)
+    pin.evaluate('e => e.click()')
+    dev_card = page.locator('.w3d-callout:not(.w3d-wancallout)')
+    expect(dev_card).to_be_visible(timeout=5000)
+    page.wait_for_timeout(250)
+    vc_box2 = page.locator('.viewcube').bounding_box()
+    lt_box2 = page.locator('.w3d-light').bounding_box()
+    dc_box = dev_card.bounding_box()
+    assert vc_box2 and lt_box2 and dc_box
+    assert not overlaps(vc_box2, dc_box), f'ViewCube overlaps device callout: vc={vc_box2}, card={dc_box}'
+    assert not overlaps(dc_box, lt_box2), f'Device callout overlaps Daylight/Dusk/Night: card={dc_box}, light={lt_box2}'
+    for btn in dev_card.locator('footer button').all():
+        bb = btn.bounding_box()
+        assert bb and bb['x'] + bb['width'] <= dc_box['x'] + dc_box['width'] + 1, f'Footer button clipped: btn={bb}, card={dc_box}'
+    dev_card.get_by_role('button', name='Close', exact=True).click()
+    expect(dev_card).to_have_count(0)
 
     # 2. Click Tools pop-out menu in 3D City -> Cable certifier opens visibly with suggestions
     page.get_by_role('button', name='Tools ▾', exact=True).click()

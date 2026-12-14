@@ -48,9 +48,9 @@
 .world-view .wv-floors button{min-height:28px;width:34px;padding:0;font-weight:600}
 .world-view .wv-floors button.on{background:#14232b;color:#fff;border-color:#14232b}
 .wv-floors small{font-size:10px;text-align:center;color:#6b7c84;text-transform:uppercase;letter-spacing:.06em}
-.wv-card,.wv-callout{position:absolute;z-index:4;width:320px;box-sizing:border-box;background:#fff;border-left:1px solid #e0e4e2;box-shadow:-8px 0 24px rgba(20,35,43,.08);padding:14px 16px;animation:wv-in var(--atlas-dur-ui) ease-out;right:0;top:0;bottom:0;overflow:auto}
+.wv-card,.wv-callout{position:absolute;z-index:4;width:340px;box-sizing:border-box;background:#fff;border-left:1px solid #e0e4e2;box-shadow:-8px 0 24px rgba(20,35,43,.08);padding:14px 16px;animation:wv-in var(--atlas-dur-ui) ease-out;right:0;top:0;bottom:0;overflow:auto}
 .wv-callout{z-index:5}
-.wv-stage.with-panel .wv-minimap{right:332px}
+.wv-stage.with-panel .wv-minimap{right:352px}
 .wv-health{margin:8px 0;padding:8px 10px;border-radius:10px;background:#f7f8f7}
 .wv-health b{display:flex;align-items:center;gap:6px;font-size:12px}.wv-health b i{width:9px;height:9px;border-radius:50%}
 .wv-health.h-bad{background:#fdf0f0}.wv-health.h-warn{background:#fdf6e9}
@@ -72,7 +72,7 @@
 .wv-roles span{display:inline-flex;align-items:center;gap:4px;font:600 11px ui-monospace,monospace}
 .wv-roles i{width:9px;height:9px;border-radius:3px}
 .wv-hint{color:#6b7c84}
-.wv-card footer,.wv-callout footer{display:flex;gap:6px;justify-content:flex-end;margin-top:10px}
+.wv-card footer,.wv-callout footer{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;margin-top:10px}
 .world-view .wv-card footer button,.world-view .wv-callout footer button{white-space:nowrap;padding:0 9px}
 .wv-role{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:9px;flex:none}
 .wv-devcard dl{margin:0;display:grid;gap:4px}
@@ -230,7 +230,24 @@
 /* While Configure OR any right-side learning/tool overlay is open over World, World's right-side cards & lighting pill step aside cleanly so no toolbox hides another */
 .lab-stage:not(.tools-closed) .world-host :is(.wv-card,.wv-callout,.wv-fp-panel){display:none}
 .lab-stage:has(.scene.full-canvas > :is(.path-host,.lab-guide,.planner,.history-panel),.scene.full-canvas > .atlas-presence.is-in > :is(.path-host,.planner)) .world-host :is(.wv-card,.wv-callout,.wv-fp-panel,.w3d-light){display:none}
-@media (min-width:721px){.world-host :is(.wv-card,.w3d-callout,.w3d-wancallout,.wv-fp-panel){max-height:calc(100% - 28px);overflow-y:auto}}
+@media (min-width:721px){
+ .world-host :is(.wv-card,.wv-fp-panel){max-height:calc(100% - 28px);overflow-y:auto}
+ /* 3D City device & WAN callouts float cleanly top-right so they never become a full-height blank slab or cover Daylight/Dusk/Night */
+ .world-host .w3d-callout{top:12px;right:12px;bottom:auto;width:340px;max-height:calc(100% - 96px);border:1px solid #d3d9dc;border-radius:12px;box-shadow:0 10px 28px rgba(20,35,43,.16);overflow-y:auto}
+ /* 3D City ViewCube sits cleanly below the World toolbar and yields left of any open right-hand World panel (device/WAN/site/floor-plan) */
+ .scene.full-canvas:has(> .world-host .w3d) > .viewcube{top:58px!important;transition:right var(--atlas-dur-ui) var(--atlas-ease-out),top var(--atlas-dur-ui) var(--atlas-ease-out)}
+ .lab-stage.tools-closed .scene.full-canvas:has(> .world-host :is(.wv-card,.wv-callout,.wv-fp-panel)) > .viewcube{right:364px!important}
+ /* Reserve space on the right of .w3d-tools only for what is actually mounted (ViewCube and/or open right cards) */
+ .lab-stage.has-viewcube .w3d .w3d-tools{right:176px}
+ .lab-stage.tools-closed .world-host:has(:is(.wv-card,.wv-callout,.wv-fp-panel)) .w3d .w3d-tools{right:364px}
+ .w3d .w3d-addbar,.w3d .w3d-crumbs{flex-wrap:wrap;max-width:100%}
+ /* When a full-height right panel (Site card or Floor-Plan Studio) is open, Daylight/Dusk/Night & bottom hint step cleanly left of it */
+ .lab-stage.tools-closed .world-view:has(.wv-card,.wv-fp-panel) .w3d-light{right:352px;max-width:calc(100% - 364px);flex-wrap:wrap;transition:right var(--atlas-dur-ui) var(--atlas-ease-out)}
+ .lab-stage.tools-closed .world-view:has(.wv-card,.wv-fp-panel) .w3d-hint{left:calc(50% - 170px)}
+}
+@media (min-width:961px){
+ .lab-stage.has-viewcube.tools-closed .world-host:has(:is(.wv-card,.wv-callout,.wv-fp-panel)) .w3d .w3d-tools{right:528px}
+}
 /* ---- Floor-Plan Studio (2D editor + 3D city quick actions) ---- */
 .w3d-addbar{pointer-events:auto;display:inline-flex;align-items:center;gap:4px;background:rgba(255,255,255,.92);border:1px solid #d3d9dc;border-radius:10px;padding:2px 4px;box-shadow:0 2px 8px rgba(20,35,43,.1)}
 .w3d-addbar select{border:0;background:transparent;font:600 11.5px Inter,system-ui,sans-serif;color:#14232b;padding:2px 4px;max-width:128px}
