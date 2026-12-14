@@ -13,11 +13,25 @@ export type MgmtGate={name:string;acl:Acl;os:string;drop:boolean;where:string};
 const n2=(s:string)=>s.split('.').reduce((a,x)=>a*256+Number(x),0);
 const wildOf=(mask:string)=>{const m=n2(mask),w=(0xffffffff-m)>>>0;return [w>>>24,(w>>>16)&255,(w>>>8)&255,w&255].join('.');};
 
-/** the list that limits management logins on this device, if any */
+const cidrToRule=(cidr:string,seq:number)=>{const [ip,lenStr]=cidr.split('/');const len=lenStr===undefined?32:Number(lenStr);const m=len<=0?0:len>=32?0xffffffff:(~((1<<(32-len))-1))>>>0;const w=(0xffffffff-m)>>>0;return {seq,action:'permit' as const,src:ip,srcWild:[w>>>24,(w>>>16)&255,(w>>>8)&255,w&255].join('.')};};
+
+/** the list that limits management logins on this device, if any.
+    Sources: PAN-OS KB 252003 (`set deviceconfig system permitted-ip`), Cisco TechNote 222872 (`configure ssh-access-list`),
+    Ubiquiti Help Center 204909374 (UniFi Device SSH Authentication has no per-device source-IP allow-list, so UniFi returns undefined). */
 export function mgmtGate(d:Device):MgmtGate|undefined{const n=d.net;if(!n)return;const os=flavorOf(d);
  if(os==='fortios'){const us=n.users??[];if(!us.length||us.some(u=>!(u.trusthosts??[]).length))return; /* an admin without trusted hosts trusts every address */
   const hosts=[...new Set(us.flatMap(u=>u.trusthosts??[]))];
   return {name:'trusted hosts',os,drop:true,where:'not a trusted host of any administrator',acl:{type:'standard',rules:hosts.map((h,i)=>{const [ip,mask]=h.split(/\s+/);return {seq:10*(i+1),action:'permit' as const,src:ip,srcWild:wildOf(mask??'255.255.255.255')};})}};}
+ if(os==='panos'){
+  const ips=(n as NetConfig&{panosPermittedIps?:string[]}).panosPermittedIps??[];
+  if(!ips.length||ips.includes('0.0.0.0/0'))return; /* blank permitted-ip list on PAN-OS MGT allows any IP (PAN-OS 12.1 Device > Setup > Interfaces) */
+  return {name:'permitted-ip',os,drop:true,where:'not in PAN-OS permitted-ip list',acl:{type:'standard',rules:ips.filter(c=>/^\d+\.\d+\.\d+\.\d+(\/\d+)?$/.test(c)).map((c,i)=>cidrToRule(c,10*(i+1)))}};
+ }
+ if(os==='ftd'){
+  const ips=(n as NetConfig&{ftdSshAcl?:string[]}).ftdSshAcl;
+  if(!ips||!ips.length||ips.includes('0.0.0.0/0'))return;
+  return {name:'ssh-access-list',os,drop:true,where:'not in FTD ssh-access-list on the Management interface',acl:{type:'standard',rules:ips.filter(c=>/^\d+\.\d+\.\d+\.\d+(\/\d+)?$/.test(c)).map((c,i)=>cidrToRule(c,10*(i+1)))}};
+ }
  const name=n.vty?.acl??n.mgmtAcl;const acl=name?n.acls?.[name]:undefined;if(!name||!acl)return; /* a missing list limits nothing, as on IOS */
  const where=os==='eos'?`ip access-group ${name} on management ssh`:os==='aruba'?`control-plane access list ${name}`:os==='junos'?`filter ${name} on lo0 discarded the SYN`:`access-class ${name} on the VTY lines`;
  return {name,acl,os,drop:os==='eos'||os==='aruba'||os==='junos',where};}
@@ -30,6 +44,8 @@ export function admitLines(d:Device,g:MgmtGate,ip:string):string[]{const nm=g.na
   case 'aruba':return ['configure terminal',`access-list ip ${nm}`,`${nextSeq(g)} permit tcp ${ip} any eq 22`];
   case 'junos':return ['configure',`set firewall family inet filter ${nm} term SSH-ALLOWED from source-address ${ip}/32`,'commit'];
   case 'fortios':{const u=(d.net?.users??[])[0];const used=(u?.trusthosts??[]).length;return ['config system admin',`edit "${u?.name??'admin'}"`,`set trusthost${Math.min(10,used+1)} ${ip} 255.255.255.255`,'end'];}
+  case 'panos':return ['configure',`set deviceconfig system permitted-ip ${ip}/32`,'commit'];
+  case 'ftd':{const cur=(d.net as NetConfig&{ftdSshAcl?:string[]}|undefined)?.ftdSshAcl??[];return [`configure ssh-access-list ${[...new Set([...cur,`${ip}/32`])].join(',')}`];} /* Cisco TechNote 222872: overwrites whole list in one comma-separated command */
   default:return ['enable','configure terminal',`ip access-list standard ${nm}`,`permit host ${ip}`];}}
 /* AOS-CX takes a sequence number on every entry: the next one above the first deny */
 function nextSeq(g:MgmtGate){const r=g.acl.rules,deny=Math.min(Infinity,...r.filter(x=>x.action==='deny').map(x=>x.seq));const used=r.filter(x=>x.action==='permit'&&x.seq<deny).map(x=>x.seq);const nx=(used.length?Math.max(...used):0)+10;return nx<deny?nx:deny-1;} /* above the first deny (AOS-CX: the SSH deny at 900) */
@@ -42,10 +58,11 @@ export function mgmtRefusal(d:Device,g:MgmtGate,app:'ssh'|'telnet',ip:string):st
  return `${head}\n${who} (normally the management and server VLANs). To allow this host for the lab: on ${d.name} (from its console, or a host that may log in), ${admitLines(d,g,ip).map(l=>`\`${l}\``).join(' → ')}. Until then, log in from the console or from a host in an allowed network.`;}
 
 /* ---- the restriction itself, for the build plan (lines + Apply) and the planner (state): one place, so Apply stores exactly what the lines
-   store (B1) and the plan and the build restrict alike. `nets` are /24 network addresses (the management and server VLANs). ---- */
-export const RESTRICT_OS=['ios','nxos','eos','aruba','junos','fortios'] as const;
+   store (B1) and the plan and the build restrict alike. `nets` are /24 network addresses (the management and server VLANs).
+   Note: UniFi is intentionally omitted — Ubiquiti Help Center 204909374 confirms Device SSH Authentication has no per-device source-IP allow-list. ---- */
+export const RESTRICT_OS=['ios','nxos','eos','aruba','junos','fortios','panos'] as const;
 const JT='set firewall family inet filter MGMT-SSH term';
-/** NX-OS / EOS / AOS-CX / Junos: the list and the line that applies it (IOS puts `access-class` inside its VTY block; FortiOS sets trusted hosts in the admin) */
+/** NX-OS / EOS / AOS-CX / Junos / PAN-OS / FTD: the list and the line that applies it (IOS puts `access-class` inside its VTY block; FortiOS sets trusted hosts in the admin) */
 export function restrictLines(os:string,nets:string[]):string[]{
  switch(os){
   case 'nxos':return ['ip access-list MGMT-SSH',...nets.map((x,i)=>`  ${10*(i+1)} permit ip ${x}/24 any`),'exit','line vty','  access-class MGMT-SSH in','exit'];
@@ -55,15 +72,20 @@ export function restrictLines(os:string,nets:string[]):string[]{
   case 'junos':return [...nets.map(x=>`${JT} SSH-ALLOWED from source-address ${x}/24`),`${JT} SSH-ALLOWED from protocol tcp`,`${JT} SSH-ALLOWED from destination-port ssh`,`${JT} SSH-ALLOWED then accept`,
    `${JT} SSH-OTHERS from protocol tcp`,`${JT} SSH-OTHERS from destination-port ssh`,`${JT} SSH-OTHERS then discard`,`${JT} REST then accept`,'set interfaces lo0 unit 0 family inet filter input MGMT-SSH']; /* REST: lo0 filters everything the box receives (routing protocols, pings) */
   case 'fortios':return nets.slice(0,10).map((x,i)=>`  set trusthost${i+1} ${x} 255.255.255.0`);
+  case 'panos':return nets.map(x=>`set deviceconfig system permitted-ip ${x}/24`);
+  case 'ftd':return [`configure ssh-access-list ${nets.map(x=>`${x}/24`).join(',')}`];
   default:return ['ip access-list standard MGMT-SSH',...nets.map(x=>` permit ${x} 0.0.0.255`),'exit'];}}
 /** the state those lines leave (what each OS's parser stores) */
-export function restrictState(n:NetConfig,os:string,nets:string[]):void{const W='0.0.0.255';if(os!=='fortios')n.acls??={}; /* FortiOS keeps no ACL for it */
+export function restrictState(n:NetConfig,os:string,nets:string[]):void{const W='0.0.0.255';if(os!=='fortios'&&os!=='panos'&&os!=='ftd')n.acls??={}; /* FortiOS/PAN-OS/FTD keep native management lists */
  switch(os){
   case 'nxos':n.acls!['MGMT-SSH']={type:'extended',rules:nets.map((x,i)=>({seq:10*(i+1),action:'permit',proto:'ip',src:x,srcWild:W,dst:'any'}))};n.mgmtAcl='MGMT-SSH';return;
   case 'eos':n.acls!['MGMT-SSH']={type:'standard',rules:nets.map((x,i)=>({seq:10*(i+1),action:'permit',src:x,srcWild:W}))};n.mgmtAcl='MGMT-SSH';return;
   case 'aruba':n.acls!['MGMT-SSH']={type:'extended',rules:[...nets.map((x,i)=>({seq:10*(i+1),action:'permit' as const,proto:'tcp' as const,src:x,srcWild:W,dst:'any',dport:22})),{seq:900,action:'deny',proto:'tcp',src:'any',dst:'any',dport:22},{seq:1000,action:'permit',src:'any',dst:'any'}]};n.mgmtAcl='MGMT-SSH';return;
   case 'junos':n.acls!['MGMT-SSH']={type:'extended',rules:[...nets.map((x,i)=>({seq:10+i,action:'permit' as const,proto:'tcp' as const,src:x,srcWild:W,dst:'any',dport:22,term:'SSH-ALLOWED'})),
    {seq:20,action:'deny',proto:'tcp',src:'any',dst:'any',dport:22,term:'SSH-OTHERS'},{seq:30,action:'permit',src:'any',dst:'any',term:'REST'}] as Acl['rules']};n.mgmtAcl='MGMT-SSH';return;
+  case 'panos':{const cidrs=nets.map(x=>`${x}/24`);(n as NetConfig&{panosPermittedIps?:string[]}).panosPermittedIps=cidrs;
+   const pan=(n as {panos?:string[]}).panos;if(Array.isArray(pan)){(n as {panos?:string[]}).panos=[...pan.filter(l=>!/^set deviceconfig system permitted-ip /.test(l)),...cidrs.map(c=>`set deviceconfig system permitted-ip ${c}`)];}return;}
+  case 'ftd':{(n as NetConfig&{ftdSshAcl?:string[]}).ftdSshAcl=nets.map(x=>`${x}/24`);return;}
   case 'fortios':{const u=(n.users??=[]).find(x=>x.name==='admin')??n.users[0];if(!u)return;u.trusthosts=nets.slice(0,10).map(x=>`${x} 255.255.255.0`);
    /* a FortiGate / FortiSwitch whose config is a FortiOS tree shows (and recompiles) that tree: write the admin there too, or `show` would hide what the engine enforces */
    type Sec={settings:Record<string,string[]>;edits:Record<string,{settings:Record<string,string[]>;sections:Record<string,unknown>}>;order:string[]};const fos=(n as {fos?:{sections:Record<string,Sec>}}).fos;

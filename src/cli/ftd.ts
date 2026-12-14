@@ -9,7 +9,7 @@ import {specFor,showVersionLines,showLicenseLines} from '../specs/index.ts';
 import type {CliSession,CliResult} from './ios.ts';
 import {poolSpan} from '../net/dhcpPool.ts';
 
-type FtdX=NetExt&{ftdMgmt?:{mode:'manual'|'dhcp';ip?:string;mask?:string;gw?:string}};
+type FtdX=NetExt&{ftdMgmt?:{mode:'manual'|'dhcp';ip?:string;mask?:string;gw?:string};ftdSshAcl?:string[];ftdHttpsAcl?:string[]};
 const nameif=(n:NetExt,key:string)=>{const [p,s]=key.split('.');const c=n.ifaces?.[p];const x=(s?c?.sub?.[s]:c) as {nat?:string;description?:string}|undefined;return x?.nat==='outside'?'outside':x?.nat==='inside'&&!s?'inside':(x?.description??(s?`vlan${s}`:`if${p.replace(/\D/g,'')}`)).toLowerCase().replace(/[^a-z0-9_-]/g,'-');};
 const secLevel=(nm:string)=>nm==='outside'?0:nm==='inside'?100:50;
 const wild2mask=(w?:string)=>w?w.split('.').map(x=>String(255-Number(x))).join('.'):'255.255.255.255';
@@ -53,8 +53,27 @@ export function runFtdClish(b:Board,d:Device,session:CliSession,raw:string,rt:Ne
  if((m=line.match(/^configure network ipv4 manual (\S+) (\S+) (\S+)$/))){if(!isIp(m[1])||!isMask(m[2])||!isIp(m[3]))return out('Syntax error: Illegal parameter');const nn=cloneNet(d) as FtdX;nn.ftdMgmt={mode:'manual',ip:m[1],mask:m[2],gw:m[3]};return out('Setting IPv4 network configuration.\nNetwork settings changed.\n',patchDevice(b,d.id,{net:nn}));}
  if(line==='configure network ipv4 dhcp'){const nn=cloneNet(d) as FtdX;nn.ftdMgmt={mode:'dhcp'};return out('Setting IPv4 network configuration.\nNetwork settings changed.\n',patchDevice(b,d.id,{net:nn}));}
  if(line==='show network'){const g=n.ftdMgmt;return out(['===============[ System Information ]===============',`Hostname                  : ${hostLabel(d)}`,`Management port           : 8305`,`IPv4 Default route`,`  Gateway                 : ${g?.gw??'192.168.45.1'}`,'','======================[ management0 ]======================','State                     : Enabled','Link                      : Up','Channels                  : Management & Events',`MTU                       : 1500`,'----------------------[ IPv4 ]----------------------',`Configuration             : ${g?.mode==='manual'?'Manual':'DHCP'}`,`Address                   : ${g?.ip??'192.168.45.45'}`,`Netmask                   : ${g?.mask??'255.255.255.0'}`].join('\n'));}
+ if((m=line.match(/^configure (ssh|https)-access-list (\S+)$/))){
+  /* Source: Cisco TechNote 222872 (https://www.cisco.com/c/en/us/support/docs/security/secure-firewall-threat-defense/222872-configure-management-access-for-ssh-and.html):
+     CLISH `configure ssh-access-list <cidr>[,<cidr>...]` applies to the Management Interface and overwrites the entire current list. */
+  const entries=m[2].split(',').map(x=>x.trim()).filter(Boolean);
+  const validCidr=(c:string)=>{if(c==='::/0')return true;const [ip,len]=c.split('/');const n=Number(len);return isIp(ip)&&len!==undefined&&Number.isInteger(n)&&n>=0&&n<=32;};
+  if(!entries.length||!entries.every(validCidr))return out('Syntax error: Illegal parameter');
+  const nn=cloneNet(d) as FtdX;
+  if(m[1]==='ssh'){nn.ftdSshAcl=entries;nn.services={...(nn.services??{}),ssh:{enabled:true,version:2}};}
+  else{nn.ftdHttpsAcl=entries;nn.services={...(nn.services??{}),http:{...(nn.services?.http??{enabled:false}),https:true}};}
+  return out(`The ${m[1]} access list was changed successfully.`,patchDevice(b,d.id,{net:nn}));
+ }
+ if(line==='configure disable-ssh-access'){const nn=cloneNet(d) as FtdX;nn.ftdSshAcl=[];nn.services={...(nn.services??{}),ssh:{enabled:false,version:2}};return out('SSH access disabled.',patchDevice(b,d.id,{net:nn}));}
+ if(line==='configure disable-https-access'){const nn=cloneNet(d) as FtdX;nn.ftdHttpsAcl=[];nn.services={...(nn.services??{}),http:{...(nn.services?.http??{enabled:false}),https:false}};return out('HTTPS access disabled.',patchDevice(b,d.id,{net:nn}));}
+ if(line==='show ssh-access-list'||line==='show https-access-list'){
+  const proto=line==='show ssh-access-list'?'ssh':'https';
+  const lst=proto==='ssh'?n.ftdSshAcl:n.ftdHttpsAcl;
+  const rows=lst===undefined?['anywhere']:lst.length?lst.map(c=>c==='0.0.0.0/0'?'anywhere':c):[];
+  return out(rows.length?rows.map(c=>`ACCEPT     tcp  --  ${c.padEnd(20)}  anywhere             state NEW tcp dpt:${proto}`).join('\n'):`No ${proto} access list entries (access disabled).`);
+ }
  if(line==='configure manager show'||line==='show managers')return out('No managers configured. (Lab: configure this FTD from the Config tab or the diagnostic CLI.)');
- if(line==='help'||line==='?')return out(['  configure          Change to Configuration mode','  exit               Exit this CLI session','  expert             Invoke a shell','  ping               Ping a host to check reachability','  show               Display system information. Enter show ? for options','  system             Control system operation (e.g. system support diagnostic-cli)','','show options: version, interface ip brief, running-config, route, nat, xlate, network, license summary'].join('\n'));
+ if(line==='help'||line==='?')return out(['  configure          Change to Configuration mode (network, ssh-access-list, https-access-list, disable-ssh-access, disable-https-access)','  exit               Exit this CLI session','  expert             Invoke a shell','  ping               Ping a host to check reachability','  show               Display system information. Enter show ? for options','  system             Control system operation (e.g. system support diagnostic-cli)','','show options: version, interface ip brief, running-config, route, nat, xlate, network, ssh-access-list, https-access-list, license summary'].join('\n'));
  if(/^(exit|logout)$/.test(line))return out('');
  if(/^(enable|conf t|configure terminal|interface |hostname |show ip )/.test(line))return out(`Syntax error: Illegal parameter\nTip: FTD's \`>\` prompt is the Threat Defense CLI. For ASA-style commands use \`system support diagnostic-cli\` (then \`enable\`); configuration is normally pushed by FMC/FDM (Config tab).`);
  return out('Syntax error: Illegal parameter');

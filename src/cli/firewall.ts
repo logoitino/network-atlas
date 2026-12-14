@@ -149,7 +149,7 @@ const FOS:Record<string,{keys:string[];table:boolean;subs?:Record<string,string[
 export const cfgFacts=(n:NetExt)=>{const srt=(a:unknown[])=>a.map(x=>JSON.stringify(x)).sort(); /* order-free: the planner reorders what it compiled */
  return {ifs:Object.fromEntries(Object.entries(n.ifaces??{}).flatMap(([p,c])=>[...(c.ip?[[p,`${c.ip}/${c.mask}`]]:[]),...Object.entries(c.sub??{}).filter(([,x])=>x.ip).map(([v,x])=>[`${p}.${v}`,`${x.ip}/${x.mask}`])]).sort(([a],[b])=>a<b?-1:1)) as Record<string,string>,
   routes:srt((n.routes??[]).map(r=>[r.prefix,r.mask,r.nextHop])),ospf:n.ospf?[n.ospf.routerId??null,srt(n.ospf.networks),!!n.ospf.defaultOriginate,srt(n.ospf.passive??[])]:null,bgp:n.bgp?[n.bgp.asn,n.bgp.routerId??null,srt(n.bgp.neighbors.map(x=>[x.ip,x.remoteAs])),srt(n.bgp.networks??[])]:null,
-  pools:srt((n.dhcpPools??[]).map(p=>[p.network,p.mask,p.gateway??null,p.dns??null,poolSpans(p),p.leaseMin??null])),users:srt((n.users??[]).map(u=>[u.name,u.privilege,u.secret??null,u.trusthosts??[]])),loopbacks:srt(Object.entries(n.loopbacks??{}).map(([k,l])=>[k,l.ip,l.mask])),nat:n.nat?.overload?.iface??null};};
+  pools:srt((n.dhcpPools??[]).map(p=>[p.network,p.mask,p.gateway??null,p.dns??null,poolSpans(p),p.leaseMin??null])),users:srt((n.users??[]).map(u=>[u.name,u.privilege,u.secret??null,u.trusthosts??[]])),loopbacks:srt(Object.entries(n.loopbacks??{}).map(([k,l])=>[k,l.ip,l.mask])),nat:n.nat?.overload?.iface??null,permittedIps:srt((n as {panosPermittedIps?:string[]}).panosPermittedIps??[])};};
 export const cfgSig=(n:NetExt)=>JSON.stringify(cfgFacts(n));
 type Facts=ReturnType<typeof cfgFacts>;
 const changedIfs=(o:Facts,c:Facts)=>[...new Set([...Object.keys(o.ifs),...Object.keys(c.ifs)])].filter(k=>o.ifs[k]!==c.ifs[k]);
@@ -581,11 +581,11 @@ const panosCommitted=(d:Device)=>{const n=(d.net??{}) as NetExt&{panos?:string[]
     a removed one leaves its zone, a new one joins the zone the decompiler gives it. A decompiled rule joins only if it names a zone that new interface
     created (or it is the NAT rule of a NAT the Apply added) and every zone it names exists: a rule the user deleted does not come back */
 function panosMerge(S:string[],D:string[],o:Facts,c:Facts,d:Device):string[]{const ch=(k:keyof Facts)=>JSON.stringify(o[k])!==JSON.stringify(c[k]);let L=[...S];
- for(const [k,re] of [['routes',/^set network virtual-router \S+ routing-table ip static-route /],['ospf',/^set network virtual-router \S+ protocol ospf /],['bgp',/^set network virtual-router \S+ protocol bgp /],['loopbacks',/^set network interface loopback /]] as [keyof Facts,RegExp][])
+ for(const [k,re] of [['routes',/^set network virtual-router \S+ routing-table ip static-route /],['ospf',/^set network virtual-router \S+ protocol ospf /],['bgp',/^set network virtual-router \S+ protocol bgp /],['loopbacks',/^set network interface loopback /],['permittedIps',/^set deviceconfig system permitted-ip /]] as [keyof Facts,RegExp][])
   if(ch(k)){L=L.filter(l=>!re.test(l));L.push(...D.filter(l=>re.test(l)));}
  /* pools / admins per entry (checker round 3): the rebuilt lines replace the kinds the rebuild writes for that interface / admin, typed extras stay, an
     interface / admin the rebuild no longer has loses all its lines */
- for(const [k,re,kinds] of [['pools',/^set network dhcp interface (\S+) server (.+)$/,/^(ip-pool|option gateway|option subnet-mask|option dns primary|lease) /],['users',/^set mgt-config users (\S+) (.+)$/,/^(password|phash|permissions) /]] as [keyof Facts,RegExp,RegExp][])
+ for(const [k,re,kinds] of [['pools',/^set network dhcp interface (\S+) server (.+)$/,/^(ip-pool|option gateway|option subnet-mask|option dns primary|(?:option )?lease) /],['users',/^set mgt-config users (\S+) (.+)$/,/^(password|phash|permissions) /]] as [keyof Facts,RegExp,RegExp][])
   if(ch(k)){const own=new Set(D.flatMap(l=>l.match(re)?.[1]??[]));L=L.filter(l=>{const m=l.match(re);return !m||(own.has(m[1])&&!kinds.test(m[2]+' '));});L.push(...D.filter(l=>re.test(l)));}
  const zoneLine=(l:string)=>l.match(/^set zone (\S+) network layer3 (.+)$/),esc=(x:string)=>x.replace(/[.*+?^${}()|[\]\\/]/g,'\\$&');
  for(const k of changedIfs(o,c)){const [p,v]=k.split('.');const nm=cliName(d,p),ifn=v?`${nm}.${v}`:nm;const re=new RegExp(v?`^set network interface ethernet ${esc(nm)} layer3 units ${esc(ifn)} `:`^set network interface ethernet ${esc(nm)} layer3 (ip|interface-management-profile) `);
@@ -620,9 +620,10 @@ function decompilePanos(d:Device):string[]{const n=extOf(d);if(!n.ifaces&&!n.rou
   for(const x of ifs){const a=os.networks.find(y=>covers(y,x.ip));if(a)L.push(`${O} area ${n2ip(a.area>>>0)} interface ${x.nm} ${(os.passive??[]).some(q=>q===x.k||q===x.nm)?'passive':'enable'} yes`);}}
  (n.routes??[]).forEach((r,i)=>L.push(`set network virtual-router default routing-table ip static-route r${i+1} destination ${r.prefix}/${mask2len(r.mask)}`,`set network virtual-router default routing-table ip static-route r${i+1} nexthop ip-address ${r.nextHop}`));
  for(const p of n.dhcpPools??[]){const x=ifNets(n).find(y=>ports(d).includes(y.key.split('.')[0])&&netOf(y.ip,p.mask)===p.network),sp=poolSpans(p);if(!x||!sp.length)continue;const D=`set network dhcp interface ${pName(d,x.key)} server`;
-  L.push(...sp.map(r=>`${D} ip-pool ${r.a===r.z?r.a:`${r.a}-${r.z}`}`),...(p.leaseMin?[`${D} lease timeout ${p.leaseMin}`]:[]) /* minutes, as PAN-OS counts the lease */,...(p.gateway?[`${D} option gateway ${p.gateway}`]:[]),`${D} option subnet-mask ${p.mask}`,...(p.dns?[`${D} option dns primary ${p.dns}`]:[]));}
+  L.push(...sp.map(r=>`${D} ip-pool ${r.a===r.z?r.a:`${r.a}-${r.z}`}`),...(p.leaseMin===0?[`${D} lease unlimited`]:p.leaseMin?[`${D} lease timeout ${p.leaseMin}`]:[]) /* minutes or unlimited, as PAN-OS counts the lease */,...(p.gateway?[`${D} option gateway ${p.gateway}`]:[]),`${D} option subnet-mask ${p.mask}`,...(p.dns?[`${D} option dns primary ${p.dns}`]:[]));}
  for(const u of n.users??[])L.push(...(u.secret?[u.secret.startsWith('\u0000phash:')?`set mgt-config users ${u.name} phash ${u.secret.slice(7)}`:`set mgt-config users ${u.name} password ${u.secret}`]:[]),`set mgt-config users ${u.name} permissions role-based ${(u.privilege??15)>=15?'superuser':'superreader'} yes`);
  if(n.services?.ssh?.enabled===false)L.push('set deviceconfig system service disable-ssh yes');
+ for(const c of ((n as {panosPermittedIps?:string[]}).panosPermittedIps??[]))L.push(`set deviceconfig system permitted-ip ${c}`);
  const zs=[...new Set(Object.values(zone))];const ins=zs.filter(z=>z!=='untrust');
  /* who may open a session to whom, as Apply's stateless inbound lists decide it (checker rounds 1-3). Under Apply a packet from A to B passes A's list
     and B's reply passes B's list (a reply carries no list port: an entry with a port never matches it). So each zone pair is probed per class: every
@@ -748,6 +749,7 @@ export function runPanos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
 const DEVCFG=/^set deviceconfig (system (hostname \S+|ip-address \S+|netmask \S+|default-gateway \S+|domain \S+|timezone \S+|login-banner .+|dns-setting servers (primary|secondary) \S+|ntp-servers (primary|secondary)-ntp-server ntp-server-address \S+|snmp-setting (access-setting version v2c snmp-community-string \S+|snmp-system (location|contact) .+)|service disable-(ssh|telnet|http|https|snmp) (yes|no)|permitted-ip \S+)|high-availability .+|setting management (idle-timeout|max-rows-in-csv-export) \S+)$/;
 /** Single-valued leaves replace their earlier value (ip lists, hostnames, actions …). */
 function supersedes(nw:string,old:string){const u=nw.match(/^set mgt-config users (\S+) (?:password|phash) /);if(u&&(old.startsWith(`set mgt-config users ${u[1]} password `)||old.startsWith(`set mgt-config users ${u[1]} phash `)))return true; /* one password per admin: a new one (or its hash) replaces the old (checker round 2) */
+ const dl=nw.match(/^(set network dhcp interface \S+ server )(?:option )?lease /);if(dl&&new RegExp(`^${dl[1].replace(/[.*+?^${}()|[\]\\/]/g,'\\$&')}(?:option )?lease `).test(old))return true;
  const single=/^(set deviceconfig system (hostname|ip-address|default-gateway) |set deviceconfig system dns-setting servers (primary|secondary) |set network interface ethernet \S+ link-state )/;const m=nw.match(single);return Boolean(m&&old.startsWith(m[0]));}
 const pName=(d:Device,key:string)=>{if(!key)return '';const [p,s]=key.split('.');const base=ports(d).includes(p)?cliName(d,p):p;return s?`${base}.${s}`:base;};
 const zoneFor=(d:Device,ifName:string)=>{const fm=(extOf(d) as {fwModel?:ZoneModel}).fwModel;const key=resolveIf(d,ifName.split('.')[0]);return Object.entries(fm?.zones??{}).find(([,z])=>z.members.some(k=>k===key||k===ifName))?.[0]??'';};
@@ -766,7 +768,7 @@ const ospfTmp:{rid?:string;on?:boolean;orig?:boolean;ifs:{area:string;ifn:string
 /* PAN-OS BGP (virtual router): enable, router-id, local-as, peer-group/peer (peer-address, peer-as), redist-rules for the prefixes it advertises */
 const bgpTmp:{on?:boolean;rid?:string;as?:number;peers:Record<string,{ip?:string;as?:number;off?:boolean}>;nets:string[]}={peers:{},nets:[]};
 export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostname?:string}|{ok:false;err:string}{
- const n=cloneNet(d) as NetExt&{panos?:string[]};n.panos=[...lines];n.saved=true;n.startup='(PAN-OS running configuration)';
+ const n=cloneNet(d) as NetExt&{panos?:string[];panosPermittedIps?:string[];panosProfilePermitted?:Record<string,string[]>};n.panos=[...lines];n.panosPermittedIps=[];n.panosProfilePermitted={};n.saved=true;n.startup='(PAN-OS running configuration)';
  for(const p of ports(d)){const c=n.ifaces?.[p];if(c){delete c.ip;delete c.mask;delete c.sub;}}
  let hostname:string|undefined;const zones:ZoneModel['zones']={};const profiles:Record<string,string[]>={};const ifProfile:Record<string,string>={};const rules:Record<string,Record<string,string>>={};const ruleOrder:string[]=[];const nats:Record<string,Record<string,string>>={};const natOrder:string[]=[];
  const addresses:Record<string,string>={};const panRanges:Record<string,string[]>={},panFqdn:Record<string,string>={},panAgrp:Record<string,string[]>={},panSgrp:Record<string,string[]>={},panSvcPorts:Record<string,string[]>={};const routes:{prefix:string;mask:string;nextHop:string}[]=[];const dhcp:Record<string,Record<string,string>>={};const users:{name:string;privilege:number;secret?:string}[]=[];const disabled=new Set(d.disabled);
@@ -779,7 +781,12 @@ export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostna
   else if((m=j.match(/^deviceconfig system ntp-servers (primary|secondary)-ntp-server ntp-server-address (\S+)$/)))ntp.push(m[2]);
   else if((m=j.match(/^deviceconfig system snmp-setting access-setting version v2c snmp-community-string (\S+)$/)))comm.push(m[1]);
   else if((m=j.match(/^deviceconfig system service disable-ssh (yes|no)$/)))sv.ssh={enabled:m[1]==='no',version:2};
-  else if((m=j.match(/^deviceconfig system (ip-address|netmask|default-gateway|domain|timezone|login-banner|permitted-ip) (.+)$/))){const mg=((n as NetExt&{panosMgmt?:Record<string,string>}).panosMgmt??={});mg[m[1]]=m[2].replace(/^"|"$/g,'');if(m[1]==='domain')n.domain=m[2];if(m[1]==='login-banner')n.bannerLogin=m[2].replace(/^"|"$/g,'');}
+  else if((m=j.match(/^deviceconfig system permitted-ip (.+)$/))){
+   /* Source: PAN-OS 12.1 Device > Setup > Interfaces + KB 252003 — multi-entry permitted-ip list on MGT interface; empty = allow any */
+   const cur=n.panosPermittedIps!;
+   for(const e of listOf(m[1])){const v=e.replace(/^"|"$/g,'');if(v&&!cur.includes(v))cur.push(v);}
+  }
+  else if((m=j.match(/^deviceconfig system (ip-address|netmask|default-gateway|domain|timezone|login-banner) (.+)$/))){const mg=((n as NetExt&{panosMgmt?:Record<string,string>}).panosMgmt??={});mg[m[1]]=m[2].replace(/^"|"$/g,'');if(m[1]==='domain')n.domain=m[2];if(m[1]==='login-banner')n.bannerLogin=m[2].replace(/^"|"$/g,'');}
   else if((m=j.match(/^deviceconfig system snmp-setting snmp-system (location|contact) (.+)$/))){sv.snmp={...(sv.snmp??{communities:[]}),[m[1]]:m[2].replace(/^"|"$/g,'')} as never;}
   else if((m=j.match(/^deviceconfig system service disable-(telnet|http|https|snmp) (yes|no)$/))){if(m[1]==='http'||m[1]==='https')sv.http={...(sv.http??{enabled:false}),...(m[1]==='https'?{https:m[2]==='no'}:{enabled:m[2]==='no'})} as never;}
   else if((m=j.match(/^deviceconfig setting management (idle-timeout|max-rows-in-csv-export) (\S+)$/))){((n as NetExt&{panosMgmt?:Record<string,string>}).panosMgmt??={})[m[1]]=m[2];}
@@ -824,6 +831,11 @@ export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostna
   else if((m=j.match(/^network interface ethernet (\S+) link-state (up|down|auto)$/))){const k=resolveIf(d,m[1]);if(k){if(m[2]==='down')disabled.add(k);else disabled.delete(k);}}
   else if((m=j.match(/^network interface ethernet (\S+) layer3$/))){}
   else if((m=j.match(/^network profiles interface-management-profile (\S+) (ping|ssh|https|http|telnet|snmp|response-pages) (yes|no)$/))){if(m[3]==='yes')(profiles[m[1]]??=[]).push(m[2]);}
+  else if((m=j.match(/^network profiles interface-management-profile (\S+) permitted-ip (.+)$/))){
+   /* Source: PAN-OS 11.1 Network > Network Profiles > Interface Mgmt (https://docs.paloaltonetworks.com/ngfw/help/11-1/network/network-network-profiles/network-network-profiles-interface-mgmt) */
+   const pm=((n as NetExt&{panosProfilePermitted?:Record<string,string[]>}).panosProfilePermitted??={});
+   const lst=(pm[m[1]]??=[]);for(const e of listOf(m[2]))if(e&&!lst.includes(e))lst.push(e);
+  }
   else if((m=j.match(/^network virtual-router \S+ interface (.+)$/))){}
   else if((m=j.match(/^network virtual-router \S+ routing-table ip static-route (\S+) (.+)$/))){const r=routesTmp[m[1]]??={};const kv=m[2].split(' ');for(let i=0;i<kv.length;i++){if(kv[i]==='destination')r.dst=kv[++i];else if(kv[i]==='nexthop'&&kv[i+1]==='ip-address'){r.nh=kv[i+2];i+=2;}else if(kv[i]==='interface')r.ifn=kv[++i];else if(kv[i]==='metric')i++;else if(kv[i]==='admin-dist'){const v=Number(kv[++i]);if(!(v>=10&&v<=240)){errs.push(` static-route ${m[1]}: admin-dist ${kv[i]} out of range (10-240)`);break;}(r as {ad?:number}).ad=v;}else{errs.push(` static-route ${m[1]}: unexpected '${kv[i]}'`);break;}}}
   else if((m=j.match(/^zone (\S+) network layer3 (.+)$/))){const ms=listOf(m[2]).map(keyFor);if(ms.some(x=>!x)){errs.push(` zone -> ${m[1]} -> network -> layer3 '${m[2]}' is not a valid reference`);continue;}zones[m[1]]={members:[...new Set([...(zones[m[1]]?.members??[]),...ms as string[]])],intra:true};}
@@ -841,8 +853,9 @@ export function compilePanos(d:Device,lines:string[]):{ok:true;net:NetExt;hostna
   else if((m=j.match(/^profiles vulnerability (\S+) (rules (\S+) (action (alert|block-ip|drop|reset-both|reset-client|reset-server|default)|severity \S+|threat-name \S+|category \S+)|threat-exception (\d+) action (allow|alert|default|drop|reset-both))$/))){const p=vulnProf[m[1]]??={exceptions:[],actions:[]};
    if(m[5])p.actions.push(m[5]);if(m[6]&&(m[7]==='allow'||m[7]==='alert'))p.exceptions.push(m[6]);p.alertOnly=p.actions.length>0&&p.actions.every(a=>a==='alert');}
   else if((m=j.match(/^rulebase nat rules (\S+) (.+)$/))){const r=nats[m[1]]??={};if(!natOrder.includes(m[1]))natOrder.push(m[1]);const kv=ptok(m[2]);for(let i=0;i<kv.length;i++){if(kv[i]==='destination-translation'){const x=kv.slice(i+1);for(let k2=0;k2+1<x.length;k2+=2)if(x[k2]==='translated-address'||x[k2]==='translated-port')r['dt-'+x[k2]]=x[k2+1];break;}if(kv[i]==='source-translation'){r.st=kv.slice(i+1).join(' ');break;}if(i+1<kv.length){r[kv[i]]=kv[i+1];i++;}}}
-  /* ip-pool is a member list (each `set` adds members, `[ a b ]` sets several); lease timeout is in minutes (checker round 1: leases and split pools were lost) */
-  else if((m=j.match(/^network dhcp interface (\S+) server (ip-pool (\[[^\]]*\]|\S+)|option gateway (\S+)|option subnet-mask (\S+)|option dns primary (\S+)|mode \S+|lease (timeout (\d+)|unlimited))$/))){const r=dhcp[m[1]]??={};if(m[3])r.pool=[...(r.pool?r.pool.split(' '):[]),...listOf(m[3])].join(' ');if(m[4])r.gw=m[4];if(m[5])r.mask=m[5];if(m[6])r.dns=m[6];if(m[8])r.lease=m[8];}
+  /* Source: PAN-OS 11.1 Configure DHCP Server (https://docs.paloaltonetworks.com/ngfw/help/11-1/network/network-dhcp/dhcp-addressing):
+     Lease supports `timeout <minutes>` (dynamic) or `unlimited` (permanent automatic allocation); `ip-pool` accepts CIDR or start-end ranges. */
+  else if((m=j.match(/^network dhcp interface (\S+) server (ip-pool (\[[^\]]*\]|\S+)|option gateway (\S+)|option subnet-mask (\S+)|option dns primary (\S+)|mode \S+|(?:option )?lease (timeout (\d+)|unlimited))$/))){const r=dhcp[m[1]]??={};if(m[3])r.pool=[...(r.pool?r.pool.split(' '):[]),...listOf(m[3])].join(' ');if(m[4])r.gw=m[4];if(m[5])r.mask=m[5];if(m[6])r.dns=m[6];if(m[8])r.lease=m[8];else if(m[7]==='unlimited')r.lease='0';}
   else errs.push(` '${t.join(' ')}' is not a valid configuration statement`);
  }
  // PAN-OS VLAN objects: a vlan's virtual interface (vlan.N) routes for its layer2 member. The lab engine bridges only on switches,
