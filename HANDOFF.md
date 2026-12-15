@@ -1,6 +1,14 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-15 (14:31 MST) by Metamate on cloud Linux node (authoritative MetaHub `seiuliian/network-atlas`)._
+_Last updated: 2026-12-15 (15:16 MST) by Metamate on cloud Linux node (authoritative MetaHub `seiuliian/network-atlas`)._
+
+**2026-12-15 15:16 (Metamate, cloud Linux → MetaHub + Live Artifact `2224816004774405`):**
+- **Dedicated Slack `#network-atlas-feedback` Hub + Screenshot Uploads (`src/ui/feedback.ts`, `src/ui/FeedbackDialog.tsx`, `src/ui/projects-feedback.css`, `tests/projects-feedback.test.ts`):**
+  - Created public Slack channel **`#network-atlas-feedback`** (`C0CSYB7JR5G`, `https://fb.enterprise.slack.com/archives/C0CSYB7JR5G`) with live app topic & purpose.
+  - Added **Screenshot & Picture attachments** (up to 4 PNG/JPEG/WebP/GIF images per report, ≤8 MB each, auto-resized on `<canvas>`): upload via file picker, drag-and-drop onto the upload zone, or **paste directly with `⌘V` / `Ctrl+V`**, with thumbnail grid, full-size viewport lightbox (portalled to `document.body` with capture-phase `Escape`), per-image & batch Download buttons, and `QuotaExceededError`-safe `localStorage` persistence + `sanitizeImages()` validation on load.
+  - Added **Slack mrkdwn formatting & 1-click `#network-atlas-feedback` flow**: starts clipboard copy synchronously while focused, opens `#network-atlas-feedback` in the same click tick, and includes a direct `<a href>` link fallback for sandboxed iframes.
+  - Upgraded **All feedback** tab with a prominent **Team Feedback Channel (`#network-atlas-feedback`)** banner, category + keyword filters, inline screenshot thumbnails with lightbox preview, **Send to Slack ↗**, and **Export all (.md)**.
+- **Proof:** Independent `atlas-checker` round-3 **GO**, `tsc --noEmit` + `npm run build` green, full `ATLAS_TIME_SCALE=3 npm test` green, pushed to MetaHub `internal/main`, and published live to `https://artifacts.internalmeta.com/a/2224816004774405`.
 
 **2026-12-15 14:31 (Metamate, cloud Linux → MetaHub + Live Artifact `2224816004774405`):**
 - **Apple-grade UX polish for Start Hub, Projects & Feedback:**

@@ -10,7 +10,9 @@ import {
 } from '../src/ui/projects.ts';
 import {
  buildFeedbackContext,clearFeedback,deleteFeedback,FEEDBACK_CATEGORIES,FEEDBACK_SEVERITIES,
- formatFeedbackDigestMarkdown,formatFeedbackMarkdown,listFeedback,saveFeedback,
+ filterFeedback,formatFeedbackDigestMarkdown,formatFeedbackMarkdown,formatFeedbackSlackText,
+ listFeedback,saveFeedback,SLACK_FEEDBACK_CHANNEL,SLACK_FEEDBACK_CHANNEL_ID,SLACK_FEEDBACK_URL,
+ validateFeedbackImage,
 } from '../src/ui/feedback.ts';
 
 test('projects: save, dedup, Save as Copy, notes, search filter, rename, LRU cap (12), active dirty state, and delete',()=>{
@@ -148,9 +150,37 @@ test('feedback: severity, recent in-app actions, validation, Markdown formatting
  assert.match(digest,/# Network Atlas Feedback Digest \(2 reports\)/);
  assert.match(digest,/Add EVPN Type-2 lab/);
  assert.match(digest,/show ip bgp missing on RSW-1/);
+ assert.match(digest,/#network-atlas-feedback/);
+
+ // Slack channel config, screenshot attachment validation, Slack mrkdwn & filtering
+ assert.equal(SLACK_FEEDBACK_CHANNEL,'#network-atlas-feedback');
+ assert.equal(SLACK_FEEDBACK_CHANNEL_ID,'C0CSYB7JR5G');
+ assert.equal(SLACK_FEEDBACK_URL,'https://fb.enterprise.slack.com/archives/C0CSYB7JR5G');
+ assert.equal(validateFeedbackImage({name:'shot.png',type:'image/png',size:200_000}),null);
+ assert.equal(validateFeedbackImage({name:'shot.webp',type:'image/webp',size:500_000}),null);
+ assert.match(validateFeedbackImage({name:'doc.pdf',type:'application/pdf',size:1000})??'',/not a supported image/i);
+ assert.match(validateFeedbackImage({name:'huge.png',type:'image/png',size:9*1024*1024})??'',/8 MB/i);
+
+ const e3=saveFeedback({
+  category:'3d',
+  severity:'blocker',
+  title:'3D rack overlap screenshot',
+  details:'See attached picture of the rack overlap.',
+  images:[{id:'img-1',name:'rack-glitch.png',mime:'image/png',size:42000,dataUrl:'data:image/png;base64,iVBORw0KGgo=',width:1280,height:720}],
+  context:ctx,
+  now:1_797_367_720_000,
+ });
+ const slackTxt=formatFeedbackSlackText(e3);
+ assert.match(slackTxt,/\*\[Network Atlas · 3D View \/ Camera · Blocker\]\* 3D rack overlap screenshot/);
+ assert.match(slackTxt,/rack-glitch\.png/);
+ assert.match(formatFeedbackMarkdown(e3),/Screenshots attached \(1\)/);
+ assert.equal(filterFeedback(listFeedback(),{category:'3d'}).length,1);
+ assert.equal(filterFeedback(listFeedback(),{severity:'blocker'}).length,2);
+ assert.equal(filterFeedback(listFeedback(),{query:'evpn'}).length,1);
 
  deleteFeedback(e1.id);
  deleteFeedback(e2.id);
+ deleteFeedback(e3.id);
  assert.equal(listFeedback().length,0);
 });
 

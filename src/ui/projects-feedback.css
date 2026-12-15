@@ -124,3 +124,41 @@ nav.workspaces .ws-util .ws-dirty-dot{width:7px;height:7px;border-radius:999px;b
 .cmd-palette.pf-dlg .fb-check{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#24363f;cursor:pointer}
 .cmd-palette.pf-dlg .fb-preview{width:100%;min-height:110px;padding:8px 10px;border:1px solid #cfd9de;border-radius:8px;background:#f8fafb;font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;color:#14232b;box-sizing:border-box}
 .cmd-palette.pf-dlg .pf-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.cmd-palette.pf-dlg .pf-actions a.primary{background:#0b7a5a;border-color:#0b7a5a;color:#fff}
+.cmd-palette.pf-dlg .pf-actions a.primary:hover{background:#09684d;border-color:#09684d;color:#fff}
+
+/* Slack feedback strip, team hub banner, screenshot uploader, thumbnails, and lightbox */
+.cmd-palette.pf-dlg .fb-slack-strip{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:7px 10px;border-radius:8px;background:#eef8f4;border:1px solid #b9e4d3;font-size:12px;color:#14362c}
+.cmd-palette.pf-dlg .fb-slack-strip a{color:#0b7a5a;font-weight:650;text-decoration:none}
+.cmd-palette.pf-dlg .fb-slack-strip a:hover{text-decoration:underline}
+.cmd-palette.pf-dlg .fb-hub-banner{display:grid;gap:8px;padding:10px 12px;border-radius:10px;background:#eef8f4;border:1px solid #b9e4d3}
+.cmd-palette.pf-dlg .fb-hub-banner strong{display:block;font-size:13px;color:#14232b}
+.cmd-palette.pf-dlg .fb-hub-banner small{display:block;font-size:11px;color:#33454d;margin-top:2px}
+.cmd-palette.pf-dlg .fb-upload,.cmd-palette.pf-dlg .fb-sub-imgs{display:grid;gap:8px;padding:9px 10px;border:1px dashed #b9cad2;border-radius:9px;background:#fff}
+.cmd-palette.pf-dlg .fb-upload-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:#33454d}
+.cmd-palette.pf-dlg .fb-upload-head button{min-height:28px;padding:0 10px;border-radius:7px;border:1px solid #cfd9de;background:#fff;color:#14232b;font-size:11px;font-weight:600;cursor:pointer}
+.cmd-palette.pf-dlg .fb-upload-head button:hover:not([disabled]){background:#eef4f7;border-color:#9bb6c2;color:#14232b}
+.cmd-palette.pf-dlg .fb-thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(124px,1fr));gap:8px;margin:0;padding:0;list-style:none}
+.cmd-palette.pf-dlg .fb-thumb{position:relative;display:grid;gap:4px;padding:6px;border:1px solid #dce5e9;border-radius:8px;background:#f8fafb}
+.cmd-palette.pf-dlg .fb-thumb-open{padding:0;border:0;background:#101820;border-radius:6px;overflow:hidden;cursor:pointer;height:72px;min-height:24px;display:grid;place-items:center}
+.cmd-palette.pf-dlg .fb-thumb-open img{width:100%;height:100%;object-fit:cover;display:block}
+.cmd-palette.pf-dlg .fb-thumb-meta{display:grid;gap:1px;min-width:0}
+.cmd-palette.pf-dlg .fb-thumb-meta span{font-size:11px;color:#14232b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmd-palette.pf-dlg .fb-thumb-meta small{font-size:11px;color:#5b6b73}
+.cmd-palette.pf-dlg .fb-thumb-x{position:absolute;top:4px;right:4px;width:24px;height:24px;min-height:24px;padding:0;border-radius:999px!important;border:1px solid #cfd9de;background:rgba(255,255,255,.94);color:#14232b;font-size:13px;line-height:1;cursor:pointer;display:grid;place-items:center}
+.cmd-palette.pf-dlg .fb-thumb-x:hover:not([disabled]){background:#fef2f2;border-color:#f0a39d;color:#b42318}
+.cmd-palette.pf-dlg .fb-thumb-dl{min-height:24px;padding:0 8px;border-radius:6px;border:1px solid #cfd9de;background:#fff;color:#14232b;font-size:11px;cursor:pointer}
+.cmd-palette.pf-dlg .fb-thumb-dl:hover:not([disabled]){background:#eef4f7;border-color:#9bb6c2;color:#14232b}
+.cmd-palette.pf-dlg .fb-filter-bar{display:grid;gap:6px}
+.cmd-palette.pf-dlg .fb-filter-bar input[type=text]{width:100%;min-height:32px;padding:6px 10px;border:1px solid #c7d4da;border-radius:8px;font:12px/1.4 system-ui,-apple-system,sans-serif;color:#14232b;background:#fff;box-sizing:border-box}
+.cmd-palette.pf-dlg .fb-hist-thumbs{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+.cmd-palette.pf-dlg .fb-hist-thumb{padding:0;border:1px solid #cfd9de;border-radius:6px;overflow:hidden;width:44px;height:32px;min-height:24px;background:#101820;cursor:pointer}
+.cmd-palette.pf-dlg .fb-hist-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.fb-lightbox{position:fixed;inset:0;z-index:300;background:rgba(12,24,32,.72);display:grid;place-items:center;padding:20px}
+.fb-lightbox .fb-lightbox-card{max-width:min(860px,92vw);max-height:88vh;display:grid;grid-template-rows:auto minmax(0,1fr);gap:8px;padding:12px;border-radius:12px;background:#fff;box-shadow:0 20px 50px rgba(0,0,0,.35);font:13px/1.4 system-ui,-apple-system,sans-serif}
+.fb-lightbox .fb-lightbox-card header{display:flex;align-items:center;gap:8px}
+.fb-lightbox .fb-lightbox-card header strong{font-size:13px;color:#14232b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fb-lightbox .fb-lightbox-card header small{font-size:11px;color:#5b6b73}
+.fb-lightbox .fb-lightbox-card header button{min-height:28px;padding:0 10px;border-radius:7px;border:1px solid #cfd9de;background:#fff;color:#14232b;font-size:12px;cursor:pointer}
+.fb-lightbox .fb-lightbox-card header button:hover:not([disabled]){background:#eef4f7;border-color:#9bb6c2;color:#14232b}
+.fb-lightbox .fb-lightbox-card img{max-width:100%;max-height:76vh;object-fit:contain;border-radius:8px;background:#101820}

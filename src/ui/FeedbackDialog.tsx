@@ -1,11 +1,14 @@
-/* Built-in Feedback & Bug Reporter modal: category, severity, auto-diagnostics + recent actions, Copy/Download, and Export All digest. */
-import {useRef,useState} from 'react';
+/* Built-in Feedback & Bug Reporter modal: screenshot uploads/drag-drop/paste, #network-atlas-feedback Slack routing, and filterable All Feedback hub. */
+import {useEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
 import type {Board} from '../board.ts';
 import {DialogShell} from './DialogShell.tsx';
 import {
  buildFeedbackContext,clearFeedback,deleteFeedback,downloadFeedbackDigest,downloadFeedbackFile,
- FEEDBACK_CATEGORIES,FEEDBACK_SEVERITIES,formatFeedbackMarkdown,METAHUB_REPO_URL,saveFeedback,
- useFeedbackLog,type FeedbackCategory,type FeedbackContext,type FeedbackEntry,type FeedbackSeverity,
+ downloadFeedbackImage,FEEDBACK_CATEGORIES,FEEDBACK_SEVERITIES,filterFeedback,formatBytes,
+ formatFeedbackSlackText,MAX_FEEDBACK_IMAGES,METAHUB_REPO_URL,readImageAttachment,saveFeedback,
+ SLACK_FEEDBACK_CHANNEL,SLACK_FEEDBACK_URL,useFeedbackLog,
+ type FeedbackCategory,type FeedbackContext,type FeedbackEntry,type FeedbackImage,type FeedbackSeverity,
 } from './feedback.ts';
 import {formatRelativeTime} from './projects.ts';
 import './projects-feedback.css';
@@ -23,11 +26,17 @@ export function FeedbackDialog({board,context,onClose}:{
  const [details,setDetails]=useState('');
  const [steps,setSteps]=useState('');
  const [expected,setExpected]=useState('');
+ const [images,setImages]=useState<FeedbackImage[]>([]);
+ const [imgDrag,setImgDrag]=useState(false);
  const [attachBoard,setAttachBoard]=useState(Boolean(board&&board.devices.length>0));
  const [submitted,setSubmitted]=useState<FeedbackEntry|null>(null);
+ const [lightbox,setLightbox]=useState<FeedbackImage|null>(null);
+ const [filterCat,setFilterCat]=useState<FeedbackCategory|'all'>('all');
+ const [filterQuery,setFilterQuery]=useState('');
  const [status,setStatus]=useState('');
  const [error,setError]=useState('');
  const previewRef=useRef<HTMLTextAreaElement>(null);
+ const imgInputRef=useRef<HTMLInputElement>(null);
 
  const diag=buildFeedbackContext({
   ...context,
@@ -36,39 +45,93 @@ export function FeedbackDialog({board,context,onClose}:{
   sites:board?.sites?.length??context?.sites??0,
  });
  const activeCat=FEEDBACK_CATEGORIES.find(c=>c.id===category)??FEEDBACK_CATEGORIES[0];
+ const shownHistory=filterFeedback(history,{category:filterCat,query:filterQuery});
+
+ async function addImageFiles(fileList:FileList|File[]){
+  const incoming=[...fileList];
+  if(!incoming.length)return;
+  setError('');
+  const room=MAX_FEEDBACK_IMAGES-images.length;
+  if(room<=0){setError(`You can attach up to ${MAX_FEEDBACK_IMAGES} screenshots per report.`);return;}
+  const added:FeedbackImage[]=[];
+  const errs:string[]=[];
+  for(const f of incoming.slice(0,room)){
+   try{added.push(await readImageAttachment(f));}
+   catch(e){errs.push(e instanceof Error?e.message:`Could not attach ${f.name}.`);}
+  }
+  if(added.length)setImages(prev=>[...prev,...added].slice(0,MAX_FEEDBACK_IMAGES));
+  if(incoming.length>room)errs.push(`Only the first ${room} image(s) were added (max ${MAX_FEEDBACK_IMAGES}).`);
+  if(errs.length)setError(errs[0]);
+ }
+
+ /* Support Ctrl/⌘+V screenshot paste anywhere while composing a report */
+ useEffect(()=>{
+  if(tab!=='new'||submitted||lightbox)return;
+  const onPaste=(e:ClipboardEvent)=>{
+   const items=e.clipboardData?.items;
+   if(!items)return;
+   const imgs:File[]=[];
+   for(const it of items){if(it.kind==='file'&&it.type.startsWith('image/')){const f=it.getAsFile();if(f)imgs.push(f);}}
+   if(imgs.length){e.preventDefault();void addImageFiles(imgs);}
+  };
+  window.addEventListener('paste',onPaste);
+  return()=>window.removeEventListener('paste',onPaste);
+ },[tab,submitted,lightbox,images.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+ /* Esc closes the screenshot lightbox first without closing the entire FeedbackDialog */
+ useEffect(()=>{
+  if(!lightbox)return;
+  const onKey=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();setLightbox(null);}};
+  window.addEventListener('keydown',onKey,true);
+  return()=>window.removeEventListener('keydown',onKey,true);
+ },[lightbox]);
 
  function handleSubmit(e:React.FormEvent){
   e.preventDefault();
   setError('');
   try{
-   const entry=saveFeedback({category,severity,title,details,steps,expected,context:diag});
+   const entry=saveFeedback({category,severity,title,details,steps,expected,images,context:diag});
    setSubmitted(entry);
-   setTitle('');setDetails('');setSteps('');setExpected('');
-   setStatus('Feedback saved! Copy the report below or download it to share with the Network Atlas team.');
+   setTitle('');setDetails('');setSteps('');setExpected('');setImages([]);
+   setStatus(`Saved! Click “Copy & Open ${SLACK_FEEDBACK_CHANNEL}” below, then paste (⌘V / Ctrl+V) into Slack.`);
   }catch(err){
    setError(err instanceof Error?err.message:'Could not save feedback.');
   }
  }
 
- async function copyMarkdown(entry:FeedbackEntry){
-  const md=formatFeedbackMarkdown(entry);
-  try{
-   await navigator.clipboard.writeText(md);
-   setStatus('Copied structured report to clipboard — paste it in Slack or a Meta Task.');
-  }catch{
+ async function copySlackText(entry:FeedbackEntry,openSlack=false){
+  const text=formatFeedbackSlackText(entry);
+  /* Start clipboard write while document is still focused, then open Slack synchronously in the same click tick so both succeed */
+  const copyP=typeof navigator!=='undefined'&&navigator.clipboard?.writeText?navigator.clipboard.writeText(text).then(()=>true,()=>false):Promise.resolve(false);
+  if(openSlack){try{window.open(SLACK_FEEDBACK_URL,'_blank','noopener,noreferrer');}catch{/* */}}
+  const copied=await copyP;
+  if(!copied){
    if(!previewRef.current){setSubmitted(entry);setTab('new');}
    requestAnimationFrame(()=>{previewRef.current?.focus();previewRef.current?.select();});
-   setStatus('Clipboard access is restricted in this frame — press Ctrl/⌘+C on the highlighted report below.');
+  }
+  if(openSlack){
+   const hasImgs=(entry.images?.length??0)>0;
+   setStatus(copied
+    ?`Copied — opening ${SLACK_FEEDBACK_CHANNEL} (if blocked, click “Open ${SLACK_FEEDBACK_CHANNEL} ↗”), then press ⌘V / Ctrl+V${hasImgs?' and drop your screenshots':''}.`
+    :`Press ⌘C / Ctrl+C on the highlighted report below, then paste into ${SLACK_FEEDBACK_CHANNEL} (use “Open ${SLACK_FEEDBACK_CHANNEL} ↗” if blocked).`);
+  }else{
+   setStatus(copied
+    ?`Copied Slack-ready report — paste it in ${SLACK_FEEDBACK_CHANNEL}.`
+    :'Clipboard access is restricted in this frame — press Ctrl/⌘+C on the highlighted report below.');
   }
  }
 
  return <DialogShell label="Feedback & Bug Reports" className="pf-dlg" onClose={onClose}>
   <div className="fb-tabs" role="tablist" aria-label="Feedback views">
    <button type="button" role="tab" aria-selected={tab==='new'} onClick={()=>{setTab('new');setError('');}}>Report a bug / Idea</button>
-   <button type="button" role="tab" aria-selected={tab==='history'} onClick={()=>{setTab('history');setError('');}}>Saved reports ({history.length})</button>
+   <button type="button" role="tab" aria-selected={tab==='history'} onClick={()=>{setTab('history');setError('');}}>All feedback ({history.length})</button>
   </div>
 
   {tab==='new'&&!submitted&&<form className="pf-section" onSubmit={handleSubmit}>
+   <div className="fb-slack-strip">
+    <span>All team feedback goes to <strong>{SLACK_FEEDBACK_CHANNEL}</strong> on Slack.</span>
+    <a href={SLACK_FEEDBACK_URL} target="_blank" rel="noopener noreferrer">View channel ↗</a>
+   </div>
    <div className="fb-cats" role="group" aria-label="Feedback category">
     {FEEDBACK_CATEGORIES.map(c=><button key={c.id} type="button" aria-pressed={category===c.id} onClick={()=>{setCategory(c.id);if(c.id==='feature')setSeverity('polish');}}>{c.label}</button>)}
    </div>
@@ -92,46 +155,104 @@ export function FeedbackDialog({board,context,onClose}:{
     <label htmlFor="fb-expected">Expected behavior (optional)</label>
     <input id="fb-expected" type="text" value={expected} onChange={e=>setExpected(e.target.value)} placeholder="What you expected Network Atlas to do"/>
    </div>
+
+   <div className={`fb-upload pf-dropzone${imgDrag?' is-drag':''}`}
+    onDragOver={e=>{e.preventDefault();setImgDrag(true);}}
+    onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setImgDrag(false);}}
+    onDrop={e=>{e.preventDefault();setImgDrag(false);if(e.dataTransfer.files?.length)void addImageFiles(e.dataTransfer.files);}}>
+    <input ref={imgInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onChange={e=>{if(e.target.files?.length)void addImageFiles(e.target.files);e.target.value='';}}/>
+    <div className="fb-upload-head">
+     <span><strong>Screenshots</strong> ({images.length}/{MAX_FEEDBACK_IMAGES}) — upload, drag &amp; drop, or paste (⌘V / Ctrl+V)</span>
+     <button type="button" disabled={images.length>=MAX_FEEDBACK_IMAGES} onClick={()=>imgInputRef.current?.click()}>Add pictures…</button>
+    </div>
+    {imgDrag&&<p className="pf-drop-hint">Drop PNG, JPEG, WebP, or GIF screenshots here</p>}
+    {images.length>0&&<ul className="fb-thumbs">
+     {images.map(im=><li key={im.id} className="fb-thumb">
+      <button type="button" className="fb-thumb-open" title={`Preview ${im.name}`} onClick={()=>setLightbox(im)}><img src={im.dataUrl} alt={im.name}/></button>
+      <div className="fb-thumb-meta"><span title={im.name}>{im.name}</span><small>{formatBytes(im.size)}</small></div>
+      <button type="button" className="fb-thumb-x" aria-label={`Remove ${im.name}`} onClick={()=>setImages(prev=>prev.filter(x=>x.id!==im.id))}>×</button>
+     </li>)}
+    </ul>}
+   </div>
+
    <div className="fb-diag">
     <strong>Auto-attached diagnostics (no personal data):</strong> workspace <code>{diag.workspace}</code> · level <code>{diag.level}</code> · {diag.devices} devices / {diag.cables} links{diag.selectedDevice?` · selected ${diag.selectedDevice}${diag.selectedModel?` (${diag.selectedModel})`:''}`:''}{diag.recentActions?.length?` · ${diag.recentActions.length} recent events`:''} · {diag.storage} storage
    </div>
    {board&&board.devices.length>0&&<label className="fb-check"><input type="checkbox" checked={attachBoard} onChange={e=>setAttachBoard(e.target.checked)}/>Include current network layout when downloading bundle (helps reproduce topology bugs)</label>}
    <div className="pf-actions">
-    <button type="submit" className="primary">Save feedback report</button>
-    <a href={METAHUB_REPO_URL} target="_blank" rel="noopener noreferrer">Open MetaHub repo ↗</a>
+    <button type="submit" className="primary">Save &amp; Prepare for {SLACK_FEEDBACK_CHANNEL}</button>
+    <a href={METAHUB_REPO_URL} target="_blank" rel="noopener noreferrer">MetaHub ↗</a>
    </div>
   </form>}
 
   {tab==='new'&&submitted&&<section className="pf-section" aria-label="Submitted report">
-   <h4>Report ready to share</h4>
-   <textarea ref={previewRef} className="fb-preview" readOnly value={formatFeedbackMarkdown(submitted)} aria-label="Formatted feedback report"/>
+   <h4>Ready to post in {SLACK_FEEDBACK_CHANNEL}</h4>
+   <textarea ref={previewRef} className="fb-preview" readOnly value={formatFeedbackSlackText(submitted)} aria-label="Slack-formatted feedback report"/>
+   {submitted.images&&submitted.images.length>0&&<div className="fb-sub-imgs">
+    <div className="fb-upload-head">
+     <span><strong>Attached screenshots ({submitted.images.length})</strong> — click to preview or download to drop into Slack</span>
+     {submitted.images.length>1&&<button type="button" onClick={()=>{submitted.images!.forEach(downloadFeedbackImage);setStatus(`Downloaded ${submitted.images!.length} screenshots — drag them into ${SLACK_FEEDBACK_CHANNEL}.`);}}>Download all pictures</button>}
+    </div>
+    <ul className="fb-thumbs">
+     {submitted.images.map(im=><li key={im.id} className="fb-thumb">
+      <button type="button" className="fb-thumb-open" title={`Preview ${im.name}`} onClick={()=>setLightbox(im)}><img src={im.dataUrl} alt={im.name}/></button>
+      <div className="fb-thumb-meta"><span title={im.name}>{im.name}</span><small>{formatBytes(im.size)}</small></div>
+      <button type="button" className="fb-thumb-dl" title={`Download ${im.name}`} onClick={()=>downloadFeedbackImage(im)}>Save</button>
+     </li>)}
+    </ul>
+   </div>}
    <div className="pf-actions">
-    <button type="button" className="primary" onClick={()=>void copyMarkdown(submitted)}>Copy Report</button>
+    <button type="button" className="primary" onClick={()=>void copySlackText(submitted,true)}>Copy &amp; Open {SLACK_FEEDBACK_CHANNEL} ↗</button>
+    <a href={SLACK_FEEDBACK_URL} target="_blank" rel="noopener noreferrer">Open {SLACK_FEEDBACK_CHANNEL} ↗</a>
+    <button type="button" onClick={()=>void copySlackText(submitted,false)}>Copy Text</button>
     <button type="button" onClick={()=>downloadFeedbackFile(submitted,{format:'md'})}>Download .md</button>
-    <button type="button" onClick={()=>downloadFeedbackFile(submitted,{format:'json',includeBoard:attachBoard?board:undefined})}>{attachBoard&&board?'Download Bundle (.json + layout)':'Download .json'}</button>
-    <a href={METAHUB_REPO_URL} target="_blank" rel="noopener noreferrer">MetaHub ↗</a>
+    <button type="button" onClick={()=>downloadFeedbackFile(submitted,{format:'json',includeBoard:attachBoard?board:undefined})}>{attachBoard&&board?'Bundle (.json + layout)':'Download .json'}</button>
     <button type="button" onClick={()=>{setSubmitted(null);setStatus('');}}>Log another</button>
    </div>
   </section>}
 
-  {tab==='history'&&<section className="pf-section" aria-label="Saved feedback history">
+  {tab==='history'&&<section className="pf-section" aria-label="All feedback hub">
+   <div className="fb-hub-banner">
+    <div>
+     <strong>Team Feedback Channel — {SLACK_FEEDBACK_CHANNEL}</strong>
+     <small>Every teammate’s bug reports, uploaded screenshots, CLI gaps, and fix updates live together in Slack.</small>
+    </div>
+    <div className="pf-actions">
+     <a className="primary" href={SLACK_FEEDBACK_URL} target="_blank" rel="noopener noreferrer">Open {SLACK_FEEDBACK_CHANNEL} ↗</a>
+     <a href={METAHUB_REPO_URL} target="_blank" rel="noopener noreferrer">MetaHub ↗</a>
+    </div>
+   </div>
+
    <div className="ss-proj-head">
-    <h4>Saved feedback ({history.length})</h4>
+    <h4>Your logged reports ({history.length})</h4>
     {history.length>0&&<div className="pf-item-btns">
      <button type="button" className="primary" onClick={()=>{downloadFeedbackDigest(history);setStatus(`Exported ${history.length} report(s) to Markdown digest.`);}}>Export all (.md)</button>
-     <button type="button" onClick={()=>{clearFeedback();setStatus('Cleared feedback history.');}}>Clear all</button>
+     <button type="button" onClick={()=>{clearFeedback();setStatus('Cleared local feedback history.');}}>Clear all</button>
     </div>}
    </div>
-   {history.length===0?<p className="ss-proj-empty">No feedback reports logged yet. Switch to <strong>Report a bug / Idea</strong> to log a glitch, CLI issue, or suggestion.</p>
+
+   {history.length>=2&&<div className="fb-filter-bar">
+    <div className="fb-cats" role="group" aria-label="Filter feedback by category">
+     <button type="button" aria-pressed={filterCat==='all'} onClick={()=>setFilterCat('all')}>All</button>
+     {FEEDBACK_CATEGORIES.map(c=><button key={c.id} type="button" aria-pressed={filterCat===c.id} onClick={()=>setFilterCat(c.id)}>{c.label}</button>)}
+    </div>
+    <input type="text" aria-label="Search logged feedback" value={filterQuery} onChange={e=>setFilterQuery(e.target.value)} placeholder="Filter reports by keyword or device model…"/>
+   </div>}
+
+   {shownHistory.length===0?<p className="ss-proj-empty">{history.length===0?`No local reports logged yet. Switch to Report a bug / Idea to log an issue with screenshots, or open ${SLACK_FEEDBACK_CHANNEL} above to see all team feedback.`:'No logged reports match that filter.'}</p>
    :<ul className="pf-list">
-    {history.map(item=><li key={item.id} className="pf-item">
+    {shownHistory.map(item=><li key={item.id} className="pf-item">
      <div className="pf-item-info">
       <strong><span className={`fb-badge sev-${item.severity}`}>{FEEDBACK_SEVERITIES.find(s=>s.id===item.severity)?.label??item.severity}</span> [{FEEDBACK_CATEGORIES.find(c=>c.id===item.category)?.label??item.category}] {item.title}</strong>
-      <small>{formatRelativeTime(item.createdAt)} · {item.context.workspace} · {item.context.devices} devices</small>
+      <small>{formatRelativeTime(item.createdAt)} · {item.context.workspace} · {item.context.devices} devices{item.images?.length?` · ${item.images.length} picture${item.images.length===1?'':'s'}`:''}</small>
+      {item.images&&item.images.length>0&&<div className="fb-hist-thumbs">
+       {item.images.map(im=><button key={im.id} type="button" className="fb-hist-thumb" title={`Preview ${im.name}`} onClick={()=>setLightbox(im)}><img src={im.dataUrl} alt={im.name}/></button>)}
+      </div>}
      </div>
      <div className="pf-item-btns">
-      <button type="button" className="primary" onClick={()=>void copyMarkdown(item)}>Copy</button>
-      <button type="button" onClick={()=>downloadFeedbackFile(item,{format:'md'})}>.md</button>
+      <button type="button" className="primary" onClick={()=>void copySlackText(item,true)}>Send to Slack ↗</button>
+      <button type="button" onClick={()=>void copySlackText(item,false)}>Copy</button>
+      <button type="button" onClick={()=>downloadFeedbackFile(item,{format:'json'})}>.json</button>
       <button type="button" className="danger" onClick={()=>deleteFeedback(item.id)}>Remove</button>
      </div>
     </li>)}
@@ -140,5 +261,12 @@ export function FeedbackDialog({board,context,onClose}:{
 
   {status&&<p className="pf-status" role="status">{status}</p>}
   {error&&<p className="pf-error" role="alert">{error}</p>}
+
+  {lightbox&&typeof document!=='undefined'&&createPortal(<div className="fb-lightbox" role="dialog" aria-modal="true" aria-label={`Preview ${lightbox.name}`} onPointerDown={e=>{if(e.target===e.currentTarget)setLightbox(null);}}>
+   <div className="fb-lightbox-card">
+    <header><strong>{lightbox.name}</strong><small>{formatBytes(lightbox.size)}{lightbox.width&&lightbox.height?` · ${lightbox.width}×${lightbox.height}`:''}</small><span className="lg-spacer"/><button type="button" onClick={()=>downloadFeedbackImage(lightbox)}>Download</button><button type="button" aria-label="Close image preview" onClick={()=>setLightbox(null)}>×</button></header>
+    <img src={lightbox.dataUrl} alt={lightbox.name}/>
+   </div>
+  </div>,document.body)}
  </DialogShell>;
 }
