@@ -249,9 +249,9 @@ function reach(b:Board):Record<string,boolean>{
  for(const h of hs)for(const t of hs){if(h.id===t.id)continue;const ip=rt.hostAddress(b,t.id).ip;if(!ip)continue;out[`${h.name}->${ip}`]=Boolean(rt.ping(b,h.id,ip,{count:2}).ok);}
  return out;
 }
-// Labs built on data-center switches (FBOSS / SONiC / NX-OS): Packet Tracer has no such device, so the export says
-// the configuration is not portable and the fabric does not come back. Everything else must survive intact.
-const DC_LABS=new Set(['dc-rsw-bringup','dc-ecmp-plane-failure','dc-fboss-dark-optic']);
+// Labs built on non-Packet-Tracer platforms (FBOSS / SONiC / NX-OS / PAN-OS): Packet Tracer has no such device, so the
+// export says the configuration is not portable and those policies/fabrics do not come back. Everything else survives intact.
+const DC_LABS=new Set(['dc-rsw-bringup','dc-ecmp-plane-failure','dc-fboss-dark-optic','firewall-zones']);
 // Lines our IOS rendering writes that the simulated CLI does not accept back (engine gaps, reported not swallowed).
 const CLI_GAPS=/spanning-tree portfast|standby \d+ track|ip route .* Dialer|ppp chap password|fair-queue/;
 

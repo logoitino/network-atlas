@@ -909,6 +909,93 @@ const MODEL_INTERNALS:Record<string,{parts:InternalPartInfo[];build:(c:Ctx,W:num
    const fans=grp('Fan Modules');for(let k=0;k<10;k++){const fx=W*.02+(k%5)*W*.09,fy=-H/2+H*.3+Math.floor(k/5)*H*.42;kit.box(fans,W*.085,H*.38,D*.1,fx,fy,zR+D*.05,0x24282c,`fan module ${k+1}`,.3,.55);kit.cyl(fans,W*.035,D*.02,fx,fy,zR+D*.1,0x0b0d0f,'fan rotor',.2,.6).rotation.x=Math.PI/2;}
    tagExplode(fans,1,0,-1,.35);
   }},
+ // Arista 7060X6-64PE: 2U 64 × 800G OSFP switch (4 rows × 16 columns) on 51.2 Tb/s Tomahawk 5 silicon, split dual PSUs, 4 centered rear fans.
+ 'arista-7060x6-64pe':{
+  parts:[
+   {id:'Top Cover',label:'Service Lid',role:'2U steel top cover enclosing the 51.2 Tb/s switching board and airflow shrouds.'},
+   {id:'OSFP Cage Bank',label:'64 × 800G OSFP Cages (4 × 16)',role:'Four rows of 16 finned OSFP cages (32 belly-to-belly pairs) supporting 800G-DR8/VSR8/2VSR4/2FR4 optics and 2×400G breakouts.'},
+   {id:'Tomahawk 5 ASIC',label:'51.2 Tb/s Switch ASIC & Copper Heat Sink',role:'Single-chip 51.2 Tb/s Ethernet switching silicon with copper vapor chamber and dense fin array.'},
+   {id:'Supervisor CPU',label:'x86 EOS Control Plane Module',role:'Runs Arista EOS, BGP/EVPN routing daemon, gNMI telemetry, and drives front console/Mgmt1.'},
+   {id:'Power Supplies',label:'2 × Hot-Swap Split Rear PSUs',role:'N+1 redundant rear power supplies split left and right feeding the 12 V midplane.'},
+   {id:'Fan Modules',label:'4 × Hot-Swap Rear Fan Trays',role:'Four centered counter-rotating FAN-7022H trays pulling cool aisle air front-to-back across the OSFP optics and ASIC.'},
+  ],
+  build:(c,W,H,D,zc,zF,zR)=>{
+   const {kit}=c,grp=(id:string)=>{const g=new T.Group();g.name=id;g.userData={slot:id,side:'front'};c.root.add(g);return g;},yF=-H/2+H*.06;
+   const cages=grp('OSFP Cage Bank'),cw=W*.86/16,ch=H*.19,cd=D*.16;
+   kit.box(cages,W*.92,H*.04,cd*1.15,0,yF,zF-cd*.58,0x17483d,'front optics board',.2,.65);
+   for(let r=0;r<4;r++)for(let k=0;k<16;k++)kit.box(cages,cw*.88,ch*.86,cd,-W*.43+cw*(k+.5),-H/2+H*.15+r*H*.22,zF-cd/2-.002,0x9aa4aa,'800G OSFP cage',.55,.35);
+   tagExplode(cages,0,0,1,.28);
+   const asic=grp('Tomahawk 5 ASIC'),az=zc+D*.04;
+   kit.box(asic,W*.84,H*.04,D*.48,0,yF,az,0x17483d,'main switch PCB',.2,.65);
+   kit.box(asic,W*.26,H*.06,W*.22,0,yF+H*.05,az,0x26343b,'51.2T ASIC package',.4,.45);
+   for(let k=0;k<18;k++)kit.box(asic,W*.013,H*.52,W*.24,-W*.13+k*W*.0152,yF+H*.34,az,0xb57745,'copper fin',.62,.3);
+   tagExplode(asic,0,1.4,0,.44);
+   const cpu=grp('Supervisor CPU'),mx=W*.34,mz=zF-D*.34;
+   kit.box(cpu,W*.18,H*.04,D*.2,mx,yF+H*.14,mz,0x1e4d6b,'x86 EOS supervisor',.2,.6);
+   kit.box(cpu,W*.07,H*.18,W*.07,mx,yF+H*.26,mz,0x87959b,'CPU heatsink',.55,.34);
+   tagExplode(cpu,1,1,0,.35);
+   const ps=grp('Power Supplies');for(const [i,px] of [-W*.36,W*.36].entries())kit.box(ps,W*.18,H*.7,D*.34,px,0,zR+D*.17,0x5d666c,`PSU ${i+1}`,.4,.5);
+   tagExplode(ps,0,0,-1,.34);
+   const fans=grp('Fan Modules');for(let k=0;k<4;k++){const fx=-W*.18+k*W*.12;kit.box(fans,W*.105,H*.76,D*.12,fx,0,zR+D*.06,0x24282c,`fan tray ${k+1}`,.3,.55);}
+   tagExplode(fans,0,0,-1,.38);
+  }},
+ // Ciena Waveserver 5: 2U high-capacity coherent DWDM optical transport with 4 WaveLogic sleds.
+ 'ciena-waveserver-5':{
+  parts:[
+   {id:'Top Cover',label:'2U Optical Chassis Lid',role:'EMI-shielded top enclosure over the coherent DWDM sleds and high-speed midplane.'},
+   {id:'WaveLogic Sleds',label:'4 × Coherent Optical Sleds (WaveLogic 5e/6e)',role:'Four hot-swappable front sleds converting client Ethernet (400G/800G) into tunable coherent DWDM line wavelengths.'},
+   {id:'Optical Midplane',label:'High-Speed Control & Power Midplane',role:'Interconnects the 4 optical sleds, SAOS control processor, telemetry buses, and dual power feeds.'},
+   {id:'SAOS Control Module',label:'x86 SAOS Control & Telemetry Blade',role:'Runs Ciena SAOS, NETCONF/gRPC optical telemetry, and monitors OSNR, chromatic dispersion, and pre-FEC BER.'},
+   {id:'Power & Cooling',label:'Dual Redundant PSUs & Rear Fan Wall',role:'Rear hot-swap AC/DC power modules and high-static-pressure fans cooling the coherent DSPs.'},
+  ],
+  build:(c,W,H,D,zc,zF,zR)=>{
+   const {kit}=c,grp=(id:string)=>{const g=new T.Group();g.name=id;g.userData={slot:id,side:'front'};c.root.add(g);return g;},yF=-H/2+H*.06;
+   const sleds=grp('WaveLogic Sleds');
+   for(let k=0;k<4;k++){
+    const sx=-W*.36+k*W*.24;
+    kit.box(sleds,W*.21,H*.74,D*.44,sx,0,zF-D*.23,0x2d4854,`WaveLogic sled ${k+1}`,.4,.45);
+    kit.box(sleds,W*.16,H*.24,D*.22,sx,H*.18,zF-D*.25,0xb57745,`coherent DSP heatsink ${k+1}`,.62,.3);
+   }
+   tagExplode(sleds,0,0,1,.32);
+   const mid=grp('Optical Midplane');
+   kit.box(mid,W*.88,H*.68,D*.03,0,0,zc-D*.02,0x17483d,'optical midplane PCB',.2,.65);
+   tagExplode(mid,0,1.1,0,.38);
+   const ctrl=grp('SAOS Control Module');
+   kit.box(ctrl,W*.3,H*.3,D*.24,0,yF+H*.22,zc-D*.18,0x1e4d6b,'SAOS control blade',.25,.55);
+   tagExplode(ctrl,0,1.5,0,.44);
+   const pwr=grp('Power & Cooling');
+   for(let k=0;k<2;k++)kit.box(pwr,W*.2,H*.72,D*.28,-W*.34+k*W*.68,0,zR+D*.14,0x5d666c,`PSU ${k+1}`,.4,.5);
+   for(let k=0;k<4;k++)kit.box(pwr,W*.09,H*.72,D*.12,-W*.14+k*W*.095,0,zR+D*.06,0x24282c,`fan ${k+1}`,.3,.55);
+   tagExplode(pwr,0,0,-1,.36);
+  }},
+ // Palo Alto PA-3220: physical separation of Management Plane CPU and Data Plane NP/SP3 security ASICs.
+ 'pa-3220':{
+  parts:[
+   {id:'Top Cover',label:'2U Firewall Cover',role:'Steel service lid enclosing the separated Management Plane and Data Plane boards.'},
+   {id:'Data Plane ASICs',label:'NP / SP3 Security Processing Engine',role:'Dedicated hardware packet-forwarding, App-ID, Content-ID, and IPSec crypto processors — insulated from management CPU load.'},
+   {id:'Management Plane CPU',label:'Control Plane x86 CPU & Log SSD',role:'Runs PAN-OS WebUI, CLI, commits, routing daemons, and local traffic/system log storage.'},
+   {id:'Front I/O Array',label:'12 × RJ45 + 8 × SFP/SFP+ Front Cages',role:'Hardware Layer-3 security-zone interfaces plus dedicated MGT, HA1/HA2, and console ports.'},
+   {id:'Power & Cooling',label:'Dual Hot-Swap PSUs & Rear Fan Wall',role:'Redundant rear power modules and front-to-back cooling fans.'},
+  ],
+  build:(c,W,H,D,zc,zF,zR)=>{
+   const {kit}=c,grp=(id:string)=>{const g=new T.Group();g.name=id;g.userData={slot:id,side:'front'};c.root.add(g);return g;},yF=-H/2+H*.06;
+   const io=grp('Front I/O Array');
+   kit.box(io,W*.9,H*.42,D*.14,0,yF+H*.26,zF-D*.07,0x8b98a0,'front I/O cage assembly',.5,.38);
+   tagExplode(io,0,0,1,.28);
+   const dp=grp('Data Plane ASICs');
+   kit.box(dp,W*.48,H*.04,D*.46,-W*.18,yF,zc,0x17483d,'dataplane PCB',.2,.65);
+   for(let k=0;k<2;k++)kit.box(dp,W*.16,H*.38,D*.18,-W*.28+k*W*.2,yF+H*.22,zc,0xb57745,`SP3/NP heatsink ${k+1}`,.62,.3);
+   tagExplode(dp,-0.5,1.4,0,.44);
+   const mp=grp('Management Plane CPU');
+   kit.box(mp,W*.3,H*.04,D*.42,W*.26,yF,zc,0x1e4d6b,'management plane PCB',.2,.6);
+   kit.box(mp,W*.12,H*.26,D*.14,W*.24,yF+H*.16,zc+D*.05,0x87959b,'mgmt CPU heatsink',.55,.34);
+   kit.box(mp,W*.14,H*.06,D*.18,W*.26,yF+H*.06,zc-D*.12,0x275780,'PAN-OS log SSD',.3,.5);
+   tagExplode(mp,0.6,1.3,0,.42);
+   const pwr=grp('Power & Cooling');
+   for(const [i,px] of [-W*.34,W*.34].entries())kit.box(pwr,W*.2,H*.68,D*.32,px,0,zR+D*.16,0x5d666c,`PSU ${i+1}`,.4,.5);
+   for(let k=0;k<3;k++)kit.box(pwr,W*.12,H*.68,D*.12,-W*.14+k*W*.14,0,zR+D*.06,0x24282c,`fan ${k+1}`,.3,.55);
+   tagExplode(pwr,0,0,-1,.34);
+  }},
 };
 
 /** Server internals from vendor technical guides (CPU sockets, DIMM slots, riser count, fan modules). */

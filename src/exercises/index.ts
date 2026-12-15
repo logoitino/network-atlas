@@ -39,7 +39,10 @@ import aclExtended from './acl-extended.ts';
 import natPat from './nat-pat.ts';
 import portSecurity from './port-security.ts';
 
-const MODULES:ExerciseModule[]=[meetYourSwitch,firstBoot,mgmtAddress,secureSsh,nameThings,timeAndLogs,webPage,sevenLayers,rackAndStack,cableSmallOffice,optics101,patchPanelCabling,switchBasics,vlansAccess,trunkNative,stpRootPortfast,etherchannelLacp,vtpBasics,routerOnAStick,l3SwitchSvi,dhcpRelay,staticRoutes,ripV2,eigrpBasics,ospfSingleArea,hsrpTracking,dualIspCampus,pppChap,ipv6Slaac,natPat,pppoeDialer,aclExtended,portSecurity,dhcpSnooping,tsTrunkVlans,tsHostGateway,tsFiberDown,trafficBottleneck,trafficVoice,qosVoice,dcRackPower,orv3SledInstall,dcOrv3Rack,dcRswBringup,dcEcmpPlaneFailure,dcFbossDarkOptic];
+import ebgpPeering from './ebgp-peering.ts';
+import firewallZones from './firewall-zones.ts';
+
+const MODULES:ExerciseModule[]=[meetYourSwitch,firstBoot,mgmtAddress,secureSsh,nameThings,timeAndLogs,webPage,sevenLayers,rackAndStack,cableSmallOffice,optics101,patchPanelCabling,switchBasics,vlansAccess,trunkNative,stpRootPortfast,etherchannelLacp,vtpBasics,routerOnAStick,l3SwitchSvi,dhcpRelay,staticRoutes,ripV2,eigrpBasics,ospfSingleArea,ebgpPeering,hsrpTracking,dualIspCampus,pppChap,ipv6Slaac,natPat,pppoeDialer,aclExtended,firewallZones,portSecurity,dhcpSnooping,tsTrunkVlans,tsHostGateway,tsFiberDown,trafficBottleneck,trafficVoice,qosVoice,dcRackPower,orv3SledInstall,dcOrv3Rack,dcRswBringup,dcEcmpPlaneFailure,dcFbossDarkOptic];
 /** v34 exercises (IPv6, RIP/EIGRP, VTP, DHCP snooping, HSRP tracking, QoS, PPP/PPPoE). */
 import ipv6Slaac from './ipv6-slaac.ts';
 import ripV2 from './rip-v2.ts';

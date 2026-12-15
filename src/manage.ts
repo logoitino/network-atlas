@@ -135,9 +135,8 @@ function runLiveCli0(b:Board,deviceId:string,session:CliSession,raw:string,rt?:N
   return {...r,session:{...session,remote:[...session.remote!.slice(0,-1),{...hop,name:hostLabel(nd),dev:nd,session:r.session}]}};
  }
  if(f==='opengear')return runOpengear(b,d,session,raw,rt,runLiveCli,consoleStartCli);
- /* Hosts (Windows laptops/PCs, Linux servers) run the host shell even when opened in the Live CLI / Console tab — never fall through to Cisco IOS. */
- if(f==='host'){
-  if(!rt)return {board:b,session,output:'(network engine not loaded)'};
+ /* Hosts (Windows laptops/PCs, Linux servers) run the host shell when a live NetRuntime is present — never fall through to Cisco IOS in the UI; legacy hardware-only tests without `rt` still fall through to `runIos`. */
+ if(f==='host'&&rt){
   const r=runHostSession(b,rt,deviceId,{pending:session.pending,remote:session.remote,app:(session as CliSession&{hostApp?:HostApp}).hostApp},raw);
   const nextS:CliSession&{hostApp?:HostApp;hostPrompt?:string}={
    ...session,pending:r.session.pending,remote:r.session.remote,hostApp:r.session.app,hostPrompt:r.prompt,

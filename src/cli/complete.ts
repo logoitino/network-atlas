@@ -68,10 +68,14 @@ export function quickCommands(flavor:CompleteFlavor|string,d?:Device):QuickComma
   case 'fboss':return Q(['Ports','fboss2 show port'],['Interfaces','fboss2 show interface'],['LLDP','fboss2 show lldp'],['Routes','fboss2 show route'],['Optics','fboss2 show transceiver'],['Product','fboss2 show product'],['Version','fboss2 show version']);
   case 'sonic':return Q(['Interfaces','show interfaces status'],['VLANs','show vlan brief'],['Routes','show ip route'],['BGP','show ip bgp summary'],['LLDP','show lldp table'],['Version','show version']);
   case 'opengear':return Q(['Serial ports','ogcli get ports'],['Version','ogcli get system/version'],['Interfaces','ifconfig'],['Connect','pmshell']);
-  case 'ap':return Q(['Version','show version'],['Controller','show capwap client rcb'],['Interfaces','show ip interface brief']);
-  case 'unifi':return Q(['Status','info'],['Ports','swctrl port show']);
+  case 'ap':{const mk=String(d?.modelKey??'');
+   if(/^ap-\d/.test(mk))return Q(['Version','show version'],['APs','show aps'],['Networks','show network'],['Clients','show clients'],['Interfaces','show ip interface brief']);
+   if(/^fap/.test(mk))return Q(['Status','get system status'],['Config','cfg -s']);
+   if(/^(u\d|u6|uap)/.test(mk))return Q(['Status','info'],['Wireless','iwconfig']);
+   return Q(['Version','show version'],['Controller','show capwap client rcb'],['Summary','show summary'],['Clients','show clients'],['Interfaces','show ip interface brief']);}
+  case 'unifi':return d?.kind==='switch'?Q(['Status','info'],['Ports','swctrl port show']):Q(['Status','info'],['Addresses','ip a'],['Device','ubnt-device-info summary']);
   case 'meraki':return Q(['Status','show status']);
-  case 'host':return d&&d.kind==='workstation'?Q(['IP config','ipconfig /all'],['ARP','arp -a'],['Route','route print'],['Netstat','netstat -an']):Q(['Addresses','ip -br addr'],['Routes','ip route'],['Neighbours','ip neigh'],['Sockets','ss -tuln']);
+  case 'host':return d&&(d.kind==='patch'||d.kind==='power'||d.kind==='phone'||(d.kind==='workstation'&&/^g\d-|camera/i.test(String(d.modelKey??''))))?[]:d&&d.kind==='workstation'?Q(['IP config','ipconfig /all'],['ARP','arp -a'],['Route','route print'],['Netstat','netstat -an']):Q(['Addresses','ip -br addr'],['Routes','ip route'],['Neighbours','ip neigh'],['Sockets','ss -tuln']);
   default:return [];}
 }
 /** flavour of a device for the functions above */
