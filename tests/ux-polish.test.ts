@@ -77,3 +77,15 @@ test('host workstation/laptop in Live CLI runs Windows host shell (ipconfig /all
  const r2=runLiveCli(r1.board,'pc1',r1.session,'arp -a',rt);
  assert.doesNotMatch(r2.output,/Invalid input detected/i,'arp -a must execute in host shell');
 });
+
+test('sandboxed iframe safety: no unguarded localStorage/sessionStorage access at startup (Meta Artifacts)',()=>{
+ for(const [rel,re] of [
+  ['../src/ui/onboarding/onboarding.ts',/try\{return typeof localStorage/],
+  ['../src/Builder.tsx',/useState<CableColorMode>\(\(\)=>\{try\{const v=localStorage\.getItem\('network-atlas-cable-mode'\)/],
+  ['../src/ui/useGuide.ts',/const readSess=\(k:string\)=>\{try\{return sessionStorage\.getItem\(k\);\}catch\{return null;\}\};/],
+  ['../src/dc/DcCoach.tsx',/readLs=\(\)=>\{try\{return typeof localStorage/],
+ ] as const){
+  const src=readFileSync(new URL(rel,import.meta.url),'utf8');
+  assert.match(src,re,`${rel} must guard storage access for sandboxed iframes`);
+ }
+});

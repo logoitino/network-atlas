@@ -154,9 +154,9 @@ function Workspace(){
  const ob=useOnboarding();
  useEffect(()=>{const update=()=>{if(location.hash==='#start'){withViewTransition(()=>setStart(true),{kind:'screen'});return;}const next=labPage();if(!shouldRunHashTransition(pageRef.current,next))return;pageRef.current=next;withViewTransition(()=>setPage(next),{kind:'page'});};addEventListener('hashchange',update);return()=>removeEventListener('hashchange',update);},[]);
  const [drawer,setDrawer]=useState(()=>innerWidth>=1100);
- function go(next:LabPage){if(shouldRunHashTransition(pageRef.current,next)){pageRef.current=next;withViewTransition(()=>setPage(next),{kind:'page'});}if(location.hash!=='#'+next)location.hash=next;}
+ function go(next:LabPage){if(shouldRunHashTransition(pageRef.current,next)){pageRef.current=next;withViewTransition(()=>setPage(next),{kind:'page'});}try{if(location.hash!=='#'+next)location.hash=next;}catch{/* sandboxed iframe */}}
  return <>
-  {start&&<StartScreen onDone={()=>{try{localStorage.setItem(FIRST_KEY,'1');}catch{/* */}pageRef.current='network';withViewTransition(()=>{setStart(false);setPage('network');},{kind:'screen'});if(location.hash!=='#network')location.hash='network';}}/>}
+  {start&&<StartScreen onDone={()=>{try{localStorage.setItem(FIRST_KEY,'1');}catch{/* */}pageRef.current='network';withViewTransition(()=>{setStart(false);setPage('network');},{kind:'screen'});try{if(location.hash!=='#network')location.hash='network';}catch{/* sandboxed iframe */}}} />}
   <nav className="workspaces" aria-label="Lab workspaces">
    <span className="workspace-label">NETWORK ATLAS</span>
    {/* v34 IA: the top bar is about where you are (workspaces); what to study lives under Learn ▾ */}

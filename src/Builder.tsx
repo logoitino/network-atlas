@@ -813,7 +813,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const panelEls=useRef<Record<PanelId,HTMLElement|null>>({tray:null,rail:null,inspector:null});
  const wsApi:LayoutApi=useMemo(()=>({layout:ws,set:setWs,reset:()=>setWs(()=>defaultLayout()),layer:()=>wsLayer.current,home:{tray:'bottom',rail:'left',inspector:'right'}}),[ws,setWs]);
  type Ctx={x:number;y:number;kind:'device'|'port'|'cable'|'canvas';id?:string;port?:string;pt?:{x:number;y:number}};
- const [cableMode,setCableMode]=useState<CableColorMode>(()=>{const v=localStorage.getItem('network-atlas-cable-mode');return v==='vlan'||v==='subnet'||v==='vrf'||v==='speed'||v==='status'?v:'type';}),[showLegend,setShowLegend]=useState(true),[roleTint,setRoleTint]=useState(true);
+ const [cableMode,setCableMode]=useState<CableColorMode>(()=>{try{const v=localStorage.getItem('network-atlas-cable-mode');return v==='vlan'||v==='subnet'||v==='vrf'||v==='speed'||v==='status'?v:'type';}catch{return 'type';}}),[showLegend,setShowLegend]=useState(true),[roleTint,setRoleTint]=useState(true);
  useEffect(()=>{try{localStorage.setItem('network-atlas-cable-mode',cableMode);}catch{/* */}},[cableMode]);
  const [level,setLevelRaw]=useState<'beginner'|'intermediate'|'expert'>(()=>{try{const v=localStorage.getItem('network-atlas-level');return v==='intermediate'||v==='expert'?v:'beginner';}catch{return 'beginner';}});
  /* v40 first-day experience: start-screen answer, disclosure tier, first run, ladder; learn's Day-one / Protocol Lab homes */

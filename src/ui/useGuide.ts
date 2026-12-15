@@ -9,11 +9,12 @@ const KEY='atlas-guide:';
     The panel shell (UX) renders it; `onBoard` replaces the board for "Do it for me". */
 export function useGuide(howTo:HowTo|undefined,board:Board,o:{onBoard:(b:Board,msg:string)=>void;level?:LearnerLevel;onProgress?:(c:ReturnType<typeof credit>)=>void}){
  const id=howTo?.id??'',hintAfter=levelPolicy(o.level??'beginner').hintAfterFails;
+ const readSess=(k:string)=>{try{return sessionStorage.getItem(k);}catch{return null;}};
  const [mode,setMode]=useState<GuideMode>(()=>howTo?.mode??(o.level==='expert'?'expert':'simple'));
- const [p,setP]=useState<GuideProgress|undefined>(()=>howTo?(loadProgress(sessionStorage.getItem(KEY+id))??initProgress(howTo,board)):undefined);
+ const [p,setP]=useState<GuideProgress|undefined>(()=>howTo?(loadProgress(readSess(KEY+id))??initProgress(howTo,board)):undefined);
  const lastId=useRef(id);
  // a different guide: load or start its progress against the current board
- useEffect(()=>{if(!howTo||lastId.current===id)return;lastId.current=id;setMode(howTo.mode);setP(loadProgress(sessionStorage.getItem(KEY+id))??initProgress(howTo,board));},[id]);// eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(!howTo||lastId.current===id)return;lastId.current=id;setMode(howTo.mode);setP(loadProgress(readSess(KEY+id))??initProgress(howTo,board));},[id]);// eslint-disable-line react-hooks/exhaustive-deps
  // tick from the board when the browser is idle
  useEffect(()=>{if(!howTo||!p)return;let idle=0;const tm=window.setTimeout(()=>{const run=()=>setP(cur=>cur?tickProgress(howTo,cur,board):cur);
    const ric=(window as unknown as {requestIdleCallback?:(f:()=>void,o?:{timeout:number})=>number}).requestIdleCallback;idle=ric?ric(run,{timeout:600}):window.setTimeout(run,0);},250);

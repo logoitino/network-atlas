@@ -15,7 +15,7 @@ const KEY='atlas.onboarding.v1';
 const DEFAULT:OnboardingState={tier:'all'}; // people who never saw the start screen keep the whole app
 function load():OnboardingState{try{const j=JSON.parse(localStorage.getItem(KEY)??'null');if(j&&typeof j==='object'){const t=j.tier==='basic'||j.tier==='more'||j.tier==='all'?j.tier:'all';
  return {...DEFAULT,...j,tier:t};}}catch{/* private mode */}return DEFAULT;}
-let state:OnboardingState=typeof localStorage==='undefined'?DEFAULT:load();
+let state:OnboardingState=(()=>{try{return typeof localStorage==='undefined'?DEFAULT:load();}catch{return DEFAULT;}})();
 const subs=new Set<()=>void>();
 function set(next:OnboardingState){state=next;try{localStorage.setItem(KEY,JSON.stringify(next));}catch{/* private mode */}for(const f of subs)f();}
 export const onboarding=()=>state;
