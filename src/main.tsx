@@ -5,9 +5,9 @@ import './ui/highlight.css';
 import {ProjectStudio} from './ui/studio/ProjectStudio';
 import {ExamCenter} from './ui/ExamCenter';
 import {requestOpen} from './ui/studio/bridge';
-import {StartScreen} from './ui/onboarding/StartScreen';
+import {StartScreen,type QuickTemplate} from './ui/onboarding/StartScreen';
 import {onboarding,useOnboarding,workspaceShown,setTier} from './ui/onboarding/onboarding';
-import {requestOpenProject} from './ui/projects';
+import {requestOpenProject,useActiveProject} from './ui/projects';
 import {ProjectsDialog} from './ui/ProjectsDialog';
 import {FeedbackDialog} from './ui/FeedbackDialog';
 import {createRoot} from 'react-dom/client';
@@ -159,22 +159,31 @@ function wantsStart():boolean{
 }
 function Workspace(){
  const [start,setStart]=useState(wantsStart);
+ const [visitedOnce,setVisitedOnce]=useState(()=>!wantsStart());
  const [page,setPage]=useState<LabPage>(labPage);
  const [shellProjectsOpen,setShellProjectsOpen]=useState(false);
  const [shellFeedbackOpen,setShellFeedbackOpen]=useState(false);
  const pageRef=useRef<LabPage>(page);pageRef.current=page;
  const ob=useOnboarding();
+ const activeProj=useActiveProject();
  const onBuilder=page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams';
  useEffect(()=>{const update=()=>{let h='';try{h=location.hash;}catch{return;}if(h==='#start'){withViewTransition(()=>setStart(true),{kind:'screen'});return;}const next=labPage();if(!shouldRunHashTransition(pageRef.current,next))return;pageRef.current=next;withViewTransition(()=>setPage(next),{kind:'page'});};const onStart=()=>withViewTransition(()=>setStart(true),{kind:'screen'});addEventListener('hashchange',update);window.addEventListener('atlas:open-start',onStart);return()=>{removeEventListener('hashchange',update);window.removeEventListener('atlas:open-start',onStart);};},[]);
  const [drawer,setDrawer]=useState(()=>innerWidth>=1100);
  function go(next:LabPage){if(shouldRunHashTransition(pageRef.current,next)){pageRef.current=next;withViewTransition(()=>setPage(next),{kind:'page'});}try{if(location.hash!=='#'+next)location.hash=next;}catch{/* sandboxed iframe */}}
  function openStart(){withViewTransition(()=>setStart(true),{kind:'screen'});try{if(location.hash!=='#start')location.hash='start';}catch{/* sandboxed */}}
+ function closeStartTo(target:LabPage='network'){setVisitedOnce(true);try{localStorage.setItem(FIRST_KEY,'1');}catch{/* */}pageRef.current=target;withViewTransition(()=>{setStart(false);setPage(target);},{kind:'screen'});try{if(location.hash!=='#'+target)location.hash=target;}catch{/* sandboxed iframe */}}
  function openProjects(){if(onBuilder){requestOpenProject({kind:'dialog'});}else setShellProjectsOpen(true);}
  function openFeedback(){if(onBuilder&&!start){window.dispatchEvent(new CustomEvent('atlas:open-feedback'));}else setShellFeedbackOpen(true);}
+ function handleQuickStart(tpl:QuickTemplate){
+  requestOpenProject(tpl.kind==='lab'&&tpl.labId?{kind:'lab',labId:tpl.labId,name:tpl.title}:{kind:'blank',name:tpl.title});
+  closeStartTo('network');
+ }
  return <>
   {start&&<StartScreen
-   onDone={()=>{try{localStorage.setItem(FIRST_KEY,'1');}catch{/* */}pageRef.current='network';withViewTransition(()=>{setStart(false);setPage('network');},{kind:'screen'});try{if(location.hash!=='#network')location.hash='network';}catch{/* sandboxed iframe */}}}
-   onOpenProject={(b,name,id)=>{try{localStorage.setItem(FIRST_KEY,'1');}catch{/* */}requestOpenProject({kind:'board',board:b,name,id});pageRef.current='network';withViewTransition(()=>{setStart(false);setPage('network');},{kind:'screen'});try{if(location.hash!=='#network')location.hash='network';}catch{/* sandboxed iframe */}}}
+   onDone={()=>closeStartTo('network')}
+   onOpenProject={(b,name,id,notes)=>{requestOpenProject({kind:'board',board:b,name,id,notes});closeStartTo('network');}}
+   onQuickStart={handleQuickStart}
+   onDismiss={visitedOnce?()=>closeStartTo(pageRef.current):undefined}
    onFeedback={()=>setShellFeedbackOpen(true)}
   />}
   <nav className="workspaces" aria-label="Lab workspaces">
@@ -188,11 +197,14 @@ function Workspace(){
    <select className="workspace-select" aria-label="Workspace" value={page==='guided'?'exercises':page} onChange={e=>{if(e.target.value==='__start'){openStart();return;}go(e.target.value as LabPage);}}>{LABS.map(([id,name])=><option key={id} value={id}>{name}</option>)}<option value="__start">Choose level / Start screen…</option></select>
    <span className="ws-util">
     <button type="button" className="ws-hide-sm" title="Switch networking level or open the start screen" onClick={openStart}>Level</button>
-    <button type="button" title="Save work, export .atlas.json file, or open Recent Projects" onClick={openProjects}>Projects</button>
+    <button type="button" className="ws-proj-btn" title={`Project: ${activeProj.name}${activeProj.dirty?' (unsaved changes)':''} — click to save, export .atlas.json, or open Recent Projects`} onClick={openProjects}>
+     {activeProj.dirty&&<i className="ws-dirty-dot" aria-hidden="true"/>}
+     <span className="ws-proj-label">{activeProj.id?activeProj.name:'Projects'}</span>
+    </button>
     <button type="button" className="ws-fb-btn" title="Report a bug, CLI issue, 3D glitch, or feature idea" onClick={openFeedback}>Feedback</button>
    </span>
   </nav>
-  {shellProjectsOpen&&<ProjectsDialog projectName="My Network" level={ob.experience} onOpenBoard={(b,name,id)=>{requestOpenProject({kind:'board',board:b,name,id});setShellProjectsOpen(false);go('network');}} onSaved={()=>{}} onClose={()=>setShellProjectsOpen(false)}/>}
+  {shellProjectsOpen&&<ProjectsDialog projectName={activeProj.name} projectId={activeProj.id} projectNotes={activeProj.notes} level={ob.experience} onOpenBoard={(b,name,id,notes)=>{requestOpenProject({kind:'board',board:b,name,id,notes});setShellProjectsOpen(false);go('network');}} onSaved={()=>{}} onClose={()=>setShellProjectsOpen(false)}/>}
   {shellFeedbackOpen&&<FeedbackDialog context={{workspace:start?'start':page,level:ob.experience??ob.tier}} onClose={()=>setShellFeedbackOpen(false)}/>}
   {/* v31 (E-7): the guided lab starts above the fold; the exercise gallery is a collapsible left drawer beside it */}
   {page==='exercises'&&<div className="ex-page">

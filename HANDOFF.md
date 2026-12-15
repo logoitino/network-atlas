@@ -1,6 +1,14 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-15 (14:08 MST) by Metamate on cloud Linux node (authoritative MetaHub `seiuliian/network-atlas`)._
+_Last updated: 2026-12-15 (14:31 MST) by Metamate on cloud Linux node (authoritative MetaHub `seiuliian/network-atlas`)._
+
+**2026-12-15 14:31 (Metamate, cloud Linux → MetaHub + Live Artifact `2224816004774405`):**
+- **Apple-grade UX polish for Start Hub, Projects & Feedback:**
+  - **Active project pill + unsaved indicator (`src/ui/projects.ts`, `src/main.tsx`, `src/Builder.tsx`):** Top workspace bar displays the active saved project name (truncated cleanly) + amber dirty dot whenever unsaved changes exist, synced automatically across rename/delete from every screen.
+  - **Quick-Start templates & returning-user dismiss (`src/ui/onboarding/StartScreen.tsx`, `src/main.tsx`):** Added 4 one-click starter topologies (**Inter-VLAN Routing · Campus Core & Access · Data Center Pod · Blank Canvas**) right under the 3 level doors, plus a **← Back to workspace** button and `Escape` dismiss when reopening the Start Screen from an active session.
+  - **Save as Copy, Project Notes, Search & Drag-and-Drop (`src/ui/ProjectsDialog.tsx`, `src/ui/onboarding/StartScreen.tsx`):** Added optional 1-line project notes persisted in `.atlas.json` files and Recent Projects, **Save as Copy** branching, instant search filter (`>=3` projects), drag-and-drop `.atlas.json`/`.json` onto both Start Screen and Projects modal, and clean inline-rename `Escape` handling.
+  - **Feedback severity, recent-actions auto-capture & Export All digest (`src/ui/feedback.ts`, `src/ui/FeedbackDialog.tsx`, `src/builder-workflow.css`, `src/ui/projects-feedback.css`):** Added **Blocker / Annoying / Polish** severity pills, automatic capture of the last 5 in-app events (zero PII), **Export all (.md)** digest in Saved Reports, and fixed `.cmd-palette:not(.pf-dlg)` hover & pill-radius CSS cascade inside `main.builder`.
+- **Proof:** Independent `atlas-checker` round-2 **GO**, `tsc --noEmit` + `npm run build` green, full `ATLAS_TIME_SCALE=3 npm test` green, pushed to MetaHub `internal/main`, and published live to `https://artifacts.internalmeta.com/a/2224816004774405`.
 
 **2026-12-15 14:08 (Metamate, cloud Linux → MetaHub + Live Artifact `2224816004774405`):**
 - **Level-select Start Screen (`src/main.tsx`, `src/ui/onboarding/StartScreen.tsx`):** Fixed `wantsStart()` so fresh visits without a deep-link hash always open on the Level-Select Start Screen — including inside sandboxed Meta Artifacts iframes where `localStorage` throws `SecurityError`. Added `"Current"` badge on the active level, a **Recent Projects & Open File (`.atlas.json`)** strip right beneath the 3 level doors, a calm sandboxed-storage banner when needed, and a **Report a bug / Send feedback** footer action. Added right-aligned **`Level · Projects · Feedback`** pills in `<nav className="workspaces">` (with mobile `≤600px` ordering & compact layout).

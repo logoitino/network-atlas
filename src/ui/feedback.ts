@@ -6,6 +6,7 @@ import {serializeBoardForHumans} from '../export/index.ts';
 import {isPersistentStorageAvailable} from './projects.ts';
 
 export type FeedbackCategory='bug'|'cli'|'3d'|'exercise'|'feature';
+export type FeedbackSeverity='blocker'|'annoying'|'polish';
 
 export const FEEDBACK_CATEGORIES:{id:FeedbackCategory;label:string;placeholder:string}[]=[
  {id:'bug',label:'Bug / Glitch',placeholder:'e.g., Minimized panel overlapped the bottom dock after resizing'},
@@ -13,6 +14,12 @@ export const FEEDBACK_CATEGORIES:{id:FeedbackCategory;label:string;placeholder:s
  {id:'3d',label:'3D View / Camera',placeholder:'e.g., Clicking empty floor in 3D Data Center zoomed too far in'},
  {id:'exercise',label:'Exercise / Guide',placeholder:'e.g., Step 3 hint in OSPF lab could explain wildcard masks more clearly'},
  {id:'feature',label:'Feature Idea',placeholder:'e.g., Add a guided lab for BGP route-maps and local-preference'},
+];
+
+export const FEEDBACK_SEVERITIES:{id:FeedbackSeverity;label:string}[]=[
+ {id:'blocker',label:'Blocker'},
+ {id:'annoying',label:'Annoying'},
+ {id:'polish',label:'Polish / Idea'},
 ];
 
 export type FeedbackContext={
@@ -23,6 +30,7 @@ export type FeedbackContext={
  sites:number;
  selectedDevice?:string;
  selectedModel?:string;
+ recentActions?:string[];
  storage:'persistent'|'sandboxed';
  viewport?:string;
 };
@@ -31,6 +39,7 @@ export type FeedbackEntry={
  id:string;
  createdAt:number;
  category:FeedbackCategory;
+ severity:FeedbackSeverity;
  title:string;
  details:string;
  steps?:string;
@@ -49,7 +58,9 @@ function load():FeedbackEntry[]{
   if(!raw)return [];
   const arr=JSON.parse(raw);
   if(!Array.isArray(arr))return [];
-  return arr.filter((x):x is FeedbackEntry=>Boolean(x&&typeof x.id==='string'&&typeof x.title==='string'&&typeof x.createdAt==='number')).slice(0,MAX_ENTRIES);
+  return arr.filter((x):x is FeedbackEntry=>Boolean(x&&typeof x.id==='string'&&typeof x.title==='string'&&typeof x.createdAt==='number'))
+   .map(x=>({...x,severity:x.severity==='blocker'||x.severity==='annoying'||x.severity==='polish'?x.severity:'annoying'}))
+   .slice(0,MAX_ENTRIES);
  }catch{return [];}
 }
 
@@ -70,6 +81,7 @@ export function useFeedbackLog():FeedbackEntry[]{
 
 export function buildFeedbackContext(partial:Partial<FeedbackContext>={}):FeedbackContext{
  const vp=typeof window!=='undefined'?`${window.innerWidth}×${window.innerHeight}`:undefined;
+ const actions=(partial.recentActions??[]).map(s=>s.trim()).filter(Boolean).slice(0,5);
  return {
   workspace:partial.workspace??'network',
   level:partial.level??'all',
@@ -78,12 +90,13 @@ export function buildFeedbackContext(partial:Partial<FeedbackContext>={}):Feedba
   sites:partial.sites??0,
   ...(partial.selectedDevice?{selectedDevice:partial.selectedDevice}:{}),
   ...(partial.selectedModel?{selectedModel:partial.selectedModel}:{}),
+  ...(actions.length?{recentActions:actions}:{}),
   storage:partial.storage??(isPersistentStorageAvailable()?'persistent':'sandboxed'),
   ...(partial.viewport??vp?{viewport:partial.viewport??vp}:{}),
  };
 }
 
-export function saveFeedback(input:{category:FeedbackCategory;title:string;details:string;steps?:string;expected?:string;context:FeedbackContext;now?:number}):FeedbackEntry{
+export function saveFeedback(input:{category:FeedbackCategory;severity?:FeedbackSeverity;title:string;details:string;steps?:string;expected?:string;context:FeedbackContext;now?:number}):FeedbackEntry{
  const title=input.title.trim();
  const details=input.details.trim();
  if(!title)throw new Error('Please add a short summary before submitting.');
@@ -93,6 +106,7 @@ export function saveFeedback(input:{category:FeedbackCategory;title:string;detai
   id:`fb-${now.toString(36)}-${Math.random().toString(36).slice(2,6)}`,
   createdAt:now,
   category:input.category,
+  severity:input.severity??(input.category==='feature'?'polish':'annoying'),
   title,
   details,
   ...(input.steps?.trim()?{steps:input.steps.trim()}:{}),
@@ -108,9 +122,10 @@ export function clearFeedback(){persist([]);}
 
 export function formatFeedbackMarkdown(entry:FeedbackEntry):string{
  const cat=FEEDBACK_CATEGORIES.find(c=>c.id===entry.category)?.label??entry.category;
+ const sev=FEEDBACK_SEVERITIES.find(s=>s.id===entry.severity)?.label??entry.severity;
  const c=entry.context;
  const lines=[
-  `## [Network Atlas · ${cat}] ${entry.title}`,
+  `## [Network Atlas · ${cat} · ${sev}] ${entry.title}`,
   '',
   `**Logged:** ${new Date(entry.createdAt).toISOString()}  `,
   `**ID:** \`${entry.id}\``,
@@ -125,8 +140,18 @@ export function formatFeedbackMarkdown(entry:FeedbackEntry):string{
   `- Topology: ${c.devices} device(s), ${c.cables} cable(s), ${c.sites} site(s)`,
   ...(c.selectedDevice?[`- Selected device: \`${c.selectedDevice}\`${c.selectedModel?` (\`${c.selectedModel}\`)`:''}`]:[]),
   `- Storage: \`${c.storage}\`${c.viewport?` · Viewport: \`${c.viewport}\``:''}`,
+  ...(c.recentActions?.length?['','- Recent in-app events:',...c.recentActions.map(a=>`  - ${a}`)]:[]),
  ];
  return lines.join('\n');
+}
+
+export function formatFeedbackDigestMarkdown(list:readonly FeedbackEntry[]):string{
+ const hdr=[
+  `# Network Atlas Feedback Digest (${list.length} report${list.length===1?'':'s'})`,
+  `Exported: ${new Date().toISOString()}`,
+  '',
+ ];
+ return [...hdr,...list.map(formatFeedbackMarkdown)].join('\n\n---\n\n');
 }
 
 export function downloadFeedbackFile(entry:FeedbackEntry,opts:{includeBoard?:Board;format?:'md'|'json'}={}){
@@ -138,5 +163,13 @@ export function downloadFeedbackFile(entry:FeedbackEntry,opts:{includeBoard?:Boa
   :JSON.stringify({format:'network-atlas-feedback',version:1,entry,...(opts.includeBoard?{board:JSON.parse(serializeBoardForHumans(opts.includeBoard,2))}:{})},null,2);
  const url=URL.createObjectURL(new Blob([content],{type:fmt==='md'?'text/markdown':'application/json'}));
  const a=document.createElement('a');a.href=url;a.download=fileName;document.body.appendChild(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),1500);
+}
+
+export function downloadFeedbackDigest(list:readonly FeedbackEntry[]){
+ if(!list.length)return;
+ const content=formatFeedbackDigestMarkdown(list);
+ const url=URL.createObjectURL(new Blob([content],{type:'text/markdown'}));
+ const a=document.createElement('a');a.href=url;a.download=`network-atlas-feedback-digest-${new Date().toISOString().slice(0,10)}.md`;document.body.appendChild(a);a.click();a.remove();
  setTimeout(()=>URL.revokeObjectURL(url),1500);
 }

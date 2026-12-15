@@ -113,7 +113,7 @@ import {ProtocolLab} from './ui/ProtocolLab';
 import {DialogShell} from './ui/DialogShell';
 import {ProjectsDialog} from './ui/ProjectsDialog';
 import {FeedbackDialog} from './ui/FeedbackDialog';
-import {consumeOpenProject,downloadProjectFile,getRecentProject,loadProjectBoard,parseProjectFile,saveRecentProject,subscribeOpenProject,type OpenProjectRequest} from './ui/projects';
+import {consumeOpenProject,downloadProjectFile,getRecentProject,loadProjectBoard,parseProjectFile,saveRecentProject,setActiveProject,subscribeOpenProject,useRecentProjects,type OpenProjectRequest} from './ui/projects';
 import {renderDiagramSvg} from './diagram/export';
 import {serializeBoardForHumans} from './export';
 import {zip as zipFiles} from './export/files';
@@ -880,7 +880,14 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const [plannerOpen,setPlannerOpen]=useState(false),[guideHidden,setGuideHidden]=useState(false),[explain,setExplain]=useState<{kind:'port';e:Endpoint}|{kind:'cable';id:string}|null>(null);
  const [ctx,setCtx]=useState<Ctx|null>(null),[tipsHidden,setTipsHidden]=useState(false),fileRef=useRef<HTMLInputElement>(null);
  const [projectsOpen,setProjectsOpen]=useState(false),[feedbackOpen,setFeedbackOpen]=useState(false);
- const [projectId,setProjectId]=useState<string|undefined>(undefined),[projectName,setProjectName]=useState('My Network');
+ const [projectId,setProjectId]=useState<string|undefined>(undefined),[projectName,setProjectName]=useState('My Network'),[projectNotes,setProjectNotes]=useState('');
+ const recentProjects=useRecentProjects();
+ useEffect(()=>{
+  if(!projectId)return;
+  const hit=recentProjects.find(p=>p.id===projectId);
+  if(!hit)setProjectId(undefined);
+  else if(hit.name!==projectName)setProjectName(hit.name);
+ },[recentProjects,projectId,projectName]);
  const [trafficOpen,setTrafficOpen]=useState(false),[flows,setFlows]=useState<Flow[]>(loadFlows),[trafficOn,setTrafficOn]=useState(false);
  useEffect(()=>{try{localStorage.setItem(FLOWS_KEY,JSON.stringify(flows));}catch{/* full */}},[flows]);
  const liveFlows=useMemo(()=>flows.filter(f=>board.devices.some(d=>d.id===f.src)&&(board.devices.some(d=>d.id===f.dst)||/^\d+\.\d+\.\d+\.\d+$/.test(f.dst))),[flows,board.devices]);
@@ -1871,9 +1878,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  }
  function exportBoard(){
   exportedBoard.current=board;
-  const entry=saveRecentProject(projectName,board,{id:projectId,level});
-  setProjectId(entry.id);setProjectName(entry.name);
-  void downloadProjectFile(entry.name,board,level).then(res=>{if(res!=='cancelled')note(`Saved “${entry.name}” to file (.atlas.json) and Recent Projects.`);});
+  const entry=saveRecentProject(projectName,board,{id:projectId,notes:projectNotes,level});
+  setProjectId(entry.id);setProjectName(entry.name);setProjectNotes(entry.notes??'');
+  void downloadProjectFile(entry.name,board,{level,notes:entry.notes}).then(res=>{if(res!=='cancelled')note(`Saved “${entry.name}” to file (.atlas.json) and Recent Projects.`);});
  }
 
  const dcPos=new Map<string,[number,number]>();
@@ -2356,13 +2363,15 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  // v33 (DC): power gear opens on its Facility tab when it gets focus; Physical stays one click away
  const focusId=focus&&focus.kind==='device'?focus.id:'';
  useEffect(()=>{const d=focusId?at(board,focusId):undefined;if(d&&hasFacilityPanel(d))setInspTab('config');},[focusId]); // eslint-disable-line react-hooks/exhaustive-deps
- async function openFile(f:File){try{if(f.size>6_000_000)throw new Error('Project file is larger than 6 MB.');const parsed=parseProjectFile(await f.text(),f.name);const entry=saveRecentProject(parsed.name,parsed.board,{level:parsed.level??level});setProjectId(entry.id);setProjectName(entry.name);replace(parsed.board,`Opened “${entry.name}”: ${parsed.board.devices.length} devices, ${parsed.board.cables.length} links. Added to Recent Projects.`,'open');}catch(err){note(err instanceof Error?err.message:'Unable to read project file.');}}
- /* Handle StartScreen / top-bar project-open and feedback requests via fresh ref (no stale closures over replace/board/careerOpen) */
+ async function openFile(f:File){try{if(f.size>6_000_000)throw new Error('Project file is larger than 6 MB.');const parsed=parseProjectFile(await f.text(),f.name);const entry=saveRecentProject(parsed.name,parsed.board,{notes:parsed.notes,level:parsed.level??level});setProjectId(entry.id);setProjectName(entry.name);setProjectNotes(entry.notes??'');replace(parsed.board,`Opened “${entry.name}”: ${parsed.board.devices.length} devices, ${parsed.board.cables.length} links. Added to Recent Projects.`,'open');}catch(err){note(err instanceof Error?err.message:'Unable to read project file.');}}
+ /* Handle StartScreen / top-bar project-open, quick-start templates, and feedback requests via fresh ref (no stale closures) */
  const openReqRef=useRef<(req:OpenProjectRequest)=>void>(()=>{});
  openReqRef.current=(req:OpenProjectRequest)=>{
   if(req.kind==='dialog'){setProjectsOpen(true);return;}
-  if(req.kind==='recent'){const p=getRecentProject(req.id);if(!p)return;try{const nb=loadProjectBoard(p);setProjectId(p.id);setProjectName(p.name);exportedBoard.current=nb;replace(nb,`Opened “${p.name}” (${nb.devices.length} devices, ${nb.cables.length} links).`,'open');}catch{/* */}return;}
-  setProjectId(req.id);setProjectName(req.name);exportedBoard.current=req.board;replace(req.board,`Opened “${req.name}” (${req.board.devices.length} devices, ${req.board.cables.length} links).`,'open');
+  if(req.kind==='lab'){setProjectId(undefined);setProjectName(req.name);setProjectNotes('');loadLab(req.labId);return;}
+  if(req.kind==='blank'){setProjectId(undefined);setProjectName(req.name);setProjectNotes('');replace(blank(),'Started a blank canvas. Add devices from the tray below.','new');return;}
+  if(req.kind==='recent'){const p=getRecentProject(req.id);if(!p)return;try{const nb=loadProjectBoard(p);setProjectId(p.id);setProjectName(p.name);setProjectNotes(p.notes??'');exportedBoard.current=nb;replace(nb,`Opened “${p.name}” (${nb.devices.length} devices, ${nb.cables.length} links).`,'open');}catch{/* */}return;}
+  setProjectId(req.id);setProjectName(req.name);setProjectNotes(req.notes??'');exportedBoard.current=req.board;replace(req.board,`Opened “${req.name}” (${req.board.devices.length} devices, ${req.board.cables.length} links).`,'open');
  };
  useEffect(()=>{
   const pending=consumeOpenProject();if(pending)openReqRef.current(pending);
@@ -2602,7 +2611,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   {label:'Stacked lab & rack',run:()=>replace(unoverlap(stackStarter()),'Loaded a 3-switch stack and 2-server stack across Network Builder and Data Center.')}];
  const menus:Menu[]=[
   // v34 IA (§3): File · Edit · View · Insert · Simulate · Analyse · Labs · Learn — each action lives in exactly one menu
-  {label:'File',items:[{label:'New workspace',run:()=>{setProjectId(undefined);setProjectName('My Network');replace(blank(),'New empty workspace. Ctrl+Z brings back the previous one.','new');}},{label:'New project… (Project Studio)',run:()=>{dismissToolboxes('project');newProject();onNavigate?.('studio');}},'-',
+  {label:'File',items:[{label:'New workspace',run:()=>{setProjectId(undefined);setProjectName('My Network');setProjectNotes('');replace(blank(),'New empty workspace. Ctrl+Z brings back the previous one.','new');}},{label:'New project… (Project Studio)',run:()=>{dismissToolboxes('project');newProject();onNavigate?.('studio');}},'-',
    {label:'Save & recent projects…',shortcut:'Ctrl S',run:()=>setProjectsOpen(true)},
    {label:'Save to file (.atlas.json)',run:exportBoard},
    {label:'Open project file (.atlas.json / .json)…',shortcut:'Ctrl O',run:()=>fileRef.current?.click()},'-',
@@ -2704,6 +2713,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   [logicV]);
  const stockLab=useRef(false);
  const layoutDirty=board.devices.length>0&&exportedBoard.current!==board&&hist.current.past.length>0;
+ useEffect(()=>{setActiveProject({id:projectId,name:projectName,notes:projectNotes||undefined,dirty:layoutDirty});},[projectId,projectName,projectNotes,layoutDirty]);
  function writeMemAll(){let b=board;const done:string[]=[];for(const u of unsavedDevs){const d=at(b,u.id);if(!d)continue;try{/* each device saves in its own syntax (write memory, commit, nv config save, execute backup …) */const sv=commandsFor(d,'save');if(sv.kind!=='cli')continue;let ses=consoleStartCli(d);for(const l of sv.lines){const r=runLiveCli(b,u.id,ses,l,rt);b=r.board??b;ses=r.session??ses;}done.push(`${d.name} (${actionPhrase(d,'save')||'save'})`);}catch{/* skip */}}
   update(b,`Saved ${done.length} device${done.length===1?'':'s'}: ${done.join(', ')} — startup configs now match running.`);setUnsavedOpen(false);}
  const guideSessions=useRef(new Map<string,CliSession>()),rtRef=useRef(rt);rtRef.current=rt;
@@ -3700,12 +3710,12 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
       <button type="button" onClick={()=>{setPtAsk(false);note('Packet Tracer file support stays off.');}}>Decline</button>
       <button type="button" className="primary" onClick={()=>{const c=window.confirm;window.confirm=()=>true; /* the notice was shown and accepted here */let on=false;try{on=PT_FILES_SETTING.set(true);}finally{window.confirm=c;}setPtOn(on);setPtAsk(false);note(on?'Packet Tracer file support is on: File ▸ Import / Export now offer .pkt / .pka.':'Could not turn Packet Tracer file support on (storage unavailable).');}}>Accept and turn on</button></div></div>}
     </DialogShell>}
-    {projectsOpen&&<ProjectsDialog board={board} projectId={projectId} projectName={projectName} level={level}
-     onOpenBoard={(nb,nm,id)=>{setProjectId(id);setProjectName(nm);exportedBoard.current=nb;replace(nb,`Opened “${nm}” (${nb.devices.length} devices, ${nb.cables.length} links).`,'open');}}
-     onSaved={(entry,msg)=>{setProjectId(entry.id);setProjectName(entry.name);exportedBoard.current=board;note(msg);}}
+    {projectsOpen&&<ProjectsDialog board={board} projectId={projectId} projectName={projectName} projectNotes={projectNotes} level={level}
+     onOpenBoard={(nb,nm,id,notes)=>{setProjectId(id);setProjectName(nm);setProjectNotes(notes??'');exportedBoard.current=nb;replace(nb,`Opened “${nm}” (${nb.devices.length} devices, ${nb.cables.length} links).`,'open');}}
+     onSaved={(entry,msg)=>{setProjectId(entry.id);setProjectName(entry.name);setProjectNotes(entry.notes??'');exportedBoard.current=board;note(msg);}}
      onRenamed={(nm)=>{setProjectName(nm);}}
      onClose={()=>setProjectsOpen(false)}/>}
-    {feedbackOpen&&<FeedbackDialog board={board} context={{workspace:view==='dc'?'datacenter':view,level,selectedDevice:sel?.name,selectedModel:sel?.modelKey}} onClose={()=>setFeedbackOpen(false)}/>}
+    {feedbackOpen&&<FeedbackDialog board={board} context={{workspace:view==='dc'?'datacenter':view,level,selectedDevice:sel?.name,selectedModel:sel?.modelKey,recentActions:notes50.slice(0,5).map(n=>n.text)}} onClose={()=>setFeedbackOpen(false)}/>}
     {complexPdu&&<ComplexPduDialog board={board} init={complexPdu} onClose={()=>setComplexPdu(null)} onCreate={sp=>{setComplexPdu(null);fireSpec(sp,sp.edit);openDock('pdus');}}/>}
     {!chassisOpen&&!floorMode&&wsWrap('tray',<DeviceTray allowCats={trayAllowed(ob.tier)} scope={trayScope} labs={LAB_PRESETS.map(l=>({id:l.id,label:l.label,sub:l.sub,run:()=>loadLab(l.id)}))} open={trayOpen} onToggle={()=>setTrayOpen(o=>!o)} kinds={libraryGroups.flatMap(g=>g.kinds)} itemProps={trayItemProps} cableProps={trayCableProps} armedCable={pendingCable?.type} autoArmed={autoCable!==undefined} onAuto={()=>{if(autoCable!==undefined){setAutoCable(undefined);note('Automatic connection off.');}else{setPendingCable(null);setAutoCable(null);note('Automatic connection: click any port, then the far-end port. The compatible cable and optics are picked for you.');}}} view={view} onRack={quickRack} onOpenRack={()=>quickRack('orv3')} onAutoRack={autoRack} racks={board.racks.length}
      right={<><PduList onOpen={()=>openDock('pdus')} pdus={pdus} selected={selPdu} onSelect={id=>{setSelPdu(id);const r=pdus.find(x=>x.id===id);if(r){showEvents(r.events);setHighlight([...new Set(r.events.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))]);}}} onDelete={id=>setPdus(p=>p.filter(x=>x.id!==id))} onClear={()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}}/><ModeSwitch mode={simMode} setMode={switchSim}/></>}/>)}

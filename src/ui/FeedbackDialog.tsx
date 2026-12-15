@@ -1,11 +1,11 @@
-/* Built-in Feedback & Bug Reporter modal: structured report, auto-diagnostics, 1-click Copy/Download, and History. */
+/* Built-in Feedback & Bug Reporter modal: category, severity, auto-diagnostics + recent actions, Copy/Download, and Export All digest. */
 import {useRef,useState} from 'react';
 import type {Board} from '../board.ts';
 import {DialogShell} from './DialogShell.tsx';
 import {
- buildFeedbackContext,clearFeedback,deleteFeedback,downloadFeedbackFile,FEEDBACK_CATEGORIES,
- formatFeedbackMarkdown,METAHUB_REPO_URL,saveFeedback,useFeedbackLog,
- type FeedbackCategory,type FeedbackContext,type FeedbackEntry,
+ buildFeedbackContext,clearFeedback,deleteFeedback,downloadFeedbackDigest,downloadFeedbackFile,
+ FEEDBACK_CATEGORIES,FEEDBACK_SEVERITIES,formatFeedbackMarkdown,METAHUB_REPO_URL,saveFeedback,
+ useFeedbackLog,type FeedbackCategory,type FeedbackContext,type FeedbackEntry,type FeedbackSeverity,
 } from './feedback.ts';
 import {formatRelativeTime} from './projects.ts';
 import './projects-feedback.css';
@@ -18,6 +18,7 @@ export function FeedbackDialog({board,context,onClose}:{
  const history=useFeedbackLog();
  const [tab,setTab]=useState<'new'|'history'>('new');
  const [category,setCategory]=useState<FeedbackCategory>('bug');
+ const [severity,setSeverity]=useState<FeedbackSeverity>('annoying');
  const [title,setTitle]=useState('');
  const [details,setDetails]=useState('');
  const [steps,setSteps]=useState('');
@@ -40,7 +41,7 @@ export function FeedbackDialog({board,context,onClose}:{
   e.preventDefault();
   setError('');
   try{
-   const entry=saveFeedback({category,title,details,steps,expected,context:diag});
+   const entry=saveFeedback({category,severity,title,details,steps,expected,context:diag});
    setSubmitted(entry);
    setTitle('');setDetails('');setSteps('');setExpected('');
    setStatus('Feedback saved! Copy the report below or download it to share with the Network Atlas team.');
@@ -55,7 +56,6 @@ export function FeedbackDialog({board,context,onClose}:{
    await navigator.clipboard.writeText(md);
    setStatus('Copied structured report to clipboard — paste it in Slack or a Meta Task.');
   }catch{
-   /* When called from the History tab (or when preview isn't mounted yet), switch to the preview box first so it actually highlights */
    if(!previewRef.current){setSubmitted(entry);setTab('new');}
    requestAnimationFrame(()=>{previewRef.current?.focus();previewRef.current?.select();});
    setStatus('Clipboard access is restricted in this frame — press Ctrl/⌘+C on the highlighted report below.');
@@ -70,7 +70,11 @@ export function FeedbackDialog({board,context,onClose}:{
 
   {tab==='new'&&!submitted&&<form className="pf-section" onSubmit={handleSubmit}>
    <div className="fb-cats" role="group" aria-label="Feedback category">
-    {FEEDBACK_CATEGORIES.map(c=><button key={c.id} type="button" aria-pressed={category===c.id} onClick={()=>setCategory(c.id)}>{c.label}</button>)}
+    {FEEDBACK_CATEGORIES.map(c=><button key={c.id} type="button" aria-pressed={category===c.id} onClick={()=>{setCategory(c.id);if(c.id==='feature')setSeverity('polish');}}>{c.label}</button>)}
+   </div>
+   <div className="fb-sev" role="group" aria-label="Impact severity">
+    <span>Impact:</span>
+    {FEEDBACK_SEVERITIES.map(s=><button key={s.id} type="button" className={`sev-${s.id}`} aria-pressed={severity===s.id} onClick={()=>setSeverity(s.id)}>{s.label}</button>)}
    </div>
    <div className="pf-field">
     <label htmlFor="fb-title">Short summary</label>
@@ -89,7 +93,7 @@ export function FeedbackDialog({board,context,onClose}:{
     <input id="fb-expected" type="text" value={expected} onChange={e=>setExpected(e.target.value)} placeholder="What you expected Network Atlas to do"/>
    </div>
    <div className="fb-diag">
-    <strong>Auto-attached diagnostics (no personal data):</strong> workspace <code>{diag.workspace}</code> · level <code>{diag.level}</code> · {diag.devices} devices / {diag.cables} links{diag.selectedDevice?` · selected ${diag.selectedDevice}${diag.selectedModel?` (${diag.selectedModel})`:''}`:''} · {diag.storage} storage
+    <strong>Auto-attached diagnostics (no personal data):</strong> workspace <code>{diag.workspace}</code> · level <code>{diag.level}</code> · {diag.devices} devices / {diag.cables} links{diag.selectedDevice?` · selected ${diag.selectedDevice}${diag.selectedModel?` (${diag.selectedModel})`:''}`:''}{diag.recentActions?.length?` · ${diag.recentActions.length} recent events`:''} · {diag.storage} storage
    </div>
    {board&&board.devices.length>0&&<label className="fb-check"><input type="checkbox" checked={attachBoard} onChange={e=>setAttachBoard(e.target.checked)}/>Include current network layout when downloading bundle (helps reproduce topology bugs)</label>}
    <div className="pf-actions">
@@ -113,13 +117,16 @@ export function FeedbackDialog({board,context,onClose}:{
   {tab==='history'&&<section className="pf-section" aria-label="Saved feedback history">
    <div className="ss-proj-head">
     <h4>Saved feedback ({history.length})</h4>
-    {history.length>0&&<div className="pf-item-btns"><button type="button" onClick={()=>{clearFeedback();setStatus('Cleared feedback history.');}}>Clear all</button></div>}
+    {history.length>0&&<div className="pf-item-btns">
+     <button type="button" className="primary" onClick={()=>{downloadFeedbackDigest(history);setStatus(`Exported ${history.length} report(s) to Markdown digest.`);}}>Export all (.md)</button>
+     <button type="button" onClick={()=>{clearFeedback();setStatus('Cleared feedback history.');}}>Clear all</button>
+    </div>}
    </div>
    {history.length===0?<p className="ss-proj-empty">No feedback reports logged yet. Switch to <strong>Report a bug / Idea</strong> to log a glitch, CLI issue, or suggestion.</p>
    :<ul className="pf-list">
     {history.map(item=><li key={item.id} className="pf-item">
      <div className="pf-item-info">
-      <strong>[{FEEDBACK_CATEGORIES.find(c=>c.id===item.category)?.label??item.category}] {item.title}</strong>
+      <strong><span className={`fb-badge sev-${item.severity}`}>{FEEDBACK_SEVERITIES.find(s=>s.id===item.severity)?.label??item.severity}</span> [{FEEDBACK_CATEGORIES.find(c=>c.id===item.category)?.label??item.category}] {item.title}</strong>
       <small>{formatRelativeTime(item.createdAt)} · {item.context.workspace} · {item.context.devices} devices</small>
      </div>
      <div className="pf-item-btns">

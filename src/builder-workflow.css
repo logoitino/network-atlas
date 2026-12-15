@@ -822,7 +822,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .menu-list.sub:has(.has-sub){overflow:visible;max-height:none}
 .menu-list.sub:not(:has(.has-sub)){max-height:min(70vh,520px);overflow:auto}
 .menu-top>button[aria-expanded=true],.menu-top>button:hover{background:#fff!important;color:#14232b!important;border-color:#cfd9de!important}
-:is(.menu-bar,.context-menu,.lab-guide,.planner,.explain-panel,.traffic-panel,.sim-panel,.inspect-panel,.device-tray,.tool-rail,.cable-legend,.live-guide,.map-card,.cmd-palette,.pdu-list,.dock-inspector) button:hover:not([disabled]):not(.primary):not([aria-pressed=true]):not([aria-selected=true]){background:#e9f3f0;color:#14232b;border-color:#9fc9b7}
+:is(.menu-bar,.context-menu,.lab-guide,.planner,.explain-panel,.traffic-panel,.sim-panel,.inspect-panel,.device-tray,.tool-rail,.cable-legend,.live-guide,.map-card,.cmd-palette:not(.pf-dlg),.pdu-list,.dock-inspector) button:hover:not([disabled]):not(.primary):not([aria-pressed=true]):not([aria-selected=true]){background:#e9f3f0;color:#14232b;border-color:#9fc9b7}
 .pl-steps button:hover{background:#fff!important;color:#1d4fa8!important}
 .tool-rail button,.tool-rail button:hover,.tool-rail button:focus{color:#30454f}
 .tool-rail button[aria-pressed=true],.tool-rail button[aria-pressed=true]:hover{background:#e2f4ec!important;color:#0b6b4c!important}

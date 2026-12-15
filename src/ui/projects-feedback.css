@@ -5,15 +5,34 @@
 
 /* Top workspace bar right-aligned utility pills (Level · Projects · Feedback) */
 nav.workspaces .ws-util{margin-left:auto;display:inline-flex;align-items:center;gap:4px;flex:0 0 auto}
-nav.workspaces .ws-util button{min-height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(232,242,242,.26);background:rgba(255,255,255,.07);color:#e8f2f2;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap}
+nav.workspaces .ws-util button{min-height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(232,242,242,.26);background:rgba(255,255,255,.07);color:#e8f2f2;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
 nav.workspaces .ws-util button:hover:not([disabled]),nav.workspaces .ws-util button:focus-visible{background:rgba(255,255,255,.16);border-color:rgba(232,242,242,.55);color:#fff}
 nav.workspaces .ws-util .ws-fb-btn{border-color:rgba(125,211,184,.48);color:#c7f5e5}
+nav.workspaces .ws-util .ws-proj-label{max-width:16ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+nav.workspaces .ws-util .ws-dirty-dot{width:7px;height:7px;border-radius:999px;background:#f59e0b;box-shadow:0 0 0 2px rgba(245,158,11,.28);flex:0 0 auto}
 @media (max-width:780px){nav.workspaces .ws-util .ws-hide-sm{display:none}}
 @media (max-width:600px){
  nav.workspaces>.workspace-select{min-width:0;max-width:100%}
  nav.workspaces .ws-util{margin-left:4px;gap:3px}
  nav.workspaces .ws-util button{min-height:32px;padding:0 7px;font-size:11px}
+ nav.workspaces .ws-util .ws-proj-label{max-width:9ch}
 }
+
+/* StartScreen back button, quick-start templates, dropzone, and feedback footer */
+.start-screen .ss-topbar{width:100%;display:flex;justify-content:flex-end}
+.start-screen .ss-back-btn{min-height:28px;padding:0 12px;border-radius:999px;border:1px solid #cfd9de;background:#fff;color:#14232b;font-size:12px;font-weight:550;cursor:pointer}
+.start-screen .ss-back-btn:hover:not([disabled]){background:#eef6f9;border-color:#8cb6c4;color:#14232b}
+.start-screen .ss-templates{width:100%;display:grid;gap:6px;margin-top:4px;text-align:left}
+.start-screen .ss-tpl-label{font-size:12px;font-weight:600;color:#33454d}
+.start-screen .ss-tpl-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+@media (max-width:760px){.start-screen .ss-tpl-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.start-screen .ss-tpl-btn{display:grid;align-content:start;gap:2px;min-height:34px;padding:10px 12px;text-align:left;border-radius:10px;border:1px solid #d3dee3;background:rgba(255,255,255,.92);color:#14232b;cursor:pointer;transition:border-color 120ms ease,transform 150ms ease,box-shadow 150ms ease}
+.start-screen .ss-tpl-btn:hover:not([disabled]){border-color:#0b7a5a;background:#f4fbf8;color:#14232b;transform:translateY(-1px);box-shadow:0 6px 14px rgba(15,30,38,.08)}
+.start-screen .ss-tpl-btn strong{font-size:12px;color:#14232b}
+.start-screen .ss-tpl-btn small{font-size:11px;color:#5b6b73;line-height:1.35}
+.pf-dropzone.is-drag{border:2px dashed #0b7a5a!important;background:#eefbf5!important}
+.pf-drop-hint{margin:0;padding:8px 10px;border-radius:8px;background:#dcfce7;color:#065f46;font-size:12px;font-weight:600;text-align:center}
+.pf-note{font-size:11px;color:#3b525c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* StartScreen level badge, recent projects strip, and feedback footer */
 .start-screen .ss-door{position:relative}
@@ -74,16 +93,30 @@ nav.workspaces .ws-util .ws-fb-btn{border-color:rgba(125,211,184,.48);color:#c7f
 .pf-error{margin:0;font-size:12px;color:#b42318;font-weight:550}
 
 /* Feedback dialog specifics */
+.cmd-palette.pf-dlg :is(.fb-tabs,.fb-cats,.fb-sev) button{border-radius:999px!important}
 .cmd-palette.pf-dlg .fb-tabs{display:flex;gap:6px;border-bottom:1px solid #dce5e9;padding-bottom:8px}
-.cmd-palette.pf-dlg .fb-tabs button{min-height:28px;padding:0 12px;border-radius:999px;border:1px solid #cfd9de;background:#fff;color:#33454d;font-size:12px;font-weight:550;cursor:pointer}
+.cmd-palette.pf-dlg .fb-tabs button{min-height:28px;padding:0 12px;border-radius:999px!important;border:1px solid #cfd9de;background:#fff;color:#33454d;font-size:12px;font-weight:550;cursor:pointer}
 .cmd-palette.pf-dlg .fb-tabs button:hover:not([disabled]){background:#eef4f7;border-color:#9bb6c2;color:#14232b}
 .cmd-palette.pf-dlg .fb-tabs button[aria-selected=true]{background:#14232b;border-color:#14232b;color:#fff}
 .cmd-palette.pf-dlg .fb-tabs button[aria-selected=true]:hover:not([disabled]){background:#223844;border-color:#223844;color:#fff}
 .cmd-palette.pf-dlg .fb-cats{display:flex;gap:6px;flex-wrap:wrap}
-.cmd-palette.pf-dlg .fb-cats button{min-height:28px;padding:0 10px;border-radius:999px;border:1px solid #cfd9de;background:#fff;color:#33454d;font-size:12px;cursor:pointer}
+.cmd-palette.pf-dlg .fb-cats button{min-height:28px;padding:0 10px;border-radius:999px!important;border:1px solid #cfd9de;background:#fff;color:#33454d;font-size:12px;cursor:pointer}
 .cmd-palette.pf-dlg .fb-cats button:hover:not([disabled]){background:#eef4f7;border-color:#9bb6c2;color:#14232b}
 .cmd-palette.pf-dlg .fb-cats button[aria-pressed=true]{background:#ecfdf5;border-color:#0b7a5a;color:#0b7a5a;font-weight:650}
 .cmd-palette.pf-dlg .fb-cats button[aria-pressed=true]:hover:not([disabled]){background:#dcfce7;border-color:#0b7a5a;color:#0b7a5a}
+.cmd-palette.pf-dlg .fb-sev{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:#33454d}
+.cmd-palette.pf-dlg .fb-sev button{min-height:24px;padding:0 9px;border-radius:999px!important;border:1px solid #cfd9de;background:#fff;color:#33454d;font-size:11px;cursor:pointer}
+.cmd-palette.pf-dlg .fb-sev button:hover:not([disabled]){background:#eef4f7;border-color:#9bb6c2;color:#14232b}
+.cmd-palette.pf-dlg .fb-sev button.sev-blocker[aria-pressed=true]{background:#fef2f2;border-color:#dc2626;color:#b91c1c;font-weight:650}
+.cmd-palette.pf-dlg .fb-sev button.sev-blocker[aria-pressed=true]:hover:not([disabled]){background:#fee2e2;border-color:#dc2626;color:#991b1b}
+.cmd-palette.pf-dlg .fb-sev button.sev-annoying[aria-pressed=true]{background:#fffbeb;border-color:#d97706;color:#b45309;font-weight:650}
+.cmd-palette.pf-dlg .fb-sev button.sev-annoying[aria-pressed=true]:hover:not([disabled]){background:#fef3c7;border-color:#d97706;color:#92400e}
+.cmd-palette.pf-dlg .fb-sev button.sev-polish[aria-pressed=true]{background:#eff6ff;border-color:#2563eb;color:#1d4ed8;font-weight:650}
+.cmd-palette.pf-dlg .fb-sev button.sev-polish[aria-pressed=true]:hover:not([disabled]){background:#dbeafe;border-color:#2563eb;color:#1e40af}
+.cmd-palette.pf-dlg .fb-badge{display:inline-block;padding:1px 6px;margin-right:4px;border-radius:999px;font-size:11px;font-weight:650;vertical-align:baseline}
+.cmd-palette.pf-dlg .fb-badge.sev-blocker{background:#fef2f2;color:#b91c1c}
+.cmd-palette.pf-dlg .fb-badge.sev-annoying{background:#fffbeb;color:#b45309}
+.cmd-palette.pf-dlg .fb-badge.sev-polish{background:#eff6ff;color:#1d4ed8}
 .cmd-palette.pf-dlg .pf-field{display:grid;gap:4px;text-align:left}
 .cmd-palette.pf-dlg .pf-field label{font-size:12px;font-weight:600;color:#24363f}
 .cmd-palette.pf-dlg .pf-field textarea{resize:vertical;min-height:66px}
