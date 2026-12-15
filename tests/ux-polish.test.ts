@@ -58,4 +58,22 @@ test('vertical/grid Device Tray keeps category tabs and ProTip cleanly above dev
  assert.match(tip,/onPointerDown=\{onDown\}[\s\S]*onPointerMove=\{onMove\}/,'ProTip chip supports pointer drag to move out of the way');
  const wf=readFileSync(new URL('../src/builder-workflow.css',import.meta.url),'utf8');
  assert.match(wf,/\.scene\.full-canvas:has\(> \.dc-side-seg\) \.map-stage \.align-bar[\s\S]*top:54px/,'floating held-cable / selection bar drops cleanly below Data Center Front|Rear toggle');
+ const gp=readFileSync(new URL('../src/ui/guide-panel.css',import.meta.url),'utf8');
+ assert.match(gp,/\.lab-stage\.has-g2rail \.dock-stepper\{right:52px\}/,'minimized docked guide rail must shift .dock-stepper left so they never overlap');
+});
+
+test('host workstation/laptop in Live CLI runs Windows host shell (ipconfig /all, arp -a), never Cisco IOS',async()=>{
+ const {blank,make}=await import('../src/board.ts');
+ const {consoleStartCli,cliPrompt,runLiveCli}=await import('../src/manage.ts');
+ const {createNetRuntime}=await import('../src/net/engine.ts');
+ const pc={...make('workstation',0),id:'pc1',name:'PC1',modelKey:'dell-precision-5680'};
+ const b={...blank(),devices:[pc]};
+ const rt=createNetRuntime();
+ const s0=consoleStartCli(pc);
+ assert.match(cliPrompt(pc,s0),/^C:\\/,'PC1 prompt must be Windows C:\\..., never Cisco PC1#');
+ const r1=runLiveCli(b,'pc1',s0,'ipconfig /all',rt);
+ assert.match(r1.output,/Windows IP Configuration/i,'ipconfig /all must execute in host shell');
+ assert.doesNotMatch(r1.output,/Invalid input detected/i);
+ const r2=runLiveCli(r1.board,'pc1',r1.session,'arp -a',rt);
+ assert.doesNotMatch(r2.output,/Invalid input detected/i,'arp -a must execute in host shell');
 });

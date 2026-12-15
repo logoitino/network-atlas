@@ -75,6 +75,7 @@ export function cliPrompt(d:Device,s:CliSession):string{
  if(f==='fortios')return fosPrompt(d,s);
  if(f==='panos')return panosPrompt(d,s);
  if(f==='aruba')return arubaPrompt(d,s);
+ if(f==='host')return (s as CliSession&{hostPrompt?:string}).hostPrompt??hostPrompt(d);
  if(f==='ap'||f==='unifi'||f==='meraki'||f==='nvos'||f==='webui'||f==='none')return appliancePrompt(d,s);
  return iosPrompt(d,s);
 }
@@ -134,6 +135,16 @@ function runLiveCli0(b:Board,deviceId:string,session:CliSession,raw:string,rt?:N
   return {...r,session:{...session,remote:[...session.remote!.slice(0,-1),{...hop,name:hostLabel(nd),dev:nd,session:r.session}]}};
  }
  if(f==='opengear')return runOpengear(b,d,session,raw,rt,runLiveCli,consoleStartCli);
+ /* Hosts (Windows laptops/PCs, Linux servers) run the host shell even when opened in the Live CLI / Console tab — never fall through to Cisco IOS. */
+ if(f==='host'){
+  if(!rt)return {board:b,session,output:'(network engine not loaded)'};
+  const r=runHostSession(b,rt,deviceId,{pending:session.pending,remote:session.remote,app:(session as CliSession&{hostApp?:HostApp}).hostApp},raw);
+  const nextS:CliSession&{hostApp?:HostApp;hostPrompt?:string}={
+   ...session,pending:r.session.pending,remote:r.session.remote,hostApp:r.session.app,hostPrompt:r.prompt,
+   history:raw.trim()?[...(session.history??[]),raw.trim()].slice(-50):session.history,
+  };
+  return {board:r.board,session:nextS,output:r.output,...(r.events?{events:r.events}:{})};
+ }
  /* `?` context help on the regex-grammar consoles (AOS-CX, FortiOS, PAN-OS), from the vendor completion trees, in each vendor's layout */
  if((f==='aruba'||f==='fortios'||f==='panos')&&/\?$/.test(raw.trimEnd())&&!(session as {confirm?:string}).confirm){const line=raw.trimEnd().slice(0,-1);const r=complete(completeFlavorOf(d),session.mode,line,d);
   const words=[...new Set(r.candidates)].sort();const out=!words.length?(f==='fortios'?'command parse error before \''+(line.trim().split(/\s+/).pop()??'')+'\'':f==='panos'?'Invalid syntax.':'% Unrecognized command')

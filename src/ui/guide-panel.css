@@ -68,6 +68,10 @@
  .lab-stage.has-g2dock .scene.full-canvas > :not(.guide2):not(.map-stage):not(.ws-tray):not(.ws-rail):not(.ws-panel){margin-right:min(360px,46%)}
  .lab-stage.has-g2dock .scene.full-canvas .map-stage > :is(.teach-toast,.live-guide,.dc-side-seg,.level-complete-host){margin-right:min(360px,46%)}
  .lab-stage.has-g2dock .dock-stepper{display:none}
+ /* Minimized docked guide rail (.guide2.g2-collapsed, 40 px on right edge): shift the 01-04 workflow stepper and 3D ViewCube left so they never overlap */
+ .lab-stage.has-g2rail .dock-stepper{right:52px}
+ .lab-stage.has-g2rail .viewcube{right:52px!important}
+ .lab-stage.has-g2rail.has-stepper .viewcube{right:118px!important}
 }
 .g2-kicker{font:700 10px system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#0e7a5b}
 .g2-foot{display:flex;align-items:center;gap:8px}.g2-foot span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

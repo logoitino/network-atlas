@@ -2717,7 +2717,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
   const p=ws[id],floating=p.mode==='float'||Boolean(id==='inspector'&&p.maximized),ref=(n:HTMLDivElement|null)=>{panelEls.current[id]=n;},get=()=>panelEls.current[id];
   const vertical=floating||p.edge==='left'||p.edge==='right';
   const inner=id==='tray'?cloneElement(el as ReactElement<{layout?:string}>,{layout:vertical||p.size>140?'grid':'strip'}):el;
-  const title=id==='tray'?'Device tray':id==='inspector'?(focusCard?'Configure':'Build workflow'):'Tools';
+  const title=id==='tray'?'Device tray':id==='inspector'?(focusCard?(focusDevice?`Configure · ${focusDevice.name}`:'Configure'):'Build workflow'):'Tools';
   const collapse=id==='tray'?{collapsed:!trayOpen,toggle:()=>setTrayOpen(o=>!o)}:id==='inspector'?{collapsed:p.collapsed,toggle:()=>setWs(l=>({...l,inspector:{...l.inspector,collapsed:!l.inspector.collapsed}}))}:undefined;
   const grip=<PanelGrip api={wsApi} id={id} panel={get} title={title} compact={id==='rail'} collapse={collapse}>
    {id==='inspector'&&<button type="button" className="ws-btn" aria-pressed={Boolean(p.maximized)} aria-label={p.maximized?'Restore configure window':'Maximize configure window'} title={p.maximized?'Restore':'Maximize (fill the workspace)'} onClick={()=>setWs(l=>({...l,inspector:{...l.inspector,maximized:!l.inspector.maximized,collapsed:false}}))}>{p.maximized?'❐':'⤢'}</button>}
