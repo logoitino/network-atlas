@@ -2,7 +2,7 @@
    large boards, and on every forced layout read). The few "is X open anywhere in the stage" questions are answered here
    instead — a MutationObserver (batched to one frame) toggles plain classes, and the CSS keys off those classes. */
 const FLAGS:[string,string,'stage'|'main'|'body'][]=[
- ['has-stepper','.dock-stepper','stage'],
+ ['has-stepper','.dock-stepper:not(.hud-stepper)','stage'],
  ['has-career','.career-host','stage'],
  ['has-level-complete','.level-complete-host','stage'],
  ['has-teach-float','.teach-toast:not(.docked)','stage'],

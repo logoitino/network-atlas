@@ -3088,6 +3088,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
    <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void openFile(f);}}/>
    <header className="lab-hud-top workflow-hud v31-hud">
     <MenuBar menus={menus.filter(m=>menuShown(ob.tier,m.label))}/>
+    {!mountTools&&!chassisOpen&&!worldMode&&!floorMode&&!(view==='dc'&&dcFloor)&&<nav className="dock-stepper hud-stepper" aria-label="Workflow steps">{workflow.map(([k,l],i)=><button key={k} type="button" aria-current={tool===k?'step':undefined} title={`${l} — open Build workflow at step ${i+1}`} onClick={()=>setStep(k as Step)}><b>{String(i+1).padStart(2,'0')}</b><span>{l}</span></button>)}</nav>}
     {statusBar}
     {/* breadcrumb + selection live in the free right end of the workspace bar (one line, never squeezed by the menus) */}
     {(crumbs.length>1||selChip)&&<div className="hud-context">{crumbs.length>1&&<nav className="breadcrumb" aria-label="You are here"><ol>{crumbs.map((c,i)=><li key={i} className={c.cls}>{c.run&&i<crumbs.length-1?<button type="button" onClick={c.run} title={c.cls==='crumb-world'?'Glide back out to the 3D city':`Back to ${c.label}`}>{c.label}</button>:<span aria-current={i===crumbs.length-1?'location':undefined}>{c.label}</span>}</li>)}</ol></nav>}{selChip}</div>}
@@ -3677,7 +3678,6 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
      right={<><PduList onOpen={()=>openDock('pdus')} pdus={pdus} selected={selPdu} onSelect={id=>{setSelPdu(id);const r=pdus.find(x=>x.id===id);if(r){showEvents(r.events);setHighlight([...new Set(r.events.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))]);}}} onDelete={id=>setPdus(p=>p.filter(x=>x.id!==id))} onClear={()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}}/><ModeSwitch mode={simMode} setMode={switchSim}/></>}/>)}
    </section>
 
-   {!mountTools&&!chassisOpen&&!worldMode&&!floorMode&&!(view==='dc'&&dcFloor)&&<nav className="dock-stepper" aria-label="Workflow steps">{workflow.map(([k,l],i)=><button key={k} type="button" aria-current={tool===k?'step':undefined} title={`${l} — open the tools panel at this step`} onClick={()=>setStep(k as Step)}><b>{String(i+1).padStart(2,'0')}</b><span>{l}</span></button>)}</nav>}
    {mountTools&&wsWrap('inspector',<aside className="builder-dock" id="builder-workflow" aria-label="Build workflow">
     <div className="workflow-top">
      <span className="workflow-kicker">{focusCard?'INSPECTOR':'WORKFLOW'}</span><small>{saved?'Saved locally':'Not saved'}</small>

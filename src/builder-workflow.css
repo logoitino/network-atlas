@@ -1362,6 +1362,10 @@ svg.builder-diagram.is-panning{background:transparent!important}
 .dock-stepper{position:absolute;z-index:6;right:10px;top:84px;display:flex;flex-direction:column;gap:3px;padding:4px;background:rgba(255,255,255,.95);border:1px solid #cfd9de;border-radius:10px;box-shadow:0 6px 18px rgba(15,30,38,.12)}
 .dock-stepper button{display:flex;flex-direction:column;align-items:center;gap:0;width:52px;min-height:38px;padding:3px 2px;border:1px solid transparent;border-radius:7px;background:transparent;color:#14232b;font-size:10px;cursor:pointer}
 .dock-stepper button b{font:700 10px ui-monospace,monospace;color:#5b6d76}.dock-stepper button:hover{background:#eef5f2;border-color:#9fdcc6}
+/* Top HUD workflow pill strip: inline beside the menus so the canvas right edge stays completely free of floating toolboxes */
+.v31-hud .dock-stepper.hud-stepper{position:static;top:auto;right:auto;z-index:auto;flex:0 0 auto;flex-direction:row;align-items:center;gap:2px;padding:2px;background:#fff;border:1px solid #d3dde2;border-radius:8px;box-shadow:none}
+.v31-hud .dock-stepper.hud-stepper button{flex-direction:row;gap:4px;width:auto;min-height:var(--atlas-btn-sm,28px);padding:0 8px;border-radius:6px;white-space:nowrap}
+@media (max-width:1180px){.v31-hud .dock-stepper.hud-stepper button b{display:none}}
 @media (max-width:860px){.dock-stepper{display:none}}
 .lab-stage.workflow-stage{position:relative}.dock-stepper{top:48px}
 .dock-stepper{z-index:3}
