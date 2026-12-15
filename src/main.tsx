@@ -7,6 +7,9 @@ import {ExamCenter} from './ui/ExamCenter';
 import {requestOpen} from './ui/studio/bridge';
 import {StartScreen} from './ui/onboarding/StartScreen';
 import {onboarding,useOnboarding,workspaceShown,setTier} from './ui/onboarding/onboarding';
+import {requestOpenProject} from './ui/projects';
+import {ProjectsDialog} from './ui/ProjectsDialog';
+import {FeedbackDialog} from './ui/FeedbackDialog';
 import {createRoot} from 'react-dom/client';
 import {useEffect,useRef,useState} from 'react';
 import {Hardware} from './Hardware.tsx';
@@ -122,7 +125,7 @@ type LabPage=(typeof LABS)[number][0]|'guided';
 // v33 (B26): a first visit with no saved work opens the Career path (the beginner's front door); afterwards the app
 // reopens wherever the hash says, else the Network Builder
 const FIRST_KEY='network-atlas-visited';
-function LearnMenu({page,go}:{page:LabPage;go:(p:LabPage)=>void}){
+function LearnMenu({page,go,onOpenStart,onFeedback}:{page:LabPage;go:(p:LabPage)=>void;onOpenStart:()=>void;onFeedback:()=>void}){
  const [open,setOpen]=useState(false),ref=useRef<HTMLDivElement>(null);
  useEffect(()=>{if(!open)return;const off=(e:PointerEvent)=>{if(!ref.current?.contains(e.target as Node))setOpen(false);};const k=(e:KeyboardEvent)=>{if(e.key==='Escape')setOpen(false);};window.addEventListener('pointerdown',off);window.addEventListener('keydown',k);return()=>{window.removeEventListener('pointerdown',off);window.removeEventListener('keydown',k);};},[open]);
  const learning=page==='career'||page==='exercises'||page==='guided';
@@ -139,34 +142,58 @@ function LearnMenu({page,go}:{page:LabPage;go:(p:LabPage)=>void}){
    <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'academy'});go('network');}}>Troubleshooting Academy — fix real tickets</button>
    <button role="menuitem" onClick={()=>{setOpen(false);if(page==='studio'){window.dispatchEvent(new CustomEvent('atlas:handbook',{detail:''}));return;}requestLearnScreen({kind:'handbook'});go('network');}}>Field Handbook — tips from home to data center</button>
    <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'procedures'});go('network');}}>Procedures library</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);location.hash='start';}}>Start screen…</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);onOpenStart();}}>Choose level / Start screen…</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);onFeedback();}}>Report a bug / Feedback…</button>
   </div>}</div>;
 }
-function labPage():LabPage{const hash=location.hash.slice(1);if(hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='career'||hash==='network'||hash==='studio'||hash==='exams')return hash;
+function labPage():LabPage{let hash='';try{hash=location.hash.slice(1);}catch{/* sandboxed */}if(hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='career'||hash==='network'||hash==='studio'||hash==='exams')return hash;
  try{const first=!localStorage.getItem(FIRST_KEY)&&!localStorage.getItem('network-atlas-builder-v1');localStorage.setItem(FIRST_KEY,'1');if(first&&!hash)return 'career';}catch{/* private mode */}
  return 'network';}
-/* v40: the start screen greets a first visit (no saved work, no deep link), and #start opens it on demand */
-function wantsStart():boolean{try{if(location.hash==='#start')return true;if(location.hash||(navigator as {webdriver?:boolean}).webdriver)return false;return !localStorage.getItem(FIRST_KEY)&&!localStorage.getItem('network-atlas-builder-v1')&&!onboarding().experience;}catch{return false;}}
+/* Always open on the level-select Start screen when visiting without a deep link (including inside sandboxed iframes like Meta Artifacts); automated Playwright runs (navigator.webdriver) still jump straight to the hash/workspace. */
+function wantsStart():boolean{
+ let hash='';try{hash=location.hash;}catch{/* sandboxed */}
+ if(hash==='#start')return true;
+ if(hash)return false;
+ try{if((navigator as {webdriver?:boolean}).webdriver)return false;}catch{/* */}
+ return true;
+}
 function Workspace(){
  const [start,setStart]=useState(wantsStart);
  const [page,setPage]=useState<LabPage>(labPage);
+ const [shellProjectsOpen,setShellProjectsOpen]=useState(false);
+ const [shellFeedbackOpen,setShellFeedbackOpen]=useState(false);
  const pageRef=useRef<LabPage>(page);pageRef.current=page;
  const ob=useOnboarding();
- useEffect(()=>{const update=()=>{if(location.hash==='#start'){withViewTransition(()=>setStart(true),{kind:'screen'});return;}const next=labPage();if(!shouldRunHashTransition(pageRef.current,next))return;pageRef.current=next;withViewTransition(()=>setPage(next),{kind:'page'});};addEventListener('hashchange',update);return()=>removeEventListener('hashchange',update);},[]);
+ const onBuilder=page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams';
+ useEffect(()=>{const update=()=>{let h='';try{h=location.hash;}catch{return;}if(h==='#start'){withViewTransition(()=>setStart(true),{kind:'screen'});return;}const next=labPage();if(!shouldRunHashTransition(pageRef.current,next))return;pageRef.current=next;withViewTransition(()=>setPage(next),{kind:'page'});};const onStart=()=>withViewTransition(()=>setStart(true),{kind:'screen'});addEventListener('hashchange',update);window.addEventListener('atlas:open-start',onStart);return()=>{removeEventListener('hashchange',update);window.removeEventListener('atlas:open-start',onStart);};},[]);
  const [drawer,setDrawer]=useState(()=>innerWidth>=1100);
  function go(next:LabPage){if(shouldRunHashTransition(pageRef.current,next)){pageRef.current=next;withViewTransition(()=>setPage(next),{kind:'page'});}try{if(location.hash!=='#'+next)location.hash=next;}catch{/* sandboxed iframe */}}
+ function openStart(){withViewTransition(()=>setStart(true),{kind:'screen'});try{if(location.hash!=='#start')location.hash='start';}catch{/* sandboxed */}}
+ function openProjects(){if(onBuilder){requestOpenProject({kind:'dialog'});}else setShellProjectsOpen(true);}
+ function openFeedback(){if(onBuilder&&!start){window.dispatchEvent(new CustomEvent('atlas:open-feedback'));}else setShellFeedbackOpen(true);}
  return <>
-  {start&&<StartScreen onDone={()=>{try{localStorage.setItem(FIRST_KEY,'1');}catch{/* */}pageRef.current='network';withViewTransition(()=>{setStart(false);setPage('network');},{kind:'screen'});try{if(location.hash!=='#network')location.hash='network';}catch{/* sandboxed iframe */}}} />}
+  {start&&<StartScreen
+   onDone={()=>{try{localStorage.setItem(FIRST_KEY,'1');}catch{/* */}pageRef.current='network';withViewTransition(()=>{setStart(false);setPage('network');},{kind:'screen'});try{if(location.hash!=='#network')location.hash='network';}catch{/* sandboxed iframe */}}}
+   onOpenProject={(b,name,id)=>{try{localStorage.setItem(FIRST_KEY,'1');}catch{/* */}requestOpenProject({kind:'board',board:b,name,id});pageRef.current='network';withViewTransition(()=>{setStart(false);setPage('network');},{kind:'screen'});try{if(location.hash!=='#network')location.hash='network';}catch{/* sandboxed iframe */}}}
+   onFeedback={()=>setShellFeedbackOpen(true)}
+  />}
   <nav className="workspaces" aria-label="Lab workspaces">
    <span className="workspace-label">NETWORK ATLAS</span>
    {/* v34 IA: the top bar is about where you are (workspaces); what to study lives under Learn ▾ */}
-   <LearnMenu page={page} go={go}/>
+   <LearnMenu page={page} go={go} onOpenStart={openStart} onFeedback={openFeedback}/>
    {LABS.filter(([id])=>id!=='career'&&id!=='exercises'&&workspaceShown(ob.tier,id)).map(([id,name])=><button key={id} aria-pressed={page===id} onClick={()=>go(id)}>{name}</button>)}
    {/* v49: workspaces tucked away while you learn are one visible click away (not only in Learn ▾) */}
    {LABS.some(([id])=>id!=='career'&&id!=='exercises'&&!workspaceShown(ob.tier,id))&&<button type="button" className="ws-more" title="Some workspaces are tucked away while you learn — show them all" onClick={()=>setTier('all')}>Show everything</button>}
-   {/* v33 (B14): on phones the workspace tabs become one select (shown by CSS ≤600 px) */}
-   <select className="workspace-select" aria-label="Workspace" value={page==='guided'?'exercises':page} onChange={e=>go(e.target.value as LabPage)}>{LABS.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>
+   {/* v33 (B14): on phones the workspace tabs become one select (placed before .ws-util so compact phones never overflow) */}
+   <select className="workspace-select" aria-label="Workspace" value={page==='guided'?'exercises':page} onChange={e=>{if(e.target.value==='__start'){openStart();return;}go(e.target.value as LabPage);}}>{LABS.map(([id,name])=><option key={id} value={id}>{name}</option>)}<option value="__start">Choose level / Start screen…</option></select>
+   <span className="ws-util">
+    <button type="button" className="ws-hide-sm" title="Switch networking level or open the start screen" onClick={openStart}>Level</button>
+    <button type="button" title="Save work, export .atlas.json file, or open Recent Projects" onClick={openProjects}>Projects</button>
+    <button type="button" className="ws-fb-btn" title="Report a bug, CLI issue, 3D glitch, or feature idea" onClick={openFeedback}>Feedback</button>
+   </span>
   </nav>
+  {shellProjectsOpen&&<ProjectsDialog projectName="My Network" level={ob.experience} onOpenBoard={(b,name,id)=>{requestOpenProject({kind:'board',board:b,name,id});setShellProjectsOpen(false);go('network');}} onSaved={()=>{}} onClose={()=>setShellProjectsOpen(false)}/>}
+  {shellFeedbackOpen&&<FeedbackDialog context={{workspace:start?'start':page,level:ob.experience??ob.tier}} onClose={()=>setShellFeedbackOpen(false)}/>}
   {/* v31 (E-7): the guided lab starts above the fold; the exercise gallery is a collapsible left drawer beside it */}
   {page==='exercises'&&<div className="ex-page">
    <ExerciseCatalog onOpen={id=>{saveExerciseState({id,startedAt:Date.now(),fresh:true,open:true});go('network');}}/>
