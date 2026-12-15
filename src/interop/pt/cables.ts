@@ -3,7 +3,7 @@
 import type {CableType} from '../../cabling.ts';
 
 export type CableMap={/** Serial links: the PT FROM end is the DCE (eSerialDCE) or the TO end is (eSerialDTE). */dceFrom?:boolean;type?:CableType;/** Further candidates tried in order when the ports do not take `type` (fibre: OM4, OS2, MPO, DAC …). */alt?:CableType[];status:'exact'|'replaced'|'dropped';note?:string};
-const FIBRE_ALT:CableType[]=['os2-lc-lc','om3-lc-lc','os2-sc-apc','mpo12-om4','mpo12-os2','qsfp28-dac','sfp28-dac','qsfpdd-dac'];
+const FIBRE_ALT:CableType[]=['os2-lc-lc','om3-lc-lc','os2-sc-apc','mpo12-om4','mpo12-om4-apc','mpo12-os2','qsfp28-dac','sfp28-dac','qsfpdd-dac'];
 /** PT cable → our cable. Serial / phone / coax / octal / USB links have no simulated equivalent yet (placeholder: dropped). */
 export function mapPtCable(pt:string,atlas?:string):CableMap{
  if(atlas&&/^[a-z0-9-]+$/.test(atlas)){const base=mapPtCable(pt);if(base.status!=='dropped'||/console/.test(atlas))return {type:atlas as CableType,alt:[...(base.type?[base.type]:[]),...(base.alt??[])],status:'exact',...(base.dceFrom!==undefined?{dceFrom:base.dceFrom}:{})};}

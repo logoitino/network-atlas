@@ -10,7 +10,8 @@
      so its data interfaces stay as they were before 9040612: not limited. Secondary summary citing docs.paloaltonetworks.com 12.1 Device > Setup > Interfaces,
      11.1 Network Profiles > Interface Mgmt and KB 252003.
    - FTD (2026-12-14): `configure ssh-access-list` limits SSH to the Management interface only (secondary summary citing Cisco TechNote 222872);
-     data interfaces are not limited by it. `https-access-list` is stored and shown but not enforced: no HTTPS session is judged by it.
+     `configure network ipv4 manual` puts that address on the lab's management port (Mgmt0), where the engine answers and this list judges.
+     SSH to a data interface is enabled from FDM / FMC, which the lab does not model, so the engine refuses it with that reason (engine.ts). `https-access-list` is stored and shown but not enforced: no HTTPS session is judged by it.
    - UniFi: no per-device source-address SSH list (secondary summary citing Ubiquiti Help Center 204909374), so it is never restricted. */
 import type {Device} from '../board.ts';
 import type {Acl,NetConfig} from './types.ts';
@@ -30,7 +31,7 @@ const MGT_PORT='Mgmt0';
 const ipOnly=(x?:string)=>x?.split('/')[0];
 /** the management-interface addresses: the lab's management port (net.mgmt / the Mgmt0 slot, topology.ts mgmtCfg) and the address the OS's own
     management lines give it (PAN-OS `deviceconfig system ip-address`, FTD `configure network ipv4 manual`) */
-function mgmtIps(n:NetConfig):string[]{const x=n as NetConfig&{mgmt?:{ip?:string};panosMgmt?:Record<string,string>;ftdMgmt?:{ip?:string}};
+export function mgmtIps(n:NetConfig):string[]{const x=n as NetConfig&{mgmt?:{ip?:string};panosMgmt?:Record<string,string>;ftdMgmt?:{ip?:string}};
  return [x.mgmt?.ip,(n.ifaces?.[MGT_PORT] as {ip?:string}|undefined)?.ip,ipOnly(x.panosMgmt?.['ip-address']),x.ftdMgmt?.ip].filter((v):v is string=>!!v);}
 const cidrGate=(ips:string[])=>({type:'standard' as const,rules:ips.filter(c=>/^\d+\.\d+\.\d+\.\d+(\/\d+)?$/.test(c)).map((c,i)=>cidrToRule(c,10*(i+1)))});
 export function mgmtGate(d:Device,dst?:string):MgmtGate|undefined{const n=d.net;if(!n)return;const os=flavorOf(d);

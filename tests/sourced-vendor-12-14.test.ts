@@ -26,6 +26,10 @@ import {flavorOf} from '../src/cli/common.ts';
 import {CABLE_SPEC,cableConnectors} from '../src/cableSpec.ts';
 import {dev,board,link,cli,host,newRt} from './enterprise-kit.ts';
 import {commandsFor} from '../src/cli/intents.ts';
+import {acceptsCable} from '../src/liveGuide.ts';
+import {apcMpoFor} from '../src/optics.ts';
+import {mapPtCable} from '../src/interop/pt/cables.ts';
+import {readFileSync} from 'node:fs';
 
 function runSeq(b:Board,devId:string,cmds:string[]){
  const rt=createNetRuntime();
@@ -252,4 +256,64 @@ test('NO-GO 7: a PAN-OS config saved before permitted-ip was modelled (old signa
  assert.match(sh,/permitted-ip 10\.99\.0\.0\/24;/,'the typed line survives');assert.match(sh,/hostname PA-OLD;/);
  /* and a board with the list modelled keeps it through an unrelated later Apply */
  const later={...d,net:{...d.net!,routes:[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'10.10.10.254'}]}};assert.match(panosConfig(later),/permitted-ip 10\.99\.0\.0\/24;/);
+});
+
+/* ---- checker round 2 on 6068cf3 ---- */
+test('R2-1: a flat (UPC) MPO offered to an 800G OSFP cage names the real reason (APC vs UPC polish), never a speed-class mismatch',()=>{
+ const sw={...make('switch',0),id:'s',name:'SW',modelKey:'arista-7060x6-64pe',optics:{Fo1:'2xSR4-800'}} as never;const b:Board={...blank(),devices:[sw]};
+ for(const t of ['mpo12-om4','mpo12-om5','mpo24-om4'] as const){const r=acceptsCable(b,{device:'s',port:'Fo1'},t);
+  assert.equal(r.ok,false,t);assert.doesNotMatch(r.reason,/speed class|needs a QSFP/,r.reason);assert.match(r.reason,/angled \(APC, green\) MPO/,r.reason);assert.match(r.reason,/Use the MPO-12 APC OM4 multimode trunk/,r.reason);}
+ assert.equal(acceptsCable(b,{device:'s',port:'Fo1'},'mpo12-om4-apc').ok,true);
+ assert.ok(apcMpoFor('QSFP-DD800','mpo24-om4')?.includes('mpo16-om4'),'a DD800 cage knows the APC MPO-16 of its 800G SR8 / VR8');
+ assert.equal(apcMpoFor('QSFP28','mpo12-om4'),undefined,'no APC optic in a QSFP28 cage: no polish hint');
+ assert.equal(apcMpoFor('OSFP','os2-lc-lc'),undefined,'not a UPC multimode MPO: no polish hint');
+});
+
+test('R2-2: FTD — `configure network ipv4 manual` puts the Management interface on the lab management port, where the ssh-access-list judges SSH; SSH to a data interface gets its own accurate refusal',()=>{
+ const rt=newRt();let b=board([dev('firewall','fw','FPR','fpr-1140'),dev('workstation','pc','PC1','optiplex-7010t'),dev('workstation','adm','ADM','optiplex-7010t')]);
+ b=link(b,'fw','Cu1','pc','Ethernet');b=link(b,'fw','Mgmt0','adm','Ethernet');
+ let s=consoleStartCli(b.devices[0]);for(const l of ['configure network ipv4 manual 192.168.45.45 255.255.255.0 192.168.45.1','configure ssh-access-list 192.168.45.10/32']){const r=runLiveCli(b,'fw',s,l,rt);b=r.board;s=r.session;}
+ assert.deepEqual((b.devices[0].net as {mgmt?:unknown}).mgmt,{ip:'192.168.45.45',mask:'255.255.255.0',gateway:'192.168.45.1'});
+ b={...b,devices:b.devices.map(d=>d.id==='fw'?{...d,net:{...d.net!,ifaces:{...(d.net!.ifaces??{}),Cu1:{ip:'10.10.10.1',mask:'255.255.255.0'}}}}:d)};
+ b=host(b,'adm',['netsh interface ip set address "Ethernet" static 192.168.45.20 255.255.255.0 192.168.45.1'],rt).b;
+ const no=rt.request(b,'adm',{app:'ssh',target:'192.168.45.45'}).app;assert.equal(no.ok,false);assert.match(no.summary,/ssh-access-list of the Management interface/,no.summary);
+ assert.match(no.summary,/configure ssh-access-list 192\.168\.45\.10\/32,192\.168\.45\.20\/32/);
+ b=host(b,'adm',['netsh interface ip set address "Ethernet" static 192.168.45.10 255.255.255.0 192.168.45.1'],rt).b;
+ const yes=rt.request(b,'adm',{app:'ssh',target:'192.168.45.45'}).app;assert.doesNotMatch(yes.summary,/access-list|domain-name|RSA|timed out/,yes.summary);assert.match(yes.summary,/Password/,'reached the login');
+ b=host(b,'pc',['netsh interface ip set address "Ethernet" static 10.10.10.77 255.255.255.0 10.10.10.1'],rt).b;
+ const data=rt.request(b,'pc',{app:'ssh',target:'10.10.10.1'}).app;assert.equal(data.ok,false);
+ assert.doesNotMatch(data.summary,/domain-name|RSA key/,data.summary);assert.match(data.summary,/data interface of FPR: SSH there is enabled from Firepower Device Manager or FMC/,data.summary);assert.match(data.summary,/Management interface \(192\.168\.45\.45\)/);
+ /* DHCP on the Management interface takes the address off the lab port */
+ const r=runLiveCli(b,'fw',s,'configure network ipv4 dhcp',rt);assert.equal((r.board.devices[0].net as {mgmt?:{ip?:string}}).mgmt?.ip,undefined);
+});
+
+test('R2-3: a signature saved by the released build with an empty "permittedIps":[] is read as absent — no merge, no decompiled rules or policies gained',()=>{
+ const pa={...make('firewall',0),id:'pa',name:'PA-R',modelKey:'pa-1410'};
+ const d=runSeq({...blank(),devices:[pa]},'pa',['configure','set deviceconfig system hostname PA-R','set network interface ethernet ethernet1/1 layer3 ip 10.10.10.1/24','set network interface ethernet ethernet1/2 layer3 ip 10.20.20.1/24',
+  'set zone in network layer3 ethernet1/1','set zone dmz network layer3 ethernet1/2','commit','exit']).board.devices[0];
+ const rel=(sig:string)=>{const f=JSON.parse(sig) as Record<string,unknown>;f.permittedIps=[];return JSON.stringify(f);};
+ const n=d.net as {panosSig:string};assert.ok(n.panosSig&&!/permittedIps/.test(n.panosSig));
+ const released={...d,net:{...d.net!,panosSig:rel(n.panosSig)} as never};assert.equal(panosConfig(released),panosConfig(d),'PAN-OS: the released signature reads like the current one');
+ const fg={...make('firewall',0),id:'fg',name:'FGT-R',modelKey:'fortigate-100f'};
+ const f=runSeq({...blank(),devices:[fg]},'fg',['config system interface','edit "port1"','set ip 10.10.10.1 255.255.255.0','set allowaccess ping','next','edit "port2"','set ip 10.20.20.1 255.255.255.0','next','end']).board.devices[0];
+ const fn=f.net as {fosSig?:string;fos?:unknown;fosPolEver?:boolean};assert.ok(fn.fos&&fn.fosSig&&!fn.fosPolEver,'a typed FortiOS tree with no policy');
+ const fRel={...f,net:{...f.net!,fosSig:rel(fn.fosSig!)} as never};const show=(x:typeof f)=>runSeq({...blank(),devices:[x]},'fg',['show firewall policy']).outs[0];
+ assert.equal(show(fRel),show(f),'FortiOS: no decompiled policy appears');
+});
+
+test('R2-6: PAN-OS `delete … server lease` (the bare form, as `set` accepts it) removes the stored option-form lease',()=>{
+ const pa={...make('firewall',0),id:'pa',name:'PA-D',modelKey:'pa-1410'};
+ const {board:b1,outs}=runSeq({...blank(),devices:[pa]},'pa',['configure','set network interface ethernet ethernet1/1 layer3 ip 10.10.10.1/24','set network dhcp interface ethernet1/1 server ip-pool 10.10.10.50-10.10.10.100',
+  'set network dhcp interface ethernet1/1 server lease timeout 60','commit','delete network dhcp interface ethernet1/1 server lease','commit','exit']);
+ assert.doesNotMatch(outs[5],/Invalid syntax/,outs[5]);const d=b1.devices[0];
+ assert.ok(!((d.net as {panos?:string[]}).panos??[]).some(l=>/ lease /.test(l)),'the lease line is gone');assert.equal(d.net?.dhcpPools?.[0]?.leaseMin,undefined);
+ const r=runSeq({...blank(),devices:[pa]},'pa',['configure','set network interface ethernet ethernet1/1 layer3 ip 10.10.10.1/24','set network dhcp interface ethernet1/1 server ip-pool 10.10.10.50-10.10.10.100',
+  'set network dhcp interface ethernet1/1 server option lease unlimited','delete network dhcp interface ethernet1/1 server lease unlimited']);assert.doesNotMatch(r.outs[4],/Invalid syntax/,r.outs[4]);
+});
+
+test('R2-4/5: the APC trunk is in the Packet Tracer fibre fallbacks and the live-guide colours; its OM3 / OM5 reach is labelled as the optic rating',()=>{
+ assert.ok((mapPtCable('eFiber').alt??[]).includes('mpo12-om4-apc'));
+ assert.match(readFileSync(new URL('../src/LiveGuideUI.tsx',import.meta.url),'utf8'),/'mpo12-om4-apc':'#/);
+ for(const k of ['2xSR4-800','2xVR4-800','VR4-400'] as const)assert.match(QSFP_OPTICS[k].source,/OM4 only/,k);
+ assert.ok(CABLE_SPEC['mpo12-om4-apc'].notes.some(x=>/OM4 only/.test(x)));
 });

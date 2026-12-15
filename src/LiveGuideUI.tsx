@@ -8,7 +8,7 @@ import {portProfile} from './switching';
 import {type GuideView,deviceChecklist,TRAY,type GuideAction,type GuideCommands,type Suggestion} from './liveGuide';
 
 export function CableGlyph({type}:{type:CableType}){
- const col=({'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a','mpo12-om4':'#7c3aa8','mpo12-os2':'#c9a000','qsfp28-aoc':'#e07a1f'} as Record<string,string>)[type]??'#3d434a';
+ const col=({'cat6-ethernet':'#2f6fd6','cat6a-ethernet':'#5b4fd0','om4-lc-lc':'#12a5b8','os2-lc-lc':'#d9a400','sfp28-dac':'#3d434a','mpo12-om4':'#7c3aa8','mpo12-om4-apc':'#7c3aa8','mpo12-os2':'#c9a000','qsfp28-aoc':'#e07a1f'} as Record<string,string>)[type]??'#3d434a';
  const lc=/lc-lc|mpo|aoc/.test(type),dac=/dac/.test(type);
  return <svg viewBox="0 0 44 18" className="cable-glyph" aria-hidden="true">
   <path d="M8 9 C 16 2, 28 16, 36 9" fill="none" stroke={col} strokeWidth={dac?3.6:2.6} strokeLinecap="round"/>

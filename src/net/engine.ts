@@ -80,7 +80,7 @@ export type VpnSa={name:string;peer:string;state:'up'|'down'|'connecting';reason
 export type WgPeerState={iface:string;publicKey:string;endpoint?:string;latestHandshakeS?:number;reason?:string;rx:number;tx:number};
 import {computeMcast,runMcast,isMcast,pimOn,type McastState} from './mcast.ts';
 import {computeNac,applyNac,authOf,hasAuthPorts,type AuthSession} from './nac.ts';
-import {mgmtGate,mgmtRefusal,vlanTeach,PROTECT_MGMT_ACL} from './mgmtAccess.ts';
+import {mgmtGate,mgmtRefusal,mgmtIps,vlanTeach,PROTECT_MGMT_ACL} from './mgmtAccess.ts';
 export type NetRuntimeX=NetRuntime&{syslog(device:string):string[];
  /** IPsec security associations of a device (show crypto ipsec sa / diagnose vpn tunnel list / show vpn ipsec-sa) */vpnSas(board:Board,device:string):VpnSa[];
  /** WireGuard peers (wg show) */wgPeers(board:Board,device:string):WgPeerState[];
@@ -992,6 +992,9 @@ export function createNetRuntime():NetRuntimeX{
   const sv=syn.dev,me=syn.pkt.src,rsp=syn.pkt.sport??sport,sAddr=syn.pkt.dst||dst,sPort=syn.pkt.dport??dport,back=(flags:string,lab?:string,l7?:{layer:string;fields:[string,string][]},len=0,mss?:number)=>tx(sv,sAddr,me,sPort,rsp,flags,lab,l7,len,mss);
   const pubWeb=isInternetNode(c,sv)&&(req.app==='http'||req.app==='https')&&sameNet(dst,PUB_NET,PUB_MASK);
   if((req.app==='ssh'||req.app==='telnet')&&fosNoAdmin(sv,sAddr))return done({ok:false,summary:'% Connection timed out; remote host not responding'}); /* no answer, no trusted-host advice: the outside port offers no admin login to anyone */
+  /* FTD: the CLI's ssh-access-list covers only the Management interface; SSH on a data interface is turned on from FDM (System Settings › Management
+     Access › Data Interfaces) or FMC, which the lab does not model, so a session to a data address is refused with that reason (not an IOS key message) */
+  if((req.app==='ssh'||req.app==='telnet')&&cliFlavor(sv)==='ftd'&&sv.net&&!mgmtIps(sv.net).includes(sAddr)){back('RST, ACK');return done({ok:false,summary:`% Connection refused by remote host (${sAddr} is a data interface of ${sv.name}: SSH there is enabled from Firepower Device Manager or FMC, which this lab does not model. The FTD CLI's ssh-access-list covers only the Management interface${mgmtIps(sv.net)[0]?` (${mgmtIps(sv.net)[0]})`:'; give it an address with configure network ipv4 manual'}).)`});}
   if(!listening(sv,req.app)&&!pubWeb){back('RST, ACK');return done({ok:false,summary:`% Connection refused by remote host (${dst} port ${dport}/tcp closed — TCP RST)`});}
   {const g=req.app==='ssh'||req.app==='telnet'?mgmtGate(sv,sAddr):undefined; /* sAddr: the box's own address the SYN reached (PAN-OS / FTD lists cover only their management interface) */if(g&&!evalAcl(g.acl,{src:me,dst,proto:'tcp',dport}).permit){if(!g.drop)back('RST, ACK');
    return done({ok:false,summary:mgmtRefusal(sv,g,req.app as 'ssh'|'telnet',me)});}} /* who may log in, per OS (src/net/mgmtAccess.ts): teach how to open it, not only that it is shut (Ian, 2026-12-12) */
@@ -1005,7 +1008,7 @@ export function createNetRuntime():NetRuntimeX{
   if(req.app==='ssh'||req.app==='telnet'){
    const ios=!isHostDev(sv),vty=sv.net?.vty??(sv.net?.lines?.vty?{transport:(sv.net.lines.vty.transport??'ssh telnet').split(/\s+/).filter(x=>x==='ssh'||x==='telnet') as ('ssh'|'telnet')[],login:sv.net.lines.vty.login===false?'none' as const:'line' as const}:undefined);
    if(ios&&vty&&!vty.transport.includes(req.app)){back('RST, ACK');return done({ok:false,summary:`% Connection refused by remote host (transport input does not include ${req.app})`});}
-   if(req.app==='ssh'){if(ios&&(!sv.net?.domain||(sv.net?.rsaKeyBits??0)<768)&&svc(sv)?.ssh?.version!==1){back('RST, ACK');return done({ok:false,summary:`% Connection refused: SSH v2 needs ip domain-name and an RSA key of at least 768 bits on ${sv.name}`});}
+   if(req.app==='ssh'){if(ios&&cliFlavor(sv)!=='ftd'&&(!sv.net?.domain||(sv.net?.rsaKeyBits??0)<768)&&svc(sv)?.ssh?.version!==1){ /* an FTD makes its own host key: no `ip domain-name` / RSA step */back('RST, ACK');return done({ok:false,summary:`% Connection refused: SSH v2 needs ip domain-name and an RSA key of at least 768 bits on ${sv.name}`});}
     back('PSH, ACK','SSH-2.0-Cisco-1.25',{layer:'SSH',fields:[['Protocol','SSH-2.0'],['Software',ios?'Cisco-1.25':'OpenSSH_9.6']]},20);tx(d,mine,dst,sport,dport,'PSH, ACK','SSH-2.0-AtlasSSH',{layer:'SSH',fields:[['Protocol','SSH-2.0']]},20);
     back('PSH, ACK','SSH key exchange (curve25519-sha256, aes128-ctr)',{layer:'SSH',fields:[['KEX','curve25519-sha256'],['Cipher','aes128-ctr'],['Host key',`ssh-rsa ${sv.net?.rsaKeyBits??2048} bits`]]},600);}
    else{back('PSH, ACK','Telnet IAC negotiation + Username:',{layer:'Telnet',fields:[['Options','WILL ECHO, WILL SUPPRESS-GO-AHEAD'],['Data','User Access Verification']]},40);out.push('Warning: Telnet sends the username and password in clear text.');}
