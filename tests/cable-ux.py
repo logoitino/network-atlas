@@ -129,6 +129,67 @@ with sync_playwright() as p:
     page.keyboard.press('Control+z')
     page.wait_for_timeout(250)
     assert len(lab.board()['cables']) == c_before, 'Undo must restore cable in Logical Diagram'
+
+    # 7. Return to 2D Builder -> select cable in tray -> visible cable follows pointer -> tight magnetic snap on port -> pull-out off port & pull existing plugged cable out of port
+    lab.view('2d')
+    page.wait_for_selector('svg.builder-diagram [data-port]', timeout=8000)
+    page.wait_for_timeout(250)
+    box = page.locator('svg.builder-diagram').bounding_box()
+    assert box, 'Expected visible 2D builder SVG'
+    cat6 = page.locator('.device-tray .dtray-cable').filter(has_text='Cat6').first
+    cat6.click()
+    page.wait_for_timeout(150)
+    # Move onto open canvas -> free-hanging cable + connector head must be visible right away
+    page.mouse.move(box['x'] + box['width'] * 0.5, box['y'] + box['height'] * 0.22)
+    page.wait_for_timeout(150)
+    expect(page.locator('.dnd-carry-free.cable-ghost')).to_be_visible()
+    expect(page.locator('.carry-layer .dnd-mag-ring')).to_have_count(0)
+    # Move directly over a free fitting RJ45 port on the switch -> tight magnetic snap engages
+    free_port = page.locator('svg.builder-diagram [data-port]').evaluate_all('''els => {
+        for (const el of els) {
+            if (el.classList.contains('port-match')) {
+                const r = el.querySelector('.port-ring')?.getBoundingClientRect() || el.getBoundingClientRect();
+                if (r.width > 0 && r.height > 0) return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+            }
+        }
+        return null;
+    }''')
+    assert free_port, 'Expected a compatible free port highlighted for Cat6'
+    page.mouse.move(free_port['x'], free_port['y'])
+    page.wait_for_timeout(150)
+    expect(page.locator('.carry-layer .dnd-mag-ring')).to_have_count(1)
+    expect(page.locator('.dnd-carry-free.is-snapped')).to_be_visible()
+    # Pull cursor away past tight release hysteresis -> cleanly detaches (pulls out)
+    page.mouse.move(free_port['x'], free_port['y'] - 48)
+    page.wait_for_timeout(150)
+    expect(page.locator('.carry-layer .dnd-mag-ring')).to_have_count(0)
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(150)
+
+    # Pull an already-plugged cable straight out of its port by dragging off its occupied port onto empty canvas -> unplugs (Ctrl+Z restores)
+    busy_port = page.locator('svg.builder-diagram [data-port]').evaluate_all('''els => {
+        for (const el of els) {
+            if (el.classList.contains('port-busy')) {
+                const r = el.querySelector('.port-ring')?.getBoundingClientRect() || el.getBoundingClientRect();
+                if (r.width > 0 && r.height > 0) return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+            }
+        }
+        return null;
+    }''')
+    assert busy_port, 'Expected an occupied port (.port-busy) to test pull-out-of-port'
+    c_now = len(lab.board()['cables'])
+    page.mouse.move(busy_port['x'], busy_port['y'])
+    page.mouse.down()
+    page.mouse.move(box['x'] + box['width'] * 0.85, box['y'] + box['height'] * 0.85, steps=8)
+    page.wait_for_timeout(150)
+    expect(page.locator('.carry-layer .wire-rubber')).to_have_count(1)
+    page.mouse.up()
+    page.wait_for_timeout(250)
+    assert len(lab.board()['cables']) == c_now - 1, 'Pulling a plugged cable out onto empty canvas must unplug it'
+    page.keyboard.press('Control+z')
+    page.wait_for_timeout(250)
+    assert len(lab.board()['cables']) == c_now, 'Ctrl+Z must restore pulled-out cable'
+
     assert not lab.errors, lab.errors
     ctx.close()
     browser.close()

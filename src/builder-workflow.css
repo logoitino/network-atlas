@@ -1215,12 +1215,15 @@ svg.builder-diagram.is-panning{background:transparent!important}
 /* QA29f #3: only the host's close bar floats; the career path's own heading flows normally and leaves room for × */
 .career-host .career .career-head{position:static;top:auto;right:auto;padding:12px 52px 10px 16px;border-bottom:1px solid #e3eaed}
 /* QA29f #6: carried cable = small connector head up-right of the pointer, cable hanging from it; the target stays visible */
-.dnd-carry-free{position:absolute;z-index:8;pointer-events:none;width:0;height:0;will-change:transform}
-.dnd-carry-free .dnd-carry-headonly{position:absolute;left:14px;top:-58px;filter:drop-shadow(0 5px 6px rgba(15,23,42,.35))}
-.dnd-carry-free .dnd-carry-tail{position:absolute;left:-58px;top:-26px;overflow:visible}
-.dnd-carry-free .dnd-carry-tail path{fill:none;stroke-linecap:round;opacity:.9}
-.dnd-carry-free .dnd-carry-chip{position:absolute;left:40px;top:-30px;white-space:nowrap;padding:2px 7px;border-radius:999px;background:rgba(15,23,42,.82);color:#fff;font-size:10.5px;font-weight:600}
-.dnd-carry-head{transform:translate(10px,calc(-100% - 8px))}
+.dnd-carry-free{position:absolute;z-index:8;pointer-events:none;width:1px;height:1px;will-change:transform}
+.dnd-carry-free .dnd-carry-headonly{position:absolute;left:-10px;top:-22px;filter:drop-shadow(0 4px 6px rgba(15,23,42,.38));transition:transform 90ms ease-out}
+.dnd-carry-free.is-snapped .dnd-carry-headonly{transform:scale(1.06);filter:drop-shadow(0 0 8px rgba(16,185,129,.7))}
+.dnd-carry-free .dnd-carry-tail{position:absolute;left:-82px;top:-8px;overflow:visible}
+.dnd-carry-free .dnd-carry-tail path{fill:none;stroke-linecap:round;opacity:.95;filter:drop-shadow(0 1px 2px rgba(15,23,42,.3))}
+.dnd-carry-free .dnd-carry-chip,.dnd-carry-head .dnd-snap-chip{position:absolute;left:16px;top:-18px;white-space:nowrap;padding:2px 8px;border-radius:999px;background:rgba(15,23,42,.86);color:#fff;font-size:11px;font-weight:600;box-shadow:0 4px 10px rgba(15,23,42,.22)}
+.dnd-carry-free.is-snapped .dnd-carry-chip,.dnd-carry-head.is-snapped .dnd-snap-chip{background:#047857;color:#ecfdf5;box-shadow:0 4px 12px rgba(4,120,87,.35)}
+.dnd-carry-head{transform:translate(-50%,-86%);transition:transform 80ms ease-out}
+.dnd-carry-head.is-snapped{transform:translate(-50%,-68%);filter:drop-shadow(0 0 7px rgba(16,185,129,.65))}
 /* QA29f #21: dock the 2D swap bench bottom-right (Live guide's spot, hidden while a swap runs) so it never covers the legend */
 .map-stage>.dnd-swap{left:auto;right:12px;bottom:12px}
 /* QA29f #13/#14: optics tray lists the board's real transceivers with part numbers, in a scrollable strip; no text selection while dragging */
@@ -1240,11 +1243,9 @@ svg.builder-diagram.is-panning{background:transparent!important}
 .palette-ghost.dnd-device-ghost.is-zerou>span{background:rgba(15,23,42,.82);color:#fff;border-radius:999px;padding:2px 8px}
 .palette-ghost.dnd-device-ghost.is-zerou .dnd-ghost-panel .panel-preview{background:transparent}
 .tray-strip{flex:1 1 0;min-width:0}
-.dnd-carry-free .dnd-carry-headonly{left:20px;top:-74px}.dnd-carry-free .dnd-carry-tail{left:-52px;top:-42px}.dnd-carry-free .dnd-carry-chip{left:46px;top:-46px}
 .device-tray:has(.tray-arrow){grid-template-columns:auto auto minmax(0,1fr) auto auto}
 .tray-arrow{margin:8px 0}
 @media (max-width:860px){.tray-arrow{display:none}.device-tray:has(.tray-arrow){grid-template-columns:1fr}}
-.dnd-carry-free{width:1px;height:1px}
 
 /* ===== v30: cable trace, guide/legend reflow ===== */
 .builder-diagram .cable-route.trace-run{stroke-width:4.5px!important;filter:drop-shadow(0 0 4px rgba(250,204,21,.9));stroke-dasharray:10 6;animation:trace-march 1.2s linear infinite}
@@ -1453,7 +1454,9 @@ svg.builder-diagram:not(.drag-layer){will-change:transform}
 /* v33 (B4): names never fade — a crowded name keeps a white halo so it reads over neighbouring cords */
 .builder-diagram .dev-name.is-crowded{paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round}
 .builder-diagram .cable-label-leader{fill:none;stroke:#7d8b93;stroke-width:1;stroke-dasharray:2 2;vector-effect:non-scaling-stroke}
-.map-stage>svg.carry-layer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3;overflow:visible;will-change:contents}
+.map-stage>svg.carry-layer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:6;overflow:visible;will-change:contents}
+.map-stage>svg.carry-layer .wire-rubber{fill:none!important;stroke:#2563eb;stroke-width:3.4px;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:none;vector-effect:non-scaling-stroke;opacity:.96;filter:drop-shadow(0 1px 2px rgba(15,23,42,.38))}
+.map-stage>svg.carry-layer .dnd-mag-ring{fill:rgba(16,185,129,.26);stroke:#10b981;stroke-width:2px;vector-effect:non-scaling-stroke}
 .builder-diagram .direct-link.is-pressed .cable-route{stroke-width:5;stroke-opacity:1}
 
 /* ===== v33 polish (section B) ===== */
