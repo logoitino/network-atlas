@@ -1,6 +1,14 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-16 (08:58 MST) by Metamate on cloud Linux node (authoritative MetaHub `seiuliian/network-atlas`)._
+_Last updated: 2026-12-16 (11:18 MST) by Metamate on cloud Linux node (authoritative MetaHub `seiuliian/network-atlas`)._
+
+**2026-12-16 11:18 (Metamate, cloud Linux → MetaHub + Live Artifact `2224816004774405`):**
+- **Exam Center Pause/Resume Persistence, Browser/In-App Back Navigation, Unseen-First Randomization & 310-Question Multi-Vendor Banks (`src/learn/examState.ts`, `src/learn/examBankExpanded.ts`, `src/learn/examBankArista.ts`, `src/learn/examCenter.ts`, `src/ui/ExamCenter.tsx`, `src/ui/ExamQuickCard.tsx`, `src/main.tsx`, `src/ui/exam-center.css`, `src/ui/projects-feedback.css`, `tests/exam-center.test.ts`, `tests/exam-center.py`):**
+  - **Persistent active exam (`examState.ts`):** Dual-layer in-memory singleton + `localStorage` store keeps every active exam (answers, flags, scratchpad, randomized question/choice order, and paused timer) alive across `← Exam Home (Pause)`, workspace switches, Start Screen visits, and browser Back (`#exams/run` ↔ `#exams`) until the user explicitly clicks **Finish & Score** or confirms 2-click **Cancel Exam**.
+  - **Better Navigation & Back (`main.tsx`):** Added in-app **`← Back`** history stack synced with `hashchange` + top-bar **`Resume Exam`** pill whenever a paused exam is active on another workspace.
+  - **True Randomized Rotation (`examCenter.ts`, `ExamQuickCard.tsx`):** Added Web Crypto `randomExamSeed()`, 2-pass unseen-first domain-balanced shuffling (`buildExamSession` & `buildFilteredExamSession`), and A/B/C/D choice-order shuffling (`buildChoiceOrders` / `applyChoiceOrder`) in both Exam Center and inline `ExamQuickCard`.
+  - **Expanded 310-Question Multi-Vendor Pool:** CCNA 200-301 (**120** Qs, +40), CCNP ENCOR 350-401 (**60** Qs, +36), CCNP ENARSI 300-410 (**50** Qs, +30), **NEW Arista ACE-A** (**40** Qs — EOS/Sysdb, MLAG, VARP, Routing, VXLAN, CloudVision/TerminAttr/LANZ), and **NEW Arista ACE-P** (**40** Qs — Clos eBGP RFC 7938, BGP EVPN-VXLAN Types 1–5 & Symmetric IRB, DCI, AI/RoCEv2 ECN+PFC/VoQ, AVD/ANTA).
+- **Proof:** Independent `atlas-checker` round-2 **GO**, `tsc --noEmit` + `npm run build` + `scripts/offline.py` green, **37/37** unit tests + `py_compile` PASS, pushed to MetaHub `internal/main`, published live to `https://artifacts.internalmeta.com/a/2224816004774405`, and logged in Tracker Sheet `1PPuSrH0FOAQbCt8HVch6pUqYWL-dfeMKvEIKCLm9Vik`.
 
 **2026-12-16 08:58 (Metamate, cloud Linux → MetaHub + Live Artifact `2224816004774405`):**
 - **Added draggable vertical & horizontal scrollbars across all 2D screens + thin desktop panel scrollbars (`src/ui/canvasScroll.ts`, `src/ui/CanvasScrollbars.tsx`, `src/ui/canvas-scrollbars.css`, `src/Builder.tsx`, `src/diagram/DiagramView.tsx`, `src/dc/DcFloor.tsx`, `src/builder-workflow.css`, `tests/_consistency.py`, `tests/ux-polish.test.ts`):**

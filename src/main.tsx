@@ -10,6 +10,7 @@ import {onboarding,useOnboarding,workspaceShown,setTier} from './ui/onboarding/o
 import {requestOpenProject,useActiveProject} from './ui/projects';
 import {ProjectsDialog} from './ui/ProjectsDialog';
 import {FeedbackDialog} from './ui/FeedbackDialog';
+import {useActiveExam} from './learn/examState';
 import {createRoot} from 'react-dom/client';
 import {useEffect,useRef,useState} from 'react';
 import {Hardware} from './Hardware.tsx';
@@ -135,7 +136,7 @@ function LearnMenu({page,go,onOpenStart,onFeedback}:{page:LabPage;go:(p:LabPage)
    <button role="menuitem" onClick={()=>{setOpen(false);go('exercises');}}>Guided exercises</button>
    <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'coach',tab:'ask'});go('network');}}>Ask Network Atlas — BGP, Home build &amp; Q&amp;A</button>
    <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'coach',tab:'ccna'});go('network');}}>CCNA 200-301 Study Plan (Labs + Pop Quizzes)</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);go('exams');}}>Certification Exam Center (CCNA &amp; CCNP)</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);go('exams');}}>Certification Exam Center (CCNA, CCNP &amp; Arista)</button>
    <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'path'});go('network');}}>Learning path (Day one → Expert)</button>
    <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'drills'});go('network');}}>Skill drills — unlimited repetition</button>
    <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'protolab'});go('network');}}>Protocol Lab — which protocol and why?</button>
@@ -146,7 +147,7 @@ function LearnMenu({page,go,onOpenStart,onFeedback}:{page:LabPage;go:(p:LabPage)
    <button role="menuitem" onClick={()=>{setOpen(false);onFeedback();}}>Report a bug / Feedback…</button>
   </div>}</div>;
 }
-function labPage():LabPage{let hash='';try{hash=location.hash.slice(1);}catch{/* sandboxed */}if(hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='career'||hash==='network'||hash==='studio'||hash==='exams')return hash;
+function labPage():LabPage{let hash='';try{hash=location.hash.slice(1);}catch{/* sandboxed */}if(hash==='exams/run')return 'exams';if(hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='career'||hash==='network'||hash==='studio'||hash==='exams')return hash;
  try{const first=!localStorage.getItem(FIRST_KEY)&&!localStorage.getItem('network-atlas-builder-v1');localStorage.setItem(FIRST_KEY,'1');if(first&&!hash)return 'career';}catch{/* private mode */}
  return 'network';}
 /* Always open on the level-select Start screen when visiting without a deep link (including inside sandboxed iframes like Meta Artifacts); automated Playwright runs (navigator.webdriver) still jump straight to the hash/workspace. */
@@ -157,21 +158,50 @@ function wantsStart():boolean{
  try{if((navigator as {webdriver?:boolean}).webdriver)return false;}catch{/* */}
  return true;
 }
+type NavEntry='start'|LabPage;
 function Workspace(){
  const [start,setStart]=useState(wantsStart);
  const [visitedOnce,setVisitedOnce]=useState(()=>!wantsStart());
  const [page,setPage]=useState<LabPage>(labPage);
+ const [navStack,setNavStack]=useState<NavEntry[]>([]);
  const [shellProjectsOpen,setShellProjectsOpen]=useState(false);
  const [shellFeedbackOpen,setShellFeedbackOpen]=useState(false);
  const pageRef=useRef<LabPage>(page);pageRef.current=page;
+ const startRef=useRef<boolean>(start);startRef.current=start;
+ const navStackRef=useRef<NavEntry[]>(navStack);navStackRef.current=navStack;
  const ob=useOnboarding();
  const activeProj=useActiveProject();
+ const activeExam=useActiveExam();
  const onBuilder=page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams';
- useEffect(()=>{const update=()=>{let h='';try{h=location.hash;}catch{return;}if(h==='#start'){withViewTransition(()=>setStart(true),{kind:'screen'});return;}const next=labPage();if(!shouldRunHashTransition(pageRef.current,next))return;pageRef.current=next;withViewTransition(()=>setPage(next),{kind:'page'});};const onStart=()=>withViewTransition(()=>setStart(true),{kind:'screen'});addEventListener('hashchange',update);window.addEventListener('atlas:open-start',onStart);return()=>{removeEventListener('hashchange',update);window.removeEventListener('atlas:open-start',onStart);};},[]);
+ const pushHistory=(from:NavEntry,to:NavEntry)=>{if(from!==to)setNavStack(st=>[...st.slice(-19),from]);};
+ useEffect(()=>{const update=()=>{let h='';try{h=location.hash;}catch{return;}if(h==='#start'){if(!startRef.current){startRef.current=true;withViewTransition(()=>setStart(true),{kind:'screen'});}return;}if(startRef.current){startRef.current=false;withViewTransition(()=>setStart(false),{kind:'screen'});}const next=labPage();if(!shouldRunHashTransition(pageRef.current,next))return;pageRef.current=next;withViewTransition(()=>setPage(next),{kind:'page'});};const onStart=()=>openStart();addEventListener('hashchange',update);window.addEventListener('atlas:open-start',onStart);return()=>{removeEventListener('hashchange',update);window.removeEventListener('atlas:open-start',onStart);};},[]); // eslint-disable-line react-hooks/exhaustive-deps
  const [drawer,setDrawer]=useState(()=>innerWidth>=1100);
- function go(next:LabPage){if(shouldRunHashTransition(pageRef.current,next)){pageRef.current=next;withViewTransition(()=>setPage(next),{kind:'page'});}try{if(location.hash!=='#'+next)location.hash=next;}catch{/* sandboxed iframe */}}
- function openStart(){withViewTransition(()=>setStart(true),{kind:'screen'});try{if(location.hash!=='#start')location.hash='start';}catch{/* sandboxed */}}
- function closeStartTo(target:LabPage='network'){setVisitedOnce(true);try{localStorage.setItem(FIRST_KEY,'1');}catch{/* */}pageRef.current=target;withViewTransition(()=>{setStart(false);setPage(target);},{kind:'screen'});try{if(location.hash!=='#'+target)location.hash=target;}catch{/* sandboxed iframe */}}
+ function go(next:LabPage,record=true,hashOverride?:string){
+  const cur:NavEntry=startRef.current?'start':pageRef.current;
+  if(record)pushHistory(cur,next);
+  if(startRef.current){startRef.current=false;setVisitedOnce(true);setStart(false);}
+  if(shouldRunHashTransition(pageRef.current,next)){pageRef.current=next;withViewTransition(()=>setPage(next),{kind:'page'});}
+  const wantHash=hashOverride??next;
+  try{if(location.hash!=='#'+wantHash)location.hash=wantHash;}catch{/* sandboxed iframe */}
+ }
+ function goBack(){
+  const st=navStackRef.current;
+  if(!st.length)return;
+  const prev=st[st.length-1];
+  setNavStack(cur=>cur.slice(0,-1));
+  if(prev==='start'){
+   startRef.current=true;
+   withViewTransition(()=>setStart(true),{kind:'screen'});
+   try{if(location.hash!=='#start')location.hash='start';}catch{/* sandboxed */}
+  }else{
+   startRef.current=false;
+   pageRef.current=prev;
+   withViewTransition(()=>{setStart(false);setPage(prev);},{kind:'page'});
+   try{if(location.hash!=='#'+prev)location.hash=prev;}catch{/* sandboxed */}
+  }
+ }
+ function openStart(){pushHistory(startRef.current?'start':pageRef.current,'start');startRef.current=true;withViewTransition(()=>setStart(true),{kind:'screen'});try{if(location.hash!=='#start')location.hash='start';}catch{/* sandboxed */}}
+ function closeStartTo(target:LabPage='network'){setVisitedOnce(true);try{localStorage.setItem(FIRST_KEY,'1');}catch{/* */}startRef.current=false;pageRef.current=target;withViewTransition(()=>{setStart(false);setPage(target);},{kind:'screen'});try{if(location.hash!=='#'+target)location.hash=target;}catch{/* sandboxed iframe */}}
  function openProjects(){if(onBuilder){requestOpenProject({kind:'dialog'});}else setShellProjectsOpen(true);}
  function openFeedback(){if(onBuilder&&!start){window.dispatchEvent(new CustomEvent('atlas:open-feedback'));}else setShellFeedbackOpen(true);}
  function handleQuickStart(tpl:QuickTemplate){
@@ -188,6 +218,7 @@ function Workspace(){
   />}
   <nav className="workspaces" aria-label="Lab workspaces">
    <span className="workspace-label">NETWORK ATLAS</span>
+   {navStack.length>0&&<button type="button" className="ws-back-btn" title="Go back to previous workspace (keeps active exam & board state)" onClick={goBack}>← Back</button>}
    {/* v34 IA: the top bar is about where you are (workspaces); what to study lives under Learn ▾ */}
    <LearnMenu page={page} go={go} onOpenStart={openStart} onFeedback={openFeedback}/>
    {LABS.filter(([id])=>id!=='career'&&id!=='exercises'&&workspaceShown(ob.tier,id)).map(([id,name])=><button key={id} aria-pressed={page===id} onClick={()=>go(id)}>{name}</button>)}
@@ -196,6 +227,7 @@ function Workspace(){
    {/* v33 (B14): on phones the workspace tabs become one select (placed before .ws-util so compact phones never overflow) */}
    <select className="workspace-select" aria-label="Workspace" value={page==='guided'?'exercises':page} onChange={e=>{if(e.target.value==='__start'){openStart();return;}go(e.target.value as LabPage);}}>{LABS.map(([id,name])=><option key={id} value={id}>{name}</option>)}<option value="__start">Choose level / Start screen…</option></select>
    <span className="ws-util">
+    {activeExam&&(page!=='exams'||start)&&<button type="button" className="ws-exam-pill" title="Return to your paused exam right where you left off" onClick={()=>go('exams',true,'exams/run')}>Resume Exam</button>}
     <button type="button" className="ws-hide-sm" title="Switch networking level or open the start screen" onClick={openStart}>Level</button>
     <button type="button" className="ws-proj-btn" title={`Project: ${activeProj.name}${activeProj.dirty?' (unsaved changes)':''} — click to save, export .atlas.json, or open Recent Projects`} onClick={openProjects}>
      {activeProj.dirty&&<i className="ws-dirty-dot" aria-hidden="true"/>}

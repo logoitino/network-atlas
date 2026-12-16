@@ -3,6 +3,7 @@
    with toggleable 3-step Tips & Tricks dissection and 1-click deep-link into Exam Center (#exams). */
 import {useEffect,useMemo,useState} from 'react';
 import type {Board,Device} from '../board';
+import {applyChoiceOrder,buildChoiceOrders,randomExamSeed} from '../learn/examCenter';
 import {requestExamFocus,suggestExamItemsForDevice} from '../learn/examContext';
 import './exam-center.css';
 
@@ -15,7 +16,12 @@ export function ExamQuickCard({
  device:Device;
  onOpenExamCenter:()=>void;
 }){
- const {matches,items}=useMemo(()=>suggestExamItemsForDevice(board,device,{max:8,singleOnly:true}),[board,device]);
+ const [seed]=useState(()=>randomExamSeed());
+ const {matches,items}=useMemo(()=>{
+  const res=suggestExamItemsForDevice(board,device,{max:8,singleOnly:true});
+  const orders=buildChoiceOrders(res.items,seed);
+  return {matches:res.matches,items:res.items.map(it=>applyChoiceOrder(it,orders[it.id]))};
+ },[board,device,seed]);
  const [idx,setIdx]=useState(0);
  const [picked,setPicked]=useState<number|undefined>(undefined);
  const [revealed,setRevealed]=useState(false);

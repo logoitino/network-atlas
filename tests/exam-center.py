@@ -22,7 +22,7 @@ with sync_playwright() as p:
     page.get_by_role('navigation', name='Lab workspaces').get_by_role('button', name='Exam Center', exact=True).click()
     ec = page.get_by_role('main', name='Certification Exam Center')
     expect(ec).to_be_visible(timeout=8000)
-    assert ec.locator('.exam-track-card').count() == 3
+    assert ec.locator('.exam-track-card').count() == 5
 
     # 2. Switch to CCNP ENCOR 350-401, filter CLI Exhibits / All, and start Guided Practice
     ec.locator('.exam-track-card', has_text='CCNP Enterprise ENCOR').click()
@@ -50,12 +50,12 @@ with sync_playwright() as p:
     q_card.get_by_role('button', name='I don’t know — show me the answer', exact=True).click()
     expect(q_card.locator('.exam-feedback')).to_be_visible()
     ec.get_by_role('button', name='Finish & Score', exact=True).click()
-    rep = ec.get_by_label('Cisco-style Score Report', exact=True)
+    rep = ec.get_by_label('Certification Score Report', exact=True)
     expect(rep).to_be_visible()
     assert '/ 1000' in rep.inner_text()
 
     # 4. Back to Lobby -> CCNA 200-301 -> Drag & Drop Match session
-    ec.get_by_role('button', name='Exam Lobby', exact=True).click()
+    ec.get_by_role('button', name='← Exam Home', exact=True).click()
     ec.locator('.exam-track-card', has_text='CCNA 200-301').click()
     ec.get_by_role('group', name='Question format filter').locator('button', has_text='Drag & Drop').click()
     ec.locator('.exam-start-btn').click()

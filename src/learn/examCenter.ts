@@ -1,12 +1,16 @@
 /* Dedicated Certification Exam Simulator engine & original question bank for:
-   - CCNA 200-301 v1.1 (80 items: 60 core + 20 Cisco-format Choose-Two, CLI Exhibit & Drag-and-Drop Match)
-   - CCNP Enterprise ENCOR 350-401 (24 items across all 6 blueprint domains)
-   - CCNP Enterprise ENARSI 300-410 (20 troubleshooting-focused items across all 4 blueprint domains)
+   - CCNA 200-301 v1.1 (120 items across all 6 official blueprint domains)
+   - CCNP Enterprise ENCOR 350-401 (60 items across all 6 blueprint domains)
+   - CCNP Enterprise ENARSI 300-410 (50 troubleshooting-focused items across all 4 blueprint domains)
+   - Arista ACE-A (40 EOS Foundations, MLAG, VARP, Routing, VXLAN & CloudVision items across 5 domains)
+   - Arista ACE-P (40 DC Leaf-Spine, BGP EVPN-VXLAN, DCI, AI/RDMA QoS & AVD/Automation items across 5 domains)
    Every item includes a 3-step "Tips & Tricks" fast-dissection guide (lookFirst, eliminate, speedRule).
-   100% original simulator practice — not real copyrighted Cisco exam dumps or official Cisco certification. */
+   100% original simulator practice — not real copyrighted Cisco or Arista exam dumps. */
 import {CCNA_QUESTIONS,type CcnaLabItem,type CcnaQuestion} from './ccna.ts';
+import {CCNA_EXPANDED_ITEMS,CCNP_ENCOR_EXPANDED_ITEMS,CCNP_ENARSI_EXPANDED_ITEMS} from './examBankExpanded.ts';
+import {ARISTA_ACE_A_ITEMS,ARISTA_ACE_P_ITEMS} from './examBankArista.ts';
 
-export type ExamTrackId='ccna-200-301'|'ccnp-encor-350-401'|'ccnp-enarsi-300-410';
+export type ExamTrackId='ccna-200-301'|'ccnp-encor-350-401'|'ccnp-enarsi-300-410'|'arista-ace-a'|'arista-ace-p';
 export type ExamItemFormat='single'|'multi'|'match';
 
 export interface ExamDissection{
@@ -120,13 +124,37 @@ export const EXAM_TRACKS:ExamTrack[]=[
    {id:'infsvc',number:4,title:'Infrastructure Services',weightPct:25},
   ],
  },
+ {
+  id:'arista-ace-a',code:'ACE-A',level:'Associate',title:'Arista Network Engineering (ACE-A)',
+  subtitle:'Arista EOS Architecture, MLAG & VARP, EOS Routing (OSPF/BGP/VRF), VXLAN Foundations & CloudVision Telemetry',
+  minutesFull:120,passScaled:800,
+  domains:[
+   {id:'eos-arch',number:1,title:'EOS Architecture & Operations',weightPct:20},
+   {id:'l2-mlag',number:2,title:'Layer 2 Switching & MLAG',weightPct:25},
+   {id:'l3-eos',number:3,title:'Layer 3 Routing on EOS',weightPct:25},
+   {id:'vxlan-dc',number:4,title:'VXLAN & Data Center Foundations',weightPct:15},
+   {id:'cvp-auto',number:5,title:'CloudVision, Telemetry & Automation',weightPct:15},
+  ],
+ },
+ {
+  id:'arista-ace-p',code:'ACE-P',level:'Professional',title:'Arista DC EVPN-VXLAN & Automation (ACE-P)',
+  subtitle:'Clos eBGP Underlay (RFC 7938), BGP EVPN-VXLAN & Symmetric IRB, DCI, AI/RDMA QoS (ECN/PFC) & AVD/ANTA Automation',
+  minutesFull:120,passScaled:800,
+  domains:[
+   {id:'underlay',number:1,title:'Clos Leaf-Spine Underlay',weightPct:20},
+   {id:'evpn',number:2,title:'BGP EVPN-VXLAN Overlay',weightPct:30},
+   {id:'dci',number:3,title:'DCI & Multi-Domain',weightPct:15},
+   {id:'qos-vis',number:4,title:'Visibility, Telemetry & AI/RDMA QoS',weightPct:15},
+   {id:'auto-avd',number:5,title:'EOS Automation, AVD & Ops',weightPct:20},
+  ],
+ },
 ];
 
 export const EXAM_STRATEGY_CARDS:{title:string;points:string[]}[]=[
- {title:'1 · Read the LAST sentence first',points:['Cisco prompts often stack 4 lines of background before the real ask. Read the final question sentence first so you know what to hunt for in the exhibit.','Spot qualifiers like MOST, FIRST, BEST, LEAST, or "Choose two" before touching an answer.']},
- {title:'2 · Respect Cisco’s No-Backtrack Rule',points:['Real Cisco exams do NOT let you go back to a previous question once you click Next.','Budget ~70–85 seconds per MCQ and ~5–7 minutes per lab/simlet; eliminate 2 wrong answers immediately instead of stalling 5 minutes on one item.']},
- {title:'3 · Dissect CLI Exhibits in 10 seconds',points:['show ip route → Longest Prefix Match FIRST, then [AD/Metric] inside brackets.','show spanning-tree → Compare Root ID vs Bridge ID first; if equal, THIS switch is Root!','show ip ospf neighbor → Check State (FULL vs 2WAY/EXSTART) and Area/Timers.','show access-lists → Evaluate top-down FIRST match and remember invisible deny any at the bottom.']},
- {title:'4 · Memorize-Cold Speed Anchors',points:['Cisco IOS AD: C=0, S=1, eBGP=20, EIGRP=90, OSPF=110, IS-IS=115, RIP=120, iBGP=200.','BGP Best Path: W-L-L-A-O-M-e-I (Weight, Local-Pref, Local-Orig, AS-Path, Origin, MED, eBGP>iBGP, IGP cost).','Syslog 0–7: Every Awesome Cisco Engineer Will Need Icecream Daily.','OSPF LSAs: 1=Router, 2=Net, 3=Summary, 4=ASBR-Sum, 5=External, 7=NSSA.']},
+ {title:'1 · Read the LAST sentence first',points:['Cert exam prompts often stack 4 lines of background before the real ask. Read the final question sentence first so you know what to hunt for in the exhibit.','Spot qualifiers like MOST, FIRST, BEST, LEAST, or "Choose two" before touching an answer.']},
+ {title:'2 · Respect Timed Pacing & No-Backtrack',points:['Real Cisco exams do NOT let you go back to a previous question once you click Next — Arista exams allow review within the timer.','Budget ~70–85 seconds per MCQ; eliminate 2 wrong answers immediately instead of stalling 5 minutes on one item.']},
+ {title:'3 · Dissect CLI Exhibits in 10 seconds',points:['show ip route → Longest Prefix Match FIRST, then [AD/Metric] inside brackets.','show spanning-tree → Compare Root ID vs Bridge ID first; if equal, THIS switch is Root!','show mlag / show bgp evpn → Verify domain-id, peer-link, Loopback1 VTEP IP, and multi-agent routing.','show access-lists → Evaluate top-down FIRST match and remember invisible deny any at the bottom.']},
+ {title:'4 · Memorize-Cold Speed Anchors (Cisco & Arista)',points:['Cisco IOS AD: C=0, S=1, eBGP=20, EIGRP=90, OSPF=110, IS-IS=115, iBGP=200 · Arista EOS AD: eBGP=200 & iBGP=200 by default!','BGP Best Path: W-L-L-A-O-M-e-I (Weight, Local-Pref, Local-Orig, AS-Path, Origin, MED, eBGP>iBGP, IGP cost).','EVPN Route Types: T1=EAD, T2=MAC/IP, T3=IMET (BUM flood), T4=ES/DF, T5=IP Prefix.','Arista Stack: Sysdb + MLAG + VARP + TerminAttr + eAPI + AVD + ANTA.']},
 ];
 
 const TOPIC_TIPS:Record<string,ExamDissection>={
@@ -739,9 +767,20 @@ P 10.50.0.0/24, 1 successors, FD is 30720
 export const ALL_EXAM_ITEMS:ExamItem[]=[
  ...CCNA_QUESTIONS.map(wrapCcna),
  ...CCNA_EXTRA_ITEMS,
+ ...CCNA_EXPANDED_ITEMS,
  ...CCNP_ENCOR_ITEMS,
+ ...CCNP_ENCOR_EXPANDED_ITEMS,
  ...CCNP_ENARSI_ITEMS,
+ ...CCNP_ENARSI_EXPANDED_ITEMS,
+ ...ARISTA_ACE_A_ITEMS,
+ ...ARISTA_ACE_P_ITEMS,
 ];
+
+const ITEM_BY_ID=new Map<string,ExamItem>(ALL_EXAM_ITEMS.map(x=>[x.id,x]));
+
+export function examItemById(id:string):ExamItem|undefined{
+ return ITEM_BY_ID.get(id);
+}
 
 export function examTrackById(id:ExamTrackId):ExamTrack{
  return EXAM_TRACKS.find(t=>t.id===id)??EXAM_TRACKS[0];
@@ -751,28 +790,122 @@ export function examItemsForTrack(trackId:ExamTrackId):ExamItem[]{
  return ALL_EXAM_ITEMS.filter(x=>x.track===trackId);
 }
 
-/** Build a domain-balanced exam session for a track (single, choose-two, CLI exhibits & drag-drop matching mixed cleanly). */
-export function buildExamSession(trackId:ExamTrackId,count:number,seed=1):ExamItem[]{
- let s=(seed>>>0)||1;
- const rand=()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};
- const shuffle=<T,>(arr:readonly T[]):T[]=>{const a=[...arr];for(let i=a.length-1;i>0;i--){const j=Math.floor(rand()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;};
+/** Generate a fresh non-repeating 32-bit entropy seed using Web Crypto when available. */
+export function randomExamSeed():number{
+ try{
+  if(typeof crypto!=='undefined'&&crypto.getRandomValues){
+   const buf=new Uint32Array(1);
+   crypto.getRandomValues(buf);
+   return (buf[0]>>>0)||1;
+  }
+ }catch{/* fallback */}
+ return ((Date.now()^Math.floor(Math.random()*0xffffffff))>>>0)||1;
+}
+
+function makeRng(seed?:number):()=>number{
+ let s=((seed===undefined?randomExamSeed():seed)>>>0)||1;
+ return ()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};
+}
+
+function fisherYates<T>(arr:readonly T[],rand:()=>number):T[]{
+ const a=[...arr];
+ for(let i=a.length-1;i>0;i--){
+  const j=Math.floor(rand()*(i+1));
+  [a[i],a[j]]=[a[j],a[i]];
+ }
+ return a;
+}
+
+/** Apply an explicit choice-index permutation (displayedIdx -> originalIdx) to a single/multi item and remap answer indices cleanly. */
+export function applyChoiceOrder(item:ExamItem,order?:readonly number[]):ExamItem{
+ if(!order||!item.choices||order.length!==item.choices.length)return item;
+ const choices=order.map(origIdx=>item.choices![origIdx]);
+ if(item.format==='single'&&typeof item.answer==='number'){
+  const answer=order.indexOf(item.answer);
+  return answer>=0?{...item,choices,answer}:item;
+ }
+ if(item.format==='multi'&&Array.isArray(item.answers)){
+  const answers=item.answers.map(a=>order.indexOf(a)).filter(i=>i>=0).sort((a,b)=>a-b);
+  return answers.length===item.answers.length?{...item,choices,answers}:item;
+ }
+ return item;
+}
+
+/** Create per-item randomized A/B/C/D choice permutations so learners never memorize fixed answer letters. */
+export function buildChoiceOrders(items:readonly ExamItem[],seed?:number):Record<string,number[]>{
+ const rand=makeRng(seed);
+ const orders:Record<string,number[]>={};
+ for(const it of items){
+  if((it.format==='single'||it.format==='multi')&&it.choices&&it.choices.length>1){
+   const base=it.choices.map((_,i)=>i);
+   orders[it.id]=fisherYates(base,rand);
+  }
+ }
+ return orders;
+}
+
+export interface BuildSessionOptions{
+ seed?:number;
+ /** Question IDs recently seen by this learner — deprioritized so fresh questions rotate in first. */
+ seenIds?:readonly string[];
+ /** Also randomize A/B/C/D choice ordering (default false for pure bank inspection; true in live ExamCenter). */
+ shuffleChoices?:boolean;
+}
+
+/** Build a domain-balanced, randomized exam session for a track.
+    Unseen questions are prioritized first in every domain before cycling back through seen items. */
+export function buildExamSession(
+ trackId:ExamTrackId,
+ count:number,
+ seedOrOpts?:number|BuildSessionOptions,
+):ExamItem[]{
+ const opts:BuildSessionOptions=typeof seedOrOpts==='number'?{seed:seedOrOpts}:(seedOrOpts??{});
+ const rand=makeRng(opts.seed);
+ const seen=new Set(opts.seenIds??[]);
  const track=examTrackById(trackId);
  const all=examItemsForTrack(trackId);
  const n=Math.max(1,Math.min(all.length,Math.floor(count)));
  const picked:ExamItem[]=[],used=new Set<string>();
- const pools=track.domains.map(d=>shuffle(all.filter(x=>x.domain===d.id)));
- let round=0;
- while(picked.length<n){
-  let added=false;
-  for(const pool of pools){
-   if(picked.length>=n)break;
-   const item=pool[round];
-   if(item&&!used.has(item.id)){picked.push(item);used.add(item.id);added=true;}
+ // Pass 1: round-robin across domains drawing strictly UNSEEN questions first;
+ // Pass 2: only once unseen questions are exhausted, round-robin through previously seen items.
+ const domains=fisherYates(track.domains,rand);
+ const freshPools=domains.map(d=>fisherYates(all.filter(x=>x.domain===d.id&&!seen.has(x.id)),rand));
+ const oldPools=domains.map(d=>fisherYates(all.filter(x=>x.domain===d.id&&seen.has(x.id)),rand));
+ for(const pools of [freshPools,oldPools]){
+  let round=0;
+  while(picked.length<n){
+   let added=false;
+   for(const pool of pools){
+    if(picked.length>=n)break;
+    const item=pool[round];
+    if(item&&!used.has(item.id)){picked.push(item);used.add(item.id);added=true;}
+   }
+   if(!added)break;
+   round++;
   }
-  if(!added)break;
-  round++;
  }
- return shuffle(picked);
+ const ordered=fisherYates(picked,rand);
+ if(!opts.shuffleChoices)return ordered;
+ const orders=buildChoiceOrders(ordered,Math.floor(rand()*0xffffffff)||1);
+ return ordered.map(it=>applyChoiceOrder(it,orders[it.id]));
+}
+
+/** Shuffle any filtered question pool (CLI Exhibits, Choose Two, Drag & Drop) with unseen-first rotation. */
+export function buildFilteredExamSession(
+ pool:readonly ExamItem[],
+ count:number,
+ opts:BuildSessionOptions={},
+):ExamItem[]{
+ if(!pool.length)return [];
+ const rand=makeRng(opts.seed);
+ const seen=new Set(opts.seenIds??[]);
+ const fresh=fisherYates(pool.filter(x=>!seen.has(x.id)),rand);
+ const old=fisherYates(pool.filter(x=>seen.has(x.id)),rand);
+ const n=Math.max(1,Math.min(pool.length,Math.floor(count)));
+ const picked=fisherYates([...fresh,...old].slice(0,n),rand);
+ if(!opts.shuffleChoices)return picked;
+ const orders=buildChoiceOrders(picked,Math.floor(rand()*0xffffffff)||1);
+ return picked.map(it=>applyChoiceOrder(it,orders[it.id]));
 }
 
 /** Grade a single, multi-select ("Choose two"), or drag-and-drop matching item cleanly. */

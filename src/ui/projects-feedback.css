@@ -8,6 +8,10 @@ nav.workspaces .ws-util{margin-left:auto;display:inline-flex;align-items:center;
 nav.workspaces .ws-util button{min-height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(232,242,242,.26);background:rgba(255,255,255,.07);color:#e8f2f2;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
 nav.workspaces .ws-util button:hover:not([disabled]),nav.workspaces .ws-util button:focus-visible{background:rgba(255,255,255,.16);border-color:rgba(232,242,242,.55);color:#fff}
 nav.workspaces .ws-util .ws-fb-btn{border-color:rgba(125,211,184,.48);color:#c7f5e5}
+nav.workspaces .ws-util .ws-exam-pill{border-color:#34d399;background:#0b7a5a;color:#fff;font-weight:650}
+nav.workspaces .ws-util .ws-exam-pill:hover:not([disabled]){background:#09684d;border-color:#6ee7b7;color:#fff}
+nav.workspaces .ws-back-btn{min-height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(232,242,242,.26);background:rgba(255,255,255,.07);color:#e8f2f2;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+nav.workspaces .ws-back-btn:hover:not([disabled]){background:rgba(255,255,255,.16);border-color:rgba(232,242,242,.55);color:#fff}
 nav.workspaces .ws-util .ws-proj-label{max-width:16ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 nav.workspaces .ws-util .ws-dirty-dot{width:7px;height:7px;border-radius:999px;background:#f59e0b;box-shadow:0 0 0 2px rgba(245,158,11,.28);flex:0 0 auto}
 @media (max-width:780px){nav.workspaces .ws-util .ws-hide-sm{display:none}}

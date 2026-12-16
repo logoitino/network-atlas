@@ -4,9 +4,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
  ALL_EXAM_ITEMS,EXAM_STRATEGY_CARDS,EXAM_TRACKS,
- buildExamSession,examItemsForTrack,gradeExamItem,scoreExam,
+ applyChoiceOrder,buildChoiceOrders,buildExamSession,buildFilteredExamSession,
+ examItemById,examItemsForTrack,gradeExamItem,scoreExam,
  type ExamResponse,
 } from '../src/learn/examCenter.ts';
+import {
+ clearActiveExam,loadActiveExam,loadSeenExamIds,pauseActiveExam,
+ recordSeenExamIds,resetSeenExamIds,saveActiveExam,
+} from '../src/learn/examState.ts';
 import {
  consumeExamFocus,detectDeviceExamTopics,examItemsForTopics,
  requestExamFocus,suggestExamItemsForDevice,
@@ -17,8 +22,8 @@ import {DAY_ONE} from '../src/learn/dayOne.ts';
 import {PROTOCOL_LAB} from '../src/learn/protocolLab.ts';
 import {DRILL_DECKS} from '../src/learn/drills.ts';
 
-test('all 3 certification tracks (CCNA 200-301, CCNP ENCOR 350-401, CCNP ENARSI 300-410) have 100% domain weights, valid formats & 3-step dissection tips',()=>{
- assert.equal(EXAM_TRACKS.length,3);
+test('all 5 certification tracks (CCNA 200-301, CCNP ENCOR/ENARSI, Arista ACE-A & ACE-P) have 100% domain weights, valid formats & 3-step dissection tips',()=>{
+ assert.equal(EXAM_TRACKS.length,5);
  assert.ok(EXAM_STRATEGY_CARDS.length>=4);
  assert.equal(new Set(ALL_EXAM_ITEMS.map(i=>i.id)).size,ALL_EXAM_ITEMS.length,'all exam item IDs are unique');
 
@@ -31,7 +36,7 @@ test('all 3 certification tracks (CCNA 200-301, CCNP ENCOR 350-401, CCNP ENARSI 
   const sum=track.domains.reduce((a,d)=>a+d.weightPct,0);
   assert.equal(sum,100,`${track.id} domain weights sum to 100%`);
   const items=examItemsForTrack(track.id);
-  assert.ok(items.length>=20,`${track.id} has >=20 items (got ${items.length})`);
+  assert.ok(items.length>=40,`${track.id} has >=40 items (got ${items.length})`);
   const domIds=new Set(track.domains.map(d=>d.id));
   for(const d of track.domains)assert.ok(items.some(x=>x.domain===d.id),`${track.id} covers domain ${d.id}`);
   assert.ok(items.some(x=>x.format==='single'),`${track.id} has single-choice`);
@@ -58,11 +63,73 @@ test('all 3 certification tracks (CCNA 200-301, CCNP ENCOR 350-401, CCNP ENARSI 
    }
   }
  }
- // Verify exact track counts: 80 CCNA + 24 ENCOR + 20 ENARSI = 124 original items
- assert.equal(examItemsForTrack('ccna-200-301').length,80);
- assert.equal(examItemsForTrack('ccnp-encor-350-401').length,24);
- assert.equal(examItemsForTrack('ccnp-enarsi-300-410').length,20);
- assert.ok(examItemsForTrack('ccna-200-301').filter(x=>x.exhibit).length>=8,'CCNA has >=8 CLI exhibits');
+ // Verify expanded track counts: 120 CCNA + 60 ENCOR + 50 ENARSI + 40 Arista ACE-A + 40 Arista ACE-P = 310 original items
+ assert.equal(examItemsForTrack('ccna-200-301').length,120);
+ assert.equal(examItemsForTrack('ccnp-encor-350-401').length,60);
+ assert.equal(examItemsForTrack('ccnp-enarsi-300-410').length,50);
+ assert.equal(examItemsForTrack('arista-ace-a').length,40);
+ assert.equal(examItemsForTrack('arista-ace-p').length,40);
+ assert.equal(ALL_EXAM_ITEMS.length,310);
+ assert.ok(examItemsForTrack('ccna-200-301').filter(x=>x.exhibit).length>=10,'CCNA has >=10 CLI exhibits');
+});
+
+test('randomized question rotation prioritizes unseen items first and choice shuffling preserves exact grading',()=>{
+ resetSeenExamIds();
+ const s1=buildExamSession('arista-ace-a',20,{seed:101,seenIds:loadSeenExamIds('arista-ace-a')});
+ assert.equal(s1.length,20);
+ recordSeenExamIds('arista-ace-a',s1.map(x=>x.id),40);
+ const s2=buildExamSession('arista-ace-a',20,{seed:202,seenIds:loadSeenExamIds('arista-ace-a')});
+ assert.equal(s2.length,20);
+ const s1Ids=new Set(s1.map(x=>x.id));
+ const overlap=s2.filter(x=>s1Ids.has(x.id)).length;
+ assert.equal(overlap,0,'second 20-Q Arista ACE-A run draws 100% unseen items from the 40-Q bank');
+
+ // Choice-order shuffling remaps answer indices cleanly without breaking grading
+ const orders=buildChoiceOrders(s1,777);
+ for(const raw of s1){
+  const shuf=applyChoiceOrder(raw,orders[raw.id]);
+  if(raw.format==='single'){
+   assert.equal(shuf.choices![shuf.answer!],raw.choices![raw.answer!],'shuffled single choice points to identical correct text');
+   assert.equal(gradeExamItem(shuf,{format:'single',choice:shuf.answer!}),true);
+  }else if(raw.format==='multi'){
+   const wantTexts=raw.answers!.map(i=>raw.choices![i]).sort();
+   const gotTexts=shuf.answers!.map(i=>shuf.choices![i]).sort();
+   assert.deepEqual(gotTexts,wantTexts,'shuffled multi choices point to identical correct texts');
+   assert.equal(gradeExamItem(shuf,{format:'multi',choices:shuf.answers!}),true);
+  }
+ }
+
+ // Filtered pool shuffling respects unseen-first and returns unique items
+ const multiPool=examItemsForTrack('ccna-200-301').filter(x=>x.format==='multi');
+ const f1=buildFilteredExamSession(multiPool,5,{seed:11});
+ const f2=buildFilteredExamSession(multiPool,5,{seed:22,seenIds:f1.map(x=>x.id)});
+ assert.equal(f1.length,5);
+ assert.equal(f2.length,5);
+ assert.notDeepEqual(f1.map(x=>x.id),f2.map(x=>x.id),'filtered sessions randomize order');
+});
+
+test('active exam persistence survives pause/resume until explicitly cleared (sandbox-safe in-memory store)',()=>{
+ clearActiveExam();
+ assert.equal(loadActiveExam(),null);
+ const sess=buildExamSession('arista-ace-p',10,{seed:42});
+ const orders=buildChoiceOrders(sess,43);
+ saveActiveExam({
+  id:'ex-test-1',trackId:'arista-ace-p',mode:'timed',noBacktrack:false,
+  itemIds:sess.map(x=>x.id),choiceOrders:orders,idx:3,
+  responses:{[sess[0].id]:{format:'single',choice:0}},checked:{},revealed:{},
+  flagged:{[sess[2].id]:true},tipsOn:true,secLeft:612,scratchText:'EVPN T2=MAC/IP',
+  focusBanner:null,startedAt:1000,updatedAt:1000,paused:false,
+ });
+ pauseActiveExam();
+ const restored=loadActiveExam();
+ assert.ok(restored,'active exam stays persisted after pause');
+ assert.equal(restored!.paused,true);
+ assert.equal(restored!.idx,3);
+ assert.equal(restored!.secLeft,612);
+ assert.equal(restored!.scratchText,'EVPN T2=MAC/IP');
+ assert.ok(restored!.itemIds.every(id=>Boolean(examItemById(id))),'every saved itemId rehydrates');
+ clearActiveExam();
+ assert.equal(loadActiveExam(),null,'explicit cancel/finish clears active exam');
 });
 
 test('gradeExamItem and scoreExam grade Single, Choose-Two Multi, and Drag-Drop Matching accurately with 300–1000 scaled scores',()=>{
