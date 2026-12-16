@@ -1,0 +1,5 @@
+/** Why this exists: Meta Artifacts renders inside `<iframe sandbox="allow-scripts">` where `localStorage.getItem` throws `SecurityError: The operation is insecure` on every fresh load. Builder.tsx used to surface that as "Your saved workspace could not be opened" even though there was nothing to recover — pure noise on first run. */
+/** User-facing load error for a saved workspace read: silent (`''`) when nothing was stored (fresh load or blocked storage with no data to lose), loud only when stored bytes existed but failed to parse. */
+export function workspaceLoadError(stored:string|null,err:unknown):string{if(!stored)return '';const msg=err instanceof Error?err.message:String(err);return `Your saved workspace could not be opened (${msg}). A copy was kept as a recovery file; export it from Sample, save and import.`;}
+/** True when a storage read failure deserves a user notice: only when we actually held bytes (`stored` non-null) that we failed to open. */
+export const shouldWarnWorkspaceLoad=(stored:string|null):boolean=>stored!==null&&stored!=='';
