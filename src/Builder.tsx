@@ -72,6 +72,7 @@ import type {CliSession} from './cli/ios';
 import {AiJobPanel} from './ui/AiJobPanel';
 import {FailureLab} from './ui/FailureLab';
 import {UnifiController} from './ui/UnifiController';
+import {CanvasScrollbars} from './ui/CanvasScrollbars';
 import {isUnifi,gatewayOf as unifiGatewayOf} from './cli/unifi';
 import {CareerPath,LevelCompleteCard} from './ui/CareerPath';
 import {completionCard,levelTray,type CompletionCard} from './learn/career';
@@ -3554,6 +3555,19 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
         brand={trayBrand} onBrand={setTrayBrand}/>}
       {heldOptic&&<div ref={opticGhost} className="dnd-optic-ghost" aria-hidden="true"><OpticGlyph o={trayOptics.find(o=>o.kind===heldOptic)??{kind:heldOptic,label:heldOptic,part:heldOptic,color:'#e5e7eb',latch:'bail',wide:false}} scale={Math.max(.8,Math.min(2,kScale*1.4))}/></div>}
       {heldOptic&&optTarget&&(()=>{const i=optTarget.lastIndexOf(':'),dv=at(board,optTarget.slice(0,i)),pt=optTarget.slice(i+1);if(!dv||!ports(dv).includes(pt))return null;const f=opticFit(dv,pt,heldOptic),[px,py]=toScreen(...portCoords(dv,pt));return <div className={`dnd-why${f.ok?' ok':' bad'}`} role="tooltip" style={{left:px,top:py+14}}>{f.why}</div>;})()}
+      {show2D&&!chassisOpen&&!worldMode&&!diagramShown&&!floorMode&&(()=>{
+       let minX=0,maxX=BASE_W,minY=0,maxY=BASE_H;
+       if(view==='dc'&&board.racks.length){
+        minX=Infinity;maxX=-Infinity;minY=Infinity;maxY=-Infinity;
+        board.racks.forEach((r,i)=>{const x0=rackX0(r,i),w=fwOf(r)+RAIL*2,h=r.units*uhOf(r);minX=Math.min(minX,x0-60);maxX=Math.max(maxX,x0+w+60);minY=Math.min(minY,RACK_TOP-60);maxY=Math.max(maxY,RACK_TOP+h+80);});
+       }else if(board.devices.length){
+        minX=Infinity;maxX=-Infinity;minY=Infinity;maxY=-Infinity;
+        for(const d of board.devices){const [cx,cy]=nodeCoords(d),ps=panelSpec(d);minX=Math.min(minX,cx-ps.w/2-60);maxX=Math.max(maxX,cx+ps.w/2+60);minY=Math.min(minY,cy-ps.h/2-60);maxY=Math.max(maxY,cy+ps.h/2+60);}
+       }
+       if(!Number.isFinite(minX)){minX=0;maxX=BASE_W;minY=0;maxY=BASE_H;}
+       const cur=camNow();
+       return <CanvasScrollbars label={view==='dc'?'Data center racks':'Network map'} bounds={{minX,maxX,minY,maxY}} viewX={cur.x} viewY={cur.y} viewW={BASE_W/cur.zoom} viewH={BASE_H/cur.zoom} leftInset={56} onScrollTo={(x,y)=>{const c=camNow();clearLive();setCam2d({zoom:c.zoom,x:Number(x.toFixed(1)),y:Number(y.toFixed(1))});}}/>;
+      })()}
       {show2D&&!chassisOpen&&benchEl}
       {walk&&walkProc&&<WalkCard title={walkProc.title} step={walkProc.steps[walk.i]?.text??''} index={walk.i} total={walkProc.steps.length} targetText={walkTargetText} done={walkDone} canCheck={walkCanCheck} onBack={()=>setWalk(w=>w&&{...w,i:Math.max(0,w.i-1)})} onNext={()=>setWalk(w=>{if(!w)return w;const ticks=[...(w.ticks??[])];ticks[w.i]=true;if(w.i>=(walkProc.steps.length-1)){const steps=walkProc.steps.map((_,k)=>Boolean(ticks[k]));setProgressRaw(cur=>{const n=recordWalkthrough(cur as CareerProgress,w.procId,steps,walkProc.steps.length) as Progress;saveProgress(n);return n;});note(`Walkthrough complete: ${walkProc.title}. Recorded on your career path.`);return null;}return {...w,i:w.i+1,ticks};})} onShow={walkShow} onClose={()=>setWalk(null)}/>}
       {show2D&&runTrace&&!swapJob&&!pendingCable&&!wireDrag&&!cableGhost&&!heldOptic&&<TraceCard compact={!traceFull} onExpand={()=>setTraceFull(true)} board={board} run={runTrace} label={e=>endpointLabel(board,e)} lengthOf={id=>{const c=board.cables.find(x=>x.id===id);return c?runLengthLabel(runLength(board,c)).text:'';}} status={id=>{const c=board.cables.find(x=>x.id===id);return c?linkDetail(board,c):{up:false,reason:'removed'};}} endLabels={id=>{const c=board.cables.find(x=>x.id===id);return c?cableEndLabels(board,c):['',''];}} onClose={()=>setTraceId('')} onFocus={e=>inspectPort(e)} {...(view==='dc'?{onRouteDrag:routeDragStart,managers:board.devices.filter(d=>/^hcm-/.test(d.modelKey??'')&&d.rack&&runTrace.hops.some(h=>[h.from.device,h.to.device].some(id=>at(board,id)?.rack===d.rack))).map(d=>({id:d.id,name:`${d.name} (${board.racks.find(r=>r.id===d.rack)?.name??''} U${d.unit})`})),onRouteVia:(cid:string,mid:string)=>setRouteVia(cid,mid),routeVia:(cid:string)=>((board.cables.find(c=>c.id===cid) as {routeVia?:string[]}|undefined)?.routeVia??[]).map(id=>at(board,id)?.name).filter(Boolean).join(', ')}:{})}/>}

@@ -6,7 +6,7 @@ destructive edits are undoable, and reduced motion turns animation off."""
 import re
 from playwright.sync_api import expect
 
-ALLOW = re.compile(r'palette-tile|dtray-tile|tray-arrow|viewcube|wv-starter|ws-menu-btn|bell|cfg-row|howto-card|ns-head|acad-choice|lp-|ladder|day1|plab-|path-|tile|card')
+ALLOW = re.compile(r'palette-tile|dtray-tile|tray-arrow|viewcube|wv-starter|ws-menu-btn|bell|cfg-row|howto-card|ns-head|acad-choice|lp-|ladder|day1|plab-|path-|tile|card|atlas-cscroll')
 BTN_JS = """(()=>{const vis=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth&&getComputedStyle(e).visibility!=='hidden'};
 return [...document.querySelectorAll('main.builder button')].filter(b=>vis(b)&&!b.closest('svg')).map(b=>{const c=getComputedStyle(b),r=b.getBoundingClientRect();
  return {h:Math.round(r.height),w:Math.round(r.width),rad:c.borderRadius,cls:String(b.className)+' '+String(b.parentElement?.className??''),txt:(b.textContent||'').trim().slice(0,18),al:b.getAttribute('aria-label')||b.title||'',dis:b.disabled,op:+c.opacity,cur:c.cursor}})})()"""

@@ -13,6 +13,7 @@ import {SYMBOL_BOX} from './symbols';
 import {PortCardTip} from '../ui/portview/PortCard';
 import {at,ports} from '../board';
 import {diagramLinkCableId} from '../cableOps';
+import {CanvasScrollbars} from '../ui/CanvasScrollbars';
 import './diagram.css';
 
 const LAYERS_KEY='atlas.diagram.layers';
@@ -64,7 +65,7 @@ export function DiagramView({tool='select',multi=[],onMulti,selectedCables=[],on
  const ptr=useRef<{kind:'pan'|'dev'|'box';id?:string;cid?:string;ids?:string[];sx:number;sy:number;c0:Cam;q0?:Pt;moved:boolean;op?:'replace'|'add'|'sub'}|null>(null);
  const expand=(ids:string[])=>ids.flatMap(id=>mv.devices.find(d=>d.id===id)?.members??[id]);
  const selSet=new Set(multi);const visSel=mv.devices.filter(d=>(d.members??[d.id]).some(m=>selSet.has(m))).map(d=>d.id);
- const down=(e:RPointerEvent<HTMLDivElement>)=>{if(e.button!==0||(e.target as Element).closest('.dg-panel,.dg-plan,.dg-panel-pill,.dg-selbar'))return;const t=e.target as Element,dv=t.closest('[data-dev]')?.getAttribute('data-dev')??undefined,cid=t.closest('[data-cable-id]')?.getAttribute('data-cable-id')??undefined;
+ const down=(e:RPointerEvent<HTMLDivElement>)=>{if(e.button!==0||(e.target as Element).closest('.dg-panel,.dg-plan,.dg-panel-pill,.dg-selbar,.atlas-cscroll'))return;const t=e.target as Element,dv=t.closest('[data-dev]')?.getAttribute('data-dev')??undefined,cid=t.closest('[data-cable-id]')?.getAttribute('data-cable-id')??undefined;
   const c0=live.current??cam,panning=tool==='pan'||e.pointerType==='touch';
   if(panning)ptr.current={kind:'pan',id:dv,sx:e.clientX,sy:e.clientY,c0,moved:false};
   else if(dv){const q=toDiagram(e.clientX,e.clientY);const ids=visSel.includes(dv)?visSel:[dv];ptr.current={kind:'dev',id:dv,ids,sx:e.clientX,sy:e.clientY,c0,q0:q,moved:false};}
@@ -96,6 +97,7 @@ export function DiagramView({tool='select',multi=[],onMulti,selectedCables=[],on
  return <div ref={host} className={`dg-host${panel?' panel-open':''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={()=>{ptr.current=null;setDrag(null);}}>
   <DiagramSvg m={mv} g={g} layers={layers} vlan={vlan} selected={selected} selectedCables={selectedCables} cableIdOf={id=>diagramLinkCableId(id,board)} multi={visSel} lit={lit} fail={fail} packet={packet} viewBox={vbOf(cam)} width="100%" height="100%" title={title}/>
   <div className="dg-svgref" ref={el=>{svgRef.current=el?.parentElement?.querySelector('svg.diagram-svg') as SVGSVGElement|null;}} hidden/>
+  <CanvasScrollbars label="Logical diagram" bounds={{minX:g.bounds.x,maxX:g.bounds.x+g.bounds.w,minY:g.bounds.y,maxY:g.bounds.y+g.bounds.h}} viewX={(live.current??cam).x} viewY={(live.current??cam).y} viewW={base.w/(live.current??cam).zoom} viewH={base.h/(live.current??cam).zoom} rightInset={panel?272:0} onScrollTo={(x,y)=>{window.clearTimeout(settle.current);const cur=live.current??cam;const next={...cur,x:Number(x.toFixed(1)),y:Number(y.toFixed(1))};live.current=null;svgRef.current?.setAttribute('viewBox',vbOf(next));setCam(next);}}/>
   {panel?<aside className="dg-panel" aria-label="Diagram layers">
    <header><strong>Diagram</strong><button type="button" aria-label="Hide diagram options" onClick={()=>setPanel(false)}>×</button></header>
    <fieldset><legend>Addresses</legend>

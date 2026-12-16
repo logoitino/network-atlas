@@ -549,7 +549,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .pdu-pill.ok{color:#178a52;border-color:#9fd3b8}.pdu-pill.bad{color:#c43d3d;border-color:#e6b8b8}
 .pdu-list{right:-60px}
 .ipcfg-mode input,.cfg-check input,.sim-filters input{width:auto!important;min-height:0!important;height:auto;margin:0;accent-color:#0f6e50}
-.dock-inspector .inspector-bar{gap:3px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.dock-inspector .inspector-bar{gap:3px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
 .dock-inspector .inspector-bar button{min-height:32px;padding:3px 9px;font-size:12px;flex:0 0 auto}
 .dtray-lab.palette-tile{width:200px;background:linear-gradient(135deg,#f3fbf7,#fff);border-color:#9fd3b8}
 .dtray-lab .tile-text small{white-space:normal}
@@ -831,7 +831,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .tool-rail button,.tool-rail button:hover,.tool-rail button:focus{color:#30454f}
 .tool-rail button[aria-pressed=true],.tool-rail button[aria-pressed=true]:hover{background:#e2f4ec!important;color:#0b6b4c!important}
 .tool-rail svg path{stroke:currentColor}
-.tool-rail{max-height:calc(100% - 16px);overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
+.tool-rail{max-height:calc(100% - 16px);overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}
 .sim-ctrl button{font-family:system-ui,sans-serif}
 .port-tip.below{transform:translate(-50%,0)}
 .inspector-body .live-cli-log,.dock-inspector .live-cli-log{white-space:pre;overflow-wrap:normal;overflow-x:auto}
@@ -851,7 +851,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .cfg-nav{min-width:118px}.cfg-pane{max-height:none}
 .lg-level{}.lg-meta{color:#5b6b73}.dtray-tile .tile-text small{color:#4f6470}
 .ex-card{align-content:start}
-.sim-panel header{flex-wrap:nowrap;white-space:nowrap}.sim-count{white-space:nowrap}.sim-filters{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.sim-panel header{flex-wrap:nowrap;white-space:nowrap}.sim-count{white-space:nowrap}.sim-filters{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
 .builder-diagram .dev-name .dev-sub{font-size:1em;font-weight:400;opacity:.65}
 @media (max-width:600px){.live-guide{max-height:22vh}.tool-rail button{width:30px;height:28px}}
 /* v24 anatomy, OSI lens, export, services, browser */
@@ -963,7 +963,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .dock-inspector .inspector-bar{flex-wrap:nowrap!important;gap:3px}.dock-inspector .inspector-bar button{padding:4px 8px;font-size:12px;min-height:30px;white-space:nowrap}
 .cfg-span{grid-column:1/-1}.cfg-span button{min-height:22px;padding:0 8px;font-size:11px;margin-left:4px}
 @container (max-width:380px){.bulk-ports .cfg-grid3{grid-template-columns:1fr}}
-.dock-inspector .inspector-bar{overflow-x:auto;scrollbar-width:none}
+.dock-inspector .inspector-bar{overflow-x:auto;scrollbar-width:thin}
 .dock-inspector .inspector-body{overflow-y:auto}.cfg-pane{max-height:none!important}
 .dock-inspector .inspector-body{container-type:inline-size}
 .bulk-ports{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}.bulk-ports>*{min-width:0}.bulk-ports pre{overflow-x:auto;max-width:100%;max-height:180px}.bulk-ports .cfg-grid3 label{display:grid;min-width:0}.bulk-ports .cfg-grid3 input,.bulk-ports .cfg-grid3 select{width:100%;box-sizing:border-box}
@@ -1641,7 +1641,7 @@ body :is(.map-card,.dock-inspector,.build-guide,.live-guide,.planner,.path-host,
 .sim-fgroup label.has{color:#14232b;font-weight:600}
 .sim-fgroup label input{accent-color:var(--c)}
 .sim-events td.sim-info{max-width:420px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:#24363f}
-.map-stage>.mode-ribbon{position:absolute;z-index:5;bottom:10px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:3px 12px;border-radius:999px;font:600 12px ui-monospace,monospace;pointer-events:auto;white-space:nowrap}
+.map-stage>.mode-ribbon{position:absolute;z-index:5;bottom:26px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:3px 12px;border-radius:999px;font:600 12px ui-monospace,monospace;pointer-events:auto;white-space:nowrap}
 .mode-ribbon.rt{background:rgba(255,255,255,.88);color:#3e525b;border:1px solid #d6e0e4;font-weight:500}
 .mode-ribbon.sim{background:#7c2d12;color:#fff7ed;box-shadow:0 6px 16px rgba(124,45,18,.3)}
 .mode-ribbon.sim b{letter-spacing:.08em}

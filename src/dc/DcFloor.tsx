@@ -16,6 +16,7 @@ import {focusRects,type DcFocus,type FocusRect} from './placement.ts';
 import {wheelIntent} from '../motion/mapCamera.ts';
 import {DcAirflow} from './DcAirflow.tsx';
 import {DcBuildSeq} from './DcBuildSeq.tsx';
+import {CanvasScrollbars} from '../ui/CanvasScrollbars.tsx';
 import {DcCoach} from './DcCoach.tsx';
 import {allIssues} from './review.ts';
 import {addAiRow} from './liquid.ts';
@@ -385,6 +386,10 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
     {mode==='monitor'?<ClockBar sim={sim}/>:<div className="dc-hint">{dragCab?<GhostHint store={ghost} fallback={notice}/>:notice&&tool!=='select'?<span className="dc-notice">{notice}</span>:TOOLS.find(t=>t.id===tool)?.hint}{tool==='tray'&&trayPts.length>1&&<button onClick={finishTray}>Finish tray</button>}</div>}
     {selRack&&mode==='design'&&<Callout r={selRack} X={X} Y={Y} S={S} board={board} onOpenRack={onOpenRack} onOpenDevice={onOpenDevice} close={()=>setSel(undefined)}
       onSlot={(fn,msg)=>setSlot(selRack.slotId,fn,msg)} slot={allSlots(model).find(p=>p.slot.id===selRack.slotId)!.slot}/>}
+    {(()=>{const svgW=svgRef.current?.clientWidth||900,svgH=svgRef.current?.clientHeight||600,s=Math.max(1,view.s);
+     const hb=model.halls.length?bounds(model.halls):{x:0,y:0,w:site.w,d:site.h};
+     const b={minX:Math.min(-1,hb.x),maxX:Math.max(site.w+1,hb.x+hb.w),minY:Math.min(-1,hb.y),maxY:Math.max(site.h+1,hb.y+hb.d)};
+     return <CanvasScrollbars label="Data center floor plan" bounds={b} viewX={-view.x/s} viewY={-view.y/s} viewW={svgW/s} viewH={svgH/s} onScrollTo={(nx,ny)=>{if(gest.current){clearTimeout(gest.current.timer);gest.current=null;for(const el of layersOf())(el as HTMLElement).style.transform='';}setView(v=>({...v,x:-nx*v.s,y:-ny*v.s}));}}/>;})()}
     </>}
     {!(buildSeq&&mode==='design')&&<DcCoach mode={show3D&&render3D&&mode==='design'?'3d':mode} tool={dragCab?'palette':tool}/>}
    </div>

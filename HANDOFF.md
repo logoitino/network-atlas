@@ -1,6 +1,13 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-16 (08:45 MST) by Metamate on cloud Linux node (authoritative MetaHub `seiuliian/network-atlas`)._
+_Last updated: 2026-12-16 (08:58 MST) by Metamate on cloud Linux node (authoritative MetaHub `seiuliian/network-atlas`)._
+
+**2026-12-16 08:58 (Metamate, cloud Linux → MetaHub + Live Artifact `2224816004774405`):**
+- **Added draggable vertical & horizontal scrollbars across all 2D screens + thin desktop panel scrollbars (`src/ui/canvasScroll.ts`, `src/ui/CanvasScrollbars.tsx`, `src/ui/canvas-scrollbars.css`, `src/Builder.tsx`, `src/diagram/DiagramView.tsx`, `src/dc/DcFloor.tsx`, `src/builder-workflow.css`, `tests/_consistency.py`, `tests/ux-polish.test.ts`):**
+  - Built pure axis-track scroll math (`canvasScroll.ts`) and reusable Apple-grade `<CanvasScrollbars>` component with draggable pill thumbs, track-click jump, and inline SVG arrow nudge buttons (`◀ ▶ ▲ ▼`) so mouse users can pan freely without zooming or keyboard shortcuts.
+  - Mounted across **Network Builder 2D Map**, **Data Center 2D Rack Elevation**, **Logical Diagram View** (clearing the 272px right options panel), and **Data Center 2D Floor Plan**, with live-gesture cancellation/sync on every screen, clean `z-index: 2` layering below floating cards, `leftInset={56}` clearing `.tool-rail`, and desktop `.mode-ribbon` lifted to `bottom: 26px`.
+  - Restored `scrollbar-width: thin` on desktop `.dock-inspector .inspector-bar`, `.tool-rail`, and `.sim-filters`.
+- **Proof:** Independent `atlas-checker` round-2 **GO**, `tsc --noEmit` + `npm run build` + `scripts/offline.py` green, `ux-polish` + `projects-feedback` + `docs-planner-ui` **24/24 PASS**, pushed to MetaHub `internal/main`, published live to `https://artifacts.internalmeta.com/a/2224816004774405`, and logged as `Fixed` in Tracker Sheet `1PPuSrH0FOAQbCt8HVch6pUqYWL-dfeMKvEIKCLm9Vik`.
 
 **2026-12-16 08:45 (Metamate, cloud Linux → MetaHub + Live Artifact `2224816004774405`):**
 - **Fixed duplicate right-click context menu in Meta Artifacts viewer (`index.html`, `tests/ux-polish.test.ts`):**

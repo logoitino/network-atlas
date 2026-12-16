@@ -121,3 +121,24 @@ test('Meta Artifacts right-click compatibility: #root sits inside display:conten
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  assert.match(html,/<picture\s+style="display:contents"><div id="root"><\/div><\/picture>/);
 });
+
+test('Canvas scrollbars: math round-trips thumb drag & nudges cleanly, and all 3 2D screens mount CanvasScrollbars',async()=>{
+ const {computeAxisTrack,viewMinFromThumbOffset,nudgeViewMin}=await import('../src/ui/canvasScroll.ts');
+ const tr=computeAxisTrack(0,1200,200,400);
+ assert.equal(tr.scrollable,true);
+ assert.ok(tr.thumbFrac>=0.12&&tr.thumbFrac<1,'thumb fits cleanly on track');
+ assert.ok(tr.offsetFrac>=0&&tr.offsetFrac<=1-tr.thumbFrac,'offset stays within track');
+ assert.ok(Math.abs(viewMinFromThumbOffset(tr,tr.offsetFrac)-200)<1e-6,'round-trip thumb drag recovers exact viewMin');
+ assert.equal(viewMinFromThumbOffset(tr,-0.5),tr.scrollMin,'negative drag clamps to scrollMin');
+ assert.equal(viewMinFromThumbOffset(tr,2.0),tr.scrollMax,'over-drag clamps to scrollMax');
+ const right=nudgeViewMin(tr,200,400,1);
+ assert.ok(right>200&&right<=tr.scrollMax,'nudge right moves view forward');
+ const left=nudgeViewMin(tr,tr.scrollMin,400,-1);
+ assert.equal(left,tr.scrollMin,'nudge left clamps at scrollMin');
+ const empty=computeAxisTrack(Number.NaN,Number.NaN,0,0);
+ assert.ok(Number.isFinite(empty.thumbFrac)&&Number.isFinite(empty.offsetFrac),'NaN inputs never yield NaN');
+ for(const rel of ['../src/Builder.tsx','../src/diagram/DiagramView.tsx','../src/dc/DcFloor.tsx']){
+  const src=readFileSync(new URL(rel,import.meta.url),'utf8');
+  assert.match(src,/<CanvasScrollbars\b/,`${rel} must mount CanvasScrollbars`);
+ }
+});

@@ -1,0 +1,18 @@
+/* Apple-grade translucent vertical & horizontal canvas scrollbars for 2D pan/zoom screens */
+.atlas-cscroll-layer{position:absolute;inset:0;pointer-events:none;z-index:2}
+.atlas-cscroll{position:absolute;display:flex;align-items:center;gap:2px;background:rgba(244,248,250,.88);backdrop-filter:blur(6px);border:1px solid rgba(180,198,208,.75);border-radius:999px;padding:2px;pointer-events:auto;box-shadow:0 1px 4px rgba(15,30,38,.12);user-select:none;touch-action:none}
+.atlas-cscroll-h{left:calc(12px + var(--cs-left,0px));right:calc(24px + var(--cs-right,0px));bottom:calc(6px + var(--cs-bottom,0px));height:14px;flex-direction:row}
+.atlas-cscroll-v{top:12px;bottom:calc(24px + var(--cs-bottom,0px));right:calc(4px + var(--cs-right,0px));width:14px;flex-direction:column}
+.atlas-cscroll-btn{all:unset;box-sizing:border-box;flex:0 0 14px;width:14px!important;min-width:14px!important;height:14px!important;min-height:14px!important;padding:0!important;border:0!important;background:transparent!important;display:inline-flex;align-items:center;justify-content:center;color:#415865!important;border-radius:999px!important;cursor:pointer}
+.atlas-cscroll-btn:hover{background:rgba(15,118,110,.16)!important;color:#0f4c45!important}
+.atlas-cscroll-track{position:relative;flex:1 1 auto;height:100%;width:100%;border-radius:999px;cursor:pointer}
+.atlas-cscroll-h .atlas-cscroll-track{min-width:24px;min-height:0}
+.atlas-cscroll-v .atlas-cscroll-track{min-height:24px;min-width:0}
+.atlas-cscroll-thumb{position:absolute;border-radius:999px;background:rgba(49,74,88,.48);cursor:grab;transition:background 120ms ease}
+.atlas-cscroll-h .atlas-cscroll-thumb{top:1px;bottom:1px;min-width:28px}
+.atlas-cscroll-v .atlas-cscroll-thumb{left:1px;right:1px;min-height:28px}
+.atlas-cscroll-thumb:hover{background:rgba(11,122,90,.72)}
+.atlas-cscroll-thumb:active{background:#0b7a5a;cursor:grabbing}
+/* Touch phones use native 1-finger pan/scroll; keep mobile screens uncluttered */
+@media (max-width:600px){.atlas-cscroll-layer{display:none}}
+@media print{.atlas-cscroll-layer{display:none!important}}
