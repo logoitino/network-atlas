@@ -1,6 +1,12 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-15 (17:17 MST) by Metamate on cloud Linux node (authoritative MetaHub `seiuliian/network-atlas`)._
+_Last updated: 2026-12-15 (17:49 MST) by Metamate on cloud Linux node (authoritative MetaHub `seiuliian/network-atlas`)._
+
+**2026-12-15 17:49 (Metamate, cloud Linux → MetaHub + Live Artifact `2224816004774405`):**
+- **Unmistakable 2-Card Feedback Submission UX (`src/ui/FeedbackDialog.tsx`, `src/ui/projects-feedback.css`):**
+  - Redesigned the Feedback modal so the two real submission routes sit front and center above the fold as unmistakable side-by-side cards: **1. Official Feedback Form** (green `.primary`, `Open Feedback Form ↗` + `Copy link` with selectable URL fallback) and **2. `#network-atlas-feedback` (Slack)** (blue `.slack-cta`, `Open Slack Channel ↗` + `Copy link`).
+  - Collapsed the optional local auto-diagnostics & screenshot builder by default under an explicit accordion (`Optional: Draft a report with auto-captured device diagnostics & screenshots`) with an unmistakable amber **2-Step Helper** warning and **Almost done — NOT sent yet!** Step-2 banner so no user ever thinks a local draft was already sent.
+- **Proof:** Independent `atlas-checker` round-2 **GO**, `tsc --noEmit` + `npm run build` green, `projects-feedback` + `ux-polish` 12/12 PASS, pushed to MetaHub `internal/main`, and published live to `https://artifacts.internalmeta.com/a/2224816004774405`.
 
 **2026-12-15 17:17 (Metamate, cloud Linux → MetaHub + Live Artifact `2224816004774405`):**
 - **Live Central Google Form Feedback Bridge (`src/ui/feedback.ts`, `src/ui/FeedbackDialog.tsx`, `src/ui/projects-feedback.css`, `tests/projects-feedback.test.ts`):**
