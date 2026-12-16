@@ -11,6 +11,9 @@ export type FeedbackSeverity='blocker'|'annoying'|'polish';
 export const SLACK_FEEDBACK_CHANNEL='#network-atlas-feedback';
 export const SLACK_FEEDBACK_CHANNEL_ID='C0CSYB7JR5G';
 export const SLACK_FEEDBACK_URL=`https://fb.enterprise.slack.com/archives/${SLACK_FEEDBACK_CHANNEL_ID}`;
+export const FEEDBACK_FORM_ID='1zTLN0mhBJz4y4DtscqIEYCEWcPK0zRZYgnfCdT29Cjs';
+export const FEEDBACK_FORM_URL='https://docs.google.com/forms/d/e/1FAIpQLSfZXqUsBlx0Ntt78kLpCNsQHMnuDGN4C8Zc-88s3yl6j9hXVw/viewform';
+export const FEEDBACK_FORM_RESPONSES_URL=`https://docs.google.com/forms/d/${FEEDBACK_FORM_ID}/edit#responses`;
 export const METAHUB_REPO_URL='https://metahub.internalmeta.com/seiuliian/network-atlas';
 
 export const MAX_FEEDBACK_IMAGES=4;

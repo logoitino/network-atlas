@@ -1,6 +1,12 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-15 (15:16 MST) by Metamate on cloud Linux node (authoritative MetaHub `seiuliian/network-atlas`)._
+_Last updated: 2026-12-15 (17:17 MST) by Metamate on cloud Linux node (authoritative MetaHub `seiuliian/network-atlas`)._
+
+**2026-12-15 17:17 (Metamate, cloud Linux → MetaHub + Live Artifact `2224816004774405`):**
+- **Live Central Google Form Feedback Bridge (`src/ui/feedback.ts`, `src/ui/FeedbackDialog.tsx`, `src/ui/projects-feedback.css`, `tests/projects-feedback.test.ts`):**
+  - Created, published, and Meta-domain-shared (`fb.com`) Google Form **`1zTLN0mhBJz4y4DtscqIEYCEWcPK0zRZYgnfCdT29Cjs`** (`https://docs.google.com/forms/d/e/1FAIpQLSfZXqUsBlx0Ntt78kLpCNsQHMnuDGN4C8Zc-88s3yl6j9hXVw/viewform`) with 6 structured questions.
+  - Replaced misleading single-button flow with an honest top banner (`Open Official Feedback Form ↗` + `Open #network-atlas-feedback (Slack) ↗`), clearly labeled Step 1 of 2 local draft builder and Step 2 of 2 `Copy & Open #network-atlas-feedback ↗` / `Copy & Open Feedback Form ↗` (plus direct `<a href>` fallbacks for sandboxed iframes), and removed owner-only `/edit#responses` from teammate-facing copy.
+- **Proof:** Independent `atlas-checker` round-2 **GO**, `tsc --noEmit` + `npm run build` green, `projects-feedback` + `ux-polish` 12/12 PASS, pushed to MetaHub `internal/main`, and published live to `https://artifacts.internalmeta.com/a/2224816004774405`.
 
 **2026-12-15 15:16 (Metamate, cloud Linux → MetaHub + Live Artifact `2224816004774405`):**
 - **Dedicated Slack `#network-atlas-feedback` Hub + Screenshot Uploads (`src/ui/feedback.ts`, `src/ui/FeedbackDialog.tsx`, `src/ui/projects-feedback.css`, `tests/projects-feedback.test.ts`):**

@@ -5,10 +5,11 @@ import type {Board} from '../board.ts';
 import {DialogShell} from './DialogShell.tsx';
 import {
  buildFeedbackContext,clearFeedback,deleteFeedback,downloadFeedbackDigest,downloadFeedbackFile,
- downloadFeedbackImage,FEEDBACK_CATEGORIES,FEEDBACK_SEVERITIES,filterFeedback,formatBytes,
- formatFeedbackSlackText,MAX_FEEDBACK_IMAGES,METAHUB_REPO_URL,readImageAttachment,saveFeedback,
- SLACK_FEEDBACK_CHANNEL,SLACK_FEEDBACK_URL,useFeedbackLog,
- type FeedbackCategory,type FeedbackContext,type FeedbackEntry,type FeedbackImage,type FeedbackSeverity,
+ downloadFeedbackImage,FEEDBACK_CATEGORIES,FEEDBACK_FORM_URL,
+ FEEDBACK_SEVERITIES,filterFeedback,formatBytes,formatFeedbackSlackText,MAX_FEEDBACK_IMAGES,
+ METAHUB_REPO_URL,readImageAttachment,saveFeedback,SLACK_FEEDBACK_CHANNEL,SLACK_FEEDBACK_URL,
+ useFeedbackLog,type FeedbackCategory,type FeedbackContext,type FeedbackEntry,type FeedbackImage,
+ type FeedbackSeverity,
 } from './feedback.ts';
 import {formatRelativeTime} from './projects.ts';
 import './projects-feedback.css';
@@ -93,30 +94,32 @@ export function FeedbackDialog({board,context,onClose}:{
    const entry=saveFeedback({category,severity,title,details,steps,expected,images,context:diag});
    setSubmitted(entry);
    setTitle('');setDetails('');setSteps('');setExpected('');setImages([]);
-   setStatus(`Saved! Click “Copy & Open ${SLACK_FEEDBACK_CHANNEL}” below, then paste (⌘V / Ctrl+V) into Slack.`);
+   setStatus(`Draft saved locally — click “Copy & Open ${SLACK_FEEDBACK_CHANNEL} ↗” or “Copy & Open Feedback Form ↗” below to send it to the team.`);
   }catch(err){
    setError(err instanceof Error?err.message:'Could not save feedback.');
   }
  }
 
- async function copySlackText(entry:FeedbackEntry,openSlack=false){
+ async function copyAndOpen(entry:FeedbackEntry,dest:'none'|'slack'|'form'='none'){
   const text=formatFeedbackSlackText(entry);
-  /* Start clipboard write while document is still focused, then open Slack synchronously in the same click tick so both succeed */
+  const url=dest==='slack'?SLACK_FEEDBACK_URL:dest==='form'?FEEDBACK_FORM_URL:'';
+  const label=dest==='slack'?SLACK_FEEDBACK_CHANNEL:'the Feedback Form';
+  /* Start clipboard write while document is still focused, then open destination synchronously in the same click tick so both succeed */
   const copyP=typeof navigator!=='undefined'&&navigator.clipboard?.writeText?navigator.clipboard.writeText(text).then(()=>true,()=>false):Promise.resolve(false);
-  if(openSlack){try{window.open(SLACK_FEEDBACK_URL,'_blank','noopener,noreferrer');}catch{/* */}}
+  if(url){try{window.open(url,'_blank','noopener,noreferrer');}catch{/* */}}
   const copied=await copyP;
   if(!copied){
    if(!previewRef.current){setSubmitted(entry);setTab('new');}
    requestAnimationFrame(()=>{previewRef.current?.focus();previewRef.current?.select();});
   }
-  if(openSlack){
+  if(url){
    const hasImgs=(entry.images?.length??0)>0;
    setStatus(copied
-    ?`Copied — opening ${SLACK_FEEDBACK_CHANNEL} (if blocked, click “Open ${SLACK_FEEDBACK_CHANNEL} ↗”), then press ⌘V / Ctrl+V${hasImgs?' and drop your screenshots':''}.`
-    :`Press ⌘C / Ctrl+C on the highlighted report below, then paste into ${SLACK_FEEDBACK_CHANNEL} (use “Open ${SLACK_FEEDBACK_CHANNEL} ↗” if blocked).`);
+    ?`Copied — opening ${label} (if blocked, click its direct link below), then press ⌘V / Ctrl+V${hasImgs&&dest==='slack'?' and drop your screenshots':''}.`
+    :`Press ⌘C / Ctrl+C on the highlighted report below, then paste into ${label} (use its direct link if blocked).`);
   }else{
    setStatus(copied
-    ?`Copied Slack-ready report — paste it in ${SLACK_FEEDBACK_CHANNEL}.`
+    ?`Copied formatted report — paste it in ${SLACK_FEEDBACK_CHANNEL} or the Feedback Form.`
     :'Clipboard access is restricted in this frame — press Ctrl/⌘+C on the highlighted report below.');
   }
  }
@@ -128,9 +131,15 @@ export function FeedbackDialog({board,context,onClose}:{
   </div>
 
   {tab==='new'&&!submitted&&<form className="pf-section" onSubmit={handleSubmit}>
-   <div className="fb-slack-strip">
-    <span>All team feedback goes to <strong>{SLACK_FEEDBACK_CHANNEL}</strong> on Slack.</span>
-    <a href={SLACK_FEEDBACK_URL} target="_blank" rel="noopener noreferrer">View channel ↗</a>
+   <div className="fb-hub-banner">
+    <div>
+     <strong>Send feedback directly to the Network Atlas team</strong>
+     <small>This page runs locally in your browser without a backend — submit via the official Google Form or post with screenshots in <strong>{SLACK_FEEDBACK_CHANNEL}</strong>.</small>
+    </div>
+    <div className="pf-actions">
+     <a className="primary" href={FEEDBACK_FORM_URL} target="_blank" rel="noopener noreferrer">Open Official Feedback Form ↗</a>
+     <a href={SLACK_FEEDBACK_URL} target="_blank" rel="noopener noreferrer">Open {SLACK_FEEDBACK_CHANNEL} (Slack) ↗</a>
+    </div>
    </div>
    <div className="fb-cats" role="group" aria-label="Feedback category">
     {FEEDBACK_CATEGORIES.map(c=><button key={c.id} type="button" aria-pressed={category===c.id} onClick={()=>{setCategory(c.id);if(c.id==='feature')setSeverity('polish');}}>{c.label}</button>)}
@@ -180,13 +189,13 @@ export function FeedbackDialog({board,context,onClose}:{
    </div>
    {board&&board.devices.length>0&&<label className="fb-check"><input type="checkbox" checked={attachBoard} onChange={e=>setAttachBoard(e.target.checked)}/>Include current network layout when downloading bundle (helps reproduce topology bugs)</label>}
    <div className="pf-actions">
-    <button type="submit" className="primary">Save &amp; Prepare for {SLACK_FEEDBACK_CHANNEL}</button>
+    <button type="submit">Draft &amp; Format Report (Step 1 of 2)</button>
     <a href={METAHUB_REPO_URL} target="_blank" rel="noopener noreferrer">MetaHub ↗</a>
    </div>
   </form>}
 
   {tab==='new'&&submitted&&<section className="pf-section" aria-label="Submitted report">
-   <h4>Ready to post in {SLACK_FEEDBACK_CHANNEL}</h4>
+   <h4>Step 2 of 2 — Paste into {SLACK_FEEDBACK_CHANNEL} or the Feedback Form</h4>
    <textarea ref={previewRef} className="fb-preview" readOnly value={formatFeedbackSlackText(submitted)} aria-label="Slack-formatted feedback report"/>
    {submitted.images&&submitted.images.length>0&&<div className="fb-sub-imgs">
     <div className="fb-upload-head">
@@ -202,9 +211,11 @@ export function FeedbackDialog({board,context,onClose}:{
     </ul>
    </div>}
    <div className="pf-actions">
-    <button type="button" className="primary" onClick={()=>void copySlackText(submitted,true)}>Copy &amp; Open {SLACK_FEEDBACK_CHANNEL} ↗</button>
-    <a href={SLACK_FEEDBACK_URL} target="_blank" rel="noopener noreferrer">Open {SLACK_FEEDBACK_CHANNEL} ↗</a>
-    <button type="button" onClick={()=>void copySlackText(submitted,false)}>Copy Text</button>
+    <button type="button" className="primary" onClick={()=>void copyAndOpen(submitted,'slack')}>Copy &amp; Open {SLACK_FEEDBACK_CHANNEL} ↗</button>
+    <button type="button" onClick={()=>void copyAndOpen(submitted,'form')}>Copy &amp; Open Feedback Form ↗</button>
+    <a href={FEEDBACK_FORM_URL} target="_blank" rel="noopener noreferrer">Form link ↗</a>
+    <a href={SLACK_FEEDBACK_URL} target="_blank" rel="noopener noreferrer">Slack link ↗</a>
+    <button type="button" onClick={()=>void copyAndOpen(submitted,'none')}>Copy Text</button>
     <button type="button" onClick={()=>downloadFeedbackFile(submitted,{format:'md'})}>Download .md</button>
     <button type="button" onClick={()=>downloadFeedbackFile(submitted,{format:'json',includeBoard:attachBoard?board:undefined})}>{attachBoard&&board?'Bundle (.json + layout)':'Download .json'}</button>
     <button type="button" onClick={()=>{setSubmitted(null);setStatus('');}}>Log another</button>
@@ -214,11 +225,12 @@ export function FeedbackDialog({board,context,onClose}:{
   {tab==='history'&&<section className="pf-section" aria-label="All feedback hub">
    <div className="fb-hub-banner">
     <div>
-     <strong>Team Feedback Channel — {SLACK_FEEDBACK_CHANNEL}</strong>
-     <small>Every teammate’s bug reports, uploaded screenshots, CLI gaps, and fix updates live together in Slack.</small>
+     <strong>Central Team Feedback — Slack &amp; Google Form</strong>
+     <small>See teammate bug reports, uploaded screenshots, and fix updates in <strong>{SLACK_FEEDBACK_CHANNEL}</strong>, or submit structured feedback via the official Google Form.</small>
     </div>
     <div className="pf-actions">
      <a className="primary" href={SLACK_FEEDBACK_URL} target="_blank" rel="noopener noreferrer">Open {SLACK_FEEDBACK_CHANNEL} ↗</a>
+     <a href={FEEDBACK_FORM_URL} target="_blank" rel="noopener noreferrer">Submit via Form ↗</a>
      <a href={METAHUB_REPO_URL} target="_blank" rel="noopener noreferrer">MetaHub ↗</a>
     </div>
    </div>
@@ -250,8 +262,8 @@ export function FeedbackDialog({board,context,onClose}:{
       </div>}
      </div>
      <div className="pf-item-btns">
-      <button type="button" className="primary" onClick={()=>void copySlackText(item,true)}>Send to Slack ↗</button>
-      <button type="button" onClick={()=>void copySlackText(item,false)}>Copy</button>
+      <button type="button" className="primary" onClick={()=>void copyAndOpen(item,'slack')}>Send to Slack ↗</button>
+      <button type="button" onClick={()=>void copyAndOpen(item,'none')}>Copy</button>
       <button type="button" onClick={()=>downloadFeedbackFile(item,{format:'json'})}>.json</button>
       <button type="button" className="danger" onClick={()=>deleteFeedback(item.id)}>Remove</button>
      </div>

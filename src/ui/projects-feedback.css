@@ -127,13 +127,11 @@ nav.workspaces .ws-util .ws-dirty-dot{width:7px;height:7px;border-radius:999px;b
 .cmd-palette.pf-dlg .pf-actions a.primary{background:#0b7a5a;border-color:#0b7a5a;color:#fff}
 .cmd-palette.pf-dlg .pf-actions a.primary:hover{background:#09684d;border-color:#09684d;color:#fff}
 
-/* Slack feedback strip, team hub banner, screenshot uploader, thumbnails, and lightbox */
-.cmd-palette.pf-dlg .fb-slack-strip{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:7px 10px;border-radius:8px;background:#eef8f4;border:1px solid #b9e4d3;font-size:12px;color:#14362c}
-.cmd-palette.pf-dlg .fb-slack-strip a{color:#0b7a5a;font-weight:650;text-decoration:none}
-.cmd-palette.pf-dlg .fb-slack-strip a:hover{text-decoration:underline}
+/* Team feedback hub banner, screenshot uploader, thumbnails, and lightbox */
 .cmd-palette.pf-dlg .fb-hub-banner{display:grid;gap:8px;padding:10px 12px;border-radius:10px;background:#eef8f4;border:1px solid #b9e4d3}
-.cmd-palette.pf-dlg .fb-hub-banner strong{display:block;font-size:13px;color:#14232b}
+.cmd-palette.pf-dlg .fb-hub-banner>div>strong{display:block;font-size:13px;color:#14232b}
 .cmd-palette.pf-dlg .fb-hub-banner small{display:block;font-size:11px;color:#33454d;margin-top:2px}
+.cmd-palette.pf-dlg .fb-hub-banner small strong{display:inline;font-size:inherit;color:#14232b}
 .cmd-palette.pf-dlg .fb-upload,.cmd-palette.pf-dlg .fb-sub-imgs{display:grid;gap:8px;padding:9px 10px;border:1px dashed #b9cad2;border-radius:9px;background:#fff}
 .cmd-palette.pf-dlg .fb-upload-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:#33454d}
 .cmd-palette.pf-dlg .fb-upload-head button{min-height:28px;padding:0 10px;border-radius:7px;border:1px solid #cfd9de;background:#fff;color:#14232b;font-size:11px;font-weight:600;cursor:pointer}

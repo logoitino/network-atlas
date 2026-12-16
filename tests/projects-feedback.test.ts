@@ -9,9 +9,10 @@ import {
  renameRecentProject,saveRecentProject,serializeProjectFile,setActiveProject,slugFileName,
 } from '../src/ui/projects.ts';
 import {
- buildFeedbackContext,clearFeedback,deleteFeedback,FEEDBACK_CATEGORIES,FEEDBACK_SEVERITIES,
- filterFeedback,formatFeedbackDigestMarkdown,formatFeedbackMarkdown,formatFeedbackSlackText,
- listFeedback,saveFeedback,SLACK_FEEDBACK_CHANNEL,SLACK_FEEDBACK_CHANNEL_ID,SLACK_FEEDBACK_URL,
+ buildFeedbackContext,clearFeedback,deleteFeedback,FEEDBACK_CATEGORIES,FEEDBACK_FORM_ID,
+ FEEDBACK_FORM_RESPONSES_URL,FEEDBACK_FORM_URL,FEEDBACK_SEVERITIES,filterFeedback,
+ formatFeedbackDigestMarkdown,formatFeedbackMarkdown,formatFeedbackSlackText,listFeedback,
+ saveFeedback,SLACK_FEEDBACK_CHANNEL,SLACK_FEEDBACK_CHANNEL_ID,SLACK_FEEDBACK_URL,
  validateFeedbackImage,
 } from '../src/ui/feedback.ts';
 
@@ -152,10 +153,13 @@ test('feedback: severity, recent in-app actions, validation, Markdown formatting
  assert.match(digest,/show ip bgp missing on RSW-1/);
  assert.match(digest,/#network-atlas-feedback/);
 
- // Slack channel config, screenshot attachment validation, Slack mrkdwn & filtering
+ // Slack channel & Google Form config, screenshot attachment validation, Slack mrkdwn & filtering
  assert.equal(SLACK_FEEDBACK_CHANNEL,'#network-atlas-feedback');
  assert.equal(SLACK_FEEDBACK_CHANNEL_ID,'C0CSYB7JR5G');
  assert.equal(SLACK_FEEDBACK_URL,'https://fb.enterprise.slack.com/archives/C0CSYB7JR5G');
+ assert.equal(FEEDBACK_FORM_ID,'1zTLN0mhBJz4y4DtscqIEYCEWcPK0zRZYgnfCdT29Cjs');
+ assert.match(FEEDBACK_FORM_URL,/docs\.google\.com\/forms\/d\/e\/.+\/viewform$/);
+ assert.match(FEEDBACK_FORM_RESPONSES_URL,/1zTLN0mhBJz4y4DtscqIEYCEWcPK0zRZYgnfCdT29Cjs\/edit#responses$/);
  assert.equal(validateFeedbackImage({name:'shot.png',type:'image/png',size:200_000}),null);
  assert.equal(validateFeedbackImage({name:'shot.webp',type:'image/webp',size:500_000}),null);
  assert.match(validateFeedbackImage({name:'doc.pdf',type:'application/pdf',size:1000})??'',/not a supported image/i);
