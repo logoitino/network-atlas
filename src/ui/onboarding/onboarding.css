@@ -50,8 +50,8 @@
 @media (max-width:600px){.ladder,.ladder-pill{left:8px;top:100px}}
 
 .why-chip-wrap{position:relative;display:inline-block;vertical-align:middle}
-.why-chip{min-height:22px;padding:0 8px;border:1px solid #bfdbfe;border-radius:999px!important;background:#eff6ff;color:#1d4ed8;font-size:var(--fs-xs,11px);font-weight:650;cursor:pointer;transition:background var(--atlas-dur-hover,120ms)}
-.why-chip:hover{background:#dbeafe}
+button.why-chip{min-height:24px;padding:0 8px;border:1px solid #bfdbfe;border-radius:999px!important;background:#eff6ff;color:#1d4ed8;font-size:var(--fs-xs,11px);font-weight:650;cursor:pointer;transition:background var(--atlas-dur-hover,120ms)}
+button.why-chip:hover{background:#dbeafe}
 .why-pop{position:absolute;z-index:30;top:calc(100% + 6px);left:0;width:min(300px,70vw);display:grid;gap:4px;padding:10px 12px;background:#fff;color:#14232b;border:1px solid #cfd9de;border-radius:10px;box-shadow:0 12px 28px rgba(15,30,38,.18);font-size:var(--fs-sm,12px);line-height:1.5;text-align:left;animation:panel-in var(--atlas-dur-ui,180ms) var(--atlas-ease-out,ease-out)}
 .why-pop .why-layer{justify-self:start;font-size:var(--fs-xs,11px);color:#0b7a5a;background:#ecfdf5;border-radius:999px;padding:0 8px}
 .learn-host{display:flex;flex-direction:column;min-height:100%}

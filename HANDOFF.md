@@ -1,6 +1,17 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-15 (17:49 MST) by Metamate on cloud Linux node (authoritative MetaHub `seiuliian/network-atlas`)._
+_Last updated: 2026-12-15 (19:44 MST) by Metamate on cloud Linux node (authoritative MetaHub `seiuliian/network-atlas`)._
+
+**2026-12-15 19:44 (Metamate, cloud Linux → MetaHub + Live Artifact `2224816004774405`):**
+- **Fixed ALL 8 real teammate-reported bugs from `Photo 1.png` & live Artifact feedback:**
+  1. **Eliminated ALL 14 `<form>` tags across `src/` (blockbuster Meta Artifacts sandbox fix!):** Meta Artifacts renders inside `<iframe sandbox="allow-scripts">` without `allow-forms`, which silently blocked every `<form onSubmit>` in Chromium — breaking PC Desktop Command Prompt `Enter`, PC Desktop Wi-Fi `Connect`, Live CLI, DockConsole, Web Browser `Go`, Email, Ask Coach, Cable Label, Path Length, Complex PDU, Feedback Builder, and Project Studio. Converted all 14 to sandbox-safe `div` + `onClick` + `onKeyDown(Enter)`, added a visible **`Run`** button + crisp `#9be7c4` `C:\>` prompt in PC Command Prompt, and added a permanent regression test banning `<form>` tags under `src/`.
+  2. **Top `.workspaces` bar overlap (`Photo 1.png`):** Shifted `.hud-context` (`right: 276px; max-width: calc(100vw - 860px)`, hidden below `1180px`) so `Selected: PC1 · ...` never overlaps `Level · Projects · Feedback`.
+  3. **`Why?` chip pill clipping & horizontal scrollbar (`Photo 1.png`):** Scoped `onboarding.css` `border-radius: 999px !important` to `button.why-chip` only, and gave `details.why-chip` in `learn-v40.css` full-width `10px` radius + wrapping `<summary>` with zero clipping or horizontal scroll.
+  4. **TP-Link Archer AX55 Wi-Fi SSIDs & WPS Disable (`src/ui/ConfigTab.tsx`, `src/net/types.ts`, `src/panels.ts`):** Added full **`Wi-Fi & Wireless`** (`WifiConfigForm`) section for all `hasRadio(d)` devices (defaulting to `'wifi'` on APs & `archer-ax55`) with Add/Update/Remove SSIDs (Open/WPA2/WPA3, passphrase, VLAN) and a **WPS (Wi-Fi Protected Setup)** enable/disable toggle (`net.radio.wps`).
+  5. **UniFi AP standalone mode (`src/Builder.tsx`):** When a UniFi AP has no UniFi gateway on the board (`!unifiGatewayOf(board, focusDevice)`), `Config` now opens directly in Standalone AP mode (`ConfigTab → Wi-Fi & Wireless`) without forcing a router swap; when a UniFi gateway IS present, offers both `Open UniFi Network` and `Standalone AP settings`.
+  6. **Actionable `Show me` (`src/ui/GuidePanel2.tsx`, `src/ui/highlight.ts`, `src/ui/DesktopTab.tsx`, `tests/guide.py`):** Clicking `Show me` now opens the target device's exact tab + Desktop app (`cmd`/`wifi`/`ip`/`web`, respecting `isHost` and server Config steps, with cross-device `pendingApp` consumption), reveals the first hint if hidden, and shows the step's title on the coach mark.
+  7. **Sandboxed-iframe Copy/Paste Project Backup (`src/ui/ProjectsDialog.tsx`):** Added **Copy Backup Code** (with selectable fallback textarea) and **Restore from Pasted Code** (expanded automatically when `!persistent`), working reliably even when Meta Artifacts' sandbox blocks `<a download>` and resets memory on reload.
+- **Proof:** Independent `atlas-checker` round-2 **GO**, `tsc --noEmit` + `npm run build` green, full unit test suite **2,179 / 2,179 PASS**, pushed to MetaHub `internal/main`, and published live to `https://artifacts.internalmeta.com/a/2224816004774405`.
 
 **2026-12-15 17:49 (Metamate, cloud Linux → MetaHub + Live Artifact `2224816004774405`):**
 - **Unmistakable 2-Card Feedback Submission UX (`src/ui/FeedbackDialog.tsx`, `src/ui/projects-feedback.css`):**

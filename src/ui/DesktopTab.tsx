@@ -15,7 +15,7 @@ export function openDesktopApp(device:string,app:DesktopApp){pendingApp={device,
 /** Packet Tracer-style Desktop tab for end devices: IP Configuration, Wi-Fi (wireless clients), Command Prompt / Terminal, Web Browser. */
 export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(net:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[]};onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel').AppMeta)=>void}){
  const [app,setApp]=useState<DesktopApp>(()=>{const w=pendingApp;pendingApp=null;return w&&w.device===device.id?w.app:'ip';}); /* v41 QA: "Open terminal" lands on the Terminal / Command Prompt */
- useEffect(()=>{const f=(e:Event)=>{const d=(e as CustomEvent<{device:string;app:DesktopApp}>).detail;if(d?.device===device.id){setApp(d.app);pendingApp=null;}};window.addEventListener('atlas:desktop-app',f);return()=>window.removeEventListener('atlas:desktop-app',f);},[device.id]);
+ useEffect(()=>{if(pendingApp&&pendingApp.device===device.id){setApp(pendingApp.app);pendingApp=null;}const f=(e:Event)=>{const d=(e as CustomEvent<{device:string;app:DesktopApp}>).detail;if(d?.device===device.id){setApp(d.app);pendingApp=null;}};window.addEventListener('atlas:desktop-app',f);return()=>window.removeEventListener('atlas:desktop-app',f);},[device.id]);
  const wifi=hasWifiNic(device);
  const linux=device.kind==='server';
  return <section className="desktop-tab" aria-label="Desktop">
@@ -44,9 +44,9 @@ function WifiApp({board,device,rt,onBoard,onEvents}:{board:Board;device:Device;r
     <button className="wifi-net" aria-expanded={pick===n.ssid} onClick={()=>{setPick(pick===n.ssid?'':n.ssid);setMsg('');}}>
      <span className="wifi-bars" aria-label={`Signal ${n.signal}%`}>{n.signal>75?'▂▄▆█':n.signal>50?'▂▄▆':n.signal>25?'▂▄':'▂'}</span>
      <strong>{n.ssid}</strong><small>{n.inUse?'Connected · ':''}{n.security==='open'?'Open':n.security==='wpa3'?'Secured (WPA3)':'Secured (WPA2)'}</small></button>
-    {pick===n.ssid&&!n.inUse&&<form className="wifi-join" onSubmit={e=>{e.preventDefault();connect(n.ssid,n.security==='open');}}>
-     {n.security!=='open'&&<label className="cfg-field"><span>Network security key</span><input type="password" value={psk} autoFocus onChange={e=>setPsk(e.target.value)} aria-label={`Passphrase for ${n.ssid}`}/></label>}
-     <button type="submit" className="primary">Connect</button></form>}
+    {pick===n.ssid&&!n.inUse&&<div className="wifi-join" role="group" aria-label={`Join ${n.ssid}`}>
+     {n.security!=='open'&&<label className="cfg-field"><span>Network security key</span><input type="password" value={psk} autoFocus onChange={e=>setPsk(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();connect(n.ssid,false);}}} aria-label={`Passphrase for ${n.ssid}`}/></label>}
+     <button type="button" className="primary" onClick={()=>connect(n.ssid,n.security==='open')}>Connect</button></div>}
    </li>):<li className="fine">No networks in range — no powered access point is broadcasting an SSID yet.</li>}
   </ul>
   {msg&&<p className="fine" role="status">{msg}</p>}
@@ -65,13 +65,13 @@ function EmailApp({board,device,rt,onBoard,onEvents}:{board:Board;device:Device;
  const fld=(k:keyof MailAccount,label:string,type='text')=><label key={k} className="cfg-field"><span>{label}</span><input type={type} value={f[k]??''} onChange={e=>setF({...f,[k]:e.target.value})} aria-label={label}/></label>;
  return <div className="mail-app">
   <div className="mail-bar"><button aria-pressed={view==='inbox'} onClick={()=>setView('inbox')} disabled={!acct}>Inbox</button><button aria-pressed={view==='compose'} onClick={()=>setView('compose')} disabled={!acct}>Compose</button><button onClick={recv} disabled={!acct}>Receive</button><button aria-pressed={view==='settings'} onClick={()=>setView('settings')}>Settings</button></div>
-  {view==='settings'&&<form className="mail-form" onSubmit={e=>{e.preventDefault();save();}}><h4>Mail account</h4>
+  {view==='settings'&&<div className="mail-form" role="group" aria-label="Mail account settings"><h4>Mail account</h4>
    {fld('name','Your name')}{fld('address','Email address')}<p className="fine">Incoming (POP3) and outgoing (SMTP) servers: an IP address or a DNS name.</p>{fld('pop3','Incoming mail server (POP3)')}{fld('smtp','Outgoing mail server (SMTP)')}{fld('user','User name')}{fld('password','Password','password')}
-   <button type="submit" className="primary">Save</button></form>}
-  {view==='compose'&&<form className="mail-form" onSubmit={e=>{e.preventDefault();send();}}><h4>New message</h4>
+   <button type="button" className="primary" onClick={save}>Save</button></div>}
+  {view==='compose'&&<div className="mail-form" role="group" aria-label="New email message"><h4>New message</h4>
    <label className="cfg-field"><span>To</span><input value={c.to} onChange={e=>setC({...c,to:e.target.value})} aria-label="To"/></label>
    <label className="cfg-field"><span>Subject</span><input value={c.subject} onChange={e=>setC({...c,subject:e.target.value})} aria-label="Subject"/></label>
-   <textarea value={c.body} rows={5} onChange={e=>setC({...c,body:e.target.value})} aria-label="Message"/><button type="submit" className="primary">Send</button></form>}
+   <textarea value={c.body} rows={5} onChange={e=>setC({...c,body:e.target.value})} aria-label="Message"/><button type="button" className="primary" onClick={send}>Send</button></div>}
   {view==='inbox'&&<ul className="mail-list" aria-label="Inbox">{inbox.length?[...inbox].reverse().map((m,ri)=>{const i=inbox.length-1-ri;return <li key={i}><button className="mail-row" aria-expanded={open===i} onClick={()=>setOpen(open===i?-1:i)}><strong>{m.subject||'(no subject)'}</strong><small>{m.from}</small></button>
    {open===i&&<div className="mail-body"><small>From {m.from} · To {m.to}</small><pre>{m.body}</pre><button onClick={()=>{setInbox(deleteMail(device.id,i));setOpen(-1);}}>Delete</button></div>}</li>;}):<li className="fine">Inbox is empty — press Receive to download new mail.</li>}</ul>}
   {msg&&<p className="fine" role="status">{msg}</p>}
@@ -122,6 +122,6 @@ function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:st
   if(r.board)onBoard(r.board,`${device.name}: ${line}`);if(r.events?.length)onEvents?.(r.events,`${device.name}: ${line}`);};
  return <div className={`term${linux?' linux':''}`}>
   <pre ref={out} role="log" aria-label="Command output">{log}</pre>
-  <form onSubmit={e=>{e.preventDefault();exec();}}><label htmlFor={`term-${device.id}`}>{ps}</label><input id={`term-${device.id}`} value={cmd} autoComplete="off" spellCheck={false} type={/^Password/.test(ps)?'password':'text'} aria-label={linux?'Terminal input':'Command prompt input'} onChange={e=>setCmd(e.target.value)} onKeyDown={e=>{if(e.key==='ArrowUp'&&hist.length){e.preventDefault();const n=Math.min(hist.length-1,hi+1);setHi(n);setCmd(hist[n]);}else if(e.key==='ArrowDown'){e.preventDefault();const n=hi-1;setHi(n);setCmd(n>=0?hist[n]:'');}else if(e.key==='Escape')e.stopPropagation();}} placeholder={linux?'ip addr · ping -c 3 10.0.10.1 · traceroute …':'ipconfig · ping 10.0.10.1 · tracert …'}/></form>
+  <div className="term-row" role="group" aria-label={linux?'Terminal command':'Command prompt'}><label htmlFor={`term-${device.id}`}>{ps}</label><input id={`term-${device.id}`} value={cmd} autoComplete="off" spellCheck={false} type={/^Password/.test(ps)?'password':'text'} aria-label={linux?'Terminal input':'Command prompt input'} onChange={e=>setCmd(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();exec();}else if(e.key==='ArrowUp'&&hist.length){e.preventDefault();const n=Math.min(hist.length-1,hi+1);setHi(n);setCmd(hist[n]);}else if(e.key==='ArrowDown'){e.preventDefault();const n=hi-1;setHi(n);setCmd(n>=0?hist[n]:'');}else if(e.key==='Escape')e.stopPropagation();}} placeholder={linux?'ip addr · ping -c 3 10.0.10.1 · traceroute …':'ipconfig · ping 10.0.10.1 · tracert …'}/><button type="button" className="term-run" onClick={exec}>Run</button></div>
  </div>;
 }

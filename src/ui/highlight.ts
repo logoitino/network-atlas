@@ -86,9 +86,10 @@ export function ringElement(el:Element,label:string,ms=6000){
 
 /** "Show me": navigate, wait for the target to render, keep it clear of the guide panel, and ring it. Resolves true when
     something was highlighted. */
-export async function showTarget(t:GuideTarget,h:HighlightHosts):Promise<boolean>{
+export async function showTarget(t:GuideTarget,h:HighlightHosts,coachLabel?:string):Promise<boolean>{
  if(t.kind==='device'&&h.frameDevice3d&&await h.frameDevice3d(t.deviceId))return true;
- const label=navigateTo(t,h);
+ const label=coachLabel||navigateTo(t,h);
+ if(coachLabel)navigateTo(t,h);
  // map targets: let the camera glide (zoom-to-device ≈ 320 ms) finish before measuring
  if(t.kind==='device'||t.kind==='port'||t.kind==='optic'||t.kind==='cable')await new Promise(r=>setTimeout(r,520));
  for(let i=0;i<24;i++){await new Promise(r=>setTimeout(r,i<4?60:120));const el=targetElement(t);if(!el)continue;
@@ -97,6 +98,6 @@ export async function showTarget(t:GuideTarget,h:HighlightHosts):Promise<boolean
   if(av&&h.panBy&&r.right>av.left&&r.left<av.right&&r.bottom>av.top&&r.top<av.bottom&&el.closest('svg.builder-diagram')){const free=av.left>innerWidth/2?av.left/2:(av.right+innerWidth)/2;const dx=r.width<av.left-16?free-(r.left+r.width/2):(av.left-16)-r.right;h.panBy(dx,0);await new Promise(res=>setTimeout(res,520));}
   ringElement(el,label);return true;}
  // the asked tab / part is not there (an AP has no Desktop tab): point at the device instead
- const dev=('deviceId' in t&&t.deviceId)||undefined;if(dev&&t.kind!=='device'){const el=targetElement({kind:'device',deviceId:dev});if(el){ringElement(el,'This device');return true;}}
+ const dev=('deviceId' in t&&t.deviceId)||undefined;if(dev&&t.kind!=='device'){const el=targetElement({kind:'device',deviceId:dev});if(el){ringElement(el,coachLabel||'This device');return true;}}
  return false;
 }

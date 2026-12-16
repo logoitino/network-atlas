@@ -110,7 +110,7 @@
 .cc-pinned-wrap{pointer-events:auto}
 .cable-card .cc-field{display:flex;align-items:center;gap:6px;margin:5px 0 0;font-size:11px;color:var(--pc-dim)}
 .cable-card .cc-field select,.cable-card .cc-field input{flex:1;min-width:0;font:11px system-ui;background:#0b161b;color:var(--pc-ink);border:1px solid #33515c;border-radius:5px;padding:2px 5px}
-.cable-card form.cc-field label{display:flex;align-items:center;gap:6px;flex:1}
+.cable-card .cc-field label{display:flex;align-items:center;gap:6px;flex:1}
 .cable-card .cc-field button{font:600 11px system-ui;padding:2px 8px;border-radius:5px;border:1px solid #33515c;background:#17323c;color:var(--pc-ink)}
 .cable-card .cc-note{margin:6px 0 0;color:#ffd58a;font-size:11px}
 .cable-card .pc-close{position:absolute;top:6px;right:8px;background:none;border:0;color:var(--pc-dim);font-size:16px;cursor:pointer}

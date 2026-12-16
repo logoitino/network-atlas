@@ -74,10 +74,10 @@ function LengthBar({link}:{link:PathLink}){
 
 function LengthEditor({link,onSet}:{link:PathLink;onSet:(m:number|undefined)=>void}){
  const [v,setV]=useState('');const explicit=link.length.basis==='explicit'||(link.length.basis==='wan'&&link.length.notes.some(n=>/user-entered/.test(n)));
- return <form className="pi-edit" onSubmit={e=>{e.preventDefault();const n=Number(v);if(Number.isFinite(n)&&n>0){onSet(n);setV('');}}}>
-  <label>Measured length<input id={link.cableId?`pi-len-${link.cableId}`:undefined} type="number" min="0.1" step="0.1" inputMode="decimal" placeholder={String(link.length.meters)} value={v} onChange={e=>setV(e.target.value)} aria-label="Measured cable length in metres"/><span>m</span></label>
-  <button type="submit" disabled={!v}>Set</button>{explicit&&<button type="button" className="ghost" onClick={()=>onSet(undefined)}>Use estimate</button>}
- </form>;
+ return <div className="pi-edit" role="group" aria-label="Measured cable length">
+  <label>Measured length<input id={link.cableId?`pi-len-${link.cableId}`:undefined} type="number" min="0.1" step="0.1" inputMode="decimal" placeholder={String(link.length.meters)} value={v} onChange={e=>setV(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();const n=Number(v);if(Number.isFinite(n)&&n>0){onSet(n);setV('');}}}} aria-label="Measured cable length in metres"/><span>m</span></label>
+  <button type="button" disabled={!v} onClick={()=>{const n=Number(v);if(Number.isFinite(n)&&n>0){onSet(n);setV('');}}}>Set</button>{explicit&&<button type="button" className="ghost" onClick={()=>onSet(undefined)}>Use estimate</button>}
+ </div>;
 }
 
 function LinkCard({board,hop,next,link,open,onToggle,onSetLength}:{board:Board;hop:PathHop;next:PathHop;link:PathLink;open:boolean;onToggle:()=>void;onSetLength:(m:number|undefined)=>void}){

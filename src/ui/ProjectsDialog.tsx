@@ -5,7 +5,7 @@ import {DialogShell} from './DialogShell.tsx';
 import {
  deleteRecentProject,downloadProjectFile,filterRecentProjects,formatRelativeTime,
  isPersistentStorageAvailable,loadProjectBoard,parseProjectFile,renameRecentProject,
- saveRecentProject,useRecentProjects,type RecentProject,
+ saveRecentProject,serializeProjectFile,useRecentProjects,type RecentProject,
 } from './projects.ts';
 import './projects-feedback.css';
 
@@ -29,9 +29,44 @@ export function ProjectsDialog({board,projectId,projectName,projectNotes,level,o
  const [renameVal,setRenameVal]=useState('');
  const [status,setStatus]=useState('');
  const [error,setError]=useState('');
+ const [backupOpen,setBackupOpen]=useState(()=>!isPersistentStorageAvailable());
+ const [backupOut,setBackupOut]=useState('');
+ const [restoreIn,setRestoreIn]=useState('');
+ const backupRef=useRef<HTMLTextAreaElement>(null);
  const fileInput=useRef<HTMLInputElement>(null);
  const persistent=isPersistentStorageAvailable();
  const shown=filterRecentProjects(list,query);
+
+ async function doCopyBackup(){
+  if(!board)return;
+  setError('');
+  const entry=saveRecentProject(name,board,{id:projectId,notes,level});
+  setName(entry.name);setNotes(entry.notes??'');
+  const text=serializeProjectFile(entry.name,board,{level,notes:entry.notes});
+  setBackupOut(text);
+  setBackupOpen(true);
+  let copied=false;
+  try{if(typeof navigator!=='undefined'&&navigator.clipboard?.writeText)copied=await navigator.clipboard.writeText(text).then(()=>true,()=>false);}catch{copied=false;}
+  if(!copied)requestAnimationFrame(()=>{backupRef.current?.focus();backupRef.current?.select();});
+  const msg=copied
+   ?`Copied backup code for “${entry.name}” — paste into any note or file to keep it safe across reloads.`
+   :`Backup code ready below — press ⌘C / Ctrl+C to copy “${entry.name}” and save it in a note or file.`;
+  setStatus(msg);
+  onSaved(entry,msg);
+ }
+
+ function doRestoreBackup(){
+  setError('');
+  if(!restoreIn.trim()){setError('Paste a saved Network Atlas JSON / .atlas.json backup first.');return;}
+  try{
+   const parsed=parseProjectFile(restoreIn,'Restored project');
+   const entry=saveRecentProject(parsed.name,parsed.board,{notes:parsed.notes,level:parsed.level??level});
+   onOpenBoard(parsed.board,entry.name,entry.id,entry.notes);
+   onClose();
+  }catch(err){
+   setError(err instanceof Error?err.message:'Could not parse that project backup.');
+  }
+ }
 
  function doSaveRecent(forceNew=false){
   if(!board)return;
@@ -94,7 +129,7 @@ export function ProjectsDialog({board,projectId,projectName,projectNotes,level,o
 
  return <DialogShell label="Projects & Save Files" className="pf-dlg" onClose={onClose}>
   <input ref={fileInput} type="file" accept=".atlas.json,.json,application/json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void handleOpenFile(f);}}/>
-  {!persistent&&<p className="ss-sandbox-note">Browser storage is sandboxed on this link. Projects you save stay in Recent Projects for this session — click <strong>Save to File (.atlas.json)</strong> to keep a copy on your computer and drag-and-drop or <strong>Open File</strong> anytime to resume.</p>}
+  {!persistent&&<p className="ss-sandbox-note"><strong>Meta Artifacts sandbox notice:</strong> Browser storage is cleared on reload and file downloads may be blocked by the Artifacts viewer. Use <strong>Copy Backup Code</strong> below to save your network to a note/file, and <strong>Restore from Pasted Code</strong> to resume anytime.</p>}
   {board&&<section className="pf-section" aria-label="Save current workspace">
    <h4>Save current workspace ({board.devices.length} devices · {board.cables.length} links)</h4>
    <div className="pf-row">
@@ -104,11 +139,24 @@ export function ProjectsDialog({board,projectId,projectName,projectNotes,level,o
     <input type="text" aria-label="Project note (optional)" value={notes} onChange={e=>setNotes(e.target.value)} placeholder="Short note (optional — e.g. Dual-ISP BGP test before change)" maxLength={160}/>
    </div>
    <div className="pf-row">
-    <button type="button" className="primary" onClick={()=>doSaveRecent(false)}>Save</button>
+    <button type="button" className="primary" onClick={()=>void (persistent?doSaveRecent(false):doCopyBackup())}>{persistent?'Save':'Copy Backup Code'}</button>
+    {!persistent&&<button type="button" onClick={()=>doSaveRecent(false)}>Save for this session</button>}
     {projectId&&<button type="button" onClick={()=>doSaveRecent(true)}>Save as Copy</button>}
     <button type="button" onClick={()=>void doSaveFile()}>Save to File (.atlas.json)</button>
    </div>
   </section>}
+  <section className="pf-section fb-helper-wrap" aria-label="Copy or restore project backup code">
+   <button type="button" className="fb-helper-toggle" aria-expanded={backupOpen} onClick={()=>setBackupOpen(o=>!o)}>
+    <span><strong>Copy / Paste Backup Code</strong> (always works even when file downloads are blocked)</span>
+    <span className="fb-caret">{backupOpen?'▾ Hide':'▸ Open'}</span>
+   </button>
+   {backupOpen&&<div className="fb-helper-form">
+    {board&&<div className="pf-row"><button type="button" className="primary" onClick={()=>void doCopyBackup()}>Generate &amp; Copy Backup Code</button></div>}
+    {backupOut&&<div className="pf-field"><label htmlFor="pf-backup-out">Project backup JSON (select all &amp; press ⌘C / Ctrl+C):</label><textarea ref={backupRef} id="pf-backup-out" className="fb-preview" readOnly value={backupOut} onFocus={e=>e.currentTarget.select()}/></div>}
+    <div className="pf-field"><label htmlFor="pf-restore-in">Restore a saved project (paste backup JSON here):</label><textarea id="pf-restore-in" className="fb-preview" value={restoreIn} onChange={e=>setRestoreIn(e.target.value)} placeholder='Paste saved {"format":"network-atlas-project",...} JSON here…' rows={3}/></div>
+    <div className="pf-row"><button type="button" className="primary" disabled={!restoreIn.trim()} onClick={doRestoreBackup}>Restore Project</button></div>
+   </div>}
+  </section>
   <section className={`pf-section pf-dropzone${dragOver?' is-drag':''}`} aria-label="Recent projects"
    onDragOver={e=>{e.preventDefault();setDragOver(true);}}
    onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDragOver(false);}}

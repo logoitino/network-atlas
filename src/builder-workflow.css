@@ -536,8 +536,12 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .ipcfg-mode{display:flex;align-items:center;gap:12px;font-size:12px}.map-card .ipcfg-mode button{min-height:24px;padding:0 9px;font-size:11px}
 .term{display:flex;flex-direction:column;background:#0c0c0c;color:#d7d7d7}
 .term pre{margin:0;height:260px;overflow:auto;padding:8px 10px;font:12px/1.4 Consolas,ui-monospace,monospace;white-space:pre-wrap}
-.term form{display:flex;align-items:center;gap:4px;padding:4px 10px 8px;font:12px ui-monospace,monospace}
-.term input{flex:1;min-height:24px;padding:0;background:transparent;border:0;color:#fff;font:12px Consolas,ui-monospace,monospace;outline:none}
+.term .term-row{display:flex;align-items:center;gap:6px;padding:6px 10px 8px;font:12px ui-monospace,monospace;border-top:1px solid rgba(255,255,255,.12)}
+.term .term-row label{color:#9be7c4;font:600 12px Consolas,ui-monospace,monospace;white-space:nowrap}
+.term input{flex:1;min-width:0;min-height:28px;padding:0 6px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.18);border-radius:6px;color:#fff;font:12px Consolas,ui-monospace,monospace;outline:none}
+.term input:focus{border-color:#58b8ff}
+.term .term-run{flex:0 0 auto;min-height:28px;padding:0 12px;border-radius:6px;border:1px solid #0b7a5a;background:#0b7a5a;color:#fff;font:600 12px system-ui,sans-serif;cursor:pointer}
+.term .term-run:hover{background:#09684d}
 .term.linux{background:#1a1f24;color:#d6e6d9}.term.linux label{color:#7fe0a8}
 @media (max-width:860px){.device-tray{height:auto;grid-template-columns:1fr;grid-template-rows:auto auto}.tray-cats{grid-auto-flow:column;grid-template-rows:1fr;overflow-x:auto}.tray-cats button span{display:none}.tray-side{position:absolute;right:4px;top:4px;border:0;padding:0}.tray-search{display:none}.pdu-list{width:min(420px,92vw)}.tool-rail{top:6px;left:6px}.cfg-tab{grid-template-columns:1fr}.cfg-nav{max-height:120px}}
 .pdu-wrap{position:relative}
@@ -1669,7 +1673,7 @@ body :is(.map-card,.dock-inspector,.build-guide,.live-guide,.planner,.path-host,
 .complex-pdu .cp-periodic input[type=number]{width:70px}
 .dock-console{display:flex;flex-direction:column;height:100%;gap:4px}
 .dock-console pre{flex:1;min-height:0;margin:0;overflow:auto;padding:6px 8px;background:#0f1c22;color:#c8f3e2;border-radius:7px;font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap}
-.dock-console form{display:flex;gap:6px;align-items:center;font:12px ui-monospace,monospace}.dock-console form input{flex:1;min-height:28px}
+.dock-console .dc-form{display:flex;gap:6px;align-items:center;font:12px ui-monospace,monospace}.dock-console .dc-form input{flex:1;min-height:28px}
 .check-results ul{list-style:none;margin:0;padding:0}.check-results li{display:grid;grid-template-columns:18px 1fr;gap:0 8px;padding:4px 0;border-bottom:1px solid #f0f4f6;cursor:pointer;font-size:12.5px}
 .check-results li small{grid-column:2;color:#5e6e76}.check-results li.ok>span{color:#0b7a5a}.check-results li.bad>span{color:#b42318}
 .check-results .cr-total{margin:0 0 6px;font-size:13px}
@@ -1723,11 +1727,13 @@ body :is(.map-card,.dock-inspector,.build-guide,.live-guide,.planner,.path-host,
 .v31-hud .sel-chip{max-width:240px}
 .v31-hud .bell{background:none!important;border:0!important;color:#14232b}
 @media (max-width:1366px){.v31-hud .sel-chip{display:none}.v31-hud .workspace-counter{display:none}}
-.hud-context{position:fixed;z-index:41;top:0;right:12px;height:32px;display:flex;align-items:center;gap:14px;max-width:calc(100vw - 560px);overflow:hidden;color:#cfe3dc;pointer-events:auto}
+/* Leave room on the right for .workspaces .ws-util (Level · Projects · Feedback) so breadcrumb/selection never overlaps utility pills */
+.hud-context{position:fixed;z-index:29;top:0;right:276px;height:32px;display:flex;align-items:center;gap:12px;max-width:calc(100vw - 860px);overflow:hidden;color:#cfe3dc;pointer-events:auto}
 .hud-context .breadcrumb ol{color:#9fb7bf}.hud-context .breadcrumb li+li::before{color:#5e7a84}
 .hud-context .breadcrumb button{color:#9fe0c8}.hud-context .breadcrumb [aria-current]{color:#fff}
-.hud-context .sel-chip{color:#cfe3dc;padding:0;max-width:340px;display:inline!important}.hud-context .sel-chip b{color:#fff}
-@media (max-width:1100px){.hud-context .sel-chip{display:none!important}}
+.hud-context .sel-chip{color:#cfe3dc;padding:0;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline!important}.hud-context .sel-chip b{color:#fff}
+@media (max-width:1360px){.hud-context .sel-chip{display:none!important}}
+@media (max-width:1180px){.hud-context{display:none!important}}
 .world-arrival-mobile{display:none}
 @media (max-width:600px){
  .hud-context{display:none}

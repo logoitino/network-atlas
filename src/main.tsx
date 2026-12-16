@@ -85,7 +85,7 @@ function App(){
      </svg>
      <div className="scene-note">Selected: <strong>{names[selected]}</strong> · {state.why}{frameVlan!==null&&<span className="frame-note"> Access switch classifies the request as VLAN {frameVlan}.</span>}{vlanLab&&lab.trace==='blocked'&&<span className="frame-note"> Forwarding: blocked.</span>}</div>
     </div>:<Hardware lab={lab} selected={selected} onSelect={setSelected}/>}
-    {consoleOpen&&<div className="terminal"><header><span>ACCESS SWITCH · IOS-STYLE TRAINING</span><button onClick={()=>runCli('?')} disabled={busy}>Commands</button></header><pre ref={output} aria-label="Console output" role="log">{log}</pre><form onSubmit={e=>{e.preventDefault();runCli(cmd);}}><label htmlFor="command">{prompt[mode]}</label><input ref={input} id="command" value={cmd} onChange={e=>setCmd(e.target.value)} autoComplete="off" spellCheck={false} placeholder="Enter a practice command" disabled={busy}/><button disabled={busy}>Run</button></form></div>}
+    {consoleOpen&&<div className="terminal"><header><span>ACCESS SWITCH · IOS-STYLE TRAINING</span><button type="button" onClick={()=>runCli('?')} disabled={busy}>Commands</button></header><pre ref={output} aria-label="Console output" role="log">{log}</pre><div className="terminal-row" role="group" aria-label="Console command"><label htmlFor="command">{prompt[mode]}</label><input ref={input} id="command" value={cmd} onChange={e=>setCmd(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();runCli(cmd);}}} autoComplete="off" spellCheck={false} placeholder="Enter a practice command" disabled={busy}/><button type="button" disabled={busy} onClick={()=>runCli(cmd)}>Run</button></div></div>}
     <div className="notice hud-status" role="status">{notice}</div>
    </section>
 

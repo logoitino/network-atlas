@@ -30,7 +30,8 @@ def main():
         for _ in range(8):
             pg.get_by_role('button', name='Show me').click(); pg.wait_for_timeout(1300)
             r = pg.locator('.hl-ring')
-            if r.count() and pg.locator('.hl-mark').inner_text() in ('This device', 'This port'):
+            mark = pg.locator('.hl-mark').inner_text().strip() if pg.locator('.hl-mark').count() else ''
+            if r.count() and mark and not mark.startswith(('The ', 'Data center')):
                 assert not overlap(r.bounding_box(), g.bounding_box()), 'Show me keeps the target clear of the guide'
                 ringed = True; pg.screenshot(path=str(ART / 'atlas-v38-guide-showme.png')); pg.keyboard.press('Escape'); break
             pg.keyboard.press('Escape'); d0 = done()

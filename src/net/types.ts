@@ -115,7 +115,7 @@ export type NetConfig={
  ha?:HaCfg;
  ips?:IpsCfg;
  portChannels?:Record<string,{minLinks?:number}>;
- radio?:{ch24?:number;ch5?:number;ch6?:number;txDbm?:number};
+ radio?:{ch24?:number;ch5?:number;ch6?:number;txDbm?:number;wps?:boolean};
  ifaces?:Record<string,IfaceCfg>;          // keyed by simulator slot (Cu1, Fo1 …)
  hostExtra?:{routes?:StaticRoute[];vlans?:{vlan:number;ip:string;mask:string}[];bond?:{name:string;mode:'active-backup'|'802.3ad'|'balance-rr';members:string[]}}; // Linux host: static routes, 802.1Q sub-interfaces, bonding (modelled active-backup)
  loopbacks?:Record<string,{ip:string;mask:string;description?:string;shutdown?:boolean;ipv6?:Ip6If}>; // interface Loopback N

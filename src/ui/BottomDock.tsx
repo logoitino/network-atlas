@@ -136,19 +136,19 @@ export function ComplexPduDialog({board,init,onCreate,onClose}:{board:Board;init
  const [s,setS]=useState<ComplexSpec>({proto:'ICMP',src:hosts[0]?.id??'',dst:'',ttl:32,size:32,...init});
  const set=(p:Partial<ComplexSpec>)=>setS(v=>({...v,...p}));
  return <div className="palette-backdrop" onPointerDown={e=>{if(e.target===e.currentTarget)onClose();}}>
-  <form className="cmd-palette complex-pdu" role="dialog" aria-label="Complex PDU" onSubmit={e=>{e.preventDefault();if(s.src&&s.dst)onCreate(s);}}>
+  <div className="cmd-palette complex-pdu" role="dialog" aria-label="Complex PDU">
    <header><strong>{s.edit!==undefined?'Edit PDU':'Create complex PDU'}</strong><button type="button" onClick={onClose} aria-label="Close complex PDU">×</button></header>
    <div className="cp-grid">
     <label>Protocol<select value={s.proto} onChange={e=>{const p=COMPLEX_PROTOS.find(x=>x[0]===e.target.value);set({proto:e.target.value,port:p?.[1]});}}>{COMPLEX_PROTOS.map(([p])=><option key={p}>{p}</option>)}</select></label>
     <label>Source<select value={s.src} onChange={e=>set({src:e.target.value})}>{hosts.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
-    <label>Destination (device, IP or name)<input list="cp-dests" value={s.dst} onChange={e=>set({dst:e.target.value})} placeholder="10.0.20.12" required/><datalist id="cp-dests">{hosts.filter(d=>d.id!==s.src).map(d=><option key={d.id} value={d.name}/>)}</datalist></label>
+    <label>Destination (device, IP or name)<input list="cp-dests" value={s.dst} onChange={e=>set({dst:e.target.value})} onKeyDown={e=>{if(e.key==='Enter'&&s.src&&s.dst){e.preventDefault();onCreate(s);}}} placeholder="10.0.20.12" required/><datalist id="cp-dests">{hosts.filter(d=>d.id!==s.src).map(d=><option key={d.id} value={d.name}/>)}</datalist></label>
     {s.proto!=='ICMP'&&<label>Port<input type="number" min={1} max={65535} value={s.port??''} onChange={e=>set({port:Number(e.target.value)||undefined})}/></label>}
     <label>TTL<input type="number" min={1} max={255} value={s.ttl} onChange={e=>set({ttl:Number(e.target.value)||32})}/></label>
     <label>Size (bytes)<input type="number" min={0} max={9000} value={s.size} onChange={e=>set({size:Number(e.target.value)||0})}/></label>
     <label className="cp-periodic"><input type="checkbox" checked={Boolean(s.periodic)} onChange={e=>set({periodic:e.target.checked?5:undefined})}/>Periodic{s.periodic?<> every <input type="number" min={1} max={600} value={s.periodic} onChange={e=>set({periodic:Math.max(1,Number(e.target.value)||5)})} aria-label="Interval (s)"/> s</>:' (one shot)'}</label>
    </div>
-   <div className="lg-actions"><button type="button" onClick={onClose}>Cancel</button><button type="submit" className="primary" disabled={!s.src||!s.dst}>{s.edit!==undefined?'Save PDU':'Create PDU'}</button></div>
-  </form>
+   <div className="lg-actions"><button type="button" onClick={onClose}>Cancel</button><button type="button" className="primary" disabled={!s.src||!s.dst} onClick={()=>{if(s.src&&s.dst)onCreate(s);}}>{s.edit!==undefined?'Save PDU':'Create PDU'}</button></div>
+  </div>
  </div>;
 }
 
@@ -176,19 +176,20 @@ export function DockConsole({board,deviceId,rt,names,onBoard}:{board:Board;devic
  const curSes=sessions.current.get(d.id)??consoleStartCli(d);const gh=pager?'':ghostFor(d,curSes,line,board);
  return <div className="dock-console"><CliLog className="dc-log" label={`${d.name} console output`} text={(logs[d.id]??`Connected to ${d.name}. Type ? for help.\n`)+(pager?' --More-- ':'')}/>
   <ModeCrumbs d={d} s={curSes} onExit={ls=>runAll(ls,false)}/>
-  <form onSubmit={e=>{e.preventDefault();if(pager&&!line)return;runAll([line],true);setLine('');}}><span className="dc-prompt">{pager?'--More--':pr}</span>
+  <div className="dc-form" role="group" aria-label={`${d.name} console command`}><span className="dc-prompt">{pager?'--More--':pr}</span>
    <span className="cli-input-wrap"><GhostText cmd={line} ghostText={gh}/><input ref={inp} aria-label={`${d.name} console input`} value={line} autoComplete="off" spellCheck={false} placeholder={pager?'Space: next page · Enter: next line · q: quit':'Type a command (? for help · Tab completes)'}
     onChange={e=>{if(pager)setPagers(m=>({...m,[d.id]:null}));setLine(e.target.value);tabSt.current=null;}}
     onPaste={e=>{const sp=splitPaste(line,e.clipboardData.getData('text'));if(!sp)return;e.preventDefault();runAll(sp.lines,false);setLine(sp.rest);}}
     onKeyDown={e=>{const ses=sessions.current.get(d.id)??consoleStartCli(d);
      if(pager&&e.key.length===1&&e.key!==' '&&e.key.toLowerCase()!=='q'){setPagers(m=>({...m,[d.id]:null}));}
      else if(pager){e.preventDefault();const r=pagerKey(pager,e.key===' '||e.key==='Enter'?e.key:'q',ses);if(r.add)add(r.add.replace(/^\n/,'')+'\n');setPagers(m=>({...m,[d.id]:r.pager}));return;}
+     if(e.key==='Enter'){e.preventDefault();e.stopPropagation();runAll([line],true);setLine('');return;}
      if((e.key==='z'||e.key==='Z')&&e.ctrlKey){e.preventDefault();runAll(exitCmds(d,ses),false);return;}
      if((e.key==='Tab'&&!tabSt.current||e.key==='ArrowRight'&&(e.currentTarget as HTMLInputElement).selectionStart===line.length)&&gh){e.preventDefault();setLine(line+gh);return;}
      if(e.key==='Tab'){e.preventDefault();const r=tabStep(d,ses,line,board,tabSt.current);tabSt.current=r.state;setLine(r.cmd);if(r.list)add(`${pr} ${r.state?.base??line}\n${r.list.join("  ")}\n`);}
      else if(e.key==='ArrowUp'&&hist.current.length){e.preventDefault();hIdx.current=Math.min(hist.current.length-1,hIdx.current+1);setLine(hist.current[hIdx.current]);}
      else if(e.key==='ArrowDown'){e.preventDefault();hIdx.current=Math.max(-1,hIdx.current-1);setLine(hIdx.current>=0?hist.current[hIdx.current]:'');}}}/></span>
-   <button type="submit">Run</button></form>
+   <button type="button" onClick={()=>{if(pager&&!line)return;runAll([line],true);setLine('');}}>Run</button></div>
  </div>;
 }
 

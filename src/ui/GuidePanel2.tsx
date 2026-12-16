@@ -18,6 +18,8 @@ import {useGuide} from './useGuide';
 import {assistStep,tickProgress} from '../learn/howto';
 import {loadPopQuizEnabled,popQuizForStep,savePopQuizEnabled} from '../learn/popQuiz';
 import {showTarget,clearHighlight,type HighlightHosts} from './highlight';
+import {openDesktopApp} from './DesktopTab';
+import {isHost} from './ConfigTab';
 import './guide-panel.css';
 
 type Place={mode:'dock'|'float';x:number;y:number;collapsed:boolean};
@@ -101,9 +103,30 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
  const defaultTarget=(st:GuideStep):GuideTarget|undefined=>{if(st.do.cli?.device&&board.devices.some(d=>d.id===st.do.cli!.device))return {kind:'device',deviceId:st.do.cli.device};
   const text=`${st.title} ${st.why}`.toLowerCase(),named=[...board.devices].sort((a,b)=>b.name.length-a.name.length).find(d=>d.name.length>2&&new RegExp(`(^|[^a-z0-9-])${d.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}([^a-z0-9-]|$)`).test(text));
   if(named)return {kind:'device',deviceId:named.id};const d=board.devices.find(x=>x.rack&&x.kind!=='power')??board.devices.find(x=>x.kind!=='power');return d?{kind:'device',deviceId:d.id}:undefined;};
- const showMe=async(s:GuideStep)=>{const t=g.target(s)??defaultTarget(s);if(!t){setResult({id:s.id,ok:false,detail:'This step has nothing on screen to point at — follow the instructions below.'});return;}
-  const ok=await showTarget(t,{...hosts,avoid});
-  if(!ok)setResult({id:s.id,ok:true,detail:t.kind==='dc'||t.kind==='zone'?'Opened the data-center view for this step — the instructions below say where to look.':'Brought the right view up — follow the instructions below.'});
+ const showMe=async(s:GuideStep)=>{
+  const t=g.target(s)??defaultTarget(s);
+  if(!t){setResult({id:s.id,ok:false,detail:'This step has nothing on screen to point at — follow the instructions below.'});return;}
+  /* Make "Show me" genuinely actionable: open the right device tab + desktop app and reveal the first hint if hidden */
+  const devId='deviceId' in t?t.deviceId:undefined;
+  const dev=devId?board.devices.find(d=>d.id===devId):undefined;
+  const txt=`${s.title} ${(s.do.ui??[]).join(' ')} ${s.why}`.toLowerCase();
+  if(dev&&(t.kind==='device'||(t.kind==='tab'&&t.tab==='desktop'))){
+   if(isHost(dev)&&dev.kind!=='ap'){
+    if(dev.kind==='server'&&/dhcp|dns|http|ftp|tftp|aaa|mail|syslog|ntp|server service/.test(txt)&&!s.do.cli)hosts.openTab(dev.id,'config');
+    else if(s.do.cli||/ping|command prompt|terminal|ipconfig|tracert|nslookup|curl|shell/.test(txt)){openDesktopApp(dev.id,'cmd');hosts.openTab(dev.id,'desktop');}
+    else if(/wi-?fi|ssid|passphrase|wireless/.test(txt)){openDesktopApp(dev.id,'wifi');hosts.openTab(dev.id,'desktop');}
+    else if(/ip address|subnet|gateway|dhcp|dns|ip config/.test(txt)){openDesktopApp(dev.id,'ip');hosts.openTab(dev.id,'desktop');}
+    else if(/browser|http|web page/.test(txt)){openDesktopApp(dev.id,'web');hosts.openTab(dev.id,'desktop');}
+    else if(t.kind==='device')hosts.openTab(dev.id,'desktop');
+   }else if(t.kind==='device'){
+    if(s.do.cli)hosts.openTab(dev.id,'cli');
+    else if(/wi-?fi|ssid|wps|config|vlan|dhcp|nat|acl|password|route|settings|web ui/.test(txt))hosts.openTab(dev.id,'config');
+    else if(/psu|fan|optic|power|cable|port|led/.test(txt))hosts.openTab(dev.id,'physical');
+   }
+  }
+  if((p?.hint[s.id]??0)===0&&s.hints?.length)g.moreHint(s.id);
+  const ok=await showTarget(t,{...hosts,avoid},s.title);
+  setResult({id:s.id,ok:true,detail:ok?`Opened & highlighted ${dev?dev.name:'the target'} — follow the highlighted instructions below.`:t.kind==='dc'||t.kind==='zone'?'Opened the data-center view for this step — the instructions below say where to look.':'Brought the right view up — follow the instructions below.'});
   // a floating card that covers the target moves to the opposite corner
   if(ok&&place.mode==='float'){const ring=document.querySelector('.hl-ring')?.getBoundingClientRect(),me=panel.current?.getBoundingClientRect();
    if(ring&&me&&ring.right>me.left&&ring.left<me.right&&ring.bottom>me.top&&ring.top<me.bottom){const host=(panel.current?.offsetParent as HTMLElement|null)?.getBoundingClientRect();if(host)setPlace(q=>({...q,x:q.x>host.width/2-me.width/2?12:host.width-me.width-12}));}}};

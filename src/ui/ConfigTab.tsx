@@ -17,6 +17,7 @@ import {InterfacesTable} from './InterfacesTable';
 import {TemplatesForm} from './TemplatesForm';
 import {currentConfig} from '../manage';
 import {cableAt} from '../builderGuide';
+import {hasRadio} from '../net/topology';
 import type {Acl,AclRule,DhcpPool,IfaceCfg,NetConfig,StaticRoute} from '../net/types';
 
 const IPV4=/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
@@ -31,9 +32,9 @@ type Section={id:string;label:string;group:string};
 
 /** Packet Tracer-style Config tab: GUI forms that write the same config the CLI does, with the equivalent commands echoed in this device's own syntax (src/cli/intents.ts). */
 export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli,rt}:{rt?:NetRuntime;board:Board;device:Device;onNet:(net:NetConfig,cmds:string[])=>void;onPatch:(delta:Partial<Device>,msg:string)=>void;note:(m:string)=>void;initialPort?:string;onRunCli?:(lines:string[])=>void}){
- const d=device,net=d.net??{},sw=d.kind==='switch',rl=isRouterLike(d)||d.kind==='switch';
+ const d=device,net=d.net??{},sw=d.kind==='switch',rl=isRouterLike(d)||d.kind==='switch',wifiCap=hasRadio(d);
  const [showAllPorts,setShowAllPorts]=useState(false);
- const sections:Section[]=[{id:'templates',label:'Quick setup (templates)',group:'Global'},{id:'global',label:'Settings',group:'Global'},...(d.kind==='server'?[{id:'srv',label:'Server services (HTTP, DHCP, DNS, FTP…)',group:'Services'}]:[]),...(d.kind!=='patch'&&(d.kind as string)!=='power'&&d.kind!=='server'?[{id:'services',label:'Access, DNS, web, time & monitoring',group:'Services'}]:[]),...((d.kind==='router'||d.kind==='firewall')&&(Boolean(net.pppoeServer)||providerOwned(d)&&!configurableByCli(d))?[{id:'pppoe',label:'PPPoE server (provider)',group:'Services'}]:[]),
+ const sections:Section[]=[{id:'templates',label:'Quick setup (templates)',group:'Global'},{id:'global',label:'Settings',group:'Global'},...(wifiCap?[{id:'wifi',label:'Wi-Fi & Wireless',group:'Wireless'}]:[]),...(d.kind==='server'?[{id:'srv',label:'Server services (HTTP, DHCP, DNS, FTP…)',group:'Services'}]:[]),...(d.kind!=='patch'&&(d.kind as string)!=='power'&&d.kind!=='server'?[{id:'services',label:'Access, DNS, web, time & monitoring',group:'Services'}]:[]),...((d.kind==='router'||d.kind==='firewall')&&(Boolean(net.pppoeServer)||providerOwned(d)&&!configurableByCli(d))?[{id:'pppoe',label:'PPPoE server (provider)',group:'Services'}]:[]),
   ...(rl?[{id:'static',label:'Static',group:'Routing'},{id:'ospf',label:'OSPF',group:'Routing'},{id:'dhcp',label:'DHCP pools',group:'Services'},{id:'acl',label:'Access lists',group:'Security'},{id:'nat',label:'NAT',group:'Security'}]:[]),
   ...(sw?[{id:'vlans',label:'VLAN database',group:'Switching'}]:[]),
   ...(isMerakiMx(d)?[{id:'sdwan',label:'SD-WAN & traffic shaping',group:'Security & SD-WAN'}]:[]),
@@ -41,7 +42,7 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli,
   ...ports(d).filter(p=>showAllPorts||ports(d).length<=12||p===initialPort||Boolean(cableAt(board,{device:d.id,port:p}))||Boolean(net.ifaces?.[p]?.ip||net.ifaces?.[p]?.description||net.ifaces?.[p]?.sub)).map(p=>({id:'if:'+p,label:hostPortName(board,d,p).replace(/^TenGigabitEthernet/,'Te').replace(/^TwentyFiveGigE/,'Twe').replace(/^HundredGigE/,'Hu').replace(/^GigabitEthernet/,'Gi').replace(/^Ethernet/,'Eth'),group:'Interface'})),
   ...(sw?Object.keys(net.svis??{}).map(v=>({id:'svi:'+v,label:`Vlan${v}`,group:'Interface'})):[]),
  ];
- const [sec,setSec]=useState(initialPort?'if:'+initialPort:d.kind==='server'?'srv':'global');
+ const [sec,setSec]=useState(initialPort?'if:'+initialPort:d.kind==='server'?'srv':wifiCap&&(d.kind==='ap'||d.modelKey==='archer-ax55')?'wifi':'global');
  const [log,setLog]=useState<string[]>([]);
  const logRef=useRef<HTMLPreElement>(null);
  useEffect(()=>{if(initialPort)setSec('if:'+initialPort);},[initialPort]);
@@ -54,6 +55,7 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli,
   <nav className="cfg-nav" aria-label="Configuration sections">{sections.map(s=>{const h=s.group!==group?(group=s.group):'';return <div key={s.id}>{h&&<h5>{h}</h5>}<button aria-pressed={cur===s.id} onClick={()=>setSec(s.id)}>{s.label}</button></div>;})}{ports(d).length>12&&<button className="cfg-more" onClick={()=>setShowAllPorts(v=>!v)}>{showAllPorts?'Show used ports only':`Show all ${ports(d).length} ports`}</button>}</nav>
   <div className="cfg-pane">
    {cur==='global'&&<GlobalForm board={board} d={d} net={net} apply={apply} onPatch={onPatch} note={note}/>}
+   {cur==='wifi'&&<WifiConfigForm d={d} net={net} apply={apply} note={note}/>}
    {cur==='templates'&&<TemplatesForm device={d} onRunCli={lines=>onRunCli?onRunCli(lines):note('Open the CLI to run these commands.')}/>}
    {cur==='interfaces'&&<InterfacesTable board={board} device={d} onOpen={p=>setSec('if:'+p)} onRunCli={lines=>onRunCli?onRunCli(lines):note('Open the CLI to run these commands.')}/>}
    {cur==='services'&&<ServicesForm device={d} apply={apply} note={note}/>}
@@ -235,6 +237,46 @@ function NatForm({d,net,apply,note}:{d:Device;net:NetConfig;apply:(n:NetConfig,c
   <table className="cfg-table"><tbody>{(net.nat?.static??[]).map((x,i)=><tr key={i}><td>{x.inside} → {x.outside}</td><td><button onClick={()=>apply({...net,nat:{...net.nat,static:net.nat!.static!.filter((_,k)=>k!==i)}},[`no ip nat inside source static ${x.inside} ${x.outside}`])}>Remove</button></td></tr>)}</tbody></table>
  </div>;
 }
+function WifiConfigForm({d,net,apply,note}:{d:Device;net:NetConfig;apply:(n:NetConfig,c:string[])=>void;note:(m:string)=>void}){
+ const list=net.ssids??[];
+ const [name,setName]=useState(''),[sec,setSec]=useState<'open'|'wpa2'|'wpa3'>('wpa3'),[psk,setPsk]=useState(''),[vlan,setVlan]=useState('1');
+ const isHomeRouter=d.modelKey==='archer-ax55'||d.kind==='router'||d.kind==='firewall';
+ const wpsOn=net.radio?.wps??(d.modelKey==='archer-ax55');
+ const add=()=>{
+  const clean=name.trim();
+  if(!clean)return note('Enter an SSID name (e.g. HOME or GUEST).');
+  if(sec!=='open'&&psk.trim().length<8)return note('WPA2/WPA3 passphrase must be at least 8 characters.');
+  const vid=Math.max(1,Math.min(4094,Math.round(Number(vlan)||1)));
+  const entry={name:clean,vlan:vid,security:sec,...(sec!=='open'?{psk:psk.trim()}:{})};
+  const next=[...list.filter(x=>x.name!==clean),entry];
+  apply({...net,ssids:next},[`# Wireless SSID "${clean}" (${sec.toUpperCase()}, VLAN ${vid})`]);
+  setName('');setPsk('');
+ };
+ const toggleWps=(on:boolean)=>{
+  apply({...net,radio:{...(net.radio??{}),wps:on}},[on?'# WPS enabled':'# WPS disabled (recommended)']);
+  note(on?`${d.name}: WPS enabled.`:`${d.name}: WPS disabled (recommended security best practice).`);
+ };
+ return <div className="cfg-form">
+  <h4>Wi-Fi &amp; Wireless SSIDs</h4>
+  <p className="fine">Broadcast wireless networks from {d.name}. Laptops and phones can join these SSIDs from Desktop → Wi-Fi.</p>
+  <div className="cfg-grid3">
+   <label><span>SSID name</span><input value={name} onChange={e=>setName(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();add();}}} placeholder="HOME"/></label>
+   <label><span>Security</span><select value={sec} onChange={e=>setSec(e.target.value as 'open'|'wpa2'|'wpa3')}><option value="wpa3">WPA3-Personal</option><option value="wpa2">WPA2-Personal</option><option value="open">Open (no password)</option></select></label>
+   <label><span>VLAN</span><input type="number" min={1} max={4094} value={vlan} onChange={e=>setVlan(e.target.value)}/></label>
+  </div>
+  {sec!=='open'&&<label className="cfg-field"><span>Passphrase (8+ chars)</span><input type="text" value={psk} onChange={e=>setPsk(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();add();}}} placeholder="Home-WiFi-2026!"/></label>}
+  <div className="cfg-row"><button type="button" className="primary" onClick={add}>Add / Update SSID</button></div>
+  {list.length>0?<table className="cfg-table"><thead><tr><th>SSID</th><th>Security</th><th>VLAN</th><th/></tr></thead><tbody>
+   {list.map(s=><tr key={s.name}><td><strong>{s.name}</strong>{s.psk?<small> · {s.psk}</small>:null}</td><td>{s.security==='open'?'Open':s.security.toUpperCase()}</td><td>{s.vlan}</td><td><button type="button" onClick={()=>apply({...net,ssids:list.filter(x=>x.name!==s.name)},[`# Removed SSID "${s.name}"`])}>Remove</button></td></tr>)}
+  </tbody></table>:<p className="fine">No wireless networks broadcasting yet — add one above.</p>}
+  {isHomeRouter&&<>
+   <h4>Wireless Security (WPS)</h4>
+   <label className="cfg-check"><input type="checkbox" checked={wpsOn} onChange={e=>toggleWps(e.target.checked)}/>Enable WPS (Wi-Fi Protected Setup)</label>
+   <p className="fine">{wpsOn?'WPS is currently ON — uncheck to disable WPS (recommended: WPS PINs are vulnerable to brute-force attacks).':'WPS is disabled (recommended).'}</p>
+  </>}
+ </div>;
+}
+
 export {okIp,okMask,cidr};
 
 /** Speeds a port can actually run at, from its interface class. */

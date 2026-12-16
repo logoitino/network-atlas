@@ -202,10 +202,10 @@ export function AskCoach({
   </nav>
 
   {tab==='ask'&&<div className="coach-body">
-   <form className="coach-search" onSubmit={e=>{e.preventDefault();ask(query);}}>
-    <input type="search" aria-label="Ask a networking question" placeholder="Ask: What is BGP? Build a home or campus network? STP, HSRP, IPv6, ACLs, Fiber, CCNA…" value={query} onChange={e=>setQuery(e.target.value)}/>
-    <button type="submit" className="primary">Ask</button>
-   </form>
+   <div className="coach-search" role="search">
+    <input type="search" aria-label="Ask a networking question" placeholder="Ask: What is BGP? Build a home or campus network? STP, HSRP, IPv6, ACLs, Fiber, CCNA…" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();ask(query);}}}/>
+    <button type="button" className="primary" onClick={()=>ask(query)}>Ask</button>
+   </div>
 
    <div className="coach-starters" aria-label="Example questions">
     {STARTER_QUESTIONS.map(sq=><button key={sq} type="button" className="drill-deck-btn" onClick={()=>ask(sq)}>{sq.length>62?sq.slice(0,61)+'…':sq}</button>)}

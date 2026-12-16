@@ -72,7 +72,7 @@ import type {CliSession} from './cli/ios';
 import {AiJobPanel} from './ui/AiJobPanel';
 import {FailureLab} from './ui/FailureLab';
 import {UnifiController} from './ui/UnifiController';
-import {isUnifi} from './cli/unifi';
+import {isUnifi,gatewayOf as unifiGatewayOf} from './cli/unifi';
 import {CareerPath,LevelCompleteCard} from './ui/CareerPath';
 import {completionCard,levelTray,type CompletionCard} from './learn/career';
 import {CareerQuiz} from './ui/CareerQuiz';
@@ -846,7 +846,7 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  const closeTour=()=>{setTourOpen(false);try{localStorage.setItem('network-atlas-tour-done','1');}catch{/* */}};
  const [welcome,setWelcome]=useState<UiMemory|null>(()=>{const m=loadUi();return m&&Date.now()-m.at>120000&&!loadExerciseState()?.fresh?m:null;});
  const [quizSeed]=useState(()=>Date.now()%997);
- const [failOpen,setFailOpen]=useState(false),[unifiFor,setUnifiFor]=useState<string|null>(null);
+ const [failOpen,setFailOpen]=useState(false),[unifiFor,setUnifiFor]=useState<string|null>(null),[unifiStandalone,setUnifiStandalone]=useState(false);
  const [howtoOpen,setHowtoOpen]=useState(false);
  /* v46 Mission Guide (learn): one calm guide surface for difficult setups */
  const [missionRef,setMissionRef]=useState<{id:string;title?:string;vendor?:string}|null>(null),[cliErrs,setCliErrs]=useState(0);
@@ -2363,6 +2363,8 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
  // v33 (DC): power gear opens on its Facility tab when it gets focus; Physical stays one click away
  const focusId=focus&&focus.kind==='device'?focus.id:'';
  useEffect(()=>{const d=focusId?at(board,focusId):undefined;if(d&&hasFacilityPanel(d))setInspTab('config');},[focusId]); // eslint-disable-line react-hooks/exhaustive-deps
+ const focusDevKey=focus?('id' in focus?focus.id:focus.device):'';
+ useEffect(()=>{setUnifiStandalone(false);},[focusDevKey]);
  async function openFile(f:File){try{if(f.size>6_000_000)throw new Error('Project file is larger than 6 MB.');const parsed=parseProjectFile(await f.text(),f.name);const entry=saveRecentProject(parsed.name,parsed.board,{notes:parsed.notes,level:parsed.level??level});setProjectId(entry.id);setProjectName(entry.name);setProjectNotes(entry.notes??'');replace(parsed.board,`Opened “${entry.name}”: ${parsed.board.devices.length} devices, ${parsed.board.cables.length} links. Added to Recent Projects.`,'open');}catch(err){note(err instanceof Error?err.message:'Unable to read project file.');}}
  /* Handle StartScreen / top-bar project-open, quick-start templates, and feedback requests via fresh ref (no stale closures) */
  const openReqRef=useRef<(req:OpenProjectRequest)=>void>(()=>{});
@@ -2971,9 +2973,9 @@ export function Builder({view:viewProp,onNavigate,career}:{view:'network'|'dc'|'
     {cli?<LiveManageDrawer board={board} device={focusDevice} onSelectDevice={id=>{select(id);setFocus({kind:'device',id});}} onUpdateBoard={update}
       onTraceResult={(links,nextHops,msg)=>{setHighlight(links);setHops(nextHops);setTraceMessage(msg);note(msg);}}
       onOpenChassis={()=>showChassis(focusDevice.id)} onDeleteDevice={id=>{setFocus(null);setLiveOpen(false);removeById(id);}} onClose={()=>setLiveOpen(false)} queued={cliQueue} rt={rt} onEvents={(ev,line)=>{const m=line.match(/(?:ping|traceroute|tracert)\s+(\S+)/i);const dst=m?deviceByAddr(m[1],ev)?.id:undefined;recordTraffic(focusDevice.id,dst??focusDevice.id,/trace/i.test(line)?'TRACE':'ICMP',{events:ev,ok:ev.some(e=>e.action==='reply'||e.action==='receive'&&/reply/i.test(e.summary)),output:[]});}}/>
-    :tab==='config'&&isUnifi(focusDevice)?<div className="unifi-wrap"><p className="fine">{focusDevice.name} is managed by the UniFi Network application, like the real gear.</p><button className="primary" onClick={()=>setUnifiFor(focusDevice.id)}>Open UniFi Network</button></div>
+    :tab==='config'&&isUnifi(focusDevice)&&!(focusDevice.kind==='ap'&&(unifiStandalone||!unifiGatewayOf(board,focusDevice)))?<div className="unifi-wrap"><p className="fine">{focusDevice.name} is managed by the UniFi Network application, like the real gear.</p><div className="cfg-row"><button type="button" className="primary" onClick={()=>setUnifiFor(focusDevice.id)}>Open UniFi Network</button>{focusDevice.kind==='ap'&&<button type="button" onClick={()=>setUnifiStandalone(true)}>Standalone AP settings</button>}</div></div>
     :tab==='facility'?<FacilityPanel board={board} device={focusDevice} onChange={(nb,m)=>update(nb,m)}/>
-    :tab==='config'?<ConfigTab key={`${focusDevice.id}:${svcNonce}`} rt={rt} board={board} device={focusDevice} onNet={setNet} onPatch={patchFocus} note={note} initialPort={focus.kind==='port'?focus.port:undefined} onRunCli={lines=>runCommands({device:focusDevice.id,lines})}/>
+    :tab==='config'?<>{isUnifi(focusDevice)&&focusDevice.kind==='ap'&&<div className="unifi-wrap"><p className="fine">{unifiGatewayOf(board,focusDevice)?`Editing ${focusDevice.name} standalone settings.`:`${focusDevice.name} is in standalone AP mode (no UniFi gateway detected — configure Wi-Fi SSIDs below without swapping your router).`}</p>{unifiGatewayOf(board,focusDevice)&&<button type="button" onClick={()=>setUnifiStandalone(false)}>Back to UniFi Network</button>}</div>}<ConfigTab key={`${focusDevice.id}:${svcNonce}`} rt={rt} board={board} device={focusDevice} onNet={setNet} onPatch={patchFocus} note={note} initialPort={focus.kind==='port'?focus.port:undefined} onRunCli={lines=>runCommands({device:focusDevice.id,lines})}/></>
     :tab==='desktop'?<DesktopTab board={board} device={focusDevice} rt={rt} onNet={(n,m)=>setNet(n,m)} onBoard={(b,m)=>update(b,m)} run={line=>hostCommand(board,rt,focusDevice.id,line)} onEvents={(ev,label,meta)=>{
        // v34 (P0-2): desktop apps say who they talked to and how it ended — never "PC1 → PC1: Successful"
        if(meta?.app){const dstId=(meta.dst?deviceByAddr(meta.dst,ev)?.id:undefined)??meta.dst??focusDevice.id;

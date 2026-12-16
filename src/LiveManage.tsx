@@ -280,7 +280,7 @@ export function LiveManageDrawer({
 
   <CliLog preRef={outRef} className="live-cli-log" label="Live console output" text={pager?log+'\n --More-- ':log} renderLine={ln=>{try{return highlightCli(ln,vendorOf(device)).map((sg,k)=><span key={k} className={`hl-${sg.cls}`}>{sg.text}</span>);}catch{return ln;}}}/>
   <ModeCrumbs d={device} s={session} onExit={ls=>execLines(ls)}/>
-  <form className="live-cli-form" onSubmit={e=>{e.preventDefault();setSugOpen(false);exec(cmd);}}>
+  <div className="live-cli-form" role="group" aria-label="CLI command input">
    {sugOpen&&cmd.length>0&&sugs.length>0&&<ul className="cli-sugs" role="listbox" aria-label="Command suggestions">{sugs.slice(0,8).map((c,i)=><li key={c.word+i} role="option" aria-selected={i===sugIdx} className={i===sugIdx?'on':''} onMouseDown={ev=>{ev.preventDefault();acceptSug(c);}}><b className={`k-${c.kind}`}>{c.word}</b><span>{c.help}</span></li>)}<li className="cli-sugs-foot">↑↓ choose · Tab accept · Esc close</li></ul>}
    {booting&&<button type="button" className="cli-skip" onClick={finishPlay} title="Show the rest of the boot output now">Booting… skip ⏭</button>}
    <label htmlFor="live-cli-input">{booting?'':pager?'--More--':cliPrompt(device,session)}</label>
@@ -296,6 +296,7 @@ export function LiveManageDrawer({
      if(play.current){e.preventDefault();finishPlay();return;}
      if(pager&&(e.key==='Escape'||e.key.length===1&&e.key!==' '&&e.key.toLowerCase()!=='q')){quitPager();/* Esc still closes the console; a typed key goes into the box */}
      else if(pager){e.preventDefault();const k=e.key===' '||e.key==='Enter'?e.key:'q';const r=pagerKey(pager,k,session);if(r.add)setLog(prev=>appendLog(prev,r.add));else if(k==='q')setLog(prev=>appendLog(prev,'\n --More-- (output truncated)'));setPager(r.pager);return;}
+     if(e.key==='Enter'){e.preventDefault();e.stopPropagation();setSugOpen(false);exec(cmd);return;}
      const open=sugOpen&&sugs.length>0&&cmd.length>0;
      if(open&&(e.key==='ArrowDown'||e.key==='ArrowUp')){e.preventDefault();setSugIdx(i=>(i+(e.key==='ArrowDown'?1:-1)+sugs.length)%sugs.length);return;}
      if(e.key==='Tab'&&open&&sugIdx>0){e.preventDefault();acceptSug(sugs[sugIdx]);return;} // a suggestion picked with the arrows
@@ -312,8 +313,8 @@ export function LiveManageDrawer({
     placeholder="Type a command (? for help)" title={`? for help · Tab completes · conf t · int ${cliName(device,ports(device)[0]||'Cu1')} · sh ip int br · ping <ip>`}
    /></span>
    <button type="button" className="cli-explain-btn" title="Explain this command in plain English" onClick={()=>{const line=cmd.trim()||history[0]||'';if(line)setLog(prev=>appendLog(prev,`\n\n# ${line}\n# ${explainCommand(device,line).replace(/\n/g,'\n# ')}`));}}>Explain</button>
-   <button type="submit">Execute</button>
-  </form>
+   <button type="button" onClick={()=>{setSugOpen(false);exec(cmd);}}>Execute</button>
+  </div>
   {(()=>{let nx:{cmd:string;why:string}[]=[];try{nx=nextCommands(board,device.id,session);}catch{nx=[];}return nx.length>0&&<div className="cli-next" role="group" aria-label="Suggested next commands"><span>Next:</span>{nx.map(n=><button key={n.cmd} title={n.why} onClick={()=>{setCmd(n.cmd.replace(/…$/,''));inRef.current?.focus();}}>{n.cmd}</button>)}</div>;})()}
  </section>;
 }

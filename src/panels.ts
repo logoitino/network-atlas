@@ -790,7 +790,7 @@ function newSpec(m:string|undefined):PanelSpec|undefined{
    return desk({w:260,h:40,body:'#1d2024',bezel:'#3a3f44',ink:'#e9eef0',brand:'TP-Link',model:'Archer AX55 · Wi-Fi 6 AX3000 router',view:'Ports (back of unit)',
     jacks:[{x:-118,y:-5,w:9,h:8,type:'blank',conn:'management',label:'DC power input (12 V adapter)'},{x:-80,y:-4,w:10,h:6,type:'usb',conn:'USB',label:'USB 3.0 (storage / media sharing)'},{x:-62,y:-6,w:12,h:10,type:'rj45',conn:'RJ45',label:'WAN · Internet (1 GbE)'},...lan],
     extras:[{kind:'button',x:-102,y:-3,w:5,h:5,fill:'#c9d1d6',label:'POWER'},{kind:'button',x:32,y:-2,w:4,h:4,fill:'#c9d1d6',label:'RESET'},{kind:'button',x:44,y:-3,w:6,h:5,fill:'#c9d1d6',label:'WPS'},...ledRow(70,-1,3,16)],
-    fans:0,note:'Desktop router: Wi-Fi radios are not simulated. Ports, speeds and buttons follow the TP-Link datasheet; LEDs are on the top of the real unit.'});
+    fans:0,note:'Desktop Wi-Fi 6 router: configure SSIDs, WPA2/WPA3 security, and WPS in Config → Wi-Fi & Wireless. Ports, speeds and buttons follow the TP-Link datasheet.'});
   }
   case 'nokia-g-010g-p':
    return desk({w:170,h:40,body:'#f2f4f5',bezel:'#c9d0d4',ink:'#1f2a2f',brand:'Nokia',model:'G-010G-P · GPON ONT',view:'Ports (back of unit)',

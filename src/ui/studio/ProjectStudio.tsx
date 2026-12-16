@@ -66,12 +66,12 @@ export function ProjectStudio({onNavigate}:{onNavigate:StudioNav}){
    <header className="st-head"><div><small>Step {idx+1} of {PHASES.length}</small><h2 id="st-title">{cur.label}</h2><p>{cur.blurb}</p></div>
     <ProTip ctx={{where:'studio',phase:p.step,scale:r.scale}}/></header>
    <div className="st-body" key={p.step}>
-    {p.step==='plan'&&<form className="st-form st-quick" onSubmit={e=>{e.preventDefault();go('design');}}>
+    {p.step==='plan'&&<div className="st-form st-quick" role="group" aria-label="Plan requirements">
      {/* v46 QA P1-6: three questions — the planner (smartDefaults) fills the rest, each choice with its reason, under More options */}
      <fieldset className="st-wide st-scales"><legend>1 · What are you building?</legend>{SCALES.map(s=><label key={s.id} className={r.scale===s.id?'on':''}><input type="radio" name="scale" checked={r.scale===s.id} onChange={()=>setReq({scale:s.id})}/><b>{s.label}</b><small>{s.hint}</small></label>)}</fieldset>
      <label><span>2 · How many people?</span><input aria-label="People" type="number" min={1} value={r.users} onChange={e=>setReq({users:Math.max(1,+e.target.value)})}/></label>
      <label><span>3 · Any vendor preference?</span><select aria-label="Vendor" value={r.vendor} onChange={e=>setReq({vendor:e.target.value as Requirements['vendor']})}><option value="any">No preference</option><option value="cisco">Cisco</option><option value="arista">Arista</option><option value="juniper">Juniper</option><option value="aruba">HPE Aruba</option></select></label>
-     <div className="st-actions st-wide"><button type="submit" className="primary" disabled={!r.name}>Design it →</button></div>
+     <div className="st-actions st-wide"><button type="button" className="primary" disabled={!r.name} onClick={()=>go('design')}>Design it →</button></div>
      <details className="st-wide st-more" open={moreOpen} onToggle={e=>setMoreOpen((e.currentTarget as HTMLDetailsElement).open)}><summary>More options — {inferred.length} chosen for you, each with why</summary>
       <div className="st-form st-more-fields">
      <label className="st-wide"><span>Project name</span><input aria-label="Project name" value={r.name} onChange={e=>setReq({name:e.target.value})} required aria-invalid={!r.name||undefined}/>{!r.name&&<span className="field-error">Give the project a name.</span>}</label>
@@ -90,7 +90,7 @@ export function ProjectStudio({onNavigate}:{onNavigate:StudioNav}){
      <label className="st-wide"><span>Notes</span><textarea aria-label="Notes" rows={2} value={r.notes??''} onChange={e=>setReq({notes:e.target.value})} placeholder="Anything special: listed building, outdoor APs, existing gear to reuse…"/></label>
       </div>
      </details>
-    </form>}
+    </div>}
     {p.step==='design'&&<>
      <div className="st-card"><h3>The planned network <small>{design.summary}</small></h3>
       <table className="st-table"><thead><tr><th>Role</th><th>Model</th><th>Qty</th><th>Why</th></tr></thead><tbody>{design.devices.map(d=><tr key={d.role}><td>{d.role}</td><td>{d.model}</td><td className="n">{d.qty}</td><td>{d.why}</td></tr>)}</tbody></table>

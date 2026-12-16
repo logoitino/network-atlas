@@ -109,8 +109,7 @@ export function FeedbackDialog({board,context,onClose}:{
   }
  }
 
- function handleSubmit(e:React.FormEvent){
-  e.preventDefault();
+ function handleSubmit(){
   setError('');
   try{
    const entry=saveFeedback({category,severity,title,details,steps,expected,images,context:diag});
@@ -187,7 +186,7 @@ export function FeedbackDialog({board,context,onClose}:{
      <span className="fb-caret">{builderOpen?'▾ Hide':'▸ Open'}</span>
     </button>
 
-    {builderOpen&&<form className="fb-helper-form" onSubmit={handleSubmit}>
+    {builderOpen&&<div className="fb-helper-form" role="group" aria-label="Optional diagnostics report builder">
      <p className="fb-warn-banner"><strong>2-Step Helper:</strong> Step 1 builds your formatted report locally — it is <strong>not sent</strong> until you copy and paste it into <strong>{SLACK_FEEDBACK_CHANNEL}</strong> or the <strong>Feedback Form</strong> in Step 2.</p>
      <div className="fb-cats" role="group" aria-label="Feedback category">
       {FEEDBACK_CATEGORIES.map(c=><button key={c.id} type="button" aria-pressed={category===c.id} onClick={()=>{setCategory(c.id);if(c.id==='feature')setSeverity('polish');}}>{c.label}</button>)}
@@ -237,10 +236,10 @@ export function FeedbackDialog({board,context,onClose}:{
      </div>
      {board&&board.devices.length>0&&<label className="fb-check"><input type="checkbox" checked={attachBoard} onChange={e=>setAttachBoard(e.target.checked)}/>Include current network layout when downloading bundle (helps reproduce topology bugs)</label>}
      <div className="pf-actions">
-      <button type="submit">Build Report (Step 1 of 2 — Not Sent Yet)</button>
+      <button type="button" onClick={handleSubmit}>Build Report (Step 1 of 2 — Not Sent Yet)</button>
       <a href={METAHUB_REPO_URL} target="_blank" rel="noopener noreferrer">MetaHub ↗</a>
      </div>
-    </form>}
+    </div>}
    </section>
   </div>}
 

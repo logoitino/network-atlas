@@ -19,8 +19,12 @@
 .lpath-stages ul{list-style:none;margin:4px 0 0;padding:0;display:grid;gap:3px}.lpath-stages ul button{display:block;width:100%;min-height:36px;text-align:left;white-space:normal;border:0;border-radius:8px;background:none;padding:4px 8px;font-size:13px;cursor:pointer}
 .lpath-stages ul button:hover,.lpath-stages ul button[aria-current=step]{background:#e6f1f6}.lpath :is(button,summary):focus-visible{outline:2px solid #0e6a54;outline-offset:2px}
 .lpath-stages ul button.is-done{color:#1d6b35}.lpath-proof{font-size:13px;line-height:1.45;margin:8px 0;padding:6px 8px;border-inline-start:2px solid #7fb0cc}.lpath-after{margin:8px 0}.lpath-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.why-chips{display:flex;flex-wrap:wrap;gap:6px}.why-chip{border:1px solid #c8d3d8;border-radius:8px;background:#f7fafb;font-size:12px;max-width:360px}
-.why-chip summary{cursor:pointer;padding:2px 8px;list-style:none}.why-chip[open]{background:#fff}.why-chip p{margin:4px 8px}.why-if{color:#5a3b00}
+.why-chips{display:flex;flex-wrap:wrap;gap:6px;max-width:100%;min-width:0}
+details.why-chip{border:1px solid #c8d3d8;border-radius:10px!important;background:#f7fafb;color:#14232b;font-size:12px;max-width:100%;width:100%;box-sizing:border-box;overflow:hidden;overflow-wrap:anywhere}
+details.why-chip summary{cursor:pointer;padding:6px 10px;list-style:none;white-space:normal;line-height:1.4}
+details.why-chip[open]{background:#fff}
+details.why-chip p{margin:6px 10px;line-height:1.45;color:#1f3038}
+.why-if{color:#5a3b00}
 .why-physical summary::before{content:"🔧 "}.why-network summary::before{content:"🌐 "}
 .why-teaser{color:#33454f}.why-depth{font-size:10px;padding:0 5px;border-radius:999px;background:#e8eef1;color:#4a5a63;margin-left:2px}.why-expert .why-depth{background:#fde5e5;color:#8a1f1f}.why-intermediate .why-depth{background:#fff2d9;color:#7a5200}
 .g-complete{position:relative;overflow:hidden;text-align:center;border:1px solid #9fd0ad;background:#f3faf5;border-radius:12px;padding:16px 14px;margin:8px 0}

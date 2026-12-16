@@ -15,7 +15,7 @@ export function WebBrowser({board,device,rt,onEvents}:{board:Board;device:Device
   setPage(r.app?.ok?{ok:true,title:r.app.details?.title??r.app.summary,body:r.app.details?.body??`Connected to ${m[2]} over ${m[1].toUpperCase()}.`,steps}:{ok:false,title:'Request failed',body:r.app?.summary??r.output.join('\n')??'No response.',steps});
  };
  return <div className="webbrowser">
-  <form className="wb-bar" onSubmit={e=>{e.preventDefault();go();}}><span className="wb-dot"/><span className="wb-dot"/><span className="wb-dot"/><input aria-label="Web address" value={url} onChange={e=>setUrl(e.target.value)} spellCheck={false}/><button type="submit">Go</button></form>
+  <div className="wb-bar" role="group" aria-label="Web address bar"><span className="wb-dot"/><span className="wb-dot"/><span className="wb-dot"/><input aria-label="Web address" value={url} onChange={e=>setUrl(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();go();}}} spellCheck={false}/><button type="button" onClick={go}>Go</button></div>
   <div className="wb-page">{!page?<p className="fine">Browse to a server that has the HTTP service turned on (Config → Services). Switch to Simulation to watch DNS, the TCP handshake and the HTTP request travel.</p>:
    <div className={page.ok?'wb-ok':'wb-err'}><h3>{page.title}</h3><p>{page.body}</p>{page.steps.length>0&&<details><summary>What happened on the wire</summary><ol>{page.steps.map((s,i)=><li key={i}>{s}</li>)}</ol></details>}</div>}</div>
  </div>;

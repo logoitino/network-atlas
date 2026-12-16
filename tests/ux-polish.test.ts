@@ -1,7 +1,7 @@
 /* Apple polish: one action lives in exactly one menu — View must not offer two 'cables by' pickers. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,readdirSync} from 'node:fs';
 
 test('View has exactly one cables-by menu (v34 IA: one action, one menu)',()=>{
  const src=readFileSync(new URL('../src/Builder.tsx',import.meta.url),'utf8');
@@ -88,4 +88,31 @@ test('sandboxed iframe safety: no unguarded localStorage/sessionStorage access a
   const src=readFileSync(new URL(rel,import.meta.url),'utf8');
   assert.match(src,re,`${rel} must guard storage access for sandboxed iframes`);
  }
+});
+
+test('sandboxed iframe safety: zero <form> tags in src/ (Meta Artifacts lacks allow-forms)',()=>{
+ const hits:string[]=[];
+ const walk=(dir:URL)=>{
+  for(const ent of readdirSync(dir,{withFileTypes:true})){
+   const next=new URL(ent.name+(ent.isDirectory()?'/':''),dir);
+   if(ent.isDirectory())walk(next);
+   else if(/\.tsx$/.test(ent.name)){
+    const txt=readFileSync(next,'utf8');
+    if(/<form\b/.test(txt))hits.push(next.pathname.split('/src/')[1]??ent.name);
+   }
+  }
+ };
+ walk(new URL('../src/',import.meta.url));
+ assert.deepEqual(hits,[],`Found <form> tags that break inside sandboxed iframes without allow-forms: ${hits.join(', ')}`);
+});
+
+test('Photo 1.png feedback fixes: Archer AX55 has radio, Why? chip CSS scoped cleanly, top-bar clears .ws-util',async()=>{
+ const {hasRadio}=await import('../src/net/topology.ts');
+ const {make}=await import('../src/board.ts');
+ const ax55={...make('router',0),id:'r1',name:'HOME-RTR',modelKey:'archer-ax55' as const};
+ assert.equal(hasRadio(ax55),true,'TP-Link Archer AX55 must expose Wi-Fi & Wireless settings');
+ const obCss=readFileSync(new URL('../src/ui/onboarding/onboarding.css',import.meta.url),'utf8');
+ assert.match(obCss,/button\.why-chip\{/,'pill border-radius:999px must apply only to button.why-chip, never details.why-chip');
+ const wfCss=readFileSync(new URL('../src/builder-workflow.css',import.meta.url),'utf8');
+ assert.match(wfCss,/\.hud-context\{[^}]*right:276px/,'top-bar .hud-context must clear .ws-util on the right');
 });
