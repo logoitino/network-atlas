@@ -116,3 +116,8 @@ test('Photo 1.png feedback fixes: Archer AX55 has radio, Why? chip CSS scoped cl
  const wfCss=readFileSync(new URL('../src/builder-workflow.css',import.meta.url),'utf8');
  assert.match(wfCss,/\.hud-context\{[^}]*right:276px/,'top-bar .hud-context must clear .ws-util on the right');
 });
+
+test('Meta Artifacts right-click compatibility: #root sits inside display:contents <picture> so viewer Comment overlay yields to app context menus',()=>{
+ const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ assert.match(html,/<picture\s+style="display:contents"><div id="root"><\/div><\/picture>/);
+});

@@ -1,6 +1,12 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-15 (19:44 MST) by Metamate on cloud Linux node (authoritative MetaHub `seiuliian/network-atlas`)._
+_Last updated: 2026-12-16 (08:45 MST) by Metamate on cloud Linux node (authoritative MetaHub `seiuliian/network-atlas`)._
+
+**2026-12-16 08:45 (Metamate, cloud Linux → MetaHub + Live Artifact `2224816004774405`):**
+- **Fixed duplicate right-click context menu in Meta Artifacts viewer (`index.html`, `tests/ux-polish.test.ts`):**
+  - Meta Artifacts' injected `annotation-runtime.ts` registers a capture-phase `window` `contextmenu` listener that pops its `"Comment on this element / Copy text"` menu on top of Network Atlas's own right-click menus, unless `event.target.closest('img, picture, video, audio, canvas, a[href], area[href]')` matches.
+  - Wrapped `<div id="root"></div>` in `<picture style="display:contents"><div id="root"></div></picture>` (zero CSS/layout impact, zero `body >` selectors broken), so right-clicking the map, devices, ports, cables, or racks opens **only** Network Atlas's context menu.
+- **Proof:** Independent `atlas-checker` **GO**, `tsc --noEmit` + `npm run build` + `scripts/offline.py` verified, `ux-polish.test.ts` 11/11 PASS, pushed to MetaHub `internal/main`, published live to `https://artifacts.internalmeta.com/a/2224816004774405`, and logged as `Fixed` in Tracker Sheet `1PPuSrH0FOAQbCt8HVch6pUqYWL-dfeMKvEIKCLm9Vik`.
 
 **2026-12-15 19:44 (Metamate, cloud Linux → MetaHub + Live Artifact `2224816004774405`):**
 - **Fixed ALL 8 real teammate-reported bugs from `Photo 1.png` & live Artifact feedback:**
