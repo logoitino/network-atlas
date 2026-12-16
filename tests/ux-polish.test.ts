@@ -82,7 +82,7 @@ test('sandboxed iframe safety: no unguarded localStorage/sessionStorage access a
  for(const [rel,re] of [
   ['../src/ui/onboarding/onboarding.ts',/try\{return typeof localStorage/],
   ['../src/Builder.tsx',/useState<CableColorMode>\(\(\)=>\{try\{const v=localStorage\.getItem\('network-atlas-cable-mode'\)/],
-  ['../src/ui/useGuide.ts',/const readSess=\(k:string\)=>\{try\{return sessionStorage\.getItem\(k\);\}catch\{return null;\}\};/],
+  ['../src/ui/builderSession.ts',/try\{return \{progress:sessionStorage\.getItem\(KEY\+id\)\};\}catch\{return \{progress:null\};\}/],
   ['../src/dc/DcCoach.tsx',/readLs=\(\)=>\{try\{return typeof localStorage/],
  ] as const){
   const src=readFileSync(new URL(rel,import.meta.url),'utf8');

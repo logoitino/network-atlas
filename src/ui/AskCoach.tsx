@@ -1,6 +1,7 @@
 /* Ask Network Atlas & CCNA 200-301 Coach — answers natural-language networking questions across 12 core topics
    (BGP, alternatives, Home & Branch/Campus/DC device-benefit builds, STP/LACP, HSRP, DHCP/NAT, IPv6, ACLs, Fiber/PoE/DC)
    plus a 6-domain CCNA study plan with persistent readiness tracking and a 10-question cross-domain Mock Quiz. */
+import {useSessionField} from '../motion/useSessionField.ts';
 import {useEffect,useMemo,useState} from 'react';
 import {
  STARTER_QUESTIONS,
@@ -56,26 +57,26 @@ export function AskCoach({
  onClose?:()=>void;
 }){
  const [tab,setTab]=useState<'ask'|'ccna'>(initialTab);
- const [query,setQuery]=useState(initialQuery);
- const [submitted,setSubmitted]=useState(initialQuery||STARTER_QUESTIONS[0]);
- const [buildTier,setBuildTier]=useState<BuildTierId>('prosumer-home');
- const [ccnaMode,setCcnaMode]=useState<'domains'|'journey'|'cards'>('domains');
- const [ccnaDom,setCcnaDom]=useState<CcnaDomainId>('fundamentals');
- const [ccnaQIdx,setCcnaQIdx]=useState(0);
- const [ccnaPicked,setCcnaPicked]=useState<number|undefined>(undefined);
- const [ccnaRevealed,setCcnaRevealed]=useState(false);
- const [ccnaProg,setCcnaProg]=useState<CcnaProgress>(()=>loadCcnaProgress());
- const [journey,setJourney]=useState<BootcampJourney>(()=>loadBootcampJourney());
- const [lessonId,setLessonId]=useState<string>(()=>bootcampSummary(loadBootcampJourney()).nextId);
- const [lessonQIdx,setLessonQIdx]=useState(0);
- const [lessonPicked,setLessonPicked]=useState<number|undefined>(undefined);
- const [lessonRevealed,setLessonRevealed]=useState(false);
- const [cardDom,setCardDom]=useState<CcnaDomainId|'all'>('all');
- const [cardProg,setCardProg]=useState<FlashcardProgress>(()=>loadFlashcardProgress());
- const [cardIdx,setCardIdx]=useState(0);
- const [cardFlipped,setCardFlipped]=useState(false);
- const [mock,setMock]=useState<{qs:CcnaQuestion[];idx:number;picked?:number;revealed:boolean;score:number;missed:CcnaDomainId[];done:boolean}|null>(null);
- const [mockSeed,setMockSeed]=useState(1);
+ const [query,setQuery]=useSessionField('coach.query',initialQuery);
+ const [submitted,setSubmitted]=useSessionField('coach.submitted',initialQuery||STARTER_QUESTIONS[0]);
+ const [buildTier,setBuildTier]=useSessionField<BuildTierId>('coach.tier','prosumer-home');
+ const [ccnaMode,setCcnaMode]=useSessionField<'domains'|'journey'|'cards'>('ccna.mode','domains');
+ const [ccnaDom,setCcnaDom]=useSessionField<CcnaDomainId>('ccna.domain','fundamentals');
+ const [ccnaQIdx,setCcnaQIdx]=useSessionField('ccna.question',0);
+ const [ccnaPicked,setCcnaPicked]=useSessionField<number|undefined>('ccna.pick',undefined);
+ const [ccnaRevealed,setCcnaRevealed]=useSessionField('ccna.reveal',false);
+ const [ccnaProg,setCcnaProg]=useSessionField<CcnaProgress>('ccna.progress',loadCcnaProgress);
+ const [journey,setJourney]=useSessionField<BootcampJourney>('ccna.journey',loadBootcampJourney);
+ const [lessonId,setLessonId]=useSessionField<string>('ccna.lesson',()=>bootcampSummary(journey).nextId);
+ const [lessonQIdx,setLessonQIdx]=useSessionField('ccna.lessonIndex',0);
+ const [lessonPicked,setLessonPicked]=useSessionField<number|undefined>('ccna.lessonPick',undefined);
+ const [lessonRevealed,setLessonRevealed]=useSessionField('ccna.lessonReveal',false);
+ const [cardDom,setCardDom]=useSessionField<CcnaDomainId|'all'>('ccna.cardDomain','all');
+ const [cardProg,setCardProg]=useSessionField<FlashcardProgress>('ccna.cards',loadFlashcardProgress);
+ const [cardIdx,setCardIdx]=useSessionField('ccna.cardIndex',0);
+ const [cardFlipped,setCardFlipped]=useSessionField('ccna.flipped',false);
+ const [mock,setMock]=useSessionField<{qs:CcnaQuestion[];idx:number;picked?:number;revealed:boolean;score:number;missed:CcnaDomainId[];done:boolean}|null>('ccna.mock',null);
+ const [mockSeed,setMockSeed]=useSessionField('ccna.seed',1);
  const [popOn,setPopOn]=useState<boolean>(()=>loadPopQuizEnabled());
 
  useEffect(()=>{setTab(initialTab);},[initialTab]);

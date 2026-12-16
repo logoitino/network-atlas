@@ -2,10 +2,11 @@
    home to a data center. Left stepper Plan → Design → Materials → Build → Execute → Handover; each step works on the same
    project (saved locally), opens the planned network in the Builder / Diagram / Data Center / World, and links to the
    Field Handbook for the why. Data: studioData.ts (planner's studio.ts + learn's handbook.ts when they land). */
-import {useEffect,useMemo,useState} from 'react';
+import {useLayoutEffect,useEffect,useMemo,useState} from 'react';
+import {useSessionField} from '../../motion/useSessionField.ts';
 import {PHASES,studio,handbook,defaultRequirements,smartFor,inferredFor,typicalUsers,type Phase,type Requirements,type Scale,type CheckStatus,type Mop} from './studioData';
 import {requestRun,openHandbook,requestLink} from './bridge';
-import {withViewTransition} from '../../motion/viewTransition';
+const phaseScroll=new Map<Phase,number>();
 import {requestLearnScreen} from '../../motion/navTarget';
 import {DRILL_DECKS,PROJECT_DRILL_DECKS,type DrillDeckId} from '../../learn/drills';
 import {ProTip} from './ProTip';
@@ -21,8 +22,13 @@ const SCALES:{id:Scale;label:string;hint:string}[]=[{id:'home',label:'Home',hint
 const ICON:Record<CheckStatus,string>={pass:'✓',warn:'!',fail:'✕'};
 export type StudioNav=(to:'network'|'datacenter'|'world',o?:{diagram?:boolean;lab?:string|import('../../board').Board;name?:string})=>void;
 
-export function ProjectStudio({onNavigate}:{onNavigate:StudioNav}){
- const [p,setP]=useState<Project>(load);
+let draft:Project|undefined;
+if(typeof window!=='undefined')window.addEventListener('atlas:studio-new',()=>{draft=undefined;phaseScroll.clear();});
+export function lastStudioPhase():Phase{return (draft??load()).step;}
+export function ProjectStudio({onNavigate,phase,onPhase}:{onNavigate:StudioNav;phase?:Phase;onPhase:(phase:Phase)=>void}){
+ const [project,setP]=useState<Project>(()=>draft??load());
+ const p=useMemo(()=>phase&&phase!==project.step?{...project,step:phase}:project,[project,phase]);
+ useLayoutEffect(()=>{draft=p;if(p!==project)setP(p);},[p,project]);
  /* Ctrl/⌘K works here too: it opens the command palette over the Builder */
  useEffect(()=>{const k=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&(e.key==='k'||e.key==='K')){e.preventDefault();(window as unknown as {__atlasPalettePending?:boolean}).__atlasPalettePending=true;onNavigate('network');}};window.addEventListener('keydown',k);return()=>window.removeEventListener('keydown',k);},[onNavigate]);
  /* the workspace fills the window under the top bar exactly (nothing scrolls the page; each column scrolls) */
@@ -30,7 +36,7 @@ export function ProjectStudio({onNavigate}:{onNavigate:StudioNav}){
  useEffect(()=>{try{localStorage.setItem(KEY,JSON.stringify(p));}catch{/* private mode */}},[p]);
  useEffect(()=>{const f=()=>{setP({req:defaultRequirements(),step:'plan',done:{},mopDone:{},updated:Date.now()});};window.addEventListener('atlas:studio-new',f);return()=>window.removeEventListener('atlas:studio-new',f);},[]);
  /* the Field Handbook opens beside the Studio (Why? on a check, Handbook on a material, Pro tip ▸ More) */
- const [hb,setHb]=useState<{card?:string}|null>(null),[showPass,setShowPass]=useState(false),[moreOpen,setMoreOpen]=useState(false);
+ const [hb,setHb]=useState<{card?:string}|null>(null),[showPass,setShowPass]=useState(false),[moreOpen,setMoreOpen]=useSessionField('studio.more',false);
  useEffect(()=>{const f=(e:Event)=>setHb({card:(e as CustomEvent<string>).detail||undefined});window.addEventListener('atlas:handbook',f);return()=>window.removeEventListener('atlas:handbook',f);},[]);
  const edited=new Set(p.edited??[]);const inferred=inferredFor(p.req.scale,p.req.users,p.req.vendor);
  /* one list: each field under More options carries the planner's reason for its value (or says it is yours) */
@@ -50,7 +56,7 @@ export function ProjectStudio({onNavigate}:{onNavigate:StudioNav}){
  const setC=(c:'floorAreaM2'|'upsMinutes',v:number|undefined)=>{const n={...(p.req.constraints??{})};if(v===undefined||!(v>0))delete n[c];else n[c]=v;setReq({constraints:n});};
  /* floor area is stored in m² (the planner's unit) and typed in the reader's unit; no rounding on the way in, so ft² round-trips */
  const us=unitSystem()==='us',areaUnit=us?'ft²':'m²',fa=r.constraints?.floorAreaM2,dcScale=r.scale==='datacenter'||r.scale==='ai-pod';
- const go=(s:Phase)=>withViewTransition(()=>set({step:s}),{kind:'studio-step'});
+ const go=(s:Phase)=>onPhase(s);
  const allTasks=phases.flatMap(ph=>ph.tasks.flatMap(t=>t.checklist.map((c,i)=>`${ph.id}/${t.id}/${i}`)));
  const doneN=allTasks.filter(k=>p.done[k]).length,mopN=mops.flatMap(m=>m.steps.map((_,i)=>`${m.id}/${i}`)),mopDoneN=mopN.filter(k=>p.mopDone[k]).length;
  const stepState=(s:Phase):'done'|'warn'|''=>s==='plan'?(r.name&&r.users?'done':''):s==='design'?(design.checks.some(c=>c.status==='fail')?'warn':'done'):s==='materials'?(materials.length?'done':''):s==='build'?(doneN===allTasks.length&&allTasks.length?'done':''):s==='execute'?(mopDoneN===mopN.length&&mopN.length?'done':''):'';
@@ -65,7 +71,7 @@ export function ProjectStudio({onNavigate}:{onNavigate:StudioNav}){
   <section className="st-main" aria-labelledby="st-title">
    <header className="st-head"><div><small>Step {idx+1} of {PHASES.length}</small><h2 id="st-title">{cur.label}</h2><p>{cur.blurb}</p></div>
     <ProTip ctx={{where:'studio',phase:p.step,scale:r.scale}}/></header>
-   <div className="st-body" key={p.step}>
+   <div className="st-body" key={p.step} ref={el=>{if(el)el.scrollTop=phaseScroll.get(p.step)??0;}} onScroll={e=>phaseScroll.set(p.step,e.currentTarget.scrollTop)}>
     {p.step==='plan'&&<div className="st-form st-quick" role="group" aria-label="Plan requirements">
      {/* v46 QA P1-6: three questions — the planner (smartDefaults) fills the rest, each choice with its reason, under More options */}
      <fieldset className="st-wide st-scales"><legend>1 · What are you building?</legend>{SCALES.map(s=><label key={s.id} className={r.scale===s.id?'on':''}><input type="radio" name="scale" checked={r.scale===s.id} onChange={()=>setReq({scale:s.id})}/><b>{s.label}</b><small>{s.hint}</small></label>)}</fieldset>
@@ -120,7 +126,7 @@ export function ProjectStudio({onNavigate}:{onNavigate:StudioNav}){
    </div>
    <footer className="st-nav">{idx>0&&<button type="button" onClick={()=>go(PHASES[idx-1].id)}>← {PHASES[idx-1].label}</button>}<span className="lg-spacer"/>{idx<PHASES.length-1&&<button type="button" className="primary" onClick={()=>go(PHASES[idx+1].id)}>{PHASES[idx+1].label} →</button>}</footer>
   </section>
-  {hb&&<aside className="st-hb"><HandbookPanel initial={hb.card} onClose={()=>setHb(null)} onLink={l=>{requestLink(l);onNavigate(l.kind==='dc-guide'?'datacenter':'network');}}/></aside>}
+  {hb&&<aside className="st-hb"><HandbookPanel scope="studio" initial={hb.card} onClose={()=>setHb(null)} onLink={l=>{requestLink(l);onNavigate(l.kind==='dc-guide'?'datacenter':'network');}}/></aside>}
  </main>;
 }
 

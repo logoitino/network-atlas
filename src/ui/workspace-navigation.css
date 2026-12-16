@@ -1,0 +1,42 @@
+/* Keep navigation in the workspace bar, not over the canvas. Switch to a compact picker before wrapping. */
+nav.workspaces .ws-history{display:inline-flex;align-items:center;flex:none;gap:2px;padding-right:6px;margin-right:2px;border-right:1px solid #344954}
+nav.workspaces .ws-history button{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:28px;min-height:28px;padding:0 7px;color:#eef9fa;background:transparent;border:0;border-radius:7px;font:600 12px system-ui;cursor:pointer}
+nav.workspaces .ws-history button:hover:not(:disabled){background:#26404a}
+.ws-history svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+nav.workspaces:has(.learn-pop){z-index:90}
+nav.workspaces .learn-pop{width:min(350px,calc(100vw - 180px));max-height:calc(100dvh - 60px);overflow:auto}
+nav.workspaces .learn-pop button{flex:none;white-space:normal;line-height:1.35}
+nav.workspaces .ws-util .ws-exam-pill{gap:3px}
+.start-screen .ss-topbar{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.start-screen .ss-destinations{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;max-width:100%}
+.start-screen .ss-destinations button{background:#fff;color:#135747;border:1px solid #c5d8d3;border-radius:8px;min-height:32px;font:600 12px system-ui;padding:4px 10px}
+.start-screen .ss-destinations button:hover{background:#e2f5ed}
+.start-screen:has(.ss-destinations) .ss-art{display:none}
+.start-screen:has(.ss-destinations){align-items:safe center}
+/* Desktop breadcrumbs are fixed over the empty span of the nav. Reserve both clusters, including long project names. */
+@media(min-width:1331px){main.builder .hud-context{right:380px;max-width:calc(100vw - 1220px)}main.builder .hud-context .breadcrumb{min-width:0;overflow:hidden}main.builder .hud-context .breadcrumb ol{justify-content:flex-end}main.builder .hud-context .sel-chip{display:none!important}}
+@media(min-width:1650px){main.builder .hud-context .sel-chip{display:inline!important}}
+@media(max-width:1330px){main.builder .hud-context{display:none}}
+@media(max-width:1220px){nav.workspaces .workspace-label,nav.workspaces .ws-history span{display:none}}
+@media(max-width:1040px){
+ nav.workspaces{flex-wrap:nowrap;gap:4px}
+ nav.workspaces>button:not(.ws-more){display:none!important}
+ nav.workspaces>.workspace-select{display:block;min-width:0;flex:1 1 100px;max-width:250px;margin:0;min-height:32px;padding:0 6px;color:#eef9fa;background:#142d37;border:1px solid #45616b;font:600 12px system-ui}
+ nav.workspaces .ws-util{margin-left:auto}
+}
+@media(max-width:700px){
+ nav.workspaces{padding:3px 6px;gap:3px}
+ nav.workspaces>.ws-more{display:none}
+ nav.workspaces .ws-history{padding:0;border:0;margin:0;gap:0}
+ nav.workspaces .ws-history button{min-width:30px;min-height:32px;padding:0}
+ nav.workspaces .ws-util .ws-exam-pill span{display:none}
+ nav.workspaces .ws-util .ws-proj-label{max-width:8ch}
+ nav.workspaces .ws-util button{padding:0 5px;font-size:11px}
+}
+@media(max-width:480px){
+ nav.workspaces .ws-util :is(.ws-proj-btn,.ws-fb-btn){font-size:0;min-width:30px;justify-content:center;gap:1px}
+ nav.workspaces .ws-util .ws-proj-label{display:none}
+ nav.workspaces .ws-util :is(.ws-proj-btn,.ws-fb-btn)::before{content:'';width:16px;height:16px;background:currentColor;mask:var(--nav-icon) center / contain no-repeat}
+ .ws-proj-btn{--nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='none' stroke='black' stroke-width='1.6' d='M2 16V4h6l2 2h8v10zM2 8h16'/%3E%3C/svg%3E")}
+ .ws-fb-btn{--nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='none' stroke='black' stroke-width='1.6' d='M2 3h16v11H8l-5 4v-4H2zM5 7h10M5 10h6'/%3E%3C/svg%3E")}
+}

@@ -100,6 +100,10 @@ def main():
             pg.screenshot(path=str(ART / 'atlas-v46-handbook-link.png'))
             L.menu('Learn', 'Field Handbook — tips from home to data center…'); pg.wait_for_timeout(400); hb = pg.get_by_role('region', name='Field Handbook')
             # v49: cited cards carry a fidelity badge beside their title (verified / simplified / not yet verified, with the source)
+            # Navigation now restores the previous query. Check cited cards across the full library.
+            expect(hb.get_by_label('Search the Handbook')).to_have_value('dual isp')
+            hb.get_by_label('Search the Handbook').fill('')
+            expect(hb.locator('.hb-fid .fid').first).to_be_attached()
             assert hb.locator('.hb-fid .fid').count() >= 1, 'fidelity badges on cited Handbook cards'
         hb.get_by_role('button', name='Close Field Handbook').click(); pg.wait_for_timeout(300)
         # Pro tips: tray, inspector

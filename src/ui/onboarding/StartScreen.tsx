@@ -18,7 +18,11 @@ export const QUICK_TEMPLATES:QuickTemplate[]=[
  {id:'blank',kind:'blank',title:'Blank Canvas',sub:'Start fresh on an empty map'},
 ];
 
-export function StartScreen({onDone,onOpenProject,onQuickStart,onDismiss,onFeedback}:{
+import {LABS,type LabPage} from '../../motion/workspaceHistory.ts';
+export function StartScreen({onDone,onOpenProject,onQuickStart,onDismiss,onFeedback,onResume,returnLabel,onNavigate}:{
+ onResume?:()=>void;
+ returnLabel?:string;
+ onNavigate?:(page:LabPage)=>void;
  onDone:(e:Experience)=>void;
  onOpenProject?:(board:Board,name:string,id?:string,notes?:string)=>void;
  onQuickStart?:(tpl:QuickTemplate)=>void;
@@ -66,7 +70,11 @@ export function StartScreen({onDone,onOpenProject,onQuickStart,onDismiss,onFeedb
 
  return <div className="start-screen" role="dialog" aria-modal="true" aria-labelledby="ss-title">
   <div className="ss-card">
-   {onDismiss&&<div className="ss-topbar"><button type="button" className="ss-back-btn" onClick={onDismiss}>← Back to workspace</button></div>}
+   {(onDismiss||onResume)&&<div className="ss-topbar">
+    {onDismiss&&<button type="button" className="ss-back-btn" onClick={onDismiss}>{returnLabel==='Exam in progress'?'Resume Exam':`← Back to ${returnLabel??'workspace'}`}</button>}
+    {onResume&&returnLabel!=='Exam in progress'&&<button type="button" className="ss-back-btn" onClick={onResume}>Resume Exam</button>}
+   </div>}
+   {onNavigate&&<nav className="ss-destinations" aria-label="Go to workspace">{LABS.map(([id,name])=><button type="button" key={id} onClick={()=>onNavigate(id)}>{name}</button>)}</nav>}
    <svg className="ss-art" viewBox="0 0 320 150" aria-hidden="true">
     <g className="ss-links" fill="none" stroke="#7fb4c6" strokeWidth="2.4" strokeLinecap="round"><path d="M160 30 V62"/><path d="M160 84 V100"/><path d="M160 112 L92 132"/><path d="M160 112 L228 132"/></g>
     <ellipse cx="160" cy="22" rx="30" ry="13" fill="#e8f3f7" stroke="#3a7d91" strokeWidth="2"/>

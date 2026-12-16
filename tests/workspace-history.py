@@ -1,0 +1,120 @@
+"""Exercise the shared controls with and without access to origin storage."""
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+from _legacy import launch, URL
+
+
+def verify(browser, sandbox):
+    page = browser.new_page(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce')
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.set_default_timeout(5500)
+    if sandbox:
+        from urllib.parse import urlparse, unquote
+        source = Path(unquote(urlparse(URL).path)).read_text()
+        # Use a secure parent like the viewer so Web Crypto is available. No network request leaves the test.
+        page.route('https://viewer.test/**', lambda route: route.fulfill(content_type='text/html',body='<style>body{margin:0}iframe{border:0}</style><iframe width="100%" height="800" sandbox="allow-scripts"></iframe>'))
+        page.goto('https://viewer.test/')
+        page.locator('iframe').evaluate('(f,s)=>f.srcdoc=s', source)
+        pg = page.frame_locator('iframe')
+    else:
+        page.goto(URL + '#network')
+        pg = page
+    nav = pg.locator('nav.workspaces')
+    click = lambda n: nav.get_by_role('button', name=n, exact=True).click()
+    back, fwd = nav.locator('.ws-back-btn'), nav.locator('.ws-forward-btn')
+    expect(pg.locator('main.builder')).to_be_visible()
+    expect(nav.locator('.ws-home-btn')).to_be_visible()
+    expect(back).to_be_disabled()
+    pg.get_by_role('button',name='Load a starter lab',exact=True).click()
+    devices = pg.locator('svg.builder-diagram [data-device]')
+    expect(devices.first).to_be_attached()
+    saved_ids = devices.evaluate_all('es=>es.map(e=>e.dataset.device).sort()')
+    click('Project Studio')
+    people = pg.get_by_label('People', exact=True)
+    people.fill('37')
+    pg.get_by_role('button', name='Design it →', exact=True).click()
+    expect(pg.locator('.st-drills')).to_be_visible()
+    back.click()
+    expect(people).to_have_value('37')
+    fwd.click()
+    expect(pg.locator('.st-drills')).to_be_visible()
+    nav.locator('.ws-home-btn').click()
+    pg.locator('.ss-destinations').get_by_text('Project Studio', exact=True).click()
+    expect(pg.locator('.st-drills')).to_be_visible()
+    click('Exam Center')
+    pg.locator('.exam-start-btn').click()
+    pg.locator('.exam-flag-btn').click()
+    question = pg.locator('.exam-prompt').inner_text()
+    nav.locator('.ws-home-btn').click()
+    start = pg.locator('.start-screen')
+    expect(start).to_be_visible()
+    start.get_by_role('button', name='Resume Exam').click()
+    expect(pg.locator('.exam-prompt')).to_have_text(question)
+    expect(pg.locator('.exam-flag-btn')).to_have_attribute('aria-pressed', 'true')
+    # page.go_back waits for a top-frame load that never fires on iframe-only traversal.
+    page.evaluate('history.back()')
+    expect(pg.locator('.exam-resume-banner')).to_be_visible()
+    page.evaluate('history.forward()')
+    expect(pg.locator('.exam-prompt')).to_have_text(question)
+    pg.get_by_text('← Exam Home (Pause)', exact=True).click()
+    expect(pg.locator('.exam-resume-banner')).to_be_visible()
+    expect(back).to_have_attribute('title','Back to Studio · Design')
+    expect(fwd).to_be_enabled()
+    pg.get_by_role('button',name='Cancel Exam',exact=True).click()
+    pg.get_by_role('button',name='Confirm Cancel',exact=True).click()
+    expect(fwd).to_have_attribute('title','Forward to Home')
+    pg.locator('.exam-start-btn').click()
+    pg.get_by_role('button',name='Finish & Score',exact=True).click()
+    expect(pg.locator('.exam-score-hero')).to_be_visible()
+    expect(fwd).to_be_disabled()
+    click('Project Studio')
+    expect(pg.locator('.st-drills')).to_be_visible()
+    click('Network Builder')
+    expect(devices.first).to_be_attached()
+    assert devices.evaluate_all('es=>es.map(e=>e.dataset.device).sort()') == saved_ids
+    expect(fwd).to_be_disabled()
+    nav.locator('.learn-menu > button').click()
+    nav.get_by_role('menuitem',name='Skill drills').click()
+    pg.locator('.drill-choices button').first.click()
+    expect(pg.locator('.drill-feedback')).to_be_visible()
+    click('Exam Center')
+    back.click()
+    expect(pg.locator('.drill-feedback')).to_be_visible()
+    pg.get_by_role('button',name='Close skill drills').click()
+    expect(pg.locator('.drill-studio')).not_to_be_visible()
+    expect(back).to_have_attribute('title','Back to Studio · Design')
+    nav.locator('.learn-menu > button').click()
+    nav.get_by_role('menuitem', name='Guided exercises', exact=True).click()
+    pg.get_by_text('Open the classic uplink lab', exact=True).click()
+    pg.get_by_text('02 · VLAN mismatch', exact=True).click()
+    pg.locator('.full-lab').get_by_text('Console', exact=True).click()
+    pg.locator('#command').fill('show vlan')
+    click('Exam Center')
+    # page.go_back waits for a top-frame load that never fires on iframe-only traversal.
+    page.evaluate('history.back()')
+    expect(pg.locator('#command')).to_have_value('show vlan')
+    back.click()
+    expect(pg.locator('.ex-page')).to_be_visible()
+    click('Data Center')
+    expect(fwd).to_be_disabled()
+    click('World')
+    expect(pg.locator('.world-view')).to_be_visible()
+    back.click()
+    expect(nav.get_by_role('button',name='Data Center',exact=True)).to_have_attribute('aria-pressed','true')
+    for w in [1024, 768, 390, 320]:
+        page.set_viewport_size({'width': w,'height': 820})
+        expect(back).to_be_visible()
+        expect(nav.locator('.ws-home-btn')).to_be_visible()
+        expect(nav.locator('.workspace-select')).to_be_visible()
+        assert nav.evaluate('n=>n.scrollWidth<=n.clientWidth+1'), w
+    assert not errors, errors
+    page.close()
+    print('workspace navigation OK', 'sandbox' if sandbox else 'normal')
+
+
+with sync_playwright() as p:
+    browser = launch(p)
+    for sandbox in [False, True]:
+        verify(browser, sandbox)
+    browser.close()

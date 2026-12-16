@@ -1,13 +1,14 @@
 /* v46 Field Handbook panel (Learn ▸ Field Handbook): tips and tricks for network engineering from a home to a data center,
    searchable and filtered by phase, scale and level. Docked on the right like the guide / Academy panels. */
 import {FidelityBadge} from '../FidelityBadge';
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useSessionField} from '../../motion/useSessionField.ts';
+import {useEffect,useMemo,useRef} from 'react';
 import {PHASES,searchCards,handbook,type Phase,type Scale,type HandbookCard,type HandbookLink} from './studioData';
 import './handbook.css';
 
 const SCALES:[Scale,string][]=[['home','Home'],['soho','Small office'],['branch','Branch / WAN'],['campus','Campus'],['datacenter','Data center'],['ai-pod','AI pod']];
-export function HandbookPanel({onClose,initial,level,onLink}:{onClose:()=>void;initial?:string;level?:'beginner'|'intermediate'|'expert';/** open a "Do it in the app" link */onLink?:(l:HandbookLink)=>void}){
- const [q,setQ]=useState(''),[phase,setPhase]=useState<Phase|''>(''),[scale,setScale]=useState<Scale|''>(''),[lv,setLv]=useState<HandbookCard['level']|''>(''),[openId,setOpenId]=useState<string|undefined>(initial);
+export function HandbookPanel({onClose,initial,level,onLink,scope='builder'}:{scope?:'builder'|'studio';onClose:()=>void;initial?:string;level?:'beginner'|'intermediate'|'expert';/** open a "Do it in the app" link */onLink?:(l:HandbookLink)=>void}){
+ const [q,setQ]=useSessionField(`${scope}.handbook.search`,''),[phase,setPhase]=useSessionField<Phase|''>(`${scope}.handbook.phase`,''),[scale,setScale]=useSessionField<Scale|''>(`${scope}.handbook.scale`,''),[lv,setLv]=useSessionField<HandbookCard['level']|''>(`${scope}.handbook.level`,''),[openId,setOpenId]=useSessionField<string|undefined>(`${scope}.handbook.card`,initial);
  /* a topic id the Handbook has no card for (e.g. a planner check's "redundancy") becomes a search, and its first card opens */
  useEffect(()=>{if(!initial)return;setPhase('');setScale('');setLv('');if(handbook.card(initial)){setOpenId(initial);setQ('');}else{const t=initial.replace(/^hb-/,'').replace(/-/g,' ');setQ(t);setOpenId(searchCards(t)[0]?.id);}},[initial]);
  const list=useMemo(()=>searchCards(q,{...(phase?{phase}:{}),...(scale?{scale}:{}),...(lv?{level:lv}:{})}),[q,phase,scale,lv]);

@@ -1,4 +1,5 @@
-import {useMemo,useState} from 'react';
+import {useSessionField} from '../motion/useSessionField.ts';
+import {useMemo,useEffect} from 'react';
 import {PROTOCOL_LAB,compare,comparisonTable,verdict,labScenario,type LabResult} from '../learn/protocolLab';
 import type {LearnerLevel} from '../learn/levels';
 import {withViewTransition} from '../motion/viewTransition';
@@ -7,7 +8,8 @@ import './learn-v40.css';
 /** v40 Protocol Lab: pick a goal, run every option on the same board, compare the measured results, read the verdict,
     then take the quiz. `onTry(scenarioId, optionId)` loads that option's board on the map (the UX agent wires it). */
 export function ProtocolLab({level='beginner',initialScenario,onTry,onDone,onClose}:{level?:LearnerLevel;initialScenario?:string;onTry?:(scenario:string,option:string)=>void;onDone?:(scenario:string)=>void;onClose?:()=>void}){
- const [id,setId]=useState(()=>labScenario(initialScenario??'')?.id??PROTOCOL_LAB[0].id),[results,setResults]=useState<Record<string,LabResult[]>>({}),[picked,setPicked]=useState<Record<number,number>>({});
+ const [id,setId]=useSessionField('protocol.id',()=>labScenario(initialScenario??'')?.id??PROTOCOL_LAB[0].id),[results,setResults]=useSessionField<Record<string,LabResult[]>>('protocol.results',{}),[picked,setPicked]=useSessionField<Record<number,number>>('protocol.picked',{});
+ useEffect(()=>{ if(!initialScenario)return;const target=labScenario(initialScenario);if(target&&target.id!==id){setId(target.id);setPicked({});}},[initialScenario]);
  const s=labScenario(id)!;const r=results[id];
  const table=useMemo(()=>r?comparisonTable(s,r):undefined,[r,s]);const v=r?verdict(s,r,level):undefined;
  const run=()=>{try{setResults({...results,[id]:compare(s)});}catch(e){console.error(e);}};

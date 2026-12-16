@@ -1,8 +1,10 @@
-import {withViewTransition} from './motion/viewTransition';
-import {requestLearnScreen,shouldRunHashTransition} from './motion/navTarget';
+import {LABS,routeLabel,useWorkspaceHistory,type LabPage,type Panel} from './motion/workspaceHistory.ts';
+import {requestLearnScreen} from './motion/navTarget';
+import {ProjectStudio,lastStudioPhase} from './ui/studio/ProjectStudio';
+import type {Phase} from './ui/studio/studioData';
+import {useSessionField} from './motion/useSessionField.ts';
 import {initHighlight} from './ui/highlightTokens';
 import './ui/highlight.css';
-import {ProjectStudio} from './ui/studio/ProjectStudio';
 import {ExamCenter} from './ui/ExamCenter';
 import {requestOpen} from './ui/studio/bridge';
 import {StartScreen,type QuickTemplate} from './ui/onboarding/StartScreen';
@@ -19,13 +21,14 @@ import {Builder} from './Builder';
 import {Toolbox} from './Toolbox';
 import {ExerciseCatalog,saveExerciseState} from './ui/LabGuide';
 import './app.css';
+import './ui/workspace-navigation.css';
 
 const nodes:{id:NodeId;name:string;detail:string;x:number}[]=[{id:'host',name:'Laptop',detail:'192.0.2.20',x:90},{id:'access',name:'Access switch',detail:'Te1/1/1 · uplink',x:310},{id:'core',name:'Core gateway',detail:'192.0.2.1 · VLAN 10',x:530}];
 const names=Object.fromEntries(nodes.map(n=>[n.id,n.name]));
 const prompt={exec:'Access#',config:'Access(config)#',port:'Access(config-if)#','access-port':'Access(config-if)#'};
 
 function App(){
- const [tools,setTools]=useState(true),[lab,setLab]=useState(initial),[view,setView]=useState<'logical'|'hardware'>('logical'),[selected,setSelected]=useState<NodeId>('access'),[running,setRunning]=useState(false),[cursor,setCursor]=useState<NodeId|null>(null),[mode,setMode]=useState<Mode>('exec'),[cmd,setCmd]=useState(''),[log,setLog]=useState('Local teaching console. Type ? to list supported commands.'),[notice,setNotice]=useState('Ready to trace.'),[consoleOpen,setConsole]=useState(false);
+ const [tools,setTools]=useSessionField('classic.tools',true),[lab,setLab]=useSessionField('classic.lab',initial),[view,setView]=useSessionField<'logical'|'hardware'>('classic.view','logical'),[selected,setSelected]=useSessionField<NodeId>('classic.node','access'),[running,setRunning]=useState(false),[cursor,setCursor]=useState<NodeId|null>(null),[mode,setMode]=useSessionField<Mode>('classic.mode','exec'),[cmd,setCmd]=useSessionField('classic.input',''),[log,setLog]=useSessionField('classic.log','Local teaching console. Type ? to list supported commands.'),[notice,setNotice]=useState('Ready to trace.'),[consoleOpen,setConsole]=useSessionField('classic.console',false);
  const timer=useRef<number[]>([]),input=useRef<HTMLInputElement>(null),output=useRef<HTMLPreElement>(null);
  const state=link(lab),coach=tutor(lab);
  const busy=running,vlanLab=lab.exercise==='vlan',forwards=forwarding(lab),[frameVlan,setFrameVlan]=useState<number|null>(null);
@@ -121,12 +124,11 @@ function App(){
 }
 
 // v31: the "Guided exercises" tab is the full 36-exercise catalog; #guided stays as the classic uplink lab (deep link)
-const LABS=[['career','Career path'],['world','World'],['network','Network Builder'],['datacenter','Data Center'],['studio','Project Studio'],['exams','Exam Center'],['exercises','Guided exercises']] as const;
-type LabPage=(typeof LABS)[number][0]|'guided';
+// The classic lab stays under Guided exercises, but has its own history entry.
 // v33 (B26): a first visit with no saved work opens the Career path (the beginner's front door); afterwards the app
 // reopens wherever the hash says, else the Network Builder
 const FIRST_KEY='network-atlas-visited';
-function LearnMenu({page,go,onOpenStart,onFeedback}:{page:LabPage;go:(p:LabPage)=>void;onOpenStart:()=>void;onFeedback:()=>void}){
+function LearnMenu({page,go,learn,onOpenStart,onFeedback}:{page:LabPage;go:(p:LabPage)=>void;learn:(p:Panel)=>void;onOpenStart:()=>void;onFeedback:()=>void}){
  const [open,setOpen]=useState(false),ref=useRef<HTMLDivElement>(null);
  useEffect(()=>{if(!open)return;const off=(e:PointerEvent)=>{if(!ref.current?.contains(e.target as Node))setOpen(false);};const k=(e:KeyboardEvent)=>{if(e.key==='Escape')setOpen(false);};window.addEventListener('pointerdown',off);window.addEventListener('keydown',k);return()=>{window.removeEventListener('pointerdown',off);window.removeEventListener('keydown',k);};},[open]);
  const learning=page==='career'||page==='exercises'||page==='guided';
@@ -134,20 +136,20 @@ function LearnMenu({page,go,onOpenStart,onFeedback}:{page:LabPage;go:(p:LabPage)
   {open&&<div className="learn-pop" role="menu" aria-label="Learn">
    <button role="menuitem" onClick={()=>{setOpen(false);go('career');}}>Career path</button>
    <button role="menuitem" onClick={()=>{setOpen(false);go('exercises');}}>Guided exercises</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'coach',tab:'ask'});go('network');}}>Ask Network Atlas — BGP, Home build &amp; Q&amp;A</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'coach',tab:'ccna'});go('network');}}>CCNA 200-301 Study Plan (Labs + Pop Quizzes)</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);learn('coach');}}>Ask Network Atlas — BGP, Home build &amp; Q&amp;A</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);learn('ccna');}}>CCNA 200-301 Study Plan (Labs + Pop Quizzes)</button>
    <button role="menuitem" onClick={()=>{setOpen(false);go('exams');}}>Certification Exam Center (CCNA, CCNP &amp; Arista)</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'path'});go('network');}}>Learning path (Day one → Expert)</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'drills'});go('network');}}>Skill drills — unlimited repetition</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'protolab'});go('network');}}>Protocol Lab — which protocol and why?</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'academy'});go('network');}}>Troubleshooting Academy — fix real tickets</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);if(page==='studio'){window.dispatchEvent(new CustomEvent('atlas:handbook',{detail:''}));return;}requestLearnScreen({kind:'handbook'});go('network');}}>Field Handbook — tips from home to data center</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);learn('path');}}>Learning path (Day one → Expert)</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);learn('drills');}}>Skill drills — unlimited repetition</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);learn('protolab');}}>Protocol Lab — which protocol and why?</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);learn('academy');}}>Troubleshooting Academy — fix real tickets</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);if(page==='studio'){window.dispatchEvent(new CustomEvent('atlas:handbook',{detail:''}));return;}learn('handbook');}}>Field Handbook — tips from home to data center</button>
    <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'procedures'});go('network');}}>Procedures library</button>
    <button role="menuitem" onClick={()=>{setOpen(false);onOpenStart();}}>Choose level / Start screen…</button>
    <button role="menuitem" onClick={()=>{setOpen(false);onFeedback();}}>Report a bug / Feedback…</button>
   </div>}</div>;
 }
-function labPage():LabPage{let hash='';try{hash=location.hash.slice(1);}catch{/* sandboxed */}if(hash==='exams/run')return 'exams';if(hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='career'||hash==='network'||hash==='studio'||hash==='exams')return hash;
+function labPage():LabPage{let hash='';try{hash=location.hash.slice(1);}catch{/* sandboxed */}if(hash.startsWith('studio/'))return 'studio';if(hash==='exams/run')return 'exams';if(hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='career'||hash==='network'||hash==='studio'||hash==='exams')return hash;
  try{const first=!localStorage.getItem(FIRST_KEY)&&!localStorage.getItem('network-atlas-builder-v1');localStorage.setItem(FIRST_KEY,'1');if(first&&!hash)return 'career';}catch{/* private mode */}
  return 'network';}
 /* Always open on the level-select Start screen when visiting without a deep link (including inside sandboxed iframes like Meta Artifacts); automated Playwright runs (navigator.webdriver) still jump straight to the hash/workspace. */
@@ -158,50 +160,30 @@ function wantsStart():boolean{
  try{if((navigator as {webdriver?:boolean}).webdriver)return false;}catch{/* */}
  return true;
 }
-type NavEntry='start'|LabPage;
 function Workspace(){
- const [start,setStart]=useState(wantsStart);
- const [visitedOnce,setVisitedOnce]=useState(()=>!wantsStart());
- const [page,setPage]=useState<LabPage>(labPage);
- const [navStack,setNavStack]=useState<NavEntry[]>([]);
+ const [initial]=useState(()=>({start:wantsStart(),page:labPage(),phase:lastStudioPhase()}));
+ const {entry,visit,move,previous,next}=useWorkspaceHistory(initial.page,initial.start);
+ const {page,route}=entry,start=route==='start';
  const [shellProjectsOpen,setShellProjectsOpen]=useState(false);
  const [shellFeedbackOpen,setShellFeedbackOpen]=useState(false);
- const pageRef=useRef<LabPage>(page);pageRef.current=page;
- const startRef=useRef<boolean>(start);startRef.current=start;
- const navStackRef=useRef<NavEntry[]>(navStack);navStackRef.current=navStack;
  const ob=useOnboarding();
  const activeProj=useActiveProject();
  const activeExam=useActiveExam();
  const onBuilder=page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams';
- const pushHistory=(from:NavEntry,to:NavEntry)=>{if(from!==to)setNavStack(st=>[...st.slice(-19),from]);};
- useEffect(()=>{const update=()=>{let h='';try{h=location.hash;}catch{return;}if(h==='#start'){if(!startRef.current){startRef.current=true;withViewTransition(()=>setStart(true),{kind:'screen'});}return;}if(startRef.current){startRef.current=false;withViewTransition(()=>setStart(false),{kind:'screen'});}const next=labPage();if(!shouldRunHashTransition(pageRef.current,next))return;pageRef.current=next;withViewTransition(()=>setPage(next),{kind:'page'});};const onStart=()=>openStart();addEventListener('hashchange',update);window.addEventListener('atlas:open-start',onStart);return()=>{removeEventListener('hashchange',update);window.removeEventListener('atlas:open-start',onStart);};},[]); // eslint-disable-line react-hooks/exhaustive-deps
  const [drawer,setDrawer]=useState(()=>innerWidth>=1100);
- function go(next:LabPage,record=true,hashOverride?:string){
-  const cur:NavEntry=startRef.current?'start':pageRef.current;
-  if(record)pushHistory(cur,next);
-  if(startRef.current){startRef.current=false;setVisitedOnce(true);setStart(false);}
-  if(shouldRunHashTransition(pageRef.current,next)){pageRef.current=next;withViewTransition(()=>setPage(next),{kind:'page'});}
-  const wantHash=hashOverride??next;
-  try{if(location.hash!=='#'+wantHash)location.hash=wantHash;}catch{/* sandboxed iframe */}
+ function go(to:LabPage){if(!start&&page===to&&to==='studio')return;visit(to==='studio'?`studio/${lastStudioPhase()}`:to);}
+ const panel=route.startsWith('network/')?route.slice(8) as Panel:undefined;
+ function showPanel(p:Panel|null){
+  if(start||page!=='network')return;
+  if(p)visit(`network/${p}`);else if(panel)visit('network',false,true);
  }
- function goBack(){
-  const st=navStackRef.current;
-  if(!st.length)return;
-  const prev=st[st.length-1];
-  setNavStack(cur=>cur.slice(0,-1));
-  if(prev==='start'){
-   startRef.current=true;
-   withViewTransition(()=>setStart(true),{kind:'screen'});
-   try{if(location.hash!=='#start')location.hash='start';}catch{/* sandboxed */}
-  }else{
-   startRef.current=false;
-   pageRef.current=prev;
-   withViewTransition(()=>{setStart(false);setPage(prev);},{kind:'page'});
-   try{if(location.hash!=='#'+prev)location.hash=prev;}catch{/* sandboxed */}
-  }
+ const openStart=()=>visit('start');
+ const resumeExam=()=>previous==='exams/run'&&start?move(-1):visit('exams/run');
+ function closeStartTo(target:LabPage='network'){
+  try{localStorage.setItem(FIRST_KEY,'1');}catch{/* restricted frame */}
+  if(previous===target)move(-1);else visit(target,false,!previous);
  }
- function openStart(){pushHistory(startRef.current?'start':pageRef.current,'start');startRef.current=true;withViewTransition(()=>setStart(true),{kind:'screen'});try{if(location.hash!=='#start')location.hash='start';}catch{/* sandboxed */}}
- function closeStartTo(target:LabPage='network'){setVisitedOnce(true);try{localStorage.setItem(FIRST_KEY,'1');}catch{/* */}startRef.current=false;pageRef.current=target;withViewTransition(()=>{setStart(false);setPage(target);},{kind:'screen'});try{if(location.hash!=='#'+target)location.hash=target;}catch{/* sandboxed iframe */}}
+ useEffect(()=>{setShellProjectsOpen(false);setShellFeedbackOpen(false);},[entry]);
  function openProjects(){if(onBuilder){requestOpenProject({kind:'dialog'});}else setShellProjectsOpen(true);}
  function openFeedback(){if(onBuilder&&!start){window.dispatchEvent(new CustomEvent('atlas:open-feedback'));}else setShellFeedbackOpen(true);}
  function handleQuickStart(tpl:QuickTemplate){
@@ -213,23 +195,29 @@ function Workspace(){
    onDone={()=>closeStartTo('network')}
    onOpenProject={(b,name,id,notes)=>{requestOpenProject({kind:'board',board:b,name,id,notes});closeStartTo('network');}}
    onQuickStart={handleQuickStart}
-   onDismiss={visitedOnce?()=>closeStartTo(pageRef.current):undefined}
+   onDismiss={previous?()=>move(-1):next?()=>move(1):undefined}
+   returnLabel={previous==='exams/run'&&activeExam?'Exam in progress':previous||next?routeLabel((previous??next)!):undefined}
+   onResume={activeExam?resumeExam:undefined}
+   onNavigate={previous||next?go:undefined}
    onFeedback={()=>setShellFeedbackOpen(true)}
   />}
-  <nav className="workspaces" aria-label="Lab workspaces">
+  <nav className="workspaces" aria-label="Lab workspaces" inert={start}>
    <span className="workspace-label">NETWORK ATLAS</span>
-   {navStack.length>0&&<button type="button" className="ws-back-btn" title="Go back to previous workspace (keeps active exam & board state)" onClick={goBack}>← Back</button>}
+   <span className="ws-history" role="group" aria-label="Workspace history">
+    <button type="button" className="ws-back-btn" aria-label="Back" title={previous?`Back to ${routeLabel(previous)}`:'No previous screen'} disabled={!previous} onClick={()=>move(-1)}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg><span>Back</span></button>
+    <button type="button" className="ws-forward-btn" aria-label="Forward" title={next?`Forward to ${routeLabel(next)}`:'No next screen'} disabled={!next} onClick={()=>move(1)}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
+    <button type="button" className="ws-home-btn" aria-label="Home" title="Home · Return to a workspace or choose your level" onClick={openStart}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 7 8 1l7 6M3 6v8h3v-4h4v4h3V6"/></svg><span>Home</span></button>
+   </span>
    {/* v34 IA: the top bar is about where you are (workspaces); what to study lives under Learn ▾ */}
-   <LearnMenu page={page} go={go} onOpenStart={openStart} onFeedback={openFeedback}/>
-   {LABS.filter(([id])=>id!=='career'&&id!=='exercises'&&workspaceShown(ob.tier,id)).map(([id,name])=><button key={id} aria-pressed={page===id} onClick={()=>go(id)}>{name}</button>)}
+   <LearnMenu page={page} go={go} learn={p=>visit(`network/${p}`)} onOpenStart={openStart} onFeedback={openFeedback}/>
+   {LABS.filter(([id])=>id!=='career'&&id!=='exercises'&&id!=='guided'&&workspaceShown(ob.tier,id)).map(([id,name])=><button key={id} aria-pressed={page===id} onClick={()=>go(id)}>{name}</button>)}
    {/* v49: workspaces tucked away while you learn are one visible click away (not only in Learn ▾) */}
-   {LABS.some(([id])=>id!=='career'&&id!=='exercises'&&!workspaceShown(ob.tier,id))&&<button type="button" className="ws-more" title="Some workspaces are tucked away while you learn — show them all" onClick={()=>setTier('all')}>Show everything</button>}
+   {LABS.some(([id])=>id!=='career'&&id!=='exercises'&&id!=='guided'&&!workspaceShown(ob.tier,id))&&<button type="button" className="ws-more" title="Some workspaces are tucked away while you learn — show them all" onClick={()=>setTier('all')}>Show everything</button>}
    {/* v33 (B14): on phones the workspace tabs become one select (placed before .ws-util so compact phones never overflow) */}
-   <select className="workspace-select" aria-label="Workspace" value={page==='guided'?'exercises':page} onChange={e=>{if(e.target.value==='__start'){openStart();return;}go(e.target.value as LabPage);}}>{LABS.map(([id,name])=><option key={id} value={id}>{name}</option>)}<option value="__start">Choose level / Start screen…</option></select>
+   <select className="workspace-select" aria-label="Workspace" value={page} onChange={e=>{if(e.target.value==='__start'){openStart();return;}go(e.target.value as LabPage);}}>{LABS.map(([id,name])=><option key={id} value={id}>{name}</option>)}<option value="__start">Choose level / Start screen…</option></select>
    <span className="ws-util">
-    {activeExam&&(page!=='exams'||start)&&<button type="button" className="ws-exam-pill" title="Return to your paused exam right where you left off" onClick={()=>go('exams',true,'exams/run')}>Resume Exam</button>}
-    <button type="button" className="ws-hide-sm" title="Switch networking level or open the start screen" onClick={openStart}>Level</button>
-    <button type="button" className="ws-proj-btn" title={`Project: ${activeProj.name}${activeProj.dirty?' (unsaved changes)':''} — click to save, export .atlas.json, or open Recent Projects`} onClick={openProjects}>
+    {activeExam&&page!=='exams'&&<button type="button" className="ws-exam-pill" aria-label="Resume Exam" title="Return to your paused exam" onClick={resumeExam}><span>Resume </span>Exam</button>}
+    <button type="button" className="ws-proj-btn" aria-label={activeProj.id?`Projects: ${activeProj.name}`:'Projects'} title={`Project: ${activeProj.name}${activeProj.dirty?' (unsaved changes)':''} — click to save, export .atlas.json, or open Recent Projects`} onClick={openProjects}>
      {activeProj.dirty&&<i className="ws-dirty-dot" aria-hidden="true"/>}
      <span className="ws-proj-label">{activeProj.id?activeProj.name:'Projects'}</span>
     </button>
@@ -251,14 +239,14 @@ function Workspace(){
    {/* v37 UX-9/18: the classic uplink lab is mounted only on its own page — its tutor and optic picker never leak into the builder */}
    {page==='guided'&&<div className="guided-lab"><App/></div>}
   </div>
-  {page==='studio'&&<ProjectStudio onNavigate={(to,o)=>{requestOpen({...(o?.lab?{lab:o.lab}:{}),...(o?.diagram?{diagram:true}:{}),...(o?.name?{name:o.name}:{})});go(to);}}/>}
-  {page==='exams'&&<ExamCenter onBack={()=>go('network')} onOpenLab={l=>{
+  {page==='studio'&&<ProjectStudio phase={route.startsWith('studio/')?route.slice(7) as Phase:route==='studio'?initial.phase:undefined} onPhase={phase=>visit(`studio/${phase}`)} onNavigate={(to,o)=>{requestOpen({...(o?.lab?{lab:o.lab}:{}),...(o?.diagram?{diagram:true}:{}),...(o?.name?{name:o.name}:{})});go(to);}}/>}
+  {page==='exams'&&!start&&<ExamCenter running={route==='exams/run'} onRoute={(run,replace)=>visit(run?'exams/run':'exams',false,replace)} onBack={()=>go('network')} onOpenLab={l=>{
    if(l.kind==='exercise'){saveExerciseState({id:l.ref,startedAt:Date.now(),fresh:true,open:true});go('network');}
    else if(l.kind==='protolab'){requestLearnScreen({kind:'protolab',scenario:l.ref});go('network');}
    else if(l.kind==='drills'){requestLearnScreen({kind:'drills',deck:l.ref});go('network');}
    else{requestLearnScreen({kind:'path'});go('network');}
   }}/>}
-  {page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams'&&<Builder view={page==='datacenter'?'dc':page==='world'?'world':'network'} career={page==='career'} onNavigate={p=>go(p as LabPage)}/>}
+  {page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams'&&<Builder panel={panel} onPanel={showPanel} view={page==='datacenter'?'dc':page==='world'?'world':'network'} career={page==='career'} onNavigate={p=>go(p as LabPage)}/>}
  </>;
 }
 initHighlight(); /* v49: the saved highlight settings before the first paint */

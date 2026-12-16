@@ -1,7 +1,7 @@
 /* Unlimited procedural Skill Drills UI — Apple-grade layout matching _consistency.py button/header tokens.
    Supports Adaptive Mixed Review (locked to current question while reading feedback), 4-vendor CLI syntax
    switching, keyboard shortcuts (1-4 / A-D, Enter), persistent per-deck rep counters, and "Practice this angle again". */
-import {useEffect,useMemo,useState} from 'react';
+import {useEffect,useMemo} from 'react';
 import {
  DRILL_DECKS,
  DRILL_VENDORS,
@@ -17,6 +17,7 @@ import {
  type DrillProgress,
  type DrillVendor,
 } from '../learn/drills';
+import {useSessionField} from '../motion/useSessionField.ts';
 import {withViewTransition} from '../motion/viewTransition';
 import './learn-v40.css';
 
@@ -31,17 +32,16 @@ export function DrillStudio({
  onOpenLab?:(lab:DrillLabLink)=>void;
  onClose?:()=>void;
 }){
- const [init]=useState<DrillProgress>(()=>loadDrillProgress());
- const [progress,setProgress]=useState<DrillProgress>(init);
- const [mode,setMode]=useState<Mode>(()=>initialDeck??'mixed');
- const [mixedStep,setMixedStep]=useState(0);
- const [mixedDeck,setMixedDeck]=useState<DrillDeckId>(()=>pickMixedDeck(init,0));
- const [vendor,setVendor]=useState<DrillVendor>('cisco');
- const [rep,setRep]=useState(()=>init[initialDeck??pickMixedDeck(init,0)]?.lastRep??0);
- const [picked,setPicked]=useState<number|undefined>(undefined);
+ const [progress,setProgress]=useSessionField<DrillProgress>('drill.progress',loadDrillProgress);
+ const [mode,setMode]=useSessionField<Mode>('drill.mode',initialDeck??'mixed');
+ const [mixedStep,setMixedStep]=useSessionField('drill.step',0);
+ const [mixedDeck,setMixedDeck]=useSessionField<DrillDeckId>('drill.deck',()=>pickMixedDeck(progress,0));
+ const [vendor,setVendor]=useSessionField<DrillVendor>('drill.vendor','cisco');
+ const [rep,setRep]=useSessionField('drill.rep',()=>progress[initialDeck??pickMixedDeck(progress,0)]?.lastRep??0);
+ const [picked,setPicked]=useSessionField<number|undefined>('drill.picked',undefined);
 
  useEffect(()=>{
-  if(initialDeck){
+  if(initialDeck&&initialDeck!==mode){
    setMode(initialDeck);
    setRep(progress[initialDeck]?.lastRep??0);
    setPicked(undefined);

@@ -3,23 +3,24 @@ import type {Board} from '../board';
 import {initProgress,tickProgress,assistStep,assistRest,careerScore,markStep,failCheck,credit,currentStep,targetOf,saveProgress,loadProgress,stepsFor,type HowTo,type GuideProgress,type GuideMode,type GuideStep,type GuideTarget} from '../learn/howto';
 import {levelPolicy,type LearnerLevel} from '../learn/levels';
 
-const KEY='atlas-guide:';
+import {readGuideSession,writeGuideSession,clearGuideSession} from './builderSession.ts';
 /** React state for one open guide (v38): progress that ticks from the board (idle, ~250 ms after a change), "Do it for me",
     manual ticks, hint ladder and learner credit (steps the build already had are never credited — `pre`).
     The panel shell (UX) renders it; `onBoard` replaces the board for "Do it for me". */
 export function useGuide(howTo:HowTo|undefined,board:Board,o:{onBoard:(b:Board,msg:string)=>void;level?:LearnerLevel;onProgress?:(c:ReturnType<typeof credit>)=>void}){
  const id=howTo?.id??'',hintAfter=levelPolicy(o.level??'beginner').hintAfterFails;
- const readSess=(k:string)=>{try{return sessionStorage.getItem(k);}catch{return null;}};
- const [mode,setMode]=useState<GuideMode>(()=>howTo?.mode??(o.level==='expert'?'expert':'simple'));
- const [p,setP]=useState<GuideProgress|undefined>(()=>howTo?(loadProgress(readSess(KEY+id))??initProgress(howTo,board)):undefined);
+ const [initial]=useState(()=>readGuideSession(id));
+ const [mode,setMode]=useState<GuideMode>(()=>initial.mode??howTo?.mode??(o.level==='expert'?'expert':'simple'));
+ const [p,setP]=useState<GuideProgress|undefined>(()=>howTo?(loadProgress(initial.progress)??initProgress(howTo,board)):undefined);
  const lastId=useRef(id);
  // a different guide: load or start its progress against the current board
- useEffect(()=>{if(!howTo||lastId.current===id)return;lastId.current=id;setMode(howTo.mode);setP(loadProgress(readSess(KEY+id))??initProgress(howTo,board));},[id]);// eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(!howTo||lastId.current===id)return;lastId.current=id;const saved=readGuideSession(id);setMode(saved.mode??howTo.mode);setP(loadProgress(saved.progress)??initProgress(howTo,board));},[id]);// eslint-disable-line react-hooks/exhaustive-deps
  // tick from the board when the browser is idle
  useEffect(()=>{if(!howTo||!p)return;let idle=0;const tm=window.setTimeout(()=>{const run=()=>setP(cur=>cur?tickProgress(howTo,cur,board):cur);
    const ric=(window as unknown as {requestIdleCallback?:(f:()=>void,o?:{timeout:number})=>number}).requestIdleCallback;idle=ric?ric(run,{timeout:600}):window.setTimeout(run,0);},250);
   return()=>{window.clearTimeout(tm);const cic=(window as unknown as {cancelIdleCallback?:(h:number)=>void}).cancelIdleCallback;if(idle)(cic??window.clearTimeout)(idle);};},[board,howTo]);// eslint-disable-line react-hooks/exhaustive-deps
- useEffect(()=>{if(!p||!howTo)return;try{sessionStorage.setItem(KEY+id,saveProgress(p));}catch{/* private mode */}o.onProgress?.(credit(howTo,p));},[p]);// eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(p&&howTo)writeGuideSession(id,saveProgress(p),mode);},[p,mode]);// eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(p&&howTo)o.onProgress?.(credit(howTo,p));},[p]);// eslint-disable-line react-hooks/exhaustive-deps
  const steps=useMemo(()=>howTo?stepsFor(howTo,mode):[],[howTo,mode]);
  const cur=howTo&&p?currentStep(howTo,p,mode):undefined;
  const doIt=useCallback((sid:string)=>{if(!howTo||!p)return;const s=howTo.steps.find(x=>x.id===sid);const r=assistStep(howTo,p,board,sid);setP(r.progress);if(r.board!==board)o.onBoard(r.board,`Done for you: ${s?.title??sid}`);},[howTo,p,board]);// eslint-disable-line react-hooks/exhaustive-deps
@@ -35,7 +36,7 @@ export function useGuide(howTo:HowTo|undefined,board:Board,o:{onBoard:(b:Board,m
   /** Ask for the next hint level manually (nudge → hint → answer). */moreHint:(sid:string)=>p&&setP({...p,hint:{...p.hint,[sid]:Math.min(3,(p.hint[sid]??0)+1) as 0|1|2|3}}),
   credit:howTo&&p?credit(howTo,p):undefined,
   /** Start fresh on the current board (call when a build starts, so an earlier attempt's progress is not reused). */
-  reset:()=>{if(!howTo)return;try{sessionStorage.removeItem(KEY+id);}catch{/* private mode */}setP(initProgress(howTo,board));}};
+  reset:()=>{if(!howTo)return;clearGuideSession(id);setMode(howTo.mode);setP(initProgress(howTo,board));}};
 }
 
 /** v41: what "Do the rest for me" leaves behind — the "On real gear" steps are read, not simulated, so say so instead of

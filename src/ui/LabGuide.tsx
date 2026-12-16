@@ -6,10 +6,8 @@ import type {Exercise,ExerciseTask} from '../exercises/types';
 import {EXERCISES,UI_SOLVERS,catalogStages} from '../exercises/index';
 import {adaptiveHint} from '../exercises/skills';
 
-export const EXERCISE_KEY='network-atlas-exercise-v1';
-export type ExerciseState={id:string;startedAt:number;fresh?:boolean;open?:boolean;hints?:string[];revealed?:string[]};
-export const loadExerciseState=():ExerciseState|null=>{try{const v=JSON.parse(localStorage.getItem(EXERCISE_KEY)||'null');return v&&typeof v.id==='string'?v:null;}catch{return null;}};
-export const saveExerciseState=(s:ExerciseState|null)=>{try{if(s)localStorage.setItem(EXERCISE_KEY,JSON.stringify(s));else localStorage.removeItem(EXERCISE_KEY);}catch{/* storage full */}};
+import type {ExerciseState} from './builderSession.ts';
+export {EXERCISE_KEY,loadExerciseState,saveExerciseState,type ExerciseState} from './builderSession.ts';
 export const findExercise=(id?:string)=>EXERCISES.find(e=>e.id===id);
 
 // v33 (B20): every level pill passes WCAG AA (≥4.5:1) with white 10 px text
@@ -24,7 +22,9 @@ export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,
  onStart:(ex:Exercise)=>void;onRunSolution:(sol:NonNullable<ExerciseTask['solution']>[number])=>void;onFocus:(f:NonNullable<ExerciseTask['focus']>)=>void;onClose:()=>void;
 }){
  const ex=findExercise(state?.id);
- const [min,setMin]=useState(false),[pos,setPos]=useState<{x:number;y:number}|null>(null),[filter,setFilter]=useState('All'),[sel,setSel]=useState<string>('');
+ const [minLocal,setMinLocal]=useState(false),[pos,setPos]=useState<{x:number;y:number}|null>(null),[filter,setFilter]=useState('All');
+ const min=state?state.minimized:minLocal,sel=state?.selected;
+ const setMin=(v:boolean)=>state?setState({...state,minimized:v}):setMinLocal(v);
  const drag=useRef<{dx:number;dy:number}|null>(null),box=useRef<HTMLElement>(null);
  const [now,setNow]=useState(Date.now());
  useEffect(()=>{if(!ex)return;const t=window.setInterval(()=>{if(!gestureActive())setNow(Date.now());},1000); /* no commit while the map camera moves */return()=>window.clearInterval(t);},[ex?.id]);
@@ -68,7 +68,7 @@ export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,
    {ex.concept&&pct===0&&<p className="lg-concept"><b>What you'll learn:</b> {ex.concept}</p>}
    {done&&<div className="lg-done" role="status"><strong>Activity complete</strong><p>{ex.debrief??'Every check passes. Nice work.'}</p>{(()=>{const i=EXERCISES.indexOf(ex),n=EXERCISES[i+1];return n?<button className="primary" onClick={()=>onStart(n)}>Next: {n.title}</button>:null;})()}</div>}
    <ol className="lg-tasks">{results.map(({t,r},i)=>{const open=t.id===selId,hinted=state?.hints?.includes(t.id),shown=state?.revealed?.includes(t.id);return <li key={t.id} className={`${r.ok?'ok':''}${open?' open':''}${flash===t.id?' flash':''}`}>
-    <button className="lg-task-head" onClick={()=>{setSel(open?'__none':t.id);if(t.focus)onFocus(t.focus);}} aria-expanded={open}><span className="lg-check" aria-hidden="true">{r.ok?'✓':i+1}</span><span>{t.title}</span></button>
+    <button className="lg-task-head" onClick={()=>{if(state)setState({...state,selected:open?undefined:t.id});if(t.focus)onFocus(t.focus);}} aria-expanded={open}><span className="lg-check" aria-hidden="true">{r.ok?'✓':i+1}</span><span>{t.title}</span></button>
     {open&&<div className="lg-task-body">
      {t.why&&<p className="lg-why">{t.why}</p>}
      {!r.ok&&r.detail&&<p className="lg-detail">{r.detail}</p>}

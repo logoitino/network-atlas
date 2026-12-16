@@ -1,6 +1,10 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-16 (11:18 MST) by Metamate on cloud Linux node (authoritative MetaHub `seiuliian/network-atlas`)._
+_Last updated: 2026-12-16 (14:03 MST) by Agent. Navigation preview based on `584d4f2`._
+
+**Dec 16 · Workspace navigation — done, unreleased.** Shared Back/Forward/Home in main.tsx and motion/workspaceHistory.ts, plus responsive picker, return shortcuts in StartScreen and same-document session state for Builder, Studio, classic lab and learning surfaces. Browser history stores navigation keys, not notes or boards. Don’t promise persistence after a sandbox reload or exact 3D camera restoration. Also added the missing DUAL SIA explanation surfaced by the full suite. Next: on release approval, verify upstream and the live artifact version before pushing, publishing and marking the tracker.
+
+**Proof:** Before: workspace-history.py failed at the missing Home control. After: build/typecheck, 2,191/2,191 node tests (`ATLAS_TIME_SCALE=3 node --experimental-strip-types --test --test-concurrency=4 tests/*.test.ts`), independent checker GO. Chromium: workspace-history (file + HTTPS-parent allow-scripts srcdoc including 320–1024px checks), exam-center, screen-transitions, workspaces, onboarding, studio all passed. Studio test now verifies retained `dual isp` search before clearing it for the full-library badge assertion. No production viewer or physical phone test.
 
 **2026-12-16 11:18 (Metamate, cloud Linux → MetaHub + Live Artifact `2224816004774405`):**
 - **Exam Center Pause/Resume Persistence, Browser/In-App Back Navigation, Unseen-First Randomization & 310-Question Multi-Vendor Banks (`src/learn/examState.ts`, `src/learn/examBankExpanded.ts`, `src/learn/examBankArista.ts`, `src/learn/examCenter.ts`, `src/ui/ExamCenter.tsx`, `src/ui/ExamQuickCard.tsx`, `src/main.tsx`, `src/ui/exam-center.css`, `src/ui/projects-feedback.css`, `tests/exam-center.test.ts`, `tests/exam-center.py`):**

@@ -75,17 +75,13 @@ function hydrateItems(snap:ActiveExamSnapshot):ExamItem[]{
   .map(it=>applyChoiceOrder(it,snap.choiceOrders[it.id]));
 }
 
-function setExamHash(sub:'lobby'|'active'){
- try{
-  const want=sub==='active'?'#exams/run':'#exams';
-  if(location.hash!==want)location.hash=want;
- }catch{/* sandboxed iframe */}
-}
-
 export function ExamCenter({
+ running,onRoute,
  onOpenLab,
  onBack,
 }:{
+ running:boolean;
+ onRoute:(run:boolean,replace?:boolean)=>void;
  onOpenLab:(lab:CcnaLabItem)=>void;
  onBack:()=>void;
 }){
@@ -99,9 +95,7 @@ export function ExamCenter({
  const [fmtFilter,setFmtFilter]=useState<FormatFilter>('all');
  const [tipsOn,setTipsOn]=useState<boolean>(()=>savedBoot?.tipsOn??true);
  const [stage,setStage]=useState<ExamStage>(()=>{
-  let wantRun=false;
-  try{wantRun=location.hash==='#exams/run';}catch{/* sandboxed */}
-  if(savedBoot&&(!savedBoot.paused||wantRun)&&hydrateItems(savedBoot).length>0)return 'active';
+  if(savedBoot&&running&&hydrateItems(savedBoot).length>0)return 'active';
   return 'lobby';
  });
 
@@ -127,10 +121,8 @@ export function ExamCenter({
  const stageRef=useRef<ExamStage>(stage);
  stageRef.current=stage;
 
- // Consume any Builder -> Exam Center topic deep-link handoff cleanly on mount
- useEffect(()=>{
-  const f=consumeExamFocus();
-  if(!f||!f.topics.length)return;
+ const [pendingFocus,setPendingFocus]=useState<ExamFocusHandoff|null>(null);
+ function beginFocus(f:ExamFocusHandoff){
   const rawFocused=examItemsForTopics(f.topics,12);
   if(!rawFocused.length)return;
   const seed=randomExamSeed();
@@ -153,14 +145,18 @@ export function ExamCenter({
   setSecLeft(focused.length*75);
   setStartedAt(now);
   setStage('active');
-  setExamHash('active');
   saveActiveExam({
    id:sid,trackId,mode:'study',noBacktrack:false,itemIds:focused.map(x=>x.id),choiceOrders:orders,
    idx:0,responses:{},checked:{},revealed:{},flagged:{},tipsOn:true,secLeft:focused.length*75,
    scratchText:'',focusBanner:f,startedAt:now,updatedAt:now,paused:false,
   });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
- },[]);
+  onRoute(true);
+  setScratchText('');setPendingFocus(null);setConfirmCancel(false);setConfirmReplace(false);
+ }
+ useEffect(()=>{
+  const f=consumeExamFocus();if(!f?.topics.length)return;
+  if(loadActiveExam())setPendingFocus(f);else beginFocus(f);
+ },[]); // eslint-disable-line react-hooks/exhaustive-deps
 
  // Keep active exam snapshot continuously persisted whenever any field changes during an active exam
  useEffect(()=>{
@@ -179,33 +175,12 @@ export function ExamCenter({
   };
  },[]);
 
- // Respond cleanly to browser Back/Forward between #exams (Exam Home / Lobby) and #exams/run (Active Exam)
+ // The workspace router owns browser and in-app traversal. A history entry never stores exam answers.
  useEffect(()=>{
-  const onHash=()=>{
-   let h='';try{h=location.hash;}catch{return;}
-   if(h==='#exams'&&stageRef.current==='active'){
-    pauseActiveExam();
-    setConfirmCancel(false);
-    withViewTransition(()=>setStage('lobby'),{kind:'screen'});
-   }else if(h==='#exams/run'&&stageRef.current==='lobby'){
-    const snap=loadActiveExam();
-    if(snap){
-     const restored=hydrateItems(snap);
-     if(restored.length){
-      setSessionId(snap.id);setTrackId(snap.trackId);setMode(snap.mode);setNoBacktrack(snap.noBacktrack);
-      setChoiceOrders(snap.choiceOrders);setItems(restored);setIdx(Math.min(snap.idx,restored.length-1));
-      setResponses(snap.responses);setChecked(snap.checked);setRevealed(snap.revealed);setFlagged(snap.flagged);
-      setTipsOn(snap.tipsOn);setSecLeft(snap.secLeft);setScratchText(snap.scratchText);setFocusBanner(snap.focusBanner);
-      setStartedAt(snap.startedAt);
-      saveActiveExam({...snap,paused:false});
-      withViewTransition(()=>setStage('active'),{kind:'screen'});
-     }
-    }
-   }
-  };
-  window.addEventListener('hashchange',onHash);
-  return()=>window.removeEventListener('hashchange',onHash);
- },[]);
+  if(!running&&stageRef.current==='active'&&stage==='active'){
+   stageRef.current='lobby';pauseActiveExam();setConfirmCancel(false);setStage('lobby');
+  }else if(running&&stageRef.current==='lobby'&&loadActiveExam())resumeSavedExam();
+ },[running]); // eslint-disable-line react-hooks/exhaustive-deps
 
  // Warn before closing browser tab while a live exam is running (standard non-sandboxed browsers)
  useEffect(()=>{
@@ -273,7 +248,7 @@ export function ExamCenter({
    idx:0,responses:{},checked:{},revealed:{},flagged:{},tipsOn:nextTips,secLeft:dur,
    scratchText:'',focusBanner:null,startedAt:now,updatedAt:now,paused:false,
   });
-  setExamHash('active');
+  onRoute(true);
  };
 
  const handleStartClick=()=>{
@@ -312,7 +287,7 @@ export function ExamCenter({
    setStage('active');
   },{kind:'screen'});
   saveActiveExam({...snap,paused:false});
-  setExamHash('active');
+  onRoute(true);
  };
 
  const pauseToLobby=()=>{
@@ -320,7 +295,7 @@ export function ExamCenter({
   pauseActiveExam();
   setConfirmCancel(false);
   withViewTransition(()=>setStage('lobby'),{kind:'screen'});
-  setExamHash('lobby');
+  onRoute(false,true);
  };
 
  const cancelExamConfirmed=()=>{
@@ -332,7 +307,7 @@ export function ExamCenter({
   setItems([]);
   setFocusBanner(null);
   withViewTransition(()=>setStage('lobby'),{kind:'screen'});
-  setExamHash('lobby');
+  onRoute(false,true);
  };
 
  const finishExam=()=>{
@@ -355,7 +330,7 @@ export function ExamCenter({
   clearActiveExam();
   setConfirmCancel(false);
   withViewTransition(()=>setStage('report'),{kind:'screen'});
-  setExamHash('lobby');
+  onRoute(false,true);
  };
 
  const active=items[idx];
@@ -459,6 +434,12 @@ export function ExamCenter({
   </header>
 
   {stage==='lobby'&&<div className="exam-shell">
+   {pendingFocus&&<section className="exam-notice" aria-label="Device practice request">
+    <strong>{pendingFocus.deviceName} · {pendingFocus.label}</strong>
+    <p>{activeSnap?'Starting this drill will discard your paused attempt. Resume it below to keep working instead.':'Start a focused practice session for this device.'}</p>
+    <button type="button" className={activeSnap?'exam-danger-btn':'primary'} onClick={()=>beginFocus(pendingFocus)}>{activeSnap?'Replace paused exam with device practice':'Start device practice'}</button>{' '}
+    <button type="button" onClick={()=>setPendingFocus(null)}>Dismiss</button>
+   </section>}
    {activeSnap&&<section className="exam-resume-banner" role="region" aria-label="Paused exam in progress">
     <div>
      <span className="exam-kicker">EXAM IN PROGRESS · AUTO-SAVED &amp; PAUSED</span>

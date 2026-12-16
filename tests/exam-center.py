@@ -81,6 +81,9 @@ with sync_playwright() as p:
     quick.locator('summary').click()
     expect(quick.locator('.exam-quick-q')).to_be_visible()
     quick.get_by_role('button', name='Practice in Exam Center ▸', exact=True).click()
+    # The device shortcut must not silently replace the matching exam we left above.
+    expect(ec.locator('.exam-resume-banner')).to_be_visible()
+    ec.get_by_role('button', name='Replace paused exam with device practice', exact=True).click()
     expect(page.locator('.exam-focus-banner')).to_be_visible(timeout=8000)
     assert sw['name'] in page.locator('.exam-focus-banner').inner_text()
     assert not lab.errors, lab.errors
