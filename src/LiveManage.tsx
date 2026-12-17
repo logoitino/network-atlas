@@ -7,7 +7,8 @@ import {consoleSource} from './service';
 /** CLI header: a cabled console names its terminal server / laptop (service plane). */
 const consoleHead=(b:Board,d:Device)=>{const c=consoleSource(b,d);return c?`Connected via console from ${c.via} to ${d.name}`:`Connected to ${d.name}`;};
 import type {NetRuntime,SimEvent} from './net/types';
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {boardGeneration,readCliState,writeCliState} from './ui/surfaceState.ts';
 import {at,carrier,medium,ports,type Board,type Device} from './board';
 import {deviceOnline,hasDualPsu,portOptic,psuPair,transceivers,type OpticKind} from './hardware';
 import {cliName,cliPrompt,consoleBanner,consoleStartCli,initialCli,runLiveCli,explainCommand,nextCommands,completions,highlightCli,type Completion,type CliSession} from './manage';
@@ -115,10 +116,12 @@ export function LiveManageDrawer({
  onDeleteDevice,
  onClose,
  queued,
+ onQueueConsumed,
  rt,
  onEvents,
 }:{
- queued?:{id:number;lines:string[]}|null;
+ queued?:{id:number;deviceId?:string;lines:string[]}|null;
+ onQueueConsumed?:(id:number)=>void;
  rt?:NetRuntime;
  onEvents?:(events:SimEvent[],line:string)=>void;
  board:Board;
@@ -130,29 +133,46 @@ export function LiveManageDrawer({
  onDeleteDevice:(id:string)=>void;
  onClose:()=>void;
 }){
- const [session,setSession]=useState<CliSession>(()=>consoleStartCli(device));
- const [cmd,setCmd]=useState('');
+ const defaultLog=()=>`${consoleHead(board,device)} (${deviceModelLabel(device)}). Type ? or click a telemetry chip.`+(consoleBanner(device)?`\n\n${consoleBanner(device)}`:'');
+ const initSaved=useRef(readCliState(device.id));
+ const [session,setSession]=useState<CliSession>(()=>initSaved.current?.session??consoleStartCli(device));
+ const [cmd,setCmd]=useState(()=>initSaved.current?.draft??'');
  const [sugOpen,setSugOpen]=useState(false),[sugIdx,setSugIdx]=useState(0);
  const sugs=useMemo<Completion[]>(()=>{if(!sugOpen||!cmd)return [];try{return completions(device,session,cmd,board).filter(c=>c.word!=='<cr>');}catch{return [];}},[sugOpen,cmd,device,session,board]);
  /* a completion's insert is the whole line with only the last token replaced (assist.ts) — never prepend the lead again */
  const acceptSug=(c?:Completion)=>{if(!c||!c.word)return;setCmd(c.insert.replace(/ {2,}$/,' '));setSugIdx(0);inRef.current?.focus();};
  const [pager,setPager]=useState<Pager|null>(null),tabSt=useRef<TabState>(null),[pasteOpen,setPasteOpen]=useState(false),[pasteText,setPasteText]=useState('');
- const [history,setHistory]=useState<string[]>([]);
+ const [history,setHistory]=useState<string[]>(()=>initSaved.current?.history??[]);
  const [histIdx,setHistIdx]=useState(-1);
- const [activePort,setActivePort]=useState<string>(ports(device)[0]||'Cu1');
- const [log,setLog]=useState(()=>`${consoleHead(board,device)} (${deviceModelLabel(device)}). Type ? or click a telemetry chip.`+(consoleBanner(device)?`\n\n${consoleBanner(device)}`:''));
+ const [activePort,setActivePort]=useState<string>(()=>initSaved.current?.activePort??(ports(device)[0]||'Cu1'));
+ const [log,setLog]=useState(()=>initSaved.current?.log??defaultLog());
  const outRef=useRef<HTMLPreElement>(null),inRef=useRef<HTMLInputElement>(null);
  /* console playback (boot after `reload`): lines appear over sim time; any key or Skip finishes it */
  const play=useRef<{rest:string[];timer?:number}|null>(null);const [booting,setBooting]=useState(false);
+ const cancelPlay=()=>{const p=play.current;if(p?.timer)window.clearTimeout(p.timer);play.current=null;setBooting(false);};
  const finishPlay=()=>{const p=play.current;if(!p)return;if(p.timer)window.clearTimeout(p.timer);if(p.rest.length)setLog(prev=>appendLog(prev,'\n'+p.rest.join('\n')));play.current=null;setBooting(false);window.setTimeout(()=>inRef.current?.focus(),0);};
- const startPlay=(lines:string[],ms:number)=>{play.current={rest:[...lines]};setBooting(true);const tick=()=>{const p=play.current;if(!p)return;const n=Math.max(1,Math.ceil(p.rest.length/40));const chunk=p.rest.splice(0,n);setLog(prev=>appendLog(prev,'\n'+chunk.join('\n')));if(!p.rest.length){finishPlay();return;}p.timer=window.setTimeout(tick,ms*n);};play.current.timer=window.setTimeout(tick,ms);};
- useEffect(()=>()=>{if(play.current?.timer)window.clearTimeout(play.current.timer);},[]);
+ const startPlay=(lines:string[],ms:number)=>{cancelPlay();play.current={rest:[...lines]};setBooting(true);const tick=()=>{const p=play.current;if(!p)return;const n=Math.max(1,Math.ceil(p.rest.length/40));const chunk=p.rest.splice(0,n);setLog(prev=>appendLog(prev,'\n'+chunk.join('\n')));if(!p.rest.length){finishPlay();return;}p.timer=window.setTimeout(tick,ms*n);};play.current.timer=window.setTimeout(tick,ms);};
+ useEffect(()=>()=>{cancelPlay();},[]);
 
+ const gen=useRef(boardGeneration()).current;
+ const ownerId=useRef(device.id);
  useEffect(()=>{
-  setSession(consoleStartCli(device));
-  setActivePort(ports(device)[0]||'Cu1');
-  setLog(`${consoleHead(board,device)} (${deviceModelLabel(device)}). Type ? for live commands.`+(consoleBanner(device)?`\n\n${consoleBanner(device)}`:''));
+  if(ownerId.current===device.id)return;
+  cancelPlay();
+  ownerId.current=device.id;
+  const saved=readCliState(device.id);
+  setSession(saved?.session??consoleStartCli(device));
+  setActivePort(saved?.activePort??(ports(device)[0]||'Cu1'));
+  setLog(saved?.log??defaultLog());
+  setHistory(saved?.history??[]);
+  setCmd(saved?.draft??'');
+  setHistIdx(-1);
+  setPager(null);
  },[device.id]);
+ useLayoutEffect(()=>{
+  if(ownerId.current!==device.id)return;
+  writeCliState(device.id,{session,log,history,draft:cmd,activePort},gen);
+ },[device.id,session,log,history,cmd,activePort,gen]);
 
  /* scrolling: CliLog sticks to the newest output unless the user scrolled up */
  /** leaving --More-- without paging to the end: the transcript keeps a marker that the output was cut */
@@ -173,7 +193,9 @@ export function LiveManageDrawer({
  // Suggested commands from the live guide run here, one after another, exactly as if typed.
  const lastQueued=useRef(0);
  useEffect(()=>{
-  if(!queued||queued.id===lastQueued.current)return;lastQueued.current=queued.id;
+  if(!queued||queued.id===lastQueued.current)return;
+  if(queued.deviceId&&queued.deviceId!==device.id)return;
+  lastQueued.current=queued.id;onQueueConsumed?.(queued.id);
   // Batches run from privileged EXEC (an implicit `enable`), like pasting after logging in.
   let b=board,sess=queued.lines[0]?.trim()==='enable'?consoleStartCli(device):initialCli,out='',trace:ReturnType<typeof runLiveCli>['trace'];
   for(const line of queued.lines){const pr=cliPrompt(device,sess),res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);out+=`\n\n${pr} ${line}\n${res.output}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;

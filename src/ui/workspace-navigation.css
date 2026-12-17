@@ -40,3 +40,33 @@ nav.workspaces .ws-util .ws-exam-pill{gap:3px}
  .ws-proj-btn{--nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='none' stroke='black' stroke-width='1.6' d='M2 16V4h6l2 2h8v10zM2 8h16'/%3E%3C/svg%3E")}
  .ws-fb-btn{--nav-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='none' stroke='black' stroke-width='1.6' d='M2 3h16v11H8l-5 4v-4H2zM5 7h10M5 10h6'/%3E%3C/svg%3E")}
 }
+
+/* Smooth Apple-grade screen transitions: keep persistent chrome anchored while the workspace surface glides cleanly underneath. */
+:root[data-vt-chrome="nav"] nav.workspaces,:root[data-vt-chrome="hud"] nav.workspaces{view-transition-name:atlas-nav}
+:root[data-vt-chrome="hud"] header.lab-hud-top{view-transition-name:atlas-hud}
+::view-transition-group(atlas-nav),::view-transition-group(atlas-hud){animation:none;z-index:20}
+::view-transition-old(atlas-nav),::view-transition-new(atlas-nav),
+::view-transition-old(atlas-hud),::view-transition-new(atlas-hud){animation:none}
+::view-transition-old(root),::view-transition-new(root){animation-duration:240ms;animation-timing-function:cubic-bezier(.22,1,.36,1)}
+:root[data-vt-dir="forward"]::view-transition-old(root){animation-name:atlas-vt-out-left}
+:root[data-vt-dir="forward"]::view-transition-new(root){animation-name:atlas-vt-in-right}
+:root[data-vt-dir="back"]::view-transition-old(root){animation-name:atlas-vt-out-right}
+:root[data-vt-dir="back"]::view-transition-new(root){animation-name:atlas-vt-in-left}
+:root[data-vt-kind="start"]::view-transition-old(root){animation-name:atlas-vt-fade-out}
+:root[data-vt-kind="start"]::view-transition-new(root){animation-name:atlas-vt-bloom-in}
+:root[data-vt-kind="chassis"][data-vt-dir="forward"]::view-transition-old(root){animation-name:atlas-vt-fade-out}
+:root[data-vt-kind="chassis"][data-vt-dir="forward"]::view-transition-new(root){animation-name:atlas-vt-bloom-in}
+:root[data-vt-kind="chassis"][data-vt-dir="back"]::view-transition-old(root){animation-name:atlas-vt-bloom-out}
+:root[data-vt-kind="chassis"][data-vt-dir="back"]::view-transition-new(root){animation-name:atlas-vt-fade-in}
+:root[data-vt-kind] .dg-host,:root[data-vt-kind] .start-screen{animation:none}
+@keyframes atlas-vt-out-left{from{opacity:1;transform:translateX(0)}to{opacity:0;transform:translateX(-14px)}}
+@keyframes atlas-vt-in-right{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:translateX(0)}}
+@keyframes atlas-vt-out-right{from{opacity:1;transform:translateX(0)}to{opacity:0;transform:translateX(14px)}}
+@keyframes atlas-vt-in-left{from{opacity:0;transform:translateX(-14px)}to{opacity:1;transform:translateX(0)}}
+@keyframes atlas-vt-fade-out{from{opacity:1}to{opacity:0}}
+@keyframes atlas-vt-fade-in{from{opacity:0}to{opacity:1}}
+@keyframes atlas-vt-bloom-in{from{opacity:0;transform:scale(.986)}to{opacity:1;transform:none}}
+@keyframes atlas-vt-bloom-out{from{opacity:1;transform:none}to{opacity:0;transform:scale(.986)}}
+@media (prefers-reduced-motion:reduce){
+ ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}
+}

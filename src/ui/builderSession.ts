@@ -21,8 +21,8 @@ type BuilderSession={
  board:Board;exportedBoard:Board|null;stockLab:boolean;saved:boolean;projectId?:string;projectName:string;projectNotes:string;
  history:{past:HistEntry[];future:HistEntry[];last:Board;skip:boolean};undoBoard:Board|null;undoAfter:Board|null;undoKind:'delete'|'replace';
  viewProp:View;cam2d:Cam;viewCams:Map<string,Cam>;net3d:boolean;diagramOn:boolean;three:boolean;dcFloor:boolean;dcSide:'front'|'rear';dcSitePick?:string;worldIn3D:boolean;worldPlace:WorkspaceArrival|null;
- pick:string;focus:MapFocus|null;multi:string[];portSel:string[];configPort:string;liveOpen:boolean;inspTab:'physical'|'config'|'desktop'|'facility';
- tools:boolean;tool:'device'|'configure'|'stack'|'cables'|'test'|'inspect'|'guide';trayOpen:boolean;ws:WorkspaceLayout;dockOpen:boolean;dockTab:DockTab;
+ pick:string;focus:MapFocus|null;multi:string[];portSel:string[];selCables?:string[];chosenCable?:string;traceId?:string;highlight?:string[];configPort:string;liveOpen:boolean;inspTab:'physical'|'config'|'desktop'|'facility';
+ tools:boolean;tool:'device'|'configure'|'stack'|'cables'|'test'|'inspect'|'guide';toolMode?:string;trayOpen:boolean;ws:WorkspaceLayout;dockOpen:boolean;dockTab:DockTab;
  simMode:'realtime'|'simulation';pdus:PduRecord[];pduSeq:number;simEvents:SimEvent[];simCursor:number;scenarios:Scenario[];scenario:string;scenarioPdus:Map<string,PduRecord[]>;
  flows:Flow[];trafficOn:boolean;progress:Progress;level:'beginner'|'intermediate'|'expert';experience?:string|null;guideOpen:boolean;exLive:boolean;guideHidden:boolean;
  howto:HowTo|null;buildGuide:BuildGuide|null;lastGuide:BuildGuide|null;guideAssist?:{assistedSteps:number;totalSteps:number;verified?:boolean};
@@ -36,7 +36,7 @@ export function resumeBuilder(view:View):BuilderSession|undefined{
  const cam2d=cams.get(view==='dc'?'dc':'network')??{x:0,y:0,zoom:1};
  // Match a normal view change: no stale inspector in another surface, no map selection in World.
  return {...s,viewCams:cams,cam2d,...(view!==s.viewProp?{focus:null,liveOpen:false,portSel:[],worldPlace:null}:{}),
-  ...(view==='world'?{pick:'',multi:[],focus:null,liveOpen:false}: {})};
+  ...(view==='world'?{pick:'',multi:[],selCables:[],focus:null,liveOpen:false}: {})};
 }
 
 // Studio both queues and dispatches. A live listener must drain the queue too.

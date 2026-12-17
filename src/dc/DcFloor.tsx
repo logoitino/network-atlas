@@ -14,6 +14,7 @@ import {canMoveRows,moveRows,removeSlots,rowsOfSlots,snapTiles} from './edit.ts'
 import {expertIssues,spaceName} from '../learn/dcGuide.ts';
 import {focusRects,type DcFocus,type FocusRect} from './placement.ts';
 import {wheelIntent} from '../motion/mapCamera.ts';
+import {boardGeneration,readDcFloorState,writeDcFloorState} from '../ui/surfaceState.ts';
 import {DcAirflow} from './DcAirflow.tsx';
 import {DcBuildSeq} from './DcBuildSeq.tsx';
 import {CanvasScrollbars} from '../ui/CanvasScrollbars.tsx';
@@ -43,7 +44,7 @@ export function DcFloor(p:DcFloorProps){
  const {board,siteId,onChange,onOpenRack,onOpenDevice,render3D}=p;
  const site=dcSite(board,siteId),model=readDc(site);
  if(!site||!model)return <DcSetup board={board} siteId={siteId} onChange={onChange} insetLeft={p.insetLeft??0}/>;
- return <DcEditor board={board} siteId={siteId} model={model} onChange={onChange} onOpenRack={onOpenRack} onOpenDevice={onOpenDevice} render3D={render3D} onMessage={p.onMessage} mode={p.mode} view={p.view} focus={p.focus} layers={p.layers} onModeChange={p.onModeChange} navTool={p.navTool} expert={p.expert} onOpenGuide={p.onOpenGuide} insetLeft={p.insetLeft}/>;
+ return <DcEditor key={siteId} board={board} siteId={siteId} model={model} onChange={onChange} onOpenRack={onOpenRack} onOpenDevice={onOpenDevice} render3D={render3D} onMessage={p.onMessage} mode={p.mode} view={p.view} focus={p.focus} layers={p.layers} onModeChange={p.onModeChange} navTool={p.navTool} expert={p.expert} onOpenGuide={p.onOpenGuide} insetLeft={p.insetLeft}/>;
 }
 
 function DcSetup({board,siteId,onChange,insetLeft}:{board:Board;siteId:string;onChange:DcFloorProps['onChange'];insetLeft:number}){
@@ -126,12 +127,14 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  const [expertLocal,setExpertLocal]=useState(()=>{try{return localStorage.getItem('dc-expert')==='1';}catch{return false;}}),expert=expertProp??expertLocal;
  const setExpert=(v:boolean)=>{setExpertLocal(v);try{localStorage.setItem('dc-expert',v?'1':'0');}catch{/* private mode */}};
  const site=dcSite(board,siteId)!;
+ const savedDc=useRef(readDcFloorState(siteId));
  const c=useMemo(()=>calc(board,siteId),[board,siteId])!,iss=useMemo(()=>{const a=allIssues(board,siteId,c);if(!expert)return a;const seen=new Set(a.map(i=>i.id));let x:DcIssue[]=[];try{x=expertIssues(board,siteId).filter(i=>!seen.has(i.id));}catch{/* guide checks unavailable */}return [...a,...x];},[board,siteId,c,expert]),spc=useMemo(()=>new Map(spaces(board,siteId).map(x=>[x.slotId,x.kind])),[board,siteId]);
- const [layers,setLayers]=useState<Set<Layer>>(()=>new Set<Layer>(['power','cooling','cabling']));
+ const [layers,setLayers]=useState<Set<Layer>>(()=>new Set<Layer>((savedDc.current?.layers as Layer[]|undefined)??['power','cooling','cabling']));
  const [tool,setTool]=useState<Tool>('select');
- const [sel,setSel]=useState<string|undefined>();
- const [hallId,setHallId]=useState(model.halls[0]?.id);
- const [view,setView]=useState({s:24,x:20,y:20});
+ const [sel,setSel]=useState<string|undefined>(()=>savedDc.current?.sel);
+ const [hallId,setHallId]=useState(()=>{const h=savedDc.current?.hallId;return h&&model.halls.some(x=>x.id===h)?h:model.halls[0]?.id;});
+ const [view,setView]=useState(()=>savedDc.current?.view??{s:24,x:20,y:20});
+ const restoredView=useRef(Boolean(savedDc.current));
  // pan / zoom gestures: compositor-only CSS transform of the drawn layers while the gesture runs, one React render on commit
  const gest=useRef<{base:{s:number;x:number;y:number};cur:{s:number;x:number;y:number};timer?:number}|null>(null);
  const layersOf=()=>{const el=svgRef.current;return el?[el,...Array.from(el.parentElement?.querySelectorAll<HTMLElement>('.dc-airflow')??[])]:[];};
@@ -142,16 +145,18 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  const [trayPts,setTrayPts]=useState<Pt[]>([]);
  const [trayKind,setTrayKind]=useState<TrayKind>('fibre-raceway');
  const [rowForm,setRowForm]=useState({cabinet:'apc-ar3100',count:10,kW:8});
- const [tab,setTab]=useState<DTab>('summary');
- const [show3D,setShow3D]=useState(false),[unitSel,setUnitSel]=useState<string|undefined>();
+ const [tab,setTab]=useState<DTab>(()=>(savedDc.current?.tab as DTab|undefined)??'summary');
+ const [show3D,setShow3D]=useState(()=>viewProp?viewProp==='3d':Boolean(savedDc.current?.show3D)),[unitSel,setUnitSel]=useState<string|undefined>();
  const [notice,setNotice]=useState('');
- const [mode,setModeRaw]=useState<'design'|'monitor'|'bringup'>(modeProp??'design');
+ const [mode,setModeRaw]=useState<'design'|'monitor'|'bringup'>(()=>modeProp??savedDc.current?.mode??'design');
  const setMode=(x:'design'|'monitor'|'bringup')=>{setModeRaw(x);onModeChange?.(x);};
  useEffect(()=>{if(modeProp)setModeRaw(modeProp);},[modeProp]);
  const [focusHL,setFocusHL]=useState<FocusRect[]>([]);
- const [panelBy,setPanelBy]=useState<Record<string,boolean>>({design:false,monitor:false,bringup:true}),[toolsOpen,setToolsOpen]=useState(false);
+ const [panelBy,setPanelBy]=useState<Record<string,boolean>>(()=>savedDc.current?.panelBy??{design:false,monitor:false,bringup:true}),[toolsOpen,setToolsOpen]=useState(false);
  const sim0=useDcimSim(board,siteId,mode==='monitor',{units:panelBy.monitor??false}),sim={...sim0,addFault:(f:import('./dcim.ts').Fault)=>{const dup=sim0.faults.some(y=>faultKey(y)===faultKey(f));sim0.addFault(f);onMessage?.(dup?`Already active: ${faultLabel(f,board,sim0,id=>labelOf(model,id))}.`:`Fault injected: ${faultLabel(f,board,sim0,id=>labelOf(model,id))} — press ▶ to watch the response.`);},clearFaults:()=>{sim0.clearFaults();onMessage?.('All faults cleared.');}},live=mode==='monitor'?new Map(sim.tel.racks.map(r=>[r.slotId,r])):undefined;
- const [legendOpen,setLegendOpen]=useState(false);
+ const [legendOpen,setLegendOpen]=useState(()=>Boolean(savedDc.current?.legendOpen));
+ const gen=useRef(boardGeneration()).current;
+ useLayoutEffect(()=>{writeDcFloorState(siteId,{hallId,view,layers:[...layers],show3D,mode,tab,sel,panelBy,legendOpen},gen);},[siteId,hallId,view,layers,show3D,mode,tab,sel,panelBy,legendOpen,gen]);
  const [buildSeq,setBuildSeq]=useState(false),[dragCab,setDragCab]=useState<{cab:string}|undefined>(),ghost=useRef(makeStore<GhostState>(undefined)).current,hover=useRef(makeStore<{id:string;press:boolean}|undefined>(undefined)).current;
  const reduced=useMemo(()=>typeof matchMedia!=='undefined'&&matchMedia('(prefers-reduced-motion: reduce)').matches,[]);
  // the floor plan gets the space by default: side panels open on demand (Bring-up keeps its checklist open)
@@ -218,7 +223,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  const bounds=(hs:DcHall[]):Rect=>{const x0=Math.min(...hs.map(h=>h.x)),y0=Math.min(...hs.map(h=>h.y)),x1=Math.max(...hs.map(h=>h.x+h.w)),y1=Math.max(...hs.map(h=>h.y+h.d));return {x:x0-.8,y:y0-1.4,w:x1-x0+1.6,d:y1-y0+2.2};};
  const zoneRects=():Rect[]=>(site.zones??[]).filter(z=>z.kind!=='hall'&&z.kind!=='row').map(z=>({x:z.x,y:z.y,w:z.w,d:z.h}));
  const fit=()=>hall&&fitTo(bounds([hall])),fitAll=()=>model.halls.length&&fitTo(bounds(model.halls)),fitSite=()=>fitTo({x:-1,y:-1,w:site.w+2,d:site.h+2});
- useEffect(()=>{fitAll();},[model.halls.length,panelOpen,mode,insetLeft]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(restoredView.current){restoredView.current=false;return;}fitAll();},[model.halls.length,panelOpen,mode,insetLeft]); // eslint-disable-line react-hooks/exhaustive-deps
  // v42 Select vs Hand — keys while the floor plan is on screen (inputs keep their keys):
  //  Delete / Backspace delete the selection · Ctrl/⌘+A select every position · Esc clear · V / H tools and Space-pan when no host passes navTool
  const deleteSel=()=>{if(!msel.size)return;const r=removeSlots(board,siteId,[...msel]);if(r.n){change(r.board,r.msg);setNotice(r.msg);}setMsel(new Set());setSel(undefined);};

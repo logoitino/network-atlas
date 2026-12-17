@@ -2,7 +2,8 @@
    offices downtown, the ISP POP in the middle, data-center campuses at the edge — with semantic zoom:
    CITY (buildings + network enclosures + WAN fibre) → SITE (walls, rooms, racks, devices, conduit) → DEVICE (callout).
    SVG only, React state only. Labels are drawn in screen space so they stay readable at every zoom. */
-import {Component,lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent,type ReactNode} from 'react';
+import {Component,lazy,Suspense,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent,type ReactNode} from 'react';
+import {boardGeneration,readWorldState,writeWorldState} from '../ui/surfaceState.ts';
 import {SITE_KINDS,deviceUnits,type Board,type Device,type Site,type SiteKind,type SiteOpening,type SiteWallMaterial,type SiteZone,type SiteZoneKind} from '../board.ts';
 import {deviceRole,roleStyle,ROLE_STYLE} from '../roles.ts';
 import {hostAddressOf} from '../net/engine.ts';
@@ -45,27 +46,28 @@ let savedShowUnassigned=false;
 export default function WorldView(p:WorldViewProps){
  const {board}=p,sites=board.sites??[];
  const wrap=useRef<HTMLDivElement>(null),stage=useRef<HTMLDivElement>(null),svg=useRef<SVGSVGElement>(null);
+ const savedWorld=useRef(readWorldState());
  const [size,setSize]=useState({w:900,h:560,measured:false});
- const [view,setView]=useState<View>({cx:0,cy:0,k:0.1});
+ const [view,setView]=useState<View>(()=>savedWorld.current?.touched?savedWorld.current.view:{cx:0,cy:0,k:0.1});
  const viewRef=useRef(view);viewRef.current=view;
  const anim=useRef(0);
- const [selSite,setSelSite]=useState<string>();
- const [focus,setFocus]=useState<string>(); // site entered (floor selector + interior always on)
- const [floor,setFloor]=useState(1);
+ const [selSite,setSelSite]=useState<string|undefined>(()=>{const id=savedWorld.current?.selSite;return id&&sites.some(s=>s.id===id)?id:undefined;});
+ const [focus,setFocus]=useState<string|undefined>(()=>{const id=savedWorld.current?.focus;return id&&sites.some(s=>s.id===id)?id:undefined;}); // site entered (floor selector + interior always on)
+ const [floor,setFloor]=useState(()=>savedWorld.current?.floor??1);
  const [selDev,setSelDev]=useState<string|undefined>(p.selectedDevice);
  const [hoverZone,setHoverZone]=useState<string>();
  const [drag,setDrag]=useState<Drag>();
  const [preview,setPreview]=useState<{id:string;rect:Rect}|{dev:string;x:number;y:number}>();
  const [renaming,setRenaming]=useState<string>();
- const [query,setQuery]=useState('');
+ const [query,setQuery]=useState(()=>savedWorld.current?.query??'');
  const [addKind,setAddKind]=useState<SiteKind>('home');
  const [mode3d,setMode3d]=useState(()=>Boolean(p.initial3D)||Boolean(worldReturn.get())); // back from the Builder: reopen the 3D city inside that building
  const [showUnassigned,setShowUnassignedState]=useState(()=>savedShowUnassigned);
  const setShowUnassigned=(v:boolean)=>{savedShowUnassigned=v;setShowUnassignedState(v);};
  const [toast,setToast]=useState('');
  const [hintDone,setHintDone]=useState(false);
- const [ov,setOv]=useState({wifi:false,cabling:false,power:false,whatif:false});
- const [band,setBand]=useState<Band>('5');
+ const [ov,setOv]=useState(()=>savedWorld.current?.ov??{wifi:false,cabling:false,power:false,whatif:false});
+ const [band,setBand]=useState<Band>(()=>savedWorld.current?.band??'5');
  const [whatIf,setWhatIf]=useState<WhatIf>({});
  const [wallMat,setWallMat]=useState<Material|''>('');
  // Floor-Plan Studio state (per-floor compressed upload, 2-point scale, onion-skin, room/door/elevator/wall builder)
@@ -100,8 +102,10 @@ export default function WorldView(p:WorldViewProps){
   const step=(now:number)=>{const u=Math.min(1,(now-t0)/dur),e=u<.5?4*u*u*u:1-Math.pow(-2*u+2,3)/2;
    setView({cx:s.cx+(t.cx-s.cx)*e,cy:s.cy+(t.cy-s.cy)*e,k:Math.exp(lk0+(lk1-lk0)*e)});if(u<1)anim.current=requestAnimationFrame(step);};
   anim.current=requestAnimationFrame(step);},[]);
- const fitted=useRef(false);
- const touched=useRef(false),fitMode=useRef(true);
+ const fitted=useRef(Boolean(savedWorld.current?.touched));
+ const touched=useRef(Boolean(savedWorld.current?.touched)),fitMode=useRef(!savedWorld.current?.touched);
+ const gen=useRef(boardGeneration()).current;
+ useLayoutEffect(()=>{writeWorldState({view:viewRef.current,touched:touched.current,selSite,focus,floor,query,ov,band},gen);},[view,selSite,focus,floor,query,ov,band,gen]);
  useEffect(()=>{if(size.measured&&(!fitted.current||fitMode.current)){fitted.current=true;cancelAnimationFrame(anim.current);setView(fitRect(allRect,1,(selSite||selDev)&&size.w>900&&!focus?PANEL:0));}},[size,allRect,fitRect]);// eslint-disable-line react-hooks/exhaustive-deps
  const prevCount=useRef(sites.length);useEffect(()=>{if(sites.length>prevCount.current&&!selSite&&fitted.current)animateTo(fitRect(allRect));prevCount.current=sites.length;},[sites.length]);// eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>()=>cancelAnimationFrame(anim.current),[]);

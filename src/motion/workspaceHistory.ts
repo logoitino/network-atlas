@@ -1,6 +1,7 @@
 /* Only traverse entries this instance created. No board, notes or answers in browser history. */
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {loadActiveExam} from '../learn/examState.ts';
+import {classifyRouteTransition} from './transitionMeta.ts';
 import {withViewTransition} from './viewTransition.ts';
 import type {Phase} from '../ui/studio/studioData.ts';
 
@@ -38,10 +39,10 @@ export function useWorkspaceHistory(initialPage:LabPage,initialStart:boolean){
  const [token]=useState(()=>Math.random().toString(36).slice(2));
  const current=()=>stack.current[cursor.current];
  const stamp=(e:Entry)=>({atlas:token,key:e.key});
- function display(next:Entry){
+ function display(next:Entry,fromRoute:Route,delta:-1|0|1=0){
   const commit=()=>{if(current()===next)setEntry(next);};
   if(next.page===entry.page&&next.route!=='start'&&entry.route!=='start'&&(next.page==='exams'||next.page==='network'))commit();
-  else void withViewTransition(commit,{kind:next.route.startsWith('studio/')?'studio-step':'page'});
+  else{const meta=classifyRouteTransition(fromRoute,next.route,delta);void withViewTransition(commit,{kind:meta.kind,dir:meta.dir});}
  }
  function visit(route:Route,external=false,replace=false){
   const from=current();if(!external&&from.route===route)return;
@@ -57,7 +58,7 @@ export function useWorkspaceHistory(initialPage:LabPage,initialStart:boolean){
    if(external)history.replaceState({...history.state,...stamp(next)},'');
    else history[replace?'replaceState':'pushState']({...history.state,...stamp(next)},'',location.href.split('#')[0]+'#'+route);
   }catch{native.current=false;}
-  display(next);
+  display(next,from.route,0);
  }
  function adjacent(delta:-1|1){
   let i=cursor.current+delta;
@@ -67,20 +68,20 @@ export function useWorkspaceHistory(initialPage:LabPage,initialStart:boolean){
  const moving=useRef(false);
  function move(delta:-1|1){
   if(moving.current)return; // one close can be requested by both a guide and its launch action
-  const index=adjacent(delta),next=stack.current[index];if(!next)return;
+  const from=current(),index=adjacent(delta),next=stack.current[index];if(!next)return;
   if(native.current)try{
-   if(history.state?.atlas===token&&history.state.key===current().key){moving.current=true;history.go(index-cursor.current);return;}
+   if(history.state?.atlas===token&&history.state.key===from.key){moving.current=true;history.go(index-cursor.current);return;}
   }catch{moving.current=false;}
-  native.current=false;current().scroll=window.scrollY;cursor.current=index;display(next);
+  native.current=false;from.scroll=window.scrollY;cursor.current=index;display(next,from.route,delta);
  }
  const sync=useRef(()=>{});
  sync.current=()=>{
   moving.current=false;
   let hash:string,mark;try{hash=location.hash;mark=history.state;}catch{return;}
   const i=mark?.atlas===token?stack.current.findIndex(e=>e.key===mark.key):-1;
-  if(i>=0){if(i!==cursor.current){current().scroll=window.scrollY;cursor.current=i;
+  if(i>=0){if(i!==cursor.current){const from=current(),delta:-1|1=i<cursor.current?-1:1;from.scroll=window.scrollY;cursor.current=i;
    if(!available(current())){current().route='exams';try{history.replaceState(mark,'',location.href.split('#')[0]+'#exams');}catch{/* restricted frame */}}
-   display(current());}return;}
+   display(current(),from.route,delta);}return;}
   // Builder, deep links and the viewer may also navigate by writing a fragment directly.
   const route=parse(hash);if(route)visit(route,true);
  };

@@ -1,4 +1,5 @@
-import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
+import {boardGeneration,readDockCliState,writeDockCliState} from './surfaceState.ts';
 import {emitCommand} from './commandBus';
 import type {Board} from '../board';
 import type {NetRuntime} from '../net/types';
@@ -155,14 +156,30 @@ export function ComplexPduDialog({board,init,onCreate,onClose}:{board:Board;init
 /** Console tab: the CLI of the selected device, with its own session per device (mode, prompt and paging persist between commands).
     All hooks run before any early return (no hook-order change when the selection goes from none to a device). */
 export function DockConsole({board,deviceId,rt,names,onBoard}:{board:Board;deviceId?:string;rt:NetRuntime;names:(id:string)=>string;onBoard:(b:Board,msg:string)=>void}){
- const sessions=useRef(new Map<string,CliSession>()),[logs,setLogs]=useState<Record<string,string>>({}),[line,setLine]=useState('');
- const [pagers,setPagers]=useState<Record<string,Pager|null>>({}),[,force]=useState(0),tabSt=useRef<TabState>(null),inp=useRef<HTMLInputElement>(null),hist=useRef<string[]>([]),hIdx=useRef(-1);
+ const sessions=useRef(new Map<string,CliSession>()),[logs,setLogs]=useState<Record<string,string>>({}),[line,setLine]=useState(()=>deviceId?(readDockCliState(deviceId)?.draft??''):'');
+ const [pagers,setPagers]=useState<Record<string,Pager|null>>({}),[,force]=useState(0),tabSt=useRef<TabState>(null),inp=useRef<HTMLInputElement>(null),hist=useRef<string[]>(deviceId?(readDockCliState(deviceId)?.history??[]):[]),hIdx=useRef(-1);
  const d=deviceId?board.devices.find(x=>x.id===deviceId):undefined;
+ const prevDev=useRef(d?.id);
+ if(d&&!sessions.current.has(d.id)){const saved=readDockCliState(d.id);if(saved)sessions.current.set(d.id,saved.session);}
+ useEffect(()=>{
+  if(prevDev.current===d?.id)return;
+  prevDev.current=d?.id;
+  const saved=d?readDockCliState(d.id):undefined;
+  setLine(saved?.draft??'');hist.current=saved?.history?[...saved.history]:[];hIdx.current=-1;
+ },[d?.id]);
+ const gen=useRef(boardGeneration()).current;
+ useLayoutEffect(()=>{
+  if(!d||prevDev.current!==d.id)return;
+  const ses=sessions.current.get(d.id)??consoleStartCli(d);
+  const text=logs[d.id]??readDockCliState(d.id)?.log??`Connected to ${d.name}. Type ? for help.\n`;
+  writeDockCliState(d.id,{session:ses,log:text,history:[...hist.current],draft:line},gen);
+ },[d?.id,logs,line,gen]);
  useFocusOn(inp,d?.id);
  if(!d)return <p className="fine">Select a switch, router or firewall to open its console here.</p>;
  const ses0=sessions.current.get(d.id)??consoleStartCli(d);let pr='';try{pr=cliPrompt(d,ses0);}catch{pr=`${d.name}>`;}
  const pager=pagers[d.id]??null;
- const add=(t:string)=>setLogs(l=>({...l,[d.id]:appendLog(l[d.id]??`Connected to ${d.name}. Type ? for help.\n`,t)}));
+ const curLog=logs[d.id]??readDockCliState(d.id)?.log??`Connected to ${d.name}. Type ? for help.\n`;
+ const add=(t:string)=>setLogs(l=>({...l,[d.id]:appendLog(l[d.id]??readDockCliState(d.id)?.log??`Connected to ${d.name}. Type ? for help.\n`,t)}));
  /** run lines in order in this device's session; one board update for the batch */
  const runAll=(lines:string[],paged:boolean)=>{for(const l of lines)emitCommand(d.id,l);let b=board,ses=sessions.current.get(d.id)??consoleStartCli(d),out='',pg:Pager|null=null;
   for(const raw of lines){let p0=pr;try{p0=cliPrompt(b.devices.find(x=>x.id===d.id)??d,ses);}catch{/* keep */}
@@ -174,7 +191,7 @@ export function DockConsole({board,deviceId,rt,names,onBoard}:{board:Board;devic
   if(b!==board)onBoard(b,`${names(d.id)}: ${lines.length>1?`pasted ${lines.length} lines`:lines[0]}`);
   window.setTimeout(()=>inp.current?.focus({preventScroll:true}),0);};
  const curSes=sessions.current.get(d.id)??consoleStartCli(d);const gh=pager?'':ghostFor(d,curSes,line,board);
- return <div className="dock-console"><CliLog className="dc-log" label={`${d.name} console output`} text={(logs[d.id]??`Connected to ${d.name}. Type ? for help.\n`)+(pager?' --More-- ':'')}/>
+ return <div className="dock-console"><CliLog className="dc-log" label={`${d.name} console output`} text={curLog+(pager?' --More-- ':'')}/>
   <ModeCrumbs d={d} s={curSes} onExit={ls=>runAll(ls,false)}/>
   <div className="dc-form" role="group" aria-label={`${d.name} console command`}><span className="dc-prompt">{pager?'--More--':pr}</span>
    <span className="cli-input-wrap"><GhostText cmd={line} ghostText={gh}/><input ref={inp} aria-label={`${d.name} console input`} value={line} autoComplete="off" spellCheck={false} placeholder={pager?'Space: next page · Enter: next line · q: quit':'Type a command (? for help · Tab completes)'}

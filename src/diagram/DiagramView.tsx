@@ -14,6 +14,7 @@ import {PortCardTip} from '../ui/portview/PortCard';
 import {at,ports} from '../board';
 import {diagramLinkCableId} from '../cableOps';
 import {CanvasScrollbars} from '../ui/CanvasScrollbars';
+import {boardGeneration,readDiagramState,writeDiagramState} from '../ui/surfaceState.ts';
 import './diagram.css';
 import {clientToDiagram,diagramHit,diagramMove,finishMove,gestureMoved,marqueeHits,marqueeSelection,pinchSample,sameDiagramHit,type DiagramHit,type MarqueeOp,type MoveMember} from './gestures';
 export {clientToDiagram as diagramClientPoint} from './gestures';
@@ -34,10 +35,12 @@ export type DiagramContextTarget={kind:'device'|'cable'|'port'|'canvas';id?:stri
 export function DiagramView({tool='select',clickOnly=false,multi=[],onMulti,selectedCables=[],onCable,fail,board,rt,selected,lit,packet,onSelect,onPort,onLayout,onContext,onDoubleDevice,onBlank,fitRef,positionsRef,cameraRef,note,title}:{tool?:'select'|'pan'|'arrange';clickOnly?:boolean;multi?:string[];onMulti?:(ids:string[])=>void;selectedCables?:string[];onCable?:(cableId:string,shift:boolean)=>void;fail?:string[];board:Board;rt?:NetRuntime;selected?:string;lit?:string[];packet?:{cable:string;from:string;n:number};
  onSelect:(id:string)=>void;onPort:(device:string,port:string)=>void;onLayout:(next:Record<string,Pt>|undefined,msg:string)=>void;onContext?:(e:RMouseEvent<HTMLDivElement>,target:DiagramContextTarget)=>void;onDoubleDevice?:(id:string)=>void;onBlank?:(point:Pt)=>void;fitRef?:{current:(()=>void)|null};positionsRef?:{current:ReadonlyMap<string,Pt>|null};cameraRef?:{current:{zoom:(factor:number)=>void;focus:(id:string)=>void}|null};note:(m:string)=>void;title?:string}){
  const m:RModel=useMemo(()=>{try{return buildModel(board,rt);}catch(e){note(`Diagram: ${(e as Error).message}`);return {devices:[],links:[],tiers:[],vlans:[]};}},[board]); // eslint-disable-line react-hooks/exhaustive-deps
- const [layers,setLayersRaw]=useState<DiagramLayers>(loadLayers),[vlan,setVlan]=useState<number|undefined>(undefined),[plan,setPlan]=useState(false),[panel,setPanel]=useState(()=>typeof window==='undefined'||window.innerWidth>600); /* phones: options start closed (a button opens them as a bottom sheet) */
+ const savedView=useRef(readDiagramState());
+ const wide=typeof window==='undefined'||window.innerWidth>600;
+ const [layers,setLayersRaw]=useState<DiagramLayers>(loadLayers),[vlan,setVlan]=useState<number|undefined>(()=>{const v=savedView.current?.vlan;return v!==undefined&&m.vlans.some(x=>x.vlan===v)?v:undefined;}),[plan,setPlan]=useState(()=>Boolean(savedView.current?.plan)),[panel,setPanel]=useState(()=>wide?(savedView.current?.panel??true):false); /* phones: options start closed (a button opens them as a bottom sheet) */
  const setLayers=(f:(l:DiagramLayers)=>DiagramLayers)=>setLayersRaw(l=>{const n=f(l);try{localStorage.setItem(LAYERS_KEY,JSON.stringify(n));}catch{/* private mode */}return n;});
  // Groupings are a read-only summary of synthetic nodes, never layout keys.
- const [grp,setGrouped]=useState(false);
+ const [grp,setGrouped]=useState(()=>Boolean(savedView.current?.grp));
  const mv:RModel=useMemo(()=>grp?groupSimilar(m):m,[m,grp]);
  const devices=useMemo(()=>new Map(mv.devices.map(d=>[d.id,d])),[mv]);
  const pillEnds=useMemo(()=>new Map(mv.links.flatMap(l=>[l.a,l.b]).map(e=>[`${e.device}:${e.port}`,{id:e.device,port:e.port}])),[mv]);
@@ -51,10 +54,15 @@ export function DiagramView({tool='select',clickOnly=false,multi=[],onMulti,sele
  const stableG=useMemo(()=>geometry(mv,basePos,layers,vlan,detail),[mv,basePos,layers,vlan,detail]);
  const g=useMemo(()=>drag?{...geometry(mv,pos,layers,vlan,detail,true),bounds:stableG.bounds}:stableG,[drag,mv,pos,layers,vlan,detail,stableG]);
  // Camera follows the SVG viewport, not the containing host (the options panel reduces its width).
- const [base,setBase]=useState({w:stableG.bounds.w,h:stableG.bounds.h}),[cam,setCam]=useState<Cam>({x:stableG.bounds.x,y:stableG.bounds.y,zoom:1});
- const live=useRef<Cam|null>(null),settle=useRef(0),initialFit=useRef(Boolean(m.devices.length));
+ const [base,setBase]=useState(()=>savedView.current?.base.w&&savedView.current?.base.h?savedView.current.base:{w:stableG.bounds.w,h:stableG.bounds.h}),[cam,setCam]=useState<Cam>(()=>savedView.current?.cam??{x:stableG.bounds.x,y:stableG.bounds.y,zoom:1});
+ const live=useRef<Cam|null>(null),settle=useRef(0),initialFit=useRef(Boolean(m.devices.length)||Boolean(savedView.current));
  const ptr=useRef<Gesture|null>(null),pinch=useRef<Pinch|null>(null),touches=useRef(new Map<number,Pt>()),frame=useRef(0),pendingMove=useRef<{p:Pt;alt:boolean}|null>(null);
  const cameraNow=()=>live.current??cam;
+ const gen=useRef(boardGeneration()).current;
+ const snapRef=useRef({base,cam,vlan,plan,grp,panel});
+ snapRef.current={base,cam:cameraNow(),vlan,plan,grp,panel};
+ useLayoutEffect(()=>{writeDiagramState({base,cam:cameraNow(),vlan,plan,grp,panel},gen);},[base,cam,vlan,plan,grp,panel,gen]);
+ useEffect(()=>()=>{writeDiagramState({...snapRef.current,cam:live.current??snapRef.current.cam},gen);},[gen]);
  const box=():Box=>({W:size.w,H:size.h,baseW:base.w,baseH:base.h});
  const vbOf=(c:Cam)=>`${c.x} ${c.y} ${base.w/c.zoom} ${base.h/c.zoom}`;
  const paint=(c:Cam)=>{live.current=c;svgRef.current?.setAttribute('viewBox',vbOf(c));};

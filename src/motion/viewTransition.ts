@@ -5,17 +5,25 @@
    the stage); `morph` names elements that should travel between the two views (a city site → its 2D site frame), and
    the returned promise settles when the transition is over (or at once when it was instant). */
 import {flushSync} from 'react-dom';
+import {chromeForKind,type TransitionDir,type TransitionKind} from './transitionMeta.ts';
 type Doc=Document&{startViewTransition?:(cb:()=>void)=>{finished:Promise<void>}};
 let busy=false;
 /** how many view changes went through the shared transition (tests read window.__atlasViewChanges) */
-const bump=(kind:string)=>{const w=window as unknown as {__atlasViewChanges?:{n:number;last:string}};w.__atlasViewChanges={n:(w.__atlasViewChanges?.n??0)+1,last:kind};};
-export function withViewTransition(change:()=>void,o:{morph?:(Element|null|undefined)[];kind?:string}={}):Promise<void>{
+const bump=(kind:string,dir:TransitionDir)=>{const w=window as unknown as {__atlasViewChanges?:{n:number;last:string;dir?:TransitionDir}};w.__atlasViewChanges={n:(w.__atlasViewChanges?.n??0)+1,last:kind,dir};};
+const clearMeta=(root:HTMLElement)=>{root.removeAttribute('data-vt-kind');root.removeAttribute('data-vt-dir');root.removeAttribute('data-vt-chrome');};
+export function withViewTransition(change:()=>void,o:{morph?:(Element|null|undefined)[];kind?:TransitionKind|string;dir?:TransitionDir}={}):Promise<void>{
  const d=document as Doc,reduce=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,auto=(navigator as {webdriver?:boolean}).webdriver;
- bump(o.kind??'view');
+ const kind=(o.kind??'view') as TransitionKind,dir:TransitionDir=o.dir??'none';
+ bump(kind,dir);
  if(!d.startViewTransition||reduce||auto||busy){change();return Promise.resolve();}
  const named=(o.morph??[]).filter((e):e is HTMLElement=>Boolean(e&&'style' in e));
  named.forEach((e,i)=>{e.style.viewTransitionName=i?`atlas-morph-${i}`:'atlas-site';});
+ const root=d.documentElement;
+ root.setAttribute('data-vt-kind',kind);
+ root.setAttribute('data-vt-dir',dir);
+ root.setAttribute('data-vt-chrome',chromeForKind(kind));
  busy=true;
- try{const t=d.startViewTransition(()=>{flushSync(change);});return t.finished.catch(()=>undefined).finally(()=>{busy=false;named.forEach(e=>{e.style.viewTransitionName='';});});}
- catch{busy=false;named.forEach(e=>{e.style.viewTransitionName='';});change();return Promise.resolve();}
+ const cleanup=()=>{busy=false;clearMeta(root);named.forEach(e=>{e.style.viewTransitionName='';});};
+ try{const t=d.startViewTransition(()=>{flushSync(change);});return t.finished.catch(()=>undefined).finally(cleanup);}
+ catch{cleanup();change();return Promise.resolve();}
 }

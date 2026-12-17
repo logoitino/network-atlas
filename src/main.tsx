@@ -3,6 +3,7 @@ import {requestLearnScreen} from './motion/navTarget';
 import {ProjectStudio,lastStudioPhase} from './ui/studio/ProjectStudio';
 import type {Phase} from './ui/studio/studioData';
 import {useSessionField} from './motion/useSessionField.ts';
+import {withViewTransition} from './motion/viewTransition.ts';
 import {initHighlight} from './ui/highlightTokens';
 import './ui/highlight.css';
 import {ExamCenter} from './ui/ExamCenter';
@@ -49,7 +50,7 @@ function App(){
  function alter(a:Change){cancel();const next=change(lab,a);setLab(next.lab);setNotice(next.text);if(a.type==='power')setMode('exec');}
  function runCli(raw:string){if(!raw.trim()||busy)return;const r=cli(lab,mode,raw);if(r.lab.rev!==lab.rev)cancel();setLab(r.lab);setMode(r.mode);setLog(s=>(s+'\n\n'+prompt[mode]+' '+raw+'\n'+r.text).slice(-16000));setCmd('');if(r.lab.rev!==lab.rev)setNotice(r.text);}
  function reset(exercise:Exercise=lab.exercise){cancel();setLab(scenario(exercise));setView('logical');setSelected('access');setConsole(false);setMode('exec');setCmd('');setLog('Local teaching console. Type ? to list supported commands.');setNotice('Ready to trace.');}
- function next(){if(coach.action==='Trace request')run();else if(coach.action==='Hardware'){setSelected('access');setView('hardware');}else if(coach.action==='Console'){setSelected('access');setConsole(true);input.current?.focus();}else reset();}
+ function next(){if(coach.action==='Trace request')run();else if(coach.action==='Hardware')withViewTransition(()=>{setSelected('access');setView('hardware');},{kind:'view'});else if(coach.action==='Console'){setSelected('access');setConsole(true);input.current?.focus();}else reset();}
 
  return <main className="full-lab">
   <div className={tools?'lab-stage':'lab-stage tools-closed'}>
@@ -65,8 +66,8 @@ function App(){
       <button onClick={()=>reset('vlan')} aria-pressed={vlanLab}>02 · VLAN mismatch</button>
      </nav>
      <div role="group" aria-label="Lab view" className="view-switch">
-      <button aria-pressed={view==='logical'} onClick={()=>setView('logical')}>2D topology</button>
-      <button aria-pressed={view==='hardware'} onClick={()=>setView('hardware')}>3D hardware</button>
+      <button aria-pressed={view==='logical'} onClick={()=>withViewTransition(()=>setView('logical'),{kind:'view'})}>2D topology</button>
+      <button aria-pressed={view==='hardware'} onClick={()=>withViewTransition(()=>setView('hardware'),{kind:'view'})}>3D hardware</button>
      </div>
      <button onClick={()=>setConsole(v=>!v)} aria-expanded={consoleOpen}>Console</button>
      <button onClick={()=>reset()}>Reset exercise</button>

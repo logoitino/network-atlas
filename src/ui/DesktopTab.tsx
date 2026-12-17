@@ -1,4 +1,5 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {boardGeneration,readDesktopApp,readHostPrompt,writeDesktopApp,writeHostPrompt} from './surfaceState.ts';
 import {emitCommand} from './commandBus';
 import type {Board,Device} from '../board';
 import type {NetConfig,NetRuntime,SimEvent} from '../net/types';
@@ -14,8 +15,12 @@ let pendingApp:{device:string;app:DesktopApp}|null=null;
 export function openDesktopApp(device:string,app:DesktopApp){pendingApp={device,app};if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('atlas:desktop-app',{detail:{device,app}}));}
 /** Packet Tracer-style Desktop tab for end devices: IP Configuration, Wi-Fi (wireless clients), Command Prompt / Terminal, Web Browser. */
 export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(net:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[]};onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel').AppMeta)=>void}){
- const [app,setApp]=useState<DesktopApp>(()=>{const w=pendingApp;pendingApp=null;return w&&w.device===device.id?w.app:'ip';}); /* v41 QA: "Open terminal" lands on the Terminal / Command Prompt */
- useEffect(()=>{if(pendingApp&&pendingApp.device===device.id){setApp(pendingApp.app);pendingApp=null;}const f=(e:Event)=>{const d=(e as CustomEvent<{device:string;app:DesktopApp}>).detail;if(d?.device===device.id){setApp(d.app);pendingApp=null;}};window.addEventListener('atlas:desktop-app',f);return()=>window.removeEventListener('atlas:desktop-app',f);},[device.id]);
+ const [app,setApp]=useState<DesktopApp>(()=>{const w=pendingApp;pendingApp=null;return w&&w.device===device.id?w.app:(readDesktopApp(device.id)??'ip');}); /* v41 QA: "Open terminal" lands on the Terminal / Command Prompt */
+ const appOwner=useRef(device.id);
+ useEffect(()=>{if(appOwner.current!==device.id){appOwner.current=device.id;const w=pendingApp;if(w&&w.device===device.id){pendingApp=null;setApp(w.app);}else setApp(readDesktopApp(device.id)??'ip');}else if(pendingApp&&pendingApp.device===device.id){setApp(pendingApp.app);pendingApp=null;}
+  const f=(e:Event)=>{const d=(e as CustomEvent<{device:string;app:DesktopApp}>).detail;if(d?.device===device.id){setApp(d.app);pendingApp=null;}};window.addEventListener('atlas:desktop-app',f);return()=>window.removeEventListener('atlas:desktop-app',f);},[device.id]);
+ const gen=useRef(boardGeneration()).current;
+ useLayoutEffect(()=>{if(appOwner.current===device.id)writeDesktopApp(device.id,app,gen);},[device.id,app,gen]);
  const wifi=hasWifiNic(device);
  const linux=device.kind==='server';
  return <section className="desktop-tab" aria-label="Desktop">
@@ -110,8 +115,11 @@ function IpConfig({board,device,rt,onNet,onBoard,onEvents}:{board:Board;device:D
 
 function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[];prompt?:string};onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel').AppMeta)=>void;linux:boolean}){
  const ps0=linux?hostPrompt(device)+(hostPrompt(device).endsWith(' ')?'':' '):'C:\\>';
- const [remotePs,setRemotePs]=useState<string|null>(null),ps=remotePs??ps0;
- const [log,setLog]=useState(linux?`Last login: lab console\n`:`Network Atlas PC Command Line 1.0\n`),[cmd,setCmd]=useState(''),[hist,setHist]=useState<string[]>([]),[hi,setHi]=useState(-1);
+ const saved=useRef(readHostPrompt(device.id));
+ const [remotePs,setRemotePs]=useState<string|null>(()=>saved.current?.remotePs??null),ps=remotePs??ps0;
+ const [log,setLog]=useState(()=>saved.current?.log??(linux?`Last login: lab console\n`:`Network Atlas PC Command Line 1.0\n`)),[cmd,setCmd]=useState(()=>saved.current?.cmd??''),[hist,setHist]=useState<string[]>(()=>saved.current?.hist??[]),[hi,setHi]=useState(-1);
+ const gen=useRef(boardGeneration()).current;
+ useLayoutEffect(()=>{writeHostPrompt(device.id,{log,cmd,hist,remotePs},gen);},[device.id,log,cmd,hist,remotePs,gen]);
  const out=useRef<HTMLPreElement>(null);useEffect(()=>{if(out.current)out.current.scrollTop=out.current.scrollHeight;},[log]);
  const exec=()=>{const line=cmd.trim();emitCommand(device.id,line);setCmd('');setHi(-1);if(!line){setLog(l=>l+ps+'\n');return;}setHist(h=>[line,...h].slice(0,30));
   if(line==='cls'||line==='clear'){setLog('');return;}
