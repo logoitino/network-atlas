@@ -9,6 +9,9 @@ import {createNetRuntime} from '../src/net/engine.ts';
 import {planNetwork} from '../src/planner/index.ts';
 import {defaultRequest} from '../src/planner/types.ts';
 import {planScenario} from '../src/planner/index.ts';
+import {blank,catalog,make,type Board,type Device} from '../src/board.ts';
+import {buildModel,groupSimilar} from '../src/diagram/model.ts';
+import {autoLayout} from '../src/diagram/layout.ts';
 
 const lab=(id:string)=>LAB_PRESETS.find(l=>l.id===id)!.make();
 const dev=(f:DiagramFacts,n:string)=>f.devices.find(d=>d.name===n)!;
@@ -71,3 +74,31 @@ test('SVIs carry up/down and VLAN existence: an SVI for a VLAN missing from the 
  const b=routingLab();const sw=b.devices.find(d=>d.name==='SW1')!;sw.net={...sw.net,svis:{...(sw.net?.svis??{}),'99':{ip:'10.0.99.2',mask:'255.255.255.0'}}} as never;
  const f=diagramFacts(b);const s=dev(f,'SW1').svis.find(x=>x.vlan===99)!;assert.equal(s.up,false);assert.equal(s.vlanExists,false);assert.match(s.why!,/VLAN 99 does not exist/);
  assert.ok(!f.vlanSubnets.some(v=>v.vlan===99));assert.equal(dev(f,'SW1').vlans.find(v=>v.vlan===99)?.exists,false);});
+
+test('diagram inventory includes every board kind and uses model-aware symbols without relying on labels',()=>{
+ const kinds=Object.keys(catalog) as (keyof typeof catalog)[];
+ const extras:[Device['kind'],Device['modelKey'],string][]=[['workstation','precision-5680','laptop'],['workstation','g5-dome','camera'],['patch','hcm-1u','manager'],['patch','pon-splitter-1x32','splitter'],['power','pdu-0u-ap8868','pdu'],['power','orv3-bbu-shelf','battery']];
+ const b={...blank(),devices:[...kinds.map((k,i)=>({...make(k,i),id:k,name:k})),...extras.map(([k,modelKey,icon],i)=>({...make(k,i),id:icon,name:`Renamed device ${i}`,modelKey}))]};
+ const f=diagramFacts(b);assert.deepEqual(f.devices.map(d=>d.id),b.devices.map(d=>d.id));
+ assert.equal(new Set(kinds.map(k=>dev(f,k).icon)).size,kinds.length);
+ for(const [,,icon] of extras)assert.equal(f.devices.find(d=>d.id===icon)?.icon,icon);
+ assert.ok(f.devices.filter(d=>d.tier==='facility').every(d=>!d.host&&d.roles.length===0&&d.ifaces.length===0));
+ assert.equal(autoLayout(f).size,b.devices.length);
+});
+
+test('transparent patch path preserves the logical trunk and lists each real cord separately (even when it is open)',()=>{
+ const mk=(kind:Device['kind'],id:string)=>({...make(kind,0),id,name:id});
+ const s=mk('switch','switch'),p=mk('patch','panel'),r=mk('router','router'),pdu={...mk('power','pdu'),modelKey:'pdu-0u-ap8868' as const};
+ s.optics={Fo1:'SR'};r.optics={Fo1:'SR'};s.portProfiles={Fo1:{mode:'trunk',allowed:[1]}};
+ const b:Board={...blank(),devices:[s,p,r,pdu],cables:[
+  {id:'jumper-a',a:{device:s.id,port:'Fo1'},b:{device:p.id,port:'Fo1'},type:'om4-lc-lc',media:'fiber'},
+  {id:'jumper-b',a:{device:p.id,port:'Fo2'},b:{device:r.id,port:'Fo1'},type:'om4-lc-lc',media:'fiber'},
+ ],serviceCables:[{id:'ac',a:{device:pdu.id,port:'Out1'},b:{device:s.id,port:'Pwr1'},type:'pwr-c13-c14',media:'power'}]};
+ const f=diagramFacts(b);assert.equal(f.links.length,1);const trunk=link(f,'switch','router')[0];assert.equal(trunk.type,'trunk');assert.deepEqual(trunk.vlans,[1]);
+ assert.deepEqual(trunk.cableIds,['jumper-a','jumper-b']);
+ assert.deepEqual(f.physicalLinks.map(l=>[l.cableId,l.kind,l.a.device,l.b.device]),[['jumper-a','patch','switch','panel'],['jumper-b','patch','panel','router'],['ac','power','pdu','switch']]);
+ const m=groupSimilar(buildModel(b),1);assert.deepEqual(m.links.filter(l=>l.cableId).map(l=>l.cableId),['jumper-a','jumper-b','ac']);
+ assert.deepEqual(m.links.find(l=>l.type==='trunk')?.cableIds,['jumper-a','jumper-b']);
+ assert.ok(m.links.filter(l=>l.cableId).every(l=>l.subnet===undefined&&l.vlan===undefined&&l.vlans===undefined&&l.channel===undefined));
+ const open=diagramFacts({...b,cables:[b.cables[0]]});assert.equal(open.links.length,0);assert.equal(open.physicalLinks[0].cableId,'jumper-a');
+});

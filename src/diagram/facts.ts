@@ -10,13 +10,15 @@ import {isSerialCable} from '../cabling.ts';
 import {fhrpProtoOf,buildCtx,hostAddressOf,isL2Port,nativeOf,voiceOf,haRoles,isHostDev,isRouterDev,vlanDatabase,vtpOf,stpStateOf,type Ctx,type L3If,type Link} from '../net/topology.ts';
 import {v6Of,v6Configured} from '../net/ipv6.ts';
 import {ports} from '../board.ts';
+import {isPdu,isTerminalServer} from '../service.ts';
+import {PATCH_SPEC} from '../panels.ts';
 import {isInternetNode} from '../net/engine.ts';
 import {maskLen,netOf,sameNet,isIp} from '../net/ip.ts';
 import type {NetRuntime} from '../net/types.ts';
 
 // ------------------------------------------------------------------ API
-export type DiagramTier='internet'|'edge'|'firewall'|'core'|'distribution'|'access'|'wireless'|'server'|'endpoint';
-export type DiagramIcon='cloud'|'router'|'firewall'|'l3switch'|'switch'|'ap'|'server'|'pc'|'laptop'|'phone'|'camera'|'printer'|'host';
+export type DiagramTier='internet'|'edge'|'firewall'|'core'|'distribution'|'access'|'wireless'|'server'|'endpoint'|'facility';
+export type DiagramIcon='cloud'|'router'|'firewall'|'l3switch'|'switch'|'ap'|'server'|'pc'|'laptop'|'phone'|'camera'|'printer'|'host'|'patch'|'power'|'pdu'|'battery'|'manager'|'blank'|'shelf'|'splitter'|'optical'|'ont'|'console'|'storage';
 /** An IPv4 interface address with its subnet and the host part relative to it (".1" on a /24, ".0.5" on a /16). */
 export type Addr={ip:string;prefix:number;net:string;host:string};
 /** One annotation, printed in the device's callout (red text in the reference style). */
@@ -31,11 +33,13 @@ export type DiagramEnd={device:string;port:string;portName:string;addr?:Addr;ipv
  accessVlan?:number;voiceVlan?:number;allowed?:number[];inactive?:number[];native?:number;channel?:number};
 export type DiagramLinkType='access'|'trunk'|'routed'|'serial'|'wireless'|'stack'|'tunnel';
 export type DiagramLink={id:string;a:DiagramEnd;b:DiagramEnd;type:DiagramLinkType;media:'copper'|'fiber'|'dac'|'serial'|'wireless'|'stack'|'virtual';up:boolean;reason?:string;speedMbps:number;
- subnet?:string;subnets?:string[];vlan?:number;vlans?:number[];native?:number;
+ cableIds?:string[];subnet?:string;subnets?:string[];vlan?:number;vlans?:number[];native?:number;
  channel?:{key:string;id:number;peerId?:number;protocol:'LACP'|'PAgP'|'static';layer:'L2'|'L3'}};
-export type DiagramFacts={devices:DiagramDevice[];links:DiagramLink[];tiers:DiagramTier[];vlanSubnets:{vlan:number;name?:string;subnet:string;gateways:{device:string;ip:string;vip?:boolean}[]}[]};
+/** Real installed cords with no one-to-one logical edge. Nothing here implies carrier, forwarding or an IP peer. */
+export type DiagramPhysicalLink={cableId:string;kind:'patch'|'power'|'console'|'cable';a:Pick<DiagramEnd,'device'|'port'|'portName'>;b:Pick<DiagramEnd,'device'|'port'|'portName'>};
+export type DiagramFacts={devices:DiagramDevice[];links:DiagramLink[];physicalLinks:DiagramPhysicalLink[];tiers:DiagramTier[];vlanSubnets:{vlan:number;name?:string;subnet:string;gateways:{device:string;ip:string;vip?:boolean}[]}[]};
 
-const TIER_ORDER:DiagramTier[]=['internet','edge','firewall','core','distribution','access','wireless','server','endpoint'];
+const TIER_ORDER:DiagramTier[]=['internet','edge','firewall','core','distribution','access','wireless','server','endpoint','facility'];
 const pfx=(ip:string,mask:string)=>`${netOf(ip,mask)}/${maskLen(mask)}`;
 const ABBR:[RegExp,string][]=[[/^HundredGigE/,'Hu'],[/^FortyGigabitEthernet/,'Fo'],[/^TwentyFiveGigE/,'Twe'],[/^TenGigabitEthernet/,'Te'],[/^GigabitEthernet/,'Gi'],[/^FastEthernet/,'Fa'],[/^Ethernet(?=\d)/,'Eth'],[/^Serial(?=\d)/,'Se'],[/^Port-channel/,'Po'],[/^Loopback/,'Lo'],[/^Tunnel(?=\d)/,'Tu']];
 /** the printed short name, abbreviated the way Cisco diagrams label port pills (Gi1/0/1, Te1/1/1, Se0/1/0, eth0) */
@@ -49,7 +53,7 @@ const byVlan=(x:number,y:number)=>x-y;
 // ------------------------------------------------------------------ implementation
 export function diagramFacts(b:Board,rt?:NetRuntime):DiagramFacts{
  const c=buildCtx(b);const hit=MEMO.get(c);if(hit&&!rt)return hit;
- const shown=b.devices.filter(d=>d.kind!=='patch'&&d.kind!=='power');const byId=new Map(b.devices.map(d=>[d.id,d] as const));
+ const shown=b.devices;const byId=new Map(shown.map(d=>[d.id,d] as const)),byCable=new Map(b.cables.map(x=>[x.id,x] as const));
  const nbrs=new Map<string,Set<string>>();for(const l of c.links){if(!byId.has(l.a.dev.id)||!byId.has(l.b.dev.id))continue;for(const [x,y] of [[l.a,l.b],[l.b,l.a]] as const){let s=nbrs.get(x.dev.id);if(!s)nbrs.set(x.dev.id,s=new Set());s.add(y.dev.id);}}
  const N=(id:string)=>[...(nbrs.get(id)??[])].map(x=>byId.get(x)!).filter(Boolean);
  const inet=new Set(shown.filter(d=>isInternetNode(c,d)).map(d=>d.id));
@@ -57,12 +61,29 @@ export function diagramFacts(b:Board,rt?:NetRuntime):DiagramFacts{
  const l3sw=(d:Device)=>d.kind==='switch'&&(isRouterDev(d)||(c.ifs.get(d.id)??[]).some(i=>i.kind==='phys'&&i.ip&&!i.vrf));
  const access=new Set(shown.filter(d=>d.kind==='switch'&&N(d.id).some(n=>isHostDev(n)&&!inet.has(n.id)||n.kind==='ap')).map(d=>d.id));
  const tierOf=(d:Device):DiagramTier=>{
-  if(inet.has(d.id))return 'internet';if(d.kind==='firewall')return 'firewall';if(d.kind==='router')return 'edge';
+  if(inet.has(d.id))return 'internet';if(d.kind==='patch'||d.kind==='power')return 'facility';if(d.kind==='firewall')return 'firewall';if(d.kind==='router')return 'edge';
   if(d.kind==='ap')return 'wireless';if(d.kind==='server')return 'server';if(isHostDev(d))return 'endpoint';
   if(d.kind==='switch'){if(access.has(d.id))return 'access';return N(d.id).some(n=>access.has(n.id))?'distribution':'core';}
   return 'endpoint';};
- const iconOf=(d:Device,t:DiagramTier):DiagramIcon=>t==='internet'?'cloud':d.kind==='router'?'router':d.kind==='firewall'?'firewall':d.kind==='switch'?(l3sw(d)?'l3switch':'switch'):d.kind==='ap'?'ap':d.kind==='server'?'server':
-  d.kind==='phone'?'phone':d.net?.wifi?'laptop':/cam/i.test(d.name+(d.modelKey??''))?'camera':/print/i.test(d.name)?'printer':d.kind==='workstation'?'pc':'host';
+ const iconOf=(d:Device,t:DiagramTier):DiagramIcon=>{
+  const m=d.modelKey??d.reference??'';
+  if(t==='internet')return 'cloud';
+  if(isPdu(d))return 'pdu';
+  if(d.kind==='power')return /bbu/.test(m)?'battery':'power';
+  if(d.kind==='patch')return /^blank-/.test(m)?'blank':/^shelf-/.test(m)?'shelf':PATCH_SPEC[m]?.kind==='manager'?'manager':/^pon-splitter/.test(m)?'splitter':'patch';
+  if(/^(ciena-rls|ciena-waveserver|polatis-)/.test(m))return 'optical';
+  if(/^(nokia-g-010g-p|ciena-3803-mtl)$/.test(m))return 'ont';
+  if(isTerminalServer(d))return 'console';
+  if(d.kind==='server')return /^(unvr|bryce-canyon)/.test(m)?'storage':'server';
+  if(d.kind==='switch')return l3sw(d)?'l3switch':'switch';
+  if(d.kind==='router'||d.kind==='firewall'||d.kind==='ap'||d.kind==='phone')return d.kind;
+  if(/^g5-(bullet|dome)$/.test(m))return 'camera';
+  if(m==='precision-5680')return 'laptop';
+  if(m==='optiplex-7010t')return 'pc';
+  if(/\b(?:ip[ -]?)?cam(?:era)?(?:[\d _-]|$)/i.test(d.name))return 'camera';
+  if(/\bprint(?:er)?(?:[\d _-]|$)/i.test(d.name))return 'printer';
+  if(d.net?.wifi||/\blaptop\b/i.test(d.name))return 'laptop';
+  return d.kind==='workstation'?'pc':'host';};
  const depth=new Map<string,number>();{const q=[...inet];for(const id of q)depth.set(id,0);while(q.length){const id=q.shift()!;for(const n of N(id))if(!depth.has(n.id)){depth.set(n.id,depth.get(id)!+1);q.push(n.id);}}}
  const ha=haRoles(b,(x,p)=>!!c.peer.get(x.id+'|'+p)?.link.up);
  let v6:ReturnType<typeof v6Of>|undefined;if(v6Configured(b)){try{v6=v6Of(c);}catch{v6=undefined;}}
@@ -152,9 +173,9 @@ export function diagramFacts(b:Board,rt?:NetRuntime):DiagramFacts{
    return {...base,mode:'trunk',allowed:ok,...(bad.length?{inactive:bad}:{}),native:nativeOf(d,port),...chf};}
   return {...base,mode:isHostDev(d)?'host':'routed',...chf};};
  const links:DiagramLink[]=[];
- const mediaOf=(l:Link,cable?:string):DiagramLink['media']=>{if(l.wifi)return 'wireless';if(l.stack)return 'stack';const cb=b.cables.find(x=>x.id===(cable??l.cables[0]));if(!cb)return 'copper';if(isSerialCable(cb.type))return 'serial';const t=String(cb.type??'');return /dac|twinax/i.test(t)?'dac':cb.media==='fiber'?'fiber':'copper';};
- const push=(l:Link,aDev:Device,aPort:string,bDev:Device,bPort:string,id:string,cable?:string)=>{
-  if(!byId.has(aDev.id)||!byId.has(bDev.id)||[aDev.kind,bDev.kind].some(k=>k==='patch'||k==='power'))return;
+ const mediaOf=(l:Link,cable?:string):DiagramLink['media']=>{if(l.wifi)return 'wireless';if(l.stack)return 'stack';const cb=byCable.get(cable??l.cables[0]);if(!cb)return 'copper';if(isSerialCable(cb.type))return 'serial';const t=String(cb.type??'');return /dac|twinax/i.test(t)?'dac':cb.media==='fiber'?'fiber':'copper';};
+ const push=(l:Link,aDev:Device,aPort:string,bDev:Device,bPort:string,id:string,cable?:string,cableIds=l.cables)=>{
+  if(!byId.has(aDev.id)||!byId.has(bDev.id))return;
   const A=end(aDev,aPort,l),B=end(bDev,bPort,l),media=mediaOf(l,cable);
   let type:DiagramLinkType=l.wifi?'wireless':l.stack?'stack':media==='serial'?'serial':'routed';let vlans:number[]|undefined,native:number|undefined,vlan:number|undefined;
   const sw=A.mode==='trunk'||A.mode==='access'?A:B.mode==='trunk'||B.mode==='access'?B:undefined;
@@ -166,11 +187,23 @@ export function diagramFacts(b:Board,rt?:NetRuntime):DiagramFacts{
   const subs=[...subsOn(aDev,aPort),...subsOn(bDev,bPort)].map(i=>pfx(i.ip!,i.mask!));
   const ca=chanOf(aDev.id,aPort),cbn=chanOf(bDev.id,bPort);const ch=ca??cbn;
   links.push({id,a:A,b:B,type,media,up:l.up&&(cable?c.memberUp.get(aDev.id+'|'+aPort)!==false:true),...(l.up?{}:{reason:l.reason}),speedMbps:l.members?.find(m=>m.cable===cable)?.speed??l.speed,
-   ...(subnet?{subnet}:{}),...(vlans?{vlans}:{}),...(native!==undefined?{native}:{}),...(vlan!==undefined?{vlan}:{}),...(subs.length?{subnets:[...new Set(subs)]}:{}),
+   ...(cableIds.length?{cableIds}:{}),...(subnet?{subnet}:{}),...(vlans?{vlans}:{}),...(native!==undefined?{native}:{}),...(vlan!==undefined?{vlan}:{}),...(subs.length?{subnets:[...new Set(subs)]}:{}),
    ...(ch?{channel:{key:[aDev.id,ca?.id??'',bDev.id,cbn?.id??''].join('|'),id:(ca??ch).id,...(ca&&cbn?{peerId:cbn.id}:{}),protocol:ch.protocol==='none'?'static':ch.protocol,layer:ch.layer}}:{})});};
  for(const l of c.links){
-  if(l.members?.length){for(const m of l.members)push(l,m.aDev??l.a.dev,m.a,m.bDev??l.b.dev,m.b,`${l.id}#${m.cable}`,m.cable);continue;}
+  if(l.members?.length){let from=0;for(const [i,m] of l.members.entries()){
+   // The engine flattens complete runs into the bundle's cable list, in member order.
+   const next=l.members[i+1],to=next?l.cables.indexOf(next.cable,from+1):l.cables.length;
+   const run=to>from?l.cables.slice(from,to):[m.cable];if(to>from)from=to;
+   push(l,m.aDev??l.a.dev,m.a,m.bDev??l.b.dev,m.b,`${l.id}#${m.cable}`,m.cable,run);
+  }continue;}
   push(l,l.a.dev,l.a.port,l.b.dev,l.b.port,l.id,l.cables[0]);}
+ // Draw actual patch segments (even an open run) and service cords, without promoting them to network neighbours.
+ const physicalLinks:DiagramPhysicalLink[]=[],represented=new Set(links.filter(l=>l.cableIds?.length===1).map(l=>l.cableIds![0]));
+ for(const cb of [...b.cables,...(b.serviceCables??[])]){if(represented.has(cb.id))continue;
+  const a=byId.get(cb.a.device),z=byId.get(cb.b.device);if(!a||!z)continue;
+  const kind=cb.media==='power'||cb.media==='console'?cb.media:a.kind==='patch'||z.kind==='patch'?'patch':'cable';
+  physicalLinks.push({cableId:cb.id,kind,a:{...cb.a,portName:PN(a,cb.a.port)},b:{...cb.b,portName:PN(z,cb.b.port)}});
+ }
  // tunnels / VTIs: virtual links between tunnel interfaces that share a subnet
  const tuns=[...c.ifs.values()].flat().filter(i=>i.kind==='tun'&&i.ip&&i.mask&&byId.has(i.dev.id));const seen=new Set<string>();
  for(const x of tuns)for(const y of tuns){if(x.dev.id>=y.dev.id||!sameNet(y.ip!,x.ip!,x.mask!))continue;const k=x.key+'~'+y.key;if(seen.has(k))continue;seen.add(k);
@@ -178,4 +211,4 @@ export function diagramFacts(b:Board,rt?:NetRuntime):DiagramFacts{
   links.push({id:`tun:${k}`,a:te(x),b:te(y),type:'tunnel',media:'virtual',up:x.up&&y.up,speedMbps:Math.min(x.speed,y.speed),subnet:pfx(x.ip!,x.mask!)});}
  /* the hosts' gateway first: the VIP (owned by the active router), then the active router's own address, then the rest */
  const vlanSubnets=[...vlanSub.values()].sort((x,y)=>x.vlan-y.vlan||x.subnet.localeCompare(y.subnet)).map(v=>{const vip=v.gateways.find(g=>g.vip);const rank=(g:typeof v.gateways[number])=>g.vip?0:vip&&g.device===vip.device?1:2;return {...v,gateways:[...v.gateways].sort((a,z)=>rank(a)-rank(z))};});
- const out={devices,links,tiers,vlanSubnets};if(!rt)MEMO.set(c,out);return out;}
+ const out={devices,links,physicalLinks,tiers,vlanSubnets};if(!rt)MEMO.set(c,out);return out;}

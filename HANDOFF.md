@@ -1,8 +1,10 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-16 22:41 MST by Agent. 3D graphics preview based on `46a09bf`._
+_Last updated: 2026-12-17 by Agent. Diagram-only preview based on deployed graphics commit `2c68a16`._
 
-**Status / next step:** All six rendering paths upgraded and reviewed. Team Artifact still serves navigation `46a09bf`; no hosting changes. Graphics ready for Ian to review. On approval, check upstream, publish the verified build and log the fix. No open graphics blocker. Physical GPU frame rate and actual phone performance not measured.
+**Status / next step:** Diagram inventory, angled symbols, pointer-accurate placement and drag, visible camera controls, real cable/port interaction and independent 2D layout are complete. No push or team Artifact update. On explicit approval, verify `internal/main` and the live Artifact version, then publish this exact preview. Keep unapproved Project Studio `c408dd0` separate.
+
+**Diagram proof:** TypeScript and production build green; full checkpoint suite 2,209 unit tests passed; focused reviewer confirmed layout isolation, non-destructive inspections, cable metadata, bidirectional patch traversal and camera routing. Chromium covered complete device inventory, core Diagram features, phone-size UI, 2D/3D cords, and device drag in a secure-parent `allow-scripts` iframe. No physical phone test.
 
 **Dec 16 · Workspace navigation — done, unreleased.** Shared Back/Forward/Home in main.tsx and motion/workspaceHistory.ts, plus responsive picker, return shortcuts in StartScreen and same-document session state for Builder, Studio, classic lab and learning surfaces. Browser history stores navigation keys, not notes or boards. Don’t promise persistence after a sandbox reload or exact 3D camera restoration. Also added the missing DUAL SIA explanation surfaced by the full suite. Next: on release approval, verify upstream and the live artifact version before pushing, publishing and marking the tracker.
 
@@ -120,7 +122,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| *(none)* | — | — | — |
+| — | — | — | — |
 
 ## Where to continue
 

@@ -21,7 +21,7 @@ def main():
         L.menu('View', 'Diagram (logical, printable)'); pg.wait_for_timeout(1200)
         svg = pg.locator('svg.diagram-svg'); expect(svg).to_be_visible()
         assert pg.get_by_label('Workspace view', exact=True).input_value() == 'diagram'
-        bd = L.board(); shown = [d for d in bd['devices'] if d['kind'] not in ('patch', 'power')]
+        bd = L.board(); shown = bd['devices']
         assert svg.locator('[data-dev]').count() == len(shown), (svg.locator('[data-dev]').count(), len(shown))
         # symbols: routers, L3 switches, switches, PCs, a server and clouds
         for icon in ['router', 'l3switch', 'switch', 'pc', 'server', 'cloud']:
@@ -91,7 +91,9 @@ def main():
         L.load('GB300 AI pod · 144 GPUs'); pg.wait_for_timeout(1500)
         if pg.get_by_label('Workspace view', exact=True).input_value() != 'diagram': pg.get_by_label('Workspace view', exact=True).select_option('diagram')
         pg.wait_for_timeout(1200)
-        n = pg.locator('svg.diagram-svg [data-dev]').count(); assert 8 <= n <= 24, n
+        assert pg.locator('svg.diagram-svg [data-dev]').count() == len(L.board()['devices']), 'every device is visible by default'
+        pg.get_by_label('Group similar devices').check()
+        n = pg.locator('svg.diagram-svg [data-dev]').count(); assert 8 <= n < len(L.board()['devices']), n
         assert pg.evaluate("[...document.querySelectorAll('svg.diagram-svg text')].some(t=>/^9 × compute tray$/.test(t.textContent))")
         host = pg.locator('.dg-host').bounding_box()
         for _ in range(6): pg.mouse.move(host['x'] + 500, host['y'] + 300); pg.mouse.wheel(0, 400); pg.wait_for_timeout(60)
@@ -101,7 +103,8 @@ def main():
         L2.load('Inter-VLAN routing'); p2.wait_for_timeout(500); p2.get_by_label('Workspace view', exact=True).select_option('diagram')
         p2.set_viewport_size({'width': 390, 'height': 844}); p2.reload(); p2.wait_for_timeout(1500)
         expect(p2.get_by_role('button', name='Diagram options')).to_be_visible(); expect(p2.locator('.dg-panel')).to_have_count(0)
-        assert p2.evaluate("getComputedStyle(document.querySelector('.tool-rail')||document.body).display") in ('none', 'block')
+        expect(p2.get_by_role('region',name='Device tray')).to_be_visible()
+        expect(p2.get_by_role('navigation',name='Tools',exact=True)).to_be_visible()
         p2.get_by_role('button', name='Diagram options').click(); expect(p2.locator('.dg-panel')).to_be_visible()
         p2.close()
         # back to the 2D map

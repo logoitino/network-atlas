@@ -1,7 +1,13 @@
 /* v39 Diagram view chrome (the diagram itself uses SVG presentation attributes only) */
-.dg-host{position:absolute;inset:0;z-index:7;background:#ffffff;overflow:hidden;touch-action:none;user-select:none;cursor:grab}
-.dg-host:active{cursor:grabbing}
-.dg-host > svg.diagram-svg{display:block;width:100%;height:100%}
+.dg-host{position:absolute;inset:0;z-index:7;background:#ffffff;overflow:hidden;user-select:none;cursor:default}
+.dg-host > svg.diagram-svg{display:block;width:100%;height:100%;touch-action:none}
+.map-stage.diagram-on > svg.builder-diagram{display:none}
+.dg-host[data-tool=arrange] [data-dev]{cursor:move!important}
+.dg-host[data-grouped=true] [data-dev^="grp:"]{cursor:pointer!important}
+.dg-host[data-tool=pan] > svg.diagram-svg,.dg-host[data-tool=pan] > svg.diagram-svg *{cursor:grab!important}
+.dg-host[data-gesture=pan] > svg.diagram-svg,.dg-host[data-gesture=pan] > svg.diagram-svg *{cursor:grabbing!important}
+.dg-host[data-gesture=dev] > svg.diagram-svg,.dg-host[data-gesture=dev] > svg.diagram-svg *{cursor:move!important}
+.dg-host[data-gesture=box] > svg.diagram-svg,.dg-host[data-gesture=box] > svg.diagram-svg *{cursor:crosshair!important}
 .dg-panel{position:absolute;z-index:3;top:10px;right:10px;width:250px;max-height:calc(100% - 20px);overflow:auto;display:grid;gap:8px;padding:10px 12px;background:rgba(255,255,255,.97);border:1px solid #d0dbe0;border-radius:10px;box-shadow:0 8px 24px rgba(15,23,42,.12);font:12.5px/1.35 system-ui,sans-serif;color:#14232b;cursor:default}
 .dg-panel header,.dg-plan header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .dg-panel header button,.dg-plan header button{min-width:26px;min-height:26px;border:0;background:none;font-size:16px;cursor:pointer}
@@ -17,7 +23,7 @@
 .dg-plan h4{margin:8px 0 4px;font-size:12px}
 .dg-plan table{width:100%;border-collapse:collapse}.dg-plan th,.dg-plan td{text-align:left;padding:3px 6px;border-bottom:1px solid #eef2f4;vertical-align:top}
 .dg-plan td i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px}
-.dg-empty{position:absolute;inset:0;display:grid;place-items:center;color:#5b6b73;font:14px system-ui,sans-serif}
+.dg-empty{position:absolute;inset:0;display:grid;place-items:center;color:#5b6b73;font:14px system-ui,sans-serif;pointer-events:none}
 @media (max-width:600px){.dg-panel{width:auto;left:10px;top:auto;bottom:10px;max-height:44%}.dg-plan{width:auto;right:10px;bottom:auto;top:10px}}
 @media print{.dg-panel,.dg-panel-pill,.dg-plan{display:none}}
 .dg-panel .dg-actions button,.dg-panel select{background:#fff;color:#14232b;border:1px solid #c9d5db;border-radius:7px}
@@ -33,13 +39,10 @@
  body:has(.dg-host) .dg-host{position:fixed!important;inset:0!important;z-index:2147483647;background:#fff}
  body:has(.dg-host) .dg-host > svg.diagram-svg{width:100%!important;height:100%!important}
 }
-/* v39 QA (phone): the Diagram gets the screen — the map's own chrome, the tool rail, the tray and stale cards step aside;
-   the options open as a bottom sheet from the "Diagram options" button */
+/* Keep Builder's tray, tool rail and drop feedback available on phones. */
 @media (max-width:600px){
- .map-stage.diagram-on > :not(.dg-host){display:none!important}
- .lab-stage.has-diagram :is(.tool-rail,.device-tray,.ws-tray,.live-guide,.sel-toolbar,.hud-status-bar,.map-card,.explain-panel){display:none!important}
  .dg-host .dg-panel{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;max-height:62vh;border-radius:16px 16px 0 0;z-index:60;box-shadow:0 -10px 30px rgba(15,30,38,.22)}
- .dg-host .dg-panel-pill{top:auto;bottom:14px;right:50%;transform:translateX(50%);z-index:8;min-height:40px;padding:0 18px;font-weight:600}
+ .dg-host .dg-panel-pill{top:56px;right:10px;z-index:8;min-height:40px;padding:0 14px;font-weight:600}
  .dg-host .dg-plan{position:fixed;left:0;right:0;top:auto;bottom:0;width:auto;max-height:70vh;border-radius:16px 16px 0 0;z-index:61}
 }
 /* v40: port card over the diagram */
@@ -49,7 +52,5 @@
 .dg-marquee{position:absolute;z-index:4;pointer-events:none;border:1px solid #1677ff;background:rgba(22,119,255,.08)}
 .dg-marquee.mq-crossing{border:1.5px dashed #16a34a;background:rgba(22,163,74,.08)}
 .dg-marquee.mq-sub{border-color:#dc2626;background:rgba(220,38,38,.06)}
-main.builder[data-tool=pan] .dg-host,main.builder[data-tool=pan] .dg-host *{cursor:grab!important}
-main.builder[data-tool=pan] .dg-host:active,main.builder[data-tool=pan] .dg-host:active *{cursor:grabbing!important}
-main.builder[data-tool=select] .dg-host{cursor:default}
+.dg-host[data-gesture] .dg-tip-layer{display:none}
 .map-stage.diagram-on > .sel-bar{z-index:9}

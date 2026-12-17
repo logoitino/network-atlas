@@ -7,9 +7,11 @@ import type {DiagramFacts} from './facts';
 export type Pt={x:number;y:number};
 export const ROW_GAP=190,COL_GAP=190,HOST_GAP=170;
 
-export function autoLayout(f:Pick<DiagramFacts,'devices'|'links'|'tiers'>,/** a device's drawn width (icon, name, callout) so neighbours never overlap */width?:(id:string)=>number):Map<string,Pt>{
- const ids=f.devices.map(d=>d.id),adj=new Map<string,Set<string>>(ids.map(i=>[i,new Set()]));
- for(const l of f.links){if(l.a.device===l.b.device)continue;adj.get(l.a.device)?.add(l.b.device);adj.get(l.b.device)?.add(l.a.device);}
+export function autoLayout(f:{devices:Pick<DiagramFacts['devices'][number],'id'|'tier'|'rank'>[];links:{a:{device:string};b:{device:string};cableId?:string}[];tiers:DiagramFacts['tiers'];physicalLinks?:DiagramFacts['physicalLinks']},/** a device's drawn width (icon, name, callout) so neighbours never overlap */width?:(id:string)=>number):Map<string,Pt>{
+ const ids=f.devices.map(d=>d.id),adj=new Map<string,Set<string>>(ids.map(i=>[i,new Set()])),tierOf=new Map(f.devices.map(d=>[d.id,d.tier]));
+ for(const l of f.links){if(l.a.device===l.b.device||l.cableId)continue;adj.get(l.a.device)?.add(l.b.device);adj.get(l.b.device)?.add(l.a.device);}
+ // Physical cords position facility gear near the network equipment, not the reverse.
+ for(const l of [...(f.physicalLinks??[]),...f.links.filter(l=>l.cableId)])for(const [a,b] of [[l.a,l.b],[l.b,l.a]])if(a.device!==b.device&&tierOf.get(a.device)==='facility')adj.get(a.device)?.add(b.device);
  const isLeaf=(t:string)=>t==='endpoint'||t==='server'||t==='wireless';
  // rows: infrastructure tiers keep their rank; endpoints / servers attach under their switch
  const rowsOf=new Map<number,string[]>(),rankOf=new Map<string,number>();
@@ -19,7 +21,6 @@ export function autoLayout(f:Pick<DiagramFacts,'devices'|'links'|'tiers'>,/** a 
  const ranks=[...rowsOf.keys()].sort((a,b)=>a-b);
  // compact empty ranks: rows are consecutive
  const rowIdx=new Map(ranks.map((r,i)=>[r,i]));
- const tierOf=new Map(f.devices.map(d=>[d.id,d.tier]));
  const order=new Map<number,string[]>(ranks.map(r=>[r,[...rowsOf.get(r)!].sort()]));
  const pos=(r:number,id:string)=>order.get(r)!.indexOf(id);
  const bary=(id:string,useRanks:number[])=>{const ns=[...adj.get(id)!].filter(n=>useRanks.includes(rankOf.get(n)!));if(!ns.length)return undefined;return ns.reduce((a,n)=>a+pos(rankOf.get(n)!,n)/Math.max(1,order.get(rankOf.get(n)!)!.length-1||1),0)/ns.length;};
@@ -33,7 +34,7 @@ export function autoLayout(f:Pick<DiagramFacts,'devices'|'links'|'tiers'>,/** a 
  const out=new Map<string,Pt>(),widths:number[]=[];
  for(const r of ranks){const row=order.get(r)!,leaf=row.every(id=>isLeaf(tierOf.get(id)!));widths.push((row.length-1)*(leaf?HOST_GAP:COL_GAP));}
  const maxW=Math.max(0,...widths);
- for(const r of ranks){const row=order.get(r)!,y=rowIdx.get(r)!*ROW_GAP,leaf=row.length>0&&row.every(id=>isLeaf(tierOf.get(id)!));
+ for(const r of ranks){const row=order.get(r)!,facility=row.every(id=>tierOf.get(id)==='facility'),y=rowIdx.get(r)!*ROW_GAP-(facility&&r!==ranks[0]?80:0),leaf=row.length>0&&(facility||row.every(id=>isLeaf(tierOf.get(id)!)));
   if(!leaf){const gap=Math.max(COL_GAP,row.length>1?Math.min(COL_GAP*4,maxW*.92/(row.length-1)):COL_GAP); /* small rows spread toward the widest row (redundant pairs sit wide apart, like a printed diagram) */
    const xs=[0];for(let k=1;k<row.length;k++){const need=width?(width(row[k-1])+width(row[k]))/2+36:0;xs.push(xs[k-1]+Math.max(gap,need));}
    const mid=(xs[0]+xs[xs.length-1])/2;row.forEach((id,k)=>out.set(id,{x:Math.round(xs[k]-mid),y}));continue;}

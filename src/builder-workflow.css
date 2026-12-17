@@ -1957,7 +1957,11 @@ main.builder button:not(.dtray-tile):not(.port-chip),.wv-icon{min-width:24px;min
 .meraki-sdwan .mk-steer{margin:6px 0;padding-left:18px}.meraki-sdwan .mk-steer small{color:#5b6b73}
 .meraki-sdwan table input{width:100%;min-width:0}
 /* v39: the Diagram view covers the map; the map's own chrome steps aside */
-.map-stage.diagram-on > svg.builder-diagram,.map-stage.diagram-on > .mode-ribbon,.map-stage.diagram-on > .cable-legend,.map-stage.diagram-on > .legend-pill,.map-stage.diagram-on > .sel-toolbar{visibility:hidden}
+.map-stage.diagram-on > svg.builder-diagram,.map-stage.diagram-on > .cable-legend,.map-stage.diagram-on > .legend-pill,.map-stage.diagram-on > .sel-toolbar{visibility:hidden}
+.map-stage.diagram-on > :is(.dnd-device-ghost,.dnd-carry-free,.cable-armed-bar,.mode-ribbon){z-index:9}
+.diagram-port-picker{position:absolute;z-index:12;top:12px;left:12px;width:min(360px,calc(100% - 24px));max-height:70%;overflow:auto;background:#fff;color:#14232b;border:1px solid #b7cbd4;border-radius:10px;box-shadow:0 8px 24px #14232b35;padding:10px}
+.diagram-port-picker header{display:flex;align-items:center;justify-content:space-between;gap:8px}.diagram-port-picker p{margin:4px 0 8px}.diagram-port-list{display:flex;flex-wrap:wrap;gap:4px}
+@media print{.diagram-port-picker{display:none!important}}
 .lab-stage.has-diagram .scene.full-canvas > .live-guide{display:none}
 /* v39 (B-1): shared dialog shell */
 .dlg-shell{display:flex;flex-direction:column;gap:0;padding:0!important;max-height:min(86vh,760px);overflow:hidden}

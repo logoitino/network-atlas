@@ -2,6 +2,12 @@
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
+## Diagram preview — move, connect and inspect on the logical board
+
+- Every board device appears by default, including patch panels and power equipment. Tilted, high-contrast symbols show the type at a glance. Group similar devices is optional; click a group to expand it.
+- Drop equipment directly onto the Diagram, drag one device or a selection, or use Hand/Space to pan and touch to pinch-zoom. Tidy and manual placement affect the logical layout only, leaving the 2D map intact.
+- Select a cable to highlight it, or choose actual compatible ports to connect equipment. Patch segments and service cords are selectable without treating them as routed network hops.
+
 ## v54 — a new context puts the tools away
 
 - **A new exercise, board, build or project puts away open tools.** Opening the exercise panel (⌥G, Learn ▸ Guided exercises) or starting an exercise (from the panel or the catalog), loading a lab, File ▸ New workspace / Open layout, a Project Studio design, a how-to, a mission, a walk-through or the data-center guide closes the bottom dock's Test & tools instrument (the cable certifier and the rest), the tool panels (Path, Failure lab, AI job, Traffic, OSI, Assistant, …) and any armed tool (a held cable, Automatic cable, a ping or inspect tool, a held optic, a swap). Starting an exercise or opening its panel also closes the How-to library, the learning panel (Academy, Learning path, Handbook) and the Career path, which sit on the same side; the exercise panel opens in front (an exercise that uses the traffic generator opens it again). Reopening the panel while you are still working an exercise (started on this board, no other lab, file or project since; closing the panel with × doesn't end it) only uncovers it: your dock, instrument and half-plugged cable stay. Loading another lab, file or project closes the old exercise's panel, the way its × does. In Simulation mode the Simulation dock stays.
