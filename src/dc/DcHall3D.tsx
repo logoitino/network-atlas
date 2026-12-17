@@ -20,6 +20,7 @@ import {CABINETS,CDUS,COOLING_UNITS,TILE_AIRFLOW} from './catalog.ts';
 import {allSlots,calc,crahRect,fibreY,labelOf,dcSite,perfTilesOf,readDc,rowRect,serviceZone,COLD_AISLE_M,HOT_AISLE_M,TRAY_HEIGHT_M,type Rect} from './model.ts';
 import {dcimTelemetry} from './dcim.ts';
 import {alongPath,buildSteps,rollInPath,rollProgress} from './buildseq.ts';
+import {hallContact,hallFloor,hallPanel,hasHallDoor} from './hallFinish.ts';
 import {ironbow,irTemps,trayFillColor,walkMove} from './hall3d.ts';
 
 export type DcHall3DProps={board:Board;siteId:string;hallId?:string;heatMap?:boolean;onPickRack?:(rackId:string)=>void;onOpenRack?:(rackId:string)=>void;/** v40 port card: pointer over a port socket of the detailed (selected / nearest) rack, with its projected screen rect; port null = left it. */onPortHover?:(deviceId:string,port:string|null,rect?:{x:number;y:number;w:number;h:number})=>void;/** Fix the pixel ratio (disables adaptive resolution). */fixedPixelRatio?:number};
@@ -51,7 +52,7 @@ function mergeStatic(scene:T.Scene,root:T.Object3D,exclude:Set<T.Object3D>,chunk
  for(const b of buckets.values()){const sig=(x:T.BufferGeometry)=>Object.keys(x.attributes).sort().join()+(x.index?'i':'n');const groups=new Map<string,T.BufferGeometry[]>();for(const x of b.geos){const k=sig(x);groups.set(k,[...(groups.get(k)??[]),x]);}
   for(const gs of groups.values()){const mg=mergeGeometries(gs,false);gs.forEach(x=>x.dispose());if(!mg)continue;const mesh=new T.Mesh(mg,b.mat);mesh.userData.merged=true;scene.add(mesh);
    // LOD: alpha-tested perforations (doors, floor grates) are costly to rasterise; beyond ~14 m a solid twin draws instead
-   const am=b.mat as T.MeshLambertMaterial;if(am.alphaMap){let twin=farTwin.get(am);if(!twin){twin=new T.MeshLambertMaterial({color:am.color.clone().multiplyScalar(.92),side:am.side});farTwin.set(am,twin);}const far=new T.Mesh(mg,twin);far.visible=false;scene.add(far);mg.computeBoundingSphere();lods.push({near:mesh,far,c:mg.boundingSphere!.center.clone()});}}}
+   const am=b.mat as T.MeshLambertMaterial;if(am.alphaMap||am.map?.name==='hall-door'){let twin=farTwin.get(am);if(!twin){twin=new T.MeshLambertMaterial({color:am.color.clone().multiplyScalar(am.alphaMap?.92:.34),side:am.side});farTwin.set(am,twin);}const far=new T.Mesh(mg,twin);far.visible=false;scene.add(far);mg.computeBoundingSphere();lods.push({near:mesh,far,c:mg.boundingSphere!.center.clone()});}}}
  return merged;
 }
 export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onOpenRack,onPortHover,fixedPixelRatio}:DcHall3DProps){
@@ -81,17 +82,37 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   const maxPr=fixedPixelRatio??Math.min(view==='walk'?(isSoftwareGL()?.75:1.25):2,window.devicePixelRatio||1);let pr=maxPr;renderer.setPixelRatio(pr);el.appendChild(renderer.domElement);
   const IR=overlay==='ir',scene=new T.Scene();scene.background=new T.Color(IR?0x05060a:0xe9eef2);
   if(!IR){scene.environment=studioEnvironment(renderer);(scene as T.Scene&{environmentIntensity?:number}).environmentIntensity=.32;} // v45: soft studio reflections on rack steel / doors (light touch; IR stays flat)
-  scene.add(new T.HemisphereLight(0xffffff,0xc5ced3,IR?.4:1.5));const key=new T.DirectionalLight(0xffffff,IR?.3:1.6);key.position.set(20,40,25);scene.add(key);
+  scene.add(new T.HemisphereLight(IR?0xffffff:0xf3f8ff,IR?0xc5ced3:0xabbacf,IR?.4:1.55));const key=new T.DirectionalLight(IR?0xffffff:0xfff5e7,IR?.3:1.85);key.position.set(20,40,25);scene.add(key);
+  if(!IR){const rim=new T.DirectionalLight(0xc9e4ff,.8);rim.position.set(-12,6,-9);scene.add(rim);}
   const cx=hall.x+hall.w/2,cz=hall.y+hall.d/2,g=new T.Group();g.position.set(-cx,0,-cz);scene.add(g);
   const mats=new Map<string,T.Material>(),mat=(color:number,o:Partial<T.MeshStandardMaterialParameters>={})=>{const k=`${color}|${JSON.stringify(o)}`;let mm=mats.get(k);if(!mm){mm=IR&&!o.vertexColors?new T.MeshBasicMaterial({color:o.transparent?color:0x101624,transparent:o.transparent,opacity:o.opacity,side:o.side}):new T.MeshLambertMaterial({color,...(({roughness:_r,metalness:_m,...rest})=>rest)(o) as T.MeshLambertMaterialParameters});mats.set(k,mm);}return mm;};
+  const finishes=new Set<T.Texture>(),keep=<U extends T.Texture|undefined>(t:U)=>{if(t)finishes.add(t);return t;};
+  const panelMap=IR?undefined:keep(hallPanel()),paint=new Map<number,T.Material>();
+  // A small direct-light highlight on folded sheet metal; leave overlays and IR unmodified.
+  const steel=(color:number)=>{if(IR)return mat(color);let m=paint.get(color);if(!m){m=new T.MeshPhongMaterial({color,map:panelMap,specular:0x323d4b,shininess:18});paint.set(color,m);}return m;};
   const irMats=new Map<number,T.Material>(),irMat=(c2:number)=>{const k=Math.round(c2*2)/2;let mm=irMats.get(k);if(!mm){mm=new T.MeshBasicMaterial({color:new T.Color(...ironbow(k))});irMats.set(k,mm);}return mm;},irVc=new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide});
   const staged:{o:T.Object3D;at:number}[]=[],roll:{o:T.Object3D;path:[number,number][];i:number;n:number}[]=[];
   const stage=(o:T.Object3D,step:number,frac=0)=>{staged.push({o,at:step+Math.min(.95,frac)});return o;};
   const box=(w:number,h:number,d:number,x:number,y:number,z:number,mt:T.Material,parent:T.Object3D=g)=>{const b=new T.Mesh(new T.BoxGeometry(w,h,d),mt);b.position.set(x+w/2,y+h/2,z+d/2);parent.add(b);return b;};
   // ── 0 slab, grid, mesh bonding ──
-  stage(box(hall.w,.02,hall.d,hall.x,-.02,hall.y,mat(0xf4f6f8)),0);
-  const pts:number[]=[];for(let x=0;x<=hall.w+1e-6;x+=.6)pts.push(hall.x+x,.002,hall.y,hall.x+x,.002,hall.y+hall.d);for(let z=0;z<=hall.d+1e-6;z+=.6)pts.push(hall.x,.002,hall.y+z,hall.x+hall.w,.002,hall.y+z);
-  const gg=new T.BufferGeometry();gg.setAttribute('position',new T.Float32BufferAttribute(pts,3));stage(g.add(new T.LineSegments(gg,new T.LineBasicMaterial({color:IR?0x1e293b:0xcfd8df}))).children.at(-1)!,0);
+  const floor=IR?mat(0xf4f6f8):new T.MeshLambertMaterial({map:keep(hallFloor(hall.w,hall.d))});
+  stage(box(hall.w,.02,hall.d,hall.x,-.02,hall.y,floor),0);
+  if(IR){const pts:number[]=[];for(let x=0;x<=hall.w+1e-6;x+=.6)pts.push(hall.x+x,.002,hall.y,hall.x+x,.002,hall.y+hall.d);for(let z=0;z<=hall.d+1e-6;z+=.6)pts.push(hall.x,.002,hall.y+z,hall.x+hall.w,.002,hall.y+z);
+   const gg=new T.BufferGeometry();gg.setAttribute('position',new T.Float32BufferAttribute(pts,3));stage(g.add(new T.LineSegments(gg,new T.LineBasicMaterial({color:0x1e293b}))).children.at(-1)!,0);}
+  // One shared contact decal, merged by the existing chunk pass. Keep it out of the rack's
+  // selection bounds; during construction only, parent it to the moving cabinet instead.
+  const shade=IR?null:new T.MeshBasicMaterial({map:keep(hallContact()),transparent:true,depthWrite:false});
+  const ground=(x:number,z:number,w:number,d:number,group?:T.Group,frac=0)=>{
+   if(!shade)return;const moving=group&&bref.current!==null,geo=new T.PlaneGeometry(w*1.7,d*1.7);
+   // Service units can sit against a slab edge. Crop the decal there without stretching its falloff.
+   if(!moving){const {position,uv}=geo.attributes;
+    for(let i=0;i<4;i++){
+     const u=T.MathUtils.clamp(position.getX(i),hall.x-x-w/2,hall.x+hall.w-x-w/2),v=T.MathUtils.clamp(position.getY(i),z+d/2-hall.y-hall.d,z+d/2-hall.y);
+     position.setXY(i,u,v);uv.setXY(i,.5+u/(w*1.7),.5+v/(d*1.7));
+    }}
+   const p=new T.Mesh(geo,shade);p.rotation.x=-Math.PI/2;p.position.set((moving?0:x)+w/2,.003,(moving?0:z)+d/2);p.renderOrder=-1;
+   (moving?group:g).add(p);if(!group)stage(p,2,frac);
+  };
   const wall=IR?new T.MeshBasicMaterial({color:0x4b5563}):mat(0xdfe5ea,{transparent:true,opacity:.6});for(const w of [box(hall.w,.6,.1,hall.x,0,hall.y-.1,wall),box(.1,.6,hall.d,hall.x-.1,0,hall.y,wall),box(.1,.6,hall.d,hall.x+hall.w,0,hall.y,wall)])stage(w,0);
   // ── 1 raised-floor airflow tiles in each cold aisle (or sealed slab) ──
   const tiles=perfTilesOf(hall);
@@ -112,29 +133,32 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    const led=new T.Mesh(new T.CircleGeometry(.018,10),bad?ledBad:ledOk);led.position.set(.17,0,.001);grpP.add(led);};
   const labelMats:T.Material[]=[];
   const label=(text:string,x:number,y:number,z:number,step:number)=>{if(typeof document==='undefined')return;const cv2=document.createElement('canvas');cv2.width=256;cv2.height=64;const c2=cv2.getContext('2d');if(!c2)return;
-   c2.fillStyle='rgba(255,255,255,.92)';c2.strokeStyle='#94a3b8';c2.lineWidth=3;c2.beginPath();c2.roundRect?.(2,2,252,60,10);c2.fill();c2.stroke();c2.fillStyle='#0f172a';c2.font='600 28px system-ui';c2.textAlign='center';c2.textBaseline='middle';c2.fillText(text.slice(0,16),128,33);
-   const mt=new T.SpriteMaterial({map:new T.CanvasTexture(cv2),depthTest:true,transparent:true});labelMats.push(mt);const sp2=new T.Sprite(mt);sp2.scale.set(1.1,.28,1);sp2.position.set(x,y,z);sp2.renderOrder=10;g.add(sp2);stage(sp2,2);};
-  hall.crah.forEach((u,i)=>{const spec=COOLING_UNITS[u.model],cr=crahRect(u),tc=tel?.crah.find(x=>x.id===u.id);const b=box(cr.w,1.95,cr.d,cr.x,0,cr.y,IR?new T.MeshBasicMaterial({color:0x4b5563}):mat(0xe5edf3));stage(b,2,i*.1);
+   c2.fillStyle='rgba(255,255,255,.92)';c2.strokeStyle='#94a3b8';c2.lineWidth=3;c2.beginPath();c2.roundRect?.(2,2,252,60,10);c2.fill();c2.stroke();c2.fillStyle='#0f172a';c2.font=IR?'600 28px system-ui':'700 36px system-ui';c2.textAlign='center';c2.textBaseline='middle';if(IR)c2.fillText(text.slice(0,16),128,33);else c2.fillText(text.slice(0,16),128,33,238);
+   const mt=new T.SpriteMaterial({map:keep(new T.CanvasTexture(cv2)),depthTest:true,transparent:true});labelMats.push(mt);const sp2=new T.Sprite(mt);const width=IR||view==='walk'?1.1:text.length>8?2.05:1.32;sp2.scale.set(width,IR?.28:width/4,1);sp2.position.set(x,y,z);sp2.renderOrder=10;g.add(sp2);stage(sp2,step);};
+  hall.crah.forEach((u,i)=>{const spec=COOLING_UNITS[u.model],cr=crahRect(u),tc=tel?.crah.find(x=>x.id===u.id);const b=box(cr.w,1.95,cr.d,cr.x,0,cr.y,IR?new T.MeshBasicMaterial({color:0x4b5563}):steel(0xe5edf3));stage(b,2,i*.1);ground(cr.x,cr.y,cr.w,cr.d,undefined,i*.1);
    if(!(u.rot===90||u.rot===270))stage(box((spec?.widthMm??2550)/1000-.1,1.4,.01,u.x+.05,.3,u.rot===180?u.y-.005:u.y+(spec?.depthMm??900)/1000,IR&&tc?irMat(tc.supplyC):mat(0x94a3b8)),2,i*.1);const zc=serviceZone(hall,'crah',cr);zone(zc);if(!IR)panel(cr,zc,1.45,false,2);label(`CRAH-${String(i+1).padStart(2,'0')} · ${u.kW} kW`,cr.x+cr.w/2,2.25,cr.y+cr.d/2,2);});
-  for(const cd of hall.cdus??[]){const sp=CDUS[cd.model],w=(sp?.widthMm??600)/1000,d=(sp?.depthMm??1200)/1000;stage(box(w,2,d,cd.x,0,cd.y,mat(0x67e8f9)),2);const zc=serviceZone(hall,'cdu',{x:cd.x,y:cd.y,w,d});zone(zc);if(!IR)panel({x:cd.x,y:cd.y,w,d},zc,1.5,false,2);label(`CDU ${cd.row??''}`.trim(),cd.x+w/2,2.3,cd.y+d/2,2);}
-  for(const p of hall.pdus){stage(box(.8,1.9,1.2,p.x,0,p.y,mat(p.side==='A'?0x93b4f5:0xf8b98a)),2);{const zc=serviceZone(hall,p.kind==='rpp'?'rpp':'pdu',{x:p.x,y:p.y,w:.8,d:1.2});zone(zc);if(!IR)panel({x:p.x,y:p.y,w:.8,d:1.2},zc,1.5,false,2);label(labelOf(m,p.id).split(' · ')[0],p.x+.4,2.2,p.y+.6,2);}}
+  for(const cd of hall.cdus??[]){const sp=CDUS[cd.model],w=(sp?.widthMm??600)/1000,d=(sp?.depthMm??1200)/1000;stage(box(w,2,d,cd.x,0,cd.y,steel(0x67e8f9)),2);ground(cd.x,cd.y,w,d);const zc=serviceZone(hall,'cdu',{x:cd.x,y:cd.y,w,d});zone(zc);if(!IR)panel({x:cd.x,y:cd.y,w,d},zc,1.5,false,2);label(`CDU ${cd.row??''}`.trim(),cd.x+w/2,2.3,cd.y+d/2,2);}
+  for(const p of hall.pdus){stage(box(.8,1.9,1.2,p.x,0,p.y,steel(p.side==='A'?0x93b4f5:0xf8b98a)),2);ground(p.x,p.y,.8,1.2);{const zc=serviceZone(hall,p.kind==='rpp'?'rpp':'pdu',{x:p.x,y:p.y,w:.8,d:1.2});zone(zc);if(!IR)panel({x:p.x,y:p.y,w:.8,d:1.2},zc,1.5,false,2);label(labelOf(m,p.id).split(' · ')[0],p.x+.4,2.2,p.y+.6,2);}}
   // ── 3 cabinets roll in (groups: body, side panels, perforated doors, top brush, feet; 8 equipment + LEDs) ──
   const heatPlane=new Map<string,T.Mesh>(),doorMesh=new Map<string,T.Mesh>(),doorInst=new Map<string,{im:T.InstancedMesh;i:number;m:T.Matrix4}>();
-  const pick:T.Object3D[]=[],slots=allSlots(m).filter(p=>p.hall.id===hall.id),body=mat(0x2b3138,{metalness:.3,roughness:.5}),side=mat(0x353d46,{metalness:.35,roughness:.5}),planned=mat(0xcbd5e1,{transparent:true,opacity:.45}),brush=mat(0x0b0f14),feetM=mat(0x111827),equip=mat(0x1f2937),led=new T.MeshBasicMaterial({color:0x22c55e});
-  const doorMats=new Map<number,T.Material>(),doorMat=(pct:number)=>{let d=doorMats.get(pct);if(!d){d=new T.MeshLambertMaterial({color:IR?0x101624:0x3b434c,alphaMap:(()=>{const tx=perfTexture(pct||1);tx?.repeat.set(3,8);return tx;})(),alphaTest:.5,side:T.FrontSide});doorMats.set(pct,d);}return d;};
+  const pick:T.Object3D[]=[],slots=allSlots(m).filter(p=>p.hall.id===hall.id),body=steel(0x374353),side=steel(0x536475),planned=mat(0xcbd5e1,{transparent:true,opacity:.45}),brush=mat(0x0b0f14),feetM=mat(0x111827),equip=mat(0x1f2937),led=new T.MeshBasicMaterial({color:0x22c55e});
+  const doorMats=new Map<number,T.Material>(),doorMat=(pct:number)=>{let d=doorMats.get(pct);if(!d){
+   if(IR){const tx=perfTexture(pct||1);tx?.repeat.set(3,8);d=new T.MeshLambertMaterial({color:0x101624,alphaMap:tx,alphaTest:.5});}
+   else d=new T.MeshLambertMaterial({color:0x8295a8,map:keep(hallPanel(pct)),alphaTest:.38});
+   doorMats.set(pct,d);}return d;};
   const irFront=(t:[number,number,number],w:number,h:number)=>{const geo=new T.PlaneGeometry(w,h,1,2),cols:number[]=[];const pos=geo.attributes.position;for(let i=0;i<pos.count;i++){const yy=pos.getY(i)/h+.5,c2=yy<.25?t[0]:yy<.75?t[1]:t[2];cols.push(...ironbow(c2));}geo.setAttribute('color',new T.Float32BufferAttribute(cols,3));return new T.Mesh(geo,irVc);};
   slots.forEach((p,i)=>{const s=p.slot,row=p.row,cab=CABINETS[s.cabinet],w=cab.widthMm/1000,d=cab.depthMm/1000,h=Math.min(2.3,cab.heightMm/1000),r=rc.get(s.id),grp=new T.Group(),south=row.facing==='south';
    g.add(grp);grp.userData.slot={rackId:s.rackId,label:s.label??s.id};grp.position.set(p.rect.x,0,p.rect.y);stage(grp,3,i/Math.max(1,slots.length));roll.push({o:grp,path:rollInPath(hall,p),i,n:slots.length});
    const built=Boolean(s.rackId),bm=!built?planned:overlay==='heat'&&r?mat(heatColor(r.inletC).getHex()):body;
    for(const [fx,fz] of [[.04,.04],[w-.1,.04],[.04,d-.08],[w-.1,d-.08]])box(.05,.04,.05,fx,0,fz,feetM,grp);
    const b=box(w-.02,h-.04,d-.04,.01,.04,.02,bm,grp);b.userData.rackId=s.rackId;pick.push(b);
-   if(built){box(.012,h-.06,d-.06,0,.05,.03,side,grp);box(.012,h-.06,d-.06,w-.012,.05,.03,side,grp);
+   if(built){ground(p.rect.x,p.rect.y,w,d,grp);box(.012,h-.06,d-.06,0,.05,.03,side,grp);box(.012,h-.06,d-.06,w-.012,.05,.03,side,grp);
     {const rz=fibreY(row)-row.y;box(w*.5,.012,.14,w*.25,h,Math.max(.03,Math.min(d-.17,rz-.07)),brush,grp);}/* top cable-entry brush, under the fibre raceway drop */
     const fzD=south?d-.005:.005,rzD=south?.005:d-.005;
     if(IR&&ir?.get(s.id)){const t=ir.get(s.id)!,f=irFront(t.front,w-.06,h-.1);f.position.set(w/2,.04+(h-.1)/2,fzD+(south?.004:-.004));grp.add(f);const rr2=irFront([t.rear,t.rear,t.rear+1],w-.06,h-.1);rr2.position.set(w/2,.04+(h-.1)/2,rzD+(south?-.004:.004));grp.add(rr2);}
     // Inlet heat: tint the front (cold-aisle) door by the rack's inlet temperature, so the colour shows from the aisle
     if(overlay==='heat'&&r){const hp=new T.Mesh(new T.PlaneGeometry(w-.06,h-.1),new T.MeshBasicMaterial({color:heatColor(r.inletC),transparent:true,opacity:.8}));hp.position.set(w/2,.04+(h-.1)/2,fzD+(south?.004:-.004));if(!south)hp.rotation.y=Math.PI;hp.name='inlet heat';if(s.rackId)heatPlane.set(s.rackId,hp);grp.add(hp);}
-    for(const [zz,pct,out] of [[fzD,cab.perforationPct,south?1:-1],[rzD,cab.perforationPct,south?-1:1]] as const){const dp=new T.Mesh(new T.PlaneGeometry(w-.06,h-.1),doorMat(pct));dp.position.set(w/2,.04+(h-.1)/2,zz);if(out<0)dp.rotation.y=Math.PI;dp.userData.rackId=s.rackId;if(zz===fzD&&s.rackId){dp.userData.frontDoor=s.rackId;doorMesh.set(s.rackId,dp);}grp.add(dp);pick.push(dp);}
+    if(hasHallDoor(cab))for(const [zz,pct,out] of [[fzD,cab.perforationPct,south?1:-1],[rzD,cab.perforationPct,south?-1:1]] as const){const dp=new T.Mesh(new T.PlaneGeometry(w-.06,h-.1),doorMat(pct));dp.position.set(w/2,.04+(h-.1)/2,zz);if(out<0)dp.rotation.y=Math.PI;dp.userData.rackId=s.rackId;if(zz===fzD&&s.rackId){dp.userData.frontDoor=s.rackId;doorMesh.set(s.rackId,dp);}grp.add(dp);pick.push(dp);}
     const eq=box(w-.12,(h-.3)*Math.min(1,Math.max(.2,(r?.uUsed??10)/Math.max(1,r?.uTotal??42))),d-.3,.06,.15,.15,equip,grp);stage(eq,8,i/Math.max(1,slots.length));
     for(let k=0;k<4;k++){const l=new T.Mesh(new T.BoxGeometry(.02,.02,.005),led);l.position.set(w-.12,.3+k*.25,south?d-.02:.02);grp.add(l);stage(l,8,i/Math.max(1,slots.length));}}
   });
@@ -296,7 +320,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   (el as unknown as {__dc3d?:unknown}).__dc3d={walker,openAisles,staged:staged.length,stats,scene,kick:()=>{needRender=true;},selectRack,detailRack:()=>detail.rack,
    /** walk pose standing `dist` m in front of a cabinet, facing it */standBefore:(rackId:string,dist=1.1)=>{const q=slots.find(x=>x.slot.rackId===rackId);if(!q)return false;const south=q.row.facing==='south';walker.x=q.rect.x+q.rect.w/2;walker.z=south?q.rect.y+q.rect.d+dist:q.rect.y-dist;walker.yaw=south?0:Math.PI;walker.pitch=-.15;nfT=0;needRender=true;return true;}};
   return()=>{cv.removeEventListener('contextmenu',ctxMenu);if((window as unknown as {__atlasHallPorts?:unknown}).__atlasHallPorts===hallPorts)delete (window as unknown as {__atlasHallPorts?:unknown}).__atlasHallPorts;emitHover(null);cancelAnimationFrame(hovRaf);cv.removeEventListener('pointermove',hover);cv.removeEventListener('pointerleave',leave);window.removeEventListener('blur',blurK);if(rig)pose.cam=rig.getPose();el.removeEventListener('wheel',wh);shell?.removeEventListener('wheel',whShell);cancelAnimationFrame(raf);ro.disconnect();rig?.dispose();rigRef.current=undefined;window.removeEventListener('pointermove',pmove);window.removeEventListener('pointerup',pup);window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku);
-   scene.traverse(o=>{const mm=o as T.Mesh;mm.geometry?.dispose();const ms=mm.material;if(Array.isArray(ms))ms.forEach(x=>x.dispose());else (ms as T.Material|undefined)?.dispose();});renderer.dispose();cv.remove();};
+   scene.traverse(o=>{const mm=o as T.Mesh;mm.geometry?.dispose();const ms=mm.material;if(Array.isArray(ms))ms.forEach(x=>x.dispose());else (ms as T.Material|undefined)?.dispose();});finishes.forEach(t=>t.dispose());renderer.dispose();cv.remove();};
  },[buildKey,overlay,view,reduced,buildT!==null]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!hint)return;const t=setTimeout(()=>setHint(''),6000);return()=>clearTimeout(t);},[hint]);
  const cur=buildT===null?0:Math.min(8,Math.floor(buildT)),tileTxt=hall&&perfTilesOf(hall)?`${perfTilesOf(hall)!.perRack} × ${TILE_AIRFLOW[perfTilesOf(hall)!.openPct].label} per cabinet`:'';

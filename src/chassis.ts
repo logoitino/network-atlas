@@ -647,8 +647,8 @@ function decal(parent:T.Object3D,key:string,f:PortFrame,pxW:number,draw:Draw){
  if(!mat){
   const cv=document.createElement('canvas'),W=pxW,H=Math.max(8,Math.round(pxW*f.h/f.w));cv.width=W;cv.height=H;
   const g=cv.getContext('2d');if(!g)return;draw(g,W,H);
-  const tex=new T.CanvasTexture(cv);tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=4;
-  mat=new T.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});DECALS.set(key,mat);
+  const tex=new T.CanvasTexture(cv);tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=8;
+  mat=new T.MeshBasicMaterial({map:tex,toneMapped:false,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});DECALS.set(key,mat);
  }
  const m=new T.Mesh(UNIT_PLANE,mat);m.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(f.u,f.v,f.n));
  m.scale.set(f.w,f.h,1);m.position.copy(f.c).addScaledVector(f.n,f.lift);m.name=`decal ${key.split('|')[0]}`;m.userData.decal=true;m.raycast=noRay;m.renderOrder=2;parent.add(m);return m;

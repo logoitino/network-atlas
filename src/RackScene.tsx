@@ -2,6 +2,7 @@
 const ledVisible=(o:T.Object3D,ts:number,reduced:boolean):boolean=>{const u=o.userData;if(u.portLed){if(u.ledColor==='off')return false;const hz=u.blinkHz as number|undefined;return reduced||!hz||Math.floor(ts*hz*2/1000)%2===0;}const sh=(u.blinkHz as number|undefined)||(u.ledDev&&u.statusLed?(u.blinkHz=ledTableHz(u.ledDev,String(u.statusLed),String(u.ledLook??''))):0)||2;return reduced||Math.floor(ts*sh*2/1000)%2===0;}; /* v43: status LEDs at their table rate (ledMeaning) */
 import {registerTourHost,type TourResult} from './world/tour';
 import {SceneHint} from './ui/SceneHint';
+import {surfacePrint,keepGearClear} from './graphics/precision.ts';
 import {applyStudio,shadowCasting} from './studioLight';
 import {partDragGate} from './poses';
 import {rackDropAt,type RackDrop} from './rackManipulation.ts';
@@ -73,15 +74,18 @@ const BACKGROUND=0xe6ecef,PORT_HOVER=0xf59e0b,PORT_SELECTED=0x12b76a,/* same gre
 /** Light studio: pale backdrop and floor with a subtle grid, soft sky light, one shadow-casting key light. */
 function lightStage(scene:T.Scene,renderer:T.WebGLRenderer,span:number){
  scene.background=new T.Color(BACKGROUND);
- scene.fog=new T.Fog(BACKGROUND,span*3.2,span*9);
+ const fog=new T.Fog(BACKGROUND,span*2.8,span*6.6);scene.fog=fog;
+ const bounds=new T.Sphere(new T.Vector3(),0);
  // Studio light (key/fill/rim + room environment, ACES). Soft shadow maps only on hardware GL; software GL keeps the
  // cheap blob contact shadows.
  const st=applyStudio(scene,renderer,{span:Math.max(3,span),exposure:1.3,env:1.05});SHADOWS.on=st.shadows;
- const floor=new T.Mesh(new T.PlaneGeometry(span*14,span*14),new T.MeshStandardMaterial({color:0xf3f5f6,roughness:.95,metalness:0}));
- floor.rotation.x=-Math.PI/2;floor.position.y=-.002;floor.receiveShadow=true;floor.raycast=()=>{};floor.name='light floor';
- const grid=new T.GridHelper(span*4,Math.round(span*2),0xc4ced3,0xdfe5e8);
- (grid.material as T.Material).transparent=true;(grid.material as T.Material).opacity=.35;(grid.material as T.Material).depthWrite=false;grid.position.y=.001;grid.raycast=()=>{};
- scene.add(floor,grid);
+ const tile=surfacePrint('grid')?.clone()??null;
+ // Align the centre crosshair to the world origin, including odd-sized stages. A single mipmapped
+ // plane replaces the aliased line grid. Fade into the same sky well before the finite floor ends.
+ if(tile){tile.repeat.set(span*7,span*7);tile.offset.set(-span*3.5,-span*3.5);tile.needsUpdate=true;}
+ const floor=new T.Mesh(new T.PlaneGeometry(span*14,span*14),new T.MeshStandardMaterial({map:tile,color:0x809097,roughness:.94,metalness:0,envMapIntensity:.2}));
+ floor.rotation.x=-Math.PI/2;floor.position.y=-.002;floor.receiveShadow=true;floor.raycast=()=>{};floor.name='light floor';scene.add(floor);
+ return {fit:(box:T.Box3)=>box.getBoundingSphere(bounds),clear:(cam:T.Camera)=>keepGearClear(fog,cam.position,bounds,span),dispose:()=>{tile?.dispose();st.dispose();}};
 }
 
 /** Shadows: real geometry casts; invisible pick boxes and overlays never do. */
@@ -154,7 +158,7 @@ const SIDE_MATS=new Map<number,T.MeshStandardMaterial>();
 function sidePanelMat(perf:T.Texture,ht:number):T.MeshStandardMaterial{const k=Math.round(ht*100);let m=SIDE_MATS.get(k);if(m)return m;
  const a=perf.clone();a.needsUpdate=true;a.repeat.set(1.24/.075,ht/.075);m=new T.MeshStandardMaterial({color:0x1d2226,metalness:.3,roughness:.55,alphaMap:a,alphaTest:.5,side:T.DoubleSide});SIDE_MATS.set(k,m);return m;}
 function blobShadow(w:number,d:number,x:number,z:number,y=.003):T.Mesh{
- if(!BLOB_MAT){let map:T.Texture|undefined;if(typeof document!=='undefined'){const c=document.createElement('canvas');c.width=c.height=64;const g=c.getContext('2d')!;const gr=g.createRadialGradient(32,32,2,32,32,32);/* v45: soft contact shadow — dark occlusion core under the footprint, long feathered penumbra */gr.addColorStop(0,'rgba(0,0,0,.4)');gr.addColorStop(.35,'rgba(0,0,0,.24)');gr.addColorStop(.7,'rgba(0,0,0,.07)');gr.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=gr;g.fillRect(0,0,64,64);map=new T.CanvasTexture(c);}BLOB_MAT=new T.MeshBasicMaterial({color:0xffffff,map,transparent:true,depthWrite:false,opacity:map?1:.15,polygonOffset:true,polygonOffsetFactor:-1});}
+ if(!BLOB_MAT)BLOB_MAT=new T.MeshBasicMaterial({color:0xffffff,map:surfacePrint('contact'),opacity:.55,toneMapped:false,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1});
  const m=new T.Mesh(BLOB_GEO,BLOB_MAT);m.scale.set(w,1,d);m.position.set(x,y,z);m.raycast=()=>{};m.renderOrder=-1;m.name='contact shadow';m.userData.sharedBlob=true;return m;
 }
 
@@ -334,7 +338,7 @@ function addPhysicalCables(layer:T.Object3D,board:Board,appliances:Map<string,Sc
 
 const DESK_H=1.0,DESK_TOP_GEO=new T.BoxGeometry(1.8,.04,1.0),DESK_LEG_GEO=new T.BoxGeometry(.05,1,.05),DESK_MAT=new T.MeshStandardMaterial({color:0xc8b79a,roughness:.75}),DESK_LEG_MAT=new T.MeshStandardMaterial({color:0x50575d,metalness:.5,roughness:.4});
 const FLOOR_BOX_GEO=new T.BoxGeometry(.08,.012,.08),FLOOR_BOX_MAT=new T.MeshStandardMaterial({color:0x9aa3a9,metalness:.5,roughness:.4});
-const BLANK_GEO=new T.BoxGeometry(1.14,.086,.012),BLANK_MAT=new T.MeshStandardMaterial({color:0x2a2f34,roughness:.62,metalness:.15,envMapIntensity:1.4}); /* v45 QA: blanking panels read charcoal, not void */
+const BLANK_GEO=new T.BoxGeometry(1.14,.086,.012),BLANK_MAT=new T.MeshStandardMaterial({color:0x343b41,roughness:.62,metalness:.15,envMapIntensity:1.4}); /* v45 QA: blanking panels read charcoal, not void */
 const OUTLET_GEO=new T.BoxGeometry(.02,.016,.008),OUTLET_MAT=new T.MeshStandardMaterial({color:0x0a0b0c,roughness:.8});
 const CORD_MAT=new T.LineBasicMaterial({color:0x121417});
 /** Canvas-text sprite (browser only; returns undefined where no DOM canvas exists). */
@@ -550,7 +554,7 @@ export function RackScene({
   const scene=new T.Scene();scene.matrixAutoUpdate=false; // the root never moves: no forced world-matrix cascade through every part each frame
   // the ISP / provider cloud is not hardware in the hall: it never stands on the staging bench (QA37 DC-4)
   const offRack=board.devices.filter(d=>!d.rack&&!(deviceRole(d)==='internet'&&d.modelKey!=='nokia-g-010g-p'));
-  lightStage(scene,renderer,Math.max(6,(board.racks.length+(offRack.length?1:0))*.87+3));
+  const studioFloor=lightStage(scene,renderer,Math.max(6,(board.racks.length+(offRack.length?1:0))*.87+3));
   const cam=new T.PerspectiveCamera(42,1,.1,200),defaultTarget=new T.Vector3(0,1.25,0);
   const zDist=Math.max(5.8,(board.racks.length+(offRack.length?1.2:0))*1.48)+(new Set(board.racks.map(rackRow)).size-1)*1.6;
   cam.position.set(5.2,3.8,zDist);
@@ -617,7 +621,7 @@ export function RackScene({
   const LAY=rackLayout(board),S3=2.45; /* scene units per metre: a 600 mm bay = 1.47 units, room for the 1.25-unit EIA and 1.39-unit ORv3 cabinet models side by side */
   const placeOf=(id:string)=>{const p=LAY.racks.get(id);return p?{x:p.x*S3,z:p.z*S3,flip:p.yaw!==0,label:p.label,row:p.row}:{x:0,z:0,flip:false,label:'',row:''};};
   {// cold aisle in front of every rack (front = +z unless the row faces north): blue-tinted perforated tiles, two deep
-   const tileGeo=new T.BoxGeometry(.58,.006,.58),tileMat=new T.MeshStandardMaterial({color:0x9cc9ee,roughness:.8,metalness:.1}),spots=new Map<string,[number,number]>();
+   const tileGeo=new T.BoxGeometry(.58,.006,.58),tileMat=new T.MeshStandardMaterial({color:0x668493,map:surfacePrint('grate'),roughness:.76,metalness:.17,envMapIntensity:.34}),spots=new Map<string,[number,number]>();
    for(const r of board.racks){const P=placeOf(r.id),sg=P.flip?-1:1;for(const dz of [.89,1.49])for(const dx of [-.3,.3]){const x=P.x+dx,z=P.z+sg*dz;spots.set(`${Math.round(x*10)}|${Math.round(z*10)}`,[x,z]);}}
    if(spots.size){const im=new T.InstancedMesh(tileGeo,tileMat,spots.size),mm=new T.Matrix4();[...spots.values()].forEach(([x,z],k)=>im.setMatrixAt(k,mm.makeTranslation(x,.0065,z)));im.name='cold aisle perforated tiles';im.raycast=()=>{};scene.add(im);}}
   const rowIndex=new Map<string,number>();
@@ -656,7 +660,7 @@ export function RackScene({
    if(r.blanking!==false){
     const used=new Set<number>();for(const d of board.devices)if(d.rack===r.id)for(let k=0;k<deviceUnits(d);k++)used.add(d.unit+k);
     const empty=Array.from({length:r.units},(_,k)=>k+1).filter(u=>!used.has(u));
-    if(empty.length){const bl=new T.InstancedMesh(BLANK_GEO,BLANK_MAT,empty.length),mm=new T.Matrix4();empty.forEach((u,k)=>bl.setMatrixAt(k,mm.makeScale(wS,hU/.09,1).setPosition(x,base+(u-.5)*hU,.49)));bl.name='blanking panels';bl.raycast=()=>{};scene.add(bl);}
+    if(empty.length){if(!BLANK_MAT.map)BLANK_MAT.map=surfacePrint('blank');const bl=new T.InstancedMesh(BLANK_GEO,BLANK_MAT,empty.length),mm=new T.Matrix4();empty.forEach((u,k)=>bl.setMatrixAt(k,mm.makeScale(wS,hU/.09,1).setPosition(x,base+(u-.5)*hU,.49)));bl.name='blanking panels';bl.raycast=()=>{};scene.add(bl);}
    }
    // 0U PDU strips (A left, B right) at the rear; ORv3 racks only carry them for 19-inch adapter gear.
    const acGear=board.devices.filter(d=>d.rack===r.id&&powerProfile(d).feed==='ac');
@@ -723,6 +727,7 @@ export function RackScene({
   if(offRoots.length){
    const bx=(board.racks.length?Math.min(...board.racks.map(r=>placeOf(r.id).x)):0)-1.6;
    const spanZ=Math.max(1.5,offRoots.length*1.25);
+   scene.add(blobShadow(2.05,spanZ*1.45,bx,0));
    box(1.38,.04,spanZ,bx,.68,0,0xcfd5d9,.05,.8,'staging bench top');
    for(const dz of [-spanZ/2+.12,spanZ/2-.12])for(const dx of [-.58,.58])box(.05,.68,.05,bx+dx,.34,dz,0x3a4045,.4,.45,'staging bench leg');
    offRoots.forEach((root,rIdx)=>{
@@ -789,7 +794,7 @@ export function RackScene({
   const cw=wireCableFx(cfx,renderer.domElement,cam,()=>cableCb.current,()=>{demandRef.current.at=-1;});
   // Fit everything on first open (racks, bench, tray); later rebuilds keep the user's camera.
   pbrFinish(scene); // v45: brushed / powder-coat / stainless finishes on rack steel and every chassis built above
-  {const box=new T.Box3();scene.updateMatrixWorld(true);scene.traverse(o=>{if(o.name==='cabinet post'||o.name==='staging bench top'||/overhead (ladder|spine) tray.*rail/.test(o.name))box.expandByObject(o);});for(const a of appliances.values())box.expandByObject(a.mesh);fitBox=box.clone();
+  {const box=new T.Box3();scene.updateMatrixWorld(true);scene.traverse(o=>{if(o.name==='cabinet post'||o.name==='staging bench top'||/overhead (ladder|spine) tray.*rail/.test(o.name))box.expandByObject(o);});for(const a of appliances.values())box.expandByObject(a.mesh);fitBox=box.clone();studioFloor.fit(box);
    if(!box.isEmpty()){const c=box.getCenter(new T.Vector3()),r=Math.max(1.2,box.getSize(new T.Vector3()).length()/2),dist=r/Math.sin(T.MathUtils.degToRad(cam.fov)/2)*.92;
     cam.near=Math.max(.03,dist/400);cam.far=Math.max(60,dist*8);cam.updateProjectionMatrix();controls.maxDistance=Math.max(40,dist*3);controls.minDistance=.3;
     if(!rackView.current){const dir=new T.Vector3(.55,.42,1).normalize(),right=new T.Vector3().crossVectors(dir.clone().negate(),new T.Vector3(0,1,0)).normalize(),tc=c.clone().addScaledVector(right,dist*Math.tan(T.MathUtils.degToRad(cam.fov)/2)*cam.aspect*.22);cam.position.copy(tc).addScaledVector(dir,dist*1.1);controls.target.copy(tc);controls.update();}}}
@@ -992,14 +997,14 @@ export function RackScene({
    {const sm=devMesh(cbRef.current.selected);if(sm!==selFx.target&&selFx.set(sm))demand.at=-1;}if(selFx.tick(ts))demand.at=ts;if(cfx.tick(ts))demand.at=ts;
    {const ids=multiRef.current.filter(i=>i!==cbRef.current.selected),k=ids.join(',');if(k!==multiKey){multiKey=k;multiFx.set(ids.map(i=>devMesh(i)).filter(Boolean) as T.Object3D[],k);demand.at=-1;}} // glow follows rebuilt meshes; pulse frames
    const tact=tactileTick(ts),animating=tact||Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
-   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;selFx.sync();hovFx.sync();cfx.sync();renderer.render(scene,cam);multiFx.sync();renderGlows(renderer,cam,[hovFx,multiFx,selFx,...cfx.glows]);lastRender=ts;perf.tick(ts);}
+   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;selFx.sync();hovFx.sync();cfx.sync();studioFloor.clear(cam);renderer.render(scene,cam);multiFx.sync();renderGlows(renderer,cam,[hovFx,multiFx,selFx,...cfx.glows]);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);
   return()=>{perf.dispose();const w=window as unknown as {__atlasRackDrag?:()=>unknown};if(w.__atlasRackDrag===rackProbe)delete w.__atlasRackDrag;cancelAnimationFrame(previewRaf);clearPreview();window.removeEventListener('blur',cancelGrab);renderer.domElement.removeEventListener('keydown',escapeGrab,true);
    rackView.current={pos:cam.position.clone(),target:controls.target.clone()};
    unCtx();fly.dispose();unTour();unwake();boxSel.detach();renderer.domElement.removeEventListener('keydown',keyB);cw.detach();cfxRef.current=null;overlayRef.current=null;unprobe();holeGeo.dispose();holeMat.dispose();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
-   detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
+   detachKeys();cancelAnimationFrame(raf);ro.disconnect();offDpr();studioFloor.dispose();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
  },[board,highlight,cableColorMode,cable3d]); /* selection is an outline (selFxRef), not a rebuild */
  useEffect(()=>{selFxRef.current?.(selected||undefined);},[selected]);
@@ -1129,7 +1134,7 @@ export function NetworkScene({
   try{renderer=new T.WebGLRenderer({antialias:!softwareGL(),powerPreference:'high-performance'});}catch{setFallback(true);return;}
   quietShaders(renderer);
   const scene=new T.Scene();scene.matrixAutoUpdate=false; // the root never moves: no forced world-matrix cascade through every part each frame
-  lightStage(scene,renderer,12);
+  const studioFloor=lightStage(scene,renderer,12);
 
   const cam=new T.PerspectiveCamera(40,1,.1,240),defaultTarget=new T.Vector3(0,.3,0);
   cam.position.set(0,6.8,10.2);
@@ -1339,7 +1344,7 @@ export function NetworkScene({
    ordered=verifiedCurves(lit,curves);
    guide.refresh(next);guide.animateNew(wires,newCableIds(prevB,next));
    // First content: fit the whole bench in view (later edits keep the user's camera).
-   if(!fitted&&poses.length){fitted=true;const box=new T.Box3();for(const {grp} of poses)box.expandByObject(grp);const c=box.getCenter(new T.Vector3()),sz=box.getSize(new T.Vector3()),tn=Math.tan(T.MathUtils.degToRad(cam.fov)/2),dist=Math.max(3,Math.max(sz.x/2/(tn*Math.max(.5,cam.aspect)),(sz.z/2+sz.y)/tn)*1.12);
+   if(!fitted&&poses.length){fitted=true;const box=new T.Box3();for(const {grp} of poses)box.expandByObject(grp);studioFloor.fit(box);const c=box.getCenter(new T.Vector3()),sz=box.getSize(new T.Vector3()),tn=Math.tan(T.MathUtils.degToRad(cam.fov)/2),dist=Math.max(3,Math.max(sz.x/2/(tn*Math.max(.5,cam.aspect)),(sz.z/2+sz.y)/tn)*1.12);
     cam.near=Math.max(.03,dist/400);cam.far=Math.max(80,dist*8);cam.updateProjectionMatrix();controls.maxDistance=Math.max(60,dist*3);cam.position.copy(c).add(new T.Vector3(0,.62,.78).normalize().multiplyScalar(dist*1.08));controls.target.copy(c);controls.update(); /* QA39 A-9: fit the gear into the canvas area no panel covers, centred there */controls.rig.frame(box,{padding:1.08,animate:false});controls.update();
     // re-fit once the overlays (guide card, rails) have laid out — their size decides the visible region
     const revision=++startupFitRevision;const refit=()=>{if(revision===startupFitRevision&&!controls.rig.active){controls.rig.frame(box,{padding:1.08,animate:false});demandRef.current.at=-1;}};requestAnimationFrame(()=>requestAnimationFrame(refit));setTimeout(refit,700);}
@@ -1510,13 +1515,13 @@ export function NetworkScene({
    {const sa=cb.current.selected?appliances.get(cb.current.selected)?.mesh:undefined;if(sa!==benchSel.target&&benchSel.set(sa))demand.at=-1;if(sa&&netHovId===cb.current.selected&&netHov.set(undefined))demand.at=-1;}if(benchSel.tick(ts))demand.at=ts;if(cfx.tick(ts))demand.at=ts;
    {const ids=multiRef.current.filter(i=>i!==cb.current.selected),k=ids.join(',');if(k!==multiKey){multiKey=k;multiFx.set(ids.map(i=>appliances.get(i)?.mesh).filter(Boolean) as T.Object3D[],k);demand.at=-1;}}
    const tact=tactileTick(ts),animating=tact||Boolean(move)||(ordered.length>0&&!reduced.matches)||controls.autoRotate||fxOn||Boolean(guideOn);
-   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;benchSel.sync();netHov.sync();cfx.sync();renderer.render(scene,cam);multiFx.sync();renderGlows(renderer,cam,[netHov,multiFx,benchSel,...cfx.glows]);lastRender=ts;perf.tick(ts);}
+   if(blinkChanged||animating||demand.at<0||ts-demand.at<350)/* v36.2 (UX): no idle heartbeat — renders only on camera / scene / blink / input changes */{if(demand.at<0)demand.at=ts;benchSel.sync();netHov.sync();cfx.sync();studioFloor.clear(cam);renderer.render(scene,cam);multiFx.sync();renderGlows(renderer,cam,[netHov,multiFx,benchSel,...cfx.glows]);lastRender=ts;perf.tick(ts);}
    raf=requestAnimationFrame(draw);
   };
   raf=requestAnimationFrame(draw);
   return()=>{perf.dispose();startupFitRevision++;
    unCtx();fly.dispose();unTour();unwake();boxSel.detach();renderer.domElement.removeEventListener('keydown',keyB);cw.detach();cfxRef.current=null;syncContent.current=null;overlayRef.current=null;unprobe();guide.dispose();guideRef.current=null;{const w=window as unknown as {__atlas3dFocus?:()=>unknown};if(w.__atlas3dFocus===focusProbe)delete w.__atlas3dFocus;}
-   detachKeys();cancelAnimationFrame(raf);ro.disconnect();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
+   detachKeys();cancelAnimationFrame(raf);ro.disconnect();offDpr();studioFloor.dispose();controls.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();
   };
  },[]);
  useEffect(()=>{syncContent.current?.(board,highlight,selected);if(cfxRef.current){cfxRef.current.invalidate();cfxRef.current.select(selectedCable||undefined);cfxRef.current.checkPath(checkRef.current??null);demandRef.current.at=-1;}},[board,highlight,selected,cableColorMode,cable3d]);

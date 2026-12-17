@@ -1,4 +1,6 @@
 import {applyStudio,shadowCasting} from './studioLight';
+import {studioBackdrop} from './graphics/studioStage.ts';
+import {surfacePrint} from './graphics/precision.ts';
 import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
 import {RigControls} from './rigControls';
@@ -49,7 +51,10 @@ export function Hardware({lab,selected,onSelect}:{lab:Lab;selected:NodeId;onSele
   let b=benchBoard(state.current.lab),dev=b.devices[0];const sw=inspectMesh(dev,b);sw.userData.deviceId=dev.id;scene.add(sw);sw.updateMatrixWorld(true);
   const studio=applyStudio(scene,renderer,{span:new T.Box3().setFromObject(sw).getSize(new T.Vector3()).length(),exposure:1.05});if(studio.shadows)shadowCasting(sw);
   const box=new T.Box3().setFromObject(sw),size=box.getSize(new T.Vector3()),c=box.getCenter(new T.Vector3()),R=size.length();
-  const mat=new T.Mesh(new T.BoxGeometry(size.x*1.6,R*.01,size.z*2.4),new T.MeshStandardMaterial({color:0x1d2a30,roughness:.9}));mat.position.set(c.x,box.min.y-R*.006,c.z);scene.add(mat);
+  const bg=studioBackdrop();if(bg)scene.background=bg;
+  const print=surfacePrint('mat');print?.repeat.set(4,6);
+  const mat=new T.Mesh(new T.BoxGeometry(size.x*1.6,R*.01,size.z*2.4),new T.MeshStandardMaterial({map:print,color:0x9ba5ab,roughness:.94,envMapIntensity:.14}));mat.position.set(c.x,box.min.y-R*.006,c.z);mat.receiveShadow=true;mat.raycast=()=>{};scene.add(mat);
+  const contact=new T.Mesh(new T.PlaneGeometry(size.x*1.45,size.z*1.45),new T.MeshBasicMaterial({map:surfacePrint('contact'),transparent:true,depthWrite:false,toneMapped:false}));contact.rotation.x=-Math.PI/2;contact.position.set(c.x,box.min.y-R*.0005,c.z);contact.raycast=()=>{};scene.add(contact);
   controls.target.copy(c);controls.setBounds(box.clone().expandByScalar(R));
   const front=()=>new T.Vector3(c.x+R*.25,c.y+R*.32,c.z+R*.95),rear=()=>new T.Vector3(c.x-R*.25,c.y+R*.32,c.z-R*.95);camera.position.copy(front());
   const reduce=matchMedia('(prefers-reduced-motion: reduce)');let move:{t:number;from:T.Vector3;to:T.Vector3;tf:T.Vector3;tt:T.Vector3}|null=null;controls.addEventListener('start',()=>{move=null;});
@@ -63,7 +68,7 @@ export function Hardware({lab,selected,onSelect}:{lab:Lab;selected:NodeId;onSele
   let selPart:Part|undefined=parts.find(p=>p.id==='Te1/1/1');
   focusAction.current=(id)=>{selPart=parts.find(p=>p.id===id);const t=selPart?findIn(selPart):undefined;if(t){const bb=new T.Box3().setFromObject(t,true),pc=bb.getCenter(new T.Vector3()),rearSide=pc.z<c.z;glide(new T.Vector3(pc.x+R*.12,pc.y+R*.18,pc.z+(rearSide?-1:1)*R*.45),pc);}};
   let opened=false;explodedAction.current=()=>{opened=!opened;setExploded(opened);};let ex=0;
-  function measure(){if(!root)return;const w=root.clientWidth,h=root.clientHeight;if(w&&h){camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h,false);}}const ro=new ResizeObserver(measure);ro.observe(root);measure();
+  function measure(){if(!root)return;const w=root.clientWidth,h=root.clientHeight;if(w&&h){camera.aspect=w/h;camera.fov=Math.max(36,2*T.MathUtils.radToDeg(Math.atan(.59/camera.aspect)));camera.updateProjectionMatrix();renderer.setSize(w,h,false);}}const ro=new ResizeObserver(measure);ro.observe(root);measure();
   // click a port to inspect it
   const ray=new T.Raycaster();let down:[number,number]|null=null;
   const press=(e:PointerEvent)=>{down=[e.clientX,e.clientY];};
@@ -78,8 +83,8 @@ export function Hardware({lab,selected,onSelect}:{lab:Lab;selected:NodeId;onSele
    fit(focusBox,findIn(parts.find(p=>p.id===focusPort(s))!));focusBox.visible=focusBox.visible&&state.current.selected==='access';fit(selBox,selPart?findIn(selPart):undefined);
    sw.traverse(o=>{if(o.userData?.blinkLed)o.visible=reduce.matches||Math.floor(time/250)%2===0;});
    controls.enableDamping=!reduce.matches;if(move){const n=Math.min(1,(time-move.t)/420),e=n*n*(3-2*n);camera.position.lerpVectors(move.from,move.to,e);controls.target.lerpVectors(move.tf,move.tt,e);if(n===1)move=null;}
-   controls.update();renderer.render(scene,camera);raf=requestAnimationFrame(draw);};raf=requestAnimationFrame(draw);
-  return()=>{cancelAnimationFrame(raf);ro.disconnect();controls.dispose();renderer.domElement.removeEventListener('pointerdown',press);renderer.domElement.removeEventListener('pointerup',tap);disposeGroup(scene);renderer.dispose();renderer.domElement.remove();};
+   controls.update();mat.visible=contact.visible=camera.position.y>=box.min.y;renderer.render(scene,camera);raf=requestAnimationFrame(draw);};raf=requestAnimationFrame(draw);
+  return()=>{cancelAnimationFrame(raf);ro.disconnect();controls.dispose();renderer.domElement.removeEventListener('pointerdown',press);renderer.domElement.removeEventListener('pointerup',tap);studio.dispose();bg?.dispose();disposeGroup(scene);renderer.dispose();renderer.domElement.remove();};
  // eslint-disable-next-line react-hooks/exhaustive-deps
  },[]);
  const inspect=(id:string)=>{setPartChoice(id);const p=parts.find(x=>x.id===id);if(!p)return;onSelect('access');setInspected(`${p.label} · ${p.note}`);focusAction.current(id);};

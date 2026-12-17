@@ -1,3 +1,16 @@
+/* Precision model studio: graphite ground, satin hardware, fine etched markings. Keep the
+   instrument and its live LED colours in focus beside the existing sans / monospace tutor. */
+/* Keep the WebGL backing store out of flex sizing across a change of aspect ratio. */
+.full-lab .hardware-view{position:relative}
+.full-lab .hardware-view canvas{position:absolute;inset:0}
+@media(min-width:920px){
+ .guided-lab{container-type:inline-size}
+ @container(min-width:840px){.full-lab .lab-stage:not(.tools-closed) .hardware-view{margin-right:380px}}
+ @container(max-width:839px){
+  .full-lab .lab-stage:not(.tools-closed):has(.hardware-view) .toolbox{position:static;width:100%;max-height:none}
+  .full-lab .lab-stage:not(.tools-closed) .hardware-tools{padding-right:14px}
+ }
+}
 .hardware-caption{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:7px 14px;background:#101e26;border-top:1px solid var(--border);font-size:11px;color:var(--muted)}
 .hardware-caption strong{color:#dcece9;letter-spacing:.05em}
 .hardware-tools{display:flex;flex-wrap:wrap;align-items:center;gap:9px;padding:8px 14px;background:#12222b;border-top:1px solid var(--border)}

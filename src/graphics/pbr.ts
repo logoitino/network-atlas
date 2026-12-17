@@ -4,6 +4,7 @@
    part name (chassis shells, cages, contacts, heatsinks, rack steel), once per material. LED halos are one additive Points
    cloud per model whose per-LED colour follows the LED mesh (visibility / blink) — no per-frame work while idle. */
 import * as T from 'three';
+import {finishInspection} from './precision.ts';
 
 const hasDOM=typeof document!=='undefined';
 let BRUSH_N:T.Texture|null=null,BRUSH_R:T.Texture|null=null,POWDER_N:T.Texture|null=null,PERF:T.Texture|null=null,HALO:T.Texture|null=null;
@@ -53,7 +54,7 @@ const RULES:[RegExp,Finish][]=[
  [/contact|pins?\b|gold/i,'gold'],
  [/heat ?sink|fins?\b|riding heatsink/i,'heatsink'],
  [/frame$|cage|shield|bail|ground (lug|screw)|thumbscrew|screw|busbar insulator/i,'stainless'],
- [/^(chassis|front panel|rear panel|chassis (floor|side wall)|removable top service cover|front panel chassis wall|rear panel chassis wall|rack ear|bezel trim|tower body|ap body|phone body|shelf .*|tray .*)$/i,'aluminium'],
+ [/^(service lid|chassis|front panel|rear panel|chassis (floor|side wall)|removable top service cover|front panel chassis wall|rear panel chassis wall|rack ear|bezel trim|tower body|ap body|phone body|shelf .*|tray .*)$/i,'aluminium'],
  [/cabinet (post|plinth|roof|top rail|side rail)|U rail|OpenU rail|vertical cable manager|rack side panel|staging bench|bench rack post/i,'powder'],
 ];
 export function finishOf(name:string):Finish|undefined{return RULES.find(([re])=>re.test(name))?.[1];}
@@ -83,6 +84,7 @@ function finishMaterial(m:T.MeshStandardMaterial,f:Finish){
 export function pbrFinish(root:T.Object3D){
  root.traverse(o=>{if(!(o instanceof T.Mesh)||o.userData.noPbr)return;const f=finishOf(o.name);if(!f)return;
   const mats=Array.isArray(o.material)?o.material:[o.material];for(const m of mats)if(m instanceof T.MeshStandardMaterial&&!(m as T.MeshStandardMaterial&{transparent?:boolean}).transparent)finishMaterial(m,f);});
+ if(root.userData.inspect)root.traverse(o=>{if(o instanceof T.Mesh&&!o.userData.noPbr){const original=o.material;finishInspection(o);if(o.material!==original)DONE.add(o.material);}});
 }
 
 /* ───────────── LED halos ───────────── */

@@ -51,7 +51,7 @@ with sync_playwright() as p:
     expect(card).to_be_visible()
     expect(card).to_contain_text('Connected')
     expect(card).to_contain_text('Console laptop')
-    card.get_by_label('Cable label').fill('Console lead')
+    card.get_by_role('textbox',name='Cable label',exact=True).fill('Console lead')
     card.get_by_role('button', name='Save', exact=True).click()
     page.wait_for_timeout(700)
     assert lab.board()['serviceCables'][0]['label'] == 'Console lead'

@@ -6,7 +6,7 @@ import {disposeGroup,panelMesh} from '../src/chassis.ts';
 import {jackLegend,panelSpec} from '../src/panels.ts';
 
 // Capture the actual canvas lettering attached to each face, including cached decal textures.
-function canvas(){const texts:string[]=[];const g=new Proxy({fillText:(s:string)=>texts.push(s),measureText:(s:string)=>({width:s.length*3})},{get:(o,k)=>k in o?o[k as keyof typeof o]:()=>{}});return {width:0,height:0,texts,getContext:()=>g};}
+function canvas(){const texts:string[]=[];const g=new Proxy({createLinearGradient:()=>({addColorStop:()=>{}}),fillText:(s:string)=>texts.push(s),measureText:(s:string)=>({width:s.length*3})},{get:(o,k)=>k in o?o[k as keyof typeof o]:()=>{}});return {width:0,height:0,texts,getContext:()=>g};}
 test('map and inspector engrave each rack face from that face’s 2D panel',()=>{
  const old=Object.getOwnPropertyDescriptor(globalThis,'document');Object.defineProperty(globalThis,'document',{configurable:true,value:{createElement:()=>canvas()}});
  try{for(const [kind,model] of [['switch','c9500-48y4c'],['server','r660'],['server','dl380-g11'],['patch','cat6a-24-stp']] as const)for(const scale of ['map','inspect'] as const){

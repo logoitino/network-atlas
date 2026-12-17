@@ -1,6 +1,8 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-16 (14:03 MST) by Agent. Navigation preview based on `584d4f2`._
+_Last updated: 2026-12-16 22:41 MST by Agent. 3D graphics preview based on `46a09bf`._
+
+**Status / next step:** All six rendering paths upgraded and reviewed. Team Artifact still serves navigation `46a09bf`; no hosting changes. Graphics ready for Ian to review. On approval, check upstream, publish the verified build and log the fix. No open graphics blocker. Physical GPU frame rate and actual phone performance not measured.
 
 **Dec 16 · Workspace navigation — done, unreleased.** Shared Back/Forward/Home in main.tsx and motion/workspaceHistory.ts, plus responsive picker, return shortcuts in StartScreen and same-document session state for Builder, Studio, classic lab and learning surfaces. Browser history stores navigation keys, not notes or boards. Don’t promise persistence after a sandbox reload or exact 3D camera restoration. Also added the missing DUAL SIA explanation surfaced by the full suite. Next: on release approval, verify upstream and the live artifact version before pushing, publishing and marking the tracker.
 
@@ -129,7 +131,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Change | Files | Proof |
 |---|---|---|
-| *(none: bgp-te INET committed as `cc05573`)* | — | — |
+| Dec 16 · 3D graphics | All six WebGL renderers: precision.ts + pbr/studioStage (beveled inspection shells, satin lids, PCB, underside), ChassisViewer, Hardware + guided CSS, RackScene and chassis (benches, rack floor, decals), World3D + worldGraphics (lighting, buildings, cutaways and WAN labels), DcHall3D + hallFinish (cabinet and floor finish, walk). New graphics tests for each family. | Baseline missing service lid finish and underside clearance. Typecheck, build, independent checker GO, 2,201/2,201 units (`ATLAS_TIME_SCALE=3 node --experimental-strip-types --test --test-concurrency=4 tests/*.test.ts`), Chromium SwiftShader: benchvoid, studio-graphics, rackmanipulation, hall-graphics, 3dcords, hardware, chassis, world-highlight, world-labels, world-art, world-stability. Additional browser checks: 24 staged switches clear of fog; 40 ORv3 frames with no doors. Updated canvas gradient mock and cable-label textbox locator without dropping parity or reconnect checks. |
 
 ## Open tasks (priority order)
 
