@@ -23,6 +23,7 @@ import {hash,macFor} from '../portTelemetry.ts';
 import type {PingReply,TraceHop,ArpEntry,IpBriefRow,MacEntry,NetRuntime,PduKind,RouteEntry,SimEvent,SimResult,StpResult} from './types.ts';
 import {isIp,ip2n,n2ip,netOf,sameNet,broadcastOf,maskLen} from './ip.ts';
 import {headers,type Pdu} from './pdu.ts';
+import {protocolHellos,stpRootWalk,type HelloProto,type NeighborView} from './hellos.ts';
 import type {EtherChannelRow,OspfIfRow,OspfLsa,BgpNeighborRow} from './features.ts';
 export {etherChannels,ospfInterfaces,ospfDatabase,bgpNeighbors,evalAcl,aclCheck} from './features.ts';
 export {osiView,type OsiLayer} from './osi.ts';
@@ -98,7 +99,9 @@ export type NetRuntimeX=NetRuntime&{syslog(device:string):string[];
  /** per-flow throughput/latency/jitter/loss with the limiting factor and suggestions */performance(board:Board,flows?:Flow[]):PerfReport;
  /** traffic simulation that also writes IDS/IPS events into the inspecting devices' logs */traffic(board:Board,flows:Flow[]):TrafficResult;
  /** RoCEv2 collective job over the AI fabric (board optional after the runtime has seen one). */aiJob(board:Board|AiJobOpts,opts?:AiJobOpts):AiJobResult;
- /** inlet / fan / ASIC temperature and thermal state of a device. */thermal(board:Board,device:string):Thermal|undefined;clearErrDisable(device:string,port:string):void;fwSessions(device:string):FwSession[];request(board:Board,from:string,req:AppRequest):SimResult&{app:AppResult};ospfHellos(board:Board):SimResult;clock():number;logs(board:Board,device:string):string[];
+ /** inlet / fan / ASIC temperature and thermal state of a device. */thermal(board:Board,device:string):Thermal|undefined;clearErrDisable(device:string,port:string):void;fwSessions(device:string):FwSession[];request(board:Board,from:string,req:AppRequest):SimResult&{app:AppResult};ospfHellos(board:Board):SimResult;
+ /** PT parity batch 2b: one round of control-plane hellos (STP, CDP, LLDP, HSRP, VRRP, RIP, EIGRP, OSPF) as simulated frames */protocolHellos(board:Board,opts?:{protocols?:HelloProto[]}):SimResult;
+ /** root path cost, message age and root of a bridge in one VLAN, walked root port by root port (BPDU, show spanning-tree) */stpRootPath(board:Board,device:string,vlan:number):{cost:number;age:number;root:string};clock():number;logs(board:Board,device:string):string[];
  etherChannels(board:Board,device:string):EtherChannelRow[];ospfInterfaces(board:Board,device:string):OspfIfRow[];ospfDatabase(board:Board,device:string):OspfLsa[];bgpNeighbors(board:Board,device:string):BgpNeighborRow[];
  aclHits(board:Board,device:string):{acl:string;seq:number|'implicit';hits:number}[];natTranslations(board:Board,device:string):{proto:string;insideGlobal:string;insideLocal:string;outsideLocal:string;outsideGlobal:string}[];
  portSecurity(board:Board,device:string):{port:string;max:number;current:number;violations:number;action:'shutdown'|'restrict'|'protect';errDisabled:boolean}[]};
@@ -1026,6 +1029,9 @@ export function createNetRuntime():NetRuntimeX{
   return done(okF?{ok:true,summary:`FTP: logged in to ${dst} as ${req.user??'anonymous'}`,session:{device:sv.id,user:req.user??'anonymous'}}:{ok:false,summary:'530 Login incorrect.'});
  }
  const self:NetRuntimeX=({
+  protocolHellos:(b:Board,opts?:{protocols?:HelloProto[]})=>{const c=ctxOf(b);const ts=new Map<string,{id:string;up:boolean}[]>();
+   return protocolHellos(c,b,opts,{neighborOf:(id,p)=>portDetail(b,self,id,p)?.neighbor as NeighborView|undefined,trackDown:(id,o)=>{let l=ts.get(id);if(!l){l=trackState(b,id) as {id:string;up:boolean}[];ts.set(id,l);}return l.some(z=>String(z.id)===String(o)&&!z.up);}});},
+  stpRootPath:(b:Board,id:string,v:number)=>stpRootWalk(ctxOf(b),id,v),
   ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,snoopStats,sdwanStatus,lbStatus,portDetail:(b:Board,id:string,p:string)=>portDetail(b,self,id,p),pbrCounters:(_b:Board,id:string)=>pbrCounters(id),qosCounters,pppoeSessions,aaaLogin,mailSend,mailReceive,trackState,serialInfo,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
   clearArp(id?:string){arpEpoch++;if(id)arps.delete(id);else arps.clear();},
   routes:(b,id)=>{ctxOf(b);return routesFor(b,id).map(r=>{const k=`${id}|${r.code}|${r.prefix}|${r.mask}|${r.nextHop??''}`;let t=routeSeen.get(k);if(t===undefined){t=clock;routeSeen.set(k,t);}return {...r,age:Math.floor((clock-t)/1000)};});},

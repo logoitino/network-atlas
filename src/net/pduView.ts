@@ -21,6 +21,9 @@ function samePacket(a:readonly Header[]|undefined,b:readonly Header[]|undefined)
  const ip=(h:readonly Header[])=>[get(h,/^IPv4$/,'Source IP')??get(h,/^IPv6$/,'Source'),get(h,/^IPv4$/,'Destination IP')??get(h,/^IPv6$/,'Destination')];
  const [as,ad]=ip(a),[bs,bd]=ip(b);if(!(as||ad))return false;
  if(as===bs&&ad===bd)return l4(a)===l4(b);
+ /* link-local multicast / broadcast (routing and FHRP hellos) is never routed or NATed: two routers' hellos to one group are
+    two packets, not one packet translated */
+ if(/^224\.0\.0\.|^255\.255\.255\.255$/.test(ad??'')||/^224\.0\.0\.|^255\.255\.255\.255$/.test(bd??''))return false;
  /* exactly one address differs: NAT / PAT may also have rewritten the ICMP identifier or a port, so match on what it keeps */
  if(as===bs||ad===bd){const keep=(h:readonly Header[])=>[get(h,/^ICMP(v6)?$/,'Type'),get(h,/^ICMP(v6)?$/,'Sequence'),get(h,/^TCP$/,'Sequence number'),h.some(x=>x.layer==='TCP')?'tcp':h.some(x=>x.layer==='UDP')?'udp':''].join('|');return keep(a)===keep(b);}
  return false;

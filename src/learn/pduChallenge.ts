@@ -10,7 +10,7 @@ export const ACTION_TEXT:Record<ChoiceId,string>={
  forward:'Forwards it out one port toward the destination',
  flood:'Floods it out every port in the VLAN except the one it came in on',
  drop:'Drops it — the PDU goes no further',
- receive:'Takes it in — it is addressed to this device (its IP, or a broadcast it answers)',
+ receive:'Takes it in — it is addressed to this device (its IP, a broadcast, or a multicast group it listens to)',
  reply:'Answers it',
  send:'Creates and sends it — the PDU starts here',
  learn:'Records the sender in its table and goes on',
@@ -22,8 +22,10 @@ export type DeviceRole='switch'|'router'|'host'|'firewall'|'other';
 export type EventContext={routed?:boolean;transit?:boolean;continues?:boolean;thenDrops?:boolean;/** the later drop's reason, for a receive that is dropped afterwards */dropReason?:string};
 
 /** The answer to "what does this device do with it": a router's receive-then-send of a packet that is not its own is a forward. */
-export function effectiveAction(e:Pick<SimEvent,'action'>,cx:EventContext={}):ChoiceId{
- const a=(e.action in ACTION_TEXT?e.action:'forward') as ChoiceId;
+/** control-plane hellos are link-local: never routed, so a receive or send of one is never a forward */
+const CONTROL=/^(STP|CDP|LLDP|LACP|VTP|RIP|EIGRP|OSPF|OSPFv3|HSRP|VRRP)$/;
+export function effectiveAction(e:Pick<SimEvent,'action'>&{kind?:string},cx:EventContext={}):ChoiceId{
+ const a=(e.action in ACTION_TEXT?e.action:'forward') as ChoiceId;if(e.kind&&CONTROL.test(e.kind))return a;
  if(a==='send'&&cx.transit)return 'forward';
  if(a==='receive'&&cx.continues)return 'forward';
  if(a==='receive'&&cx.thenDrops)return 'drop';
@@ -32,8 +34,17 @@ export function effectiveAction(e:Pick<SimEvent,'action'>,cx:EventContext={}):Ch
 
 /** Which OSI layer made this device's decision, from its role, the action and the reason recorded. */
 export function decidingLayer(e:Pick<SimEvent,'action'|'reason'|'kind'>,role:DeviceRole,cx:EventContext|boolean={}):{layer:number;why:string}{
- const c:EventContext=typeof cx==='boolean'?{routed:cx}:cx;
+ const c0:EventContext=typeof cx==='boolean'?{routed:cx}:cx,c:EventContext=CONTROL.test(e.kind)?{...(c0.dropReason?{dropReason:c0.dropReason}:{})}:c0;
  const r=(e.reason||c.dropReason||'').toLowerCase(),act=effectiveAction(e,c);
+ const L2C=/^(STP|CDP|LLDP|LACP|VTP)$/.test(e.kind),notMine=/does not run|has not joined|nothing listens|is not in (hsrp|vrrp) group|but not as \d|no ospf neighbour|is not running|is passive in|ignores this rip/i.test(r),
+  /* a switch flooding a hello, or an STP-blocked port dropping one, is still decided by that layer's own rules below */
+  L3C=/^(RIP|EIGRP|OSPF|OSPFv3|HSRP|VRRP)$/.test(e.kind)&&(act==='send'||act==='receive'||act==='drop'&&notMine);
+ /* control-plane hellos (batch 2b): the protocol, not a forwarding table, decided */
+ if(L2C&&(act!=='drop'||notMine))return {layer:2,why:act==='drop'?`${e.kind} is a layer 2 control protocol: a device that does not run it discards the frame at layer 2.`:act==='send'?`${e.kind} is a layer 2 control protocol: the frame goes to a reserved multicast MAC on this one link and is never forwarded or routed.`:`The device's layer 2 control plane reads the ${e.kind} frame (it is addressed to a reserved multicast MAC, not to an IP).`};
+ if(L3C&&act==='drop'&&/has not joined/.test(r))return {layer:2,why:'The network card only accepts the multicast groups (multicast MACs) the device has joined; this one it has not, so the frame is discarded at layer 2.'};
+ if(L3C&&act==='drop'&&/UDP \d+/i.test(r))return {layer:4,why:'Nothing listens on that UDP port on this device, so the transport layer discards it.'};
+ if(L3C&&act==='drop'&&role==='host')return {layer:2,why:'A host runs no routing or gateway-election protocol: its network card has not joined this multicast group, so the frame is discarded at layer 2.'};
+ if(L3C)return {layer:3,why:act==='drop'?`${e.kind}'s own configuration on this device decided not to take it: ${e.reason||c.dropReason}. No neighbour or election forms with the sender.`:e.kind==='HSRP'||e.kind==='VRRP'?`${e.kind} is part of the layer 3 control plane: the routers on this segment elect which one answers for the virtual gateway IP.`:`${e.kind} is part of the layer 3 control plane: routers use it to find neighbours and exchange routes.`};
  if(/\bips\b|signature|intrusion/.test(r))return {layer:7,why:'An intrusion-prevention signature matched what is inside the packet.'};
  if(/access-list|\bacl\b|deny|traffic-filter|firewall|policy|zone/.test(r))return {layer:/\b(tcp|udp)\b|port \d/.test(r)?4:3,why:/\b(tcp|udp)\b|port \d/.test(r)?'A filter rule matched the packet\'s TCP or UDP port.':'A filter rule matched the packet\'s IP addresses or protocol.'};
  if(/giant|mtu/.test(r))return {layer:role==='switch'?2:3,why:'The frame is larger than the interface MTU, so it cannot be sent.'};

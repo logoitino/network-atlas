@@ -199,7 +199,7 @@ export function stpPriority(d:Device,v:number,inst?:number,b?:{devices:Device[]}
  if(stpIsMst(d)){const i=inst??mstInstance(d,v);return {mst:true,inst:i,prio:n?.mst?.priority?.[String(i)]??(i===0?n?.stp?.priority:undefined)??32768};}
  const pv=n?.stpVlan?.[String(v)];if(pv===undefined&&b&&cliFlavor(d)==='junos'&&junosVstpVlan(b,v))return {mst:false,inst:v,prio:32768};
  return {mst:false,inst:v,prio:pv??n?.stp?.priority??32768};}
-const mstRegion=(d:Device)=>{const m=d.net?.mst;return JSON.stringify([m?.name??'',m?.revision??0,Object.entries(m?.instances??{}).sort()]);};
+export const mstRegion=(d:Device)=>{const m=d.net?.mst;return JSON.stringify([m?.name??'',m?.revision??0,Object.entries(m?.instances??{}).sort()]);};
 export function classify(d:Device,p:string,tag:number|null):number|string{
  const pr=portProfile(d,p);
  if(pr.mode==='access'){const vv=voiceOf(d,p);if((tag===null||tag===pr.vlan)&&!vlanInDb(d,pr.vlan))return `VLAN ${pr.vlan} is not in ${d.name}'s VLAN database${(d.net as {vlansRemoved?:number[]}|undefined)?.vlansRemoved?.includes(pr.vlan)?' (deleted with no vlan)':d.net?.vtp?.mode==='client'?' (VTP client: the server has not created it)':''} — access port inactive`;return tag===null||tag===pr.vlan?pr.vlan:tag===vv?vv:`802.1Q-tagged frame (VLAN ${tag}) received on access port in VLAN ${pr.vlan}${vv?` (voice VLAN ${vv})`:''}`;}
@@ -587,10 +587,12 @@ export function stackPeers(b:Board,d:Device):Device[]{const I=idx(b);if(d.kind!=
  for(const above of I.children.get(d.id)??[])if(above.kind==='switch'&&above.stackBackplane&&deviceOnline(above))out.push(above);
  for(const c of I.stackCables.get(d.id)??[]){const o=c.a.device===d.id?c.b.device:c.b.device===d.id?c.a.device:undefined;if(!o)continue;const od=at(b,o);if(!od||od.kind!=='switch'||!deviceOnline(od)||!linkDetail(b,c).up||out.includes(od))continue;out.push(od);}
  return out;}
-function backplaneClosure(b:Board,d:Device):Device[]{const seen=new Set([d.id]),q=[d],out:Device[]=[];while(q.length){for(const n of stackPeers(b,q.shift()!))if(!seen.has(n.id)){seen.add(n.id);out.push(n);q.push(n);}}return out;}
+export function backplaneClosure(b:Board,d:Device):Device[]{const seen=new Set([d.id]),q=[d],out:Device[]=[];while(q.length){for(const n of stackPeers(b,q.shift()!))if(!seen.has(n.id)){seen.add(n.id);out.push(n);q.push(n);}}return out;}
 
 /* ---------------- Spanning tree (PVST+-style, one instance per VLAN) ---------------- */
 type Bridge={rep:Device;members:Device[];mac:string;prio:number};
+/** a stack is one bridge: its members and the representative the election names (rootBridge) */
+export function stpBridgeOf(b:Board,d:Device):{rep:Device;members:Device[]}{const ms=[d,...backplaneClosure(b,d)].sort((x,y)=>x.id<y.id?-1:1);return {rep:ms.find(m=>!m.stackOn||!ms.some(o=>o.id===m.stackOn))??ms[0],members:ms};}
 let stpOverflowOut=new Map<string,number[]>();
 function buildStp(b:Board,links:Link[]):{stp:Map<string,StpState>;res:StpResult;vlans:number[]}{
  const sws=b.devices.filter(d=>d.kind==='switch');
@@ -959,12 +961,12 @@ const classful=(ip:string)=>{const m=defaultMask(ip);return `${netOf(ip,m)}/${m}
 const famV4:import('./dv.ts').Family={major:(p)=>{const ip=p.split('/')[0];if(!isIp(ip)||ip==='0.0.0.0')return undefined;return classful(ip);},
  covers:(sum,p)=>{const [sn,sm]=sum.split('/'),[pn,pm]=p.split('/');return isIp(sn)&&isIp(pn)&&maskLen(pm)>=maskLen(sm)&&netOf(pn,sm)===sn;},maskOf:(p)=>p.split('/')[1]};
 const pfx=(net:string,mask:string)=>`${netOf(net,mask)}/${mask}`;
-const ripOn=(d:Device,i:L3If)=>{const r=d.net?.rip;if(!r||!i.ip||!i.mask||i.vrf)return false;const mj=classful(i.ip);return r.networks.some(n=>isIp(n)&&classful(n)===mj);};
-const eigrpOn=(d:Device,e:import('./types.ts').EigrpCfg,i:L3If)=>{if(e.family!=='ipv4'||e.shutdown||!i.ip||!i.mask||i.vrf)return false;
+export const ripOn=(d:Device,i:L3If)=>{const r=d.net?.rip;if(!r||!i.ip||!i.mask||i.vrf)return false;const mj=classful(i.ip);return r.networks.some(n=>isIp(n)&&classful(n)===mj);};
+export const eigrpOn=(d:Device,e:import('./types.ts').EigrpCfg,i:L3If)=>{if(e.family!=='ipv4'||e.shutdown||!i.ip||!i.mask||i.vrf)return false;
  return (e.networks??[]).some(n=>isIp(n.net)&&(n.wildcard&&isIp(n.wildcard)?wildcardMatch(i.ip!,n.net,n.wildcard):n.net==='0.0.0.0'||classful(n.net)===classful(i.ip!)));};
-const inList=(L:string[]|undefined,i:L3If)=>{const l=(L??[]).map(x=>x.toLowerCase());const names=[i.name,shortIf(i.name),i.port??'',...(i.kind==='sub'?[`${i.port}.${i.vlan}`]:[])].map(x=>x.toLowerCase()).filter(Boolean);
+export const inList=(L:string[]|undefined,i:L3If)=>{const l=(L??[]).map(x=>x.toLowerCase());const names=[i.name,shortIf(i.name),i.port??'',...(i.kind==='sub'?[`${i.port}.${i.vlan}`]:[])].map(x=>x.toLowerCase()).filter(Boolean);
  if(l.some(q=>q.startsWith('!')&&names.includes(q.slice(1))))return false;return l.includes('default')||l.some(q=>names.includes(q));};
-const ifCfgOf=(i:L3If)=>{const d=i.dev;const v=/^Vlan(\d+)$/i.exec(i.name)?.[1];return (v?d.net?.svis?.[v]:i.port?d.net?.ifaces?.[i.port]:undefined) as import('./types.ts').IfaceCfg|undefined;};
+export const ifCfgOf=(i:L3If)=>{const d=i.dev;const v=/^Vlan(\d+)$/i.exec(i.name)?.[1];return (v?d.net?.svis?.[v]:i.port?d.net?.ifaces?.[i.port]:undefined) as import('./types.ts').IfaceCfg|undefined;};
 /** which DV-enabled router interfaces hear each other's multicast hellos (RIP 224.0.0.9, EIGRP 224.0.0.10) */
 function dvHears(c:Ctx,routers:Device[]):Map<string,Set<string>>{const out=new Map<string,Set<string>>();
  for(const d of routers){if(!d.net?.rip&&!(d.net?.eigrp??[]).some(e=>e.family==='ipv4'))continue;

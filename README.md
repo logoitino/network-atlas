@@ -8,6 +8,9 @@ Offline TypeScript / React / Three.js networking practice. The Network Builder a
 - Drop equipment directly onto the Diagram, drag one device or a selection, or use Hand/Space to pan and touch to pinch-zoom. Tidy and manual placement affect the logical layout only, leaving the 2D map intact.
 - Select a cable to highlight it, or choose actual compatible ports to connect equipment. Patch segments and service cords are selectable without treating them as routed network hops.
 
+## v59 — Packet Tracer parity, batch 2b: watch the network talk to itself
+Simulate → Capture protocol hellos plays one round of the protocols' own frames: spanning-tree BPDUs with the root bridge and path cost, CDP and LLDP announcements, HSRP and VRRP hellos from the routers that hold the gateway, RIP updates with their routes, and EIGRP and OSPF hellos. Each one is built from the same facts the CLI shows, and a device that does not take a frame drops it and says why. `show spanning-tree` now reports the full root path cost on multi-hop paths, and EIGRP hold time is 15 seconds on point-to-point links.
+
 ## v58 — Packet Tracer parity, batch 2: inbound, outbound and Challenge me
 Open any event in Simulation: Inbound PDU Details shows the frame as it arrived, Outbound PDU Details shows it as it left, with a plain list of what this device changed (TTL, MAC addresses, VLAN tag, NAT). IPv6 frames now show their IPv6 and ICMPv6 headers. Challenge me asks what the device does with the PDU and which layer decided, then explains — a router that routes a packet is answered “forwards it”, even though the simulator logs that hop as a receive and a send. The Diagram view uses the same port chooser as the map, and the Simulation filters fold behind Edit filters so the event list has room.
 

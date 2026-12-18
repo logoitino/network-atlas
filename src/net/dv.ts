@@ -12,7 +12,7 @@
           metric, feasible distance (FD), feasible successors (reported distance < FD), `variance` for unequal-cost
           load sharing (feasible successors only), equal-cost up to maximum-paths, split horizon, manual summaries with
           a Null0 discard route (AD 5), auto-summary at classful boundaries, stub routers, external routes (D EX, AD
-          170), K-value / AS mismatch → no neighbour; hello 5 s / hold 15 s (60/180 s on slow serial links). */
+          170), K-value / AS mismatch → no neighbour; hello 5 s / hold 15 s (60/180 s only on multipoint NBMA ≤ T1, not modelled). */
 
 export type DvIface={key:string;dev:string;devName:string;name:string;/** canonical prefix of the connected network */net?:string;/** address on the wire (next hop as seen by neighbours) */addr:string;
  up:boolean;passive:boolean;/** RIP: version sent / accepted */send?:(1|2)[];receive?:(1|2)[];splitHorizon:boolean;bwKbps:number;delayTens:number;
@@ -26,7 +26,10 @@ export type Family={major:(prefix:string)=>string|undefined;covers:(sum:string,p
 
 const INF_RIP=16;
 // ------------------------------------------------------------------ RIP
-export type RipResult={routes:Map<string,DvRoute[]>;db:Map<string,{prefix:string;metric:number;nextHop?:string;iface?:string;source:'connected'|'learned'|'redistributed'|'summary'}[]>;neighbors:Map<string,{addr:string;iface:string;version:1|2}[]>};
+export type RipResult={routes:Map<string,DvRoute[]>;db:Map<string,{prefix:string;metric:number;nextHop?:string;iface?:string;source:'connected'|'learned'|'redistributed'|'summary'}[]>;neighbors:Map<string,{addr:string;iface:string;version:1|2}[]>;
+ /** what each RIP interface sends after convergence (the same advert the neighbours learn from: split horizon, classful
+     summarisation, manual summaries), metric as IOS puts it on the wire (its own metric + 1) — the hellos capture shows it */
+ adverts?:Map<string,{version:1|2;routes:{prefix:string;metric:number}[]}>};
 export function runRip(sp:DvSpeaker[],adj:DvAdj[],fam:Family):RipResult{
  const byDev=new Map(sp.map(s=>[s.dev,s] as const));
  type E={metric:number;hops:{nextHop?:string;iface:string;via:string}[];source:'connected'|'learned'|'redistributed'|'summary';ifName?:string};
@@ -57,7 +60,9 @@ export function runRip(sp:DvSpeaker[],adj:DvAdj[],fam:Family):RipResult{
  for(const s of sp){const t=tab.get(s.dev)!,r:DvRoute[]=[],d:{prefix:string;metric:number;nextHop?:string;iface?:string;source:'connected'|'learned'|'redistributed'|'summary'}[]=[];
   for(const [p,e] of t){for(const h of e.hops)d.push({prefix:p,metric:e.metric,nextHop:h.nextHop,iface:h.iface||e.ifName,source:e.source});if(e.source!=='learned')continue;for(const h of e.hops)r.push({prefix:p,metric:e.metric,nextHop:h.nextHop,iface:h.iface,via:h.via});}
   routes.set(s.dev,r);db.set(s.dev,d.sort((x,y)=>x.prefix<y.prefix?-1:1));}
- return {routes,db,neighbors};}
+ const adverts=new Map<string,{version:1|2;routes:{prefix:string;metric:number}[]}>();
+ for(const s of sp)for(const i of s.ifaces){if(!i.up||i.passive)continue;const v=Math.max(...sendV(i,s)) as 1|2;adverts.set(i.key,{version:v,routes:[...advert(s,i,v)].map(([prefix,m])=>({prefix,metric:Math.min(INF_RIP,m+1)})).sort((x,y)=>x.prefix<y.prefix?-1:1)});}
+ return {routes,db,neighbors,adverts};}
 
 // ------------------------------------------------------------------ EIGRP
 export type EigrpResult={routes:Map<string,DvRoute[]>;neighbors:Map<string,{addr:string;iface:string;holdS:number;asn:number;srttMs:number;q:number}[]>;
@@ -77,7 +82,8 @@ export function runEigrp(sp:DvSpeaker[],adj:DvAdj[],fam:Family):EigrpResult{
   if(a.from.net&&a.to.net&&a.from.net!==a.to.net){problems.push({dev:B.dev,iface:a.to.name,peer:a.from.addr,reason:`neighbor ${a.from.addr} not on common subnet for ${a.to.name}`});return false;}
   return true;});
  const neighbors=new Map<string,EigrpResult['neighbors'] extends Map<string,infer V>?V:never>();
- for(const a of links){const B=byDev.get(a.to.dev)!;const l=neighbors.get(B.dev)??[];const slow=a.to.bwKbps<=1544;l.push({addr:a.from.addr,iface:a.to.name,holdS:slow?180:15,asn:B.asn!,srttMs:a.to.bwKbps>=1e6?1:a.to.bwKbps>=1e5?2:20,q:0});neighbors.set(B.dev,l);}
+ for(const a of links){const B=byDev.get(a.to.dev)!;const l=neighbors.get(B.dev)??[];/* IOS: hello 5 s / hold 15 s on every point-to-point link, T1 serial included; 60/180 s applies only to multipoint NBMA
+     interfaces at T1 or slower (Frame Relay), which Atlas does not model */l.push({addr:a.from.addr,iface:a.to.name,holdS:15,asn:B.asn!,srttMs:a.to.bwKbps>=1e6?1:a.to.bwKbps>=1e5?2:20,q:0});neighbors.set(B.dev,l);}
  // per router, per prefix: best vector (minBw, sumDelay) and metric
  type V={bw:number;delay:number;metric:number;external?:boolean;summary?:boolean};
  type P={nextHop?:string;iface:string;via:string;v:V;rd:number};

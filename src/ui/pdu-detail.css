@@ -20,3 +20,5 @@
 /* the event list's header row is sticky: a row scrolled into view (the cursor, a click) stops below it, never under it */
 .sim-events tbody tr{scroll-margin-top:34px}
 .sim-panel .sim-edit-filters[aria-expanded=true]{background:#eef4ff;border-color:#9db8ef}
+/* batch 2b: Capture protocol hellos (secondary action beside Show all / Show none; inline in the empty state) */
+.sim-panel .link-btn{border:0;background:none;padding:0;font:inherit;color:#1d4ed8;text-decoration:underline;cursor:pointer}

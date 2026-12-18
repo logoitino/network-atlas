@@ -241,6 +241,9 @@ export function showIntBriefNx(b:Board,d:Device):string{
  return ['','--------------------------------------------------------------------------------','Ethernet      VLAN    Type Mode   Status  Reason                   Speed     Port','Interface                                                                    Ch #','--------------------------------------------------------------------------------',...rows].join('\n');
 }
 
+/** the bridge's root, root path cost and message age, walked root port by root port (the BPDUs in a protocol-hellos capture
+    carry the same numbers); falls back to the largest piece's root and the root port's own cost on a runtime without it */
+const rootPath=(b:Board,d:Device,v:number,rt?:NetRuntime)=>(rt as {stpRootPath?:(b:Board,id:string,v:number)=>{cost:number;age:number;root:string}}|undefined)?.stpRootPath?.(b,d.id,v);
 export function showSpanningTree(b:Board,d:Device,rt?:NetRuntime,only?:number):string{
  if(d.kind!=='switch')return "% Invalid input detected at '^' marker.\n% Tip: this is a router — spanning tree is only modeled on switches; real IOS-XE refuses this command on a router.";
  const n=extOf(d),mode=stpModeOf(d) /* one mode rule (net/stpMode) */,dis=new Set(((n.stp??{}) as {disabledVlans?:number[]}).disabledVlans??[]),vlans=[...vlanMembers(b,d,rt).keys()].filter(v=>(only===undefined||v===only)&&!dis.has(v));
@@ -248,12 +251,15 @@ export function showSpanningTree(b:Board,d:Device,rt?:NetRuntime,only?:number):s
  if(only!==undefined&&!vlans.length)return `Spanning tree instance(s) for vlan ${only} does not exist.`;
  /* AUDIT-2 A373: EOS defaults to MSTP — one MST0 instance, "protocol mstp"; rapid-pvst prints "protocol rapid-pvst" ("ieee" is the IOS PVST+ label)
     (https://www.arista.com/en/um-eos/eos-spanning-tree-protocol) */
- const eos=flavorOf(d)==='eos',eosMst=eos&&stpIsMst(d);let mstDone=false; /* the engine's MST rule (net/topology stpIsMst): one fact */
- for(const v of vlans){if(eosMst&&mstDone)break;
+ /* any MST bridge (IOS `spanning-tree mode mst` too, not only EOS) prints one MST0 instance with the instance-0 priority and
+    sys-id-ext 0, read from the lowest VLAN mapped to instance 0 — the same values its BPDUs carry (protocol hellos) */
+ const eos=flavorOf(d)==='eos',eosMst=stpIsMst(d);let mstDone=false; /* the engine's MST rule (net/topology stpIsMst): one fact */
+ const ist=(v:number)=>stpPriority(d,v,undefined,b).inst===0?0:1,vlansOrd=eosMst?[...vlans].sort((x,y)=>ist(x)-ist(y)||x-y):vlans;
+ for(const v of vlansOrd){if(eosMst&&mstDone)break;
   /* priorities as the engine elects them (stpPriority): MST0's on an MST bridge — `spanning-tree vlan-id N priority` does not apply there */
   const prio=(x:Device)=>eosMst?stpPriority(x,v,0).prio:stpPriority(x,v,undefined,b).prio+v; /* with the board, as the election (Junos RSTP-only in a VSTP VLAN) */
   const myP=prio(d),myMac=fmtMac(macFor(d.id,''),'cisco');
-  const rootId=res?.rootBridge[v]??d.id,root=at(b,rootId)??d;
+  const rp0=rootPath(b,d,v,rt),rootId=rp0?.root??res?.rootBridge[v]??d.id,root=at(b,rootId)??d;
   const portsHere=(res?.ports??[]).filter(r=>r.device===d.id&&r.vlan===v);
   const rows0=(portsHere.length?portsHere.map(r=>({p:r.port,role:r.role,state:r.state,cost:r.cost})):ports(d).filter(p=>linkUp(b,d,p)&&!isL3Port(d,p)&&(()=>{const pr=portProfile(d,p);return pr.mode==='access'?pr.vlan===v:pr.allowed.includes(v);})()).map(p=>({p,role:'designated' as const,state:'forwarding' as const,cost:4})));
   const rows=rows0.slice().sort((x,y)=>ports(d).indexOf(x.p)-ports(d).indexOf(y.p));
@@ -262,7 +268,7 @@ export function showSpanningTree(b:Board,d:Device,rt?:NetRuntime,only?:number):s
   if(eosMst)mstDone=true;
   out.push(eosMst?'MST0':`VLAN${String(v).padStart(4,'0')}`,`  Spanning tree enabled protocol ${eosMst?'mstp':eos&&mode==='rapid-pvst'?'rapid-pvst':mode==='rapid-pvst'?'rstp':'ieee'}`,
    `  Root ID    Priority    ${prio(root)}`,`             Address     ${fmtMac(macFor(root.id,''),'cisco')}`,
-   ...(root.id===d.id?['             This bridge is the root']:[`             Cost        ${rootPort?.cost??4}`,`             Port        ${rootPort?ports(d).indexOf(rootPort.p)+1:1} (${rootPort?longIf(d,rootPort.p):''})`]),
+   ...(root.id===d.id?['             This bridge is the root']:[`             Cost        ${rp0?.cost??rootPort?.cost??4}`,`             Port        ${rootPort?ports(d).indexOf(rootPort.p)+1:1} (${rootPort?longIf(d,rootPort.p):''})`]),
    '             Hello Time   2 sec  Max Age 20 sec  Forward Delay 15 sec','',
    `  Bridge ID  Priority    ${myP}  (priority ${eosMst?myP:myP-v} sys-id-ext ${eosMst?0:v})`,`             Address     ${myMac}`,'             Hello Time   2 sec  Max Age 20 sec  Forward Delay 15 sec','             Aging Time  300 sec','',
    'Interface           Role Sts Cost      Prio.Nbr Type','------------------- ---- --- --------- -------- --------------------------------',
@@ -341,8 +347,8 @@ export function ospfDatabase(b:Board,d:Device,rt?:NetRuntime):string{const o=ext
  return [`
             OSPF Router with ID (${me}) (Process ID ${o.pid})`,...areas.flatMap(a=>['',`		Router Link States (Area ${a})`,'','Link ID         ADV Router      Age         Seq#       Checksum Link count',...routers.map(r=>`${r.padEnd(15)} ${r.padEnd(15)} ${String(100+hash(r)%1500).padEnd(11)} 0x8000000${hash(r)%9+1} 0x00${(hash(r+'c')%0xffff).toString(16).toUpperCase().padStart(4,'0')}   ${r===me?ospfIfs(d).filter(x=>x.area===a).length:1}`)])].join('\n');}
 export function stpRoot(b:Board,d:Device,rt?:NetRuntime):string{const res=rt?.stp(b);
- const rows=[...vlanMembers(b,d,rt).keys()].map(v=>{const rootId=res?.rootBridge[v]??d.id,root=at(b,rootId)??d,sp=stpPriority(root,v,undefined,b),pr=sp.prio+sp.inst; /* sys-id-ext = MST instance on an MST bridge, VLAN in PVST (the engine's election; checker N5) */const rp=(res?.ports??[]).find(x=>x.device===d.id&&x.vlan===v&&x.role==='root');
-  return `VLAN${String(v).padStart(4,'0')}         ${String(pr).padStart(5)} ${fmtMac(macFor(root.id,''),'cisco')}  ${String(rp?.cost??0).padStart(9)}    2   20  15  ${rp?cliName(d,rp.port):''}`;});
+ const rows=[...vlanMembers(b,d,rt).keys()].map(v=>{const w=rootPath(b,d,v,rt),rootId=w?.root??res?.rootBridge[v]??d.id,root=at(b,rootId)??d,sp=stpPriority(root,v,undefined,b),pr=sp.prio+sp.inst; /* sys-id-ext = MST instance on an MST bridge, VLAN in PVST (the engine's election; checker N5) */const rp=(res?.ports??[]).find(x=>x.device===d.id&&x.vlan===v&&x.role==='root');
+  return `VLAN${String(v).padStart(4,'0')}         ${String(pr).padStart(5)} ${fmtMac(macFor(root.id,''),'cisco')}  ${String(w?.cost??rp?.cost??0).padStart(9)}    2   20  15  ${rp?cliName(d,rp.port):''}`;});
  return ['                                        Root    Hello Max Fwd','Vlan                   Root ID          Cost    Time  Age Dly  Root Port','---------------- -------------------- --------- ----- --- ---  ------------',...rows].join('\n');}
 export function stpSummary(b:Board,d:Device):string{const n=extOf(d),mode=stpModeName(d);const vs=[...vlanMembers(b,d)];
  const pf=ports(d).filter(p=>n.ifaces?.[p]?.portfast).length,bg=ports(d).filter(p=>n.ifaces?.[p]?.bpduguard).length;
@@ -359,5 +365,5 @@ export function transceiverTable(b:Board,d:Device):string|undefined{
 /** One spanning-tree instance the way single-instance switches report it (Junos RSTP, AOS-CX MSTP CIST): the engine's roles
     for the lowest VLAN this switch carries. Used by Junos `show spanning-tree bridge|interface` and AOS-CX `show spanning-tree`. */
 export function stpInstance(b:Board,d:Device,rt?:NetRuntime){const res=rt?.stp(b);const mine=new Set((res?.ports??[]).filter(r=>r.device===d.id).map(r=>r.vlan));const v=[...vlanMembers(b,d,rt).keys()].find(x=>mine.has(x))??[...mine].sort((x,y)=>x-y)[0]??1; /* the lowest VLAN the engine ran STP on for this switch */const prio=(x:Device)=>stpPriority(x,v,undefined,b).prio; /* per-VLAN (PVST) or MST priority, as the engine elects (checker F4) */
- const root=at(b,res?.rootBridge[v]??d.id)??d;const rows=(res?.ports??[]).filter(r=>r.device===d.id&&r.vlan===v).sort((x,y)=>ports(d).indexOf(x.port)-ports(d).indexOf(y.port));
- return {vlan:v,root,rootPrio:prio(root),myPrio:prio(d),rootPort:rows.find(r=>r.role==='root'),rows,mac:(x:Device)=>fmtMac(macFor(x.id,''))};}
+ const w=rootPath(b,d,v,rt),root=at(b,w?.root??res?.rootBridge[v]??d.id)??d;const rows=(res?.ports??[]).filter(r=>r.device===d.id&&r.vlan===v).sort((x,y)=>ports(d).indexOf(x.port)-ports(d).indexOf(y.port));
+ return {vlan:v,root,rootPrio:prio(root),myPrio:prio(d),rootPort:rows.find(r=>r.role==='root'),rootCost:w?.cost??rows.find(r=>r.role==='root')?.cost??0,msgAge:w?.age??(root.id===d.id?0:1),rows,mac:(x:Device)=>fmtMac(macFor(x.id,''))};}

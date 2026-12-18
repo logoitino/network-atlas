@@ -197,7 +197,7 @@ export type NetConfig={
  nat?:{loadBalancers?:LoadBalancer[];overload?:{acl:string;iface:string};static?:{inside:string;outside:string}[];/** per-protocol/port destination NAT (port forwarding) */forwards?:PortForward[];/** NAT loopback for inside hosts using the public address */hairpin?:boolean};
 };
 
-export type PduKind='ICMPv6'|'NDP'|'DHCPv6'|'RIP'|'EIGRP'|'OSPFv3'|'SMTP'|'POP3'|'RADIUS'|'TACACS'|'PPP'|'PPPoE'|'VTP'|'ARP'|'ICMP'|'DHCP'|'OSPF'|'BGP'|'STP'|'LLDP'|'DNS'|'TCP'|'UDP'|'HTTP'|'HTTPS'|'SSH'|'TELNET'|'NTP'|'SNMP'|'SYSLOG'|'TFTP'|'FTP'|'IKE'|'ESP'|'WireGuard'|'HSRP'|'VRRP'|'LACP'|'HA';
+export type PduKind='ICMPv6'|'NDP'|'DHCPv6'|'RIP'|'EIGRP'|'OSPFv3'|'SMTP'|'POP3'|'RADIUS'|'TACACS'|'PPP'|'PPPoE'|'VTP'|'ARP'|'ICMP'|'DHCP'|'OSPF'|'BGP'|'STP'|'LLDP'|'CDP'|'DNS'|'TCP'|'UDP'|'HTTP'|'HTTPS'|'SSH'|'TELNET'|'NTP'|'SNMP'|'SYSLOG'|'TFTP'|'FTP'|'IKE'|'ESP'|'WireGuard'|'HSRP'|'VRRP'|'LACP'|'HA';
 export type SimEvent={
  seq:number;time:number;                  // ms since start of the operation
  device:string;                           // where the event happens

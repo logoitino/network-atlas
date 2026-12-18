@@ -52,7 +52,7 @@ function routing(b:Board,runs:(dev:string)=>number=()=>0):ConvItem[]{const c=bui
    out.push({kind:'bgp',scope:`BGP ${d.name} ↔ ${peer.name}`,active:d.id,backup:peer.id,failoverMs:t.bfd?bfdMs(t.bfdTimers):hold*1000,detail:t.bfd?`BFD (${bfdTxt(t.bfdTimers)}) drops the session`:`hold time ${hold} s when the failure does not take the interface down (fast-external-fallover covers direct links)`});}}
  // RIP: no neighbour state — a silent failure is noticed only when updates stop: invalid (180 s) → hold-down (180 s) →
  // flush (240 s after the last update); a direct link-down removes the route at once and the alternative arrives with the
- // next periodic update (≤ 30 s, triggered updates help). EIGRP: hold time (15 s; 180 s on ≤ T1 serial links) for a silent
+ // next periodic update (≤ 30 s, triggered updates help). EIGRP: hold time (15 s on point-to-point links) for a silent
  // failure; with a feasible successor the switch-over is immediate, otherwise DUAL queries the neighbours (~1 s).
  if(c.rip)for(const [id,ns] of c.rip.neighbors){const d=b.devices.find(x=>x.id===id);if(!d)continue;const t=d.net?.rip?.timers??{update:30,invalid:180,holddown:180,flush:240};
   for(const n of ns){const peer=b.devices.find(x=>[...(c.ifs.get(x.id)??[])].some(i=>i.ip===n.addr));if(!peer||peer.id<d.id)continue;
