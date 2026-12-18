@@ -70,3 +70,23 @@ nav.workspaces .ws-util .ws-exam-pill{gap:3px}
 @media (prefers-reduced-motion:reduce){
  ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}
 }
+
+/* "You are here" over the workspace bar: a flexible slot between the workspace buttons and the utilities holds the free
+   width; Builder lays its trail over that box (left/width inline), so it shortens instead of overlapping a button */
+nav.workspaces .ws-context-slot{flex:1 1 0;min-width:0;align-self:stretch}
+nav.workspaces .ws-context-slot[hidden]{display:none}
+nav.workspaces:has(> .ws-context-slot:not([hidden])) .ws-util{margin-left:0}
+main.builder .hud-context.in-slot{display:flex!important;right:auto!important;max-width:none!important;justify-content:flex-end;padding:0 8px;box-sizing:border-box;container-type:inline-size}
+main.builder .hud-context.in-slot.is-cramped{display:none!important}
+main.builder .hud-context.in-slot .breadcrumb{min-width:0;overflow:hidden;flex:0 1 auto}
+/* when the trail is longer than the free width, the middle steps shorten with an ellipsis: the first step (the way back,
+   e.g. "World") and the current place always stay readable and clickable — nothing slides under the workspace buttons */
+main.builder .hud-context.in-slot .breadcrumb ol{flex-wrap:nowrap;white-space:nowrap;overflow:hidden;justify-content:flex-start;min-width:0}
+main.builder .hud-context.in-slot .breadcrumb li{display:flex;align-items:center;min-width:0;flex:0 1 auto;overflow:hidden}
+main.builder .hud-context.in-slot .breadcrumb li:first-child{flex-shrink:0}
+main.builder .hud-context.in-slot .breadcrumb li:last-child{flex-shrink:.25;min-width:4ch}
+main.builder .hud-context.in-slot .breadcrumb li>:is(button,span){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+main.builder .hud-context.in-slot .breadcrumb li+li::before{flex:none}
+main.builder .hud-context.in-slot .sel-chip{display:none!important}
+@container (min-width:460px){main.builder .hud-context.in-slot .sel-chip{display:inline!important}}
+@media (max-width:860px){nav.workspaces .ws-context-slot{display:none}nav.workspaces:has(> .ws-context-slot) .ws-util{margin-left:auto}main.builder .hud-context.in-slot{display:none!important}}

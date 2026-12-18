@@ -12,7 +12,9 @@ export function Tour({onClose}:{onClose:()=>void}){
  if(!step||!rect)return null;
  const pad=6,W=320,vw=window.innerWidth,vh=window.innerHeight;
  let x=rect.left+rect.width/2-W/2,y=rect.bottom+12;
- if(step.placement==='top')y=rect.top-12-150;if(step.placement==='left'){x=rect.left-W-14;y=rect.top;}if(step.placement==='right'){x=rect.right+14;y=rect.top;}
+ /* auto: the side with the most room, so a library docked on the left or a panel on the right never hides its own card */
+ const place=step.placement!=='auto'?step.placement:rect.left>vw*.55?'left':rect.right<vw*.4?'right':rect.top>vh*.55?'top':'bottom';
+ if(place==='top')y=rect.top-12-150;if(place==='left'){x=rect.left-W-14;y=rect.top;}if(place==='right'){x=rect.right+14;y=rect.top;}
  x=Math.max(10,Math.min(vw-W-10,x));y=Math.max(10,Math.min(vh-190,y));
  return <div className="tour" role="dialog" aria-label="Guided tour">
   <div className="tour-spot" style={{left:rect.left-pad,top:rect.top-pad,width:rect.width+pad*2,height:rect.height+pad*2}}/>

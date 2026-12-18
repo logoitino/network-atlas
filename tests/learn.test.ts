@@ -97,8 +97,8 @@ test('levels: beginner shows the most help, expert the least',()=>{
 
 test('tour: covers the required areas with unique ids and valid placements',()=>{
  const ids=TOUR_STEPS.map(s=>s.id);assert.equal(new Set(ids).size,ids.length);
- for(const need of ['menu','tray','add-device','connections','auto-cable','select','inspector','assistant','health','exercises','undo','osi','export'])assert.ok(ids.includes(need),need);
- for(const s of TOUR_STEPS){assert.ok(s.target&&s.title&&s.body.length>20,s.id);assert.ok(['top','bottom','left','right'].includes(s.placement));if(s.requires)assert.ok(ids.indexOf(s.requires)>=0&&ids.indexOf(s.requires)<ids.indexOf(s.id),`${s.id} requires an earlier step`);}
+ for(const need of ['menu','tray','add-device','connections','auto-cable','select','inspector','work-link','link-chip','assistant','health','exercises','undo','osi','export'])assert.ok(ids.includes(need),need);
+ for(const s of TOUR_STEPS){assert.ok(s.target&&s.title&&s.body.length>20,s.id);assert.ok(['top','bottom','left','right','auto'].includes(s.placement));if(s.requires)assert.ok(ids.indexOf(s.requires)>=0&&ids.indexOf(s.requires)<ids.indexOf(s.id),`${s.id} requires an earlier step`);}
  assert.match(TOUR_STEPS.find(s=>s.id==='assistant')!.title,/\(L\)/);assert.match(TOUR_STEPS.find(s=>s.id==='health')!.title,/\(K\)/);assert.match(TOUR_STEPS.find(s=>s.id==='osi')!.title,/\(O\)/);assert.match(TOUR_STEPS.find(s=>s.id==='export')!.title,/Ctrl\+E/);
 });
 

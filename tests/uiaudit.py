@@ -59,8 +59,9 @@ def main():
         assert len(sizes) <= 6 and set(sizes) <= {'11px', '12px', '13px', '15px', '18px', '22px'}, sizes
         # career panel stops above the bottom-docked tray
         pg.goto(pg.url.split('#')[0] + '#career'); pg.wait_for_timeout(1200)
-        ch, tr = pg.evaluate("[document.querySelector('.career-host').getBoundingClientRect().bottom,document.querySelector('.device-tray').getBoundingClientRect().top]")
-        assert ch <= tr + 1, (ch, tr)
+        # v56: on a wide desktop the tray docks left, so the career panel must simply never cover it (bottom tray: stop above it)
+        c, t = pg.evaluate("['.career-host','.device-tray'].map(s=>{const r=document.querySelector(s).getBoundingClientRect();return {l:r.left,r:r.right,t:r.top,b:r.bottom}})")
+        assert c['r'] <= t['l'] + 1 or c['l'] >= t['r'] - 1 or c['b'] <= t['t'] + 1 or c['t'] >= t['b'] - 1, (c, t)
         # 390 px: the tray search sits below the category chips
         p2 = b.new_page(viewport={'width': 390, 'height': 844}); L2 = Lab(p2); p2.wait_for_timeout(600)
         hits = p2.evaluate("""(()=>{const s=document.querySelector('.tray-search')?.getBoundingClientRect();return [...document.querySelectorAll('.tray-cats button')].map(b=>b.getBoundingClientRect()).filter(c=>s&&c.left<s.right&&s.left<c.right&&c.top<s.bottom&&s.top<c.bottom).length})()""")

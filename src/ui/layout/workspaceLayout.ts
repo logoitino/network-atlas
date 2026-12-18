@@ -13,7 +13,8 @@ export type PanelState={
  collapsed:boolean;
  /** inspector only: fills the workspace */maximized?:boolean;
 };
-export type WorkspaceLayout={v:1;tray:PanelState;rail:PanelState;inspector:PanelState;
+export type WorkspaceLayout={v:1|2;
+ /** the learner moved, floated or resized the tray; until then its place follows the window width */trayPlaced?:boolean;tray:PanelState;rail:PanelState;inspector:PanelState;
  /** inspector floating rect remembered per workspace view (network map vs data center) */inspectorFloat?:Partial<Record<'network'|'dc',Rect>>};
 
 export const LAYOUT_KEY='atlas.layout.v1';
@@ -35,9 +36,18 @@ export function floatLimits(id:PanelId):[number,number,number,number]{
  return [44,44,600,600];
 }
 
-export function defaultLayout():WorkspaceLayout{
- return {v:1,
-  tray:{mode:'dock',edge:'bottom',size:78,float:{x:80,y:120,w:560,h:300},collapsed:false},
+/** Wide desktops keep the device library docked on the left (Ian, 2026-12-17): the gear you add sits beside the map,
+    Configure on the right, the dock below — the map stays in the middle. Narrower windows keep the bottom strip so the map
+    keeps its width. */
+export const LEFT_TRAY_MIN_W=1180,LEFT_TRAY_SIZE=284;
+/** Two tile columns at 1360 px and wider; one slimmer column below so the map keeps its room. */
+export const leftTraySize=(w:number)=>w>=1360?LEFT_TRAY_SIZE:220;
+const viewportW=()=>typeof window!=='undefined'&&window.innerWidth>0?window.innerWidth:1440;
+export const trayHome=(w=viewportW()):Edge=>w>=LEFT_TRAY_MIN_W?'left':'bottom';
+export function defaultLayout(w=viewportW()):WorkspaceLayout{
+ const edge=trayHome(w);
+ return {v:2,
+  tray:{mode:'dock',edge,size:edge==='left'?leftTraySize(w):78,float:{x:80,y:120,w:560,h:300},collapsed:false},
   rail:{mode:'dock',edge:'left',size:44,float:{x:24,y:80,w:44,h:260},collapsed:false},
   inspector:{mode:'dock',edge:'right',size:360,float:{x:640,y:60,w:420,h:560},collapsed:false,maximized:false}};
 }
@@ -53,10 +63,14 @@ function sanePanel(id:PanelId,raw:unknown,d:PanelState):PanelState{
   collapsed:Boolean(r.collapsed),...(id==='inspector'?{maximized:Boolean(r.maximized)}:{})};
 }
 /** Parse a stored layout; anything malformed falls back to the default for that panel. */
-export function parseLayout(raw:string|null|undefined):WorkspaceLayout{
- const d=defaultLayout();if(!raw)return d;
- try{const j=JSON.parse(raw) as Partial<WorkspaceLayout>;if(!j||j.v!==1)return d;
-  return {v:1,tray:sanePanel('tray',j.tray,d.tray),rail:sanePanel('rail',j.rail,d.rail),inspector:sanePanel('inspector',j.inspector,d.inspector),
+export function parseLayout(raw:string|null|undefined,w=viewportW()):WorkspaceLayout{
+ const d=defaultLayout(w);if(!raw)return d;
+ try{const j=JSON.parse(raw) as Partial<WorkspaceLayout>;if(!j||(j.v!==1&&j.v!==2))return d;
+  /* A v1 save happened after any layout change (another panel included), so a tray still at the old default (docked
+     bottom, 78 px) was never placed by the learner: it follows the new default. A tray placed elsewhere (another edge, size
+     or floating) is kept. A v2 save keeps the tray only once the learner placed it. */
+  const t=j.tray as Partial<PanelState>|undefined,placed=j.v===1?Boolean(t&&!(t.mode!=='float'&&t.edge==='bottom'&&t.size===78)):j.trayPlaced===true;
+  return {v:2,...(placed?{trayPlaced:true}:{}),tray:placed?sanePanel('tray',j.tray,d.tray):d.tray,rail:sanePanel('rail',j.rail,d.rail),inspector:sanePanel('inspector',j.inspector,d.inspector),
    inspectorFloat:j.inspectorFloat&&typeof j.inspectorFloat==='object'?j.inspectorFloat:undefined};}catch{return d;}
 }
 export function loadLayout():WorkspaceLayout{try{return parseLayout(localStorage.getItem(LAYOUT_KEY));}catch{return defaultLayout();}}
@@ -80,15 +94,17 @@ export function sizeForEdge(id:PanelId,p:PanelState,edge:Edge):number{
  if(sameAxis)return clamp(p.size,lo,hi);
  return id==='tray'?(edge==='left'||edge==='right'?300:78):clamp(p.size,lo,hi);
 }
+/** Moving or resizing the tray is the learner placing it: from then on it stays where they put it. */
+const placedIf=(id:PanelId)=>id==='tray'?{trayPlaced:true}:{};
 export function dockPanel(l:WorkspaceLayout,id:PanelId,edge:Edge):WorkspaceLayout{
  const p=l[id];if(!PANEL_EDGES[id].includes(edge))return l;
- return {...l,[id]:{...p,mode:'dock',edge,size:sizeForEdge(id,p,edge),maximized:false}};
+ return {...l,...placedIf(id),[id]:{...p,mode:'dock',edge,size:sizeForEdge(id,p,edge),maximized:false}};
 }
 export function floatPanel(l:WorkspaceLayout,id:PanelId,rect?:Rect):WorkspaceLayout{
- const p=l[id];return {...l,[id]:{...p,mode:'float',float:rect??p.float,maximized:false}};
+ const p=l[id];return {...l,...placedIf(id),[id]:{...p,mode:'float',float:rect??p.float,maximized:false}};
 }
 export function resizeDocked(l:WorkspaceLayout,id:PanelId,size:number):WorkspaceLayout{
- const p=l[id],[lo,hi]=sizeLimits(id,p.edge);return {...l,[id]:{...p,size:Math.round(clamp(size,lo,hi))}};
+ const p=l[id],[lo,hi]=sizeLimits(id,p.edge);return {...l,...placedIf(id),[id]:{...p,size:Math.round(clamp(size,lo,hi))}};
 }
 /** Short signature of everything that changes the map's box (drives refit). */
 export function layoutSig(l:WorkspaceLayout):string{

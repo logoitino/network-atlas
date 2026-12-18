@@ -216,6 +216,8 @@ function Workspace(){
    {LABS.some(([id])=>id!=='career'&&id!=='exercises'&&id!=='guided'&&!workspaceShown(ob.tier,id))&&<button type="button" className="ws-more" title="Some workspaces are tucked away while you learn — show them all" onClick={()=>setTier('all')}>Show everything</button>}
    {/* v33 (B14): on phones the workspace tabs become one select (placed before .ws-util so compact phones never overflow) */}
    <select className="workspace-select" aria-label="Workspace" value={page} onChange={e=>{if(e.target.value==='__start'){openStart();return;}go(e.target.value as LabPage);}}>{LABS.map(([id,name])=><option key={id} value={id}>{name}</option>)}<option value="__start">Choose level / Start screen…</option></select>
+   {/* the free width of the bar: Builder measures this slot and lays its "You are here" trail over it, so the trail shortens (or hides) instead of overlapping a button */}
+   <span className="ws-context-slot" hidden={!onBuilder||start}/>
    <span className="ws-util">
     {activeExam&&page!=='exams'&&<button type="button" className="ws-exam-pill" aria-label="Resume Exam" title="Return to your paused exam" onClick={resumeExam}><span>Resume </span>Exam</button>}
     <button type="button" className="ws-proj-btn" aria-label={activeProj.id?`Projects: ${activeProj.name}`:'Projects'} title={`Project: ${activeProj.name}${activeProj.dirty?' (unsaved changes)':''} — click to save, export .atlas.json, or open Recent Projects`} onClick={openProjects}>

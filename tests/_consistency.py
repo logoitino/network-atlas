@@ -71,7 +71,8 @@ def run(b, Lab, ART):
     ring = pg.evaluate("(()=>{const c=getComputedStyle(document.activeElement);return [c.outlineStyle,c.outlineWidth,c.outlineColor]})()")
     assert ring == ['solid', '2px', 'rgb(37, 99, 235)'], ring
     # inspector + a destructive config edit → the shared Undo button
-    dv = L.dev('access-1'); pg.locator(f'[data-device="{dv["id"]}"]').first.click(button='right'); pg.wait_for_timeout(300)
+    # right-click the chassis edge, not its centre: with the device library docked left the map zooms so the centre can land on a port (port menu)
+    dv = L.dev('access-1'); pg.locator(f'[data-device="{dv["id"]}"] > [role=button]').first.click(button='right', position={'x': 12, 'y': 6}); pg.wait_for_timeout(300)
     pg.locator('.context-menu').get_by_role('menuitem', name='Configure…').click(); pg.wait_for_timeout(700); buttons_ok(pg, 'Configure')
     pg.locator('.cfg-nav button', has_text='VLAN database').first.click(); pg.wait_for_timeout(300)
     rm = pg.locator('.cfg-pane button', has_text=re.compile('^Remove$'))

@@ -28,7 +28,7 @@ function loadWin():DockWin{const d:DockWin={mode:'docked',x:Math.round(window.in
 /** docked height cap: the map keeps at least half of the column */
 export const dockCap=()=>Math.max(120,Math.round(Math.min(window.innerHeight*.5,window.innerHeight-360)));
 
-export function BottomDock({tab,setTab,onClose,height,setHeight,badges,children,restore,minimize,escIdle}:{/** v51: true when Esc on the map has nothing else to do (no menu, dialog or selection pending) */escIdle?:()=>boolean;tab:DockTab;setTab:(t:DockTab)=>void;onClose:()=>void;height:number;setHeight:(h:number)=>void;badges?:Partial<Record<DockTab,string|number>>;children:Partial<Record<DockTab,ReactNode>>;/** bump to un-minimize (e.g. Simulation opened) */restore?:number;/** bump to minimize a floating dock (a panel opened in front of it, task 0 follow-up) */minimize?:number}){
+export function BottomDock({tab,setTab,onClose,height,setHeight,badges,children,restore,minimize,escIdle,linked}:{/** the "working on" chip for the device the console acts on */linked?:ReactNode;/** v51: true when Esc on the map has nothing else to do (no menu, dialog or selection pending) */escIdle?:()=>boolean;tab:DockTab;setTab:(t:DockTab)=>void;onClose:()=>void;height:number;setHeight:(h:number)=>void;badges?:Partial<Record<DockTab,string|number>>;children:Partial<Record<DockTab,ReactNode>>;/** bump to un-minimize (e.g. Simulation opened) */restore?:number;/** bump to minimize a floating dock (a panel opened in front of it, task 0 follow-up) */minimize?:number}){
  const drag=useRef<{y:number;h:number}|null>(null);
  const [win,setWinRaw]=useState<DockWin>(loadWin);
  const setWin=(f:(w:DockWin)=>DockWin)=>setWinRaw(w=>{const n=clampWin(f(w));try{localStorage.setItem(winKey(),JSON.stringify(n));}catch{/* private mode */}return n;});
@@ -61,12 +61,13 @@ export function BottomDock({tab,setTab,onClose,height,setHeight,badges,children,
    if(el&&(el as HTMLElement).closest?.('input,textarea,select')&&(el as HTMLInputElement).value)return;if(document.querySelector('[role=dialog][aria-modal=true]'))return;
    e.stopPropagation();lastIn.current=false;setWin(minimizeWin);};
   window.addEventListener('pointerdown',down,true);window.addEventListener('keydown',key,true);return ()=>{window.removeEventListener('pointerdown',down,true);window.removeEventListener('keydown',key,true);};},[]);// eslint-disable-line react-hooks/exhaustive-deps
- return <section ref={ref} className={`bottom-dock dock-${mode}`} style={style} aria-label="Bottom dock" data-dock-mode={mode}>
+ return <section ref={ref} className={`bottom-dock dock-${mode}${linked&&tab==='console'?' is-linked':''}`} style={style} aria-label="Bottom dock" data-dock-mode={mode}>
   {!floating&&!minimized&&<div className="bd-resize" role="separator" aria-orientation="horizontal" aria-label="Resize the bottom dock" title="Drag to resize · double-click to reset" tabIndex={0} onDoubleClick={()=>setHeight(300)} onPointerDown={e=>{drag.current={y:e.clientY,h:Math.min(height,dockCap())};e.preventDefault();}}
    onKeyDown={e=>{if(e.key==='ArrowUp'){setHeight(Math.min(dockCap(),height+24));e.preventDefault();}if(e.key==='ArrowDown'){setHeight(Math.max(120,height-24));e.preventDefault();}}}/>}
   <header className="bd-tabs" role="tablist" aria-label="Bottom dock tabs" onPointerDown={e=>{if(!floating||(e.target as HTMLElement).closest('button'))return;move.current={kind:'move',px:e.clientX,py:e.clientY,w:win};e.preventDefault();}} onDoubleClick={e=>{if((e.target as HTMLElement).closest('button'))return;setWin(w=>w.mode==='minimized'?restoreWin(w):minimizeWin(w));}}>
    {floating&&<span className="bd-grip" aria-hidden="true" title="Drag to move · drag to the bottom edge to dock">⠿</span>}
    {TABS.map(([k,l])=><button key={k} type="button" role="tab" aria-selected={tab===k} onClick={()=>{setTab(k);if(minimized)setWin(restoreWin);}}>{l}{badges?.[k]!==undefined&&badges[k]!==0&&badges[k]!==''?<span className="bd-badge">{badges[k]}</span>:null}</button>)}
+   {tab==='console'&&linked}
    <span className="lg-spacer"/>
    <span className="bd-win" role="group" aria-label="Dock window">
     <button type="button" className="bd-btn" aria-label={minimized?'Restore the bottom dock':'Minimize the bottom dock'} title={minimized?'Restore':'Minimize (Esc)'} onClick={()=>setWin(minimized?restoreWin:minimizeWin)}>{minimized?'▴':'▾'}</button>

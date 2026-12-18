@@ -8,6 +8,9 @@ Offline TypeScript / React / Three.js networking practice. The Network Builder a
 - Drop equipment directly onto the Diagram, drag one device or a selection, or use Hand/Space to pan and touch to pinch-zoom. Tidy and manual placement affect the logical layout only, leaving the 2D map intact.
 - Select a cable to highlight it, or choose actual compatible ports to connect equipment. Patch segments and service cords are selectable without treating them as routed network hops.
 
+## v56 — the device library on the left, and every panel says what it is working on
+On a wide desktop the device library docks on the left, beside the map, with Configure on the right and the dock below. Each open panel names its device in its header, and the device on the map wears the same colour with a tag (Configure, CLI, Desktop, Console). Point at either side to light up the other. Learn ▸ Take the guided tour walks through it.
+
 ## v55 — Plans: construction drawings for the network build
 Upload a floor plan (PDF or image), calibrate it, trace rooms and walls, stamp outlets, APs, cameras and telecom rooms, draw trays, conduit and cable runs, review markups, read the takeoff and the TIA checks, then Build in World to get the building, rooms, switches and labelled cables with real lengths.
 

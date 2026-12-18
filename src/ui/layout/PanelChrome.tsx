@@ -98,6 +98,7 @@ export function PanelGrip({api,id,panel,title,children,compact,collapse}:{api:La
  const drag=useGripDrag(api,id,panel),p=api.layout[id];
  useEffect(()=>{if(keyMode)grip.current?.focus();},[keyMode]);
  const onKey=(e:RKeyboardEvent<HTMLDivElement>)=>{
+  if(e.target!==e.currentTarget&&(e.target as HTMLElement).closest('button'))return; /* a chip or button in the grip keeps Enter / Space */
   if(!keyMode){if(e.key==='Enter'||e.key===' '||(e.key==='F10'&&e.shiftKey)||e.key==='ContextMenu'){e.preventDefault();setMenu(true);}return;}
   const step=e.shiftKey?40:10,ax:Record<string,[number,number]>={ArrowLeft:[-step,0],ArrowRight:[step,0],ArrowUp:[0,-step],ArrowDown:[0,step]};
   if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();setKeyMode(null);return;}

@@ -18,7 +18,7 @@ import {ChassisViewer} from './ChassisViewer';
 import {isReference,references,deviceModelLabel,realPortName,applianceModels,isApplianceModel,type Reference} from './references';
 import {Fragment,cloneElement,memo,useCallback,useEffect,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointerEvent,type ReactElement,useMemo,useSyncExternalStore,startTransition} from 'react';
 import {createPortal} from 'react-dom';
-import {defaultLayout,dockPanel,floatPanel,layoutSig,loadLayout,saveLayout,type PanelId,type WorkspaceLayout} from './ui/layout/workspaceLayout';
+import {defaultLayout,dockPanel,floatPanel,layoutSig,loadLayout,saveLayout,trayHome,type PanelId,type WorkspaceLayout} from './ui/layout/workspaceLayout';
 import {PanelGrip,ResizeHandles,SnapOverlay,type LayoutApi} from './ui/layout/PanelChrome';
 import './ui/layout/workspace.css';
 import {letterbox,liveTransform,panBy,sameCam,wheelIntent,zoomAt,tierOf as zoomTier,scaleBucket,setGestureActive,gestureActive,type Cam,type Box} from './motion/mapCamera';
@@ -194,6 +194,8 @@ import {specFor} from './specs/index';
 import {TEAM_LIFT_KG} from './specs/physical';
 import {CoachMark,COACH_TEXT,coachSeen,markCoach,type CoachKind} from './ui/dnd/CoachMark';
 import {TeachingToast} from './ui/TeachingToast';
+import {WorkLinksOverlay,LinkChip,setHotLink} from './ui/WorkLinks.tsx';
+import {workLinks} from './ui/workLinks.ts';
 import {Tour} from './ui/Tour';
 import {explainChange,type TeachingCard} from './learn/moments';
 import {levelPolicy,shouldQuiz} from './learn/levels';
@@ -598,6 +600,13 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
  const mainRef=useRef<HTMLElement|null>(null);
  useEffect(()=>{const m=mainRef.current;return m?watchStageFlags(m):undefined;},[]);
  const [paletteQuery,setPaletteQuery]=useState('');
+ /* the "You are here" trail sits over the workspace bar's own flexible slot (main.tsx): it takes the bar's free width and
+    shortens, instead of sliding under the workspace buttons. It stays in the Builder's DOM; only its box follows the slot. */
+ const [ctxBox,setCtxBox]=useState<{l:number;w:number}|null>(null);
+ useLayoutEffect(()=>{const el=document.querySelector<HTMLElement>('nav.workspaces .ws-context-slot');if(!el)return;
+  /* under 150 px of free width the trail hides (w 0) rather than fall back to a fixed spot that could sit under a button */
+  const f=()=>{const r=el.getBoundingClientRect();setCtxBox(b=>{const n=r.width>=150?{l:Math.round(r.left),w:Math.round(r.width)}:{l:Math.round(r.left),w:0};return b?.l===n.l&&b?.w===n.w?b:n;});};
+  f();const ro=typeof ResizeObserver!=='undefined'?new ResizeObserver(f):null;ro?.observe(el);ro?.observe(el.parentElement!);window.addEventListener('resize',f);return()=>{ro?.disconnect();window.removeEventListener('resize',f);};},[]);
  const worldModeRef=useRef(false);worldModeRef.current=viewProp==='world';
  /* Plans owns its own keys: the map shortcuts (Alt+letters, ?, Delete, Esc, Ctrl+A/C/V) stay out; File, Undo/Redo and the ⌘K palette still work */
  const plansRef=useRef(false);plansRef.current=viewProp==='plans';
@@ -832,7 +841,11 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
  useEffect(()=>{if(ws.inspector.mode!=='float')return;const cur=ws.inspectorFloat?.[wsView];const f=ws.inspector.float;if(cur&&cur.x===f.x&&cur.y===f.y&&cur.w===f.w&&cur.h===f.h)return;setWs(l=>({...l,inspectorFloat:{...l.inspectorFloat,[wsView]:l.inspector.float}}));},[ws.inspector.float,ws.inspector.mode]); // eslint-disable-line react-hooks/exhaustive-deps
  const setWs=useCallback((f:(l:WorkspaceLayout)=>WorkspaceLayout)=>setWsRaw(l=>{const n=f(l);if(n===l)return l;saveLayout(n);return n;}),[]);
  const panelEls=useRef<Record<PanelId,HTMLElement|null>>({tray:null,rail:null,inspector:null});
- const wsApi:LayoutApi=useMemo(()=>({layout:ws,set:setWs,reset:()=>setWs(()=>defaultLayout()),layer:()=>wsLayer.current,home:{tray:'bottom',rail:'left',inspector:'right'}}),[ws,setWs]);
+ /* the panel chrome's own moves and resizes of the tray count as the learner placing it; Pin / double-click docks it at the
+    home for the window's current width */
+ const wsApi:LayoutApi=useMemo(()=>({layout:ws,set:f=>setWs(l=>{const n=f(l);return n!==l&&n.tray!==l.tray&&!n.trayPlaced?{...n,trayPlaced:true}:n;}),reset:()=>setWs(()=>defaultLayout()),layer:()=>wsLayer.current,home:{get tray(){return trayHome();},rail:'left',inspector:'right'}}),[ws,setWs]);
+ // until the learner places the tray, it follows the window: left on a wide desktop, along the bottom on a narrower one
+ useEffect(()=>{if(ws.trayPlaced)return;const f=()=>{const d=defaultLayout().tray;setWsRaw(l=>l.trayPlaced||(l.tray.edge===d.edge&&l.tray.size===d.size&&l.tray.mode===d.mode)?l:{...l,tray:{...d,collapsed:l.tray.collapsed}});};f();window.addEventListener('resize',f);return()=>window.removeEventListener('resize',f);},[ws.trayPlaced]);
  type Ctx={x:number;y:number;kind:'device'|'port'|'cable'|'canvas';id?:string;port?:string;pt?:{x:number;y:number}};
  const [cableMode,setCableMode]=useState<CableColorMode>(()=>{try{const v=localStorage.getItem('network-atlas-cable-mode');return v==='vlan'||v==='subnet'||v==='vrf'||v==='speed'||v==='status'?v:'type';}catch{return 'type';}}),[showLegend,setShowLegend]=useState(true),[roleTint,setRoleTint]=useState(true);
  useEffect(()=>{try{localStorage.setItem('network-atlas-cable-mode',cableMode);}catch{/* */}},[cableMode]);
@@ -2120,6 +2133,12 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
  const practiceNext=nextPracticeLink(board);
  const toScreen=(sx:number,sy:number):[number,number]=>{const k=Math.min(mapSize.w/vw,mapSize.h/vh),ox=(mapSize.w-vw*k)/2,oy=(mapSize.h-vh*k)/2;return [ox+(sx-cam2d.x)*k,oy+(sy-cam2d.y)*k];};
  const focusDevice=focus?at(board,focus.kind==='device'?focus.id:focus.device):undefined;
+ /* "Working on" links: which open panel acts on which device (one accent per panel kind, shown on the map and in the panel) */
+ const consoleDev=(()=>{if(!dockOpen||dockTab!=='console')return undefined;const id=focus?('id' in focus?focus.id:focus.device):pick;const d=id?at(board,id):undefined;return d&&!isHost(d)&&d.kind!=='patch'?d.id:undefined;})();
+ const links=worldMode||chassisOpen?[]:workLinks({...(focusDevice?{focus:{device:focusDevice.id,...(focus?.kind==='port'?{port:focus.port}:{})}}:{}),cli:liveOpen,tab:inspTab,...(consoleDev?{console:consoleDev}:{})});
+ const linkFor=(panel:'inspector'|'console')=>links.find(l=>panel==='console'?l.panel==='console':l.panel!=='console');
+ const linkKey=links.map(l=>l.device).join('|');
+ useEffect(()=>{setHotLink(hoverDev&&linkKey.split('|').includes(hoverDev)?hoverDev:null);},[hoverDev,linkKey]);
  let focusCard:ReactNode=null;
  const show2D=view==='network'?!net3d:!three;
  tour2d.current={show2D,view,board};
@@ -2444,7 +2463,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
  openReqRef.current=(req:OpenProjectRequest)=>{
   if(req.kind==='dialog'){setProjectsOpen(true);return;}
   if(req.kind==='lab'){setProjectId(undefined);setProjectName(req.name);setProjectNotes('');loadLab(req.labId);return;}
-  if(req.kind==='blank'){setProjectId(undefined);setProjectName(req.name);setProjectNotes('');replace(blank(),'Started a blank canvas. Add devices from the tray below.','new');return;}
+  if(req.kind==='blank'){setProjectId(undefined);setProjectName(req.name);setProjectNotes('');replace(blank(),'Started a blank canvas. Add devices from the device library.','new');return;}
   if(req.kind==='recent'){const p=getRecentProject(req.id);if(!p)return;try{const nb=loadProjectBoard(p);setProjectId(p.id);setProjectName(p.name);setProjectNotes(p.notes??'');exportedBoard.current=nb;replace(nb,`Opened “${p.name}” (${nb.devices.length} devices, ${nb.cables.length} links).`,'open');}catch{/* */}return;}
   setProjectId(req.id);setProjectName(req.name);setProjectNotes(req.notes??'');exportedBoard.current=req.board;replace(req.board,`Opened “${req.name}” (${req.board.devices.length} devices, ${req.board.cables.length} links).`,'open');
  };
@@ -2714,7 +2733,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
     {label:'Dock configure left',checked:ws.inspector.mode==='dock'&&ws.inspector.edge==='left'&&!ws.inspector.maximized,run:()=>setWs(l=>dockPanel(l,'inspector','left'))},
     {label:'Float configure',checked:ws.inspector.mode==='float'&&!ws.inspector.maximized,run:()=>{setWs(l=>floatPanel(l,'inspector'));if(!mountTools)setTools(true);}},
     {label:ws.inspector.maximized?'Restore configure':'Maximize configure',checked:Boolean(ws.inspector.maximized),run:()=>{setWs(l=>({...l,inspector:{...l.inspector,maximized:!l.inspector.maximized,collapsed:false}}));if(!mountTools)setTools(true);}},'-',
-    {label:'Reset layout',run:()=>{setWs(()=>defaultLayout());note('Workspace layout reset: tray at the bottom, tools on the left, configure on the right.');}},
+    {label:'Reset layout',run:()=>{const l=defaultLayout();setWs(()=>l);note(`Workspace layout reset: devices ${l.tray.edge==='left'?'on the left':'along the bottom'}, tools beside the map, Configure on the right.`);}},
    ]} as MenuItem]:[]),
    {label:'Workflow',children:[{label:'Workflow dock',checked:mountTools,run:()=>{setTools(!tools);dismissHoverNow();}},'-',...workflow.map(([k,l])=>({label:l,checked:mountTools&&tool===k,run:()=>setStep(k as Step)}) as MenuItem)]},{label:'Bottom dock',checked:dockOpen,run:()=>setDockOpen(o=>!o)},{label:'Device tray',checked:trayOpen,run:()=>setTrayOpen(o=>!o)},{label:'Wide inspector',checked:wideDock,run:()=>setWideDock(w=>!w)},{label:'Live guide card',checked:!guideHidden,run:()=>setGuideHidden(h=>!h)},'-',{label:'Legend',checked:showLegend,run:()=>setShowLegend(s=>!s)},{label:'Device role colors',checked:roleTint,run:()=>setRoleTint(r=>!r)},{label:'3D labels',checked:labels3d,run:()=>setLabels3d(l=>!l)},{label:'3D X-ray (see optics inside)',checked:xray,run:()=>setXray(x=>!x)}]},
   {label:'Insert',items:[{label:'Device',children:addItems},{label:'Cable',children:cableItems},{label:'Automatic cable',checked:autoCable!==undefined,run:()=>{setPendingCable(null);setAutoCable(autoCable===undefined?null:undefined);}},{label:'Optics tray (drag an optic into a cage)',checked:opticsTray,run:()=>setOpticsTray(o=>!o)},'-',{label:'19-inch rack (42U)',run:()=>quickRack()},{label:'19-inch rack (48U)',run:()=>quickRack('eia19',48)},{label:'Open Rack V3',run:()=>quickRack('orv3')},{label:'1U vented rack shelf',run:()=>addDevice('patch',undefined,'shelf-1u-cantilever')},{label:'Auto-rack staged gear',disabled:!board.racks.length,run:autoRack},'-',{label:'Place note',shortcut:altKey('N'),checked:toolMode==='note',run:()=>chooseTool('note')}]},
@@ -2840,12 +2859,13 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
   const p=ws[id],floating=p.mode==='float'||Boolean(id==='inspector'&&p.maximized),ref=(n:HTMLDivElement|null)=>{panelEls.current[id]=n;},get=()=>panelEls.current[id];
   const vertical=floating||p.edge==='left'||p.edge==='right';
   const inner=id==='tray'?cloneElement(el as ReactElement<{layout?:string}>,{layout:vertical||p.size>140?'grid':'strip'}):el;
-  const title=id==='tray'?'Device tray':id==='inspector'?(focusCard?(focusDevice?`Configure · ${focusDevice.name}`:'Configure'):'Build workflow'):'Tools';
+  const il=id==='inspector'&&focusCard?linkFor('inspector'):undefined;
+  const title=id==='tray'?'Device tray':id==='inspector'?(focusCard?(focusDevice?<>{il?.label==='CLI'?'CLI':il?.label==='Desktop'?'Desktop':'Configure'}{il?<LinkChip link={il} name={focusDevice.name} onShow={zoomToDevice}/>:` · ${focusDevice.name}`}</>:'Configure'):'Build workflow'):'Tools';
   const collapse=id==='tray'?{collapsed:!trayOpen,toggle:()=>setTrayOpen(o=>!o)}:id==='inspector'?{collapsed:p.collapsed,toggle:()=>setWs(l=>({...l,inspector:{...l.inspector,collapsed:!l.inspector.collapsed}}))}:undefined;
   const grip=<PanelGrip api={wsApi} id={id} panel={get} title={title} compact={id==='rail'} collapse={collapse}>
    {id==='inspector'&&<button type="button" className="ws-btn" aria-pressed={Boolean(p.maximized)} aria-label={p.maximized?'Restore configure window':'Maximize configure window'} title={p.maximized?'Restore':'Maximize (fill the workspace)'} onClick={()=>setWs(l=>({...l,inspector:{...l.inspector,maximized:!l.inspector.maximized,collapsed:false}}))}>{p.maximized?'❐':'⤢'}</button>}
   </PanelGrip>;
-  const cls=`ws-panel ws-${id}${floating?' ws-float':' ws-dock edge-'+p.edge}${p.maximized?' ws-max':''}${(id==='inspector'&&p.collapsed)||(id==='tray'&&!trayOpen)?' ws-collapsed':''}${id==='tray'&&vertical?' ws-vertical':''}`;
+  const cls=`ws-panel ws-${id}${il?' is-linked':''}${floating?' ws-float':' ws-dock edge-'+p.edge}${p.maximized?' ws-max':''}${(id==='inspector'&&p.collapsed)||(id==='tray'&&!trayOpen)?' ws-collapsed':''}${id==='tray'&&vertical?' ws-vertical':''}`;
   const body=<div className={cls} ref={ref} data-panel={id} style={floating&&!p.maximized?{left:p.float.x,top:p.float.y,width:p.float.w,height:id==='rail'?undefined:p.float.h}:undefined}>{grip}<div className="ws-body">{inner}</div><ResizeHandles api={wsApi} id={id} panel={get}/></div>;
   if(floating){const layer=wsLayer.current;return layer&&wsLayerOn?createPortal(body,layer):<></>;}
   return body;};
@@ -3206,7 +3226,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
  });
  return <main ref={mainRef} className={`builder full-lab${calm?' calm':''}${board.devices.length?'':' board-empty'}${typedHow||buildHow||buildGuide||missionRef?' in-guide':''}`} data-tool={spacePan?'pan':toolMode} data-tier={ob.tier} data-first-run={ob.firstRun&&!ob.firstRun.done?'on':undefined}>
   {!worldMode&&<WorldCrumb fadeOnly onBack={()=>onNavigate?.('world')}/>} {/* v44: the builder breadcrumb carries World › site; WorldCrumb keeps only its cross-fade */}
-  <div className={`lab-stage workflow-stage${wideDock?' wide-dock':''}${mountTools?'':' tools-closed'}${chassisOpen?' is-chassis':''}${desk&&!chassisOpen?` ws-on ws-tray-${ws.tray.mode==='float'?'float':ws.tray.edge} ws-rail-${ws.rail.mode==='float'?'float':ws.rail.edge} ws-insp-${ws.inspector.maximized?'max':ws.inspector.mode==='float'?'float':ws.inspector.edge}${ws.inspector.collapsed?' ws-insp-collapsed':''}${trayOpen?'':' ws-tray-collapsed'}`:''}`} style={desk?{['--ws-tray' as string]:`${ws.tray.size}px`,['--ws-insp' as string]:`${ws.inspector.size}px`}:undefined}>
+  <div className={`lab-stage workflow-stage${wideDock?' wide-dock':''}${mountTools?'':' tools-closed'}${chassisOpen?' is-chassis':''}${desk&&!chassisOpen?` ws-on ws-tray-${floorMode?'none':ws.tray.mode==='float'?'float':ws.tray.edge} ws-rail-${ws.rail.mode==='float'?'float':ws.rail.edge} ws-insp-${ws.inspector.maximized?'max':ws.inspector.mode==='float'?'float':ws.inspector.edge}${ws.inspector.collapsed?' ws-insp-collapsed':''}${trayOpen?'':' ws-tray-collapsed'}`:''}`} style={desk?{['--ws-tray' as string]:`${ws.tray.size}px`,['--ws-insp' as string]:`${ws.inspector.size}px`}:undefined}>
    {desk&&<div className="ws-layer" ref={wsLayer}><SnapOverlay/></div>}
    <input ref={fileRef} type="file" accept=".atlas.json,.json,application/json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void openFile(f);}}/>
    <header className="lab-hud-top workflow-hud v31-hud">
@@ -3214,7 +3234,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
     {!mountTools&&!chassisOpen&&!worldMode&&!floorMode&&!(view==='dc'&&dcFloor)&&<nav className="dock-stepper hud-stepper" aria-label="Workflow steps">{workflow.map(([k,l],i)=><button key={k} type="button" aria-current={tool===k?'step':undefined} title={`${l} — open Build workflow at step ${i+1}`} onClick={()=>setStep(k as Step)}><b>{String(i+1).padStart(2,'0')}</b><span>{l}</span></button>)}</nav>}
     {statusBar}
     {/* breadcrumb + selection live in the free right end of the workspace bar (one line, never squeezed by the menus) */}
-    {(crumbs.length>1||selChip)&&<div className="hud-context">{crumbs.length>1&&<nav className="breadcrumb" aria-label="You are here"><ol>{crumbs.map((c,i)=><li key={i} className={c.cls}>{c.run&&i<crumbs.length-1?<button type="button" onClick={c.run} title={c.cls==='crumb-world'?'Glide back out to the 3D city':`Back to ${c.label}`}>{c.label}</button>:<span aria-current={i===crumbs.length-1?'location':undefined}>{c.label}</span>}</li>)}</ol></nav>}{selChip}</div>}
+    {(crumbs.length>1||selChip)&&<div className={`hud-context${ctxBox?` in-slot${ctxBox.w?'':' is-cramped'}`:''}`} style={ctxBox?.w?{left:ctxBox.l,width:ctxBox.w}:undefined}>{crumbs.length>1&&<nav className="breadcrumb" aria-label="You are here"><ol>{crumbs.map((c,i)=><li key={i} className={c.cls}>{c.run&&i<crumbs.length-1?<button type="button" onClick={c.run} title={c.cls==='crumb-world'?'Glide back out to the 3D city':`Back to ${c.label}`}>{c.label}</button>:<span aria-current={i===crumbs.length-1?'location':undefined}>{c.label}</span>}</li>)}</ol></nav>}{selChip}</div>}
     <div className="hud-title">
      <h1>{worldMode?(plansMode?'Plans':'World'):view==='network'?'Network Builder':'Data Center'}</h1>
      <span className="workspace-counter">{board.devices.length} {board.devices.length===1?'device':'devices'} · {board.cables.length} {board.cables.length===1?'link':'links'}</span>
@@ -3727,6 +3747,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
     <Presence show={Boolean(plannerOpen&&!chassisOpen)}><PlannerPanel engine={engine} key={assistTab??'x'} initialTab={assistTab} board={board} rt={rt} progress={progress} onApply={(nb,m)=>update(nb,m)} onFocus={f=>exerciseFocus(f)} onRunCli={(dev,lines)=>runCommands({device:dev,lines})} onStartExercise={id=>{const ex=findEx(id);if(ex){setPlannerOpen(false);startExercise(ex);}}} onClose={()=>setPlannerOpen(false)} onAdd={(k,m)=>addDevice(k as Kind,undefined,m)} onAddSite={(plan,tier)=>{const kind=(tier==='data-center'||tier==='datacenter'?'datacenter':tier) as never;try{const r=importAsSiteDetailed(board,plan.board,kind);setPlannerOpen(false);update(r.board,`Added ${plan.title} to the world as a new site.${r.warnings?.length?' '+r.warnings.join(' '):''}`);onNavigate?.('world');}catch(e){note(`Could not add the site: ${(e as Error).message}`);}}} onBuild={plan=>{tidyNext.current=false;setPlannerOpen(false);setStep('test');replace(plan.board,`Built: ${plan.title}. ${plan.summary} Ctrl+Z (or File ▸ Restore previous workspace) brings back your previous workspace.`);if(plan.unconfigured&&plan.buildGuide?.length)setGuide({title:plan.title,steps:plan.buildGuide});setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),80);}}/></Presence>
     {hlOpen&&<HighlightSettings onClose={()=>setHlOpen(false)}/>}
     {diffFor&&at(board,diffFor)&&<ConfigDiffDialog device={at(board,diffFor)!} onClose={()=>setDiffFor('')} onSave={()=>{runCommands({device:diffFor,lines:['end','write memory']});setDiffFor('');}}/>}
+    {links.length>0&&<WorkLinksOverlay links={links} names={id=>at(board,id)?.name??id}/>}
     {tourOpen&&<Tour onClose={closeTour}/>}
     {historyOpen&&<HistoryPanel past={hist.current.past} future={hist.current.future} onJump={jumpHistory} onClose={()=>setHistoryOpen(false)}/>}
     <Presence show={Boolean(howtoOpen&&!chassisOpen)}><div className={`path-host career-host sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}<HowToLibrary onStart={(id,mode,vendor)=>startHowTo(id,mode,vendor)} onStartDc={mode=>startDcGuide(mode)} onClose={()=>setHowtoOpen(false)}/></div></Presence>
@@ -3788,7 +3809,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
      <div className="di-float-acts">{!noNetCfg(dv)&&<button type="button" className="primary" onClick={()=>openConfig(dv.id,'config')}>Configure</button>}{hasFacilityPanel(dv)&&<button type="button" className="primary" onClick={()=>openConfig(dv.id,'config')}>Facility</button>}{!noNetCfg(dv)&&<button type="button" onClick={()=>openCLI(dv.id)}>CLI</button>}<button type="button" onClick={()=>openConfig(dv.id,'physical')}>Physical</button><button type="button" className="ghost" aria-label="Clear the selection" onClick={()=>setPick('')}>×</button></div></div></aside>;})()}
     {ctx&&ctxItems.length>0&&<ContextMenu x={ctx.x} y={ctx.y} title={ctxTitle} items={ctxItems} onClose={()=>setCtx(null)}/>}
     {/* v34: bottom dock — below the map, never over its centre */}
-    {dockOpen&&!chassisOpen&&!(view==='dc'&&dcFloor)&&<BottomDock tab={dockTab} setTab={t=>{setDockTab(t);if(t==='events')setEvUnread(0);if(t==='check'&&!board.activity){setActivityView(false);setActivityAuthor(false);}}} onClose={()=>setDockOpen(false)} height={dockH} setHeight={setDockH} escIdle={()=>escIdle.current()} restore={dockRestore} minimize={dockMinimize}
+    {dockOpen&&!chassisOpen&&!(view==='dc'&&dcFloor)&&<BottomDock linked={(()=>{const l=linkFor('console');const d=l?at(board,l.device):undefined;return l&&d?<span className="bd-link">Console on<LinkChip link={l} name={d.name} onShow={zoomToDevice}/></span>:undefined;})()} tab={dockTab} setTab={t=>{setDockTab(t);if(t==='events')setEvUnread(0);if(t==='check'&&!board.activity){setActivityView(false);setActivityAuthor(false);}}} onClose={()=>setDockOpen(false)} height={dockH} setHeight={setDockH} escIdle={()=>escIdle.current()} restore={dockRestore} minimize={dockMinimize}
      badges={{events:dockTab==='events'?0:evUnread,sim:simEvents.length||0,pdus:pdus.length||0,check:checkRows.length?`${checkRows.filter(r=>r.ok).length}/${checkRows.length}`:''}}>{{
      events:<EventLog events={netEvents} names={id=>at(board,id)?.name??id} portName={(id,pt)=>{const dv=at(board,id);try{return dv&&ports(dv).includes(pt)?portDisplayName(dv,pt,'short'):pt;}catch{return pt;}}} onFocus={(id,port)=>{const dv=at(board,id);if(!dv)return;select(id);zoomToDevice(id);const norm=(x:string)=>x.toLowerCase().replace(/\s+/g,''),pid=port?ports(dv).find(q=>q===port||norm(realPortName(dv,q))===norm(port)||norm(portDisplayName(dv,q,'short'))===norm(port)||norm(portDisplayName(dv,q,'long'))===norm(port)):undefined;
       const el=(pid&&document.querySelector(`[data-port="${id}:${pid}"]`))||document.querySelector(`[data-device="${id}"]`);if(el)window.setTimeout(()=>ringElement(el,`${dv.name}${port?` ${realPortName(dv,port)}`:''}`,5000),360);}} onClear={()=>{setNetEvents([]);setEvUnread(0);}} onExplain={(e,el)=>requestExplain(e.message??e.text,e.device,el)}/>,
@@ -3838,7 +3859,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
      <>
       {tool==='device'&&<>
        <h2>Add equipment</h2>
-       <p className="workflow-copy">Pick gear in the device tray below the map: browse a category or search by model ("C9300", "R760", "UCG"), then drag a tile onto the map or a rack U — or focus a tile and press Enter to add it. Hover a tile for its model details. Drag from one port to another to cable it; click any device or port to configure it.</p>
+       <p className="workflow-copy">Pick gear in the device library {ws.tray.mode==='float'?'window':!desk||ws.tray.edge==='bottom'?'below the map':ws.tray.edge==='left'?'on the left':ws.tray.edge==='right'?'on the right':'above the map'}: browse a category or search by model ("C9300", "R760", "UCG"), then drag a tile onto the map or a rack U — or focus a tile and press Enter to add it. Hover a tile for its model details. Drag from one port to another to cable it; click any device or port to configure it.</p>
        <div className="workflow-row"><button className="primary" onClick={()=>{const el=document.querySelector<HTMLInputElement>('[aria-label="Search equipment"]');el?.focus();el?.select();}}>Search the device tray</button>{board.devices.length>=2&&<button onClick={()=>setStep('cables')}>Go to Connect</button>}</div>
        {view==='network'&&!board.devices.length&&!board.racks.length&&<div className="workflow-hint practice-start"><strong>Wiring practice</strong><p>Start with four staged devices. You’ll make three links, configure access and trunk ports, then trace one VLAN end to end.</p><button onClick={()=>{replace(wiringPractice(),'Practice staged: start with the workstation → access switch link.');setNet3d(false);setStep('cables');window.setTimeout(()=>fitRef.current(),0);}}>Start wiring practice</button></div>}
        <details><summary>Add a rack{board.racks.length?` (${board.racks.length})`:''}</summary><label>Rack name<input value={rackName} maxLength={40} onChange={e=>setRackName(e.target.value)}/></label><label>Rack height (U)<input type="number" min="6" max="48" value={height} onChange={e=>setHeight(Number(e.target.value))}/></label><div className="workflow-row"><button onClick={rack}>Add rack</button><button onClick={()=>quickRack('orv3')}>+ Open Rack V3</button><button onClick={()=>addDevice('patch',undefined,'shelf-1u-cantilever')}>+ 1U shelf</button></div></details>

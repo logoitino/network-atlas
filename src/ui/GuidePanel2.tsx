@@ -82,9 +82,11 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
  // drag the header: tear off into a floating card; on release it snaps to the nearest corner of the workspace
  const onHeadDown=(e:RPointerEvent<HTMLElement>)=>{if(e.button!==0||(e.target as HTMLElement).closest('button,select,input'))return;const el=panel.current,host=el?.offsetParent as HTMLElement|null;if(!el||!host)return;
   const hr=host.getBoundingClientRect(),r0=el.getBoundingClientRect(),ox=e.clientX-r0.left,oy=e.clientY-r0.top,sx=e.clientX,sy=e.clientY;let moved=false,x=r0.left-hr.left,y=r0.top-hr.top;
+  /* React owns the floating card's inline left/top: put them back after a drag (wiping them made a plain click on the header jump the card to the workspace's left edge) */
+  const keep=el.style.cssText;
   const mv=(ev:PointerEvent)=>{if(!moved&&Math.hypot(ev.clientX-sx,ev.clientY-sy)<5)return;moved=true;x=Math.max(4,Math.min(hr.width-r0.width-4,ev.clientX-hr.left-ox));y=Math.max(4,Math.min(hr.height-60,ev.clientY-hr.top-oy));
    Object.assign(el.style,{left:x+'px',top:y+'px',right:'auto',bottom:'auto'});el.classList.add('g2-dragging');};
-  const up=()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);el.classList.remove('g2-dragging');el.style.cssText='';if(!moved)return;
+  const up=()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);el.classList.remove('g2-dragging');el.style.cssText=keep;if(!moved)return;
    // near the right edge → dock; else snap to the nearest corner
    if(hr.width-(x+r0.width)<40&&x>hr.width/2){setPlace(q=>({...q,mode:'dock'}));return;}
    const c=cornerFor(host,r0.width,r0.height,x+r0.width/2<hr.width/2?'l':'r',y+Math.min(r0.height,420)/2<hr.height/2?'t':'b');setPlace(q=>({...q,mode:'float',x:c.x,y:c.y}));};

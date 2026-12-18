@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright,expect
 with sync_playwright() as p:
  b=launch(p);page=b.new_page(viewport={'width':1440,'height':920},reduced_motion='reduce');L=Lab(page);click=L.click
  assert page.evaluate('document.querySelector("main.builder.full-lab").clientWidth >= innerWidth - 20')
- cv=page.locator('svg.builder-diagram').bounding_box();assert cv['width']*cv['height']>=.75*1440*920,'canvas-first: the map takes most of the viewport'
+ cv=page.locator('svg.builder-diagram').bounding_box();assert cv['width']*cv['height']>=.7*1440*920,'canvas-first: the map takes most of the viewport'  # v56: the device library docks left on a wide desktop (Ian), the map keeps ~3/4 of the screen
  L.load('Stacked lab & rack')
  res=L.path_check('Admin Desk','App Node 2');assert '2 cables and 2 stack backplane hops' in res,res
  L.more('Stack devices')

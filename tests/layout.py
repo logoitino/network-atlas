@@ -34,20 +34,23 @@ def main():
         pg.evaluate("localStorage.removeItem('atlas.layout.v1')"); pg.reload(); pg.wait_for_selector('main.builder')
         L.load('Inter-VLAN routing'); pg.wait_for_timeout(900)
 
-        # 1. clean default: tray docked bottom, tools on the left, map between them
+        # 1. clean default on a wide desktop: device library docked left, tools beside it, map in the middle, configure right
         t, m = box(pg, '.ws-tray'), box(pg, '.map-stage')
-        assert t and abs(t['b'] - 900) < 2 and abs(m['b'] - t['y']) < 2, (t, m)
-        assert box(pg, '.ws-rail')['x'] < 20
+        assert t and abs(t['x']) < 2 and t['h'] > 700 and abs(m['x'] - t['r']) < 2, (t, m)
+        assert box(pg, '.ws-tray.ws-dock.edge-left') and pg.locator('.ws-tray .dtray-tile').count() > 4
+        assert box(pg, '.ws-rail')['x'] >= t['r'] - 2, (box(pg, '.ws-rail'), t)
+        assert devices_inside_map(pg), 'devices sit beside the library, not under it'
 
-        # 2. drag the tray grip to the left edge: snap zones show while dragging, it docks left, the map reflows beside it
+        # 2. drag the tray grip to the bottom edge: snap zones show while dragging, it docks along the bottom, the map reflows above
         grip = '.ws-tray > .ws-grip'
-        seen = drag(pg, grip, (30, 450), mid=lambda: pg.evaluate("[...document.querySelectorAll('.ws-snap-zone.on')].map(z=>z.textContent)"))
-        assert seen == ['Dock left'], seen
+        seen = drag(pg, grip, (700, 890), mid=lambda: pg.evaluate("[...document.querySelectorAll('.ws-snap-zone.on')].map(z=>z.textContent)"))
+        assert seen == ['Dock bottom'], seen
         t, m = box(pg, '.ws-tray'), box(pg, '.map-stage')
-        assert abs(t['x']) < 2 and t['h'] > 700 and abs(m['x'] - t['r']) < 2, (t, m)
-        pg.wait_for_timeout(500); assert devices_inside_map(pg), 'map refits beside the docked tray'
+        assert abs(t['b'] - 900) < 2 and abs(m['b'] - t['y']) < 2, (t, m)
+        pg.wait_for_timeout(500); assert devices_inside_map(pg), 'map refits above the docked tray'
 
-        # 3. resize the docked tray by its inner border: wider tray, tiles reflow into more columns
+        # 3. back to the left; resize the docked tray by its inner border: wider tray, tiles reflow into more columns
+        drag(pg, grip, (30, 450)); t = box(pg, '.ws-tray'); assert abs(t['x']) < 2 and t['h'] > 700, t
         cols = lambda: pg.evaluate("new Set([...document.querySelectorAll('.tray-strip .dtray-tile')].slice(0,12).map(e=>Math.round(e.getBoundingClientRect().left))).size")
         c0, w0 = cols(), t['w']; h = box(pg, '.ws-tray > .ws-resize.h-e')
         pg.mouse.move(h['x'] + 3, h['y'] + 200); pg.mouse.down(); pg.mouse.move(h['x'] + 160, h['y'] + 200, steps=8); pg.mouse.up(); pg.wait_for_timeout(400)
@@ -69,11 +72,11 @@ def main():
         pg.keyboard.press('Enter'); pg.wait_for_timeout(200)
         assert abs(box(pg, '.ws-tray.ws-float')['x'] - (x0 + 30)) < 3
 
-        # 6. persistence: a reload keeps the floating tray; double-click the grip docks it back at the bottom
+        # 6. persistence: a reload keeps the floating tray; double-click the grip docks it back home (left on a wide desktop)
         pg.reload(); pg.wait_for_selector('main.builder'); pg.wait_for_timeout(800)
         assert box(pg, '.ws-tray.ws-float'), 'layout persists'
         pg.locator('.ws-tray > .ws-grip .ws-grip-title').dblclick(); pg.wait_for_timeout(400)
-        assert box(pg, '.ws-tray.ws-dock.edge-bottom')
+        assert box(pg, '.ws-tray.ws-dock.edge-left')
 
         # 7. the configure window floats, resizes, maximizes / restores and pins back right
         L.load('Inter-VLAN routing'); pg.wait_for_timeout(700); L.select_device('SW1'); pg.wait_for_timeout(400)
@@ -101,7 +104,12 @@ def main():
             L.menu('View', 'Workspace', f'Tools {e}'); pg.wait_for_timeout(300); r = box(pg, '.ws-rail')
             assert r['x'] >= 0 and r['r'] <= 1440 and r['y'] >= 0 and r['b'] <= 900 and max(r['w'], r['h']) < 400, (e, r)
         L.menu('View', 'Workspace', 'Reset layout'); pg.wait_for_timeout(400)
-        assert box(pg, '.ws-tray.ws-dock.edge-bottom') and box(pg, '.ws-rail.ws-dock.edge-left')
+        assert box(pg, '.ws-tray.ws-dock.edge-left') and box(pg, '.ws-rail.ws-dock.edge-left')
+        expect(L.status).to_contain_text('devices on the left')
+
+        # 8b. a narrower desktop window keeps the library along the bottom by default
+        pg.set_viewport_size({'width': 1100, 'height': 800}); pg.evaluate("localStorage.removeItem('atlas.layout.v1')"); pg.reload(); pg.wait_for_selector('main.builder'); pg.wait_for_timeout(600)
+        assert box(pg, '.ws-tray.ws-dock.edge-bottom'), box(pg, '.ws-tray')
 
         # 9. a phone keeps the bottom sheets (no docking chrome)
         pg.set_viewport_size({'width': 390, 'height': 844}); pg.wait_for_timeout(500)

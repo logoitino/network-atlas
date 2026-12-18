@@ -6,7 +6,7 @@ DARK="""u=>new Promise(r=>{const i=new Image();i.onload=()=>{const c=document.cr
  const cols=[];for(let x=0;x<c.width;x++){let n=0;for(let y=0;y<c.height;y++){const k=(y*c.width+x)*4;if(.2126*d[k]+.7152*d[k+1]+.0722*d[k+2]<45)n++;}cols.push(n/c.height);}
  let run=0,best=0;for(const f of cols){if(f>.8){run++;best=Math.max(best,run);}else run=0;}r(best*8);};i.src='data:image/png;base64,'+u;})"""
 def layout(edge,size=560):
- d={'v':1,'tray':{'mode':'dock','edge':edge,'size':size if edge!='bottom' else 78,'float':{'x':80,'y':120,'w':560,'h':300},'collapsed':False},
+ d={'v':2,'trayPlaced':True,'tray':{'mode':'dock','edge':edge,'size':size if edge!='bottom' else 78,'float':{'x':80,'y':120,'w':560,'h':300},'collapsed':False},
   'rail':{'mode':'dock','edge':'left','size':44,'float':{'x':24,'y':80,'w':44,'h':260},'collapsed':False},
   'inspector':{'mode':'dock','edge':'right','size':360,'float':{'x':640,'y':60,'w':420,'h':560},'collapsed':False,'maximized':False}}
  return json.dumps(d)
