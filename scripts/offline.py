@@ -21,7 +21,7 @@ def bundle(pattern,wrap):
  page=page[:m.start()]+wrap(data)+page[m.end():]
 bundle(script,lambda v:'<script type="module">\n'+v+'\n</script>')
 bundle(style,lambda v:'<style>\n'+v+'\n</style>')
-notices='\n\n'.join(f'{name}\n'+(root/'node_modules'/name/'LICENSE').read_text() for name in ['react','react-dom','three','scheduler'])
+notices='\n\n'.join(f'{name}\n'+(root/'node_modules'/name/'LICENSE').read_text() for name in ['react','react-dom','three','scheduler','pdfjs-dist'])
 (out/'THIRD-PARTY-NOTICES.txt').write_text(notices)
 _i=page.rfind('</body>');page=page[:_i]+'<!-- Third-party licenses\n'+notices.replace('--','—')+'\n-->\n'+page[_i:]
 Path(os.environ.get('ATLAS_HTML',root/'network-atlas-uplink-pilot.html')).write_text(page)

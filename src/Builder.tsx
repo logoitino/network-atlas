@@ -250,6 +250,7 @@ const handbookCards=()=>{try{return studioHandbook.cards();}catch{return [];}};
 import {HandbookPanel} from './ui/studio/HandbookPanel';
 import {ProTip} from './ui/studio/ProTip';
 import {consumeStudioOpen,rememberBuilder,resumeBuilder} from './ui/builderSession.ts';
+import {PlansView} from './plans/PlansView.tsx';
 import {boardGeneration,resetBoardSurfaceState} from './ui/surfaceState.ts';
 import {takeRun,takeLink,newProject,type StudioOpen,type StudioRun,type HandbookLinkReq} from './ui/studio/bridge'; // v43: last — it pulls in ledMeaning, whose imports must not run before the CLI registry
 import {workspaceLoadError} from './ui/workspaceLoad.ts'; // v55: silence sandboxed-iframe fresh-load storage warning (only warn when stored bytes failed)
@@ -344,8 +345,9 @@ const routeSamples=new WeakMap<SVGPathElement,{d:string;u:number[]}>();
 const blankBoardRef={current:blank()};
 const unsavedMemo=new WeakMap<Device,number>();
 import type {Panel as LearnPanel} from './motion/workspaceHistory.ts';
-export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'network'|'dc'|'world';career?:boolean;panel?:LearnPanel;onPanel?:(p:LearnPanel|null)=>void;onNavigate?:(p:'network'|'datacenter'|'world'|'studio'|'exams'|'career')=>void}){
- const worldMode=viewProp==='world',view:'network'|'dc'=worldMode?'network':viewProp;
+export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'network'|'dc'|'world'|'plans';career?:boolean;panel?:LearnPanel;onPanel?:(p:LearnPanel|null)=>void;onNavigate?:(p:'network'|'datacenter'|'world'|'plans'|'studio'|'exams'|'career')=>void}){
+ /* Plans shares the World host: a full-canvas workspace on the same board, with no 2D/3D map selection */
+ const plansMode=viewProp==='plans',worldMode=viewProp==='world'||plansMode,view:'network'|'dc'=worldMode?'network':viewProp as 'network'|'dc';
  // Seed the first render only. An explicit project, Studio or exercise request can then
  // replace the resumed board normally (including its ordinary Restore/Undo entry).
  const [resume]=useState(()=>resumeBuilder(viewProp));
@@ -597,6 +599,8 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
  useEffect(()=>{const m=mainRef.current;return m?watchStageFlags(m):undefined;},[]);
  const [paletteQuery,setPaletteQuery]=useState('');
  const worldModeRef=useRef(false);worldModeRef.current=viewProp==='world';
+ /* Plans owns its own keys: the map shortcuts (Alt+letters, ?, Delete, Esc, Ctrl+A/C/V) stay out; File, Undo/Redo and the ⌘K palette still work */
+ const plansRef=useRef(false);plansRef.current=viewProp==='plans';
  /* v48 QA P1-1: NOT read() here — useRef's argument is evaluated on every render, and read() parses the whole saved workspace
     (4 MB on a 2000-device world, ~0.9 s per render). The ref is filled with the live board on every render below. */
  const tour2d=useRef<{show2D:boolean;view:string;board:Board}|null>(null) as React.MutableRefObject<{show2D:boolean;view:string;board:Board}>;
@@ -1189,7 +1193,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
 
  useEffect(()=>{
   const onKey=(e:KeyboardEvent)=>{
-   if(e.defaultPrevented)return;
+   if(e.defaultPrevented||plansRef.current)return;
    if(e.key==='Escape'){
     if(diagramPortDevice){setDiagramPortDevice('');e.preventDefault();return;}
     if(wireRef.current?.pulled||pendingCable||autoCable!==undefined){cancelHeldCable();return;}
@@ -1219,6 +1223,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
 
  useEffect(()=>{
   const onKey=(e:KeyboardEvent)=>{
+   if(plansRef.current&&!((e.ctrlKey||e.metaKey)&&/^[koseyz]$/i.test(e.key)))return;
    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();setPaletteOpen(o=>!o);return;}
    {const tg=e.target as Element|null,typing=tg?.closest?.('input,textarea,select,[contenteditable],.terminal,.xterm');
     if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!typing){const k=e.key.toLowerCase();
@@ -2774,7 +2779,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
  const wr=activePlace?{siteId:placeSite?.id,siteName:placeSite?.name??'Outside any building',zone:placeZone?.name}:undefined;
  const worldCrumbs:{label:string;run?:()=>void;cls?:string}[]=!worldMode&&wr?[{label:'World',cls:'crumb-world',run:()=>{worldReturn.back();onNavigate?.('world');}},{label:wr.zone?`${wr.siteName} · ${wr.zone}`:wr.siteName}]:[];
  const dcContextSite=board.sites?.find(s=>s.id===dcSiteId);
- const crumbs0:{label:string;run?:()=>void;cls?:string}[]=worldMode?[{label:'World'}]:view==='network'?[{label:'Network Builder',run:()=>{setFocus(null);setPick('');}},{label:diagramShown?'Diagram':show2D?'2D map':'3D bench'},...(crumbSel?[{label:crumbSel.name}]:[]),...(focus?.kind==='port'&&crumbSel?[{label:realPortName(crumbSel,focus.port)}]:[])]
+ const crumbs0:{label:string;run?:()=>void;cls?:string}[]=worldMode?[{label:plansMode?'Plans':'World'}]:view==='network'?[{label:'Network Builder',run:()=>{setFocus(null);setPick('');}},{label:diagramShown?'Diagram':show2D?'2D map':'3D bench'},...(crumbSel?[{label:crumbSel.name}]:[]),...(focus?.kind==='port'&&crumbSel?[{label:realPortName(crumbSel,focus.port)}]:[])]
   :[{label:'Data Center',run:()=>{setFocus(null);setPick('');}},...(dcContextSite&&wr?.siteId!==dcContextSite.id?[{label:dcContextSite.name}]:[]),{label:dcFloor?'Data hall floor plan':three?'3D racks':`Rack elevation (${dcSide})`},
    ...(crumbSel?.rack?[{label:board.racks.find(r=>r.id===crumbSel.rack)?.name??'Rack',run:()=>{setFocus(null);}},{label:crumbSel.zeroU?`0U ${crumbSel.zeroU.side}`:`U${crumbSel.unit}`},{label:crumbSel.name}]:crumbSel?[{label:'Staging bench'},{label:crumbSel.name}]:[])];
  /* v48 re-check: unsaved-change counts are cached per device object (an edit replaces only the edited device), so an edit on a
@@ -3211,7 +3216,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
     {/* breadcrumb + selection live in the free right end of the workspace bar (one line, never squeezed by the menus) */}
     {(crumbs.length>1||selChip)&&<div className="hud-context">{crumbs.length>1&&<nav className="breadcrumb" aria-label="You are here"><ol>{crumbs.map((c,i)=><li key={i} className={c.cls}>{c.run&&i<crumbs.length-1?<button type="button" onClick={c.run} title={c.cls==='crumb-world'?'Glide back out to the 3D city':`Back to ${c.label}`}>{c.label}</button>:<span aria-current={i===crumbs.length-1?'location':undefined}>{c.label}</span>}</li>)}</ol></nav>}{selChip}</div>}
     <div className="hud-title">
-     <h1>{worldMode?'World':view==='network'?'Network Builder':'Data Center'}</h1>
+     <h1>{worldMode?(plansMode?'Plans':'World'):view==='network'?'Network Builder':'Data Center'}</h1>
      <span className="workspace-counter">{board.devices.length} {board.devices.length===1?'device':'devices'} · {board.cables.length} {board.cables.length===1?'link':'links'}</span>
     </div>
     {(unsavedDevs.length>0||layoutDirty)&&<div className="unsaved-chip-wrap"><button type="button" className="unsaved-chip" aria-expanded={unsavedOpen} onClick={()=>setUnsavedOpen(o=>!o)} title="Running configs not saved to startup, and layout changes not exported">●{unsavedDevs.length?` ${unsavedDevs.length} unsaved`:''}{unsavedDevs.length&&layoutDirty?' ·':''}{layoutDirty?(stockLab.current?' modified':' not exported'):''}</button>
@@ -3255,7 +3260,8 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
      onDelete={id=>removeById(id)}
     />}
 
-    {worldMode&&!chassisOpen?<div className="world-host"><WorldView key={boardGen} board={board} onChange={(nb,m)=>update(nb,m)} selectedDevice={sel?.id} initial3D={worldIn3D} onModeChange={setWorldIn3D}
+    {plansMode&&!chassisOpen?<div className="world-host plans-host"><PlansView key={boardGen} board={board} onChange={(nb,m)=>update(nb,m)} onOpenWorld={()=>onNavigate?.('world')}/></div>
+    :worldMode&&!chassisOpen?<div className="world-host"><WorldView key={boardGen} board={board} onChange={(nb,m)=>update(nb,m)} selectedDevice={sel?.id} initial3D={worldIn3D} onModeChange={setWorldIn3D}
       onOpenDevice={id=>openWorldTarget({deviceId:id})}
       onOpenSite={sid=>openWorldTarget({siteId:sid})}
       onOpenTool={(tid,cid)=>openInstrument(tid,cid)}

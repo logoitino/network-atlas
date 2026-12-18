@@ -247,7 +247,7 @@ function Workspace(){
    else if(l.kind==='drills'){requestLearnScreen({kind:'drills',deck:l.ref});go('network');}
    else{requestLearnScreen({kind:'path'});go('network');}
   }}/>}
-  {page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams'&&<Builder panel={panel} onPanel={showPanel} view={page==='datacenter'?'dc':page==='world'?'world':'network'} career={page==='career'} onNavigate={p=>go(p as LabPage)}/>}
+  {page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams'&&<Builder panel={panel} onPanel={showPanel} view={page==='datacenter'?'dc':page==='world'?'world':page==='plans'?'plans':'network'} career={page==='career'} onNavigate={p=>go(p as LabPage)}/>}
  </>;
 }
 initHighlight(); /* v49: the saved highlight settings before the first paint */

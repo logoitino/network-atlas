@@ -15,7 +15,7 @@ import {takeOpen,type StudioOpen} from './studio/bridge.ts';
 
 // One page, one shared board. Keep data, not the component, its engine, timers or DOM.
 // Reference identity matters for export dirtiness, undo, and GuidePanel2's reset token.
-type View='network'|'dc'|'world';
+type View='network'|'dc'|'world'|'plans';
 type BuildGuide={title:string;steps:BuildStep[]};
 type BuilderSession={
  board:Board;exportedBoard:Board|null;stockLab:boolean;saved:boolean;projectId?:string;projectName:string;projectNotes:string;
@@ -36,7 +36,7 @@ export function resumeBuilder(view:View):BuilderSession|undefined{
  const cam2d=cams.get(view==='dc'?'dc':'network')??{x:0,y:0,zoom:1};
  // Match a normal view change: no stale inspector in another surface, no map selection in World.
  return {...s,viewCams:cams,cam2d,...(view!==s.viewProp?{focus:null,liveOpen:false,portSel:[],worldPlace:null}:{}),
-  ...(view==='world'?{pick:'',multi:[],selCables:[],focus:null,liveOpen:false}: {})};
+  ...(view==='world'||view==='plans'?{pick:'',multi:[],selCables:[],focus:null,liveOpen:false}: {})};
 }
 
 // Studio both queues and dispatches. A live listener must drain the queue too.

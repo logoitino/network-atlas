@@ -5,7 +5,7 @@ import {classifyRouteTransition} from './transitionMeta.ts';
 import {withViewTransition} from './viewTransition.ts';
 import type {Phase} from '../ui/studio/studioData.ts';
 
-export const LABS=[['career','Career path'],['world','World'],['network','Network Builder'],['datacenter','Data Center'],['studio','Project Studio'],['exams','Exam Center'],['exercises','Guided exercises'],['guided','Classic lab']] as const;
+export const LABS=[['career','Career path'],['world','World'],['plans','Plans'],['network','Network Builder'],['datacenter','Data Center'],['studio','Project Studio'],['exams','Exam Center'],['exercises','Guided exercises'],['guided','Classic lab']] as const;
 export type LabPage=(typeof LABS)[number][0];
 export const LEARN={path:'Learning path',protolab:'Protocol Lab',academy:'Troubleshooting Academy',handbook:'Field Handbook',drills:'Skill drills',coach:'Ask Network Atlas',ccna:'CCNA study plan'};
 export type Panel=keyof typeof LEARN;
