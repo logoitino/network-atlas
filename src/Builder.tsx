@@ -196,6 +196,9 @@ import {CoachMark,COACH_TEXT,coachSeen,markCoach,type CoachKind} from './ui/dnd/
 import {TeachingToast} from './ui/TeachingToast';
 import {WorkLinksOverlay,LinkChip,setHotLink} from './ui/WorkLinks.tsx';
 import {workLinks} from './ui/workLinks.ts';
+import {PortChooser} from './ui/PortChooser.tsx';
+import {portChoices} from './cablePortChoices.ts';
+import {endLight,LIGHT_LEGEND} from './net/linkLights.ts';
 import {Tour} from './ui/Tour';
 import {explainChange,type TeachingCard} from './learn/moments';
 import {levelPolicy,shouldQuiz} from './learn/levels';
@@ -393,7 +396,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
    for(const id of ids){const el=devIdx.get(id);if(el)devs.push({id,el,orig:el.getAttribute('transform')??''});}
    const big=devs.length>6;
    type K={c:Cable;i:number;g:Element;paths:{el:Element;orig:string}[];hide:Element[];internal:boolean};
-   const all=board.cables.map((c,i)=>({c,i})).filter(({c})=>ids.has(c.a.device)||ids.has(c.b.device)).map(({c,i})=>{const g=cabIdx.get(c.id);if(!g)return null;const hide=[...g.querySelectorAll('.cable-boots,circle'),...(lblIdx.get(c.id)??[])];for(const h of hide)(h as SVGElement).style.visibility='hidden';return {c,i,g,paths:[],hide,internal:ids.has(c.a.device)&&ids.has(c.b.device)} as K;}).filter((v):v is K=>Boolean(v));
+   const all=board.cables.map((c,i)=>({c,i})).filter(({c})=>ids.has(c.a.device)||ids.has(c.b.device)).map(({c,i})=>{const g=cabIdx.get(c.id);if(!g)return null;const hide=[...g.querySelectorAll('.cable-boots,circle'),...(lblIdx.get(c.id)??[]),...((g as SVGGraphicsElement).ownerSVGElement?.querySelectorAll(`.end-light[data-light-cable="${CSS.escape(c.id)}"]`)??[])];/* the link lights hide with the boots while the cable is re-routed live */for(const h of hide)(h as SVGElement).style.visibility='hidden';return {c,i,g,paths:[],hide,internal:ids.has(c.a.device)&&ids.has(c.b.device)} as K;}).filter((v):v is K=>Boolean(v));
    // big groups: cords inside the selection ride with it (no re-route); cords crossing its edge re-route per frame
    // (hidden instead when there are very many, or during a multi-device glide where every device moves differently)
    const internal=big?all.filter(k=>k.internal):[],boundary=all.filter(k=>!big||!k.internal),rerouted=glide&&big?[]:boundary.length>60?[]:boundary;
@@ -653,6 +656,9 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
   open:(id,what,port)=>{if(!at(board,id))return;if(what==='cli')openCLI(id);else if(what==='port'&&port){inspectPort({device:id,port});revealInspector();}else if(what==='explain'&&port)setExplain({kind:'port',e:{device:id,port}});else if(what==='physical'||what==='explain')openConfig(id,'physical');else openConfig(id,'config');}};
  const diagramShownRef=useRef(false),diagramFit=useRef<(()=>void)|null>(null),diagramPositions=useRef<ReadonlyMap<string,{x:number;y:number}>|null>(null),keepFocus=useRef(false);
  const [diagramPortDevice,setDiagramPortDevice]=useState('');
+ /* Packet Tracer parity: with a cable in hand, clicking a device on the 2D map opens its port list at the click */
+ const [portPick,setPortPick]=useState<{device:string;x:number;y:number}|null>(null);
+ useEffect(()=>{if(portPick)setPortPick(null);},[pendingCable,cam2d.x,cam2d.y,cam2d.zoom]); // eslint-disable-line react-hooks/exhaustive-deps /* the map moved (the list would float away from its device) or any change to the cable in hand (first end set by a port click, put down) closes a stale list */
  const cameraApi=useRef<{zoom:(factor:number)=>void;focus:(id:string)=>void}|null>(null);
  const [cable3d,setCable3d]=useState<{id:string;pt:{x:number;y:number}}|null>(null),[pinCable,setPinCable]=useState<{id:string;pt?:{x:number;y:number}}|null>(null),[replug,setReplug]=useState<'a'|'b'|null>(null),[cableMsg,setCableMsg]=useState(''),[traceN,setTraceN]=useState(0);
  /* v51: the compact device card (views without a right panel) takes the first corner of the stage where it covers none of the
@@ -2573,6 +2579,24 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
  // v37 UX-14: phones let device names grow further when the map is zoomed out, so they stay ≥ ~11 px
  const lblCap=mapSize.w>0&&mapSize.w<=600?3.6:2.7;
  const mapS=kScale>1.5?1.5/kScale:kScale<.95?Math.min(lblCap,1/kScale):1;
+ /* Packet Tracer parity: a link light at each cable end (green forwarding, amber held by STP, red no link). A separate
+    uncached layer, because STP or a shutdown elsewhere changes a light without changing this cable or its two devices. */
+ const stpRows=useMemo(()=>{try{return rt.stp(board).ports;}catch{return [];}},[board,rt]);
+ /* link state per cable from the real board (memoised); positions come from the drawn board, so lights follow a device drag */
+ const linkStates=useMemo(()=>{const m=new Map<string,{up:boolean;why:string}>();if(view!=='network'||board.cables.length>1500)return m;
+  for(const c of board.cables){try{const ld=linkDetail(board,c);m.set(c.id,{up:ld.up,why:ld.reason??''});}catch{/* unknown link: no light */}}return m;},[board,view]);
+ /* while devices are being moved their cables are re-routed live (direct DOM): their lights are left out until the drop and come back at the new place */
+ const movingIds=dragId?new Set([dragId,...multi]):null;
+ const lightLayer=(mb:Board)=>view==='network'&&show2D&&linkStates.size?<g className="end-lights" aria-hidden="true" pointerEvents="none">{mb.cables.map(c=>{
+  const da=at(mb,c.a.device),db=at(mb,c.b.device),st=linkStates.get(c.id);if(!da||!db||!st)return null;
+  if(movingIds&&[da,db].some(d=>movingIds.has(d.id)||movingIds.has(stackRoot(mb,d).id)))return null; /* console / power cords live in board.serviceCables, never here */
+  const [x1,y1]=portCoords(da,c.a.port),[x2,y2]=portCoords(db,c.b.port),rp=routePts.get(c.id);
+  return [[da,c.a.port,x1,y1,rp&&rp.length>=2?rp[1]:[x2,y2]],[db,c.b.port,x2,y2,rp&&rp.length>=2?rp[rp.length-2]:[x1,y1]]].map(([d,port,x,y,nx],k)=>{
+   const dv=d as Device,p=port as string,n=nx as [number,number],l=endLight({device:dv.id,port:p,name:`${dv.name} ${portDisplayName(dv,p)}`,adminDown:dv.disabled.includes(p),passive:dv.kind==='patch'},st.up,st.why,stpRows);if(!l)return null;
+   /* the cable leaves the jack straight out (its boot), so the light goes where that line crosses the device's edge */
+   const vy=Math.abs(n[1]-(y as number))>2,sx=vy?0:Math.sign(n[0]-(x as number))||1,sy=vy?Math.sign(n[1]-(y as number)):0,[cx0,cy0]=nodeCoords(dv),ps=panelSpec(dv);
+   const lx=sx?(sx>0?cx0+ps.w/2:cx0-ps.w/2)+sx*8*mapS:(x as number),ly=sy?(sy>0?cy0+ps.h/2:cy0-ps.h/2)+sy*8*mapS:(y as number);
+   return <circle key={c.id+k} className={`end-light ${l.colour}`} data-light={l.colour} data-light-cable={c.id} data-end={`${dv.id}:${p}`} data-why={l.why} r={4*mapS} cx={lx} cy={ly}/>;});})}</g>:null;
  const siteSig=board.sites?.length?`${board.sites.map(x=>`${x.id}:${x.name}:${x.color??''}:${x.kind}`).join('|')}#${board.devices.map(d=>`${d.id}:${d.name}@${Math.round(d.x)},${Math.round(d.y)}:${d.site??''}:${d.kind}:${d.stackOn??''}`).join(';')}`:'';
  const [dragSiteId,setDragSiteId]=useState('');
  const siteFramesRef=useRef<SiteFrameGeom[]>([]);
@@ -3530,7 +3554,8 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
            if(e.button!==0)return;e.stopPropagation();dismissHoverNow();
            {const sp=(e.target as Element).closest?.('[data-service-port]');if(sp&&!connecting){live.current.cordCarry(e,sp);return;}} /* a PSU inlet / PDU outlet starts a cord, never a device drag */
            if(e.shiftKey&&!connecting&&view==='network'){const r=stackRoot(board,x).id;setMulti(m=>m.includes(r)?m.filter(v=>v!==r):[...(m.length?m:pick&&at(board,pick)?[stackRoot(board,at(board,pick)!).id]:[]),r]);return;}
-           if(pc){const snap=magSnapRef.current;const p=snap&&snap.endpoint.device===x.id?snap.endpoint.port:pickDropPortForCable(board,x.id,pc.type,pc.from);clearMagSnap();if(p)cpc({device:x.id,port:p});else note(`${x.name} has no free compatible port for ${CABLE_TYPES[pc.type].label}.`);return;}
+           /* a port the cable has snapped onto connects at once; a click on the device body asks which port, like Packet Tracer (the list offers the best free port first) */
+           if(pc){const snap=magSnapRef.current;clearMagSnap();if(snap&&snap.endpoint.device===x.id){cpc({device:x.id,port:snap.endpoint.port});return;}if(pc.from&&pc.from.device===x.id){note('Choose a port on a different device — the cable starts here.');return;}e.preventDefault()/* keep the browser's mousedown focus off the device, so the list has the keyboard at once */;setPortPick({device:x.id,x:e.clientX,y:e.clientY});return;}
            if(ac!==undefined){const p=pickAutoPortForDevice(board,x.id,ac);if(p)ptap({device:x.id,port:p});else note(`${x.name} has no free compatible port for Automatic connection.`);return;}
            if(!connecting&&!spacePan&&toolTap(x.id))return;
            if((toolMode==='pan'||spacePan)&&!connecting){panDrag.current={pid:e.pointerId,sx:e.clientX,sy:e.clientY,cx:cam2d.x,cy:cam2d.y,moved:false};diagram.current?.setPointerCapture(e.pointerId);return;} /* Hand never moves or selects devices */
@@ -3613,6 +3638,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
          const at2=cands.find(([px,py])=>free({x0:px-w/2,x1:px+w/2,y0:py-h/2,y1:py+h/2}));if(!at2)return null;
          const [px,py]=at2;placed.push({x0:px-w/2,x1:px+w/2,y0:py-h/2,y1:py+h/2});const moved=Math.hypot(px-mx,py-my)>h*.6;
          return <g key={'cl'+c.id} data-cable-label={c.id} className="cable-label" pointerEvents="none">{moved&&<path className="cable-label-leader" d={`M${mx} ${my} L${px} ${py}`}/>}<g transform={`translate(${px} ${py}) scale(${sc})`}><title>{lbl}</title><rect x={-(lbl.length*5.8+12)/2} y="-8" width={lbl.length*5.8+12} height="16" rx="8"/><text y="3.5" textAnchor="middle">{lbl}</text></g></g>;});})()}
+       {lightLayer(board)/* board here is the drawn board (live drag positions); each light sits on the cable just outside the box it plugs into */}
        {simCursor>=0&&simEvents[simCursor]&&(()=>{const ev=simEvents[simCursor],dv=at(board,ev.device);if(!dv)return null;
         const nd=ev.nextDevice?at(board,ev.nextDevice):undefined;
         const a=ev.fromPort&&ports(dv).includes(ev.fromPort)?portCoords(dv,ev.fromPort):nodeCoords(dv);
@@ -3747,6 +3773,9 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
     <Presence show={Boolean(plannerOpen&&!chassisOpen)}><PlannerPanel engine={engine} key={assistTab??'x'} initialTab={assistTab} board={board} rt={rt} progress={progress} onApply={(nb,m)=>update(nb,m)} onFocus={f=>exerciseFocus(f)} onRunCli={(dev,lines)=>runCommands({device:dev,lines})} onStartExercise={id=>{const ex=findEx(id);if(ex){setPlannerOpen(false);startExercise(ex);}}} onClose={()=>setPlannerOpen(false)} onAdd={(k,m)=>addDevice(k as Kind,undefined,m)} onAddSite={(plan,tier)=>{const kind=(tier==='data-center'||tier==='datacenter'?'datacenter':tier) as never;try{const r=importAsSiteDetailed(board,plan.board,kind);setPlannerOpen(false);update(r.board,`Added ${plan.title} to the world as a new site.${r.warnings?.length?' '+r.warnings.join(' '):''}`);onNavigate?.('world');}catch(e){note(`Could not add the site: ${(e as Error).message}`);}}} onBuild={plan=>{tidyNext.current=false;setPlannerOpen(false);setStep('test');replace(plan.board,`Built: ${plan.title}. ${plan.summary} Ctrl+Z (or File ▸ Restore previous workspace) brings back your previous workspace.`);if(plan.unconfigured&&plan.buildGuide?.length)setGuide({title:plan.title,steps:plan.buildGuide});setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();window.setTimeout(()=>fitRef.current(),80);}}/></Presence>
     {hlOpen&&<HighlightSettings onClose={()=>setHlOpen(false)}/>}
     {diffFor&&at(board,diffFor)&&<ConfigDiffDialog device={at(board,diffFor)!} onClose={()=>setDiffFor('')} onSave={()=>{runCommands({device:diffFor,lines:['end','write memory']});setDiffFor('');}}/>}
+    {portPick&&pendingCable&&!worldMode&&!chassisOpen&&(()=>{const ch=portChoices(board,portPick.device,{type:pendingCable.type,from:pendingCable.from});if(!ch)return null;
+     return <PortChooser key={portPick.device+(pendingCable.from?'|2':'|1')} choices={ch} cableLabel={CABLE_TYPES[pendingCable.type].label} fromLabel={pendingCable.from?endpointLabel(board,pendingCable.from):undefined} at={{x:portPick.x,y:portPick.y}}
+      onPick={port=>{setPortPick(null);cablePortClick({device:portPick.device,port});}} onClose={()=>setPortPick(null)}/>;})()}
     {links.length>0&&<WorkLinksOverlay links={links} names={id=>at(board,id)?.name??id}/>}
     {tourOpen&&<Tour onClose={closeTour}/>}
     {historyOpen&&<HistoryPanel past={hist.current.past} future={hist.current.future} onJump={jumpHistory} onClose={()=>setHistoryOpen(false)}/>}
@@ -3800,6 +3829,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
     {showLegend&&show2D&&!chassisOpen&&!floorMode&&board.cables.length>0&&!legendOpen&&<button type="button" className="legend-pill" aria-label="Show cable color legend" onClick={()=>setLegendOpen(true)}>{cableLegendItems(board,cableMode).slice(0,4).map(it=><i key={it.label} style={{background:it.color}}/>)}<span>Legend</span></button>}
     {showLegend&&legendOpen&&show2D&&!chassisOpen&&!floorMode&&board.cables.length>0&&<div className="cable-legend" role="group" aria-label="Cable color legend">
      <select aria-label="Color cables by" value={cableMode} onChange={e=>setCableMode(e.target.value as CableColorMode)}><option value="type">Cable type</option><option value="vlan">VLAN</option><option value="subnet">Subnet</option><option value="vrf">VRF</option><option value="speed">Speed</option><option value="status">Link status</option></select>
+     <p className="legend-lights" aria-label="Link lights">{(['green','amber','red'] as const).map(k=><span key={k}><svg width="10" height="10" aria-hidden="true"><circle cx="5" cy="5" r="4" className={`end-light ${k}`}/></svg> {LIGHT_LEGEND[k]}</span>)}</p>
      {legendCounts&&<p className="legend-counts" aria-label="Link states">{([['STP BLK',legendCounts.blk,'blk'],['err-disabled',legendCounts.err,'err'],['suspended',legendCounts.susp,'susp'],['admin down',legendCounts.admin,'admin'],['no carrier',legendCounts.nocar,'nocar']] as [string,number,string][]).map(([l,n,k])=><span key={k} className={`lc lc-${k}${n?' on':''}`}><b>{n}</b> {l}</span>)}</p>}
      <ul className="legend-segs" onMouseLeave={()=>segFocus(null)}>{cableLegendItems(board,cableMode).slice(0,16).map(it=><li key={it.label} tabIndex={0} onMouseEnter={()=>segFocus(it.label)} onFocus={()=>segFocus(it.label)} onBlur={()=>segFocus(null)} title={`Highlight ${it.label} on the map`}><svg width="22" height="8" aria-hidden="true"><line x1="1" y1="4" x2="21" y2="4" stroke={it.color} strokeWidth="3.5" strokeDasharray={it.dash} strokeLinecap="round"/></svg>{it.label}</li>)}</ul>
      <div className="role-legend">{[...new Set(board.devices.map(v=>deviceRole(v,board)))].slice(0,10).map(r=>{const s=ROLE_STYLE[r as Role];return <span key={r} title={s.label}><svg width="16" height="16" viewBox="-9 -9 18 18" aria-hidden="true"><circle r="9" fill={s.color}/><g transform="translate(-6.5 -6.5) scale(.54)"><path d={s.icon} fill="none" stroke={s.ink} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></g></svg>{s.label}</span>;})}</div>

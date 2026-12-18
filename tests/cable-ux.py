@@ -104,6 +104,10 @@ with sync_playwright() as p:
     expect(page.locator('.cable-armed-bar')).to_be_visible()
     page.mouse.click(sw_box['x'] + sw_box['width'] / 2, sw_box['y'] + sw_box['height'] / 2)
     page.wait_for_timeout(250)
+    # v57 (Packet Tracer parity): a click on the device body lists its ports with the best free one first; a click on a port connects at once
+    chooser = page.locator('.port-chooser')
+    if chooser.count():
+        expect(chooser.locator('.pc-best')).to_be_focused(); page.keyboard.press('Enter'); page.wait_for_timeout(250)
     assert len(lab.board()['cables']) == c_before, 'Dragging onto device body + clicking far device must complete link'
     expect(page.locator('.cable-armed-bar')).to_have_count(0)
 

@@ -8,6 +8,9 @@ Offline TypeScript / React / Three.js networking practice. The Network Builder a
 - Drop equipment directly onto the Diagram, drag one device or a selection, or use Hand/Space to pan and touch to pinch-zoom. Tidy and manual placement affect the logical layout only, leaving the 2D map intact.
 - Select a cable to highlight it, or choose actual compatible ports to connect equipment. Patch segments and service cords are selectable without treating them as routed network hops.
 
+## v57 — Packet Tracer parity, batch 1: choose the port, see the link light
+With a cable in hand, click a device and its ports are listed — the best free port first, and every port says why it can or cannot take this cable; the second device lists its own, and the link is made on the two ports you chose. Every cable end now has a link light: green forwarding, amber held by spanning tree, red no link. The plan for the rest of Packet Tracer is in `docs/PT-PARITY.md`.
+
 ## v56 — the device library on the left, and every panel says what it is working on
 On a wide desktop the device library docks on the left, beside the map, with Configure on the right and the dock below. Each open panel names its device in its header, and the device on the map wears the same colour with a tag (Configure, CLI, Desktop, Console). Point at either side to light up the other. Learn ▸ Take the guided tour walks through it.
 

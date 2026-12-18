@@ -1,0 +1,30 @@
+/* Port chooser: light popover, one primary action, quiet list. */
+.port-chooser{position:fixed;z-index:40;width:min(340px,calc(100vw - 16px));max-height:min(520px,calc(100vh - 16px));display:flex;flex-direction:column;background:#fff;color:#14232b;border:1px solid #cfd9de;border-radius:12px;box-shadow:0 14px 34px rgba(15,30,38,.22);font:13px/1.35 system-ui,sans-serif;overflow:hidden;animation:atlas-pop var(--dur-spring,.24s) var(--spring,ease) backwards;transform-origin:top left}
+.port-chooser header{display:flex;align-items:center;gap:8px;padding:10px 12px 4px}
+.port-chooser header strong{font-size:15px}.port-chooser header span{color:#51636b;font-size:12px}
+.port-chooser .pc-x{margin-left:auto;width:28px;height:28px;min-height:28px!important;border:0;border-radius:8px;background:transparent;font-size:18px;color:#51636b;cursor:pointer}
+.port-chooser .pc-x:hover{background:#eef3f5}
+.port-chooser .pc-prompt{margin:0;padding:0 12px 8px;color:#33454d;font-size:12px}
+.port-chooser .pc-best{display:grid;gap:2px;margin:0 12px 8px;padding:8px 12px;text-align:left;border:0;border-radius:10px;background:var(--hl-selected,#2563eb);color:#fff;cursor:pointer}
+.port-chooser .pc-best b{font-size:13px}.port-chooser .pc-best small{font-size:11px;opacity:.9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.port-chooser .pc-best:focus-visible{outline:2px solid #0b2a6b;outline-offset:2px}
+.port-chooser .pc-search{margin:0 12px 6px;padding:6px 10px;border:1px solid #cfd9de;border-radius:8px;font:inherit;background:#fff;color:#14232b}
+.port-chooser .pc-list{overflow:auto;padding:0 6px 6px;min-height:0}
+.port-chooser .pc-group h4{margin:8px 6px 2px;font:600 11px system-ui;letter-spacing:.04em;text-transform:uppercase;color:#5e6e76}
+.port-chooser .pc-port{display:grid;grid-template-columns:10px minmax(0,auto) minmax(0,1fr);align-items:center;gap:8px;width:100%;min-height:32px!important;padding:4px 8px;border:0;border-radius:8px;background:transparent;text-align:left;color:#14232b;cursor:pointer}
+.port-chooser .pc-port:hover,.port-chooser .pc-port:focus-visible{background:#eef4ff;outline:none}
+.port-chooser .pc-port[aria-disabled=true]{cursor:not-allowed;color:#6b7c84}
+.port-chooser .pc-port[aria-disabled=true]:hover{background:#f6f8f9}
+.port-chooser .pc-dot{width:8px;height:8px;border-radius:50%;background:#16a34a}
+.port-chooser .st-taken .pc-dot{background:#2563eb}.port-chooser .st-unfit .pc-dot,.port-chooser .st-same .pc-dot{background:#b8c4ca}
+.port-chooser .pc-name{font-weight:600;white-space:nowrap}
+.port-chooser .pc-media{font-size:12px;color:#51636b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.port-chooser .pc-none{margin:4px 12px 8px;color:#8a3b0a;font-size:12px}
+.port-chooser footer{padding:6px 12px 8px;border-top:1px solid #e3eaed;color:#6b7c84;font-size:11px}
+svg.builder-diagram .chooser-hot .port-ring,svg.builder-diagram .chooser-hot rect,svg.builder-diagram .chooser-hot circle{stroke:var(--hl-selected,#2563eb)!important;stroke-width:3px!important;fill:var(--hl-selected,#2563eb)!important;fill-opacity:.35!important}
+/* link lights at each cable end */
+svg.builder-diagram .end-light,.legend-lights .end-light{stroke:#0b0e10;stroke-opacity:.45;stroke-width:1}
+.end-light.green{fill:#22c55e}.end-light.amber{fill:#f59e0b}.end-light.red{fill:#ef4444}
+.legend-lights{display:flex;flex-wrap:wrap;gap:4px 10px;margin:4px 0;font-size:12px;color:#33454d}.legend-lights span{display:inline-flex;align-items:center;gap:4px}
+@media (prefers-reduced-motion:reduce){.port-chooser{animation:none}}
+@media (max-width:600px){.port-chooser{left:8px!important;right:8px;top:auto!important;bottom:8px;width:auto;max-height:60vh}}
