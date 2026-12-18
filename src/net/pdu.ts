@@ -25,7 +25,7 @@ export function headers(p:Pdu|undefined,l2?:{src:string;dst:string;tag:number|nu
   const type=p.arp?'0x0806 (ARP)':p.ip6?'0x86DD (IPv6)':'0x0800 (IPv4)';
   const f:[string,string][]=[['Destination MAC',l2.dst],['Source MAC',l2.src]];
   if(l2.tag!==null)f.push(['802.1Q TPID','0x8100'],['PCP','0'],['DEI','0'],['VID',String(l2.tag)]);
-  f.push(['EtherType',type],['FCS',hex(hash(l2.src+l2.dst+type+(l2.tag??''))&0xffffffff,8)]);
+  f.push(['EtherType',type],['FCS',hex(hash(l2.src+l2.dst+type+(l2.tag??''))>>>0,8)]);
   out.push({layer:l2.tag!==null?'Ethernet 802.1Q':'Ethernet II',fields:f});
  }
  if(p.arp)out.push({layer:'ARP',fields:[['Hardware type','1 (Ethernet)'],['Protocol type','0x0800'],['Opcode',p.arp.op===1?'1 (request)':'2 (reply)'],['Sender MAC',p.arp.smac],['Sender IP',p.arp.sip],['Target MAC',p.arp.tmac],['Target IP',p.arp.tip]]});

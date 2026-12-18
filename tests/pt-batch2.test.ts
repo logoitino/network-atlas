@@ -38,6 +38,7 @@ test('fieldChanges explains NAT and leaves an unchanged frame alone',()=>{
  const b=headers({ip:{src:'203.0.113.2',dst:'8.8.8.8',ttl:63,proto:1},icmp:{type:8,code:0,id:1,seq:1}},{src:'cc:cc:cc:cc:cc:cc',dst:'dd:dd:dd:dd:dd:dd',tag:null});
  const ch=fieldChanges(a,b);assert.ok(ch.some(c=>/^Source IP 10\.0\.0\.5 → 203\.0\.113\.2: NAT/.test(c)),ch.join('\n'));assert.ok(ch.some(c=>/^TTL 64 → 63/.test(c)));
  assert.deepEqual(fieldChanges(a,a),[]);
+ assert.match(a[0].fields.find(([k])=>k==='FCS')![1],/^0x[0-9A-F]{8}$/,'the FCS is an unsigned 32-bit value');
  const pat=headers({ip:{src:'203.0.113.2',dst:'8.8.8.8',ttl:63,proto:1},icmp:{type:8,code:0,id:7,seq:1}},{src:'cc:cc:cc:cc:cc:cc',dst:'dd:dd:dd:dd:dd:dd',tag:null});
  assert.ok(fieldChanges(a,pat).some(c=>/^ICMP identifier 1 → 7: PAT/.test(c)));
 });
