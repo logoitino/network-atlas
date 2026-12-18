@@ -9,6 +9,7 @@ import type {Device} from '../board.ts';
 import type {Ip6If,Ip6AclRule,Host6Cfg,SimEvent} from './types.ts';
 import {deliver,isHostDev,isRouterDev,shortIf,type Ctx,type L3If,type Rec,type MacStore} from './topology.ts';
 import {macFor} from '../portTelemetry.ts';
+import {headers} from './pdu.ts';
 import {runRip,runEigrp,eigrpIfDefaults,type DvSpeaker,type DvAdj,type DvIface,type Family} from './dv.ts';
 
 // ------------------------------------------------------------------ address arithmetic
@@ -28,6 +29,8 @@ export const isMulticast6=(a:string)=>/^ff/i.test(v6norm(a));
 export function eui64(mac:string):number[]{const b=mac.replace(/[^0-9a-f]/gi,'').match(/../g)!.map(x=>parseInt(x,16));b[0]^=0x02;return [(b[0]<<8)|b[1],(b[2]<<8)|0xff,(0xfe<<8)|b[3],(b[4]<<8)|b[5]];}
 export const withIid=(prefix:string,iid:number[])=>{const p=v6parse(prefix)!;return v6fmt([...p.slice(0,4),...iid]);};
 export const solicitedNode=(a:string)=>{const h=v6parse(a)!;return v6fmt([0xff02,0,0,0,0,1,0xff00|(h[6]&0xff),h[7]]);};
+/** the Ethernet multicast MAC a solicited-node group maps to (33:33 + the address's low 32 bits: ff + its low 24) */
+export const solicitedMac=(a:string)=>{const h=v6parse(a);if(!h)return '33:33:ff:00:00:00';const b=[0xff,h[6]&0xff,h[7]>>8,h[7]&0xff];return '33:33:'+b.map(x=>x.toString(16).padStart(2,'0')).join(':');};
 const famV6:Family={major:()=>undefined,covers:(s,p)=>{const [sn,sl]=s.split('/'),[pn,pl]=p.split('/');return Number(pl)>=Number(sl)&&v6net(pn,Number(sl))===v6net(sn,Number(sl));},maskOf:(p)=>p.split('/')[1]};
 
 // ------------------------------------------------------------------ model
@@ -187,11 +190,11 @@ function walk(c:Ctx,m:V6Model,mac:MacStore|null,rec:Rec|null,nd:Nd6Cache,from:st
   const tgt=egress.segment.map(k=>m.byKey.get(k)!).find(v=>v.ll===nh||v.addrs.some(a=>a.addr===nh&&a.state==='PREFERRED'));
   const cache=nd.get(cur)??new Map();nd.set(cur,cache);
   if(!tgt){cache.set(nh,{mac:'',iface:egress.name,state:'INCMP',age:0});emit({device:cur,kind:'NDP',summary:`NDP neighbor solicitation for ${nh} (to ${solicitedNode(nh)}) — no answer`,layers:{in:[],out:[`Layer 3: ICMPv6 type 135 target ${nh}`]},action:'drop',reason:'address unreachable'});return {ok:false,at:cur,type:'unreachable-host',by:cur,reason:`${d.name}: ${nh} does not answer neighbor solicitation (address unreachable)`,hops};}
-  if(!cache.get(nh)||cache.get(nh)!.state==='INCMP'){emit({device:cur,kind:'NDP',summary:`NDP NS ${egress.ll??''} → ${solicitedNode(nh)} who has ${nh}?`,layers:{in:[],out:[`Layer 3: ICMPv6 type 135 target ${nh}`]},action:'send'});
-   emit({device:tgt.dev.id,kind:'NDP',summary:`NDP NA ${nh} is at ${tgt.l3.mac}`,layers:{in:[],out:[`Layer 3: ICMPv6 type 136 target ${nh}`]},action:'reply'});
+  if(!cache.get(nh)||cache.get(nh)!.state==='INCMP'){emit({device:cur,kind:'NDP',summary:`NDP NS ${egress.ll??''} → ${solicitedNode(nh)} who has ${nh}?`,layers:{in:[],out:[`Layer 3: ICMPv6 type 135 target ${nh}`]},headers:headers({ip6:{src:egress.ll??'::',dst:solicitedNode(nh),hl:255,next:58},icmp6:{type:135,code:0,target:nh,lla:egress.l3.mac}},{src:egress.l3.mac,dst:solicitedMac(nh),tag:null}),action:'send'});
+   emit({device:tgt.dev.id,kind:'NDP',summary:`NDP NA ${nh} is at ${tgt.l3.mac}`,layers:{in:[],out:[`Layer 3: ICMPv6 type 136 target ${nh}`]},headers:headers({ip6:{src:nh,dst:egress.ll??'::',hl:255,next:58},icmp6:{type:136,code:0,target:nh,lla:tgt.l3.mac}},{src:tgt.l3.mac,dst:egress.l3.mac,tag:null}),action:'reply'});
    cache.set(nh,{mac:tgt.l3.mac,iface:egress.name,state:'REACH',age:0});const back=nd.get(tgt.dev.id)??new Map();nd.set(tgt.dev.id,back);if(egress.ll&&!back.has(egress.ll))back.set(egress.ll,{mac:egress.l3.mac,iface:tgt.name,state:'STALE',age:0});}
   // the frame crosses layer 2 (switches, VLANs, STP, port security) for real
-  const heard=deliver(c,mac,rec,egress.l3,{src:egress.l3.mac,dst:tgt.l3.mac,kind:'ICMPv6',summary:`ICMPv6 ${kind} ${src} → ${dst} Hop Limit ${hl}`,l3:[`Layer 3: IPv6 Src ${src} Dst ${dst} Hop Limit ${hl}`,'Layer 4: ICMPv6 '+(kind==='echo-request'?'type 128':'type 129')]});
+  const heard=deliver(c,mac,rec,egress.l3,{src:egress.l3.mac,dst:tgt.l3.mac,kind:'ICMPv6',pdu:{ip6:{src,dst,hl,next:58},icmp6:{type:kind==='echo-request'?128:129,code:0}},summary:`ICMPv6 ${kind} ${src} → ${dst} Hop Limit ${hl}`,l3:[`Layer 3: IPv6 Src ${src} Dst ${dst} Hop Limit ${hl}`,'Layer 4: ICMPv6 '+(kind==='echo-request'?'type 128':'type 129')]});
   if(!heard.some(x=>x.key===tgt.key))return {ok:false,at:cur,type:'timeout',reason:'frame lost at layer 2',hops};
   inIf=tgt;cur=tgt.dev.id;hops++;}
  return {ok:false,at:cur,type:'timeout',hops};}

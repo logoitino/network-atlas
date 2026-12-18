@@ -8,6 +8,9 @@ Offline TypeScript / React / Three.js networking practice. The Network Builder a
 - Drop equipment directly onto the Diagram, drag one device or a selection, or use Hand/Space to pan and touch to pinch-zoom. Tidy and manual placement affect the logical layout only, leaving the 2D map intact.
 - Select a cable to highlight it, or choose actual compatible ports to connect equipment. Patch segments and service cords are selectable without treating them as routed network hops.
 
+## v58 — Packet Tracer parity, batch 2: inbound, outbound and Challenge me
+Open any event in Simulation: Inbound PDU Details shows the frame as it arrived, Outbound PDU Details shows it as it left, with a plain list of what this device changed (TTL, MAC addresses, VLAN tag, NAT). IPv6 frames now show their IPv6 and ICMPv6 headers. Challenge me asks what the device does with the PDU and which layer decided, then explains — a router that routes a packet is answered “forwards it”, even though the simulator logs that hop as a receive and a send. The Diagram view uses the same port chooser as the map, and the Simulation filters fold behind Edit filters so the event list has room.
+
 ## v57 — Packet Tracer parity, batch 1: choose the port, see the link light
 With a cable in hand, click a device and its ports are listed — the best free port first, and every port says why it can or cannot take this cable; the second device lists its own, and the link is made on the two ports you chose. Every cable end now has a link light: green forwarding, amber held by spanning tree, red no link. The plan for the rest of Packet Tracer is in `docs/PT-PARITY.md`.
 

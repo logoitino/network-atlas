@@ -1,0 +1,22 @@
+/* PDU information: Inbound / Outbound details, what changed, Challenge me (light, calm, one accent) */
+.pdu-detail .pdu-tabs button{white-space:nowrap}
+.pdu-detail .pdu-side-note{margin:8px 16px 0;color:#51636b}
+.pdu-detail .pdu-empty{margin:12px 16px}
+.pdu-detail .pdu-changes{margin:10px 16px 0;padding:10px 12px;border:1px solid #cfe0f5;border-left:4px solid var(--hl-selected,#2563eb);border-radius:10px;background:#f5f9ff}
+.pdu-detail .pdu-changes h4{margin:0 0 6px;font:650 12px system-ui,sans-serif;color:#14232b}
+.pdu-detail .pdu-changes ul{margin:0;padding-left:18px;display:grid;gap:4px;font-size:13px;line-height:1.4;color:#22343c}
+.pdu-detail .pdu-challenge{display:grid;gap:12px;padding:12px 16px;max-height:50vh;overflow:auto}
+.pdu-detail .pc-q{margin:0;padding:10px 12px;border:1px solid #dbe3e7;border-radius:10px}
+.pdu-detail .pc-q legend{padding:0 4px;font:650 13px system-ui,sans-serif;color:#14232b}
+.pdu-detail .pc-choices{display:grid;gap:6px;margin-top:6px}
+.pdu-detail .pc-choices button{min-height:32px;padding:6px 10px;text-align:left;border:1px solid #cfd9de;border-radius:8px;background:#fff;color:#14232b;font:13px system-ui,sans-serif;cursor:pointer}
+.pdu-detail .pc-choices button:hover:not(:disabled){background:#eef4ff;border-color:#9db8ef}
+.pdu-detail .pc-choices button:disabled{cursor:default;opacity:1}
+.pdu-detail .pc-choices button.is-right{border-color:#16a34a;background:#effaf3;color:#0f5132}
+.pdu-detail .pc-choices button.is-wrong{border-color:#dc2626;background:#fdf1f1;color:#7f1d1d}
+.pdu-detail .pc-result{margin:8px 0 0;font-size:13px;line-height:1.4}.pdu-detail .pc-result.ok{color:#0f5132}.pdu-detail .pc-result.no{color:#7f1d1d}
+.pdu-detail .pc-again{justify-self:start;min-height:28px;padding:0 12px;border:1px solid #cfd9de;border-radius:8px;background:#fff;color:#14232b;cursor:pointer}
+@media (max-width:600px){.pdu-detail .pdu-tabs{overflow-x:auto;scrollbar-width:none}.pdu-detail .pdu-tabs button{flex:0 0 auto}}
+/* the event list's header row is sticky: a row scrolled into view (the cursor, a click) stops below it, never under it */
+.sim-events tbody tr{scroll-margin-top:34px}
+.sim-panel .sim-edit-filters[aria-expanded=true]{background:#eef4ff;border-color:#9db8ef}

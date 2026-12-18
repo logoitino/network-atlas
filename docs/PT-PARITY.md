@@ -7,8 +7,9 @@ feel, held to an Apple-like standard — **adding and improving only, never remo
 
 | Batch | What | Status |
 |---|---|---|
-| 1 | **Port chooser** on the 2D map (pick a cable, click a device → its ports, best free first, every row says why; second device the same) · **link lights** green/amber (STP)/red at every cable end, explained in the legend | built, in review |
-| 2 | PDU **Inbound / Outbound** detail tabs + missing headers (STP BPDU, CDP/LLDP, IPv6/ICMPv6, HSRP, RIP, EIGRP, HTTP) · **Challenge me** on a PDU | next |
+| 1 | **Port chooser** on the 2D map (pick a cable, click a device → its ports, best free first, every row says why; second device the same) · **link lights** green/amber (STP)/red at every cable end, explained in the legend | live (`9ad2e57`) |
+| 2 | PDU **Inbound / Outbound** detail tabs with "what this device changed" (TTL, MAC rewrite, VLAN tag, NAT) · headers for every PDU the simulator sends that had none (IPv6, ICMPv6, NDP with the solicited-node MAC; EtherType 0x86DD) · **Challenge me** (what does it do, which layer decided) · Diagram view on the shared port chooser · Simulation filters fold behind **Edit filters** so the event list keeps its room | built, in review |
+| 2b | Simulate the control-plane hellos as PDUs (STP BPDU, CDP/LLDP, HSRP, RIP, EIGRP) so they appear in the event list with their own headers — today these protocols are computed, not sent as frames | planned |
 | 3 | **Complex PDU** full fields (source IP/port, TOS/DSCP, sequence, TCP/UDP/DHCP/ARP) · **constant delay** | planned |
 | 4 | **Activity runtime** (countdown timer, feature locks, seeded variables) · **Activity Wizard editor** (add/edit/delete/weight items) · Instructions window | planned |
 | 5 | **Straight-through vs crossover** with `mdix auto` · device families: **hub**, **cloud/WAN emulation**, printer, tablet, smartphone, TV | planned |
@@ -53,8 +54,8 @@ Substitutes are listed in section 3 of the inventory below.
 | Add Complex PDU | PARTIAL | `ui/BottomDock.tsx:134 ComplexSpec`, `:136` dialog, `COMPLEX_PROTOS :135` | It has protocol, source device, destination, port, TTL, size and a periodic interval. It lacks source IP and source port, TOS/DSCP and sequence number, and offers only 11 protocols (no TCP/UDP raw, DHCP or ARP). |
 | Scenarios and the user-created PDU list | HAVE | `PduTable BottomDock.tsx:118`; new/delete `Builder.tsx:3817-3818`; fire/edit/delete `:2506/2517/2524`; periodic timer `:2515` | Rows show no per-PDU colour column. |
 | Inspect window, OSI Model tab | HAVE | `PduDetail` tabs `SimPanel.tsx:92`; `net/osi.ts:29 osiView` | — |
-| Inbound/Outbound PDU Details | PARTIAL | One "PDU Formats" tab; `net/pdu.ts:18 headers` covers Ethernet II, 802.1Q, ARP, IPv4, ICMP, OSPF Hello, TCP, UDP and DHCP, plus a generic `l7` block (DNS and apps, `engine.ts:949`) | No separate inbound and outbound frames. No STP BPDU, CDP/LLDP, IPv6/ICMPv6, HSRP, RIP/EIGRP or HTTP header fields. |
-| "Challenge me" | MISSING | no match | — |
+| Inbound/Outbound PDU Details | HAVE (batch 2) | `src/net/pduView.ts pduSides/fieldChanges`, `PduDetail` tabs in `src/ui/SimPanel.tsx`; IPv6/ICMPv6/NDP headers in `net/pdu.ts` | STP BPDU, CDP/LLDP, HSRP, RIP/EIGRP are not sent as simulated frames yet (batch 2b) |
+| "Challenge me" | HAVE (batch 2) | `src/learn/pduChallenge.ts challengesFor` | — |
 
 ### C. Device dialogs
 | Item | Status | Evidence | What's missing |

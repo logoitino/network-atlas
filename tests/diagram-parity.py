@@ -41,9 +41,11 @@ with sync_playwright() as p:
  pg.get_by_label('Search equipment').fill('Cat6');cab=pg.get_by_role('button',name='Cable Cat6',exact=False).first
  sx,sy=xy(cab);tx,ty=xy(sym);pg.mouse.move(sx,sy);pg.mouse.down();pg.mouse.move(tx,ty,steps=8);pg.mouse.up()
  first=pg.get_by_role('dialog',name=f'Choose a port on {dev["name"]}',exact=True)
- expect(first).to_be_visible();first.locator('.diagram-port-list button:enabled').first.click()
+ expect(first).to_be_visible()
+ # v58 (PT parity batch 2): with a data cable in hand the Diagram uses the shared port chooser — best free port first
+ expect(first.locator('.pc-best')).to_be_visible();first.locator('.pc-port.st-free').first.click()
  svg.locator(f'[data-dev="{second["id"]}"] use').click()
- dialog=pg.get_by_role('dialog',name=f'Choose a port on {second["name"]}',exact=True);dialog.locator('.diagram-port-list button:enabled').first.click()
+ dialog=pg.get_by_role('dialog',name=f'Choose a port on {second["name"]}',exact=True);expect(dialog.locator('.pc-prompt')).to_contain_text('finish the link');dialog.locator('.pc-best').click()
  pg.wait_for_timeout(700);new=L.board()['cables'];assert len(new)==len(bd['cables'])+1
  added=new[-1];assert {added['a']['device'],added['b']['device']}=={dev['id'],second['id']}
  # Explicit inspection is non-destructive even in Delete mode; a type swap keeps the cable identity.
