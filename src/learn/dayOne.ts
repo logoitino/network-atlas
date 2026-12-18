@@ -7,6 +7,7 @@ import type {Board,Device} from '../board.ts';
 import {dev,host,wire,board} from '../exercises/kit.ts';
 import {reach,linkProblem,cableOn} from '../exercises/kit.ts';
 import type {GuideStep,HowTo,GuideTarget} from './howto.ts';
+import {boardSig,loadProgress} from './howto.ts';
 import type {WhyTopic} from './why.ts';
 import type {CareerProgress} from './career.ts';
 import {typeAt} from './protocolLab.ts';
@@ -172,8 +173,18 @@ export function guideCompletion(h:Pick<HowTo,'id'|'title'|'steps'|'scenario'>,p?
  const achieved=h.steps.filter(s=>!s.extra&&!s.realGear).map(s=>s.title).slice(0,6);
  if(String(h.id).startsWith('day1-')){const id=String(h.id).slice(5),i=DAY_ONE.findIndex(l=>l.id===id),l=DAY_ONE[i],nx=DAY_ONE[i+1];
   const after=p?nextOnLadder(markLearn(p,'dayOne',id)):undefined;
+  // the capstone (no nx) advances up the ladder even when earlier lessons are unrecorded: finishing it proves the stage,
+  // and sandboxed progress is memory-only, so rewinding to lesson 1 would loop the learner (Dec 18 feedback).
+  const up=!nx&&p?nextOnLadder({...p,learn:{...(p.learn??{}),dayOne:DAY_ONE.map(x=>x.id)}})??after:after;
   return {title:`Lesson ${l?.n??''} complete: ${l?.title??h.title}`,win:l?.win??'Every step checks out.',achieved,back:'Back to path',
-   ...(nx?{next:{label:`Next lesson: ${nx.title} ▸`,item:{id:`dayone:${nx.id}`,kind:'dayone',ref:nx.id,title:nx.title}}}:after?{next:{label:`Next: ${after.item.title} ▸`,item:after.item}}:{})};}
+   ...(nx?{next:{label:`Next lesson: ${nx.title} ▸`,item:{id:`dayone:${nx.id}`,kind:'dayone',ref:nx.id,title:nx.title}}}:up?{next:{label:`Next: ${up.item.title} ▸`,item:up.item}}:{})};}
  const after=p?nextOnLadder(h.scenario&&h.scenario!=='exercise'?markLearn(p,'howtos',h.scenario):p):undefined;
  return {title:`${h.title}: done`,win:'Every step checks out on your network.',achieved,back:'Back to path',...(after?{next:{label:`Next: ${after.item.title} ▸`,item:after.item}}:{})};
 }
+/** A project backup restore must not silently drop the learner's lesson tasks (Dec 18 feedback): a day-one lesson guide
+    checks the live board, so it reopens on the restored work — the same board keeps its ticks, a new board re-derives
+    them from the new work. Build/career guides are board-specific and still close. */
+export function dayOneSessionOnProjectOpen(howId:string|null|undefined,savedProgress:string|null|undefined,b:Board):'close'|'keep'|'fresh'{
+ if(!howId||!howId.startsWith('day1-'))return 'close';
+ try{const s=loadProgress(savedProgress??null);if(s?.sig===boardSig(b))return 'keep';}catch{/* unparsable session: re-derive */}
+ return 'fresh';}

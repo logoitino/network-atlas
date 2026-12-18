@@ -106,7 +106,7 @@ import {ALL_BUILD_TIERS,type BuildTierId,type CoachAction} from './learn/askCoac
 import type {CcnaLabItem} from './learn/ccna';
 import {useOnboarding,menuShown,trayAllowed,setTier,restartFirstRun,setLadderFolded,clearPending,syncTier,LEVEL_OF,type FirstRunCtx} from './ui/onboarding/onboarding';
 import {FirstRunCoach,NextStepPill} from './ui/onboarding/FirstRun';
-import {DAY_ONE,dayOneHowTo,ladderDone,markLearn,guideCompletion,type LadderItem,type LearnProgress} from './learn/dayOne';
+import {DAY_ONE,dayOneHowTo,dayOneSessionOnProjectOpen,ladderDone,markLearn,guideCompletion,type LadderItem,type LearnProgress} from './learn/dayOne';
 import {labBoard} from './learn/protocolLab';
 import {whyForDevice,whyForPort} from './learn/why';
 import {LearnPath,WhyChips,GuideCompleteCard} from './ui/LearnPath';
@@ -254,7 +254,7 @@ import {handbook as studioHandbook} from './ui/studio/studioData';
 const handbookCards=()=>{try{return studioHandbook.cards();}catch{return [];}};
 import {HandbookPanel} from './ui/studio/HandbookPanel';
 import {ProTip} from './ui/studio/ProTip';
-import {consumeStudioOpen,rememberBuilder,resumeBuilder} from './ui/builderSession.ts';
+import {consumeStudioOpen,rememberBuilder,resumeBuilder,readGuideSession,clearGuideSession} from './ui/builderSession.ts';
 import {PlansView} from './plans/PlansView.tsx';
 import {boardGeneration,resetBoardSurfaceState} from './ui/surfaceState.ts';
 import {takeRun,takeLink,newProject,type StudioOpen,type StudioRun,type HandbookLinkReq} from './ui/studio/bridge'; // v43: last — it pulls in ledMeaning, whose imports must not run before the CLI registry
@@ -1830,6 +1830,10 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
   configurable device, so the unsaved chip starts at 0 and only the learner's own edits count. */
  function asSaved(b:Board):Board{let changed=false;const devices=b.devices.map(d=>{if(d.kind==='patch'||isHost(d)||noNetCfg(d))return d;let n=0;try{n=unsavedCount(d);}catch{return d;}if(!n)return d;
    try{const cfg=currentConfig(d);changed=true;return {...d,net:saveStartup(d,{startup:cfg})};}catch{return d;}});return changed?{...b,devices}:b;}
+ /** Opening a saved project keeps an open day-one lesson's tasks on screen (Dec 18 feedback): the same board keeps its
+     ticks, a different board re-derives them from the new work. Build/career guides are board-specific and still close. */
+ function keepLessonOnOpen(nb:Board){const kept=howto;if(!kept||!kept.id.startsWith('day1-'))return;
+  if(dayOneSessionOnProjectOpen(kept.id,readGuideSession(kept.id).progress,nb)==='fresh'){clearGuideSession(kept.id);setHowto({...kept});}else setHowto(kept);}
  function replace(next0:Board,message:string,kind:SwitchKind='lab'){dismissToolboxes(kind); /* task 0: a new board puts the old one's tools away first; a caller that opens its own panel afterwards (an exercise's traffic) still wins */const next=asSaved(next0);engine.resync(next);exportedBoard.current=next;stockLab.current=false; /* a just-loaded lab / file matches its source: nothing to export yet */setTeach(null); /* a teaching card about the old workspace never survives loading a new one */
   // a new board ends everything tied to the old one: its build guide (callers that bring a guide set it right after) and the career overlay
   setGuide(null);setHowto(null);setWalk(null);setMissionRef(null);guideAssist.current=undefined;if(careerOpen)setCareerOpen(false);
@@ -1837,6 +1841,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
   setWorldArrival(null);setWorldPlace(null);setDcSitePick(undefined);siteFit.current=null;worldReturn.set(undefined);
   update(next,message,false,true);setUndoBoard(board.devices.length||board.racks.length?board:null);undoAfter.current=next;undoKind.current='replace';
   setPick('');setConfigPort('');setChassisOpen(false);setLiveOpen(false);dismissHoverNow();clearLive();setCam2d({x:0,y:0,zoom:1});setPlacement('');setStackTarget('');setFile(null);setFileMessage('');setWireStart(noEnd());setWireEnd(noEnd());setTraceFrom('');setTraceTo('');setChosenCable('');
+  if(kind==='open')keepLessonOnOpen(next); // every project open (dialog, recent, file, import) keeps the lesson tasks
  }
  function trace(){
   if(traceMode==='l3'){trace3();return;}
