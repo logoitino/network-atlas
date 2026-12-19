@@ -1,6 +1,6 @@
 import {useEffect,useId,useRef,useState} from 'react';
 import {unitSystem} from '../../planner/units.ts';
-import {Blueprint3D} from './Blueprint3D';
+import {Blueprint3D} from './Blueprint3D.tsx'; /* explicit .tsx: on case-insensitive macOS './Blueprint3D' resolves to blueprint3d.ts */
 import {confirmedExterior,isOutline,loadPlanImage,MAX_CORNERS,MARKER_KINDS,planArea,planPerimeter,pointInOutline,restoreBlueprintBackup,surveyScale,type Blueprint,type BlueprintMarker,type OutlinePoint} from './blueprint.ts';
 import './blueprint.css';
 
