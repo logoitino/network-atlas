@@ -3,6 +3,8 @@
    nearest corner, remembered), collapses to a slim rail with the progress ring, and becomes a bottom sheet on a phone.
    State and checks come from useGuide (learn agent); "Show me" goes through ui/highlight.ts. */
 import {ProTip} from './studio/ProTip';
+import {CopyButton,CopySelection} from './CopyButton';
+import {copyText} from './clipboard.ts';
 import {WhyChips} from './LearnPath';
 import {restMessage} from './useGuide';
 import {WhyItFailed} from './GuidedFix';
@@ -47,7 +49,8 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
  useEffect(()=>{if(resetToken&&!RESET.has(resetToken)){RESET.add(resetToken);g.reset();}},[resetToken]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!onScore)return;const sc=g.careerScore?.();if(sc)onScore(sc);},[g.progress]); // eslint-disable-line react-hooks/exhaustive-deps
  const [place,setPlaceRaw]=useState<Place>(loadPlace),[menu,setMenu]=useState(false),[result,setResult]=useState<{id:string;ok:boolean;detail:string}|null>(null);
- const [openPhase,setOpenPhase]=useState<string|null>(null),[viewId,setViewId]=useState<string|null>(null),[copied,setCopied]=useState(false);
+ const [openPhase,setOpenPhase]=useState<string|null>(null),[viewId,setViewId]=useState<string|null>(null);
+ const [checklistCopy,setChecklistCopy]=useState<{text:string;copied:boolean;id:number}|null>(null);
  const [popOn,setPopOn]=useState<boolean>(()=>loadPopQuizEnabled()),[popIdx,setPopIdx]=useState(0),[popPick,setPopPick]=useState<number|undefined>(undefined),[popShow,setPopShow]=useState(false);
  const panel=useRef<HTMLElement>(null);
  const setPlace=(f:(p:Place)=>Place)=>setPlaceRaw(p=>{const n=f(p);try{localStorage.setItem(POS_KEY,JSON.stringify(n));}catch{/* private mode */}return n;});
@@ -55,7 +58,7 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
  const current=g.current,shown:GuideStep|undefined=(viewId?steps.find(s=>s.id===viewId):undefined)??current;
  const phases=useMemo(()=>howTo.phases.filter(ph=>steps.some(s=>s.phase===ph.id&&!s.extra)),[howTo,steps]);
  const extras=steps.filter(s=>s.extra);
- useEffect(()=>{setResult(null);setCopied(false);setPopIdx(0);setPopPick(undefined);setPopShow(false);},[shown?.id]);
+ useEffect(()=>{setResult(null);setPopIdx(0);setPopPick(undefined);setPopShow(false);},[shown?.id]);
  const popQuiz=useMemo(()=>shown&&popOn?popQuizForStep(shown,popIdx):undefined,[shown,popOn,popIdx]);
  useEffect(()=>{if(current)setOpenPhase(current.phase);},[current?.phase]);
  useEffect(()=>()=>clearHighlight(),[]);
@@ -152,11 +155,12 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
    {menu&&<div className="g2-menu" role="menu" onMouseLeave={()=>setMenu(false)}>
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);if(place.mode==='dock')floatIt();else setPlace(q=>({...q,mode:'dock'}));}}>{place.mode==='dock'?'Float the guide':'Dock on the right'}</button>
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);doRest();}}>Do the rest for me</button>
-    <button role="menuitem" type="button" onClick={()=>{setMenu(false);const txt=[howTo.title,'',...steps.map(s=>`${p?.done.has(s.id)?'[x]':'[ ]'} ${s.title}`)].join('\n');void navigator.clipboard?.writeText(txt);}}>Copy checklist</button>
+    <button role="menuitem" type="button" onClick={()=>{setMenu(false);const text=[howTo.title,'',...steps.map(s=>`${p?.done.has(s.id)?'[x]':'[ ]'} ${s.title}`)].join('\n');void copyText(text).then(copied=>setChecklistCopy(previous=>({text,copied,id:(previous?.id??0)+1})));}}>Copy checklist</button>
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);g.reset();}}>Start over</button>
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);onClose();}}>Close guide</button>
    </div>}
   </header>
+  {checklistCopy&&<div className="g2-checklist-copy">{checklistCopy.copied?<span role="status">Checklist copied to clipboard.</span>:<CopySelection key={checklistCopy.id} text={checklistCopy.text} label="Checklist to copy"/>}<button type="button" onClick={()=>setChecklistCopy(null)}>Dismiss</button></div>}
   <div className="g2-body">
    <nav className="g2-phases" aria-label="Steps">
     {phases.map(ph=>{const ps=steps.filter(s=>s.phase===ph.id&&!s.extra),d=ps.filter(s=>p?.done.has(s.id)).length,open=openPhase===ph.id;
@@ -173,7 +177,7 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
     {hint>=1&&shown.hints&&<p className="g2-hint"><b>Hint:</b> {shown.hints[0]}{hint>=2?` — ${shown.hints[1]}`:''}</p>}
     {(hint>=3||!shown.hints||g.mode==='expert')&&<div className="g2-do">
      {shown.do.cli&&<div className="g2-cli"><div className="g2-cli-head"><span>{shown.do.cli.shell==='host'?'Command prompt':'CLI'} · {board.devices.find(d=>d.id===shown.do.cli!.device)?.name??shown.do.cli.device}</span>
-      <button type="button" onClick={()=>{void navigator.clipboard?.writeText(shown.do.cli!.lines.join('\n'));setCopied(true);}}>{copied?'Copied':'Copy'}</button>
+      <CopyButton key={shown.id} text={shown.do.cli.lines.join('\n')} label="Commands to copy"/>
       {(onTypeCli||shown.apply)&&!p?.done.has(shown.id)&&!(runCheck&&!shown.check&&!shown.apply)&&<button type="button" onClick={()=>{const c=shown.do.cli!;if(shown.apply){openCli?.(c.device,c.shell==='host'?'host':'console');g.doIt(shown.id);}else onTypeCli?.(c.device,c.lines,c.shell==='host'?'host':'console');}}>Type it in the {shown.do.cli.shell==='host'?'shell':'CLI'}</button>}
       {openCli&&<button type="button" onClick={()=>openCli(shown.do.cli!.device,shown.do.cli!.shell==='host'?'host':'console')}>Open {shown.do.cli.shell==='host'?'Desktop':'CLI'}</button>}</div><pre>{shown.do.cli.lines.join('\n')}</pre></div>}
      {shown.do.ui&&shown.do.ui.length>0&&<ol className="g2-ui">{shown.do.ui.map((u,i)=><li key={i}>{u}</li>)}</ol>}

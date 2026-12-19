@@ -5,6 +5,7 @@ import {useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import type {Board} from '../board.ts';
 import {DialogShell} from './DialogShell.tsx';
+import {copyText} from './clipboard.ts';
 import {
  buildFeedbackContext,clearFeedback,deleteFeedback,downloadFeedbackDigest,downloadFeedbackFile,
  downloadFeedbackImage,FEEDBACK_CATEGORIES,FEEDBACK_FORM_URL,FEEDBACK_SEVERITIES,filterFeedback,
@@ -93,12 +94,7 @@ export function FeedbackDialog({board,context,onClose}:{
 
  async function copyUrl(label:string,url:string){
   setError('');
-  let ok=false;
-  try{
-   if(typeof navigator!=='undefined'&&navigator.clipboard?.writeText){
-    ok=await navigator.clipboard.writeText(url).then(()=>true,()=>false);
-   }
-  }catch{ok=false;}
+  const ok=await copyText(url);
   if(ok){
    setFallbackUrl(null);
    setStatus(`Copied ${label} link — paste it into your browser address bar.`);
@@ -126,7 +122,7 @@ export function FeedbackDialog({board,context,onClose}:{
   const url=dest==='slack'?SLACK_FEEDBACK_URL:dest==='form'?FEEDBACK_FORM_URL:'';
   const label=dest==='slack'?SLACK_FEEDBACK_CHANNEL:'the Feedback Form';
   /* Start clipboard write while document is still focused, then open destination synchronously in the same click tick */
-  const copyP=typeof navigator!=='undefined'&&navigator.clipboard?.writeText?navigator.clipboard.writeText(text).then(()=>true,()=>false):Promise.resolve(false);
+  const copyP=copyText(text);
   if(url){try{window.open(url,'_blank','noopener,noreferrer');}catch{/* */}}
   const copied=await copyP;
   if(!copied){

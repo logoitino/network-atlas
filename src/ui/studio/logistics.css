@@ -1,0 +1,39 @@
+/* DESIGN PHILOSOPHY: Field ledger — Swiss-style ruled rows, quiet Studio neutrals,
+   and one green action. Inherited Studio sans for labels, local mono for aligned
+   counts. Stacked at narrow widths; no card grid or row animations. */
+.st-logistics{container:st-logistics / inline-size;min-width:0;--st-logistics-line:#e3eaee;--st-logistics-target:36px}
+.st-logistics-head{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:var(--sp-2,8px) var(--sp-4,16px)}
+.st-logistics-head>div{flex:1 1 16rem;min-width:0}
+.st-logistics .st-logistics-head h3{margin:0 0 var(--sp-1,4px);font-weight:var(--atlas-panel-title-w,650)}
+.st-logistics-head p{color:var(--atlas-help,#5b6b73);margin:0;max-width:68ch}
+.st-logistics-summary,.st-logistics-empty{margin:var(--sp-3,12px) 0 0;padding:var(--sp-2,8px) var(--sp-3,12px);border-radius:var(--atlas-field-r,6px);background:#f4f7f8;color:#33454d}
+.st-logistics-summary strong,.st-logistics-quantity strong{font-variant-numeric:tabular-nums}
+.st-logistics-list{list-style:none;padding:0;margin:var(--sp-2,8px) 0 0}
+.st-logistics-material,.st-logistics-entry{border-bottom:1px solid var(--st-logistics-line);min-width:0}
+.st-logistics-list>li:last-child{border-bottom:0}
+.st-logistics-material{display:grid;align-items:start;gap:var(--sp-3,12px);padding:var(--sp-3,12px) 0}
+.st-logistics-name,.st-logistics-entry-copy{display:grid;gap:var(--sp-1,4px);min-width:0;overflow-wrap:anywhere}
+.st-logistics-meta{font-size:var(--fs-xs,11px);color:var(--atlas-help,#5b6b73)}
+.st-logistics-state{justify-self:start;max-width:100%;padding:0 var(--sp-2,8px);border-radius:999px;background:#eef3f5;color:#33454d;line-height:1.8;font-weight:600;font-size:var(--fs-xs,11px)}
+.st-logistics-state[data-tone=warn]{background:#fef3c7;color:#92400e}
+.st-logistics-state[data-tone=ok]{background:#e6f4ef;color:#0b6b4f}
+.st-logistics-quantities{display:grid;align-items:start;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-2,8px)}
+.st-logistics-quantity,.st-logistics-field,.st-logistics-fields>label{display:grid;align-content:start;gap:var(--sp-1,4px);min-width:0;overflow-wrap:anywhere}
+.st-logistics-quantity :is(label,span),.st-logistics-fields label{color:#33454d;font-weight:600}
+.st-logistics-quantity :is(strong,input){font-family:ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+.st-logistics-quantity strong{display:flex;align-items:center;min-height:var(--st-logistics-target)}
+.st-logistics-error{color:var(--atlas-danger,#b42318)}
+main.studio .st-main .st-logistics button,main.studio .st-main .st-logistics :is(input,select,textarea){min-height:var(--st-logistics-target)}
+main.studio .st-main .st-logistics :is(input,select,textarea){box-sizing:border-box;width:100%;min-width:0}
+main.studio .st-main .st-logistics-quantity input{font-family:ui-monospace,Menlo,monospace}
+main.studio .st-main .st-logistics textarea{padding:var(--sp-2,8px);resize:vertical}
+main.studio .st-main .st-logistics-entry-toggle{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:var(--sp-2,8px);width:100%;padding:var(--sp-2,8px);border-color:transparent;text-align:left;line-height:1.4}
+.st-logistics-entry-toggle[aria-expanded=true] .st-logistics-entry-copy>strong{color:var(--atlas-primary,#0b7a5a)}
+.st-logistics-entry-toggle:focus-visible{outline-offset:-2px}
+.st-logistics-blocker{margin:0 var(--sp-2,8px) var(--sp-2,8px);color:#33454d;white-space:pre-wrap;overflow-wrap:anywhere}
+.st-logistics-fields{display:grid;gap:var(--sp-2,8px) var(--sp-3,12px);padding:var(--sp-2,8px);border-top:1px solid var(--st-logistics-line);background:#f9fbfc}
+.st-logistics-wide{grid-column:1/-1}
+.st-logistics-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--sp-2,8px);padding:var(--sp-2,8px)}
+@container st-logistics (min-width:420px){.st-logistics-quantities{grid-template-columns:repeat(4,minmax(0,1fr))}.st-logistics-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container st-logistics (min-width:680px){.st-logistics-material{grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:var(--sp-4,16px)}}
+@media (pointer:coarse){.st-logistics{--st-logistics-target:44px}}

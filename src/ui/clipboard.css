@@ -1,0 +1,7 @@
+/* One fallback across light command cards and dark inspector surfaces. */
+.copy-selection{box-sizing:border-box;display:grid;gap:4px;flex:0 0 100%;width:100%;min-width:0;padding:8px;background:#f3f8f6;color:#17372d;border:1px solid #c3d8d1;border-radius:8px;overflow-wrap:anywhere}
+.copy-selection p{margin:0;font:500 12px/1.4 system-ui,sans-serif}
+.copy-selection textarea{box-sizing:border-box;width:100%;min-width:0;margin:0;padding:6px 8px;background:#fff;color:#14232b;border:1px solid #a4beb5;border-radius:5px;font:12px/1.4 ui-monospace,monospace;resize:vertical;user-select:text}
+.copy-confirmation{align-self:center;font-size:12px}
+.guide-cmd-row,.g2-cli-head{flex-wrap:wrap}
+.g2-checklist-copy{padding:6px 8px;max-height:65%;overflow:auto}.g2-checklist-copy>button{margin-top:4px}.guide-cmd-row .copy-selection,.g2-cli-head .copy-selection{order:1}

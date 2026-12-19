@@ -2,6 +2,7 @@
 import {useRef,useState} from 'react';
 import type {Board} from '../board.ts';
 import {DialogShell} from './DialogShell.tsx';
+import {copyText} from './clipboard.ts';
 import {
  deleteRecentProject,downloadProjectFile,filterRecentProjects,formatRelativeTime,
  isPersistentStorageAvailable,loadProjectBoard,parseProjectFile,renameRecentProject,
@@ -45,8 +46,7 @@ export function ProjectsDialog({board,projectId,projectName,projectNotes,level,o
   const text=serializeProjectFile(entry.name,board,{level,notes:entry.notes});
   setBackupOut(text);
   setBackupOpen(true);
-  let copied=false;
-  try{if(typeof navigator!=='undefined'&&navigator.clipboard?.writeText)copied=await navigator.clipboard.writeText(text).then(()=>true,()=>false);}catch{copied=false;}
+  const copied=await copyText(text);
   if(!copied)requestAnimationFrame(()=>{backupRef.current?.focus();backupRef.current?.select();});
   const msg=copied
    ?`Copied backup code for “${entry.name}” — paste into any note or file to keep it safe across reloads.`
@@ -147,7 +147,7 @@ export function ProjectsDialog({board,projectId,projectName,projectNotes,level,o
   </section>}
   <section className="pf-section fb-helper-wrap" aria-label="Copy or restore project backup code">
    <button type="button" className="fb-helper-toggle" aria-expanded={backupOpen} onClick={()=>setBackupOpen(o=>!o)}>
-    <span><strong>Copy / Paste Backup Code</strong> (always works even when file downloads are blocked)</span>
+    <span><strong>Copy / Paste Backup Code</strong> (use this when file downloads are blocked)</span>
     <span className="fb-caret">{backupOpen?'▾ Hide':'▸ Open'}</span>
    </button>
    {backupOpen&&<div className="fb-helper-form">

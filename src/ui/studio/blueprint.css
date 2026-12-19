@@ -1,0 +1,24 @@
+/* Site fieldbook — contemporary drafting paper, ink-dark outlines, restrained teal for active tools.
+   Drawing first, tools and field notes second; the existing Studio sans + numeric mono carry the hierarchy. */
+.st-bp{min-width:0;display:grid;gap:12px}
+.st-bp-heading{display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px 16px}
+.st-bp-heading h3{font-size:18px;margin:2px 0 3px}.st-bp-heading p{margin:0;overflow-wrap:anywhere;color:#4c636d}
+.st-bp-kicker{color:#3c6262;font:650 11px ui-monospace,monospace;letter-spacing:.1em}
+.st-bp-status{white-space:nowrap;background:#fff6e4;border:1px solid #e9cf9c;color:#71501b;border-radius:100px;padding:2px 9px;font-size:11px;font-weight:600}
+.st-bp-status.reviewed{background:#edf7f4;border-color:#b8dcd1;color:#205f54}
+.st-bp-empty{padding:12px 16px 14px;background:#f0f6f6;border:1px dashed #a9c7c5;border-radius:8px;display:grid;justify-items:start;gap:6px}.st-bp-empty p{margin:0 0 2px}.st-bp-empty small{color:#49616a}
+.st-bp-nav,.st-bp-help,.st-bp-actions,.st-bp-caption{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}
+.st-bp-nav,.st-bp-caption{justify-content:space-between}.st-bp-nav>div,.st-bp-caption>div{display:flex;flex-wrap:wrap;gap:3px}
+main.studio .st-bp-nav button[aria-pressed=true]{background:#e5f4ef;border-color:#99c6b9;color:#175648}
+.st-bp-sheet{border:1px solid #c7d8db;border-radius:9px;overflow:hidden;background:#f6fafb;min-width:0}
+.st-bp-scroll{max-height:min(66dvh,560px);overflow:auto;background:#f3f7f8;scrollbar-width:thin}
+.st-bp-scroll figure{position:relative;margin:0 auto;background:#fff}
+.st-bp-scroll figure>img,.st-bp-scroll figure>svg{position:absolute;inset:0;width:100%;height:100%;display:block}.st-bp-scroll figure>img{pointer-events:none}.st-bp-scroll figure>img.reference{opacity:.54}
+.st-bp-scroll svg.drawing{cursor:crosshair}.st-bp-scroll svg:focus-visible{outline:2px solid #1d665a;outline-offset:-3px}
+.st-bp-caption{padding:5px 9px;color:#4c636d;border-top:1px solid #d8e2e6;font:500 11px ui-monospace,monospace}
+main.studio .st-bp-caption button{min-height:24px;padding:0 8px}
+.st-bp-help,.st-bp-edit,.st-bp-field{background:#f0f6f6;border-radius:7px;padding:8px 10px}.st-bp-edit{display:grid;gap:6px}.st-bp-edit>span,.st-bp-help>span{color:#48606b}
+.st-bp-actions label{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}.st-bp-actions input:not([type=checkbox]),.st-bp-actions select,.st-bp-help input{border:1px solid #b7cdd3;border-radius:6px;color:#1d3640;background:#fff;padding:5px 7px;max-width:100%;min-width:0;font:inherit}.st-bp-actions input[type=number],.st-bp-help input{width:82px}.st-bp-actions input[type=checkbox]{accent-color:#267965}
+.st-bp-field p{margin:0}.st-bp-field ol{margin:4px 0 0;padding-inline-start:20px}.st-bp-field li{padding-inline-start:2px}.st-bp-field li>span{overflow-wrap:anywhere}.st-bp-limit{margin:0;color:#4e626d;font-size:11px}.st-bp-error{border-left:3px solid #a52b31;background:#fff1f1;padding:7px 10px;color:#862328;margin:0}
+@media(max-width:600px){.st-bp-heading h3{font-size:15px}.st-bp-scroll{max-height:48dvh}.st-bp-caption{gap:5px}.st-bp-empty{padding:8px}}
+.st-field-copy{display:grid;gap:8px}.st-field-copy textarea{min-height:110px;width:100%;resize:vertical;padding:8px;border:1px solid #b8ccd3;border-radius:7px;font:12px ui-monospace,monospace}

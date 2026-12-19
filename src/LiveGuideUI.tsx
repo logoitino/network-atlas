@@ -1,4 +1,5 @@
 import {hasFacilityPanel} from './dc/devicePower';
+import {CopyButton} from './ui/CopyButton';
 import {powerProfile} from './power';
 import {useLayoutEffect,useRef,useState} from 'react';
 import {at,carrier,CABLE_TYPES,ports,type Board,type CableType,type Device} from './board';
@@ -23,7 +24,7 @@ export const trayItems=TRAY.map(t=>({type:t,label:CABLE_TYPES[t].label,sub:TRAY_
 export function CommandBlock({cmds,onRun}:{cmds:GuideCommands;onRun:(c:GuideCommands)=>void}){
  return <div className="guide-cmds">
   <pre aria-label="Suggested commands">{cmds.lines.join('\n')}</pre>
-  <div className="guide-cmd-row"><button className="primary" onClick={()=>onRun(cmds)}>Run in CLI</button><button onClick={()=>{void navigator.clipboard?.writeText(cmds.lines.join('\n'));}}>Copy</button></div>
+  <div className="guide-cmd-row"><button className="primary" onClick={()=>onRun(cmds)}>Run in CLI</button><CopyButton text={cmds.lines.join('\n')} label="Commands to copy"/></div>
  </div>;
 }
 

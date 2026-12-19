@@ -13,6 +13,8 @@ import {onboarding,useOnboarding,workspaceShown,setTier} from './ui/onboarding/o
 import {requestOpenProject,useActiveProject} from './ui/projects';
 import {ProjectsDialog} from './ui/ProjectsDialog';
 import {FeedbackDialog} from './ui/FeedbackDialog';
+import {ResumeWork} from './ui/ResumeWork';
+import type {WorkTarget} from './ui/recentWork.ts';
 import {useActiveExam} from './learn/examState';
 import {createRoot} from 'react-dom/client';
 import {useEffect,useRef,useState} from 'react';
@@ -167,6 +169,8 @@ function Workspace(){
  const {page,route}=entry,start=route==='start';
  const [shellProjectsOpen,setShellProjectsOpen]=useState(false);
  const [shellFeedbackOpen,setShellFeedbackOpen]=useState(false);
+ const [workRequest,setWorkRequest]=useState<WorkTarget|null>(null);
+ function resumeWork(target:WorkTarget){setWorkRequest(target);if(route!==target.view)visit(target.view);}
  const ob=useOnboarding();
  const activeProj=useActiveProject();
  const activeExam=useActiveExam();
@@ -184,7 +188,7 @@ function Workspace(){
   try{localStorage.setItem(FIRST_KEY,'1');}catch{/* restricted frame */}
   if(previous===target)move(-1);else visit(target,false,!previous);
  }
- useEffect(()=>{setShellProjectsOpen(false);setShellFeedbackOpen(false);},[entry]);
+ useEffect(()=>{setShellProjectsOpen(false);setShellFeedbackOpen(false);setWorkRequest(v=>v?.view===entry.route?v:null);},[entry]);
  function openProjects(){if(onBuilder){requestOpenProject({kind:'dialog'});}else setShellProjectsOpen(true);}
  function openFeedback(){if(onBuilder&&!start){window.dispatchEvent(new CustomEvent('atlas:open-feedback'));}else setShellFeedbackOpen(true);}
  function handleQuickStart(tpl:QuickTemplate){
@@ -219,6 +223,7 @@ function Workspace(){
    {/* the free width of the bar: Builder measures this slot and lays its "You are here" trail over it, so the trail shortens (or hides) instead of overlapping a button */}
    <span className="ws-context-slot" hidden={!onBuilder||start}/>
    <span className="ws-util">
+    {!start&&<ResumeWork route={route} onResume={resumeWork}/>}
     {activeExam&&page!=='exams'&&<button type="button" className="ws-exam-pill" aria-label="Resume Exam" title="Return to your paused exam" onClick={resumeExam}><span>Resume </span>Exam</button>}
     <button type="button" className="ws-proj-btn" aria-label={activeProj.id?`Projects: ${activeProj.name}`:'Projects'} title={`Project: ${activeProj.name}${activeProj.dirty?' (unsaved changes)':''} — click to save, export .atlas.json, or open Recent Projects`} onClick={openProjects}>
      {activeProj.dirty&&<i className="ws-dirty-dot" aria-hidden="true"/>}
@@ -249,7 +254,7 @@ function Workspace(){
    else if(l.kind==='drills'){requestLearnScreen({kind:'drills',deck:l.ref});go('network');}
    else{requestLearnScreen({kind:'path'});go('network');}
   }}/>}
-  {page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams'&&<Builder panel={panel} onPanel={showPanel} view={page==='datacenter'?'dc':page==='world'?'world':page==='plans'?'plans':'network'} career={page==='career'} onNavigate={p=>go(p as LabPage)}/>}
+  {page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams'&&<Builder workRequest={!start&&route===workRequest?.view?workRequest:null} onWorkHandled={t=>setWorkRequest(v=>v===t?null:v)} panel={panel} onPanel={showPanel} view={page==='datacenter'?'dc':page==='world'?'world':page==='plans'?'plans':'network'} career={page==='career'} onNavigate={p=>go(p as LabPage)}/>}
  </>;
 }
 initHighlight(); /* v49: the saved highlight settings before the first paint */

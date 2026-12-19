@@ -1,4 +1,5 @@
 import {useMemo,useState} from 'react';
+import {CopyButton} from './CopyButton';
 import type {Device} from '../board';
 import {templatesFor,renderTemplate,type Template} from '../templates';
 
@@ -19,6 +20,6 @@ export function TemplatesForm({device,onRunCli}:{device:Device;onRunCli:(lines:s
   <div className="cfg-grid3">{t.vars.map(v=><label key={v.key} title={v.help}><span>{v.label}</span><input type={v.kind==='secret'?'password':'text'} value={vars[v.key]??''} placeholder={v.default??''} onChange={e=>setVars(s=>({...s,[v.key]:e.target.value}))}/><small className="svc-hint">{v.help}</small></label>)}</div>
   {out&&out.errors.length>0&&<ul className="ex-warn">{out.errors.map((e,i)=><li key={i}>{e}</li>)}</ul>}
   {out&&out.lines.length>0&&<><h5>Commands that will run</h5><pre className="f-cli">{out.lines.join('\n')}</pre></>}
-  <div className="lg-actions"><button className="primary" disabled={!out||out.errors.length>0||!out.lines.length} onClick={()=>out&&onRunCli(out.lines)}>Run in CLI</button><button onClick={()=>out&&navigator.clipboard?.writeText(out.lines.join('\n'))}>Copy</button></div>
+  <div className="lg-actions"><button className="primary" disabled={!out||out.errors.length>0||!out.lines.length} onClick={()=>out&&onRunCli(out.lines)}>Run in CLI</button><CopyButton text={out?.lines.join('\n')??''} label="Template commands to copy"/></div>
  </div>;
 }

@@ -11,23 +11,39 @@ import {requestLearnScreen} from '../../motion/navTarget';
 import {DRILL_DECKS,PROJECT_DRILL_DECKS,type DrillDeckId} from '../../learn/drills';
 import {ProTip} from './ProTip';
 import {HandbookPanel} from './HandbookPanel';
+import {BlueprintStudio} from './BlueprintStudio';
+import {blueprintFiles,confirmedExterior,outlineSvg,parseBlueprintBackup,verifyPlanImage,type Blueprint} from './blueprint.ts';
+import {ConstructionLogistics} from './ConstructionLogistics';
+import {logisticsFiles,logisticsSummary,type LogisticsPlan} from './logistics.ts';
+import {logisticsBackup,MAX_LOGISTICS_BACKUP,restoreLogisticsBackup} from './constructionBackup.ts';
 import {zip} from '../../export/files';
 import {unitSystem,M2_TO_FT2} from '../../planner/units';
 import './studio.css';
 
-type Project={req:Requirements;step:Phase;done:Record<string,boolean>;mopDone:Record<string,boolean>;updated:number;/** fields the user typed (scale changes keep them) */edited?:string[]};
+type Project={req:Requirements;step:Phase;done:Record<string,boolean>;mopDone:Record<string,boolean>;updated:number;blueprint?:Blueprint;logistics?:LogisticsPlan;/** fields the user typed (scale changes keep them) */edited?:string[]};
 const KEY='atlas.studio.project';
-const load=():Project=>{try{const j=JSON.parse(localStorage.getItem(KEY)??'');if(j?.req)return j;}catch{/* fresh */}return {req:defaultRequirements(),step:'plan',done:{},mopDone:{},updated:Date.now()};};
+const load=():Project=>{try{const j=JSON.parse(localStorage.getItem(KEY)??'');if(j?.req){
+ if(j.blueprint)try{j.blueprint=parseBlueprintBackup(JSON.stringify({format:'network-atlas-blueprint-v1',blueprint:j.blueprint}));}catch{delete j.blueprint;}
+ if(j.logistics)try{j.logistics=restoreLogisticsBackup(logisticsBackup(j.logistics));}catch{delete j.logistics;}
+ return j;}}catch{/* fresh */}return {req:defaultRequirements(),step:'plan',done:{},mopDone:{},updated:Date.now()};};
 const SCALES:{id:Scale;label:string;hint:string}[]=[{id:'home',label:'Home',hint:'A house or flat: one router, mesh Wi-Fi'},{id:'soho',label:'Small office',hint:'Up to ~20 people'},{id:'branch',label:'Branch',hint:'A site of 20–200 people'},{id:'campus',label:'Campus',hint:'Several buildings, core + access'},{id:'datacenter',label:'Data center',hint:'Racks, leaf/spine, A+B power'},{id:'ai-pod',label:'AI pod',hint:'GPU racks, rail-optimised fabric'}];
 const ICON:Record<CheckStatus,string>={pass:'✓',warn:'!',fail:'✕'};
 export type StudioNav=(to:'network'|'datacenter'|'world',o?:{diagram?:boolean;lab?:string|import('../../board').Board;name?:string})=>void;
 
 let draft:Project|undefined;
+const verifiedImages=new WeakSet<Blueprint['source']>();
 if(typeof window!=='undefined')window.addEventListener('atlas:studio-new',()=>{draft=undefined;phaseScroll.clear();});
 export function lastStudioPhase():Phase{return (draft??load()).step;}
 export function ProjectStudio({onNavigate,phase,onPhase}:{onNavigate:StudioNav;phase?:Phase;onPhase:(phase:Phase)=>void}){
  const [project,setP]=useState<Project>(()=>draft??load());
  const p=useMemo(()=>phase&&phase!==project.step?{...project,step:phase}:project,[project,phase]);
+ const [imageResult,setImageResult]=useState<{source:Blueprint['source'];error:string}>();
+ const source=p.blueprint?.source,imageError=imageResult?.source===source?imageResult?.error:undefined;
+ const blueprint=source&&verifiedImages.has(source)?p.blueprint:undefined;
+ const checkingImage=Boolean(source&&!blueprint&&!imageError);
+ useEffect(()=>{if(!source||verifiedImages.has(source))return;let active=true;
+  void verifyPlanImage(source).then(()=>{if(active){verifiedImages.add(source);setImageResult({source,error:''});}},e=>{if(active)setImageResult({source,error:(e as Error).message});});
+  return()=>{active=false;};},[source]);
  useLayoutEffect(()=>{draft=p;if(p!==project)setP(p);},[p,project]);
  /* Ctrl/⌘K works here too: it opens the command palette over the Builder */
  useEffect(()=>{const k=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&(e.key==='k'||e.key==='K')){e.preventDefault();(window as unknown as {__atlasPalettePending?:boolean}).__atlasPalettePending=true;onNavigate('network');}};window.addEventListener('keydown',k);return()=>window.removeEventListener('keydown',k);},[onNavigate]);
@@ -42,6 +58,9 @@ export function ProjectStudio({onNavigate,phase,onPhase}:{onNavigate:StudioNav;p
  /* one list: each field under More options carries the planner's reason for its value (or says it is yours) */
  const why=(k:string)=>{const x=inferred.find(i=>i.key===k);return x?<small className="st-why-line">{edited.has(k)?'Your choice.':x.why}</small>:null;};
  const r=p.req,design=useMemo(()=>studio.design(r),[r]),materials=useMemo(()=>studio.materials(r,design),[r,design]),phases=useMemo(()=>studio.build(r,design),[r,design]),mops=useMemo(()=>studio.mops(r,design),[r,design]);
+ const [fieldCopy,setFieldCopy]=useState(false),[logCopy,setLogCopy]=useState<'backup'|'restore'|null>(null),[logText,setLogText]=useState(''),[logError,setLogError]=useState('');
+ useEffect(()=>{if(p.step!=='handover'){setFieldCopy(false);setLogCopy(null);setLogText('');setLogError('');}},[p.step]);
+ const field=useMemo(()=>logisticsSummary(p.logistics,materials),[p.logistics,materials]);
  const set=(patch:Partial<Project>)=>setP(x=>({...x,...patch,updated:Date.now()}));
  /* constraints are recorded per field (constraints.floorAreaM2 …) so a typed floor area survives a scale change while the UPS runtime still follows it */
  const setReq=(patch:Partial<Requirements>)=>setP(x=>{const ed=new Set(x.edited??[]);for(const k of Object.keys(patch))if(k==='constraints'){for(const c of new Set([...Object.keys(patch.constraints??{}),...Object.keys(x.req.constraints??{})]))if((patch.constraints as Record<string,unknown>)[c]!==(x.req.constraints as Record<string,unknown>|undefined)?.[c])ed.add(`constraints.${c}`);}else if(k!=='scale')ed.add(k);
@@ -98,6 +117,7 @@ export function ProjectStudio({onNavigate,phase,onPhase}:{onNavigate:StudioNav;p
      </details>
     </div>}
     {p.step==='design'&&<>
+     {checkingImage?<p role="status">Checking the saved blueprint image…</p>:<>{imageError&&<p className="st-bp-error" role="alert">{imageError} Upload the original again or restore a valid backup.</p>}<BlueprintStudio plan={blueprint} onChange={next=>{verifiedImages.add(next.source);set({blueprint:next});}}/></>}
      <div className="st-card"><h3>The planned network <small>{design.summary}</small></h3>
       <table className="st-table"><thead><tr><th>Role</th><th>Model</th><th>Qty</th><th>Why</th></tr></thead><tbody>{design.devices.map(d=><tr key={d.role}><td>{d.role}</td><td>{d.model}</td><td className="n">{d.qty}</td><td>{d.why}</td></tr>)}</tbody></table>
       <div className="st-actions" role="group" aria-label="Open the design">
@@ -114,15 +134,21 @@ export function ProjectStudio({onNavigate,phase,onPhase}:{onNavigate:StudioNav;p
     {p.step==='materials'&&<div className="st-card"><h3>Materials <small>{materials.reduce((a,m)=>a+m.qty,0)} items</small></h3>
      <table className="st-table"><thead><tr><th>Item</th><th>Qty</th><th>Category</th><th>Why this</th><th aria-label="Handbook"/></tr></thead><tbody>{materials.map(m=><tr key={m.item}><td>{m.item}</td><td className="n">{m.qty} {m.unit}</td><td><span className={`st-cat c-${m.category}`}>{m.category}</span></td><td>{m.why}</td><td>{m.handbook&&<button type="button" className="ghost" onClick={()=>openHandbook(m.handbook)}>Handbook</button>}</td></tr>)}</tbody></table>
      <div className="st-actions"><button type="button" onClick={()=>download(`${slug(r.name)}-materials.csv`,'text/csv',['Item,Qty,Unit,Category,Why',...materials.map(m=>[m.item,m.qty,m.unit,m.category,m.why].map(csv).join(','))].join('\n'))}>Export CSV</button></div></div>}
+    {p.step==='materials'&&<ConstructionLogistics plan={p.logistics} onChange={logistics=>set({logistics})} materials={materials} view="materials" onGoBuild={()=>go('build')}/>}
+    {p.step==='build'&&<ConstructionLogistics plan={p.logistics} onChange={logistics=>set({logistics})} materials={materials} view="build"/>}
     {p.step==='build'&&<div className="st-board">{phases.map(ph=>{const keys=ph.tasks.flatMap(t=>t.checklist.map((_,i)=>`${ph.id}/${t.id}/${i}`)),n=keys.filter(k=>p.done[k]).length;
      return <section key={ph.id} className="st-col" aria-label={ph.title}><header><b>{ph.title}</b><small>{n}/{keys.length}{ph.hours?` · ${ph.hours} h`:''}</small><progress max={keys.length} value={n}/></header>
       {ph.tasks.map(t=><div key={t.id} className="st-task"><b>{t.title}</b>{(t.role||t.hours)&&<small className="st-role">{t.role}{t.hours?` · ${t.hours} h`:''}</small>}{t.checklist.map((c,i)=>{const k=`${ph.id}/${t.id}/${i}`;return <label key={k} className="st-check"><input type="checkbox" checked={Boolean(p.done[k])} onChange={e=>set({done:{...p.done,[k]:e.target.checked}})}/><span>{c}</span></label>;})}</div>)}</section>;})}</div>}
     {p.step==='execute'&&<div className="st-mops"><p className="field-help">Type it / Do it for me / Verify / Roll back run on the live board in the Network Builder (load the design first: Design ▸ Open in Network Builder).</p>{mops.map((m,mi)=><MopCard key={m.id} open={mi===0} m={m} done={p.mopDone} onDone={(k,v)=>set({mopDone:{...p.mopDone,[k]:v}})} onRun={()=>onNavigate('network')}/>)}</div>}
     {p.step==='handover'&&<div className="st-card"><h3>Project pack</h3>
-     <ul className="st-pack"><li>✓ Requirements and design ({design.devices.length} roles, {design.checks.length} checks)</li><li>✓ Materials ({materials.length} lines)</li><li>{doneN===allTasks.length?'✓':'○'} Build checklist {doneN}/{allTasks.length}</li><li>{mopDoneN===mopN.length?'✓':'○'} MOPs run {mopDoneN}/{mopN.length}</li></ul>
-     <div className="st-actions">{studio.pack(design)&&<button type="button" className="primary" onClick={()=>{const f=studio.pack(design)!;downloadBytes(`${slug(r.name)}-project-pack.zip`,'application/zip',zip(f));}}>Export project pack (.zip)</button>}
+     <ul className="st-pack"><li>✓ Requirements and design ({design.devices.length} roles, {design.checks.length} checks)</li><li>✓ Materials ({materials.length} lines)</li><li>{doneN===allTasks.length?'✓':'○'} Build checklist {doneN}/{allTasks.length}</li><li>{mopDoneN===mopN.length?'✓':'○'} MOPs run {mopDoneN}/{mopN.length}</li>{blueprint&&<li>Blueprint: original image{blueprint.points.length?`, ${confirmedExterior(blueprint)?'reviewed':'draft'} outline`:''} · {blueprint.metersPerPixel?'user-calibrated':'not calibrated'} · {blueprint.markers.length} field markers</li>}{checkingImage&&<li role="status">Checking the saved blueprint image…</li>}{imageError&&<li role="alert">Blueprint omitted: {imageError}</li>}{p.logistics&&<li>Receiving: {field.receivedLines} received · {field.shortLines} short · Work register: {field.openEntries} open · {field.blockedEntries} blocked</li>}</ul>
+     <div className="st-actions">{studio.pack(design)&&<button type="button" className="primary" disabled={checkingImage} onClick={()=>{const f=studio.pack(design)!;const bp=Object.entries({...blueprintFiles(blueprint),...logisticsFiles(p.logistics,materials)}).map(([name,data])=>({name,data}));downloadBytes(`${slug(r.name)}-project-pack.zip`,'application/zip',zip([...f,...bp]));}}>Export project pack (.zip)</button>}
       <button type="button" className={studio.pack(design)?'':'primary'} onClick={()=>download(`${slug(r.name)}-project-pack.md`,'text/markdown',pack(p,design,materials,phases,mops))}>Summary (Markdown)</button>
-      <button type="button" onClick={()=>download(`${slug(r.name)}-project.json`,'application/json',JSON.stringify({project:p,design,materials,phases,mops},null,1))}>Export JSON</button></div></div>}
+      <button type="button" disabled={checkingImage} onClick={()=>download(`${slug(r.name)}-project.json`,'application/json',JSON.stringify({project:{...p,blueprint},design,materials,phases,mops},null,1))}>Export JSON</button>
+      {blueprint&&confirmedExterior(blueprint)?<button type="button" onClick={()=>download(`${slug(r.name)}-outline.svg`,'image/svg+xml',outlineSvg(blueprint))}>Clean outline (SVG)</button>:null}<button type="button" aria-expanded={fieldCopy} onClick={()=>setFieldCopy(v=>!v)}>Show copyable handoff</button>{p.logistics&&<button type="button" aria-expanded={logCopy==='backup'} onClick={()=>{setLogError('');setLogCopy(v=>v==='backup'?null:'backup');}}>Logistics backup</button>}<button type="button" aria-expanded={logCopy==='restore'} onClick={()=>{setLogError('');setLogCopy(v=>v==='restore'?null:'restore');}}>Restore logistics backup</button></div>
+     {logCopy==='backup'&&p.logistics&&<div className="st-field-copy"><p>Copy to a local file to preserve receiving and work entries if browser storage is blocked. Blueprint backups are under Design.</p><textarea readOnly aria-label="Logistics backup text" onFocus={e=>e.currentTarget.select()} value={logisticsBackup(p.logistics)}/></div>}
+     {logCopy==='restore'&&<div className="st-field-copy"><p>Restoring replaces the receiving and work registers, not the planned materials or the blueprint.</p><textarea aria-label="Paste logistics backup" maxLength={MAX_LOGISTICS_BACKUP} value={logText} onChange={e=>setLogText(e.target.value)}/><div><button type="button" disabled={!logText.trim()} onClick={()=>{try{set({logistics:restoreLogisticsBackup(logText)});setLogCopy(null);setLogText('');setLogError('');}catch(e){setLogError(e instanceof SyntaxError?'Paste the complete logistics backup.':e instanceof Error?e.message:'Invalid logistics backup.');}}}>Restore saved logistics</button></div>{logError&&<p role="alert" className="st-bp-error">{logError}</p>}</div>}
+     {fieldCopy&&<div className="st-field-copy"><p>Copy these field notes if file downloads are blocked. The original blueprint is available separately under Design → Blueprint backup.</p><textarea readOnly aria-label="Copyable construction handoff" onFocus={e=>e.currentTarget.select()} value={[`# ${r.name} — construction coordination`,...Object.entries(logisticsFiles(p.logistics,materials)).map(([name,data])=>`## ${name}\n${data}`),...(blueprint?[`## Blueprint\n${blueprint.source.name} · ${confirmedExterior(blueprint)?'reviewed outline':'not reviewed'} · ${blueprint.metersPerPixel?'user-calibrated':'not calibrated'}`,...blueprint.markers.map(m=>`${m.kind}: ${m.label}`)]:[])].join('\n\n')}/></div>}</div>}
    </div>
    <footer className="st-nav">{idx>0&&<button type="button" onClick={()=>go(PHASES[idx-1].id)}>← {PHASES[idx-1].label}</button>}<span className="lg-spacer"/>{idx<PHASES.length-1&&<button type="button" className="primary" onClick={()=>go(PHASES[idx+1].id)}>{PHASES[idx+1].label} →</button>}</footer>
   </section>

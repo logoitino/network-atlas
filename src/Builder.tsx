@@ -257,6 +257,7 @@ import {ProTip} from './ui/studio/ProTip';
 import {consumeStudioOpen,rememberBuilder,resumeBuilder,readGuideSession,clearGuideSession} from './ui/builderSession.ts';
 import {PlansView} from './plans/PlansView.tsx';
 import {boardGeneration,resetBoardSurfaceState} from './ui/surfaceState.ts';
+import {clearRecentWork,pruneWork,rememberWork,type WorkTarget} from './ui/recentWork.ts';
 import {takeRun,takeLink,newProject,type StudioOpen,type StudioRun,type HandbookLinkReq} from './ui/studio/bridge'; // v43: last — it pulls in ledMeaning, whose imports must not run before the CLI registry
 import {workspaceLoadError} from './ui/workspaceLoad.ts'; // v55: silence sandboxed-iframe fresh-load storage warning (only warn when stored bytes failed)
 import './ui/system.css'; // v44: the one UI system — layered last
@@ -350,7 +351,7 @@ const routeSamples=new WeakMap<SVGPathElement,{d:string;u:number[]}>();
 const blankBoardRef={current:blank()};
 const unsavedMemo=new WeakMap<Device,number>();
 import type {Panel as LearnPanel} from './motion/workspaceHistory.ts';
-export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'network'|'dc'|'world'|'plans';career?:boolean;panel?:LearnPanel;onPanel?:(p:LearnPanel|null)=>void;onNavigate?:(p:'network'|'datacenter'|'world'|'plans'|'studio'|'exams'|'career')=>void}){
+export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workRequest,onWorkHandled}:{view:'network'|'dc'|'world'|'plans';career?:boolean;panel?:LearnPanel;onPanel?:(p:LearnPanel|null)=>void;onNavigate?:(p:'network'|'datacenter'|'world'|'plans'|'studio'|'exams'|'career')=>void;workRequest?:WorkTarget|null;onWorkHandled?:(t:WorkTarget)=>void}){
  /* Plans shares the World host: a full-canvas workspace on the same board, with no 2D/3D map selection */
  const plansMode=viewProp==='plans',worldMode=viewProp==='world'||plansMode,view:'network'|'dc'=worldMode?'network':viewProp as 'network'|'dc';
  // Seed the first render only. An explicit project, Studio or exercise request can then
@@ -1837,7 +1838,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
  function replace(next0:Board,message:string,kind:SwitchKind='lab'){dismissToolboxes(kind); /* task 0: a new board puts the old one's tools away first; a caller that opens its own panel afterwards (an exercise's traffic) still wins */const next=asSaved(next0);engine.resync(next);exportedBoard.current=next;stockLab.current=false; /* a just-loaded lab / file matches its source: nothing to export yet */setTeach(null); /* a teaching card about the old workspace never survives loading a new one */
   // a new board ends everything tied to the old one: its build guide (callers that bring a guide set it right after) and the career overlay
   setGuide(null);setHowto(null);setWalk(null);setMissionRef(null);guideAssist.current=undefined;if(careerOpen)setCareerOpen(false);
-  setFocus(null);setMulti([]);setSelCables([]);viewCams.current.clear();resetBoardSurfaceState();setBoardGen(boardGeneration());setCliQueue(null);
+  setFocus(null);setMulti([]);setSelCables([]);viewCams.current.clear();clearRecentWork();resetBoardSurfaceState();setBoardGen(boardGeneration());setCliQueue(null);
   setWorldArrival(null);setWorldPlace(null);setDcSitePick(undefined);siteFit.current=null;worldReturn.set(undefined);
   update(next,message,false,true);setUndoBoard(board.devices.length||board.racks.length?board:null);undoAfter.current=next;undoKind.current='replace';
   setPick('');setConfigPort('');setChassisOpen(false);setLiveOpen(false);dismissHoverNow();clearLive();setCam2d({x:0,y:0,zoom:1});setPlacement('');setStackTarget('');setFile(null);setFileMessage('');setWireStart(noEnd());setWireEnd(noEnd());setTraceFrom('');setTraceTo('');setChosenCable('');
@@ -2455,12 +2456,47 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel}:{view:'n
  /* v50: an explicit open (Configure, CLI, a port's settings — button, menu, palette) always brings the Configure panel up:
     un-minimized, a floating panel back inside the window, scrolled into view and focused. Passive opens (a click that
     selects) keep the learner's earlier minimize. */
- function revealInspector(){if(!tools)setTools(true);
+ function revealInspector(focusConsole=false){if(!tools)setTools(true);
   setWs(l=>{const f=l.inspector.float,W=window.innerWidth,H=window.innerHeight,w=Math.min(f.w,W-16),h=Math.min(f.h,H-72);
    return {...l,inspector:{...l.inspector,collapsed:false,float:{x:Math.max(8,Math.min(f.x,W-w-8)),y:Math.max(56,Math.min(f.y,H-h-8)),w,h}}};});
   window.requestAnimationFrame(()=>window.requestAnimationFrame(()=>{const el=panelEls.current.inspector??document.querySelector<HTMLElement>('.dock-inspector');if(!el)return;
    el.scrollIntoView({block:'nearest',inline:'nearest'});const keep=keepFocus.current||document.activeElement?.tagName==='CANVAS';keepFocus.current=false;if(keep)return; /* a 3D canvas keeps its camera keys */
-   const t=el.querySelector<HTMLElement>('.di-id')??el.querySelector<HTMLElement>('[role=tab][aria-selected=true]');t?.focus({preventScroll:true});}));}
+   const t=(focusConsole?el.querySelector<HTMLInputElement>('#live-cli-input:not([disabled]), .term-row input:not([disabled])'):null)??el.querySelector<HTMLElement>('.di-id')??el.querySelector<HTMLElement>('[role=tab][aria-selected=true]');t?.focus({preventScroll:true});}));}
+ // Keep only live return addresses for this board. On a workspace switch the old focus may still be
+ // present for one render; don't record it as a tool opened in the destination.
+ function workDevice(t:WorkTarget){const d=t.generation===boardGen?at(board,t.device):undefined;return d&&(!t.port||ports(d).includes(t.port))?d:undefined;}
+ useLayoutEffect(()=>{pruneWork(t=>Boolean(workDevice(t)));},[board,boardGen]);
+ const workView=view==='dc'?'datacenter':'network',lastWorkView=useRef(viewProp);
+ const workDeviceId=focusDevice?.id,workPort=focus?.kind==='port'?focus.port:undefined;
+ const workDockDevice=workDeviceId||pick,lastDockView=useRef(viewProp);
+ useLayoutEffect(()=>{
+  const changed=lastWorkView.current!==viewProp;lastWorkView.current=viewProp;
+  if(changed||worldMode||career||chassisOpen)return;
+  const d=workDeviceId?at(board,workDeviceId):undefined;
+  if(d)rememberWork({generation:boardGen,view:workView,device:d.id,name:d.name,pane:liveOpen?'cli':inspTab,...(!liveOpen&&workPort?{port:workPort}:{})});
+ },[viewProp,career,chassisOpen,workDeviceId,workPort,liveOpen,inspTab,boardGen]);
+ useLayoutEffect(()=>{
+  const changed=lastDockView.current!==viewProp;lastDockView.current=viewProp;
+  if(changed||worldMode||career||floorMode||chassisOpen||!dockOpen||dockTab!=='console')return;
+  const d=at(board,workDockDevice);if(d&&!isHost(d)&&d.kind!=='patch')rememberWork({generation:boardGen,view:workView,device:d.id,name:d.name,pane:'dock-console'});
+ },[viewProp,career,floorMode,chassisOpen,dockOpen,dockTab,workDockDevice,boardGen]);
+ useEffect(()=>{
+  if(!workRequest||workRequest.view!==workView||worldMode||career)return;
+  onWorkHandled?.(workRequest);
+  const d=workDevice(workRequest);if(!d){note('That panel is no longer available on this lab.');return;}
+  // Do not replay a lab launch, a command, or a click. Restore UI only; close transient panels that cover it.
+  panelFlags.forEach(([k,o,hide])=>{if(o&&k!=='learn'&&k!=='career')hide();});setLearnHostRaw(null);
+  setCtx(null);setCheckOpen(false);select(d.id);
+  if(workRequest.pane==='dock-console'){
+   if(view==='dc')setDcFloor(false);
+   setFocus(null);setLiveOpen(false);openDock('console');return;
+  }
+  setFocus(workRequest.port?{kind:'port',device:d.id,port:workRequest.port}:{kind:'device',id:d.id});
+  if(workRequest.port)setConfigPort(workRequest.port);
+  setLiveOpen(workRequest.pane==='cli');
+  if(workRequest.pane!=='cli')setInspTab(workRequest.pane);
+  revealInspector(true);
+ },[workRequest]); // one explicit request after the destination mounts
  function openConfig(id:string,tab:'physical'|'config'|'desktop'='config'){select(id);setFocus({kind:'device',id});setLiveOpen(false);setInspTab(tab);revealInspector();}
  // v33 (DC): power gear opens on its Facility tab when it gets focus; Physical stays one click away
  const focusId=focus&&focus.kind==='device'?focus.id:'';
