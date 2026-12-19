@@ -49,7 +49,7 @@ export function servicePorts(d:Device):ServicePort[]{
  }
  out.sort((a,b)=>a.port.localeCompare(b.port)); // Con1 (RJ-45) before Con2 (USB) whichever face carries them
  if(d.kind==='workstation'){const usb=faces.flatMap(({face,s})=>s.jacks.filter(j=>j.type==='usb').map(j=>({j,face})))[0];out.push({port:'Usb1',kind:'usb',conn:'USB',label:'USB (USB-serial / USB-C console)',x:usb?usb.j.x:0,y:usb?usb.j.y:0,face:usb?.face??'front'});}
- if(isTerminalServer(d)){const s=faces[0].s;let n=0;for(const j of s.jacks)if(/^(ports-\d+ · )?Serial \d+/.test(j.label))out.push({port:`Ser${++n}`,kind:'serial',conn:'RJ45-console',label:j.label,x:j.x+j.w/2,y:j.y+j.h/2,face:'front'});}
+ if(isTerminalServer(d)){const s=faces[0].s;let n=0;for(const j of s.jacks)if(/^((?:ports-\d+|ttyS\d+) · )?Serial \d+/.test(j.label))out.push({port:`Ser${++n}`,kind:'serial',conn:'RJ45-console',label:j.label,x:j.x+j.w/2,y:j.y+j.h/2,face:'front'});}
  // PSU inlets: one per PSU bay (rear PSU drawing), or a single inlet for adapter / fixed-PSU gear.
  const p=powerProfile(d);
  if(p.feed!=='busbar'&&p.feed!=='poe'&&p.feed!=='none'&&d.kind!=='patch'&&!isPdu(d)){

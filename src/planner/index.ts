@@ -108,7 +108,7 @@ function enableDns(b:Board){
 /** A fresh build is a finished install: running-config is saved to startup-config on every network device. */
 function markSaved(b:Board):Board{
  return {...b,devices:b.devices.map(d=>{if(d.kind!=='switch'&&d.kind!=='router'&&d.kind!=='firewall')return d;const f=flavorOf(d);if(f==='host')return d;
-  let startup:string|undefined;try{startup=f==='junos'?junosSet(d).join('\n'):f==='fboss'?undefined:runningConfig(d);}catch{startup=undefined;}
+  let startup:string|undefined;try{startup=f==='junos'?junosSet(d).join('\n'):f==='sonic'||f==='iosxr'||f==='ciena'?undefined:runningConfig(d);}catch{startup=undefined;}
   return {...d,net:{...d.net,saved:true,...(startup!==undefined?{startup}:{})}};})};
 }
 /** Every device on the built map appears in the BOM (quantities never below what is drawn), and modules that the

@@ -20,7 +20,7 @@ export const deviceIp=(d:Device)=>ipOf(d);
 const ipOf=(d:Device)=>{const n=d.net;if(!n)return '0.0.0.0';return n.host?.ip??n.lease?.ip??Object.values(n.svis??{}).find(s=>s.ip)?.ip??Object.values(n.ifaces??{}).find(i=>i.ip)?.ip??Object.values(n.loopbacks??{}).find(l=>l.ip)?.ip??'0.0.0.0';};
 const vtyOf=(d:Device)=>{const n=extOf(d);return n.vty??{transport:['ssh','telnet'] as ('ssh'|'telnet')[],login:(n.lines?.vty?.login===false?'none':'line') as 'local'|'line'|'none'};};
 const userOk=(d:Device,user:string|undefined,pw:string)=>{const u=(extOf(d).users??[]).find(x=>x.name===user);return u&&secretOk(u as never,pw)?u:undefined;};
-const isNetOs=(d:Device)=>['ios','nxos','eos','junos','fboss','aruba'].includes(flavorOf(d));
+const isNetOs=(d:Device)=>['ios','iosxr','nxos','eos','junos','sonic','ciena','aruba'].includes(flavorOf(d));
 type Res={session:CliSession;output:string;board?:Board};
 type AppRes={ok:boolean;output:string[];app:{ok:boolean;summary:string;session?:{device:string;user:string}}};
 type Req=(b:Board,from:string,q:{app:'ssh'|'telnet';target:string;user?:string;password?:string})=>AppRes;
@@ -109,7 +109,7 @@ function open(b:Board,s:CliSession,targetId:string,proto:'ssh'|'telnet',ip:strin
  const used=vtyList(t).map(v=>v.line);let line=0;while(used.includes(line))line++;
  const nb=patchDevice(b,t.id,{net:{...(t.net??{}),vtySessions:[...vtyList(t),{line,user:user??'',from:ipOf(from),proto}]} as Device['net']});
  const hop:RemoteHop={deviceId:t.id,name:hostLabel(t),proto,session:inner,dev:at(nb,t.id)!};
- const welcome=f==='junos'?`--- JUNOS ${runningImage(t)?.version??'23.4R2.13'} Kernel 64-bit\n`:f==='fboss'||t.kind==='server'?`Last login: ${new Date().toUTCString()} from ${ipOf(from)}\n`:n.bannerExec?`\n${n.bannerExec}\n`:'';
+ const welcome=f==='junos'?`--- JUNOS ${runningImage(t)?.version??'23.4R2.13'} Kernel 64-bit\n`:f==='sonic'||t.kind==='server'?`Last login: ${new Date().toUTCString()} from ${ipOf(from)}\n`:n.bannerExec?`\n${n.bannerExec}\n`:'';
  return {board:nb,session:{...s,pending:undefined,remote:[...(s.remote??[]),hop]},output:welcome};
 }
 /** Remove the vty session record when a hop closes. */

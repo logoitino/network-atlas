@@ -24,7 +24,7 @@ const APP:Record<string,{proto:'tcp'|'udp'|'icmp';port?:number;l5:string;l6:stri
  ftp:{proto:'tcp',port:21,l5:'TCP control session (port 21) + data connections.',l6:'ASCII commands, clear text credentials.',l7:'FTP login and file transfer.'},
 };
 const LAYER_NAMES=['Physical','Data Link','Network','Transport','Session','Presentation','Application'] as const;
-const initTtl=(d:Device)=>d.kind==='workstation'?128:isHostDev(d)||['junos','fboss'].includes(flavorOf(d))?64:255;
+const initTtl=(d:Device)=>d.kind==='workstation'&&!/^(g\d-|camera)/i.test(String(d.modelKey??''))?128:isHostDev(d)||['junos','sonic'].includes(flavorOf(d))?64:255;
 
 export function osiView(board:Board,fromId:string,toTargetIp:string,app='icmp'):{layers:OsiLayer[];ok:boolean;reason?:string}{
  const c=buildCtx(board),a=APP[app]??APP.icmp,src=at(board,fromId);

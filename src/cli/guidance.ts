@@ -181,6 +181,8 @@ export function breadcrumb(d:Device,s:CliSession):string[]{const host=d.name;con
  if(f==='junos'){L.push(s.mode==='config'?'configuration':'operational');return L;}
  if(f==='fortios'){const p=(s as Any).fos as {sec:string;edit?:string}[]|undefined;if(p?.length){for(const x of p)L.push(x.edit?`${x.sec} › edit ${x.edit}`:x.sec);}else L.push('exec');return L;}
  if(f==='panos'){L.push(s.mode==='config'?'configure':'operational');return L;}
+ if(f==='sonic'){const v=(s as Any).vty as {mode:string;port?:string}|undefined;if(!v){L.push('bash');return L;}L.push('vtysh');if(v.mode!=='exec')L.push('config');if(v.mode==='if'&&v.port)L.push(`interface ${v.port}`);else if(v.mode!=='exec'&&v.mode!=='config')L.push(v.mode);return L;}
+ if(f==='iosxr'){const xm=String((s as Any).xrMode??(s.mode==='config'?'config':'exec'));if(xm==='exec'){L.push('exec');return L;}L.push('config');if(xm!=='config')L.push(xm);return L;}
  if(s.mode==='user'){L.push('user');return L;}if(s.mode==='exec'){L.push('exec');return L;}L.push('config');
  const pn=(p:string)=>{try{return longIf(d,p);}catch{try{return cliName(d,p);}catch{return p;}}};const cobj=String(s.cobj??'');
  const sub:Record<string,()=>string|undefined>={if:()=>`interface ${pn(s.port)}`,'if-range':()=>`interface range ${(s.ports??[]).map(pn).join(', ')}`,subif:()=>`interface ${pn(s.port)}${s.sub?'.'+s.sub:''}`,svi:()=>`interface Vlan${s.vlan}`,loop:()=>`interface Loopback${s.port}`,po:()=>`interface Port-channel${s.port}`,
@@ -193,6 +195,8 @@ export function breadcrumb(d:Device,s:CliSession):string[]{const host=d.name;con
 export function exitToExec(d:Device,s:CliSession):string[]{const f=fl(d);
  if(f==='junos')return s.mode==='config'?['exit configuration-mode']:[];if(f==='panos')return s.mode==='config'?['exit']:[];
  if(f==='fortios'){const n=((s as Any).fos as unknown[]|undefined)?.length??0;return Array(n).fill('end');}
+ if(f==='iosxr'){const xm=String((s as Any).xrMode??(s.mode==='config'?'config':'exec'));return xm==='exec'?[]:(s as Any).xrCand?['abort']:['end'];}
+ if(f==='sonic'){const v=(s as Any).vty as {mode:string}|undefined;return !v?[]:v.mode==='exec'?['exit']:['end','exit'];}
  if(['ios','nxos','eos','aruba'].includes(f))return s.mode==='exec'||s.mode==='user'?[]:['end'];return [];}
 
 // ------------------------------------------------------------------ Mission Guide

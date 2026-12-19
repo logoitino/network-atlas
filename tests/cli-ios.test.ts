@@ -117,13 +117,14 @@ test('Junos candidate config applies only on commit; show | compare; rollback',(
  assert.match(runLiveCli(r.b,'qfx',r.s,'show route').output,/inet\.0: \d+ destinations/);
 });
 
-test('FBOSS fboss2 show port and set port state',()=>{
+test('SONiC show interfaces status, sudo config interface shutdown/ip add and config save',()=>{
  const d:Device={...make('switch',0),id:'mp',name:'rsw1',modelKey:'minipack2' as never};
  const b={...blank(),devices:[d]};
- assert.equal(cliPrompt(d,initialCli),'[root@rsw1 ~]#');
- const sp=runLiveCli(b,'mp',initialCli,'fboss2 show port').output;assert.match(sp,/ID\s+Name\s+AdminState\s+LinkState/);assert.match(sp,/eth1\/1\/1\s+Enabled\s+Down/);
- const r=runLiveCli(b,'mp',initialCli,'fboss2 set port eth1/1/1 state disable');assert.deepEqual(r.board.devices[0].disabled,['Fo1']);
- const c0=runLiveCli(b,'mp',initialCli,'fboss2 config interface eth1/2/1 address 10.9.0.1/31');assert.equal(c0.board.devices[0].net?.ifaces?.Fo2?.ip,undefined,'staged only');assert.match(runLiveCli(b,'mp',c0.session,'fboss2 config session diff').output,/\+.*10\.9\.0\.1\/31/);const c=runLiveCli(b,'mp',c0.session,'fboss2 config session commit');assert.match(c.output,/committed/);assert.equal(c.board.devices[0].net!.ifaces!.Fo2.ip,'10.9.0.1');
+ assert.equal(cliPrompt(d,initialCli),'admin@rsw1:~$');
+ const sp=runLiveCli(b,'mp',initialCli,'show interfaces status').output;assert.match(sp,/Interface\s+Lanes\s+Speed\s+MTU/);assert.match(sp,/Ethernet0\s+0,1,2,3[\s\S]*down\s+up/);
+ const r=runLiveCli(b,'mp',initialCli,'sudo config interface shutdown Ethernet0');assert.deepEqual(r.board.devices[0].disabled,['Fo1']);
+ const c=runLiveCli(b,'mp',initialCli,'sudo config interface ip add Ethernet4 10.9.0.1/31');assert.equal(c.board.devices[0].net!.ifaces!.Fo2.ip,'10.9.0.1');
+ const sv=runLiveCli(c.board,'mp',c.session,'sudo config save -y');assert.match(sv.output,/Saving \/etc\/sonic\/config_db\.json/);assert.equal(sv.board.devices[0].net!.saved,true);
  assert.match(runLiveCli(b,'mp',initialCli,'conf t').output,/command not found/);
 });
 
@@ -164,18 +165,18 @@ test('review round 1: show int, modifiers, loopback, user mode + enable secret, 
  assert.equal(r.d.net!.dhcpPools![0].mask,'255.255.255.0');assert.deepEqual((r.d.net!.stp as {disabledVlans?:number[]}).disabledVlans,[10]);
 });
 
-test('Junos rollback history and FBOSS ECMP routes / bgp / usage error',()=>{
+test('Junos rollback history and SONiC ECMP routes / bgp / usage error',()=>{
  const b={...blank(),devices:[{...make('switch',0),id:'qfx',name:'leaf1',reference:'qfx5120-48y' as const}]};
  let r=run(b,'qfx',['configure','set system host-name leafA','commit','set system host-name leafB','commit','rollback 1','show | compare']);
  assert.match(r.out,/host-name leafA/);assert.match(runLiveCli(r.b,'qfx',initialCli,'show system commit').output,/^0 /);
  const d:Device={...make('switch',0),id:'mp',name:'rsw001.p001.f01.lab1',modelKey:'minipack2' as never,net:{bgp:{asn:65001,routerId:'10.0.0.1',neighbors:[{ip:'10.1.0.1',remoteAs:65000}],networks:[]}}};
  const fb={...blank(),devices:[d]};
- assert.equal(cliPrompt(d,initialCli),'[root@rsw001.p001.f01.lab1 ~]#');
+ assert.equal(cliPrompt(d,initialCli),'admin@rsw001.p001.f01.lab1:~$');
  const rt=stubRt({routes:()=>[{code:'B',prefix:'10.20.0.0',mask:'255.255.0.0',nextHop:'10.1.0.1',iface:'Fo1',ad:20,metric:0},{code:'B',prefix:'10.20.0.0',mask:'255.255.0.0',nextHop:'10.1.0.3',iface:'Fo2',ad:20,metric:0}]});
- const rr=runLiveCli(fb,'mp',initialCli,'fboss2 show route',rt).output;assert.match(rr,/Network Address: 10\.20\.0\.0\/16\n\t10\.1\.0\.1 dev eth1\/1\/1\n\t10\.1\.0\.3 dev eth1\/2\/1/);
- assert.match(runLiveCli(fb,'mp',initialCli,'ip route',rt).output,/10\.20\.0\.0\/16 proto bgp metric 20\n\tnexthop via 10\.1\.0\.1 dev fboss2001 weight 1/);
- assert.match(runLiveCli(fb,'mp',initialCli,'fboss2 show bgp summary',rt).output,/10\.1\.0\.1\s+65000\s+ESTABLISHED/);
- assert.match(runLiveCli(fb,'mp',initialCli,'fboss2 show bogus',rt).output,/^error: show bogus: subcommand not found/);
+ const rr=runLiveCli(fb,'mp',initialCli,'show ip route',rt).output;assert.match(rr,/B>\*\s+10\.20\.0\.0\/16 \[20\/0\] via 10\.1\.0\.1, Ethernet0[\s\S]*\*\s+via 10\.1\.0\.3, Ethernet4/);
+ assert.match(runLiveCli(fb,'mp',initialCli,'ip route',rt).output,/10\.20\.0\.0\/16 proto bgp metric 20\n\tnexthop via 10\.1\.0\.1 dev Ethernet0 weight 1/);
+ assert.match(runLiveCli(fb,'mp',initialCli,'show ip bgp summary',rt).output,/10\.1\.0\.1\s+4\s+65000[\s\S]*02:14:10\s+1/);
+ assert.match(runLiveCli(fb,'mp',initialCli,'show bogus',rt).output,/Error: No such command/);
 });
 
 test('round 2: EtherChannel, ACL, NAT, port-security, STP root, ECMP, router idle ports, NX-OS OSPF/ping',()=>{
@@ -217,8 +218,8 @@ test('round 2: Junos ospf ordering + route protocol, FBOSS arp/pipe, hosts netsh
  assert.match(runLiveCli(j.b,'qfx',initialCli,'show configuration | match host-name').output,/host-name leaf1;/);
  const d:Device={...make('switch',0),id:'mp',name:'rsw1',modelKey:'minipack2' as never,net:{ifaces:{Fo1:{ip:'10.1.0.0',mask:'255.255.255.254'}}}};
  const rt=stubRt({arp:()=>[{ip:'10.1.0.0',mac:'02:00:00:00:00:01',iface:'Fo1',age:0,type:'self'},{ip:'10.1.0.1',mac:'02:00:00:00:00:02',iface:'Fo1',age:1,type:'dynamic'}]});
- const fa=runLiveCli({...blank(),devices:[d]},'mp',initialCli,'fboss2 show arp',rt).output;assert.doesNotMatch(fa,/10\.1\.0\.0 /);assert.match(fa,/10\.1\.0\.1\s+02:00:00:00:00:02\s+eth1\/1\/1/);
- assert.equal(runLiveCli({...blank(),devices:[d]},'mp',initialCli,'fboss2 show port | grep eth1/2/1').output.split('\n').length,1);
+ const fa=runLiveCli({...blank(),devices:[d]},'mp',initialCli,'show arp',rt).output;assert.doesNotMatch(fa,/10\.1\.0\.0 /);assert.match(fa,/10\.1\.0\.1\s+02:00:00:00:00:02\s+Ethernet0/);
+ assert.equal(runLiveCli({...blank(),devices:[d]},'mp',initialCli,'show interfaces status | grep Ethernet4').output.split('\n').filter(l=>/^Ethernet4\b/.test(l)).length,1);
  let b=lab();const hrt=stubRt();
  b=runHostCommand(b,hrt,'ws','netsh interface ip set address "Ethernet" static 10.0.10.11 255.255.255.0 10.0.10.1').board;
  assert.deepEqual(b.devices.find(x=>x.id==='ws')!.net!.host,{mode:'static',ip:'10.0.10.11',mask:'255.255.255.0',gateway:'10.0.10.1'});
@@ -254,14 +255,14 @@ test('v23 coaching: % Tip lines, tips toggle, explainCommand, nextCommands',asyn
  const qb={...blank(),devices:[{...make('switch',0),id:'q',name:'leaf',reference:'qfx5120-48y' as const},{...make('switch',1),id:'nx',name:'N9K',reference:'nexus-93180yc-fx3' as const},{...make('switch',2),id:'mp',name:'rsw1',modelKey:'minipack2' as never}]};
  assert.match(runLiveCli(qb,'q',initialCli,'show ip interface brief').output,/on Junos use `show interfaces terse`/);
  assert.match(runLiveCli(qb,'nx',{mode:'config',port:''},'router ospf 1').output,/needs `feature ospf`/);
- assert.match(runLiveCli(qb,'mp',initialCli,'show ip route').output,/use `fboss2 show route`/);
+ assert.match(runLiveCli(qb,'mp',initialCli,'show ip interface brief').output,/on SONiC use `show ip interfaces`/);
  assert.equal(runLiveCli(b,'sw',initialCli,'show version').output.includes('% Tip'),false);
  assert.match(runLiveCli(b,'sw',initialCli,'no tips').output,/disabled/);assert.doesNotMatch(t('sw',initialCli,'shwo version'),/Tip/);
  runLiveCli(b,'sw',initialCli,'tips');
  const sw=b.devices[0];
  assert.match(explainCommand(sw,'sw acc vl 20'),/VLAN 20/);assert.match(explainCommand(sw,'ip route 0.0.0.0 0.0.0.0 10.0.0.1'),/default route/);
  assert.match(explainCommand(sw,'sh ip int br'),/fastest health check/);assert.match(explainCommand(qb.devices[0],'commit'),/activates the candidate/);
- assert.match(explainCommand(qb.devices[2],'fboss2 show port'),/front-panel port/);assert.match(explainCommand(b.devices[2],'ipconfig /renew'),/DHCP/);
+ assert.match(explainCommand(qb.devices[2],'show interfaces status'),/front-panel SONiC port/);assert.match(explainCommand(b.devices[2],'ipconfig /renew'),/DHCP/);
  const nv=nextCommands(b,'sw',{mode:'vlan',port:'',vlan:20,history:['vlan 20']});assert.ok(nv.length>=3&&nv.length<=5);assert.match(nv[0].cmd,/^name /);assert.ok(nv.some(x=>/^interface range/.test(x.cmd)));
  const ns=nextCommands({...b,devices:b.devices.map(d=>d.id==='sw'?{...d,net:{svis:{'10':{ip:'10.0.10.1',mask:'255.255.255.0'}}}}:d)},'sw',{mode:'config',port:''});assert.ok(ns.some(x=>x.cmd==='ip routing'));
  const ni=nextCommands(b,'sw',{mode:'if',port:'Cu1'});assert.ok(ni.some(x=>x.cmd==='switchport mode access'));assert.ok(ni.some(x=>/show interfaces status/.test(x.cmd)));
@@ -275,7 +276,7 @@ test('v24: boot log, initial configuration dialog, services config + shows, ssh/
  assert.match(m.runLiveCli(b0,fresh.id,m.consoleStartCli(fresh),'').output,/--- System Configuration Dialog ---[\s\S]*\[yes\/no\]: $/);
  assert.match(m.bootLog({...make('switch',1),reference:'qfx5120-48y' as const}).join('\n'),/Amnesiac \(ttyu0\)/);
  assert.match(m.bootLog({...make('switch',1),reference:'nexus-93180yc-fx3' as const}).join('\n'),/Abort Power On Auto Provisioning/);
- assert.match(m.bootLog({...make('switch',1),modelKey:'minipack2' as never}).join('\n'),/Started wedge_agent/);
+ assert.match(m.bootLog({...make('switch',1),modelKey:'minipack2' as never}).join('\n'),/ONIE: Booting SONiC OS[\s\S]*Started swss\.service/);
  assert.match(m.consoleBanner(fresh),/Press RETURN to get started!/);
  let s=m.consoleStartCli(fresh);assert.equal(m.cliPrompt(fresh,s),'');
  let b:Board=b0,out='';for(const l of ['yes','yes','CORE1','class9','cisco1','vtypw','yes','Vlan1x','GigabitEthernet1/0/1','10.0.0.2','','2']){const r=m.runLiveCli(b,'sw',s,l);b=r.board;s=r.session;out+=r.output;}

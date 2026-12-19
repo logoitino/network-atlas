@@ -21,7 +21,7 @@ import {poolSpan} from './net/dhcpPool.ts';
 
 export type HostOs='windows'|'linux'|'appliance';
 export function hostOs(d:Device):HostOs{
- if(d.kind==='workstation')return 'windows';
+ if(d.kind==='workstation')return /^(g\d-|camera)/i.test(String(d.modelKey??''))?'appliance':'windows';
  if(d.kind==='server')return (d.net?.host as {os?:string}|undefined)?.os==='windows'?'windows':'linux'; /* Windows Server: net.host.os */
  return 'appliance';
 }
@@ -295,7 +295,7 @@ function setMtu(b:Board,d:Device,mtu:number):Board{const p=nic(b,d);return {...b
 
 function appliance(b:Board,rt:NetRuntime,d:Device,raw:string,out:(o:string,b?:Board,e?:SimEvent[])=>Out):Out{
  const low=raw.toLowerCase().replace(/\s+/g,' ');const a=addr(b,d,rt),p=nic(b,d);
- if(/^show (ip|network|status)( interface)?$/.test(low)||low==='status')return out([`${d.kind==='phone'?'Network Configuration':'AP Management Interface'} (${hostLabel(d)})`,`  Link            : ${linkUp(b,d,p)?'Up':'Down'}${portStat(b,d,p).poe?.status==='delivering'?' (PoE powered)':''}`,`  MAC Address     : ${fmtMac(macFor(d.id,p),'cisco')}`,`  DHCP            : ${a.mode==='static'?'Disabled':'Enabled'}`,`  IP Address      : ${a.ip??'0.0.0.0'}`,`  Subnet Mask     : ${a.mask??'0.0.0.0'}`,`  Default Router  : ${a.gateway??'0.0.0.0'}`,`  DNS Server      : ${a.dns??'0.0.0.0'}`].join('\n'));
+ if(/^show (ip|network|status)( interface)?$/.test(low)||low==='status')return out([`${d.kind==='phone'?'Network Configuration':/^(g\d-|camera)/i.test(String(d.modelKey??''))?'Camera Network Interface':'AP Management Interface'} (${hostLabel(d)})`,`  Link            : ${linkUp(b,d,p)?'Up':'Down'}${portStat(b,d,p).poe?.status==='delivering'?' (PoE powered)':''}`,`  MAC Address     : ${fmtMac(macFor(d.id,p),'cisco')}`,`  DHCP            : ${a.mode==='static'?'Disabled':'Enabled'}`,`  IP Address      : ${a.ip??'0.0.0.0'}`,`  Subnet Mask     : ${a.mask??'0.0.0.0'}`,`  Default Router  : ${a.gateway??'0.0.0.0'}`,`  DNS Server      : ${a.dns??'0.0.0.0'}`].join('\n'));
  let m=low.match(/^ping (\S+)$/);
  if(m){const ip=resolveT(b,rt,m[1]);if(!ip)return out(`Unknown host ${m[1]}`);const r=rt.ping(b,d.id,ip,{count:5}),t=pingTally(r.events,d.id,5,r.ok);return out(`Sending 5 ICMP echoes to ${ip}\n${t.marks}\nSuccess rate is ${t.replies*20} percent (${t.replies}/5)`,b,r.events);}
  m=low.match(/^(renew|dhcp renew)$/);if(m){const r=rt.dhcpRenew(b,d.id);return out(r.result.ok?'DHCP lease renewed.':'DHCP renew failed: no offer received.',r.board,r.result.events);}

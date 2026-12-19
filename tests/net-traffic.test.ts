@@ -12,7 +12,7 @@ const pod=()=>{const b=metaPodPreset(),f=(p:string)=>b.devices.find(d=>d.name.st
 const planeOf=(b:Board,r:{path:{device:string}[]})=>r.path.map(h=>b.devices.find(d=>d.id===h.device)!.name).find(nm=>nm.startsWith('fsw'));
 
 test('ECMP spreads 8 east-west flows across the 4 fabric planes; deterministic; < 30 ms for 50 flows',()=>{
- const {b,f}=pod(),src=['twshared101','twshared102','twshared103'].map(f),dst=['twshared201','twshared202','twshared203'].map(f);
+ const {b,f}=pod(),src=['node101','node102','node103'].map(f),dst=['node201','node202','node203'].map(f);
  const flows:Flow[]=Array.from({length:8},(_,i)=>({id:`ew${i}`,src:src[i%3].id,dst:dst[(i*2)%3].id,...presetMix('east-west'),rateMbps:1000}));
  const r=simulateTraffic(b,flows);assert.ok(r.flows.every(x=>x.ok),JSON.stringify(r.flows.find(x=>!x.ok)));
  assert.equal(new Set(r.flows.map(x=>planeOf(b,x))).size,4,r.flows.map(x=>planeOf(b,x)).join());
@@ -24,7 +24,7 @@ test('ECMP spreads 8 east-west flows across the 4 fabric planes; deterministic; 
 });
 
 test('a shut fabric link moves flows to the remaining planes',()=>{
- const {b,f}=pod(),flows:Flow[]=Array.from({length:8},(_,i)=>({id:`ew${i}`,src:f('twshared10'+(1+i%3)).id,dst:f('twshared20'+(1+(i*2)%3)).id,...presetMix('east-west'),rateMbps:500}));
+ const {b,f}=pod(),flows:Flow[]=Array.from({length:8},(_,i)=>({id:`ew${i}`,src:f('node10'+(1+i%3)).id,dst:f('node20'+(1+(i*2)%3)).id,...presetMix('east-west'),rateMbps:500}));
  const before=simulateTraffic(b,flows);const rsw=f('rsw001');rsw.disabled=['Fo5'];
  const after=simulateTraffic(b,flows);assert.ok(after.flows.every(x=>x.ok));
  const p1=f('fsw001').name;assert.ok(before.flows.some(x=>planeOf(b,x)===p1));assert.ok(after.flows.every(x=>planeOf(b,x)!==p1));

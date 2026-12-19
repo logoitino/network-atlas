@@ -25,7 +25,7 @@ export const SKILLS:Record<SkillId,Skill>={
  troubleshooting:{label:'Troubleshooting',description:'Work bottom-up from Layer 1 to routing to find and fix faults.',prereqs:['vlans','routing'],icon:'M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM14.5 14.5L20 20M8 10h4'},
  traffic:{label:'Traffic & capacity',description:'Read utilization, loss and jitter; size links and paths.',prereqs:['routing'],icon:'M3 20h18M6 16v-4M10 16V8M14 16v-6M18 16V5'},
  power:{label:'Power & cooling',description:'A/B feeds, N+1, busbar and BBU hold-up, airflow and blanking.',prereqs:['racking'],icon:'M13 2L5 13h6l-1 9 8-11h-6z'},
- datacenter:{label:'Data center fabric',description:'Meta-style RSW/FSW fabric, ORv3 racks, ECMP and FBOSS operations.',prereqs:['optics','racking'],icon:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6zM10 7h4M7 10v4M17 10v4M10 17h4'},
+ datacenter:{label:'Data center fabric',description:'OCP RSW/FSW Clos fabric, ORv3 racks, ECMP and SONiC operations.',prereqs:['optics','racking'],icon:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6zM10 7h4M7 10v4M17 10v4M10 17h4'},
 };
 export const SKILL_IDS=Object.keys(SKILLS) as SkillId[];
 

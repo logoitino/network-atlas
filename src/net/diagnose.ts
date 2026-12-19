@@ -211,7 +211,7 @@ function gatewayL2(x:Ctx2,h:Device,nic:L3If,gw:string):boolean{const {b,c}=x;con
 /** HSRP/VRRP peers with different virtual IPs: which member is wrong (not the VIP the hosts use / the majority), and the fix */
 /** a gateway interface as the device itself names it: IOS/EOS Vlan20, NX-OS Vlan20, Junos irb.20, AOS-CX vlan20, Cumulus vlan20; routed ports by CLI name */
 function gwIfName(d:Device|undefined,m:{iface:string;port?:string;vlan?:number}):string{if(!d)return m.iface;if(m.vlan===undefined)return m.port?pn(d,m.port):m.iface;
- const f=String(cliFlavor(d));return f==='junos'?`irb.${m.vlan}`:f==='aruba'||f==='aoscx'?`vlan${m.vlan}`:f==='nvue'||f==='cumulus'||f==='sonic'?`vlan${m.vlan}`:f==='fortios'?`vlan${m.vlan}`:`Vlan${m.vlan}`;}
+ const f=String(cliFlavor(d));return f==='junos'?`irb.${m.vlan}`:f==='aruba'||f==='aoscx'?`vlan${m.vlan}`:f==='nvue'||f==='cumulus'?`vlan${m.vlan}`:f==='fortios'?`vlan${m.vlan}`:`Vlan${m.vlan}`;}
 function fhrpVipFaults(x:Ctx2,filter:(m:ReturnType<typeof fhrpVipMismatches>[number])=>boolean):boolean{const {b,c}=x;let any=false;
  for(const mm of fhrpVipMismatches(b).filter(filter)){const [net0,]=[mm.subnet];
   const hostGw=new Map<string,number>();for(const h of b.devices.filter(d=>isHostDev(d))){const g=hostAddressOf(h).gateway;if(g&&mm.members.some(m=>sameNet(g,m.vip,'255.255.255.255')||m.vip===g))hostGw.set(g,(hostGw.get(g)??0)+1);}

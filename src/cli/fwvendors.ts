@@ -90,10 +90,8 @@ export function nvueFw(b:Board,d:Device,s:S,line:string,rt?:NetRuntime):CliResul
  if(line==='nv action reboot system'||line==='sudo reboot'||line==='reboot'){const b2=st.install?patchFw(b,d,x=>{x.running=st.install!.file;delete x.install;}):b;return reboot(b2,devAt(b2,d.id),s,['Action executing ...','Rebooting the system ...'],nd=>['ONIE: Booting Cumulus Linux',`Cumulus Linux ${runningImage(nd)?.version} ${hostLabel(nd)} ttyS0`,'',`${hostLabel(nd)} login: cumulus`]);}
  return undefined;}
 
-/* ───────── FBOSS ───────── */
-export function fbossFw(_b:Board,d:Device,s:S,line:string):CliResult|undefined{const out=(o:string):CliResult=>({board:_b,session:s,output:o} as CliResult);
- if(/^(dnf|yum|rpm -U|fboss2 (upgrade|install)|fw_util|onie-install|sudo (dnf|yum))\b/.test(line))return out(`Software on FBOSS switches is managed by fleet tooling (image rollout service), not from the switch shell.\nThis switch runs ${runningImage(d)?.version}. To change it, schedule the upgrade in the fleet manager; the agent restarts with the new package.`);
- if(line==='fboss2 show version'||line==='fboss2 show version agent')return out([`Package: fboss_agent`,`Version: ${runningImage(d)?.version}`,`Build time: ${runningImage(d)?.compiled} 04:00:00`].join('\n'));
- if(line==='uname -r')return out('6.4.3-0_fbk3_1859_g8c7f1a2b8f4e');
- return undefined;}
+/* ───────── SONiC ───────── */
+export function sonicFw(_b:Board,d:Device,s:S,line:string):CliResult|undefined{const out=(o:string):CliResult=>({board:_b,session:s,output:o} as CliResult);
+ if(line==='uname -r')return out('6.1.0-22-2-amd64');
+ void d;return undefined;}
 export {fwFamily};

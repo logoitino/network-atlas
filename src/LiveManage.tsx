@@ -346,4 +346,4 @@ function xPortMatch(c:{a:{device:string;port:string};b:{device:string;port:strin
 }
 
 /** syntax-highlight dialect from the CLI flavor (the engine's own flavor detection) */
-function vendorOf(d:Device):'ios'|'junos'|'nxos'|'fboss'{const f=flavorOf(d);return f==='junos'?'junos':f==='nxos'?'nxos':f==='fboss'?'fboss':'ios';}
+function vendorOf(d:Device):'ios'|'junos'|'nxos'|'sonic'{const f=flavorOf(d);return f==='junos'?'junos':f==='nxos'?'nxos':f==='sonic'?'sonic':'ios';}

@@ -46,9 +46,9 @@ const EXAMPLES:[RegExp,string][]=[
 ];
 const NX_EQUIV:[RegExp,string][]=[[/^show interfaces? status$/,'show interface brief'],[/^show ip int(erface)? br(ief)?$/,'show ip interface brief vrf all'],[/^show etherchannel summary$/,'show port-channel summary'],[/^write( memory)?$/,'copy running-config startup-config']];
 const JUNOS_EQUIV:[RegExp,string][]=[[/^sh(ow)? ip int(erface)?( br(ief)?)?$/,'show interfaces terse'],[/^sh(ow)? ip route/,'show route'],[/^sh(ow)? run(ning-config)?$/,'show configuration'],[/^conf(igure)?( t(erminal)?)$/,'configure'],[/^sh(ow)? mac( address-table)?/,'show ethernet-switching table'],[/^sh(ow)? vlan( brief)?$/,'show vlans'],[/^sh(ow)? (cdp|lldp) nei/,'show lldp neighbors'],[/^(write( mem(ory)?)?|copy run(ning-config)? start(up-config)?)$/,'commit (from configuration mode)'],[/^sh(ow)? ip ospf nei/,'show ospf neighbor'],[/^int(erface)? (\S+)/,'set interfaces <name> unit 0 family inet address A.B.C.D/len'],[/^(no )?shut(down)?$/,'set|delete interfaces <name> disable'],[/^hostname (\S+)/,'set system host-name <name>'],[/^vlan (\d+)/,'set vlans NAME vlan-id <id>'],[/^ip route /,'set routing-options static route P/len next-hop A.B.C.D'],[/^enable$/,'nothing — Junos logs you in with full rights; type `configure` to edit'],[/^sh(ow)? spanning-tree/,'show spanning-tree bridge']];
-const FBOSS_EQUIV:[RegExp,string][]=[[/^sh(ow)? (ip )?int/,'fboss2 show interface'],[/^sh(ow)? int(erfaces)? status/,'fboss2 show port'],[/^sh(ow)? (ip )?route/,'fboss2 show route'],[/^sh(ow)? (ip )?arp/,'fboss2 show arp'],[/^sh(ow)? (lldp|cdp)/,'fboss2 show lldp'],[/^sh(ow)? (ver|inv)/,'fboss2 show product'],[/^sh(ow)? (int\S* )?trans/,'fboss2 show transceiver'],[/^sh(ow)? (ip )?bgp/,'fboss2 show bgp summary'],[/^(conf(igure)?( t)?|enable)$/,'fboss2 config … (or fboss2 set port <name> state enable|disable)'],[/^(no )?shut/,'fboss2 set port <name> state disable|enable']];
+const SONIC_EQUIV:[RegExp,string][]=[[/^sh(ow)? ip int(erface)? br(ief)?$/,'show ip interfaces'],[/^sh(ow)? run(ning-config)?$/,'show runningconfiguration all'],[/^(conf(igure)?( t(erminal)?)?|enable)$/,'sudo config … (or enter `vtysh` for FRRouting `configure terminal`)'],[/^(no )?shut(down)?$/,'sudo config interface startup|shutdown <port>'],[/^write( memory)?$|^copy run/,'sudo config save -y']];
 
-const isError=(out:string)=>/% (Invalid|Incomplete|Ambiguous|Unknown command|Unrecognized)|syntax error|unknown command\.|command not found|subcommand not found|is not recognized as an internal/.test(out);
+const isError=(out:string)=>/% (Invalid|Incomplete|Ambiguous|Unknown command|Unrecognized)|syntax error|unknown command\.|command not found|subcommand not found|Error: No such command|is not recognized as an internal/.test(out);
 
 /** One "% Tip:" line for an error, or '' when no tip adds value. */
 export function coachTip(d:Device,s:CliSession,line:string,output:string):string{
@@ -62,7 +62,9 @@ export function coachTip(d:Device,s:CliSession,line:string,output:string):string
   if(cfg&&/^(ping|traceroute|clear|request|monitor|telnet|ssh)\b/.test(raw))return `% Tip: in configuration mode, run operational commands with \`run\` (\`run ${raw}\`).`;
   if(/^en(able)?$/.test(raw))return '% Tip: Junos has no `enable` — you are logged in with full rights; type `configure` to change the configuration.';
   for(const [re,eq] of JUNOS_EQUIV)if(re.test(raw))return `% Tip: on Junos use \`${eq}\`.`;return '% Tip: Junos commands: `show interfaces terse`, `show route`, `configure` → `set …` → `commit`. Type `?` for the list.';}
- if(f==='fboss'){for(const [re,eq] of FBOSS_EQUIV)if(re.test(raw))return `% Tip: FBOSS is a Linux shell — use \`${eq}\`.`;return /^fboss2/.test(raw)?'% Tip: try `fboss2 show port`, `fboss2 show interface`, `fboss2 show lldp`, `fboss2 show route`.':'';}
+ if(f==='sonic'){for(const [re,eq] of SONIC_EQUIV)if(re.test(raw))return `% Tip: on SONiC use \`${eq}\`.`;return '';}
+ if(f==='iosxr'){if(/^ip address /i.test(raw))return '% Tip: IOS XR uses `ipv4 address <ip> <mask>` (or `/len`), staged until `commit`.';if(/^write|^copy run/i.test(raw))return '% Tip: IOS XR saves active config on `commit` (inside `configure` mode).';return '';}
+ if(f==='ciena'||f==='nodegrid'||f==='opengear'||f==='nvue'||f==='nvos')return '';
  if(f==='host'||f==='ap'||f==='unifi'||f==='meraki'||f==='webui'||f==='none')return '';
  if(f==='fortios'){if(/^(interface|ip address|hostname|show run|show ip|conf(igure)? t|enable|no shut)/.test(raw))return '% Tip: FortiOS is object based: `config system interface` → `edit "port1"` → `set ip 192.168.1.1 255.255.255.0` → `next` → `end`. Policies live under `config firewall policy`.';return /^config /.test(raw)?'% Tip: sections include `system interface`, `router static`, `firewall policy`, `firewall address`, `system dhcp server`, `system admin`.':'';}
  if(f==='panos'){if(/^(interface|ip address|hostname|show run|show ip|conf t|enable)/.test(raw))return '% Tip: PAN-OS uses `configure` → `set network interface ethernet ethernet1/1 layer3 ip 192.168.1.1/24` → `set zone trust network layer3 ethernet1/1` → `commit`.';return /^set /.test(raw)?'% Tip: set statements need configuration mode — type `configure` first.':'';}
@@ -236,19 +238,20 @@ const JUNOS_EX:Ex[]=[
  [/^show /,()=>'Read-only status command.'],
  [/^ping (\S+)/,m=>`Sends ICMP echo requests to ${m[1]}.`],
 ];
-const FBOSS_EX:Ex[]=[
- [/^fboss2 show port/,()=>'Lists every front-panel port with admin/link state, transceiver presence, speed and the FBOSS port profile.'],
- [/^fboss2 show interface counters/,()=>'Shows byte/packet counters and current rates per interface.'],
- [/^fboss2 show interface/,()=>'Lists L3 interfaces with their VLAN, MTU and IP addresses.'],
- [/^fboss2 show lldp/,()=>'Lists LLDP neighbours per port — used to verify cabling against the expected topology.'],
- [/^fboss2 show route/,()=>'Shows the FIB, including ECMP next hops and egress ports.'],
- [/^fboss2 show arp/,()=>'Shows the switch\'s IPv4 neighbour table.'],
- [/^fboss2 show transceiver/,()=>'Shows optic presence, media type and DOM readings per port.'],
- [/^fboss2 show bgp/,()=>'Shows BGP peers, session state and prefix counts.'],
- [/^fboss2 show product/,()=>'Shows the switch model, serial and MAC information.'],
- [/^fboss2 set port (\S+) state (enable|disable)/,m=>`${m[2]==='disable'?'Disables':'Enables'} port ${m[1]} — the link ${m[2]==='disable'?'drops':'comes up if cabled'}.`],
- [/^fboss2 config interface (\S+) (address|ipv4) (\S+)/,m=>`Assigns ${m[3]} to ${m[1]} in a config session of agent.conf; it takes effect on fboss2 config session commit.`],
- [/^fboss2 config route (\S+) nexthop (\S+)/,m=>`Adds a static route to ${m[1]} via ${m[2]}.`],
+const SONIC_EX:Ex[]=[
+ [/^show interfaces status/,()=>'Lists every front-panel SONiC port with lanes, speed, MTU, FEC, VLAN/routed mode and admin/oper link state.'],
+ [/^show interfaces counters/,()=>'Shows byte/packet counters and error/drop rates per interface.'],
+ [/^show ip interfaces/,()=>'Lists L3 interfaces (physical, VlanN, Loopback) with IPv4 prefixes and BGP neighbours.'],
+ [/^show lldp (table|neighbors)/,()=>'Lists LLDP neighbours per port — used to verify cabling against the expected topology.'],
+ [/^show ip route/,()=>'Shows the FRRouting RIB/FIB, including ECMP next hops and egress interfaces.'],
+ [/^show arp|^nbrshow/,()=>'Shows the switch\'s IPv4 ARP neighbour table.'],
+ [/^show interfaces transceiver/,()=>'Shows optic EEPROM vendor/part number and per-lane DOM optical power readings.'],
+ [/^show (ip )?bgp/,()=>'Shows FRRouting BGP peers, session state and prefix counts.'],
+ [/^show platform summary|^show version/,()=>'Shows SONiC version, Debian kernel, HwSKU, ASIC family and container images.'],
+ [/^(?:sudo )?config interface (startup|shutdown) (\S+)/,m=>`${m[1]==='shutdown'?'Disables':'Enables'} port ${m[2]} in CONFIG_DB.`],
+ [/^(?:sudo )?config interface ip add (\S+) (\S+)/,m=>`Assigns ${m[2]} to ${m[1]} in SONiC CONFIG_DB (run \`sudo config save -y\` to persist).`],
+ [/^(?:sudo )?config route add prefix (\S+) nexthop (\S+)/,m=>`Adds a static route to ${m[1]} via ${m[2]}.`],
+ [/^vtysh/,()=>'Opens or executes commands inside the FRRouting daemon CLI (`router bgp`, `router ospf`).'],
  [/^ip (a|addr|route|neigh)/,()=>'Linux view of the switch\'s kernel interfaces, routes or neighbours.'],
 ];
 const HOST_EX:Ex[]=[
@@ -280,7 +283,10 @@ export function explainCommand(d:Device,line:string):string{
  const tryEx=(list:Ex[],text:string)=>{for(const [re,fn] of list){const m=text.match(re);if(m)return fn(m,d);}return '';};
  if(f==='junos')return tryEx(JUNOS_EX,raw)||`\`${raw}\` is not a command this Junos lab understands — try \`?\`.`;
  if(f==='fortios')return tryEx(FOS_EX,raw)||`\`${raw}\` is not a command this FortiOS lab understands — try \`?\`.`;
- if(f==='fboss')return tryEx(FBOSS_EX,raw)||`\`${raw}\` is not a command this FBOSS lab understands — try \`fboss2 --help\`.`;
+ if(f==='sonic')return tryEx(SONIC_EX,raw)||`\`${raw}\` is not a command this SONiC switch understands — try \`help\`.`;
+ if(f==='iosxr')return tryEx(IOS_EX,raw)||`\`${raw}\` — IOS XR command (use \`configure\` → \`commit\`, \`show ipv4 interface brief\`, \`show route\`).`;
+ if(f==='ciena')return `\`${raw}\` — optical / SAOS command (type \`help\` for this shelf's CLI).`;
+ if(f==='nodegrid'||f==='opengear')return `\`${raw}\` — console-server command (type \`help\` for serial/port commands).`;
  if(f==='host'||d.kind==='workstation'||d.kind==='server')return tryEx(HOST_EX,raw)||tryEx(IOS_EX,raw)||`\`${raw}\` is not a recognised command on this host.`;
  let exp=raw.replace(/^do /,'');
  for(const m of IOS_MODES){try{if(iosParse(d,m,exp)==='ok'){exp=iosExpand(d,m,exp);break;}}catch{/* ignore */}}
@@ -296,16 +302,18 @@ export function nextCommands(board:Board,deviceId:string,session:CliSession):Nex
  const d=at(board,deviceId);if(!d)return [];const f:Flavor=flavorOf(d);const n=extOf(d);const last=(session.history??[]).at(-1)??'';
  const out:NextCmd[]=[];const add=(cmd:string,why:string)=>{if(out.length<5&&!out.some(x=>x.cmd===cmd))out.push({cmd,why});};
  if(session.setup){const st=session.setup.step;const ans:Record<number,NextCmd[]>={0:[{cmd:'yes',why:'run the setup wizard'},{cmd:'no',why:'skip it and configure by hand'}],1:[{cmd:'yes',why:'basic management setup'},{cmd:'no',why:'leave the wizard'}],2:[{cmd:'',why:`accept the default name [${d.kind==='router'?'Router':'Switch'}]`},{cmd:'SW1',why:'or type a hostname'}],3:[{cmd:'Class123',why:'enable secret (stored hashed)'}],4:[{cmd:'Enable123',why:'enable password — must differ from the secret'}],5:[{cmd:'Vty123',why:'password for telnet/ssh lines'}],6:[{cmd:'yes',why:'configure a management interface'},{cmd:'no',why:'skip the management interface'}],7:[{cmd:d.kind==='switch'?'Vlan1':cliName(d,orderedPorts(d)[0]),why:'interface for management'}],8:[{cmd:'10.0.0.2',why:'management IP address'}],9:[{cmd:'',why:'accept 255.255.255.0'}],10:[{cmd:'2',why:'save and exit (default)'},{cmd:'0',why:'go to the prompt without saving'},{cmd:'1',why:'start the questions again'}]};return ans[st]??[];}
- if(isUnifi(d)){const r=unifiRole(d);const site=(d.net as {unifi?:unknown}|undefined)?.unifi;
+ if(isUnifi(d)&&(f==='unifi'||f==='ap')){const r=unifiRole(d);const site=(d.net as {unifi?:unknown}|undefined)?.unifi;
   if(r==='gateway')return [{cmd:'info',why:'UniFi OS, Network application and adoption status'},...(site?[]:[{cmd:'help',why:'set up the site in the Config tab (UniFi Network): networks, WiFi, WAN'}]),{cmd:'ip route',why:'WAN default route(s) and LAN networks'},{cmd:'ubnt-device-info summary',why:'model, firmware, serial'}];
   if(r==='switch')return [{cmd:'info',why:'adoption state and inform URL'},{cmd:'swctrl port show',why:'link, speed, native/tagged VLANs and port profile per port'},{cmd:'swctrl poe show',why:'PoE mode and power per port'},{cmd:'set-inform http://192.168.1.1:8080/inform',why:'point the switch at the controller to adopt it'}];
+  if(d.kind==='server')return [{cmd:'info',why:'UniFi OS and Protect NVR status'},{cmd:'ip a',why:'NVR network interfaces'},{cmd:'ubnt-device-info summary',why:'model, firmware, serial'}];
   return [{cmd:'info',why:'adoption state and inform URL'},{cmd:'iwconfig',why:'SSIDs broadcast per band'},{cmd:'wlanconfig ath0 list sta',why:'associated Wi-Fi clients'},{cmd:'set-inform http://192.168.1.1:8080/inform',why:'adopt the AP'}];}
  if(session.pending)return session.pending.stage==='user'?[{cmd:'admin',why:'the username configured on the target (username … secret …)'}]:[{cmd:'<password>',why:'the target\'s vty/line password or the user\'s secret'}];
  if(session.remote?.length){const hop=session.remote.at(-1)!;const inner=nextCommands({...board,devices:board.devices.map(x=>x.id===hop.deviceId?x:x)},hop.deviceId,hop.session);return [...inner.slice(0,4),{cmd:'exit',why:`close the ${hop.proto} session to ${hop.name}`}];}
  const ports=orderedPorts(d);const up=ports.filter(p=>linkUp(board,d,p)),down=ports.filter(p=>cableOn(board,d.id,p)&&!linkUp(board,d,p));
  if(f==='junos'){if(session.mode==='config'){const dirty=(session.candidate??[]).length>0;add('show | compare','review what will change');if(dirty)add('commit check','validate before applying');add('commit','apply the candidate configuration');add(`set interfaces ${up[0]?cliName(d,up[0]):'xe-0/0/0'} unit 0 family inet address 10.0.0.1/24`,'give an interface an address');add('exit','leave configuration mode');}
   else{add('show interfaces terse','check link state and addresses');add('show lldp neighbors','confirm cabling');add('show route','check routes');add('configure','start editing');}return out;}
- if(f==='fboss'){add('fboss2 show port','port and transceiver status');add('fboss2 show lldp','verify neighbours');add('fboss2 show route','check ECMP routes');if(n.bgp)add('fboss2 show bgp summary','BGP sessions');add('fboss2 show transceiver','optic DOM levels');return out;}
+ if(f==='sonic'){add('show interfaces status','port and transceiver status');add('show lldp table','verify neighbours');add('show ip route','check ECMP routes');if(n.bgp)add('show ip bgp summary','BGP sessions');add('show interfaces transceiver eeprom','optic DOM levels');return out;}
+ if(f==='iosxr'){if(session.mode==='config'){add('show commit changes diff','inspect staged changes');add('commit','apply candidate config');add('abort','discard uncommitted changes and exit');}else{add('show ipv4 interface brief','L3 interface state');add('show route','RIB routes');if(n.bgp)add('show bgp summary','BGP peers');add('configure','enter candidate config mode');}return out;}
  if(f==='host')return out;
  /* other network OSes: the vendor's own look-around commands (src/cli/intents.ts) and its way into configuration */
  if(!['ios','nxos','eos'].includes(f)){const fam=familyOf(d);const enter:Record<string,[string,string]>={aoscx:['configure terminal','start configuring (AOS-CX)'],'fos-fw':['config system interface','edit interfaces (FortiOS config blocks)'],'fos-sw':['config switch interface','edit switch ports (FortiSwitchOS)'],panos:['configure','enter configuration mode (set … then commit)'],nvue:['nv config diff','review pending NVUE changes before nv config apply']};

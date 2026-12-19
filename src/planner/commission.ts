@@ -6,6 +6,7 @@
 import {at,ports,rackLabel,type Board,type Device} from '../board.ts';
 import {portDisplayName} from '../portNames.ts';
 import {flavorOf} from '../cli/common.ts';
+import {imagesFor} from '../cli/firmware.ts';
 import {createNetRuntime} from '../net/engine.ts';
 import {hostAddressOf,providerOwned} from '../net/topology.ts';
 import {rackPower} from '../power.ts';
@@ -41,7 +42,7 @@ const res=(bad:string[],okText:string):CheckResult=>bad.length?{ok:false,detail:
 /** Commissioning steps for a designed board, keyed by where they go in the build guide. */
 /** The power-supply status command in this device's own OS (cli-vendors-6; the Junos one matches its Power & Temp quick chip); undefined = no CLI for it here. */
 /** The command that shows PSU status on this device's OS (procedures, coach marks and the commissioning test all name it from here). */
-export const psuShow=(d:Device):string|undefined=>d.kind==='switch'&&flavorOf(d)==='fortios'?undefined /* FortiSwitchOS: no sourced PSU command (execute sensor list is FortiGate FortiOS): the power status page */:({ios:'show environment power',nxos:'show environment power',eos:'show environment power',junos:'show chassis environment',aruba:'show environment power-supply',fortios:'execute sensor list',panos:'show system environmentals'} as Record<string,string>)[flavorOf(d)];
+export const psuShow=(d:Device):string|undefined=>d.kind==='switch'&&flavorOf(d)==='fortios'?undefined /* FortiSwitchOS: no sourced PSU command (execute sensor list is FortiGate FortiOS): the power status page */:({ios:'show environment power',nxos:'show environment power',eos:'show environment power',junos:'show chassis environment',aruba:'show environment power-supply',fortios:'execute sensor list',panos:'show system environmentals',sonic:'show platform psustatus',iosxr:'show platform'} as Record<string,string>)[flavorOf(d)];
 export function commissioningSteps(target:Board,probes:Probe[],cabIn?:ReturnType<typeof cablingSchedule>):{early:Step[];afterCable:Step[];afterConsole:Step[];late:Step[]}{
  const devs=target.devices,net=devs.filter(isNet),racks=target.racks.filter(r=>devs.some(d=>d.rack===r.id));
  const early:Step[]=[],afterCable:Step[]=[],afterConsole:Step[]=[],late:Step[]=[];
@@ -89,9 +90,11 @@ export function commissioningSteps(target:Board,probes:Probe[],cabIn?:ReturnType
   fortios:['execute restore image tftp <image>.out <server>','get system status'],
   panos:['request system software download version <release>','request system software install version <release>','request restart system','show system info'],
   ftd:['Upgrade from FDM/FMC: Device > Updates > upload the upgrade package > run readiness check > upgrade','show version'],
-  fboss:['Push the target FBOSS image with the fleet tooling, then restart wedge_agent','fboss2 show version']};
+  iosxr:['install add source tftp://<server>/<package>.iso synchronous','install activate <package>','install commit','show version'],
+  sonic:['sudo sonic-installer install -y http://<server>/sonic-broadcom-202311.12.bin','sudo reboot','show version'],
+  ciena:['software install package <release>','software activate package <release>','software show']};
  afterConsole.push({phase:'firmware',title:'Firmware: upgrade every device to the approved release, then stage its config',why:'Devices ship with whatever image was current at the factory; standardising on one vetted release per platform (vendor recommended / long-lived) removes known bugs and makes behaviour identical across the fleet. Staging the configuration from the design pack before go-live keeps install day short.',
-  ui:[...[...fl].flatMap(([f,list])=>[`${list.map(d=>d.name).slice(0,6).join(', ')}${list.length>6?` +${list.length-6}`:''} (${deviceModelLabel(list[0])}):`,...(HOW[f]??['Upgrade from the vendor app / controller (Settings → Firmware), then confirm the version']).map(l=>`  ${l}`)]),
+  ui:[...[...fl].flatMap(([f,list])=>{const sonicImg=f==='sonic'?(imagesFor(list[0])[0]?.file??'sonic-broadcom-202311.12.bin'):undefined;const lines=f==='sonic'?[`sudo sonic-installer install -y http://<server>/${sonicImg}`,'sudo reboot','show version']:(HOW[f]??['Upgrade from the vendor app / controller (Settings → Firmware), then confirm the version']);return [`${list.map(d=>d.name).slice(0,6).join(', ')}${list.length>6?` +${list.length-6}`:''} (${deviceModelLabel(list[0])}):`,...lines.map(l=>`  ${l}`)];}),
    'Choose the release from the vendor\'s software download / recommended-release page; verify the image checksum (MD5/SHA-512) before installing.','Stage: load each device\'s configuration from the design pack (configs/*.txt) on the bench, then install.'],
   verify:'show version on every device reports the approved release',apply:noop});
  // ---- burn-in

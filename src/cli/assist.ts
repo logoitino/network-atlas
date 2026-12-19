@@ -4,6 +4,9 @@ import {ports,type Board,type Device} from '../board.ts';
 import {cliName,longIf,flavorOf,extOf,orderedPorts,cableOn,netOf,mask2len,maskToWild} from './common.ts';
 import {iosCandidates,runIos,runningConfig,type CliSession} from './ios.ts';
 import {runJunos,junosSet} from './junos.ts';
+import {sonicRunning} from './sonic.ts';
+import {iosxrRunning} from './iosxr.ts';
+import {cienaRunning} from './ciena.ts';
 import {vlanName} from './show.ts';
 
 export type Completion={insert:string;word:string;help:string;kind:'keyword'|'arg'|'value'|'port'|'vlan'|'ip'};
@@ -26,7 +29,7 @@ export function completions(d:Device,session:CliSession,partial:string,board?:Bo
  const f=flavorOf(d);const {lead,word}=split(partial);const w=word.toLowerCase();const out:Completion[]=[];
  const push=(c:Omit<Completion,'insert'>)=>{if(out.length<60&&!out.some(x=>x.word===c.word))out.push({...c,insert:`${lead}${c.word}${c.word?' ':''}`});};
  if(!['ios','nxos','eos','junos','host'].includes(f)){const cf=completeFlavorOf(d);const r=complete(cf,session.mode,partial,d);for(const k of r.candidates)push({word:k,help:'',kind:/^(swp|eth|port|Ethernet|\d+\/)/.test(k)?'port':'keyword'});return out.slice(0,30);} /* vendor trees in complete.ts */
- if(f==='junos'||f==='fboss'||f==='host'){for(const [k,h] of staticWords(d,session,lead))if(k.toLowerCase().startsWith(w))push({word:k,help:h,kind:/^[a-z]+-\d|^eth\d|^Ethernet/.test(k)?'port':'keyword'});return out.slice(0,30);}
+ if(f==='junos'||f==='host'){for(const [k,h] of staticWords(d,session,lead))if(k.toLowerCase().startsWith(w))push({word:k,help:h,kind:/^[a-z]+-\d|^eth\d|^Ethernet/.test(k)?'port':'keyword'});return out.slice(0,30);}
  const c=iosCandidates(d,session,lead);if(!c)return [];
  for(const k of c.kws)if(k.k.startsWith(w))push({word:k.k,help:k.help,kind:'keyword'});
  const n=extOf(d);const leadL=lead.trim().toLowerCase();
@@ -61,8 +64,6 @@ function staticWords(d:Device,s:CliSession,lead:string):[string,string][]{
    if(/^(set|delete) interfaces$/.test(l))return ports(d).map(p=>[cliName(d,p),'interface'] as [string,string]);return [];}
   if(!l)return [['show','Show system information'],['configure','Manipulate software configuration information'],['ping','Ping remote target'],['traceroute','Trace route to remote host'],['exit','Exit the management session']];
   if(l==='show')return [['interfaces','Show interface information'],['route','Show routing table information'],['ethernet-switching','Show Ethernet-switching information'],['vlans','Show VLAN information'],['lldp','Show LLDP information'],['configuration','Show current configuration'],['ospf','Show OSPF information'],['version','Show software process revision levels']];return [];}
- if(f==='fboss'){if(!l)return [['fboss2','FBOSS CLI'],['ip','Linux ip command'],['ping','ping'],['traceroute','traceroute'],['hostname','hostname']];if(l==='fboss2')return [['show','Show object info'],['set','Set object'],['config','Lab: agent config edits']];
-  if(l==='fboss2 show')return [['port',''],['interface',''],['lldp',''],['arp',''],['ndp',''],['route',''],['transceiver',''],['product',''],['bgp',''],['version','']];if(/^fboss2 set port$/.test(l))return ports(d).map(p=>[cliName(d,p),'port'] as [string,string]);return [];}
  if(d.kind==='workstation')return l?[]:[['ipconfig','IP configuration'],['ping','send echo requests'],['tracert','trace route'],['nslookup','DNS lookup'],['curl','HTTP request'],['arp','ARP cache'],['netsh','network shell'],['ssh','secure shell'],['telnet','telnet client']];
  return l?[]:[['ip','show / manipulate routing and devices'],['ping','send echo requests'],['traceroute','trace route'],['dig','DNS lookup'],['curl','HTTP request'],['ethtool','NIC settings'],['lldpctl','LLDP neighbours'],['dhclient','DHCP client'],['ssh','secure shell']];
 }
@@ -71,7 +72,12 @@ function staticWords(d:Device,s:CliSession,lead:string):[string,string][]{
 export function cliContextHelp(d:Device,session:CliSession,partial:string):string[]{
  const f=flavorOf(d);const line=`${partial}?`;
  if(f==='junos'){if(!partial.trim())return runJunos(solo(d),d,session,'?').output.split('\n');return ['Possible completions:',...staticWords(d,session,partial).map(([k,h])=>`  ${k.padEnd(20)} ${h}`)];}
- if(f==='fboss'||f==='host'){const ws=staticWords(d,session,partial);return ws.length?ws.map(([k,h])=>`  ${k.padEnd(14)} ${h}`):[`-bash: ?: command not found`];}
+ if(f==='sonic'||f==='iosxr'||f==='ciena'||f==='nodegrid'||f==='opengear'||f==='aruba'||f==='fortios'||f==='panos'||f==='nvue'){
+  const vty=f==='sonic'?(session as {vty?:{mode:string}}).vty:undefined;
+  const r=complete(vty?'vtysh':completeFlavorOf(d),vty?vty.mode==='exec'?'exec':'config':session.mode,partial,d);
+  const ws=[...new Set(r.candidates)].sort();return ws.length?ws.map(w=>`  ${w}`):['  (no completions)'];
+ }
+ if(f==='host'){const ws=staticWords(d,session,partial);return ws.length?ws.map(([k,h])=>`  ${k.padEnd(14)} ${h}`):[`-bash: ?: command not found`];}
  const r=runIos(solo(d),d,{...session},line);return r.output.split('\n');
 }
 
@@ -79,12 +85,12 @@ export function cliContextHelp(d:Device,session:CliSession,partial:string):strin
 export type Seg={text:string;cls:'cmd'|'kw'|'iface'|'ip'|'num'|'str'|'neg'|'comment'|'err'|'ok'};
 const OK=/^(up|connected|FWD|FULL|Established|ESTABLISHED|forwarding|Enabled|Active|Up|enabled|active|trunking|Desg|Root|P2p|OK|ok|YES|success|!+)$/;
 const BAD=/^(down|notconnect|err-disabled|administratively|disabled|BLK|blocking|Down|Disabled|Inactive|failed|unreachable|NO|Altn|LOS|timeout|refused|DOWN|INIT|Idle|ACTIVE|\.{2,}|U+)$/;
-const IFACE=/^((Gi(gabitEthernet)?|Te(nGigabitEthernet)?|TenGi|Twe(ntyFiveGigE)?|Hu(ndredGigE)?|Fo(rtyGigabitEthernet)?|Eth(ernet)?|Et|Po(rt-channel)?|Lo(opback)?|Vl(an)?|irb|lo|ae|eno|ens|eth|fboss)\d[\d/.:]*(\/\d+)*|(xe|ge|et|mge)-\d+\/\d+\/\d+(\.\d+)?|eth\d+\/\d+\/\d+|Ethernet\d|lo0(\.\d+)?)$/i;
+const IFACE=/^((Gi(gabitEthernet)?|Te(nGigabitEthernet|nGigE)?|TenGi|Twe(ntyFiveGigE)?|Hu(ndredGigE)?|Fo(rtyGigabitEthernet|rtyGigE)?|FourHundredGigE|Eth(ernet)?|Et|Po(rt-channel)?|Lo(opback)?|Vl(an)?|irb|lo|ae|eno|ens|eth)\d[\d/.:]*(\/\d+)*|(xe|ge|et|mge)-\d+\/\d+\/\d+(\.\d+)?|eth\d+\/\d+\/\d+|Ethernet\d|lo0(\.\d+)?)$/i;
 const IPRE=/^\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?$/;
-const CMDS=new Set(['show','configure','conf','interface','int','ip','ipv6','no','switchport','vlan','name','router','network','ping','traceroute','enable','disable','end','exit','hostname','description','shutdown','spanning-tree','channel-group','encapsulation','access-list','username','line','transport','login','password','set','delete','commit','rollback','run','fboss2','copy','write','reload','do','ntp','logging','snmp-server','crypto','banner','service','feature','clock','ssh','telnet','ipconfig','tracert','nslookup','curl','netsh','dhclient','debug','clear','terminal','permit','deny','default-router','dns-server','passive-interface','router-id']);
+const CMDS=new Set(['show','configure','conf','interface','int','ip','ipv4','ipv6','no','switchport','vlan','name','router','network','ping','traceroute','enable','disable','end','exit','hostname','description','shutdown','spanning-tree','channel-group','encapsulation','access-list','username','line','transport','login','password','set','delete','commit','rollback','run','sudo','config','vtysh','copy','write','reload','do','ntp','logging','snmp-server','crypto','banner','service','feature','clock','ssh','telnet','ipconfig','tracert','nslookup','curl','netsh','dhclient','debug','clear','terminal','permit','deny','default-router','dns-server','passive-interface','router-id']);
 const KW=new Set(['mode','access','trunk','allowed','native','add','remove','address','route','ospf','area','brief','running-config','startup-config','terminal','vlan','secret','standard','extended','in','out','any','host','eq','overload','inside','outside','source','list','priority','portfast','bpduguard','enable','active','passive','on','dot1Q','dot1q','unit','family','inet','interfaces','vlans','protocols','routing-options','system','static','next-hop','vlan-id','members','interface-mode','ethernet-switching','terse','version','status','detail','summary','neighbor','neighbors','database','table','transceiver','lldp','cdp','arp','mac','address-table','routing','helper-address','pool','excluded-address','default-gateway','domain-name','name-server','ssh','http','server','master','community','RO','RW','trap','timezone','modulus','rsa','generate','key','local','input','exec-timeout','synchronous','permit','deny','log','tcp','udp','icmp','port-security','maximum','violation','sticky','restrict','protect','shutdown','root','primary','secondary','nonegotiate']);
 /** Colour classes for a command or an output line. */
-export function highlightCli(line:string,vendor:'ios'|'junos'|'nxos'|'fboss'='ios'):Seg[]{
+export function highlightCli(line:string,vendor:'ios'|'junos'|'nxos'|'sonic'|'fboss'='ios'):Seg[]{
  if(!line)return [];
  if(/^\s*%/.test(line)){const ok2=/^\s*%(Warning|LINK-3-UPDOWN.*\bup\b|LINEPROTO.*\bup\b|SYS-5)/.test(line);return [{text:line,cls:ok2?/Warning/.test(line)?'comment':'ok':'err'}];}
  if(/^\s*(!|#(?!\s*$)(?=.*[a-z]))/.test(line)&&!/^\S+#/.test(line)||(vendor==='junos'&&/^\s*(##|\/\*)/.test(line)))return [{text:line,cls:'comment'}];
@@ -116,10 +122,10 @@ export function highlightCli(line:string,vendor:'ios'|'junos'|'nxos'|'fboss'='io
 import {configDiff,type DiffLine} from './diff.ts';
 export {configDiff,type DiffLine};
 /** Configuration text the device would save (IOS-like vendors) or the committed set (Junos). */
-export function currentConfig(d:Device):string{return flavorOf(d)==='junos'?junosSet(d).join('\n'):runningConfig(d);}
+export function currentConfig(d:Device):string{const f=flavorOf(d);return f==='junos'?junosSet(d).join('\n'):f==='sonic'?sonicRunning(d):f==='iosxr'?iosxrRunning(d):f==='ciena'?cienaRunning(d):runningConfig(d);}
 /** Number of lines that differ between running and startup (0 when the device was never configured). */
 export function unsavedChanges(d:Device):number{
- const f=flavorOf(d);if(f==='junos'||f==='fboss'||f==='host')return 0;
+ const f=flavorOf(d);if(f==='junos'||f==='iosxr'||f==='sonic'||f==='ciena'||f==='host')return 0;
  const st=extOf(d).startup;const run=runningConfig(d);
  if(!st){const pristine=runningConfig({...d,net:undefined,portProfiles:undefined,disabled:[],optics:undefined});const diff=configDiff(pristine,run).filter(x=>x.op!==' ');
   const meaningful=diff.filter(x=>!/^hostname /.test(x.line.trim()));return meaningful.length?diff.length:0;}

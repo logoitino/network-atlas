@@ -20,8 +20,9 @@ type Prompt=(d:Device,s:CliSession)=>string;
 type Start=(d:Device)=>CliSession;
 const ogPorts=(d:Device)=>((d.net as {ogPorts?:Record<string,OgPort>}|undefined)?.ogPorts)??{};
 export const isOpengear=(d:Device)=>/^opengear/i.test(String(d.modelKey??d.reference??''));
+export const isNodegrid=(d:Device)=>/^zpe-nodegrid/i.test(String(d.modelKey??d.reference??''));
 /** console speed a device expects on its console port */
-export function consoleBaud(d:Device):number{const f=flavorOf(d),m=String(d.modelKey??'');return f==='aruba'||f==='nvue'||f==='nvos'?115200:f==='fboss'?57600:/^(udm|ucg|usw)/i.test(m)?115200:9600;}
+export function consoleBaud(d:Device):number{const f=flavorOf(d),m=String(d.modelKey??'');return f==='aruba'||f==='nvue'||f==='nvos'||f==='sonic'?115200:/^(udm|ucg|usw)/i.test(m)?115200:9600;}
 /** what is cabled to serial port N: the device and its console port */
 export function serialTarget(b:Board,d:Device,n:number):{dev:Device;port:string}|undefined{const p=`Ser${n}`;for(const c of serviceCables(b)){const [me,other]=c.a.device===d.id&&c.a.port===p?[c.a,c.b]:c.b.device===d.id&&c.b.port===p?[c.b,c.a]:[undefined,undefined];if(me&&other){const t=b.devices.find(x=>x.id===other.device);if(t)return {dev:t,port:other.port};}}return undefined;}
 const serialCount=(d:Device)=>servicePorts(d).filter(p=>p.kind==='serial').length||48;
@@ -62,3 +63,103 @@ export function runOpengear(b:Board,d:Device,session:CliSession,raw:string,rt:Ne
  if((m=line.match(/^ping (?:-c \d+ )?(\S+)$/))){if(!rt)return out('ping: network engine not loaded');if(!isIp(m[1]))return out(`ping: ${m[1]}: Name or service not known`);const r=rt.ping(b,d.id,m[1],{count:4});return out(r.output.join('\n'),b,{});}
  if(line==='ogcli help'||line==='help'||line==='?')return out(['Opengear shell — commands:','  ogcli get ports | get port "ports-N" | update port "ports-N" baudrate=\\"115200\\" label=\\"core-sw1\\"','  pmshell [-l portNN]        connect to a serial port (~. or Ctrl+] q to leave)','  ogcli get system/version | system/hostname | physifs','  ogcli update system/hostname hostname=\\"NAME\\"','  config -g / -s (legacy)    ifconfig    ping HOST    exit'].join('\n'));
  return out(`-sh: ${line.split(/\s+/)[0]}: not found`);}
+
+/* ---------------- ZPE Systems Nodegrid Manager OS (NSC-T48R-STND-DAC-SFP) ---------------- */
+type NgSess=OgSess&{ngCwd?:string;ngStage?:Record<number,OgPort>};
+
+export function nodegridPrompt(d:Device,s:NgSess,cliPrompt:Prompt):string{
+ if(s.og&&!s.og.menu)return s.og.target?cliPrompt((s as {__target?:Device}).__target??d,s.og.session):'';
+ const cwd=(s.ngCwd??'/').replace(/\/+$/,'')||'/';
+ const leaf=cwd==='/'?'/':cwd.split('/').pop()!;
+ return `[admin@${hostLabel(d).toLowerCase()} ${leaf}]#`;
+}
+
+export function runNodegrid(b:Board,d:Device,session:CliSession,raw:string,rt:NetRuntime|undefined,run:Run,start:Start):CliResult{
+ const s=session as NgSess;const line=raw.trim().replace(/\s+/g,' ');
+ const out=(o:string,board=b,next:Partial<NgSess>={}):CliResult=>({board,session:{...s,...next} as CliSession,output:o});
+ let m:RegExpMatchArray|null;
+ if(s.og){
+  if(/^(~\.|\^\]q|ctrl-\]|\x1dq?)$/i.test(line))return out(`\nConnection to ttyS${s.og.port} closed.`,b,{og:undefined});
+  if(!s.og.target)return out(`(no carrier on ttyS${s.og.port} — press ~. to disconnect)`);
+  const t=b.devices.find(x=>x.id===s.og!.target);if(!t)return out('Connection closed (device removed).',b,{og:undefined});
+  const r=run(b,t.id,s.og.session,raw,rt);const bad=(ogPorts(d)[s.og.port]?.baud??9600)!==consoleBaud(t);
+  return {...r,output:bad?garble(r.output):r.output,session:{...s,og:{...s.og,session:r.session}} as CliSession};
+ }
+ if(!line)return out('');
+ const attachTty=(n:number):CliResult=>{
+  if(!Number.isInteger(n)||!(n>=1&&n<=serialCount(d)))return out(`Error: Invalid device 'ttyS${n}' (serial ports are ttyS1..ttyS${serialCount(d)}).`);
+  const t=serialTarget(b,d,n),cfg=ogPorts(d)[n]??{};
+  const head=`Connecting to ttyS${n}${cfg.label?` (${cfg.label})`:''} at ${cfg.baud??9600} bps ... Escape sequence is ~.`;
+  if(!t)return out(`${head}\n(no carrier on ttyS${n} — connect a console cable to Ser${n} in Builder)`,b,{og:{port:n,target:'',session:{mode:'user',port:''}}});
+  const sess=start(t.dev),bad=(cfg.baud??9600)!==consoleBaud(t.dev);
+  return out(`${head}${bad?'\n'+garble(`${hostLabel(t.dev)} console`)+`\n(garbled output: ttyS${n} is ${cfg.baud??9600} bps, ${hostLabel(t.dev)} expects ${consoleBaud(t.dev)} — run \`set /settings/devices/ttyS${n}/ baud_rate=${consoleBaud(t.dev)}\` then \`commit\`)`:''}`,b,{og:{port:n,target:t.dev.id,session:sess}});
+ };
+ if((m=line.match(/^connect (?:\/access\/)?(?:ttyS)?(\d+)$/i)))return attachTty(+m[1]);
+ if((m=line.match(/^connect (\S+)$/i))){
+  const lbl=m[1].toLowerCase();
+  const idx=Array.from({length:serialCount(d)},(_,i)=>i+1).find(n=>(ogPorts(d)[n]?.label??'').toLowerCase()===lbl||(serialTarget(b,d,n)&&hostLabel(serialTarget(b,d,n)!.dev).toLowerCase()===lbl));
+  if(idx)return attachTty(idx);
+  return out(`Error: Managed device '${m[1]}' not found (use 'show /settings/devices/' or 'connect ttyS1').`);
+ }
+ if(/^show \/system\/about\/?$/i.test(line)||(line==='show'&&s.ngCwd==='/system/about')){
+  return out([
+   `system: ${hostLabel(d)}`,
+   `model: NSC-T48R-STND-DAC-SFP`,
+   `vendor: ZPE Systems, Inc.`,
+   `software: Nodegrid Manager OS v${runningImage(d)?.version??'5.10.6'}`,
+   `cpu: Intel Atom C3000 (x86_64)`,
+   `serial_number: ZPE${serialOfStub(d)}`,
+  ].join('\n'));
+ }
+ if(/^show \/settings\/devices\/?$/i.test(line)||/^show \/access\/?$/i.test(line)||(line==='show'&&s.ngCwd==='/settings/devices')){
+  const n=serialCount(d);
+  const rows=Array.from({length:n},(_,i)=>{
+   const p=i+1,c={...(ogPorts(d)[p]??{}),...(s.ngStage?.[p]??{})},t=serialTarget(b,d,p);
+   if(i>=8&&!t&&!ogPorts(d)[p]&&!s.ngStage?.[p])return '';
+   return `${`ttyS${p}`.padEnd(10)}${(c.label??`ttyS${p}`).padEnd(16)}${String(c.baud??9600).padEnd(10)}enabled   ${t?`${hostLabel(t.dev)} (${t.port})`:'disconnected'}`;
+  }).filter(Boolean);
+  return out(['name      label           baud      status    connected_console','--------  --------------  --------  --------  -------------------------',...rows].join('\n'));
+ }
+ if((m=line.match(/^show \/settings\/devices\/ttyS(\d+)\/?$/i))){
+  const p=+m[1],c={...(ogPorts(d)[p]??{}),...(s.ngStage?.[p]??{})},t=serialTarget(b,d,p);
+  return out([`name = ttyS${p}`,`label = ${c.label??`ttyS${p}`}`,`baud_rate = ${c.baud??9600}`,'data_bits = 8','parity = none','stop_bits = 1',`mode = ${c.mode??'console_server'}`,...(t?[`connected_to = ${hostLabel(t.dev)}`]:[])].join('\n'));
+ }
+ if(/^show \/settings\/network_connections\/?$/i.test(line)||(line==='show'&&s.ngCwd==='/settings/network_connections')){
+  const h=extOf(d).host,up=(slot:string)=>b.cables.some(c=>(c.a.device===d.id&&c.a.port===slot)||(c.b.device===d.id&&c.b.port===slot))?'up':'down';
+  return out(['name   type      ipv4_mode  ipv4_address     state','-----  --------  ---------  ---------------  -----',`ETH0   ethernet  ${(h?.ip?'static':'dhcp').padEnd(9)}  ${(h?.ip??'0.0.0.0').padEnd(15)}  ${up('Cu1')}`,`ETH1   ethernet  disabled   0.0.0.0          ${up('Cu2')}`,`SFP0   sfp       disabled   0.0.0.0          ${up('Fo1')}`,`SFP1   sfp       disabled   0.0.0.0          ${up('Fo2')}`].join('\n'));
+ }
+ if((m=line.match(/^set \/settings\/devices\/ttyS(\d+)\/? (.+)$/i))){
+  const p=+m[1];if(!(p>=1&&n_check(d,p)))return out(`Error: ttyS${p} out of range`);
+  const autoCommit=/(?:\s*(?:&&|;)\s*commit)\s*$/i.test(m[2]),argStr=m[2].replace(/(?:\s*(?:&&|;)\s*commit)\s*$/i,'').trim();
+  const cur:OgPort={...(ogPorts(d)[p]??{}),...(s.ngStage?.[p]??{})};
+  for(const [,k,v] of argStr.matchAll(/(\w+)=("[^"]*"|\S+)/g)){
+   const val=v.replace(/^"|"$/g,'');
+   if(k==='baud_rate'||k==='baudrate'){const bd=+val;if(![1200,2400,4800,9600,19200,38400,57600,115200,230400].includes(bd))return out(`Error: invalid baud_rate ${val}`);cur.baud=bd;}
+   else if(k==='label'||k==='name')cur.label=val;
+   else if(k==='mode')cur.mode=val;
+   else return out(`Error: unknown parameter '${k}'`);
+  }
+  const staged={...(s.ngStage??{}),[p]:cur};
+  if(autoCommit){const net={...extOf(d),ogPorts:{...ogPorts(d),...staged}};return out('',patchDevice(b,d.id,{net:net as never}),{ngStage:undefined});}
+  return out('',b,{ngStage:staged});
+ }
+ if((m=line.match(/^set \/settings\/system_preferences\/? hostname=(\S+)(?:\s*(?:&&|;)\s*commit)?$/i)))return out('',patchDevice(b,d.id,{name:m[1].replace(/^"|"$/g,'')}));
+ if(line==='commit'){
+  if(!s.ngStage||!Object.keys(s.ngStage).length)return out('');
+  const net={...extOf(d),ogPorts:{...ogPorts(d),...s.ngStage}};
+  return out('',patchDevice(b,d.id,{net:net as never}),{ngStage:undefined});
+ }
+ if(line==='revert')return out('',b,{ngStage:undefined});
+ if((m=line.match(/^cd (\S+)$/))){
+  const rawDst=m[1]==='..'?((s.ngCwd??'/').replace(/\/[^/]+\/?$/,'')||'/'):m[1].startsWith('/')?m[1]:`${(s.ngCwd??'/').replace(/\/$/,'')}/${m[1]}`;
+  return out('',b,{ngCwd:rawDst.replace(/\/+$/,'')||'/'});
+ }
+ if(line==='pwd')return out(s.ngCwd??'/');
+ if(line==='ls')return out((s.ngCwd??'/')==='/'?'access/  settings/  system/':'about/  devices/  network_connections/  system_preferences/');
+ if((m=line.match(/^ping (?:-c \d+ )?(\S+)$/))){if(!rt)return out('ping: network engine not loaded');if(!isIp(m[1]))return out(`ping: ${m[1]}: Name or service not known`);return out(rt.ping(b,d.id,m[1],{count:4}).output.join('\n'));}
+ if(line==='help'||line==='?')return out(['ZPE Nodegrid OS CLI — commands:','  show /system/about/                  model, Nodegrid OS version, serial','  show /settings/devices/              serial ports ttyS1..ttyS48 and connected consoles','  show /settings/network_connections/  OOB Ethernet and SFP uplinks','  set /settings/devices/ttyS1/ baud_rate=115200 label=sw1  (then `commit`)','  connect ttyS1                        open live serial session (~. to disconnect)'].join('\n'));
+ if(line==='exit'||line==='logout')return out('logout');
+ return out(`Error: Invalid command '${line}'. Type 'help' for Nodegrid CLI commands.`);
+}
+const n_check=(d:Device,p:number)=>p<=serialCount(d);
+const serialOfStub=(d:Device)=>{let h=0;for(const ch of d.id)h=(h*33+ch.charCodeAt(0))>>>0;return String(10000000+(h%89999999));};

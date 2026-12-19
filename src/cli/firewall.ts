@@ -23,12 +23,12 @@ import {freeSpans} from '../net/dhcpPool.ts';
 
 // ================================================================== zone policy → stateful ACLs
 export type FwPolicy={name:string;from:string[];to:string[];src:string[];dst:string[];svc:string[];action:'allow'|'deny';nat?:boolean;disabled?:boolean};
-export type ZoneModel={vendor:'fortios'|'panos';zones:Record<string,{members:string[];intra:boolean}>;policies:FwPolicy[];addresses:Record<string,string>;mgmt:Record<string,string[]>;natRules:{name:string;from:string[];to:string[];src:string[];iface:string}[]};
+export type ZoneModel={vendor:'fortios'|'panos'|'junos';zones:Record<string,{members:string[];intra:boolean}>;policies:FwPolicy[];addresses:Record<string,string>;mgmt:Record<string,string[]>;natRules:{name:string;from:string[];to:string[];src:string[];iface:string}[]};
 type IfNet={key:string;ip:string;mask:string};
-const SVC:Record<string,{proto:'ip'|'tcp'|'udp'|'icmp';dport?:number}[]>={any:[{proto:'ip'}],all:[{proto:'ip'}],'application-default':[{proto:'ip'}],
- http:[{proto:'tcp',dport:80}],'service-http':[{proto:'tcp',dport:80}],'web-browsing':[{proto:'tcp',dport:80}],https:[{proto:'tcp',dport:443}],'service-https':[{proto:'tcp',dport:443}],ssl:[{proto:'tcp',dport:443}],
- ssh:[{proto:'tcp',dport:22}],telnet:[{proto:'tcp',dport:23}],dns:[{proto:'udp',dport:53}],ntp:[{proto:'udp',dport:123}],snmp:[{proto:'udp',dport:161}],syslog:[{proto:'udp',dport:514}],
- ping:[{proto:'icmp'}],all_icmp:[{proto:'icmp'}],icmp:[{proto:'icmp'}],ftp:[{proto:'tcp',dport:21}],smtp:[{proto:'tcp',dport:25}],dhcp:[{proto:'udp',dport:67}]};
+const SVC:Record<string,{proto:'ip'|'tcp'|'udp'|'icmp';dport?:number}[]>={any:[{proto:'ip'}],all:[{proto:'ip'}],'application-default':[{proto:'ip'}],'junos-defaults':[{proto:'ip'}],
+ http:[{proto:'tcp',dport:80}],'service-http':[{proto:'tcp',dport:80}],'web-browsing':[{proto:'tcp',dport:80}],'junos-http':[{proto:'tcp',dport:80}],https:[{proto:'tcp',dport:443}],'service-https':[{proto:'tcp',dport:443}],ssl:[{proto:'tcp',dport:443}],'junos-https':[{proto:'tcp',dport:443}],
+ ssh:[{proto:'tcp',dport:22}],'junos-ssh':[{proto:'tcp',dport:22}],telnet:[{proto:'tcp',dport:23}],'junos-telnet':[{proto:'tcp',dport:23}],dns:[{proto:'udp',dport:53}],'junos-dns-udp':[{proto:'udp',dport:53}],ntp:[{proto:'udp',dport:123}],'junos-ntp':[{proto:'udp',dport:123}],snmp:[{proto:'udp',dport:161}],'junos-snmp':[{proto:'udp',dport:161}],syslog:[{proto:'udp',dport:514}],'junos-syslog':[{proto:'udp',dport:514}],
+ ping:[{proto:'icmp'}],all_icmp:[{proto:'icmp'}],icmp:[{proto:'icmp'}],'junos-icmp':[{proto:'icmp'}],'junos-icmp-all':[{proto:'icmp'}],'junos-ping':[{proto:'icmp'}],ftp:[{proto:'tcp',dport:21}],'junos-ftp':[{proto:'tcp',dport:21}],smtp:[{proto:'tcp',dport:25}],'junos-smtp':[{proto:'tcp',dport:25}],dhcp:[{proto:'udp',dport:67}],'junos-dhcp-server':[{proto:'udp',dport:67}]};
 export const knownService=(s:string)=>Boolean(SVC[s.toLowerCase()])||/^(tcp|udp)\/(\d+|any)$/i.test(s);
 const svcOf=(s:string)=>{const m=s.match(/^(tcp|udp)\/(\d+|any)$/i);if(m)return [{proto:m[1].toLowerCase() as 'tcp'|'udp',...(m[2].toLowerCase()==='any'?{}:{dport:Number(m[2])})}]; /* tcp/any: every port of that protocol (a 1-65535 service object) */return SVC[s.toLowerCase()]??[];};
 function ifNets(n:NetExt):IfNet[]{const out:IfNet[]=[];for(const [p,c] of Object.entries(n.ifaces??{})){if(c.ip&&c.mask)out.push({key:p,ip:c.ip,mask:c.mask});for(const [k,s] of Object.entries(c.sub??{}))if(s.ip&&s.mask)out.push({key:`${p}.${k}`,ip:s.ip,mask:s.mask});}return out;}
@@ -133,6 +133,7 @@ const FOS:Record<string,{keys:string[];table:boolean;subs?:Record<string,string[
  'system dns':{table:false,keys:['primary','secondary','domain']},
  'switch vlan':{table:true,keys:['description','dhcp-snooping','igmp-snooping']},
  'switch interface':{table:true,keys:['native-vlan','allowed-vlans','untagged-vlans','description','stp-state','edge-port','snmp-index','speed','poe-status','lldp-status','storm-control-policy']},
+ 'switch physical-port':{table:true,keys:['status','speed','poe-status','description','lldp-profile','max-frame-size']},
  'switch trunk':{table:true,keys:['members','mode','description']},
  'switch stp instance':{table:true,keys:['priority','vlan-range']}, /* FortiSwitchOS MSTP: instance "0" (the CIST) roots every VLAN (HANDOFF 8b) */
  'switch lldp-profile':{table:true,keys:['med-tlvs','auto-isl','description'],subs:{'med-network-policy':['status','vlan','assign-vlan','priority','dscp']}},
@@ -197,7 +198,7 @@ function decompileFos(d:Device):FosNode{const n=extOf(d);const root=nodeNew();co
   for(const [vid,sb] of Object.entries(c.sub??{})){if(!sb.ip)continue;const vn=`vlan${vid}`;set('system interface',vn,{vdom:['root'],ip:[sb.ip,sb.mask],allowaccess:['ping','https','ssh'],type:['vlan'],interface:[nm],vlanid:[vid]});names[`${p}.${vid}`]=vn;}}
  if(d.kind==='switch'){for(const [v,nm] of Object.entries(n.vlans??{}))set('switch vlan',v,{description:[nm]});
   for(const [v,x] of Object.entries(n.svis??{}))if(x.ip&&x.mask)set('system interface',`vlan${v}`,{vlanid:[v],interface:['internal'],ip:[x.ip,x.mask],allowaccess:['ping','https','ssh']});
-  for(const p of ports(d)){const pf=d.portProfiles?.[p];if(!pf)continue;const nat=n.ifaces?.[p]?.nativeVlan;set('switch interface',cliName(d,p),pf.mode==='access'?{'native-vlan':[String(pf.vlan)]}:{...(nat&&nat!==1?{'native-vlan':[String(nat)]}:{}),'allowed-vlans':pf.allowed.filter(v=>v!==nat).map(String)});}
+  for(const p of ports(d)){if(d.disabled.includes(p))set('switch physical-port',cliName(d,p),{status:['down']});const pf=d.portProfiles?.[p];if(!pf)continue;const nat=n.ifaces?.[p]?.nativeVlan;set('switch interface',cliName(d,p),pf.mode==='access'?{'native-vlan':[String(pf.vlan)]}:{...(nat&&nat!==1?{'native-vlan':[String(nat)]}:{}),'allowed-vlans':pf.allowed.filter(v=>v!==nat).map(String)});}
   if(n.stp?.priority!==undefined)set('switch stp instance','0',{priority:[String(n.stp.priority)]});}
  (n.routes??[]).forEach((r,i)=>set('router static',String(i+1),{...(r.mask==='0.0.0.0'?{}:{dst:[r.prefix,r.mask]}),gateway:[r.nextHop]}));
  /* SD-WAN built outside the CLI (planner / engine scenarios): render it as the config system sdwan tree */
@@ -273,7 +274,7 @@ export function runFortios(b:Board,d:Device,session:CliSession,raw:string,rt?:Ne
  if(!line)return out('');
  const err=(t:string)=>out(`command parse error before '${t}'\nCommand fail. Return code -61`);
  const t=tok(line);const path=s.fos!;let root=fosRoot(d);
- const save=(r:FosNode,msg=''):CliResult=>{const n=compileFortios(d,r) as NetExt&{fosHostname?:string;__pp?:Device['portProfiles']};const pp=n.__pp;delete n.__pp;(n as {fosSig?:string}).fosSig=cfgSig(n);(n as {fosPolEver?:boolean}).fosPolEver=!!(d.net as {fosPolEver?:boolean}|undefined)?.fosPolEver||Object.keys(r.sections['firewall policy']?.edits??{}).length>0; /* once a policy existed, an emptied policy table is a lockdown, not a blank (checker round 4) */return out(msg,patchDevice(b,d.id,{net:n,name:n.fosHostname??d.name,...(pp?{portProfiles:pp}:{})}));};
+ const save=(r:FosNode,msg=''):CliResult=>{const n=compileFortios(d,r) as NetExt&{fosHostname?:string;__pp?:Device['portProfiles'];__dis?:string[]};const pp=n.__pp,dis=n.__dis;delete n.__pp;delete n.__dis;(n as {fosSig?:string}).fosSig=cfgSig(n);(n as {fosPolEver?:boolean}).fosPolEver=!!(d.net as {fosPolEver?:boolean}|undefined)?.fosPolEver||Object.keys(r.sections['firewall policy']?.edits??{}).length>0; /* once a policy existed, an emptied policy table is a lockdown, not a blank (checker round 4) */return out(msg,patchDevice(b,d.id,{net:n,name:n.fosHostname??d.name,...(pp?{portProfiles:pp}:{}),...(dis?{disabled:dis}:{})}));};
  if(path.length===0){
   /* v49: after a failed `config <unknown>` the lines of that block (edit/set/next/end) are skipped quietly, so one typo does not cascade into a screen of parse errors */
   if((s as {fosSkip?:number}).fosSkip){const k=(s as {fosSkip?:number}).fosSkip!;if(t[0]==='config'){(s as {fosSkip?:number}).fosSkip=k+1;return out('');}if(t[0]==='end'){(s as {fosSkip?:number}).fosSkip=k-1||undefined;return out(k===1?'(skipped the rest of the failed config block — back at the top level)':'');}if(['edit','set','unset','next','append','select','unselect','delete'].includes(t[0]))return out('');(s as {fosSkip?:number}).fosSkip=undefined;}
@@ -285,6 +286,29 @@ export function runFortios(b:Board,d:Device,session:CliSession,raw:string,rt?:Ne
   if(/^get router info routing-table( all| details)?$/.test(line)){const rs=rt?rt.routes(b,d.id):[];const nm=(k?:string)=>k?(fosIfName(d,k)):'';
    return out(['Codes: K - kernel, C - connected, S - static, R - RIP, B - BGP','       O - OSPF, IA - OSPF inter area','       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2','       E1 - OSPF external type 1, E2 - OSPF external type 2','       i - IS-IS, L1 - IS-IS level-1, L2 - IS-IS level-2, ia - IS-IS inter area','       * - candidate default','','Routing table for VRF=0',...rs.filter(r=>r.code!=='L').map(r=>r.code==='C'?`C       ${r.prefix}/${mask2len(r.mask)} is directly connected, ${nm(r.iface)}`:`${(r.code==='S*'?'S*':r.code).padEnd(8)}${r.prefix}/${mask2len(r.mask)} [${r.ad===1?10:r.ad}/${r.metric}] via ${r.nextHop}, ${nm(r.iface)}, [1/0]`)].join('\n'));}
   if(line==='get system interface physical'||line==='get system interface')return out(['== [onboard]',...ports(d).map(p=>{const c=extOf(d).ifaces?.[p];const st=portStat(b,d,p);return `        ==[${cliName(d,p)}]\n                mode: static\n                ip: ${c?.ip??'0.0.0.0'} ${c?.mask??'0.0.0.0'}\n                ipv6: ::/0\n                status: ${st.state==='up'?'up':'down'}\n                speed: ${st.state==='up'?st.speed+'Mbps (Duplex: full)':'n/a'}`;})].join('\n'));
+  if(d.kind==='switch'){
+   if(line==='diagnose switch physical-ports summary'||line==='get switch physical-ports summary'){
+    return out(['   Portname  Status     Tpid  Flag  Speed/Duplex',...ports(d).map(p=>{const nm=cliName(d,p),st=portStat(b,d,p),dis=d.disabled.includes(p);return `   ${nm.padEnd(10)}${(dis?'down(adm)':st.state==='up'?'up':'down').padEnd(11)}8100  En    ${st.state==='up'&&!dis?`${st.speed}M/Full`:'Auto'}`;})].join('\n'));
+   }
+   if(line==='diagnose switch physical-ports poe summary'||line==='get switch poe inline'){
+    const cu=ports(d).filter(p=>p.startsWith('Cu')&&portStat(b,d,p).poe!==undefined);
+    return out(['Port        Status          Power(W)  Max(W)  Class',...cu.map(p=>{const st=portStat(b,d,p),x=st.poe,off=(extOf(d).ifaces?.[p] as {poe?:{mode:string}}|undefined)?.poe?.mode==='never',on=x?.status==='delivering'&&!off&&!d.disabled.includes(p);
+     return `${cliName(d,p).padEnd(12)}${(off?'Disabled':on?'Delivering Power':'Searching').padEnd(16)}${(on?x!.watts:0).toFixed(2).padEnd(10)}${String(x?.max??30).padEnd(8)}${on?String(x!.cls):'-'}`;})].join('\n'));
+   }
+   if(line==='diagnose switch mac-address list'){
+    const macs=rt?rt.macTable(b,d.id):[];
+    return out(['MAC                VLAN  Port        Flags',...macs.map(x=>`${fmtMac(x.mac).padEnd(19)}${String(x.vlan).padEnd(6)}${fosIfName(d,x.port).padEnd(12)}0x00010000`),`Total dynamic/static entries: ${macs.length}`].join('\n'));
+   }
+   if(line==='get switch lldp neighbors-summary'||line==='get switch lldp neighbors-detail'){
+    const cbs=b.cables.filter(c=>c.a.device===d.id||c.b.device===d.id);
+    const rows=cbs.flatMap(c=>{const me=c.a.device===d.id?c.a:c.b,pe=c.a.device===d.id?c.b:c.a,pd=b.devices.find(x=>x.id===pe.device);return pd&&portStat(b,d,me.port).state==='up'?[` ${cliName(d,me.port).padEnd(11)}${hostLabel(pd).padEnd(20)}${cliName(pd,pe.port).padEnd(16)}120`]:[];});
+    return out(['Capability codes: R:Router, B:Bridge, T:Telephone, W:WLAN, O:Other',' Portname   Neighbor            Port-ID         TTL',...rows].join('\n'));
+   }
+   if(line==='get switch modules status'||line==='diagnose switch modules summary'){
+    const fo=ports(d).filter(p=>p.startsWith('Fo'));
+    return out(['Port        State     Type          Vendor       Temp(C)  Tx(dBm)  Rx(dBm)',...fo.map(p=>{const st=portStat(b,d,p),dm=st.dom;return `${cliName(d,p).padEnd(12)}${(dm?'Present':'Empty').padEnd(10)}${(dm?'10GBASE-SR':'N/A').padEnd(14)}${(dm?'FORTINET':'-').padEnd(13)}${(dm?dm.temp.toFixed(1):'-').padEnd(9)}${(dm?dm.tx.toFixed(2):'-').padEnd(9)}${dm?dm.rx.toFixed(2):'-'}`;})].join('\n'));
+   }
+  }
   {const lr=fortiLbShow(b,d,line,rt);if(lr!==undefined)return out(lr);}
   /* cli-vendors-3/4: the FortiOS names the app teaches (EQ_BY, intents verify, the ARP chip, the planner's Run button) answer from the engine */
   if(line==='get system arp'){const a=rt?.arp(b,d.id)??[];return out(['Address           Age(min)   Hardware Addr      Interface',...a.map(r=>`${r.ip.padEnd(17)} ${'0'.padEnd(10)} ${fmtMac(r.mac).padEnd(18)} ${fosIfName(d,r.iface)}`)].join('\n'));}
@@ -419,11 +443,12 @@ function validateFos(d:Device,path:{sec:string;edit?:string}[],k:string,v:string
  if(k==='mtu'&&!(+v[0]>=68&&+v[0]<=9216))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(k==='action'&&!(top==='ips sensor'?['pass','block','reset','default','monitor']:['accept','deny','ipsec']).includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if(k==='allowaccess'){const bad=v.find(x=>!['ping','https','ssh','http','telnet','snmp','fgfm','radius-acct','probe-response','fabric','ftm'].includes(x));if(bad)return `value parse error before '${bad}'\nCommand fail. Return code -651`;}
- if(k==='status'&&top==='system interface'){if(!['up','down'].includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;}
+ if(k==='status'&&(top==='system interface'||top==='switch physical-port')){if(!['up','down'].includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;}
  else if(['nat','status','ntpsync','intrazone'].includes(k)&&!['enable','disable','allow','deny'].includes(v[0]))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if((k==='native-vlan'||k==='vlanid')&&!(+v[0]>=1&&+v[0]<=4094))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  if((k==='allowed-vlans'||k==='untagged-vlans')&&v.some(x=>!/^\d+(-\d+)?$/.test(x)))return `value parse error before '${v.find(x=>!/^\d+(-\d+)?$/.test(x))}'\nCommand fail. Return code -651`;
- if(top==='switch interface'&&path[0].edit&&!resolveIf(d,path[0].edit))return `entry not found in datasource\nCommand fail. Return code -3`;
+ if((top==='switch interface'||top==='switch physical-port')&&path[0].edit&&!resolveIf(d,path[0].edit))return `entry not found in datasource\nCommand fail. Return code -3`;
+ if(top==='switch physical-port'&&k==='status'&&!['up','down'].includes(v[0]))return bad651(v[0]);
  if(k==='vlanid'&&!(+v[0]>=1&&+v[0]<=4094))return `value parse error before '${v[0]}'\nCommand fail. Return code -651`;
  return '';
 }
@@ -466,7 +491,8 @@ export function compileFortios(d:Device,root:FosNode):NetExt&{fosHostname?:strin
    if(vv){(n as NetExt&{lldpMed?:{voiceVlan?:number;dscp?:number}}).lldpMed={voiceVlan:vv,...(dscp!==undefined?{dscp}:{})};}else delete (n as NetExt&{lldpMed?:unknown}).lldpMed;}
   let tid=0;for(const [,e] of Object.entries(S('switch trunk')?.edits??{})){tid++;const md=e.settings.mode?.[0];for(const x of e.settings.members??[]){const p=resolveIf(d,x);if(!p)continue;n.ifaces??={};(n.ifaces[p]??={}).channelGroup={id:tid,mode:md==='lacp-passive'?'passive':md==='lacp-active'?'active':'on'};}}
   {const pr=S('switch stp instance')?.edits['0']?.settings.priority?.[0];if(pr!==undefined)n.stp={...(n.stp??{}),priority:Number(pr)};else if(n.stp)delete n.stp.priority;}
-  (n as {__pp?:unknown}).__pp=pp;}
+  for(const [pn,e] of Object.entries(S('switch physical-port')?.edits??{})){const p=resolveIf(d,pn);if(!p)continue;n.ifaces??={};const c=n.ifaces[p]??={};if(e.settings.description)c.description=e.settings.description[0];applyFosPhys(c,e.settings);if(e.settings.status?.[0]==='down')disabled.add(p);else if(e.settings.status?.[0]==='up')disabled.delete(p);}
+  (n as {__pp?:unknown;__dis?:string[]}).__pp=pp;(n as {__dis?:string[]}).__dis=[...disabled];}
  const p1=S('vpn ipsec phase1-interface')?.edits??{};
  for(const e of Object.values(p1)){const k=keyOf[e.settings.interface?.[0]??''];if(k)mgmt[k]=[...new Set([...(mgmt[k]??[]),'udp/500','udp/4500'])];}
  n.routes=Object.values(S('router static')?.edits??{}).filter(e=>e.settings.status?.[0]!=='disable'&&(e.settings.gateway||(e.settings.device&&p1[e.settings.device[0]]))).map(e=>{if(!e.settings.gateway){const dst=e.settings.dst;const x=dst?(dst.length>=2?{ip:dst[0],mask:dst[1]}:parseCidr(dst[0])!):{ip:'0.0.0.0',mask:'0.0.0.0'};return {prefix:netOf(x.ip,x.mask),mask:x.mask,nextHop:'0.0.0.0',iface:e.settings.device![0],...(e.settings.distance?{ad:Number(e.settings.distance[0])}:{})};}const dst=e.settings.dst;const x=dst?(dst.length>=2?{ip:dst[0],mask:dst[1]}:parseCidr(dst[0])!):{ip:'0.0.0.0',mask:'0.0.0.0'};return {prefix:netOf(x.ip,x.mask),mask:x.mask,nextHop:e.settings.gateway![0],...(e.settings.distance?{ad:Number(e.settings.distance[0])}:{})};});

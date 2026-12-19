@@ -11,7 +11,7 @@ import {plugService} from '../src/service.ts';
 
 test('complete(): every vendor completes the last token without duplicating words; quickCommands are vendor-correct',()=>{
  const cases:[string,string,string,string][]=[['ios','exec','show ver','show version '],['ios','exec','sh','show '],['junos','exec','show int','show interfaces '],['aruba','exec','show im','show images '],['fortios','exec','exe','execute '],['panos','exec','show sys','show system '],
-  ['nvue','exec','nv action fe','nv action fetch '],['fboss','exec','fboss2 show tr','fboss2 show transceiver '],['sonic','exec','show interfaces st','show interfaces status '],['opengear','exec','ogcli get po','ogcli get ports '],['ap','exec','show cap','show capwap ']];
+  ['nvue','exec','nv action fe','nv action fetch '],['sonic','exec','show interfaces st','show interfaces status '],['iosxr','exec','show ipv4 interface br','show ipv4 interface brief '],['ciena','exec','software sh','software show '],['nodegrid','exec','show /system/ab','show /system/about/ '],['opengear','exec','ogcli get po','ogcli get ports '],['ap','exec','show cap','show capwap ']];
  for(const [f,m,l,want] of cases)assert.equal(completeLine(f as never,m,l),want,`${f}: ${l}`);
  assert.deepEqual(complete('ios','exec','show ver').candidates,['version']);assert.equal(complete('nxos','exec','show int').replace,'interface');
  assert.doesNotMatch(completeLine('ios','exec','show ver'),/show show/);

@@ -91,8 +91,8 @@ export const seat=(b:Board,id:string,port:string,optic:OpticKind):Board=>patch(b
 export const setHost=(b:Board,id:string,h:NonNullable<NetConfig['host']>):Board=>patch(b,id,d=>({...d,net:{...d.net,host:h}}));
 export {ports,realPortName};
 
-// ---------------------------------------------------------------- Meta pod with stable ids
-/** metaPodPreset() with deterministic ids: devices by short hostname (rsw001, fsw003, twshared101…), racks rk-net/rk-001/rk-002. */
+// ---------------------------------------------------------------- OCP pod with stable ids
+/** metaPodPreset() with deterministic ids: devices by short hostname (rsw001, fsw003, node101…), racks rk-net/rk-001/rk-002. */
 export function fixedPod():Board{
  const p=metaPodPreset(),map=new Map<string,string>();
  for(const d of p.devices)map.set(d.id,d.name.split('.')[0]);

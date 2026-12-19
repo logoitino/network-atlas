@@ -148,7 +148,7 @@ export const CABLE_INFO:Record<CableType,Info>={
   install:['Only stack like with like (StackWise-480 does not mix with StackWise-1T).','Push until the connector latches; tighten captive screws where present.','Close the ring: connect the last member back to the first.','Label both ends with member and stack-port numbers.']},
  'qsfp28-4x25g-dac':{name:'QSFP28 to 4 × SFP28 breakout DAC',family:'DAC',img:'dac',medium:'Twinax copper: one QSFP28 head, four SFP28 legs',
   summary:'Splits one 100G QSFP28 port into four independent 25G ports, typically to four servers in the same rack.',
-  specs:[['Standard','100GBASE-CR4 head / 25GBASE-CR legs (IEEE 802.3by)'],['Legs','4 × 25 Gb/s'],['Reach','up to 3 m passive'],['Port naming','e.g. Ethernet1/49/1–4 (NX-OS), Ethernet29/1–4 (EOS), eth1/29/1–4 (FBOSS)'],['Switch config','the head port must be set to 4×25G breakout mode']],
+  specs:[['Standard','100GBASE-CR4 head / 25GBASE-CR legs (IEEE 802.3by)'],['Legs','4 × 25 Gb/s'],['Reach','up to 3 m passive'],['Port naming','e.g. Ethernet1/49/1–4 (NX-OS), Ethernet29/1–4 (EOS), Ethernet112–115 (SONiC)'],['Switch config','the head port must be set to 4×25G breakout mode']],
   why:['Uses one high-density 100G cage to serve four 25G server NICs, saving switch ports and cost.','Each leg is its own interface with its own link, VLAN and counters.'],
   alternatives:[{option:'Four SFP28 DACs from SFP28 ports',tradeoff:'Needs a 25G-port switch; one cable per port.'},{option:'100G-SR4 + MPO-to-4×LC harness',tradeoff:'Longer reach with optics.'}],
   install:['Configure breakout on the switch port before plugging the legs.','Label each leg with its sub-interface (…/1 to …/4).','Fixed length: plan the server positions.']},
@@ -236,8 +236,8 @@ function role(b:Board,d:Device,port:string,p?:PhysicalPort):string[]{
  if(d.kind==='switch'){
   if(d.modelKey&&Object.hasOwn(META_SLOTS,d.modelKey)){
    const n=Number(port.slice(2));
-   if(d.modelKey.startsWith('wedge'))out.push(n>=5&&n<=8?'On a Meta rack switch (RSW) this is a fabric uplink: one per plane, so traffic can leave the rack over four independent fabric switches (F16 design).':'On a Meta rack switch (RSW) this is a server downlink to a multi-host server NIC in the same rack.');
-   else out.push('On a Meta fabric switch (FSW), each PIM cage terminates one rack switch or spine uplink; ports run FBOSS and are named ethPIM/port/lane.');
+   if(d.modelKey.startsWith('wedge'))out.push(n>=5&&n<=8?'On an OCP rack switch (RSW) this is a fabric uplink: one per plane, so traffic can leave the rack over four independent fabric switches (4-plane Clos design).':'On an OCP rack switch (RSW) this is a server downlink to a server NIC in the same rack.');
+   else out.push('On an OCP modular fabric switch (FSW), each PIM cage terminates one rack switch or spine uplink; ports run SONiC and are named Ethernet0, Ethernet4, … by SerDes lane.');
   }else if(c==='RJ45')out.push(poeBudget(d)?'An access port: it connects one endpoint (PC, phone, AP) and can supply PoE power on the same cable.':'An access port for one wired endpoint.');
   else if(c==='SFP+'||c==='SFP28'||c?.startsWith('QSFP'))out.push(port.startsWith('Cu')?'A data cage that this lab historically named Cu*: it takes optics or DAC, not Cat6.':'An uplink/aggregation cage: higher speed than the access ports, it connects to other switches, routers or servers.');
  }
@@ -275,7 +275,7 @@ export function explainEndpoint(board:Board,e:Endpoint):Explain{
   const console=/console/i.test(jack.label),usb=jack.type==='usb';
   return {title:`${d.name} · ${jack.label}`,summary:console?'The serial console: a direct CLI on the device even when the network is down.':usb?'A service USB port for images, recovery or a console adapter.':'An out-of-band management port, kept separate from production traffic.',
    connector:console?{name:'RJ-45 serial console',family:'console',img:'rj45'}:usb?{name:'USB',family:'USB',img:'usb-c'}:{name:'RJ-45 management',family:'RJ45',img:'rj45'},
-   specs:console?[['Signal','RS-232, typically 9600 8N1 (Cisco/Arista), 115200 on many OCP/FBOSS boxes'],['Cable','Rollover RJ-45 → DB9 or USB serial adapter']]:usb?[['Use','firmware/image, recovery, USB-console']]:[['Network','dedicated OOB management VLAN/network'],['Speed','1 Gb/s']],
+   specs:console?[['Signal','RS-232, typically 9600 8N1 (Cisco/Arista), 115200 on many OCP/SONiC boxes'],['Cable','Rollover RJ-45 → DB9 or USB serial adapter']]:usb?[['Use','firmware/image, recovery, USB-console']]:[['Network','dedicated OOB management VLAN/network'],['Speed','1 Gb/s']],
    why:console?['When remote access fails (bad config, boot loop) the console is how you get back in.']:usb?['Field recovery without a network.']:['Separating management from production means you can still reach the box when the data plane is broken.'],
    alternatives:console?[{option:'Terminal server',tradeoff:'Remote console access to many devices.'}]:[],install:console?['Use a rollover (Cisco) cable — a normal Ethernet patch cord will not work.','Set the terminal speed to match the device.']:['Connect to the OOB management switch, never to a production access port.'],warnings:[]};
  }

@@ -22,6 +22,7 @@ import * as S from './show.ts';
 import {bgpNeighbors} from '../net/features.ts';
 import type {CliSession,CliResult} from './ios.ts';
 import {hsrpState} from './ios.ts';
+import {compileZones,type FwPolicy} from './firewall.ts';
 import {poolSpan} from '../net/dhcpPool.ts';
 
 export const junosPrompt=(d:Device,s:CliSession)=>`admin@${hostLabel(d)}${s.mode==='config'?'#':'>'}`;
@@ -94,6 +95,7 @@ export function junosSet(d:Device):string[]{
   for(const x of sv.ntp?.servers??[])L.push(`set system ntp server ${x}`);for(const c of sv.snmp?.communities??[])L.push(`set snmp community ${c.name} authorization read-${c.mode==='ro'?'only':'write'}`);for(const h of sv.syslog?.hosts??[])L.push(`set system syslog host ${h} any notice`);
   for(const u of n.users??[])L.push(`set system login user ${u.name} class ${u.privilege>=15?'super-user':'read-only'} authentication encrypted-password "$6$${(u.secret??'').length}"`);}
  junos45FixGroups(n,L);L.push(...junos45Set(J45,d,n)); /* v45: VRFs, MPLS/LDP, BGP policy, 802.1X, multicast (src/cli/junos45.ts) */
+ L.push(...(((n as {junosSecurity?:string[]}).junosSecurity)??[]));
  return L;
 }
 const J45:J45Api={resolveIf:(d,x)=>resolveIf(d,x),ifn:(d,p)=>ifn(d,p),ports:(d)=>ports(d)};
@@ -159,7 +161,7 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
   else if((m=l.match(/^set vlans (\S+) forwarding-options storm-control (\S+)$/))){const sp=stormProfiles[m[2]];if(sp===undefined)return {ok:false,err:`[edit vlans ${m[1]} forwarding-options]\n  'storm-control ${m[2]}'\n    Referenced storm-control profile ${m[2]} is not defined\nerror: configuration check-out failed`};vlanStorm[m[1]]=sp;vlanStormName[m[1]]=m[2];}
   else if((m=l.match(/^set forwarding-options dhcp-relay server-group (\S+) (\S+)$/))){if(!isIp(m[2]))return {ok:false,err:bad(l,m[2])};(relayServers[m[1]]??=[]).push(m[2]);}
   else if((m=l.match(/^set forwarding-options dhcp-relay group (\S+) (active-server-group (\S+)|interface irb\.(\d+))$/))){const g=relayGroups[m[1]]??={ifs:[]};if(m[3])g.sg=m[3];if(m[4])g.ifs.push(m[4]);}
-  else if((m=l.match(/^set access address-assignment pool (\S+) family inet (network (\S+)|range \S+ (low|high) (\S+)|dhcp-attributes (router|name-server) (\S+))$/))){const pl=pools[m[1]]??={};if(m[3]){const c=parseCidr(m[3]);if(!c)return {ok:false,err:bad(l,m[3])};pl.net=netOf(c.ip,c.mask);pl.mask=c.mask;}if(m[4]==='low')pl.lo=m[5];if(m[4]==='high')pl.hi=m[5];if(m[6]==='router')pl.gw=m[7];if(m[6]==='name-server')pl.dns=m[7];}
+  else if((m=l.match(/^set access address-assignment pool (\S+) family inet (network (\S+)|range \S+ low (\S+) high (\S+)|range \S+ (low|high) (\S+)|dhcp-attributes (router|name-server) (\S+))$/))){const pl=pools[m[1]]??={};if(m[3]){const c=parseCidr(m[3]);if(!c)return {ok:false,err:bad(l,m[3])};pl.net=netOf(c.ip,c.mask);pl.mask=c.mask;}if(m[4]&&m[5]){pl.lo=m[4];pl.hi=m[5];}if(m[6]==='low')pl.lo=m[7];if(m[6]==='high')pl.hi=m[7];if(m[8]==='router')pl.gw=m[9];if(m[8]==='name-server')pl.dns=m[9];}
   else if(/^set system services dhcp-local-server /.test(l)){}
   else if((m=l.match(/^set poe interface (\S+) (disable|maximum-power (\S+)|priority (high|low))$/))){const p=resolveIf(d,m[1]);if(!p)return {ok:false,err:bad(l,m[1])};const c=(n.ifaces![p]??={}) as IfExt;c.poe=m[2]==='disable'?{mode:'never'}:m[3]?{mode:'static',max:Number(m[3])}:c.poe??{mode:'auto'};}
   else if((m=l.match(/^set protocols lldp interface (\S+) disable$/))){if(m[1]!=='all'){const p=resolveIf(d,m[1]);if(!p)return {ok:false,err:bad(l,m[1])};((n.ifaces![p]??={}) as IfExt).lldp={tx:false,rx:false};}else (n as NetExt&{lldpRun?:boolean}).lldpRun=false;}
@@ -170,7 +172,7 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
    if((r=rest.match(/^description "?(.*?)"?$/)))c.description=r[1];
    else if(rest==='disable')disabled.push(p);
    else if((r=rest.match(/^unit 0 family inet address (\S+)/))){const cd=parseCidr(r[1]);if(!cd)return {ok:false,err:bad(l,r[1])};c.ip=cd.ip;c.mask=cd.mask;if(d.kind==='switch')c.routed=true;}
-   else if((r=rest.match(/^unit (\d+) vlan-id (\d+)/))){c.sub??={};c.sub[r[1]]={...(c.sub[r[1]]??{ip:'',mask:''}),vlan:Number(r[2])};}
+   else if((r=rest.match(/^unit (\d+) vlan-id (\d+)(?: family inet address (\S+))?$/))){const cd=r[3]?parseCidr(r[3]):undefined;if(r[3]&&!cd)return {ok:false,err:bad(l,r[3])};c.sub??={};c.sub[r[1]]={...(c.sub[r[1]]??{ip:'',mask:''}),vlan:Number(r[2]),...(cd?{ip:cd.ip,mask:cd.mask}:{})};}
    else if((r=rest.match(/^unit (\d+) family inet address (\S+)/))){const cd=parseCidr(r[2]);if(!cd)return {ok:false,err:bad(l,r[2])};c.sub??={};c.sub[r[1]]={vlan:c.sub[r[1]]?.vlan??Number(r[1]),ip:cd.ip,mask:cd.mask};}
    else if((r=rest.match(/^unit 0 family ethernet-switching interface-mode (access|trunk)/)))modes[p]=r[1] as 'access'|'trunk';
    else if((r=rest.match(/^(?:unit 0 family ethernet-switching )?native-vlan-id (\d+)$/)))c.nativeVlan=Number(r[1]);
@@ -239,6 +241,46 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
  /* Junos always routes between its L3 interfaces (irb, routed ports, static routes) — there is no `ip routing` switch */
  if(Object.values(n.svis??{}).some(x=>x.ip)&&(n.routes!.length||Object.values(n.svis??{}).filter(x=>x.ip).length>1)||Object.values(n.ifaces??{}).some(x=>x.ip&&x.routed)||n.ospf||n.bgp)n.ipRouting=true;else if(d.kind==='switch')delete n.ipRouting;
  {const e45=junos45Parse(J45,d,n,lines);if(e45)return {ok:false,err:e45};}
+ // SRX `set security zones|policies|nat|address-book` → stateful zone ACLs via compileZones
+ const secLines=lines.filter(l=>/^set (security|applications) /.test(l));
+ if(secLines.length){
+  (n as {junosSecurity?:string[]}).junosSecurity=secLines;
+  const zones:Record<string,{members:string[];intra:boolean}>={},zoneInbound:Record<string,string[]>={},mgmt:Record<string,string[]>={},addresses:Record<string,string>={};
+  const polMap=new Map<string,FwPolicy>();const natSets:Record<string,{from?:string;to?:string;src:string[];ifNat?:boolean}>={};
+  for(const sl of secLines){
+   let sm:RegExpMatchArray|null;
+   if((sm=sl.match(/^set security zones security-zone (\S+) interfaces (\S+?)(?:\.(\d+))?(?:\s+host-inbound-traffic system-services (\S+))?$/))){
+    const zn=sm[1],p=resolveIf(d,sm[2]),u=sm[3]??'0',k=p?(u==='0'?p:`${p}.${u}`):undefined;
+    if(!k)return {ok:false,err:`[edit security zones security-zone ${zn}]\n  'interfaces ${sm[2]}'\n    error: device ${sm[2]} not found\nerror: configuration check-out failed`};
+    const z=(zones[zn]??={members:[],intra:false});if(!z.members.includes(k))z.members.push(k);
+    if(sm[4])mgmt[k]=[...new Set([...(mgmt[k]??[]),...(sm[4]==='all'?['ping','ssh','https','dhcp']:[sm[4]])])];
+   }else if((sm=sl.match(/^set security zones security-zone (\S+) host-inbound-traffic system-services (\S+)$/))){
+    const zn=sm[1];zones[zn]??={members:[],intra:false};
+    zoneInbound[zn]=[...new Set([...(zoneInbound[zn]??[]),...(sm[2]==='all'?['ping','ssh','https','dhcp']:[sm[2]])])];
+   }else if((sm=sl.match(/^set security (?:zones security-zone \S+ )?address-book (?:global )?address (\S+) (\S+)$/))){
+    addresses[sm[1]]=sm[2];
+   }else if((sm=sl.match(/^set security policies from-zone (\S+) to-zone (\S+) policy (\S+) match (source-address|destination-address|application) (\S+)$/))){
+    const pk=`${sm[1]}|${sm[2]}|${sm[3]}`;let pl=polMap.get(pk);
+    if(!pl){pl={name:sm[3],from:[sm[1]],to:[sm[2]],src:[],dst:[],svc:[],action:'deny'};polMap.set(pk,pl);}
+    if(sm[4]==='source-address')pl.src.push(sm[5]);else if(sm[4]==='destination-address')pl.dst.push(sm[5]);else pl.svc.push(sm[5]);
+   }else if((sm=sl.match(/^set security policies from-zone (\S+) to-zone (\S+) policy (\S+) then (permit|deny|reject)$/))){
+    const pk=`${sm[1]}|${sm[2]}|${sm[3]}`;let pl=polMap.get(pk);
+    if(!pl){pl={name:sm[3],from:[sm[1]],to:[sm[2]],src:['any'],dst:['any'],svc:['any'],action:'deny'};polMap.set(pk,pl);}
+    pl.action=sm[4]==='permit'?'allow':'deny';if(sm[1]===sm[2]&&pl.action==='allow')(zones[sm[1]]??={members:[],intra:false}).intra=true;
+   }else if((sm=sl.match(/^set security nat source rule-set (\S+) (from|to) zone (\S+)$/))){
+    (natSets[sm[1]]??={src:[]})[sm[2] as 'from'|'to']=sm[3];
+   }else if((sm=sl.match(/^set security nat source rule-set (\S+) rule \S+ match source-address (\S+)$/))){
+    (natSets[sm[1]]??={src:[]}).src.push(sm[2]);
+   }else if((sm=sl.match(/^set security nat source rule-set (\S+) rule \S+ then source-nat interface$/))){
+    (natSets[sm[1]]??={src:['any']}).ifNat=true;
+   }
+  }
+  // Pass 2: order-independently bind zone-wide host-inbound-traffic and egress-zone NAT interfaces
+  for(const [zn,svcs] of Object.entries(zoneInbound))for(const k of zones[zn]?.members??[])mgmt[k]=[...new Set([...(mgmt[k]??[]),...svcs])];
+  const polList=[...polMap.values()].map(p=>({...p,src:p.src.length?p.src:['any'],dst:p.dst.length?p.dst:['any'],svc:p.svc.length?p.svc:['any']}));
+  const natRules=Object.entries(natSets).flatMap(([nm,x])=>{const iface=x.ifNat&&x.to?zones[x.to]?.members[0]:undefined;return x.from&&iface?[{name:nm,from:[x.from],to:x.to?[x.to]:['any'],src:x.src.length?x.src:['any'],iface}]:[];});
+  if(Object.keys(zones).length){n.ipRouting=true;compileZones(n,{vendor:'junos',zones,policies:polList,addresses,mgmt,natRules});}
+ }else delete (n as {junosSecurity?:string[]}).junosSecurity;
  n.saved=false;
  {/* OSPFv3 per interface; Junos sends router advertisements only where `protocols router-advertisement` lists the interface */
   for(const x of v6ifs){if(!raIfs.has(x.key))x.v.nd={...x.v.nd,suppressRa:true};const o=ospf3[x.key];if(o){x.v.ospf={pid:1,area:o.area};}}
@@ -312,12 +354,37 @@ const OPS:[RegExp,(b:Board,d:Device,m:RegExpMatchArray,s:CliSession,rt?:NetRunti
  [/^sh(o(w)?)? route (\d+\.\d+\.\d+\.\d+(?:\/\d+)?)$/,(b,d,m,_s,rt)=>{const [ip,len]=m[3].split('/');return route(b,d,rt,r=>len?r.prefix===netOf(ip,len2mask(Number(len)))&&mask2len(r.mask)===Number(len):inSubnet(ip,r.prefix,r.mask),true);}],
  [/^sh(o(w)?)? ospf interface$/,(b,d)=>{const n=extOf(d);return ['Interface           State   Area            DR ID           BDR ID          Nbrs',...ports(d).filter(p=>n.ifaces?.[p]?.ip&&n.ospf?.networks.some(x=>x.net===n.ifaces![p]!.ip||inSubnet(n.ifaces![p]!.ip!,x.net,len2mask(32-mask2len(x.wildcard==='0.0.0.0'?'255.255.255.255':maskToWild(x.wildcard)))))).map(p=>`${(ifn(d,p)+'.0').padEnd(19)} ${(n.ospf!.passive?.includes(p)?'DRother':'DR').padEnd(7)} ${areaDot(n.ospf!.networks[0]?.area??0).padEnd(15)} ${(n.ospf!.routerId??n.ifaces![p]!.ip!).padEnd(15)} 0.0.0.0         0`),...Object.entries(n.loopbacks??{}).filter(([,l])=>l.ip).map(([k])=>`${('lo0.'+k).padEnd(19)} DR      ${areaDot(n.ospf?.networks[0]?.area??0).padEnd(15)} ${(n.ospf?.routerId??'0.0.0.0').padEnd(15)} 0.0.0.0         0`)].join('\n');}],
  [/^sh(o(w)?)? arp( no-resolve)?$/,(b,d,_m,_s,rt)=>{const a=rt?.arp(b,d.id)??[];return ['MAC Address       Address         Name                      Interface               Flags',...a.map(r=>`${fmtMac(r.mac)} ${r.ip.padEnd(15)} ${r.ip.padEnd(25)} ${(/^Vlan/.test(r.iface)?r.iface.replace('Vlan','irb.'):ifn(d,r.iface)+'.0').padEnd(23)} none`),`Total entries: ${a.length}`].join('\n');}],
- [/^sh(o(w)?)? eth\S* table$/,(b,d,_m,_s,rt)=>ethSwitch(b,d,rt)],
- [/^sh(o(w)?)? vlans?$/,(b,d)=>vlans(b,d)],
+ [/^sh(o(w)?)? eth\S* table$/,(b,d,_m,_s,rt)=>d.kind!=='switch'?'warning: ethernet-switching subsystem not running - not needed by configuration.':ethSwitch(b,d,rt)],
+ [/^sh(o(w)?)? vlans?$/,(b,d)=>d.kind!=='switch'?'warning: ethernet-switching subsystem not running - not needed by configuration.':vlans(b,d)],
+ [/^sh(o(w)?)? security zones?(?: terse)?$/,(_b,d)=>{
+  const sec=((extOf(d) as {junosSecurity?:string[]}).junosSecurity)??[];
+  const zs=new Map<string,{ifs:string[];svc:string[]}>();
+  for(const l of sec){let m:RegExpMatchArray|null;
+   if((m=l.match(/^set security zones security-zone (\S+) interfaces (\S+)/))){const z=zs.get(m[1])??{ifs:[],svc:[]};if(!z.ifs.includes(m[2].includes('.')?m[2]:`${m[2]}.0`))z.ifs.push(m[2].includes('.')?m[2]:`${m[2]}.0`);zs.set(m[1],z);}
+   if((m=l.match(/^set security zones security-zone (\S+).*system-services (\S+)/))){const z=zs.get(m[1])??{ifs:[],svc:[]};if(!z.svc.includes(m[2]))z.svc.push(m[2]);zs.set(m[1],z);}
+  }
+  if(!zs.size)return 'No security zones configured.';
+  return [...zs].map(([nm,z])=>[`Security zone: ${nm}`,'  Send reset for non-SYN session TCP packets: Off','  Policy configurable: Yes',`  Interfaces bound: ${z.ifs.length}`,...z.ifs.map(i=>`    ${i}`),...(z.svc.length?[`  Host-inbound system-services: ${z.svc.join(', ')}`]:[])].join('\n')).join('\n\n');
+ }],
+ [/^sh(o(w)?)? security policies(?: detail)?$/,(_b,d)=>{
+  const fm=(extOf(d) as {fwModel?:{policies:FwPolicy[]}}).fwModel;
+  const pols=fm?.policies??[];if(!pols.length)return 'Default policy: deny-all';
+  return ['Default policy: deny-all',...pols.map((p,i)=>[`From zone: ${p.from.join(',')}, To zone: ${p.to.join(',')}`,`  Policy: ${p.name}, State: enabled, Index: ${i+4}, Scope Policy: 0, Sequence number: ${i+1}`,`    Source addresses: ${p.src.join(', ')}`,`    Destination addresses: ${p.dst.join(', ')}`,`    Applications: ${p.svc.join(', ')}`,`    Action: ${p.action==='allow'?'permit':'deny'}`].join('\n'))].join('\n');
+ }],
+ [/^sh(o(w)?)? security flow session$/,(_b,d,_m,_s,rt)=>{
+  let ss:{proto:string;src:string;dst:string;sport?:number;dport?:number;ingress:string}[]=[];
+  try{ss=((rt as unknown as {fwSessions?:(id:string)=>typeof ss})?.fwSessions?.(d.id))??[];}catch{ss=[];}
+  return [...ss.map((x,i)=>`Session ID: ${1000+i}, Policy name: active/4, Timeout: 1800, Valid\n  In: ${x.src}/${x.sport??0} --> ${x.dst}/${x.dport??0};${x.proto}, Conn Tag: 0x0, If: ${x.ingress}`),`Total sessions: ${ss.length}`].join('\n');
+ }],
+ [/^sh(o(w)?)? security nat source rule all$/,(_b,d)=>{
+  const fm=(extOf(d) as {fwModel?:{natRules:{name:string;from:string[];to:string[];src:string[];iface:string}[]}}).fwModel;
+  const rs=fm?.natRules??[];if(!rs.length)return 'Total rules: 0';
+  return rs.map(r=>`source NAT rule: ${r.name}   Rule-set: ${r.name}\n  From zone: ${r.from.join(',')}  To zone: ${r.to.join(',')}\n  Source addresses: ${r.src.join(', ')}\n  Action: interface (${ifn(d,r.iface.split('.')[0])}.0)`).join('\n\n');
+ }],
  [/^sh(o(w)?)? lldp neighbors?$/,(b,d)=>lldp(b,d)],
  [/^sh(o(w)?)? conf\S*$/,(_b,d)=>`## Last commit: ${new Date().toISOString().replace('T',' ').slice(0,19)} UTC by admin\nversion 23.4R1.9;\n${renderTree(junosSet(d))}`],
  [/^sh(o(w)?)? conf\S* \| display set$/,(_b,d)=>junosSet(d).join('\n')],
- [/^sh(o(w)?)? ver\S*$/,(_b,d)=>[`fpc0:`,'--------------------------------------------------------------------------',`Hostname: ${hostLabel(d)}`,`Model: ${pidOf(d).toLowerCase()}`,`Junos: ${runningImage(d)?.version??'23.4R2.13'}`,`JUNOS OS Kernel 64-bit  [${(runningImage(d)?.compiled??'2024-04-12').replace(/-/g,'')}.f2b7de6_builder_stable]`].join('\n')],
+ [/^sh(o(w)?)? ver\S*$/,(_b,d)=>{const evo=/^ptx/i.test(String(d.modelKey??d.reference??'')),v=runningImage(d)?.version??(evo?'23.4R2-S2.1-EVO':'23.4R2.13');return [evo?'re0:':'fpc0:','--------------------------------------------------------------------------',`Hostname: ${hostLabel(d)}`,`Model: ${pidOf(d).toLowerCase()}`,`Junos: ${v}`,evo?`Yocto: 3.0.2  Linux Kernel: 5.15.85-yocto-standard-evo`:`JUNOS OS Kernel 64-bit  [${(runningImage(d)?.compiled??'2024-04-12').replace(/-/g,'')}.f2b7de6_builder_stable]`].join('\n');}],
  /* cli-vendors-2: `show spanning-tree bridge|interface` — the commands the Junos coach tip and the Failure lab name — from the engine's single RSTP instance */
  [/^sh(o(w)?)? spanning-tree bridge$/,(b,d,_m,_s,rt)=>{if(d.kind!=='switch')return 'warning: spanning-tree subsystem not running - not needed by configuration.';const x=S.stpInstance(b,d,rt);const self=x.root.id===d.id;
   return ['STP bridge parameters','Routing instance name               : GLOBAL','Enabled protocol                    : RSTP',`  Root ID                           : ${x.rootPrio}.${x.mac(x.root)}`,...(self?[]:[`  Root cost                         : ${x.rootCost}`,`  Root port                         : ${x.rootPort?ifn(d,x.rootPort.port):''}`]),'  Hello time                        : 2 seconds','  Maximum age                       : 20 seconds','  Forward delay                     : 15 seconds',`  Message age                       : ${self?0:x.msgAge}`,'  Number of topology changes        : 1','  Time since last topology change   : 754 seconds','  Local parameters',`    Bridge ID                       : ${x.myPrio}.${x.mac(d)}`,'    Extended system ID              : 0'].join('\n');}],
@@ -390,7 +457,7 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
   for(const [re,fn] of OPS){const mm=line.match(re);if(mm){const r=fn(b,d,mm,s,rt);return typeof r==='string'?out(r):{board:b,session:s,output:'',...r};}}
   if(/^rollback\b/.test(line))return out(`${' '.repeat(pr.length+1)}^\nerror: 'rollback' is a configuration-mode command — type \`configure\` first`);
   if(/^commit\b/.test(line))return out(`${' '.repeat(pr.length+1)}^\nerror: 'commit' is a configuration-mode command — type \`configure\` first`);
-  if((mm2=line.match(/^sh(?:o(?:w)?)? conf\S* ((?:interfaces|vlans|protocols|routing-options|system|snmp|firewall)(?: \S+)*)$/))){const pre=`set ${mm2[1]}`;const sel=junosSet(d).filter(l=>l===pre||l.startsWith(pre+' ')).map(l=>'set '+l.slice(pre.length+1));return out(sel.length?renderTree(sel.filter(l=>l!=='set ')):'');}
+  if((mm2=line.match(/^sh(?:o(?:w)?)? conf\S* ((?:interfaces|vlans|protocols|routing-options|system|snmp|firewall|security|applications)(?: \S+)*)$/))){const pre=`set ${mm2[1]}`;const sel=junosSet(d).filter(l=>l===pre||l.startsWith(pre+' ')).map(l=>'set '+l.slice(pre.length+1));return out(sel.length?renderTree(sel.filter(l=>l!=='set ')):'');}
   if(/^(sh|sho|show)\b/.test(line)){const tok=line.split(' ')[1]??'';return out(syntax(tok,`syntax error, expecting <command>.`));}
   return out(syntax(line.split(' ')[0],'unknown command.'));
  }
@@ -401,7 +468,7 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(line==='?')return keep(cand,'Possible completions:\n  commit               Commit current set of changes\n  delete               Delete a data element\n  exit                 Exit from this level\n  rollback             Roll back to previous committed configuration\n  run                  Run an operational-mode command\n  set                  Set a parameter\n  show                 Show a parameter\n  top                  Exit to top level of configuration');
  let m=line.match(/^set (.+)$/);
  if(m){const st=`set ${m[1].replace(/\s+/g,' ')}`;
-  if(!/^set (system|interfaces|vlans|routing-options|protocols|chassis|policy-options|snmp|firewall|forwarding-options|access|class-of-service|poe|ethernet-switching-options|switch-options|routing-instances)\b/.test(st))return keep(cand,syntax(m[1].split(' ')[0],'syntax error.'));
+  if(!/^set (system|interfaces|vlans|routing-options|protocols|chassis|policy-options|snmp|firewall|forwarding-options|access|class-of-service|poe|ethernet-switching-options|switch-options|routing-instances|security|groups|applications|services|bridge-domains)\b/.test(st))return keep(cand,syntax(m[1].split(' ')[0],'syntax error.'));
   const unique=/ (host-name|interface-mode|vlan-id|description|router-id|bridge-priority) /;
   let next=cand;if(unique.test(st)){const head=st.replace(/ (\S+ ?"?[^"]*"?)$/,'');const key=st.match(unique)![0];next=cand.filter(l=>!(l.startsWith(st.split(key)[0]+key)));void head;}
   {const ad=st.match(/ family inet address (\S+)/)?.[1];if(ad&&!parseCidr(ad))return keep(cand,syntax(ad,'error: invalid prefix length / address'));}

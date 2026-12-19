@@ -75,7 +75,7 @@ test('cabling schedule: stable IDs, real port names, labels and status',()=>{
  const b=pod(),s=cablingSchedule(b);
  assert.equal(s.length,b.cables.length);assert.equal(s[0].id,'C-0001');assert.equal(new Set(s.map(r=>r.id)).size,s.length);
  assert.ok(s.every(r=>r.status==='up'&&r.length_m>0&&r.type!==r.typeKey&&r.label===`${r.id} ${r.from.device} ${r.from.port} ⇄ ${r.to.device} ${r.to.port}`));
- assert.ok(s.some(r=>/^fsw/.test(r.from.device)&&/^eth\d/.test(r.from.port)&&r.from.rack&&r.from.unit),'real names + rack position');
+ assert.ok(s.some(r=>/^fsw/.test(r.from.device)&&/^Ethernet\d+$/.test(r.from.port)&&r.from.rack&&r.from.unit),'real names + rack position');
  // same design with shuffled order and fresh cable ids → identical schedule
  const shuffled:Board={...b,devices:[...b.devices].reverse(),cables:[...b.cables].reverse().map((c,i)=>({...c,id:`x${i}`}))};
  const strip=(rows:typeof s)=>rows.map(({cable,...r})=>{void cable;return r;});
@@ -84,9 +84,9 @@ test('cabling schedule: stable IDs, real port names, labels and status',()=>{
  const fab=s.find(r=>r.typeKey==='os2-lc-lc')!;assert.ok(fab.length_m>=3,'rack-to-rack run');
 });
 
-test('device configs: IOS, NX-OS (no clock), Junos, FBOSS and hosts',()=>{
+test('device configs: IOS, NX-OS (no clock), Junos, SONiC and hosts',()=>{
  const c=deviceConfigs(campus());assert.ok(c.find(x=>x.device==='core-1')!.text.includes('hostname core-1'));assert.ok(c.some(x=>x.flavor==='host'));
- const f=deviceConfigs(pod()).find(x=>x.flavor==='fboss')!;assert.doesNotThrow(()=>JSON.parse(f.text));assert.match(f.filename,/\.txt$/);
+ const f=deviceConfigs(pod()).find(x=>x.flavor==='sonic')!;assert.doesNotThrow(()=>JSON.parse(f.text));assert.match(f.filename,/\.txt$/);
  const nx=deviceConfigs(planNetwork({...defaultRequest('data-center'),vendor:'cisco',racks:2}).board).find(x=>x.flavor==='nxos')!;assert.ok(nx&&!/last done at/.test(nx.text));
  const jn=deviceConfigs(planNetwork({...defaultRequest('commercial'),vendor:'juniper'}).board).find(x=>x.flavor==='junos')!;assert.match(jn.text,/^set system host-name /m);
  assert.equal(new Set(c.map(x=>x.filename)).size,c.length);

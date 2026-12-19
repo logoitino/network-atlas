@@ -1,5 +1,5 @@
-/* DATA CENTER: Meta-style 2-spine / 4-leaf Clos with an eBGP underlay and ECMP.
-   Spines SP1/SP2 Minipack2 (FBOSS, AS 65000), leaves LF1/LF2 Wedge 400 (FBOSS), LF3 Arista 7368X4 (EOS), LF4 Nexus 93180 (NX-OS).
+/* DATA CENTER: 2-spine / 4-leaf Clos with an eBGP underlay and ECMP.
+   Spines SP1/SP2 Minipack2 (SONiC + FRRouting, AS 65000), leaves LF1/LF2 Wedge 400 (SONiC), LF3 Arista 7368X4 (EOS), LF4 Nexus 93180 (NX-OS).
    Each leaf routes a /24 to one server rack host; everything is configured through each device's own CLI. */
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
@@ -8,10 +8,10 @@ import type {Board} from '../src/board.ts';
 
 const LEAVES=[{id:'lf1',name:'LF1',model:'wedge400',asn:65101},{id:'lf2',name:'LF2',model:'wedge400',asn:65102},{id:'lf3',name:'LF3',model:'arista-7368x4',asn:65103},{id:'lf4',name:'LF4',model:'nexus-93180yc-fx3',asn:65104}] as const;
 const SERVERS=[{id:'s1',model:'grand-teton',nic:'eth0'},{id:'s2',model:'tioga-pass',nic:'eth0'},{id:'s3',model:'tioga-pass',nic:'eth0'},{id:'s4',model:'r660',nic:'ens3f0'}] as const;
-// leaf uplink / server-facing port names per platform
-const up=(leaf:string,k:number)=>leaf==='lf3'?`Ethernet1/${k+1}/1`:leaf==='lf4'?`Ethernet1/${49+k}`:`eth1/${k+1}/1`;
-const down=(leaf:string)=>leaf==='lf3'?'Ethernet1/10/1':leaf==='lf4'?'Ethernet1/10':'eth1/10/1';
-const spinePort=(j:number)=>`eth1/${j+1}/1`;
+// leaf uplink / server-facing port names per platform (SONiC Ethernet0/Ethernet4/Ethernet36; EOS Ethernet1/x/1; NX-OS Ethernet1/x)
+const up=(leaf:string,k:number)=>leaf==='lf3'?`Ethernet1/${k+1}/1`:leaf==='lf4'?`Ethernet1/${49+k}`:`Ethernet${k*4}`;
+const down=(leaf:string)=>leaf==='lf3'?'Ethernet1/10/1':leaf==='lf4'?'Ethernet1/10':'Ethernet36';
+const spinePort=(j:number)=>`Ethernet${j*4}`;
 const p2p=(k:number,j:number)=>({spine:`10.1.${k+1}.${j*2}`,leaf:`10.1.${k+1}.${j*2+1}`});
 
 export function buildDc():Board{
@@ -22,12 +22,17 @@ export function buildDc():Board{
 export function configureDc(rt:Rt){
  let b=buildDc();const errors:string[]=[];
  const C=(id:string,lines:string[])=>{const r=cli(b,id,lines,rt);b=r.b;errors.push(...r.errors);return r.out;};
- for(const k of [0,1]){const sp=`sp${k+1}`;C(sp,[`fboss2 config hostname ${sp.toUpperCase()}`,'fboss2 config bgp asn 65000',`fboss2 config bgp router-id 10.0.0.${k+1}`,
-  ...LEAVES.flatMap((l,j)=>[`fboss2 config interface ${spinePort(j)} address ${p2p(k,j).spine}/31`,`fboss2 config bgp neighbor ${p2p(k,j).leaf} remote-as ${l.asn}`]),'fboss2 config session commit']);}
+ for(const k of [0,1]){const sp=`sp${k+1}`;C(sp,[`sudo config hostname ${sp.toUpperCase()}`,
+  ...LEAVES.map((_,j)=>`sudo config interface ip add ${spinePort(j)} ${p2p(k,j).spine}/31`),
+  'vtysh','configure terminal','router bgp 65000',`bgp router-id 10.0.0.${k+1}`,
+  ...LEAVES.map((l,j)=>`neighbor ${p2p(k,j).leaf} remote-as ${l.asn}`),'end','exit','sudo config save -y']);}
  LEAVES.forEach((l,j)=>{const srvNet=`10.10.${j+1}`;
-  if(l.model==='wedge400')C(l.id,[`fboss2 config hostname ${l.name}`,`fboss2 config bgp asn ${l.asn}`,`fboss2 config bgp router-id 10.0.1.${j+1}`,
-   ...[0,1].flatMap(k=>[`fboss2 config interface ${up(l.id,k)} address ${p2p(k,j).leaf}/31`,`fboss2 config bgp neighbor ${p2p(k,j).spine} remote-as 65000`]),
-   `fboss2 config interface ${down(l.id)} address ${srvNet}.1/24`,`fboss2 config bgp network ${srvNet}.0/24`,'fboss2 config session commit']);
+  if(l.model==='wedge400')C(l.id,[`sudo config hostname ${l.name}`,
+   ...[0,1].map(k=>`sudo config interface ip add ${up(l.id,k)} ${p2p(k,j).leaf}/31`),
+   `sudo config interface ip add ${down(l.id)} ${srvNet}.1/24`,
+   'vtysh','configure terminal',`router bgp ${l.asn}`,`bgp router-id 10.0.1.${j+1}`,
+   ...[0,1].map(k=>`neighbor ${p2p(k,j).spine} remote-as 65000`),
+   'address-family ipv4 unicast',`network ${srvNet}.0/24`,'end','exit','sudo config save -y']);
   else if(l.id==='lf3')C(l.id,['enable','configure terminal',`hostname ${l.name}`,'ip routing',
    ...[0,1].flatMap(k=>[`interface ${up(l.id,k)}`,'no switchport',`ip address ${p2p(k,j).leaf}/31`,'no shutdown','exit']),
    `interface ${down(l.id)}`,'no switchport',`ip address ${srvNet}.1/24`,'no shutdown','exit',
@@ -42,26 +47,26 @@ export function configureDc(rt:Rt){
  return {b,errors};
 }
 
-test('data center: FBOSS/EOS/NX-OS spine-leaf with eBGP underlay, ECMP and link-failure reconvergence',()=>{
+test('data center: SONiC/EOS/NX-OS spine-leaf with eBGP underlay, ECMP and link-failure reconvergence',()=>{
  const rt=newRt();let {b,errors}=configureDc(rt);
  assert.deepEqual(errors,[],'every CLI line accepted');
  const ping=(f:string,ip:string)=>{rt.ping(b,f,ip,{count:1});return rt.ping(b,f,ip).ok;};
  // BGP sessions
- const spSum=show(b,'sp1','fboss2 show bgp summary',rt);assert.match(spSum,/Peers: 4\s+Established: 4/);for(const l of LEAVES)assert.match(spSum,new RegExp(`\\s${l.asn}\\s+ESTABLISHED`));
+ const spSum=show(b,'sp1','show ip bgp summary',rt);assert.match(spSum,/Total number of neighbors 4/);for(const l of LEAVES)assert.match(spSum,new RegExp(`\\s${l.asn}\\s`));
  assert.match(show(b,'lf3','show ip bgp summary',rt),/10\.1\.1\.4\s+4\s+65000[\s\S]*10\.1\.2\.4\s+4\s+65000\s+\S+\s+\S+\s+\S+\s+0\s+0\s+\S+\s+3/);
  assert.match(show(b,'lf4','show ip bgp summary',rt),/BGP router identifier 10\.0\.1\.4, local AS number 65104[\s\S]*10\.1\.2\.6\s+4\s+65000/);
  // ECMP: each leaf reaches every remote rack via both spines
  const r3=show(b,'lf3','show ip route',rt);assert.match(r3,/B E\s+10\.10\.1\.0\/24 \[20\/0\] via 10\.1\.1\.4, \S+\n\s+via 10\.1\.2\.4, /); /* EOS ECMP format */
- assert.match(show(b,'lf1','fboss2 show route',rt),/Network Address: 10\.10\.4\.0\/24\n\t10\.1\.1\.0 dev eth1\/1\/1\n\t10\.1\.2\.0 dev eth1\/2\/1/);
+ assert.match(show(b,'lf1','show ip route',rt),/B>\*\s+10\.10\.4\.0\/24 \[20\/0\] via 10\.1\.1\.0, Ethernet0[\s\S]*\*\s+via 10\.1\.2\.0, Ethernet4/);
  assert.match(show(b,'lf3','show ip bgp',rt),/\*>\s+10\.10\.3\.0\/24\s+0\.0\.0\.0/);
  assert.match(show(b,'lf4','show running-config',rt),/router bgp 65104\n  router-id 10\.0\.1\.4\n  neighbor 10\.1\.1\.6\n    remote-as 65000/);
  // server-to-server across leaves (all pairs)
  for(let a=0;a<4;a++)for(let z=0;z<4;z++)if(a!==z)assert.ok(ping(SERVERS[a].id,`10.10.${z+1}.10`),`SRV${a+1} → SRV${z+1}`);
  assert.match(host(b,'s1',['traceroute 10.10.4.10'],rt).out,/10\.1\.\d\.0[\s\S]*10\.10\.4\.10/);
  // failure: SP1 ↔ LF1 link down on the spine → LF1 keeps one ECMP path via SP2, everything still reachable
- const f=cli(b,'sp1',['fboss2 set port eth1/1/1 state disable'],rt);b=f.b;assert.deepEqual(f.errors,[]);
- assert.match(show(b,'sp1','fboss2 show bgp summary',rt),/Established: 3/);
- const lf1=show(b,'lf1','fboss2 show route',rt);assert.match(lf1,/Network Address: 10\.10\.4\.0\/24\n\t10\.1\.2\.0 dev eth1\/2\/1(\n|$)/);
+ const f=cli(b,'sp1',['sudo config interface shutdown Ethernet0'],rt);b=f.b;assert.deepEqual(f.errors,[]);
+ assert.match(show(b,'sp1','show ip bgp summary',rt),/Active/);
+ const lf1=show(b,'lf1','show ip route',rt);assert.match(lf1,/B>\*\s+10\.10\.4\.0\/24 \[20\/0\] via 10\.1\.2\.0, Ethernet4/);
  for(const z of [2,3,4])assert.ok(ping('s1',`10.10.${z}.10`),`SRV1 → SRV${z} after SP1–LF1 failure`);
  // whole spine down → still fully reachable through SP2
  b={...b,devices:b.devices.map(d=>d.id==='sp2'?d:d.id==='sp1'?{...d,power:false}:d)};

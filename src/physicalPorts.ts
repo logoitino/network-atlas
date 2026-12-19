@@ -14,7 +14,8 @@ export function physicalPortPositions(d:D):PhysicalPort[]{
  const p:PhysicalPort[]=[];
  const add=(label:string,family:PhysicalPort['family'],index:number,x:number,y:number,connector:PhysicalPort['connector'],slot?:string,options?:Pick<PhysicalPort,'opticalRates'|'simulated'>)=>p.push({label,family,index,x,y,connector,...(slot?{slot}:{}),...(connector==='SFP'?{opticalRates:[1] as const}:connector==='SFP+'?{opticalRates:[1,10] as const}:connector==='SFP28'?{opticalRates:[1,10,25] as const}:{}),...options});
  if(d.kind==='switch'){
-  const model=d.reference;
+  const mkRef=String(d.modelKey??'');
+  const model=d.reference??(mkRef==='nexus-93180yc-fx3'||mkRef==='qfx5120-48y'||mkRef==='cx-8325-jl625a'?mkRef:undefined);
   if(model==='qfx5120-48y'){
    for(let i=1;i<=48;i++)add(`xe-0/0/${i-1} · SFP28 access port ${i}`,'SFP28',i,-3.91+((i-1)%24)*.266,i<=24?.17:-.17,'SFP28',i<=4?`Cu${i}`:undefined);
    for(let i=1;i<=8;i++)add(`et-0/0/${i+47} · QSFP28 uplink cage ${i}`,'QSFP28',i,2.98+Math.floor((i-1)/2)*.478,i%2?.17:-.17,'QSFP28',i<=2?`Fo${i}`:undefined);

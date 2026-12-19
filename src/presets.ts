@@ -1,8 +1,6 @@
-/* Ready-made labs. `metaPodPreset` is a small slice of a Meta F16-style fabric as described publicly
-   (engineering.fb.com "Reinventing our data center network with F16, Minipack"): rack switches (RSW)
-   in Open Rack V3 racks with multi-host sleds on short DACs, and one fabric switch (FSW) per plane,
-   each RSW uplinking once to every plane. Names follow the public `rswNNN.pNNN.fNN.<site>` pattern;
-   addressing is illustrative. */
+/* Ready-made labs. `metaPodPreset` is a 2-rack Open Compute Project (OCP) 4-plane Clos pod:
+   rack switches (RSW) in Open Rack V3 racks with multi-host sleds on short DACs, and one SONiC fabric switch
+   (FSW) per plane, each RSW uplinking once to every plane. */
 import {blank,CABLE_TYPES,key,ports,type Board,type Cable,type CableType,type Device,type Rack} from './board.ts';
 import {seatCabledOptics} from './opticsSeat.ts';
 import {isQsfpOptic,opticForCage} from './optics.ts';
@@ -47,7 +45,7 @@ function metaPodPresetRaw():Board{
   b.devices.push(dev('power',`bbu00${r}.orv3.${SITE}`,140,80+ri*260,{modelKey:'orv3-bbu-shelf',rack:rack.id,unit:21}));
   // Server sleds on 100G QSFP28 DACs to the RSW's first downlinks.
   for(let s=1;s<=3;s++){
-   const host=dev('server',`twshared${r}${String(s).padStart(2,'0')}.p001.${SITE}`,200+(s-1)*110,140+ri*260,{modelKey:'yosemite-v3',rack:rack.id,unit:2+(s-1)*5,vlan:10,
+   const host=dev('server',`node${r}${String(s).padStart(2,'0')}.p001.${SITE}`,200+(s-1)*110,140+ri*260,{modelKey:'yosemite-v3',rack:rack.id,unit:2+(s-1)*5,vlan:10,
     net:{host:{mode:'static',ip:`${lan}.${10+s}`,mask:LAN,gateway:`${lan}.1`}}});
    seat(host,'Fo1','DAC100');seat(rsw,`Fo${s}`,'DAC100');
    b.devices.push(host);b.cables.push(wire(host,'Fo1',rsw,`Fo${s}`,'qsfp28-dac'));

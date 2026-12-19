@@ -14,6 +14,9 @@ import {hostAddressOf} from '../net/topology.ts';
 import {cliName,flavorOf} from '../cli/common.ts';
 import {runningConfig} from '../cli/ios.ts';
 import {junosSet} from '../cli/junos.ts';
+import {sonicRunning} from '../cli/sonic.ts';
+import {iosxrRunning} from '../cli/iosxr.ts';
+import {cienaRunning} from '../cli/ciena.ts';
 import {cableLength} from '../path/lengths.ts';
 import {poolSpan} from '../net/dhcpPool.ts';
 
@@ -186,18 +189,8 @@ export function cablingSchedule(b:Board):CableRow[]{
 
 /* ======================================================================== device configs */
 const safe=(s:string)=>s.trim().replace(/[^A-Za-z0-9._-]+/g,'_').replace(/^_+|_+$/g,'')||'device';
-function fbossConfig(b:Board,d:Device):string{
- const n=d.net??{},portsCfg=ports(d).filter(p=>n.ifaces?.[p]||d.portProfiles?.[p]||b.cables.some(c=>(c.a.device===d.id&&c.a.port===p)||(c.b.device===d.id&&c.b.port===p))).map(p=>{const c=n.ifaces?.[p]??{},pr=d.portProfiles?.[p];
-  return {name:portName(d,p),state:d.disabled.includes(p)?'DISABLED':'ENABLED',...(d.optics?.[p]?{transceiver:d.optics[p]}:{}),...(c.ip?{ipv4:`${c.ip}/${maskLen(c.mask??'255.255.255.255')}`}:{}),...(pr?pr.mode==='access'?{ingressVlan:pr.vlan}:{vlans:pr.allowed}:{}),...(c.description?{description:c.description}:{})};});
- const cfg={'#':'Network Atlas export — FBOSS agent config summary (simulated; production uses the full agent.conf thrift JSON)',hostname:d.name,model:deviceModelLabel(d),ports:portsCfg,
-  vlans:Object.entries(n.vlans??{}).map(([id,name])=>({id:Number(id),name})),interfaces:Object.entries(n.svis??{}).map(([id,s])=>({vlanID:Number(id),ipAddresses:s.ip&&s.mask?[`${s.ip}/${maskLen(s.mask)}`]:[]})),
-  staticRoutesWithNhops:(n.routes??[]).map(r=>({prefix:`${r.prefix}/${maskLen(r.mask)}`,nexthops:[r.nextHop]})),
-  ...(n.loopbacks?{loopbacks:Object.entries(n.loopbacks).map(([k,l])=>({name:`lo${k}`,ip:`${l.ip}/${maskLen(l.mask||'255.255.255.255')}`}))}:{}),
-  ...(n.bgp?{bgp:{localAs:n.bgp.asn,routerId:n.bgp.routerId,peers:n.bgp.neighbors.map(x=>({peerAddr:x.ip,remoteAs:x.remoteAs})),networks:n.bgp.networks.map(x=>`${x.prefix}/${maskLen(x.mask)}`)}}:{}),
-  ...(n.ospf?{ospf:n.ospf}:{})};
- return JSON.stringify(cfg,null,2)+'\n';
-}
 function hostConfig(b:Board,d:Device,ifs:IfaceRow[]):string{
+ void b;
  const h=hostAddressOf(d),nic=ifs.find(r=>r.device===d.name);
  const lines=[`# ${d.name} — ${deviceModelLabel(d)}`,`# Network Atlas export (host network settings)`,`interface: ${nic?.interface??'eth0'}`,`addressing: ${h.mode}`,...(h.ip?[`address: ${h.ip}/${maskLen(h.mask??'255.255.255.0')}`]:[]),...(h.gateway?[`gateway: ${h.gateway}`]:[]),...(h.dns?[`dns: ${h.dns}`]:[]),`vlan (switch port): ${d.vlan}`];
  return lines.join('\n')+'\n';
@@ -209,7 +202,9 @@ export function deviceConfigs(b:Board):ConfigFile[]{
   if(d.kind==='patch'||d.kind==='power')continue;
   const f=flavorOf(d);let text:string;
   try{
-   if(f==='fboss')text=fbossConfig(b,d);
+   if(f==='sonic')text=sonicRunning(d)+'\n';
+   else if(f==='iosxr')text=iosxrRunning(d)+'\n';
+   else if(f==='ciena')text=cienaRunning(d)+'\n';
    else if(f==='junos')text=[`# ${d.name} — ${deviceModelLabel(d)} (Junos set format, Network Atlas export)`,...junosSet(d)].join('\n')+'\n';
    else if(f==='host'){if(!d.net)continue;text=hostConfig(b,d,ifs??=interfaceTable(b));}
    else{const rc=runningConfig(d).replace(/^!Running configuration last done at: .*$/m,'!Running configuration exported by Network Atlas');text=rc.endsWith('\n')?rc:rc+'\n';}

@@ -3,7 +3,7 @@ import {hasMgmtPort,PATCH_SPEC} from './panels.ts';
 import {at,medium,portMedium,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
 import type {OpticKind} from './hardware.ts';
 import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac,type PhysicalPort} from './physicalPorts.ts';
-import {META_SLOTS,STACK_FAMILY,patchPartner} from './panels.ts';
+import {META_SLOTS,STACK_FAMILY,patchPartner,ocsPartner} from './panels.ts';
 import {type SfpOptic,DEFAULT_CAGE_OPTIC,QSFP_ONLY_CABLES,QSFP_OPTICS,SFP_OPTICS,isCageClass,isQsfpOptic,isSfpOptic,opticFitsCage,qsfpChoices,sameFibreFamily,sfpChoices,qsaInner,type CageClass,type QsfpOptic} from './optics.ts';
 import {wiringProblem} from './tools/instruments/wiremap.ts';
 import {impliedOptic} from './opticsSeat.ts';
@@ -366,9 +366,9 @@ function fiberRun(b:Board,c:Cable):FiberRun{
  for(let end of [c.a,c.b]){
   for(;;){
    const d=at(b,end.device);
-   if(d?.kind!=='patch'){result.active.push(end);break;}
-   if(PATCH_SPEC[d.modelKey??'']?.cassettes?.length){result.cassette=true;break;} // LC → cassette → MPO trunk: structured path
-   const other=d.modelKey==='pon-splitter-1x32'?(end.port==='Fo1'?b.cables.map(k=>k.a.device===d.id?k.a.port:k.b.device===d.id?k.b.port:'').find(p=>p&&p!=='Fo1'):'Fo1'):patchPartner(end.port);
+   if(d?.kind!=='patch'&&d?.modelKey!=='polatis-7000n'){result.active.push(end);break;}
+   if(d.kind==='patch'&&PATCH_SPEC[d.modelKey??'']?.cassettes?.length){result.cassette=true;break;} // LC → cassette → MPO trunk: structured path
+   const other=d.modelKey==='polatis-7000n'?(d.power!==false?ocsPartner(d as never,end.port):undefined):d.modelKey==='pon-splitter-1x32'?(end.port==='Fo1'?b.cables.map(k=>k.a.device===d.id?k.a.port:k.b.device===d.id?k.b.port:'').find(p=>p&&p!=='Fo1'):'Fo1'):patchPartner(end.port);
    if(!other){result.open.push(end);break;}
    const nextEnd={device:d.id,port:other},next=installedAt(b,nextEnd);
    if(!next){result.open.push(nextEnd);break;}

@@ -16,7 +16,7 @@ export const TIERS:{value:NetworkTier;label:string;blurb:string}[]=[
  {value:'small-business',label:'Small business (5–50 users)',blurb:'Firewall with router-on-a-stick, PoE access switches, VLANs for data/voice/guest/management.'},
  {value:'commercial',label:'Commercial / branch (50–300)',blurb:'Collapsed core pair of L3 switches, PoE access, Wi-Fi coverage, voice, cameras, server VLAN, OSPF.'},
  {value:'enterprise',label:'Enterprise (300+ / multi-site)',blurb:'Three-tier core / distribution / access, firewall pair, server block, WAN to branch sites.'},
- {value:'data-center',label:'Data center',blurb:'Spine/leaf fabric: Meta F16-style RSW + fabric planes in Open Rack V3, or Nexus/QFX/CX leaf-spine.'},
+ {value:'data-center',label:'Data center',blurb:'Spine/leaf fabric: OCP SONiC RSW + fabric planes in Open Rack V3, or Nexus/QFX/CX leaf-spine.'},
 ];
 const ALL:NetworkTier[]=['home','small-business','commercial','enterprise','data-center'];
 const CAMPUS:NetworkTier[]=['home','small-business','commercial','enterprise'];
@@ -34,7 +34,7 @@ export const PLAN_QUESTIONS:PlanQuestion[]=[
  {id:'sites',label:'Number of sites (HQ + branches)',help:'Branches get a router and a small PoE switch linked to HQ over a WAN circuit running OSPF.',kind:'number',min:1,max:20,default:1,tiers:['commercial','enterprise']},
  {id:'internetMbps',label:'Internet bandwidth (Mb/s)',help:'Used to check the firewall throughput class and the WAN uplink.',kind:'number',min:10,max:100000,default:1000,tiers:CAMPUS},
  {id:'budget',label:'Budget',help:'low prefers smaller models; high picks larger firewalls and faster rack switches.',kind:'choice',choices:[{value:'low',label:'Low'},{value:'medium',label:'Medium'},{value:'high',label:'High'}],default:'medium',tiers:ALL},
- {id:'vendor',label:'Preferred vendor',help:'Picks equivalent models from Cisco, Juniper, HPE Aruba or Meta/OCP hardware where this lab models them.',kind:'choice',choices:[{value:'cisco',label:'Cisco'},{value:'juniper',label:'Juniper'},{value:'aruba',label:'HPE Aruba'},{value:'unifi',label:'Ubiquiti UniFi (home / SMB / commercial)'},{value:'arista',label:'Arista (campus / DC)'},{value:'meta-ocp',label:'Meta / OCP'},{value:'mixed',label:'Mixed / no preference'}],default:'cisco',tiers:ALL},
+ {id:'vendor',label:'Preferred vendor',help:'Picks equivalent models from Cisco, Juniper, HPE Aruba, Arista or OCP open hardware where this lab models them.',kind:'choice',choices:[{value:'cisco',label:'Cisco'},{value:'juniper',label:'Juniper'},{value:'aruba',label:'HPE Aruba'},{value:'unifi',label:'Ubiquiti UniFi (home / SMB / commercial)'},{value:'arista',label:'Arista (campus / DC)'},{value:'meta-ocp',label:'OCP / SONiC'},{value:'mixed',label:'Mixed / no preference'}],default:'cisco',tiers:ALL},
  {id:'racks',label:'Server racks',help:'One rack switch (RSW/leaf) per rack. Each rack uplinks once to every fabric plane / spine.',kind:'number',min:1,max:40,default:4,tiers:['data-center']},
  {id:'serversPerRack',label:'Servers per rack',help:'Sets RSW downlink count, rack power draw and the oversubscription ratio.',kind:'number',min:1,max:40,default:8,tiers:['data-center']},
  {id:'east_west_gbps',label:'East-west traffic needed (Gb/s total)',help:'Server-to-server bandwidth across racks; compared with fabric capacity.',kind:'number',min:1,max:1000000,default:1600,tiers:['data-center']},

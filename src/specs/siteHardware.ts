@@ -1,10 +1,10 @@
 /* Public-datasheet / OCP-public specs for Ciena (optical + XGS-PON), OCP fabric, and commercial OOB/WAN/office
    platforms used across data center sites. Every source is a public vendor or OCP document; class estimates are marked approx. */
 import type {DeviceSpec,PortGroup,FeatureEntry} from './types.ts';
-import {Y,N,L,FS_FBOSS,FS_EOS,FS_JUNOS_EX,FS_JUNOS_MX,FS_C9500,FS_IOSXE_ROUTER} from './features.ts';
+import {Y,N,L,FS_SONIC,FS_EOS,FS_JUNOS_EX,FS_JUNOS_MX,FS_C9500,FS_IOSXE_ROUTER} from './features.ts';
 
 const g=(count:number,connector:PortGroup['connector'],speedsG:number[],o:Partial<PortGroup>={}):PortGroup=>({count,connector,speedsG,...o});
-const META_LIC=[{name:'Open source (FBOSS)',unlocks:'Meta switch software; no feature licences'}];
+const OCP_LIC=[{name:'Open source (SONiC)',unlocks:'Linux Foundation SONiC + FRRouting; no feature licences'}];
 const EOS_LIC=[{name:'EOS base',unlocks:'L2, static, MLAG, VXLAN (static), ACLs'},{name:'EOS Enhanced (E)',unlocks:'OSPF, BGP, IS-IS, PIM, EVPN'}];
 const JUNOS_LIC=[{name:'Junos Base',unlocks:'L2, static, basic OSPF'},{name:'Junos Advanced / Premium',unlocks:'Full BGP, IS-IS, EVPN-VXLAN, MPLS/SR'}];
 const SAOS_FEAT:Record<string,FeatureEntry>={bgp:Y('BGP / IS-IS / OSPF (SAOS 10)'),ospf:Y(),isis:Y(),static:Y(),mpls:Y('Segment Routing / MPLS'),lacp:Y(),lldp:Y(),ipv6:Y(),svi:Y(),qos:Y(),stp:N('Carrier Ethernet / G.8032 / XGS-PON aggregation'),hsrp:N(),eigrp:N(),nat:N()};
@@ -50,44 +50,44 @@ export const SITE_HARDWARE_SPECS:Record<string,DeviceSpec>={
   notes:['2RU compact interconnect platform (4 hot-swap WaveLogic 5e/6e sleds) delivering up to 800G per wavelength for metro/regional DCI links over a Ciena RLS line system.'],
   source:{title:'Ciena Waveserver 5 Data Sheet',url:'https://www.ciena.com/products/waveserver-5'},confidence:'approx'},
 
- // ── OCP / Data Center Fabric platforms (EAG / UCO / SCU) ──
- 'wedge400c':{vendor:'Meta (OCP)',model:'Wedge 400C',keys:['wedge400c','wedge-400c'],family:'Wedge',osFamily:'FBOSS',licenceTiers:META_LIC,rackUnits:2,
+ // ── OCP / Data Center Fabric platforms ──
+ 'wedge400c':{vendor:'Celestica (OCP)',model:'Wedge 400C',keys:['wedge400c','wedge-400c'],family:'Wedge',osFamily:'SONiC',licenceTiers:OCP_LIC,rackUnits:2,
   psu:{slots:2,options:[{watts:1500,type:'AC'}],redundancy:'1+1'},fans:{trays:4,hotSwap:true},
   ports:[g(32,'QSFP56',[50,100,200],{role:'downlink (server-facing)'}),g(16,'QSFP-DD',[100,200,400],{role:'uplink (fabric-facing)'})],
-  switchingCapacityGbps:25600,powerW:{typical:420,max:850},features:FS_FBOSS,
-  notes:['Cisco Silicon One G100 ASIC (12.8 Tb/s full duplex) in the OCP Wedge 400 2RU form factor; runs FBOSS as an RSW (top-of-rack) switch.'],
+  switchingCapacityGbps:25600,powerW:{typical:420,max:850},features:FS_SONIC,
+  notes:['Cisco Silicon One G100 ASIC (12.8 Tb/s full duplex) in the OCP Wedge 400 2RU form factor; runs SONiC (`cisco-8000` SAI) as a top-of-rack switch.'],
   source:{title:'Wedge 400C OCP Specification',url:'https://www.opencompute.org/documents/wedge400c-ocp-specification-2-pdf'},confidence:'approx'},
 
- 'arista-7060dx4-32':{vendor:'Arista',model:'7060DX4-32 (Darwin / Rackhawk)',keys:['darwin','rackhawk','arista-7060dx4-32','7060dx4-32'],sku:['DCS-7060DX4-32'],family:'7060X4 / Darwin',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:1,
+ 'arista-7060dx4-32':{vendor:'Arista',model:'7060DX4-32',keys:['arista-7060dx4-32','7060dx4-32','dcs-7060dx4-32'],sku:['DCS-7060DX4-32'],family:'7060X4',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:1,
   psu:{slots:2,options:[{watts:1100,type:'AC'}],redundancy:'1+1'},fans:{trays:4,hotSwap:true},
-  ports:[g(32,'QSFP-DD',[100,200,400],{role:'400G ToR / RSW ports'}),g(2,'SFP+',[1,10],{role:'management / auxiliary'})],
+  ports:[g(32,'QSFP-DD',[100,200,400],{role:'400G ToR / leaf ports'}),g(2,'SFP+',[1,10],{role:'management / auxiliary'})],
   switchingCapacityGbps:25600,powerW:{typical:380,max:760},features:FS_EOS,
-  notes:['1RU 32 × 400G QSFP-DD Broadcom Tomahawk 3 (12.8 Tb/s) switch; deployed with Arista EOS or as an FBOSS RSW/ToR platform (Darwin / Rackhawk).'],
+  notes:['1RU 32 × 400G QSFP-DD Broadcom Tomahawk 3 (12.8 Tb/s) ToR/leaf switch running Arista EOS.'],
   source:{title:'Arista 7060X4 Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/7060X4-Datasheet.pdf'},confidence:'approx'},
 
- 'minipack3':{vendor:'Meta (OCP)',model:'Minipack3 (Montblanc · 51.2T)',keys:['minipack3','montblanc','minipack-3'],family:'Minipack',osFamily:'FBOSS',licenceTiers:META_LIC,rackUnits:4,
+ 'minipack3':{vendor:'Celestica (OCP)',model:'Minipack3 (64×800G · 51.2T)',keys:['minipack3','montblanc','minipack-3'],family:'Minipack',osFamily:'SONiC',licenceTiers:OCP_LIC,rackUnits:4,
   psu:{slots:4,options:[{watts:3000,type:'AC'}],redundancy:'N+N'},fans:{trays:4,hotSwap:true},
   ports:[g(64,'OSFP',[400,800],{role:'64 × 800G OSFP (fixed chassis, 51.2 Tb/s)'})],
-  switchingCapacityGbps:102400,powerW:{typical:1500,max:2800},features:FS_FBOSS,
-  notes:['4RU fixed-configuration Broadcom Tomahawk 5 (51.2 Tb/s) FBOSS switch (no PIMs — replaces modular PIMs of Minipack/Minipack2); serves RSW, FSW and SSW roles including 800G AI clusters.'],
-  source:{title:'Minipack3 / Montblanc Open Compute Project Specification',url:'https://engineering.fb.com/2024/10/15/data-center-engineering/open-compute-project-2024-ai-hardware/'},confidence:'approx'},
+  switchingCapacityGbps:102400,powerW:{typical:1500,max:2800},features:FS_SONIC,
+  notes:['4RU fixed-configuration Broadcom Tomahawk 5 (51.2 Tb/s) OCP switch running SONiC (64 × 800G OSFP); serves leaf, spine and 800G AI cluster roles.'],
+  source:{title:'Open Compute Project Minipack3 Specification',url:'https://www.opencompute.org/wiki/Networking'},confidence:'approx'},
 
- 'arista-7388x5':{vendor:'Arista',model:'7388X5 (Elbert · 8-PIM 400G Spine)',keys:['elbert','glacier2','monterey','arista-7388x5','7388x5'],sku:['DCS-7388X5'],family:'7388X5 / Elbert',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:8,
+ 'arista-7388x5':{vendor:'Arista',model:'7388X5 (OCP Elbert · 8-PIM 400G Spine)',keys:['elbert','arista-7388x5','7388x5','dcs-7388x5'],sku:['DCS-7388X5'],family:'7388X5 / Elbert',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:8,
   psu:{slots:4,options:[{watts:3000,type:'AC'}],redundancy:'N+N'},fans:{trays:5,hotSwap:true},
   ports:[g(64,'QSFP-DD',[100,200,400],{role:'8 PIMs × 8 × 400G QSFP-DD (25.6 Tb/s spine)'})],
   switchingCapacityGbps:51200,powerW:{typical:1800,max:3600},features:FS_EOS,
-  notes:['8RU modular 8-PIM Broadcom Tomahawk 4 (25.6 Tb/s) spine chassis co-designed for OCP/FBOSS (Elbert); accepts 16×200G (Pebble) and 8×400G MACsec (Fanshell) PIMs.'],
+  notes:['8RU modular 8-PIM Broadcom Tomahawk 4 (25.6 Tb/s) spine chassis contributed to OCP (Elbert); accepts 16×200G and 8×400G MACsec PIMs.'],
   source:{title:'Arista 7388X5 Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/7388X5-Datasheet.pdf'},confidence:'approx'},
 
  'arista-7808r3':{vendor:'Arista',model:'7808R3 Modular Chassis',keys:['arista-7808r3','7808r3','7808'],sku:['DCS-7808R3'],family:'7800R3',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:13,modulesCounted:true,
   psu:{slots:8,options:[{watts:3000,type:'AC'}],redundancy:'N+N'},fans:{trays:6,hotSwap:true},
   ports:[g(72,'QSFP-DD',[100,200,400],{role:'2 × 36×400G QSFP-DD line cards (drawn population of 8-slot chassis)'})],
   switchingCapacityGbps:230400,powerW:{typical:4800,max:9200},features:{...FS_EOS,roce:Y('RoCEv2 with PFC / ECN'),pfc:Y(),ecn:Y(),mpls:L('EOS FLX'),mlag:Y()},
-  notes:['13RU 8-slot Jericho2C+ deep-buffer modular chassis (up to 288 × 400G QSFP-DD); widely used for AI cluster aggregation (CTSW) and regional DC spine fabrics.'],
+  notes:['13RU 8-slot Jericho2C+ deep-buffer modular chassis (up to 288 × 400G QSFP-DD); widely used for AI cluster spine aggregation and regional DC fabrics.'],
   source:{title:'Arista 7800R3 Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/7800R3-Datasheet.pdf'},confidence:'approx'},
 
- // ── Commercial OOB / Office / WAN / Lab platforms deployed at UCO, EAG, SCU ──
- 'zpe-nodegrid-t48r':{vendor:'ZPE Systems',model:'Nodegrid Serial Console T48R (48-port OOB)',keys:['zpe-nodegrid-t48r','nodegrid-t48r','nodegrid-nsc-t48r-stnd-dac-sfp'],sku:['NSC-T48R-STND-DAC-SFP'],family:'Nodegrid Serial Console',osFamily:'Linux',rackUnits:1,
+ // ── Commercial OOB / Office / WAN / Core platforms ──
+ 'zpe-nodegrid-t48r':{vendor:'ZPE Systems',model:'Nodegrid Serial Console T48R (48-port OOB)',keys:['zpe-nodegrid-t48r','nodegrid-t48r','nodegrid-nsc-t48r-stnd-dac-sfp'],sku:['NSC-T48R-STND-DAC-SFP'],family:'Nodegrid Serial Console',osFamily:'Nodegrid OS',rackUnits:1,
   psu:{slots:2,options:[{watts:100,type:'AC'}],redundancy:'1+1',fixed:true},fans:{trays:2,hotSwap:false},
   ports:[g(2,'RJ45',[0.01,0.1,1],{role:'NET1–NET2 GbE management'}),g(2,'SFP',[1],{role:'SFP fiber uplinks'}),g(48,'RJ45-console',[],{role:'RS-232 serial console ports (Cisco pinout)',passive:true})],
   powerW:{typical:30,max:55},features:{ssh:{s:'yes',note:'SSH / web access to all 48 serial ports'},ipsec:Y(),static:Y(),ipv6:Y(),lldp:Y()},
@@ -150,43 +150,43 @@ export const SITE_HARDWARE_SPECS:Record<string,DeviceSpec>={
   notes:['1RU campus/lab access switch: 48 × multi-gigabit PoE RJ-45 ports + 2 × 100G QSFP28 uplinks; dual hot-swap PSUs.'],
   source:{title:'Arista CCS-720XP Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/CCS-720XP-Datasheet.pdf'},confidence:'approx'},
 
- // ── MPOE / BDF / MDF / IDF / FacNet platforms ──
- 'arista-7010tx-48':{vendor:'Arista',model:'7010TX-48 (IDF / FacNet Management)',keys:['arista-7010tx-48','7010tx','dcs-7010tx-48'],sku:['DCS-7010TX-48'],family:'7010TX',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:1,
+ // ── MPOE / BDF / MDF / IDF facility & core platforms ──
+ 'arista-7010tx-48':{vendor:'Arista',model:'7010TX-48 (IDF / OOB Management)',keys:['arista-7010tx-48','7010tx','dcs-7010tx-48'],sku:['DCS-7010TX-48'],family:'7010TX',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:1,
   psu:{slots:2,options:[{watts:150,type:'AC'}],redundancy:'1+1'},fans:{trays:2,hotSwap:true},
-  ports:[g(48,'RJ45',[0.01,0.1,1],{role:'48 × 1GbE IDF / FacNet / ILO access'}),g(4,'SFP+',[1,10],{role:'4 × 10G SFP+ uplinks'})],
+  ports:[g(48,'RJ45',[0.01,0.1,1],{role:'48 × 1GbE IDF / OOB / BMC access'}),g(4,'SFP+',[1,10],{role:'4 × 10G SFP+ uplinks'})],
   switchingCapacityGbps:176,powerW:{typical:48,max:85},features:FS_EOS,
-  notes:['1RU low-power 1GbE management / IDF / FacNet / ILO switch (48 × 1GbE RJ-45 + 4 × 10G SFP+, dual hot-swap PSUs).'],
+  notes:['1RU low-power 1GbE management / IDF / OOB switch (48 × 1GbE RJ-45 + 4 × 10G SFP+, dual hot-swap PSUs).'],
   source:{title:'Arista 7010TX Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/7010TX-Datasheet.pdf'},confidence:'approx'},
 
- 'arista-7050sx3-48yc8':{vendor:'Arista',model:'7050SX3-48YC8 (BMS / DC Leaf)',keys:['arista-7050sx3-48yc8','7050sx3','dcs-7050sx3-48yc8'],sku:['DCS-7050SX3-48YC8'],family:'7050X3',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:1,
+ 'arista-7050sx3-48yc8':{vendor:'Arista',model:'7050SX3-48YC8 (25G / 100G DC Leaf)',keys:['arista-7050sx3-48yc8','7050sx3','dcs-7050sx3-48yc8'],sku:['DCS-7050SX3-48YC8'],family:'7050X3',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:1,
   psu:{slots:2,options:[{watts:500,type:'AC'}],redundancy:'1+1'},fans:{trays:4,hotSwap:true},
-  ports:[g(48,'SFP28',[1,10,25],{role:'48 × 25G SFP28 server / BMS downlinks'}),g(8,'QSFP28',[40,100],{role:'8 × 100G QSFP28 spine uplinks'})],
+  ports:[g(48,'SFP28',[1,10,25],{role:'48 × 25G SFP28 server downlinks'}),g(8,'QSFP28',[40,100],{role:'8 × 100G QSFP28 spine uplinks'})],
   switchingCapacityGbps:4000,powerW:{typical:195,max:390},features:FS_EOS,
-  notes:['1RU 48 × 25G SFP28 + 8 × 100G QSFP28 leaf switch (2.0 Tb/s full duplex); widely used for BMS / FacNet server racks and DC leaf tiers.'],
+  notes:['1RU 48 × 25G SFP28 + 8 × 100G QSFP28 leaf switch (2.0 Tb/s full duplex) for general compute racks and DC leaf tiers.'],
   source:{title:'Arista 7050X3 Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/7050X3-Datasheet.pdf'},confidence:'approx'},
 
- 'arista-7304x3':{vendor:'Arista',model:'7304X3 Modular Chassis (FacNet / BDF CSW)',keys:['arista-7304x3','7304csw','7304x3','dcs-7304x3'],sku:['DCS-7304X3'],family:'7300X3',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:8,modulesCounted:true,
+ 'arista-7304x3':{vendor:'Arista',model:'7304X3 Modular Chassis (BDF / MDF Aggregation)',keys:['arista-7304x3','7304x3','dcs-7304x3'],sku:['DCS-7304X3'],family:'7300X3',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:8,modulesCounted:true,
   psu:{slots:4,options:[{watts:3000,type:'AC'}],redundancy:'N+N'},fans:{trays:4,hotSwap:true},
   ports:[g(64,'QSFP28',[40,100],{role:'2 × 32×100G QSFP28 line cards (drawn population of 4-slot chassis)'})],
   switchingCapacityGbps:25600,powerW:{typical:1600,max:3200},features:FS_EOS,
-  notes:['8RU 4-slot modular spline/aggregation chassis (dual supervisors, 4 line-card slots, N+N PSUs); deployed as FacNet / BDF aggregation CSW.'],
+  notes:['8RU 4-slot modular spline/aggregation chassis (dual supervisors, 4 line-card slots, N+N PSUs) for BDF / MDF building aggregation.'],
   source:{title:'Arista 7300X3 Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/7300X3-Datasheet.pdf'},confidence:'approx'},
 
- 'ptx10008':{vendor:'Juniper',model:'PTX10008 Modular Core Router (MPOE / EB)',keys:['ptx10008','juniper-ptx10008'],sku:['PTX10008-PREM3'],family:'PTX10000',osFamily:'Junos',licenceTiers:JUNOS_LIC,rackUnits:13,modulesCounted:true,
+ 'ptx10008':{vendor:'Juniper',model:'PTX10008 Modular Core Router',keys:['ptx10008','juniper-ptx10008'],sku:['PTX10008-PREM3'],family:'PTX10000',osFamily:'Junos',licenceTiers:JUNOS_LIC,rackUnits:13,modulesCounted:true,
   psu:{slots:6,options:[{watts:5500,type:'AC'},{watts:5500,type:'DC'}],redundancy:'N+N'},fans:{trays:2,hotSwap:true},
   ports:[g(72,'QSFP-DD',[100,400],{role:'2 × 36×400G QSFP-DD line cards (drawn population of 8-slot chassis)'})],
   switchingCapacityGbps:230400,powerW:{typical:4200,max:8800},features:{...FS_JUNOS_MX,mpls:Y('MPLS / SR-MPLS / SRv6'),isis:Y(),nat:N('Core / backbone router: translate at the edge'),ipsec:N('Core / backbone router: terminate IPsec at the edge')} /* not the MX services NAT note (B5 checker round 1) */,
-  notes:['13RU 8-slot Express-silicon core/backbone router (MPOE / Express Backbone / DR class); dual routing engines, hot-swap SIBs and 400G/800G line cards.'],
+  notes:['13RU 8-slot Express-silicon core/backbone router (MPOE / WAN backbone class); dual routing engines, hot-swap SIBs and 400G/800G line cards.'],
   source:{title:'Juniper PTX10004 / PTX10008 / PTX10016 Modular Routers Data Sheet',url:'https://www.juniper.net/us/en/products/routers/ptx-series/ptx10004-ptx10008-ptx10016-routers-datasheet.html'},confidence:'approx'},
 
- 'cisco-8808':{vendor:'Cisco',model:'8808 Modular Core Router (MPOE / EB)',keys:['cisco-8808','8808'],sku:['8808-SYS'],family:'Cisco 8000',osFamily:'IOS-XR',rackUnits:16,modulesCounted:true,
+ 'cisco-8808':{vendor:'Cisco',model:'8808 Modular Core Router',keys:['cisco-8808','8808'],sku:['8808-SYS'],family:'Cisco 8000',osFamily:'IOS-XR',rackUnits:16,modulesCounted:true,
   psu:{slots:8,options:[{watts:4800,type:'AC'},{watts:4800,type:'DC'}],redundancy:'N+N'},fans:{trays:4,hotSwap:true},
   ports:[g(72,'QSFP-DD',[100,400],{role:'2 × 36×400G QSFP-DD line cards (drawn population of 8-slot chassis)'})],
   switchingCapacityGbps:230400,powerW:{typical:4800,max:9600},features:XR_FEAT,
-  notes:['16RU 8-slot Silicon One IOS-XR backbone/core router (MPOE / Express Backbone / DR class); dual route processors, rear fabric cards and 400G/800G line cards.'],
+  notes:['16RU 8-slot Silicon One IOS-XR backbone/core router (MPOE / WAN backbone class); dual route processors, rear fabric cards and 400G/800G line cards.'],
   source:{title:'Cisco 8800 Series Modular Routers Data Sheet',url:'https://www.cisco.com/c/en/us/products/collateral/routers/8000-series-routers/datasheet-c78-742571.html'},confidence:'approx'},
 
- 'polatis-7000n':{vendor:'HUBER+SUHNER Polatis',model:'Series 7000n Optical Circuit Switch (OCS)',keys:['polatis-7000n','polatis','anchorman-ocs'],sku:['N-7000-384x384'],family:'Series 7000n OCS',osFamily:'none',rackUnits:4,
+ 'polatis-7000n':{vendor:'HUBER+SUHNER Polatis',model:'Series 7000n Optical Circuit Switch (OCS)',keys:['polatis-7000n','polatis','polatis-ocs'],sku:['N-7000-384x384'],family:'Series 7000n OCS',osFamily:'Polatis OCS',rackUnits:4,
   psu:{slots:2,options:[{watts:200,type:'AC'},{watts:200,type:'DC'}],redundancy:'1+1'},fans:{trays:2,hotSwap:true},
   ports:[g(32,'SFP28',[10,25],{role:'All-optical dark-fiber switch ports (beam-steering matrix)'}),g(4,'QSFP28',[40,100],{role:'High-density optical trunk ports'})],
   powerW:{typical:90,max:150},features:OPT_FEAT,

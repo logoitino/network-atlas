@@ -78,7 +78,7 @@ export function fanBays(d:Device):FanBay[]{
  return Array.from({length:n},(_,i)=>{const slot=i+1,h=d.hw?.fans?.find(x=>x.slot===slot),installed=h?h.installed:d.pulledFan!==slot,failed=Boolean(h?.failed);return {slot,installed,failed,ok:installed&&!failed};});
 }
 /** Units whose fans are fixed inside the chassis (or fanless): no field-replaceable fan trays (vendor hardware guides). */
-export const FIXED_FANS=new Set(['c9200l-24p-4x','fortigate-100f','ex2300-48p','cx6100-48g','fs-148f-poe','ms120-48lp','mx68','r660','udm-pro-max','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-pro-aggregation','usw-pro-24-poe','udm-pro','unvr','unvr-pro','usw-lite-16-poe','usw-flex-25g-8-poe','usw-lite-8-poe','arista-710p-16p','ucg-ultra','ucg-max','udr7','ux7','opengear-cm8148','zpe-nodegrid-t48r','ciena-3803-mtl','pon-splitter-1x32','fap-ose-4u','pdu-1u-c13c19','pdu-1u-nema']);
+export const FIXED_FANS=new Set(['c9200l-24p-4x','fortigate-100f','ex2300-48p','cx6100-48g','fs-148f-poe','ms120-48lp','mx68','r660','udm-pro-max','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-pro-aggregation','usw-pro-24-poe','udm-pro','unvr','unvr-pro','usw-lite-16-poe','usw-flex-25g-8-poe','usw-flex-2.5g-8-poe','usw-lite-8-poe','arista-710p-16p','ucg-ultra','ucg-max','udr7','ux7','opengear-cm8148','zpe-nodegrid-t48r','ciena-3803-mtl','pon-splitter-1x32','fap-ose-4u','pdu-1u-c13c19','pdu-1u-nema']);
 const fanTrayCount=(d:Device)=>{if(FIXED_FANS.has(d.modelKey??''))return 0;const f=(panelSpec(d) as {fans?:number}).fans;return f??(d.kind==='switch'?3:d.kind==='server'?4:d.kind==='router'?4:2);};
 /** Legacy two-bay view (PSU 1 / PSU 2 working). */
 export const psuPair=(d:Device):[boolean,boolean]=>{if(!d.hw?.psus)return d.psus?[Boolean(d.psus[0]),Boolean(d.psus[1])]:[true,true];const b=psuBays(d);return [Boolean(b[0]?.ok),Boolean(b[1]?.ok)];};
@@ -132,19 +132,19 @@ const LINK_MEMO=new Map<string,{up:boolean;reason:string}>();
 /** 64-bit content hash (two FNV-style lanes + length) for short memo keys */
 export const hash64=(s:string)=>{let h1=0x811c9dc5,h2=0x9e3779b1;for(let i=0;i<s.length;i++){const ch=s.charCodeAt(i);h1=Math.imul(h1^ch,16777619);h2=Math.imul(h2^ch,2246822519);h2^=h2>>>15;}return (h1>>>0).toString(36)+'.'+(h2>>>0).toString(36)+'.'+s.length;};
 const devFp=(d:Device|undefined)=>{if(!d)return '∅';const sc=scope??renderScope;if(sc){sc.fps??=new WeakMap();const h=sc.fps.get(d);if(h)return h;const v=hash64(devFpRaw(d));sc.fps.set(d,v);return v;}return devFpRaw(d);};
-const devFpRaw=(d:Device|undefined)=>d?`${d.kind}|${d.modelKey??''}|${d.reference??''}|${d.power}|${d.disabled.join(',')}|${JSON.stringify(d.psus??null)}|${JSON.stringify(d.optics??null)}|${JSON.stringify(d.hw??null)}|${d.name}|${JSON.stringify((d as {opticPn?:unknown}).opticPn??null)}|${Object.entries(d.net?.ifaces??{}).filter(([,f])=>(f as {speed?:unknown}).speed!==undefined).map(([p,f])=>p+'='+(f as {speed?:unknown}).speed).join(',')}`:'∅'; /* the fitted part numbers and configured speeds decide an optic's line rate (A372) */
+const devFpRaw=(d:Device|undefined)=>d?`${d.kind}|${d.modelKey??''}|${d.reference??''}|${d.power}|${d.disabled.join(',')}|${JSON.stringify(d.psus??null)}|${JSON.stringify(d.optics??null)}|${JSON.stringify(d.hw??null)}|${d.name}|${JSON.stringify((d as {opticPn?:unknown}).opticPn??null)}|${JSON.stringify((d.net as {ocsMap?:unknown}|undefined)?.ocsMap??null)}|${Object.entries(d.net?.ifaces??{}).filter(([,f])=>(f as {speed?:unknown}).speed!==undefined).map(([p,f])=>p+'='+(f as {speed?:unknown}).speed).join(',')}`:'∅'; /* the fitted part numbers, OCS cross-connects and configured speeds decide an optic's line rate (A372) */
 let runKeyHook:((b:Board,c:Cable)=>string|undefined)|undefined;
 /** content key of a cable's whole passive run (every cable and device joined through patch panels) — copper channel length and
     panel compatibility depend on the run, not just the segment */
 export const setRunKeyHook=(f:(b:Board,c:Cable)=>string|undefined)=>{runKeyHook=f;};
-function linkMemoKey(b:Board,c:Cable):string|undefined{const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y)return;if(x.kind==='patch'||y.kind==='patch'){const rk=runKeyHook?.(b,c);return rk?`run|${c.id}|${rk}`:undefined;}
+function linkMemoKey(b:Board,c:Cable):string|undefined{const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y)return;if(x.kind==='patch'||y.kind==='patch'||x.modelKey==='polatis-7000n'||y.modelKey==='polatis-7000n'){const rk=runKeyHook?.(b,c);return rk?`run|${c.id}|${rk}`:undefined;}
  return `${c.id}|P${c.polarity??''}|W${c.wiring?JSON.stringify(c.wiring):''}|D${c.dce??''}|M${modSig(x)}/${modSig(y)}|L${(c as {lengthM?:number}).lengthM??''}|${c.type??''}|${c.media}|${c.a.device}:${c.a.port}|${c.b.device}:${c.b.port}|${(c as {lane?:number}).lane??''}|${devFp(x)}|${devFp(y)}${c.media==='copper'?`|${c.lengthM??''}|${x.rack},${x.unit},${x.site??''},${x.zone??''}|${y.rack},${y.unit},${y.site??''},${y.zone??''}|far${x.site&&x.site===y.site?0:(m=>m>90?m:0)(Math.round(Math.hypot(x.x-y.x,x.y-y.y)/40))}`:''}`;} /* map position only matters for a deliberate > 90 m drag (src/path/lengths.ts) */
 /** Reach of the optic/cable on a direct cable (m), or undefined when it does not apply (patch runs, untyped cables). */
 export function cableReachM(b:Board,c:Cable):{reachM:number;what:string}|undefined{
  const x=at(b,c.a.device),y=at(b,c.b.device);if(!x||!y||!c.type)return;
  if(c.type==='cat8-ethernet')return {reachM:CAT8_REACH_M,what:'Cat8 (25G/40GBASE-T channel)'};
  if(c.media==='copper'&&[portOptic(x,c.a.port),portOptic(y,c.b.port)].includes('T10G')&&[x,y].some((d,i)=>physicalPortForSlot(d,(i?c.b:c.a).port)?.connector!=='RJ45'&&portOptic(d,(i?c.b:c.a).port)==='T10G'))return {reachM:30,what:'10GBASE-T SFP+ module'};
- if(x.kind==='patch'||y.kind==='patch'||c.media!=='fiber')return;
+ if(x.kind==='patch'||y.kind==='patch'||x.modelKey==='polatis-7000n'||y.modelKey==='polatis-7000n'||c.media!=='fiber')return;
  const ox=portOptic(x,c.a.port),oy=portOptic(y,c.b.port),fibre=cableFibre(c.type);
  if(c.type.includes('dac')){const r=[ox,oy].map(o=>isQsfpOptic(o)?QSFP_OPTICS[o].reachM:o==='DAC'?5:Infinity);const m=Math.min(...r);return Number.isFinite(m)?{reachM:m,what:cableLabel(c)}:undefined;}
  if(c.type==='qsfp28-aoc')return {reachM:QSFP_OPTICS.AOC100.reachM,what:'100G AOC'};

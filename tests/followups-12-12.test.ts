@@ -74,9 +74,9 @@ test('coach: an EOS access switch with one management SVI is offered `ip route 0
  assert.ok(n.includes('ip route 0.0.0.0/0 10.1.99.1'),n.join(' | '));assert.ok(!n.some((x:string)=>/^ip default-gateway|^ip routing$/.test(x)),n.join(' | '));
 });
 
-test('FBOSS L2 steps describe agent config (no IOS lines its shell refuses); colo cross-connect has colo wording; NX-OS roots 1-3967',()=>{
- const m=buildPlan(tier('data-center','meta-ocp',true));const l2=m.steps.filter(s=>/^build:l2:/.test(s.id));assert.ok(l2.length,'FBOSS L2 steps');
- for(const s of l2)assert.ok(s.cli[0].lines.every(l=>l.startsWith('# agent config:')),s.cli[0].lines.join(' | '));
+test('SONiC L2 steps emit real sudo config vlan commands (no IOS lines its shell refuses); colo cross-connect has colo wording; NX-OS roots 1-3967',()=>{
+ const m=buildPlan(tier('data-center','meta-ocp',true));const l2=m.steps.filter(s=>/^build:l2:/.test(s.id));assert.ok(l2.length,'SONiC L2 steps');
+ for(const s of l2)assert.ok(s.cli[0].lines.every(l=>l.startsWith('sudo config vlan ')),s.cli[0].lines.join(' | '));
  const g=buildGuide(planScenario('colo-mmr' as never,{vendor:'cisco'} as never).board).find(s=>/^Cross-connect /.test(s.title))!;assert.ok(g,'a cross-connect step');
  assert.match(g.why,/letter of authority/);assert.doesNotMatch(String(g.verify),/status page|ipconfig/);assert.match(String(g.verify),/show interfaces diagnostics optics/);
  const dc=tier('data-center','cisco',true);const nx=buildPlan(dc).steps.flatMap(s=>s.cli.filter(c=>flavorOf(dc.devices.find(d=>d.id===c.device)!)==='nxos').flatMap(c=>c.lines)).filter(l=>/^spanning-tree vlan .* priority/.test(l));

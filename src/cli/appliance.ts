@@ -34,7 +34,7 @@ const radioSet=(n:ApExt,k:'ch24'|'ch5'|'txDbm',v:number|undefined)=>{const r={..
 export function runAppliance(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime):CliResult{
  const f=flavorOf(d);const line=raw.trim().replace(/\s+/g,' ');const s:CliSession={...session,history:line?[...(session.history??[]),line].slice(-50):session.history};
  const out=(output:string,board=b,next:Partial<CliSession>={},extra:Partial<CliResult>={}):CliResult=>({board,session:{...s,...next},output,...extra});
- if(f==='none')return out(`${hostLabel(d)} has no user CLI: an ONT is provisioned by the ISP (OMCI / TR-069). Check its PON and LAN LEDs, or the router behind it.`);
+ if(f==='none'){const mk=String(d.modelKey??'');if(mk==='ciena-3803-mtl')return out(`${hostLabel(d)} has no local CLI: this XGS-PON SFP+ ONU is provisioned over OMCI (ITU-T G.988) by the upstream OLT.`);if(mk==='nokia-g-010g-p')return out(`${hostLabel(d)} has no user CLI: an ONT is provisioned by the ISP (OMCI / TR-069). Check its PON and LAN LEDs, or the router behind it.`);return out(`${hostLabel(d)} is passive hardware with no CPU or management console.`);}
  if(!line)return out('');
  const n0=extOf(d) as ApExt;const h=n0.host;let m:RegExpMatchArray|null;
  const edit=(fn:(n:ApExt)=>string|void,next:Partial<CliSession>={},name?:string):CliResult=>{const n=cloneNet(d) as ApExt;const msg=fn(n);if(typeof msg==='string'&&msg.startsWith('%'))return out(msg);return out(msg??'',patchDevice(b,d.id,{net:n,...(name?{name}:{})}),next);};

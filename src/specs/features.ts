@@ -88,8 +88,9 @@ export const FS_UNIFI_GW:Record<string,FeatureEntry>={'zone-firewall':Y('Zone-ba
  lacp:Y(),svi:Y('VLAN/subnet segmentation'),dhcp:Y(),qos:Y(),eigrp:N(),isis:N(),rip:N(),vrf:N(),hsrp:N(),vrrp:N(),stacking:N(),mlag:N(),mpls:N()};
 export const FS_HOME_ROUTER:Record<string,FeatureEntry>={nat:Y(),dhcp:Y(),static:Y(undefined,true),'ssl-vpn':Y('OpenVPN / PPTP / WireGuard server',true),ipsec:N(),ospf:N(),bgp:N(),eigrp:N(),rip:N(),vrf:N(),hsrp:N(),vrrp:N(),stacking:N(),mlag:N(),lacp:N(),
  ips:N('TP-Link HomeShield basic protection only',),url:Y('Parental controls',true),appid:N(),svi:N(),qos:Y('Device QoS',true),ipv6:Y()};
-export const FS_FBOSS:Record<string,FeatureEntry>={bgp:Y('BGP (Meta fabric control plane)'),static:Y(),ecmp:Y('Wide ECMP'),lldp:Y(),lacp:Y(),ipv6:Y('IPv6-first fabric'),ospf:{s:'no',note:'Production Meta fabrics run BGP only (no OSPF)',lab:'The lab planner uses OSPF as a stand-in because the simulator does not compute BGP routes'},eigrp:N(),hsrp:N(),vrrp:N(),stp:N('Routed L3 fabric — no spanning tree'),
- stacking:N(),mlag:N('Routed fabric; no MLAG'),vxlan:N(undefined),mpls:N(undefined),nat:N(),qos:Y(),sflow:Y(undefined,true),svi:{s:'no',note:'Routed point-to-point ports, no SVIs',lab:'Lab boards may use SVIs/ip routing as a stand-in for routed ports'}};
+export const FS_SONIC:Record<string,FeatureEntry>={bgp:Y('FRRouting eBGP / iBGP'),ospf:Y('FRRouting OSPFv2'),static:Y(),ecmp:Y('Wide ECMP'),lldp:Y(),lacp:Y(),ipv6:Y(),svi:Y('VLAN interfaces (VlanN)'),eigrp:N(),hsrp:N(),vrrp:Y(undefined,true),stp:N('Routed L3 Clos fabric — no spanning tree by default'),
+ stacking:N(),mlag:Y('MCLAG',true),vxlan:Y('EVPN-VXLAN',true),mpls:N(undefined),nat:N(),qos:Y(),sflow:Y(undefined,true)};
+export const FS_FBOSS=FS_SONIC;
 export const FS_ENDPOINT:Record<string,FeatureEntry>={lldp:Y(undefined,true),dot1x:Y('802.1X supplicant',true),ipv6:Y(),dhcp:N('DHCP client')};
 export const FS_PHONE:Record<string,FeatureEntry>={lldp:Y('LLDP-MED'),cdp:Y(),dot1x:Y('802.1X supplicant'),qos:Y('802.1p/DSCP voice marking'),ipv6:Y()};
 export const FS_AP:Record<string,FeatureEntry>={lldp:Y(),qos:Y('WMM'),dot1x:Y('WPA2/WPA3-Enterprise'),ipv6:Y()};

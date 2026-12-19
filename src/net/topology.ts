@@ -1,4 +1,4 @@
-import {patchPartner} from '../panels.ts';
+import {patchPartner,ocsPartner} from '../panels.ts';
 import {portTitle,portDisplayName} from '../portNames.ts';
 import {cassetteInfo,isMpoAdapter,mpoPartner,remapLane,trunkType,evaluatePath,type FiberPathReport} from './fiberPath.ts';
 import {cableLength as sharedCableLength} from '../path/lengths.ts';
@@ -59,14 +59,15 @@ export const HOST_KINDS=new Set(['workstation','server','ap','phone']);
 /** Provider-owned gear (same rule as planner/guide providerOwned, plus devices in an ISP site): never given configuration or hardening advice. */
 export const providerOwned=(d:Device,b?:Board)=>/^(ISP|MPLS-PE|INET\b)/.test(d.name)||/carrier|internet/i.test(d.name)||!!(b&&d.site&&b.sites?.some(s=>s.id===d.site&&s.kind==='isp'));
 export const isHostDev=(d:Device)=>HOST_KINDS.has(d.kind);
-export type Flavor='ios'|'nxos'|'junos'|'eos'|'fboss'|'host';
+export type Flavor='ios'|'iosxr'|'nxos'|'junos'|'eos'|'sonic'|'ciena'|'host';
 /** Vendor OS by model (mirrors src/cli flavorOf). */
 export function flavorOf(d:Device):Flavor{const m=String(d.modelKey??''),r=String(d.reference??'');
- if(/^(wedge|minipack|backpack)/.test(m))return 'fboss';if(r.startsWith('nexus')||/^(n9k|nexus)/.test(m))return 'nxos';
+ if(/^(wedge|minipack|backpack)/.test(m))return 'sonic';if(/^(asr-?9\d+|cisco-88\d+)/i.test(m))return 'iosxr';if(/^(ciena-(8112|waveserver|rls)|polatis-7000)/i.test(m))return 'ciena';
+ if(r.startsWith('nexus')||/^(n9k|nexus)/.test(m))return 'nxos';
  if(r.startsWith('qfx')||/^(ex|qfx|mx|srx|ptx)\d/.test(m))return 'junos';if(/7368|arista|^dcs-/.test(m))return 'eos';
  return d.kind==='switch'||d.kind==='router'||d.kind==='firewall'?'ios':'host';}
-/** FBOSS, Junos and NX-OS route natively; IOS/EOS switches need `ip routing`. */
-export const isRouterDev=(d:Device)=>d.kind==='router'||d.kind==='firewall'||(d.kind==='switch'&&(!!d.net?.ipRouting||['fboss','junos','nxos'].includes(flavorOf(d))));
+/** SONiC, Junos, Ciena SAOS and NX-OS route natively; IOS/EOS switches need `ip routing`. */
+export const isRouterDev=(d:Device)=>d.kind==='router'||d.kind==='firewall'||(d.kind==='switch'&&(!!d.net?.ipRouting||['sonic','ciena','junos','nxos'].includes(flavorOf(d))));
 export const pk=(id:string,p:string)=>id+'|'+p;
 export const MAX_PATHS=4;
 /** BGP maximum-paths: configured value, else 64 on fabric switches (Spectrum/Nexus/Arista/FBOSS fabrics run wide ECMP), else 4. */
@@ -120,8 +121,8 @@ export function hostAddressOf(d:Device):{ip?:string;mask?:string;gateway?:string
 
 const portSpeed=(d:Device,p:string)=>{const s=d.net?.ifaces?.[p]?.speed;if(s&&s!=='auto')return Number(s);const ov=limitsOf(d).portSpeedMax?.[p];if(ov)return ov;try{return portMaxRate(d,p)||1000;}catch{return 1000;}};
 export const isL2Port=(d:Device,p:string)=>{if(d.kind!=='switch'||p.startsWith('Stack:')||p==='Mgmt0')return false; /* the OOB management port is a routed host port, never switched */const c=d.net?.ifaces?.[p];if(c?.routed)return false;
- // Junos (family inet), FBOSS and NX-OS: an addressed port with no switchport profile is a routed port.
- if(c?.ip&&!d.portProfiles?.[p]&&['fboss','junos','nxos'].includes(flavorOf(d)))return false;return true;};
+ // Junos (family inet), SONiC, SAOS and NX-OS: an addressed port with no switchport profile is a routed port.
+ if(c?.ip&&!d.portProfiles?.[p]&&['sonic','ciena','junos','nxos'].includes(flavorOf(d)))return false;return true;};
 export const nativeOf=(d:Device,p:string)=>d.net?.ifaces?.[p]?.nativeVlan??1;
 /** The VLAN an AP treats as untagged: configured, else what its switch port sends untagged (APs learn their management VLAN
     untagged; an SSID mapped to that VLAN is bridged untagged). */
@@ -318,7 +319,7 @@ function* buildLinksSteps(b:Board):Generator<string,Link[],void>{
   if(seen.has(c.id))continue;
   const segs=[c],ends:Ep[]=[];let ok=true;
   // structured fibre: walk from a terminal end so cassette lanes (LC position → MPO fibres → far LC position) are known in order
-  const isPatch=(e:{device:string})=>at(b,e.device)?.kind==='patch';
+  const isPatch=(e:{device:string})=>{const pd=at(b,e.device);return pd?.kind==='patch'||pd?.modelKey==='polatis-7000n';};
   if(isPatch(c.a)&&isPatch(c.b))continue; /* panel-to-panel runs (trunks) are walked from the devices at the ends */
   if([c.a,c.b].some(e=>isPatch(e)&&/^Mpo\d+$/.test(e.port))&&[c.a,c.b].some(e=>!isPatch(e)))continue; /* parallel optic → cassette rear: walked lane by lane from the LC side */
   let deadWhy:string|undefined;const crossed:{d:Device;kind:'cassette'|'lc'|'mpo'}[]=[];let remapped=false,bko:{lane:number;lanes:number}|undefined;
@@ -328,9 +329,10 @@ function* buildLinksSteps(b:Board):Generator<string,Link[],void>{
    if(si===0){const d=at(b,end.device);if(!d){ok=false;break;}ends.push({dev:d,port:end.port});continue;}
    for(let guard=0;guard<64;guard++){
     const d=at(b,end.device);if(!d){ok=false;break;}
-    if(d.kind!=='patch'){if(lane!==undefined){bko={lane,lanes:lastCas?.breakoutLanes??0};ends.push({dev:d,port:`${end.port}/${lane}`});}else ends.push({dev:d,port:end.port});break;}
-    let other:string|undefined;const ci=cassetteInfo(d);
-    if(ci){const fm=/^Fo(\d+)$/.exec(end.port),rm=/^Mpo(\d+)$/.exec(end.port);
+    if(d.kind!=='patch'&&d.modelKey!=='polatis-7000n'){if(lane!==undefined){bko={lane,lanes:lastCas?.breakoutLanes??0};ends.push({dev:d,port:`${end.port}/${lane}`});}else ends.push({dev:d,port:end.port});break;}
+    let other:string|undefined;const ci=d.kind==='patch'?cassetteInfo(d):undefined;
+    if(d.modelKey==='polatis-7000n'){other=d.power!==false?ocsPartner(d as never,end.port):undefined;if(!other){ok=false;break;}crossed.push({d,kind:'lc'});}
+    else if(ci){const fm=/^Fo(\d+)$/.exec(end.port),rm=/^Mpo(\d+)$/.exec(end.port);
      if(fm){const n=Number(fm[1]);lane=((n-1)%ci.lcPerCassette)+1;nearType=ci.type;lastCas=ci;other=`Mpo${Math.ceil(n/ci.lcPerCassette)}`;crossed.push({d,kind:'cassette'});}
      else if(rm&&lane!==undefined){const k=Number(rm[1]);const l2=remapLane(lane,ci.lcPerCassette,trunkType(cur),nearType??ci.type,ci.type);if(l2!==lane)remapped=true;other=`Fo${(k-1)*ci.lcPerCassette+l2}`;crossed.push({d,kind:'cassette'});lane=undefined;}
      else{ok=false;break;}}
@@ -459,7 +461,7 @@ export function mgmtCfg(d:Device):{ip?:string;mask?:string;gateway?:string;shutd
 export function mgmtInVrf(d:Device):boolean{const v=mgmtCfg(d)?.vrf;return !(v!==undefined&&/^(default|global|inet\.0)$/i.test(v));}
 /** Linux NOSes whose system services (image fetch, NTP, syslog, DNS, SSH client) run in the mgmt VRF by default */
 export const mgmtVrfServices=(d:Device)=>['cumulus','sonic','nvos','nvue'].includes(cliFlavor(d) as string);
-export function mgmtIfName(d:Device):string{const f=cliFlavor(d) as string;return f==='nxos'?'mgmt0':f==='eos'?'Management1':f==='junos'?(/^mx/.test(String(d.reference??d.modelKey))?'fxp0':'em0'):f==='cumulus'||f==='sonic'||f==='fboss'||f==='nvue'||f==='nvos'?'eth0':f==='aruba'?'mgmt':f==='panos'?'mgt':f==='aoscx'?'mgmt':f==='ios'?(d.kind==='switch'?'GigabitEthernet0/0':'GigabitEthernet0'):'mgmt0';}
+export function mgmtIfName(d:Device):string{const f=cliFlavor(d) as string;return f==='nxos'?'mgmt0':f==='eos'?'Management1':f==='junos'?(/^(mx|srx)/.test(String(d.reference??d.modelKey))?'fxp0':'em0'):f==='cumulus'||f==='sonic'||f==='fboss'||f==='nvue'||f==='nvos'?'eth0':f==='iosxr'?(d.modelKey==='asr9001'?'MgmtEth0/RSP0/CPU0/0':'MgmtEth0/RP0/CPU0/0'):f==='aruba'?'mgmt':f==='panos'?'mgt':f==='aoscx'?'mgmt':f==='ios'?(d.kind==='switch'&&d.modelKey!=='c9800-40'?'GigabitEthernet0/0':'GigabitEthernet0'):'mgmt0';}
 /** Devices joined by cables (and stack membership): the reach of any L2 control-plane hello. Memoised per board revision. */
 const CC_MEMO=new WeakMap<Board,Map<string,string>>();
 export function cableComp(b:Board):Map<string,string>{let m=CC_MEMO.get(b);if(m)return m;const par=new Map<string,string>();for(const d of b.devices)par.set(d.id,d.id);
@@ -1404,7 +1406,7 @@ function runIdx(b:Board){let ix=compIdx.get(b.cables);if(!ix||ix.n!==b.cables.le
 function runCables(b:Board,cableId:string):{cabs:Set<CableT>;devs:Set<string>}|undefined{const ix=runIdx(b) as {byId?:Map<string,CableT>;byEnd:Map<string,CableT[]>};
  if(!ix.byId)ix.byId=new Map(b.cables.map(c=>[c.id,c] as [string,CableT]));const c0=ix.byId.get(cableId);if(!c0)return;const byEnd=ix.byEnd;
  const cabs=new Set<CableT>([c0]),devs=new Set<string>(),q:CableT[]=[c0];
- while(q.length){const c=q.pop()!;for(const e of [c.a,c.b]){if(devs.has(e.device))continue;devs.add(e.device);if(devOf(b,e.device)?.kind!=='patch')continue;for(const n of byEnd.get(e.device)??[])if(!cabs.has(n)){cabs.add(n);q.push(n);}}}
+ while(q.length){const c=q.pop()!;for(const e of [c.a,c.b]){if(devs.has(e.device))continue;devs.add(e.device);const pd=devOf(b,e.device);if(pd?.kind!=='patch'&&pd?.modelKey!=='polatis-7000n')continue;for(const n of byEnd.get(e.device)??[])if(!cabs.has(n)){cabs.add(n);q.push(n);}}}
  return {cabs,devs};}
 function runSubBoard(b:Board,cableId:string):Board|undefined{const r=runCables(b,cableId);if(!r)return;const {cabs,devs}=r;
  const ds=b.devices.filter(d=>devs.has(d.id)),racks=new Set(ds.map(d=>d.rack).filter(Boolean)),sites=new Set(ds.map(d=>d.site).filter(Boolean));

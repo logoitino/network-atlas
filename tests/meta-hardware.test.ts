@@ -32,7 +32,7 @@ test('every Meta model has an in-bounds, non-overlapping jack for each simulated
   if(spec.rackStandard==='orv3'){assert.equal(spec.w,rackFaceW('orv3'));assert.equal(spec.h,(m.u??1)*rackUnitH('orv3'));}
  }
  assert.equal(rackFaceW(),340);assert.equal(rackUnitH(),44);assert.ok(rackFaceW('orv3')>340&&rackUnitH('orv3')>44);
- assert.match(panelSpec(devOf('minipack2')).jacks.find(j=>j.slot==='Fo1')!.label,/^eth1\/1\/1$/);
+ assert.match(panelSpec(devOf('minipack2')).jacks.find(j=>j.slot==='Fo1')!.label,/^Ethernet0 · PIM1\/1$/);
 });
 
 test('mountIssue enforces Open Rack V3 vs 19-inch rules', ()=>{
@@ -127,8 +127,8 @@ test('full port maps: legacy slots keep their jacks, every faceplate data port i
  const c9300={...make('switch',0)},w100=devOf('wedge100s-32x'),mp2=devOf('minipack2');
  assert.equal(dataPorts(c9300).length,58,'48 RJ-45 + 8 SFP+ + 2 rear StackWise ports');assert.deepEqual(ports(c9300).slice(0,5),['Cu1','Cu2','Cu3','Cu4','Cu5']);assert.deepEqual(ports(c9300).slice(48,50),['Fo1','Fo2'],'faceplate order: 48 RJ-45 then the NM-8X uplinks');
  assert.equal(dataPorts(w100).length,32);assert.equal(dataPorts(mp2).length,128);
- assert.equal(panelSpec(w100).jacks.find(j=>j.slot==='Fo5')!.label,'eth1/29/1');
- assert.equal(panelSpec(w100).jacks.find(j=>j.slot==='Fo9')!.label,'eth1/5/1');
+ assert.equal(panelSpec(w100).jacks.find(j=>j.slot==='Fo5')!.label,'Ethernet112');
+ assert.equal(panelSpec(w100).jacks.find(j=>j.slot==='Fo9')!.label,'Ethernet16');
  const patch=make('patch',0);assert.equal(dataPorts(patch).length,24);
 });
 

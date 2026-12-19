@@ -54,7 +54,7 @@ test('breakout: QSFP28 head takes four SFP28 legs with lanes; names follow the p
  assert.equal(plugCable(b,head,{device:'s5',port:'Fo1'},'qsfp28-4x25g-dac').board,undefined,'only four legs');
  assert.equal(portStat(b,servers[0],'Fo1').speed,25000);
  assert.equal(breakoutPortName(nx,'Fo1',3),'Ethernet1/49/3');
- assert.equal(breakoutPortName(sw('w',{modelKey:'wedge100s-32x'}),'Fo5',2),'eth1/29/2');
+ assert.equal(breakoutPortName(sw('w',{modelKey:'wedge100s-32x'}),'Fo5',2),'Ethernet113');
  assert.equal(breakoutPortName(sw('ar',{modelKey:'arista-7050cx3-32s'}),ports(sw('ar',{modelKey:'arista-7050cx3-32s'})).find(p=>/Ethernet1\/1$/.test(panelSpec(sw('ar',{modelKey:'arista-7050cx3-32s'})).jacks.find(j=>j.slot===p)?.label??''))!,4),'Ethernet1/4');
  assert.equal(parseBoard(JSON.stringify(b)).cables.length,4);
  const w4=sw('w4',{modelKey:'wedge400'}),mp=sw('mp',{modelKey:'minipack'});let b2:Board={...blank(),devices:[w4,mp]};

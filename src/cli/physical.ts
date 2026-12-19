@@ -57,7 +57,7 @@ export type DomRow={port:string;present:boolean;dac:boolean;optic:string;label:s
  th:{temp:[number,number,number,number];volt:[number,number,number,number];bias:[number,number,number,number];tx:[number,number,number,number];rx:[number,number,number,number]};status:'ok'|'low'|'los'|'high'|'off'};
 const OPTIC_PID:Record<string,{pid:string;wl:number;lanes:number;tx:number;sens:number;vendor:string}>={SR:{pid:'SFP-10G-SR',wl:850,lanes:1,tx:-2.4,sens:-11.1,vendor:'CISCO-FINISAR'},LR:{pid:'SFP-10G-LR',wl:1310,lanes:1,tx:-0.9,sens:-14.4,vendor:'CISCO-AVAGO'},
  CWDM4:{pid:'QSFP-100G-CWDM4-S',wl:1311,lanes:4,tx:0.5,sens:-11.5,vendor:'CISCO-INNOLIGHT'},PSM4:{pid:'QSFP-100G-PSM4-S',wl:1310,lanes:4,tx:-1,sens:-10.7,vendor:'CISCO-AOI'},'SR4':{pid:'QSFP-100G-SR4-S',wl:850,lanes:4,tx:-1,sens:-10.3,vendor:'CISCO-FINISAR'},
- 'FR4-200':{pid:'QSFP-200G-FR4',wl:1311,lanes:4,tx:1,sens:-7.5,vendor:'META-OCP'},'FR4-400':{pid:'QDD-400G-FR4-S',wl:1311,lanes:4,tx:2,sens:-6.5,vendor:'CISCO-INNOLIGHT'},'DR4-400':{pid:'QDD-400G-DR4-S',wl:1311,lanes:4,tx:1.5,sens:-5.9,vendor:'CISCO-INNOLIGHT'}};
+ 'FR4-200':{pid:'QSFP-200G-FR4',wl:1311,lanes:4,tx:1,sens:-7.5,vendor:'INNOLIGHT'},'FR4-400':{pid:'QDD-400G-FR4-S',wl:1311,lanes:4,tx:2,sens:-6.5,vendor:'CISCO-INNOLIGHT'},'DR4-400':{pid:'QDD-400G-DR4-S',wl:1311,lanes:4,tx:1.5,sens:-5.9,vendor:'CISCO-INNOLIGHT'}};
 export function domOf(b:Board,d:Device,p:string):DomRow|undefined{
  if(portMedium(d,p)!=='fiber')return;
  const op=String(portOptic(d,p));const c=cableAt(b,d.id,p);const present=op!=='empty'&&(Boolean(d.optics?.[p])||Boolean(c)||op!=='SR');

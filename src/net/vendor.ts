@@ -8,5 +8,5 @@ export function vendorOf(d:Device):keyof typeof OUI{const m=String(d.reference??
  if(/^(c9|c8|c1|isr|asr|n9k|nexus|cw9|cp-|catalyst|ie-|fpr|ftd|asa|ncs)/.test(m)||f==='ios'||f==='nxos'||f==='ftd'||f==='asa')return 'cisco';
  if(f==='eos'||/arista|^dcs-|^7\d{3}/.test(m))return 'arista';if(f==='junos'||/^(ex|qfx|mx|srx)/.test(m))return 'juniper';if(f==='aoscx'||f==='aruba'||/^(cx|ap-|aruba)/.test(m))return 'aruba';
  if(/fortigate|^fg|^fs-|^fap/.test(m)||f==='fortios')return 'fortinet';if(/^pa-/.test(m)||f==='panos')return 'paloalto';if(/^ms\d|^mx\d|^mr\d|meraki/.test(m))return 'meraki';
- if(/^(u[67]|usw|udm|ucg|unifi)/.test(m)||f==='unifi')return 'ubiquiti';if(/^sn\d|spectrum|nvue|cumulus/.test(m)||f==='nvue'||f==='cumulus')return 'nvidia';if(/wedge|minipack|backpack/.test(m)||f==='fboss')return 'meta';
+ if(/^(u[67]|usw|udm|ucg|unifi)/.test(m)||f==='unifi')return 'ubiquiti';if(/^sn\d|spectrum|nvue|cumulus/.test(m)||f==='nvue'||f==='cumulus')return 'nvidia';if(/wedge|minipack|backpack/.test(m)||f==='sonic')return 'meta';
  if(/^r\d{3}|optiplex|precision|poweredge|latitude/.test(m))return 'dell';if(d.kind==='server'||d.kind==='workstation')return 'intel';return 'generic';}

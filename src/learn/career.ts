@@ -240,7 +240,7 @@ export const CAREER_LEVELS:CareerLevel[]=[
    {id:'job',label:'AI all-reduce runs without a fabric bottleneck',why:'Job completion time is the metric that matters.',check:({board})=>aiJobOk(board)},
    proc('optic','Procedure: inspect, clean and seat every optic — all optical links up','At 400–800G a single dirty connector drops a link and stalls the whole job.'),
   ],
-  concepts:[{label:'Data center fabric',skill:'datacenter',exercise:'dc-rsw-bringup'},{label:'Traffic & capacity',skill:'traffic',exercise:'traffic-bottleneck'},{label:'Power and cooling',skill:'power',exercise:'dc-orv3-rack'},{label:'FBOSS operations',skill:'datacenter',exercise:'dc-fboss-dark-optic'}],
+  concepts:[{label:'Data center fabric',skill:'datacenter',exercise:'dc-rsw-bringup'},{label:'Traffic & capacity',skill:'traffic',exercise:'traffic-bottleneck'},{label:'Power and cooling',skill:'power',exercise:'dc-orv3-rack'},{label:'SONiC operations',skill:'datacenter',exercise:'dc-fboss-dark-optic'}],
   drill:{title:'A backend link fails mid-job',scenario:'One GPU NIC link to the backend fabric goes dark.',cause:'link-down:gpu-nic',look:'The job slows: the slowest rank sets the pace. The AI job panel names the bottleneck.',fix:'Replace the optic/cable; job completion time returns to normal.',
    breakBoard:b=>unplugWhere(b,c=>{const a=devBy(b,c.a.device),z=devBy(b,c.b.device);return !!a&&!!z&&((isGpuHost(a)&&z.kind==='switch')||(isGpuHost(z)&&a.kind==='switch'));})},
   quiz:['optics','traffic','hardware'].filter(t=>QUIZ[t]).concat(['routing']),badge:{id:'ai-infra',name:'AI infrastructure engineer',icon:P},

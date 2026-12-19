@@ -19,7 +19,9 @@ const RULES:Rule[]=[
  {re:/PAN-OS|mgt-config/,allow:f=>f==='panos',what:'PAN-OS'},
  {re:/root-authentication|Junos/,allow:f=>f==='junos',what:'Junos'},
  {re:/AOS-CX/,allow:f=>f==='aruba',what:'AOS-CX'},
- {re:/fboss2/,allow:f=>f==='fboss',what:'FBOSS CLI'},
+ {re:/SONiC/,allow:f=>f==='sonic',what:'SONiC'},
+ {re:/IOS XR|root-lr/,allow:f=>f==='iosxr',what:'IOS XR'},
+ {re:/Nodegrid/i,allow:f=>f==='nodegrid',what:'Nodegrid'},
  {re:/\bnv (set|show|config)\b/,allow:f=>f==='nvue'||f==='nvos',what:'NVUE/NVOS nv'},
  {re:/role network-admin/,allow:f=>f==='nxos'||f==='eos',what:'NX-OS/EOS username role'}];
 const textOf=(x:{title:string;detail?:string;why?:string;fix?:{label:string;cli?:{lines:string[]}[]};cli?:{lines:string[]}[];verify?:{command:string}})=>
@@ -37,5 +39,5 @@ test('every catalog model: doctor + advisor tips use only that device\'s own man
 test('spot checks: NVLink tray → NVOS/NMX-M, FBOSS → Linux sudo user with SSH keys, NX-OS → username role, Junos → root-authentication, FTD → FDM',()=>{
  const tip=(kind:string,key:string)=>{const d={...make(kind as never,0),id:'dut',modelKey:key} as Device;return diagnose({...blank(),devices:[d]}).findings.find(x=>x.id==='sec:admin-password:dut'||x.id==='sec:enable-secret:dut');};
  const pick=(re:RegExp)=>{for(const [kind,list] of Object.entries(applianceModels))for(const m of list){const d={...make(kind as never,0),modelKey:m.key} as Device;if(re.test(String(flavorOf(d))))return [kind,m.key] as const;}return undefined;};
- const want:[RegExp,RegExp][]=[[/^nvos$/,/NVOS|NMX-M/],[/^fboss$/,/sudo user with SSH keys/],[/^nxos$/,/network-admin/],[/^junos$/,/root authentication/i],[/^ftd$/,/Firepower Device Manager/],[/^ios$/,/enable secret/]];
+ const want:[RegExp,RegExp][]=[[/^nvos$/,/NVOS|NMX-M/],[/^sonic$/,/sudo user with SSH keys/],[/^iosxr$/,/root-lr/],[/^nxos$/,/network-admin/],[/^junos$/,/root authentication/i],[/^ftd$/,/Firepower Device Manager/],[/^ios$/,/enable secret/]];
  for(const [fl,re] of want){const k=pick(fl);if(!k)continue;const t=tip(k[0],k[1]);assert.ok(t&&re.test(t.title+t.detail),`${fl}: ${t?.title}`);}});

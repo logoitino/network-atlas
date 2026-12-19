@@ -258,7 +258,10 @@ const BACKUP:Record<string,{save:string[];rollback:string[];show:string}>={
  junos:{save:['request system configuration rescue save'],rollback:['configure','rollback rescue','commit'],show:'show configuration'},
  aruba:{save:['copy running-config checkpoint pre-change'],rollback:['checkpoint rollback pre-change'],show:'show running-config'},
  fortios:{save:['execute backup config flash pre-change'],rollback:['execute restore config flash pre-change'],show:'show full-configuration'},
- panos:{save:['configure','save config to pre-change.xml','exit'],rollback:['configure','load config from pre-change.xml','commit','exit'],show:'show config running'}};
+ panos:{save:['configure','save config to pre-change.xml','exit'],rollback:['configure','load config from pre-change.xml','commit','exit'],show:'show config running'},
+ sonic:{save:['sudo cp /etc/sonic/config_db.json /etc/sonic/config_db.json.bak'],rollback:['sudo cp /etc/sonic/config_db.json.bak /etc/sonic/config_db.json','sudo config reload -y'],show:'show runningconfiguration all'},
+ iosxr:{save:['show running-config'],rollback:['rollback configuration last 1'],show:'show running-config'},
+ ciena:{save:['configuration save'],rollback:['configuration show'],show:'configuration show'}};
 
 /** One method of procedure per configured device: pre-checks, the change itself (the guide's vendor CLI), verification and rollback. */
 export function mopsFor(plan:Plan):Mop[]{

@@ -62,8 +62,9 @@ test('Junos, AOS-CX, FortiOS, PAN-OS, Cumulus: vendor upgrade workflows end in t
  /* Cumulus: eth0 lives in the mgmt VRF and NVUE actions run there — the TFTP fetch really leaves eth0 toward the server */
  let c=lab('sn5600','switch','eth0');const cimg=imagesFor(c.b.devices[0])[0].file;b=cli(c.b,'x',['nv set interface eth0 ip address 10.0.0.1/24','nv config apply'],c.rt).b;b=offer(b,[cimg]);const crt=c.rt;
  r=run(b,crt,'x',[`nv action fetch system image tftp://10.0.0.10/${cimg}`,`nv action install system image files ${cimg}`,'nv show system image','nv action reboot system'],{mode:'exec',port:''});assert.match(r.out,/Action succeeded/);assert.match(show(r.b,'x','nv show system',crt),/Cumulus Linux 5\.11\.1/);
- // FBOSS
- const fb=board([dev('switch','w','W','wedge400')]);assert.match(run(fb,newRt(),'w',['dnf update fboss'],{mode:'exec',port:''}).out,/managed by fleet tooling/);
+ // SONiC (sonic-installer)
+ let sn=lab('wedge400','switch','eth0');const simg=imagesFor(sn.b.devices[0])[0].file;b=cli(sn.b,'x',['sudo config interface ip add eth0 10.0.0.1/24'],sn.rt).b;b=offer(b,[simg]);
+ r=run(b,sn.rt,'x',[`sudo sonic-installer install -y http://10.0.0.10/${simg}`,'sonic-installer list','sudo reboot'],{mode:'exec',port:''});assert.match(r.out,/Command succeeded/);assert.match(show(r.b,'x','show version',sn.rt),/SONiC\.202311\.12/);
 });
 
 test('server software depot: curl into /srv/tftp needs an internet path; ls /srv/tftp lists what TFTP offers',()=>{

@@ -34,8 +34,8 @@ const isHostish=(d:Device)=>!isRouterDev(d)&&d.kind!=='switch';
 const ipAny=(x:Device)=>{const n=x.net as {host?:{ip?:string};lease?:{ip?:string};svis?:Record<string,{ip?:string}>;ifaces?:Record<string,{ip?:string}>}|undefined;return n?.host?.ip??n?.lease?.ip??Object.values(n?.svis??{}).find(s=>s.ip)?.ip??Object.values(n?.ifaces??{}).find(s=>s.ip)?.ip;};
 /** LLDP capabilities, as `show lldp neighbors` prints them (cli/show showLldp) */
 const lldpCaps=(x:Device)=>x.kind==='router'?'Router':x.kind==='switch'?'Bridge'+(x.net?.ipRouting?', Router':''):x.kind==='phone'?'Bridge, Telephone':x.kind==='ap'?'WLAN Access Point':'Station';
-/** single-instance IEEE RSTP (Junos, Cumulus, FBOSS) vs Cisco-style per-VLAN PVST+ (IOS, NX-OS, EOS, AOS-CX rapid-pvst) */
-const singleRstp=(d:Device)=>['junos','nvue','nvos','fboss'].includes(String(flavorOf(d)));
+/** single-instance IEEE RSTP (Junos, Cumulus, NVOS, SONiC) vs Cisco-style per-VLAN PVST+ (IOS, NX-OS, EOS, AOS-CX rapid-pvst) */
+const singleRstp=(d:Device)=>['junos','nvue','nvos','sonic'].includes(String(flavorOf(d)));
 
 /** Root path cost, message age and root of one bridge for one VLAN: the cost of its root port plus its upstream bridge's,
     hop by hop until a bridge with no root port — the root of this bridge's own piece of the network. */

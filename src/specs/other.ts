@@ -1,10 +1,10 @@
-/* Servers, wireless, endpoints, passive gear and Meta/OCP hardware. OCP entries use only public OCP specs and
-   Meta engineering posts; anything not published is marked approx. */
+/* Servers, wireless, endpoints, passive gear and Open Compute Project (OCP) hardware. OCP entries use public OCP specs;
+   anything not published is marked approx. */
 import type {DeviceSpec,PortGroup} from './types.ts';
-import {FS_FBOSS,FS_EOS,FS_ENDPOINT,FS_PHONE,FS_AP} from './features.ts';
+import {FS_SONIC,FS_EOS,FS_ENDPOINT,FS_PHONE,FS_AP} from './features.ts';
 const g=(count:number,connector:PortGroup['connector'],speedsG:number[],o:Partial<PortGroup>={}):PortGroup=>({count,connector,speedsG,...o});
 const BMC=(n='iDRAC9')=>g(1,'RJ45',[1],{role:`BMC (${n})`});
-const META_LIC=[{name:'Open source (FBOSS)',unlocks:'Meta switch software; no feature licences'}];
+const OCP_LIC=[{name:'Open source (SONiC)',unlocks:'Linux Foundation SONiC + FRRouting; no feature licences'}];
 const FB=(count:number,connector:PortGroup['connector'],speeds:number[])=>[g(count,connector,speeds,{role:'fabric'})];
 
 export const OTHER_SPECS:Record<string,DeviceSpec>={
@@ -46,33 +46,33 @@ export const OTHER_SPECS:Record<string,DeviceSpec>={
   endpoint:{nicG:1,wifi:'Optional Wi-Fi 6E card',cpu:'13th Gen Intel Core',memory:'Up to 64 GB DDR4'},features:FS_ENDPOINT,source:{title:'Dell OptiPlex 7010 Tower specifications',url:'https://www.dell.com/support/manuals/en-us/optiplex-7010'},confidence:'approx'},
  'cch-01u':{vendor:'Corning',model:'Closet Connector Housing CCH-01U',family:'LANscape CCH',rackUnits:1,ports:[g(24,'LC',[],{role:'2 × CCH panels, 12 LC duplex adapters each (example load)'})],
   notes:['Passive fiber housing: no power, no switching.'],source:{title:'Corning CCH Closet Connector Housing',url:'https://www.corning.com/'},confidence:'approx'},
- // ── Meta / OCP ──
- 'wedge100s-32x':{vendor:'Meta (OCP)',model:'Wedge 100S-32X',family:'Wedge',osFamily:'FBOSS',licenceTiers:META_LIC,rackUnits:1,psu:{slots:2,options:[{watts:650,type:'AC'}],redundancy:'1+1'},fans:{trays:5,hotSwap:true},
-  ports:FB(32,'QSFP28',[40,100]),switchingCapacityGbps:6400,features:FS_FBOSS,notes:['Broadcom Tomahawk; 32 × 100G (3.2 Tb/s full duplex).'],source:{title:'Wedge 100: More open and versatile than ever (Meta Engineering)',url:'https://engineering.fb.com/2016/10/18/data-center-engineering/wedge-100-more-open-and-versatile-than-ever/'},confidence:'approx'},
- 'wedge400':{vendor:'Meta (OCP)',model:'Wedge 400',family:'Wedge',osFamily:'FBOSS',licenceTiers:META_LIC,rackUnits:2,psu:{slots:2,options:[{watts:1500,type:'AC'}],redundancy:'1+1'},fans:{trays:4,hotSwap:true},
-  ports:[g(32,'QSFP56',[50,100,200],{role:'downlink'}),g(16,'QSFP-DD',[100,200,400],{role:'uplink'})],switchingCapacityGbps:25600,features:FS_FBOSS,notes:['Tomahawk 3 (Wedge 400) / Jericho2-class (400C) — 12.8 Tb/s.'],
+ // ── Open Compute Project (OCP) ──
+ 'wedge100s-32x':{vendor:'Edgecore (OCP)',model:'Wedge 100BF-32X (AS7712-32X)',family:'Wedge',osFamily:'SONiC',licenceTiers:OCP_LIC,rackUnits:1,psu:{slots:2,options:[{watts:650,type:'AC'}],redundancy:'1+1'},fans:{trays:5,hotSwap:true},
+  ports:FB(32,'QSFP28',[40,100]),switchingCapacityGbps:6400,features:FS_SONIC,notes:['Broadcom Tomahawk; 32 × 100G QSFP28 (3.2 Tb/s full duplex) running SONiC.'],source:{title:'Edgecore Wedge 100BF-32X OCP Specification',url:'https://www.opencompute.org/products/75/edgecore-networks-wedge100bf-32x-100gbe-data-center-switch'},confidence:'approx'},
+ 'wedge400':{vendor:'Edgecore (OCP)',model:'Wedge 400',family:'Wedge',osFamily:'SONiC',licenceTiers:OCP_LIC,rackUnits:2,psu:{slots:2,options:[{watts:1500,type:'AC'}],redundancy:'1+1'},fans:{trays:4,hotSwap:true},
+  ports:[g(32,'QSFP56',[50,100,200],{role:'downlink'}),g(16,'QSFP-DD',[100,200,400],{role:'uplink'})],switchingCapacityGbps:25600,features:FS_SONIC,notes:['Tomahawk 3 — 12.8 Tb/s full duplex running SONiC.'],
   source:{title:'Wedge 400/400C OCP Specification',url:'https://www.opencompute.org/documents/wedge400c-ocp-specification-2-pdf'},confidence:'approx'},
- 'minipack':{vendor:'Meta (OCP)',model:'Minipack',family:'Minipack',osFamily:'FBOSS',licenceTiers:META_LIC,rackUnits:4,psu:{slots:4,options:[{watts:1500,type:'AC'}],redundancy:'N+N'},fans:{trays:4,hotSwap:true},
-  ports:FB(128,'QSFP28',[40,100]),uplinkModules:[{pid:'PIM-16Q',ports:FB(16,'QSFP28',[100])},{pid:'PIM-4DD',ports:FB(4,'QSFP-DD',[400])}],modelledModule:'PIM-16Q',modulesCounted:true,switchingCapacityGbps:25600,features:FS_FBOSS,
-  notes:['Tomahawk 3, 12.8 Tb/s; 8 hot-swap PIMs.'],source:{title:'Minipack Generic OCP Specification rev 2.0',url:'https://www.opencompute.org/documents/minipack-generic-ocp-specification-rev2-0-pdf/'},confidence:'approx'},
- 'minipack2':{vendor:'Meta (OCP)',model:'Minipack2',family:'Minipack',osFamily:'FBOSS',licenceTiers:META_LIC,rackUnits:4,psu:{slots:4,options:[{watts:2000,type:'AC'}],redundancy:'N+N'},fans:{trays:4,hotSwap:true},
-  ports:FB(128,'QSFP56',[100,200]),uplinkModules:[{pid:'PIM-16Q2',ports:FB(16,'QSFP56',[200])},{pid:'PIM-8DDM',ports:FB(8,'QSFP-DD',[400])}],modelledModule:'PIM-16Q2',modulesCounted:true,switchingCapacityGbps:51200,features:FS_FBOSS,
-  notes:['Tomahawk 4, 25.6 Tb/s.'],source:{title:'Minipack2 Generic OCP Specification rev 1.0',url:'https://www.opencompute.org/documents/minipack2-generic-ocp-specification-rev1-0-pdf/'},confidence:'approx'},
- 'backpack':{vendor:'Meta (OCP)',model:'Backpack',family:'Backpack',osFamily:'FBOSS',licenceTiers:META_LIC,rackUnits:8,psu:{slots:4,options:[{watts:2000,type:'AC'}],redundancy:'N+N'},fans:{trays:4,hotSwap:true},
-  ports:FB(128,'QSFP28',[40,100]),uplinkModules:[{pid:'Backpack line card',ports:FB(16,'QSFP28',[100])}],modelledModule:'Backpack line card',modulesCounted:true,switchingCapacityGbps:25600,features:FS_FBOSS,
-  notes:['8 line cards + 4 fabric cards, Tomahawk-based, 128 × 100G (12.8 Tb/s full duplex).'],source:{title:'Introducing Backpack (Meta Engineering)',url:'https://engineering.fb.com/2016/11/08/data-center-engineering/introducing-backpack-our-second-generation-modular-open-switch/'},confidence:'approx'},
+ 'minipack':{vendor:'Edgecore (OCP)',model:'Minipack (AS8000)',family:'Minipack',osFamily:'SONiC',licenceTiers:OCP_LIC,rackUnits:4,psu:{slots:4,options:[{watts:1500,type:'AC'}],redundancy:'N+N'},fans:{trays:4,hotSwap:true},
+  ports:FB(128,'QSFP28',[40,100]),uplinkModules:[{pid:'PIM-16Q',ports:FB(16,'QSFP28',[100])},{pid:'PIM-4DD',ports:FB(4,'QSFP-DD',[400])}],modelledModule:'PIM-16Q',modulesCounted:true,switchingCapacityGbps:25600,features:FS_SONIC,
+  notes:['Tomahawk 3, 12.8 Tb/s; 8 hot-swap PIMs running SONiC.'],source:{title:'Minipack Generic OCP Specification rev 2.0',url:'https://www.opencompute.org/documents/minipack-generic-ocp-specification-rev2-0-pdf/'},confidence:'approx'},
+ 'minipack2':{vendor:'Celestica (OCP)',model:'Minipack2',family:'Minipack',osFamily:'SONiC',licenceTiers:OCP_LIC,rackUnits:4,psu:{slots:4,options:[{watts:2000,type:'AC'}],redundancy:'N+N'},fans:{trays:4,hotSwap:true},
+  ports:FB(128,'QSFP56',[100,200]),uplinkModules:[{pid:'PIM-16Q2',ports:FB(16,'QSFP56',[200])},{pid:'PIM-8DDM',ports:FB(8,'QSFP-DD',[400])}],modelledModule:'PIM-16Q2',modulesCounted:true,switchingCapacityGbps:51200,features:FS_SONIC,
+  notes:['Tomahawk 4, 25.6 Tb/s running SONiC.'],source:{title:'Minipack2 Generic OCP Specification rev 1.0',url:'https://www.opencompute.org/documents/minipack2-generic-ocp-specification-rev1-0-pdf/'},confidence:'approx'},
+ 'backpack':{vendor:'Edgecore (OCP)',model:'Backpack (OMP800)',family:'Backpack',osFamily:'SONiC',licenceTiers:OCP_LIC,rackUnits:8,psu:{slots:4,options:[{watts:2000,type:'AC'}],redundancy:'N+N'},fans:{trays:4,hotSwap:true},
+  ports:FB(128,'QSFP28',[40,100]),uplinkModules:[{pid:'Backpack line card',ports:FB(16,'QSFP28',[100])}],modelledModule:'Backpack line card',modulesCounted:true,switchingCapacityGbps:25600,features:FS_SONIC,
+  notes:['8 line cards + 4 fabric cards, Tomahawk-based, 128 × 100G (12.8 Tb/s full duplex) running SONiC.'],source:{title:'Open Compute Project Networking Specifications',url:'https://www.opencompute.org/wiki/Networking'},confidence:'approx'},
  'arista-7368x4':{vendor:'Arista',model:'7368X4',family:'7368X4',osFamily:'EOS',rackUnits:4,psu:{slots:4,options:[{watts:1900,type:'AC'}],redundancy:'2+2'},fans:{trays:4,hotSwap:true},
   ports:FB(128,'QSFP28',[25,40,100]),uplinkModules:[{pid:'7368X4-16C',ports:FB(16,'QSFP28',[100])},{pid:'7368X4-4P (400G OSFP)',ports:FB(4,'OSFP',[400])},{pid:'7368X4-4D (400G QSFP-DD)',ports:FB(4,'QSFP-DD',[400])}],modelledModule:'7368X4-16C',modulesCounted:true,
   switchingCapacityGbps:12800,forwardingMpps:8000,latencyUs:0.7,bufferMB:64,macEntries:72000,ipv4Routes:480000,ipv6Routes:300000,vlansMax:4094,vlanIdRange:[1,4094],lagGroups:144,lagMembersMax:64,ecmpPaths:128,jumboMtu:9214,
   features:FS_EOS,source:{title:'Arista 7368X4 Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/7368X4-Datasheet.pdf'},confidence:'datasheet',approx:['psu','jumboMtu'],notes:['12.8 Tb/s system capacity (up to 32 × 400G or 128 × 100G).']},
- 'yosemite-v3':{vendor:'Meta (OCP)',model:'Yosemite V3',family:'Yosemite',osFamily:'Linux',rackUnits:4,ports:[g(1,'QSFP28',[25,50,100],{role:'OCP NIC 3.0 multi-host (shared by 4 hosts)'})],
+ 'yosemite-v3':{vendor:'OCP',model:'Yosemite V3',family:'Yosemite',osFamily:'Linux',rackUnits:4,ports:[g(1,'QSFP28',[25,50,100],{role:'OCP NIC 3.0 multi-host (shared by 4 hosts)'})],
   server:{cpuSockets:4,cpuFamily:'4 × Delta Lake 1S (Intel Xeon D/Scalable 1S)',nicOptions:['OCP NIC 3.0 multi-host'],bmc:'OpenBMC (baseboard)'},source:{title:'OCP Yosemite V3 Platform Design Specification 1.16',url:'https://www.opencompute.org/documents/ocp-yosemite-v3-platform-design-specification-1v16-pdf/'},confidence:'approx'},
- 'tioga-pass':{vendor:'Meta (OCP)',model:'Tioga Pass',family:'OCP compute',osFamily:'Linux',rackUnits:2,ports:[g(1,'QSFP28',[25,50,100],{role:'OCP mezzanine NIC'})],
-  server:{cpuSockets:2,cpuFamily:'Intel Xeon Scalable (Skylake/Cascade Lake)',dimmSlots:24,nicOptions:['OCP mezzanine 2.0'],bmc:'OpenBMC'},source:{title:'Facebook 2S Server Tioga Pass Specification',url:'https://www.opencompute.org/documents/facebook-2s-server-tioga-pass-specification/'},confidence:'approx'},
- 'grand-teton':{vendor:'Meta (OCP)',model:'Grand Teton',family:'AI training',osFamily:'Linux',rackUnits:8,ports:[g(1,'QSFP56',[200],{role:'frontend NIC'}),g(8,'QSFP-DD',[400],{role:'backend RDMA NIC (1 per GPU)'})],
-  server:{cpuSockets:2,gpus:'8 accelerators on a GPU baseboard',nicOptions:['1 frontend + 8 backend RDMA NICs'],bmc:'OpenBMC'},source:{title:'OCP Summit 2022: Grand Teton (Meta Engineering)',url:'https://engineering.fb.com/2022/10/18/open-source/ocp-summit-2022-grand-teton/'},confidence:'approx'},
- 'bryce-canyon':{vendor:'Meta (OCP)',model:'Bryce Canyon',family:'OCP storage',osFamily:'Linux',rackUnits:4,ports:[g(2,'QSFP28',[25,50],{role:'OCP mezzanine NIC (one per compute slot)'})],
-  server:{cpuSockets:2,driveBays:'72 × 3.5″ HDD (top-loaded drawer)',nicOptions:['OCP mezzanine per compute slot'],bmc:'OpenBMC'},source:{title:'Introducing Bryce Canyon (Meta Engineering)',url:'https://engineering.fb.com/2017/03/08/data-center-engineering/introducing-bryce-canyon-our-next-generation-storage-platform/'},confidence:'approx'},
+ 'tioga-pass':{vendor:'OCP',model:'Tioga Pass',family:'OCP compute',osFamily:'Linux',rackUnits:2,ports:[g(1,'QSFP28',[25,50,100],{role:'OCP mezzanine NIC'})],
+  server:{cpuSockets:2,cpuFamily:'Intel Xeon Scalable (Skylake/Cascade Lake)',dimmSlots:24,nicOptions:['OCP mezzanine 2.0'],bmc:'OpenBMC'},source:{title:'OCP Tioga Pass 2S Server Specification',url:'https://www.opencompute.org/documents/facebook-2s-server-tioga-pass-specification/'},confidence:'approx'},
+ 'grand-teton':{vendor:'OCP',model:'Grand Teton',family:'AI training',osFamily:'Linux',rackUnits:8,ports:[g(1,'QSFP56',[200],{role:'frontend NIC'}),g(8,'QSFP-DD',[400],{role:'backend RDMA NIC (1 per GPU)'})],
+  server:{cpuSockets:2,gpus:'8 accelerators on a GPU baseboard',nicOptions:['1 frontend + 8 backend RDMA NICs'],bmc:'OpenBMC'},source:{title:'OCP Grand Teton AI Platform Overview',url:'https://www.opencompute.org/wiki/Server'},confidence:'approx'},
+ 'bryce-canyon':{vendor:'OCP',model:'Bryce Canyon',family:'OCP storage',osFamily:'Linux',rackUnits:4,ports:[g(2,'QSFP28',[25,50],{role:'OCP mezzanine NIC (one per compute slot)'})],
+  server:{cpuSockets:2,driveBays:'72 × 3.5″ HDD (top-loaded drawer)',nicOptions:['OCP mezzanine per compute slot'],bmc:'OpenBMC'},source:{title:'OCP Bryce Canyon High-Density Storage Specification',url:'https://www.opencompute.org/wiki/Storage'},confidence:'approx'},
  'orv3-power-shelf':{vendor:'OCP',model:'Open Rack V3 power shelf',family:'ORv3',rackUnits:1,psu:{slots:6,options:[{watts:3000,type:'AC'}],redundancy:'N+1 (15 kW usable of 18 kW)'},ports:[],
   notes:['AC → 48 V DC rectifier shelf feeding the rear busbar; RS-485/Modbus telemetry.'],source:{title:'OCP Open Rack — Specs and Designs',url:'https://www.opencompute.org/wiki/Open_Rack/SpecsAndDesigns'},confidence:'approx'},
  'orv3-bbu-shelf':{vendor:'OCP',model:'Open Rack V3 BBU shelf',family:'ORv3',rackUnits:1,ports:[],notes:['6 Li-ion BBU modules on the 48 V busbar for AC ride-through.'],source:{title:'OCP Open Rack V3 BBU Module Specification 1.4',url:'https://www.opencompute.org/documents/open-rack-v3-bbu-module-spec-1-4-pdf'},confidence:'approx'},

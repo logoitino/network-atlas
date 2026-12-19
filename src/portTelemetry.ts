@@ -5,7 +5,7 @@ import {physicalPortForSlot} from './physicalPorts.ts';
 import {realPortName,deviceModelLabel} from './references.ts';
 import {portProfile} from './switching.ts';
 import {cableAt,opposite} from './builderGuide.ts';
-import {patchPartner,frontPortNumber,panelSpec} from './panels.ts';
+import {patchPartner,ocsPartner,frontPortNumber,panelSpec} from './panels.ts';
 import {cableLength as sharedCableLength} from './path/lengths.ts';
 import {traceRun} from './tools/instruments/common.ts';
 import {copperCategory,negotiateCopper,type CopperRate} from './linkRate.ts';
@@ -47,14 +47,14 @@ export function macFor(id:string,port=''){const h=hash(id+'|'+port),g=hash(port+
  const b=[0x02,(h>>>24)&255,(h>>>16)&255,(h>>>8)&255,h&255,g&255];return b.map(x=>x.toString(16).padStart(2,'0')).join(':');}
 export const fmtMac=(m:string,style:'cisco'|'colon'='colon')=>style==='colon'?m:m.replace(/:/g,'').replace(/(.{4})(?=.)/g,'$1.');
 
-const POE_SWITCHES:Record<string,number>={'arista-720xp-48zc2':909,'arista-720xp-48txh':909,'arista-722xpm-48zy8':916,'arista-710p-16p':240,'usw-pro-max-24-poe':400,'usw-pro-max-48-poe':720,'usw-enterprise-24-poe':400,'usw-flex-25g-8-poe':76,'usw-lite-8-poe':52,'usw-lite-16-poe':45,'c9200-48p':740,'ex4400-48p':740,'ms120-48lp':370,'c9407r':4800,'usw-pro-24-poe':400,'c9300x-48hx':1440,'cx6100-48g':370,'ex2300-48p':740,'fs-148f-poe':370,'c9300-48p':437,'c9200l-24p-4x':370,'ex4300-48p':900,'cx6300m-48p':740};
+const POE_SWITCHES:Record<string,number>={'arista-720xp-48zc2':909,'arista-720xp-48txh':909,'arista-722xpm-48zy8':916,'arista-710p-16p':240,'usw-pro-max-24-poe':400,'usw-pro-max-48-poe':720,'usw-enterprise-24-poe':400,'usw-flex-25g-8-poe':76,'usw-flex-2.5g-8-poe':76,'usw-lite-8-poe':52,'usw-lite-16-poe':45,'c9200-48p':740,'ex4400-48p':740,'ms120-48lp':370,'c9407r':4800,'usw-pro-24-poe':400,'c9300x-48hx':1440,'cx6100-48g':370,'ex2300-48p':740,'fs-148f-poe':370,'c9300-48p':437,'c9200l-24p-4x':370,'ex4300-48p':900,'cx6300m-48p':740};
 const POE_DEMAND:Record<string,{cls:number;watts:number}>={'u7-pro':{cls:4,watts:21},'u7-pro-max':{cls:4,watts:25},'u7-pro-wall':{cls:4,watts:22},'u7-outdoor':{cls:4,watts:19},'g5-bullet':{cls:2,watts:4.5},'g5-dome':{cls:2,watts:4.5},'u6-pro':{cls:4,watts:13},'fap-231f':{cls:4,watts:18.5},'cw9166i':{cls:4,watts:25.5},'ap-635':{cls:5,watts:21.6},'cp-8841':{cls:2,watts:6.5}};
 /** PoE budget by number of working PSUs, where it depends on PSUs (datasheet). */
 const POE_BY_PSUS:Record<string,Record<number,number>>={'c9200l-24p-4x':{1:370,2:740},
  /* Arista CCS-720XP / 722XPM datasheets: default 1 × 1050 W PSU; load-sharing second PSU adds a common PoE bank. */
  'arista-720xp-48zc2':{1:909,2:1850},'arista-720xp-48txh':{1:909,2:1850},'arista-722xpm-48zy8':{1:916,2:1866}};
 /** Ports that can source PoE, where only some do (FortiSwitch 148F-POE: ports 1–24; Meraki MX68: ports 11–12). */
-const POE_PORTS:Record<string,(n:number)=>boolean>={'usw-lite-8-poe':n=>n<=4,'usw-lite-16-poe':n=>n<=8,'usw-flex-25g-8-poe':n=>n<=8,'arista-710p-16p':n=>n<=14,'arista-720xp-48zc2':n=>n<=48,'arista-720xp-48txh':n=>n<=48,'arista-722xpm-48zy8':n=>n<=48,'usw-pro-max-24-poe':n=>n<=24,'usw-pro-max-48-poe':n=>n<=48,'usw-enterprise-24-poe':n=>n<=24,'fs-148f-poe':n=>n<=24,'mx68':n=>n===11||n===12};
+const POE_PORTS:Record<string,(n:number)=>boolean>={'usw-lite-8-poe':n=>n<=4,'usw-lite-16-poe':n=>n<=8,'usw-flex-25g-8-poe':n=>n<=8,'usw-flex-2.5g-8-poe':n=>n<=8,'arista-710p-16p':n=>n<=14,'arista-720xp-48zc2':n=>n<=48,'arista-720xp-48txh':n=>n<=48,'arista-722xpm-48zy8':n=>n<=48,'usw-pro-max-24-poe':n=>n<=24,'usw-pro-max-48-poe':n=>n<=48,'usw-enterprise-24-poe':n=>n<=24,'fs-148f-poe':n=>n<=24,'mx68':n=>n===11||n===12};
 export const poeBudget=(d:Device)=>{
  if(d.kind!=='switch'||!d.modelKey)return undefined;
  const t=POE_BY_PSUS[d.modelKey];if(t){const ok=psuBays(d).filter(b=>b.ok).length;return ok?t[Math.min(ok,Math.max(...Object.keys(t).map(Number)))]:0;}
@@ -98,8 +98,8 @@ function farActive(b:Board,e:Endpoint):{end:Endpoint;via?:string;hops:number}|un
  for(let i=0;i<6;i++){
   const c=cableAt(b,cur);if(!c)return;
   const far=opposite(c,cur),fd=at(b,far.device);if(!fd)return;hops++;
-  if(fd.kind!=='patch')return {end:far,via,hops};
-  via=fd.name;const other=patchPartner(far.port);if(!other||!ports(fd).includes(other))return;
+  if(fd.kind!=='patch'&&fd.modelKey!=='polatis-7000n')return {end:far,via,hops};
+  via=fd.name;const other=fd.modelKey==='polatis-7000n'?(fd.power!==false?ocsPartner(fd as never,far.port):undefined):patchPartner(far.port);if(!other||!ports(fd).includes(other))return;
   cur={device:fd.id,port:other};
  }
 }
@@ -238,7 +238,7 @@ export const fmtRate=(bps:number)=>bps>=1e9?`${(bps/1e9).toFixed(2)} Gb/s`:bps>=
 
 const ago=(ms:number)=>{const s=Math.max(0,Math.round(ms/1000));return s<60?`${s}s ago`:s<3600?`${Math.floor(s/60)}m${String(s%60).padStart(2,'0')}s ago`:s<86400?`${Math.floor(s/3600)}h${String(Math.floor(s/60)%60).padStart(2,'0')}m ago`:`${Math.floor(s/86400)}d${Math.floor(s/3600)%24}h ago`;};
 
-/** FBOSS-style port speed profile for the port as cabled/optic-seated (for `fboss2 show port` style output). */
+/** Port speed/media profile token for the port as cabled/optic-seated. */
 export function portProfileName(d:Device,p:string):string{
  const c=physicalPortForSlot(d,p)?.connector,o=portOptic(d,p),q=isQsfpOptic(o)?QSFP_OPTICS[o]:undefined,copper=Boolean(q&&!q.dom&&q.cable.endsWith('-dac'))||o==='DAC';
  const media=copper?'COPPER':'OPTICAL';

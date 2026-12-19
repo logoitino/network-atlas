@@ -24,7 +24,7 @@ test('vendor flavors: FBOSS/Junos route without ip routing; Junos routed port le
  const rt=createNetRuntime();rt.ping(b,a.id,'10.0.20.11');const p=rt.ping(b,a.id,'10.0.20.11');assert.equal(p.ok,true,p.output.join('\n'));
  assert.ok(rt.macTable(b,jx.id).every(m=>m.port!=='Gi1/0/2'&&!/1\/0\/2$/.test(m.port)));
  assert.equal(rt.ping(b,a.id,'10.0.10.1').replies![0].ttl,64);
- const pod=metaPodPreset(),rsw=pod.devices.find(d=>d.name.startsWith('rsw001'))!,srv=pod.devices.find(d=>d.name.startsWith('twshared101'))!;
+ const pod=metaPodPreset(),rsw=pod.devices.find(d=>d.name.startsWith('rsw001'))!,srv=pod.devices.find(d=>d.name.startsWith('node101'))!;
  delete rsw.net!.ipRouting;const r2=createNetRuntime();assert.ok(r2.ping(pod,srv.id,'10.2.1.13',{count:3}).replies!.some(x=>x.type==='echo-reply'));
  assert.ok(r2.arp(pod,rsw.id).every(e=>e.type!=='self'));
 });
@@ -71,7 +71,7 @@ test('BGP neighbors on the pod expose peer router-id and consistent prefix count
  const nb=bgpNeighbors(b,rsw.id);assert.equal(nb.length,4);assert.ok(nb.every(x=>x.state==='Established'));assert.deepEqual(nb.map(x=>x.peerRouterId).sort(),['10.255.0.1','10.255.0.2','10.255.0.3','10.255.0.4']);
  const mine=nb.find(x=>x.peerRouterId==='10.255.0.1')!,theirs=bgpNeighbors(b,fsw.id).find(x=>x.peerRouterId==='10.255.1.1')!;
  assert.equal(mine.pfxRcd,theirs.pfxSent);assert.equal(mine.pfxSent,theirs.pfxRcd);assert.ok(mine.pfxRcd>=1);
- const rt=createNetRuntime();const a0=rt.routes(b,rsw.id)[0].age!;rt.ping(b,f('twshared101').id,'10.2.1.13',{count:3});assert.ok(rt.routes(b,rsw.id)[0].age!>a0);
+ const rt=createNetRuntime();const a0=rt.routes(b,rsw.id)[0].age!;rt.ping(b,f('node101').id,'10.2.1.13',{count:3});assert.ok(rt.routes(b,rsw.id)[0].age!>a0);
  const lan=blank(),s=dev(lan,'switch','S'),h=pc(lan,'H','10.0.0.1');wire(lan,h,'Cu1',s,'Cu3');assert.equal(rt.stp(lan).ports.find(p=>p.device===s.id)!.portId,'128.3');
 });
 

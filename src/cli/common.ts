@@ -9,7 +9,7 @@ import type {NetConfig,SimEvent} from '../net/types.ts';
 import {hash} from '../portTelemetry.ts';
 import {portsWithLanes,stackMemberNumber} from '../net/topology.ts';
 
-export type Flavor='opengear'|'ios'|'nxos'|'eos'|'junos'|'fboss'|'aruba'|'nvue'|'nvos'|'ftd'|'fortios'|'panos'|'ap'|'unifi'|'meraki'|'webui'|'none'|'host';
+export type Flavor='opengear'|'nodegrid'|'ios'|'iosxr'|'nxos'|'eos'|'junos'|'sonic'|'fboss'|'ciena'|'aruba'|'nvue'|'nvos'|'ftd'|'fortios'|'panos'|'ap'|'unifi'|'meraki'|'webui'|'none'|'host';
 
 /** Extra persisted fields the CLI keeps on Device.net beyond the shared contract (sanitizeNet keeps unknown keys). */
 export type NetExt=NetConfig&{
@@ -36,8 +36,13 @@ const FLAVOR_MEMO=new Map<string,Flavor>();
 export function flavorOf(d:Device):Flavor{const k=`${d.modelKey??''}|${d.reference??''}|${d.kind}`;let f=FLAVOR_MEMO.get(k);if(f===undefined){f=flavorOfRaw(d);FLAVOR_MEMO.set(k,f);}return f;}
 function flavorOfRaw(d:Device):Flavor{
  const m=modelKey(d),r=String(d.reference??'');
- if(/^opengear|^zpe-nodegrid/.test(m))return 'opengear';
- if(/^(wedge|minipack|backpack)/.test(m))return 'fboss';
+ if(d.kind==='patch'||d.kind==='power')return 'none';
+ if(/^(cch-\d|cat6[a-]?-\d|fhd-\d|mpo-\d|hcm-\d|vcm-\d|blank-\d|shelf-\d|fap-ose-|pon-splitter|.*-blank$)/.test(m))return 'none';
+ if(/^zpe-nodegrid/.test(m))return 'nodegrid';
+ if(/^opengear/.test(m))return 'opengear';
+ if(/^(wedge|minipack|backpack)/.test(m))return 'sonic';
+ if(/^(asr-?9\d+|cisco-88\d+)/i.test(m))return 'iosxr';
+ if(/^(ciena-(8112|waveserver|rls)|polatis-7000)/i.test(m))return 'ciena';
  if(/^(sn\d|nvidia-sn|spectrum)/i.test(m))return 'nvue';
  if(/^(q\d{4}|qm\d|quantum|gb\d+-nvswitch)/i.test(m))return 'nvos';
  if(/^(ms\d|mr\d|mg\d|mv\d|mx(6[4-8]|75|8[45]|95|105|250|450)\b)/.test(m))return 'meraki';
@@ -51,7 +56,7 @@ function flavorOfRaw(d:Device):Flavor{
  if(/^(udm|ucg|udr|uxg|usg|usw|ux\d|ux7|unvr|uck|express)/i.test(m))return 'unifi';
  if(d.kind==='ap')return 'ap';
  if(/^(archer|deco)/.test(m))return 'webui';
- if(/^nokia-g|ont|ciena-3803|ciena-rls|ciena-waveserver|polatis-/.test(m))return 'none';
+ if(/^nokia-g|ont|ciena-3803/.test(m))return 'none';
  if(d.kind==='switch'||d.kind==='router'||d.kind==='firewall')return 'ios';
  return 'host';
 }
@@ -65,7 +70,14 @@ export const setCliBoard=(b?:Board)=>{CUR_B=b;};
 /** Ports with breakout heads expanded into their lane interfaces (Fo45/1…/4) when a breakout cable is fitted. */
 export const lanePorts=(d:Device):readonly string[]=>{const base=CUR_B&&CUR_B.devices.some(x=>x.id===d.id)?portsWithLanes(CUR_B,d):ports(d);const bo=(d.net as {breakout?:Record<string,{legs:number}>}|undefined)?.breakout;
  if(!bo)return base;return base.flatMap(p=>bo[p]&&!p.includes('/')?Array.from({length:bo[p].legs},(_,i)=>`${p}/${i+1}`):[p]);};
-const laneName=(d:Device,base:string,lane:number)=>{if(/^swp\d+$/.test(base))return `${base}s${lane-1}`;if(flavorOf(d)==='eos'&&/^Ethernet\d+\/1$/.test(base))return base.replace(/\/1$/,`/${lane}`); /* EOS: QSFP port n is Ethernet<n>/1 (its first lane); a breakout adds Ethernet<n>/2-4 (Meta fleet: Et16/1-Et16/4), not Ethernet<n>/1/2 */if(/^(eth|Ethernet)\d+\/\d+\/1$/.test(base))return base.replace(/\/1$/,`/${lane}`);if(/^(et|xe)-\d+\/\d+\/\d+$/.test(base))return `${base.replace(/^et-/,'xe-')}:${lane-1}`;return `${base}/${lane}`;};
+const laneName=(d:Device,base:string,lane:number)=>{
+ if(/^swp\d+$/.test(base))return `${base}s${lane-1}`;
+ if(flavorOf(d)==='sonic'&&/^Ethernet(\d+)$/.test(base)){const n0=Number(base.slice(8));return `Ethernet${n0+(lane-1)}`;}
+ if(flavorOf(d)==='eos'&&/^Ethernet\d+\/1$/.test(base))return base.replace(/\/1$/,`/${lane}`); /* EOS: QSFP port n is Ethernet<n>/1 (its first lane); a breakout adds Ethernet<n>/2-4, not Ethernet<n>/1/2 */
+ if(/^(eth|Ethernet)\d+\/\d+\/1$/.test(base))return base.replace(/\/1$/,`/${lane}`);
+ if(/^(et|xe)-\d+\/\d+\/\d+$/.test(base))return `${base.replace(/^et-/,'xe-')}:${lane-1}`;
+ return `${base}/${lane}`;
+};
 const stackNo=(d:Device)=>{if(!CUR_B||d.kind!=='switch')return 1;try{return stackMemberNumber(CUR_B,d.id);}catch{return 1;}};
 /** Switch number applied at the last reload (StackWise Virtual / `switch N renumber M`); a pending renumber does not rename ports. */
 export const chassisNo=(d:Device):number=>{const n=d.net as {svl?:{switchNumber?:number};switchNumber?:number}|undefined;return flavorOf(d)==='ios'&&d.kind==='switch'?(n?.svl?.switchNumber??n?.switchNumber??1):1;};
@@ -79,10 +91,12 @@ const cliNameRaw=(d:Device,p:string):string=>{
   /* Catalyst StackWise: IOS-XE names the stack ports StackPort<member>/<n> (show switch stack-ports); Junos VC ports keep their printed et-0/1/x */
   const sk=/^Sk(\d+)$/.exec(p);if(sk&&flavorOf(d)==='ios'&&(!h||/^Stack/i.test(h)))return `StackPort1/${sk[1]}`; /* member number applied by cliName */
   return h&&!/^(Sk|Pwr|Out|Con|Usb|Ser)\d+$/.test(h)?h:genericPortName(p);}
- if(p==='Mgmt0'){const f0=flavorOf(d);return f0==='nxos'?'mgmt0':f0==='eos'&&!/7804/.test(String(d.modelKey))?'Management1':f0==='junos'?(/^mx/.test(String(d.reference??d.modelKey))?'fxp0':'em0'):f0==='aruba'?'mgmt':mgmtCliName(d);}
+ if(p==='Mgmt0'){const f0=flavorOf(d);return f0==='nxos'?'mgmt0':f0==='eos'&&!/7804/.test(String(d.modelKey))?'Management1':f0==='junos'?(/^(mx|srx)/.test(String(d.reference??d.modelKey))?'fxp0':'em0'):f0==='aruba'?'mgmt':f0==='iosxr'?`MgmtEth0/${/^asr-?9001/i.test(String(d.modelKey??''))?'RSP0':'RP0'}/CPU0/0`:f0==='sonic'?'eth0':f0==='ios'&&d.modelKey==='c9800-40'?'GigabitEthernet0':mgmtCliName(d);}
  const f=flavorOf(d);
- if(f==='fboss'){const j=jackFor(d,p)?.label;if(j&&/^eth\d/.test(j))return j;const i=ports(d).indexOf(p);return p.startsWith('Fo')?`eth1/${31+Math.max(0,ports(d).filter(x=>x.startsWith('Fo')).indexOf(p))}/1`:`eth1/${i+1}/1`;}
- if(f==='unifi'&&(d.kind==='switch'||d.kind==='router')){const j=jackFor(d,p)?.label?.match(/^Port \d+/)?.[0];if(j)return j.replace(' ','');}
+ if(f==='sonic'){const j=jackFor(d,p)?.label?.split(' · ')[0];if(j&&/^Ethernet\d+$/.test(j))return j;const i=Math.max(0,ports(d).indexOf(p));return `Ethernet${i*4}`;}
+ if(f==='iosxr'){const j=jackFor(d,p)?.label?.split(' · ')[0];if(j&&!/\s/.test(j))return j;const i=Math.max(0,ports(d).indexOf(p));return `TenGigE0/0/0/${i}`;}
+ if(f==='ciena'){const j=jackFor(d,p)?.label?.split(' · ')[0];if(j&&!/\s/.test(j))return j;}
+ if(f==='unifi'&&(d.kind==='switch'||d.kind==='router')){const j=jackFor(d,p)?.label?.match(/^Port \d+/)?.[0];if(j)return j.replace(' ','');if(d.kind==='router'){const idx=Math.max(0,ports(d).indexOf(p));return `eth${idx}`;}}
  if(f==='nvue'){const j=jackFor(d,p)?.label;if(j&&/^swp\d/.test(j))return j.split(/\s/)[0];const ps=ports(d).filter(x=>!/^(Sk|Mg|Con)/.test(x));const i=ps.indexOf(p);return i>=0?`swp${i+1}`:p.toLowerCase();}
  if(f==='eos'){const j=jackFor(d,p)?.label?.split(' · ')[0].split(' (')[0];/* faceplate notes such as "Ethernet1 (1G PoE 30 W)" are not part of the name */if(j&&/^Et/.test(j))return j;const i=ports(d).indexOf(p);return `Ethernet${p.startsWith('Fo')?31+ports(d).filter(x=>x.startsWith('Fo')).indexOf(p):i+1}/1`;}
  if(d.kind==='server')return serverIfName(d,p);
@@ -105,7 +119,7 @@ const splitIf=(n:string):[string,string]=>{const m=n.trim().match(/^([A-Za-z][A-
 /** Resolve any typed interface form (GigabitEthernet1/0/1, gi1/0/1, g1/0/1, Te1/1/1, e1/49, eth1/1, xe-0/0/0, Cu1) to a simulator slot. */
 export function resolveIf(d:Device,tok:string):string|undefined{
  if(tok==='Mgmt0'&&ports(d).includes('Mgmt0'))return 'Mgmt0';
- if(ports(d).includes('Mgmt0')){const f0=flavorOf(d);const re=f0==='nxos'?/^mgmt ?0$/i:f0==='eos'?/^ma(n(a(g(e(m(e(n(t)?)?)?)?)?)?)?)? ?1(\/1)?$/i:f0==='junos'?/^(em0|fxp0)$/i:f0==='aruba'?/^mgmt$/i:f0==='panos'?/^mgt$/i:null;if(re?.test(tok))return 'Mgmt0';
+ if(ports(d).includes('Mgmt0')){const f0=flavorOf(d);const re=f0==='nxos'?/^mgmt ?0$/i:f0==='eos'?/^ma(n(a(g(e(m(e(n(t)?)?)?)?)?)?)?)? ?1(\/1)?$/i:f0==='junos'?/^(em0|fxp0)$/i:f0==='aruba'?/^mgmt$/i:f0==='panos'?/^mgt$/i:f0==='sonic'||f0==='nvue'?/^eth0$/i:f0==='iosxr'?/^mgmteth\S*$/i:null;if(re?.test(tok))return 'Mgmt0';
   if(f0==='ios'&&/^(mgmt|em|ma|management)\d/i.test(tok))return undefined;}
  const r=resolveIf0(d,tok);if(r)return r;
  /* end hosts and APs: the OS adapter names (Windows "Ethernet", Linux eth0/eth1, AP Gi0) still address their wired NICs in order */
@@ -121,8 +135,13 @@ function resolveIf0(d:Device,tok:string):string|undefined{
   for(const name of [longIf(d,p),cliName(d,p)]){
    if(name.toLowerCase()===t.toLowerCase())return p;
    const [a,n]=splitIf(name);
-   if(n&&n===tn&&(ta===''?a==='':a.startsWith(ta)||(ta==='tengi'&&a==='tengigabitethernet')||(ta==='eth'&&a==='ethernet')))return p;
+   if(n&&n===tn&&(ta===''?a==='':a.startsWith(ta)||(ta==='tengi'&&a==='tengigabitethernet')||(ta==='te'&&a==='tengige')||(ta==='hu'&&a==='hundredgige')||(ta==='fh'&&a==='fourhundredgige')||(ta==='fo'&&a==='fortygige')||(ta==='eth'&&a==='ethernet')))return p;
   }
+ }
+ // SONiC backward-compatible alias: accept PIM/port `eth<M>/<P>/<lane>` on OCP switches so older saved scripts still resolve
+ if(flavorOf(d)==='sonic'){
+  const em=t.match(/^eth(\d+)\/(\d+)(?:\/(\d+))?$/i);
+  if(em){const mod=+em[1],pt=+em[2],ln=Math.max(1,+(em[3]??1))-1;const base=mod>1?((mod-1)*16+pt-1)*4:String(d.modelKey??'').startsWith('wedge400')&&pt>32?128+(pt-33)*8:d.modelKey==='minipack3'?(pt-1)*8:(pt-1)*4;const want=`Ethernet${base+ln}`;for(const p of lanePorts(d))if(cliName(d,p)===want)return p;}
  }
 }
 /** `g1/0/1-3, g1/0/4` → slots, or an error token. */
@@ -165,17 +184,17 @@ export const linkUp=(b:Board,d:Device,p:string)=>{const c=cableOn(b,d.id,p);retu
 export function toHostname(name:string,fallback='Device',dots=false):string{const base=name.split(/\s*[·•|—–]\s*|\s+-\s+/)[0]??'';
  const h=base.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(dots?/[^A-Za-z0-9.-]+/g:/[^A-Za-z0-9-]+/g,'-').replace(/-{2,}/g,'-').replace(/^[-.]+|[-.]+$/g,'').slice(0,dots?253:63).replace(/[-.]+$/,'');return h||fallback;}
 /** CLI hostname: net.hostname when configured, else the sanitised display name — used by prompts, running-config and LLDP/CDP system names. */
-export const hostLabel=(d:Device)=>{const h=(d.net as {hostname?:string}|undefined)?.hostname;const dots=['fboss','host','nvue','nvos'].includes(flavorOf(d) as string);return h&&(dots?/^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/:/^[A-Za-z0-9][A-Za-z0-9-]{0,62}$/).test(h)?h:toHostname(d.name,d.kind==='router'?'Router':d.kind==='switch'?'Switch':'Device',dots);};
+export const hostLabel=(d:Device)=>{const h=(d.net as {hostname?:string}|undefined)?.hostname;const dots=['sonic','fboss','host','nvue','nvos','nodegrid'].includes(flavorOf(d) as string);return h&&(dots?/^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/:/^[A-Za-z0-9][A-Za-z0-9-]{0,62}$/).test(h)?h:toHostname(d.name,d.kind==='router'?'Router':d.kind==='switch'?'Switch':'Device',dots);};
 export const isOcpHost=(d:Device)=>/^(yosemite|tioga|grand-teton|bryce)/.test(String(d.modelKey??''));
 export const serialOf=(d:Device,prefix='FOC')=>`${prefix}${(hash(d.id+'sn')%9000+1000)}${String.fromCharCode(65+hash(d.id)%26)}${String.fromCharCode(65+hash(d.id+'x')%26)}${(hash(d.id+'y')%90+10)}`;
 export const uptimeOf=(d:Device)=>{const bt=(d.net as {bootedAt?:number}|undefined)?.bootedAt;if(bt){const mins=Math.max(0,Math.floor((Date.now()-bt)/60000));const days=Math.floor(mins/1440),h=Math.floor(mins%1440/60),m=mins%60;return {days,h,m,text:days?`${days} day${days===1?'':'s'}, ${h} hour${h===1?'':'s'}, ${m} minute${m===1?'':'s'}`:h?`${h} hour${h===1?'':'s'}, ${m} minute${m===1?'':'s'}`:`${m} minute${m===1?'':'s'}`};}const days=hash(d.id+'up')%40+1,h=hash(d.id+'uph')%24,m=hash(d.id+'upm')%60;return {days,h,m,text:`${days} day${days===1?'':'s'}, ${h} hour${h===1?'':'s'}, ${m} minute${m===1?'':'s'}`};};
 export {deviceModelLabel,at};
 /** Model PID as printed by show version / inventory. */
 export function pidOf(d:Device):string{
- const m=modelKey(d);
- if(d.reference==='nexus-93180yc-fx3')return 'N9K-C93180YC-FX3';
- if(d.reference==='qfx5120-48y')return 'QFX5120-48Y-AFI';
- if(d.reference==='cx-8325-jl625a')return 'JL625A';
+ const m=modelKey(d),ref=d.reference??m;
+ if(ref==='nexus-93180yc-fx3')return 'N9K-C93180YC-FX3';
+ if(ref==='qfx5120-48y')return 'QFX5120-48Y-AFI';
+ if(ref==='cx-8325-jl625a')return 'JL625A';
  if(m)return m.toUpperCase();
  return ({switch:'C9300-48P',router:'C8300-2N2S-4T2X',firewall:'FPR-1140',server:'R760',workstation:'PRECISION-5680',ap:'CW9166I',phone:'CP-8841',patch:'CCH-01U'} as Record<string,string>)[d.kind];
 }

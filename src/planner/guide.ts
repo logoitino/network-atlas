@@ -84,8 +84,8 @@ export function guideVerified(b:Board,steps:BuildStep[]):{ok:boolean;passed:numb
  const failing=r.filter(x=>!x.c.ok).map(x=>x.s.title);return {ok:failing.length===0,passed:r.length-failing.length,total:r.length,failing};
 }
 type Flav=ReturnType<typeof flavorOf>;
-const CLI_FLAVORS=new Set<Flav>(['ios','nxos','eos','junos','fortios','panos','aruba']); // FTD is configured in FDM/FMC (its diagnostic CLI is read-only)
-export const configurableByCli=(d:Device)=>isNet(d)&&CLI_FLAVORS.has(flavorOf(d));
+const CLI_FLAVORS=new Set<Flav>(['ios','iosxr','nxos','eos','junos','fortios','panos','aruba','sonic','ciena']); // FTD is configured in FDM/FMC (its diagnostic CLI is read-only)
+export const configurableByCli=(d:Device)=>isNet(d)&&CLI_FLAVORS.has(flavorOf(d))&&(flavorOf(d)!=='ciena'||d.modelKey==='ciena-8112');
 
 /* ======================================================================== factory reset */
 /** Same racks, devices, optics and cables, but every device as it ships: no configuration, hosts on DHCP. */
@@ -263,6 +263,43 @@ function deviceConfig(d:Device):Phased|undefined{
  if(f==='fortios'){const bl=[...fosBlocks(cfgText(d)),...fosPublishBlocks(d)];return {pre:[],phases:{base:bl.filter(x=>/^config system (global|admin)/.test(x[0])).flat(),l2:[],l3:bl.filter(x=>/^config (system interface|router)/.test(x[0])).flat(),services:bl.filter(x=>!/^config (system (global|admin|interface)|router)/.test(x[0])).flat()},enter:[],leave:[],save:[],verify:{l3:'get router info routing-table all',services:'show firewall policy',save:'get system status'}};}
  if(f==='panos'){const all=[...treeToSet(cfgText(d)),...panosPublishLines(d)];
   return {pre:[],phases:{base:all.filter(l=>/^set deviceconfig/.test(l)),l2:[],l3:all.filter(l=>/^set (network|zone)/.test(l)),services:all.filter(l=>!/^set (deviceconfig|network|zone)/.test(l))},enter:['configure'],leave:['commit','exit'],save:[],verify:{l3:'show routing route',services:'show running security-policy',save:'show jobs all'}};}
+ if(f==='sonic'){
+  const n=d.net??{},base:string[]=[`sudo config hostname ${d.name}`],l2:string[]=[],l3:string[]=[],services:string[]=[];
+  for(const [v,vn] of Object.entries(n.vlans??{})){l2.push(`sudo config vlan add ${v}`);if(vn&&vn!==`Vlan${v}`)l2.push(`sudo config vlan description ${v} "${vn}"`);}
+  for(const [p,pr] of Object.entries(d.portProfiles??{})){const nm=portDisplayName(d,p,'cli');if(pr.mode==='access'){if(!n.vlans?.[String(pr.vlan)]&&!l2.includes(`sudo config vlan add ${pr.vlan}`))l2.push(`sudo config vlan add ${pr.vlan}`);l2.push(`sudo config vlan member add -u ${pr.vlan} ${nm}`);}else for(const v of pr.allowed)l2.push(`sudo config vlan member add ${v} ${nm}`);}
+  for(const [k,lb] of Object.entries(n.loopbacks??{}))if(lb.ip&&lb.mask)l3.push(`sudo config interface ip add Loopback${k} ${lb.ip}/${mask2len(lb.mask)}`);
+  for(const [v,sv] of Object.entries(n.svis??{}))if(sv.ip&&sv.mask){if(!l2.includes(`sudo config vlan add ${v}`))l2.push(`sudo config vlan add ${v}`);l3.push(`sudo config interface ip add Vlan${v} ${sv.ip}/${mask2len(sv.mask)}`);}
+  for(const [p,ic] of Object.entries(n.ifaces??{}))if(p!=='Mgmt0'){const nm=portDisplayName(d,p,'cli');if(ic.description)l3.push(`sudo config interface description ${nm} "${ic.description}"`);if(ic.ip&&ic.mask)l3.push(`sudo config interface ip add ${nm} ${ic.ip}/${mask2len(ic.mask)}`);}
+  for(const r of n.routes??[])l3.push(`sudo config route add prefix ${r.prefix}/${mask2len(r.mask)} nexthop ${r.nextHop}`);
+  if(n.ospf){const cmds=['configure terminal','router ospf',...(n.ospf.routerId?[`ospf router-id ${n.ospf.routerId}`]:[]),...n.ospf.networks.map(x=>`network ${x.net}/${mask2len(x.wildcard==='0.0.0.0'?'255.255.255.255':x.wildcard.split('.').map(o=>255-+o).join('.'))} area ${x.area}`),...(n.ospf.passive??[]).map(p=>`passive-interface ${/^Vlan/i.test(p)?p:portDisplayName(d,p,'cli')}`)];l3.push(`vtysh ${cmds.map(c=>`-c "${c}"`).join(' ')}`);}
+  if(n.bgp){const cmds=['configure terminal',`router bgp ${n.bgp.asn}`,...(n.bgp.routerId?[`bgp router-id ${n.bgp.routerId}`]:[]),...n.bgp.neighbors.map(nb=>`neighbor ${nb.ip} remote-as ${nb.remoteAs}`),'address-family ipv4 unicast',...n.bgp.networks.map(nw=>`network ${nw.prefix}/${mask2len(nw.mask)}`)];l3.push(`vtysh ${cmds.map(c=>`-c "${c}"`).join(' ')}`);}
+  for(const s of n.services?.ntp?.servers??[])services.push(`sudo config ntp add ${s}`);
+  for(const h of n.services?.syslog?.hosts??[])services.push(`sudo config syslog add ${h}`);
+  return {pre:[],phases:{base,l2,l3,services},enter:[],leave:[],save:['sudo config save -y'],verify:{base:'show version',l2:'show vlan brief',l3:'show ip route',save:'show runningconfiguration all'}};
+ }
+ if(f==='iosxr'){
+  const n=d.net??{},base:string[]=[`hostname ${d.name}`,'ssh server v2'],l3:string[]=[],services:string[]=[];
+  for(const [k,lb] of Object.entries(n.loopbacks??{}))if(lb.ip&&lb.mask)l3.push(`interface Loopback${k}`,` ipv4 address ${lb.ip} ${lb.mask}`,'exit');
+  for(const [p,ic] of Object.entries(n.ifaces??{}))if(p!=='Mgmt0'){const nm=portDisplayName(d,p,'cli'),subs=Object.entries(ic.sub??{}).filter(([,sb])=>sb.ip&&sb.mask);if(ic.ip&&ic.mask)l3.push(`interface ${nm}`,` ipv4 address ${ic.ip} ${ic.mask}`,' no shutdown','exit');else if(subs.length)l3.push(`interface ${nm}`,' no shutdown','exit');for(const [sk,sb] of subs)l3.push(`interface ${nm}.${sk}`,` encapsulation dot1q ${sb.vlan??sk}`,` ipv4 address ${sb.ip} ${sb.mask}`,'exit');}
+  if((n.routes??[]).length)l3.push('router static',' address-family ipv4 unicast',...(n.routes??[]).map(r=>`  ${r.prefix}/${mask2len(r.mask)} ${r.nextHop}`),' exit','exit');
+  if(n.ospf){const inNet=(ip:string,net:string,wc:string)=>ip.split('.').every((o,i)=>((Number(o)&~Number(wc.split('.')[i]))&255)===((Number(net.split('.')[i])&~Number(wc.split('.')[i]))&255));
+   const byArea=new Map<number,string[]>();const addIf=(ar:number,nm:string)=>{const l=byArea.get(ar)??[];if(!l.includes(nm))l.push(nm);byArea.set(ar,l);};
+   for(const [k,lb] of Object.entries(n.loopbacks??{}))if(lb.ip){const nw=n.ospf.networks.find(w=>inNet(lb.ip!,w.net,w.wildcard));if(nw)addIf(nw.area,`Loopback${k}`);}
+   for(const [p,ic] of Object.entries(n.ifaces??{}))if(p!=='Mgmt0'&&ic.ip){const nw=n.ospf.networks.find(w=>inNet(ic.ip!,w.net,w.wildcard));if(nw)addIf(nw.area,portDisplayName(d,p,'cli'));}
+   l3.push(`router ospf ${n.ospf.pid??1}`,...(n.ospf.routerId?[` router-id ${n.ospf.routerId}`]:[]),...[...byArea].flatMap(([ar,ifs])=>[` area ${ar}`,...ifs.flatMap(nm=>[`  interface ${nm}`,...((n.ospf!.passive??[]).some(x=>portDisplayName(d,x,'cli')===nm||x===nm)?['   passive enable']:[]),'  exit']),' exit']),'exit');}
+  if(n.bgp)l3.push(`router bgp ${n.bgp.asn}`,...(n.bgp.routerId?[` bgp router-id ${n.bgp.routerId}`]:[]),' address-family ipv4 unicast',...n.bgp.networks.map(nw=>`  network ${nw.prefix}/${mask2len(nw.mask)}`),' exit',...n.bgp.neighbors.flatMap(nb=>[` neighbor ${nb.ip}`,`  remote-as ${nb.remoteAs}`,'  address-family ipv4 unicast','  exit',' exit']),'exit');
+  for(const s of n.services?.ntp?.servers??[])services.push(`ntp server ${s}`);
+  for(const h of n.services?.syslog?.hosts??[])services.push(`logging ${h}`);
+  return {pre:[],phases:{base,l2:[],l3,services},enter:['configure'],leave:['commit','end'],save:[],verify:{base:'show running-config',l3:'show route',save:'show running-config'}};
+ }
+ if(f==='ciena'&&d.modelKey==='ciena-8112'){
+  const n=d.net??{},base:string[]=[`system config hostname ${d.name}`],l2:string[]=[],l3:string[]=[];
+  for(const [v,nm] of Object.entries(n.vlans??{}))l2.push(`fds fd fd-vlan-${v} mode vlan vlan-id ${v} description "${nm}"`);
+  for(const [p,ic] of Object.entries(n.ifaces??{}))if(ic.ip&&ic.mask){const nm=portDisplayName(d,p,'cli');l3.push(`oc-if:interfaces interface ${nm} ipv4 addresses address ${ic.ip} config ip ${ic.ip} prefix-length ${mask2len(ic.mask)}`,`oc-if:interfaces interface ${nm} config admin-status true`);}
+  for(const r of n.routes??[])l3.push(`rib vrf default ipv4 ${r.prefix}/${mask2len(r.mask)} next-hop ${r.nextHop}`);
+  if(n.bgp){l3.push(`bgp instance '${n.bgp.asn}' config router-id ${n.bgp.routerId??'0.0.0.0'}`);for(const nb of n.bgp.neighbors)l3.push(`bgp instance '${n.bgp.asn}' peer '${nb.ip}' config peer-as ${nb.remoteAs}`);}
+  return {pre:[],phases:{base,l2,l3,services:[]},enter:['config'],leave:['exit'],save:['configuration save'],verify:{base:'software show',l2:'fds show',l3:'rib show',save:'configuration show'}};
+ }
  return;
 }
 /** Destination NAT and the security rule that lets it through, for every address this firewall publishes.
@@ -362,7 +399,7 @@ const factoryDevice=(d:Device):Device=>{const {portProfiles:_p,net:_n,...rest}=d
 /** A server's operating system: Windows Server when the design says so, Linux otherwise (audit-free design choice). */
 const h0=(d:Device)=>(d.net?.host as {os?:string}|undefined)?.os;
 function hostLines(b:Board,d:Device):{cli:string[];verify:string;svc?:{cli:string[];verify:string;what:string}}{
- const h=d.net?.host,os=d.kind==='workstation'?'windows':d.kind==='server'?(h0(d)==='windows'?'winsrv':'linux'):'appliance',nicPort=(ports(d).find(p=>b.cables.some(c=>(c.a.device===d.id&&c.a.port===p)||(c.b.device===d.id&&c.b.port===p)))??ports(d)[0]),nic=d.kind==='server'?serverIfName(d,nicPort):ifName(d,nicPort);
+ const h=d.net?.host,os=d.kind==='workstation'?(/^(g\d-|camera)/i.test(String(d.modelKey??''))?'appliance':'windows'):d.kind==='server'?(h0(d)==='windows'?'winsrv':'linux'):'appliance',nicPort=(ports(d).find(p=>b.cables.some(c=>(c.a.device===d.id&&c.a.port===p)||(c.b.device===d.id&&c.b.port===p)))??ports(d)[0]),nic=d.kind==='server'?serverIfName(d,nicPort):ifName(d,nicPort);
  const svc:string[]=[];
  if(os==='linux'){for(const p of d.net?.dhcpPools??[]){const sp=poolSpan(p);if(!sp)continue;
    svc.push(`echo "dhcp-range=${p.name},${sp.first},${sp.last},${p.mask}" >> /etc/dnsmasq.conf`,...(p.gateway?[`echo "dhcp-option=${p.name},3,${p.gateway}" >> /etc/dnsmasq.conf`]:[]),...(p.dns?[`echo "dhcp-option=${p.name},6,${p.dns}" >> /etc/dnsmasq.conf`]:[]));}

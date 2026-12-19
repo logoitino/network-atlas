@@ -18,7 +18,7 @@ export const TRAY_CATEGORIES:TrayCategory[]=[
  {id:'switch',label:'Switches',icon:I('M3 9h18v6H3zM6 12h.01M9 12h.01M12 12h.01M15 12h.01M18 12h.01'),match:it=>it.kind==='switch'&&!isMeta(it)},
  {id:'router',label:'Routers',icon:I('M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM8 12h8M12 8v8M9 9l3-2 3 2M9 15l3 2 3-2'),match:it=>it.kind==='router'&&!isMeta(it)},
  {id:'security',label:'Security',icon:I('M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z'),match:it=>it.kind==='firewall'},
- {id:'meta',label:'Meta DC',icon:I('M4 17c2-8 4-10 6-10s3 5 4 7 2 3 3 3 3-2 3-6-2-6-4-6'),match:isMeta},
+ {id:'meta',label:'OCP / Open DC',icon:I('M4 17c2-8 4-10 6-10s3 5 4 7 2 3 3 3 3-2 3-6-2-6-4-6'),match:isMeta},
  {id:'server',label:'Servers',icon:I('M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01'),match:it=>it.kind==='server'&&!isMeta(it)},
  {id:'wireless',label:'Wireless',icon:I('M12 18h.01M8.5 14.5a5 5 0 0 1 7 0M5 11a10 10 0 0 1 14 0'),match:it=>it.kind==='ap'||it.kind==='phone'},
  {id:'end',label:'End devices',icon:I('M4 5h16v10H4zM2 19h20'),match:it=>it.kind==='workstation'},

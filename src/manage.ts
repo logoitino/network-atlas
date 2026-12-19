@@ -1,4 +1,4 @@
-import {runOpengear} from './cli/opengear.ts';
+import {runOpengear,runNodegrid,nodegridPrompt} from './cli/opengear.ts';
 import {markImmutable} from './net/topology.ts';
 import {withBoardCache} from './hardware.ts';
 import {complete,completeLine,quickCommands as vendorQuickCommands,completeFlavorOf} from './cli/complete.ts';
@@ -13,7 +13,9 @@ import type {NetRuntime} from './net/types.ts';
 import {cliName,flavorOf,setCliBoard,curBoard} from './cli/common.ts';
 import {runIos,completeIos,prompt as iosPrompt,consoleAuthList,type CliSession,type CliResult} from './cli/ios.ts';
 import {runJunos,junosPrompt,completeJunos} from './cli/junos.ts';
-import {runFboss,fbossPrompt} from './cli/fboss.ts';
+import {runSonic,sonicPrompt} from './cli/sonic.ts';
+import {runIosXr,iosxrPrompt} from './cli/iosxr.ts';
+import {runCiena,cienaPrompt} from './cli/ciena.ts';
 import {runFortios,fosPrompt,runPanos,panosPrompt} from './cli/firewall.ts';
 import {runAruba,arubaPrompt} from './cli/aruba.ts';
 import {runFtdClish,ftdRunning} from './cli/ftd.ts';
@@ -68,8 +70,11 @@ export function cliPrompt(d:Device,s:CliSession):string{
  const hop=s.remote?.at(-1);if(hop)return hop.dev.kind==='server'||hop.dev.kind==='workstation'?hostPrompt(hop.dev):cliPrompt(hop.dev,hop.session);
  const f=flavorOf(d);
  if(f==='opengear'){const og=(s as {og?:{target:string;session:CliSession;menu?:boolean}}).og;const cb=curBoard();const t=og&&!og.menu&&og.target&&cb?at(cb,og.target):undefined;return og?.menu?'Connect to port >':t?cliPrompt(t,og!.session):og?'':`root@${hostLabel(d).toLowerCase()}:~#`;} /* the console adds the space after the prompt */
+ if(f==='nodegrid'){const og=(s as {og?:{target:string;session:CliSession;menu?:boolean}}).og;const cb=curBoard();const t=og&&!og.menu&&og.target&&cb?at(cb,og.target):undefined;return t?cliPrompt(t,og!.session):og?'':nodegridPrompt(d,s as never,cliPrompt);}
  if(f==='junos')return junosPrompt(d,s);
- if(f==='fboss')return fbossPrompt(d,s);
+ if(f==='sonic')return sonicPrompt(d,s);
+ if(f==='iosxr')return iosxrPrompt(d,s);
+ if(f==='ciena')return cienaPrompt(d,s);
  if(f==='ftd'&&s.ftd==='clish')return '>';
  if(f==='nvue')return nvuePrompt(d);
  if(f==='fortios')return fosPrompt(d,s);
@@ -84,6 +89,7 @@ export function autocompleteCli(d:Device,s:CliSession,raw:string):string{
  const hop=s.remote?.at(-1);if(hop)return autocompleteCli(hop.dev,hop.session,raw);
  const f=flavorOf(d);
  if(f==='webui'||f==='none'||f==='meraki')return raw;
+ const vty=(s as {vty?:{mode?:string}}).vty;if(f==='sonic'&&vty)return completeLine('vtysh',vty.mode==='exec'?'exec':'config',raw,d);
  if(f!=='junos'&&f!=='ios'&&f!=='nxos'&&f!=='eos')return completeLine(completeFlavorOf(d),s.mode,raw,d); /* one completion engine for every vendor (src/cli/complete.ts) */
  if(f==='junos')return completeJunos(d,s,raw);
  return completeIos(d,s,raw);
@@ -135,6 +141,7 @@ function runLiveCli0(b:Board,deviceId:string,session:CliSession,raw:string,rt?:N
   return {...r,session:{...session,remote:[...session.remote!.slice(0,-1),{...hop,name:hostLabel(nd),dev:nd,session:r.session}]}};
  }
  if(f==='opengear')return runOpengear(b,d,session,raw,rt,runLiveCli,consoleStartCli);
+ if(f==='nodegrid')return runNodegrid(b,d,session,raw,rt,runLiveCli,consoleStartCli);
  /* Hosts (Windows laptops/PCs, Linux servers) run the host shell when a live NetRuntime is present — never fall through to Cisco IOS in the UI; legacy hardware-only tests without `rt` still fall through to `runIos`. */
  if(f==='host'&&rt){
   const r=runHostSession(b,rt,deviceId,{pending:session.pending,remote:session.remote,app:(session as CliSession&{hostApp?:HostApp}).hostApp},raw);
@@ -144,12 +151,12 @@ function runLiveCli0(b:Board,deviceId:string,session:CliSession,raw:string,rt?:N
   };
   return {board:r.board,session:nextS,output:r.output,...(r.events?{events:r.events}:{})};
  }
- /* `?` context help on the regex-grammar consoles (AOS-CX, FortiOS, PAN-OS), from the vendor completion trees, in each vendor's layout */
- if((f==='aruba'||f==='fortios'||f==='panos')&&/\?$/.test(raw.trimEnd())&&!(session as {confirm?:string}).confirm){const line=raw.trimEnd().slice(0,-1);const r=complete(completeFlavorOf(d),session.mode,line,d);
-  const words=[...new Set(r.candidates)].sort();const out=!words.length?(f==='fortios'?'command parse error before \''+(line.trim().split(/\s+/).pop()??'')+'\'':f==='panos'?'Invalid syntax.':'% Unrecognized command')
+ /* `?` context help on the regex-grammar consoles (AOS-CX, FortiOS, PAN-OS, SONiC, IOS XR, Ciena), from the vendor completion trees */
+ if((f==='aruba'||f==='fortios'||f==='panos'||f==='sonic'||f==='iosxr'||f==='ciena')&&/\?$/.test(raw.trimEnd())&&!(raw.trimEnd()==='?'&&(f==='sonic'||f==='iosxr'||f==='ciena'))&&!(session as {confirm?:string}).confirm){const line=raw.trimEnd().slice(0,-1);const vty=(session as {vty?:{mode:string}}).vty;const r=complete(f==='sonic'&&vty?'vtysh':completeFlavorOf(d),vty?vty.mode==='exec'?'exec':'config':session.mode,line,d);
+  const words=[...new Set(r.candidates)].sort();const out=!words.length?(f==='fortios'?'command parse error before \''+(line.trim().split(/\s+/).pop()??'')+'\'':f==='panos'?'Invalid syntax.':f==='sonic'?`Error: No such command "${line.trim()}"`:f==='ciena'?`SHELL PARSER FAILURE: '${line.trim()}'`:'% Unrecognized command')
    :f==='panos'?words.map(w=>`> ${w}`).join('\n'):f==='fortios'?words.join('\n'):words.map(w=>`  ${w}`).join('\n')+(/\s$/.test(line)||!line?'\n  <cr>':'');
   return {board:b,session,output:out};}
- const inExec=f==='junos'||f==='fboss'||f==='nvue'||f==='fortios'||session.mode==='user'||session.mode==='exec';
+ const inExec=f==='junos'||(f==='sonic'&&!(session as {vty?:unknown}).vty)||f==='ciena'||f==='nvue'||f==='fortios'||session.mode==='user'||session.mode==='exec';
  const rc=inExec?remoteCmd(raw):undefined;
  if(rc&&f==='ios'&&rc.proto==='ssh'&&!/-l\s/.test(raw)&&!rc.user)return {board:b,session,output:'% No user specified nor available for SSH client'};
  if(rc){const st=startRemote(b,d,session,rc.proto,rc.target,rc.user,rt);return {board:st.board??b,session:st.session,output:st.output};}
@@ -160,7 +167,7 @@ function runLiveCli0(b:Board,deviceId:string,session:CliSession,raw:string,rt?:N
   if(session.ftd==='diag'&&/^(conf(i(g(u(r(e)?)?)?)?)?)?(\s+t(e(r(m(i(n(a(l)?)?)?)?)?)?)?)?$|^(wr(i(te?)?)?)(\s+mem\S*)?$|^copy\s+run/i.test(tl)&&/^(conf|wr|copy)/i.test(tl)){const pr=cliPrompt(d,session);return {board:b,session:{...session,history:[...(session.history??[]),tl].slice(-50)},output:`${' '.repeat(pr.length+1)}^\nERROR: % Invalid input detected at '^' marker.\n% Tip: the FTD diagnostic CLI is read-only — configure this firewall in the Config tab (Firepower Device Manager), or from FMC.`};}
   if(session.ftd==='diag'&&session.mode==='user'&&/^(exit|logout|quit)$/.test(tl))return {board:b,session:{mode:'exec',port:'',ftd:'clish',history:session.history},output:'Console connection detached.'};
   if(/^(show running-config|show run|sh run)$/.test(tl)&&(session.mode==='exec'||session.mode==='user'))return {board:b,session,output:ftdRunning(d)};}
- const res=f==='junos'?runJunos(b,d,session,raw,rt):f==='fboss'?runFboss(b,d,session,raw,rt):f==='nvue'?runNvue(b,d,session,raw,rt):f==='fortios'?runFortios(b,d,session,raw,rt):f==='panos'?runPanos(b,d,session,raw,rt):f==='aruba'?runAruba(b,d,session,raw,rt):f==='ap'||f==='unifi'||f==='meraki'||f==='nvos'||f==='webui'||f==='none'?runAppliance(b,d,session,raw,rt):runIos(b,d,session,raw,rt);
+ const res=f==='junos'?runJunos(b,d,session,raw,rt):f==='sonic'?runSonic(b,d,session,raw,rt):f==='iosxr'?runIosXr(b,d,session,raw,rt):f==='ciena'?runCiena(b,d,session,raw,rt):f==='nvue'?runNvue(b,d,session,raw,rt):f==='fortios'?runFortios(b,d,session,raw,rt):f==='panos'?runPanos(b,d,session,raw,rt):f==='aruba'?runAruba(b,d,session,raw,rt):f==='ap'||f==='unifi'||f==='meraki'||f==='nvos'||f==='webui'||f==='none'?runAppliance(b,d,session,raw,rt):runIos(b,d,session,raw,rt);
  if(f==='ftd'&&session.ftd==='diag'&&!res.session.ftd)res.session={...res.session,ftd:'diag'};
  /* v46 gentle recovery: this vendor's exact equivalent of another vendor's syntax wins over a generic coach tip; one tip, never two */
  const consoleTip=/(^|\n)% Tip:|Not simulated in Network Atlas/.test(res.output);const rcv=cliTipsOn()&&!consoleTip?recover(d,session,raw,res.output,b):undefined;

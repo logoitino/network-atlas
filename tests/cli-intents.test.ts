@@ -39,7 +39,8 @@ test('brand-correct syntax: Cisco only on Cisco, Arista on Arista, Junos set+com
  assert.match(L('switch','usw-pro-24-poe','access-port',{vlan:30}),/^GUI:Open UniFi Network \| Ports/);assert.match(L('switch','ms120-48lp','vlan'),/^GUI:Open Meraki Dashboard/);
  assert.match(L('workstation','precision-5680','host-ip',{ip:'10.1.1.10',mask:'255.255.255.0',gw:'10.1.1.1'}),/^netsh interface ip set address "Ethernet" static 10\.1\.1\.10 255\.255\.255\.0 10\.1\.1\.1$/);
  assert.match(L('server','r760','host-ip',{ip:'10.1.1.10',mask:'255.255.255.0',gw:'10.1.1.1'}),/^ip addr add 10\.1\.1\.10\/24 dev \S+\nip route add default via 10\.1\.1\.1$/);
- assert.match(L('switch','wedge400','vlan'),/^UNSUPPORTED:FBOSS switches take their configuration from the fleet/);
+ assert.match(L('switch','wedge400','vlan'),/^sudo config vlan add 10$/);
+ assert.match(L('router','asr9902','hostname',{hostname:'XR1'}),/^configure\nhostname XR1\ncommit\nend$/);
  // Catalyst BGP needs Network Advantage: a reload-bound prerequisite is returned with the lines
  const b=commandsFor(dev('switch','c9300-48p'),'bgp');assert.equal(b.kind,'cli');assert.equal((b as {prereq?:{licence:string}}).prereq?.licence,'network-advantage');
  // aliases from the engine diagnose fixes

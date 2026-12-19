@@ -67,7 +67,7 @@ export const GLOSSARY:Def[]=[
  D('LLDP','Link Layer Discovery Protocol: devices tell their neighbours their name and port.',/\bLLDP\b/),
  D('RoCE','RDMA over Converged Ethernet: GPU traffic that needs a lossless network (PFC + ECN).',/\bRoCE\b/,'datacenter'),
  D('NVLink','NVIDIA\'s GPU-to-GPU link inside a GB300 rack.',/\bNVLink\b/,'datacenter'),
- D('FBOSS','Meta\'s open switch operating system (fboss2 CLI).',/\bFBOSS\b|\bfboss2\b/,'datacenter'),
+ D('SONiC','Software for Open Networking in the Cloud — Linux Foundation open switch OS with FRRouting BGP/OSPF.',/\bSONiC\b/,'datacenter'),
  // v38: data-center spaces and facility terms (DC build guide, how-to guides)
  D('entrance room (ER)','Where carrier cables enter the building and hand off at their demarcation point.',/\bentrance room\b|\bER\b(?![-\w])/),
  D('meet-me room (MMR)','The room where carriers and customers are patched together with cross-connects.',/\bmeet-me room\b|\bMMR\b/),

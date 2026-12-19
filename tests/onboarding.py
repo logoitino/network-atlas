@@ -28,7 +28,7 @@ def main():
         assert pg.locator('nav.workspaces > button:not(.ws-more)').all_inner_texts() == ['Network Builder']
         expect(pg.locator('nav.workspaces > .ws-more')).to_be_visible()  # v49: the tucked-away workspaces are one visible click away
         cats = pg.locator('.tray-cats button').evaluate_all("bs=>bs.map(b=>b.getAttribute('aria-label'))")
-        assert 'Meta DC' not in cats and 'Switches' in cats and 'End devices' in cats and 'Connections' in cats, cats
+        assert 'OCP / Open DC' not in cats and 'Meta DC' not in cats and 'Switches' in cats and 'End devices' in cats and 'Connections' in cats, cats
         assert pg.evaluate("localStorage.getItem('network-atlas-level')") == 'beginner'
         # "I'm new" goes straight into Day one, lesson 1, in the guide panel
         g2 = pg.locator('aside.guide2'); expect(g2).to_be_visible(); expect(g2.locator('.g2-kicker')).to_have_text('Day one'); expect(g2).to_contain_text('What is a network')

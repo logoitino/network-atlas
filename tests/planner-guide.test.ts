@@ -25,8 +25,8 @@ test('data center defaults to CLI-configurable NX-OS leaf/spine with an eBGP und
  assert.ok(pingOk(b,s1.id,s4.net!.host!.ip!),'server-to-server across leaves');
  assert.ok(b.devices.some(d=>d.name==='MGMT-SW-1')&&b.devices.some(d=>d.name==='NMS-1'));
  const sv=leaf1.net!.services!;assert.ok(sv.ntp?.servers?.length&&sv.syslog?.hosts?.length&&sv.snmp?.communities?.length&&sv.ssh?.enabled,'NTP/syslog/SNMP/SSH');
- // Meta F16 stays available as a vendor option
- const meta=planNetwork({...defaultRequest('data-center'),vendor:'meta-ocp'});assert.ok(meta.board.devices.some(d=>flavorOf(d)==='fboss'));
+ // OCP / SONiC stays available as a vendor option
+ const meta=planNetwork({...defaultRequest('data-center'),vendor:'meta-ocp'});assert.ok(meta.board.devices.some(d=>flavorOf(d)==='sonic'));
  // advisor follows: configurable gear by default, Meta only when asked
  const rec=recommendEquipment({tier:'datacenter',users:0,wifi:false,redundancy:'full',dcRacks:4,servers:32});
  assert.ok(rec.items.every(i=>!/^(wedge|minipack)/.test(i.model)),rec.items.map(i=>i.model).join());

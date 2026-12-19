@@ -603,12 +603,12 @@ def pt_workflow(page):
  page.keyboard.press('Alt+i');dev_click(page,page.locator(f'[data-device="{ids["SW1"]}"] [role=button]').first)
  ins=page.get_by_role('dialog',name=re.compile('Inspect'));expect(ins).to_contain_text('MAC table');expect(ins.locator('td.mono').first).to_be_visible()
  page.keyboard.press('Alt+v')
- # Meta pod: FBOSS CLI on a rack switch
- page.get_by_role('tab',name='Labs').click();click('Load Meta F16-style pod');page.wait_for_timeout(900)
+ # OCP pod: SONiC CLI on a rack switch
+ page.get_by_role('tab',name='Labs').click();click('Load OCP 4-plane Clos pod');page.wait_for_timeout(900)
  rsw=next(d for d in snap()['devices'] if d['name'].startswith('rsw001'))
  dev_click(page,page.locator(f'[data-device="{rsw["id"]}"] [role=button]').first);page.get_by_role('tab',name='CLI').click()
- cli=page.get_by_role('dialog',name='Device CLI');box=cli.locator('.live-cli-form input');box.fill('fboss2 show port');box.press('Enter')
- expect(cli.locator('.live-cli-log')).to_contain_text('eth1/1/1');page.screenshot(path=str(ART/'atlas-v19-fboss.png'))
+ cli=page.get_by_role('dialog',name='Device CLI');box=cli.locator('.live-cli-form input');box.fill('show interfaces status');box.press('Enter')
+ expect(cli.locator('.live-cli-log')).to_contain_text('Ethernet0');page.screenshot(path=str(ART/'atlas-v19-sonic.png'))
  assert not errors,errors
 
 

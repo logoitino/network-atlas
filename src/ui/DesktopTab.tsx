@@ -7,7 +7,7 @@ import {okIp,okMask} from './ConfigTab';
 import {WebBrowser} from './WebBrowser';
 import './wifi-app.css';
 import {mailAccount,setMailAccount,sendMail,receiveMail,inboxOf,deleteMail,type MailAccount} from '../net/mailClient';
-import {hostPrompt,hasWifiNic,wifiScan,wifiConnect,wifiForget,wifiStatus} from '../hostShell';
+import {hostOs,hostPrompt,hasWifiNic,wifiScan,wifiConnect,wifiForget,wifiStatus} from '../hostShell';
 
 export type DesktopApp='ip'|'wifi'|'cmd'|'web'|'mail';
 let pendingApp:{device:string;app:DesktopApp}|null=null;
@@ -21,17 +21,16 @@ export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:B
   const f=(e:Event)=>{const d=(e as CustomEvent<{device:string;app:DesktopApp}>).detail;if(d?.device===device.id){setApp(d.app);pendingApp=null;}};window.addEventListener('atlas:desktop-app',f);return()=>window.removeEventListener('atlas:desktop-app',f);},[device.id]);
  const gen=useRef(boardGeneration()).current;
  useLayoutEffect(()=>{if(appOwner.current===device.id)writeDesktopApp(device.id,app,gen);},[device.id,app,gen]);
- const wifi=hasWifiNic(device);
- const linux=device.kind==='server';
+ const wifi=hasWifiNic(device),os=hostOs(device),linux=os!=='windows',appl=os==='appliance';
  return <section className="desktop-tab" aria-label="Desktop">
   <div className="desk-apps" role="tablist">
    <button role="tab" aria-selected={app==='ip'} onClick={()=>setApp('ip')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H4zM9 20h6M12 16v4" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg>IP Configuration</button>
    {wifi&&<button role="tab" aria-selected={app==='wifi'} onClick={()=>setApp('wifi')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19h.01M8.5 15.5a5 5 0 0 1 7 0M5 12a10 10 0 0 1 14 0M2 8.5a15 15 0 0 1 20 0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/></svg>Wi-Fi</button>}
-   <button role="tab" aria-selected={app==='cmd'} onClick={()=>setApp('cmd')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 10l3 2-3 2M12 15h5" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg>{linux?'Terminal':'Command Prompt'}</button>
-   <button role="tab" aria-selected={app==='web'} onClick={()=>setApp('web')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg>Web Browser</button>
-   {device.kind!=='server'&&<button role="tab" aria-selected={app==='mail'} onClick={()=>setApp('mail')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zM3 7l9 6 9-6" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/></svg>Email</button>}
+   <button role="tab" aria-selected={app==='cmd'} onClick={()=>setApp('cmd')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 10l3 2-3 2M12 15h5" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg>{appl?'Device Shell':linux?'Terminal':'Command Prompt'}</button>
+   {!appl&&<button role="tab" aria-selected={app==='web'} onClick={()=>setApp('web')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" fill="none" stroke="currentColor" strokeWidth="1.7"/></svg>Web Browser</button>}
+   {os==='windows'&&<button role="tab" aria-selected={app==='mail'} onClick={()=>setApp('mail')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zM3 7l9 6 9-6" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/></svg>Email</button>}
   </div>
-  {app==='mail'?<EmailApp board={board} device={device} rt={rt} onBoard={onBoard} onEvents={onEvents}/>:app==='wifi'&&wifi?<WifiApp board={board} device={device} rt={rt} onBoard={onBoard} onEvents={onEvents}/>:app==='web'&&rt?<WebBrowser board={board} device={device} rt={rt} onEvents={onEvents}/>:app==='ip'?<IpConfig board={board} device={device} rt={rt} onNet={onNet} onBoard={onBoard} onEvents={onEvents}/>:<Prompt key={device.id} device={device} run={run} onBoard={onBoard} onEvents={onEvents} linux={linux}/>}
+  {app==='mail'&&os==='windows'?<EmailApp board={board} device={device} rt={rt} onBoard={onBoard} onEvents={onEvents}/>:app==='wifi'&&wifi?<WifiApp board={board} device={device} rt={rt} onBoard={onBoard} onEvents={onEvents}/>:app==='web'&&!appl&&rt?<WebBrowser board={board} device={device} rt={rt} onEvents={onEvents}/>:app==='ip'?<IpConfig board={board} device={device} rt={rt} onNet={onNet} onBoard={onBoard} onEvents={onEvents}/>:<Prompt key={device.id} device={device} run={run} onBoard={onBoard} onEvents={onEvents} linux={linux}/>}
  </section>;
 }
 
@@ -117,7 +116,8 @@ function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:st
  const ps0=linux?hostPrompt(device)+(hostPrompt(device).endsWith(' ')?'':' '):'C:\\>';
  const saved=useRef(readHostPrompt(device.id));
  const [remotePs,setRemotePs]=useState<string|null>(()=>saved.current?.remotePs??null),ps=remotePs??ps0;
- const [log,setLog]=useState(()=>saved.current?.log??(linux?`Last login: lab console\n`:`Network Atlas PC Command Line 1.0\n`)),[cmd,setCmd]=useState(()=>saved.current?.cmd??''),[hist,setHist]=useState<string[]>(()=>saved.current?.hist??[]),[hi,setHi]=useState(-1);
+ const appl=hostOs(device)==='appliance';
+ const [log,setLog]=useState(()=>saved.current?.log??(appl?`Embedded Appliance Shell (${device.name}) — type 'show ip' or 'help'\n`:linux?`Last login: lab console\n`:`Network Atlas PC Command Line 1.0\n`)),[cmd,setCmd]=useState(()=>saved.current?.cmd??''),[hist,setHist]=useState<string[]>(()=>saved.current?.hist??[]),[hi,setHi]=useState(-1);
  const gen=useRef(boardGeneration()).current;
  useLayoutEffect(()=>{writeHostPrompt(device.id,{log,cmd,hist,remotePs},gen);},[device.id,log,cmd,hist,remotePs,gen]);
  const out=useRef<HTMLPreElement>(null);useEffect(()=>{if(out.current)out.current.scrollTop=out.current.scrollHeight;},[log]);
@@ -130,6 +130,6 @@ function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:st
   if(r.board)onBoard(r.board,`${device.name}: ${line}`);if(r.events?.length)onEvents?.(r.events,`${device.name}: ${line}`);};
  return <div className={`term${linux?' linux':''}`}>
   <pre ref={out} role="log" aria-label="Command output">{log}</pre>
-  <div className="term-row" role="group" aria-label={linux?'Terminal command':'Command prompt'}><label htmlFor={`term-${device.id}`}>{ps}</label><input id={`term-${device.id}`} value={cmd} autoComplete="off" spellCheck={false} type={/^Password/.test(ps)?'password':'text'} aria-label={linux?'Terminal input':'Command prompt input'} onChange={e=>setCmd(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();exec();}else if(e.key==='ArrowUp'&&hist.length){e.preventDefault();const n=Math.min(hist.length-1,hi+1);setHi(n);setCmd(hist[n]);}else if(e.key==='ArrowDown'){e.preventDefault();const n=hi-1;setHi(n);setCmd(n>=0?hist[n]:'');}else if(e.key==='Escape')e.stopPropagation();}} placeholder={linux?'ip addr · ping -c 3 10.0.10.1 · traceroute …':'ipconfig · ping 10.0.10.1 · tracert …'}/><button type="button" className="term-run" onClick={exec}>Run</button></div>
+  <div className="term-row" role="group" aria-label={linux?'Terminal command':'Command prompt'}><label htmlFor={`term-${device.id}`}>{ps}</label><input id={`term-${device.id}`} value={cmd} autoComplete="off" spellCheck={false} type={/^Password/.test(ps)?'password':'text'} aria-label={linux?'Terminal input':'Command prompt input'} onChange={e=>setCmd(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();exec();}else if(e.key==='ArrowUp'&&hist.length){e.preventDefault();const n=Math.min(hist.length-1,hi+1);setHi(n);setCmd(hist[n]);}else if(e.key==='ArrowDown'){e.preventDefault();const n=hi-1;setHi(n);setCmd(n>=0?hist[n]:'');}else if(e.key==='Escape')e.stopPropagation();}} placeholder={appl?'show ip · ip address dhcp · ping 10.0.10.1 …':linux?'ip addr · ping -c 3 10.0.10.1 · traceroute …':'ipconfig · ping 10.0.10.1 · tracert …'}/><button type="button" className="term-run" onClick={exec}>Run</button></div>
  </div>;
 }

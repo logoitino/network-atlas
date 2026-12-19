@@ -5,7 +5,7 @@
    survives reloads; `boot` (boot system / boot nxos / boot-config) is configuration and follows startup-config. */
 import type {Board,Device} from '../board.ts';
 
-export type FwFamily='opengear'|'iosxe'|'nxos'|'eos'|'junos'|'aoscx'|'fortios'|'fortiswitch'|'fortiap'|'panos'|'ftd'|'cumulus'|'nvos'|'fboss'|'ciscoap'|'arubaap'|'unifi'|'meraki'|'none';
+export type FwFamily='opengear'|'nodegrid'|'iosxe'|'iosxr'|'nxos'|'eos'|'junos'|'aoscx'|'fortios'|'fortiswitch'|'fortiap'|'panos'|'ftd'|'cumulus'|'nvos'|'sonic'|'ciena'|'ciscoap'|'arubaap'|'unifi'|'meraki'|'none';
 export type FwImage={family:FwFamily;/** canonical version text the vendor prints (17.12.04, 10.3(4a), 4.31.2F, 23.4R2.13, FL.10.13.1040 …) */version:string;
  /** image file name as it sits on flash / the TFTP server */file:string;sizeB:number;md5:string;train?:string;codename?:string;featureSet?:string;
  /** platform software description (IOS-XE second line) */platform?:string;compiled:string;
@@ -20,19 +20,22 @@ const size=(f:string,base:number)=>base+(h32(f)%(base/50|0));
 
 /** which software family a device runs */
 export function fwFamily(d:Device|{modelKey?:unknown;kind?:string;reference?:unknown}):FwFamily{const m=mk(d as Device),r=String((d as {reference?:unknown}).reference??'').toLowerCase(),k=(d as {kind?:string}).kind;
- if(/^opengear/.test(m))return 'opengear';if(/^(wedge|minipack|backpack)/.test(m))return 'fboss';if(/^(sn\d|nvidia-sn|spectrum)/.test(m))return 'cumulus';if(/^(q\d{4}|qm\d|quantum|gb\d+-nvswitch)/.test(m))return 'nvos';
+ if(k==='patch'||k==='power'||/^(cch-\d|cat6[a-]?-\d|fhd-\d|mpo-\d|hcm-\d|vcm-\d|blank-\d|shelf-\d|fap-ose-|pon-splitter|.*-blank$)/.test(m))return 'none';
+ if(/^zpe-nodegrid/.test(m))return 'nodegrid';if(/^opengear/.test(m))return 'opengear';if(/^(wedge|minipack|backpack)/.test(m))return 'sonic';
+ if(/^(asr-?9\d+|cisco-88\d+)/.test(m))return 'iosxr';if(/^ciena-(8112|waveserver|rls)/.test(m))return 'ciena';
+ if(/^(sn\d|nvidia-sn|spectrum)/.test(m))return 'cumulus';if(/^(q\d{4}|qm\d|quantum|gb\d+-nvswitch)/.test(m))return 'nvos';
  if(/^(ms\d|mr\d|mg\d|mv\d|mx(6[4-8]|75|8[45]|95|105|250|450)\b)/.test(m))return 'meraki';if(r.startsWith('nexus')||/^(n9k|nexus)/.test(m))return 'nxos';
- if(r.startsWith('qfx')||/^(ex|qfx|mx|srx)\d/.test(m))return 'junos';if(/7368|arista|^dcs-/.test(m))return 'eos';if(/^cx-?\d/.test(m)||r.startsWith('cx-'))return 'aoscx';
+ if(r.startsWith('qfx')||/^(ex|qfx|mx|srx|ptx)\d/.test(m))return 'junos';if(/7368|arista|^dcs-/.test(m))return 'eos';if(/^cx-?\d/.test(m)||r.startsWith('cx-'))return 'aoscx';
  if(/^(fortigate|fg-)/.test(m))return 'fortios';if(/^fs-\d/.test(m))return 'fortiswitch';if(/^(fap|fortiap)/.test(m))return 'fortiap';if(/^pa-\d/.test(m))return 'panos';if(/^fpr-?\d/.test(m))return 'ftd';
  if(/^(udm|ucg|udr|uxg|usg|usw|ux\d|ux7|unvr|uck|express|u6|u7|uap)/.test(m))return 'unifi';if(k==='ap')return /^(ap-?\d|aruba)/.test(m)?'arubaap':/^(cw|c9\d|aironet)/.test(m)?'ciscoap':'none';
- if(k==='switch'||k==='router'||k==='firewall')return /^(archer|deco|nokia)/.test(m)?'none':'iosxe';return 'none';}
+ if(k==='switch'||k==='router'||k==='firewall')return /^(archer|deco|nokia|ciena-3803|polatis)/.test(m)?'none':'iosxe';return 'none';}
 
 const IOSXE=[{v:'17.09.05',cn:'Cupertino',c:'Thu 30-Nov-23 03:43'},{v:'17.12.03',cn:'Dublin',c:'Mon 08-Apr-24 22:11'},{v:'17.12.04',cn:'Dublin',c:'Tue 18-Nov-26 09:31'}];
 const iosxeVariant=(m:string)=>/^c9200/.test(m)?{pre:'cat9k_lite_iosxe',fs:'CAT9K_LITE_IOSXE',plat:'Catalyst L3 Switch Software (CAT9K_LITE_IOSXE)',base:480_000_000,rom:'17.12.1r'}
  :/^c8/.test(m)?{pre:'c8000be-universalk9',fs:'c8000be',plat:'c8000be Software (X86_64_LINUX_IOSD-UNIVERSALK9-M)',base:800_000_000,rom:'17.3(8a)'}
  :{pre:'cat9k_iosxe',fs:'CAT9K_IOSXE',plat:'Catalyst L3 Switch Software (CAT9K_IOSXE)',base:1_200_000_000,rom:/^c95|^c94/.test(m)?'17.12.1r[FC2]':'17.12.1r'};
 const AOSCX_TRAIN=(m:string)=>{const n=Number(m.match(/^cx-?(\d{4})/)?.[1]??6300);return n===6100?'PL':n===6200?'ML':n===6300||n===6400?'FL':n===8320?'TL':n===8325?'GL':n===8100||n===8360?'LL':n===10000?'DL':'FL';};
-const junosFile=(m:string,v:string)=>/^ex2300/.test(m)?`junos-arm-32-${v}.tgz`:/^ex4300/.test(m)?`jinstall-ex-4300-${v}-signed.tgz`:/^ex4/.test(m)?`junos-install-ex-arm-64-${v}.tgz`:/^qfx/.test(m)?`jinstall-host-qfx-5e-x86-64-${v}-secure-signed.tgz`:/^mx/.test(m)?`junos-vmhost-install-mx-x86-64-${v}.tgz`:`junos-install-x86-64-${v}.tgz`;
+const junosFile=(m:string,v:string)=>/^ex2300/.test(m)?`junos-arm-32-${v}.tgz`:/^ex4300/.test(m)?`jinstall-ex-4300-${v}-signed.tgz`:/^ex4/.test(m)?`junos-install-ex-arm-64-${v}.tgz`:/^qfx/.test(m)?`jinstall-host-qfx-5e-x86-64-${v}-secure-signed.tgz`:/^ptx/.test(m)?`junos-evo-install-ptx-fixed-x86-64-${v}-EVO.iso`:/^srx/.test(m)?`junos-srxsme-${v}.tgz`:/^mx/.test(m)?`junos-vmhost-install-mx-x86-64-${v}.tgz`:`junos-install-x86-64-${v}.tgz`;
 const shortModel=(m:string)=>m.replace(/^(fortigate|fg)-/,'').replace(/^fs-/,'').toUpperCase();
 
 /** every image published for this model, oldest first; the last-but-one or flagged entry is the factory default */
@@ -41,7 +44,7 @@ export function imagesFor(d:Device|{modelKey?:unknown;kind?:string}):FwImage[]{c
   case 'iosxe':{const v=iosxeVariant(m);return IOSXE.map(x=>I({version:x.v,file:`${v.pre}.${x.v}.SPA.bin`,base:v.base,codename:x.cn,featureSet:v.fs,platform:v.plat,compiled:x.c,rom:v.rom}));}
   case 'nxos':return [['10.2(6)','10.2.6.M','Fri 19-Jan-24'],['10.3(4a)','10.3.4a.M','Tue 21-Nov-23'],['10.4(3)','10.4.3.F','Thu 25-Apr-24']].map(([v,fn,c])=>I({version:v,file:`nxos64-cs.${fn}.bin`,base:2_100_000_000,compiled:c,rom:'05.47',train:fn.endsWith('.M')?'Maintenance Release':'Feature Release'}));
   case 'eos':{const all=[['4.30.6M','2024-03-14'],['4.31.2F','2023-12-21'],['4.32.2F','2024-08-01']];const min=/7060x6|7800r4|7804r4|7050dx4|7050cx4/.test(m)?2:0;return all.slice(min).map(([v,c])=>I({version:v,file:`EOS-${v}.swi`,base:1_100_000_000,compiled:c,rom:'Aboot-norcal9-9.0.3-4core'}));}
-  case 'junos':{const vs=/^ex4300/.test(m)?['21.4R3-S7.6','21.4R3-S8.4']:['22.4R3-S2.11','23.4R2.13'];return vs.map(v=>I({version:v,file:junosFile(m,v),base:/^mx/.test(m)?3_200_000_000:/^ex23/.test(m)?400_000_000:1_000_000_000,compiled:v.startsWith('21')?'2024-05-14':v.startsWith('22')?'2024-01-10':'2024-04-12',rom:/^ex2300/.test(m)?'U-Boot 2016.01':'BIOS v18.6'}));}
+  case 'junos':{const vs=/^ex4300/.test(m)?['21.4R3-S7.6','21.4R3-S8.4']:['22.4R3-S2.11','23.4R2.13'];return vs.map(v=>I({version:/^ptx/.test(m)?`${v}-EVO`:v,file:junosFile(m,v),base:/^(mx|ptx)/.test(m)?3_200_000_000:/^ex23/.test(m)?400_000_000:1_000_000_000,compiled:v.startsWith('21')?'2024-05-14':v.startsWith('22')?'2024-01-10':'2024-04-12',rom:/^ex2300/.test(m)?'U-Boot 2016.01':'BIOS v18.6'}));}
   case 'aoscx':{const t=AOSCX_TRAIN(m);return [['10.12.1060','2024-05-02'],['10.13.1040','2024-11-18']].map(([v,c])=>I({version:`${t}.${v}`,file:`${t}_${v.replace(/\./g,'_')}.swi`,base:540_000_000,train:t,compiled:c,rom:`${t}.01.13.0003`}));}
   case 'fortios':return [['7.2.10','1706','240917'],['7.4.4','2662','240514']].map(([v,b,c])=>I({version:`v${v},build${b},${c} (GA.M)`,file:`FGT_${shortModel(m)}-v${v}.M-build${b}-FORTINET.out`,base:110_000_000,compiled:c,rom:'05000014'}));
   case 'fortiswitch':return [['7.2.8','0459','240402'],['7.4.3','0841','240617']].map(([v,b,c])=>I({version:`v${v},build${b},${c} (GA)`,file:`FSW_${shortModel(m).replace(/-/g,'_')}-v${v}-build${b}-FORTINET.out`,base:52_000_000,compiled:c,rom:'04000012'}));
@@ -50,7 +53,10 @@ export function imagesFor(d:Device|{modelKey?:unknown;kind?:string}):FwImage[]{c
   case 'ftd':return [['7.2.8','25'],['7.4.2','172']].map(([v,b])=>I({version:`${v} (Build ${b})`,file:`Cisco_FTD_SSP-FP1K_Upgrade-${v}-${b}.sh.REL.tar`,base:1_400_000_000,compiled:v}));
   case 'cumulus':return [['5.11.1','2024-12-12'],['5.12.0','2025-03-04']].map(([v,c])=>I({version:v,file:`cumulus-linux-${v}-mlx-amd64.bin`,base:1_000_000_000,compiled:c}));
   case 'nvos':return [I({version:'25.02.2002',file:'nvos-amd64-25.02.2002.bin',base:1_500_000_000,compiled:'2025-02-20'})];
-  case 'fboss':return [I({version:'fboss.agent 2026.11.30 (kernel 6.4.3-0_fbk3)',file:'fboss-2026.11.30.rpm',base:300_000_000,compiled:'2026-11-30'})];
+  case 'sonic':{const asic=m==='wedge400c'?'cisco-8000':'broadcom';return [['202311.12','2024-03-18'],['202405.10','2024-11-15']].map(([v,c])=>I({version:`SONiC.${v}`,file:`sonic-${asic}-${v}.bin`,base:920_000_000,compiled:c,rom:'ONIE 2023.08'}));}
+  case 'iosxr':{const pkg=/^cisco-88/.test(m)?'8800-xr':/^asr9001/.test(m)?'asr9k-px':'asr9k-mini-x64';return [['7.7.2','2023-10-12'],['7.9.2','2024-09-20']].map(([v,c])=>I({version:v,file:`${pkg}-${v}.iso`,base:2_400_000_000,compiled:c,rom:'ROMMON 1.14'}));}
+  case 'ciena':return [I({version:m==='ciena-waveserver-5'?'waveserver-2.4.02':m==='ciena-rls'?'RLS-02.06.01':'saos-10-09-01-0188',file:`${m}-ga.pkg`,base:780_000_000,compiled:'2024-10-08'})];
+  case 'nodegrid':return [I({version:'5.10.6',file:'nodegrid-5.10.6.iso',base:640_000_000,compiled:'2024-10-19'})];
   case 'ciscoap':return [I({version:'17.12.4.0',file:'ap1g7-k9w8-tar.17.12.4.0.tar',base:90_000_000,compiled:'2024-10-01',rom:'U-Boot 108'})];
   case 'arubaap':return [I({version:'10.6.0.3_91512',file:'ArubaInstant_Norma_10.6.0.3_91512',base:70_000_000,compiled:'2024-09-12'})];
   case 'unifi':{const ap=/^(u6|u7|uap)/.test(m),sw=/^(usw|express)/.test(m);const v=ap?'6.6.77':sw?'7.1.26':'4.1.13';return [I({version:v,file:`${ap?'BZ':sw?'US':'UOS'}.v${v}.bin`,base:ap?20_000_000:sw?30_000_000:1_000_000_000,compiled:'2024-11-04'})];}
@@ -73,7 +79,7 @@ export const fsName=(d:Device)=>({nxos:'bootflash:',junos:'/var/tmp',eos:'flash:
 
 /** files on flash (factory set + files the user copied in) */
 export function flashFiles(d:Device):FwFile[]{const st=fwState(d);const run=runningImage(d);const f=fwFamily(d);const out:FwFile[]=[];
- if(run&&f!=='meraki'&&f!=='fboss'){if(f==='iosxe'&&(st.mode??'install')==='install'){const v=run.version;const pre=run.file.replace(/\.\d.*$/,'');out.push({name:'packages.conf',size:7_812},...['rpbase','rpboot','guestshell','srdriver','webui'].map((p,i)=>({name:`${pre}-${p}.${v}.SPA.pkg`,size:[452_412_416,59_412_888,8_401_920,409_604,28_211_200][i]})));}
+ if(run&&f!=='meraki'&&f!=='sonic'){if(f==='iosxe'&&(st.mode??'install')==='install'){const v=run.version;const pre=run.file.replace(/\.\d.*$/,'');out.push({name:'packages.conf',size:7_812},...['rpbase','rpboot','guestshell','srdriver','webui'].map((p,i)=>({name:`${pre}-${p}.${v}.SPA.pkg`,size:[452_412_416,59_412_888,8_401_920,409_604,28_211_200][i]})));}
   else out.push({name:run.file,size:run.sizeB,md5:run.md5});}
  for(const x of st.files??[])if(!out.some(o=>o.name===x.name))out.push(x);
  if(f==='iosxe')out.push({name:'nvram_config',size:2_097_152},{name:'vlan.dat',size:3_516});return out;}
@@ -85,8 +91,18 @@ export function deleteFlashFile(net:Record<string,unknown>,name:string):boolean{
 /** image files a lab server offers over TFTP/FTP (net.ftpFiles), any vendor */
 export function serverFiles(srv:Device|undefined):FwFile[]{return ((srv?.net as {ftpFiles?:{name:string;size:number}[]}|undefined)?.ftpFiles??[]).map(x=>({name:x.name,size:x.size}));}
 /** every published image of every family (for the server software depot and tests) */
-export function vendorDepot():FwImage[]{const seen=new Map<string,FwImage>();const samples=['c9300-48p','c9200l-24p-4x','c8300-2n2s-4t2x','n9k-c93180yc-fx3','dcs-7050cx3-32s','dcs-7060x6-64pe','ex2300-48p','ex4300-48p','ex4400-48p','qfx5120-48y','mx204','cx-6100-24g','cx-6300m','cx-8325-jl625a','fortigate-100f','fs-148f-poe','pa-3220','fpr-1140','sn5600'];
- for(const m of samples){const k=/^(c9|c8|n9k|dcs|ex|qfx|mx|cx|forti|fs|pa|fpr|sn)/.test(m)?(m.startsWith('fs')?'switch':/^(fortigate|pa|fpr)/.test(m)?'firewall':/^(c8|mx2)/.test(m)?'router':'switch'):'switch';for(const i of imagesFor({modelKey:m,kind:k}))seen.set(i.file,i);}return [...seen.values()];}
+export function vendorDepot():FwImage[]{const seen=new Map<string,FwImage>();
+ const samples:[string,Device['kind']][]=[
+  ['c9300-48p','switch'],['c9200l-24p-4x','switch'],['c8300-2n2s-4t2x','router'],['asr9001','router'],['asr9902','router'],['cisco-8808','router'],
+  ['n9k-c93180yc-fx3','switch'],['dcs-7050cx3-32s','switch'],['dcs-7060x6-64pe','switch'],
+  ['ex2300-48p','switch'],['ex4300-48p','switch'],['ex4400-48p','switch'],['qfx5120-48y','switch'],['mx204','router'],['ptx10008','router'],['srx1500','firewall'],
+  ['cx-6100-24g','switch'],['cx-6300m','switch'],['cx-8325-jl625a','switch'],
+  ['fortigate-100f','firewall'],['fs-148f-poe','switch'],['pa-3220','firewall'],['fpr-1140','firewall'],
+  ['sn5600','switch'],['wedge400','switch'],['wedge400c','switch'],
+  ['ciena-8112','switch'],['ciena-waveserver-5','router'],['ciena-rls','router'],
+  ['opengear-cm8148','switch'],['zpe-nodegrid-t48r','server'],
+ ];
+ for(const [m,k] of samples)for(const i of imagesFor({modelKey:m,kind:k}))seen.set(i.file,i);return [...seen.values()];}
 
 /** Boot-time image selection: the boot variable's first existing file wins; else the running image stays. Returns the new state. */
 export function bootSelect(d:Device):{state:FwState;image:FwImage|undefined;note?:string}{const st={...fwState(d)};const files=flashFiles(d);let note:string|undefined;

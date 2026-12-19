@@ -28,8 +28,8 @@ const GREEN='#2fd27a',AMBER='#f2a531',RED='#e0473a',BLUE='#3b82f6',OFF='#23292d'
 export function moduleOfPort(d:D,port:string):string|undefined{
  const m=d.modelKey,j=panelSpec(d).jacks.find(x=>x.slot===port);if(!j)return;
  if(j.module)return j.module;
- if(m==='minipack'||m==='minipack2'){const n=j.label.match(/^eth(\d+)\//)?.[1];return n?`PIM${n}`:undefined;}
- if(m==='backpack'){const n=j.label.match(/^eth(\d+)\//)?.[1];return n?`LC${n}`:undefined;}
+ if(m==='minipack'||m==='minipack2'){const n=(j.label.match(/PIM(\d+)\//)??j.label.match(/^eth(\d+)\//))?.[1];return n?`PIM${n}`:undefined;}
+ if(m==='backpack'){const n=(j.label.match(/LC(\d+)\//)??j.label.match(/^eth(\d+)\//))?.[1];return n?`LC${n}`:undefined;}
  if(m==='arista-7368x4'){const n=j.label.match(/^Ethernet(\d+)\//)?.[1];return n?`LC${n}`:undefined;}
  if((m==='c9300-48p'||(!m&&d.kind==='switch'&&!d.reference))&&/^Te1\/1\//.test(j.label))return 'NM';
  if(m==='gb300-compute-tray'){const cx=j.label.match(/^CX8 (\d)/)?.[1];if(cx)return `CX8-${cx}`;if(/^DPU/.test(j.label))return 'DPU';}

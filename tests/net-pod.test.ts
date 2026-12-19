@@ -4,7 +4,7 @@ import {createNetRuntime} from '../src/net/engine.ts';
 
 test('Meta pod preset: first cross-rack ping succeeds; RSW holds 4 ECMP paths; traceroute is deterministic',()=>{
  const b=metaPodPreset(),byName=(p:string)=>b.devices.find(d=>d.name.startsWith(p))!;
- const src=byName('twshared101'),rsw=byName('rsw001'),rt=createNetRuntime();
+ const src=byName('node101'),rsw=byName('rsw001'),rt=createNetRuntime();
  const p=rt.ping(b,src.id,'10.2.1.13',{count:3});
  const replies=p.output.filter(l=>/^64 bytes from 10\.2\.1\.13/.test(l)).length;
  assert.ok(replies>=2,p.output.join('\n')+'\n'+p.events.filter(e=>e.action==='drop').map(e=>e.reason).join('\n'));

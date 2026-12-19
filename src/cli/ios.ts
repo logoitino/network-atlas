@@ -1827,6 +1827,25 @@ execG.add('show switch stack-ports',c=>{const st=stackOf(c.b,c.d.id);const ms=st
 
 function nmOf(c:Ctx){return (p:string)=>c.f==='ios'?S.ifDisplay(c.d,p,false):cliName(c.d,p);}
 execG.add('test cable-diagnostics tdr interface <IF>',(c,a)=>ok(`TDR test started on interface ${nmOf(c)(a[0])}\nA TDR test can take a few seconds to run on an interface\nUse 'show cable-diagnostics tdr' to read the TDR results.`));
+// Catalyst 9800 IOS-XE Wireless LAN Controller operational commands
+execG.add('show wireless summary',c=>{
+ const aps=c.b.devices.filter(x=>x.kind==='ap'&&/^(cw|c9\d|aironet)/i.test(String(x.modelKey??'')));
+ const cl=c.b.devices.filter(x=>x.net?.wifi);
+ return ok([`Wireless Controller Summary (${pidOf(c.d)})`,'-------------------------------------------------',`Management Interface       : ${Object.values(extOf(c.d).svis??{})[0]?.ip??Object.values(extOf(c.d).ifaces??{})[0]?.ip??'unassigned'}`,`CAPWAP UDP Ports           : 5246 (Control), 5247 (Data)`,`Joined Cisco APs           : ${aps.length}`,`Active Wireless Clients    : ${cl.length}`,`HA SSO State               : Standalone Active`].join('\n'));
+});
+execG.add('show ap summary',c=>{
+ const aps=c.b.devices.filter(x=>x.kind==='ap'&&/^(cw|c9\d|aironet)/i.test(String(x.modelKey??'')));
+ return ok([`Number of APs: ${aps.length}`,'','AP Name              Slots  AP Model         Ethernet MAC       Radio MAC          State        IP Address',...aps.map(a=>`${hostLabel(a).padEnd(21)}3      ${pidOf(a).padEnd(17)}${fmtMac(macFor(a.id,'Cu1'),'cisco').padEnd(19)}${fmtMac(macFor(a.id,'w0'),'cisco').padEnd(19)}Registered   ${a.net?.host?.ip??a.net?.lease?.ip??'0.0.0.0'}`)].join('\n'));
+});
+execG.add('show wlan summary',c=>{
+ const ssids=[...new Map(c.b.devices.filter(x=>x.kind==='ap').flatMap(a=>(a.net?.ssids??[]).map(s=>[s.name,s] as const))).values()];
+ return ok([`Number of WLANs: ${ssids.length}`,'','WLAN ID  Profile Name / SSID               Status    Interface Name',...ssids.map((w,i)=>`${String(i+1).padEnd(9)}${`${w.name} / ${w.name}`.padEnd(34)}UP        VLAN${w.vlan??1}`)].join('\n'));
+});
+execG.add('show wireless client summary',c=>{
+ const cl=c.b.devices.filter(x=>x.net?.wifi);
+ return ok([`Number of Clients: ${cl.length}`,'','MAC Address       AP Name          Status      WLAN  Protocol   Method',
+  ...cl.map(x=>`${fmtMac(macFor(x.id,'Cu1'),'cisco').padEnd(18)}${(c.b.devices.find(a=>a.id===x.net?.wifi?.ap)?.name??'AP1').slice(0,16).padEnd(17)}Run         1     11ax(5)    SAE/PSK`)].join('\n'));
+});
 
 // ---- physical-layer interface settings (FEC, MTU, PoE, storm-control, LLDP/CDP)
 function physLines(f:string,c:IfExt):string[]{const L:string[]=[];

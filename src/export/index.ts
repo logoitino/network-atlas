@@ -80,7 +80,7 @@ export function designReport(b:Board,opts:ReportOpts={}):string{
   '<li>Cable lengths are estimates (in-rack patch 0.5–3 m by U distance; 3 m + 0.6 m per rack position and +3 m per row between racks; map distance otherwise). Survey the site before ordering.</li>',
   '<li>Power figures are typical/maximum class values from public datasheets or illustrative estimates; confirm with vendor power calculators.</li>',
   '<li>Prices are user-entered in the project price list; the tool never invents prices. Lines without a price are excluded from the total.</li>',
-  '<li>Configurations are lab renderings of the simulated device state (IOS/NX-OS/EOS running-config, Junos set commands, FBOSS agent summary) — review before applying to production devices.</li>',
+  '<li>Configurations are lab renderings of the simulated device state (IOS/IOS XR/NX-OS/EOS running-config, Junos set commands, SONiC config_db.json, Ciena SAOS config) — review before applying to production devices.</li>',
   '</ul>',`<h3>Simulation coverage</h3>`,table(['Area','Feature','In Network Atlas','Notes'],coverageRows().map(r=>[r.area,r.feature,r.status,r.detail])),'</section>');
  H.push('</main></body></html>');
  return H.join('\n');

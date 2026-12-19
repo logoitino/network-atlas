@@ -102,12 +102,12 @@ test('No-op audit: stored settings appear in running-config and take effect (DTP
  const c0=show(b,'s1','show interfaces Gi1/0/1',rt);assert.match(c0,/Last clearing of "show interface" counters never/);runLiveCli(b,'s1',{mode:'exec',port:''},'clear counters Gi1/0/1',rt);assert.match(show(b,'s1','show interfaces Gi1/0/1',rt),/Last clearing of "show interface" counters 00:00:0\d/);
 });
 
-test('Read-only FTD diagnostic CLI, FBOSS config session, PAN-OS layer2 VLAN interface, realistic show version',()=>{
+test('Read-only FTD diagnostic CLI, SONiC config & save, PAN-OS layer2 VLAN interface, realistic show version',()=>{
  const rt=newRt();let b=board([dev('firewall','f','FTD','fpr-1140'),dev('switch','w','RSW','wedge400'),dev('firewall','p','PA','pa-3220'),dev('workstation','pc','PC','optiplex-7010t'),dev('switch','n','N9K','nexus-9336c-fx2')]);
  let s=consoleStartCli(b.devices[0]);for(const l of ['system support diagnostic-cli','enable','']){s=runLiveCli(b,'f',s,l,rt).session;}
  assert.match(runLiveCli(b,'f',s,'configure terminal',rt).output,/read-only[\s\S]*Firepower Device Manager/);
- let r=runLiveCli(b,'w',{mode:'exec',port:''},'fboss2 config interface eth1/1/1 description uplink',rt);assert.match(r.output,/staged in config session/);assert.equal(r.board.devices[1].net?.ifaces?.Fo1?.description,undefined);
- assert.match(runLiveCli(r.board,'w',r.session,'fboss2 config session diff',rt).output,/\+.*"description": "uplink"/);r=runLiveCli(r.board,'w',r.session,'fboss2 config session commit',rt);assert.match(r.output,/committed[\s\S]*wedge_agent/);
+ let r=runLiveCli(b,'w',{mode:'exec',port:''},'sudo config interface description Ethernet0 "uplink"',rt);assert.equal(r.board.devices[1].net?.ifaces?.Fo1?.description,'uplink');
+ r=runLiveCli(r.board,'w',r.session,'sudo config save -y',rt);assert.match(r.output,/Saving \/etc\/sonic\/config_db\.json/);
  const P=ports(b.devices[2]).map(p=>cliName(b.devices[2],p));b=link(b,'pc','Ethernet','p',P[2]);
  const pr=cli(b,'p',['configure',`set network interface ethernet ${P[2]} layer2`,`set network vlan V10 interface ${P[2]}`,'set network vlan V10 virtual-interface interface vlan.10','set network interface vlan units vlan.10 ip 10.10.10.1/24','set network profiles interface-management-profile PING ping yes','set network interface vlan units vlan.10 interface-management-profile PING','set zone trust network layer3 vlan.10','commit'],rt);assert.deepEqual(pr.errors,[]);
  b=host(pr.b,'pc',['netsh interface ip set address "Ethernet" static 10.10.10.5 255.255.255.0 10.10.10.1'],rt).b;rt.ping(b,'pc','10.10.10.1',{count:1});assert.ok(rt.ping(b,'pc','10.10.10.1').ok,'PAN-OS vlan.10 virtual interface answers its layer2 member');

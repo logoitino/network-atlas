@@ -46,7 +46,7 @@ function portRefProblems(b:Board,text:string):string[]{
  return out;
 }
 const PROSE=/ on (?:both|each|all|\S+\d)| — | should | shows | is .*\?|…|\(or |\bfrom privileged\b| for /;
-const CMD=/^(configure terminal|interface |switchport |ip |no |vlan |name |spanning-tree |router |network |hostname |enable |banner |line |password |login|copy |show |encapsulation |channel-group |access-list |username |crypto |ntp |logging |snmp-server |default-router |dns-server |transport |router-id |fboss2 |shutdown|standby |write memory|service |exec-timeout )/;
+const CMD=/^(configure terminal|interface |switchport |ip |no |vlan |name |spanning-tree |router |network |hostname |enable |banner |line |password |login|copy |show |encapsulation |channel-group |access-list |username |crypto |ntp |logging |snmp-server |default-router |dns-server |transport |router-id |sudo |shutdown|standby |write memory|service |exec-timeout )/;
 export function hintCommands(h:string):string[]{return h.replace(/\.$/,'').split(/\s*(?:→|;|, then |\bthen\b|, and | and (?=ip |no |show )|\/ (?=[a-z]))\s*/).map(x=>x.replace(/^(On \S+: |Global config: |In \S+: |On both: )/i,'').replace(/\.$/,'').replace(/\s*\([^)]*\)$/,'').replace(/, fix the cause$/,'').trim()).filter(x=>CMD.test(x)&&!PROSE.test(x));}
 
 for(const e of EXERCISES){
@@ -62,7 +62,7 @@ for(const e of EXERCISES){
     out.push(...portRefProblems(b,l).map(x=>`${t.id} ui: ${x}`));
     const pick=l.match(/^Pick (.+?)(?: from the cable tray| in the tray| and | \(|$)/);if(pick&&!TRAY.some(k=>CABLE_TYPES[k].label===pick[1]))out.push(`${t.id} ui: "${pick[1]}" is not a cable-tray label`);
     for(const [i,seg] of l.split(/\s*→\s*/).entries()){const head=seg.trim();if(!head||(i>0&&/^[a-z]/.test(head)))continue;
-     const ok=UI_WORDS.some(w=>head.startsWith(w))||b.devices.some(d=>head.startsWith(d.name)||head.startsWith(d.name.split('.')[0]))||/^(Rack|OpenU|U\d|PSU|Fan|eth|Gi|Te|Twe|Hu|PP\d|LC|Default|Subnet|check|SYST|both|every|\d)/.test(head);
+     const ok=UI_WORDS.some(w=>head.startsWith(w))||b.devices.some(d=>head.startsWith(d.name)||head.startsWith(d.name.split('.')[0]))||/^(Rack|OpenU|U\d|PSU|Fan|Ethernet|eth|Gi|Te|Twe|Hu|PP\d|LC|Default|Subnet|check|SYST|both|every|\d)/.test(head);
      if(!ok)out.push(`${t.id} ui: "${head}" does not name a real UI control, device or port`);}
    }
   }
@@ -84,7 +84,7 @@ for(const e of EXERCISES){
     const st=steps.find(s=>s.lines.some(l=>tok2(l)===tok2(h)||l.trim().toLowerCase()===h.toLowerCase()))??steps[0];
     const idx=st.lines.findIndex(l=>tok2(l)===tok2(h)||l.trim().toLowerCase()===h.toLowerCase());
     const dv=b0.devices.find(x=>x.id===st.device);let b=b0,ss=dv&&needsSetup(dv)?consoleStartCli(dv):initialCli;
-    const prefix=idx>=0?st.lines.slice(0,idx):(/^(show|copy|write|fboss2|configure)/.test(h)?[]:['configure terminal']);
+    const prefix=idx>=0?st.lines.slice(0,idx):(/^(show|copy|write|sudo|configure)/.test(h)?[]:['configure terminal']);
     for(const l of prefix){const r=runLiveCli(b,st.device,ss,l,rt);b=r.board;ss=r.session;}
     const r=runLiveCli(b,st.device,ss,h,rt);if(CLI_ERR.test(r.output))out.push(`${t.id}: hint command "${h}" → ${r.output.split('\n').find(x=>CLI_ERR.test(x))?.trim()}`);
    }
