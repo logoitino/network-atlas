@@ -1,28 +1,33 @@
-/* DESIGN PHILOSOPHY: Field ledger — Swiss-style ruled rows, quiet Studio neutrals,
-   and one green action. Inherited Studio sans for labels, local mono for aligned
-   counts. Stacked at narrow widths; no card grid or row animations. */
+/* DESIGN PHILOSOPHY: Swiss Field Ledger — crisp ruled rows, tabular monospace numerals,
+   quiet Studio neutrals (#f4f7f8 / #e3eaee), and one emerald primary accent (#0b7a5a).
+   Asymmetric KPI callout strip -> collapsible assumptions -> ruled line-item ledger.
+   Zero card soup, zero decorative emoji, responsive container queries down to 390px. */
 .st-logistics{container:st-logistics / inline-size;min-width:0;--st-logistics-line:#e3eaee;--st-logistics-target:36px}
 .st-logistics-head{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:var(--sp-2,8px) var(--sp-4,16px)}
 .st-logistics-head>div{flex:1 1 16rem;min-width:0}
 .st-logistics .st-logistics-head h3{margin:0 0 var(--sp-1,4px);font-weight:var(--atlas-panel-title-w,650)}
 .st-logistics-head p{color:var(--atlas-help,#5b6b73);margin:0;max-width:68ch}
+.st-logistics-head-actions{display:flex;flex-wrap:wrap;gap:var(--sp-2,8px);align-items:center}
 .st-logistics-summary,.st-logistics-empty{margin:var(--sp-3,12px) 0 0;padding:var(--sp-2,8px) var(--sp-3,12px);border-radius:var(--atlas-field-r,6px);background:#f4f7f8;color:#33454d}
-.st-logistics-summary strong,.st-logistics-quantity strong{font-variant-numeric:tabular-nums}
+.st-logistics-summary strong,.st-logistics-quantity strong,.st-est-kpi strong,.st-est-ext{font-variant-numeric:tabular-nums}
 .st-logistics-list{list-style:none;padding:0;margin:var(--sp-2,8px) 0 0}
-.st-logistics-material,.st-logistics-entry{border-bottom:1px solid var(--st-logistics-line);min-width:0}
+.st-logistics-material,.st-logistics-entry,.st-est-row{border-bottom:1px solid var(--st-logistics-line);min-width:0}
 .st-logistics-list>li:last-child{border-bottom:0}
 .st-logistics-material{display:grid;align-items:start;gap:var(--sp-3,12px);padding:var(--sp-3,12px) 0}
 .st-logistics-name,.st-logistics-entry-copy{display:grid;gap:var(--sp-1,4px);min-width:0;overflow-wrap:anywhere}
-.st-logistics-meta{font-size:var(--fs-xs,11px);color:var(--atlas-help,#5b6b73)}
+.st-logistics-meta{font-size:var(--fs-xs,11px);color:var(--atlas-help,#5b6b73);display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+.st-logistics-link{color:#095c96;text-decoration:underline;text-underline-offset:2px;font-weight:500;word-break:break-all}
+.st-logistics-link:hover{color:#063f68}
 .st-logistics-state{justify-self:start;max-width:100%;padding:0 var(--sp-2,8px);border-radius:999px;background:#eef3f5;color:#33454d;line-height:1.8;font-weight:600;font-size:var(--fs-xs,11px)}
 .st-logistics-state[data-tone=warn]{background:#fef3c7;color:#92400e}
 .st-logistics-state[data-tone=ok]{background:#e6f4ef;color:#0b6b4f}
+.st-logistics-state[data-tone=info]{background:#e6f0fa;color:#0b4f82}
 .st-logistics-quantities{display:grid;align-items:start;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-2,8px)}
 .st-logistics-quantity,.st-logistics-field,.st-logistics-fields>label{display:grid;align-content:start;gap:var(--sp-1,4px);min-width:0;overflow-wrap:anywhere}
-.st-logistics-quantity :is(label,span),.st-logistics-fields label{color:#33454d;font-weight:600}
+.st-logistics-quantity :is(label,span),.st-logistics-fields label{color:#33454d;font-weight:600;font-size:var(--fs-xs,11.5px)}
 .st-logistics-quantity :is(strong,input){font-family:ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
 .st-logistics-quantity strong{display:flex;align-items:center;min-height:var(--st-logistics-target)}
-.st-logistics-error{color:var(--atlas-danger,#b42318)}
+.st-logistics-error{color:var(--atlas-danger,#b42318);font-size:var(--fs-xs,11px)}
 main.studio .st-main .st-logistics button,main.studio .st-main .st-logistics :is(input,select,textarea){min-height:var(--st-logistics-target)}
 main.studio .st-main .st-logistics :is(input,select,textarea){box-sizing:border-box;width:100%;min-width:0}
 main.studio .st-main .st-logistics-quantity input{font-family:ui-monospace,Menlo,monospace}
@@ -31,9 +36,50 @@ main.studio .st-main .st-logistics-entry-toggle{display:grid;grid-template-colum
 .st-logistics-entry-toggle[aria-expanded=true] .st-logistics-entry-copy>strong{color:var(--atlas-primary,#0b7a5a)}
 .st-logistics-entry-toggle:focus-visible{outline-offset:-2px}
 .st-logistics-blocker{margin:0 var(--sp-2,8px) var(--sp-2,8px);color:#33454d;white-space:pre-wrap;overflow-wrap:anywhere}
-.st-logistics-fields{display:grid;gap:var(--sp-2,8px) var(--sp-3,12px);padding:var(--sp-2,8px);border-top:1px solid var(--st-logistics-line);background:#f9fbfc}
+.st-logistics-fields{display:grid;gap:var(--sp-2,8px) var(--sp-3,12px);padding:var(--sp-2,10px);border-top:1px solid var(--st-logistics-line);background:#f9fbfc;border-radius:0 0 6px 6px}
 .st-logistics-wide{grid-column:1/-1}
 .st-logistics-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--sp-2,8px);padding:var(--sp-2,8px)}
-@container st-logistics (min-width:420px){.st-logistics-quantities{grid-template-columns:repeat(4,minmax(0,1fr))}.st-logistics-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@container st-logistics (min-width:680px){.st-logistics-material{grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:var(--sp-4,16px)}}
+
+/* Estimating KPI strip, assumptions drawer & custom product ledger */
+.st-est-kpis{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--sp-2,8px);margin:var(--sp-3,12px) 0}
+.st-est-kpi{padding:var(--sp-2,10px) var(--sp-3,12px);border:1px solid var(--st-logistics-line);border-radius:6px;background:#fafcfd;display:grid;gap:2px;min-width:0}
+.st-est-kpi.primary{background:#f0f8f5;border-color:#bfe3d4}
+.st-est-kpi small{font-size:11px;color:#51626a;text-transform:uppercase;letter-spacing:.03em;font-weight:600}
+.st-est-kpi strong{font-size:1.2rem;font-family:ui-monospace,Menlo,monospace;color:#102229}
+.st-est-kpi.primary strong{color:#096348}
+.st-est-kpi span{font-size:11.5px;color:#51626a}
+.st-est-alert{margin:var(--sp-2,8px) 0;padding:var(--sp-2,8px) var(--sp-3,12px);border-radius:6px;background:#fff8eb;border:1px solid #f2cb80;color:#7c3a0a;font-size:12.5px}
+.st-est-cats{display:flex;flex-wrap:wrap;gap:6px;margin:var(--sp-2,8px) 0}
+.st-est-cat-pill{font-size:11.5px;padding:3px 9px;border-radius:999px;background:#f2f5f7;color:#2c3d45;font-variant-numeric:tabular-nums}
+.st-est-controls{margin:var(--sp-3,12px) 0;border:1px solid var(--st-logistics-line);border-radius:6px;background:#fafcfd}
+.st-est-controls>summary{cursor:pointer;padding:var(--sp-2,10px) var(--sp-3,12px);font-weight:600;color:#1e3038;list-style-position:inside}
+.st-est-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--sp-2,10px);padding:var(--sp-3,12px);border-top:1px solid var(--st-logistics-line)}
+.st-est-grid label{display:grid;gap:4px;font-size:12px;font-weight:600;color:#33454d;min-width:0}
+.st-est-grid label.st-est-inline-check{display:flex;align-items:center;gap:8px;grid-column:1/-1;font-weight:500}
+.st-est-grid label.st-est-inline-check input{width:auto;min-height:18px}
+.st-est-add-form{margin:var(--sp-3,12px) 0;padding:var(--sp-3,12px);border:1px solid #c6dfd4;border-radius:6px;background:#f6fbf9}
+.st-est-add-form h4{margin:0 0 var(--sp-2,8px);font-size:13.5px;color:#102a22}
+.st-est-row{display:grid;gap:var(--sp-2,8px);padding:var(--sp-3,12px) 0;align-items:start}
+.st-est-row-main{display:grid;gap:var(--sp-2,8px);align-items:start;min-width:0}
+.st-est-price-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-2,8px);align-items:start}
+.st-est-ext-box{display:grid;gap:4px;min-width:0}
+.st-est-ext-box>span{font-size:11.5px;font-weight:600;color:#33454d}
+.st-est-ext{display:flex;align-items:center;min-height:var(--st-logistics-target);font-family:ui-monospace,Menlo,monospace;font-weight:600;color:#102229}
+.st-est-toolbar{display:flex;flex-wrap:wrap;gap:var(--sp-2,8px);align-items:center;margin-top:var(--sp-3,12px);padding-top:var(--sp-2,8px);border-top:1px solid var(--st-logistics-line)}
+.st-filter-pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:var(--sp-2,8px)}
+main.studio .st-main .st-logistics .st-pill-btn{min-height:28px;padding:2px 10px;border-radius:999px;font-size:11.5px}
+main.studio .st-main .st-logistics .st-pill-btn[aria-pressed=true]{background:#0b7a5a;color:#fff;border-color:#0b7a5a}
+
+@container st-logistics (min-width:420px){
+ .st-logistics-quantities{grid-template-columns:repeat(4,minmax(0,1fr))}
+ .st-logistics-fields,.st-est-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .st-est-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .st-est-price-cols{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr) auto}
+}
+@container st-logistics (min-width:680px){
+ .st-logistics-material{grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:var(--sp-4,16px)}
+ .st-est-row-main{grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:var(--sp-4,16px)}
+ .st-est-kpis{grid-template-columns:1.25fr 1fr 1fr 1fr}
+ .st-est-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
 @media (pointer:coarse){.st-logistics{--st-logistics-target:44px}}
