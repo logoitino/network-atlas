@@ -69,6 +69,18 @@ export const EXERCISE_SKILLS:Record<string,SkillId[]>={
  'dc-rsw-bringup':['datacenter','optics'],
  'dc-ecmp-plane-failure':['datacenter','traffic'],
  'dc-fboss-dark-optic':['datacenter','troubleshooting'],
+ 'ospf-multi-area':['ospf','routing'],
+ 'isis-sp-core':['routing'],
+ 'bgp-te-rr':['routing'],
+ 'vxlan-evpn-leaf-spine':['datacenter','switching'],
+ 'vrf-mpls-l3vpn':['routing'],
+ 'ipsec-gre-vpn':['security','routing'],
+ 'ise-dot1x-nac':['security','switching'],
+ 'dai-arp-security':['security','switching'],
+ 'multicast-pim-igmp':['routing','traffic'],
+ 'load-balancer-vip':['services','services-l7'],
+ 'wan-5g-bfd-failover':['routing','troubleshooting'],
+ 'wlc-wpa3-enterprise':['security','optics'],
 };
 
 /** Exercises written but waiting on simulator features (kept in sync with PENDING in index.ts by a test). */
@@ -77,10 +89,10 @@ const ALL_PATH:{stage:string;exercises:string[]}[]=[
  {stage:'Zero to network',exercises:['meet-your-switch','first-boot','mgmt-address','secure-ssh','switch-basics','name-things','time-and-logs','web-page','seven-layers']},
  {stage:'Foundations',exercises:['rack-and-stack','cable-small-office','optics-101','patch-panel-cabling']},
  {stage:'Switching',exercises:['vlans-access','trunk-native','stp-root-portfast','etherchannel-lacp','vtp-basics']},
- {stage:'Routing',exercises:['router-on-a-stick','l3-switch-svi','static-routes','rip-v2','eigrp-basics','ppp-chap','ospf-single-area','ebgp-peering','hsrp-tracking','dual-isp-campus']},
- {stage:'Services & security',exercises:['dhcp-relay','ipv6-slaac','pppoe-dialer','nat-pat','acl-extended','firewall-zones','port-security','dhcp-snooping']},
+ {stage:'Routing',exercises:['router-on-a-stick','l3-switch-svi','static-routes','rip-v2','eigrp-basics','ppp-chap','ospf-single-area','ospf-multi-area','isis-sp-core','ebgp-peering','bgp-te-rr','vrf-mpls-l3vpn','multicast-pim-igmp','hsrp-tracking','dual-isp-campus','wan-5g-bfd-failover']},
+ {stage:'Services & security',exercises:['dhcp-relay','ipv6-slaac','dai-arp-security','pppoe-dialer','nat-pat','load-balancer-vip','ipsec-gre-vpn','acl-extended','firewall-zones','port-security','dhcp-snooping','ise-dot1x-nac','wlc-wpa3-enterprise']},
  {stage:'Troubleshooting',exercises:['ts-trunk-vlans','ts-host-gateway','ts-fiber-down','traffic-bottleneck','traffic-voice','qos-voice']},
- {stage:'Data center',exercises:['orv3-sled-install','dc-rack-power','dc-orv3-rack','dc-rsw-bringup','dc-ecmp-plane-failure','dc-fboss-dark-optic']},
+ {stage:'Data center',exercises:['orv3-sled-install','dc-rack-power','dc-orv3-rack','dc-rsw-bringup','vxlan-evpn-leaf-spine','dc-ecmp-plane-failure','dc-fboss-dark-optic']},
 ];
 /** Ordered stages; every mapped exercise appears exactly once. */
 const PATH=ALL_PATH.map(s=>({stage:s.stage,exercises:s.exercises.filter(id=>!PENDING_IDS.has(id))})).filter(s=>s.exercises.length);

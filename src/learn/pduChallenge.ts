@@ -23,7 +23,7 @@ export type EventContext={routed?:boolean;transit?:boolean;continues?:boolean;th
 
 /** The answer to "what does this device do with it": a router's receive-then-send of a packet that is not its own is a forward. */
 /** control-plane hellos are link-local: never routed, so a receive or send of one is never a forward */
-const CONTROL=/^(STP|CDP|LLDP|LACP|VTP|RIP|EIGRP|OSPF|OSPFv3|HSRP|VRRP)$/;
+const CONTROL=/^(STP|CDP|LLDP|LACP|VTP|ISIS|RIP|EIGRP|OSPF|OSPFv3|HSRP|VRRP)$/;
 export function effectiveAction(e:Pick<SimEvent,'action'>&{kind?:string},cx:EventContext={}):ChoiceId{
  const a=(e.action in ACTION_TEXT?e.action:'forward') as ChoiceId;if(e.kind&&CONTROL.test(e.kind))return a;
  if(a==='send'&&cx.transit)return 'forward';
@@ -36,9 +36,11 @@ export function effectiveAction(e:Pick<SimEvent,'action'>&{kind?:string},cx:Even
 export function decidingLayer(e:Pick<SimEvent,'action'|'reason'|'kind'>,role:DeviceRole,cx:EventContext|boolean={}):{layer:number;why:string}{
  const c0:EventContext=typeof cx==='boolean'?{routed:cx}:cx,c:EventContext=CONTROL.test(e.kind)?{...(c0.dropReason?{dropReason:c0.dropReason}:{})}:c0;
  const r=(e.reason||c.dropReason||'').toLowerCase(),act=effectiveAction(e,c);
- const L2C=/^(STP|CDP|LLDP|LACP|VTP)$/.test(e.kind),notMine=/does not run|has not joined|nothing listens|is not in (hsrp|vrrp) group|but not as \d|no ospf neighbour|is not running|is passive in|ignores this rip/i.test(r),
+ const L2C=/^(STP|CDP|LLDP|LACP|VTP|ISIS)$/.test(e.kind),notMine=/does not run|has not joined|nothing listens|is not in (hsrp|vrrp) group|but not as \d|no ospf neighbour|is not running|is passive in|ignores this rip/i.test(r),
   /* a switch flooding a hello, or an STP-blocked port dropping one, is still decided by that layer's own rules below */
   L3C=/^(RIP|EIGRP|OSPF|OSPFv3|HSRP|VRRP)$/.test(e.kind)&&(act==='send'||act==='receive'||act==='drop'&&notMine);
+ /* control-plane hellos (batch 2b): the protocol, not a forwarding table, decided */
+ if(L2C&&e.kind==='ISIS'&&(act==='send'||act==='receive'||(act==='drop'&&notMine)))return {layer:2,why:act==='drop'?`IS-IS IIH runs directly over IEEE 802.3 + LLC (CLNS, no IP header): ${e.reason||c.dropReason}.`:act==='send'?'IS-IS sends its IIH hello directly inside an IEEE 802.3 + LLC (0xFE/0xFE) CLNS frame to a link-local multicast MAC (01:80:c2:00:00:14/15 or 09:00:2b:00:00:05) without IP.':'The router reads the CLNS IS-IS Hello frame directly from Layer 2 LLC (0xFE/0xFE) — no IP header or default gateway is used.'};
  /* control-plane hellos (batch 2b): the protocol, not a forwarding table, decided */
  if(L2C&&(act!=='drop'||notMine))return {layer:2,why:act==='drop'?`${e.kind} is a layer 2 control protocol: a device that does not run it discards the frame at layer 2.`:act==='send'?`${e.kind} is a layer 2 control protocol: the frame goes to a reserved multicast MAC on this one link and is never forwarded or routed.`:`The device's layer 2 control plane reads the ${e.kind} frame (it is addressed to a reserved multicast MAC, not to an IP).`};
  if(L3C&&act==='drop'&&/has not joined/.test(r))return {layer:2,why:'The network card only accepts the multicast groups (multicast MACs) the device has joined; this one it has not, so the frame is discarded at layer 2.'};

@@ -1,5 +1,5 @@
 import {seatedOptic} from './opticinfo.ts';
-import {cableComp} from '../net/topology.ts';
+import {cableComp,wifiAssociations} from '../net/topology.ts';
 import {stpModeName} from '../net/stpMode.ts';
 import type {QosClassMap,QosAction} from '../net/types.ts';
 /* Cisco IOS-XE / NX-OS / Arista EOS command line (Packet Tracer-style behaviour). */
@@ -14,6 +14,7 @@ import {registerPbr,pbrInject,pbrPrompt} from './pbr.ts';
 import {registerDeepBgp,deepBgpInject,type DeepApi} from './deep45bgp.ts';
 import {registerDeepVrf,deepVrfInject,deepVrfPrompt} from './deep45vrf.ts';
 import {registerDeepNacMc,deepNacMcInject} from './deep45nac.ts';
+import {registerIsisBfd,isisBfdInject,isisBfdPrompt} from './isisBfd.ts';
 import {registerSaveCfg} from './savecfg.ts';
 import {portShow} from './portshow.ts';
 import {keepBaseline,saveStartup,eraseStartup,bootFromStartup,snapOf} from './startup.ts';
@@ -121,7 +122,7 @@ export function prompt(d:Device,s:CliSession):string{
  const h=flavorOf(d)==='nxos'&&!d.name?'switch':hostLabel(d);
  const sub:Record<CliMode,string>={user:'>',exec:'#',config:'(config)#',if:'(config-if)#','if-range':'(config-if-range)#',subif:'(config-subif)#',svi:'(config-if)#',loop:'(config-if)#',po:'(config-if)#',bgp:'(config-router)#',bgpnbr:'(config-router-neighbor)#',mlag:'(config-mlag)#',isakmp:'(config-isakmp)#',x:'(config)#',mgmt:'(config-if)#',vrfctx:'(config-vrf)#',classmap:'(config-cmap)#',policymap:'(config-pmap)#',pmclass:'(config-pmap-c)#',copp:'(config-cp)#',tset:'(cfg-crypto-trans)#',ipsecprof:'(ipsec-profile)#',cmap:'(config-crypto-map)#',tunnel:'(config-if)#',vxlan:'(config-if-Vx1)#',macvrf:'(config-macvrf)#',hsrp:'(config-if-hsrp)#',acl:s.aclKind==='extended'?'(config-ext-nacl)#':'(config-std-nacl)#',vlan:'(config-vlan)#',router:'(config-router)#',dhcp:'(dhcp-config)#',line:'(config-line)#'};
  if(flavorOf(d)==='eos'&&s.mode==='if')return `${h}(config-if-${cliName(d,s.port).replace('Ethernet','Et')})#`;
- if(s.mode==='x')return h+((String(s.cobj??'').startsWith('radgrp:')?'(config-sg-radius)#':String(s.cobj??'').startsWith('eosmc:')?(String(s.cobj).endsWith('ipv4')?'(config-router-multicast-ipv4)#':'(config-router-multicast)#'):String(s.cobj??'').startsWith('eospim:')?(String(s.cobj).endsWith('ipv4')?'(config-router-pim-sparse-ipv4)#':'(config-router-pim-sparse)#'):undefined)??deepVrfPrompt(s.cobj)??pbrPrompt(s.cobj)??l2Prompt(s.cobj)??xPrompt(s.cobj));
+ if(s.mode==='x')return h+((String(s.cobj??'').startsWith('radgrp:')?'(config-sg-radius)#':String(s.cobj??'').startsWith('eosmc:')?(String(s.cobj).endsWith('ipv4')?'(config-router-multicast-ipv4)#':'(config-router-multicast)#'):String(s.cobj??'').startsWith('eospim:')?(String(s.cobj).endsWith('ipv4')?'(config-router-pim-sparse-ipv4)#':'(config-router-pim-sparse)#'):undefined)??isisBfdPrompt(s.cobj)??deepVrfPrompt(s.cobj)??pbrPrompt(s.cobj)??l2Prompt(s.cobj)??xPrompt(s.cobj));
  if(s.mode==='mgmt')return `${h}(config-if${flavorOf(d)==='eos'?'-Ma1':''})#`;
  if(s.mode==='vrfctx'&&s.cobj==='svl')return `${h}(config-stackwise-virtual)#`;
  if(flavorOf(d)==='eos'&&s.mode==='bgp')return `${h}(config-router-bgp${s.af?'-af':''})#`;
@@ -209,7 +210,7 @@ export function runningConfig(d:Device):string{
  if(f==='ios'){const con=n.lines?.con,vty=n.lines?.vty;const v2=n.vty;const tin=v2?(v2.transport.length===0?'none':v2.transport.length===2?'ssh telnet':v2.transport[0]):vty?.transport;const vtyBlock=()=>[...(v2?.acl?[` access-class ${v2.acl} in`]:[]),...(vty?.password?[` password ${enc(vty.password)}`]:[]),v2?.login==='local'?' login local':v2?.login==='none'||vty?.login===false?' no login':' login',...(tin?[` transport input ${tin}`]:[])];const lcx=(n.lines?.con??{}) as {sync?:boolean;timeout?:string};L.push('line con 0',...(lcx.timeout?[` exec-timeout ${lcx.timeout}`]:[]),...(con?.password?[` password ${enc(con.password)}`]:[]),...(lcx.sync?[' logging synchronous']:[]),...(con?.login?[' login']:[]),' stopbits 1','line vty 0 4',...vtyBlock(),'line vty 5 15',...vtyBlock(),'!');}
  if(n.mgmtAcl){if(f==='nxos')L.push('line vty',`  access-class ${n.mgmtAcl} in`,'!');else if(f==='eos')L.push('management ssh',`   ip access-group ${n.mgmtAcl} in`,'!');} /* the management-login ACL in each OS's own block and indent */
  L.push('end');
- if(f==='eos'||f==='ios'||f==='nxos'){eosInject(d,L);xInject(d,L);cryptoInject(d,L);mgmtInject(d,L);phys2Inject(d,L);coppInject(d,L);v34Inject(V34A,d,L);l2Inject(L2A,d,L);pbrInject(L2A,d,L);deepBgpInject(DA,d,L,f);deepVrfInject(DA,d,L,f);deepNacMcInject(DA,d,L,f);if(f==='nxos'){nxosSyntax(L);nxFeatureLines(L);}{const v=svlCfgOf(d);if(v){const i=L.findIndex(l=>/^interface /.test(l));L.splice(i<0?L.length-1:i,0,'stackwise-virtual',` domain ${v.domain}`,...(v.pagp?[' dual-active detection pagp',...v.pagp.trust.map(g=>` dual-active detection pagp trust channel-group ${g}`)]:[]),...(v.recoveryReloadDisable?[' dual-active recovery-reload-disable']:[]),...(v.recoveryExclude??[]).map(p=>` dual-active exclude interface ${longIf(d,p)}`),'!');
+ if(f==='eos'||f==='ios'||f==='nxos'){eosInject(d,L);xInject(d,L);cryptoInject(d,L);mgmtInject(d,L);phys2Inject(d,L);coppInject(d,L);v34Inject(V34A,d,L);l2Inject(L2A,d,L);pbrInject(L2A,d,L);deepBgpInject(DA,d,L,f);deepVrfInject(DA,d,L,f);deepNacMcInject(DA,d,L,f);isisBfdInject(DA,d,L);if(f==='nxos'){nxosSyntax(L);nxFeatureLines(L);}{const v=svlCfgOf(d);if(v){const i=L.findIndex(l=>/^interface /.test(l));L.splice(i<0?L.length-1:i,0,'stackwise-virtual',` domain ${v.domain}`,...(v.pagp?[' dual-active detection pagp',...v.pagp.trust.map(g=>` dual-active detection pagp trust channel-group ${g}`)]:[]),...(v.recoveryReloadDisable?[' dual-active recovery-reload-disable']:[]),...(v.recoveryExclude??[]).map(p=>` dual-active exclude interface ${longIf(d,p)}`),'!');
   for(const p of v.links){const j=L.findIndex(x=>x===`interface ${longIf(d,p)}`);if(j>=0)L.splice(j+1,0,' stackwise-virtual link 1');}for(const p of v.dad??[]){const j=L.findIndex(x=>x===`interface ${longIf(d,p)}`);if(j>=0)L.splice(j+1,0,' stackwise-virtual dual-active-detection');}
   if(v.priority||v.switchNumber){/* switch number/priority live in rommon variables, not running-config (show switch) */}}}}
  const text=L.join('\n');return text.replace('####',`${text.length} bytes`);
@@ -260,7 +261,14 @@ function addShow(G:G,priv:boolean){
  sh('interfaces counters errors',c=>P.iosCountersErrors(c.b,c.d,nmOf(c)));sh('controllers ethernet-controller',c=>P.iosController(c.b,c.d,nmOf(c)));sh('controllers ethernet-controller <IF>',(c,a)=>P.iosController(c.b,c.d,nmOf(c),a[0]));
  sh('cable-diagnostics tdr interface <IF>',(c,a)=>P.iosTdr(c.b,c.d,nmOf(c),a[0]));
  sh('interfaces <IF>',(c,a)=>showIf(c,a[0]));sh('interfaces <IF> status',(c,a)=>isSw(c.d)?S.showIntStatus(c.b,c.d).split('\n').filter((l,i)=>i<2||l.startsWith(cliName(c.d,a[0])+' ')).join('\n'):caretFor(c,c.raw.lastIndexOf('status')));
- sh('interfaces loopback <N>',(c,a)=>loShow(c,a[0]));sh('interfaces <WORD>',(c,a)=>{const m=a[0].match(/^(?:lo|loopback)(\d+)$/i);return m?loShow(c,m[1]):caretFor(c,c.raw.toLowerCase().indexOf(a[0].toLowerCase()));});sh('interfaces',c=>ports(c.d).map(p=>showIf(c,p)).join('\n'));sh('interface',c=>c.f==='nxos'?ports(c.d).map(p=>showIf(c,p)).join('\n'):caretFor(c,c.raw.length)); /* A376: bare NX-OS `show interface` lists every port */
+ const tunShow=(c:Ctx,k:string):string=>{
+  const vp=(c.d.net?.vpn?.ipsec??[]).find(x=>x.name===`Tunnel${k}`);
+  const ic=((c.d.net as {iosCrypto?:{tunnels?:Record<string,{ip?:string;mask?:string;src?:string;dst?:string;mtu?:number;mss?:number;shutdown?:boolean}>}})?.iosCrypto?.tunnels?.[k]);
+  if(!vp&&!ic)return `% Tunnel${k} does not exist`;
+  const ip=vp?.tunnelIp?.ip??ic?.ip,msk=vp?.tunnelIp?.mask??ic?.mask,mtu=vp?.mtu??ic?.mtu??1400,mss=vp?.mss??ic?.mss,up=!(vp?.shutdown||ic?.shutdown);
+  return [`Tunnel${k} is ${up?'up':'administratively down'}, line protocol is ${up?'up':'down'}`,'  Hardware is Tunnel',...(ip&&msk?[`  Internet address is ${ip}/${mask2len(msk)}`]:[]),`  MTU ${mtu} bytes, BW 100 Kbit/sec, DLY 50000 usec`,...(mss?[`  TCP MSS adjusted to ${mss} bytes`]:[]),'  Tunnel protocol/transport IPSEC/IP'].join('\n');
+ };
+ sh('interfaces loopback <N>',(c,a)=>loShow(c,a[0]));sh('interfaces tunnel <N>',(c,a)=>tunShow(c,a[0]));sh('interfaces <WORD>',(c,a)=>{const m=a[0].match(/^(?:lo|loopback)(\d+)$/i);if(m)return loShow(c,m[1]);const tm=a[0].match(/^tu(?:n(?:n(?:e(?:l)?)?)?)?(\d+)$/i);if(tm)return tunShow(c,tm[1]);return caretFor(c,c.raw.toLowerCase().indexOf(a[0].toLowerCase()));});sh('interfaces',c=>ports(c.d).map(p=>showIf(c,p)).join('\n'));sh('interface',c=>c.f==='nxos'?ports(c.d).map(p=>showIf(c,p)).join('\n'):caretFor(c,c.raw.length)); /* A376: bare NX-OS `show interface` lists every port */
  sh('interfaces <IF> transceiver',(c,a)=>c.f==='eos'?P.eosTransceiver(c.b,c.d,nmOf(c),a[0]):P.iosTransceiver(c.b,c.d,nmOf(c),false,a[0]));sh('interfaces <IF> transceiver detail',(c,a)=>c.f==='eos'?P.eosTransceiver(c.b,c.d,nmOf(c),a[0]):P.iosTransceiver(c.b,c.d,nmOf(c),true,a[0]));
  sh('interfaces <IF> switchport',(c,a)=>{const pr=portProfile(at(dtpResolve(c.b),c.d.id)??c.d,a[0]);return [`Name: ${cliName(c.d,a[0])}`,`Switchport: ${needSwitchport(c,a[0])?'Disabled':'Enabled'}`,`Administrative Mode: ${dtpOf(c.d,a[0])?'dynamic '+dtpOf(c.d,a[0]):pr.mode==='trunk'?'trunk':'static access'}`,`Operational Mode: ${pr.mode==='trunk'?'trunk':dtpOf(c.d,a[0])?'static access':'static access'}`,'Administrative Trunking Encapsulation: dot1q',...(pr.mode==='trunk'?['Operational Trunking Encapsulation: dot1q']:[]),`Negotiation of Trunking: ${(extOf(c.d).ifaces?.[a[0]] as {nonegotiate?:boolean}|undefined)?.nonegotiate||(!dtpOf(c.d,a[0])&&pr.mode==='access')?'Off':'On'}`,`Access Mode VLAN: ${pr.mode==='access'?`${pr.vlan} (${S.vlanDb(c.d,c.b,c.rt)[String(pr.vlan)]??(pr.vlan===1?'default':'Inactive')})`:'1 (default)'}`,`Trunking Native Mode VLAN: ${extOf(c.d).ifaces?.[a[0]]?.nativeVlan??1} (default)`,`Voice VLAN: ${extOf(c.d).ifaces?.[a[0]]?.voiceVlan?`${extOf(c.d).ifaces![a[0]].voiceVlan} (${S.vlanName(c.d,extOf(c.d).ifaces![a[0]].voiceVlan!)})`:'none'}`,`Trunking VLANs Enabled: ${pr.mode==='trunk'?S.compressVlans(pr.allowed):'ALL'}`].join('\n');});
  sh('spanning-tree',c=>S.showSpanningTree(c.b,c.d,c.rt));sh('spanning-tree vlan <VLAN>',(c,a)=>S.showSpanningTree(c.b,c.d,c.rt,Number(a[0])));
@@ -1842,9 +1850,9 @@ execG.add('show wlan summary',c=>{
  return ok([`Number of WLANs: ${ssids.length}`,'','WLAN ID  Profile Name / SSID               Status    Interface Name',...ssids.map((w,i)=>`${String(i+1).padEnd(9)}${`${w.name} / ${w.name}`.padEnd(34)}UP        VLAN${w.vlan??1}`)].join('\n'));
 });
 execG.add('show wireless client summary',c=>{
- const cl=c.b.devices.filter(x=>x.net?.wifi);
+ const assocs=wifiAssociations(c.b),cl=c.b.devices.filter(x=>x.net?.wifi);
  return ok([`Number of Clients: ${cl.length}`,'','MAC Address       AP Name          Status      WLAN  Protocol   Method',
-  ...cl.map(x=>`${fmtMac(macFor(x.id,'Cu1'),'cisco').padEnd(18)}${(c.b.devices.find(a=>a.id===x.net?.wifi?.ap)?.name??'AP1').slice(0,16).padEnd(17)}Run         1     11ax(5)    SAE/PSK`)].join('\n'));
+  ...cl.map(x=>{const st=assocs.find(w=>w.client.id===x.id);const apNm=st?.ap?.name??c.b.devices.find(a=>a.id===x.net?.wifi?.ap)?.name??'AP1';const sec=st?.security??'wpa2';const meth=/enterprise/i.test(sec)?'Dot1x':sec==='open'?'Open':'SAE/PSK';return `${fmtMac(macFor(x.id,'Cu1'),'cisco').padEnd(18)}${apNm.slice(0,16).padEnd(17)}${(st?.ap?'Run':'Auth').padEnd(12)}1     11ax(5)    ${meth}`;})].join('\n'));
 });
 
 // ---- physical-layer interface settings (FEC, MTU, PoE, storm-control, LLDP/CDP)
@@ -1888,7 +1896,7 @@ registerV34(V34A);
 const L2A:L2Api={resolveRange:(d:Device,t:string)=>resolveRange(d,t).ports,confG,ifG,execG,xG,vlanG,edit,ok,caretFor,targets,ifc,sviKey,goto,cfgI,extOf,cliName,longIf,resolveIf,ports,linkUp,isIp,expandVlans:S.expandVlans,compress:S.compressVlans,fmtMac} as L2Api;
 registerL2(L2A);registerPbr(L2A);
 // ---- v45: BGP traffic engineering (src/cli/deep45bgp.ts)
-const DA:DeepApi={...L2A,bgpG,rtrG,netOf,len2mask,mask2len} as DeepApi;registerDeepBgp(DA);registerDeepVrf(DA);registerDeepNacMc(DA);registerSaveCfg({...L2A,runningConfig} as never); /* v45 MOP restore points (src/cli/savecfg.ts) */
+const DA:DeepApi={...L2A,bgpG,rtrG,netOf,len2mask,mask2len} as DeepApi;registerDeepBgp(DA);registerDeepVrf(DA);registerDeepNacMc(DA);registerIsisBfd(DA);registerSaveCfg({...L2A,runningConfig} as never); /* v45 MOP restore points (src/cli/savecfg.ts) */
 /** NX-OS: every feature the rendered configuration depends on gets its `feature …` line (replaying `show run` on a fresh switch
     must not refuse hsrp / vrrp / interface vlan / LACP / vPC / BGP / OSPF / PIM … lines) */
 const NX_FEAT:[RegExp,string][]=[[/^router bgp\b/,'bgp'],[/^router ospf\b|^\s+ip router ospf\b/,'ospf'],[/^router eigrp\b|^\s+ip router eigrp\b/,'eigrp'],[/^\s+hsrp \d+/,'hsrp'],[/^\s+vrrp \d+/,'vrrp'],
@@ -1922,9 +1930,9 @@ const NX_IOS_ONLY:[RegExp,string,number?][]=[
  [/^spanning-tree mode (pvst|mstp)$/,'NX-OS supports `spanning-tree mode rapid-pvst` (default) or `spanning-tree mode mst`.',2],
  [/^service password-encryption$/,'NX-OS always stores passwords encrypted — no command needed.',0]]; /* IOS `standby` on NX-OS: refused in the interface grammar; the guided recovery prints the `hsrp` equivalent */
 /** Real IOS features Network Atlas does not model: refused honestly instead of a misleading "did you mean". */
-const NOT_SIM:[RegExp,string][]=[[/^glbp\b/,'GLBP (use HSRP or VRRP)'],[/^router isis\b|^isis\b|^ip router isis\b/,'IS-IS'],[/^(ip flow|flow (exporter|monitor|record)|ip nbar)\b/,'NetFlow / NBAR'],[/^(ipv6 multicast-routing|ip msdp|ip pim (bsr|autorp|send-rp))\b/,'IPv6 multicast / MSDP / BSR / Auto-RP (static RP PIM-SM is simulated)'],
+const NOT_SIM:[RegExp,string][]=[[/^ip nbar\b/,'NBAR deep packet inspection'],[/^(ipv6 multicast-routing|ip msdp|ip pim (bsr|autorp|send-rp))\b/,'IPv6 multicast / MSDP / BSR / Auto-RP (static RP PIM-SM is simulated)'],
  [/^(mpls traffic-eng|mpls te|segment-routing)\b/,'MPLS traffic engineering / segment routing (LDP + L3VPN are simulated)'],[/^(zone security|zone-pair|zone-member|ip inspect)\b/,'IOS zone-based firewall / CBAC (use a firewall device or ACLs)'],
- [/^(ip nhrp|tunnel mode gre multipoint|crypto isakmp profile .* dmvpn)\b/,'DMVPN / NHRP'],[/^(ipv6 nat|nat64)\b/,'NAT64 / IPv6 NAT'],[/^(telephony-service|ephone|ephone-dn|dial-peer|voice)\b/,'CME / IP telephony'],[/^(frame-relay|encapsulation frame-relay)\b/,'Frame Relay'],[/^(ip wccp|ip sla responder)\b/,'WCCP / IP SLA responder'],[/^(crypto pki|crypto ca)\b/,'PKI certificate enrolment'],[/^(ip dhcp relay information|ip dhcp-client)\b/,'DHCP relay information / DHCP client options'],[/^(ip mobile|lisp|otv)\b/,'Mobile IP / LISP / OTV'],[/^(spanning-tree uplinkfast|spanning-tree backbonefast)\b/,'UplinkFast/BackboneFast (rapid-pvst converges without them)'],[/^(errdisable detect cause|udld)\b/,'UDLD']];
+ [/^(ip nhrp|tunnel mode gre multipoint|crypto isakmp profile .* dmvpn)\b/,'DMVPN / NHRP'],[/^(ipv6 nat|nat64)\b/,'NAT64 / IPv6 NAT'],[/^(telephony-service|ephone|ephone-dn|dial-peer|voice)\b/,'CME / IP telephony'],[/^(frame-relay|encapsulation frame-relay)\b/,'Frame Relay'],[/^(ip wccp|ip sla responder)\b/,'WCCP / IP SLA responder'],[/^(crypto pki|crypto ca)\b/,'PKI certificate enrolment'],[/^(ip dhcp relay information|ip dhcp-client)\b/,'DHCP relay information / DHCP client options'],[/^(ip mobile|lisp|otv)\b/,'Mobile IP / LISP / OTV'],[/^(spanning-tree uplinkfast|spanning-tree backbonefast)\b/,'UplinkFast/BackboneFast (rapid-pvst converges without them)']];
 function notSimulated(line:string):string|undefined{for(const [re,f] of NOT_SIM)if(re.test(line))return f;return undefined;}
 /** Console line AAA (aaa new-model): the list on `line con 0` (`login authentication LIST`) or the `default` login list; undefined = no AAA login on the console. */
 export function consoleAuthList(d:Device):string|undefined{const f=flavorOf(d);if(f!=='ios'&&f!=='eos'&&f!=='nxos')return undefined;const n=extOf(d) as NetExt&{aaa?:{newModel?:boolean;login?:Record<string,string[]>};conAuthList?:string};if(!n.aaa?.newModel)return undefined;

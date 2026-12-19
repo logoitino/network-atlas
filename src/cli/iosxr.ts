@@ -16,7 +16,7 @@ import {specFor,showInventoryLines} from '../specs/index.ts';
 import * as S from './show.ts';
 import type {CliSession,CliResult} from './ios.ts';
 
-type XrMode='exec'|'config'|'if'|'static'|'static-af'|'ospf'|'ospf-area'|'ospf-if'|'bgp'|'bgp-af'|'bgp-nbr'|'bgp-nbr-af';
+type XrMode='exec'|'config'|'if'|'static'|'static-af'|'ospf'|'ospf-area'|'ospf-if'|'isis'|'isis-af'|'isis-if'|'isis-if-af'|'bgp'|'bgp-af'|'bgp-nbr'|'bgp-nbr-af';
 type XrCand={net:NetExt;disabled:string[];name?:string};
 type XrSession=CliSession&{xrMode?:XrMode;xrPort?:string;xrArea?:number;xrNbr?:string;xrCand?:XrCand};
 
@@ -28,6 +28,7 @@ export function iosxrPrompt(d:Device,s:CliSession):string{
  const tag:Record<XrMode,string>={
   exec:'#',config:'(config)#',if:'(config-if)#',static:'(config-static)#','static-af':'(config-static-afi)#',
   ospf:'(config-ospf)#','ospf-area':'(config-ospf-ar)#','ospf-if':'(config-ospf-ar-if)#',
+  isis:'(config-isis)#','isis-af':'(config-isis-af)#','isis-if':'(config-isis-if)#','isis-if-af':'(config-isis-if-af)#',
   bgp:'(config-bgp)#','bgp-af':'(config-bgp-af)#','bgp-nbr':'(config-bgp-nbr)#','bgp-nbr-af':'(config-bgp-nbr-af)#',
  };
  return `${rp}:${h}${tag[m]??'#'}`;
@@ -94,6 +95,25 @@ export function iosxrRunning(d:Device):string{
   L.push(' !');
   for(const nb of n.bgp.neighbors){
    L.push(` neighbor ${nb.ip}`,`  remote-as ${nb.remoteAs}`,'  address-family ipv4 unicast','  !',' !');
+  }
+  L.push('!');
+ }
+ if(n.isis){
+  L.push(`router isis ${n.isis.tag??'CORE'}`);
+  if(n.isis.isType)L.push(` is-type ${n.isis.isType}`);
+  if(n.isis.net)L.push(` net ${n.isis.net}`);
+  L.push(' address-family ipv4 unicast');
+  if(n.isis.metricStyle)L.push(`  metric-style ${n.isis.metricStyle}`);
+  L.push(' !');
+  for(const p of ports(d)){
+   const ic=n.ifaces?.[p];if(!ic?.isis)continue;
+   L.push(` interface ${cliName(d,p)}`);
+   if(ic.isis.passive)L.push('  passive');
+   else if(ic.isis.network==='point-to-point')L.push('  point-to-point');
+   if(ic.bfd)L.push('  bfd fast-detect ipv4');
+   L.push('  address-family ipv4 unicast');
+   if(ic.isis.metric)L.push(`   metric ${ic.isis.metric}`);
+   L.push('  !',' !');
   }
   L.push('!');
  }
@@ -189,9 +209,9 @@ function xrShow(b:Board,d:Device,s:XrSession,line:string,rt?:NetRuntime):CliResu
   const ps=m[1]?[resolveIf(d,m[1])].filter((x):x is string=>Boolean(x)):ports(d);
   return out([stamp,...ps.map(p=>{const st=portStat(b,d,p),dm=st.dom;return [`Controller State: ${d.disabled.includes(p)?'Administratively Down':'Up'}`,`Port: ${cliName(d,p)}`,`  Transceiver Type: ${portOptic(d,p)}`,`  Laser Bias Current = ${dm?'7.4 mA':'0.0 mA'}`,`  Actual TX Power = ${dm?`${dm.tx.toFixed(2)} dBm`:'-40.00 dBm'}`,`  RX Power = ${dm?`${dm.rx.toFixed(2)} dBm`:'-40.00 dBm'}`,`  Internal Temperature = ${dm?`${dm.temp.toFixed(2)} Celsius`:'N/A'}`].join('\n');})].join('\n\n'));
  }
- if((m=line.match(/^show (?:ip )?route(?: (ipv4|ipv6|static|bgp|ospf|connected))?$/))){
+ if((m=line.match(/^show (?:ip )?route(?: (ipv4|ipv6|static|bgp|ospf|isis|connected))?$/))){
   const flt=m[1],rs=(rt?rt.routes(b,d.id):S.computeRoutes(b,d));
-  const keep=rs.filter(r=>!flt||flt==='ipv4'||(flt==='static'&&/^S/.test(r.code))||(flt==='bgp'&&r.code==='B')||(flt==='ospf'&&/^O/.test(r.code))||(flt==='connected'&&(r.code==='C'||r.code==='L')));
+  const keep=rs.filter(r=>!flt||flt==='ipv4'||(flt==='static'&&/^S/.test(r.code))||(flt==='bgp'&&r.code==='B')||(flt==='ospf'&&/^O/.test(r.code))||(flt==='isis'&&r.code.startsWith('i'))||(flt==='connected'&&(r.code==='C'||r.code==='L')));
   const ifNameXr=(k?:string)=>{if(!k)return '';const p=resolveIf(d,k.split('.')[0]);return p?(k.includes('.')?`${cliName(d,p)}.${k.split('.')[1]}`:cliName(d,p)):k;};
   return out([stamp,'','Codes: C - connected, S - static, R - RIP, B - BGP, (>) - Diversion path','       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area','       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2','       E1 - OSPF external type 1, E2 - OSPF external type 2, E - EGP','       i - ISIS, L1 - IS-IS level-1, L2 - IS-IS level-2','       ia - IS-IS inter area, su - IS-IS summary null, * - candidate default','       U - per-user static route, o - ODR, L - local, G  - DAGR, l - LISP','',
    (() => {const df=rs.find(r=>r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0');return df?`Gateway of last resort is ${df.nextHop} to network 0.0.0.0`:'Gateway of last resort is not set';})(),'',
@@ -216,6 +236,18 @@ function xrShow(b:Board,d:Device,s:XrSession,line:string,rt?:NetRuntime):CliResu
  if(line==='show ospf neighbor'||line==='show ospf neighbors'||line==='show ip ospf neighbor'){
   const nb=rt?rt.ospfNeighbors(b,d.id):[];
   return out([stamp,'',`Neighbors for OSPF ${n.ospf?.pid??1}`,'','Neighbor ID     Pri   State           Dead Time   Address         Interface',...nb.map(x=>`${x.routerId.padEnd(16)}${String(x.priority).padEnd(6)}${`${x.state}/${x.role}`.padEnd(16)}00:00:38    ${x.neighbor.padEnd(16)}${cliName(d,resolveIf(d,x.iface)??x.iface)}`),'',`Total neighbor count: ${nb.length}`].join('\n'));
+ }
+ if(line==='show isis neighbors'||line==='show isis neighbor'){
+  const nb=rt?.isisNeighbors?.(b,d.id)??[];
+  return out([stamp,'',`IS-IS ${n.isis?.tag??'CORE'} neighbors:`,'System Id      Interface        SNPA           State Holdtime Type IETF-NSF',...nb.map(x=>`${x.systemId.padEnd(15)}${cliName(d,resolveIf(d,x.iface)??x.iface).padEnd(17)}${x.snpa.padEnd(15)}${x.state.padEnd(6)}${String(x.holdTime).padEnd(9)}${x.level.padEnd(5)}Capable`),'',`Total neighbor count: ${nb.length}`].join('\n'));
+ }
+ if(line==='show isis database'){
+  const db=rt?.isisDatabase?.(b,d.id)??[];
+  return out([stamp,'',`IS-IS ${n.isis?.tag??'CORE'} Link-State Database:`,'LSPID                 LSP Seq Num  LSP Checksum  LSP Holdtime  ATT/P/OL',...db.map(x=>`${x.lspId.padEnd(22)}${x.seq.padEnd(13)}${x.checksum.padEnd(14)}${String(x.holdtime).padEnd(14)}${x.att}/0/0`)].join('\n'));
+ }
+ if(line==='show bfd session'||line==='show bfd ipv4 session'){
+  const bs=rt?.bfdNeighbors?.(b,d.id)??[];
+  return out([stamp,'Interface           Dest Addr           Local det time(int*mult)      State',...bs.map(x=>`${cliName(d,resolveIf(d,x.iface)??x.iface).padEnd(20)}${x.neighborIp.padEnd(20)}${`${x.detectMs}ms(${x.txMs}ms*${x.mult})`.padEnd(30)}${x.state.toUpperCase()}`)].join('\n'));
  }
  if(line==='show ospf interface'){
   if(!n.ospf)return out('% OSPF: Router process not configured');
@@ -325,6 +357,9 @@ export function runIosXr(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
   if(mode==='bgp-af'||mode==='bgp-nbr')return out('',b,{xrMode:'bgp',xrNbr:undefined});
   if(mode==='ospf-if')return out('',b,{xrMode:'ospf-area',xrPort:undefined});
   if(mode==='ospf-area')return out('',b,{xrMode:'ospf',xrArea:undefined});
+  if(mode==='isis-if-af')return out('',b,{xrMode:'isis-if'});
+  if(mode==='isis-if')return out('',b,{xrMode:'isis',xrPort:undefined});
+  if(mode==='isis-af')return out('',b,{xrMode:'isis'});
   if(mode==='static-af')return out('',b,{xrMode:'static'});
   return out('',b,{xrMode:'config',xrPort:undefined});
  }
@@ -347,6 +382,7 @@ export function runIosXr(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  // `router static`
  if(/^router static$/i.test(line0))return out('',b,{xrMode:'static'});
  if(/^router ospf (\S+)$/i.test(line0)){const pid=Number(line0.split(' ')[2])||1;return stage(c=>{c.net.ospf??={pid,networks:[]};},{xrMode:'ospf'});}
+ if((m=line0.match(/^router isis (\S+)$/i))){const tag=m[1];return stage(c=>{c.net.isis={...(c.net.isis??{}),tag};},{xrMode:'isis'});}
  if((m=line0.match(/^router bgp (\d+)$/i))){const asn=+m[1];return stage(c=>{c.net.bgp??={asn,neighbors:[],networks:[]};c.net.bgp.asn=asn;},{xrMode:'bgp'});}
 
  // `interface ...` (in global config, if, or ospf-area!)
@@ -360,6 +396,14 @@ export function runIosXr(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
     const o=(c.net.ospf??={pid:1,networks:[]}) as NonNullable<NetExt['ospf']>&{ifAreas?:Record<string,number>};
     (o.ifAreas??={})[key]=xs.xrArea??0;syncXrOspf(c);
    },{xrMode:'ospf-if',xrPort:key});
+  }
+  if(mode==='isis'||mode==='isis-af'||mode==='isis-if'||mode==='isis-if-af'){
+   const p=resolveIf(candDev(),rawIf);
+   if(!p&&!/^Loopback\d+$/i.test(rawIf))return out(`% Invalid interface ${rawIf}`);
+   const key=p??`Loopback${rawIf.replace(/\D/g,'')}`;
+   return stage(c=>{
+    if(p){(c.net.ifaces??={})[p]??={};c.net.ifaces[p].isis={...(c.net.ifaces[p].isis??{}),tag:c.net.isis?.tag??'CORE'};}
+   },{xrMode:'isis-if',xrPort:key});
   }
   if(/^Loopback\d+$/i.test(rawIf)){const k=rawIf.replace(/\D/g,'');return stage(c=>{(c.net.loopbacks??={})[k]??={ip:'',mask:''};},{xrMode:'if',xrPort:`Loopback${k}`});}
   if(/^MgmtEth/i.test(rawIf))return out('',b,{xrMode:'if',xrPort:'Mgmt0'});
@@ -411,8 +455,20 @@ export function runIosXr(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(mode==='ospf'||mode==='ospf-area'||mode==='ospf-if'){
   if((m=line0.match(/^router-id (\S+)$/i))){if(!isIp(m[1]))return out('% Invalid router-id');return stage(c=>{c.net.ospf!.routerId=m![1];});}
   if((m=line0.match(/^area (\S+)$/i))){const ar=isIp(m[1])?ip2n(m[1]):+m[1];return out('',b,{xrMode:'ospf-area',xrArea:ar});}
+  if(/^bfd minimum-interval (\d+)$/i.test(line0)){const tx=+line0.split(/\s+/)[2];return stage(c=>{c.net.ospf!.bfd=true;if(xs.xrPort&&c.net.ifaces?.[xs.xrPort]){c.net.ifaces[xs.xrPort].bfd=true;c.net.ifaces[xs.xrPort].bfdTimers={tx,rx:tx,mult:3};}});}
+  if(/^bfd fast-detect$/i.test(line0))return stage(c=>{c.net.ospf!.bfd=true;if(xs.xrPort&&c.net.ifaces?.[xs.xrPort])c.net.ifaces[xs.xrPort].bfd=true;});
   if(/^passive( enable)?$/i.test(line0)&&xs.xrPort)return stage(c=>{c.net.ospf!.passive=[...new Set([...(c.net.ospf!.passive??[]),xs.xrPort!])];});
   if(/^passive disable$/i.test(line0)&&xs.xrPort)return stage(c=>{c.net.ospf!.passive=(c.net.ospf!.passive??[]).filter(x=>x!==xs.xrPort);});
+ }
+ if(mode==='isis'||mode==='isis-af'||mode==='isis-if'||mode==='isis-if-af'){
+  if((m=line0.match(/^net (\S+)$/i)))return stage(c=>{(c.net.isis??={}).net=m![1].toLowerCase();});
+  if((m=line0.match(/^is-type (level-1|level-2-only|level-1-2)$/i)))return stage(c=>{(c.net.isis??={}).isType=m![1].toLowerCase() as 'level-1'|'level-2-only'|'level-1-2';});
+  if(/^address-family ipv4 unicast$/i.test(line0))return out('',b,{xrMode:mode==='isis-if'||mode==='isis-if-af'?'isis-if-af':'isis-af'});
+  if((m=line0.match(/^metric-style (wide|narrow)$/i)))return stage(c=>{(c.net.isis??={}).metricStyle=m![1].toLowerCase() as 'wide'|'narrow';});
+  if(/^point-to-point$/i.test(line0)&&xs.xrPort&&!xs.xrPort.startsWith('Loopback'))return stage(c=>{const ic=(c.net.ifaces??={})[xs.xrPort!]??={};ic.isis={...(ic.isis??{}),network:'point-to-point'};});
+  if(/^passive$/i.test(line0)&&xs.xrPort&&!xs.xrPort.startsWith('Loopback'))return stage(c=>{const ic=(c.net.ifaces??={})[xs.xrPort!]??={};ic.isis={...(ic.isis??{}),passive:true};});
+  if((m=line0.match(/^metric (\d+)$/i))&&xs.xrPort&&!xs.xrPort.startsWith('Loopback'))return stage(c=>{const ic=(c.net.ifaces??={})[xs.xrPort!]??={};ic.isis={...(ic.isis??{}),metric:+m![1]};});
+  if(/^bfd fast-detect ipv4$/i.test(line0)||/^bfd minimum-interval (\d+)$/i.test(line0))return stage(c=>{(c.net.isis??={}).bfd=true;if(xs.xrPort&&!xs.xrPort.startsWith('Loopback')){const ic=(c.net.ifaces??={})[xs.xrPort!]??={};ic.bfd=true;}});
  }
 
  if(mode==='bgp'||mode==='bgp-af'||mode==='bgp-nbr'||mode==='bgp-nbr-af'){

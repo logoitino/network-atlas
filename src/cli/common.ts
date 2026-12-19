@@ -9,7 +9,7 @@ import type {NetConfig,SimEvent} from '../net/types.ts';
 import {hash} from '../portTelemetry.ts';
 import {portsWithLanes,stackMemberNumber} from '../net/topology.ts';
 
-export type Flavor='opengear'|'nodegrid'|'ios'|'iosxr'|'nxos'|'eos'|'junos'|'sonic'|'fboss'|'ciena'|'aruba'|'nvue'|'nvos'|'ftd'|'fortios'|'panos'|'ap'|'unifi'|'meraki'|'webui'|'none'|'host';
+export type Flavor='opengear'|'nodegrid'|'ios'|'iosxr'|'nxos'|'eos'|'junos'|'sonic'|'fboss'|'ciena'|'f5'|'ise'|'netcloud'|'routeros'|'aruba'|'nvue'|'nvos'|'ftd'|'fortios'|'panos'|'ap'|'unifi'|'meraki'|'webui'|'none'|'host';
 
 /** Extra persisted fields the CLI keeps on Device.net beyond the shared contract (sanitizeNet keeps unknown keys). */
 export type NetExt=NetConfig&{
@@ -43,6 +43,10 @@ function flavorOfRaw(d:Device):Flavor{
  if(/^(wedge|minipack|backpack)/.test(m))return 'sonic';
  if(/^(asr-?9\d+|cisco-88\d+)/i.test(m))return 'iosxr';
  if(/^(ciena-(8112|waveserver|rls)|polatis-7000)/i.test(m))return 'ciena';
+ if(/^f5-r\d+/i.test(m))return 'f5';
+ if(/^cisco-sns-\d+/i.test(m))return 'ise';
+ if(/^cradlepoint-/i.test(m))return 'netcloud';
+ if(/^mikrotik-/i.test(m))return 'routeros';
  if(/^(sn\d|nvidia-sn|spectrum)/i.test(m))return 'nvue';
  if(/^(q\d{4}|qm\d|quantum|gb\d+-nvswitch)/i.test(m))return 'nvos';
  if(/^(ms\d|mr\d|mg\d|mv\d|mx(6[4-8]|75|8[45]|95|105|250|450)\b)/.test(m))return 'meraki';
@@ -91,11 +95,13 @@ const cliNameRaw=(d:Device,p:string):string=>{
   /* Catalyst StackWise: IOS-XE names the stack ports StackPort<member>/<n> (show switch stack-ports); Junos VC ports keep their printed et-0/1/x */
   const sk=/^Sk(\d+)$/.exec(p);if(sk&&flavorOf(d)==='ios'&&(!h||/^Stack/i.test(h)))return `StackPort1/${sk[1]}`; /* member number applied by cliName */
   return h&&!/^(Sk|Pwr|Out|Con|Usb|Ser)\d+$/.test(h)?h:genericPortName(p);}
- if(p==='Mgmt0'){const f0=flavorOf(d);return f0==='nxos'?'mgmt0':f0==='eos'&&!/7804/.test(String(d.modelKey))?'Management1':f0==='junos'?(/^(mx|srx)/.test(String(d.reference??d.modelKey))?'fxp0':'em0'):f0==='aruba'?'mgmt':f0==='iosxr'?`MgmtEth0/${/^asr-?9001/i.test(String(d.modelKey??''))?'RSP0':'RP0'}/CPU0/0`:f0==='sonic'?'eth0':f0==='ios'&&d.modelKey==='c9800-40'?'GigabitEthernet0':mgmtCliName(d);}
+ if(p==='Mgmt0'){const f0=flavorOf(d);return f0==='nxos'?'mgmt0':f0==='eos'&&!/7804/.test(String(d.modelKey))?'Management1':f0==='junos'?(/^(mx|srx)/.test(String(d.reference??d.modelKey))?'fxp0':'em0'):f0==='aruba'||f0==='f5'?'mgmt':f0==='iosxr'?`MgmtEth0/${/^asr-?9001/i.test(String(d.modelKey??''))?'RSP0':'RP0'}/CPU0/0`:f0==='sonic'?'eth0':f0==='ios'&&d.modelKey==='c9800-40'?'GigabitEthernet0':mgmtCliName(d);}
  const f=flavorOf(d);
  if(f==='sonic'){const j=jackFor(d,p)?.label?.split(' · ')[0];if(j&&/^Ethernet\d+$/.test(j))return j;const i=Math.max(0,ports(d).indexOf(p));return `Ethernet${i*4}`;}
  if(f==='iosxr'){const j=jackFor(d,p)?.label?.split(' · ')[0];if(j&&!/\s/.test(j))return j;const i=Math.max(0,ports(d).indexOf(p));return `TenGigE0/0/0/${i}`;}
  if(f==='ciena'){const j=jackFor(d,p)?.label?.split(' · ')[0];if(j&&!/\s/.test(j))return j;}
+ if(f==='f5'||f==='netcloud'||f==='routeros'){const j=jackFor(d,p)?.label?.split(' · ')[0];if(j&&!/\s/.test(j))return j;}
+ if(f==='ise'){const j=jackFor(d,p)?.label?.split(' · ')[0];if(j)return j;}
  if(f==='unifi'&&(d.kind==='switch'||d.kind==='router')){const j=jackFor(d,p)?.label?.match(/^Port \d+/)?.[0];if(j)return j.replace(' ','');if(d.kind==='router'){const idx=Math.max(0,ports(d).indexOf(p));return `eth${idx}`;}}
  if(f==='nvue'){const j=jackFor(d,p)?.label;if(j&&/^swp\d/.test(j))return j.split(/\s/)[0];const ps=ports(d).filter(x=>!/^(Sk|Mg|Con)/.test(x));const i=ps.indexOf(p);return i>=0?`swp${i+1}`:p.toLowerCase();}
  if(f==='eos'){const j=jackFor(d,p)?.label?.split(' · ')[0].split(' (')[0];/* faceplate notes such as "Ethernet1 (1G PoE 30 W)" are not part of the name */if(j&&/^Et/.test(j))return j;const i=ports(d).indexOf(p);return `Ethernet${p.startsWith('Fo')?31+ports(d).filter(x=>x.startsWith('Fo')).indexOf(p):i+1}/1`;}

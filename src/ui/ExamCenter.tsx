@@ -6,6 +6,7 @@
    3-step Tips & Tricks Dissection Coach, and 300–1000 Scaled Score Reports. */
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {
+ ALL_EXAM_ITEMS,
  EXAM_STRATEGY_CARDS,
  EXAM_TRACKS,
  applyChoiceOrder,
@@ -458,7 +459,7 @@ export function ExamCenter({
    </section>}
 
    <div className="exam-notice" role="note">
-    <strong>310-Question Multi-Vendor Exam Simulator (Cisco CCNA/CCNP + Arista ACE-A/ACE-P):</strong> Every session shuffles both question order (prioritizing unseen questions first) and A/B/C/D answer letters, and stays saved across navigation until you finish or cancel. Original simulator practice — not copyrighted vendor exam dumps.
+    <strong>{ALL_EXAM_ITEMS.length}-Question Multi-Vendor Exam Simulator (Cisco CCNA/CCNP + Arista ACE-A/ACE-P):</strong> Every session shuffles both question order (prioritizing unseen questions first) and A/B/C/D answer letters, and stays saved across navigation until you finish or cancel. Original simulator practice — not copyrighted vendor exam dumps.
    </div>
 
    <section className="exam-tracks" aria-label="Certification tracks">

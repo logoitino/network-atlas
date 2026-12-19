@@ -7,6 +7,7 @@ import {runJunos,junosSet} from './junos.ts';
 import {sonicRunning} from './sonic.ts';
 import {iosxrRunning} from './iosxr.ts';
 import {cienaRunning} from './ciena.ts';
+import {f5Running,iseRunning,netcloudRunning,routerOsExport} from './platforms.ts';
 import {vlanName} from './show.ts';
 
 export type Completion={insert:string;word:string;help:string;kind:'keyword'|'arg'|'value'|'port'|'vlan'|'ip'};
@@ -122,10 +123,10 @@ export function highlightCli(line:string,vendor:'ios'|'junos'|'nxos'|'sonic'|'fb
 import {configDiff,type DiffLine} from './diff.ts';
 export {configDiff,type DiffLine};
 /** Configuration text the device would save (IOS-like vendors) or the committed set (Junos). */
-export function currentConfig(d:Device):string{const f=flavorOf(d);return f==='junos'?junosSet(d).join('\n'):f==='sonic'?sonicRunning(d):f==='iosxr'?iosxrRunning(d):f==='ciena'?cienaRunning(d):runningConfig(d);}
+export function currentConfig(d:Device):string{const f=flavorOf(d);return f==='junos'?junosSet(d).join('\n'):f==='sonic'?sonicRunning(d):f==='iosxr'?iosxrRunning(d):f==='ciena'?cienaRunning(d):f==='f5'?f5Running(d):f==='ise'?iseRunning(d):f==='netcloud'?netcloudRunning(d):f==='routeros'?routerOsExport(d):runningConfig(d);}
 /** Number of lines that differ between running and startup (0 when the device was never configured). */
 export function unsavedChanges(d:Device):number{
- const f=flavorOf(d);if(f==='junos'||f==='iosxr'||f==='sonic'||f==='ciena'||f==='host')return 0;
+ const f=flavorOf(d);if(f==='junos'||f==='iosxr'||f==='sonic'||f==='ciena'||f==='f5'||f==='ise'||f==='netcloud'||f==='routeros'||f==='host')return 0;
  const st=extOf(d).startup;const run=runningConfig(d);
  if(!st){const pristine=runningConfig({...d,net:undefined,portProfiles:undefined,disabled:[],optics:undefined});const diff=configDiff(pristine,run).filter(x=>x.op!==' ');
   const meaningful=diff.filter(x=>!/^hostname /.test(x.line.trim()));return meaningful.length?diff.length:0;}

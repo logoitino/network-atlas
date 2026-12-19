@@ -18,8 +18,8 @@ import {orderedPorts,longIf,hostLabel,flavorOf} from '../cli/common.ts';
 import {netOf,ip2n} from './ip.ts';
 import {portProfile} from '../switching.ts';
 
-export type HelloProto='STP'|'CDP'|'LLDP'|'HSRP'|'VRRP'|'RIP'|'EIGRP'|'OSPF';
-export const HELLO_PROTOS:HelloProto[]=['STP','CDP','LLDP','HSRP','VRRP','RIP','EIGRP','OSPF'];
+export type HelloProto='STP'|'CDP'|'LLDP'|'HSRP'|'VRRP'|'RIP'|'EIGRP'|'OSPF'|'ISIS';
+export const HELLO_PROTOS:HelloProto[]=['STP','CDP','LLDP','HSRP','VRRP','RIP','EIGRP','OSPF','ISIS'];
 /** a round can be large on a data-center board; each protocol keeps at most this many frames sent (the output says so) */
 export const HELLO_CAP=160;
 /** what the far side's port card / `show cdp neighbors detail` shows about the sender (net/portDetail neighbor) */
@@ -63,7 +63,7 @@ export function protocolHellos(c:Ctx,b:Board,opts:{protocols?:HelloProto[]}={},d
  /** multicast / broadcast IP hello delivered over layer 2. `judge` says why a receiver does not take it (null = it does);
     a host never runs these protocols: its network card has not joined the group (or nothing listens on the port). */
  const flood=(P:HelloProto,from:L3If,src:string,dstIp:string,pdu:Pdu,summary:string,l3:string[],judge:(i:L3If)=>string|null)=>{
-  if(!room(P))return;const dst=dstIp==='255.255.255.255'?BCAST_MAC:mcastMac(dstIp);
+  if(!room(P))return;const dst=dstIp.includes(':')?dstIp:dstIp==='255.255.255.255'?BCAST_MAC:mcastMac(dstIp);
   const start=rec.events.length,heard=deliver(c,null,rec,from,{src,dst,kind:P as PduKind,summary,l3,pdu});let n=0;
   for(let k=start;k<rec.events.length;k++){const e=rec.events[k];
    /* the frame starts here: deliver() floods multicast out of the origin as it would at a switch; at its own source it is a send */
@@ -124,7 +124,7 @@ export function protocolHellos(c:Ctx,b:Board,opts:{protocols?:HelloProto[]}={},d
   type M={i:L3If;g:string;x:X;proto:'hsrp'|'vrrp';active:boolean;prio:number};
   const groups=new Map<string,M[]>(),cc=cableComp(b);
   for(const [,list] of c.ifs)for(const i of list){if(!i.ip||!i.mask||!i.up||i.vip||(i.kind!=='phys'&&i.kind!=='svi'))continue;const n=i.dev.net;const sb=(i.kind==='svi'?n?.svis?.[String(i.vlan)]?.standby:n?.ifaces?.[i.port??'']?.standby) as Record<string,X>|undefined;
-   for(const [g,x] of Object.entries(sb??{})){const proto=fhrpProtoOf(i.dev,x as {proto?:string});if(proto==='varp'||!x.ip)continue;
+   for(const [g,x] of Object.entries(sb??{})){const proto=fhrpProtoOf(i.dev,x as {proto?:string});if(proto==='varp'||proto==='glbp'||!x.ip)continue;
     const nm=i.kind==='svi'?'Vlan'+i.vlan:i.port??i.name,active=(c.ifs.get(i.dev.id)??[]).some(v=>v.vip&&v.fhrp?.group===g&&v.fhrp.iface===nm);
     /* effective priority as `show standby` prints it: configured minus each tracked object that is down */
     const prio=Math.max(0,(x.priority??100)-(x.track??[]).filter(t=>deps.trackDown?.(i.dev.id,t.object)).reduce((s,t)=>s+(t.decrement??10),0));
@@ -179,6 +179,25 @@ export function protocolHellos(c:Ctx,b:Board,opts:{protocols?:HelloProto[]}={},d
    const pdu:Pdu={ip:{src:a.me.ip!,dst:'224.0.0.5',ttl:1,proto:89,len:64},ospf:{rid,area:a.area,dr:a.dr,bdr:a.bdr,priority:a.me.dev.net?.ifaces?.[a.me.port??'']?.ospfPriority??1}};
    const judge=(x:L3If)=>(c.adj.get(x.dev.id)??[]).some(o=>o.me.key===x.key)?null:`${x.dev.name} has no OSPF neighbour on ${x.name} (OSPF does not run there), so it discards the hello`;
    flood('OSPF',a.me,a.me.mac,'224.0.0.5',pdu,`OSPF Hello ${a.me.ip} → 224.0.0.5 area ${a.area} (RID ${rid}, DR ${a.dr}, BDR ${a.bdr})`,[`Layer 3: IP Src ${a.me.ip} Dest 224.0.0.5 protocol 89 TTL 1, OSPF Hello area ${a.area}`],judge);}}
+
+ // ---------------- IS-IS: ISO 10589 IIH over IEEE 802.3 + LLC (0xFE/0xFE CLNS, no IP header)
+ if(want.has('ISIS')&&c.isis){
+  const sentKeys=new Set<string>();
+  for(const [id,list] of c.isis.neighbors){
+   const d=at(b,id);if(!d)continue;
+   for(const n of list){
+    if(cut.has('ISIS'))break;
+    if(!n.port)continue;
+    const sk=`${d.id}|${n.port}|${n.level}`;if(sentKeys.has(sk))continue;sentKeys.add(sk);
+    const dstMac=n.p2p?'09:00:2b:00:00:05':n.level==='L1'?'01:80:c2:00:00:14':'01:80:c2:00:00:15';
+    const pdu:Pdu={llc:{dsap:0xfe,ssap:0xfe,ctrl:0x03,len:27}};
+    const me=(c.ifs.get(d.id)??[]).find(x=>x.port===n.port&&!x.vip);
+    const sum=`IS-IS ${n.level} IIH ${d.name} (${d.net?.isis?.net}) → ${dstMac} on ${n.iface} (hold ${n.holdTime} s)`;
+    if(me)flood('ISIS',me,me.mac,dstMac,pdu,sum,[`Layer 2: IEEE 802.3 + LLC DSAP/SSAP 0xFE CLNS IS-IS ${n.level} IIH (${d.net?.isis?.net})`],(x:L3If)=>x.dev.net?.isis&&x.port&&x.dev.net?.ifaces?.[x.port]?.isis?null:`${x.dev.name} does not run CLNS / IS-IS on ${x.name}`);
+    else oneHop('ISIS','ISIS',d,n.port,pdu,{src:macFor(d.id,n.port),dst:dstMac,tag:null},sum,(peer)=>c.isis?.neighbors.has(peer.id)?{action:'receive'}:{action:'drop',reason:`${peer.name} does not run CLNS / IS-IS`});
+   }
+  }
+ }
 
  for(const p of HELLO_PROTOS)if(want.has(p)){const n=count.get(p)??0;out.push(`${p}: ${n} frame${n===1?'':'s'} sent${cut.has(p)?` (stopped at ${HELLO_CAP}; more ports send them)`:''}`);}
  return {events:rec.events as SimEvent[],ok:true,output:out};

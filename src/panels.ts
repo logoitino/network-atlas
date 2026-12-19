@@ -54,7 +54,7 @@ const fo2=(i:number)=>i<=2?`Fo${i}`:undefined;
 const rack=(p:Omit<PanelSpec,'w'|'shape'|'h'>&{h?:number}):PanelSpec=>({w:RACK_FACE_W,shape:'rack',h:p.h??p.u*U_H,...p});
 
 /** Model-specific panels added in v15; older saves keep their established port names. */
-export const PANEL_MODELS=new Set(['pdu-0u-ap8868','pdu-1u-c13c19','pdu-1u-nema','opengear-cm8148','zpe-nodegrid-t48r','ciena-8112','ciena-3803-mtl','pon-splitter-1x32','ciena-rls','ciena-waveserver-5','wedge400c','arista-7060dx4-32','minipack3','arista-7388x5','arista-7808r3','qfx10002-72q','mx304','srx1500','asr9902','asr9001','c9800-40','c9500-32c','arista-720xp-48txh','arista-7010tx-48','arista-7050sx3-48yc8','arista-7304x3','ptx10008','cisco-8808','polatis-7000n','fap-ose-4u','arista-7060x6-64pe','arista-7050dx4-32s','arista-7050cx4-24d8','arista-7280cr3a-32d4','arista-7804r4','arista-720xp-48zc2','arista-722xpm-48zy8','arista-710p-16p','nexus-9508','udm-pro-max','ucg-ultra','ucg-max','udr7','ux7','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-pro-aggregation','usw-flex-25g-8-poe','usw-flex-2.5g-8-poe','usw-lite-8-poe','usw-lite-16-poe','u7-pro','u7-pro-max','u7-pro-wall','u7-outdoor','unvr','unvr-pro','g5-bullet','g5-dome','gb300-compute-tray','gb300-nvswitch-tray','gb300-power-shelf','sn5600','q3400','cat6a-24-stp','cat6-48-utp','fhd-1u-4cas','mpo-2u-adapter','hcm-1u','hcm-2u','c9200-48p','ex4400-48p','mx68','ms120-48lp','c9407r','archer-ax55','nokia-g-010g-p','udm-pro','usw-pro-24-poe','u6-pro','c9300x-48hx','cx6100-48g','ex2300-48p','fs-148f-poe','fap-231f','arista-7050cx3-32s','arista-7280sr3-48yc8','nexus-9336c-fx2','wedge100s-32x','wedge400','minipack','minipack2','backpack','arista-7368x4','yosemite-v3','tioga-pass','grand-teton','bryce-canyon','orv3-power-shelf','orv3-bbu-shelf','c9200l-24p-4x','c9500-48y4c','ex4300-48p','cx6300m-48p','mx204','pa-3220','fortigate-100f','r660','dl380-g11','optiplex-7010t','cw9166i','ap-635','cp-8841']);
+export const PANEL_MODELS=new Set(['f5-r2800','cisco-sns-3615','cradlepoint-e3000','mikrotik-ccr2004-16g-2s','pdu-0u-ap8868','pdu-1u-c13c19','pdu-1u-nema','opengear-cm8148','zpe-nodegrid-t48r','ciena-8112','ciena-3803-mtl','pon-splitter-1x32','ciena-rls','ciena-waveserver-5','wedge400c','arista-7060dx4-32','minipack3','arista-7388x5','arista-7808r3','qfx10002-72q','mx304','srx1500','asr9902','asr9001','c9800-40','c9500-32c','arista-720xp-48txh','arista-7010tx-48','arista-7050sx3-48yc8','arista-7304x3','ptx10008','cisco-8808','polatis-7000n','fap-ose-4u','arista-7060x6-64pe','arista-7050dx4-32s','arista-7050cx4-24d8','arista-7280cr3a-32d4','arista-7804r4','arista-720xp-48zc2','arista-722xpm-48zy8','arista-710p-16p','nexus-9508','udm-pro-max','ucg-ultra','ucg-max','udr7','ux7','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-pro-aggregation','usw-flex-25g-8-poe','usw-flex-2.5g-8-poe','usw-lite-8-poe','usw-lite-16-poe','u7-pro','u7-pro-max','u7-pro-wall','u7-outdoor','unvr','unvr-pro','g5-bullet','g5-dome','gb300-compute-tray','gb300-nvswitch-tray','gb300-power-shelf','sn5600','q3400','cat6a-24-stp','cat6-48-utp','fhd-1u-4cas','mpo-2u-adapter','hcm-1u','hcm-2u','c9200-48p','ex4400-48p','mx68','ms120-48lp','c9407r','archer-ax55','nokia-g-010g-p','udm-pro','usw-pro-24-poe','u6-pro','c9300x-48hx','cx6100-48g','ex2300-48p','fs-148f-poe','fap-231f','arista-7050cx3-32s','arista-7280sr3-48yc8','nexus-9336c-fx2','wedge100s-32x','wedge400','minipack','minipack2','backpack','arista-7368x4','yosemite-v3','tioga-pass','grand-teton','bryce-canyon','orv3-power-shelf','orv3-bbu-shelf','c9200l-24p-4x','c9500-48y4c','ex4300-48p','cx6300m-48p','mx204','pa-3220','fortigate-100f','r660','dl380-g11','optiplex-7010t','cw9166i','ap-635','cp-8841']);
 export const defaultPanelModel=(d:D)=>d.modelKey??(d.kind==='ap'?'cw9166i':d.kind==='phone'?'cp-8841':d.kind==='power'?'orv3-power-shelf':undefined);
 export const usesPanelPorts=(d:D)=>{const m=defaultPanelModel(d);return Boolean(m&&PANEL_MODELS.has(m));};
 
@@ -888,7 +888,7 @@ function rearPsuLayout(d:D,s:PanelSpec):'left'|'right'|'split'|'split-rev'{const
 /** Models with no console, OOB-management or USB port on the chassis (cloud/controller managed or passive). */
 /** Models with no rear service strip and no OOB management jack (C8300: console/USB on the I/O side, no mgmt Ethernet;
     CX 6100: USB-C console on the front, no OOBM). */
-const NO_REAR_SERVICE=new Set(['ms120-48lp','mx68','pdu-1u-nema','cx6100-48g','c8300-2n2s-4t2x']);
+const NO_REAR_SERVICE=new Set(['ms120-48lp','mx68','pdu-1u-nema','cx6100-48g','c8300-2n2s-4t2x','cradlepoint-e3000','mikrotik-ccr2004-16g-2s']);
 const noRearSvc=(d:D)=>NO_REAR_SERVICE.has(d.modelKey??(d.kind==='router'&&!d.reference?'c8300-2n2s-4t2x':''));
 export const STACK_FAMILY:Record<string,string>={'c9300-48p':'StackWise-480','c9300x-48hx':'StackWise-1T','c9200-48p':'StackWise-160','ex4300-48p':'Virtual Chassis (QSFP+ VC ports)'};
 /** StackPower connectors (C9300 / C9300X rear, beside the StackWise ports): power sharing across a stack. */
@@ -1496,7 +1496,7 @@ function v30Spec(m:string|undefined):PanelSpec|undefined{
 }
 
 /* ───────────── Ciena optical + XGS-PON, OCP fabric & DC-site commercial platforms ───────────── */
-Object.assign(MODEL_SLOTS,Object.fromEntries(['ciena-8112','ciena-3803-mtl','pon-splitter-1x32','ciena-rls','ciena-waveserver-5','arista-7060dx4-32','arista-7808r3','zpe-nodegrid-t48r','qfx10002-72q','mx304','srx1500','asr9902','asr9001','c9800-40','c9500-32c','arista-720xp-48txh','arista-7010tx-48','arista-7050sx3-48yc8','arista-7304x3','ptx10008','cisco-8808','polatis-7000n','fap-ose-4u'].map(k=>[k,[]])));
+Object.assign(MODEL_SLOTS,Object.fromEntries(['f5-r2800','cisco-sns-3615','cradlepoint-e3000','mikrotik-ccr2004-16g-2s','ciena-8112','ciena-3803-mtl','pon-splitter-1x32','ciena-rls','ciena-waveserver-5','arista-7060dx4-32','arista-7808r3','zpe-nodegrid-t48r','qfx10002-72q','mx304','srx1500','asr9902','asr9001','c9800-40','c9500-32c','arista-720xp-48txh','arista-7010tx-48','arista-7050sx3-48yc8','arista-7304x3','ptx10008','cisco-8808','polatis-7000n','fap-ose-4u'].map(k=>[k,[]])));
 Object.assign(LEGEND,{
  'ciena-8112':['PWR','STAT','ALM','SYNC'],'ciena-3803-mtl':['PWR','PON','ALM'],'ciena-rls':['PWR','ALM','ACT','OSC'],'ciena-waveserver-5':['PWR','STAT','ALM','FAN'],
  'wedge400c':['SYS','FAN','PSU','BMC'],'minipack3':['SYS','FAN','PSU','BMC'],'arista-7060dx4-32':['STATUS','FAN','PSU1','PSU2'],'arista-7388x5':['SYS','FAN','PSU','BMC'],'arista-7808r3':['STATUS','FAN','PSU'],
@@ -1504,6 +1504,7 @@ Object.assign(LEGEND,{
  'asr9902':['SYS','STAT','ALM'],'asr9001':['SYS','STAT','ALM'],'c9800-40':['SYST','STAT','ACTV'],'c9500-32c':['SYST','STAT','ACTV'],'arista-720xp-48txh':['STATUS','FAN','PSU'],
  'arista-7010tx-48':['STATUS','FAN','PSU'],'arista-7050sx3-48yc8':['STATUS','FAN','PSU1','PSU2'],'arista-7304x3':['STATUS','FAN','PSU'],
  'ptx10008':['ALM','SYS','MST'],'cisco-8808':['SYS','STAT','ALM'],'polatis-7000n':['PWR','STAT','ALM'],
+ 'f5-r2800':['PWR','STAT','ALM','HA'],'cisco-sns-3615':['PWR','SYS','ID'],'cradlepoint-e3000':['PWR','5G','WAN'],'mikrotik-ccr2004-16g-2s':['PWR','USR','FAULT'],
 });
 const CIENA={body:'#1b2229',bezel:'#394552',ink:'#eef3f7',brand:'Ciena'};
 const JUN={body:'#2a2d30',bezel:'#484f55',ink:'#eef2f4',brand:'Juniper'};
@@ -1732,6 +1733,41 @@ function siteHardwareSpec(m:string|undefined):PanelSpec|undefined{
    return rack({u:4,body:'#1c2126',bezel:'#3c444c',ink:'#e9eef0',brand:'Corning / OSE',model:'4U MPOE Fiber Entrance Panel / Optical Splice Enclosure (48-LC)',view:'Front',jacks,
     extras:[{kind:'text',x:-144,y:66,w:210,h:10,text:'MPOE ENTRANCE / OPTICAL SPLICE ENCLOSURE (OS2)'}],fans:0,
     note:'Unpowered 4RU MPOE fiber entrance / optical splice enclosure (OSE / FAP): terminates outside-plant trunks (3456-SMFO → 96-SMFO) as passive LC duplex pairs (Fo1↔Fo2 …).'});
+  }
+  case 'f5-r2800':{
+   const sfp:Jack[]=Array.from({length:8},(_,i)=>({x:-92+Math.floor(i/2)*14,y:i%2?2:-9,w:10,h:7,type:'sfp',conn:'SFP28',label:`1.${i+1} · 10/25G SFP28`,legend:`1.${i+1}`}));
+   const qsfp:Jack[]=Array.from({length:2},(_,i)=>({x:-18+i*22,y:-4,w:16,h:11,type:'qsfp',conn:'QSFP28',label:`2.${i+1} · 40/100G QSFP28`,legend:`2.${i+1}`}));
+   const svc:Jack[]=[{x:48,y:-9,w:9,h:8,type:'rj45',conn:'management',label:'mgmt · OOB management RJ-45',slot:'Mgmt0'},{x:48,y:2,w:9,h:8,type:'rj45',conn:'management',label:'Console · RJ-45'},{x:64,y:-4,w:8,h:5,type:'usb',conn:'USB',label:'USB 3.0'}];
+   return rack({u:1,body:'#1f252c',bezel:'#c8102e',ink:'#f1f5f9',brand:'F5',model:'BIG-IP r2800 · L4–L7 Load Balancer / ADC',view:'Front',jacks:[...sfp,...qsfp,...svc],
+    extras:[...ledCol(-158,-12,3,7),{kind:'module',x:-140,y:-11,w:36,h:22,fill:'#0f172a',text:'F5 LCD',label:'Front LCD status panel'}],fans:4,
+    note:'1RU F5 rSeries BIG-IP r2800 ADC (TMOS tmsh CLI): 8 × 10/25G SFP28 (1.1–1.8) + 2 × 40/100G QSFP28 (2.1–2.2), dual 850 W PSUs.'});
+  }
+  case 'cisco-sns-3615':{
+   const cimc:Jack={x:-104,y:-4,w:9,h:8,type:'rj45',conn:'management',label:'CIMC · Cisco IMC OOB management RJ-45'};
+   const ge:Jack[]=Array.from({length:6},(_,i)=>({x:-86+i*13,y:-4,w:9,h:8,type:'rj45',conn:'RJ45',label:`GigabitEthernet${i} · 1GbE RADIUS/TACACS+`,legend:`GE${i}`}));
+   const te:Jack[]=Array.from({length:2},(_,i)=>({x:4+i*15,y:-4,w:10,h:7,type:'sfp',conn:'SFP+',label:`TenGigabitEthernet${i+6} · 10G SFP+`,legend:`TE${i+6}`}));
+   const con:Jack={x:42,y:-4,w:9,h:8,type:'rj45',conn:'management',label:'Console · RJ-45'};
+   return rack({u:1,...CIS,hostNamed:true,model:'SNS-3615 · Identity Services Engine (ISE 3.3)',view:'Rear I/O',jacks:[cimc,...ge,...te,con],
+    extras:[...ledCol(-118,-10,3,8),{kind:'psu',x:-166,y:-18,w:42,h:36,fill:'#8d969c',text:'PSU 1'},{kind:'psu',x:124,y:-18,w:42,h:36,fill:'#8d969c',text:'PSU 2'},{kind:'text',x:58,y:-4,w:60,h:8,text:'CISCO ISE AAA'}],fans:7,
+    note:'1RU Cisco Secure Network Server SNS-3615 running ISE 3.3 (ADE-OS CLI): dual 770 W hot-swap PSUs, CIMC + GigabitEthernet0–5 + TenGigabitEthernet6–7 for 802.1X RADIUS, MAB and TACACS+.'});
+  }
+  case 'cradlepoint-e3000':{
+   const wan1:Jack={x:-118,y:-4,w:10,h:8,rate:2.5,type:'rj45',conn:'RJ45',label:'wan1 · 2.5G Primary Ethernet WAN',legend:'WAN1'};
+   const cell:Jack={x:-102,y:-4,w:10,h:8,type:'rj45',conn:'RJ45',label:'wan2 · Embedded 5G/LTE Cellular WAN Modem',legend:'5G'};
+   const lan:Jack[]=Array.from({length:8},(_,i)=>({x:-78+Math.floor(i/2)*13,y:i%2?2:-9,w:9,h:8,type:'rj45',conn:'RJ45',label:`lan${i+1} · GbE LAN${i<4?' (PoE+)':''}`,legend:String(i+1)}));
+   const sfp:Jack={x:-14,y:-4,w:10,h:7,type:'sfp',conn:'SFP+',label:'sfp1 · 10G SFP+ WAN/LAN',legend:'SFP+'};
+   const con:Jack={x:12,y:-4,w:9,h:8,type:'rj45',conn:'management',label:'Console · RJ-45'};
+   return rack({u:1,body:'#1e242b',bezel:'#f59e0b',ink:'#f8fafc',brand:'Cradlepoint',model:'E3000-C18B · Enterprise 5G/LTE Branch Router',view:'Front',jacks:[wan1,cell,...lan,sfp,con],poe:true,
+    extras:[...ledCol(-158,-10,3,8),{kind:'text',x:38,y:-4,w:110,h:8,text:'5G SUB-6 / LTE CAT18 DUAL-SIM'}],fans:1,
+    note:'1RU Cradlepoint E3000-C18B running NetCloud OS: 2.5G WAN + Embedded 5G/LTE Cellular WAN + 10G SFP+ + 8 × GbE LAN (ports 1–4 PoE+, 60 W budget).'});
+  }
+  case 'mikrotik-ccr2004-16g-2s':{
+   const eth:Jack[]=Array.from({length:16},(_,i)=>({x:-122+Math.floor(i/2)*13,y:i%2?2:-9,w:9,h:8,type:'rj45',conn:'RJ45',label:`ether${i+1} · 1GbE`,legend:String(i+1)}));
+   const sfp:Jack[]=Array.from({length:2},(_,i)=>({x:-6+i*15,y:-4,w:10,h:7,type:'sfp',conn:'SFP+',label:`sfp-sfpplus${i+1} · 10G SFP+`,legend:`SFP+${i+1}`}));
+   const svc:Jack[]=[{x:34,y:-9,w:9,h:8,type:'rj45',conn:'management',label:'Console · RJ-45'},{x:34,y:2,w:8,h:5,type:'usb',conn:'USB',label:'USB 3.0'}];
+   return rack({u:1,body:'#e5e7eb',bezel:'#374151',ink:'#111827',brand:'MikroTik',model:'CCR2004-16G-2S+ · Cloud Core Router (RouterOS v7)',view:'Front',jacks:[...eth,...sfp,...svc],
+    extras:[...ledCol(-158,-10,3,8),{kind:'text',x:56,y:-4,w:92,h:8,text:'ROUTEROS v7 CCR2004'}],fans:2,
+    note:'1RU MikroTik CCR2004-16G-2S+ Cloud Core Router (RouterOS v7): 16 × 1G RJ-45 (ether1–ether16) + 2 × 10G SFP+ (sfp-sfpplus1–2), dual redundant AC PSUs.'});
   }
  }
  return undefined;

@@ -41,8 +41,20 @@ import portSecurity from './port-security.ts';
 
 import ebgpPeering from './ebgp-peering.ts';
 import firewallZones from './firewall-zones.ts';
+import ospfMultiArea from './ospf-multi-area.ts';
+import isisSpCore from './isis-sp-core.ts';
+import bgpTeRr from './bgp-te-rr.ts';
+import vxlanEvpnLeafSpine from './vxlan-evpn-leaf-spine.ts';
+import vrfMplsL3vpn from './vrf-mpls-l3vpn.ts';
+import ipsecGreVpn from './ipsec-gre-vpn.ts';
+import iseDot1xNac from './ise-dot1x-nac.ts';
+import daiArpSecurity from './dai-arp-security.ts';
+import multicastPimIgmp from './multicast-pim-igmp.ts';
+import loadBalancerVip from './load-balancer-vip.ts';
+import wan5gBfdFailover from './wan-5g-bfd-failover.ts';
+import wlcWpa3Enterprise from './wlc-wpa3-enterprise.ts';
 
-const MODULES:ExerciseModule[]=[meetYourSwitch,firstBoot,mgmtAddress,secureSsh,nameThings,timeAndLogs,webPage,sevenLayers,rackAndStack,cableSmallOffice,optics101,patchPanelCabling,switchBasics,vlansAccess,trunkNative,stpRootPortfast,etherchannelLacp,vtpBasics,routerOnAStick,l3SwitchSvi,dhcpRelay,staticRoutes,ripV2,eigrpBasics,ospfSingleArea,ebgpPeering,hsrpTracking,dualIspCampus,pppChap,ipv6Slaac,natPat,pppoeDialer,aclExtended,firewallZones,portSecurity,dhcpSnooping,tsTrunkVlans,tsHostGateway,tsFiberDown,trafficBottleneck,trafficVoice,qosVoice,dcRackPower,orv3SledInstall,dcOrv3Rack,dcRswBringup,dcEcmpPlaneFailure,dcFbossDarkOptic];
+const MODULES:ExerciseModule[]=[meetYourSwitch,firstBoot,mgmtAddress,secureSsh,nameThings,timeAndLogs,webPage,sevenLayers,rackAndStack,cableSmallOffice,optics101,patchPanelCabling,switchBasics,vlansAccess,trunkNative,stpRootPortfast,etherchannelLacp,vtpBasics,routerOnAStick,l3SwitchSvi,dhcpRelay,staticRoutes,ripV2,eigrpBasics,ospfSingleArea,ospfMultiArea,isisSpCore,ebgpPeering,bgpTeRr,vrfMplsL3vpn,multicastPimIgmp,hsrpTracking,dualIspCampus,wan5gBfdFailover,pppChap,ipv6Slaac,natPat,loadBalancerVip,ipsecGreVpn,pppoeDialer,aclExtended,firewallZones,portSecurity,dhcpSnooping,daiArpSecurity,iseDot1xNac,wlcWpa3Enterprise,tsTrunkVlans,tsHostGateway,tsFiberDown,trafficBottleneck,trafficVoice,qosVoice,dcRackPower,orv3SledInstall,dcOrv3Rack,dcRswBringup,vxlanEvpnLeafSpine,dcEcmpPlaneFailure,dcFbossDarkOptic];
 /** v34 exercises (IPv6, RIP/EIGRP, VTP, DHCP snooping, HSRP tracking, QoS, PPP/PPPoE). */
 import ipv6Slaac from './ipv6-slaac.ts';
 import ripV2 from './rip-v2.ts';

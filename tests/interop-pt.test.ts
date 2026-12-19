@@ -251,7 +251,7 @@ function reach(b:Board):Record<string,boolean>{
 }
 // Labs built on non-Packet-Tracer platforms (FBOSS / SONiC / NX-OS / PAN-OS): Packet Tracer has no such device, so the
 // export says the configuration is not portable and those policies/fabrics do not come back. Everything else survives intact.
-const DC_LABS=new Set(['dc-rsw-bringup','dc-ecmp-plane-failure','dc-fboss-dark-optic','firewall-zones']);
+const DC_LABS=new Set(['dc-rsw-bringup','dc-ecmp-plane-failure','dc-fboss-dark-optic','firewall-zones','isis-sp-core','vxlan-evpn-leaf-spine','load-balancer-vip','wan-5g-bfd-failover','wlc-wpa3-enterprise','ise-dot1x-nac']);
 // Lines our IOS rendering writes that the simulated CLI does not accept back (engine gaps, reported not swallowed).
 const CLI_GAPS=/spanning-tree portfast|standby \d+ track|ip route .* Dialer|ppp chap password|fair-queue/;
 

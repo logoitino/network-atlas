@@ -10,7 +10,7 @@ import {fhrpProtoOf,fhrpVipMismatches,recordFhrp,resetFhrpHistory,historyKey,isI
 const fmtBridge=(id:string)=>{const m=macFor(id,'bridge').replace(/:/g,'');return `${m.slice(0,4)}.${m.slice(4,8)}.${m.slice(8,12)}`;};
 import {steer,sdwanHealth,sdwanSteer,pbrCounters} from './sdwan.ts';
 import {secretOk,flavorOf as cliFlavor} from '../cli/common.ts';
-import {MGMT_PORT,mgmtVrfServices,slaReach} from './topology.ts';
+import {MGMT_PORT,mgmtVrfServices,slaReach,computeBfdNeighbors} from './topology.ts';
 import type {LoadBalancer} from './types.ts';
 import {vtpOf,serialDown,serialState} from './topology.ts';
 import {isSerialCable,serialDce} from '../cabling.ts';
@@ -1034,6 +1034,9 @@ export function createNetRuntime():NetRuntimeX{
    return protocolHellos(c,b,opts,{neighborOf:(id,p)=>portDetail(b,self,id,p)?.neighbor as NeighborView|undefined,trackDown:(id,o)=>{let l=ts.get(id);if(!l){l=trackState(b,id) as {id:string;up:boolean}[];ts.set(id,l);}return l.some(z=>String(z.id)===String(o)&&!z.up);}});},
   stpRootPath:(b:Board,id:string,v:number)=>stpRootWalk(ctxOf(b),id,v),
   ping,traceroute,dhcpRenew,arp,macTable,ipBrief,ospfNeighbors,ospfHellos,snoopStats,sdwanStatus,lbStatus,portDetail:(b:Board,id:string,p:string)=>portDetail(b,self,id,p),pbrCounters:(_b:Board,id:string)=>pbrCounters(id),qosCounters,pppoeSessions,aaaLogin,mailSend,mailReceive,trackState,serialInfo,vtpStatus,snoopBindings,routes6,nd6:nd6Table,ipv6Brief,hostAddress6,ospfv3Neighbors,ipv6Problems,ripDatabase,eigrpNeighbors,eigrpTopology,
+  isisNeighbors:(b:Board,id:string)=>(ctxOf(b).isis?.neighbors.get(id)??[]).map(x=>({...x})),
+  isisDatabase:(b:Board,id:string)=>(ctxOf(b).isis?.lsdb.get(id)??[]).map(x=>({...x,prefixes:[...x.prefixes],neighbors:[...x.neighbors]})),
+  bfdNeighbors:(b:Board,id:string)=>{const c=ctxOf(b);const d=at(b,id);if(!d)return [];const reach=new Map<string,Set<string>>();for(const x of b.devices)for(const i of c.ifs.get(x.id)??[]){if(i.kind==='loop'||!i.up)continue;const r=deliver(c,null,null,i,{src:i.mac,dst:'ff:ff:ff:ff:ff:ff',kind:'BFD',summary:'',l3:[]});reach.set(i.key,new Set(r.map(z=>z.key)));}return computeBfdNeighbors(b,d,c.ifs as never,(ak,bk)=>Boolean(reach.get(ak)?.has(bk)));},
   clearArp(id?:string){arpEpoch++;if(id)arps.delete(id);else arps.clear();},
   routes:(b,id)=>{ctxOf(b);return routesFor(b,id).map(r=>{const k=`${id}|${r.code}|${r.prefix}|${r.mask}|${r.nextHop??''}`;let t=routeSeen.get(k);if(t===undefined){t=clock;routeSeen.set(k,t);}return {...r,age:Math.floor((clock-t)/1000)};});},
   clearErrDisable:(id:string,port:string)=>clearErr(id,port),

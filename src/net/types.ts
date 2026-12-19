@@ -57,6 +57,11 @@ export type IfaceCfg={
  /** serial / WAN */encapsulation?:'hdlc'|'ppp'|'frame-relay';clockRate?:number;ppp?:PppCfg;
  /** PPPoE client on an Ethernet port (`pppoe enable group global` + `pppoe-client dial-pool-number N`) */pppoe?:{client?:{dialPool:number}};
  /** QoS: `service-policy input|output NAME`, `mls qos trust dscp|cos` */servicePolicy?:{in?:string;out?:string};trust?:'dscp'|'cos'|'none';
+ /** Integrated IS-IS per-interface settings */isis?:{tag?:string;ipv6?:boolean;metric?:number;circuitType?:'level-1'|'level-2-only'|'level-1-2';network?:'point-to-point'|'broadcast';passive?:boolean};
+ /** BFD per-interface timers (`bfd interval <tx> min_rx <rx> multiplier <mult>`) */bfd?:boolean;bfdTimers?:{tx?:number;rx?:number;mult?:number};
+ /** GLBP groups (`glbp <grp> ip <vip>`) */glbp?:Record<string,StandbyGroup&{loadBalancing?:'round-robin'|'weighted'|'host-dependent';weight?:number}>;
+ /** UDLD per-port (`udld port [aggressive]`) */udld?:'normal'|'aggressive'|'disable';
+ /** Flexible NetFlow monitor bindings (`ip flow monitor <name> input|output`) */flowMonitors?:{in?:string;out?:string};
 };
 /** IPv6 interface settings (IOS names in comments). Addresses are written as typed (compressed ok). */
 export type Ip6Addr={addr:string;len:number;/** `… eui-64` (addr is the /64 prefix) */eui64?:boolean;/** `… link-local` */linkLocal?:boolean;anycast?:boolean};
@@ -94,7 +99,7 @@ export type LoadBalancer={name:string;vip:string;/** interface the VIP is publis
 export type PortForward={name?:string;proto:'tcp'|'udp'|'both';outsidePort:number;outsidePortEnd?:number;inside:string;insidePort?:number;/** outside address or interface; default: the outside interface */outside?:string};
 export type IpsCfg={mode:'ids'|'ips';/** signature ids switched off */disabled?:string[]};
 export type DhcpPool={name:string;network:string;mask:string;gateway?:string;dns?:string;/** all DNS servers offered (option 6); `dns` = the first */dnsServers?:string[];/** option 15 */domain?:string;/** dynamic range (Kea `pools`, isc-dhcp `range`, dnsmasq `dhcp-range`, Windows scope start/end): only these are leased */range?:{start:string;end:string};excluded?:string[];/** `lease d h m` in minutes; unset = the platform default (one day on IOS). */leaseMin?:number};
-export type OspfCfg={pid:number;routerId?:string;networks:{net:string;wildcard:string;area:number}[];passive?:string[];defaultOriginate?:boolean|'always';redistribute?:Redist[];/** `area A stub [no-summary]` / `nssa` / `authentication [message-digest]` */areas?:Record<string,{stub?:boolean;nssa?:boolean;noSummary?:boolean;auth?:'plain'|'md5'}>};
+export type OspfCfg={pid:number;routerId?:string;networks:{net:string;wildcard:string;area:number}[];passive?:string[];defaultOriginate?:boolean|'always';redistribute?:Redist[];bfd?:boolean;/** `area A stub [no-summary]` / `nssa` / `authentication [message-digest]` */areas?:Record<string,{stub?:boolean;nssa?:boolean;noSummary?:boolean;auth?:'plain'|'md5'}>};
 /** HSRP group on an interface/SVI: virtual gateway ip, priority (default 100), preempt. */
 export type StandbyGroup={ip?:string;priority?:number;preempt?:boolean;proto?:'hsrp'|'vrrp';/** `standby N track OBJ decrement D` */track?:{object:number;decrement:number}[]};
 export type HostCfg={mode:'static'|'dhcp';ip?:string;mask?:string;gateway?:string;dns?:string;
@@ -147,7 +152,7 @@ export type NetConfig={
  services?:{dns?:{enabled:boolean;records:{name:string;type:'A'|'CNAME';value:string}[];/** upstream resolvers for names it is not authoritative for (bind `forwarders`, dnsmasq `server=`, Windows DNS forwarders) */forwarders?:string[]};
   /** DHCP server on a host: `enabled:false` stops it; scopes add to dhcpPools */dhcp?:{enabled?:boolean;scopes?:DhcpScope[]};http?:{enabled:boolean;https?:boolean;title?:string};ssh?:{enabled:boolean;version?:1|2};telnet?:{enabled:boolean};
   ntp?:{master?:boolean;stratum?:number;servers?:string[]};
-  /** AAA server (RADIUS/TACACS+) */aaa?:{enabled:boolean;radius?:boolean;tacacs?:boolean;clients:{name:string;ip:string;key:string}[];users:{name:string;password:string;privilege?:number}[]};
+  /** AAA server (RADIUS/TACACS+) */aaa?:{enabled:boolean;radius?:boolean;tacacs?:boolean;clients:{name:string;ip:string;key:string}[];users:{name:string;password:string;privilege?:number;vlan?:number}[];mab?:{mac:string;vlan?:number}[]};
   /** e-mail server */email?:{smtp:boolean;pop3:boolean;domain:string;users:{name:string;password:string}[]};snmp?:{communities?:{name:string;mode:'ro'|'rw'}[];location?:string;contact?:string};syslog?:{server?:boolean;hosts?:string[];level?:number};tftp?:{enabled:boolean};ftp?:{enabled:boolean}};
  /** FortiOS `config system admin` › `set trusthostN <ip> <mask>`: an admin with trusted hosts logs in only from them (FortiOS: an admin without any trusts every address) */
  users?:{name:string;privilege:number;secret?:string;trusthosts?:string[]}[];
@@ -156,8 +161,8 @@ export type NetConfig={
      `ip access-group X in`), AOS-CX (`apply access-list ip X control-plane vrf default`) and Junos (`set interfaces lo0 unit 0 family inet filter input X`,
      evaluated for SSH / telnet only). IOS keeps `vty.acl`. (2026-12-13, docs/PLAN-open-items-12-13.md) */
  mgmtAcl?:string;
- ssids?:{name:string;vlan:number;security:'open'|'wpa2'|'wpa3';psk?:string}[]; // AP: SSID → VLAN map (wlan NAME VLAN)
- wifi?:{ssid:string;psk?:string;ap?:string}; // wireless client: associate to an AP broadcasting this SSID (instead of a cable)
+ ssids?:{name:string;vlan:number;security:'open'|'wpa2'|'wpa3'|'wpa2-enterprise'|'wpa3-enterprise';psk?:string;radiusServer?:string;radiusSecret?:string}[]; // AP: SSID → VLAN map (wlan NAME VLAN)
+ wifi?:{ssid:string;psk?:string;ap?:string;user?:string;password?:string}; // wireless client: associate to an AP broadcasting this SSID (instead of a cable)
  nameServers?:string[];                   // ip name-server
  rsaKeyBits?:number;
  lldp?:boolean;                           // false: `no lldp run`
@@ -193,11 +198,15 @@ export type NetConfig={
  /** PPPoE dialer (`interface Dialer N`) */dialers?:Record<string,{pool:number;ip:'negotiated'|string;mask?:string;mtu?:number;ppp?:PppCfg;natOutside?:boolean}>;
  /** PPPoE server (ISP BRAS) */pppoeServer?:{pool:{start:string;end:string};gateway:string;auth?:'pap'|'chap';users?:{name:string;password:string}[]};
  /** MQC */qosMqc?:{classMaps?:Record<string,QosClassMap>;policyMaps?:Record<string,{classes:{name:string;actions:QosAction}[]}>;mlsQos?:boolean};
+ /** Integrated IS-IS process (`router isis [TAG]` / `protocols isis`) */isis?:{tag?:string;net?:string;isType?:'level-1'|'level-2-only'|'level-1-2';metricStyle?:'wide'|'narrow';passive?:string[];passiveDefault?:boolean;bfd?:boolean;defaultOriginate?:boolean};
+ /** Global UDLD mode (`udld enable|aggressive`) */udld?:'normal'|'aggressive';
+ /** Flexible NetFlow (`flow record` / `flow exporter` / `flow monitor`) */netflow?:{records?:Record<string,{matches:string[];collects:string[]}>;exporters?:Record<string,{destination?:string;source?:string;port?:number}>;monitors?:Record<string,{record?:string;exporter?:string}>};
+ /** sFlow agent (`sflow run`, `sflow destination <ip>`) */sflow?:{enabled?:boolean;destinations?:{ip:string;port?:number}[];polling?:number;sampleRate?:number};
  /** mail client (desktop app) */mail?:{address:string;user:string;password:string;smtp:string;pop3:string};
  nat?:{loadBalancers?:LoadBalancer[];overload?:{acl:string;iface:string};static?:{inside:string;outside:string}[];/** per-protocol/port destination NAT (port forwarding) */forwards?:PortForward[];/** NAT loopback for inside hosts using the public address */hairpin?:boolean};
 };
 
-export type PduKind='ICMPv6'|'NDP'|'DHCPv6'|'RIP'|'EIGRP'|'OSPFv3'|'SMTP'|'POP3'|'RADIUS'|'TACACS'|'PPP'|'PPPoE'|'VTP'|'ARP'|'ICMP'|'DHCP'|'OSPF'|'BGP'|'STP'|'LLDP'|'CDP'|'DNS'|'TCP'|'UDP'|'HTTP'|'HTTPS'|'SSH'|'TELNET'|'NTP'|'SNMP'|'SYSLOG'|'TFTP'|'FTP'|'IKE'|'ESP'|'WireGuard'|'HSRP'|'VRRP'|'LACP'|'HA';
+export type PduKind='ICMPv6'|'NDP'|'DHCPv6'|'RIP'|'EIGRP'|'ISIS'|'BFD'|'GLBP'|'OSPFv3'|'SMTP'|'POP3'|'RADIUS'|'TACACS'|'PPP'|'PPPoE'|'VTP'|'ARP'|'ICMP'|'DHCP'|'OSPF'|'BGP'|'STP'|'LLDP'|'CDP'|'DNS'|'TCP'|'UDP'|'HTTP'|'HTTPS'|'SSH'|'TELNET'|'NTP'|'SNMP'|'SYSLOG'|'TFTP'|'FTP'|'IKE'|'ESP'|'WireGuard'|'HSRP'|'VRRP'|'LACP'|'HA';
 export type SimEvent={
  seq:number;time:number;                  // ms since start of the operation
  device:string;                           // where the event happens
@@ -221,7 +230,7 @@ export type SimResult={events:SimEvent[];ok:boolean;output:string[];
 };
 export type ArpEntry={ip:string;mac:string;iface:string;age:number;type:'dynamic'|'static'|'self'};
 export type MacEntry={vlan:number;mac:string;port:string;type:'dynamic'|'static'};
-export type RouteEntry={code:'C'|'L'|'S'|'O'|'B'|'S*'|'R'|'D'|'D EX'|'O E2'|'O E1'|'O N2'|'R*'|'D*';ia?:boolean /*OSPF inter-area*/;prefix:string;mask:string;nextHop?:string;iface?:string;ad:number;metric:number;age?:number /*seconds since the route appeared (runtime clock)*/;/** recursive next hop actually used for forwarding (BGP next hop learned over a loopback session) */via?:string};
+export type RouteEntry={code:'C'|'L'|'S'|'O'|'B'|'S*'|'R'|'D'|'D EX'|'O E2'|'O E1'|'O N2'|'R*'|'D*'|'i'|'i L1'|'i L2'|'i*L1';ia?:boolean /*OSPF inter-area*/;prefix:string;mask:string;nextHop?:string;iface?:string;ad:number;metric:number;age?:number /*seconds since the route appeared (runtime clock)*/;/** recursive next hop actually used for forwarding (BGP next hop learned over a loopback session) */via?:string};
 export type IpBriefRow={iface:string;ip:string;ok:'YES'|'NO';method:'manual'|'DHCP'|'unset';status:'up'|'down'|'administratively down';protocol:'up'|'down'};
 export type StpPortRole={device:string;port:string;vlan:number;role:'root'|'designated'|'alternate'|'disabled';state:'forwarding'|'blocking'|'learning'|'disabled';cost:number;portId?:string /*128.N*/};
 export type StpResult={rootBridge:Record<number,string>;ports:StpPortRole[]};
@@ -288,5 +297,9 @@ export interface NetRuntime{
  ripDatabase?(board:Board,device:string):{routes:{prefix:string;metric:number;nextHop?:string;iface?:string;source:'connected'|'learned'|'redistributed'|'summary'}[];neighbors:{addr:string;iface:string;version:1|2}[]};
  eigrpNeighbors?(board:Board,device:string):{addr:string;iface:string;holdS:number;asn:number;srttMs:number;q:number;handle:number}[];
  eigrpTopology?(board:Board,device:string):{asn:number;entries:{prefix:string;fd:number;successors:{nextHop?:string;iface:string;metric:number;rd:number}[];feasible:{nextHop?:string;iface:string;metric:number;rd:number}[];state:'P'|'A';external?:boolean;summary?:boolean}[];problems:{iface:string;peer:string;reason:string}[]}[]; // shutdown clears port-security / BPDU-guard err-disable
+ isisNeighbors?(board:Board,device:string):import('./isis.ts').IsisNeighbor[];
+ isisDatabase?(board:Board,device:string):import('./isis.ts').IsisLsp[];
+ bfdNeighbors?(board:Board,device:string):import('./isis.ts').BfdNeighbor[];
+ protocolHellos?(board:Board,opts?:{protocols?:import('./hellos.ts').HelloProto[]}):SimResult;
 }
 export type {Endpoint};

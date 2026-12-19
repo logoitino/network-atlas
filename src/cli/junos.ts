@@ -85,6 +85,12 @@ export function junosSet(d:Device):string[]{
   for(const [v,sv] of Object.entries(n.svis??{})){const nw=sv.ip&&n.ospf.networks.find(x=>x.net===sv.ip||(isIp(x.wildcard)&&inSubnet(sv.ip!,x.net,maskToWild(x.wildcard))));if(nw)L.push(`set protocols ospf area ${areaDot(nw.area)} interface irb.${v}${(n.ospf.passive??[]).some(q=>q===`Vlan${v}`||q==='default')?' passive':''}`);}}
  if(n.bgp){L.push(`set routing-options autonomous-system ${n.bgp.asn}`);if(n.bgp.routerId)L.push(`set protocols bgp router-id ${n.bgp.routerId}`);if(n.bgp.networks.length){for(const x of n.bgp.networks)L.push(`set policy-options policy-statement EXPORT term ${x.prefix.replace(/\./g,'-')} from route-filter ${x.prefix}/${mask2len(x.mask)} exact`);L.push('set policy-options policy-statement EXPORT then accept');}
   for(const x of n.bgp.neighbors){const g2=x.remoteAs===n.bgp.asn?'IBGP':'EBGP';L.push(`set protocols bgp group ${g2} type ${g2==='IBGP'?'internal':'external'}`,`set protocols bgp group ${g2} neighbor ${x.ip}${g2==='EBGP'?` peer-as ${x.remoteAs}`:''}`);if(n.bgp.networks.length)L.push(`set protocols bgp group ${g2} export EXPORT`);}}
+ if(n.isis){
+  if(n.isis.net)L.push(`set interfaces lo0 unit 0 family iso address ${n.isis.net}`);
+  if(n.isis.isType==='level-2-only')L.push('set protocols isis level 1 disable');
+  if(n.isis.isType==='level-1')L.push('set protocols isis level 2 disable');
+  for(const p of ports(d)){const ic=n.ifaces?.[p];if(!ic?.isis)continue;const nm=ifn(d,p);L.push(`set interfaces ${nm} unit 0 family iso`);L.push(`set protocols isis interface ${nm}.0${ic.isis.passive?' passive':ic.isis.network==='point-to-point'?' point-to-point':''}`);if(ic.isis.metric)L.push(`set protocols isis interface ${nm}.0 level 2 metric ${ic.isis.metric}`);if(ic.bfd)L.push(`set protocols isis interface ${nm}.0 bfd-liveness-detection minimum-interval ${ic.bfdTimers?.tx??50}`,`set protocols isis interface ${nm}.0 bfd-liveness-detection multiplier ${ic.bfdTimers?.mult??3}`);}
+ }
  if(n.stp?.priority!==undefined)L.push(`set protocols rstp bridge-priority ${n.stp.priority?`${n.stp.priority/1024}k`:'0'}`); /* Junos writes 0 as `0`, the rest in k */
  for(const [v,p] of Object.entries(n.stpVlan??{}).sort((a,z)=>+a[0]-+z[0]))L.push(`set protocols vstp vlan ${v==='1'&&!n.vlans?.['1']?'default':vname(n,+v)} bridge-priority ${p?`${p/1024}k`:'0'}`); /* VLAN 1 is the factory `default` VLAN on Junos */ /* per-VLAN priority = VSTP */
  {const x=n as NetExt&{lagHash?:string;mgmt?:{ip?:string;mask?:string;gateway?:string;vrf?:string};storm?:{vlans?:Record<string,{broadcast?:number}>}};
@@ -146,6 +152,7 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
   else if((m=l.match(/^set policy-options policy-statement (\S+) term \S+ from route-filter (\S+) (exact|orlonger)/))){const cd=parseCidr(m[2]);if(!cd)return {ok:false,err:bad(l,m[2])};(policies[m[1]]??=[]).push({prefix:netOf(cd.ip,cd.mask),mask:cd.mask});}
   else if(/^set policy-options /.test(l))continue;
   else if((m=l.match(/^set interfaces lo0 unit (\d+) family inet address (\S+)/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:bad(l,m[2])};n.loopbacks??={};n.loopbacks[m[1]]={ip:c.ip,mask:c.mask};}
+  else if((m=l.match(/^set interfaces lo0 unit \d+ family iso address (\S+)$/))){n.isis={...(n.isis??{}),net:m[1].toLowerCase(),metricStyle:'wide'};}
   else if((m=l.match(/^set interfaces lo0 unit 0 family inet filter input (\S+)$/)))loFilter=m[1]; /* lo0 is not a port: only its input filter is kept, as net.mgmtAcl (who may log in) */
   else if((m=l.match(/^set interfaces irb unit (\d+) description "?([^"]*)"?$/))){const sv=n.svis![m[1]]??={};sv.description=m[2];}
   else if((m=l.match(/^set interfaces irb unit (\d+) family inet address (\S+) vrrp-group (\d+) (virtual-address (\S+)|priority (\d+)|preempt|accept-data)$/))){const sv=n.svis![m[1]]??={};sv.standby??={};const g=sv.standby[m[3]]??={proto:'vrrp'};if(m[5])g.ip=m[5];if(m[6])g.priority=Number(m[6]);if(m[4]==='preempt')g.preempt=true;}
@@ -172,6 +179,7 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
    if((r=rest.match(/^description "?(.*?)"?$/)))c.description=r[1];
    else if(rest==='disable')disabled.push(p);
    else if((r=rest.match(/^unit 0 family inet address (\S+)/))){const cd=parseCidr(r[1]);if(!cd)return {ok:false,err:bad(l,r[1])};c.ip=cd.ip;c.mask=cd.mask;if(d.kind==='switch')c.routed=true;}
+   else if(/^unit 0 family iso$/.test(rest)){c.isis={...(c.isis??{}),tag:'1'};if(d.kind==='switch')c.routed=true;}
    else if((r=rest.match(/^unit (\d+) vlan-id (\d+)(?: family inet address (\S+))?$/))){const cd=r[3]?parseCidr(r[3]):undefined;if(r[3]&&!cd)return {ok:false,err:bad(l,r[3])};c.sub??={};c.sub[r[1]]={...(c.sub[r[1]]??{ip:'',mask:''}),vlan:Number(r[2]),...(cd?{ip:cd.ip,mask:cd.mask}:{})};}
    else if((r=rest.match(/^unit (\d+) family inet address (\S+)/))){const cd=parseCidr(r[2]);if(!cd)return {ok:false,err:bad(l,r[2])};c.sub??={};c.sub[r[1]]={vlan:c.sub[r[1]]?.vlan??Number(r[1]),ip:cd.ip,mask:cd.mask};}
    else if((r=rest.match(/^unit 0 family ethernet-switching interface-mode (access|trunk)/)))modes[p]=r[1] as 'access'|'trunk';
@@ -195,6 +203,19 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
   else if((m=l.match(/^set protocols ospf area (\S+) interface (lo0|irb)\.(\d+)( passive)?$/))){n.ospf??={pid:keepOspf?.pid??1,networks:[]};const area=isIp(m[1])?ip2n(m[1]):Number(m[1]);const ip=m[2]==='lo0'?n.loopbacks?.[m[3]]?.ip:n.svis?.[m[3]]?.ip;if(ip)n.ospf.networks.push({net:ip,wildcard:'0.0.0.0',area});if(m[4])n.ospf.passive=[...(n.ospf.passive??[]),m[2]==='lo0'?`Loopback${m[3]}`:`Vlan${m[3]}`];}
   else if((m=l.match(/^set protocols ospf area (\S+) interface (\S+?)(?:\.0)?( passive)?$/))){const p=resolveIf(d,m[2]);n.ospf??={pid:keepOspf?.pid??1,networks:[]};const area=isIp(m[1])?ip2n(m[1]):Number(m[1]);const c=p?n.ifaces?.[p]:undefined;
    if(p&&c?.ip)n.ospf.networks.push({net:c.ip,wildcard:'0.0.0.0',area});else if(p)n.ospf.networks.push({net:'0.0.0.0',wildcard:'255.255.255.255',area});if(p&&m[3])n.ospf.passive=[...(n.ospf.passive??[]),p];}
+  else if((m=l.match(/^set protocols isis level (1|2) disable$/))){n.isis={...(n.isis??{}),isType:m[1]==='1'?'level-2-only':'level-1'};}
+  else if((m=l.match(/^set protocols isis interface (\S+?)(?:\.0)?(?:\s+(point-to-point|passive|level [12] metric (\d+)|bfd-liveness-detection (minimum-interval (\d+)|multiplier (\d+))))?$/))){
+   const rawIf=m[1];
+   if(!/^lo0$/i.test(rawIf)){
+    const p=resolveIf(d,rawIf);if(!p)return {ok:false,err:`[edit protocols isis]\n  'interface ${rawIf}'\n    error: device ${rawIf} not found\nerror: configuration check-out failed`};
+    const ic=(n.ifaces![p]??={});ic.isis={...(ic.isis??{}),tag:'1'};
+    if(m[2]==='point-to-point')ic.isis.network='point-to-point';
+    else if(m[2]==='passive')ic.isis.passive=true;
+    else if(m[3])ic.isis.metric=Number(m[3]);
+    else if(m[5]){ic.bfd=true;ic.bfdTimers={...(ic.bfdTimers??{tx:50,rx:50,mult:3}),tx:Number(m[5]),rx:Number(m[5])};n.isis={...(n.isis??{}),bfd:true};}
+    else if(m[6]){ic.bfd=true;ic.bfdTimers={...(ic.bfdTimers??{tx:50,rx:50,mult:3}),mult:Number(m[6])};n.isis={...(n.isis??{}),bfd:true};}
+   }
+  }
   else if((m=l.match(/^set system services (ssh|telnet)$/))){n.services??={};n.services[m[1] as 'ssh'|'telnet']={enabled:true};}
   else if(/^set system services web-management https?/.test(l)){n.services??={};n.services.http={enabled:true,https:/https/.test(l)};}
   else if((m=l.match(/^set system name-server (\S+)/)))n.nameServers=[...new Set([...(n.nameServers??[]),m[1]])];
@@ -239,7 +260,7 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
  for(const x of vstp){const byName=Number(Object.entries(n.vlans??{}).find(([,nm])=>nm===x.vlan)?.[0]);const id=byName||(x.vlan==='default'?1:/^\d+$/.test(x.vlan)&&(Number(x.vlan)===1||n.vlans?.[x.vlan])?Number(x.vlan):0);if(!id)return {ok:false,err:`[edit protocols vstp]\n  'vlan ${x.vlan}'\n    error: VLAN ${x.vlan} is not defined\nerror: configuration check-out failed`};(n.stpVlan??={})[String(id)]=x.prio;}
  for(const [k,p] of Object.entries(routePref))for(const r of n.routes!)if(`${r.prefix}/${r.mask}`===k&&r.ad===undefined)r.ad=p;
  /* Junos always routes between its L3 interfaces (irb, routed ports, static routes) — there is no `ip routing` switch */
- if(Object.values(n.svis??{}).some(x=>x.ip)&&(n.routes!.length||Object.values(n.svis??{}).filter(x=>x.ip).length>1)||Object.values(n.ifaces??{}).some(x=>x.ip&&x.routed)||n.ospf||n.bgp)n.ipRouting=true;else if(d.kind==='switch')delete n.ipRouting;
+ if(Object.values(n.svis??{}).some(x=>x.ip)&&(n.routes!.length||Object.values(n.svis??{}).filter(x=>x.ip).length>1)||Object.values(n.ifaces??{}).some(x=>x.ip&&x.routed)||n.ospf||n.bgp||n.isis)n.ipRouting=true;else if(d.kind==='switch')delete n.ipRouting;
  {const e45=junos45Parse(J45,d,n,lines);if(e45)return {ok:false,err:e45};}
  // SRX `set security zones|policies|nat|address-book` → stateful zone ACLs via compileZones
  const secLines=lines.filter(l=>/^set (security|applications) /.test(l));
@@ -321,10 +342,10 @@ function terse(b:Board,d:Device):string{
 }
 function route(b:Board,d:Device,rt?:NetRuntime,filter?:(r:RouteEntry)=>boolean,longest=false):string{
  let rs=(rt?rt.routes(b,d.id):S.computeRoutes(b,d)).filter(r=>!filter||filter(r)).sort((x,y)=>ip2n(x.prefix)-ip2n(y.prefix));
- const proto:Record<string,string>={C:'Direct',L:'Local',S:'Static','S*':'Static',O:'OSPF',B:'BGP'};
+ const proto:Record<string,string>={C:'Direct',L:'Local',S:'Static','S*':'Static',O:'OSPF','O E1':'OSPF','O E2':'OSPF','O N2':'OSPF',B:'BGP','i L1':'IS-IS','i L2':'IS-IS','i*L1':'IS-IS',i:'IS-IS'};
  const ifv=(k?:string)=>k?(/^Vlan(\d+)/.test(k)?k.replace(/^Vlan/,'irb.'):k.includes('.')?`${ifn(d,k.split('.')[0])}.${k.split('.')[1]}`:`${ifn(d,k)}.0`):'';
  if(longest&&rs.length)rs=[rs.reduce((a,x)=>mask2len(x.mask)>mask2len(a.mask)?x:a)];
- return [`inet.0: ${rs.length} destinations, ${rs.length} routes (${rs.length} active, 0 holddown, 0 hidden)`,'+ = Active Route, - = Last Active, * = Both','',...rs.flatMap(r=>[`${(`${r.prefix}/${mask2len(r.mask)}`).padEnd(18)} *[${proto[r.code]}/${r.code==='C'||r.code==='L'?0:r.code==='O'?10:5}] 1d 02:13:44${r.code==='O'?`, metric ${r.metric}`:''}`,r.code==='L'?`                      Local via ${ifv(r.iface)}`:r.nextHop?`                    >  to ${r.nextHop}${r.iface?` via ${ifv(r.iface)}`:''}`:`                    >  via ${ifv(r.iface)}`])].join('\n');
+ return [`inet.0: ${rs.length} destinations, ${rs.length} routes (${rs.length} active, 0 holddown, 0 hidden)`,'+ = Active Route, - = Last Active, * = Both','',...rs.flatMap(r=>[`${(`${r.prefix}/${mask2len(r.mask)}`).padEnd(18)} *[${proto[r.code]??r.code}/${r.code==='C'||r.code==='L'?0:r.code==='S'||r.code==='S*'?(r.ad===1?5:r.ad):r.ad}] 1d 02:13:44${r.code.startsWith('O')||r.code.startsWith('i')?`, metric ${r.metric}`:''}`,r.code==='L'?`                      Local via ${ifv(r.iface)}`:r.nextHop?`                    >  to ${r.nextHop}${r.iface?` via ${ifv(r.iface)}`:''}`:`                    >  via ${ifv(r.iface)}`])].join('\n');
 }
 function ethSwitch(b:Board,d:Device,rt?:NetRuntime):string{
  const rows=S.macRows(b,d,rt),n=extOf(d);
@@ -350,7 +371,10 @@ const OPS:[RegExp,(b:Board,d:Device,m:RegExpMatchArray,s:CliSession,rt?:NetRunti
  [/^sh(o(w)?)? int\S* (\S+) terse$/,(b,d,m)=>terse(b,d).split('\n').filter((l,i)=>i===0||l.startsWith(m[4])).join('\n')],
  [/^sh(o(w)?)? int\S* diagnostics optics$/,(b,d)=>runOpticsFallback(b,d)],
  [/^sh(o(w)?)? route$/,(b,d,_m,_s,rt)=>route(b,d,rt)],
- [/^sh(o(w)?)? route protocol (ospf|static|direct|local|bgp)$/,(b,d,m,_s,rt)=>{const want={ospf:['O'],static:['S','S*'],direct:['C'],local:['L'],bgp:['B']}[m[3] as 'ospf']!;return route(b,d,rt,r=>want.includes(r.code));}],
+ [/^sh(o(w)?)? route protocol (ospf|isis|static|direct|local|bgp)$/,(b,d,m,_s,rt)=>{const want={ospf:['O'],isis:['i','i L1','i L2','i*L1'],static:['S','S*'],direct:['C'],local:['L'],bgp:['B']}[m[3] as 'ospf']!;return route(b,d,rt,r=>want.includes(r.code));}],
+ [/^sh(o(w)?)? isis adjacency$/,(b,d,_m,_s,rt)=>{const nb=rt?.isisNeighbors?.(b,d.id)??[];return ['Interface             System         L State         Hold (secs) SNPA',...nb.map(x=>`${(jIf(d,x.iface)+'.0').padEnd(21)} ${x.systemId.padEnd(14)} ${x.level==='L1'?'1':x.level==='L2'?'2':'3'} ${x.state.padEnd(13)} ${String(x.holdTime).padEnd(11)} ${x.snpa==='*PtoP*'?'Point-to-Point':x.snpa}`)].join('\n');}],
+ [/^sh(o(w)?)? isis database$/,(b,d,_m,_s,rt)=>{const db=rt?.isisDatabase?.(b,d.id)??[];return ['IS-IS link-state database:','LSP ID                      Sequence Checksum Lifetime Attributes',...db.map(x=>`${x.lspId.padEnd(27)} ${x.seq.padEnd(8)} ${x.checksum.padEnd(8)} ${String(x.holdtime).padEnd(8)} ${x.level}${x.att?' Attached':''}`)].join('\n');}],
+ [/^sh(o(w)?)? bfd session$/,(b,d,_m,_s,rt)=>{const bs=rt?.bfdNeighbors?.(b,d.id)??[];return ['                                                  Detect   Transmit','Address                  State     Interface      Time     Interval  Multiplier',...bs.map(x=>`${x.neighborIp.padEnd(24)} ${x.state.padEnd(9)} ${(jIf(d,x.iface)+'.0').padEnd(14)} ${(x.detectMs/1000).toFixed(3).padEnd(8)} ${(x.txMs/1000).toFixed(3).padEnd(9)} ${x.mult}`)].join('\n');}],
  [/^sh(o(w)?)? route (\d+\.\d+\.\d+\.\d+(?:\/\d+)?)$/,(b,d,m,_s,rt)=>{const [ip,len]=m[3].split('/');return route(b,d,rt,r=>len?r.prefix===netOf(ip,len2mask(Number(len)))&&mask2len(r.mask)===Number(len):inSubnet(ip,r.prefix,r.mask),true);}],
  [/^sh(o(w)?)? ospf interface$/,(b,d)=>{const n=extOf(d);return ['Interface           State   Area            DR ID           BDR ID          Nbrs',...ports(d).filter(p=>n.ifaces?.[p]?.ip&&n.ospf?.networks.some(x=>x.net===n.ifaces![p]!.ip||inSubnet(n.ifaces![p]!.ip!,x.net,len2mask(32-mask2len(x.wildcard==='0.0.0.0'?'255.255.255.255':maskToWild(x.wildcard)))))).map(p=>`${(ifn(d,p)+'.0').padEnd(19)} ${(n.ospf!.passive?.includes(p)?'DRother':'DR').padEnd(7)} ${areaDot(n.ospf!.networks[0]?.area??0).padEnd(15)} ${(n.ospf!.routerId??n.ifaces![p]!.ip!).padEnd(15)} 0.0.0.0         0`),...Object.entries(n.loopbacks??{}).filter(([,l])=>l.ip).map(([k])=>`${('lo0.'+k).padEnd(19)} DR      ${areaDot(n.ospf?.networks[0]?.area??0).padEnd(15)} ${(n.ospf?.routerId??'0.0.0.0').padEnd(15)} 0.0.0.0         0`)].join('\n');}],
  [/^sh(o(w)?)? arp( no-resolve)?$/,(b,d,_m,_s,rt)=>{const a=rt?.arp(b,d.id)??[];return ['MAC Address       Address         Name                      Interface               Flags',...a.map(r=>`${fmtMac(r.mac)} ${r.ip.padEnd(15)} ${r.ip.padEnd(25)} ${(/^Vlan/.test(r.iface)?r.iface.replace('Vlan','irb.'):ifn(d,r.iface)+'.0').padEnd(23)} none`),`Total entries: ${a.length}`].join('\n');}],

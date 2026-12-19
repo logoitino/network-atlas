@@ -96,9 +96,9 @@ export function showIpRoute(b:Board,d:Device,rt?:NetRuntime,filter?:(r:RouteEntr
  const lines=[IOS_CODES,'',filter?'':def?`Gateway of last resort is ${def.nextHop??'0.0.0.0'} to network 0.0.0.0`:'Gateway of last resort is not set',''];
  const groups=new Map<string,RouteEntry[]>();
  for(const r of rs){const cl=classfulLen(r.prefix),k=r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'?'default':`${netOf(r.prefix,len2mask(cl))}/${cl}`;groups.set(k,[...(groups.get(k)??[]),r]);}
- const line=(r:RouteEntry,indent:string)=>{const dflt=r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0';const code=(r.code==='O'&&dflt?'O*E2':r.code==='O'&&r.ia?'O IA':r.code==='B'&&dflt?'B*':r.code).padEnd(2);const pfx=`${r.prefix}/${mask2len(r.mask)}`;
-  if(r.code==='C'||r.code==='L')return `${code}${indent}${pfx} is directly connected, ${nm(r.iface)}`;
-  return `${code}${indent}${pfx} [${r.ad}/${r.metric}] via ${r.nextHop}${r.code==='O'?', 00:01:12':''}${r.iface&&r.code!=='S'&&r.code!=='S*'?`, ${nm(r.iface)}`:''}`;};
+ const line=(r:RouteEntry,indent:string)=>{const dflt=r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0';const code=(r.code==='O'&&dflt?'O*E2':r.code==='O'&&r.ia?'O IA':r.code==='B'&&dflt?'B*':r.code).padEnd(2);const pfx=`${r.prefix}/${mask2len(r.mask)}`;const sp=code.length>2&&indent.length>code.length-2?indent.slice(code.length-2):indent;
+  if(r.code==='C'||r.code==='L')return `${code}${sp}${pfx} is directly connected, ${nm(r.iface)}`;
+  return `${code}${sp}${pfx} [${r.ad}/${r.metric}] via ${r.nextHop}${r.code==='O'||r.code.startsWith('i')?', 00:01:12':''}${r.iface&&r.code!=='S'&&r.code!=='S*'?`, ${nm(r.iface)}`:''}`;};
  const merge=(list:RouteEntry[])=>{const out:string[]=[];let prev='';for(const r of list){const key=`${r.code}${r.prefix}/${r.mask}`;if(key===prev&&r.nextHop){out.push(`[${r.ad}/${r.metric}] via ${r.nextHop}${r.code==='O'?', 00:01:12':''}${r.iface&&r.code!=='S'&&r.code!=='S*'?`, ${nm(r.iface)}`:''}`);}else out.push('');prev=key;}return out;};
  for(const [k,list] of groups){
   const emit=(ind:string)=>{const m=merge(list);list.forEach((r,i)=>{if(m[i]){const base=line(r,ind);lines.push(' '.repeat(base.indexOf('['))+m[i]);}else lines.push(line(r,ind));});};

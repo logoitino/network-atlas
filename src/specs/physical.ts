@@ -136,6 +136,10 @@ export const PHYSICAL:Record<string,P>={
  'cisco-8808':{kg:195,d:894,ru:16,rails:'4-post heavy chassis rails (mechanical lift required)',a:true},
  'polatis-7000n':{kg:18,d:480,ru:4,rails:'4-post rail kit (two-person lift)',a:true},
  'fap-ose-4u':{kg:12,d:380,ru:4,rails:'19-in / 23-in brackets',a:true},
+ 'f5-r2800':{kg:10.2,d:546,ru:1,rails:'F5 4-post rack-mount rail kit included'},
+ 'cisco-sns-3615':{kg:13.6,d:756,ru:1,rails:'Cisco UCS C220 M5 4-post slide rail kit'},
+ 'cradlepoint-e3000':{kg:2.7,d:260,ru:1,rails:'19-in rack-mount brackets included'},
+ 'mikrotik-ccr2004-16g-2s':{kg:2.9,d:210,ru:1,rails:'19-in rack-mount ears included'},
  // modules
  'nim-2t':{kg:0.3,a:true},'nim-4t':{kg:0.3,a:true},'nim-blank':{kg:0.05,a:true},'c9300-nm-8x':{kg:0.5,a:true},'c9300-nm-4g':{kg:0.4,a:true},'c9300-nm-4m':{kg:0.5,a:true},'c9300-nm-2q':{kg:0.5,a:true},'c9300-nm-2y':{kg:0.4,a:true},'c9300x-nm-8y':{kg:0.5,a:true},'c9300x-nm-8m':{kg:0.5,a:true},'c9300x-nm-2c':{kg:0.5,a:true},'c9300x-nm-4c':{kg:0.6,a:true},'c9200-nm-4x':{kg:0.3,a:true},'c9300-nm-blank':{kg:0.1,a:true},
  'c9400-sup-1':{kg:4.5,a:true},'c9400-sup-1xl':{kg:4.5,a:true},'c9400-sup-1xl-y':{kg:4.5,a:true},'c9400x-sup-2':{kg:4.8,a:true},'c9400-sup-blank':{kg:0.6,a:true},

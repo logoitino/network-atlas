@@ -12,9 +12,9 @@ export type AppMeta={src?:string;dst?:string;app?:string;ok?:boolean;summary?:st
 /** v34 (P0-1): every PduKind is filterable, grouped like a learner thinks about them; all start visible. */
 // Kinds are listed by name (a TS union can't be enumerated at runtime); kinds the engine adds later still appear in an
 // automatic "Other" group as soon as an event carries them, and start visible.
-export const KIND_GROUPS:[string,string[]][]=[['L2',['ARP','STP','CDP','LLDP','LACP','VTP','PPP','PPPoE']],['L3',['ICMP','ICMPv6','NDP','DHCP','DHCPv6','DNS']],['Routing',['OSPF','OSPFv3','BGP','RIP','EIGRP']],['Apps',['TCP','UDP','HTTP','HTTPS','SSH','TELNET','FTP','TFTP','NTP','SNMP','SYSLOG','SMTP','POP3']],['Security',['IKE','ESP','WireGuard','RADIUS','TACACS']],['Redundancy',['HSRP','VRRP','HA']]]; // group named apart from the "HA" kind (firewall HA heartbeats)
+export const KIND_GROUPS:[string,string[]][]=[['L2',['ARP','STP','CDP','LLDP','LACP','VTP','PPP','PPPoE']],['L3',['ICMP','ICMPv6','NDP','DHCP','DHCPv6','DNS']],['Routing',['OSPF','OSPFv3','ISIS','BGP','RIP','EIGRP']],['Apps',['TCP','UDP','HTTP','HTTPS','SSH','TELNET','FTP','TFTP','NTP','SNMP','SYSLOG','SMTP','POP3']],['Security',['IKE','ESP','WireGuard','RADIUS','TACACS']],['Redundancy',['HSRP','VRRP','HA']]]; // group named apart from the "HA" kind (firewall HA heartbeats)
 const KINDS:string[]=KIND_GROUPS.flatMap(([,k])=>k);
-export const PDU_COLOR:Record<string,string>={CDP:'#2b6f8f',ARP:'#e0a400',ICMP:'#d9479a',DHCP:'#2f9e6a',STP:'#6b7c84',OSPF:'#7a4fd0',BGP:'#a35a1f',LLDP:'#4a7ab0',DNS:'#1f8fb8',LACP:'#5b6f2a',TCP:'#3b5bdb',UDP:'#5c7cfa',HTTP:'#0b7285',HTTPS:'#087f5b',SSH:'#495057',TELNET:'#868e96',FTP:'#9c36b5',TFTP:'#ae3ec9',NTP:'#1098ad',SNMP:'#e8590c',SYSLOG:'#c92a2a',IKE:'#5f3dc4',ESP:'#7048e8',WireGuard:'#88171a',HSRP:'#d6336c',VRRP:'#a61e4d',HA:'#c2255c'};
+export const PDU_COLOR:Record<string,string>={CDP:'#2b6f8f',ARP:'#e0a400',ICMP:'#d9479a',DHCP:'#2f9e6a',STP:'#6b7c84',OSPF:'#7a4fd0',ISIS:'#5c3dc4',BGP:'#a35a1f',LLDP:'#4a7ab0',DNS:'#1f8fb8',LACP:'#5b6f2a',TCP:'#3b5bdb',UDP:'#5c7cfa',HTTP:'#0b7285',HTTPS:'#087f5b',SSH:'#495057',TELNET:'#868e96',FTP:'#9c36b5',TFTP:'#ae3ec9',NTP:'#1098ad',SNMP:'#e8590c',SYSLOG:'#c92a2a',IKE:'#5f3dc4',ESP:'#7048e8',WireGuard:'#88171a',HSRP:'#d6336c',VRRP:'#a61e4d',HA:'#c2255c'};
 
 /** Bottom-right mode switch + scenario list (Packet Tracer's Realtime/Simulation corner). */
 export function ModeSwitch({mode,setMode}:{mode:'realtime'|'simulation';setMode:(m:'realtime'|'simulation')=>void}){
@@ -69,14 +69,14 @@ export function SimPanel({events,names,roleOf,onHellos,cursor,setCursor,playing,
   </header>
   <div className="sim-filters" role="group" aria-label="Event filters">
    <span className="sim-fbtns"><button type="button" onClick={()=>setFilters(new Set([...KINDS,...other]))}>Show all</button><button type="button" onClick={()=>setFilters(new Set())}>Show none</button>
-    {onHellos&&<button type="button" className="sim-hellos" onClick={onHellos} title="Capture one round of the protocols' own frames: STP BPDUs, CDP, LLDP, HSRP/VRRP, RIP, EIGRP and OSPF hellos">Capture protocol hellos</button>}
+    {onHellos&&<button type="button" className="sim-hellos" onClick={onHellos} title="Capture one round of the protocols' own frames: STP BPDUs, CDP, LLDP, HSRP/VRRP, RIP, EIGRP, OSPF and IS-IS hellos">Capture protocol hellos</button>}
     <button type="button" className="sim-edit-filters" aria-expanded={editFilters} onClick={()=>setEditFilters(v=>!v)}>{editFilters?'Done':'Edit filters'} · {[...KINDS,...other].filter(k=>filters.has(k)).length} of {KINDS.length+other.length} shown</button>
     {hidden>0&&<em className="sim-hidden" aria-live="polite">{hidden} hidden by filters</em>}</span>
    {editFilters&&groups.map(([g,ks])=><fieldset key={g} className="sim-fgroup"><legend><button type="button" title={`Toggle all ${g}`} onClick={()=>{const n=new Set(filters),on=ks.every(k=>n.has(k));for(const k of ks)if(on)n.delete(k);else n.add(k);setFilters(n);}}>{g}</button></legend>
     {ks.map(k=><label key={k} className={present.has(k)?'has':''} style={{['--c' as string]:PDU_COLOR[k]}}><input type="checkbox" checked={filters.has(k)} onChange={e=>{const n=new Set(filters);if(e.target.checked)n.add(k);else n.delete(k);setFilters(n);}}/>{k}</label>)}</fieldset>)}
   </div>
   <div className="sim-events-wrap">
-   {!events.length?<p className="fine">Use <b>Send test ping</b> (envelope tool, P) and click a source then a destination, or run ping/tracert from a device. Each frame appears here.{onHellos?<> To watch the network talk to itself, <button type="button" className="link-btn" onClick={onHellos}>capture protocol hellos</button> — one round of STP, CDP, LLDP, HSRP, VRRP, RIP, EIGRP and OSPF frames.</>:null}</p>:
+   {!events.length?<p className="fine">Use <b>Send test ping</b> (envelope tool, P) and click a source then a destination, or run ping/tracert from a device. Each frame appears here.{onHellos?<> To watch the network talk to itself, <button type="button" className="link-btn" onClick={onHellos}>capture protocol hellos</button> — one round of STP, CDP, LLDP, HSRP, VRRP, RIP, EIGRP, OSPF and IS-IS frames.</>:null}</p>:
    <table className="sim-events"><thead><tr><th>Time (ms)</th><th>Last device</th><th>At device</th><th>Type</th><th>Info</th><th/></tr></thead>
     <tbody>{shown.map(e=>{const idx=events.indexOf(e);return <tr key={e.seq} aria-current={idx===cursor} className={`${idx<=cursor?'seen':''} act-${e.action}`} onClick={()=>{setPlaying(false);setCursor(idx);}}>
      <td>{e.time.toFixed(2)}</td><td>{e.lastDevice?names(e.lastDevice):e.action==='send'?'—':names(eventPrev(events,idx))}</td><td>{names(e.device)}</td>

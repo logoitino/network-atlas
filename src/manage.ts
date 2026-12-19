@@ -16,6 +16,7 @@ import {runJunos,junosPrompt,completeJunos} from './cli/junos.ts';
 import {runSonic,sonicPrompt} from './cli/sonic.ts';
 import {runIosXr,iosxrPrompt} from './cli/iosxr.ts';
 import {runCiena,cienaPrompt} from './cli/ciena.ts';
+import {runF5,f5Prompt,runIse,isePrompt,runNetcloud,netcloudPrompt,runRouterOs,routerOsPrompt} from './cli/platforms.ts';
 import {runFortios,fosPrompt,runPanos,panosPrompt} from './cli/firewall.ts';
 import {runAruba,arubaPrompt} from './cli/aruba.ts';
 import {runFtdClish,ftdRunning} from './cli/ftd.ts';
@@ -75,6 +76,10 @@ export function cliPrompt(d:Device,s:CliSession):string{
  if(f==='sonic')return sonicPrompt(d,s);
  if(f==='iosxr')return iosxrPrompt(d,s);
  if(f==='ciena')return cienaPrompt(d,s);
+ if(f==='f5')return f5Prompt(d,s);
+ if(f==='ise')return isePrompt(d,s);
+ if(f==='netcloud')return netcloudPrompt(d);
+ if(f==='routeros')return routerOsPrompt(d);
  if(f==='ftd'&&s.ftd==='clish')return '>';
  if(f==='nvue')return nvuePrompt(d);
  if(f==='fortios')return fosPrompt(d,s);
@@ -156,7 +161,7 @@ function runLiveCli0(b:Board,deviceId:string,session:CliSession,raw:string,rt?:N
   const words=[...new Set(r.candidates)].sort();const out=!words.length?(f==='fortios'?'command parse error before \''+(line.trim().split(/\s+/).pop()??'')+'\'':f==='panos'?'Invalid syntax.':f==='sonic'?`Error: No such command "${line.trim()}"`:f==='ciena'?`SHELL PARSER FAILURE: '${line.trim()}'`:'% Unrecognized command')
    :f==='panos'?words.map(w=>`> ${w}`).join('\n'):f==='fortios'?words.join('\n'):words.map(w=>`  ${w}`).join('\n')+(/\s$/.test(line)||!line?'\n  <cr>':'');
   return {board:b,session,output:out};}
- const inExec=f==='junos'||(f==='sonic'&&!(session as {vty?:unknown}).vty)||f==='ciena'||f==='nvue'||f==='fortios'||session.mode==='user'||session.mode==='exec';
+ const inExec=f==='junos'||(f==='sonic'&&!(session as {vty?:unknown}).vty)||f==='ciena'||f==='f5'||f==='netcloud'||f==='routeros'||f==='nvue'||f==='fortios'||session.mode==='user'||session.mode==='exec';
  const rc=inExec?remoteCmd(raw):undefined;
  if(rc&&f==='ios'&&rc.proto==='ssh'&&!/-l\s/.test(raw)&&!rc.user)return {board:b,session,output:'% No user specified nor available for SSH client'};
  if(rc){const st=startRemote(b,d,session,rc.proto,rc.target,rc.user,rt);return {board:st.board??b,session:st.session,output:st.output};}
@@ -167,7 +172,7 @@ function runLiveCli0(b:Board,deviceId:string,session:CliSession,raw:string,rt?:N
   if(session.ftd==='diag'&&/^(conf(i(g(u(r(e)?)?)?)?)?)?(\s+t(e(r(m(i(n(a(l)?)?)?)?)?)?)?)?$|^(wr(i(te?)?)?)(\s+mem\S*)?$|^copy\s+run/i.test(tl)&&/^(conf|wr|copy)/i.test(tl)){const pr=cliPrompt(d,session);return {board:b,session:{...session,history:[...(session.history??[]),tl].slice(-50)},output:`${' '.repeat(pr.length+1)}^\nERROR: % Invalid input detected at '^' marker.\n% Tip: the FTD diagnostic CLI is read-only — configure this firewall in the Config tab (Firepower Device Manager), or from FMC.`};}
   if(session.ftd==='diag'&&session.mode==='user'&&/^(exit|logout|quit)$/.test(tl))return {board:b,session:{mode:'exec',port:'',ftd:'clish',history:session.history},output:'Console connection detached.'};
   if(/^(show running-config|show run|sh run)$/.test(tl)&&(session.mode==='exec'||session.mode==='user'))return {board:b,session,output:ftdRunning(d)};}
- const res=f==='junos'?runJunos(b,d,session,raw,rt):f==='sonic'?runSonic(b,d,session,raw,rt):f==='iosxr'?runIosXr(b,d,session,raw,rt):f==='ciena'?runCiena(b,d,session,raw,rt):f==='nvue'?runNvue(b,d,session,raw,rt):f==='fortios'?runFortios(b,d,session,raw,rt):f==='panos'?runPanos(b,d,session,raw,rt):f==='aruba'?runAruba(b,d,session,raw,rt):f==='ap'||f==='unifi'||f==='meraki'||f==='nvos'||f==='webui'||f==='none'?runAppliance(b,d,session,raw,rt):runIos(b,d,session,raw,rt);
+ const res=f==='junos'?runJunos(b,d,session,raw,rt):f==='sonic'?runSonic(b,d,session,raw,rt):f==='iosxr'?runIosXr(b,d,session,raw,rt):f==='ciena'?runCiena(b,d,session,raw,rt):f==='f5'?runF5(b,d,session,raw,rt):f==='ise'?runIse(b,d,session,raw,rt):f==='netcloud'?runNetcloud(b,d,session,raw,rt):f==='routeros'?runRouterOs(b,d,session,raw,rt):f==='nvue'?runNvue(b,d,session,raw,rt):f==='fortios'?runFortios(b,d,session,raw,rt):f==='panos'?runPanos(b,d,session,raw,rt):f==='aruba'?runAruba(b,d,session,raw,rt):f==='ap'||f==='unifi'||f==='meraki'||f==='nvos'||f==='webui'||f==='none'?runAppliance(b,d,session,raw,rt):runIos(b,d,session,raw,rt);
  if(f==='ftd'&&session.ftd==='diag'&&!res.session.ftd)res.session={...res.session,ftd:'diag'};
  /* v46 gentle recovery: this vendor's exact equivalent of another vendor's syntax wins over a generic coach tip; one tip, never two */
  const consoleTip=/(^|\n)% Tip:|Not simulated in Network Atlas/.test(res.output);const rcv=cliTipsOn()&&!consoleTip?recover(d,session,raw,res.output,b):undefined;

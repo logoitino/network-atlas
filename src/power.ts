@@ -45,6 +45,7 @@ export const POWER:Record<string,PowerProfile>={
  'c9800-40':P(150,350,2,750,'ac',true),'c9500-32c':P(350,750,2,1600,'ac',true),'arista-720xp-48txh':P(180,1900,2,1050,'ac',true),
  'arista-7010tx-48':P(48,85,2,150,'ac',true),'arista-7050sx3-48yc8':P(195,390,2,500,'ac',true),'arista-7304x3':P(1600,3200,4,3000,'ac',true),
  'ptx10008':P(4200,8800,6,5500,'ac',true),'cisco-8808':P(4800,9600,8,4800,'ac',true),'polatis-7000n':P(90,150,2,200,'ac',true),'fap-ose-4u':P(0,0,0,0,'none'),
+ 'f5-r2800':P(210,380,2,850,'ac',true),'cisco-sns-3615':P(180,450,2,770,'ac',true),'cradlepoint-e3000':P(28,130,1,180,'ac',true),'mikrotik-ccr2004-16g-2s':P(32,48,2,150,'ac',true),
 };
 /* One fact, one source: overlay the datasheet figures from specs/ onto POWER, so the power card and the Datasheet tab show one number
    (PoE switches too, B4-2). A PoE switch whose datasheet figures leave out the PoE load (`powerW.excludesPoe`, e.g. CX 6300M) keeps the
@@ -58,7 +59,7 @@ for(const [k,p] of Object.entries(POWER)){
 }
 export const KIND_MODEL:Record<Device['kind'],string>={switch:'c9300-48p',router:'c8300-2n2s-4t2x',server:'r760',firewall:'fpr-1140',patch:'cch-01u',workstation:'precision-5680',ap:'cw9166i',phone:'cp-8841',power:'orv3-power-shelf'};
 /** Models whose PSU is internal and fixed (not field-replaceable, no hot-swap bays). */
-export const FIXED_PSU=new Set(['udr7','ex2300-48p','cx6100-48g','opengear-cm8148','zpe-nodegrid-t48r','ciena-3803-mtl','fpr-1140','udm-pro-max','usw-pro-aggregation','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-lite-16-poe','unvr','unvr-pro']);
+export const FIXED_PSU=new Set(['cradlepoint-e3000','udr7','ex2300-48p','cx6100-48g','opengear-cm8148','zpe-nodegrid-t48r','ciena-3803-mtl','fpr-1140','udm-pro-max','usw-pro-aggregation','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-lite-16-poe','unvr','unvr-pro']);
 /** Default PSU part number per model (datasheet). */
 export const PSU_PID:Record<string,string>={'c9200l-24p-4x':'PWR-C5-600WAC','c9200-48p':'PWR-C6-1KWAC','c9300-48p':'PWR-C1-715WAC-P','c9300x-48hx':'PWR-C1-1900WAC-P'};
 export const powerProfile=(d:Pick<Device,'kind'|'reference'|'modelKey'>):PowerProfile=>POWER[d.reference??d.modelKey??KIND_MODEL[d.kind]]??POWER[KIND_MODEL[d.kind]];

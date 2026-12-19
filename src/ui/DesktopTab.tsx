@@ -36,21 +36,23 @@ export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:B
 
 /** Wi-Fi app: scan the SSIDs in range, connect with a passphrase (then DHCP), or forget the network — exactly how a laptop joins. */
 function WifiApp({board,device,rt,onBoard,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel').AppMeta)=>void}){
- const nets=wifiScan(board,device),[pick,setPick]=useState(''),[psk,setPsk]=useState(''),[msg,setMsg]=useState('');
- const cur=device.net?.wifi,joined=nets.some(n=>n.inUse);
- const connect=(ssid:string,open:boolean)=>{if(!rt){setMsg('Simulator not ready.');return;}const r=wifiConnect(board,rt,device,ssid,open?undefined:psk);setMsg(r.message);if(r.ok){onBoard(r.board,`${device.name} joined Wi-Fi ${ssid}.`);if(r.events?.length)onEvents?.(r.events,`DHCP ${device.name}`);setPick('');setPsk('');}};
+ const nets=wifiScan(board,device),[pick,setPick]=useState(''),[psk,setPsk]=useState(''),[eapUser,setEapUser]=useState(''),[msg,setMsg]=useState('');
+ const cur=device.net?.wifi,joined=nets.some(n=>n.inUse),hasCred=Boolean(cur&&(cur.psk||(cur as {user?:string}).user));
+ const secLabel=(s:string)=>s==='open'?'Open':s==='wpa3-enterprise'?'Secured (WPA3-Enterprise · 802.1X)':s==='wpa2-enterprise'?'Secured (WPA2-Enterprise · 802.1X)':s==='wpa3'?'Secured (WPA3)':'Secured (WPA2)';
+ const connect=(ssid:string,sec:string)=>{if(!rt){setMsg('Simulator not ready.');return;}const ent=sec.endsWith('-enterprise'),open=sec==='open';const r=wifiConnect(board,rt,device,ssid,open||ent?undefined:psk,ent?eapUser:undefined,ent?psk:undefined);setMsg(r.message);if(r.ok){onBoard(r.board,`${device.name} joined Wi-Fi ${ssid}.`);if(r.events?.length)onEvents?.(r.events,`DHCP ${device.name}`);setPick('');setPsk('');setEapUser('');}};
  return <div className="wifi-app">
   <h4>Wi-Fi</h4>
-  <p className="fine" aria-live="polite">{joined?wifiStatus(board,device):cur&&!cur.psk?`Not connected — pick ${cur.ssid} and enter its passphrase.`:cur?wifiStatus(board,device):'Not connected.'}</p>
-  {cur&&cur.psk&&<button onClick={()=>{onBoard(wifiForget(board,device),`${device.name} forgot Wi-Fi ${cur.ssid}.`);setMsg(`Forgot ${cur.ssid}.`);}}>Forget {cur.ssid}</button>}
+  <p className="fine" aria-live="polite">{joined?wifiStatus(board,device):cur&&!hasCred?`Not connected — pick ${cur.ssid} and enter its credentials.`:cur?wifiStatus(board,device):'Not connected.'}</p>
+  {cur&&hasCred&&<button onClick={()=>{onBoard(wifiForget(board,device),`${device.name} forgot Wi-Fi ${cur.ssid}.`);setMsg(`Forgot ${cur.ssid}.`);}}>Forget {cur.ssid}</button>}
   <ul className="wifi-list" aria-label="Networks in range">
    {nets.length?nets.map(n=><li key={n.ssid} className={n.inUse?'in-use':''}>
     <button className="wifi-net" aria-expanded={pick===n.ssid} onClick={()=>{setPick(pick===n.ssid?'':n.ssid);setMsg('');}}>
      <span className="wifi-bars" aria-label={`Signal ${n.signal}%`}>{n.signal>75?'▂▄▆█':n.signal>50?'▂▄▆':n.signal>25?'▂▄':'▂'}</span>
-     <strong>{n.ssid}</strong><small>{n.inUse?'Connected · ':''}{n.security==='open'?'Open':n.security==='wpa3'?'Secured (WPA3)':'Secured (WPA2)'}</small></button>
+     <strong>{n.ssid}</strong><small>{n.inUse?'Connected · ':''}{secLabel(n.security)}</small></button>
     {pick===n.ssid&&!n.inUse&&<div className="wifi-join" role="group" aria-label={`Join ${n.ssid}`}>
-     {n.security!=='open'&&<label className="cfg-field"><span>Network security key</span><input type="password" value={psk} autoFocus onChange={e=>setPsk(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();connect(n.ssid,false);}}} aria-label={`Passphrase for ${n.ssid}`}/></label>}
-     <button type="button" className="primary" onClick={()=>connect(n.ssid,n.security==='open')}>Connect</button></div>}
+     {n.security.endsWith('-enterprise')&&<label className="cfg-field"><span>802.1X Username</span><input type="text" value={eapUser} autoFocus onChange={e=>setEapUser(e.target.value)} aria-label={`802.1X username for ${n.ssid}`}/></label>}
+     {n.security!=='open'&&<label className="cfg-field"><span>{n.security.endsWith('-enterprise')?'802.1X Password':'Network security key'}</span><input type="password" value={psk} autoFocus={!n.security.endsWith('-enterprise')} onChange={e=>setPsk(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();connect(n.ssid,n.security);}}} aria-label={`Passphrase for ${n.ssid}`}/></label>}
+     <button type="button" className="primary" onClick={()=>connect(n.ssid,n.security)}>Connect</button></div>}
    </li>):<li className="fine">No networks in range — no powered access point is broadcasting an SSID yet.</li>}
   </ul>
   {msg&&<p className="fine" role="status">{msg}</p>}

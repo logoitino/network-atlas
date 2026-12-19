@@ -8,22 +8,25 @@ import type {HaCfg} from './types.ts';
 import {buildCtx,haRoles,isRouterDev,fhrpProtoOf} from './topology.ts';
 import {isIp,netOf,ip2n} from './ip.ts';
 
-export type ConvItem={kind:'hsrp'|'vrrp'|'ha'|'mlag'|'ospf'|'bgp'|'rip'|'eigrp';scope:string;active:string;backup?:string;
+export type ConvItem={kind:'hsrp'|'vrrp'|'glbp'|'ha'|'mlag'|'ospf'|'isis'|'bgp'|'rip'|'eigrp';scope:string;active:string;backup?:string;
  /** time from the failure of `active` until traffic flows through `backup` (ms) */failoverMs:number;
  /** when `active` returns: time until it carries traffic again (preempt delay / reload-delay), undefined = it stays backup */recoverMs?:number;detail:string};
 
 type Sb={ip?:string;priority?:number;preempt?:boolean;proto?:string;version?:number;hello?:number;hold?:number;adv?:number;advert?:number;preemptDelay?:number;delay?:number};
 function fhrp(b:Board):ConvItem[]{const by=new Map<string,{d:Device;x:Sb;ip:string}[]>();
  for(const d of b.devices){const n=d.net;if(!n||!deviceOnline(d))continue;
-  const list=[...Object.entries(n.svis??{}).map(([,x])=>[x.standby,x.ip,x.mask] as const),...Object.entries(n.ifaces??{}).map(([,x])=>[x.standby,x.ip,x.mask] as const)];
+  const list=[...Object.entries(n.svis??{}).map(([,x])=>[{...(x.standby??{}),...Object.fromEntries(Object.entries((x as {glbp?:Record<string,Sb>}).glbp??{}).map(([gk,gv])=>[`glbp${gk}`,{...gv,proto:'glbp'}]))},x.ip,x.mask] as const),...Object.entries(n.ifaces??{}).map(([,x])=>[{...(x.standby??{}),...Object.fromEntries(Object.entries(x.glbp??{}).map(([gk,gv])=>[`glbp${gk}`,{...gv,proto:'glbp'}]))},x.ip,x.mask] as const)];
   for(const [sb,ip,mask] of list)for(const [g,x] of Object.entries(sb??{})){if(!isIp((x as Sb).ip)||!isIp(ip)||!isIp(mask))continue;const k=`${g}|${(x as Sb).ip}|${netOf(ip!,mask!)}`;by.set(k,[...(by.get(k)??[]),{d,x:x as Sb,ip:ip!}]);}}
  const out:ConvItem[]=[];for(const [k,l] of by){if(l.length<2)continue;const [g,vip]=k.split('|');const s=[...l].sort((a,z)=>(z.x.priority??100)-(a.x.priority??100)||ip2n(z.ip)-ip2n(a.ip));const act=s[0],bk=s[1];
-  const vrrp=fhrpProtoOf(act.d,act.x)!=='hsrp';
-  if(vrrp){const adv=act.x.adv??act.x.advert??1,prio=bk.x.priority??100,skew=(256-prio)*adv/256,down=3*adv+skew;
-   out.push({kind:'vrrp',scope:`VRRP ${g} (${vip})`,active:act.d.id,backup:bk.d.id,failoverMs:Math.round(down*1000),recoverMs:act.x.preempt===false?undefined:Math.round((act.x.preemptDelay??0)*1000+adv*1000),
+  const fp=fhrpProtoOf(act.d,act.x),gn=g.replace(/^glbp/,'');
+  if(fp==='vrrp'){const adv=act.x.adv??act.x.advert??1,prio=bk.x.priority??100,skew=(256-prio)*adv/256,down=3*adv+skew;
+   out.push({kind:'vrrp',scope:`VRRP ${gn} (${vip})`,active:act.d.id,backup:bk.d.id,failoverMs:Math.round(down*1000),recoverMs:act.x.preempt===false?undefined:Math.round((act.x.preemptDelay??0)*1000+adv*1000),
     detail:`master-down interval = 3 × ${adv} s advert + ${skew.toFixed(2)} s skew = ${down.toFixed(2)} s`});}
-  else{const hello=bk.x.hello??act.x.hello??3,hold=bk.x.hold??act.x.hold??10; /* the standby times out on the hold time it learned/configured */
-   out.push({kind:'hsrp',scope:`HSRP ${g} (${vip})`,active:act.d.id,backup:bk.d.id,failoverMs:hold*1000,recoverMs:act.x.preempt?Math.round((act.x.preemptDelay??act.x.delay??0)*1000+hello*1000):undefined,
+  else if(fp==='glbp'){const hello=bk.x.hello??act.x.hello??3,hold=bk.x.hold??act.x.hold??10;
+   out.push({kind:'glbp',scope:`GLBP ${gn} (${vip})`,active:act.d.id,backup:bk.d.id,failoverMs:hold*1000,recoverMs:act.x.preempt?Math.round((act.x.preemptDelay??act.x.delay??0)*1000+hello*1000):undefined,
+    detail:`AVG failover after ${hold} s hold time (hello ${hello} s)${act.x.preempt?'; preempt enabled':''}`});}
+  else{const hello=bk.x.hello??act.x.hello??3,hold=bk.x.hold??10; /* the standby times out on the hold time it learned/configured */
+   out.push({kind:'hsrp',scope:`HSRP ${gn} (${vip})`,active:act.d.id,backup:bk.d.id,failoverMs:hold*1000,recoverMs:act.x.preempt?Math.round((act.x.preemptDelay??act.x.delay??0)*1000+hello*1000):undefined,
     detail:`standby declares the active dead after the ${hold} s hold time (hello ${hello} s)${act.x.preempt?'; preempt takes the role back on return':'; no preempt: the returning router stays standby'}`});}}
  return out;}
 function ha(b:Board):ConvItem[]{const roles=haRoles(b,()=>true);const out:ConvItem[]=[];const seen=new Set<string>();
@@ -61,6 +64,8 @@ function routing(b:Board,runs:(dev:string)=>number=()=>0):ConvItem[]{const c=bui
   for(const n of ns){const peer=b.devices.find(x=>[...(c.ifs.get(x.id)??[])].some(i=>i.ip===n.addr));if(!peer||peer.id<d.id)continue;
    const viaPeer=(res.topology.get(id)??[]).filter(t=>t.successors.some(s=>s.nextHop===n.addr)),fs=viaPeer.every(t=>t.feasible.length>0||t.successors.length>1);
    out.push({kind:'eigrp',scope:`EIGRP ${asn} ${d.name} ↔ ${peer.name}`,active:d.id,backup:peer.id,failoverMs:n.holdS*1000+(fs?0:1000),detail:`silent failure: hold time ${n.holdS} s; ${viaPeer.length?fs?'feasible successors are ready, so the switch-over is immediate':'no feasible successor: DUAL goes active and queries its neighbours (~1 s)':'no routes depend on this neighbour'}`});}}
+ for(const d of b.devices)for(const n of c.isis?.neighbors.get(d.id)??[]){if(n.neighborId<d.id)continue;const ic=d.net?.ifaces?.[n.port??''];const bfd=Boolean(ic?.bfd||d.net?.isis?.bfd);
+  out.push({kind:'isis',scope:`IS-IS ${d.name} ↔ ${n.systemId}`,active:d.id,backup:n.neighborId,failoverMs:bfd?bfdMs(ic?.bfdTimers)+50:n.holdTime*1000+50,detail:bfd?`BFD (${bfdTxt(ic?.bfdTimers)}) tears down the IS-IS adjacency; PRC/SPF runs in ~50 ms`:`IS-IS IIH hold time ${n.holdTime} s expires on silent fault`});}
  return out;}
 const bfdMs=(x?:{tx?:number;rx?:number;mult?:number})=>Math.max(x?.tx??50,x?.rx??50)*(x?.mult??3);
 const bfdTxt=(x?:{tx?:number;rx?:number;mult?:number})=>`${Math.max(x?.tx??50,x?.rx??50)} ms × ${x?.mult??3}`;

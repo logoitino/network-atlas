@@ -83,6 +83,18 @@ function plan(d:Device):Plan{
  if(f==='nodegrid'||f==='opengear'){
   return {lines:[f==='nodegrid'?'set /settings/system_preferences/ hostname=MX1':'ogcli update system/hostname hostname=\\"MX1\\"',...(f==='nodegrid'?['commit']:[])],byDesign:['mgmt','vlan','access','trunk','l3','static','ssh','ntp','syslog','snmp','save'],checks:{hostname:common.hostname}};
  }
+ if(f==='f5'){
+  return {lines:['tmsh create /net self SELF_EXT address 10.20.0.1/24 interface 1.1','tmsh create /net route lab network 10.50.0.0/16 gw 10.20.0.254','tmsh save /sys config'],byDesign:['hostname','mgmt','vlan','access','trunk','ssh','ntp','syslog','snmp'],checks:{l3:x=>Object.values(n(x).ifaces??{}).some(i=>i.ip==='10.20.0.1'),static:x=>!!n(x).routes?.some(r=>r.prefix==='10.50.0.0'),save:x=>!!n(x).saved}};
+ }
+ if(f==='ise'){
+  return {lines:['configure terminal','hostname MX1','interface GigabitEthernet0','ip address 10.99.0.20 255.255.255.0','exit','ip default-gateway 10.99.0.1','ntp server 10.99.0.10','end','write memory'],byDesign:['vlan','access','trunk','l3','static','ssh','syslog','snmp'],checks:{hostname:common.hostname,mgmt:x=>n(x).host?.ip==='10.99.0.20'&&n(x).host?.gateway==='10.99.0.1',ntp:x=>!!n(x).services?.ntp?.servers?.includes('10.99.0.10'),save:x=>!!n(x).saved}};
+ }
+ if(f==='netcloud'){
+  return {lines:['set config/system/system_id MX1','set config/lan/ip_address 10.20.0.1/24','set config/wan/primary 10.99.0.2/30 gw 10.99.0.1','save'],byDesign:['mgmt','vlan','access','trunk','static','ssh','ntp','syslog','snmp'],checks:{hostname:common.hostname,l3:x=>Object.values(n(x).ifaces??{}).some(i=>i.ip==='10.20.0.1'),save:x=>!!n(x).saved}};
+ }
+ if(f==='routeros'){
+  return {lines:['/system identity set name=MX1','/ip address add address=10.20.0.1/24 interface=ether1','/ip route add dst-address=10.50.0.0/16 gateway=10.20.0.254'],byDesign:['mgmt','vlan','access','trunk','ssh','ntp','syslog','snmp','save'],checks:{hostname:common.hostname,l3:x=>Object.values(n(x).ifaces??{}).some(i=>i.ip==='10.20.0.1'),static:x=>!!n(x).routes?.some(r=>r.prefix==='10.50.0.0')}};
+ }
  const svcChecks={...common};
  if(f==='aruba'){
   const lines=['configure terminal','hostname MX1','vlan 99','name MGMT','exit','interface vlan 99','ip address 10.99.0.2/24','exit','ip route 0.0.0.0/0 10.99.0.1',
@@ -148,6 +160,7 @@ test('config matrix: every model accepts the baseline through its own CLI and re
   const R:Partial<Record<F,RegExp>>=f2==='nvue'?{hostname:/nv set system hostname MX1/,static:/router static 10\.50\.0\.0\/16 via 10\.99\.0\.1/,ntp:/ntp mgmt server 10\.99\.0\.10/}:f2==='ftd'?{hostname:/hostname MX1/,static:/route \S+ 10\.50\.0\.0 255\.255\.0\.0 10\.99\.0\.1/,l3:/ip address 10\.20\.0\.1 255\.255\.255\.0/,ntp:/ntp server 10\.99\.0\.10/,syslog:/logging host \S+ 10\.99\.0\.10/,ssh:/username netops password \*+ pbkdf2 privilege 15/}:f2==='ap'||f2==='unifi'||f2==='meraki'||f2==='webui'||f2==='none'||f2==='opengear'||f2==='nodegrid'?{}:f2==='fortios'?{hostname:/set hostname "MX1"/,static:/set dst 10\.50\.0\.0 255\.255\.0\.0/,ntp:/set server "10\.99\.0\.10"/,snmp:/set name "MXRO"/}:f2==='panos'?{hostname:/hostname MX1;/,static:/destination 10\.50\.0\.0\/16;/,snmp:/snmp-community-string MXRO;/}:f2==='aruba'?{hostname:/hostname MX1/,static:/ip route 10\.50\.0\.0\/16 10\.99\.0\.1/,ntp:/ntp server 10\.99\.0\.10/,syslog:/logging 10\.99\.0\.10/,snmp:/snmp-server community MXRO/,ssh:/ssh server vrf default/,vlan:/vlan 10\n    name USERS/,l3:/ip address 10\.10\.0\.1\/24/}:f2==='junos'?{hostname:/set system host-name MX1/,static:/static route 10\.50\.0\.0\/16 next-hop 10\.99\.0\.1/,ntp:/set system ntp server 10\.99\.0\.10/,syslog:/syslog host 10\.99\.0\.10/,snmp:/set snmp community MXRO authorization read-only/,ssh:/set system services ssh/}
    :f2==='sonic'?{hostname:/"hostname": "MX1"/,vlan:/"Vlan10"/,l3:/10\.10\.0\.1\/24/,static:/10\.50\.0\.0\/16/}
    :f2==='iosxr'?{hostname:/hostname MX1/,static:/10\.50\.0\.0\/16 10\.99\.0\.1/,ntp:/server 10\.99\.0\.10/,syslog:/logging 10\.99\.0\.10/,snmp:/snmp-server community MXRO RO/,ssh:/ssh server v2/,l3:/ipv4 address 10\.20\.0\.1/}
+   :f2==='f5'||f2==='ise'||f2==='netcloud'||f2==='routeros'?{}
    :f2==='ciena'?{hostname:/hostname MX1/,vlan:/vlan-id 10/,l3:/10\.20\.0\.1/,static:/10\.50\.0\.0\/16/}
    :p.host?{mgmt:/10\.99\.0\.(20|30|40)/}
    :{hostname:/hostname MX1/,static:/ip route 10\.50\.0\.0(\/16| 255\.255\.0\.0) 10\.99\.0\.1/,ntp:/ntp server 10\.99\.0\.10/,syslog:f2==='nxos'?/logging server 10\.99\.0\.10/:/logging host 10\.99\.0\.10/, /* AUDIT-2 A211: NX-OS prints logging server */snmp:/snmp-server community MXRO/,ssh:f2==='nxos'?/username netops password 5 \S+ +role network-admin/:/username netops privilege 15/,vlan:/vlan 10\n name USERS/,l3:/ip address 10\.(10|20)\.0\.1/};

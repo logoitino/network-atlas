@@ -7,13 +7,13 @@ Every catalog device belongs to one of 14 groups in `src/deviceRotation.ts`. Eac
 | 1 | Cisco campus access switches and network modules | 15 |
 | 2 | Cisco Catalyst 9400 chassis, supervisors and line cards | 17 |
 | 3 | Cisco Nexus data center and service-provider routers | 15 |
-| 4 | Cisco edge, security, core, wireless, voice and Meraki | 12 |
+| 4 | Cisco edge, security, core, wireless, voice and Meraki | 14 |
 | 5 | Arista fixed data center switches | 9 |
 | 6 | Arista modular chassis, modules and campus switches | 15 |
 | 7 | Juniper and HPE Aruba switching, routing and wireless | 13 |
 | 8 | OCP and NVIDIA AI network switches | 10 |
 | 9 | AI and OCP compute, storage and rack power | 8 |
-| 10 | Enterprise servers, endpoints, Fortinet and Palo Alto | 9 |
+| 10 | Enterprise servers, endpoints, Fortinet and Palo Alto | 11 |
 | 11 | UniFi gateways and switches | 14 |
 | 12 | UniFi wireless and Protect, home router and fiber ONT | 11 |
 | 13 | Optical transport, PON and out-of-band consoles | 8 |

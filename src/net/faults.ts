@@ -76,7 +76,7 @@ export const FAULT_CATALOG:CatalogEntry[]=[
   gone:(b,t)=>{const d=b.devices.find(x=>x.id===t.device);return !d||![1,...Object.keys(d.net?.vlans??{}).map(Number)].some(v=>stpPriority(d,v,undefined,b).prio===0);}},
  {cause:'unidirectional',layer:1,title:'Unidirectional link (one fibre strand broken)',needs:'cable',symptoms:['one end shows up/up, the other down — or both up but traffic one way','spanning tree may unblock the port → loop'],
   detect:{ios:['show udld neighbors','show interfaces <if> transceiver'],nxos:['show udld neighbors'],junos:['show oam ethernet link-fault-management']},
-  rootCause:'A broken Tx strand: the far end never hears our frames (including BPDUs).',fix:'Replace the fiber. On real gear also run UDLD aggressive (or LFM) so a one-way link err-disables instead of looping (UDLD is not simulated in this lab yet).',
+  rootCause:'A broken Tx strand: the far end never hears our frames (including BPDUs).',fix:'Replace the fiber, and enable `udld aggressive` on both switches so any future one-way strand err-disables immediately instead of looping.',
   log:(n,p)=>`%UDLD-4-UDLD_PORT_DISABLED: UDLD disabled interface ${p??''}, unidirectional link detected (${n})`,inject:()=>{}},
  {cause:'duplicate-ip',layer:3,title:'Duplicate IP address',needs:'device',symptoms:['intermittent loss for two hosts','ARP entry for the address keeps changing MAC'],
   detect:{ios:['show ip arp <ip>','show logging | include DUPADDR'],windows:['arp -a','ipconfig /all (Duplicate)'],linux:['arping -D <ip>']},
@@ -177,7 +177,7 @@ const REAL_GEAR:Partial<Record<Cause,Partial<Record<Vendor,string[]>>>>={
  'mtu-blackhole':{ios:['ping <dst> size 1500 df-bit'],junos:['ping <dst> size 1472 do-not-fragment']},
  'fec-mismatch':{nxos:['show interface <if> fec'],eos:['show interfaces <if> error-correction']},
  'stp-loop':{ios:['show mac address-table notification mac-move'],nxos:['show mac address-table notification mac-move'],junos:['show ethernet-switching mac-learning-log']}, /* Junos `show spanning-tree interface|bridge` run in the lab now (cli-vendors-2) */
- 'unidirectional':{ios:['show udld neighbors'],nxos:['show udld neighbors'],junos:['show oam ethernet link-fault-management']},
+ 'unidirectional':{junos:['show oam ethernet link-fault-management']},
  'rogue-dhcp':{ios:['show ip dhcp snooping statistics','show ip dhcp snooping binding']},
  'asymmetric-routing':{ios:['show policy-firewall sessions']},
  'ospf-mtu':{ios:['debug ip ospf adj']},

@@ -97,16 +97,35 @@ export const CCNA_BOOTCAMP_MODULES:CcnaBootcampModule[]=[
   questionIds:['ccna-sec2','ccna-sec6','ccna-sec7']},
  {id:'mod-18',days:'Days 52–54',title:'Wireless LANs (802.11 Channels, WLC/CAPWAP & WPA3)',domain:'access',
   keyFacts:['2.4 GHz non-overlapping channels: 1, 6, and 11 (20 MHz each); 5 GHz & 6 GHz provide many clean channels.','Split-MAC Lightweight APs tunnel to a WLC via CAPWAP (UDP 5246 control / UDP 5247 data).','WPA3-Personal uses SAE (replacing PSK), while WPA3-Enterprise pairs 802.1X + RADIUS with mandatory PMF and optional 192-bit GCMP-256 encryption.'],
-  labs:[{label:'Cable a small office',kind:'exercise',ref:'cable-small-office'}],
+  labs:[{label:'Cable a small office',kind:'exercise',ref:'cable-small-office'},{label:'Polatis OCS & WPA3-Enterprise',kind:'exercise',ref:'wlc-wpa3-enterprise'}],
   questionIds:['ccna-a9','ccna-a10','ccna-sec10']},
  {id:'mod-19',days:'Days 55–57',title:'WAN Edge, Dual-ISP eBGP & SD-WAN / Underlay-Overlay',domain:'automation',
   keyFacts:['eBGP exchanges public prefixes across Autonomous Systems (TCP 179) for multi-homed ISP failover & policy.','Underlay = physical routed IP transport; Overlay = virtualized encrypted tunnel fabric (VXLAN/IPSec).','SD-WAN dynamically steers voice/SaaS traffic onto the cleanest WAN circuit by live loss/jitter.'],
-  labs:[{label:'Dual-ISP campus',kind:'exercise',ref:'dual-isp-campus'},{label:'Protocol Lab: PBR vs SD-WAN',kind:'protolab',ref:'voice-better-link'}],
+  labs:[{label:'Dual-ISP campus',kind:'exercise',ref:'dual-isp-campus'},{label:'5G WAN failover & BFD',kind:'exercise',ref:'wan-5g-bfd-failover'},{label:'Protocol Lab: PBR vs SD-WAN',kind:'protolab',ref:'voice-better-link'}],
   questionIds:['ccna-au7']},
  {id:'mod-20',days:'Days 58–63',title:'Network Automation: REST APIs, JSON/YAML, YANG, NETCONF & Ansible',domain:'automation',
   keyFacts:['REST CRUD verbs: GET (Read), POST (Create), PUT/PATCH (Update), DELETE (Remove); 200 OK / 401 Unauthorized / 404 Not Found.','NETCONF = SSH TCP 830 (XML); RESTCONF = HTTPS TCP 443 (JSON/XML); both use YANG data models.','Ansible = Agentless / Push / YAML / SSH; Puppet & Chef = Agent-based / Pull / Ruby DSL.'],
-  labs:[{label:'Protocol Lab: DC fabric scaling',kind:'protolab',ref:'dc-fabric'}],
+  labs:[{label:'Protocol Lab: DC fabric scaling',kind:'protolab',ref:'dc-fabric'},{label:'VXLAN + BGP EVPN leaf-spine',kind:'exercise',ref:'vxlan-evpn-leaf-spine'}],
   questionIds:['ccna-au1','ccna-au2','ccna-au3','ccna-au4','ccna-au5','ccna-au6','ccna-au8','ccna-au9','ccna-au10']},
+];
+
+export const ADVANCED_BOOTCAMP_MODULES:CcnaBootcampModule[]=[
+ {id:'mod-21',days:'Days 64–66',title:'Advanced IGP Architecture: Multi-Area OSPF, Integrated IS-IS & Sub-Second BFD',domain:'connectivity',
+  keyFacts:['Multi-area OSPF requires all non-zero areas to attach to Area 0 via an ABR (Type-3 Summary LSAs = O IA); ASBRs inject external Type-5 LSAs (O E1/E2).','Integrated IS-IS runs directly over Layer 2 (CLNS, ISO NET 49.xxxx.ssss.ssss.ssss.00, AD 115 on IOS/EOS/SONiC, pref 15/18 on Junos) with `metric-style wide`.','BFD (RFC 5880, e.g. 50 ms × 3 = 150 ms) shares one fast heartbeat session across OSPF, IS-IS and BGP for sub-second silent-fault convergence.'],
+  labs:[{label:'Multi-area OSPF & ABR',kind:'exercise',ref:'ospf-multi-area'},{label:'Multi-vendor IS-IS core',kind:'exercise',ref:'isis-sp-core'},{label:'Protocol Lab: OSPF vs IS-IS',kind:'protolab',ref:'ospf-vs-isis'},{label:'Protocol Lab: BFD timers',kind:'protolab',ref:'bfd-timers'}],
+  questionIds:['enarsi-v62-01','enarsi-v62-02','enarsi-v62-03']},
+ {id:'mod-22',days:'Days 67–69',title:'BGP Traffic Engineering, VRF Isolation & Service Provider MPLS L3VPN',domain:'connectivity',
+  keyFacts:['BGP best-path order: Weight (Cisco-local) → Highest LOCAL_PREF (outbound) → Locally originated → Shortest AS_PATH → Origin → Lowest MED (inbound) → eBGP over iBGP → Lowest IGP cost to NEXT_HOP.','Route Reflectors relax iBGP split-horizon; `next-hop-self` rewrites external eBGP next hops so internal routers can reach them.','MPLS L3VPN keeps P core routers VRF-free using outer LDP transport labels + inner MP-BGP VPNv4 labels, RD (uniqueness) and Route Targets (import/export).'],
+  labs:[{label:'BGP RR & LOCAL_PREF TE',kind:'exercise',ref:'bgp-te-rr'},{label:'VRF & MPLS L3VPN',kind:'exercise',ref:'vrf-mpls-l3vpn'},{label:'IP multicast PIM-SM & IGMP',kind:'exercise',ref:'multicast-pim-igmp'}],
+  questionIds:['enarsi-v62-04','enarsi-v62-05']},
+ {id:'mod-23',days:'Days 70–72',title:'Data Center Fabrics (VXLAN EVPN, SONiC, Optical Layer-0 OCS) & L4/L7 Load Balancing',domain:'services',
+  keyFacts:['Clos leaf-spine fabrics route at Layer 3 (ECMP) and stretch Layer-2 VLANs over UDP 4789 VXLAN VNIs controlled by MP-BGP EVPN.','Layer-0 Optical Circuit Switches (Polatis) steer light beams across dark fiber (~1 dB loss); DWDM multiplexes 400G/800G wavelengths over OS2 single-mode fiber.','L4/L7 Load Balancers (F5 BIG-IP TMOS `tmsh`) expose Virtual Server VIPs, probe backend pools over HTTP/TCP, and apply SNAT Automap for symmetric return paths.'],
+  labs:[{label:'VXLAN + BGP EVPN leaf-spine',kind:'exercise',ref:'vxlan-evpn-leaf-spine'},{label:'F5 BIG-IP VIP & health checks',kind:'exercise',ref:'load-balancer-vip'},{label:'Protocol Lab: Load Balancer VIP',kind:'protolab',ref:'lb-vs-single-server'}],
+  questionIds:['encor-v62-01','encor-v62-02','encor-v62-03']},
+ {id:'mod-24',days:'Days 73–75',title:'Zero-Trust Access (Cisco ISE 802.1X, WPA3-Enterprise, DAI/UDLD, IPsec VTI & 5G WAN)',domain:'security',
+  keyFacts:['IEEE 802.1X (EAPOL → Switch NAD → RADIUS UDP 1812 → Cisco ISE) authenticates wired and WPA3-Enterprise wireless users before granting VLAN access; MAB handles headless IoT/phones.','Dynamic ARP Inspection (DAI) validates ARP packets against DHCP Snooping bindings; `udld aggressive` err-disables one-way fiber strands before STP loops form.','Route-based IPsec VTI (`tunnel mode ipsec ipv4`, AES-256, `ip tcp adjust-mss 1360`) + 5G NR cellular floating routes (Cradlepoint) deliver encrypted, trench-diverse branch WANs.'],
+  labs:[{label:'Cisco ISE 802.1X NAC',kind:'exercise',ref:'ise-dot1x-nac'},{label:'DAI & aggressive UDLD',kind:'exercise',ref:'dai-arp-security'},{label:'Site-to-site IPsec VTI',kind:'exercise',ref:'ipsec-gre-vpn'},{label:'5G WAN failover & BFD',kind:'exercise',ref:'wan-5g-bfd-failover'},{label:'Polatis OCS & WPA3-Enterprise',kind:'exercise',ref:'wlc-wpa3-enterprise'}],
+  questionIds:['encor-v62-04','encor-v62-05']},
 ];
 
 export const CCNA_FLASHCARDS:CcnaFlashcard[]=[
@@ -131,7 +150,7 @@ export const CCNA_FLASHCARDS:CcnaFlashcard[]=[
  {id:'fc-16',domain:'access',tag:'VTP',front:'Compare VTP Server, Client, and Transparent modes.',back:'Server = create/edit VLANs & sync to domain. Client = cannot edit locally, syncs to highest revision. Transparent = local VLANs only, forwards VTPv2 advertisements without syncing.',cli:'show vtp status'},
 
  // IP Connectivity (8)
- {id:'fc-17',domain:'connectivity',tag:'AD Table',front:'Recite the Cisco IOS default Administrative Distances (Connected, Static, eBGP, EIGRP, OSPF, IS-IS, RIP, iBGP).',back:'Connected 0 · Static 1 · eBGP 20 · EIGRP 90 · OSPF 110 · IS-IS 115 · RIP 120 · iBGP 200. (Note: Arista EOS defaults eBGP/iBGP to 200.)',cli:'show ip protocols'},
+ {id:'fc-17',domain:'connectivity',tag:'AD Table',front:'Recite the Cisco IOS default Administrative Distances (Connected, Static, eBGP, EIGRP, OSPF, IS-IS, RIP, iBGP).',back:'Connected 0 · Static 1 · eBGP 20 · EIGRP 90 · OSPF 110 · IS-IS 115 · RIP 120 · iBGP 200. (Junos prefers IGPs over BGP: OSPF 10, IS-IS 15/18, BGP 170; factory EOS defaults BGP to 200 unless distance bgp 20 200 200 is set.)',cli:'show ip protocols'},
  {id:'fc-18',domain:'connectivity',tag:'Routing',front:'In what exact order does a router pick the winning route from its routing table?',back:'1) Longest Prefix Match (/32 beats /28 beats /24 beats /0). Only if prefixes are identical: 2) Lowest Administrative Distance → 3) Lowest Metric.',cli:'show ip route'},
  {id:'fc-19',domain:'connectivity',tag:'OSPF',front:'What are the default OSPFv2 Ethernet Hello/Dead timers and multicast addresses?',back:'Broadcast Ethernet: Hello = 10 s, Dead = 40 s (4× Hello). Multicast: 224.0.0.5 (AllSPFRouters), 224.0.0.6 (AllDRouters).',cli:'show ip ospf neighbor'},
  {id:'fc-20',domain:'connectivity',tag:'OSPF',front:'Name the 7 OSPF neighbor states in order from down to fully converged.',back:'Down → Init → 2-Way (DR/BDR elected here!) → ExStart → Exchange → Loading → Full.'},
@@ -226,7 +245,7 @@ export function loadBootcampJourney():BootcampJourney{
  try{
   const raw=JSON.parse(localStorage.getItem(JOURNEY_STORAGE_KEY)??'null') as Record<string,unknown>|null;
   if(!raw||typeof raw!=='object')return {};
-  const valid=new Set(CCNA_BOOTCAMP_MODULES.map(m=>m.id)),out:BootcampJourney={};
+  const valid=new Set([...CCNA_BOOTCAMP_MODULES,...ADVANCED_BOOTCAMP_MODULES].map(m=>m.id)),out:BootcampJourney={};
   for(const [k,v] of Object.entries(raw))if(valid.has(k)&&v===true)out[k]=true;
   return out;
  }catch{return {};}

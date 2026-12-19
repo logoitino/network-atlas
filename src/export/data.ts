@@ -17,6 +17,7 @@ import {junosSet} from '../cli/junos.ts';
 import {sonicRunning} from '../cli/sonic.ts';
 import {iosxrRunning} from '../cli/iosxr.ts';
 import {cienaRunning} from '../cli/ciena.ts';
+import {currentConfig} from '../cli/assist.ts';
 import {cableLength} from '../path/lengths.ts';
 import {poolSpan} from '../net/dhcpPool.ts';
 
@@ -205,6 +206,7 @@ export function deviceConfigs(b:Board):ConfigFile[]{
    if(f==='sonic')text=sonicRunning(d)+'\n';
    else if(f==='iosxr')text=iosxrRunning(d)+'\n';
    else if(f==='ciena')text=cienaRunning(d)+'\n';
+   else if(f==='f5'||f==='ise'||f==='netcloud'||f==='routeros')text=currentConfig(d)+'\n';
    else if(f==='junos')text=[`# ${d.name} — ${deviceModelLabel(d)} (Junos set format, Network Atlas export)`,...junosSet(d)].join('\n')+'\n';
    else if(f==='host'){if(!d.net)continue;text=hostConfig(b,d,ifs??=interfaceTable(b));}
    else{const rc=runningConfig(d).replace(/^!Running configuration last done at: .*$/m,'!Running configuration exported by Network Atlas');text=rc.endsWith('\n')?rc:rc+'\n';}

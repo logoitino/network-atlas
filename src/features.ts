@@ -27,7 +27,10 @@ export const FEATURES:Feature[]=[
  {id:'dhcp-snooping',area:'Security',feature:'DHCP snooping / DAI / IP Source Guard',status:'simulated',detail:'Trusted ports, binding table, rogue-server drops and ARP/IP validation.',pt:true},
  // ---- routing
  {id:'l3',area:'Routing',feature:'Static routes, OSPFv2, eBGP/iBGP, ECMP, inter-VLAN routing (SVIs, router-on-a-stick)',status:'simulated',detail:'Routing tables are computed from the configuration; equal-cost paths are load-shared.',pt:true},
- {id:'fhrp',area:'Routing',feature:'First-hop redundancy (HSRP / VRRP)',status:'simulated',detail:'The highest-priority live router owns the virtual gateway address; it moves when that router or its interface fails.',pt:true},
+ {id:'fhrp',area:'Routing',feature:'First-hop redundancy (HSRP / VRRP / GLBP / VARP)',status:'simulated',detail:'The highest-priority live router owns the virtual gateway address (with GLBP AVG virtual MAC 0007.b400.XX01); failover follows interface/object tracking.',pt:true},
+ {id:'isis',area:'Routing',feature:'Integrated IS-IS (Level-1 / Level-2, ISO NET, wide metrics)',status:'simulated',detail:'ISO 10589 CLNS IIH adjacencies, Level-1 intra-area and Level-2 backbone SPF, L1→L2 leaking and ATT default route across IOS, IOS-XR, NX-OS, EOS, Junos, SONiC and RouterOS.'},
+ {id:'bfd',area:'Routing',feature:'Bidirectional Forwarding Detection (BFD)',status:'simulated',detail:'Sub-second liveliness timers bound to OSPF, IS-IS and BGP cut silent-fault convergence to ~150 ms.'},
+ {id:'udld',area:'Switching',feature:'UniDirectional Link Detection (UDLD)',status:'simulated',detail:'Normal and aggressive modes detect one-way fiber faults and err-disable the port before a bridging loop forms.'},
  {id:'eigrp',area:'Routing',feature:'EIGRP (classic and named mode)',status:'simulated',detail:'DUAL steady state: composite metric, successors and feasible successors, variance.',pt:true},
  {id:'rip',area:'Routing',feature:'RIP v1/v2',status:'simulated',detail:'Hop count, timers, split horizon, auto-summary.',pt:true},
  {id:'ospfv3',area:'Routing',feature:'IPv6 (addressing, SLAAC, DHCPv6, OSPFv3, RIPng, EIGRPv6, IPv6 ACLs)',status:'simulated',detail:'',pt:true},
@@ -47,7 +50,9 @@ export const FEATURES:Feature[]=[
  // ---- wireless
  {id:'wifi',area:'Wireless',feature:'Wi-Fi association, SSID → VLAN, WPA2/WPA3-PSK',status:'simulated',detail:'Clients join an AP broadcasting the SSID with the right passphrase and land in its VLAN.',pt:true},
  {id:'rf',area:'Wireless',feature:'Wi-Fi RF (RSSI through walls, interference, DFS) and roaming (802.11r/k/v)',status:'simulated',detail:'Signal from distance and walls, co-channel airtime and roaming times; not a full RF survey — confirm coverage on site.'},
- {id:'wpa-ent',area:'Wireless',feature:'WPA2/WPA3-Enterprise (802.1X on Wi-Fi)',status:'not-simulated',detail:'Use WPA2/WPA3-Personal in the lab.',pt:true},
+ {id:'wpa-ent',area:'Wireless',feature:'WPA2/WPA3-Enterprise (802.1X EAP via RADIUS / Cisco ISE)',status:'simulated',detail:'Wireless clients authenticate with EAP credentials against a reachable RADIUS / ISE server, with optional dynamic VLAN assignment.',pt:true},
+ {id:'lb',area:'Services',feature:'L4/L7 Load Balancing / ADC (VIPs, pools, active health monitors, SNAT)',status:'simulated',detail:'Round-robin, least-session, weighted and source-IP persistence across health-monitored backend server pools (F5 BIG-IP tmsh & FortiOS VIP).'},
+ {id:'netflow',area:'Services',feature:'Flexible NetFlow / IPFIX & sFlow telemetry',status:'simulated',detail:'Flow records, exporters, interface monitors and sFlow agent sampling configuration and inspection.'},
  // ---- performance
  {id:'nbar',area:'Performance',feature:'NBAR application recognition',status:'partial',detail:'Common protocols by port; deep application signatures are not modelled.',cli:[/^\s*match protocol\b/i,/^\s*ip nbar\b/i]},
  {id:'traffic',area:'Performance',feature:'Throughput and link utilisation',status:'partial',detail:'Flow-level estimates over the computed paths; no packet-level TCP dynamics.'},

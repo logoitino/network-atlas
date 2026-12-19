@@ -43,6 +43,8 @@ import type {PduKind,RouteEntry,SimEvent,StpPortRole,StpResult} from './types.ts
 import {isIp,ip2n,n2ip,netOf,sameNet,wildcardMatch,maskLen,defaultMask} from './ip.ts';
 import {type7Decode,flavorOf as cliFlavor} from '../cli/common.ts';
 import {runRip,runEigrp,eigrpIfDefaults} from './dv.ts';
+import {runIsis,computeBfdNeighbors,type IsisResult} from './isis.ts';
+export {computeBfdNeighbors};
 import {headers,type Pdu} from './pdu.ts';
 import {limitsOf,poePlan,copperCap,specVersion,type PoeGrant} from './limits.ts';
 import {linkPhys,copperLength as physCopper,thermalIssues,powerIssues,isDirty,type PhysIssue} from './phys.ts';
@@ -59,10 +61,11 @@ export const HOST_KINDS=new Set(['workstation','server','ap','phone']);
 /** Provider-owned gear (same rule as planner/guide providerOwned, plus devices in an ISP site): never given configuration or hardening advice. */
 export const providerOwned=(d:Device,b?:Board)=>/^(ISP|MPLS-PE|INET\b)/.test(d.name)||/carrier|internet/i.test(d.name)||!!(b&&d.site&&b.sites?.some(s=>s.id===d.site&&s.kind==='isp'));
 export const isHostDev=(d:Device)=>HOST_KINDS.has(d.kind);
-export type Flavor='ios'|'iosxr'|'nxos'|'junos'|'eos'|'sonic'|'ciena'|'host';
+export type Flavor='ios'|'iosxr'|'nxos'|'junos'|'eos'|'sonic'|'ciena'|'f5'|'netcloud'|'routeros'|'host';
 /** Vendor OS by model (mirrors src/cli flavorOf). */
 export function flavorOf(d:Device):Flavor{const m=String(d.modelKey??''),r=String(d.reference??'');
  if(/^(wedge|minipack|backpack)/.test(m))return 'sonic';if(/^(asr-?9\d+|cisco-88\d+)/i.test(m))return 'iosxr';if(/^(ciena-(8112|waveserver|rls)|polatis-7000)/i.test(m))return 'ciena';
+ if(/^f5-r\d+/i.test(m))return 'f5';if(/^cradlepoint-/i.test(m))return 'netcloud';if(/^mikrotik-/i.test(m))return 'routeros';
  if(r.startsWith('nexus')||/^(n9k|nexus)/.test(m))return 'nxos';
  if(r.startsWith('qfx')||/^(ex|qfx|mx|srx|ptx)\d/.test(m))return 'junos';if(/7368|arista|^dcs-/.test(m))return 'eos';
  return d.kind==='switch'||d.kind==='router'||d.kind==='firewall'?'ios':'host';}
@@ -82,7 +85,7 @@ export type L3If={/** HSRP/VRRP virtual interface: its group, the real interface
 export type StpState={role:StpPortRole['role'];state:StpPortRole['state'];cost:number;reason?:string};
 export type Adj={me:L3If;nbr:L3If;area:number;state:'FULL'|'2WAY';role:'DR'|'BDR'|'DROTHER'|'-';myRole:'DR'|'BDR'|'DROTHER'|'-';dr:string;bdr:string;priority:number};
 export type Vtep={peer:Device;vni:number;vlan:number;remoteVlan:number;src:string;dst:string;mtu:number};
-export type Ctx={/** PPPoE sessions per client device */pppoe?:Map<string,{iface:string;dialer:string;state:'UP'|'PADI'|'AUTH-FAIL'|'DOWN';ip?:string;peer?:string;server?:string;reason?:string}[]>;/** object tracking: device → track id → state */tracks?:Map<string,Map<string,{up:boolean;what:string;detail:string}>>;/** RIP database / neighbours and EIGRP neighbours / topology per router (DV engines) */rip?:import('./dv.ts').RipResult;eigrp?:Map<number,import('./dv.ts').EigrpResult>;/** merged incremental context: the independent component context that owns each device */partOf?:Map<string,Ctx>;/** routing-input signature (routers' configs, L3 interfaces, router-to-router L2 reachability); undefined = not incremental */l3sig?:string;/** cables of a run whose light goes nowhere (unpatched far position) → reason */deadRuns?:Map<string,string>;/** control-plane CPU per device (storms) */cpu?:Map<string,{pct:number;pps:number;reason:string}>;/** MLAG pair state per member switch */mlag?:Map<string,MlagInfo>;/** VXLAN: per VTEP, the remote VTEPs sharing a VNI over a reachable underlay */vteps?:Map<string,Vtep[]>;b:Board;links:Link[];peer:Map<string,{link:Link;peer:Ep}>;stackPorts:Map<string,string[]>;ifs:Map<string,L3If[]>;macOwners:Map<string,L3If[]>;
+export type Ctx={/** Integrated IS-IS state */isis?:IsisResult;/** PPPoE sessions per client device */pppoe?:Map<string,{iface:string;dialer:string;state:'UP'|'PADI'|'AUTH-FAIL'|'DOWN';ip?:string;peer?:string;server?:string;reason?:string}[]>;/** object tracking: device → track id → state */tracks?:Map<string,Map<string,{up:boolean;what:string;detail:string}>>;/** RIP database / neighbours and EIGRP neighbours / topology per router (DV engines) */rip?:import('./dv.ts').RipResult;eigrp?:Map<number,import('./dv.ts').EigrpResult>;/** merged incremental context: the independent component context that owns each device */partOf?:Map<string,Ctx>;/** routing-input signature (routers' configs, L3 interfaces, router-to-router L2 reachability); undefined = not incremental */l3sig?:string;/** cables of a run whose light goes nowhere (unpatched far position) → reason */deadRuns?:Map<string,string>;/** control-plane CPU per device (storms) */cpu?:Map<string,{pct:number;pps:number;reason:string}>;/** MLAG pair state per member switch */mlag?:Map<string,MlagInfo>;/** VXLAN: per VTEP, the remote VTEPs sharing a VNI over a reachable underlay */vteps?:Map<string,Vtep[]>;b:Board;links:Link[];peer:Map<string,{link:Link;peer:Ep}>;stackPorts:Map<string,string[]>;ifs:Map<string,L3If[]>;macOwners:Map<string,L3If[]>;
  stp:Map<string,StpState>;stpRes:StpResult;vlans:number[];adj:Map<string,Adj[]>;rid:Map<string,string>;rib:Map<string,RouteEntry[]>;bgpUp:Map<string,string[]>;topo:string;sig:string;errDisabled:Set<string>;channels:Chan[];memberUp:Map<string,boolean>;bgpTable?:Map<string,BgpPrefix[]>;/** IGMP snooping filter: allowed egress ports for a multicast MAC in a VLAN (undefined = flood) */l2mcast?:(d:Device,vlan:number,mac:string)=>Set<string>|undefined;/** VRF / MPLS L3VPN state (vpn.ts) */vpn?:import('./l3vpn.ts').VpnState;bgpInfo:Map<string,{peer:string;remoteAs:number;state:'Established'|'Active'|'Idle';peerRouterId:string;pfxRcd:number;pfxSent:number}[]>;pvidMismatch:{dev:string;port:string;native:number;peer:string;peerPort:string;peerNative:number}[];poe:PoeGrant[];phys:PhysIssue[];ribOverflow:Map<string,{limit:number;dropped:RouteEntry[]}>;stpOverflow:Map<string,number[]>};
 
 /** Interface name as IOS/host CLIs print it; faceplate names with prose fall back to Cisco-style names. */
@@ -260,7 +263,9 @@ const WIFI_MEMO=new Map<string,{client:string;ap?:string;rest:Omit<WifiAssoc,'cl
 export function wifiAssociations(b:Board):WifiAssoc[]{return scopeMemo(b,'net:wifiAssoc',()=>wifiAssociations0(b));}
 function wifiAssociations0(b:Board):WifiAssoc[]{const cl=b.devices.filter(d=>d.net?.wifi&&isHostDev(d)&&d.kind!=='ap');if(!cl.length)return [];
  const rad=b.devices.filter(d=>hasRadio(d)),sites=new Set([...cl,...rad].map(d=>d.site).filter((x):x is string=>!!x));
- const key=JSON.stringify([...cl,...rad])+'|'+JSON.stringify((b.sites??[]).filter(x=>sites.has(x.id)));
+ const hasEnt=cl.some(c=>Boolean(c.net?.wifi?.user))||rad.some(a=>(a.net?.ssids??[]).some(s=>/enterprise/i.test(s.security)));
+ const entKey=hasEnt?'|'+JSON.stringify(b.cables)+'|'+JSON.stringify(b.devices.map(d=>({id:d.id,p:deviceOnline(d),dis:d.disabled,ocs:(d.net as {ocsMap?:unknown}|undefined)?.ocsMap,h:d.net?.host,ifs:d.net?.ifaces,aaa:d.net?.services?.aaa,rad:(d.net?.services as {radius?:unknown}|undefined)?.radius}))):'';
+ const key=JSON.stringify([...cl,...rad])+'|'+JSON.stringify((b.sites??[]).filter(x=>sites.has(x.id)))+entKey;
  const by=new Map(b.devices.map(d=>[d.id,d] as [string,Device]));const h=WIFI_MEMO.get(key);
  if(h)return h.map(x=>({...x.rest,client:by.get(x.client)!,...(x.ap?{ap:by.get(x.ap)}:{})} as WifiAssoc));
  const r=wifiAssociationsRaw(b);if(WIFI_MEMO.size>256)WIFI_MEMO.clear();WIFI_MEMO.set(key,r.map(({client,ap,...rest})=>({client:client.id,...(ap?{ap:ap.id}:{}),rest})));return r;}
@@ -270,13 +275,62 @@ function wifiAssociationsRaw(b:Board):WifiAssoc[]{
   if(!deviceOnline(cl)){out.push({client:cl,ssid:w.ssid,reason:`${cl.name} is powered off`});continue;}
   const aps=b.devices.filter(d=>hasRadio(d)&&deviceOnline(d)&&(d.net?.ssids??[]).some(s=>s.name===w.ssid)&&(cl.site&&d.site===cl.site||!w.ap||d.id===w.ap||d.name===w.ap)); /* sited: any AP in range (w.ap = current AP, sticky) */
   if(!aps.length){out.push({client:cl,ssid:w.ssid,reason:`SSID "${w.ssid}" not found — no powered AP${w.ap?` named ${w.ap}`:''} broadcasts it`});continue;}
-  const ok=aps.filter(a=>{const s=a.net!.ssids!.find(x=>x.name===w.ssid)!;return s.security==='open'||(!!s.psk&&s.psk===w.psk);});
-  if(!ok.length){out.push({client:cl,ssid:w.ssid,reason:`authentication failed on SSID "${w.ssid}": wrong pre-shared key (WPA 4-way handshake timed out)`});continue;}
+  const ent=(s:{security:string})=>s.security==='wpa2-enterprise'||s.security==='wpa3-enterprise';
+  // Active L1 reachability graph (only across powered devices and active cables/OCS cross-connects) so air-gapped or open OCS paths fail EAP
+  const liveReach=(fromId:string,toId:string):boolean=>{
+   if(fromId===toId)return true;
+   const seen=new Set<string>([fromId]),q=[fromId];
+   while(q.length){
+    const cur=q.shift()!,cd=at(b,cur);if(!cd||!deviceOnline(cd))continue;
+    for(const cb of b.cables){
+     const peerSlot=cb.a.device===cur?{myP:cb.a.port,peer:cb.b.device,peerP:cb.b.port}:cb.b.device===cur?{myP:cb.b.port,peer:cb.a.device,peerP:cb.a.port}:undefined;
+     if(!peerSlot)continue;
+     if(cd.disabled.includes(peerSlot.myP))continue;
+     const pd=at(b,peerSlot.peer);if(!pd||!deviceOnline(pd)||pd.disabled.includes(peerSlot.peerP))continue;
+     // If peer is a Polatis OCS, step only to the optically cross-connected partner port via ocsPartner
+     if(pd.modelKey==='polatis-7000n'){
+      const outP=pd.power!==false?ocsPartner(pd as never,peerSlot.peerP):undefined;
+      if(!outP)continue;
+      const cb2=b.cables.find(k=>k.id!==cb.id&&((k.a.device===pd.id&&k.a.port===outP)||(k.b.device===pd.id&&k.b.port===outP)));
+      if(!cb2)continue;
+      const far=cb2.a.device===pd.id?cb2.b.device:cb2.a.device;
+      if(far===toId)return true;
+      if(!seen.has(far)){seen.add(far);q.push(far);}
+      continue;
+     }
+     if(peerSlot.peer===toId)return true;
+     if(!seen.has(peerSlot.peer)){seen.add(peerSlot.peer);q.push(peerSlot.peer);}
+    }
+   }
+   return false;
+  };
+  const eapMatch=(apDev:Device,s:{radiusServer?:string;radiusSecret?:string})=>{
+   if(!w.user||!w.password)return undefined;
+   const apIp=hostAddressOf(apDev).ip;
+   for(const srv of b.devices){
+    if(!deviceOnline(srv)||!liveReach(apDev.id,srv.id))continue;
+    const rad=srv.net?.services as {radius?:{clients?:{ip:string;key:string}[];users?:{user:string;password:string;vlan?:number}[]};aaa?:{enabled?:boolean;radius?:boolean;clients?:{ip:string;key:string}[];users?:{name:string;password:string;vlan?:number}[]}}|undefined;
+    const clients=rad?.radius?rad.radius.clients??[]:(rad?.aaa?.enabled&&rad.aaa.radius!==false?rad.aaa.clients??[]:undefined);
+    const users=rad?.radius?(rad.radius.users??[]).map(u=>({name:u.user,password:u.password,vlan:u.vlan})):(rad?.aaa?.enabled&&rad.aaa.radius!==false?rad.aaa.users??[]:undefined);
+    if(!clients||!users)continue;
+    const srvIp=hostAddressOf(srv).ip??Object.values(srv.net?.ifaces??{}).find(i=>i.ip)?.ip;
+    if(s.radiusServer&&srvIp!==s.radiusServer)continue;
+    if(s.radiusSecret){
+     const clMatch=clients.find(c=>(!apIp||c.ip===apIp||c.ip==='0.0.0.0'||c.ip==='any')&&c.key===s.radiusSecret);
+     if(!clMatch)continue;
+    }else if(!clients.length)continue;
+    const usr=users.find(u=>u.name===w.user&&u.password===w.password);
+    if(usr)return usr;
+   }
+   return undefined;
+  };
+  const ok=aps.filter(a=>{const s=a.net!.ssids!.find(x=>x.name===w.ssid)!;return s.security==='open'||(ent(s)?Boolean(eapMatch(a,s)):(!!s.psk&&s.psk===w.psk));});
+  if(!ok.length){const anyEnt=aps.some(a=>ent(a.net!.ssids!.find(x=>x.name===w.ssid)!));out.push({client:cl,ssid:w.ssid,reason:anyEnt?`802.1X EAP authentication failed on SSID "${w.ssid}": RADIUS server rejected credentials or unreachable`:`authentication failed on SSID "${w.ssid}": wrong pre-shared key (WPA 4-way handshake timed out)`});continue;}
   // RF: a client sited in the world associates by received signal (walls, floors), sticky to its AP until the roam threshold
   const rfc=cl.site?rfPick(b,cl,ok.filter(a=>a.site===cl.site)):undefined;
   if(rfc&&!rfc.ap){out.push({client:cl,ssid:w.ssid,reason:rfc.reason});continue;}
   const ap=rfc?.ap??[...ok].sort((x,y)=>(load.get(x.id)??0)-(load.get(y.id)??0)||(x.id<y.id?-1:1))[0];load.set(ap.id,(load.get(ap.id)??0)+1);
-  const s=ap.net!.ssids!.find(x=>x.name===w.ssid)!;out.push({client:cl,ssid:w.ssid,ap,vlan:s.vlan,security:s.security,...(rfc?{rssi:rfc.rssi,band:rfc.band,rateMbps:rfc.rate}:{}),reason:`associated to ${ap.name} on SSID "${w.ssid}" (${s.security.toUpperCase()}, VLAN ${s.vlan})${rfc?` at ${rfc.rssi} dBm on ${rfc.band} GHz (${rfc.rate} Mb/s)`:''}`});}
+  const s=ap.net!.ssids!.find(x=>x.name===w.ssid)!;const dynVlan=ent(s)?eapMatch(ap,s)?.vlan:undefined;const effVlan=dynVlan??s.vlan;out.push({client:cl,ssid:w.ssid,ap,vlan:effVlan,security:s.security as never,...(rfc?{rssi:rfc.rssi,band:rfc.band,rateMbps:rfc.rate}:{}),reason:`associated to ${ap.name} on SSID "${w.ssid}" (${s.security.toUpperCase()}, VLAN ${effVlan})${rfc?` at ${rfc.rssi} dBm on ${rfc.band} GHz (${rfc.rate} Mb/s)`:''}`});}
  return out;}
 const poeCache=new WeakMap<Board,PoeGrant[]>(),physCache=new WeakMap<Board,PhysIssue[]>();
 let physOut:PhysIssue[]=[];let errDisPhys=new Set<string>();
@@ -370,8 +424,8 @@ function* buildLinksSteps(b:Board):Generator<string,Link[],void>{
  for(const l of links){if(!l.up||l.stack||l.wifi||l.cables.length<1)continue;const cb=cabById.get(l.cables[0]);if(!cb)continue;
   if(faultOn(b,'mpo-polarity',cb.id)){l.up=false;l.reason='No light received: Tx is connected to Tx (MPO type A/B polarity or uncrossed LC duplex).';continue;}
   if(faultOn(b,'wavelength-mismatch',cb.id)){l.up=false;l.reason='Optic mismatch: 850 nm SR on one end, 1310 nm LR on the other — no PCS lock.';continue;}
-  if(faultOn(b,'unidirectional',cb.id)){const udld=[l.a,l.b].some(e=>(e.dev.net?.ifaces?.[e.port] as {udld?:string}|undefined)?.udld||(e.dev.net as {udld?:string}|undefined)?.udld);l.up=false;
-   l.reason=udld?'err-disabled by UDLD: unidirectional link detected (the far end never echoes our probes).':'Unidirectional link: one fibre strand is broken, so frames only cross one way (the port may still show up/up; enable UDLD).';if(udld){errDisPhys.add(pk(l.a.dev.id,l.a.port));}continue;}
+  if(faultOn(b,'unidirectional',cb.id)){const udldOn=(e:{dev:Device;port:string})=>{const m=((e.dev.net?.ifaces?.[e.port] as {udld?:unknown}|undefined)?.udld??(e.dev.net as {udld?:unknown}|undefined)?.udld);return m===true||m==='normal'||m==='aggressive';};const aOn=udldOn(l.a),bOn=udldOn(l.b),udld=aOn||bOn;l.up=false;
+   l.reason=udld?'err-disabled by UDLD: unidirectional link detected (the far end never echoes our probes).':'Unidirectional link: one fibre strand is broken, so frames only cross one way (the port may still show up/up; enable UDLD).';if(aOn)errDisPhys.add(pk(l.a.dev.id,l.a.port));if(bOn)errDisPhys.add(pk(l.b.dev.id,l.b.port));continue;}
   for(const x of physMemo(b,l,cb)){physOut.push(x);if(x.down){l.up=false;l.reason=x.title+(x.errDisabled?' (err-disabled)':'')+'.';if(x.errDisabled)errDisPhys.add(pk(x.device,x.port!));}else if(x.eff!==undefined){l.eff=(l.eff??1)*x.eff;l.reason=`${l.reason} ${x.title}.`;}}}
  // serial WAN links: carrier needs the DCE end to supply clock (`clock rate`); line protocol needs the same encapsulation on
  // both ends (HDLC default; PPP), and PPP with PAP/CHAP authentication succeeds only with matching credentials
@@ -429,7 +483,7 @@ export const haFailoverCount=(g:string)=>haFailovers.get(g)??0;
 /** The first-hop redundancy protocol a device really runs for a `standby` entry: HSRP is Cisco-only (IOS / IOS-XE / NX-OS);
     EOS, Junos, AOS-CX, Cumulus/SONiC, FortiOS and PAN-OS run VRRP (EOS also VARP, active-active). A board that carries an
     HSRP-style group on such a device is treated as VRRP — the engine never runs HSRP where the platform cannot. */
-export function fhrpProtoOf(d:Device,x:{proto?:string}|undefined):'hsrp'|'vrrp'|'varp'{const p=String(x?.proto??'hsrp');if(p==='varp')return 'varp';if(p==='vrrp')return 'vrrp';
+export function fhrpProtoOf(d:Device,x:{proto?:string}|undefined):'hsrp'|'vrrp'|'varp'|'glbp'{const p=String(x?.proto??'hsrp');if(p==='glbp')return 'glbp';if(p==='varp')return 'varp';if(p==='vrrp')return 'vrrp';
  const f=String(cliFlavor(d));return f==='ios'||f==='nxos'||f==='iosxr'||f==='asa'?'hsrp':'vrrp';}
 /** FHRP peers in the same group on the same segment configured with different virtual IPs (IOS %HSRP-4-DIFFVIP1 / VRRP
     address mismatch): one router answers its VIP, the other's is dead — hosts using the dead one lose their gateway on failover. */
@@ -526,7 +580,7 @@ function buildIfs(b:Board,peer:Ctx['peer']){
  }
  // HSRP (standby): the highest-priority router whose interface is up owns the virtual IP (extra L3If flagged vip).
  const groups=new Map<string,{i:L3If;prio:number;vip:string;preempt?:boolean;mac?:string}[]>();
- for(const list of out.values())for(const i of [...list]){if(!i.ip||!i.mask||(i.kind!=='phys'&&i.kind!=='svi'))continue;const n=i.dev.net;const sb=i.kind==='svi'?n?.svis?.[String(i.vlan)]?.standby:n?.ifaces?.[i.port??'']?.standby;
+ for(const list of out.values())for(const i of [...list]){if(!i.ip||!i.mask||(i.kind!=='phys'&&i.kind!=='svi'))continue;const n=i.dev.net;const sb0=i.kind==='svi'?n?.svis?.[String(i.vlan)]?.standby:n?.ifaces?.[i.port??'']?.standby;const gl0=(i.kind==='svi'?(n?.svis?.[String(i.vlan)] as {glbp?:typeof sb0}|undefined)?.glbp:n?.ifaces?.[i.port??'']?.glbp) as typeof sb0;const sb:NonNullable<typeof sb0>={...(sb0??{}),...Object.fromEntries(Object.entries(gl0??{}).map(([gk,gv])=>[`glbp${gk}`,{...gv,proto:'glbp' as never}]))};
   for(const [g,x] of Object.entries(sb??{})){if(!isIp(x.ip))continue;
    // routers only hear each other with the same protocol + version + authentication (VRRP also discards adverts with another interval)
    const xx=x as {proto?:string;version?:number;auth?:string;advert?:number;adv?:number;hello?:number};const proto=fhrpProtoOf(i.dev,xx),ver=proto==='hsrp'?(xx.version??1):3,auth=xx.auth??(proto==='hsrp'?'cisco':''),adv=proto==='vrrp'?(xx.adv??xx.advert??1):0;
@@ -537,8 +591,8 @@ function buildIfs(b:Board,peer:Ctx['peer']){
   if(proto0==='varp'){for(const m of arr){const vm=(m as {mac?:string}).mac??(m.i.dev.net as {varpMac?:string}|undefined)?.varpMac??'00:1c:73:00:00:99';out.get(m.i.dev.id)!.push({...m.i,key:m.i.key+'#varp'+g0,ip:m.vip,mac:vm.toLowerCase(),vip:true,helper:undefined});}continue;} /* EOS VARP: every MLAG peer answers for the virtual gateway */
   const [g,,,proto,ver]=k.split('|');const ranked=arr.sort((a,b)=>b.prio-a.prio||ip2n(b.i.ip!)-ip2n(a.i.ip!));let win=ranked[0];
   /* incumbency: the router that was active keeps the role unless a higher-priority router preempts (A083) */
-  const inc=arr.find(m=>m.i.dev.id===FHRP_HIST.get(k));if(inc&&inc!==win&&!(win.prio>inc.prio&&(win.preempt??proto==='vrrp')))win=inc;const vip=win.vip; /* the active router answers only its own configured VIP */const gn=Number(g);
-  const vmac=proto==='vrrp'?'00:00:5e:00:01:'+gn.toString(16).padStart(2,'0').slice(-2):ver==='2'?'00:00:0c:9f:f'+(gn>>8&15).toString(16)+':'+(gn&255).toString(16).padStart(2,'0'):'00:00:0c:07:ac:'+gn.toString(16).padStart(2,'0').slice(-2);
+  const inc=arr.find(m=>m.i.dev.id===FHRP_HIST.get(k));if(inc&&inc!==win&&!(win.prio>inc.prio&&(win.preempt??proto==='vrrp')))win=inc;const vip=win.vip; /* the active router answers only its own configured VIP */const gn=Number(String(g).replace(/^glbp/,''));
+  const vmac=proto==='glbp'?'00:07:b4:00:'+gn.toString(16).padStart(2,'0').slice(-2)+':01':proto==='vrrp'?'00:00:5e:00:01:'+gn.toString(16).padStart(2,'0').slice(-2):ver==='2'?'00:00:0c:9f:f'+(gn>>8&15).toString(16)+':'+(gn&255).toString(16).padStart(2,'0'):'00:00:0c:07:ac:'+gn.toString(16).padStart(2,'0').slice(-2);
   out.get(win.i.dev.id)!.push({...win.i,key:win.i.key+'#hsrp'+g+'.'+proto+ver,ip:vip,mac:vmac,vip:true,helper:undefined,fhrp:{group:g,iface:win.i.kind==='svi'?'Vlan'+win.i.vlan:win.i.port??win.i.name,key:k}});}
  // Out-of-band management port (mgmt0 / Management1 / GigabitEthernet0/0 / em0) in its own management VRF
  for(const d of b.devices){const m=mgmtCfg(d);if(!m||!isIp(m.ip)||!isIp(m.mask))continue;const l=out.get(d.id);if(!l)continue;
@@ -792,7 +846,7 @@ export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):
  let PL=PORT_LABELS.get(c);if(!PL){PL=new Map();PORT_LABELS.set(c,PL);}const plm=PL;
  const portLabel=(d:Device,p:string)=>{const k=d.id+'|'+p;let v=plm.get(k);if(v===undefined){v=portLabel0(d,p);plm.set(k,v);}return v;};
  const hm=new Map<number|null,ReturnType<typeof headers>>();
- const recv:L3If[]=[],visited=new Set<string>(),bcast=f.dst===BCAST||f.dst.startsWith('01:')||f.dst.startsWith('33:33:');let budget=4000; /* IPv6 multicast (33:33:…) floods like IPv4 multicast */
+ const recv:L3If[]=[],visited=new Set<string>(),bcast=f.dst===BCAST||f.dst.startsWith('01:')||f.dst.startsWith('33:33:')||f.dst.startsWith('09:00:2b:');let budget=4000; /* IPv6 (33:33:…) and OSI All-IS (09:00:2b:…) multicast flood/accept at L2 */
  const ifs=(d:Device)=>c.ifs.get(d.id)??[];
  const accept=(i:L3If)=>i.up&&(bcast||i.mac===f.dst);
  const H=(tag:number|null)=>{let h=hm.get(tag);if(!h){h=headers(f.pdu,{src:f.src,dst:f.dst,tag});hm.set(tag,h);}return h.map(x=>({...x,fields:x.fields.map(y=>[...y] as typeof y)}));}; /* built once per tag; each event gets its own copy */
@@ -936,7 +990,7 @@ function buildVteps(c:Ctx):Map<string,Vtep[]>{const out=new Map<string,Vtep[]>()
  return out;}
 
 /* ---------------- OSPF, BGP, RIB ---------------- */
-export function ospfArea(d:Device,i:L3If):number|undefined{const o=d.net?.ospf;if(!o||!i.ip||!i.up||i.vip)return;for(const n of o.networks??[])if(isIp(n.net)&&isIp(n.wildcard)&&wildcardMatch(i.ip,n.net,n.wildcard))return n.area;}
+export function ospfArea(d:Device,i:L3If):number|undefined{if(!i.ip||!i.up||i.vip)return;const ic=ifCfgOf(i) as {ospfArea?:number|{pid:number;area:number}}|undefined;if(ic?.ospfArea!==undefined)return typeof ic.ospfArea==='number'?ic.ospfArea:ic.ospfArea.area;const o=d.net?.ospf;if(!o)return;for(const n of o.networks??[])if(isIp(n.net)&&isIp(n.wildcard)&&wildcardMatch(i.ip,n.net,n.wildcard))return n.area;}
 /** `passive-interface default` is stored as 'default'; `no passive-interface X` under it as '!X'. */
 export const isPassive=(d:Device,i:L3If)=>{const L=(d.net?.ospf?.passive??[]).map(p=>p.toLowerCase());const names=[i.name,shortIf(i.name),i.port??'',...(i.kind==='sub'?[`${i.port}.${i.vlan}`]:[])].map(x=>x.toLowerCase()).filter(Boolean);
  if(i.kind==='loop')return true;if(L.some(q=>q.startsWith('!')&&names.includes(q.slice(1))))return false;return L.includes('default')||L.some(q=>names.includes(q));};
@@ -1030,7 +1084,7 @@ function ospfExternals(c:Ctx,routers:Device[],pre:Map<string,RouteEntry[]>,spf:M
   for(const l of lsas){if(l.asbr===d.id||own.has(l.prefix+'/'+l.mask))continue;const dd=sp.dist.get(l.asbr);const fh=sp.first.get(l.asbr);if(dd===undefined||!fh?.length)continue;
    const m=l.type===1?l.metric+dd:l.metric,k=l.prefix+'/'+l.mask,cur=best.get(k);
    if(!cur||cur.type>l.type||(cur.type===l.type&&(m<cur.m||(m===cur.m&&dd<cur.cost))))best.set(k,{m,cost:dd,hops:[...fh],type:l.type});}
-  const l:RouteEntry[]=[];for(const [k,b] of best){const [p,m]=k.split('/');for(const h of b.hops)l.push({code:b.type===1?'O E1':'O E2',prefix:p,mask:m,nextHop:h.nbr.ip,iface:h.me.name,ad:110,metric:b.m});}
+  const l:RouteEntry[]=[];const extAd=cliFlavor(d)==='junos'?150:110;for(const [k,b] of best){const [p,m]=k.split('/');for(const h of b.hops)l.push({code:b.type===1?'O E1':'O E2',prefix:p,mask:m,nextHop:h.nbr.ip,iface:h.me.name,ad:extAd,metric:b.m});}
   if(l.length)out.set(d.id,l);void devById;}
  return out;}
 type RouteHit={vpn?:Ctx['vpn'];bgpTable?:Ctx['bgpTable'];rip?:Ctx['rip'];eigrp?:Ctx['eigrp'];rid:Map<string,string>;adj:Map<string,Adj[]>;rib:Map<string,RouteEntry[]>;ribOverflow:Ctx['ribOverflow'];bgpUp:Map<string,string[]>;bgpInfo:Ctx['bgpInfo']};
@@ -1085,14 +1139,28 @@ function buildRouting(c:Ctx){
    for(const a of c.adj.get(u)??[]){const nd=dist.get(u)!+ospfCostOf(a.me),n=a.nbr.dev.id,fhs=u===s.id?[a]:first.get(u)!;
     if(!dist.has(n)||nd<dist.get(n)!){dist.set(n,nd);first.set(n,[...fhs]);if(!done.has(n))open.add(n);}else if(nd===dist.get(n)&&!done.has(n))first.set(n,mergeHops(first.get(n)!,fhs));}}
   const myAreas=new Set((oifByDev.get(s.id)??[]).map(x=>x.area));
+  // ABR Type-3 area range summarization (`area <A> range <P> <M>`): any ABR touching `area` with a matching range summarizes intra-area prefixes into `rg` for routers outside `area`
+  const abrRangesFor=(area:number):{prefix:string;mask:string}[]=>{
+   const outR:{prefix:string;mask:string}[]=[];
+   for(const rtr of routers){
+    const rAreas=new Set((oifByDev.get(rtr.id)??[]).map(x=>x.area));
+    if(rAreas.size<2||!rAreas.has(area))continue;
+    const rgs=(rtr.net?.ospf?.areas?.[String(area)] as {ranges?:{prefix:string;mask:string}[]}|undefined)?.ranges??[];
+    for(const rg of rgs)if(isIp(rg.prefix)&&isIp(rg.mask))outR.push({prefix:netOf(rg.prefix,rg.mask),mask:rg.mask});
+   }
+   return outR;
+  };
   const best=new Map<string,{prefix:string;mask:string;metric:number;hops:Adj[];ia?:boolean}>(),own=c.ifs.get(s.id)!.filter(i=>i.ip&&i.up&&i.mask).map(i=>netOf(i.ip!,i.mask!)+'/'+i.mask);
   for(const [t,dd] of dist){if(t===s.id)continue;const fhs=first.get(t)!;
-   for(const {i,area} of oifByDev.get(t)??[]){const mk=i.kind==='loop'?'255.255.255.255':i.mask!,k=netOf(i.ip!,mk)+'/'+mk;if(own.includes(k))continue;const m=dd+ospfCostOf(i),prev=best.get(k);
-    if(!prev||m<prev.metric)best.set(k,{prefix:netOf(i.ip!,mk),mask:mk,metric:m,hops:[...fhs],...(myAreas.has(area)?{}:{ia:true})});else if(m===prev.metric)prev.hops=mergeHops(prev.hops,fhs);}}
+   for(const {i,area} of oifByDev.get(t)??[]){const mk=i.kind==='loop'?'255.255.255.255':i.mask!;let pfx=netOf(i.ip!,mk),msk=mk;
+    if(!myAreas.has(area)){const hitRg=abrRangesFor(area).find(rg=>sameNet(pfx,rg.prefix,rg.mask)&&maskLen(rg.mask)<=maskLen(mk));if(hitRg){pfx=hitRg.prefix;msk=hitRg.mask;}}
+    const k=pfx+'/'+msk;if(own.includes(k))continue;const m=dd+ospfCostOf(i),prev=best.get(k);
+    if(!prev||m<prev.metric)best.set(k,{prefix:pfx,mask:msk,metric:m,hops:[...fhs],...(myAreas.has(area)?{}:{ia:true})});else if(m===prev.metric)prev.hops=mergeHops(prev.hops,fhs);}}
   // default-information originate: an ASBR with a default route (or `always`) advertises 0.0.0.0/0 into OSPF.
   for(const [t,dd] of dist){if(t===s.id)continue;const td=devById.get(t);const o=td?.net?.ospf;if(!o?.defaultOriginate)continue;const hasDef=o.defaultOriginate==='always'||(td!.net!.routes??[]).some(r=>r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0');if(!hasDef||s.net?.ospf?.defaultOriginate&&(s.net.routes??[]).some(r=>r.prefix==='0.0.0.0'))continue;
    const m=dd+1,prev=best.get('0.0.0.0/0.0.0.0');if(!prev||m<prev.metric)best.set('0.0.0.0/0.0.0.0',{prefix:'0.0.0.0',mask:'0.0.0.0',metric:m,hops:[...first.get(t)!]});else if(m===prev.metric)prev.hops=mergeHops(prev.hops,first.get(t)!);}
-  ospfRoutes.set(s.id,[...best.values()].flatMap(r=>r.hops.map(h=>({code:'O' as const,...(r.ia?{ia:true}:{}),prefix:r.prefix,mask:r.mask,nextHop:h.nbr.ip,iface:h.me.name,ad:110,metric:r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'?1:r.metric})))); /* external type-2 default: metric 1 (E2), path cost only breaks ties */
+  const ospfAd=cliFlavor(s)==='junos'?10:110;
+  ospfRoutes.set(s.id,[...best.values()].flatMap(r=>r.hops.map(h=>({code:'O' as const,...(r.ia?{ia:true}:{}),prefix:r.prefix,mask:r.mask,nextHop:h.nbr.ip,iface:h.me.name,ad:r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'&&cliFlavor(s)==='junos'?150:ospfAd,metric:r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'?1:r.metric})))); /* external type-2 default: metric 1 (E2), path cost only breaks ties */
  }
  const connected=(d:Device)=>{const r:RouteEntry[]=[];for(const i of c.ifs.get(d.id)!){if(!i.ip||!i.mask||!i.up||i.vip||i.vrf)continue; /* VRF interfaces live in their own table */r.push({code:'C',prefix:netOf(i.ip,i.mask),mask:i.mask,iface:i.name,ad:0,metric:0});if(i.mask!=='255.255.255.255')r.push({code:'L',prefix:i.ip,mask:'255.255.255.255',iface:i.name,ad:0,metric:0});}return r;};
  const viaIf=(list:RouteEntry[],nh:string)=>{let best:RouteEntry|undefined;for(const r of list)if(r.code!=='L'&&sameNet(nh,r.prefix,r.mask)&&(!best||maskLen(r.mask)>maskLen(best.mask)))best=r;return best?.iface;};
@@ -1135,9 +1203,18 @@ function buildRouting(c:Ctx){
    if(dg){const iface=viaIf(list,dg);if(iface)list.push({code:'S*',prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:dg,iface,ad:1,metric:0});}}
   pre.set(d.id,list);
  }
- // RIP / EIGRP (distance vector) and OSPF external routes (redistribution), on top of connected + static + OSPF internal
+ // RIP / EIGRP (distance vector), Integrated IS-IS, and OSPF external routes (redistribution), on top of connected + static + OSPF internal
  if(!hit){const dv=routeDv(c,routers,pre,dvH);c.rip=dv.rip;c.eigrp=dv.eigrp;
   for(const [id,l] of dv.add){const cur=pre.get(id);if(cur)cur.push(...l);}
+  if(routers.some(d=>d.net?.isis?.net)){
+   const isisH=new Map<string,Set<string>>();
+   for(const d of routers){if(!d.net?.isis?.net)continue;
+    for(const i of c.ifs.get(d.id)??[]){if(i.kind==='loop'||!i.up)continue;
+     const r=deliver(c,null,null,i,{src:i.mac,dst:'01:80:c2:00:00:15',kind:'ISIS',summary:'',l3:[]});isisH.set(i.key,new Set(r.map(x=>x.key)));}}
+   const isisRes=runIsis(c.b,routers,c.ifs as never,(ak,bk)=>Boolean(isisH.get(ak)?.has(bk)));
+   c.isis=isisRes;
+   for(const [id,l] of isisRes.routes){const cur=pre.get(id);if(cur)cur.push(...l);}
+  }
   for(const [id,l] of ospfExternals(c,routers,pre,spfOf,devById)){const cur=pre.get(id);if(cur)cur.push(...l);}}
  // ---- VRF tables, LDP and the per-VRF BGP speakers (l3vpn.ts) ----
  const VRFX=(d:Device)=>Object.keys(vrfsOf(d)).length>0||Object.values(d.net?.ifaces??{}).some(f=>(f as {mpls?:boolean;vrf?:string}).mpls||(f as {vrf?:string}).vrf)||Object.values(d.net?.svis??{}).some(f=>(f as {vrf?:string}).vrf)||Object.values(d.net?.loopbacks??{}).some(f=>(f as {vrf?:string}).vrf)||(d.net?.routes??[]).some(r=>(r as {vrf?:string}).vrf);

@@ -130,6 +130,8 @@ export function sonicRunning(d:Device):string{
   ...(Object.keys(LOOPBACK_INTERFACE).length?{LOOPBACK_INTERFACE}:{}),
   ...(Object.keys(BGP_NEIGHBOR).length?{BGP_NEIGHBOR}:{}),
   ...(Object.keys(STATIC_ROUTE).length?{STATIC_ROUTE}:{}),
+  ...(n.isis?{ISIS:{[n.isis.tag??'1']:{net:n.isis.net,is_type:n.isis.isType??'level-1-2',metric_style:n.isis.metricStyle??'wide',interfaces:Object.fromEntries(ports(d).filter(p=>n.ifaces?.[p]?.isis).map(p=>[cliName(d,p),{network:n.ifaces![p].isis!.network??'broadcast',passive:Boolean(n.ifaces![p].isis!.passive)}]))}}}:{}),
+  ...(n.sflow?.enabled?{SFLOW:{global:{admin_state:'up'},collectors:(n.sflow.destinations??[]).map(x=>`${x.ip}:${x.port??6343}`)}}:{}),
  };
  return JSON.stringify(db,null,2);
 }
@@ -327,9 +329,29 @@ function runSonicShow(b:Board,d:Device,line:string,rt?:NetRuntime):string|undefi
   const nb=rt?rt.ospfNeighbors(b,d.id):[];
   return table(['Neighbor ID','Pri','State','Dead Time','Address','Interface','RXmtL','RqstL','DBsmL'],nb.map(x=>[x.routerId,String(x.priority),`${x.state}/${x.role}`,'38.120s',x.neighbor,ifn(d,x.iface),'0','0','0']));
  }
+ if(line==='show isis neighbor'||line==='show isis neighbors'){
+  const nb=rt?.isisNeighbors?.(b,d.id)??[];
+  return table(['System Id','Interface','L','State','Holdtime','SNPA'],nb.map(x=>[x.systemId,ifn(d,x.iface),x.level,x.state,String(x.holdTime),x.snpa]));
+ }
+ if(line==='show bfd peers'){
+  const bs=rt?.bfdNeighbors?.(b,d.id)??[];
+  return bs.map(x=>`BFD Peer: peer ${x.neighborIp} local-interface ${ifn(d,x.iface)}\n\tStatus: ${x.state.toLowerCase()}\n\tReceive interval: ${x.rxMs}ms, Transmit interval: ${x.txMs}ms`).join('\n')||'BFD Peers: 0';
+ }
+ if(line==='show sflow'){
+  const sf=n.sflow;
+  return `sFlow Global Information:\n  sFlow Admin State:          ${sf?.enabled?'up':'down'}\n  Collectors:                 ${(sf?.destinations??[]).map(x=>`${x.ip}:${x.port??6343}`).join(', ')||'none'}`;
+ }
  if(line==='show ip protocol'){
-  const ps:string[]=[];if(n.bgp)ps.push(`Routing Protocol is "bgp ${n.bgp.asn}"`);if(n.ospf)ps.push(`Routing Protocol is "ospf ${n.ospf.pid}"`);
+  const ps:string[]=[];if(n.bgp)ps.push(`Routing Protocol is "bgp ${n.bgp.asn}"`);if(n.ospf)ps.push(`Routing Protocol is "ospf ${n.ospf.pid}"`);if(n.isis)ps.push(`Routing Protocol is "isis ${n.isis.tag??'1'}"`);
   return ps.join('\n')||'No dynamic routing protocols configured.';
+ }
+ if(line==='show running-config'){
+  const L=['Building configuration...','','Current configuration:','!',`hostname ${hostLabel(d)}`,'!'];
+  for(const p of ports(d)){const ic=n.ifaces?.[p];if(!ic?.ip&&!ic?.isis)continue;L.push(`interface ${ifn(d,p)}`);if(ic.ip&&ic.mask)L.push(` ip address ${ic.ip}/${mask2len(ic.mask)}`);if(ic.isis)L.push(` ip router isis ${ic.isis.tag??'1'}`,...(ic.isis.network==='point-to-point'?[' isis network point-to-point']:[]));L.push('exit','!');}
+  if(n.isis){L.push(`router isis ${n.isis.tag??'1'}`);if(n.isis.net)L.push(` net ${n.isis.net}`);if(n.isis.isType)L.push(` is-type ${n.isis.isType}`);if(n.isis.metricStyle)L.push(` metric-style ${n.isis.metricStyle}`);L.push('exit','!');}
+  if(n.ospf){L.push(`router ospf`);if(n.ospf.routerId)L.push(` ospf router-id ${n.ospf.routerId}`);for(const nw of n.ospf.networks)L.push(` network ${nw.net}/${32-nw.wildcard.split('.').reduce((a,o)=>a+Number(o).toString(2).replace(/0/g,'').length,0)} area ${nw.area}`);L.push('exit','!');}
+  if(n.bgp){L.push(`router bgp ${n.bgp.asn}`);if(n.bgp.routerId)L.push(` bgp router-id ${n.bgp.routerId}`);for(const nb of n.bgp.neighbors)L.push(` neighbor ${nb.ip} remote-as ${nb.remoteAs}`);L.push('exit','!');}
+  L.push('end');return L.join('\n');
  }
  if(line==='show vlan brief'||line==='show vlan config'){
   const vdb=S.vlanDb(d),rows:string[][]=[];
@@ -400,6 +422,7 @@ function runVtyLine(b:Board,d:Device,s:SonicSession,line:string,rt?:NetRuntime):
  if((m=line.match(/^interface (\S+)$/)))return out('',b,{...v,mode:'if',port:m[1]});
  if((m=line.match(/^router bgp (\d+)$/))){const asn=+m[1];return edit(x=>{x.bgp??={asn,neighbors:[],networks:[]};x.bgp.asn=asn;},{mode:'bgp',asn});}
  if((m=line.match(/^router ospf(?: (\d+))?$/))){const pid=+(m[1]??1);return edit(x=>{x.ospf??={pid,networks:[]};},{mode:'ospf'});}
+ if((m=line.match(/^router isis(?: (\S+))?$/))){const tag=m[1]??'1';return edit(x=>{x.isis={...(x.isis??{}),tag};},{mode:'isis' as never});}
  if(v.mode==='if'&&v.port){
   if(/^lo(opback\s*0?)?$/i.test(v.port)){
    if((m=line.match(/^ip address (\S+)$/))){const c=parseCidr(m[1]);if(!c)return out('% Can\'t set interface IP address');return edit(x=>{(x.loopbacks??={})['0']={ip:c.ip,mask:c.mask};});}
@@ -416,6 +439,13 @@ function runVtyLine(b:Board,d:Device,s:SonicSession,line:string,rt?:NetRuntime):
   if((m=line.match(/^ipv6 address (\S+\/\d+)$/))){const [addr,l]=m[1].split('/');return edit(x=>{const ic=(x.ifaces??={})[p]??={};ic.routed=true;ic.ipv6={...(ic.ipv6??{}),addresses:[...(ic.ipv6?.addresses??[]).filter(a=>a.addr!==addr),{addr,len:+l}]};});}
   if((m=line.match(/^description (.+)$/)))return edit(x=>{(x.ifaces??={})[p]={...(x.ifaces[p]??{}),description:m![1].replace(/^"|"$/g,'')};});
   if(line==='shutdown'||line==='no shutdown')return edit((_x,_p,dis)=>{if(line==='shutdown')dis.add(p);else dis.delete(p);});
+  if((m=line.match(/^ip router isis(?: (\S+))?$/)))return edit(x=>{const ic=(x.ifaces??={})[p]??={};ic.routed=true;ic.isis={...(ic.isis??{}),tag:m![1]??'1'};});
+  if(line==='isis network point-to-point')return edit(x=>{const ic=(x.ifaces??={})[p]??={};ic.isis={...(ic.isis??{}),network:'point-to-point'};});
+ }
+ if((v.mode as string)==='isis'){
+  if((m=line.match(/^net (\S+)$/)))return edit(x=>{(x.isis??={}).net=m![1].toLowerCase();});
+  if((m=line.match(/^is-type (level-1|level-2-only|level-1-2)$/)))return edit(x=>{(x.isis??={}).isType=m![1] as 'level-1'|'level-2-only'|'level-1-2';});
+  if((m=line.match(/^metric-style (wide|narrow)$/)))return edit(x=>{(x.isis??={}).metricStyle=m![1] as 'wide'|'narrow';});
  }
  if(v.mode==='bgp'||v.mode==='bgp-af'){
   if((m=line.match(/^(?:bgp )?router-id (\S+)$/))){if(!isIp(m[1]))return out('% Malformed router-id');return edit(x=>{x.bgp!.routerId=m![1];});}

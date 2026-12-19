@@ -137,8 +137,9 @@ export function computeBgp(inp:BgpInput):BgpOutput{const {routers,sessions,pre}=
  for(const d of routers)tables.set(d.id,decide(d));
  // install best (+multipath) into the routing table; counts per session
  const install=new Map<string,RouteEntry[]>(),counts=new Map<string,Map<string,{rcd:number;sent:number}>>();
- for(const d of routers){const L:RouteEntry[]=[];for(const t of tables.get(d.id)!)for(const p of t.paths){if(!(p.best||p.multipath)||p.local||p.vpn)continue;const conn=inp.connected(d,p.nextHop);const ig=conn?undefined:igp(d,p.nextHop);
-   L.push({code:'B',prefix:p.prefix,mask:p.mask,nextHop:p.nextHop,iface:conn?p.iface:ig?.iface??p.iface,ad:p.ibgp?200:20,metric:p.med,...(!conn&&ig?.nextHop?{via:ig.nextHop}:{})} as RouteEntry);}
+  const bgpAd=(rtr:Device,ibgp:boolean)=>{const mk=String(rtr.modelKey??rtr.reference??'').toLowerCase();if(/^(ex|qfx|mx|srx|ptx)\d/.test(mk))return 170;return ibgp?200:20;};
+  for(const d of routers){const L:RouteEntry[]=[];for(const t of tables.get(d.id)!)for(const p of t.paths){if(!(p.best||p.multipath)||p.local||p.vpn)continue;const conn=inp.connected(d,p.nextHop);const ig=conn?undefined:igp(d,p.nextHop);
+   L.push({code:'B',prefix:p.prefix,mask:p.mask,nextHop:p.nextHop,iface:conn?p.iface:ig?.iface??p.iface,ad:bgpAd(d,Boolean(p.ibgp)),metric:p.med,...(!conn&&ig?.nextHop?{via:ig.nextHop}:{})} as RouteEntry);}
   install.set(d.id,L);const cm=new Map<string,{rcd:number;sent:number}>();for(const s of sessions.get(d.id)??[]){const rcd=ribIn.get(d.id)!.get(s.ip)?.size??0;const back=(sessions.get(s.peer.id)??[]).find(x=>x.peer.id===d.id&&x.ip===s.local);const sent=back?ribIn.get(s.peer.id)!.get(back.ip)?.size??0:0;cm.set(s.ip,{rcd,sent});}counts.set(d.id,cm);}
  return {table:tables,install,counts};}
 void WK;

@@ -26,7 +26,7 @@ const okMask=(s:string)=>{if(!okIp(s))return false;const b=s.split('.').map(Numb
 const cidr=(m:string)=>m.split('.').map(Number).reduce((a,o)=>a+o.toString(2).split('1').length-1,0);
 export const isRouterLike=(d:Device)=>d.kind==='router'||d.kind==='firewall'||(d.kind==='switch'&&Boolean(d.net?.ipRouting));
 /** End hosts (PC-style Desktop tab). The console server (Opengear CM8148) is a managed OOB appliance with its own CLI, not a host. */
-export const isHost=(d:Device)=>(d.kind==='workstation'||d.kind==='server'||d.kind==='ap'||d.kind==='phone')&&d.modelKey!=='opengear-cm8148'&&d.modelKey!=='zpe-nodegrid-t48r';
+export const isHost=(d:Device)=>(d.kind==='workstation'||d.kind==='server'||d.kind==='ap'||d.kind==='phone')&&d.modelKey!=='opengear-cm8148'&&d.modelKey!=='zpe-nodegrid-t48r'&&d.modelKey!=='cisco-sns-3615';
 
 type Section={id:string;label:string;group:string};
 
@@ -239,15 +239,17 @@ function NatForm({d,net,apply,note}:{d:Device;net:NetConfig;apply:(n:NetConfig,c
 }
 function WifiConfigForm({d,net,apply,note}:{d:Device;net:NetConfig;apply:(n:NetConfig,c:string[])=>void;note:(m:string)=>void}){
  const list=net.ssids??[];
- const [name,setName]=useState(''),[sec,setSec]=useState<'open'|'wpa2'|'wpa3'>('wpa3'),[psk,setPsk]=useState(''),[vlan,setVlan]=useState('1');
+ const [name,setName]=useState(''),[sec,setSec]=useState<'open'|'wpa2'|'wpa3'|'wpa2-enterprise'|'wpa3-enterprise'>('wpa3'),[psk,setPsk]=useState(''),[radIp,setRadIp]=useState(''),[radKey,setRadKey]=useState(''),[vlan,setVlan]=useState('1');
  const isHomeRouter=d.modelKey==='archer-ax55'||d.kind==='router'||d.kind==='firewall';
  const wpsOn=net.radio?.wps??(d.modelKey==='archer-ax55');
+ const ent=sec==='wpa2-enterprise'||sec==='wpa3-enterprise';
  const add=()=>{
   const clean=name.trim();
   if(!clean)return note('Enter an SSID name (e.g. HOME or GUEST).');
-  if(sec!=='open'&&psk.trim().length<8)return note('WPA2/WPA3 passphrase must be at least 8 characters.');
+  if(!ent&&sec!=='open'&&psk.trim().length<8)return note('WPA2/WPA3 passphrase must be at least 8 characters.');
+  if(ent&&(!okIp(radIp)||!radKey.trim()))return note('Enter a valid RADIUS/ISE server IPv4 address and shared secret.');
   const vid=Math.max(1,Math.min(4094,Math.round(Number(vlan)||1)));
-  const entry={name:clean,vlan:vid,security:sec,...(sec!=='open'?{psk:psk.trim()}:{})};
+  const entry={name:clean,vlan:vid,security:sec,...(!ent&&sec!=='open'?{psk:psk.trim()}:{}),...(ent?{radiusServer:radIp.trim(),radiusSecret:radKey.trim()}:{})};
   const next=[...list.filter(x=>x.name!==clean),entry];
   apply({...net,ssids:next},[`# Wireless SSID "${clean}" (${sec.toUpperCase()}, VLAN ${vid})`]);
   setName('');setPsk('');
@@ -261,10 +263,11 @@ function WifiConfigForm({d,net,apply,note}:{d:Device;net:NetConfig;apply:(n:NetC
   <p className="fine">Broadcast wireless networks from {d.name}. Laptops and phones can join these SSIDs from Desktop → Wi-Fi.</p>
   <div className="cfg-grid3">
    <label><span>SSID name</span><input value={name} onChange={e=>setName(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();add();}}} placeholder="HOME"/></label>
-   <label><span>Security</span><select value={sec} onChange={e=>setSec(e.target.value as 'open'|'wpa2'|'wpa3')}><option value="wpa3">WPA3-Personal</option><option value="wpa2">WPA2-Personal</option><option value="open">Open (no password)</option></select></label>
+   <label><span>Security</span><select value={sec} onChange={e=>setSec(e.target.value as typeof sec)}><option value="wpa3">WPA3-Personal</option><option value="wpa2">WPA2-Personal</option><option value="wpa3-enterprise">WPA3-Enterprise (802.1X)</option><option value="wpa2-enterprise">WPA2-Enterprise (802.1X)</option><option value="open">Open (no password)</option></select></label>
    <label><span>VLAN</span><input type="number" min={1} max={4094} value={vlan} onChange={e=>setVlan(e.target.value)}/></label>
   </div>
-  {sec!=='open'&&<label className="cfg-field"><span>Passphrase (8+ chars)</span><input type="text" value={psk} onChange={e=>setPsk(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();add();}}} placeholder="Home-WiFi-2026!"/></label>}
+  {!ent&&sec!=='open'&&<label className="cfg-field"><span>Passphrase (8+ chars)</span><input type="text" value={psk} onChange={e=>setPsk(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();add();}}} placeholder="Home-WiFi-2026!"/></label>}
+  {ent&&<div className="cfg-grid2"><label><span>RADIUS / ISE server IP</span><input type="text" value={radIp} onChange={e=>setRadIp(e.target.value)} placeholder="10.10.10.5"/></label><label><span>RADIUS shared secret</span><input type="text" value={radKey} onChange={e=>setRadKey(e.target.value)} placeholder="WifiRadius!99"/></label></div>}
   <div className="cfg-row"><button type="button" className="primary" onClick={add}>Add / Update SSID</button></div>
   {list.length>0?<table className="cfg-table"><thead><tr><th>SSID</th><th>Security</th><th>VLAN</th><th/></tr></thead><tbody>
    {list.map(s=><tr key={s.name}><td><strong>{s.name}</strong>{s.psk?<small> · {s.psk}</small>:null}</td><td>{s.security==='open'?'Open':s.security.toUpperCase()}</td><td>{s.vlan}</td><td><button type="button" onClick={()=>apply({...net,ssids:list.filter(x=>x.name!==s.name)},[`# Removed SSID "${s.name}"`])}>Remove</button></td></tr>)}

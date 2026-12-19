@@ -3,6 +3,7 @@
    plus a 6-domain CCNA study plan with persistent readiness tracking and a 10-question cross-domain Mock Quiz. */
 import {useSessionField} from '../motion/useSessionField.ts';
 import {useEffect,useMemo,useState} from 'react';
+import {ALL_EXAM_ITEMS} from '../learn/examCenter.ts';
 import {
  STARTER_QUESTIONS,
  answerQuestion,
@@ -26,6 +27,7 @@ import {
 } from '../learn/ccna';
 import {
  CCNA_BOOTCAMP_MODULES,
+ ADVANCED_BOOTCAMP_MODULES,
  bootcampSummary,
  flashcardStats,
  loadBootcampJourney,
@@ -93,9 +95,10 @@ export function AskCoach({
  const activeCcnaQ=domQuestions[ccnaQIdx%domQuestions.length];
  const readiness=useMemo(()=>ccnaReadiness(ccnaProg),[ccnaProg]);
  const jSum=useMemo(()=>bootcampSummary(journey),[journey]);
- const lessonPos=Math.max(0,CCNA_BOOTCAMP_MODULES.findIndex(m=>m.id===lessonId));
- const activeLesson=CCNA_BOOTCAMP_MODULES[lessonPos]??CCNA_BOOTCAMP_MODULES[0];
- const lessonQs=useMemo(()=>activeLesson.questionIds.map(id=>CCNA_QUESTIONS.find(q=>q.id===id)).filter((q):q is CcnaQuestion=>Boolean(q)),[activeLesson]);
+ const allBootcamp=useMemo(()=>[...CCNA_BOOTCAMP_MODULES,...ADVANCED_BOOTCAMP_MODULES],[]);
+ const lessonPos=Math.max(0,allBootcamp.findIndex(m=>m.id===lessonId));
+ const activeLesson=allBootcamp[lessonPos]??CCNA_BOOTCAMP_MODULES[0];
+ const lessonQs=useMemo(()=>activeLesson.questionIds.map(id=>{const cq=CCNA_QUESTIONS.find(q=>q.id===id);if(cq)return cq;const ex=ALL_EXAM_ITEMS.find(q=>q.id===id);return ex&&ex.choices&&ex.answer!==undefined?{id:ex.id,domain:activeLesson.domain,topic:ex.topic,q:ex.q,choices:ex.choices,answer:ex.answer,explain:ex.explain,verifyCmd:ex.verifyCmd} as CcnaQuestion:undefined;}).filter((q):q is CcnaQuestion=>Boolean(q)),[activeLesson]);
  const activeLessonQ=lessonQs[lessonQIdx%Math.max(1,lessonQs.length)];
  const cardDeck=useMemo(()=>pickNextFlashcards(cardProg,cardDom==='all'?undefined:cardDom),[cardProg,cardDom]);
  const activeCard=cardDeck[cardIdx%Math.max(1,cardDeck.length)];
@@ -133,7 +136,7 @@ export function AskCoach({
  const completeAndNextLesson=()=>{
   const nextJ=setBootcampDone(journey,activeLesson.id,true);
   setJourney(nextJ);saveBootcampJourney(nextJ);
-  const nextMod=CCNA_BOOTCAMP_MODULES[lessonPos+1];
+  const nextMod=allBootcamp[lessonPos+1];
   if(nextMod)selectLesson(nextMod.id);
  };
 
@@ -324,7 +327,7 @@ export function AskCoach({
    })():ccnaMode==='journey'?<article className="coach-card" aria-label="CCNA Day-by-Day Bootcamp Journey" key={activeLesson.id}>
     <div className="coach-journey-bar">
      <div className="coach-readiness-info">
-      <strong>CCNA Journey: Lesson {lessonPos+1} of {CCNA_BOOTCAMP_MODULES.length}</strong> ({jSum.done} completed · {jSum.pct}%)
+      <strong>{lessonPos<CCNA_BOOTCAMP_MODULES.length?`CCNA Journey: Lesson ${lessonPos+1} of ${CCNA_BOOTCAMP_MODULES.length}`:`Advanced Extension: Module ${lessonPos-CCNA_BOOTCAMP_MODULES.length+1} of ${ADVANCED_BOOTCAMP_MODULES.length}`}</strong> ({jSum.done} completed · {jSum.pct}%)
       <progress max={jSum.total} value={jSum.done} aria-label="CCNA journey progress"/>
      </div>
      {jSum.nextId!==activeLesson.id&&<button type="button" onClick={()=>selectLesson(jSum.nextId)}>Continue where I left off ▸</button>}
@@ -332,6 +335,11 @@ export function AskCoach({
     <nav className="coach-journey-steps" aria-label="CCNA 20 lessons roadmap">
      {CCNA_BOOTCAMP_MODULES.map((m,i)=>{const isDone=Boolean(journey[m.id]);const isCur=m.id===activeLesson.id;
       return <button key={m.id} type="button" className={`coach-jstep${isCur?' is-on':''}${isDone?' is-done':''}`} aria-current={isCur?'step':undefined} title={`${m.days}: ${m.title}`} onClick={()=>selectLesson(m.id)}>{isDone?'✓':i+1}</button>;})}
+    </nav>
+    <nav className="coach-journey-steps" aria-label="Advanced CCNP, Data Center and Service Provider extension">
+     <small style={{alignSelf:'center',marginRight:6,opacity:0.8}}>Advanced (Days 64–75):</small>
+     {ADVANCED_BOOTCAMP_MODULES.map((m,i)=>{const isDone=Boolean(journey[m.id]);const isCur=m.id===activeLesson.id;
+      return <button key={m.id} type="button" className={`coach-jstep${isCur?' is-on':''}${isDone?' is-done':''}`} aria-current={isCur?'step':undefined} title={`${m.days}: ${m.title}`} onClick={()=>selectLesson(m.id)}>{isDone?'✓':`A${i+1}`}</button>;})}
     </nav>
     <div className="drill-card-head">
      <div><span className="coach-kicker">{activeLesson.days} · Domain {CCNA_DOMAINS.find(x=>x.id===activeLesson.domain)?.number}</span><h4>{lessonPos+1}. {activeLesson.title}</h4></div>
@@ -366,8 +374,8 @@ export function AskCoach({
      </section>}
     </div>
     <div className="g-actions">
-     <button type="button" disabled={lessonPos<=0} onClick={()=>selectLesson(CCNA_BOOTCAMP_MODULES[lessonPos-1].id)}>← Previous lesson</button>
-     {lessonPos<CCNA_BOOTCAMP_MODULES.length-1
+     <button type="button" disabled={lessonPos<=0} onClick={()=>selectLesson(allBootcamp[lessonPos-1].id)}>← Previous lesson</button>
+     {lessonPos<allBootcamp.length-1
       ?<button type="button" className="primary" onClick={completeAndNextLesson}>Complete &amp; Next lesson ▸</button>
       :<button type="button" className="primary" onClick={()=>{completeAndNextLesson();startMock(25);}}>Finish Final Lesson &amp; Take 25-Q Exam ▸</button>}
     </div>

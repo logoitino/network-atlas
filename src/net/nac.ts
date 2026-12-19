@@ -24,9 +24,9 @@ export function radiusServersOf(d:Device):Srv[]{const n=d.net as {radius?:{serve
  /* one `radius server NAME` block is one server: a later definition with the same name (typed at the CLI) replaces the earlier one in place */
  const out:Srv[]=[];for(const s of [...(n?.radius?.servers??[]),...(n?.aaa?.radius??[])]){if(!s||!s.ip)continue;const i=s.name?out.findIndex(x=>x.name===s.name):-1;if(i>=0)out[i]={...out[i],...s};else out.push(s);}return out;}
 /** what a RADIUS server device holds: `services.radius` (v45) or the older `services.aaa` (RADIUS enabled) */
-export function radiusDbOf(d:Device):RadiusDb|undefined{const s=d.net?.services as {radius?:Partial<RadiusDb>;aaa?:{enabled?:boolean;radius?:boolean;clients?:{ip:string;key:string}[];users?:{name:string;password:string}[]}}|undefined;
+export function radiusDbOf(d:Device):RadiusDb|undefined{const s=d.net?.services as {radius?:Partial<RadiusDb>;aaa?:{enabled?:boolean;radius?:boolean;clients?:{ip:string;key:string}[];users?:{name:string;password:string;vlan?:number}[];mab?:{mac:string;vlan?:number}[]}}|undefined;
  if(s?.radius)return {clients:s.radius.clients??[],users:s.radius.users??[],mab:s.radius.mab??[]};
- if(s?.aaa?.enabled&&s.aaa.radius!==false)return {clients:s.aaa.clients??[],users:(s.aaa.users??[]).map(u=>({user:u.name,password:u.password})),mab:[]};return undefined;}
+ if(s?.aaa?.enabled&&s.aaa.radius!==false)return {clients:s.aaa.clients??[],users:(s.aaa.users??[]).map(u=>({user:u.name,password:u.password,...(u.vlan!==undefined?{vlan:u.vlan}:{})})),mab:(s.aaa.mab??[]).map(m=>({mac:m.mac,...(m.vlan!==undefined?{vlan:m.vlan}:{})}))};return undefined;}
 export type NacEnv={/** switch → server address: real UDP 1812 request/response; ok or why it failed */reach:(sw:Device,ip:string)=>{ok:boolean;why?:string;src?:string};
  /** device that owns an address (the RADIUS server) */owner:(ip:string)=>Device|undefined;
  /** the endpoint plugged into a switch port, and its MAC */endpoint:(sw:Device,port:string)=>{dev:Device;mac:string}|undefined;

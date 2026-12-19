@@ -61,7 +61,7 @@ export function exportPtXml(b:Board,o:{version?:string;activity?:boolean}={}):Ex
   const f=flavorOf(d),ios=f==='ios'&&d.kind!=='firewall';
   let running:string[]=[];
   if(ios){try{running=changedConfig(d);}catch{running=[];}if(running.some(l=>/^(enable secret|username \S+ .*secret) (?!\d+ )/.test(l)))dropped.push('Secrets are written as typed (Packet Tracer hashes them on load) — keep the exported file private');}
-  else if(d.net&&['switch','router','firewall'].includes(d.kind)&&!/^(ISP|MPLS-PE)/.test(d.name)&&Object.keys(d.net).some(k=>!['saved','startup'].includes(k)))dropped.push(`${d.name}: ${f} configuration is not portable to Packet Tracer (re-enter it there)`);
+  else if(d.net&&(['switch','router','firewall'].includes(d.kind)||(d.kind==='server'&&f==='ise'))&&!/^(ISP|MPLS-PE)/.test(d.name)&&Object.keys(d.net).some(k=>!['saved','startup'].includes(k)))dropped.push(`${d.name}: ${f} configuration is not portable to Packet Tracer (re-enter it there)`);
   const saved=Boolean((d.net as {saved?:boolean}|undefined)?.saved);
   const isHost=['workstation','server','phone','ap'].includes(d.kind),h=isHost?hostAddressOf(d):undefined,hm=d.net?.host;
   const host=isHost&&hm?{...(hm.mode==='static'&&h?.ip?{ip:h.ip,mask:h.mask??'255.255.255.0',...(hm.gateway?{gateway:hm.gateway}:{}),...(hm.dns?{dns:hm.dns}:{})}:{}),...(hm.mode==='dhcp'?{dhcp:true}:{})}:undefined;

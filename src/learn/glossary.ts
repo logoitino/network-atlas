@@ -9,6 +9,23 @@ type Def=GlossEntry&{re:RegExp};
 const D=(term:string,short:string,re:RegExp,topic?:string):Def=>({term,short,re,...(topic?{topic}:{})});
 /** Canonical vocabulary. Order matters for overlapping matches (longer / more specific first). */
 export const GLOSSARY:Def[]=[
+ D('WPA3-Enterprise','Enterprise Wi-Fi security using per-user 802.1X EAP credentials verified by a RADIUS / ISE server instead of a shared password.',/\bWPA[23]-Enterprise\b/i,'security'),
+ D('IS-IS','Intermediate System to Intermediate System: a scalable link-state routing protocol running directly over Layer 2 (CLNS) used in service-provider and data-center cores.',/\bIS-IS\b/,'routing'),
+ D('NET','Network Entity Title: the ISO address (e.g. 49.0001.0000.0000.0001.00) identifying an IS-IS router’s area and 6-byte System ID.',/\bISO NET\b|\bNET address\b/i,'routing'),
+ D('BFD','Bidirectional Forwarding Detection (RFC 5880): ultra-fast (~150 ms) heartbeat protocol that alerts OSPF, IS-IS and BGP immediately when a path fails.',/\bBFD\b/,'routing'),
+ D('GLBP','Gateway Load Balancing Protocol: Cisco FHRP where one AVG hands out up to four virtual MACs so multiple routers share outbound gateway traffic.',/\bGLBP\b/,'routing'),
+ D('UDLD','UniDirectional Link Detection: Layer-2 fiber probe protocol that err-disables a port if one strand of a duplex fiber breaks.',/\bUDLD\b/,'switching'),
+ D('NetFlow','Flow telemetry (IPFIX / Flexible NetFlow) recording 5-tuple source/destination/port/byte summaries to reveal top talkers.',/\bNetFlow\b|\bIPFIX\b/i,'traffic'),
+ D('sFlow','Hardware packet-sampling telemetry (UDP 6343) used on high-speed switches to monitor traffic flows at line rate.',/\bsFlow\b/,'traffic'),
+ D('VIP','Virtual IP: the single front-end IP address on a load balancer (or FHRP pair) that clients connect to while backend servers share the work.',/\bVIPs?\b/,'services'),
+ D('SNAT','Source NAT (Automap): rewrites client source IPs to the load balancer’s internal Self-IP so backend server replies return symmetrically.',/\bSNAT\b/,'services'),
+ D('ISE','Cisco Identity Services Engine: enterprise AAA server running RADIUS (802.1X/MAB) for network access and TACACS+ for device administration.',/\bISE\b/,'security'),
+ D('RSRP','Reference Signal Received Power: cellular 4G/5G signal strength in dBm (-80 dBm = strong, below -110 dBm = weak).',/\bRSRP\b/,'routing'),
+ D('VXLAN','Virtual Extensible LAN: encapsulates Layer-2 Ethernet frames inside UDP 4789 packets (24-bit VNI, up to 16M segments) across Layer-3 spines.',/\bVXLAN\b/,'datacenter'),
+ D('VNI','VXLAN Network Identifier: the 24-bit overlay segment ID (1–16,777,215) that maps to a tenant VLAN or VRF on VTEP leaves.',/\bVNIs?\b/,'datacenter'),
+ D('EVPN','Ethernet VPN (MP-BGP EVPN): control plane that advertises host MAC+IP reachability across VXLAN or MPLS fabrics without flood-and-learn.',/\bEVPN\b/,'datacenter'),
+ D('Longest Prefix Match','Forwarding rule #1: routers always pick the route with the longest subnet mask (/28 beats /24 beats /16) before checking AD or metric.',/\blongest[- ]prefix match\b|\bLPM\b/i,'routing'),
+ D('Administrative Distance','Trustworthiness rank (lower wins, e.g. Static 1 < eBGP 20 < EIGRP 90 < OSPF 110 < IS-IS 115 < RIP 120) when two protocols offer the exact same prefix.',/\badministrative distance\b/i,'routing'),
  D('ONT','Optical network terminal: the ISP box that turns the fiber drop into Ethernet for your router.',/\bONT\b/),
  D('OLT','Optical line terminal: the ISP equipment at the other end of your fiber — not your equipment.',/\bOLT\b/),
  D('PON port','The ONT socket where the ISP\'s fiber (SC/APC, green connector) plugs in.',/\bPON\b/),

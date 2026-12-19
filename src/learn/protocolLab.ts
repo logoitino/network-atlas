@@ -13,7 +13,7 @@ import type {QuizQuestion} from './quiz.ts';
 import type {LearnerLevel} from './levels.ts';
 import type {WhyTopic} from './why.ts';
 
-export type LabProto='static'|'floating-static'|'rip'|'ospf'|'eigrp'|'ebgp'|'ibgp'|'none'|'hsrp'|'stp'|'lacp'|'routing'|'pbr'|'bgp-policy'|'nac'|'multicast';
+export type LabProto='static'|'floating-static'|'rip'|'ospf'|'isis'|'bfd'|'eigrp'|'ebgp'|'ibgp'|'none'|'hsrp'|'stp'|'lacp'|'routing'|'pbr'|'bgp-policy'|'nac'|'multicast'|'lb'|'vpn';
 export type LabOption={id:string;label:string;proto:LabProto;/** CLI per device (typed in order, privileged, inside configure terminal) */cli:Record<string,string[]>;/** board edits that are not CLI (host gateway) */prep?:(b:Board)=>Board;
  /** how config grows when the network grows — shown in the comparison */scale:string;topic?:WhyTopic;
  /** the configuration a board-level `prep` stands for, per device (counted as config lines and shown as the option's config) */equiv?:Record<string,string[]>|(()=>Record<string,string[]>)};
@@ -50,12 +50,12 @@ export function pathOf(b:Board,from:string,ip:string):string[]{
    if(out.at(-1)===d.name)continue;if(out.includes(d.name))break;out.push(d.name);}
   return out;}catch{return [];}
 }
-const LEARNED=new Set(['O','R','D','B','D EX','O E2','O E1','O N2','R*','D*']);
+const LEARNED=new Set(['O','R','D','B','D EX','O E2','O E1','O N2','R*','D*','i','i L1','i L2','i*L1']);
 const learnedRoutes=(b:Board)=>b.devices.filter(d=>d.kind==='router'||d.net?.ipRouting).reduce((n,d)=>n+routesFor(b,d.id).filter(r=>LEARNED.has(r.code)).length,0);
 const fmtMs=(ms:number)=>ms<1000?`${ms} ms`:`${Math.round(ms/100)/10} s`;
 /** Failover after `failure` for an option: link-down and silent-failure times from the engine's timer model. */
 function timing(o:LabOption,b:Board,f:LabFailure,worksAfter:boolean):{linkDown:string;silent:string}{
- const kinds:Record<string,ConvItem['kind'][]>={ospf:['ospf'],eigrp:['eigrp'],rip:['rip'],ebgp:['bgp'],ibgp:['bgp'],hsrp:['hsrp','vrrp']};
+ const kinds:Record<string,ConvItem['kind'][]>={ospf:['ospf'],isis:['isis'],bfd:['ospf','isis','bgp'],eigrp:['eigrp'],rip:['rip'],ebgp:['bgp'],ibgp:['bgp'],hsrp:['hsrp','vrrp']};
  const items=(()=>{try{return convergenceOf(b);}catch{return [];}})().filter(x=>(kinds[o.proto]??[]).includes(x.kind));const silentMs=items.length?Math.max(...items.map(x=>x.failoverMs)):undefined;
  if(!worksAfter)return {linkDown:'never — until someone reconfigures it',silent:'never'};
  switch(o.proto){
@@ -63,6 +63,10 @@ function timing(o:LabOption,b:Board,f:LabFailure,worksAfter:boolean):{linkDown:s
   case 'floating-static':return {linkDown:'< 1 s (the primary leaves with the interface)',silent:'never — the link stays up, so the primary stays installed (add IP SLA tracking)'};
   case 'rip':return {linkDown:'≤ 30 s (next periodic update)',silent:silentMs?fmtMs(silentMs)+' (routes age out)':'up to 240 s'};
   case 'ospf':return {linkDown:'< 1 s (link-down + SPF)',silent:silentMs?fmtMs(silentMs)+' (dead interval)':'40 s'};
+  case 'isis':return {linkDown:'< 1 s (link-down + PRC/SPF)',silent:silentMs?fmtMs(silentMs)+' (IIH holdtime)':'30 s'};
+  case 'bfd':return {linkDown:'< 200 ms (BFD + SPF)',silent:silentMs?fmtMs(silentMs)+' (BFD 50 ms × 3)':'200 ms'};
+  case 'lb':return {linkDown:'< 3 s (active HTTP monitor)',silent:'< 3 s (HTTP health monitor marks dead pool member offline)'};
+  case 'vpn':return {linkDown:'< 1 s (tunnel reroute)',silent:'10–30 s (IKE DPD)'};
   case 'eigrp':return {linkDown:'< 1 s (feasible successor)',silent:silentMs?fmtMs(silentMs)+' (hold time)':'15 s'};
   case 'ebgp':case 'ibgp':return {linkDown:'< 1 s (directly connected session drops)',silent:silentMs?fmtMs(silentMs)+' (hold time; BFD makes it < 1 s)':'180 s'};
   case 'hsrp':return {linkDown:silentMs?fmtMs(silentMs)+' (hold time)':'10 s',silent:silentMs?fmtMs(silentMs):'10 s'};
@@ -78,7 +82,7 @@ export function runOption(s:LabScenario,optionId:string):LabResult{
  const a=applyOption(s.setup(),o),b=a.board;
  const failed=s.probes.filter(p=>!reach(b,p.from,p.to)).map(p=>p.label);if(s.must){const m=s.must(b);if(!m.ok)failed.push(m.why);}
  const res:LabResult={option:o.id,label:o.label,proto:o.proto,works:!failed.length,failed,path:pathOf(b,s.probes[0].from,s.probes[0].to),lines:a.lines,learned:s.learnedOf?s.learnedOf.count(b):learnedRoutes(b),errors:a.errors,scale:o.scale,...(s.extra?{extra:s.extra(b)}:{})};
- if(s.failure){const fb=s.failure.apply(b);const ok=s.probes.every(p=>reach(fb,p.from,p.to));res.after={works:ok,path:pathOf(fb,s.probes[0].from,s.probes[0].to),...timing(o,b,s.failure,ok)};}
+ if(s.failure){const fb=s.failure.apply(b);const ok=s.probes.every(p=>reach(fb,p.from,p.to))&&(!s.must||s.must(fb).ok);res.after={works:ok,path:pathOf(fb,s.probes[0].from,s.probes[0].to),...timing(o,b,s.failure,ok)};}
  return res;
 }
 export function compare(s:LabScenario):LabResult[]{return s.options.map(o=>runOption(s,o.id));}
@@ -425,7 +429,117 @@ const vrfLab:LabScenario={id:'vrf-lite-vs-l3vpn',title:'VRF-Lite vs MPLS L3VPN',
  quiz:[{q:'Which routers need customer VRFs in an MPLS L3VPN?',choices:['Every router in the path','Only the PE routers that connect the customer','Only the P routers'],answer:1,explain:'The P core forwards on labels and holds no customer routes.'},
   {q:'What does the route-target decide?',choices:['Which VRFs import a route','Which label is used','The OSPF area'],answer:0,explain:'RD makes routes unique; RT export/import decides which VRFs install them.'}]};
 
-export const PROTOCOL_LAB:LabScenario[]=[twoOffices,branch,twoIsps,gateway,lacpStp,campus40,voicePath,dcFabric,bgpAttrs,vrfLab,nacModes,mcSnoop];
+// 13 ── OSPF vs Integrated IS-IS in a backbone core
+const isisVsOspf:LabScenario={id:'ospf-vs-isis',title:'OSPF vs Integrated IS-IS in a provider core',goal:'Connect two edge LANs across a 3-router triangle backbone that survives a core fiber cut cleanly.',devices:5,
+ story:{beginner:'Two big link-state protocols power core networks: OSPF and IS-IS. Try both on the same 3-router core.',intermediate:'Compare OSPF Area 0 (IP protocol 89) with Level-2 Integrated IS-IS (CLNS Layer-2 IIH + wide metrics) on the exact same triangle.',expert:'OSPF puts area boundaries inside ABR routers and needs OSPFv2 + OSPFv3 for dual-stack; IS-IS puts area borders on links, runs over L2 LLC immune to IP spoofing, and carries IPv4/IPv6/SR TLVs in one instance.'},
+ setup:()=>board([host('pc1','WEST-HOST',100,260,'10.1.0.10',M24,'10.1.0.1'),
+  R('r1','CORE-1',360,260,{Cu1:{ip:'10.1.0.1',mask:M24},Cu2:{ip:'172.16.12.1'},Cu3:{ip:'172.16.13.1'}}),
+  R('r2','CORE-2',660,120,{Cu1:{ip:'172.16.12.2'},Cu2:{ip:'172.16.23.1'}}),
+  R('r3','CORE-3',660,400,{Cu1:{ip:'172.16.13.2'},Cu2:{ip:'172.16.23.2'},Cu3:{ip:'10.3.0.1',mask:M24}}),
+  host('pc3','EAST-HOST',940,400,'10.3.0.10',M24,'10.3.0.1')],[
+  wire('w0','pc1','Cu1','r1','Cu1',cat6),wire('w12','r1','Cu2','r2','Cu1',cat6),wire('w13','r1','Cu3','r3','Cu1',cat6),wire('w23','r2','Cu2','r3','Cu2',cat6),wire('w4','r3','Cu3','pc3','Cu1',cat6)]),
+ probes:[{from:'pc1',to:'10.3.0.10',label:'WEST-HOST → EAST-HOST'}],
+ failure:{label:'Direct CORE-1 ↔ CORE-3 fiber cut',kind:'link',apply:b=>({...b,cables:b.cables.filter(c=>c.id!=='w13')})},
+ options:[
+  {id:'ospf',label:'OSPFv2 Area 0',proto:'ospf',topic:'ospf',scale:'ubiquitous in enterprise campuses; IPv6 needs a separate OSPFv3 process',cli:{
+   r1:['router ospf 1','router-id 1.1.1.1','passive-interface Gi0/0/0','network 10.1.0.0 0.0.0.255 area 0','network 172.16.0.0 0.0.255.255 area 0'],
+   r2:['router ospf 1','router-id 2.2.2.2','network 172.16.0.0 0.0.255.255 area 0'],
+   r3:['router ospf 1','router-id 3.3.3.3','passive-interface Gi0/0/2','network 10.3.0.0 0.0.0.255 area 0','network 172.16.0.0 0.0.255.255 area 0']}},
+  {id:'isis',label:'Integrated IS-IS Level-2 (wide metrics)',proto:'isis',topic:'isis',scale:'single CLNS session carries IPv4 + IPv6 + Segment Routing TLVs; Level-2 spans multiple area IDs seamlessly',cli:{
+   r1:['router isis CORE','net 49.0001.0000.0000.0001.00','is-type level-2-only','metric-style wide','passive-interface Gi0/0/0','exit','interface Gi0/0/0','ip router isis CORE','interface Gi0/0/1','ip router isis CORE','isis network point-to-point','interface Gi0/0/2','ip router isis CORE','isis network point-to-point'],
+   r2:['router isis CORE','net 49.0001.0000.0000.0002.00','is-type level-2-only','metric-style wide','exit','interface Gi0/0/0','ip router isis CORE','isis network point-to-point','interface Gi0/0/1','ip router isis CORE','isis network point-to-point'],
+   r3:['router isis CORE','net 49.0002.0000.0000.0003.00','is-type level-2-only','metric-style wide','passive-interface Gi0/0/2','exit','interface Gi0/0/0','ip router isis CORE','isis network point-to-point','interface Gi0/0/1','ip router isis CORE','isis network point-to-point','interface Gi0/0/2','ip router isis CORE']}},
+ ],
+ recommended:'isis',
+ verdict:{beginner:'Both protocols route around the cut automatically! Enterprises usually choose OSPF because everyone knows IP; service providers choose IS-IS because it scales cleanly and carries IPv4 and IPv6 together.',
+  intermediate:'Notice CORE-3 is in area 49.0002 while CORE-1/2 are in 49.0001 — Level-2 IS-IS still forms one seamless backbone across area boundaries on links, and IIH hellos run over Layer 2 without IP.',
+  expert:'IS-IS TLV extensibility (RFC 5305 wide metrics, RFC 5120 multi-topology IPv6, Segment Routing IS-IS extensions) and L2-encapsulated control plane make Level-2 IS-IS the dominant SP and hyperscale underlay IGP.'},
+ whenOthers:{ospf:'Enterprise campuses and branches where engineers already standardize on OSPFv2/OSPFv3 and single-protocol IPv4 tooling.'},
+ quiz:[{q:'Where does an area boundary sit in IS-IS compared with OSPF?',choices:['Inside an ABR router like OSPF','On the link between two routers (each router belongs wholly to one area)','Inside a BGP Route Reflector'],answer:1,explain:'In IS-IS an entire router has one area ID in its ISO NET, so area borders fall on links.'},
+  {q:'Why do operators enable `metric-style wide` in IS-IS?',choices:['Narrow metrics cap interface cost at 63; wide metrics (RFC 5305) allow 24-bit costs and TE TLVs','To enable RIP redistribution','To disable authentication'],answer:0,explain:'Original ISO 10589 narrow metrics only allow 6-bit link metrics (max 63).'}]};
+
+// 14 ── Default hello/dead timers vs BFD sub-second failover
+const bfdLab:LabScenario={id:'bfd-timers',title:'Default OSPF timers (40 s) vs BFD (150 ms)',goal:'Detect a silent mid-span fault on the primary WAN path and converge onto the backup router in under a quarter of a second.',devices:6,
+ story:{beginner:'When a switch or ISP box in the middle freezes without dropping your link light, OSPF waits 40 seconds before switching paths. BFD catches it in 0.15 seconds.',intermediate:'Compare default OSPF 10 s / 40 s timers against hardware-paced BFD (50 ms × 3 = 150 ms) on the exact same redundant core.',expert:'RFC 5880 BFD shares one forwarding-plane session across OSPF, IS-IS and BGP, cutting silent-failure blackholes from 40–180 s to ~150–200 ms without control-plane hello churn.'},
+ setup:()=>board([host('pc1','HQ-APP',100,260,'10.10.0.10',M24,'10.10.0.1'),
+  R('r1','HQ-1',360,260,{Cu1:{ip:'10.10.0.1',mask:M24},Cu2:{ip:'172.16.1.1'},Cu3:{ip:'172.16.2.1'}}),
+  R('r2','TRANSIT-A',640,120,{Cu1:{ip:'172.16.1.2'},Cu2:{ip:'172.16.3.1'}}),
+  R('r3','TRANSIT-B',640,400,{Cu1:{ip:'172.16.2.2'},Cu2:{ip:'172.16.4.1'}}),
+  R('r4','DC-EDGE',920,260,{Cu1:{ip:'172.16.3.2'},Cu2:{ip:'172.16.4.2'},Cu3:{ip:'10.20.0.1',mask:M24}}),
+  host('srv','DC-DB',1160,260,'10.20.0.10',M24,'10.20.0.1')],[
+  wire('w0','pc1','Cu1','r1','Cu1',cat6),wire('w1','r1','Cu2','r2','Cu1',cat6),wire('w2','r1','Cu3','r3','Cu1',cat6),wire('w3','r2','Cu2','r4','Cu1',cat6),wire('w4','r3','Cu2','r4','Cu2',cat6),wire('w5','r4','Cu3','srv','Cu1',cat6)]),
+ probes:[{from:'pc1',to:'10.20.0.10',label:'HQ-APP → DC-DB'}],
+ failure:{label:'Silent freeze on TRANSIT-A (link light stays up)',kind:'node',apply:b=>({...b,devices:b.devices.map(d=>d.id==='r2'?{...d,power:false}:d)})},
+ extra:b=>{const c=convergenceOf(b).find(x=>x.kind==='ospf');return {label:'Silent-fault convergence',value:c?fmtMs(c.failoverMs):'—'};},
+ options:[
+  {id:'ospf-default',label:'OSPF default timers (10 s / 40 s)',proto:'ospf',topic:'ospf',scale:'low CPU, 40 s blackhole on silent faults',cli:{
+   r1:['router ospf 1','network 10.10.0.0 0.0.0.255 area 0','network 172.16.0.0 0.0.255.255 area 0'],
+   r2:['router ospf 1','network 172.16.0.0 0.0.255.255 area 0'],
+   r3:['interface Gi0/0/0','ip ospf cost 50','exit','router ospf 1','network 172.16.0.0 0.0.255.255 area 0'],
+   r4:['router ospf 1','network 10.20.0.0 0.0.0.255 area 0','network 172.16.0.0 0.0.255.255 area 0']}},
+  {id:'ospf-bfd',label:'OSPF + BFD (50 ms × 3)',proto:'bfd',topic:'bfd',scale:'one lightweight BFD session per link shared by OSPF, IS-IS and BGP (~200 ms failover)',cli:{
+   r1:['interface Gi0/0/1','bfd interval 50 min_rx 50 multiplier 3','interface Gi0/0/2','bfd interval 50 min_rx 50 multiplier 3','exit','router ospf 1','bfd all-interfaces','network 10.10.0.0 0.0.0.255 area 0','network 172.16.0.0 0.0.255.255 area 0'],
+   r2:['interface Gi0/0/0','bfd interval 50 min_rx 50 multiplier 3','interface Gi0/0/1','bfd interval 50 min_rx 50 multiplier 3','exit','router ospf 1','bfd all-interfaces','network 172.16.0.0 0.0.255.255 area 0'],
+   r3:['interface Gi0/0/0','ip ospf cost 50','bfd interval 50 min_rx 50 multiplier 3','interface Gi0/0/1','bfd interval 50 min_rx 50 multiplier 3','exit','router ospf 1','bfd all-interfaces','network 172.16.0.0 0.0.255.255 area 0'],
+   r4:['interface Gi0/0/0','bfd interval 50 min_rx 50 multiplier 3','interface Gi0/0/1','bfd interval 50 min_rx 50 multiplier 3','exit','router ospf 1','bfd all-interfaces','network 10.20.0.0 0.0.0.255 area 0','network 172.16.0.0 0.0.255.255 area 0']}},
+ ],
+ recommended:'ospf-bfd',
+ verdict:{beginner:'With BFD enabled, HQ-1 notices TRANSIT-A stopped answering in 150 ms instead of 40 seconds — voice calls and database queries stay alive.',
+  intermediate:'Default OSPF dropped 40 seconds of traffic during the silent fault; BFD (50 ms × 3 + 50 ms SPF = 200 ms) cut the outage 200× without cranking OSPF LSA timers.',
+  expert:'Always pair BFD (`bfd interval 50 min_rx 50 multiplier 3` + `bfd all-interfaces` / `neighbor ... fall-over bfd`) on Ethernet/DWDM handoffs where L1 link-down will not propagate end to end.'},
+ whenOthers:{'ospf-default':'Direct back-to-back dark fiber with no intermediate media converters or switches (where L1 LOS triggers immediate interface down), or low-end CPE without BFD offload.'},
+ quiz:[{q:'Why use BFD instead of setting OSPF hello=1s dead=3s and BGP keepalive=1s hold=3s separately?',choices:['BFD runs one lightweight forwarding-plane session shared by all routing protocols and detects sub-second failures (~150 ms)','OSPF does not have a dead timer','BFD replaces IP addresses'],answer:0,explain:'One hardware-assisted BFD session notifies OSPF, IS-IS, BGP and static routes simultaneously in milliseconds.'}]};
+
+// 15 ── Single server vs L4/L7 Load Balancer with health checks
+const lbLab:LabScenario={id:'lb-vs-single-server',title:'Single web server vs L4/L7 Load Balancer (VIP + health checks)',goal:'Keep http://203.0.113.10 serving live HTTP pages even when WEB-1 crashes.',devices:6,
+ story:{beginner:'If your website runs on one server and it crashes, the site is down. Put an F5 load balancer in front of two servers so visitors never notice a crash.',intermediate:'Compare a direct NAT port-forward to WEB-1 against an F5 BIG-IP Virtual Server (VIP 203.0.113.10:80) with an HTTP health monitor across WEB-1 and WEB-2.',expert:'Active L7 HTTP health monitors detect process hangs (not just NIC link-down) and drain failed pool members while SNAT Automap ensures symmetric return routing.'},
+ setup:()=>board([host('cl','VISITOR',100,260,'203.0.113.50',M24,'203.0.113.1'),
+  dev('sw1','switch','EXT-SW',320,260,{modelKey:'c9300-48p'}),
+  dev('adc','firewall','BIGIP-1',560,260,{modelKey:'f5-r2800',net:{ifaces:{Fo1:{ip:'203.0.113.1',mask:M24,routed:true},Fo2:{ip:'10.20.1.1',mask:M24,routed:true}}}}),
+  dev('sw2','switch','DMZ-SW',800,260,{modelKey:'c9300-48p'}),
+  dev('srv1','server','WEB-1',1060,160,{modelKey:'r660',net:{host:{mode:'static',ip:'10.20.1.11',mask:M24,gateway:'10.20.1.1'},services:{http:{enabled:true,title:'WEB-1'}}}}),
+  dev('srv2','server','WEB-2',1060,360,{modelKey:'r660',net:{host:{mode:'static',ip:'10.20.1.12',mask:M24,gateway:'10.20.1.1'},services:{http:{enabled:true,title:'WEB-2'}}}})],[
+  wire('w0','cl','Cu1','sw1','Cu1',cat6),wire('w1','sw1','Fo1','adc','Fo1','om4-lc-lc'),wire('w2','adc','Fo2','sw2','Fo1','om4-lc-lc'),wire('w3','sw2','Cu1','srv1','Cu2',cat6),wire('w4','sw2','Cu2','srv2','Cu2',cat6)]),
+ probes:[{from:'cl',to:'10.20.1.12',label:'Backend reachability'}],
+ must:b=>{const r=createNetRuntime().request(b,'cl',{app:'http',target:'203.0.113.10'});return r.app.ok?{ok:true,why:''}:{ok:false,why:'HTTP VIP 203.0.113.10 failed'};},
+ failure:{label:'WEB-1 crashes',kind:'node',apply:b=>({...b,devices:b.devices.map(d=>d.id==='srv1'?{...d,power:false}:d)})},
+ extra:b=>{const r1=createNetRuntime().request(b,'cl',{app:'http',target:'203.0.113.10'}),r2=createNetRuntime().request({...b,devices:b.devices.map(d=>d.id==='srv1'?{...d,power:false}:d)},'cl',{app:'http',target:'203.0.113.10'});return {label:'HTTP VIP after WEB-1 crash',value:r1.app.ok&&r2.app.ok?'✓ 200 OK (served by WEB-2)':'✕ 503 / timeout'};},
+ options:[
+  {id:'single-vip',label:'VIP pinned to WEB-1 only (no pool redundancy)',proto:'lb',topic:'load-balancer',scale:'1 server = single point of failure and 1× capacity',cli:{},prep:b=>{let x=b,s=initialCli;for(const l of ['tmsh create /ltm pool SINGLE members add { 10.20.1.11:80 } monitor http','tmsh create /ltm virtual VS_WEB destination 203.0.113.10:80 ip-protocol tcp pool SINGLE source-address-translation { type automap }']){const r=runLiveCli(x,'adc',s,l);x=r.board;s=r.session;}return x;},equiv:{adc:['tmsh create /ltm pool SINGLE members add { 10.20.1.11:80 } monitor http','tmsh create /ltm virtual VS_WEB destination 203.0.113.10:80 pool SINGLE']}},
+  {id:'active-pool',label:'F5 LTM Pool (WEB-1 + WEB-2) + HTTP monitor',proto:'lb',topic:'load-balancer',scale:'add N servers to WEB_POOL without changing client DNS or firewall rules',cli:{},prep:b=>{let x=b,s=initialCli;for(const l of ['tmsh create /ltm pool WEB_POOL members add { 10.20.1.11:80 10.20.1.12:80 } monitor http load-balancing-mode round-robin','tmsh create /ltm virtual VS_WEB destination 203.0.113.10:80 ip-protocol tcp pool WEB_POOL source-address-translation { type automap }']){const r=runLiveCli(x,'adc',s,l);x=r.board;s=r.session;}return x;},equiv:{adc:['tmsh create /ltm pool WEB_POOL members add { 10.20.1.11:80 10.20.1.12:80 } monitor http load-balancing-mode round-robin','tmsh create /ltm virtual VS_WEB destination 203.0.113.10:80 pool WEB_POOL source-address-translation { type automap }']}},
+ ],
+ recommended:'active-pool',
+ verdict:{beginner:'When WEB-1 powered off, the F5 load balancer noticed its HTTP health check failed and sent every visitor to WEB-2 automatically.',
+  intermediate:'Pinning the VIP to one server failed as soon as WEB-1 died; the two-member pool doubled capacity in normal operation and survived WEB-1’s outage with zero client DNS change.',
+  expert:'Always pair multi-member pools with application-layer health monitors (`/healthz` 200 OK) and SNAT Automap (or inline default-gateway routing) so return TCP segments traverse the ADC state table.'},
+ whenOthers:{'single-vip':'Lab/staging targets where downtime during maintenance is acceptable.'},
+ quiz:[{q:'Why does an F5 BIG-IP virtual server often enable `source-address-translation { type automap }` (SNAT)?',choices:['So backend servers send reply packets back through the BIG-IP even when the BIG-IP is not their default gateway','To encrypt DNS','To disable health checks'],answer:0,explain:'SNAT rewrites the client source IP to the BIG-IP internal Self-IP, guaranteeing symmetric return traffic.'}]};
+
+// 16 ── Unencrypted public routing vs IPsec VTI encrypted tunnel
+const ipsecLab:LabScenario={id:'public-vs-ipsec-vti',title:'Public routing vs Site-to-Site IPsec VTI over an untrusted ISP',goal:'Carry private 10.10.0.0/24 ↔ 10.20.0.0/24 branch traffic across an ISP that drops RFC 1918 addresses and encrypt it in transit.',devices:5,
+ story:{beginner:'You cannot send private 10.x.x.x office packets straight onto the public internet — ISPs drop them and anyone could read them. An IPsec tunnel wraps them in an encrypted public envelope.',intermediate:'Compare static routes toward the ISP (which has no RFC 1918 routes) against a route-based IPsec VTI (`Tunnel0`, `tunnel mode ipsec ipv4`, AES-256 + SHA-256 + MSS clamping).',expert:'Route-based IPsec VTI encapsulates private packets inside ESP (IP protocol 50) between public WAN endpoints and clamps TCP MSS (`ip tcp adjust-mss 1360`) to avoid ESP fragmentation.'},
+ setup:()=>board([host('hpc','HQ-PC',100,260,'10.10.0.10',M24,'10.10.0.1'),
+  dev('hq','router','HQ-RTR',360,260,{net:{ifaces:{Cu1:{ip:'10.10.0.1',mask:M24},Cu2:{ip:'198.51.100.2',mask:P30}},routes:[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'198.51.100.1'}]}}),
+  dev('isp','router','PUBLIC-ISP',640,260,{net:{ifaces:{Cu1:{ip:'198.51.100.1',mask:P30},Cu2:{ip:'203.0.113.1',mask:P30}}}}),
+  dev('br','router','BR-RTR',920,260,{net:{ifaces:{Cu1:{ip:'203.0.113.2',mask:P30},Cu2:{ip:'10.20.0.1',mask:M24}},routes:[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'203.0.113.1'}]}}),
+  host('bpc','BR-PC',1180,260,'10.20.0.10',M24,'10.20.0.1')],[
+  wire('w1','hpc','Cu1','hq','Cu1',cat6),wire('w2','hq','Cu2','isp','Cu1',cat6),wire('w3','isp','Cu2','br','Cu1',cat6),wire('w4','br','Cu2','bpc','Cu1',cat6)]),
+ probes:[{from:'hpc',to:'10.20.0.10',label:'HQ-PC (10.10.0.10) → BR-PC (10.20.0.10)'}],
+ options:[
+  {id:'plain-isp',label:'Plain default route to ISP (no tunnel)',proto:'static',topic:'static-route',scale:'zero crypto config — and completely broken across the public internet',cli:{
+   hq:['ip route 10.20.0.0 255.255.255.0 198.51.100.1'],br:['ip route 10.10.0.0 255.255.255.0 203.0.113.1']}},
+  {id:'ipsec-vti',label:'Route-based IPsec VTI (AES-256 + SHA-256)',proto:'vpn',topic:'acl',scale:'clean virtual interface (`Tunnel0`) ready for static routes, OSPF or BGP per branch',cli:{
+   hq:['crypto isakmp policy 10','encryption aes 256','hash sha256','authentication pre-share','group 14','exit','crypto isakmp key VpnKey!2026 address 203.0.113.2','crypto ipsec transform-set TS esp-aes 256 esp-sha256-hmac','exit','crypto ipsec profile PROF','set transform-set TS','set pfs group14','exit','interface Tunnel0','ip address 10.255.255.1 255.255.255.252','ip mtu 1400','ip tcp adjust-mss 1360','tunnel source Gi0/0/1','tunnel destination 203.0.113.2','tunnel mode ipsec ipv4','tunnel protection ipsec profile PROF','exit','ip route 10.20.0.0 255.255.255.0 Tunnel0'],
+   br:['crypto isakmp policy 10','encryption aes 256','hash sha256','authentication pre-share','group 14','exit','crypto isakmp key VpnKey!2026 address 198.51.100.2','crypto ipsec transform-set TS esp-aes 256 esp-sha256-hmac','exit','crypto ipsec profile PROF','set transform-set TS','set pfs group14','exit','interface Tunnel0','ip address 10.255.255.2 255.255.255.252','ip mtu 1400','ip tcp adjust-mss 1360','tunnel source Gi0/0/0','tunnel destination 198.51.100.2','tunnel mode ipsec ipv4','tunnel protection ipsec profile PROF','exit','ip route 10.10.0.0 255.255.255.0 Tunnel0']}},
+ ],
+ recommended:'ipsec-vti',
+ verdict:{beginner:'PUBLIC-ISP dropped the raw 10.20.0.10 packet immediately because private addresses do not exist on the internet. IPsec VTI wrapped it inside an encrypted public packet (198.51.100.2 → 203.0.113.2) and delivered it safely.',
+  intermediate:'Route-based IPsec VTI gives you a real routed `Tunnel0` interface (no brittle crypto-map ACL matrices) with AES-256 confidentiality, SHA-256 integrity, and `ip tcp adjust-mss 1360` to prevent fragmentation.',
+  expert:'Prefer IPsec VTI (`tunnel mode ipsec ipv4`) over legacy crypto maps so you can run BGP/OSPF + BFD directly over Tunnel interfaces; use DMVPN or SD-WAN when scaling past ~20–30 spoke sites.'},
+ whenOthers:{'plain-isp':'Only on a private leased dark-fiber or MPLS L3VPN circuit where the provider explicitly routes your private prefixes (and even then, MACsec/IPsec is still needed for confidentiality).'},
+ quiz:[{q:'Why do engineers configure `ip mtu 1400` and `ip tcp adjust-mss 1360` on an IPsec VTI Tunnel interface?',choices:['ESP + outer IP headers add ~50–80 bytes of overhead, so clamping TCP MSS prevents mid-path DF fragmentation drops','To speed up IKE Phase 1','To allow broadcast ARP'],answer:0,explain:'Clamping TCP SYN MSS ensures end hosts send segments that fit inside 1500 bytes even after ESP encryption headers are added.'}]};
+
+export const PROTOCOL_LAB:LabScenario[]=[twoOffices,branch,twoIsps,gateway,lacpStp,campus40,voicePath,dcFabric,bgpAttrs,vrfLab,nacModes,mcSnoop,isisVsOspf,bfdLab,lbLab,ipsecLab];
 export const labScenario=(id:string)=>PROTOCOL_LAB.find(s=>s.id===id);
 /** All quiz questions of the lab, in order (the end-of-lab quiz). */
 export const labQuiz=():QuizQuestion[]=>PROTOCOL_LAB.flatMap(s=>s.quiz);

@@ -43,12 +43,12 @@ export type IntentResult=
  |{kind:'unsupported';reason:string};
 
 // ------------------------------------------------------------------ helpers
-type Fam='ios-sw'|'ios-rt'|'iosxr'|'nxos'|'eos'|'junos-sw'|'junos-rt'|'junos-fw'|'aoscx'|'fos-fw'|'fos-sw'|'panos'|'nvue'|'sonic'|'ciena'|'nvos'|'opengear'|'nodegrid'|'ap'|'unifi'|'meraki'|'webui'|'ftd'|'win'|'linux'|'appliance'|'none';
+type Fam='ios-sw'|'ios-rt'|'iosxr'|'nxos'|'eos'|'junos-sw'|'junos-rt'|'junos-fw'|'aoscx'|'fos-fw'|'fos-sw'|'panos'|'nvue'|'sonic'|'ciena'|'f5'|'ise'|'netcloud'|'routeros'|'nvos'|'opengear'|'nodegrid'|'ap'|'unifi'|'meraki'|'webui'|'ftd'|'win'|'linux'|'appliance'|'none';
 /* leaf module: no imports of appliance / hostShell / manage (they import the guide and UI layers) */
 const hostOs=(d:Device)=>d.kind==='workstation'?(/^(g\d-|camera)/i.test(String(d.modelKey??''))?'appliance':'windows'):d.kind==='server'?'linux':'appliance';
 export function familyOf(d:Device):Fam{const f=flavorOf(d);const acc=f==='host'?(['workstation','server','phone'].includes(d.kind)?'shell':'none'):'cli';
  if(f==='ios')return d.kind==='router'?'ios-rt':'ios-sw';if(f==='iosxr')return 'iosxr';if(f==='nxos')return 'nxos';if(f==='eos')return 'eos';if(f==='junos')return d.kind==='firewall'?'junos-fw':d.kind==='router'?'junos-rt':'junos-sw';if(f==='aruba')return 'aoscx';
- if(f==='fortios')return d.kind==='switch'?'fos-sw':'fos-fw';if(f==='panos')return 'panos';if(f==='nvue')return 'nvue';if(f==='sonic')return 'sonic';if(f==='ciena')return 'ciena';if(f==='nvos')return 'nvos';if(f==='opengear')return 'opengear';if(f==='nodegrid')return 'nodegrid';
+ if(f==='fortios')return d.kind==='switch'?'fos-sw':'fos-fw';if(f==='panos')return 'panos';if(f==='nvue')return 'nvue';if(f==='sonic')return 'sonic';if(f==='ciena')return 'ciena';if(f==='f5')return 'f5';if(f==='ise')return 'ise';if(f==='netcloud')return 'netcloud';if(f==='routeros')return 'routeros';if(f==='nvos')return 'nvos';if(f==='opengear')return 'opengear';if(f==='nodegrid')return 'nodegrid';
  if(f==='ap')return 'ap';if(f==='unifi')return 'unifi';if(f==='meraki')return 'meraki';if(f==='webui')return 'webui';if(f==='ftd')return 'ftd';
  if(f==='host'&&acc==='shell'){const os=hostOs(d);return os==='windows'?'win':os==='linux'?'linux':'appliance';}return 'none';}
 const dataPorts=(d:Device)=>orderedPorts(d).filter(p=>/^(Cu|Fo)\d+$/.test(p));
@@ -598,6 +598,51 @@ function opengear(i:BaseIntent,x:R):Body{if(i==='hostname')return [`ogcli update
  return {u:'Opengear console servers only configure ports/hostname from this shell (ogcli); network features live on the devices they reach'};}
 function nodegrid(i:BaseIntent,x:R):Body{if(i==='hostname')return [`set /settings/system_preferences/ hostname=${x.hostname}`,'commit'];if(i==='ping')return {exec:[`ping -c 4 ${x.target}`]};
  return {u:'ZPE Nodegrid console servers manage serial consoles (`/settings/devices/ttyS1..ttyS48`); network features live on the managed devices'};}
+function f5Intent(i:BaseIntent,x:R):Body{
+ switch(i){
+  case 'interface-ip':return {exec:[`tmsh create /net self SELF_${x.port} address ${x.ip}/${x.len} interface ${x.port}`]};
+  case 'static-route':return {exec:[`tmsh create /net route ${x.route.ip} network ${x.route.ip}/${x.route.len} gw ${x.nextHop}`]};
+  case 'default-route':return {exec:[`tmsh create /net route default gw ${x.nextHop}`]};
+  case 'save':return {exec:['tmsh save /sys config']};
+  case 'ping':return {exec:[`ping ${x.target}`]};case 'traceroute':return {exec:[`traceroute ${x.target}`]};
+  default:return {u:`${i} is not an F5 BIG-IP TMOS LTM/net intent in this lab`};
+ }
+}
+function iseIntent(i:BaseIntent,x:R):Body{
+ switch(i){
+  case 'hostname':return [`hostname ${x.hostname}`];
+  case 'host-ip':case 'mgmt-ip':case 'interface-ip':return ['interface GigabitEthernet 0',` ip address ${x.ip} ${x.mask}`,'exit',`ip default-gateway ${x.gw}`];
+  case 'ntp':return [`ntp server ${x.server}`];
+  case 'save':return {exec:['write memory']};
+  case 'ping':return {exec:[`ping ${x.target}`]};case 'traceroute':return {exec:[`traceroute ${x.target}`]};
+  default:return {u:`${i} is not applicable on Cisco SNS-3615 ISE (use ise radius-client / ise user / ise mab)`};
+ }
+}
+function netcloudIntent(i:BaseIntent,x:R):Body{
+ switch(i){
+  case 'hostname':return {exec:[`set config/system/system_id ${x.hostname}`]};
+  case 'interface-ip':return {exec:[`set config/lan/ip_address ${x.ip}/${x.len}`]};
+  case 'default-route':return {exec:[`set config/wan/primary ${x.ip}/${x.len} gw ${x.nextHop}`]};
+  case 'save':return {exec:['save']};
+  case 'ping':return {exec:[`ping ${x.target}`]};case 'traceroute':return {exec:[`traceroute ${x.target}`]};
+  default:return {u:`${i} is not modelled on Cradlepoint NetCloud OS in this lab`};
+ }
+}
+function routerOsIntent(i:BaseIntent,x:R):Body{
+ switch(i){
+  case 'hostname':return {exec:[`/system identity set name=${x.hostname}`]};
+  case 'interface-ip':return {exec:[`/ip address add address=${x.ip}/${x.len} interface=${x.port}`]};
+  case 'static-route':return {exec:[`/ip route add dst-address=${x.route.ip}/${x.route.len} gateway=${x.nextHop}`]};
+  case 'default-route':return {exec:[`/ip route add dst-address=0.0.0.0/0 gateway=${x.nextHop}`]};
+  case 'floating-route':return {exec:[`/ip route add dst-address=0.0.0.0/0 gateway=${x.nextHop} distance=${x.distance}`]};
+  case 'nat-pat':return {exec:[`/ip firewall nat add chain=srcnat out-interface=${x.outsideIf} action=masquerade`]};
+  case 'ospf':return {exec:[`/routing ospf instance add name=default router-id=${x.routerId}`,`/routing ospf interface-template add interfaces=${x.port} area=${x.area}`]};
+  case 'bgp':return {exec:[`/routing bgp connection add name=peer1 local.as=${x.asn} remote.address=${x.peer} remote.as=${x.remoteAs}`]};
+  case 'save':return {exec:['/export']};
+  case 'ping':return {exec:[`/ping ${x.target}`]};case 'traceroute':return {exec:[`/tool traceroute ${x.target}`]};
+  default:return {u:`${i} is not modelled on MikroTik RouterOS v7 in this lab`};
+ }
+}
 function host(fam:Fam,i:BaseIntent,x:R,d:Device):Body{const nic=fam==='win'?'Ethernet':(hostNic(d)??'eth0');
  if(fam==='appliance')return i==='ping'?{u:'this endpoint has no shell ping'}:{u:'this endpoint is configured from its own web UI / provisioning server'};
  switch(i){
@@ -640,7 +685,7 @@ export function commandsFor(d:Device,intentIn:Intent|string,p:IntentParams={},op
  if(intent==='host-firewall-allow'&&p.port!==undefined){const {port:fp,...rest}=p as IntentParams&{port?:unknown};p={...rest,fwPort:fp} as IntentParams;} /* the engine's `port` is a TCP/UDP port here, not an interface */
  const fam=familyOf(d);const x=P(d,p);const wrap=opts.wrap!==false;
  const b:Body=DEEP.has(intent)?deep(d,fam,intent as DeepIntent,p,x):intent==='interface-breakout'||intent==='service-unsupported-transceiver'||intent==='interface-fec'?optics(d,fam,intent,p):((intent:BaseIntent)=>fam==='ios-sw'||fam==='ios-rt'?ios(d,intent,x,fam==='ios-sw'):fam==='iosxr'?iosxr(d,intent,x):fam==='nxos'?nxos(d,intent,x):fam==='eos'?eos(d,intent,x):fam==='junos-sw'||fam==='junos-rt'||fam==='junos-fw'?junos(d,intent,x,fam==='junos-sw'):fam==='aoscx'?aoscx(d,intent,x)
-  :fam==='fos-fw'||fam==='fos-sw'?fortios(d,intent,x,fam==='fos-sw'):fam==='panos'?panos(d,intent,x):fam==='nvue'?nvue(d,intent,x):fam==='sonic'?sonic(d,intent,x):fam==='ciena'?ciena(d,intent,x):fam==='opengear'?opengear(intent,x):fam==='nodegrid'?nodegrid(intent,x)
+  :fam==='fos-fw'||fam==='fos-sw'?fortios(d,intent,x,fam==='fos-sw'):fam==='panos'?panos(d,intent,x):fam==='nvue'?nvue(d,intent,x):fam==='sonic'?sonic(d,intent,x):fam==='ciena'?ciena(d,intent,x):fam==='f5'?f5Intent(intent,x):fam==='ise'?iseIntent(intent,x):fam==='netcloud'?netcloudIntent(intent,x):fam==='routeros'?routerOsIntent(intent,x):fam==='opengear'?opengear(intent,x):fam==='nodegrid'?nodegrid(intent,x)
   :fam==='win'||fam==='linux'||fam==='appliance'?host(fam,intent,x,d):fam==='none'?{u:'this device has no management interface'}:gui(fam,intent,x))(intent as BaseIntent);
  const verify=verifyFor(d,intent,p);
  if('u' in b)return U(b.u);if('gui' in b)return {kind:'gui',steps:b.gui,verify};
@@ -747,7 +792,7 @@ function optics(d:Device,fam:Fam,i:Intent,p:IntentParams):Body{
   default:return {u:'breakout on this platform is not modelled here'};}}
 function cfgWrap(fam:Fam,body:string[],d?:Device):string[]{switch(fam){
  case 'ios-sw':case 'ios-rt':return ['enable','configure terminal',...body,'end'];case 'eos':return ['enable','configure',...body,'end'];case 'nxos':case 'aoscx':return ['configure terminal',...body,'end'];
- case 'iosxr':return ['configure',...body,'commit','end'];case 'ciena':return !d||d.modelKey==='ciena-8112'?['config',...body,'exit']:body;
+ case 'iosxr':return ['configure',...body,'commit','end'];case 'ise':return ['configure terminal',...body,'end'];case 'ciena':return !d||d.modelKey==='ciena-8112'?['config',...body,'exit']:body;
  case 'junos-sw':case 'junos-rt':case 'junos-fw':return ['configure',...body,'commit and-quit'];case 'panos':return ['configure',...body,'commit','exit'];case 'nvue':return [...body,'nv config apply'];default:return body;}}
 function execWrap(fam:Fam,body:string[]):string[]{return fam==='ios-sw'||fam==='ios-rt'||fam==='eos'?['enable',...body]:body;}
 /** show / verify commands for an intent, in this device's syntax */
@@ -808,6 +853,10 @@ export function showCommandsFor(d:Device,port?:string):string[]{const fam=family
   case 'ciena':{const mk=String(d.modelKey??'');return mk==='polatis-7000n'?['show system','show cross-connects','show port-power']:mk==='ciena-rls'?['show system','show slots','show optical-power','show alarms']:mk==='ciena-waveserver-5'?['software show','chassis show','port show','ptp show']:['software show','port show','xcvr show','rib show'];}
   case 'opengear':return ['ogcli get ports','ogcli get physifs'];
   case 'nodegrid':return ['show /system/about/','show /settings/devices/'];
+  case 'f5':return ['show /sys version','show /net interface','show /ltm virtual','show /ltm pool'];
+  case 'ise':return ['show application status ise','show interface','show ise radius-clients','show ise users'];
+  case 'netcloud':return ['status wan','status modem','status system','route'];
+  case 'routeros':return ['/interface print','/ip address print','/ip route print'];
   case 'win':return ['ipconfig /all','arp -a'];case 'linux':return ['ip -br addr','ip route','ip neigh'];
   default:return [];}}
 

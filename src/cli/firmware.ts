@@ -5,7 +5,7 @@
    survives reloads; `boot` (boot system / boot nxos / boot-config) is configuration and follows startup-config. */
 import type {Board,Device} from '../board.ts';
 
-export type FwFamily='opengear'|'nodegrid'|'iosxe'|'iosxr'|'nxos'|'eos'|'junos'|'aoscx'|'fortios'|'fortiswitch'|'fortiap'|'panos'|'ftd'|'cumulus'|'nvos'|'sonic'|'ciena'|'ciscoap'|'arubaap'|'unifi'|'meraki'|'none';
+export type FwFamily='opengear'|'nodegrid'|'iosxe'|'iosxr'|'nxos'|'eos'|'junos'|'aoscx'|'fortios'|'fortiswitch'|'fortiap'|'panos'|'ftd'|'cumulus'|'nvos'|'sonic'|'ciena'|'f5'|'ise'|'netcloud'|'routeros'|'ciscoap'|'arubaap'|'unifi'|'meraki'|'none';
 export type FwImage={family:FwFamily;/** canonical version text the vendor prints (17.12.04, 10.3(4a), 4.31.2F, 23.4R2.13, FL.10.13.1040 …) */version:string;
  /** image file name as it sits on flash / the TFTP server */file:string;sizeB:number;md5:string;train?:string;codename?:string;featureSet?:string;
  /** platform software description (IOS-XE second line) */platform?:string;compiled:string;
@@ -23,6 +23,7 @@ export function fwFamily(d:Device|{modelKey?:unknown;kind?:string;reference?:unk
  if(k==='patch'||k==='power'||/^(cch-\d|cat6[a-]?-\d|fhd-\d|mpo-\d|hcm-\d|vcm-\d|blank-\d|shelf-\d|fap-ose-|pon-splitter|.*-blank$)/.test(m))return 'none';
  if(/^zpe-nodegrid/.test(m))return 'nodegrid';if(/^opengear/.test(m))return 'opengear';if(/^(wedge|minipack|backpack)/.test(m))return 'sonic';
  if(/^(asr-?9\d+|cisco-88\d+)/.test(m))return 'iosxr';if(/^ciena-(8112|waveserver|rls)/.test(m))return 'ciena';
+ if(/^f5-r\d+/.test(m))return 'f5';if(/^cisco-sns-\d+/.test(m))return 'ise';if(/^cradlepoint-/.test(m))return 'netcloud';if(/^mikrotik-/.test(m))return 'routeros';
  if(/^(sn\d|nvidia-sn|spectrum)/.test(m))return 'cumulus';if(/^(q\d{4}|qm\d|quantum|gb\d+-nvswitch)/.test(m))return 'nvos';
  if(/^(ms\d|mr\d|mg\d|mv\d|mx(6[4-8]|75|8[45]|95|105|250|450)\b)/.test(m))return 'meraki';if(r.startsWith('nexus')||/^(n9k|nexus)/.test(m))return 'nxos';
  if(r.startsWith('qfx')||/^(ex|qfx|mx|srx|ptx)\d/.test(m))return 'junos';if(/7368|arista|^dcs-/.test(m))return 'eos';if(/^cx-?\d/.test(m)||r.startsWith('cx-'))return 'aoscx';
@@ -57,6 +58,10 @@ export function imagesFor(d:Device|{modelKey?:unknown;kind?:string}):FwImage[]{c
   case 'iosxr':{const pkg=/^cisco-88/.test(m)?'8800-xr':/^asr9001/.test(m)?'asr9k-px':'asr9k-mini-x64';return [['7.7.2','2023-10-12'],['7.9.2','2024-09-20']].map(([v,c])=>I({version:v,file:`${pkg}-${v}.iso`,base:2_400_000_000,compiled:c,rom:'ROMMON 1.14'}));}
   case 'ciena':return [I({version:m==='ciena-waveserver-5'?'waveserver-2.4.02':m==='ciena-rls'?'RLS-02.06.01':'saos-10-09-01-0188',file:`${m}-ga.pkg`,base:780_000_000,compiled:'2024-10-08'})];
   case 'nodegrid':return [I({version:'5.10.6',file:'nodegrid-5.10.6.iso',base:640_000_000,compiled:'2024-10-19'})];
+  case 'f5':return [I({version:'17.1.1.4',file:'BIGIP-17.1.1.4-0.0.9.iso',base:2_600_000_000,compiled:'2024-09-28'})];
+  case 'ise':return [I({version:'3.3.0.430',file:'SNS-3615-ISE-3.3.0.430a.SPA.iso',base:11_800_000_000,compiled:'2024-08-14'})];
+  case 'netcloud':return [I({version:'7.24.90',file:'ncos-e3000-7.24.90.bin',base:96_000_000,compiled:'2024-11-02'})];
+  case 'routeros':return [I({version:'7.16.1',file:'routeros-7.16.1-arm64.npk',base:24_000_000,compiled:'2024-10-10'})];
   case 'ciscoap':return [I({version:'17.12.4.0',file:'ap1g7-k9w8-tar.17.12.4.0.tar',base:90_000_000,compiled:'2024-10-01',rom:'U-Boot 108'})];
   case 'arubaap':return [I({version:'10.6.0.3_91512',file:'ArubaInstant_Norma_10.6.0.3_91512',base:70_000_000,compiled:'2024-09-12'})];
   case 'unifi':{const ap=/^(u6|u7|uap)/.test(m),sw=/^(usw|express)/.test(m);const v=ap?'6.6.77':sw?'7.1.26':'4.1.13';return [I({version:v,file:`${ap?'BZ':sw?'US':'UOS'}.v${v}.bin`,base:ap?20_000_000:sw?30_000_000:1_000_000_000,compiled:'2024-11-04'})];}
@@ -101,6 +106,7 @@ export function vendorDepot():FwImage[]{const seen=new Map<string,FwImage>();
   ['sn5600','switch'],['wedge400','switch'],['wedge400c','switch'],
   ['ciena-8112','switch'],['ciena-waveserver-5','router'],['ciena-rls','router'],
   ['opengear-cm8148','switch'],['zpe-nodegrid-t48r','server'],
+  ['f5-r2800','firewall'],['cisco-sns-3615','server'],['cradlepoint-e3000','router'],['mikrotik-ccr2004-16g-2s','router'],
  ];
  for(const [m,k] of samples)for(const i of imagesFor({modelKey:m,kind:k}))seen.set(i.file,i);return [...seen.values()];}
 

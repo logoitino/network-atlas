@@ -1,8 +1,8 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-18 by Agent. Unified `v61` build (merging Project Studio construction, Resume work & Clipboard, and daily device-quality rotation onto `v60` `4be4c35`) — single permanent URL `2224816004774405`._
+_Last updated: 2026-12-19 by Agent. `v62` complete network-engineering principles, protocols, 4 new appliances (`177` models), multi-vendor CLIs & 12 new guided exercises (`60` total) verified on branch `curriculum-all-facets` for single-URL release (`2224816004774405`)._
 
-**Status / next step:** Per Ian's Dec 18 rule (**maintain ONE single URL `https://artifacts.internalmeta.com/a/2224816004774405` and merge all work into `main` rather than creating separate preview/version links**), all three remaining unmerged Dec 17 side builds — **Project Studio blueprint & construction logistics** (`BlueprintStudio.tsx`, `Blueprint3D.tsx`, `ConstructionLogistics.tsx`, `blueprint.ts`, `logistics.ts`, `constructionBackup.ts`), **Resume work & sandbox-safe Clipboard** (`ResumeWork.tsx`, `recentWork.ts`, `CopyButton.tsx`, `clipboard.ts` wired into `Builder.tsx` & `main.tsx`), and **14-day device-quality rotation** (`deviceRotation.ts`, `docs/DEVICE-ROTATION.md`) — are unified onto `main` (`4be4c35`). Browser reruns for Ian from Terminal: `scripts/run-browser-suite.sh resume-work clipboard studio-blueprint studio-logistics studio-units cli-vendor-truth builder onboarding manage cliguide guide explain portnames tour check studio pt-parity pt-batch2 pt-batch2b work-links`.
+**Status / next step:** `v62` is built and verified on branch `curriculum-all-facets` (base `v61` `69acdc3`, honoring Ian's single-URL rule: **never create separate preview links; maintain ONE URL `https://artifacts.internalmeta.com/a/2224816004774405`**). Added **4 new appliances** (`f5-r2800` F5 BIG-IP TMOS `tmsh`, `cisco-sns-3615` Cisco ISE 3.3 ADE-OS, `cradlepoint-e3000` NetCloud OS 5G router, `mikrotik-ccr2004-16g-2s` RouterOS v7; `177` catalog models total), **Integrated IS-IS** (`src/net/isis.ts` + IOS/EOS/NX-OS/IOS-XR/Junos/SONiC/RouterOS CLIs + IIH `Capture protocol hellos`), **BFD** sub-second convergence, **GLBP**, **UDLD**, **Flexible NetFlow / sFlow**, **WPA2/WPA3-Enterprise** 802.1X wireless auth, interface-mode `ip ospf <pid> area <area>` adjacency fix, **12 new Guided Exercises** (`60` total), **4 new Protocol Lab scenarios** (`16` total), expanded `Why` / `GLOSSARY` / `Field Handbook` / `ADVANCED_BOOTCAMP_MODULES`, and **10 new CCNP ENCOR/ENARSI items** (`320` total). Browser reruns for Ian from Terminal: `scripts/run-browser-suite.sh all-principles resume-work clipboard studio-blueprint studio-logistics studio-units cli-vendor-truth builder onboarding manage cliguide guide explain portnames tour check studio pt-parity pt-batch2 pt-batch2b work-links`.
 
 **Dec 18 · Unified `v61` release (single-URL consolidation).** Merged Project Studio blueprint views & construction logistics (`tests/blueprint-3d.test.ts`, `tests/studio-blueprint.test.ts`, `tests/studio-logistics.test.ts`, `tests/studio-logistics-backup.test.ts`, `tests/studio-blueprint.py`, `tests/studio-logistics.py`), Resume work & restricted-viewer Clipboard (`tests/recent-work.test.ts`, `tests/resume-work.py`, `tests/clipboard.py`), and the 14-day device-quality rotation (`tests/device-rotation.test.ts`) onto `v60` (`4be4c35`).
 
@@ -155,6 +155,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
+| _(none)_ | — | — | — |
 
 ## Where to continue
 

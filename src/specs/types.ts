@@ -1,7 +1,7 @@
 /* Datasheet capability model types (owned by src/specs). Every number is a vendor public-datasheet value unless the
    spec's `confidence` is 'approx' or the field is listed in `approx` — those are class figures or OCP-public estimates. */
 
-export type OsFamily='IOS-XE'|'IOS-XR'|'NX-OS'|'EOS'|'Junos'|'AOS-CX'|'FortiOS'|'FortiSwitchOS'|'PAN-OS'|'FTD'|'SONiC'|'SAOS'|'RLS'|'Nodegrid OS'|'Polatis OCS'|'UniFi OS'|'Linux'|'Windows'|'Cisco PhoneOS'|'AP firmware'|'Router firmware'|'BMC firmware'|'Meraki'|'Cumulus Linux'|'NVOS'|'none';
+export type OsFamily='IOS-XE'|'IOS-XR'|'NX-OS'|'EOS'|'Junos'|'AOS-CX'|'FortiOS'|'FortiSwitchOS'|'PAN-OS'|'FTD'|'SONiC'|'SAOS'|'RLS'|'Nodegrid OS'|'Polatis OCS'|'TMOS'|'ADE-OS'|'NetCloud OS'|'RouterOS'|'UniFi OS'|'Linux'|'Windows'|'Cisco PhoneOS'|'AP firmware'|'Router firmware'|'BMC firmware'|'Meraki'|'Cumulus Linux'|'NVOS'|'none';
 export type PoeStd='802.3af'|'802.3at'|'802.3bt-t3'|'802.3bt-t4'|'UPOE'|'UPOE+';
 export type Connector='QSFP112'|'QSFP-DD800'|'OSFP-RHS'|'RJ45'|'SFP'|'SFP+'|'SFP28'|'SFP56'|'QSFP'|'QSFP+'|'QSFP28'|'QSFP56'|'QSFP-DD'|'OSFP'|'OSFP1600'|'MPO'|'LC'|'SC/APC'|'PON'|'USB'|'RJ45-console'|'USB-C'|'SmartSerial';
 
