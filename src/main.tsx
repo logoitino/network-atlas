@@ -17,11 +17,16 @@ import {ResumeWork} from './ui/ResumeWork';
 import type {WorkTarget} from './ui/recentWork.ts';
 import {useActiveExam} from './learn/examState';
 import {createRoot} from 'react-dom/client';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {Hardware} from './Hardware.tsx';
 import {change,cli,initial,link,forwarding,scenario,trace,tutor,verifiedEvidence,type Mode,type NodeId,type Optic,type Change,type Exercise} from './model';
 import {Builder} from './Builder';
 import {Toolbox} from './Toolbox';
+import {CommandPalette} from './CommandPalette.tsx';
+import {globalLearningPaletteItems,type QuickSearchHit} from './search.ts';
+import {requestExamTrack} from './learn/examContext.ts';
+import {isMac} from './ui/keys.ts';
+import {chooseExperience} from './ui/onboarding/onboarding.ts';
 import {ExerciseCatalog,saveExerciseState} from './ui/LabGuide';
 import './app.css';
 import './ui/workspace-navigation.css';
@@ -169,6 +174,7 @@ function Workspace(){
  const {page,route}=entry,start=route==='start';
  const [shellProjectsOpen,setShellProjectsOpen]=useState(false);
  const [shellFeedbackOpen,setShellFeedbackOpen]=useState(false);
+ const [shellPaletteOpen,setShellPaletteOpen]=useState(false);
  const [workRequest,setWorkRequest]=useState<WorkTarget|null>(null);
  function resumeWork(target:WorkTarget){setWorkRequest(target);if(route!==target.view)visit(target.view);}
  const ob=useOnboarding();
@@ -188,9 +194,49 @@ function Workspace(){
   try{localStorage.setItem(FIRST_KEY,'1');}catch{/* restricted frame */}
   if(previous===target)move(-1);else visit(target,false,!previous);
  }
- useEffect(()=>{setShellProjectsOpen(false);setShellFeedbackOpen(false);setWorkRequest(v=>v?.view===entry.route?v:null);},[entry]);
- function openProjects(){if(onBuilder){requestOpenProject({kind:'dialog'});}else setShellProjectsOpen(true);}
+ useEffect(()=>{setShellProjectsOpen(false);setShellFeedbackOpen(false);setShellPaletteOpen(false);setWorkRequest(v=>v?.view===entry.route?v:null);},[entry]);
+ function openProjects(){if(onBuilder&&!start){requestOpenProject({kind:'dialog'});}else setShellProjectsOpen(true);}
  function openFeedback(){if(onBuilder&&!start){window.dispatchEvent(new CustomEvent('atlas:open-feedback'));}else setShellFeedbackOpen(true);}
+ function openSearch(){if(onBuilder&&!start){window.dispatchEvent(new CustomEvent('atlas:palette'));}else setShellPaletteOpen(true);}
+ useEffect(()=>{
+  if(onBuilder&&!start)return;
+  const onKey=(e:KeyboardEvent)=>{
+   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();setShellPaletteOpen(o=>!o);}
+   else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();openProjects();}
+  };
+  window.addEventListener('keydown',onKey);
+  return()=>window.removeEventListener('keydown',onKey);
+ },[onBuilder,start]); // eslint-disable-line react-hooks/exhaustive-deps
+ const ensureOnboarded=()=>{if(!ob.experience)chooseExperience('some');};
+ const toPage=(target:LabPage)=>{if(start)closeStartTo(target);else if(target==='exams'&&route==='exams/run')visit('exams');else if(page!==target)go(target);};
+ const toNetwork=()=>toPage('network');
+ const launchExercise=(id:string)=>{ensureOnboarded();if(onBuilder)requestLearnScreen({kind:'exercise',id});else saveExerciseState({id,startedAt:Date.now(),fresh:true,open:true});toNetwork();};
+ const shellPaletteItems=useMemo(()=>globalLearningPaletteItems({
+  openExercise:id=>launchExercise(id),
+  openDayOne:(lessonId,title)=>{ensureOnboarded();requestLearnScreen({kind:'dayone',lessonId,title});toNetwork();},
+  openLab:(labId,label)=>{ensureOnboarded();requestOpenProject({kind:'lab',labId,name:label});toNetwork();},
+  openProtocolLab:scenario=>{ensureOnboarded();requestLearnScreen({kind:'protolab',scenario});toNetwork();},
+  openHowTo:(scenarioId,title)=>{ensureOnboarded();requestLearnScreen({kind:'howto',scenarioId,title});toNetwork();},
+  openMission:(missionId,title)=>{ensureOnboarded();requestLearnScreen({kind:'mission',missionId,title});toNetwork();},
+  openAcademy:ticketId=>{ensureOnboarded();requestLearnScreen({kind:'academy',ticketId});toNetwork();},
+  openDrill:deck=>{ensureOnboarded();requestLearnScreen({kind:'drills',deck});toNetwork();},
+  openHandbook:card=>{if(page==='studio'&&!start){window.dispatchEvent(new CustomEvent('atlas:handbook',{detail:card??''}));return;}ensureOnboarded();requestLearnScreen({kind:'handbook',card});toNetwork();},
+  openExams:tid=>{ensureOnboarded();if(tid)requestExamTrack(tid);toPage('exams');},
+  openLearnPath:()=>{ensureOnboarded();requestLearnScreen({kind:'path'});toNetwork();},
+  openCoach:(tab,query)=>{ensureOnboarded();requestLearnScreen({kind:'coach',tab,query});toNetwork();},
+  goWorkspace:to=>{ensureOnboarded();toPage(to);},
+  openProjects:()=>openProjects(),
+  openStart:()=>openStart(),
+ }),[page,route,start,onBuilder,ob.experience]); // eslint-disable-line react-hooks/exhaustive-deps
+ function handleLaunchHit(hit:QuickSearchHit){
+  const a=hit.action;
+  if(a.kind==='exercise')launchExercise(a.id);
+  else if(a.kind==='dayone'){requestLearnScreen({kind:'dayone',lessonId:a.lessonId,title:a.title});toNetwork();}
+  else if(a.kind==='lab'){requestOpenProject({kind:'lab',labId:a.labId,name:a.name});toNetwork();}
+  else if(a.kind==='protolab'){requestLearnScreen({kind:'protolab',scenario:a.scenario});toNetwork();}
+  else if(a.kind==='howto'){requestLearnScreen({kind:'howto',scenarioId:a.scenarioId,title:a.title});toNetwork();}
+  else if(a.kind==='exams'){requestExamTrack(a.trackId);toPage('exams');}
+ }
  function handleQuickStart(tpl:QuickTemplate){
   requestOpenProject(tpl.kind==='lab'&&tpl.labId?{kind:'lab',labId:tpl.labId,name:tpl.title}:{kind:'blank',name:tpl.title});
   closeStartTo('network');
@@ -200,6 +246,8 @@ function Workspace(){
    onDone={()=>closeStartTo('network')}
    onOpenProject={(b,name,id,notes)=>{requestOpenProject({kind:'board',board:b,name,id,notes});closeStartTo('network');}}
    onQuickStart={handleQuickStart}
+   onLaunchHit={handleLaunchHit}
+   onOpenSearch={()=>setShellPaletteOpen(true)}
    onDismiss={previous?()=>move(-1):next?()=>move(1):undefined}
    returnLabel={previous==='exams/run'&&activeExam?'Exam in progress':previous||next?routeLabel((previous??next)!):undefined}
    onResume={activeExam?resumeExam:undefined}
@@ -223,6 +271,11 @@ function Workspace(){
    {/* the free width of the bar: Builder measures this slot and lays its "You are here" trail over it, so the trail shortens (or hides) instead of overlapping a button */}
    <span className="ws-context-slot" hidden={!onBuilder||start}/>
    <span className="ws-util">
+    <button type="button" className="ws-search-btn" aria-label="Search" title="Search labs, guided lessons, exercises, devices & tools (Ctrl/⌘ K)" onClick={openSearch}>
+     <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="m10.6 10.6 3.4 3.4"/></svg>
+     <span className="ws-search-lbl">Search</span>
+     <kbd aria-hidden="true">{isMac?'⌘K':'Ctrl K'}</kbd>
+    </button>
     {!start&&<ResumeWork route={route} onResume={resumeWork}/>}
     {activeExam&&page!=='exams'&&<button type="button" className="ws-exam-pill" aria-label="Resume Exam" title="Return to your paused exam" onClick={resumeExam}><span>Resume </span>Exam</button>}
     <button type="button" className="ws-proj-btn" aria-label={activeProj.id?`Projects: ${activeProj.name}`:'Projects'} title={`Project: ${activeProj.name}${activeProj.dirty?' (unsaved changes)':''} — click to save, export .atlas.json, or open Recent Projects`} onClick={openProjects}>
@@ -232,8 +285,12 @@ function Workspace(){
     <button type="button" className="ws-fb-btn" title="Report a bug, CLI issue, 3D glitch, or feature idea" onClick={openFeedback}>Feedback</button>
    </span>
   </nav>
-  {shellProjectsOpen&&<ProjectsDialog projectName={activeProj.name} projectId={activeProj.id} projectNotes={activeProj.notes} level={ob.experience} onOpenBoard={(b,name,id,notes)=>{requestOpenProject({kind:'board',board:b,name,id,notes});setShellProjectsOpen(false);go('network');}} onSaved={()=>{}} onClose={()=>setShellProjectsOpen(false)}/>}
+  {shellProjectsOpen&&<ProjectsDialog projectName={activeProj.name} projectId={activeProj.id} projectNotes={activeProj.notes} level={ob.experience}
+   onOpenBoard={(b,name,id,notes)=>{ensureOnboarded();requestOpenProject({kind:'board',board:b,name,id,notes});setShellProjectsOpen(false);toNetwork();}}
+   onLoadLab={(labId,label)=>{ensureOnboarded();requestOpenProject({kind:'lab',labId,name:label});setShellProjectsOpen(false);toNetwork();}}
+   onSaved={()=>{}} onClose={()=>setShellProjectsOpen(false)}/>}
   {shellFeedbackOpen&&<FeedbackDialog context={{workspace:start?'start':page,level:ob.experience??ob.tier}} onClose={()=>setShellFeedbackOpen(false)}/>}
+  {shellPaletteOpen&&(!onBuilder||start)&&<CommandPalette items={shellPaletteItems} onClose={()=>setShellPaletteOpen(false)}/>}
   {/* v31 (E-7): the guided lab starts above the fold; the exercise gallery is a collapsible left drawer beside it */}
   {page==='exercises'&&<div className="ex-page">
    <ExerciseCatalog onOpen={id=>{saveExerciseState({id,startedAt:Date.now(),fresh:true,open:true});go('network');}}/>

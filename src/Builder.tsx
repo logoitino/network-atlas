@@ -99,7 +99,9 @@ import {clearHighlight as clearRing,showTarget,ringElement} from './ui/highlight
 import {withViewTransition} from './motion/viewTransition';
 import {consumeLearnScreen,subscribeLearnScreen,type LearnScreenTarget} from './motion/navTarget';
 import {DrillStudio} from './ui/DrillStudio';
-import type {DrillDeckId,DrillLabLink} from './learn/drills';
+import type {DrillDeckId,DrillLabLink} from './learn/drills.ts';
+import {requestExamTrack} from './learn/examContext.ts';
+import {globalLearningPaletteItems} from './search.ts';
 import {AskCoach} from './ui/AskCoach';
 import {ExamQuickCard} from './ui/ExamQuickCard';
 import {ALL_BUILD_TIERS,type BuildTierId,type CoachAction} from './learn/askCoach';
@@ -223,7 +225,7 @@ import {createRuntime,hostCommand} from './ui/runtime';
 import {LAB_PRESETS} from './labs';
 import {LabGuide,loadExerciseState,saveExerciseState,findExercise as findEx,type ExerciseState} from './ui/LabGuide';
 import type {Exercise,ExerciseTask} from './exercises/types';
-import {EXERCISE_FLOWS} from './exercises/index';
+import {EXERCISES,EXERCISE_FLOWS} from './exercises/index.ts';
 import {TrafficPanel,setTrafficSnapshot,utilColor,fmtMbps} from './ui/TrafficPanel';
 import {type Flow,type TrafficResult} from './net/traffic';
 const FLOWS_KEY='network-atlas-flows-v1';
@@ -351,7 +353,7 @@ const routeSamples=new WeakMap<SVGPathElement,{d:string;u:number[]}>();
 const blankBoardRef={current:blank()};
 const unsavedMemo=new WeakMap<Device,number>();
 import type {Panel as LearnPanel} from './motion/workspaceHistory.ts';
-export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workRequest,onWorkHandled}:{view:'network'|'dc'|'world'|'plans';career?:boolean;panel?:LearnPanel;onPanel?:(p:LearnPanel|null)=>void;onNavigate?:(p:'network'|'datacenter'|'world'|'plans'|'studio'|'exams'|'career')=>void;workRequest?:WorkTarget|null;onWorkHandled?:(t:WorkTarget)=>void}){
+export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workRequest,onWorkHandled}:{view:'network'|'dc'|'world'|'plans';career?:boolean;panel?:LearnPanel;onPanel?:(p:LearnPanel|null)=>void;onNavigate?:(p:'network'|'datacenter'|'world'|'plans'|'studio'|'exams'|'career'|'exercises')=>void;workRequest?:WorkTarget|null;onWorkHandled?:(t:WorkTarget)=>void}){
  /* Plans shares the World host: a full-canvas workspace on the same board, with no 2D/3D map selection */
  const plansMode=viewProp==='plans',worldMode=viewProp==='world'||plansMode,view:'network'|'dc'=worldMode?'network':viewProp as 'network'|'dc';
  // Seed the first render only. An explicit project, Studio or exercise request can then
@@ -869,9 +871,10 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const [learnHost,setLearnHostRaw]=useState<null|'path'|'protolab'|'academy'|'handbook'|'drills'|'coach'>(null),[hbCard,setHbCard]=useState<string|undefined>(),[pingedOk,setPingedOk]=useState(false);
  const [labEntry,setLabEntry]=useState<{scenario?:string;run:number}>({run:0});
  const [drillEntry,setDrillEntry]=useState<{deck?:DrillDeckId;run:number}>({run:0});
+ const [acadEntry,setAcadEntry]=useState<{ticket?:string;run:number}>({run:0});
  const [coachEntry,setCoachEntry]=useState<{tab:'ask'|'ccna';query?:string;run:number}>({tab:'ask',run:0});
  const currentPanel=useRef(onPanel);currentPanel.current=onPanel;
- const setLearnHost=(host:typeof learnHost,arg?:string,coachQuery?:string)=>{withViewTransition(()=>{if(host==='protolab')setLabEntry(v=>({scenario:arg,run:v.run+1}));if(host==='drills')setDrillEntry(v=>({deck:arg as DrillDeckId|undefined,run:v.run+1}));if(host==='coach')setCoachEntry(v=>({tab:arg==='ccna'?'ccna':'ask',query:coachQuery,run:v.run+1}));setLearnHostRaw(host);currentPanel.current?.(host==='coach'&&arg==='ccna'?'ccna':host);},{kind:'screen'});};
+ const setLearnHost=(host:typeof learnHost,arg?:string,coachQuery?:string)=>{withViewTransition(()=>{if(host==='protolab')setLabEntry(v=>({scenario:arg,run:v.run+1}));if(host==='drills')setDrillEntry(v=>({deck:arg as DrillDeckId|undefined,run:v.run+1}));if(host==='academy')setAcadEntry(v=>({ticket:arg,run:v.run+1}));if(host==='coach')setCoachEntry(v=>({tab:arg==='ccna'?'ccna':'ask',query:coachQuery,run:v.run+1}));setLearnHostRaw(host);currentPanel.current?.(host==='coach'&&arg==='ccna'?'ccna':host);},{kind:'screen'});};
  // Traversal restores the panel without replaying a lab launch or pushing another history entry.
  useLayoutEffect(()=>{
   if(panel){setChassisOpen(false);setLearnHostRaw(panel==='ccna'?'coach':panel);
@@ -1243,6 +1246,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
 
  useEffect(()=>{
   const onKey=(e:KeyboardEvent)=>{
+   if(document.querySelector('.start-screen'))return;
    if(plansRef.current&&!((e.ctrlKey||e.metaKey)&&/^[koseyz]$/i.test(e.key)))return;
    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();setPaletteOpen(o=>!o);return;}
    {const tg=e.target as Element|null,typing=tg?.closest?.('input,textarea,select,[contenteditable],.terminal,.xterm');
@@ -2723,38 +2727,46 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  if(show2D&&hoverPort&&!quietTips&&!pendingCable&&!wireDrag&&!heldOptic&&!cableGhost){const hd=at(board,hoverPort.device);if(hd&&ports(hd).includes(hoverPort.port)){const [px,py]=toScreen(...portCoords(hd,hoverPort.port));const tbDev=focusDevice??(pick?at(board,pick):undefined),below=py<240||Boolean(tbDev&&tbDev.id===hd.id&&view==='network');portTip=<PortTip board={board} device={hd} port={hoverPort.port} below={below} x={Math.max(150,Math.min(mapSize.w-150,px))} y={below?py+16:py-14} rt={rt} anchor={(()=>{const [hx,hy]=toScreen(...nodeCoords(hd)),k=Math.min(mapSize.w/vw,mapSize.h/vh),ps=panelSpec(hd),w=ps.w*k,h=ps.h*k;return {x:hx-w/2,y:hy-h/2-18,w,h:h+22};})()} target={{x:px,y:py}} bounds={{w:mapSize.w,h:mapSize.h}}/>; /* v40 PortCard: smart placement never covers the port */}}
  if(show2D&&hoverDev&&!hoverPort&&!quietTips&&!pendingCable&&!(focusDevice?.id===hoverDev)){const hd=at(board,hoverDev);if(hd){const [hx,hy]=toScreen(...nodeCoords(hd)),k=Math.min(mapSize.w/vw,mapSize.h/vh),top=hy-panelSpec(hd).h/2*k-22;hoverSummary2d=<DeviceSummary view={guideView} advice={allAdvice.find(a=>a.target.device===hd.id&&(a.kind==='fix'||a.kind==='setup')&&a.priority>=60)?.title} board={board} device={hd} x={hx} y={top<150?hy+panelSpec(hd).h/2*k+14:top} below={top<150}/>;}}
  if(!show2D&&hover3d&&!quietTips&&!(focusDevice?.id===hover3d.id)){const hd=at(board,hover3d.id);if(hd){const below=hover3d.topEdge<150;hoverSummary3d=<DeviceSummary view={guideView} board={board} device={hd} x={hover3d.x} y={below?hover3d.bottomEdge+12:hover3d.topEdge-10} below={below}/>;}}
+ const ensureNetView=(labId?:string)=>{if(viewProp==='dc'&&labId&&['clos','gb300-pod','wan-optical-ha'].includes(labId))return;if(viewProp!=='network'||career)onNavigate?.('network');};
  const paletteItems:PaletteItem[]=paletteOpen?[
-  ...board.devices.flatMap(dv=>[...Object.entries(dv.net?.vlans??{}).map(([v,nm])=>({id:`v-${dv.id}-${v}`,group:'Configuration',label:`VLAN ${v} ${nm} · ${dv.name}`,hint:'VLAN database',run:()=>{select(dv.id);setFocus({kind:'device',id:dv.id});setInspTab('config');}})),...Object.entries(dv.net?.ifaces??{}).filter(([,c])=>c.description||c.ip).map(([p,c])=>({id:`i-${dv.id}-${p}`,group:'Configuration',label:`${realPortName(dv,p)} ${c.description??''} ${c.ip??''} · ${dv.name}`,hint:'interface',run:()=>{select(dv.id);setFocus({kind:'port',device:dv.id,port:p});setInspTab('config');}}))]).slice(0,400),
-  /* v46: do anything by typing — Check, guides, Handbook, Academy, Studio, workspaces, views, CLI for the selected device */
-  {id:'a-check',group:'Actions',label:'Check my setup — what fails and how to fix it',hint:altKey('C'),run:openCheck},
+  /* v46 + v65: shared global catalog + live board items — Actions & Go to & Devices first so Board & Actions never clips behind VLAN/interface rows */
+  {id:'a-check',group:'Actions',label:'Check my setup — what fails and how to fix it',hint:altKey('C'),run:()=>{ensureNetView();openCheck();}},
   {id:'a-calm',group:'Actions',label:calm?'Turn calm mode off (show all controls)':'Turn calm mode on (show less)',run:()=>setCalm(!calm)},
-  {id:'w-net',group:'Go to',label:'Network Builder',hint:'workspace',run:()=>onNavigate?.('network')},{id:'w-dc',group:'Go to',label:'Data Center',hint:'workspace',run:()=>onNavigate?.('datacenter')},
-  {id:'w-world',group:'Go to',label:'World — the 3D city',hint:'workspace',run:()=>onNavigate?.('world')},{id:'w-studio',group:'Go to',label:'Project Studio — plan, build and hand over a network',hint:'workspace',run:()=>onNavigate?.('studio')},
   {id:'w-new',group:'Go to',label:'New project… (Project Studio)',run:()=>{dismissToolboxes('project');newProject();onNavigate?.('studio');}},
-  {id:'v-2d',group:'Go to',label:'2D map',hint:'view',run:()=>withViewTransition(()=>{setNet3d(false);setDiagramOn(false);},{kind:'view'})},{id:'v-dg',group:'Go to',label:'Diagram (logical)',hint:'view',run:()=>withViewTransition(()=>{setNet3d(false);setDiagramOn(true);},{kind:'view'})},{id:'v-3d',group:'Go to',label:'3D bench',hint:'view',run:()=>withViewTransition(()=>{setNet3d(true);},{kind:'view'})},
-  {id:'mi-full',group:'Missions',label:'Build a complete network…',hint:'Guided / Hints / Solo · every device role, one at a time',run:()=>startMission('full-network','Build a complete network')},
-  ...missionList().map(m=>({id:'mi-'+m.id,group:'Missions',label:`Mission: ${m.title}`,hint:`${m.difficulty} · ${m.minutes} min${m.milestones?` · ${m.milestones} milestones`:''}`,run:()=>startMission(m.id,m.title)})),
-  {id:'l-ask',group:'Learn',label:'Ask Network Atlas — BGP, Home/Enterprise build & Q&A',run:()=>setLearnHost('coach','ask')},{id:'l-ccna',group:'Learn',label:'CCNA 200-301 Study Plan (Labs + Pop Quizzes)',run:()=>setLearnHost('coach','ccna')},{id:'l-drills',group:'Learn',label:'Skill drills — unlimited repetition',run:()=>setLearnHost('drills')},
-  {id:'l-hb',group:'Learn',label:'Field Handbook — tips from home to data center',run:()=>{setHbCard(undefined);setLearnHost('handbook');}},{id:'l-ac',group:'Learn',label:'Troubleshooting Academy',run:()=>setLearnHost('academy')},
-  {id:'l-path',group:'Learn',label:'Learning path',run:()=>setLearnHost('path')},{id:'l-plab',group:'Learn',label:'Protocol Lab — which protocol and why?',run:()=>setLearnHost('protolab')},
-  ...howToCards().map(h=>({id:'h-'+h.id,group:'How-to guides',label:`How to: ${h.title}`,hint:`${h.minutes} min · ${h.level}`,run:()=>startHowTo(h.id as ScenarioId)})),
-  ...handbookCards().map(c=>({id:'hb-'+c.id,group:'Field Handbook',label:c.title,hint:`${c.phase} · ${c.level}`,run:()=>{setHbCard(c.id);setLearnHost('handbook');}})),
+  {id:'v-2d',group:'Go to',label:'2D map',hint:'view',run:()=>{ensureNetView();withViewTransition(()=>{setNet3d(false);setDiagramOn(false);},{kind:'view'});}},{id:'v-dg',group:'Go to',label:'Diagram (logical)',hint:'view',run:()=>{ensureNetView();withViewTransition(()=>{setNet3d(false);setDiagramOn(true);},{kind:'view'});}},{id:'v-3d',group:'Go to',label:'3D bench',hint:'view',run:()=>{ensureNetView();withViewTransition(()=>{setNet3d(true);},{kind:'view'});}},
+  ...globalLearningPaletteItems({
+   openExercise:id=>{const ex=findEx(id);if(ex){ensureNetView();startExercise(ex);}},
+   openDayOne:(lessonId,title)=>{ensureNetView();openLadderItem({id:`dayone:${lessonId}`,kind:'dayone',ref:lessonId,title});},
+   openLab:labId=>{ensureNetView(labId);loadLab(labId);},
+   openProtocolLab:scenario=>{ensureNetView();setLearnHost('protolab',scenario);},
+   openHowTo:scenarioId=>{ensureNetView();startHowTo(scenarioId as ScenarioId);},
+   openMission:(missionId,title)=>{ensureNetView();startMission(missionId,title);},
+   openAcademy:ticketId=>{ensureNetView();setLearnHost('academy',ticketId);},
+   openDrill:deck=>{ensureNetView();setLearnHost('drills',deck);},
+   openHandbook:card=>{ensureNetView();setHbCard(card);setLearnHost('handbook');},
+   openExams:tid=>{if(tid)requestExamTrack(tid);onNavigate?.('exams');},
+   openLearnPath:()=>{ensureNetView();setLearnHost('path');},
+   openCoach:(tab,q)=>{ensureNetView();setLearnHost('coach',tab??'ask',q);},
+   goWorkspace:to=>{if(to==='career'){setCareerOpen(true);onNavigate?.('career');}else onNavigate?.(to==='guided'?'exercises':to);},
+   openProjects:()=>setProjectsOpen(true),
+   openStart:()=>window.dispatchEvent(new CustomEvent('atlas:open-start')),
+  }),
   ...((()=>{const pd=pick?at(board,pick):undefined;if(!pd||noNetCfg(pd))return [];let qs:{label:string;cmd:string}[]=[];try{qs=quickCommands(cliFlavorOf(pd),pd);}catch{qs=[];}return qs.map(q=>({id:`q-${pd.id}-${q.label}`,group:`CLI on ${pd.name}`,label:`${q.label} — ${q.cmd}`,hint:'runs on the live board',run:()=>runCommands({device:pd.id,lines:[q.cmd]})}));})()),
   {id:'a-tidy',group:'Actions',label:'Tidy layout',hint:'arrange by role',run:()=>tidyLayout()},
   {id:'a-fit',group:'Actions',label:'Fit map',hint:altKey('0'),run:fitMap},
   {id:'a-view',group:'Actions',label:show2D?(view==='network'?'Switch to 3D bench':'Switch to 3D racks'):'Switch to 2D',run:()=>withViewTransition(()=>{if(view==='network')setNet3d(!net3d);else setThree(!three);},{kind:'view'})},
   {id:'a-tools',group:'Actions',label:tools?'Hide tools':'Show tools',run:()=>setTools(!tools)},
   {id:'a-help',group:'Actions',label:'Keyboard shortcuts',hint:'?',run:()=>setHelpOpen(true)},
-  ...LAB_PRESETS.map(l=>({id:'lab-'+l.id,group:'Labs',label:`Load ${l.label}`,hint:l.sub,run:()=>loadLab(l.id)})),
   {id:'a-sim',group:'Actions',label:simMode==='simulation'?'Switch to Realtime':'Switch to Simulation',run:()=>switchSim(simMode==='simulation'?'realtime':'simulation')},
   {id:'a-pdu',group:'Actions',label:'Send test ping',hint:altKey('P'),run:()=>chooseTool('pdu')},
-  {id:'a-ex',group:'Actions',label:'Guided exercises',hint:altKey('G'),run:()=>openExercisePanel()},
+  {id:'a-ex',group:'Actions',label:'Guided exercises',hint:altKey('G'),run:()=>{ensureNetView();openExercisePanel();}},
   {id:'a-tr',group:'Actions',label:'Traffic generator',hint:altKey('T'),run:()=>setTrafficOpen(true)},
-  {id:'a-pl',group:'Actions',label:'Assistant: plan a network',hint:altKey('L'),run:()=>{setAssistTab('plan');setPlannerOpen(true);}},{id:'a-osi',group:'Actions',label:'OSI layers',hint:altKey('O'),run:()=>setOsiOpen({})},...(lastGuide&&!buildGuide?[{id:'a-guide',group:'Actions',label:`Reopen build guide — ${lastGuide.title}`,run:()=>setGuide(lastGuide)}]:[]),{id:'a-career',group:'Learn',label:'Career path — learn from a home network to a data center',run:()=>setCareerOpen(true)},{id:'a-fail',group:'Actions',label:'Failure lab — inject a real fault (dirty fiber, MTU black hole, loop…)',run:()=>setFailOpen(true)},{id:'a-ai',group:'Actions',label:'AI job simulator — all-reduce over the GPU fabric',run:()=>setAiOpen(true)},{id:'a-path',group:'Actions',label:'Trace path to the internet (lengths, reach, budgets)',run:()=>setPathFrom(sel?.id??'')},{id:'a-exp',group:'Actions',label:'Project details & export',hint:'Ctrl E',run:()=>setExportOpen(true)},{id:'a-hc',group:'Actions',label:'Assistant: health check',hint:altKey('K'),run:()=>{setAssistTab('health');setPlannerOpen(true);}},
+  {id:'a-pl',group:'Actions',label:'Assistant: plan a network',hint:altKey('L'),run:()=>{setAssistTab('plan');setPlannerOpen(true);}},{id:'a-osi',group:'Actions',label:'OSI layers',hint:altKey('O'),run:()=>setOsiOpen({})},...(lastGuide&&!buildGuide?[{id:'a-guide',group:'Actions',label:`Reopen build guide — ${lastGuide.title}`,run:()=>setGuide(lastGuide)}]:[]),{id:'a-fail',group:'Actions',label:'Failure lab — inject a real fault (dirty fiber, MTU black hole, loop…)',run:()=>setFailOpen(true)},{id:'a-ai',group:'Actions',label:'AI job simulator — all-reduce over the GPU fabric',run:()=>setAiOpen(true)},{id:'a-path',group:'Actions',label:'Trace path to the internet (lengths, reach, budgets)',run:()=>setPathFrom(sel?.id??'')},{id:'a-exp',group:'Actions',label:'Project details & export',hint:'Ctrl E',run:()=>setExportOpen(true)},{id:'a-hc',group:'Actions',label:'Assistant: health check',hint:altKey('K'),run:()=>{setAssistTab('health');setPlannerOpen(true);}},
   ...(view==='dc'?[{id:'a-rack',group:'Actions',label:'Add a 19-inch rack',run:()=>quickRack()},{id:'a-orv3',group:'Actions',label:'Add an Open Rack V3',run:()=>quickRack('orv3')},{id:'a-auto',group:'Actions',label:'Auto-rack staged gear',run:autoRack}]:[]),
   ...board.devices.flatMap(v=>[{id:'d-'+v.id,group:'Devices',label:v.name,hint:deviceModelLabel(v),run:()=>{setFocus({kind:'device',id:v.id});setLiveOpen(false);focusDeviceWithBeacon(v.id);}},
    {id:'cf-'+v.id,group:'Devices',label:`Configure · ${v.name}`,hint:'open its Configure panel',run:()=>openConfig(v.id,'config')},
    ...(noNetCfg(v)?[]:[{id:'c-'+v.id,group:'Devices',label:`CLI · ${v.name}`,hint:'open console',run:()=>openCLI(v.id)}])]),
+  ...board.devices.flatMap(dv=>[...Object.entries(dv.net?.vlans??{}).map(([v,nm])=>({id:`v-${dv.id}-${v}`,group:'Configuration',label:`VLAN ${v} ${nm} · ${dv.name}`,hint:'VLAN database',run:()=>{select(dv.id);setFocus({kind:'device',id:dv.id});setInspTab('config');}})),...Object.entries(dv.net?.ifaces??{}).filter(([,c])=>c.description||c.ip).map(([p,c])=>({id:`i-${dv.id}-${p}`,group:'Configuration',label:`${realPortName(dv,p)} ${c.description??''} ${c.ip??''} · ${dv.name}`,hint:'interface',run:()=>{select(dv.id);setFocus({kind:'port',device:dv.id,port:p});setInspTab('config');}}))]).slice(0,400),
   ...board.devices.flatMap(v=>ports(v).map(pt=>({id:`p-${v.id}-${pt}`,group:'Ports',label:`${v.name} · ${realPortName(v,pt)}`,hint:[pt,jackFor(v,pt)?.label].filter(x=>x&&x!==realPortName(v,pt)).join(' · '),run:()=>{inspectPort({device:v.id,port:pt});zoomToDevice(v.id);}}))),
   ...trayItems.map(t=>({id:'k-'+t.type,group:'Cables',label:`Hold ${t.label}`,hint:t.sub,run:()=>{setPendingCable({type:t.type,from:null});setCablePt(null);note(`Holding ${t.label}: click a highlighted port.`);}})),
   ...libraryGroups.flatMap(g=>g.kinds.flatMap(k=>libraryItems(k))).map(it=>({id:'m-'+it.model,group:'Add equipment',label:`Add ${it.brand} ${it.label}`,hint:it.sub,run:()=>addDevice(it.kind,undefined,it.model)})),
@@ -3002,11 +3014,17 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  // the header's Learn ▾ and Project Studio open Learning Path / Skill Drills / Protocol Lab / Academy / Handbook / Procedures synchronously
  const applyLearnTarget=useRef<(t:LearnScreenTarget)=>void>(()=>{});
  applyLearnTarget.current=(t:LearnScreenTarget)=>{
-  if(t.kind==='procedures'){openProcedures();return;}
+  if(t.kind==='procedures'){openProcedures(t.procId);return;}
+  ensureNetView();
+  if(t.kind==='exercise'){const ex=findEx(t.id);if(ex)startExercise(ex);return;}
+  if(t.kind==='dayone'){openLadderItem({id:`dayone:${t.lessonId}`,kind:'dayone',ref:t.lessonId,title:t.title});return;}
+  if(t.kind==='howto'){startHowTo(t.scenarioId as ScenarioId);return;}
+  if(t.kind==='mission'){startMission(t.missionId,t.title);return;}
   if(t.kind==='handbook'){setHbCard(t.card);setLearnHost('handbook');return;}
   if(t.kind==='protolab'){setLearnHost('protolab',t.scenario);return;}
   if(t.kind==='drills'){setLearnHost('drills',t.deck);return;}
   if(t.kind==='coach'){setLearnHost('coach',t.tab??'ask',t.query);return;}
+  if(t.kind==='academy'){setLearnHost('academy',t.ticketId);return;}
   setLearnHost(t.kind);
  };
  useEffect(()=>{
@@ -3854,7 +3872,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
         }
        }}/>
      :learnHost==='handbook'?<HandbookPanel onLink={openHbLink} initial={hbCard} level={level==='intermediate'?'intermediate':level==='expert'?'expert':'beginner'} onClose={()=>setLearnHost(null)}/>
-     :learnHost==='academy'?<Academy board={board} level={level} progress={(progress as LearnProgress&{learn?:{academy?:AcademyProgress}}).learn?.academy}
+     :learnHost==='academy'?<Academy key={acadEntry.run} board={board} level={level} initialTicket={acadEntry.ticket} progress={(progress as LearnProgress&{learn?:{academy?:AcademyProgress}}).learn?.academy}
        onProgress={a=>setProgressRaw(cur=>{const c=cur as LearnProgress&{learn?:{academy?:AcademyProgress}};const n={...c,learn:{...(c.learn??{}),academy:a}} as unknown as Progress;saveProgress(n);return n;})}
        onBoard={(b,m)=>{academyOwn.current=true;try{replace(b,m);}finally{academyOwn.current=false;}}} onShow={id=>{if(!at(board,id))return;select(id);zoomToDevice(id);const el=document.querySelector(`[data-device="${id}"]`);if(el)window.setTimeout(()=>ringElement(el,at(board,id)?.name??'',5000),360);}}
        onCommands={onCommand} onClose={()=>setLearnHost(null)}/>
@@ -3919,6 +3937,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     </DialogShell>}
     {projectsOpen&&<ProjectsDialog board={board} projectId={projectId} projectName={projectName} projectNotes={projectNotes} level={level}
      onOpenBoard={(nb,nm,id,notes)=>{setProjectId(id);setProjectName(nm);setProjectNotes(notes??'');exportedBoard.current=nb;replace(nb,`Opened “${nm}” (${nb.devices.length} devices, ${nb.cables.length} links).`,'open');}}
+     onLoadLab={(labId,label)=>{setProjectId(undefined);setProjectName(label);setProjectNotes('');setProjectsOpen(false);ensureNetView(labId);loadLab(labId);}}
      onSaved={(entry,msg)=>{setProjectId(entry.id);setProjectName(entry.name);setProjectNotes(entry.notes??'');exportedBoard.current=board;note(msg);}}
      onRenamed={(nm)=>{setProjectName(nm);}}
      onClose={()=>setProjectsOpen(false)}/>}

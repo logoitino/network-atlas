@@ -1,22 +1,26 @@
 /* Save, Save as Copy, Drag-and-Drop Open File (.atlas.json), Search & Recent Projects Manager modal. */
-import {useRef,useState} from 'react';
+import {useMemo,useRef,useState} from 'react';
 import type {Board} from '../board.ts';
 import {DialogShell} from './DialogShell.tsx';
 import {copyText} from './clipboard.ts';
+import {LAB_PRESETS} from '../labs.ts';
+import {searchLabs} from '../search.ts';
+import {SearchBar} from './SearchBar.tsx';
 import {
  deleteRecentProject,downloadProjectFile,filterRecentProjects,formatRelativeTime,
  isPersistentStorageAvailable,loadProjectBoard,parseProjectFile,renameRecentProject,
- saveRecentProject,serializeProjectFile,useRecentProjects,type RecentProject,
+ requestOpenProject,saveRecentProject,serializeProjectFile,useRecentProjects,type RecentProject,
 } from './projects.ts';
 import './projects-feedback.css';
 
-export function ProjectsDialog({board,projectId,projectName,projectNotes,level,onOpenBoard,onSaved,onRenamed,onClose}:{
+export function ProjectsDialog({board,projectId,projectName,projectNotes,level,onOpenBoard,onLoadLab,onSaved,onRenamed,onClose}:{
  board?:Board;
  projectId?:string;
  projectName:string;
  projectNotes?:string;
  level?:string;
  onOpenBoard:(b:Board,name:string,id?:string,notes?:string)=>void;
+ onLoadLab?:(labId:string,label:string)=>void;
  onSaved:(entry:RecentProject,msg:string)=>void;
  onRenamed?:(name:string)=>void;
  onClose:()=>void;
@@ -25,6 +29,8 @@ export function ProjectsDialog({board,projectId,projectName,projectNotes,level,o
  const [name,setName]=useState(projectName||'My Network');
  const [notes,setNotes]=useState(projectNotes||'');
  const [query,setQuery]=useState('');
+ const [labQuery,setLabQuery]=useState('');
+ const matchedLabs=useMemo(()=>searchLabs(labQuery),[labQuery]);
  const [dragOver,setDragOver]=useState(false);
  const [renamingId,setRenamingId]=useState<string|null>(null);
  const [renameVal,setRenameVal]=useState('');
@@ -167,7 +173,7 @@ export function ProjectsDialog({board,projectId,projectName,projectNotes,level,o
      <button type="button" onClick={()=>fileInput.current?.click()}>Open File (.atlas.json / .json)…</button>
     </div>
    </div>
-   {list.length>=3&&<div className="pf-row"><input type="text" aria-label="Search recent projects" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search recent projects by name, note, or level…"/></div>}
+   {list.length>=1&&<div className="pf-row"><SearchBar value={query} onChange={setQuery} ariaLabel="Search recent projects" placeholder="Search recent projects by name, note, or level…" count={shown.length} total={list.length} compact/></div>}
    {dragOver&&<p className="pf-drop-hint">Drop your .atlas.json or .json file here to open it</p>}
    {shown.length===0?<p className="ss-proj-empty">{list.length===0?'No saved projects yet. Name your workspace above and click Save or Save to File, or drop a .atlas.json file here.':'No projects match that search.'}</p>
    :<ul className="pf-list">
@@ -185,6 +191,17 @@ export function ProjectsDialog({board,projectId,projectName,projectNotes,level,o
      </div>}
     </li>)}
    </ul>}
+  </section>
+  <section className="pf-section" aria-label="Built-in lab topologies">
+   <h4>Built-in lab topologies ({LAB_PRESETS.length})</h4>
+   <SearchBar value={labQuery} onChange={setLabQuery} ariaLabel="Search built-in labs" placeholder="Search built-in labs (CCIE, Dual ISP, MPLS L3VPN, BGP, Multicast, Clos pod)…" count={matchedLabs.length} total={LAB_PRESETS.length} compact onEnterFirst={()=>{const l=matchedLabs[0];if(!l)return;if(onLoadLab){onLoadLab(l.id,l.label);}else{requestOpenProject({kind:'lab',labId:l.id,name:l.label});onClose();}}}/>
+   <ul className="pf-list" style={{maxHeight:210}}>
+    {(labQuery.trim()?matchedLabs:matchedLabs.slice(0,8)).map(l=><li key={l.id} className="pf-item">
+     <div className="pf-item-info"><strong>{l.label}</strong>{l.sub&&<small>{l.sub}</small>}</div>
+     <div className="pf-item-btns"><button type="button" className="primary" onClick={()=>{if(onLoadLab){onLoadLab(l.id,l.label);}else{onOpenBoard(l.make(),l.label);onClose();}}}>Load lab</button></div>
+    </li>)}
+   </ul>
+   {!matchedLabs.length&&<p className="ss-proj-empty">No built-in labs match “{labQuery}”.</p>}
   </section>
   {status&&<p className="pf-status" role="status">{status}</p>}
   {error&&<p className="pf-error" role="alert">{error}</p>}

@@ -20,8 +20,10 @@ import {useGuide} from './useGuide';
 import {assistStep,tickProgress} from '../learn/howto';
 import {loadPopQuizEnabled,popQuizForStep,savePopQuizEnabled} from '../learn/popQuiz';
 import {showTarget,clearHighlight,type HighlightHosts} from './highlight';
-import {openDesktopApp} from './DesktopTab';
-import {isHost} from './ConfigTab';
+import {openDesktopApp} from './DesktopTab.tsx';
+import {isHost} from './ConfigTab.tsx';
+import {matchSearch} from '../search.ts';
+import {SearchBar} from './SearchBar.tsx';
 import './guide-panel.css';
 
 type Place={mode:'dock'|'float';x:number;y:number;collapsed:boolean};
@@ -49,7 +51,7 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
  useEffect(()=>{if(resetToken&&!RESET.has(resetToken)){RESET.add(resetToken);g.reset();}},[resetToken]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!onScore)return;const sc=g.careerScore?.();if(sc)onScore(sc);},[g.progress]); // eslint-disable-line react-hooks/exhaustive-deps
  const [place,setPlaceRaw]=useState<Place>(loadPlace),[menu,setMenu]=useState(false),[result,setResult]=useState<{id:string;ok:boolean;detail:string}|null>(null);
- const [openPhase,setOpenPhase]=useState<string|null>(null),[viewId,setViewId]=useState<string|null>(null);
+ const [openPhase,setOpenPhase]=useState<string|null>(null),[viewId,setViewId]=useState<string|null>(null),[stepQ,setStepQ]=useState('');
  const [checklistCopy,setChecklistCopy]=useState<{text:string;copied:boolean;id:number}|null>(null);
  const [popOn,setPopOn]=useState<boolean>(()=>loadPopQuizEnabled()),[popIdx,setPopIdx]=useState(0),[popPick,setPopPick]=useState<number|undefined>(undefined),[popShow,setPopShow]=useState(false);
  const panel=useRef<HTMLElement>(null);
@@ -163,11 +165,13 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
   {checklistCopy&&<div className="g2-checklist-copy">{checklistCopy.copied?<span role="status">Checklist copied to clipboard.</span>:<CopySelection key={checklistCopy.id} text={checklistCopy.text} label="Checklist to copy"/>}<button type="button" onClick={()=>setChecklistCopy(null)}>Dismiss</button></div>}
   <div className="g2-body">
    <nav className="g2-phases" aria-label="Steps">
-    {phases.map(ph=>{const ps=steps.filter(s=>s.phase===ph.id&&!s.extra),d=ps.filter(s=>p?.done.has(s.id)).length,open=openPhase===ph.id;
-     return <section key={ph.id} className={`g2-phase${d===ps.length?' done':''}`}><button type="button" className="g2-phase-head" aria-expanded={open} onClick={()=>setOpenPhase(open?null:ph.id)}><span className="g2-check" aria-hidden="true">{d===ps.length?'✓':''}</span>{ph.title}<small>{d}/{ps.length}</small></button>
+    {core.length>=6&&<div style={{marginBottom:6}}><SearchBar value={stepQ} onChange={setStepQ} ariaLabel="Filter guide steps" placeholder="Filter steps or devices…" compact/></div>}
+    {phases.map(ph=>{const psAll=steps.filter(s=>s.phase===ph.id&&!s.extra),ps=stepQ.trim()?psAll.filter(s=>matchSearch(stepQ,s.title,`${s.why} ${s.do.cli?.device??''} ${(s.do.cli?.lines??[]).join(' ')}`)>=0):psAll,d=psAll.filter(s=>p?.done.has(s.id)).length,open=Boolean(stepQ.trim())||openPhase===ph.id;
+     if(stepQ.trim()&&!ps.length)return null;
+     return <section key={ph.id} className={`g2-phase${d===psAll.length?' done':''}`}><button type="button" className="g2-phase-head" aria-expanded={open} onClick={()=>setOpenPhase(openPhase===ph.id?null:ph.id)}><span className="g2-check" aria-hidden="true">{d===psAll.length?'✓':''}</span>{ph.title}<small>{d}/{psAll.length}</small></button>
       {open&&<ol>{ps.map(s=><li key={s.id}><button type="button" className={`g2-step${p?.done.has(s.id)?' done':''}${s.id===shown?.id?' on':''}`} aria-current={s.id===current?.id?'step':undefined} onClick={()=>setViewId(s.id===current?.id?null:s.id)}>
        <span className="g2-check" aria-hidden="true">{p?.done.has(s.id)?'✓':''}</span>{s.title}{s.realGear&&<em className="g2-real">On real gear</em>}</button></li>)}</ol>}</section>;})}
-    {extras.length>0&&<details className="g2-extras"><summary>Pro install extras (optional) · {extras.length}</summary><ol>{extras.map(s=><li key={s.id}><button type="button" className={`g2-step${p?.done.has(s.id)?' done':''}`} onClick={()=>setViewId(s.id)}><span className="g2-check" aria-hidden="true">{p?.done.has(s.id)?'✓':''}</span>{s.title}</button></li>)}</ol></details>}
+    {extras.length>0&&!stepQ.trim()&&<details className="g2-extras"><summary>Pro install extras (optional) · {extras.length}</summary><ol>{extras.map(s=><li key={s.id}><button type="button" className={`g2-step${p?.done.has(s.id)?' done':''}`} onClick={()=>setViewId(s.id)}><span className="g2-check" aria-hidden="true">{p?.done.has(s.id)?'✓':''}</span>{s.title}</button></li>)}</ol></details>}
    </nav>
    {allDone&&completion}
    {shown?<article className="g2-card" aria-label={`Step: ${shown.title}`}>

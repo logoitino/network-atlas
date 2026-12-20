@@ -43,6 +43,8 @@ import {
 } from '../learn/ccnaBootcamp';
 import {loadPopQuizEnabled,savePopQuizEnabled} from '../learn/popQuiz';
 import {withViewTransition} from '../motion/viewTransition';
+import {matchSearch} from '../search.ts';
+import {SearchBar} from './SearchBar.tsx';
 import './learn-v40.css';
 
 export function AskCoach({
@@ -80,6 +82,7 @@ export function AskCoach({
  const [mock,setMock]=useSessionField<{qs:CcnaQuestion[];idx:number;picked?:number;revealed:boolean;score:number;missed:CcnaDomainId[];done:boolean}|null>('ccna.mock',null);
  const [mockSeed,setMockSeed]=useSessionField('ccna.seed',1);
  const [popOn,setPopOn]=useState<boolean>(()=>loadPopQuizEnabled());
+ const [ccnaSearch,setCcnaSearch]=useState('');
 
  useEffect(()=>{setTab(initialTab);},[initialTab]);
  useEffect(()=>{if(initialQuery){setQuery(initialQuery);setSubmitted(initialQuery);}},[initialQuery]);
@@ -96,6 +99,7 @@ export function AskCoach({
  const readiness=useMemo(()=>ccnaReadiness(ccnaProg),[ccnaProg]);
  const jSum=useMemo(()=>bootcampSummary(journey),[journey]);
  const allBootcamp=useMemo(()=>[...CCNA_BOOTCAMP_MODULES,...ADVANCED_BOOTCAMP_MODULES],[]);
+ const matchedModules=useMemo(()=>ccnaSearch.trim()?allBootcamp.filter(m=>matchSearch(ccnaSearch,`${m.days} ${m.title}`,`${m.keyFacts.join(' ')} ${m.labs.map(l=>l.label).join(' ')}`)>=0):allBootcamp,[ccnaSearch,allBootcamp]);
  const lessonPos=Math.max(0,allBootcamp.findIndex(m=>m.id===lessonId));
  const activeLesson=allBootcamp[lessonPos]??CCNA_BOOTCAMP_MODULES[0];
  const lessonQs=useMemo(()=>activeLesson.questionIds.map(id=>{const cq=CCNA_QUESTIONS.find(q=>q.id===id);if(cq)return cq;const ex=ALL_EXAM_ITEMS.find(q=>q.id===id);return ex&&ex.choices&&ex.answer!==undefined?{id:ex.id,domain:activeLesson.domain,topic:ex.topic,q:ex.q,choices:ex.choices,answer:ex.answer,explain:ex.explain,verifyCmd:ex.verifyCmd} as CcnaQuestion:undefined;}).filter((q):q is CcnaQuestion=>Boolean(q)),[activeLesson]);
@@ -275,6 +279,13 @@ export function AskCoach({
      <button type="button" onClick={()=>startMock(25)} title="Balanced 25-question CCNA Mini Exam across all 6 domains">25-Q Mini Exam</button>
      <button type="button" onClick={()=>{location.hash='exams';}} title="Open the dedicated full-screen CCNA & CCNP Exam Center with Tips & Tricks Dissection Coach">Open Exam Center (CCNA &amp; CCNP) ▸</button>
     </div>
+   </div>
+
+   <div style={{marginBottom:8}}>
+    <SearchBar value={ccnaSearch} onChange={v=>{setCcnaSearch(v);if(v.trim()&&ccnaMode!=='journey')switchCcnaMode('journey');}} ariaLabel="Search CCNA study plan lessons and labs" placeholder="Search 24 study-plan lessons & labs (OSPF, VLAN, STP, IPv6, ACL, NAT, IS-IS, EVPN)…" count={matchedModules.length} total={allBootcamp.length} compact onEnterFirst={()=>{if(matchedModules[0]){switchCcnaMode('journey');selectLesson(matchedModules[0].id);}}}/>
+    {ccnaSearch.trim()&&matchedModules.length>0&&<div className="coach-starters" style={{marginTop:6}} aria-label="Matching study modules">
+     {matchedModules.map(m=><button key={m.id} type="button" className={`drill-deck-btn${m.id===activeLesson.id?' is-on':''}`} onClick={()=>{switchCcnaMode('journey');selectLesson(m.id);}}>{m.days}: {m.title}</button>)}
+    </div>}
    </div>
 
    <div className="coach-subtabs" role="tablist" aria-label="CCNA study mode">

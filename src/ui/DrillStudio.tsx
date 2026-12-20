@@ -1,7 +1,7 @@
 /* Unlimited procedural Skill Drills UI — Apple-grade layout matching _consistency.py button/header tokens.
    Supports Adaptive Mixed Review (locked to current question while reading feedback), 4-vendor CLI syntax
    switching, keyboard shortcuts (1-4 / A-D, Enter), persistent per-deck rep counters, and "Practice this angle again". */
-import {useEffect,useMemo} from 'react';
+import {useEffect,useMemo,useState} from 'react';
 import {
  DRILL_DECKS,
  DRILL_VENDORS,
@@ -16,9 +16,11 @@ import {
  type DrillLabLink,
  type DrillProgress,
  type DrillVendor,
-} from '../learn/drills';
+} from '../learn/drills.ts';
 import {useSessionField} from '../motion/useSessionField.ts';
-import {withViewTransition} from '../motion/viewTransition';
+import {withViewTransition} from '../motion/viewTransition.ts';
+import {searchDrillDecks} from '../search.ts';
+import {SearchBar} from './SearchBar.tsx';
 import './learn-v40.css';
 
 type Mode='mixed'|DrillDeckId;
@@ -39,6 +41,8 @@ export function DrillStudio({
  const [vendor,setVendor]=useSessionField<DrillVendor>('drill.vendor','cisco');
  const [rep,setRep]=useSessionField('drill.rep',()=>progress[initialDeck??pickMixedDeck(progress,0)]?.lastRep??0);
  const [picked,setPicked]=useSessionField<number|undefined>('drill.picked',undefined);
+ const [deckQuery,setDeckQuery]=useState('');
+ const shownDecks=useMemo(()=>searchDrillDecks(deckQuery),[deckQuery]);
 
  useEffect(()=>{
   if(initialDeck&&initialDeck!==mode){
@@ -129,12 +133,13 @@ export function DrillStudio({
    {onClose&&<button type="button" className="plab-close" onClick={onClose} aria-label="Close skill drills">×</button>}
   </header>
 
+  <SearchBar value={deckQuery} onChange={setDeckQuery} ariaLabel="Search skill drill decks" placeholder="Filter drill topics (subnetting, VLAN, STP, OSPF, BGP, ACL, optics)…" count={shownDecks.length} total={DRILL_DECKS.length} compact onEnterFirst={()=>shownDecks[0]&&chooseMode(shownDecks[0].id)}/>
   <nav className="drill-decks" aria-label="Drill topics">
-   <button type="button" className={`drill-deck-btn${mode==='mixed'?' is-on':''}`} aria-pressed={mode==='mixed'} onClick={()=>chooseMode('mixed')}>
+   {!deckQuery.trim()&&<button type="button" className={`drill-deck-btn${mode==='mixed'?' is-on':''}`} aria-pressed={mode==='mixed'} onClick={()=>chooseMode('mixed')}>
     <span className="drill-layer">ALL</span>
     <span>Mixed review (adaptive)</span>
-   </button>
-   {DRILL_DECKS.map(d=>{
+   </button>}
+   {shownDecks.map(d=>{
     const st=deckStats(progress,d.id);
     return <button key={d.id} type="button" className={`drill-deck-btn${mode===d.id?' is-on':''}${st.mastery==='mastered'?' is-mastered':''}`} aria-pressed={mode===d.id} onClick={()=>chooseMode(d.id)}>
      <span className="drill-layer">{d.layer}</span>

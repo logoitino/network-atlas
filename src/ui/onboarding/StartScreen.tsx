@@ -1,12 +1,14 @@
 /* Level-select start screen: pick your networking level, launch a quick-start template, resume/drop a .atlas.json project, or send feedback. */
-import {useEffect,useRef,useState} from 'react';
-import {chooseExperience,useOnboarding,type Experience} from './onboarding';
+import {useEffect,useMemo,useRef,useState} from 'react';
+import {chooseExperience,useOnboarding,type Experience} from './onboarding.ts';
 import {DOORS} from './doors.ts';
 import {
  deleteRecentProject,downloadProjectFile,formatRelativeTime,isPersistentStorageAvailable,
  loadProjectBoard,parseProjectFile,saveRecentProject,useRecentProjects,type RecentProject,
-} from '../projects';
-import type {Board} from '../../board';
+} from '../projects.ts';
+import type {Board} from '../../board.ts';
+import {searchStartHub,type QuickSearchHit} from '../../search.ts';
+import {SearchBar} from '../SearchBar.tsx';
 import './onboarding.css';
 import '../projects-feedback.css';
 
@@ -19,13 +21,15 @@ export const QUICK_TEMPLATES:QuickTemplate[]=[
 ];
 
 import {LABS,type LabPage} from '../../motion/workspaceHistory.ts';
-export function StartScreen({onDone,onOpenProject,onQuickStart,onDismiss,onFeedback,onResume,returnLabel,onNavigate}:{
+export function StartScreen({onDone,onOpenProject,onQuickStart,onLaunchHit,onOpenSearch,onDismiss,onFeedback,onResume,returnLabel,onNavigate}:{
  onResume?:()=>void;
  returnLabel?:string;
  onNavigate?:(page:LabPage)=>void;
  onDone:(e:Experience)=>void;
  onOpenProject?:(board:Board,name:string,id?:string,notes?:string)=>void;
  onQuickStart?:(tpl:QuickTemplate)=>void;
+ onLaunchHit?:(hit:QuickSearchHit)=>void;
+ onOpenSearch?:()=>void;
  onDismiss?:()=>void;
  onFeedback?:()=>void;
 }){
@@ -35,11 +39,13 @@ export function StartScreen({onDone,onOpenProject,onQuickStart,onDismiss,onFeedb
  const recent=useRecentProjects();
  const [dragOver,setDragOver]=useState(false);
  const [err,setErr]=useState('');
+ const [findQ,setFindQ]=useState('');
+ const searchHits=useMemo(()=>searchStartHub(findQ,10),[findQ]);
  const persistent=isPersistentStorageAvailable();
  useEffect(()=>{first.current?.focus();},[]);
  useEffect(()=>{
   if(!onDismiss)return;
-  const k=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!document.querySelector('.dlg-backdrop')){e.preventDefault();onDismiss();}};
+  const k=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!document.querySelector('.dlg-backdrop,.palette-backdrop')){e.preventDefault();onDismiss();}};
   window.addEventListener('keydown',k);
   return()=>window.removeEventListener('keydown',k);
  },[onDismiss]);
@@ -70,9 +76,10 @@ export function StartScreen({onDone,onOpenProject,onQuickStart,onDismiss,onFeedb
 
  return <div className="start-screen" role="dialog" aria-modal="true" aria-labelledby="ss-title">
   <div className="ss-card">
-   {(onDismiss||onResume)&&<div className="ss-topbar">
+   {(onDismiss||onResume||onOpenSearch)&&<div className="ss-topbar">
     {onDismiss&&<button type="button" className="ss-back-btn" onClick={onDismiss}>{returnLabel==='Exam in progress'?'Resume Exam':`← Back to ${returnLabel??'workspace'}`}</button>}
     {onResume&&returnLabel!=='Exam in progress'&&<button type="button" className="ss-back-btn" onClick={onResume}>Resume Exam</button>}
+    {onOpenSearch&&<button type="button" className="ss-back-btn" onClick={onOpenSearch} aria-label="Search all commands and lessons">Search all (⌘K)</button>}
    </div>}
    {onNavigate&&<nav className="ss-destinations" aria-label="Go to workspace">{LABS.map(([id,name])=><button type="button" key={id} onClick={()=>onNavigate(id)}>{name}</button>)}</nav>}
    <svg className="ss-art" viewBox="0 0 320 150" aria-hidden="true">
@@ -89,6 +96,17 @@ export function StartScreen({onDone,onOpenProject,onQuickStart,onDismiss,onFeedb
    <div className="ss-doors">{DOORS.map((d,i)=><button key={d.id} ref={i===0?first:undefined} type="button" className={`ss-door ss-${d.id}`} onClick={()=>{chooseExperience(d.id);onDone(d.id);}}>
     {ob.experience===d.id&&<span className="ss-current">Current</span>}
     <strong>{d.title}</strong><small>{d.sub}</small><span>{d.what}</span></button>)}</div>
+
+   {onLaunchHit&&<section className="ss-finder" aria-label="Quick search labs and lessons">
+    <SearchBar value={findQ} onChange={setFindQ} ariaLabel="Search labs, guided lessons, and exercises" placeholder="Quick find any lab, Day-1 guided lesson, or exercise (OSPF, VLAN, CCIE, BGP, first boot)…" count={searchHits.length} onEnterFirst={()=>{if(searchHits[0]){if(!ob.experience)chooseExperience('some');onLaunchHit(searchHits[0]);}}}/>
+    {findQ.trim()&&(searchHits.length>0?<ul className="ss-finder-results" aria-label="Matching labs and lessons">
+     {searchHits.map(h=><li key={h.id}><button type="button" onClick={()=>{if(!ob.experience)chooseExperience('some');onLaunchHit(h);}}>
+      <span className="ss-finder-cat">{h.category}</span>
+      <span className="ss-finder-title">{h.title}</span>
+      <span className="ss-finder-sub">{h.sub}</span>
+     </button></li>)}
+    </ul>:<div className="atlas-search-empty"><span>No labs or lessons match “{findQ}”.</span><button type="button" onClick={()=>setFindQ('')}>Clear</button></div>)}
+   </section>}
 
    {onQuickStart&&<section className="ss-templates" aria-label="Quick-start templates">
     <span className="ss-tpl-label">Or jump into a starter topology:</span>

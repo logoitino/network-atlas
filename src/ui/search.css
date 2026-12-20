@@ -1,0 +1,48 @@
+/* Shared inline search input, CommandPalette filter chips, StartScreen quick-finder & Top-Bar Search button.
+   All explicit pixel font sizes stay strictly on the 6-step type scale (11/12/13/15/18/22px). */
+.atlas-search{position:relative;display:flex;align-items:center;gap:6px;width:100%;min-height:34px;padding:0 6px 0 10px;background:#fff;border:1px solid #c7d4da;border-radius:9px;box-sizing:border-box;transition:border-color .15s ease,box-shadow .15s ease}
+.atlas-search.is-compact{min-height:32px;padding:0 4px 0 8px;border-radius:8px}
+.atlas-search:focus-within{border-color:#0f6e50;box-shadow:0 0 0 3px rgba(15,110,80,.14)}
+.atlas-search-icon{width:14px;height:14px;flex:0 0 auto;fill:none;stroke:#5b6b73;stroke-width:1.7;stroke-linecap:round}
+.atlas-search input[type=search]{flex:1 1 auto;min-width:0;width:100%;border:0!important;outline:none!important;background:transparent!important;padding:5px 2px!important;margin:0!important;min-height:0!important;font:13px/1.35 system-ui,-apple-system,sans-serif;color:#14232b;box-shadow:none!important;-webkit-appearance:none;appearance:none}
+.atlas-search.is-compact input[type=search]{font-size:12px;padding:4px 2px!important}
+.atlas-search input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;display:none}
+.atlas-search input[type=search]::placeholder{color:#6b7c84}
+.atlas-search-count{flex:0 0 auto;padding:1px 7px;border-radius:999px;background:#eef5f2;color:#0f6e50;font:600 11px/1.4 system-ui,-apple-system,sans-serif;white-space:nowrap}
+.atlas-search-clear{flex:0 0 auto;width:28px;height:28px;min-width:28px!important;min-height:28px!important;padding:0!important;border-radius:999px!important;border:1px solid #d3dde2!important;background:#f2f6f8!important;color:#33454d!important;font:600 13px/1 system-ui!important;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.atlas-search-clear:hover{background:#e2ece8!important;color:#0b4d38!important;border-color:#9fc9b7!important}
+
+/* Ensure CommandPalette sits above StartScreen (z-index 200) and overlays */
+.palette-backdrop{z-index:260!important}
+
+.atlas-search-empty{padding:12px 14px;border:1px dashed #c7d4da;border-radius:10px;background:#f9fbfc;color:#4f626b;font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.atlas-search-empty button{min-height:28px;padding:0 10px;border-radius:7px;border:1px solid #cfd9de;background:#fff;color:#14232b;font-size:12px;cursor:pointer}
+
+/* CommandPalette category scope chips */
+.cp-scopes{display:flex;align-items:center;gap:5px;padding:7px 12px;border-bottom:1px solid #e6eef1;background:#f8fbfc;overflow-x:auto;flex:0 0 auto}
+.cp-scopes button{flex:0 0 auto;min-height:24px;padding:0 9px;border-radius:999px!important;border:1px solid #d2dde2;background:#fff;color:#33454d;font:600 11px/1 system-ui;cursor:pointer}
+.cp-scopes button[aria-pressed=true]{background:#0f6e50!important;border-color:#0f6e50!important;color:#fff!important}
+
+/* Persistent Top-Bar Search button across all screens */
+nav.workspaces .ws-util .ws-search-btn{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+nav.workspaces .ws-util .ws-search-btn svg{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+nav.workspaces .ws-util .ws-search-btn kbd{font:600 11px/1 system-ui;padding:2px 4px;border-radius:4px;background:rgba(255,255,255,.14);color:#d7ecef;border:1px solid rgba(255,255,255,.18)}
+@media(max-width:1620px){
+ nav.workspaces:has(> .ws-context-slot:not([hidden])) .ws-util .ws-search-btn kbd{display:none}
+ nav.workspaces:has(> .ws-context-slot:not([hidden])) .ws-util .ws-search-btn .ws-search-lbl{display:none}
+ nav.workspaces:has(> .ws-context-slot:not([hidden])) .ws-util .ws-search-btn{padding:0 7px}
+}
+@media(max-width:960px){nav.workspaces .ws-util .ws-search-btn kbd{display:none}}
+@media(max-width:600px){
+ nav.workspaces .ws-util .ws-search-btn{min-width:30px;justify-content:center;padding:0 5px}
+ nav.workspaces .ws-util .ws-search-btn .ws-search-lbl{display:none}
+}
+
+/* StartScreen quick-finder dropdown results */
+.ss-finder{display:grid;gap:8px;margin:4px 0 10px;text-align:left}
+.ss-finder-results{display:grid;gap:5px;max-height:260px;overflow-y:auto;padding:6px;border:1px solid #cfe0db;border-radius:10px;background:#f7fbf9;list-style:none;margin:0}
+.ss-finder-results li button{width:100%;display:grid;grid-template-columns:auto 1fr;gap:2px 8px;align-items:baseline;text-align:left;padding:7px 10px;border-radius:8px;border:1px solid #dce8e4;background:#fff;color:#14232b;cursor:pointer}
+.ss-finder-results li button:hover{background:#eaf6f1;border-color:#8ec5b0}
+.ss-finder-cat{padding:2px 7px;border-radius:999px;background:#e5f3ed;color:#0b5e43;font:600 11px/1.3 system-ui;white-space:nowrap}
+.ss-finder-title{font:600 13px/1.35 system-ui;color:#14232b}
+.ss-finder-sub{grid-column:2;font:400 12px/1.35 system-ui;color:#51636b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

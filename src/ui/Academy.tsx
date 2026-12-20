@@ -3,15 +3,17 @@ import type {Board} from '../board';
 import type {LearnerLevel} from '../learn/levels';
 import {TICKETS,ticket,startTicket,causeChoices,identify,repairChoices,applyRepair,checkSolved,coachQuestions,answerCoach,hint,review,completeTicket,dueDrills,answerDrill,nextTicket,levelOf,BADGES,METHODS,emptyAcademy,recordCommand,
  type Session,type AcademyProgress,type Review,type Tier,type QuickDrill,generateTicket,startGenerated,checkGenerated,incidentOf,incidentEvents,labLogins,setJournalNote,type Ticket} from '../learn/academy';
-import {explainAny} from '../learn/explain';
-import {mentor} from '../learn/mentor';
-import {withViewTransition} from '../motion/viewTransition';
+import {explainAny} from '../learn/explain.ts';
+import {mentor} from '../learn/mentor.ts';
+import {withViewTransition} from '../motion/viewTransition.ts';
+import {searchTickets} from '../search.ts';
+import {SearchBar} from './SearchBar.tsx';
 import './academy.css';
 
 type Props={board:Board;level?:LearnerLevel;progress?:AcademyProgress;onProgress:(p:AcademyProgress)=>void;
  /** replace the workspace board (start a ticket, apply a repair) */onBoard:(b:Board,msg:string)=>void;
  /** highlight a device (Show me) */onShow?:(deviceId:string)=>void;
- /** subscribe to CLI / host commands the learner types (for scoring) — return an unsubscribe */onCommands?:(cb:(device:string,line:string)=>void)=>()=>void;onClose?:()=>void};
+ /** subscribe to CLI / host commands the learner types (for scoring) — return an unsubscribe */onCommands?:(cb:(device:string,line:string)=>void)=>()=>void;initialTicket?:string;onClose?:()=>void};
 const TIERS:Tier[]=['beginner','intermediate','advanced','expert'];
 type Run={id:string;session:Session;faultIds:Record<string,string>;broken:Board}|null;
 /* Task 0 follow-up (Ian, 2026-12-10): opening another panel or tool closes the Academy like any panel, so a ticket in progress
@@ -27,9 +29,10 @@ function track(on?:(cb:(device:string,line:string)=>void)=>()=>void){if(!on||tra
 const mmss=(s:number)=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
 /** v43 Troubleshooting Academy: pick a ticket, investigate on the real board, answer the coach, name the cause, repair,
     verify, then read the post-incident review and save your lesson. */
-export function Academy({board,level='beginner',progress,onProgress,onBoard,onShow,onCommands,onClose}:Props){
+export function Academy({board,level='beginner',progress,onProgress,onBoard,onShow,onCommands,initialTicket,onClose}:Props){
  const p=progress??emptyAcademy();
  const [run,setRun]=useState<Run>(()=>kept.run);
+ const [query,setQuery]=useState('');
  const [saved,setSaved]=useState<{entry:string}|null>(()=>kept.saved);
  const [now,setNow]=useState(Date.now()),[msg,setMsg]=useState<{text:string;ok?:boolean}|null>(null),[rev,setRev]=useState<Review|null>(()=>kept.rev),[mine,setMine]=useState(()=>kept.mine),[earned,setEarned]=useState<string[]>(()=>kept.earned),[drill,setDrill]=useState<{d:QuickDrill;picked?:number}|null>(null);
  const t=run?ticket(run.id)!:undefined;
@@ -41,6 +44,8 @@ export function Academy({board,level='beginner',progress,onProgress,onBoard,onSh
  const lv=levelOf(p.xp),due=dueDrills(p);
  const generate=(tier:Tier)=>{const g=generateTicket({tier,seed:p.runs.length+Date.now()%997});if(!g){setMsg({text:'Could not make an incident on this network — try another tier.'});return;}const b=startGenerated(g);withViewTransition(()=>{setRun({id:g.ticket.id,session:b.session,faultIds:b.faultIds,broken:b.board});setRev(null);setMsg(null);setEarned([]);setSaved(null);setMine('');},{kind:'screen'});onBoard(b.board,`Ticket: ${g.ticket.title}`);};
  const start=(id:string)=>{const b=startTicket(id,Date.now(),p.runs.length);withViewTransition(()=>{setRun({id,session:b.session,faultIds:b.faultIds,broken:b.board});setRev(null);setMsg(null);setEarned([]);setSaved(null);setMine('');},{kind:'screen'});onBoard(b.board,`Ticket: ${ticket(id)!.title}`);};
+ useEffect(()=>{if(initialTicket&&ticket(initialTicket)&&run?.id!==initialTicket)start(initialTicket);},[initialTicket]); // eslint-disable-line react-hooks/exhaustive-deps
+ const matchedTickets=useMemo(()=>searchTickets(query),[query]);
  if(drill)return <section className="acad"><header><h3>Quick drill</h3></header><p>{drill.d.q}</p>
   {drill.d.choices.map((c,i)=><button key={c} className={`acad-choice${drill.picked===i?(i===drill.d.answer?' ok':' bad'):''}`} disabled={drill.picked!==undefined} onClick={()=>{setDrill({...drill,picked:i});onProgress(answerDrill(p,drill.d,i));}}>{c}</button>)}
   {drill.picked!==undefined&&<><p className="acad-mentor">{mentor(drill.picked===drill.d.answer?'drill-right':'drill-wrong',{},level).text} {drill.d.explain}</p><button onClick={()=>setDrill(null)}>Done</button></>}</section>;
@@ -81,9 +86,11 @@ export function Academy({board,level='beginner',progress,onProgress,onBoard,onSh
   <div className="acad-me"><b>{lv.title}</b> · {p.xp} XP{lv.next?` · ${lv.next.xp-p.xp} to ${lv.next.title}`:''}{p.streak.days>1?` · 🔥 ${p.streak.days}-day streak`:''}
    {p.badges.length>0&&<div className="acad-badges">{p.badges.map(b=><span key={b} title={BADGES[b]?.how}>🏅 {BADGES[b]?.title}</span>)}</div>}</div>
   <p className="acad-mentor">{p.runs.length?mentor('welcome-back',{count:due.length},level).text:'Real incidents, real boards. Find the cause, fix it, and learn what a pro would have done.'}</p>
-  {due.length>0&&<button className="primary" onClick={()=>setDrill({d:due[0]})}>{due.length} quick drill{due.length===1?'':'s'} due ▸</button>}
-  {TIERS.map(tier=><section key={tier}><h4 className={`acad-tier t-${tier}`}>{tier} <button className="acad-gen" onClick={()=>generate(tier)}>New random incident</button></h4><ul className="acad-list">{TICKETS.filter(x=>x.tier===tier).map(x=>{const best=Math.max(0,...p.runs.filter(r=>r.ticket===x.id).map(r=>r.stars));
-   return <li key={x.id}><button onClick={()=>start(x.id)}><b>{x.title}</b><small>{x.symptom}</small><span className="acad-stars">{'★'.repeat(best)}{'☆'.repeat(3-best)}</span></button></li>;})}</ul></section>)}
+  <SearchBar value={query} onChange={setQuery} ariaLabel="Search troubleshooting tickets" placeholder="Search incident tickets & symptoms (VLAN, trunk, OSPF, BGP, DHCP, fiber)…" count={matchedTickets.length} total={TICKETS.length} compact onEnterFirst={()=>matchedTickets[0]&&start(matchedTickets[0].id)}/>
+  {due.length>0&&!query.trim()&&<button className="primary" onClick={()=>setDrill({d:due[0]})}>{due.length} quick drill{due.length===1?'':'s'} due ▸</button>}
+  {TIERS.map(tier=>{const list=matchedTickets.filter(x=>x.tier===tier);if(query.trim()&&!list.length)return null;return <section key={tier}><h4 className={`acad-tier t-${tier}`}>{tier} {!query.trim()&&<button className="acad-gen" onClick={()=>generate(tier)}>New random incident</button>}</h4><ul className="acad-list">{list.map(x=>{const best=Math.max(0,...p.runs.filter(r=>r.ticket===x.id).map(r=>r.stars));
+   return <li key={x.id}><button onClick={()=>start(x.id)}><b>{x.title}</b><small>{x.symptom}</small><span className="acad-stars">{'★'.repeat(best)}{'☆'.repeat(3-best)}</span></button></li>;})}</ul></section>;})}
+  {query.trim().length>0&&!matchedTickets.length&&<div className="atlas-search-empty"><span>No troubleshooting tickets match “{query}”.</span><button type="button" onClick={()=>setQuery('')}>Clear search</button></div>}
   {p.journal.length>0&&<details><summary>Lessons journal ({p.journal.length})</summary><ul>{[...p.journal].reverse().slice(0,20).map(e=><li key={e.id}><b>{ticket(e.ticket)?.title}</b>: {e.mine||e.lesson}</li>)}</ul></details>}
  </section>;
 }

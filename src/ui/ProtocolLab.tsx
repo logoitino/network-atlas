@@ -1,22 +1,28 @@
 import {useSessionField} from '../motion/useSessionField.ts';
-import {useMemo,useEffect} from 'react';
-import {PROTOCOL_LAB,compare,comparisonTable,verdict,labScenario,type LabResult} from '../learn/protocolLab';
-import type {LearnerLevel} from '../learn/levels';
-import {withViewTransition} from '../motion/viewTransition';
+import {useMemo,useEffect,useState} from 'react';
+import {PROTOCOL_LAB,compare,comparisonTable,verdict,labScenario,type LabResult} from '../learn/protocolLab.ts';
+import type {LearnerLevel} from '../learn/levels.ts';
+import {withViewTransition} from '../motion/viewTransition.ts';
+import {searchProtocolLabs} from '../search.ts';
+import {SearchBar} from './SearchBar.tsx';
 import './learn-v40.css';
 
 /** v40 Protocol Lab: pick a goal, run every option on the same board, compare the measured results, read the verdict,
     then take the quiz. `onTry(scenarioId, optionId)` loads that option's board on the map (the UX agent wires it). */
 export function ProtocolLab({level='beginner',initialScenario,onTry,onDone,onClose}:{level?:LearnerLevel;initialScenario?:string;onTry?:(scenario:string,option:string)=>void;onDone?:(scenario:string)=>void;onClose?:()=>void}){
  const [id,setId]=useSessionField('protocol.id',()=>labScenario(initialScenario??'')?.id??PROTOCOL_LAB[0].id),[results,setResults]=useSessionField<Record<string,LabResult[]>>('protocol.results',{}),[picked,setPicked]=useSessionField<Record<number,number>>('protocol.picked',{});
+ const [query,setQuery]=useState('');
  useEffect(()=>{ if(!initialScenario)return;const target=labScenario(initialScenario);if(target&&target.id!==id){setId(target.id);setPicked({});}},[initialScenario]);
+ const shownGoals=useMemo(()=>searchProtocolLabs(query),[query]);
  const s=labScenario(id)!;const r=results[id];
  const table=useMemo(()=>r?comparisonTable(s,r):undefined,[r,s]);const v=r?verdict(s,r,level):undefined;
  const run=()=>{try{setResults({...results,[id]:compare(s)});}catch(e){console.error(e);}};
  const answered=s.quiz.every((_,i)=>picked[i]!==undefined),score=s.quiz.filter((q,i)=>picked[i]===q.answer).length;
  return <section className="plab" aria-label="Protocol lab">
   <header><h3>Which protocol and why?</h3>{onClose&&<button className="plab-close" onClick={onClose} aria-label="Close protocol lab">×</button>}</header>
-  <nav className="plab-goals" aria-label="Goals">{PROTOCOL_LAB.map((x,i)=><button key={x.id} className={x.id===id?'is-on':''} onClick={()=>withViewTransition(()=>{setId(x.id);setPicked({});},{kind:'screen'})}><b>{i+1}</b> {x.title}</button>)}</nav>
+  <SearchBar value={query} onChange={setQuery} ariaLabel="Search protocol comparisons" placeholder="Search 16 protocol comparisons: OSPF, IS-IS, BFD, STP, VXLAN, IPsec, NAT, LB…" count={shownGoals.length} total={PROTOCOL_LAB.length} compact onEnterFirst={()=>{if(shownGoals[0]){setId(shownGoals[0].id);setPicked({});}}}/>
+  <nav className="plab-goals" aria-label="Goals">{shownGoals.map(x=>{const idx=PROTOCOL_LAB.indexOf(x);return <button key={x.id} className={x.id===id?'is-on':''} onClick={()=>withViewTransition(()=>{setId(x.id);setPicked({});},{kind:'screen'})}><b>{idx+1}</b> {x.title}</button>;})}</nav>
+  {!shownGoals.length&&<div className="atlas-search-empty"><span>No protocol labs match “{query}”.</span><button type="button" onClick={()=>setQuery('')}>Clear search</button></div>}
   <article className="plab-card">
    <h4>{s.title}</h4><p className="plab-goal"><strong>Goal:</strong> {s.goal}</p><p>{s.story[level]}</p>
    <div className="plab-options">{s.options.map(o=><span key={o.id} className={o.id===s.recommended&&r?'is-rec':''}>{o.label}{onTry&&<button onClick={()=>onTry(s.id,o.id)}>Try on the map</button>}</span>)}</div>

@@ -1,7 +1,7 @@
 /* Dedicated Certification Exam Simulator engine & original question bank for:
    - CCNA 200-301 v1.1 (120 items across all 6 official blueprint domains)
-   - CCNP Enterprise ENCOR 350-401 (60 items across all 6 blueprint domains)
-   - CCNP Enterprise ENARSI 300-410 (50 troubleshooting-focused items across all 4 blueprint domains)
+   - CCNP Enterprise ENCOR 350-401 (65 items across all 6 blueprint domains)
+   - CCNP Enterprise ENARSI 300-410 (55 troubleshooting-focused items across all 4 blueprint domains)
    - Arista ACE-A (40 EOS Foundations, MLAG, VARP, Routing, VXLAN & CloudVision items across 5 domains)
    - Arista ACE-P (40 DC Leaf-Spine, BGP EVPN-VXLAN, DCI, AI/RDMA QoS & AVD/Automation items across 5 domains)
    Every item includes a 3-step "Tips & Tricks" fast-dissection guide (lookFirst, eliminate, speedRule).

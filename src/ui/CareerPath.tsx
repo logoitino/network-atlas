@@ -1,8 +1,10 @@
 import {useMemo,useState} from 'react';
 import type {Board} from '../board';
 import type {NetRuntime} from '../net/types';
-import {CAREER_LEVELS,levelStatus,nextLevel,isUnlocked,levelLive,byYou,completionCard,type CompletionCard,type CareerLevel,type CareerLevelId,type CareerProgress} from '../learn/career';
-import {EXERCISES} from '../exercises/index';
+import {CAREER_LEVELS,levelStatus,nextLevel,isUnlocked,levelLive,byYou,completionCard,type CompletionCard,type CareerLevel,type CareerLevelId,type CareerProgress} from '../learn/career.ts';
+import {EXERCISES} from '../exercises/index.ts';
+import {searchCareerLevels} from '../search.ts';
+import {SearchBar} from './SearchBar.tsx';
 import './career-path.css';
 
 type Props={board:Board;rt?:NetRuntime;progress:CareerProgress;
@@ -17,25 +19,30 @@ const exTitle=(id?:string)=>EXERCISES.find(e=>e.id===id)?.title;
 export function CareerPath({board,rt,progress,onStartLevel,onOpen}:Props){
  const current=nextLevel(progress);
  const [open,setOpen]=useState<CareerLevelId>(current?.id??CAREER_LEVELS[CAREER_LEVELS.length-1].id);
- const level=CAREER_LEVELS.find(l=>l.id===open)!;
+ const [query,setQuery]=useState('');
+ const visibleLevels=useMemo(()=>searchCareerLevels(query),[query]);
+ const activeId=visibleLevels.some(l=>l.id===open)?open:(visibleLevels[0]?.id??open);
+ const level=CAREER_LEVELS.find(l=>l.id===activeId)!;
  const status=useMemo(()=>levelStatus(board,rt,level),[board,rt,level]);
  const done=CAREER_LEVELS.filter(l=>progress.career?.levels?.[l.id]?.completedAt).length;
  return <section className="career" aria-label="Career path">
   <header className="career-head">
    <h4>Career path</h4>
    <p>From a living-room network to an AI pod — {done} of {CAREER_LEVELS.length} levels complete.</p>
+   <SearchBar value={query} onChange={setQuery} ariaLabel="Search career path levels and concepts" placeholder="Search career levels, roles & concepts (Wi-Fi, VLAN, OSPF, BGP, Data Center, AI pod)…" count={visibleLevels.length} total={CAREER_LEVELS.length} compact onEnterFirst={()=>visibleLevels[0]&&setOpen(visibleLevels[0].id)}/>
   </header>
   <ol className="career-track">
-   {CAREER_LEVELS.map(l=>{const r=progress.career?.levels?.[l.id],unlocked=isUnlocked(progress,l.id),complete=!!r?.completedAt,isCur=current?.id===l.id;
+   {visibleLevels.map(l=>{const r=progress.career?.levels?.[l.id],unlocked=isUnlocked(progress,l.id),complete=!!r?.completedAt,isCur=current?.id===l.id;
     const state=complete?'complete':isCur?'current':unlocked?'open':'locked';
-    return <li key={l.id} className={`career-node ${state}${open===l.id?' selected':''}`}>
-     <button className="career-node-btn" onClick={()=>setOpen(l.id)} aria-expanded={open===l.id} aria-label={`Level ${l.n}: ${l.title} (${state})`}>
+    return <li key={l.id} className={`career-node ${state}${activeId===l.id?' selected':''}`}>
+     <button className="career-node-btn" onClick={()=>setOpen(l.id)} aria-expanded={activeId===l.id} aria-label={`Level ${l.n}: ${l.title} (${state})`}>
       <span className="career-dot" aria-hidden="true">{complete?<svg viewBox="0 0 24 24"><path d={l.badge.icon}/></svg>:state==='locked'?<svg viewBox="0 0 24 24"><path d="M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z"/></svg>:l.n}</span>
       <span className="career-node-text"><strong>{l.title}</strong><small>{complete?(r?.badge?`Badge: ${l.badge.name}`:'Completed (guided)'):l.role}</small></span>
      </button>
-     {open===l.id&&<LevelCard level={l} status={status} unlocked={unlocked} complete={complete} live={levelLive(progress,l.id)} badge={!!r?.badge} you={byYou(progress,l.id)} handsOn={!!r?.handsOnBadge} onStart={()=>onStartLevel(l.id)} onOpen={onOpen} nextId={CAREER_LEVELS.find(x=>x.n===l.n+1)?.id} onStartNext={onStartLevel}/>}
+     {activeId===l.id&&<LevelCard level={l} status={status} unlocked={unlocked} complete={complete} live={levelLive(progress,l.id)} badge={!!r?.badge} you={byYou(progress,l.id)} handsOn={!!r?.handsOnBadge} onStart={()=>onStartLevel(l.id)} onOpen={onOpen} nextId={CAREER_LEVELS.find(x=>x.n===l.n+1)?.id} onStartNext={onStartLevel}/>}
     </li>;})}
   </ol>
+  {!visibleLevels.length&&<div className="atlas-search-empty"><span>No career levels match “{query}”.</span><button type="button" onClick={()=>setQuery('')}>Clear search</button></div>}
  </section>;
 }
 

@@ -3,7 +3,7 @@
    cables, and role to surface immediately relevant CCNA & CCNP exam questions right beside the user's work,
    and manages clean Builder -> Exam Center handoff. Pure. */
 import type {Board,Device} from '../board.ts';
-import {ALL_EXAM_ITEMS,type ExamItem} from './examCenter.ts';
+import {ALL_EXAM_ITEMS,type ExamItem,type ExamTrackId} from './examCenter.ts';
 
 export interface ExamTopicMatch{
  topic:string;
@@ -127,7 +127,16 @@ export function examItemsForTopics(topics:readonly string[],max=12):ExamItem[]{
  return matched.slice(0,Math.max(1,max));
 }
 
-// One-shot handoff store: Network Builder Inspector -> Exam Center (#exams)
+// One-shot handoff store: Network Builder Inspector / Search -> Exam Center (#exams)
 let pendingFocus:ExamFocusHandoff|null=null;
 export function requestExamFocus(f:ExamFocusHandoff):void{pendingFocus=f;}
 export function consumeExamFocus():ExamFocusHandoff|null{const out=pendingFocus;pendingFocus=null;return out;}
+
+let pendingTrack:ExamTrackId|null=null;
+const trackSubs=new Set<(id:ExamTrackId)=>void>();
+export function requestExamTrack(id:ExamTrackId):void{
+ if(trackSubs.size>0){pendingTrack=null;for(const fn of trackSubs)fn(id);}
+ else pendingTrack=id;
+}
+export function consumeExamTrack():ExamTrackId|null{const out=pendingTrack;pendingTrack=null;return out;}
+export function subscribeExamTrack(fn:(id:ExamTrackId)=>void):()=>void{trackSubs.add(fn);return()=>{trackSubs.delete(fn);};}

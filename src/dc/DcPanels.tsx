@@ -8,12 +8,15 @@ import {dcSite,labelOf,readDc,withDc,type DcCalc,type DcModel} from './model.ts'
 import {cableSchedule,compareLayouts,oobPlan,polarityMap,setCrossConnect,setLayout,setPolarity,spaces,spinePlacement,TRAY_FILL} from './structured.ts';
 import {applyTier,facilityOf,facilitySummary,setFacility} from './facility.ts';
 import {liquidPlan} from './liquid.ts';
+import {matchSearch} from '../search.ts';
+import {SearchBar} from '../ui/SearchBar.tsx';
 
 type Change=(b:Board,msg:string)=>void;
 export function CablingTab({board,siteId,model,c,onChange}:{board:Board;siteId:string;model:DcModel;c:DcCalc;onChange:Change}){
  const sc=model.structuredCabling,layouts=useMemo(()=>compareLayouts(board,siteId),[board,siteId]),sp=useMemo(()=>spaces(board,siteId),[board,siteId]);
  const sched=useMemo(()=>cableSchedule(board,siteId),[board,siteId]),oob=useMemo(()=>oobPlan(board,siteId),[board,siteId]),spine=useMemo(()=>spinePlacement(board,siteId).slice(0,3),[board,siteId]);
- const [showAll,setShowAll]=useState(false),pol=polarityMap(sc.polarity);
+ const [showAll,setShowAll]=useState(false),[cableQ,setCableQ]=useState(''),pol=polarityMap(sc.polarity);
+ const filteredCables=useMemo(()=>cableQ.trim()?sched.rows.filter(r=>matchSearch(cableQ,`${r.id} ${r.labelA} ${r.labelB}`,`${r.type} ${r.connector}`)>-1):sched.rows,[sched.rows,cableQ]);
  const download=()=>{const blob=new Blob([sched.csv],{type:'text/csv'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`${dcSite(board,siteId)?.name??'dc'}-cable-schedule.csv`.replace(/\s+/g,'-');a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);};
  const count=(k:string)=>sp.filter(x=>x.kind===k);
  return <div className="dc-dash">
@@ -42,9 +45,10 @@ export function CablingTab({board,siteId,model,c,onChange}:{board:Board;siteId:s
   <h4>OOB management <label className="dcp-inline"><input type="checkbox" checked={sc.oob!==false} onChange={e=>onChange(withDc(board,siteId,m=>{m.structuredCabling.oob=e.target.checked;}),e.target.checked?'OOB network per row included.':'OOB network excluded.')}/> per row</label></h4>
   {sc.oob!==false&&oob&&<><p className="dc-note">{oob.model.switch} + {oob.model.console}, one set per row at the row end.</p><table className="dc-table"><thead><tr><th>Row</th><th>Mgmt ports</th><th>OOB sw</th><th>Console</th><th>Longest</th></tr></thead><tbody>{oob.rows.map(r=><tr key={r.hallId+r.row}><td>{r.row}</td><td>{r.devices}</td><td>{r.oobSwitches}</td><td>{r.consoleServers}</td><td className={r.longestM>90?'bad':''}>{r.longestM} m</td></tr>)}</tbody></table></>}
   <h4>Cable schedule <small>{sched.rows.length} cables · TIA-606 labels</small> <button className="dcp-dl" onClick={download}>Download CSV</button></h4>
+  {sched.rows.length>0&&<SearchBar value={cableQ} onChange={setCableQ} ariaLabel="Filter data center cable schedule" placeholder="Filter cable IDs, racks, ports or fiber types…" count={filteredCables.length} total={sched.rows.length} compact/>}
   <div className="dcp-totals">{sched.totals.map(t=><span key={t.kind}><b>{t.count}</b> {t.kind} · {t.metres} m</span>)}</div>
-  <div className="dc-scroll"><table className="dc-table dc-fibre"><thead><tr><th>ID</th><th>Label A → B</th><th>Type</th><th>Len</th></tr></thead><tbody>{(showAll?sched.rows:sched.rows.slice(0,25)).map(r=><tr key={r.id}><td>{r.id}</td><td>{r.labelA}<small>→ {r.labelB}</small></td><td>{r.type}<small>{r.connector}{r.fibres?` · ${r.fibres}f`:''}{r.polarity!=='—'?` · ${r.polarity}`:''}</small></td><td>{r.lengthM} m<small>{r.slackM?`slack ${r.slackM} m`:''}</small></td></tr>)}</tbody></table></div>
-  {sched.rows.length>25&&<button onClick={()=>setShowAll(x=>!x)}>{showAll?'Show fewer':`Show all ${sched.rows.length}`}</button>}
+  <div className="dc-scroll"><table className="dc-table dc-fibre"><thead><tr><th>ID</th><th>Label A → B</th><th>Type</th><th>Len</th></tr></thead><tbody>{(showAll||cableQ.trim()?filteredCables:filteredCables.slice(0,25)).map(r=><tr key={r.id}><td>{r.id}</td><td>{r.labelA}<small>→ {r.labelB}</small></td><td>{r.type}<small>{r.connector}{r.fibres?` · ${r.fibres}f`:''}{r.polarity!=='—'?` · ${r.polarity}`:''}</small></td><td>{r.lengthM} m<small>{r.slackM?`slack ${r.slackM} m`:''}</small></td></tr>)}</tbody></table></div>
+  {!cableQ.trim()&&filteredCables.length>25&&<button onClick={()=>setShowAll(x=>!x)}>{showAll?'Show fewer':`Show all ${filteredCables.length}`}</button>}
  </div>;
 }
 

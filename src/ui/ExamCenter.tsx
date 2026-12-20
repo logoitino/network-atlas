@@ -1,5 +1,5 @@
 /* Full-screen Certification Exam Center workspace (#exams) for:
-   - Cisco CCNA 200-301 (120 items), CCNP ENCOR 350-401 (60 items), CCNP ENARSI 300-410 (50 items)
+   - Cisco CCNA 200-301 (120 items), CCNP ENCOR 350-401 (65 items), CCNP ENARSI 300-410 (55 items)
    - Arista ACE-A EOS Foundations (40 items) & Arista ACE-P DC EVPN-VXLAN & Automation (40 items)
    Features persistent active-exam pause/resume (survives Exam Home, workspace switches, and browser Back until
    explicitly Submitted or Cancelled), Fisher-Yates unseen-first question & A/B/C/D choice randomization,
@@ -37,9 +37,11 @@ import {
  useActiveExam,
  type ActiveExamSnapshot,
 } from '../learn/examState';
-import {consumeExamFocus,examItemsForTopics,type ExamFocusHandoff} from '../learn/examContext';
-import type {CcnaLabItem} from '../learn/ccna';
-import {withViewTransition} from '../motion/viewTransition';
+import {consumeExamFocus,consumeExamTrack,examItemsForTopics,subscribeExamTrack,type ExamFocusHandoff} from '../learn/examContext.ts';
+import type {CcnaLabItem} from '../learn/ccna.ts';
+import {withViewTransition} from '../motion/viewTransition.ts';
+import {matchSearch,searchExamBank} from '../search.ts';
+import {SearchBar} from './SearchBar.tsx';
 import './exam-center.css';
 
 const CIDR_REF:[string,string,string,string,string][]=[
@@ -89,11 +91,12 @@ export function ExamCenter({
  const savedBoot=useMemo(()=>loadActiveExam(),[]);
  const activeSnap=useActiveExam();
 
- const [trackId,setTrackId]=useState<ExamTrackId>(()=>savedBoot?.trackId??'ccna-200-301');
+ const [trackId,setTrackId]=useState<ExamTrackId>(()=>consumeExamTrack()??savedBoot?.trackId??'ccna-200-301');
  const [mode,setMode]=useState<'study'|'timed'>(()=>savedBoot?.mode??'study');
  const [noBacktrack,setNoBacktrack]=useState<boolean>(()=>savedBoot?.noBacktrack??false);
  const [count,setCount]=useState<number>(20);
  const [fmtFilter,setFmtFilter]=useState<FormatFilter>('all');
+ const [topicQuery,setTopicQuery]=useState<string>('');
  const [tipsOn,setTipsOn]=useState<boolean>(()=>savedBoot?.tipsOn??true);
  const [stage,setStage]=useState<ExamStage>(()=>{
   if(savedBoot&&running&&hydrateItems(savedBoot).length>0)return 'active';
@@ -183,6 +186,17 @@ export function ExamCenter({
   }else if(running&&stageRef.current==='lobby'&&loadActiveExam())resumeSavedExam();
  },[running]); // eslint-disable-line react-hooks/exhaustive-deps
 
+ useEffect(()=>{
+  const apply=(id:ExamTrackId)=>{
+   if(stageRef.current==='active'){stageRef.current='lobby';pauseActiveExam();setConfirmCancel(false);setStage('lobby');}
+   else if(stageRef.current==='report'){stageRef.current='lobby';setFocusBanner(null);setStage('lobby');}
+   setTrackId(id);setFmtFilter('all');setConfirmReplace(false);setCount(c=>Math.min(c,examItemsForTrack(id).length));
+  };
+  const req=consumeExamTrack();
+  if(req)apply(req);
+  return subscribeExamTrack(apply);
+ },[]);
+
  // Warn before closing browser tab while a live exam is running (standard non-sandboxed browsers)
  useEffect(()=>{
   if(stage!=='active')return;
@@ -195,10 +209,11 @@ export function ExamCenter({
  const fullBank=useMemo(()=>examItemsForTrack(trackId),[trackId]);
  const seenCount=useMemo(()=>loadSeenExamIds(trackId).length,[trackId,seenTick]);
  const filteredPool=useMemo(()=>{
-  if(fmtFilter==='all')return fullBank;
-  if(fmtFilter==='exhibit')return fullBank.filter(x=>Boolean(x.exhibit));
-  return fullBank.filter(x=>x.format===fmtFilter);
- },[fullBank,fmtFilter]);
+  const base=topicQuery.trim()?searchExamBank(topicQuery,trackId):fullBank;
+  if(fmtFilter==='all')return base;
+  if(fmtFilter==='exhibit')return base.filter(x=>Boolean(x.exhibit));
+  return base.filter(x=>x.format===fmtFilter);
+ },[fullBank,fmtFilter,topicQuery,trackId]);
 
  // Countdown timer in Timed Exam Mode (runs ONLY while actively viewing the exam)
  useEffect(()=>{
@@ -213,7 +228,7 @@ export function ExamCenter({
   const seed=randomExamSeed();
   const seenIds=loadSeenExamIds(trackId);
   const want=Math.min(count,filteredPool.length);
-  const rawSession=fmtFilter==='all'
+  const rawSession=fmtFilter==='all'&&!topicQuery.trim()
    ?buildExamSession(trackId,want,{seed,seenIds,shuffleChoices:false})
    :buildFilteredExamSession(filteredPool,want,{seed,seenIds,shuffleChoices:false});
   if(!rawSession.length)return;
@@ -462,12 +477,17 @@ export function ExamCenter({
     <strong>{ALL_EXAM_ITEMS.length}-Question Multi-Vendor Exam Simulator (Cisco CCNA/CCNP + Arista ACE-A/ACE-P):</strong> Every session shuffles both question order (prioritizing unseen questions first) and A/B/C/D answer letters, and stays saved across navigation until you finish or cancel. Original simulator practice — not copyrighted vendor exam dumps.
    </div>
 
+   <div style={{marginBottom:12}}>
+    <SearchBar value={topicQuery} onChange={setTopicQuery} ariaLabel="Search exam topics and questions" placeholder="Filter exam questions by protocol, command, or domain (OSPF, BGP, EVPN, STP, IPv6, ACL, NAT)…" count={filteredPool.length} total={fullBank.length}/>
+   </div>
+
    <section className="exam-tracks" aria-label="Certification tracks">
     {EXAM_TRACKS.map(t=>{
-     const n=examItemsForTrack(t.id).length;
+     const n=topicQuery.trim()?searchExamBank(topicQuery,t.id).length:examItemsForTrack(t.id).length;
      const on=t.id===trackId;
-     return <button key={t.id} type="button" className={`exam-track-card${on?' is-on':''}`} aria-pressed={on} onClick={()=>{setTrackId(t.id);setFmtFilter('all');setConfirmReplace(false);setCount(c=>Math.min(c,n));}}>
-      <div className="exam-track-head"><span className="exam-badge">{t.level} · {t.code}</span><small>{n} questions</small></div>
+     if(topicQuery.trim()&&n===0&&matchSearch(topicQuery,`${t.code} ${t.title}`,t.subtitle)<0&&!on)return null;
+     return <button key={t.id} type="button" className={`exam-track-card${on?' is-on':''}`} aria-pressed={on} onClick={()=>{setTrackId(t.id);setFmtFilter('all');setConfirmReplace(false);setCount(c=>Math.min(c,examItemsForTrack(t.id).length));}}>
+      <div className="exam-track-head"><span className="exam-badge">{t.level} · {t.code}</span><small>{topicQuery.trim()?`${n} matching`:`${n} questions`}</small></div>
       <h2>{t.title}</h2>
       <p>{t.subtitle}</p>
       <div className="exam-dom-chips">{t.domains.map(d=><span key={d.id}>{d.number}. {d.title} ({d.weightPct}%)</span>)}</div>

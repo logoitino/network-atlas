@@ -5,12 +5,16 @@
 
 export type LearnScreenTarget=
  |{kind:'path'}
+ |{kind:'exercise';id:string}
+ |{kind:'dayone';lessonId:string;title:string}
+ |{kind:'howto';scenarioId:string;title:string}
+ |{kind:'mission';missionId:string;title:string}
  |{kind:'protolab';scenario?:string}
- |{kind:'academy'}
+ |{kind:'academy';ticketId?:string}
  |{kind:'handbook';card?:string}
  |{kind:'drills';deck?:string}
  |{kind:'coach';tab?:'ask'|'ccna';query?:string}
- |{kind:'procedures'};
+ |{kind:'procedures';procId?:string};
 
 let pending:LearnScreenTarget|null=null;
 const listeners=new Set<(t:LearnScreenTarget)=>void>();
