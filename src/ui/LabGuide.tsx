@@ -3,8 +3,9 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Board} from '../board';
 import type {NetRuntime} from '../net/types';
 import type {Exercise,ExerciseTask} from '../exercises/types';
-import {EXERCISES,UI_SOLVERS,catalogStages} from '../exercises/index';
-import {adaptiveHint} from '../exercises/skills';
+import {EXERCISES,UI_SOLVERS,catalogStages} from '../exercises/index.ts';
+import {CCIE_EI_CAPSTONE_ID,CCIE_EI_EXERCISE_IDS,CCIE_EI_TECHNOLOGIES} from '../exercises/ccieTrack.ts';
+import {adaptiveHint} from '../exercises/skills.ts';
 
 import type {ExerciseState} from './builderSession.ts';
 export {EXERCISE_KEY,loadExerciseState,saveExerciseState,type ExerciseState} from './builderSession.ts';
@@ -47,7 +48,8 @@ export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,
  const onDown=(e:React.PointerEvent)=>{if((e.target as HTMLElement).closest('button,input,select'))return;const r=box.current?.getBoundingClientRect(),p=box.current?.offsetParent?.getBoundingClientRect();if(!r||!p)return;drag.current={dx:e.clientX-r.left+p.left,dy:e.clientY-r.top+p.top};(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);};
  const onMove=(e:React.PointerEvent)=>{const d=drag.current;if(!d)return;const p=box.current?.offsetParent?.getBoundingClientRect();if(!p)return;setPos({x:Math.max(0,Math.min(p.width-120,e.clientX-d.dx)),y:Math.max(0,Math.min(p.height-40,e.clientY-d.dy))});};
  if(min)return <button className={`lab-guide-pill${done?' done':''}`} style={style} onClick={()=>setMin(false)} aria-label="Open exercise panel">{ex?<><b>{pct}%</b> {ex.title}</>:<>Exercises</>}</button>;
- const tracks=['All',...new Set(EXERCISES.map(e=>e.track))];
+ const tracks=['All','CCIE EI',...new Set(EXERCISES.map(e=>e.track))];
+ const visibleExercises=filter==='All'?EXERCISES:filter==='CCIE EI'?EXERCISES.filter(e=>CCIE_EI_EXERCISE_IDS.has(e.id)):EXERCISES.filter(e=>e.track===filter);
  return <section ref={box} className="lab-guide" style={style} role="dialog" aria-label="Exercise panel">
   <header onPointerDown={onDown} onPointerMove={onMove} onPointerUp={()=>{drag.current=null;}}>
    <span className="lg-grip" aria-hidden="true">⋮⋮</span>
@@ -58,9 +60,9 @@ export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,
    <button onClick={onClose} aria-label="Close exercise panel">×</button>
   </header>
   {!ex?<div className="lg-body">
-   <p className="fine">Each exercise loads a starting topology and checks your work live. Configure with the CLI, the Config tab or the Desktop.</p>
+   <p className="fine">{filter==='CCIE EI'?'CCIE Enterprise Infrastructure v1.1/v1.2: practice each of the 16 blueprint protocols in isolation, or launch the full 23-node multi-layer capstone.':'Each exercise loads a starting topology and checks your work live. Configure with the CLI, the Config tab or the Desktop.'}</p>
    <div className="lg-filters" role="group" aria-label="Exercise tracks">{tracks.map(t=><button key={t} aria-pressed={filter===t} onClick={()=>setFilter(t)}>{t}</button>)}</div>
-   <ol className="lg-catalog">{EXERCISES.filter(e=>filter==='All'||e.track===filter).map(e=><li key={e.id}><button onClick={()=>onStart(e)} aria-label={`Start ${e.title}`}>
+   <ol className="lg-catalog">{visibleExercises.map(e=><li key={e.id}><button onClick={()=>onStart(e)} aria-label={`Start ${e.title}`}>
     <span className="lg-level" style={{background:LEVEL_COLOR[e.level]}}>{e.level}</span><strong>{e.title}</strong><small>{e.summary}</small><span className="lg-meta">{e.track} · {e.tasks.length} tasks · ~{e.minutes} min</span></button></li>)}
     {!EXERCISES.length&&<li className="fine">Exercises are loading in the next build.</li>}</ol>
   </div>:<div className="lg-body">
@@ -100,6 +102,29 @@ export function ExerciseCatalog({onOpen}:{onOpen:(id:string)=>void}){
  return <section className="ex-catalog" aria-label="Guided exercise catalog">
   <header><h2>Guided exercises</h2><p>A step-by-step path from your first switch to a data center. Each activity opens beside your topology with live checks, hints and model answers. New to networking? Start with <b>Zero to network</b>.</p>
    <div className="ex-progress"><div className="sk-bar"><span style={{width:`${Math.round(doneN/Math.max(1,all.length)*100)}%`}}/></div><span>{doneN} of {all.length} complete</span>{next&&<button className="primary" onClick={()=>onOpen(next.id)}>{doneN?'Continue':'Start'}: {next.title}</button>}</div></header>
+  <div className="ex-track" aria-label="CCIE Enterprise Infrastructure 16-technology track">
+   <h3><span className="ex-stage-n">EI</span>CCIE Enterprise Infrastructure v1.2 — 16 Protocol Labs &amp; 23-Node Capstone<small>{CCIE_EI_TECHNOLOGIES.filter(t=>prog[t.exerciseId]?.completedAt).length}/16</small></h3>
+   <p className="fine" style={{margin:'0 0 10px'}}>Single out and master each of the 16 CCIE EI v1.1/v1.2 blueprint technologies in its own focused topology, or test everything together in the 23-node full-stack lab (also available fully working under <b>File ▸ Load lab ▸ CCIE Enterprise Infrastructure v1.2</b>).</p>
+   <div className="ex-grid">
+    {CCIE_EI_TECHNOLOGIES.map((t,ti)=>{
+     const done=Boolean(prog[t.exerciseId]?.completedAt);
+     return <button key={t.id} className={`ex-card${done?' done':''}`} onClick={()=>onOpen(t.exerciseId)} aria-label={`Practice ${t.name}: open focused lab`}>
+      <span className="ex-num">{done?'✓':ti+1}</span>
+      <span className="lg-level" style={{background:'#1e5b88'}}>{t.domain}</span>
+      <strong>{t.name}</strong>
+      <small>{t.blurb}</small>
+      <span className="lg-meta">Single-protocol lab · Click to practice</span>
+     </button>;
+    })}
+    <button className={`ex-card${prog[CCIE_EI_CAPSTONE_ID]?.completedAt?' done':''}`} onClick={()=>onOpen(CCIE_EI_CAPSTONE_ID)} aria-label="Open CCIE Enterprise Infrastructure v1.2 23-Node Full-Stack Lab">
+     <span className="ex-num">{prog[CCIE_EI_CAPSTONE_ID]?.completedAt?'✓':'★'}</span>
+     <span className="lg-level" style={{background:'#6b43bf'}}>23-Node Capstone</span>
+     <strong>CCIE Enterprise Infrastructure v1.2 — Full-Stack Lab</strong>
+     <small>ISP-R1 · WAN-R1/R2 · FW-1/FW-2 (GRE+IPsec) · CORE-R1..R4 (iBGP/MPLS) · DISTR-R1..R4 (OSPF/EIGRP/EVPN/HSRP) · ACCESS-SW1..SW4 (LACP/MST) · VLANs 10–60</small>
+     <span className="lg-meta">5 multi-layer tasks · ~45 min</span>
+    </button>
+   </div>
+  </div>
   {stages.map((st,si)=>{const sd=st.exercises.filter(e=>prog[e.id]?.completedAt).length;return <div key={st.stage} className="ex-track"><h3><span className="ex-stage-n">{si+1}</span>{st.stage}<small>{sd}/{st.exercises.length}</small></h3><div className="ex-grid">{st.exercises.map(e=>{n++;const done=Boolean(prog[e.id]?.completedAt),isNext=next?.id===e.id;return <button key={e.id} className={`ex-card${done?' done':''}${isNext?' next':''}`} onClick={()=>onOpen(e.id)} aria-label={`Open ${e.title} in Network Builder`}>
    <span className="ex-num">{done?'✓':n}</span><span className="lg-level" style={{background:LEVEL_COLOR[e.level]}}>{e.level}</span><strong>{e.title}</strong><small>{e.summary}</small><span className="lg-meta">{e.tasks.length} tasks · ~{e.minutes} min{isNext?' · Up next':''}</span></button>;})}</div></div>;})}
  </section>;

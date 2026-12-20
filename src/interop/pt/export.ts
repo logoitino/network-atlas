@@ -12,7 +12,7 @@ import {writePtServices} from './services.ts';
 import {PT_SCALE} from './import.ts';
 
 export type ExportResult={xml:string;dropped:string[]};
-const DROP_CFG=/^(Building configuration|Current configuration|version |end$|!|license |platform |transceiver |hardware |memory |diagnostic |redundancy|license udi|boot-)/;
+const DROP_CFG=/^(Building configuration|Current configuration|version |end$|!|license udi|platform |transceiver |hardware |memory |diagnostic |redundancy|boot-)/;
 
 /** The device's running-config minus what a factory unit of the same model already has (blocks identical to the
     factory rendering are left out), so the export carries only what was configured. */
@@ -45,7 +45,7 @@ function usesFeature(b:Board,id:string):boolean{
   case 'poe':return b.devices.some(d=>['ap','phone'].includes(d.kind)||/camera|g5-/.test(String(d.modelKey)));
   case 'power':return b.racks.length>0||(b.serviceCables??[]).some(c=>c.media==='power');
   case 'mlag':return has(n=>(n as {mlag?:unknown}).mlag);
-  case 'vxlan':return has(n=>(n as {vxlan?:unknown}).vxlan);
+  case 'vxlan':return has(n=>(n as {vxlan?:unknown;eos?:{vxlan?:unknown}}).vxlan??(n as {eos?:{vxlan?:unknown}}).eos?.vxlan);
   case 'fwha':return b.devices.filter(d=>d.kind==='firewall').length>1;
   case 'rf':return b.devices.some(d=>d.kind==='ap');
   case 'qos':case 'nbar':return has(n=>(n as {qosMqc?:unknown}).qosMqc);

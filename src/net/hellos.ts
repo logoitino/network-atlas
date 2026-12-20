@@ -10,7 +10,7 @@ import type {Board,Device} from '../board.ts';
 import {at} from '../board.ts';
 import type {SimEvent,SimResult,PduKind} from './types.ts';
 import {headers,type Pdu} from './pdu.ts';
-import {deliver,Rec,pk,egressTag,isL2Port,isRouterDev,stpPriority,stpIsMst,stpOff,mstRegion,stpBridgeOf,ripOn,eigrpOn,inList,ifCfgOf,fhrpProtoOf,cableComp,type Ctx,type L3If} from './topology.ts';
+import {deliver,Rec,pk,egressTag,isL2Port,isRouterDev,stpPriority,stpIsMst,stpOff,mstRegion,stpBridgeOf,ripOn,eigrpOn,inList,ifCfgOf,fhrpProtoOf,cableComp,peerTunKey,type Ctx,type L3If} from './topology.ts';
 import {stpModeOf} from './stpMode.ts';
 import {discoveryOn} from './phys.ts';
 import {portStat,macFor} from '../portTelemetry.ts';
@@ -63,7 +63,18 @@ export function protocolHellos(c:Ctx,b:Board,opts:{protocols?:HelloProto[]}={},d
  /** multicast / broadcast IP hello delivered over layer 2. `judge` says why a receiver does not take it (null = it does);
     a host never runs these protocols: its network card has not joined the group (or nothing listens on the port). */
  const flood=(P:HelloProto,from:L3If,src:string,dstIp:string,pdu:Pdu,summary:string,l3:string[],judge:(i:L3If)=>string|null)=>{
-  if(!room(P))return;const dst=dstIp.includes(':')?dstIp:dstIp==='255.255.255.255'?BCAST_MAC:mcastMac(dstIp);
+  if(!room(P))return;
+  if(from.kind==='tun'){
+   const ptk=peerTunKey(c,from);if(!ptk)return;
+   const peerIf=[...c.ifs.values()].flat().find(x=>x.key===ptk);if(!peerIf)return;
+   const hs=headers(pdu,{src:'00:00:00:00:00:00',dst:'00:00:00:00:00:00',tag:null});
+   const tunL=[...l3,`Tunnel encapsulation: ${from.name} → ${peerIf.dev.name} ${peerIf.name}`];
+   rec.emit({device:from.dev.id,fromPort:from.name,toPort:peerIf.name,nextDevice:peerIf.dev.id,kind:P as PduKind,summary:`${summary} (over ${from.name})`,layers:{in:[],out:tunL},headers:hs,action:'send'});rec.t+=0.05;
+   const why=judge(peerIf);
+   rec.emit({device:peerIf.dev.id,lastDevice:from.dev.id,fromPort:peerIf.name,kind:P as PduKind,summary:`${summary} (over ${peerIf.name})`,layers:{in:tunL,out:[]},headers:hs,action:why?'drop':'receive',...(why?{reason:why}:{})});rec.t+=0.05;
+   sent(P,1);return;
+  }
+  const dst=dstIp.includes(':')?dstIp:dstIp==='255.255.255.255'?BCAST_MAC:mcastMac(dstIp);
   const start=rec.events.length,heard=deliver(c,null,rec,from,{src,dst,kind:P as PduKind,summary,l3,pdu});let n=0;
   for(let k=start;k<rec.events.length;k++){const e=rec.events[k];
    /* the frame starts here: deliver() floods multicast out of the origin as it would at a switch; at its own source it is a send */

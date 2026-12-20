@@ -62,9 +62,10 @@ export function registerDeepVrf(A:DeepApi){const {confG,ifG,execG,xG,bgpG,edit,o
  confG.add('router ospf <PID> vrf <WORD>',(c:Any,a:string[])=>{if(!A.extOf(c.d).vrfs?.[a[1]])return ok(`% VRF ${a[1]} not configured`);const r=edit(c,(n:Any)=>{n.ospfVrfs??={};n.ospfVrfs[a[1]]??={pid:+a[0],networks:[]};});return {...r,session:{...c.s,mode:'x',cobj:`ospfvrf:${a[1]}`}};})
   .add('no router ospf <PID> vrf <WORD>',(c:Any,a:string[])=>edit(c,(n:Any)=>{if(n.ospfVrfs)delete n.ospfVrfs[a[1]];}));
  const O=(c:Any,fn:(o:Any)=>string|void)=>{const k=kindOf(c);if(k[0]!=='ospfvrf')return ok(caretFor(c,0));return edit(c,(n:Any)=>fn(n.ospfVrfs[k[1]]));};
+ const pPass=(xG.parse('passive-interface Vlan10') as Any)?.run;
  xG.add('network <A.B.C.D> <A.B.C.D> area <WORD>',(c:Any,a:string[])=>O(c,o=>{const area=A.isIp(a[2])?a[2].split('.').map(Number).reduce((x:number,y:number)=>x*256+y,0):+a[2];o.networks=[...o.networks.filter((x:Any)=>!(x.net===a[0]&&x.wildcard===a[1])),{net:a[0],wildcard:a[1],area}];}))
   .add('router-id <A.B.C.D>',(c:Any,a:string[])=>kindOf(c)[0]==='ospfvrf'?O(c,o=>{o.routerId=a[0];}):(pRid?pRid(c,a):ok(caretFor(c,0))))
-  .add('passive-interface <WORD>',(c:Any,a:string[])=>O(c,o=>{const p=A.resolveIf(c.d,a[0])??a[0];o.passive=[...new Set([...(o.passive??[]),p])];}))
+  .add('passive-interface <WORD>',(c:Any,a:string[])=>kindOf(c)[0]==='ospfvrf'?O(c,o=>{const p=A.resolveIf(c.d,a[0])??a[0];o.passive=[...new Set([...(o.passive??[]),p])];}):(pPass?pPass(c,a):ok(caretFor(c,0))))
   .add('redistribute bgp <N>',(c:Any,a:string[])=>O(c,o=>{o.redistribute=[...(o.redistribute??[]).filter((r:Any)=>r.from!=='bgp'),{from:'bgp',id:+a[0]}];}))
   .add('redistribute bgp <N> subnets',(c:Any,a:string[])=>O(c,o=>{o.redistribute=[...(o.redistribute??[]).filter((r:Any)=>r.from!=='bgp'),{from:'bgp',id:+a[0]}];}));
  // ---- BGP: vpnv4 + per-VRF address families

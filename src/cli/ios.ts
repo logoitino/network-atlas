@@ -262,11 +262,16 @@ function addShow(G:G,priv:boolean){
  sh('cable-diagnostics tdr interface <IF>',(c,a)=>P.iosTdr(c.b,c.d,nmOf(c),a[0]));
  sh('interfaces <IF>',(c,a)=>showIf(c,a[0]));sh('interfaces <IF> status',(c,a)=>isSw(c.d)?S.showIntStatus(c.b,c.d).split('\n').filter((l,i)=>i<2||l.startsWith(cliName(c.d,a[0])+' ')).join('\n'):caretFor(c,c.raw.lastIndexOf('status')));
  const tunShow=(c:Ctx,k:string):string=>{
+  const ic=((c.d.net as {iosCrypto?:{tunnels?:Record<string,{ip?:string;mask?:string;src?:string;dst?:string;mode?:string;profile?:string;desc?:string;mtu?:number;mss?:number;shutdown?:boolean}>}})?.iosCrypto?.tunnels?.[k]);
   const vp=(c.d.net?.vpn?.ipsec??[]).find(x=>x.name===`Tunnel${k}`);
-  const ic=((c.d.net as {iosCrypto?:{tunnels?:Record<string,{ip?:string;mask?:string;src?:string;dst?:string;mtu?:number;mss?:number;shutdown?:boolean}>}})?.iosCrypto?.tunnels?.[k]);
   if(!vp&&!ic)return `% Tunnel${k} does not exist`;
-  const ip=vp?.tunnelIp?.ip??ic?.ip,msk=vp?.tunnelIp?.mask??ic?.mask,mtu=vp?.mtu??ic?.mtu??1400,mss=vp?.mss??ic?.mss,up=!(vp?.shutdown||ic?.shutdown);
-  return [`Tunnel${k} is ${up?'up':'administratively down'}, line protocol is ${up?'up':'down'}`,'  Hardware is Tunnel',...(ip&&msk?[`  Internet address is ${ip}/${mask2len(msk)}`]:[]),`  MTU ${mtu} bytes, BW 100 Kbit/sec, DLY 50000 usec`,...(mss?[`  TCP MSS adjusted to ${mss} bytes`]:[]),'  Tunnel protocol/transport IPSEC/IP'].join('\n');
+  const sa=V.sas(c.b,c.d,c.rt).find(s=>s.name===`Tunnel${k}`);
+  const adminDown=Boolean(vp?.shutdown||ic?.shutdown);
+  const protoUp=!adminDown&&(sa?sa.state==='up':Boolean(vp));
+  const ip=vp?.tunnelIp?.ip??ic?.ip,msk=vp?.tunnelIp?.mask??ic?.mask,mss=vp?.mss??ic?.mss;
+  const isIpsecVti=(ic?.mode??(vp?.encap==='gre'||vp?.encap==='gre-ipsec'?'gre':'ipsec'))==='ipsec';
+  const transMtu=sa?.mtu??(isIpsecVti?1438:vp?.encap==='gre-ipsec'?(vp.esp.mode==='transport'?1426:1406):1476);
+  return [`Tunnel${k} is ${adminDown?'administratively down':'up'}, line protocol is ${protoUp?'up':'down'}`,'  Hardware is Tunnel',...(ic?.desc?[`  Description: ${ic.desc}`]:[]),...(ip&&msk?[`  Internet address is ${ip}/${mask2len(msk)}`]:[]),`  MTU ${ic?.mtu??vp?.mtu??9938} bytes, BW 100 Kbit/sec, DLY 50000 usec`,...(mss?[`  TCP MSS adjusted to ${mss} bytes`]:[]),...(ic?.src||ic?.dst?[`  Tunnel source ${ic?.src??'UNKNOWN'}, destination ${ic?.dst??'UNKNOWN'}`]:[]),`  Tunnel protocol/transport ${isIpsecVti?'IPSEC/IP':'GRE/IP'}`,`  Tunnel transport MTU ${transMtu} bytes`,...(ic?.profile?[`  Tunnel protection via IPSec (profile "${ic.profile}")`]:[]),...(!protoUp&&sa?.reason?[`  Line protocol down: ${sa.reason}`]:[]),`     ${sa?.pktsDec??0} packets input, ${sa?.bytesDec??0} bytes, 0 no buffer`,`     ${sa?.pktsEnc??0} packets output, ${sa?.bytesEnc??0} bytes, 0 underruns`].join('\n');
  };
  sh('interfaces loopback <N>',(c,a)=>loShow(c,a[0]));sh('interfaces tunnel <N>',(c,a)=>tunShow(c,a[0]));sh('interfaces <WORD>',(c,a)=>{const m=a[0].match(/^(?:lo|loopback)(\d+)$/i);if(m)return loShow(c,m[1]);const tm=a[0].match(/^tu(?:n(?:n(?:e(?:l)?)?)?)?(\d+)$/i);if(tm)return tunShow(c,tm[1]);return caretFor(c,c.raw.toLowerCase().indexOf(a[0].toLowerCase()));});sh('interfaces',c=>ports(c.d).map(p=>showIf(c,p)).join('\n'));sh('interface',c=>c.f==='nxos'?ports(c.d).map(p=>showIf(c,p)).join('\n'):caretFor(c,c.raw.length)); /* A376: bare NX-OS `show interface` lists every port */
  sh('interfaces <IF> transceiver',(c,a)=>c.f==='eos'?P.eosTransceiver(c.b,c.d,nmOf(c),a[0]):P.iosTransceiver(c.b,c.d,nmOf(c),false,a[0]));sh('interfaces <IF> transceiver detail',(c,a)=>c.f==='eos'?P.eosTransceiver(c.b,c.d,nmOf(c),a[0]):P.iosTransceiver(c.b,c.d,nmOf(c),true,a[0]));
@@ -1238,6 +1243,7 @@ vxlanG.add('vxlan source-interface <WORD>',(c,a)=>eosEdit(c,x=>{x.vxlan!.src=a[0
 bgpG.add('address-family evpn',c=>c.f!=='eos'?ok(caretFor(c,c.raw.indexOf('evpn'))):{session:{...c.s,af:'evpn'},output:''}).add('address-family ipv4 unicast',c=>({session:{...c.s,af:'ipv4'},output:''})).add('address-family ipv4',c=>({session:{...c.s,af:'ipv4'},output:''}))
  .add('address-family l2vpn evpn',c=>({session:{...c.s,af:'evpn'},output:''}));
 bgpG.add('neighbor <A.B.C.D> activate',(c,a)=>c.s.af==='evpn'?eosEdit(c,x=>{x.evpn??={peers:[],macvrf:{}};if(!x.evpn.peers.includes(a[0]))x.evpn.peers.push(a[0]);}):ok());
+bgpG.add('neighbor <A.B.C.D> send-community both',()=>ok()).add('neighbor <A.B.C.D> send-community extended',()=>ok());
 bgpG.add('no neighbor <A.B.C.D> activate',(c,a)=>eosEdit(c,x=>{if(x.evpn)x.evpn.peers=x.evpn.peers.filter(p=>p!==a[0]);}));
 bgpG.add('vlan <N>',(c,a)=>c.f!=='eos'?ok(caretFor(c,0)):{...eosEdit(c,x=>{x.evpn??={peers:[],macvrf:{}};x.evpn.macvrf[a[0]]??={};}),session:{...c.s,mode:'macvrf',macvrf:a[0]}});
 const mv=(c:Ctx,fn:(m:{rd?:string;rt?:string[];learned?:boolean})=>void)=>eosEdit(c,x=>{x.evpn??={peers:[],macvrf:{}};fn(x.evpn.macvrf[c.s.macvrf!]??={});});
@@ -1392,15 +1398,34 @@ export {dtpResolve};
 // ------------------------------------------------------------------ IOS IPsec: ISAKMP policies/keys, transform sets, IPsec profiles, crypto maps, VTI tunnels
 type IosCrypto={isakmp:Record<string,{enc?:string;hash?:string;auth?:string;group?:number;lifetime?:number}>;keys:Record<string,string>;tsets:Record<string,{enc:string;hash:string;mode?:string}>;
  profiles:Record<string,{tset?:string;pfs?:number;lifetime?:number}>;maps:Record<string,Record<string,{peer?:string;tset?:string;acl?:string;pfs?:number}>>;mapIf:Record<string,string>;
- tunnels:Record<string,{ip?:string;mask?:string;src?:string;dst?:string;mode?:string;profile?:string;shutdown?:boolean;desc?:string;mtu?:number;mss?:number}>};
+ tunnels:Record<string,{ip?:string;mask?:string;src?:string;dst?:string;mode?:string;profile?:string;shutdown?:boolean;desc?:string;mtu?:number;mss?:number;ospfPid?:number;ospfArea?:number}>};
 const cryptoOf=(n:NetExt):IosCrypto=>{const x=n as NetExt&{iosCrypto?:IosCrypto};return x.iosCrypto??={isakmp:{},keys:{},tsets:{},profiles:{},maps:{},mapIf:{},tunnels:{}};};
 /** Rebuild NetConfig.vpn.ipsec (the engine's tunnel model) from the IOS crypto objects. */
 function cryptoDerive(d:Device,n:NetExt){const c=cryptoOf(n);const pol=Object.entries(c.isakmp).sort((a,b)=>+a[0]-+b[0])[0]?.[1];
  const ike={version:1 as const,enc:(pol?.enc??'des').replace(/\s+/g,''),hash:pol?.hash??'sha',dh:pol?.group??1,lifetime:pol?.lifetime??86400};
- const espOf=(ts?:string,pfs?:number,life?:number)=>{const t=ts?c.tsets[ts]:undefined;return {enc:t?.enc??'none',hash:t?.hash??'none',...(pfs?{pfs}:{}),...(life?{lifetime:life}:{})};};
+ const espOf=(ts?:string,pfs?:number,life?:number)=>{const t=ts?c.tsets[ts]:undefined;return {enc:t?.enc??'none',hash:t?.hash??'none',...(pfs?{pfs}:{}),...(life?{lifetime:life}:{}),...(t?.mode?{mode:t.mode as 'tunnel'|'transport'}:{})};};
  const psk=(peer:string)=>c.keys[peer]??c.keys['0.0.0.0']??'';const out:IpsecTunnel[]=[];
- for(const [k,t] of Object.entries(c.tunnels)){if(t.mode!=='ipsec'||!t.profile||!t.dst)continue;const pr=c.profiles[t.profile];const src=t.src?(isIp(t.src)?`ip:${t.src}`:resolveIf(d,t.src)??`ip:${t.src}`):'';
-  out.push({name:`Tunnel${k}`,kind:'vti',local:src,peer:t.dst,psk:psk(t.dst),ike,esp:espOf(pr?.tset,pr?.pfs,pr?.lifetime),localNets:[],remoteNets:[],...(t.ip&&t.mask?{tunnelIp:{ip:t.ip,mask:t.mask}}:{}),vendor:'ios',...(t.shutdown?{shutdown:true}:{}),...(t.mtu?{mtu:t.mtu}:{}),...(t.mss?{mss:t.mss}:{})});}
+ for(const [k,t] of Object.entries(c.tunnels)){
+  if(!t.dst)continue;
+  const mode=t.mode??'gre'; // IOS Tunnel interfaces default to GRE/IP (`tunnel mode gre ip`)
+  if(mode==='ipsec'&&!t.profile)continue;
+  const encap:IpsecTunnel['encap']=mode==='ipsec'?'ipsec':t.profile?'gre-ipsec':'gre';
+  const pr=t.profile?c.profiles[t.profile]:undefined;
+  const src=t.src?(isIp(t.src)?`ip:${t.src}`:/^lo(?:opback)?\d+$/i.test(t.src)?t.src.replace(/^lo(?:opback)?/i,'Loopback'):resolveIf(d,t.src)??`ip:${t.src}`):'';
+  out.push({
+   name:`Tunnel${k}`,kind:'vti',encap,local:src,peer:t.dst,
+   psk:encap==='gre'?'':psk(t.dst),
+   ike:encap==='gre'?{version:1,enc:'none',hash:'none',dh:0}:ike,
+   esp:encap==='gre'?{enc:'none',hash:'none'}:espOf(pr?.tset,pr?.pfs,pr?.lifetime),
+   localNets:[],remoteNets:[],
+   ...(t.ip&&t.mask?{tunnelIp:{ip:t.ip,mask:t.mask}}:{}),
+   vendor:'ios',
+   ...(t.shutdown?{shutdown:true}:{}),
+   ...(t.mtu?{mtu:t.mtu}:{}),
+   ...(t.mss?{mss:t.mss}:{}),
+   ...(t.ospfArea!==undefined?{ospfArea:t.ospfArea}:{}),
+  });
+ }
  for(const [port,map] of Object.entries(c.mapIf))for(const [seq,e] of Object.entries(c.maps[map]??{}).sort((a,b)=>+a[0]-+b[0])){if(!e.peer)continue;const acl=e.acl?n.acls?.[e.acl]:undefined;
   const sel=(r:AclRule,which:'src'|'dst')=>{const a=r[which];const w=(r as Record<string,unknown>)[which+'Wild'] as string|undefined;if(!a||a==='any')return {prefix:'0.0.0.0',mask:'0.0.0.0'};if(a.startsWith('host '))return {prefix:a.slice(5),mask:'255.255.255.255'};return {prefix:a,mask:w?w.split('.').map(o=>String(255-Number(o))).join('.'):'255.255.255.255'};};
   const rules=(acl?.rules??[]).filter(r=>r.action==='permit');
@@ -1431,9 +1456,10 @@ ifG.add('crypto map <WORD>',(c,a)=>{const v=vpnOnly(c);if(v)return v;if(c.s.mode
 const tun=(c:Ctx,k:string)=>vpnOnly(c)??{...cedit(c,x=>{x.tunnels[k]??={};}),session:{...c.s,mode:'tunnel',port:'Tunnel'+k,cobj:k}};
 confG.add('interface tunnel <N>',(c,a)=>tun(c,a[0])).add('no interface tunnel <N>',(c,a)=>cedit(c,x=>{delete x.tunnels[a[0]];}));
 const tu=(c:Ctx,fn:(t:IosCrypto['tunnels'][string],x:IosCrypto)=>string|void)=>cedit(c,x=>fn((x.tunnels[c.s.cobj!]??={}),x));
-tunG.add('ip address <A.B.C.D> <MASK>',(c,a)=>tu(c,t=>{t.ip=a[0];t.mask=a[1];})).add('no ip address',c=>tu(c,t=>{delete t.ip;delete t.mask;})).add('tunnel source <WORD>',(c,a)=>tu(c,t=>{if(!isIp(a[0])&&!resolveIf(c.d,a[0]))return `% Invalid interface ${a[0]}`;t.src=a[0];}))
- .add('tunnel destination <A.B.C.D>',(c,a)=>tu(c,t=>{t.dst=a[0];})).add('tunnel mode ipsec ipv4',c=>tu(c,t=>{t.mode='ipsec';})).add('tunnel mode gre ip',c=>tu(c,t=>{t.mode='gre';return '% Note: GRE tunnels are not forwarded by this lab engine (IPsec VTI is) — use tunnel mode ipsec ipv4';}))
- .add('tunnel protection ipsec profile <WORD>',(c,a)=>tu(c,(t,x)=>{if(!x.profiles[a[0]])return `% IPsec profile ${a[0]} does not exist`;t.profile=a[0];})).add('description <LINE>',(c,a)=>tu(c,t=>{t.desc=a[0];}))
+tunG.add('ip address <A.B.C.D> <MASK>',(c,a)=>tu(c,t=>{t.ip=a[0];t.mask=a[1];})).add('no ip address',c=>tu(c,t=>{delete t.ip;delete t.mask;})).add('tunnel source <WORD>',(c,a)=>tu(c,t=>{if(!isIp(a[0])&&!/^lo(?:opback)?\d+$/i.test(a[0])&&!resolveIf(c.d,a[0]))return `% Invalid interface ${a[0]}`;t.src=/^lo(?:opback)?\d+$/i.test(a[0])?a[0].replace(/^lo(?:opback)?/i,'Loopback'):a[0];}))
+ .add('tunnel destination <A.B.C.D>',(c,a)=>tu(c,t=>{t.dst=a[0];})).add('tunnel mode ipsec ipv4',c=>tu(c,t=>{t.mode='ipsec';})).add('tunnel mode gre ip',c=>tu(c,t=>{t.mode='gre';}))
+ .add('tunnel protection ipsec profile <WORD>',(c,a)=>tu(c,(t,x)=>{if(!x.profiles[a[0]])return `% IPsec profile ${a[0]} does not exist`;t.profile=a[0];})).add('no tunnel protection',c=>tu(c,t=>{delete t.profile;})).add('description <LINE>',(c,a)=>tu(c,t=>{t.desc=a[0];}))
+ .add('ip ospf <N> area <WORD>',(c,a)=>{const ar=/^\d+$/.test(a[1])?+a[1]:isIp(a[1])?a[1].split('.').reduce((acc,o)=>acc*256+Number(o),0):NaN;if(Number.isNaN(ar))return ok(caretFor(c,c.raw.lastIndexOf(a[1])));return edit(c,n=>{const cr=cryptoOf(n);const t=(cr.tunnels[c.s.cobj!]??={});t.ospfPid=+a[0];t.ospfArea=ar;n.ospf??={pid:+a[0],networks:[]};cryptoDerive(c.d,n);});})
  .add('shutdown',c=>tu(c,t=>{t.shutdown=true;})).add('no shutdown',c=>tu(c,t=>{delete t.shutdown;})).add('ip mtu <N>',(c,a)=>tu(c,t=>{t.mtu=Number(a[0]);})).add('ip tcp adjust-mss <N>',(c,a)=>tu(c,t=>{t.mss=Number(a[0]);}))
  .add('exit',c=>goto(c,'config')).add('end',c=>cfgI(c));
 /** `ip route P M <interface> [next-hop]` — Tunnel / Dialer / Serial / Null0 / physical exit interfaces */
@@ -1447,9 +1473,6 @@ confG.add('ip route <A.B.C.D> <MASK> <WORD>',(c,a)=>addIfRoute(c,a)).add('ip rou
 execG.add('show crypto isakmp sa',c=>ok(V.iosIsakmpSa(c.b,c.d,c.rt))).add('show crypto ipsec sa',c=>ok(V.iosIpsecSa(c.b,c.d,c.rt))).add('show crypto session',c=>ok(V.iosCryptoSession(c.b,c.d,c.rt)))
  .add('show crypto map',c=>{const x=(extOf(c.d) as NetExt&{iosCrypto?:IosCrypto}).iosCrypto;return ok(Object.entries(x?.maps??{}).flatMap(([m,es])=>Object.entries(es).map(([sq,e])=>[`Crypto Map IPv4 "${m}" ${sq} ipsec-isakmp`,`        Peer = ${e.peer??'(none)'}`,`        Extended IP access list ${e.acl??'(none)'}`,`        Current peer: ${e.peer??'(none)'}`,`        Security association lifetime: 4608000 kilobytes/3600 seconds`,`        PFS (Y/N): ${e.pfs?'Y':'N'}`,`        Transform sets={ ${e.tset?`${e.tset}:  { ${x!.tsets[e.tset]?.enc} ${x!.tsets[e.tset]?.hash} } ,`:''} }`,`        Interfaces using crypto map ${m}:`,...Object.entries(x!.mapIf).filter(([,mm])=>mm===m).map(([p])=>`                ${longIf(c.d,p)}`)].join('\n'))).join('\n\n')||'');})
  .add('show crypto isakmp policy',c=>{const x=(extOf(c.d) as NetExt&{iosCrypto?:IosCrypto}).iosCrypto;return ok(['Global IKE policy',...Object.entries(x?.isakmp??{}).flatMap(([k,p])=>[`Protection suite of priority ${k}`,`        encryption algorithm:   ${p.enc??'DES - Data Encryption Standard (56 bit keys).'}`,`        hash algorithm:         ${p.hash??'Secure Hash Standard'}`,`        authentication method:  ${p.auth==='pre-share'?'Pre-Shared Key':'Rivest-Shamir-Adleman Signature'}`,`        Diffie-Hellman group:   #${p.group??1}`,`        lifetime:               ${p.lifetime??86400} seconds, no volume limit`])].join('\n'));});
-execG.add('show interfaces tunnel <N>',(c,a)=>{const x=(extOf(c.d) as NetExt&{iosCrypto?:IosCrypto}).iosCrypto?.tunnels?.[a[0]];if(!x)return ok(caretFor(c,c.raw.lastIndexOf(a[0])));const sa=V.sas(c.b,c.d,c.rt).find(s=>s.name===`Tunnel${a[0]}`);const up=!x.shutdown&&sa?.state==='up';
- return ok([`Tunnel${a[0]} is ${x.shutdown?'administratively down':'up'}, line protocol is ${up?'up':'down'}`,'  Hardware is Tunnel',...(x.desc?[`  Description: ${x.desc}`]:[]),...(x.ip?[`  Internet address is ${x.ip}/${mask2len(x.mask!)}`]:[]),`  MTU 9938 bytes, BW 100 Kbit/sec, DLY 50000 usec,`,`  Tunnel source ${x.src??'UNKNOWN'}, destination ${x.dst??'UNKNOWN'}`,`  Tunnel protocol/transport ${x.mode==='ipsec'?'IPSEC/IP':'GRE/IP'}`,`  Tunnel transport MTU ${sa?.mtu??1438} bytes`,...(x.profile?[`  Tunnel protection via IPSec (profile "${x.profile}")`]:[]),...(!up&&sa?.reason?[`  Line protocol down: ${sa.reason}`]:[]),
-  `     ${sa?.pktsDec??0} packets input, ${sa?.bytesDec??0} bytes, 0 no buffer`,`     ${sa?.pktsEnc??0} packets output, ${sa?.bytesEnc??0} bytes, 0 underruns`].join('\n'));});
 function cryptoInject(d:Device,L:string[]){const x=(extOf(d) as NetExt&{iosCrypto?:IosCrypto}).iosCrypto;if(!x)return;const f=flavorOf(d);if(f!=='ios')return;
  const g:string[]=[];for(const [k,p] of Object.entries(x.isakmp).sort((a,b)=>+a[0]-+b[0])){g.push(`crypto isakmp policy ${k}`);if(p.enc)g.push(` encr ${p.enc.replace(/^aes(\d+)$/,'aes $1')}`);if(p.hash)g.push(` hash ${p.hash}`);if(p.auth)g.push(` authentication ${p.auth}`);if(p.group)g.push(` group ${p.group}`);if(p.lifetime)g.push(` lifetime ${p.lifetime}`);g.push('!');}
  for(const [ip,k] of Object.entries(x.keys))g.push(`crypto isakmp key ${k} address ${ip}`);if(Object.keys(x.keys).length)g.push('!');
@@ -1457,7 +1480,7 @@ function cryptoInject(d:Device,L:string[]){const x=(extOf(d) as NetExt&{iosCrypt
  for(const [nm,p] of Object.entries(x.profiles)){g.push(`crypto ipsec profile ${nm}`);if(p.tset)g.push(` set transform-set ${p.tset}`);if(p.pfs)g.push(` set pfs group${p.pfs}`);if(p.lifetime)g.push(` set security-association lifetime seconds ${p.lifetime}`);g.push('!');}
  for(const [m,es] of Object.entries(x.maps))for(const [sq,e] of Object.entries(es).sort((a,b)=>+a[0]-+b[0])){g.push(`crypto map ${m} ${sq} ipsec-isakmp`);if(e.peer)g.push(` set peer ${e.peer}`);if(e.tset)g.push(` set transform-set ${e.tset}`);if(e.pfs)g.push(` set pfs group${e.pfs}`);if(e.acl)g.push(` match address ${e.acl}`);g.push('!');}
  const ii=L.findIndex(l=>/^interface /.test(l));L.splice(ii<0?L.length-1:ii,0,...g);
- const tl:string[]=[];for(const [k,t] of Object.entries(x.tunnels).sort((a,b)=>+a[0]-+b[0])){tl.push(`interface Tunnel${k}`);if(t.desc)tl.push(` description ${t.desc}`);tl.push(t.ip?` ip address ${t.ip} ${t.mask}`:' no ip address');if(t.mtu)tl.push(` ip mtu ${t.mtu}`);if(t.mss)tl.push(` ip tcp adjust-mss ${t.mss}`);if(t.src)tl.push(` tunnel source ${t.src}`);if(t.mode==='ipsec')tl.push(' tunnel mode ipsec ipv4');if(t.dst)tl.push(` tunnel destination ${t.dst}`);if(t.profile)tl.push(` tunnel protection ipsec profile ${t.profile}`);if(t.shutdown)tl.push(' shutdown');tl.push('!');}
+ const tl:string[]=[];for(const [k,t] of Object.entries(x.tunnels).sort((a,b)=>+a[0]-+b[0])){tl.push(`interface Tunnel${k}`);if(t.desc)tl.push(` description ${t.desc}`);tl.push(t.ip?` ip address ${t.ip} ${t.mask}`:' no ip address');if(t.mtu)tl.push(` ip mtu ${t.mtu}`);if(t.mss)tl.push(` ip tcp adjust-mss ${t.mss}`);if(t.ospfArea!==undefined)tl.push(` ip ospf ${t.ospfPid??1} area ${t.ospfArea}`);if(t.src)tl.push(` tunnel source ${t.src}`);if(t.mode==='ipsec')tl.push(' tunnel mode ipsec ipv4');else if(t.mode==='gre')tl.push(' tunnel mode gre ip');if(t.dst)tl.push(` tunnel destination ${t.dst}`);if(t.profile)tl.push(` tunnel protection ipsec profile ${t.profile}`);if(t.shutdown)tl.push(' shutdown');tl.push('!');}
  const li=L.findIndex(l=>/^interface (Loopback|Vlan)/.test(l)||/^router |^ip route|^ip forward/.test(l));L.splice(li<0?L.length-1:li,0,...tl);
  for(const [p,m] of Object.entries(x.mapIf)){const i=L.indexOf(`interface ${longIf(d,p)}`);if(i<0)continue;let j=i+1;while(j<L.length&&L[j]!=='!'&&/^ /.test(L[j]))j++;L.splice(j,0,` crypto map ${m}`);}
  for(let i=0;i<L.length;i++){const m=L[i].match(/^ip route (\S+) (\S+) 0\.0\.0\.0$/);if(m){const r=(extOf(d).routes??[]).find(z=>z.prefix===m[1]&&z.mask===m[2]&&z.iface);if(r)L[i]=`ip route ${m[1]} ${m[2]} ${r.iface}`;}}}

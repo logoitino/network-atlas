@@ -4,7 +4,7 @@
    ip flow monitor / show flow monitor|exporter) and sFlow (sflow run|destination / show sflow) for IOS-XE, NX-OS and EOS. */
 import type {DeepApi} from './deep45bgp.ts';
 import {parseIsoNet} from '../net/isis.ts';
-import {linkUp} from './common.ts';
+import {linkUp,flavorOf} from './common.ts';
 import * as S from './show.ts';
 
 type Any=any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -15,6 +15,9 @@ export const isisBfdPrompt=(cobj:string|undefined)=>{
  if(s.startsWith('frec:'))return '(config-flow-record)#';
  if(s.startsWith('fexp:'))return '(config-flow-exporter)#';
  if(s.startsWith('fmon:'))return '(config-flow-monitor)#';
+ if(s==='l2vpnevpn')return '(config-evpn)#';
+ if(s.startsWith('vlancfg:'))return '(config-vlan-config)#';
+ if(s.startsWith('nve:'))return '(config-if)#';
  return undefined;
 };
 
@@ -37,6 +40,8 @@ export function registerIsisBfd(A:DeepApi){
   .add('feature isis',(c:Any)=>edit(c,(n:Any)=>{n.features=[...new Set([...(n.features??[]),'isis'])];}));
 
  const inIsis=(c:Any)=>String(c.s.cobj??'').startsWith('isis:');
+ const dummy={id:'x',kind:'router',name:'R',x:0,y:0,power:true,vlan:1,rack:'',unit:1,disabled:[],modelKey:'c8300-2n2s-4t2x'};
+ const prevDefOrig=(xG.parse('default-information originate',dummy) as Any)?.run;
  xG.add('net <WORD>',(c:Any,a:string[])=>{
    if(!inIsis(c))return ok(caretFor(c,0));
    if(!parseIsoNet(a[0]))return ok(`% Invalid ISO NSAP/NET address "${a[0]}" (expected e.g. 49.0001.0000.0000.0001.00)`);
@@ -55,19 +60,9 @@ export function registerIsisBfd(A:DeepApi){
   })
   .add('passive-interface default',(c:Any)=>inIsis(c)?edit(c,(n:Any)=>{(n.isis??={}).passiveDefault=true;}):ok(caretFor(c,0)))
   .add('no passive-interface default',(c:Any)=>inIsis(c)?edit(c,(n:Any)=>{if(n.isis)delete n.isis.passiveDefault;}):ok(caretFor(c,0)))
-  .add('passive-interface <IF>',(c:Any,a:string[])=>{
-   if(!inIsis(c))return ok(caretFor(c,0));
-   const p=A.resolveIf(c.d,a[0])??a[0];
-   return edit(c,(n:Any)=>{const is=(n.isis??={});is.passive=[...new Set([...(is.passive??[]).filter((x:string)=>x!==`!${p}`),p])];});
-  })
-  .add('no passive-interface <IF>',(c:Any,a:string[])=>{
-   if(!inIsis(c))return ok(caretFor(c,0));
-   const p=A.resolveIf(c.d,a[0])??a[0];
-   return edit(c,(n:Any)=>{const is=(n.isis??={});is.passive=(is.passive??[]).filter((x:string)=>x!==p);if(is.passiveDefault)is.passive.push(`!${p}`);});
-  })
   .add('bfd all-interfaces',(c:Any)=>inIsis(c)?edit(c,(n:Any)=>{(n.isis??={}).bfd=true;}):ok(caretFor(c,0)))
   .add('no bfd all-interfaces',(c:Any)=>inIsis(c)?edit(c,(n:Any)=>{if(n.isis)delete n.isis.bfd;}):ok(caretFor(c,0)))
-  .add('default-information originate',(c:Any)=>inIsis(c)?edit(c,(n:Any)=>{(n.isis??={}).defaultOriginate=true;}):ok(caretFor(c,0)));
+  .add('default-information originate',(c:Any,a:string[])=>inIsis(c)?edit(c,(n:Any)=>{(n.isis??={}).defaultOriginate=true;}):prevDefOrig?prevDefOrig(c,a):ok(caretFor(c,0)));
 
  ifG.add('ip router isis',(c:Any)=>onIf(c,o=>{o.isis={...(o.isis??{}),tag:'1'};}))
   .add('ip router isis <WORD>',(c:Any,a:string[])=>onIf(c,o=>{o.isis={...(o.isis??{}),tag:a[0]};}))
@@ -223,6 +218,78 @@ export function registerIsisBfd(A:DeepApi){
   .add('show flow monitor <WORD> cache',(c:Any,a:string[])=>ok(showFlowMon(c,a[0])+'\n  IPV4 SRC ADDR    IPV4 DST ADDR    BYTES\n  ===============  ===============  ====='))
   .add('show flow exporter',(c:Any)=>{const ex=A.extOf(c.d).netflow?.exporters??{};return ok(Object.entries(ex).map(([k,v]:[string,Any])=>`Flow Exporter ${k}:\n  Destination IP address: ${v.destination??'unset'}\n  Transport Protocol:     UDP (${v.port??2055})`).join('\n\n')||'No Flow Exporters configured.');})
   .add('show sflow',(c:Any)=>{const sf=A.extOf(c.d).sflow;return ok(`sFlow Configuration\n-------------------\nsFlow State: ${sf?.enabled?'enabled':'disabled'}\nDestinations: ${(sf?.destinations??[]).map((x:Any)=>`${x.ip}:${x.port??6343}`).join(', ')||'none'}`);});
+
+ // ---------------------------------------------------------------- 6. Cisco IOS-XE & NX-OS VXLAN EVPN (`l2vpn evpn`, `vlan configuration`, `interface nve1`)
+ const eosEnsure=(n:Any)=>{n.eos??={};n.eos.vxlan??={vlanVni:{},vrfVni:{}};return n.eos;};
+ const openNve=(c:Any,id:string)=>{if(c.f==='eos')return ok(caretFor(c,0));const r=edit(c,(n:Any)=>{eosEnsure(n).nveId=id;});return {...r,session:{...c.s,mode:'x',cobj:`nve:${id}`}};};
+ confG.add('l2vpn evpn',(c:Any)=>{if(c.f==='eos')return ok(caretFor(c,0));const r=edit(c,(n:Any)=>{eosEnsure(n).l2vpnEvpn=true;});return {...r,session:{...c.s,mode:'x',cobj:'l2vpnevpn'}};})
+  .add('vlan configuration <N>',(c:Any,a:string[])=>{if(c.f!=='ios')return ok(caretFor(c,0));const r=edit(c,(n:Any)=>{eosEnsure(n);});return {...r,session:{...c.s,mode:'x',cobj:`vlancfg:${a[0]}`}};})
+  .add('interface nve <N>',(c:Any,a:string[])=>openNve(c,a[0]))
+  .add('interface nve1',(c:Any)=>openNve(c,'1'))
+  .add('interface nve2',(c:Any)=>openNve(c,'2'));
+
+ const prevNoShut=(xG.parse('no shutdown') as Any)?.run;
+ const prevShut=(xG.parse('shutdown') as Any)?.run;
+ xG.add('replication-type ingress',(c:Any)=>c.s.cobj==='l2vpnevpn'?edit(c,(n:Any)=>{eosEnsure(n).repl='ingress';}):ok(caretFor(c,0)))
+  .add('replication-type static',(c:Any)=>c.s.cobj==='l2vpnevpn'?edit(c,(n:Any)=>{eosEnsure(n).repl='static';}):ok(caretFor(c,0)))
+  .add('member vni <N>',(c:Any,a:string[])=>{
+   const s=String(c.s.cobj??'');
+   if(s.startsWith('vlancfg:')){const vl=s.slice(8),vni=+a[0];return edit(c,(n:Any)=>{eosEnsure(n).vxlan.vlanVni[vl]=vni;});}
+   if(s.startsWith('nve:'))return edit(c,(n:Any)=>{const x=eosEnsure(n);x.nveVnis=[...new Set([...(x.nveVnis??[]),+a[0]])];});
+   return ok(caretFor(c,0));
+  })
+  .add('member vni <N> ingress-replication',(c:Any,a:string[])=>String(c.s.cobj??'').startsWith('nve:')?edit(c,(n:Any)=>{const x=eosEnsure(n);x.nveVnis=[...new Set([...(x.nveVnis??[]),+a[0]])];}):ok(caretFor(c,0)))
+  .add('member evpn-instance <N> vni <N>',(c:Any,a:string[])=>{const s=String(c.s.cobj??'');if(!s.startsWith('vlancfg:'))return ok(caretFor(c,0));return edit(c,(n:Any)=>{eosEnsure(n).vxlan.vlanVni[s.slice(8)]=+a[1];});})
+  .add('source-interface <WORD>',(c:Any,a:string[])=>String(c.s.cobj??'').startsWith('nve:')?edit(c,(n:Any)=>{eosEnsure(n).vxlan.src=a[0].replace(/^lo(opback)?/i,'Loopback');}):ok(caretFor(c,0)))
+  .add('host-reachability protocol bgp',(c:Any)=>String(c.s.cobj??'').startsWith('nve:')?edit(c,(n:Any)=>{eosEnsure(n).hostReach='bgp';}):ok(caretFor(c,0)))
+  .add('no shutdown',(c:Any,a:string[])=>String(c.s.cobj??'').startsWith('nve:')?edit(c,(n:Any)=>{delete eosEnsure(n).vxlan.shutdown;}):prevNoShut?prevNoShut(c,a):ok(caretFor(c,0)))
+  .add('shutdown',(c:Any,a:string[])=>String(c.s.cobj??'').startsWith('nve:')?edit(c,(n:Any)=>{eosEnsure(n).vxlan.shutdown=true;}):prevShut?prevShut(c,a):ok(caretFor(c,0)));
+
+ const showNvePeers=(c:Any)=>{
+  const n=A.extOf(c.d),vx=n.eos?.vxlan;if(!vx)return '% NVE is not configured';
+  const myLo=vx.src?.match(/(\d+)$/)?.[1],loObj=myLo?n.loopbacks?.[myLo]:undefined,myIp=loObj&&!loObj.shutdown?loObj.ip:undefined;
+  const peers:(string[])[]=[];
+  if(!vx.shutdown&&myIp){
+   const myVnis=new Set<number>(Object.values(vx.vlanVni??{}) as number[]);
+   const bgpRows=(c.rt as Any)?.bgpNeighbors?.(c.b,c.d.id) as {peer:string;state:string}[]|undefined;
+   for(const o of c.b.devices){
+    if(o.id===c.d.id||o.power===false)continue;
+    const on=A.extOf(o),ovx=on.eos?.vxlan;if(!ovx||ovx.shutdown)continue;
+    const rLo=ovx.src?.match(/(\d+)$/)?.[1],rLoObj=rLo?on.loopbacks?.[rLo]:undefined,rIp=rLoObj&&!rLoObj.shutdown?rLoObj.ip:undefined;
+    if(!rIp||rIp===myIp)continue;
+    const sharedVni=(Object.values(ovx.vlanVni??{}) as number[]).some(v=>myVnis.has(v));if(!sharedVni)continue;
+    const staticOk=Boolean(vx.flood?.includes(rIp));
+    const evpnCfg=Boolean(n.eos?.evpn?.peers?.includes(rIp)&&on.eos?.evpn?.peers?.includes(myIp));
+    const bgpUp=bgpRows?bgpRows.some(r=>r.peer===rIp&&r.state==='Established'):true;
+    const reachable=c.rt?c.rt.routes(c.b,c.d.id).some((r:Any)=>r.code!=='L'&&r.prefix!=='0.0.0.0'&&A.netOf(rIp,r.mask)===r.prefix):true;
+    if(reachable&&(staticOk||(evpnCfg&&bgpUp)))peers.push([`nve${n.eos?.nveId??'1'}`,rIp,'Up',staticOk?'DP':'CP','00:08:14']);
+   }
+  }
+  return ['Interface  Peer-IP          State  LearnType Uptime','---------  ---------------  -----  --------- --------',...peers.map(p=>`${p[0].padEnd(9)}  ${p[1].padEnd(15)}  ${p[2].padEnd(5)}  ${p[3].padEnd(9)} ${p[4]}`)].join('\n');
+ };
+ const showNveVni=(c:Any)=>{
+  const n=A.extOf(c.d),vx=n.eos?.vxlan;if(!vx)return '% NVE is not configured';
+  const rows=Object.entries(vx.vlanVni??{}) as [string,number][];
+  const st=vx.shutdown?'Down':'Up';
+  return ['Interface  VNI        Multicast-group  VNI State  Mode  VLAN  cfg vrf','---------  ---------  ---------------  ---------  ----  ----  -------',...rows.map(([vl,vni])=>`${`nve${n.eos?.nveId??'1'}`.padEnd(9)}  ${String(vni).padEnd(9)}  n/a              ${st.padEnd(9)}  L2CP  ${vl.padEnd(4)}  n/a`)].join('\n');
+ };
+ execG.add('show nve peers',(c:Any)=>c.f==='eos'?ok(caretFor(c,c.raw.indexOf('nve'))):ok(showNvePeers(c)))
+  .add('show nve vni',(c:Any)=>c.f==='eos'?ok(caretFor(c,c.raw.indexOf('nve'))):ok(showNveVni(c)))
+  .add('show bgp l2vpn evpn summary',(c:Any)=>{
+   if(c.f==='eos')return ok(caretFor(c,c.raw.indexOf('l2vpn')));
+   const n=A.extOf(c.d),bg=n.bgp,peers=n.eos?.evpn?.peers??[];
+   if(!bg)return ok('% BGP not active');
+   const bgpRows=((c.rt as Any)?.bgpNeighbors?.(c.b,c.d.id)??[]) as {peer:string;remoteAs:number;state:string;pfxRcd:number}[];
+   return ok([`BGP router identifier ${bg.routerId??'0.0.0.0'}, local AS number ${bg.asn}`,'Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd',...peers.map((p:string)=>{
+    const cfgN=(bg.neighbors??[]).find((x:Any)=>x.ip===p);
+    const live=bgpRows.find(x=>x.peer===p);
+    const remAs=live?.remoteAs??cfgN?.remoteAs??bg.asn;
+    const est=!c.rt||live?.state==='Established';
+    const upDown=est?'00:08:12':'00:00:00';
+    const stCol=est?String(Math.max(live?.pfxRcd??0,Object.keys(n.eos?.vxlan?.vlanVni??{}).length)):'Active';
+    return `${p.padEnd(15)} 4        ${String(remAs).padEnd(5)}      ${est?'18      19        4':' 0       0        1'}    0    0 ${upDown} ${stCol.padStart(8)}`;
+   })].join('\n'));
+  });
 }
 
 export function isisBfdInject(A:DeepApi,d:Any,L:string[]){
@@ -268,5 +335,19 @@ export function isisBfdInject(A:DeepApi,d:Any,L:string[]){
  if(n.ospf?.bfd){
   const oi=L.findIndex(l=>/^router ospf\b/.test(l));
   if(oi>=0){let oj=oi+1;while(oj<L.length&&L[oj].startsWith(' '))oj++;if(!L.slice(oi+1,oj).includes(' bfd all-interfaces'))L.splice(oj,0,' bfd all-interfaces');}
+ }
+ // IOS-XE NVE & L2VPN EVPN running-config rendering (only when l2vpnEvpn / nveId is explicitly configured on IOS-XE)
+ if(flavorOf(d)==='ios'&&n.eos&&(n.eos.l2vpnEvpn||n.eos.nveId)){
+  const nveLines:string[]=[];
+  if(n.eos.l2vpnEvpn)nveLines.push('l2vpn evpn',...(n.eos.repl?[` replication-type ${n.eos.repl}`]:[]),'!');
+  for(const [vl,vni] of Object.entries(n.eos.vxlan?.vlanVni??{}))nveLines.push(`vlan configuration ${vl}`,` member vni ${vni}`,'!');
+  if(n.eos.nveId){
+   nveLines.push(`interface nve${n.eos.nveId}`,...(n.eos.vxlan?.shutdown?[' shutdown']:[' no shutdown']),...(n.eos.vxlan?.src?[` source-interface ${n.eos.vxlan.src}`]:[]),...(n.eos.hostReach==='bgp'?[' host-reachability protocol bgp']:[]),...Object.values(n.eos.vxlan?.vlanVni??{}).map(vni=>` member vni ${vni} ingress-replication`),'!');
+  }
+  if(nveLines.length){const ri=L.findIndex(l=>/^router |^ip route|^line /.test(l));L.splice(ri<0?L.length:ri,0,...nveLines);}
+  if(n.eos.evpn?.peers?.length){
+   const bi=L.findIndex(l=>/^router bgp\b/.test(l));
+   if(bi>=0){let bj=bi+1;while(bj<L.length&&L[bj]!=='!')bj++;L.splice(bj,0,' !',' address-family l2vpn evpn',...n.eos.evpn.peers.map((p:string)=>`  neighbor ${p} activate`),...n.eos.evpn.peers.map((p:string)=>`  neighbor ${p} send-community both`),' exit-address-family');}
+  }
  }
 }

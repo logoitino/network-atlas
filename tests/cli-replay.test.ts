@@ -14,7 +14,7 @@ import {cli,dev,board,link,newRt} from './enterprise-kit.ts';
 
 const ERR=/^%\s*(Invalid|Incomplete|Ambiguous|Unrecognized)/m;
 function replay(tag:string,b:Board,out:string[]){for(const d of b.devices){if(flavorOf(d)!=='ios'||!d.net)continue;const rc=runningConfig(d);
- const fresh={...d,net:{}} as Device;delete (fresh as {portProfiles?:unknown}).portProfiles;let bb:Board={...b,devices:b.devices.map(x=>x.id===d.id?fresh:x)};let s:CliSession=initialCli;let r=runLiveCli(bb,d.id,s,'configure terminal');bb=r.board;s=r.session;
+ const lic=(d.net as {license?:string}|undefined)?.license;const fresh={...d,net:lic?{license:lic}:{}} as Device;delete (fresh as {portProfiles?:unknown}).portProfiles;let bb:Board={...b,devices:b.devices.map(x=>x.id===d.id?fresh:x)};let s:CliSession=initialCli;let r=runLiveCli(bb,d.id,s,'configure terminal');bb=r.board;s=r.session;
  for(const raw of rc.split('\n')){const l=raw.replace(/\s+$/,'');if(!l.trim()||/^(!|end$|Building configuration|Current configuration|version )/.test(l.trim()))continue;r=runLiveCli(bb,d.id,s,l);bb=r.board;s=r.session;if(ERR.test(r.output))out.push(`${tag}/${d.name} [${s.mode}]: "${l.trim()}" → ${r.output.trim().split('\n').slice(-1)[0]}`);}}}
 function solved(e:typeof EXERCISES[number]):Board{let b=e.setup();const rt=createNetRuntime();
  for(const t of e.tasks){let ui=false;for(const st of t.solution??[]){if(st.mode==='cli'){const dv=b.devices.find(x=>x.id===st.device);let s:CliSession=dv&&needsSetup(dv)?consoleStartCli(dv):initialCli;for(const l of st.lines){const r=runLiveCli(b,st.device,s,l,rt);b=r.board;s=r.session;}}

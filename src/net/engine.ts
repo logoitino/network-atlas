@@ -345,14 +345,14 @@ export function createNetRuntime():NetRuntimeX{
   for(const w of wgOf(d))for(const pe of w.peers){const k=`${d.id}|wg|${w.iface}|${pe.publicKey}`;let v=m.get(k);if(!v){m.set(k,{dev:d,name:w.iface,kind:'wireguard',port:w.listenPort,overhead:60,mtu:w.mtu??1420,reason:'negotiating',allowIn:()=>false,sa:k});v=wgPath(c,d,w,pe,k);m.set(k,v);}out.push(v);}
   return out;}
  const vpnProbe=(c:Ctx,d:Device,src:string,dst:string,port:number)=>sendIp(c,new Rec(),d,{src,dst,ttl:64,proto:'udp',type:0,code:0,size:120,seq:1,kind:'IKE',label:'tunnel probe',sport:port,dport:port} as Pkt,true);
- function ipsecPath(c:Ctx,d:Device,t:IpsecTunnel,k:string):VpnPath{const base={dev:d,name:t.name,kind:'ipsec' as const,port:500,allowIn:()=>false,sa:k};
+ function ipsecPath(c:Ctx,d:Device,t:IpsecTunnel,k:string):VpnPath{const greOnly=t.encap==='gre';const base={dev:d,name:t.name,kind:'ipsec' as const,port:500,allowIn:()=>false,sa:k,...(greOnly?{greOnly:true}:{})};
   let m=ipsecMatch(c.b,d,t);const local=m.localIp??localIpOf(d,t.local);
-  // IKE UDP 500 (then 4500) through the underlay, NAT included: the peer must see us at the address it is configured for
-  if(local&&!t.shutdown){const o=vpnProbe(c,d,local,t.peer,500);if(o.status!=='delivered'||!o.dev)return {...base,overhead:0,mtu:1500,reason:`IKE: peer ${t.peer} unreachable (${o.reason??'no reply'})`};
+  // Underlay reachability probe (IKE UDP 500 or GRE outer IP), NAT included
+  if(local&&!t.shutdown){const o=vpnProbe(c,d,local,t.peer,500);if(o.status!=='delivered'||!o.dev)return {...base,overhead:0,mtu:1500,reason:`${greOnly?'GRE':'IKE'}: peer ${t.peer} unreachable (${o.reason??'no reply'})`};
    if(o.pkt.src!==local)m=ipsecMatch(c.b,d,t,o.pkt.src);}
   if(m.reason)return {...base,overhead:0,mtu:1500,reason:m.reason};
   const oh=espOverhead(t,!!m.natT),p=m.peerT!;
-  return {...base,peer:m.peerDev,peerIfName:p.kind==='vti'?p.name:undefined,outerSrc:local,outerDst:t.peer,port:m.natT?4500:500,overhead:oh,mtu:t.mtu??1500-oh,natT:m.natT,
+  return {...base,peer:m.peerDev,peerIfName:p.kind==='vti'?p.name:undefined,outerSrc:local,outerDst:t.peer,port:m.natT?4500:500,overhead:oh,mtu:t.mtu??(greOnly?1476:1500-oh),natT:m.natT,
    allowIn:(src:string)=>p.kind==='policy'?p.remoteNets.some(n=>sameNet(src,n.prefix,n.mask)):true,peerSa:`${m.peerDev!.id}|ipsec|${p.name}`};}
  function wgPath(c:Ctx,d:Device,w:WgIface,pe:WgIface['peers'][number],k:string):VpnPath{const base={dev:d,name:w.iface,kind:'wireguard' as const,port:w.listenPort,overhead:60,mtu:w.mtu??1420,allowIn:()=>false,sa:k};
   const m=wgMatch(c.b,d,w,pe);if(m.reason)return {...base,reason:m.reason};
@@ -516,24 +516,25 @@ export function createNetRuntime():NetRuntimeX{
     if(st)rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst}: ${st.why}`,layers:{in:ipLines(pkt),out:ipLines(pkt)},headers:headers(pduOf(pkt)),action:'forward'});
     const r=st?.route??lookupRoute(c,cur,pkt.dst,pkt.src||pkt0.src,vrf);
     const pv=pkt.kind!=='IKE'?vpnFor(c,cur,pkt,r?own.find(i=>i.name===r.iface):undefined):undefined;
-    if(pv){ // ---- encrypt into the tunnel, carry across the underlay, decrypt at the peer
-     const label=pv.kind==='wireguard'?`WireGuard ${pv.name}`:`IPsec ${pv.name}`;
-     if(pv.reason)return drop(`${label}: no ${pv.kind==='wireguard'?'handshake':'security association'} — ${pv.reason}`);
+    if(pv){ // ---- encapsulate/encrypt into the tunnel, carry across the underlay, decapsulate at the peer
+     const isGreOnly=Boolean((pv as {greOnly?:boolean}).greOnly);
+     const label=pv.kind==='wireguard'?`WireGuard ${pv.name}`:isGreOnly?`GRE ${pv.name}`:`IPsec ${pv.name}`;
+     if(pv.reason)return drop(`${label}: ${pv.kind==='wireguard'?'no handshake':isGreOnly?'tunnel down':'no security association'} — ${pv.reason}`);
      if(!pkt.src){const ti=r?own.find(i=>i.name===r.iface):undefined;pkt={...pkt,src:(ti?.ip??own.find(i=>i.ip&&i.up&&i.kind!=='loop')?.ip)??''};}
      const len=pkt.size+28;
      if(len>pv.mtu){if(pkt.df){if(!inIf)return drop(`Packet needs to be fragmented but DF set (${len} bytes > tunnel MTU ${pv.mtu} on ${pv.name})`,{localDf:pv.mtu});return icmpErr(3,4,`fragmentation needed and DF set: ${len} bytes > tunnel MTU ${pv.mtu} on ${pv.name} (+${pv.overhead} B encapsulation)`);}
-      rec.emit({device:cur.id,kind:pkt.kind,summary:`${len}-byte packet fragmented before encryption (tunnel MTU ${pv.mtu})`,layers:{in:ipLines(pkt),out:ipLines(pkt)},headers:headers(pduOf(pkt)),action:'forward'});}
-     const outer:Pkt={src:pv.outerSrc!,dst:pv.outerDst!,ttl:64,proto:'udp',type:0,code:0,size:Math.min(len,pv.mtu)+pv.overhead-28,seq:pkt.seq,kind:pv.kind==='wireguard'?'WireGuard':'ESP',label:`${label}: ${pkt.src} → ${pkt.dst} encrypted`,sport:pv.port,dport:pv.port,df:true} as Pkt;
-     rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} encrypted into ${label} (outer ${pv.outerSrc} → ${pv.outerDst}, UDP ${outer.dport}${pv.natT?' NAT-T':''}, +${pv.overhead} B)`,layers:{in:ipLines(pkt),out:[`Layer 4: UDP ${outer.dport} (${pv.kind==='wireguard'?'WireGuard transport data':'ESP'})`,`Layer 3: outer IP ${pv.outerSrc} → ${pv.outerDst}`]},headers:headers(pduOf(pkt)),action:'forward'});
+      rec.emit({device:cur.id,kind:pkt.kind,summary:`${len}-byte packet fragmented before tunnel encapsulation (tunnel MTU ${pv.mtu})`,layers:{in:ipLines(pkt),out:ipLines(pkt)},headers:headers(pduOf(pkt)),action:'forward'});}
+     const outer:Pkt={src:pv.outerSrc!,dst:pv.outerDst!,ttl:64,proto:'udp',type:0,code:0,size:Math.min(len,pv.mtu)+pv.overhead-28,seq:pkt.seq,kind:pv.kind==='wireguard'?'WireGuard':isGreOnly?'ICMP':'ESP',label:`${label}: ${pkt.src} → ${pkt.dst} ${isGreOnly?'encapsulated':'encrypted'}`,sport:pv.port,dport:pv.port,df:true} as Pkt;
+     rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} ${isGreOnly?'encapsulated into':'encrypted into'} ${label} (outer ${pv.outerSrc} → ${pv.outerDst}${isGreOnly?', IP proto 47 GRE':`, UDP ${outer.dport}${pv.natT?' NAT-T':''}`}, +${pv.overhead} B)`,layers:{in:ipLines(pkt),out:[isGreOnly?'Layer 3.5: GRE (IP protocol 47)':`Layer 4: UDP ${outer.dport} (${pv.kind==='wireguard'?'WireGuard transport data':'ESP'})`,`Layer 3: outer IP ${pv.outerSrc} → ${pv.outerDst}`]},headers:headers(pduOf(pkt)),action:'forward'});
      const st=saStats.get(pv.sa)??{enc:0,dec:0,bEnc:0,bDec:0};st.enc++;st.bEnc+=outer.size+28;st.up??=clock;saStats.set(pv.sa,st);
      const o=sendIp(c,rec,cur,outer,true);
-     if(o.status!=='delivered'||o.dev?.id!==pv.peer?.id)return drop(`${label}: encrypted packet lost in the underlay (${o.reason??'not delivered to the peer'})`);
-     if(!pv.allowIn(pkt.src))return {...drop(`${label}: ${pv.peer!.name} drops the decrypted packet — source ${pkt.src} is outside the peer's allowed networks`),dev:pv.peer};
+     if(o.status!=='delivered'||o.dev?.id!==pv.peer?.id)return drop(`${label}: ${isGreOnly?'GRE':'encrypted'} packet lost in the underlay (${o.reason??'not delivered to the peer'})`);
+     if(!pv.allowIn(pkt.src))return {...drop(`${label}: ${pv.peer!.name} drops the packet — source ${pkt.src} is outside the peer's allowed networks`),dev:pv.peer};
      {const pt=ipsecOf(pv.peer!).find(x=>pv.peerSa?.endsWith('|'+x.name)) as (IpsecTunnel&{aclIn?:string})|undefined;const acl=pt?.aclIn?pv.peer!.net?.acls?.[pt.aclIn]:undefined; /* zone policy on the tunnel interface (FortiOS/PAN-OS) */
-      if(acl&&!evalAcl(acl,{src:pkt.src,dst:pkt.dst,proto:pkt.proto,dport:pkt.dport}).permit)return {...drop(`${label}: decrypted packet denied by ${pt!.aclIn} on ${pv.peer!.name} (tunnel zone policy)`),dev:pv.peer};}
+      if(acl&&!evalAcl(acl,{src:pkt.src,dst:pkt.dst,proto:pkt.proto,dport:pkt.dport}).permit)return {...drop(`${label}: packet denied by ${pt!.aclIn} on ${pv.peer!.name} (tunnel zone policy)`),dev:pv.peer};}
      if(pv.peerSa){const ps=saStats.get(pv.peerSa)??{enc:0,dec:0,bEnc:0,bDec:0};ps.dec++;ps.bDec+=outer.size+28;ps.up??=clock;saStats.set(pv.peerSa,ps);}
-     cur=pv.peer!;inIf=(c.ifs.get(cur.id)??[]).find(i=>i.kind==='tun'&&i.name===pv.peerIfName)??{key:`${cur.id}|vpn:${pv.name}`,dev:cur,name:`${pv.kind==='wireguard'?'wg':'IPsec'} ${pv.name}`,kind:'tun',mac:'',up:true,admin:true,speed:1000,method:'manual'};
-     rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} decrypted from ${label}`,layers:{in:ipLines(pkt),out:[]},headers:headers(pduOf(pkt)),action:'forward'});
+     cur=pv.peer!;inIf=(c.ifs.get(cur.id)??[]).find(i=>i.kind==='tun'&&i.name===pv.peerIfName)??{key:`${cur.id}|vpn:${pv.name}`,dev:cur,name:`${pv.kind==='wireguard'?'wg':isGreOnly?'GRE':'IPsec'} ${pv.name}`,kind:'tun',mac:'',up:true,admin:true,speed:1000,method:'manual'};
+     rec.emit({device:cur.id,kind:pkt.kind,summary:`${icmpName(pkt)} ${pkt.src} → ${pkt.dst} ${isGreOnly?'decapsulated':'decrypted'} from ${label}`,layers:{in:ipLines(pkt),out:[]},headers:headers(pduOf(pkt)),action:'forward'});
      hops+=o.hops;continue;}
     if(!r)return icmpErr(3,0,`no route to ${pkt.dst} in the ${vrf?`VRF ${vrf} `:''}routing table`);
     if(pkt.vrfCtx)pkt={...pkt,vrfCtx:undefined};

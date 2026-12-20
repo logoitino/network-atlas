@@ -62,6 +62,7 @@ export type IfaceCfg={
  /** GLBP groups (`glbp <grp> ip <vip>`) */glbp?:Record<string,StandbyGroup&{loadBalancing?:'round-robin'|'weighted'|'host-dependent';weight?:number}>;
  /** UDLD per-port (`udld port [aggressive]`) */udld?:'normal'|'aggressive'|'disable';
  /** Flexible NetFlow monitor bindings (`ip flow monitor <name> input|output`) */flowMonitors?:{in?:string;out?:string};
+ /** VRF membership (`vrf forwarding <name>` / `vrf member <name>`) */vrf?:string;
 };
 /** IPv6 interface settings (IOS names in comments). Addresses are written as typed (compressed ok). */
 export type Ip6Addr={addr:string;len:number;/** `… eui-64` (addr is the /64 prefix) */eui64?:boolean;/** `… link-local` */linkLocal?:boolean;anycast?:boolean};
@@ -87,8 +88,8 @@ export type AclRule={seq:number;action:'permit'|'deny';proto?:'ip'|'icmp'|'tcp'|
 export type Acl={type:'standard'|'extended';rules:AclRule[];stateful?:boolean /*zone-firewall policy: return traffic of permitted sessions passes*/};
 export type StaticRoute={prefix:string;mask:string;nextHop:string;ad?:number;/** `ip route … track N`: installed only while the object is up */track?:number;/** route via a tunnel interface (Tunnel0, FortiOS phase1 name, st0.0, wg0) */iface?:string};
 export type NetPrefix={prefix:string;mask:string};
-export type IpsecTunnel={name:string;kind:'vti'|'policy';/** port slot or 'ip:<addr>' */local:string;peer:string;psk:string;ike:{version:1|2;enc:string;hash:string;dh:number|string;lifetime?:number};
- esp:{enc:string;hash:string;pfs?:number|string;lifetime?:number};localNets:NetPrefix[];remoteNets:NetPrefix[];tunnelIp?:{ip:string;mask:string};vendor?:string;shutdown?:boolean;/** tunnel MTU (default 1438) */mtu?:number;/** ip tcp adjust-mss */mss?:number};
+export type IpsecTunnel={name:string;kind:'vti'|'policy';/** encapsulation mode on VTI/Tunnel interfaces ('ipsec' default, 'gre' plain GRE, 'gre-ipsec' GRE over IPsec) */encap?:'ipsec'|'gre'|'gre-ipsec';/** interface-mode OSPF area on TunnelN */ospfArea?:number;/** port slot or 'ip:<addr>' */local:string;peer:string;psk:string;ike:{version:1|2;enc:string;hash:string;dh:number|string;lifetime?:number};
+ esp:{enc:string;hash:string;pfs?:number|string;lifetime?:number;mode?:'tunnel'|'transport'};localNets:NetPrefix[];remoteNets:NetPrefix[];tunnelIp?:{ip:string;mask:string};vendor?:string;shutdown?:boolean;/** tunnel MTU (default 1438) */mtu?:number;/** ip tcp adjust-mss */mss?:number};
 export type WgIface={iface:string;listenPort:number;privateKey:string;publicKey:string;address:{ip:string;mask:string};peers:{name?:string;publicKey:string;endpoint?:string;allowedIps:string[];keepalive?:number}[];/** default 1420 */mtu?:number};
 export type HaCfg={mode:'active-passive'|'active-active';group:string;priority:number;preempt?:boolean;hbPorts:string[];monitorPorts?:string[];peerDevice?:string;password?:string;vendor?:string;/** session table sync to the peer (FortiGate session-pickup, PAN-OS HA2) */sessionPickup?:boolean};
 /** Server load balancing on a firewall (FortiGate `config firewall vip` `set type server-load-balance`; PAN-OS / FTD have no
@@ -130,6 +131,8 @@ export type NetConfig={
  vlansRemoved?:number[];
  routes?:StaticRoute[];
  ipRouting?:boolean;                      // L3 switch `ip routing`
+ /** IOS-XE license tier (`network-essentials` | `network-advantage` | `network-premier`) */license?:string;
+ /** VRF definitions (`vrf definition <name>`) */vrfs?:Record<string,{rd?:string;rtImport?:string[];rtExport?:string[];description?:string;routes?:StaticRoute[]}>;
  /** out-of-band management port (board port Mgmt0) in the management VRF */mgmt?:{ip?:string;mask?:string;gateway?:string;shutdown?:boolean};
  ospf?:OspfCfg;
  bgp?:{asn:number;routerId?:string;neighbors:{ip:string;remoteAs:number}[];networks:{prefix:string;mask:string}[]};

@@ -120,7 +120,7 @@ export function importPt(f:PtFile):{board:Board;report:ImportReport}{
 function renameMap(d:Device,cfg:string[],pm:Map<string,string>):Map<string,string>{
  const out=new Map(pm),taken=new Set(pm.values());
  for(const l of cfg){const m=l.match(/^\s*interface\s+([A-Za-z][\w./-]*)\s*$/i);
-  if(!m||out.has(m[1])||/^(Vlan|Loopback|Port-channel|Tunnel|Dialer|BVI)/i.test(m[1]))continue;
+  if(!m||out.has(m[1])||/^(Vlan|Loopback|Port-channel|Tunnel|Dialer|BVI|nve)/i.test(m[1]))continue;
   // a subinterface (Gi0/0/0.10) is its parent's name plus the .N tag: map the parent and keep the suffix
   const dot=m[1].indexOf('.');if(dot>0){const parent=m[1].slice(0,dot);const pp=out.get(parent)??portForPt(d,parent);
    if(pp){if(!out.has(parent)){out.set(parent,pp);taken.add(pp);}out.set(m[1],`${pp}${m[1].slice(dot)}`);}continue;}
@@ -136,7 +136,9 @@ function replay(b0:Board,d0:Device,cfg:string[],pm:Map<string,string>):{board:Bo
  // a router's `interface Vlan1` holding only `no ip address` / `shutdown` is the platform's default block, not config
  const v1=cfg.findIndex(l=>VLAN1_EMPTY.test(l.trim()));
  const emptyVlan1=d0.kind!=='switch'&&v1>=0&&cfg.slice(v1+1).filter(l=>/^\s/.test(l)).every(()=>true)&&cfg.slice(v1+1,v1+4).filter(l=>/^\s/.test(l)).every(l=>/^\s*(no ip address|shutdown|duplex|speed)\s*$/i.test(l));
- let b=b0,ss=consoleStartCli(d0);const bad:{line:string;reason:string}[]=[];let applied=0,skipped=0;let enableSecret:string|undefined;let blocked:{line:string;reason:string}|undefined;
+ let b=b0;const bootLic=cfg.map(l=>l.match(/^\s*license boot level (network-(?:advantage|premier))/i)?.[1]?.toLowerCase()).find(Boolean);
+ if(bootLic)b={...b,devices:b.devices.map(x=>x.id===d0.id?{...x,net:{...(x.net??{}),license:bootLic}}:x)};
+ let ss=consoleStartCli(b.devices.find(x=>x.id===d0.id)!);const bad:{line:string;reason:string}[]=[];let applied=0,skipped=0;let enableSecret:string|undefined;let blocked:{line:string;reason:string}|undefined;
  const send=(l:string)=>{const r=runLiveCli(b,d0.id,ss,l);b=r.board;ss=r.session;return r.output;};
  const dev=()=>b.devices.find(x=>x.id===d0.id)!;
  if(needsSetup(dev()))send('no');

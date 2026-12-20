@@ -2,6 +2,7 @@
    No SA is ever invented: without engine state a tunnel is reported down with the engine's reason. */
 import type {Board,Device} from '../board.ts';
 import type {NetRuntime,IpsecTunnel,WgIface,HaCfg} from '../net/types.ts';
+import {localIpOf} from '../net/vpn.ts';
 import {extOf,cliName,hostLabel,mask2len} from './common.ts';
 
 type Sa={name:string;peer:string;state:'up'|'down'|'connecting';reason?:string;ikeSpi?:string;inSpi?:string;outSpi?:string;natT?:boolean;overhead?:number;mtu?:number;pktsEnc:number;pktsDec:number;bytesEnc:number;bytesDec:number;upSince?:number};
@@ -16,21 +17,21 @@ export function sas(b:Board,d:Device,rt?:NetRuntime):(Sa&{cfg:IpsecTunnel})[]{co
  return ipsecCfg(d).map(t=>{const s=live.find(x=>x.name===t.name);return {...(s??{name:t.name,peer:t.peer,state:'down' as const,reason:rt?'no SA from the engine':'no runtime attached',pktsEnc:0,pktsDec:0,bytesEnc:0,bytesDec:0}),cfg:t};});}
 export function wgState(b:Board,d:Device,rt?:NetRuntime):Wg[]{try{return R(rt)?.wgPeers?.(b,d.id)??[];}catch{return [];}}
 export function haState(b:Board,d:Device,rt?:NetRuntime):Ha{const c=haCfg(d);if(!c)return {role:'standalone',state:'down',reason:'HA is not configured'};try{return R(rt)?.haStatus?.(b,d.id)??{role:'standalone',state:'down',reason:'no runtime attached'};}catch{return {role:'standalone',state:'down',reason:'engine error'};}}
-const localIp=(d:Device,t:IpsecTunnel)=>t.local.startsWith('ip:')?t.local.slice(3):extOf(d).ifaces?.[t.local]?.ip??'0.0.0.0';
+const localIp=(d:Device,t:IpsecTunnel)=>localIpOf(d,t.local)??'0.0.0.0';
 const age=(s?:number)=>{if(!s||s<1e12)return '00:00:00';const t=Math.max(0,Math.floor((Date.now()-s)/1000));return `${String(Math.floor(t/3600)).padStart(2,'0')}:${String(Math.floor(t%3600/60)).padStart(2,'0')}:${String(t%60).padStart(2,'0')}`;};
 const hx=(v?:string)=>'0x'+String(v??'0').replace(/^0x/i,'').toUpperCase();
 const sel=(n:{prefix:string;mask:string}[])=>n.length?n.map(x=>`${x.prefix}/${mask2len(x.mask)}`).join(', '):'0.0.0.0/0';
 
 // ---------------------------------------------------------------- Cisco IOS-XE
-export function iosIsakmpSa(b:Board,d:Device,rt?:NetRuntime):string{const rows=sas(b,d,rt);
+export function iosIsakmpSa(b:Board,d:Device,rt?:NetRuntime):string{const rows=sas(b,d,rt).filter(s=>s.cfg.encap!=='gre');
  return ['IPv4 Crypto ISAKMP SA','dst             src             state          conn-id status',...rows.map((s,i)=>`${s.peer.padEnd(15)} ${localIp(d,s.cfg).padEnd(15)} ${(s.state==='up'?'QM_IDLE':s.state==='connecting'?'MM_KEY_EXCH':'MM_NO_STATE').padEnd(14)} ${String(1001+i).padStart(7)} ${s.state==='up'?'ACTIVE':'ACTIVE (deleted)'}`),'','IPv6 Crypto ISAKMP SA'].join('\n');}
-export function iosIpsecSa(b:Board,d:Device,rt?:NetRuntime):string{const rows=sas(b,d,rt);if(!rows.length)return 'No SAs';
+export function iosIpsecSa(b:Board,d:Device,rt?:NetRuntime):string{const rows=sas(b,d,rt).filter(s=>s.cfg.encap!=='gre');if(!rows.length)return 'No SAs';
  return rows.map(s=>{const t=s.cfg;const ifn=t.kind==='vti'?t.name:cliName(d,t.local.startsWith('ip:')?'':t.local)||t.local;
   return [`interface: ${ifn}`,`    Crypto map tag: ${t.kind==='vti'?`${t.name}-head-0`:t.name.split(':')[0]}, local addr ${localIp(d,t)}`,'',`   protected vrf: (none)`,`   local  ident (addr/mask/prot/port): (${t.kind==='vti'?'0.0.0.0/0.0.0.0':sel(t.localNets).split(',')[0].replace('/',' / ')}/0/0)`,`   remote ident (addr/mask/prot/port): (${t.kind==='vti'?'0.0.0.0/0.0.0.0':sel(t.remoteNets).split(',')[0].replace('/',' / ')}/0/0)`,
    `   current_peer ${t.peer} port 500`,`     PERMIT, flags={origin_is_acl,}`,`    #pkts encaps: ${s.pktsEnc}, #pkts encrypt: ${s.pktsEnc}, #pkts digest: ${s.pktsEnc}`,`    #pkts decaps: ${s.pktsDec}, #pkts decrypt: ${s.pktsDec}, #pkts verify: ${s.pktsDec}`,'    #pkts compressed: 0, #pkts decompressed: 0',`    #send errors 0, #recv errors 0`,'',
-   `     local crypto endpt.: ${localIp(d,t)}, remote crypto endpt.: ${t.peer}`,`     plaintext mtu ${s.mtu??1438}, path mtu 1500, ip mtu 1500, ip mtu idb ${ifn}`,`     current outbound spi: ${s.state==='up'?hx(s.outSpi):'0x0(0)'}`,`     PFS (Y/N): ${t.esp.pfs?'Y':'N'}, DH group: ${t.esp.pfs?'group'+t.esp.pfs:'none'}`,'',
-   ...(s.state==='up'?['     inbound esp sas:',`      spi: ${hx(s.inSpi)}`,`        transform: esp-${t.esp.enc.replace(/^aes/,'').length?'256-aes':'aes'} esp-${t.esp.hash}-hmac ,`,`        in use settings ={Tunnel, }`,`        sa timing: remaining key lifetime (sec): (${t.esp.lifetime??3600})`,'     outbound esp sas:',`      spi: ${hx(s.outSpi)}`,`        transform: esp-${t.esp.enc.replace(/^aes/,'').length?'256-aes':'aes'} esp-${t.esp.hash}-hmac ,`]:['     inbound esp sas:','     outbound esp sas:',`     (no SA: ${s.reason??'not established'})`])].join('\n');}).join('\n\n');}
-export function iosCryptoSession(b:Board,d:Device,rt?:NetRuntime):string{const rows=sas(b,d,rt);
+   `     local crypto endpt.: ${localIp(d,t)}, remote crypto endpt.: ${t.peer}`,`     plaintext mtu ${s.mtu??1438}, path mtu 1500, ip mtu ${t.mtu??1500}, ip mtu idb ${ifn}`,`     current outbound spi: ${s.state==='up'?hx(s.outSpi):'0x0(0)'}`,`     PFS (Y/N): ${t.esp.pfs?'Y':'N'}, DH group: ${t.esp.pfs?'group'+t.esp.pfs:'none'}`,'',
+   ...(s.state==='up'?['     inbound esp sas:',`      spi: ${hx(s.inSpi)}`,`        transform: esp-${t.esp.enc.replace(/^aes/,'').length?'256-aes':'aes'} esp-${t.esp.hash}-hmac ,`,`        in use settings ={${t.esp.mode==='transport'?'Transport':'Tunnel'}, }`,`        sa timing: remaining key lifetime (sec): (${t.esp.lifetime??3600})`,'     outbound esp sas:',`      spi: ${hx(s.outSpi)}`,`        transform: esp-${t.esp.enc.replace(/^aes/,'').length?'256-aes':'aes'} esp-${t.esp.hash}-hmac ,`]:['     inbound esp sas:','     outbound esp sas:',`     (no SA: ${s.reason??'not established'})`])].join('\n');}).join('\n\n');}
+export function iosCryptoSession(b:Board,d:Device,rt?:NetRuntime):string{const rows=sas(b,d,rt).filter(s=>s.cfg.encap!=='gre');
  return ['Crypto session current status','',...rows.flatMap(s=>[`Interface: ${s.cfg.kind==='vti'?s.cfg.name:cliName(d,s.cfg.local)}`,`Session status: ${s.state==='up'?'UP-ACTIVE':'DOWN'}${s.state!=='up'&&s.reason?` (${s.reason})`:''}`,`Peer: ${s.peer} port 500`,`  IKEv${s.cfg.ike.version} SA: local ${localIp(d,s.cfg)}/500 remote ${s.peer}/500 ${s.state==='up'?'Active':'Inactive'}`,`  IPSEC FLOW: permit ip ${s.cfg.kind==='vti'?'0.0.0.0/0.0.0.0 0.0.0.0/0.0.0.0':`${sel(s.cfg.localNets)} ${sel(s.cfg.remoteNets)}`}`,`        Active SAs: ${s.state==='up'?2:0}, origin: crypto map`,''])].join('\n');}
 
 // ---------------------------------------------------------------- FortiOS

@@ -12,9 +12,10 @@ export const ownerOfIp=(b:Board,ip:string)=>b.devices.find(d=>ownsIp(d,ip));
 /** Local tunnel endpoint address: 'ip:<addr>', an interface/port slot, else the outside (WAN) interface. */
 export function localIpOf(d:Device,local?:string):string|undefined{
  if(local?.startsWith('ip:'))return local.slice(3);if(local&&isIp(local))return local;
- const ifs=d.net?.ifaces??{};if(local&&(ifs as Record<string,{ip?:string}>)[local]?.ip)return (ifs as Record<string,{ip?:string}>)[local].ip;
- const out=Object.values(ifs).find(f=>(f as {nat?:string;ip?:string}).nat==='outside'&&(f as {ip?:string}).ip) as {ip?:string}|undefined;
- return out?.ip??(Object.values(ifs).find(f=>(f as {ip?:string}).ip) as {ip?:string}|undefined)?.ip;}
+ const loM=local?.match(/^lo(?:opback)?(\d+)$/i);if(loM){const lo=d.net?.loopbacks?.[loM[1]];return lo&&!lo.shutdown?lo.ip:undefined;}
+ const ifs=d.net?.ifaces??{};if(local){if((d.disabled??[]).includes(local))return undefined;const f=(ifs as Record<string,{ip?:string;shutdown?:boolean}>)[local];return f&&!f.shutdown?f.ip:undefined;}
+ const out=Object.entries(ifs).find(([p,f])=>!(d.disabled??[]).includes(p)&&!(f as {shutdown?:boolean}).shutdown&&(f as {nat?:string;ip?:string}).nat==='outside'&&(f as {ip?:string}).ip)?.[1] as {ip?:string}|undefined;
+ return out?.ip??(Object.entries(ifs).find(([p,f])=>!(d.disabled??[]).includes(p)&&!(f as {shutdown?:boolean}).shutdown&&(f as {ip?:string}).ip)?.[1] as {ip?:string}|undefined)?.ip;}
 const inNets=(ip:string,nets:NetPrefix[])=>nets.some(n=>isIp(n.prefix)&&isIp(n.mask)&&sameNet(ip,n.prefix,n.mask));
 const sameSet=(a:NetPrefix[],b:NetPrefix[])=>a.length===b.length&&a.every(x=>b.some(y=>y.prefix===x.prefix&&y.mask===x.mask));
 export const inPrefixList=(ip:string,list:string[])=>list.some(c=>{const [p,l]=c.split('/');const n=Number(l??32);if(!isIp(p))return false;const m=n===0?'0.0.0.0':[0,8,16,24].map(s=>((0xffffffff<<(32-n))>>>(24-s))&255).join('.');return sameNet(ip,p,m);});
@@ -28,6 +29,9 @@ export function ipsecMatch(b:Board,d:Device,t:IpsecTunnel,seenAs?:string):IpsecM
  const cands=ipsecOf(peerDev).filter(x=>!x.shutdown&&(x.peer===localIp||x.peer===seenAs));
  if(!cands.length)return {reason:`${peerDev.name} has no IPsec peer configured for ${seenAs??localIp} — IKE_SA_INIT is rejected (NO_PROPOSAL_CHOSEN / peer not found)`,peerDev,localIp};
  const p=cands[0];
+ const tEnc=t.encap??'ipsec',pEnc=p.encap??'ipsec';
+ if((tEnc==='gre')!==(pEnc==='gre'))return {reason:'GRE vs IPsec protection mismatch: one tunnel end has IPsec protection enabled and the peer does not',peerDev,peerT:p,localIp};
+ if(tEnc==='gre'&&pEnc==='gre')return {peerDev,peerT:p,localIp,...(seenAs&&seenAs!==localIp?{natT:true}:{})};
  if(p.ike.version!==t.ike.version)return {reason:`IKE version mismatch (IKEv${t.ike.version} vs IKEv${p.ike.version})`,peerDev,peerT:p,localIp};
  if(String(p.ike.enc)!==String(t.ike.enc)||String(p.ike.hash)!==String(t.ike.hash)||String(p.ike.dh)!==String(t.ike.dh))return {reason:`phase 1 proposal mismatch (${t.ike.enc}/${t.ike.hash}/DH${t.ike.dh} vs ${p.ike.enc}/${p.ike.hash}/DH${p.ike.dh}) — NO_PROPOSAL_CHOSEN`,peerDev,peerT:p,localIp};
  if(p.psk!==t.psk)return {reason:'pre-shared key mismatch — IKE authentication failed (AUTHENTICATION_FAILED)',peerDev,peerT:p,localIp};
@@ -37,9 +41,11 @@ export function ipsecMatch(b:Board,d:Device,t:IpsecTunnel,seenAs?:string):IpsecM
 /** Does inner traffic src→dst belong to this policy-based tunnel? */
 export const policyMatches=(t:IpsecTunnel,src:string|undefined,dst:string)=>t.kind==='policy'&&inNets(dst,t.remoteNets)&&(!src||inNets(src,t.localNets));
 /** ESP + outer IP overhead (bytes) for the negotiated transform; +8 B UDP when NAT-T encapsulates. */
-export function espOverhead(t:IpsecTunnel,natT=false):number{const e=String(t.esp.enc).toLowerCase(),h=String(t.esp.hash).toLowerCase();
+export function espOverhead(t:IpsecTunnel,natT=false):number{
+ if(t.encap==='gre')return 24;
+ const e=String(t.esp.enc).toLowerCase(),h=String(t.esp.hash).toLowerCase();
  const gcm=/gcm/.test(e),iv=gcm?8:/3des|des/.test(e)?8:16,icv=gcm?16:/sha(2-)?512/.test(h)?32:/sha(2-)?384/.test(h)?24:/sha(2-)?256/.test(h)?16:12,pad=gcm?2:8;
- return 20+8+iv+icv+2+pad+(natT?8:0);}
+ return 20+8+iv+icv+2+pad+(natT?8:0)+(t.encap==='gre-ipsec'?(t.esp.mode==='transport'?4:24):0);}
 
 export type WgMatch={peerDev?:Device;peerIf?:WgIface;peerEntry?:WgIface['peers'][number];reason?:string;endpoint?:string;port?:number};
 /** WireGuard: keys must pair up both ways; at least one side needs the other's endpoint. */

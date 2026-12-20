@@ -81,6 +81,13 @@ export const EXERCISE_SKILLS:Record<string,SkillId[]>={
  'load-balancer-vip':['services','services-l7'],
  'wan-5g-bfd-failover':['routing','troubleshooting'],
  'wlc-wpa3-enterprise':['security','optics'],
+ 'gre-over-ipsec-ospf':['security','routing','ospf'],
+ 'iosxe-vxlan-evpn':['switching','vlans','routing'],
+ 'mst-vlan-loadbalance':['stp','vlans'],
+ 'vrf-lite-segmentation':['routing','security'],
+ 'ipv6-ospfv3-dualstack':['routing','ospf'],
+ 'eigrp-summary-variance':['routing'],
+ 'ccie-ei-capstone':['troubleshooting','routing','security'],
 };
 
 /** Exercises written but waiting on simulator features (kept in sync with PENDING in index.ts by a test). */
@@ -88,10 +95,10 @@ export const PENDING_IDS=new Set<string>([]);
 const ALL_PATH:{stage:string;exercises:string[]}[]=[
  {stage:'Zero to network',exercises:['meet-your-switch','first-boot','mgmt-address','secure-ssh','switch-basics','name-things','time-and-logs','web-page','seven-layers']},
  {stage:'Foundations',exercises:['rack-and-stack','cable-small-office','optics-101','patch-panel-cabling']},
- {stage:'Switching',exercises:['vlans-access','trunk-native','stp-root-portfast','etherchannel-lacp','vtp-basics']},
- {stage:'Routing',exercises:['router-on-a-stick','l3-switch-svi','static-routes','rip-v2','eigrp-basics','ppp-chap','ospf-single-area','ospf-multi-area','isis-sp-core','ebgp-peering','bgp-te-rr','vrf-mpls-l3vpn','multicast-pim-igmp','hsrp-tracking','dual-isp-campus','wan-5g-bfd-failover']},
- {stage:'Services & security',exercises:['dhcp-relay','ipv6-slaac','dai-arp-security','pppoe-dialer','nat-pat','load-balancer-vip','ipsec-gre-vpn','acl-extended','firewall-zones','port-security','dhcp-snooping','ise-dot1x-nac','wlc-wpa3-enterprise']},
- {stage:'Troubleshooting',exercises:['ts-trunk-vlans','ts-host-gateway','ts-fiber-down','traffic-bottleneck','traffic-voice','qos-voice']},
+ {stage:'Switching',exercises:['vlans-access','trunk-native','stp-root-portfast','etherchannel-lacp','vtp-basics','mst-vlan-loadbalance','iosxe-vxlan-evpn']},
+ {stage:'Routing',exercises:['router-on-a-stick','l3-switch-svi','static-routes','rip-v2','eigrp-basics','ppp-chap','ospf-single-area','ebgp-peering','hsrp-tracking','ospf-multi-area','eigrp-summary-variance','ipv6-ospfv3-dualstack','isis-sp-core','bgp-te-rr','vrf-lite-segmentation','vrf-mpls-l3vpn','multicast-pim-igmp','dual-isp-campus','wan-5g-bfd-failover']},
+ {stage:'Services & security',exercises:['dhcp-relay','ipv6-slaac','dai-arp-security','pppoe-dialer','nat-pat','acl-extended','port-security','dhcp-snooping','load-balancer-vip','ipsec-gre-vpn','gre-over-ipsec-ospf','firewall-zones','ise-dot1x-nac','wlc-wpa3-enterprise']},
+ {stage:'Troubleshooting',exercises:['ts-trunk-vlans','ts-host-gateway','ts-fiber-down','traffic-bottleneck','traffic-voice','qos-voice','ccie-ei-capstone']},
  {stage:'Data center',exercises:['orv3-sled-install','dc-rack-power','dc-orv3-rack','dc-rsw-bringup','vxlan-evpn-leaf-spine','dc-ecmp-plane-failure','dc-fboss-dark-optic']},
 ];
 /** Ordered stages; every mapped exercise appears exactly once. */

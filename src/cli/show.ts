@@ -90,7 +90,7 @@ export function showIpRoute(b:Board,d:Device,rt?:NetRuntime,filter?:(r:RouteEntr
   let prev='';for(const r of rs){if(r.code==='L')continue;const pfx=`${r.prefix}/${mask2len(r.mask)}`;const c=ecode(r).padEnd(8);
    /* ECMP: further next hops of the same prefix print as indented `via` lines under the first (EOS) */
    if(r.code!=='C'&&prev===pfx+r.code){const head=` ${c} ${pfx} [${r.ad}/${r.metric}] `;L.push(`${' '.repeat(head.length)}via ${r.nextHop??''}${r.iface?`, ${nm(r.iface)}`:''}`);continue;}prev=pfx+r.code;
-   L.push(r.code==='C'?` ${c} ${pfx} is directly connected, ${nm(r.iface)}`:` ${c} ${pfx} [${r.ad}/${r.metric}] via ${r.nextHop??''}${r.iface?`, ${nm(r.iface)}`:''}`);}
+   L.push(r.code==='C'||(!r.nextHop&&r.iface==='Null0')?` ${c} ${pfx} is directly connected, ${nm(r.iface)}`:` ${c} ${pfx} [${r.ad}/${r.metric}] via ${r.nextHop??''}${r.iface?`, ${nm(r.iface)}`:''}`);}
   return L.join('\n');}
  const def=rs.find(r=>r.code==='S*'||(r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'));
  const lines=[IOS_CODES,'',filter?'':def?`Gateway of last resort is ${def.nextHop??'0.0.0.0'} to network 0.0.0.0`:'Gateway of last resort is not set',''];
@@ -98,6 +98,7 @@ export function showIpRoute(b:Board,d:Device,rt?:NetRuntime,filter?:(r:RouteEntr
  for(const r of rs){const cl=classfulLen(r.prefix),k=r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'?'default':`${netOf(r.prefix,len2mask(cl))}/${cl}`;groups.set(k,[...(groups.get(k)??[]),r]);}
  const line=(r:RouteEntry,indent:string)=>{const dflt=r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0';const code=(r.code==='O'&&dflt?'O*E2':r.code==='O'&&r.ia?'O IA':r.code==='B'&&dflt?'B*':r.code).padEnd(2);const pfx=`${r.prefix}/${mask2len(r.mask)}`;const sp=code.length>2&&indent.length>code.length-2?indent.slice(code.length-2):indent;
   if(r.code==='C'||r.code==='L')return `${code}${sp}${pfx} is directly connected, ${nm(r.iface)}`;
+  if(!r.nextHop&&r.iface==='Null0')return r.code==='D'?`${code}${sp}${pfx} is a summary, 00:01:12, Null0`:`${code}${sp}${pfx} is directly connected, Null0`;
   return `${code}${sp}${pfx} [${r.ad}/${r.metric}] via ${r.nextHop}${r.code==='O'||r.code.startsWith('i')?', 00:01:12':''}${r.iface&&r.code!=='S'&&r.code!=='S*'?`, ${nm(r.iface)}`:''}`;};
  const merge=(list:RouteEntry[])=>{const out:string[]=[];let prev='';for(const r of list){const key=`${r.code}${r.prefix}/${r.mask}`;if(key===prev&&r.nextHop){out.push(`[${r.ad}/${r.metric}] via ${r.nextHop}${r.code==='O'?', 00:01:12':''}${r.iface&&r.code!=='S'&&r.code!=='S*'?`, ${nm(r.iface)}`:''}`);}else out.push('');prev=key;}return out;};
  for(const [k,list] of groups){
@@ -253,11 +254,13 @@ export function showSpanningTree(b:Board,d:Device,rt?:NetRuntime,only?:number):s
     (https://www.arista.com/en/um-eos/eos-spanning-tree-protocol) */
  /* any MST bridge (IOS `spanning-tree mode mst` too, not only EOS) prints one MST0 instance with the instance-0 priority and
     sys-id-ext 0, read from the lowest VLAN mapped to instance 0 — the same values its BPDUs carry (protocol hellos) */
- const eos=flavorOf(d)==='eos',eosMst=stpIsMst(d);let mstDone=false; /* the engine's MST rule (net/topology stpIsMst): one fact */
- const ist=(v:number)=>stpPriority(d,v,undefined,b).inst===0?0:1,vlansOrd=eosMst?[...vlans].sort((x,y)=>ist(x)-ist(y)||x-y):vlans;
- for(const v of vlansOrd){if(eosMst&&mstDone)break;
-  /* priorities as the engine elects them (stpPriority): MST0's on an MST bridge — `spanning-tree vlan-id N priority` does not apply there */
-  const prio=(x:Device)=>eosMst?stpPriority(x,v,0).prio:stpPriority(x,v,undefined,b).prio+v; /* with the board, as the election (Junos RSTP-only in a VSTP VLAN) */
+ const eos=flavorOf(d)==='eos',eosMst=stpIsMst(d); /* the engine's MST rule (net/topology stpIsMst): one fact */
+ const mstSeen=new Set<number>(),hasMstInsts=Object.keys((n as {mst?:{instances?:Record<string,unknown>}}).mst?.instances??{}).length>0;
+ const ist=(v:number)=>stpPriority(d,v,undefined,b).inst,vlansOrd=eosMst?[...vlans].sort((x,y)=>ist(x)-ist(y)||x-y):vlans;
+ for(const v of vlansOrd){
+  const inst=eosMst?(eos&&!hasMstInsts?0:stpPriority(d,v,undefined,b).inst):v;
+  if(eosMst&&mstSeen.has(inst))continue;
+  const prio=(x:Device)=>eosMst?stpPriority(x,v,inst).prio+inst:stpPriority(x,v,undefined,b).prio+v; /* with the board, as the election (Junos RSTP-only in a VSTP VLAN) */
   const myP=prio(d),myMac=fmtMac(macFor(d.id,''),'cisco');
   const rp0=rootPath(b,d,v,rt),rootId=rp0?.root??res?.rootBridge[v]??d.id,root=at(b,rootId)??d;
   const portsHere=(res?.ports??[]).filter(r=>r.device===d.id&&r.vlan===v);
@@ -265,12 +268,12 @@ export function showSpanningTree(b:Board,d:Device,rt?:NetRuntime,only?:number):s
   const rows=rows0.slice().sort((x,y)=>ports(d).indexOf(x.p)-ports(d).indexOf(y.p));
   if(!rows.length)continue;
   const rootPort=rows.find(r=>r.role==='root');
-  if(eosMst)mstDone=true;
-  out.push(eosMst?'MST0':`VLAN${String(v).padStart(4,'0')}`,`  Spanning tree enabled protocol ${eosMst?'mstp':eos&&mode==='rapid-pvst'?'rapid-pvst':mode==='rapid-pvst'?'rstp':'ieee'}`,
+  if(eosMst)mstSeen.add(inst);
+  out.push(eosMst?`MST${inst}`:`VLAN${String(v).padStart(4,'0')}`,`  Spanning tree enabled protocol ${eosMst?'mstp':eos&&mode==='rapid-pvst'?'rapid-pvst':mode==='rapid-pvst'?'rstp':'ieee'}`,
    `  Root ID    Priority    ${prio(root)}`,`             Address     ${fmtMac(macFor(root.id,''),'cisco')}`,
    ...(root.id===d.id?['             This bridge is the root']:[`             Cost        ${rp0?.cost??rootPort?.cost??4}`,`             Port        ${rootPort?ports(d).indexOf(rootPort.p)+1:1} (${rootPort?longIf(d,rootPort.p):''})`]),
    '             Hello Time   2 sec  Max Age 20 sec  Forward Delay 15 sec','',
-   `  Bridge ID  Priority    ${myP}  (priority ${eosMst?myP:myP-v} sys-id-ext ${eosMst?0:v})`,`             Address     ${myMac}`,'             Hello Time   2 sec  Max Age 20 sec  Forward Delay 15 sec','             Aging Time  300 sec','',
+   `  Bridge ID  Priority    ${myP}  (priority ${myP-inst} sys-id-ext ${inst})`,`             Address     ${myMac}`,'             Hello Time   2 sec  Max Age 20 sec  Forward Delay 15 sec','             Aging Time  300 sec','',
    'Interface           Role Sts Cost      Prio.Nbr Type','------------------- ---- --- --------- -------- --------------------------------',
    ...rows.map(r=>`${cliName(d,r.p).padEnd(19)} ${({root:'Root',designated:'Desg',alternate:'Altn',disabled:'Disb'} as Record<string,string>)[r.role]} ${({forwarding:'FWD',blocking:'BLK',learning:'LRN',disabled:'DIS'} as Record<string,string>)[r.state]} ${String(r.cost).padEnd(9)} 128.${ports(d).indexOf(r.p)+1}    P2p${n.ifaces?.[r.p]?.portfast?' Edge':''}`),'');
  }

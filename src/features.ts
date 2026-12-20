@@ -22,7 +22,7 @@ export const FEATURES:Feature[]=[
  {id:'vtp',area:'Switching',feature:'VTP, MST and SPAN',status:'simulated',detail:'VTP server/client/transparent with revision numbers; MST instances; SPAN mirror sessions.',pt:true},
  {id:'dtp',area:'Switching',feature:'DTP trunk negotiation (dynamic auto/desirable)',status:'simulated',detail:'Dynamic modes negotiate a trunk or stay access like IOS.',pt:true},
  {id:'mlag',area:'Switching',feature:'MLAG / vPC / StackWise Virtual / Virtual Chassis',status:'simulated',detail:'Peer links, domain IDs and reload rules are modelled; forwarding follows the active members.'},
- {id:'vxlan',area:'Switching',feature:'VXLAN / EVPN overlays',status:'simulated',detail:'VNI-to-VLAN mapping and EVPN routes on EOS / NX-OS fabrics.'},
+ {id:'vxlan',area:'Switching',feature:'VXLAN / EVPN overlays',status:'simulated',detail:'VNI-to-VLAN mapping and EVPN routes on IOS-XE / EOS / NX-OS fabrics.'},
  {id:'dot1x',area:'Security',feature:'802.1X / MAB port authentication with RADIUS',status:'simulated',detail:'v45: supplicant ↔ switch ↔ RADIUS (shared secret, users, MAB list); guest / fail / critical VLANs; show authentication sessions.',cli:[/^\s*dot1x\b/i,/^\s*authentication port-control/i],pt:true},
  {id:'dhcp-snooping',area:'Security',feature:'DHCP snooping / DAI / IP Source Guard',status:'simulated',detail:'Trusted ports, binding table, rogue-server drops and ARP/IP validation.',pt:true},
  // ---- routing

@@ -563,8 +563,9 @@ function buildIfs(b:Board,peer:Ctx['peer']){
    continue;
   }
   for(const [k,l] of Object.entries(d.net?.loopbacks??{}))if(isIp(l.ip)||l.ipv6)list.push({...((l as {vrf?:string}).vrf?{vrf:(l as {vrf?:string}).vrf}:{}),key:pk(d.id,'Loopback'+k),dev:d,name:'Loopback'+k,kind:'loop',ip:isIp(l.ip)?l.ip:undefined,mask:isIp(l.ip)?(isIp(l.mask)?l.mask:'255.255.255.255'):undefined,mac:'',up:on&&!l.shutdown,admin:!l.shutdown,speed:8000000,cost:1,method:'manual'});
-  // tunnel interfaces: IPsec VTI (tunnelIp) and WireGuard (address) — line protocol up only when the peer configuration matches
-  for(const t of ipsecOf(d))if(t.kind==='vti'&&t.tunnelIp&&isIp(t.tunnelIp.ip)){const m=tunnelCfgMatch(b,d,t);list.push({key:pk(d.id,'tun:'+t.name),dev:d,name:t.name,kind:'tun',ip:t.tunnelIp.ip,mask:isIp(t.tunnelIp.mask)?t.tunnelIp.mask:'255.255.255.252',mac:'',up:on&&!t.shutdown&&!m.reason,admin:!t.shutdown,speed:1000,cost:1000,method:'manual'});}
+  // tunnel interfaces: IPsec VTI / GRE (tunnelIp) and WireGuard (address) — line protocol up only when peer config & source port are up
+  const tunSrcUp=(x:Device,loc?:string)=>{if(!loc||loc.startsWith('ip:')||isIp(loc))return ports(x).some(p=>linkUp(x,p));const lm=String(loc).match(/^lo(?:opback)?(\d+)$/i);if(lm)return !x.net?.loopbacks?.[lm[1]]?.shutdown&&ports(x).some(p=>linkUp(x,p));return ports(x).includes(loc)?linkUp(x,loc):true;};
+  for(const t of ipsecOf(d))if(t.kind==='vti'&&t.tunnelIp&&isIp(t.tunnelIp.ip)){const m=tunnelCfgMatch(b,d,t);const srcOk=tunSrcUp(d,t.local)&&(!m.peerDev||!m.peerT||tunSrcUp(m.peerDev,m.peerT.local));list.push({key:pk(d.id,'tun:'+t.name),dev:d,name:t.name,kind:'tun',ip:t.tunnelIp.ip,mask:isIp(t.tunnelIp.mask)?t.tunnelIp.mask:'255.255.255.252',mac:'',up:on&&!t.shutdown&&!m.reason&&srcOk,admin:!t.shutdown,speed:1000,cost:1000,method:'manual'});}
   for(const w of wgOf(d))if(isIp(w.address?.ip)){const up=w.peers.some(pp=>!wgMatch(b,d,w,pp).reason);list.push({key:pk(d.id,'tun:'+w.iface),dev:d,name:w.iface,kind:'tun',ip:w.address.ip,mask:isIp(w.address.mask)?w.address.mask:'255.255.255.0',mac:'',up:on&&up,admin:true,speed:1000,cost:1000,method:'manual'});}
   // Mgmt0 is a board port (ports(d)) but its interface is built below in the management VRF, never as a data-plane L3 port.
   if(d.kind==='router'||d.kind==='firewall'){for(const p of ports(d))if(p!==MGMT_PORT){const i=phys(p);list.push(i);subs(p,i);}continue;}
@@ -669,11 +670,10 @@ function buildStp(b:Board,links:Link[]):{stp:Map<string,StpState>;res:StpResult;
  /* per VLAN, only the links where at least one switch end could carry it (others contribute nothing for that VLAN); link order kept */
  const byVlan=new Map<number,Link[]>();for(const l of l2){const cs=new Set<number>();for(const e of [l.a,l.b])if(e.dev.kind==='switch'&&isL2Port(e.dev,e.port))for(const v of carryCand(e.dev,e.port))cs.add(v);for(const v of cs){const L=byVlan.get(v);if(L)L.push(l);else byVlan.set(v,[l]);}}
  for(const v of vlans){
-  const regions=new Set(sws.filter(stpIsMst).map(mstRegion));
-  /* several MST regions: the VLAN follows the IST/CST at the boundary; sys-id-ext = MST instance (MST) or VLAN (PVST) */
+  /* several MST regions within a bridged component: the VLAN follows the IST/CST at the boundary; sys-id-ext = MST instance (MST) or VLAN (PVST) */
   /* Junos: a switch running only RSTP takes no part in a VSTP VLAN's election (its RSTP BPDUs belong to the CST), so where some Junos
      switch runs VSTP for v, a Junos switch with no VSTP priority for v bids the default, not its RSTP bridge priority (B3 checker round 1) */
-  const swB={devices:sws},bid=(br:Bridge):[number,string]=>{const p=stpPriority(br.rep,v,regions.size>1?0:undefined,swB);return [p.prio+p.inst,br.mac];};
+  const swB={devices:sws},bidFor=(multiReg:boolean)=>(br:Bridge):[number,string]=>{const p=stpPriority(br.rep,v,multiReg?0:undefined,swB);return [p.prio+p.inst,br.mac];};
   const cmp=(x:(number|string)[],y:(number|string)[])=>{for(let i=0;i<x.length;i++){if(x[i]<y[i])return -1;if(x[i]>y[i])return 1;}return 0;};
   type E={l:Link;a:Ep;bb:Ep;A:Bridge;B:Bridge;cost:number};
   const edges:E[]=[];
@@ -699,23 +699,26 @@ function buildStp(b:Board,links:Link[]):{stp:Map<string,StpState>;res:StpResult;
   const rootGuarded:{e:E;ep:Ep}[]=[];
   for(let pass=0;pass<8;pass++){
   const brs0=[...new Set(edges.flatMap(e=>[e.A,e.B]))],adj0=new Map<Bridge,E[]>();for(const e of edges)for(const x of [e.A,e.B]){const l=adj0.get(x)??[];if(!l.includes(e))l.push(e);adj0.set(x,l);}
-  const d0=new Map<Bridge,number>(),r0=new Map<Bridge,Bridge>();
+  const d0=new Map<Bridge,number>(),r0=new Map<Bridge,Bridge>(),m0=new Map<Bridge,boolean>();
   for(const s0 of brs0){if(r0.has(s0))continue;const comp=[s0],q=[s0];r0.set(s0,s0);while(q.length){const n=q.shift()!;for(const e of adj0.get(n)??[]){const o:Bridge|null=e.A===n?e.B:e.B===n?e.A:null;if(o&&!r0.has(o)){r0.set(o,s0);comp.push(o);q.push(o);}}}
-   const root=comp.reduce((m,x)=>cmp(bid(x),bid(m))<0?x:m);comp.forEach(x=>r0.set(x,root));const todo=new Set(comp);d0.set(root,0);
+   const mr=new Set(comp.flatMap(b=>b.members).filter(stpIsMst).map(mstRegion)).size>1,bid0=bidFor(mr);
+   const root=comp.reduce((m,x)=>cmp(bid0(x),bid0(m))<0?x:m);comp.forEach(x=>{r0.set(x,root);m0.set(x,mr);});const todo=new Set(comp);d0.set(root,0);
    while(todo.size){let u:Bridge|undefined;for(const x of todo)if(d0.has(x)&&(!u||d0.get(x)!<d0.get(u)!))u=x;if(!u)break;todo.delete(u);for(const e of adj0.get(u)??[]){const o:Bridge|null=e.A===u?e.B:e.B===u?e.A:null;if(!o||o===u)continue;const nd=d0.get(u)!+e.cost;if(!d0.has(o)||nd<d0.get(o)!)d0.set(o,nd);}}}
   let removed=false;
-  for(const br of brs0){if(r0.get(br)===br)continue;let best:{t:(number|string)[];e:E;mp:Ep}|undefined;
-   for(const e of adj0.get(br)??[]){if(e.A===e.B)continue;for(const side of ['a','b'] as const){const me=side==='a'?e.A:e.B,o=side==='a'?e.B:e.A,mp=side==='a'?e.a:e.bb,op=side==='a'?e.bb:e.a;if(me!==br||!d0.has(o))continue;const t=[d0.get(o)!+e.cost,...bid(o),pid(op.dev,op.port),pid(mp.dev,mp.port)];if(!best||cmp(t,best.t)<0)best={t,e,mp};}}
+  for(const br of brs0){if(r0.get(br)===br)continue;const bid0=bidFor(m0.get(br)??false);let best:{t:(number|string)[];e:E;mp:Ep}|undefined;
+   for(const e of adj0.get(br)??[]){if(e.A===e.B)continue;for(const side of ['a','b'] as const){const me=side==='a'?e.A:e.B,o=side==='a'?e.B:e.A,mp=side==='a'?e.a:e.bb,op=side==='a'?e.bb:e.a;if(me!==br||!d0.has(o))continue;const t=[d0.get(o)!+e.cost,...bid0(o),pid(op.dev,op.port),pid(mp.dev,mp.port)];if(!best||cmp(t,best.t)<0)best={t,e,mp};}}
    if(best&&best.mp.dev.net?.ifaces?.[best.mp.port]?.guard==='root'){rootGuarded.push({e:best.e,ep:best.mp});edges.splice(edges.indexOf(best.e),1);removed=true;break;}}
   if(!removed)break;}
   for(const g of rootGuarded){set(g.ep,{role:'alternate',state:'blocking',cost:g.e.cost,reason:`%SPANTREE-2-ROOTGUARD_BLOCK: Root guard blocking port ${ifName(g.ep.dev,g.ep.port)} on VLAN ${v} (superior BPDU received: root-inconsistent)`});const o=g.ep===g.e.a?g.e.bb:g.e.a;set(o,{role:'designated',state:'forwarding',cost:g.e.cost});}
   const brs=[...new Set(edges.flatMap(e=>[e.A,e.B]))],adjE=new Map<Bridge,E[]>();for(const e of edges)for(const x of [e.A,e.B]){const l=adjE.get(x)??[];if(!l.includes(e))l.push(e);adjE.set(x,l);}
-  const dist=new Map<Bridge,number>(),rootOf=new Map<Bridge,Bridge>();
+  const dist=new Map<Bridge,number>(),rootOf=new Map<Bridge,Bridge>(),multiOf=new Map<Bridge,boolean>();
   for(const s of brs){if(rootOf.has(s))continue;const comp=[s],q=[s];rootOf.set(s,s);while(q.length){const n=q.shift()!;for(const e of adjE.get(n)??[]){const o:Bridge|null=e.A===n?e.B:e.B===n?e.A:null;if(o&&!rootOf.has(o)){rootOf.set(o,s);comp.push(o);q.push(o);}}}
-   const root=comp.reduce((m,x)=>cmp(bid(x),bid(m))<0?x:m);comp.forEach(x=>rootOf.set(x,root));
+   const mr=new Set(comp.flatMap(b=>b.members).filter(stpIsMst).map(mstRegion)).size>1,bidC=bidFor(mr);
+   const root=comp.reduce((m,x)=>cmp(bidC(x),bidC(m))<0?x:m);comp.forEach(x=>{rootOf.set(x,root);multiOf.set(x,mr);});
    const todo=new Set(comp);dist.set(root,0);
    while(todo.size){let u:Bridge|undefined;for(const x of todo)if(dist.has(x)&&(!u||dist.get(x)!<dist.get(u)!))u=x;if(!u)break;todo.delete(u);for(const e of adjE.get(u)??[]){const o:Bridge|null=e.A===u?e.B:e.B===u?e.A:null;if(!o||o===u)continue;const nd=dist.get(u)!+e.cost;if(!dist.has(o)||nd<dist.get(o)!)dist.set(o,nd);}}
   }
+  const bid=(br:Bridge)=>bidFor(multiOf.get(br)??false)(br);
   const largest=new Map<Bridge,number>();for(const br of brs)largest.set(rootOf.get(br)!,(largest.get(rootOf.get(br)!)??0)+1);
   const top=[...largest.entries()].sort((x,y)=>y[1]-x[1]||cmp(bid(x[0]),bid(y[0])))[0];
   if(top){rootBridge[v]=top[0].rep.id;const [bp,bm]=bid(top[0]);rootMeta[v]={size:top[1],p:bp,mac:bm,id:top[0].rep.id};}else{const lone=sws.find(d=>ports(d).some(p=>isL2Port(d,p)&&carries(d,p,v)));if(lone){rootBridge[v]=group.get(lone.id)!.rep.id;rootMeta[v]={lone:lone.id,id:rootBridge[v]};}}
@@ -979,18 +982,18 @@ export function deliver(c:Ctx,mac:MacStore|null,rec:Rec|null,from:L3If,f:Frame):
 }
 
 /* ---------------- VXLAN (EVPN / static flood list): L2 stretch over the routed underlay ---------------- */
-type VxCfg={src?:string;udp?:number;vlanVni:Record<string,number>;flood?:string[]};
+type VxCfg={src?:string;udp?:number;vlanVni:Record<string,number>;flood?:string[];shutdown?:boolean};
 const vxOf=(d:Device)=>(d.net as {eos?:{vxlan?:VxCfg;evpn?:{peers:string[]}}}|undefined)?.eos;
 function buildVteps(c:Ctx):Map<string,Vtep[]>{const out=new Map<string,Vtep[]>();
- const vt=c.b.devices.filter(d=>vxOf(d)?.vxlan&&deviceOnline(d)).map(d=>{const x=vxOf(d)!,n=x.vxlan!.src?.match(/(\d+)$/)?.[1];const lo=n!==undefined?d.net?.loopbacks?.[n]:undefined;
+ const vt=c.b.devices.filter(d=>vxOf(d)?.vxlan&&!vxOf(d)?.vxlan?.shutdown&&deviceOnline(d)).map(d=>{const x=vxOf(d)!,n=x.vxlan!.src?.match(/(\d+)$/)?.[1];const lo=n!==undefined?d.net?.loopbacks?.[n]:undefined;
   const mtu=Math.min(...Object.values(d.net?.ifaces??{}).filter(f=>(f as {ip?:string}).ip).map(f=>(f as {mtu?:number}).mtu??1500),9214);return {d,src:lo&&!lo.shutdown?lo.ip:undefined,x,mtu};}).filter(v=>v.src);
- for(const a of vt)for(const z of vt){if(a===z)continue;const ok=(a.x.vxlan!.flood?.includes(z.src!)||(!!a.x.evpn?.peers.length&&!!z.x.evpn?.peers.length));if(!ok||!lookupRoute(c,a.d,z.src!))continue;
+ for(const a of vt)for(const z of vt){if(a===z)continue;const evpnOk=!!(a.x.evpn?.peers.includes(z.src!)&&z.x.evpn?.peers.includes(a.src!)&&(c.bgpUp.get(a.d.id)??[]).includes(z.src!));const ok=(a.x.vxlan!.flood?.includes(z.src!)||evpnOk);if(!ok||!lookupRoute(c,a.d,z.src!))continue;
   for(const [vl,vni] of Object.entries(a.x.vxlan!.vlanVni)){const rv=Object.entries(z.x.vxlan!.vlanVni).find(([,n])=>n===vni)?.[0];if(rv===undefined)continue;
    (out.get(a.d.id)??out.set(a.d.id,[]).get(a.d.id)!).push({peer:z.d,vni,vlan:Number(vl),remoteVlan:Number(rv),src:a.src!,dst:z.src!,mtu:Math.min(a.mtu,z.mtu)});}}
  return out;}
 
 /* ---------------- OSPF, BGP, RIB ---------------- */
-export function ospfArea(d:Device,i:L3If):number|undefined{if(!i.ip||!i.up||i.vip)return;const ic=ifCfgOf(i) as {ospfArea?:number|{pid:number;area:number}}|undefined;if(ic?.ospfArea!==undefined)return typeof ic.ospfArea==='number'?ic.ospfArea:ic.ospfArea.area;const o=d.net?.ospf;if(!o)return;for(const n of o.networks??[])if(isIp(n.net)&&isIp(n.wildcard)&&wildcardMatch(i.ip,n.net,n.wildcard))return n.area;}
+export function ospfArea(d:Device,i:L3If):number|undefined{if(!i.ip||!i.up||i.vip)return;if(i.kind==='tun'){const tun=ipsecOf(d).find(t=>t.name===i.name);if(tun?.ospfArea!==undefined)return tun.ospfArea;}const ic=ifCfgOf(i) as {ospfArea?:number|{pid:number;area:number}}|undefined;if(ic?.ospfArea!==undefined)return typeof ic.ospfArea==='number'?ic.ospfArea:ic.ospfArea.area;const o=d.net?.ospf;if(!o)return;for(const n of o.networks??[])if(isIp(n.net)&&isIp(n.wildcard)&&wildcardMatch(i.ip,n.net,n.wildcard))return n.area;}
 /** `passive-interface default` is stored as 'default'; `no passive-interface X` under it as '!X'. */
 export const isPassive=(d:Device,i:L3If)=>{const L=(d.net?.ospf?.passive??[]).map(p=>p.toLowerCase());const names=[i.name,shortIf(i.name),i.port??'',...(i.kind==='sub'?[`${i.port}.${i.vlan}`]:[])].map(x=>x.toLowerCase()).filter(Boolean);
  if(i.kind==='loop')return true;if(L.some(q=>q.startsWith('!')&&names.includes(q.slice(1))))return false;return L.includes('default')||L.some(q=>names.includes(q));};
@@ -1023,10 +1026,21 @@ export const eigrpOn=(d:Device,e:import('./types.ts').EigrpCfg,i:L3If)=>{if(e.fa
 export const inList=(L:string[]|undefined,i:L3If)=>{const l=(L??[]).map(x=>x.toLowerCase());const names=[i.name,shortIf(i.name),i.port??'',...(i.kind==='sub'?[`${i.port}.${i.vlan}`]:[])].map(x=>x.toLowerCase()).filter(Boolean);
  if(l.some(q=>q.startsWith('!')&&names.includes(q.slice(1))))return false;return l.includes('default')||l.some(q=>names.includes(q));};
 export const ifCfgOf=(i:L3If)=>{const d=i.dev;const v=/^Vlan(\d+)$/i.exec(i.name)?.[1];return (v?d.net?.svis?.[v]:i.port?d.net?.ifaces?.[i.port]:undefined) as import('./types.ts').IfaceCfg|undefined;};
+/** Peer tunnel L3If key for point-to-point GRE / IPsec VTI tunnels so dynamic routing (OSPF / EIGRP / RIP) forms adjacencies across TunnelN. */
+export function peerTunKey(c:Ctx,i:L3If):string|undefined{
+ if(i.kind!=='tun'||!i.up||!i.ip||!i.mask)return undefined;
+ const t=ipsecOf(i.dev).find(x=>x.kind==='vti'&&x.name===i.name);
+ if(!t)return undefined;
+ const m=tunnelCfgMatch(c.b,i.dev,t);
+ if(m.reason||!m.peerDev||!m.peerT)return undefined;
+ const pi=(c.ifs.get(m.peerDev.id)??[]).find(x=>x.kind==='tun'&&x.name===m.peerT!.name&&x.up&&x.ip);
+ return pi&&sameNet(i.ip,pi.ip!,i.mask)?pi.key:undefined;
+}
 /** which DV-enabled router interfaces hear each other's multicast hellos (RIP 224.0.0.9, EIGRP 224.0.0.10) */
 function dvHears(c:Ctx,routers:Device[]):Map<string,Set<string>>{const out=new Map<string,Set<string>>();
  for(const d of routers){if(!d.net?.rip&&!(d.net?.eigrp??[]).some(e=>e.family==='ipv4'))continue;
   for(const i of c.ifs.get(d.id)??[]){if(i.kind==='loop'||!i.up||!(ripOn(d,i)||(d.net?.eigrp??[]).some(e=>eigrpOn(d,e,i))))continue;
+   if(i.kind==='tun'){const pk2=peerTunKey(c,i);if(pk2)out.set(i.key,new Set([pk2]));continue;}
    const r=deliver(c,null,null,i,{src:i.mac,dst:'01:00:5e:00:00:0a',kind:'EIGRP',summary:'',l3:[]});out.set(i.key,new Set(r.map(x=>x.key)));}}
  return out;}
 function routeDv(c:Ctx,routers:Device[],pre:Map<string,RouteEntry[]>,hears:Map<string,Set<string>>):{rip?:import('./dv.ts').RipResult;eigrp?:Map<number,import('./dv.ts').EigrpResult>;add:Map<string,RouteEntry[]>}{
@@ -1106,7 +1120,7 @@ function buildRouting(c:Ctx){
  const hears=new Map<string,Set<string>>();
  const oif=new Map<string,{i:L3If;area:number}>();
  for(const d of routers)for(const i of c.ifs.get(d.id)!){if(i.vrf)continue;const a=ospfArea(d,i);if(a!==undefined)oif.set(i.key,{i,area:a});}
- for(const {i} of oif.values()){if(isPassive(i.dev,i))continue;const r=deliver(c,null,null,i,{src:i.mac,dst:'01:00:5e:00:00:05',kind:'OSPF',summary:'',l3:[]});hears.set(i.key,new Set(r.map(x=>x.key)));}
+ for(const {i} of oif.values()){if(isPassive(i.dev,i))continue;if(i.kind==='tun'){const pk2=peerTunKey(c,i);hears.set(i.key,pk2?new Set([pk2]):new Set());continue;}const r=deliver(c,null,null,i,{src:i.mac,dst:'01:00:5e:00:00:05',kind:'OSPF',summary:'',l3:[]});hears.set(i.key,new Set(r.map(x=>x.key)));}
  // routing reuse: the router part (OSPF adjacencies + SPF, statics, BGP) is a pure function of the routers' configs, their L3
  // interfaces, which router interfaces hear each other over L2, CPU load and the board-level fault/config fields
  const dvH=dvHears(c,routers);for(const [k,v] of dvH)hears.set('dv:'+k,v);
@@ -1120,7 +1134,7 @@ function buildRouting(c:Ctx){
   for(const i of c.ifs.get(d.id)!){const me=oif.get(i.key);if(!me||isPassive(d,i))continue;
    const nbrs=[...(hears.get(i.key)??[])].filter(k=>compatible(i,me,k)).map(k=>oif.get(k)!.i);
    /* /31 or /32, or `ip ospf network point-to-point` on this end and every neighbor's (one-sided: the routes still treat the link as broadcast; each end only shows its own type and the Doctor names the mismatch, B5) */
-   const p2p=i.mask==='255.255.255.254'||i.mask==='255.255.255.255'||(ospfP2pCfg(i)&&nbrs.every(ospfP2pCfg));
+   const p2p=i.kind==='tun'||i.mask==='255.255.255.254'||i.mask==='255.255.255.255'||(ospfP2pCfg(i)&&nbrs.every(ospfP2pCfg));
    // DR/BDR election on broadcast segments: highest priority, then highest router ID; priority 0 never elected.
    const seg=[i,...nbrs].filter(x=>prio(x)>0).sort((x,y)=>prio(y)-prio(x)||ip2n(c.rid.get(y.dev.id)!)-ip2n(c.rid.get(x.dev.id)!));
    const dr=p2p?undefined:seg[0],bdr=p2p?undefined:seg[1];

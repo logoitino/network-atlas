@@ -79,14 +79,21 @@ export function registerV34(A:V34Api){const {confG,ifG,execG,xG,edit,ok,caretFor
  const inK=(c:Any,...ks:string[])=>ks.includes(kind(c)[0]);
  const no=(c:Any)=>ok(caretFor(c,0));
  // OSPFv3 process
+ const virtIf=(raw:string)=>{const m=raw.match(/^(vl(?:an)?|lo(?:opback)?|tu(?:n(?:nel)?)?|po(?:rt-channel)?)(\d+)$/i);if(!m)return undefined;const k=m[1].toLowerCase();return `${k.startsWith('vl')?'Vlan':k.startsWith('lo')?'Loopback':k.startsWith('tu')?'Tunnel':'Port-channel'}${m[2]}`;};
  xG.add('router-id <A.B.C.D>',(c:Any,a:string[])=>{if(inK(c,'ospf6','ospfv3','ospfv3af'))return edit(c,(n:Any)=>{n.ospfv3.routerId=a[0];});if(inK(c,'eigrp','eigrpaf','eigrp6'))return edit(c,(n:Any)=>{for(const e of eigrpsFor(c,n))e.routerId=a[0];});return no(c);})
   .add('address-family ipv6 unicast',(c:Any)=>{if(inK(c,'ospfv3'))return {session:{...c.s,cobj:`ospfv3af:${kind(c)[1]}`},output:''};return no(c);})
   .add('address-family ipv4 unicast autonomous-system <N>',(c:Any,a:string[])=>{if(!inK(c,'eigrpn'))return no(c);const nm=kind(c)[1];return {...edit(c,(n:Any)=>{eg(n,+a[0],{name:nm});}),session:{...c.s,cobj:`eigrpaf:${nm}:4:${a[0]}`}};})
   .add('address-family ipv6 unicast autonomous-system <N>',(c:Any,a:string[])=>{if(!inK(c,'eigrpn'))return no(c);const nm=kind(c)[1];return {...edit(c,(n:Any)=>{eg(n,+a[0],{name:nm,family:'ipv6'});}),session:{...c.s,cobj:`eigrpaf:${nm}:6:${a[0]}`}};})
-  .add('passive-interface <IF>',(c:Any,a:string[])=>{const p=A.resolveIf(c.d,a[0])??(/^(vlan|loopback)/i.test(a[0])?a[0].replace(/^vlan/i,'Vlan').replace(/^loopback/i,'Loopback'):undefined);if(!p)return ok(caretFor(c,c.raw.lastIndexOf(a[0])));
+  .add('passive-interface <WORD>',(c:Any,a:string[])=>{const p=A.resolveIf(c.d,a[0])??virtIf(a[0]);if(!p)return ok(caretFor(c,c.raw.lastIndexOf(a[0])));
+   if(inK(c,'isis'))return edit(c,(n:Any)=>{const is=(n.isis??={});is.passive=[...new Set([...(is.passive??[]).filter((x:string)=>x!==`!${p}`),p])];});
    if(inK(c,'ospf6','ospfv3','ospfv3af'))return edit(c,(n:Any)=>{n.ospfv3.passive=[...new Set([...(n.ospfv3.passive??[]),p])];});
    if(inK(c,'rip'))return edit(c,(n:Any)=>{n.rip.passive=[...new Set([...(n.rip.passive??[]),p])];});
    if(inK(c,'eigrp','eigrpaf','eigrp6'))return edit(c,(n:Any)=>{for(const e of eigrpsFor(c,n))e.passive=[...new Set([...(e.passive??[]),p])];});return no(c);})
+  .add('no passive-interface <WORD>',(c:Any,a:string[])=>{const p=A.resolveIf(c.d,a[0])??virtIf(a[0]);if(!p)return ok(caretFor(c,c.raw.lastIndexOf(a[0])));
+   if(inK(c,'isis'))return edit(c,(n:Any)=>{const is=(n.isis??={});is.passive=(is.passive??[]).filter((x:string)=>x!==p);if(is.passiveDefault)is.passive.push(`!${p}`);});
+   if(inK(c,'ospf6','ospfv3','ospfv3af'))return edit(c,(n:Any)=>{if(n.ospfv3)n.ospfv3.passive=(n.ospfv3.passive??[]).filter((x:string)=>x!==p);});
+   if(inK(c,'rip'))return edit(c,(n:Any)=>{if(n.rip)n.rip.passive=(n.rip.passive??[]).filter((x:string)=>x!==p);});
+   if(inK(c,'eigrp','eigrpaf','eigrp6'))return edit(c,(n:Any)=>{for(const e of eigrpsFor(c,n))e.passive=(e.passive??[]).filter((x:string)=>x!==p);});return no(c);})
   .add('default-information originate',(c:Any)=>{if(inK(c,'ospf6','ospfv3','ospfv3af'))return edit(c,(n:Any)=>{n.ospfv3.defaultOriginate=true;});if(inK(c,'rip'))return edit(c,(n:Any)=>{n.rip.defaultOriginate=true;});if(inK(c,'ripng'))return edit(c,(n:Any)=>{n.ripng[kind(c)[1]].defaultOriginate=true;});return no(c);})
   // IPv6 ACL entries: [sequence N] permit|deny proto src dst [eq port]
  ;const aclLine=(c:Any,words:string[])=>{if(!inK(c,'acl6'))return no(c);let w=[...words];let seq:number|undefined;if(w[0]==='sequence'){seq=+w[1];w=w.slice(2);}else if(/^\d+$/.test(w[0])){seq=+w[0];w=w.slice(1);}
