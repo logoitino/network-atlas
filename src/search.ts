@@ -13,6 +13,7 @@ import {TICKETS,type Ticket} from './learn/academy.ts';
 import {CAREER_LEVELS,type CareerLevel} from './learn/career.ts';
 import {DRILL_DECKS} from './learn/drills.ts';
 import {ALL_EXAM_ITEMS,EXAM_TRACKS,type ExamItem,type ExamTrackId} from './learn/examCenter.ts';
+import {MNEMONIC_CARDS} from './learn/memoryArcade.ts';
 import {howToCards} from './learn/howtos.ts';
 import {MISSIONS} from './learn/mission.ts';
 import {handbook as studioHandbook} from './ui/studio/studioData.ts';
@@ -162,7 +163,7 @@ export function searchExamBank(query:string,trackId?:ExamTrackId):ExamItem[]{
 
 export type QuickSearchHit={
  id:string;
- category:'Guided exercise'|'Guided lesson'|'Lab topology'|'Protocol lab'|'How-to guide'|'Exam track';
+ category:'Guided exercise'|'Guided lesson'|'Lab topology'|'Protocol lab'|'How-to guide'|'Exam track'|'Memory hook';
  title:string;
  sub:string;
  action:
@@ -171,7 +172,8 @@ export type QuickSearchHit={
   |{kind:'lab';labId:string;name:string}
   |{kind:'protolab';scenario:string}
   |{kind:'howto';scenarioId:string;title:string}
-  |{kind:'exams';trackId:ExamTrackId};
+  |{kind:'exams';trackId:ExamTrackId}
+  |{kind:'arcade'};
 };
 
 /** Fast unified search results for the Start Screen & quick-jump bars (returns top ranked labs, lessons, exercises & guides). */
@@ -203,6 +205,10 @@ export function searchStartHub(query:string,limit=12):QuickSearchHit[]{
    hit:{id:`exm-${t.id}`,category:'Exam track' as const,title:`${t.code} — ${t.title}`,sub:t.subtitle,action:{kind:'exams' as const,trackId:t.id}},
    keywords:`exam certification quiz ${t.code} ${t.level} ${t.domains.map(d=>d.title).join(' ')}`,
   })),
+  ...MNEMONIC_CARDS.map(m=>({
+   hit:{id:`ma-${m.id}`,category:'Memory hook' as const,title:`Mnemonic: ${m.title}`,sub:m.hook,action:{kind:'arcade' as const}},
+   keywords:`memory arcade mnemonic game fun remember ${m.category} ${m.hookSub}`,
+  })),
  ];
  return rankByQuery(candidates,q,c=>c.hit.title,c=>`${c.hit.category} ${c.hit.sub} ${c.keywords}`).slice(0,limit).map(c=>c.hit);
 }
@@ -220,7 +226,7 @@ export type GlobalPaletteHandlers={
  openExams:(trackId?:ExamTrackId)=>void;
  openLearnPath:()=>void;
  openCoach:(tab?:'ask'|'ccna',query?:string)=>void;
- goWorkspace:(page:'career'|'exercises'|'guided'|'world'|'plans'|'network'|'datacenter'|'studio'|'exams')=>void;
+ goWorkspace:(page:'career'|'exercises'|'guided'|'world'|'plans'|'network'|'datacenter'|'studio'|'exams'|'arcade')=>void;
  openProjects:()=>void;
  openStart:()=>void;
 };
@@ -241,6 +247,7 @@ export function globalLearningPaletteItems(H:GlobalPaletteHandlers){
   {id:'ws-start',group:'Go to',label:'Start screen — choose experience level',hint:'Home',run:()=>H.openStart()},
 
   // Learning hubs
+  {id:'ws-arcade',group:'Learn',label:'Memory Arcade — mnemonics, Match Blitz & CLI Rosetta games',hint:'16 hooks · 3 recall games',run:()=>H.goWorkspace('arcade')},
   {id:'l-path',group:'Learn',label:'Guided lessons & Learning path (Day one → Expert)',hint:'12 Day-one lessons · 8 chapters',run:()=>H.openLearnPath()},
   {id:'a-career',group:'Learn',label:'Career path (Home network → AI Data Center)',hint:'Learn ▸ Career path',run:()=>H.goWorkspace('career')},
   {id:'l-plab',group:'Learn',label:'Protocol Lab — which protocol and why?',hint:'16 side-by-side comparisons',run:()=>H.openProtocolLab()},
@@ -325,6 +332,15 @@ export function globalLearningPaletteItems(H:GlobalPaletteHandlers){
    label:`Exam: ${t.code} — ${t.title}`,
    hint:t.subtitle,
    run:()=>H.openExams(t.id),
+  })),
+
+  // Memory Arcade Mnemonic Hooks
+  ...MNEMONIC_CARDS.map(m=>({
+   id:`ma-${m.id}`,
+   group:'Memory Arcade',
+   label:`Mnemonic: ${m.title}`,
+   hint:m.hook,
+   run:()=>H.goWorkspace('arcade'),
   })),
 
   // Field Handbook Reference Cards

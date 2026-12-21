@@ -1,0 +1,112 @@
+/* Memory Arcade (#arcade) — calm, tactile Apple-grade learning & recall workspace.
+   All explicit pixel font sizes stay strictly on the 6-step scale (11/12/13/15/18/22px);
+   buttons use 28/32/34px heights and 7px/999px radii. */
+.mem-arcade{max-width:1360px;margin:0 auto;padding:18px 20px 44px;color:#14232b;font:400 13px/1.45 system-ui,-apple-system,sans-serif;box-sizing:border-box}
+.mem-arcade :is(button,input,select):focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.mem-arcade button:disabled{opacity:.45;cursor:not-allowed}
+.ma-hero{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:18px 20px;border-radius:14px;background:linear-gradient(135deg,#f3faf7 0%,#eef5f8 100%);border:1px solid #cde0da;margin-bottom:14px}
+.ma-hero-copy{max-width:680px}
+.ma-kicker{display:inline-block;font:600 11px/1.2 system-ui;letter-spacing:.06em;color:#0f6e50;margin-bottom:4px}
+.ma-hero h1{margin:0 0 6px;font:700 22px/1.2 system-ui,-apple-system,sans-serif;color:#0f2027}
+.ma-hero p{margin:0;font-size:13px;color:#42555e}
+.ma-score-strip{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ma-stat{padding:8px 12px;border-radius:10px;background:#fff;border:1px solid #d4e2e6;min-width:96px}
+.ma-stat strong{display:block;font:700 15px/1.2 system-ui;color:#0f6e50}
+.ma-stat span{font-size:11px;color:#556870}
+.ma-back-btn{min-height:34px;padding:0 14px;border-radius:7px;border:1px solid #0f6e50;background:#0f6e50;color:#fff;font:600 13px/1 system-ui;cursor:pointer}
+.ma-back-btn:hover{background:#0b583f}
+
+.ma-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid #dce6ea}
+.ma-tabs button{min-height:34px;padding:0 14px;border-radius:999px;border:1px solid #ccd8dd;background:#fff;color:#253740;font:600 13px/1 system-ui;cursor:pointer}
+.ma-tabs button.is-on{background:#14232b;border-color:#14232b;color:#fff}
+
+.ma-section{display:grid;gap:12px}
+.ma-toolbar{display:grid;gap:10px}
+.ma-search-wrap{max-width:640px}
+.ma-pills{display:flex;gap:6px;flex-wrap:wrap}
+.ma-pills button{min-height:28px;padding:0 11px;border-radius:999px;border:1px solid #cfdbe0;background:#fff;color:#30434c;font:600 12px/1 system-ui;cursor:pointer}
+.ma-pills button[aria-pressed=true]{background:#0f6e50;border-color:#0f6e50;color:#fff}
+
+.ma-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px}
+.ma-card{display:flex;flex-direction:column;gap:9px;padding:14px 16px;border-radius:12px;background:#fff;border:1px solid #d4e0e5;box-shadow:0 1px 2px rgba(15,32,39,.04)}
+.ma-card.is-locked{border-color:#84c5ae;background:#fbfefd}
+.ma-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ma-cat-badge{padding:3px 8px;border-radius:999px;background:#eaf3f6;color:#244858;font:600 11px/1.3 system-ui}
+.ma-lock-btn{min-height:28px;padding:0 10px;border-radius:999px;border:1px solid #cbd8dd;background:#f7fafb;color:#334750;font:600 11px/1 system-ui;cursor:pointer}
+.ma-lock-btn.on{background:#e4f5ee;border-color:#7bc2a8;color:#0b5e43}
+.ma-card h3{margin:0;font:700 15px/1.3 system-ui;color:#12222a}
+.ma-hook-box{padding:9px 11px;border-radius:9px;background:#f2f8f5;border-left:3px solid #0f6e50;display:grid;gap:3px}
+.ma-hook-box strong{font:700 13px/1.35 system-ui;color:#0b4f39}
+.ma-hook-box span{font-size:12px;color:#3f555e}
+
+.ma-rows{margin:0;display:grid;gap:4px}
+.ma-rows div{display:grid;grid-template-columns:132px 1fr;gap:8px;padding:4px 0;border-bottom:1px dashed #e6eef1;font-size:12px}
+.ma-rows dt{font-weight:600;color:#1e333d}
+.ma-rows dd{margin:0;color:#41555e}
+.ma-trap{margin:0;padding:7px 9px;border-radius:8px;background:#fff9ed;border:1px solid #f0dfba;color:#5c4314;font-size:12px}
+
+.ma-quiz{padding:10px;border-radius:9px;background:#f6fafc;border:1px solid #d5e3e8;display:grid;gap:7px}
+.ma-quiz-q{margin:0;font:600 12px/1.4 system-ui;color:#14232b}
+.ma-quiz-choices{display:grid;gap:5px}
+.ma-choice{min-height:32px;padding:6px 10px;border-radius:7px;border:1px solid #cbd8de;background:#fff;color:#14232b;font:500 12px/1.35 system-ui;text-align:left;cursor:pointer}
+.ma-choice.is-ok{background:#e3f5ec;border-color:#2b946e;color:#0a4d36;font-weight:600}
+.ma-choice.is-bad{background:#fdecea;border-color:#d45b52;color:#7a1f19}
+.ma-quiz-why{margin:0;font-size:12px;padding:6px 8px;border-radius:7px}
+.ma-quiz-why.ok{background:#e7f6ee;color:#0c543b}
+.ma-quiz-why.bad{background:#fdf0ee;color:#7a221b}
+
+.ma-card-acts{margin-top:auto;padding-top:4px;display:flex;gap:8px;flex-wrap:wrap}
+.ma-card-acts button{min-height:32px;padding:0 12px;border-radius:7px;border:1px solid #cbd8de;background:#fff;color:#182a33;font:600 12px/1 system-ui;cursor:pointer}
+.ma-card-acts button.primary,.ma-section button.primary{background:#0f6e50;border-color:#0f6e50;color:#fff;min-height:32px;padding:0 12px;border-radius:7px;font:600 12px/1 system-ui;cursor:pointer}
+
+/* Match Blitz */
+.ma-game-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.ma-game-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ma-game-controls button{min-height:32px;padding:0 12px;border-radius:7px;border:1px solid #cbd8de;background:#fff;color:#182a33;font:600 12px/1 system-ui;cursor:pointer}
+.ma-toggle{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#2b3e47;cursor:pointer}
+.ma-pill-stat{padding:5px 10px;border-radius:999px;background:#eef4f7;font-size:12px;color:#243842}
+.ma-fact-banner{margin:0;padding:10px 14px;border-radius:10px;background:#f0f8f4;border:1px solid #c3e2d5;color:#134b38;font-size:13px}
+.ma-match-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.ma-tile{min-height:78px;padding:10px 12px;border-radius:10px;border:1px solid #cbd8de;background:#fff;color:#14232b;display:flex;flex-direction:column;justify-content:center;gap:4px;text-align:left;cursor:pointer;transition:border-color .14s ease,background .14s ease,transform .12s ease}
+.ma-tile:hover:not(:disabled){border-color:#0f6e50;background:#f7fcfa}
+.ma-tile.is-selected{border:2px solid #0f6e50;background:#e8f6f0}
+.ma-tile.is-matched{background:#edf7f2;border-color:#9ad1bc;color:#2b6852}
+.ma-tile.is-wrong{background:#fdecea;border-color:#d9534f}
+.ma-tile-side{font:600 11px/1 system-ui;color:#60747d;text-transform:uppercase;letter-spacing:.04em}
+.ma-tile strong{font:600 13px/1.35 system-ui}
+
+/* Sequence Builder & Rosetta */
+.ma-seq-card{padding:16px 18px;border-radius:12px;background:#fff;border:1px solid #d4e0e5;display:grid;gap:14px}
+.ma-seq-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.ma-seq-head h3{margin:4px 0;font:700 18px/1.25 system-ui}
+.ma-seq-head p{margin:0;font-size:13px;color:#475b64}
+.ma-seq-columns{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.ma-seq-col h4{margin:0 0 8px;font:600 13px/1.3 system-ui;color:#243842}
+.ma-seq-list{display:grid;gap:6px}
+.ma-seq-btn{min-height:34px;padding:7px 12px;border-radius:7px;border:1px solid #cbd8de;background:#f9fbfc;color:#14232b;font:500 13px/1.3 system-ui;text-align:left;cursor:pointer}
+.ma-seq-btn:hover:not(:disabled){border-color:#0f6e50;background:#eef8f4}
+.ma-seq-btn.is-used{opacity:.42;cursor:not-allowed}
+.ma-seq-built{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.ma-seq-built li{min-height:34px;padding:6px 10px;border-radius:7px;border:1px dashed #c8d6dc;background:#fbfdfe;display:flex;align-items:center;gap:8px;font-size:13px}
+.ma-seq-built li.ok{border-style:solid;border-color:#2b946e;background:#e6f6ee;color:#0c4f37;font-weight:600}
+.ma-seq-built li.bad{border-style:solid;border-color:#d45b52;background:#fdecea;color:#7a1f19}
+.ma-seq-num{width:22px;height:22px;border-radius:999px;background:#e6eff2;color:#233842;font:700 11px/22px system-ui;text-align:center;flex:none}
+
+.ma-rosetta-prompt{display:grid;grid-template-columns:minmax(240px,1fr) 1.4fr;gap:16px;align-items:start}
+.ma-rosetta-prompt small{display:block;margin-bottom:6px;font:600 12px/1.3 system-ui;color:#485d66}
+.ma-rosetta-prompt pre{margin:0;padding:12px;border-radius:9px;background:#13222a;color:#e7f3f7;font:500 12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-x:auto}
+.ma-rosetta-choices{display:grid;gap:8px}
+.ma-code-choice{display:flex;align-items:flex-start;gap:9px;padding:9px 11px}
+.ma-choice-letter{width:22px;height:22px;border-radius:999px;background:#edf3f6;color:#1f343e;font:700 11px/22px system-ui;text-align:center;flex:none}
+.ma-code-choice code{font:500 12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word}
+
+.ma-verdict{padding:10px 12px;border-radius:9px;font-size:13px}
+.ma-verdict.ok{background:#e5f5ed;border:1px solid #86c9ae;color:#0b4f38}
+.ma-verdict.bad{background:#fdecea;border:1px solid #e29b95;color:#7a1f19}
+
+@media(max-width:860px){
+ .mem-arcade{padding:12px 12px 32px}
+ .ma-grid{grid-template-columns:1fr}
+ .ma-seq-columns,.ma-rosetta-prompt{grid-template-columns:1fr}
+ .ma-rows div{grid-template-columns:110px 1fr}
+}

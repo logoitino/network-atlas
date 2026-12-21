@@ -6,7 +6,7 @@ import {nvueFw} from './fwvendors.ts';
 import {runningImage} from './firmware.ts';
 import {ports,type Board,type Device,type PortProfile} from '../board.ts';
 import type {NetRuntime} from '../net/types.ts';
-import {resolveIf,cliName,extOf,cloneNet,patchDevice,isIp,netOf,mask2len,parseCidr,hostLabel,uptimeOf,serialOf,orderedPorts,lanePorts,hopsFrom,type NetExt,type IfExt} from './common.ts';
+import {resolveIf,cliName,extOf,cloneNet,patchDevice,isIp,ip2n,netOf,mask2len,parseCidr,hostLabel,uptimeOf,serialOf,orderedPorts,lanePorts,hopsFrom,type NetExt,type IfExt} from './common.ts';
 import {portStat} from '../portTelemetry.ts';
 import {bgpNeighbors} from '../net/features.ts';
 import {configDiff} from './diff.ts';
@@ -19,24 +19,34 @@ type NvX=NetExt&{nvue?:string[];roce?:Roce;breakout?:Record<string,{legs:number;
 const DEFAULT_ROCE:Roce={enable:true,mode:'lossless',pfcPrio:[3],ecn:{tc:3,minKB:150,maxKB:1500,prob:100},trust:'dscp'};
 export const nvuePrompt=(d:Device)=>`cumulus@${hostLabel(d).toLowerCase()}:mgmt:~$`;
 /** The applied revision: the stored `nv set` list, or — for gear configured elsewhere (presets, planner, Config tab) — that config imported as NVUE commands, so an apply only changes what was edited. */
-const applied=(d:Device)=>(extOf(d) as NvX).nvue??nvueFromNet(d);
+const nvueStateSig=(d:Device)=>JSON.stringify(nvueFromNet({...d,net:d.net?{...(d.net as NvX),nvue:undefined,nvueSig:undefined} as never:undefined}));
+const applied=(d:Device)=>{const n=extOf(d) as NvX&{nvueSig?:string};if(!n.nvue)return nvueFromNet(d);if(n.nvueSig&&n.nvueSig!==nvueStateSig(d))return nvueFromNet(d);return n.nvue;};
 const lenOf=(m:string)=>mask2len(m);
 export function nvueFromNet(d:Device):string[]{const n=extOf(d) as NvX;const L:string[]=[];if(!d.net)return L;
  const nm=(p:string)=>cliName(d,p);L.push(`system hostname ${hostLabel(d)}`);
+ const matchOspfArea=(ip?:string,rawOa?:unknown):number|undefined=>{
+  if(rawOa!==undefined&&rawOa!==null)return typeof rawOa==='number'?rawOa:(rawOa as {area:number}).area;
+  if(!ip||!n.ospf?.networks?.length)return undefined;
+  return n.ospf.networks.find(x=>isIp(x.net)&&isIp(x.wildcard)&&((ip2n(ip)^ip2n(x.net))&~ip2n(x.wildcard))===0)?.area;
+ };
  for(const [p,bo] of Object.entries(n.breakout??{}))L.push(`interface ${nm(p)} link breakout ${bo.legs}x${/^\d+g$/.test(bo.speed)?bo.speed.replace('g','G'):''}`);
- for(const [k,l] of Object.entries(n.loopbacks??{}))if(l.ip)L.push(`interface lo ip address ${l.ip}/${lenOf(l.mask)}`),void k;
+ for(const [k,l] of Object.entries(n.loopbacks??{})){if(l.ip)L.push(`interface lo ip address ${l.ip}/${lenOf(l.mask)}`);const a=matchOspfArea(l.ip,(l as {ospfArea?:unknown}).ospfArea);if(a!==undefined)L.push(`interface lo router ospf area ${[24,16,8,0].map(sh=>Math.floor(a/2**sh)%256).join('.')}`);void k;}
  const bv=new Set<number>(Object.keys(n.vlans??{}).map(Number));
- for(const p of lanePorts(d).filter(x=>x!=='Mgmt0')){const c=n.ifaces?.[p] as (IfExt&{ip?:string;mask?:string;description?:string;speed?:string;nativeVlan?:number})|undefined;const pf=d.portProfiles?.[p];
+ {const cm=n.ifaces?.Mgmt0 as (IfExt&{ip?:string;mask?:string;description?:string})|undefined;if(cm?.description)L.push(`interface eth0 description "${cm.description}"`);if(cm?.ip&&cm.mask)L.push(`interface eth0 ip address ${cm.ip}/${lenOf(cm.mask)}`);if(d.disabled.includes('Mgmt0'))L.push('interface eth0 link state down');}
+ for(const p of lanePorts(d).filter(x=>x!=='Mgmt0')){const c=n.ifaces?.[p] as (IfExt&{ip?:string;mask?:string;routed?:boolean;description?:string;speed?:string;nativeVlan?:number})|undefined;const pf=d.portProfiles?.[p];
   if(c?.description)L.push(`interface ${nm(p)} description "${c.description}"`);
   if(c?.ip&&c.mask)L.push(`interface ${nm(p)} ip address ${c.ip}/${lenOf(c.mask)}`);
+  else if(c?.routed)L.push(`interface ${nm(p)} ip routing on`);
   if(d.disabled.includes(p))L.push(`interface ${nm(p)} link state down`);
   if(c?.speed&&c.speed!=='auto')L.push(`interface ${nm(p)} link speed ${Number(c.speed)/1000}G`);
   if(c?.mtu)L.push(`interface ${nm(p)} link mtu ${c.mtu}`);
   if(c?.fec)L.push(`interface ${nm(p)} link fec ${c.fec==='rs'?'rs':c.fec==='fc'?'baser':'off'}`);
+  {const a=matchOspfArea(c?.ip,c?.ospfArea);if(a!==undefined)L.push(`interface ${nm(p)} router ospf area ${[24,16,8,0].map(sh=>Math.floor(a/2**sh)%256).join('.')}`);}
   if(pf?.mode==='access'){bv.add(pf.vlan);L.push(`interface ${nm(p)} bridge domain br_default access ${pf.vlan}`);}
   else if(pf?.mode==='trunk'){pf.allowed.forEach(v=>bv.add(v));L.push(`interface ${nm(p)} bridge domain br_default vlan ${pf.allowed.join(',')}`);if(c?.nativeVlan)L.push(`interface ${nm(p)} bridge domain br_default untagged ${c.nativeVlan}`);}}
- for(const [v,x] of Object.entries(n.svis??{})){bv.add(Number(v));if(x.ip&&x.mask)L.push(`interface vlan${v} ip address ${x.ip}/${lenOf(x.mask)}`);for(const [gid,g] of Object.entries(x.standby??{}) as [string,{ip?:string;proto?:string;priority?:number;preempt?:boolean}][])if(g.ip){if(g.proto==='vrrp'){L.push(`interface vlan${v} ip vrrp virtual-router ${gid} address ${g.ip}`);if(g.priority!==undefined&&g.priority!==100)L.push(`interface vlan${v} ip vrrp virtual-router ${gid} priority ${g.priority}`);if(g.preempt===false)L.push(`interface vlan${v} ip vrrp virtual-router ${gid} preempt off`);}else L.push(`interface vlan${v} ip vrr address ${g.ip}/${lenOf(x.mask??'255.255.255.0')}`);}}
+ for(const [v,x] of Object.entries(n.svis??{})){bv.add(Number(v));if(x.description)L.push(`interface vlan${v} description "${x.description}"`);if(x.ip&&x.mask)L.push(`interface vlan${v} ip address ${x.ip}/${lenOf(x.mask)}`);{const a=matchOspfArea(x.ip,(x as {ospfArea?:unknown}).ospfArea);if(a!==undefined)L.push(`interface vlan${v} router ospf area ${[24,16,8,0].map(sh=>Math.floor(a/2**sh)%256).join('.')}`);}for(const [gid,g] of Object.entries(x.standby??{}) as [string,{ip?:string;proto?:string;priority?:number;preempt?:boolean}][])if(g.ip){if(g.proto==='vrrp'){L.push(`interface vlan${v} ip vrrp virtual-router ${gid} address ${g.ip}`);if(g.priority!==undefined&&g.priority!==100)L.push(`interface vlan${v} ip vrrp virtual-router ${gid} priority ${g.priority}`);if(g.preempt===false)L.push(`interface vlan${v} ip vrrp virtual-router ${gid} preempt off`);}else L.push(`interface vlan${v} ip vrr address ${g.ip}/${lenOf(x.mask??'255.255.255.0')}`);}}
  if(bv.size)L.push(`bridge domain br_default vlan ${[...bv].sort((a,z)=>a-z).join(',')}`);
+ if(n.ospf){L.push('router ospf enable on');if(n.ospf.routerId)L.push(`router ospf router-id ${n.ospf.routerId}`);}
  if(n.bgp){L.push(`router bgp autonomous-system ${n.bgp.asn}`);if(n.bgp.routerId)L.push(`router bgp router-id ${n.bgp.routerId}`);for(const x of n.bgp.neighbors)L.push(`vrf default router bgp neighbor ${x.ip} remote-as ${x.remoteAs}`);for(const x of n.bgp.networks)L.push(`vrf default router bgp address-family ipv4-unicast network ${x.prefix}/${lenOf(x.mask)}`);}
  for(const r of n.routes??[])L.push(`vrf default router static ${r.prefix}/${lenOf(r.mask)} via ${r.nextHop}`);
  {const g=(n.ifaces as Record<string,{gateway?:string}>|undefined)?.Mgmt0?.gateway;if(g)L.push(`vrf mgmt router static 0.0.0.0/0 via ${g}`);}
@@ -51,7 +61,7 @@ const SPEEDS:Record<string,string>={'1G':'1000','10G':'10000','25G':'25000','40G
 
 /** Compile applied `nv set` lines (prefix-less) into NetConfig. Returns an error string on invalid config. */
 export function compileNvue(d:Device,lines:string[]):{ok:true;net:NvX;name:string;pp:Record<string,PortProfile>;disabled:string[]}|{ok:false;err:string}{
- const oldVlans={...(extOf(d).vlans??{})};const n=cloneNet(d) as NvX;n.nvue=[...lines];n.ifaces={};n.svis={};n.loopbacks={};n.routes=[];n.vlans={};delete n.bgp;delete n.roce;n.breakout={};n.ipRouting=true;
+ const oldVlans={...(extOf(d).vlans??{})};const n=cloneNet(d) as NvX;n.nvue=[...lines];n.ifaces={};n.svis={};n.loopbacks={};n.routes=[];n.vlans={};delete n.bgp;delete n.ospf;delete n.roce;n.breakout={};n.ipRouting=true;
  let name=d.name;const pp:Record<string,PortProfile>={},disabled:string[]=[];const brVlans=new Set<number>();const bgp:{asn?:number;rid?:string;nb:{ip:string;ra:string}[];nets:{prefix:string;mask:string}[]}={nb:[],nets:[]};
  const access:Record<string,number>={},trunk:Record<string,number[]>={},untag:Record<string,number>={};const sv=(n.services??={});
  // breakout first: it creates the lane interfaces later lines refer to
@@ -59,8 +69,11 @@ export function compileNvue(d:Device,lines:string[]):{ok:true;net:NvX;name:strin
  const dd={...d,net:n} as Device;
  for(const l of lines){let m:RegExpMatchArray|null;
   if((m=l.match(/^system hostname (\S+)$/)))name=m[1];
-  else if((m=l.match(/^interface (lo) ip address (\S+)$/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:`Error: invalid address ${m[2]}`};n.loopbacks!['0']={ip:c.ip,mask:c.mask};}
+  else if((m=l.match(/^interface (lo) ip address (\S+)$/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:`Error: invalid address ${m[2]}`};n.loopbacks!['0']={...(n.loopbacks!['0']??{}),ip:c.ip,mask:c.mask};}
+  else if((m=l.match(/^interface lo router ospf area (\S+)$/))){const area=isIp(m[1])?ip2n(m[1]):+m[1];n.ospf??={pid:1,networks:[]};const lb=(n.loopbacks!['0']??={ip:'',mask:''}) as {ospfArea?:{pid:number;area:number}};lb.ospfArea={pid:1,area};}
   else if((m=l.match(/^interface vlan(\d+) ip address (\S+)$/))){const c=parseCidr(m[2]);if(!c)return {ok:false,err:`Error: invalid address ${m[2]}`};n.svis![m[1]]={...n.svis![m[1]],ip:c.ip,mask:c.mask};n.vlans![m[1]]??=oldVlans[m[1]]??`vlan${m[1]}`;}
+  else if((m=l.match(/^interface vlan(\d+) description (.+)$/))){n.svis![m[1]]={...n.svis![m[1]],description:m[2].replace(/^"|"$/g,'')};n.vlans![m[1]]??=oldVlans[m[1]]??`vlan${m[1]}`;}
+  else if((m=l.match(/^interface vlan(\d+) router ospf area (\S+)$/))){const area=isIp(m[2])?ip2n(m[2]):+m[2];n.ospf??={pid:1,networks:[]};const sv=(n.svis![m[1]]??={}) as {ospfArea?:{pid:number;area:number}};sv.ospfArea={pid:1,area};n.vlans![m[1]]??=oldVlans[m[1]]??`vlan${m[1]}`;}
   else if((m=l.match(/^interface vlan(\d+) ip vrr (address (\S+)|mac-address \S+|state up)$/))){const sx=n.svis![m[1]]??={};void 0;const mm=l.match(/mac-address (\S+)$/);if(mm){(sx as {vrrMac?:string}).vrrMac=mm[1].toLowerCase();const cur=sx.standby?.[m[1]] as {mac?:string}|undefined;if(cur)cur.mac=mm[1].toLowerCase();}
     /* VRR (A096): both MLAG peers answer the virtual MAC — active-active, no election, like EOS VARP */if(m[3]){const c=parseCidr(m[3]);if(c)sx.standby={[m[1]]:{ip:c.ip,proto:'varp',...((sx as {vrrMac?:string}).vrrMac?{mac:(sx as {vrrMac?:string}).vrrMac}:{})} as never};}}
   /* A095: VRRP (non-MLAG) — `nv set interface <if> ip vrrp virtual-router <vrid> address|priority|preempt|advertisement-interval` (CL 5.9 VRRP docs); Cumulus 5.19+ spells it `ipv4 vrrp` — both accepted */
@@ -71,6 +84,7 @@ export function compileNvue(d:Device,lines:string[]):{ok:true;net:NvX;name:strin
   else if((m=l.match(/^interface (\S+) (.+)$/))&&!/^(lo|vlan\d+)$/.test(m[1])){const rest=m[2];
    for(const nm of expandIfs(m[1])){const p=slotOf(dd,nm);if(!p)return {ok:false,err:`Error: interface ${nm} does not exist on this platform`};const c=(n.ifaces![p]??={}) as IfExt&{speed?:string;ip?:string;mask?:string;routed?:boolean;description?:string};let r:RegExpMatchArray|null;
     if((r=rest.match(/^ip address (\S+)$/))){const x=parseCidr(r[1]);if(!x)return {ok:false,err:`Error: invalid address ${r[1]}`};c.ip=x.ip;c.mask=x.mask;c.routed=true;}
+    else if(/^ip routing on$/.test(rest))c.routed=true;
     else if((r=rest.match(/^link state (up|down)$/))){if(r[1]==='down')disabled.push(p);}
     else if((r=rest.match(/^link speed (\S+)$/))){if(r[1]!=='auto'){const v=SPEEDS[r[1].toUpperCase()];if(!v)return {ok:false,err:`Error: invalid speed ${r[1]}`};c.speed=v;}}
     else if((r=rest.match(/^link mtu (\d+)$/))){const v=+r[1];if(v<552||v>9216)return {ok:false,err:`Error: mtu ${v} out of range (552-9216)`};c.mtu=v;}
@@ -79,10 +93,12 @@ export function compileNvue(d:Device,lines:string[]):{ok:true;net:NvX;name:strin
     else if((r=rest.match(/^description (.+)$/)))c.description=r[1].replace(/^"|"$/g,'');
     else if((r=rest.match(/^bridge domain br_default( access (\d+)| vlan (\S+)| untagged (\d+|none))?$/))){if(r[2])access[p]=+r[2];else if(r[3])trunk[p]=expandVlans(r[3]);else if(r[4]&&r[4]!=='none')untag[p]=+r[4];else trunk[p]??=[];}
     else if((r=rest.match(/^lldp (state|dcbx-pfc-tlv|dcbx-ets-config-tlv) (on|off|enabled|disabled)$/))){if(r[1]==='state'&&/off|disabled/.test(r[2]))c.lldp={tx:false,rx:false};}
+    else if((r=rest.match(/^router ospf area (\S+)$/))){const area=isIp(r[1])?ip2n(r[1]):+r[1];n.ospf??={pid:1,networks:[]};(c as {ospfArea?:{pid:number;area:number}}).ospfArea={pid:1,area};}
     else if((r=rest.match(/^(qos|ptp|evpn|router ospf|router pbr) /))){}
     else return {ok:false,err:`Error: unsupported or invalid attribute: interface ${nm} ${rest}`};}}
   else if((m=l.match(/^bridge domain br_default vlan (\S+)$/)))for(const v of expandVlans(m[1]))brVlans.add(v);
   else if((m=l.match(/^bridge domain br_default (untagged|stp|type|vlan-vni-offset) /))){}
+  else if((m=l.match(/^router ospf (enable on|router-id (\S+))$/))){n.ospf??={pid:1,networks:[]};if(m[2])n.ospf.routerId=m[2];}
   else if((m=l.match(/^router bgp autonomous-system (\d+)$/)))bgp.asn=+m[1];
   else if((m=l.match(/^router bgp router-id (\S+)$/)))bgp.rid=m[1];
   else if(/^router bgp (enable on|graceful-restart .*)$/.test(l)){}
@@ -127,13 +143,14 @@ export function runNvue(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRu
  if(!line)return out('');const n=extOf(d) as NvX;let m:RegExpMatchArray|null;
  if((m=line.match(/^nv set (.+)$/))){const st=m[1];
   // a later value for the same single-valued leaf replaces the earlier one
-  const leaf=st.replace(/ (\S+)$/,'');const single=/(hostname|link (state|speed|mtu|fec|breakout)|autonomous-system|router-id|roce (mode|enable)|switch-priority|access|untagged|description|min-threshold|max-threshold|probability|trust)$/.test(leaf);
+  const leaf=st.replace(/ (\S+)$/,'');const single=/(hostname|link (state|speed|mtu|fec|breakout)|router ospf area|autonomous-system|router-id|roce (mode|enable)|switch-priority|access|untagged|description|min-threshold|max-threshold|probability|trust)$/.test(leaf);
   return out('',b,{candidate:[...pend.filter(x=>x!==st&&!(single&&x.replace(/ (\S+)$/,'')===leaf)),st]});}
- if((m=line.match(/^nv unset (.+)$/))){const pfx=m[1];const next=pend.filter(x=>!(x===pfx||x.startsWith(pfx+' ')));return out(next.length===pend.length?`Error: ${pfx} is not set`:'',b,{candidate:next});}
+ if((m=line.match(/^nv unset (.+)$/))){const pfx=m[1];const next=pfx==='router ospf'?pend.filter(x=>!(/^router ospf\b/.test(x)||/^interface \S+ router ospf\b/.test(x))):pend.filter(x=>!(x===pfx||x.startsWith(pfx+' ')));const idem=/^(interface|router|vrf|bridge|qos|service|system)\b/.test(pfx);return out(next.length===pend.length&&!idem?`Error: ${pfx} is not set`:'',b,{candidate:next});}
  if(/^nv config apply( -y| --assume-yes)?$/.test(line)){const r=compileNvue(d,pend);if(!r.ok)return out(`Invalid config [rev_id: changeset/cumulus/${(s.history??[]).length}]\n  ${r.err}`);
   const warn=pend.some(x=>/link breakout/.test(x))&&!applied(d).some(x=>/link breakout/.test(x))?'Warning: The following files have been changed since the last save, and they WILL be overwritten.\n  - /etc/cumulus/ports.conf (breakout: switchd will restart)\n':'';
   // `remote-as external|internal`: learn the peer's AS from the device that owns the neighbor address (BGP OPEN)
   if(r.net.bgp){const ext=new Set((r.net as NvX&{bgpExternal?:string[]}).bgpExternal??[]);for(const nb of r.net.bgp.neighbors)if(ext.has(nb.ip)){const peer=b.devices.find(x=>x.id!==d.id&&(Object.values(x.net?.ifaces??{}).some(c=>c.ip===nb.ip)||Object.values(x.net?.loopbacks??{}).some(l=>l.ip===nb.ip)));if(peer?.net?.bgp?.asn)nb.remoteAs=peer.net.bgp.asn;}}
+  (r.net as NvX&{nvueSig?:string}).nvueSig=nvueStateSig({...d,net:r.net,name:r.name,portProfiles:r.pp,disabled:r.disabled});
   return out(`${warn}applied [rev_id: ${(applied(d).length+pend.length)%97+1}]`,patchDevice(b,d.id,{net:r.net,name:r.name,portProfiles:r.pp,disabled:r.disabled}),{candidate:undefined});}
  if(line==='nv config detach')return out('',b,{candidate:undefined});
  if(line==='nv config save'){const nn={...cloneNet(d),saved:true,startup:nvueRunning(d)};return out('saved [rev_id: applied]',patchDevice(b,d.id,{net:nn}));}

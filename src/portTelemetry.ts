@@ -161,7 +161,7 @@ export function portStat(b:Board,d:Device,p:string,traffic?:PortTraffic):PortSta
  const seed=`${d.id}:${p}`;
  let state:PortState='notconnect',reason='No cable';
  if(d.kind!=='patch'&&!deviceOnline(d)){state='off';reason=d.power?'No power: both PSUs unseated':'Device powered off';}
- else if(d.disabled.includes(p)){state='disabled';reason='Administratively down (shutdown)';}
+ else if(d.disabled.includes(p)||(p==='Mgmt0'&&Boolean((d.net as {mgmt?:{shutdown?:boolean}}|undefined)?.mgmt?.shutdown))){state='disabled';reason='Administratively down (shutdown)';}
  else if(c){const ld=linkDetail(b,c);state=ld.up?'up':'down';reason=ld.up?'Link up':ld.reason;}
  const far=c?farActive(b,e):undefined,fd=far?at(b,far.end.device):undefined;
  let rate=state==='up'&&fd?Math.min(portMaxRate(d,p),portMaxRate(fd,far!.end.port)):0;

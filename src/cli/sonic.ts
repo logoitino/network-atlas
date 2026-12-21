@@ -346,8 +346,11 @@ function runSonicShow(b:Board,d:Device,line:string,rt?:NetRuntime):string|undefi
   return ps.join('\n')||'No dynamic routing protocols configured.';
  }
  if(line==='show running-config'){
+  const oaNum=(v:unknown)=>typeof v==='number'?v:v&&typeof v==='object'&&'area' in v?Number((v as {area:number}).area):undefined;
   const L=['Building configuration...','','Current configuration:','!',`hostname ${hostLabel(d)}`,'!'];
-  for(const p of ports(d)){const ic=n.ifaces?.[p];if(!ic?.ip&&!ic?.isis)continue;L.push(`interface ${ifn(d,p)}`);if(ic.ip&&ic.mask)L.push(` ip address ${ic.ip}/${mask2len(ic.mask)}`);if(ic.isis)L.push(` ip router isis ${ic.isis.tag??'1'}`,...(ic.isis.network==='point-to-point'?[' isis network point-to-point']:[]));L.push('exit','!');}
+  for(const [k,lb] of Object.entries(n.loopbacks??{})){const oa=oaNum((lb as {ospfArea?:unknown}).ospfArea);if(!lb.ip&&oa===undefined)continue;L.push(`interface Loopback${k}`);if(lb.ip&&lb.mask)L.push(` ip address ${lb.ip}/${mask2len(lb.mask)}`);if(oa!==undefined)L.push(` ip ospf area ${oa}`);L.push('exit','!');}
+  for(const [v,sv] of Object.entries(n.svis??{})){const oa=oaNum((sv as {ospfArea?:unknown}).ospfArea);if(!sv.ip&&oa===undefined)continue;L.push(`interface Vlan${v}`);if(sv.ip&&sv.mask)L.push(` ip address ${sv.ip}/${mask2len(sv.mask)}`);if(oa!==undefined)L.push(` ip ospf area ${oa}`);L.push('exit','!');}
+  for(const p of ports(d)){const ic=n.ifaces?.[p];const oa=oaNum(ic?.ospfArea);if(!ic?.ip&&!ic?.isis&&oa===undefined)continue;L.push(`interface ${ifn(d,p)}`);if(ic?.ip&&ic.mask)L.push(` ip address ${ic.ip}/${mask2len(ic.mask)}`);if(oa!==undefined)L.push(` ip ospf area ${oa}`);if(ic?.isis)L.push(` ip router isis ${ic.isis.tag??'1'}`,...(ic.isis.network==='point-to-point'?[' isis network point-to-point']:[]));L.push('exit','!');}
   if(n.isis){L.push(`router isis ${n.isis.tag??'1'}`);if(n.isis.net)L.push(` net ${n.isis.net}`);if(n.isis.isType)L.push(` is-type ${n.isis.isType}`);if(n.isis.metricStyle)L.push(` metric-style ${n.isis.metricStyle}`);L.push('exit','!');}
   if(n.ospf){L.push(`router ospf`);if(n.ospf.routerId)L.push(` ospf router-id ${n.ospf.routerId}`);for(const nw of n.ospf.networks)L.push(` network ${nw.net}/${32-nw.wildcard.split('.').reduce((a,o)=>a+Number(o).toString(2).replace(/0/g,'').length,0)} area ${nw.area}`);L.push('exit','!');}
   if(n.bgp){L.push(`router bgp ${n.bgp.asn}`);if(n.bgp.routerId)L.push(` bgp router-id ${n.bgp.routerId}`);for(const nb of n.bgp.neighbors)L.push(` neighbor ${nb.ip} remote-as ${nb.remoteAs}`);L.push('exit','!');}
@@ -421,24 +424,31 @@ function runVtyLine(b:Board,d:Device,s:SonicSession,line:string,rt?:NetRuntime):
  if((m=line.match(/^no ip route (\S+)(?: (\S+))?$/))){const c=parseCidr(m[1]);if(!c)return out('% Malformed address');return edit(x=>{x.routes=(x.routes??[]).filter(r=>!(r.prefix===netOf(c.ip,c.mask)&&r.mask===c.mask&&(!m![2]||r.nextHop===m![2])));});}
  if((m=line.match(/^interface (\S+)$/)))return out('',b,{...v,mode:'if',port:m[1]});
  if((m=line.match(/^router bgp (\d+)$/))){const asn=+m[1];return edit(x=>{x.bgp??={asn,neighbors:[],networks:[]};x.bgp.asn=asn;},{mode:'bgp',asn});}
+ if(/^no router ospf(?:\s+\d+)?$/.test(line))return edit(x=>{delete x.ospf;for(const ic of Object.values(x.ifaces??{}))delete ic.ospfArea;for(const lb of Object.values(x.loopbacks??{}))delete (lb as {ospfArea?:unknown}).ospfArea;for(const sv of Object.values(x.svis??{}))delete (sv as {ospfArea?:unknown}).ospfArea;});
  if((m=line.match(/^router ospf(?: (\d+))?$/))){const pid=+(m[1]??1);return edit(x=>{x.ospf??={pid,networks:[]};},{mode:'ospf'});}
  if((m=line.match(/^router isis(?: (\S+))?$/))){const tag=m[1]??'1';return edit(x=>{x.isis={...(x.isis??{}),tag};},{mode:'isis' as never});}
  if(v.mode==='if'&&v.port){
-  if(/^lo(opback\s*0?)?$/i.test(v.port)){
-   if((m=line.match(/^ip address (\S+)$/))){const c=parseCidr(m[1]);if(!c)return out('% Can\'t set interface IP address');return edit(x=>{(x.loopbacks??={})['0']={ip:c.ip,mask:c.mask};});}
+  if((m=v.port.match(/^lo(?:opback\s*(\d*))?$/i))){
+   const lk=m[1]||'0';
+   if((m=line.match(/^ip address (\S+)$/))){const c=parseCidr(m[1]);if(!c)return out('% Can\'t set interface IP address');return edit(x=>{(x.loopbacks??={})[lk]={...(x.loopbacks[lk]??{}),ip:c.ip,mask:c.mask};});}
+   if((m=line.match(/^(no )?ip ospf area (\S+)$/))){const area=isIp(m[2])?ip2n(m[2]):+m[2];return edit(x=>{x.ospf??={pid:1,networks:[]};const lb=((x.loopbacks??={})[lk]??={ip:'',mask:''}) as {ospfArea?:{pid:number;area:number}};if(m![1])delete lb.ospfArea;else lb.ospfArea={pid:1,area};});}
    return out('');
   }
   const vm=v.port.match(/^Vlan(\d+)$/i);
   if(vm){
    if((m=line.match(/^ip address (\S+)$/))){const c=parseCidr(m[1]);if(!c)return out('% Can\'t set interface IP address');return edit(x=>{(x.vlans??={})[vm[1]]??=`Vlan${vm[1]}`;(x.svis??={})[vm[1]]={...(x.svis[vm[1]]??{}),ip:c.ip,mask:c.mask};});}
-   if(line==='shutdown'||line==='no shutdown')return edit(x=>{if(x.svis?.[vm[1]])x.svis[vm[1]].shutdown=line==='shutdown';});
+   if(line==='shutdown'||line==='no shutdown')return edit(x=>{(x.vlans??={})[vm[1]]??=`Vlan${vm[1]}`;(x.svis??={})[vm[1]]={...(x.svis?.[vm[1]]??{}),shutdown:line==='shutdown'};});
+   if((m=line.match(/^(no )?ip ospf area (\S+)$/))){const area=isIp(m[2])?ip2n(m[2]):+m[2];return edit(x=>{x.ospf??={pid:1,networks:[]};const sv=((x.svis??={})[vm[1]]??={}) as {ospfArea?:{pid:number;area:number}};if(m![1])delete sv.ospfArea;else sv.ospfArea={pid:1,area};});}
    return out('');
   }
   const p=slotOf(d,v.port);if(!p)return out(`% Interface ${v.port} does not exist`);
   if((m=line.match(/^ip address (\S+)$/))){const c=parseCidr(m[1]);if(!c)return out('% Can\'t set interface IP address');return edit((x,pp)=>{{(x.ifaces??={})[p]={...(x.ifaces[p]??{}),ip:c.ip,mask:c.mask,routed:true};delete pp[p];}});}
   if((m=line.match(/^ipv6 address (\S+\/\d+)$/))){const [addr,l]=m[1].split('/');return edit(x=>{const ic=(x.ifaces??={})[p]??={};ic.routed=true;ic.ipv6={...(ic.ipv6??{}),addresses:[...(ic.ipv6?.addresses??[]).filter(a=>a.addr!==addr),{addr,len:+l}]};});}
   if((m=line.match(/^description (.+)$/)))return edit(x=>{(x.ifaces??={})[p]={...(x.ifaces[p]??{}),description:m![1].replace(/^"|"$/g,'')};});
+  if(line==='no description')return edit(x=>{if(x.ifaces?.[p])delete x.ifaces[p].description;});
+  if(line==='no switchport'||line==='switchport')return edit((x,pp)=>{{const ic=(x.ifaces??={})[p]??={};if(line==='no switchport'){ic.routed=true;delete pp[p];}else{delete ic.routed;delete ic.ip;delete ic.mask;delete ic.ospfArea;}}});
   if(line==='shutdown'||line==='no shutdown')return edit((_x,_p,dis)=>{if(line==='shutdown')dis.add(p);else dis.delete(p);});
+  if((m=line.match(/^(no )?ip ospf area (\S+)$/))){const area=isIp(m[2])?ip2n(m[2]):+m[2];return edit(x=>{x.ospf??={pid:1,networks:[]};const ic=(x.ifaces??={})[p]??={};if(m![1])delete ic.ospfArea;else{ic.routed=true;ic.ospfArea={pid:1,area};}});}
   if((m=line.match(/^ip router isis(?: (\S+))?$/)))return edit(x=>{const ic=(x.ifaces??={})[p]??={};ic.routed=true;ic.isis={...(ic.isis??{}),tag:m![1]??'1'};});
   if(line==='isis network point-to-point')return edit(x=>{const ic=(x.ifaces??={})[p]??={};ic.isis={...(ic.isis??{}),network:'point-to-point'};});
  }
@@ -462,7 +472,8 @@ function runVtyLine(b:Board,d:Device,s:SonicSession,line:string,rt?:NetRuntime):
  }
  if(v.mode==='ospf'){
   if((m=line.match(/^(?:ospf )?router-id (\S+)$/))){if(!isIp(m[1]))return out('% Invalid router-id');return edit(x=>{x.ospf!.routerId=m![1];});}
-  if((m=line.match(/^network (\S+) area (\S+)$/))){const c=parseCidr(m[1]);if(!c)return out('% Invalid prefix');const area=isIp(m[2])?ip2n(m[2]):+m[2];const wild=[0,1,2,3].map(i=>255-Number(c.mask.split('.')[i])).join('.');return edit(x=>{x.ospf!.networks=[...x.ospf!.networks.filter(y=>!(y.net===netOf(c.ip,c.mask)&&y.wildcard===wild)),{net:netOf(c.ip,c.mask),wildcard:wild,area}];});}
+  if(/^no (?:ospf )?router-id(?:\s+\S+)?$/.test(line))return edit(x=>{delete x.ospf!.routerId;});
+  if((m=line.match(/^(no )?network (\S+) area (\S+)$/))){const c=parseCidr(m[2]);if(!c)return out('% Invalid prefix');const area=isIp(m[3])?ip2n(m[3]):+m[3];const wild=[0,1,2,3].map(i=>255-Number(c.mask.split('.')[i])).join('.');return edit(x=>{const base=x.ospf!.networks.filter(y=>!(y.net===netOf(c.ip,c.mask)&&y.wildcard===wild));x.ospf!.networks=m![1]?base:[...base,{net:netOf(c.ip,c.mask),wildcard:wild,area}];});}
   if((m=line.match(/^(no )?passive-interface (\S+)$/))){const neg=Boolean(m[1]),rawP=m[2],key=/^default$/i.test(rawP)?'default':/^vlan\s*\d+$/i.test(rawP)?`Vlan${rawP.replace(/\D/g,'')}`:(slotOf(d,rawP)??rawP);return edit(x=>{const cur=x.ospf!.passive??[];x.ospf!.passive=neg?cur.filter(y=>y!==key):[...new Set([...cur,key])];});}
  }
  return out(`% Unknown command: ${line}`);
@@ -547,13 +558,23 @@ export function runSonic(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if((m=line.match(/^config interface speed (\S+) (\d+)$/))){const p=slotOf(d,m[1]);if(!p)return out(`Error: Interface name ${m[1]} is invalid!`);return edit(x=>{(((x.ifaces??={})[p]??={}) as IfExt&{speed?:string}).speed=m![2];});}
  if((m=line.match(/^config interface mtu (\S+) (\d+)$/))){const p=slotOf(d,m[1]),v=+m[2];if(!p)return out(`Error: Interface name ${m[1]} is invalid!`);if(v<68||v>9216)return out('Error: MTU must be between 68 and 9216');return edit(x=>{(((x.ifaces??={})[p]??={}) as IfExt).mtu=v;});}
  if((m=line.match(/^config interface fec (\S+) (rs|fc|none|auto)$/))){const p=slotOf(d,m[1]);if(!p)return out(`Error: Interface name ${m[1]} is invalid!`);return edit(x=>{const ic=((x.ifaces??={})[p]??={}) as IfExt;if(m![2]==='auto')delete ic.fec;else ic.fec=m![2]==='none'?'off':m![2] as 'rs'|'fc';});}
- if((m=line.match(/^config interface description (\S+) (.+)$/))){const p=slotOf(d,m[1]);if(!p)return out(`Error: Interface name ${m[1]} is invalid!`);return edit(x=>{(x.ifaces??={})[p]={...(x.ifaces[p]??{}),description:m![2].replace(/^"|"$/g,'')};});}
+ if((m=line.match(/^config interface description (\S+) (.+)$/))){const p=slotOf(d,m[1]);if(!p)return out(`Error: Interface name ${m[1]} is invalid!`);const desc=m[2].replace(/^"|"$/g,'');return edit(x=>{if(desc){(x.ifaces??={})[p]={...(x.ifaces[p]??{}),description:desc};if(p==='Mgmt0')((x as {mgmt?:{description?:string}}).mgmt??={}).description=desc;}else{if(x.ifaces?.[p])delete x.ifaces[p].description;if(p==='Mgmt0'){const mg=(x as {mgmt?:{description?:string}}).mgmt;if(mg)delete mg.description;}}});}
  if((m=line.match(/^config interface breakout (\S+) (\d+)x(\d+)G(?:\s+-y)?$/i))){const p=slotOf(d,m[1]);if(!p)return out(`Error: Interface name ${m[1]} is invalid!`);const legs=+m[2],sp=`${m[3]}g`;return edit(x=>{const bx=x as NetExt&{breakout?:Record<string,{legs:number;speed:string}>};bx.breakout??={};bx.breakout[p.split('/')[0]]={legs,speed:sp};},`Breakout process completed on ${cliName(d,p)}.`);}
+ if((m=line.match(/^config interface ip remove (\S+)$/i))){
+  const ifTok=m[1];
+  if(/^eth0$/i.test(ifTok))return edit(x=>{const mg=(x as {mgmt?:{ip?:string;mask?:string}}).mgmt;if(mg){delete mg.ip;delete mg.mask;}if(x.ifaces?.Mgmt0){delete x.ifaces.Mgmt0.ip;delete x.ifaces.Mgmt0.mask;}});
+  const lm=ifTok.match(/^Loopback(\d+)$/i);
+  if(lm)return edit(x=>{if(x.loopbacks)delete x.loopbacks[lm[1]];});
+  const vm=ifTok.match(/^Vlan(\d+)$/i);
+  if(vm)return edit(x=>{if(x.svis)delete x.svis[vm[1]];});
+  const p=slotOf(d,ifTok);if(!p)return out(`Error: Interface name ${ifTok} is invalid!`);
+  return edit(x=>{if(x.ifaces?.[p]){delete x.ifaces[p].ip;delete x.ifaces[p].mask;delete x.ifaces[p].routed;delete x.ifaces[p].ospfArea;}});
+ }
  if((m=line.match(/^config interface ip (add|remove) (\S+) (\S+)(?: (\S+))?$/))){
   const act=m[1],ifTok=m[2],c=parseCidr(m[3]),gw=m[4];if(!c)return out(`Error: IP address ${m[3]} is invalid!`);
-  if(/^eth0$/i.test(ifTok))return edit(x=>{const mg=((x as {mgmt?:{ip?:string;mask?:string;gateway?:string}}).mgmt??={});x.ifaces??={};if(act==='remove'){delete mg.ip;delete mg.mask;delete x.ifaces.Mgmt0;}else{mg.ip=c.ip;mg.mask=c.mask;if(gw&&isIp(gw))mg.gateway=gw;if(rawPorts(d).includes('Mgmt0'))x.ifaces.Mgmt0={...(x.ifaces.Mgmt0??{}),ip:c.ip,mask:c.mask};}});
+  if(/^eth0$/i.test(ifTok))return edit(x=>{const mg=((x as {mgmt?:{ip?:string;mask?:string;gateway?:string}}).mgmt??={});x.ifaces??={};if(act==='remove'){delete mg.ip;delete mg.mask;if(x.ifaces.Mgmt0){delete x.ifaces.Mgmt0.ip;delete x.ifaces.Mgmt0.mask;}}else{mg.ip=c.ip;mg.mask=c.mask;if(gw&&isIp(gw))mg.gateway=gw;if(rawPorts(d).includes('Mgmt0'))x.ifaces.Mgmt0={...(x.ifaces.Mgmt0??{}),ip:c.ip,mask:c.mask};}});
   const lm=ifTok.match(/^Loopback(\d+)$/i);
-  if(lm)return edit(x=>{x.loopbacks??={};if(act==='remove')delete x.loopbacks[lm[1]];else x.loopbacks[lm[1]]={ip:c.ip,mask:c.mask};});
+  if(lm)return edit(x=>{x.loopbacks??={};if(act==='remove')delete x.loopbacks[lm[1]];else x.loopbacks[lm[1]]={...(x.loopbacks[lm[1]]??{}),ip:c.ip,mask:c.mask};});
   const vm=ifTok.match(/^Vlan(\d+)$/i);
   if(vm)return edit(x=>{x.vlans??={};x.vlans[vm[1]]??=`Vlan${vm[1]}`;x.svis??={};if(act==='remove')delete x.svis[vm[1]];else x.svis[vm[1]]={...(x.svis[vm[1]]??{}),ip:c.ip,mask:c.mask};});
   const p=slotOf(d,ifTok);if(!p)return out(`Error: Interface name ${ifTok} is invalid!`);
@@ -586,9 +607,9 @@ export function runSonic(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(line==='uptime')return out(` ${new Date().toTimeString().slice(0,8)} up 14 days,  3:22,  1 user,  load average: 0.34, 0.29, 0.25`);
  if((m=line.match(/^id(?: (\S+))?$/))){const u=m[1]??'admin';return out(u==='admin'||(extOf(d).users??[]).some(x=>x.name===u)?`uid=1000(${u}) gid=1000(${u}) groups=1000(${u}),27(sudo),999(docker)`:`id: ‘${u}’: no such user`);}
  if(/^ip (-br )?(a|addr|address)( show)?$/.test(line)){
-  const n0=extOf(d);
-  if(line.includes('-br '))return out(['lo               UNKNOWN        127.0.0.1/8 ::1/128',`eth0             UP             ${(n0 as {mgmt?:{ip?:string;mask?:string}}).mgmt?.ip?`${(n0 as {mgmt?:{ip?:string;mask?:string}}).mgmt!.ip}/${mask2len((n0 as {mgmt?:{ip?:string;mask?:string}}).mgmt!.mask!)}`:''}`,...ports(d).map(p=>{const c=n0.ifaces?.[p];return `${cliName(d,p).padEnd(16)} ${(portStat(b,d,p).state==='up'?'UP':'DOWN').padEnd(14)} ${c?.ip?`${c.ip}/${mask2len(c.mask!)}`:''}`;})].join('\n'));
-  const L=['1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN','    inet 127.0.0.1/8 scope host lo',`2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP`,`    link/ether ${fmtMac(macFor(d.id,'mgmt'))} brd ff:ff:ff:ff:ff:ff`];
+  const n0=extOf(d),mg0=(n0 as {mgmt?:{ip?:string;mask?:string}}).mgmt,ethIp=mg0?.ip??n0.ifaces?.Mgmt0?.ip,ethMask=mg0?.mask??n0.ifaces?.Mgmt0?.mask,ethUp=!d.disabled.includes('Mgmt0');
+  if(line.includes('-br '))return out(['lo               UNKNOWN        127.0.0.1/8 ::1/128',`eth0             ${(ethUp?'UP':'DOWN').padEnd(14)} ${ethIp&&ethMask?`${ethIp}/${mask2len(ethMask)}`:''}`,...ports(d).map(p=>{const c=n0.ifaces?.[p];return `${cliName(d,p).padEnd(16)} ${(portStat(b,d,p).state==='up'?'UP':'DOWN').padEnd(14)} ${c?.ip?`${c.ip}/${mask2len(c.mask!)}`:''}`;})].join('\n'));
+  const L=['1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN','    inet 127.0.0.1/8 scope host lo',`2: eth0: <BROADCAST,MULTICAST${ethUp?',UP,LOWER_UP':''}> mtu 1500 state ${ethUp?'UP':'DOWN'}`,`    link/ether ${fmtMac(macFor(d.id,'mgmt'))} brd ff:ff:ff:ff:ff:ff`,...(ethIp&&ethMask?[`    inet ${ethIp}/${mask2len(ethMask)} scope global eth0`]:[])];
   ports(d).forEach((p,i)=>{const c=n0.ifaces?.[p],up=portStat(b,d,p).state==='up';L.push(`${i+3}: ${cliName(d,p)}: <BROADCAST,MULTICAST${up?',UP,LOWER_UP':''}> mtu ${c?.mtu??9100} state ${up?'UP':'DOWN'}`,`    link/ether ${fmtMac(macFor(d.id,''))} brd ff:ff:ff:ff:ff:ff`,...(c?.ip?[`    inet ${c.ip}/${mask2len(c.mask!)} scope global ${cliName(d,p)}`]:[]));});
   return out(L.join('\n'));
  }

@@ -4,6 +4,7 @@
 import type {Board,Device} from '../board.ts';
 import type {NetRuntime,Ip6If,Ip6AclRule,RipCfg,EigrpCfg,Redist} from '../net/types.ts';
 import {macFor} from '../portTelemetry.ts';
+import {flavorOf} from './common.ts';
 
 // ------------------------------------------------------------------ IPv6 address helpers
 export function expand6(s:string):number[]|null{const t=s.toLowerCase().split('%')[0];if(!/^[0-9a-f:.]+$/.test(t)||(t.match(/::/g)??[]).length>1)return null;
@@ -162,9 +163,12 @@ export function registerV34(A:V34Api){const {confG,ifG,execG,xG,edit,ok,caretFor
   .add('area <WORD> authentication message-digest',(c:Any,a:string[])=>osp(c,o=>{o.areas??={};o.areas[areaKey(a[0])]={...o.areas[areaKey(a[0])],auth:'md5'};}))
   .add('no area <WORD> stub',(c:Any,a:string[])=>osp(c,o=>{const x=o.areas?.[areaKey(a[0])];if(x){delete x.stub;delete x.noSummary;}}));
  const areaKey=(t:string)=>String(/^\d+$/.test(t)?+t:t.split('.').reduce((x,y)=>x*256+Number(y),0));
- const ifOs=(c:Any,fn:(o:Any)=>void)=>edit(c,(n:Any)=>{const objs=c.s.mode==='svi'?[((n.svis??={})[A.sviKey(c)]??={})]:A.targets(c).map((p:string)=>A.ifc(n,p));for(const o of objs)fn(o);});
+ const ifOs=(c:Any,fn:(o:Any)=>void)=>edit(c,(n:Any)=>{const objs=c.s.mode==='svi'?[((n.svis??={})[A.sviKey(c)]??={})]:c.s.mode==='loop'?(n.loopbacks?.[c.s.port]?[n.loopbacks[c.s.port]]:[]):A.targets(c).map((p:string)=>A.ifc(n,p));for(const o of objs)fn(o);});
  ifG.add('ip ospf <N> area <WORD>',(c:Any,a:string[])=>{const ar=Number(areaKey(a[1]));if(Number.isNaN(ar))return ok(caretFor(c,c.raw.lastIndexOf(a[1])));return edit(c,(n:Any)=>{n.ospf??={pid:+a[0],networks:[]};const objs=c.s.mode==='svi'?[((n.svis??={})[A.sviKey(c)]??={})]:c.s.mode==='loop'?[((n.loopbacks??={})[c.s.port]??={ip:'',mask:''})]:A.targets(c).map((p:string)=>A.ifc(n,p));for(const o of objs)o.ospfArea={pid:+a[0],area:ar};});})
+  .add('ip ospf area <WORD>',(c:Any,a:string[])=>{const ar=Number(areaKey(a[0]));if(Number.isNaN(ar))return ok(caretFor(c,c.raw.lastIndexOf(a[0])));return edit(c,(n:Any)=>{const pid=n.ospf?.pid??1;n.ospf??={pid,networks:[]};const objs=c.s.mode==='svi'?[((n.svis??={})[A.sviKey(c)]??={})]:c.s.mode==='loop'?[((n.loopbacks??={})[c.s.port]??={ip:'',mask:''})]:A.targets(c).map((p:string)=>A.ifc(n,p));for(const o of objs)o.ospfArea={pid,area:ar};});})
   .add('no ip ospf <N> area <WORD>',(c:Any)=>ifOs(c,o=>{delete o.ospfArea;}))
+  .add('no ip ospf area <WORD>',(c:Any)=>ifOs(c,o=>{delete o.ospfArea;}))
+  .add('no ip ospf area',(c:Any)=>ifOs(c,o=>{delete o.ospfArea;}))
   .add('ip ospf authentication',(c:Any)=>ifOs(c,o=>{o.ospfAuth={...o.ospfAuth,type:'plain'};})).add('ip ospf authentication message-digest',(c:Any)=>ifOs(c,o=>{o.ospfAuth={...o.ospfAuth,type:'md5'};}))
   .add('ip ospf authentication-key <WORD>',(c:Any,a:string[])=>ifOs(c,o=>{o.ospfAuth={type:o.ospfAuth?.type??'plain',key:a[0]};}))
   .add('ip ospf message-digest-key <N> md5 <WORD>',(c:Any,a:string[])=>ifOs(c,o=>{o.ospfAuth={type:'md5',key:a[1]};}))
@@ -271,9 +275,9 @@ export function v34Inject(A:V34Api,d:Device,L:string[]){const n=A.extOf(d) as V6
  for(const [k,s] of Object.entries(n.loopbacks??{}) as [string,Any][])if(s.ipv6)put(`interface Loopback${k}`,s.ipv6);
  // OSPFv2 additions + per-interface routing knobs
  {const oi=L.findIndex(l=>/^router ospf /.test(l));if(oi>=0&&n.ospf){const o=n.ospf as Any;const add=[...Object.entries(o.areas??{}).flatMap(([k,x]:[string,Any])=>[...(x.auth?[` area ${k} authentication${x.auth==='md5'?' message-digest':''}`]:[]),...(x.stub?[` area ${k} stub${x.noSummary?' no-summary':''}`]:[]),...(x.nssa?[` area ${k} nssa${x.noSummary?' no-summary':''}`]:[])]),...(o.redistribute??[]).map(redLine)];L.splice(oi+1,0,...add);}}
- const knobs=(o:Any):string[]=>[...(o.bandwidth?[` bandwidth ${o.bandwidth}`]:[]),...(o.delay?[` delay ${o.delay}`]:[]),...(o.ospfArea?[` ip ospf ${o.ospfArea.pid} area ${o.ospfArea.area}`]:[]),...(o.ospfAuth?[` ip ospf authentication${o.ospfAuth.type==='md5'?' message-digest':''}`,...(o.ospfAuth.key?[o.ospfAuth.type==='md5'?` ip ospf message-digest-key 1 md5 ${o.ospfAuth.key}`:` ip ospf authentication-key ${o.ospfAuth.key}`]:[])]:[]),
+ const knobs=(o:Any):string[]=>{const fl=flavorOf(d);const oa=o.ospfArea!==undefined&&fl!=='nxos'?(typeof o.ospfArea==='number'?{pid:n.ospf?.pid??1,area:o.ospfArea}:o.ospfArea):undefined;const oaLine=oa?(fl==='eos'?` ip ospf area ${[24,16,8,0].map(sh=>Math.floor(oa.area/2**sh)%256).join('.')}`:` ip ospf ${oa.pid} area ${oa.area}`):undefined;return [...(o.bandwidth?[` bandwidth ${o.bandwidth}`]:[]),...(o.delay?[` delay ${o.delay}`]:[]),...(oaLine?[oaLine]:[]),...(o.ospfAuth?[` ip ospf authentication${o.ospfAuth.type==='md5'?' message-digest':''}`,...(o.ospfAuth.key?[o.ospfAuth.type==='md5'?` ip ospf message-digest-key 1 md5 ${o.ospfAuth.key}`:` ip ospf authentication-key ${o.ospfAuth.key}`]:[])]:[]),
   ...(o.ripVersion?.send?[` ip rip send version ${o.ripVersion.send.join(' ')}`]:[]),...(o.ripVersion?.receive?[` ip rip receive version ${o.ripVersion.receive.join(' ')}`]:[]),...(o.splitHorizon===false?[' no ip split-horizon']:[]),...Object.entries(o.eigrpSplitHorizon??{}).filter(([,v])=>v===false).map(([k])=>` no ip split-horizon eigrp ${k}`),
-  ...(o.ripSummary??[]).map((x:Any)=>` ip summary-address rip ${x.prefix} ${x.mask}`),...(o.eigrpSummary??[]).map((x:Any)=>` ip summary-address eigrp ${x.asn} ${x.prefix} ${x.mask}`),...Object.entries(o.eigrpTimers??{}).flatMap(([k,t]:[string,Any])=>[...(t.hello?[` ip hello-interval eigrp ${k} ${t.hello}`]:[]),...(t.hold?[` ip hold-time eigrp ${k} ${t.hold}`]:[])])];
+  ...(o.ripSummary??[]).map((x:Any)=>` ip summary-address rip ${x.prefix} ${x.mask}`),...(o.eigrpSummary??[]).map((x:Any)=>` ip summary-address eigrp ${x.asn} ${x.prefix} ${x.mask}`),...Object.entries(o.eigrpTimers??{}).flatMap(([k,t]:[string,Any])=>[...(t.hello?[` ip hello-interval eigrp ${k} ${t.hello}`]:[]),...(t.hold?[` ip hold-time eigrp ${k} ${t.hold}`]:[])])];};
  const putK=(hdr:string,o:Any)=>{const add=knobs(o);if(!add.length)return;const i=L.findIndex(l=>l===hdr);if(i<0)return;let j=i+1;while(j<L.length&&/^ /.test(L[j]))j++;L.splice(j,0,...add);};
  for(const p of A.ports(d)){const c=n.ifaces?.[p];if(c)putK(`interface ${A.longIf(d,p)}`,c);}
  for(const [k,sv] of Object.entries(n.svis??{}))putK(`interface Vlan${k}`,sv);for(const [k,lb] of Object.entries(n.loopbacks??{}))putK(`interface Loopback${k}`,lb);

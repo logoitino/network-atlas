@@ -65,8 +65,8 @@ const U=(reason:string):IntentResult=>({kind:'unsupported',reason});
 function P(d:Device,p:IntentParams){const dp=dataPorts(d);const port=N(d,p.port??p.iface??p.ports?.[0]??dp[0]);const port2=N(d,p.ports?.[1]??dp[1]??dp[0]);
  const ip=p.ip??'10.10.10.1',mask=p.mask??'255.255.255.0';
  return {...p,port,port2,ports:(p.ports??dp.slice(0,2)).map(x=>N(d,x)),slotPort:slot(d,p.port??p.iface??p.ports?.[0]??dp[0]),vlan:p.vlan??10,name:p.name??`VLAN${String(p.vlan??10).padStart(4,'0')}`,vlans:p.vlans??[p.vlan??10,20],native:p.native??1,voiceVlan:p.voiceVlan??20,
-  ip,mask,len:len(mask),net:netOf(p.network&&/^\d+\.\d+\.\d+\.\d+$/.test(p.network)?p.network:ip,mask),nextHop:p.nextHop??p.gateway??p.gw??'10.10.10.254',gw:p.gw??p.gateway??'10.10.10.254',asn:p.asn??65001,remoteAs:p.remoteAs??p.neighbors?.[0]?.asn??65002,peer:p.neighbors?.[0]?.ip??'10.10.10.2',
-  routerId:p.routerId??'1.1.1.1',area:p.area??'0',group:p.group??1,vip:p.vip??'10.10.10.254',priority:p.priority??110,channel:p.channel??p.id??1,lacp:p.lacp??'active',stpMode:p.stpMode??'rapid-pvst',
+  ip,mask,len:len(mask),net:netOf(p.network&&/^\d+\.\d+\.\d+\.\d+$/.test(p.network)?p.network:ip,mask),nextHop:p.nextHop??p.gateway??p.gw??'10.10.10.254',gw:p.gw??p.gateway??'10.10.10.254',gwGiven:Boolean(p.gw||p.gateway),ospfPid:p.id??1,asn:p.asn??65001,remoteAs:p.remoteAs??p.neighbors?.[0]?.asn??65002,peer:p.neighbors?.[0]?.ip??'10.10.10.2',
+  routerId:p.routerId??d.net?.ospf?.routerId??'1.1.1.1',area:p.area??'0',group:p.group??1,vip:p.vip??'10.10.10.254',priority:p.priority??110,channel:p.channel??p.id??1,lacp:p.lacp??'active',stpMode:p.stpMode??'rapid-pvst',
   poolName:p.poolName??p.name??'LAN',dns:p.dns??'8.8.8.8',helper:p.helper??p.server??'10.10.99.10',server:p.server??'10.10.99.10',aclName:p.aclName??p.acl??'WEB',dir:p.dir??'in',user:p.user??'admin',password:p.password??'Lab-Pass1',
   domain:p.domain??'lab.local',community:p.community??'labro',speed:p.speed??1000,duplex:p.duplex??'full',mtu:p.mtu??9000,target:p.target??'10.10.10.254',maxMac:p.maxMac??2,description:p.description??'to-host',ssid:p.ssid??'CORP',psk:p.psk??'Lab-Wifi-Pass1',
   /* the interface address was passed explicitly (FHRP intents never invent one); the irb/SVI's current address for Junos VRRP */
@@ -98,12 +98,12 @@ function ios(d:Device,i:BaseIntent,x:R,sw:boolean):Body{
   case 'mgmt-ip':return sw?[...IF('Vlan1',`ip address ${x.ip} ${x.mask}`,'no shutdown'),`ip default-gateway ${x.gw}`]:[...IF(x.port,`ip address ${x.ip} ${x.mask}`,'no shutdown')];
   case 'save':return {exec:['write memory']};
   case 'vlan':return noSw('VLANs')??[`vlan ${x.vlan}`,` name ${x.name}`,'exit'];
-  case 'access-port':return noSw('Access ports')??[`vlan ${x.vlan}`,'exit',...IF(x.port,'switchport mode access',`switchport access vlan ${x.vlan}`,'no shutdown')];
-  case 'trunk-port':return noSw('Trunks')??IF(x.port,'switchport mode trunk',`switchport trunk native vlan ${x.native}`,`switchport trunk allowed vlan ${x.vlans.join(',')}`,'no shutdown');
+  case 'access-port':{const sl=slot(d,x.port),wasR=Boolean(sl&&d.net?.ifaces?.[sl]?.routed);return noSw('Access ports')??[`vlan ${x.vlan}`,'exit',...IF(x.port,...(wasR?['switchport']:[]),'switchport mode access',`switchport access vlan ${x.vlan}`,'no shutdown')];}
+  case 'trunk-port':{const sl=slot(d,x.port),wasR=Boolean(sl&&d.net?.ifaces?.[sl]?.routed);return noSw('Trunks')??IF(x.port,...(wasR?['switchport']:[]),'switchport mode trunk',`switchport trunk native vlan ${x.native}`,`switchport trunk allowed vlan ${x.vlans.join(',')}`,'no shutdown');}
   case 'trunk-allow-add':return noSw('Trunks')??IF(x.port,`switchport trunk allowed vlan add ${x.vlan}`);
   case 'voice-vlan':return noSw('Voice VLAN')??[`vlan ${x.voiceVlan}`,'exit',...IF(x.port,'switchport mode access',`switchport access vlan ${x.vlan}`,`switchport voice vlan ${x.voiceVlan}`)];
   case 'svi':return sw?['ip routing',...IF(`Vlan${x.vlan}`,`ip address ${x.ip} ${x.mask}`,'no shutdown')]:[...IF(x.port,'no shutdown'),...IF(`${x.port}.${x.vlan}`,`encapsulation dot1Q ${x.vlan}`,`ip address ${x.ip} ${x.mask}`)];
-  case 'interface-ip':return IF(x.port,...(sw?['no switchport']:[]),`ip address ${x.ip} ${x.mask}`,'no shutdown');
+  case 'interface-ip':return IF(x.port,...(sw&&x.slotPort!=='Mgmt0'?['no switchport']:[]),`ip address ${x.ip} ${x.mask}`,'no shutdown');
   case 'description':return IF(x.port,`description ${x.description}`);
   case 'shutdown':return IF(x.port,'shutdown');case 'no-shutdown':return IF(x.port,'no shutdown');
   case 'speed-duplex':return IF(x.port,`speed ${x.speed}`,`duplex ${x.duplex}`);
@@ -112,7 +112,7 @@ function ios(d:Device,i:BaseIntent,x:R,sw:boolean):Body{
   case 'static-route':return [`ip route ${x.route.ip} ${x.route.mask} ${x.nextHop}`];
   case 'default-route':return [`ip route 0.0.0.0 0.0.0.0 ${x.nextHop}`];
   case 'floating-route':return [`ip route 0.0.0.0 0.0.0.0 ${x.nextHop} ${x.distance}`];
-  case 'ospf':return ['router ospf 1',` router-id ${x.routerId}`,...x.onets.map(n=>` network ${n.net} ${n.wild} area ${n.area}`),'exit'];
+  case 'ospf':return [`router ospf ${x.ospfPid}`,` router-id ${x.routerId}`,...x.onets.map(n=>` network ${n.net} ${n.wild} area ${n.area}`),'exit'];
   case 'ospf-passive-off':return ['router ospf 1',` no passive-interface ${x.port}`,'exit'];
   case 'eigrp':return ['router eigrp 100',` network ${x.net} ${wild(x.mask)}`,' no auto-summary','exit'];
   case 'rip':return ['router rip',' version 2',` network ${x.net}`,' no auto-summary','exit'];
@@ -162,13 +162,13 @@ function nxos(d:Device,i:BaseIntent,x:R):Body{
   case 'trunk-allow-add':return IF(x.port,`switchport trunk allowed vlan add ${x.vlan}`);
   case 'voice-vlan':return {u:'Nexus data-centre switches have no voice VLAN (IP phones attach to Catalyst access switches)'};
   case 'svi':return ['feature interface-vlan',...IF(`Vlan${x.vlan}`,`ip address ${x.ip}/${x.len}`,'no shutdown')];
-  case 'interface-ip':return IF(x.port,'no switchport',`ip address ${x.ip}/${x.len}`,'no shutdown');
+  case 'interface-ip':return IF(x.port,...(x.slotPort==='Mgmt0'?[]:['no switchport']),`ip address ${x.ip}/${x.len}`,'no shutdown');
   case 'description':return IF(x.port,`description ${x.description}`);case 'shutdown':return IF(x.port,'shutdown');case 'no-shutdown':return IF(x.port,'no shutdown');
   case 'speed-duplex':return IF(x.port,`speed ${x.speed==='auto'?'auto':Number(x.speed)>=10000?x.speed:10000}`);
   case 'interface-mtu':return IF(x.port,`mtu ${Math.min(9216,x.mtu)}`);
   case 'ip-routing':return {note:'NX-OS routes by default — nothing to enable',body:[]};
   case 'static-route':return [`ip route ${x.route.ip}/${x.route.len} ${x.nextHop}`];case 'default-route':return [`ip route 0.0.0.0/0 ${x.nextHop}`];case 'floating-route':return [`ip route 0.0.0.0/0 ${x.nextHop} ${x.distance}`];
-  case 'ospf':return ['feature ospf','router ospf 1',` router-id ${x.routerId}`,'exit',...IF(x.port,'no switchport',`ip address ${x.ip}/${x.len}`,`ip router ospf 1 area 0.0.0.${x.area}`,'no shutdown')];
+  case 'ospf':return ['feature ospf',`router ospf ${x.ospfPid}`,` router-id ${x.routerId}`,'exit',...IF(x.port,'no switchport',`ip address ${x.ip}/${x.len}`,`ip router ospf ${x.ospfPid} area 0.0.0.${x.area}`,'no shutdown')];
   case 'ospf-passive-off':return ['feature ospf','router ospf 1','exit',...IF(x.port,'no switchport',`ip address ${x.ip}/${x.len}`,`ip router ospf 1 area 0.0.0.${x.area}`,'no ip ospf passive-interface')];
   case 'eigrp':case 'rip':return {u:`${i.toUpperCase()} is not offered on this Nexus build — use OSPF or BGP`};
   case 'bgp':return ['feature bgp',`router bgp ${x.asn}`,` router-id ${x.routerId}`,` neighbor ${x.peer}`,`  remote-as ${x.remoteAs}`,'  address-family ipv4 unicast',' exit','exit'];
@@ -202,19 +202,19 @@ function eos(d:Device,i:BaseIntent,x:R):Body{const I=(n:string,...l:string[])=>[
   case 'mgmt-ip':return [...I('Management1',`ip address ${x.ip}/${x.len}`),`ip route 0.0.0.0/0 ${x.gw}`];
   case 'save':return {exec:['write memory']};
   case 'vlan':return [`vlan ${x.vlan}`,`   name ${x.name}`,'exit'];
-  case 'access-port':return [`vlan ${x.vlan}`,'exit',...I(x.port,'switchport mode access',`switchport access vlan ${x.vlan}`,'no shutdown')];
-  case 'trunk-port':return I(x.port,'switchport mode trunk',`switchport trunk native vlan ${x.native}`,`switchport trunk allowed vlan ${x.vlans.join(',')}`,'no shutdown');
+  case 'access-port':{const sl=slot(d,x.port),wasR=Boolean(sl&&d.net?.ifaces?.[sl]?.routed);return [`vlan ${x.vlan}`,'exit',...I(x.port,...(wasR?['switchport']:[]),'switchport mode access',`switchport access vlan ${x.vlan}`,'no shutdown')];}
+  case 'trunk-port':{const sl=slot(d,x.port),wasR=Boolean(sl&&d.net?.ifaces?.[sl]?.routed);return I(x.port,...(wasR?['switchport']:[]),'switchport mode trunk',`switchport trunk native vlan ${x.native}`,`switchport trunk allowed vlan ${x.vlans.join(',')}`,'no shutdown');}
   case 'trunk-allow-add':return I(x.port,`switchport trunk allowed vlan add ${x.vlan}`);
   case 'voice-vlan':return {u:'Arista data-centre switches here have no voice VLAN (phones attach to campus access switches)'};
   case 'svi':return ['ip routing',...I(`Vlan${x.vlan}`,`ip address ${x.ip}/${x.len}`,'no shutdown')];
-  case 'interface-ip':return I(x.port,'no switchport',`ip address ${x.ip}/${x.len}`,'no shutdown');
+  case 'interface-ip':return I(x.port,...(x.slotPort==='Mgmt0'?[]:['no switchport']),`ip address ${x.ip}/${x.len}`,'no shutdown');
   case 'description':return I(x.port,`description ${x.description}`);case 'shutdown':return I(x.port,'shutdown');case 'no-shutdown':return I(x.port,'no shutdown');
   /* AUDIT-2 A284: EOS supports `speed 10g|25g|auto` / `speed forced 10gfull` on most ports; only some media are fixed-rate */
   case 'speed-duplex':return {u:'EOS sets the rate with `speed 10g|25g|100g|auto` (or `speed forced 10gfull`) on most ports; this lab models the optic\'s rate (or a breakout: speed forced 25gfull on each lane) — fit a module for the rate you need'};
   case 'interface-mtu':return I(x.port,`mtu ${Math.min(9214,x.mtu)}`);
   case 'ip-routing':return ['ip routing'];
   case 'static-route':return [`ip route ${x.route.ip}/${x.route.len} ${x.nextHop}`];case 'default-route':return [`ip route 0.0.0.0/0 ${x.nextHop}`];case 'floating-route':return [`ip route 0.0.0.0/0 ${x.nextHop} ${x.distance}`];
-  case 'ospf':return ['ip routing','router ospf 1',`   router-id ${x.routerId}`,...x.onets.map(n=>`   network ${n.net}/${n.len} area 0.0.0.${n.area}`),'exit'];
+  case 'ospf':return ['ip routing',`router ospf ${x.ospfPid}`,`   router-id ${x.routerId}`,...x.onets.map(n=>`   network ${n.net}/${n.len} area 0.0.0.${n.area}`),'exit'];
   case 'ospf-passive-off':return ['router ospf 1',`   no passive-interface ${x.port}`,'exit'];
   case 'eigrp':return {u:'EIGRP is Cisco-proprietary — Arista runs OSPF or BGP'};case 'rip':return {u:'RIP is not offered on EOS here — use OSPF or BGP'};
   case 'bgp':return ['ip routing',`router bgp ${x.asn}`,`   router-id ${x.routerId}`,`   neighbor ${x.peer} remote-as ${x.remoteAs}`,`   network ${x.net}/${x.len}`,'exit'];
@@ -244,7 +244,7 @@ function eos(d:Device,i:BaseIntent,x:R):Body{const I=(n:string,...l:string[])=>[
   case 'ssid-psk':return {u:'wired device'};case 'host-ip':case 'host-dhcp':return {u:'network device — use interface-ip / mgmt-ip'};}
 }
 // ------------------------------------------------------------------ Juniper Junos (set-style, committed)
-function junos(d:Device,i:BaseIntent,x:R,sw:boolean):Body{const V=`v${x.vlan}`,fw=d.kind==='firewall',mgIf=/^(mx|srx)/.test(String(d.reference??d.modelKey))?'fxp0':'em0';const unit0=(p:string)=>`set interfaces ${p} unit 0`;
+function junos(d:Device,i:BaseIntent,x:R,sw:boolean):Body{const V=`v${x.vlan}`,fw=d.kind==='firewall',mgIf=/^(mx|srx|ptx)/.test(String(d.reference??d.modelKey))?'fxp0':'em0';const unit0=(p:string)=>`set interfaces ${p} unit 0`;
  const noSw=(w:string)=>sw?undefined:{u:fw?`${w} is an EX/QFX switching feature — SRX firewalls operate in flow/routed mode with security zones in this lab`:`${w} is an EX/QFX switching feature — this MX routes (use units with vlan-tagging)`};
  switch(i){
   case 'hostname':return [`set system host-name ${x.hostname}`];
@@ -252,12 +252,12 @@ function junos(d:Device,i:BaseIntent,x:R,sw:boolean):Body{const V=`v${x.vlan}`,f
   case 'save':return {note:'Junos saves on commit — nothing extra',body:[]};
   case 'vlan':return noSw('VLANs')??[`set vlans ${x.name.replace(/\s+/g,'-')} vlan-id ${x.vlan}`];
   /* an access port belongs to exactly one VLAN: delete the old membership first (Junos warns 'statement not found' if there was none) */
-  case 'access-port':return noSw('Access ports')??[`set vlans ${V} vlan-id ${x.vlan}`,`delete ${unit0(x.port).replace(/^set /,'')} family ethernet-switching vlan`,`${unit0(x.port)} family ethernet-switching interface-mode access`,`${unit0(x.port)} family ethernet-switching vlan members ${V}`];
-  case 'trunk-port':return noSw('Trunks')??[...x.vlans.map(v=>`set vlans v${v} vlan-id ${v}`),`delete ${unit0(x.port).replace(/^set /,'')} family ethernet-switching vlan`,`${unit0(x.port)} family ethernet-switching interface-mode trunk`,...x.vlans.map(v=>`${unit0(x.port)} family ethernet-switching vlan members v${v}`),...(x.native!==1?[`set interfaces ${x.port} native-vlan-id ${x.native}`]:[])];
+  case 'access-port':{const sl=slot(d,x.port),ic0=sl?d.net?.ifaces?.[sl]:undefined,hasInet=Boolean(ic0?.ip||ic0?.routed),rawOa=ic0?.ospfArea as number|{area:number}|undefined,oa=rawOa!==undefined?(typeof rawOa==='number'?rawOa:rawOa.area):undefined;return noSw('Access ports')??[`set vlans ${V} vlan-id ${x.vlan}`,...(hasInet?[`delete ${unit0(x.port).replace(/^set /,'')} family inet`]:[]),...(oa!==undefined?[`delete protocols ospf area ${[24,16,8,0].map(sh=>Math.floor(oa/2**sh)%256).join('.')} interface ${x.port}.0`]:[]),`delete ${unit0(x.port).replace(/^set /,'')} family ethernet-switching vlan`,`${unit0(x.port)} family ethernet-switching interface-mode access`,`${unit0(x.port)} family ethernet-switching vlan members ${V}`];}
+  case 'trunk-port':{const sl=slot(d,x.port),ic0=sl?d.net?.ifaces?.[sl]:undefined,hasInet=Boolean(ic0?.ip||ic0?.routed),rawOa=ic0?.ospfArea as number|{area:number}|undefined,oa=rawOa!==undefined?(typeof rawOa==='number'?rawOa:rawOa.area):undefined;return noSw('Trunks')??[...x.vlans.map(v=>`set vlans v${v} vlan-id ${v}`),...(hasInet?[`delete ${unit0(x.port).replace(/^set /,'')} family inet`]:[]),...(oa!==undefined?[`delete protocols ospf area ${[24,16,8,0].map(sh=>Math.floor(oa/2**sh)%256).join('.')} interface ${x.port}.0`]:[]),`delete ${unit0(x.port).replace(/^set /,'')} family ethernet-switching vlan`,`${unit0(x.port)} family ethernet-switching interface-mode trunk`,...x.vlans.map(v=>`${unit0(x.port)} family ethernet-switching vlan members v${v}`),...(x.native!==1?[`set interfaces ${x.port} native-vlan-id ${x.native}`]:[])];}
   case 'trunk-allow-add':return noSw('Trunks')??[`set vlans ${V} vlan-id ${x.vlan}`,`${unit0(x.port)} family ethernet-switching vlan members ${V}`];
   case 'voice-vlan':return noSw('Voice VLAN')??[`set vlans v${x.vlan} vlan-id ${x.vlan}`,`set vlans v${x.voiceVlan} vlan-id ${x.voiceVlan}`,`${unit0(x.port)} family ethernet-switching interface-mode access`,`${unit0(x.port)} family ethernet-switching vlan members v${x.vlan}`,`set switch-options voip interface ${x.port} vlan v${x.voiceVlan}`];
   case 'svi':return noSw('IRB interfaces')??[`set vlans ${V} vlan-id ${x.vlan}`,`set interfaces irb unit ${x.vlan} family inet address ${x.ip}/${x.len}`,`set vlans ${V} l3-interface irb.${x.vlan}`];
-  case 'interface-ip':return [`${unit0(x.port)} family inet address ${x.ip}/${x.len}`];
+  case 'interface-ip':return [...(sw&&x.slotPort!=='Mgmt0'?[`delete ${unit0(x.port).replace(/^set /,'')} family ethernet-switching`]:[]),`${unit0(x.port)} family inet address ${x.ip}/${x.len}`];
   case 'description':return [`set interfaces ${x.port} description "${x.description}"`];
   case 'shutdown':return [`set interfaces ${x.port} disable`];case 'no-shutdown':return [`delete interfaces ${x.port} disable`];
   case 'speed-duplex':return [`set interfaces ${x.port} ether-options speed ${Number(x.speed)>=1000?`${Number(x.speed)/1000}g`:`${x.speed}m`}`];
@@ -310,13 +310,13 @@ function aoscx(d:Device,i:BaseIntent,x:R):Body{const I=(n:string,...l:string[])=
   case 'trunk-allow-add':return [`vlan ${x.vlan}`,'exit',...I(x.port,`vlan trunk allowed ${x.vlan}`)];
   case 'voice-vlan':return [`vlan ${x.voiceVlan}`,'    voice','exit',...I(x.port,'no routing',`vlan access ${x.vlan}`)];
   case 'svi':return [`vlan ${x.vlan}`,'exit',...I(`vlan ${x.vlan}`,`ip address ${x.ip}/${x.len}`)];
-  case 'interface-ip':return I(x.port,'no shutdown','routing',`ip address ${x.ip}/${x.len}`);
+  case 'interface-ip':return x.slotPort==='Mgmt0'?I('mgmt','no shutdown',`ip static ${x.ip}/${x.len}`):I(x.port,'no shutdown','routing',`ip address ${x.ip}/${x.len}`);
   case 'description':return I(x.port,`description ${x.description}`);case 'shutdown':return I(x.port,'shutdown');case 'no-shutdown':return I(x.port,'no shutdown');
   case 'speed-duplex':return I(x.port,`speed ${x.speed==='auto'?'auto':Number(x.speed)>=10000?`${Number(x.speed)/1000}g-full`:`${x.speed}-full`}`);
   case 'interface-mtu':return I(x.port,`mtu ${Math.min(9198,x.mtu)}`);
   case 'ip-routing':return {note:'AOS-CX routes between SVIs/routed ports by default — nothing to enable',body:[]};
   case 'static-route':return [`ip route ${x.route.ip}/${x.route.len} ${x.nextHop}`];case 'default-route':return [`ip route 0.0.0.0/0 ${x.nextHop}`];case 'floating-route':return [`ip route 0.0.0.0/0 ${x.nextHop} distance ${x.distance}`];
-  case 'ospf':return ['router ospf 1',`    router-id ${x.routerId}`,`    area 0.0.0.${x.area}`,'exit',...I(x.port,'no shutdown','routing',`ip address ${x.ip}/${x.len}`,`ip ospf 1 area 0.0.0.${x.area}`)];
+  case 'ospf':return [`router ospf ${x.ospfPid}`,`    router-id ${x.routerId}`,`    area 0.0.0.${x.area}`,'exit',...I(x.port,'no shutdown','routing',`ip address ${x.ip}/${x.len}`,`ip ospf ${x.ospfPid} area 0.0.0.${x.area}`)];
   case 'ospf-passive-off':return {u:'OSPF passive interfaces are not modelled on AOS-CX here — an interface with ip ospf … area is active'};
   case 'eigrp':return {u:'EIGRP is Cisco-proprietary — AOS-CX runs OSPF or BGP'};case 'rip':return {u:'RIP is not offered on AOS-CX here — use OSPF'};
   case 'bgp':return [`router bgp ${x.asn}`,`    bgp router-id ${x.routerId}`,`    neighbor ${x.peer} remote-as ${x.remoteAs}`,'exit'];
@@ -358,7 +358,7 @@ function fortios(d:Device,i:BaseIntent,x:R,sw:boolean):Body{const q=(s:string)=>
   case 'trunk-port':return sw?[...x.vlans.flatMap(v=>fosBlock('switch vlan',String(v),[])),...fosBlock('switch interface',q(x.port),[`native-vlan ${x.native}`,`allowed-vlans ${x.vlans.join(' ')}`])]:{u:'FortiGate ports are routed — trunk VLANs are VLAN subinterfaces (svi)'};
   case 'trunk-allow-add':return sw?[...fosBlock('switch vlan',String(x.vlan),[]),...fosBlock('switch interface',q(x.port),[`allowed-vlans ${x.vlan}`])]:{u:'FortiGate ports are routed'};
   case 'voice-vlan':return sw?[...fosBlock('switch vlan',String(x.voiceVlan),[]),...fosBlock('switch lldp-profile',q('voice'),[],['        config med-network-policy','            edit "voice"','                set status enable',`                set vlan ${x.voiceVlan}`,'            next','        end'])]:{u:'voice VLANs live on the access switch'};
-  case 'description':return fosBlock(sw?'switch interface':'system interface',q(x.port),[`description ${q(x.description)}`]);
+  case 'description':return sw&&x.slotPort==='Mgmt0'?fosBlock('system interface',q('internal'),[`description ${q(x.description)}`]):fosBlock(sw?'switch interface':'system interface',q(x.port),[`description ${q(x.description)}`]);
   case 'shutdown':return sw?fosBlock('switch physical-port',q(x.port),['status down']):fosBlock('system interface',q(x.port),['status down']);
   case 'no-shutdown':return sw?fosBlock('switch physical-port',q(x.port),['status up']):fosBlock('system interface',q(x.port),['status up']);
   case 'speed-duplex':return fosBlock(sw?'switch interface':'system interface',q(x.port),[`speed ${x.speed==='auto'?'auto':`${x.speed}${x.duplex==='half'?'half':'full'}`}`]);
@@ -410,17 +410,17 @@ function panos(d:Device,i:BaseIntent,x:R):Body{const VR='set network virtual-rou
   case 'hostname':return [`set deviceconfig system hostname ${x.hostname}`];
   case 'mgmt-ip':return [`set deviceconfig system ip-address ${x.ip}`,`set deviceconfig system netmask ${x.mask}`,`set deviceconfig system default-gateway ${x.gw}`];
   case 'save':return {note:'PAN-OS saves on commit — nothing extra',body:[]};
-  case 'interface-ip':return [`set network interface ethernet ${eth(x.port)} layer3 ip ${x.ip}/${x.len}`,`${VR} interface ${eth(x.port)}`,`set zone trust network layer3 ${eth(x.port)}`];
+  case 'interface-ip':return x.slotPort==='Mgmt0'?[`set deviceconfig system ip-address ${x.ip}`,`set deviceconfig system netmask ${x.mask}`,...(x.gwGiven?[`set deviceconfig system default-gateway ${x.gw}`]:[])]:[`set network interface ethernet ${eth(x.port)} layer3 ip ${x.ip}/${x.len}`,`${VR} interface ${eth(x.port)}`,`set zone trust network layer3 ${eth(x.port)}`];
   case 'svi':case 'vlan':return [`set network interface ethernet ${eth(x.port)} layer3 units ${eth(x.port)}.${x.vlan} tag ${x.vlan}`,...(i==='svi'?[`set network interface ethernet ${eth(x.port)} layer3 units ${eth(x.port)}.${x.vlan} ip ${x.ip}/${x.len}`]:[]),`${VR} interface ${eth(x.port)}.${x.vlan}`,`set zone trust network layer3 ${eth(x.port)}.${x.vlan}`];
   case 'access-port':case 'trunk-port':case 'trunk-allow-add':case 'voice-vlan':case 'stp-mode':case 'stp-root':case 'portfast':case 'bpduguard':case 'port-security':case 'poe':return {u:'PAN-OS firewall ports are layer-3 here — switching features belong on the access switch'};
-  case 'description':return {u:'interface comments on PAN-OS are set in the web UI (Network › Interfaces › comment)'};
-  case 'shutdown':return [`set network interface ethernet ${eth(x.port)} link-state down`];case 'no-shutdown':return [`set network interface ethernet ${eth(x.port)} link-state up`];
+  case 'description':return x.slotPort==='Mgmt0'?{u:'PAN-OS MGT has no interface comment statement (use system hostname / login-banner)'}:[`set network interface ethernet ${eth(x.port)} comment "${x.description}"`];
+  case 'shutdown':return x.slotPort==='Mgmt0'?{u:'PAN-OS dedicated MGT port is always administratively enabled'}:[`set network interface ethernet ${eth(x.port)} link-state down`];case 'no-shutdown':return x.slotPort==='Mgmt0'?{note:'PAN-OS MGT port is enabled by default',body:[]}:[`set network interface ethernet ${eth(x.port)} link-state up`];
   case 'speed-duplex':return [`set network interface ethernet ${eth(x.port)} link-speed ${x.speed==='auto'?'auto':x.speed}`,`set network interface ethernet ${eth(x.port)} link-duplex ${x.duplex}`];
   /* AUDIT A257/A285: PAN-OS KB 'What is the Maximum MTU Supported in PAN-OS?' — with jumbo frames the default is 9192 and the maximum
      supported MTU is 9216 (AOS-CX 9198: 'Range: 46 to 9198'; EOS 9214; NX-OS 9216) */
   case 'interface-mtu':return [`set network interface ethernet ${eth(x.port)} layer3 mtu ${Math.min(9216,x.mtu)}`];
   case 'ip-routing':return {note:'PAN-OS routes via the virtual router by default',body:[]};
-  case 'static-route':return [`${VR} routing-table ip static-route r1 destination ${x.route.ip}/${x.route.len} nexthop ip-address ${x.nextHop}`];
+  case 'static-route':return [`${VR} routing-table ip static-route r-${x.route.ip.replace(/\./g,'-')}-${x.route.len} destination ${x.route.ip}/${x.route.len} nexthop ip-address ${x.nextHop}`];
   case 'default-route':return [`${VR} routing-table ip static-route default destination 0.0.0.0/0 nexthop ip-address ${x.nextHop}`];
   case 'floating-route':return [`${VR} routing-table ip static-route backup destination 0.0.0.0/0 nexthop ip-address ${x.nextHop} admin-dist ${Math.max(10,Math.min(240,x.distance))}`] /* PAN-OS admin-dist range 10-240 */;
   case 'ospf':return [`set network interface ethernet ${eth(x.port)} layer3 ip ${x.ip}/${x.len}`,`${VR} interface ${eth(x.port)}`,`${VR} protocol ospf router-id ${x.routerId}`,`${VR} protocol ospf enable yes`,`${VR} protocol ospf area 0.0.0.${x.area} interface ${eth(x.port)} enable yes`];
@@ -451,12 +451,12 @@ function nvue(d:Device,i:BaseIntent,x:R):Body{const S=(s:string)=>`nv set ${s}`;
   case 'mgmt-ip':return [S(`interface eth0 ip address ${x.ip}/${x.len}`),S(`vrf mgmt router static 0.0.0.0/0 via ${x.gw}`)];
   case 'save':return {exec:['nv config save']};
   case 'vlan':return [S(`bridge domain br_default vlan ${x.vlan}`)];
-  case 'access-port':return [S(`bridge domain br_default vlan ${x.vlan}`),S(`interface ${x.port} bridge domain br_default access ${x.vlan}`)];
-  case 'trunk-port':return [S(`bridge domain br_default vlan ${x.vlans.join(',')}`),S(`interface ${x.port} bridge domain br_default vlan ${x.vlans.join(',')}`),...(x.native!==1?[S(`interface ${x.port} bridge domain br_default untagged ${x.native}`)]:[])];
+  case 'access-port':return [`nv unset interface ${x.port} router ospf`,`nv unset interface ${x.port} ip routing`,`nv unset interface ${x.port} ip address`,S(`bridge domain br_default vlan ${x.vlan}`),S(`interface ${x.port} bridge domain br_default access ${x.vlan}`)];
+  case 'trunk-port':return [`nv unset interface ${x.port} router ospf`,`nv unset interface ${x.port} ip routing`,`nv unset interface ${x.port} ip address`,S(`bridge domain br_default vlan ${x.vlans.join(',')}`),S(`interface ${x.port} bridge domain br_default vlan ${x.vlans.join(',')}`),...(x.native!==1?[S(`interface ${x.port} bridge domain br_default untagged ${x.native}`)]:[])];
   case 'trunk-allow-add':return [S(`bridge domain br_default vlan ${x.vlan}`),S(`interface ${x.port} bridge domain br_default vlan ${x.vlan}`)];
   case 'voice-vlan':return {u:'Spectrum data-centre switches carry no voice VLAN'};
   case 'svi':return [S(`bridge domain br_default vlan ${x.vlan}`),S(`interface vlan${x.vlan} ip address ${x.ip}/${x.len}`)];
-  case 'interface-ip':return [S(`interface ${x.port} ip address ${x.ip}/${x.len}`)];
+  case 'interface-ip':return [`nv unset interface ${x.port} bridge domain br_default`,S(`interface ${x.port} ip address ${x.ip}/${x.len}`)];
   case 'description':return [S(`interface ${x.port} description "${x.description}"`)];
   case 'shutdown':return [S(`interface ${x.port} link state down`)];case 'no-shutdown':return [S(`interface ${x.port} link state up`)];
   case 'speed-duplex':return [S(`interface ${x.port} link speed ${x.speed==='auto'?'auto':`${Number(x.speed)/1000}G`}`)];
@@ -464,7 +464,8 @@ function nvue(d:Device,i:BaseIntent,x:R):Body{const S=(s:string)=>`nv set ${s}`;
   case 'ip-routing':return {note:'Cumulus Linux routes by default',body:[]};
   case 'static-route':return [S(`vrf default router static ${x.route.ip}/${x.route.len} via ${x.nextHop}`)];case 'default-route':return [S(`vrf default router static 0.0.0.0/0 via ${x.nextHop}`)];
   case 'floating-route':return {u:'NVUE static-route distance is not modelled here — use BGP for a backup path'};
-  case 'ospf':case 'ospf-passive-off':return {u:'OSPF on NVUE is not simulated in this lab — the fabric runs eBGP (unnumbered)'};
+  case 'ospf':return [S('router ospf enable on'),...(x.routerId?[S(`router ospf router-id ${x.routerId}`)]:[]),...x.onets.map(n=>S(`interface ${x.port} router ospf area 0.0.0.${n.area}`))];
+  case 'ospf-passive-off':return {u:'OSPF passive-interface on NVUE is not modelled here'};
   case 'eigrp':return {u:'EIGRP is Cisco-proprietary'};case 'rip':return {u:'RIP is not offered on Cumulus — use BGP'};
   case 'bgp':return [S(`router bgp autonomous-system ${x.asn}`),S(`router bgp router-id ${x.routerId}`),S(`vrf default router bgp neighbor ${x.peer} remote-as ${x.remoteAs}`),S(`vrf default router bgp address-family ipv4-unicast network ${x.net}/${x.len}`)];
   /* v49 truth (AUDIT A095): Cumulus Linux supports VRRP (3.7.4+, for non-MLAG segments) and VRR (MLAG pairs, active-active) —
@@ -514,8 +515,8 @@ function sonic(_d:Device,i:BaseIntent,x:R):Body{
   case 'mgmt-ip':return [`sudo config interface ip add eth0 ${x.ip}/${x.len} ${x.gw}`];
   case 'save':return {exec:['sudo config save -y']};
   case 'vlan':return [`sudo config vlan add ${x.vlan}`];
-  case 'access-port':return [`sudo config vlan add ${x.vlan}`,`sudo config vlan member add -u ${x.vlan} ${x.port}`,`sudo config interface startup ${x.port}`];
-  case 'trunk-port':return [...x.vlans.map(v=>`sudo config vlan add ${v}`),...x.vlans.map(v=>`sudo config vlan member add ${v===x.native?'-u ':''}${v} ${x.port}`),`sudo config interface startup ${x.port}`];
+  case 'access-port':return [`sudo config interface ip remove ${x.port}`,`sudo config vlan add ${x.vlan}`,`sudo config vlan member add -u ${x.vlan} ${x.port}`,`sudo config interface startup ${x.port}`];
+  case 'trunk-port':return [`sudo config interface ip remove ${x.port}`,...x.vlans.map(v=>`sudo config vlan add ${v}`),...x.vlans.map(v=>`sudo config vlan member add ${v===x.native?'-u ':''}${v} ${x.port}`),`sudo config interface startup ${x.port}`];
   case 'trunk-allow-add':return [`sudo config vlan add ${x.vlan}`,`sudo config vlan member add ${x.vlan} ${x.port}`];
   case 'voice-vlan':return {u:'OCP data-centre SONiC switches do not carry voice VLANs'};
   case 'svi':return [`sudo config vlan add ${x.vlan}`,`sudo config interface ip add Vlan${x.vlan} ${x.ip}/${x.len}`];
@@ -560,7 +561,7 @@ function iosxr(_d:Device,i:BaseIntent,x:R):Body{
   case 'static-route':return ['router static',' address-family ipv4 unicast',`  ${x.route.ip}/${x.route.len} ${x.nextHop}`,' exit','exit'];
   case 'default-route':return ['router static',' address-family ipv4 unicast',`  0.0.0.0/0 ${x.nextHop}`,' exit','exit'];
   case 'floating-route':return ['router static',' address-family ipv4 unicast',`  0.0.0.0/0 ${x.nextHop} ${Math.min(254,x.distance)}`,' exit','exit'];
-  case 'ospf':return ['router ospf 1',` router-id ${x.routerId}`,` area ${x.area}`,`  interface ${x.port}`,'  exit',' exit','exit'];
+  case 'ospf':return [`router ospf ${x.ospfPid}`,` router-id ${x.routerId}`,` area ${x.area}`,`  interface ${x.port}`,'  exit',' exit','exit'];
   case 'bgp':return [`router bgp ${x.asn}`,` bgp router-id ${x.routerId}`,' address-family ipv4 unicast',`  network ${x.net}/${x.len}`,' exit',` neighbor ${x.peer}`,`  remote-as ${x.remoteAs}`,'  address-family ipv4 unicast','  exit',' exit','exit'];
   case 'aaa':return [`username ${x.user} secret ${x.password}`];
   case 'ssh':return ['ssh server v2'];
@@ -600,6 +601,10 @@ function nodegrid(i:BaseIntent,x:R):Body{if(i==='hostname')return [`set /setting
  return {u:'ZPE Nodegrid console servers manage serial consoles (`/settings/devices/ttyS1..ttyS48`); network features live on the managed devices'};}
 function f5Intent(i:BaseIntent,x:R):Body{
  switch(i){
+  case 'hostname':return {exec:[`tmsh modify /sys global-settings hostname ${x.hostname}`]};
+  case 'description':return {exec:[`tmsh modify /net interface ${x.port} description "${x.description}"`]};
+  case 'shutdown':return {exec:[`tmsh modify /net interface ${x.port} disabled`]};
+  case 'no-shutdown':return {exec:[`tmsh modify /net interface ${x.port} enabled`]};
   case 'interface-ip':return {exec:[`tmsh create /net self SELF_${x.port} address ${x.ip}/${x.len} interface ${x.port}`]};
   case 'static-route':return {exec:[`tmsh create /net route ${x.route.ip} network ${x.route.ip}/${x.route.len} gw ${x.nextHop}`]};
   case 'default-route':return {exec:[`tmsh create /net route default gw ${x.nextHop}`]};
@@ -609,9 +614,15 @@ function f5Intent(i:BaseIntent,x:R):Body{
  }
 }
 function iseIntent(i:BaseIntent,x:R):Body{
+ const mTe=x.port.match(/^(?:TenGigabitEthernet|Te)\s*([67])$/i),mGi=x.port.match(/^(?:GigabitEthernet|Gi)\s*([0-5])$/i);
+ const iseIf=mTe?`TenGigabitEthernet ${mTe[1]}`:mGi?`GigabitEthernet ${mGi[1]}`:undefined;
+ const noBmc={u:`${x.port} is the Cisco IMC out-of-band BMC port (configured in CIMC/BIOS, not the ADE-OS CLI)`};
  switch(i){
   case 'hostname':return [`hostname ${x.hostname}`];
-  case 'host-ip':case 'mgmt-ip':case 'interface-ip':return ['interface GigabitEthernet 0',` ip address ${x.ip} ${x.mask}`,'exit',`ip default-gateway ${x.gw}`];
+  case 'host-ip':case 'mgmt-ip':return ['interface GigabitEthernet 0',` ip address ${x.ip} ${x.mask}`,'exit',`ip default-gateway ${x.gw}`];
+  case 'interface-ip':return iseIf?[`interface ${iseIf}`,` ip address ${x.ip} ${x.mask}`,'exit',...(x.gwGiven?[`ip default-gateway ${x.gw}`]:[])]:noBmc;
+  case 'description':return iseIf?[`interface ${iseIf}`,` description ${x.description}`,'exit']:noBmc;
+  case 'shutdown':case 'no-shutdown':return iseIf?[`interface ${iseIf}`,i==='shutdown'?' shutdown':' no shutdown','exit']:noBmc;
   case 'ntp':return [`ntp server ${x.server}`];
   case 'save':return {exec:['write memory']};
   case 'ping':return {exec:[`ping ${x.target}`]};case 'traceroute':return {exec:[`traceroute ${x.target}`]};
@@ -621,7 +632,11 @@ function iseIntent(i:BaseIntent,x:R):Body{
 function netcloudIntent(i:BaseIntent,x:R):Body{
  switch(i){
   case 'hostname':return {exec:[`set config/system/system_id ${x.hostname}`]};
-  case 'interface-ip':return {exec:[`set config/lan/ip_address ${x.ip}/${x.len}`]};
+  case 'description':return {exec:[`set config/interfaces/${x.port}/description "${x.description}"`]};
+  case 'shutdown':return {exec:[`set config/interfaces/${x.port}/disabled true`]};
+  case 'no-shutdown':return {exec:[`set config/interfaces/${x.port}/disabled false`]};
+  case 'interface-ip':return {exec:[x.port==='wan1'?`set config/wan/primary ${x.ip}/${x.len}`:x.port==='lan1'?`set config/lan/ip_address ${x.ip}/${x.len}`:`set config/interfaces/${x.port}/ip_address ${x.ip}/${x.len}`]};
+  case 'static-route':return {exec:[`route add ${x.route.ip}/${x.route.len} gw ${x.nextHop}`]};
   case 'default-route':return {exec:[`set config/wan/primary ${x.ip}/${x.len} gw ${x.nextHop}`]};
   case 'save':return {exec:['save']};
   case 'ping':return {exec:[`ping ${x.target}`]};case 'traceroute':return {exec:[`traceroute ${x.target}`]};
@@ -631,6 +646,9 @@ function netcloudIntent(i:BaseIntent,x:R):Body{
 function routerOsIntent(i:BaseIntent,x:R):Body{
  switch(i){
   case 'hostname':return {exec:[`/system identity set name=${x.hostname}`]};
+  case 'description':return {exec:[`/interface ethernet set [ find default-name=${x.port} ] comment="${x.description}"`]};
+  case 'shutdown':return {exec:[`/interface ethernet set [ find default-name=${x.port} ] disabled=yes`]};
+  case 'no-shutdown':return {exec:[`/interface ethernet set [ find default-name=${x.port} ] disabled=no`]};
   case 'interface-ip':return {exec:[`/ip address add address=${x.ip}/${x.len} interface=${x.port}`]};
   case 'static-route':return {exec:[`/ip route add dst-address=${x.route.ip}/${x.route.len} gateway=${x.nextHop}`]};
   case 'default-route':return {exec:[`/ip route add dst-address=0.0.0.0/0 gateway=${x.nextHop}`]};
@@ -661,7 +679,7 @@ const VER:Partial<Record<Fam,Partial<Record<Intent|'*',(x:R)=>string[]>>>>={
   poe:x=>[`show power inline ${x.port}`],'port-security':x=>[`show port-security interface ${x.port}`],'errdisable-recover':()=>['show interfaces status err-disabled'],lldp:()=>['show lldp neighbors'],cdp:()=>['show cdp neighbors'],'*':x=>[`show interfaces ${x.port}`]},
  nxos:{'interface-breakout':()=>['show interface brief'] /* NX-OS renames the port to Ethernet1/1/1-4 after the breakout map */,vlan:()=>['show vlan brief'],'trunk-port':()=>['show interface trunk'],svi:()=>['show ip interface brief'],'interface-ip':()=>['show ip interface brief'],ospf:()=>['show ip ospf neighbors'],bgp:()=>['show ip bgp summary'],hsrp:()=>['show hsrp brief'],'port-channel':()=>['show port-channel summary'],'static-route':()=>['show ip route'],'default-route':()=>['show ip route'],'stp-mode':()=>['show spanning-tree summary'],lldp:()=>['show lldp neighbors'],cdp:()=>['show cdp neighbors'],'*':x=>[`show interface ${x.port}`]},
  eos:{'interface-breakout':()=>['show interfaces status'] /* after `speed forced 25gfull` on each lane the port is four lanes: the status table lists each one (6b) */,vlan:()=>['show vlan'],'trunk-port':()=>['show interfaces trunk'],svi:()=>['show ip interface brief'],'interface-ip':()=>['show ip interface brief'],ospf:()=>['show ip ospf neighbor'],bgp:()=>['show ip bgp summary'],vrrp:()=>['show vrrp brief'],varp:()=>['show ip virtual-router'],mlag:()=>['show mlag'],'port-channel':()=>['show port-channel summary'],'static-route':()=>['show ip route'],'default-route':()=>['show ip route'],lldp:()=>['show lldp neighbors'],'*':x=>[`show interfaces ${x.port}`]},
- 'junos-sw':{'interface-breakout':()=>['show interfaces terse'] /* channelized lanes appear as xe-…:0-3 */,vlan:()=>['show vlans'],'access-port':()=>['show ethernet-switching table'],'trunk-port':()=>['show ethernet-switching table'],svi:()=>['show interfaces terse irb'],'interface-ip':()=>['show interfaces terse'],ospf:()=>['show ospf neighbor'],bgp:()=>['show bgp summary'],vrrp:()=>['show vrrp summary'],'port-channel':()=>['show lacp interfaces'],'static-route':()=>['show route protocol static'],'default-route':()=>['show route 0.0.0.0/0'],lldp:()=>['show lldp neighbors'],poe:()=>['show poe interface'],'*':x=>[`show interfaces ${x.port} terse`]},
+ 'junos-sw':{'interface-breakout':()=>['show interfaces terse'] /* channelized lanes appear as xe-…:0-3 */,vlan:()=>['show vlans'],'access-port':()=>['show ethernet-switching table'],'trunk-port':()=>['show ethernet-switching table'],svi:()=>['show interfaces terse irb'],'interface-ip':()=>['show interfaces terse'],'mgmt-ip':()=>['show interfaces terse'],ospf:()=>['show ospf neighbor'],bgp:()=>['show bgp summary'],vrrp:()=>['show vrrp summary'],'port-channel':()=>['show lacp interfaces'],'static-route':()=>['show route protocol static'],'default-route':()=>['show route 0.0.0.0/0'],lldp:()=>['show lldp neighbors'],poe:()=>['show poe interface'],'*':x=>[`show interfaces ${x.port} terse`]},
  aoscx:{vlan:()=>['show vlan'],'access-port':()=>['show vlan'] /* the VLAN table lists each access port under its VLAN (cli-vendors-3: `show vlan port all` is not an established AOS-CX form) */,'default-route':()=>['show ip route'],'trunk-port':()=>['show interface brief'],svi:()=>['show ip interface brief'],ospf:()=>['show ip ospf neighbors'],bgp:()=>['show bgp all summary'],vrrp:()=>['show vrrp brief'],'port-channel':()=>['show lacp aggregates'],'static-route':()=>['show ip route'],'*':x=>[`show interface ${x.port}`]},
  'fos-fw':{'interface-ip':()=>['get system interface physical'],'static-route':()=>['get router info routing-table all'],'default-route':()=>['get router info routing-table all'],'nat-pat':()=>['diagnose sys session list'],ospf:()=>['get router info ospf neighbor'],bgp:()=>['get router info bgp summary'],'*':()=>['get system interface physical']},
  'fos-sw':{'stp-root':()=>['show switch stp instance'] /* prints instance 0's priority back */,'*':()=>['show switch interface']},
@@ -881,30 +899,403 @@ export function bulkPortIntents(ports:string[],o:{description?:string;mode?:'acc
     the intents so the learner sees THIS device's syntax; lines with no catalogued equivalent are reported, never shown as IOS. */
 export function fromIosLines(d:Device,ios:string[]):{lines:string[];untranslated:string[]}{const fam=familyOf(d);
  /* the Config tab's bridge priority line on an IOS switch in MST mode is `spanning-tree mst 0 priority` (net/stpSet.ts; B3 round 1) */
- if(fam==='ios-sw'||fam==='ios-rt')return {lines:ios.flatMap(l=>{const m=l.match(/^(no )?spanning-tree vlan 1-4094 priority(?: (\d+))?$/);const r=m&&!m[1]===!!m[2]?stpPrioritySet(d,m[2]?Number(m[2]):undefined):undefined;return r?r.lines:[l];}),untranslated:[]};
- const items:{intent:Intent;params:IntentParams}[]=[];const untranslated:string[]=[],stpBody:string[]=[],stpGui:string[]=[];let ifn:string|undefined,vlanCtx:number|undefined,ospf=false;
+ if(fam==='ios-sw'||fam==='ios-rt')return {lines:ios.flatMap(l=>{const m0=l.match(/^interface ([^\s·]+)\s*·.*$/);if(m0)return [`interface ${m0[1]}`];const m=l.match(/^(no )?spanning-tree vlan 1-4094 priority(?: (\d+))?$/);const r=m&&!m[1]===!!m[2]?stpPrioritySet(d,m[2]?Number(m[2]):undefined):undefined;return r?r.lines:[l];}),untranslated:[]};
+ const items:{intent:Intent;params:IntentParams}[]=[];const untranslated:string[]=[];let ifn:string|undefined,vlanCtx:number|undefined,ospf=false,ospfPid='1',ospfRid:string|undefined=d.net?.ospf?.routerId;
+ const knownPhysIps:Record<string,string|undefined>=Object.fromEntries(ports(d).map(p=>[p,d.net?.ifaces?.[p]?.ip]));
+ const knownLoIps:Record<string,string|undefined>=Object.fromEntries(Object.entries(d.net?.loopbacks??{}).map(([k,l])=>[k,l.ip||undefined]));
+ const knownSviIps:Record<string,string|undefined>=Object.fromEntries(Object.entries(d.net?.svis??{}).map(([k,s])=>[k,s.ip]));
+ const ip2u=(ip:string)=>ip.split('.').reduce((a,o)=>(a*256+Number(o))>>>0,0);
+ const chunks:{kind:'cfg'|'exec'|'raw';lines:string[]}[]=[];const guiStepsSeen=new Set<string>();
+ const appendChunk=(kind:'cfg'|'exec'|'raw',ls:string[])=>{if(!ls.length)return;const last=chunks[chunks.length-1];if(last&&last.kind===kind)last.lines.push(...ls);else chunks.push({kind,lines:[...ls]});};
+ const flushItems=()=>{
+  if(!items.length)return;
+  for(const it of items){
+   const r=commandsFor(d,it.intent,it.params??{});
+   if(r.kind==='cli')appendChunk(r.mode==='exec'?'exec':'cfg',r.body);
+   else if(r.kind==='gui')appendChunk('raw',r.steps.filter(s=>!guiStepsSeen.has(s)&&(guiStepsSeen.add(s),true)));
+   else untranslated.push(`${it.intent}: ${r.reason}`);
+  }
+  items.length=0;
+ };
  const mask2len=(m:string)=>m.split('.').reduce((a,x)=>a+Number(x).toString(2).replace(/0/g,'').length,0);
- for(const raw of ios){const l=raw.trim();let m:RegExpMatchArray|null;
+ const areaDot=(a:string)=>/^\d+$/.test(a)?[24,16,8,0].map(sh=>Math.floor(Number(a)/2**sh)%256).join('.'):a;
+ const pushExtra=(body:string[],exec:string[]=[])=>{flushItems();if(body.length)appendChunk('cfg',body);if(exec.length)appendChunk('raw',exec);};
+ const xlateLo=(loNum:string,sub:string):boolean=>{
+  let m:RegExpMatchArray|null;
+  if(sub==='remove'){
+   const oldLoIp=knownLoIps[loNum];delete knownLoIps[loNum];syncFosTableIp(oldLoIp,undefined);
+   if(fam==='nxos')pushExtra([`no interface loopback${loNum}`]);
+   else if(fam==='eos'||fam==='iosxr'||fam==='aoscx')pushExtra([`no interface ${fam==='aoscx'?`loopback ${loNum}`:`Loopback${loNum}`}`]);
+   else if(fam.startsWith('junos'))pushExtra([`delete interfaces lo0 unit ${loNum}`]);
+   else if(fam==='panos')pushExtra([`delete network interface loopback units loopback.${loNum}`,`delete network virtual-router default interface loopback.${loNum}`]);
+   else if(fam==='fos-fw'||fam==='fos-sw')pushExtra(['config system interface',` delete "loopback${loNum}"`,'end']);
+   else if(fam==='sonic')pushExtra([],[`sudo config interface ip remove Loopback${loNum}`]);
+   else if(fam==='nvue')pushExtra(['nv unset interface lo']);
+   else if(fam==='routeros')pushExtra([],[`/ip address remove [find interface=lo${loNum==='0'?'':loNum}]`]);
+   else pushExtra([],[`# Remove Loopback${loNum} in ${vendorLabel(d)}`]);
+   return true;
+  }
+  if((m=sub.match(/^ip address (\S+) (\S+)$/))){
+   syncFosTableIp(knownLoIps[loNum],m[1]);knownLoIps[loNum]=m[1];
+   const cidr=`${m[1]}/${mask2len(m[2])}`;
+   if(fam==='nxos')pushExtra([`interface loopback${loNum}`,`  ip address ${cidr}`,'  exit']);
+   else if(fam==='eos')pushExtra([`interface Loopback${loNum}`,`   ip address ${cidr}`,'   exit']);
+   else if(fam==='iosxr')pushExtra([`interface Loopback${loNum}`,` ipv4 address ${m[1]} ${m[2]}`,' exit']);
+   else if(fam==='aoscx')pushExtra([`interface loopback ${loNum}`,`    ip address ${cidr}`,'    exit']);
+   else if(fam.startsWith('junos'))pushExtra([`set interfaces lo0 unit ${loNum} family inet address ${cidr}`]);
+   else if(fam==='panos')pushExtra([`set network interface loopback units loopback.${loNum} ip ${cidr}`,`set network virtual-router default interface loopback.${loNum}`]);
+   else if(fam==='fos-fw'||fam==='fos-sw')pushExtra(['config system interface',` edit "loopback${loNum}"`,'  set vdom "root"','  set type loopback',`  set ip ${m[1]} ${m[2]}`,'  set allowaccess ping',' next','end']);
+   else if(fam==='sonic')pushExtra([],[`sudo config interface ip add Loopback${loNum} ${cidr}`]);
+   else if(fam==='nvue')pushExtra([`nv set interface lo ip address ${cidr}`]);
+   else if(fam==='routeros')pushExtra([],[`/ip address add address=${cidr} interface=lo${loNum==='0'?'':loNum}`]);
+   else pushExtra([],[`# Set Loopback${loNum} IP ${cidr} in ${vendorLabel(d)}`]);
+   return true;
+  }
+  if(sub==='no ip address'){
+   syncFosTableIp(knownLoIps[loNum],undefined);delete knownLoIps[loNum];
+   if(fam==='nxos'||fam==='eos'||fam==='aoscx')pushExtra([`interface ${fam==='nxos'?`loopback${loNum}`:fam==='aoscx'?`loopback ${loNum}`:`Loopback${loNum}`}`,'  no ip address','  exit']);
+   else if(fam==='iosxr')pushExtra([`interface Loopback${loNum}`,' no ipv4 address',' exit']);
+   else if(fam.startsWith('junos'))pushExtra([`delete interfaces lo0 unit ${loNum} family inet address`,`set interfaces lo0 unit ${loNum} family inet`]);
+   else if(fam==='panos')pushExtra([`delete network interface loopback units loopback.${loNum} ip`]);
+   else if(fam==='fos-fw'||fam==='fos-sw')pushExtra(['config system interface',` edit "loopback${loNum}"`,'  unset ip',' next','end']);
+   else if(fam==='sonic')pushExtra([],[`sudo config interface ip remove Loopback${loNum}`]);
+   else if(fam==='nvue')pushExtra(['nv unset interface lo ip address']);
+   else pushExtra([],[`# Clear Loopback${loNum} IP in ${vendorLabel(d)}`]);
+   return true;
+  }
+  if((m=sub.match(/^(no )?description(?: (.+))?$/))){
+   const txt=m[1]?'':(m[2]??'');
+   if(fam==='nxos'||fam==='eos'||fam==='iosxr'||fam==='aoscx')pushExtra([`interface ${fam==='nxos'?`loopback${loNum}`:fam==='aoscx'?`loopback ${loNum}`:`Loopback${loNum}`}`,txt?`  description ${txt}`:'  no description','  exit']);
+   else if(fam.startsWith('junos'))pushExtra([txt?`set interfaces lo0 unit ${loNum} description "${txt}"`:`delete interfaces lo0 unit ${loNum} description`]);
+   else if(fam==='fos-fw'||fam==='fos-sw')pushExtra(['config system interface',` edit "loopback${loNum}"`,txt?`  set description "${txt}"`:'  unset description',' next','end']);
+   else pushExtra([],[`# Loopback${loNum} description: ${txt||'(cleared)'}`]);
+   return true;
+  }
+  if(sub==='shutdown'||sub==='no shutdown'){
+   const off=sub==='shutdown';
+   if(fam==='nxos'||fam==='eos'||fam==='iosxr'||fam==='aoscx')pushExtra([`interface ${fam==='nxos'?`loopback${loNum}`:fam==='aoscx'?`loopback ${loNum}`:`Loopback${loNum}`}`,off?'  shutdown':'  no shutdown','  exit']);
+   else if(fam.startsWith('junos'))pushExtra([`${off?'set':'delete'} interfaces lo0 unit ${loNum} disable`]);
+   else if(fam==='fos-fw'||fam==='fos-sw')pushExtra(['config system interface',` edit "loopback${loNum}"`,`  set status ${off?'down':'up'}`,' next','end']);
+   else pushExtra([],[`# Loopback${loNum} ${off?'disabled':'enabled'}`]);
+   return true;
+  }
+  return false;
+ };
+ const xlateSvi=(v:string,sub:string):boolean=>{
+  if(sub==='no ip address'){
+   syncFosTableIp(knownSviIps[v],undefined);delete knownSviIps[v];
+   if(fam==='nxos')pushExtra(['feature interface-vlan',`interface vlan${v}`,'  no ip address','  exit']);
+   else if(fam==='eos'||fam==='aoscx')pushExtra([`interface ${fam==='aoscx'?`vlan ${v}`:`Vlan${v}`}`,'  no ip address','  exit']);
+   else if(fam.startsWith('junos'))pushExtra([`delete interfaces irb unit ${v} family inet address`]);
+   else if(fam==='nvue')pushExtra([`nv unset interface vlan${v} ip address`]);
+   else if(fam==='sonic')pushExtra([],[`sudo config interface ip remove Vlan${v}`]);
+   else if(fam==='fos-sw')pushExtra(['config system interface',` edit "vlan${v}"`,`  set vlanid ${v}`,'  set interface "internal"','  unset ip',' next','end']);
+   else if(fam==='fos-fw')pushExtra(['config system interface',` edit "vlan${v}"`,'  unset ip',' next','end']);
+   else pushExtra([],[`# Clear Vlan${v} IP in ${vendorLabel(d)}`]);
+   return true;
+  }
+  if(sub==='shutdown'||sub==='no shutdown'){
+   const off=sub==='shutdown';
+   if(fam==='nxos')pushExtra(['feature interface-vlan',`interface vlan${v}`,off?'  shutdown':'  no shutdown','  exit']);
+   else if(fam==='eos'||fam==='aoscx')pushExtra([`interface ${fam==='aoscx'?`vlan ${v}`:`Vlan${v}`}`,off?'  shutdown':'  no shutdown','  exit']);
+   else if(fam==='sonic')pushExtra([],[`vtysh -c "configure terminal" -c "interface Vlan${v}" -c "${off?'shutdown':'no shutdown'}"`]);
+   else if(fam==='fos-sw')pushExtra(['config system interface',` edit "vlan${v}"`,`  set vlanid ${v}`,'  set interface "internal"',`  set status ${off?'down':'up'}`,' next','end']);
+   else if(fam==='fos-fw')pushExtra(['config system interface',` edit "vlan${v}"`,`  set status ${off?'down':'up'}`,' next','end']);
+   else pushExtra([],[`# Vlan${v} ${off?'disabled':'enabled'} in ${vendorLabel(d)}`]);
+   return true;
+  }
+  const dm=sub.match(/^(no )?description(?: (.+))?$/);
+  if(dm){
+   const txt=dm[1]?'':(dm[2]??'');
+   if(fam==='nxos')pushExtra(['feature interface-vlan',`interface vlan${v}`,txt?`  description ${txt}`:'  no description','  exit']);
+   else if(fam==='eos'||fam==='aoscx')pushExtra([`interface ${fam==='aoscx'?`vlan ${v}`:`Vlan${v}`}`,txt?`  description ${txt}`:'  no description','  exit']);
+   else if(fam.startsWith('junos'))pushExtra([txt?`set interfaces irb unit ${v} description "${txt}"`:`delete interfaces irb unit ${v} description`]);
+   else if(fam==='nvue')pushExtra([txt?`nv set interface vlan${v} description "${txt}"`:`nv unset interface vlan${v} description`]);
+   else pushExtra([],[`# Vlan${v} description: ${txt||'(cleared)'}`]);
+   return true;
+  }
+  return false;
+ };
+  type FosLeaf={settings?:Record<string,string[]>};
+  type FosTbl={edits?:Record<string,FosLeaf&{sections?:Record<string,{edits?:Record<string,FosLeaf>}>}>};
+  const fosPair=(a?:string[]):[string,string]=>!a?.length?['','']:a.length>=2?[a[0],a[1]]:(()=>{const [ip0,ln0]=a[0].split('/');return ip0&&ln0?[ip0,toMask(Number(ln0))]:['',''];})();
+  const rawFosTop=(d.net as {fos?:{sections?:Record<string,FosTbl>}}|undefined)?.fos;
+  const fosTable:{id:number;ip:string;mask:string}[]=(()=>{
+   if(fam!=='fos-fw')return [];
+   const fosNets=rawFosTop?.sections?.['router ospf']?.edits?.['']?.sections?.network?.edits;
+   if(fosNets)return Object.entries(fosNets).map(([k,nd])=>{const [ip,mask]=fosPair(nd.settings?.prefix);return {id:Number(k)||1,ip,mask:mask||'255.255.255.255'};});
+   const oaNum=(v:unknown)=>typeof v==='number'?v:v&&typeof v==='object'&&'area' in v?Number((v as {area:number}).area):undefined;
+   const addedInLog=new Set<string>(),removedBeforeAdd:[string,string][]=[];
+   let scanIf:string|undefined,clearedAll=false;const scanPhys={...knownPhysIps},scanLo={...knownLoIps},scanSvi={...knownSviIps};
+   const syncScanIp=(oldIp:string|undefined,newIp:string|undefined)=>{
+    if(!oldIp||oldIp===newIp)return;
+    const oldK=`${oldIp}|255.255.255.255`;
+    if(addedInLog.has(oldK)){addedInLog.delete(oldK);if(newIp)addedInLog.add(`${newIp}|255.255.255.255`);}
+   };
+   for(const rawL of ios){
+    const sl=rawL.trim();let sm:RegExpMatchArray|null;
+    if(!rawL.startsWith(' '))scanIf=undefined;
+    if(/^no router ospf\b/.test(sl)){clearedAll=true;addedInLog.clear();continue;}
+    if((sm=sl.match(/^no interface Loopback\s*(\d+)$/i))){syncScanIp(scanLo[sm[1]],undefined);delete scanLo[sm[1]];continue;}
+    if((sm=sl.match(/^no interface vlan\s*(\d+)$/i))){syncScanIp(scanSvi[sm[1]],undefined);delete scanSvi[sm[1]];continue;}
+    if((sm=sl.match(/^interface ((?:vlan|loopback)\s*\d+|[^\s·]+)(?:\s*·.*)?$/i))){scanIf=sm[1].replace(/\s+/g,'');continue;}
+    if(scanIf&&(sl==='no ip address'||sl==='switchport')){const lM=scanIf.match(/^loopback(\d+)$/i),vM=scanIf.match(/^vlan(\d+)$/i);if(lM){syncScanIp(scanLo[lM[1]],undefined);delete scanLo[lM[1]];}else if(vM){syncScanIp(scanSvi[vM[1]],undefined);delete scanSvi[vM[1]];}else{const sp=slot(d,scanIf);if(sp){syncScanIp(scanPhys[sp],undefined);delete scanPhys[sp];}}continue;}
+    if(scanIf&&(sm=sl.match(/^ip address (\S+) (\S+)$/))){const lM=scanIf.match(/^loopback(\d+)$/i),vM=scanIf.match(/^vlan(\d+)$/i);if(lM){syncScanIp(scanLo[lM[1]],sm[1]);scanLo[lM[1]]=sm[1];}else if(vM){syncScanIp(scanSvi[vM[1]],sm[1]);scanSvi[vM[1]]=sm[1];}else{const sp=slot(d,scanIf);if(sp){syncScanIp(scanPhys[sp],sm[1]);scanPhys[sp]=sm[1];}}continue;}
+    if((sm=sl.match(/^(no )?network (\S+) (\S+) area \S+$/))){const mk=sm[3].split('.').map(o=>String(255-Number(o))).join('.'),key=`${sm[2]}|${mk}`;if(sm[1]){if(!clearedAll&&!addedInLog.has(key)&&!removedBeforeAdd.some(([i,m2])=>`${i}|${m2}`===key))removedBeforeAdd.push([sm[2],mk]);addedInLog.delete(key);}else addedInLog.add(key);continue;}
+    if(scanIf&&(sm=sl.match(/^(no )?ip ospf \d+ area \S+$/))){const lM=scanIf.match(/^loopback(\d+)$/i),vM=scanIf.match(/^vlan(\d+)$/i),ipVal=lM?scanLo[lM[1]]:vM?scanSvi[vM[1]]:scanPhys[slot(d,scanIf)??''];if(ipVal){const key=`${ipVal}|255.255.255.255`;if(sm[1]){if(!clearedAll&&!addedInLog.has(key)&&!removedBeforeAdd.some(([i,m2])=>`${i}|${m2}`===key))removedBeforeAdd.push([ipVal,'255.255.255.255']);addedInLog.delete(key);}else addedInLog.add(key);}}
+   }
+   if(clearedAll)return removedBeforeAdd.map(([ip,mask],idx)=>({id:idx+1,ip,mask}));
+   const curDecomp:[string,string][]=[
+    ...(d.net?.ospf?.networks??[]).map(x=>[x.net,x.wildcard.split('.').map(o=>String(255-Number(o))).join('.')] as [string,string]),
+    ...ports(d).flatMap(p=>{const c=d.net?.ifaces?.[p];return oaNum(c?.ospfArea)!==undefined&&c?.ip?[[c.ip,'255.255.255.255'] as [string,string]]:[];}),
+    ...Object.values(d.net?.loopbacks??{}).flatMap(lb=>oaNum((lb as {ospfArea?:unknown}).ospfArea)!==undefined&&lb.ip?[[lb.ip,'255.255.255.255'] as [string,string]]:[]),
+   ].filter(([ip,mk])=>!addedInLog.has(`${ip}|${mk}`));
+   const pre=[...removedBeforeAdd,...curDecomp.filter(([ip,mk])=>!removedBeforeAdd.some(([ri,rm])=>ri===ip&&rm===mk))];
+   return pre.map(([ip,mask],idx)=>({id:idx+1,ip,mask}));
+  })();
+  function syncFosTableIp(oldIp:string|undefined,newIp:string|undefined){
+   if(fam!=='fos-fw'||!oldIp||oldIp===newIp)return;
+   for(let idx=fosTable.length-1;idx>=0;idx--){
+    if(fosTable[idx].ip===oldIp&&fosTable[idx].mask==='255.255.255.255'){
+     if(newIp)fosTable[idx].ip=newIp;else fosTable.splice(idx,1);
+    }
+   }
+  }
+  const fosStaticTable:{id:number;ip:string;mask:string;nh:string}[]=(()=>{
+   if(fam!=='fos-fw')return [];
+   const fosRts=rawFosTop?.sections?.['router static']?.edits;
+   if(fosRts)return Object.entries(fosRts).map(([k,nd])=>{const [ip,mask]=nd.settings?.dst?fosPair(nd.settings.dst):['0.0.0.0','0.0.0.0'];return {id:Number(k)||1,ip,mask:mask||'0.0.0.0',nh:nd.settings?.gateway?.[0]??''};});
+   const addedR=new Set<string>(),removedR:[string,string,string][]=[];
+   for(const rawL of ios){
+    const sl=rawL.trim();const sm=sl.match(/^(no )?ip route (\S+) (\S+) (\S+)/);
+    if(!sm)continue;const pfxIp=netOf(sm[2],sm[3]),key=`${pfxIp}|${sm[3]}|${sm[4]}`;
+    if(sm[1]){if(!addedR.has(key)&&!removedR.some(([i,m2,g])=>`${i}|${m2}|${g}`===key))removedR.push([pfxIp,sm[3],sm[4]]);addedR.delete(key);}else addedR.add(key);
+   }
+   const curR=(d.net?.routes??[]).map(r=>[r.prefix,r.mask,r.nextHop] as [string,string,string]).filter(([i,m2,g])=>!addedR.has(`${i}|${m2}|${g}`));
+   const preR=[...removedR,...curR.filter(([i,m2,g])=>!removedR.some(([ri,rm,rg])=>ri===i&&rm===m2&&rg===g))];
+   return preR.map(([ip,mask,nh],idx)=>({id:idx+1,ip,mask,nh}));
+  })();
+  const fosOspfAdd=(pfxIp:string,pfxMask:string,ad:string):string[]=>{
+   const nextId=Math.max(0,...fosTable.map(e=>e.id))+1;
+   fosTable.push({id:nextId,ip:pfxIp,mask:pfxMask});
+   return ['config router ospf',' config area',`  edit ${ad}`,'  next',' end',' config network','  edit 0',`   set prefix ${pfxIp} ${pfxMask}`,`   set area ${ad}`,'  next',' end','end'];
+  };
+  const fosOspfDeleteCmds=(pfxIp:string,pfxMask:string):string[]=>{
+   const idx=fosTable.findIndex(e=>e.ip===pfxIp&&e.mask===pfxMask);
+   if(idx>=0){const [hit]=fosTable.splice(idx,1);return fosTable.length===0?['config router ospf',' config network','  purge',' end','end']:['config router ospf',' config network',`  delete ${hit.id}`,' end','end'];}
+   return fosTable.length===0?['config router ospf',' config network','  purge',' end','end']:[];
+  };
+ const xlatePhysClear=(rawIf:string,sub:string):boolean=>{
+  const pn=N(d,rawIf),slP=slot(d,rawIf),isMgmt0=slP==='Mgmt0';
+  if(sub==='no ip address'){
+   if(slP){syncFosTableIp(knownPhysIps[slP],undefined);delete knownPhysIps[slP];}
+   if(fam==='aoscx'&&isMgmt0)pushExtra(['interface mgmt','    ip dhcp','    exit']);
+   else if(fam==='nxos'||fam==='eos'||fam==='aoscx')pushExtra([`interface ${pn}`,'  no ip address','  exit']);
+   else if(fam==='iosxr')pushExtra([`interface ${pn}`,' no ipv4 address',' exit']);
+   else if(fam.startsWith('junos'))pushExtra([`delete interfaces ${pn} unit 0 family inet address`]);
+   else if(fam==='panos')pushExtra(isMgmt0?['delete deviceconfig system ip-address','delete deviceconfig system netmask']:[`delete network interface ethernet ${pn} layer3 ip`]);
+   else if(fam==='fos-sw'&&isMgmt0)pushExtra(['config system interface',' edit "internal"','  unset ip',' next','end']);
+   else if(fam==='fos-fw'||fam==='fos-sw')pushExtra(['config system interface',` edit "${pn}"`,'  unset ip',' next','end']);
+   else if(fam==='nvue')pushExtra([`nv unset interface ${pn} ip address`]);
+   else if(fam==='sonic')pushExtra([],[`sudo config interface ip remove ${pn}`]);
+   else if(fam==='routeros')pushExtra([],[`/ip address remove [find interface=${pn}]`]);
+   else if(fam==='netcloud')pushExtra([],[`set config/interfaces/${pn}/ip_address none`]);
+   else if(fam==='ise'){const mTe=pn.match(/^(?:TenGigabitEthernet|Te)\s*([67])$/i),mGi=pn.match(/^(?:GigabitEthernet|Gi)\s*([0-5])$/i);if(mTe||mGi)pushExtra([`interface ${mTe?`TenGigabitEthernet ${mTe[1]}`:`GigabitEthernet ${mGi![1]}`}`,' no ip address','exit']);else pushExtra([],[`# Clear ${pn} IP in CIMC BMC web UI (not ADE-OS CLI)`]);}
+   else if(fam==='f5')pushExtra([],[`tmsh delete /net self SELF_${pn}`]);
+   else pushExtra([],[`# Clear ${pn} IP in ${vendorLabel(d)}`]);
+   return true;
+  }
+  if(sub==='no description'){
+   if(fam==='nxos'||fam==='eos'||fam==='iosxr'||fam==='aoscx')pushExtra([`interface ${pn}`,'  no description','  exit']);
+   else if(fam.startsWith('junos'))pushExtra([`delete interfaces ${pn} description`]);
+   else if(fam==='panos')pushExtra(isMgmt0?[]:[`delete network interface ethernet ${pn} comment`],isMgmt0?[`# PAN-OS MGT has no interface comment statement`]:[]);
+   else if(fam==='fos-fw'||(fam==='fos-sw'&&isMgmt0))pushExtra(['config system interface',` edit "${isMgmt0&&fam==='fos-sw'?'internal':pn}"`,'  unset description',' next','end']);
+   else if(fam==='fos-sw')pushExtra(['config switch interface',` edit "${pn}"`,'  unset description',' next','end']);
+   else if(fam==='nvue')pushExtra([`nv unset interface ${pn} description`]);
+   else if(fam==='sonic')pushExtra([],[`sudo config interface description ${pn} ""`]);
+   else if(fam==='routeros')pushExtra([],[`/interface ethernet set [find default-name=${pn}] comment=""`]);
+   else if(fam==='netcloud')pushExtra([],[`set config/interfaces/${pn}/description ""`]);
+   else if(fam==='f5')pushExtra([],[`tmsh modify /net interface ${pn} description ""`]);
+   else if(fam==='ise'){const mTe=pn.match(/^(?:TenGigabitEthernet|Te)\s*([67])$/i),mGi=pn.match(/^(?:GigabitEthernet|Gi)\s*([0-5])$/i);if(mTe||mGi)pushExtra([`interface ${mTe?`TenGigabitEthernet ${mTe[1]}`:`GigabitEthernet ${mGi![1]}`}`,' no description','exit']);else pushExtra([],[`# Clear ${pn} description in CIMC BMC web UI (not ADE-OS CLI)`]);}
+   else pushExtra([],[`# Clear ${pn} description in ${vendorLabel(d)}`]);
+   return true;
+  }
+  return false;
+ };
+ const xlateIfOspf=(targetIf:string,neg:boolean,pid:string,area:string)=>{
+  const lo=targetIf.match(/^loopback(\d+)$/i),vl=targetIf.match(/^vlan\s*(\d+)$/i);
+  const pName=lo?`Loopback${lo[1]}`:vl?`Vlan${vl[1]}`:N(d,targetIf);
+  const ad=areaDot(area);
+  if(fam==='eos')pushExtra([`router ospf ${pid}`,'   exit',`interface ${pName}`,neg?'   no ip ospf area':`   ip ospf area ${ad}`,'   exit']);
+  else if(fam==='nxos')pushExtra(['feature ospf',...(vl?['feature interface-vlan']:[]),`router ospf ${pid}`,'  exit',`interface ${lo?`loopback${lo[1]}`:vl?`vlan${vl[1]}`:pName}`,neg?`  no ip router ospf ${pid} area ${ad}`:`  ip router ospf ${pid} area ${ad}`,'  exit']);
+  else if(fam==='iosxr')pushExtra([`router ospf ${pid}`,` area ${area}`,neg?`  no interface ${pName}`:`  interface ${pName}`,'  exit',' exit']);
+  else if(fam==='aoscx')pushExtra([`router ospf ${pid}`,`    area ${ad}`,'    exit',`interface ${lo?`loopback ${lo[1]}`:vl?`vlan ${vl[1]}`:pName}`,neg?`    no ip ospf ${pid} area ${ad}`:`    ip ospf ${pid} area ${ad}`,'    exit']);
+  else if(fam.startsWith('junos')){const jif=lo?`lo0.${lo[1]}`:vl?`irb.${vl[1]}`:`${pName}.0`;pushExtra([`${neg?'delete':'set'} protocols ospf area ${ad} interface ${jif}`]);}
+  else if(fam==='routeros'){const rif=lo?`lo${lo[1]==='0'?'':lo[1]}`:vl?`vlan${vl[1]}`:pName;pushExtra([],[neg?`/routing ospf interface-template remove [find interfaces=${rif}]`:`/routing ospf interface-template add interfaces=${rif} area=${area}`]);}
+  else if(fam==='nvue')pushExtra([`${neg?'nv unset':'nv set'} interface ${lo?'lo':vl?`vlan${vl[1]}`:pName} router ospf area ${ad}`]);
+  else if(fam==='sonic')pushExtra([],[`vtysh -c "configure terminal" -c "interface ${pName}" -c "${neg?'no ':''}ip ospf area ${ad}"`]);
+  else if(fam==='panos'){const pif=lo?`loopback.${lo[1]}`:pName;pushExtra(neg?[`delete network virtual-router default protocol ospf area ${ad} interface ${pif}`]:['set network virtual-router default protocol ospf enable yes',`set network virtual-router default protocol ospf area ${ad} interface ${pif} enable yes`]);}
+  else if(fam==='fos-fw'){
+   const ifIp=lo?(knownLoIps[lo[1]]??d.net?.loopbacks?.[lo[1]]?.ip):vl?(knownSviIps[vl[1]]??d.net?.svis?.[vl[1]]?.ip):(knownPhysIps[slot(d,targetIf)??'']??d.net?.ifaces?.[slot(d,targetIf)??'']?.ip);
+   if(!neg&&ifIp)pushExtra(fosOspfAdd(ifIp,'255.255.255.255',ad));
+   else if(neg&&ifIp){
+    const delLines=fosOspfDeleteCmds(ifIp,'255.255.255.255');
+    if(delLines.length)pushExtra(delLines);
+    else pushExtra([],[`# Remove ${ifIp}/32 from config router ospf -> config network in FortiOS`]);
+   }else pushExtra([],[`# ${neg?'Disable':'Enable'} OSPF area ${area} on ${pName} in ${vendorLabel(d)}`]);
+  }
+  else pushExtra([],[`# ${neg?'Disable':'Enable'} OSPF area ${area} on ${pName} in ${vendorLabel(d)}`]);
+ };
+ for(let li=0;li<ios.length;li++){const raw=ios[li],l=raw.trim();let m:RegExpMatchArray|null;
   if(!raw.startsWith(' ')){ifn=undefined;vlanCtx=undefined;ospf=false;}
-  if((m=l.match(/^interface (\S+)$/))){ifn=m[1];continue;}
+  if((m=l.match(/^no interface Loopback\s*(\d+)$/i))){xlateLo(m[1],'remove');continue;}
+  if((m=l.match(/^no interface vlan\s*(\d+)$/i))){
+   const v=m[1];syncFosTableIp(knownSviIps[v],undefined);delete knownSviIps[v];
+   if(fam==='nxos')pushExtra([`no interface vlan${v}`]);
+   else if(fam==='eos'||fam==='aoscx')pushExtra([`no interface ${fam==='aoscx'?`vlan ${v}`:`Vlan${v}`}`]);
+   else if(fam.startsWith('junos'))pushExtra([`delete interfaces irb unit ${v}`]);
+   else if(fam==='nvue')pushExtra([`nv unset interface vlan${v}`]);
+   else if(fam==='sonic')pushExtra([],[`sudo config interface ip remove Vlan${v}`]);
+   else if(fam==='fos-sw'||fam==='fos-fw')pushExtra(['config system interface',` delete "vlan${v}"`,'end']);
+   else pushExtra([],[`# Remove Vlan${v} SVI in ${vendorLabel(d)}`]);
+   continue;
+  }
+  if((m=l.match(/^interface ((?:vlan|loopback)\s*\d+|[^\s·]+)(?:\s*·.*)?$/i))){ifn=m[1].replace(/\s+/g,'');continue;}
   if((m=l.match(/^vlan (\d+)$/))){vlanCtx=Number(m[1]);items.push({intent:'vlan',params:{vlan:vlanCtx}});continue;}
   if((m=l.match(/^name (\S+)$/))&&vlanCtx){items.push({intent:'vlan',params:{vlan:vlanCtx,name:m[1]}});continue;}
   if((m=l.match(/^hostname (\S+)$/))){items.push({intent:'hostname',params:{hostname:m[1]}});continue;}
   if(l==='ip routing'){items.push({intent:'ip-routing',params:{}});continue;}
-  if((m=l.match(/^ip route (\S+) (\S+) (\S+)(?: (\d+))?$/))){items.push({intent:m[4]?'floating-route':'static-route',params:{prefix:`${m[1]}/${mask2len(m[2])}`,nextHop:m[3],...(m[4]?{distance:Number(m[4])}:{})}});continue;}
-  if(/^router ospf/.test(l)){ospf=true;continue;}
+  if((m=l.match(/^ip route (\S+) (\S+) (\S+)(?: (\d+))?$/))){
+   const pfxIp=netOf(m[1],m[2]);
+   if(fam==='fos-fw')fosStaticTable.push({id:Math.max(0,...fosStaticTable.map(e=>e.id))+1,ip:pfxIp,mask:m[2],nh:m[3]});
+   items.push({intent:m[4]?'floating-route':'static-route',params:{prefix:`${m[1]}/${mask2len(m[2])}`,nextHop:m[3],...(m[4]?{distance:Number(m[4])}:{})}});continue;
+  }
+  if((m=l.match(/^no ip route (\S+) (\S+) (\S+)$/))){
+   const pfxIp=netOf(m[1],m[2]),pLen=mask2len(m[2]),cidr=`${pfxIp}/${pLen}`,nh=m[3];
+   if(fam==='eos'||fam==='nxos'||fam==='aoscx')pushExtra([`no ip route ${cidr} ${nh}`]);
+   else if(fam==='iosxr')pushExtra(['router static',' address-family ipv4 unicast',`  no ${cidr} ${nh}`,' exit','exit']);
+   else if(fam.startsWith('junos'))pushExtra([`delete routing-options static route ${cidr}`]);
+   else if(fam==='nvue')pushExtra([`nv unset vrf default router static ${cidr}`]);
+   else if(fam==='sonic')pushExtra([],[`sudo config route del prefix ${cidr} nexthop ${nh}`]);
+   else if(fam==='routeros')pushExtra([],[`/ip route remove [find dst-address=${cidr} gateway=${nh}]`]);
+   else if(fam==='panos'){
+    const panLines=(d.net as {panos?:string[]}|undefined)?.panos??[],cEsc=cidr.replace(/\./g,'\\.'),nhEsc=nh.replace(/\./g,'\\.');
+    const namesForDst=panLines.map(pl=>pl.match(new RegExp(`^set network virtual-router \\S+ routing-table ip static-route (\\S+) (?:.+ )?destination ${cEsc}(?: |$)`))?.[1]).filter((x):x is string=>Boolean(x));
+    const hitWithNh=namesForDst.find(nm=>panLines.some(pl=>new RegExp(`^set network virtual-router \\S+ routing-table ip static-route ${nm.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')} (?:.+ )?nexthop ip-address ${nhEsc}(?: |$)`).test(pl)));
+    const hitNm=hitWithNh??namesForDst[0]??`r-${pfxIp.replace(/\./g,'-')}-${pLen}`;
+    pushExtra([`delete network virtual-router default routing-table ip static-route ${hitNm}`]);
+   }
+   else if(fam==='fos-fw'){
+    const rIdx=fosStaticTable.findIndex(e=>e.ip===pfxIp&&e.mask===m![2]&&(!e.nh||e.nh===nh));
+    if(rIdx>=0){const [hit]=fosStaticTable.splice(rIdx,1);pushExtra(fosStaticTable.length===0?['config router static',' purge','end']:['config router static',` delete ${hit.id}`,'end']);}
+    else pushExtra(fosStaticTable.length===0?['config router static',' purge','end']:[],[...(fosStaticTable.length===0?[]:[`# Remove static route ${cidr} via ${nh} in FortiOS`])]);
+   }
+   else pushExtra([],[`# Remove static route ${cidr} via ${nh} in ${vendorLabel(d)}`]);
+   continue;
+  }
+  if((m=l.match(/^no router ospf(?: (\d+))?$/))){
+   const pid=m[1]??'1';
+   ospfRid=undefined;fosTable.length=0;
+   if(fam==='eos'||fam==='nxos'||fam==='iosxr'||fam==='aoscx')pushExtra([`no router ospf ${pid}`]);
+   else if(fam.startsWith('junos'))pushExtra(['delete protocols ospf']);
+   else if(fam==='panos')pushExtra(['delete network virtual-router default protocol ospf']);
+   else if(fam==='fos-fw')pushExtra(['config router ospf',' unset router-id',' config network','  purge',' end','end']);
+   else if(fam==='nvue')pushExtra(['nv unset router ospf']);
+   else if(fam==='sonic')pushExtra([],['vtysh -c "configure terminal" -c "no router ospf"']);
+   else if(fam==='routeros')pushExtra([],['/routing ospf interface-template remove [find]']);
+   else pushExtra([],[`# Disable OSPF in ${vendorLabel(d)}`]);
+   continue;
+  }
+  if((m=l.match(/^router ospf(?:\s+(\d+))?$/))){ospf=true;ospfPid=m[1]??'1';continue;}
   /* the Config tab's bridge priority (B3): the switch's own line from the one place that stores it (net/stpSet.ts) */
-  if(!ifn&&(m=l.match(/^(no )?spanning-tree vlan 1-4094 priority(?: (\d+))?$/))&&!m[1]===!!m[2]){const r=stpPrioritySet(d,m[2]?Number(m[2]):undefined);if(r){(r.gui?stpGui:stpBody).push(...r.lines);continue;}}
-  if((m=l.match(/^network (\S+) (\S+) area (\S+)$/))&&ospf){items.push({intent:'ospf',params:{networks:[{network:m[1],wildcard:m[2],area:m[3]}]}});continue;}
-  if(ifn){const vl=ifn.match(/^vlan\s*(\d+)$/i);
+  if(!ifn&&(m=l.match(/^(no )?spanning-tree vlan 1-4094 priority(?: (\d+))?$/))&&!m[1]===!!m[2]){const r=stpPrioritySet(d,m[2]?Number(m[2]):undefined);if(r){if(r.gui)pushExtra([],r.lines);else pushExtra(r.lines);continue;}}
+  if(ospf&&(m=l.match(/^(no )?router-id(?: (\S+))?$/))){
+   const neg=Boolean(m[1]),ridVal=m[2];
+   ospfRid=neg?undefined:ridVal;
+   if(fam==='eos'||fam==='nxos'||fam==='iosxr'||fam==='aoscx')pushExtra([...(fam==='nxos'?['feature ospf']:[]),`router ospf ${ospfPid}`,neg?'  no router-id':`  router-id ${ridVal}`,'  exit']);
+   else if(fam.startsWith('junos'))pushExtra([neg?'delete routing-options router-id':`set routing-options router-id ${ridVal}`]);
+   else if(fam==='panos')pushExtra([neg?'delete network virtual-router default protocol ospf router-id':`set network virtual-router default protocol ospf router-id ${ridVal}`]);
+   else if(fam==='fos-fw')pushExtra(['config router ospf',neg?' unset router-id':` set router-id ${ridVal}`,'end']);
+   else if(fam==='nvue')pushExtra([neg?'nv unset router ospf router-id':`nv set router ospf router-id ${ridVal}`]);
+   else if(fam==='sonic')pushExtra([],[`vtysh -c "configure terminal" -c "router ospf" -c "${neg?'no ':''}ospf router-id${neg?'':` ${ridVal}`}"`]);
+   else pushExtra([],[`# OSPF router-id ${neg?'cleared':ridVal} in ${vendorLabel(d)}`]);
+   continue;
+  }
+  if(ospf&&(m=l.match(/^(no )?network (\S+) (\S+) area (\S+)$/))){
+   const neg=Boolean(m[1]),nwIp=m[2],wildStr=m[3],ar=m[4],ad=areaDot(ar);
+   const maskStr=wildStr.split('.').map(o=>String(255-Number(o))).join('.'),pLen=mask2len(maskStr);
+   if(fam==='eos')pushExtra(['ip routing',`router ospf ${ospfPid}`,`   ${neg?'no ':''}network ${nwIp}/${pLen} area ${ad}`,'exit']);
+   else if(fam==='fos-fw'){
+    if(neg){fosTable.length&&(void 0);const delLines=fosOspfDeleteCmds(nwIp,maskStr);if(delLines.length)pushExtra(delLines);else pushExtra([],[`# Remove ${nwIp} ${maskStr} from config router ospf -> config network in FortiOS`]);}
+    else pushExtra(fosOspfAdd(nwIp,maskStr,ad));
+   }
+   else if(fam==='sonic')pushExtra([],[`vtysh -c "configure terminal" -c "router ospf" -c "${neg?'no ':''}network ${nwIp}/${pLen} area ${ad}"`]);
+   else{
+    const matchIp=(ip?:string)=>Boolean(ip&&/^\d+\.\d+\.\d+\.\d+$/.test(ip)&&((ip2u(ip)^ip2u(nwIp))&(~ip2u(wildStr)>>>0))===0);
+    const matchedIfs=[
+     ...ports(d).filter(p=>matchIp(knownPhysIps[p])),
+     ...Object.keys({...d.net?.loopbacks,...knownLoIps}).filter(k=>matchIp(knownLoIps[k])).map(k=>`Loopback${k}`),
+     ...Object.keys({...d.net?.svis,...knownSviIps}).filter(v=>matchIp(knownSviIps[v])).map(v=>`Vlan${v}`),
+    ];
+    if(matchedIfs.length)for(const mkIf of matchedIfs)xlateIfOspf(mkIf,neg,ospfPid,ar);
+    else pushExtra([],[`# OSPF ${neg?'remove ':''}network ${nwIp} ${wildStr} area ${ar}: enable OSPF on matching interfaces in ${vendorLabel(d)}`]);
+   }
+   continue;
+  }
+  if(ifn){const vl=ifn.match(/^vlan\s*(\d+)$/i),lo=ifn.match(/^loopback(\d+)$/i);
+   if((m=l.match(/^(no )?ip ospf (\d+) area (\S+)$/))){
+    if(!lo&&!vl&&!m[1]){
+     const pnO=N(d,ifn);let curIfO:string|undefined=ifn,canceledByL2=false;
+     for(let k=li+1;k<ios.length;k++){
+      const kr=ios[k],kl=kr.trim();
+      if(!kr.startsWith(' ')){const im=kl.match(/^interface ((?:vlan|loopback)\s*\d+|[^\s·]+)(?:\s*·.*)?$/i);curIfO=im?im[1].replace(/\s+/g,''):undefined;continue;}
+      if(curIfO&&N(d,curIfO)===pnO){
+       if(kl==='switchport'||/^switchport (access|trunk)\b/.test(kl))canceledByL2=true;
+       else if(kl==='no switchport'||/^ip ospf \d+ area \S+$/.test(kl))canceledByL2=false;
+      }
+     }
+     if(canceledByL2)continue;
+    }
+    xlateIfOspf(ifn,Boolean(m[1]),m[2],m[3]);continue;
+   }
+   if(lo&&xlateLo(lo[1],l))continue;
+   if(vl&&xlateSvi(vl[1],l))continue;
+   if(xlatePhysClear(ifn,l))continue;
    if(l==='shutdown'||l==='no shutdown'){items.push({intent:l==='shutdown'?'shutdown':'no-shutdown',params:{port:ifn}});continue;}
    if((m=l.match(/^description (.+)$/))){items.push({intent:'description',params:{port:ifn,description:m[1]}});continue;}
+   if(l==='no switchport'||l==='switchport'){
+    const routedOn=l==='no switchport',pn=N(d,ifn);
+    if(!routedOn){const slP=slot(d,ifn);if(slP){syncFosTableIp(knownPhysIps[slP],undefined);delete knownPhysIps[slP];}for(let idx=items.length-1;idx>=0;idx--)if(items[idx].intent==='interface-ip'&&N(d,items[idx].params.port)===pn)items.splice(idx,1);}
+    else{for(let idx=items.length-1;idx>=0;idx--)if(['access-port','trunk-port','voice-vlan'].includes(items[idx].intent)&&N(d,items[idx].params.port)===pn)items.splice(idx,1);}
+    let supersededMode=false,laterL2Vlan=false,curIf:string|undefined=ifn;
+    for(let k=li+1;k<ios.length;k++){
+     const kr=ios[k],kl=kr.trim();
+     if(!kr.startsWith(' ')){const im=kl.match(/^interface ((?:vlan|loopback)\s*\d+|[^\s·]+)(?:\s*·.*)?$/i);curIf=im?im[1].replace(/\s+/g,''):undefined;continue;}
+     if(curIf&&N(d,curIf)===pn){
+      if(kl==='no switchport'||kl==='switchport'||/^ip address \S+ \S+$/.test(kl)){supersededMode=true;break;}
+      if(!routedOn&&/^switchport (access|trunk)\b/.test(kl))laterL2Vlan=true;
+     }
+    }
+    if(supersededMode)continue;
+    if(!routedOn&&laterL2Vlan){
+     if(fam==='eos'||fam==='nxos')pushExtra([`interface ${pn}`,'  switchport','  exit']);
+     else if(fam.startsWith('junos'))pushExtra([`delete interfaces ${pn} unit 0 family inet`]);
+     continue;
+    }
+    if(fam==='eos'||fam==='nxos')pushExtra([`interface ${pn}`,routedOn?'  no switchport':'  switchport','  exit']);
+    else if(fam==='aoscx')pushExtra([`interface ${pn}`,routedOn?'    routing':'    no routing','exit']);
+    else if(fam.startsWith('junos'))pushExtra(routedOn?[`delete interfaces ${pn} unit 0 family ethernet-switching`,`set interfaces ${pn} unit 0 family inet`]:['set vlans default vlan-id 1',`delete interfaces ${pn} unit 0 family inet`,`set interfaces ${pn} unit 0 family ethernet-switching interface-mode access`,`set interfaces ${pn} unit 0 family ethernet-switching vlan members default`]);
+    else if(fam==='nvue')pushExtra(routedOn?[`nv unset interface ${pn} bridge domain br_default`,`nv set interface ${pn} ip routing on`]:[`nv unset interface ${pn} router ospf`,`nv unset interface ${pn} ip routing`,`nv unset interface ${pn} ip address`,'nv set bridge domain br_default vlan 1',`nv set interface ${pn} bridge domain br_default access 1`]);
+    else if(fam==='sonic')pushExtra([],[`vtysh -c "configure terminal" -c "interface ${pn}" -c "${routedOn?'no switchport':'switchport'}"`]);
+    else pushExtra([],[`# ${pn}: ${routedOn?'routed port':'L2 switchport'} in ${vendorLabel(d)}`]);
+    continue;
+   }
    if(l==='switchport mode access'||l==='switchport mode trunk')continue;
-   if((m=l.match(/^switchport access vlan (\d+)$/))){items.push({intent:'access-port',params:{port:ifn,vlan:Number(m[1])}});continue;}
-   if((m=l.match(/^switchport trunk allowed vlan ([\d,-]+)$/))){items.push({intent:'trunk-port',params:{port:ifn,vlans:m[1].split(',').map(Number).filter(Boolean)}});continue;}
+   if((m=l.match(/^switchport access vlan (\d+)$/))){const pn=N(d,ifn);for(let idx=items.length-1;idx>=0;idx--)if(items[idx].intent==='interface-ip'&&N(d,items[idx].params.port)===pn)items.splice(idx,1);items.push({intent:'access-port',params:{port:ifn,vlan:Number(m[1])}});continue;}
+   if((m=l.match(/^switchport trunk allowed vlan ([\d,-]+)$/))){const pn=N(d,ifn);for(let idx=items.length-1;idx>=0;idx--)if(items[idx].intent==='interface-ip'&&N(d,items[idx].params.port)===pn)items.splice(idx,1);items.push({intent:'trunk-port',params:{port:ifn,vlans:m[1].split(',').map(Number).filter(Boolean)}});continue;}
    if((m=l.match(/^switchport trunk native vlan (\d+)$/))){items.push({intent:'trunk-port',params:{port:ifn,native:Number(m[1])}});continue;}
    if((m=l.match(/^switchport voice vlan (\d+)$/))){items.push({intent:'voice-vlan',params:{port:ifn,voiceVlan:Number(m[1])}});continue;}
-   if((m=l.match(/^ip address (\S+) (\S+)$/))){items.push(vl?{intent:'svi',params:{vlan:Number(vl[1]),ip:m[1],mask:m[2]}}:{intent:'interface-ip',params:{port:ifn,ip:m[1],mask:m[2]}});continue;}
+   if((m=l.match(/^ip address (\S+) (\S+)$/))){if(vl){syncFosTableIp(knownSviIps[vl[1]],m[1]);knownSviIps[vl[1]]=m[1];}else{const slP=slot(d,ifn);if(slP){syncFosTableIp(knownPhysIps[slP],m[1]);knownPhysIps[slP]=m[1];}const pn=N(d,ifn);for(let idx=items.length-1;idx>=0;idx--)if(['access-port','trunk-port','voice-vlan'].includes(items[idx].intent)&&N(d,items[idx].params.port)===pn)items.splice(idx,1);}items.push(vl?{intent:'svi',params:{vlan:Number(vl[1]),ip:m[1],mask:m[2]}}:{intent:'interface-ip',params:{port:ifn,ip:m[1],mask:m[2]}});continue;}
    if((m=l.match(/^ip helper-address (\S+)$/))){items.push({intent:'dhcp-relay',params:{...(vl?{vlan:Number(vl[1])}:{port:ifn}),server:m[1]}});continue;}
    if(l==='spanning-tree portfast'){items.push({intent:'portfast',params:{port:ifn}});continue;}
    if(l==='spanning-tree bpduguard enable'){items.push({intent:'bpduguard',params:{port:ifn}});continue;}
@@ -912,7 +1303,8 @@ export function fromIosLines(d:Device,ios:string[]):{lines:string[];untranslated
    if((m=l.match(/^mtu (\d+)$/))){items.push({intent:'interface-mtu',params:{port:ifn,mtu:Number(m[1])}});continue;}
    if(/^switchport port-security/.test(l)){if(!items.some(x=>x.intent==='port-security'&&x.params.port===ifn))items.push({intent:'port-security',params:{port:ifn}});continue;}}
   untranslated.push(l);}
- const c=combineIntents(d,items);return {lines:[...(c.kind==='cli'?c.lines:c.steps),...(stpBody.length?cfgWrap(fam,stpBody,d):[]),...stpGui],untranslated:[...untranslated,...c.unsupported]};}
+ flushItems();
+ return {lines:chunks.flatMap(ch=>ch.kind==='cfg'?cfgWrap(fam,ch.lines,d):ch.kind==='exec'?execWrap(fam,ch.lines):ch.lines),untranslated};}
 
 /** A short, vendor-worded phrase for prose and status toasts: the key command(s) of the intent on THIS device
     ("no shutdown", "delete interfaces ge-0/0/1 disable", "set status up", or the GUI step). */
@@ -927,7 +1319,8 @@ export function portAdminPhrase(d:Device,port:string,up:boolean):string{const ph
 /** Short platform name for headings ("IOS", "Junos", "EOS" …). */
 export function vendorLabel(d:Device):string{
  const fam=familyOf(d);if(fam==='ciena'){const mk=String(d.modelKey??'');return mk==='polatis-7000n'?'Polatis OCS':mk==='ciena-rls'?'6500 RLS':mk==='ciena-waveserver-5'?'Waveserver OS':'SAOS 10';}
- return ({'ios-sw':'IOS','ios-rt':'IOS',iosxr:'IOS XR',nxos:'NX-OS',eos:'EOS','junos-sw':'Junos','junos-rt':'Junos','junos-fw':'Junos',aoscx:'AOS-CX','fos-fw':'FortiOS','fos-sw':'FortiSwitchOS',panos:'PAN-OS',nvue:'NVUE',sonic:'SONiC',ciena:'SAOS 10',nvos:'NVOS',opengear:'Opengear',nodegrid:'Nodegrid',ap:'AP',unifi:'UniFi',meraki:'Meraki',webui:'web UI',ftd:'FTD',win:'Windows',linux:'Linux',appliance:'device',none:'device'} as Record<Fam,string>)[fam];}
+ const map={'ios-sw':'IOS','ios-rt':'IOS',iosxr:'IOS XR',nxos:'NX-OS',eos:'EOS','junos-sw':'Junos','junos-rt':'Junos','junos-fw':'Junos',aoscx:'AOS-CX','fos-fw':'FortiOS','fos-sw':'FortiSwitchOS',panos:'PAN-OS',nvue:'NVUE',sonic:'SONiC',ciena:'SAOS 10',f5:'F5 TMOS',ise:'Cisco ISE',netcloud:'NetCloud OS',routeros:'RouterOS',nvos:'NVOS',opengear:'Opengear',nodegrid:'Nodegrid',ap:'AP',unifi:'UniFi',meraki:'Meraki',webui:'web UI',ftd:'FTD',win:'Windows',linux:'Linux',appliance:'device',none:'device'} satisfies Record<Fam,string>;
+ return map[fam];}
 
 /** The enable secret the lab knows in plain text (a typed `enable secret X`, a lab preset, or `enable password`); undefined when only a hash is stored. */
 export function labEnableSecret(d:Device):string|undefined{const n=(d.net??{}) as {enableSecret?:string;enableSecretType?:string;enablePassword?:string};

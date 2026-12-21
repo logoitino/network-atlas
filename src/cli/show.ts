@@ -338,14 +338,19 @@ export function routeDetail(b:Board,d:Device,rt:NetRuntime|undefined,ip:string):
  return [`Routing entry for ${r.prefix}/${mask2len(r.mask)}`,`  Known via ${src[r.code]}, distance ${r.ad}, metric ${r.metric}${r.code==='S*'?', candidate default path':''}`,'  Routing Descriptor Blocks:',`  * ${r.nextHop??`directly connected, via ${ifDisplay(d,r.iface??'')}`}${r.nextHop&&r.iface?`, via ${ifDisplay(d,r.iface)}`:''}`,`      Route metric is ${r.metric}, traffic share count is 1`].join('\n');
 }
 const ospfIfs=(d:Device)=>{const n=extOf(d),o=n.ospf;if(!o)return [];const out:{key:string;ip:string;mask:string;area:number;cost:number}[]=[];
- const cands:[string,string|undefined,string|undefined,number|undefined][]=[...ports(d).map(p=>[p,n.ifaces?.[p]?.ip,n.ifaces?.[p]?.mask,n.ifaces?.[p]?.ospfCost] as [string,string|undefined,string|undefined,number|undefined]),...Object.entries(n.svis??{}).map(([v,x])=>[`Vlan${v}`,x.ip,x.mask,undefined] as [string,string|undefined,string|undefined,number|undefined]),...Object.entries(n.loopbacks??{}).map(([k,x])=>[`Loopback${k}`,x.ip,x.mask,1] as [string,string|undefined,string|undefined,number|undefined])];
- for(const [key,ip,mask,cost] of cands){if(!ip||!mask)continue;const nw=o.networks.find(x=>{const m=n2ip(0xffffffff-ip2n(x.wildcard));return netOf(ip,m)===netOf(x.net,m);});if(nw)out.push({key,ip,mask,area:nw.area,cost:cost??1});}
+ const oaNum=(raw:unknown):number|undefined=>typeof raw==='number'?raw:raw&&typeof raw==='object'&&'area' in raw?Number((raw as {area:number}).area):undefined;
+ const cands:[string,string|undefined,string|undefined,number|undefined,unknown][]=[
+  ...ports(d).map(p=>[p,n.ifaces?.[p]?.ip,n.ifaces?.[p]?.mask,n.ifaces?.[p]?.ospfCost,n.ifaces?.[p]?.ospfArea] as [string,string|undefined,string|undefined,number|undefined,unknown]),
+  ...Object.entries(n.svis??{}).map(([v,x])=>[`Vlan${v}`,x.ip,x.mask,undefined,(x as {ospfArea?:unknown}).ospfArea] as [string,string|undefined,string|undefined,number|undefined,unknown]),
+  ...Object.entries(n.loopbacks??{}).map(([k,x])=>[`Loopback${k}`,x.ip,x.mask,1,(x as {ospfArea?:unknown}).ospfArea] as [string,string|undefined,string|undefined,number|undefined,unknown]),
+ ];
+ for(const [key,ip,mask,cost,rawOa] of cands){if(!ip||!mask)continue;const ifArea=oaNum(rawOa);if(ifArea!==undefined){out.push({key,ip,mask,area:ifArea,cost:cost??1});continue;}const nw=o.networks.find(x=>{const m=n2ip(0xffffffff-ip2n(x.wildcard));return netOf(ip,m)===netOf(x.net,m);});if(nw)out.push({key,ip,mask,area:nw.area,cost:cost??1});}
  return out;};
 export function ospfIfBrief(b:Board,d:Device):string{const o=extOf(d).ospf;if(!o)return '';
  return ['Interface    PID   Area            IP Address/Mask    Cost  State Nbrs F/C',...ospfIfs(d).map(x=>`${ifDisplay(d,x.key,false).padEnd(12)} ${String(o.pid).padEnd(5)} ${String(x.area).padEnd(15)} ${`${x.ip}/${mask2len(x.mask)}`.padEnd(18)} ${String(x.cost).padEnd(5)} ${(/^Loopback/.test(x.key)?'LOOP':o.passive?.includes(x.key)?'DR':'DR').padEnd(5)} 0/0`)].join('\n');}
 export function ospfDatabase(b:Board,d:Device,rt?:NetRuntime):string{const o=extOf(d).ospf;if(!o)return '';
  const rid=(x:Device)=>extOf(x).ospf?.routerId??[...Object.values(extOf(x).loopbacks??{}).map(l=>l.ip),...Object.values(extOf(x).ifaces??{}).map(i=>i.ip)].filter((v):v is string=>Boolean(v)).sort((p,q)=>ip2n(q)-ip2n(p))[0]??'0.0.0.0';
- const me=rid(d),nbr=(rt?.ospfNeighbors(b,d.id)??[]).map(x=>x.routerId);const areas=[...new Set(o.networks.map(x=>x.area))];
+ const me=rid(d),nbr=(rt?.ospfNeighbors(b,d.id)??[]).map(x=>x.routerId);const areas=[...new Set([...o.networks.map(x=>x.area),...ospfIfs(d).map(x=>x.area)])];
  const routers=[me,...nbr.filter(x=>x!==me)];
  return [`
             OSPF Router with ID (${me}) (Process ID ${o.pid})`,...areas.flatMap(a=>['',`		Router Link States (Area ${a})`,'','Link ID         ADV Router      Age         Seq#       Checksum Link count',...routers.map(r=>`${r.padEnd(15)} ${r.padEnd(15)} ${String(100+hash(r)%1500).padEnd(11)} 0x8000000${hash(r)%9+1} 0x00${(hash(r+'c')%0xffff).toString(16).toUpperCase().padStart(4,'0')}   ${r===me?ospfIfs(d).filter(x=>x.area===a).length:1}`)])].join('\n');}

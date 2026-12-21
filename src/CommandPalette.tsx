@@ -6,7 +6,7 @@ import './ui/search.css';
 export type PaletteItem={id:string;group:string;label:string;hint?:string;run:()=>void};
 type Scope='all'|'lessons'|'labs'|'guides'|'board';
 const SCOPES:[Scope,string][]=[['all','All'],['lessons','Exercises & Lessons'],['labs','Labs'],['guides','Guides & Reference'],['board','Board & Actions']];
-const inScope=(sc:Scope,g:string)=>sc==='all'?true:sc==='lessons'?['Guided exercises','Guided lessons','Skill Drills','Exams','Learn'].includes(g):sc==='labs'?['Labs','Protocol Lab','Troubleshooting Academy'].includes(g):sc==='guides'?['How-to guides','Missions','Field Handbook'].includes(g):['Recent','Actions','Go to','Devices','Configuration','Ports','Cables','Add equipment'].includes(g)||g.startsWith('CLI on ');
+const inScope=(sc:Scope,g:string)=>sc==='all'?true:sc==='lessons'?['Guided exercises','Guided lessons','Skill Drills','Exams','Learn','Memory Arcade'].includes(g):sc==='labs'?['Labs','Protocol Lab','Troubleshooting Academy'].includes(g):sc==='guides'?['How-to guides','Missions','Field Handbook'].includes(g):['Recent','Actions','Go to','Devices','Configuration','Ports','Cables','Add equipment'].includes(g)||g.startsWith('CLI on ');
 
 /** Score: all query words must appear; earlier/word-start matches rank higher. */
 function score(q:string,text:string,label=''){
@@ -32,7 +32,7 @@ export function CommandPalette({items,onClose,initial}:{items:PaletteItem[];onCl
    return [...rec,...scopedItems.filter(i=>!ids.has(i.id)&&!['Ports','Add equipment','Field Handbook','Configuration'].includes(i.group))].slice(0,55);}
   /* v46 QA P2-14 + v65 synonym ranking: exact/prefix label > word match > synonym match > fuzzy letters */
   const qq=q.trim().toLowerCase(),words=qq.split(/\s+/).filter(Boolean),rec=recentIds();
-  const W:Record<string,number>={Recent:40,Actions:30,'Go to':25,'Guided exercises':22,'Guided lessons':22,Learn:15,Missions:15,'How-to guides':12,Labs:16,'Protocol Lab':14,'Troubleshooting Academy':12,'Skill Drills':10,Exams:10,Devices:12,Configuration:0,'Field Handbook':-5,Ports:-10,Cables:-10,'Add equipment':-15};
+  const W:Record<string,number>={Recent:40,Actions:30,'Go to':25,'Guided exercises':22,'Guided lessons':22,Learn:15,'Memory Arcade':14,Missions:15,'How-to guides':12,Labs:16,'Protocol Lab':14,'Troubleshooting Academy':12,'Skill Drills':10,Exams:10,Devices:12,Configuration:0,'Field Handbook':-5,Ports:-10,Cables:-10,'Add equipment':-15};
   const rank=(i:PaletteItem)=>{const l=i.label.toLowerCase(),h=`${i.hint??''} ${i.group}`.toLowerCase();let s=-1;
    if(l===qq)s=1000;else if(l.startsWith(qq))s=600;else if(words.every(w=>new RegExp(`(^|[^a-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}`).test(l)))s=400;
    else if(words.every(w=>l.includes(w)))s=250;else if(words.every(w=>l.includes(w)||h.includes(w)))s=80;

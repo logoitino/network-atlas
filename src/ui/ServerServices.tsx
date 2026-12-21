@@ -1,11 +1,11 @@
 import {useState,type ReactNode} from 'react';
-import type {Board,Device} from '../board';
-import type {NetConfig,NetRuntime,DhcpPool} from '../net/types';
-import {deviceOnline} from '../hardware';
-import {hostAddressOf} from '../net/engine';
-import {okIp,okMask} from './ConfigTab';
-import {useReceived,clearReceived} from './syslogStore';
-import {vendorDepot} from '../cli/firmware';
+import type {Board,Device} from '../board.ts';
+import type {NetConfig,NetRuntime,DhcpPool} from '../net/types.ts';
+import {deviceOnline} from '../hardware.ts';
+import {hostAddressOf} from '../net/engine.ts';
+import {okIp,okMask} from './ConfigTab.tsx';
+import {useReceived,clearReceived} from './syslogStore.ts';
+import {vendorDepot} from '../cli/firmware.ts';
 
 /** v34: Packet Tracer-style server Services tab — one list of services (with what is listening) and a simple form for
     each: HTTP/HTTPS, DHCP pools, DNS records, TFTP, FTP (users + files), SYSLOG (received messages), NTP, AAA, EMAIL.
@@ -37,12 +37,12 @@ export function ServerServices({board,device,rt,apply,note}:{board:Board;device:
  const net=device.net??{},svc:Svc=net.services??{},[cur,setCur]=useState<Key>('http');
  const setSvc:SetSvc=(s,what)=>apply({...net,services:s},[what]);
  const listen=serverListening(device),on=(k:Key)=>listen.find(x=>x.key===k);
- const addr=hostAddressOf(device),up=deviceOnline(device)&&Boolean(addr.ip);
+ const addr=hostAddressOf(device),isePortIp=device.modelKey==='cisco-sns-3615'?Object.values(net.ifaces??{}).find(c=>c?.ip)?.ip:undefined,effIp=addr.ip??isePortIp,up=deviceOnline(device)&&Boolean(effIp);
  const tg:Tg=(k,checked,set,label)=><span className="srv-toggle-row"><label className="srv-toggle"><input type="checkbox" role="switch" aria-label={`${label??LIST.find(x=>x[0]===k)![1]} service`} aria-checked={checked} checked={checked} onChange={e=>set(e.target.checked)}/>{label??(checked?'On':'Off')}</label><span className={`srv-listen${on(k)&&up?' on':''}`} aria-live="polite">{on(k)?(up?`listening · ${on(k)!.ports}`:'on, but the server has no address / is powered off'):'not listening'}</span></span>;
  return <section className="srv-services" aria-label="Server services">
   <nav className="srv-list" aria-label="Services">{LIST.map(([k,l])=><button key={k} type="button" aria-pressed={cur===k} onClick={()=>setCur(k)}><span>{l}</span><i className={on(k)?(up?'dot on':'dot warn'):'dot'} aria-label={on(k)?'on':'off'}/></button>)}</nav>
   <div className="srv-pane">
-   {!up&&<p className="svc-hint svc-warn">{deviceOnline(device)?`${device.name} has no IP address yet — set one on the Desktop › IP Configuration first; services only answer on an address.`:`${device.name} is powered off.`}</p>}
+   {!up&&<p className="svc-hint svc-warn">{deviceOnline(device)?`${device.name} has no IP address yet — set one ${device.modelKey==='cisco-sns-3615'?'under Interface › GigabitEthernet0 (or in the ADE-OS CLI)':'on the Desktop › IP Configuration'} first; services only answer on an address.`:`${device.name} is powered off.`}</p>}
    {cur==='http'&&<HttpPane svc={svc} setSvc={setSvc} tg={tg}/>}
    {cur==='dhcp'&&<DhcpPane net={net} apply={apply} note={note} up={Boolean(on('dhcp'))} tg={tg} svc={svc}/>}
    {cur==='dhcp6'&&<Dhcp6Pane net={net} apply={apply} note={note} tg={tg} svc={svc}/>}
@@ -50,8 +50,8 @@ export function ServerServices({board,device,rt,apply,note}:{board:Board;device:
    {cur==='tftp'&&<><h4>TFTP</h4><p className="svc-hint">Trivial FTP (UDP 69): no login — used to copy IOS images and configs (<code>copy running-config tftp:</code>). Files are shared with FTP.</p>
     {tg('tftp',Boolean(svc.tftp?.enabled),v=>setSvc({...svc,tftp:{enabled:v}},v?'TFTP on':'TFTP off'))}<FileList net={net} apply={apply}/></>}
    {cur==='ftp'&&<FtpPane net={net} svc={svc} apply={apply} setSvc={setSvc} note={note} tg={tg}/>}
-   {cur==='syslog'&&<SyslogPane board={board} device={device} rt={rt} svc={svc} setSvc={setSvc} tg={tg} ip={addr.ip}/>}
-   {cur==='ntp'&&<><h4>NTP</h4><p className="svc-hint">Serve time to the network (stratum 3). Clients set <code>ntp server {addr.ip??'<this server>'}</code>; logs and certificates need synced clocks.</p>
+   {cur==='syslog'&&<SyslogPane board={board} device={device} rt={rt} svc={svc} setSvc={setSvc} tg={tg} ip={effIp}/>}
+   {cur==='ntp'&&<><h4>NTP</h4><p className="svc-hint">Serve time to the network (stratum 3). Clients set <code>ntp server {effIp??'<this server>'}</code>; logs and certificates need synced clocks.</p>
     {tg('ntp',Boolean(svc.ntp?.master),v=>setSvc({...svc,ntp:{...svc.ntp,master:v,stratum:3}},v?'NTP server on':'NTP server off'))}</>}
    {cur==='aaa'&&<AaaPane svc={svc} setSvc={setSvc} note={note} tg={tg}/>}
    {cur==='email'&&<EmailPane svc={svc} setSvc={setSvc} note={note} tg={tg}/>}

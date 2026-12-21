@@ -7,6 +7,7 @@ import {withViewTransition} from './motion/viewTransition.ts';
 import {initHighlight} from './ui/highlightTokens';
 import './ui/highlight.css';
 import {ExamCenter} from './ui/ExamCenter';
+import {MemoryArcade} from './ui/MemoryArcade.tsx';
 import {requestOpen} from './ui/studio/bridge';
 import {StartScreen,type QuickTemplate} from './ui/onboarding/StartScreen';
 import {onboarding,useOnboarding,workspaceShown,setTier} from './ui/onboarding/onboarding';
@@ -139,11 +140,12 @@ const FIRST_KEY='network-atlas-visited';
 function LearnMenu({page,go,learn,onOpenStart,onFeedback}:{page:LabPage;go:(p:LabPage)=>void;learn:(p:Panel)=>void;onOpenStart:()=>void;onFeedback:()=>void}){
  const [open,setOpen]=useState(false),ref=useRef<HTMLDivElement>(null);
  useEffect(()=>{if(!open)return;const off=(e:PointerEvent)=>{if(!ref.current?.contains(e.target as Node))setOpen(false);};const k=(e:KeyboardEvent)=>{if(e.key==='Escape')setOpen(false);};window.addEventListener('pointerdown',off);window.addEventListener('keydown',k);return()=>{window.removeEventListener('pointerdown',off);window.removeEventListener('keydown',k);};},[open]);
- const learning=page==='career'||page==='exercises'||page==='guided';
+ const learning=page==='career'||page==='exercises'||page==='guided'||page==='arcade';
  return <div className="learn-menu" ref={ref}><button type="button" aria-haspopup="menu" aria-expanded={open} aria-pressed={learning} onClick={()=>setOpen(o=>!o)}>Learn ▾</button>
   {open&&<div className="learn-pop" role="menu" aria-label="Learn">
    <button role="menuitem" onClick={()=>{setOpen(false);go('career');}}>Career path</button>
    <button role="menuitem" onClick={()=>{setOpen(false);go('exercises');}}>Guided exercises</button>
+   <button role="menuitem" onClick={()=>{setOpen(false);go('arcade');}}>Memory Arcade — mnemonics &amp; recall games</button>
    <button role="menuitem" onClick={()=>{setOpen(false);learn('coach');}}>Ask Network Atlas — BGP, Home build &amp; Q&amp;A</button>
    <button role="menuitem" onClick={()=>{setOpen(false);learn('ccna');}}>CCNA 200-301 Study Plan (Labs + Pop Quizzes)</button>
    <button role="menuitem" onClick={()=>{setOpen(false);go('exams');}}>Certification Exam Center (CCNA, CCNP &amp; Arista)</button>
@@ -157,7 +159,7 @@ function LearnMenu({page,go,learn,onOpenStart,onFeedback}:{page:LabPage;go:(p:La
    <button role="menuitem" onClick={()=>{setOpen(false);onFeedback();}}>Report a bug / Feedback…</button>
   </div>}</div>;
 }
-function labPage():LabPage{let hash='';try{hash=location.hash.slice(1);}catch{/* sandboxed */}if(hash.startsWith('studio/'))return 'studio';if(hash==='exams/run')return 'exams';if(hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='career'||hash==='network'||hash==='studio'||hash==='exams')return hash;
+function labPage():LabPage{let hash='';try{hash=location.hash.slice(1);}catch{/* sandboxed */}if(hash.startsWith('studio/'))return 'studio';if(hash==='exams/run')return 'exams';if(hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='career'||hash==='network'||hash==='studio'||hash==='exams'||hash==='arcade')return hash;
  try{const first=!localStorage.getItem(FIRST_KEY)&&!localStorage.getItem('network-atlas-builder-v1');localStorage.setItem(FIRST_KEY,'1');if(first&&!hash)return 'career';}catch{/* private mode */}
  return 'network';}
 /* Always open on the level-select Start screen when visiting without a deep link (including inside sandboxed iframes like Meta Artifacts); automated Playwright runs (navigator.webdriver) still jump straight to the hash/workspace. */
@@ -180,7 +182,7 @@ function Workspace(){
  const ob=useOnboarding();
  const activeProj=useActiveProject();
  const activeExam=useActiveExam();
- const onBuilder=page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams';
+ const onBuilder=page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams'&&page!=='arcade';
  const [drawer,setDrawer]=useState(()=>innerWidth>=1100);
  function go(to:LabPage){if(!start&&page===to&&to==='studio')return;visit(to==='studio'?`studio/${lastStudioPhase()}`:to);}
  const panel=route.startsWith('network/')?route.slice(8) as Panel:undefined;
@@ -236,6 +238,7 @@ function Workspace(){
   else if(a.kind==='protolab'){requestLearnScreen({kind:'protolab',scenario:a.scenario});toNetwork();}
   else if(a.kind==='howto'){requestLearnScreen({kind:'howto',scenarioId:a.scenarioId,title:a.title});toNetwork();}
   else if(a.kind==='exams'){requestExamTrack(a.trackId);toPage('exams');}
+  else if(a.kind==='arcade'){toPage('arcade');}
  }
  function handleQuickStart(tpl:QuickTemplate){
   requestOpenProject(tpl.kind==='lab'&&tpl.labId?{kind:'lab',labId:tpl.labId,name:tpl.title}:{kind:'blank',name:tpl.title});
@@ -263,9 +266,9 @@ function Workspace(){
    </span>
    {/* v34 IA: the top bar is about where you are (workspaces); what to study lives under Learn ▾ */}
    <LearnMenu page={page} go={go} learn={p=>visit(`network/${p}`)} onOpenStart={openStart} onFeedback={openFeedback}/>
-   {LABS.filter(([id])=>id!=='career'&&id!=='exercises'&&id!=='guided'&&workspaceShown(ob.tier,id)).map(([id,name])=><button key={id} aria-pressed={page===id} onClick={()=>go(id)}>{name}</button>)}
+   {LABS.filter(([id])=>id!=='career'&&id!=='exercises'&&id!=='guided'&&id!=='arcade'&&workspaceShown(ob.tier,id)).map(([id,name])=><button key={id} aria-pressed={page===id} onClick={()=>go(id)}>{name}</button>)}
    {/* v49: workspaces tucked away while you learn are one visible click away (not only in Learn ▾) */}
-   {LABS.some(([id])=>id!=='career'&&id!=='exercises'&&id!=='guided'&&!workspaceShown(ob.tier,id))&&<button type="button" className="ws-more" title="Some workspaces are tucked away while you learn — show them all" onClick={()=>setTier('all')}>Show everything</button>}
+   {LABS.some(([id])=>id!=='career'&&id!=='exercises'&&id!=='guided'&&id!=='arcade'&&!workspaceShown(ob.tier,id))&&<button type="button" className="ws-more" title="Some workspaces are tucked away while you learn — show them all" onClick={()=>setTier('all')}>Show everything</button>}
    {/* v33 (B14): on phones the workspace tabs become one select (placed before .ws-util so compact phones never overflow) */}
    <select className="workspace-select" aria-label="Workspace" value={page} onChange={e=>{if(e.target.value==='__start'){openStart();return;}go(e.target.value as LabPage);}}>{LABS.map(([id,name])=><option key={id} value={id}>{name}</option>)}<option value="__start">Choose level / Start screen…</option></select>
    {/* the free width of the bar: Builder measures this slot and lays its "You are here" trail over it, so the trail shortens (or hides) instead of overlapping a button */}
@@ -311,7 +314,8 @@ function Workspace(){
    else if(l.kind==='drills'){requestLearnScreen({kind:'drills',deck:l.ref});go('network');}
    else{requestLearnScreen({kind:'path'});go('network');}
   }}/>}
-  {page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams'&&<Builder workRequest={!start&&route===workRequest?.view?workRequest:null} onWorkHandled={t=>setWorkRequest(v=>v===t?null:v)} panel={panel} onPanel={showPanel} view={page==='datacenter'?'dc':page==='world'?'world':page==='plans'?'plans':'network'} career={page==='career'} onNavigate={p=>go(p as LabPage)}/>}
+  {page==='arcade'&&!start&&<MemoryArcade onOpenExercise={id=>{saveExerciseState({id,startedAt:Date.now(),fresh:true,open:true});go('network');}} onBackToBuilder={()=>go('network')}/>}
+  {page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams'&&page!=='arcade'&&<Builder workRequest={!start&&route===workRequest?.view?workRequest:null} onWorkHandled={t=>setWorkRequest(v=>v===t?null:v)} panel={panel} onPanel={showPanel} view={page==='datacenter'?'dc':page==='world'?'world':page==='plans'?'plans':'network'} career={page==='career'} onNavigate={p=>go(p as LabPage)}/>}
  </>;
 }
 initHighlight(); /* v49: the saved highlight settings before the first paint */

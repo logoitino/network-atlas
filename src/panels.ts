@@ -612,8 +612,9 @@ export function portHitBox(d:D,slot:string,side?:PanelSide):{x:number;y:number;w
 /** CLI name of the out-of-band management port by platform (board slot Mgmt0). */
 export function mgmtCliName(d:D,brand?:string):string{
  const m=d.modelKey??d.reference??'',b=(brand??panelSpec(d).brand).toLowerCase();
- if(/^fpr-/.test(m))return 'Management1/1';if(/^c8300/.test(m))return 'GigabitEthernet0';if(/nexus/.test(m))return 'mgmt0';
- if(m==='arista-7804r4')return 'Management1/1';if(/^mx/.test(m))return 'fxp0';
+ if(/^fpr-/.test(m))return 'Management1/1';if(/^(c8300|c9800)/.test(m))return 'GigabitEthernet0';if(/nexus/.test(m))return 'mgmt0';
+ if(/^asr-?9001/i.test(m))return 'MgmtEth0/RSP0/CPU0/0';if(/^(asr-?99|cisco-88)/i.test(m))return 'MgmtEth0/RP0/CPU0/0';
+ if(m==='arista-7804r4')return 'Management1/1';if(/^(mx|srx|ptx)/.test(m))return 'fxp0';if(/^f5-/.test(m)||/f5/.test(b))return 'mgmt';
  return /cisco/.test(b)?'GigabitEthernet0/0':/arista/.test(b)?'Management1':/juniper/.test(b)?'em0':/aruba|hpe/.test(b)?'mgmt':/fortinet/.test(b)?'mgmt':/palo alto/.test(b)?'MGT':'eth0';
 }
 const MGMT_RE=/mgmt|management|\bem0\b|\bfxp0\b|\beth0\b|\bma1\b|\bmgt\b/i;

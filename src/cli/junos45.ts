@@ -90,7 +90,7 @@ export function junos45Parse(A:J45Api,d:Device,n:Any,lines:string[]):string|unde
   for(const [gn,G] of Object.entries(vg[nm]??{})){const v=((n.bgp??={asn:0,neighbors:[],networks:[]}).vrfs??={})[nm]??={neighbors:[],networks:[]};for(const [ip,pa] of Object.entries(G.nbrs))v.neighbors.push({ip,remoteAs:pa??G.peerAs??(G.type==='internal'?n.bgp.asn:0),group:gn});v.redistribute=['connected'];}}
  for(const r of (n.routes??[]) as Any[])if(r.vrf&&!inst[r.vrf])return fail('routing-instances',r.vrf,'error: routing instance not defined');
  for(const p of new Set([...famMpls,...mplsIf,...ldpIf])){const o=objOf({kind:'if',key:p});o.mplsJ={family:famMpls.has(p),mpls:mplsIf.has(p),ldp:ldpIf.has(p)};if(famMpls.has(p)&&mplsIf.has(p)&&ldpIf.has(p))o.mpls=true;}
- if(n.ldp&&n.ospf?.routerId)n.ldp.routerId=n.ospf.routerId;
+ {const jrid=n.ospf?.routerId??(n as {junosRouterId?:string}).junosRouterId;if(n.ldp&&jrid)n.ldp.routerId=jrid;const brid=(n as {junosBgpRid?:string}).junosBgpRid??jrid;if(n.bgp&&!n.bgp.routerId&&brid)n.bgp.routerId=brid;}
  // ---- policy → route-maps + lists
  for(const [nm,list] of Object.entries(comm))(n.communityLists??={})[nm]=[{action:'permit',communities:list,junos:true}];
  for(const [nm,terms] of Object.entries(pol)){const entries:Any[]=[];let seq=0;for(const [tn,t] of Object.entries(terms)){seq+=10;const set:Any={},match:Any={};

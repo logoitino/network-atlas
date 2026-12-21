@@ -48,9 +48,9 @@ export function iosxrRunning(d:Device):string{
  for(const [k,lb] of Object.entries(n.loopbacks??{}))if(lb.ip&&lb.mask){
   L.push(`interface Loopback${k}`,` ipv4 address ${lb.ip} ${lb.mask}`,'!');
  }
- const mg=(n as {mgmt?:{ip?:string;mask?:string;shutdown?:boolean}}).mgmt;
- if(mg?.ip&&mg.mask){
-  L.push(`interface MgmtEth0/${/^asr-?9001/i.test(String(d.modelKey??''))?'RSP0':'RP0'}/CPU0/0`,` ipv4 address ${mg.ip} ${mg.mask}`,...(mg.shutdown?[' shutdown']:[]),'!');
+ const mg=(n as {mgmt?:{ip?:string;mask?:string;shutdown?:boolean;description?:string}}).mgmt,mgDis=Boolean(mg?.shutdown)||d.disabled.includes('Mgmt0');
+ if((mg?.ip&&mg.mask)||mg?.description||mgDis){
+  L.push(`interface MgmtEth0/${/^asr-?9001/i.test(String(d.modelKey??''))?'RSP0':'RP0'}/CPU0/0`,...(mg?.description?[` description ${mg.description}`]:[]),...(mg?.ip&&mg.mask?[` ipv4 address ${mg.ip} ${mg.mask}`]:[]),...(mgDis?[' shutdown']:[]),'!');
  }
  for(const p of ports(d)){
   const c=n.ifaces?.[p] as (NonNullable<NetExt['ifaces']>[string]&IfExt)|undefined;
@@ -71,22 +71,28 @@ export function iosxrRunning(d:Device):string{
   for(const r of n.routes??[])L.push(`  ${r.prefix}/${mask2len(r.mask)} ${r.nextHop}${r.ad&&r.ad!==1?` ${r.ad}`:''}`);
   L.push(' !','!');
  }
- if(n.ospf){
-  L.push(`router ospf ${n.ospf.pid}`);
-  if(n.ospf.routerId)L.push(` router-id ${n.ospf.routerId}`);
-  const byArea=new Map<number,string[]>();
-  for(const p of ports(d)){
-   const c=n.ifaces?.[p];if(!c?.ip||!c.mask)continue;
-   const hit=n.ospf.networks.find(nw=>nw.net===c.ip||netOf(c.ip!,len2mask(32-mask2len(nw.wildcard==='0.0.0.0'?'255.255.255.255':nw.wildcard.split('.').map(o=>String(255-+o)).join('.'))))===nw.net);
-   if(hit){const l=byArea.get(hit.area)??[];l.push(cliName(d,p));byArea.set(hit.area,l);}
-  }
-  for(const [ar,ifs] of byArea){
-   L.push(` area ${ar}`);
-   for(const inf of ifs){L.push(`  interface ${inf}`,...((n.ospf.passive??[]).some(q=>q===inf||resolveIf(d,q)===resolveIf(d,inf))?['   passive enable']:[]),'  !');}
-   L.push(' !');
-  }
-  L.push('!');
- }
+ {const oaNum=(v:unknown)=>typeof v==='number'?v:v&&typeof v==='object'&&'area' in v?Number((v as {area:number}).area):undefined;
+  if(n.ospf||ports(d).some(p=>oaNum(n.ifaces?.[p]?.ospfArea)!==undefined)||Object.values(n.loopbacks??{}).some(l=>oaNum((l as {ospfArea?:unknown}).ospfArea)!==undefined)){
+   const os=n.ospf??{pid:1,networks:[]};
+   L.push(`router ospf ${os.pid}`);
+   if(os.routerId)L.push(` router-id ${os.routerId}`);
+   const byArea=new Map<number,string[]>();
+   for(const p of ports(d)){
+    const c=n.ifaces?.[p];
+    const oa=oaNum(c?.ospfArea)??(c?.ip&&c?.mask?os.networks.find(nw=>nw.net===c.ip||netOf(c.ip!,len2mask(32-mask2len(nw.wildcard==='0.0.0.0'?'255.255.255.255':nw.wildcard.split('.').map(o=>String(255-+o)).join('.'))))===nw.net)?.area:undefined);
+    if(oa!==undefined){const l=byArea.get(oa)??[];l.push(cliName(d,p));byArea.set(oa,l);}
+   }
+   for(const [k,lb] of Object.entries(n.loopbacks??{})){
+    const oa=oaNum((lb as {ospfArea?:unknown}).ospfArea)??(lb.ip&&lb.mask?os.networks.find(nw=>nw.net===lb.ip||netOf(lb.ip,len2mask(32-mask2len(nw.wildcard==='0.0.0.0'?'255.255.255.255':nw.wildcard.split('.').map(o=>String(255-+o)).join('.'))))===nw.net)?.area:undefined);
+    if(oa!==undefined){const l=byArea.get(oa)??[];l.push(`Loopback${k}`);byArea.set(oa,l);}
+   }
+   for(const [ar,ifs] of byArea){
+    L.push(` area ${ar}`);
+    for(const inf of ifs){L.push(`  interface ${inf}`,...((os.passive??[]).some(q=>q===inf||resolveIf(d,q)===resolveIf(d,inf))?['   passive enable']:[]),'  !');}
+    L.push(' !');
+   }
+   L.push('!');
+  }}
  if(n.bgp){
   L.push(`router bgp ${n.bgp.asn}`);
   if(n.bgp.routerId)L.push(` bgp router-id ${n.bgp.routerId}`);
@@ -172,8 +178,8 @@ function xrShow(b:Board,d:Device,s:XrSession,line:string,rt?:NetRuntime):CliResu
  if(line==='show ipv4 interface brief'||line==='show ip interface brief'){
   const rows:string[]=[];
   for(const [k,lb] of Object.entries(n.loopbacks??{}))rows.push(`${`Loopback${k}`.padEnd(28)}${(lb.ip??'unassigned').padEnd(16)}${(lb.shutdown?'Shutdown':'Up').padEnd(10)}${(lb.shutdown?'Down':'Up').padEnd(10)}default`);
-  const mg=(n as {mgmt?:{ip?:string;shutdown?:boolean}}).mgmt;
-  rows.push(`${`MgmtEth0/${/^asr-?9001/i.test(String(d.modelKey??''))?'RSP0':'RP0'}/CPU0/0`.padEnd(28)}${(mg?.ip??'unassigned').padEnd(16)}${(mg?.shutdown?'Shutdown':'Up').padEnd(10)}${(mg?.shutdown?'Down':'Up').padEnd(10)}default`);
+  const mg=(n as {mgmt?:{ip?:string;shutdown?:boolean}}).mgmt,mgDis=Boolean(mg?.shutdown)||d.disabled.includes('Mgmt0');
+  rows.push(`${`MgmtEth0/${/^asr-?9001/i.test(String(d.modelKey??''))?'RSP0':'RP0'}/CPU0/0`.padEnd(28)}${(mg?.ip??'unassigned').padEnd(16)}${(mgDis?'Shutdown':'Up').padEnd(10)}${(mgDis?'Down':'Up').padEnd(10)}default`);
   for(const p of ports(d)){
    const c=n.ifaces?.[p],st=portStat(b,d,p),adm=d.disabled.includes(p)?'Shutdown':'Up',pr=st.state==='up'&&!d.disabled.includes(p)?'Up':'Down';
    rows.push(`${cliName(d,p).padEnd(28)}${(c?.ip??'unassigned').padEnd(16)}${adm.padEnd(10)}${pr.padEnd(10)}default`);
@@ -251,11 +257,14 @@ function xrShow(b:Board,d:Device,s:XrSession,line:string,rt?:NetRuntime):CliResu
  }
  if(line==='show ospf interface'){
   if(!n.ospf)return out('% OSPF: Router process not configured');
+  const oaNum=(v:unknown)=>typeof v==='number'?v:v&&typeof v==='object'&&'area' in v?Number((v as {area:number}).area):undefined;
   const oMap=(n.ospf as {ifAreas?:Record<string,number>}).ifAreas??{};
-  const matchArea=(p:string)=>{if(oMap[p]!==undefined)return oMap[p];const ip=n.ifaces?.[p]?.ip;if(!ip)return undefined;const nw=n.ospf!.networks.find(x=>x.net===ip||(x.wildcard!=='0.0.0.0'&&ip2n(ip)&~ip2n(x.wildcard))===ip2n(x.net));return nw?.area;};
+  const matchArea=(p:string)=>{const oa=oaNum(n.ifaces?.[p]?.ospfArea);if(oa!==undefined)return oa;if(oMap[p]!==undefined)return oMap[p];const ip=n.ifaces?.[p]?.ip;if(!ip)return undefined;const nw=n.ospf!.networks.find(x=>x.net===ip||(x.wildcard!=='0.0.0.0'&&(ip2n(ip)&~ip2n(x.wildcard))===ip2n(x.net)));return nw?.area;};
+  const matchLo=(k:string)=>{const lb=n.loopbacks?.[k];const oa=oaNum((lb as {ospfArea?:unknown}|undefined)?.ospfArea);if(oa!==undefined)return oa;if(oMap[`Loopback${k}`]!==undefined)return oMap[`Loopback${k}`];const ip=lb?.ip;if(!ip)return undefined;return n.ospf!.networks.find(x=>x.net===ip)?.area;};
   const ifs=ports(d).filter(p=>n.ifaces?.[p]?.ip&&matchArea(p)!==undefined);
-  if(!ifs.length)return out([stamp,'% No OSPF-enabled interfaces'].join('\n'));
-  return out([stamp,...ifs.map(p=>{const st=portStat(b,d,p),dis=d.disabled.includes(p),up=st.state==='up'&&!dis;return `${cliName(d,p)} is ${dis?'administratively down':up?'up':'down'}, line protocol is ${up?'up':'down'}\n  Internet Address ${n.ifaces![p]!.ip}/${mask2len(n.ifaces![p]!.mask!)}, Area ${matchArea(p)}`;})].join('\n'));
+  const los=Object.keys(n.loopbacks??{}).filter(k=>n.loopbacks?.[k]?.ip&&matchLo(k)!==undefined);
+  if(!ifs.length&&!los.length)return out([stamp,'% No OSPF-enabled interfaces'].join('\n'));
+  return out([stamp,...ifs.map(p=>{const st=portStat(b,d,p),dis=d.disabled.includes(p),up=st.state==='up'&&!dis;return `${cliName(d,p)} is ${dis?'administratively down':up?'up':'down'}, line protocol is ${up?'up':'down'}\n  Internet Address ${n.ifaces![p]!.ip}/${mask2len(n.ifaces![p]!.mask!)}, Area ${matchArea(p)}`;}),...los.map(k=>{const lb=n.loopbacks![k];return `Loopback${k} is up, line protocol is up\n  Internet Address ${lb.ip}/${mask2len(lb.mask||'255.255.255.255')}, Area ${matchLo(k)}`;})].join('\n'));
  }
  if(line==='show arp'||line==='show ip arp'){
   const a=rt?.arp(b,d.id)??[];
@@ -324,20 +333,41 @@ export function runIosXr(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  }
 
  // ---- Configuration mode (candidate state in xs.xrCand) ----
- const ensureCand=():XrCand=>xs.xrCand?{net:structuredClone(xs.xrCand.net),disabled:[...xs.xrCand.disabled],...(xs.xrCand.name?{name:xs.xrCand.name}:{})}:{net:cloneNet(d),disabled:[...d.disabled]};
+ const ensureCand=():XrCand=>{
+  if(xs.xrCand)return {net:structuredClone(xs.xrCand.net),disabled:[...xs.xrCand.disabled],...(xs.xrCand.name?{name:xs.xrCand.name}:{})};
+  const net=cloneNet(d);
+  const o=net.ospf as (NonNullable<NetExt['ospf']>&{ifAreas?:Record<string,number>})|undefined;
+  if(o){
+   const oaNum=(v:unknown)=>typeof v==='number'?v:v&&typeof v==='object'&&'area' in v?Number((v as {area:number}).area):undefined;
+   const nextIfAreas:Record<string,number>={};
+   const hadIfAreas=o.ifAreas!==undefined;
+   for(const p of ports(d)){
+    const oa=oaNum(net.ifaces?.[p]?.ospfArea)??(net.ifaces?.[p]?.ip?o.networks.find(nw=>nw.wildcard==='0.0.0.0'&&nw.net===net.ifaces![p]!.ip)?.area:undefined);
+    if(oa!==undefined)nextIfAreas[p]=oa;
+   }
+   for(const [k,lb] of Object.entries(net.loopbacks??{})){
+    const oa=oaNum((lb as {ospfArea?:unknown}).ospfArea)??(lb.ip?o.networks.find(nw=>nw.wildcard==='0.0.0.0'&&nw.net===lb.ip)?.area:undefined);
+    if(oa!==undefined)nextIfAreas[`Loopback${k}`]=oa;
+   }
+   if(hadIfAreas||Object.keys(nextIfAreas).length>0)o.ifAreas=nextIfAreas;
+  }
+  return {net,disabled:[...d.disabled]};
+ };
  const stage=(fn:(c:XrCand)=>string|void,next:Partial<XrSession>={}):CliResult=>{
   const c=ensureCand();c.net.ipRouting=true;c.net.saved=true;
   const err=fn(c);if(typeof err==='string'&&err.startsWith('%'))return out(err);
   return out(err??'',b,{...next,xrCand:c});
  };
- const syncXrOspf=(c:XrCand)=>{
+ const syncXrOspf=(c:XrCand,dropIp?:string)=>{
   const o=c.net.ospf as (NonNullable<NetExt['ospf']>&{ifAreas?:Record<string,number>})|undefined;if(!o?.ifAreas)return;
   const nets:{net:string;wildcard:string;area:number}[]=[];
+  const devIps=new Set<string>([...(dropIp?[dropIp]:[]),...ports(d).flatMap(p=>[d.net?.ifaces?.[p]?.ip,c.net.ifaces?.[p]?.ip]),...Object.values(d.net?.loopbacks??{}).map(l=>l.ip),...Object.values(c.net.loopbacks??{}).map(l=>l.ip)].filter((x):x is string=>Boolean(x)));
   for(const [k,ar] of Object.entries(o.ifAreas)){
-   const ip=/^Loopback\d+$/i.test(k)?c.net.loopbacks?.[k.replace(/\D/g,'')]?.ip:c.net.ifaces?.[k]?.ip;
-   if(ip&&!nets.some(x=>x.net===ip))nets.push({net:ip,wildcard:'0.0.0.0',area:ar});
+   if(/^Loopback\d+$/i.test(k)){const lk=k.replace(/\D/g,'');const lb=c.net.loopbacks?.[lk] as {ip?:string;ospfArea?:{pid:number;area:number}}|undefined;if(lb){lb.ospfArea={pid:o.pid,area:ar};if(lb.ip&&!nets.some(x=>x.net===lb.ip))nets.push({net:lb.ip,wildcard:'0.0.0.0',area:ar});}}
+   else{c.net.ifaces??={};const ic=(c.net.ifaces[k]??={});ic.ospfArea={pid:o.pid,area:ar};if(ic.ip&&!nets.some(x=>x.net===ic.ip))nets.push({net:ic.ip,wildcard:'0.0.0.0',area:ar});}
   }
-  o.networks=nets;
+  const kept=o.networks.filter(x=>x.wildcard!=='0.0.0.0'||!devIps.has(x.net));
+  o.networks=[...kept,...nets.filter(nw=>!kept.some(k=>k.net===nw.net&&k.wildcard===nw.wildcard))];
  };
  if(line0==='abort')return out('',b,{xrMode:'exec',xrPort:undefined,xrArea:undefined,xrNbr:undefined,xrCand:undefined});
  if(line0==='root')return out('',b,{xrMode:'config',xrPort:undefined,xrArea:undefined,xrNbr:undefined});
@@ -381,11 +411,28 @@ export function runIosXr(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
 
  // `router static`
  if(/^router static$/i.test(line0))return out('',b,{xrMode:'static'});
+ if(/^no router ospf(?:\s+\S+)?$/i.test(line0))return stage(c=>{delete c.net.ospf;for(const ic of Object.values(c.net.ifaces??{}))delete ic.ospfArea;for(const lb of Object.values(c.net.loopbacks??{}))delete (lb as {ospfArea?:unknown}).ospfArea;});
  if(/^router ospf (\S+)$/i.test(line0)){const pid=Number(line0.split(' ')[2])||1;return stage(c=>{c.net.ospf??={pid,networks:[]};},{xrMode:'ospf'});}
  if((m=line0.match(/^router isis (\S+)$/i))){const tag=m[1];return stage(c=>{c.net.isis={...(c.net.isis??{}),tag};},{xrMode:'isis'});}
  if((m=line0.match(/^router bgp (\d+)$/i))){const asn=+m[1];return stage(c=>{c.net.bgp??={asn,neighbors:[],networks:[]};c.net.bgp.asn=asn;},{xrMode:'bgp'});}
 
- // `interface ...` (in global config, if, or ospf-area!)
+ // `no interface ...` & `interface ...` (in global config, if, or ospf-area!)
+ if((m=line0.match(/^no interface (\S+(?: \d\S*)?)$/i))){
+  const rawIf=m[1].replace(/\s+/g,'');
+  if(mode==='ospf-area'||mode==='ospf-if'){
+   const p=resolveIf(candDev(),rawIf);
+   if(!p&&!/^Loopback\d+$/i.test(rawIf))return out(`% Invalid interface ${rawIf}`);
+   const key=p??`Loopback${rawIf.replace(/\D/g,'')}`;
+   return stage(c=>{
+    const o=c.net.ospf as (NonNullable<NetExt['ospf']>&{ifAreas?:Record<string,number>})|undefined;
+    if(o?.ifAreas)delete o.ifAreas[key];
+    if(p&&c.net.ifaces?.[p])delete c.net.ifaces[p].ospfArea;
+    if(/^Loopback\d+$/i.test(key)){const lk=key.replace(/\D/g,'');if(c.net.loopbacks?.[lk])delete (c.net.loopbacks[lk] as {ospfArea?:unknown}).ospfArea;}
+    syncXrOspf(c);
+   });
+  }
+  if(/^Loopback\d+$/i.test(rawIf)){const k=rawIf.replace(/\D/g,'');return stage(c=>{const oldIp=c.net.loopbacks?.[k]?.ip;delete c.net.loopbacks?.[k];const o=c.net.ospf as {ifAreas?:Record<string,number>}|undefined;if(o?.ifAreas)delete o.ifAreas[`Loopback${k}`];syncXrOspf(c,oldIp);});}
+ }
  if((m=line0.match(/^interface (\S+(?: \d\S*)?)$/i))){
   const rawIf=m[1].replace(/\s+/g,'');
   if(mode==='ospf-area'||mode==='ospf-if'){
@@ -409,7 +456,7 @@ export function runIosXr(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
   if(/^MgmtEth/i.test(rawIf))return out('',b,{xrMode:'if',xrPort:'Mgmt0'});
   const sm=rawIf.match(/^(.+)\.(\d+)$/);
   if(sm){const p=resolveIf(candDev(),sm[1]);if(!p)return out(`% Invalid interface ${rawIf}`);return out('',b,{xrMode:'if',xrPort:`${p}.${sm[2]}`});}
-  const p=resolveIf(candDev(),rawIf);if(!p)return out(`% Invalid interface ${rawIf}`);
+  const p=resolveIf(candDev(),rawIf);if(!p)return out(`% Invalid interface ${rawIf} (available: ${ports(d).slice(0,4).map(q=>cliName(d,q)).join(', ')})`);
   return out('',b,{xrMode:'if',xrPort:p});
  }
 
@@ -417,12 +464,17 @@ export function runIosXr(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
   const kp=xs.xrPort;
   if(kp==='Mgmt0'){
    if((m=line0.match(/^(?:ipv4|ip) address (\S+)(?: (\S+))?$/i))){const pc=m[2]?{ip:m[1],mask:m[2]}:parseCidr(m[1]);if(!pc||!isIp(pc.ip)||!isMask(pc.mask))return out('% Bad IPv4 address');return stage(c=>{const mg=((c.net as {mgmt?:{ip?:string;mask?:string;shutdown?:boolean}}).mgmt??={});mg.ip=pc.ip;mg.mask=pc.mask;});}
-   if(/^(no )?shutdown$/i.test(line0))return stage(c=>{const mg=((c.net as {mgmt?:{shutdown?:boolean}}).mgmt??={});mg.shutdown=!line0.toLowerCase().startsWith('no ');});
+   if(/^no (?:ipv4|ip) address$/i.test(line0))return stage(c=>{const mg=(c.net as {mgmt?:{ip?:string;mask?:string}}).mgmt;if(mg){delete mg.ip;delete mg.mask;}});
+   if((m=line0.match(/^(no )?description(?: (.+))?$/i)))return stage(c=>{const mg=((c.net as {mgmt?:{description?:string}}).mgmt??={});if(m![1])delete mg.description;else mg.description=m![2];});
+   if(/^(no )?shutdown$/i.test(line0))return stage(c=>{const down=!line0.toLowerCase().startsWith('no ');const mg=((c.net as {mgmt?:{shutdown?:boolean}}).mgmt??={});if(down)mg.shutdown=true;else delete mg.shutdown;c.disabled=c.disabled.filter(x=>x!=='Mgmt0');});
    return out('');
   }
   if(/^Loopback\d+$/i.test(kp)){
    const k=kp.replace(/\D/g,'');
-   if((m=line0.match(/^(?:ipv4|ip) address (\S+)(?: (\S+))?$/i))){const pc=m[2]?{ip:m[1],mask:m[2]}:parseCidr(m[1]);if(!pc||!isIp(pc.ip)||!isMask(pc.mask))return out('% Bad IPv4 address');return stage(c=>{(c.net.loopbacks??={})[k]={ip:pc.ip,mask:pc.mask};syncXrOspf(c);});}
+   if((m=line0.match(/^(?:ipv4|ip) address (\S+)(?: (\S+))?$/i))){const pc=m[2]?{ip:m[1],mask:m[2]}:parseCidr(m[1]);if(!pc||!isIp(pc.ip)||!isMask(pc.mask))return out('% Bad IPv4 address');return stage(c=>{const oldIp=c.net.loopbacks?.[k]?.ip;(c.net.loopbacks??={})[k]={...(c.net.loopbacks?.[k]??{}),ip:pc.ip,mask:pc.mask};syncXrOspf(c,oldIp);});}
+   if(/^no (?:ipv4|ip) address$/i.test(line0))return stage(c=>{if(c.net.loopbacks?.[k]){const oldIp=c.net.loopbacks[k].ip;c.net.loopbacks[k].ip='';c.net.loopbacks[k].mask='';syncXrOspf(c,oldIp);}});
+   if((m=line0.match(/^(no )?description(?: (.+))?$/i)))return stage(c=>{const lb=((c.net.loopbacks??={})[k]??={ip:'',mask:''});if(m![1])delete lb.description;else lb.description=m![2];});
+   if(/^(no )?shutdown$/i.test(line0))return stage(c=>{const lb=((c.net.loopbacks??={})[k]??={ip:'',mask:''});if(/^shutdown$/i.test(line0))lb.shutdown=true;else delete lb.shutdown;});
    return out('');
   }
   if(kp.includes('.')){
@@ -431,13 +483,13 @@ export function runIosXr(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
    if((m=line0.match(/^(?:ipv4|ip) address (\S+)(?: (\S+))?$/i))){const pc=m[2]?{ip:m[1],mask:m[2]}:parseCidr(m[1]);if(!pc||!isIp(pc.ip)||!isMask(pc.mask))return out('% Bad IPv4 address');return stage(c=>{const ic=(c.net.ifaces??={})[p]??={};(ic.sub??={})[sk]={...(ic.sub?.[sk]??{vlan:+sk}),ip:pc.ip,mask:pc.mask};});}
    return out('');
   }
-  if((m=line0.match(/^description (.+)$/i)))return stage(c=>{(c.net.ifaces??={})[kp]={...(c.net.ifaces?.[kp]??{}),description:m![1]};});
+  if((m=line0.match(/^(no )?description(?: (.+))?$/i)))return stage(c=>{const ic=((c.net.ifaces??={})[kp]??={});if(m![1])delete ic.description;else ic.description=m![2];});
   if((m=line0.match(/^mtu (\d+)$/i)))return stage(c=>{((c.net.ifaces??={})[kp]??={}).mtu=+m![1];});
   if((m=line0.match(/^(?:ipv4|ip) address (\S+)(?: (\S+))?$/i))){
    const pc=m[2]?{ip:m[1],mask:m[2]}:parseCidr(m[1]);if(!pc||!isIp(pc.ip)||!isMask(pc.mask))return out('% Bad IPv4 address');
-   return stage(c=>{(c.net.ifaces??={})[kp]={...(c.net.ifaces?.[kp]??{}),ip:pc.ip,mask:pc.mask,routed:true};syncXrOspf(c);});
+   return stage(c=>{const oldIp=c.net.ifaces?.[kp]?.ip;(c.net.ifaces??={})[kp]={...(c.net.ifaces?.[kp]??{}),ip:pc.ip,mask:pc.mask,routed:true};syncXrOspf(c,oldIp);});
   }
-  if((m=line0.match(/^no (?:ipv4|ip) address$/i)))return stage(c=>{if(c.net.ifaces?.[kp]){delete c.net.ifaces[kp].ip;delete c.net.ifaces[kp].mask;syncXrOspf(c);}});
+  if((m=line0.match(/^no (?:ipv4|ip) address$/i)))return stage(c=>{if(c.net.ifaces?.[kp]){const oldIp=c.net.ifaces[kp].ip;delete c.net.ifaces[kp].ip;delete c.net.ifaces[kp].mask;syncXrOspf(c,oldIp);}});
   if((m=line0.match(/^ipv6 address (\S+\/\d+)$/i))){const [addr,l]=m[1].split('/');return stage(c=>{const ic=(c.net.ifaces??={})[kp]??={};ic.ipv6={...(ic.ipv6??{}),addresses:[...(ic.ipv6?.addresses??[]).filter(a=>a.addr!==addr),{addr,len:+l}]};c.net.ipv6Routing=true;});}
   if(/^shutdown$/i.test(line0))return stage(c=>{if(!c.disabled.includes(kp))c.disabled.push(kp);});
   if(/^no shutdown$/i.test(line0))return stage(c=>{c.disabled=c.disabled.filter(x=>x!==kp);});
@@ -454,6 +506,7 @@ export function runIosXr(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
 
  if(mode==='ospf'||mode==='ospf-area'||mode==='ospf-if'){
   if((m=line0.match(/^router-id (\S+)$/i))){if(!isIp(m[1]))return out('% Invalid router-id');return stage(c=>{c.net.ospf!.routerId=m![1];});}
+  if(/^no router-id(?:\s+\S+)?$/i.test(line0))return stage(c=>{delete c.net.ospf!.routerId;});
   if((m=line0.match(/^area (\S+)$/i))){const ar=isIp(m[1])?ip2n(m[1]):+m[1];return out('',b,{xrMode:'ospf-area',xrArea:ar});}
   if(/^bfd minimum-interval (\d+)$/i.test(line0)){const tx=+line0.split(/\s+/)[2];return stage(c=>{c.net.ospf!.bfd=true;if(xs.xrPort&&c.net.ifaces?.[xs.xrPort]){c.net.ifaces[xs.xrPort].bfd=true;c.net.ifaces[xs.xrPort].bfdTimers={tx,rx:tx,mult:3};}});}
   if(/^bfd fast-detect$/i.test(line0))return stage(c=>{c.net.ospf!.bfd=true;if(xs.xrPort&&c.net.ifaces?.[xs.xrPort])c.net.ifaces[xs.xrPort].bfd=true;});

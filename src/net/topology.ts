@@ -515,7 +515,7 @@ export function mgmtCfg(d:Device):{ip?:string;mask?:string;gateway?:string;shutd
 export function mgmtInVrf(d:Device):boolean{const v=mgmtCfg(d)?.vrf;return !(v!==undefined&&/^(default|global|inet\.0)$/i.test(v));}
 /** Linux NOSes whose system services (image fetch, NTP, syslog, DNS, SSH client) run in the mgmt VRF by default */
 export const mgmtVrfServices=(d:Device)=>['cumulus','sonic','nvos','nvue'].includes(cliFlavor(d) as string);
-export function mgmtIfName(d:Device):string{const f=cliFlavor(d) as string;return f==='nxos'?'mgmt0':f==='eos'?'Management1':f==='junos'?(/^(mx|srx)/.test(String(d.reference??d.modelKey))?'fxp0':'em0'):f==='cumulus'||f==='sonic'||f==='fboss'||f==='nvue'||f==='nvos'?'eth0':f==='iosxr'?(d.modelKey==='asr9001'?'MgmtEth0/RSP0/CPU0/0':'MgmtEth0/RP0/CPU0/0'):f==='aruba'?'mgmt':f==='panos'?'mgt':f==='aoscx'?'mgmt':f==='ios'?(d.kind==='switch'&&d.modelKey!=='c9800-40'?'GigabitEthernet0/0':'GigabitEthernet0'):'mgmt0';}
+export function mgmtIfName(d:Device):string{const f=cliFlavor(d) as string;return f==='nxos'?'mgmt0':f==='eos'&&!/7804/.test(String(d.modelKey??''))?'Management1':f==='junos'?(/^(mx|srx|ptx)/.test(String(d.reference??d.modelKey))?'fxp0':'em0'):f==='cumulus'||f==='sonic'||f==='fboss'||f==='nvue'||f==='nvos'?'eth0':f==='iosxr'?(/^asr-?9001/i.test(String(d.modelKey??''))?'MgmtEth0/RSP0/CPU0/0':'MgmtEth0/RP0/CPU0/0'):f==='aruba'||f==='aoscx'||f==='f5'?'mgmt':f==='panos'?'MGT':f==='ios'&&!/^fpr-/.test(String(d.modelKey??''))?(d.kind==='switch'&&d.modelKey!=='c9800-40'?'GigabitEthernet0/0':'GigabitEthernet0'):portDisplayName(d,'Mgmt0','cli');}
 /** Devices joined by cables (and stack membership): the reach of any L2 control-plane hello. Memoised per board revision. */
 const CC_MEMO=new WeakMap<Board,Map<string,string>>();
 export function cableComp(b:Board):Map<string,string>{let m=CC_MEMO.get(b);if(m)return m;const par=new Map<string,string>();for(const d of b.devices)par.set(d.id,d.id);
@@ -554,6 +554,15 @@ function buildIfs(b:Board,peer:Ctx['peer']){
   const phys=(p:string):L3If=>{const c=cfg[p]??{};return {key:pk(d.id,p),dev:d,name:ifName(d,p),kind:'phys',port:p,ip:isIp(c.ip)?c.ip:undefined,mask:isIp(c.mask)?c.mask:undefined,mac:macFor(d.id,p),up:on&&linkUp(d,p),admin:!d.disabled.includes(p),speed:portSpeed(d,p),cost:c.ospfCost,helper:d.net?.helpers?.[p]??c.helper,method:isIp(c.ip)?'manual':'unset',...((c as {vrf?:string}).vrf?{vrf:(c as {vrf?:string}).vrf}:{})};}; /* `vrf forwarding X` / `ip vrf forwarding X` */
   const subs=(p:string,parent:L3If)=>{for(const [k,s] of Object.entries(cfg[p]?.sub??{}))list.push({...parent,...((s as {vrf?:string}).vrf?{vrf:(s as {vrf?:string}).vrf}:{}),key:pk(d.id,p+'.'+k),name:`${parent.name}.${k}`,kind:'sub',vlan:s.vlan,ip:isIp(s.ip)?s.ip:undefined,mask:isIp(s.mask)?s.mask:undefined,helper:d.net?.helpers?.[p+'.'+k]??d.net?.helpers?.[`${parent.name}.${k}`]??s.helper,method:isIp(s.ip)?'manual':'unset'});};
   if(isHostDev(d)){
+   if(d.modelKey==='cisco-sns-3615'){
+    const h=hostAddressOf(d);
+    for(const p of ports(d)){
+     const c=cfg[p]??{},ip=c.ip??(p==='Cu2'?h.ip:undefined),mask=c.mask??(p==='Cu2'?h.mask:undefined);
+     if(isIp(ip)&&isIp(mask))list.push({key:pk(d.id,p),dev:d,name:ifName(d,p),kind:'nic',port:p,ip,mask,mac:macFor(d.id,p),up:on&&linkUp(d,p),admin:!d.disabled.includes(p),speed:portSpeed(d,p),method:'manual'});
+    }
+    if(!list.length){const nic=ports(d).find(p=>linkUp(d,p))??'Cu2';list.push({key:pk(d.id,nic),dev:d,name:ifName(d,nic),kind:'nic',port:nic,ip:h.ip,mask:h.mask,mac:macFor(d.id,nic),up:on&&linkUp(d,nic),admin:!d.disabled.includes(nic),speed:portSpeed(d,nic),method:h.mode==='static'&&h.ip?'manual':'unset'});}
+    continue;
+   }
    const bond=d.net?.hostExtra?.bond;const nic=bond?.members.length?(bond.members.find(p=>linkUp(d,p))??bond.members[0]):d.kind==='phone'?'Cu1':ports(d).find(p=>linkUp(d,p))??(peer.has(pk(d.id,'WLAN'))?'WLAN':undefined)??ports(d).find(p=>peer.has(pk(d.id,p)))??ports(d)[0];
    // an IP phone learns its voice VLAN from the switch (CDP/LLDP-MED) and tags its own traffic with it
    const sw=d.kind==='phone'?peer.get(pk(d.id,'Cu1'))?.peer:undefined,vv=(()=>{const t=Number((d.net?.host as {vlanTag?:number}|undefined)?.vlanTag);if(t>=1&&t<=4094)return t; /* Windows `Set-NetAdapter -VlanID N`: the NIC tags every frame with N (the switch port must carry N tagged) */return sw&&sw.dev.kind==='switch'?voiceOf(sw.dev,sw.port):undefined;})();
@@ -993,13 +1002,13 @@ function buildVteps(c:Ctx):Map<string,Vtep[]>{const out=new Map<string,Vtep[]>()
  return out;}
 
 /* ---------------- OSPF, BGP, RIB ---------------- */
-export function ospfArea(d:Device,i:L3If):number|undefined{if(!i.ip||!i.up||i.vip)return;if(i.kind==='tun'){const tun=ipsecOf(d).find(t=>t.name===i.name);if(tun?.ospfArea!==undefined)return tun.ospfArea;}const ic=ifCfgOf(i) as {ospfArea?:number|{pid:number;area:number}}|undefined;if(ic?.ospfArea!==undefined)return typeof ic.ospfArea==='number'?ic.ospfArea:ic.ospfArea.area;const o=d.net?.ospf;if(!o)return;for(const n of o.networks??[])if(isIp(n.net)&&isIp(n.wildcard)&&wildcardMatch(i.ip,n.net,n.wildcard))return n.area;}
+export function ospfArea(d:Device,i:L3If):number|undefined{if(!i.ip||!i.up||i.vip)return;const o=d.net?.ospf;if(i.kind==='tun'){const tun=ipsecOf(d).find(t=>t.name===i.name);if(tun?.ospfArea!==undefined&&o)return tun.ospfArea;}if(!o)return;const ic=ifCfgOf(i) as {ospfArea?:number|{pid:number;area:number}}|undefined;if(ic?.ospfArea!==undefined)return typeof ic.ospfArea==='number'?ic.ospfArea:ic.ospfArea.area;for(const n of o.networks??[])if(isIp(n.net)&&isIp(n.wildcard)&&wildcardMatch(i.ip,n.net,n.wildcard))return n.area;}
 /** `passive-interface default` is stored as 'default'; `no passive-interface X` under it as '!X'. */
 export const isPassive=(d:Device,i:L3If)=>{const L=(d.net?.ospf?.passive??[]).map(p=>p.toLowerCase());const names=[i.name,shortIf(i.name),i.port??'',...(i.kind==='sub'?[`${i.port}.${i.vlan}`]:[])].map(x=>x.toLowerCase()).filter(Boolean);
  if(i.kind==='loop')return true;if(L.some(q=>q.startsWith('!')&&names.includes(q.slice(1))))return false;return L.includes('default')||L.some(q=>names.includes(q));};
 /** Is the static next hop inside the subnet of one of the device's own configured interfaces that is down? */
 export function staticOnDownIf(c:Ctx,d:Device,nh:string):L3If|undefined{const own=(c.ifs.get(d.id)??[]).filter(i=>i.ip&&i.mask&&!i.vip&&sameNet(nh,i.ip,i.mask));return own.length&&!own.some(i=>i.up)?own[0]:undefined;}
-export function routerId(d:Device,ifs:L3If[]):string{const r=d.net?.ospf?.routerId??d.net?.bgp?.routerId;if(isIp(r))return r;const hi=(l:L3If[])=>l.filter(i=>i.ip&&i.up).map(i=>i.ip!).sort((x,y)=>ip2n(y)-ip2n(x))[0];return hi(ifs.filter(i=>i.kind==='loop'))??hi(ifs)??'0.0.0.0';}
+export function routerId(d:Device,ifs:L3If[]):string{const r=d.net?.ospf?.routerId??(d.net as {junosRouterId?:string}|undefined)?.junosRouterId??d.net?.bgp?.routerId;if(isIp(r))return r;const hi=(l:L3If[])=>l.filter(i=>i.ip&&i.up).map(i=>i.ip!).sort((x,y)=>ip2n(y)-ip2n(x))[0];return hi(ifs.filter(i=>i.kind==='loop'))??hi(ifs)??'0.0.0.0';}
 
 /** Control-plane CPU load from looping broadcasts punted to the CPU (ARP, unknown flooding); CoPP polices the punt rate.
     Above 90 % the CPU misses OSPF hellos / BGP keepalives and adjacencies drop. */
@@ -1025,7 +1034,7 @@ export const eigrpOn=(d:Device,e:import('./types.ts').EigrpCfg,i:L3If)=>{if(e.fa
  return (e.networks??[]).some(n=>isIp(n.net)&&(n.wildcard&&isIp(n.wildcard)?wildcardMatch(i.ip!,n.net,n.wildcard):n.net==='0.0.0.0'||classful(n.net)===classful(i.ip!)));};
 export const inList=(L:string[]|undefined,i:L3If)=>{const l=(L??[]).map(x=>x.toLowerCase());const names=[i.name,shortIf(i.name),i.port??'',...(i.kind==='sub'?[`${i.port}.${i.vlan}`]:[])].map(x=>x.toLowerCase()).filter(Boolean);
  if(l.some(q=>q.startsWith('!')&&names.includes(q.slice(1))))return false;return l.includes('default')||l.some(q=>names.includes(q));};
-export const ifCfgOf=(i:L3If)=>{const d=i.dev;const v=/^Vlan(\d+)$/i.exec(i.name)?.[1];return (v?d.net?.svis?.[v]:i.port?d.net?.ifaces?.[i.port]:undefined) as import('./types.ts').IfaceCfg|undefined;};
+export const ifCfgOf=(i:L3If)=>{const d=i.dev;if(i.kind==='loop')return d.net?.loopbacks?.[i.name.replace(/^Loopback/i,'')] as import('./types.ts').IfaceCfg|undefined;const v=/^Vlan(\d+)$/i.exec(i.name)?.[1];return (v?d.net?.svis?.[v]:i.port?d.net?.ifaces?.[i.port]:undefined) as import('./types.ts').IfaceCfg|undefined;};
 /** Peer tunnel L3If key for point-to-point GRE / IPsec VTI tunnels so dynamic routing (OSPF / EIGRP / RIP) forms adjacencies across TunnelN. */
 export function peerTunKey(c:Ctx,i:L3If):string|undefined{
  if(i.kind!=='tun'||!i.up||!i.ip||!i.mask)return undefined;
@@ -1182,7 +1191,7 @@ function buildRouting(c:Ctx){
  for(const d of c.b.devices){
   if(d.kind==='patch')continue;if(hit&&isRouterDev(d))continue;
   let list:RouteEntry[]=connected(d);
-  if(isHostDev(d)){const nic=c.ifs.get(d.id)![0],gw=hostAddressOf(d).gateway;if(nic?.ip&&nic.up&&isIp(gw)){const gi=viaIf(list,gw);list.push({code:'S*',prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:gw,iface:gi??nic.name,ad:1,metric:0});}
+  if(isHostDev(d)){const ifs=c.ifs.get(d.id)??[],gw=hostAddressOf(d).gateway,gi=isIp(gw)?viaIf(list,gw):undefined,nic=(gi?ifs.find(i=>i.name===gi&&i.up):undefined)??ifs.find(i=>i.ip&&i.up)??ifs[0];if(nic?.ip&&nic.up&&isIp(gw)){list.push({code:'S*',prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:gw,iface:gi??nic.name,ad:1,metric:0});}
    for(const s of d.net?.hostExtra?.routes??[]){if(!isIp(s.nextHop))continue;const iface=viaIf(list,s.nextHop);if(iface)list.push({code:s.mask==='0.0.0.0'?'S*':'S',prefix:netOf(s.prefix,s.mask),mask:s.mask,nextHop:s.nextHop,iface,ad:1,metric:0});}
    pre.set(d.id,list);continue;}
   list=[...list,...(ospfRoutes.get(d.id)??[])];

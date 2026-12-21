@@ -600,7 +600,7 @@ function buildGuideIn(target:Board,probes:{label:string;from:string;ip?:string;t
   const f=flavorOf(d),L=mask2len(m.mask),gw=m.gateway??'';
   const lines:Record<string,string[]>={nxos:['interface mgmt0',' vrf member management',` ip address ${m.ip}/${L}`,'vrf context management',` ip route 0.0.0.0/0 ${gw}`],
    eos:['vrf instance MGMT','interface Management1',' vrf MGMT',` ip address ${m.ip}/${L}`,`ip route vrf MGMT 0.0.0.0/0 ${gw}`],
-   junos:[`set system management-instance`,`set interfaces em0 unit 0 family inet address ${m.ip}/${L}`,`set routing-instances mgmt_junos routing-options static route 0.0.0.0/0 next-hop ${gw}`],
+   junos:[`set system management-instance`,`set interfaces ${portDisplayName(d,'Mgmt0','cli')} unit 0 family inet address ${m.ip}/${L}`,`set routing-instances mgmt_junos routing-options static route 0.0.0.0/0 next-hop ${gw}`],
    aruba:['interface mgmt',' no shutdown',` ip static ${m.ip}/${L}`,` default-gateway ${gw}`],
    ios:[`interface ${d.kind==='switch'?'GigabitEthernet0/0':'GigabitEthernet0'}`,' vrf forwarding Mgmt-vrf',` ip address ${m.ip} ${m.mask}`,`ip route vrf Mgmt-vrf 0.0.0.0 0.0.0.0 ${gw}`]};
   const ping:Record<string,string>={nxos:`ping ${gw} vrf management`,eos:`ping vrf MGMT ${gw}`,junos:`ping routing-instance mgmt_junos ${gw}`,aruba:`ping ${gw} vrf mgmt`,ios:`ping vrf Mgmt-vrf ${gw}`};

@@ -95,7 +95,7 @@ const cliNameRaw=(d:Device,p:string):string=>{
   /* Catalyst StackWise: IOS-XE names the stack ports StackPort<member>/<n> (show switch stack-ports); Junos VC ports keep their printed et-0/1/x */
   const sk=/^Sk(\d+)$/.exec(p);if(sk&&flavorOf(d)==='ios'&&(!h||/^Stack/i.test(h)))return `StackPort1/${sk[1]}`; /* member number applied by cliName */
   return h&&!/^(Sk|Pwr|Out|Con|Usb|Ser)\d+$/.test(h)?h:genericPortName(p);}
- if(p==='Mgmt0'){const f0=flavorOf(d);return f0==='nxos'?'mgmt0':f0==='eos'&&!/7804/.test(String(d.modelKey))?'Management1':f0==='junos'?(/^(mx|srx)/.test(String(d.reference??d.modelKey))?'fxp0':'em0'):f0==='aruba'||f0==='f5'?'mgmt':f0==='iosxr'?`MgmtEth0/${/^asr-?9001/i.test(String(d.modelKey??''))?'RSP0':'RP0'}/CPU0/0`:f0==='sonic'?'eth0':f0==='ios'&&d.modelKey==='c9800-40'?'GigabitEthernet0':mgmtCliName(d);}
+ if(p==='Mgmt0'){const f0=flavorOf(d);return f0==='nxos'?'mgmt0':f0==='eos'&&!/7804/.test(String(d.modelKey))?'Management1':f0==='junos'?(/^(mx|srx|ptx)/.test(String(d.reference??d.modelKey))?'fxp0':'em0'):f0==='aruba'||f0==='f5'?'mgmt':f0==='iosxr'?`MgmtEth0/${/^asr-?9001/i.test(String(d.modelKey??''))?'RSP0':'RP0'}/CPU0/0`:f0==='sonic'?'eth0':f0==='ios'&&d.modelKey==='c9800-40'?'GigabitEthernet0':mgmtCliName(d);}
  const f=flavorOf(d);
  if(f==='sonic'){const j=jackFor(d,p)?.label?.split(' · ')[0];if(j&&/^Ethernet\d+$/.test(j))return j;const i=Math.max(0,ports(d).indexOf(p));return `Ethernet${i*4}`;}
  if(f==='iosxr'){const j=jackFor(d,p)?.label?.split(' · ')[0];if(j&&!/\s/.test(j))return j;const i=Math.max(0,ports(d).indexOf(p));return `TenGigE0/0/0/${i}`;}
