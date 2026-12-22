@@ -44,11 +44,12 @@ def main():
             const l=Math.max(b.left,st.left+70),r=Math.min(b.right,st.right-30),t=Math.max(b.top,st.top+70),bt=Math.min(b.bottom,st.bottom-70);if(r-l<12||bt-t<8)continue;
             const x=(l+r)/2,y=(t+bt)/2,e=document.elementFromPoint(x,y);if(!e||e.closest('.live-guide,.sel-bar,.bottom-dock,button,[role=dialog],.mission-host,.tool-rail'))continue;
             const a=(r-l)*(bt-t);if(!best||a>best[2])best=[x,y,a,g.getAttribute('data-device')];}return best||[st.left+st.width*.4,st.top+st.height*.5,0,null]}''')  # no device in view: press the map itself
+        pg.evaluate("document.addEventListener('pointerdown',e=>{window.__downDev=e.target?.closest?.('[data-device]')?.getAttribute('data-device')||null},{capture:true,once:true})")
         pg.mouse.click(pt[0], pt[1]); pg.wait_for_timeout(150)
         v1 = pg.locator('svg.builder-diagram').get_attribute('viewBox'); pg.wait_for_timeout(500)
         assert v1 == pg.locator('svg.builder-diagram').get_attribute('viewBox'), 'the glide stopped where it was'
-        # …and the press landed on what is under the pointer now
-        under = pg.evaluate(f"document.elementFromPoint({pt[0]},{pt[1]})?.closest('[data-device]')?.getAttribute('data-device')")
+        # …and the press landed on what was under the pointer at pointerdown (opening docked Configure narrows the SVG on pointerup)
+        under = pg.evaluate('window.__downDev')
         if under:
             nm = next(d['name'] for d in L.board()['devices'] if d['id'] == under)
             expect(pg.locator('.sel-chip').first).to_contain_text(re.compile(re.escape(nm), re.I))

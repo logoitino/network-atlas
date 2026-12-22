@@ -86,4 +86,6 @@
  .pl-tab-body{max-height:none}
  .pl-bar button,.pl-tabs button{min-height:36px}
 }
+.plans .pl-sheets button.pl-studio-back{justify-self:start;width:auto;height:28px;min-height:28px;padding:0 10px;margin-bottom:6px;border-radius:999px;border:1px solid #b8d3c9;background:#edf7f3;color:#0b5f45;font:600 12px system-ui,sans-serif;cursor:pointer}
+.plans .pl-sheets button.pl-studio-back:hover{background:#dcf0e8;border-color:#7cb8a3}
 @media (prefers-reduced-motion:reduce){.plans *{transition:none!important;animation:none!important}}

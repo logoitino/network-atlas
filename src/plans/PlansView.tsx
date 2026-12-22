@@ -40,7 +40,7 @@ function measureText(m:Markup,s:PlanSheet,unit:'ft'|'m'):string{
  return fmtLength(pxToM(polyLength(m.pts),sc),unit);
 }
 
-export function PlansView({board,onChange,onOpenWorld}:{board:Board;onChange:(b:Board,msg:string)=>void;onOpenWorld:()=>void}){
+export function PlansView({board,onChange,onOpenWorld,onOpenStudio}:{board:Board;onChange:(b:Board,msg:string)=>void;onOpenWorld:()=>void;onOpenStudio?:()=>void}){
  const book=bookOf(board),sheet=activeSheet(book),unit=book.unit;
  const commit=(nb:PlanBook,msg:string)=>onChange(withBook(board,nb),msg);
  const setSheet=(fn:(s:PlanSheet)=>PlanSheet,msg:string)=>commit(mapSheet(book,sheet.id,fn),msg);
@@ -216,6 +216,7 @@ export function PlansView({board,onChange,onOpenWorld}:{board:Board;onChange:(b:
   </header>
 
   <aside className="pl-sheets" aria-label="Sheets">
+   {onOpenStudio&&<button type="button" className="pl-studio-back" onClick={onOpenStudio} title="Return to Project Studio (Plan, Design, Materials & Estimating)">← Project Studio</button>}
    <h2>Sheets</h2>
    <ol>{book.sheets.map(s=><li key={s.id}><button type="button" aria-current={s.id===sheet.id?'page':undefined} onClick={()=>commit({...book,active:s.id},`Opened ${s.name}`)}><b>{s.name}</b><small>Floor {s.floor} · {s.scale?'calibrated':'not calibrated'} · {s.markups.length} markups</small></button></li>)}</ol>
    <div className="pl-sheet-acts">

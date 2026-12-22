@@ -22,13 +22,16 @@ export function attachBoxSelect(o:Opts){
  if(getComputedStyle(o.host).position==='static')o.host.style.position='relative';
  const div=document.createElement('div');div.className='box-select3d';div.hidden=true;div.setAttribute('aria-hidden','true');o.host.appendChild(div);
  let st:{pid:number;x:number;y:number;op:BoxOp;moved:boolean}|null=null;
+ let plain:{pid:number;x:number;y:number;moved:boolean}|null=null;
  const opOf=(e:PointerEvent):BoxOp=>e.shiftKey?'add':(e.altKey||e.ctrlKey||e.metaKey)?'sub':'replace';
- const down=(e:PointerEvent)=>{if(e.button!==0)return;const mod=e.shiftKey||e.altKey||e.ctrlKey||e.metaKey;if(!mod&&!o.boxMode())return;if(o.blocked(e))return;
+ const down=(e:PointerEvent)=>{if(e.button!==0)return;const mod=e.shiftKey||e.altKey||e.ctrlKey||e.metaKey;if(!mod&&!o.boxMode()){plain=o.blocked(e)?null:{pid:e.pointerId,x:e.clientX,y:e.clientY,moved:false};return;}plain=null;if(o.blocked(e))return;
   st={pid:e.pointerId,x:e.clientX,y:e.clientY,op:opOf(e),moved:false};o.disable();o.canvas.setPointerCapture?.(e.pointerId);e.stopImmediatePropagation();};
- const move=(e:PointerEvent)=>{if(!st||e.pointerId!==st.pid)return;if(!st.moved&&Math.hypot(e.clientX-st.x,e.clientY-st.y)<5)return;st.moved=true;
+ const move=(e:PointerEvent)=>{if(plain&&e.pointerId===plain.pid&&!plain.moved&&Math.hypot(e.clientX-plain.x,e.clientY-plain.y)>=5)plain.moved=true;
+  if(!st||e.pointerId!==st.pid)return;if(!st.moved&&Math.hypot(e.clientX-st.x,e.clientY-st.y)<5)return;st.moved=true;
   const hr=o.host.getBoundingClientRect(),x0=Math.min(st.x,e.clientX),y0=Math.min(st.y,e.clientY);div.hidden=false;div.classList.toggle('crossing',e.clientX<st.x);
   Object.assign(div.style,{left:`${x0-hr.left}px`,top:`${y0-hr.top}px`,width:`${Math.abs(e.clientX-st.x)}px`,height:`${Math.abs(e.clientY-st.y)}px`});e.stopImmediatePropagation();};
- const up=(e:PointerEvent)=>{if(!st||e.pointerId!==st.pid)return;const s=st;st=null;div.hidden=true;o.enable();e.stopImmediatePropagation();
+ const up=(e:PointerEvent)=>{if(plain&&e.pointerId===plain.pid){const p=plain;plain=null;if(!p.moved&&e.type==='pointerup'&&!o.blocked(e))o.onSelect({ids:[],op:'replace',fully:true});return;}
+  if(!st||e.pointerId!==st.pid)return;const s=st;st=null;div.hidden=true;o.enable();e.stopImmediatePropagation();
   if(!s.moved){if(s.op==='replace')o.onSelect({ids:[],op:'replace',fully:true});return;}
   const fully=e.clientX>=s.x,bx0=Math.min(s.x,e.clientX),bx1=Math.max(s.x,e.clientX),by0=Math.min(s.y,e.clientY),by1=Math.max(s.y,e.clientY),r=o.canvas.getBoundingClientRect(),ids:string[]=[];
   for(const [id,obj] of o.objects()){const p=projectedRect(obj,o.cam,r);if(!p)continue;

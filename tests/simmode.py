@@ -63,8 +63,10 @@ with sync_playwright() as p:
             # a menu first
             pg.mouse.click(*pt, button='right'); pg.wait_for_timeout(250); assert pg.locator('.context-menu').count() == 1
             pg.keyboard.press('Escape'); pg.wait_for_timeout(200); assert pg.locator('.context-menu').count() == 0 and dk.get_attribute('data-dock-mode') == 'docked', 'Esc closes the menu, not the dock'
-            # then a selection
-            sel = pg.locator('[role=button][aria-label^="Select "]').first; sb = sel.bounding_box(); pg.mouse.click(sb['x'] + sb['width'] / 2, sb['y'] + 4); pg.wait_for_timeout(300)
+            # then a selection (pick a device visible inside the map stage, clicking its chassis edge clear of cables/ports)
+            sv_top = mp.bounding_box()['y']
+            sb = next(bx for i in range(pg.locator('[role=button][aria-label^="Select "]').count()) if (bx := pg.locator('[role=button][aria-label^="Select "]').nth(i).bounding_box()) and bx['y'] >= sv_top + 8)
+            pg.mouse.click(sb['x'] + 6, sb['y'] + sb['height'] / 2); pg.wait_for_timeout(300)
             for _ in range(4):  # selection, inspector, …: each Esc peels one layer and the dock stays put
                 if pg.evaluate("!document.querySelector('.sel-chip,.dock-inspector,.sel-bar,.context-menu')"): break
                 assert dk.get_attribute('data-dock-mode') == 'docked', 'the selection gets Esc before the dock'

@@ -29,6 +29,7 @@ import {requestExamTrack} from './learn/examContext.ts';
 import {isMac} from './ui/keys.ts';
 import {ExerciseCatalog,saveExerciseState} from './ui/LabGuide.tsx';
 import {CliLog,editLineShortcut} from './ui/cliKit.tsx';
+import {TOP_BAR_WORKSPACES,LEARN_SECTIONS,isWorkspaceActive,type LearnMenuItem} from './ui/navOrder.ts';
 import './app.css';
 import './ui/workspace-navigation.css';
 
@@ -142,25 +143,23 @@ function LearnMenu({page,go,learn,onOpenStart,onFeedback}:{page:LabPage;go:(p:La
  const [open,setOpen]=useState(false),ref=useRef<HTMLDivElement>(null);
  useEffect(()=>{if(!open)return;const off=(e:PointerEvent)=>{if(!ref.current?.contains(e.target as Node))setOpen(false);};const k=(e:KeyboardEvent)=>{if(e.key==='Escape')setOpen(false);};window.addEventListener('pointerdown',off);window.addEventListener('keydown',k);return()=>{window.removeEventListener('pointerdown',off);window.removeEventListener('keydown',k);};},[open]);
  const learning=page==='career'||page==='exercises'||page==='guided'||page==='arcade';
+ const runItem=(it:LearnMenuItem)=>{
+  setOpen(false);
+  if(it.kind==='page'){go(it.page);return;}
+  if(it.kind==='panel'){if(it.panel==='handbook'&&page==='studio'){window.dispatchEvent(new CustomEvent('atlas:handbook',{detail:''}));return;}learn(it.panel);return;}
+  if(it.kind==='procedures'){requestLearnScreen({kind:'procedures'});go('network');return;}
+  if(it.kind==='start'){onOpenStart();return;}
+  onFeedback();
+ };
  return <div className="learn-menu" ref={ref}><button type="button" aria-haspopup="menu" aria-expanded={open} aria-pressed={learning} onClick={()=>setOpen(o=>!o)}>Learn ▾</button>
   {open&&<div className="learn-pop" role="menu" aria-label="Learn">
-   <button role="menuitem" onClick={()=>{setOpen(false);go('career');}}>Career path</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);go('exercises');}}>Guided exercises</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);go('arcade');}}>Memory Arcade — mnemonics &amp; recall games</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);learn('coach');}}>Ask Network Atlas — BGP, Home build &amp; Q&amp;A</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);learn('ccna');}}>CCNA 200-301 Study Plan (Labs + Pop Quizzes)</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);go('exams');}}>Certification Exam Center (CCNA, CCNP &amp; Arista)</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);learn('path');}}>Learning path (Day one → Expert)</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);learn('drills');}}>Skill drills — unlimited repetition</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);learn('protolab');}}>Protocol Lab — which protocol and why?</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);learn('academy');}}>Troubleshooting Academy — fix real tickets</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);if(page==='studio'){window.dispatchEvent(new CustomEvent('atlas:handbook',{detail:''}));return;}learn('handbook');}}>Field Handbook — tips from home to data center</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);requestLearnScreen({kind:'procedures'});go('network');}}>Procedures library</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);onOpenStart();}}>Choose level / Start screen…</button>
-   <button role="menuitem" onClick={()=>{setOpen(false);onFeedback();}}>Report a bug / Feedback…</button>
+   {LEARN_SECTIONS.map(sec=><div key={sec.stage} className="learn-group" role="group" aria-label={sec.stage}>
+    <div className="learn-sec" role="presentation">{sec.stage}</div>
+    {sec.items.map(it=><button key={it.id} role="menuitem" onClick={()=>runItem(it)}>{it.label}</button>)}
+   </div>)}
   </div>}</div>;
 }
-function labPage():LabPage{let hash='';try{hash=location.hash.slice(1);}catch{/* sandboxed */}if(hash.startsWith('studio/'))return 'studio';if(hash==='exams/run')return 'exams';if(hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='career'||hash==='network'||hash==='studio'||hash==='exams'||hash==='arcade')return hash;
+function labPage():LabPage{let hash='';try{hash=location.hash.slice(1);}catch{/* sandboxed */}if(hash.startsWith('studio/'))return 'studio';if(hash==='exams/run')return 'exams';if(hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='plans'||hash==='career'||hash==='network'||hash==='studio'||hash==='exams'||hash==='arcade')return hash;
  try{const first=!localStorage.getItem(FIRST_KEY)&&!localStorage.getItem('network-atlas-builder-v1');localStorage.setItem(FIRST_KEY,'1');if(first&&!hash)return 'career';}catch{/* private mode */}
  return 'network';}
 /* Always open on the level-select Start screen when visiting without a deep link (including inside sandboxed iframes like Meta Artifacts); automated Playwright runs (navigator.webdriver) still jump straight to the hash/workspace. */
@@ -267,9 +266,9 @@ function Workspace(){
    </span>
    {/* v34 IA: the top bar is about where you are (workspaces); what to study lives under Learn ▾ */}
    <LearnMenu page={page} go={go} learn={p=>visit(`network/${p}`)} onOpenStart={openStart} onFeedback={openFeedback}/>
-   {LABS.filter(([id])=>id!=='career'&&id!=='exercises'&&id!=='guided'&&id!=='arcade'&&workspaceShown(ob.tier,id)).map(([id,name])=><button key={id} aria-pressed={page===id} onClick={()=>go(id)}>{name}</button>)}
+   {TOP_BAR_WORKSPACES.filter(id=>workspaceShown(ob.tier,id)).map(id=>{const name=LABS.find(([k])=>k===id)?.[1]??id;return <button key={id} aria-label={name} aria-pressed={isWorkspaceActive(id,page)} title={id==='studio'?'Project Studio — Plan, Floor Plans & Takeoff, Design, Materials & Estimating, Build, Execute, Handover':undefined} onClick={()=>go(id)}>{name}{id==='studio'&&page==='plans'?<span className="ws-sub-pill" aria-hidden="true"> · Plans</span>:null}</button>;})}
    {/* v49: workspaces tucked away while you learn are one visible click away (not only in Learn ▾) */}
-   {LABS.some(([id])=>id!=='career'&&id!=='exercises'&&id!=='guided'&&id!=='arcade'&&!workspaceShown(ob.tier,id))&&<button type="button" className="ws-more" title="Some workspaces are tucked away while you learn — show them all" onClick={()=>setTier('all')}>Show everything</button>}
+   {TOP_BAR_WORKSPACES.some(id=>!workspaceShown(ob.tier,id))&&<button type="button" className="ws-more" title="Some workspaces are tucked away while you learn — show them all" onClick={()=>setTier('all')}>Show everything</button>}
    {/* v33 (B14): on phones the workspace tabs become one select (placed before .ws-util so compact phones never overflow) */}
    <select className="workspace-select" aria-label="Workspace" value={page} onChange={e=>{if(e.target.value==='__start'){openStart();return;}go(e.target.value as LabPage);}}>{LABS.map(([id,name])=><option key={id} value={id}>{name}</option>)}<option value="__start">Choose level / Start screen…</option></select>
    {/* the free width of the bar: Builder measures this slot and lays its "You are here" trail over it, so the trail shortens (or hides) instead of overlapping a button */}
@@ -308,7 +307,7 @@ function Workspace(){
    {/* v37 UX-9/18: the classic uplink lab is mounted only on its own page — its tutor and optic picker never leak into the builder */}
    {page==='guided'&&<div className="guided-lab"><App/></div>}
   </div>
-  {page==='studio'&&<ProjectStudio phase={route.startsWith('studio/')?route.slice(7) as Phase:route==='studio'?initial.phase:undefined} onPhase={phase=>visit(`studio/${phase}`)} onNavigate={(to,o)=>{requestOpen({...(o?.lab?{lab:o.lab}:{}),...(o?.diagram?{diagram:true}:{}),...(o?.name?{name:o.name}:{})});go(to);}}/>}
+  {page==='studio'&&<ProjectStudio phase={route.startsWith('studio/')?route.slice(7) as Phase:route==='studio'?initial.phase:undefined} onPhase={phase=>visit(`studio/${phase}`)} onOpenPlans={()=>go('plans')} onNavigate={(to,o)=>{requestOpen({...(o?.lab?{lab:o.lab}:{}),...(o?.diagram?{diagram:true}:{}),...(o?.name?{name:o.name}:{})});go(to);}}/>}
   {page==='exams'&&!start&&<ExamCenter running={route==='exams/run'} onRoute={(run,replace)=>visit(run?'exams/run':'exams',false,replace)} onBack={()=>go('network')} onOpenLab={l=>{
    if(l.kind==='exercise'){saveExerciseState({id:l.ref,startedAt:Date.now(),fresh:true,open:true});go('network');}
    else if(l.kind==='protolab'){requestLearnScreen({kind:'protolab',scenario:l.ref});go('network');}

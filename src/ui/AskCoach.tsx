@@ -9,7 +9,7 @@ import {
  answerQuestion,
  type BuildTierId,
  type CoachAction,
-} from '../learn/askCoach';
+} from '../learn/askCoach.ts';
 import {
  CCNA_DOMAINS,
  CCNA_QUESTIONS,
@@ -24,7 +24,7 @@ import {
  type CcnaLabItem,
  type CcnaProgress,
  type CcnaQuestion,
-} from '../learn/ccna';
+} from '../learn/ccna.ts';
 import {
  CCNA_BOOTCAMP_MODULES,
  ADVANCED_BOOTCAMP_MODULES,
@@ -40,9 +40,9 @@ import {
  type BootcampJourney,
  type FlashcardProgress,
  type FlashcardRating,
-} from '../learn/ccnaBootcamp';
-import {loadPopQuizEnabled,savePopQuizEnabled} from '../learn/popQuiz';
-import {withViewTransition} from '../motion/viewTransition';
+} from '../learn/ccnaBootcamp.ts';
+import {loadPopQuizEnabled,savePopQuizEnabled} from '../learn/popQuiz.ts';
+import {withViewTransition} from '../motion/viewTransition.ts';
 import {matchSearch} from '../search.ts';
 import {SearchBar} from './SearchBar.tsx';
 import './learn-v40.css';
@@ -52,15 +52,18 @@ export function AskCoach({
  initialQuery='',
  onAction,
  onOpenCcnaLab,
+ onTabChange,
  onClose,
 }:{
  initialTab?:'ask'|'ccna';
  initialQuery?:string;
  onAction:(action:CoachAction)=>void;
  onOpenCcnaLab:(lab:CcnaLabItem)=>void;
+ onTabChange?:(tab:'ask'|'ccna')=>void;
  onClose?:()=>void;
 }){
- const [tab,setTab]=useState<'ask'|'ccna'>(initialTab);
+ const [tab,setTabRaw]=useState<'ask'|'ccna'>(initialTab);
+ const setTab=(next:'ask'|'ccna')=>{setTabRaw(next);onTabChange?.(next);};
  const [query,setQuery]=useSessionField('coach.query',initialQuery);
  const [submitted,setSubmitted]=useSessionField('coach.submitted',initialQuery||STARTER_QUESTIONS[0]);
  const [buildTier,setBuildTier]=useSessionField<BuildTierId>('coach.tier','prosumer-home');

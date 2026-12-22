@@ -4,6 +4,7 @@
 /** Gear with no data-network config surface: passive patch, rack power, facility units (PDUs, power/BBU shelves). */
 const noNetCfg=(d:{kind:string;modelKey?:string})=>d.kind==='patch'||d.kind==='power'||hasFacilityPanel(d as Pick<Device,'modelKey'|'kind'>);
 import {newDeviceName} from './deviceNames.ts';
+import {pickTuckedPanel,type TuckedPanel} from './ui/navOrder.ts';
 import {SCENE3D_CONTEXT,SCENE3D_SELECT,type Scene3dTarget} from './motion/scene3dEvents';
 import {altKey,isTypingTarget} from './ui/keys';
 import {HighlightSettings} from './ui/HighlightSettings';
@@ -752,7 +753,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  /* a mission owns the guide surface: other guides and learning panels step aside */
  /** v49: the learner's guidance level (Guided / Hints / Solo) — the picker inside the Mission Guide; remembered for the next mission */
  const missionGuidance=():'guided'|'hints'|'solo'|undefined=>{try{const v=localStorage.getItem('atlas.mission.guidance');return v==='guided'||v==='hints'||v==='solo'?v:undefined;}catch{return undefined;}};
- function startMission(id:string,title?:string){dismissToolboxes('guide');setHowto(null);setLearnHost(null);setHowtoOpen(false);setCheckOpen(false);setMissionRef({id,title});setCliErrs(0);}
+ function startMission(id:string,title?:string){dismissToolboxes('guide');setHowto(null);setLearnHost(null);setHowtoOpen(false);setCheckOpen(false);setMissionFolded(false);setMissionRef({id,title});setCliErrs(0);}
  useEffect(()=>{const f=()=>setPaletteOpen(true);window.addEventListener('atlas:palette',f);if((window as unknown as {__atlasPalettePending?:boolean}).__atlasPalettePending){(window as unknown as {__atlasPalettePending?:boolean}).__atlasPalettePending=false;window.setTimeout(()=>setPaletteOpen(true),200);}return()=>window.removeEventListener('atlas:palette',f);},[]);
  /* v46: a Handbook card's "Do it in the app" links open the matching tool */
  function openHbLink(l:HandbookLinkReq){if(l.kind!=='protocol-lab'&&l.kind!=='academy')setLearnHost(null);
@@ -803,7 +804,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const [dockOpen,setDockOpen]=useState(()=>Boolean(dockSaved?.open)),[dockTab,setDockTab]=useState<DockTab>(()=>dockSaved?.tab??'events'),[dockH,setDockH]=useState(()=>{try{const v=Number(localStorage.getItem('atlas.dock.h'))||300;return Math.max(120,Math.min(v,Math.round(Math.min(window.innerHeight*.5,window.innerHeight-360))));}catch{return 300;}}); /* a saved height that no longer fits this window is clamped */
  useEffect(()=>{try{localStorage.setItem('atlas.dock.open',JSON.stringify({open:dockOpen,tab:dockTab}));}catch{/* private mode */}},[dockOpen,dockTab]);
  useEffect(()=>{try{localStorage.setItem('atlas.dock.h',String(Math.round(dockH)));}catch{/* private mode */}},[dockH]);
- const [dockRestore,setDockRestore]=useState(0),[dockMinimize,setDockMinimize]=useState(0); /* bump to minimize a floating dock (a panel opened in front of it) */
+ const [dockRestore,setDockRestore]=useState(0),[dockMinimize,setDockMinimize]=useState(0),[guideCollapse,setGuideCollapse]=useState(0),[missionFolded,setMissionFolded]=useState(false),[tucked,setTucked]=useState<TuckedPanel|null>(null); /* bump to minimize floating dock / collapse guides without cancelling */
  /* v49: opening the dock for a tab (Simulation…) un-minimizes it and opens it at most 40 % of the window when docked */
  const openDock=(t:DockTab)=>{bringDockFront();setDockTab(t);setDockOpen(true);setDockRestore(x=>x+1);if(t==='sim'){const stg=document.querySelector('main.builder .stage-fill')?.getBoundingClientRect().height,dk=document.querySelector<HTMLElement>('main.builder .bottom-dock:not(.dock-floating)')?.getBoundingClientRect().height??0,col=stg!==undefined?stg+dk:window.innerHeight-150;setDockH(h=>Math.min(h,Math.round(window.innerHeight*.4),Math.round(col*.5)-4));} /* the stage (2D or 3D) keeps at least half of its column */};
  useEffect(()=>{const k=(e:KeyboardEvent)=>{if((e.metaKey||e.ctrlKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='j'){e.preventDefault();setDockOpen(o=>!o);setDockRestore(x=>x+1);}};window.addEventListener('keydown',k);return ()=>window.removeEventListener('keydown',k);},[]);
@@ -1842,7 +1843,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  function replace(next0:Board,message:string,kind:SwitchKind='lab'){dismissToolboxes(kind); /* task 0: a new board puts the old one's tools away first; a caller that opens its own panel afterwards (an exercise's traffic) still wins */const next=asSaved(next0);engine.resync(next);exportedBoard.current=next;stockLab.current=false; /* a just-loaded lab / file matches its source: nothing to export yet */setTeach(null); /* a teaching card about the old workspace never survives loading a new one */
   // a new board ends everything tied to the old one: its build guide (callers that bring a guide set it right after) and the career overlay
   setGuide(null);setHowto(null);setWalk(null);setMissionRef(null);guideAssist.current=undefined;if(careerOpen)setCareerOpen(false);
-  setFocus(null);setMulti([]);setSelCables([]);viewCams.current.clear();clearRecentWork();resetBoardSurfaceState();setBoardGen(boardGeneration());setCliQueue(null);
+  setFocus(null);setMulti([]);setSelCables([]);setTucked(null);setMissionFolded(false);viewCams.current.clear();clearRecentWork();resetBoardSurfaceState();setBoardGen(boardGeneration());setCliQueue(null);
   setWorldArrival(null);setWorldPlace(null);setDcSitePick(undefined);siteFit.current=null;worldReturn.set(undefined);
   update(next,message,false,true);setUndoBoard(board.devices.length||board.racks.length?board:null);undoAfter.current=next;undoKind.current='replace';
   setPick('');setConfigPort('');setChassisOpen(false);setLiveOpen(false);dismissHoverNow();clearLive();setCam2d({x:0,y:0,zoom:1});setPlacement('');setStackTarget('');setFile(null);setFileMessage('');setWireStart(noEnd());setWireEnd(noEnd());setTraceFrom('');setTraceTo('');setChosenCable('');
@@ -2434,13 +2435,86 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const academyOwn=useRef(false); /* the Academy's own ticket board is loading: its kept ticket stays */
  const exLive=useRef(resume?.exLive??false); /* an exercise is running on this board (nextExerciseLive): mid-exercise ⌥G only uncovers its panel */
  const closeTool:Record<ToolOverlay,()=>void>={instrument:()=>setInstr(null),traffic:()=>setTrafficOpen(false),osi:()=>setOsiOpen(null),path:()=>setPathFrom(null),explain:()=>setExplain(null),inspect:()=>setInspectId(''),planner:()=>setPlannerOpen(false),failureLab:()=>setFailOpen(false),aiJob:()=>setAiOpen(false),unifi:()=>setUnifiFor(null),configDiff:()=>setDiffFor(''),history:()=>setHistoryOpen(false),highlightSettings:()=>setHlOpen(false),complexPdu:()=>setComplexPdu(null),contextMenu:()=>setCtx(null),cable:()=>{setCable3d(null);setPinCable(null);setReplug(null);},pendingCable:()=>{setPendingCable(null);setCablePt(null);setCableGhost(null);clearMagSnap();setWhy3d('');},autoCable:()=>setAutoCable(undefined),toolMode:()=>{setToolMode('select');setPduFrom('');},heldOptic:()=>{setHeldOptic(null);setOptTarget('');},portSel:()=>setPortSel([]),swapJob:()=>setSwapJob(null)};
- function dismissToolboxes(k:SwitchKind){exLive.current=nextExerciseLive(exLive.current,k);const r=dismissFor(k,{dockOpen,dockTab,simMode});r.overlays.forEach(o=>closeTool[o]());if(r.closeDock)setDockOpen(false);if(r.learnPanels){setHowtoOpen(false);setLearnHost(null);setCareerOpen(false);}if(r.closeExercisePanel&&guideOpen){setGuideOpen(false);if(exState)setExState({...exState,open:false});}if(r.forgetTicket&&!academyOwn.current)forgetTicket();}
+ function dismissToolboxes(k:SwitchKind){setTucked(null);exLive.current=nextExerciseLive(exLive.current,k);const r=dismissFor(k,{dockOpen,dockTab,simMode});r.overlays.forEach(o=>closeTool[o]());if(r.closeDock)setDockOpen(false);if(r.learnPanels){setHowtoOpen(false);setLearnHost(null);setCareerOpen(false);}if(r.closeExercisePanel&&guideOpen){setGuideOpen(false);if(exState)setExState({...exState,open:false});}if(r.forgetTicket&&!academyOwn.current)forgetTicket();}
  /** ⌥G / Learn ▸ Guided exercises / the welcome card: the exercise panel opens in front of a clean screen (closing it is a plain toggle) */
  function openExercisePanel(){dismissToolboxes(exState&&exLive.current?'exercise-resume':'exercise-panel');setGuideOpen(true);} /* mid-exercise ⌥G only uncovers the panel: the learner's dock, instrument and armed cable stay */
  // a World / Data Center / Network Builder switch clears armed tools and the right-side panels (not on mount: the restored dock stays)
  const viewSeen=useRef(false);useEffect(()=>{if(!viewSeen.current){viewSeen.current=true;return;}dismissToolboxes('view');},[viewProp]);
+ /** v69: Clicking blank space on the canvas automatically minimizes / tucks away open menus & drawers WITHOUT cancelling any in-progress work, and remembers a 1-click Resume chip. */
+ function tuckBlankCanvas(){
+  const fDevId=focus?('id' in focus?focus.id:focus.device):undefined;
+  const fDevName=fDevId?at(board,fDevId)?.name:undefined;
+  const tp=pickTuckedPanel({
+   tools,
+   toolStep:tool,
+   toolStepLabel:workflow.find(([k])=>k===tool)?.[1]??'Tools',
+   focusDeviceId:fDevId,
+   focusDeviceName:fDevName,
+   focusPort:focus?.kind==='port'?focus.port:undefined,
+   liveOpen,
+   learnHost:learnHost==='coach'&&coachEntry.tab==='ccna'?'ccna':learnHost,
+   careerOpen,
+   howtoOpen,
+   guideOpen,
+   hasExercise:Boolean(exState),
+   plannerOpen,
+   failOpen,
+   aiOpen,
+   trafficOpen,
+   osiOpen,
+   pathFrom,
+   inspectId:inspectId||undefined,
+   inspectDeviceName:inspectId?at(board,inspectId)?.name:undefined,
+   historyOpen,
+   unifiFor,
+  });
+  if(tp)setTucked(tp);
+  if(tools)setTools(false);
+  setFocus(null);setLiveOpen(false);
+  setMulti([]);setSelCables([]);setPinCable(null);setReplug(null);setTraceId('');
+  if(dockOpen)setDockMinimize(n=>n+1);
+  if(typedHow||buildHow)setGuideCollapse(n=>n+1);
+  if(missionRef&&!missionFolded)setMissionFolded(true);
+  if(guideOpen)setGuideOpen(false);
+  if(learnHost)setLearnHost(null);
+  if(careerOpen)setCareerOpen(false);
+  if(howtoOpen)setHowtoOpen(false);
+  if(plannerOpen)setPlannerOpen(false);
+  if(failOpen)setFailOpen(false);
+  if(aiOpen)setAiOpen(false);
+  if(trafficOpen)setTrafficOpen(false);
+  if(osiOpen)setOsiOpen(null);
+  if(historyOpen)setHistoryOpen(false);
+  if(unifiFor)setUnifiFor(null);
+  if(unsavedOpen)setUnsavedOpen(false);
+  if(bellOpen)setBellOpen(false);
+  if(hlOpen)setHlOpen(false);
+  if(explain)setExplain(null);
+  if(inspectId)setInspectId('');
+  if(pathFrom!==null)setPathFrom(null);
+ }
+ function resumeTucked(){
+  if(!tucked)return;
+  const tp=tucked;setTucked(null);
+  if(tp.kind==='workflow'){setStep(tp.step as Step);return;}
+  if(tp.kind==='focus'){if(at(board,tp.deviceId)){select(tp.deviceId);setFocus(tp.port?{kind:'port',device:tp.deviceId,port:tp.port}:{kind:'device',id:tp.deviceId});setLiveOpen(tp.liveOpen);}return;}
+  if(tp.kind==='learn'){withViewTransition(()=>{setLearnHostRaw(tp.panel==='ccna'?'coach':tp.panel);currentPanel.current?.(tp.panel);},{kind:'screen'});return;}
+  if(tp.kind==='career'){setCareerOpen(true);return;}
+  if(tp.kind==='howto'){setHowtoOpen(true);return;}
+  if(tp.kind==='exercise'){openExercisePanel();return;}
+  if(tp.kind==='planner'){setPlannerOpen(true);return;}
+  if(tp.kind==='fail'){setFailOpen(true);return;}
+  if(tp.kind==='ai'){setAiOpen(true);return;}
+  if(tp.kind==='traffic'){setTrafficOpen(true);return;}
+  if(tp.kind==='osi'){setOsiOpen({from:tp.from,to:tp.to});return;}
+  if(tp.kind==='path'){setPathFrom(tp.from);return;}
+  if(tp.kind==='inspect'){if(at(board,tp.deviceId))setInspectId(tp.deviceId);return;}
+  if(tp.kind==='history'){setHistoryOpen(true);return;}
+  if(tp.kind==='unifi'&&at(board,tp.deviceId)){setUnifiFor(tp.deviceId);}
+ }
+ useEffect(()=>{if(tools||focus||learnHost||careerOpen||howtoOpen||guideOpen||plannerOpen||failOpen||aiOpen||trafficOpen||osiOpen||pathFrom!==null||inspectId||historyOpen||unifiFor)setTucked(null);},[tools,focus,learnHost,careerOpen,howtoOpen,guideOpen,plannerOpen,failOpen,aiOpen,trafficOpen,osiOpen,pathFrom,inspectId,historyOpen,unifiFor]);
  /** v42: 3D box select → the shared selection set (same merge rules as the 2D marquee) */
- const onBoxSelect3d=(r:{ids:string[];op:'replace'|'add'|'sub';fully:boolean})=>{if(r.op==='replace'&&!r.ids.length){setMulti([]);setSelCables([]);return;}
+ const onBoxSelect3d=(r:{ids:string[];op:'replace'|'add'|'sub';fully:boolean})=>{if(r.op==='replace'&&!r.ids.length){tuckBlankCanvas();return;}
   const base0=multi.length?multi:pick&&r.op!=='replace'?[pick]:[],nm=r.op==='add'?[...new Set([...base0,...r.ids])]:r.op==='sub'?base0.filter(x=>!r.ids.includes(x)):r.ids;
   setMulti(nm);setSelCables([]);if(nm.length===1)select(nm[0]);
   note(nm.length?`Selected ${nm.length} device${nm.length===1?'':'s'} in 3D — drag one to move them together on the bench, Delete removes them, Esc clears.`:(r.fully?'Nothing fully inside the box (drag right-to-left to pick everything it touches).':'Nothing touches the box.'));};
@@ -2819,7 +2893,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   {label:'Insert',items:[{label:'Device',children:addItems},{label:'Cable',children:cableItems},{label:'Automatic cable',checked:autoCable!==undefined,run:()=>{setPendingCable(null);setAutoCable(autoCable===undefined?null:undefined);}},{label:'Optics tray (drag an optic into a cage)',checked:opticsTray,run:()=>setOpticsTray(o=>!o)},'-',{label:'19-inch rack (42U)',run:()=>quickRack()},{label:'19-inch rack (48U)',run:()=>quickRack('eia19',48)},{label:'Open Rack V3',run:()=>quickRack('orv3')},{label:'1U vented rack shelf',run:()=>addDevice('patch',undefined,'shelf-1u-cantilever')},{label:'Auto-rack staged gear',disabled:!board.racks.length,run:autoRack},'-',{label:'Place note',shortcut:altKey('N'),checked:toolMode==='note',run:()=>chooseTool('note')}]},
   {label:'Simulate',items:[{label:'Realtime',checked:simMode==='realtime',run:()=>switchSim('realtime')},{label:'Simulation',checked:simMode==='simulation',run:()=>switchSim('simulation')},'-',{label:simPlaying?'Pause':'Play',disabled:simMode!=='simulation'||!simEvents.length,run:()=>setSimPlaying(p=>!p)},{label:'Step forward',disabled:simMode!=='simulation'||!simEvents.length,run:()=>{setSimPlaying(false);setSimCursor(c=>Math.min(simEvents.length-1,c+1));}},{label:'Reset playback',disabled:!simEvents.length,run:()=>{setSimPlaying(false);setSimCursor(-1);}},'-',{label:'Send test ping',shortcut:altKey('P'),checked:toolMode==='pdu',run:()=>chooseTool('pdu')},{label:'Complex PDU…',run:()=>{setComplexPdu({});}},{label:'Capture protocol hellos',run:()=>captureHellos()},{label:'Scenario',children:scenarioItems},{label:'Delete all PDUs',disabled:!pdus.length,run:()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}},'-',{label:'Event log',checked:dockOpen&&dockTab==='events',run:()=>openDock('events')},{label:'Event list & filters',checked:dockOpen&&dockTab==='sim',run:()=>openDock('sim')},{label:'PDU list',checked:dockOpen&&dockTab==='pdus',run:()=>openDock('pdus')}]},
   {label:'Analyze',items:[{label:'Check my setup — what fails and how to fix it',shortcut:altKey('C'),run:openCheck},'-',{label:`Health check${healthCount?` (${healthCount})`:''}`,shortcut:altKey('K'),run:()=>{setAssistTab('health');setPlannerOpen(true);}},{label:'Path, lengths & budgets…',run:()=>setPathFrom(sel?.id??'')},{label:'Test & tools',children:instrumentItems(undefined,chosenCable||undefined)},{label:'Capacity & limits',run:()=>{setAssistTab('capacity');setPlannerOpen(true);}},{label:'Traffic generator',shortcut:altKey('T'),checked:trafficOpen,run:()=>setTrafficOpen(o=>!o)},{label:'OSI layers…',shortcut:altKey('O'),checked:Boolean(osiOpen),run:()=>setOsiOpen(o=>o?null:{from:sel?.id})},{label:'Inspect tables',shortcut:altKey('I'),checked:toolMode==='inspect',run:()=>chooseTool('inspect')},{label:'Explain selected connection',disabled:!(focus?.kind==='port'||chosenCable),run:()=>{if(focus?.kind==='port')setExplain({kind:'port',e:{device:focus.device,port:focus.port}});else if(chosenCable)setExplain({kind:'cable',id:chosenCable});}},{label:'Check results',checked:dockOpen&&dockTab==='check',run:()=>openDock('check')},'-',{label:'Assistant: health, suggestions & skills…',shortcut:altKey('L'),checked:plannerOpen,run:()=>{setAssistTab(undefined);setPlannerOpen(o=>!o);}}]},
-  {label:'Labs',items:[{label:'Load lab',children:labItems},{label:'Failure lab — break it, find it, fix it…',run:()=>setFailOpen(true)},{label:'AI job simulator (GPU fabric)…',run:()=>setAiOpen(true)},{label:'Assistant: plan a network…',run:()=>{setAssistTab('plan');setPlannerOpen(true);}},{label:'Reopen build guide',disabled:!lastGuide||Boolean(buildGuide),title:buildGuide?'The build guide is already open':!lastGuide?'Start a level or build a network to get a guide':undefined,run:()=>{if(lastGuide){setGuide(lastGuide);note(`Build guide reopened: ${lastGuide.title}. Your ticked steps are kept.`);}}}]},
+  {label:'Labs',items:[{label:'Load lab',children:labItems},{label:'Start wiring practice (4-device VLAN lab)',run:()=>{ensureNetView();replace(wiringPractice(),'Practice staged: start with the workstation → access switch link.');setNet3d(false);setStep('cables');window.setTimeout(()=>fitRef.current(),0);}},{label:'Guided exercises catalog…',shortcut:altKey('G'),run:()=>openExercisePanel()},{label:'Failure lab — break it, find it, fix it…',run:()=>setFailOpen(true)},{label:'AI job simulator (GPU fabric)…',run:()=>setAiOpen(true)},{label:'Assistant: plan a network…',run:()=>{setAssistTab('plan');setPlannerOpen(true);}},{label:'Reopen build guide',disabled:!lastGuide||Boolean(buildGuide),title:buildGuide?'The build guide is already open':!lastGuide?'Start a level or build a network to get a guide':undefined,run:()=>{if(lastGuide){setGuide(lastGuide);note(`Build guide reopened: ${lastGuide.title}. Your ticked steps are kept.`);}}}]},
   {label:'Learn',items:[{label:'Memory Arcade — mnemonics, Match Blitz & CLI Reflex…',run:()=>onNavigate?.('arcade')},{label:'Ask Network Atlas — BGP, Home build & Q&A…',run:()=>setLearnHost('coach','ask')},{label:'CCNA 200-301 Study Plan (Labs + Pop Quizzes)…',run:()=>setLearnHost('coach','ccna')},{label:'Build a complete network… (Guided / Hints / Solo)',run:()=>startMission('full-network','Build a complete network')},{label:'Start screen (I’m new / I know some / engineer)…',run:()=>{window.dispatchEvent(new CustomEvent('atlas:open-start'));}},{label:'Learning path (Day one → Expert)…',run:()=>setLearnHost('path')},{label:'Skill drills — unlimited repetition…',run:()=>setLearnHost('drills')},{label:'Troubleshooting Academy — tickets, coach, review…',run:()=>setLearnHost('academy')},{label:'Field Handbook — tips from home to data center…',run:()=>{setHbCard(undefined);setLearnHost('handbook');}},{label:'Guide me through a difficult setup…',run:()=>{setPaletteQuery('Mission: ');setPaletteOpen(true);}},{label:'Day one · lesson 1: What is a network?',run:()=>openLadderItem({id:'dayone:'+DAY_ONE[0].id,kind:'dayone',ref:DAY_ONE[0].id,title:DAY_ONE[0].title})},{label:'Protocol Lab — which protocol and why?…',run:()=>setLearnHost('protolab')},{label:'App first run (add, cable, address, ping)',run:()=>{restartFirstRun();setPingedOk(false);}},...(ob.tier!=='all'?[{label:'Show everything (all tools)',run:()=>{setTier('all');note('Every tool is showing now. Learn ▸ Start screen brings the beginner view back.');}} as MenuItem]:[]),'-',{label:'Career path (home → data center)…',run:()=>setCareerOpen(true)},{label:'How-to guides…',run:()=>setHowtoOpen(true)},{label:'Guided exercises',shortcut:altKey('G'),checked:guideOpen,run:()=>{if(guideOpen)setGuideOpen(false);else openExercisePanel();}},{label:'Procedures library (real-world steps)…',run:()=>openProcedures()},{label:'Walk me through it (hands-on)',children:[...new Set([...Object.keys(STEP_TARGETS),...Object.keys(WALK_BUILTIN)])].filter(id=>procedureById(id)).map(id=>({label:procedureById(id)?.title??id,run:()=>startWalk(id)}))},{label:'Take the guided tour',run:()=>setTourOpen(true)},{label:'Activities',children:[{label:board.activity?`Open: ${board.activity.title}`:'Open activity…',run:()=>{setActivityAuthor(false);setActivityView(true);openDock('check');}},{label:'Create / import activity (author)…',run:()=>{setActivityAuthor(true);setActivityView(true);openDock('check');}}]},'-',{label:'Learning level',children:(['beginner','intermediate','expert'] as const).map(v=>({label:v[0].toUpperCase()+v.slice(1),checked:level===v,run:()=>setLevel(v)}))},{label:'My skills & next steps',run:()=>{setAssistTab('skills');setPlannerOpen(true);}},{label:'Keyboard shortcuts',shortcut:'?',run:()=>setHelpOpen(true)}]},
  ];
  let ctxItems:MenuItem[]=[],ctxTitle='';
@@ -2878,7 +2952,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const wr=activePlace?{siteId:placeSite?.id,siteName:placeSite?.name??'Outside any building',zone:placeZone?.name}:undefined;
  const worldCrumbs:{label:string;run?:()=>void;cls?:string}[]=!worldMode&&wr?[{label:'World',cls:'crumb-world',run:()=>{worldReturn.back();onNavigate?.('world');}},{label:wr.zone?`${wr.siteName} · ${wr.zone}`:wr.siteName}]:[];
  const dcContextSite=board.sites?.find(s=>s.id===dcSiteId);
- const crumbs0:{label:string;run?:()=>void;cls?:string}[]=worldMode?[{label:plansMode?'Plans':'World'}]:view==='network'?[{label:'Network Builder',run:()=>{setFocus(null);setPick('');}},{label:diagramShown?'Diagram':show2D?'2D map':'3D bench'},...(crumbSel?[{label:crumbSel.name}]:[]),...(focus?.kind==='port'&&crumbSel?[{label:realPortName(crumbSel,focus.port)}]:[])]
+ const crumbs0:{label:string;run?:()=>void;cls?:string}[]=worldMode?(plansMode?[{label:'Project Studio',run:()=>onNavigate?.('studio')},{label:'Plans'}]:[{label:'World'}]):view==='network'?[{label:'Network Builder',run:()=>{setFocus(null);setPick('');}},{label:diagramShown?'Diagram':show2D?'2D map':'3D bench'},...(crumbSel?[{label:crumbSel.name}]:[]),...(focus?.kind==='port'&&crumbSel?[{label:realPortName(crumbSel,focus.port)}]:[])]
   :[{label:'Data Center',run:()=>{setFocus(null);setPick('');}},...(dcContextSite&&wr?.siteId!==dcContextSite.id?[{label:dcContextSite.name}]:[]),{label:dcFloor?'Data hall floor plan':three?'3D racks':`Rack elevation (${dcSide})`},
    ...(crumbSel?.rack?[{label:board.racks.find(r=>r.id===crumbSel.rack)?.name??'Rack',run:()=>{setFocus(null);}},{label:crumbSel.zeroU?`0U ${crumbSel.zeroU.side}`:`U${crumbSel.unit}`},{label:crumbSel.name}]:crumbSel?[{label:'Staging bench'},{label:crumbSel.name}]:[])];
  /* v48 re-check: unsaved-change counts are cached per device object (an edit replaces only the edited device), so an edit on a
@@ -3317,7 +3391,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
    <input ref={fileRef} type="file" accept=".atlas.json,.json,application/json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void openFile(f);}}/>
    <header className="lab-hud-top workflow-hud v31-hud">
     <MenuBar menus={menus.filter(m=>menuShown(ob.tier,m.label))}/>
-    {!mountTools&&!chassisOpen&&!worldMode&&!floorMode&&!(view==='dc'&&dcFloor)&&<nav className="dock-stepper hud-stepper" aria-label="Workflow steps">{workflow.map(([k,l],i)=><button key={k} type="button" aria-current={tool===k?'step':undefined} title={`${l} — open Build workflow at step ${i+1}`} onClick={()=>setStep(k as Step)}><b>{String(i+1).padStart(2,'0')}</b><span>{l}</span></button>)}</nav>}
+    {!mountTools&&!chassisOpen&&!worldMode&&!floorMode&&!(view==='dc'&&dcFloor)&&<nav className="dock-stepper hud-stepper" aria-label="Workflow steps">{workflow.map(([k,l],i)=><button key={k} type="button" aria-current={tool===k?'step':undefined} title={`${l} — open Build tools at step ${i+1}`} onClick={()=>setStep(k as Step)}><b>{String(i+1).padStart(2,'0')}</b><span>{l}</span></button>)}</nav>}
     {statusBar}
     {/* breadcrumb + selection live in the free right end of the workspace bar (one line, never squeezed by the menus) */}
     {(crumbs.length>1||selChip)&&<div className={`hud-context${ctxBox?` in-slot${ctxBox.w?'':' is-cramped'}`:''}`} style={ctxBox?.w?{left:ctxBox.l,width:ctxBox.w}:undefined}>{crumbs.length>1&&<nav className="breadcrumb" aria-label="You are here"><ol>{crumbs.map((c,i)=><li key={i} className={c.cls}>{c.run&&i<crumbs.length-1?<button type="button" onClick={c.run} title={c.cls==='crumb-world'?'Glide back out to the 3D city':`Back to ${c.label}`}>{c.label}</button>:<span aria-current={i===crumbs.length-1?'location':undefined}>{c.label}</span>}</li>)}</ol></nav>}{selChip}</div>}
@@ -3340,12 +3414,13 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
       {!worldMode&&<label><span>View</span><select aria-label="Workspace view" value={view==='network'?(net3d?'3d':diagramOn?'diagram':'2d'):dcFloor?'floor':(three?'3d':'2d')} onChange={e=>{const v=e.target.value;withViewTransition(()=>{if(view==='network'){setNet3d(v==='3d');setDiagramOn(v==='diagram');}else{setDcFloor(v==='floor');setThree(v==='3d');if(v==='floor')openDcFloor();}},{kind:'view'});dismissHoverNow();}}><option value="2d">{view==='network'?'2D map':'Rack elevation'}</option>{view==='network'&&<option value="diagram">Diagram</option>}<option value="3d">{view==='network'?'3D bench':'3D racks'}</option>{view==='dc'&&<option value="floor">Data hall floor plan</option>}</select></label>}
 
       <button type="button" className="check-btn" title="Check my setup (C): what fails, why, and how to fix it" aria-pressed={checkOpen} onClick={openCheck}><span aria-hidden="true">✓</span> Check my setup</button>
-      <button aria-controls="builder-workflow" aria-expanded={mountTools} onClick={()=>{setTools(!tools);dismissHoverNow();}}>{mountTools?'Hide tools':'Show tools'}</button>
+      <button aria-controls="builder-workflow" aria-expanded={mountTools} title={mountTools?'Tuck Build workflow away (or click blank canvas space)':'Open optional form, rack, stacking & cable-inspection tools'} onClick={()=>{setTools(!tools);dismissHoverNow();}}>{mountTools?'Hide tools':'Show tools'}</button>
      </>}
     </div>
    </header>
 
    <section className="scene full-canvas" ref={canvasRef} aria-label="Build canvas" onPointerDownCapture={()=>{if(port3d)setPort3d(null);}} onContextMenu={e=>{if((e.target as Element).tagName==="CANVAS")e.preventDefault(); /* v50: the 3D views emit atlas:3d-context (right-drag pans, no menu) */}}>
+    {tucked&&!worldMode&&!chassisOpen&&<button type="button" className="tucked-pill" aria-label={`Resume ${tucked.label}`} title={`Reopen ${tucked.label} (tucked when you clicked the canvas)`} onClick={resumeTucked}>↶ {tucked.label}</button>}
     {!worldMode&&wr&&!chassisOpen&&<nav className="world-arrival-mobile" aria-label="You are here"><span className="crumb-world"><button type="button" onClick={worldCrumbs[0]?.run}>← World</button></span><span title={wr.siteName}>{wr.siteName}{wr.zone?` · ${wr.zone}`:''}{crumbSel?` · ${crumbSel.name}`:''}</span></nav>}
     {hover&&quickTools&&!connecting&&!chassisOpen&&<HoverTools
      board={board}
@@ -3366,7 +3441,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
      onDelete={id=>removeById(id)}
     />}
 
-    {plansMode&&!chassisOpen?<div className="world-host plans-host"><PlansView key={boardGen} board={board} onChange={(nb,m)=>update(nb,m)} onOpenWorld={()=>onNavigate?.('world')}/></div>
+    {plansMode&&!chassisOpen?<div className="world-host plans-host"><PlansView key={boardGen} board={board} onChange={(nb,m)=>update(nb,m)} onOpenWorld={()=>onNavigate?.('world')} onOpenStudio={()=>onNavigate?.('studio')}/></div>
     :worldMode&&!chassisOpen?<div className="world-host"><WorldView key={boardGen} board={board} onChange={(nb,m)=>update(nb,m)} selectedDevice={sel?.id} initial3D={worldIn3D} onModeChange={setWorldIn3D}
       onOpenDevice={id=>openWorldTarget({deviceId:id})}
       onOpenSite={sid=>openWorldTarget({siteId:sid})}
@@ -3406,7 +3481,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
       cableColorMode={cableMode} labels={labels3d} xray={xray} exerciseFocus={guideOpen&&exTask?.focus?{...exTask.focus,label:exTask.title,zoom:exZoom}:null} ghostCable={guideOpen?exTask?.ghost??null:null} heldCable={pendingCable?.from?{a:pendingCable.from,type:pendingCable.type}:null}
      />}</StoreView>{benchEl&&<div className="dnd-swap-3d">{benchEl}</div>}{carry3d}</>):(
      <div className={`stage-fill map-stage${simMode==='simulation'?' sim-mode':''}${diagramShown?' diagram-on':''}`} ref={mapStage}>
-      {diagramShown&&<DiagramView key={boardGen} board={board} rt={rt} title={board.project?.site||board.project?.company||'Network diagram'} selected={pick||undefined} selectedCables={selCables} onCable={selectDiagramCable} tool={toolMode==='pan'||spacePan?'pan':'select'} clickOnly={diagramWiring||toolMode!=='select'&&toolMode!=='pan'} fitRef={diagramFit} cameraRef={cameraApi} positionsRef={diagramPositions} onDoubleDevice={showChassis} onContext={openDiagramContext} onBlank={()=>{setDiagramPortDevice('');if(!cancelHeldCable()){setPick('');setFocus(null);setLiveOpen(false);}}} multi={multi} onMulti={ids=>{setMulti(ids);setSelCables([]);if(ids.length)note(`Selected ${ids.length} device${ids.length===1?'':'s'} — drag one to move them together, Delete removes them, Esc clears.`);}} lit={highlight.length?highlight:undefined} fail={hops.filter(h=>!h.ok).map(h=>h.cable)}
+      {diagramShown&&<DiagramView key={boardGen} board={board} rt={rt} title={board.project?.site||board.project?.company||'Network diagram'} selected={pick||undefined} selectedCables={selCables} onCable={selectDiagramCable} tool={toolMode==='pan'||spacePan?'pan':'select'} clickOnly={diagramWiring||toolMode!=='select'&&toolMode!=='pan'} fitRef={diagramFit} cameraRef={cameraApi} positionsRef={diagramPositions} onDoubleDevice={showChassis} onContext={openDiagramContext} onBlank={()=>{setDiagramPortDevice('');if(!cancelHeldCable()){setPick('');tuckBlankCanvas();}}} multi={multi} onMulti={ids=>{setMulti(ids);setSelCables([]);if(ids.length)note(`Selected ${ids.length} device${ids.length===1?'':'s'} — drag one to move them together, Delete removes them, Esc clears.`);}} lit={highlight.length?highlight:undefined} fail={hops.filter(h=>!h.ok).map(h=>h.cable)}
        packet={simMode==='simulation'&&simEvents[simCursor]?.cable?{cable:simEvents[simCursor].cable!,from:simEvents[simCursor].device,n:simCursor}:undefined}
        onSelect={selectDiagramDevice} onPort={pickDiagramPort}
        onLayout={(next,msg)=>{const nb={...board};if(next&&Object.keys(next).length)nb.diagramLayout=next;else delete nb.diagramLayout;update(nb,msg);}} note={note}/>}
@@ -3554,7 +3629,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
         }
         const mq=marqueeRef.current;marqueeRef.current=null;
         if(mq&&e.pointerId===mq.pid){setMarquee(null);const p=point(e);
-         if(Math.hypot(p.x-mq.x0,p.y-mq.y0)<4/Math.max(.1,pxPerUnit/2.76)){if(mq.op==='replace'){setFocus(null);setLiveOpen(false);setMulti([]);setSelCables([]);}return;} /* a click on empty canvas clears the selection */
+         if(Math.hypot(p.x-mq.x0,p.y-mq.y0)<4/Math.max(.1,pxPerUnit/2.76)){if(mq.op==='replace')tuckBlankCanvas();return;} /* a click on empty canvas tucks open menus without cancelling */
          const r=boxSelect(mq.x0,mq.y0,p.x,p.y);
          const merge=(cur:string[],hit:string[])=>mq.op==='add'?[...new Set([...cur,...hit])]:mq.op==='sub'?cur.filter(x=>!hit.includes(x)):hit;
          const base0=multi.length?multi:pick&&mq.op!=='replace'?[pick]:[];const nm=merge(base0,r.devices),nc=merge(selCables,r.cables).filter(c=>{const cb=board.cables.find(x=>x.id===c);return cb&&(mq.op!=='replace'||true);});
@@ -3565,7 +3640,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
         if(g&&e.pointerId===g.pid&&g.moved&&view==='dc'){const p=point(e);setDcDrag(null);dropInRack(g.dev,p.x-g.dx,p.y-g.dy);}
         if(g&&e.pointerId===g.pid&&!g.moved&&!connecting){setFocus({kind:'device',id:g.dev});}
         const pd=panDrag.current;panDrag.current=null;commitPan(pd);
-        if(pd&&e.pointerId===pd.pid&&!pd.moved){setFocus(null);setLiveOpen(false);setMulti([]);}
+        if(pd&&e.pointerId===pd.pid&&!pd.moved)tuckBlankCanvas();
        }}
        onLostPointerCapture={()=>{if(pinch.current){pinch.current=null;settleLive();}touchPts.current.clear();commitPan(panDrag.current);if(dragPosRef.current)commitDrag();setDcDrag(null);setGuides([]);setDragId('');setMarquee(null);marqueeRef.current=null;drag.current=null;panDrag.current=null;abortWire();}}
        onPointerCancel={e=>{touchPts.current.delete(e.pointerId);if(pinch.current&&touchPts.current.size<2){pinch.current=null;settleLive();}if(dragPosRef.current)commitDrag();drag.current=null;panDrag.current=null;abortWire();}}
@@ -3794,10 +3869,12 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
      {id:'exercises',label:'Guided exercises',key:altKey('G'),icon:'M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5M22 9v6',run:()=>{if(guideOpen)setGuideOpen(false);else openExercisePanel();}},
      {id:'help',label:'Keyboard shortcuts',key:'?',icon:'M12 18h.01M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7v.5',run:()=>setHelpOpen(true)},
     ]}/>)}
-    {missionRef&&!chassisOpen&&<aside className="guide2 mission-host" aria-label="Mission guide" onClickCapture={e=>{const t=(e.target as HTMLElement).closest('button');if(t&&/^(Next|Back|End the tour|Walk me through)/.test((t.textContent||'').trim()))clearPulse();
+    {missionRef&&!chassisOpen&&<>
+     {missionFolded&&<aside className="guide2 g2-dock g2-collapsed mission-rail" aria-label="Mission guide"><button type="button" className="g2-rail" aria-label={`Expand mission: ${missionRef.title??missionRef.id}`} title="Expand mission guide" onClick={()=>setMissionFolded(false)}><span className="g2-rail-title">Mission · {missionRef.title??missionRef.id}</span></button></aside>}
+     <aside className="guide2 mission-host" hidden={missionFolded} aria-label="Mission guide" onClickCapture={e=>{const t=(e.target as HTMLElement).closest('button');if(t&&/^(Next|Back|End the tour|Walk me through)/.test((t.textContent||'').trim()))clearPulse();
       const lv=t?.closest('.msn-levels');if(t&&lv){const i=[...lv.querySelectorAll('[role=radio]')].indexOf(t);const g=(['guided','hints','solo'] as const)[i];if(g)try{localStorage.setItem('atlas.mission.guidance',g);}catch{/* private mode */}}}}>{(()=>{const vs=missionList().find(m=>m.id===missionRef.id)?.vendors??[];return vs.length>1?<div className="msn-vendor" role="group" aria-label="Vendor"><span>Build it with</span>{vs.length<=3?vs.map(v=><button key={v.id} type="button" aria-pressed={(missionRef.vendor??vs[0].id)===v.id} onClick={()=>setMissionRef({...missionRef,vendor:v.id})}>{v.label}</button>):<select aria-label="Build it with" value={missionRef.vendor??vs[0].id} onChange={e=>setMissionRef({...missionRef,vendor:e.target.value})}>{vs.map(v=><option key={v.id} value={v.id}>{v.label}</option>)}</select>/* v49: many variants → one compact picker */}</div>:null;})()}<MissionGuide key={`${missionRef.id}:${missionRef.vendor??''}`} board={board} level={level} mission={missionRef} cliErrorCount={cliErrs} guidance={missionGuidance()}
       onMistake={(id,lesson)=>setProgressRaw(cur=>{const c=cur as LearnProgress&{learn?:{academy?:AcademyProgress}};const a0=c.learn?.academy;const a=logMistake({...emptyAcademy(),...(a0??{}),journal:a0?.journal??[]} as AcademyProgress,id,lesson); /* a learner with no Academy history yet starts from an empty journal */const n={...c,learn:{...(c.learn??{}),academy:a}} as unknown as Progress;saveProgress(n);return n;})}
-      onBoard={(b,m)=>{const fresh=b.devices.length!==board.devices.length||b.devices.some((d,i)=>board.devices[i]?.id!==d.id);update(b,m);if(fresh)window.setTimeout(()=>fitRef.current(),160);}} onType={(d,l)=>guideTypeCli(d,l)} onDoIt={t=>note(`Mission step done: ${t}`)} onClose={()=>setMissionRef(null)}
+      onBoard={(b,m)=>{const fresh=b.devices.length!==board.devices.length||b.devices.some((d,i)=>board.devices[i]?.id!==d.id);update(b,m);if(fresh)window.setTimeout(()=>fitRef.current(),160);}} onType={(d,l)=>guideTypeCli(d,l)} onDoIt={t=>note(`Mission step done: ${t}`)} onClose={()=>{setMissionFolded(false);setMissionRef(null);}}
       onShow={t=>{if(t&&typeof t==='object'&&'ids' in t&&Array.isArray((t as {ids:string[]}).ids)){const x=t as {kind:'devices'|'path'|'building';ids:string[]};
         /* through the shared tour: the 3D bench / World springs its camera when it is the visible view, else the 2D map frames it */
         const ids=x.ids.filter(Boolean);if(!ids.length)return;
@@ -3808,10 +3885,11 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
         /* several devices: in one building → frame the building in the city; else frame them all (2D/3D) or their route (World) */
         else if(worldModeRef.current&&sites.length===1)void tour.focusBuilding(sites[0]);else void tour.focusPath(ids);
         return;}
-       void showTarget(t as GuideTarget,{...guideHosts,avoid:()=>document.querySelector('.mission-host')?.getBoundingClientRect()??null});}}/></aside>}
-    {typedHow&&!missionRef&&!chassisOpen&&<GuidePanel2 extra={checkEl} key={typedHow.id} label={String(typedHow.id).startsWith('day1-')?'Day one':'How-to'} howTo={typedHow} board={board} level={level} onBoard={(nb,m)=>update(nb,m)} onClose={()=>{setHowto(null);setDcShow(null);}} hosts={guideHosts} openCli={guideOpenCli} runCheck={st=>runGuideCheck(board,st,rt)} onTypeCli={guideTypeCli} resetToken={howto??undefined} completion={<GuideCompleteCard card={guideCompletion(typedHow,progress as LearnProgress)} onNext={it=>openLadderItem(it)} onRepeat={()=>{const hid=String(typedHow.id);if(hid.startsWith('day1-'))openLadderItem({id:`dayone:${hid.slice(5)}`,kind:'dayone',ref:hid.slice(5),title:typedHow.title});else if(hid.startsWith('dc-build-'))startDcGuide(typedHow.mode);else if((typedHow as {scenario?:string}).scenario)startHowTo(String((typedHow as {scenario?:string}).scenario) as Parameters<typeof startHowTo>[0],typedHow.mode,(howto as {vendor?:HowToVendor}|null)?.vendor);}} onBack={()=>{setHowto(null);setLearnHost('path');}}/>} onComplete={()=>{const hid=String(typedHow.id);if(hid.startsWith('day1-'))learnDone('dayOne',hid.slice(5));else if((typedHow as {scenario?:string}).scenario)learnDone('howtos',String((typedHow as {scenario?:string}).scenario));note(`${typedHow.title}: every step checks out.`);}}/>}
+       void showTarget(t as GuideTarget,{...guideHosts,avoid:()=>document.querySelector('.mission-host:not([hidden])')?.getBoundingClientRect()??null});}}/></aside>
+    </>}
+    {typedHow&&!missionRef&&!chassisOpen&&<GuidePanel2 collapseSignal={guideCollapse} extra={checkEl} key={typedHow.id} label={String(typedHow.id).startsWith('day1-')?'Day one':'How-to'} howTo={typedHow} board={board} level={level} onBoard={(nb,m)=>update(nb,m)} onClose={()=>{setHowto(null);setDcShow(null);}} hosts={guideHosts} openCli={guideOpenCli} runCheck={st=>runGuideCheck(board,st,rt)} onTypeCli={guideTypeCli} resetToken={howto??undefined} completion={<GuideCompleteCard card={guideCompletion(typedHow,progress as LearnProgress)} onNext={it=>openLadderItem(it)} onRepeat={()=>{const hid=String(typedHow.id);if(hid.startsWith('day1-'))openLadderItem({id:`dayone:${hid.slice(5)}`,kind:'dayone',ref:hid.slice(5),title:typedHow.title});else if(hid.startsWith('dc-build-'))startDcGuide(typedHow.mode);else if((typedHow as {scenario?:string}).scenario)startHowTo(String((typedHow as {scenario?:string}).scenario) as Parameters<typeof startHowTo>[0],typedHow.mode,(howto as {vendor?:HowToVendor}|null)?.vendor);}} onBack={()=>{setHowto(null);setLearnHost('path');}}/>} onComplete={()=>{const hid=String(typedHow.id);if(hid.startsWith('day1-'))learnDone('dayOne',hid.slice(5));else if((typedHow as {scenario?:string}).scenario)learnDone('howtos',String((typedHow as {scenario?:string}).scenario));note(`${typedHow.title}: every step checks out.`);}}/>}
     {/* v38: planner builds and career levels run in the same panel; "Do it for me" types into the device's own CLI, career credit follows the guide's progress */}
-    {!howto&&!missionRef&&buildHow&&buildGuide&&!chassisOpen&&!careerOpen&&!failOpen&&!procOpen&&!walk&&<GuidePanel2 extra={checkEl} key={buildHow.id} label={(progress as CareerProgress).career?.current?'Career level':'Build guide'} howTo={buildHow} board={board} level={level} onBoard={(nb,m)=>update(nb,m)} onClose={()=>setGuide(null)} hosts={guideHosts} openCli={guideOpenCli}
+    {!howto&&!missionRef&&buildHow&&buildGuide&&!chassisOpen&&!careerOpen&&!failOpen&&!procOpen&&!walk&&<GuidePanel2 collapseSignal={guideCollapse} extra={checkEl} key={buildHow.id} label={(progress as CareerProgress).career?.current?'Career level':'Build guide'} howTo={buildHow} board={board} level={level} onBoard={(nb,m)=>update(nb,m)} onClose={()=>setGuide(null)} hosts={guideHosts} openCli={guideOpenCli}
       runCheck={st=>{const i=Number(st.id.slice(1)),bs=buildGuide.steps[i];return bs&&isVerifyStep(bs)?runVerify(board,bs,i,rt):undefined;}}
       resetToken={buildGuide} onScore={sc=>{guideAssist.current={assistedSteps:sc.assistedSteps,totalSteps:sc.totalSteps,verified:sc.verified};}}/>}
     {(guideOpen&&exState||guideHidden||howto||buildGuide)?null:guide /* v38 QA P1-8: one guide at a time — the live card yields to an open guide panel */}
@@ -3851,7 +3929,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     <Presence show={Boolean(learnHost&&!chassisOpen)}><div className={`path-host career-host learn-host-wrap${learnHost==='academy'||learnHost==='handbook'||learnHost==='drills'||learnHost==='coach'?' academy-host':''}${learnHost==='handbook'?' handbook-host':''} sheet-${sheetSnap}`} style={pathHostStyle}>{sheetHandle}
      {learnHost==='path'?<>{academyStrip}<LearnPath progress={progress as LearnProgress} onOpen={openLadderItem} onDrills={()=>setLearnHost('drills')} onCcna={()=>setLearnHost('coach','ccna')} onClose={()=>setLearnHost(null)}/></>
      :learnHost==='drills'?<DrillStudio key={drillEntry.run} initialDeck={drillEntry.deck} onClose={()=>setLearnHost(null)} onOpenLab={(lab:DrillLabLink)=>{if(lab.kind==='protolab'){setLearnHost('protolab',lab.ref);return;}if(lab.kind==='academy'){setLearnHost('academy');return;}openLadderItem({id:`${lab.kind}:${lab.ref}`,kind:lab.kind,ref:lab.ref,title:lab.label});}}/>
-     :learnHost==='coach'?<AskCoach key={coachEntry.run} initialTab={coachEntry.tab} initialQuery={coachEntry.query} onClose={()=>setLearnHost(null)}
+     :learnHost==='coach'?<AskCoach key={coachEntry.run} initialTab={coachEntry.tab} initialQuery={coachEntry.query} onTabChange={t=>setCoachEntry(v=>({...v,tab:t}))} onClose={()=>setLearnHost(null)}
        onOpenCcnaLab={(lab:CcnaLabItem)=>{if(lab.kind==='protolab'){setLearnHost('protolab',lab.ref);return;}if(lab.kind==='drills'){setLearnHost('drills',lab.ref);return;}openLadderItem({id:`${lab.kind}:${lab.ref}`,kind:lab.kind,ref:lab.ref,title:lab.label});}}
        onAction={(act:CoachAction)=>{
         if(act.kind==='protolab'){setLearnHost('protolab',act.ref);return;}
@@ -3949,18 +4027,19 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
 
    {mountTools&&wsWrap('inspector',<aside className="builder-dock" id="builder-workflow" aria-label="Build workflow">
     <div className="workflow-top">
-     <span className="workflow-kicker">{focusCard?'INSPECTOR':'WORKFLOW'}</span><small>{saved?'Saved locally':'Not saved'}</small>
+     <span className="workflow-kicker">{focusCard?'INSPECTOR':'FORM & RACK TOOLS'}</span><small>{focusCard?(saved?'Saved locally':'Not saved'):'Click blank canvas to tuck away'}</small>
     </div>
     {focusCard?<>{focusCard}</>:<>
+    <p className="workflow-sub">Optional form helpers for racks, stacking, cable inspection &amp; path checks — or work directly on the map.</p>
     {pick&&at(board,pick)?(()=>{const dv=at(board,pick)!;return <div className="di-flow" aria-label="Device identity">{devHeader(dv)}<div className="di-float-acts">{hasFacilityPanel(dv)?<button type="button" className="primary" onClick={()=>openConfig(dv.id,'config')}>Facility</button>:!noNetCfg(dv)&&<button type="button" className="primary" onClick={()=>openConfig(dv.id,'config')}>Configure</button>}{!noNetCfg(dv)&&<button type="button" onClick={()=>openCLI(dv.id)}>CLI</button>}<button type="button" onClick={()=>openConfig(dv.id,'physical')}>Physical</button></div></div>;})():null}
     <nav className="workflow-tabs" aria-label="Build steps">{workflow.map(([step,label],i)=><button key={step} aria-current={tool===step?'step':undefined} aria-pressed={tool===step} onClick={()=>setStep(step)}><span>{String(i+1).padStart(2,'0')}</span>{label}</button>)}</nav>
     <section ref={dockScroll} className="builder-form workflow-form" aria-label={`${workflow.find(([k])=>k===tool)?.[1]??'Advanced'} tools`}>
      <>
       {tool==='device'&&<>
-       <h2>Add equipment</h2>
-       <p className="workflow-copy">Pick gear in the device library {ws.tray.mode==='float'?'window':!desk||ws.tray.edge==='bottom'?'below the map':ws.tray.edge==='left'?'on the left':ws.tray.edge==='right'?'on the right':'above the map'}: browse a category or search by model ("C9300", "R760", "UCG"), then drag a tile onto the map or a rack U — or focus a tile and press Enter to add it. Hover a tile for its model details. Drag from one port to another to cable it; click any device or port to configure it.</p>
-       <div className="workflow-row"><button className="primary" onClick={()=>{const el=document.querySelector<HTMLInputElement>('[aria-label="Search equipment"]');el?.focus();el?.select();}}>Search the device tray</button>{board.devices.length>=2&&<button onClick={()=>setStep('cables')}>Go to Connect</button>}</div>
-       {view==='network'&&!board.devices.length&&!board.racks.length&&<div className="workflow-hint practice-start"><strong>Wiring practice</strong><p>Start with four staged devices. You’ll make three links, configure access and trunk ports, then trace one VLAN end to end.</p><button onClick={()=>{replace(wiringPractice(),'Practice staged: start with the workstation → access switch link.');setNet3d(false);setStep('cables');window.setTimeout(()=>fitRef.current(),0);}}>Start wiring practice</button></div>}
+       <h2>Add equipment &amp; racks</h2>
+       <p className="workflow-copy">Drag gear from the device library {ws.tray.mode==='float'?'window':!desk||ws.tray.edge==='bottom'?'below the map':ws.tray.edge==='left'?'on the left':ws.tray.edge==='right'?'on the right':'above the map'} directly onto the map or a rack U — or use the rack &amp; placement forms below.</p>
+       <div className="workflow-row"><button className="primary" onClick={()=>{const el=document.querySelector<HTMLInputElement>('[aria-label="Search equipment"]');el?.focus();el?.select();}}>Search the device tray</button>{board.devices.length>=2&&<button onClick={()=>setStep('cables')}>Go to Connect</button>}<button onClick={()=>{setTools(false);openExercisePanel();}}>Guided exercises →</button></div>
+       {view==='network'&&!board.devices.length&&!board.racks.length&&<div className="workflow-hint practice-start"><strong>Hands-on starter lab · Wiring practice</strong><p>Four staged devices: cable three links, configure access &amp; trunk VLANs, then trace end to end (also under Labs ▸ Start wiring practice).</p><div className="workflow-row"><button onClick={()=>{replace(wiringPractice(),'Practice staged: start with the workstation → access switch link.');setNet3d(false);setStep('cables');window.setTimeout(()=>fitRef.current(),0);}}>Start wiring practice</button><button onClick={()=>{setTools(false);setLearnHost('path');}}>Learning path</button></div></div>}
        <details><summary>Add a rack{board.racks.length?` (${board.racks.length})`:''}</summary><label>Rack name<input value={rackName} maxLength={40} onChange={e=>setRackName(e.target.value)}/></label><label>Rack height (U)<input type="number" min="6" max="48" value={height} onChange={e=>setHeight(Number(e.target.value))}/></label><div className="workflow-row"><button onClick={rack}>Add rack</button><button onClick={()=>quickRack('orv3')}>+ Open Rack V3</button><button onClick={()=>addDevice('patch',undefined,'shelf-1u-cantilever')}>+ 1U shelf</button></div></details>
        {board.devices.length>0&&<details className="device-details"><summary>Device details &amp; rack placement{d?` · ${d.name}`:''}</summary>
         <label>Selected device<select aria-label="Selected device" value={pick} onChange={e=>select(e.target.value)}><option value="">Choose device</option>{options(board.devices)}</select></label>
@@ -4040,7 +4119,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
        <article><strong>Inspect in 3D</strong><p className="fine">Double-click a device on the map or bench for full orbit. 3D and rack views use the same equipment, cables and port states.</p></article>
       </div>}
      </>
-     <details className="workflow-more"><summary>More tools</summary>
+     <details className="workflow-more" open><summary>More tools</summary>
       <div className="workflow-row">{([['stack','Stack devices'],['inspect','Cable inspector'],['guide','Lab guide']] as const).map(([step,label])=><button key={step} onClick={()=>setStep(step)} aria-pressed={tool===step}>{label}</button>)}</div>
       <label className="workflow-check"><input type="checkbox" checked={quickTools} onChange={e=>{setQuickTools(e.target.checked);if(!e.target.checked)dismissHoverNow();}}/> Enable device hover shortcuts</label>
       <details><summary>Sample, save and import</summary>

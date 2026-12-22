@@ -37,7 +37,7 @@ let draft:Project|undefined;
 const verifiedImages=new WeakSet<Blueprint['source']>();
 if(typeof window!=='undefined')window.addEventListener('atlas:studio-new',()=>{draft=undefined;phaseScroll.clear();});
 export function lastStudioPhase():Phase{return (draft??load()).step;}
-export function ProjectStudio({onNavigate,phase,onPhase}:{onNavigate:StudioNav;phase?:Phase;onPhase:(phase:Phase)=>void}){
+export function ProjectStudio({onNavigate,phase,onPhase,onOpenPlans}:{onNavigate:StudioNav;phase?:Phase;onPhase:(phase:Phase)=>void;onOpenPlans?:()=>void}){
  const [project,setP]=useState<Project>(()=>draft??load());
  const p=useMemo(()=>phase&&phase!==project.step?{...project,step:phase}:project,[project,phase]);
  const [imageResult,setImageResult]=useState<{source:Blueprint['source'];error:string}>();
@@ -89,7 +89,9 @@ export function ProjectStudio({onNavigate,phase,onPhase}:{onNavigate:StudioNav;p
  const idx=PHASES.findIndex(x=>x.id===p.step),cur=PHASES[idx];
  return <main className={`studio${hb?' with-hb':''}`} aria-label="Project Studio">
   <aside className="st-rail" aria-label="Project steps">
-   <header><small>Project</small><strong title={r.name}>{r.name||'Untitled project'}</strong><span className="st-scale">{scaleLabel}</span></header>
+   <header><small>Project</small><strong title={r.name}>{r.name||'Untitled project'}</strong><span className="st-scale">{scaleLabel}</span>
+    {onOpenPlans&&<div className="st-mode-seg" role="group" aria-label="Studio workspace"><button type="button" aria-pressed={true}>Studio</button><button type="button" aria-pressed={false} onClick={onOpenPlans} title="Open Floor Plans & Low-Voltage Takeoff (#plans)">Floor Plans</button></div>}
+   </header>
    <ol className="st-steps">{PHASES.map((s,i)=><li key={s.id}><button type="button" aria-current={s.id===p.step?'step':undefined} className={`st-step ${stepState(s.id)}`} onClick={()=>go(s.id)} title={`${s.label} (${i+1})`}>
     <span className="st-num" aria-hidden="true">{stepState(s.id)==='done'?'✓':i+1}</span><span><b>{s.label}</b><small>{s.id==='build'?`${doneN}/${allTasks.length} checks`:s.id==='execute'?`${mopDoneN}/${mopN.length} steps`:s.id==='design'?`${design.checks.filter(c=>c.status==='pass').length}/${design.checks.length} checks pass`:s.id==='materials'?`${est.totalLines} lines · ${formatMoney(est.grandTotal)}`:''}</small></span></button></li>)}</ol>
    <footer><button type="button" className="ghost" onClick={()=>openHandbook()} title="Field Handbook — tips for every phase">📘 Field Handbook</button><small className="st-src">{studio.source==='stub'?'Preview data':'Planner data'}</small></footer>
@@ -106,7 +108,7 @@ export function ProjectStudio({onNavigate,phase,onPhase}:{onNavigate:StudioNav;p
      <fieldset className="st-wide st-scales"><legend>1 · What are you building?</legend>{SCALES.map(s=><label key={s.id} className={r.scale===s.id?'on':''}><input type="radio" name="scale" checked={r.scale===s.id} onChange={()=>setReq({scale:s.id})}/><b>{s.label}</b><small>{s.hint}</small></label>)}</fieldset>
      <label><span>2 · How many people?</span><input aria-label="People" type="number" min={1} value={r.users} onChange={e=>setReq({users:Math.max(1,+e.target.value)})}/></label>
      <label><span>3 · Any vendor preference?</span><select aria-label="Vendor" value={r.vendor} onChange={e=>setReq({vendor:e.target.value as Requirements['vendor']})}><option value="any">No preference</option><option value="cisco">Cisco</option><option value="arista">Arista</option><option value="juniper">Juniper</option><option value="aruba">HPE Aruba</option></select></label>
-     <div className="st-actions st-wide"><button type="button" className="primary" disabled={!r.name} onClick={()=>go('design')}>Design it →</button></div>
+     <div className="st-actions st-wide"><button type="button" className="primary" disabled={!r.name} onClick={()=>go('design')}>Design it →</button>{onOpenPlans&&<button type="button" onClick={onOpenPlans} title="Calibrate 2D floor plans, trace walls, stamp APs/drops & calculate cable takeoff">Floor Plans &amp; Takeoff</button>}</div>
      <details className="st-wide st-more" open={moreOpen} onToggle={e=>setMoreOpen((e.currentTarget as HTMLDetailsElement).open)}><summary>More options — {inferred.length} chosen for you, each with why</summary>
       <div className="st-form st-more-fields">
      <label className="st-wide"><span>Project name</span><input aria-label="Project name" value={r.name} onChange={e=>setReq({name:e.target.value})} required aria-invalid={!r.name||undefined}/>{!r.name&&<span className="field-error">Give the project a name.</span>}</label>

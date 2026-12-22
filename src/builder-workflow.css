@@ -24,6 +24,17 @@
 .builder-dock{min-width:0;min-height:0;display:flex;flex-direction:column;background:#12212a;border-left:1px solid #324851}
 .workflow-top{display:flex;justify-content:space-between;align-items:center;padding:13px 14px 0}
 .workflow-top small{color:#9eb9bd;font-size:11px}
+.workflow-sub{margin:6px 14px 0;color:#b8cfd6;font-size:12px;line-height:1.4}
+main.builder .builder-dock :is(h2,h3,h4,summary,strong){color:#ecf6f8}
+main.builder .builder-dock details{border-top:1px solid #2b424c;padding-top:8px;margin-top:10px}
+main.builder .scene.full-canvas>.tucked-pill{position:absolute;top:10px;right:12px;z-index:18;min-height:28px;padding:0 10px;border-radius:999px;border:1px solid #8fc8b3;background:rgba(237,248,244,.94);color:#0c5f46;font-size:12px;font-weight:600;cursor:pointer;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-shadow:0 4px 14px rgba(15,30,38,.12)}
+main.builder .scene.full-canvas>.tucked-pill:hover{background:#dcf2ea;border-color:#5bb394}
+main.builder .lab-stage.has-g2rail .scene.full-canvas>.tucked-pill{right:54px}
+@media (min-width:861px){
+ main.builder .lab-stage.has-diagram .scene.full-canvas>.tucked-pill{right:262px}
+ main.builder .lab-stage.has-diagram.has-g2rail .scene.full-canvas>.tucked-pill{right:302px}
+}
+main.builder aside.mission-host[hidden]{display:none!important}
 .workflow-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:9px 12px 11px;border-bottom:1px solid #324851}
 .workflow-tabs button{min-width:0;min-height:44px;padding:3px 2px;font-size:11.5px;line-height:1.2;background:#1a2c36;color:#e3eef1;border-color:#3a505b}
 .workflow-tabs button:hover:not([disabled]){background:#2b444d;color:white}

@@ -2,25 +2,22 @@
    procedures and activities. Docked on the right of the map by default, draggable into a floating card (snaps to the
    nearest corner, remembered), collapses to a slim rail with the progress ring, and becomes a bottom sheet on a phone.
    State and checks come from useGuide (learn agent); "Show me" goes through ui/highlight.ts. */
-import {ProTip} from './studio/ProTip';
-import {CopyButton,CopySelection} from './CopyButton';
+import {ProTip} from './studio/ProTip.tsx';
+import {CopyButton,CopySelection} from './CopyButton.tsx';
 import {copyText} from './clipboard.ts';
-import {WhyChips} from './LearnPath';
-import {restMessage} from './useGuide';
-import {WhyItFailed} from './GuidedFix';
-import {explainStepFailure} from '../learn/guidedFix';
+import {WhyChips} from './LearnPath.tsx';
+import {restMessage,useGuide} from './useGuide.ts';
+import {WhyItFailed} from './GuidedFix.tsx';
+import {explainStepFailure} from '../learn/guidedFix.ts';
 /** does learn's diagnosis find a cause for this failed step? (else the panel shows the step's own failure detail) */
 const hasDiagnosis=(b:Board,s:GuideStep,detail:string,level?:LearnerLevel)=>{try{return Boolean(explainStepFailure(b,s,detail,level??'beginner').fault);}catch{return false;}};
-import {stepWhy} from '../learn/howto';
+import {stepWhy,assistStep,tickProgress,type HowTo,type GuideStep,type GuideCheck,type GuideTarget} from '../learn/howto.ts';
 import {useEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent} from 'react';
-import type {Board} from '../board';
-import type {HowTo,GuideStep,GuideCheck,GuideTarget} from '../learn/howto';
-import type {LearnerLevel} from '../learn/levels';
-import {useGuide} from './useGuide';
-import {assistStep,tickProgress} from '../learn/howto';
-import {walkNext,walkOrder,walkStart} from '../learn/walkthrough';
-import {loadPopQuizEnabled,popQuizForStep,savePopQuizEnabled} from '../learn/popQuiz';
-import {showTarget,clearHighlight,type HighlightHosts} from './highlight';
+import type {Board} from '../board.ts';
+import type {LearnerLevel} from '../learn/levels.ts';
+import {walkNext,walkOrder,walkStart} from '../learn/walkthrough.ts';
+import {loadPopQuizEnabled,popQuizForStep,savePopQuizEnabled} from '../learn/popQuiz.ts';
+import {showTarget,clearHighlight,type HighlightHosts} from './highlight.ts';
 import {openDesktopApp} from './DesktopTab.tsx';
 import {isHost} from './ConfigTab.tsx';
 import {matchSearch} from '../search.ts';
@@ -39,9 +36,10 @@ function Ring({done,total,size=34}:{done:number;total:number;size?:number}){
   <text x="50%" y="54%" textAnchor="middle" dominantBaseline="middle">{done}</text></svg>;
 }
 
-export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,onProgress,hosts,onTypeCli,onComplete,runCheck,openCli,label='Guide',onScore,resetToken}:{/** v41: extra content under the step card (Check my setup results while a guide is open) */extra?:import('react').ReactNode;howTo:HowTo;
+export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,onProgress,hosts,onTypeCli,onComplete,runCheck,openCli,label='Guide',onScore,resetToken,collapseSignal}:{/** v41: extra content under the step card (Check my setup results while a guide is open) */extra?:import('react').ReactNode;howTo:HowTo;
  /** career scoring (recordLevel shape) on every progress change */onScore?:(s:{assistedSteps:number;totalSteps:number;verified:boolean;mine:number})=>void;
  /** a new build: progress from an earlier run of the same guide is dropped once per token */resetToken?:object;board:Board;level?:LearnerLevel;
+ /** bump when blank canvas is clicked to tuck the guide to its slim progress rail without cancelling */collapseSignal?:number;
  /** on-demand check for steps without a board check (planner verify / acceptance probes) */runCheck?:(s:GuideStep)=>GuideCheck|undefined;
  /** open the device's CLI or Desktop (the step's shell) */openCli?:(device:string,shell?:'console'|'host')=>void;
  /** kicker shown above the title ('Build guide', 'How-to', 'Career level') */label?:string;
@@ -57,6 +55,7 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
  const [popOn,setPopOn]=useState<boolean>(()=>loadPopQuizEnabled()),[popIdx,setPopIdx]=useState(0),[popPick,setPopPick]=useState<number|undefined>(undefined),[popShow,setPopShow]=useState(false);
  const panel=useRef<HTMLElement>(null);
  const setPlace=(f:(p:Place)=>Place)=>setPlaceRaw(p=>{const n=f(p);try{localStorage.setItem(POS_KEY,JSON.stringify(n));}catch{/* private mode */}return n;});
+ const collapseSeen=useRef(collapseSignal);useEffect(()=>{if(collapseSignal===collapseSeen.current)return;collapseSeen.current=collapseSignal;if(collapseSignal){setPlace(q=>q.collapsed?q:{...q,collapsed:true});setSheet('peek');}},[collapseSignal]);
  const steps=g.steps,p=g.progress,core=steps.filter(s=>!s.extra),done=p?core.filter(s=>p.done.has(s.id)).length:0,total=core.length; /* optional extras are not counted in the ring */
  const current=g.current,shown:GuideStep|undefined=(viewId?steps.find(s=>s.id===viewId):undefined)??current;
  const phases=useMemo(()=>howTo.phases.filter(ph=>steps.some(s=>s.phase===ph.id&&!s.extra)),[howTo,steps]);
