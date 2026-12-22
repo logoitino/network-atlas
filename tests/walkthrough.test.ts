@@ -2,6 +2,8 @@ import {budget} from './timing.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PROCEDURES,STEP_TARGETS,resolveStepTarget,checkStep,checkProcedure,procedureFor,procedureById,autoLabelCables} from '../src/learn/procedures.ts';
+import {walkNext,walkOrder,walkStart} from '../src/learn/walkthrough.ts';
+import type {GuideStep} from '../src/learn/howto.ts';
 import {CAREER_LEVELS,recordWalkthrough,handsOnEarned,recordLevel,type CareerProgress} from '../src/learn/career.ts';
 import {blank,make,type Board,type Device} from '../src/board.ts';
 import {plugService,syncPowerFeeds,serviceTypesFor} from '../src/service.ts';
@@ -76,4 +78,30 @@ test('career: optional Hands-on badge per level, earned by a complete walkthroug
  p=recordWalkthrough(p,home.handsOn!.procedure,Array(n).fill(true),n);assert.equal(handsOnEarned(p,'home'),true);assert.deepEqual(p.career!.levels.home!.walkthroughs,[home.handsOn!.procedure]);
  assert.equal(p.career!.levels.home!.completedAt,undefined,'hands-on does not complete the level');
  p=recordLevel(p,{level:'home',objectives:[],done:0,total:0,complete:true},{now:5});assert.equal(handsOnEarned(p,'home'),true,'kept after completion');assert.equal(p.career!.levels.home!.completedAt,5);
+});
+
+/* Guide-step Walk-me-through (Dec 21 Form request) — a different walk from the procedure hands-on walkthroughs above:
+   stepwise guidance through a HowTo/exercise's core steps (reveal + highlight, never apply). */
+const gstep=(id:string,extra?:boolean):GuideStep=>({id,phase:'x',title:id,why:'',do:{},...(extra?{extra:true}:{})} as GuideStep);
+const GSTEPS=[gstep('a'),gstep('b'),gstep('c'),gstep('x1',true),gstep('d')];
+
+test('guide walk order visits the counted core steps in panel order, skipping optional extras',()=>{
+ assert.deepEqual(walkOrder(GSTEPS),['a','b','c','d']);
+ assert.deepEqual(walkOrder([]),[]);
+});
+
+test('guide walk next/prev moves one step and stops (undefined) past either end, never wrapping',()=>{
+ const o=walkOrder(GSTEPS);
+ assert.equal(walkNext(o,'a',1),'b');assert.equal(walkNext(o,'c',1),'d');assert.equal(walkNext(o,'d',1),undefined);
+ assert.equal(walkNext(o,'d',-1),'c');assert.equal(walkNext(o,'a',-1),undefined);
+ assert.equal(walkNext(o,'nope',1),undefined);assert.equal(walkNext([], 'a',1),undefined);
+});
+
+test('guide walk start prefers the asked step when unfinished, else resumes at the first unfinished step',()=>{
+ const o=walkOrder(GSTEPS);
+ assert.equal(walkStart(o,new Set(), 'c'),'c');
+ assert.equal(walkStart(o,new Set(['c']), 'c'),'a');
+ assert.equal(walkStart(o,new Set(['a','b'])),'c');
+ assert.equal(walkStart(o,new Set(['a','b','c','d'])),'a');
+ assert.equal(walkStart([],new Set()),undefined);
 });

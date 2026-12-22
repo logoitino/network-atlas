@@ -18,6 +18,7 @@ import type {HowTo,GuideStep,GuideCheck,GuideTarget} from '../learn/howto';
 import type {LearnerLevel} from '../learn/levels';
 import {useGuide} from './useGuide';
 import {assistStep,tickProgress} from '../learn/howto';
+import {walkNext,walkOrder,walkStart} from '../learn/walkthrough';
 import {loadPopQuizEnabled,popQuizForStep,savePopQuizEnabled} from '../learn/popQuiz';
 import {showTarget,clearHighlight,type HighlightHosts} from './highlight';
 import {openDesktopApp} from './DesktopTab.tsx';
@@ -138,6 +139,19 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
   if(ok&&place.mode==='float'){const ring=document.querySelector('.hl-ring')?.getBoundingClientRect(),me=panel.current?.getBoundingClientRect();
    if(ring&&me&&ring.right>me.left&&ring.left<me.right&&ring.bottom>me.top&&ring.top<me.bottom){const host=(panel.current?.offsetParent as HTMLElement|null)?.getBoundingClientRect();if(host)setPlace(q=>({...q,x:q.x>host.width/2-me.width/2?12:host.width-me.width-12}));}}};
 
+ // Walk-me-through (Dec 21 Form request): reveal the answer + highlight the target, then step through the guide.
+ // Revealing never applies anything, so walked steps keep full learner credit — the learner still does the work.
+ const word=useMemo(()=>walkOrder(steps),[steps]);
+ const [walkId,setWalkId]=useState<string|null>(null);
+ const wi=walkId?word.indexOf(walkId):-1;
+ const startWalk=(s:GuideStep)=>{const id=walkStart(word,p?.done??new Set<string>(),s.id)??s.id,st=steps.find(x=>x.id===id)??s;g.reveal(st.id);setViewId(st.id);setWalkId(st.id);void showMe(st);};
+ const stepWalk=(dir:1|-1)=>{if(!walkId||wi<0)return;const n=walkNext(word,walkId,dir);if(!n)return;const st=steps.find(x=>x.id===n);if(!st)return;g.reveal(st.id);setViewId(st.id);setWalkId(st.id);void showMe(st);};
+ // the walked step checks out: carry the walk to the next unfinished step (or end it when nothing is left)
+ useEffect(()=>{if(!walkId||wi<0||!p||!p.done.has(walkId))return;const n=word.slice(wi+1).find(id=>!p.done.has(id));if(!n){setWalkId(null);return;}
+  const st=steps.find(x=>x.id===n);if(!st){setWalkId(null);return;}g.reveal(st.id);setViewId(st.id);setWalkId(st.id);void showMe(st);},[p]); // eslint-disable-line react-hooks/exhaustive-deps
+ // a new step list (Simple/Expert switch, another guide) ends any walk pointing at the old one
+ useEffect(()=>{setWalkId(null);},[word]);
+
  // phone (≤ 860 px): a bottom sheet that opens peeking (current step title + actions); tap the handle for the full card
  const [sheet,setSheet]=useState<'peek'|'open'>('peek');
  const cls=`guide2 ${place.mode==='float'?'g2-float':'g2-dock'}${place.collapsed?' g2-collapsed':''} sheet-${sheet}`;
@@ -151,14 +165,14 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
   <header className="g2-head" onPointerDown={onHeadDown} onDoubleClick={()=>{if(place.mode==='dock')floatIt();else setPlace(q=>({...q,mode:'dock'}));}} title="Drag to move · double-click to dock / float">
    <Ring done={done} total={total}/>
    <div className="g2-title"><span className="g2-kicker">{label}</span><strong>{howTo.title}</strong><small>{done} of {total} done{g.credit?` · ${g.credit.mine} by you`:''}</small></div>
-   {hasExpert&&<div className="g2-mode" role="radiogroup" aria-label="Guide detail">{(['simple','expert'] as const).map(m=><button key={m} type="button" role="radio" aria-checked={g.mode===m} onClick={()=>g.setMode(m)}>{m==='simple'?'Simple':'Expert'}</button>)}</div>}
+   {hasExpert&&<div className="g2-mode" role="radiogroup" aria-label="Guide detail">{(['simple','expert'] as const).map(m=><button key={m} type="button" role="radio" aria-checked={g.mode===m} onClick={()=>{setWalkId(null);g.setMode(m);}}>{m==='simple'?'Simple':'Expert'}</button>)}</div>}
    <button type="button" className="g2-icon" aria-label="Collapse guide" title="Collapse to a slim rail" onClick={()=>setPlace(q=>({...q,collapsed:true}))}>▸</button>
    <button type="button" className="g2-icon" aria-haspopup="menu" aria-expanded={menu} aria-label="Guide options" onClick={()=>setMenu(m=>!m)}>⋯</button>
    {menu&&<div className="g2-menu" role="menu" onMouseLeave={()=>setMenu(false)}>
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);if(place.mode==='dock')floatIt();else setPlace(q=>({...q,mode:'dock'}));}}>{place.mode==='dock'?'Float the guide':'Dock on the right'}</button>
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);doRest();}}>Do the rest for me</button>
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);const text=[howTo.title,'',...steps.map(s=>`${p?.done.has(s.id)?'[x]':'[ ]'} ${s.title}`)].join('\n');void copyText(text).then(copied=>setChecklistCopy(previous=>({text,copied,id:(previous?.id??0)+1})));}}>Copy checklist</button>
-    <button role="menuitem" type="button" onClick={()=>{setMenu(false);g.reset();}}>Start over</button>
+    <button role="menuitem" type="button" onClick={()=>{setMenu(false);setWalkId(null);g.reset();}}>Start over</button>
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);onClose();}}>Close guide</button>
    </div>}
   </header>
@@ -169,9 +183,9 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
     {phases.map(ph=>{const psAll=steps.filter(s=>s.phase===ph.id&&!s.extra),ps=stepQ.trim()?psAll.filter(s=>matchSearch(stepQ,s.title,`${s.why} ${s.do.cli?.device??''} ${(s.do.cli?.lines??[]).join(' ')}`)>=0):psAll,d=psAll.filter(s=>p?.done.has(s.id)).length,open=Boolean(stepQ.trim())||openPhase===ph.id;
      if(stepQ.trim()&&!ps.length)return null;
      return <section key={ph.id} className={`g2-phase${d===psAll.length?' done':''}`}><button type="button" className="g2-phase-head" aria-expanded={open} onClick={()=>setOpenPhase(openPhase===ph.id?null:ph.id)}><span className="g2-check" aria-hidden="true">{d===psAll.length?'✓':''}</span>{ph.title}<small>{d}/{psAll.length}</small></button>
-      {open&&<ol>{ps.map(s=><li key={s.id}><button type="button" className={`g2-step${p?.done.has(s.id)?' done':''}${s.id===shown?.id?' on':''}`} aria-current={s.id===current?.id?'step':undefined} onClick={()=>setViewId(s.id===current?.id?null:s.id)}>
+      {open&&<ol>{ps.map(s=><li key={s.id}><button type="button" className={`g2-step${p?.done.has(s.id)?' done':''}${s.id===shown?.id?' on':''}`} aria-current={s.id===current?.id?'step':undefined} onClick={()=>{setWalkId(null);setViewId(s.id===current?.id?null:s.id);}}>
        <span className="g2-check" aria-hidden="true">{p?.done.has(s.id)?'✓':''}</span>{s.title}{s.realGear&&<em className="g2-real">On real gear</em>}</button></li>)}</ol>}</section>;})}
-    {extras.length>0&&!stepQ.trim()&&<details className="g2-extras"><summary>Pro install extras (optional) · {extras.length}</summary><ol>{extras.map(s=><li key={s.id}><button type="button" className={`g2-step${p?.done.has(s.id)?' done':''}`} onClick={()=>setViewId(s.id)}><span className="g2-check" aria-hidden="true">{p?.done.has(s.id)?'✓':''}</span>{s.title}</button></li>)}</ol></details>}
+    {extras.length>0&&!stepQ.trim()&&<details className="g2-extras"><summary>Pro install extras (optional) · {extras.length}</summary><ol>{extras.map(s=><li key={s.id}><button type="button" className={`g2-step${p?.done.has(s.id)?' done':''}`} onClick={()=>{setWalkId(null);setViewId(s.id);}}><span className="g2-check" aria-hidden="true">{p?.done.has(s.id)?'✓':''}</span>{s.title}</button></li>)}</ol></details>}
    </nav>
    {allDone&&completion}
    {shown?<article className="g2-card" aria-label={`Step: ${shown.title}`}>
@@ -190,6 +204,7 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
     {shown.expect&&<p className="g2-expect">Expect: {shown.expect}</p>}
     <div className="g2-actions">
      <button type="button" className="guide2-showme" onClick={()=>void showMe(shown)}>Show me</button>
+     {walkId===shown.id?<button type="button" onClick={()=>setWalkId(null)}>Exit walk-through</button>:<button type="button" onClick={()=>startWalk(shown)}>Walk me through</button>}
      {shown.apply&&!p?.done.has(shown.id)&&<button type="button" onClick={()=>g.doIt(shown.id)}>Do it for me</button>}
      {shown.check||(runCheck&&shown.do.cli&&!shown.apply)?<button type="button" className="primary" onClick={()=>checkStep(shown)}>{shown.check?'Check':'Run the check'}</button>
       :<button type="button" className="primary" onClick={()=>g.mark(shown.id,!p?.done.has(shown.id))}>{p?.done.has(shown.id)?'Mark not done':shown.plugIn?"Done — it's plugged in":'Mark done'}</button>}
@@ -225,7 +240,9 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
    </article>:<article className="g2-card g2-done"><h3>All steps done</h3><p>Everything in this guide checks out.</p></article>}
    {extra}
   </div>
-  {current&&viewId&&viewId!==current.id&&<footer className="g2-foot"><button type="button" onClick={()=>setViewId(null)}>Back to the current step: {current.title} ▸</button></footer>}
-  {current&&!viewId&&(()=>{const i=steps.findIndex(s=>s.id===current.id),nx=steps.slice(i+1).find(s=>!p?.done.has(s.id)&&!s.extra);return <footer className="g2-foot">{nx?<span>Next: {nx.title}</span>:<span>Last step</span>}{resting?<span className="g2-resting" role="status">Building… {resting.done}/{resting.total} <button type="button" onClick={()=>{restAbort.current=true;}}>Stop</button></span>:<button type="button" className="g2-rest" onClick={doRest} title="Do every remaining step for me (counts as assisted)">Do the rest for me</button>}</footer>;})()}
+  {walkId&&wi>=0
+   ?<footer className="g2-foot g2-walk"><span>Walking through · {wi+1} of {word.length}</span><button type="button" disabled={wi<=0} onClick={()=>stepWalk(-1)}>← Back</button><button type="button" disabled={wi>=word.length-1} onClick={()=>stepWalk(1)}>Next step →</button><button type="button" onClick={()=>setWalkId(null)}>Exit</button></footer>
+   :<>{current&&viewId&&viewId!==current.id&&<footer className="g2-foot"><button type="button" onClick={()=>setViewId(null)}>Back to the current step: {current.title} ▸</button></footer>}
+  {current&&!viewId&&(()=>{const i=steps.findIndex(s=>s.id===current.id),nx=steps.slice(i+1).find(s=>!p?.done.has(s.id)&&!s.extra);return <footer className="g2-foot">{nx?<span>Next: {nx.title}</span>:<span>Last step</span>}{resting?<span className="g2-resting" role="status">Building… {resting.done}/{resting.total} <button type="button" onClick={()=>{restAbort.current=true;}}>Stop</button></span>:<button type="button" className="g2-rest" onClick={doRest} title="Do every remaining step for me (counts as assisted)">Do the rest for me</button>}</footer>;})()}</>}
  </aside>;
 }

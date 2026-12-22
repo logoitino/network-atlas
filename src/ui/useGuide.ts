@@ -33,7 +33,10 @@ export function useGuide(howTo:HowTo|undefined,board:Board,o:{onBoard:(b:Board,m
   /** Career scoring for recordLevel (hands-on = total − assisted; pre-done steps excluded; verified = verify checks pass). */careerScore:()=>howTo&&p?careerScore(howTo,p,board):undefined,
   /** v38 (UX): replace progress after the panel applied steps itself (chunked "Do the rest" on big guides). */setProgress:(pr:GuideProgress)=>setP(pr),
   hintLevel:(sid:string)=>p?.hint[sid]??0,
-  /** Ask for the next hint level manually (nudge → hint → answer). */moreHint:(sid:string)=>p&&setP({...p,hint:{...p.hint,[sid]:Math.min(3,(p.hint[sid]??0)+1) as 0|1|2|3}}),
+  /** Ask for the next hint level manually (nudge → hint → answer). Functional update: a reveal fired in the same
+      tick (Walk-me-through) is never clobbered back to a nudge. */moreHint:(sid:string)=>setP(cur=>cur?{...cur,hint:{...cur.hint,[sid]:Math.min(3,(cur.hint[sid]??0)+1) as 0|1|2|3}}:cur),
+  /** Walk-me-through: reveal the step's answer at once (what to type / click). Like "Show the answer" it changes
+      no progress, so the learner still does the step themselves and keeps full credit. */reveal:(sid:string)=>setP(cur=>cur?{...cur,hint:{...cur.hint,[sid]:3 as 0|1|2|3}}:cur),
   credit:howTo&&p?credit(howTo,p):undefined,
   /** Start fresh on the current board (call when a build starts, so an earlier attempt's progress is not reused). */
   reset:()=>{if(!howTo)return;clearGuideSession(id);setMode(howTo.mode);setP(initProgress(howTo,board));}};

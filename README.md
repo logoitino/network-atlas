@@ -2,6 +2,9 @@
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
+## v67 — Walk-me-through guided mode for every guide step
+Between Hint and Do-it-for-me: each step now offers **Walk me through**, which reveals that step's answer (what to type, where to click), navigates to and highlights its target, then carries the learner step-by-step with ← Back / Next step → through the guide — auto-advancing as steps check out. It never applies anything itself, so walked steps keep full learner credit (`src/learn/walkthrough.ts`, `src/ui/useGuide.ts` `reveal`, `src/ui/GuidePanel2.tsx`, `tests/walkthrough.test.ts`). (Different from the v30 procedures "Walk me through it" hands-on walkthroughs, which track physical procedure steps for career Hands-on badges.)
+
 ## Diagram preview — move, connect and inspect on the logical board
 
 - Every board device appears by default, including patch panels and power equipment. Tilted, high-contrast symbols show the type at a glance. Group similar devices is optional; click a group to expand it.
@@ -328,7 +331,7 @@ A five-area contradiction sweep: each auditor's findings went to a skeptic, then
   - The device tray, tool rail and Configure window dock left/right/top/bottom or float, with snap zones while dragging; resize from any border; maximize/restore.
   - The layout persists; View ▸ Workspace and keyboard move/resize; phones keep bottom sheets.
 - **One guide panel everywhere** (career levels, planner builds, how-to guides, DC guide):
-  - Docks or floats; per step: goal/why, hint ladder, commands with Copy/Type-it, Show me (highlights devices, ports, rack units, menus, tabs and DC views), Do it for me, checks that tick from the board.
+  - Docks or floats; per step: goal/why, hint ladder, commands with Copy/Type-it, Show me (highlights devices, ports, rack units, menus, tabs and DC views), Walk me through (reveals the answer and steps through the guide without doing the work), Do it for me, checks that tick from the board.
   - Honest "done by you".
 - **How-to library** (Learn ▸ How-to guides): home, small office, SD-WAN branch, app hosting, campus, multi-site VPN, DC leaf-spine EVPN/VXLAN, AI pod, colo/MMR, DR pair. Every device is placed, cabled, powered and configured per vendor; all 10 rebuild from factory through their own guide.
 - **Data-center guide:**
