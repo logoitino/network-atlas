@@ -1,14 +1,15 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {boardGeneration,readDockCliState,writeDockCliState} from './surfaceState.ts';
-import {emitCommand} from './commandBus';
-import type {Board} from '../board';
-import type {NetRuntime} from '../net/types';
-import {runLiveCli,consoleStartCli,cliPrompt} from '../manage';
-import type {CliSession} from '../cli/ios';
-import {PDU_COLOR,type PduRecord} from './SimPanel';
-import {appendLog,splitPaste,paginate,pagerKey,tabStep,CliLog,useFocusOn,type Pager,type TabState} from './cliKit';
-import {ghostFor,GhostText,ModeCrumbs,helpBanner} from './cliGuide';
-import {exitToExec as exitCmds} from '../cli/guidance';
+import {emitCommand} from './commandBus.ts';
+import type {Board} from '../board.ts';
+import type {NetRuntime} from '../net/types.ts';
+import {runLiveCli,consoleStartCli,cliPrompt,explainCommand,nextCommands,type CliResult} from '../manage.ts';
+import type {CliSession} from '../cli/ios.ts';
+import {PDU_COLOR,type PduRecord} from './SimPanel.tsx';
+import {appendLog,splitPaste,paginate,pagerAction,supportsInlineQuestionHelp,editLineShortcut,tabStep,CliLog,useFocusOn,type Pager,type TabState} from './cliKit.tsx';
+import {ghostFor,GhostText,ModeCrumbs,helpBanner} from './cliGuide.tsx';
+import {exitToExec as exitCmds} from '../cli/guidance.ts';
+import {flavorOf} from '../cli/common.ts';
 import {minimizeWin,restoreWin} from './contextSwitch.ts';
 
 /** v34: one bottom dock, like Packet Tracer's lower workspace — Events (always-on log) · Simulation · PDUs/Scenarios ·
@@ -58,7 +59,7 @@ export function BottomDock({tab,setTab,onClose,height,setHeight,badges,children,
   const key=(e:KeyboardEvent)=>{if(e.key!=='Escape'||!ref.current)return;const el=document.activeElement;const inside=el&&ref.current.contains(el);
    const onMap=!inside&&!lastIn.current&&(!el||el===document.body||Boolean((el as HTMLElement).closest?.('.map-stage,.builder-diagram,.scene,main.builder'))&&!(el as HTMLElement).closest?.('input,textarea,select,[contenteditable],.terminal,.xterm,.dock-inspector'));
    if(!(inside||lastIn.current||(onMap&&escIdleRef.current?.())))return;
-   if(el&&(el as HTMLElement).closest?.('input,textarea,select')&&(el as HTMLInputElement).value)return;if(document.querySelector('[role=dialog][aria-modal=true]'))return;
+   if(el&&(el as HTMLElement).closest?.('input,textarea,select')&&(el as HTMLInputElement).value)return;if(ref.current.querySelector('.cli-more-pill,.cli-direct-input.is-pager'))return;if(document.querySelector('[role=dialog][aria-modal=true]'))return;
    e.stopPropagation();lastIn.current=false;setWin(minimizeWin);};
   window.addEventListener('pointerdown',down,true);window.addEventListener('keydown',key,true);return ()=>{window.removeEventListener('pointerdown',down,true);window.removeEventListener('keydown',key,true);};},[]);// eslint-disable-line react-hooks/exhaustive-deps
  return <section ref={ref} className={`bottom-dock dock-${mode}${linked&&tab==='console'?' is-linked':''}`} style={style} aria-label="Bottom dock" data-dock-mode={mode}>
@@ -158,7 +159,9 @@ export function ComplexPduDialog({board,init,onCreate,onClose}:{board:Board;init
     All hooks run before any early return (no hook-order change when the selection goes from none to a device). */
 export function DockConsole({board,deviceId,rt,names,onBoard}:{board:Board;deviceId?:string;rt:NetRuntime;names:(id:string)=>string;onBoard:(b:Board,msg:string)=>void}){
  const sessions=useRef(new Map<string,CliSession>()),[logs,setLogs]=useState<Record<string,string>>({}),[line,setLine]=useState(()=>deviceId?(readDockCliState(deviceId)?.draft??''):'');
- const [pagers,setPagers]=useState<Record<string,Pager|null>>({}),[,force]=useState(0),tabSt=useRef<TabState>(null),inp=useRef<HTMLInputElement>(null),hist=useRef<string[]>(deviceId?(readDockCliState(deviceId)?.history??[]):[]),hIdx=useRef(-1);
+ const [pagers,setPagers]=useState<Record<string,Pager|null>>({}),[,force]=useState(0),tabSt=useRef<TabState>(null),inp=useRef<HTMLInputElement>(null),directInp=useRef<HTMLInputElement>(null),activeTarget=useRef<'direct'|'bar'>('bar'),[activeSrc,setActiveSrc]=useState<'direct'|'bar'>('bar'),hist=useRef<string[]>(deviceId?(readDockCliState(deviceId)?.history??[]):[]),hIdx=useRef(-1),draftBeforeHist=useRef('');
+ const markDockTarget=(src:'direct'|'bar')=>{activeTarget.current=src;setActiveSrc(src);};
+ const focusDockInput=()=>{const el=activeTarget.current==='direct'?(directInp.current??inp.current):(inp.current??directInp.current);if(el&&document.activeElement!==el)el.focus({preventScroll:true});};
  const d=deviceId?board.devices.find(x=>x.id===deviceId):undefined;
  const prevDev=useRef(d?.id);
  if(d&&!sessions.current.has(d.id)){const saved=readDockCliState(d.id);if(saved)sessions.current.set(d.id,saved.session);}
@@ -166,7 +169,7 @@ export function DockConsole({board,deviceId,rt,names,onBoard}:{board:Board;devic
   if(prevDev.current===d?.id)return;
   prevDev.current=d?.id;
   const saved=d?readDockCliState(d.id):undefined;
-  setLine(saved?.draft??'');hist.current=saved?.history?[...saved.history]:[];hIdx.current=-1;
+  setLine(saved?.draft??'');hist.current=saved?.history?[...saved.history]:[];hIdx.current=-1;draftBeforeHist.current='';
  },[d?.id]);
  const gen=useRef(boardGeneration()).current;
  useLayoutEffect(()=>{
@@ -185,29 +188,91 @@ export function DockConsole({board,deviceId,rt,names,onBoard}:{board:Board;devic
  const runAll=(lines:string[],paged:boolean)=>{for(const l of lines)emitCommand(d.id,l);let b=board,ses=sessions.current.get(d.id)??consoleStartCli(d),out='',pg:Pager|null=null;
   for(const raw of lines){let p0=pr;try{p0=cliPrompt(b.devices.find(x=>x.id===d.id)??d,ses);}catch{/* keep */}
    if(!raw.trim()&&!ses.confirm&&!ses.setup&&!ses.pending){out+=`${p0}\n`;continue;} // blank Enter: a fresh prompt (or the answer to [confirm] / [default])
-   const ses0=ses;const r=runLiveCli(b,d.id,ses,raw,rt);ses=r.session;b=r.board;const st=(r as {stream?:{lines:string[]}}).stream;let body=st?st.lines.join('\n'):r.output;
-   if(paged&&lines.length===1){const P=paginate(body,ses);body=P.shown;pg=P.pager;}
-   body=helpBanner(b.devices.find(x=>x.id===d.id)??d,ses0,raw,b)+body;out+=`${p0} ${raw}\n${body}${body&&!body.endsWith('\n')?'\n':''}`;if(raw.trim())hist.current=[raw,...hist.current.filter(x=>x!==raw)].slice(0,50);}
-  sessions.current.set(d.id,ses);add(out);setPagers(m=>({...m,[d.id]:pg}));hIdx.current=-1;tabSt.current=null;force(x=>x+1);
+   const sBefore=ses;const secretIn=sBefore.confirm==='password'||sBefore.confirm==='conpass'||(sBefore.pending as {stage?:string}|undefined)?.stage==='pass';
+   const r=runLiveCli(b,d.id,ses,raw,rt) as CliResult&{noMore?:boolean};ses=r.session;b=r.board;const st=(r as {stream?:{lines:string[]}}).stream;let body=st?st.lines.join('\n'):r.output;
+   body=helpBanner(b.devices.find(x=>x.id===d.id)??d,sBefore,raw,b)+body;
+   if(paged&&lines.length===1){const P=paginate(body,ses,r.noMore);body=P.shown;pg=P.pager;}
+   out+=`${p0} ${secretIn?'':raw}\n${body}${body&&!body.endsWith('\n')?'\n':''}`;if(!secretIn&&raw.trim())hist.current=[raw,...hist.current.filter(x=>x!==raw)].slice(0,50);}
+  sessions.current.set(d.id,ses);add(out);setPagers(m=>({...m,[d.id]:pg}));hIdx.current=-1;draftBeforeHist.current='';tabSt.current=null;force(x=>x+1);
   if(b!==board)onBoard(b,`${names(d.id)}: ${lines.length>1?`pasted ${lines.length} lines`:lines[0]}`);
-  window.setTimeout(()=>inp.current?.focus({preventScroll:true}),0);};
- const curSes=sessions.current.get(d.id)??consoleStartCli(d);const gh=pager?'':ghostFor(d,curSes,line,board);
- return <div className="dock-console"><CliLog className="dc-log" label={`${d.name} console output`} text={curLog+(pager?' --More-- ':'')}/>
+  window.setTimeout(()=>focusDockInput(),0);};
+ const curSes=sessions.current.get(d.id)??consoleStartCli(d);
+ const isSecret=curSes.confirm==='password'||curSes.confirm==='conpass'||(curSes.pending as {stage?:string}|undefined)?.stage==='pass';
+ const gh=pager||isSecret?'':ghostFor(d,curSes,line,board);
+ const advanceDockPager=()=>{if(!pager)return;const r=pagerAction(pager,' ',false,false,curSes);if(r.add)add(r.add.replace(/^\n/,'')+'\n');setPagers(m=>({...m,[d.id]:r.pager}));};
+ const onDockChange=(val:string)=>{if(pager)setPagers(m=>({...m,[d.id]:null}));setLine(val);tabSt.current=null;};
+ const onDockPaste=(e:React.ClipboardEvent<HTMLInputElement>)=>{const sp=splitPaste(line,e.clipboardData.getData('text'));if(!sp)return;e.preventDefault();runAll(sp.lines,false);setLine(sp.rest);};
+ const onDockKeyDown=(e:React.KeyboardEvent<HTMLInputElement>)=>{
+  const ses=sessions.current.get(d.id)??consoleStartCli(d);
+  if((e.key==='z'||e.key==='Z')&&e.ctrlKey&&!e.metaKey){e.preventDefault();if(pager)setPagers(m=>({...m,[d.id]:null}));runAll(exitCmds(d,ses),false);return;}
+  if(pager){
+   const r=pagerAction(pager,e.key,e.ctrlKey,e.metaKey,ses,e.altKey,Boolean(window.getSelection()?.toString()));
+   if(r.kind==='ignore')return;
+   e.preventDefault();e.stopPropagation();
+   if(r.add)add(r.add.replace(/^\n/,'')+'\n');
+   else if(r.kind==='quit'){add(' --More-- (output truncated)\n');if(e.ctrlKey&&e.key.toLowerCase()==='u')setLine('');}
+   setPagers(m=>({...m,[d.id]:r.pager}));
+   window.setTimeout(()=>focusDockInput(),0);
+   return;
+  }
+  if(e.key==='?'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&supportsInlineQuestionHelp(d,ses,line)){
+   e.preventDefault();e.stopPropagation();
+   const qRaw=line+'?';
+   const r=runLiveCli(board,d.id,ses,qRaw,rt) as CliResult&{noMore?:boolean};
+   const pg=paginate(helpBanner(d,ses,qRaw,board)+r.output,r.session,r.noMore);
+   add(`${pr} ${qRaw}\n${pg.shown}${pg.shown&&!pg.shown.endsWith('\n')?'\n':''}`);
+   setPagers(m=>({...m,[d.id]:pg.pager}));
+   window.setTimeout(()=>focusDockInput(),0);
+   return;
+  }
+  if(e.ctrlKey&&!e.metaKey&&!e.altKey&&(e.key==='c'||e.key==='C')){
+   const inpEl=e.currentTarget;
+   if(window.getSelection()?.toString()||(inpEl.selectionStart!==null&&inpEl.selectionEnd!==null&&inpEl.selectionStart!==inpEl.selectionEnd))return;
+   e.preventDefault();tabSt.current=null;hIdx.current=-1;
+   if(ses.setup||ses.confirm||ses.pending){sessions.current.set(d.id,{...ses,setup:undefined,confirm:undefined,pending:undefined});add('^C\n');setLine('');force(x=>x+1);return;}
+   const ex=exitCmds(d,ses);
+   if(!line&&ex.length>0&&!['junos','panos','iosxr'].includes(flavorOf(d))){runAll(ex,false);return;}
+   add(`${pr} ${isSecret?'':line}^C\n`);setLine('');return;
+  }
+  {const inpEl=e.currentTarget;const sc=editLineShortcut(line,inpEl.selectionStart??line.length,inpEl.selectionEnd??line.length,e.key,e.ctrlKey,e.metaKey,e.altKey);
+   if(sc){e.preventDefault();e.stopPropagation();if(sc.kind==='clear'){setLogs(l=>({...l,[d.id]:''}));return;}setLine(sc.cmd);tabSt.current=null;window.requestAnimationFrame(()=>{try{inpEl.setSelectionRange(sc.cursor,sc.cursor);}catch{/* password */}});return;}}
+  if(e.key==='Enter'){e.preventDefault();e.stopPropagation();runAll([line],true);setLine('');return;}
+  if((e.key==='z'||e.key==='Z')&&e.ctrlKey&&!e.metaKey){e.preventDefault();runAll(exitCmds(d,ses),false);return;}
+  if((e.key==='Tab'&&!tabSt.current||e.key==='ArrowRight'&&(e.currentTarget as HTMLInputElement).selectionStart===line.length)&&gh){e.preventDefault();setLine(line+gh);return;}
+  if(e.key==='Tab'){e.preventDefault();const r=tabStep(d,ses,line,board,tabSt.current);tabSt.current=r.state;setLine(r.cmd);if(r.list)add(`${pr} ${r.state?.base??line}\n${r.list.join("  ")}\n`);}
+  else if(e.key==='ArrowUp'&&hist.current.length){e.preventDefault();if(hIdx.current<0)draftBeforeHist.current=line;hIdx.current=Math.min(hist.current.length-1,hIdx.current+1);setLine(hist.current[hIdx.current]);}
+  else if(e.key==='ArrowDown'){e.preventDefault();const n=hIdx.current-1;if(n>=-1){hIdx.current=n;setLine(n>=0?hist.current[n]:draftBeforeHist.current);}}
+ };
+ return <div className="dock-console">
+  <CliLog
+   className="dc-log"
+   label={`${d.name} console output`}
+   text={curLog.replace(/\n$/,'')}
+   direct={{
+    prompt:pr,
+    cmd:line,
+    ghostText:activeSrc==='direct'?gh:'',
+    pager,
+    secret:isSecret,
+    ariaLabel:`${d.name} direct CLI input`,
+    inputRef:directInp,
+    onFocus:()=>markDockTarget('direct'),
+    onChange:onDockChange,
+    onKeyDown:onDockKeyDown,
+    onPaste:onDockPaste,
+    onMoreClick:advanceDockPager,
+   }}
+  />
   <ModeCrumbs d={d} s={curSes} onExit={ls=>runAll(ls,false)}/>
   <div className="dc-form" role="group" aria-label={`${d.name} console command`}><span className="dc-prompt">{pager?'--More--':pr}</span>
-   <span className="cli-input-wrap"><GhostText cmd={line} ghostText={gh}/><input ref={inp} aria-label={`${d.name} console input`} value={line} autoComplete="off" spellCheck={false} placeholder={pager?'Space: next page · Enter: next line · q: quit':'Type a command (? for help · Tab completes)'}
-    onChange={e=>{if(pager)setPagers(m=>({...m,[d.id]:null}));setLine(e.target.value);tabSt.current=null;}}
-    onPaste={e=>{const sp=splitPaste(line,e.clipboardData.getData('text'));if(!sp)return;e.preventDefault();runAll(sp.lines,false);setLine(sp.rest);}}
-    onKeyDown={e=>{const ses=sessions.current.get(d.id)??consoleStartCli(d);
-     if(pager&&e.key.length===1&&e.key!==' '&&e.key.toLowerCase()!=='q'){setPagers(m=>({...m,[d.id]:null}));}
-     else if(pager){e.preventDefault();const r=pagerKey(pager,e.key===' '||e.key==='Enter'?e.key:'q',ses);if(r.add)add(r.add.replace(/^\n/,'')+'\n');setPagers(m=>({...m,[d.id]:r.pager}));return;}
-     if(e.key==='Enter'){e.preventDefault();e.stopPropagation();runAll([line],true);setLine('');return;}
-     if((e.key==='z'||e.key==='Z')&&e.ctrlKey){e.preventDefault();runAll(exitCmds(d,ses),false);return;}
-     if((e.key==='Tab'&&!tabSt.current||e.key==='ArrowRight'&&(e.currentTarget as HTMLInputElement).selectionStart===line.length)&&gh){e.preventDefault();setLine(line+gh);return;}
-     if(e.key==='Tab'){e.preventDefault();const r=tabStep(d,ses,line,board,tabSt.current);tabSt.current=r.state;setLine(r.cmd);if(r.list)add(`${pr} ${r.state?.base??line}\n${r.list.join("  ")}\n`);}
-     else if(e.key==='ArrowUp'&&hist.current.length){e.preventDefault();hIdx.current=Math.min(hist.current.length-1,hIdx.current+1);setLine(hist.current[hIdx.current]);}
-     else if(e.key==='ArrowDown'){e.preventDefault();hIdx.current=Math.max(-1,hIdx.current-1);setLine(hIdx.current>=0?hist.current[hIdx.current]:'');}}}/></span>
-   <button type="button" onClick={()=>{if(pager&&!line)return;runAll([line],true);setLine('');}}>Run</button></div>
+   <span className="cli-input-wrap"><GhostText cmd={line} ghostText={activeSrc==='bar'?gh:''}/><input ref={inp} type={isSecret?'password':'text'} aria-label={`${d.name} console input`} value={line} autoComplete="off" spellCheck={false} placeholder={pager?'Space: next page · Enter: next line · q: quit':'Type a command — or click in the CLI above (? for help · Tab completes)'}
+    onFocus={()=>markDockTarget('bar')}
+    onChange={e=>onDockChange(e.target.value)}
+    onPaste={onDockPaste}
+    onKeyDown={onDockKeyDown}/></span>
+   <button type="button" className="cli-explain-btn" title="Explain this command in plain English" onClick={()=>{const target=line.trim()||hist.current[0]||'';if(target)add(`# ${target}\n# ${explainCommand(d,target).replace(/\n/g,'\n# ')}\n`);focusDockInput();}}>Explain</button>
+   <button type="button" onClick={()=>{if(pager&&!line.trim()){advanceDockPager();focusDockInput();return;}runAll([line],true);setLine('');}}>Execute</button></div>
+  {(()=>{let nx:{cmd:string;why:string}[]=[];try{nx=nextCommands(board,d.id,curSes);}catch{nx=[];}return nx.length>0&&<div className="cli-next" role="group" aria-label="Suggested next commands"><span>Next:</span>{nx.map(n=><button key={n.cmd} type="button" title={n.why} onClick={()=>{if(pager)setPagers(m=>({...m,[d.id]:null}));setLine(n.cmd.replace(/…$/,''));focusDockInput();}}>{n.cmd}</button>)}</div>;})()}
  </div>;
 }
 

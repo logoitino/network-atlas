@@ -1,34 +1,34 @@
 import {LABS,routeLabel,useWorkspaceHistory,type LabPage,type Panel} from './motion/workspaceHistory.ts';
-import {requestLearnScreen} from './motion/navTarget';
-import {ProjectStudio,lastStudioPhase} from './ui/studio/ProjectStudio';
-import type {Phase} from './ui/studio/studioData';
+import {requestLearnScreen} from './motion/navTarget.ts';
+import {ProjectStudio,lastStudioPhase} from './ui/studio/ProjectStudio.tsx';
+import type {Phase} from './ui/studio/studioData.ts';
 import {useSessionField} from './motion/useSessionField.ts';
 import {withViewTransition} from './motion/viewTransition.ts';
-import {initHighlight} from './ui/highlightTokens';
+import {initHighlight} from './ui/highlightTokens.ts';
 import './ui/highlight.css';
-import {ExamCenter} from './ui/ExamCenter';
+import {ExamCenter} from './ui/ExamCenter.tsx';
 import {MemoryArcade} from './ui/MemoryArcade.tsx';
-import {requestOpen} from './ui/studio/bridge';
-import {StartScreen,type QuickTemplate} from './ui/onboarding/StartScreen';
-import {onboarding,useOnboarding,workspaceShown,setTier} from './ui/onboarding/onboarding';
-import {requestOpenProject,useActiveProject} from './ui/projects';
-import {ProjectsDialog} from './ui/ProjectsDialog';
-import {FeedbackDialog} from './ui/FeedbackDialog';
-import {ResumeWork} from './ui/ResumeWork';
+import {requestOpen} from './ui/studio/bridge.ts';
+import {StartScreen,type QuickTemplate} from './ui/onboarding/StartScreen.tsx';
+import {onboarding,useOnboarding,workspaceShown,setTier,chooseExperience} from './ui/onboarding/onboarding.ts';
+import {requestOpenProject,useActiveProject} from './ui/projects.ts';
+import {ProjectsDialog} from './ui/ProjectsDialog.tsx';
+import {FeedbackDialog} from './ui/FeedbackDialog.tsx';
+import {ResumeWork} from './ui/ResumeWork.tsx';
 import type {WorkTarget} from './ui/recentWork.ts';
-import {useActiveExam} from './learn/examState';
+import {useActiveExam} from './learn/examState.ts';
 import {createRoot} from 'react-dom/client';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {Hardware} from './Hardware.tsx';
-import {change,cli,initial,link,forwarding,scenario,trace,tutor,verifiedEvidence,type Mode,type NodeId,type Optic,type Change,type Exercise} from './model';
-import {Builder} from './Builder';
-import {Toolbox} from './Toolbox';
+import {change,cli,initial,link,forwarding,scenario,trace,tutor,verifiedEvidence,type Mode,type NodeId,type Optic,type Change,type Exercise} from './model.ts';
+import {Builder} from './Builder.tsx';
+import {Toolbox} from './Toolbox.tsx';
 import {CommandPalette} from './CommandPalette.tsx';
 import {globalLearningPaletteItems,type QuickSearchHit} from './search.ts';
 import {requestExamTrack} from './learn/examContext.ts';
 import {isMac} from './ui/keys.ts';
-import {chooseExperience} from './ui/onboarding/onboarding.ts';
-import {ExerciseCatalog,saveExerciseState} from './ui/LabGuide';
+import {ExerciseCatalog,saveExerciseState} from './ui/LabGuide.tsx';
+import {CliLog,editLineShortcut} from './ui/cliKit.tsx';
 import './app.css';
 import './ui/workspace-navigation.css';
 
@@ -38,7 +38,8 @@ const prompt={exec:'Access#',config:'Access(config)#',port:'Access(config-if)#',
 
 function App(){
  const [tools,setTools]=useSessionField('classic.tools',true),[lab,setLab]=useSessionField('classic.lab',initial),[view,setView]=useSessionField<'logical'|'hardware'>('classic.view','logical'),[selected,setSelected]=useSessionField<NodeId>('classic.node','access'),[running,setRunning]=useState(false),[cursor,setCursor]=useState<NodeId|null>(null),[mode,setMode]=useSessionField<Mode>('classic.mode','exec'),[cmd,setCmd]=useSessionField('classic.input',''),[log,setLog]=useSessionField('classic.log','Local teaching console. Type ? to list supported commands.'),[notice,setNotice]=useState('Ready to trace.'),[consoleOpen,setConsole]=useSessionField('classic.console',false);
- const timer=useRef<number[]>([]),input=useRef<HTMLInputElement>(null),output=useRef<HTMLPreElement>(null);
+ const timer=useRef<number[]>([]),input=useRef<HTMLInputElement>(null),directInput=useRef<HTMLInputElement>(null),activeConsoleTarget=useRef<'direct'|'bar'>('bar'),output=useRef<HTMLPreElement>(null),[classicHist,setClassicHist]=useState<string[]>([]),[classicHi,setClassicHi]=useState(-1),classicDraft=useRef('');
+ const focusClassicInput=()=>{const el=activeConsoleTarget.current==='direct'?(directInput.current??input.current):(input.current??directInput.current);if(el&&document.activeElement!==el)el.focus({preventScroll:true});};
  const state=link(lab),coach=tutor(lab);
  const busy=running,vlanLab=lab.exercise==='vlan',forwards=forwarding(lab),[frameVlan,setFrameVlan]=useState<number|null>(null);
 
@@ -56,7 +57,7 @@ function App(){
   timer.current.push(window.setTimeout(()=>{setLab(t.lab);setNotice(t.text);setRunning(false);timer.current=[];},t.nodes.length*370));
  }
  function alter(a:Change){cancel();const next=change(lab,a);setLab(next.lab);setNotice(next.text);if(a.type==='power')setMode('exec');}
- function runCli(raw:string){if(!raw.trim()||busy)return;const r=cli(lab,mode,raw);if(r.lab.rev!==lab.rev)cancel();setLab(r.lab);setMode(r.mode);setLog(s=>(s+'\n\n'+prompt[mode]+' '+raw+'\n'+r.text).slice(-16000));setCmd('');if(r.lab.rev!==lab.rev)setNotice(r.text);}
+ function runCli(raw:string,keepCmd=false){if(busy)return;if(!raw.trim()){setLog(s=>(s+'\n'+prompt[mode]).slice(-16000));window.setTimeout(()=>focusClassicInput(),0);return;}const r=cli(lab,mode,raw);if(r.lab.rev!==lab.rev)cancel();setLab(r.lab);setMode(r.mode);setLog(s=>(s+'\n\n'+prompt[mode]+' '+raw+'\n'+r.text).slice(-16000));if(!keepCmd){setCmd('');setClassicHist(h=>[raw,...h.filter(x=>x!==raw)].slice(0,25));setClassicHi(-1);classicDraft.current='';}if(r.lab.rev!==lab.rev)setNotice(r.text);window.setTimeout(()=>focusClassicInput(),0);}
  function reset(exercise:Exercise=lab.exercise){cancel();setLab(scenario(exercise));setView('logical');setSelected('access');setConsole(false);setMode('exec');setCmd('');setLog('Local teaching console. Type ? to list supported commands.');setNotice('Ready to trace.');}
  function next(){if(coach.action==='Trace request')run();else if(coach.action==='Hardware')withViewTransition(()=>{setSelected('access');setView('hardware');},{kind:'view'});else if(coach.action==='Console'){setSelected('access');setConsole(true);input.current?.focus();}else reset();}
 
@@ -98,7 +99,7 @@ function App(){
      </svg>
      <div className="scene-note">Selected: <strong>{names[selected]}</strong> · {state.why}{frameVlan!==null&&<span className="frame-note"> Access switch classifies the request as VLAN {frameVlan}.</span>}{vlanLab&&lab.trace==='blocked'&&<span className="frame-note"> Forwarding: blocked.</span>}</div>
     </div>:<Hardware lab={lab} selected={selected} onSelect={setSelected}/>}
-    {consoleOpen&&<div className="terminal"><header><span>ACCESS SWITCH · IOS-STYLE TRAINING</span><button type="button" onClick={()=>runCli('?')} disabled={busy}>Commands</button></header><pre ref={output} aria-label="Console output" role="log">{log}</pre><div className="terminal-row" role="group" aria-label="Console command"><label htmlFor="command">{prompt[mode]}</label><input ref={input} id="command" value={cmd} onChange={e=>setCmd(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();runCli(cmd);}}} autoComplete="off" spellCheck={false} placeholder="Enter a practice command" disabled={busy}/><button type="button" disabled={busy} onClick={()=>runCli(cmd)}>Run</button></div></div>}
+    {consoleOpen&&(()=>{const onClassicKey=(e:React.KeyboardEvent<HTMLInputElement>)=>{if((e.key==='z'||e.key==='Z')&&e.ctrlKey&&!e.metaKey){e.preventDefault();e.stopPropagation();if(mode!=='exec')runCli('end');return;}if(e.ctrlKey&&!e.metaKey&&!e.altKey&&(e.key==='c'||e.key==='C')){const inpEl=e.currentTarget;if(window.getSelection()?.toString()||(inpEl.selectionStart!==null&&inpEl.selectionEnd!==null&&inpEl.selectionStart!==inpEl.selectionEnd))return;e.preventDefault();e.stopPropagation();setLog(s=>(s+'\n'+prompt[mode]+' '+cmd+'^C').slice(-16000));setCmd('');setClassicHi(-1);return;}{const inpEl=e.currentTarget;const sc=editLineShortcut(cmd,inpEl.selectionStart??cmd.length,inpEl.selectionEnd??cmd.length,e.key,e.ctrlKey,e.metaKey,e.altKey);if(sc){e.preventDefault();e.stopPropagation();if(sc.kind==='clear'){setLog('');return;}setCmd(sc.cmd);window.requestAnimationFrame(()=>{try{inpEl.setSelectionRange(sc.cursor,sc.cursor);}catch{/* ignore */}});return;}}if(e.key==='?'&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();runCli('?',true);return;}if(e.key==='Enter'){e.preventDefault();runCli(cmd);return;}if(e.key==='ArrowUp'&&classicHist.length){e.preventDefault();if(classicHi<0)classicDraft.current=cmd;const n=Math.min(classicHist.length-1,classicHi+1);setClassicHi(n);setCmd(classicHist[n]);}else if(e.key==='ArrowDown'){e.preventDefault();const n=classicHi-1;if(n>=-1){setClassicHi(n);setCmd(n>=0?classicHist[n]:classicDraft.current);}}};return <div className="terminal"><header><span>ACCESS SWITCH · IOS-STYLE TRAINING</span><button type="button" onClick={()=>runCli('?')} disabled={busy}>Commands</button></header><CliLog preRef={output} label="Console output" text={log} direct={{prompt:prompt[mode],cmd,disabled:busy,ariaLabel:'Direct console input',inputRef:directInput,onFocus:()=>{activeConsoleTarget.current='direct';},onChange:setCmd,onKeyDown:onClassicKey}}/><div className="terminal-row" role="group" aria-label="Console command"><label htmlFor="command">{prompt[mode]}</label><input ref={input} id="command" value={cmd} onFocus={()=>{activeConsoleTarget.current='bar';}} onChange={e=>setCmd(e.target.value)} onKeyDown={onClassicKey} autoComplete="off" spellCheck={false} placeholder="Enter a practice command — or click in the console above" disabled={busy}/><button type="button" disabled={busy} onClick={()=>runCli(cmd)}>Run</button></div></div>;})()}
     <div className="notice hud-status" role="status">{notice}</div>
    </section>
 

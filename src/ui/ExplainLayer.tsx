@@ -3,14 +3,14 @@
    or selected text) and opens a card: title, RFC 5424 severity chip, what it means at the learner's level, likely causes,
    the next commands (Type it runs them on the device), a Fix button when there is one, and the Why topic. The meaning
    comes from the CLI agent's explainLine(device, line) (vendor-aware), else learn's explainAny(text). */
-import {FidelityBadge} from './FidelityBadge';
+import {FidelityBadge} from './FidelityBadge.tsx';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import type {Board,Device} from '../board';
-import {explainLine,type Explained} from '../cli/messages';
-import {explainAny} from '../learn/explain';
-import {ledMeaning,type LedMeaning} from '../ledMeaning';
-import type {NetRuntime} from '../net/types';
-import type {LearnerLevel} from '../learn/levels';
+import type {Board,Device} from '../board.ts';
+import {explainLine,type Explained} from '../cli/messages.ts';
+import {explainAny} from '../learn/explain.ts';
+import {ledMeaning,type LedMeaning} from '../ledMeaning.ts';
+import type {NetRuntime} from '../net/types.ts';
+import type {LearnerLevel} from '../learn/levels.ts';
 import './explain.css';
 
 /** What can be explained (closest match wins). Consoles split into lines; tables into rows. */
@@ -48,7 +48,7 @@ export function ExplainLayer({board,rt,level,deviceOf,onType,onFix,onWhy}:{board
   const led=el.closest('[data-led]');if(led&&!textOverride){const h=ledFrom(led);if(h){openLed(h);return;}}
   const text=textOverride??textOf(el,x,y);if(!text)return;const d=devFor(el);const r=el.getBoundingClientRect();setCard({text,device:d,x:r.left,y:r.top,w:r.width,h:r.height,...explain(text,d,level)});};
  useEffect(()=>{
-  const over=(e:PointerEvent)=>{const t=e.target as Element|null;if(!t||t.closest('.explain-card,.explain-hot,.led-tip'))return;
+  const over=(e:PointerEvent)=>{const t=e.target as Element|null;if(!t||t.closest('.explain-card,.explain-hot,.led-tip,[data-no-explain]'))return;
    const le=t.closest('[data-led]');if(le&&le.tagName!=='CANVAS'){const h=ledFrom(le);if(h){window.clearTimeout(ledOff.current);setLedHot(h);setHot(null);return;}}else if(!(t.tagName==='CANVAS')){window.clearTimeout(ledOff.current);ledOff.current=window.setTimeout(()=>setLedHot(h=>h&&h.r.width!==2&&!document.querySelector('.led-tip:hover')?null:h),260);}
    const el=t.closest(TARGETS);if(!el){setHot(h=>h&&!btn.current?.matches(':hover')?null:h);return;}
    const r=el.matches('pre[role=log]')?(()=>{const ln=lineAt(el,e.clientX,e.clientY);if(!ln)return undefined;const pr=el.getBoundingClientRect();return new DOMRect(pr.left,e.clientY-9,pr.width,18);})():el.getBoundingClientRect();
@@ -95,7 +95,7 @@ export function ExplainLayer({board,rt,level,deviceOf,onType,onFix,onWhy}:{board
    <b>This light means…</b>{ledHot.m?<><span className="lt-title"><i className="lt-dot" style={{background:ledHot.m.colour==='off'?'#9aa7ad':ledHot.m.colour}}/>{ledHot.m.title}{ledHot.m.title.toLowerCase().includes(ledHot.m.look.toLowerCase())?'':` — ${ledHot.m.look}`}</span><span>{ledHot.m.meaning}</span>{ledHot.m.live&&<span className="lt-live">Now: {ledHot.m.live}</span>}</>:<span>{ledHot.look||'—'}</span>}
    <button type="button" onClick={()=>openLed(ledHot)}>More (Alt+E)</button></div>}
   {card&&<div ref={cardRef} className="explain-card" role="dialog" aria-label="Explain this" style={pos?{left:pos.left,top:pos.top}:{left:-9999,top:0}}>
-   <header><strong>{card.ex?.title??card.any?.title??'What this means'}</strong>{(()=>{const cs=(card.ex as {cite?:import('../learn/citations').Cite[]}|undefined)?.cite??card.any?.cite;return cs?.length?<FidelityBadge cites={cs} compact/>:null;})()}{sev!==undefined&&<span className={`ex-sev s${sev}`} title={`RFC 5424 severity ${sev}`}>{sev} · {card.ex?.severityName??SEV_NAME[sev]}</span>}<button type="button" aria-label="Close" onClick={()=>setCard(null)}>×</button></header>
+   <header><strong>{card.ex?.title??card.any?.title??'What this means'}</strong>{(()=>{const cs=(card.ex as {cite?:import('../learn/citations.ts').Cite[]}|undefined)?.cite??card.any?.cite;return cs?.length?<FidelityBadge cites={cs} compact/>:null;})()}{sev!==undefined&&<span className={`ex-sev s${sev}`} title={`RFC 5424 severity ${sev}`}>{sev} · {card.ex?.severityName??SEV_NAME[sev]}</span>}<button type="button" aria-label="Close" onClick={()=>setCard(null)}>×</button></header>
    <code className="ex-line">{card.text}</code>
    {card.led?<>
      <p className="ex-led"><i className="lt-dot" style={{background:card.led.colour==='off'?'#9aa7ad':card.led.colour}}/>{card.led.look}{card.led.hz>0?` · ${card.led.hz} Hz`:''}</p>

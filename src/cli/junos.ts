@@ -463,6 +463,22 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(s.mode!=='config'){const x=junos45Mop(b,d,s,line,junosSet,renderTree);if(x)return x as CliResult;} /* v45 rescue / file copy of the configuration (before the firmware file commands) */
  {const fw=junosFw(b,d,s as never,line,rt);if(fw)return fw;}
  if(!line)return out('');
+ if(/\?$/.test(line)&&line!=='?'&&!(s.mode!=='config'&&/^sh(o(w)?)? \?$/.test(line))){
+  const qPart=raw.replace(/\?\s*$/,''),spM=qPart.match(/^(.*?)(\S*)$/)!,qLead=spM[1].trim(),qWord=spM[2].toLowerCase();
+  const cands:[string,string][]=s.mode==='config'
+   ?(!qLead?[['set','Set a parameter'],['delete','Delete a data element'],['show','Show a parameter'],['commit','Commit current set of changes'],['rollback','Roll back to previous committed configuration'],['run','Run an operational-mode command'],['exit','Exit from this level']]
+     :/^(set|delete)$/.test(qLead)?[['interfaces','Interface configuration'],['vlans','VLAN configuration'],['routing-options','Protocol-independent routing option configuration'],['protocols','Routing protocol configuration'],['security','Security zones, policies & NAT'],['system','System parameters']]
+     :/^(set|delete) interfaces$/.test(qLead)?orderedPorts(d).map(p=>[ifn(d,p),'Interface name'] as [string,string])
+     :/^(set|delete) protocols$/.test(qLead)?[['ospf','OSPFv2'],['bgp','BGP'],['isis','IS-IS'],['bfd','BFD'],['lldp','LLDP']]:[])
+   :(!qLead?[['clear','Clear information in the system'],['configure','Manipulate software configuration information'],['exit','Exit the management session'],['ping','Ping remote target'],['request','Make system-level requests'],['set','Set CLI operational properties'],['show','Show system information'],['traceroute','Trace route to remote host']]
+     :qLead==='set'?[['cli','Set CLI properties']]
+     :qLead==='set cli'?[['screen-length','Set lines per screen (0 disables paging)']]
+     :qLead==='set cli screen-length'?[['<0..512>','Lines per screen (0 disables paging)']]
+     :/^sh(o(w)?)?$/.test(qLead)?[['arp','Show ARP table'],['bfd','Show BFD sessions'],['bgp','Show BGP information'],['chassis','Show chassis information'],['configuration','Show current configuration'],['ethernet-switching','Show Ethernet-switching information'],['interfaces','Show interface information'],['isis','Show IS-IS information'],['lldp','Show LLDP information'],['ospf','Show OSPF information'],['route','Show routing table'],['system','Show system information'],['version','Show software version'],['vlans','Show VLAN information']]
+     :/^sh(o(w)?)? int\S*$/.test(qLead)?[['terse','Display terse output'],['brief','Display brief output'],['diagnostics','Display optics diagnostics'],...orderedPorts(d).map(p=>[ifn(d,p),'Interface name'] as [string,string])]:[]);
+  const hits=cands.filter(([k])=>k.toLowerCase().startsWith(qWord));
+  return out(hits.length?['Possible completions:',...hits.map(([k,h])=>`  ${k.padEnd(20)} ${h}`)].join('\n'):'  (no completions)');
+ }
  /* v40: per-port shows from the engine's PortDetail (operational mode, or `run` in configuration mode) */
  {const ln=s.mode==='config'?line.replace(/^run /,''):line;if((s.mode!=='config'||/^run /.test(line))&&!/\|/.test(ln)){const ps=portShow(b,d,rt,ln);if(ps!==undefined)return out(ps);}}
  const pr=junosPrompt(d,s);
@@ -476,7 +492,8 @@ export function runJunos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  }
  let mm2:RegExpMatchArray|null;
  if(s.mode!=='config'){
-  if(line==='?')return out('Possible completions:\n  clear                Clear information in the system\n  configure            Manipulate software configuration information\n  exit                 Exit the management session\n  ping                 Ping remote target\n  request              Make system-level requests\n  show                 Show system information\n  traceroute           Trace route to remote host');
+  if((mm2=line.match(/^set cli screen-length (\d+)$/i))){const n2=Number(mm2[1]);if(!(n2>=0&&n2<=512))return out(syntax(mm2[1],`Value ${mm2[1]} is not within range (0..512)`));return {board:b,session:{...s,termLen:n2},output:`Screen length set to ${n2}`};}
+  if(line==='?')return out('Possible completions:\n  clear                Clear information in the system\n  configure            Manipulate software configuration information\n  exit                 Exit the management session\n  ping                 Ping remote target\n  request              Make system-level requests\n  set                  Set CLI properties\n  show                 Show system information\n  traceroute           Trace route to remote host');
   if(/^conf(i(g(u(re?)?)?)?)?$/.test(line)||line==='edit'){return {board:b,session:{...s,mode:'config',port:'',candidate:junosSet(d)},output:'Entering configuration mode\n\n[edit]'};}
   if(/^(exit|quit)$/.test(line))return out('');
   if(/^sh(o(w)?)? \?$/.test(line)||line==='show')return out('Possible completions:\n  arp                  Show system Address Resolution Protocol table entries\n  chassis              Show chassis information\n  configuration        Show current configuration\n  ethernet-switching   Show Ethernet-switching information\n  interfaces           Show interface information\n  lldp                 Show LLDP information\n  route                Show routing table information\n  system               Show system information\n  version              Show software process revision levels\n  vlans                Show VLAN information');

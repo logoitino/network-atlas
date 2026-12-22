@@ -1,20 +1,24 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {boardGeneration,readDesktopApp,readHostPrompt,writeDesktopApp,writeHostPrompt} from './surfaceState.ts';
-import {emitCommand} from './commandBus';
-import type {Board,Device} from '../board';
-import type {NetConfig,NetRuntime,SimEvent} from '../net/types';
-import {okIp,okMask} from './ConfigTab';
-import {WebBrowser} from './WebBrowser';
+import {emitCommand} from './commandBus.ts';
+import type {Board,Device} from '../board.ts';
+import type {NetConfig,NetRuntime,SimEvent} from '../net/types.ts';
+import {okIp,okMask} from './ConfigTab.tsx';
+import {WebBrowser} from './WebBrowser.tsx';
 import './wifi-app.css';
-import {mailAccount,setMailAccount,sendMail,receiveMail,inboxOf,deleteMail,type MailAccount} from '../net/mailClient';
-import {hostOs,hostPrompt,hasWifiNic,wifiScan,wifiConnect,wifiForget,wifiStatus} from '../hostShell';
+import {mailAccount,setMailAccount,sendMail,receiveMail,inboxOf,deleteMail,type MailAccount} from '../net/mailClient.ts';
+import {hostOs,hostPrompt,hasWifiNic,wifiScan,wifiConnect,wifiForget,wifiStatus} from '../hostShell.ts';
+import {CliLog,paginate,pagerAction,supportsInlineQuestionHelp,editLineShortcut,splitPaste,type Pager} from './cliKit.tsx';
+import {abortHostPending} from './runtime.ts';
+import {exitToExec as exitCmds} from '../cli/guidance.ts';
+import type {CliSession} from '../manage.ts';
 
 export type DesktopApp='ip'|'wifi'|'cmd'|'web'|'mail';
 let pendingApp:{device:string;app:DesktopApp}|null=null;
 /** Open a host's Desktop on one app (the tab may not be mounted yet: it picks the request up when it mounts). */
 export function openDesktopApp(device:string,app:DesktopApp){pendingApp={device,app};if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('atlas:desktop-app',{detail:{device,app}}));}
 /** Packet Tracer-style Desktop tab for end devices: IP Configuration, Wi-Fi (wireless clients), Command Prompt / Terminal, Web Browser. */
-export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(net:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[]};onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel').AppMeta)=>void}){
+export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(net:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[];prompt?:string;pagerSession?:CliSession;remoteDev?:Device;noMore?:boolean};onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel.tsx').AppMeta)=>void}){
  const [app,setApp]=useState<DesktopApp>(()=>{const w=pendingApp;pendingApp=null;return w&&w.device===device.id?w.app:(readDesktopApp(device.id)??'ip');}); /* v41 QA: "Open terminal" lands on the Terminal / Command Prompt */
  const appOwner=useRef(device.id);
  useEffect(()=>{if(appOwner.current!==device.id){appOwner.current=device.id;const w=pendingApp;if(w&&w.device===device.id){pendingApp=null;setApp(w.app);}else setApp(readDesktopApp(device.id)??'ip');}else if(pendingApp&&pendingApp.device===device.id){setApp(pendingApp.app);pendingApp=null;}
@@ -35,7 +39,7 @@ export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:B
 }
 
 /** Wi-Fi app: scan the SSIDs in range, connect with a passphrase (then DHCP), or forget the network — exactly how a laptop joins. */
-function WifiApp({board,device,rt,onBoard,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel').AppMeta)=>void}){
+function WifiApp({board,device,rt,onBoard,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel.tsx').AppMeta)=>void}){
  const nets=wifiScan(board,device),[pick,setPick]=useState(''),[psk,setPsk]=useState(''),[eapUser,setEapUser]=useState(''),[msg,setMsg]=useState('');
  const cur=device.net?.wifi,joined=nets.some(n=>n.inUse),hasCred=Boolean(cur&&(cur.psk||(cur as {user?:string}).user));
  const secLabel=(s:string)=>s==='open'?'Open':s==='wpa3-enterprise'?'Secured (WPA3-Enterprise · 802.1X)':s==='wpa2-enterprise'?'Secured (WPA2-Enterprise · 802.1X)':s==='wpa3'?'Secured (WPA3)':'Secured (WPA2)';
@@ -84,7 +88,7 @@ function EmailApp({board,device,rt,onBoard,onEvents}:{board:Board;device:Device;
  </div>;
 }
 
-function IpConfig({board,device,rt,onNet,onBoard,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(n:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel').AppMeta)=>void}){
+function IpConfig({board,device,rt,onNet,onBoard,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(n:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel.tsx').AppMeta)=>void}){
  const net=device.net??{},h=net.host??{mode:'static' as const};
  const [f,setF]=useState({ip:h.ip??'',mask:h.mask??'',gateway:h.gateway??'',dns:h.dns??''}),[msg,setMsg]=useState('');
  useEffect(()=>{setF({ip:h.ip??'',mask:h.mask??'',gateway:h.gateway??'',dns:h.dns??''});setMsg('');},[device.id,h.ip,h.mask,h.gateway,h.dns,h.mode]);
@@ -114,24 +118,88 @@ function IpConfig({board,device,rt,onNet,onBoard,onEvents}:{board:Board;device:D
  </div>;
 }
 
-function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[];prompt?:string};onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel').AppMeta)=>void;linux:boolean}){
+function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[];prompt?:string;pagerSession?:CliSession;remoteDev?:Device;noMore?:boolean};onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel.tsx').AppMeta)=>void;linux:boolean}){
  const ps0=linux?hostPrompt(device)+(hostPrompt(device).endsWith(' ')?'':' '):'C:\\>';
  const saved=useRef(readHostPrompt(device.id));
  const [remotePs,setRemotePs]=useState<string|null>(()=>saved.current?.remotePs??null),ps=remotePs??ps0;
  const appl=hostOs(device)==='appliance';
  const [log,setLog]=useState(()=>saved.current?.log??(appl?`Embedded Appliance Shell (${device.name}) — type 'show ip' or 'help'\n`:linux?`Last login: lab console\n`:`Network Atlas PC Command Line 1.0\n`)),[cmd,setCmd]=useState(()=>saved.current?.cmd??''),[hist,setHist]=useState<string[]>(()=>saved.current?.hist??[]),[hi,setHi]=useState(-1);
+ const [pager,setPager]=useState<Pager|null>(null),pgSes=useRef<CliSession|undefined>(undefined),remoteDev=useRef<Device|undefined>(undefined),draftBeforeHist=useRef('');
+ const barRef=useRef<HTMLInputElement>(null),directRef=useRef<HTMLInputElement>(null),activeTarget=useRef<'direct'|'bar'>('bar');
+ const focusTermInput=()=>{const el=activeTarget.current==='direct'?(directRef.current??barRef.current):(barRef.current??directRef.current);if(el&&document.activeElement!==el)el.focus({preventScroll:true});};
  const gen=useRef(boardGeneration()).current;
  useLayoutEffect(()=>{writeHostPrompt(device.id,{log,cmd,hist,remotePs},gen);},[device.id,log,cmd,hist,remotePs,gen]);
- const out=useRef<HTMLPreElement>(null);useEffect(()=>{if(out.current)out.current.scrollTop=out.current.scrollHeight;},[log]);
- const exec=()=>{const line=cmd.trim();emitCommand(device.id,line);setCmd('');setHi(-1);if(!line){setLog(l=>l+ps+'\n');return;}setHist(h=>[line,...h].slice(0,30));
-  if(line==='cls'||line==='clear'){setLog('');return;}
-  const r=run?run(line):{board:undefined as unknown as Board,output:'Command prompt is starting…'};
-  const masked=/^(Password|password)/.test(ps.trim())||ps.trim()===''?'':line;
-  setLog(l=>(l+ps+masked+'\n'+r.output+(r.output.endsWith('\n')?'':'\n')).slice(-20000));
+ const isSecret=/^(Password|password):?$/.test(ps.trim());
+ const isLoginPrompt=isSecret||/^Username:?$/i.test(ps.trim());
+ const execLine=(rawLine:string,paged=true,keepCmd=false)=>{
+  const line=rawLine.trim();emitCommand(device.id,line);if(!keepCmd){setCmd('');setHi(-1);draftBeforeHist.current='';}
+  if(!line&&!isLoginPrompt&&ps.trim()!==''){setLog(l=>l+ps+'\n');window.setTimeout(()=>focusTermInput(),0);return;}
+  if(!isSecret&&!keepCmd&&line)setHist(h=>[line,...h.filter(x=>x!==line)].slice(0,30));
+  if((line==='cls'||line==='clear')&&!remotePs){setLog('');setPager(null);window.setTimeout(()=>focusTermInput(),0);return;}
+  const r=run?run(rawLine):{board:undefined as unknown as Board,output:'Command prompt is starting…'};
+  pgSes.current=r.pagerSession;remoteDev.current=r.remoteDev;
+  const masked=isSecret||ps.trim()===''?'':rawLine;
+  let shownOut=r.output;
+  if(paged&&r.pagerSession){const pg=paginate(r.output,r.pagerSession,r.noMore);shownOut=pg.shown;setPager(pg.pager);}else setPager(null);
+  setLog(l=>(l+ps+masked+'\n'+shownOut+(shownOut&&!shownOut.endsWith('\n')?'\n':'' )).slice(-20000));
   {const np=r.prompt;setRemotePs(np===undefined||np===ps0.trim()||np===ps0?null:np===''?'Password: ':np.endsWith(' ')?np:np+' ');}
-  if(r.board)onBoard(r.board,`${device.name}: ${line}`);if(r.events?.length)onEvents?.(r.events,`${device.name}: ${line}`);};
+  if(r.board)onBoard(r.board,`${device.name}: ${line}`);if(r.events?.length)onEvents?.(r.events,`${device.name}: ${line}`);
+  window.setTimeout(()=>focusTermInput(),0);
+ };
+ const advancePager=()=>{if(!pager)return;const r=pagerAction(pager,' ',false,false,pgSes.current);if(r.add)setLog(l=>(l+r.add.replace(/^\n/,'')+'\n').slice(-20000));setPager(r.pager);};
+ const onTermKeyDown=(e:React.KeyboardEvent<HTMLInputElement>)=>{
+  if((e.key==='z'||e.key==='Z')&&e.ctrlKey&&!e.metaKey&&pgSes.current&&remoteDev.current){
+   e.preventDefault();if(pager)setPager(null);for(const l of exitCmds(remoteDev.current,pgSes.current))execLine(l,false);return;
+  }
+  if(pager){
+   const r=pagerAction(pager,e.key,e.ctrlKey,e.metaKey,pgSes.current,e.altKey,Boolean(window.getSelection()?.toString()));
+   if(r.kind==='ignore')return;
+   e.preventDefault();e.stopPropagation();
+   if(r.add)setLog(l=>(l+r.add.replace(/^\n/,'')+'\n').slice(-20000));
+   else if(r.kind==='quit'){setLog(l=>(l+' --More-- (output truncated)\n').slice(-20000));if(e.ctrlKey&&e.key.toLowerCase()==='u')setCmd('');}
+   setPager(r.pager);
+   window.setTimeout(()=>focusTermInput(),0);
+   return;
+  }
+  if(e.key==='?'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&pgSes.current&&remoteDev.current&&supportsInlineQuestionHelp(remoteDev.current,pgSes.current,cmd)){
+   e.preventDefault();e.stopPropagation();execLine(cmd+'?',true,true);return;
+  }
+  if(e.ctrlKey&&!e.metaKey&&!e.altKey&&(e.key==='c'||e.key==='C')){
+   const inpEl=e.currentTarget;
+   if(window.getSelection()?.toString()||(inpEl.selectionStart!==null&&inpEl.selectionEnd!==null&&inpEl.selectionStart!==inpEl.selectionEnd))return;
+   e.preventDefault();
+   const aborted=abortHostPending(device.id);
+   setLog(l=>l+ps+(isSecret?'':cmd)+'^C\n');
+   if(aborted&&!pgSes.current)setRemotePs(null);
+   setCmd('');setHi(-1);return;
+  }
+  {const inpEl=e.currentTarget;const sc=editLineShortcut(cmd,inpEl.selectionStart??cmd.length,inpEl.selectionEnd??cmd.length,e.key,e.ctrlKey,e.metaKey,e.altKey);
+   if(sc){e.preventDefault();e.stopPropagation();if(sc.kind==='clear'){setLog('');return;}setCmd(sc.cmd);window.requestAnimationFrame(()=>{try{inpEl.setSelectionRange(sc.cursor,sc.cursor);}catch{/* password */}});return;}}
+  if(e.key==='Enter'){e.preventDefault();e.stopPropagation();execLine(cmd,true);}
+  else if(e.key==='ArrowUp'&&hist.length){e.preventDefault();if(hi<0)draftBeforeHist.current=cmd;const n=Math.min(hist.length-1,hi+1);setHi(n);setCmd(hist[n]);}
+  else if(e.key==='ArrowDown'){e.preventDefault();const n=hi-1;if(n>=-1){setHi(n);setCmd(n>=0?hist[n]:draftBeforeHist.current);}}
+  else if(e.key==='Escape')e.stopPropagation();
+ };
+ const onTermPaste=(e:React.ClipboardEvent<HTMLInputElement>)=>{const sp=splitPaste(cmd,e.clipboardData.getData('text'));if(!sp)return;e.preventDefault();for(const l of sp.lines)execLine(l,false);setCmd(sp.rest);};
  return <div className={`term${linux?' linux':''}`}>
-  <pre ref={out} role="log" aria-label="Command output">{log}</pre>
-  <div className="term-row" role="group" aria-label={linux?'Terminal command':'Command prompt'}><label htmlFor={`term-${device.id}`}>{ps}</label><input id={`term-${device.id}`} value={cmd} autoComplete="off" spellCheck={false} type={/^Password/.test(ps)?'password':'text'} aria-label={linux?'Terminal input':'Command prompt input'} onChange={e=>setCmd(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();exec();}else if(e.key==='ArrowUp'&&hist.length){e.preventDefault();const n=Math.min(hist.length-1,hi+1);setHi(n);setCmd(hist[n]);}else if(e.key==='ArrowDown'){e.preventDefault();const n=hi-1;setHi(n);setCmd(n>=0?hist[n]:'');}else if(e.key==='Escape')e.stopPropagation();}} placeholder={appl?'show ip · ip address dhcp · ping 10.0.10.1 …':linux?'ip addr · ping -c 3 10.0.10.1 · traceroute …':'ipconfig · ping 10.0.10.1 · tracert …'}/><button type="button" className="term-run" onClick={exec}>Run</button></div>
+  <CliLog
+   className="term-log"
+   label="Command output"
+   text={log.replace(/\n$/,'')}
+   direct={{
+    prompt:ps,
+    cmd,
+    pager,
+    secret:isSecret,
+    ariaLabel:linux?'Inline shell prompt':'Inline command-line prompt',
+    inputRef:directRef,
+    onFocus:()=>{activeTarget.current='direct';},
+    onChange:v=>{if(pager)setPager(null);setCmd(v);},
+    onKeyDown:onTermKeyDown,
+    onPaste:onTermPaste,
+    onMoreClick:advancePager,
+   }}
+  />
+  <div className="term-row" role="group" aria-label={linux?'Terminal command':'Command prompt'}><label htmlFor={`term-${device.id}`}>{pager?'--More--':ps}</label><input ref={barRef} id={`term-${device.id}`} value={cmd} autoComplete="off" spellCheck={false} type={isSecret?'password':'text'} aria-label={linux?'Terminal input':'Command prompt input'} onFocus={()=>{activeTarget.current='bar';}} onChange={e=>{if(pager)setPager(null);setCmd(e.target.value);}} onPaste={onTermPaste} onKeyDown={onTermKeyDown} placeholder={pager?'Space: next page · Enter: next line · q: quit':appl?'show ip · ip address dhcp · ping 10.0.10.1 …':linux?'ip addr · ping -c 3 10.0.10.1 · traceroute …':'ipconfig · ping 10.0.10.1 · tracert …'}/><button type="button" className="term-run" onClick={()=>{if(pager&&!cmd.trim()){advancePager();focusTermInput();return;}execLine(cmd,true);}}>Run</button></div>
  </div>;
 }

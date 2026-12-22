@@ -1,24 +1,23 @@
-import {labEnableSecret} from './cli/intents';
-import {emitCommand} from './ui/commandBus';
-import {commandsFor} from './cli/intents';
-import {deviceIp} from './cli/remote';
-import {hasFacilityPanel} from './dc/devicePower';
-import {consoleSource} from './service';
+import {labEnableSecret,commandsFor} from './cli/intents.ts';
+import {emitCommand} from './ui/commandBus.ts';
+import {deviceIp} from './cli/remote.ts';
+import {hasFacilityPanel} from './dc/devicePower.ts';
+import {consoleSource} from './service.ts';
 /** CLI header: a cabled console names its terminal server / laptop (service plane). */
 const consoleHead=(b:Board,d:Device)=>{const c=consoleSource(b,d);return c?`Connected via console from ${c.via} to ${d.name}`:`Connected to ${d.name}`;};
-import type {NetRuntime,SimEvent} from './net/types';
+import type {NetRuntime,SimEvent} from './net/types.ts';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {boardGeneration,readCliState,writeCliState} from './ui/surfaceState.ts';
-import {at,carrier,medium,ports,type Board,type Device} from './board';
-import {deviceOnline,hasDualPsu,portOptic,psuPair,transceivers,type OpticKind} from './hardware';
-import {cliName,cliPrompt,consoleBanner,consoleStartCli,initialCli,runLiveCli,explainCommand,nextCommands,completions,highlightCli,type Completion,type CliSession} from './manage';
-import {poeBudget} from './portTelemetry';
-import {portProfile,type Hop} from './switching';
-import {deviceModelLabel} from './references';
-import {appendLog,splitPaste,paginate,pagerKey,tabStep,CliLog,quickCommands,type Pager,type TabState} from './ui/cliKit';
-import {ghostFor,GhostText,ModeCrumbs,helpBanner} from './ui/cliGuide';
-import {exitToExec as exitCmds} from './cli/guidance';
-import {flavorOf} from './cli/common';
+import {at,carrier,medium,ports,type Board,type Device} from './board.ts';
+import {deviceOnline,hasDualPsu,portOptic,psuPair,transceivers,type OpticKind} from './hardware.ts';
+import {cliName,cliPrompt,consoleBanner,consoleStartCli,initialCli,runLiveCli,explainCommand,nextCommands,completions,highlightCli,type Completion,type CliSession,type CliResult} from './manage.ts';
+import {poeBudget} from './portTelemetry.ts';
+import {portProfile,type Hop} from './switching.ts';
+import {deviceModelLabel} from './references.ts';
+import {appendLog,splitPaste,paginate,pagerAction,supportsInlineQuestionHelp,editLineShortcut,tabStep,CliLog,quickCommands,type Pager,type TabState} from './ui/cliKit.tsx';
+import {ghostFor,GhostText,ModeCrumbs,helpBanner} from './ui/cliGuide.tsx';
+import {exitToExec as exitCmds} from './cli/guidance.ts';
+import {flavorOf} from './cli/common.ts';
 
 export type HoverAnchor={id:string;x:number;y:number;topEdge:number;bottomEdge:number};
 
@@ -140,17 +139,21 @@ export function LiveManageDrawer({
  const [sugOpen,setSugOpen]=useState(false),[sugIdx,setSugIdx]=useState(0);
  const sugs=useMemo<Completion[]>(()=>{if(!sugOpen||!cmd)return [];try{return completions(device,session,cmd,board).filter(c=>c.word!=='<cr>');}catch{return [];}},[sugOpen,cmd,device,session,board]);
  /* a completion's insert is the whole line with only the last token replaced (assist.ts) — never prepend the lead again */
- const acceptSug=(c?:Completion)=>{if(!c||!c.word)return;setCmd(c.insert.replace(/ {2,}$/,' '));setSugIdx(0);inRef.current?.focus();};
+ const directRef=useRef<HTMLInputElement>(null);
+ const activeTarget=useRef<'direct'|'bar'>('bar'),[activeSrc,setActiveSrc]=useState<'direct'|'bar'>('bar');
+ const markTarget=(src:'direct'|'bar')=>{activeTarget.current=src;setActiveSrc(src);};
+ const focusCliInput=()=>{const el=activeTarget.current==='direct'?(directRef.current??inRef.current):(inRef.current??directRef.current);if(el&&document.activeElement!==el)el.focus({preventScroll:true});};
+ const acceptSug=(c?:Completion)=>{if(!c||!c.word)return;setCmd(c.insert.replace(/ {2,}$/,' '));setSugIdx(0);focusCliInput();};
  const [pager,setPager]=useState<Pager|null>(null),tabSt=useRef<TabState>(null),[pasteOpen,setPasteOpen]=useState(false),[pasteText,setPasteText]=useState('');
  const [history,setHistory]=useState<string[]>(()=>initSaved.current?.history??[]);
- const [histIdx,setHistIdx]=useState(-1);
+ const [histIdx,setHistIdx]=useState(-1),draftBeforeHist=useRef('');
  const [activePort,setActivePort]=useState<string>(()=>initSaved.current?.activePort??(ports(device)[0]||'Cu1'));
  const [log,setLog]=useState(()=>initSaved.current?.log??defaultLog());
  const outRef=useRef<HTMLPreElement>(null),inRef=useRef<HTMLInputElement>(null);
  /* console playback (boot after `reload`): lines appear over sim time; any key or Skip finishes it */
  const play=useRef<{rest:string[];timer?:number}|null>(null);const [booting,setBooting]=useState(false);
  const cancelPlay=()=>{const p=play.current;if(p?.timer)window.clearTimeout(p.timer);play.current=null;setBooting(false);};
- const finishPlay=()=>{const p=play.current;if(!p)return;if(p.timer)window.clearTimeout(p.timer);if(p.rest.length)setLog(prev=>appendLog(prev,'\n'+p.rest.join('\n')));play.current=null;setBooting(false);window.setTimeout(()=>inRef.current?.focus(),0);};
+ const finishPlay=()=>{const p=play.current;if(!p)return;if(p.timer)window.clearTimeout(p.timer);if(p.rest.length)setLog(prev=>appendLog(prev,'\n'+p.rest.join('\n')));play.current=null;setBooting(false);window.setTimeout(()=>focusCliInput(),0);};
  const startPlay=(lines:string[],ms:number)=>{cancelPlay();play.current={rest:[...lines]};setBooting(true);const tick=()=>{const p=play.current;if(!p)return;const n=Math.max(1,Math.ceil(p.rest.length/40));const chunk=p.rest.splice(0,n);setLog(prev=>appendLog(prev,'\n'+chunk.join('\n')));if(!p.rest.length){finishPlay();return;}p.timer=window.setTimeout(tick,ms*n);};play.current.timer=window.setTimeout(tick,ms);};
  useEffect(()=>()=>{cancelPlay();},[]);
 
@@ -215,28 +218,82 @@ export function LiveManageDrawer({
    out+=`\n${pr} ${secret?'':line}${body?`\n${body}`:''}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;if(!secret&&line.trim())hist.unshift(line);}
   setSession(sess);setPager(null);setLog(prev=>appendLog(prev,'\n'+out));setHistory(h=>[...hist,...h].slice(0,50));setHistIdx(-1);tabSt.current=null;
   if(b!==board)onUpdateBoard(b,`Live CLI on ${device.name}: pasted ${lines.length} line${lines.length===1?'':'s'}${errs?` (${errs} with errors)`:''}`,Boolean(trace));if(trace)onTraceResult(trace.links,trace.hops,trace.message);
-  window.setTimeout(()=>inRef.current?.focus({preventScroll:true}),0);}
- const ghostTxt=useMemo(()=>pager||booting?'':ghostFor(device,session,cmd,board),[device,session,cmd,board,pager,booting]);
+  window.setTimeout(()=>focusCliInput(),0);}
+ const secret=session.confirm==='password'||session.confirm==='conpass'||(session.pending as {stage?:string}|undefined)?.stage==='pass';
+ const ghostTxt=useMemo(()=>pager||booting||secret?'':ghostFor(device,session,cmd,board),[device,session,cmd,board,pager,booting,secret]);
  function exec(raw:string,baseSession=session){
   emitCommand(device.id,raw);
-  if(!raw.trim()&&!baseSession.confirm&&!baseSession.setup&&!baseSession.pending){setLog(prev=>appendLog(prev,`\n${cliPrompt(device,baseSession)}`));return;} /* Enter on an empty line: a fresh prompt; at a [confirm]/[default] prompt it answers it */
+  if(!raw.trim()&&!baseSession.confirm&&!baseSession.setup&&!baseSession.pending){setLog(prev=>appendLog(prev,`\n${cliPrompt(device,baseSession)}`));window.setTimeout(()=>focusCliInput(),0);return;} /* Enter on an empty line: a fresh prompt; at a [confirm]/[default] prompt it answers it */
   const prompt=cliPrompt(device,baseSession);tabSt.current=null;
-  const secret=baseSession.confirm==='password'||baseSession.confirm==='conpass'||(baseSession.pending as {stage?:string}|undefined)?.stage==='pass'; /* passwords are not echoed on a console */
-  const res=runLiveCli(board,device.id,baseSession,raw,rt);
+  const isSecret=baseSession.confirm==='password'||baseSession.confirm==='conpass'||(baseSession.pending as {stage?:string}|undefined)?.stage==='pass'; /* passwords are not echoed on a console */
+  const res=runLiveCli(board,device.id,baseSession,raw,rt) as CliResult&{noMore?:boolean};
   if(res.events?.length)onEvents?.(res.events,raw);
   setSession(res.session);
   const st=(res as {stream?:{lines:string[];ms:number}}).stream;
-  const shown=secret?'':raw;
+  const shown=isSecret?'':raw;
   if(st){setLog(prev=>appendLog(prev,`\n\n${prompt} ${shown}`));startPlay(st.lines,st.ms);}
   else{if(/^\s*% ?(Invalid|Incomplete|Ambiguous|Unknown|Unrecognized)|^\s*(syntax error|unknown command|error:)/im.test(res.output))window.dispatchEvent(new Event('atlas:cli-error')); /* v46: the Mission Guide's stuck detection */
-   const pg=paginate(helpBanner(device,baseSession,raw,board)+res.output,res.session);setLog(prev=>appendLog(prev,`\n\n${prompt} ${shown}${pg.shown?`\n${pg.shown}`:''}`));setPager(pg.pager);} // --More-- paging (terminal length)
-  if(!secret&&raw.trim())setHistory(h=>[raw,...h.filter(x=>x!==raw)].slice(0,25));
-  setHistIdx(-1);
+   const pg=paginate(helpBanner(device,baseSession,raw,board)+res.output,res.session,res.noMore);setLog(prev=>appendLog(prev,`\n\n${prompt} ${shown}${pg.shown?`\n${pg.shown}`:''}`));setPager(pg.pager);} // --More-- paging (terminal length / | no-more)
+  if(!isSecret&&raw.trim())setHistory(h=>[raw,...h.filter(x=>x!==raw)].slice(0,25));
+  setHistIdx(-1);draftBeforeHist.current='';
   setCmd('');
   if(res.board!==board)onUpdateBoard(res.board,`Live CLI on ${device.name}: ${raw}`,Boolean(res.trace));
   if(res.trace)onTraceResult(res.trace.links,res.trace.hops,res.trace.message);
-  window.setTimeout(()=>inRef.current?.focus({preventScroll:true}),0); // stay in the command box after every command (chips included)
+  window.setTimeout(()=>focusCliInput(),0); // stay in the active CLI input (direct terminal or bottom prompt) after every command
  }
+ const handleInputChange=(val:string)=>{if(pager)quitPager();setCmd(val);setSugOpen(true);setSugIdx(0);tabSt.current=null;};
+ const handlePaste=(e:React.ClipboardEvent<HTMLInputElement>)=>{const sp=splitPaste(cmd,e.clipboardData.getData('text'));if(!sp)return;e.preventDefault();setSugOpen(false);execLines(sp.lines);setCmd(sp.rest);};
+ const advancePagerPage=()=>{if(!pager)return;const r=pagerAction(pager,' ',false,false,session);if(r.add)setLog(prev=>appendLog(prev,r.add));setPager(r.pager);};
+ const handleKeyDown=(e:React.KeyboardEvent<HTMLInputElement>)=>{
+  if(play.current){if(['Shift','Control','Alt','Meta','CapsLock'].includes(e.key))return;e.preventDefault();finishPlay();return;}
+  if((e.key==='z'||e.key==='Z')&&e.ctrlKey&&!e.metaKey){e.preventDefault();if(pager)setPager(null);execLines(exitCmds(device,session));return;} // v46: Ctrl+Z → back to exec (quitting --More-- too), every vendor
+  if(pager){
+   const r=pagerAction(pager,e.key,e.ctrlKey,e.metaKey,session,e.altKey,Boolean(window.getSelection()?.toString()));
+   if(r.kind==='ignore')return;
+   e.preventDefault();e.stopPropagation();
+   if(r.add)setLog(prev=>appendLog(prev,r.add));
+   else if(r.kind==='quit'){setLog(prev=>appendLog(prev,'\n --More-- (output truncated)'));if(e.ctrlKey&&e.key.toLowerCase()==='u')setCmd('');}
+   setPager(r.pager);
+   window.setTimeout(()=>focusCliInput(),0);
+   return;
+  }
+  // Real-life `?` inline context help: prints matching options immediately while keeping `cmd` on the prompt line
+  if(e.key==='?'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&supportsInlineQuestionHelp(device,session,cmd)){
+   e.preventDefault();e.stopPropagation();setSugOpen(false);
+   const qRaw=cmd+'?';
+   const res=runLiveCli(board,device.id,session,qRaw,rt) as CliResult&{noMore?:boolean};
+   const pr=cliPrompt(device,session);
+   const pg=paginate(helpBanner(device,session,qRaw,board)+res.output,res.session,res.noMore);
+   setLog(prev=>appendLog(prev,`\n\n${pr} ${qRaw}${pg.shown?`\n${pg.shown}`:''}`));
+   setPager(pg.pager);
+   window.setTimeout(()=>focusCliInput(),0);
+   return;
+  }
+  // Ctrl+C interrupt (when no text is selected so copy-to-clipboard works normally)
+  if(e.ctrlKey&&!e.metaKey&&!e.altKey&&(e.key==='c'||e.key==='C')){
+   const inpEl=e.currentTarget;
+   if(window.getSelection()?.toString()||(inpEl.selectionStart!==null&&inpEl.selectionEnd!==null&&inpEl.selectionStart!==inpEl.selectionEnd))return;
+   e.preventDefault();setSugOpen(false);tabSt.current=null;setHistIdx(-1);
+   if(session.setup||session.confirm||session.pending){setSession(s=>({...s,setup:undefined,confirm:undefined,pending:undefined}));setLog(prev=>appendLog(prev,'\n^C'));setCmd('');return;}
+   const ex=exitCmds(device,session);
+   if(!cmd&&ex.length>0&&!['junos','panos','iosxr'].includes(flavorOf(device))){execLines(ex);return;}
+   setLog(prev=>appendLog(prev,`\n${cliPrompt(device,session)} ${secret?'':cmd}^C`));setCmd('');return;
+  }
+  // Readline / IOS shortcuts: Ctrl+A, Ctrl+E, Ctrl+U, Ctrl+W, Ctrl+L
+  {const inpEl=e.currentTarget;const sc=editLineShortcut(cmd,inpEl.selectionStart??cmd.length,inpEl.selectionEnd??cmd.length,e.key,e.ctrlKey,e.metaKey,e.altKey);
+   if(sc){e.preventDefault();e.stopPropagation();if(sc.kind==='clear'){setLog('');return;}setCmd(sc.cmd);setSugOpen(Boolean(sc.cmd));tabSt.current=null;window.requestAnimationFrame(()=>{try{inpEl.setSelectionRange(sc.cursor,sc.cursor);}catch{/* password input */}});return;}}
+  if(e.key==='Enter'){e.preventDefault();e.stopPropagation();setSugOpen(false);exec(cmd);return;}
+  const open=sugOpen&&sugs.length>0&&cmd.length>0;
+  if(open&&(e.key==='ArrowDown'||e.key==='ArrowUp')){e.preventDefault();setSugIdx(i=>(i+(e.key==='ArrowDown'?1:-1)+sugs.length)%sugs.length);return;}
+  if(e.key==='Tab'&&open&&sugIdx>0){e.preventDefault();acceptSug(sugs[sugIdx]);return;} // a suggestion picked with the arrows
+  if(e.key==='Escape'&&open){e.preventDefault();e.stopPropagation();setSugOpen(false);return;}
+  if((e.key==='z'||e.key==='Z')&&e.ctrlKey&&!e.metaKey){e.preventDefault();execLines(exitCmds(device,session));return;} // v46: Ctrl+Z → back to exec (IOS habit), every vendor
+  if((e.key==='Tab'&&!tabSt.current||e.key==='ArrowRight'&&(e.currentTarget as HTMLInputElement).selectionStart===cmd.length)&&ghostTxt){e.preventDefault();setCmd(cmd+ghostTxt);setSugOpen(false);return;} // v46: accept the ghost text
+  if(e.key==='Tab'){e.preventDefault();const r=tabStep(device,session,cmd,board,tabSt.current);tabSt.current=r.state;setCmd(r.cmd);if(r.list){const pr=cliPrompt(device,session);setLog(prev=>appendLog(prev,`\n\n${pr} ${r.state?.base??cmd}\n${r.list!.join("  ")}`));}setSugOpen(false);}
+  else if(e.key==='ArrowUp'&&history.length){e.preventDefault();if(histIdx<0)draftBeforeHist.current=cmd;const n=Math.min(history.length-1,histIdx+1);setHistIdx(n);setCmd(history[n]);}
+  else if(e.key==='ArrowDown'){e.preventDefault();const n=histIdx-1;if(n>=-1){setHistIdx(n);setCmd(n>=0?history[n]:draftBeforeHist.current);}}
+  else if(e.key==='Escape'){e.stopPropagation();onClose();}
+ };
 
  const online=deviceOnline(device);
  const [p1,p2]=psuPair(device);
@@ -300,44 +357,53 @@ export function LiveManageDrawer({
   {pasteOpen&&<div className="cli-paste-area"><textarea aria-label="Paste commands, one per line" value={pasteText} onChange={e=>setPasteText(e.target.value)} placeholder={'configure terminal\nhostname R1\ninterface Gi0/0/1\n description uplink\nend'} rows={6} spellCheck={false}/>
    <div className="lg-actions"><span className="fine">{pasteText.split(/\r?\n/).filter(l=>l.trim()).length} lines · each runs in order, like pasting into a terminal</span><button type="button" onClick={()=>{setPasteOpen(false);setPasteText('');}}>Cancel</button><button type="button" className="primary" disabled={!pasteText.trim()} onClick={()=>{execLines(pasteText.replace(/\r\n?/g,'\n').replace(/\n+$/,'').split('\n'));setPasteText('');setPasteOpen(false);}}>Run lines</button></div></div>}
 
-  <CliLog preRef={outRef} className="live-cli-log" label="Live console output" text={pager?log+'\n --More-- ':log} renderLine={ln=>{try{return highlightCli(ln,vendorOf(device)).map((sg,k)=><span key={k} className={`hl-${sg.cls}`}>{sg.text}</span>);}catch{return ln;}}}/>
+  <CliLog
+   preRef={outRef}
+   className="live-cli-log"
+   label="Live console output"
+   text={log}
+   renderLine={ln=>{try{return highlightCli(ln,vendorOf(device)).map((sg,k)=><span key={k} className={`hl-${sg.cls}`}>{sg.text}</span>);}catch{return ln;}}}
+   direct={{
+    prompt:cliPrompt(device,session),
+    cmd,
+    ghostText:activeSrc==='direct'?ghostTxt:'',
+    pager,
+    booting,
+    secret,
+    ariaLabel:`${device.name} direct CLI input`,
+    inputRef:directRef,
+    onFocus:()=>markTarget('direct'),
+    onBlur:()=>window.setTimeout(()=>{if(document.activeElement!==inRef.current&&document.activeElement!==directRef.current)setSugOpen(false);},150),
+    onChange:handleInputChange,
+    onKeyDown:handleKeyDown,
+    onPaste:handlePaste,
+    onMoreClick:advancePagerPage,
+   }}
+  />
   <ModeCrumbs d={device} s={session} onExit={ls=>execLines(ls)}/>
   <div className="live-cli-form" role="group" aria-label="CLI command input">
    {sugOpen&&cmd.length>0&&sugs.length>0&&<ul className="cli-sugs" role="listbox" aria-label="Command suggestions">{sugs.slice(0,8).map((c,i)=><li key={c.word+i} role="option" aria-selected={i===sugIdx} className={i===sugIdx?'on':''} onMouseDown={ev=>{ev.preventDefault();acceptSug(c);}}><b className={`k-${c.kind}`}>{c.word}</b><span>{c.help}</span></li>)}<li className="cli-sugs-foot">↑↓ choose · Tab accept · Esc close</li></ul>}
    {booting&&<button type="button" className="cli-skip" onClick={finishPlay} title="Show the rest of the boot output now">Booting… skip ⏭</button>}
    <label htmlFor="live-cli-input">{booting?'':pager?'--More--':cliPrompt(device,session)}</label>
-   <span className="cli-input-wrap"><GhostText cmd={cmd} ghostText={ghostTxt}/>
+   <span className="cli-input-wrap"><GhostText cmd={cmd} ghostText={activeSrc==='bar'?ghostTxt:''}/>
    <input
     ref={inRef}
     id="live-cli-input"
+    type={secret?'password':'text'}
     value={cmd}
-    onChange={e=>{if(pager)quitPager(); /* typing at --More-- quits the pager and starts the next command */setCmd(e.target.value);setSugOpen(true);setSugIdx(0);tabSt.current=null;}}
-    onBlur={()=>window.setTimeout(()=>setSugOpen(false),150)}
-    onPaste={e=>{const sp=splitPaste(cmd,e.clipboardData.getData('text'));if(!sp)return;e.preventDefault();setSugOpen(false);execLines(sp.lines);setCmd(sp.rest);}}
-    onKeyDown={e=>{
-     if(play.current){e.preventDefault();finishPlay();return;}
-     if(pager&&(e.key==='Escape'||e.key.length===1&&e.key!==' '&&e.key.toLowerCase()!=='q')){quitPager();/* Esc still closes the console; a typed key goes into the box */}
-     else if(pager){e.preventDefault();const k=e.key===' '||e.key==='Enter'?e.key:'q';const r=pagerKey(pager,k,session);if(r.add)setLog(prev=>appendLog(prev,r.add));else if(k==='q')setLog(prev=>appendLog(prev,'\n --More-- (output truncated)'));setPager(r.pager);return;}
-     if(e.key==='Enter'){e.preventDefault();e.stopPropagation();setSugOpen(false);exec(cmd);return;}
-     const open=sugOpen&&sugs.length>0&&cmd.length>0;
-     if(open&&(e.key==='ArrowDown'||e.key==='ArrowUp')){e.preventDefault();setSugIdx(i=>(i+(e.key==='ArrowDown'?1:-1)+sugs.length)%sugs.length);return;}
-     if(e.key==='Tab'&&open&&sugIdx>0){e.preventDefault();acceptSug(sugs[sugIdx]);return;} // a suggestion picked with the arrows
-     if(e.key==='Escape'&&open){e.preventDefault();e.stopPropagation();setSugOpen(false);return;}
-     if((e.key==='z'||e.key==='Z')&&e.ctrlKey){e.preventDefault();execLines(exitCmds(device,session));return;} // v46: Ctrl+Z → back to exec (IOS habit), every vendor
-     if((e.key==='Tab'&&!tabSt.current||e.key==='ArrowRight'&&(e.currentTarget as HTMLInputElement).selectionStart===cmd.length)&&ghostTxt){e.preventDefault();setCmd(cmd+ghostTxt);setSugOpen(false);return;} // v46: accept the ghost text
-     if(e.key==='Tab'){e.preventDefault();const r=tabStep(device,session,cmd,board,tabSt.current);tabSt.current=r.state;setCmd(r.cmd);if(r.list){const pr=cliPrompt(device,session);setLog(prev=>appendLog(prev,`\n\n${pr} ${r.state?.base??cmd}\n${r.list!.join("  ")}`));}setSugOpen(false);}
-     else if(e.key==='ArrowUp'&&history.length){e.preventDefault();const n=Math.min(history.length-1,histIdx+1);setHistIdx(n);setCmd(history[n]);}
-     else if(e.key==='ArrowDown'){e.preventDefault();const n=histIdx-1;setHistIdx(n);setCmd(n>=0?history[n]:'');}
-     else if(e.key==='Escape'){e.stopPropagation();onClose();}
-    }}
+    onFocus={()=>markTarget('bar')}
+    onChange={e=>handleInputChange(e.target.value)}
+    onBlur={()=>window.setTimeout(()=>{if(document.activeElement!==inRef.current&&document.activeElement!==directRef.current)setSugOpen(false);},150)}
+    onPaste={handlePaste}
+    onKeyDown={handleKeyDown}
     autoComplete="off"
     spellCheck={false}
-    placeholder="Type a command (? for help)" title={`? for help · Tab completes · conf t · int ${cliName(device,ports(device)[0]||'Cu1')} · sh ip int br · ping <ip>`}
+    placeholder={pager?'Space: next page · Enter: next line · q: quit':'Type a command — or click directly in the CLI above (? for help)'} title={`Click directly inside the CLI terminal or type here · ? for help · Tab completes · conf t · int ${cliName(device,ports(device)[0]||'Cu1')}`}
    /></span>
-   <button type="button" className="cli-explain-btn" title="Explain this command in plain English" onClick={()=>{const line=cmd.trim()||history[0]||'';if(line)setLog(prev=>appendLog(prev,`\n\n# ${line}\n# ${explainCommand(device,line).replace(/\n/g,'\n# ')}`));}}>Explain</button>
-   <button type="button" onClick={()=>{setSugOpen(false);exec(cmd);}}>Execute</button>
+   <button type="button" className="cli-explain-btn" title="Explain this command in plain English" onClick={()=>{const line=cmd.trim()||history[0]||'';if(line)setLog(prev=>appendLog(prev,`\n\n# ${line}\n# ${explainCommand(device,line).replace(/\n/g,'\n# ')}`));focusCliInput();}}>Explain</button>
+   <button type="button" onClick={()=>{setSugOpen(false);if(pager&&!cmd.trim()){advancePagerPage();focusCliInput();return;}exec(cmd);}}>Execute</button>
   </div>
-  {(()=>{let nx:{cmd:string;why:string}[]=[];try{nx=nextCommands(board,device.id,session);}catch{nx=[];}return nx.length>0&&<div className="cli-next" role="group" aria-label="Suggested next commands"><span>Next:</span>{nx.map(n=><button key={n.cmd} title={n.why} onClick={()=>{setCmd(n.cmd.replace(/…$/,''));inRef.current?.focus();}}>{n.cmd}</button>)}</div>;})()}
+  {(()=>{let nx:{cmd:string;why:string}[]=[];try{nx=nextCommands(board,device.id,session);}catch{nx=[];}return nx.length>0&&<div className="cli-next" role="group" aria-label="Suggested next commands"><span>Next:</span>{nx.map(n=><button key={n.cmd} title={n.why} onClick={()=>{if(pager)setPager(null);setCmd(n.cmd.replace(/…$/,''));focusCliInput();}}>{n.cmd}</button>)}</div>;})()}
  </section>;
 }
 

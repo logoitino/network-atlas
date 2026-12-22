@@ -587,7 +587,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const routedLab=useMemo(()=>board.devices.some(d=>isRouterDev(d)&&d.kind!=='firewall'||d.kind==='router'),[board.devices]);
  const traceMode:'l2'|'l3'=traceModeRaw??(routedLab?'l3':'l2');
  const [spacePan,setSpacePan]=useState(false); /* v42: holding Space switches to Hand from any tool */
- useEffect(()=>{const typing=(t:EventTarget|null)=>t instanceof Element&&!t.closest('.tool-rail,.map-stage,.scene')&&!!t.closest('input,textarea,select,button,[contenteditable],.terminal,.xterm,[role=menuitem],[role=tab],[role=switch]'); /* Space pans over the canvas and from the tool rail; elsewhere it still presses buttons */
+ useEffect(()=>{const typing=(t:EventTarget|null)=>t instanceof Element&&(Boolean(t.closest('input,textarea,select,[contenteditable],.terminal,.xterm,.cli-log-wrap'))||(!t.closest('.tool-rail,.map-stage,.scene')&&Boolean(t.closest('button,[role=menuitem],[role=tab],[role=switch]')))); /* Space pans over the canvas and from the tool rail; text inputs and terminals always keep Space */
   const dn=(e:KeyboardEvent)=>{if(e.code!=='Space'||e.ctrlKey||e.metaKey||e.altKey||typing(e.target))return;e.preventDefault();if(!e.repeat)setSpacePan(true);};
   const up=(e:KeyboardEvent)=>{if(e.code==='Space')setSpacePan(false);};const blur=()=>setSpacePan(false);
   window.addEventListener('keydown',dn);window.addEventListener('keyup',up);window.addEventListener('blur',blur);return()=>{window.removeEventListener('keydown',dn);window.removeEventListener('keyup',up);window.removeEventListener('blur',blur);};},[]);
@@ -1254,7 +1254,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
      if(k==='a'){e.preventDefault();selActsRef.current.all();return;}if(k==='c'&&!window.getSelection()?.toString()){if(selActsRef.current.copy())e.preventDefault();return;}if(k==='v'){e.preventDefault();selActsRef.current.paste();return;}if(k==='d'){e.preventDefault();selActsRef.current.dup();return;}}}
    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='o'){e.preventDefault();keysRef.current.open();return;}
    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();keysRef.current.save();return;}
-   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='e'){e.preventDefault();keysRef.current.exportPack();return;}
+   if(!e.defaultPrevented&&!isTypingTarget(e.target)&&!isTypingTarget(document.activeElement)&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='e'){e.preventDefault();keysRef.current.exportPack();return;}
    if((e.ctrlKey||e.metaKey)&&!(e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement)&&(e.key.toLowerCase()==='z'||e.key.toLowerCase()==='y')){e.preventDefault();if(e.key.toLowerCase()==='y'||e.shiftKey)keysRef.current.redo();else keysRef.current.undo();return;}
    const tag=(document.activeElement?.tagName||'').toUpperCase();
    /* v49 owner ask: single-letter tool and panel shortcuts need Alt / Option (Alt+V, Alt+H…), so typing — in the CLI, a console,

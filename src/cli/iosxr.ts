@@ -301,7 +301,7 @@ export function runIosXr(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(!line0||line0.startsWith('!'))return out('');
  const line=line0.replace(/^do\s+/i,'');
  if(line0==='enable')return out('');
- if(line==='help'||line==='?')return out(mode==='exec'?['Exec commands:','  configure              Enter configuration mode','  show ipv4 interface brief | show interfaces | show route | show bgp summary | show ospf neighbor','  show platform | show version | show running-config | ping | traceroute'].join('\n'):['Config commands (stage in candidate until `commit`):','  hostname <name> | interface <name> | router static | router ospf <id> | router bgp <asn>','  commit                 Commit the configuration changes to running','  show commit changes diff  Show candidate diff','  abort                  Discard uncommitted changes and exit','  root                   Exit to top-level global config','  end                    Exit configuration mode'].join('\n'));
+ if(line==='help'||line==='?')return out(mode==='exec'?['Exec commands:','  configure              Enter configuration mode','  terminal length <0..512>  Set lines per screen (0 disables paging)','  show ipv4 interface brief | show interfaces | show route | show bgp summary | show ospf neighbor','  show platform | show version | show running-config | ping | traceroute'].join('\n'):['Config commands (stage in candidate until `commit`):','  hostname <name> | interface <name> | router static | router ospf <id> | router bgp <asn>','  commit                 Commit the configuration changes to running','  show commit changes diff  Show candidate diff','  abort                  Discard uncommitted changes and exit','  root                   Exit to top-level global config','  end                    Exit configuration mode'].join('\n'));
 
  // `show` / `ping` / `traceroute` work from exec or with `do` (and `show` works directly in XR config mode too!)
  if(/^(show|admin show|ping|traceroute)\b/i.test(line)){
@@ -313,6 +313,7 @@ export function runIosXr(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
 
  let m:RegExpMatchArray|null;
  if(mode==='exec'){
+  if((m=line0.match(/^terminal length (\d+)$/i))){const n2=Number(m[1]);if(!(n2>=0&&n2<=512))return out(`% Invalid input detected at '^' marker.`);return {board:b,session:{...xs,termLen:n2},output:''};}
   if(/^(configure|conf)(?: t(?:erminal)?| exclusive)?$/i.test(line0))return out('',b,{xrMode:'config'});
   if(/^(write|write memory|copy running-config startup-config)$/i.test(line0))return out('Note: IOS XR saves active configuration on `commit` — no separate `write memory` step is required.');
   if((m=line0.match(/^install add source (\S+)(?: synchronous)?$/i))){

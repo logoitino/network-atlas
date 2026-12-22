@@ -74,6 +74,14 @@ export function runFtdClish(b:Board,d:Device,session:CliSession,raw:string,rt:Ne
  }
  if(line==='configure manager show'||line==='show managers')return out('No managers configured. (Lab: configure this FTD from the Config tab or the diagnostic CLI.)');
  if(line==='help'||line==='?')return out(['  configure          Change to Configuration mode (network, ssh-access-list, https-access-list, disable-ssh-access, disable-https-access)','  exit               Exit this CLI session','  expert             Invoke a shell','  ping               Ping a host to check reachability','  show               Display system information. Enter show ? for options','  system             Control system operation (e.g. system support diagnostic-cli)','','show options: version, interface ip brief, running-config, route, nat, xlate, network, ssh-access-list, https-access-list, license summary'].join('\n'));
+ if(/\?$/.test(line)){
+  const ql=line.slice(0,-1).trim();
+  if(/^show(?:\s+(\S*))?$/.test(ql)){const w=(ql.split(/\s+/)[1]??'').toLowerCase();const opts=['version','interface','running-config','route','nat','xlate','network','ssh-access-list','https-access-list','managers','conn','license'].filter(x=>x.startsWith(w));return out(opts.length?opts.map(x=>`  ${x}`).join('\n'):'Syntax error: Illegal parameter');}
+  if(/^configure(?:\s+(\S*))?$/.test(ql)){const w=(ql.split(/\s+/)[1]??'').toLowerCase();const opts=['network','ssh-access-list','https-access-list','disable-ssh-access','disable-https-access','manager'].filter(x=>x.startsWith(w));return out(opts.length?opts.map(x=>`  ${x}`).join('\n'):'Syntax error: Illegal parameter');}
+  if(/^system(?:\s+(\S*))?$/.test(ql))return out('  support            System support commands (system support diagnostic-cli)');
+  if(/^system support(?:\s+(\S*))?$/.test(ql))return out('  diagnostic-cli     Enter read-only LINA diagnostic CLI');
+  return out(['  configure','  exit','  expert','  ping','  show','  system'].filter(x=>x.trim().startsWith(ql.toLowerCase())).join('\n')||'Syntax error: Illegal parameter');
+ }
  if(/^(exit|logout)$/.test(line))return out('');
  if(/^(enable|conf t|configure terminal|interface |hostname |show ip )/.test(line))return out(`Syntax error: Illegal parameter\nTip: FTD's \`>\` prompt is the Threat Defense CLI. For ASA-style commands use \`system support diagnostic-cli\` (then \`enable\`); configuration is normally pushed by FMC/FDM (Config tab).`);
  return out('Syntax error: Illegal parameter');

@@ -112,6 +112,7 @@ const FOS:Record<string,{keys:string[];table:boolean;subs?:Record<string,string[
    service:['name','mode','dst','src','protocol','start-port','end-port','tos','tos-mask','health-check','priority-members','link-cost-factor','status','internet-service','internet-service-app-ctrl','hold-down-time','sla-compare-method','input-device']},
   subs2:{'health-check':{sla:['latency-threshold','jitter-threshold','packetloss-threshold','link-cost-factor']},service:{sla:['health-check','id']}}},
  'system global':{table:false,keys:['hostname','admintimeout','timezone','admin-sport','admin-ssh-port','alias']},
+ 'system console':{table:false,keys:['output','mode','baudrate']},
  'system interface':{table:true,keys:['remote-ip','member','lacp-mode','lacp-speed','min-links','ip','allowaccess','alias','role','mode','status','description','vdom','type','interface','vlanid','device-identification','mtu-override','mtu','speed','lldp-transmission','lldp-reception','forward-error-correction']},
  'system zone':{table:true,keys:['interface','intrazone','description']},
  'router static':{table:true,keys:['dst','gateway','device','distance','status','comment','sdwan-zone','priority']},
@@ -315,12 +316,12 @@ export function runFortios(b:Board,d:Device,session:CliSession,raw:string,rt?:Ne
  if(!line)return out('');
  const err=(t:string)=>out(`command parse error before '${t}'\nCommand fail. Return code -61`);
  const t=tok(line);const path=s.fos!;let root=fosRoot(d);
- const save=(r:FosNode,msg=''):CliResult=>{const n=compileFortios(d,r) as NetExt&{fosHostname?:string;__pp?:Device['portProfiles'];__dis?:string[]};const pp=n.__pp,dis=n.__dis;delete n.__pp;delete n.__dis;const nextName=n.fosHostname??d.name;(n as {fosSig?:string}).fosSig=cfgSig(n,{...d,name:nextName,...(pp?{portProfiles:pp}:{}),disabled:dis??d.disabled});(n as {fosPolEver?:boolean}).fosPolEver=!!(d.net as {fosPolEver?:boolean}|undefined)?.fosPolEver||Object.keys(r.sections['firewall policy']?.edits??{}).length>0; /* once a policy existed, an emptied policy table is a lockdown, not a blank (checker round 4) */return out(msg,patchDevice(b,d.id,{net:n,name:nextName,...(pp?{portProfiles:pp}:{}),...(dis?{disabled:dis}:{})}));};
+ const save=(r:FosNode,msg=''):CliResult=>{const conOut=r.sections['system console']?.edits['']?.settings.output?.[0]??r.sections['system console']?.settings.output?.[0];s.termLen=conOut==='standard'?0:24;const n=compileFortios(d,r) as NetExt&{fosHostname?:string;__pp?:Device['portProfiles'];__dis?:string[]};const pp=n.__pp,dis=n.__dis;delete n.__pp;delete n.__dis;const nextName=n.fosHostname??d.name;(n as {fosSig?:string}).fosSig=cfgSig(n,{...d,name:nextName,...(pp?{portProfiles:pp}:{}),disabled:dis??d.disabled});(n as {fosPolEver?:boolean}).fosPolEver=!!(d.net as {fosPolEver?:boolean}|undefined)?.fosPolEver||Object.keys(r.sections['firewall policy']?.edits??{}).length>0; /* once a policy existed, an emptied policy table is a lockdown, not a blank (checker round 4) */return out(msg,patchDevice(b,d.id,{net:n,name:nextName,...(pp?{portProfiles:pp}:{}),...(dis?{disabled:dis}:{})}));};
  const stageFos=(r:FosNode)=>({...cloneNet(d),fos:r,fosSig:cfgSig(extOf(d),d)} as NetExt);
  if(path.length===0){
   /* v49: after a failed `config <unknown>` the lines of that block (edit/set/next/end) are skipped quietly, so one typo does not cascade into a screen of parse errors */
   if((s as {fosSkip?:number}).fosSkip){const k=(s as {fosSkip?:number}).fosSkip!;if(t[0]==='config'){(s as {fosSkip?:number}).fosSkip=k+1;return out('');}if(t[0]==='end'){(s as {fosSkip?:number}).fosSkip=k-1||undefined;return out(k===1?'(skipped the rest of the failed config block — back at the top level)':'');}if(['edit','set','unset','next','append','select','unselect','delete'].includes(t[0]))return out('');(s as {fosSkip?:number}).fosSkip=undefined;}
-  if(t[0]==='config'){const sec=t.slice(1).join(' ');if(!FOS[sec]){(s as {fosSkip?:number}).fosSkip=1;return err(t[1]??'');}s.fos=FOS[sec].table?[{sec}]:[{sec,edit:''}];fosCtx(root,s.fos);return out('');}
+  if(t[0]==='config'){const sec=t.slice(1).join(' ');if(!FOS[sec]){(s as {fosSkip?:number}).fosSkip=1;return err(t[1]??'');}(s as {fosPre?:FosNode}).fosPre=structuredClone(root);s.fos=FOS[sec].table?[{sec}]:[{sec,edit:''}];fosCtx(root,s.fos);return out('');}
   if(line==='show'||line==='show full-configuration')return out(renderFos(root,'',FOS));
   if(t[0]==='show'){const sec=t.slice(1).join(' ');if(!FOS[sec])return err(t[1]);const sub:FosNode={settings:{},sections:{[sec]:root.sections[sec]??secNew()}};return out(renderFos(sub,'',FOS));}
   if(line==='get system status'&&specFor(d))return out(showVersionLines({...d}).join('\n'));
@@ -411,9 +412,9 @@ name: ${f.name??'vip'}   extip: ${f.outside&&isIp(f.outside)?f.outside:'0.0.0.0'
  }
  // inside config
  const ctx=fosCtx(root,path);const keys=specOf(path)??[];
- if(t[0]==='end'){const last=path[path.length-1];s.fos=last.edit===''||last.edit===undefined?path.slice(0,-1):path.slice(0,-1);if(last.edit&&path.length>1){/* end inside an edit closes the edit and its table */}return save(root);}
+ if(t[0]==='end'){const last=path[path.length-1];s.fos=last.edit===''||last.edit===undefined?path.slice(0,-1):path.slice(0,-1);if(!s.fos.length)delete (s as {fosPre?:unknown}).fosPre;return save(root);}
  if(t[0]==='next'){if(!path[path.length-1]?.edit)return err('next');s.fos=path.slice(0,-1).concat([{sec:path[path.length-1].sec}]);return save(root);}
- if(t[0]==='abort'){s.fos=[];return out('');}
+ if(t[0]==='abort'){const pre=(s as {fosPre?:FosNode}).fosPre;delete (s as {fosPre?:unknown}).fosPre;s.fos=[];return out('',pre?patchDevice(b,d.id,{net:stageFos(pre)}):b);}
  if(line==='show'||line==='get'){const last=path[path.length-1];const sub:FosNode=last.edit?{settings:{},sections:{[last.sec]:{settings:{},edits:{[last.edit]:ctx.node},order:[last.edit]}}}:{settings:{},sections:{[last.sec]:ctx.sec??secNew()}};return out(renderFos(sub,'',FOS).trimEnd());}
  if(t[0]==='edit'){if(path[path.length-1].edit!==undefined)return err('edit');if(path.length===1&&!FOS[path[0].sec]?.table)return err('edit');const top=path[0].sec;const nm=t[1];if(!nm)return out('command parse error before \'edit\'\nCommand fail. Return code -61');
   if(top==='system interface'&&path.length===1&&!resolveIf(d,nm)&&!root.sections[top]?.edits[nm]){/* new VLAN interface */}
@@ -453,6 +454,7 @@ name: ${f.name??'vip'}   extip: ${f.outside&&isIp(f.outside)?f.outside:'0.0.0.0'
 function validateFos(d:Device,path:{sec:string;edit?:string}[],k:string,v:string[],root:FosNode):string{
  const top=path[0].sec;const ifaceNames=()=>[...ports(d).map(p=>cliName(d,p)),...Object.keys(root.sections['system interface']?.edits??{}),...Object.keys(root.sections['system zone']?.edits??{}),...Object.keys(root.sections['vpn ipsec phase1-interface']?.edits??{}),'any',...(top==='system sdwan'||k==='srcintf'||k==='dstintf'?['virtual-wan-link']:[])];
  const sd=root.sections['system sdwan']?.edits['']?.sections??{};const bad651=(x:string)=>`value parse error before '${x}'\nCommand fail. Return code -651`;const nf=(x:string)=>`entry not found in datasource\nvalue parse error before '${x}'\nCommand fail. Return code -3`;
+ if(top==='system console'&&k==='output'&&!['more','standard'].includes(v[0]))return bad651(v[0]);
  if(top==='firewall vip'){const sub=path[1]?.sec;
   if(k==='type'&&!['static-nat','load-balance','server-load-balance','dns-translation','fqdn','access-proxy'].includes(v[0]))return bad651(v[0]);
   if(k==='server-type'&&!['http','https','tcp','udp','ip','ssl','imaps','pop3s','smtps'].includes(v[0]))return bad651(v[0]);
@@ -789,6 +791,7 @@ export function runPanos(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  const pr=panosPrompt(d,s);const caret=(tok:string,msg='Unknown command')=>`${' '.repeat(pr.length+1+Math.max(0,raw.indexOf(tok)))}^\n${msg}: ${tok}`;
  let m:RegExpMatchArray|null;
  if(s.mode!=='config'){
+  if((m=line.match(/^set cli pager (on|off)$/i)))return {board:b,session:{...s,termLen:m[1].toLowerCase()==='off'?0:24},output:''};
   if(line==='configure')return {board:b,session:{...s,mode:'config',port:'',candidate:[...panosCommitted(d)]},output:'Entering configuration mode\n[edit]'};
   if(line==='show system info'&&specFor(d))return out(showVersionLines({...d}).join('\n'));
   if(line==='show system environmentals'){const e=envOf(b,d);return out(['-------- Thermal --------','Slot   Description                       Alarm   Degrees C   Min C   Max C','-----  --------------------------------  ------  ----------  ------  ------',...e.temps.map(t=>`1      Temperature @ ${t.name.padEnd(20)}   ${t.state==='ok'?'False':'True '}   ${t.value.toFixed(1).padStart(10)}  0.0     ${t.crit.toFixed(1)}`),'','-------- Fan Speed --------','Slot   Description              Alarm   RPMs   Min RPM',...e.fans.map(f=>`1      Fan #${f.slot} RPM                ${f.state==='ok'?'False':'True '}   ${String(f.rpm).padStart(5)}  1000`),'','-------- Power Supplies --------','Slot   Description              Alarm   Inserted',...e.psus.map(x=>`1      Power Supply #${x.slot} (${x.slot===1?'left':'right'})   ${x.state==='failed'?'True ':'False'}   ${x.state==='absent'||x.state==='blank'?'False':'True'}`),...(e.alarms.length?['','-------- Alarms --------',...e.alarms.map(a=>`${a.sev.toUpperCase()}: ${a.text}`)]:[])].join('\n'));}
@@ -1051,10 +1054,17 @@ const routesTmp:Record<string,{dst?:string;nh?:string;ifn?:string;ad?:number}>={
 /** FortiOS `get` tree, one word per level (a multi-word entry made did-you-mean stack words: `get system status status arp`) */
 const FOS_GET:Record<string,[string,string][]>={get:[['system',''],['router','']],'get system':[['status',''],['interface',''],['arp',''],['admin',''],['ha',''],['session','']],'get system interface':[['physical','']],'get system ha':[['status','']],'get system session':[['list','']],'get router':[['info','']],'get router info':[['routing-table',''],['ospf',''],['bgp','']],'get router info routing-table':[['all','']],'get router info ospf':[['neighbor','']],'get router info bgp':[['summary','']]};
 export function firewallWords(d:Device,s:CliSession,lead:string,f:'fortios'|'panos'):[string,string][]{const l=lead.trim();
- if(f==='fortios'){if(!(s.fos??[]).length)return l===''?[['config','Configure object.'],['show','Show configuration.'],['get','Get dynamic and system information.'],['execute','Execute static commands.'],['diagnose','Diagnose facility.'],['exit','Exit the CLI.']]:l==='config'?Object.keys(FOS).map(k=>[k,'']):l==='execute'?[['ping','PING command.'],['traceroute','Traceroute {IP|hostname}.'],['dhcp','DHCP command.'],['reboot','Reboot the FortiGate.']]:l in FOS_GET?FOS_GET[l]:[];
-  return l===''?[['set','Modify value.'],['unset','Set to default value.'],['edit','Create or edit an entry.'],['next','Configure next table entry.'],['end','End and save last config.'],['show','Show changes.'],['delete','Delete an entry.'],['abort','End and discard last config.']]:l==='set'?(specOf(s.fos!)??[]).map(k=>[k,'']):[];}
+ if(f==='fortios'){if(!(s.fos??[]).length){
+   if(l==='')return [['config','Configure object.'],['show','Show configuration.'],['get','Get dynamic and system information.'],['execute','Execute static commands.'],['diagnose','Diagnose facility.'],['exit','Exit the CLI.']];
+   if(l==='config'||l==='show'){const firstWords=[...new Set(Object.keys(FOS).map(k=>k.split(' ')[0]))];return [...(l==='show'?[['full-configuration','Show full config'] as [string,string]]:[]),...firstWords.map(k=>[k,''] as [string,string])];}
+   if(l.startsWith('config ')||l.startsWith('show ')){const pfx=l.replace(/^(config|show)\s+/,'')+' ';const subs=[...new Set(Object.keys(FOS).filter(k=>k.startsWith(pfx)).map(k=>k.slice(pfx.length).split(' ')[0]).filter(Boolean))];return subs.map(k=>[k,'']);}
+   return l==='execute'?[['ping','PING command.'],['traceroute','Traceroute {IP|hostname}.'],['dhcp','DHCP command.'],['backup','Backup config.'],['restore','Restore config.'],['reboot','Reboot the FortiGate.']]:l in FOS_GET?FOS_GET[l]:[];}
+  if(l==='')return [['set','Modify value.'],['unset','Set to default value.'],['edit','Create or edit an entry.'],['next','Configure next table entry.'],['end','End and save last config.'],['show','Show changes.'],['delete','Delete an entry.'],['purge','Clear all entries.'],['abort','End and discard last config.']];
+  if(l==='set'||l==='unset')return (specOf(s.fos!)??[]).map(k=>[k,'']);
+  if(s.fos![0]?.sec==='system console'&&l==='set output')return [['more','Page output'],['standard','No paging']];
+  return [];}
  return s.mode==='config'?(l===''?[['set','Set a parameter'],['delete','Delete a node'],['show','Display information'],['commit','Commit configuration'],['validate','Validate candidate configuration'],['revert','Revert candidate configuration'],['run','Run an operational command'],['exit','Exit from configuration mode']]:l==='set'?[['deviceconfig',''],['network',''],['zone',''],['rulebase',''],['address',''],['mgt-config',''],['shared','']]:l==='set network interface ethernet'?ports(d).map(p=>[cliName(d,p),'']):[])
-  :(l===''?[['configure','Manipulate software configuration information'],['show','Display operational information'],['ping','Ping hosts and networks'],['traceroute','Print route packets take to network host'],['test','Test the configuration'],['exit','Exit this session']]:l==='show'?[['interface',''],['routing',''],['session',''],['system',''],['running',''],['arp',''],['config','']]:[]);}
+  :(l===''?[['configure','Manipulate software configuration information'],['set','Set operational CLI parameters'],['show','Display operational information'],['ping','Ping hosts and networks'],['traceroute','Print route packets take to network host'],['test','Test the configuration'],['exit','Exit this session']]:l==='set'?[['cli','CLI operational settings']]:l==='set cli'?[['pager','Configure CLI paging']]:l==='set cli pager'?[['on','Enable paging'],['off','Disable paging']]:l==='show'?[['interface',''],['routing',''],['session',''],['system',''],['running',''],['arp',''],['config','']]:[]);}
 void linkUp;void len2mask;
 
 /** FortiOS/FortiSwitchOS physical keys → interface config (speed, MTU, FEC, LLDP, PoE, storm-control). */

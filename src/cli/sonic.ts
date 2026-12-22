@@ -401,6 +401,7 @@ function runVtyLine(b:Board,d:Device,s:SonicSession,line:string,rt?:NetRuntime):
  if(line==='?'||line==='help')return out([
   'FRRouting vtysh commands:',
   '  configure terminal       Enter global configuration mode',
+  '  terminal length <0..512> Set lines per screen (0 disables paging)',
   '  interface <ifname>       Enter interface submode (ip address, ip ospf area, shutdown)',
   '  router bgp <asn>         Enter BGP configuration (bgp router-id, neighbor, address-family)',
   '  router ospf              Enter OSPF configuration (ospf router-id, network <cidr> area <a>)',
@@ -418,6 +419,7 @@ function runVtyLine(b:Board,d:Device,s:SonicSession,line:string,rt?:NetRuntime):
  if(/^(write|write memory|copy running-config startup-config)$/.test(line)){const x=cloneNet(d);x.saved=true;return out('Building Configuration...\nIntegrated configuration saved to /etc/sonic/frr/frr.conf',patchDevice(b,d.id,{net:x}));}
  if(line.startsWith('show ')||line.startsWith('do show ')){const sh=runSonicShow(b,d,line.replace(/^do /,''),rt);return out(sh??`% Unknown command: ${line}`);}
  if(/^(configure|conf)( t| term| terminal)?$/.test(line)&&v.mode==='exec')return out('',b,{mode:'config'});
+ if((m=line.match(/^terminal length (\d+)$/i))&&v.mode==='exec'){const n2=Number(m[1]);if(!(n2>=0&&n2<=512))return out(`% Unknown command: ${line}`);return {board:b,session:{...s,termLen:n2,vty:v} as CliSession,output:''};}
  if(v.mode==='exec')return out(`% Unknown command: ${line}`);
  if((m=line.match(/^hostname (\S+)$/)))return edit(()=>{},v,m[1]);
  if((m=line.match(/^ip route (\S+) (\S+)(?: (\d+))?$/))){const c=parseCidr(m[1]);if(!c||!isIp(m[2]))return out('% Malformed address');const ad=m[3]?+m[3]:undefined;return edit(x=>{x.routes=[...(x.routes??[]).filter(r=>!(r.prefix===netOf(c.ip,c.mask)&&r.mask===c.mask&&r.nextHop===m![2])),{prefix:netOf(c.ip,c.mask),mask:c.mask,nextHop:m![2],...(ad?{ad}:{})}] ;});}

@@ -1,9 +1,38 @@
-/* v35: terminal behaviour shared by the inspector CLI (LiveManage) and the dock Console —
+/* v35 / v68: terminal behaviour shared by the inspector CLI (LiveManage), Bottom Dock Console,
+   Host Desktop Terminal/Command Prompt, and Classic Lab Console —
+   direct click-in-CLI inline prompt + input synced 1:1 with the bottom prompt bar,
    blank-line Enter, multi-line paste, Tab completion that replaces only the last token (cycle / list),
-   `--More--` paging driven by `terminal length`, a 5000-line log with windowed rendering, and per-flavor quick commands. */
+   real-life `--More--` paging (`Space`/`PageDown` page, `Enter`/`ArrowDown` 1 line, `q`/`Esc`/`Ctrl+C` quit),
+   a 5000-line log with windowed rendering, and per-flavor quick commands. */
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
-import type {Board,Device} from '../board';
-import {completions,autocompleteCli,completeLine,completeFlavorOf,type CliSession,type Completion} from '../manage';
+import type {Board,Device} from '../board.ts';
+import {completions,autocompleteCli,completeLine,completeFlavorOf,type CliSession,type Completion} from '../manage.ts';
+import {GhostText} from './cliGuide.tsx';
+import {
+ pageSize,
+ paginate,
+ pagerKey,
+ pagerAction,
+ effectivePagerSession,
+ supportsInlineQuestionHelp,
+ editLineShortcut,
+ type Pager,
+ type PagerAction,
+ type LineShortcutResult,
+} from '../cli/terminalKeys.ts';
+
+export {
+ pageSize,
+ paginate,
+ pagerKey,
+ pagerAction,
+ effectivePagerSession,
+ supportsInlineQuestionHelp,
+ editLineShortcut,
+ type Pager,
+ type PagerAction,
+ type LineShortcutResult,
+};
 
 export const LOG_LINES=5000;
 /** Append text to a console log, keeping the newest LOG_LINES lines. */
@@ -17,21 +46,6 @@ export function splitPaste(current:string,text:string):{lines:string[];rest:stri
  const t=text.replace(/\r\n?/g,'\n');if(!t.includes('\n'))return null;
  const parts=(current+t).split('\n');const rest=parts.pop()??'';
  return {lines:parts.map(l=>l.replace(/\s+$/,'')),rest};
-}
-
-/** --More-- paging. `terminal length 0` (or a session without a page length on a non-IOS-like flavor) shows everything. */
-export function pageSize(s:CliSession):number{const n=s.termLen??24;return n<=0?0:Math.max(2,n-1);}
-export type Pager={rest:string[]};
-export function paginate(output:string,s:CliSession):{shown:string;pager:Pager|null}{
- const n=pageSize(s);if(!n)return {shown:output,pager:null};const lines=output.split('\n');
- if(lines.length<=n+1)return {shown:output,pager:null};
- return {shown:lines.slice(0,n).join('\n'),pager:{rest:lines.slice(n)}};
-}
-/** Key at a --More-- prompt: space → next page, Enter → next line, q / anything else → quit. */
-export function pagerKey(p:Pager,key:string,s:CliSession):{add:string;pager:Pager|null}{
- if(key===' '){const n=pageSize(s)||22;const chunk=p.rest.slice(0,n),rest=p.rest.slice(n);return {add:'\n'+chunk.join('\n'),pager:rest.length?{rest}:null};}
- if(key==='Enter'){const [first,...rest]=p.rest;return {add:'\n'+(first??''),pager:rest.length?{rest}:null};}
- return {add:'',pager:null};
 }
 
 /** Tab completion state: the base line the cycle started from, the candidates and where the cycle is. */
@@ -56,23 +70,124 @@ export function tabStep(d:Device,s:CliSession,cmd:string,board:Board|undefined,s
  return {cmd:cands[0].insert,state:{base:cmd,cands,idx:0,t:now,listed:false}};
 }
 
-/** Log output with windowed rendering: the newest lines render; scrolling to the top reveals earlier ones in chunks. */
-export function CliLog({text,className,label,renderLine,preRef}:{text:string;className?:string;label:string;renderLine?:(ln:string)=>ReactNode;preRef?:React.RefObject<HTMLPreElement|null>}){
- const own=useRef<HTMLPreElement>(null),ref=preRef??own;const lines=text.split('\n');const [win,setWin]=useState(400);
- const shown=lines.slice(-win),hidden=lines.length-shown.length;const keep=useRef<number|null>(null);const stick=useRef(true);
- useLayoutEffect(()=>{const el=ref.current;if(!el)return;if(keep.current!==null){el.scrollTop=el.scrollHeight-keep.current;keep.current=null;}else if(stick.current)el.scrollTop=el.scrollHeight;},[text,win,ref]);
- // v37 N12: submitting a command (Enter in this console's input) re-pins the log to the newest line, even after scrolling up
- useEffect(()=>{const host=ref.current?.closest('.live-drawer,.dock-console,.dock-inspector')??ref.current?.parentElement?.parentElement;if(!host)return;
-  const k=(e:Event)=>{const ke=e as KeyboardEvent;if(ke.key==='Enter'&&(ke.target as HTMLElement)?.tagName==='INPUT')stick.current=true;};host.addEventListener('keydown',k,true);return()=>host.removeEventListener('keydown',k,true);},[ref]);
+/** Direct in-terminal prompt + input configuration synced with the bottom prompt bar. */
+export type CliDirectProps={
+ prompt:string;
+ cmd:string;
+ ghostText?:string;
+ pager?:Pager|null;
+ booting?:boolean;
+ secret?:boolean;
+ disabled?:boolean;
+ ariaLabel:string;
+ inputRef?:React.RefObject<HTMLInputElement|null>;
+ onFocus?:()=>void;
+ onBlur?:()=>void;
+ onChange:(value:string)=>void;
+ onKeyDown:(e:React.KeyboardEvent<HTMLInputElement>)=>void;
+ onPaste?:(e:React.ClipboardEvent<HTMLInputElement>)=>void;
+ onMoreClick?:()=>void;
+};
+
+/** Log output with windowed rendering + optional direct click-to-type interactive prompt line at the bottom. */
+export function CliLog({
+ text,
+ className,
+ label,
+ renderLine,
+ preRef,
+ direct,
+}:{
+ text:string;
+ className?:string;
+ label:string;
+ renderLine?:(ln:string)=>ReactNode;
+ preRef?:React.RefObject<HTMLPreElement|null>;
+ direct?:CliDirectProps;
+}){
+ const own=useRef<HTMLPreElement>(null),ref=preRef??own;
+ const ownDirect=useRef<HTMLInputElement>(null),dRef=direct?.inputRef??ownDirect;
+ const lines=text?text.split('\n'):[];
+ const [win,setWin]=useState(400);
+ const shown=lines.slice(-win),hidden=lines.length-shown.length;
+ const keep=useRef<number|null>(null);
+ const stick=useRef(true);
+
+ useLayoutEffect(()=>{
+  const el=ref.current;if(!el)return;
+  if(keep.current!==null){el.scrollTop=el.scrollHeight-keep.current;keep.current=null;}
+  else if(stick.current)el.scrollTop=el.scrollHeight;
+ },[text,win,ref,direct?.cmd,direct?.pager,direct?.prompt]);
+
+ // Submitting or typing in this console's inputs re-pins the log to the newest line, even after scrolling up
+ useEffect(()=>{
+  const host=ref.current?.closest('.live-drawer,.dock-console,.dock-inspector,.term,.terminal')??ref.current?.parentElement?.parentElement;
+  if(!host)return;
+  const k=(e:Event)=>{const ke=e as KeyboardEvent;if((ke.target as HTMLElement)?.tagName==='INPUT')stick.current=true;};
+  host.addEventListener('keydown',k,true);
+  return()=>host.removeEventListener('keydown',k,true);
+ },[ref]);
+
  // wide output (80-column IOS tables in a narrow panel): scroll sideways, with a hint while anything is cut off
  const [wide,setWide]=useState(false);
  useLayoutEffect(()=>{const el=ref.current;if(!el)return;const w=el.scrollWidth>el.clientWidth+4;if(w!==wide)setWide(w);});
- return <div className={`cli-log-wrap${wide?' is-wide':''}`}>{wide&&<span className="cli-wide-hint" aria-hidden="true">wide output · scroll sideways or ⇔ widen the panel</span>}<pre ref={ref} className={className} role="log" aria-label={label} tabIndex={0} onScroll={e=>{const el=e.currentTarget;stick.current=el.scrollHeight-el.scrollTop-el.clientHeight<24;if(el.scrollTop<30&&hidden>0){keep.current=el.scrollHeight-el.scrollTop;setWin(w=>w+400);}}}>
-  {hidden>0&&<span className="cli-more-above">… {hidden.toLocaleString()} earlier line{hidden===1?'':'s'} — scroll up to show{'\n'}</span>}
-  {shown.map((ln,i)=><span key={hidden+i} className="hl-line">{renderLine?renderLine(ln):ln}{'\n'}</span>)}
- </pre></div>;
+
+ return <div className={`cli-log-wrap${wide?' is-wide':''}${direct?' is-interactive':''}`}>
+  {wide&&<span className="cli-wide-hint" aria-hidden="true">wide output · scroll sideways or ⇔ widen the panel</span>}
+  <pre
+   ref={ref}
+   className={`${className??''}${direct?' cli-log-clickable':''}`.trim()}
+   role="log"
+   aria-label={label}
+   tabIndex={direct?-1:0}
+   onClick={e=>{
+    if(!direct||direct.disabled)return;
+    if((e.target as Element|null)?.closest('button,a,.explain-hot,.cli-more-pill'))return;
+    const sel=window.getSelection();
+    if(sel&&!sel.isCollapsed&&sel.toString().length>0)return; // preserve text selection for Ctrl/Cmd+C copy
+    stick.current=true;
+    if(ref.current)ref.current.scrollTop=ref.current.scrollHeight;
+    dRef.current?.focus({preventScroll:true});
+   }}
+   onScroll={e=>{
+    const el=e.currentTarget;
+    stick.current=el.scrollHeight-el.scrollTop-el.clientHeight<24;
+    if(el.scrollTop<30&&hidden>0){keep.current=el.scrollHeight-el.scrollTop;setWin(w=>w+400);}
+   }}
+  >
+   {hidden>0&&<span className="cli-more-above">… {hidden.toLocaleString()} earlier line{hidden===1?'':'s'} — scroll up to show{'\n'}</span>}
+   {shown.map((ln,i)=><span key={hidden+i} className="hl-line">{renderLine?renderLine(ln):ln}{'\n'}</span>)}
+   {direct&&!direct.booting&&<span className="cli-direct-line" data-no-explain="1">
+    {direct.pager
+     ?<span
+       className="cli-more-pill"
+       title="Space: next page · Enter: next line · q: quit (or click for next page)"
+       onClick={ev=>{ev.stopPropagation();stick.current=true;direct.onMoreClick?.();dRef.current?.focus({preventScroll:true});}}
+      >{' --More-- '}</span>
+     :<span className="cli-direct-prompt">{direct.prompt?(direct.prompt.endsWith(' ')?direct.prompt:direct.prompt+' '):''}</span>}
+    <span className="cli-direct-edit">
+     {!direct.pager&&!direct.secret&&<GhostText cmd={direct.cmd} ghostText={direct.ghostText??''}/>}
+     <input
+      ref={dRef}
+      type={!direct.pager&&direct.secret?'password':'text'}
+      className={`cli-direct-input${direct.pager?' is-pager':''}`}
+      aria-label={direct.ariaLabel}
+      value={direct.pager?'':direct.cmd}
+      disabled={direct.disabled}
+      autoComplete="off"
+      spellCheck={false}
+      onFocus={direct.onFocus}
+      onBlur={direct.onBlur}
+      onChange={ev=>direct.onChange(ev.target.value)}
+      onKeyDown={direct.onKeyDown}
+      onPaste={direct.onPaste}
+     />
+    </span>
+   </span>}
+  </pre>
+ </div>;
 }
 
-export {quickCommands} from './quickCommands';
+export {quickCommands} from './quickCommands.ts';
 /** Hook: focus an input when it mounts or the key changes (device switch, tab opens). */
 export function useFocusOn(ref:React.RefObject<HTMLInputElement|HTMLTextAreaElement|null>,key:unknown){useEffect(()=>{const h=window.setTimeout(()=>ref.current?.focus({preventScroll:true}),0);return()=>window.clearTimeout(h);},[key,ref]);}

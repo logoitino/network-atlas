@@ -1868,7 +1868,7 @@ body :is(.map-card,.dock-inspector,.build-guide,.live-guide,.planner,.path-host,
 .cli-wide-hint{position:absolute;right:8px;top:4px;z-index:1;font:500 10.5px system-ui,sans-serif;color:#cfe6dc;background:rgba(8,17,22,.82);border:1px solid #2b424b;border-radius:999px;padding:1px 8px;pointer-events:none}
 .live-cli-log:focus-visible{outline:2px solid #57c8a0;outline-offset:1px}
 .cli-log-wrap .cli-wide-hint{position:static;align-self:flex-end;margin:0 0 3px;color:#4a5d66;background:#eef3f5;border-color:#d6e0e4}
-.dock-inspector.is-cli .live-cli-log{font-size:11.5px}
+.dock-inspector.is-cli .live-cli-log{font-size:12px}
 /* v37 UX-1/2: one status surface. No floating toast over the map: the status line itself shows up to two lines (a long
    message is readable where it is), flashes once when new, and expands on click */
 .v31-hud .v31-status .hud-status{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;font-size:11.5px;line-height:1.3;padding:3px 9px;max-height:none;min-height:0}
@@ -2156,7 +2156,7 @@ main.builder .dock-inspector .inspector-bar{flex-wrap:wrap!important;overflow:vi
 .dock-console .cli-ghost{left:3px;font-size:12px}
 .cli-ghost-typed{visibility:hidden}
 .cli-ghost-rest{color:#8fb3ac;opacity:.75}
-.cli-ghost-key{margin-left:8px;padding:0 5px;border:1px solid #4c706a;border-radius:4px;font-size:10px;line-height:15px;color:#8fb3ac;opacity:.8}
+.cli-ghost-key{margin-left:8px;padding:0 5px;border:1px solid #4c706a;border-radius:4px;font-size:11px;line-height:15px;color:#8fb3ac;opacity:.8}
 .cli-crumbs{box-sizing:border-box;width:100%;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px;font:11.5px Inter,system-ui,sans-serif;color:#5b6b7a;margin:0 0 2px}
 .cli-crumb{display:inline-flex;align-items:center;gap:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cli-crumb.is-here{color:#0f172a;font-weight:600}
@@ -2192,3 +2192,21 @@ main.builder .dock-inspector .inspector-bar{flex-wrap:wrap!important;overflow:vi
 html[data-hl-port="fill"] .builder-diagram g.diagram-port>.port-ring,html[data-hl-port="fill"] .jack-zoom .port-ap-sel{stroke-width:0!important}
 html[data-hl-port="outline"] .builder-diagram g.diagram-port>.port-ring,html[data-hl-port="outline"] .jack-zoom .port-ap-sel{fill-opacity:0!important}
 .builder-diagram g.diagram-port.port-selected>.port-ring{stroke-opacity:var(--hl-stroke-opacity,1);filter:var(--hl-glow,none)}
+
+/* ───────────── v68 Direct-Click Interactive CLI Terminal + Real-Life --More-- Pager ───────────── */
+.cli-log-clickable{cursor:text}
+.cli-log-clickable:has(.cli-direct-input:focus){border-color:#57c8a0;box-shadow:0 0 0 1px rgba(87,200,160,.35)}
+.cli-direct-line{display:flex;align-items:center;min-width:0;width:100%;white-space:pre;line-height:inherit;font-size:12px}
+.cli-direct-prompt{flex:0 0 auto;color:#7fe0b8;font-weight:600;user-select:text}
+.term .cli-direct-prompt{color:#9be7c4}
+.cli-direct-edit{position:relative;flex:1 1 auto;min-width:60px;display:inline-flex;align-items:center}
+.cli-direct-edit>.cli-ghost{left:0;font:inherit;max-width:100%}
+input.cli-direct-input{flex:1 1 auto;width:100%;min-width:0!important;min-height:0!important;height:auto!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;outline:none!important;color:#edfff8!important;caret-color:#57c8a0;font:inherit!important;line-height:inherit!important}
+input.cli-direct-input.is-pager{width:24px;flex:0 0 24px;caret-color:#c8f3e2}
+.cli-more-pill{display:inline-block;padding:0 6px;border-radius:4px;background:#c8f3e2;color:#081116;font-weight:600;font-size:12px;line-height:1.35;cursor:pointer;user-select:none}
+.cli-more-pill:hover{background:#edfff8}
+.dock-console .cli-next{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding-top:2px;font-size:12px}
+.dock-console .cli-next>span{color:#4a5d66;font-weight:600;font-size:11px}
+.dock-console .cli-next>button{min-height:24px;padding:0 8px;border:1px solid #d3dee3;border-radius:999px;background:#f7fafb;color:#14232b;font-size:11px;cursor:pointer}
+.dock-console .cli-next>button:hover{border-color:#0b7a5a;color:#0b5f45}
+.dock-console .dc-form>button{min-height:28px;border-radius:7px;padding:0 10px;font-size:12px}

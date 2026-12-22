@@ -58,7 +58,7 @@ export function coachTip(d:Device,s:CliSession,line:string,output:string):string
  const raw=line.trim();if(!raw)return '';
  const f=flavorOf(d);
  if(f==='junos'){const cfg=s.mode!=='exec'&&s.mode!=='user';
-  if(!cfg&&/^(set|delete|edit|commit|rollback|activate|deactivate)\b/.test(raw))return `% Tip: \`${raw.split(/\s+/)[0]}\` is a configuration-mode command — type \`configure\` first (changes apply on \`commit\`).`;
+  if(!cfg&&/^(set|delete|edit|commit|rollback|activate|deactivate)\b/.test(raw)&&!/^set cli\b/i.test(raw))return `% Tip: \`${raw.split(/\s+/)[0]}\` is a configuration-mode command — type \`configure\` first (changes apply on \`commit\`).`;
   if(cfg&&/^(ping|traceroute|clear|request|monitor|telnet|ssh)\b/.test(raw))return `% Tip: in configuration mode, run operational commands with \`run\` (\`run ${raw}\`).`;
   if(/^en(able)?$/.test(raw))return '% Tip: Junos has no `enable` — you are logged in with full rights; type `configure` to change the configuration.';
   for(const [re,eq] of JUNOS_EQUIV)if(re.test(raw))return `% Tip: on Junos use \`${eq}\`.`;return '% Tip: Junos commands: `show interfaces terse`, `show route`, `configure` → `set …` → `commit`. Type `?` for the list.';}
@@ -67,7 +67,7 @@ export function coachTip(d:Device,s:CliSession,line:string,output:string):string
  if(f==='ciena'||f==='nodegrid'||f==='opengear'||f==='nvue'||f==='nvos')return '';
  if(f==='host'||f==='ap'||f==='unifi'||f==='meraki'||f==='webui'||f==='none')return '';
  if(f==='fortios'){if(/^(interface|ip address|hostname|show run|show ip|conf(igure)? t|enable|no shut)/.test(raw))return '% Tip: FortiOS is object based: `config system interface` → `edit "port1"` → `set ip 192.168.1.1 255.255.255.0` → `next` → `end`. Policies live under `config firewall policy`.';return /^config /.test(raw)?'% Tip: sections include `system interface`, `router static`, `firewall policy`, `firewall address`, `system dhcp server`, `system admin`.':'';}
- if(f==='panos'){if(/^(interface|ip address|hostname|show run|show ip|conf t|enable)/.test(raw))return '% Tip: PAN-OS uses `configure` → `set network interface ethernet ethernet1/1 layer3 ip 192.168.1.1/24` → `set zone trust network layer3 ethernet1/1` → `commit`.';return /^set /.test(raw)?'% Tip: set statements need configuration mode — type `configure` first.':'';}
+ if(f==='panos'){if(/^(interface|ip address|hostname|show run|show ip|conf t|enable)/.test(raw))return '% Tip: PAN-OS uses `configure` → `set network interface ethernet ethernet1/1 layer3 ip 192.168.1.1/24` → `set zone trust network layer3 ethernet1/1` → `commit`.';return /^set /.test(raw)&&!/^set cli\b/i.test(raw)?'% Tip: set statements need configuration mode — type `configure` first.':'';}
  if(f==='aruba'){if(/^switchport/.test(raw))return '% Tip: on AOS-CX use `vlan access 10` or `vlan trunk allowed 10,20` under the interface.';if(/^ip address \S+ \S+$/.test(raw))return '% Tip: AOS-CX takes CIDR addresses: `ip address 10.0.10.1/24` (physical ports need `routing` first).';if(/^enable$/.test(raw))return '';return '';}
  if(f==='nxos'){for(const [re,eq] of NX_EQUIV)if(re.test(raw))return `% Tip: on NX-OS use \`${eq}\`.`;
   if(/^router ospf/.test(raw))return '% Tip: NX-OS needs `feature ospf` before `router ospf`.';
@@ -198,13 +198,17 @@ const IOS_EX:Ex[]=[
  [/^show version/,()=>'Shows software version, uptime, model and serial number.'],
  [/^show (environment|inventory|power inline|clock|history|logging)/,m=>`Displays ${m[1]} information. Read-only.`],
  [/^show /,()=>'Read-only status command; it does not change the network.'],
+ [/^terminal length (\d+)$/i,m=>+m[1]===0?'Disables `--More--` output paging for this session so long outputs print all at once.':`Sets the terminal screen length to ${m[1]} lines per \`--More--\` page for this session.`],
+ [/^terminal (no )?monitor$/i,m=>m[1]?'Stops copying live syslog messages to this terminal session.':'Copies live syslog messages to this terminal session.'],
+ [/^page$/i,()=>'Re-enables `--More--` output paging for this AOS-CX session.'],
+ [/^no page$/i,()=>'Disables `--More--` output paging for this AOS-CX session.'],
  [/^feature (\S+)/,m=>`Enables the NX-OS ${m[1]} feature so its commands become available.`],
  [/^no (.+)/,m=>`Removes or reverts \`${m[1]}\` — the opposite of the command without \`no\`.`],
 ];
 /* FortiOS / FortiSwitchOS edit configuration in tables: `config <table>` → `edit <entry>` → `set <key> <value>` → `next` → `end`.
    Before, every one of these lines was called "not a command" (HANDOFF 8b, 2026-12-12) */
-const FOS_TABLE:Record<string,string>={'system interface':'interfaces: addresses, VLAN interfaces (vlanid on a parent port) and who may manage the device on each (allowaccess)','switch vlan':'the switch\'s VLANs','switch interface':'the switch ports: native and allowed VLANs, edge (PortFast) mode, PoE, LLDP','switch trunk':'link aggregation groups (LACP bundles)','switch lldp-profile':'LLDP-MED profiles, such as the voice VLAN a phone learns','switch stp instance':'spanning-tree (MSTP) instances; instance 0 carries every VLAN, so its priority picks the root','switch stp settings':'spanning-tree timers and settings','router static':'static routes','router ospf':'OSPF','router bgp':'BGP','firewall policy':'the policies that allow traffic between interfaces (FortiOS denies anything no policy allows)','firewall address':'named addresses for policies','system dhcp server':'DHCP servers per interface','system admin':'administrator accounts','system ha':'the high-availability cluster','system global':'global settings such as the hostname','vpn ipsec phase1-interface':'IPsec tunnels (phase 1)','vpn ipsec phase2-interface':'IPsec selectors (phase 2)','system sdwan':'SD-WAN members, health checks and rules'};
-const FOS_KEY:Record<string,string>={'native-vlan':'the untagged VLAN of this port','allowed-vlans':'the tagged VLANs this port carries','vlanid':'the VLAN ID of this VLAN interface','interface':'the parent interface (internal = the switch itself)','ip':'the address and mask','allowaccess':'which management protocols this interface answers (ping, https, ssh…)','gateway':'the next hop','dst':'the destination prefix','edge-port':'edge (PortFast) mode: the port forwards at once, for end devices only','description':'a description','mode':'the mode','members':'the member ports','status':'enable or disable','srcintf':'where the traffic comes in','dstintf':'where it goes out','action':'accept or deny','nat':'source NAT on the way out','service':'the services (ports) it matches','schedule':'when it applies','vdom':'the virtual domain','password':'the password','accprofile':'the admin profile (rights)','hostname':'the hostname'};
+const FOS_TABLE:Record<string,string>={'system interface':'interfaces: addresses, VLAN interfaces (vlanid on a parent port) and who may manage the device on each (allowaccess)','system console':'console settings such as output paging (more vs standard)','switch vlan':'the switch\'s VLANs','switch interface':'the switch ports: native and allowed VLANs, edge (PortFast) mode, PoE, LLDP','switch trunk':'link aggregation groups (LACP bundles)','switch lldp-profile':'LLDP-MED profiles, such as the voice VLAN a phone learns','switch stp instance':'spanning-tree (MSTP) instances; instance 0 carries every VLAN, so its priority picks the root','switch stp settings':'spanning-tree timers and settings','router static':'static routes','router ospf':'OSPF','router bgp':'BGP','firewall policy':'the policies that allow traffic between interfaces (FortiOS denies anything no policy allows)','firewall address':'named addresses for policies','system dhcp server':'DHCP servers per interface','system admin':'administrator accounts','system ha':'the high-availability cluster','system global':'global settings such as the hostname','vpn ipsec phase1-interface':'IPsec tunnels (phase 1)','vpn ipsec phase2-interface':'IPsec selectors (phase 2)','system sdwan':'SD-WAN members, health checks and rules'};
+const FOS_KEY:Record<string,string>={'native-vlan':'the untagged VLAN of this port','allowed-vlans':'the tagged VLANs this port carries','vlanid':'the VLAN ID of this VLAN interface','interface':'the parent interface (internal = the switch itself)','ip':'the address and mask','allowaccess':'which management protocols this interface answers (ping, https, ssh…)','gateway':'the next hop','dst':'the destination prefix','edge-port':'edge (PortFast) mode: the port forwards at once, for end devices only','description':'a description','mode':'the mode','output':'console output paging (more = paged, standard = unpaged)','members':'the member ports','status':'enable or disable','srcintf':'where the traffic comes in','dstintf':'where it goes out','action':'accept or deny','nat':'source NAT on the way out','service':'the services (ports) it matches','schedule':'when it applies','vdom':'the virtual domain','password':'the password','accprofile':'the admin profile (rights)','hostname':'the hostname'};
 const FOS_EX:Ex[]=[
  [/^config (.+)$/,m=>`Opens the \`${m[1]}\` table${FOS_TABLE[m[1]]?` (${FOS_TABLE[m[1]]})`:''}. FortiOS edits configuration in tables: \`edit\` an entry, \`set\` its values, \`next\`, then \`end\`.`],
  [/^edit (.+)$/,m=>`Selects entry ${m[1]} in the open table, creating it if it does not exist.`],
@@ -218,6 +222,7 @@ const FOS_EX:Ex[]=[
 ];
 const JUNOS_EX:Ex[]=[
  [/^configure$/,()=>'Enters Junos configuration mode. Changes go to a candidate configuration and do nothing until `commit`.'],
+ [/^set cli screen-length (\d+)$/i,m=>+m[1]===0?'Disables Junos output paging for this operational session so long outputs print without stopping.':`Sets Junos operational output paging to ${m[1]} lines per screen.`],
  [/^set interfaces (\S+) unit (\d+) family inet address (\S+)/,m=>`Stages IP ${m[3]} on ${m[1]}.${m[2]} in the candidate configuration (applied on commit).`],
  [/^set interfaces (\S+) unit 0 family ethernet-switching interface-mode (\S+)/,m=>`Stages ${m[1]} as a layer-2 ${m[2]} port.`],
  [/^set interfaces (\S+) unit 0 family ethernet-switching vlan members (\S+)/,m=>`Stages ${m[1]} as a member of VLAN ${m[2]}.`],
@@ -248,6 +253,9 @@ const SONIC_EX:Ex[]=[
  [/^show interfaces transceiver/,()=>'Shows optic EEPROM vendor/part number and per-lane DOM optical power readings.'],
  [/^show (ip )?bgp/,()=>'Shows FRRouting BGP peers, session state and prefix counts.'],
  [/^show platform summary|^show version/,()=>'Shows SONiC version, Debian kernel, HwSKU, ASIC family and container images.'],
+ [/^show runningconfiguration/,()=>'Displays the active SONiC / FRRouting running configuration.'],
+ [/^show (vlan|mac|ipv6|isis|bfd)/,m=>`Displays SONiC ${m[1]} status and tables. Read-only.`],
+ [/^terminal length (\d+)$/i,m=>+m[1]===0?'Disables `--More--` output paging inside FRRouting `vtysh`.':`Sets FRRouting \`vtysh\` paging to ${m[1]} lines per screen.`],
  [/^(?:sudo )?config interface (startup|shutdown) (\S+)/,m=>`${m[1]==='shutdown'?'Disables':'Enables'} port ${m[2]} in CONFIG_DB.`],
  [/^(?:sudo )?config interface ip add (\S+) (\S+)/,m=>`Assigns ${m[2]} to ${m[1]} in SONiC CONFIG_DB (run \`sudo config save -y\` to persist).`],
  [/^(?:sudo )?config route add prefix (\S+) nexthop (\S+)/,m=>`Adds a static route to ${m[1]} via ${m[2]}.`],
@@ -276,23 +284,44 @@ const HOST_EX:Ex[]=[
 ];
 /** One-paragraph plain-English explanation of what `line` does on this device and its effect on the network. */
 export function explainCommand(d:Device,line:string):string{
- const raw=line.trim().replace(/\s+/g,' ');if(!raw)return 'Type a command to see what it does.';
+ const raw0=line.trim().replace(/\s+/g,' ');if(!raw0)return 'Type a command to see what it does.';
+ const hasNoMore=/\s+\|\s*no-more$/i.test(raw0),raw=hasNoMore?raw0.replace(/\s+\|\s*no-more$/i,''):raw0;
+ const withNoMore=(txt:string)=>hasNoMore?`${txt} (\`| no-more\` prints the entire output without \`--More--\` paging.)`:txt;
  const f=flavorOf(d);
  if(isUnifi(d)){const U:[RegExp,string][]=[[/^info$/,'Shows the UniFi device model, firmware, IP and whether it is adopted (its inform URL). Read-only.'],[/^set-inform/,'Points the device at a UniFi Network controller (http://<gateway>:8080/inform) so it can be adopted; after adoption its whole configuration comes from the controller.'],[/^swctrl port show/,'Lists every switch port with link, speed, native/tagged VLANs and the port profile pushed by the controller.'],[/^swctrl poe show/,'Shows PoE mode, class and power per port.'],[/^swctrl vlan show/,'Shows which ports carry each network VLAN.'],[/^iwconfig/,'Lists the AP radios: one VAP per SSID per band (2.4/5/6 GHz) with its security.'],[/^wlanconfig/,'Lists associated Wi-Fi clients on that VAP.'],[/^ip (a|addr|route)/,'Linux view of the UniFi OS interfaces and routes (a bridge per network, WAN default routes).'],[/^ubnt-/,'UniFi system tool: hardware address, uptime, CPU temperature or device info.'],[/^mca-cli-op info/,'Same as info: adoption and firmware status.']];
-  for(const [re,t] of U)if(re.test(raw))return t;return `${d.name} runs UniFi firmware and is configured from the UniFi Network application (Config tab), not by CLI.`;}
+  for(const [re,t] of U)if(re.test(raw))return withNoMore(t);return `${d.name} runs UniFi firmware and is configured from the UniFi Network application (Config tab), not by CLI.`;}
  const tryEx=(list:Ex[],text:string)=>{for(const [re,fn] of list){const m=text.match(re);if(m)return fn(m,d);}return '';};
- if(f==='junos')return tryEx(JUNOS_EX,raw)||`\`${raw}\` is not a command this Junos lab understands — try \`?\`.`;
- if(f==='fortios')return tryEx(FOS_EX,raw)||`\`${raw}\` is not a command this FortiOS lab understands — try \`?\`.`;
- if(f==='sonic')return tryEx(SONIC_EX,raw)||`\`${raw}\` is not a command this SONiC switch understands — try \`help\`.`;
- if(f==='iosxr')return tryEx(IOS_EX,raw)||`\`${raw}\` — IOS XR command (use \`configure\` → \`commit\`, \`show ipv4 interface brief\`, \`show route\`).`;
- if(f==='ciena')return `\`${raw}\` — optical / SAOS command (type \`help\` for this shelf's CLI).`;
- if(f==='nodegrid'||f==='opengear')return `\`${raw}\` — console-server command (type \`help\` for serial/port commands).`;
- if(f==='host'||d.kind==='workstation'||d.kind==='server')return tryEx(HOST_EX,raw)||tryEx(IOS_EX,raw)||`\`${raw}\` is not a recognised command on this host.`;
+ if(f==='junos'){const jNorm=raw.replace(/^sh(?:o(?:w)?)?(?=\s)/i,'show').replace(/^show int\S*(?=\s|$)/i,'show interfaces').replace(/^show conf\S*(?=\s|$)/i,'show configuration');const hit=tryEx(JUNOS_EX,jNorm);return hit?withNoMore(hit):`\`${raw}\` is not a command this Junos lab understands — try \`?\`.`; }
+ if(f==='fortios'){const hit=tryEx(FOS_EX,raw);return hit?withNoMore(hit):`\`${raw}\` is not a command this FortiOS lab understands — try \`?\`.`; }
+ if(f==='sonic'){const hit=tryEx(SONIC_EX,raw)||tryEx(IOS_EX,raw);return hit?withNoMore(hit):`\`${raw}\` is not a command this SONiC switch understands — try \`help\`.`; }
+ if(f==='panos'){
+  if(/^set cli pager (on|off)$/i.test(raw))return withNoMore(/off$/i.test(raw)?'Disables `--More--` output paging for this PAN-OS CLI session.':'Re-enables `--More--` output paging for this PAN-OS CLI session.');
+  if(raw==='configure')return 'Enters PAN-OS candidate configuration mode; changes apply when you run `commit`.';
+  if(raw==='commit'||raw==='validate full'||raw==='commit check')return raw==='commit'?'Validates and commits candidate PAN-OS changes to the running firewall policy and network stack.':'Validates candidate PAN-OS configuration without committing.';
+  if(/^set /.test(raw))return `Stages \`${raw}\` in the PAN-OS candidate configuration (run \`commit\` to activate).`;
+  if(/^delete /.test(raw))return `Removes \`${raw.slice(7)}\` from the PAN-OS candidate configuration (run \`commit\` to activate).`;
+  if(/^show /.test(raw))return withNoMore(`Read-only PAN-OS status/configuration inspection: \`${raw}\`.`);
+  return withNoMore(tryEx(IOS_EX,raw)||`\`${raw}\` — PAN-OS CLI command (type \`?\` for options).`);
+ }
+ if(f==='nvue'){
+  if(/^nv show /.test(raw))return withNoMore(`Read-only Cumulus NVUE state query: \`${raw}\`.`);
+  if(/^nv (set|unset) /.test(raw))return `Stages \`${raw}\` in the pending Cumulus NVUE revision (run \`nv config apply\` to activate).`;
+  if(/^nv config (apply|diff|save|history)/.test(raw))return /apply/.test(raw)?'Applies pending Cumulus NVUE configuration changes.':/diff/.test(raw)?'Shows pending Cumulus NVUE changes before `nv config apply`.':'Manages Cumulus NVUE configuration revisions.';
+  return withNoMore(tryEx(HOST_EX,raw)||`\`${raw}\` — Cumulus NVUE / Linux command.`);
+ }
+ if(f==='f5')return withNoMore(/^(tmsh )?(show|list) /.test(raw)?`Read-only F5 BIG-IP TMOS query: \`${raw}\`.`:`F5 BIG-IP TMOS \`tmsh\` command: \`${raw}\`.`);
+ if(f==='ise')return withNoMore(/^show /i.test(raw)?`Read-only Cisco ISE ADE-OS status command: \`${raw}\`.`:tryEx(IOS_EX,raw)||`Cisco ISE ADE-OS command: \`${raw}\`.`);
+ if(f==='netcloud')return withNoMore(/^(status|get|route|arp)\b/.test(raw)?`Read-only Cradlepoint NetCloud OS status query: \`${raw}\`.`:`Cradlepoint NetCloud OS command: \`${raw}\`.`);
+ if(f==='routeros')return withNoMore(/\bprint$|^\/export\b/.test(raw)?`Read-only MikroTik RouterOS inspection: \`${raw}\`.`:`MikroTik RouterOS v7 command: \`${raw}\`.`);
+ if(f==='iosxr')return withNoMore(tryEx(IOS_EX,raw)||`\`${raw}\` — IOS XR command (use \`configure\` → \`commit\`, \`show ipv4 interface brief\`, \`show route\`).`);
+ if(f==='ciena')return withNoMore(`\`${raw}\` — optical / SAOS command (type \`help\` for this shelf's CLI).`);
+ if(f==='nodegrid'||f==='opengear')return withNoMore(`\`${raw}\` — console-server command (type \`help\` for serial/port commands).`);
+ if(f==='host'||d.kind==='workstation'||d.kind==='server'){const hit=tryEx(HOST_EX,raw)||tryEx(IOS_EX,raw);return hit?withNoMore(hit):`\`${raw}\` is not a recognised command on this host.`;}
  let exp=raw.replace(/^do /,'');
  for(const m of IOS_MODES){try{if(iosParse(d,m,exp)==='ok'){exp=iosExpand(d,m,exp);break;}}catch{/* ignore */}}
  const text=tryEx(IOS_EX,exp);
- if(text)return (raw.startsWith('do ')?'Runs this EXEC command from configuration mode. ':'')+text;
- return `\`${raw}\` is not a command this ${({ios:'Cisco IOS',nxos:'NX-OS',eos:'Arista EOS',aruba:'AOS-CX'} as Record<string,string>)[f]??'device'} lab understands — type \`?\` for the list.`;
+ if(text)return withNoMore((raw.startsWith('do ')?'Runs this EXEC command from configuration mode. ':'')+text);
+ return `\`${raw0}\` is not a command this ${({ios:'Cisco IOS',nxos:'NX-OS',eos:'Arista EOS',aruba:'AOS-CX'} as Record<string,string>)[f]??'device'} lab understands — type \`?\` for the list.`;
 }
 
 // ------------------------------------------------------------------ nextCommands

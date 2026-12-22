@@ -67,6 +67,7 @@ function runAruba1(b:Board,d:Device,session:CliSession,raw:string,rt?:NetRuntime
  if(line==='end')return out('',b,{mode:'exec',port:'',ports:undefined,vlan:undefined});
  if(line==='exit'){if(s.mode==='exec')return out('');if(s.mode==='dhcp'&&s.pool)return out('',b,{pool:undefined});if(s.mode==='hsrp')return out('',b,{mode:'svi',vlan:Number((s.port??'').split('|')[0]),port:''});return out('',b,{mode:s.mode==='config'?'exec':'config',port:'',ports:undefined,vlan:undefined});}
  if(/^(conf|config|configure)( t| term| terminal)?$/.test(line)&&s.mode==='exec')return out('',b,{mode:'config'});
+ if((line==='no page'||line==='page')&&s.mode==='exec')return out('',b,{termLen:line==='no page'?0:24});
  if(line==='enable')return out('');
  // ---- show / exec commands work in every mode
  if(/^(show|sh) /.test(line)||/^(ping|traceroute|write|copy) /.test(line)||line==='write memory'){const r=arubaShow(b,d,line.replace(/^sh /,'show '),rt);if(r!==undefined)return typeof r==='string'?out(r):out(r.output,r.board,{}, r.events?{events:r.events}:{});return bad(line.split(' ')[1]);}
