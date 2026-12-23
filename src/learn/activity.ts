@@ -5,7 +5,7 @@
    Stored as Atlas JSON (format 'network-atlas-activity'); the interop agent maps it to/from PT .pka (instructions, initial and
    answer networks, assessment tree with points, variables). Pure functions — no UI. */
 import {portDisplayName} from '../portNames.ts';
-import {parseBoard,ports,type Board,type CableType,type Device} from '../board.ts';
+import {stampActivity,parseBoard,ports,type Board,type CableType,type Device} from '../board.ts';
 import {createNetRuntime,hostAddressOf} from '../net/engine.ts';
 import {linkDetail} from '../hardware.ts';
 import {realPortName} from '../references.ts';
@@ -150,7 +150,7 @@ export function instantiate(a:Activity,seed=1):{activity:Activity;values:Record<
 }
 
 // ------------------------------------------------------------------------------------------------ import / export
-export const exportActivity=(a:Activity):string=>JSON.stringify(a);
+export const exportActivity=(a:Activity):string=>JSON.stringify(stampActivity(a));
 /** Parse and validate an activity file (boards through parseBoard; checks reference existing devices). */
 export function importActivity(text:string):Activity{
  let j:Activity;try{j=JSON.parse(text);}catch{throw new Error('Not a valid activity file (JSON).');}

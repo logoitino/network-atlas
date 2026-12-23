@@ -91,8 +91,8 @@ export function psuCapacity(d:Device):{availableW:number;baseW:number;ok:number}
 /** Remaining PSU(s) cannot carry the base system load (e.g. one small PSU left in a big chassis). */
 export const psuUnderpowered=(d:Device)=>{const c=psuCapacity(d);return c.ok>0&&c.availableW>0&&c.availableW<c.baseW*.8;};
 /** Approximate per-card power (W) used for chassis power budgeting (vendor typical values; approximate). */
-const CARD_W:Record<string,number>={'C9400-SUP-1':200,'C9400-SUP-1XL-Y':250,'C9400X-SUP-2':300,'C9400-LC-48U':90,'C9400-LC-48P':90,'C9400-LC-48H':100,'C9400-LC-48UX':150,'C9400-LC-48HX':200,'C9400-LC-48T':70,'C9400-LC-48S':90,'C9400-LC-24XS':110,'C9400-LC-48XS':170,
- 'N9K-X9736C-FX':470,'N9K-X9716D-GX':900,'N9K-X97160YC-EX':550,'N9K-SUP-B+':90,'N9K-SUP-A+':80,'7800R4C-36PE-LC':1600,'7800R4-36D-LC':1100,'7800R4-SUP':150};
+const CARD_W:Record<string,number>={'C9400-SUP-1':200,'C9400-SUP-1XL':200,'C9400-SUP-1XL-Y':250,'C9400X-SUP-2':300,'C9400-LC-48U':90,'C9400-LC-48P':90,'C9400-LC-48H':100,'C9400-LC-48UX':150,'C9400-LC-48HX':200,'C9400-LC-48T':70,'C9400-LC-48S':90,'C9400-LC-24S':70,'C9400-LC-24XS':110,'C9400-LC-48XS':170,
+ 'N9K-X9736C-FX':470,'N9K-X9732C-EX':430,'N9K-X9716D-GX':900,'N9K-X97160YC-EX':550,'N9K-SUP-B+':90,'N9K-SUP-A+':80,'7800R4C-36PE-LC':1600,'7800R4-36D-LC':1100,'7800R4-SUP':150};
 /** Modules powered down because the working PSUs cannot cover them (supervisors first, then line cards by slot). */
 export function poweredDownModules(d:Device):string[]{
  const bays=MODULE_BAYS[d.modelKey??''];if(!bays)return [];

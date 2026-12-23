@@ -1153,8 +1153,9 @@ export const MODULE_CARDS:Record<string,ModuleCard>=Object.fromEntries([
  C('C9300-NM-BLANK','Blank cover','blank',[]),
  // Catalyst 9400 supervisors and line cards (Cisco line-card data sheet)
  C('C9400-SUP-1','Supervisor 1 · 8 × 10G SFP+ uplinks','sup',[PG(8,'SFP+',(b,p)=>`TenGigabitEthernet${b}/0/${p}`)],{mgmt:true}),
- C('C9400-SUP-1XL-Y','Supervisor 1XL-Y · 8 × 25G SFP28 uplinks','sup',[PG(8,'SFP28',(b,p)=>`TwentyFiveGigE${b}/0/${p}`)],{mgmt:true}),
- C('C9400X-SUP-2','Supervisor 2 · 8 × 25G SFP28 + 2 × 100G QSFP28 uplinks','sup',[PG(8,'SFP28',(b,p)=>`TwentyFiveGigE${b}/0/${p}`),PG(2,'QSFP28',(b,p)=>`HundredGigE${b}/0/${p}`)],{mgmt:true,approx:true}),
+ C('C9400-SUP-1XL','Supervisor 1XL · 8 × 10G SFP+ uplinks','sup',[PG(8,'SFP+',(b,p)=>`TenGigabitEthernet${b}/0/${p}`)],{mgmt:true}),
+ C('C9400-SUP-1XL-Y','Supervisor 1XL-Y · 8 × 10G uplinks (25G on ports 1 and 5)','sup',[PG(8,'SFP28',(b,p)=>`TwentyFiveGigE${b}/0/${p}`)],{mgmt:true}),
+ C('C9400X-SUP-2','Supervisor 2 · 4 × 25G SFP28 + 4 × 100G QSFP28 uplinks','sup',[PG(4,'SFP28',(b,p)=>`TwentyFiveGigE${b}/0/${p}`),PG(4,'QSFP28',(b,p)=>`HundredGigE${b}/0/${p+4}`)],{mgmt:true}),
  C('C9400-SUP-BLANK','Supervisor slot blank cover','blank',[]),
  C('C9400-LC-48U','48 × 1G UPOE (60 W)','lc',[PG(48,'RJ45',(b,p)=>`GigabitEthernet${b}/0/${p}`,{poe:true})]),
  C('C9400-LC-48P','48 × 1G PoE+','lc',[PG(48,'RJ45',(b,p)=>`GigabitEthernet${b}/0/${p}`,{poe:true})]),
@@ -1164,10 +1165,12 @@ export const MODULE_CARDS:Record<string,ModuleCard>=Object.fromEntries([
  C('C9400-LC-48T','48 × 1G (no PoE)','lc',[PG(48,'RJ45',(b,p)=>`GigabitEthernet${b}/0/${p}`)]),
  C('C9400-LC-48S','48 × 1G SFP','lc',[PG(48,'SFP',(b,p)=>`GigabitEthernet${b}/0/${p}`)]),
  C('C9400-LC-24XS','24 × 10G/1G SFP+','lc',[PG(24,'SFP+',(b,p)=>`TenGigabitEthernet${b}/0/${p}`)]),
+ C('C9400-LC-24S','24 × 1G SFP','lc',[PG(24,'SFP',(b,p)=>`GigabitEthernet${b}/0/${p}`)]),
  C('C9400-LC-48XS','48 × 10G/1G SFP+','lc',[PG(48,'SFP+',(b,p)=>`TenGigabitEthernet${b}/0/${p}`)]),
  C('C9400-LC-BLANK','Line-card slot blank cover','blank',[]),
  // Nexus 9500 line cards / supervisors
  C('N9K-X9736C-FX','36 × 100G QSFP28 (MACsec)','lc',[PG(36,'QSFP28',(b,p)=>`Ethernet${b}/${p}`)]),
+ C('N9K-X9732C-EX','32 × 100G QSFP28','lc',[PG(32,'QSFP28',(b,p)=>`Ethernet${b}/${p}`)]),
  C('N9K-X9716D-GX','16 × 400G QSFP-DD','lc',[PG(16,'QSFP-DD',(b,p)=>`Ethernet${b}/${p}`)]),
  C('N9K-X97160YC-EX','48 × 25G SFP28 + 4 × 100G QSFP28','lc',[PG(48,'SFP28',(b,p)=>`Ethernet${b}/${p}`),PG(4,'QSFP28',(b,p)=>`Ethernet${b}/${p+48}`)]),
  C('N9K-SUP-B+','Supervisor B+ (mgmt, console, USB)','sup',[],{mgmt:true}),
@@ -1188,8 +1191,8 @@ export const MODULE_CARDS:Record<string,ModuleCard>=Object.fromEntries([
  C('NIM-BLANK','NIM slot blank cover','blank',[]),
 ]);
 const BAYS=(spec:[string,number,ModuleBay['kind'],string,string[]][]):ModuleBay[]=>spec.map(([bay,num,kind,def,options])=>({bay,num,kind,def,options}));
-const C9400_LC=['C9400-LC-48U','C9400-LC-48P','C9400-LC-48H','C9400-LC-48UX','C9400-LC-48HX','C9400-LC-48T','C9400-LC-48S','C9400-LC-24XS','C9400-LC-48XS','C9400-LC-BLANK'],C9400_SUP=['C9400-SUP-1','C9400-SUP-1XL-Y','C9400X-SUP-2','C9400-SUP-BLANK'];
-const N9K_LC=['N9K-X9736C-FX','N9K-X9716D-GX','N9K-X97160YC-EX','N9K-C9508-LC-BLANK'],N9K_SUP=['N9K-SUP-B+','N9K-SUP-A+','N9K-SUP-BLANK'],R4_LC=['7800R4C-36PE-LC','7800R4-36D-LC','7800-LC-BLANK'],R4_SUP=['7800R4-SUP','7800-SUP-BLANK'];
+const C9400_LC=['C9400-LC-48U','C9400-LC-48P','C9400-LC-48H','C9400-LC-48UX','C9400-LC-48HX','C9400-LC-48T','C9400-LC-48S','C9400-LC-24S','C9400-LC-24XS','C9400-LC-48XS','C9400-LC-BLANK'],C9400_SUP=['C9400-SUP-1','C9400-SUP-1XL','C9400-SUP-1XL-Y','C9400X-SUP-2','C9400-SUP-BLANK'];
+const N9K_LC=['N9K-X9736C-FX','N9K-X9732C-EX','N9K-X9716D-GX','N9K-X97160YC-EX','N9K-C9508-LC-BLANK'],N9K_SUP=['N9K-SUP-B+','N9K-SUP-A+','N9K-SUP-BLANK'],R4_LC=['7800R4C-36PE-LC','7800R4-36D-LC','7800-LC-BLANK'],R4_SUP=['7800R4-SUP','7800-SUP-BLANK'];
 export const MODULE_BAYS:Record<string,ModuleBay[]>={
  'c9300-48p':BAYS([['NM',1,'nm','C9300-NM-8X',['C9300-NM-8X','C9300-NM-4G','C9300-NM-4M','C9300-NM-2Q','C9300-NM-2Y','C9300-NM-BLANK']]]),
  'c9300x-48hx':BAYS([['NM',1,'nm','C9300X-NM-8Y',['C9300X-NM-8Y','C9300X-NM-2C','C9300X-NM-8M','C9300-NM-BLANK']]]),
@@ -1361,8 +1364,8 @@ function v30Spec(m:string|undefined):PanelSpec|undefined{
   case 'arista-7280cr3a-32d4':{
    const a=grid(32,{x0:-152,y0:-15,pitch:16.4,rowGap:16,w:14.5,h:12,conn:'QSFP28',name:p=>`Ethernet${p}/1`});
    const b=grid(4,{x0:118,y0:-15,pitch:19,rowGap:16,w:16,h:12,conn:'QSFP-DD',name:p=>`Ethernet${32+p}/1`});
-   return rack({u:1,...AR,model:'7280CR3-32D4 · 32 × 100G QSFP + 4 × 400G QSFP-DD',view:'Front',jacks:[...a,...b],extras:ledCol(-164,-15,4,7),fans:3,
-    note:'1RU Jericho2C deep-buffer router: 32 × 100G QSFP and 4 × 400G QSFP-DD (Arista 7280R3 datasheet).'});
+   return rack({u:1,...AR,model:'7280CR3-32D4 · 32 × 100G QSFP28 + 4 × 400G QSFP-DD',view:'Front',jacks:[...a,...b],extras:ledCol(-164,-15,4,7),fans:3,
+    note:'1RU Jericho2C deep-buffer router: 32 × 100G QSFP28 and 4 × 400G QSFP-DD (Arista 7280R3 datasheet).'});
   }
   // ── Arista campus ──
   case 'arista-720xp-48zc2':{

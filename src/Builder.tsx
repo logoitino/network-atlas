@@ -262,7 +262,7 @@ import {PlansView} from './plans/PlansView.tsx';
 import {boardGeneration,readHostPrompt,resetBoardSurfaceState,writeHostPrompt} from './ui/surfaceState.ts';
 import {clearRecentWork,pruneWork,rememberWork,type WorkTarget} from './ui/recentWork.ts';
 import {takeRun,takeLink,newProject,type StudioOpen,type StudioRun,type HandbookLinkReq} from './ui/studio/bridge'; // v43: last — it pulls in ledMeaning, whose imports must not run before the CLI registry
-import {workspaceLoadError} from './ui/workspaceLoad.ts'; // v55: silence sandboxed-iframe fresh-load storage warning (only warn when stored bytes failed)
+import {workspaceLoadError,recoveryToTry} from './ui/workspaceLoad.ts'; // v55: silence sandboxed-iframe fresh-load storage warning (only warn when stored bytes failed)
 import './ui/system.css'; // v44: the one UI system — layered last
 import './ui/apple.css'; // v46: calm hierarchy, materials, springs (after system.css)
 
@@ -273,7 +273,9 @@ const cableTitle=(c:Cable)=>c.type?cableLabel(c):`Legacy ${c.media} link`;
 
 const STORE='network-atlas-builder-v1';let loadError='';
 /** Never silently drop a saved workspace: keep the raw copy and say why it could not load. Silences the harmless sandboxed-iframe fresh-load case (no stored bytes, storage blocked) — see src/ui/workspaceLoad.ts. */
-function read(){let s:string|null=null;try{s=localStorage.getItem(STORE);return s?parseBoard(s):blank();}catch(e){if(s){try{localStorage.setItem(STORE+'-recovery',s);}catch{/* full */}}loadError=workspaceLoadError(s,e);return blank();}}
+function read(){let s:string|null=null;
+ try{const r=recoveryToTry(localStorage.getItem(STORE),localStorage.getItem(STORE+'-recovery'));if(r){const b=parseBoard(r);localStorage.setItem(STORE,serializeBoard(b));localStorage.removeItem(STORE+'-recovery');loadError='Your earlier workspace opens again and has been restored.';return b;}}catch{/* still refused, or storage blocked: carry on with the normal load */}
+ try{s=localStorage.getItem(STORE);return s?parseBoard(s):blank();}catch(e){if(s){try{localStorage.setItem(STORE+'-recovery',s);}catch{/* full */}}loadError=workspaceLoadError(s,e);return blank();}}
 
 /** Typical front-to-rear 4-post rail span in a 1,200 mm deep 19-inch cabinet (racks carry no depth of their own yet). */
 const RAIL_SPAN_MM=1000;

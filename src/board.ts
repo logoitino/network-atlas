@@ -4,12 +4,13 @@ import {servicePort,syncPowerFeeds} from './service.ts';
 import type {NetConfig} from './net/types.ts';
 import {parsePlanBook,type PlanBook} from './plans/types.ts';
 import {isReference,references,isApplianceModel,modelUnits,modelMount,type Reference,type ApplianceModel} from './references.ts';
-import {META_SLOTS,MODEL_SLOTS,panelSlots,type RackStandard} from './panels.ts';
+import {MODULE_BAYS,META_SLOTS,MODEL_SLOTS,panelSlots,type RackStandard} from './panels.ts';
 import {isOptic,hasDualPsu,linkDetail,type OpticKind} from './hardware.ts';
 import {CABLE_TYPES,cableIssue,cableTypeIsValid,type CableType} from './cabling.ts';
 export {CABLE_TYPES,cableIssue,cableTypeIsValid,cableTypesForPair,cableTypeProblem,cableCompatibilityProblem,cableLabel,cableMaterial,type CableType} from './cabling.ts';
 export {endpointConnectorText} from './physicalPorts.ts';
 import {physicalPortForSlot} from './physicalPorts.ts';
+import {LAYOUT_REV,migrateLayout,dropStrayModuleSettings} from './boardMigrate.ts';
 export const W=860,H=420,MIN_X=-4000,MAX_X=24000,MIN_Y=-3000,MAX_Y=12000;
 export const catalog={switch:{name:'Ethernet switch',u:1,ports:['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']},router:{name:'Router',u:2,ports:['Cu1','Cu2','Fo1','Fo2']},server:{name:'Rack server',u:2,ports:['Cu1','Cu2','Fo1']},patch:{name:'Fiber patch panel',u:1,ports:['Fo1','Fo2']},workstation:{name:'Workstation',u:0,ports:['Cu1']},ap:{name:'Wireless AP',u:0,ports:['Cu1']},phone:{name:'IP phone',u:0,ports:['Cu1']},firewall:{name:'Firewall',u:1,ports:['Cu1','Cu2','Fo1']},power:{name:'Rack power shelf',u:1,ports:[]}} as const;
 export type PortProfile={mode:'access';vlan:number}|{mode:'trunk';allowed:number[]};
@@ -162,9 +163,11 @@ export function compactVlans(list:readonly number[]):string{
  for(let i=0;i<s.length;){let j=i;while(j+1<s.length&&s[j+1]===s[j]+1)j++;out.push(j>i?`${s[i]}-${s[j]}`:`${s[i]}`);i=j+1;}
  return out.join(',');
 }
-/** Save format: like JSON.stringify(board) but trunk VLAN lists are compact range strings (parseBoard reads both). */
+/** An activity carries its own boards: stamp them too (they are live boards, or were moved when this one was opened). */
+export const stampActivity=<A,>(a:A):A=>{const x=a as {initial?:object;answer?:object};return {...x,...(x.initial?{initial:{...x.initial,layoutRev:LAYOUT_REV}}:{}),...(x.answer?{answer:{...x.answer,layoutRev:LAYOUT_REV}}:{})} as A;};
+/** Save format: stamped with the faceplate revision it was made on (boardMigrate.ts), and like JSON.stringify(board) but trunk VLAN lists are compact range strings (parseBoard reads both). */
 export function serializeBoard(b:Board,space?:number):string{
- return JSON.stringify({...b,devices:b.devices.map(d=>d.portProfiles?{...d,portProfiles:Object.fromEntries(Object.entries(d.portProfiles).map(([k,v])=>[k,v.mode==='trunk'?{mode:'trunk',allowed:compactVlans(v.allowed)}:v]))}:d)},null,space);
+ return JSON.stringify({...b,layoutRev:LAYOUT_REV,...(b.activity?{activity:stampActivity(b.activity)}:{}),devices:b.devices.map(d=>d.portProfiles?{...d,portProfiles:Object.fromEntries(Object.entries(d.portProfiles).map(([k,v])=>[k,v.mode==='trunk'?{mode:'trunk',allowed:compactVlans(v.allowed)}:v]))}:d)},null,space);
 }
 function parseHw(v:unknown,dev:string):HwState{
  const bad=()=>fail(`Invalid hardware state on ${dev}.`);
@@ -194,6 +197,9 @@ function parseBoardRaw(raw:string):Board{
  if(j.racks.length>MAX_RACKS)fail(`Layout has ${j.racks.length} racks; the limit is ${MAX_RACKS}.`);
  if(j.devices.length>MAX_DEVICES)fail(`Layout has ${j.devices.length} devices; the limit is ${MAX_DEVICES}.`);
  if(j.cables.length>MAX_CABLES)fail(`Layout has ${j.cables.length} cables; the limit is ${MAX_CABLES}.`);
+ const resolve={connector:(d:Record<string,any>,p:string)=>{try{return physicalPortForSlot(d as Device,p)?.connector;}catch{return undefined;}},units:(d:Record<string,any>)=>{try{return deviceUnits(d as Device);}catch{return 0;}}};
+ for(const x of [j,j.activity?.initial,j.activity?.answer])if(x&&typeof x==='object')migrateLayout(x,resolve);
+ dropStrayModuleSettings(j,d=>{try{return MODULE_BAYS[String(d.modelKey??'')]?ports(d as Device):undefined;}catch{return undefined;}});
  const b=blank(),ids=new Set<string>();
  for(const r of j.racks){if(!r||!id(r.id)||ids.has(r.id)||!name(r.name)||!int(r.units,6,48))fail(`Invalid or duplicate rack ${JSON.stringify(r?.name??r?.id)}: needs a unique id, a 1–40 character name and 6–48 units.`);ids.add(r.id);if(r.standard!==undefined&&r.standard!=='eia19'&&r.standard!=='orv3')fail('Invalid rack standard.');if(r.row!==undefined&&!(typeof r.row==='string'&&/^[A-Z]$/.test(r.row)))fail('Invalid rack row.');if(r.blanking!==undefined&&typeof r.blanking!=='boolean')fail('Invalid rack blanking.');b.racks.push({id:r.id,name:r.name,units:r.units,...(r.standard==='orv3'?{standard:'orv3' as const}:{}),...(r.row?{row:r.row}:{}),...(r.blanking===false?{blanking:false}:{}),...(typeof r.site==='string'&&r.site.length<=80?{site:r.site}:{}),...(typeof r.zone==='string'&&r.zone.length<=80?{zone:r.zone}:{}),...rackDepth(r)});}
  for(const v of j.devices){const d=v as Device;if(!d||!id(d.id)||ids.has(d.id)||!Object.hasOwn(catalog,d.kind)||!name(d.name)||!int(d.x,MIN_X,MAX_X)||!int(d.y,MIN_Y,MAX_Y)||typeof d.power!=='boolean'||!int(d.vlan,1,4094)||!int(d.unit,1,48)||typeof d.rack!=='string'||!Array.isArray(d.disabled)||d.disabled.length>ports(d).length||d.disabled.some(p=>!ports(d).includes(p)))fail(`Invalid or duplicate device ${JSON.stringify(d?.name??d?.id)} (${d?.kind}): check its id, kind, name, position, VLAN, rack unit and disabled ports.`);
@@ -266,8 +272,8 @@ function parseBoardRaw(raw:string):Board{
   for(const f of j.netFaults.slice(0,50)){try{if(!f||typeof f.id!=='string'||f.id.length>200||typeof f.cause!=='string'||!/^[a-z-]{2,40}$/.test(f.cause)||!f.target||typeof f.target!=='object'||!f.snap||typeof f.snap!=='object')continue;
    const tg:Record<string,string>={};for(const k of ['device','port','cable','rack'])if(typeof f.target[k]==='string'&&f.target[k].length<=200)tg[k]=f.target[k];
    const sd=Object.entries((f.snap.devices??{}) as Record<string,unknown>).filter(([k,v])=>v&&b.devices.some(d=>d.id===k));const sc=Object.entries((f.snap.cables??{}) as Record<string,unknown>).filter(([k,v])=>v&&b.cables.some(c=>c.id===k));
-   const pd=sd.length?parseBoard(JSON.stringify({version:1,racks:j.racks,devices:sd.map(([,v])=>v),cables:[]})).devices:[];
-   const pc=sc.length?parseBoard(JSON.stringify({version:1,racks:j.racks,devices:j.devices,cables:sc.map(([,v])=>v)})).cables:[];
+   const pd=sd.length?parseBoard(JSON.stringify({version:1,layoutRev:LAYOUT_REV,racks:j.racks,devices:sd.map(([,v])=>v),cables:[]})).devices:[];
+   const pc=sc.length?parseBoard(JSON.stringify({version:1,layoutRev:LAYOUT_REV,racks:j.racks,devices:j.devices,cables:sc.map(([,v])=>v)})).cables:[];
    out.push({id:f.id,cause:f.cause,target:tg,...(f.hidden===true?{hidden:true}:{}),snap:{devices:Object.fromEntries(pd.map(d=>[d.id,d])),cables:Object.fromEntries(pc.map(c=>[c.id,c]))}});}catch{/* invalid snapshot: drop the fault */}}
   if(out.length)(b as Board&{netFaults?:unknown[]}).netFaults=out;}
  return syncPowerFeeds(b);

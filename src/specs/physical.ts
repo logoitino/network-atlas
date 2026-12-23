@@ -29,7 +29,7 @@ export const PHYSICAL:Record<string,P>={
  'nexus-93180yc-fx3':{kg:12.4,empty:9.52,d:496,ru:1,rails:NX_RAILS,note:'9.52 kg without PSUs/fans + 2 × 1.1 kg PSUs + 4 fan trays (Cisco datasheet).'},
  'nexus-9336c-fx2':{kg:11.2,empty:8.5,d:623,ru:1,rails:NX_RAILS,note:'8.5 kg without PSUs/fans (Cisco datasheet); ≈ 11 kg as shipped (approx).'},
  'nexus-9508':{kg:68.2,empty:68.2,loaded:150,d:807,ru:13,rails:'Chassis rack-mount kit with bottom support rails (4-post); mechanical lift recommended',note:'68.2 kg chassis (Cisco N9500 datasheet). Line cards ≈ 5.5–6.8 kg, fabric modules 2.6–5.2 kg, supervisors 2.2–2.7 kg, PSUs 2.8–4.5 kg; fully loaded ≈ 150 kg (approx).'},
- 'n9k-x9736c-fx':{kg:6.5,a:true},'n9k-x97160yc-ex':{kg:6.8,a:true},'n9k-x9732c-ex':{kg:6.5,a:true},'n9k-x9716d-gx':{kg:6.8,a:true},
+ 'n9k-x9736c-fx':{kg:6.5,a:true},'n9k-x97160yc-ex':{kg:6.8,a:true},'n9k-x9732c-ex':{kg:5.5},'n9k-x9716d-gx':{kg:6.8,a:true},
  'n9k-sup-b-plus':{kg:2.39},'n9k-sup-a-plus':{kg:2.2},'n9k-c9508-fm-e2':{kg:3.7,a:true},'n9k-c9508-lc-blank':{kg:1.0,a:true},'n9k-sup-blank':{kg:0.5,a:true},
  // Juniper
  'ex4300-48p':{kg:8.4,empty:5.9,d:417,ru:1,rails:JNPR_RAILS,note:'5.9 kg bare; 7.3 kg with one PSU and two fans; ≈ 8.4 kg with two PSUs (Juniper datasheet).'},

@@ -3,3 +3,10 @@
 export function workspaceLoadError(stored:string|null,err:unknown):string{if(!stored)return '';const msg=err instanceof Error?err.message:String(err);return `Your saved workspace could not be opened (${msg}). A copy was kept as a recovery file; export it from Sample, save and import.`;}
 /** True when a storage read failure deserves a user notice: only when we actually held bytes (`stored` non-null) that we failed to open. */
 export const shouldWarnWorkspaceLoad=(stored:string|null):boolean=>stored!==null&&stored!=='';
+/** The recovery copy, when it is worth another try: only while the open workspace is missing or holds nothing at all (no devices, floor plans, notes, project details, goals …), so restoring it can overwrite nothing. An app update can make a layout that one release refused open again. */
+export function recoveryToTry(stored:string|null,recovery:string|null):string{
+ if(!recovery)return '';if(!stored)return recovery;
+ try{const j=JSON.parse(stored) as Record<string,unknown>;
+  const nothing=(v:unknown):boolean=>v===undefined||v===null||v===''||(Array.isArray(v)?v.length===0:typeof v==='object'&&Object.values(v as object).every(nothing));
+  return Object.entries(j).every(([k,v])=>k==='version'||k==='layoutRev'||nothing(v))?recovery:'';}catch{return '';}
+}

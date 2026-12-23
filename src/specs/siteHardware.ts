@@ -120,7 +120,7 @@ export const SITE_HARDWARE_SPECS:Record<string,DeviceSpec>={
   ports:[g(16,'SFP+',[1,10],{role:'10G SFP+ fixed ports'}),g(4,'QSFP28',[40,100],{role:'100G QSFP28'}),g(2,'QSFP-DD',[100,400],{role:'400G WAN uplinks'})],
   switchingCapacityGbps:1600,powerW:{typical:450,max:850},features:XR_FEAT,
   notes:['2RU compact 800 Gb/s IOS-XR edge/WAN router (dual RPS/PSUs, Lightspeed-Plus ASIC); supports full BGP, MPLS/SR and L3VPN.'],
-  source:{title:'Cisco ASR 9902 Compact High-Density Router Data Sheet',url:'https://www.cisco.com/c/en/us/products/collateral/routers/asr-9000-series-aggregation-services-routers/datasheet-c78-744699.html'},confidence:'approx'},
+  source:{title:'Cisco ASR 9902 Compact High-Density Router Data Sheet',url:'https://www.cisco.com/c/en/us/products/collateral/routers/asr-9000-series-aggregation-services-routers/datasheet-c78-744663.html'},confidence:'approx'},
 
  'asr9001':{vendor:'Cisco',model:'ASR 9001 Edge Router',keys:['asr9001','cisco-asr9k-9001','cisco-asr9001'],sku:['ASR-9001'],family:'ASR 9000',osFamily:'IOS-XR',rackUnits:2,
   psu:{slots:2,options:[{watts:750,type:'AC'},{watts:750,type:'DC'}],redundancy:'1+1'},fans:{trays:1,hotSwap:true},
