@@ -89,7 +89,7 @@ const LED_INFO:Record<string,{what:string;states:ComponentState[]}>={
  STATUS:{what:'Status LED',states:[{state:'ok',look:'solid green',meaning:'Healthy'},{state:'boot',look:'blinking green',meaning:'Booting'},{state:'fault',look:'solid amber',meaning:'Fault'}]},
  EN:{what:'USB console LED (Cisco)',states:[{state:'off',look:'off',meaning:'USB console not in use'},{state:'on',look:'solid green',meaning:'The USB console is active; the RJ-45 console is disabled'}]},
  'SSD ACT':{what:'SSD activity LED',states:[{state:'off',look:'off',meaning:'No drive activity'},{state:'activity',look:'blinking green',meaning:'Drive activity'}]},
- LINK:{what:'SFP redundancy-port link LED',states:[{state:'off',look:'off',meaning:'No link'},{state:'up',look:'solid green',meaning:'Link up'}]},
+ LINK:{what:'Redundancy-port link LED',states:[{state:'off',look:'off',meaning:'No link'},{state:'up',look:'solid green',meaning:'Link up'}]},
  VPN:{what:'VPN LED (Cradlepoint)',states:[{state:'off',look:'off',meaning:'No VPN'},{state:'vpn',look:'solid blue',meaning:'Connected to an active VPN'},{state:'captive',look:'solid green',meaning:'Connected to a remote (captive) modem over a WAN port'}]},
  MC400:{what:'Plug-in modem LED (Cradlepoint)',states:[{state:'off',look:'off',meaning:'No removable modem detected'},{state:'up',look:'solid green',meaning:'Modem has an active connection'},{state:'fault',look:'blinking amber',meaning:'Data connection error'}]},
  MODEM:{what:'Internal modem LED (Cradlepoint)',states:[{state:'up',look:'solid green',meaning:'Active WAN connection'},{state:'standby',look:'solid yellow',meaning:'Modem is not active'},{state:'off',look:'off',meaning:'Modem not connected'}]},
@@ -247,8 +247,8 @@ export function ledState(board:Board,d:Device,ledId:string,opts:{booting?:boolea
    if(/arista-710p/.test(d.modelKey??'')&&(!boot||boot.phase==='ready')&&!opts.booting)return thermalShutdown(d)?L('solid amber',AMBER,false,'Overheating — graceful shutdown'):L('solid green',GREEN,false,'Normal operations'); /* A166: fanless — amber is temperature only */
    if(/arista/i.test(panelSpec(d).brand)){const fansDown=fans.filter(x=>!x.ok).length;if(!boot||boot.phase==='ready'){if(!opts.booting&&fansDown>=2)return L('solid amber',AMBER,false,`${fansDown} fans down — graceful shutdown imminent`);if(!opts.booting)return L('solid green',GREEN,false,fault?'Normal (redundancy: a single PSU / fan failure keeps STATUS green)':'Normal operations');}}
    return sys('System operating normally');}
-  /* C9800-40 (HIG "LEDs"): EN lights while the USB console is in use, SSD ACT on disk access, LINK with the SFP redundancy port */
-  case 'EN':return L('off',OFF,false,'USB console not in use');case 'SSD ACT':return L('off',OFF,false,'No drive activity');case 'LINK':return L('off',OFF,false,'SFP redundancy port not connected');
+  /* C9800-40 (HIG "LEDs"): EN lights while the USB console is in use, SSD ACT on disk access, LINK with the redundancy port */
+  case 'EN':return L('off',OFF,false,'USB console not in use');case 'SSD ACT':return L('off',OFF,false,'No drive activity');case 'LINK':return L('off',OFF,false,'Redundancy port not connected');
   /* Cradlepoint E3000 quick start guide, "Understanding LEDs" */
   case 'VPN':return board.cables.some(c=>[c.a,c.b].some(e=>e.device===d.id&&e.port==='Cu2'))?L('solid green',GREEN,false,'Connected to a captive modem (the 5G adapter on wan2)'):L('off',OFF,false,'No VPN and no captive modem');
   case 'MC400':return L('off',OFF,false,'No removable modem in the slot');case 'MODEM':return L('solid yellow','#facc15',false,'Internal LTE modem is not the active WAN (standby)');case 'WI-FI':return L('solid blue',BLUE,false,'Wi-Fi is on');

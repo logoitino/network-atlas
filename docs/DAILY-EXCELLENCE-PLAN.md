@@ -1,6 +1,6 @@
-# Network Atlas — Continuous Daily Excellence Plan (All 177 Devices · CLI ↔ Engine ↔ UI · UX & Learning)
+# Network Atlas — Continuous Daily Excellence Plan (All 179 Devices · CLI ↔ Engine ↔ UI · UX & Learning)
 
-This plan turns ongoing improvement of Network Atlas into a deterministic, measurable daily loop across **every device in the catalog (`177` specs in `src/specs/index.ts`, grouped into 14 daily cohorts in `src/deviceRotation.ts`)**, **every vendor CLI OS (`24` active CLI flavors across `129` selectable models)**, **two-way UI reflection**, and **Apple-grade UX & memorable learning**.
+This plan turns ongoing improvement of Network Atlas into a deterministic, measurable daily loop across **every device in the catalog (`179` specs in `src/specs/index.ts`, grouped into 14 daily cohorts in `src/deviceRotation.ts`)**, **every vendor CLI OS (`24` active CLI flavors across `129` selectable models)**, **two-way UI reflection**, and **Apple-grade UX & memorable learning**.
 
 ---
 
@@ -28,7 +28,7 @@ Every daily pass picks today's deterministic device group via `groupForDate(denv
 
 ## 2. The 14-Day All-Device + UX + Learning Cycle
 
-Each day combines one deterministic hardware/CLI cohort (`src/deviceRotation.ts`) with one paired UX/Learning focus so the entire 177-device catalog and every screen is audited and improved every two weeks:
+Each day combines one deterministic hardware/CLI cohort (`src/deviceRotation.ts`) with one paired UX/Learning focus so the entire 179-device catalog and every screen is audited and improved every two weeks:
 
 | Cycle Day | Device Cohort (`src/deviceRotation.ts`) | Models | CLI & Logical Focus | Paired UX & Learning Focus |
 |---:|---|---:|---|---|
@@ -51,6 +51,6 @@ Each day combines one deterministic hardware/CLI cohort (`src/deviceRotation.ts`
 
 ## 3. Single-URL & Daily Verification Workflow
 
-1. **Automated Parity & Fulfillment Harness:** Run `node --experimental-strip-types --test tests/cli-ui-parity.test.ts tests/all-brands-cli-fulfillment.test.ts` alongside the full unit suite (`npm test`) on every change. `auditAllSelectableModels()` and `auditAllBrandsAndModels()` (`src/cliParityAudit.ts`) execute 3,400+ brand-and-model commands & `quickCommands` across all `132` standalone models (`129` `applianceModels` + `3` `references`) and all `177` `SPECS`; any failing command, `quickCommands` button, `explainCommand`, `autocompleteCli`, or `ConfigTab` translation fails CI immediately.
+1. **Automated Parity & Fulfillment Harness:** Run `node --experimental-strip-types --test tests/cli-ui-parity.test.ts tests/all-brands-cli-fulfillment.test.ts` alongside the full unit suite (`npm test`) on every change. `auditAllSelectableModels()` and `auditAllBrandsAndModels()` (`src/cliParityAudit.ts`) execute 3,400+ brand-and-model commands & `quickCommands` across all `132` standalone models (`129` `applianceModels` + `3` `references`) and all `179` `SPECS`; any failing command, `quickCommands` button, `explainCommand`, `autocompleteCli`, or `ConfigTab` translation fails CI immediately.
 2. **Independent Sign-Off:** Every milestone requires `npx tsc --noEmit`, `npm run build && python3 scripts/offline.py`, headless Chromium Playwright suites (desktop `1440×900`, phone `390×844` `no_hscroll`, and `<iframe sandbox="allow-scripts">`), `atlas-checker` **GO**, and `atlas-contradiction-auditor` **0 contradictions**.
 3. **One Permanent URL:** Never create separate preview Artifact URLs. All approved updates publish in place to `main` and `https://artifacts.internalmeta.com/a/2224816004774405`.

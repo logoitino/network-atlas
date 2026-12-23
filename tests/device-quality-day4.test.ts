@@ -60,3 +60,8 @@ test('day 4: LEDs and buttons: no MODE button on a wireless controller, E3000 li
   const x=face(dev(k,m),side).extras.filter(e=>e.kind!=='vent');
   for(let i=0;i<x.length;i++)for(let n=i+1;n<x.length;n++){const p=x[i],q=x[n];assert.ok(!(p.x<q.x+q.w&&q.x<p.x+p.w&&p.y<q.y+q.h&&q.y<p.y+p.h),`${m} ${side}: ${p.text||p.label} over ${q.text||q.label}`);}}
 });
+test('ASR 9902: odd ports are the top row, so both QSFP-DD cages (11, 39) are on top; FPR-1140 has one fixed fan',()=>{
+ const y=new Map(panelSpec(dev('router','asr9902')).jacks.filter(j=>j.slot?.startsWith('Fo')).map(j=>[Number(j.label.split(' ')[0].split('/').at(-1)),j.y]));
+ for(let n=0;n<48;n+=2)assert.ok(y.get(n+1)!<y.get(n)!,String(n));
+ for(const d of [dev('firewall','fpr-1140'),{...make('firewall',0),modelKey:undefined} as Device])assert.equal(fanBays(d).length,0);assert.deepEqual(specByKey('fpr-1140')!.fans,{trays:1,hotSwap:false});
+});

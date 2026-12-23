@@ -3,7 +3,11 @@ import test from 'node:test';
 import {make,blank as live,dataPorts,parseBoard,serializeBoard,type Board,type Device} from '../src/board.ts';
 import {plugCable} from '../src/liveGuide.ts';
 import {seatModule} from '../src/anatomy.ts';
-import {checkActivity,exportActivity,importActivity} from '../src/learn/activity.ts';
+import {authorActivity,checkActivity,exportActivity,importActivity} from '../src/learn/activity.ts';
+import {createNetRuntime} from '../src/net/engine.ts';
+import {initialCli,runLiveCli} from '../src/manage.ts';
+import {deviceOnline,fanBays} from '../src/hardware.ts';
+import {applianceModels} from '../src/references.ts';
 import {linkDetail} from '../src/hardware.ts';
 import {portDisplayName} from '../src/portNames.ts';
 
@@ -151,4 +155,40 @@ test('an old activity can still be finished: its checks move with the answer, on
  const file=importActivity(JSON.stringify(act)),held=importActivity(JSON.stringify((parseBoard(JSON.stringify({...blank(),activity:act})) as {activity?:unknown}).activity));
  for(const a of [file,held]){const r=checkActivity(a.answer!,a);assert.deepEqual(r.items.map(i=>i.ok),[true,true,true],JSON.stringify(a.items.map(i=>i.check)));}
  const again=importActivity(exportActivity(file));assert.deepEqual(again.items,file.items,'exporting and importing again changes nothing');
+});
+
+/* Checker round 4 (NO-GO), one test per finding. */
+const xr=(b:Board,id:string,lines:string[])=>{let s:any={...initialCli,mode:'exec',port:''};for(const l of lines){const r=runLiveCli(b,id,s,l,createNetRuntime());assert.ok(!/^% /m.test(r.output),`${l}: ${r.output}`);b=r.board;s=r.session;}return b;};
+/** The same activity as v37 stored it: ASR ports by their old numbers. */
+const oldActivity=()=>{
+ const old=(s:string)=>s.replace(/TenGigE0\/0\/0\/(\d+)/g,(_,n)=>`TenGigE0/0/0/${Number(n)-12}`);
+ const b=xr({...live(),devices:[asr('p',90),asr('q',400)]},'p',['configure','mpls ldp','interface TenGigE0/0/0/12','exit','router hsrp','interface TenGigE0/0/0/13','address-family ipv4','hsrp 1','address 10.0.0.254','commit','end']);
+ const a=authorActivity({...b,cables:[cable('c1','Fo3','Fo4','om4-lc-lc','p','q')]},{title:'t'});a.items.push({id:'r1',group:'P',label:'P: runs TenGigE0/0/0/14',points:1,check:{kind:'running',device:'p',line:'interface TenGigE0/0/0/12'}});
+ return {now:a,then:JSON.stringify({...a,initial:{...a.initial,layoutRev:1},answer:{...a.answer!,layoutRev:1}}).replace(/"((?:[^"\\\\]|\\\\.)*)"/g,(m)=>old(m))};
+};
+test('an old activity that names interfaces: the model answer still passes every check, with the port names the router has now',()=>{
+ const {now,then}=oldActivity();assert.ok(/TenGigE0\/0\/0\/0"/.test(then)&&!/TenGigE0\/0\/0\/12"/.test(then),'the fixture is old');
+ const file=importActivity(then),held=importActivity(JSON.stringify(parseBoard(JSON.stringify({...blank(),activity:JSON.parse(then)})).activity));
+ for(const a of [file,held]){const r=checkActivity(a.answer!,a);assert.equal(r.passed,r.total,JSON.stringify(r.items.filter(i=>!i.ok)));assert.deepEqual(a.items.map(i=>[i.label,i.check]),now.items.map(i=>[i.label,i.check]));}
+});
+test('interface names typed short, lower-case or with a subinterface follow the port; free text is left alone',()=>{
+ const b=parseBoard(rev(1,{...blank(),devices:[asr('a',90,{net:{mpls:{ldp:true,ifs:['te0/0/0/12','Te0/0/0/0','Hu0/0/0/16','TenGigE0/0/0/0.100','FourHundredGigE0/0/0/20','Loopback0']},ifaces:{Fo5:{description:'TenGigE0/0/0/3'}},startup:'interface TenGigE0/0/0/0\n description to TenGigE0/0/0/3\n!'} as never})]}));
+ const n=b.devices[0].net as any;assert.deepEqual(n.mpls.ifs,['te0/0/0/24','Te0/0/0/12','Hu0/0/0/8','TenGigE0/0/0/12.100','HundredGigE0/0/0/11','Loopback0']);
+ assert.equal(n.ifaces.Fo5.description,'TenGigE0/0/0/3');assert.equal(n.startup,'interface TenGigE0/0/0/12\n description to TenGigE0/0/0/3\n!');
+});
+test('ASR 9902: every change is on the note: USB console cable, a 400G optic with no cable, names in settings on an uncabled router',()=>{
+ const text=(d:Device,o:Record<string,unknown>={})=>parseBoard(rev(1,{...blank(),devices:[d,make('workstation',0)].map((x,i)=>i?{...x,id:'pc',name:'PC'}:x) as Device[],...o} as Board)).notes?.map(n=>n.text).join('|')??'';
+ assert.match(text(asr('a',90),{serviceCables:[{id:'s1',a:{device:'a',port:'Con2'},b:{device:'pc',port:'Usb1'},media:'console',type:'console-usbc'}]}),/USB console cable was unplugged/);
+ const o=text(asr('a',90,{optics:{Fo21:'DAC400'} as never}));assert.match(o,/1 400G optic removed/);assert.doesNotMatch(o,/unchanged/);
+ assert.match(text(asr('a',90,{net:{mpls:{ldp:true,ifs:['TenGigE0/0/0/0']}} as never})),/Settings that name an interface were updated/);assert.equal(text(asr('a',90)),'','an untouched router needs no note');
+});
+test('a chassis saved with every fan tray out stays down on a faceplate with more trays; units with fixed fans run again and say so',()=>{
+ const out=(n:number)=>({hw:{fans:Array.from({length:n},(_,i)=>({slot:i+1,installed:false}))}}) as Partial<Device>;
+ const open=(d:Device)=>parseBoard(rev(1,{...blank(),devices:[d]}));
+ for(const d of [asr('a',90,out(2)),{...make('switch',0),id:'s',name:'S',modelKey:'c9500-32c',...out(4)} as Device])assert.equal(deviceOnline(open(d).devices[0]),false,d.modelKey);
+ for(const d of [{...make('switch',0),id:'w',name:'W',modelKey:'c9800-40',...out(4)},{...make('firewall',0),id:'f',name:'F',modelKey:'fpr-1140',...out(2)}] as Device[]){const b=open(d);assert.equal(deviceOnline(b.devices[0]),true);assert.match(b.notes![0].text,/fixed inside/);}
+});
+test('pulling the last fan tray of any model in the 360° view never makes the save unreadable',()=>{
+ for(const [k,list] of Object.entries(applianceModels))for(const m of list){const d={...make(k as Device['kind'],0),id:'d',name:'D',modelKey:m.key} as Device,n=fanBays(d).length;if(!n||!['switch','router','firewall','server'].includes(k))continue;
+  assert.equal(parseBoard(serializeBoard({...live(),devices:[{...d,pulledFan:n}]})).devices.length,1,`${m.key} fan ${n}`);}
 });

@@ -183,7 +183,7 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
   }
  }
  // Fixed internal fans (no field-replaceable trays) show as grilles, not FRU modules (hardware.FIXED_FANS).
- const fixedFans=FIXED_FANS.has(d.modelKey??'');if(fixedFans&&s.fans!==0)extras.push({kind:'vent',x:-W/2+ear+4,y:-Math.min(H-8,40)/2,w:Math.min(120,W/2-ear-30),h:Math.min(H-8,40),label:'Fixed fan grille (fans not field-replaceable)'});
+ const fixedFans=FIXED_FANS.has(d.modelKey??(d.kind==='firewall'?'fpr-1140':''));if(fixedFans&&s.fans!==0)extras.push({kind:'vent',x:-W/2+ear+4,y:-Math.min(H-8,40)/2,w:Math.min(120,W/2-ear-30),h:Math.min(H-8,40),label:'Fixed fan grille (fans not field-replaceable)'});
  const fans=fixedFans?0:s.fans??psuSpec(d)?.fanTray?.count??(d.kind==='switch'?3:d.kind==='server'||d.kind==='router'?4:2),fw=Math.min(40,(W/2-ear-28)/Math.max(1,fans)-3),fh=Math.min(H-8,40);
  const layF=rearPsuLayout(d,s),splitF=layF==='split'||layF==='split-rev',fanLeft=layF!=='left'||prof.feed==='busbar',fanX0=splitF?Math.min(52,(W/2-ear-24)/2-4)+8:0;
  // QA40: fan handle colour follows the configured airflow per vendor (Cisco Nexus burgundy = port-side intake, blue = exhaust;
@@ -1644,18 +1644,19 @@ function siteHardwareSpec(m:string|undefined):PanelSpec|undefined{
     note:'1RU Junos services gateway / OOB WAN firewall: 16 × 1GbE RJ-45 + 4 × 10G SFP+, dual AC PSUs.'});
   }
   case 'asr9902':{
+   // Odd ports are the top row, even the bottom (Cisco Live TECSPG-3204 slide 88; HIG figure 10: "Top ports support QSFP-DD").
    // Data sheet + HIG "Fixed Ports": slice 0 = 0–23, slice 1 = 24–47; 0–7 and 40–47 SFP28, 8–10 and 36–38 QSFP28, 11 and 39 QSFP-DD (100G max), 12–35 SFP+.
    // Slot ids keep saved boards cabled: Fo1–16 were SFP+, Fo17–20 QSFP28 and Fo21–22 QSFP-DD before Dec 23, 2026.
    const SLOT:Record<number,number>={8:17,9:18,10:19,36:20,11:21,39:22,37:47,38:48};
    const slotOf=(n:number)=>`Fo${SLOT[n]??(n>=12&&n<=27?n-11:n<=7?23+n:n<=35?n+3:n-1)}`;
    let x=-146;const ports:Jack[]=[];
    for(let n=0;n<48;n+=2){const q=(n>=8&&n<=11)||(n>=36&&n<=39);
-    for(const [k,y] of [[n,-36],[n+1,-18]] as const)ports.push(q?{x,y,w:14,h:9,type:'qsfp',conn:'QSFP28',label:`HundredGigE0/0/0/${k}${k===11||k===39?' · QSFP-DD cage, 100G max':''}`,slot:slotOf(k)}:{x,y,w:9.4,h:7,type:'sfp',conn:n<8||n>=40?'SFP28':'SFP+',label:`${n<8||n>=40?'TwentyFiveGigE':'TenGigE'}0/0/0/${k}`,slot:slotOf(k)});
+    for(const [k,y] of [[n+1,-36],[n,-18]] as const)ports.push(q?{x,y,w:14,h:9,type:'qsfp',conn:'QSFP28',label:`HundredGigE0/0/0/${k}${k===11||k===39?' · QSFP-DD cage, 100G max':''}`,slot:slotOf(k)}:{x,y,w:9.4,h:7,type:'sfp',conn:n<8||n>=40?'SFP28':'SFP+',label:`${n<8||n>=40?'TwentyFiveGigE':'TenGigE'}0/0/0/${k}`,slot:slotOf(k)});
     x+=q?15.2:10.4;if(n===6||n===10||n===22||n===34||n===38)x+=3;}
    const byslot=[...ports].sort((a,b)=>Number(a.slot!.slice(2))-Number(b.slot!.slice(2)));
    const svc:Jack[]=[{x:-118,y:14,w:10,h:9,type:'rj45',conn:'management',label:'MgmtEth0/RP0/CPU0/0'},{x:-102,y:14,w:10,h:9,type:'rj45',conn:'management',label:'MgmtEth0/RP0/CPU0/1 · second management port'},{x:-146,y:14,w:10,h:9,type:'rj45',conn:'management',label:'Console · RJ-45'},{x:-132,y:14,w:10,h:9,type:'rj45',conn:'management',label:'AUX · RJ-45 (auxiliary serial)',legend:'AUX'},{x:-86,y:16,w:8,h:4,type:'usb',conn:'USB',label:'USB Type-A'}];
    return rack({u:2,...CIS,model:'ASR 9902 · Compact IOS-XR Router (24×10G + 16×25G + 8×100G)',view:'Front',jacks:[...byslot,...svc],extras:[...ledCol(-160,-34,3,10),{kind:'text',x:-60,y:14,w:50,h:9,text:'RP0'},{kind:'module',x:14,y:6,w:140,h:26,fill:'#2b3035',text:'',label:'RP1 · redundant route processor (A99-RP-F)'}],fans:3,
-    note:'2RU compact 800 Gb/s IOS-XR router, 48 fixed ports in two slices: 24 × 10G SFP+ (0/0/0/12–35), 16 × 10/25G SFP28 (0–7, 40–47), 6 × 100G QSFP28 (8–10, 36–38) and 2 × QSFP-DD cages that run at up to 100G (11, 39). The real router starts with every port in 10GE mode and cannot run all ports at full speed at once (`hw-module location … slice … config-mode`); this lab does not model the port modes, and the GPS and BITS timing connectors on the RP are not drawn.'});
+    note:'2RU compact 800 Gb/s IOS-XR router, 48 fixed ports in two slices: 24 × 10G SFP+ (0/0/0/12–35), 16 × 10/25G SFP28 (0–7, 40–47), 6 × 100G QSFP28 (8–10, 36–38) and 2 × QSFP-DD cages that run at up to 100G (11, 39). The real router cannot run every port at full speed at once: each slice is set to one port mode (`hw-module location … slice … config-mode`). This lab does not model the port modes, and the GPS and BITS timing connectors on the RP are not drawn.'});
   }
   case 'asr9001':{
    const s=cages(4,{x0:-136,y0:-20,pitch:16,rowGap:20,w:11,h:8,type:'sfp',conn:'SFP+',name:i=>`TenGigE0/0/0/${i-1}`,slot:()=>undefined});

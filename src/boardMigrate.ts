@@ -28,7 +28,12 @@ export function migrateLayout(j:Obj,r:Resolve):void{
   for(const d of of('arista-720xp-48txh'))txhUplinks(j,d,r);
   for(const d of of('arista-7808r3'))tallerChassis(j,d,r);
  }
- if(rev<2)for(const d of of('asr9902'))asr9902Ports(j,d,r);
+ if(rev<2){
+  for(const d of of('asr9902')){asr9902Ports(j,d,r);moreFans(j,d,2,3);}
+  for(const d of of('c9500-32c'))moreFans(j,d,4,5);
+  for(const d of of('c9800-40'))fixedFans(j,d,4);
+  for(const d of of('fpr-1140'))fixedFans(j,d,2);
+ }
  j.layoutRev=LAYOUT_REV;
 }
 /** An activity carries an initial and an answer board, and checks that name ports: the checks describe the answer, so they move with it. */
@@ -61,19 +66,39 @@ function partIn(j:Obj,d:Obj,slot:string,r:Resolve):'sfp'|'qsfp'|undefined{
  }
  return undefined;
 }
+/** Text a person wrote: it may name a port of the device at the other end, so it is never rewritten. */
+const FREE_TEXT=new Set(['description','comment','remark','banner','label','text']);
 /** Renames slots everywhere the board stores them; a slot mapped to null no longer exists, so its settings go. `names` maps the
-    CLI names those ports had to the ones they have now: NAT, routes and SD-WAN settings refer to interfaces by name. */
+    CLI names those ports had to the ones they have now. NAT, routes, SD-WAN, LDP and HSRP settings keep an interface as it was
+    typed, so short, lower-case and subinterface forms (te0/0/0/3, Hu3/0/1, TenGigE0/0/0/3.100) are followed too. */
 function movePorts(j:Obj,d:Obj,r:Resolve,to:Map<string,string|null>,names:Map<string,string>=new Map()):void{
+ const parts=(n:string)=>n.match(/^([A-Za-z]+)(.*)$/)!.slice(1),alias=[...names].map(([o,n])=>({was:parts(o),now:parts(n)}));
+ const named=(v:string)=>{const m=v.match(/^([A-Za-z]{2,})( ?)(\d+(?:\/\d+)*)(\.\d+)?$/),hit=m&&alias.filter(a=>a.was[1]===m[3]&&a.was[0].toLowerCase().startsWith(m[1].toLowerCase()));
+  return m&&hit&&hit.length===1?`${hit[0].now[0]===hit[0].was[0]?m[1]:hit[0].now[0]}${m[2]}${hit[0].now[1]}${m[4]??''}`:undefined;};
+ const slot=(v:string)=>{const m=v.match(/^([A-Za-z]+\d+)(\.\d+)?$/),t=m?to.get(m[1]):undefined;return t?t+(m![2]??''):t;}; // undefined: not one of these ports
+ const inText=(s:string)=>s.replace(/\b[A-Za-z]{2,} ?\d+(?:\/\d+)*(?:\.\d+)?/g,w=>named(w)??w);
+ /** A saved startup-config: every line but the ones a person wrote. */
+ const config=(s:string)=>s.split('\n').map(l=>/^\s*(description|remark|banner)\b/i.test(l)?l:inText(l)).join('\n');
  const rename=(v:any):any=>{
-  if(typeof v==='string')return to.get(v)??names.get(v)??v;
-  if(Array.isArray(v))return v.filter(x=>!(typeof x==='string'&&to.get(x)===null)).map(rename);
+  if(typeof v==='string')return slot(v)??named(v)??v;
+  if(Array.isArray(v))return v.filter(x=>!(typeof x==='string'&&slot(x)===null)).map(rename);
   if(!isObj(v))return v;
-  return Object.fromEntries(Object.entries(v).filter(([k])=>to.get(k)!==null).map(([k,x])=>[to.get(k)??names.get(k)??k,rename(x)]));
+  return Object.fromEntries(Object.entries(v).filter(([k])=>slot(k)!==null).map(([k,x])=>[slot(k)??named(k)??k,FREE_TEXT.has(k)?x:k==='startup'&&typeof x==='string'?config(x):rename(x)]));
  };
  const device=(x:Obj)=>{for(const k of ['disabled','portProfiles','optics','opticPn','net','hw'])if(x[k]!==undefined)x[k]=rename(x[k]);};
  const refs=(v:any):void=>{if(Array.isArray(v)){v.forEach(refs);return;}if(!isObj(v))return;if(v.device===d.id&&typeof v.port==='string'&&to.get(v.port))v.port=to.get(v.port);Object.values(v).forEach(refs);};
  device(d);refs(j.cables);refs(j.goals);
- if(Array.isArray(r.checks))for(const it of r.checks){const c=it?.check;if(!isObj(c))continue;refs(c);if(c.device===d.id&&typeof c.path==='string')c.path=c.path.split('.').map((s:string)=>to.get(s)??s).join('.');}
+ if(Array.isArray(r.checks))for(const it of r.checks){const c=it?.check;if(!isObj(c))continue;refs(c);
+  // a link's label names both ends, "A port ↔ B port": only this device's half is its own
+  if(c.kind==='link'){if(typeof it.label==='string'){const h=it.label.split(' ↔ ');[c.a,c.b].forEach((e,i)=>{if(e?.device===d.id&&h[i])h[i]=inText(h[i]);});it.label=h.join(' ↔ ');}continue;}
+  if(c.device!==d.id)continue;
+  if(typeof c.line==='string')c.line=config(c.line);
+  const keys=typeof c.path==='string'?c.path.split('.'):[];
+  if(FREE_TEXT.has(keys.at(-1)??''))continue;
+  if(keys.length)c.path=keys.map((s:string)=>slot(s)??named(s)??s).join('.');
+  if(c.expect!==undefined)c.expect=rename(c.expect);
+  if(typeof it.label==='string')it.label=inText(it.label);
+ }
  for(const s of faultCopies(j,d))device(s);
  if(Array.isArray(j.netFaults))for(const f of j.netFaults){refs(f?.target);refs(f?.snap?.cables);}
 }
@@ -123,7 +148,7 @@ function txhUplinks(j:Obj,d:Obj,r:Resolve):void{
  if(Array.isArray(d.disabled)){const open=[...to].filter(([s])=>!d.disabled.includes(s)).map(([,t])=>t);d.disabled=d.disabled.filter((s:string)=>!open.includes(s));}
  const eth=(s:string)=>`Ethernet${48+Number(s.slice(2))}/1`,links=[...to].filter(([s])=>endsAt(j,d,s).length>0),stuck=old.filter(s=>!to.has(s)&&used(s)&&move(s));
  const text=`${d.name}: a 720XP-48TXH has four 25G uplinks (Ethernet49–52) before its two 100G ports (Ethernet53–54).${links.length?` ${links.length} 100G link${links.length>1?'s':''} moved to ${links.map(([,t])=>`Ethernet${48+Number(t!.slice(2))}`).join(' and ')}.`:' Its 100G port settings moved there.'}${stuck.length?` ${stuck.map(s=>`Ethernet${48+Number(s.slice(2))}`).join(' and ')} could not move: both 100G ports are in use.`:''}`;
- movePorts(j,d,r,to,new Map([...to].map(([s,t])=>[eth(s),eth(t!)])));
+ movePorts(j,d,r,to,new Map([...to].flatMap(([s,t])=>[[eth(s),eth(t!)],[eth(s).slice(0,-2),eth(t!).slice(0,-2)]])));
  note(j,d,'txh',text);
 }
 /** 7808R3: 13RU until the datasheet corrected it to 16RU (Dec 23, 2026). When 16 units no longer fit where it was racked,
@@ -143,12 +168,30 @@ function asr9902Ports(j:Obj,d:Obj,r:Resolve):void{
  const names=new Map<string,string>(Array.from({length:16},(_,i)=>[`TenGigE0/0/0/${i}`,`TenGigE0/0/0/${i+12}`]));
  [[16,8],[17,9],[18,10],[19,36]].forEach(([a,b])=>names.set(`HundredGigE0/0/0/${a}`,`HundredGigE0/0/0/${b}`));
  [[20,11],[21,39]].forEach(([a,b])=>names.set(`FourHundredGigE0/0/0/${a}`,`HundredGigE0/0/0/${b}`));
- const lost=new Set<Obj>();
+ const lost=new Set<Obj>();let optics=0;
  for(const s of ['Fo21','Fo22']){const o=opticAt(d,s),fast=!!o&&isQsfpOptic(o as never)&&QSFP_OPTICS[o as keyof typeof QSFP_OPTICS].rate>100;
+  if(fast&&!endsAt(j,d,s).length)optics++;
   for(const x of [d,...faultCopies(j,d)])if(fast&&isObj(x.optics)){delete x.optics[s];if(isObj(x.opticPn))delete x.opticPn[s];}
   for(const [c] of endsAt(j,d,s))if(fast||/^(qsfpdd|osfp|qsfp56|qsfp112)/.test(String(c.type??'')))lost.add(c);}
  if(lost.size)j.cables=j.cables.filter((c:Obj)=>!lost.has(c));
- const touched=lost.size>0||Object.keys(d.net?.ifaces??{}).length>0||j.cables.some((c:Obj)=>c?.a?.device===d.id||c?.b?.device===d.id);
- movePorts(j,d,r,new Map(),names);
- if(touched)note(j,d,'asr9902',`${d.name}: the ASR 9902 now has its real 48 ports, so interface numbers changed (the first 10G port is TenGigE0/0/0/12).${lost.size?` ${lost.size} cable${lost.size>1?'s':''} unplugged: its QSFP-DD ports run at 100G, not 400G.`:' Your cables and settings are unchanged.'}`);
+ // the old faceplate also had a USB console, which the real router does not
+ const onUsb=(c:Obj)=>[c?.a,c?.b].some(e=>e?.device===d.id&&e.port==='Con2'),usb=Array.isArray(j.serviceCables)&&j.serviceCables.some(onUsb);
+ if(usb)j.serviceCables=j.serviceCables.filter((c:Obj)=>!onUsb(c));
+ const before=JSON.stringify(d.net??null);movePorts(j,d,r,new Map(),names);
+ const renamed=JSON.stringify(d.net??null)!==before,used=Object.keys(d.net?.ifaces??{}).length>0||j.cables.some((c:Obj)=>c?.a?.device===d.id||c?.b?.device===d.id);
+ if(lost.size||optics||usb||renamed||used)note(j,d,'asr9902',[`${d.name}: the ASR 9902 now has its real 48 ports, so interface numbers changed (the first 10G port is TenGigE0/0/0/12).`,
+  lost.size?`${lost.size} cable${lost.size>1?'s':''} unplugged: its QSFP-DD ports run at 100G, not 400G.`:'',optics?`${optics} 400G optic${optics>1?'s':''} removed: its QSFP-DD ports run at 100G.`:'',
+  usb?'Its USB console cable was unplugged: the real router has an RJ-45 console only.':'',renamed?'Settings that name an interface were updated to match.':'',!lost.size&&!optics&&!usb?'Your cables are unchanged.':''].filter(Boolean).join(' '));
+}
+/** The faceplate gained fan trays: a chassis saved with every tray pulled or failed (shut down, too hot) must not come back up on the new ones. */
+function moreFans(j:Obj,d:Obj,was:number,now:number):void{
+ for(const x of [d,...faultCopies(j,d)]){const f=x.hw?.fans;if(!Array.isArray(f))continue;
+  const out=Array.from({length:was},(_,i)=>f.find((y:Obj)=>y?.slot===i+1)).filter(y=>isObj(y)&&(y.installed===false||y.failed));
+  if(out.length===was)for(let s=was+1;s<=now;s++)if(!f.some((y:Obj)=>y?.slot===s))f.push({...out[was-1],slot:s});}
+}
+/** Drawn with trays you could pull, but the real fans are fixed inside: the pulled ones go back, and a unit that had shut down over it says why it runs again. */
+function fixedFans(j:Obj,d:Obj,was:number):void{
+ const f=d.hw?.fans,off=Array.isArray(f)&&Array.from({length:was},(_,i)=>f.find((y:Obj)=>y?.slot===i+1)).every(y=>isObj(y)&&(y.installed===false||y.failed));
+ for(const x of [d,...faultCopies(j,d)]){delete x.pulledFan;if(isObj(x.hw))delete x.hw.fans;}
+ if(off)note(j,d,'fans',`${d.name}: its fans are fixed inside the chassis and cannot be pulled, so it is running again.`);
 }

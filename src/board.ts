@@ -208,7 +208,7 @@ function parseBoardRaw(raw:string):Board{
   if(d.reference!==undefined&&(d.kind!=='switch'||!isReference(d.reference)))fail('Unsupported chassis reference.');
   const op:Record<string,OpticKind>={};if(d.optics!==undefined){if(d.kind==='patch'||!d.optics||typeof d.optics!=='object'||Array.isArray(d.optics))fail('Invalid optics map.');for(const [k,val] of Object.entries(d.optics)){if(!ports(d).includes(k)||(medium(k)!=='fiber'&&portMedium(d,k)!=='fiber')||!isOptic(val))fail(`Invalid port optic ${JSON.stringify(val)} on ${d.name} ${k}.`);op[k]=val;}}
   let psus:[boolean,boolean]|undefined;if(d.psus!==undefined){if(!hasDualPsu(d.kind)||!Array.isArray(d.psus)||d.psus.length!==2||d.psus.some(x=>typeof x!=='boolean'))fail('Invalid PSU bays.');psus=[d.psus[0],d.psus[1]];}
-  const fanMax=d.reference?references[d.reference].fans:4;
+  const fanMax=d.reference?references[d.reference].fans:16; // like hw.fans: a C9500-32C has five trays, and one bad number refuses the whole layout
   if(d.pulledFan!==undefined&&(!hasDualPsu(d.kind)||!int(d.pulledFan,1,fanMax)))fail('Invalid fan tray.');
   if(d.stackOn!==undefined&&(!id(d.stackOn)||d.stackOn===d.id))fail('Invalid stack reference.');
   if(d.stackBackplane!==undefined&&(d.kind!=='switch'||typeof d.stackBackplane!=='boolean'))fail('Invalid stack backplane.');
