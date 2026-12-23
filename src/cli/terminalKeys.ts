@@ -99,6 +99,7 @@ export function supportsInlineQuestionHelp(d:Device,s:CliSession,cmd:string):boo
   return false;
  }
  if(f==='sonic')return Boolean((s as {vty?:unknown}).vty);
+ if((s as {ftdExpert?:boolean;f5Bash?:boolean}).ftdExpert||(s as {f5Bash?:boolean}).f5Bash)return false;
  return INLINE_Q_FLAVORS.has(f);
 }
 

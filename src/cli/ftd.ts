@@ -6,6 +6,7 @@ import {ports,type Board,type Device} from '../board.ts';
 import type {NetRuntime} from '../net/types.ts';
 import {extOf,cloneNet,patchDevice,isIp,isMask,mask2len,hostLabel,cliName,resolveIf,type NetExt} from './common.ts';
 import {specFor,showVersionLines,showLicenseLines} from '../specs/index.ts';
+import {complete} from './complete.ts';
 import type {CliSession,CliResult} from './ios.ts';
 import {poolSpan} from '../net/dhcpPool.ts';
 
@@ -29,18 +30,59 @@ export function ftdRunning(d:Device):string{const n=extOf(d) as FtdX;const L=[':
  {const sv=n.services??{};for(const h of sv.syslog?.hosts??[]){const k=ifOf(h);L.push(`logging host ${k?nameif(n,k):'inside'} ${h}`);}for(const x of sv.ntp?.servers??[])L.push(`ntp server ${x}`);for(const c of sv.snmp?.communities??[])L.push(`snmp-server community ***** ${c.mode}`.replace(' ro','').replace(' rw',''),`snmp-server host-group inside any community ${c.name}`);for(const u of n.users??[])L.push(`username ${u.name} password ***** pbkdf2 privilege ${u.privilege}`);if(sv.ssh?.enabled)L.push('ssh 0.0.0.0 0.0.0.0 inside','ssh version 2');}
  L.push('timeout xlate 3:00:00','timeout conn 1:00:00','user-identity default-domain LOCAL','no snmp-server location','no snmp-server contact','crypto ca trustpool policy','telnet timeout 5','ssh stricthostkeycheck','ssh timeout 5','console timeout 0',`: end`);
  return L.join('\n');}
-export const ftdPrompt=(d:Device,s:CliSession)=>s.ftd==='clish'?'>':'';
+export const ftdPrompt=(d:Device,s:CliSession)=>(s as {ftdExpert?:boolean}).ftdExpert?`admin@${hostLabel(d).toLowerCase()}:~$`:s.ftd==='clish'?'>':'';
 export function runFtdClish(b:Board,d:Device,session:CliSession,raw:string,rt:NetRuntime|undefined,ios:(b:Board,d:Device,s:CliSession,raw:string,rt?:NetRuntime)=>CliResult):CliResult{
  const line=raw.trim().replace(/\s+/g,' ');const s:CliSession={...session,history:line?[...(session.history??[]),line].slice(-50):session.history};
  const out=(output:string,board=b,next:Partial<CliSession>={},extra:Partial<CliResult>={}):CliResult=>({board,session:{...s,...next},output,...extra});
  if(!line)return out('');const n=extOf(d) as FtdX;let m:RegExpMatchArray|null;
  const viaIos=(cmd:string)=>{const r=ios(b,d,{mode:'exec',port:''},cmd,rt);return out(r.output,r.board,{},r.events?{events:r.events}:{});};
+ if((s as {ftdExpert?:boolean}).ftdExpert){
+  if(/^(exit|logout)$/i.test(line))return out('logout',b,{ftdExpert:false} as never);
+  if(line==='whoami')return out('admin');
+  if(line==='pwd')return out('/home/admin');
+  if(line==='uname -a')return out(`Linux ${hostLabel(d).toLowerCase()} 5.10.205-ftd #1 SMP x86_64 Cisco Firepower Threat Defense GNU/Linux`);
+  if(line==='uptime')return out(` ${new Date().toTimeString().slice(0,8)} up 14 days, 2:11, 1 user, load average: 0.22, 0.19, 0.16`);
+  if(/^ip (-br )?(a|addr|address)( show)?$/.test(line)){const g=n.ftdMgmt;return out(['1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN','    inet 127.0.0.1/8 scope host lo',`2: br1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP`,`    inet ${g?.ip??'192.168.45.45'}/${mask2len(g?.mask??'255.255.255.0')} scope global br1`].join('\n'));}
+  if(/^ip (r|route)( show)?$/.test(line)){const g=n.ftdMgmt;return out(`default via ${g?.gw??'192.168.45.1'} dev br1\n192.168.45.0/24 dev br1 proto kernel scope link`);}
+  if(line==='df -h')return out('Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda1        42G   14G   26G  35% /\n/dev/sda2        64G   18G   43G  30% /ngfw');
+  if(line==='free -m'||line==='free -h')return out('              total        used        free      shared  buff/cache   available\nMem:           8192        3410        2612         144        2170        4480');
+  if(line==='snort -V'||line==='snort --version')return out('   ,,_     -*> Snort++ <*-\n  o"  )~   Version 3.1.72.0-104 (Cisco Secure Firewall Threat Defense)\n   \'\'\'\'    By Martin Roesch & The Snort Team');
+  if(line==='pmtool status')return out('sftunnel (normal) - Running\nsfwmanager (normal) - Running\nSnort3 (normal) - Running\nlina (normal) - Running');
+  if((m=line.match(/^ping (?:-c \d+ )?(\S+)$/)))return viaIos(`ping ${m[1]}`);
+  if(line==='help'||line==='?')return out('FTD Expert Linux shell: uname -a | uptime | ip a | ip route | df -h | free -m | snort -V | pmtool status | ping <host> | exit');
+  return out(`-bash: ${line.split(' ')[0]}: command not found`);
+ }
+ if(line==='expert')return out('',b,{ftdExpert:true} as never);
+ if(line==='help'||line==='?')return out(['  configure          Change to Configuration mode (network, ssh-access-list, https-access-list, disable-ssh-access, disable-https-access)','  exit               Exit this CLI session','  expert             Invoke a shell','  ping               Ping a host to check reachability','  show               Display system information. Enter show ? for options','  system             Control system operation (e.g. system support diagnostic-cli)','  traceroute         Trace route to a host'].join('\n'));
+ if(/\?$/.test(line)){
+  const ql=raw.trimStart().slice(0,-1);
+  if(/^ping\s*$/i.test(ql)||/^traceroute\s*$/i.test(ql))return out('  <hostname|ip>      Target IPv4/IPv6 address or hostname');
+  const r=complete('ftd','exec',ql,d,s);
+  const ws=[...new Set(r.candidates)].sort();
+  return out(ws.length?ws.map(w=>`  ${w}`).join('\n'):'Syntax error: Illegal parameter');
+ }
  if(line==='system support diagnostic-cli')return out("Attaching to Diagnostic CLI ... Click 'Ctrl+a then d' to detach.\nType help or '?' for a list of available commands.\n",b,{ftd:'diag',mode:'user',port:''});
  if(line==='show version')return out(specFor(d)?showVersionLines({...d}).join('\n'):`Cisco Firepower Threat Defense ${String(d.modelKey)} Version 7.4.2`);
  if(line==='show license summary'||line==='show license all')return out(showLicenseLines({...d}).join('\n'));
  if(line==='show running-config'||line==='show run')return out(ftdRunning(d));
  if(line==='show interface ip brief')return viaIos('show ip interface brief');
+ if(line==='show ipv6 interface brief')return viaIos('show ipv6 interface brief');
+ if(line==='show interface detail'||line==='show interface')return viaIos('show interfaces');
+ if(line==='show arp')return viaIos('show ip arp');
  if(line==='show route')return out(ftdRoute(b,d,rt));
+ if(line==='show cpu'||line==='show cpu usage')return out('CPU utilization for 5 seconds = 4%; 1 minute: 5%; 5 minutes: 4%');
+ if(line==='show memory')return out(['Free memory:        4928114688 bytes (57%)','Used memory:        3661819904 bytes (43%)','-------------     ------------------','Total memory:       8589934592 bytes (100%)'].join('\n'));
+ if(line==='show disk'||line==='show disk-manager')return out(['Filesystem      Size  Used Avail Use% Mounted on','/dev/sda1        42G   14G   26G  35% /','/dev/sda2        64G   18G   43G  30% /ngfw/var'].join('\n'));
+ if(line==='show ntp'){const svs=n.services?.ntp?.servers??[];return out(['NTP Server            : '+(svs.join(', ')||'time.cisco.com'),'Status                : Being Used',`Clock Synchronized    : ${svs.length?'Yes (Stratum 3)':'Local Clock'}`].join('\n'));}
+ if(line==='show time'||line==='show clock')return out(`UTC - ${new Date().toUTCString()}`);
+ if(line==='show processes')return out(['  PID STAT COMMAND','    1 S    /sbin/init',' 1842 S    /ngfw/usr/local/sf/bin/sftunnel',' 2110 S    /ngfw/usr/local/sf/bin/lina -p',' 2498 S    /ngfw/usr/local/sf/bin/snort -Q --daq nfq'].join('\n'));
+ if(line==='show failover'){const ha=n.ha;return out(ha?`Failover On\nFailover unit ${ha.priority>=150?'Primary':'Secondary'}\nFailover LAN Interface: ha-link\n        This host: Primary - Active\n        Other host: Secondary - Standby Ready`:'Failover Off');}
+ if(line==='show access-control-config'){const rules=Object.entries(n.acls??{}).filter(([k])=>!/^ZONE-|^NAT-ZONE$/.test(k));return out(['===================[ ACP: Default-Access-Policy ]===================','Default Action        : Block all traffic',...rules.flatMap(([nm,ac])=>ac.rules.map((r,i)=>`Rule ${i+1} (${nm}): Action=${r.action.toUpperCase()} Proto=${r.proto??'any'} Src=${r.src??'any'} Dst=${r.dst??'any'}${r.dport?` Port=${r.dport}`:''}`))].join('\n'));}
+ if(/^show vpn-sessiondb(?: (summary|l2l|anyconnect))?$/i.test(line)){const ipsec=n.vpn?.ipsec??[];return out(['---------------------------------------------------------------------------','VPN Session Summary','---------------------------------------------------------------------------',`Active : Cumulative : Peak Concur : Inactive :VLAN Mapping : License`,`   ${String(ipsec.length).padStart(2)}  :         ${String(ipsec.length).padStart(2)} :          ${String(ipsec.length).padStart(2)} :        0 :           0 : 250`,...ipsec.map(t=>`  IKEv2 IPsec L2L Peer ${t.peer} (${t.name})`)].join('\n'));}
+ if(line==='show blocks')return out('  SIZE    MAX    LOW    CNT\n     0   2700   2698   2700\n     4    200    199    200\n    80   1000    995   1000\n  1550   8464   8420   8464');
+ if(line==='show asp drop')return out('Frame drop:\n  No route to host (no-route)                                     0\n  Flow is denied by configured rule (acl-drop)                    0\n\nLast clearing: Never');
+ if(line==='show audit')return out(`${new Date().toISOString().slice(0,19)}Z admin@console: session opened (CLISH)`);
+ if((m=line.match(/^traceroute (?:system )?(\S+)$/)))return viaIos(`traceroute ${m[1]}`);
  if(line==='show nat'){const ov=n.nat?.overload;const st=n.nat?.static??[];return out([...(st.length?['','Auto NAT Policies (Section 2)',...st.map((x,i)=>`${i+1} (inside) to (outside) source static obj-${x.inside} ${x.outside}\n    translate_hits = 0, untranslate_hits = 0`)]:[]),...(ov?['','Manual NAT Policies (Section 1)',`1 (any) to (${nameif(n,resolveIf(d,ov.iface)??ov.iface)}) source dynamic obj-any interface`,`    translate_hits = ${(rt as unknown as {natTranslations?:(b:Board,id:string)=>unknown[]})?.natTranslations?.(b,d.id)?.length??0}, untranslate_hits = 0`]:[])].join('\n')||'No NAT policies configured.');}
  if(line==='show conn'||line==='show conn count'||line==='show conn detail'){/* connections the data plane holds: the engine's stateful sessions through this firewall */
   const ss=((rt as unknown as {fwSessions?:(id:string)=>{proto:string;src:string;dst:string;sport?:number;dport?:number;ingress:string;t:number}[]})?.fwSessions?.(d.id))??[];const zone=(port:string)=>{const z=(n as {zones?:Record<string,string[]>}).zones;for(const [k,v] of Object.entries(z??{}))if(v.includes(port))return k;return /^(Cu1|Fo1)$/.test(port)?'outside':'inside';};
@@ -73,15 +115,6 @@ export function runFtdClish(b:Board,d:Device,session:CliSession,raw:string,rt:Ne
   return out(rows.length?rows.map(c=>`ACCEPT     tcp  --  ${c.padEnd(20)}  anywhere             state NEW tcp dpt:${proto}`).join('\n'):`No ${proto} access list entries (access disabled).`);
  }
  if(line==='configure manager show'||line==='show managers')return out('No managers configured. (Lab: configure this FTD from the Config tab or the diagnostic CLI.)');
- if(line==='help'||line==='?')return out(['  configure          Change to Configuration mode (network, ssh-access-list, https-access-list, disable-ssh-access, disable-https-access)','  exit               Exit this CLI session','  expert             Invoke a shell','  ping               Ping a host to check reachability','  show               Display system information. Enter show ? for options','  system             Control system operation (e.g. system support diagnostic-cli)','','show options: version, interface ip brief, running-config, route, nat, xlate, network, ssh-access-list, https-access-list, license summary'].join('\n'));
- if(/\?$/.test(line)){
-  const ql=line.slice(0,-1).trim();
-  if(/^show(?:\s+(\S*))?$/.test(ql)){const w=(ql.split(/\s+/)[1]??'').toLowerCase();const opts=['version','interface','running-config','route','nat','xlate','network','ssh-access-list','https-access-list','managers','conn','license'].filter(x=>x.startsWith(w));return out(opts.length?opts.map(x=>`  ${x}`).join('\n'):'Syntax error: Illegal parameter');}
-  if(/^configure(?:\s+(\S*))?$/.test(ql)){const w=(ql.split(/\s+/)[1]??'').toLowerCase();const opts=['network','ssh-access-list','https-access-list','disable-ssh-access','disable-https-access','manager'].filter(x=>x.startsWith(w));return out(opts.length?opts.map(x=>`  ${x}`).join('\n'):'Syntax error: Illegal parameter');}
-  if(/^system(?:\s+(\S*))?$/.test(ql))return out('  support            System support commands (system support diagnostic-cli)');
-  if(/^system support(?:\s+(\S*))?$/.test(ql))return out('  diagnostic-cli     Enter read-only LINA diagnostic CLI');
-  return out(['  configure','  exit','  expert','  ping','  show','  system'].filter(x=>x.trim().startsWith(ql.toLowerCase())).join('\n')||'Syntax error: Illegal parameter');
- }
  if(/^(exit|logout)$/.test(line))return out('');
  if(/^(enable|conf t|configure terminal|interface |hostname |show ip )/.test(line))return out(`Syntax error: Illegal parameter\nTip: FTD's \`>\` prompt is the Threat Defense CLI. For ASA-style commands use \`system support diagnostic-cli\` (then \`enable\`); configuration is normally pushed by FMC/FDM (Config tab).`);
  return out('Syntax error: Illegal parameter');

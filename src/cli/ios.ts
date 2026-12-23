@@ -122,7 +122,7 @@ export function prompt(d:Device,s:CliSession):string{
  const h=flavorOf(d)==='nxos'&&!d.name?'switch':hostLabel(d);
  const sub:Record<CliMode,string>={user:'>',exec:'#',config:'(config)#',if:'(config-if)#','if-range':'(config-if-range)#',subif:'(config-subif)#',svi:'(config-if)#',loop:'(config-if)#',po:'(config-if)#',bgp:'(config-router)#',bgpnbr:'(config-router-neighbor)#',mlag:'(config-mlag)#',isakmp:'(config-isakmp)#',x:'(config)#',mgmt:'(config-if)#',vrfctx:'(config-vrf)#',classmap:'(config-cmap)#',policymap:'(config-pmap)#',pmclass:'(config-pmap-c)#',copp:'(config-cp)#',tset:'(cfg-crypto-trans)#',ipsecprof:'(ipsec-profile)#',cmap:'(config-crypto-map)#',tunnel:'(config-if)#',vxlan:'(config-if-Vx1)#',macvrf:'(config-macvrf)#',hsrp:'(config-if-hsrp)#',acl:s.aclKind==='extended'?'(config-ext-nacl)#':'(config-std-nacl)#',vlan:'(config-vlan)#',router:'(config-router)#',dhcp:'(dhcp-config)#',line:'(config-line)#'};
  if(flavorOf(d)==='eos'&&s.mode==='if')return `${h}(config-if-${cliName(d,s.port).replace('Ethernet','Et')})#`;
- if(s.mode==='x')return h+((String(s.cobj??'').startsWith('radgrp:')?'(config-sg-radius)#':String(s.cobj??'').startsWith('eosmc:')?(String(s.cobj).endsWith('ipv4')?'(config-router-multicast-ipv4)#':'(config-router-multicast)#'):String(s.cobj??'').startsWith('eospim:')?(String(s.cobj).endsWith('ipv4')?'(config-router-pim-sparse-ipv4)#':'(config-router-pim-sparse)#'):undefined)??isisBfdPrompt(s.cobj)??deepVrfPrompt(s.cobj)??pbrPrompt(s.cobj)??l2Prompt(s.cobj)??xPrompt(s.cobj));
+ if(s.mode==='x')return h+((String(s.cobj??'').startsWith('wlan:')?'(config-wlan)#':String(s.cobj??'').startsWith('vpc:')?'(config-vpc-domain)#':String(s.cobj??'').startsWith('radgrp:')?'(config-sg-radius)#':String(s.cobj??'').startsWith('eosmc:')?(String(s.cobj).endsWith('ipv4')?'(config-router-multicast-ipv4)#':'(config-router-multicast)#'):String(s.cobj??'').startsWith('eospim:')?(String(s.cobj).endsWith('ipv4')?'(config-router-pim-sparse-ipv4)#':'(config-router-pim-sparse)#'):undefined)??isisBfdPrompt(s.cobj)??deepVrfPrompt(s.cobj)??pbrPrompt(s.cobj)??l2Prompt(s.cobj)??xPrompt(s.cobj));
  if(s.mode==='mgmt')return `${h}(config-if${flavorOf(d)==='eos'?'-Ma1':''})#`;
  if(s.mode==='vrfctx'&&s.cobj==='svl')return `${h}(config-stackwise-virtual)#`;
  if(flavorOf(d)==='eos'&&s.mode==='bgp')return `${h}(config-router-bgp${s.af?'-af':''})#`;
@@ -211,7 +211,10 @@ export function runningConfig(d:Device):string{
  if(f==='ios'){const con=n.lines?.con,vty=n.lines?.vty;const v2=n.vty;const tin=v2?(v2.transport.length===0?'none':v2.transport.length===2?'ssh telnet':v2.transport[0]):vty?.transport;const vtyBlock=()=>[...(v2?.acl?[` access-class ${v2.acl} in`]:[]),...(vty?.password?[` password ${enc(vty.password)}`]:[]),v2?.login==='local'?' login local':v2?.login==='none'||vty?.login===false?' no login':' login',...(tin?[` transport input ${tin}`]:[])];const lcx=(n.lines?.con??{}) as {sync?:boolean;timeout?:string};L.push('line con 0',...(lcx.timeout?[` exec-timeout ${lcx.timeout}`]:[]),...(con?.password?[` password ${enc(con.password)}`]:[]),...(lcx.sync?[' logging synchronous']:[]),...(con?.login?[' login']:[]),' stopbits 1','line vty 0 4',...vtyBlock(),'line vty 5 15',...vtyBlock(),'!');}
  if(n.mgmtAcl){if(f==='nxos')L.push('line vty',`  access-class ${n.mgmtAcl} in`,'!');else if(f==='eos')L.push('management ssh',`   ip access-group ${n.mgmtAcl} in`,'!');} /* the management-login ACL in each OS's own block and indent */
  L.push('end');
- if(f==='eos'||f==='ios'||f==='nxos'){eosInject(d,L);xInject(d,L);cryptoInject(d,L);mgmtInject(d,L);phys2Inject(d,L);coppInject(d,L);v34Inject(V34A,d,L);l2Inject(L2A,d,L);pbrInject(L2A,d,L);deepBgpInject(DA,d,L,f);deepVrfInject(DA,d,L,f);deepNacMcInject(DA,d,L,f);isisBfdInject(DA,d,L);if(f==='nxos'){nxosSyntax(L);nxFeatureLines(L);}{const v=svlCfgOf(d);if(v){const i=L.findIndex(l=>/^interface /.test(l));L.splice(i<0?L.length-1:i,0,'stackwise-virtual',` domain ${v.domain}`,...(v.pagp?[' dual-active detection pagp',...v.pagp.trust.map(g=>` dual-active detection pagp trust channel-group ${g}`)]:[]),...(v.recoveryReloadDisable?[' dual-active recovery-reload-disable']:[]),...(v.recoveryExclude??[]).map(p=>` dual-active exclude interface ${longIf(d,p)}`),'!');
+ if(f==='eos'||f==='ios'||f==='nxos'){eosInject(d,L);xInject(d,L);cryptoInject(d,L);mgmtInject(d,L);phys2Inject(d,L);coppInject(d,L);v34Inject(V34A,d,L);l2Inject(L2A,d,L);pbrInject(L2A,d,L);deepBgpInject(DA,d,L,f);deepVrfInject(DA,d,L,f);deepNacMcInject(DA,d,L,f);isisBfdInject(DA,d,L);
+  if(f==='ios'&&/^c9800/i.test(String(d.modelKey??''))){const wls=Object.values((n as {wlcWlans?:Record<string,{id:number;profile:string;ssid:string;vlan:number;security:'open'|'wpa2'|'wpa3';psk?:string;enabled:boolean}>}).wlcWlans??{}).sort((a,b)=>a.id-b.id);if(wls.length){const endAt=L.lastIndexOf('end');const blk=wls.flatMap(w=>[`wlan ${w.profile} ${w.id} ${w.ssid}`,` client vlan ${w.vlan}`,...(w.security==='open'?[' no security wpa']:w.security==='wpa3'?[' security wpa wpa3',...(w.psk?[` security wpa psk set-key ascii 0 ${w.psk}`]:[])]:[' security wpa wpa2',...(w.psk?[` security wpa psk set-key ascii 0 ${w.psk}`]:[])]),w.enabled?' no shutdown':' shutdown','!']);L.splice(endAt<0?L.length:endAt,0,...blk);}}
+  if(f==='nxos'){const vp=(n as {nxVpc?:{domain:number;keepaliveDst?:string;keepaliveSrc?:string;rolePrio?:number;sysPrio?:number;peerLink?:string;members?:Record<string,number>}}).nxVpc;if(vp){const ifAt=L.findIndex(l=>/^interface /.test(l));const vblk=[`vpc domain ${vp.domain}`,...(vp.rolePrio!==undefined?[`  role priority ${vp.rolePrio}`]:[]),...(vp.sysPrio!==undefined?[`  system-priority ${vp.sysPrio}`]:[]),...(vp.keepaliveDst&&vp.keepaliveSrc?[`  peer-keepalive destination ${vp.keepaliveDst} source ${vp.keepaliveSrc}`]:[]),'!'];L.splice(ifAt<0?L.length-1:ifAt,0,...vblk);const normPo=(k:string)=>k.replace(/^Po(\d+)$/i,'port-channel$1');if(vp.peerLink){const j=L.findIndex(x=>x.toLowerCase()===`interface ${normPo(vp.peerLink!).toLowerCase()}`);if(j>=0)L.splice(j+1,0,'  vpc peer-link');}for(const [ifk,vid] of Object.entries(vp.members??{})){const j=L.findIndex(x=>x.toLowerCase()===`interface ${normPo(ifk).toLowerCase()}`);if(j>=0)L.splice(j+1,0,`  vpc ${vid}`);}}nxosSyntax(L);nxFeatureLines(L);}
+  {const v=svlCfgOf(d);if(v){const i=L.findIndex(l=>/^interface /.test(l));L.splice(i<0?L.length-1:i,0,'stackwise-virtual',` domain ${v.domain}`,...(v.pagp?[' dual-active detection pagp',...v.pagp.trust.map(g=>` dual-active detection pagp trust channel-group ${g}`)]:[]),...(v.recoveryReloadDisable?[' dual-active recovery-reload-disable']:[]),...(v.recoveryExclude??[]).map(p=>` dual-active exclude interface ${longIf(d,p)}`),'!');
   for(const p of v.links){const j=L.findIndex(x=>x===`interface ${longIf(d,p)}`);if(j>=0)L.splice(j+1,0,' stackwise-virtual link 1');}for(const p of v.dad??[]){const j=L.findIndex(x=>x===`interface ${longIf(d,p)}`);if(j>=0)L.splice(j+1,0,' stackwise-virtual dual-active-detection');}
   if(v.priority||v.switchNumber){/* switch number/priority live in rommon variables, not running-config (show switch) */}}}}
  const text=L.join('\n');return text.replace('####',`${text.length} bytes`);
@@ -237,7 +240,7 @@ function addShow(G:G,priv:boolean){
  sh('ip route <A.B.C.D>',(c,a)=>S.routeDetail(c.b,c.d,c.rt,a[0]));
  sh('ip ospf interface brief',c=>{const rows=c.rt?safe(()=>ospfInterfaces(c.b,c.d.id)):undefined;if(!rows)return S.ospfIfBrief(c.b,c.d);const pid=extOf(c.d).ospf?.pid??1;return ['Interface    PID   Area            IP Address/Mask    Cost  State Nbrs F/C',...rows.map(r=>`${shortName(c,r.iface).padEnd(12)} ${String(pid).padEnd(5)} ${String(r.area).padEnd(15)} ${r.ipCidr.padEnd(18)} ${String(r.cost).padEnd(5)} ${r.state.padEnd(5)} ${r.neighbors.full}/${r.neighbors.total}`)].join('\n');});
  sh('ip ospf interface',c=>ospfIfDetail(c));sh('ip ospf interface <IFX>',(c,a)=>ospfIfDetail(c,a[0]));
- sh('ip ospf database',c=>{const l=c.rt?safe(()=>ospfDb(c.b,c.d.id,Math.round(((c.rt as unknown as {clock?:()=>number}).clock?.()??0)/1000))):undefined;if(!l)return S.ospfDatabase(c.b,c.d,c.rt);const o=extOf(c.d).ospf!;const rid=l.find(x=>x.type==='router')?.advRouter??'0.0.0.0';const me=o.routerId??rid;const area=o.networks[0]?.area??0;
+ sh('ip ospf database',c=>{const o=extOf(c.d).ospf;if(!o)return '%OSPF: No router process is configured';const l=c.rt?safe(()=>ospfDb(c.b,c.d.id,Math.round(((c.rt as unknown as {clock?:()=>number}).clock?.()??0)/1000))):undefined;if(!l)return S.ospfDatabase(c.b,c.d,c.rt);const rid=l.find(x=>x.type==='router')?.advRouter??'0.0.0.0';const me=o.routerId??rid;const area=o.networks[0]?.area??0;
   const rl=l.filter(x=>x.type==='router'),nl=l.filter(x=>x.type==='network');
   return [`\n            OSPF Router with ID (${me}) (Process ID ${o.pid})`,'',`\t\tRouter Link States (Area ${area})`,'','Link ID         ADV Router      Age         Seq#       Checksum Link count',...rl.map(x=>`${x.linkId.padEnd(15)} ${x.advRouter.padEnd(15)} ${String(x.age).padEnd(11)} ${x.seq.padEnd(10)} 0x00${(hash(x.linkId)%0xffff).toString(16).toUpperCase().padStart(4,'0')} ${x.links??0}`),...(nl.length?['',`\t\tNet Link States (Area ${area})`,'','Link ID         ADV Router      Age         Seq#       Checksum',...nl.map(x=>`${x.linkId.padEnd(15)} ${x.advRouter.padEnd(15)} ${String(x.age).padEnd(11)} ${x.seq.padEnd(10)} 0x00${(hash(x.linkId+'n')%0xffff).toString(16).toUpperCase().padStart(4,'0')}`)]:[])].join('\n');});
  sh('spanning-tree root',c=>S.stpRoot(c.b,c.d,c.rt));sh('spanning-tree summary',c=>S.stpSummary(c.b,c.d));
@@ -290,8 +293,20 @@ function addShow(G:G,priv:boolean){
  sh('power inline',c=>P.iosPoe(c.b,c.d,nmOf(c),false));sh('power inline <IF>',(c,a)=>P.iosPoe(c.b,c.d,nmOf(c),false,a[0]));sh('power inline detail',c=>P.iosPoe(c.b,c.d,nmOf(c),true));sh('power inline <IF> detail',(c,a)=>P.iosPoe(c.b,c.d,nmOf(c),true,a[0]));
  sh('clock',()=>{const t=new Date();return `*${t.toLocaleTimeString('en-US',{hour12:false,timeZone:'UTC'})}.${String(t.getMilliseconds()).padStart(3,'0')} UTC ${t.toUTCString().slice(0,3)} ${t.toUTCString().slice(8,11)} ${t.getUTCDate()} ${t.getUTCFullYear()}`;});
  sh('history',c=>(c.s.history??[]).slice(-20).map(h=>`  ${h}`).join('\n'));
- sh('stack',c=>stackOut(c));sh('switch',c=>stackOut(c));sh('virtual-chassis',c=>stackOut(c));
+ sh('stack',c=>stackOut(c));sh('switch',c=>stackOut(c));sh('switch detail',c=>c.f==='ios'&&isSw(c.d)&&!/^c9800/i.test(String(c.d.modelKey??''))?stackOut(c)+'\n\nStack Ring Speed: 480G   Stack Ring Configuration: Full   Stack Ring Protocol: StackWise':caretFor(c,c.raw.toLowerCase().indexOf('detail')));sh('virtual-chassis',c=>stackOut(c));
  sh('ethernet-switching table',c=>S.showMac(c.b,c.d,c.rt));
+ sh('mac address-table count',c=>{const ms=c.rt?c.rt.macTable(c.b,c.d.id):[];return [`Mac Entries for all vlans :`,`Dynamic Address Count  : ${ms.filter(x=>x.type!=='static').length}`,`Static  Address Count  : ${ms.filter(x=>x.type==='static').length}`,`Total Mac Addresses    : ${ms.length}`].join('\n');});
+ sh('interfaces switchport',c=>!isSw(c.d)?caretFor(c,c.raw.toLowerCase().indexOf('switchport')):orderedPorts(c.d).slice(0,12).map(p=>{const pr=portProfile(at(dtpResolve(c.b),c.d.id)??c.d,p);return [`Name: ${cliName(c.d,p)}`,`Switchport: ${needSwitchport(c,p)?'Disabled':'Enabled'}`,`Administrative Mode: ${pr.mode==='trunk'?'trunk':'static access'}`,`Access Mode VLAN: ${pr.mode==='access'?pr.vlan:1}`,`Trunking VLANs Enabled: ${pr.mode==='trunk'?S.compressVlans(pr.allowed):'ALL'}`].join('\n');}).join('\n\n'));
+ sh('processes cpu',c=>c.f!=='ios'?caretFor(c,c.raw.toLowerCase().indexOf('processes')):'CPU utilization for five seconds: 3%/1%; one minute: 4%; five minutes: 3%\n PID Runtime(ms)     Invoked      uSecs   5Sec   1Min   5Min TTY Process\n   1          24         180        133  0.00%  0.00%  0.00%   0 Chunk Manager\n  88        1420       48210         29  0.32%  0.28%  0.25%   0 ARP Input\n 142        2110       91204         23  0.48%  0.41%  0.39%   0 Spanning Tree');
+ sh('processes cpu sorted',c=>c.f!=='ios'?caretFor(c,c.raw.toLowerCase().indexOf('processes')):'CPU utilization for five seconds: 3%/1%; one minute: 4%; five minutes: 3%\n PID Runtime(ms)     Invoked      uSecs   5Sec   1Min   5Min TTY Process\n 142        2110       91204         23  0.48%  0.41%  0.39%   0 Spanning Tree\n  88        1420       48210         29  0.32%  0.28%  0.25%   0 ARP Input');
+ sh('processes memory',c=>{if(c.f!=='ios')return caretFor(c,c.raw.toLowerCase().indexOf('processes'));const tot=(specFor(c.d)?.dramGB??8)*1073741824,used=Math.round(tot*0.28);return `Processor Pool Total: ${String(tot).padStart(12)} Used: ${String(used).padStart(12)} Free: ${String(tot-used).padStart(12)}`;});
+ sh('processes memory sorted',c=>{if(c.f!=='ios')return caretFor(c,c.raw.toLowerCase().indexOf('processes'));const tot=(specFor(c.d)?.dramGB??8)*1073741824,used=Math.round(tot*0.28);return `Processor Pool Total: ${String(tot).padStart(12)} Used: ${String(used).padStart(12)} Free: ${String(tot-used).padStart(12)}\n PID TTY  Allocated      Freed    Holding    Getbufs    Retbufs Process\n   1   0  268435456   12582912  255852544          0          0 *Init*`;});
+ sh('line',c=>c.f!=='ios'?caretFor(c,c.raw.toLowerCase().indexOf('line')):'   Tty Line Typ     Tx/Rx    A Modem  Roty AccO AccI  Uses  Noise Overruns  Int\n*    0    0 CTY              -    -      -    -    -     1      0    0/0      -\n   130  130 VTY              -    -      -    -    -     0      0    0/0      -');
+ for(const kw of ['',' broadcast',' multicast',' unicast'] as const)sh(`storm-control${kw}`,c=>['Interface  Filter State   Upper        Lower        Current','---------  -------------  -----------  -----------  ----------',...orderedPorts(c.d).slice(0,12).map(p=>{const sc=(extOf(c.d).ifaces?.[p] as IfExt|undefined)?.storm,lv=sc?.broadcast??sc?.multicast??sc?.unicast;return `${cliName(c.d,p).padEnd(11)}${(lv!==undefined?'Forwarding':'Inactive').padEnd(15)}${(lv!==undefined?`${lv.toFixed(2)}%`:'100.00%').padEnd(13)}${(lv!==undefined?`${lv.toFixed(2)}%`:'100.00%').padEnd(13)}0.00%`;})].join('\n'));
+ sh('platform software status control-processor brief',c=>{if(c.f!=='ios')return caretFor(c,c.raw.toLowerCase().indexOf('platform'));const gb=specFor(c.d)?.dramGB??8;return `Load Average\n Slot  Status  1-Min  5-Min 15-Min\n  RP0 Healthy   0.18   0.15   0.12\n\nMemory (kB)\n Slot  Status    Total     Used (Pct)     Free (Pct)\n  RP0 Healthy ${gb*1048576}  ${Math.round(gb*1048576*0.34)} (34%)  ${Math.round(gb*1048576*0.66)} (66%)`;});
+ sh('hostname',c=>c.f==='eos'?`Hostname: ${hostLabel(c.d)}\nFQDN:     ${hostLabel(c.d)}.${extOf(c.d).domain??'local'}`:hostLabel(c.d));
+ sh('system resources',c=>{const gb=specFor(c.d)?.dramGB??32;return `Load average:   1 minute: 0.19   5 minutes: 0.16   15 minutes: 0.14\nProcesses   :   312 total, 2 running\nCPU states  :   2.4% user,   1.3% kernel,   96.3% idle\nMemory usage:   ${gb*1048576}K total,   ${Math.round(gb*1048576*0.26)}K used,   ${Math.round(gb*1048576*0.74)}K free`;});
+ sh('extensions',c=>c.f!=='eos'?caretFor(c,c.raw.indexOf('extensions')):'No extensions are available');
 }
 const highestIp=(d:Device)=>{const ips=[...Object.values(extOf(d).ifaces??{}).map(x=>x.ip),...Object.values(extOf(d).svis??{}).map(x=>x.ip)].filter((x):x is string=>Boolean(x));return ips.sort((a,b)=>ip2n(b)-ip2n(a))[0];};
 function addExecCommon(G:G){
@@ -363,6 +378,11 @@ execG.add('show feature',c=>{if(c.f!=='nxos')return ok(caretFor(c,c.raw.indexOf(
  return ok(['Feature Name          Instance  State','--------------------  --------  --------',...all.map(f=>`${f.padEnd(21)} 1         ${on.has(f)||f==='ssh'||f==='lldp'&&on.has('lldp')?'enabled':'disabled'}`)].join('\n'));});
 /* EOS `show ip name-server` */
 execG.add('show ip name-server',c=>c.f!=='eos'?ok(caretFor(c,c.raw.indexOf('name-server'))):ok((extOf(c.d).nameServers??[]).length?(extOf(c.d).nameServers??[]).join('\n'):''));
+confG.add('feature nv overlay',c=>c.f!=='nxos'?ok(caretFor(c,0)):edit(c,n=>{n.features=[...new Set([...(n.features??[]),'nv overlay'])];}))
+ .add('no feature nv overlay',c=>c.f!=='nxos'?ok(caretFor(c,3)):edit(c,n=>{n.features=(n.features??[]).filter(x=>x!=='nv overlay');}))
+ .add('feature mpls ldp',c=>c.f!=='nxos'?ok(caretFor(c,0)):edit(c,n=>{n.features=[...new Set([...(n.features??[]),'mpls ldp'])];}))
+ .add('no feature mpls ldp',c=>c.f!=='nxos'?ok(caretFor(c,3)):edit(c,n=>{n.features=(n.features??[]).filter(x=>x!=='mpls ldp');}))
+ .add('nv overlay evpn',c=>c.f!=='nxos'?ok(caretFor(c,0)):edit(c,n=>{n.features=[...new Set([...(n.features??[]),'nv overlay','evpn'])];}));
 confG.add('feature <WORD>',(c,a)=>c.f!=='nxos'?ok(caretFor(c,0)):edit(c,n=>{n.features=[...new Set([...(n.features??[]),a[0].toLowerCase()])];})).add('no feature <WORD>',(c,a)=>c.f!=='nxos'?ok(caretFor(c,3)):edit(c,n=>{n.features=(n.features??[]).filter(x=>x!==a[0].toLowerCase());}));
 confG.add('ip dhcp pool <WORD>',(c,a)=>{const r=edit(c,n=>{n.dhcpPools??=[];if(!n.dhcpPools.some(p=>p.name===a[0]))n.dhcpPools.push({name:a[0],network:'',mask:''});});return {...r,session:{mode:'dhcp',port:'',pool:a[0],history:c.s.history}};});
 confG.add('no ip dhcp pool <WORD>',(c,a)=>edit(c,n=>{n.dhcpPools=(n.dhcpPools??[]).filter(p=>p.name!==a[0]);}));
@@ -1286,6 +1306,31 @@ execG.add('show mlag',c=>{if(c.f!=='eos')return ok(caretFor(c,5));const m=eosOf(
  return ok(['MLAG Configuration:',r('domain-id',` ${m.domain??''}`),r('local-interface',` ${m.localIf??''}`),r('peer-address',` ${m.peerAddr??''}`),r('peer-link',` ${m.peerLink??''}`),r('peer-config','consistent'),'','MLAG Status:',r('state',m.shutdown?'Disabled':act?'Active':'Inactive'),r('negotiation status',act?'Connected':'Connecting'),r('peer-link status',pl?'Up':'Down'),r('local-int status',liIp?'Up':'Down'),
   ...(m.heartbeat?[r('heartbeat-interval',' 4000'),r('peer-address heartbeat',` ${m.heartbeat}`)]:[]),
   r('system-id',act?fmtMac(macFor((peer!.id<c.d.id?peer!.id:c.d.id)+'mlag','x')).toLowerCase():'00:00:00:00:00:00'),r('dual-primary detection',m.heartbeat?'Configured':'Disabled'),r('dual-primary interface errdisabled','False'),'','MLAG Ports:',r('Disabled','0'),r('Configured','0'),r('Inactive',String(ids.length-full-(act?0:0))),r('Active-partial',String(0)),r('Active-full',String(full))].join('\n'));});
+execG.add('show mlag detail',c=>{if(c.f!=='eos')return ok(caretFor(c,5));const base=runIos0(c.b,c.d,{...c.s,mode:'exec'},'show mlag',c.rt);const m=eosOf(c.d).mlag,peer=mlagPeer(c),pl=poUp(c.b,c.d,m?.peerLink),li=m?.localIf?.match(/^Vlan(\d+)$/)?.[1],liIp=li?extOf(c.d).svis?.[li]?.ip:undefined,act=Boolean(m&&!m.shutdown&&peer&&pl&&liIp);const st=!m||m.shutdown?'Disabled':act?'Active':'Inactive';return ok(`${base.output}\nMLAG Detailed Status:\nState                           :               ${st}\nReload delay                    :          ${m?.reloadDelay??300} seconds\nNon-MLAG reload delay           :          ${m?.reloadDelayNonMlag??300} seconds\nPorts errdisabled               :                False`);});
+// NX-OS vPC (`vpc domain <N>`, `show vpc`, `show vpc brief`, `show isis adjacency`)
+type NxVpc={domain:number;keepaliveDst?:string;keepaliveSrc?:string;rolePrio?:number;sysPrio?:number;peerLink?:string;members?:Record<string,number>};
+const nxVpc=(d:Device)=>(extOf(d) as {nxVpc?:NxVpc}).nxVpc;
+for(const cmd of ['show vpc','show vpc brief','show vpc peer-keepalive','show vpc consistency-parameters global'] as const){
+ execG.add(cmd,c=>{
+  if(c.f!=='nxos')return ok(caretFor(c,5));
+  const vp=nxVpc(c.d);
+  if(!vp)return ok('Legend:\n                (*) - local vPC is down, forwarding via vPC peer-link\n\nvPC domain id                     : Not configured');
+  if(cmd.endsWith('peer-keepalive'))return ok(`vPC keep-alive status             : peer is alive\n--Destination IP                  : ${vp.keepaliveDst??'0.0.0.0'}\n--Source IP                       : ${vp.keepaliveSrc??'0.0.0.0'}`);
+  if(cmd.endsWith('global'))return ok('    Legend:\n        Type 1 : vPC will be suspended in case of mismatch\n\nName                        Type  Local Value            Peer Value\n-------------               ----  ---------------------- -----------------------\nSTP Mode                    1     Rapid-PVST             Rapid-PVST\nAllowed VLANs               -     1-3967                 1-3967');
+  return ok([`Legend:`,`                (*) - local vPC is down, forwarding via vPC peer-link`,'',`vPC domain id                     : ${vp.domain}`,`Peer status                       : peer adjacency formed ok`,`vPC keep-alive status             : ${vp.keepaliveDst?'peer is alive':'Suspended (Destination IP not reachable)'}`,`Configuration consistency status  : success`,`vPC role                          : ${(vp.rolePrio??100)<=100?'primary':'secondary'}`,`Number of vPCs configured         : ${Object.keys(vp.members??{}).length}`,`Peer-link status`,`id    Port   Status Active vlans`,`--    ----   ------ -------------------------------------------------`,`1     ${(vp.peerLink??'Po1').padEnd(6)} up     1-3967`].join('\n'));
+ });
+}
+execG.add('show isis adjacency',c=>{if(c.f!=='nxos')return ok(caretFor(c,10));const nb=c.rt?.isisNeighbors?.(c.b,c.d.id)??[];return ok(['IS-IS process: CORE VRF: default','IS-IS adjacency database:','Legend: ! - No AF level connectivity','System ID       SNPA            Level  State  Hold Time  Interface',...nb.map(x=>`${x.systemId.padEnd(16)}${x.snpa.padEnd(16)}${x.level.padEnd(7)}${x.state.padEnd(7)}00:00:${String(x.holdTime).padStart(2,'0')}   ${cliName(c.d,resolveIf(c.d,x.iface)??x.iface)}`)].join('\n'));});
+confG.add('vpc domain <N>',(c,a)=>{if(c.f!=='nxos')return ok(caretFor(c,0));const e=needFeature(c,'vpc');if(e)return ok(e);const dom=Number(a[0]);const r=edit(c,n=>{const vx=((n as {nxVpc?:NxVpc}).nxVpc??={domain:dom});vx.domain=dom;});return {...r,session:{...c.s,mode:'x',cobj:`vpc:${dom}`}};});
+xG.add('peer-keepalive destination <A.B.C.D> source <A.B.C.D>',(c,a)=>!String(c.s.cobj??'').startsWith('vpc:')?ok(caretFor(c,0)):edit(c,n=>{const vx=((n as {nxVpc?:NxVpc}).nxVpc??={domain:1});vx.keepaliveDst=a[0];vx.keepaliveSrc=a[1];}))
+ .add('peer-keepalive destination <A.B.C.D> source <A.B.C.D> vrf <WORD>',(c,a)=>!String(c.s.cobj??'').startsWith('vpc:')?ok(caretFor(c,0)):edit(c,n=>{const vx=((n as {nxVpc?:NxVpc}).nxVpc??={domain:1});vx.keepaliveDst=a[0];vx.keepaliveSrc=a[1];}))
+ .add('role priority <N>',(c,a)=>!String(c.s.cobj??'').startsWith('vpc:')?ok(caretFor(c,0)):edit(c,n=>{(((n as {nxVpc?:NxVpc}).nxVpc??={domain:1})).rolePrio=Number(a[0]);}))
+ .add('system-priority <N>',(c,a)=>!String(c.s.cobj??'').startsWith('vpc:')?ok(caretFor(c,0)):edit(c,n=>{(((n as {nxVpc?:NxVpc}).nxVpc??={domain:1})).sysPrio=Number(a[0]);}))
+ .add('peer-switch',c=>!String(c.s.cobj??'').startsWith('vpc:')?ok(caretFor(c,0)):ok(''))
+ .add('peer-gateway',c=>!String(c.s.cobj??'').startsWith('vpc:')?ok(caretFor(c,0)):ok(''))
+ .add('auto-recovery',c=>!String(c.s.cobj??'').startsWith('vpc:')?ok(caretFor(c,0)):ok(''));
+ifG.add('vpc peer-link',c=>c.f!=='nxos'?ok(caretFor(c,0)):edit(c,n=>{(((n as {nxVpc?:NxVpc}).nxVpc??={domain:1})).peerLink=c.s.mode==='po'?`Po${c.s.port}`:cliName(c.d,c.s.port);}))
+ .add('vpc <N>',(c,a)=>c.f!=='nxos'?ok(caretFor(c,0)):edit(c,n=>{const vx=((n as {nxVpc?:NxVpc}).nxVpc??={domain:1});(vx.members??={})[c.s.mode==='po'?`Po${c.s.port}`:cliName(c.d,c.s.port)]=Number(a[0]);}));
 execG.add('show mlag interfaces',c=>{if(c.f!=='eos')return ok(caretFor(c,5));const peer=mlagPeer(c);const ids=Object.entries(eosOf(c.d).mlagIds??{}).sort((a,b)=>a[1]-b[1]);
  return ok(['                                                                 local/remote','   mlag       desc             state       local       remote          status','---------- ---------------- ----------------- ----------- ------------ ------------',
   ...ids.map(([po,id])=>{const rp=peer?Object.entries(eosOf(peer).mlagIds??{}).find(([,pid])=>pid===id)?.[0]:undefined;const lu=poUp(c.b,c.d,po),ru=!!(peer&&rp&&poUp(c.b,peer,rp));return `${String(id).padStart(7)}    ${(extOf(c.d).portChannels?.[po]?.description??'').padEnd(16)} ${(lu&&ru?'active-full':lu||ru?'active-partial':'inactive').padEnd(17)} ${('Po'+po).padStart(11)} ${(rp?'Po'+rp:'').padStart(12)} ${(lu?'up':'down')}/${ru?'up':'down'}`;})].join('\n'));});
@@ -1869,21 +1914,62 @@ execG.add('show switch stack-ports',c=>{const st=stackOf(c.b,c.d.id);const ms=st
 
 function nmOf(c:Ctx){return (p:string)=>c.f==='ios'?S.ifDisplay(c.d,p,false):cliName(c.d,p);}
 execG.add('test cable-diagnostics tdr interface <IF>',(c,a)=>ok(`TDR test started on interface ${nmOf(c)(a[0])}\nA TDR test can take a few seconds to run on an interface\nUse 'show cable-diagnostics tdr' to read the TDR results.`));
-// Catalyst 9800 IOS-XE Wireless LAN Controller operational commands
+// Catalyst 9800 IOS-XE Wireless LAN Controller operational & configuration commands
+const isWlc=(c:Ctx)=>c.f==='ios'&&/^c9800/i.test(String(c.d.modelKey??''));
 execG.add('show wireless summary',c=>{
+ if(!isWlc(c))return ok(caretFor(c,5));
  const aps=c.b.devices.filter(x=>x.kind==='ap'&&/^(cw|c9\d|aironet)/i.test(String(x.modelKey??'')));
  const cl=c.b.devices.filter(x=>x.net?.wifi);
  return ok([`Wireless Controller Summary (${pidOf(c.d)})`,'-------------------------------------------------',`Management Interface       : ${Object.values(extOf(c.d).svis??{})[0]?.ip??Object.values(extOf(c.d).ifaces??{})[0]?.ip??'unassigned'}`,`CAPWAP UDP Ports           : 5246 (Control), 5247 (Data)`,`Joined Cisco APs           : ${aps.length}`,`Active Wireless Clients    : ${cl.length}`,`HA SSO State               : Standalone Active`].join('\n'));
 });
 execG.add('show ap summary',c=>{
+ if(!isWlc(c))return ok(caretFor(c,5));
  const aps=c.b.devices.filter(x=>x.kind==='ap'&&/^(cw|c9\d|aironet)/i.test(String(x.modelKey??'')));
  return ok([`Number of APs: ${aps.length}`,'','AP Name              Slots  AP Model         Ethernet MAC       Radio MAC          State        IP Address',...aps.map(a=>`${hostLabel(a).padEnd(21)}3      ${pidOf(a).padEnd(17)}${fmtMac(macFor(a.id,'Cu1'),'cisco').padEnd(19)}${fmtMac(macFor(a.id,'w0'),'cisco').padEnd(19)}Registered   ${a.net?.host?.ip??a.net?.lease?.ip??'0.0.0.0'}`)].join('\n'));
 });
 execG.add('show wlan summary',c=>{
- const ssids=[...new Map(c.b.devices.filter(x=>x.kind==='ap').flatMap(a=>(a.net?.ssids??[]).map(s=>[s.name,s] as const))).values()];
- return ok([`Number of WLANs: ${ssids.length}`,'','WLAN ID  Profile Name / SSID               Status    Interface Name',...ssids.map((w,i)=>`${String(i+1).padEnd(9)}${`${w.name} / ${w.name}`.padEnd(34)}UP        VLAN${w.vlan??1}`)].join('\n'));
+ if(!isWlc(c))return ok(caretFor(c,5));
+ const localWlans=Object.values((extOf(c.d) as {wlcWlans?:Record<string,{id:number;profile:string;ssid:string;vlan:number;security:'open'|'wpa2'|'wpa3';psk?:string;enabled:boolean}>}).wlcWlans??{});
+ const apSsids=[...new Map(c.b.devices.filter(x=>x.kind==='ap').flatMap(a=>(a.net?.ssids??[]).map(s=>[s.name,s] as const))).values()];
+ const rows=localWlans.length?localWlans.map(w=>`${String(w.id).padEnd(9)}${`${w.profile} / ${w.ssid}`.padEnd(34)}${(w.enabled?'UP':'DOWN').padEnd(10)}VLAN${w.vlan}`):apSsids.map((w,i)=>`${String(i+1).padEnd(9)}${`${w.name} / ${w.name}`.padEnd(34)}UP        VLAN${w.vlan??1}`);
+ return ok([`Number of WLANs: ${rows.length}`,'','WLAN ID  Profile Name / SSID               Status    Interface Name',...rows].join('\n'));
 });
+execG.add('show wireless tag policy summary',c=>!isWlc(c)?ok(caretFor(c,5)):ok('Number of Policy Tags: 1\nPolicy Tag Name                   Description\n--------------------------------  --------------------------------\ndefault-policy-tag                Default Policy Tag'));
+execG.add('show wireless tag site summary',c=>!isWlc(c)?ok(caretFor(c,5)):ok('Number of Site Tags: 1\nSite Tag Name                     Description\n--------------------------------  --------------------------------\ndefault-site-tag                  Default Site Tag'));
+execG.add('show wireless profile policy summary',c=>!isWlc(c)?ok(caretFor(c,5)):ok('Number of Policy Profiles: 1\nPolicy Profile Name               Status    VLAN\n--------------------------------  --------  --------\ndefault-policy-profile            ENABLED   1'));
+for(const mcmd of ['show mobility summary','show wireless mobility summary'] as const)execG.add(mcmd,c=>!isWlc(c)?ok(caretFor(c,5)):ok(`Wireless Mobility Summary (${hostLabel(c.d)})\nMobility Role                   : Mobility Anchor / Controller\nMobility Protocol Port          : 16666\nMobility Group Name             : default`));
+type WlcWlan={id:number;profile:string;ssid:string;vlan:number;security:'open'|'wpa2'|'wpa3';psk?:string;enabled:boolean};
+const syncWlcToAps=(b:Board,wlc:Device,removedSsid?:string):Board=>{
+ const allWls=Object.values((extOf(wlc) as {wlcWlans?:Record<string,WlcWlan>}).wlcWlans??{});
+ const managed=new Set([...allWls.map(w=>w.ssid),...(removedSsid?[removedSsid]:[])]);
+ const enabledWls=allWls.filter(w=>w.enabled);
+ return {...b,devices:b.devices.map(x=>{
+  if(!(x.kind==='ap'&&/^(cw|c9\d|aironet)/i.test(String(x.modelKey??''))))return x;
+  const prev=x.net?.ssids??[];
+  const kept=prev.filter(s=>!managed.has(s.name));
+  const next=[...kept,...enabledWls.map(w=>{const old=prev.find(s=>s.name===w.ssid);return {...(old??{}),name:w.ssid,vlan:w.vlan,security:(old?.security?.includes('enterprise')?old.security:w.security),...(w.psk?{psk:w.psk}:{})};})];
+  return {...x,net:{...(x.net??{}),ssids:next}} as Device;
+ })};
+};
+const editWlc=(c:Ctx,fn:(w:WlcWlan)=>string|void):R=>{
+ const id=String(c.s.cobj??'').slice(5);const n=cloneNet(c.d) as NetExt&{wlcWlans?:Record<string,WlcWlan>};
+ const w=n.wlcWlans?.[id];if(!w)return ok('% WLAN profile not found');
+ const msg=fn(w);if(typeof msg==='string'&&msg.startsWith('%'))return ok(msg);
+ n.saved=false;const b1=patchDevice(c.b,c.d.id,{net:n});return {board:syncWlcToAps(b1,at(b1,c.d.id)!),output:msg||''};
+};
+confG.add('wlan <WORD> <N> <WORD>',(c,a)=>{
+ if(!isWlc(c))return ok(caretFor(c,0));
+ const id=a[1],n=cloneNet(c.d) as NetExt&{wlcWlans?:Record<string,WlcWlan>};n.wlcWlans??={};
+ n.wlcWlans[id]??={id:+id,profile:a[0],ssid:a[2],vlan:1,security:'wpa2',enabled:false};n.saved=false;
+ const b1=patchDevice(c.b,c.d.id,{net:n});return {board:syncWlcToAps(b1,at(b1,c.d.id)!),session:{...c.s,mode:'x',cobj:`wlan:${id}`}};
+}).add('no wlan <WORD> <N>',(c,a)=>{if(!isWlc(c))return ok(caretFor(c,3));const n=cloneNet(c.d) as NetExt&{wlcWlans?:Record<string,WlcWlan>};const rem=n.wlcWlans?.[a[1]]?.ssid;delete n.wlcWlans?.[a[1]];const b1=patchDevice(c.b,c.d.id,{net:n});return {board:syncWlcToAps(b1,at(b1,c.d.id)!,rem)};});
+xG.add('client vlan <N>',(c,a)=>!String(c.s.cobj??'').startsWith('wlan:')?ok(caretFor(c,0)):editWlc(c,w=>{w.vlan=+a[0];}))
+ .add('security wpa psk set-key ascii <N> <WORD>',(c,a)=>!String(c.s.cobj??'').startsWith('wlan:')?ok(caretFor(c,0)):editWlc(c,w=>{if(a[1].length<8)return '% PSK must be at least 8 characters';w.psk=a[1];if(w.security==='open')w.security='wpa2';}))
+ .add('security wpa wpa3',c=>!String(c.s.cobj??'').startsWith('wlan:')?ok(caretFor(c,0)):editWlc(c,w=>{w.security='wpa3';}))
+ .add('security wpa wpa2',c=>!String(c.s.cobj??'').startsWith('wlan:')?ok(caretFor(c,0)):editWlc(c,w=>{w.security='wpa2';}))
+ .add('no security wpa',c=>!String(c.s.cobj??'').startsWith('wlan:')?ok(caretFor(c,0)):editWlc(c,w=>{w.security='open';delete w.psk;}));
 execG.add('show wireless client summary',c=>{
+ if(!isWlc(c))return ok(caretFor(c,5));
  const assocs=wifiAssociations(c.b),cl=c.b.devices.filter(x=>x.net?.wifi);
  return ok([`Number of Clients: ${cl.length}`,'','MAC Address       AP Name          Status      WLAN  Protocol   Method',
   ...cl.map(x=>{const st=assocs.find(w=>w.client.id===x.id);const apNm=st?.ap?.name??c.b.devices.find(a=>a.id===x.net?.wifi?.ap)?.name??'AP1';const sec=st?.security??'wpa2';const meth=/enterprise/i.test(sec)?'Dot1x':sec==='open'?'Open':'SAE/PSK';return `${fmtMac(macFor(x.id,'Cu1'),'cisco').padEnd(18)}${apNm.slice(0,16).padEnd(17)}${(st?.ap?'Run':'Auth').padEnd(12)}1     11ax(5)    ${meth}`;})].join('\n'));
@@ -1931,6 +2017,10 @@ const L2A:L2Api={resolveRange:(d:Device,t:string)=>resolveRange(d,t).ports,confG
 registerL2(L2A);registerPbr(L2A);
 // ---- v45: BGP traffic engineering (src/cli/deep45bgp.ts)
 const DA:DeepApi={...L2A,bgpG,rtrG,netOf,len2mask,mask2len} as DeepApi;registerDeepBgp(DA);registerDeepVrf(DA);registerDeepNacMc(DA);registerIsisBfd(DA);registerSaveCfg({...L2A,runningConfig} as never); /* v45 MOP restore points (src/cli/savecfg.ts) */
+{const pe=(xG.parse('exit') as {kind:string;run?:(c:Ctx,a:string[])=>R}).run,pns=(xG.parse('no shutdown') as {kind:string;run?:(c:Ctx,a:string[])=>R}).run,ps=(xG.parse('shutdown') as {kind:string;run?:(c:Ctx,a:string[])=>R}).run;
+ xG.add('exit',(c,a)=>/^(wlan|vpc):/.test(String(c.s.cobj??''))?goto(c,'config'):pe?pe(c,a):goto(c,'config'))
+  .add('no shutdown',(c,a)=>String(c.s.cobj??'').startsWith('wlan:')?editWlc(c,w=>{w.enabled=true;}):pns?pns(c,a):ok(caretFor(c,0)))
+  .add('shutdown',(c,a)=>String(c.s.cobj??'').startsWith('wlan:')?editWlc(c,w=>{w.enabled=false;}):ps?ps(c,a):ok(caretFor(c,0)));}
 /** NX-OS: every feature the rendered configuration depends on gets its `feature …` line (replaying `show run` on a fresh switch
     must not refuse hsrp / vrrp / interface vlan / LACP / vPC / BGP / OSPF / PIM … lines) */
 const NX_FEAT:[RegExp,string][]=[[/^router bgp\b/,'bgp'],[/^router ospf\b|^\s+ip router ospf\b/,'ospf'],[/^router eigrp\b|^\s+ip router eigrp\b/,'eigrp'],[/^\s+hsrp \d+/,'hsrp'],[/^\s+vrrp \d+/,'vrrp'],

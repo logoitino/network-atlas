@@ -51,6 +51,6 @@ Each day combines one deterministic hardware/CLI cohort (`src/deviceRotation.ts`
 
 ## 3. Single-URL & Daily Verification Workflow
 
-1. **Automated Parity Harness:** Run `node --experimental-strip-types --test tests/cli-ui-parity.test.ts` alongside the full unit suite (`npm test`) on every change. Any new device or `ConfigTab` command emission that fails to translate or apply cleanly fails CI immediately.
+1. **Automated Parity & Fulfillment Harness:** Run `node --experimental-strip-types --test tests/cli-ui-parity.test.ts tests/all-brands-cli-fulfillment.test.ts` alongside the full unit suite (`npm test`) on every change. `auditAllSelectableModels()` and `auditAllBrandsAndModels()` (`src/cliParityAudit.ts`) execute 3,400+ brand-and-model commands & `quickCommands` across all `132` standalone models (`129` `applianceModels` + `3` `references`) and all `177` `SPECS`; any failing command, `quickCommands` button, `explainCommand`, `autocompleteCli`, or `ConfigTab` translation fails CI immediately.
 2. **Independent Sign-Off:** Every milestone requires `npx tsc --noEmit`, `npm run build && python3 scripts/offline.py`, headless Chromium Playwright suites (desktop `1440×900`, phone `390×844` `no_hscroll`, and `<iframe sandbox="allow-scripts">`), `atlas-checker` **GO**, and `atlas-contradiction-auditor` **0 contradictions**.
 3. **One Permanent URL:** Never create separate preview Artifact URLs. All approved updates publish in place to `main` and `https://artifacts.internalmeta.com/a/2224816004774405`.

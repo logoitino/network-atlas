@@ -116,7 +116,11 @@ export function runCiena(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
    return out(`Cross-connect released on ${P}.`,patchDevice(b,d.id,{net:nx}));
   }
   if(line==='show running-config')return out(cienaRunning(d));
-  if(line==='help'||line==='?')return out('Polatis 7000n OCS commands: show system | show cross-connects | show port-power | connect <OPT-A> <OPT-B> | disconnect <OPT-A>');
+  if(line==='show version')return out(`Polatis Series 7000n Optical Circuit Switch — Polatis-OSC v6.8.4 (Serial ${serialOf(d,'PLT')}, Uptime ${uptimeOf(d).text})`);
+  if(line==='show inventory')return out(boxTable('POLATIS 7000n FRU INVENTORY',['Component','Description','Serial','State'],[['Chassis','Polatis 7000n 384x384 DirectLight OCS',serialOf(d,'PLT'),'IS'],['OPM-Matrix','Piezoelectric Collimator Switch Core',serialOf({...d,id:d.id+'m'},'OPM'),'IS'],['PSU-A','Redundant Hot-Swap AC/DC',serialOf({...d,id:d.id+'a'},'PSU'),'IS'],['PSU-B','Redundant Hot-Swap AC/DC',serialOf({...d,id:d.id+'b'},'PSU'),'IS']]));
+  if(line==='show ports'){const rows=ports(d).map(p=>{const nm=cliName(d,p),up=portStat(b,d,p).state==='up';return [nm,nm.startsWith('TRK-')?'MPO Trunk':'LC Duplex','SMF 1260-1625nm',up?'In-Service':'Idle'];});return out(boxTable('OPTICAL PORTS',['Port','Connector','Fiber','State'],rows));}
+  if(line==='show alarms')return out('No active optical switch or actuator alarms.');
+  if(line==='help'||line==='?')return out('Polatis 7000n OCS commands: show system | show version | show inventory | show ports | show cross-connects | show port-power | show alarms | connect <OPT-A> <OPT-B> | disconnect <OPT-A>');
   return out(`% Invalid OCS command '${line}'. Type 'help'.`);
  }
 
@@ -134,12 +138,26 @@ export function runCiena(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if(k==='rls'){
   if(line==='config'||line==='configure')return out('',b,{mode:'config'});
   if(line==='exit'||line==='end'||line==='return')return out('',b,{mode:'exec'});
-  if(line==='show system'){
+  if(line==='show system'||line==='show shelf'||line==='show version'){
    return out(boxTable('CIENA 6500 RLS SYSTEM SUMMARY',['Attribute','Value'],[
     ['Host Name',hostLabel(d)],['Chassis Type','6500-R4 300mm Modular OLS'],['Software Release',runningImage(d)?.version??'RLS-02.06.01'],
     ['Band Plan','C+L Band Flexible Grid (CDC-F ROADM)'],['Serial Number',serialOf(d,'RLS')],['Uptime',uptimeOf(d).text],
    ]));
   }
+  if(line==='show amp'||line==='show amplifiers'){
+   return out(boxTable('6500 RLS EDFA / RAMAN AMPLIFIERS',['Slot/Amp','Stage','Mode','Target Gain','Tilt','Total Out (dBm)','Pump State'],[
+    ['2/BA-1','Booster C-Band','Gain-Clamp','18.5 dB','-0.8 dB','+16.50','Laser-On (Normal)'],
+    ['2/PA-1','Pre-Amp C-Band','Gain-Clamp','21.0 dB','0.0 dB','+4.20','Laser-On (Normal)'],
+    ['3/BA-1','Booster C-Band','Gain-Clamp','18.5 dB','-0.8 dB','+16.45','Laser-On (Normal)'],
+   ]));
+  }
+  if(line==='show osc'){
+   return out(boxTable('OPTICAL SUPERVISORY CHANNEL (1511 nm)',['Slot/Port','Admin','Link State','Tx Power','Rx Power','OSPF Adj'],[
+    ['41/OSC-1','Enabled','Up','-2.10 dBm','-14.80 dBm','Full'],['41/OSC-2','Enabled','Up','-2.05 dBm','-15.10 dBm','Full'],
+   ]));
+  }
+  if(line==='show ntp'){const svs=n.services?.ntp?.servers??['time.ciena.local'];return out(boxTable('NTP SERVERS',['Server','Stratum','State'],svs.map(x=>[x,'2','Synchronized'])));}
+  if(line==='show users'){const us=n.users??[];return out(boxTable('RLS USER ACCOUNTS',['Username','Access Level','Session'],[['admin','super-user','active (CLI)'],...us.map(u=>[u.name,(u.privilege??15)>=15?'super-user':'operator','idle'])]));}
   if(line==='show slots'||line==='show inventory'){
    return out(boxTable('6500 RLS SHELF SLOTS',['Slot','Card Type','Admin','Oper','Serial'],[
     ['1','CTM (Control & Timing Module)','Enabled','IS (Normal)',serialOf({...d,id:d.id+'s1'},'CTM')],
@@ -209,6 +227,10 @@ export function runCiena(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
    ]));
   }
   if(line==='lldp show'||line==='lldp show neighbors')return out(S.showLldp(b,d,false));
+  if(line==='pm show'||line==='pm show ptp'){const ps=ports(d).slice(0,4);return out(boxTable('15-MIN OPTICAL PERFORMANCE MONITORING (PM)',['PTP','Pre-FEC BER','Post-FEC Uncorr','Q-Factor (dB)','ES','SES'],ps.map(p=>[cliName(d,p),'1.2e-04','0','11.8','0','0'])));}
+  if(line==='ntp show'){const svs=n.services?.ntp?.servers??['pool.ntp.org'];return out(boxTable('WAVESERVER NTP',['Server','State','Stratum'],svs.map(x=>[x,'Synced','2'])));}
+  if(line==='system show')return out(boxTable('WAVESERVER 5 SYSTEM',['Field','Value'],[['Host Name',hostLabel(d)],['Chassis','Waveserver 5'],['Software',runningImage(d)?.version??'waveserver-2.4.02'],['Serial',serialOf(d,'WS5')],['Uptime',uptimeOf(d).text]]));
+  if(line==='ip interface show'){const mg=(n as {mgmt?:{ip?:string;mask?:string}}).mgmt;return out(boxTable('MANAGEMENT IP INTERFACES',['Interface','IPv4','Admin','Oper'],[['DCN-Mgmt',mg?.ip&&mg?.mask?`${mg.ip}/${mask2len(mg.mask)}`:'192.168.1.10/24','Enabled','Up']]));}
   if(line==='alarms show'||line==='show alarms')return out('No active chassis or optical line alarms.');
   if(line==='configuration show'||line==='show running-config')return out(cienaRunning(d));
   if(line==='configuration save'){const nx=cloneNet(d);nx.saved=true;return out('Configuration saved to non-volatile flash.',patchDevice(b,d.id,{net:nx}));}
@@ -300,6 +322,27 @@ export function runCiena(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
   const nb=rt?rt.ospfNeighbors(b,d.id):[];
   return out(boxTable('OSPF NEIGHBORS',['Router ID','Neighbor IP','Interface','State'],nb.map(x=>[x.routerId,x.neighbor,cliName(d,resolveIf(d,x.iface)??x.iface),`${x.state}/${x.role}`])));
  }
+ if(line==='isis neighbor show'){
+  const nb=rt?.isisNeighbors?.(b,d.id)??[];
+  return out(boxTable('IS-IS ADJACENCIES',['System ID','Interface','Level','State','Hold (s)'],nb.map(x=>[x.systemId,cliName(d,resolveIf(d,x.iface)??x.iface),x.level,x.state,String(x.holdTime)])));
+ }
+ if(line==='bfd session show'){
+  const bs=rt?.bfdNeighbors?.(b,d.id)??[];
+  return out(boxTable('BFD SESSIONS',['Peer IP','Interface','State','Tx/Rx (ms)','Mult'],bs.map(x=>[x.neighborIp,cliName(d,resolveIf(d,x.iface)??x.iface),x.state.toUpperCase(),`${x.txMs}/${x.rxMs}`,String(x.mult)])));
+ }
+ if(line==='lacp show'||line==='agg show'){
+  const lags=ports(d).filter(p=>n.ifaces?.[p]?.channelGroup);
+  return out(boxTable('LACP AGGREGATION',['Member Port','LAG','Mode','Oper'],lags.map(p=>[cliName(d,p),`agg${n.ifaces![p]!.channelGroup!.id}`,n.ifaces![p]!.channelGroup!.mode,portStat(b,d,p).state])));
+ }
+ if(line==='stp show'||line==='rstp show'){
+  const x=S.stpInstance(b,d,rt);
+  return out(boxTable(`RSTP / MSTP (Root ${x.rootPrio}.${x.mac(x.root)})`,['Port','Role','State','Cost'],x.rows.map(r=>[cliName(d,r.port),r.role,r.state,String(r.cost)])));
+ }
+ if(line==='ntp show'){const svs=n.services?.ntp?.servers??[];return out(boxTable('NTP CLIENT',['Server','State','Stratum'],(svs.length?svs:['unconfigured']).map(x=>[x,svs.length?'Reachable (Synced)':'Idle',svs.length?'3':'-'])));}
+ if(line==='system show')return out(boxTable('SAOS 10 SYSTEM',['Property','Value'],[['Host Name',hostLabel(d)],['Model',pidOf(d)],['Serial',serialOf(d,'CNA')],['Software',runningImage(d)?.version??'saos-10-09-01-0188'],['Uptime',uptimeOf(d).text],['Time (UTC)',new Date().toUTCString()]]));
+ if(line==='user show'){const us=n.users??[];return out(boxTable('LOCAL USERS',['User','Role','Status'],[['diag','super','enabled'],...us.map(u=>[u.name,(u.privilege??15)>=15?'super':'operator','enabled'])]));}
+ if(line==='arp show'){const a=rt?.arp(b,d.id)??[];return out(boxTable('ARP CACHE',['IPv4 Address','MAC Address','Interface'],a.map(x=>[x.ip,fmtMac(x.mac),cliName(d,resolveIf(d,x.iface)??x.iface)])));}
+ if(line==='log show'||line==='logging show')return out(`${new Date().toISOString()} ${hostLabel(d)} cn-system[412]: INFO SAOS-10 chassis operational (${ports(d).filter(p=>portStat(b,d,p).state==='up').length} ports link-up)`);
  if(line==='lldp show'||line==='lldp show neighbors')return out(S.showLldp(b,d,false));
  if(line==='alarms show')return out('No active chassis or port alarms.');
  if(line==='configuration show'||line==='show running-config')return out(cienaRunning(d));

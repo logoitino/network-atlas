@@ -16,9 +16,10 @@ import {specFor,showInventoryLines} from '../specs/index.ts';
 import * as S from './show.ts';
 import type {CliSession,CliResult} from './ios.ts';
 
-type XrMode='exec'|'config'|'if'|'static'|'static-af'|'ospf'|'ospf-area'|'ospf-if'|'isis'|'isis-af'|'isis-if'|'isis-if-af'|'bgp'|'bgp-af'|'bgp-nbr'|'bgp-nbr-af';
+type XrMode='exec'|'config'|'if'|'static'|'static-af'|'ospf'|'ospf-area'|'ospf-if'|'isis'|'isis-af'|'isis-if'|'isis-if-af'|'bgp'|'bgp-af'|'bgp-nbr'|'bgp-nbr-af'|'vrf'|'vrf-af'|'mpls-ldp'|'fhrp';
 type XrCand={net:NetExt;disabled:string[];name?:string};
-type XrSession=CliSession&{xrMode?:XrMode;xrPort?:string;xrArea?:number;xrNbr?:string;xrCand?:XrCand};
+type XrFhrp={proto:'hsrp'|'vrrp';iface?:string;group?:number;vip?:string;priority?:number;preempt?:boolean};
+type XrSession=CliSession&{xrMode?:XrMode;xrPort?:string;xrArea?:number;xrNbr?:string;xrVrf?:string;xrFhrpCtx?:{proto:'hsrp'|'vrrp';iface?:string;group?:number};xrCand?:XrCand};
 
 export const xrNode=(d:Device)=>/^asr-?9001/i.test(String(d.modelKey??''))?'RP/0/RSP0/CPU0':'RP/0/RP0/CPU0';
 
@@ -30,6 +31,7 @@ export function iosxrPrompt(d:Device,s:CliSession):string{
   ospf:'(config-ospf)#','ospf-area':'(config-ospf-ar)#','ospf-if':'(config-ospf-ar-if)#',
   isis:'(config-isis)#','isis-af':'(config-isis-af)#','isis-if':'(config-isis-if)#','isis-if-af':'(config-isis-if-af)#',
   bgp:'(config-bgp)#','bgp-af':'(config-bgp-af)#','bgp-nbr':'(config-bgp-nbr)#','bgp-nbr-af':'(config-bgp-nbr-af)#',
+  vrf:'(config-vrf)#','vrf-af':'(config-vrf-af)#','mpls-ldp':'(config-ldp)#',fhrp:'(config-fhrp)#',
  };
  return `${rp}:${h}${tag[m]??'#'}`;
 }
@@ -45,6 +47,9 @@ export function iosxrRunning(d:Device):string{
  if(n.services?.ntp?.servers?.length){L.push('ntp');for(const sv of n.services.ntp.servers)L.push(` server ${sv}`);L.push('!');}
  for(const lg of n.services?.syslog?.hosts??[])L.push(`logging ${lg}`);
  for(const cm of n.services?.snmp?.communities??[])L.push(`snmp-server community ${cm.name} ${cm.mode.toUpperCase()}`);
+ for(const [vnm,vr] of Object.entries((n as {vrfs?:Record<string,{rd?:string}>}).vrfs??{})){
+  L.push(`vrf ${vnm}`,' address-family ipv4 unicast',...(vr.rd?[`  rd ${vr.rd}`]:[]),' !','!');
+ }
  for(const [k,lb] of Object.entries(n.loopbacks??{}))if(lb.ip&&lb.mask){
   L.push(`interface Loopback${k}`,` ipv4 address ${lb.ip} ${lb.mask}`,'!');
  }
@@ -57,6 +62,7 @@ export function iosxrRunning(d:Device):string{
   const nm=cliName(d,p);
   L.push(`interface ${nm}`);
   if(c?.description)L.push(` description ${c.description}`);
+  if((c as {vrf?:string}|undefined)?.vrf)L.push(` vrf ${(c as {vrf?:string}).vrf}`);
   if(c?.mtu)L.push(` mtu ${c.mtu}`);
   if(c?.ip&&c.mask)L.push(` ipv4 address ${c.ip} ${c.mask}`);
   for(const a of c?.ipv6?.addresses??[])L.push(` ipv6 address ${a.addr}/${a.len}`);
@@ -123,6 +129,8 @@ export function iosxrRunning(d:Device):string{
   }
   L.push('!');
  }
+ {const mp=(n as {mpls?:{ldp?:boolean;ifs?:string[]}}).mpls;if(mp?.ldp){L.push('mpls ldp',...(mp.ifs??[]).map(i=>` interface ${i}`),'!');}}
+ {const fh=(n as {xrFhrp?:XrFhrp[]}).xrFhrp??[];for(const pr of ['hsrp','vrrp'] as const){const list=fh.filter(x=>x.proto===pr);if(list.length){L.push(`router ${pr}`,...list.flatMap(x=>x.iface?[` interface ${x.iface}`,'  address-family ipv4',`   ${pr} ${x.group??1}`,...(x.vip?[`    address ${x.vip}`]:[]),...(x.priority?[`    priority ${x.priority}`]:[]),...(x.preempt?['    preempt']:[]),'   !','  !',' !']:[]),'!');}}}
  L.push('end');
  return L.join('\n');
 }
@@ -160,7 +168,7 @@ function xrShow(b:Board,d:Device,s:XrSession,line:string,rt?:NetRuntime):CliResu
  if(line==='show inventory')return out(specFor(d)?showInventoryLines(b,d,p=>cliName(d,p)).join('\n'):'');
  if(line==='show install active')return out([stamp,`Node ${rp.slice(3)} [RP]`,`  Boot Partition: xr_lv0`,`  Active Packages: 1`,`    ${mKeyPkg(d)}-${ver} version=${ver} [Boot image]`].join('\n'));
  if(line==='show running-config'||line==='show run')return out([stamp,iosxrRunning(d)].join('\n'));
- if((m=line.match(/^show (?:running-config|run) (username|router|interface|ntp|logging|snmp-server|ssh)(?: (\S+))?$/i))){
+ if((m=line.match(/^show (?:running-config|run) (username|router|interface|ntp|logging|snmp-server|ssh|vrf|mpls)(?: (\S+))?$/i))){
   const kw=m[1].toLowerCase(),arg=m[2]?.toLowerCase(),L=iosxrRunning(d).split('\n'),kept:string[]=[];let keep=false;
   for(const l of L){if(!/^\s/.test(l)&&l!=='!'){keep=l.toLowerCase().startsWith(kw)&&(!arg||l.toLowerCase().includes(arg));}if(keep)kept.push(l);}
   return out([stamp,'Building configuration...',`!! IOS XR Configuration ${ver}`,...(kept.length?kept:['% No such configuration item(s)']),'end'].join('\n'));
@@ -275,6 +283,55 @@ function xrShow(b:Board,d:Device,s:XrSession,line:string,rt?:NetRuntime):CliResu
  if(line==='show cdp neighbors'||line==='show cdp')return out([stamp,S.showCdp(b,d,false)].join('\n'));
  if(line==='show cdp neighbors detail')return out([stamp,S.showCdp(b,d,true)].join('\n'));
  if(/^show logging( last \d+)?$/.test(line))return out([stamp,`Syslog logging: enabled (0 messages dropped, 0 flushes, 0 overruns)`,...ports(d).filter(p=>portStat(b,d,p).state==='up'&&!d.disabled.includes(p)).slice(0,10).map(p=>`${rp}:Dec 18 08:00:01.120 UTC: ifmgr[241]: %PKT_INFRA-LINK-3-UPDOWN : Interface ${cliName(d,p)}, changed state to Up`)].join('\n'));
+ if(/^show environment(?: (temperature|power|fans|leds))?$/i.test(line)){
+  return out([stamp,'Location          TEMPERATURE   Value (deg C)   Crit    Major   Minor','----------------------------------------------------------------------',`${rp.slice(3).padEnd(18)}Inlet         25.4            65      55      48`,`${rp.slice(3).padEnd(18)}CPU/NP        46.0            105     95      85`,'','Power Module      Type               Status        Output (W)','-------------------------------------------------------------','0/PM0             AC/HVDC-2000W      OK            384','0/PM1             AC/HVDC-2000W      OK            380','','Fan Tray          Status        Speed (RPM)','-------------------------------------------','0/FT0             OPERATIONAL   5400'].join('\n'));
+ }
+ if(/^show redundancy(?: summary)?$/i.test(line)){
+  const dual=String(d.modelKey??'')==='cisco-8808';
+  return out([stamp,'    Active Node     Standby Node',`    -----------     ------------`,`    ${rp.slice(3).padEnd(15)} ${dual?'0/RP1/CPU0 (READY, NSR-Ready)':'N/A (Single-RP Platform)'}`].join('\n'));
+ }
+ if(line==='show route summary'||line==='show ip route summary'){
+  const rs=(rt?rt.routes(b,d.id):S.computeRoutes(b,d));
+  const cnt=(re:RegExp)=>rs.filter(r=>re.test(r.code)).length;
+  return out([stamp,'Route Source                     Routes     Backup     Deleted     Memory(bytes)',`connected                        ${String(cnt(/^C$/)).padEnd(10)} 0          0           ${cnt(/^C$/)*288}`,`local                            ${String(cnt(/^L$/)).padEnd(10)} 0          0           ${cnt(/^L$/)*288}`,`static                           ${String(cnt(/^S/)).padEnd(10)} 0          0           ${cnt(/^S/)*288}`,`ospf ${String(n.ospf?.pid??1).padEnd(27)} ${String(cnt(/^O/)).padEnd(10)} 0          0           ${cnt(/^O/)*288}`,`bgp ${String(n.bgp?.asn??65000).padEnd(28)} ${String(cnt(/^B/)).padEnd(10)} 0          0           ${cnt(/^B/)*288}`,`isis ${String(n.isis?.tag??'CORE').padEnd(27)} ${String(cnt(/^i/)).padEnd(10)} 0          0           ${cnt(/^i/)*288}`,`Total                            ${rs.length}`].join('\n'));
+ }
+ if(line==='show ipv6 route'||line==='show route ipv6'){
+  const r6=(rt as {routes6?:(b:Board,id:string)=>{code:string;prefix:string;len:number;nextHop?:string;iface:string;ad:number;metric:number}[]}|undefined)?.routes6?.(b,d.id)??[];
+  return out([stamp,'IPv6 Routing Table - default',...r6.filter(r=>r.code!=='L').map(r=>r.code==='C'?`C    ${r.prefix}/${r.len} is directly connected, 01:12:04, ${cliName(d,resolveIf(d,r.iface)??r.iface)}`:`${r.code.padEnd(4)} ${r.prefix}/${r.len} [${r.ad}/${r.metric}] via ${r.nextHop}, 01:12:04`)].join('\n'));
+ }
+ if(/^show bgp (vpnv4|ipv6) unicast summary$|^show bgp l2vpn evpn summary$/i.test(line)){
+  const bg=n.bgp;if(!bg)return out('% BGP instance "default" not configured');
+  const af=/vpnv4/i.test(line)?'VPNv4 Unicast':/evpn/i.test(line)?'L2VPN EVPN':'IPv6 Unicast';
+  return out([stamp,`BGP router identifier ${bg.routerId??'0.0.0.0'}, local AS number ${bg.asn}`,`Address Family: ${af}`,'Neighbor        Spk     AS MsgRcvd MsgSent   TblVer  InQ OutQ  Up/Down  St/PfxRcd',...bg.neighbors.map(nb=>`${nb.ip.padEnd(16)}0  ${String(nb.remoteAs).padStart(7)}       42       42        1    0    0 01:12:04 0`)].join('\n'));
+ }
+ if(line==='show ospf database'||line==='show ip ospf database'){
+  if(!n.ospf)return out('% OSPF: Router process not configured');
+  return out([stamp,S.ospfDatabase(b,d,rt)].join('\n'));
+ }
+ if(line==='show mpls ldp neighbor'||line==='show mpls ldp interface'||line==='show mpls forwarding'){
+  const mp=(n as {mpls?:{ldp?:boolean;ifs?:string[]}}).mpls;
+  if(line.endsWith('forwarding'))return out([stamp,'Local  Outgoing    Prefix             Outgoing     Next Hop        Bytes','Label  Label       or ID              Interface                    Switched','------ ----------- ------------------ ------------ --------------- ------------',...(mp?.ldp?['24000  Pop         10.255.255.0/24    Gi0/0/0/0    point2point     0']:[])].join('\n'));
+  return out([stamp,mp?.ldp?`LDP Router-ID: ${n.ospf?.routerId??n.bgp?.routerId??'1.1.1.1'} (${(mp.ifs??[]).length} LDP interfaces active)`:'% MPLS LDP is not enabled (configure -> mpls ldp -> commit)'].join('\n'));
+ }
+ if(line==='show l2vpn xconnect')return out([stamp,'Legend: ST = State, UP = Up, DN = Down, AD = Admin Down','XConnect                   Segment 1                       Segment 2                ST','------------------------   -----------------------------   ----------------------   --'].join('\n'));
+ if(line==='show vrf all'||line==='show ipv4 vrf all interface brief'){
+  const vrfs=Object.entries((n as {vrfs?:Record<string,{rd?:string}>}).vrfs??{});
+  return out([stamp,'VRF                  RD                  RT-Import          RT-Export','-------------------  ------------------  -----------------  -----------------','default              not set             -                  -',...vrfs.map(([nm,v])=>`${nm.padEnd(21)}${(v.rd??'auto').padEnd(20)}auto               auto`)].join('\n'));
+ }
+ if(line==='show hsrp'||line==='show vrrp'){
+  const want=line.endsWith('hsrp')?'hsrp':'vrrp',fh=((n as {xrFhrp?:XrFhrp[]}).xrFhrp??[]).filter(x=>x.proto===want&&x.iface);
+  return out([stamp,`Interface          Grp  Pri  Time  State    Active addr     Standby addr    Group addr`,...fh.map(x=>`${(x.iface??'-').padEnd(19)}${String(x.group??1).padEnd(5)}${String(x.priority??100).padEnd(5)}3     Active   local           unknown         ${x.vip??'0.0.0.0'}`)].join('\n'));
+ }
+ if(line==='show ntp status'||line==='show ntp associations'){
+  const svs=n.services?.ntp?.servers??[];
+  return out([stamp,svs.length?`Clock is synchronized, stratum 3, reference is ${svs[0]}\nnominal freq is 1000.0000 Hz, actual freq is 1000.0001 Hz`:'Clock is unsynchronized, stratum 16, no reference clock'].join('\n'));
+ }
+ if(line==='show clock')return out(`*${new Date().toTimeString().slice(0,8)}.104 UTC ${new Date().toDateString()}`);
+ if(line==='show processes cpu')return out([stamp,'CPU utilization for one minute: 3%; five minutes: 3%; fifteen minutes: 2%','  PID    1Min    5Min   15Min Process','    1      0%      0%      0% kernel','  241      1%      1%      1% bgp','  318      1%      1%      0% ospf'].join('\n'));
+ if(line==='show memory summary')return out([stamp,'Physical Memory: 16384M total (11920M available)',' Application Memory : 15800M (11920M available)'].join('\n'));
+ if(line==='show users')return out([stamp,'   Line            User                 Service  Conns   Idle        Location','*  con0/RP0/CPU0   admin                hardware     0  00:00:00'].join('\n'));
+ if(line==='show ssh')return out([stamp,`SSH Server: ${n.services?.ssh?.enabled?'v2 Enabled':'Disabled'}`].join('\n'));
+ if(line==='show snmp')return out([stamp,`SNMP agent: ${(n.services?.snmp?.communities?.length??0)>0?'Enabled':'Disabled'}`].join('\n'));
  if((m=line.match(/^ping (?:ipv4 )?(\S+)$/))){if(!rt)return out('% network engine not loaded');const ip=isIp(m[1])?m[1]:rt.resolve(b,m[1]);if(!ip)return out(`% Bad hostname or protocol-address: ${m[1]}`);const r=rt.ping(b,d.id,ip,{count:5}),t=pingTally(r.events,d.id,5,r.ok);
   return out([stamp,`Type escape sequence to abort.`,`Sending 5, 100-byte ICMP Echos to ${ip}, timeout is 2 seconds:`,t.marks,`Success rate is ${t.replies*20} percent (${t.replies}/5), round-trip min/avg/max = 1/1/2 ms`].join('\n'),{events:r.events});}
  if((m=line.match(/^traceroute (?:ipv4 )?(\S+)$/))){if(!rt)return out('% network engine not loaded');const ip=isIp(m[1])?m[1]:rt.resolve(b,m[1]);if(!ip)return out(`% Bad hostname: ${m[1]}`);const r=rt.traceroute(b,d.id,ip);
@@ -298,7 +355,9 @@ export function runIosXr(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
   const L=base.output.split('\n'),k=pm[2].toLowerCase(),idx=L.findIndex(l=>re.test(l));
   return {...base,output:(k==='include'?L.filter(l=>re.test(l)):k==='exclude'?L.filter(l=>!re.test(l)):idx>=0?L.slice(idx):[]).join('\n')};
  }
- if(!line0||line0.startsWith('!'))return out('');
+ if(!line0)return out('');
+ if(raw==='!'&&mode!=='exec')return out('',b,{xrMode:'config',xrPort:undefined,xrVrf:undefined,xrFhrpCtx:undefined});
+ if(line0.startsWith('!'))return out('');
  const line=line0.replace(/^do\s+/i,'');
  if(line0==='enable')return out('');
  if(line==='help'||line==='?')return out(mode==='exec'?['Exec commands:','  configure              Enter configuration mode','  terminal length <0..512>  Set lines per screen (0 disables paging)','  show ipv4 interface brief | show interfaces | show route | show bgp summary | show ospf neighbor','  show platform | show version | show running-config | ping | traceroute'].join('\n'):['Config commands (stage in candidate until `commit`):','  hostname <name> | interface <name> | router static | router ospf <id> | router bgp <asn>','  commit                 Commit the configuration changes to running','  show commit changes diff  Show candidate diff','  abort                  Discard uncommitted changes and exit','  root                   Exit to top-level global config','  end                    Exit configuration mode'].join('\n'));
@@ -392,10 +451,34 @@ export function runIosXr(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
   if(mode==='isis-if')return out('',b,{xrMode:'isis',xrPort:undefined});
   if(mode==='isis-af')return out('',b,{xrMode:'isis'});
   if(mode==='static-af')return out('',b,{xrMode:'static'});
-  return out('',b,{xrMode:'config',xrPort:undefined});
+  if(mode==='vrf-af')return out('',b,{xrMode:'vrf'});
+  return out('',b,{xrMode:'config',xrPort:undefined,xrVrf:undefined});
  }
 
  const candDev=():Device=>xs.xrCand?{...d,net:xs.xrCand.net,disabled:xs.xrCand.disabled,name:xs.xrCand.name??d.name}:d;
+
+ if((m=line0.match(/^vrf (\S+)$/i))&&mode!=='if'){const vn=m[1];return stage(c=>{const vs=((c.net as {vrfs?:Record<string,{rd?:string}>}).vrfs??={});vs[vn]??={};},{xrMode:'vrf',xrVrf:vn});}
+ if(mode==='vrf'||mode==='vrf-af'){
+  if(/^address-family ipv[46] unicast$/i.test(line0))return out('',b,{xrMode:'vrf-af'});
+  if((m=line0.match(/^rd (\S+)$/i))&&xs.xrVrf)return stage(c=>{const vs=((c.net as {vrfs?:Record<string,{rd?:string}>}).vrfs??={});(vs[xs.xrVrf!]??={}).rd=m![1];});
+  if(/^import|^export|^route-target /i.test(line0))return out('');
+ }
+ if(/^mpls ldp$/i.test(line0))return stage(c=>{((c.net as {mpls?:{ldp?:boolean;ifs?:string[]}}).mpls??={}).ldp=true;},{xrMode:'mpls-ldp'});
+ if(mode==='mpls-ldp'){
+  if(/^router-id \S+$/i.test(line0))return out('');
+  if((m=line0.match(/^interface (\S+)$/i)))return stage(c=>{const mp=((c.net as {mpls?:{ldp?:boolean;ifs?:string[]}}).mpls??={ldp:true});mp.ifs=[...new Set([...(mp.ifs??[]),m![1]])];});
+ }
+ if((m=line0.match(/^router (hsrp|vrrp)$/i))){const pr=m[1].toLowerCase() as 'hsrp'|'vrrp';return stage(c=>{const fh=((c.net as {xrFhrp?:XrFhrp[]}).xrFhrp??=[]);if(!fh.some(x=>x.proto===pr))fh.push({proto:pr});},{xrMode:'fhrp',xrFhrpCtx:{proto:pr}});}
+ if(mode==='fhrp'&&xs.xrFhrpCtx){
+  const ctx=xs.xrFhrpCtx;
+  if((m=line0.match(/^interface (\S+)$/i)))return stage(c=>{const fh=((c.net as {xrFhrp?:XrFhrp[]}).xrFhrp??=[]);if(!fh.some(x=>x.proto===ctx.proto&&x.iface===m![1]))fh.push({proto:ctx.proto,iface:m![1],group:1});},{xrFhrpCtx:{...ctx,iface:m[1],group:1}});
+  if(/^address-family ipv4$/i.test(line0))return out('');
+  if((m=line0.match(/^(?:hsrp|vrrp) (\d+)(?: ipv4 (\S+))?$/i)))return stage(c=>{const fh=((c.net as {xrFhrp?:XrFhrp[]}).xrFhrp??=[]);const e=fh.find(x=>x.proto===ctx.proto&&x.iface===ctx.iface)??(fh.push({proto:ctx.proto,iface:ctx.iface}),fh[fh.length-1]);e.group=+m![1];if(m![2])e.vip=m![2];},{xrFhrpCtx:{...ctx,group:+m[1]}});
+  if((m=line0.match(/^address (\S+)$/i)))return stage(c=>{const fh=((c.net as {xrFhrp?:XrFhrp[]}).xrFhrp??=[]);const e=fh.find(x=>x.proto===ctx.proto&&x.iface===ctx.iface);if(e)e.vip=m![1];});
+  if((m=line0.match(/^priority (\d+)$/i)))return stage(c=>{const fh=((c.net as {xrFhrp?:XrFhrp[]}).xrFhrp??=[]);const e=fh.find(x=>x.proto===ctx.proto&&x.iface===ctx.iface);if(e)e.priority=+m![1];});
+  if(/^preempt$/i.test(line0))return stage(c=>{const fh=((c.net as {xrFhrp?:XrFhrp[]}).xrFhrp??=[]);const e=fh.find(x=>x.proto===ctx.proto&&x.iface===ctx.iface);if(e)e.preempt=true;});
+ }
+ if(/^(lldp|cdp)$/i.test(line0))return out('');
 
  // Top-level config statements allowed from any submode in IOS XR (implicit context switch, just like real XR!)
  if((m=line0.match(/^hostname (\S+)$/i)))return stage(c=>{c.name=m![1];},{xrMode:'config'});
@@ -485,6 +568,8 @@ export function runIosXr(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
    return out('');
   }
   if((m=line0.match(/^(no )?description(?: (.+))?$/i)))return stage(c=>{const ic=((c.net.ifaces??={})[kp]??={});if(m![1])delete ic.description;else ic.description=m![2];});
+  if((m=line0.match(/^vrf (\S+)$/i)))return stage(c=>{const ic=((c.net.ifaces??={})[kp]??={}) as {vrf?:string};ic.vrf=m![1];});
+  if(/^no vrf(?:\s+\S+)?$/i.test(line0))return stage(c=>{const ic=(c.net.ifaces??{})[kp] as {vrf?:string}|undefined;if(ic)delete ic.vrf;});
   if((m=line0.match(/^mtu (\d+)$/i)))return stage(c=>{((c.net.ifaces??={})[kp]??={}).mtu=+m![1];});
   if((m=line0.match(/^(?:ipv4|ip) address (\S+)(?: (\S+))?$/i))){
    const pc=m[2]?{ip:m[1],mask:m[2]}:parseCidr(m[1]);if(!pc||!isIp(pc.ip)||!isMask(pc.mask))return out('% Bad IPv4 address');

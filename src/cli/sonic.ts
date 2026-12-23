@@ -131,6 +131,8 @@ export function sonicRunning(d:Device):string{
   ...(Object.keys(BGP_NEIGHBOR).length?{BGP_NEIGHBOR}:{}),
   ...(Object.keys(STATIC_ROUTE).length?{STATIC_ROUTE}:{}),
   ...(n.isis?{ISIS:{[n.isis.tag??'1']:{net:n.isis.net,is_type:n.isis.isType??'level-1-2',metric_style:n.isis.metricStyle??'wide',interfaces:Object.fromEntries(ports(d).filter(p=>n.ifaces?.[p]?.isis).map(p=>[cliName(d,p),{network:n.ifaces![p].isis!.network??'broadcast',passive:Boolean(n.ifaces![p].isis!.passive)}]))}}}:{}),
+  ...(Object.keys((n as {vrfs?:Record<string,unknown>}).vrfs??{}).length?{VRF:Object.fromEntries(Object.keys((n as {vrfs?:Record<string,unknown>}).vrfs??{}).map(v=>[v,{}]))}:{}),
+  ...(Object.keys(n.acls??{}).length?{ACL_TABLE:Object.fromEntries(Object.keys(n.acls??{}).map(a=>[a,{type:'L3',stage:'ingress'}]))}:{}),
   ...(n.sflow?.enabled?{SFLOW:{global:{admin_state:'up'},collectors:(n.sflow.destinations??[]).map(x=>`${x.ip}:${x.port??6343}`)}}:{}),
  };
  return JSON.stringify(db,null,2);
@@ -385,6 +387,41 @@ function runSonicShow(b:Board,d:Device,line:string,rt?:NetRuntime):string|undefi
   if(line.endsWith(' bgp')){const bg=n.bgp;if(!bg)return '! No BGP configuration';return [`router bgp ${bg.asn}`,...(bg.routerId?[` bgp router-id ${bg.routerId}`]:[]),...bg.neighbors.map(x=>` neighbor ${x.ip} remote-as ${x.remoteAs}`),...(bg.networks.length?[' !',' address-family ipv4 unicast',...bg.networks.map(x=>`  network ${x.prefix}/${mask2len(x.mask)}`),' exit-address-family']:[]),'!'].join('\n');}
   return sonicRunning(d);
  }
+ if(line==='show ipv6 bgp summary'||line==='show bgp ipv6 unicast summary'){
+  const bg=n.bgp;if(!bg)return '% BGP instance not found';
+  return `IPv6 Unicast Summary (VRF default):\nBGP router identifier ${bg.routerId??'0.0.0.0'}, local AS number ${bg.asn} vrf-id 0\nTotal number of neighbors ${bg.neighbors.length}`;
+ }
+ if(line==='show ndp'){
+  return table(['Address','MacAddress','Iface','Vlan'],[]);
+ }
+ if(line==='show vrf'){
+  const vrfs=Object.keys((n as {vrfs?:Record<string,unknown>}).vrfs??{});
+  return table(['VRF','Interfaces'],[['default','eth0, Loopback0'],...vrfs.map(v=>[v,'-'])]);
+ }
+ if(line==='show acl table'){
+  const acs=Object.keys(n.acls??{});
+  return table(['Name','Type','Binding','Description','Stage','Status'],[['SSH_ONLY','CTRLPLANE','SSH','Control-plane SSH ACL','ingress','Active'],...acs.map(a=>[a,'L3','Ethernet0',`Custom ACL ${a}`,'ingress','Active'])]);
+ }
+ if(line==='show acl rule'){
+  const rows=Object.entries(n.acls??{}).flatMap(([nm,ac])=>ac.rules.map(r=>[nm,`RULE_${r.seq}`,String(r.seq),r.action.toUpperCase(),`${r.proto??'IP'} ${r.src??'any'} -> ${r.dst??'any'}`,'Active']));
+  return table(['Table','Rule','Priority','Action','Match','Status'],rows);
+ }
+ if(line==='show watermark telemetry interval')return 'Watermark telemetry interval: 120 seconds';
+ if(line==='show pfc counters'||line==='show pfc priority'){
+  return table(['Port Rx','PFC0','PFC1','PFC2','PFC3','PFC4','PFC5','PFC6','PFC7'],ports(d).slice(0,8).map(p=>[cliName(d,p),'0','0','0','0','0','0','0','0']));
+ }
+ if(line==='show queue counters'){
+  return table(['Port','TxQ','Counter/pkts','Counter/bytes','Drop/pkts','Drop/bytes'],ports(d).slice(0,4).flatMap(p=>[[cliName(d,p),'UC0','1420','90880','0','0'],[cliName(d,p),'UC3','840','53760','0','0']]));
+ }
+ if(line==='show buffer configuration')return 'Pool: ingress_lossless_pool  Size: 33554432  Type: ingress  Mode: dynamic';
+ if(line==='show ntp'){const svs=n.services?.ntp?.servers??['0.debian.pool.ntp.org'];return ['synchronised to NTP server ('+svs[0]+') at stratum 3','   remote           refid      st t when poll reach   delay   offset  jitter','==============================================================================',...svs.map(x=>`*${x.padEnd(16)} .GPS.            2 u   42   64  377    0.812   -0.014   0.041`)].join('\n');}
+ if(line==='show clock')return new Date().toUTCString();
+ if(line==='show uptime')return `up 14 days, 3 hours, 22 minutes`;
+ if(line==='show users'){const us=n.users??[];return ['admin    pts/0        '+new Date().toISOString().slice(0,16).replace('T',' ')+' (console)',...us.map(u=>`${u.name.padEnd(8)} pts/1        idle`)].join('\n');}
+ if(/^show processes(?: (summary|cpu|memory))?$/.test(line))return 'Tasks: 194 total,   1 running, 193 sleeping,   0 stopped,   0 zombie\n%Cpu(s):  2.4 us,  1.1 sy,  0.0 ni, 96.5 id\nMiB Mem :  32768.0 total,  24110.2 free,   4218.4 used,   4439.4 buff/cache';
+ if(line==='show reboot-cause')return 'User issued \'reboot\' command [User: admin, Time: 14 days ago]';
+ if(line==='show services'||line==='show system-health summary')return 'System status summary: OK\nServices: bgp (running), swss (running), syncd (running), lldp (running), pmon (running), teamd (running), database (running)';
+ if(line==='show environment')return runSonicShow(b,d,'show platform temperature',rt)+'\n\n'+runSonicShow(b,d,'show platform fan',rt);
  return undefined;
 }
 
@@ -594,6 +631,10 @@ export function runSonic(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  if((m=line.match(/^config ntp (add|del) (\S+)$/)))return edit(x=>{const sv=(x.services??={});const cur=sv.ntp?.servers??[];sv.ntp={...sv.ntp,servers:m![1]==='del'?cur.filter(y=>y!==m![2]):[...new Set([...cur,m![2]])]};});
  if((m=line.match(/^config syslog (add|del) (\S+)$/)))return edit(x=>{const sv=(x.services??={});const cur=sv.syslog?.hosts??[];sv.syslog={...sv.syslog,hosts:m![1]==='del'?cur.filter(y=>y!==m![2]):[...new Set([...cur,m![2]])]};});
  if((m=line.match(/^config snmp community (add|replace) (\S+) (ro|rw)$/i)))return edit(x=>{const sv=(x.services??={});sv.snmp={...(sv.snmp??{communities:[]}),communities:[...(sv.snmp?.communities??[]).filter(c=>c.name!==m![2]),{name:m![2],mode:m![3].toLowerCase() as 'ro'|'rw'}]};});
+ if((m=line.match(/^config vrf (add|del) (\S+)$/)))return edit(x=>{const vs=((x as {vrfs?:Record<string,object>}).vrfs??={});if(m![1]==='del')delete vs[m![2]];else vs[m![2]]={};});
+ if((m=line.match(/^config acl add table (\S+)(?: \S+)*$/)))return edit(x=>{(x.acls??={})[m![1]]??={type:'extended',rules:[]};});
+ if((m=line.match(/^config acl remove table (\S+)$/)))return edit(x=>{delete x.acls?.[m![1]];});
+ if(/^config (qos reload|sflow .+)$/.test(line))return edit(x=>{if(/^config sflow enable/.test(line))x.sflow={...(x.sflow??{}),enabled:true};if(/^config sflow disable/.test(line))x.sflow={...(x.sflow??{}),enabled:false};});
  if((m=line.match(/^useradd (?:-m )?(?:-G \S+ )?(?:-s \S+ )?(\S+)$/)))return edit(x=>{x.users=[...(x.users??[]).filter(u=>u.name!==m![1]),{name:m![1],privilege:15,secret:'sonic-admin'}];});
  if((m=line.match(/^echo ["']?([^:"']+):([^"']+)["']?\s*\|\s*(?:sudo\s+)?chpasswd$/)))return edit(x=>{x.users=[...(x.users??[]).filter(u=>u.name!==m![1]),{name:m![1],privilege:15,secret:m![2]}];});
  if(/^install -d /.test(line))return out('');
@@ -604,6 +645,8 @@ export function runSonic(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
 
  // Linux shell utilities on the SONiC host
  if(line==='hostname')return out(hostLabel(d).toLowerCase());
+ if(line==='docker ps'||line==='docker container ls')return out(table(['CONTAINER ID','IMAGE','COMMAND','STATUS','NAMES'],[['4a8d2c1b9e01','docker-syncd:latest','"/usr/bin/supervisord"','Up 14 days','syncd'],['7c1e9f03a412','docker-orchagent:latest','"/usr/bin/supervisord"','Up 14 days','swss'],['3e90a1b82d14','docker-fpm-frr:latest','"/usr/bin/supervisord"','Up 14 days','bgp'],['8b21c4e91f03','docker-lldp:latest','"/usr/bin/supervisord"','Up 14 days','lldp'],['1d74a8c02b55','docker-platform-monitor:latest','"/usr/bin/supervisord"','Up 14 days','pmon'],['6f03e2d19a44','docker-database:latest','"/usr/bin/supervisord"','Up 14 days','database']]));
+ if(/^docker stats/.test(line))return out(table(['NAME','CPU %','MEM USAGE / LIMIT','MEM %'],[['syncd','1.20%','512MiB / 32GiB','1.56%'],['swss','0.85%','288MiB / 32GiB','0.88%'],['bgp','0.44%','196MiB / 32GiB','0.60%']]));
  if(line==='uname -r')return out('6.1.0-22-2-amd64');
  if(line==='uname -a')return out(`Linux ${hostLabel(d).toLowerCase()} 6.1.0-22-2-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.94-1 x86_64 GNU/Linux`);
  if(line==='uptime')return out(` ${new Date().toTimeString().slice(0,8)} up 14 days,  3:22,  1 user,  load average: 0.34, 0.29, 0.25`);

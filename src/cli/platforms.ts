@@ -5,8 +5,10 @@
    - MikroTik CCR2004-16G-2S+ (RouterOS v7 CLI: hierarchical /ip, /interface, /routing ospf|bgp|isis, /export) */
 import {ports,type Board,type Device} from '../board.ts';
 import type {NetRuntime,LoadBalancer} from '../net/types.ts';
-import {cliName,cloneNet,hostLabel,isIp,isMask,linkUp,mask2len,netOf,parseCidr,patchDevice,resolveIf,serialOf,uptimeOf} from './common.ts';
+import {cliName,cloneNet,extOf,hostLabel,isIp,isMask,linkUp,mask2len,netOf,parseCidr,patchDevice,resolveIf,serialOf,uptimeOf} from './common.ts';
+import {fmtMac,macFor,portStat} from '../portTelemetry.ts';
 import {runningImage} from './firmware.ts';
+import {neighbors} from './show.ts';
 import type {CliResult,CliSession} from './ios.ts';
 
 const pushHist=(s:CliSession,raw:string):CliSession=>({...s,history:[...(s.history??[]),raw].slice(-80)});
@@ -37,6 +39,8 @@ export function f5Prompt(d:Device,s:CliSession):string{
 export function f5Running(d:Device):string{
  const n=d.net??{};const fx=(n as {f5?:F5Extra}).f5??{};
  const L:string[]=[`#TMSH-VERSION: ${runningImage(d)?.version??'17.1.1.4'}`,`sys global-settings { hostname ${hostLabel(d)}.local }`];
+ if(n.services?.ntp?.servers?.length)L.push(`sys ntp { servers { ${n.services.ntp.servers.join(' ')} } }`);
+ if(n.nameServers?.length)L.push(`sys dns { name-servers { ${n.nameServers.join(' ')} } }`);
  for(const [k,v] of Object.entries(fx.vlans??{}))L.push(`net vlan /Common/${k} { tag ${v.tag}${v.iface?` interfaces { ${v.iface} { ${v.tagged?'tagged':'untagged'} } }`:''} }`);
  for(const p of ports(d)){const ic=n.ifaces?.[p],dis=d.disabled.includes(p);if(ic?.description||dis)L.push(`net interface ${cliName(d,p)} {${ic?.description?` description "${ic.description}"`:''}${dis?' disabled':''} }`);}
  for(const p of ports(d)){const ic=n.ifaces?.[p];if(ic?.ip&&ic?.mask)L.push(`net self /Common/SELF_${cliName(d,p)} { address ${ic.ip}/${mask2len(ic.mask)} interface ${cliName(d,p)} allow-service default }`);}
@@ -53,6 +57,19 @@ export function runF5(b:Board,d:Device,s0:CliSession,raw0:string,rt?:NetRuntime)
  if(raw==='bash')return out('',b,{...s,f5Bash:true} as CliSession);
  if(raw==='tmsh')return out('',b,{...s,f5Bash:false} as CliSession);
  if(raw==='exit'||raw==='quit')return (s as {f5Bash?:boolean}).f5Bash?out('',b,{...s,f5Bash:false} as CliSession):out('');
+ if((s as {f5Bash?:boolean}).f5Bash&&!/^tmsh\s/i.test(raw)){
+  if(raw==='uname -a')return out(`Linux ${hostLabel(d)}.local 3.10.0-862.14.4.el7.ve.x86_64 #1 SMP x86_64 GNU/Linux`);
+  if(raw==='uptime')return out(` ${new Date().toTimeString().slice(0,8)} up ${uptimeOf(d).text}, 1 user, load average: 0.18, 0.15, 0.12`);
+  if(/^ip (-br )?(a|addr|address)( show)?$|^ifconfig$/.test(raw))return out(['1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536','    inet 127.0.0.1/8 scope host lo',...ports(d).filter(p=>p!=='Mgmt0').flatMap((p,i)=>{const ic=d.net?.ifaces?.[p];return [`${i+2}: ${cliName(d,p)}: <BROADCAST,MULTICAST${linkUp(b,d,p)?',UP,LOWER_UP':''}> mtu 1500`,...(ic?.ip&&ic.mask?[`    inet ${ic.ip}/${mask2len(ic.mask)} scope global ${cliName(d,p)}`]:[])];})].join('\n'));
+  if(/^ip (r|route)( show)?$/.test(raw))return out((rt?.routes(b,d.id)??[]).filter(r=>r.code!=='L').map(r=>r.code==='C'?`${r.prefix}/${mask2len(r.mask)} dev ${r.iface??'1.1'} scope link`:`${r.prefix==='0.0.0.0'?'default':`${r.prefix}/${mask2len(r.mask)}`} via ${r.nextHop}`).join('\n'));
+  if(raw==='df -h')return out('Filesystem      Size  Used Avail Use% Mounted on\n/dev/mapper/vg--db--vda-set.1.root  20G  4.8G   14G  26% /\n/dev/mapper/vg--db--vda-dat.share   30G  2.1G   26G   8% /shared');
+  if(raw==='free -m'||raw==='free -h')return out('              total        used        free      shared  buff/cache   available\nMem:          32768        8420       18112         512        6236       23800');
+  if(raw==='bigstart status')return out('bigd         run (pid 4812) 14 days\nmcpd         run (pid 4401) 14 days\ntmm          run (pid 5120) 14 days\nhttpd        run (pid 4910) 14 days');
+  let bm=raw.match(/^ping\s+(?:-c\s+\d+\s+)?(\S+)$/i);if(bm){const r=pingFmt(b,d,bm[1],rt);return out(r.output,b,s,r.events);}
+  bm=raw.match(/^traceroute\s+(\S+)$/i);if(bm){const r=traceFmt(b,d,bm[1],rt);return out(r.output,b,s,r.events);}
+  if(raw==='help'||raw==='?')return out('F5 BIG-IP bash shell: tmsh | bigstart status | ip a | ip route | df -h | free -m | uname -a | uptime | ping <host> | exit');
+  return out(`-bash: ${raw.split(/\s+/)[0]}: command not found`);
+ }
  if(/^(\?|help)$/i.test(raw))return out('TMSH commands: show /sys version | show /net interface | show /net self | show /net route | show /ltm virtual | show /ltm pool | list /ltm | create /net self <N> address <IP/LEN> interface <1.1> | create /net route default gw <IP> | create /ltm pool <P> members add { <IP:PORT> ... } monitor http | create /ltm virtual <V> destination <VIP:PORT> ip-protocol tcp pool <P> source-address-translation { type automap } | save /sys config | ping <DST>');
  let m=raw.match(/^ping\s+(\S+)$/i);if(m){const r=pingFmt(b,d,m[1],rt);return out(r.output,b,s,r.events);}
  m=raw.match(/^traceroute\s+(\S+)$/i);if(m){const r=traceFmt(b,d,m[1],rt);return out(r.output,b,s,r.events);}
@@ -61,6 +78,37 @@ export function runF5(b:Board,d:Device,s0:CliSession,raw0:string,rt?:NetRuntime)
  const cmd=raw.replace(/^tmsh\s+/i,'').trim();
  if(/^show\s+\/?sys\s+version$/i.test(cmd)){const fw=runningImage(d);return out(`Sys::Version\nMain Package\n  Product     BIG-IP\n  Version     ${fw?.version??'17.1.1.4'}\n  Build       0.0.9\n  Edition     Point Release 4\n  Platform    F5 rSeries r2800 (F5OS-A 1.8.0)\n  Serial      ${serialOf(d,'F5S')}\n  Uptime      ${uptimeOf(d).text}`);}
  if(/^show\s+\/?sys\s+hardware$/i.test(cmd))return out(`Sys::Hardware\nPlatform\n  Name           BIG-IP r2800 (1RU)\n  Ports          8x 10/25G SFP28 (1.1-1.8), 2x 40/100G QSFP28 (2.1-2.2)\n  PSU            Dual 850W Hot-Swap Redundant`);
+ if(/^show\s+\/?sys\s+cpu$/i.test(cmd))return out('Sys::System CPU Information\n  Utilization (5s / 1m / 5m):  3% / 4% / 3%\n  TMM CPU Cores             :  8 Dedicated x86_64 Cores');
+ if(/^show\s+\/?sys\s+memory$/i.test(cmd))return out('Sys::System Memory Information\n  Memory Used (bytes)  Total     Used      Available\n  TMM Allocator        24.0G     4.2G      19.8G\n  Linux Host           32.0G     8.4G      23.6G');
+ if(/^show\s+\/?sys\s+clock$/i.test(cmd))return out(`Sys::Clock\n${new Date().toUTCString()}`);
+ if(/^show\s+\/?sys\s+license$/i.test(cmd))return out(`Sys::License\nLicensed Version    ${runningImage(d)?.version??'17.1.1.4'}\nRegistration Key    F5-R2800-LTM-DNS-AFM-ACTIVE\nActive Modules      LTM, APM, AFM, DNS (BIG-IP Best Bundle)`);
+ if(/^show\s+\/?sys\s+performance\s+all-stats$/i.test(cmd)){const ss=(rt?.lbStatus?.(b,d.id)??[]).reduce((a,v)=>a+v.servers.reduce((k,x)=>k+x.sessions,0),0);return out(`Sys::Performance\nConnections     Current: ${ss}   Average: ${ss}   Max: ${Math.max(12,ss)}\nThroughput(bps) In: ${ss*64000}   Out: ${ss*62000}\nCPU Utilization 4%`);}
+ if(/^show\s+\/?sys\s+failover$/i.test(cmd))return out(`Failover active for ${uptimeOf(d).text} (Standalone / Active)`);
+ if(/^show\s+\/?cm\s+sync-status$/i.test(cmd))return out('----------------------------------------------------------------------------\nCM::Sync Status\n----------------------------------------------------------------------------\nColor    green\nStatus   Standalone\nSummary  1 device in device group (in sync)');
+ if(/^show\s+\/?sys\s+connection$/i.test(cmd)){const st=rt?.lbStatus?.(b,d.id)??[];const rows=st.flatMap(v=>v.servers.filter(x=>x.sessions>0).map(x=>`any:any  ${v.vip}:${v.port}  ${x.ip}:${x.port}  ${v.proto}  14  (tmm: 0)`));return out([...rows,`Total records returned: ${rows.length}`].join('\n'));}
+ if(/^show\s+\/?net\s+vlan$/i.test(cmd)||/^list\s+\/?net\s+vlan$/i.test(cmd)){const fx=((d.net as {f5?:F5Extra}|undefined)?.f5)??{};const vs=Object.entries(fx.vlans??{});return out(vs.length?vs.map(([k,v])=>`Net::Vlan: ${k}   Tag: ${v.tag}   Interface: ${v.iface??'-'} (${v.tagged?'tagged':'untagged'})`).join('\n'):'No VLANs configured.');}
+ if(/^show\s+\/?net\s+arp$/i.test(cmd)){const a=rt?.arp(b,d.id)??[];return out(['Net::Arp','Name             Address          HWaddress          Vlan              Status',...a.map(x=>`${x.ip.padEnd(16)} ${x.ip.padEnd(16)} ${fmtMac(x.mac).padEnd(18)} /Common/${x.iface.padEnd(9)} resolved`)].join('\n'));}
+ if(/^show\s+\/?net\s+trunk$/i.test(cmd))return out('Net::Trunk: none configured.');
+ if(/^show\s+\/?net\s+lldp-neighbors$/i.test(cmd)){const ns=neighbors(b,d);return out(['Net::LLDP Neighbors','Local Port  Chassis ID         System Name        Remote Port',...ns.map(x=>`${cliName(d,x.p).padEnd(11)} ${fmtMac(macFor(x.peer.id,'')).padEnd(18)} ${hostLabel(x.peer).padEnd(18)} ${cliName(x.peer,x.peerPort)}`)].join('\n'));}
+ if(/^show\s+\/?net\s+fdb$/i.test(cmd))return out('Net::FDB: 0 dynamic entries');
+ if(/^show\s+\/?ltm\s+node(\s+\S+)?$/i.test(cmd)||/^list\s+\/?ltm\s+node$/i.test(cmd)){
+  const fx=((d.net as {f5?:F5Extra}|undefined)?.f5)??{};
+  const ips=[...new Set([...Object.values(fx.nodes??{}),...Object.values(fx.pools??{}).flatMap(p=>p.members.map(m2=>m2.ip))])];
+  return out(ips.length?ips.map(ip=>`Ltm::Node: ${ip}  Availability: available (up)  State: enabled`).join('\n'):'Ltm::Node: none configured.');
+ }
+ if(/^show\s+\/?ltm\s+monitor$/i.test(cmd))return out('Ltm::Monitor: /Common/gateway_icmp (icmp)  Interval: 5s  Timeout: 16s\nLtm::Monitor: /Common/http (http)          Interval: 5s  Timeout: 16s\nLtm::Monitor: /Common/tcp (tcp)            Interval: 5s  Timeout: 16s');
+ if(/^show\s+\/?ltm\s+persistence\s+persist-records$/i.test(cmd))return out('Sys::Persistent Connections\nTotal records returned: 0');
+ if(/^list\s+\/?sys\s+ntp$/i.test(cmd))return out(`sys ntp {\n    servers { ${(d.net?.services?.ntp?.servers??['pool.ntp.org']).join(' ')} }\n    timezone UTC\n}`);
+ if(/^list\s+\/?sys\s+dns$/i.test(cmd))return out(`sys dns {\n    name-servers { ${(d.net?.nameServers??['8.8.8.8']).join(' ')} }\n}`);
+ if(/^list\s+\/?sys\s+snmp$/i.test(cmd))return out(`sys snmp {\n    communities { public { community-name ${(d.net?.services?.snmp?.communities?.[0]?.name)??'public'} access ro } }\n}`);
+ if(/^list\s+\/?auth(\s+user)?$/i.test(cmd)){const us=d.net?.users??[];return out(['auth user admin { role admin shell bash }',...us.map(u=>`auth user ${u.name} { role ${(u.privilege??15)>=15?'admin':'operator'} }`)].join('\n'));}
+ if(/^list\s+\/?sys$/i.test(cmd))return out([`sys global-settings { hostname ${hostLabel(d)}.local }`,`sys ntp { servers { ${(d.net?.services?.ntp?.servers??['pool.ntp.org']).join(' ')} } }`,`sys dns { name-servers { ${(d.net?.nameServers??['8.8.8.8']).join(' ')} } }`].join('\n'));
+ if(/^list\s+\/?net\s+route$/i.test(cmd))return out((d.net?.routes??[]).map(r=>`net route /Common/${r.prefix==='0.0.0.0'?'default':r.prefix} { network ${r.prefix}/${mask2len(r.mask)} gw ${r.nextHop} }`).join('\n')||'No static routes configured.');
+ if(/^list\s+\/?ltm\s+(pool|virtual)$/i.test(cmd))return out(f5Running(d).split('\n').filter(l=>l.startsWith('ltm ')).join('\n')||'(none)');
+ m=cmd.match(/^modify\s+\/?sys\s+ntp\s+servers\s+(?:add|replace-all-with)\s*\{\s*([^}]+)\}$/i);
+ if(m){const svs=m[1].trim().split(/\s+/).filter(Boolean);const n=cloneNet(d);(n.services??={}).ntp={servers:svs};return out('',patchDevice(b,d.id,{net:n}));}
+ m=cmd.match(/^modify\s+\/?sys\s+dns\s+name-servers\s+(?:add|replace-all-with)\s*\{\s*([^}]+)\}$/i);
+ if(m){const ns=m[1].trim().split(/\s+/).filter(Boolean);const n=cloneNet(d);n.nameServers=ns;return out('',patchDevice(b,d.id,{net:n}));}
  if(/^show\s+\/?net\s+interface$/i.test(cmd)){
   const rows=ports(d).filter(p=>p!=='Mgmt0').map(p=>`${cliName(d,p).padEnd(8)} ${(d.disabled.includes(p)?'disabled':linkUp(b,d,p)?'up':'down').padEnd(10)} ${p.startsWith('Fo9')||p.startsWith('Fo10')?'100G':'25G'}   0      0`);
   return out(['-----------------------------------------------------','Net::Interface','Name     Status     Speed  PktsIn PktsOut','-----------------------------------------------------',...rows].join('\n'));
@@ -229,6 +277,8 @@ export function iseRunning(d:Device):string{
  if(h?.gateway)L.push(`ip default-gateway ${h.gateway}`);
  if(n.nameServers?.length)L.push(`ip name-server ${n.nameServers.join(' ')}`);
  for(const s of n.services?.ntp?.servers??[])L.push(`ntp server ${s}`);
+ for(const cm of n.services?.snmp?.communities??[])L.push(`snmp-server community ${cm.name} ${cm.mode}`);
+ for(const lg of n.services?.syslog?.hosts??[])L.push(`logging ${lg}`);
  if(aaa){
   for(const c of aaa.clients??[])L.push(`ise radius-client ${c.name} ip ${c.ip} key ${c.key}`);
   for(const u of aaa.users??[])L.push(`ise user ${u.name} password ${u.password}${u.vlan?` vlan ${u.vlan}`:''}${u.privilege?` priv ${u.privilege}`:''}`);
@@ -322,6 +372,11 @@ export function runIse(b:Board,d:Device,s0:CliSession,raw0:string,rt?:NetRuntime
   }
   m=raw.match(/^ise\s+tacacs\s+(enable|disable)$/i);
   if(m){const n=cloneNet(d);n.services??={};const aaa=n.services.aaa??={enabled:true,radius:true,tacacs:true,clients:[],users:[]};aaa.enabled=true;aaa.tacacs=m[1].toLowerCase()==='enable';return out('',patchDevice(b,d.id,{net:n}));}
+  if(/^clock\s+timezone\s+\S+/i.test(raw)||/^repository\s+\S+/i.test(raw))return out('');
+  m=raw.match(/^snmp-server\s+community\s+(\S+)(?:\s+(ro|rw))?$/i);
+  if(m){const n=cloneNet(d);(n.services??={}).snmp={communities:[{name:m[1],mode:(m[2]??'ro').toLowerCase() as 'ro'|'rw'}]};return out('',patchDevice(b,d.id,{net:n}));}
+  m=raw.match(/^logging\s+(\S+)$/i);
+  if(m&&isIp(m[1])){const n=cloneNet(d);(n.services??={}).syslog={hosts:[m[1]]};return out('',patchDevice(b,d.id,{net:n}));}
   return out(`% Invalid input detected at '${raw}'`);
  }
 
@@ -357,6 +412,25 @@ export function runIse(b:Board,d:Device,s0:CliSession,raw0:string,rt?:NetRuntime
  if(/^show\s+ise\s+radius-clients$/i.test(raw)){const cs=d.net?.services?.aaa?.clients??[];return out(cs.length?['NAD Name         IP Address       Shared Secret','---------------  ---------------  -------------',...cs.map(c=>`${c.name.padEnd(15)}  ${c.ip.padEnd(15)}  ${c.key}`)].join('\n'):'No RADIUS network access devices configured.');}
  if(/^show\s+ise\s+users$/i.test(raw)){const us=d.net?.services?.aaa?.users??[];return out(us.length?['Username         VLAN    Privilege','---------------  ------  ---------',...us.map(u=>`${u.name.padEnd(15)}  ${String(u.vlan??'-').padEnd(6)}  ${u.privilege??15}`)].join('\n'):'No ISE internal identity users configured.');}
  if(/^show\s+ise\s+mab$/i.test(raw)){const ms=d.net?.services?.aaa?.mab??[];return out(ms.length?ms.map(x=>`${x.mac}  VLAN ${x.vlan??'default'}`).join('\n'):'No MAB endpoints configured.');}
+ if(/^show\s+ise\s+sessions$/i.test(raw)){const us=d.net?.services?.aaa?.users??[],ms=d.net?.services?.aaa?.mab??[];return out([`Active RADIUS/802.1X & MAB Sessions: ${us.length+ms.length}`,...us.map((u,i)=>`  Session-${1001+i}  Identity=${u.name.padEnd(14)}  Method=DOT1X   VLAN=${u.vlan??1}   Status=Authz-Success`),...ms.map((x,i)=>`  Session-${2001+i}  Endpoint=${x.mac.padEnd(14)}  Method=MAB     VLAN=${x.vlan??1}   Status=Authz-Success`)].join('\n'));}
+ if(/^show\s+ise\s+posture$/i.test(raw))return out('ISE Posture Service: Enabled\nDefault Posture Policy: Compliant -> PermitAccess, NonCompliant -> Quarantine-VLAN');
+ if(/^show\s+ise\s+trustsec$/i.test(raw))return out('Cisco TrustSec (SGT) Matrix:\n  SGT 2  (TrustSec_Devices)   SGT 4  (Employees)   SGT 16 (Contractors)   SGT 255 (Quarantine)\n  XP/SXPv4 Listener: Enabled (TCP/64999)');
+ if(/^show\s+clock$/i.test(raw))return out(new Date().toUTCString());
+ if(/^show\s+uptime$/i.test(raw))return out(uptimeOf(d).text);
+ if(/^show\s+timezone$/i.test(raw))return out('UTC');
+ if(/^show\s+cpu$/i.test(raw))return out('Processor 0: Intel(R) Xeon(R) Silver 4314 CPU @ 2.40GHz (16 cores / 32 threads)\nCPU utilization: user 4.1%, system 1.8%, idle 94.1%');
+ if(/^show\s+memory$/i.test(raw))return out('Total memory:   65536 MB\nUsed memory:    18432 MB (28%)\nFree memory:    47104 MB (72%)');
+ if(/^show\s+disks$/i.test(raw))return out('disk: /dev/sda (RAID-1 2x 600GB SAS)\n  /           64 GB   24% used\n  /opt       480 GB   19% used (ISE DB & Logs)');
+ if(/^show\s+inventory$/i.test(raw))return out(`NAME: "SNS-3615-K9 chassis", DESCR: "Cisco Secure Network Server 3615"\nPID: SNS-3615-K9, VID: V02, SN: ${serialOf(d,'FCH')}`);
+ if(/^show\s+udi$/i.test(raw))return out(`PID: SNS-3615-K9\nSN:  ${serialOf(d,'FCH')}`);
+ if(/^show\s+ports$/i.test(raw))return out(['tcp 0.0.0.0:22   LISTEN (sshd)','tcp 0.0.0.0:443  LISTEN (ise-admin-https)','tcp 0.0.0.0:49   LISTEN (ise-tacacs+)','udp 0.0.0.0:1812 UNCONN (ise-radius-auth)','udp 0.0.0.0:1813 UNCONN (ise-radius-acct)','tcp 0.0.0.0:8910 LISTEN (pxgrid)'].join('\n'));
+ if(/^show\s+tech-support$/i.test(raw))return out(`=== Cisco ADE-OS / ISE 3.3 Tech-Support Summary (${hostLabel(d)}) ===\nPID: SNS-3615-K9  SN: ${serialOf(d,'FCH')}  Uptime: ${uptimeOf(d).text}\n${iseRunning(d)}`);
+ if(/^show\s+repository$/i.test(raw))return out('Repository Name    Protocol   Server / Path\n-----------------  ---------  -------------------------\nlocaldisk          disk:      /localdisk');
+ if(/^show\s+backup\s+status$/i.test(raw))return out('%% Configuration backup status: no active backup in progress (last backup: SUCCESS)');
+ if(/^show\s+restore\s+status$/i.test(raw))return out('%% Restore status: no restore operation in progress');
+ if(/^show\s+crypto\s+key\s+mypubkey\s+rsa$/i.test(raw))return out(`Key pair was generated at: 00:00:05 UTC\nKey name: ${hostLabel(d)}.ise.local\nKey type: RSA-2048`);
+ if(/^show\s+arp$/i.test(raw))return out((rt?.arp(b,d.id)??[]).map(a=>`? (${a.ip}) at ${fmtMac(a.mac)} [ether] on GigabitEthernet0`).join('\n')||'(ARP cache empty)');
+ if(/^show\s+users$/i.test(raw))return out('USERNAME    ROLE      TTY       LOGIN TIME\nadmin       Admin     pts/0     active');
  return out(`% Invalid command '${raw}'`);
 }
 
@@ -389,10 +463,26 @@ export function runNetcloud(b:Board,d:Device,s0:CliSession,raw0:string,rt?:NetRu
   const active=w1Up&&w1Ip!=='unassigned'?'wan1 (Primary Ethernet 2.5G)':w2Up&&w2Ip!=='unassigned'?'wan2 (5G Cellular Failover)':'none';
   return out([`Active WAN Profile : ${active}`,`  1. wan1 (Ethernet 2.5G) : ${w1Up?'connected':'disconnected'}  ip=${w1Ip}`,`  2. wan2 (5G/LTE Modem)  : ${w2Up?'standby/ready':'disconnected'}  ip=${w2Ip}`].join('\n'));
  }
- if(/^status\s+(lan|ethernet)$/i.test(raw)){
+ if(/^status\s+(lan|ethernet)$/i.test(raw)||/^lan$/i.test(raw)){
   const lanIp=d.net?.ifaces?.Cu3?.ip??d.net?.svis?.['1']?.ip??'unassigned';
   return out(`Primary LAN: ${lanIp}  Ports lan1..lan8 (${ports(d).filter(p=>/^Cu([3-9]|10)$/.test(p)&&linkUp(b,d,p)).length}/8 link up)`);
  }
+ if(/^wan$/i.test(raw))return runNetcloud(b,d,s0,'status wan',rt);
+ if(/^version$/i.test(raw))return out(`NetCloud OS ${runningImage(d)?.version??'7.24.90'} (Cradlepoint E3000-C18B, Serial ${serialOf(d,'CP2')})`);
+ if(/^uptime$/i.test(raw))return out(uptimeOf(d).text);
+ if(/^reboot$/i.test(raw))return out('System reboot scheduled ...');
+ if(/^(interfaces|devices)$/i.test(raw))return out(ports(d).filter(p=>p!=='Mgmt0').map(p=>`${cliName(d,p).padEnd(10)} ${(d.disabled.includes(p)?'disabled':linkUp(b,d,p)?'up':'down').padEnd(10)} ${d.net?.ifaces?.[p]?.ip??'unassigned'}`).join('\n'));
+ if(/^log$/i.test(raw))return out(`${new Date().toISOString()} [INFO] wan-mgr: E3000-C18B Dual-WAN health monitor active`);
+ if(/^dns$/i.test(raw))return out(`DNS Servers: ${(d.net?.nameServers??['8.8.8.8','1.1.1.1']).join(', ')}`);
+ if(/^lldp$/i.test(raw)){const ns=neighbors(b,d);return out(ns.length?ns.map(x=>`${cliName(d,x.p)} -> ${hostLabel(x.peer)} (${cliName(x.peer,x.peerPort)})`).join('\n'):'No LLDP neighbors.');}
+ if(/^status\s+vpn$/i.test(raw)){const ts=d.net?.vpn?.ipsec??[];return out(ts.length?ts.map(t=>`Tunnel ${t.name}: peer ${t.peer} state=${t.shutdown?'down':'up'} (IKEv${t.ike.version})`).join('\n'):'IPsec / AutoVPN Tunnels: 0 configured');}
+ if(/^status\s+bgp$/i.test(raw)){const bg=d.net?.bgp;return out(bg?`BGP AS ${bg.asn} Router-ID ${bg.routerId??'0.0.0.0'} — Neighbors: ${bg.neighbors.map(x=>`${x.ip} (AS ${x.remoteAs})`).join(', ')||'none'}`:'BGP: disabled');}
+ if(/^status\s+ospf$/i.test(raw)){const nb=rt?.ospfNeighbors(b,d.id)??[];return out(d.net?.ospf?`OSPF Process ${d.net.ospf.pid}: ${nb.length} neighbor(s) (${nb.map(x=>`${x.routerId} ${x.state}`).join(', ')||'none'})`:'OSPF: disabled');}
+ if(/^status\s+dhcp$/i.test(raw)){const ps=d.net?.dhcpPools??[];return out(ps.length?ps.map(p=>`Pool ${p.name}: ${p.network}/${mask2len(p.mask)} gw ${p.gateway??'-'}`).join('\n'):'DHCP Server: enabled on Primary LAN (192.168.0.100-192.168.0.200)');}
+ if(/^status\s+firewall$/i.test(raw))return out(`Zone Firewall: Stateful NAT/SPI active (${Object.keys(d.net?.acls??{}).length} policy sets)`);
+ if(/^status\s+gps$/i.test(raw))return out('GNSS / GPS Receiver: 3D Fix (8 satellites)  Lat: 40.7608 N  Lon: 111.8910 W  HDOP: 0.9');
+ if(/^status\s+wifi$/i.test(raw)){const ss=d.net?.ssids??[];return out(`Wi-Fi 6 (802.11ax Dual-Band 2.4/5 GHz): ${ss.length?ss.map(x=>`${x.name} (${x.security})`).join(', '):'Radio Ready (0 custom SSIDs)'}`);}
+ if(/^status\s+ntp$/i.test(raw))return out(`NTP Client: Synchronized (${(d.net?.services?.ntp?.servers??['pool.ntp.org']).join(', ')})`);
  if(/^get(\s+config.*)?$/i.test(raw)){
   return out(JSON.stringify({system:{system_id:hostLabel(d)},lan:{ip_address:d.net?.ifaces?.Cu3?.ip??null},wan:{primary:d.net?.ifaces?.Cu1?.ip??null,cellular:d.net?.ifaces?.Cu2?.ip??null,apn:((d.net as {ncApn?:string}|undefined)?.ncApn)??'broadband'}},null,2));
  }
@@ -467,13 +557,17 @@ const rosArgs=(s:string):Record<string,string>=>{
 };
 
 export function routerOsExport(d:Device):string{
- const n=d.net??{};
+ const n=d.net??{},rv=((n as {rosVlans?:Record<string,string>}).rosVlans)??{};
  const L=[`# RouterOS ${runningImage(d)?.version??'7.16.1'}`,`# model = CCR2004-16G-2S+`,`/system identity set name=${hostLabel(d)}`];
+ for(const [v,nm] of Object.entries(n.vlans??{}))L.push(`/interface vlan add interface=${rv[v]??'ether1'} name=${nm||`vlan${v}`} vlan-id=${v}`);
  for(const p of ports(d).filter(x=>x!=='Mgmt0')){const ic=n.ifaces?.[p],dis=d.disabled.includes(p);if(ic?.description||dis)L.push(`/interface ethernet set [ find default-name=${cliName(d,p)} ]${ic?.description?` comment="${ic.description}"`:''}${dis?' disabled=yes':''}`);}
- for(const p of ports(d).filter(x=>x!=='Mgmt0')){const ic=n.ifaces?.[p];if(ic?.ip&&ic?.mask)L.push(`/ip address add address=${ic.ip}/${mask2len(ic.mask)} interface=${cliName(d,p)}`);}
+ for(const p of ports(d).filter(x=>x!=='Mgmt0')){const ic=n.ifaces?.[p];if(ic?.ip&&ic?.mask)L.push(`/ip address add address=${ic.ip}/${mask2len(ic.mask)} interface=${cliName(d,p)}`);for(const a of ic?.ipv6?.addresses??[])L.push(`/ipv6 address add address=${a.addr}/${a.len} interface=${cliName(d,p)}`);}
  for(const [k,lb] of Object.entries(n.loopbacks??{}))if(lb.ip)L.push(`/ip address add address=${lb.ip}/${mask2len(lb.mask||'255.255.255.255')} interface=lo${k==='0'?'':k}`);
  for(const r of n.routes??[])L.push(`/ip route add dst-address=${r.prefix}/${mask2len(r.mask)} gateway=${r.nextHop}${r.ad&&r.ad!==1?` distance=${r.ad}`:''}`);
  if(n.nat?.overload)L.push(`/ip firewall nat add chain=srcnat out-interface=${n.nat.overload.iface} action=masquerade`);
+ for(const [ak,ac] of Object.entries(n.acls??{}))if(ak!=='ROS_NAT')for(const r of ac.rules)L.push(`/ip firewall filter add chain=forward action=${r.action==='permit'?'accept':'drop'}${r.proto?` protocol=${r.proto}`:''}${r.src&&r.src!=='any'?` src-address=${r.src}`:''}${r.dst&&r.dst!=='any'?` dst-address=${r.dst}`:''}`);
+ if(n.services?.ntp?.servers?.length)L.push(`/system ntp client set enabled=yes servers=${n.services.ntp.servers.join(',')}`);
+ for(const u of n.users??[])L.push(`/user add name=${u.name} group=${(u.privilege??15)>=15?'full':'read'}`);
  if(n.ospf){L.push(`/routing ospf instance add name=default${n.ospf.routerId?` router-id=${n.ospf.routerId}`:''}`);for(const p of ports(d).filter(x=>x!=='Mgmt0')){const oa=n.ifaces?.[p]?.ospfArea;if(oa)L.push(`/routing ospf interface-template add interfaces=${cliName(d,p)} area=${typeof oa==='number'?oa:oa.area}${(n.ospf.passive??[]).includes(cliName(d,p))?' passive':''}`);}for(const [k,lb] of Object.entries(n.loopbacks??{})){const oa=(lb as {ospfArea?:number|{pid:number;area:number}}).ospfArea;if(oa!==undefined)L.push(`/routing ospf interface-template add interfaces=lo${k==='0'?'':k} area=${typeof oa==='number'?oa:oa.area}`);}for(const [v,sv] of Object.entries(n.svis??{})){const oa=(sv as {ospfArea?:number|{pid:number;area:number}}).ospfArea;if(oa!==undefined)L.push(`/routing ospf interface-template add interfaces=vlan${v} area=${typeof oa==='number'?oa:oa.area}`);}}
  if(n.bgp){for(const nb of n.bgp.neighbors)L.push(`/routing bgp connection add name=peer-${nb.ip} local.as=${n.bgp.asn} remote.address=${nb.ip} remote.as=${nb.remoteAs}`);}
  if(n.isis?.net){L.push(`/routing isis instance add name=${n.isis.tag??'default'} system-id=${n.isis.net} level=${n.isis.isType??'level-1-2'}`);for(const p of ports(d).filter(x=>x!=='Mgmt0')){const is=n.ifaces?.[p]?.isis;if(is)L.push(`/routing isis interface-template add interfaces=${cliName(d,p)}${is.network==='point-to-point'?' type=ptp':''}${is.passive?' passive':''}`);}}
@@ -623,5 +717,50 @@ export function runRouterOs(b:Board,d:Device,s0:CliSession,raw0:string,rt?:NetRu
   return out('',patchDevice(b,d.id,{net:n}));
  }
  if(/^\/routing\s+isis\s+neighbor\s+print$/i.test(cmd))return out((rt?.isisNeighbors?.(b,d.id)??[]).map((x,i)=>` ${i} system-id=${x.systemId} interface=${x.iface} level=${x.level} state=${x.state}`).join('\n')||'(no IS-IS neighbors)');
+ if(/^\/routing\s+isis\s+instance\s+print$/i.test(cmd))return out(d.net?.isis?` 0 name="${d.net.isis.tag??'default'}" system-id=${d.net.isis.net??'none'} level=${d.net.isis.isType??'level-1-2'}`:'(no IS-IS instances)');
+ if(/^\/routing\s+bfd\s+session\s+print$/i.test(cmd))return out((rt?.bfdNeighbors?.(b,d.id)??[]).map((x,i)=>` ${i} U remote-address=${x.neighborIp} interface=${x.iface} state=${x.state} uptime=01:12:04`).join('\n')||'(no BFD sessions)');
+ if(/^\/routing\s+bgp\s+connection\s+print$/i.test(cmd)){const bg=d.net?.bgp;return out(bg?bg.neighbors.map((nb,i)=>` ${i}   name="peer-${nb.ip}" local.as=${bg.asn} remote.address=${nb.ip} remote.as=${nb.remoteAs}`).join('\n'):'(no BGP connections)');}
+ if(/^\/routing\s+bgp\s+session\s+print$/i.test(cmd)){const bg=d.net?.bgp;if(!bg)return out('(no BGP sessions)');const rs=rt?.routes(b,d.id)??[],arp=rt?.arp(b,d.id)??[];return out(bg.neighbors.map((nb,i)=>{const est=arp.some(a=>a.ip===nb.ip)||rs.some(r=>r.nextHop===nb.ip);const pfx=rs.filter(r=>r.code==='B'&&r.nextHop===nb.ip).length;return ` ${i} ${est?'E':' '} name="peer-${nb.ip}" remote.address=${nb.ip} remote.as=${nb.remoteAs} prefix-count=${pfx} uptime=${est?'01:12:04':'0s'}`;}).join('\n'));}
+ if(/^\/routing\s+ospf\s+instance\s+print$/i.test(cmd))return out(d.net?.ospf?` 0   name="default" version=2 router-id=${d.net.ospf.routerId??'main'}`:'(no OSPF instances)');
+ if(/^\/routing\s+ospf\s+area\s+print$/i.test(cmd))return out(d.net?.ospf?' 0   name="backbone" instance=default area-id=0.0.0.0':'(no OSPF areas)');
+ if(/^\/routing\s+ospf\s+interface-template\s+print$/i.test(cmd)){const rows=ports(d).filter(p=>d.net?.ifaces?.[p]?.ospfArea!==undefined).map((p,i)=>{const oa=d.net!.ifaces![p]!.ospfArea;return ` ${i}   interfaces=${cliName(d,p)} area=${typeof oa==='number'?oa:(oa as {area:number}).area}`;});return out(rows.join('\n')||'(no OSPF interface templates)');}
+ if(/^\/system\s+clock\s+print$/i.test(cmd)){const now=new Date();return out(`            time: ${now.toTimeString().slice(0,8)}\n            date: ${now.toISOString().slice(0,10)}\n  time-zone-name: UTC`);}
+ if(/^\/system\s+health\s+print$/i.test(cmd))return out('Columns: NAME, VALUE, TYPE\n #  NAME              VALUE  TYPE\n 0  cpu-temperature      44  C\n 1  board-temperature    33  C\n 2  psu1-state           ok\n 3  psu2-state           ok');
+ if(/^\/system\s+license\s+print$/i.test(cmd))return out(`  software-id: ${serialOf(d,'MK').slice(0,4)}-${serialOf(d,'MK').slice(4,8)}\n       nlevel: 6\n     features: `);
+ if(/^\/system\s+package\s+print$/i.test(cmd))return out(`Columns: NAME, VERSION\n #  NAME      VERSION\n 0  routeros  ${runningImage(d)?.version??'7.16.1'}`);
+ if(/^\/system\s+ntp\s+client\s+print$/i.test(cmd)){const svs=d.net?.services?.ntp?.servers??[];return out(`         enabled: ${svs.length>0?'yes':'no'}\n         servers: ${svs.join(',')}\n          status: ${svs.length>0?'synchronized':'stopped'}`);}
+ if(/^\/system\s+ntp\s+client\s+set\b/i.test(cmd)){const kv=rosArgs(cmd);const n=cloneNet(d);if(kv.servers)(n.services??={}).ntp={servers:kv.servers.split(',').filter(Boolean)};return out('',patchDevice(b,d.id,{net:n}));}
+ if(/^\/system\s+history\s+print$/i.test(cmd))return out((s.history??[]).slice(-10).map((h,i)=>` ${i} ${h}`).join('\n'));
+ if(/^\/system\s+reboot$/i.test(cmd))return out('Reboot, yes? [y/N]: y\nSystem will reboot shortly');
+ if(/^\/user\s+print$/i.test(cmd)){const us=d.net?.users??[];return out(['Columns: NAME, GROUP',' #  NAME   GROUP',' 0  admin  full',...us.map((u,i)=>` ${i+1}  ${u.name.padEnd(6)} ${(u.privilege??15)>=15?'full':'read'}`)].join('\n'));}
+ if(/^\/user\s+add\b/i.test(cmd)){const kv=rosArgs(cmd);if(!kv.name)return out('failure: name required');const n=cloneNet(d);n.users=[...(n.users??[]).filter(u=>u.name!==kv.name),{name:kv.name,privilege:kv.group==='read'?1:15,secret:kv.password??'mikrotik'}];return out('',patchDevice(b,d.id,{net:n}));}
+ if(/^\/log\s+print$/i.test(cmd))return out(`${new Date().toTimeString().slice(0,8)} system,info router initialized (${hostLabel(d)})`);
+ if(/^\/interface\s+ethernet\s+print$/i.test(cmd)){
+  const rows=ports(d).filter(p=>p!=='Mgmt0').map((p,i)=>` ${String(i).padStart(2)} ${d.disabled.includes(p)?'X':linkUp(b,d,p)?'R':' '} ${cliName(d,p).padEnd(16)} 1500  ${fmtMac(macFor(d.id,p))}`);
+  return out(['Flags: X - DISABLED, R - RUNNING',' #   NAME             MTU   MAC-ADDRESS',...rows].join('\n'));
+ }
+ if((m=cmd.match(/^\/interface\s+ethernet\s+monitor\s+(\S+)(?:\s+once)?$/i))){const p=resolveIf(d,m[1]);if(!p)return out(`input does not match any value of numbers (${m[1]})`);const st=portStat(b,d,p);return out(`            name: ${cliName(d,p)}\n          status: ${st.state==='up'?'link-ok':'no-link'}\n auto-negotiation: done\n            rate: ${st.speed>=1000?`${st.speed/1000}Gbps`:`${st.speed}Mbps`}\n     full-duplex: yes`);}
+ if(/^\/interface\s+bridge\s+print$/i.test(cmd))return out(Object.keys(d.net?.vlans??{}).length?' 0 R name="bridge1" mtu=1500 vlan-filtering=yes':'Flags: X - disabled, R - running');
+ if(/^\/interface\s+bridge\s+port\s+print$/i.test(cmd)){const rows=ports(d).filter(p=>d.portProfiles?.[p]).map((p,i)=>` ${i}   ${cliName(d,p).padEnd(12)} bridge1  ${d.portProfiles![p].mode==='access'?d.portProfiles![p].vlan:1}`);return out([' #   INTERFACE     BRIDGE   PVID',...rows].join('\n'));}
+ if(/^\/interface\s+vlan\s+print$/i.test(cmd)){const vs=Object.entries(d.net?.vlans??{}),rv=((d.net as {rosVlans?:Record<string,string>}|undefined)?.rosVlans)??{};return out([' #   NAME       MTU   VLAN-ID  INTERFACE',...vs.map(([v,nm],i)=>` ${i} R ${(nm||`vlan${v}`).padEnd(10)} 1500  ${v.padEnd(8)} ${rv[v]??'ether1'}`)].join('\n'));}
+ if(/^\/interface\s+vlan\s+add\b/i.test(cmd)){const kv=rosArgs(cmd);const vid=kv['vlan-id'];if(!vid)return out('failure: vlan-id required');const n=cloneNet(d) as ReturnType<typeof cloneNet>&{rosVlans?:Record<string,string>};(n.vlans??={})[vid]=kv.name??`vlan${vid}`;if(kv.interface)(n.rosVlans??={})[vid]=kv.interface;return out('',patchDevice(b,d.id,{net:n}));}
+ if(/^\/interface\s+bonding\s+print$/i.test(cmd)){const lags=ports(d).filter(p=>d.net?.ifaces?.[p]?.channelGroup);return out(lags.length?` 0 R name="bond1" mode=802.3ad slaves=${lags.map(p=>cliName(d,p)).join(',')}`:'Flags: X - disabled, R - running');}
+ if(/^\/interface\s+vrrp\s+print$/i.test(cmd))return out('Flags: X - disabled, R - running, M - master, B - backup');
+ if(/^\/interface\s+wireguard\s+print$/i.test(cmd)){const wg=d.net?.vpn?.wireguard??[];return out(wg.length?wg.map((w,i)=>` ${i} R name="${w.iface}" listen-port=${w.listenPort} public-key="${w.publicKey}"`).join('\n'):'Flags: X - disabled, R - running');}
+ if(/^\/interface\s+gre\s+print$/i.test(cmd))return out('Flags: X - disabled, R - running');
+ if(/^\/ip\s+neighbor\s+print$/i.test(cmd)){const ns=neighbors(b,d);return out(['Columns: INTERFACE, ADDRESS, MAC-ADDRESS, IDENTITY, PLATFORM',...ns.map((x,i)=>` ${i} ${cliName(d,x.p).padEnd(14)} ${(Object.values(x.peer.net?.ifaces??{})[0]?.ip??'-').padEnd(15)} ${fmtMac(macFor(x.peer.id,'')).padEnd(18)} ${hostLabel(x.peer).padEnd(14)} ${x.model}`)].join('\n'));}
+ if(/^\/ip\s+dhcp-server\s+print$/i.test(cmd)){const ps=d.net?.dhcpPools??[];return out(['Columns: NAME, INTERFACE, ADDRESS-POOL',...ps.map((p,i)=>` ${i} ${p.name.padEnd(14)} ether2     ${p.name}`)].join('\n'));}
+ if(/^\/ip\s+dhcp-server\s+lease\s+print$/i.test(cmd)){const ps=d.net?.dhcpPools??[];const ls=b.devices.filter(x=>x.id!==d.id&&x.net?.lease&&ps.some(p=>p.network&&netOf(x.net!.lease!.ip,p.mask)===p.network));return out(['Columns: ADDRESS, MAC-ADDRESS, HOST-NAME, STATUS',...ls.map((x,i)=>` ${i} ${x.net!.lease!.ip.padEnd(16)} ${fmtMac(macFor(x.id,'Cu1')).padEnd(18)} ${hostLabel(x).padEnd(14)} bound`)].join('\n'));}
+ if(/^\/ip\s+pool\s+print$/i.test(cmd)){const ps=d.net?.dhcpPools??[];return out(['Columns: NAME, RANGES',...ps.map((p,i)=>` ${i} ${p.name.padEnd(14)} ${p.network}/${mask2len(p.mask)}`)].join('\n'));}
+ if(/^\/ip\s+dhcp-client\s+print$/i.test(cmd))return out('Columns: INTERFACE, USE-PEER-DNS, ADD-DEFAULT-ROUTE, STATUS');
+ if(/^\/ip\s+firewall\s+filter\s+print$/i.test(cmd)){const rules=Object.entries(d.net?.acls??{}).filter(([k])=>k!=='ROS_NAT');return out(['Flags: X - disabled, I - invalid; D - dynamic',...rules.flatMap(([,ac])=>ac.rules.map((r,i)=>` ${i}    chain=forward action=${r.action==='permit'?'accept':'drop'} protocol=${r.proto??'ip'} src-address=${r.src??'0.0.0.0/0'}`))].join('\n'));}
+ if(/^\/ip\s+firewall\s+filter\s+add\b/i.test(cmd)){const kv=rosArgs(cmd);const n=cloneNet(d);const acl=((n.acls??={}).FILTER??={type:'extended',rules:[]});acl.rules.push({seq:(acl.rules.length+1)*10,action:kv.action==='drop'||kv.action==='reject'?'deny':'permit',...(kv.protocol?{proto:kv.protocol as 'tcp'}:{}),src:kv['src-address']??'any',dst:kv['dst-address']??'any'});return out('',patchDevice(b,d.id,{net:n}));}
+ if(/^\/ip\s+firewall\s+mangle\s+print$/i.test(cmd))return out('Flags: X - disabled, I - invalid; D - dynamic');
+ if(/^\/ip\s+firewall\s+connection\s+print$/i.test(cmd))return out('Flags: E - expected, S - seen-reply, A - assured, C - confirmed\nColumns: PROTOCOL, SRC-ADDRESS, DST-ADDRESS, TCP-STATE');
+ if(/^\/ip\s+service\s+print$/i.test(cmd))return out('Flags: X - DISABLED, I - INVALID\n #   NAME     PORT  CERTIFICATE\n 0   telnet     23\n 1   ftp        21\n 2   www        80\n 3   ssh        22\n 4   api      8728\n 5   winbox   8291');
+ if(/^\/ipv6\s+address\s+print$/i.test(cmd)){const rows=ports(d).flatMap(p=>(d.net?.ifaces?.[p]?.ipv6?.addresses??[]).map(a=>`${a.addr}/${a.len}  ${cliName(d,p)}`));return out(['Flags: D - DYNAMIC; G - GLOBAL, L - LINK-LOCAL','Columns: ADDRESS, INTERFACE',...rows.map((r,i)=>` ${i}  G ${r}`)].join('\n'));}
+ if(/^\/ipv6\s+address\s+add\b/i.test(cmd)){const kv=rosArgs(cmd);const p=kv.interface?resolveIf(d,kv.interface):undefined;if(!p||!kv.address?.includes('/'))return out('failure: address=<addr/len> and interface=<name> required');const [addr,l]=kv.address.split('/');const n=cloneNet(d);const ic=((n.ifaces??={})[p]??={});ic.ipv6={...(ic.ipv6??{}),addresses:[...(ic.ipv6?.addresses??[]).filter(x=>x.addr!==addr),{addr,len:+l}]};n.ipv6Routing=true;return out('',patchDevice(b,d.id,{net:n}));}
+ if(/^\/ipv6\s+route\s+print$/i.test(cmd)){const r6=(rt as {routes6?:(b:Board,id:string)=>{code:string;prefix:string;len:number;nextHop?:string;iface:string;ad:number}[]}|undefined)?.routes6?.(b,d.id)??[];return out(['Flags: D - DYNAMIC; A - ACTIVE; c - CONNECT, s - STATIC','Columns: DST-ADDRESS, GATEWAY, DISTANCE',...r6.filter(r=>r.code!=='L').map((r,i)=>` ${i}  A${r.code.toLowerCase()} ${`${r.prefix}/${r.len}`.padEnd(24)} ${(r.nextHop??r.iface).padEnd(18)} ${r.ad}`)].join('\n'));}
+ if(/^\/ipv6\s+nd\s+print$/i.test(cmd))return out('Flags: X - disabled, I - invalid; * - default\n 0  * interface=all ra-interval=3m20s-10m');
  return out(`bad command name ${raw.split(/\s+/)[0]} (line 1 column 1)`);
 }

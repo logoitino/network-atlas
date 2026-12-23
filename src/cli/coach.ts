@@ -202,7 +202,16 @@ const IOS_EX:Ex[]=[
  [/^terminal (no )?monitor$/i,m=>m[1]?'Stops copying live syslog messages to this terminal session.':'Copies live syslog messages to this terminal session.'],
  [/^page$/i,()=>'Re-enables `--More--` output paging for this AOS-CX session.'],
  [/^no page$/i,()=>'Disables `--More--` output paging for this AOS-CX session.'],
- [/^feature (\S+)/,m=>`Enables the NX-OS ${m[1]} feature so its commands become available.`],
+ [/^feature (\S+(?: \S+)?)/,m=>`Enables the NX-OS ${m[1]} feature so its commands become available.`],
+ [/^nv overlay evpn$/,()=>'Enables the BGP EVPN control plane for VXLAN overlays on Cisco NX-OS.'],
+ [/^vpc domain (\d+)/,m=>`Creates/enters Cisco NX-OS vPC domain ${m[1]} for active-active multi-chassis LACP EtherChannels.`],
+ [/^peer-keepalive destination (\S+) source (\S+)/,m=>`Configures the out-of-band NX-OS vPC heartbeat between ${m[2]} and peer ${m[1]} to detect dual-active split-brain.`],
+ [/^(?:role|system)-priority (\d+)/,m=>`Sets the NX-OS vPC priority to ${m[1]} (lower value is preferred).`],
+ [/^vpc peer-link$/,()=>'Designates this Port-channel as the NX-OS vPC peer-link carrying control state and orphan traffic.'],
+ [/^vpc (\d+)$/,m=>`Binds this Port-channel to NX-OS vPC member ID ${m[1]} across both vPC peers.`],
+ [/^wlan (\S+) (\d+) (\S+)/,m=>`Creates/enters Cisco Catalyst 9800 WLC WLAN profile ${m[1]} (ID ${m[2]}) broadcasting SSID "${m[3]}".`],
+ [/^client vlan (\d+)/,m=>`Maps wireless clients joining this WLC WLAN onto VLAN ${m[1]}.`],
+ [/^security wpa/,()=>'Configures WPA2/WPA3 authentication or the pre-shared key on this Catalyst 9800 WLAN profile.'],
  [/^no (.+)/,m=>`Removes or reverts \`${m[1]}\` — the opposite of the command without \`no\`.`],
 ];
 /* FortiOS / FortiSwitchOS edit configuration in tables: `config <table>` → `edit <entry>` → `set <key> <value>` → `next` → `end`.
@@ -254,12 +263,14 @@ const SONIC_EX:Ex[]=[
  [/^show (ip )?bgp/,()=>'Shows FRRouting BGP peers, session state and prefix counts.'],
  [/^show platform summary|^show version/,()=>'Shows SONiC version, Debian kernel, HwSKU, ASIC family and container images.'],
  [/^show runningconfiguration/,()=>'Displays the active SONiC / FRRouting running configuration.'],
- [/^show (vlan|mac|ipv6|isis|bfd)/,m=>`Displays SONiC ${m[1]} status and tables. Read-only.`],
+ [/^show (vlan|mac|ipv6|isis|bfd|vrf|acl|pfc|queue|watermark|ntp|clock|uptime|users|processes|reboot-cause|services|environment|ndp|sflow)/,m=>`Displays SONiC ${m[1]} operational state and counters. Read-only.`],
+ [/^docker (ps|stats)/,()=>'Displays the running SONiC Docker microservice containers (`syncd`, `swss`, `bgp`, `lldp`, `pmon`, `database`).'],
  [/^terminal length (\d+)$/i,m=>+m[1]===0?'Disables `--More--` output paging inside FRRouting `vtysh`.':`Sets FRRouting \`vtysh\` paging to ${m[1]} lines per screen.`],
  [/^(?:sudo )?config interface (startup|shutdown) (\S+)/,m=>`${m[1]==='shutdown'?'Disables':'Enables'} port ${m[2]} in CONFIG_DB.`],
  [/^(?:sudo )?config interface ip add (\S+) (\S+)/,m=>`Assigns ${m[2]} to ${m[1]} in SONiC CONFIG_DB (run \`sudo config save -y\` to persist).`],
  [/^(?:sudo )?config route add prefix (\S+) nexthop (\S+)/,m=>`Adds a static route to ${m[1]} via ${m[2]}.`],
  [/^vtysh/,()=>'Opens or executes commands inside the FRRouting daemon CLI (`router bgp`, `router ospf`).'],
+ [/^(?:router (?:bgp|ospf|isis)|bgp router-id|neighbor \S+ remote-as|address-family ipv4|exit-address-family)/,()=>'Configures dynamic routing inside SONiC\'s FRRouting (`vtysh`) daemon.'],
  [/^ip (a|addr|route|neigh)/,()=>'Linux view of the switch\'s kernel interfaces, routes or neighbours.'],
 ];
 const HOST_EX:Ex[]=[
@@ -273,14 +284,25 @@ const HOST_EX:Ex[]=[
  [/^nslookup/i,()=>'Asks the DNS server to resolve a name.'],
  [/^netsh interface ip set address .* static/i,()=>'Sets a static IP address, mask and gateway on the adapter (DHCP off).'],
  [/^netsh interface ip set address .* dhcp/i,()=>'Switches the adapter back to DHCP.'],
- [/^ip a(ddr)?( show)?$/i,()=>'Lists the server\'s interfaces with MAC and IP addresses.'],
+ [/^ip (?:-(?:br(?:ief)?|4|6|s) )*(?:a(?:ddr(?:ess)?)?|link)(?: show| list)?(?:\s+\S+)?$/i,()=>'Lists the server\'s interfaces with link state, MAC and IP addresses.'],
+ [/^ifconfig/i,()=>'Displays network interface configuration, IP/MAC addresses and packet counters.'],
+ [/^(?:Get-NetIPConfiguration|Get-NetAdapter|Get-NetRoute|Test-NetConnection|hostname|whoami|ver|systeminfo|tasklist)/i,()=>'Windows PowerShell / Command Prompt network and system diagnostic command.'],
+ [/^(?:nmcli|resolvectl|systemctl|dig|host|curl|iptables|nft|cat \/etc\/)/i,()=>'Linux network manager, DNS, service or firewall inspection command.'],
  [/^ip addr add/i,()=>'Adds a static IP address to an interface.'],
  [/^ip route add default/i,()=>'Sets the default gateway.'],
+ [/^ip (?:-(?:br(?:ief)?|4|6) )*(?:r|ro|route)(?: show)?/i,()=>'Shows the kernel IPv4 or IPv6 routing table.'],
  [/^ip route/i,()=>'Shows the kernel routing table.'],
- [/^ip neigh/i,()=>'Shows the ARP/neighbour table.'],
+ [/^ip (?:-(?:br(?:ief)?|4|6) )*(?:n|neigh|neighbor)/i,()=>'Shows the ARP/NDP neighbour table.'],
+ [/^netsh (?:interface|wlan|advfirewall)\b/i,()=>'Inspects or configures Windows network interfaces, Wi-Fi profiles, or Windows Defender Firewall.'],
+ [/^(?:status|help|renew|dhcp renew|show (?:ip|network|status|voice|sip|registration|cdp|lldp))\b/i,()=>'Embedded endpoint / IP phone / PoE camera network status or DHCP command.'],
  [/^dhclient/i,()=>'Requests a DHCP lease on the interface.'],
  [/^ethtool/i,()=>'Shows NIC speed, duplex and link state.'],
  [/^lldpctl/i,()=>'Shows the switch port this server is cabled to (LLDP).'],
+ [/^(route|netstat)/i,()=>'Displays the host\'s kernel IP routing table or active TCP/UDP sockets.'],
+ [/^ss\b/i,()=>'Lists active listening and established TCP/UDP sockets (`ss -tulnp`).'],
+ [/^(uptime|free|df|lscpu|lspci|uname)/i,m=>`Displays Linux host ${m[1]} hardware/resource telemetry. Read-only.`],
+ [/^nvidia-smi/i,()=>'Displays NVIDIA GPU health, HBM memory usage, power draw, or NVLink topology (`nvidia-smi topo -m`).'],
+ [/^(ibstat|ibv_devinfo|nvsm)/i,()=>'Displays InfiniBand / RoCE HCA port link rate and NVSM chassis health.'],
 ];
 /** One-paragraph plain-English explanation of what `line` does on this device and its effect on the network. */
 export function explainCommand(d:Device,line:string):string{
@@ -288,8 +310,15 @@ export function explainCommand(d:Device,line:string):string{
  const hasNoMore=/\s+\|\s*no-more$/i.test(raw0),raw=hasNoMore?raw0.replace(/\s+\|\s*no-more$/i,''):raw0;
  const withNoMore=(txt:string)=>hasNoMore?`${txt} (\`| no-more\` prints the entire output without \`--More--\` paging.)`:txt;
  const f=flavorOf(d);
- if(isUnifi(d)){const U:[RegExp,string][]=[[/^info$/,'Shows the UniFi device model, firmware, IP and whether it is adopted (its inform URL). Read-only.'],[/^set-inform/,'Points the device at a UniFi Network controller (http://<gateway>:8080/inform) so it can be adopted; after adoption its whole configuration comes from the controller.'],[/^swctrl port show/,'Lists every switch port with link, speed, native/tagged VLANs and the port profile pushed by the controller.'],[/^swctrl poe show/,'Shows PoE mode, class and power per port.'],[/^swctrl vlan show/,'Shows which ports carry each network VLAN.'],[/^iwconfig/,'Lists the AP radios: one VAP per SSID per band (2.4/5/6 GHz) with its security.'],[/^wlanconfig/,'Lists associated Wi-Fi clients on that VAP.'],[/^ip (a|addr|route)/,'Linux view of the UniFi OS interfaces and routes (a bridge per network, WAN default routes).'],[/^ubnt-/,'UniFi system tool: hardware address, uptime, CPU temperature or device info.'],[/^mca-cli-op info/,'Same as info: adoption and firmware status.']];
+ if(isUnifi(d)){const U:[RegExp,string][]=[[/^info$/,'Shows the UniFi device model, firmware, IP and whether it is adopted (its inform URL). Read-only.'],[/^set-inform/,'Points the device at a UniFi Network controller (http://<gateway>:8080/inform) so it can be adopted; after adoption its whole configuration comes from the controller.'],[/^swctrl port show/,'Lists every switch port with link, speed, native/tagged VLANs and the port profile pushed by the controller.'],[/^swctrl poe show/,'Shows PoE mode, class and power per port.'],[/^swctrl vlan show/,'Shows which ports carry each network VLAN.'],[/^swctrl (mac|lldp|stp|sfp) show/,'Shows UniFi switch L2 forwarding, LLDP neighbour, STP or SFP state.'],[/^iwconfig/,'Lists the AP radios: one VAP per SSID per band (2.4/5/6 GHz) with its security.'],[/^wlanconfig/,'Lists associated Wi-Fi clients on that VAP.'],[/^ip (-br )?(a|addr|route|neigh)|^arp/,'Linux view of the UniFi OS interfaces, routes and ARP neighbours.'],[/^(ubnt-|uptime|uname|df|free|ps|mca-)/,'UniFi OS system / daemon diagnostic command.']];
   for(const [re,t] of U)if(re.test(raw))return withNoMore(t);return `${d.name} runs UniFi firmware and is configured from the UniFi Network application (Config tab), not by CLI.`;}
+ if(f==='ftd')return withNoMore(/^show /i.test(raw)?`Read-only Cisco Secure Firewall Threat Defense (CLISH) inspection: \`${raw}\`.`:raw==='expert'?'Opens the FTD underlying Linux diagnostic bash shell (`exit` returns to CLISH `>`).':raw==='system support diagnostic-cli'?'Attaches to the read-only LINA ASA-style diagnostic CLI.':`Cisco Secure Firewall Threat Defense command: \`${raw}\`.`);
+ if(f==='nvos')return withNoMore(`Read-only NVIDIA NVOS / InfiniBand / NVLink fabric diagnostic: \`${raw}\`.`);
+ if(f==='meraki'||f==='webui')return withNoMore(`Local status summary on ${d.name}: \`${raw}\`.`);
+ if(f==='ap')return withNoMore(/^show |^get |^cfg -s|^iwconfig|^ifconfig|^cw_diag/i.test(raw)?`Read-only wireless AP status/radio inspection: \`${raw}\`.`:`Wireless AP command: \`${raw}\`.`);
+ if(f==='aruba'&&/^(router isis|bfd$|vrf |ipv6 address|ip router isis|isis network)/.test(raw))return `Configures HPE Aruba AOS-CX \`${raw}\`.`;
+ if(f!=='nxos'&&/^(vpc |peer-keepalive |nv overlay\b)/i.test(raw))return `\`${raw0}\` is not a command on this OS (Cisco NX-OS syntax — HPE Aruba AOS-CX uses \`vsx\`, Arista EOS uses \`mlag configuration\`).`;
+ if(!(f==='ios'&&/^c9800/i.test(String(d.modelKey??'')))&&/^wlan \S+ \d+ \S+/i.test(raw))return `\`${raw0}\` is not a command on this device (Catalyst 9800 IOS-XE Wireless LAN Controller syntax).`;
  const tryEx=(list:Ex[],text:string)=>{for(const [re,fn] of list){const m=text.match(re);if(m)return fn(m,d);}return '';};
  if(f==='junos'){const jNorm=raw.replace(/^sh(?:o(?:w)?)?(?=\s)/i,'show').replace(/^show int\S*(?=\s|$)/i,'show interfaces').replace(/^show conf\S*(?=\s|$)/i,'show configuration');const hit=tryEx(JUNOS_EX,jNorm);return hit?withNoMore(hit):`\`${raw}\` is not a command this Junos lab understands — try \`?\`.`; }
  if(f==='fortios'){const hit=tryEx(FOS_EX,raw);return hit?withNoMore(hit):`\`${raw}\` is not a command this FortiOS lab understands — try \`?\`.`; }

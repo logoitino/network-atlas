@@ -19,7 +19,7 @@ import {runCiena,cienaPrompt} from './cli/ciena.ts';
 import {runF5,f5Prompt,runIse,isePrompt,runNetcloud,netcloudPrompt,runRouterOs,routerOsPrompt} from './cli/platforms.ts';
 import {runFortios,fosPrompt,runPanos,panosPrompt} from './cli/firewall.ts';
 import {runAruba,arubaPrompt} from './cli/aruba.ts';
-import {runFtdClish,ftdRunning} from './cli/ftd.ts';
+import {runFtdClish,ftdRunning,ftdPrompt} from './cli/ftd.ts';
 import {runNvue,nvuePrompt} from './cli/nvue.ts';
 import {runAppliance,appliancePrompt,hasCli,cliAccess} from './cli/appliance.ts';
 import {bootLog,needsSetup,runSetup,type SetupState} from './cli/boot.ts';
@@ -81,7 +81,7 @@ export function cliPrompt(d:Device,s:CliSession):string{
  if(f==='ise')return isePrompt(d,s);
  if(f==='netcloud')return netcloudPrompt(d);
  if(f==='routeros')return routerOsPrompt(d);
- if(f==='ftd'&&s.ftd==='clish')return '>';
+ if(f==='ftd'&&s.ftd==='clish')return ftdPrompt(d,s);
  if(f==='nvue')return nvuePrompt(d);
  if(f==='fortios')return fosPrompt(d,s);
  if(f==='panos')return panosPrompt(d,s);
@@ -95,8 +95,9 @@ export function autocompleteCli(d:Device,s:CliSession,raw:string):string{
  const hop=s.remote?.at(-1);if(hop)return autocompleteCli(hop.dev,hop.session,raw);
  const f=flavorOf(d);
  if(f==='webui'||f==='none'||f==='meraki')return raw;
- const vty=(s as {vty?:{mode?:string}}).vty;if(f==='sonic'&&vty)return completeLine('vtysh',vty.mode==='exec'?'exec':'config',raw,d);
- if(f!=='junos'&&f!=='ios'&&f!=='nxos'&&f!=='eos')return completeLine(completeFlavorOf(d),s.mode,raw,d); /* one completion engine for every vendor (src/cli/complete.ts) */
+ if(f==='ftd'&&s.ftd==='diag')return completeIos(d,{...s,ftd:undefined},raw);
+ const vty=(s as {vty?:{mode?:string}}).vty;if(f==='sonic'&&vty)return completeLine('vtysh',vty.mode==='exec'?'exec':'config',raw,d,s);
+ if(f!=='junos'&&f!=='ios'&&f!=='nxos'&&f!=='eos')return completeLine(completeFlavorOf(d),s.mode,raw,d,s); /* one completion engine for every vendor (src/cli/complete.ts) */
  if(f==='junos')return completeJunos(d,s,raw);
  return completeIos(d,s,raw);
 }
@@ -161,8 +162,8 @@ function runLiveCli0(b:Board,deviceId:string,session:CliSession,raw:string,rt?:N
   };
   return {board:r.board,session:nextS,output:r.output,...(r.events?{events:r.events}:{})};
  }
- /* `?` context help on the regex-grammar consoles (AOS-CX, FortiOS, PAN-OS, SONiC, IOS XR, Ciena, ISE), from the vendor completion trees */
- if((f==='aruba'||f==='fortios'||f==='panos'||f==='sonic'||f==='iosxr'||f==='ciena'||f==='ise')&&/\?$/.test(raw.trimEnd())&&!(raw.trimEnd()==='?'&&(f==='sonic'||f==='iosxr'||f==='ciena'))&&!(session as {confirm?:string}).confirm){const line=raw.trimEnd().slice(0,-1);const vty=(session as {vty?:{mode:string}}).vty;const r=complete(f==='sonic'&&vty?'vtysh':completeFlavorOf(d),vty?vty.mode==='exec'?'exec':'config':session.mode,line,d,session);
+ /* `?` context help on the regex-grammar consoles (AOS-CX, FortiOS, PAN-OS, SONiC, IOS XR, Ciena, ISE, F5, NetCloud, RouterOS, NVOS, AP, UniFi), from the vendor completion trees */
+ if((f==='aruba'||f==='fortios'||f==='panos'||f==='sonic'||f==='iosxr'||f==='ciena'||f==='ise'||f==='f5'||f==='netcloud'||f==='routeros'||f==='nvos'||f==='ap'||f==='unifi')&&!(session as {f5Bash?:boolean}).f5Bash&&/\?$/.test(raw.trimEnd())&&!(raw.trimEnd()==='?'&&(f==='sonic'||f==='iosxr'||f==='ciena'||f==='unifi'||f==='ap'||f==='nvos'||f==='f5'||f==='ise'||f==='netcloud'||f==='routeros'))&&!(session as {confirm?:string}).confirm){const line=raw.trimEnd().slice(0,-1);const vty=(session as {vty?:{mode:string}}).vty;const r=complete(f==='sonic'&&vty?'vtysh':completeFlavorOf(d),vty?vty.mode==='exec'?'exec':'config':session.mode,line,d,session);
   const words=[...new Set(r.candidates)].sort();const out=!words.length?(f==='fortios'?'command parse error before \''+(line.trim().split(/\s+/).pop()??'')+'\'':f==='panos'?'Invalid syntax.':f==='sonic'?`Error: No such command "${line.trim()}"`:f==='ciena'?`SHELL PARSER FAILURE: '${line.trim()}'`:f==='ise'?`% Invalid command '${line.trim()}'`:'% Unrecognized command')
    :f==='panos'?words.map(w=>`> ${w}`).join('\n'):f==='fortios'?words.join('\n'):words.map(w=>`  ${w}`).join('\n')+((/\s$/.test(line)||!line)&&!words.some(w=>w.startsWith('<'))?'\n  <cr>':'');
   return {board:b,session,output:out};}

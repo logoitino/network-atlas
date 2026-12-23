@@ -29,7 +29,7 @@ const MASKS=['255.255.255.0','255.255.255.252','255.255.255.254','255.255.255.25
 export function completions(d:Device,session:CliSession,partial:string,board?:Board):Completion[]{
  const f=flavorOf(d);const {lead,word}=split(partial);const w=word.toLowerCase();const out:Completion[]=[];
  const push=(c:Omit<Completion,'insert'>)=>{if(out.length<60&&!out.some(x=>x.word===c.word))out.push({...c,insert:`${lead}${c.word}${c.word?' ':''}`});};
- if(!['ios','nxos','eos','junos','host'].includes(f)){const vty=f==='sonic'?(session as {vty?:{mode:string}}).vty:undefined;const cf=vty?'vtysh':completeFlavorOf(d);const r=complete(cf,vty?(vty.mode==='exec'?'exec':'config'):session.mode,partial,d,session);for(const k of r.candidates)push({word:k,help:'',kind:/^(swp|eth|port|Ethernet|\d+\/)/.test(k)?'port':'keyword'});return out.slice(0,30);} /* vendor trees in complete.ts */
+ if(!['ios','nxos','eos','junos','host'].includes(f)&&!(f==='ftd'&&session.ftd==='diag')){const vty=f==='sonic'?(session as {vty?:{mode:string}}).vty:undefined;const cf=vty?'vtysh':completeFlavorOf(d);const r=complete(cf,vty?(vty.mode==='exec'?'exec':'config'):session.mode,partial,d,session);for(const k of r.candidates)push({word:k,help:'',kind:/^(swp|eth|port|Ethernet|\d+\/)/.test(k)?'port':'keyword'});return out.slice(0,30);} /* vendor trees in complete.ts */
  if(f==='junos'||f==='host'){for(const [k,h] of staticWords(d,session,lead))if(k.toLowerCase().startsWith(w))push({word:k,help:h,kind:/^[a-z]+-\d|^eth\d|^Ethernet/.test(k)?'port':'keyword'});return out.slice(0,30);}
  const c=iosCandidates(d,session,lead);if(!c)return [];
  for(const k of c.kws)if(k.k.startsWith(w))push({word:k.k,help:k.help,kind:'keyword'});
@@ -66,8 +66,8 @@ function staticWords(d:Device,s:CliSession,lead:string):[string,string][]{
   if(!l)return [['show','Show system information'],['configure','Manipulate software configuration information'],['set','Set CLI operational properties'],['ping','Ping remote target'],['traceroute','Trace route to remote host'],['exit','Exit the management session']];
   if(l==='set')return [['cli','Set CLI properties']];
   if(l==='set cli')return [['screen-length','Set lines per screen (0 disables paging)']];
-  if(l==='show')return [['interfaces','Show interface information'],['route','Show routing table information'],['ethernet-switching','Show Ethernet-switching information'],['vlans','Show VLAN information'],['lldp','Show LLDP information'],['configuration','Show current configuration'],['ospf','Show OSPF information'],['isis','Show IS-IS information'],['bgp','Show BGP information'],['bfd','Show BFD session information'],['version','Show software process revision levels']];
-  if(l==='show interfaces')return [['terse','Display terse output'],['brief','Display brief output'],['diagnostics','Display optics diagnostics'],...ports(d).map(p=>[cliName(d,p),'interface'] as [string,string])];
+  if(l==='show')return [['interfaces','Show interface information'],['route','Show routing table information'],['ethernet-switching','Show Ethernet-switching information'],['vlans','Show VLAN information'],['lldp','Show LLDP information'],['configuration','Show current configuration'],['chassis','Show chassis hardware & environment'],['system','Show system information'],['security','Show SRX security zones, policies & NAT'],['firewall','Show firewall filter counters'],['ospf','Show OSPF information'],['isis','Show IS-IS information'],['bgp','Show BGP information'],['bfd','Show BFD session information'],['mpls','Show MPLS LSPs'],['ldp','Show LDP neighbors'],['rsvp','Show RSVP neighbors'],['evpn','Show EVPN instances'],['ipv6','Show IPv6 neighbors'],['arp','Show ARP table'],['vrrp','Show VRRP summary'],['lacp','Show LACP interfaces'],['spanning-tree','Show STP state'],['poe','Show PoE status'],['virtual-chassis','Show Virtual Chassis'],['log','Show log messages'],['version','Show software process revision levels']];
+  if(l==='show interfaces')return [['terse','Display terse output'],['brief','Display brief output'],['descriptions','Display interface descriptions'],['diagnostics','Display optics diagnostics'],...ports(d).map(p=>[cliName(d,p),'interface'] as [string,string])];
   return [];}
  if(d.kind==='workstation')return l?[]:[['ipconfig','IP configuration'],['ping','send echo requests'],['tracert','trace route'],['nslookup','DNS lookup'],['curl','HTTP request'],['arp','ARP cache'],['netsh','network shell'],['ssh','secure shell'],['telnet','telnet client']];
  return l?[]:[['ip','show / manipulate routing and devices'],['ping','send echo requests'],['traceroute','trace route'],['dig','DNS lookup'],['curl','HTTP request'],['ethtool','NIC settings'],['lldpctl','LLDP neighbours'],['dhclient','DHCP client'],['ssh','secure shell']];
@@ -77,7 +77,8 @@ function staticWords(d:Device,s:CliSession,lead:string):[string,string][]{
 export function cliContextHelp(d:Device,session:CliSession,partial:string):string[]{
  const f=flavorOf(d);const line=`${partial}?`;
  if(f==='junos'){if(!partial.trim())return runJunos(solo(d),d,session,'?').output.split('\n');return ['Possible completions:',...staticWords(d,session,partial).map(([k,h])=>`  ${k.padEnd(20)} ${h}`)];}
- if(f==='sonic'||f==='iosxr'||f==='ciena'||f==='nodegrid'||f==='opengear'||f==='aruba'||f==='fortios'||f==='panos'||f==='nvue'){
+ if(!['ios','nxos','eos','host'].includes(f)&&!(f==='ftd'&&session.ftd==='diag')){
+  if(f==='webui'||f==='none'||f==='meraki')return ['  status','  help'];
   const vty=f==='sonic'?(session as {vty?:{mode:string}}).vty:undefined;
   const r=complete(vty?'vtysh':completeFlavorOf(d),vty?vty.mode==='exec'?'exec':'config':session.mode,partial,d,session);
   const ws=[...new Set(r.candidates)].sort();return ws.length?ws.map(w=>`  ${w}`):['  (no completions)'];

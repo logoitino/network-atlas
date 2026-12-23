@@ -45,7 +45,20 @@ export function runOpengear(b:Board,d:Device,session:CliSession,raw:string,rt:Ne
  if(!line)return out('');
  if(line==='exit'||line==='logout')return out('logout');
  if(line==='pmshell'){const n=serialCount(d);const rows=Array.from({length:n},(_,i)=>{const t=serialTarget(b,d,i+1);const l=ogPorts(d)[i+1]?.label;return t||l?`  ${String(i+1).padStart(2)}: ${l??`Port-${i+1}`}${t?` → ${hostLabel(t.dev)}`:''}`:'';}).filter(Boolean);return out(['Ports:',...(rows.length?rows:['  (no serial port is cabled yet — connect a rolled console cable (console-rollover) from a device\'s console port to one of this server\'s Serial ports in the Builder, then open it here)']),''].join('\n'),b,{og:{port:0,target:'',session:{mode:'user',port:''},menu:true}});}
+ if(line==='pmshell -l'||line==='pmshell --list'){const n=serialCount(d);const rows=Array.from({length:n},(_,i)=>{const p=i+1,t=serialTarget(b,d,p),l=ogPorts(d)[p]?.label;if(i>=8&&!t&&!l)return '';return `Port ${String(p).padStart(2)}  ${(l??`Port-${p}`).padEnd(16)}  ${String(ogPorts(d)[p]?.baud??9600).padEnd(7)}bps  ${t?hostLabel(t.dev):'unconnected'}`;}).filter(Boolean);return out(rows.join('\n'));}
  if((m=line.match(/^pmshell\s+(?:-l\s+)?(?:port)?0*(\d+)$/i)))return attach(Number(m[1]));
+ if(line==='ogcli get users'){const us=extOf(d).users??[];return out(['users[0].username="root"','users[0].groups=["admin"]',...(us.flatMap((u,i)=>[`users[${i+1}].username="${u.name}"`,`users[${i+1}].groups=["${(u.privilege??15)>=15?'admin':'users_pmshell'}"]`]))].join('\n'));}
+ if(line==='ogcli get services/ntp'){const svs=extOf(d).services?.ntp?.servers??['pool.ntp.org'];return out(['enabled=true',...svs.map((x,i)=>`servers[${i}].address="${x}"`)].join('\n'));}
+ if(line==='ogcli get services/snmp'){const cs=extOf(d).services?.snmp?.communities??[{name:'public',mode:'ro'}];return out(['enabled=true','protocol="udp"',`ro_community="${cs[0]?.name??'public'}"`].join('\n'));}
+ if(line==='ogcli get system/time')return out(`current_time="${new Date().toISOString()}"\ntimezone="UTC"`);
+ if(line==='ogcli get system/CellModem'||line==='ogcli get system/cellmodem')return out('enabled=true\nstate="standby"\nsim_status="READY"\nnetwork="5G/LTE OOB Failover"\nrsrp="-81 dBm"');
+ if(line==='ogcli get lldp'){const cbs=b.cables.filter(c=>c.a.device===d.id||c.b.device===d.id);return out(cbs.length?cbs.map((c,i)=>{const pe=c.a.device===d.id?c.b:c.a,pd=b.devices.find(x=>x.id===pe.device);return `neighbors[${i}].sysname="${pd?hostLabel(pd):pe.device}"\nneighbors[${i}].port="${pe.port}"`;}).join('\n'):'neighbors=[]');}
+ if(line==='uptime')return out(` ${new Date().toTimeString().slice(0,8)} up 21 days, 4:18, 1 user, load average: 0.08, 0.06, 0.05`);
+ if(line==='uname'||line==='uname -a')return out(line==='uname'?'Linux':`Linux ${hostLabel(d).toLowerCase()} 6.1.55-og #1 SMP aarch64 Opengear Operations Manager GNU/Linux`);
+ if(line==='ip route'||line==='ip r'){const h=extOf(d).host;return out([h?.gateway?`default via ${h.gateway} dev net1`:'',h?.ip&&h?.mask?`${h.ip.split('.').slice(0,3).join('.')}.0/24 dev net1 proto kernel scope link src ${h.ip}`:'192.168.0.0/24 dev net1 proto kernel scope link'].filter(Boolean).join('\n'));}
+ if(line==='arp -a'){const a=rt?.arp(b,d.id)??[];return out(a.map(x=>`? (${x.ip}) at ${x.mac} [ether] on net1`).join('\n')||'(ARP cache empty)');}
+ if(line==='df -h')return out('Filesystem      Size  Used Avail Use% Mounted on\n/dev/mmcblk0p2   14G  1.8G   12G  14% /');
+ if(line==='free -m'||line==='free -h')return out('              total        used        free\nMem:           4096         612        3484');
  if(line==='ogcli get ports'||line==='ogcli get ports --format table'){const n=serialCount(d);return out(Array.from({length:n},(_,i)=>{const c=ogPorts(d)[i+1]??{};const t=serialTarget(b,d,i+1);return [`ports[${i}].id="ports-${i+1}"`,`ports[${i}].label="${c.label??`Port-${i+1}`}"`,`ports[${i}].mode="${c.mode??'consoleServer'}"`,`ports[${i}].hardware_settings.uart.baudrate="${c.baud??9600}"`,`ports[${i}].hardware_settings.uart.pinout="X2"`,...(t?[`ports[${i}].connected_device="${hostLabel(t.dev)} (${t.port==='Con2'?'USB console':'RJ-45 console'})"`]:[])].join('\n');}).filter((_,i)=>i<8||serialTarget(b,d,i+1)||ogPorts(d)[i+1]).join('\n'));}
  if((m=line.match(/^ogcli get port\s+"?ports-(\d+)"?$/))){const n=+m[1];const c=ogPorts(d)[n]??{};const t=serialTarget(b,d,n);return out([`id="ports-${n}"`,`label="${c.label??`Port-${n}`}"`,`mode="${c.mode??'consoleServer'}"`,`hardware_settings.uart.baudrate="${c.baud??9600}"`,'hardware_settings.uart.databits="8"','hardware_settings.uart.parity="none"','hardware_settings.uart.stopbits="1"',...(t?[`connected_device="${hostLabel(t.dev)}"`]:[])].join('\n'));}
  if((m=line.match(/^ogcli update port\s+"?ports-(\d+)"?\s+(.+)$/))){const n=+m[1];if(!(n>=1&&n<=serialCount(d)))return out(`Error: ports-${n} not found`);const kv=[...m[2].matchAll(/(\w[\w.]*)=\\?"?([^"\\\s]+)\\?"?/g)];if(!kv.length)return out('Error: expected field=value pairs');
@@ -111,6 +124,13 @@ export function runNodegrid(b:Board,d:Device,session:CliSession,raw:string,rt:Ne
    `serial_number: ZPE${serialOfStub(d)}`,
   ].join('\n'));
  }
+ if(/^show \/system\/date_and_time\/?$/i.test(line))return out(`date_and_time: ${new Date().toISOString()}\ntimezone: UTC\nntp_sync: synchronized`);
+ if(/^show \/system\/resources\/?$/i.test(line))return out('cpu_usage: 3.2%\nmemory_total: 8192 MB\nmemory_used: 1140 MB (13.9%)\ndisk_usage: 18% (/dev/nvme0n1p2)\nuptime: 21 days, 04:18:12');
+ if(/^show \/system\/network\/?$/i.test(line))return out(`hostname: ${hostLabel(d)}\nprimary_interface: ETH0 (${extOf(d).host?.ip??'dhcp'})\ndefault_gateway: ${extOf(d).host?.gateway??'0.0.0.0'}`);
+ if(/^show \/settings\/users\/?$/i.test(line)){const us=extOf(d).users??[];return out(['username        profile         status','--------------  --------------  -------','admin           admin           enabled',...us.map(u=>`${u.name.padEnd(14)}  ${((u.privilege??15)>=15?'admin':'user').padEnd(14)}  enabled`)].join('\n'));}
+ if(/^show \/settings\/ntp\/?$/i.test(line)){const svs=extOf(d).services?.ntp?.servers??['pool.ntp.org'];return out(['server                  protocol  state','----------------------  --------  -------',...svs.map(x=>`${x.padEnd(22)}  ipv4      active`)].join('\n'));}
+ if(/^show \/settings\/snmp\/?$/i.test(line)){const cs=extOf(d).services?.snmp?.communities??[{name:'public',mode:'ro'}];return out(`snmp_agent: enabled\nv2c_community: ${cs[0]?.name??'public'}\nsyslocation: OOB-Rack`);}
+ if(/^show \/settings\/auditing\/?$/i.test(line))return out(`${new Date().toISOString()}  admin  CLI  session_active  tty=console`);
  if(/^show \/settings\/devices\/?$/i.test(line)||/^show \/access\/?$/i.test(line)||(line==='show'&&s.ngCwd==='/settings/devices')){
   const n=serialCount(d);
   const rows=Array.from({length:n},(_,i)=>{
