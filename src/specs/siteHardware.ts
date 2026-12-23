@@ -72,18 +72,18 @@ export const SITE_HARDWARE_SPECS:Record<string,DeviceSpec>={
   notes:['4RU fixed-configuration Broadcom Tomahawk 5 (51.2 Tb/s) OCP switch running SONiC (64 × 800G OSFP); serves leaf, spine and 800G AI cluster roles.'],
   source:{title:'Open Compute Project Minipack3 Specification',url:'https://www.opencompute.org/wiki/Networking'},confidence:'approx'},
 
- 'arista-7388x5':{vendor:'Arista',model:'7388X5 (OCP Elbert · 8-PIM 400G Spine)',keys:['elbert','arista-7388x5','7388x5','dcs-7388x5'],sku:['DCS-7388X5'],family:'7388X5 / Elbert',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:8,
+ 'arista-7388x5':{vendor:'Arista',model:'7388X5 Modular Chassis',keys:['elbert','arista-7388x5','7388x5','dcs-7388x5'],sku:['DCS-7388X5'],family:'7388X5',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:4,
   psu:{slots:4,options:[{watts:3000,type:'AC'}],redundancy:'N+N'},fans:{trays:5,hotSwap:true},
-  ports:[g(64,'QSFP-DD',[100,200,400],{role:'8 PIMs × 8 × 400G QSFP-DD (25.6 Tb/s spine)'})],
-  switchingCapacityGbps:51200,powerW:{typical:1800,max:3600},features:FS_EOS,
-  notes:['8RU modular 8-PIM Broadcom Tomahawk 4 (25.6 Tb/s) spine chassis contributed to OCP (Elbert); accepts 16×200G and 8×400G MACsec PIMs.'],
+  ports:[g(64,'QSFP-DD',[100,200,400],{role:'8 interface modules × 8 × 400G QSFP-DD (25.6 Tb/s)'})],
+  switchingCapacityGbps:25600,powerW:{typical:1800,max:3458},features:FS_EOS,
+  notes:['4RU modular chassis, 8 interface-module slots (up to 64 × 400G QSFP-DD); supervisor DCS-7388-SUP; 4 × PSU (N+N), 5 fans (N+1).','Interface modules: 16 × 100G/200G QSFP56 (16CD2), 8 × 400G QSFP-DD (8DR), 8 × 400G MACsec QSFP-DD (8D).'],
   source:{title:'Arista 7388X5 Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/7388X5-Datasheet.pdf'},confidence:'approx'},
 
- 'arista-7808r3':{vendor:'Arista',model:'7808R3 Modular Chassis',keys:['arista-7808r3','7808r3','7808'],sku:['DCS-7808R3'],family:'7800R3',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:13,modulesCounted:true,
-  psu:{slots:8,options:[{watts:3000,type:'AC'}],redundancy:'N+N'},fans:{trays:6,hotSwap:true},
+ 'arista-7808r3':{vendor:'Arista',model:'7808R3 Modular Chassis',keys:['arista-7808r3','7808r3','7808'],sku:['DCS-7808R3'],family:'7800R3',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:16,modulesCounted:true,
+  psu:{slots:12,options:[{watts:3000,type:'AC'}],redundancy:'N+N'},fans:{trays:6,hotSwap:true},
   ports:[g(72,'QSFP-DD',[100,200,400],{role:'2 × 36×400G QSFP-DD line cards (drawn population of 8-slot chassis)'})],
-  switchingCapacityGbps:230400,powerW:{typical:4800,max:9200},features:{...FS_EOS,roce:Y('RoCEv2 with PFC / ECN'),pfc:Y(),ecn:Y(),mpls:L('EOS FLX'),mlag:Y()},
-  notes:['13RU 8-slot Jericho2C+ deep-buffer modular chassis (up to 288 × 400G QSFP-DD); widely used for AI cluster spine aggregation and regional DC fabrics.'],
+  switchingCapacityGbps:230400,powerW:{typical:4800,max:19698},features:{...FS_EOS,roce:Y('RoCEv2 with PFC / ECN'),pfc:Y(),ecn:Y(),mpls:L('EOS FLX'),mlag:Y()},
+  notes:['16RU 8-slot Jericho2C+ deep-buffer modular chassis (up to 288 × 400G QSFP-DD); 2 supervisors, 6 fabric modules, 12 × 3 kW PSUs (36 kW).'],
   source:{title:'Arista 7800R3 Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/7800R3-Datasheet.pdf'},confidence:'approx'},
 
  // ── Commercial OOB / Office / WAN / Core platforms ──
@@ -144,11 +144,11 @@ export const SITE_HARDWARE_SPECS:Record<string,DeviceSpec>={
   source:{title:'Cisco Catalyst 9500 Series Switches Data Sheet',url:'https://www.cisco.com/c/en/us/products/collateral/switches/catalyst-9500-series-switches/nb-06-cat9500-ser-data-sheet-cte-en.html'},confidence:'datasheet',approx:['powerW']},
 
  'arista-720xp-48txh':{vendor:'Arista',model:'CCS-720XP-48TXH-2C-S',keys:['arista-720xp-48txh','ccs-720xp-48txh-2c-s','arista_ccs_720xp_48txh_2c_s'],sku:['CCS-720XP-48TXH-2C-S'],family:'720XP',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:1,
-  psu:{slots:2,options:[{watts:1050,type:'AC'}],redundancy:'1+1'},fans:{trays:2,hotSwap:true},
-  ports:[g(48,'RJ45',[0.1,1,2.5,5,10],{poe:'802.3bt-t3',mgig:true,role:'48 × mGig PoE access'}),g(2,'QSFP28',[40,100],{role:'2 × 100G QSFP28 uplinks'})],
-  switchingCapacityGbps:1360,powerW:{typical:180,max:1900},features:ARISTA_CAMPUS,
-  notes:['1RU campus/lab access switch: 48 × multi-gigabit PoE RJ-45 ports + 2 × 100G QSFP28 uplinks; dual hot-swap PSUs.'],
-  source:{title:'Arista CCS-720XP Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/CCS-720XP-Datasheet.pdf'},confidence:'approx'},
+  psu:{slots:2,options:[{watts:650,type:'AC'},{watts:1050,type:'AC'},{watts:2000,type:'AC'},{watts:500,type:'DC'}],redundancy:'1+1'},fans:{trays:3,hotSwap:true},
+  ports:[g(48,'RJ45',[0.1,1,2.5,5,10],{poe:'802.3bt-t4',mgig:true,role:'48 × mGig PoE access (up to 90 W)'}),g(4,'SFP28',[1,10,25],{role:'4 × 25G SFP28 uplinks'}),g(2,'QSFP28',[40,100],{role:'2 × 100G QSFP28 uplinks'})],
+  switchingCapacityGbps:1360,powerW:{typical:168,max:199,excludesPoe:true},poeBudgetW:{2:1775},poeNote:'Up to 90 W per port (802.3bt); ≈1,775 W available with dual 1050 W PSUs under typical load (CCS-720XP datasheet)',features:ARISTA_CAMPUS,
+  notes:['1RU campus/lab access switch: 48 × mGig (100M–10G) RJ-45 @ 90W PoE + 4 × 25G SFP28 + 2 × 100G QSFP28 uplinks; three hot-swap fans; default 2 × 1050W PSUs.'],
+  source:{title:'Arista CCS-720XP Series Data Sheet',url:'https://www.arista.com/assets/data/pdf/Datasheets/CCS-720XP-Datasheet.pdf'},confidence:'datasheet',approx:['switchingCapacityGbps']},
 
  // ── MPOE / BDF / MDF / IDF facility & core platforms ──
  'arista-7010tx-48':{vendor:'Arista',model:'7010TX-48 (IDF / OOB Management)',keys:['arista-7010tx-48','7010tx','dcs-7010tx-48'],sku:['DCS-7010TX-48'],family:'7010TX',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:1,

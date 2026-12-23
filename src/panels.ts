@@ -742,7 +742,7 @@ function metaSpec(m:string|undefined):PanelSpec|undefined{
    }
    extras.push({kind:'module',x:-156,y:70,w:312,h:16,fill:'#1b1f23',text:''},...ledRow(-100,76,4,18),{kind:'text',x:40,y:72,w:100,h:12,text:'ARISTA 7368X4'});
    jacks.push(...mgmt(-150,73,false,'Ma1 / '));
-   return rack({u:4,body:'#2a2e33',bezel:'#474e55',ink:'#eef2f4',brand:'Arista',model:'7368X4 · 8 × 7368X4-16C (16 × 100G QSFP28)',view:'Front',jacks,extras,fans:4,
+   return rack({u:4,body:'#2a2e33',bezel:'#474e55',ink:'#eef2f4',brand:'Arista',model:'7368X4 · 8 × 7368X4-16C (16 × 100G QSFP28)',view:'Front',jacks,extras,fans:5,
     note:'4RU modular OCP-class fabric switch. Drawn with 16 × 100G linecards; 200G/400G linecards exist. Arista EOS names (EthernetX/Y/1) are used here.'});
   }
   case 'yosemite-v3':{
@@ -1577,29 +1577,31 @@ function siteHardwareSpec(m:string|undefined):PanelSpec|undefined{
   case 'arista-7388x5':{
    const jacks:Jack[]=[],extras:Extra[]=[];
    for(let pim=1;pim<=8;pim++){
-    const y=-166+(pim-1)*39;extras.push({kind:'module',x:-158,y,w:316,h:34,fill:'#2c3238',text:''},{kind:'text',x:-154,y:y+10,w:24,h:8,text:`PIM${pim}`});
+    const col0=(pim-1)%2,row0=Math.floor((pim-1)/2),px=col0?0:-158,py=-84+row0*36;
+    extras.push({kind:'module',x:px,y:py,w:154,h:32,fill:'#2c3238',text:''},{kind:'text',x:px+2,y:py+1,w:22,h:7,text:`IM${pim}`});
     const sl:MetaSlots|undefined=pim===1?{1:'Fo1',2:'Fo2',3:'Fo3',4:'Fo4'}:pim===8?{5:'Fo5',6:'Fo6',7:'Fo7',8:'Fo8'}:undefined;
-    for(let p=1;p<=8;p++)jacks.push({x:-122+(p-1)*34,y:y+9,w:24,h:15,type:'qsfp',conn:'QSFP-DD',label:`Ethernet${pim}/${p}/1 · 400G QSFP-DD`,legend:`${p}`,slot:sl?.[p]});
+    for(let p=1;p<=8;p++){const cc=(p-1)%4,rr=Math.floor((p-1)/4);
+     jacks.push({x:px+30+cc*30,y:py+3+rr*15,w:24,h:13,type:'qsfp',conn:'QSFP-DD',label:`Ethernet${pim}/${p}/1 · 400G QSFP-DD`,legend:`${p}`,slot:sl?.[p]});}
    }
-   extras.push({kind:'module',x:-158,y:146,w:316,h:22,fill:'#1b1f23',text:'',label:'SCM / Supervisor'},...ledRow(-90,156,4,16),{kind:'text',x:24,y:150,w:124,h:12,text:'7388X5 · ELBERT'});
-   jacks.push(...mgmt(-152,150,false,'SCM '));
-   return rack({u:8,...AR,model:'7388X5 (Elbert) · 8-PIM 400G Spine Chassis (25.6T)',view:'Front',jacks,extras,fans:5,
-    note:'8RU modular 8-PIM 400G spine chassis (Arista 7388X5 / OCP Elbert, Tomahawk 4, 25.6 Tb/s): 8 × 8×400G QSFP-DD PIMs (Pebble / Fanshell).'});
+   extras.push({kind:'module',x:-158,y:60,w:316,h:22,fill:'#1b1f23',text:'',label:'DCS-7388-SUP supervisor'},...ledRow(-90,68,4,16),{kind:'text',x:24,y:64,w:124,h:12,text:'7388X5 · 25.6T'});
+   jacks.push(...mgmt(-152,64,false,'SUP '));
+   return rack({u:4,...AR,model:'7388X5 · 8-module 400G chassis (25.6T)',view:'Front',jacks,extras,fans:5,
+    note:'4RU modular chassis (Arista 7388X5 datasheet): 8 × 8×400G QSFP-DD interface modules (16CD2/8DR/8D) drawn 2 columns × 4 rows, DCS-7388-SUP supervisor strip; 4 × PSU (N+N) and 5 fans (N+1) at the rear.'});
   }
   case 'arista-7808r3':{
    const jacks:Jack[]=[],extras:Extra[]=[];
    for(let lc=1;lc<=8;lc++){
-    const y=-272+(lc-1)*56;
-    extras.push({kind:'module',x:-158,y,w:316,h:50,fill:lc<=2?'#2c3238':'#1d2125',text:lc<=2?'':`LC${lc} · blank`},{kind:'text',x:-156,y:y+2,w:20,h:7,text:`LC${lc}`});
+    const y=-336+(lc-1)*68;
+    extras.push({kind:'module',x:-158,y,w:316,h:62,fill:lc<=2?'#2c3238':'#1d2125',text:lc<=2?'':`LC${lc} · blank`},{kind:'text',x:-156,y:y+2,w:20,h:7,text:`LC${lc}`});
     if(lc<=2){
      for(let p=1;p<=36;p++){const col=Math.floor((p-1)/2),row=(p-1)%2;
-      jacks.push({x:-134+col*16,y:y+10+row*18,w:13,h:12,type:'qsfp',conn:'QSFP-DD',label:`Ethernet${lc+2}/${p}/1 · 400G QSFP-DD`,legend:String(p)});}
+      jacks.push({x:-134+col*16,y:y+12+row*22,w:13,h:14,type:'qsfp',conn:'QSFP-DD',label:`Ethernet${lc+2}/${p}/1 · 400G QSFP-DD`,legend:String(p)});}
     }
    }
-   extras.push({kind:'module',x:-158,y:180,w:152,h:34,fill:'#24292e',text:'SUP1'},{kind:'module',x:6,y:180,w:152,h:34,fill:'#24292e',text:'SUP2'},
-    ...Array.from({length:8},(_,i):Extra=>({kind:'psu',x:-158+i*40,y:222,w:36,h:48,fill:'#1c2024',text:`P${i+1}`,label:`PSU ${i+1} (3 kW)`})),...ledCol(-164,-270,3,8));
-   return rack({u:13,...AR,model:'7808R3 · 8-Slot Modular AI/DC Chassis (7800R3)',view:'Front',jacks,extras,fans:6,
-    note:'13RU 8-slot Jericho2C+ deep-buffer modular chassis: modelled with 2 × 36×400G QSFP-DD line cards, dual supervisors and 8 × 3 kW PSUs.'});
+   extras.push({kind:'module',x:-158,y:216,w:152,h:36,fill:'#24292e',text:'SUP1'},{kind:'module',x:6,y:216,w:152,h:36,fill:'#24292e',text:'SUP2'},
+    ...Array.from({length:12},(_,i):Extra=>({kind:'psu',x:-158+i*26.5,y:258,w:23.5,h:56,fill:'#1c2024',text:`P${i+1}`,label:`PSU ${i+1} (3 kW)`})),...ledCol(-164,-334,3,8));
+   return rack({u:16,...AR,model:'7808R3 · 8-Slot Modular AI/DC Chassis (7800R3)',view:'Front',jacks,extras,fans:6,
+    note:'16RU 8-slot Jericho2C+ deep-buffer modular chassis (Arista 7800R3 datasheet): modelled with 2 × 36×400G QSFP-DD line cards, dual supervisors and 12 × 3 kW PSUs; 6 fabric modules and fan trays at the rear.'});
   }
   case 'zpe-nodegrid-t48r':{
    const ser:Jack[]=[];for(let i=0;i<48;i++)ser.push({x:-130+Math.floor(i/2)*9.4,y:i%2?1.5:-9,w:7.8,h:7.4,type:'rj45',conn:'management',label:`ttyS${i+1} · Serial ${i+1} (RS-232 console)`,legend:String(i+1)});
@@ -1657,11 +1659,12 @@ function siteHardwareSpec(m:string|undefined):PanelSpec|undefined{
     note:'1RU 32 × 100G QSFP28 Catalyst 9500 high-performance switch (6.4 Tb/s, IOS-XE, StackWise Virtual).'});
   }
   case 'arista-720xp-48txh':{
-   const r=rj(48,{x0:-160,pitch:9.9,blockGap:1.4,name:n=>`Ethernet${n}`,rate:n=>n<=40?2.5:10});
-   const q=grid(2,{x0:116,y0:-12,pitch:0,rowGap:14,w:14,h:8,conn:'QSFP28',name:p=>`Ethernet${48+p}/1`}).map((j,k)=>({...j,x:116,y:k?2:-10}));
-   const svc:Jack[]=[{x:144,y:-10,w:9,h:7.5,type:'rj45',conn:'management',label:'Management1'},{x:144,y:2,w:9,h:7.5,type:'rj45',conn:'management',label:'Console · RJ-45'}];
-   return rack({u:1,...AR,model:'CCS-720XP-48TXH-2C-S · 48 × mGig PoE + 2 × 100G QSFP28',view:'Front',jacks:[...r,...q,...svc],extras:ledCol(-166,-10,3,7),fans:2,poe:true,
-    note:'1RU campus/lab switch: 48 × mGig PoE RJ-45 + 2 × 100G QSFP28 uplinks; dual hot-swap PSUs.'});
+   const r=rj(48,{x0:-160,pitch:9.9,blockGap:1.4,name:n=>`Ethernet${n}`,rate:()=>10});
+   const s=sfps(4,{x0:96,pitch:10.4,conn:'SFP28',name:i=>`Ethernet${48+i}`});
+   const q=grid(2,{x0:140,y0:-12,pitch:0,rowGap:14,w:14,h:8,conn:'QSFP28',name:p=>`Ethernet${52+p}/1`}).map((j,k)=>({...j,x:140,y:k?2:-10}));
+   const svc:Jack[]=[{x:158,y:-10,w:9,h:7.5,type:'rj45',conn:'management',label:'Management1'},{x:158,y:2,w:9,h:7.5,type:'rj45',conn:'management',label:'Console · RJ-45'}];
+   return rack({u:1,...AR,model:'CCS-720XP-48TXH-2C-S · 48 × mGig PoE + 4 × 25G + 2 × 100G QSFP28',view:'Front',jacks:[...r,...s,...q,...svc],extras:ledCol(-166,-10,3,7),fans:3,poe:true,
+    note:'1RU campus/lab switch: 48 × mGig (100M–10G) @ 90W PoE RJ-45 + 4 × 25G SFP28 (Ethernet49–52) + 2 × 100G QSFP28 uplinks (Ethernet53–54); three hot-swap fans, dual PSUs (Arista 720XP datasheet).'});
   }
   case 'arista-7010tx-48':{
    const r=rj(48,{x0:-160,pitch:9.9,blockGap:1.4,name:n=>`Ethernet${n}`});
