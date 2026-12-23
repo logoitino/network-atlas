@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {make,blank,dataPorts,parseBoard,serializeBoard,type Board,type Device} from '../src/board.ts';
+import {make,blank as live,dataPorts,parseBoard,serializeBoard,type Board,type Device} from '../src/board.ts';
 import {plugCable} from '../src/liveGuide.ts';
 import {seatModule} from '../src/anatomy.ts';
+import {checkActivity,exportActivity,importActivity} from '../src/learn/activity.ts';
 import {linkDetail} from '../src/hardware.ts';
 import {portDisplayName} from '../src/portNames.ts';
 
+/** A board as saved before saves were stamped (Dec 23, 2026). `live()` is what the app makes now. */
+const blank=():Board=>{const {layoutRev:_,...b}=live();void _;return b as Board;};
 /* C9400X-SUP-2 went from 8 × SFP28 + 2 × QSFP28 to 4 + 4 on Dec 23, 2026. A layout with one bad port is refused whole,
    so boards saved before that must be moved across: each JSON below loaded with the old faceplate. */
 const sup=(slot='SUP3')=>({modules:[{slot,installed:true,model:'C9400X-SUP-2'}]});
@@ -115,4 +118,37 @@ test('an activity keeps its boards on the same revision as the board that carrie
  assert.equal(a.initial.devices[0].optics?.Fo1305,'LR4');assert.equal(a.answer.devices[0].optics?.Fo1305,'LR4');
  const fresh={...blank(),activity:{...act,initial:{...blank(),devices:[dev('core',90,{disabled:['Fo1305']})]},answer:undefined}} as unknown as Board;
  const r=(parseBoard(serializeBoard(fresh)) as {activity?:{initial:Board}}).activity!;assert.deepEqual(r.initial.devices[0].disabled,['Fo1305']);assert.deepEqual(parseBoard(JSON.stringify(r.initial)).devices[0].disabled,['Fo1305']);
+});
+
+/* Revision 2 and the two cases left open in v37. */
+const asr=(id:string,x:number,o:Partial<Device>={})=>({...make('router',0),id,name:id.toUpperCase(),modelKey:'asr9902',x,...o}) as Device;
+const rev=(n:number|undefined,b:Board)=>JSON.stringify({...b,layoutRev:n});
+test('ASR 9902: old cables stay on the same kind of port, interface names in settings follow, 400G links are unplugged with a note',()=>{
+ for(const r of [undefined,1]){
+  const o={optics:{Fo1:'SR',Fo17:'LR4',Fo21:'DAC400'} as never,net:{ifaces:{Fo1:{ip:'10.0.0.1',mask:'255.255.255.252'}},nat:{overload:{acl:'NAT',iface:'TenGigE0/0/0/0'}}} as never};
+  const b=parseBoard(rev(r,{...blank(),devices:[asr('a',90,o),asr('z',400,o)],cables:[cable('c1','Fo1','Fo1','om4-lc-lc','a','z'),cable('c2','Fo17','Fo17','os2-lc-lc','a','z'),cable('c3','Fo21','Fo21','qsfpdd-dac','a','z')]}));
+  assert.deepEqual(b.cables.map(c=>c.id),['c1','c2'],String(r));assert.match(up(b,0),/"up":true/);assert.match(up(b,1),/"up":true/);
+  assert.equal((b.devices[0].net as {nat:{overload:{iface:string}}}).nat.overload.iface,portDisplayName(b.devices[0],'Fo1'));
+  assert.equal(b.devices[0].optics?.Fo21 && b.devices[0].optics.Fo21!=='empty'?b.devices[0].optics.Fo21:'','');assert.ok(b.notes?.some(n=>/A: the ASR 9902 now has its real 48 ports.*1 cable unplugged/.test(n.text)),JSON.stringify(b.notes));
+  const s=serializeBoard(b);assert.equal(serializeBoard(parseBoard(s)),s);
+ }
+ const now=serializeBoard({...live(),devices:[asr('n',90,{net:{nat:{overload:{acl:'N',iface:'TenGigE0/0/0/12'}}} as never})]});assert.deepEqual(JSON.parse(serializeBoard(parseBoard(now))),JSON.parse(now),'a new save is never renamed');
+});
+test('a revision-1 save (v37) is not put through the first migration again',()=>{
+ const b=parseBoard(rev(1,{...blank(),devices:[dev('core',90,{disabled:['Fo1305'],portProfiles:{Fo1306:{mode:'access',vlan:5}}})]}));
+ assert.deepEqual(b.devices[0].disabled,['Fo1305']);assert.deepEqual(b.devices[0].portProfiles,{Fo1306:{mode:'access',vlan:5}});assert.equal(b.notes,undefined);
+});
+test('clearing an injected fault does not put a 7808R3 back where it no longer fits',()=>{
+ const big=dev('big',90,{modelKey:'arista-7808r3',hw:undefined,rack:'r1',unit:1}),top=dev('top',300,{modelKey:'c9300-48p',hw:undefined,rack:'r1',unit:14});
+ const b=parseBoard(JSON.stringify({...blank(),racks:[rack('r1')],devices:[big,top],netFaults:[{id:'f1',cause:'duplex-mismatch',target:{device:'big'},snap:{devices:{big},cables:{}}}]})) as Board&{netFaults?:{snap:{devices:Record<string,Device>}}[]};
+ const copy=b.netFaults?.[0]?.snap.devices.big;assert.ok(copy,'the fault survives');assert.deepEqual([copy.rack,copy.unit],[b.devices[0].rack,b.devices[0].unit]);
+ assert.ok(parseBoard(serializeBoard({...b,devices:[copy,b.devices[1]]})).devices.length===2,'and the board opens again after the fault is cleared');
+});
+test('an old activity can still be finished: its checks move with the answer, on a board and as a file',()=>{
+ const plain=[dev('core',90),dev('peer',400)],done=[dev('core',90,{optics:{Fo1309:'LR4'} as never,portProfiles:{Fo1309:{mode:'trunk',allowed:'1-10'}} as never}),dev('peer',400,{optics:{Fo1309:'LR4'} as never})];
+ const act={format:'network-atlas-activity',version:1,id:'a',title:'t',created:0,pages:[],initial:{...blank(),devices:plain},answer:{...blank(),devices:done,cables:[cable('c1','Fo1309','Fo1309','os2-lc-lc')]},
+  items:[{id:'i1',group:'g',label:'link',points:1,check:{kind:'link',a:{device:'core',port:'Fo1309'},b:{device:'peer',port:'Fo1309'},up:true}},{id:'i2',group:'g',label:'mode',points:1,check:{kind:'config',device:'core',path:'portProfiles.Fo1309.mode',expect:'trunk'}},{id:'i3',group:'g',label:'port',points:1,check:{kind:'port',device:'core',port:'Fo1309',up:true}}]};
+ const file=importActivity(JSON.stringify(act)),held=importActivity(JSON.stringify((parseBoard(JSON.stringify({...blank(),activity:act})) as {activity?:unknown}).activity));
+ for(const a of [file,held]){const r=checkActivity(a.answer!,a);assert.deepEqual(r.items.map(i=>i.ok),[true,true,true],JSON.stringify(a.items.map(i=>i.check)));}
+ const again=importActivity(exportActivity(file));assert.deepEqual(again.items,file.items,'exporting and importing again changes nothing');
 });

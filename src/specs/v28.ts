@@ -134,6 +134,8 @@ export const V28_SPECS:Record<string,DeviceSpec>={
  'c9300x-nm-2c':mod('Cisco','C9300X-NM-2C (2 × 100G QSFP28)',[g(2,'QSFP28',[40,100])],C9300_SRC,{confidence:'datasheet'}),
  'c9300x-nm-4c':mod('Cisco','C9300X-NM-4C (4 × 100G QSFP28)',[g(4,'QSFP28',[40,100])],C9300_SRC,{confidence:'datasheet',notes:['Only C9300X-48HX/48TX/24Y.']}),
  'c9200-nm-4x':mod('Cisco','C9200-NM-4X (4 × 10G SFP+)',[g(4,'SFP+',[1,10])],{title:'Cisco Catalyst 9200 Series Switches Data Sheet',url:'https://www.cisco.com/c/en/us/products/collateral/switches/catalyst-9200-series-switches/nb-06-cat9200-ser-data-sheet-cte-en.html'},{confidence:'datasheet'}),
+ 'c9200-nm-4g':mod('Cisco','C9200-NM-4G (4 × 1G SFP)',[g(4,'SFP',[1])],{title:'Cisco Catalyst 9200 Series Switches Data Sheet',url:'https://www.cisco.com/c/en/us/products/collateral/switches/catalyst-9200-series-switches/nb-06-cat9200-ser-data-sheet-cte-en.html'},{confidence:'datasheet',notes:['Not supported on the C9200-24PXG and C9200-48PXG.']}),
+ 'c9200-nm-blank':mod('Cisco','C9200 network-module blank',[],{title:'Cisco Catalyst 9200 Series Switches Data Sheet',url:'https://www.cisco.com/c/en/us/products/collateral/switches/catalyst-9200-series-switches/nb-06-cat9200-ser-data-sheet-cte-en.html'},{keys:['C9200-NM-BLANK']}),
  // ── C9400 supervisors and line cards ──
  'c9400-sup-1':mod('Cisco','C9400-SUP-1 supervisor',[g(8,'SFP+',[1,10],{role:'uplinks (or 2 × 40G QSFP+)'})],C9400_SRC,{osFamily:'IOS-XE',keys:['c9400-sup1'],features:FS_C9300,notes:['80 Gb/s per slot; uplinks 8 × 10G or 2 × 40G.']}),
  'c9400-sup-1xl':mod('Cisco','C9400-SUP-1XL supervisor',[g(8,'SFP+',[1,10])],C9400_SRC,{osFamily:'IOS-XE',keys:['c9400-sup1xl'],notes:['120 Gb/s per slot on C9407R (240 on C9404R, 80 on C9410R).']}),

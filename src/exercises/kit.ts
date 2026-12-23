@@ -1,6 +1,7 @@
 /* Shared building blocks for guided exercises: deterministic topology builders, small read-only check
    helpers and the registry type for programmatic 'ui' solutions (used by tests and "Show me" buttons).
    Nothing here mutates a Board passed in; builders return parseBoard-validated boards. */
+import {LAYOUT_REV} from '../boardMigrate.ts';
 import {portDisplayName} from '../portNames.ts';
 import {parseBoard,CABLE_TYPES,at,ports,type Board,type Cable,type CableType,type Device,type Rack} from '../board.ts';
 import {linkDetail} from '../hardware.ts';
@@ -28,7 +29,7 @@ export const host=(id:string,name:string,x:number,y:number,ip?:string,mask='255.
 export const wire=(id:string,a:string,pa:string,z:string,pz:string,type:CableType):Cable=>({id,a:{device:a,port:pa},b:{device:z,port:pz},media:CABLE_TYPES[type].media,type});
 /** Build and validate (throws on an invalid board, so a broken setup fails loudly in tests). */
 export function board(devices:Device[],cables:Cable[]=[],racks:Rack[]=[]):Board{
- return parseBoard(JSON.stringify({version:1,devices,racks,cables}));
+ return parseBoard(JSON.stringify({version:1,layoutRev:LAYOUT_REV,devices,racks,cables}));
 }
 
 // ---------------------------------------------------------------- check helpers

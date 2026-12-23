@@ -41,7 +41,7 @@ export const POWER:Record<string,PowerProfile>={
  'wedge400c':P(420,850,2,1500,'ac',true),'arista-7060dx4-32':P(380,760,2,1100,'ac',true),'minipack3':P(1500,2800,4,3000,'ac',true),
  'arista-7388x5':P(1800,3458,4,3000,'ac',true),'arista-7808r3':P(4800,19698,12,3000,'ac',true),
  'zpe-nodegrid-t48r':P(30,55,2,100,'ac',true),'qfx10002-72q':P(650,1100,2,1600,'ac',true),'mx304':P(600,1200,2,1600,'ac',true),
- 'srx1500':P(110,220,2,400,'ac',true),'asr9902':P(450,850,2,1200,'ac',true),'asr9001':P(320,550,2,750,'ac',true),
+ 'srx1500':P(110,220,2,400,'ac',true),'asr9902':P(450,850,2,1600,'ac',true),'asr9001':P(320,550,2,750,'ac',true),
  'c9800-40':P(150,350,2,750,'ac',true),'c9500-32c':P(350,750,2,1600,'ac',true),'arista-720xp-48txh':P(180,1974,2,1050,'ac',true),
  'arista-7010tx-48':P(48,85,2,150,'ac',true),'arista-7050sx3-48yc8':P(195,390,2,500,'ac',true),'arista-7304x3':P(1600,3200,4,3000,'ac',true),
  'ptx10008':P(4200,8800,6,5500,'ac',true),'cisco-8808':P(4800,9600,8,4800,'ac',true),'polatis-7000n':P(90,150,2,200,'ac',true),'fap-ose-4u':P(0,0,0,0,'none'),

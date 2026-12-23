@@ -31,10 +31,10 @@ export function moduleOfPort(d:D,port:string):string|undefined{
  if(m==='minipack'||m==='minipack2'){const n=(j.label.match(/PIM(\d+)\//)??j.label.match(/^eth(\d+)\//))?.[1];return n?`PIM${n}`:undefined;}
  if(m==='backpack'){const n=(j.label.match(/LC(\d+)\//)??j.label.match(/^eth(\d+)\//))?.[1];return n?`LC${n}`:undefined;}
  if(m==='arista-7368x4'){const n=j.label.match(/^Ethernet(\d+)\//)?.[1];return n?`LC${n}`:undefined;}
- if((m==='c9300-48p'||(!m&&d.kind==='switch'&&!d.reference))&&/^Te1\/1\//.test(j.label))return 'NM';
+ if((m==='c9300-48p'||(!m&&d.kind==='switch'&&!d.reference))&&/^(Te|Gi|Twe|Fo)1\/1\//.test(j.label))return 'NM';
  if(m==='gb300-compute-tray'){const cx=j.label.match(/^CX8 (\d)/)?.[1];if(cx)return `CX8-${cx}`;if(/^DPU/.test(j.label))return 'DPU';}
- if(m==='c9200-48p'&&/^TenGigabitEthernet1\/1\//.test(j.label))return 'NM';
- if(m==='c9300x-48hx'&&/^TwentyFiveGigE1\/1\//.test(j.label))return 'NM';
+ if(m==='c9200-48p'&&/^(TenGigabitEthernet|GigabitEthernet)1\/1\//.test(j.label))return 'NM';
+ if(m==='c9300x-48hx'&&/^(TwentyFiveGigE1|HundredGigE1|TenGigabitEthernet1)\/1\//.test(j.label))return 'NM';
  if(m==='ex4400-48p'&&/^xe-0\/2\//.test(j.label))return 'EM';
  if(m==='ex4300-48p'&&/^xe-0\/2\//.test(j.label))return 'PIC2';
 }

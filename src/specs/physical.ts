@@ -124,7 +124,7 @@ export const PHYSICAL:Record<string,P>={
  'qfx10002-72q':{kg:15.4,d:742,ru:2,rails:'4-post slide rail kit',a:true},
  'mx304':{kg:25.8,d:552,ru:2,rails:'4-post slide rail kit (two-person lift)',a:true},
  'srx1500':{kg:7.4,d:462,ru:1,rails:'4-post rail kit',a:true},
- 'asr9902':{kg:21.5,d:584,ru:2,rails:'4-post slide rail kit (two-person lift)',a:true},
+ 'asr9902':{kg:21.04,d:483,ru:2,rails:'2-post or 4-post mounting kit (two-person lift)'},
  'asr9001':{kg:19.1,d:457,ru:2,rails:'4-post rail kit (two-person lift)',a:true},
  'c9800-40':{kg:9.8,d:546,ru:1,rails:'4-post slide rail kit',a:true},
  'c9500-32c':{kg:11.7,d:547,ru:1,rails:'4-post slide rail kit',a:true},
@@ -138,10 +138,10 @@ export const PHYSICAL:Record<string,P>={
  'fap-ose-4u':{kg:12,d:380,ru:4,rails:'19-in / 23-in brackets',a:true},
  'f5-r2800':{kg:10.2,d:546,ru:1,rails:'F5 4-post rack-mount rail kit included'},
  'cisco-sns-3615':{kg:13.6,d:756,ru:1,rails:'Cisco UCS C220 M5 4-post slide rail kit'},
- 'cradlepoint-e3000':{kg:2.7,d:260,ru:1,rails:'19-in rack-mount brackets included'},
+ 'cradlepoint-e3000':{kg:1.98,d:160,ru:1,rails:'19-in rack-mount brackets included'},
  'mikrotik-ccr2004-16g-2s':{kg:2.9,d:210,ru:1,rails:'19-in rack-mount ears included'},
  // modules
- 'nim-2t':{kg:0.3,a:true},'nim-4t':{kg:0.3,a:true},'nim-blank':{kg:0.05,a:true},'c9300-nm-8x':{kg:0.5,a:true},'c9300-nm-4g':{kg:0.4,a:true},'c9300-nm-4m':{kg:0.5,a:true},'c9300-nm-2q':{kg:0.5,a:true},'c9300-nm-2y':{kg:0.4,a:true},'c9300x-nm-8y':{kg:0.5,a:true},'c9300x-nm-8m':{kg:0.5,a:true},'c9300x-nm-2c':{kg:0.5,a:true},'c9300x-nm-4c':{kg:0.6,a:true},'c9200-nm-4x':{kg:0.3,a:true},'c9300-nm-blank':{kg:0.1,a:true},
+ 'nim-2t':{kg:0.3,a:true},'nim-4t':{kg:0.3,a:true},'nim-blank':{kg:0.05,a:true},'c9300-nm-8x':{kg:0.5,a:true},'c9300-nm-4g':{kg:0.4,a:true},'c9200-nm-4g':{kg:0.4,a:true},'c9200-nm-blank':{kg:0.1,a:true},'c9300-nm-4m':{kg:0.5,a:true},'c9300-nm-2q':{kg:0.5,a:true},'c9300-nm-2y':{kg:0.4,a:true},'c9300x-nm-8y':{kg:0.5,a:true},'c9300x-nm-8m':{kg:0.5,a:true},'c9300x-nm-2c':{kg:0.5,a:true},'c9300x-nm-4c':{kg:0.6,a:true},'c9200-nm-4x':{kg:0.3,a:true},'c9300-nm-blank':{kg:0.1,a:true},
  'c9400-sup-1':{kg:4.5,a:true},'c9400-sup-1xl':{kg:4.5,a:true},'c9400-sup-1xl-y':{kg:4.5,a:true},'c9400x-sup-2':{kg:4.8,a:true},'c9400-sup-blank':{kg:0.6,a:true},
  'c9400-lc-48u':{kg:5.2,a:true},'c9400-lc-48ux':{kg:5.2,a:true},'c9400-lc-48p':{kg:5.0,a:true},'c9400-lc-48t':{kg:4.5,a:true},'c9400-lc-24xs':{kg:4.5,a:true},'c9400-lc-24s':{kg:4.5,a:true},'c9400-lc-48h':{kg:5.2,a:true},'c9400-lc-48hx':{kg:5.2,a:true},'c9400-lc-48s':{kg:4.6,a:true},'c9400-lc-48xs':{kg:4.6,a:true},'c9400-lc-blank':{kg:0.8,a:true},
 };

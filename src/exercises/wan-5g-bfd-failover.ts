@@ -5,7 +5,7 @@ import {convergenceOf} from '../net/convergence.ts';
 const M24='255.255.255.0',P30='255.255.255.252';
 export const exercise:Exercise={
  id:'wan-5g-bfd-failover',title:'5G cellular WAN failover (Cradlepoint) & sub-second BFD',level:'Advanced',track:'Routing',minutes:25,
- summary:'Configure primary fiber + backup 5G Sub-6 cellular WAN failover on a Cradlepoint E3000 branch router against a MikroTik RouterOS provider core, and arm 50 ms × 3 BFD between HQ core routers.',
+ summary:'Configure primary fiber + backup 5G cellular WAN failover on a Cradlepoint E3000 branch router (its 5G adapter is cabled to wan2) against a MikroTik RouterOS provider core, and arm 50 ms × 3 BFD between HQ core routers.',
  concept:'Floating backup routes (higher AD on 5G cellular) protect branches from fiber cuts, while Bidirectional Forwarding Detection (BFD, RFC 5880) cuts silent core failure detection from 40–180 s down to ~150 ms.',
  objectives:['Configure LAN, primary fiber WAN (AD 1) and 5G cellular backup WAN (AD 50) on Cradlepoint BR-5G','Configure provider links and return routes on MikroTik RouterOS router ISP-CORE','Enable 50 ms × 3 BFD on HQ-CORE1 and HQ-CORE2 so OSPF failover drops under 300 ms'],
  setup:()=>board([

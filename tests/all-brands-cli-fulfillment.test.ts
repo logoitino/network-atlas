@@ -14,17 +14,17 @@ import type {Device} from '../src/board.ts';
 
 const rt=createNetRuntime();
 
-test('v70: all 132 standalone models (129 applianceModels + 3 references) & 177 SPECS execute their full CLI suite, quickCommands, Explain & Tab completion with 0 gaps',()=>{
+test('v70: all 132 standalone models (129 applianceModels + 3 references) & 179 SPECS execute their full CLI suite, quickCommands, Explain & Tab completion with 0 gaps',()=>{
  const res=auditAllBrandsAndModels();
  assert.equal(res.checked,132);
- assert.equal(res.specsChecked,177);
+ assert.equal(res.specsChecked,179);
  assert.ok(res.commandsExecuted>=3400,`expected >=3400 brand/model CLI commands executed, got ${res.commandsExecuted}`);
  assert.deepEqual(res.gaps,[],`Unexpected CLI fulfillment gaps:\n${res.gaps.map(g=>`${g.modelKey} (${g.flavor}) [${g.stage}]: ${g.detail}`).join('\n')}`);
 });
 
-test('v70: all 177 datasheet SPECS resolve to their vendor CLI flavor and execute their status & quickCommands cleanly',()=>{
+test('v70: all 179 datasheet SPECS resolve to their vendor CLI flavor and execute their status & quickCommands cleanly',()=>{
  const specEntries=Object.entries(SPECS);
- assert.equal(specEntries.length,177);
+ assert.equal(specEntries.length,179);
  const kindByKey=new Map<string,Device['kind']>();
  for(const [k,list] of Object.entries(applianceModels))for(const m of list)kindByKey.set(m.key,k as Device['kind']);
  const failures:string[]=[];
@@ -120,7 +120,7 @@ test('v70: running-config round-trip, IOS XR commit diff, role guards, model-sco
 
  const xr={...dev('xr','router','XR1',0,0),modelKey:'asr9902' as const};
  let xb=board([xr],[]),xs={...initialCli};
- for(const l of ['configure','vrf CUST-A','address-family ipv4 unicast','rd 65000:100','exit','exit','mpls ldp','interface TenGigE0/0/0/0','exit','router hsrp','interface TenGigE0/0/0/0','address-family ipv4','hsrp 1','address 10.0.0.254','exit']){const r=runLiveCli(xb,'xr',xs,l,rt);xb=r.board;xs=r.session;}
+ for(const l of ['configure','vrf CUST-A','address-family ipv4 unicast','rd 65000:100','exit','exit','mpls ldp','interface TenGigE0/0/0/12','exit','router hsrp','interface TenGigE0/0/0/12','address-family ipv4','hsrp 1','address 10.0.0.254','exit']){const r=runLiveCli(xb,'xr',xs,l,rt);xb=r.board;xs=r.session;}
  assert.match(runLiveCli(xb,'xr',xs,'show commit changes diff',rt).output,/\+ vrf CUST-A[\s\S]*\+ mpls ldp[\s\S]*\+ router hsrp/);
  const xc=runLiveCli(xb,'xr',xs,'commit',rt);
  const xrRunText=currentConfig(xc.board.devices[0]);
@@ -128,7 +128,7 @@ test('v70: running-config round-trip, IOS XR commit diff, role guards, model-sco
  // Replay iosxrRunning(d) onto a clean ASR 9902 and verify 0 errors (including interface-mode `vrf CUST-A`)
  let xrb=board([{...dev('xr2','router','XR2',0,0),modelKey:'asr9902' as const}],[]),xrs={...initialCli};
  xrs=runLiveCli(xrb,'xr2',xrs,'configure',rt).session;
- for(const l of [...xrRunText.split('\n').filter(x=>x&&!/^(Building|!!|end$)/.test(x)),'interface TenGigE0/0/0/0','vrf CUST-A','commit']){const r=runLiveCli(xrb,'xr2',xrs,l,rt);xrb=r.board;xrs=r.session;assert.ok(!CLI_ERROR_RE.test(r.output),`XR replay "${l}": ${r.output}`);}
+ for(const l of [...xrRunText.split('\n').filter(x=>x&&!/^(Building|!!|end$)/.test(x)),'interface TenGigE0/0/0/12','vrf CUST-A','commit']){const r=runLiveCli(xrb,'xr2',xrs,l,rt);xrb=r.board;xrs=r.session;assert.ok(!CLI_ERROR_RE.test(r.output),`XR replay "${l}": ${r.output}`);}
  assert.match(runLiveCli(xc.board,'xr',xc.session,'show hsrp',rt).output,/10\.0\.0\.254/);
 
  const cx={...dev('cx','switch','CX1',0,0),modelKey:'cx6300m-48p' as const};

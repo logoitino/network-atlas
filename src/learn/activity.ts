@@ -5,7 +5,8 @@
    Stored as Atlas JSON (format 'network-atlas-activity'); the interop agent maps it to/from PT .pka (instructions, initial and
    answer networks, assessment tree with points, variables). Pure functions — no UI. */
 import {portDisplayName} from '../portNames.ts';
-import {stampActivity,parseBoard,ports,type Board,type CableType,type Device} from '../board.ts';
+import {migrateActivity} from '../boardMigrate.ts';
+import {migrateResolve,stampActivity,parseBoard,ports,type Board,type CableType,type Device} from '../board.ts';
 import {createNetRuntime,hostAddressOf} from '../net/engine.ts';
 import {linkDetail} from '../hardware.ts';
 import {realPortName} from '../references.ts';
@@ -156,6 +157,7 @@ export function importActivity(text:string):Activity{
  let j:Activity;try{j=JSON.parse(text);}catch{throw new Error('Not a valid activity file (JSON).');}
  if(j?.format!=='network-atlas-activity'||j.version!==1)throw new Error('Not a Network Atlas activity (format/version).');
  if(!Array.isArray(j.pages)||!Array.isArray(j.items))throw new Error('Activity needs pages and items.');
+ migrateActivity(j,migrateResolve); // before the boards are read one by one: the checks move with the answer
  const initial=parseBoard(JSON.stringify(j.initial)),answer=j.answer?parseBoard(JSON.stringify(j.answer)):undefined;
  const ids=new Set(initial.devices.map(d=>d.id));
  for(const it of j.items){const c=it.check as {device?:string;from?:string};const ref=c.device??c.from;if(ref&&!ids.has(ref))throw new Error(`Item "${it.label}" refers to a device that is not in the initial network.`);

@@ -96,9 +96,9 @@ test('Cisco IOS XR (ASR 9001, ASR 9902, Cisco 8808): RP/RSP prompt per model, 4-
  assert.equal(cliPrompt(r9001,consoleStartCli(r9001)),'RP/0/RSP0/CPU0:EDGE-1#');
  assert.equal(cliPrompt(r9902,consoleStartCli(r9902)),'RP/0/RP0/CPU0:CORE-2#');
  assert.equal(cliName(r9001,'Fo1'),'TenGigE0/0/0/0');
- assert.equal(cliName(r9902,'Fo17'),'HundredGigE0/0/0/16');
+ assert.equal(cliName(r9902,'Fo17'),'HundredGigE0/0/0/8');
  assert.equal(cliName(r8808,'Fo1'),'FourHundredGigE0/0/0/0');
- let b=board([r9001,r9902]);b=link(b,'a1','TenGigE0/0/0/0','a2','TenGigE0/0/0/0');
+ let b=board([r9001,r9902]);b=link(b,'a1','TenGigE0/0/0/0','a2','TenGigE0/0/0/12');
  // Candidate config does NOT take effect before `commit`
  let st=runLiveCli(b,'a1',consoleStartCli(r9001),'configure',rt);
  assert.equal(cliPrompt(r9001,st.session),'RP/0/RSP0/CPU0:EDGE-1(config)#');
@@ -110,7 +110,7 @@ test('Cisco IOS XR (ASR 9001, ASR 9902, Cisco 8808): RP/RSP prompt per model, 4-
   'router bgp 65001','bgp router-id 10.255.0.1','address-family ipv4 unicast','network 10.255.0.1/32','exit','neighbor 10.0.12.2','remote-as 65002','address-family ipv4 unicast','exit','exit','exit',
   'router static','address-family ipv4 unicast','192.168.99.0/24 10.0.12.2','commit','end'],rt);
  assert.deepEqual(c1.errors,[]);b=c1.b;
- const c2=cli(b,'a2',['configure','interface TenGigE0/0/0/0','ipv4 address 10.0.12.2/30','no shutdown','exit',
+ const c2=cli(b,'a2',['configure','interface TenGigE0/0/0/12','ipv4 address 10.0.12.2/30','no shutdown','exit',
   'interface Loopback0','ipv4 address 10.255.0.2/32','exit',
   'router bgp 65002','bgp router-id 10.255.0.2','address-family ipv4 unicast','network 10.255.0.2/32','exit','neighbor 10.0.12.1','remote-as 65001','address-family ipv4 unicast','commit','end'],rt);
  assert.deepEqual(c2.errors,[]);b=c2.b;
@@ -244,10 +244,10 @@ test('checker & contradiction-auditor round-1 regressions: Polatis Layer-0 live 
  const endRes=runLiveCli(xs.board,'xr',xs.session,'end',rt);
  assert.equal(endRes.board.devices[0].name,'XR-1','`end` must never auto-commit candidate changes on IOS XR');
  assert.match(endRes.output,/Uncommitted changes found/i);
- const xrCfg=cli(xb,'xr',['configure','username netops group root-lr','username netops secret N3t0ps!','router ospf 1','area 0','interface TenGigE0/0/0/0','root','interface TenGigE0/0/0/0','ipv4 address 10.55.0.1/30','no shutdown','commit','end'],rt);
+ const xrCfg=cli(xb,'xr',['configure','username netops group root-lr','username netops secret N3t0ps!','router ospf 1','area 0','interface TenGigE0/0/0/12','root','interface TenGigE0/0/0/12','ipv4 address 10.55.0.1/30','no shutdown','commit','end'],rt);
  assert.deepEqual(xrCfg.errors,[]);
  assert.equal(xrCfg.b.devices[0].net?.ospf?.networks.length,1);
- assert.match(show(xrCfg.b,'xr','show ospf interface',rt),/TenGigE0\/0\/0\/0[\s\S]*Area 0/);
+ assert.match(show(xrCfg.b,'xr','show ospf interface',rt),/TenGigE0\/0\/0\/12[\s\S]*Area 0/);
  assert.match(show(xrCfg.b,'xr','show running-config username',rt),/username netops/);
 
  // 3. Polatis 7000n OCS: live Layer-0 optical cross-connect passes packets when connected and drops when disconnected

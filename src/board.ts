@@ -10,7 +10,7 @@ import {CABLE_TYPES,cableIssue,cableTypeIsValid,type CableType} from './cabling.
 export {CABLE_TYPES,cableIssue,cableTypeIsValid,cableTypesForPair,cableTypeProblem,cableCompatibilityProblem,cableLabel,cableMaterial,type CableType} from './cabling.ts';
 export {endpointConnectorText} from './physicalPorts.ts';
 import {physicalPortForSlot} from './physicalPorts.ts';
-import {LAYOUT_REV,migrateLayout,dropStrayModuleSettings} from './boardMigrate.ts';
+import {LAYOUT_REV,migrateActivity,migrateLayout,dropStrayModuleSettings,type Resolve} from './boardMigrate.ts';
 export const W=860,H=420,MIN_X=-4000,MAX_X=24000,MIN_Y=-3000,MAX_Y=12000;
 export const catalog={switch:{name:'Ethernet switch',u:1,ports:['Cu1','Cu2','Cu3','Cu4','Fo1','Fo2']},router:{name:'Router',u:2,ports:['Cu1','Cu2','Fo1','Fo2']},server:{name:'Rack server',u:2,ports:['Cu1','Cu2','Fo1']},patch:{name:'Fiber patch panel',u:1,ports:['Fo1','Fo2']},workstation:{name:'Workstation',u:0,ports:['Cu1']},ap:{name:'Wireless AP',u:0,ports:['Cu1']},phone:{name:'IP phone',u:0,ports:['Cu1']},firewall:{name:'Firewall',u:1,ports:['Cu1','Cu2','Fo1']},power:{name:'Rack power shelf',u:1,ports:[]}} as const;
 export type PortProfile={mode:'access';vlan:number}|{mode:'trunk';allowed:number[]};
@@ -44,11 +44,11 @@ export type Site={id:string;name:string;kind:SiteKind;x:number;y:number;w:number
 export const SITE_KINDS:SiteKind[]=['home','small-business','commercial','enterprise','branch','campus','datacenter','isp'];
 /** A sticky note on the 2D map (network or Data Center view); part of the board so add / edit / move / delete are undoable. */
 export type BoardNote={id:string;x:number;y:number;text:string;view:'network'|'dc'};
-export type Board={version:1;devices:Device[];racks:Rack[];cables:Cable[];/** Map notes. */notes?:BoardNote[];/** Optional assessed activity (learn/activity.ts) — saved and exported with the board. */activity?:import('./learn/activity').Activity;/** Console cables and power cords (service plane; see service.ts). */serviceCables?:Cable[];project?:Project;sites?:Site[];/** Fibre loss design grade: TIA-568.3-D maxima, vendor standard grade, or vendor low-loss (default). */fiberGrade?:'tia-max'|'standard'|'low-loss';
+export type Board={version:1;/** Faceplate revision of a live board (boardMigrate.ts): a board without it is an older save. */layoutRev?:number;devices:Device[];racks:Rack[];cables:Cable[];/** Map notes. */notes?:BoardNote[];/** Optional assessed activity (learn/activity.ts) — saved and exported with the board. */activity?:import('./learn/activity').Activity;/** Console cables and power cords (service plane; see service.ts). */serviceCables?:Cable[];project?:Project;sites?:Site[];/** Fibre loss design grade: TIA-568.3-D maxima, vendor standard grade, or vendor low-loss (default). */fiberGrade?:'tia-max'|'standard'|'low-loss';
  /** v39: Diagram view — positions the learner dragged (device id → x,y in diagram units); devices not listed are auto-placed */diagramLayout?:Record<string,{x:number;y:number}>;
  /** Plans workspace: construction drawing sheets and their markups (src/plans). */plans?:PlanBook;
  /** v41: what the learner expects of this network ("I expect…" goals, checked by Check my setup); `goal` is the engine's Goal (src/net/diagnose.ts) */goals?:{goal:Record<string,unknown>&{kind:string};label:string}[]};
-export const blank=():Board=>({version:1,devices:[],racks:[],cables:[]});
+export const blank=():Board=>({version:1,layoutRev:LAYOUT_REV,devices:[],racks:[],cables:[]});
 /** Simulated slots: per-model for Meta/OCP gear (all QSFP cages are `Fo` lanes), else per kind. */
 export const modelPorts=(modelKey:string|undefined):readonly string[]|undefined=>!modelKey?undefined:Object.hasOwn(META_SLOTS,modelKey)?META_SLOTS[modelKey]:Object.hasOwn(MODEL_SLOTS,modelKey)?MODEL_SLOTS[modelKey]:undefined;
 /** Slots that existed before full port maps (legacy meshes bind only these). */
@@ -187,6 +187,8 @@ function parseHw(v:unknown,dev:string):HwState{
 /** Load a saved / imported layout. Boards written before cages were empty-unless-seated get the transceivers their cabling
     implied seated explicitly (src/opticsSeat.ts), so old saves link exactly as they did. */
 export function parseBoard(raw:string):Board{return seatCabledOptics(parseBoardRaw(raw));}
+/** What the layout migrations need to know about today's faceplates. */
+export const migrateResolve:Resolve={connector:(d:Record<string,any>,p:string)=>{try{return physicalPortForSlot(d as Device,p)?.connector;}catch{return undefined;}},units:(d:Record<string,any>)=>{try{return deviceUnits(d as Device);}catch{return 0;}}};
 function parseBoardRaw(raw:string):Board{
  if(typeof raw!=='string'||!raw.trim())fail('The layout file is empty.');
  if(raw.length>MAX_LAYOUT_BYTES)fail(`Layout is ${(raw.length/1e6).toFixed(1)} MB; the limit is ${MAX_LAYOUT_BYTES/1e6} MB.`);
@@ -197,8 +199,7 @@ function parseBoardRaw(raw:string):Board{
  if(j.racks.length>MAX_RACKS)fail(`Layout has ${j.racks.length} racks; the limit is ${MAX_RACKS}.`);
  if(j.devices.length>MAX_DEVICES)fail(`Layout has ${j.devices.length} devices; the limit is ${MAX_DEVICES}.`);
  if(j.cables.length>MAX_CABLES)fail(`Layout has ${j.cables.length} cables; the limit is ${MAX_CABLES}.`);
- const resolve={connector:(d:Record<string,any>,p:string)=>{try{return physicalPortForSlot(d as Device,p)?.connector;}catch{return undefined;}},units:(d:Record<string,any>)=>{try{return deviceUnits(d as Device);}catch{return 0;}}};
- for(const x of [j,j.activity?.initial,j.activity?.answer])if(x&&typeof x==='object')migrateLayout(x,resolve);
+ migrateLayout(j,migrateResolve);migrateActivity(j.activity,migrateResolve);
  dropStrayModuleSettings(j,d=>{try{return MODULE_BAYS[String(d.modelKey??'')]?ports(d as Device):undefined;}catch{return undefined;}});
  const b=blank(),ids=new Set<string>();
  for(const r of j.racks){if(!r||!id(r.id)||ids.has(r.id)||!name(r.name)||!int(r.units,6,48))fail(`Invalid or duplicate rack ${JSON.stringify(r?.name??r?.id)}: needs a unique id, a 1–40 character name and 6–48 units.`);ids.add(r.id);if(r.standard!==undefined&&r.standard!=='eia19'&&r.standard!=='orv3')fail('Invalid rack standard.');if(r.row!==undefined&&!(typeof r.row==='string'&&/^[A-Z]$/.test(r.row)))fail('Invalid rack row.');if(r.blanking!==undefined&&typeof r.blanking!=='boolean')fail('Invalid rack blanking.');b.racks.push({id:r.id,name:r.name,units:r.units,...(r.standard==='orv3'?{standard:'orv3' as const}:{}),...(r.row?{row:r.row}:{}),...(r.blanking===false?{blanking:false}:{}),...(typeof r.site==='string'&&r.site.length<=80?{site:r.site}:{}),...(typeof r.zone==='string'&&r.zone.length<=80?{zone:r.zone}:{}),...rackDepth(r)});}

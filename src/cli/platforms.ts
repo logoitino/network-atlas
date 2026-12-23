@@ -455,13 +455,13 @@ export function runNetcloud(b:Board,d:Device,s0:CliSession,raw0:string,rt?:NetRu
  if(/^status\s+modem$/i.test(raw)){
   const cellUp=linkUp(b,d,'Cu2');
   const apn=((d.net as {ncApn?:string}|undefined)?.ncApn)??'broadband';
-  return out([`Modem: Embedded 5G Sub-6 / LTE Cat18 Dual-SIM (mdm1)`,`  SIM1 State   : ${cellUp?'READY (Connected)':'READY (Standby)'}`,`  Technology   : 5G NR SA / n78 (3500 MHz)`,`  APN          : ${apn}`,`  RSRP         : -78 dBm (Excellent)`,`  RSRQ         : -9 dB`,`  SINR         : 21.4 dB`,`  IPv4 Address : ${d.net?.ifaces?.Cu2?.ip??'unassigned'}`].join('\n'));
+  return out([`Modem: Cradlepoint 5G Wideband Adapter, controlled over wan2 (internal modem: Cat 18 LTE, dual SIM, standby)`,`  SIM1 State   : ${cellUp?'READY (Connected)':'READY (Standby)'}`,`  Technology   : 5G NR SA / n78 (3500 MHz)`,`  APN          : ${apn}`,`  RSRP         : -78 dBm (Excellent)`,`  RSRQ         : -9 dB`,`  SINR         : 21.4 dB`,`  IPv4 Address : ${d.net?.ifaces?.Cu2?.ip??'unassigned'}`].join('\n'));
  }
  if(/^status\s+wan$/i.test(raw)){
   const w1Up=linkUp(b,d,'Cu1'),w2Up=linkUp(b,d,'Cu2');
   const w1Ip=d.net?.ifaces?.Cu1?.ip??'unassigned',w2Ip=d.net?.ifaces?.Cu2?.ip??'unassigned';
-  const active=w1Up&&w1Ip!=='unassigned'?'wan1 (Primary Ethernet 2.5G)':w2Up&&w2Ip!=='unassigned'?'wan2 (5G Cellular Failover)':'none';
-  return out([`Active WAN Profile : ${active}`,`  1. wan1 (Ethernet 2.5G) : ${w1Up?'connected':'disconnected'}  ip=${w1Ip}`,`  2. wan2 (5G/LTE Modem)  : ${w2Up?'standby/ready':'disconnected'}  ip=${w2Ip}`].join('\n'));
+  const active=w1Up&&w1Ip!=='unassigned'?'wan1 (Primary Ethernet 2.5G)':w2Up&&w2Ip!=='unassigned'?'wan2 (5G adapter, cellular failover)':'none';
+  return out([`Active WAN Profile : ${active}`,`  1. wan1 (Ethernet 2.5G) : ${w1Up?'connected':'disconnected'}  ip=${w1Ip}`,`  2. wan2 (5G adapter)    : ${w2Up?'standby/ready':'disconnected'}  ip=${w2Ip}`].join('\n'));
  }
  if(/^status\s+(lan|ethernet)$/i.test(raw)||/^lan$/i.test(raw)){
   const lanIp=d.net?.ifaces?.Cu3?.ip??d.net?.svis?.['1']?.ip??'unassigned';
