@@ -235,3 +235,22 @@ test('a shut-down unit is recognised however its pulled trays were stored, and t
  assert.equal(deviceOnline(open(asr('a',90,{pulledFan:1,hw:out(2)} as never)).devices[0]),false);
  for(const d of [{...make('firewall',0),id:'f',name:'F',modelKey:undefined,hw:out(1,2)},{...make('switch',0),id:'w',name:'W',modelKey:'c9800-40',pulledFan:4,hw:out(1,2,3)}] as Device[]){const b=open(d);assert.equal(deviceOnline(b.devices[0]),true);assert.match(b.notes?.[0].text??'',/fixed inside/,d.name);}
 });
+
+/* Checker round 6 (GO), follow-ups. */
+const act400=(devices:Device[],cables:Record<string,unknown>[])=>JSON.stringify({format:'network-atlas-activity',version:1,id:'a',title:'t',pages:[],initial:{...blank(),layoutRev:1,devices},answer:{...blank(),layoutRev:1,devices,cables},
+ items:cables.map((c:any)=>({id:c.id,group:'Cabling',label:c.id,points:1,check:{kind:'link',a:c.a,b:c.b,cable:c.type,up:true}}))});
+test('a 400G link longer than the 100G optic reaches is unplugged with the note, never left down as "runs at 100G"',()=>{
+ const o={optics:{Fo21:'DR4P-400'} as never},pair=[asr('a',90,o),asr('z',400,o)];
+ for(const [m,ok] of [[499,true],[501,false],[2000,false]] as const){const c={...cable('c1','Fo21','Fo21','mpo12-os2','a','z'),lengthM:m},b=parseBoard(rev(1,{...blank(),devices:pair,cables:[c]} as Board));
+  assert.equal(b.cables.length,ok?1:0,String(m));assert.match(b.notes![0].text,ok?/now runs at 100G/:/1 cable unplugged/);if(ok)assert.match(up(b,0),/"up":true/);
+  const a=importActivity(act400(pair,[c])),r=checkActivity(a.answer!,a);assert.equal(r.passed,r.total,String(m));}
+});
+test('a 400G link through a patch panel: the tasks on both sides of the panel go together, others stay',()=>{
+ const o={optics:{Fo21:'FR4-400',Fo1:'SR'} as never},panel={...make('patch',0),id:'p',name:'P',x:250,modelKey:'cch-01u'} as Device;
+ const a=importActivity(act400([asr('a',90,o),panel,asr('z',400,o)],[cable('c1','Fo21','Fo1','os2-lc-lc','a','p'),cable('c2','Fo2','Fo21','os2-lc-lc','p','z'),cable('c3','Fo1','Fo1','om4-lc-lc','a','z')]));
+ const r=checkActivity(a.answer!,a);assert.deepEqual([r.passed,r.total],[1,1],JSON.stringify(r.items));assert.equal(a.items[0].id,'c3');
+});
+test('fibre grades that take the same optic convert too, and a pattern about a loopback gets no port warning',()=>{
+ for(const [o,type] of [['SR42-400','mpo12-om5'],['FR4-400','os2-armored-osp']] as const){const b=parseBoard(rev(1,{...blank(),devices:[asr('a',90,{optics:{Fo21:o} as never}),asr('z',400,{optics:{Fo21:o} as never})],cables:[cable('c1','Fo21','Fo21',type,'a','z')]}));assert.equal(b.cables.length,1,type);assert.match(up(b,0),/"up":true/,type);}
+ const a=importActivity(JSON.stringify({format:'network-atlas-activity',version:1,id:'a',title:'t',pages:[],initial:{...blank(),layoutRev:1,devices:[asr('a',90)]},answer:{...blank(),layoutRev:1,devices:[asr('a',90)]},items:[{id:'i',group:'g',label:'L',points:1,check:{kind:'running',device:'a',line:'^interface Loopback0$',regex:true}}]}));assert.equal(a.items[0].label,'L');
+});

@@ -100,7 +100,7 @@ function movePorts(j:Obj,d:Obj,r:Resolve,to:Map<string,string|null>,names:Map<st
   if(c.device!==d.id)continue;
   let doubt=false;
   if(typeof c.line==='string'){const was=c.regex?c.line.replace(/\\\//g,'/'):c.line; // in a pattern, \/ is just /
-   c.line=config(was);doubt=!!c.regex&&c.line===was&&names.size>0&&/interface|gig|\b(te|hu|fh|et)\W/i.test(was)&&/\d/.test(was);}
+   c.line=config(was);doubt=!!c.regex&&c.line===was&&names.size>0&&alias.some(a=>new RegExp(`\\b${a.was[0].slice(0,2)}|\\bfh`,'i').test(was));}
   const keys=typeof c.path==='string'?c.path.split('.') as string[]:[],last=keys.at(-1)??'';
   if(keys.length)c.path=keys.map((s,i)=>OWN_KEYS.has(keys[i-1])?s:slot(s)??s).join('.');
   if(c.expect!==undefined)c.expect=rename(c.expect,/^\d+$/.test(last)?keys.at(-2)??'':OWN_KEYS.has(keys.at(-2)??'')?'name':last);
@@ -177,6 +177,16 @@ const TO_100G={'FR4-400':'FR1','FR4-200':'FR1','LR4-400':'LR4','DR4-400':'PSM4',
 /** What the router at the other end of a 400G link already changed on it, so both notes tell the same story. */
 const SHARED=new WeakMap<Obj,{slower:number;lost:number}>();
 const shared=(d:Obj)=>{let s=SHARED.get(d);if(!s)SHARED.set(d,s={slower:0,lost:0});return s;};
+/** Fibre grades and jackets that take the same optic (OM5 for OM4, armoured for plain). */
+const sameFibre=(type:string)=>type==='os2-armored-osp'?'os2-lc-lc':type.replace('om5','om4');
+/** The cables this one continues into through patch panels (front port n pairs with its neighbour, as patchPartner does): they carry the same link. */
+function pastPanels(j:Obj,d:Obj,c:Obj):Obj[]{
+ const out:Obj[]=[];let at:Obj=c.a?.device===d.id?c.b:c.a,from=c;
+ for(let i=0;i<20;i++){const p=j.devices.find((x:Obj)=>x?.id===at?.device),m=String(at?.port??'').match(/^(Cu|Fo)(\d+)$/);if(p?.kind!=='patch'||!m)break;
+  const n=Number(m[2]),port=`${m[1]}${n%2?n+1:n-1}`,next=j.cables.find((x:Obj)=>x!==from&&!out.includes(x)&&[x?.a,x?.b].some(e=>e?.device===p.id&&e.port===port));if(!next)break;
+  out.push(next);from=next;at=next.a.device===p.id&&next.a.port===port?next.b:next.a;}
+ return out;
+}
 /** The activity items that ask for this cable. */
 const linkChecks=(r:Resolve,c:Obj):Obj[]=>(Array.isArray(r.checks)?r.checks:[]).filter((it:Obj)=>it?.check?.kind==='link'&&[[c.a,c.b],[c.b,c.a]].some(([x,y])=>it.check.a?.device===x?.device&&it.check.a?.port===x?.port&&it.check.b?.device===y?.device&&it.check.b?.port===y?.port));
 /** ASR 9902: drawn with 16 SFP+, 4 QSFP28 and 2 × 400G until its data sheet corrected it (Dec 23, 2026) to 48 ports. The slot ids of the
@@ -192,7 +202,7 @@ function asr9902Ports(j:Obj,d:Obj,r:Resolve):void{
   const o=opticAt(d,s),fast=!!o&&isQsfpOptic(o as never)&&QSFP_OPTICS[o as keyof typeof QSFP_OPTICS].rate>100,ends=endsAt(j,d,s);
   for(const [c,,far] of ends){const type=String(c.type??'');if(!fast&&!/^(qsfpdd|osfp|qsfp56|qsfp112)/.test(type))continue;
    const peer=j.devices.find((x:Obj)=>x?.id===far?.device),dac=/^(qsfpdd|qsfp56)-dac$/.test(type),as=dac?'DAC100':TO_100G[o as keyof typeof TO_100G],was={...c};
-   if(!as||!peer||ends.length>1||!isQsfpCage(r.connector(peer,far.port))||!(dac||opticAt(peer,far.port)===o)||(!dac&&QSFP_OPTICS[as as keyof typeof QSFP_OPTICS].cable!==type)){drop(c,peer);continue;}
+   if(!as||!peer||ends.length>1||!isQsfpCage(r.connector(peer,far.port))||!(dac||opticAt(peer,far.port)===o)||(!dac&&QSFP_OPTICS[as as keyof typeof QSFP_OPTICS].cable!==sameFibre(type))||Number(c.lengthM)>QSFP_OPTICS[as as keyof typeof QSFP_OPTICS].reachM){drop(c,peer);continue;}
    if(dac)for(const x of [c,...(Array.isArray(j.netFaults)?j.netFaults:[]).map((f:Obj)=>f?.snap?.cables?.[c.id])])if(isObj(x))x.type='qsfp28-dac'; // clearing a fault puts its copy back
    seat(d,s,as);seat(peer,far.port,as);mine.slower++;if(peer!==d)shared(peer).slower++;
    for(const it of linkChecks(r,was))if(it.check.cable){it.check.cable=c.type;if(typeof it.label==='string')it.label=it.label.replace(type,String(c.type));}
@@ -200,7 +210,7 @@ function asr9902Ports(j:Obj,d:Obj,r:Resolve):void{
   if(fast&&opticAt(d,s)===o){if(!ends.length)optics++;for(const x of [d,...faultCopies(j,d)])if(isObj(x.optics)){delete x.optics[s];if(isObj(x.opticPn))delete x.opticPn[s];}}
  }
  // a task that asks for a cable these ports cannot take any more could never be passed
- if(Array.isArray(r.checks))for(const c of lost)for(const it of linkChecks(r,c))r.checks.splice(r.checks.indexOf(it),1);
+ if(Array.isArray(r.checks))for(const c of lost)for(const it of [...linkChecks(r,c),...pastPanels(j,d,c).flatMap(x=>linkChecks(r,x).filter(it=>it.check.up))])r.checks.splice(r.checks.indexOf(it),1);
  if(lost.size)j.cables=j.cables.filter((c:Obj)=>!lost.has(c));
  // the old faceplate also had a USB console, which the real router does not
  const onUsb=(c:Obj)=>[c?.a,c?.b].some(e=>e?.device===d.id&&e.port==='Con2'),usb=Array.isArray(j.serviceCables)&&j.serviceCables.some(onUsb);
