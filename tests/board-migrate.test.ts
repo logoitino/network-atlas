@@ -129,8 +129,8 @@ const asr=(id:string,x:number,o:Partial<Device>={})=>({...make('router',0),id,na
 const rev=(n:number|undefined,b:Board)=>JSON.stringify({...b,layoutRev:n});
 test('ASR 9902: old cables stay on the same kind of port, interface names in settings follow, 400G links are unplugged with a note',()=>{
  for(const r of [undefined,1]){
-  const o={optics:{Fo1:'SR',Fo17:'LR4',Fo21:'DAC400'} as never,net:{ifaces:{Fo1:{ip:'10.0.0.1',mask:'255.255.255.252'}},nat:{overload:{acl:'NAT',iface:'TenGigE0/0/0/0'}}} as never};
-  const b=parseBoard(rev(r,{...blank(),devices:[asr('a',90,o),asr('z',400,o)],cables:[cable('c1','Fo1','Fo1','om4-lc-lc','a','z'),cable('c2','Fo17','Fo17','os2-lc-lc','a','z'),cable('c3','Fo21','Fo21','qsfpdd-dac','a','z')]}));
+  const o={optics:{Fo1:'SR',Fo17:'LR4',Fo21:'SR8-400'} as never,net:{ifaces:{Fo1:{ip:'10.0.0.1',mask:'255.255.255.252'}},nat:{overload:{acl:'NAT',iface:'TenGigE0/0/0/0'}}} as never};
+  const b=parseBoard(rev(r,{...blank(),devices:[asr('a',90,o),asr('z',400,o)],cables:[cable('c1','Fo1','Fo1','om4-lc-lc','a','z'),cable('c2','Fo17','Fo17','os2-lc-lc','a','z'),cable('c3','Fo21','Fo21','mpo16-om4','a','z')]}));
   assert.deepEqual(b.cables.map(c=>c.id),['c1','c2'],String(r));assert.match(up(b,0),/"up":true/);assert.match(up(b,1),/"up":true/);
   assert.equal((b.devices[0].net as {nat:{overload:{iface:string}}}).nat.overload.iface,portDisplayName(b.devices[0],'Fo1'));
   assert.equal(b.devices[0].optics?.Fo21 && b.devices[0].optics.Fo21!=='empty'?b.devices[0].optics.Fo21:'','');assert.ok(b.notes?.some(n=>/A: the ASR 9902 now has its real 48 ports.*1 cable unplugged/.test(n.text)),JSON.stringify(b.notes));
@@ -191,4 +191,47 @@ test('a chassis saved with every fan tray out stays down on a faceplate with mor
 test('pulling the last fan tray of any model in the 360° view never makes the save unreadable',()=>{
  for(const [k,list] of Object.entries(applianceModels))for(const m of list){const d={...make(k as Device['kind'],0),id:'d',name:'D',modelKey:m.key} as Device,n=fanBays(d).length;if(!n||!['switch','router','firewall','server'].includes(k))continue;
   assert.equal(parseBoard(serializeBoard({...live(),devices:[{...d,pulledFan:n}]})).devices.length,1,`${m.key} fan ${n}`);}
+});
+
+/* Checker round 5 (NO-GO), one test per finding. */
+test("a learner's own words are never renamed, even when they look like a port; only fields that hold an interface are",()=>{
+ const txh={...make('switch',0),id:'t',name:'T',modelKey:'arista-720xp-48txh',x:90,optics:{Fo1:'DAC100'},net:{vlans:{'10':'eth49','20':'Ethernet49/1'},vrfs:{ET49:{rd:'1:1'}},
+  acls:{ET49:{type:'extended',rules:[]},ET53:{type:'extended',rules:[{action:'deny',proto:'ip',src:'any',dst:'any'}]}},bgp:{asn:65000,networks:[],neighbors:[{ip:'10.0.0.2',remoteAs:65000,updateSource:'et49/1'}]},startup:'vlan 10\n name eth49\nip access-list ET49\ninterface Ethernet49/1'}} as unknown as Device;
+ const b=parseBoard(JSON.stringify({...blank(),devices:[txh,{...txh,id:'u',name:'U',x:400,net:{}}],cables:[cable('c1','Fo1','Fo1','qsfp28-dac','t','u')]}));
+ const n=b.devices[0].net as any;assert.equal(b.cables[0].a.port,'Fo5');assert.deepEqual(n.vlans,{'10':'eth49','20':'Ethernet49/1'});assert.deepEqual(Object.keys(n.acls),['ET49','ET53']);assert.equal(n.acls.ET53.rules.length,1);assert.deepEqual(Object.keys(n.vrfs),['ET49']);
+ assert.equal(n.bgp.neighbors[0].updateSource,'et53/1');assert.equal(n.startup,'vlan 10\n name eth49\nip access-list ET49\ninterface Ethernet53/1');
+});
+test('a task about a description names the port it checks, on ASR 9902 and on SUP-2; the description itself is kept',()=>{
+ const act=(b:Board,items:unknown[],layoutRev?:number)=>importActivity(JSON.stringify({format:'network-atlas-activity',version:1,id:'a',title:'t',pages:[],initial:{...b,layoutRev,devices:b.devices.map(d=>({...d,net:{}}))},answer:{...b,layoutRev},items}));
+ const it=(device:string,slot:string,name:string,text:string)=>[{id:'i',group:'g',label:`P: ${name} description ${text}`,points:1,check:{kind:'config',device,path:`net.ifaces.${slot}.description`,expect:text}}];
+ const a=act({...blank(),devices:[asr('p',90,{net:{ifaces:{Fo13:{description:'to TenGigE0/0/0/3'}}}} as never)]},it('p','Fo13','TenGigE0/0/0/12','to TenGigE0/0/0/3'),1);
+ assert.equal(a.items[0].label,'P: TenGigE0/0/0/24 description to TenGigE0/0/0/3');assert.equal(checkActivity(a.answer!,a).passed,1);
+ const s=act({...blank(),devices:[dev('core',90,{optics:{Fo1309:'LR4'} as never,net:{ifaces:{Fo1309:{description:'up'}}} as never})]},it('core','Fo1309','HundredGigE3/0/1','up'));
+ assert.equal(s.items[0].label,'P: HundredGigE3/0/5 description up');assert.equal(checkActivity(s.answer!,s).passed,1);
+});
+test('ASR 9902 400G links: every pair that has a 100G optic for the same fibre stays connected at 100G, also inside an activity and after a fault is cleared',()=>{
+ for(const [o,type] of [['DAC400','qsfpdd-dac'],['FR4-400','os2-lc-lc'],['LR4-400','os2-lc-lc'],['DR4-400','mpo12-os2'],['DR4P-400','mpo12-os2'],['ZR-400','os2-lc-lc'],['SR42-400','mpo12-om4']] as const)for(const peer of ['asr9902','arista-7060dx4-32']){
+  const far=peer==='asr9902'?'Fo22':'Fo1',z=peer==='asr9902'?asr('z',400,{optics:{[far]:o} as never}):{...make('switch',0),id:'z',name:'Z',x:400,modelKey:peer,optics:{[far]:o}} as Device;
+  const board={...blank(),devices:[asr('a',90,{optics:{Fo21:o} as never}),z],cables:[cable('c1','Fo21',far,type,'a','z')]};
+  const items=[{id:'i',group:'Cabling',label:`A FourHundredGigE0/0/0/20 ↔ Z x (${type})`,points:1,check:{kind:'link',a:{device:'a',port:'Fo21'},b:{device:'z',port:far},cable:type,up:true}}];
+  const b=parseBoard(rev(1,{...board,netFaults:[{id:'f',cause:'dirty-connector',target:{cable:'c1'},snap:{devices:{},cables:{c1:board.cables[0]}}}]} as unknown as Board)) as Board&{netFaults?:{snap:{cables:Record<string,{type:string}>}}[]};
+  assert.match(up(b,0),/"up":true/,`${o} ${peer} ${up(b,0)}`);assert.match(b.notes![0].text,/1 400G link now runs at 100G/);assert.equal(b.netFaults?.[0]?.snap.cables.c1.type,b.cables[0].type);
+  const a=importActivity(JSON.stringify({format:'network-atlas-activity',version:1,id:'a',title:'t',pages:[],initial:{...board,cables:[],layoutRev:1},answer:{...board,layoutRev:1},items}));
+  const r=checkActivity(a.answer!,a);assert.deepEqual([r.passed,r.total],[1,1],`${o} ${peer} ${JSON.stringify(r.items)}`);assert.match(a.items[0].label,/^A HundredGigE0\/0\/0\/11 ↔/);
+  const s=serializeBoard(b);assert.equal(serializeBoard(parseBoard(s)),s);
+ }
+ const a=importActivity(JSON.stringify({format:'network-atlas-activity',version:1,id:'a',title:'t',pages:[],initial:{...blank(),layoutRev:1,devices:[asr('a',90),asr('z',400)]},answer:{...blank(),layoutRev:1,devices:[asr('a',90,{optics:{Fo21:'SR8-400'} as never}),asr('z',400,{optics:{Fo21:'SR8-400'} as never})],cables:[cable('c1','Fo21','Fo21','mpo16-om4','a','z')]},
+  items:[{id:'i',group:'g',label:'l',points:1,check:{kind:'link',a:{device:'z',port:'Fo21'},b:{device:'a',port:'Fo21'},cable:'mpo16-om4'}},{id:'k',group:'g',label:'k',points:1,check:{kind:'port',device:'a',port:'Fo1',up:true}}]}));
+ assert.deepEqual(a.items.map(i=>i.id),['k'],'a task nobody can pass any more is dropped');
+});
+test('running-config patterns: \\/ is read as /, and one that cannot be read says so; FH is short for FourHundredGigE',()=>{
+ const net={mpls:{ldp:true,ifs:['TenGigE0/0/0/0','FH0/0/0/20']}} as never,p=(line:string)=>({id:line,group:'g',label:'L',points:1,check:{kind:'running',device:'a',line,regex:true}});
+ const a=importActivity(JSON.stringify({format:'network-atlas-activity',version:1,id:'a',title:'t',pages:[],initial:{...blank(),layoutRev:1,devices:[asr('a',90)]},answer:{...blank(),layoutRev:1,devices:[asr('a',90,{net})]},items:[p('interface TenGigE0\\/0\\/0\\/0$'),p('interface TenGigE0/0/0/[0-3]$'),p('^version 17')]}));
+ const r=checkActivity(a.answer!,a);assert.equal(r.items[0].ok,true);assert.equal(r.items[2].ok,true);assert.match(a.items[1].label,/may still ask for an old one/);assert.equal(a.items[2].label,'L');
+ assert.deepEqual((a.answer!.devices[0].net as any).mpls.ifs,['TenGigE0/0/0/12','HundredGigE0/0/0/11']);
+});
+test('a shut-down unit is recognised however its pulled trays were stored, and the default firewall counts as an 1140',()=>{
+ const open=(d:Device)=>parseBoard(rev(1,{...blank(),devices:[d]}));const out=(...s:number[])=>({fans:s.map(slot=>({slot,installed:false}))});
+ assert.equal(deviceOnline(open(asr('a',90,{pulledFan:1,hw:out(2)} as never)).devices[0]),false);
+ for(const d of [{...make('firewall',0),id:'f',name:'F',modelKey:undefined,hw:out(1,2)},{...make('switch',0),id:'w',name:'W',modelKey:'c9800-40',pulledFan:4,hw:out(1,2,3)}] as Device[]){const b=open(d);assert.equal(deviceOnline(b.devices[0]),true);assert.match(b.notes?.[0].text??'',/fixed inside/,d.name);}
 });
