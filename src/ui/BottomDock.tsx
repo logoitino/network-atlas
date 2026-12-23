@@ -3,7 +3,7 @@ import {boardGeneration,readDockCliState,writeDockCliState} from './surfaceState
 import {emitCommand} from './commandBus.ts';
 import type {Board} from '../board.ts';
 import type {NetRuntime} from '../net/types.ts';
-import {runLiveCli,consoleStartCli,cliPrompt,explainCommand,nextCommands,type CliResult} from '../manage.ts';
+import {activeCliDeviceId,runLiveCli,consoleStartCli,cliPrompt,explainCommand,nextCommands,type CliResult} from '../manage.ts';
 import type {CliSession} from '../cli/ios.ts';
 import {PDU_COLOR,type PduRecord} from './SimPanel.tsx';
 import {appendLog,splitPaste,paginate,pagerAction,supportsInlineQuestionHelp,editLineShortcut,tabStep,CliLog,useFocusOn,type Pager,type TabState} from './cliKit.tsx';
@@ -185,11 +185,12 @@ export function DockConsole({board,deviceId,rt,names,onBoard}:{board:Board;devic
  const curLog=logs[d.id]??readDockCliState(d.id)?.log??`Connected to ${d.name}. Type ? for help.\n`;
  const add=(t:string)=>setLogs(l=>({...l,[d.id]:appendLog(l[d.id]??readDockCliState(d.id)?.log??`Connected to ${d.name}. Type ? for help.\n`,t)}));
  /** run lines in order in this device's session; one board update for the batch */
- const runAll=(lines:string[],paged:boolean)=>{for(const l of lines)emitCommand(d.id,l);let b=board,ses=sessions.current.get(d.id)??consoleStartCli(d),out='',pg:Pager|null=null;
+ const runAll=(lines:string[],paged:boolean)=>{let b=board,ses=sessions.current.get(d.id)??consoleStartCli(d),out='',pg:Pager|null=null;
   for(const raw of lines){let p0=pr;try{p0=cliPrompt(b.devices.find(x=>x.id===d.id)??d,ses);}catch{/* keep */}
    if(!raw.trim()&&!ses.confirm&&!ses.setup&&!ses.pending){out+=`${p0}\n`;continue;} // blank Enter: a fresh prompt (or the answer to [confirm] / [default])
-   const sBefore=ses;const secretIn=sBefore.confirm==='password'||sBefore.confirm==='conpass'||(sBefore.pending as {stage?:string}|undefined)?.stage==='pass';
+   const sBefore=ses,execId=activeCliDeviceId(d.id,sBefore);const secretIn=sBefore.confirm==='password'||sBefore.confirm==='conpass'||(sBefore.pending as {stage?:string}|undefined)?.stage==='pass';
    const r=runLiveCli(b,d.id,ses,raw,rt) as CliResult&{noMore?:boolean};ses=r.session;b=r.board;const st=(r as {stream?:{lines:string[]}}).stream;let body=st?st.lines.join('\n'):r.output;
+   if(!secretIn&&raw.trim())emitCommand(execId,raw,body);
    body=helpBanner(b.devices.find(x=>x.id===d.id)??d,sBefore,raw,b)+body;
    if(paged&&lines.length===1){const P=paginate(body,ses,r.noMore);body=P.shown;pg=P.pager;}
    out+=`${p0} ${secretIn?'':raw}\n${body}${body&&!body.endsWith('\n')?'\n':''}`;if(!secretIn&&raw.trim())hist.current=[raw,...hist.current.filter(x=>x!==raw)].slice(0,50);}

@@ -11,7 +11,9 @@ import {WhyItFailed} from './GuidedFix.tsx';
 import {explainStepFailure} from '../learn/guidedFix.ts';
 /** does learn's diagnosis find a cause for this failed step? (else the panel shows the step's own failure detail) */
 const hasDiagnosis=(b:Board,s:GuideStep,detail:string,level?:LearnerLevel)=>{try{return Boolean(explainStepFailure(b,s,detail,level??'beginner').fault);}catch{return false;}};
-import {stepWhy,assistStep,tickProgress,type HowTo,type GuideStep,type GuideCheck,type GuideTarget} from '../learn/howto.ts';
+import {stepWhy,assistStep,tickProgress,initProgress,commandMatchesVerifyStep,type HowTo,type GuideStep,type GuideCheck,type GuideTarget} from '../learn/howto.ts';
+import {onCommand} from './commandBus.ts';
+import {clearGuideSession} from './builderSession.ts';
 import {useEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent} from 'react';
 import type {Board} from '../board.ts';
 import type {LearnerLevel} from '../learn/levels.ts';
@@ -83,6 +85,20 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
   window.setTimeout(step,0);};
  useEffect(()=>{if(!verifyAfter||!runCheck||!p)return;const t=window.setTimeout(()=>{for(const s of steps)if(!p.done.has(s.id)&&!s.check&&!s.apply&&s.do.cli){const r=runCheck(s);if(r?.ok)g.mark(s.id,true);}setVerifyAfter(0);},450);return()=>window.clearTimeout(t);},[verifyAfter,board]); // eslint-disable-line react-hooks/exhaustive-deps
  const checkStep=(s:GuideStep)=>{if(s.check){const r=g.check(s.id);if(r)setResult({id:s.id,...r});return;}const r=runCheck?.(s);if(!r)return;setResult({id:s.id,...r});if(r.ok)g.mark(s.id,true);};
+ const liveRef=useRef({board,shown,current,done:p?.done,mark:g.mark,runCheck});
+ liveRef.current={board,shown,current,done:p?.done,mark:g.mark,runCheck};
+ // Auto-complete `onDemand` / verify steps when the learner actually runs a succeeding ping / probe command in Command Prompt or CLI
+ useEffect(()=>onCommand((devId,cmdLine,cmdOut)=>{
+  window.setTimeout(()=>{
+   const lv=liveRef.current,cands=[...new Set([lv.shown,lv.current].filter((x):x is GuideStep=>Boolean(x)))];
+   for(const st of cands){
+    if(lv.done?.has(st.id))continue;
+    if(!commandMatchesVerifyStep(st,lv.board,devId,cmdLine,cmdOut))continue;
+    let r:GuideCheck|undefined;try{r=st.check?st.check(lv.board):lv.runCheck?.(st);}catch{r=undefined;}
+    if(r?.ok){lv.mark(st.id,true);setResult({id:st.id,...r});break;}
+   }
+  },0);
+ }),[]);
 
  // drag the header: tear off into a floating card; on release it snaps to the nearest corner of the workspace
  const onHeadDown=(e:RPointerEvent<HTMLElement>)=>{if(e.button!==0||(e.target as HTMLElement).closest('button,select,input'))return;const el=panel.current,host=el?.offsetParent as HTMLElement|null;if(!el||!host)return;
@@ -171,7 +187,7 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);if(place.mode==='dock')floatIt();else setPlace(q=>({...q,mode:'dock'}));}}>{place.mode==='dock'?'Float the guide':'Dock on the right'}</button>
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);doRest();}}>Do the rest for me</button>
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);const text=[howTo.title,'',...steps.map(s=>`${p?.done.has(s.id)?'[x]':'[ ]'} ${s.title}`)].join('\n');void copyText(text).then(copied=>setChecklistCopy(previous=>({text,copied,id:(previous?.id??0)+1})));}}>Copy checklist</button>
-    <button role="menuitem" type="button" onClick={()=>{setMenu(false);setWalkId(null);g.reset();}}>Start over</button>
+    <button role="menuitem" type="button" onClick={()=>{setMenu(false);setWalkId(null);if(howTo.keepUnsaved&&howTo.start){const fresh=howTo.start();clearGuideSession(howTo.id);onBoard(fresh,`Restarted: ${howTo.title}`);g.setProgress(initProgress(howTo,fresh));}else g.reset();}}>Start over</button>
     <button role="menuitem" type="button" onClick={()=>{setMenu(false);onClose();}}>Close guide</button>
    </div>}
   </header>

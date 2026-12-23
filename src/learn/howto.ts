@@ -50,7 +50,8 @@ export type GuideStep={/** gateway protocol of the vendor variant (Why chips say
 export type GuideMode='simple'|'expert';
 export type HowTo={id:string;title:string;scenario:string;level:'beginner'|'intermediate'|'expert';mode:GuideMode;summary:string;
  phases:{id:string;title:string}[];steps:GuideStep[];
- /** Fresh starting board (undoable replace). */start?:()=>Board};
+ /** Fresh starting board (undoable replace). */start?:()=>Board;
+ /** Preserve intentional unsaved running-config changes on start() (e.g. Day One Lesson 10 teaching write memory). */keepUnsaved?:boolean};
 
 // ------------------------------------------------------------------------------------------------ adapters
 /** Human titles for every phase id any guide uses (planner BuildPhase, DC guide, how-to extras, exercises' tracks pass through). */
@@ -184,3 +185,93 @@ export function careerScore(h:Pick<HowTo,'steps'>,p:GuideProgress,b:Board):{assi
 
 /** v40 Why layer for a guide step: up to `n` "Why / What if you didn't" cards at the learner's depth. */
 export const stepWhy=(s:GuideStep,level:LearnerLevel='beginner',n=2,board?:Board)=>whyForStep({...(s.topics?{topics:s.topics}:{}),...(s.fhrp?{fhrp:s.fhrp}:{}),title:s.title,phase:s.phase,do:s.do,...(typeof s.target==='object'?{target:s.target}:{})},level,n,board);
+
+function parseProbeTarget(raw:string):string{
+ const pm=raw.match(/^(?:tool\s+)?(ping|tracert|traceroute|tracepath)(?:6)?(?:\s+(.+))?$/i);
+ if(!pm)return '';
+ const isTrace=/^(?:tracert|traceroute|tracepath)/i.test(pm[1]);
+ const toks=(pm[2]??'').trim().split(/\s+/).filter(Boolean);
+ for(let i=0;i<toks.length;i++){
+  const tk=toks[i];
+  if(tk==='-t'){if(!isTrace&&/^\d{1,3}$/.test(toks[i+1]??'')&&toks.slice(i+2).some(x=>!x.startsWith('-')))i++;continue;}
+  if(tk==='-n'){if(!isTrace)i++;continue;}
+  if(/^-(?:4|6|a|d|f|R|v)$/i.test(tk)||/^(?:system|ip|ipv4|ipv6|host|destination)$/i.test(tk))continue;
+  if(/^-(?:c|w|l|s|i|S|m|M|p|q|I|W)$/.test(tk)||/^(?:source|vrf|routing-instance|size|repeat|timeout|count)$/i.test(tk)){i++;continue;}
+  if(/^address=(.+)$/i.test(tk))return tk.slice(8).replace(/[.,;]+$/,'');
+  if(/^[a-z-]+=/i.test(tk)||tk.startsWith('-'))continue;
+  return tk.replace(/[.,;]+$/,'');
+ }
+ return '';
+}
+
+/** Whether the actual console / shell output of a verification probe (`ping`, `tracert`, `traceroute`, `curl`) succeeded,
+    rejecting unrecognized commands, wrong-OS flags, syntax errors, and 100%-loss / TTL-expired / unreachable / DF-fragmentation failures. */
+export function probeOutputSucceeded(line:string,output?:string):boolean{
+ if(output===undefined)return true;
+ const raw=line.trim().replace(/^(?:do|sudo|execute|run)\s+/i,'').replace(/^\//,'').trim();
+ if(/not recognized as an internal or external command|command not found|\bnot found\b|% ?(?:Invalid|Incomplete|Ambiguous|Unknown|Unrecognized)|syntax error|parse error|unknown command|Illegal parameter|Bad (?:value|parameter)|^Error:|^failure:/im.test(output))return false;
+ if(/^(?:tool\s+)?ping(?:6)?\b/i.test(raw)){
+  if(/TTL expired in transit|Time to live exceeded|Destination (?:host|net|port|protocol) unreachable|Communication administratively prohibited|Packet needs to be fragmented|100% (?:packet )?loss|Success rate is 0 percent|Received = 0\b|0 (?:packets )?received/i.test(output))return false;
+  return /Reply from \S+:\s*(?:bytes=\d+\s+)?time[<=]\d+\s*ms|bytes from \S+.*ttl=|!{2,}|Success rate is [1-9]\d* percent|[1-9]\d* packets transmitted,\s*[1-9]\d* (?:packets )?received/i.test(output);
+ }
+ if(/^(?:tool\s+)?(?:tracert|traceroute|tracepath)(?:6)?\b/i.test(raw)){
+  if(/reports:\s*Destination|\(trace stopped after \d+ silent hops\)|Unable to resolve|Unable to contact|Network is unreachable|Name or service not known/i.test(output))return false;
+  const hops=output.split('\n').filter(l=>/^\s*\d+\s+/.test(l));
+  if(!hops.length)return false;
+  const last=hops[hops.length-1];
+  if(/Request timed out|\*\s+\*\s*$|![HNPAXUFV]\b/i.test(last))return false;
+  if(!/\d+(?:\.\d+)?\s*m?s(?:ec)?\b|<\d+\s*ms\b|\b(?:\d{1,3}\.){3}\d{1,3}\b|[0-9a-f:]*:[0-9a-f:]+/i.test(last))return false;
+  const hdrIp=output.match(/(?:traceroute to \S+ \((\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f:]*:[0-9a-f:]+)\)|Tracing route to [^\n[]*\[(\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f:]*:[0-9a-f:]+)\]|Tracing (?:the )?route to (\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f:]*:[0-9a-f:]+))/i);
+  const resolvedTarget=(hdrIp?.[1]??hdrIp?.[2]??hdrIp?.[3]??parseProbeTarget(raw)).toLowerCase();
+  if(resolvedTarget&&!last.toLowerCase().includes(resolvedTarget))return false;
+  return true;
+ }
+ if(/^curl\b/i.test(raw))return Boolean(output.trim())&&!/curl: \(\d+\)|Failed to connect|Connection refused|timed out|Could not resolve/i.test(output);
+ return Boolean(output.trim());
+}
+
+/** Whether a live CLI / host-shell command `line` executed on `deviceId` performs the verification probe for `step`
+    (so running `ping 192.168.1.11` in Command Prompt / CLI progresses an `onDemand` ping step without a redundant Check click). */
+export function commandMatchesVerifyStep(step:GuideStep,board:Board,deviceId:string,line:string,output?:string):boolean{
+ if(step.realGear||step.phase==='failover')return false;
+ const isVerify=Boolean(step.onDemand&&step.check)||(!step.check&&!step.apply&&Boolean(step.do.cli));
+ if(!isVerify)return false;
+ const raw=line.trim().replace(/^(?:do|sudo|execute|run)\s+/i,'').replace(/^\//,'').trim();
+ if(!raw||!probeOutputSucceeded(raw,output))return false;
+ const t=targetOf(step,board);
+ const wantDev=step.do.cli?.device??(t&&'deviceId' in t?t.deviceId:undefined);
+ if(wantDev&&board.devices.some(d=>d.id===wantDev)&&deviceId!==wantDev)return false;
+ const pm=raw.match(/^(?:tool\s+)?(?:ping|tracert|traceroute|tracepath)(?:6)?(?:\s+(.+))?$/i);
+ if(pm){
+  const typed=parseProbeTarget(raw);
+  if(!typed||/^(?:127\.|::1$|localhost6?$)/i.test(typed))return false;
+  const srcDev=board.devices.find(d=>d.id===deviceId);
+  if(srcDev){
+   if(srcDev.name.toLowerCase()===typed.toLowerCase())return false;
+   if(srcDev.net?.host?.ip===typed||srcDev.net?.lease?.ip===typed)return false;
+   if(Object.values(srcDev.net?.ifaces??{}).some(ic=>ic?.ip===typed))return false;
+   if(Object.values(srcDev.net?.svis??{}).some(sv=>sv?.ip===typed))return false;
+   if(Object.values(srcDev.net?.loopbacks??{}).some(lb=>lb?.ip===typed))return false;
+  }
+  const expected=new Set<string>();
+  const spanRe=/\b(?:tool\s+)?(?:ping|tracert|traceroute|tracepath)(?:6)?\b[^\n;,)]*/gi;
+  for(const ln of step.do.cli?.lines??[]){const tgt=parseProbeTarget(ln.trim().replace(/^(?:do|sudo|execute|run)\s+/i,'').replace(/^\//,'').trim());if(tgt)expected.add(tgt.toLowerCase());}
+  for(const txt of [...(step.do.ui??[]),step.title]){
+   let m:RegExpExecArray|null;spanRe.lastIndex=0;
+   while((m=spanRe.exec(txt))!==null){const tgt=parseProbeTarget(m[0].trim());if(tgt&&/^(?:\d{1,3}\.){3}\d{1,3}$|^[0-9a-f:]*:[0-9a-f:]+$|^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(tgt))expected.add(tgt.toLowerCase());}
+  }
+  if(expected.size>0)return expected.has(typed.toLowerCase());
+  const fallbackIps=[...`${step.title} ${step.expect??''}`.matchAll(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/g)].map(m=>m[1]);
+  if(fallbackIps.length>0)return fallbackIps.includes(typed);
+  return /\b(?:ping|tracert|traceroute|tracepath)\b/i.test(`${step.title} ${(step.do.ui??[]).join(' ')}`);
+ }
+ if(step.do.cli?.lines?.length){
+  return step.do.cli.lines.some(exp=>{
+   const e=exp.trim().replace(/^(?:do|sudo|execute|run)\s+/i,'').replace(/^\//,'').trim();
+   if(raw.toLowerCase()===e.toLowerCase())return true;
+   if(/^curl\b/i.test(e)&&/^curl\b/i.test(raw)){const u1=e.split(/\s+/).pop()?.toLowerCase(),u2=raw.split(/\s+/).pop()?.toLowerCase();return Boolean(u1&&u1===u2);}
+   return false;
+  });
+ }
+ return false;
+}

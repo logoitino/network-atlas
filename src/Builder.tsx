@@ -67,7 +67,7 @@ import {DatasheetPanel} from './ui/DatasheetPanel';
 import {DcFloor} from './dc/DcFloor';
 import PathInspector from './path/PathInspector';
 import {buildGuideHowTo,isVerifyStep,runVerify,withTyping,runGuideCheck} from './ui/buildGuideHowTo';
-import {runHostCommand} from './hostShell';
+import {hostOs,hostPrompt,runHostCommand} from './hostShell.ts';
 import {configurableByCli} from './planner/guide';
 import type {CliSession} from './cli/ios';
 import {AiJobPanel} from './ui/AiJobPanel';
@@ -91,9 +91,9 @@ import {designPackage} from './dc/package';
 import {DiagramView,diagramClientPoint} from './diagram/DiagramView';
 import {Academy,forgetTicket} from './ui/Academy';
 import {emptyAcademy,levelOf,dueDrills,nextTicket,BADGES,LEVELS,type AcademyProgress} from './learn/academy';
-import {onCommand} from './ui/commandBus';
+import {emitCommand,onCommand} from './ui/commandBus.ts';
 import {KIND_OF} from './ui/BottomDock';
-import {openDesktopApp} from './ui/DesktopTab';
+import {openDesktopApp,syncHostPromptUI} from './ui/DesktopTab.tsx';
 import {worldReturn} from './world/zoom';
 import {CheckPanel,type CheckHost} from './ui/check/CheckPanel';
 import {clearHighlight as clearRing,showTarget,ringElement} from './ui/highlight';
@@ -259,7 +259,7 @@ import {HandbookPanel} from './ui/studio/HandbookPanel';
 import {ProTip} from './ui/studio/ProTip';
 import {consumeStudioOpen,rememberBuilder,resumeBuilder,readGuideSession,clearGuideSession} from './ui/builderSession.ts';
 import {PlansView} from './plans/PlansView.tsx';
-import {boardGeneration,resetBoardSurfaceState} from './ui/surfaceState.ts';
+import {boardGeneration,readHostPrompt,resetBoardSurfaceState,writeHostPrompt} from './ui/surfaceState.ts';
 import {clearRecentWork,pruneWork,rememberWork,type WorkTarget} from './ui/recentWork.ts';
 import {takeRun,takeLink,newProject,type StudioOpen,type StudioRun,type HandbookLinkReq} from './ui/studio/bridge'; // v43: last — it pulls in ledMeaning, whose imports must not run before the CLI registry
 import {workspaceLoadError} from './ui/workspaceLoad.ts'; // v55: silence sandboxed-iframe fresh-load storage warning (only warn when stored bytes failed)
@@ -1840,7 +1840,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
      ticks, a different board re-derives them from the new work. Build/career guides are board-specific and still close. */
  function keepLessonOnOpen(nb:Board){const kept=howto;if(!kept||!kept.id.startsWith('day1-'))return;
   if(dayOneSessionOnProjectOpen(kept.id,readGuideSession(kept.id).progress,nb)==='fresh'){clearGuideSession(kept.id);setHowto({...kept});}else setHowto(kept);}
- function replace(next0:Board,message:string,kind:SwitchKind='lab'){dismissToolboxes(kind); /* task 0: a new board puts the old one's tools away first; a caller that opens its own panel afterwards (an exercise's traffic) still wins */const next=asSaved(next0);engine.resync(next);exportedBoard.current=next;stockLab.current=false; /* a just-loaded lab / file matches its source: nothing to export yet */setTeach(null); /* a teaching card about the old workspace never survives loading a new one */
+ function replace(next0:Board,message:string,kind:SwitchKind='lab',keepUnsaved=false){dismissToolboxes(kind); /* task 0: a new board puts the old one's tools away first; a caller that opens its own panel afterwards (an exercise's traffic) still wins */const next=(keepUnsaved||(kind==='open'&&Boolean(howto?.keepUnsaved)))?next0:asSaved(next0);engine.resync(next);exportedBoard.current=next;stockLab.current=false; /* a just-loaded lab / file matches its source: nothing to export yet */setTeach(null); /* a teaching card about the old workspace never survives loading a new one */
   // a new board ends everything tied to the old one: its build guide (callers that bring a guide set it right after) and the career overlay
   setGuide(null);setHowto(null);setWalk(null);setMissionRef(null);guideAssist.current=undefined;if(careerOpen)setCareerOpen(false);
   setFocus(null);setMulti([]);setSelCables([]);setTucked(null);setMissionFolded(false);viewCams.current.clear();clearRecentWork();resetBoardSurfaceState();setBoardGen(boardGeneration());setCliQueue(null);
@@ -2301,7 +2301,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  /** learn's progress (Day one / labs / how-tos) lives beside the exercise and career progress */
  function learnDone(kind:'dayOne'|'labs'|'howtos',id:string){setProgressRaw(cur=>{const n=markLearn(cur as LearnProgress,kind,id) as Progress;if(n!==cur)saveProgress(n);return n;});}
  /** Run a learn guide object (How-to shaped: start() board + steps) in the shared guide panel. */
- function runGuideObject(g:unknown){try{const h=g as NonNullable<typeof howto>;const b=(h as {start?:()=>Board}).start?.();if(b)replace(b,`Lesson: ${(h as {title?:string}).title??'guide'}`);setLearnHost(null);setGuide(null);setHowto(h);}catch(e){note(`Could not start the lesson: ${(e as Error).message}`);}}
+ function runGuideObject(g:unknown){try{const h=g as NonNullable<typeof howto>;clearGuideSession(h.id);const b=(h as {start?:()=>Board}).start?.();if(b)replace(b,`Lesson: ${(h as {title?:string}).title??'guide'}`,'lab',Boolean((h as {keepUnsaved?:boolean}).keepUnsaved));setLearnHost(null);setGuide(null);setHowto(h);}catch(e){note(`Could not start the lesson: ${(e as Error).message}`);}}
  function startCareerLevel(id:CareerLevelId){
   setCareerOpen(false);
   if(id==='ai-pod'){loadLab('gb300-pod');return;}
@@ -2377,7 +2377,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  useEffect(()=>{
   if(simMode!=='simulation')return;
   const seen=simEvents.slice(0,simCursor+1);setHighlight([...new Set(seen.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))]);
-  if(simEvents.length&&simCursor>=simEvents.length-1){const p=pdus.find(x=>x.pending&&x.events===simEvents);if(p){setPdus(v=>v.map(x=>x.id===p.id?{...x,pending:false}:x));note(`${p.kind==='ICMP'?'':p.kind+' '}${p.srcName} → ${p.dstName}: ${p.ok?'Successful':'Failed'}${p.ok?'':' — '+(p.info||p.events.find(e=>e.action==='drop')?.reason||'no reply')}`);}}
+  if(simEvents.length&&simCursor>=simEvents.length-1){const p=pdus.find(x=>x.pending&&x.events===simEvents);if(p){setPdus(v=>v.map(x=>x.id===p.id?{...x,pending:false}:x));if(p.ok&&p.kind==='ICMP'){const dstIp=targetIp(p.dst);if(dstIp)emitCommand(p.src,`ping ${dstIp}`,`Reply from ${dstIp}: bytes=32 time<1ms TTL=64`);}note(`${p.kind==='ICMP'?'':p.kind+' '}${p.srcName} → ${p.dstName}: ${p.ok?'Successful':'Failed'}${p.ok?'':' — '+(p.info||p.events.find(e=>e.action==='drop')?.reason||'no reply')}`);}}
  },[simCursor,simEvents,simMode]);
  function startExercise(ex:Exercise){
   // The new attempt is not a revision of the named project we just resumed.
@@ -2657,7 +2657,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   const ip=targetIp(dst),d1=at(board,dst),s1=at(board,src);
   if(!ip){note(`${d1?.name??dst} has no IP address. Give it one in Config (or Desktop → IP Configuration) first.`);return;}
   if(!targetIp(src)){note(`${s1?.name??src} has no IP address to send from.`);return;}
-  const r=rt.ping(board,src,ip,{count:1});recordTraffic(src,dst,'ICMP',r);arpNoteCard(r);if(r.ok)setPingedOk(true);
+  const r=rt.ping(board,src,ip,{count:1});recordTraffic(src,dst,'ICMP',r);arpNoteCard(r);if(r.ok){setPingedOk(true);if(simMode!=='simulation')emitCommand(src,`ping ${ip}`,`Reply from ${ip}: bytes=32 time<1ms TTL=64`);}
   const why=r.reason??r.events.filter(e=>e.action==='drop'&&!/^not flooded out /.test(e.reason??'')&&e.kind!=='ARP').at(-1)?.reason??'no reply'; /* the engine's verdict for the lost echo, never a flood copy held back by STP */
   if(simMode==='simulation'){note(`PDU from ${s1?.name} to ${d1?.name} (${ip}) is queued: press Play or Step to follow every frame.`);return;}
   note(`${s1?.name} → ${d1?.name} (${ip}): ${r.ok?'Successful':'Failed'}${r.ok?'':` — ${why}${/ARP/i.test(why)?' Send it again: the ARP reply is now cached.':''}`}`);
@@ -2983,11 +2983,15 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const panelCrumb=missionRef?`Mission: ${missionRef.title??missionRef.id}`:learnHost==='handbook'?'Field Handbook':learnHost==='academy'?'Troubleshooting Academy':learnHost==='coach'?(coachEntry.tab==='ccna'?'CCNA 200-301 Study Plan':'Ask Network Atlas'):learnHost==='drills'?'Skill drills':learnHost==='path'?'Learning path':learnHost==='protolab'?'Protocol Lab':typedHow?`How-to: ${typedHow.title}`:careerOpen?'Career':checkOpen?'Check my setup':'';
  const crumbs=[...worldCrumbs,...crumbs0,...(panelCrumb&&!worldMode?[{label:panelCrumb,cls:'crumb-panel'}]:[])];
  const guideTypeCli=(device:string,lines:string[],shell?:'console'|'host')=>{const d=at(board,device);if(!d)return;
-  if(shell==='host'||(isHost(d)&&!configurableByCli(d))){guideOpenCli(device,'host');let b=board;const out:string[]=[];for(const ln of lines){const r=runHostCommand(b,rt,device,ln);b=r.board;out.push(r.output.split('\n')[0]??'');}if(b!==board)update(b,`${d.name}: ${lines.join('; ')}`);else note(`${d.name}: ${out.filter(Boolean).slice(-1)[0]??'done'}`);return;}
+  if(shell==='host'||(isHost(d)&&!configurableByCli(d))){let b=board;const out:string[]=[];const os=hostOs(d),linux=os!=='windows',appl=os==='appliance';const prev=readHostPrompt(device);let log=prev?.log??(appl?`Embedded Appliance Shell (${d.name}) — type 'show ip' or 'help'\n`:linux?`Last login: lab console\n`:`Network Atlas PC Command Line 1.0\n`);const hp=hostPrompt(d),ps=linux?(hp.endsWith(' ')?hp:`${hp} `):'C:\\>';
+   for(const ln of lines){const r=runHostCommand(b,rt,device,ln);b=r.board;out.push(r.output.split('\n')[0]??'');log=(log+ps+ln+'\n'+r.output+(r.output&&!r.output.endsWith('\n')?'\n':'')).slice(-20000);emitCommand(device,ln,r.output);}
+   writeHostPrompt(device,{log,cmd:'',hist:[...lines.slice().reverse(),...(prev?.hist??[])].slice(0,30),remotePs:null},boardGeneration());
+   openDesktopApp(device,'cmd');guideOpenCli(device,'host');syncHostPromptUI(device);
+   if(b!==board)update(b,`${d.name}: ${lines.join('; ')}`);else note(`${d.name}: ${out.filter(Boolean).slice(-1)[0]??'done'}`);return;}
   openCLI(device);runCommands({device,lines} as GuideCommands);};
  const buildHow=useMemo(()=>{if(!buildGuide)return null;guideSessions.current=new Map();try{return buildGuideHowTo(buildGuide.title,buildGuide.steps,()=>rtRef.current,guideSessions.current);}catch{return null;}},[buildGuide]);
  const guideOpenCli=(dev:string,shell?:'console'|'host')=>{const d=at(board,dev);if(!d)return;select(dev);setFocus({kind:'device',id:dev});
-  if(shell==='host'||(['workstation','server','phone','ap'].includes(d.kind)&&!configurableByCli(d))){setLiveOpen(false);setInspTab('desktop');}else if(!configurableByCli(d)){setLiveOpen(false);setInspTab('config');}else setLiveOpen(true);};
+  if(shell==='host'||(['workstation','server','phone','ap'].includes(d.kind)&&!configurableByCli(d))){if(shell==='host')openDesktopApp(dev,'cmd');setLiveOpen(false);setInspTab('desktop');}else if(!configurableByCli(d)){setLiveOpen(false);setInspTab('config');}else setLiveOpen(true);};
  /** v38: the navigation "Show me" uses (ui/highlight.ts): map, inspector tabs, rack elevation, menus, data-center views */
  /** v38 QA P1-5: "Show me" frames a device with context — moderate zoom (the device ≈ a third of the free width, never
      closer than 2.2×), centred in the map area left of the guide panel and right of the tool rail. */

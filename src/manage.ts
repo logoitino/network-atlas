@@ -189,21 +189,33 @@ function runLiveCli0(b:Board,deviceId:string,session:CliSession,raw:string,rt?:N
  return res;
 }
 
+/** Resolve the device id that actually executes commands in `s` (walking nested `remote` SSH/Telnet hops and serial console sessions). */
+export function activeCliDeviceId(localId:string,s?:Partial<CliSession>|null):string{
+ let cur=s,id=localId;
+ while(cur){
+  if(cur.remote?.length){const h=cur.remote[cur.remote.length-1];id=h.dev.id;cur=h.session;continue;}
+  const og=(cur as {og?:{target?:string;session?:CliSession;menu?:boolean}}).og;
+  if(og&&!og.menu&&og.target){id=og.target;cur=og.session;continue;}
+  break;
+ }
+ return id;
+}
 /** Stateful host console (Windows/Linux): like runHostCommand, but supports ssh/telnet into other devices. */
 export type HostSession={pending?:CliSession['pending'];remote?:CliSession['remote'];/** interactive client running in the command prompt (ftp>, nslookup >) */app?:HostApp};
-export function runHostSession(b:Board,rt:NetRuntime,deviceId:string,session:HostSession,line:string):{board:Board;session:HostSession;output:string;prompt:string;events?:SimEvent[];failure?:CliFailure;pagerSession?:CliSession;remoteDev?:Device;noMore?:boolean}{
- const d=at(b,deviceId);if(!d)return {board:b,session,output:'Device no longer exists.',prompt:''};
+export function runHostSession(b:Board,rt:NetRuntime,deviceId:string,session:HostSession,line:string):{board:Board;session:HostSession;output:string;prompt:string;events?:SimEvent[];failure?:CliFailure;pagerSession?:CliSession;remoteDev?:Device;execDevId?:string;noMore?:boolean}{
+ const d=at(b,deviceId);if(!d)return {board:b,session,output:'Device no longer exists.',prompt:'',execDevId:deviceId};
  const cs:CliSession={mode:'exec',port:'',...session};
+ const execDevId=activeCliDeviceId(deviceId,cs);
  const promptOf=(x:CliSession)=>x.pending?(x.pending.stage==='user'?'Username: ':'Password: '):x.remote?.length?cliPrompt(d,x):hostPrompt(d);
  const pgSesOf=(x:CliSession):{ses?:CliSession;dev?:Device}=>{let cur:CliSession|undefined=x,dev:Device|undefined;while(cur?.remote?.length){const hops:NonNullable<CliSession['remote']>=cur.remote;const h=hops[hops.length-1];if(h.dev.kind==='server'||h.dev.kind==='workstation'){cur=h.session;dev=undefined;}else{dev=h.dev;cur=h.session;}}if(!dev)return {};return {ses:(effectivePagerSession(x)??cur) as CliSession,dev};};
- if(session.app&&!session.pending&&!session.remote?.length){const r=runHostApp(b,rt,d,session.app,line);return {board:r.board,session:{...session,app:r.app},output:r.output,prompt:r.app?(r.prompt??''):hostPrompt(d),...(r.events?{events:r.events}:{})};}
- if(!session.pending&&!session.remote?.length&&(d.kind==='workstation'||d.kind==='server')){const os=hostOs(d);if(os==='windows'||os==='linux'){const r=startHostApp(b,rt,d,line.trim(),os);if(r)return {board:r.board,session:{...session,app:r.app},output:r.output,prompt:r.app?(r.prompt??''):hostPrompt(d),...(r.events?{events:r.events}:{})};}}
- if(cs.pending||cs.remote?.length){const r=runLiveCli(b,deviceId,cs,line,rt) as CliResult&{noMore?:boolean};const {ses:ps,dev:rd}=pgSesOf(r.session);return {board:r.board,session:{pending:r.session.pending,remote:r.session.remote},output:r.output,prompt:promptOf(r.session),...(ps?{pagerSession:ps}:{}),...(rd?{remoteDev:rd}:{}),...(r.noMore?{noMore:true}:{}),...(r.events?{events:r.events}:{})};}
+ if(session.app&&!session.pending&&!session.remote?.length){const r=runHostApp(b,rt,d,session.app,line);return {board:r.board,session:{...session,app:r.app},output:r.output,prompt:r.app?(r.prompt??''):hostPrompt(d),execDevId:deviceId,...(r.events?{events:r.events}:{})};}
+ if(!session.pending&&!session.remote?.length&&(d.kind==='workstation'||d.kind==='server')){const os=hostOs(d);if(os==='windows'||os==='linux'){const r=startHostApp(b,rt,d,line.trim(),os);if(r)return {board:r.board,session:{...session,app:r.app},output:r.output,prompt:r.app?(r.prompt??''):hostPrompt(d),execDevId:deviceId,...(r.events?{events:r.events}:{})};}}
+ if(cs.pending||cs.remote?.length){const r=runLiveCli(b,deviceId,cs,line,rt) as CliResult&{noMore?:boolean};const {ses:ps,dev:rd}=pgSesOf(r.session);return {board:r.board,session:{pending:r.session.pending,remote:r.session.remote},output:r.output,prompt:promptOf(r.session),execDevId,...(ps?{pagerSession:ps}:{}),...(rd?{remoteDev:rd}:{}),...(r.noMore?{noMore:true}:{}),...(r.events?{events:r.events}:{})};}
  const rc=remoteCmd(line);
- if(rc){const st=startRemote(b,d,cs,rc.proto,rc.target,rc.user,rt);const {ses:ps,dev:rd}=pgSesOf(st.session);return {board:st.board??b,session:{pending:st.session.pending,remote:st.session.remote},output:st.output,prompt:promptOf(st.session),...(ps?{pagerSession:ps}:{}),...(rd?{remoteDev:rd}:{})};}
+ if(rc){const st=startRemote(b,d,cs,rc.proto,rc.target,rc.user,rt);const {ses:ps,dev:rd}=pgSesOf(st.session);return {board:st.board??b,session:{pending:st.session.pending,remote:st.session.remote},output:st.output,prompt:promptOf(st.session),execDevId:deviceId,...(ps?{pagerSession:ps}:{}),...(rd?{remoteDev:rd}:{})};}
  const r=runHostCommand(b,rt,deviceId,line);
- {let fx:ReturnType<typeof failureFor>;try{fx=failureFor(b,d,cs,line,r.output);}catch{fx=undefined;}if(fx){emitCliFailure(fx);return {board:r.board,session,output:r.output,prompt:hostPrompt(d),...(r.events?{events:r.events}:{}),failure:fx};}} /* v49 guide: host shell failures too */
- return {board:r.board,session,output:r.output,prompt:hostPrompt(d),...(r.events?{events:r.events}:{})};
+ {let fx:ReturnType<typeof failureFor>;try{fx=failureFor(b,d,cs,line,r.output);}catch{fx=undefined;}if(fx){emitCliFailure(fx);return {board:r.board,session,output:r.output,prompt:hostPrompt(d),execDevId:deviceId,...(r.events?{events:r.events}:{}),failure:fx};}} /* v49 guide: host shell failures too */
+ return {board:r.board,session,output:r.output,prompt:hostPrompt(d),execDevId:deviceId,...(r.events?{events:r.events}:{})};
 }
 // v41: the intent catalogue (src/cli/intents.ts) validates generated lines through this console
 import {registerIntentRuntime} from './cli/intents.ts';

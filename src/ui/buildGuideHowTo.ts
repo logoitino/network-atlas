@@ -40,7 +40,7 @@ export function asBuildStep(g:GuideStep):BuildStep|undefined{
     lines into the device's own console — or the host's shell for `shell:'host'` steps — so "Do it for me", "Type it" and
     "Do the rest for me" work for every step kind. Verify / acceptance steps stay on-demand (runGuideCheck). */
 export function withTyping(h:HowTo,rt:()=>NetRuntime,sessions:Map<string,CliSession>):HowTo{
- return {...h,steps:h.steps.map((g,i)=>{if(g.apply||g.realGear)return g;const bs=asBuildStep(g);if(!bs||isVerifyStep(bs))return g;
+ return {...h,steps:h.steps.map((g,i)=>{if(g.apply||g.realGear||g.onDemand)return g;const bs=asBuildStep(g);if(!bs||isVerifyStep(bs))return g;
   return {...g,apply:(b:Board)=>{try{return typeGuideStep(b,bs,i,rt(),sessions).board;}catch{return b;}}};})};
 }
 /** On-demand check for a typed verify / acceptance step without a board check (ping / show output judged like the old panel). */

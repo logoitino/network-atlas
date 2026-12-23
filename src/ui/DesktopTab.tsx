@@ -16,9 +16,11 @@ import type {CliSession} from '../manage.ts';
 export type DesktopApp='ip'|'wifi'|'cmd'|'web'|'mail';
 let pendingApp:{device:string;app:DesktopApp}|null=null;
 /** Open a host's Desktop on one app (the tab may not be mounted yet: it picks the request up when it mounts). */
-export function openDesktopApp(device:string,app:DesktopApp){pendingApp={device,app};if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('atlas:desktop-app',{detail:{device,app}}));}
+export function openDesktopApp(device:string,app:DesktopApp){pendingApp={device,app};writeDesktopApp(device,app,boardGeneration());if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('atlas:desktop-app',{detail:{device,app}}));}
+/** Notify an open Desktop Command Prompt / Terminal that external code (`Type it in the shell`) updated its prompt log. */
+export function syncHostPromptUI(device:string){if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('atlas:host-prompt',{detail:{device}}));}
 /** Packet Tracer-style Desktop tab for end devices: IP Configuration, Wi-Fi (wireless clients), Command Prompt / Terminal, Web Browser. */
-export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(net:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[];prompt?:string;pagerSession?:CliSession;remoteDev?:Device;noMore?:boolean};onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel.tsx').AppMeta)=>void}){
+export function DesktopTab({board,device,rt,onNet,onBoard,run,onEvents}:{board:Board;device:Device;rt?:NetRuntime;onNet:(net:NetConfig,msg:string)=>void;onBoard:(b:Board,msg:string)=>void;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[];prompt?:string;pagerSession?:CliSession;remoteDev?:Device;execDevId?:string;noMore?:boolean};onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel.tsx').AppMeta)=>void}){
  const [app,setApp]=useState<DesktopApp>(()=>{const w=pendingApp;pendingApp=null;return w&&w.device===device.id?w.app:(readDesktopApp(device.id)??'ip');}); /* v41 QA: "Open terminal" lands on the Terminal / Command Prompt */
  const appOwner=useRef(device.id);
  useEffect(()=>{if(appOwner.current!==device.id){appOwner.current=device.id;const w=pendingApp;if(w&&w.device===device.id){pendingApp=null;setApp(w.app);}else setApp(readDesktopApp(device.id)??'ip');}else if(pendingApp&&pendingApp.device===device.id){setApp(pendingApp.app);pendingApp=null;}
@@ -118,7 +120,7 @@ function IpConfig({board,device,rt,onNet,onBoard,onEvents}:{board:Board;device:D
  </div>;
 }
 
-function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[];prompt?:string;pagerSession?:CliSession;remoteDev?:Device;noMore?:boolean};onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel.tsx').AppMeta)=>void;linux:boolean}){
+function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[];prompt?:string;pagerSession?:CliSession;remoteDev?:Device;execDevId?:string;noMore?:boolean};onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel.tsx').AppMeta)=>void;linux:boolean}){
  const ps0=linux?hostPrompt(device)+(hostPrompt(device).endsWith(' ')?'':' '):'C:\\>';
  const saved=useRef(readHostPrompt(device.id));
  const [remotePs,setRemotePs]=useState<string|null>(()=>saved.current?.remotePs??null),ps=remotePs??ps0;
@@ -129,14 +131,16 @@ function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:st
  const focusTermInput=()=>{const el=activeTarget.current==='direct'?(directRef.current??barRef.current):(barRef.current??directRef.current);if(el&&document.activeElement!==el)el.focus({preventScroll:true});};
  const gen=useRef(boardGeneration()).current;
  useLayoutEffect(()=>{writeHostPrompt(device.id,{log,cmd,hist,remotePs},gen);},[device.id,log,cmd,hist,remotePs,gen]);
+ useEffect(()=>{const f=(e:Event)=>{if((e as CustomEvent<{device:string}>).detail?.device!==device.id)return;const s=readHostPrompt(device.id);if(!s)return;setLog(s.log);setCmd(s.cmd);setHist(s.hist);setRemotePs(s.remotePs);setPager(null);};window.addEventListener('atlas:host-prompt',f);return()=>window.removeEventListener('atlas:host-prompt',f);},[device.id]);
  const isSecret=/^(Password|password):?$/.test(ps.trim());
  const isLoginPrompt=isSecret||/^Username:?$/i.test(ps.trim());
  const execLine=(rawLine:string,paged=true,keepCmd=false)=>{
-  const line=rawLine.trim();emitCommand(device.id,line);if(!keepCmd){setCmd('');setHi(-1);draftBeforeHist.current='';}
+  const line=rawLine.trim();const prevRemote=remoteDev.current;if(!keepCmd){setCmd('');setHi(-1);draftBeforeHist.current='';}
   if(!line&&!isLoginPrompt&&ps.trim()!==''){setLog(l=>l+ps+'\n');window.setTimeout(()=>focusTermInput(),0);return;}
   if(!isSecret&&!keepCmd&&line)setHist(h=>[line,...h.filter(x=>x!==line)].slice(0,30));
   if((line==='cls'||line==='clear')&&!remotePs){setLog('');setPager(null);window.setTimeout(()=>focusTermInput(),0);return;}
   const r=run?run(rawLine):{board:undefined as unknown as Board,output:'Command prompt is starting…'};
+  if(!isLoginPrompt&&line)emitCommand(r.execDevId??(prevRemote??r.remoteDev)?.id??device.id,line,r.output);
   pgSes.current=r.pagerSession;remoteDev.current=r.remoteDev;
   const masked=isSecret||ps.trim()===''?'':rawLine;
   let shownOut=r.output;

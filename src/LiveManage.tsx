@@ -10,7 +10,7 @@ import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {boardGeneration,readCliState,writeCliState} from './ui/surfaceState.ts';
 import {at,carrier,medium,ports,type Board,type Device} from './board.ts';
 import {deviceOnline,hasDualPsu,portOptic,psuPair,transceivers,type OpticKind} from './hardware.ts';
-import {cliName,cliPrompt,consoleBanner,consoleStartCli,initialCli,runLiveCli,explainCommand,nextCommands,completions,highlightCli,type Completion,type CliSession,type CliResult} from './manage.ts';
+import {activeCliDeviceId,cliName,cliPrompt,consoleBanner,consoleStartCli,initialCli,runLiveCli,explainCommand,nextCommands,completions,highlightCli,type Completion,type CliSession,type CliResult} from './manage.ts';
 import {poeBudget} from './portTelemetry.ts';
 import {portProfile,type Hop} from './switching.ts';
 import {deviceModelLabel} from './references.ts';
@@ -201,7 +201,7 @@ export function LiveManageDrawer({
   lastQueued.current=queued.id;onQueueConsumed?.(queued.id);
   // Batches run from privileged EXEC (an implicit `enable`), like pasting after logging in.
   let b=board,sess=queued.lines[0]?.trim()==='enable'?consoleStartCli(device):initialCli,out='',trace:ReturnType<typeof runLiveCli>['trace'];
-  for(const line of queued.lines){const pr=cliPrompt(device,sess),res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);out+=`\n\n${pr} ${line}\n${res.output}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;
+  for(const line of queued.lines){const execId=activeCliDeviceId(device.id,sess),pr=cliPrompt(device,sess),res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);emitCommand(execId,line,res.output);out+=`\n\n${pr} ${line}\n${res.output}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;
    /* v41 P1-7: `enable` on a device with an enable secret prompts Password: — the lab knows the secret and supplies it, visibly */
    if((sess as {confirm?:string}).confirm==='password'){const sec=labEnableSecret(device);if(sec){const r2=runLiveCli(b,device.id,sess,sec,rt);out+=`${'*'.repeat(Math.min(8,sec.length))}   (enable secret supplied from the lab)${r2.output?`\n${r2.output}`:''}`;b=r2.board;sess=r2.session;}}}
   setSession(sess);setLog(prev=>appendLog(prev,out));setHistory(h=>[...queued.lines.slice().reverse(),...h].slice(0,25));
@@ -212,8 +212,9 @@ export function LiveManageDrawer({
  /** several lines at once (a paste or the paste area): each runs in the session the previous one left, with its own echo and output;
      an error doesn't stop the rest — like pasting into a terminal */
  function execLines(lines:string[]){let b=board,sess=session,out='',errs=0,trace:ReturnType<typeof runLiveCli>['trace'];const hist:string[]=[];
-  for(const line of lines){const pr=cliPrompt(b.devices.find(x=>x.id===device.id)??device,sess); /* a pasted `hostname` changes the next prompt */const secret=sess.confirm==='password'||sess.confirm==='conpass'||(sess.pending as {stage?:string}|undefined)?.stage==='pass';const res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);
+  for(const line of lines){const execId=activeCliDeviceId(device.id,sess),pr=cliPrompt(b.devices.find(x=>x.id===device.id)??device,sess); /* a pasted `hostname` changes the next prompt */const secret=sess.confirm==='password'||sess.confirm==='conpass'||(sess.pending as {stage?:string}|undefined)?.stage==='pass';const res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);
    const st=(res as {stream?:{lines:string[]}}).stream;const body=st?st.lines.join('\n'):res.output;
+   if(!secret&&line.trim())emitCommand(execId,line,body);
    if(/% ?(Invalid|Incomplete|Unknown|Ambiguous)|syntax error|Unknown command|^Error:/im.test(body))errs++;
    out+=`\n${pr} ${secret?'':line}${body?`\n${body}`:''}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;if(!secret&&line.trim())hist.unshift(line);}
   setSession(sess);setPager(null);setLog(prev=>appendLog(prev,'\n'+out));setHistory(h=>[...hist,...h].slice(0,50));setHistIdx(-1);tabSt.current=null;
@@ -222,11 +223,13 @@ export function LiveManageDrawer({
  const secret=session.confirm==='password'||session.confirm==='conpass'||(session.pending as {stage?:string}|undefined)?.stage==='pass';
  const ghostTxt=useMemo(()=>pager||booting||secret?'':ghostFor(device,session,cmd,board),[device,session,cmd,board,pager,booting,secret]);
  function exec(raw:string,baseSession=session){
-  emitCommand(device.id,raw);
   if(!raw.trim()&&!baseSession.confirm&&!baseSession.setup&&!baseSession.pending){setLog(prev=>appendLog(prev,`\n${cliPrompt(device,baseSession)}`));window.setTimeout(()=>focusCliInput(),0);return;} /* Enter on an empty line: a fresh prompt; at a [confirm]/[default] prompt it answers it */
   const prompt=cliPrompt(device,baseSession);tabSt.current=null;
   const isSecret=baseSession.confirm==='password'||baseSession.confirm==='conpass'||(baseSession.pending as {stage?:string}|undefined)?.stage==='pass'; /* passwords are not echoed on a console */
+  const execId=activeCliDeviceId(device.id,baseSession);
   const res=runLiveCli(board,device.id,baseSession,raw,rt) as CliResult&{noMore?:boolean};
+  const st0=(res as {stream?:{lines:string[];ms:number}}).stream;
+  if(!isSecret&&raw.trim())emitCommand(execId,raw,st0?st0.lines.join('\n'):res.output);
   if(res.events?.length)onEvents?.(res.events,raw);
   setSession(res.session);
   const st=(res as {stream?:{lines:string[];ms:number}}).stream;
