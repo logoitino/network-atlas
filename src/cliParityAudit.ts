@@ -1,7 +1,7 @@
 /** Deterministic Brand & Model CLI Fulfillment + CLI <-> Logical Engine <-> UI Parity Harness (`v70`).
    Used by unit tests (`tests/cli-ui-parity.test.ts`, `tests/all-brands-cli-fulfillment.test.ts`) and daily
    device-rotation runs (`docs/DAILY-EXCELLENCE-PLAN.md`) to verify that every brand and model across all
-   177 specs / 129 selectable models / 3 chassis references / 24 CLI flavors:
+   179 specs / 129 selectable models / 3 chassis references / 24 CLI flavors:
    1) answers its native version/status command AND its full brand-and-model operational & config command suite
       with zero parser errors and zero uncaught exceptions,
    2) translates GUI `ConfigTab` actions (`hostname`, `interface description`, `shutdown` / `no shutdown`, `vlan`, `static route`)
@@ -261,7 +261,7 @@ export function auditAllBrandsAndModels():{checked:number;specsChecked:number;co
   commandsExecuted+=r.ran;
   gaps.push(...r.gaps);
  }
- // Also verify statusCommandFor, quickCommands, and explainCommand across all 177 datasheet SPECS (including linecards, supervisors & datasheet aliases)
+ // Also verify statusCommandFor, quickCommands, and explainCommand across all 179 datasheet SPECS (including linecards, supervisors & datasheet aliases)
  let specsChecked=0;
  for(const [key,spec] of Object.entries(SPECS)){
   specsChecked++;

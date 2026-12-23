@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {make,ports,type Device} from '../src/board.ts';
-import {panelSpec} from '../src/panels.ts';
+import {jackLegend,panelSpec} from '../src/panels.ts';
+import {ledState} from '../src/anatomy.ts';
 import {portDisplayName} from '../src/portNames.ts';
 import {physicalPortForSlot} from '../src/physicalPorts.ts';
 import {servicePorts} from '../src/service.ts';
@@ -46,4 +47,16 @@ test('ASR 9902: 48 ports with the published numbering, 100G at most, old slots o
  for(let n=0;n<48;n++){const want=n<8||n>=40?['TwentyFiveGigE','SFP28']:(n<=11||n>=36)?['HundredGigE','QSFP28']:['TenGigE','SFP+'];assert.deepEqual([by.get(n)!.name,by.get(n)!.conn],[`${want[0]}0/0/0/${n}`,want[1]]);}
  for(let i=1;i<=22;i++)assert.equal(physicalPortForSlot(d,`Fo${i}`)!.connector,i<=16?'SFP+':'QSFP28',`Fo${i}`);
  const sp=specByKey('asr9902')!;assert.match(sp.model,/High-Performance/);assert.equal(sp.psu!.options![0].watts,1600);assert.equal(sp.fans!.trays,3);assert.equal(Math.max(...sp.ports.flatMap(g=>g.speedsG)),100);
+});
+test('the printed port number is the port, not a breakout lane, on Cisco names; EOS and FBOSS lanes still read as their port',()=>{
+ for(const [k,m] of [['switch','c9500-32c'],['router','cisco-8808']] as const){const l=panelSpec(dev(k,m)).jacks.filter(j=>j.type==='qsfp').map(j=>[jackLegend(j),j.label.split(' · ')[0].split('/').at(-1)]);assert.ok(l.length);for(const [a,b] of l)assert.equal(a,b,m);}
+ assert.equal(jackLegend({label:'Ethernet29/1',type:'qsfp',conn:'QSFP28'}),'29');assert.equal(jackLegend({label:'eth1/29/1',type:'qsfp',conn:'QSFP28'}),'29');
+});
+test('day 4: LEDs and buttons: no MODE button on a wireless controller, E3000 lights by their guide, nothing hidden behind another part',()=>{
+ assert.ok(!panelSpec(dev('switch','c9800-40')).extras.some(e=>e.kind==='button'));
+ const e=dev('router','cradlepoint-e3000'),b={version:1 as const,devices:[e],racks:[],cables:[]};assert.deepEqual(face(e,'front').legend,['PWR','VPN','MC400','MODEM','WI-FI']);
+ assert.equal(ledState(b,e,'led:VPN').look,'off');assert.equal(ledState(b,e,'led:MODEM').look,'solid yellow');assert.equal(ledState(b,dev('switch','c9800-40'),'led:EN').look,'off');
+ for(const [k,m] of [['switch','c9800-40'],['switch','c9500-32c'],['firewall','fpr-1140'],['router','cradlepoint-e3000'],['router','asr9902']] as const)for(const side of ['front','rear'] as const){
+  const x=face(dev(k,m),side).extras.filter(e=>e.kind!=='vent');
+  for(let i=0;i<x.length;i++)for(let n=i+1;n<x.length;n++){const p=x[i],q=x[n];assert.ok(!(p.x<q.x+q.w&&q.x<p.x+p.w&&p.y<q.y+q.h&&q.y<p.y+p.h),`${m} ${side}: ${p.text||p.label} over ${q.text||q.label}`);}}
 });

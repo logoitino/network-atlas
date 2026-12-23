@@ -518,7 +518,7 @@ export function adoptUnassigned(board:Board):{board:Board;warnings:string[]}{
   for(const c of view.cables){if(grp.has(c.a.device)&&isWanNode(view,at(view,c.b.device)!))grp.add(c.b.device);if(grp.has(c.b.device)&&isWanNode(view,at(view,c.a.device)!))grp.add(c.a.device);}
   const devs=b.devices.filter(d=>grp.has(d.id)&&!d.site);if(!devs.length)continue;const ds=new Set(devs.map(d=>d.id));
   const rk=new Set(devs.map(d=>d.rack).filter(Boolean));
-  const sub:Board={version:1,devices:devs,racks:b.racks.filter(r=>rk.has(r.id)),cables:b.cables.filter(c=>ds.has(c.a.device)&&ds.has(c.b.device))};
+  const sub:Board={version:1,layoutRev:b.layoutRev,devices:devs,racks:b.racks.filter(r=>rk.has(r.id)),cables:b.cables.filter(c=>ds.has(c.a.device)&&ds.has(c.b.device))};
   const rest:Board={...b,devices:b.devices.filter(d=>!ds.has(d.id)),racks:b.racks.filter(r=>!rk.has(r.id)),cables:b.cables.filter(c=>!ds.has(c.a.device)&&!ds.has(c.b.device))};
   const cross=b.cables.filter(c=>ds.has(c.a.device)!==ds.has(c.b.device));
   const r=importAsSiteDetailed(rest,sub,s.kind,{keepIds:true,prefixNames:false,noAdopt:true});
