@@ -67,4 +67,7 @@ test('EX4400-48P spec and faceplate say 90 W PoE++ (802.3bt), not 30 W PoE+',()=
  assert.equal(spec('ex4400-48p').ports!.find(g=>g.connector==='RJ45')?.poe,'802.3bt-t4');
  assert.equal(POE_STD['ex4400-48p'],'PoE++ · 802.3bt · 90 W');
  assert.equal(panelSpec(sw('ex4400-48p')).jacks.filter(x=>x.conn==='RJ45'&&x.type==='rj45').length,48);
+ const fp=panelSpec(sw('ex4400-48p'));
+ assert.match(fp.model,/PoE\+\+.*90W/,'faceplate header names 90W PoE++');
+ assert.match(fp.note??'',/PoE\+\+.*90W/,'faceplate note names 90W PoE++');
 });

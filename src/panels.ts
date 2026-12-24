@@ -928,9 +928,9 @@ function newSpec2(m:string|undefined):PanelSpec|undefined{
   case 'ex4400-48p':{
    const rj=field(48,{x0:-128,y0:-9,pitch:8.9,rowGap:10.5,block:6,blockGap:3.6,w:7.8,h:7.4,type:'rj45',conn:'RJ45',name:n=>`ge-0/0/${n-1}`,slot:()=>undefined});
    const em=cages(4,{x0:122,y0:-9,pitch:11,rowGap:10.5,w:9,h:6.4,type:'sfp',conn:'SFP28',name:i=>`xe-0/2/${i-1}`,slot:()=>undefined});
-   return rack({u:1,body:'#2a2d30',bezel:'#4a4f54',ink:'#e9eef0',brand:'Juniper',model:'EX4400-48P · 48 × 1G PoE+, EX4400-EM-4Y',view:'Front',jacks:[...rj,...em],extras:[{kind:'module',x:118,y:-13,w:26,h:27,fill:'#33373b'},...leds(-158,3)],
+   return rack({u:1,body:'#2a2d30',bezel:'#4a4f54',ink:'#e9eef0',brand:'Juniper',model:'EX4400-48P · 48 × 1G PoE++ (90W), EX4400-EM-4Y',view:'Front',jacks:[...rj,...em],extras:[{kind:'module',x:118,y:-13,w:26,h:27,fill:'#33373b'},...leds(-158,3)],
     rearJacks:[{x:18,y:-10,w:12,h:9,type:'qsfp',conn:'QSFP28',label:'et-0/1/0 · rear 100G QSFP28 (VC port by default)',slot:'Fo5'},{x:32,y:-10,w:12,h:9,type:'qsfp',conn:'QSFP28',label:'et-0/1/1 · rear 100G QSFP28 (VC port by default)',slot:'Fo6'}],fans:2,
-    note:'48 × 1G PoE+, 2 × 100G QSFP28 rear ports (Virtual Chassis by default, convertible to uplinks), extension module shown as EX4400-EM-4Y (4 × 1/10/25G SFP28). PoE budget is PSU-dependent (illustrative).'});
+    note:'48 × 1G PoE++ (90W per port, 802.3bt), 2 × 100G QSFP28 rear ports (Virtual Chassis by default, convertible to uplinks), extension module shown as EX4400-EM-4Y (4 × 1/10/25G SFP28). PoE budget is PSU-dependent (illustrative).'});
   }
   case 'mx68':{
    const lan=Array.from({length:10},(_,i):Jack=>({x:-60+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${i+3} (LAN, 1 GbE${i>=8?', PoE+':''})`}));
