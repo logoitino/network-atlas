@@ -252,7 +252,7 @@ export function handleHex(d:D,flow:string):string|undefined{
 }
 /** PoE standard printed by the PoE port field, per model (QA40: not every PoE switch is 802.3at). */
 export const POE_STD:Record<string,string>={'c9300-48p':'PoE+ · 802.3at · 30 W','c9300x-48hx':'UPOE+ · 802.3bt Type 4 · 90 W','c9200-48p':'PoE+ · 802.3at · 30 W','c9200l-24p-4x':'PoE+ · 802.3at · 30 W',
- 'ex4300-48p':'PoE+ · 802.3at · 30 W','ex4400-48p':'PoE+ · 802.3at · 30 W','ex2300-48p':'PoE+ · 802.3at · 30 W','arista-720xp-48zc2':'802.3at 30 W · 802.3bt 60 W (41–48)','arista-720xp-48txh':'802.3bt Type 3 · 60 W','arista-722xpm-48zy8':'802.3bt Type 3 · 60 W','arista-710p-16p':'PoE+ · 802.3at · 30 W'};
+ 'ex4300-48p':'PoE+ · 802.3at · 30 W','ex4400-48p':'PoE++ · 802.3bt · 90 W','ex2300-48p':'PoE+ · 802.3at · 30 W','arista-720xp-48zc2':'802.3at 30 W · 802.3bt 60 W (41–48)','arista-720xp-48txh':'802.3bt Type 3 · 60 W','arista-722xpm-48zy8':'802.3bt Type 3 · 60 W','arista-710p-16p':'PoE+ · 802.3at · 30 W'};
 export const poeStandardOf=(d:D)=>POE_STD[d.reference??defaultPanelModel(d)??'']??'PoE+ · 802.3at';
 function serviceButtons(d:D,s:PanelSpec):Extra[]{
  if(s.shape!=='rack'||/^rear/i.test(s.view))return [];
@@ -1637,11 +1637,12 @@ function siteHardwareSpec(m:string|undefined):PanelSpec|undefined{
     note:'2RU Trio 6 modular universal router (3 LMIC slots, up to 4.8 Tb/s); modelled with 16 × 100G QSFP28 + 4 × 400G QSFP-DD.'});
   }
   case 'srx1500':{
-   const cu=rj(16,{x0:-142,pitch:11,block:4,blockGap:4,name:n=>`ge-0/0/${n-1}`});
-   const sp=sfps(4,{x0:20,pitch:14,conn:'SFP+',name:i=>`xe-0/0/${15+i}`});
+   const cu=rj(12,{x0:-142,pitch:11,block:4,blockGap:4,name:n=>`ge-0/0/${n-1}`});
+   const sfp=sfps(4,{x0:-10,pitch:12,conn:'SFP',name:i=>`ge-0/0/${11+i}`});
+   const sp=sfps(4,{x0:44,pitch:14,conn:'SFP+',name:i=>`xe-0/0/${15+i}`});
    const svc:Jack[]=[{x:108,y:-9,w:9,h:7.5,type:'rj45',conn:'management',label:'fxp0 · Mgmt (RJ-45)'},{x:108,y:2,w:9,h:7.5,type:'rj45',conn:'management',label:'Console · RJ-45'}];
-   return rack({u:1,...JUN,model:'SRX1500 · 16 × 1GbE + 4 × 10G SFP+ Firewall',view:'Front',jacks:[...cu,...sp,...svc],extras:ledCol(-160,-10,3,7),fans:3,
-    note:'1RU Junos services gateway / OOB WAN firewall: 16 × 1GbE RJ-45 + 4 × 10G SFP+, dual AC PSUs.'});
+   return rack({u:1,...JUN,model:'SRX1500 · 12 × 1GbE + 4 × 1G SFP + 4 × 10G SFP+ Firewall',view:'Front',jacks:[...cu,...sfp,...sp,...svc],extras:[...ledCol(-160,-10,3,7),{kind:'module',x:-142,y:14,w:60,h:8,fill:'#2b3035',text:'PIM 1 · PIM 2',label:'2 × Mini-PIM WAN module slots (modules noted, not separately cableable)'},{kind:'module',x:-70,y:14,w:30,h:8,fill:'#2b3035',text:'SSD',label:'SSD slot'}],fans:3,
+    note:'1RU Junos services gateway / OOB WAN firewall: 12 × 1GbE RJ-45 (ge-0/0/0–11) + 4 × 1G SFP (ge-0/0/12–15) + 4 × 10G SFP+ (xe-0/0/16–19), 2 Mini-PIM slots, SSD slot, dual AC PSUs (HPE SRX1500 overview).'});
   }
   case 'asr9902':{
    // Odd ports are the top row, even the bottom (Cisco Live TECSPG-3204 slide 88; HIG figure 10: "Top ports support QSFP-DD").

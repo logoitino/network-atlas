@@ -14,8 +14,9 @@ const isQsfpCage=(c?:string)=>/^(QSFP|OSFP)/.test(c??'');
 
 /** Stamped into every save (serializeBoard). 1 = Dec 23, 2026: SUP-2 4 + 4, 720XP-48TXH with its SFP28 uplinks, 7808R3 at 16U.
     2 = same day: ASR 9902 with its real 48 ports and numbering.
+    3 = Dec 24, 2026: SRX1500 with its real 12 × RJ-45 + 4 × SFP + 4 × SFP+ ports.
     Raise it with the next port-count, port-order, connector or height correction, and gate that step on the old number. */
-export const LAYOUT_REV=2;
+export const LAYOUT_REV=3;
 
 /** Every real save without a stamp was made on the old faceplates (or, for the two day-6 models, in the few hours v36 was live),
     so it is moved without guessing; a step only holds back when the board already holds a part the old faceplate could not take. */
@@ -33,6 +34,9 @@ export function migrateLayout(j:Obj,r:Resolve):void{
   for(const d of of('c9500-32c'))moreFans(j,d,4,5);
   for(const d of of('c9800-40'))fixedFans(j,d,4);
   for(const d of j.devices)if(isObj(d)&&d.kind==='firewall'&&!d.reference&&(d.modelKey??'fpr-1140')==='fpr-1140')fixedFans(j,d,2); // the default firewall is an 1140
+ }
+ if(rev<3){
+  for(const d of of('srx1500'))srx1500Ports(j,d,r);
  }
  if(rev<LAYOUT_REV)delete j.handLinks; /* spare links name today's ports: not worth moving */
  j.layoutRev=LAYOUT_REV;
@@ -233,4 +237,19 @@ function fixedFans(j:Obj,d:Obj,was:number):void{
  const off=allFansOut(d,was);
  for(const x of [d,...faultCopies(j,d)]){delete x.pulledFan;if(isObj(x.hw))delete x.hw.fans;}
  if(off)note(j,d,'fans',`${d.name}: its fans are fixed inside the chassis and cannot be pulled, so it is running again.`);
+}
+/** SRX1500: drawn with 16 × RJ-45 until the HPE SRX1500 overview corrected it (Dec 24, 2026) to 12 × RJ-45
+    (ge-0/0/0–11) + 4 × 1G SFP (ge-0/0/12–15) + 4 × 10G SFP+ (xe-0/0/16–19). Old SFP+ slots Fo1–Fo4 become
+    Fo5–Fo8 with the same interface names, so their links and settings move; old RJ-45 Cu13–Cu16 no longer
+    exist as copper (those names are SFP cages now, which take fibre, not Cat6), so their cables are unplugged. */
+function srx1500Ports(j:Obj,d:Obj,r:Resolve):void{
+ const used=(s:string)=>endsAt(j,d,s).length>0||configured(d,s);
+ const to=new Map<string,string|null>([['Fo1','Fo5'],['Fo2','Fo6'],['Fo3','Fo7'],['Fo4','Fo8'],['Cu13',null],['Cu14',null],['Cu15',null],['Cu16',null]]);
+ const dead=['Cu13','Cu14','Cu15','Cu16'].filter(used);
+ const lost=new Set<Obj>(dead.flatMap(s=>endsAt(j,d,s).map(([c])=>c)));
+ if(lost.size)j.cables=j.cables.filter((c:Obj)=>!lost.has(c));
+ const moved=['Fo1','Fo2','Fo3','Fo4'].filter(used).length;
+ const cleared=['Cu13','Cu14','Cu15','Cu16'].filter(s=>used(s)&&!endsAt(j,d,s).length).length;
+ movePorts(j,d,r,to);
+ if(moved||lost.size||cleared)note(j,d,'srx1500',`${d.name}: an SRX1500 has 12 × 1GbE RJ-45 + 4 × 1G SFP + 4 × 10G SFP+ (not 16 RJ-45).${moved?` ${moved} 10G link${moved>1?'s':''} moved to the SFP+ cages.`:''}${lost.size?` ${lost.size} cable${lost.size>1?'s':''} unplugged: ports 13–16 are SFP fibre cages now, not RJ-45.`:''}${cleared?` Settings on ${cleared} removed port${cleared>1?'s':''} removed.`:''}`);
 }
