@@ -4752,7 +4752,7 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 {
 "id": "A334",
 "area": "Why topics (pass 2)",
-"claim": "optic-reach: budget Tx − loss ≥ Rx sensitivity with ~3 dB margin; LR into a short patch can saturate the receiver.",
+"claim": "optic-reach: budget Tx − loss ≥ Rx sensitivity with ~3 dB margin; an ER or ZR optic into a short patch can saturate the receiver.",
 "targets": [
 [
 "why",

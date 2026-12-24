@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {board,dev,seat} from '../src/exercises/kit.ts';
-import {ports,type Board,type Endpoint,type Kind} from '../src/board.ts';
-import {adviseTypes,cageOf,cableForModule,fitDone,fitNeed,fitPlan,FAMILY_WHY,familyOf,isCableEnd,manualPlug,moduleOptions,needText,putBack,seatedModule,stepCables,takeApart,whyFirst} from '../src/fitting.ts';
+import {parseBoard,ports,type Cable,type Board,type Endpoint,type Kind} from '../src/board.ts';
+import {adviseTypes,handWaiting,linkCable,restoreHand,settleHand,cageOf,cableForModule,fitDone,fitNeed,fitPlan,FAMILY_WHY,familyOf,isCableEnd,manualPlug,moduleOptions,needText,putBack,seatedModule,stepCables,takeApart,whyFirst} from '../src/fitting.ts';
 import {acceptsCable,plugCable,TRAY} from '../src/liveGuide.ts';
 import {OPTIC_TYPES} from '../src/opticsCatalog.ts';
 import {applianceModels} from '../src/references.ts';
@@ -50,13 +50,31 @@ test('v72: whatever the picker offers with a known far end, the link engine then
  assert.ok(n>300&&none>0,`${n} offers, ${none} pairs with nothing to offer`);
  const p=F('d0','Fo1'),q=F('d7','Fo1');const olt=seat(b,'d0','Fo1','GPON-OLT');assert.equal(fitNeed(olt,q,'os2-sc-apc',p)?.want,'GPON-ONT','the far end of an OLT is an ONT');
 });
+test('v72: breakout harnesses work by hand from either end, and restored legs take free lanes',()=>{
+ const b=board([dev('sw','switch','SW',0,0,{modelKey:'c9500-48y4c'}),dev('dd','switch','DD',0,300,{modelKey:'arista-7060dx4-32'}),dev('q','switch','Q',300,300,{modelKey:'c9500-32c'}),...[1,2,3,4].map(i=>dev(`s${i}`,'server',`S${i}`,i*200,500,{modelKey:'r660'}))]);
+ for(const [h,l,t,hk,lk] of [[F('sw','Fo45'),F('s1','Fo1'),'mpo12-lc-harness-om4','SR4-BO','SR'],[F('dd','Fo1'),F('q','Fo1'),'mpo12-lc-harness-os2','DR4-BO','DR1']] as const)for(const [a,z,ak,zk] of [[h,l,hk,lk],[l,h,lk,hk]] as const){
+  const s=seat(b,a.device,a.port,ak),need=fitNeed(s,z,t,a);assert.equal(need?.want,zk,`${ak}: the other end needs ${zk}`);assert.equal(moduleOptions(s,z,{type:t,peer:a}).fits[0]?.kind,zk);assert.ok(moduleOptions(s,z,{peer:a}).fits.some(o=>o.kind===zk),'also without the harness in hand');assert.equal(linkCable(s,zk,a),t);
+  assert.ok(manualPlug(seat(s,z.device,z.port,zk),a,z,t).board);assert.ok(moduleOptions(b,a,{type:t,peer:z}).fits.some(o=>o.kind===ak));}
+ let x=b;for(const i of [1,2,3,4])x=plugCable(x,F('sw','Fo45'),F(`s${i}`,'Fo1'),'qsfp28-4x25g-dac').board!;
+ const {board:open,taken}=takeApart(x,x.cables);let y=open;for(const i of [1,3])y=manualPlug(y,F('sw','Fo45'),F(`s${i}`,'Fo1'),'qsfp28-4x25g-dac').board!;
+ const back=putBack(y,taken);assert.equal(back.cables.length,4);assert.deepEqual(back.cables.map(c=>c.lane??1).sort(),[1,2,3,4]);
+});
+test('v72: waiting links live on the board: they survive a save, never touch other cables, and end when done or left out',()=>{
+ const h=buildHowTo('small-office','simple'),b=h.start!(),s=h.steps.filter(learnerCables)[1],{board:open,taken}=takeApart(b,stepCables(b,s)),w:Board={...open,handLinks:[{guide:h.id,step:s.id,...taken}]};
+ const saved=parseBoard(JSON.stringify(w));assert.equal(saved.handLinks?.length,1);assert.equal(handWaiting(saved).length,1);
+ const all=restoreHand(saved);assert.ok(s.check!(all).ok);assert.equal(handWaiting(all).length,0);assert.ok(all.handLinks![0].given&&all.handLinks![0].done);
+ const c=taken.cables[0],other=open.devices.find(d=>d.id!==c.a.device&&d.id!==c.b.device&&d.kind==='switch'),mine={...c,id:'mine',b:{device:other?.id??'srv-1',port:'Cu40'}} as Cable;
+ const busy=restoreHand({...w,cables:[...w.cables,mine]});assert.ok(busy.cables.some(x=>x.id==='mine'),'a cable the learner put there stays');
+ const done=settleHand({...w,cables:[...w.cables,{...taken.cables[0],id:'by-hand'},...taken.cables.slice(1)]});assert.ok(done.handLinks![0].done);assert.equal(handWaiting({...done,cables:open.cables}).length,0,'finished work is not offered again');
+ assert.equal(handWaiting(buildHowTo('campus','simple').start!()).length,0,'another network has nothing waiting');
+});
 test('v72: suggestions follow distance, and say why',()=>{
  const b=two(),e=F('sw1','Fo1'),best=(m:number)=>moduleOptions(b,e,{peer:F('sw2','Fo1'),distanceM:m}).fits[0]?.kind;
  assert.equal(best(2),'DAC');assert.equal(best(80),'SR');assert.equal(best(2000),'LR');assert.equal(best(40000),'ER');
  const far=moduleOptions(b,e,{distanceM:2000});assert.match(whyFirst(far),/reaches 10 km/);assert.match(far.ruledOut.find(o=>o.kind==='SR')!.why,/Reaches 400 m; this run is 2 km/);
  const cat5=moduleOptions(b,e,{type:'cat5e-ethernet'});assert.deepEqual(cat5.fits.map(o=>o.kind),['T1G']);
  const T=Object.values(OPTIC_TYPES),top=(g:number,m:number)=>adviseTypes(g,m,T)[0].type.printed;
- assert.equal(top(25,80),'25GBASE-SR');assert.equal(top(100,2),'100G DAC');assert.equal(top(100,80),'100GBASE-SR4');assert.equal(top(400,400),'400GBASE-DR4');
+ assert.equal(top(25,80),'25GBASE-SR');assert.equal(top(100,2),'100G DAC');assert.equal(top(100,80),'100GBASE-SR4');assert.equal(top(400,400),'400GBASE-DR4');assert.equal(top(100,400),'100GBASE-DR');
  assert.ok(adviseTypes(100,2000,T).filter(r=>r.ok).every(r=>r.reachM>=2000));
 });
 test('v72: the guide lists modules then cable, and ticks them from the board',()=>{

@@ -5,7 +5,7 @@ import {createPortal} from 'react-dom';
 import {at,CABLE_TYPES,type Board,type CableType,type Endpoint} from '../../board.ts';
 import {cableAt} from '../../builderGuide.ts';
 import {portTitle} from '../../portNames.ts';
-import {cageOf,cableForModule,DISTANCES,isCableEnd,metres,moduleName,moduleOptions,portSpeed,seatedModule,whyFirst,fitNeed,needText,pairProblem,type ModuleOption} from '../../fitting.ts';
+import {cageOf,linkCable,DISTANCES,isCableEnd,metres,moduleName,moduleOptions,portSpeed,seatedModule,whyFirst,fitNeed,needText,pairProblem,type ModuleOption} from '../../fitting.ts';
 import {FitModeSwitch} from './FitModeSwitch.tsx';
 import './optics.css';
 
@@ -30,7 +30,7 @@ export function ModulePicker({board,req,onSeat,onRemove,onCable,onUnplug,onClose
  if(!d||!cage)return null;
  const seated=current!=='empty',sp=portSpeed(d,req.end.port),best=choice.fits[0],rest=choice.fits.slice(1),name=portTitle(d,req.end.port);
  /* judged against the live board, so fitting any module that suits the cable is accepted, not only the suggested one */
- const need=req.type?fitNeed(board,req.end,req.type,req.peer):undefined,mismatch=seated&&!need&&req.peer?pairProblem(board,req.end,req.peer,req.type??cableForModule(current)??'os2-lc-lc'):'',ready=seated&&!need&&!mismatch,inPort=cableAt(board,req.end),cable=ready&&req.type?req.type:cableForModule(current),reason=need&&req.type?needText(board,need,req.type):mismatch||req.reason;
+ const need=req.type?fitNeed(board,req.end,req.type,req.peer):undefined,mismatch=seated&&!need&&req.peer?pairProblem(board,req.end,req.peer,req.type??linkCable(board,current,req.peer)??'os2-lc-lc'):'',ready=seated&&!need&&!mismatch,inPort=cableAt(board,req.end),cable=ready&&req.type?req.type:linkCable(board,current,req.peer),reason=need&&req.type?needText(board,need,req.type):mismatch||req.reason;
  const row=(o:ModuleOption)=>isCableEnd(o.kind)
   ?<li key={o.kind}><div><b>{o.name}</b><small>{spec(o)}</small><small>{o.why}</small></div><button type="button" disabled={seated} onClick={()=>o.cable&&onCable(o.cable,req.end)}>Use this cable</button></li>
   :<li key={o.kind}><div><b>{o.name}</b><small>{spec(o)}</small><small>{o.why}</small></div><button type="button" disabled={seated} aria-label={`Fit ${o.name}`} onClick={()=>onSeat(req.end,o.kind,o.pn)}>Fit</button></li>;

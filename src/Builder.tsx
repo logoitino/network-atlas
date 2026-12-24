@@ -218,8 +218,8 @@ import {loadProgress,saveProgress} from './ui/SkillsTab';
 import {recordExerciseProgress,type Progress} from './exercises/skills';
 import {diagnose} from './net/doctor';
 import {autoLink,cablesForPort} from './liveGuide';
-import {cageOf,fitNeed,isCableEnd,manualPlug,moduleName,needText,putBack,seatedModule,type TakenApart} from './fitting';
-import {clearByHand,leftByHand} from './ui/optics/byHand';
+import {cageOf,fitNeed,isCableEnd,manualPlug,moduleName,handWaiting,needText,restoreHand,seatedModule,settleHand} from './fitting';
+
 import {getFitMode} from './fitMode';
 import {FitModeSwitch,useFitMode} from './ui/optics/FitModeSwitch';
 import {ModulePicker,type PickerRequest} from './ui/optics/ModulePicker';
@@ -1113,7 +1113,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  void histTick;
  function update(next0:Board,message?:string,keepPath=false,replacing=false){
   setMoveUndo(null); // any other edit: "Undo move" would undo that edit instead
-  const next=syncPowerFeeds(replacing?next0:syncRackArrivals(board,next0)); // rack location and PSU feeds follow physical placement, not imported IDs
+  const next=settleHand(syncPowerFeeds(replacing?next0:syncRackArrivals(board,next0))); // rack location and PSU feeds follow physical placement, not imported IDs
   setBoard(next);
   /* v44: every destructive edit (remove / delete / clear / reset / erase / replace) gets the same Undo button, whichever panel made it */
   if(message&&DESTRUCTIVE.test(message)&&next!==board){setUndoBoard(board);undoAfter.current=next;undoKind.current='delete';}else setUndoBoard(null);
@@ -3048,8 +3048,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
    if(b!==board)update(b,`${d.name}: ${lines.join('; ')}`);else note(`${d.name}: ${out.filter(Boolean).slice(-1)[0]??'done'}`);return;}
   openCLI(device);runCommands({device,lines} as GuideCommands);};
  /* links a guide step left unplugged, once that guide is closed or the page reloads */
- const [handLeft,setHandLeft]=useState<TakenApart[]>([]);useEffect(()=>{setHandLeft(howto||buildGuide?[]:leftByHand());},[howto,buildGuide]);
- const handOpen=useMemo(()=>handLeft.some(t=>putBack(board,t)!==board),[handLeft,board]);
+ const handOpen=useMemo(()=>!howto&&!buildGuide&&handWaiting(board).length>0,[board,howto,buildGuide]);
  const buildHow=useMemo(()=>{if(!buildGuide)return null;guideSessions.current=new Map();try{return buildGuideHowTo(buildGuide.title,buildGuide.steps,()=>rtRef.current,guideSessions.current);}catch{return null;}},[buildGuide]);
  const guideOpenCli=(dev:string,shell?:'console'|'host')=>{const d=at(board,dev);if(!d)return;select(dev);setFocus({kind:'device',id:dev});
   if(shell==='host'||(['workstation','server','phone','ap'].includes(d.kind)&&!configurableByCli(d))){if(shell==='host')openDesktopApp(dev,'cmd');setLiveOpen(false);setInspTab('desktop');}else if(!configurableByCli(d)){setLiveOpen(false);setInspTab('config');}else setLiveOpen(true);};
@@ -3990,7 +3989,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     {portPick&&pendingCable&&!worldMode&&!chassisOpen&&(()=>{const ch=portChoices(board,portPick.device,{type:pendingCable.type,from:pendingCable.from});if(!ch)return null;
      return <PortChooser key={portPick.device+(pendingCable.from?'|2':'|1')} choices={ch} cableLabel={CABLE_TYPES[pendingCable.type].label} fromLabel={pendingCable.from?endpointLabel(board,pendingCable.from):undefined} at={{x:portPick.x,y:portPick.y}}
       onPick={port=>{setPortPick(null);cablePortClick({device:portPick.device,port});}} onClose={()=>setPortPick(null)}/>;})()}
-    {handOpen&&!modPick&&!swapJob&&!chassisOpen&&<section className="byhand-resume" aria-label="Unfinished links"><p>Some links you were connecting by hand are still unplugged.</p><button type="button" className="primary" onClick={()=>{update(handLeft.reduce((b,t)=>putBack(b,t),board),'Put the remaining links back.');clearByHand();setHandLeft([]);}}>Put them back</button><button type="button" onClick={()=>{clearByHand();setHandLeft([]);}}>Leave them out</button></section>}
+    {handOpen&&!modPick&&!swapJob&&!chassisOpen&&<section className="byhand-resume" aria-label="Unfinished links"><p>Some links you were connecting by hand are still unplugged.</p><button type="button" className="primary" onClick={()=>update(restoreHand(board),'Put the remaining links back.')}>Put them back</button><button type="button" onClick={()=>update({...board,handLinks:board.handLinks?.map(h=>h.done?h:{...h,left:true as const})})}>Leave them out</button></section>}
     {modPick&&!swapJob&&!chassisOpen&&<ModulePicker board={board} req={modPick} onSeat={pickerSwap} onRemove={e=>pickerSwap(e,'empty')} onCable={plugFromPicker} onUnplug={unplug} onClose={()=>setModPick(null)} onLearn={()=>{setModPick(null);onNavigate?.('optics');}}/>}
     {links.length>0&&<WorkLinksOverlay links={links} names={id=>at(board,id)?.name??id}/>}
     {tourOpen&&<Tour onClose={closeTour}/>}

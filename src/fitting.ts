@@ -3,7 +3,7 @@
    Compatibility itself is not decided here: acceptsCable / plugCable (liveGuide.ts) and opticsForPort (hardware.ts) stay the
    single source, so the picker can never offer something the link engine refuses. */
 import {at,ports,CABLE_TYPES,type Board,type Cable,type CableType,type Device,type Endpoint} from './board.ts';
-import {BREAKOUT,cageClass,interoperable,portOptic} from './cabling.ts';
+import {BREAKOUT,cageClass,interoperable,nextBreakoutLane,portOptic} from './cabling.ts';
 import {opticsForPort,type OpticKind} from './hardware.ts';
 import {acceptsCable,plugCable} from './liveGuide.ts';
 import {META_SLOTS,panelSpec} from './panels.ts';
@@ -69,8 +69,8 @@ function needOf(b:Board,e:Endpoint,cage:string,want:OpticKind,peer?:Endpoint|nul
 }
 /** plugCable without the helping hand: the cable goes in only when both cages already hold what it needs. */
 export function manualPlug(b:Board,a:Endpoint,z:Endpoint,type:CableType):ReturnType<typeof plugCable>&{need?:FitNeed}{
- const r=plugOnce(b,a,z,type);if(!r.need)return r;
- const back=plugOnce(b,z,a,type);return back.board?back:r; /* the engine gives a PON link a direction; which end was plugged first is not the learner's mistake */
+ const r=plugOnce(b,a,z,type);if(r.board)return r;
+ const back=plugOnce(b,z,a,type);return back.board?back:r; /* the engine gives PON and breakout links a direction; which end was plugged first is not the learner's mistake */
 }
 function plugOnce(b:Board,a:Endpoint,z:Endpoint,type:CableType):ReturnType<typeof plugCable>&{need?:FitNeed}{
  const r=plugCable(b,a,z,type);if(!r.board)return r;
@@ -145,8 +145,10 @@ function speedHere(kind:string,d:Device,p:string,peer?:{d:Device;p:string}):numb
  const far=peer&&!cageClass(peer.d,peer.p)&&peer.d.kind!=='patch'?ratesOf(peer.d,peer.p):undefined,both=far?mine.filter(r=>far.includes(r)):mine;
  return Math.max(...(both.length?both:mine.length?mine:[1]));
 }
+const BO_LEG:Record<string,string>={'SR4-BO':'SR','SR4-40':'SR','DR4-BO':'DR1'};
 /** Two modules that form a working link: the same type, an interoperable one, a BiDi pair, or an SFP facing its QSA adapter. */
 export function modulesPair(a:string,z:string):boolean{
+ const bo=(x:string,y:string)=>BO_LEG[x]===y;if(bo(a,z)||bo(z,a))return true; /* a breakout module and the module on one of its legs */
  const pon=/^(X?GS?PON|GPON)-(OLT|ONT|ONU)$/,x=pon.exec(a),y=pon.exec(z);if(x||y)return Boolean(x&&y&&x[1]===y[1]&&(x[2]==='OLT')!==(y[2]==='OLT')); /* PON: the provider side only talks to a subscriber side */
  const pair=(SFP_OPTICS as Record<string,{pair?:string}>)[a]?.pair;return pair?pair===z:interoperable(a,z)||qsaInner(a)===z||qsaInner(z)===a;}
 /** Can the far port hold something that links with `kind`? '' when it can, else the reason. */
@@ -161,6 +163,8 @@ function peerProblem(kind:string,d:Device,p:string,far:Device,fp:string):string{
  if(!isQsfpOptic(kind)&&!cageClass(far,fp)&&!ratesOf(d,p).some(r=>ratesOf(far,fp).includes(r)))return `${portTitle(d,p)} and ${name} share no speed.`;
  return '';
 }
+/** The cable between this module and what the far end holds: its own cable, or the harness when the far end is a breakout module. */
+export function linkCable(b:Board,kind:string,peer?:Endpoint|null):CableType|undefined{const far=peer&&at(b,peer.device),m=far&&cageOf(far,peer.port)?seatedModule(far,peer.port):'';return /-BO$/.test(m)&&BO_LEG[m]===kind?cableForModule(m):cableForModule(kind);}
 /** Every module this cage takes, sorted: what suits this run first, and what is ruled out with the reason. */
 export function moduleOptions(b:Board,e:Endpoint,ctx:{peer?:Endpoint|null;/** cable in hand */type?:CableType;/** the learner's own answer to "how far?" */distanceM?:number}={}):ModuleChoice{
  const d=at(b,e.device);if(!d||!cageOf(d,e.port))return {fits:[],ruledOut:[]};
@@ -178,14 +182,14 @@ export function moduleOptions(b:Board,e:Endpoint,ctx:{peer?:Endpoint|null;/** ca
    :peer?peerProblem(kind,d,e.port,peer.d,peer.p):'';
   if(no){ruledOut.push({...o,why:no});continue;}
   if(lengthM!==undefined&&known&&reachM!==undefined&&lengthM>reachM){ruledOut.push({...o,why:`Reaches ${metres(reachM)}; this run is ${metres(lengthM)}.`});continue;}
-  const refused=cable||ctx.type?engineProblem(b,e,kind,ctx.type??cable!,ctx.peer):'';
+  const link=ctx.type??linkCable(b,kind,ctx.peer),refused=link?engineProblem(b,e,kind,link,ctx.peer):'';
   if(refused){ruledOut.push({...o,why:refused});continue;}
   fits.push(o);
  }
  // no far end chosen yet: an RJ-45 module, a PON optic or an adapter is only right for a particular partner, so it never leads
  const odd=(o:ModuleOption)=>!peer&&!ctx.type&&o.family==='copper'?1:0,tight=(o:ModuleOption)=>lengthM!==undefined&&!known&&o.reachM!==undefined&&lengthM>o.reachM?1:0;
  const special=(o:ModuleOption)=>TIER[o.family]>=TIER.wdm?1:0;
- fits.sort((x,y)=>odd(x)-odd(y)||tight(x)-tight(y)||special(x)-special(y)||y.speedG-x.speedG||TIER[x.family]-TIER[y.family]||mpo(x.connector)-mpo(y.connector)||(x.powerW??0)-(y.powerW??0));
+ fits.sort((x,y)=>odd(x)-odd(y)||tight(x)-tight(y)||special(x)-special(y)||y.speedG-x.speedG||TIER[x.family]-TIER[y.family]||mpo(x.connector)-mpo(y.connector)||ocp(x.name)-ocp(y.name)||(x.powerW??0)-(y.powerW??0));
  return {fits,ruledOut,...(lengthM!==undefined?{lengthM,lengthKnown:known}:{})};
 }
 const on=(c:Cable,e:Endpoint)=>(c.a.device===e.device&&c.a.port===e.port)||(c.b.device===e.device&&c.b.port===e.port);
@@ -201,6 +205,8 @@ export const DISTANCES:{id:string;label:string;m:number}[]=[{id:'rack',label:'Sa
 
 /** Catalogue view of the same question, without a board: which module types do this speed over this distance? */
 /** Between two modules that both reach, the one on an ordinary LC pair is simpler to cable than a multi-fiber MPO. */
+/** An IEEE type before an OCP-only variant that does the same job. */
+const ocp=(name:string)=>/OCP/.test(name)?1:0;
 const mpo=(connector:string)=>/MPO/.test(connector)?1:0;
 export type TypeAdvice={type:OpticType;family:Family;reachM:number;fibre:string;ok:boolean;why:string;note:string};
 export function adviseTypes(speedG:number,distanceM:number,types:readonly OpticType[]):TypeAdvice[]{
@@ -208,7 +214,7 @@ export function adviseTypes(speedG:number,distanceM:number,types:readonly OpticT
   const family=familyOf(t.engineKind!),[fibre,reachM]=Object.entries(t.reach).sort((a,b)=>b[1]-a[1])[0]??['',0],ok=distanceM<=reachM,W=FAMILY_WHY[family];
   return {type:t,family,reachM,fibre,ok,why:ok?W.pick:`Reaches ${metres(reachM)}, short of ${metres(distanceM)}.`,note:W.cost};});
  const sp=(r:TypeAdvice)=>TIER[r.family]>=TIER.wdm?1:0;
- return rows.sort((a,b)=>Number(b.ok)-Number(a.ok)||sp(a)-sp(b)||TIER[a.family]-TIER[b.family]||Number(/RHS/.test(a.type.id))-Number(/RHS/.test(b.type.id))||mpo(a.type.connector)-mpo(b.type.connector)||a.type.powerW-b.type.powerW||a.reachM-b.reachM);
+ return rows.sort((a,b)=>Number(b.ok)-Number(a.ok)||sp(a)-sp(b)||TIER[a.family]-TIER[b.family]||Number(/RHS/.test(a.type.id))-Number(/RHS/.test(b.type.id))||mpo(a.type.connector)-mpo(b.type.connector)||ocp(a.type.printed)-ocp(b.type.printed)||a.type.powerW-b.type.powerW||a.reachM-b.reachM);
 }
 
 // ------------------------------------------------------------------------------------------------ guide steps
@@ -233,7 +239,7 @@ export {opticType};
 
 // ------------------------------------------------------------------------------------------------ connect a guide's links by hand
 /** Links a guide built for the learner, taken apart so they can connect them: the cables, and the module each cage held. */
-export type TakenApart={cables:Cable[];modules:{end:Endpoint;module:OpticKind;pn?:string}[]};
+export type TakenApart={cables:Cable[];modules:{end:Endpoint;module:string;pn?:string}[]};
 type Checked={check?:(b:Board)=>{ok:boolean}};
 /** The cables a cabling step stands for, found by asking the step's own check: without this cable, does it still pass? */
 export function stepCables(b:Board,step:Checked):Cable[]{
@@ -246,11 +252,21 @@ export function takeApart(b:Board,cables:readonly Cable[]):{board:Board;taken:Ta
  return {board:{...b,cables:left,devices:b.devices.map(d=>{const mine=modules.filter(m=>m.end.device===d.id);if(!mine.length)return d;const optics={...d.optics},opticPn={...d.opticPn};for(const m of mine){optics[m.end.port]='empty';delete opticPn[m.end.port];}return {...d,optics,...(d.opticPn?{opticPn}:{})};})},taken:{cables:[...cables],modules}};
 }
 /** Put back whatever the learner has not connected yet; their own cables and modules stay as they are. */
-export function putBack(b:Board,t:TakenApart):Board{
- const todo=t.cables.filter(c=>at(b,c.a.device)&&at(b,c.b.device)&&!b.cables.some(x=>x.id===c.id||on(x,c.a)&&on(x,c.b)));if(!todo.length)return b;
+export function putBack(b:Board,t:TakenApart,keep=false):Board{
  const head=(c:Cable,e:Endpoint)=>{const d=at(b,e.device),k=d&&cageClass(d,e.port),bo=c.type&&BREAKOUT[c.type];return Boolean(k&&bo&&bo.head.includes(k));};
  const clash=(x:Cable,c:Cable)=>[c.a,c.b].some(e=>on(x,e)&&!(x.type===c.type&&head(c,e))); /* legs of one breakout share its fast end */
- const own=b.cables.filter(x=>!todo.some(c=>clash(x,c))); /* a wrong cable on the guide's port gives way, as with any "Do it for me" */
+ const todo=t.cables.filter(c=>at(b,c.a.device)&&at(b,c.b.device)&&!b.cables.some(x=>x.id===c.id||on(x,c.a)&&on(x,c.b))&&!(keep&&b.cables.some(x=>clash(x,c))));if(!todo.length)return b;
+ let cables=b.cables.filter(x=>!todo.some(c=>clash(x,c))); /* in the guide, a wrong cable on its port gives way, as with any "Do it for me"; `keep` leaves it */
+ for(const c of todo){const h=[c.a,c.b].find(e=>head(c,e)),lane=h&&c.type?nextBreakoutLane({...b,cables},h,c.type):undefined;cables=[...cables,h&&lane&&cables.some(x=>x.type===c.type&&on(x,h)&&(x.lane??1)===(c.lane??1))?{...c,lane}:c];}
  const mods=t.modules.filter(m=>todo.some(c=>on(c,m.end)));
- return {...b,cables:[...own,...todo],devices:b.devices.map(d=>{const mine=mods.filter(m=>m.end.device===d.id);if(!mine.length)return d;const optics={...d.optics},opticPn={...d.opticPn};for(const m of mine){optics[m.end.port]=m.module;if(m.pn)opticPn[m.end.port]=m.pn;else delete opticPn[m.end.port];}return {...d,optics,...(Object.keys(opticPn).length||d.opticPn?{opticPn}:{})};})};
+ return {...b,cables,devices:b.devices.map(d=>{const mine=mods.filter(m=>m.end.device===d.id);if(!mine.length)return d;const optics={...d.optics},opticPn={...d.opticPn};for(const m of mine){optics[m.end.port]=m.module as OpticKind;if(m.pn)opticPn[m.end.port]=m.pn;else delete opticPn[m.end.port];}return {...d,optics,...(Object.keys(opticPn).length||d.opticPn?{opticPn}:{})};})};
 }
+/** Mark the taken-apart steps whose links are all in place again, so nothing offers to restore them later. Run on every board change. */
+export function settleHand(b:Board):Board{
+ const h=b.handLinks;if(!h?.some(x=>!x.done&&putBack(b,x)===b))return b;
+ return {...b,handLinks:h.map(x=>!x.done&&putBack(b,x)===b?{...x,done:true as const}:x)};
+}
+/** Links still waiting while no guide is open. */
+export const handWaiting=(b:Board)=>(b.handLinks??[]).filter(h=>!h.done&&!h.left&&putBack(b,h,true)!==b);
+/** Put them back without touching any other cable, and without credit. */
+export function restoreHand(b:Board):Board{const w=handWaiting(b);if(!w.length)return b;const nb=w.reduce((x,h)=>putBack(x,h,true),b);return settleHand({...nb,handLinks:(b.handLinks??[]).map(h=>w.includes(h)?{...h,given:true as const}:h)});}

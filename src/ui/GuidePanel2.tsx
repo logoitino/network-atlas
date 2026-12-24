@@ -25,7 +25,7 @@ import {isHost} from './ConfigTab.tsx';
 import {matchSearch} from '../search.ts';
 import {SearchBar} from './SearchBar.tsx';
 import {FitPlan,type FitHandlers} from './optics/FitPlan.tsx';
-import {learnerCables,loadByHand,saveByHand,withByHand,type ByHand} from './optics/byHand.ts';
+import {learnerCables,withByHand} from './optics/byHand.ts';
 import {stepCables,takeApart} from '../fitting.ts';
 import './guide-panel.css';
 
@@ -51,10 +51,10 @@ export function GuidePanel2({fit,extra,completion,howTo:howToIn,board,level,onBo
  onBoard:(b:Board,msg:string)=>void;onClose:()=>void;onProgress?:(c:{mine:number;assisted:number;total:number;done:number;all:number})=>void;
  hosts:HighlightHosts;/** type a CLI step into the device's console (or the host's shell) so the learner sees it */onTypeCli?:(device:string,lines:string[],shell?:'console'|'host')=>void;onComplete?:()=>void;
  /** v41: the win card shown inside the panel once every step checks out (learn/dayOne guideCompletion + GuideCompleteCard) */completion?:React.ReactNode}){
- const [byHand,setByHandRaw]=useState<ByHand>(()=>resetToken&&!RESET.has(resetToken)?{}:loadByHand(howToIn.id)),setByHand=(v:ByHand)=>{setByHandRaw(v);saveByHand(howToIn.id,v);};
- const howTo=useMemo(()=>withByHand(howToIn,byHand),[howToIn,byHand]);
+ const hand=useMemo(()=>(board.handLinks??[]).filter(h=>h.guide===howToIn.id),[board.handLinks,howToIn.id]);
+ const howTo=useMemo(()=>withByHand(howToIn,hand),[howToIn,hand]);
  const g=useGuide(howTo,board,{onBoard,level,onProgress});
- useEffect(()=>{if(resetToken&&!RESET.has(resetToken)){RESET.add(resetToken);setByHand({});g.reset();}},[resetToken]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(resetToken&&!RESET.has(resetToken)){RESET.add(resetToken);g.reset();}},[resetToken]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!onScore)return;const sc=g.careerScore?.();if(sc)onScore(sc);},[g.progress]); // eslint-disable-line react-hooks/exhaustive-deps
  const [place,setPlaceRaw]=useState<Place>(loadPlace),[menu,setMenu]=useState(false),[result,setResult]=useState<{id:string;ok:boolean;detail:string}|null>(null);
  const [openPhase,setOpenPhase]=useState<string|null>(null),[viewId,setViewId]=useState<string|null>(null),[stepQ,setStepQ]=useState('');
@@ -77,12 +77,16 @@ export function GuidePanel2({fit,extra,completion,howTo:howToIn,board,level,onBo
  /* v72: a guide starts with its links in place. On a cabling step the learner can take them apart and connect them by hand;
     "Do it for me" then really connects them, and the step counts as theirs again. */
  const built=useMemo(()=>fit&&shown&&learnerCables(shown)&&p?.done.has(shown.id)&&p.pre.has(shown.id)?stepCables(board,shown):[],[shown?.id,board.cables,p]); // eslint-disable-line react-hooks/exhaustive-deps
- const cableStep=fit&&p&&!Object.keys(byHand).length&&[...p.done].every(x=>p.pre.has(x))&&!(shown&&learnerCables(shown))?steps.find(s=>learnerCables(s)&&p.pre.has(s.id)):undefined;
- /* the links came back by themselves (Ctrl+Z): the step is as the guide built it again, so it earns no credit */
- useEffect(()=>{if(!p)return;const back=Object.keys(byHand).filter(id=>byHand[id].cables.every(c=>board.cables.some(x=>x.id===c.id)));if(!back.length)return;
-  const next={...byHand};for(const id of back)delete next[id];setByHand(next);const undone=back.filter(id=>!p.assisted.has(id));if(undone.length)g.setProgress({...p,done:new Set([...p.done,...undone]),pre:new Set([...p.pre,...undone])});},[board.cables]); // eslint-disable-line react-hooks/exhaustive-deps
- function connectMyself(s:GuideStep){const cs=stepCables(board,s);if(!cs.length||!p)return;const {board:nb,taken}=takeApart(board,cs);setByHand({...byHand,[s.id]:taken});setViewId(s.id);
-  const drop=(x:Set<string>)=>new Set([...x].filter(i=>i!==s.id));g.setProgress({...p,done:drop(p.done),pre:drop(p.pre)});onBoard(nb,`Unplugged ${cs.length} link${cs.length===1?'':'s'}. Connect ${cs.length===1?'it':'them'} by hand, or press Do it for me. Ctrl+Z brings ${cs.length===1?'it':'them'} back.`);}
+ const cableStep=fit&&p&&!hand.length&&[...p.done].every(x=>p.pre.has(x))&&!(shown&&learnerCables(shown))?steps.find(s=>learnerCables(s)&&p.pre.has(s.id)):undefined;
+ /* the board decides: a taken-apart step is open again (also after redo), links that came back by Ctrl+Z or from outside the guide are the guide's own work */
+ const handSeen=useRef<string[]>([]);
+ useEffect(()=>{if(!p)return;const done=new Set(p.done),pre=new Set(p.pre),assisted=new Set(p.assisted);let changed=false;const ok=(id:string)=>{const s=howTo.steps.find(x=>x.id===id);try{return !s?.check||s.check(board).ok;}catch{return false;}};
+  const guides=(id:string)=>{if(!assisted.has(id)&&!pre.has(id)){done.add(id);pre.add(id);changed=true;}};
+  for(const h of hand){if(!ok(h.step)){if(done.has(h.step)||pre.has(h.step)){done.delete(h.step);pre.delete(h.step);assisted.delete(h.step);changed=true;}}else if(h.given)guides(h.step);}
+  for(const id of handSeen.current)if(!hand.some(h=>h.step===id)&&ok(id))guides(id);
+  handSeen.current=hand.map(h=>h.step);if(changed)g.setProgress({...p,done,pre,assisted});},[board.cables,hand,Boolean(p)]); // eslint-disable-line react-hooks/exhaustive-deps
+ function connectMyself(s:GuideStep){const cs=stepCables(board,s);if(!cs.length)return;const {board:nb,taken}=takeApart(board,cs);setViewId(s.id);
+  onBoard({...nb,handLinks:[...(board.handLinks??[]).filter(h=>!(h.guide===howToIn.id&&h.step===s.id)),{guide:howToIn.id,step:s.id,...taken}]},`Unplugged ${cs.length} link${cs.length===1?'':'s'}. Connect ${cs.length===1?'it':'them'} by hand, or press Do it for me. Ctrl+Z brings ${cs.length===1?'it':'them'} back.`);}
  useEffect(()=>{if(allDone)onComplete?.();},[allDone]); // eslint-disable-line react-hooks/exhaustive-deps
  const hint=shown?g.hintLevel(shown.id):0,hasExpert=howTo.steps.some(s=>s.expertOnly);
  // "Do the rest for me": apply every remaining step, then (once the new board arrives) run the on-demand verify probes
@@ -234,7 +238,7 @@ export function GuidePanel2({fit,extra,completion,howTo:howToIn,board,level,onBo
      {shown.do.physical&&shown.do.physical.length>0&&<ul className="g2-phys">{shown.do.physical.map((u,i)=><li key={i}>{u}</li>)}</ul>}
     </div>}
     {shown.expect&&<p className="g2-expect">Expect: {shown.expect}</p>}
-    {fit&&!p?.done.has(shown.id)&&<FitPlan key={shown.id} board={board} step={shown} done={false} always={Boolean(byHand[shown.id])} {...fit}/>}
+    {fit&&!p?.done.has(shown.id)&&<FitPlan key={shown.id} board={board} step={shown} done={false} always={hand.some(h=>h.step===shown.id)} {...fit}/>}
     {built.length>0&&<section className="fit-plan" aria-label="Connect it yourself"><h4>Already connected for you</h4><p>{built.length} link{built.length===1?' is':'s are'} in place. For practice, unplug {built.length===1?'it':'them'} and fit {built.length===1?'it':'each one'} yourself.</p><div><button type="button" onClick={()=>connectMyself(shown)}>Connect {built.length===1?'it':'them'} myself</button></div></section>}
     <div className="g2-actions">
      <button type="button" className="guide2-showme" onClick={()=>void showMe(shown)}>Show me</button>

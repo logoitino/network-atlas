@@ -80,12 +80,14 @@ with sync_playwright() as p:
     pg.screenshot(path=str(ART / 'atlas-v72-guide-byhand.png'))
     # Ctrl+Z puts the links back without credit; a reload offers to put them back; "Do it for me" really connects them
     pg.keyboard.press('Control+z'); pg.wait_for_timeout(1200); assert len(board()['cables']) == n; expect(g).to_contain_text('0 by you'); expect(mine).to_be_visible()
+    pg.keyboard.press('Control+y'); pg.wait_for_timeout(1200); assert len(board()['cables']) < n; expect(lst).to_be_visible(); pg.keyboard.press('Control+z'); pg.wait_for_timeout(1200); expect(mine).to_be_visible()
     mine.get_by_role('button').click(); pg.wait_for_timeout(900); g.get_by_role('button', name='Do it for me').first.click(); pg.wait_for_timeout(900); assert len(board()['cables']) == n, 'put back'
     st = g.get_by_role('button', name=re.compile('Patch 7 devices'))
     if not st.count(): g.get_by_role('button', name=re.compile('^Cabling')).click()
     st.click(); mine.get_by_role('button').click(); pg.wait_for_timeout(1500); assert len(board()['cables']) < n
     pg.reload(); pg.wait_for_selector('main.builder'); left = pg.get_by_role('region', name='Unfinished links'); expect(left).to_be_visible(); pg.screenshot(path=str(ART / 'atlas-v72-resume-links.png'))
     left.get_by_role('button', name='Put them back').click(); expect(left).to_have_count(0); pg.wait_for_timeout(700); assert len(board()['cables']) == n
+    pg.keyboard.press('Control+z'); expect(left).to_be_visible(); left.get_by_role('button', name='Leave them out').click(); expect(left).to_have_count(0); assert len(board()['cables']) < n
     assert not errs, errs
     # phone
     ph = b.new_page(viewport={'width': 390, 'height': 844}); ph.goto(URL + '#optics'); ph.wait_for_timeout(1200)

@@ -34,6 +34,7 @@ export function migrateLayout(j:Obj,r:Resolve):void{
   for(const d of of('c9800-40'))fixedFans(j,d,4);
   for(const d of j.devices)if(isObj(d)&&d.kind==='firewall'&&!d.reference&&(d.modelKey??'fpr-1140')==='fpr-1140')fixedFans(j,d,2); // the default firewall is an 1140
  }
+ if(rev<LAYOUT_REV)delete j.handLinks; /* spare links name today's ports: not worth moving */
  j.layoutRev=LAYOUT_REV;
 }
 /** An activity carries an initial and an answer board, and checks that name ports: the checks describe the answer, so they move with it. */
