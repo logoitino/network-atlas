@@ -30,7 +30,7 @@ export function fecDefault(optic:string|undefined,rateMbps:number,cable?:Cable,l
   return {mode:'rs',required:true,why:`100G ${twinax?'CR4 twinax':o||'4-lane NRZ'}: RS(528,514) FEC (cl91) is required by the PMD`};}
  if(g>=40)return {mode:'none',required:false,why:'40G (4 × 10G NRZ) runs without FEC'};
  if(g>=25){if(twinax){if(lengthM<=2)return {mode:'fc',required:false,why:'25GBASE-CR-S (≤ 2–3 m twinax): BASE-R FC-FEC (cl74)'};return {mode:'rs',required:true,why:'25GBASE-CR-L (> 3 m twinax): RS-FEC (cl108) required'};}
-  if(o==='LR')return {mode:'none',required:false,why:'25GBASE-LR: FEC optional (off by default)'};
+  if(o==='LR'||o==='QSA28-LR')return {mode:'none',required:false,why:'25GBASE-LR: FEC optional (off by default)'};
   return {mode:'rs',required:true,why:`25G ${o||'optic'}: RS-FEC (cl108) required by 25GBASE-SR/BX/CWDM`};}
  return {mode:'none',required:false,why:'10G and slower: no FEC'};}
 /** Effective FEC on a port: explicit config wins (`fec rs|fc|off`; `rs` on a PAM4 port means KP4), else the PMD default. */

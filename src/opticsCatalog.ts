@@ -240,6 +240,6 @@ export function opticLine(mod:OpticModule|undefined,typeId?:string):string{
 type SlotHost={kind:string;optics?:Record<string,string>;opticPn?:Record<string,string>};
 /** The module seated in a cage: the part number chosen for that slot, else the host's own coded part for the engine kind. */
 export function slotModule(d:SlotHost,slot:string,kind:string|undefined,panelBrand:string,rateHint?:number):OpticModule|undefined{
- const pn=d.opticPn?.[slot];if(pn){const m=moduleByPn(pn);if(m&&(!kind||typesForKind(kind).some(t=>t.id===m.type)))return m;}
+ const pn=d.opticPn?.[slot];if(pn){const m=moduleByPn(pn,hostBrand(panelBrand));/* Cisco and Arista both sell an SFP-10G-SR: on an Arista switch it is Arista's */if(m&&(!kind||typesForKind(kind).some(t=>t.id===m.type)))return m;}
  return kind&&kind!=='empty'?defaultModule(kind,panelBrand,rateHint,d.kind!=='switch'&&d.kind!=='router'&&d.kind!=='firewall'):undefined;
 }

@@ -13,6 +13,9 @@ import {buildHowTo,howToCards} from '../src/learn/howtos.ts';
 import {defaultRequest,planNetwork} from '../src/planner/index.ts';
 import {buildGuideHowTo} from '../src/ui/buildGuideHowTo.ts';
 import {learnerCables} from '../src/ui/optics/byHand.ts';
+import {linkStateOf} from '../src/net/topology.ts';
+import {physicalPortForSlot} from '../src/physicalPorts.ts';
+import {portView} from '../src/portView.ts';
 import {searchStartHub} from '../src/search.ts';
 import {LEARN_SECTIONS} from '../src/ui/navOrder.ts';
 
@@ -74,6 +77,30 @@ test('v72: waiting links live on the board: they survive a save, never touch oth
  const busy=restoreHand({...w,cables:[...w.cables,mine]});assert.ok(busy.cables.some(x=>x.id==='mine'),'a cable the learner put there stays');
  const done=settleHand({...w,cables:[...w.cables,{...taken.cables[0],id:'by-hand'},...taken.cables.slice(1)]});assert.ok(done.handLinks![0].done);assert.equal(handWaiting({...done,cables:open.cables}).length,0,'finished work is not offered again');
  assert.equal(handWaiting(buildHowTo('campus','simple').start!()).length,0,'another network has nothing waiting');
+});
+test('v72: the first suggestion always ends in a working link: every maker and cage type, judged by the full engine (vendor lock, speed, reach)',()=>{
+ type Rep={kind:Kind;key:string;p:string};const reps=new Map<string,Rep>();
+ for(const [kind,list] of Object.entries(applianceModels) as [Kind,{key:string;brand:string}[]][])for(const m of list){if(kind==='patch')continue;const d=dev('x',kind,'X',0,0,{modelKey:m.key as never}),seen=new Set<string>();
+  for(const p of ports(d)){const c=cageOf(d,p);if(!c||seen.has(c)||seatedModule(d,p)!=='empty')continue;seen.add(c);const k=`${m.brand}|${c}|${physicalPortForSlot(d,p)?.opticalRates?.join()}`;if(!reps.has(k))reps.set(k,{kind,key:m.key,p});}}
+ let n=0;for(const m of [undefined,400,10000,80000])for(const x of reps.values())for(const y of reps.values()){const b=board([dev('a',x.kind,'A',0,0,{modelKey:x.key as never}),dev('z',y.kind,'Z',60,0,{modelKey:y.key as never})]),a=F('a',x.p),z=F('z',y.p),o=moduleOptions(b,a,{peer:z,distanceM:m}).fits[0];if(!o)continue;n++;
+  if(m===80000&&/^(ZR4|ZR-800)$/.test(o.kind))continue; /* no light left at their very limit in the lab; the picker says to check it */
+  let r;if(isCableEnd(o.kind))r=manualPlug(b,a,z,o.cable!);else{const s=seat(b,'a',x.p,o.kind),t=linkCable(s,o.kind,z)!;r=manualPlug(seat(s,'z',y.p,moduleOptions(s,z,{peer:a,type:t}).fits[0].kind),a,z,t);}
+  const st=r.board&&linkStateOf(m?{...r.board,cables:r.board.cables.map(c=>({...c,lengthM:m}))}:r.board,r.board.cables[0].id);assert.ok(st?.up,`${m??'no'} m, ${x.key} ${x.p} to ${y.key} ${y.p}: ${o.name}: ${st?.reason??r.reason}`);}
+ assert.ok(n>3500,`${n} pairs`);
+ const lr=seat(two(),'sw1','Fo1','LR');assert.equal(moduleOptions(lr,F('sw2','Fo1'),{peer:F('sw1','Fo1')}).fits[0].kind,'LR','the far end gets the same module, not a shorter one');
+ assert.match(whyFirst(moduleOptions(two(),F('sw1','Fo1'),{distanceM:80000})),/That is its limit/);
+ // the picker never names a part the switch would refuse
+ for(const x of reps.values()){const d=dev('a',x.kind,'A',0,0,{modelKey:x.key as never});for(const o of moduleOptions(board([d]),F('a',x.p)).fits)assert.doesNotMatch(o.pn,/^GEN-/);}
+});
+test('v72: the port card and the engine agree on the vendor lock',()=>{
+ const pair=(pn?:string)=>{const b=board([dev('a','switch','A',0,0,{modelKey:'arista-7050cx3-32s',optics:{Fo33:'SR'}}),dev('z','switch','Z',60,0,{modelKey:'arista-7050cx3-32s',optics:{Fo33:'SR'}})]);if(pn)b.devices[0]={...b.devices[0],opticPn:{Fo33:pn}};const r=manualPlug(b,F('a','Fo33'),F('z','Fo33'),'om4-lc-lc').board!;
+  return {up:linkStateOf(r,r.cables[0].id)!.up,level:portView(r,undefined,r.devices[0],'Fo33').transceiver?.coding?.level};};
+ assert.deepEqual(pair(),{up:true,level:'ok'});assert.deepEqual(pair('SFP-10G-SR'),{up:true,level:'ok'},'Arista sells an SFP-10G-SR of its own');assert.deepEqual(pair('GEN-10GBASE-SR'),{up:false,level:'errdisable'});
+});
+test('v72: an optical circuit switch takes bare single-mode fiber, never a module',()=>{
+ const b=board([dev('o','router','OCS',0,0,{modelKey:'polatis-7000n'}),dev('s','switch','S',60,0,{modelKey:'c9300-48p'})]);assert.equal(cageOf(b.devices[0],'Fo1'),undefined);
+ const o=moduleOptions(b,F('s','Fo1'),{peer:F('o','Fo1')});assert.equal(o.fits[0].kind,'LR');assert.ok(o.fits.every(x=>x.cable==='os2-lc-lc'));
+ assert.ok(manualPlug(seat(b,'s','Fo1','LR'),F('s','Fo1'),F('o','Fo1'),'os2-lc-lc').board);assert.ok(!devicesBySpeed().some(d=>d.key==='polatis-7000n'));
 });
 test('v72: suggestions follow distance, and say why',()=>{
  const b=two(),e=F('sw1','Fo1'),best=(m:number)=>moduleOptions(b,e,{peer:F('sw2','Fo1'),distanceM:m}).fits[0]?.kind;

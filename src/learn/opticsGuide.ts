@@ -123,7 +123,7 @@ export function devicesBySpeed():SpeedDevice[]{
    if(isCageClass(c))g=CAGE_RATE[c];else if(c==='QSFP')g=100;else if(c==='SFP'||c==='SFP+'||c==='SFP28'||c==='SFP56')g=c==='SFP56'?50:Math.max(...(p.opticalRates??[1]));else if(c==='RJ45'){g=p.rate??1;mod=false;}else continue;
    const k=`${c}|${g}`,r=by.get(k)??{type:c==='RJ45'?'RJ-45':c==='OSFP1600'?'OSFP (1.6T)':c,count:0,speedG:g,rates:!isCageClass(c)&&mod&&p.opticalRates?.length?p.opticalRates:[g],module:mod};r.count++;by.set(k,r);}
   const ps=[...by.values()].sort((a,b)=>b.speedG-a.speedG);if(ps.length)out.push({key,kind:d.kind,name,brand,ports:ps,topG:ps[0].speedG});};
- for(const [kind,list] of Object.entries(applianceModels) as [Kind,{key:string;brand:string;model:string}[]][]){if(kind==='patch')continue;for(const m of list)add({kind,modelKey:m.key} as never,m.key,m.model,m.brand);}
+ for(const [kind,list] of Object.entries(applianceModels) as [Kind,{key:string;brand:string;model:string}[]][]){if(kind==='patch')continue;for(const m of list)if(m.key!=='polatis-7000n')/* all-optical: no speed of its own, no modules */add({kind,modelKey:m.key} as never,m.key,m.model,m.brand);}
  for(const [id,r] of Object.entries(references))add({kind:'switch',reference:id} as never,id,r.model,r.brand);
  return cached=out;
 }

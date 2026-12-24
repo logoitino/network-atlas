@@ -2,7 +2,7 @@
    by speed. All figures come from the tables the simulator links with. */
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {OPTIC_MODULES,OPTIC_TYPES} from '../../opticsCatalog.ts';
-import {adviseTypes,cableForModule,cableWords,DISTANCES,FAMILY_WHY,familyOf,metres} from '../../fitting.ts';
+import {adviseTypes,atLimit,cableForModule,cableWords,DISTANCES,FAMILY_WHY,familyOf,metres} from '../../fitting.ts';
 import {CAGE_LADDER,cageTakes,devicesBySpeed,LINK_SPEEDS,loadOpticsDone,OPTICS_LESSONS,OPTICS_SOURCES,runsAt,saveOpticsDone,takeOpticsLesson,type OpticsLesson} from '../../learn/opticsGuide.ts';
 import {setFitMode} from '../../fitMode.ts';
 import {matchSearch} from '../../search.ts';
@@ -43,7 +43,7 @@ function Chooser(){
  return <section className="og-choose" aria-label="Which module">
   <div className="og-ask"><fieldset><legend>Speed</legend>{LINK_SPEEDS.map(s=><button key={s} type="button" aria-pressed={speed===s} onClick={()=>setSpeed(s)}>{s}G</button>)}</fieldset>
    <fieldset><legend>Distance</legend>{DISTANCES.map(d=><button key={d.id} type="button" aria-pressed={dist===d.m} onClick={()=>setDist(d.m)}>{d.label}</button>)}</fieldset></div>
-  {best?<article className="og-answer" aria-live="polite"><span className="mp-tag">Suggested</span><h2>{best.type.printed}</h2><p>{best.why} It reaches {metres(best.reachM)}{best.fibre==='twinax'?'':` on ${best.fibre}`}.</p>
+  {best?<article className="og-answer" aria-live="polite"><span className="mp-tag">Suggested</span><h2>{best.type.printed}</h2><p>{best.why} It reaches {metres(best.reachM)}{best.fibre==='twinax'?'':` on ${best.fibre}`}.{atLimit(dist,best.reachM)}</p>
     <dl><div><dt>Cable</dt><dd>{cableWords(best.type.engineKind!,best.type.connector)}</dd></div><div><dt>Fits</dt><dd>{best.type.ff.join(', ')} cages</dd></div><div><dt>Power</dt><dd>{best.type.powerW} W per end</dd></div><div><dt>Watch for</dt><dd>{best.note}</dd></div></dl>
     {second&&<p className="og-second"><b>Why not {second.type.printed}?</b> It also works. {second.note}</p>}</article>
    :<p className="og-answer">Nothing in the catalogue runs {speed}G over {metres(dist)} on its own. Use a lower speed, or an amplified DWDM system.</p>}

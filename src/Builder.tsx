@@ -1763,7 +1763,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   if(!other){takeCable(type,e);return;}const r=manualPlug(board,other,e,type);if(r.need){if(!pendingCable)setPendingCable({type,from:null});openPicker({end:r.need.end,type,peer:sameEndpoint(r.need.end,e)?other:e});return;}
   if(!r.board){note(r.reason);return;}const orig=pendingCable?.original,done=orig?reconnectCarriedCable(board,r.board,orig,other):r.board;setModPick(null);setPendingCable(null);setCablePt(null);clearMagSnap();update(done,`Connected ${endpointLabel(board,other)} ↔ ${endpointLabel(board,e)} with ${CABLE_TYPES[type].label}.`);select(e.device);}
  /** Seat or remove through the hands-on bench, then come back to the picker for the next step. */
- function pickerSwap(e:Endpoint,to:string,pn?:string){const dv=at(board,e.device);if(!dv||!modPick)return;pickAfter.current=modPick;setModPick(null);opticSwap(dv,e.port,to,true,pn||undefined);}
+ function pickerSwap(e:Endpoint,to:string){const dv=at(board,e.device);if(!dv||!modPick)return;pickAfter.current=modPick;setModPick(null);opticSwap(dv,e.port,to,true);} /* no part number: the switch's own coded module, as Automatic fits. A generic one would trip the vendor lock. */
  function benchDone(){setSwapJob(null);const q=pickAfter.current;pickAfter.current=null;if(q)setModPick(q);}
  /** The module in hand goes into a cage: the one clicked, or the first free cage it fits on the device clicked. */
  function seatHeld(kind:string,id:string,port?:string){const dv=at(board,id);if(!dv)return;const p=port??ports(dv).find(x=>opticFit(dv,x,kind).ok&&!cableAt(board,{device:id,port:x}));

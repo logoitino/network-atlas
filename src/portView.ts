@@ -4,18 +4,18 @@
    derives the same fields from portStat + the interface config. On top of it this module adds what only the hardware layer
    knows: the port's LED patterns (vendor LED tables), the transceiver's vendor PID and DOM thresholds per optic type, the
    media string, a short traffic history for the sparkline, and which quick actions apply. */
-import {at,ports,portMedium,type Board,type Device} from './board';
-import {cableAt} from './builderGuide';
-import {portStat,poeSummary,portMaxRate,rateLabel,type PortStat} from './portTelemetry';
-import {portDisplayName} from './portNames';
-import {deviceModelLabel} from './references';
-import {panelSpec} from './panels';
-import {portOptic} from './cabling';
-import {SFP_OPTICS,QSFP_OPTICS,isSfpOptic,isQsfpOptic} from './optics';
-import {familyOfBrand,portLinkLed,singlePortLed,poeLed,LED_HEX,type LedPattern} from './ledBehavior';
-import {portProfile} from './switching';
-import {hash} from './portTelemetry';
-import type {NetRuntime,IfaceCfg} from './net/types';
+import {at,ports,portMedium,type Board,type Device} from './board.ts';
+import {cableAt} from './builderGuide.ts';
+import {portStat,poeSummary,portMaxRate,rateLabel,type PortStat} from './portTelemetry.ts';
+import {portDisplayName} from './portNames.ts';
+import {deviceModelLabel} from './references.ts';
+import {panelSpec} from './panels.ts';
+import {portOptic} from './cabling.ts';
+import {SFP_OPTICS,QSFP_OPTICS,isSfpOptic,isQsfpOptic} from './optics.ts';
+import {familyOfBrand,portLinkLed,singlePortLed,poeLed,LED_HEX,type LedPattern} from './ledBehavior.ts';
+import {portProfile} from './switching.ts';
+import {hash} from './portTelemetry.ts';
+import type {NetRuntime,IfaceCfg} from './net/types.ts';
 
 // ───────────────────────────── engine contract (src/net/portDetail.ts)
 export type Reading={value:number;unit:string;highAlarm:number;highWarn:number;lowWarn:number;lowAlarm:number;flag:'++'|'+'|''|'-'|'--'};
@@ -87,7 +87,7 @@ export function opticPid(brand:string,optic:string,rateG:number):string{
  if(rateG===1&&optic==='LR')pn=cisco?'GLC-LH-SMD':arista?'SFP-1G-LX':juniper?'EX-SFP-1GE-LX':'1000BASE-LX SFP';
  void row;row=undefined as never;return pn;
 }
-import {slotModule,vendorCheck,opticLine,OPTIC_TYPES} from './opticsCatalog';
+import {slotModule,vendorCheck,opticLine,OPTIC_TYPES} from './opticsCatalog.ts';
 registerOpticPid(opticPid); /* the engine's port detail (and so the CLI) prints the same module PID as the card */
 const VENDOR_NAME=(brand:string)=>/cisco|meraki/i.test(brand)?'CISCO-FINISAR':/arista/i.test(brand)?'Arista Networks':/juniper/i.test(brand)?'JUNIPER-FINISAR':/nvidia|mellanox/i.test(brand)?'NVIDIA':/hpe|aruba/i.test(brand)?'HPE Aruba':/ubiquiti|unifi/i.test(brand)?'Ubiquiti':'OEM';
 
@@ -114,9 +114,9 @@ function transceiverOf(d:Device,p:string,stat:PortStat):PortDetail['transceiver'
  const rateG=spec?.rate??Math.round(portMaxRate(d,p)/1000);
  const sn=`${/cisco/i.test(brand)?'FNS':/arista/i.test(brand)?'XCS':/juniper/i.test(brand)?'1AC':'OEM'}${(hash(d.id+p)%1e8).toString().padStart(8,'0')}`;
  const reach=spec?.reachByFibre?Math.max(...Object.values(spec.reachByFibre)):undefined;
- const mod=slotModule(d,p,o,brand,rateG),ct=mod?OPTIC_TYPES[mod.type]:undefined,chk=vendorCheck(brand,mod,Boolean((d as {unsupportedXcvr?:boolean}).unsupportedXcvr));
+ const mod=slotModule(d,p,o,brand,rateG),ct=mod?OPTIC_TYPES[mod.type]:undefined,chk=vendorCheck(brand,(d as {opticPn?:Record<string,string>}).opticPn?.[p]?mod:undefined/* not picked by part number: the host's own coded part, as in net/optlink.ts */,Boolean((d as {unsupportedXcvr?:boolean}).unsupportedXcvr));
  const out:NonNullable<PortDetail['transceiver']>={present:true,type:ct?.standard.replace(/^IEEE 802\.3\w+ /,'')??spec?.standard?.split(' (')[0]??String(o),vendor:mod?(mod.brand==='Generic MSA'?'OEM':mod.brand==='NVIDIA'?'NVIDIA':`${mod.brand}`):VENDOR_NAME(brand),pn:mod?.pn??opticPid(brand,o,rateG),sn,rev:'A0',wavelengthNm:ct?.wavelengthsNm[0]??(spec?.wavelength||undefined),reachM:reach,
-  ...(mod?{line:opticLine(mod),coding:{level:chk.level,reason:chk.reason,...(chk.override?{override:chk.override}:{})}}:{}),...(ct?{formFactor:ct.ff.join(' / '),connector:ct.connector,powerW:ct.powerW,fec:ct.fec,...(ct.breakout?{breakout:ct.breakout}:{})}:{})};
+  ...(mod?{line:mod.brand==='Generic MSA'&&!(d as {opticPn?:Record<string,string>}).opticPn?.[p]?opticLine(undefined,mod.type):opticLine(mod),coding:{level:chk.level,reason:chk.reason,...(chk.override?{override:chk.override}:{})}}:{}),...(ct?{formFactor:ct.ff.join(' / '),connector:ct.connector,powerW:ct.powerW,fec:ct.fec,...(ct.breakout?{breakout:ct.breakout}:{})}:{})};
  const dom=stat.dom;
  if(dom){const sr=(spec?.wavelength??dom.wavelength)===850,txMin=spec?.txMin??(sr?-7.3:-8.2),txMax=spec?.txMax??(sr?-1:.5);
   const lanes=(dom.lanes??[{tx:dom.tx,rx:dom.rx,bias:dom.bias}]).map((l,i)=>({lane:i+1,txBiasMa:l.bias,txPowerDbm:l.tx,rxPowerDbm:l.rx}));

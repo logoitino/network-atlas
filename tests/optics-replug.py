@@ -39,5 +39,15 @@ with sync_playwright() as p:
     # Automatic is unchanged: the move happens at once and seats the module
     seed('auto'); card.get_by_role('button', name='Re-plug A…').click(); pg.wait_for_timeout(800); pg.evaluate(CALL, ['onPort', ['sw1', 'Fo2']]); pg.wait_for_timeout(900); expect(pk).to_have_count(0)
     assert opt('sw1', 'Fo2') == 'LR' and L.board()['cables'][0]['a']['port'] == 'Fo2'
+    # following the suggestion at both ends gives a working link: a generic part would trip the switch's vendor lock
+    bd = L.board(); sw = dict(bd['devices'][0]); sw.pop('optics', None)
+    bd.update(devices=[dict(sw, id='c95', name='C95', modelKey='c9500-48y4c', x=220, y=160), dict(sw, id='srv', name='SRV', kind='server', modelKey='r660', x=700, y=160)], cables=[])
+    pg.evaluate("b=>{localStorage.setItem('network-atlas-builder-v1',JSON.stringify(b));localStorage.setItem('atlas.fitMode','manual');}", bd); pg.reload(); pg.wait_for_selector('main.builder'); L.view('2d') if L.page.get_by_label('Workspace view', exact=True).input_value() != '2d' else None; pg.wait_for_timeout(1500)
+    def at(e): r = pg.locator(f'[data-port="{e}"] .port-hit').first.bounding_box(); return r['x'] + r['width'] / 2, r['y'] + r['height'] / 2
+    (x, y), (u, v) = at('c95:Fo45'), at('srv:Fo1'); pg.mouse.move(x, y); pg.mouse.down(); pg.mouse.move(x + 20, y + 20, steps=4); pg.mouse.move(u, v, steps=12); pg.mouse.up(); expect(pk).to_be_visible()
+    assert 'GEN-' not in pk.inner_text()
+    for _ in range(2): pk.locator('.mp-best .mp-main').click(); bench(pg); pk.locator('.mp-seated .mp-main').click(); pg.wait_for_timeout(700)
+    bd = L.board(); assert len(bd['cables']) == 1 and not any(d.get('opticPn') for d in bd['devices']), bd['cables']
+    pg.mouse.click(*at('c95:Fo45')); pg.wait_for_timeout(700); txt = pg.locator('main.builder').inner_text(); assert 'Carrier up' in txt and 'err-disabled' not in txt and 'GEN-QSA28-25G-SR ·' not in txt
     assert not L.errors, L.errors; b.close()
 print('v72 re-plug and carried cable in Manual keep module order, id and label: passed')
