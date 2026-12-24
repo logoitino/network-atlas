@@ -2,7 +2,8 @@
    Used by unit tests (`tests/cli-ui-parity.test.ts`, `tests/all-brands-cli-fulfillment.test.ts`) and daily
    device-rotation runs (`docs/DAILY-EXCELLENCE-PLAN.md`) to verify that every brand and model across all
    179 specs / 129 selectable models / 3 chassis references / 24 CLI flavors:
-   1) answers its native version/status command AND its full brand-and-model operational & config command suite
+   1) answers its native version/status command AND the hand-picked operational & config commands listed below for its
+      flavor / model (not the vendor's whole command reference: zero gaps means none of these is refused)
       with zero parser errors and zero uncaught exceptions,
    2) translates GUI `ConfigTab` actions (`hostname`, `interface description`, `shutdown` / `no shutdown`, `vlan`, `static route`)
       into real vendor CLI lines via `fromIosLines` with zero unexpected untranslated lines, and

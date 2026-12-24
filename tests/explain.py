@@ -17,7 +17,9 @@ def main():
         pg = b.new_page(viewport={'width': 1440, 'height': 900}); L = Lab(pg); pg.set_default_timeout(8000)
         L.load('Campus core / access'); pg.wait_for_timeout(900)
         sw = next(d for d in L.board()['devices'] if d['name'] == 'access-1')
-        pg.locator(f'[data-device="{sw["id"]}"]').first.click(button='right'); pg.wait_for_timeout(300)
+        # right-click the chassis edge: the middle of a 48-port switch is a port, which opens the port menu instead
+        bb = pg.get_by_role('button', name='Select access-1', exact=True).bounding_box()
+        pg.mouse.click(bb['x'] + 6, bb['y'] + bb['height'] / 2, button='right'); pg.wait_for_timeout(300)
         pg.locator('.context-menu').get_by_role('menuitem', name='Open CLI').click(); pg.wait_for_timeout(1000)
         inp = pg.get_by_placeholder(re.compile('Type a command'))
         for c in ['enable', 'configure terminal', 'interface Gi1/0/1', 'shutdown', 'end']:

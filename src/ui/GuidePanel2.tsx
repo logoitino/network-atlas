@@ -58,6 +58,8 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
  const panel=useRef<HTMLElement>(null);
  const setPlace=(f:(p:Place)=>Place)=>setPlaceRaw(p=>{const n=f(p);try{localStorage.setItem(POS_KEY,JSON.stringify(n));}catch{/* private mode */}return n;});
  const collapseSeen=useRef(collapseSignal);useEffect(()=>{if(collapseSignal===collapseSeen.current)return;collapseSeen.current=collapseSignal;if(collapseSignal){setPlace(q=>q.collapsed?q:{...q,collapsed:true});setSheet('peek');}},[collapseSignal]);
+ /* Check my setup shows its results inside this panel: opening it brings a tucked guide back, or the results would be nowhere */
+ const hasExtra=Boolean(extra);useEffect(()=>{if(hasExtra){setPlace(q=>q.collapsed?{...q,collapsed:false}:q);setSheet('open');}},[hasExtra]); // eslint-disable-line react-hooks/exhaustive-deps
  const steps=g.steps,p=g.progress,core=steps.filter(s=>!s.extra),done=p?core.filter(s=>p.done.has(s.id)).length:0,total=core.length; /* optional extras are not counted in the ring */
  const current=g.current,shown:GuideStep|undefined=(viewId?steps.find(s=>s.id===viewId):undefined)??current;
  const phases=useMemo(()=>howTo.phases.filter(ph=>steps.some(s=>s.phase===ph.id&&!s.extra)),[howTo,steps]);

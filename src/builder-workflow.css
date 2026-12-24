@@ -25,8 +25,9 @@
 .workflow-top{display:flex;justify-content:space-between;align-items:center;padding:13px 14px 0}
 .workflow-top small{color:#9eb9bd;font-size:11px}
 .workflow-sub{margin:6px 14px 0;color:#b8cfd6;font-size:12px;line-height:1.4}
-main.builder .builder-dock :is(h2,h3,h4,summary,strong){color:#ecf6f8}
-main.builder .builder-dock details{border-top:1px solid #2b424c;padding-top:8px;margin-top:10px}
+/* the dark build-workflow surfaces only: the device inspector shares this dock and its cards are light (v69 painted their headings near-white on white) */
+main.builder .builder-dock :is(.workflow-top,.workflow-form) :is(h2,h3,h4,summary,strong){color:#ecf6f8}
+main.builder .builder-dock .workflow-form details{border-top:1px solid #2b424c;padding-top:8px;margin-top:10px}
 main.builder .scene.full-canvas>.tucked-pill{position:absolute;top:10px;right:12px;z-index:18;min-height:28px;padding:0 10px;border-radius:999px;border:1px solid #8fc8b3;background:rgba(237,248,244,.94);color:#0c5f46;font-size:12px;font-weight:600;cursor:pointer;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-shadow:0 4px 14px rgba(15,30,38,.12)}
 main.builder .scene.full-canvas>.tucked-pill:hover{background:#dcf2ea;border-color:#5bb394}
 main.builder .lab-stage.has-g2rail .scene.full-canvas>.tucked-pill{right:54px}
@@ -274,6 +275,7 @@ main.builder aside.mission-host[hidden]{display:none!important}
 .inspector-body.map-card{position:static;flex:1;min-height:0;max-height:none;overflow-y:auto;border-radius:0;border:0;box-shadow:none;margin:0;padding:12px 14px 22px}
 .inspector-body .live-drawer{background:transparent;border:0;padding:0;color:#14232b}
 .inspector-body .live-drawer .tag{color:#0e7a5b}
+.inspector-body .live-drawer .hover-pill:not(.up):not(.off){color:#33454d;border-color:#b9c9cf}
 .inspector-body .live-drawer select,.inspector-body .live-drawer input{background:#f6f9fa;color:#14232b;border-color:#b6c4cb}
 .inspector-body .live-cli-log{background:#0f1c22;color:#c8f3e2}
 .inspector-body .live-cli-form label{color:#0e7a5b}

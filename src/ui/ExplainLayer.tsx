@@ -5,6 +5,7 @@
    comes from the CLI agent's explainLine(device, line) (vendor-aware), else learn's explainAny(text). */
 import {FidelityBadge} from './FidelityBadge.tsx';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
 import type {Board,Device} from '../board.ts';
 import {explainLine,type Explained} from '../cli/messages.ts';
 import {explainAny} from '../learn/explain.ts';
@@ -88,7 +89,8 @@ export function ExplainLayer({board,rt,level,deviceOf,onType,onFix,onWhy}:{board
  useLayoutEffect(()=>{if(!card||!cardRef.current){setPos(null);return;}const cw=cardRef.current.offsetWidth,ch=cardRef.current.offsetHeight,W=innerWidth,H=innerHeight;
   let top=card.y+card.h+8;if(top+ch>H-8)top=Math.max(8,card.y-ch-8);const left=Math.max(8,Math.min(W-cw-8,card.x+card.w-cw));setPos({left,top});},[card]);
  const sev=card?.ex?card.ex.severity:undefined;
- return <>
+ /* on the page itself: inside the workspace a transformed / contained panel becomes the origin of position:fixed, and the "?" landed off screen by the tray's width */
+ const ui=<>
   {hot&&!card&&<button ref={btn} type="button" className="explain-hot" aria-label="Explain this" title="Explain this (Alt+E)" style={{left:Math.min(innerWidth-30,hot.r.right-24),top:hot.r.top+Math.max(0,hot.r.height/2-11)}}
    onClick={()=>open(hot.el,hot.x,hot.y)}>?</button>}
   {ledHot&&!card&&<div className="led-tip" role="tooltip" style={{left:Math.max(8,Math.min(innerWidth-300,ledHot.r.left+ledHot.r.width/2-140)),top:ledHot.r.top>140?ledHot.r.top-8:ledHot.r.bottom+8,transform:ledHot.r.top>140?'translateY(-100%)':'none'}}>
@@ -116,4 +118,5 @@ export function ExplainLayer({board,rt,level,deviceOf,onType,onFix,onWhy}:{board
     :<p className="ex-meaning">No explanation for this one yet — select a shorter part of it and press Alt+E, or ask the Assistant.</p>}
   </div>}
  </>;
+ return typeof document!=='undefined'?createPortal(ui,document.body):ui;
 }

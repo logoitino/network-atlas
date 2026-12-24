@@ -156,6 +156,8 @@ nav.workspaces .ws-util .ws-dirty-dot{width:7px;height:7px;border-radius:999px;b
 .cmd-palette.pf-dlg .fb-url-fallback label{font-size:11px;font-weight:600;color:#24363f}
 .cmd-palette.pf-dlg .fb-url-fallback input[type=text]{width:100%;min-height:32px;padding:6px 10px;border:1px solid #93c5fd;border-radius:8px!important;background:#eff6ff;color:#14232b;font:12px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;box-sizing:border-box}
 .cmd-palette.pf-dlg .fb-helper-wrap{padding:0;overflow:hidden}
+/* the dialog body is a flex column: overflow:hidden lets the browser squash this section to a 2 px line (the backup / restore form was unreachable) */
+.cmd-palette.pf-dlg .dlg-body>*{flex-shrink:0}
 .cmd-palette.pf-dlg .fb-helper-toggle{width:100%;min-height:34px!important;padding:10px 12px;border:0;border-radius:0!important;background:transparent;color:#14232b;font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;cursor:pointer}
 .cmd-palette.pf-dlg .fb-helper-toggle:hover:not([disabled]){background:#eef4f7;color:#14232b}
 .cmd-palette.pf-dlg .fb-helper-toggle .fb-caret{flex:0 0 auto;font-weight:650;color:#0b7a5a}
