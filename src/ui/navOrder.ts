@@ -41,6 +41,7 @@ export const LEARN_SECTIONS:readonly LearnMenuSection[]=[
    {id:'academy',label:'Troubleshooting Academy — fix real tickets',kind:'panel',panel:'academy'},
    {id:'protolab',label:'Protocol Lab — which protocol and why?',kind:'panel',panel:'protolab'},
    {id:'procedures',label:'Procedures library',kind:'procedures'},
+   {id:'optics',label:'Optics & Fiber — modules, cables and speeds',kind:'page',page:'optics'},
   ],
  },
  {

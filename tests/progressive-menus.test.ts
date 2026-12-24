@@ -31,7 +31,7 @@ test('v69: TOP_BAR_WORKSPACES puts Network Builder first and moves Plans inside 
  assert.equal(isWorkspaceActive('network','network'),true);
 });
 
-test('v69: LEARN_SECTIONS organizes all 14 learning items into 4 progressive stages without losing any menu label',()=>{
+test('v69: LEARN_SECTIONS organizes all 15 learning items into 4 progressive stages without losing any menu label',()=>{
  assert.equal(LEARN_SECTIONS.length,4);
  assert.deepEqual(LEARN_SECTIONS.map(s=>s.stage),[
   '01 · Start & Guided Path',
@@ -40,7 +40,7 @@ test('v69: LEARN_SECTIONS organizes all 14 learning items into 4 progressive sta
   '04 · Certify & Settings',
  ]);
  const labels=LEARN_SECTIONS.flatMap(s=>s.items.map(i=>i.label));
- assert.equal(labels.length,14);
+ assert.equal(labels.length,15);
  for(const must of ['Learning path (Day one → Expert)','Career path','Guided exercises','Troubleshooting Academy — fix real tickets','Protocol Lab — which protocol and why?','Skill drills — unlimited repetition','Memory Arcade — mnemonics & recall games','Field Handbook — tips from home to data center','CCNA 200-301 Study Plan (Labs + Pop Quizzes)','Certification Exam Center (CCNA, CCNP & Arista)']){
   assert.ok(labels.includes(must),`Learn menu must preserve "${must}"`);
  }

@@ -56,7 +56,7 @@ export const FIRST_RUN_STEPS:{id:string;title:string;body:string;target?:string;
 /* ─── progressive disclosure: what each tier shows ─── */
 const MENUS:Record<Tier,string[]|null>={basic:['File','Edit','View','Learn'],more:['File','Edit','View','Insert','Simulate','Analyze','Learn','Labs'],all:null};
 export const menuShown=(t:Tier,label:string)=>{const m=MENUS[t];return !m||m.includes(label);};
-const TRAY:Record<Tier,string[]|null>={basic:['switch','router','end','wireless','cables'],more:['switch','router','end','wireless','security','server','cabling','cables','labs'],all:null};
+const TRAY:Record<Tier,string[]|null>={basic:['switch','router','end','wireless','cables'],more:['switch','router','end','wireless','security','server','cabling','cables','modules','labs'],all:null};
 /** Tray category ids (DeviceTray) shown at a tier; null = all. */
 export const trayAllowed=(t:Tier)=>TRAY[t];
 export const workspaceShown=(t:Tier,id:string)=>t==='all'||t==='more'||id==='network'||id==='career'||id==='exercises'; /* v49: "I know some" sees every workspace (World included); only the first-day tier is kept to the Network Builder */ /* v46: Project Studio shows from "I know some" up; beginners reach it from File ▸ New project… */

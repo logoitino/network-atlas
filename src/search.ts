@@ -14,6 +14,7 @@ import {CAREER_LEVELS,type CareerLevel} from './learn/career.ts';
 import {DRILL_DECKS} from './learn/drills.ts';
 import {ALL_EXAM_ITEMS,EXAM_TRACKS,type ExamItem,type ExamTrackId} from './learn/examCenter.ts';
 import {MNEMONIC_CARDS} from './learn/memoryArcade.ts';
+import {OPTICS_LESSONS,requestOpticsLesson} from './learn/opticsGuide.ts';
 import {howToCards} from './learn/howtos.ts';
 import {MISSIONS} from './learn/mission.ts';
 import {handbook as studioHandbook} from './ui/studio/studioData.ts';
@@ -163,7 +164,7 @@ export function searchExamBank(query:string,trackId?:ExamTrackId):ExamItem[]{
 
 export type QuickSearchHit={
  id:string;
- category:'Guided exercise'|'Guided lesson'|'Lab topology'|'Protocol lab'|'How-to guide'|'Exam track'|'Memory hook';
+ category:'Guided exercise'|'Guided lesson'|'Lab topology'|'Protocol lab'|'How-to guide'|'Exam track'|'Memory hook'|'Optics lesson';
  title:string;
  sub:string;
  action:
@@ -173,7 +174,8 @@ export type QuickSearchHit={
   |{kind:'protolab';scenario:string}
   |{kind:'howto';scenarioId:string;title:string}
   |{kind:'exams';trackId:ExamTrackId}
-  |{kind:'arcade'};
+  |{kind:'arcade'}
+  |{kind:'optics';lessonId?:string};
 };
 
 /** Fast unified search results for the Start Screen & quick-jump bars (returns top ranked labs, lessons, exercises & guides). */
@@ -209,6 +211,10 @@ export function searchStartHub(query:string,limit=12):QuickSearchHit[]{
    hit:{id:`ma-${m.id}`,category:'Memory hook' as const,title:`Mnemonic: ${m.title}`,sub:m.hook,action:{kind:'arcade' as const}},
    keywords:`memory arcade mnemonic game fun remember ${m.category} ${m.hookSub}`,
   })),
+  ...OPTICS_LESSONS.map(l=>({
+   hit:{id:`op-${l.id}`,category:'Optics lesson' as const,title:`Optics: ${l.title}`,sub:l.idea,action:{kind:'optics' as const,lessonId:l.id}},
+   keywords:`optics modules transceiver fiber fibre cable sfp qsfp ${l.points.join(' ')}`,
+  })),
  ];
  return rankByQuery(candidates,q,c=>c.hit.title,c=>`${c.hit.category} ${c.hit.sub} ${c.keywords}`).slice(0,limit).map(c=>c.hit);
 }
@@ -226,7 +232,7 @@ export type GlobalPaletteHandlers={
  openExams:(trackId?:ExamTrackId)=>void;
  openLearnPath:()=>void;
  openCoach:(tab?:'ask'|'ccna',query?:string)=>void;
- goWorkspace:(page:'career'|'exercises'|'guided'|'world'|'plans'|'network'|'datacenter'|'studio'|'exams'|'arcade')=>void;
+ goWorkspace:(page:'career'|'exercises'|'guided'|'world'|'plans'|'network'|'datacenter'|'studio'|'exams'|'arcade'|'optics')=>void;
  openProjects:()=>void;
  openStart:()=>void;
 };
@@ -248,6 +254,7 @@ export function globalLearningPaletteItems(H:GlobalPaletteHandlers){
 
   // Learning hubs
   {id:'ws-arcade',group:'Learn',label:'Memory Arcade — mnemonics, Match Blitz & CLI Rosetta games',hint:'16 hooks · 3 recall games',run:()=>H.goWorkspace('arcade')},
+  {id:'ws-optics',group:'Learn',label:'Optics & Fiber — modules, cables and speeds',hint:'12 short lessons · which module?',run:()=>H.goWorkspace('optics')},
   {id:'l-path',group:'Learn',label:'Guided lessons & Learning path (Day one → Expert)',hint:'12 Day-one lessons · 8 chapters',run:()=>H.openLearnPath()},
   {id:'a-career',group:'Learn',label:'Career path (Home network → AI Data Center)',hint:'Learn ▸ Career path',run:()=>H.goWorkspace('career')},
   {id:'l-plab',group:'Learn',label:'Protocol Lab — which protocol and why?',hint:'16 side-by-side comparisons',run:()=>H.openProtocolLab()},
@@ -342,6 +349,9 @@ export function globalLearningPaletteItems(H:GlobalPaletteHandlers){
    hint:m.hook,
    run:()=>H.goWorkspace('arcade'),
   })),
+
+  // Optics & Fiber lessons
+  ...OPTICS_LESSONS.map(l=>({id:`op-${l.id}`,group:'Optics & Fiber',label:`Optics: ${l.title}`,hint:l.idea,run:()=>{requestOpticsLesson(l.id);H.goWorkspace('optics');}})),
 
   // Field Handbook Reference Cards
   ...hbCards.map(c=>({

@@ -1,0 +1,74 @@
+/* Optics & modules: the picker, the guide's fitting list and the #optics page. Type scale 11/12/13/15/18/22, buttons 28/32/34, radii 7/999. */
+.fit-switch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:#42555e}
+.fit-switch-l{font-weight:600}.fit-switch small{flex-basis:100%;font-size:11px;line-height:1.4;color:#5b6b73}
+.fit-seg{display:inline-flex;padding:2px;border-radius:999px;background:#e6edf0}
+.fit-seg button{min-height:24px!important;padding:0 10px!important;margin:0!important;border:0!important;border-radius:999px!important;background:none!important;color:#33454d!important;font:600 11px/1 system-ui,sans-serif!important;cursor:pointer}
+.fit-seg button[aria-checked=true]{background:#fff!important;color:#0b4f39!important;box-shadow:0 1px 2px rgba(15,32,39,.18)}
+
+.module-picker{position:fixed;z-index:140;width:min(380px,calc(100vw - 16px));max-height:min(74vh,620px);overflow:auto;box-sizing:border-box;padding:12px 14px;border-radius:12px;border:1px solid #cfdbe0;background:#fff;color:#14232b;box-shadow:0 18px 44px rgba(15,30,38,.26);font:400 13px/1.45 system-ui,-apple-system,sans-serif}
+.module-picker p{margin:0}.module-picker header{display:flex;justify-content:space-between;gap:10px}
+.module-picker header strong{display:block;font-size:15px}.module-picker header span{font-size:12px;color:#53666f}
+.module-picker button{min-height:28px;padding:0 12px;border-radius:7px;border:1px solid #c6d3d9;background:#fff;color:#182a33;font:600 12px/1 system-ui,sans-serif;cursor:pointer}
+.module-picker button.primary{min-height:34px;background:#0f6e50;border-color:#0f6e50;color:#fff}
+.module-picker button:disabled{opacity:.45;cursor:not-allowed}
+.module-picker .mp-x{min-height:28px;width:28px;padding:0;border:0;font-size:18px;color:#53666f}
+.mp-reason{margin-top:8px!important;padding:8px 10px;border-radius:7px;background:#fff7e6;color:#5c4314;font-size:12px}
+.mp-dist{display:grid;gap:4px;margin:10px 0 0;font-size:12px;color:#42555e}.mp-dist select{min-height:32px;border-radius:7px;border:1px solid #c6d3d9;background:#fff;color:#14232b;font-size:13px;padding:0 8px;max-width:100%}
+.mp-best{margin-top:10px;padding:12px;border-radius:10px;background:#f1f8f5;border:1px solid #cbe3d9;display:grid;gap:6px;justify-items:start}
+.mp-best h4{margin:0;font-size:15px;color:#0f2027}.mp-spec{font-size:12px;color:#42555e}
+.mp-tag{font:600 11px/1 system-ui,sans-serif;color:#0b5e43}
+.mp-list{margin-top:10px;border-top:1px solid #e3ebee;padding-top:8px}.mp-list summary{cursor:pointer;font-size:12px;font-weight:600;color:#33454d;min-height:24px}
+.mp-list ul{list-style:none;margin:4px 0 0;padding:0}.mp-list li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid #eef3f5}
+.mp-list li b{display:block;font-size:13px}.mp-list li small{display:block;font-size:11px;line-height:1.4;color:#53666f}.mp-list li.no b{color:#5b6b73}
+.mp-seated{margin-top:10px;display:grid;gap:8px}.mp-ok{color:#0b5e43}.mp-acts{display:flex;gap:8px;flex-wrap:wrap}
+.module-picker footer{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid #e3ebee}
+.module-picker .mp-learn{border:0;padding:0;background:none;color:#1d4ed8}
+@media (max-width:600px){.module-picker{left:8px!important;top:auto!important;bottom:8px;max-height:70vh}}
+
+.fit-plan{margin:10px 0;padding:10px 12px;border-radius:10px;background:#f6fafb;border:1px solid #d9e4e8;display:grid;gap:8px}
+.fit-plan h4{margin:0;font-size:13px;color:#14232b}.fit-plan ol{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.fit-plan li{display:flex;align-items:center;gap:9px;padding:6px 0;font-size:12px;line-height:1.4;color:#33454d}.fit-plan li>div{flex:1;min-width:0}.fit-plan li b{color:#14232b}
+.fit-plan li small{display:block;font-size:11px;color:#5b6b73}.fp-tick{flex:none;width:20px;height:20px;border-radius:999px;display:grid;place-items:center;background:#e2eaed;color:#33454d;font:600 11px/1 system-ui,sans-serif}
+.fit-plan li.now .fp-tick{background:#1d4ed8;color:#fff}.fit-plan li.ok .fp-tick{background:#0f6e50;color:#fff}.fit-plan li.ok{color:#5b6b73}
+.fit-plan li>button{flex:none;min-height:28px}
+
+/* tray section */
+.tray-modules-head{flex:none;display:grid;align-content:center;gap:6px;padding:4px 8px;max-width:240px}.tray-grid .tray-modules-head{grid-column:1/-1;max-width:none}
+.tray-modules-head button{min-height:28px;font-size:12px}
+.dtray-module .mod-glyph{width:44px;height:18px;flex:none}.dtray-module.is-idle{opacity:.55}
+
+/* #optics page */
+.optics-guide{max-width:1180px;margin:0 auto;padding:18px 20px 48px;box-sizing:border-box;color:#14232b;font:400 13px/1.5 system-ui,-apple-system,sans-serif}
+.optics-guide :is(h1,h2,h3,p,ul,ol,dl,dd){margin:0}.optics-guide :is(ul,ol){padding:0;list-style:none}
+.optics-guide h1{font-size:22px;line-height:1.2}.optics-guide h2{font-size:18px;line-height:1.3}.optics-guide h3{font-size:13px}
+.optics-guide button{min-height:32px;padding:0 13px;border-radius:7px;border:1px solid #c6d3d9;background:#fff;color:#182a33;font:600 12px/1.2 system-ui,sans-serif;cursor:pointer}
+.optics-guide button.primary{min-height:34px;background:#0f6e50;border-color:#0f6e50;color:#fff}
+.optics-guide :is(button,input,summary,a):focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.og-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}.og-head p{margin-top:4px;color:#42555e}
+.og-tabs{display:flex;gap:6px;margin:16px 0;overflow-x:auto;border-bottom:1px solid #dce6ea}.og-tabs button{flex:none;border:0;border-radius:0;background:none;color:#42555e;font-size:13px;min-height:34px;border-bottom:2px solid transparent}
+.og-tabs button[aria-selected=true]{color:#0b4f39;border-bottom-color:#0f6e50}
+.og-learn{display:grid;grid-template-columns:240px minmax(0,1fr);gap:28px;align-items:start}
+.og-learn nav{position:sticky;top:12px;display:grid;gap:8px}.og-learn nav>p{font-size:12px;color:#53666f}
+.og-learn nav li button{width:100%;display:flex;align-items:center;gap:9px;text-align:left;border:0;background:none;font-weight:500;font-size:13px;min-height:34px;padding:0 8px}
+.og-learn nav li button[aria-current]{background:#e8f3ee;font-weight:600}.og-learn nav li span{flex:none;width:20px;height:20px;border-radius:999px;display:grid;place-items:center;background:#e2eaed;font:600 11px/1 system-ui,sans-serif}.og-learn nav li .done span{background:#0f6e50;color:#fff}
+.og-lesson{display:grid;gap:16px;max-width:720px}.og-lesson>header{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.og-lesson>header span{font-size:12px;color:#53666f}
+.og-idea{font-size:15px;line-height:1.5;color:#0b4f39;font-weight:600}
+.og-points{display:grid;gap:8px}.og-points li{position:relative;padding-left:16px}.og-points li::before{content:'';position:absolute;left:2px;top:8px;width:5px;height:5px;border-radius:999px;background:#7fa99a}
+.og-art{width:100%;max-width:520px;height:auto}.og-art .t1{font:600 12px system-ui,sans-serif;fill:#14232b}.og-art .t2{font:400 11px system-ui,sans-serif;fill:#53666f}
+.og-table{overflow-x:auto}.optics-guide table{border-collapse:collapse;width:100%;font-size:12px}.optics-guide caption{text-align:left;font-weight:600;padding-bottom:6px;font-size:13px}
+.optics-guide :is(th,td){text-align:left;padding:7px 12px 7px 0;border-bottom:1px solid #e3ebee;vertical-align:top}.optics-guide thead th{color:#53666f;font-weight:600}
+.og-versus h3,.og-check h3{margin-bottom:8px}.og-versus dl{display:grid;gap:8px}.og-versus dt{font-weight:600}.og-versus dt span{font-weight:400;color:#53666f}.og-versus dd{color:#33454d}
+.og-check{padding:14px;border-radius:10px;background:#f6fafb;border:1px solid #d9e4e8}.og-check>div{display:grid;gap:6px;margin-top:10px}.og-check button{text-align:left;min-height:34px;padding:7px 12px;font-weight:500;line-height:1.35}
+.og-check button.ok{background:#e3f5ec;border-color:#2b946e;color:#0a4d36}.og-check button.bad{background:#fdecea;border-color:#d45b52;color:#7a1f19}.og-why{margin-top:10px!important}.og-why.ok{color:#0b5e43}.og-why.bad{color:#7a1f19}
+.og-lesson footer{display:flex;gap:8px;flex-wrap:wrap}.og-src{font-size:11px;color:#5b6b73}.og-src a{color:#1d4ed8}
+.og-ask{display:grid;gap:14px}.og-ask fieldset{border:0;margin:0;padding:0;display:flex;gap:6px;flex-wrap:wrap}.og-ask legend{font-weight:600;margin-bottom:6px;padding:0}
+.og-ask button,.og-pills button{min-height:28px;border-radius:999px}.og-ask button[aria-pressed=true],.og-pills button[aria-pressed=true]{background:#0f6e50;border-color:#0f6e50;color:#fff}
+.og-pills{display:flex;gap:6px;flex-wrap:wrap}
+.og-answer{margin:18px 0;padding:16px;border-radius:12px;background:#f1f8f5;border:1px solid #cbe3d9;display:grid;gap:8px}.og-answer dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.og-answer dt{font-size:11px;color:#53666f}.og-answer dd{font-weight:500}
+.og-second{padding-top:8px;border-top:1px solid #cbe3d9}
+.og-two{display:grid;grid-template-columns:1fr 1fr;gap:28px}.og-two li{padding:7px 0;border-bottom:1px solid #eef3f5}.og-two :is(b,small){display:block}.og-two small,.og-devs small{color:#53666f;font-size:12px}.og-two .no b{color:#5b6b73}
+.og-tools{display:grid;gap:10px;max-width:720px}.og-fit{margin:14px 0;max-width:720px}.og-fit summary{cursor:pointer;font-weight:600;min-height:28px}
+.og-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-top:14px!important}.og-cards li{padding:14px;border-radius:10px;border:1px solid #d9e4e8;background:#fff}.og-cards h3{font-size:15px;margin-bottom:4px}.og-cards p{color:#42555e;font-size:12px}
+.og-cards dl{margin-top:10px;display:grid;gap:4px;font-size:12px}.og-cards dl div{display:grid;grid-template-columns:56px 1fr;gap:8px}.og-cards dt{color:#53666f}.og-cards dd{overflow-wrap:anywhere}
+.og-devs{margin-top:18px}.og-devs ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:4px 24px;margin-top:6px!important}.og-devs li{padding:7px 0;border-bottom:1px solid #eef3f5}.og-devs :is(b,small){display:block}
+@media (max-width:860px){.optics-guide{padding:14px 14px 40px}.og-learn{grid-template-columns:1fr;gap:18px}.og-learn nav{position:static}.og-learn nav ol{display:flex;overflow-x:auto;gap:4px}.og-learn nav li{flex:none}.og-two{grid-template-columns:1fr;gap:18px}}

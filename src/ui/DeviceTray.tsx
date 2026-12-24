@@ -25,7 +25,7 @@ export const TRAY_CATEGORIES:TrayCategory[]=[
  {id:'cabling',label:'Racks',icon:I('M5 3h14v18H5zM8 7h8M8 11h8M8 15h8'),match:it=>it.kind==='patch'||((it.kind as string)==='power'&&!isMeta(it))},
 ];
 
-export function DeviceTray({allowCats,layout='strip',scope,autoArmed,onAuto,labs=[],open,onToggle,kinds,itemProps,cableProps,armedCable,view,onRack,onOpenRack,onAutoRack,racks,right}:{/** v40 progressive disclosure: tray category ids shown (null/undefined = all) */allowCats?:string[]|null;
+export function DeviceTray({allowCats,layout='strip',scope,autoArmed,onAuto,labs=[],open,onToggle,kinds,itemProps,cableProps,armedCable,view,onRack,onOpenRack,onAutoRack,racks,right,modules}:{/** v72: pluggable modules, drawn by the host for the search text */modules?:(query:string)=>ReactElement;/** v40 progressive disclosure: tray category ids shown (null/undefined = all) */allowCats?:string[]|null;
  /** v38: 'strip' = one scrolling row (docked top/bottom, short); 'grid' = tiles reflow into columns and rows (docked left/right, tall or floating) */layout?:'strip'|'grid';
  open:boolean;onToggle:()=>void;kinds:Kind[];
  itemProps:(it:LibraryItem)=>HTMLAttributes<HTMLButtonElement>;cableProps:(t:CableType)=>HTMLAttributes<HTMLButtonElement>;
@@ -37,7 +37,7 @@ export function DeviceTray({allowCats,layout='strip',scope,autoArmed,onAuto,labs
  const [showAll,setShowAll]=useState(false);
  const every=useMemo(()=>kinds.flatMap(k=>libraryItems(k)),[kinds]);
  const all=useMemo(()=>scope&&!showAll?every.filter(it=>scope.allows(it.model)):every,[every,scope,showAll]);
- const cats0=[...TRAY_CATEGORIES.filter(c=>all.some(c.match)),{id:'cables',label:'Connections',icon:I('M4 17c4 0 4-10 8-10s4 10 8 10'),match:()=>false},...(labs.length?[{id:'labs',label:'Labs',icon:I('M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3'),match:()=>false}]:[])];
+ const cats0=[...TRAY_CATEGORIES.filter(c=>all.some(c.match)),{id:'cables',label:'Connections',icon:I('M4 17c4 0 4-10 8-10s4 10 8 10'),match:()=>false},...(modules?[{id:'modules',label:'Modules',icon:I('M3 8h13v8H3zM16 10h3a2 2 0 0 1 0 4h-3M6 11v2'),match:()=>false}]:[]),...(labs.length?[{id:'labs',label:'Labs',icon:I('M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3'),match:()=>false}]:[])];
  const cats=allowCats?cats0.filter(c=>allowCats.includes(c.id)):cats0;
  const query=q.trim().toLowerCase();
  const items=query?all.filter(it=>trayMatch(query,`${it.brand} ${it.label} ${it.sub} ${it.model.replace(/^reference:/,'')}`)):all.filter(it=>cats.find(c=>c.id===cat)?.match(it));
@@ -46,21 +46,22 @@ export function DeviceTray({allowCats,layout='strip',scope,autoArmed,onAuto,labs
  const grid=layout==='grid';
  return <section className={`device-tray${open?'':' collapsed'}${grid?' tray-grid':''}`} aria-label="Device tray">
   <div className="tray-cats" role="tablist" aria-label="Device categories">
-   {cats.map(c=><button key={c.id} role="tab" aria-selected={!query&&cat===c.id} title={c.label} aria-label={c.label} onClick={()=>{setCat(c.id);setQ('');if(!open)onToggle();}}>{c.icon}<span>{c.label}</span></button>)}
+   {cats.map(c=><button key={c.id} role="tab" aria-selected={(!query||cat==='modules')&&cat===c.id} title={c.label} aria-label={c.label} onClick={()=>{setCat(c.id);setQ('');if(!open)onToggle();}}>{c.icon}<span>{c.label}</span></button>)}
    {/* v46: a Field Handbook tip for the category in view */}<ProTip compact ctx={{where:'tray',kind:cat,topic:cat==='cables'?'cabling optics':cat}}/>
   </div>
   {open&&!grid&&<button type="button" className="tray-arrow" aria-label="Scroll equipment left" onClick={()=>scrollStrip(-1)}>‹</button>}
   {open&&<div className="tray-strip" ref={stripRef} role="toolbar" aria-label="Equipment palette" onWheel={e=>{if(!grid&&Math.abs(e.deltaY)>Math.abs(e.deltaX))e.currentTarget.scrollLeft+=e.deltaY;}}>
-   {view==='dc'&&!query&&cat!=='cables'&&<div className="tray-actions"><button className="tray-act" onClick={onRack}>+ Rack</button>{onOpenRack&&<button className="tray-act" onClick={onOpenRack} title="21-inch Open Rack V3, 48 mm OpenU">+ Open Rack</button>}{racks>0&&<button className="tray-act" onClick={onAutoRack}>Auto-rack</button>}</div>}
+   {view==='dc'&&!query&&cat!=='cables'&&cat!=='modules'&&<div className="tray-actions"><button className="tray-act" onClick={onRack}>+ Rack</button>{onOpenRack&&<button className="tray-act" onClick={onOpenRack} title="21-inch Open Rack V3, 48 mm OpenU">+ Open Rack</button>}{racks>0&&<button className="tray-act" onClick={onAutoRack}>Auto-rack</button>}</div>}
    {!query&&cat==='labs'&&labs.map(l=><button key={l.id} className="palette-tile dtray-tile dtray-lab" onClick={l.run} aria-label={`Load ${l.label}`} title={l.sub}><span className="tile-text"><strong>{l.label}</strong><small>{l.sub}</small></span></button>)}
-   {(!query&&(cat==='cables'||cat==='labs')?[]:items).map(it=><button key={it.model} className="palette-tile dtray-tile" aria-label={`Add ${it.label}`} title={`${it.brand} ${it.label}${it.sub?' · '+it.sub:''}\nClick to add, or drag onto the ${view==='dc'?'rack':'map'}.`} {...itemProps(it)}>
+   {cat==='modules'&&modules?.(query)}
+   {(cat==='modules'||!query&&(cat==='cables'||cat==='labs')?[]:items).map(it=><button key={it.model} className="palette-tile dtray-tile" aria-label={`Add ${it.label}`} title={`${it.brand} ${it.label}${it.sub?' · '+it.sub:''}\nClick to add, or drag onto the ${view==='dc'?'rack':'map'}.`} {...itemProps(it)}>
     <PanelPreview kind={it.kind} model={it.model}/>{(()=>{const [fam,mdl]=splitModel(it.label);return <span className="tile-text"><strong><RoleDot it={it}/>{mdl}</strong><small>{[it.brand,fam].filter(Boolean).join(' ')}</small></span>;})()}
    </button>)}
    {!query&&cat==='cables'&&onAuto&&<button className={`palette-tile dtray-tile dtray-cable dtray-auto${autoArmed?' armed':''}`} aria-pressed={Boolean(autoArmed)} aria-label="Automatic connection" title="Automatically choose the connection type: click a port, then the far-end port" onClick={onAuto}><svg viewBox="0 0 44 18" className="cable-glyph" aria-hidden="true"><path d="M24 1 L14 10 H21 L18 17 L30 7 H23 Z" fill="#e0a400" stroke="#8a6400" strokeWidth=".8"/></svg><span className="tile-text"><strong>Automatic</strong><small>Picks the right cable</small></span></button>}
-   {showCables&&cables.map(t=><button key={t.type} className={`palette-tile dtray-tile dtray-cable${armedCable===t.type?' armed':''}`} aria-pressed={armedCable===t.type} aria-label={`Cable ${t.label}`} title={`${t.label} (${t.sub}) — Drag onto a device or port, or click two ports.`} {...cableProps(t.type)}>
+   {showCables&&cat!=='modules'&&cables.map(t=><button key={t.type} className={`palette-tile dtray-tile dtray-cable${armedCable===t.type?' armed':''}`} aria-pressed={armedCable===t.type} aria-label={`Cable ${t.label}`} title={`${t.label} (${t.sub}) — Drag onto a device or port, or click two ports.`} {...cableProps(t.type)}>
     <CableGlyph type={t.type}/><span className="tile-text"><strong>{t.label}</strong><small>{t.sub}</small></span>
    </button>)}
-   {!items.length&&!showCables&&!(cat==='labs'&&!query)&&<span className="tray-empty">No matches</span>}
+   {!items.length&&!showCables&&cat!=='modules'&&!(cat==='labs'&&!query)&&<span className="tray-empty">No matches</span>}
   </div>}
   {open&&!grid&&<button type="button" className="tray-arrow" aria-label="Scroll equipment right" onClick={()=>scrollStrip(1)}>›</button>}
   <div className="tray-side">

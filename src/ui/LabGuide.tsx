@@ -1,3 +1,5 @@
+import {cageOf} from '../fitting';
+import {FitModeSwitch} from './optics/FitModeSwitch';
 import {gestureActive} from '../motion/mapCamera';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {Board} from '../board';
@@ -79,6 +81,7 @@ export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,
     {open&&<div className="lg-task-body">
      {t.why&&<p className="lg-why">{t.why}</p>}
      {!r.ok&&r.detail&&<p className="lg-detail">{r.detail}</p>}
+     {!r.ok&&t.ghost&&[t.ghost.a,t.ghost.b].some(e=>{const d=board.devices.find(x=>x.id===e.device);return d&&cageOf(d,e.port);})&&<FitModeSwitch/>}
      {r.ok&&<p className="lg-okline">Passed{r.detail?` — ${r.detail}`:''}</p>}
      <div className="lg-actions">
       {t.hint&&!r.ok&&<button onClick={()=>setState(state?{...state,hints:[...new Set([...(state.hints??[]),t.id])]}:null)}>Hint</button>}

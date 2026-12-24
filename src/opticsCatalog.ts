@@ -69,6 +69,7 @@ export const OPTIC_TYPES:Record<string,OpticType>=Object.fromEntries([
  T({id:'25GBASE-LR',speedG:25,ff:['SFP28'],standard:'IEEE 802.3cc 25GBASE-LR',family:'SMF',lanes:{n:1,gbps:25.78,mod:'NRZ'},wavelengthsNm:[1310],reach:{OS2:10000},connector:'LC duplex',fec:'none',powerW:1.2,dom:D_SM,engineKind:'LR',printed:'25GBASE-LR'}),
  T({id:'25G-BX10',speedG:25,ff:['SFP28'],standard:'25GBASE-BX10-U/D BiDi',family:'BiDi',lanes:{n:1,gbps:25.78,mod:'NRZ'},wavelengthsNm:[1270,1330],reach:{OS2:10000},connector:'LC simplex',fec:'none',powerW:1.3,dom:D_SM,engineKind:'BX25-U',printed:'25G BX10',approx:true}),
  T({id:'25G-SFP28-DAC',speedG:25,ff:['SFP28'],standard:'25GBASE-CR SFP28 passive DAC',family:'DAC',lanes:{n:1,gbps:25.78,mod:'NRZ'},wavelengthsNm:[],reach:{twinax:5},connector:'twinax',fec:'RS(528,514) KR4',powerW:.1,dom:D_CU,engineKind:'DAC',printed:'25G DAC'}),
+ T({id:'10G-SFP-DAC',speedG:10,ff:['SFP+'],standard:'10G SFP+ passive DAC (twinax)',family:'DAC',lanes:{n:1,gbps:10.3125,mod:'NRZ'},wavelengthsNm:[],reach:{twinax:5},reachNote:'passive twinax is sold in 1 to 5 m lengths (Cisco 10GBASE SFP+ Modules data sheet)',connector:'twinax',fec:'none',powerW:.1,dom:D_CU,engineKind:'DAC',printed:'10G DAC'}),
  // ── 40 / 100G (QSFP+ / QSFP28) ──
  T({id:'40GBASE-SR4',speedG:40,ff:['QSFP+'],standard:'IEEE 802.3ba 40GBASE-SR4',family:'MMF',lanes:{n:4,gbps:10.3125,mod:'NRZ'},wavelengthsNm:[850],reach:{OM3:100,OM4:150},connector:'MPO-12',fec:'none',powerW:1.5,dom:D_MM,engineKind:'SR4-40',breakout:'4 × 10GBASE-SR',printed:'40GBASE-SR4'}),
  T({id:'40GBASE-LR4',speedG:40,ff:['QSFP+'],standard:'IEEE 802.3ba 40GBASE-LR4',family:'SMF',lanes:{n:4,gbps:10.3125,mod:'NRZ'},wavelengthsNm:[1271,1291,1311,1331],reach:{OS2:10000},connector:'LC duplex',fec:'none',powerW:3.5,dom:D_SM,engineKind:'LR4-40',printed:'40GBASE-LR4'}),
@@ -133,7 +134,7 @@ const M=(pn:string,brand:Brand,type:string,x:Partial<OpticModule>={}):OpticModul
 export const OPTIC_MODULES:OpticModule[]=[
  // Cisco
  M('GLC-SX-MMD','Cisco','1000BASE-SX'),M('GLC-LH-SMD','Cisco','1000BASE-LX'),M('GLC-TE','Cisco','1000BASE-T'),M('SFP-10G-SR','Cisco','10GBASE-SR'),M('SFP-10G-LR','Cisco','10GBASE-LR'),M('SFP-10G-ER','Cisco','10GBASE-ER'),M('SFP-10G-ZR','Cisco','10GBASE-ZR'),M('SFP-10G-T-X','Cisco','10GBASE-T'),
- M('SFP-25G-SR-S','Cisco','25GBASE-SR'),M('SFP-10/25G-LR-S','Cisco','25GBASE-LR'),M('SFP-H25G-CU3M','Cisco','25G-SFP28-DAC'),
+ M('SFP-25G-SR-S','Cisco','25GBASE-SR'),M('SFP-10/25G-LR-S','Cisco','25GBASE-LR'),M('SFP-H10GB-CU3M','Cisco','10G-SFP-DAC'),M('SFP-H25G-CU3M','Cisco','25G-SFP28-DAC'),
  M('QSFP-40G-SR4','Cisco','40GBASE-SR4'),M('QSFP-40G-LR4','Cisco','40GBASE-LR4'),M('QSFP-40G-SR-BD','Cisco','40G-SR-BD'),
  M('QSFP-100G-SR4-S','Cisco','100GBASE-SR4'),M('QSFP-40/100-SRBD','Cisco','100G-SR1.2'),M('QSFP-100G-PSM4-S','Cisco','100G-PSM4'),M('QSFP-100G-CWDM4-S','Cisco','100G-CWDM4'),M('QSFP-100G-LR4-S','Cisco','100GBASE-LR4'),M('QSFP-100G-ER4L-S','Cisco','100GBASE-ER4'),
  M('QSFP-100G-DR-S','Cisco','100GBASE-DR'),M('QSFP-100G-FR-S','Cisco','100GBASE-FR1'),M('QSFP-100G-LR-S','Cisco','100GBASE-LR1'),M('QSFP-100G-ZR4-S','Cisco','100G-ZR4',{approx:true}),M('QSFP-100G-CU3M','Cisco','100G-QSFP28-DAC'),M('QSFP-100G-AOC5M','Cisco','100G-QSFP28-AOC'),

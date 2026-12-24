@@ -1,3 +1,4 @@
+import {cageOf,seatedModule} from './fitting';
 import {portAdminPhrase} from './cli/intents';
 import {modulesForKind,slotModule,vendorCheck,opticLine} from './opticsCatalog';
 import {memo} from 'react';
@@ -103,7 +104,7 @@ export function DeviceCard({board,device,onPatch,onPort,onClose,onChassis,onCLI,
  </>;
 }
 
-export function PortCard({board,device,port,onPatch,onBoard,onBack,onClose,note,onExplain}:{board:Board;device:Device;port:string;onPatch:(delta:Partial<Device>,msg:string)=>void;onBoard:(next:Board,msg:string)=>void;onBack:()=>void;onClose:()=>void;note:(m:string)=>void;onExplain?:(e:{device:string;port:string})=>void}){
+export function PortCard({board,device,port,onPatch,onBoard,onBack,onClose,note,onExplain,onModule}:{/** v72: open the module picker for this cage */onModule?:(e:{device:string;port:string})=>void;board:Board;device:Device;port:string;onPatch:(delta:Partial<Device>,msg:string)=>void;onBoard:(next:Board,msg:string)=>void;onBack:()=>void;onClose:()=>void;note:(m:string)=>void;onExplain?:(e:{device:string;port:string})=>void}){
  const d=device,p=port,end:Endpoint={device:d.id,port:p};
  const c=cableAt(board,end),far=c&&opposite(c,end),peer=far&&at(board,far.device);
  const rec=wantedProfile(board,d,p),current=d.kind==='switch'?portProfile(d,p):undefined;
@@ -126,6 +127,7 @@ export function PortCard({board,device,port,onPatch,onBoard,onBack,onClose,note,
    </>}
   </div>
   {onExplain&&<button className="explain-btn" onClick={()=>onExplain({device:d.id,port:p})}>Why this port, cable &amp; module?</button>}
+  {onModule&&cageOf(d,p)&&<button className="explain-btn" onClick={()=>onModule({device:d.id,port:p})}>{seatedModule(d,p)==='empty'?'Fit a module…':'Module options…'}</button>}
   <PortDeepDive key={`${d.id}:${p}`} board={board} device={d} port={p}/>
   {rec&&current&&(profileMatches(current,rec.profile)?<p className="map-card-ok">✓ {rec.profile.mode==='access'?`Access VLAN ${rec.profile.vlan}`:`Trunk · ${rec.profile.allowed.join(', ')}`} — matches what this link needs.</p>:<div className="map-card-rec"><p>{rec.why}</p><button className="primary" onClick={()=>apply(rec.profile)}>{rec.profile.mode==='access'?`Apply access VLAN ${rec.profile.vlan}`:`Set trunk · allow ${rec.profile.allowed.join(', ')}`}</button></div>)}
   {current&&<details className="map-card-more" open={!rec}><summary>Port mode · {current.mode==='access'?`access ${current.vlan}`:`trunk ${current.allowed.join(',')}`}</summary><SwitchProfileEditor key={`${d.id}:${p}:${JSON.stringify(current)}`} profile={current} apply={apply} note={note}/></details>}

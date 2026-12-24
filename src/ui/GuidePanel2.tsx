@@ -24,6 +24,7 @@ import {openDesktopApp} from './DesktopTab.tsx';
 import {isHost} from './ConfigTab.tsx';
 import {matchSearch} from '../search.ts';
 import {SearchBar} from './SearchBar.tsx';
+import {FitPlan,type FitHandlers} from './optics/FitPlan.tsx';
 import './guide-panel.css';
 
 type Place={mode:'dock'|'float';x:number;y:number;collapsed:boolean};
@@ -38,7 +39,7 @@ function Ring({done,total,size=34}:{done:number;total:number;size?:number}){
   <text x="50%" y="54%" textAnchor="middle" dominantBaseline="middle">{done}</text></svg>;
 }
 
-export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,onProgress,hosts,onTypeCli,onComplete,runCheck,openCli,label='Guide',onScore,resetToken,collapseSignal}:{/** v41: extra content under the step card (Check my setup results while a guide is open) */extra?:import('react').ReactNode;howTo:HowTo;
+export function GuidePanel2({fit,extra,completion,howTo,board,level,onBoard,onClose,onProgress,hosts,onTypeCli,onComplete,runCheck,openCli,label='Guide',onScore,resetToken,collapseSignal}:{/** v72: fit modules and cables by hand from a step */fit?:FitHandlers;/** v41: extra content under the step card (Check my setup results while a guide is open) */extra?:import('react').ReactNode;howTo:HowTo;
  /** career scoring (recordLevel shape) on every progress change */onScore?:(s:{assistedSteps:number;totalSteps:number;verified:boolean;mine:number})=>void;
  /** a new build: progress from an earlier run of the same guide is dropped once per token */resetToken?:object;board:Board;level?:LearnerLevel;
  /** bump when blank canvas is clicked to tuck the guide to its slim progress rail without cancelling */collapseSignal?:number;
@@ -219,6 +220,7 @@ export function GuidePanel2({extra,completion,howTo,board,level,onBoard,onClose,
      {shown.do.physical&&shown.do.physical.length>0&&<ul className="g2-phys">{shown.do.physical.map((u,i)=><li key={i}>{u}</li>)}</ul>}
     </div>}
     {shown.expect&&<p className="g2-expect">Expect: {shown.expect}</p>}
+    {fit&&!p?.done.has(shown.id)&&<FitPlan key={shown.id} board={board} step={shown} done={false} {...fit}/>}
     <div className="g2-actions">
      <button type="button" className="guide2-showme" onClick={()=>void showMe(shown)}>Show me</button>
      {walkId===shown.id?<button type="button" onClick={()=>setWalkId(null)}>Exit walk-through</button>:<button type="button" onClick={()=>startWalk(shown)}>Walk me through</button>}

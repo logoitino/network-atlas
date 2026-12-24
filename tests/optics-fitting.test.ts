@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {board,dev,seat} from '../src/exercises/kit.ts';
+import {ports,type Board,type Endpoint,type Kind} from '../src/board.ts';
+import {adviseTypes,cageOf,cableForModule,fitDone,fitNeed,fitPlan,FAMILY_WHY,familyOf,isCableEnd,manualPlug,moduleOptions,needText,seatedModule,whyFirst} from '../src/fitting.ts';
+import {acceptsCable,plugCable,TRAY} from '../src/liveGuide.ts';
+import {OPTIC_TYPES} from '../src/opticsCatalog.ts';
+import {applianceModels} from '../src/references.ts';
+import {opticFitsCage,QSFP_OPTICS,type QsfpOptic} from '../src/optics.ts';
+import {CAGE_LADDER,cageTakes,devicesBySpeed,LINK_SPEEDS,OPTICS_LESSONS,OPTICS_SOURCES} from '../src/learn/opticsGuide.ts';
+import {EXERCISES} from '../src/exercises/index.ts';
+import {searchStartHub} from '../src/search.ts';
+import {LEARN_SECTIONS} from '../src/ui/navOrder.ts';
+
+const F=(device:string,port:string):Endpoint=>({device,port});
+const two=():Board=>board([dev('sw1','switch','SW1',300,100,{optics:{Fo1:'empty'}}),dev('sw2','switch','SW2',800,100,{optics:{Fo1:'empty'}}),dev('leaf','switch','LEAF',300,400,{modelKey:'c9500-48y4c'}),dev('srv','server','SRV',300,500,{modelKey:'r660'})]);
+
+test('v72: manual fitting refuses a cable until both cages hold a module, then links; automatic still seats both',()=>{
+ let b=two();const a=F('sw1','Fo1'),z=F('sw2','Fo1');
+ const auto=plugCable(b,a,z,'os2-lc-lc');assert.ok(auto.board);assert.equal(seatedModule(auto.board!.devices[0],'Fo1'),'LR');
+ let r=manualPlug(b,a,z,'os2-lc-lc');assert.equal(r.board,undefined);assert.deepEqual(r.need?.end,a);assert.equal(r.need?.want,'LR');assert.match(r.reason,/empty SFP\+ cage\. Fit the module first: 10GBASE-LR/);
+ b=seat(b,'sw1','Fo1','LR');r=manualPlug(b,a,z,'os2-lc-lc');assert.deepEqual(r.need?.end,z,'the second end is asked for next');
+ b=seat(b,'sw2','Fo1','LR');r=manualPlug(b,a,z,'os2-lc-lc');assert.ok(r.board);assert.equal(r.board!.cables.length,1);
+ assert.match(needText(b,fitNeed(b,a,'om4-lc-lc')!,'om4-lc-lc'),/holds a 10GBASE-LR module, which does not work with OM4/);
+});
+test('v72: a DAC needs no module, and a seated module has to come out first',()=>{
+ const b=two(),a=F('leaf','Fo3'),z=F('srv','Fo1');assert.ok(manualPlug(b,a,z,'sfp28-dac').board);
+ const r=manualPlug(seat(b,'leaf','Fo3','SR'),a,z,'sfp28-dac');assert.equal(r.board,undefined);assert.equal(r.need?.want,'empty');assert.match(r.reason,/take the module out first/);
+});
+test('v72: every model in the library: an empty cage always asks for a module, and every module the picker offers lets the cable in',()=>{
+ let n=0;
+ for(const [kind,list] of Object.entries(applianceModels) as [Kind,{key:string}[]][])for(const m of list){if(kind==='patch')continue;
+  const b=board([dev('a',kind,'A',0,0,{modelKey:m.key as never}),dev('b',kind,'B',400,0,{modelKey:m.key as never})]),by=new Map<string,string>();
+  for(const p of ports(b.devices[0])){const c=cageOf(b.devices[0],p);if(c&&!by.has(c))by.set(c,p);}
+  for(const [,p] of by)for(const t of TRAY){if(!acceptsCable(b,F('a',p),t).ok||/dac|aoc|aec|stack/.test(t)||seatedModule(b.devices[0],p)!=='empty')continue;n++;
+   assert.ok(fitNeed(b,F('a',p),t),`${m.key} ${p} ${t}: asks for a module`);assert.equal(manualPlug(b,F('a',p),F('b',p),t).board,undefined,`${m.key} ${p} ${t}: never seated silently`);
+   const o=moduleOptions(b,F('a',p),{type:t,peer:F('b',p)});assert.ok(o.fits.length,`${m.key} ${p} ${t}: something to offer`);
+   for(const x of o.fits)assert.equal(fitNeed(seat(b,'a',p,x.kind),F('a',p),t),undefined,`${m.key} ${p}: ${x.kind} takes ${t}`);}}
+ assert.ok(n>500,`${n} model / cage / cable combinations`);
+});
+test('v72: suggestions follow distance, and say why',()=>{
+ const b=two(),e=F('sw1','Fo1'),best=(m:number)=>moduleOptions(b,e,{peer:F('sw2','Fo1'),distanceM:m}).fits[0]?.kind;
+ assert.equal(best(2),'DAC');assert.equal(best(80),'SR');assert.equal(best(2000),'LR');assert.equal(best(40000),'ER');
+ const far=moduleOptions(b,e,{distanceM:2000});assert.match(whyFirst(far),/reaches 10 km/);assert.match(far.ruledOut.find(o=>o.kind==='SR')!.why,/Reaches 400 m; this run is 2 km/);
+ const cat5=moduleOptions(b,e,{type:'cat5e-ethernet'});assert.deepEqual(cat5.fits.map(o=>o.kind),['T1G']);
+ const T=Object.values(OPTIC_TYPES),top=(g:number,m:number)=>adviseTypes(g,m,T)[0].type.printed;
+ assert.equal(top(25,80),'25GBASE-SR');assert.equal(top(100,2),'100G DAC');assert.equal(top(100,80),'100GBASE-SR4');assert.equal(top(400,400),'400GBASE-DR4');
+ assert.ok(adviseTypes(100,2000,T).filter(r=>r.ok).every(r=>r.reachM>=2000));
+});
+test('v72: the guide lists modules then cable, and ticks them from the board',()=>{
+ const b=two(),after=plugCable(b,F('sw1','Fo1'),F('sw2','Fo1'),'os2-lc-lc').board!,plan=fitPlan(b,after);
+ assert.deepEqual(plan.map(i=>i.kind),['module','module','cable']);assert.ok(plan.every(i=>!fitDone(b,i)));
+ const half=seat(b,'sw1','Fo1','LR');assert.deepEqual(plan.map(i=>fitDone(half,i)),[true,false,false]);assert.ok(plan.every(i=>fitDone(after,i)));
+ assert.deepEqual(fitPlan(b,b),[]);
+});
+test('v72: every module kind has a family with a reason and a cost, and its own cable is accepted by a cage it fits',()=>{
+ for(const k of [...Object.keys(QSFP_OPTICS),'SR','LR','LX','ZX','ER','ZR','T1G','T10G']){assert.ok(FAMILY_WHY[familyOf(k)]?.pick&&FAMILY_WHY[familyOf(k)].cost,k);assert.ok(cableForModule(k)||isCableEnd(k),k);}
+ for(const c of CAGE_LADDER)for(const k of Object.keys(QSFP_OPTICS) as QsfpOptic[])if(opticFitsCage(k,c))assert.ok(cageTakes(c).includes(QSFP_OPTICS[k].cls));
+});
+test('v72: lessons are complete, sourced, and link to real exercises; search and the menu reach them',()=>{
+ assert.equal(new Set(OPTICS_LESSONS.map(l=>l.id)).size,OPTICS_LESSONS.length);assert.equal(OPTICS_LESSONS.length,12);
+ for(const l of OPTICS_LESSONS){assert.ok(l.src.length&&l.src.every(s=>/^https:/.test(OPTICS_SOURCES[s].url)),l.id);assert.ok(l.check.choices[l.check.answer]);if(l.lab)assert.ok(EXERCISES.some(e=>e.id===l.lab!.exercise),l.lab.exercise);if(l.table)for(const r of l.table.rows)assert.equal(r.length,l.table.head.length);}
+ assert.ok(LEARN_SECTIONS.some(s=>s.items.some(i=>i.id==='optics')));
+ assert.ok(searchStartHub('multimode single-mode').some(h=>h.action.kind==='optics'));
+ const d=devicesBySpeed();for(const g of LINK_SPEEDS)assert.ok(d.some(x=>x.ports.some(p=>p.module&&p.speedG===g)),`${g}G`);
+});
