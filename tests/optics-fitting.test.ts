@@ -13,6 +13,7 @@ import {buildHowTo,howToCards} from '../src/learn/howtos.ts';
 import {defaultRequest,planNetwork} from '../src/planner/index.ts';
 import {buildGuideHowTo} from '../src/ui/buildGuideHowTo.ts';
 import {learnerCables} from '../src/ui/optics/byHand.ts';
+import {fecDefault} from '../src/net/optlink.ts';
 import {linkStateOf} from '../src/net/topology.ts';
 import {physicalPortForSlot} from '../src/physicalPorts.ts';
 import {portView} from '../src/portView.ts';
@@ -96,6 +97,12 @@ test('v72: the port card and the engine agree on the vendor lock',()=>{
  const pair=(pn?:string)=>{const b=board([dev('a','switch','A',0,0,{modelKey:'arista-7050cx3-32s',optics:{Fo33:'SR'}}),dev('z','switch','Z',60,0,{modelKey:'arista-7050cx3-32s',optics:{Fo33:'SR'}})]);if(pn)b.devices[0]={...b.devices[0],opticPn:{Fo33:pn}};const r=manualPlug(b,F('a','Fo33'),F('z','Fo33'),'om4-lc-lc').board!;
   return {up:linkStateOf(r,r.cables[0].id)!.up,level:portView(r,undefined,r.devices[0],'Fo33').transceiver?.coding?.level};};
  assert.deepEqual(pair(),{up:true,level:'ok'});assert.deepEqual(pair('SFP-10G-SR'),{up:true,level:'ok'},'Arista sells an SFP-10G-SR of its own');assert.deepEqual(pair('GEN-10GBASE-SR'),{up:false,level:'errdisable'});
+});
+test('v72: 25G LR needs RS-FEC like the other 25G optics (Cisco 25G SFP28 data sheet), in an adapter too; power and long spans are said',()=>{
+ for(const o of ['SR','LR','QSA28-LR'])assert.equal(fecDefault(o,25000).mode,'rs',o);
+ for(const fec of [undefined,'rs']){const b=board([dev('q','switch','Q',0,0,{modelKey:'c9500-48y4c',optics:{Fo45:'QSA28-LR'}}),dev('l','switch','L',60,0,{modelKey:'c9500-48y4c',optics:{Fo1:'LR'},...(fec?{net:{ifaces:{Fo1:{fec}}} as never}:{})})]),r=manualPlug(b,F('q','Fo45'),F('l','Fo1'),'os2-lc-lc').board!;assert.ok(linkStateOf(r,r.cables[0].id)?.up,`far end fec ${fec}`);}
+ const osfp=board([dev('a','switch','A',0,0,{modelKey:'sn5600'})]),far=moduleOptions(osfp,F('a','Fo1'),{distanceM:80000});assert.equal(far.fits[0].kind,'ZR-800');assert.match(whyFirst(far),/needs optical amplifiers/);
+ const dd=moduleOptions(board([dev('a','switch','A',0,0,{modelKey:'arista-7060dx4-32'})]),F('a','Fo1'));assert.match(dd.ruledOut.find(o=>o.kind==='ZRP-400')!.why,/Draws 22 W; this QSFP-DD cage gives 20 W/);
 });
 test('v72: an optical circuit switch takes bare single-mode fiber, never a module',()=>{
  const b=board([dev('o','router','OCS',0,0,{modelKey:'polatis-7000n'}),dev('s','switch','S',60,0,{modelKey:'c9300-48p'})]);assert.equal(cageOf(b.devices[0],'Fo1'),undefined);

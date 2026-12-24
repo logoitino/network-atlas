@@ -142,7 +142,7 @@ export function portDetail(b:Board,rt:NetRuntime|undefined,devId:string,port:str
    const pn=dac||aoc?media:HOOKS.opticPid?HOOKS.opticPid(deviceModelLabel(d),String(optic),rateG,d,port):fallbackPid(vend,String(optic),media); /* the module label's vendor PID (hardware layer: GLC-TE, SFP-10G-SR, QSFP-100G-CWDM4-S …) */
    const noDom=dac||aoc||optic==='T1G';const dom=st.dom;
    /* the module the hardware catalogue says is seated (Device.opticPn, else the host's own coded part) names vendor/PN and DOM thresholds */
-   let cat:{brand:string;pn:string;type:string}|undefined;try{cat=slotModule(d as never,port,String(optic),panelSpec(d).brand,rateG) as typeof cat;}catch{cat=undefined;}const ct=cat?OPTIC_TYPES[cat.type]:undefined;
+   let cat:{brand:string;pn:string;type:string}|undefined;try{cat=slotModule(d as never,port,String(optic),panelSpec(d).brand,rateG) as typeof cat;}catch{cat=undefined;}const ct=cat?OPTIC_TYPES[cat.type]:undefined;if(cat?.brand==='Generic MSA'&&!(d as {opticPn?:Record<string,string>}).opticPn?.[port])cat=undefined; /* nobody picked a generic part: it is the host's own */
    transceiver={present:true,type:media,vendor:cat?cat.brand.toUpperCase():dac?'CISCO-AMPHENOL':ovend,pn:cat?.pn??pn,sn:(vend==='cisco'?'FNS':'XC')+hsn('sn'),rev:['A','B','01','02'][hash(seed+'rev')%4],...(spec?.wavelength?{wavelengthNm:spec.wavelength}:{}),
     ...(spec?.reachByFibre?{reachM:Math.max(...Object.values(spec.reachByFibre))}:{})};
    if(noDom)transceiver.dom={supported:false,temperature:reading(0,'C',{ha:75,hw:70,lw:0,la:-5}),voltage:reading(0,'V',{ha:3.63,hw:3.46,lw:3.13,la:2.97}),lanes:[]};

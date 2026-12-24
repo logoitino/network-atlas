@@ -9,6 +9,7 @@ import {acceptsCable,plugCable} from './liveGuide.ts';
 import {META_SLOTS,panelSpec} from './panels.ts';
 import {physicalPortForSlot} from './physicalPorts.ts';
 import {portTitle} from './portNames.ts';
+import {overPower} from './net/optlink.ts';
 import {CAGE_RATE,QSFP_OPTICS,SFP_OPTICS,isQsfpOptic,isSfpOptic,opticReachOn,qsaInner,type FibreKind,type SfpOptic} from './optics.ts';
 import {defaultModule,opticType,typesForKind,type OpticType} from './opticsCatalog.ts';
 import {cableLength} from './path/lengths.ts';
@@ -189,6 +190,7 @@ export function moduleOptions(b:Board,e:Endpoint,ctx:{peer?:Endpoint|null;/** ca
    :!ctx.type&&peer&&kind==='SR4-BO'&&cageOf(peer.d,peer.p)&&!cageClass(peer.d,peer.p)&&!ratesOf(peer.d,peer.p).includes(25)?`Its lanes run at 25G; ${portTitle(peer.d,peer.p)} does not.` /* the lab links it, real gear does not (HANDOFF) */
    :peer?peerProblem(kind,d,e.port,peer.d,peer.p):'';
   if(no){ruledOut.push({...o,why:no});continue;}
+  const hot=overPower(d,e.port,kind);if(hot){ruledOut.push({...o,why:`Draws ${hot.w} W; this ${hot.cls} cage gives ${hot.cap} W.`});continue;}
   if(lengthM!==undefined&&known&&reachM!==undefined&&lengthM>reachM){ruledOut.push({...o,why:`Reaches ${metres(reachM)}; this run is ${metres(lengthM)}.`});continue;}
   const link=ctx.type??linkCable(b,kind,ctx.peer),refused=link?engineProblem(b,e,kind,link,ctx.peer,known?lengthM:undefined):'';
   if(refused){ruledOut.push({...o,why:refused});continue;}
@@ -204,11 +206,11 @@ export function moduleOptions(b:Board,e:Endpoint,ctx:{peer?:Endpoint|null;/** ca
 }
 const on=(c:Cable,e:Endpoint)=>(c.a.device===e.device&&c.a.port===e.port)||(c.b.device===e.device&&c.b.port===e.port);
 /** A long run near the top of the reach: the loss of the real fiber decides, not the number on the box. */
-export const atLimit=(m:number,reachM:number):string=>m>=20000&&m>=reachM*.9?' That is its limit, so check the light level before you rely on it.':'';
+export const atLimit=(m:number,reachM:number,family?:Family):string=>family==='coherent'&&m>=40000?' Over this distance it needs optical amplifiers.':m>=300&&m>=reachM*.9?' That is its limit, so check the light level before you rely on it.':'';
 /** Why the first choice leads, in plain words: what it is good at, that it covers the run, and what the runner-up would cost. */
 export function whyFirst(c:ModuleChoice):string{
  const [x,y]=c.fits;if(!x)return '';
- const cover=x.reachM===undefined?'':c.lengthM!==undefined?c.lengthM<=x.reachM?`The run is ${c.lengthKnown?'':'about '}${metres(c.lengthM)} and it reaches ${metres(x.reachM)}.${atLimit(c.lengthM,x.reachM)}`:`It reaches ${metres(x.reachM)}; check the run, which looks like about ${metres(c.lengthM)}.`:`It reaches ${metres(x.reachM)}.`;
+ const cover=x.reachM===undefined?'':c.lengthM!==undefined?c.lengthM<=x.reachM?`The run is ${c.lengthKnown?'':'about '}${metres(c.lengthM)} and it reaches ${metres(x.reachM)}.${atLimit(c.lengthM,x.reachM,x.family)}`:`It reaches ${metres(x.reachM)}; check the run, which looks like about ${metres(c.lengthM)}.`:`It reaches ${metres(x.reachM)}.`;
  const next=!y||y.family===x.family?'':x.speedG>y.speedG?`${y.name} also fits, at ${y.speedG}G instead of ${x.speedG}G.`:`${y.name} also works. ${y.note??''}`;
  return [x.why,cover,next].filter(Boolean).join(' ').trim();
 }

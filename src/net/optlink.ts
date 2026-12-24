@@ -30,8 +30,7 @@ export function fecDefault(optic:string|undefined,rateMbps:number,cable?:Cable,l
   return {mode:'rs',required:true,why:`100G ${twinax?'CR4 twinax':o||'4-lane NRZ'}: RS(528,514) FEC (cl91) is required by the PMD`};}
  if(g>=40)return {mode:'none',required:false,why:'40G (4 × 10G NRZ) runs without FEC'};
  if(g>=25){if(twinax){if(lengthM<=2)return {mode:'fc',required:false,why:'25GBASE-CR-S (≤ 2–3 m twinax): BASE-R FC-FEC (cl74)'};return {mode:'rs',required:true,why:'25GBASE-CR-L (> 3 m twinax): RS-FEC (cl108) required'};}
-  if(o==='LR'||o==='QSA28-LR')return {mode:'none',required:false,why:'25GBASE-LR: FEC optional (off by default)'};
-  return {mode:'rs',required:true,why:`25G ${o||'optic'}: RS-FEC (cl108) required by 25GBASE-SR/BX/CWDM`};}
+  return {mode:'rs',required:true,why:`25G ${o||'optic'}: RS-FEC (cl108) required by 25GBASE-SR/LR/BX/CWDM (Cisco 25G SFP28 data sheet: "requires RS-FEC on the host ports")`};}
  return {mode:'none',required:false,why:'10G and slower: no FEC'};}
 /** Effective FEC on a port: explicit config wins (`fec rs|fc|off`; `rs` on a PAM4 port means KP4), else the PMD default. */
 export function fecEffective(d:Device,port:string,rateMbps:number,cable?:Cable,lengthM?:number):{mode:FecMode;configured:'auto'|'off'|'rs'|'fc';required:boolean;why:string}{
@@ -52,6 +51,8 @@ const BREAKOUT_OPTIC:Record<string,{legs:number;legGbps:number}>={'SR4-BO':{legs
 /** Power class a cage supplies by default (W); datasheets with high-power ports override via spec.optics.maxPortPowerW. */
 const CAGE_W:Record<string,number>={SFP:1.5,'SFP+':2.5,SFP28:2.5,SFP56:3.5,'QSFP+':3.5,QSFP28:5.5,QSFP56:10,'QSFP-DD':20,OSFP:30,OSFP1600:40};
 function opticPowerW(o:string):number|undefined{const q=isQsfpOptic(o)?(QSFP_OPTICS[o] as {powerW?:number}).powerW:isSfpOptic(o)?(SFP_OPTICS[o] as {powerW?:number}).powerW:undefined;return q;}
+/** The module needs more power than this cage gives (it stays in low-power mode, no light). */
+export function overPower(d:Device,port:string,optic:string):{w:number;cap:number;cls:string}|undefined{const w=opticPowerW(optic),cls=String(cageClass(d,port)),cap=d.modelKey?CAGE_W[cls]:undefined;return w&&cap&&w>cap?{w,cap,cls}:undefined;}
 
 /** v49 truth (AUDIT A101, A109): the log lines a rejected third-party optic produces, per platform.
     - Catalyst IOS-XE (Cisco doc 200296, https://www.cisco.com/c/en/us/support/docs/interfaces-modules/gbics/200296-Unsupported-GBIC-SFP-in-sub-module-of.html):
@@ -95,8 +96,8 @@ export function opticLinkIssues(b:Board,a:End,z:End,c:Cable,speedMbps:number,len
    detail:`${e.dev.name} ${nm(e)} holds a ${std} module (runs at ${r.map(g).join(' or ')} only); the far end is limited to ${g(speedMbps)}, so there is no common rate and the link stays down. Fit optics of the same rate on both ends (or a port / optic that supports ${g(speedMbps)}).`,
    log:`%LINK-3-UPDOWN: Interface ${e.port}, changed state to down`});}
  // ---- module power class vs cage
- for(const e of [a,z]){if(e.dev.kind==='patch')continue;const o=portOptic(e.dev,e.port);const w=o?opticPowerW(String(o)):undefined;const cls=cageClass(e.dev,e.port)??undefined;const cap=(e.dev as Device&{optics?:unknown}).modelKey?CAGE_W[String(cls)]:undefined;
-  if(w&&cap&&w>cap)out.push({kind:'optic',severity:'error',device:e.dev.id,port:e.port,peer:(e===a?z:a).dev.id,cable:c.id,down:true,title:`${o} draws ${w} W, above the ${cap} W power class of ${nm(e)}`,detail:`The ${cls} cage on ${e.dev.name} supplies up to ${cap} W; the module stays in low-power mode and the laser never turns on. Use a high-power port or a lower-power module.`,log:`%PHY-3-TRANSCEIVER_POWER: ${e.port}: module power class exceeds port capability, held in low-power mode`});}
+ for(const e of [a,z]){if(e.dev.kind==='patch')continue;const o=portOptic(e.dev,e.port),over=o?overPower(e.dev,e.port,String(o)):undefined;
+  if(over){const {w,cap,cls}=over;out.push({kind:'optic',severity:'error',device:e.dev.id,port:e.port,peer:(e===a?z:a).dev.id,cable:c.id,down:true,title:`${o} draws ${w} W, above the ${cap} W power class of ${nm(e)}`,detail:`The ${cls} cage on ${e.dev.name} supplies up to ${cap} W; the module stays in low-power mode and the laser never turns on. Use a high-power port or a lower-power module.`,log:`%PHY-3-TRANSCEIVER_POWER: ${e.port}: module power class exceeds port capability, held in low-power mode`});}}
  // ---- breakout mode on the head port
  const req=breakoutRequirement(b,c,a,z);
  if(req&&BREAKOUT_CFG.has(String(flavorOf(req.e.dev)))){const headPort=req.e.port.split('/')[0];const H:End={dev:req.e.dev,port:headPort};const conf=((req.e.dev.net as {breakout?:Record<string,{legs:number;speed:string}>}|undefined)?.breakout)?.[headPort];const want=`${req.leg}g`;
