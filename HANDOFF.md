@@ -6,7 +6,9 @@ _Last updated: 2026-12-23 by Metamate (v72 optics and modules, on a branch, not 
 - **Ask (Ian):** a section for optics and modules with compatibility, module before cable, manual or automatic (also when a guide does the cabling), and lessons on optics, modules and fiber.
 - **Where:** `src/fitMode.ts` (the setting), `src/fitting.ts` (pure rules: `fitNeed`, `manualPlug`, `moduleOptions`, `fitPlan`, `stepCables`, `takeApart`, `putBack`), `src/learn/opticsGuide.ts` (lessons), `src/ui/optics/*` (picker, tray tab, guide list, page). Builder wiring: search `needsModule` and `openPicker`.
 - **Keep in mind:** compatibility stays in `liveGuide.ts` / `hardware.ts` / `cabling.ts`. `seatedModule` is what is really in a cage; `portOptic` still answers the old `SR` for an untouched QSFP cage on older models. A planner cabling step's own `apply` is a no-op (`onMap`), so `withByHand` gives it a real one once the learner takes it apart.
-- **Tests:** `tests/optics-fitting.test.ts` (every library model × cage × cable), `tests/optics-modules.py` (browser).
+- **Tests:** `tests/optics-fitting.test.ts` (every library model × cage × cable, and every offer between mixed models tried on the link engine), `tests/optics-modules.py`, `tests/optics-replug.py` (browser).
+- **Also changed:** module power of five optics in `src/optics.ts` now matches `src/opticsCatalog.ts` (400G DR4 is 12 W, per Cisco); `why.ts` no longer says an LR optic overloads a short patch.
+- **Browser tests that fail here and on `71dca4a` alike:** `cable-ux` (128), `builder` (207), `navigation` (52), `diagram` (33), `portcard` (19). `cable-ux` looks like an outdated check (the selected cable is highlighted on screen); the others were not looked into. Each stops at that line, so later checks in them do not run.
 - **Also fixed:** `explain`, `check`, `clipboard` browser tests and the near-white inspector headings, all broken since v69 or earlier.
 
 **Dec 23 · The open items: device-quality days 1 and 4, ASR 9902, faults and activities in old saves (Ian: "finish the open ones"):**
