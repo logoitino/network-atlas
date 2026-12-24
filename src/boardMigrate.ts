@@ -36,9 +36,8 @@ export function migrateLayout(j:Obj,r:Resolve):void{
   for(const d of j.devices)if(isObj(d)&&d.kind==='firewall'&&!d.reference&&(d.modelKey??'fpr-1140')==='fpr-1140')fixedFans(j,d,2); // the default firewall is an 1140
  }
  if(rev<3){
-  for(const d of of('srx1500'))srx1500Ports(j,d,r);
+  for(const d of of('srx1500')){srx1500Ports(j,d,r);moreFans(j,d,3,4);}
  }
- if(rev<LAYOUT_REV)delete j.handLinks; /* spare links name today's ports: not worth moving */
  j.layoutRev=LAYOUT_REV;
 }
 /** An activity carries an initial and an answer board, and checks that name ports: the checks describe the answer, so they move with it. */
@@ -98,7 +97,7 @@ function movePorts(j:Obj,d:Obj,r:Resolve,to:Map<string,string|null>,names:Map<st
  const device=(x:Obj)=>{for(const k of ['disabled','portProfiles','optics','opticPn','net','hw'])if(x[k]!==undefined)x[k]=rename(x[k],k);};
  const refs=(v:any):void=>{if(Array.isArray(v)){v.forEach(refs);return;}if(!isObj(v))return;if(v.device===d.id&&typeof v.port==='string'&&to.get(v.port))v.port=to.get(v.port);Object.values(v).forEach(refs);};
  const before=JSON.stringify(d.net??null);
- device(d);refs(j.cables);refs(j.goals);
+ device(d);refs(j.cables);refs(j.goals);refs(j.handLinks); // links the learner is still connecting by hand wait on the board too
  if(Array.isArray(r.checks))for(const it of r.checks){const c=it?.check;if(!isObj(c))continue;refs(c);
   // a link's label names both ends, "A port ↔ B port": only this device's half is its own
   if(c.kind==='link'){if(typeof it.label==='string'){const h=it.label.split(' ↔ ');[c.a,c.b].forEach((e,i)=>{if(e?.device===d.id&&h[i])h[i]=inText(h[i]);});it.label=h.join(' ↔ ');}continue;}
@@ -108,7 +107,7 @@ function movePorts(j:Obj,d:Obj,r:Resolve,to:Map<string,string|null>,names:Map<st
    c.line=config(was);doubt=!!c.regex&&c.line===was&&names.size>0&&alias.some(a=>new RegExp(`\\b${a.was[0].slice(0,2)}|\\bfh`,'i').test(was));}
   const keys=typeof c.path==='string'?c.path.split('.') as string[]:[],last=keys.at(-1)??'';
   if(keys.length)c.path=keys.map((s,i)=>OWN_KEYS.has(keys[i-1])?s:slot(s)??s).join('.');
-  if(c.expect!==undefined)c.expect=rename(c.expect,/^\d+$/.test(last)?keys.at(-2)??'':OWN_KEYS.has(keys.at(-2)??'')?'name':last);
+  if(c.expect!==undefined)c.expect=rename(c.expect,OWN_KEYS.has(keys.at(-2)??'')?'name':/^\d+$/.test(last)?keys.at(-2)??'':last);
   // "P: TenGigE0/0/0/12 description to TenGigE…": the first name is the port the task is about, what follows may be the learner's text
   if(typeof it.label==='string')it.label=OWN_WORDS.has(last)?it.label.replace(/\b[A-Za-z]{2,} ?\d+(?:\/\d+)+(?:\.\d+)?/,(w:string)=>named(w)??w):inText(it.label);
   if(doubt&&typeof it.label==='string')it.label+=' (port numbers changed: this pattern may still ask for an old one)';
@@ -243,8 +242,10 @@ function fixedFans(j:Obj,d:Obj,was:number):void{
     the SFP+ slots Fo1–Fo4 become Fo5–Fo8, and Cu13–Cu16 become the SFP slots Fo1–Fo4. A Cat6 cable there stays plugged, in a 1000BASE-T SFP. */
 function srx1500Ports(j:Obj,d:Obj,r:Resolve):void{
  const used=(s:string)=>endsAt(j,d,s).length>0||configured(d,s),copper=['Cu13','Cu14','Cu15','Cu16'],sfp=['Fo1','Fo2','Fo3','Fo4'];
- const wired=copper.map((s,i)=>endsAt(j,d,s).length>0?sfp[i]:'').filter(Boolean),any=[...copper,...sfp].some(used);
+ const wired=copper.map((s,i)=>endsAt(j,d,s).length>0?sfp[i]:'').filter(Boolean),waiting=(Array.isArray(j.handLinks)?j.handLinks:[]) as Obj[],mine=(c:Obj)=>[c?.a,c?.b].some(e=>e?.device===d.id&&[...copper,...sfp].includes(e.port)),any=[...copper,...sfp].some(used)||waiting.some(h=>Array.isArray(h?.cables)&&h.cables.some(mine));
+ const later=waiting.flatMap(h=>(Array.isArray(h?.cables)?h.cables as Obj[]:[]).flatMap(c=>[c?.a,c?.b].filter(e=>e?.device===d.id&&copper.includes(e.port)).map(e=>({h,port:sfp[copper.indexOf(e.port)]}))));
  movePorts(j,d,r,new Map([...sfp.map((s,i)=>[s,`Fo${i+5}`] as const),...copper.map((s,i)=>[s,sfp[i]] as const)]));
  for(const x of [d,...faultCopies(j,d)])for(const s of wired)(x.optics??={})[s]='T1G';
+ for(const {h,port} of later)if(Array.isArray(h.modules)&&!h.modules.some((m:Obj)=>m?.end?.device===d.id&&m.end.port===port))h.modules.push({end:{device:d.id,port},module:'T1G'});
  if(any)note(j,d,'srx1500',`${d.name}: the SRX1500 now has its real ports, 12 × RJ-45, 4 × 1G SFP and 4 × 10G SFP+. Interface names, cables and settings are unchanged.${wired.length?` ${wired.length} copper cable${wired.length>1?'s':''} on ge-0/0/12–15 now use${wired.length>1?'':'s'} a 1000BASE-T SFP module.`:''}`);
 }

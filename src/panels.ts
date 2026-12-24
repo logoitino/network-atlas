@@ -1641,8 +1641,8 @@ function siteHardwareSpec(m:string|undefined):PanelSpec|undefined{
    const sfp=sfps(4,{x0:-10,pitch:12,conn:'SFP',name:i=>`ge-0/0/${11+i}`});
    const sp=sfps(4,{x0:44,pitch:14,conn:'SFP+',name:i=>`xe-0/0/${15+i}`});
    const svc:Jack[]=[{x:108,y:-9,w:9,h:7.5,type:'rj45',conn:'management',label:'fxp0 · Mgmt (RJ-45)'},{x:108,y:2,w:9,h:7.5,type:'rj45',conn:'management',label:'Console · RJ-45'}];
-   return rack({u:1,...JUN,model:'SRX1500 · 12 × 1GbE + 4 × 1G SFP + 4 × 10G SFP+ Firewall',view:'Front',jacks:[...cu,...sfp,...sp,...svc],extras:[...ledCol(-160,-10,3,7),{kind:'module',x:-142,y:14,w:60,h:8,fill:'#2b3035',text:'PIM 1 · PIM 2',label:'2 × Mini-PIM WAN module slots (modules noted, not separately cableable)'},{kind:'module',x:-70,y:14,w:30,h:8,fill:'#2b3035',text:'SSD',label:'SSD slot'}],fans:3,
-    note:'1RU Junos services gateway / OOB WAN firewall: 12 × 1GbE RJ-45 (ge-0/0/0–11) + 4 × 1G SFP (ge-0/0/12–15) + 4 × 10G SFP+ (xe-0/0/16–19), 2 Mini-PIM slots, SSD slot, dual AC PSUs (HPE SRX1500 overview).'});
+   return rack({u:1,...JUN,model:'SRX1500 · 12 × 1GbE + 4 × 1G SFP + 4 × 10G SFP+ Firewall',view:'Front',jacks:[...cu,...sfp,...sp,...svc],extras:[...ledCol(-160,-10,3,7),{kind:'module',x:-142,y:14,w:60,h:8,fill:'#2b3035',text:'PIM 1 · PIM 2',label:'2 × Mini-PIM WAN module slots (modules noted, not separately cableable)'}],rearExtras:[{kind:'module',x:27,y:-9,w:15,h:18,fill:'#2b3035',text:'',label:'SSD slot'}],fans:4,
+    note:'1RU Junos services gateway / OOB WAN firewall: 12 × 1GbE RJ-45 (ge-0/0/0–11) + 4 × 100M/1G SFP (ge-0/0/12–15) + 4 × 1/10G SFP+ (xe-0/0/16–19) and 2 Mini-PIM slots on the front; SSD slot, 4 fans and 2 PSU slots at the rear (Juniper SRX1500 chassis guide).'});
   }
   case 'asr9902':{
    // Odd ports are the top row, even the bottom (Cisco Live TECSPG-3204 slide 88; HIG figure 10: "Top ports support QSFP-DD").

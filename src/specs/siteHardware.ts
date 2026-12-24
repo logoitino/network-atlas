@@ -109,8 +109,8 @@ export const SITE_HARDWARE_SPECS:Record<string,DeviceSpec>={
   source:{title:'Juniper MX304 Universal Routing Platform Data Sheet',url:'https://www.juniper.net/us/en/products/routers/mx-series/mx304-universal-routing-platform-datasheet.html'},confidence:'approx'},
 
  'srx1500':{vendor:'Juniper',model:'SRX1500 Services Gateway',keys:['srx1500','juniper-srx-1500','juniper-srx1500'],sku:['SRX1500-SYS-JB-AC'],family:'SRX1500',osFamily:'Junos',licenceTiers:JUNOS_LIC,rackUnits:1,
-  psu:{slots:2,options:[{watts:400,type:'AC'}],redundancy:'1+1'},fans:{trays:3,hotSwap:true},
-  ports:[g(12,'RJ45',[0.01,0.1,1],{role:'1GbE RJ-45 security zones (ge-0/0/0–11)'}),g(4,'SFP',[1],{role:'1G SFP (ge-0/0/12–15)'}),g(4,'SFP+',[1,10],{role:'10G SFP+ WAN / uplink (xe-0/0/16–19)'})],
+  psu:{slots:2,options:[{watts:400,type:'AC'}],redundancy:'1+1'},fans:{trays:4,hotSwap:true},
+  ports:[g(12,'RJ45',[0.01,0.1,1],{role:'1GbE RJ-45 security zones (ge-0/0/0–11)'}),g(4,'SFP',[0.1,1],{role:'100M/1G SFP (ge-0/0/12–15)'}),g(4,'SFP+',[1,10],{role:'10G SFP+ WAN / uplink (xe-0/0/16–19)'})],
   firewall:{ipsGbps:9,interfaces:'12 × 1GbE RJ-45 + 4 × 1G SFP + 4 × 10G SFP+'},powerW:{typical:110,max:220},features:SRX_FEAT,
   notes:['1RU services gateway (12 × 1GbE RJ-45 + 4 × 1G SFP + 4 × 10G SFP+, dual PSU, Junos security zones & IPsec).','2 Mini-PIM slots (WAN modules), 1 SSD slot and 2 PSU slots; PIM/SSD modules are noted, not separately cableable.'],
   source:{title:'Juniper SRX1500 Services Gateway Data Sheet',url:'https://www.juniper.net/us/en/products/security/srx-series/srx1500-firewall-datasheet.html'},confidence:'datasheet',approx:['powerW']},
