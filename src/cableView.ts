@@ -1,5 +1,6 @@
 /* v40: 3D cable interaction — the view model behind the cable card and its actions (pure; the 3D scenes and the
    Builder share it). Hover a cable → cableView(); actions return a new board or a refusal reason, never throw. */
+import type {FitNeed} from './fitting.ts';
 import type {Board,Cable,Endpoint} from './board.ts';
 import {at,carrier} from './board.ts';
 import {linkDetail as linkDetailOf} from './hardware.ts';
@@ -71,10 +72,11 @@ function serviceCableView(b:Board,c:Cable):CableView{
 }
 
 export type CableAction={kind:'unplug';end?:'a'|'b'}|{kind:'type';type:CableType}|{kind:'label';label:string}|{kind:'replug';end:'a'|'b';to:Endpoint}|{kind:'trace'};
-export type CableResult={board?:Board;reason:string;/** after unplugging one end: the end still plugged (the cord hangs from it) */held?:Endpoint};
+export type CableResult={/** Manual fitting: the module this end needs before the cable goes in. */need?:FitNeed;board?:Board;reason:string;/** after unplugging one end: the end still plugged (the cord hangs from it) */held?:Endpoint};
 
 /** Apply a cable-card action. Unplugging one end frees the link (the other end keeps the cord, reported as `held`). */
-export function applyCableAction(b:Board,id:string,act:CableAction):CableResult{
+/** `plug` is how an end goes in: plugCable fits the modules itself, manualPlug (fitting.ts) refuses and names the module needed. */
+export function applyCableAction(b:Board,id:string,act:CableAction,plug:(b:Board,a:Endpoint,z:Endpoint,t:CableType)=>ReturnType<typeof plugCable>&{need?:FitNeed}=plugCable):CableResult{
  const c=b.cables.find(x=>x.id===id)??b.serviceCables?.find(x=>x.id===id);if(!c)return {reason:'That cable is no longer on the board.'};
  if(c.media==='console'||c.media==='power')return applyServiceAction(b,c,act);
  const rest={...b,cables:b.cables.filter(x=>x.id!==id)};
@@ -85,7 +87,7 @@ export function applyCableAction(b:Board,id:string,act:CableAction):CableResult{
   case 'label':{const t=act.label.trim().slice(0,80);return {board:{...b,cables:b.cables.map(x=>x.id===id?(t?{...x,label:t}:(()=>{const {label:_l,...r}=x;void _l;return r;})()):x)},reason:t?`Label set: ${t}`:'Label cleared (the printed TIA-606 label is used).'};}
   case 'type':{if(act.type===c.type)return {board:b,reason:'Same cable type.'};
    for(const e of [c.a,c.b]){const ok=acceptsCable(rest,e,act.type);if(!ok.ok)return {reason:`${CABLE_TYPES[act.type].label} does not fit ${nm(e)}: ${ok.reason}`};}
-   const r=plugCable(rest,c.a,c.b,act.type);if(!r.board)return {reason:r.reason};
+   const r=plug(rest,c.a,c.b,act.type);if(!r.board)return {reason:r.reason};
    // keep the cable's identity, label and routing metadata; only the type (and anything plugCable seated) changes
    const nc=r.board.cables.find(x=>!rest.cables.includes(x));
    return {board:{...r.board,cables:r.board.cables.map(x=>x===nc?{...c,type:act.type,media:nc.media}:x)},reason:`Swapped to ${CABLE_TYPES[act.type].label}.${r.seated.length?` Seated ${r.seated.join(', ')}.`:''}`};}
@@ -94,7 +96,7 @@ export function applyCableAction(b:Board,id:string,act:CableAction):CableResult{
    if(cableAtEnd(rest,act.to))return {reason:`${nm(act.to)} already has a cable.`};
    const t=c.type;if(!t)return {reason:'Pick a cable type first.'};
    const ok=acceptsCable(rest,act.to,t);if(!ok.ok)return {reason:`${CABLE_TYPES[t].label} does not fit ${nm(act.to)}: ${ok.reason}`};
-   const r=act.end==='a'?plugCable(rest,act.to,keep,t):plugCable(rest,keep,act.to,t);if(!r.board)return {reason:r.reason};
+   const r=act.end==='a'?plug(rest,act.to,keep,t):plug(rest,keep,act.to,t);if(!r.board)return {reason:r.reason,...(r.need?{need:r.need}:{})};
    const nc=r.board.cables.find(x=>!rest.cables.includes(x));
    return {board:{...r.board,cables:r.board.cables.map(x=>x===nc?{...c,a:act.end==='a'?act.to:c.a,b:act.end==='b'?act.to:c.b,media:nc.media}:x)},reason:`Moved the ${nm(from)} end to ${nm(act.to)}.`};}
  }

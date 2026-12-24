@@ -10,6 +10,7 @@
 .module-picker p{margin:0}.module-picker header{display:flex;justify-content:space-between;gap:10px}
 .module-picker header strong{display:block;font-size:15px}.module-picker header span{font-size:12px;color:#53666f}
 .module-picker button{min-height:28px;padding:0 12px;border-radius:7px;border:1px solid #c6d3d9;background:#fff;color:#182a33;font:600 12px/1 system-ui,sans-serif;cursor:pointer}
+.module-picker button:hover:not([disabled]){background:#f1f6f8;color:#182a33}.module-picker button.primary:hover:not([disabled]){background:#0b583f;color:#fff}.module-picker .mp-learn:hover:not([disabled]){background:none;color:#1e40af}
 .module-picker button.primary{min-height:34px;background:#0f6e50;border-color:#0f6e50;color:#fff}
 .module-picker button:disabled{opacity:.45;cursor:not-allowed}
 .module-picker .mp-x{min-height:28px;width:28px;padding:0;border:0;font-size:18px;color:#53666f}
@@ -35,7 +36,7 @@
 
 /* tray section */
 .tray-modules-head{flex:none;display:grid;align-content:center;gap:6px;padding:4px 8px;max-width:240px}.tray-grid .tray-modules-head{grid-column:1/-1;max-width:none}
-.tray-modules-head .tray-learn{justify-self:start;min-height:24px;padding:0;border:0;background:none;color:#1d4ed8;font:600 12px/1 system-ui,sans-serif}.tray-modules-head .tray-learn:hover{background:none;color:#1e40af}
+.tray-modules-head .tray-learn{justify-self:start;min-height:24px;padding:0;border:0;background:none;color:#1d4ed8;font:600 12px/1 system-ui,sans-serif}.tray-modules-head .tray-learn:hover:not([disabled]){background:none;color:#1e40af}
 .dtray-module .mod-glyph{width:44px;height:18px;flex:none}.dtray-module.is-idle{opacity:.55}
 
 /* #optics page. The shell behind workspaces is dark, so the page paints its own light sheet edge to edge.
@@ -44,28 +45,28 @@
 .optics-guide :is(h1,h2,h3,p,ul,ol,dl,dd){margin:0}.optics-guide :is(ul,ol){padding:0;list-style:none}
 .optics-guide h1{font-size:22px;line-height:1.2}.optics-guide h2{font-size:18px;line-height:1.3}.optics-guide h3{font-size:13px}
 .optics-guide button{min-height:32px;padding:0 13px;border-radius:7px;border:1px solid #c6d3d9;background:#fff;color:#182a33;font:600 12px/1.2 system-ui,sans-serif;cursor:pointer}
-.optics-guide button:hover{background:#f1f6f8;color:#182a33}.optics-guide button.primary:hover{background:#0b583f;color:#fff}
+.optics-guide button:hover:not([disabled]){background:#f1f6f8;color:#182a33}.optics-guide button.primary:hover:not([disabled]){background:#0b583f;color:#fff}
 .optics-guide button.primary{min-height:34px;background:#0f6e50;border-color:#0f6e50;color:#fff}
 .optics-guide :is(button,input,summary,a):focus-visible{outline:2px solid #2563eb;outline-offset:2px}
 .og-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}.og-head p{margin-top:4px;color:#42555e}
 .og-tabs{display:flex;gap:6px;margin:16px 0;overflow-x:auto;border-bottom:1px solid #dce6ea}.og-tabs button{flex:none;border:0;border-radius:0;background:none;color:#42555e;font-size:13px;min-height:34px;border-bottom:2px solid transparent}
-.og-tabs button:hover{background:none;color:#14232b}.og-tabs button[aria-selected=true]{background:none;color:#0b4f39;border-bottom-color:#0f6e50}
+.optics-guide .og-tabs button:hover:not([disabled]){background:none;color:#14232b}.og-tabs button[aria-selected=true]{background:none;color:#0b4f39;border-bottom-color:#0f6e50}
 .og-learn{display:grid;grid-template-columns:240px minmax(0,1fr);gap:28px;align-items:start}
 .og-learn nav{position:sticky;top:12px;display:grid;gap:8px}.og-learn nav>p{font-size:12px;color:#53666f}
 .og-learn nav li button{width:100%;display:flex;align-items:center;gap:9px;text-align:left;border:0;background:none;font-weight:500;font-size:13px;min-height:34px;padding:0 8px}
-.og-learn nav li button[aria-current]{background:#e8f3ee;font-weight:600}.og-learn nav li span{flex:none;width:20px;height:20px;border-radius:999px;display:grid;place-items:center;background:#e2eaed;font:600 11px/1 system-ui,sans-serif}.og-learn nav li .done span{background:#0f6e50;color:#fff}
+.og-learn nav li button[aria-current],.optics-guide .og-learn nav li button[aria-current]:hover:not([disabled]){background:#e8f3ee;font-weight:600}.og-learn nav li span{flex:none;width:20px;height:20px;border-radius:999px;display:grid;place-items:center;background:#e2eaed;font:600 11px/1 system-ui,sans-serif}.og-learn nav li .done span{background:#0f6e50;color:#fff}
 .og-lesson{display:grid;gap:16px;max-width:720px}.og-lesson>header{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.og-lesson>header span{font-size:12px;color:#53666f}
 .og-idea{font-size:15px;line-height:1.5;color:#0b4f39;font-weight:600}
 .og-points{display:grid;gap:8px}.og-points li{position:relative;padding-left:16px}.og-points li::before{content:'';position:absolute;left:2px;top:8px;width:5px;height:5px;border-radius:999px;background:#7fa99a}
-.og-art{width:100%;max-width:520px;height:auto}.og-art .t1{font:600 12px system-ui,sans-serif;fill:#14232b}.og-art .t2{font:400 11px system-ui,sans-serif;fill:#53666f}
+.og-artbox{overflow-x:auto}.og-art{min-width:520px;width:100%;max-width:520px;height:auto}.og-art .t1{font:600 12px system-ui,sans-serif;fill:#14232b}.og-art .t2{font:400 11px system-ui,sans-serif;fill:#53666f}
 .og-table{overflow-x:auto}.optics-guide table{border-collapse:collapse;width:100%;font-size:12px}.optics-guide caption{text-align:left;font-weight:600;padding-bottom:6px;font-size:13px}
 .optics-guide :is(th,td){text-align:left;padding:7px 12px 7px 0;border-bottom:1px solid #e3ebee;vertical-align:top}.optics-guide thead th{color:#53666f;font-weight:600}
 .og-versus h3,.og-check h3{margin-bottom:8px}.og-versus dl{display:grid;gap:8px}.og-versus dt{font-weight:600}.og-versus dt span{font-weight:400;color:#53666f}.og-versus dd{color:#33454d}
 .og-check{padding:14px;border-radius:10px;background:#f6fafb;border:1px solid #d9e4e8}.og-check>div{display:grid;gap:6px;margin-top:10px}.og-check button{text-align:left;min-height:34px;padding:7px 12px;font-weight:500;line-height:1.35}
-.og-check button.ok{background:#e3f5ec;border-color:#2b946e;color:#0a4d36}.og-check button.bad{background:#fdecea;border-color:#d45b52;color:#7a1f19}.og-why{margin-top:10px!important}.og-why.ok{color:#0b5e43}.og-why.bad{color:#7a1f19}
+.og-check button.ok,.optics-guide .og-check button.ok:hover:not([disabled]){background:#e3f5ec;border-color:#2b946e;color:#0a4d36}.og-check button.bad,.optics-guide .og-check button.bad:hover:not([disabled]){background:#fdecea;border-color:#d45b52;color:#7a1f19}.og-why{margin-top:10px!important}.og-why.ok{color:#0b5e43}.og-why.bad{color:#7a1f19}
 .og-lesson footer{display:flex;gap:8px;flex-wrap:wrap}.og-src{font-size:11px;color:#5b6b73}.og-src a{color:#1d4ed8}
 .og-ask{display:grid;gap:14px}.og-ask fieldset{border:0;margin:0;padding:0;display:flex;gap:6px;flex-wrap:wrap}.og-ask legend{font-weight:600;margin-bottom:6px;padding:0}
-.og-ask button,.og-pills button{min-height:28px;border-radius:999px}.og-check button[aria-pressed]:hover{color:inherit}.og-ask button[aria-pressed=true],.og-pills button[aria-pressed=true],:is(.og-ask,.og-pills) button[aria-pressed=true]:hover{background:#0f6e50;border-color:#0f6e50;color:#fff}
+.og-ask button,.og-pills button{min-height:28px;border-radius:999px}.og-ask button[aria-pressed=true],.og-pills button[aria-pressed=true],.optics-guide :is(.og-ask,.og-pills) button[aria-pressed=true]:hover:not([disabled]){background:#0f6e50;border-color:#0f6e50;color:#fff}
 .og-pills{display:flex;gap:6px;flex-wrap:wrap}
 .og-answer{margin:18px 0;padding:16px;border-radius:12px;background:#f1f8f5;border:1px solid #cbe3d9;display:grid;gap:8px}.og-answer dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}.og-answer dt{font-size:11px;color:#53666f}.og-answer dd{font-weight:500}
 .og-second{padding-top:8px;border-top:1px solid #cbe3d9}
@@ -76,4 +77,6 @@
 .og-devs{margin-top:18px}.og-devs ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:4px 24px;margin-top:6px!important}.og-devs li{padding:7px 0;border-bottom:1px solid #eef3f5}.og-devs :is(b,small){display:block}
 @media (max-width:860px){.optics-guide{padding:14px 14px 40px}.og-learn{grid-template-columns:1fr;gap:18px}.og-learn nav{position:static}.og-learn nav ol{display:flex;overflow-x:auto;gap:4px}.og-learn nav li{flex:none}.og-two{grid-template-columns:1fr;gap:18px}}
 
-.fit-plan p{margin:0;font-size:12px;line-height:1.45}.g2-byhand button{min-height:24px;padding:0;border:0;background:none;color:#1d4ed8;font:600 12px/1 system-ui,sans-serif;cursor:pointer}.g2-byhand button:hover{background:none;color:#1e40af}
+.fit-plan p{margin:0;font-size:12px;line-height:1.45}.g2-byhand button{min-height:24px;padding:0;border:0;background:none;color:#1d4ed8;font:600 12px/1 system-ui,sans-serif;cursor:pointer}.g2-byhand button:hover:not([disabled]){background:none;color:#1e40af}
+
+.byhand-resume{position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:12;display:flex;align-items:center;gap:10px;flex-wrap:wrap;max-width:min(560px,calc(100% - 24px));padding:10px 12px;border-radius:12px;background:#fff;border:1px solid #cfdbe0;color:#14232b;font-size:13px;box-shadow:0 10px 28px rgba(15,30,38,.18)}.byhand-resume p{margin:0;flex:1 1 220px}.byhand-resume button{min-height:32px;font-size:12px}

@@ -3,7 +3,7 @@
    Compatibility itself is not decided here: acceptsCable / plugCable (liveGuide.ts) and opticsForPort (hardware.ts) stay the
    single source, so the picker can never offer something the link engine refuses. */
 import {at,ports,CABLE_TYPES,type Board,type Cable,type CableType,type Device,type Endpoint} from './board.ts';
-import {cageClass,interoperable,portOptic} from './cabling.ts';
+import {BREAKOUT,cageClass,interoperable,portOptic} from './cabling.ts';
 import {opticsForPort,type OpticKind} from './hardware.ts';
 import {acceptsCable,plugCable} from './liveGuide.ts';
 import {META_SLOTS,panelSpec} from './panels.ts';
@@ -35,7 +35,31 @@ export function fitNeed(b:Board,e:Endpoint,type:CableType,peer?:Endpoint|null):F
  const d=at(b,e.device),cage=d&&cageOf(d,e.port);if(!d||!cage)return;
  const acc=acceptsCable(b,e,type);if(!acc.ok||!acc.optic)return;
  /* Cat5e is not specified for 10GBASE-T: the module that goes with it is the 1G one */
- return needOf(b,e,cage,type==='cat5e-ethernet'&&acc.optic==='T10G'&&acc.choices?.includes('T1G')?'T1G':acc.optic,peer);
+ return needOf(b,e,cage,type==='cat5e-ethernet'&&acc.optic==='T10G'&&acc.choices?.includes('T1G')?'T1G':partnerOf(b,e,acc.optic,type,peer),peer);
+}
+/** The module in a cage, set on a copy of the board: every suggestion is tried on the real link rules before it is offered. */
+const seatOn=(b:Board,e:Endpoint,kind:OpticKind):Board=>({...b,devices:b.devices.map(d=>d.id===e.device?{...d,optics:{...d.optics,[e.port]:kind}}:d)});
+const clear=(b:Board,...es:(Endpoint|null|undefined)[]):Board=>({...b,cables:b.cables.filter(c=>!es.some(e=>e&&on(c,e)))});
+/** The usual module for this cable, unless the far end already holds something it does not talk to (a GPON OLT needs an ONT). */
+function partnerOf(b:Board,e:Endpoint,want:OpticKind,type:CableType,peer?:Endpoint|null):OpticKind{
+ const far=peer&&at(b,peer.device),d=at(b,e.device);if(!far||!d||!cageOf(far,peer.port)||isCableEnd(want))return want;
+ const m=seatedModule(far,peer.port);if(m==='empty'||modulesPair(want,m))return want;
+ return opticsForPort(d,e.port).find(o=>o!=='empty'&&!isCableEnd(o)&&modulesPair(o,m)&&(a=>a.ok&&(!a.optic||a.optic===o))(acceptsCable(seatOn(clear(b,e),e,o),e,type)))??want;
+}
+/** '' when the link engine takes this module with this cable here (and links it to the far end, when known), else its reason. */
+function engineProblem(b:Board,e:Endpoint,kind:OpticKind,cable:CableType,peer?:Endpoint|null):string{
+ const own=isCableEnd(kind),b0=clear(b,e,peer),s=own?b0:seatOn(b0,e,kind),acc=acceptsCable(s,e,cable);
+ if(!acc.ok)return acc.reason;if(!own&&acc.optic&&acc.optic!==kind)return `Does not take the ${CABLE_TYPES[cable].label}.`;
+ const far=peer&&at(b,peer.device);if(!far)return '';
+ if(own||!cageOf(far,peer.port)||seatedModule(far,peer.port)!=='empty'){const r=manualPlug(s,e,peer,cable);return r.board?'':r.reason;}
+ let last=`Nothing that fits ${portTitle(far,peer.port)} (${cageOf(far,peer.port)}) links with this module.`;
+ for(const o of opticsForPort(far,peer.port)){if(o==='empty'||isCableEnd(o)||!modulesPair(kind,o))continue;const r=manualPlug(seatOn(s,peer,o),e,peer,cable);if(r.board)return '';last=r.reason;}
+ return last;
+}
+/** Both ends are seated: does the cable link them? '' or the engine's reason. Used before the picker says "plug the cable". */
+export function pairProblem(b:Board,e:Endpoint,peer:Endpoint,type:CableType):string{
+ const far=at(b,peer.device);if(!far||cageOf(far,peer.port)&&seatedModule(far,peer.port)==='empty')return '';
+ const r=manualPlug(clear(b,e,peer),e,peer,type);return r.board||r.need?'':r.reason;
 }
 function needOf(b:Board,e:Endpoint,cage:string,want:OpticKind,peer?:Endpoint|null):FitNeed|undefined{
  const d=at(b,e.device)!,far=peer?at(b,peer.device):undefined,speedG=speedHere(want==='empty'?'SR':want,d,e.port,far&&peer?{d:far,p:peer.port}:undefined);
@@ -45,6 +69,10 @@ function needOf(b:Board,e:Endpoint,cage:string,want:OpticKind,peer?:Endpoint|nul
 }
 /** plugCable without the helping hand: the cable goes in only when both cages already hold what it needs. */
 export function manualPlug(b:Board,a:Endpoint,z:Endpoint,type:CableType):ReturnType<typeof plugCable>&{need?:FitNeed}{
+ const r=plugOnce(b,a,z,type);if(!r.need)return r;
+ const back=plugOnce(b,z,a,type);return back.board?back:r; /* the engine gives a PON link a direction; which end was plugged first is not the learner's mistake */
+}
+function plugOnce(b:Board,a:Endpoint,z:Endpoint,type:CableType):ReturnType<typeof plugCable>&{need?:FitNeed}{
  const r=plugCable(b,a,z,type);if(!r.board)return r;
  for(const [e,peer] of [[a,z],[z,a]] as const){const d=at(b,e.device),after=at(r.board,e.device),cage=d&&cageOf(d,e.port);if(!d||!after||!cage)continue;
   const want=after.optics?.[e.port];if(!want||want===d.optics?.[e.port])continue;
@@ -70,6 +98,8 @@ export function cableForModule(kind:string):CableType|undefined{
  const s=(SFP_OPTICS as Record<string,{mode:string}>)[kind];
  return s?.mode==='mmf'?'om4-lc-lc':s?.mode==='smf'?'os2-lc-lc':s?.mode==='gpon'?'os2-sc-apc':s?.mode==='copper'?'cat6a-ethernet':undefined;
 }
+/** The cable to plug, in words. The MPO-16 single-mode trunk of a DR8 is drawn with the lab's MPO-12 trunk, so say both. */
+export function cableWords(kind:string,connector=''):string{const c=cableForModule(kind);return !c?connector:/^MPO-16/.test(connector)&&/^mpo12-os2/.test(c)?`Single-mode MPO-16 trunk (the lab uses its ${CABLE_TYPES[c].label})`:CABLE_TYPES[c].label;}
 /** Reach in metres of a module on the fibre it is made for, at the speed it runs. */
 export const moduleReach=(kind:string,speedG:number):number|undefined=>kind==='empty'?undefined:opticReachOn(kind,FIBRE_OF(typeOf(kind,speedG),kind),speedG);
 export const metres=(m:number)=>m>=1000?`${+(m/1000).toFixed(1)} km`:`${+m.toFixed(1)} m`;
@@ -81,7 +111,7 @@ export function familyOf(kind:string):Family{
  if(/PON/.test(kind))return 'pon';if(/^QSA/.test(kind))return 'adapter';if(/-BO$/.test(kind))return 'breakout';
  if(/^(DAC|ACC)/.test(kind))return 'dac';if(/^AEC/.test(kind))return 'aec';if(/^AOC/.test(kind))return 'aoc';if(/^T\d+G$/.test(kind))return 'copper';
  if(/^(CWDM10|CWDM25|DWDM)/.test(kind))return 'wdm';if(/^ZRP?-\d/.test(kind))return 'coherent';if(/^BIDI|^SR42/.test(kind))return 'bidi';if(/^BX/.test(kind))return 'bx';
- if(/^Z[RX]/.test(kind))return 'zr';if(/^ER|^4WDM40/.test(kind))return 'er';if(/LR|^LX/.test(kind))return 'lr';if(/FR|CWDM4|DR4P|XDR4/.test(kind))return 'fr';if(/DR|PSM4/.test(kind))return 'dr';
+ if(/^Z[RX]/.test(kind))return 'zr';if(/^ER|^4WDM40/.test(kind))return 'er';if(/LR|^LX/.test(kind))return 'lr';if(kind==='CWDM4')return 'dr'/* the OCP version: 500 m; CWDM4-2K is the 2 km one */;if(/FR|CWDM4|DR4P|XDR4/.test(kind))return 'fr';if(/DR|PSM4/.test(kind))return 'dr';
  return 'multimode';
 }
 /** Why a technician picks this family, and what it costs them. One line each, used by the picker, the guide and the lessons. */
@@ -91,11 +121,11 @@ export const FAMILY_WHY:Record<Family,{pick:string;cost:string}>={
  aoc:{pick:'Fiber with the modules bonded on: light, thin and no connector to clean.',cost:'Fixed length, and one fault means replacing the whole cable.'},
  copper:{pick:'Puts an RJ-45 jack into a module cage, so it can meet ordinary copper Ethernet.',cost:'Runs warmer than an optical module, and 10G copper modules stop at about 30 m.'},
  multimode:{pick:'The usual choice inside a building: low-cost 850 nm light on multimode fiber.',cost:'Reach drops as speed rises, and it needs multimode fiber.'},
- bidi:{pick:'Uses two colors of light on multimode fiber, so it needs fewer fibers than the SR versions.',cost:'Only links with the same BiDi type at the other end.'},
+ bidi:{pick:'Uses two colors of light on multimode fiber, so each fiber carries twice as much.',cost:'Only links with the same BiDi type at the other end.'},
  dr:{pick:'Up to 500 m of single-mode fiber, the usual next step when multimode runs out.',cost:'The versions with several lanes (PSM4, DR4, DR8) need an MPO connector instead of LC.'},
  fr:{pick:'Up to 2 km of single-mode, enough for a campus or a large data center.',cost:'More than you need inside one room.'},
  lr:{pick:'The standard step for 10 km of single-mode fiber.',cost:'Costs more than a short-reach module on a run that both can cover.'},
- bx:{pick:'Uses one strand of single-mode fiber instead of two, for up to 10 km.',cost:'The two ends are different parts (U and D) and must be used as a pair.'},
+ bx:{pick:'Uses one strand of single-mode fiber instead of two, for up to 10 km.',cost:'The two ends are different parts (U and D) and must be used as a pair. The lab draws it with a normal duplex cord.'},
  er:{pick:'About 40 km of single-mode fiber.',cost:'The light can be too strong for a short run: check receive power and add an attenuator if needed.'},
  zr:{pick:'70 to 80 km of single-mode fiber.',cost:'Too much light for a short run without an attenuator.'},
  coherent:{pick:'Carries 400G or 800G between cities on one wavelength of a DWDM system.',cost:'The most power and the highest price. Only worth it for long distances.'},
@@ -116,7 +146,9 @@ function speedHere(kind:string,d:Device,p:string,peer?:{d:Device;p:string}):numb
  return Math.max(...(both.length?both:mine.length?mine:[1]));
 }
 /** Two modules that form a working link: the same type, an interoperable one, a BiDi pair, or an SFP facing its QSA adapter. */
-export function modulesPair(a:string,z:string):boolean{const pair=(SFP_OPTICS as Record<string,{pair?:string}>)[a]?.pair;return pair?pair===z:interoperable(a,z)||qsaInner(a)===z||qsaInner(z)===a;}
+export function modulesPair(a:string,z:string):boolean{
+ const pon=/^(X?GS?PON|GPON)-(OLT|ONT|ONU)$/,x=pon.exec(a),y=pon.exec(z);if(x||y)return Boolean(x&&y&&x[1]===y[1]&&(x[2]==='OLT')!==(y[2]==='OLT')); /* PON: the provider side only talks to a subscriber side */
+ const pair=(SFP_OPTICS as Record<string,{pair?:string}>)[a]?.pair;return pair?pair===z:interoperable(a,z)||qsaInner(a)===z||qsaInner(z)===a;}
 /** Can the far port hold something that links with `kind`? '' when it can, else the reason. */
 function peerProblem(kind:string,d:Device,p:string,far:Device,fp:string):string{
  const name=portTitle(far,fp),c=physicalPortForSlot(far,fp)?.connector;
@@ -146,12 +178,14 @@ export function moduleOptions(b:Board,e:Endpoint,ctx:{peer?:Endpoint|null;/** ca
    :peer?peerProblem(kind,d,e.port,peer.d,peer.p):'';
   if(no){ruledOut.push({...o,why:no});continue;}
   if(lengthM!==undefined&&known&&reachM!==undefined&&lengthM>reachM){ruledOut.push({...o,why:`Reaches ${metres(reachM)}; this run is ${metres(lengthM)}.`});continue;}
+  const refused=cable||ctx.type?engineProblem(b,e,kind,ctx.type??cable!,ctx.peer):'';
+  if(refused){ruledOut.push({...o,why:refused});continue;}
   fits.push(o);
  }
  // no far end chosen yet: an RJ-45 module, a PON optic or an adapter is only right for a particular partner, so it never leads
  const odd=(o:ModuleOption)=>!peer&&!ctx.type&&o.family==='copper'?1:0,tight=(o:ModuleOption)=>lengthM!==undefined&&!known&&o.reachM!==undefined&&lengthM>o.reachM?1:0;
  const special=(o:ModuleOption)=>TIER[o.family]>=TIER.wdm?1:0;
- fits.sort((x,y)=>odd(x)-odd(y)||tight(x)-tight(y)||special(x)-special(y)||y.speedG-x.speedG||TIER[x.family]-TIER[y.family]||(x.powerW??0)-(y.powerW??0));
+ fits.sort((x,y)=>odd(x)-odd(y)||tight(x)-tight(y)||special(x)-special(y)||y.speedG-x.speedG||TIER[x.family]-TIER[y.family]||mpo(x.connector)-mpo(y.connector)||(x.powerW??0)-(y.powerW??0));
  return {fits,ruledOut,...(lengthM!==undefined?{lengthM,lengthKnown:known}:{})};
 }
 const on=(c:Cable,e:Endpoint)=>(c.a.device===e.device&&c.a.port===e.port)||(c.b.device===e.device&&c.b.port===e.port);
@@ -166,13 +200,15 @@ export function whyFirst(c:ModuleChoice):string{
 export const DISTANCES:{id:string;label:string;m:number}[]=[{id:'rack',label:'Same rack (2 m)',m:2},{id:'row',label:'Same row (20 m)',m:20},{id:'room',label:'Same room (80 m)',m:80},{id:'building',label:'Same building (400 m)',m:400},{id:'campus',label:'Campus (2 km)',m:2000},{id:'metro',label:'Across town (10 km)',m:10000},{id:'region',label:'Between towns (40 km)',m:40000},{id:'long',label:'Long haul (80 km)',m:80000}];
 
 /** Catalogue view of the same question, without a board: which module types do this speed over this distance? */
+/** Between two modules that both reach, the one on an ordinary LC pair is simpler to cable than a multi-fiber MPO. */
+const mpo=(connector:string)=>/MPO/.test(connector)?1:0;
 export type TypeAdvice={type:OpticType;family:Family;reachM:number;fibre:string;ok:boolean;why:string;note:string};
 export function adviseTypes(speedG:number,distanceM:number,types:readonly OpticType[]):TypeAdvice[]{
  const rows=types.filter(t=>t.speedG===speedG&&t.engineKind&&!/PON/.test(t.engineKind)).map((t):TypeAdvice=>{
   const family=familyOf(t.engineKind!),[fibre,reachM]=Object.entries(t.reach).sort((a,b)=>b[1]-a[1])[0]??['',0],ok=distanceM<=reachM,W=FAMILY_WHY[family];
   return {type:t,family,reachM,fibre,ok,why:ok?W.pick:`Reaches ${metres(reachM)}, short of ${metres(distanceM)}.`,note:W.cost};});
  const sp=(r:TypeAdvice)=>TIER[r.family]>=TIER.wdm?1:0;
- return rows.sort((a,b)=>Number(b.ok)-Number(a.ok)||sp(a)-sp(b)||TIER[a.family]-TIER[b.family]||Number(/RHS/.test(a.type.id))-Number(/RHS/.test(b.type.id))||a.type.powerW-b.type.powerW||a.reachM-b.reachM);
+ return rows.sort((a,b)=>Number(b.ok)-Number(a.ok)||sp(a)-sp(b)||TIER[a.family]-TIER[b.family]||Number(/RHS/.test(a.type.id))-Number(/RHS/.test(b.type.id))||mpo(a.type.connector)-mpo(b.type.connector)||a.type.powerW-b.type.powerW||a.reachM-b.reachM);
 }
 
 // ------------------------------------------------------------------------------------------------ guide steps
@@ -212,7 +248,9 @@ export function takeApart(b:Board,cables:readonly Cable[]):{board:Board;taken:Ta
 /** Put back whatever the learner has not connected yet; their own cables and modules stay as they are. */
 export function putBack(b:Board,t:TakenApart):Board{
  const todo=t.cables.filter(c=>at(b,c.a.device)&&at(b,c.b.device)&&!b.cables.some(x=>x.id===c.id||on(x,c.a)&&on(x,c.b)));if(!todo.length)return b;
- const own=b.cables.filter(x=>!todo.some(c=>on(x,c.a)||on(x,c.b))); /* a wrong cable on the guide's port gives way, as with any "Do it for me" */
+ const head=(c:Cable,e:Endpoint)=>{const d=at(b,e.device),k=d&&cageClass(d,e.port),bo=c.type&&BREAKOUT[c.type];return Boolean(k&&bo&&bo.head.includes(k));};
+ const clash=(x:Cable,c:Cable)=>[c.a,c.b].some(e=>on(x,e)&&!(x.type===c.type&&head(c,e))); /* legs of one breakout share its fast end */
+ const own=b.cables.filter(x=>!todo.some(c=>clash(x,c))); /* a wrong cable on the guide's port gives way, as with any "Do it for me" */
  const mods=t.modules.filter(m=>todo.some(c=>on(c,m.end)));
  return {...b,cables:[...own,...todo],devices:b.devices.map(d=>{const mine=mods.filter(m=>m.end.device===d.id);if(!mine.length)return d;const optics={...d.optics},opticPn={...d.opticPn};for(const m of mine){optics[m.end.port]=m.module;if(m.pn)opticPn[m.end.port]=m.pn;else delete opticPn[m.end.port];}return {...d,optics,...(Object.keys(opticPn).length||d.opticPn?{opticPn}:{})};})};
 }

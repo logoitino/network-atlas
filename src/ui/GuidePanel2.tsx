@@ -78,6 +78,9 @@ export function GuidePanel2({fit,extra,completion,howTo:howToIn,board,level,onBo
     "Do it for me" then really connects them, and the step counts as theirs again. */
  const built=useMemo(()=>fit&&shown&&learnerCables(shown)&&p?.done.has(shown.id)&&p.pre.has(shown.id)?stepCables(board,shown):[],[shown?.id,board.cables,p]); // eslint-disable-line react-hooks/exhaustive-deps
  const cableStep=fit&&p&&!Object.keys(byHand).length&&[...p.done].every(x=>p.pre.has(x))&&!(shown&&learnerCables(shown))?steps.find(s=>learnerCables(s)&&p.pre.has(s.id)):undefined;
+ /* the links came back by themselves (Ctrl+Z): the step is as the guide built it again, so it earns no credit */
+ useEffect(()=>{if(!p)return;const back=Object.keys(byHand).filter(id=>byHand[id].cables.every(c=>board.cables.some(x=>x.id===c.id)));if(!back.length)return;
+  const next={...byHand};for(const id of back)delete next[id];setByHand(next);const undone=back.filter(id=>!p.assisted.has(id));if(undone.length)g.setProgress({...p,done:new Set([...p.done,...undone]),pre:new Set([...p.pre,...undone])});},[board.cables]); // eslint-disable-line react-hooks/exhaustive-deps
  function connectMyself(s:GuideStep){const cs=stepCables(board,s);if(!cs.length||!p)return;const {board:nb,taken}=takeApart(board,cs);setByHand({...byHand,[s.id]:taken});setViewId(s.id);
   const drop=(x:Set<string>)=>new Set([...x].filter(i=>i!==s.id));g.setProgress({...p,done:drop(p.done),pre:drop(p.pre)});onBoard(nb,`Unplugged ${cs.length} link${cs.length===1?'':'s'}. Connect ${cs.length===1?'it':'them'} by hand, or press Do it for me. Ctrl+Z brings ${cs.length===1?'it':'them'} back.`);}
  useEffect(()=>{if(allDone)onComplete?.();},[allDone]); // eslint-disable-line react-hooks/exhaustive-deps

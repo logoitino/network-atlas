@@ -135,7 +135,7 @@ export const WHY:WhyEntry[]=[
  W('optic-reach','Why this optic','physical',
   ['The optic is the little light module in the port; it must match the distance and the fiber.','Wrong optic = no link, even with a perfect cable.'],
   ['SR for short multimode runs, LR for single-mode up to 10 km, DAC copper for a few metres inside a rack (cheapest, lowest power).','A DAC across the room will not reach; an LR optic on multimode overloads or fails.'],
-  ['Budget the link: transmit power − fiber loss (dB/km) − connector/splice loss must stay above receiver sensitivity with margin (typically about 3 dB); DAC/AOC trade reach for cost and power per port.','Over budget the link flaps with FEC errors; too hot (LR into a short patch) can saturate the receiver — use an attenuator.'],'optics-101'),
+  ['Budget the link: transmit power − fiber loss (dB/km) − connector/splice loss must stay above receiver sensitivity with margin (typically about 3 dB); DAC/AOC trade reach for cost and power per port.','Over budget the link flaps with FEC errors; too hot (a 40–80 km ER or ZR optic on a short patch) can saturate the receiver — use an attenuator.'],'optics-101'),
  W('patch-panel','Why a patch panel','physical',
   ['The long cable from each desk ends on a panel; short patch cords connect the panel to the switch.','Without it, every move means re-running long cables and the rack becomes a tangle.'],
   ['The permanent link (wall to panel) is tested once and never touched; changes happen with patch cords. This is TIA-568 structured cabling.','Plugging horizontal cable straight into switches stresses the solid core and makes swaps risky.'],

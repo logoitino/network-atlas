@@ -36,9 +36,19 @@ test('v72: every model in the library: an empty cage always asks for a module, a
   for(const p of ports(b.devices[0])){const c=cageOf(b.devices[0],p);if(c&&!by.has(c))by.set(c,p);}
   for(const [,p] of by)for(const t of TRAY){if(!acceptsCable(b,F('a',p),t).ok||/dac|aoc|aec|stack/.test(t)||seatedModule(b.devices[0],p)!=='empty')continue;n++;
    assert.ok(fitNeed(b,F('a',p),t),`${m.key} ${p} ${t}: asks for a module`);assert.equal(manualPlug(b,F('a',p),F('b',p),t).board,undefined,`${m.key} ${p} ${t}: never seated silently`);
-   const o=moduleOptions(b,F('a',p),{type:t,peer:F('b',p)});assert.ok(o.fits.length||t==='cat5e-ethernet'&&/Cat6A/.test(o.ruledOut.map(x=>x.why).join()),`${m.key} ${p} ${t}: something to offer`);
+   const o=moduleOptions(b,F('a',p),{type:t});assert.ok(o.fits.length||t==='cat5e-ethernet'&&/Cat6A/.test(o.ruledOut.map(x=>x.why).join()),`${m.key} ${p} ${t}: something to offer`);
    for(const x of o.fits)assert.equal(fitNeed(seat(b,'a',p,x.kind),F('a',p),t),undefined,`${m.key} ${p}: ${x.kind} takes ${t}`);}}
  assert.ok(n>500,`${n} model / cage / cable combinations`);
+});
+test('v72: whatever the picker offers with a known far end, the link engine then accepts (mixed models, DACs included)',()=>{
+ const models=['c9300-48p','c9500-48y4c','c9500-32c','ms120-48lp','arista-7060dx4-32','sn5600','qfx10002-72q','ciena-8112','arista-7050cx4-24d8'],ds=models.map((m,i)=>dev(`d${i}`,'switch',m,i*200,0,{modelKey:m as never}));ds.push(dev('pa','firewall','PA',0,300,{modelKey:'pa-3220'}),dev('srv','server','SRV',300,300,{modelKey:'r660'}));
+ const b=board(ds),cages=ds.flatMap(d=>{const by=new Map<string,string>();for(const p of ports(d)){const c=cageOf(d,p);if(c&&!by.has(c+(/HSCI/.test(p)?p:'')))by.set(c,p);}return [...by.values()].map(p=>F(d.id,p));});let n=0,none=0;
+ for(const a of cages)for(const z of cages){if(a.device===z.device)continue;const o=moduleOptions(b,a,{peer:z});if(!o.fits.length){none++;assert.ok(o.ruledOut.length&&o.ruledOut.every(x=>x.why),'says why');}
+  for(const x of o.fits){n++;const cable=cableForModule(x.kind)!;if(isCableEnd(x.kind)){const r=manualPlug(b,a,z,cable);assert.ok(r.board,`${x.kind} ${a.device}/${a.port} to ${z.device}/${z.port}: ${r.reason}`);continue;}
+   const s=seat(b,a.device,a.port,x.kind),far=moduleOptions(s,z,{peer:a,type:cable}).fits;assert.ok(far.length,`${x.kind} at ${a.device}/${a.port}: the far end ${z.device}/${z.port} has a match`);
+   const r=manualPlug(seat(s,z.device,z.port,far[0].kind),a,z,cable);assert.ok(r.board,`${x.kind} + ${far[0].kind}: ${r.reason}`);}}
+ assert.ok(n>300&&none>0,`${n} offers, ${none} pairs with nothing to offer`);
+ const p=F('d0','Fo1'),q=F('d7','Fo1');const olt=seat(b,'d0','Fo1','GPON-OLT');assert.equal(fitNeed(olt,q,'os2-sc-apc',p)?.want,'GPON-ONT','the far end of an OLT is an ONT');
 });
 test('v72: suggestions follow distance, and say why',()=>{
  const b=two(),e=F('sw1','Fo1'),best=(m:number)=>moduleOptions(b,e,{peer:F('sw2','Fo1'),distanceM:m}).fits[0]?.kind;

@@ -218,7 +218,8 @@ import {loadProgress,saveProgress} from './ui/SkillsTab';
 import {recordExerciseProgress,type Progress} from './exercises/skills';
 import {diagnose} from './net/doctor';
 import {autoLink,cablesForPort} from './liveGuide';
-import {cageOf,fitNeed,isCableEnd,manualPlug,moduleName,needText,seatedModule} from './fitting';
+import {cageOf,fitNeed,isCableEnd,manualPlug,moduleName,needText,putBack,seatedModule,type TakenApart} from './fitting';
+import {clearByHand,leftByHand} from './ui/optics/byHand';
 import {getFitMode} from './fitMode';
 import {FitModeSwitch,useFitMode} from './ui/optics/FitModeSwitch';
 import {ModulePicker,type PickerRequest} from './ui/optics/ModulePicker';
@@ -1752,11 +1753,15 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const seatsText=(optic?:string)=>optic&&(getFitMode()==='auto'||isCableEnd(optic))?` (seats ${seatedPhrase(optic as never)})`:'';
  /** Take a cable and start it at a port. In manual mode the port's module has to be there first. */
  function takeCable(type:CableType,e:Endpoint){setAutoCable(undefined);setHeldOptic(null);setModPick(null);setCablePt(null);const acc=acceptsCable(board,e,type);if(!acc.ok){note(acc.reason);return;}
-  if(needsModule(e,type)){setPendingCable({type,from:null});return;}setPendingCable({type,from:e});note(`${CABLE_TYPES[type].label} plugged into ${endpointLabel(board,e)}. Now click the far-end port.`);}
+  const held=pendingCable?.type===type&&pendingCable.original?{original:pendingCable.original}:{};if(needsModule(e,type)){setPendingCable({...held,type,from:null});return;}setPendingCable({...held,type,from:e});note(`${CABLE_TYPES[type].label} plugged into ${endpointLabel(board,e)}. Now click the far-end port.`);}
+ const cablePlug=()=>getFitMode()==='manual'?manualPlug:plugCable;
+ /** Move one end of a fitted cable. In manual mode an empty cage opens the picker, which finishes the move. */
+ function replugCable(id:string,end:'a'|'b',to:Endpoint){const c=board.cables.find(x=>x.id===id),r=applyCableAction(board,id,{kind:'replug',end,to},cablePlug());if(r.need&&c?.type)openPicker({end:r.need.end,type:c.type,peer:end==='a'?c.b:c.a,replug:{id,end}});return r;}
  /** The picker's cable button: finish the link when the other end is known, else start it here. */
- function plugFromPicker(type:CableType,e:Endpoint){const other=pendingCable?.from&&pendingCable.from.device!==e.device?pendingCable.from:modPick?.peer;
-  if(!other){takeCable(type,e);return;}const r=manualPlug(board,other,e,type);if(r.need){setPendingCable({type,from:null});openPicker({end:r.need.end,type,peer:sameEndpoint(r.need.end,e)?other:e});return;}
-  if(!r.board){note(r.reason);return;}setModPick(null);setPendingCable(null);setCablePt(null);clearMagSnap();update(r.board,`Connected ${endpointLabel(board,other)} ↔ ${endpointLabel(board,e)} with ${CABLE_TYPES[type].label}.`);select(e.device);}
+ function plugFromPicker(type:CableType,e:Endpoint){if(modPick?.replug){const r=replugCable(modPick.replug.id,modPick.replug.end,e);setCableMsg(r.reason);if(r.board){setModPick(null);setReplug(null);setDiagramPortDevice('');if(r.board!==board)update(r.board,r.reason);}else note(r.reason);return;}
+  const other=pendingCable?.from&&pendingCable.from.device!==e.device?pendingCable.from:modPick?.peer;
+  if(!other){takeCable(type,e);return;}const r=manualPlug(board,other,e,type);if(r.need){if(!pendingCable)setPendingCable({type,from:null});openPicker({end:r.need.end,type,peer:sameEndpoint(r.need.end,e)?other:e});return;}
+  if(!r.board){note(r.reason);return;}const orig=pendingCable?.original,done=orig?reconnectCarriedCable(board,r.board,orig,other):r.board;setModPick(null);setPendingCable(null);setCablePt(null);clearMagSnap();update(done,`Connected ${endpointLabel(board,other)} ↔ ${endpointLabel(board,e)} with ${CABLE_TYPES[type].label}.`);select(e.device);}
  /** Seat or remove through the hands-on bench, then come back to the picker for the next step. */
  function pickerSwap(e:Endpoint,to:string,pn?:string){const dv=at(board,e.device);if(!dv||!modPick)return;pickAfter.current=modPick;setModPick(null);opticSwap(dv,e.port,to,true,pn||undefined);}
  function benchDone(){setSwapJob(null);const q=pickAfter.current;pickAfter.current=null;if(q)setModPick(q);}
@@ -1833,7 +1838,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  /** 3D port click: plug the held cable (with the engine's refusal reason shown over 3D), else inspect the port. */
  function scenePort(e:Endpoint){
   if(heldOptic){seatHeld(heldOptic,e.device,e.port);return;}
-  if(replug&&pinCable){const r=applyCableAction(board,pinCable.id,{kind:'replug',end:replug,to:e});setCableMsg(r.reason);setWhy3d(r.board?'':r.reason);if(r.board){if(r.board!==board)update(r.board,r.reason);setReplug(null);}return;}
+  if(replug&&pinCable){const r=replugCable(pinCable.id,replug,e);setCableMsg(r.reason);setWhy3d(r.board?'':r.reason);if(r.board){if(r.board!==board)update(r.board,r.reason);setReplug(null);}return;}
   if(pendingCable){const pc=pendingCable;let why='';if(!pc.from){const acc=acceptsCable(board,e,pc.type);if(!acc.ok)why=acc.reason;}else if(!sameEndpoint(pc.from,e)){const r=plugCable(board,pc.from,e,pc.type);if(!r.board)why=r.reason;}setWhy3d(why);cablePortClick(e);return;}
   const dv=at(board,e.device),socket=servicePort(dv,e.port);if(dv&&socket){
    const cord=serviceCables(board).find(c=>sameEndpoint(c.a,e)||sameEndpoint(c.b,e));
@@ -2220,7 +2225,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const diagramPortChoices=diagramWiringDevice?[...new Set([...ports(diagramWiringDevice),...servicePorts(diagramWiringDevice).map(p=>p.port)])]:[];
  function pickDiagramPort(device:string,port:string){
   const e={device,port};
-  if(diagramReplug&&replug){const r=applyCableAction(board,diagramReplug.id,{kind:'replug',end:replug,to:e});setCableMsg(r.reason);note(r.reason);if(r.board){if(r.board!==board)update(r.board,r.reason);setReplug(null);setDiagramPortDevice('');}return;}
+  if(diagramReplug&&replug){const r=replugCable(diagramReplug.id,replug,e);setCableMsg(r.reason);note(r.reason);if(r.board){if(r.board!==board)update(r.board,r.reason);setReplug(null);setDiagramPortDevice('');}return;}
   setDiagramPortDevice('');setCablePt(null);const d=at(board,device),sp=servicePort(d,port);
   if(sp&&!diagramWiring){const c=serviceCables(board).find(c=>sameEndpoint(c.a,e)||sameEndpoint(c.b,e));if(c)selectDiagramCable(c.id,false);else if(d)selectDiagramDevice(d.id);return;}
   portTap(e);
@@ -3042,6 +3047,9 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
    openDesktopApp(device,'cmd');guideOpenCli(device,'host');syncHostPromptUI(device);
    if(b!==board)update(b,`${d.name}: ${lines.join('; ')}`);else note(`${d.name}: ${out.filter(Boolean).slice(-1)[0]??'done'}`);return;}
   openCLI(device);runCommands({device,lines} as GuideCommands);};
+ /* links a guide step left unplugged, once that guide is closed or the page reloads */
+ const [handLeft,setHandLeft]=useState<TakenApart[]>([]);useEffect(()=>{setHandLeft(howto||buildGuide?[]:leftByHand());},[howto,buildGuide]);
+ const handOpen=useMemo(()=>handLeft.some(t=>putBack(board,t)!==board),[handLeft,board]);
  const buildHow=useMemo(()=>{if(!buildGuide)return null;guideSessions.current=new Map();try{return buildGuideHowTo(buildGuide.title,buildGuide.steps,()=>rtRef.current,guideSessions.current);}catch{return null;}},[buildGuide]);
  const guideOpenCli=(dev:string,shell?:'console'|'host')=>{const d=at(board,dev);if(!d)return;select(dev);setFocus({kind:'device',id:dev});
   if(shell==='host'||(['workstation','server','phone','ap'].includes(d.kind)&&!configurableByCli(d))){if(shell==='host')openDesktopApp(dev,'cmd');setLiveOpen(false);setInspTab('desktop');}else if(!configurableByCli(d)){setLiveOpen(false);setInspTab('config');}else setLiveOpen(true);};
@@ -3970,7 +3978,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
        setPinCable(null);setSelCables([]);setReplug(null);setCableMsg('');return;
       }
       if(a.kind==='trace'){setTraceN(n=>n+1);return;}
-      const cb=[...board.cables,...serviceCables(board)].find(x=>x.id===id),r=applyCableAction(board,id,a);setCableMsg(r.reason);if(!r.board||r.board===board)return;update(r.board,r.reason);
+      const cb=[...board.cables,...serviceCables(board)].find(x=>x.id===id),r=applyCableAction(board,id,a,cablePlug());setCableMsg(r.reason);if(!r.board||r.board===board)return;update(r.board,r.reason);
       if(a.kind==='unplug'){setPinCable(null);setReplug(null);if(r.held&&cb?.type)setPendingCable({type:cb.type,from:r.held,original:cb});}};
      return <div className="port3d-layer cable3d-layer"><CableCard board={board} cableId={c.id} mode={pinCable?'pinned':'tip'} point={pt} bounds={{w:sec.width,h:sec.height}} replugEnd={pinCable?replug:null} message={pinCable?cableMsg:undefined} onAction={onAct} onClose={()=>{setPinCable(null);setSelCables([]);setReplug(null);setCableMsg('');}}/></div>;})():null}
     {paletteOpen&&<CommandPalette items={paletteItems} initial={paletteQuery} onClose={()=>{setPaletteOpen(false);setPaletteQuery('');}}/>}
@@ -3982,7 +3990,8 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     {portPick&&pendingCable&&!worldMode&&!chassisOpen&&(()=>{const ch=portChoices(board,portPick.device,{type:pendingCable.type,from:pendingCable.from});if(!ch)return null;
      return <PortChooser key={portPick.device+(pendingCable.from?'|2':'|1')} choices={ch} cableLabel={CABLE_TYPES[pendingCable.type].label} fromLabel={pendingCable.from?endpointLabel(board,pendingCable.from):undefined} at={{x:portPick.x,y:portPick.y}}
       onPick={port=>{setPortPick(null);cablePortClick({device:portPick.device,port});}} onClose={()=>setPortPick(null)}/>;})()}
-    {modPick&&!swapJob&&!chassisOpen&&<ModulePicker board={board} req={modPick} onSeat={pickerSwap} onRemove={e=>pickerSwap(e,'empty')} onCable={plugFromPicker} onClose={()=>setModPick(null)} onLearn={()=>{setModPick(null);onNavigate?.('optics');}}/>}
+    {handOpen&&!modPick&&!swapJob&&!chassisOpen&&<section className="byhand-resume" aria-label="Unfinished links"><p>Some links you were connecting by hand are still unplugged.</p><button type="button" className="primary" onClick={()=>{update(handLeft.reduce((b,t)=>putBack(b,t),board),'Put the remaining links back.');clearByHand();setHandLeft([]);}}>Put them back</button><button type="button" onClick={()=>{clearByHand();setHandLeft([]);}}>Leave them out</button></section>}
+    {modPick&&!swapJob&&!chassisOpen&&<ModulePicker board={board} req={modPick} onSeat={pickerSwap} onRemove={e=>pickerSwap(e,'empty')} onCable={plugFromPicker} onUnplug={unplug} onClose={()=>setModPick(null)} onLearn={()=>{setModPick(null);onNavigate?.('optics');}}/>}
     {links.length>0&&<WorkLinksOverlay links={links} names={id=>at(board,id)?.name??id}/>}
     {tourOpen&&<Tour onClose={closeTour}/>}
     {historyOpen&&<HistoryPanel past={hist.current.past} future={hist.current.future} onJump={jumpHistory} onClose={()=>setHistoryOpen(false)}/>}

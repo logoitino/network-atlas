@@ -184,7 +184,7 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
  if(cls){
   if(type==='sfp28-dac')return {ok:false,reason:`${name} is a ${CAGE_RATE[cls]}G ${cls} cage; an SFP28 DAC does not fit. Use a ${cls==='QSFP28'?'QSFP28 100G':cls==='QSFP56'?'QSFP56 200G (or QSFP28 100G)':'QSFP-DD 400G'} DAC.`};
   const choices=opticChoicesFor(d,e.port,type);
-  if(!choices.length){const apc=apcMpoFor(cls,type);if(apc)return {ok:false,reason:`${name} is a ${CAGE_RATE[cls]}G ${cls} cage: its multimode optics use an angled (APC, green) MPO, and the flat (UPC) ${CABLE_TYPES[type].label} does not mate it. Use the ${apc.map(t=>CABLE_TYPES[t].label).join(' or the ')}.`};
+  if(!choices.length){const apc=apcMpoFor(cls,type);if(apc)return {ok:false,reason:`${name} is a ${CAGE_RATE[cls]}G ${cls} cage: its multimode optics use an angled (APC, green) MPO, and the UPC ${CABLE_TYPES[type].label} does not mate it. Use the ${apc.map(t=>CABLE_TYPES[t].label).join(' or the ')}.`};
    const need=type==='qsfp56-dac'?'QSFP56 or QSFP-DD':type==='qsfpdd-dac'?'QSFP-DD':'QSFP';return {ok:false,reason:`${name} is a ${CAGE_RATE[cls]}G ${cls} cage; ${CABLE_TYPES[type].label} needs a ${need} cage (speed class mismatch).`};}
   return {ok:true,reason:'',optic:portOptic(d,e.port)===choices[0]?undefined:choices[0],choices};
  }

@@ -32,6 +32,15 @@ with sync_playwright() as p:
     q = m.get_by_role('region', name='Quick check'); q.get_by_role('button', name='The fiber cable').click(); expect(q).to_contain_text('Not quite')
     q.get_by_role('button', name='The module', exact=True).click(); expect(q).to_contain_text('Right.'); expect(m).to_contain_text('1 of 12 done')
     pg.screenshot(path=str(ART / 'atlas-v72-optics-lesson.png'))
+    # hovering never hides a label (the app's global button:hover is dark)
+    CONTRAST = """e=>{const p=c=>c.match(/[\d.]+/g).map(Number),l=c=>{const[r,g,b]=p(c).slice(0,3).map(v=>{v/=255;return v<=.03928?v/12.92:((v+.055)/1.055)**2.4});return .2126*r+.7152*g+.0722*b};let n=e,bg='';while(n&&!bg){const c=getComputedStyle(n).backgroundColor;if((p(c)[3]??1)>.5)bg=c;n=n.parentElement}const a=l(getComputedStyle(e).color),z=l(bg||'rgb(255,255,255)');return (Math.max(a,z)+.05)/(Math.min(a,z)+.05)}"""
+    def hover_ok(root):
+        for i in range(root.locator('button').count()):
+            x = root.locator('button').nth(i)
+            if not x.is_visible() or not x.is_enabled(): continue
+            x.hover(); pg.wait_for_timeout(180); r = x.evaluate(CONTRAST); assert r >= 4.5, (x.inner_text(), round(r, 2))
+    hover_ok(m)
+    m.get_by_role('tab', name='Lessons').focus(); pg.keyboard.press('ArrowRight'); expect(m.get_by_role('tab', name='Which module?')).to_be_focused(); expect(m.get_by_role('tabpanel')).to_contain_text('Suggested'); hover_ok(m); pg.keyboard.press('ArrowLeft')
     m.get_by_role('tab', name='Which module?').click(); c = m.get_by_role('region', name='Which module')
     c.get_by_role('button', name='100G', exact=True).click(); c.get_by_role('button', name='Same rack (2 m)').click(); expect(c.locator('.og-answer h2')).to_have_text('100G DAC')
     c.get_by_role('button', name='Campus (2 km)').click(); expect(c.locator('.og-answer h2')).to_have_text('100G CWDM4'); expect(c.get_by_role('region', name='Modules that do not reach')).to_contain_text('100GBASE-SR4')
@@ -44,6 +53,7 @@ with sync_playwright() as p:
     pk = pg.locator('.module-picker'); board = lambda: pg.evaluate('JSON.parse(localStorage.getItem("network-atlas-builder-v1"))')
     pg.get_by_role('tab', name='Connections').click(); pg.get_by_role('button', name='Cable OS2 single-mode duplex', exact=True).click()
     pg.mouse.click(*port(pg, 'sw1:Fo1')); expect(pk).to_contain_text('empty SFP+ cage'); assert not board()['cables'], 'no cable goes into an empty cage'
+    expect(pk.get_by_role('button', name='Fit 10GBASE-LR')).to_be_focused(); hover_ok(pk)
     expect(pk.locator('.mp-best h4')).to_have_text('10GBASE-LR'); pg.screenshot(path=str(ART / 'atlas-v72-picker.png'))
     pk.get_by_role('button', name='Fit 10GBASE-LR').click(); bench(pg); expect(pk).to_contain_text('10GBASE-LR is in'); pk.get_by_role('button', name='Plug OS2 single-mode duplex').click()
     expect(pk).to_have_count(0); pg.mouse.click(*port(pg, 'sw2:Fo1')); expect(pk).to_contain_text('SW2'); pk.get_by_role('button', name='Fit 10GBASE-LR').click(); bench(pg)
@@ -68,7 +78,14 @@ with sync_playwright() as p:
     n = len(board()['cables']); pg.screenshot(path=str(ART / 'atlas-v72-guide-built.png')); mine.get_by_role('button').click(); pg.wait_for_timeout(900)
     lst = g.get_by_role('region', name='Modules and cable for this step'); expect(lst).to_be_visible(); left = n - len(board()['cables']); assert left >= 1
     pg.screenshot(path=str(ART / 'atlas-v72-guide-byhand.png'))
-    g.get_by_role('button', name='Do it for me').first.click(); pg.wait_for_timeout(900); assert len(board()['cables']) == n, 'put back'
+    # Ctrl+Z puts the links back without credit; a reload offers to put them back; "Do it for me" really connects them
+    pg.keyboard.press('Control+z'); pg.wait_for_timeout(1200); assert len(board()['cables']) == n; expect(g).to_contain_text('0 by you'); expect(mine).to_be_visible()
+    mine.get_by_role('button').click(); pg.wait_for_timeout(900); g.get_by_role('button', name='Do it for me').first.click(); pg.wait_for_timeout(900); assert len(board()['cables']) == n, 'put back'
+    st = g.get_by_role('button', name=re.compile('Patch 7 devices'))
+    if not st.count(): g.get_by_role('button', name=re.compile('^Cabling')).click()
+    st.click(); mine.get_by_role('button').click(); pg.wait_for_timeout(1500); assert len(board()['cables']) < n
+    pg.reload(); pg.wait_for_selector('main.builder'); left = pg.get_by_role('region', name='Unfinished links'); expect(left).to_be_visible(); pg.screenshot(path=str(ART / 'atlas-v72-resume-links.png'))
+    left.get_by_role('button', name='Put them back').click(); expect(left).to_have_count(0); pg.wait_for_timeout(700); assert len(board()['cables']) == n
     assert not errs, errs
     # phone
     ph = b.new_page(viewport={'width': 390, 'height': 844}); ph.goto(URL + '#optics'); ph.wait_for_timeout(1200)
