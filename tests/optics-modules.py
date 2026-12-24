@@ -88,6 +88,13 @@ with sync_playwright() as p:
     pg.reload(); pg.wait_for_selector('main.builder'); left = pg.get_by_role('region', name='Unfinished links'); expect(left).to_be_visible(); pg.screenshot(path=str(ART / 'atlas-v72-resume-links.png'))
     left.get_by_role('button', name='Put them back').click(); expect(left).to_have_count(0); pg.wait_for_timeout(700); assert len(board()['cables']) == n
     pg.keyboard.press('Control+z'); expect(left).to_be_visible(); left.get_by_role('button', name='Leave them out').click(); expect(left).to_have_count(0); assert len(board()['cables']) < n
+    # starting the guide again starts clean, whatever was connected by hand or done before
+    def start():
+        L.menu('Learn', 'How-to guides…'); pg.wait_for_timeout(600); pg.locator('article, .howto-card').filter(has_text='Small office').first.get_by_role('button', name='Start').first.click(); pg.wait_for_timeout(2500)
+    start(); first = g.locator('.g2-title small').inner_text(); g.get_by_role('button', name='Connect it by hand').click(); mine.get_by_role('button').click(); pg.wait_for_timeout(900)
+    g.get_by_role('button', name='Do it for me').first.click(); pg.wait_for_timeout(900); g.get_by_role('button', name=re.compile('^Back to the current step')).click()
+    g.get_by_role('button', name='Do it for me').first.click(); pg.wait_for_timeout(900)
+    assert g.locator('.g2-title small').inner_text() != first; start(); assert g.locator('.g2-title small').inner_text() == first, (g.locator('.g2-title small').inner_text(), first)
     assert not errs, errs
     # phone
     ph = b.new_page(viewport={'width': 390, 'height': 844}); ph.goto(URL + '#optics'); ph.wait_for_timeout(1200)

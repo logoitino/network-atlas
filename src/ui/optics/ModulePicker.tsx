@@ -5,7 +5,7 @@ import {createPortal} from 'react-dom';
 import {at,CABLE_TYPES,type Board,type CableType,type Endpoint} from '../../board.ts';
 import {cableAt} from '../../builderGuide.ts';
 import {portTitle} from '../../portNames.ts';
-import {cageOf,harnessFor,linkCable,DISTANCES,isCableEnd,metres,moduleName,moduleOptions,portSpeed,seatedModule,whyFirst,fitNeed,needText,pairProblem,type ModuleOption} from '../../fitting.ts';
+import {cageOf,linkCable,DISTANCES,isCableEnd,metres,moduleName,moduleOptions,portSpeed,seatedModule,whyFirst,fitNeed,needText,pairProblem,type ModuleOption} from '../../fitting.ts';
 import {FitModeSwitch} from './FitModeSwitch.tsx';
 import './optics.css';
 
@@ -28,7 +28,7 @@ export function ModulePicker({board,req,onSeat,onRemove,onCable,onUnplug,onClose
  /* Escape closes the picker first, wherever the focus is; the cable in hand stays until the next press */
  useEffect(()=>{const k=(e:KeyboardEvent)=>{if(e.key!=='Escape')return;e.preventDefault();e.stopImmediatePropagation();onClose();};window.addEventListener('keydown',k,true);return()=>window.removeEventListener('keydown',k,true);},[onClose]);
  if(!d||!cage)return null;
- const seated=current!=='empty',sp=portSpeed(d,req.end.port),best=choice.fits[0],harness=!best&&!seated&&!req.type&&req.peer?harnessFor(board,req.end,req.peer):undefined,rest=choice.fits.slice(1),name=portTitle(d,req.end.port);
+ const seated=current!=='empty',sp=portSpeed(d,req.end.port),best=choice.fits[0],rest=choice.fits.slice(1),name=portTitle(d,req.end.port);
  /* judged against the live board, so fitting any module that suits the cable is accepted, not only the suggested one */
  const need=req.type?fitNeed(board,req.end,req.type,req.peer):undefined,mismatch=seated&&!need&&req.peer?pairProblem(board,req.end,req.peer,req.type??linkCable(board,current,req.peer)??'os2-lc-lc'):'',ready=seated&&!need&&!mismatch,inPort=cableAt(board,req.end),cable=ready&&req.type?req.type:linkCable(board,current,req.peer),reason=need&&req.type?needText(board,need,req.type):mismatch||req.reason;
  const row=(o:ModuleOption)=>isCableEnd(o.kind)
@@ -50,7 +50,7 @@ export function ModulePicker({board,req,onSeat,onRemove,onCable,onUnplug,onClose
    {rest.length>0&&<details className="mp-list" open={more} onToggle={e=>setMore((e.currentTarget as HTMLDetailsElement).open)}><summary>Also fits this cage ({rest.length})</summary><ul>{rest.map(row)}</ul></details>}
    {choice.ruledOut.length>0&&<details className="mp-list"><summary>Ruled out for this link ({choice.ruledOut.length})</summary><ul>{choice.ruledOut.map(o=><li key={o.kind} className="no"><div><b>{o.name}</b><small>{o.why}</small></div></li>)}</ul></details>}
   </>}
-  {!inPort&&!seated&&!best&&<>{harness?<div className="mp-seated"><p className="mp-reason">No single module pair links these two ports, but a breakout harness does: {CABLE_TYPES[harness].label}.</p><div className="mp-acts"><button type="button" className="primary mp-main" onClick={()=>onCable(harness,req.end)}>Use this cable</button></div></div>:<p className="mp-reason">No module links these two ports. Try another port, or a cable the far end takes.</p>}<details className="mp-list"><summary>Why each one is ruled out ({choice.ruledOut.length})</summary><ul>{choice.ruledOut.map(o=><li key={o.kind} className="no"><div><b>{o.name}</b><small>{o.why}</small></div></li>)}</ul></details></>}
+  {!inPort&&!seated&&!best&&<><p className="mp-reason">No module links these two ports. Try another port, or a cable the far end takes.</p><details className="mp-list"><summary>Why each one is ruled out ({choice.ruledOut.length})</summary><ul>{choice.ruledOut.map(o=><li key={o.kind} className="no"><div><b>{o.name}</b><small>{o.why}</small></div></li>)}</ul></details></>}
   <footer><FitModeSwitch compact/><button type="button" className="mp-learn" onClick={onLearn}>Learn about modules</button></footer>
  </section>,document.body);
 }

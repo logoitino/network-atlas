@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {board,dev,seat} from '../src/exercises/kit.ts';
 import {parseBoard,ports,type Cable,type Board,type Endpoint,type Kind} from '../src/board.ts';
-import {adviseTypes,harnessFor,handWaiting,linkCable,restoreHand,settleHand,cageOf,cableForModule,fitDone,fitNeed,fitPlan,FAMILY_WHY,familyOf,isCableEnd,manualPlug,moduleOptions,needText,putBack,seatedModule,stepCables,takeApart,whyFirst} from '../src/fitting.ts';
+import {adviseTypes,handWaiting,linkCable,restoreHand,settleHand,cageOf,cableForModule,fitDone,fitNeed,fitPlan,FAMILY_WHY,familyOf,isCableEnd,manualPlug,moduleOptions,needText,putBack,seatedModule,stepCables,takeApart,whyFirst} from '../src/fitting.ts';
 import {acceptsCable,plugCable,TRAY} from '../src/liveGuide.ts';
 import {OPTIC_TYPES} from '../src/opticsCatalog.ts';
 import {applianceModels} from '../src/references.ts';
@@ -55,7 +55,7 @@ test('v72: whatever the picker offers with a known far end, the link engine then
 test('v72: breakout harnesses work by hand from either end, and restored legs take free lanes',()=>{
  const b=board([dev('sw','switch','SW',0,0,{modelKey:'c9500-48y4c'}),dev('dd','switch','DD',0,300,{modelKey:'arista-7060dx4-32'}),dev('q','switch','Q',300,300,{modelKey:'c9500-32c'}),...[1,2,3,4].map(i=>dev(`s${i}`,'server',`S${i}`,i*200,500,{modelKey:'r660'}))]);
  for(const [h,l,t,hk,lk] of [[F('sw','Fo45'),F('s1','Fo1'),'mpo12-lc-harness-om4','SR4-BO','SR'],[F('dd','Fo1'),F('q','Fo1'),'mpo12-lc-harness-os2','DR4-BO','DR1']] as const)for(const [a,z,ak,zk] of [[h,l,hk,lk],[l,h,lk,hk]] as const){
-  const s=seat(b,a.device,a.port,ak),need=fitNeed(s,z,t,a);assert.equal(need?.want,zk,`${ak}: the other end needs ${zk}`);assert.equal(moduleOptions(s,z,{type:t,peer:a}).fits[0]?.kind,zk);assert.ok(moduleOptions(s,z,{peer:a}).fits.some(o=>o.kind===zk),'also without the harness in hand');assert.equal(linkCable(s,zk,a),t);assert.equal(harnessFor(b,a,z),t);
+  const s=seat(b,a.device,a.port,ak),need=fitNeed(s,z,t,a);assert.equal(need?.want,zk,`${ak}: the other end needs ${zk}`);assert.equal(moduleOptions(s,z,{type:t,peer:a}).fits[0]?.kind,zk);assert.ok(moduleOptions(s,z,{peer:a}).fits.some(o=>o.kind===zk),'also without the harness in hand');assert.equal(linkCable(s,zk,a),t);
   assert.ok(manualPlug(seat(s,z.device,z.port,zk),a,z,t).board);assert.ok(moduleOptions(b,a,{type:t,peer:z}).fits.some(o=>o.kind===ak));}
  let x=b;for(const i of [1,2,3,4])x=plugCable(x,F('sw','Fo45'),F(`s${i}`,'Fo1'),'qsfp28-4x25g-dac').board!;
  const {board:open,taken}=takeApart(x,x.cables);let y=open;for(const i of [1,3])y=manualPlug(y,F('sw','Fo45'),F(`s${i}`,'Fo1'),'qsfp28-4x25g-dac').board!;
