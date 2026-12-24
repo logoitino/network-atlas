@@ -2,14 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {board,dev,seat} from '../src/exercises/kit.ts';
 import {parseBoard,ports,type Cable,type Board,type Endpoint,type Kind} from '../src/board.ts';
-import {adviseTypes,handWaiting,linkCable,restoreHand,settleHand,cageOf,cableForModule,fitDone,fitNeed,fitPlan,FAMILY_WHY,familyOf,isCableEnd,manualPlug,moduleOptions,needText,putBack,seatedModule,stepCables,takeApart,whyFirst} from '../src/fitting.ts';
+import {adviseTypes,harnessFor,handWaiting,linkCable,restoreHand,settleHand,cageOf,cableForModule,fitDone,fitNeed,fitPlan,FAMILY_WHY,familyOf,isCableEnd,manualPlug,moduleOptions,needText,putBack,seatedModule,stepCables,takeApart,whyFirst} from '../src/fitting.ts';
 import {acceptsCable,plugCable,TRAY} from '../src/liveGuide.ts';
 import {OPTIC_TYPES} from '../src/opticsCatalog.ts';
 import {applianceModels} from '../src/references.ts';
 import {opticFitsCage,QSFP_OPTICS,type QsfpOptic} from '../src/optics.ts';
 import {CAGE_LADDER,cageTakes,devicesBySpeed,LINK_SPEEDS,OPTICS_LESSONS,OPTICS_SOURCES} from '../src/learn/opticsGuide.ts';
 import {EXERCISES} from '../src/exercises/index.ts';
-import {buildHowTo} from '../src/learn/howtos.ts';
+import {buildHowTo,howToCards} from '../src/learn/howtos.ts';
+import {defaultRequest,planNetwork} from '../src/planner/index.ts';
+import {buildGuideHowTo} from '../src/ui/buildGuideHowTo.ts';
 import {learnerCables} from '../src/ui/optics/byHand.ts';
 import {searchStartHub} from '../src/search.ts';
 import {LEARN_SECTIONS} from '../src/ui/navOrder.ts';
@@ -53,7 +55,7 @@ test('v72: whatever the picker offers with a known far end, the link engine then
 test('v72: breakout harnesses work by hand from either end, and restored legs take free lanes',()=>{
  const b=board([dev('sw','switch','SW',0,0,{modelKey:'c9500-48y4c'}),dev('dd','switch','DD',0,300,{modelKey:'arista-7060dx4-32'}),dev('q','switch','Q',300,300,{modelKey:'c9500-32c'}),...[1,2,3,4].map(i=>dev(`s${i}`,'server',`S${i}`,i*200,500,{modelKey:'r660'}))]);
  for(const [h,l,t,hk,lk] of [[F('sw','Fo45'),F('s1','Fo1'),'mpo12-lc-harness-om4','SR4-BO','SR'],[F('dd','Fo1'),F('q','Fo1'),'mpo12-lc-harness-os2','DR4-BO','DR1']] as const)for(const [a,z,ak,zk] of [[h,l,hk,lk],[l,h,lk,hk]] as const){
-  const s=seat(b,a.device,a.port,ak),need=fitNeed(s,z,t,a);assert.equal(need?.want,zk,`${ak}: the other end needs ${zk}`);assert.equal(moduleOptions(s,z,{type:t,peer:a}).fits[0]?.kind,zk);assert.ok(moduleOptions(s,z,{peer:a}).fits.some(o=>o.kind===zk),'also without the harness in hand');assert.equal(linkCable(s,zk,a),t);
+  const s=seat(b,a.device,a.port,ak),need=fitNeed(s,z,t,a);assert.equal(need?.want,zk,`${ak}: the other end needs ${zk}`);assert.equal(moduleOptions(s,z,{type:t,peer:a}).fits[0]?.kind,zk);assert.ok(moduleOptions(s,z,{peer:a}).fits.some(o=>o.kind===zk),'also without the harness in hand');assert.equal(linkCable(s,zk,a),t);assert.equal(harnessFor(b,a,z),t);
   assert.ok(manualPlug(seat(s,z.device,z.port,zk),a,z,t).board);assert.ok(moduleOptions(b,a,{type:t,peer:z}).fits.some(o=>o.kind===ak));}
  let x=b;for(const i of [1,2,3,4])x=plugCable(x,F('sw','Fo45'),F(`s${i}`,'Fo1'),'qsfp28-4x25g-dac').board!;
  const {board:open,taken}=takeApart(x,x.cables);let y=open;for(const i of [1,3])y=manualPlug(y,F('sw','Fo45'),F(`s${i}`,'Fo1'),'qsfp28-4x25g-dac').board!;
@@ -63,6 +65,7 @@ test('v72: waiting links live on the board: they survive a save, never touch oth
  const h=buildHowTo('small-office','simple'),b=h.start!(),s=h.steps.filter(learnerCables)[1],{board:open,taken}=takeApart(b,stepCables(b,s)),w:Board={...open,handLinks:[{guide:h.id,step:s.id,...taken}]};
  const saved=parseBoard(JSON.stringify(w));assert.equal(saved.handLinks?.length,1);assert.equal(handWaiting(saved).length,1);
  const all=restoreHand(saved);assert.ok(s.check!(all).ok);assert.equal(handWaiting(all).length,0);assert.ok(all.handLinks![0].given&&all.handLinks![0].done);
+ assert.equal(parseBoard(JSON.stringify({...w,handLinks:[{...w.handLinks![0],modules:[{end:{device:taken.cables[0].b.device,port:'Fo1'},module:'BOGUS'}]}]})).handLinks,undefined,'an unknown module drops the entry');
  const c=taken.cables[0],other=open.devices.find(d=>d.id!==c.a.device&&d.id!==c.b.device&&d.kind==='switch'),mine={...c,id:'mine',b:{device:other?.id??'srv-1',port:'Cu40'}} as Cable;
  const busy=restoreHand({...w,cables:[...w.cables,mine]});assert.ok(busy.cables.some(x=>x.id==='mine'),'a cable the learner put there stays');
  const done=settleHand({...w,cables:[...w.cables,{...taken.cables[0],id:'by-hand'},...taken.cables.slice(1)]});assert.ok(done.handLinks![0].done);assert.equal(handWaiting({...done,cables:open.cables}).length,0,'finished work is not offered again');
@@ -96,13 +99,15 @@ test('v72: lessons are complete, sourced, and link to real exercises; search and
 });
 test('v72: a guide’s own links can be taken apart, connected by hand, and put back by "Do it for me"',()=>{
  let steps=0,links=0;
- for(const id of ['small-office','app-hosting','campus','dc-evpn','ai-pod'] as const){const h=buildHowTo(id,'simple'),b=h.start!();
+ const levels=(['home','small-business','commercial','enterprise','data-center'] as const).map(t=>{const p=planNetwork(defaultRequest(t as never),{unconfigured:true}) as {title:string;board:Board;buildGuide:never};return {h:buildGuideHowTo(p.title,p.buildGuide,()=>undefined as never,new Map()),b:p.board,id:t as string};});
+ for(const {h,b,id} of [...levels,...howToCards().map(c=>{const h=buildHowTo(c.id,'simple');return {h,b:h.start!(),id:c.id as string};})]){
   for(const s of h.steps.filter(learnerCables)){const cs=stepCables(b,s);if(!cs.length)continue;steps++;links+=cs.length;
    const {board:open,taken}=takeApart(b,cs);assert.equal(s.check!(open).ok,false,`${id}: ${s.title} is open again`);assert.equal(open.cables.length,b.cables.length-cs.length);
    const back=putBack(open,taken);assert.ok(s.check!(back).ok,`${id}: ${s.title} goes back`);assert.deepEqual(new Set(back.cables.map(c=>c.id)),new Set(b.cables.map(c=>c.id)));
    for(const m of taken.modules)assert.equal(seatedModule(back.devices.find(d=>d.id===m.end.device)!,m.end.port),m.module);
+   const w=parseBoard(JSON.stringify({...open,handLinks:[{guide:h.id,step:s.id,...taken}]}));assert.equal(w.handLinks?.[0]?.cables.length,taken.cables.length,`${id}: ${s.title} survives a save`);assert.equal(w.handLinks![0].modules.length,taken.modules.length);assert.ok(s.check!(restoreHand(w)).ok);
    if(steps%7===0){ // by hand, item by item, in the order the guide lists them
     let x=open;for(const i of fitPlan(open,back)){if(i.kind==='module')x=seat(x,i.end.device,i.end.port,i.module);else{const r=manualPlug(x,i.a,i.b,i.type);assert.ok(r.board,`${id}: ${s.title}: ${r.reason}`);x=r.board!;}}
     assert.ok(s.check!(x).ok,`${id}: ${s.title} by hand`);}}}
- assert.ok(steps>20&&links>100,`${steps} steps, ${links} links`);
+ assert.ok(steps>150&&links>500,`${steps} steps, ${links} links`);
 });

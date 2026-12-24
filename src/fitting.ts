@@ -192,6 +192,8 @@ export function moduleOptions(b:Board,e:Endpoint,ctx:{peer?:Endpoint|null;/** ca
  fits.sort((x,y)=>odd(x)-odd(y)||tight(x)-tight(y)||special(x)-special(y)||y.speedG-x.speedG||TIER[x.family]-TIER[y.family]||mpo(x.connector)-mpo(y.connector)||ocp(x.name)-ocp(y.name)||(x.powerW??0)-(y.powerW??0));
  return {fits,ruledOut,...(lengthM!==undefined?{lengthM,lengthKnown:known}:{})};
 }
+/** A breakout harness that joins two cages no plain module pair does (SFP+ to QSFP28). */
+export const harnessFor=(b:Board,e:Endpoint,peer:Endpoint):CableType|undefined=>(Object.keys(BREAKOUT) as CableType[]).filter(t=>/harness/.test(t)).find(t=>acceptsCable(clear(b,e),e,t).ok&&moduleOptions(b,e,{type:t,peer}).fits.length>0);
 const on=(c:Cable,e:Endpoint)=>(c.a.device===e.device&&c.a.port===e.port)||(c.b.device===e.device&&c.b.port===e.port);
 /** Why the first choice leads, in plain words: what it is good at, that it covers the run, and what the runner-up would cost. */
 export function whyFirst(c:ModuleChoice):string{

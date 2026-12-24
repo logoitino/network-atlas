@@ -273,8 +273,9 @@ function parseBoardRaw(raw:string):Board{
  // Injected faults (Failure lab): lenient — an entry whose snapshot does not validate as devices/cables is dropped
  if(Array.isArray(j.handLinks)){const out:HandLinks[]=[],str=(x:unknown):x is string=>typeof x==='string'&&x.length>0&&x.length<=200;
   for(const h of j.handLinks.slice(0,300)){try{if(!h||!str(h.guide)||!str(h.step)||!Array.isArray(h.cables)||!h.cables.length||!Array.isArray(h.modules))continue;
-   const cables=parseBoard(JSON.stringify({version:1,layoutRev:LAYOUT_REV,racks:j.racks,devices:j.devices,cables:h.cables})).cables;
    const modules=(h.modules as HandLinks['modules']).filter(m=>m&&str(m.module)&&m.end&&b.devices.some(d=>d.id===m.end.device&&ports(d).includes(m.end.port))).map(m=>({end:{device:m.end.device,port:m.end.port},module:m.module,...(str(m.pn)?{pn:m.pn}:{})}));
+   /* judged with the entry's own modules in place: the cages are empty now, and a QSFP cable does not load into an empty cage. An unknown module fails here too. */
+   const cables=parseBoard(JSON.stringify({version:1,layoutRev:LAYOUT_REV,racks:j.racks,devices:j.devices.map((d:any)=>{const m=modules.filter(x=>x.end.device===d.id);return m.length?{...d,optics:{...d.optics,...Object.fromEntries(m.map(x=>[x.end.port,x.module]))}}:d;}),cables:h.cables})).cables;
    if(cables.length)out.push({guide:h.guide,step:h.step,cables,modules,...(h.done===true?{done:true as const}:{}),...(h.given===true?{given:true as const}:{}),...(h.left===true?{left:true as const}:{})});}catch{/* a link that no longer fits this board: drop the entry */}}
   if(out.length)b.handLinks=out;}
  if(Array.isArray(j.netFaults)){const out:unknown[]=[];

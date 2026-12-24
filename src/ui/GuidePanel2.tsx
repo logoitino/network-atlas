@@ -25,7 +25,7 @@ import {isHost} from './ConfigTab.tsx';
 import {matchSearch} from '../search.ts';
 import {SearchBar} from './SearchBar.tsx';
 import {FitPlan,type FitHandlers} from './optics/FitPlan.tsx';
-import {learnerCables,withByHand} from './optics/byHand.ts';
+import {learnerCables,loadHandSeen,saveHandSeen,withByHand} from './optics/byHand.ts';
 import {stepCables,takeApart} from '../fitting.ts';
 import './guide-panel.css';
 
@@ -54,7 +54,7 @@ export function GuidePanel2({fit,extra,completion,howTo:howToIn,board,level,onBo
  const hand=useMemo(()=>(board.handLinks??[]).filter(h=>h.guide===howToIn.id),[board.handLinks,howToIn.id]);
  const howTo=useMemo(()=>withByHand(howToIn,hand),[howToIn,hand]);
  const g=useGuide(howTo,board,{onBoard,level,onProgress});
- useEffect(()=>{if(resetToken&&!RESET.has(resetToken)){RESET.add(resetToken);g.reset();}},[resetToken]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(resetToken&&!RESET.has(resetToken)){RESET.add(resetToken);saveHandSeen(howToIn.id,[]);g.reset();}},[resetToken]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!onScore)return;const sc=g.careerScore?.();if(sc)onScore(sc);},[g.progress]); // eslint-disable-line react-hooks/exhaustive-deps
  const [place,setPlaceRaw]=useState<Place>(loadPlace),[menu,setMenu]=useState(false),[result,setResult]=useState<{id:string;ok:boolean;detail:string}|null>(null);
  const [openPhase,setOpenPhase]=useState<string|null>(null),[viewId,setViewId]=useState<string|null>(null),[stepQ,setStepQ]=useState('');
@@ -79,12 +79,12 @@ export function GuidePanel2({fit,extra,completion,howTo:howToIn,board,level,onBo
  const built=useMemo(()=>fit&&shown&&learnerCables(shown)&&p?.done.has(shown.id)&&p.pre.has(shown.id)?stepCables(board,shown):[],[shown?.id,board.cables,p]); // eslint-disable-line react-hooks/exhaustive-deps
  const cableStep=fit&&p&&!hand.length&&[...p.done].every(x=>p.pre.has(x))&&!(shown&&learnerCables(shown))?steps.find(s=>learnerCables(s)&&p.pre.has(s.id)):undefined;
  /* the board decides: a taken-apart step is open again (also after redo), links that came back by Ctrl+Z or from outside the guide are the guide's own work */
- const handSeen=useRef<string[]>([]);
+ const handSeen=useRef<string[]>(loadHandSeen(howToIn.id)); /* remembered while the guide is closed: Ctrl+Z may bring the links back in the meantime */
  useEffect(()=>{if(!p)return;const done=new Set(p.done),pre=new Set(p.pre),assisted=new Set(p.assisted);let changed=false;const ok=(id:string)=>{const s=howTo.steps.find(x=>x.id===id);try{return !s?.check||s.check(board).ok;}catch{return false;}};
   const guides=(id:string)=>{if(!assisted.has(id)&&!pre.has(id)){done.add(id);pre.add(id);changed=true;}};
   for(const h of hand){if(!ok(h.step)){if(done.has(h.step)||pre.has(h.step)){done.delete(h.step);pre.delete(h.step);assisted.delete(h.step);changed=true;}}else if(h.given)guides(h.step);}
   for(const id of handSeen.current)if(!hand.some(h=>h.step===id)&&ok(id))guides(id);
-  handSeen.current=hand.map(h=>h.step);if(changed)g.setProgress({...p,done,pre,assisted});},[board.cables,hand,Boolean(p)]); // eslint-disable-line react-hooks/exhaustive-deps
+  handSeen.current=hand.map(h=>h.step);saveHandSeen(howToIn.id,handSeen.current);if(changed)g.setProgress({...p,done,pre,assisted});},[board.cables,hand,Boolean(p)]); // eslint-disable-line react-hooks/exhaustive-deps
  function connectMyself(s:GuideStep){const cs=stepCables(board,s);if(!cs.length)return;const {board:nb,taken}=takeApart(board,cs);setViewId(s.id);
   onBoard({...nb,handLinks:[...(board.handLinks??[]).filter(h=>!(h.guide===howToIn.id&&h.step===s.id)),{guide:howToIn.id,step:s.id,...taken}]},`Unplugged ${cs.length} link${cs.length===1?'':'s'}. Connect ${cs.length===1?'it':'them'} by hand, or press Do it for me. Ctrl+Z brings ${cs.length===1?'it':'them'} back.`);}
  useEffect(()=>{if(allDone)onComplete?.();},[allDone]); // eslint-disable-line react-hooks/exhaustive-deps
