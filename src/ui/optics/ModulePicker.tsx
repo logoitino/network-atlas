@@ -20,6 +20,8 @@ export function ModulePicker({board,req,onSeat,onRemove,onCable,onClose,onLearn}
  useLayoutEffect(()=>{const el=box.current;if(!el)return;const r=el.getBoundingClientRect(),left=x+18+r.width>innerWidth-8?Math.max(8,x-18-r.width):x+18,top=Math.max(8,Math.min(y-40,innerHeight-r.height-8));setPos(p=>p&&p.left===left&&p.top===top?p:{left,top});},[x,y,more,current,choice.fits.length]);
  useEffect(()=>{setDist(undefined);setMore(false);},[req.end.device,req.end.port,req.type]);
  useEffect(()=>{const t=window.setTimeout(()=>box.current?.querySelector<HTMLElement>('.mp-main,.mp-x')?.focus({preventScroll:true}),0);return()=>window.clearTimeout(t);},[req.end.device,req.end.port,current]);
+ /* Escape closes the picker first, wherever the focus is; the cable in hand stays until the next press */
+ useEffect(()=>{const k=(e:KeyboardEvent)=>{if(e.key!=='Escape')return;e.preventDefault();e.stopImmediatePropagation();onClose();};window.addEventListener('keydown',k,true);return()=>window.removeEventListener('keydown',k,true);},[onClose]);
  if(!d||!cage)return null;
  const seated=current!=='empty',sp=portSpeed(d,req.end.port),best=choice.fits[0],rest=choice.fits.slice(1),name=portTitle(d,req.end.port);
  /* judged against the live board, so fitting any module that suits the cable is accepted, not only the suggested one */
@@ -27,8 +29,7 @@ export function ModulePicker({board,req,onSeat,onRemove,onCable,onClose,onLearn}
  const row=(o:ModuleOption)=>isCableEnd(o.kind)
   ?<li key={o.kind}><div><b>{o.name}</b><small>{spec(o)}</small><small>{o.why}</small></div><button type="button" disabled={seated} onClick={()=>o.cable&&onCable(o.cable,req.end)}>Use this cable</button></li>
   :<li key={o.kind}><div><b>{o.name}</b><small>{spec(o)}</small><small>{o.why}</small></div><button type="button" disabled={seated} aria-label={`Fit ${o.name}`} onClick={()=>onSeat(req.end,o.kind,o.pn)}>Fit</button></li>;
- return createPortal(<section ref={box} className="module-picker" role="dialog" aria-label={`Fit a module in ${name}`} style={pos??{left:x,top:y,visibility:'hidden'}} onPointerDown={e=>e.stopPropagation()}
-  onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();onClose();}}}>
+ return createPortal(<section ref={box} className="module-picker" role="dialog" aria-label={`Fit a module in ${name}`} style={pos??{left:x,top:y,visibility:'hidden'}} onPointerDown={e=>e.stopPropagation()}>
   <header><div><strong>{name}</strong><span>{cage} cage · up to {sp}G · {seated?`holds ${moduleName(current,sp)}`:'empty'}</span></div><button type="button" className="mp-x" aria-label="Close module picker" onClick={onClose}>×</button></header>
   {reason&&!ready&&<p className="mp-reason" role="status">{reason}</p>}
   {seated?<div className="mp-seated">

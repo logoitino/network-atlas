@@ -20,7 +20,7 @@ export function boardModules(b:Board):ModuleTile[]{
   for(const k of opticsForPort(d,p)){if(k==='empty'||isCableEnd(k)||seen.has(k))continue;const ts=typesForKind(k).sort((x,y)=>x.speedG-y.speedG),sp=opticSpec(k) as {color?:number;label?:string}|undefined;
    const speeds=[...new Set(ts.map(t=>t.speedG))],reach=Math.max(0,...ts.flatMap(t=>Object.values(t.reach))),fibre=ts[0]?Object.keys(ts[0].reach).at(-1):undefined;
    seen.set(k,{kind:k,name:speeds.length>1?`${k} (${fibre==='OS2'?'single-mode':'multimode'})`:moduleName(k),speed:speeds[0]??0,niche:['pon','wdm','coherent','breakout','adapter'].includes(familyOf(k)),why:FAMILY_WHY[familyOf(k)].pick,color:'#'+(sp?.color??0x9ca3af).toString(16).padStart(6,'0'),
-    sub:[speeds.length?`${speeds.join('/')}G`:'',reach?metres(reach):''].filter(Boolean).join(' · ')});}}
+    sub:[speeds.length?`${speeds.join('/')}G`:'',reach?(speeds.length>1?'up to ':'')+metres(reach):''].filter(Boolean).join(' · ')});}}
  return [...seen.values()].sort((a,b)=>Number(a.niche)-Number(b.niche)||a.speed-b.speed||a.name.localeCompare(b.name));
 }
 export function ModuleTray({board,query,armed,tileProps,onLearn}:{board:Board;query:string;armed?:string|null;tileProps:(kind:string)=>HTMLAttributes<HTMLButtonElement>;onLearn:()=>void}){
