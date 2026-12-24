@@ -1,8 +1,9 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-23 by Metamate (v72 optics and modules, on a branch, not released). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
+_Last updated: 2026-12-23 by Metamate (v72 optics and modules, released). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
 
-**Dec 23 · `v72` optics and modules (branch `v72-optics-modules`, NOT released, needs Ian's "Approve"):**
+**Dec 23 · `v72` optics and modules, released after Ian's "approve" (Artifact `2224816004774405`):**
+- **Proof:** independent checker GO in round 9; 2,521/2,521 unit tests; 40 of 45 browser tests in a Linux container.
 - **Ask (Ian):** a section for optics and modules with compatibility, module before cable, manual or automatic (also when a guide does the cabling), and lessons on optics, modules and fiber.
 - **Where:** `src/fitMode.ts` (the setting), `src/fitting.ts` (pure rules: `fitNeed`, `manualPlug`, `moduleOptions`, `fitPlan`, `stepCables`, `takeApart`, `putBack`), `src/learn/opticsGuide.ts` (lessons), `src/ui/optics/*` (picker, tray tab, guide list, page). Builder wiring: search `needsModule` and `openPicker`.
 - **Keep in mind:** compatibility stays in `liveGuide.ts` / `hardware.ts` / `cabling.ts`. `seatedModule` is what is really in a cage; `portOptic` still answers the old `SR` for an untouched QSFP cage on older models. A planner cabling step's own `apply` is a no-op (`onMap`), so `withByHand` gives it a real one once the learner takes it apart. The taken-apart links wait on the board (`Board.handLinks`, settled in `Builder.update`), not in local storage: that keeps undo, reload and other networks right.

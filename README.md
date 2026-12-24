@@ -3,7 +3,7 @@
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
 ## v72 — Optics & Fiber lessons, and modules you can fit by hand
-Not released yet: branch `v72-optics-modules`, waiting for Ian's approval.
+Released 2026-12-23 after Ian's approval. 2,521 unit tests pass and 40 of 45 browser tests pass; `cable-ux`, `builder`, `navigation`, `diagram` and `portcard` fail, as they did on the version before. Open lab errors are listed in `HANDOFF.md`.
 - **Automatic or Manual fitting (`src/fitMode.ts`, `src/fitting.ts`, `src/ui/optics/`):** Automatic works as before: plug a cable and the right modules are fitted. In Manual a cable does not go into an empty cage. The module picker opens with the modules that cage takes, the suggested one and why, what was ruled out and why, and the cable to plug next. Nothing here decides compatibility itself: `acceptsCable`, `plugCable` and `opticsForPort` still do. "Automatic connection" and Quick link stay automatic in both modes.
 - **Modules tab in the device tray:** click a module and then a cage, or drag it. Only modules that fit a cage on the board are listed. The port card and the port menu open the same picker.
 - **Guides:** a cabling step lists its modules and cables and ticks them from the board. How-to and build guides start with their links in place, so a cabling step now offers "Connect them myself": it unplugs that step's links and "Do it for me" puts back whatever is left.
