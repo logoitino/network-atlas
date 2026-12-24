@@ -106,7 +106,7 @@ export const metres=(m:number)=>m>=1000?`${+(m/1000).toFixed(1)} km`:`${+m.toFix
 
 /** Order of preference when several modules would work: the simplest, cheapest thing that covers the distance comes first. */
 export type Family='dac'|'copper'|'multimode'|'aec'|'aoc'|'bidi'|'dr'|'fr'|'lr'|'bx'|'er'|'zr'|'coherent'|'wdm'|'breakout'|'adapter'|'pon';
-const TIER:Record<Family,number>={dac:0,multimode:2,aec:3,aoc:4,bidi:5,dr:6,fr:7,lr:8,bx:8.2,copper:8.5,er:9,zr:10,coherent:11,wdm:12,breakout:13,adapter:14,pon:15};
+const TIER:Record<Family,number>={dac:0,multimode:2,aec:3,aoc:4,bidi:5,dr:6,fr:7,lr:8,bx:8.2,copper:8.5,er:9,zr:10,coherent:11,wdm:12,adapter:13,breakout:14,pon:15};
 export function familyOf(kind:string):Family{
  if(/PON/.test(kind))return 'pon';if(/^QSA/.test(kind))return 'adapter';if(/-BO$/.test(kind))return 'breakout';
  if(/^(DAC|ACC)/.test(kind))return 'dac';if(/^AEC/.test(kind))return 'aec';if(/^AOC/.test(kind))return 'aoc';if(/^T\d+G$/.test(kind))return 'copper';
@@ -179,6 +179,7 @@ export function moduleOptions(b:Board,e:Endpoint,ctx:{peer?:Endpoint|null;/** ca
   const o:ModuleOption={kind,family,name:moduleName(kind,speedG),pn:defaultModule(kind,brand,speedG,d.kind==='server'||d.kind==='workstation')?.pn??'',speedG,...(reachM?{reachM}:{}),...(t?{powerW:t.powerW}:{}),connector:t?.connector??'',...(cable?{cable}:{}),why:W.pick,note:W.cost};
   const no=ctx.type&&inHand?.ok&&!takes!.has(kind)?`Does not take the ${CABLE_TYPES[ctx.type].label} in your hand.`
    :ctx.type==='cat5e-ethernet'&&kind==='T10G'?'10G over copper needs Cat6A; Cat5e carries 1G.'
+   :!ctx.type&&peer&&kind==='SR4-BO'&&cageOf(peer.d,peer.p)&&!cageClass(peer.d,peer.p)&&!ratesOf(peer.d,peer.p).includes(25)?`Its lanes run at 25G; ${portTitle(peer.d,peer.p)} does not.` /* the lab links it, real gear does not (HANDOFF) */
    :peer?peerProblem(kind,d,e.port,peer.d,peer.p):'';
   if(no){ruledOut.push({...o,why:no});continue;}
   if(lengthM!==undefined&&known&&reachM!==undefined&&lengthM>reachM){ruledOut.push({...o,why:`Reaches ${metres(reachM)}; this run is ${metres(lengthM)}.`});continue;}
@@ -189,7 +190,8 @@ export function moduleOptions(b:Board,e:Endpoint,ctx:{peer?:Endpoint|null;/** ca
  // no far end chosen yet: an RJ-45 module, a PON optic or an adapter is only right for a particular partner, so it never leads
  const odd=(o:ModuleOption)=>!peer&&!ctx.type&&o.family==='copper'?1:0,tight=(o:ModuleOption)=>lengthM!==undefined&&!known&&o.reachM!==undefined&&lengthM>o.reachM?1:0;
  const special=(o:ModuleOption)=>TIER[o.family]>=TIER.wdm?1:0;
- fits.sort((x,y)=>odd(x)-odd(y)||tight(x)-tight(y)||special(x)-special(y)||y.speedG-x.speedG||TIER[x.family]-TIER[y.family]||mpo(x.connector)-mpo(y.connector)||ocp(x.name)-ocp(y.name)||(x.powerW??0)-(y.powerW??0));
+ const rate=(o:ModuleOption)=>o.family==='breakout'?o.speedG/4:o.speedG; /* what one far port gets, so an adapter comes before a four-way split */
+ fits.sort((x,y)=>odd(x)-odd(y)||tight(x)-tight(y)||special(x)-special(y)||rate(y)-rate(x)||TIER[x.family]-TIER[y.family]||mpo(x.connector)-mpo(y.connector)||ocp(x.name)-ocp(y.name)||(x.powerW??0)-(y.powerW??0));
  return {fits,ruledOut,...(lengthM!==undefined?{lengthM,lengthKnown:known}:{})};
 }
 const on=(c:Cable,e:Endpoint)=>(c.a.device===e.device&&c.a.port===e.port)||(c.b.device===e.device&&c.b.port===e.port);

@@ -57,6 +57,10 @@ test('v72: breakout harnesses work by hand from either end, and restored legs ta
  for(const [h,l,t,hk,lk] of [[F('sw','Fo45'),F('s1','Fo1'),'mpo12-lc-harness-om4','SR4-BO','SR'],[F('dd','Fo1'),F('q','Fo1'),'mpo12-lc-harness-os2','DR4-BO','DR1']] as const)for(const [a,z,ak,zk] of [[h,l,hk,lk],[l,h,lk,hk]] as const){
   const s=seat(b,a.device,a.port,ak),need=fitNeed(s,z,t,a);assert.equal(need?.want,zk,`${ak}: the other end needs ${zk}`);assert.equal(moduleOptions(s,z,{type:t,peer:a}).fits[0]?.kind,zk);assert.ok(moduleOptions(s,z,{peer:a}).fits.some(o=>o.kind===zk),'also without the harness in hand');assert.equal(linkCable(s,zk,a),t);
   assert.ok(manualPlug(seat(s,z.device,z.port,zk),a,z,t).board);assert.ok(moduleOptions(b,a,{type:t,peer:z}).fits.some(o=>o.kind===ak));}
+ /* 100G SR4 lanes are 25G: never suggested toward a 10G port, from either end */
+ const t10=dev('t10','switch','T10',900,0,{modelKey:'c9300-48p'}),wb=board([...b.devices,t10,dev('q56','switch','Q56',900,300,{modelKey:'arista-7050cx4-24d8'})]);
+ for(const q of [F('sw','Fo45'),F('q56','Fo1'),F('dd','Fo1')]){assert.equal(moduleOptions(wb,q,{peer:F('t10','Fo1')}).fits.length,0);assert.equal(moduleOptions(wb,F('t10','Fo1'),{peer:q}).fits.length,0);}
+ assert.equal(moduleOptions(wb,F('sw','Fo45'),{peer:F('s1','Fo1')}).fits.some(o=>o.kind==='SR4-BO'),true);
  let x=b;for(const i of [1,2,3,4])x=plugCable(x,F('sw','Fo45'),F(`s${i}`,'Fo1'),'qsfp28-4x25g-dac').board!;
  const {board:open,taken}=takeApart(x,x.cables);let y=open;for(const i of [1,3])y=manualPlug(y,F('sw','Fo45'),F(`s${i}`,'Fo1'),'qsfp28-4x25g-dac').board!;
  const back=putBack(y,taken);assert.equal(back.cables.length,4);assert.deepEqual(back.cables.map(c=>c.lane??1).sort(),[1,2,3,4]);
