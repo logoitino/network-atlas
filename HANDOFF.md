@@ -2,6 +2,8 @@
 
 _Last updated: 2026-12-24 by Metamate (day-7 Juniper/Aruba device quality, released). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
 
+**LIVE NOW:** artifact version 40, SHA-256 `8a93f560bb12a5af80980158ea517d9fc790ceeb050558a65963c7e0d7209bf6`, built from `5e77389` (day 7). Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+
 **Dec 24 · Day-7 device-quality run (Juniper/Aruba, Denver 2026-12-24) — LIVE (`b5aaf0e` on `main`, artifact version 40):**
 - **Group:** `juniper-aruba` (day 7 of 14, `groupForDate(denverDate(...))` = 2026-12-24): qfx5120-48y, ex4300-48p, ex2300-48p, ex4400-48p, qfx10002-72q, mx204, mx304, srx1500, ptx10008, cx-8325-jl625a, cx6300m-48p, cx6100-48g, ap-635. No earlier group was blocked/unverified on this branch (days 1–6 released), so today ran day 7.
 - **Fixed (each with a test in `tests/device-quality-day7.test.ts`):** SRX1500 had 16 × RJ-45; the HPE SRX1500 overview says twelve 1G RJ-45 + four 1G SFP + four 10G SFP+ with 2 Mini-PIM slots, 1 SSD slot and 2 PSUs — spec, faceplate (ge-0/0/0–11 + ge-0/0/12–15 + xe-0/0/16–19, PIM/SSD bays drawn), catalog string and firewall summary corrected. EX4400-48P said 30 W PoE+ in the faceplate legend/header/catalog; the source says 90W POE — spec `802.3bt-t3` → `t4`, `POE_STD`, header, note and catalog now say 90W PoE++ (checker round-1 findings folded into `5f876a2`).

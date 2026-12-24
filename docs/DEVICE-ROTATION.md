@@ -30,4 +30,4 @@ Score each item pass / gap, fix the largest learner-visible gaps first, and log 
 5. **Names everywhere.** `realPortName`, CLI interface names, Diagram labels and port cards agree for the same port.
 6. **Proof.** A unit test for every fixed fact, Chromium screenshots of front, rear and 3D at desktop and 390 px, the full unit suite, typecheck, build, and an independent checker GO.
 
-Runs work on the `device-quality` branch, rebased on `main` at the start of each run, and never push `main` or update the live team Artifact. Ian releases the accumulated work by replying "Approve".
+Runs work on the `device-quality` branch, with the latest `main` merged in at the start of each run. Since Dec 24, 2026 every verified run is released the same day: pushed to `main` and published to the live app (see "Always publish live" in AGENTS.md). Ian does not need to approve each one. Unverified work stays on the branch and is finished first in the next run.
