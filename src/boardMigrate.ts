@@ -238,18 +238,13 @@ function fixedFans(j:Obj,d:Obj,was:number):void{
  for(const x of [d,...faultCopies(j,d)]){delete x.pulledFan;if(isObj(x.hw))delete x.hw.fans;}
  if(off)note(j,d,'fans',`${d.name}: its fans are fixed inside the chassis and cannot be pulled, so it is running again.`);
 }
-/** SRX1500: drawn with 16 × RJ-45 until the HPE SRX1500 overview corrected it (Dec 24, 2026) to 12 × RJ-45
-    (ge-0/0/0–11) + 4 × 1G SFP (ge-0/0/12–15) + 4 × 10G SFP+ (xe-0/0/16–19). Old SFP+ slots Fo1–Fo4 become
-    Fo5–Fo8 with the same interface names, so their links and settings move; old RJ-45 Cu13–Cu16 no longer
-    exist as copper (those names are SFP cages now, which take fibre, not Cat6), so their cables are unplugged. */
+/** SRX1500: drawn with 16 × RJ-45 until the HPE SRX1500 overview corrected it (Dec 24, 2026) to 12 × RJ-45 (ge-0/0/0–11),
+    4 × 1G SFP (ge-0/0/12–15) and 4 × 10G SFP+ (xe-0/0/16–19). Every interface keeps its name, so everything set on it moves with it:
+    the SFP+ slots Fo1–Fo4 become Fo5–Fo8, and Cu13–Cu16 become the SFP slots Fo1–Fo4. A Cat6 cable there stays plugged, in a 1000BASE-T SFP. */
 function srx1500Ports(j:Obj,d:Obj,r:Resolve):void{
- const used=(s:string)=>endsAt(j,d,s).length>0||configured(d,s);
- const to=new Map<string,string|null>([['Fo1','Fo5'],['Fo2','Fo6'],['Fo3','Fo7'],['Fo4','Fo8'],['Cu13',null],['Cu14',null],['Cu15',null],['Cu16',null]]);
- const dead=['Cu13','Cu14','Cu15','Cu16'].filter(used);
- const lost=new Set<Obj>(dead.flatMap(s=>endsAt(j,d,s).map(([c])=>c)));
- if(lost.size)j.cables=j.cables.filter((c:Obj)=>!lost.has(c));
- const moved=['Fo1','Fo2','Fo3','Fo4'].filter(used).length;
- const cleared=['Cu13','Cu14','Cu15','Cu16'].filter(s=>used(s)&&!endsAt(j,d,s).length).length;
- movePorts(j,d,r,to);
- if(moved||lost.size||cleared)note(j,d,'srx1500',`${d.name}: an SRX1500 has 12 × 1GbE RJ-45 + 4 × 1G SFP + 4 × 10G SFP+ (not 16 RJ-45).${moved?` ${moved} 10G link${moved>1?'s':''} moved to the SFP+ cages.`:''}${lost.size?` ${lost.size} cable${lost.size>1?'s':''} unplugged: ports 13–16 are SFP fibre cages now, not RJ-45.`:''}${cleared?` Settings on ${cleared} removed port${cleared>1?'s':''} removed.`:''}`);
+ const used=(s:string)=>endsAt(j,d,s).length>0||configured(d,s),copper=['Cu13','Cu14','Cu15','Cu16'],sfp=['Fo1','Fo2','Fo3','Fo4'];
+ const wired=copper.map((s,i)=>endsAt(j,d,s).length>0?sfp[i]:'').filter(Boolean),any=[...copper,...sfp].some(used);
+ movePorts(j,d,r,new Map([...sfp.map((s,i)=>[s,`Fo${i+5}`] as const),...copper.map((s,i)=>[s,sfp[i]] as const)]));
+ for(const x of [d,...faultCopies(j,d)])for(const s of wired)(x.optics??={})[s]='T1G';
+ if(any)note(j,d,'srx1500',`${d.name}: the SRX1500 now has its real ports, 12 × RJ-45, 4 × 1G SFP and 4 × 10G SFP+. Interface names, cables and settings are unchanged.${wired.length?` ${wired.length} copper cable${wired.length>1?'s':''} on ge-0/0/12–15 now use${wired.length>1?'':'s'} a 1000BASE-T SFP module.`:''}`);
 }

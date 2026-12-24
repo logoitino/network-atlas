@@ -2,6 +2,8 @@
    routing and wireless. One test per fixed fact; every value below is from the vendor source named in
    each spec's `source` (opened during the run: HPE SRX1500 overview, NetworkScreen EX4400-48P). */
 import assert from 'node:assert/strict';
+import {checkActivity,importActivity} from '../src/learn/activity.ts';
+import {portDisplayName} from '../src/portNames.ts';
 import test from 'node:test';
 import {make,blank as live,parseBoard,serializeBoard,type Board,type Device} from '../src/board.ts';
 import {panelSpec,POE_STD} from '../src/panels.ts';
@@ -56,10 +58,18 @@ test('SRX1500 migration: a 10G link on the old Fo1 opens on Fo5 with the same in
  const s=serializeBoard(b);assert.equal(serializeBoard(parseBoard(s)),s);
 });
 
-test('SRX1500 migration: a cable on the old RJ-45 Cu13 is unplugged with a note on the map',()=>{
- const b=parseBoard(JSON.stringify({...blank(),devices:[srx('core',90),srx('peer',400)],cables:[cable('c1','Cu13','Cu13','cat6')]}));
- assert.equal(b.cables.length,0);
- assert.ok(b.notes?.some(n=>/SRX1500 has 12 × 1GbE RJ-45.*unplugged/.test(n.text)),JSON.stringify(b.notes));
+test('SRX1500 migration: ge-0/0/12–15 keep their cable, address, shutdown state and activity tasks; the copper link stays up through a 1000BASE-T SFP',()=>{
+ const net={ifaces:{Cu13:{ip:'10.0.0.1',mask:'255.255.255.0'},Fo1:{ip:'10.9.9.1',mask:'255.255.255.0'}}};
+ const wire=(id:string,p:string,q:string)=>({id,a:{device:'core',port:p},b:{device:'w',port:q},media:'copper',type:'cat6-ethernet'}) as Board['cables'][number];
+ const core=srx('core',90,{net,disabled:['Cu15'],optics:{Fo1:'LR'}} as never),w={...make('switch',0),id:'w',name:'W',x:400} as Device,cables=[wire('c1','Cu13','Cu1'),wire('c2','Cu16','Cu2')];
+ const board={...blank(),layoutRev:2,devices:[core,w],cables},b=parseBoard(JSON.stringify({...board,netFaults:[{id:'f',cause:'duplex-mismatch',target:{device:'core',port:'Cu13'},snap:{devices:{core},cables:{}}}]})) as Board&{netFaults?:{target:{port:string};snap:{devices:Record<string,Device>}}[]};
+ assert.deepEqual(b.cables.map(c=>c.a.port),['Fo1','Fo4']);for(const c of b.cables)assert.match(JSON.stringify(linkDetail(b,c)),/"up":true/);
+ const d=b.devices[0];assert.equal(d.net!.ifaces!.Fo1.ip,'10.0.0.1');assert.equal(d.net!.ifaces!.Fo5.ip,'10.9.9.1');assert.deepEqual(d.disabled,['Fo3']);assert.equal(d.optics?.Fo5,'LR');assert.equal(portDisplayName(d,'Fo1'),'ge-0/0/12');
+ const copy=b.netFaults![0];assert.equal(copy.target.port,'Fo1');assert.equal(copy.snap.devices.core.optics?.Fo1,'T1G');
+ assert.match(b.notes![0].text,/2 copper cables on ge-0\/0\/12–15 now use a 1000BASE-T SFP module/);const s=serializeBoard(b);assert.equal(serializeBoard(parseBoard(s)),s);
+ const a=importActivity(JSON.stringify({format:'network-atlas-activity',version:1,id:'a',title:'t',pages:[],initial:{...board,cables:[]},answer:board,items:[{id:'l',group:'g',label:'l',points:1,check:{kind:'link',a:cables[0].a,b:cables[0].b,cable:'cat6-ethernet',up:true}},{id:'i',group:'g',label:'i',points:1,check:{kind:'config',device:'core',path:'net.ifaces.Cu13.ip',expect:'10.0.0.1'}},{id:'p',group:'g',label:'p',points:1,check:{kind:'port',device:'core',port:'Cu15',up:false}}]}));
+ const res=checkActivity(a.answer!,a);assert.equal(res.passed,3,JSON.stringify(res.items));
+ assert.equal(parseBoard(JSON.stringify({...blank(),devices:[srx('core',90)]})).notes,undefined,'an untouched firewall needs no note');
 });
 
 // ── EX4400-48P: 90 W PoE++ (NetworkScreen EX4400-48P) ──

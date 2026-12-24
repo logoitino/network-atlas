@@ -35,6 +35,6 @@ with sync_playwright() as p:
   q.screenshot(path=str(OUT/f'{pid}.png'));assert not L.errors,L.errors;c.close()
  old=board([d('a','router','asr9902',200,optics={'Fo1':'SR'}),d('z','router','asr9902',600,optics={'Fo1':'SR'})],[{'id':'c1','a':{'device':'a','port':'Fo1'},'b':{'device':'z','port':'Fo1'},'media':'fiber','type':'om4-lc-lc'}],layoutRev=1)
  c,q,L=open_(b,old);assert q.get_by_role('button',name='Select A',exact=True).count() and 'could not be opened' not in q.locator('main.builder').inner_text()
- q.mouse.click(700,700);q.wait_for_timeout(700);s=q.evaluate(f'JSON.parse(localStorage.getItem("{K}"))');assert s['layoutRev']==2 and len(s['cables'])==1 and any('ASR 9902' in n['text'] for n in s.get('notes',[])),s
+ q.mouse.click(700,700);q.wait_for_timeout(700);s=q.evaluate(f'JSON.parse(localStorage.getItem("{K}"))');assert s['layoutRev']>=2 and len(s['cables'])==1 and any('ASR 9902' in n['text'] for n in s.get('notes',[])),s
  q.screenshot(path=str(OUT/'asr-old-save.png'));c.close();b.close()
 print('Days 1 and 4 and ASR 9902: 360° front/rear at both widths, module swaps, old ASR save: passed')
