@@ -1,6 +1,13 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-23 by Metamate (device-quality days 1 and 4, ASR 9902 and saved-board migration revision 2). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
+_Last updated: 2026-12-23 by Metamate (v72 optics and modules, on a branch, not released). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
+
+**Dec 23 · `v72` optics and modules (branch `v72-optics-modules`, NOT released, needs Ian's "Approve"):**
+- **Ask (Ian):** a section for optics and modules with compatibility, module before cable, manual or automatic (also when a guide does the cabling), and lessons on optics, modules and fiber.
+- **Where:** `src/fitMode.ts` (the setting), `src/fitting.ts` (pure rules: `fitNeed`, `manualPlug`, `moduleOptions`, `fitPlan`, `stepCables`, `takeApart`, `putBack`), `src/learn/opticsGuide.ts` (lessons), `src/ui/optics/*` (picker, tray tab, guide list, page). Builder wiring: search `needsModule` and `openPicker`.
+- **Keep in mind:** compatibility stays in `liveGuide.ts` / `hardware.ts` / `cabling.ts`. `seatedModule` is what is really in a cage; `portOptic` still answers the old `SR` for an untouched QSFP cage on older models. A planner cabling step's own `apply` is a no-op (`onMap`), so `withByHand` gives it a real one once the learner takes it apart.
+- **Tests:** `tests/optics-fitting.test.ts` (every library model × cage × cable), `tests/optics-modules.py` (browser).
+- **Also fixed:** `explain`, `check`, `clipboard` browser tests and the near-white inspector headings, all broken since v69 or earlier.
 
 **Dec 23 · The open items: device-quality days 1 and 4, ASR 9902, faults and activities in old saves (Ian: "finish the open ones"):**
 - **Day 1 (Dec 18), Catalyst modules:** `C9300X-NM-4C` can be seated in a C9300X-48HX; the C9200-48P has a module bay (`C9200-NM-4X`, `-4G`, `-BLANK`). The 2Y and 2Q cards are gone from the C9200-48P: the data sheet allows them only in the 24PXG/48PXG. 179 specs now (two C9200 module records).
