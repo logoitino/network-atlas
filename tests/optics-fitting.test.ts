@@ -2,13 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {board,dev,seat} from '../src/exercises/kit.ts';
 import {ports,type Board,type Endpoint,type Kind} from '../src/board.ts';
-import {adviseTypes,cageOf,cableForModule,fitDone,fitNeed,fitPlan,FAMILY_WHY,familyOf,isCableEnd,manualPlug,moduleOptions,needText,seatedModule,whyFirst} from '../src/fitting.ts';
+import {adviseTypes,cageOf,cableForModule,fitDone,fitNeed,fitPlan,FAMILY_WHY,familyOf,isCableEnd,manualPlug,moduleOptions,needText,putBack,seatedModule,stepCables,takeApart,whyFirst} from '../src/fitting.ts';
 import {acceptsCable,plugCable,TRAY} from '../src/liveGuide.ts';
 import {OPTIC_TYPES} from '../src/opticsCatalog.ts';
 import {applianceModels} from '../src/references.ts';
 import {opticFitsCage,QSFP_OPTICS,type QsfpOptic} from '../src/optics.ts';
 import {CAGE_LADDER,cageTakes,devicesBySpeed,LINK_SPEEDS,OPTICS_LESSONS,OPTICS_SOURCES} from '../src/learn/opticsGuide.ts';
 import {EXERCISES} from '../src/exercises/index.ts';
+import {buildHowTo} from '../src/learn/howtos.ts';
+import {learnerCables} from '../src/ui/optics/byHand.ts';
 import {searchStartHub} from '../src/search.ts';
 import {LEARN_SECTIONS} from '../src/ui/navOrder.ts';
 
@@ -34,7 +36,7 @@ test('v72: every model in the library: an empty cage always asks for a module, a
   for(const p of ports(b.devices[0])){const c=cageOf(b.devices[0],p);if(c&&!by.has(c))by.set(c,p);}
   for(const [,p] of by)for(const t of TRAY){if(!acceptsCable(b,F('a',p),t).ok||/dac|aoc|aec|stack/.test(t)||seatedModule(b.devices[0],p)!=='empty')continue;n++;
    assert.ok(fitNeed(b,F('a',p),t),`${m.key} ${p} ${t}: asks for a module`);assert.equal(manualPlug(b,F('a',p),F('b',p),t).board,undefined,`${m.key} ${p} ${t}: never seated silently`);
-   const o=moduleOptions(b,F('a',p),{type:t,peer:F('b',p)});assert.ok(o.fits.length,`${m.key} ${p} ${t}: something to offer`);
+   const o=moduleOptions(b,F('a',p),{type:t,peer:F('b',p)});assert.ok(o.fits.length||t==='cat5e-ethernet'&&/Cat6A/.test(o.ruledOut.map(x=>x.why).join()),`${m.key} ${p} ${t}: something to offer`);
    for(const x of o.fits)assert.equal(fitNeed(seat(b,'a',p,x.kind),F('a',p),t),undefined,`${m.key} ${p}: ${x.kind} takes ${t}`);}}
  assert.ok(n>500,`${n} model / cage / cable combinations`);
 });
@@ -63,4 +65,16 @@ test('v72: lessons are complete, sourced, and link to real exercises; search and
  assert.ok(LEARN_SECTIONS.some(s=>s.items.some(i=>i.id==='optics')));
  assert.ok(searchStartHub('multimode single-mode').some(h=>h.action.kind==='optics'));
  const d=devicesBySpeed();for(const g of LINK_SPEEDS)assert.ok(d.some(x=>x.ports.some(p=>p.module&&p.speedG===g)),`${g}G`);
+});
+test('v72: a guide’s own links can be taken apart, connected by hand, and put back by "Do it for me"',()=>{
+ let steps=0,links=0;
+ for(const id of ['small-office','app-hosting','campus','dc-evpn','ai-pod'] as const){const h=buildHowTo(id,'simple'),b=h.start!();
+  for(const s of h.steps.filter(learnerCables)){const cs=stepCables(b,s);if(!cs.length)continue;steps++;links+=cs.length;
+   const {board:open,taken}=takeApart(b,cs);assert.equal(s.check!(open).ok,false,`${id}: ${s.title} is open again`);assert.equal(open.cables.length,b.cables.length-cs.length);
+   const back=putBack(open,taken);assert.ok(s.check!(back).ok,`${id}: ${s.title} goes back`);assert.deepEqual(new Set(back.cables.map(c=>c.id)),new Set(b.cables.map(c=>c.id)));
+   for(const m of taken.modules)assert.equal(seatedModule(back.devices.find(d=>d.id===m.end.device)!,m.end.port),m.module);
+   if(steps%7===0){ // by hand, item by item, in the order the guide lists them
+    let x=open;for(const i of fitPlan(open,back)){if(i.kind==='module')x=seat(x,i.end.device,i.end.port,i.module);else{const r=manualPlug(x,i.a,i.b,i.type);assert.ok(r.board,`${id}: ${s.title}: ${r.reason}`);x=r.board!;}}
+    assert.ok(s.check!(x).ok,`${id}: ${s.title} by hand`);}}}
+ assert.ok(steps>20&&links>100,`${steps} steps, ${links} links`);
 });

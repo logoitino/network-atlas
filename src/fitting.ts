@@ -54,6 +54,7 @@ export function manualPlug(b:Board,a:Endpoint,z:Endpoint,type:CableType):ReturnT
 export function needText(b:Board,n:FitNeed,type:CableType):string{
  const d=at(b,n.end.device)!,where=portTitle(d,n.end.port),cable=CABLE_TYPES[type].label,sp=n.speedG;
  if(n.want==='empty')return `${where} still holds a ${moduleName(n.current,sp)} module. ${cable} has its own plug, so take the module out first.`;
+ if(type==='cat5e-ethernet'&&n.want==='T10G')return `${where} runs 10G or faster over copper, and Cat5e only carries 1G. Use a Cat6A cable with a 10GBASE-T module.`;
  if(n.remove)return `${where} holds a ${moduleName(n.current,sp)} module, which does not work with ${cable}. Take it out and fit a ${moduleName(n.want,sp)}, or use the cable that module needs.`;
  return `${where} is an empty ${n.cage} cage. Fit the module first: ${moduleName(n.want,sp)} works with ${cable}.`;
 }
@@ -85,15 +86,15 @@ export function familyOf(kind:string):Family{
 }
 /** Why a technician picks this family, and what it costs them. One line each, used by the picker, the guide and the lessons. */
 export const FAMILY_WHY:Record<Family,{pick:string;cost:string}>={
- dac:{pick:'A copper cable with the plugs built in: nothing to clean, the least power and usually the lowest price.',cost:'Only a few metres, so the same rack or the next one.'},
- aec:{pick:'Copper with a small chip in each plug, so it stays thin and reaches further than a plain DAC.',cost:'Uses more power than a DAC and still stops at a few metres.'},
+ dac:{pick:'A copper cable with the plugs built in: nothing to clean, the least power and usually the lowest price.',cost:'Only a few meters, so the same rack or the next one.'},
+ aec:{pick:'Copper with a small chip in each plug, so it stays thin and reaches further than a plain DAC.',cost:'Uses more power than a DAC and still stops at a few meters.'},
  aoc:{pick:'Fiber with the modules bonded on: light, thin and no connector to clean.',cost:'Fixed length, and one fault means replacing the whole cable.'},
  copper:{pick:'Puts an RJ-45 jack into a module cage, so it can meet ordinary copper Ethernet.',cost:'Runs warmer than an optical module, and 10G copper modules stop at about 30 m.'},
  multimode:{pick:'The usual choice inside a building: low-cost 850 nm light on multimode fiber.',cost:'Reach drops as speed rises, and it needs multimode fiber.'},
  bidi:{pick:'Uses two colors of light on multimode fiber, so it needs fewer fibers than the SR versions.',cost:'Only links with the same BiDi type at the other end.'},
  dr:{pick:'Up to 500 m of single-mode fiber, the usual next step when multimode runs out.',cost:'The versions with several lanes (PSM4, DR4, DR8) need an MPO connector instead of LC.'},
  fr:{pick:'Up to 2 km of single-mode, enough for a campus or a large data center.',cost:'More than you need inside one room.'},
- lr:{pick:'The standard step for 10 km of single-mode fiber.',cost:'Costs more than a short-reach module when the run is only a few metres.'},
+ lr:{pick:'The standard step for 10 km of single-mode fiber.',cost:'Costs more than a short-reach module on a run that both can cover.'},
  bx:{pick:'Uses one strand of single-mode fiber instead of two, for up to 10 km.',cost:'The two ends are different parts (U and D) and must be used as a pair.'},
  er:{pick:'About 40 km of single-mode fiber.',cost:'The light can be too strong for a short run: check receive power and add an attenuator if needed.'},
  zr:{pick:'70 to 80 km of single-mode fiber.',cost:'Too much light for a short run without an attenuator.'},
@@ -193,3 +194,25 @@ export function fitDone(b:Board,i:FitItem):boolean{
  return b.cables.some(c=>on(c,i.a)&&on(c,i.b));
 }
 export {opticType};
+
+// ------------------------------------------------------------------------------------------------ connect a guide's links by hand
+/** Links a guide built for the learner, taken apart so they can connect them: the cables, and the module each cage held. */
+export type TakenApart={cables:Cable[];modules:{end:Endpoint;module:OpticKind;pn?:string}[]};
+type Checked={check?:(b:Board)=>{ok:boolean}};
+/** The cables a cabling step stands for, found by asking the step's own check: without this cable, does it still pass? */
+export function stepCables(b:Board,step:Checked):Cable[]{
+ const ok=(x:Board)=>{try{return Boolean(step.check?.(x).ok);}catch{return false;}};
+ return step.check&&ok(b)?b.cables.filter(c=>!ok({...b,cables:b.cables.filter(x=>x.id!==c.id)})):[];
+}
+export function takeApart(b:Board,cables:readonly Cable[]):{board:Board;taken:TakenApart}{
+ const ids=new Set(cables.map(c=>c.id)),modules:TakenApart['modules']=[],left=b.cables.filter(c=>!ids.has(c.id));
+ for(const c of cables)for(const e of [c.a,c.b]){const d=at(b,e.device);if(!d||!cageOf(d,e.port)||left.some(x=>on(x,e))||modules.some(m=>m.end.device===e.device&&m.end.port===e.port))continue;const module=seatedModule(d,e.port);if(module!=='empty')modules.push({end:e,module,...(d.opticPn?.[e.port]?{pn:d.opticPn[e.port]}:{})});}
+ return {board:{...b,cables:left,devices:b.devices.map(d=>{const mine=modules.filter(m=>m.end.device===d.id);if(!mine.length)return d;const optics={...d.optics},opticPn={...d.opticPn};for(const m of mine){optics[m.end.port]='empty';delete opticPn[m.end.port];}return {...d,optics,...(d.opticPn?{opticPn}:{})};})},taken:{cables:[...cables],modules}};
+}
+/** Put back whatever the learner has not connected yet; their own cables and modules stay as they are. */
+export function putBack(b:Board,t:TakenApart):Board{
+ const todo=t.cables.filter(c=>at(b,c.a.device)&&at(b,c.b.device)&&!b.cables.some(x=>x.id===c.id||on(x,c.a)&&on(x,c.b)));if(!todo.length)return b;
+ const own=b.cables.filter(x=>!todo.some(c=>on(x,c.a)||on(x,c.b))); /* a wrong cable on the guide's port gives way, as with any "Do it for me" */
+ const mods=t.modules.filter(m=>todo.some(c=>on(c,m.end)));
+ return {...b,cables:[...own,...todo],devices:b.devices.map(d=>{const mine=mods.filter(m=>m.end.device===d.id);if(!mine.length)return d;const optics={...d.optics},opticPn={...d.opticPn};for(const m of mine){optics[m.end.port]=m.module;if(m.pn)opticPn[m.end.port]=m.pn;else delete opticPn[m.end.port];}return {...d,optics,...(Object.keys(opticPn).length||d.opticPn?{opticPn}:{})};})};
+}

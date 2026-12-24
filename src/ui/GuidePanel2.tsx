@@ -25,6 +25,8 @@ import {isHost} from './ConfigTab.tsx';
 import {matchSearch} from '../search.ts';
 import {SearchBar} from './SearchBar.tsx';
 import {FitPlan,type FitHandlers} from './optics/FitPlan.tsx';
+import {learnerCables,loadByHand,saveByHand,withByHand,type ByHand} from './optics/byHand.ts';
+import {stepCables,takeApart} from '../fitting.ts';
 import './guide-panel.css';
 
 type Place={mode:'dock'|'float';x:number;y:number;collapsed:boolean};
@@ -39,7 +41,7 @@ function Ring({done,total,size=34}:{done:number;total:number;size?:number}){
   <text x="50%" y="54%" textAnchor="middle" dominantBaseline="middle">{done}</text></svg>;
 }
 
-export function GuidePanel2({fit,extra,completion,howTo,board,level,onBoard,onClose,onProgress,hosts,onTypeCli,onComplete,runCheck,openCli,label='Guide',onScore,resetToken,collapseSignal}:{/** v72: fit modules and cables by hand from a step */fit?:FitHandlers;/** v41: extra content under the step card (Check my setup results while a guide is open) */extra?:import('react').ReactNode;howTo:HowTo;
+export function GuidePanel2({fit,extra,completion,howTo:howToIn,board,level,onBoard,onClose,onProgress,hosts,onTypeCli,onComplete,runCheck,openCli,label='Guide',onScore,resetToken,collapseSignal}:{/** v72: fit modules and cables by hand from a step */fit?:FitHandlers;/** v41: extra content under the step card (Check my setup results while a guide is open) */extra?:import('react').ReactNode;howTo:HowTo;
  /** career scoring (recordLevel shape) on every progress change */onScore?:(s:{assistedSteps:number;totalSteps:number;verified:boolean;mine:number})=>void;
  /** a new build: progress from an earlier run of the same guide is dropped once per token */resetToken?:object;board:Board;level?:LearnerLevel;
  /** bump when blank canvas is clicked to tuck the guide to its slim progress rail without cancelling */collapseSignal?:number;
@@ -49,8 +51,10 @@ export function GuidePanel2({fit,extra,completion,howTo,board,level,onBoard,onCl
  onBoard:(b:Board,msg:string)=>void;onClose:()=>void;onProgress?:(c:{mine:number;assisted:number;total:number;done:number;all:number})=>void;
  hosts:HighlightHosts;/** type a CLI step into the device's console (or the host's shell) so the learner sees it */onTypeCli?:(device:string,lines:string[],shell?:'console'|'host')=>void;onComplete?:()=>void;
  /** v41: the win card shown inside the panel once every step checks out (learn/dayOne guideCompletion + GuideCompleteCard) */completion?:React.ReactNode}){
+ const [byHand,setByHandRaw]=useState<ByHand>(()=>resetToken&&!RESET.has(resetToken)?{}:loadByHand(howToIn.id)),setByHand=(v:ByHand)=>{setByHandRaw(v);saveByHand(howToIn.id,v);};
+ const howTo=useMemo(()=>withByHand(howToIn,byHand),[howToIn,byHand]);
  const g=useGuide(howTo,board,{onBoard,level,onProgress});
- useEffect(()=>{if(resetToken&&!RESET.has(resetToken)){RESET.add(resetToken);g.reset();}},[resetToken]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(resetToken&&!RESET.has(resetToken)){RESET.add(resetToken);setByHand({});g.reset();}},[resetToken]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!onScore)return;const sc=g.careerScore?.();if(sc)onScore(sc);},[g.progress]); // eslint-disable-line react-hooks/exhaustive-deps
  const [place,setPlaceRaw]=useState<Place>(loadPlace),[menu,setMenu]=useState(false),[result,setResult]=useState<{id:string;ok:boolean;detail:string}|null>(null);
  const [openPhase,setOpenPhase]=useState<string|null>(null),[viewId,setViewId]=useState<string|null>(null),[stepQ,setStepQ]=useState('');
@@ -70,6 +74,12 @@ export function GuidePanel2({fit,extra,completion,howTo,board,level,onBoard,onCl
  useEffect(()=>{if(current)setOpenPhase(current.phase);},[current?.phase]);
  useEffect(()=>()=>clearHighlight(),[]);
  const allDone=total>0&&!current;
+ /* v72: a guide starts with its links in place. On a cabling step the learner can take them apart and connect them by hand;
+    "Do it for me" then really connects them, and the step counts as theirs again. */
+ const built=useMemo(()=>fit&&shown&&learnerCables(shown)&&p?.done.has(shown.id)&&p.pre.has(shown.id)?stepCables(board,shown):[],[shown?.id,board.cables,p]); // eslint-disable-line react-hooks/exhaustive-deps
+ const cableStep=fit&&p&&!Object.keys(byHand).length&&[...p.done].every(x=>p.pre.has(x))&&!(shown&&learnerCables(shown))?steps.find(s=>learnerCables(s)&&p.pre.has(s.id)):undefined;
+ function connectMyself(s:GuideStep){const cs=stepCables(board,s);if(!cs.length||!p)return;const {board:nb,taken}=takeApart(board,cs);setByHand({...byHand,[s.id]:taken});setViewId(s.id);
+  const drop=(x:Set<string>)=>new Set([...x].filter(i=>i!==s.id));g.setProgress({...p,done:drop(p.done),pre:drop(p.pre)});onBoard(nb,`Unplugged ${cs.length} link${cs.length===1?'':'s'}. Connect ${cs.length===1?'it':'them'} by hand, or press Do it for me. Ctrl+Z brings ${cs.length===1?'it':'them'} back.`);}
  useEffect(()=>{if(allDone)onComplete?.();},[allDone]); // eslint-disable-line react-hooks/exhaustive-deps
  const hint=shown?g.hintLevel(shown.id):0,hasExpert=howTo.steps.some(s=>s.expertOnly);
  // "Do the rest for me": apply every remaining step, then (once the new board arrives) run the on-demand verify probes
@@ -206,6 +216,7 @@ export function GuidePanel2({fit,extra,completion,howTo,board,level,onBoard,onCl
     {extras.length>0&&!stepQ.trim()&&<details className="g2-extras"><summary>Pro install extras (optional) · {extras.length}</summary><ol>{extras.map(s=><li key={s.id}><button type="button" className={`g2-step${p?.done.has(s.id)?' done':''}`} onClick={()=>{setWalkId(null);setViewId(s.id);}}><span className="g2-check" aria-hidden="true">{p?.done.has(s.id)?'✓':''}</span>{s.title}</button></li>)}</ol></details>}
    </nav>
    {allDone&&completion}
+   {cableStep&&!allDone&&<p className="fine g2-byhand">The cabling was done for you. <button type="button" onClick={()=>{setWalkId(null);setViewId(cableStep.id);}}>Connect it by hand</button></p>}
    {shown?<article className="g2-card" aria-label={`Step: ${shown.title}`}>
     <h3>{shown.title}{shown.realGear&&<em className="g2-real">On real gear</em>}<ProTip compact ctx={{where:'guide-step',topic:`${shown.title} ${shown.phase??''}`}}/></h3>
     {shown.why&&<p className="g2-why">{shown.why}</p>}
@@ -220,7 +231,8 @@ export function GuidePanel2({fit,extra,completion,howTo,board,level,onBoard,onCl
      {shown.do.physical&&shown.do.physical.length>0&&<ul className="g2-phys">{shown.do.physical.map((u,i)=><li key={i}>{u}</li>)}</ul>}
     </div>}
     {shown.expect&&<p className="g2-expect">Expect: {shown.expect}</p>}
-    {fit&&!p?.done.has(shown.id)&&<FitPlan key={shown.id} board={board} step={shown} done={false} {...fit}/>}
+    {fit&&!p?.done.has(shown.id)&&<FitPlan key={shown.id} board={board} step={shown} done={false} always={Boolean(byHand[shown.id])} {...fit}/>}
+    {built.length>0&&<section className="fit-plan" aria-label="Connect it yourself"><h4>Already connected for you</h4><p>{built.length} link{built.length===1?' is':'s are'} in place. For practice, unplug {built.length===1?'it':'them'} and fit {built.length===1?'it':'each one'} yourself.</p><div><button type="button" onClick={()=>connectMyself(shown)}>Connect {built.length===1?'it':'them'} myself</button></div></section>}
     <div className="g2-actions">
      <button type="button" className="guide2-showme" onClick={()=>void showMe(shown)}>Show me</button>
      {walkId===shown.id?<button type="button" onClick={()=>setWalkId(null)}>Exit walk-through</button>:<button type="button" onClick={()=>startWalk(shown)}>Walk me through</button>}

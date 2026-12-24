@@ -17,6 +17,8 @@ export interface SwapJob{id:number;part:SwapPart;/** Device and slot for the 3D 
  latch?:string;
  /** Optic insert: whether the fibre end-face starts dirty (active fault or seeded), for the hands-on scope step. */startsDirty?:boolean;
  /** The part was already carried to the bay (optics-tray drop): skip the drag-in step. */skipDrag?:boolean;
+ /** Optic insert into a port with no cable yet: the last step leaves the module ready instead of mating a fibre. */noCable?:boolean;
+ /** Opened from the module picker: hand back to it once the part is in, without a Close press. */autoClose?:boolean;
  /** For 'replace': applied when the old part comes out (its ports go down) before the new one is seated. */mid?:()=>void}
 
 function poseFor(part:SwapPart,stage:string,latch?:string):PartPose{
@@ -54,6 +56,7 @@ export function SwapBench({job,onCommit,onDone,onCancel,onSkipClean,onCleanResul
  const [dragOut,setDragOut]=useState<number|null>(null),dragRef=useRef<{x:number;out:number}|null>(null),partRef=useRef<SVGGElement>(null);
  const at=(i:number)=>steps[Math.max(0,Math.min(i,steps.length-1))];
  const cur=poseFor(job.part,at(idx).stage,job.latch),nxt=poseFor(job.part,at(idx+1).stage,job.latch);
+ useEffect(()=>{if(phase!=='done'||!job.autoClose||!job.plan.allowed)return;const t=window.setTimeout(onDone,700);return()=>window.clearTimeout(t);},[phase]); // eslint-disable-line react-hooks/exhaustive-deps
  const commitOnce=()=>{if(!committed.current){committed.current=true;onCommit();}};
  // run the stage sequence with the plan's real per-step timings
  useEffect(()=>{if(phase!=='run'||!steps.length)return;
@@ -107,7 +110,7 @@ export function SwapBench({job,onCommit,onDone,onCancel,onSkipClean,onCleanResul
    </g>
    {dragging&&<text x="250" y="-28" textAnchor="middle" className="cap hint">← drag the {job.part==='optic'?'optic':job.part==='module'?'card':job.part==='psu'?'PSU':'fan'} into the {job.part==='optic'?'cage':'bay'}</text>}
   </svg>
-  <ol className="dnd-swap-steps">{steps.slice(1).map((s,i)=><li key={i} className={i+1<=idx||phase==='done'&&job.plan.allowed?'done':i===idx&&phase==='run'?'now':''}>{s.ins?(job.part==='psu'&&s.stage==='seated'?psuSeatedTip(job.psuCmd):INSERT_TIP[job.part][s.stage]??poseFor(job.part,s.stage,job.latch).tip):poseFor(job.part,s.stage,job.latch).tip}<span>{(s.ms/1000).toFixed(1)} s</span></li>)}</ol>
+  <ol className="dnd-swap-steps">{steps.slice(1).map((s,i)=><li key={i} className={i+1<=idx||phase==='done'&&job.plan.allowed?'done':i===idx&&phase==='run'?'now':''}>{s.ins?(job.part==='psu'&&s.stage==='seated'?psuSeatedTip(job.psuCmd):job.noCable&&job.part==='optic'&&s.stage==='cable-out'?'The module is locked in. Leave its dust cap on until the cable is ready.':job.noCable&&job.part==='optic'&&s.stage==='seated'?'Seated. Plug the cable next.':INSERT_TIP[job.part][s.stage]??poseFor(job.part,s.stage,job.latch).tip):poseFor(job.part,s.stage,job.latch).tip}<span>{(s.ms/1000).toFixed(1)} s</span></li>)}</ol>
   {!job.plan.allowed&&<p className="dnd-swap-warn">⛔ {job.plan.reason}</p>}
   {phase!=='confirm'&&job.plan.allowed&&warn.length>0&&<p className="dnd-swap-note">ℹ {warn.join(' ')}</p>}
   {phase==='confirm'&&<div className="dnd-swap-gate"><p className="dnd-swap-warn">⚠ {warn.join(' ')}</p><button className="danger" onClick={()=>setPhase('run')}>Continue anyway</button><button onClick={onCancel}>Cancel</button></div>}
