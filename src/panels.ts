@@ -700,7 +700,7 @@ function minipackSpec(gen:1|2):PanelSpec{
  }
  extras.push({kind:'module',x:-156,y:62,w:312,h:22,fill:'#1b1f23',text:''},...ledRow(-96,71,4,16),{kind:'text',x:20,y:66,w:120,h:14,text:gen===2?'MINIPACK2':'MINIPACK'});
  jacks.push(...mgmt(-150,67,false,'SCM '));
- return rack({u:4,...META_DARK,body:gen===2?'#1f2429':'#22272c',brand:gen===2?'Celestica · OCP':'Edgecore · OCP',model:gen===2?'Minipack2 · 8 PIM × 16 × 200G QSFP56':'Minipack (AS8000) · 8 PIM × 16 × 100G QSFP28',view:'Front',jacks,extras,fans:4,
+ return rack({u:4,...META_DARK,body:gen===2?'#1f2429':'#22272c',brand:gen===2?'Celestica · OCP':'Edgecore · OCP',model:gen===2?'Minipack2 · 8 PIM × 16 × 200G QSFP56':'Minipack (AS8000) · 8 PIM × 16 × 100G QSFP28',view:'Front',jacks,extras,fans:gen===2?4:8,
   note:gen===2?'128 × 200G QSFP56 (PIM-16Q2) running SONiC. SCM management ports sit on the front strip; fan trays and PSUs are at the rear.':'128 × 100G QSFP28 across 8 hot-swap PIMs (Edgecore AS8000 / OCP Minipack) running SONiC. SCM ports are on the front strip; fan trays and PSUs are at the rear.'});
 }
 
@@ -1581,6 +1581,8 @@ function siteHardwareSpec(m:string|undefined):PanelSpec|undefined{
    const jacks:Jack[]=[];
    for(let p=1;p<=64;p++){const col=(p-1)%16,row=Math.floor((p-1)/16);
     jacks.push({x:-142+col*17.8,y:-66+row*28,w:14,h:14,type:'qsfp',conn:'OSFP',label:sonicFixed(p,8),legend:String(p),slot:slots[p]});}
+   // Minipack3 spec: a QSFP28 management port (100GbE CR4 / 50GbE CR2) sits top-right as port 65; drawn but not a lab data slot.
+   jacks.push({x:142,y:-66,w:14,h:14,type:'qsfp',conn:'QSFP28',label:'Port 65 · QSFP28 100G/50G management (Minipack3 spec, top right)',legend:'65',simulated:true});
    jacks.push(...mgmt(-154,54,false,'SCM '));
    return rack({u:4,...META_DARK,brand:'Celestica · OCP',model:'Minipack3 · 64 × 800G OSFP Fixed (TH5, 51.2T)',view:'Front',jacks,
     extras:[{kind:'module',x:-158,y:48,w:316,h:28,fill:'#1b1f23',text:'',label:'System control module (SCM)'},...ledRow(-90,60,4,16),{kind:'text',x:24,y:54,w:124,h:14,text:'MINIPACK3 · 51.2T'}],fans:4,

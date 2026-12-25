@@ -55,7 +55,7 @@ export const SITE_HARDWARE_SPECS:Record<string,DeviceSpec>={
   psu:{slots:2,options:[{watts:1500,type:'AC'}],redundancy:'1+1'},fans:{trays:4,hotSwap:true},
   ports:[g(32,'QSFP56',[50,100,200],{role:'downlink (server-facing)'}),g(16,'QSFP-DD',[100,200,400],{role:'uplink (fabric-facing)'})],
   switchingCapacityGbps:25600,powerW:{typical:420,max:850},features:FS_SONIC,
-  notes:['Cisco Silicon One G100 ASIC (12.8 Tb/s full duplex) in the OCP Wedge 400 2RU form factor; runs SONiC (`cisco-8000` SAI) as a top-of-rack switch.'],
+  notes:['Cisco Silicon One G100 ASIC (12.8 Tb/s, 25.6 Tb/s full duplex) in the OCP Wedge 400 2RU form factor; runs SONiC (`cisco-8000` SAI) as a top-of-rack switch.'],
   source:{title:'Wedge 400C OCP Specification',url:'https://www.opencompute.org/documents/wedge400c-ocp-specification-2-pdf'},confidence:'approx'},
 
  'arista-7060dx4-32':{vendor:'Arista',model:'7060DX4-32',keys:['arista-7060dx4-32','7060dx4-32','dcs-7060dx4-32'],sku:['DCS-7060DX4-32'],family:'7060X4',osFamily:'EOS',licenceTiers:EOS_LIC,rackUnits:1,

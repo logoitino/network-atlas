@@ -243,7 +243,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| _(none)_ | — | — | — |
+| Metamate day-8 quality run | 2026-12-25 | src/specs/nvidia.ts, src/specs/other.ts, src/specs/siteHardware.ts, src/panels.ts, src/power.ts, tests/device-quality-day8.test.ts, HANDOFF.md, docs/PERFECTED.json | Day-8 device quality (meta-ai-network) |
 
 ## Where to continue
 
