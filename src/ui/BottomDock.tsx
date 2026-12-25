@@ -6,7 +6,7 @@ import type {NetRuntime} from '../net/types.ts';
 import {activeCliDeviceId,runLiveCli,consoleStartCli,cliPrompt,explainCommand,nextCommands,type CliResult} from '../manage.ts';
 import type {CliSession} from '../cli/ios.ts';
 import {PDU_COLOR,type PduRecord} from './SimPanel.tsx';
-import {appendLog,splitPaste,paginate,pagerAction,supportsInlineQuestionHelp,editLineShortcut,tabStep,CliLog,useFocusOn,type Pager,type TabState} from './cliKit.tsx';
+import {appendLog,splitPaste,paginate,pagerAction,supportsInlineQuestionHelp,editLineShortcut,setLineAndCaret,tabStep,CliLog,useFocusOn,type Pager,type TabState} from './cliKit.tsx';
 import {ghostFor,GhostText,ModeCrumbs,helpBanner} from './cliGuide.tsx';
 import {exitToExec as exitCmds} from '../cli/guidance.ts';
 import {flavorOf} from '../cli/common.ts';
@@ -236,7 +236,7 @@ export function DockConsole({board,deviceId,rt,names,onBoard}:{board:Board;devic
    add(`${pr} ${isSecret?'':line}^C\n`);setLine('');return;
   }
   {const inpEl=e.currentTarget;const sc=editLineShortcut(line,inpEl.selectionStart??line.length,inpEl.selectionEnd??line.length,e.key,e.ctrlKey,e.metaKey,e.altKey);
-   if(sc){e.preventDefault();e.stopPropagation();if(sc.kind==='clear'){setLogs(l=>({...l,[d.id]:''}));return;}setLine(sc.cmd);tabSt.current=null;window.requestAnimationFrame(()=>{try{inpEl.setSelectionRange(sc.cursor,sc.cursor);}catch{/* password */}});return;}}
+   if(sc){e.preventDefault();e.stopPropagation();if(sc.kind==='clear'){setLogs(l=>({...l,[d.id]:''}));return;}setLineAndCaret(inpEl,sc.cursor,()=>setLine(sc.cmd));tabSt.current=null;return;}}
   if(e.key==='Enter'){e.preventDefault();e.stopPropagation();runAll([line],true);setLine('');return;}
   if((e.key==='z'||e.key==='Z')&&e.ctrlKey&&!e.metaKey){e.preventDefault();runAll(exitCmds(d,ses),false);return;}
   if((e.key==='Tab'&&!tabSt.current||e.key==='ArrowRight'&&(e.currentTarget as HTMLInputElement).selectionStart===line.length)&&gh){e.preventDefault();setLine(line+gh);return;}

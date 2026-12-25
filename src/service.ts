@@ -7,7 +7,7 @@
    A device is "cord-managed" when its rack holds a PDU or any power cord reaches it: then a PSU without a cord to a
    PDU outlet is unpowered (hw.psus[].unfed), and with every PSU unfed the device is down (deviceOnline / carrier). */
 import {at,ports,type Board,type Cable,type Device,type Endpoint} from './board.ts';
-import {scopeMemo,inBoardScope} from './hardware.ts';
+import {scopeMemo,inBoardScope,withBoardCache} from './hardware.ts';
 /* inside a board cache scope (or for the pinned UI board) the board is one immutable revision: indexes are safe */
 const isPinnedOrScoped=(b:Board)=>inBoardScope(b);
 import {portDisplayName} from './portNames.ts';
@@ -146,7 +146,8 @@ export function psuFeeds(b:Board,d:Device):{psu:number;port:string;fed:boolean;p
 /** A PDU outlet as printed on the strip ("Outlet 1", "C13 outlet 4"), never the slot id. */
 function outletLabel(pdu:Device,outlet:string):string{try{const l=servicePort(pdu,outlet)?.label;const h=l?.split(' · ')[0]?.replace(/\s*\([^)]*\)/g,'').trim();if(h&&!/^Out\d+$/.test(h))return h;}catch{/* no service plane */}const m=/^Out(\d+)$/.exec(outlet);return m?`Outlet ${m[1]}`:outlet;}
 /** Write hw.psus[].unfed from the cords (devices that are not cord-managed are cleared). Pure; returns a new board. */
-export function syncPowerFeeds(b:Board):Board{
+export function syncPowerFeeds(b:Board):Board{return withBoardCache(b,()=>syncPowerFeedsRaw(b));} /* the cord index is built once for the pass, not searched again for every device */
+function syncPowerFeedsRaw(b:Board):Board{
  let changed=false;
  const devices=b.devices.map(d=>{
   const feeds=psuFeeds(b,d),cur=d.hw?.psus;

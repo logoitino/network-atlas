@@ -8,7 +8,7 @@ import {WebBrowser} from './WebBrowser.tsx';
 import './wifi-app.css';
 import {mailAccount,setMailAccount,sendMail,receiveMail,inboxOf,deleteMail,type MailAccount} from '../net/mailClient.ts';
 import {hostOs,hostPrompt,hasWifiNic,wifiScan,wifiConnect,wifiForget,wifiStatus} from '../hostShell.ts';
-import {CliLog,paginate,pagerAction,supportsInlineQuestionHelp,editLineShortcut,splitPaste,type Pager} from './cliKit.tsx';
+import {CliLog,paginate,pagerAction,supportsInlineQuestionHelp,editLineShortcut,setLineAndCaret,splitPaste,type Pager} from './cliKit.tsx';
 import {abortHostPending} from './runtime.ts';
 import {exitToExec as exitCmds} from '../cli/guidance.ts';
 import type {CliSession} from '../manage.ts';
@@ -178,7 +178,7 @@ function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:st
    setCmd('');setHi(-1);return;
   }
   {const inpEl=e.currentTarget;const sc=editLineShortcut(cmd,inpEl.selectionStart??cmd.length,inpEl.selectionEnd??cmd.length,e.key,e.ctrlKey,e.metaKey,e.altKey);
-   if(sc){e.preventDefault();e.stopPropagation();if(sc.kind==='clear'){setLog('');return;}setCmd(sc.cmd);window.requestAnimationFrame(()=>{try{inpEl.setSelectionRange(sc.cursor,sc.cursor);}catch{/* password */}});return;}}
+   if(sc){e.preventDefault();e.stopPropagation();if(sc.kind==='clear'){setLog('');return;}setLineAndCaret(inpEl,sc.cursor,()=>setCmd(sc.cmd));return;}}
   if(e.key==='Enter'){e.preventDefault();e.stopPropagation();execLine(cmd,true);}
   else if(e.key==='ArrowUp'&&hist.length){e.preventDefault();if(hi<0)draftBeforeHist.current=cmd;const n=Math.min(hist.length-1,hi+1);setHi(n);setCmd(hist[n]);}
   else if(e.key==='ArrowDown'){e.preventDefault();const n=hi-1;if(n>=-1){setHi(n);setCmd(n>=0?hist[n]:draftBeforeHist.current);}}

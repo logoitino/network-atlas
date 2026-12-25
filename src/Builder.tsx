@@ -45,7 +45,7 @@ import {portDisplayName} from './portNames';
 import {rackPower,rackThermal,mountWarning} from './power';
 import {cableAt,cableLegend,nextPracticeConfig,nextPracticeLink,noEnd,practiceEndpoints,sameEndpoint,wiringPractice} from './builderGuide';
 import {GuidePanel,DeviceSummary,SetupChecklist,CableGlyph,trayItems,CommandBlock} from './LiveGuideUI';
-import {acceptsCable,plugCable,liveSuggestion,deviceCommands,type GuideAction,type GuideCommands} from './liveGuide';
+import {acceptsCable,forgetChanged,plugCable,liveSuggestion,deviceCommands,type GuideAction,type GuideCommands} from './liveGuide';
 import {PortTip} from './PortDetail';
 import {PinnedPortCards,PortCardTip,type PortAction} from './ui/portview/PortCard';
 import {CableCard} from './ui/portview/CableCard';
@@ -221,6 +221,7 @@ import {autoLink,cablesForPort} from './liveGuide';
 import {cageOf,fitNeed,isCableEnd,manualPlug,moduleName,handWaiting,needText,restoreHand,seatedModule,settleHand} from './fitting';
 
 import {getFitMode} from './fitMode';
+import {withPanelModes} from './net/optlink';
 import {FitModeSwitch,useFitMode} from './ui/optics/FitModeSwitch';
 import {ModulePicker,type PickerRequest} from './ui/optics/ModulePicker';
 import {ModuleTray} from './ui/optics/ModuleTray';
@@ -1113,7 +1114,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  void histTick;
  function update(next0:Board,message?:string,keepPath=false,replacing=false){
   setMoveUndo(null); // any other edit: "Undo move" would undo that edit instead
-  const next=settleHand(syncPowerFeeds(replacing?next0:syncRackArrivals(board,next0))); // rack location and PSU feeds follow physical placement, not imported IDs
+  const next=settleHand(syncPowerFeeds(replacing?next0:forgetChanged(board,syncRackArrivals(board,next0)))); // rack location and PSU feeds follow physical placement, not imported IDs
   setBoard(next);
   /* v44: every destructive edit (remove / delete / clear / reset / erase / replace) gets the same Undo button, whichever panel made it */
   if(message&&DESTRUCTIVE.test(message)&&next!==board){setUndoBoard(board);undoAfter.current=next;undoKind.current='delete';}else setUndoBoard(null);
@@ -2111,9 +2112,16 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
    const ax=x-(x-x0)/(l1||1)*k,ay=y-(y-y0)/(l1||1)*k,bx=x+(x1-x)/(l2||1)*k,by=y+(y1-y)/(l2||1)*k;d+=` L${ax.toFixed(1)} ${ay.toFixed(1)} Q${x.toFixed(1)} ${y.toFixed(1)} ${bx.toFixed(1)} ${by.toFixed(1)}`;}
   const e=q[q.length-1];return d+` L${e[0].toFixed(1)} ${e[1].toFixed(1)}`;};
  /** True chassis bodies (no label band) for clearance checks, bucketed like obsBands. */
- const bodyObs=useMemo(()=>view!=='network'?[]:board.devices.map(d=>{const [cx,cy]=nodeCoords(d),ps=panelSpec(d);return {id:d.id,x0:cx-ps.w/2,x1:cx+ps.w/2,y0:cy-ps.h/2,y1:cy+ps.h/2};}),
+ const bodyKeep=useRef<{id:string;x0:number;x1:number;y0:number;y1:number}[]>([]);
+ const bodyObs=useMemo(()=>{const now=view!=='network'?[]:board.devices.map(d=>{const [cx,cy]=nodeCoords(d),ps=panelSpec(d);return {id:d.id,x0:cx-ps.w/2,x1:cx+ps.w/2,y0:cy-ps.h/2,y1:cy+ps.h/2};}),was=bodyKeep.current;
+  /* the same list while no chassis moved or changed size (a fitted module can make one taller), so an edit that moves nothing keeps every route */
+  if(was.length===now.length&&now.every((o,i)=>{const q=was[i];return q.id===o.id&&q.x0===o.x0&&q.x1===o.x1&&q.y0===o.y0&&q.y1===o.y1;}))return was;return bodyKeep.current=now;},
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [board.devices,view]);
+ /** device → the devices stacked on it (asked for both ends of every cable) */
+ const stackedOn=useMemo(()=>{const m=new Map<string,string[]>();for(const v of board.devices)if(v.stackOn)(m.get(v.stackOn)??m.set(v.stackOn,[]).get(v.stackOn)!).push(v.id);return m;},[board.devices]);
+ /** the last search per cable: shutting a port redraws its color, not its way (832 searches on a 2000-device world) */
+ const routeMemo=useRef(new Map<string,{sig:string;obs:unknown;best:[number,number][]|undefined}>()).current;
  const bodyBands=useMemo(()=>{const m=new Map<number,typeof bodyObs>();for(const o of bodyObs)for(let k=Math.floor(o.y0/120);k<=Math.floor(o.y1/120);k++)(m.get(k)??m.set(k,[]).get(k)!).push(o);return m;},[bodyObs]);
  const routePts=useRef(new Map<string,[number,number][]>()).current;
  /** Does the axis-aligned segment clear every chassis body (2-unit margin) except the listed ones? */
@@ -2145,9 +2153,10 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  function cableRoute(c:Cable,x1:number,y1:number,x2:number,y2:number,i:number,offA?:{x:number;y:number},offB?:{x:number;y:number}):string{
   const da=at(board,c.a.device),db=at(board,c.b.device);if(view!=='network'||!da||!db)return netRoute(x1,y1,x2,y2,i);
   const A=routeBox(da,offA),B=routeBox(db,offB),ln=cableLanes.get(c.id)??{lane:i%3,n:3},lo=(ln.lane-(ln.n-1)/2)*5,lane=ln.lane%8;
-  const skipA=[da.id,...(da.stackOn?[da.stackOn]:[]),...board.devices.filter(v=>v.stackOn===da.id).map(v=>v.id)],skipB=[db.id,...(db.stackOn?[db.stackOn]:[]),...board.devices.filter(v=>v.stackOn===db.id).map(v=>v.id)];
+  const skipA=[da.id,...(da.stackOn?[da.stackOn]:[]),...(stackedOn.get(da.id)??[])],skipB=[db.id,...(db.stackOn?[db.stackOn]:[]),...(stackedOn.get(db.id)??[])];
   if(offA||offB){/* live drag: cheap shape, the full search runs on drop */const yc=(A.top<=B.top?(A.bot+B.top)/2:(B.bot+A.top)/2)+lo;return roundPath([[x1,y1],[x1,yc],[x2,yc],[x2,y2]],10);}
-  const best=routeSearch(x1,y1,x2,y2,A,B,skipA,skipB,lo,lane);
+  const sig=[x1,y1,x2,y2,A.top,A.bot,B.top,B.bot,lo,lane,skipA,skipB].join(),memo=routeMemo.get(c.id);
+  const best=memo&&memo.sig===sig&&memo.obs===bodyObs?memo.best:routeSearch(x1,y1,x2,y2,A,B,skipA,skipB,lo,lane);if(memo?.sig!==sig||memo.obs!==bodyObs)routeMemo.set(c.id,{sig,obs:bodyObs,best});
 
   if(!best){const legacy=legacyRoute(c,x1,y1,x2,y2,i);return legacy;}
   routePts.set(c.id,best);return roundPath(best,12);
@@ -2172,7 +2181,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  function svcRoute(c:Cable,da:Device,db:Device,x1:number,y1:number,x2:number,y2:number):string|null{
   // service cords (power / console) use the same obstacle-aware search on their own lanes (offset from data lanes)
   const A=routeBox(da),B=routeBox(db),key=`${c.media}:${Math.round(Math.min(x1,x2)/120)}:${Math.round(Math.max(y1,y2)/120)}`,lane=svcLaneUse.get(key)??0;svcLaneUse.set(key,lane+1);
-  const sk=(d:Device)=>[d.id,...(d.stackOn?[d.stackOn]:[]),...board.devices.filter(v=>v.stackOn===d.id).map(v=>v.id)];
+  const sk=(d:Device)=>[d.id,...(d.stackOn?[d.stackOn]:[]),...(stackedOn.get(d.id)??[])];
   if(segClear(x1,y1,x1,(y1+y2)/2,sk(da))&&segClear(x1,(y1+y2)/2,x2,(y1+y2)/2,[])&&segClear(x2,(y1+y2)/2,x2,y2,sk(db))&&Math.abs(y1-y2)>20)return roundPath([[x1,y1],[x1,(y1+y2)/2],[x2,(y1+y2)/2],[x2,y2]],6);
   const p=routeSearch(x1,y1,x2,y2,A,B,sk(da),sk(db),(c.media==='power'?3:-3)+(lane%4)*1.5,(lane%6)+(c.media==='power'?2:4));
   return p?roundPath(p,6):null;
@@ -3314,8 +3323,10 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
        const m=label.match(/(?:ping|traceroute|tracert|tracepath)\s+(\S+)/i),dst=m?deviceByAddr(m[1],ev)?.id??m[1]:focusDevice.id;
        recordTraffic(focusDevice.id,dst,label.includes('DHCP')?'DHCP':/trac/i.test(label)?'TRACE':'ICMP',{events:ev,ok:ev.some(e=>/reply|ack/i.test(e.summary)&&e.action!=='drop'),output:[]});}}/>
     :focus.kind==='device'?<><details className="anatomy-wrap ds-wrap"><summary>Datasheet — specs, limits &amp; licensed features</summary><DatasheetPanel board={board} device={focusDevice} rt={rt} catalog={Object.entries(SPECS).map(([k,v])=>({key:k,label:`${(v as {vendor?:string}).vendor??''} ${(v as {model?:string}).model??k}`.trim()})).sort((a,b)=>a.label.localeCompare(b.label))}/></details>{/^(fhd-|mpo-)/.test(focusDevice.modelKey??'')&&(()=>{const hw=(focusDevice.hw??{}) as {cassetteType?:'A'|'B'|'C';cassetteKind?:'pairwise'|'breakout-4xLC'|'breakout-8xLC'};const set=(d:Partial<typeof hw>,msg:string)=>patchFocus({hw:{...focusDevice.hw,...d} as Device['hw']},msg);
+    /* a breakout cassette splits the port at the far end of its trunk: Automatic sets the mode there, Manual leaves it to the learner */
+    const setKind=(cassetteKind:NonNullable<typeof hw.cassetteKind>,msg:string)=>{const nb={...board,devices:board.devices.map(x=>x.id===focusDevice.id?{...x,hw:{...x.hw,cassetteKind} as Device['hw']}:x)},r=getFitMode()==='manual'?{board:nb,what:[]}:withPanelModes(nb,focusDevice.id);update(r.board,[msg,...r.what.map(w=>w[0].toUpperCase()+w.slice(1)+'.')].join(' '));};
      return <div className="dnd-cassette" aria-label="Cassette settings"><b>Cassettes</b><label>Polarity type <select aria-label="Cassette type" value={hw.cassetteType??'B'} onChange={e=>set({cassetteType:e.target.value as 'A'|'B'|'C'},`${focusDevice.name}: cassettes set to Type ${e.target.value} (TIA-568.3). Both ends of a Method ${e.target.value} channel need matching trunk and cord polarity.`)}><option value="A">Type A (straight-through; pair with A-to-B cords one end)</option><option value="B">Type B (flipped; Method B, A-to-B cords both ends)</option><option value="C">Type C (pair-flipped)</option></select></label>
-      <label>Cassette kind <select aria-label="Cassette kind" value={hw.cassetteKind??'pairwise'} onChange={e=>set({cassetteKind:e.target.value as 'pairwise'|'breakout-4xLC'|'breakout-8xLC'},`${focusDevice.name}: ${e.target.value==='pairwise'?'pairwise MPO → LC duplex cassettes':e.target.value==='breakout-4xLC'?'breakout cassettes: one 4-lane optic to 4 × LC duplex':'breakout cassettes: 8 lanes to 8 × LC duplex'}.`)}><option value="pairwise">Pairwise (MPO → 6 × LC duplex)</option><option value="breakout-4xLC">Breakout 4 × LC (SR4/DR4 lanes)</option><option value="breakout-8xLC">Breakout 8 × LC (SR8/DR8 lanes)</option></select></label></div>;})()}<details className="anatomy-wrap" open={anatomyOpen} onToggle={e=>setAnatomyOpen((e.target as HTMLDetailsElement).open)}><summary>Anatomy — every part, light and module</summary><AnatomyPanel board={board} device={focusDevice} booting={Boolean(booting[focusDevice.id])} onPatch={patchFocus} onBoard={(nb,msg)=>{const nd=at(nb,focusDevice.id);if(nd&&!swapJob&&swapFor(focusDevice,{hw:nd.hw},msg)){const job=swapRef.current;if(job&&job.part!=='module')job.commit=()=>update({...(boardRef.current??board),cables:nb.cables,devices:(boardRef.current??board).devices.map(x=>x.id===nd.id?{...x,hw:nd.hw}:x)},msg);return;}update(nb,msg);}}/></details><SetupChecklist view={guideView} board={board} device={focusDevice} onAction={runAction} onRun={runCommands} commands={deviceCommands(board,focusDevice)}/><DeviceCard board={board} device={focusDevice} onPatch={patchFocus} onPort={port=>{setConfigPort(port);setFocus({kind:'port',device:focusDevice.id,port});}} onClose={()=>setFocus(null)} onChassis={()=>showChassis(focusDevice.id)} onCLI={()=>setLiveOpen(true)} onDelete={()=>{setFocus(null);removeById(focusDevice.id);}}/></>
+      <label>Cassette kind <select aria-label="Cassette kind" value={hw.cassetteKind??'pairwise'} onChange={e=>setKind(e.target.value as 'pairwise'|'breakout-4xLC'|'breakout-8xLC',`${focusDevice.name}: ${e.target.value==='pairwise'?'pairwise MPO → LC duplex cassettes':e.target.value==='breakout-4xLC'?'breakout cassettes: one 4-lane optic to 4 × LC duplex':'breakout cassettes: 8 lanes to 8 × LC duplex'}.`)}><option value="pairwise">Pairwise (MPO → 6 × LC duplex)</option><option value="breakout-4xLC">Breakout 4 × LC (SR4/DR4 lanes)</option><option value="breakout-8xLC">Breakout 8 × LC (SR8/DR8 lanes)</option></select></label></div>;})()}<details className="anatomy-wrap" open={anatomyOpen} onToggle={e=>setAnatomyOpen((e.target as HTMLDetailsElement).open)}><summary>Anatomy — every part, light and module</summary><AnatomyPanel board={board} device={focusDevice} booting={Boolean(booting[focusDevice.id])} onPatch={patchFocus} onBoard={(nb,msg)=>{const nd=at(nb,focusDevice.id);if(nd&&!swapJob&&swapFor(focusDevice,{hw:nd.hw},msg)){const job=swapRef.current;if(job&&job.part!=='module')job.commit=()=>update({...(boardRef.current??board),cables:nb.cables,devices:(boardRef.current??board).devices.map(x=>x.id===nd.id?{...x,hw:nd.hw}:x)},msg);return;}update(nb,msg);}}/></details><SetupChecklist view={guideView} board={board} device={focusDevice} onAction={runAction} onRun={runCommands} commands={deviceCommands(board,focusDevice)}/><DeviceCard board={board} device={focusDevice} onPatch={patchFocus} onPort={port=>{setConfigPort(port);setFocus({kind:'port',device:focusDevice.id,port});}} onClose={()=>setFocus(null)} onChassis={()=>showChassis(focusDevice.id)} onCLI={()=>setLiveOpen(true)} onDelete={()=>{setFocus(null);removeById(focusDevice.id);}}/></>
     :portSel.length>1&&focus.kind==='port'?<BulkPortPanel board={board} device={focusDevice} ports={portSel} onClear={()=>setPortSel([])} onSelect={w=>bulkSelect(focusDevice.id,w)} onRun={lines=>runCommands({device:focusDevice.id,lines})}/>
     :ports(focusDevice).includes(focus.port)?<PortCard board={board} device={focusDevice} port={focus.port} onPatch={patchFocus} onBoard={(next,msg)=>update(next,msg)} onBack={()=>setFocus({kind:'device',id:focusDevice.id})} onClose={()=>setFocus(null)} note={note} onExplain={e=>setExplain({kind:'port',e})} onModule={e=>openPicker({end:e})}/>:null}
     {!cli&&focus.kind==='port'&&suggestion.commands&&<details className="guide-cmd-toggle inspector-cmds" open><summary>Suggested commands for this port</summary><CommandBlock cmds={suggestion.commands} onRun={runCommands}/></details>}
@@ -3335,7 +3346,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const farRef=useRef<number|undefined>(undefined),farTier=zoomTier(kScale,farRef.current,[.4]); /* was .45: a dozen devices fitted beside the docked tray land right there, so their ports were drawn or not by chance */farRef.current=farTier;
  // v36: the rack elevation gets a far tier too — at fit on big pods (GB300: ~0.25 px per mm) each device is one cached
  // silhouette with its linked jacks (≈4 nodes instead of ~200); faceplates, port targets and LEDs come back as you zoom in
- const dcFarRef=useRef<number|undefined>(undefined),dcFarTier=zoomTier(kScale,dcFarRef.current,[.3]);dcFarRef.current=dcFarTier;
+ const dcFarRef=useRef<number|undefined>(undefined),dcFarTier=zoomTier(kScale,dcFarRef.current,[.34]); /* was .3: beside the docked tray the pod fits at .29, too close to the edge to ever switch, so 22,000 shapes were drawn at a size nobody can read */dcFarRef.current=dcFarTier;
  const farLod=(view==='network'&&farTier===0||view==='dc'&&dcFarTier===0&&board.devices.length>40&&!dcDrag&&!swapJob)&&!heldOptic&&!pendingCable;
  const labelDxRef=useRef(new Map<string,number>()),labelDyRef=useRef(new Map<string,number>()),[labelFix,setLabelFix]=useState(0),labelFixKey=useRef('');
  // v46: sideways slide of a device name (keeps it off cable drops)
@@ -3362,12 +3373,19 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   const handoff=Boolean(siteFit.current?.view===view&&Date.now()<siteFit.current.until); /* v48: only the World → Builder arrival re-measures on zoom */
   const key=`${board.cables.map(c=>c.id).join(',')}|${board.devices.map(d=>`${d.id}:${Math.round(d.x)},${Math.round(d.y)}`).join(';')}|${Math.round(kq*100)}|${handoff?Math.round(cam2d.zoom*100):''}|${[...labelPlace.values()].join('')}`;if(labelFixKey.current===key)return; /* v48: re-measure when the map zoom changes too (the hand-off lands on a new zoom) */labelFixKey.current=key;
   if(kScale>1.5)return; /* zoomed in on a device: keep the overview's layout */
-  void 0;
-  const run=()=>{const t0=performance.now();try{runPass();}finally{const w=window as unknown as {__labelNudgeMs?:number[]};(w.__labelNudgeMs??=[]).push(Math.round(performance.now()-t0));if(w.__labelNudgeMs.length>20)w.__labelNudgeMs.shift();}}; /* QA hook: how long each nudge pass took */
-  const runPass=()=>{const pts:number[][]=[];
+  /* v74: a big world has hundreds of names and runs on screen, over a second of measuring in one go. The pass works in short slices and lets the
+     browser breathe in between; if the map moved meanwhile, its measurements are stale and it starts over. A normal board fits in one slice. */
+  let live=true,finished=false,resume=0,until=0;const SLICE=30;
+  const run=()=>{window.clearTimeout(resume);let pass=runPass(),worked=0;const probe=()=>{const r=svg.querySelector('text.dev-name[data-dev]')?.getBoundingClientRect();return r?`${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)}`:'';};let from=probe();
+   const step=()=>{if(!live)return;if(probe()!==from){pass=runPass();worked=0;from=probe();resume=window.setTimeout(()=>{if(probe()===from)step();else{from='';step();}},120);return;}
+    const t0=performance.now();until=t0+SLICE;const done=pass.next().done;worked+=performance.now()-t0;
+    if(!done){resume=window.setTimeout(step,0);return;}finished=true;const w=window as unknown as {__labelNudgeMs?:number[]};(w.__labelNudgeMs??=[]).push(Math.round(worked));if(w.__labelNudgeMs.length>20)w.__labelNudgeMs.shift();}; /* QA hook: how long each nudge pass took */
+   step();};
+  const late=()=>performance.now()>until;
+  const runPass=function*():Generator<undefined,void>{const pts:number[][]=[];
    /* v48 perf: sample only the cable runs whose box touches a label's neighbourhood (a big board has hundreds of runs; each sample is a layout read) */
    const lblBoxes=[...svg.querySelectorAll<SVGTextElement>('text.dev-name[data-dev]:not(.is-crowded)')].map(t=>t.getBoundingClientRect()).filter(r=>r.width>0&&r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight /* on screen only */).map(r=>({l:r.left-r.width,r:r.right+r.width,t:r.top-3*r.height,b:r.bottom+3*r.height}));
-   for(const p of svg.querySelectorAll<SVGPathElement>('.cable-route')){const pr=p.getBoundingClientRect();if(!lblBoxes.some(q=>pr.left<q.r&&pr.right>q.l&&pr.top<q.b&&pr.bottom>q.t))continue;const m=p.getScreenCTM();if(!m)continue;const d=p.getAttribute('d')??'';let c=routeSamples.get(p);if(!c||c.d!==d){const n=p.getTotalLength?.()??0;if(!n)continue;const k=Math.min(160,Math.max(8,Math.round(n/10))); /* v48 perf: a sample every ~10 px is finer than a name's height; cached per route shape */const u:number[]=[];for(let i=0;i<=k;i++){const q=p.getPointAtLength(n*i/k);u.push(q.x,q.y);}c={d,u};routeSamples.set(p,c);}for(let i=0;i<c.u.length;i+=2){const x=c.u[i],y=c.u[i+1];pts.push([m.a*x+m.c*y+m.e,m.b*x+m.d*y+m.f]);}}
+   for(const p of svg.querySelectorAll<SVGPathElement>('.cable-route')){if(late())yield;const pr=p.getBoundingClientRect();if(!lblBoxes.some(q=>pr.left<q.r&&pr.right>q.l&&pr.top<q.b&&pr.bottom>q.t))continue;const m=p.getScreenCTM();if(!m)continue;const d=p.getAttribute('d')??'';let c=routeSamples.get(p);if(!c||c.d!==d){const n=p.getTotalLength?.()??0;if(!n)continue;const k=Math.min(160,Math.max(8,Math.round(n/10))); /* v48 perf: a sample every ~10 px is finer than a name's height; cached per route shape */const u:number[]=[];for(let i=0;i<=k;i++){const q=p.getPointAtLength(n*i/k);u.push(q.x,q.y);}c={d,u};routeSamples.set(p,c);}for(let i=0;i<c.u.length;i+=2){const x=c.u[i],y=c.u[i+1];pts.push([m.a*x+m.c*y+m.e,m.b*x+m.d*y+m.f]);}}
    const texts=[...svg.querySelectorAll<SVGTextElement>('text.dev-name[data-dev]')].filter(t=>getComputedStyle(t).display!=='none' /* v48: 'crowded' names are drawn too (with a halo) — nudge them like the rest */).filter(t=>{const r=t.getBoundingClientRect();return r.width>0&&r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight;}); /* v48: off-screen names keep their spot until they scroll into view */const rect=(t:SVGTextElement)=>t.getBoundingClientRect();
    const boxes=new Map(texts.map(t=>[t,rect(t)]));
    /* role badges and chassis faces are obstacles too: a name never slides onto them */
@@ -3382,7 +3400,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
    const ptGrid=new Map<number,number[][]>();for(const pt of pts){const c=Math.floor(pt[0]/GS)*131071+Math.floor(pt[1]/GS);const a=ptGrid.get(c);if(a)a.push(pt);else ptGrid.set(c,[pt]);}
    const inside=(b:R4)=>{let n=0;for(const c of cellsOf(b)){const a=ptGrid.get(c);if(a)for(const [x,y] of a)if(x>b.left+1&&x<b.right-1&&y>b.top+1&&y<b.bottom-1)n++;}return n;};
    const solidGrid=mkGrid<{e:SVGGraphicsElement;r:DOMRect}>();for(const q of solidEls)solidGrid.add(q.r,q);
-   let changed=false;
+   const moves:[string,number,number][]=[]; /* applied together at the end: the offsets in the refs are the ones on screen, also when a pass is cut short */
    // v46 QA: offsets are ABSOLUTE from the plain spot (never accumulated across layouts) and bounded so the name stays on its own
    // device: at most one line further above/below, within the chassis' own width, and never nearer another device than its own
    const faces=[...svg.querySelectorAll<SVGGraphicsElement>('.faceplate,.far-face')].map(e=>({e,r:e.getBoundingClientRect()})).filter(q=>q.r.width>0);
@@ -3391,7 +3409,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
    const pad=(q:R4,d:number):R4=>({left:q.left-d,right:q.right+d,top:q.top-d,bottom:q.bottom+d});
    const nameClash=(q:R4,self:SVGTextElement)=>{for(const o of boxGrid.near(q)){if(o===self)continue;const ob=boxes.get(o)!;if(q.left<ob.right&&q.right>ob.left&&q.top<ob.bottom&&q.bottom>ob.top)return true;}return false;};
    const gap=(q:{left:number;right:number;top:number;bottom:number},r:DOMRect)=>Math.hypot(Math.max(r.left-q.right,0,q.left-r.right),Math.max(r.top-q.bottom,0,q.top-r.bottom));
-   for(const t of texts){const b0=boxes.get(t)!;if(!b0.width)continue;const id=t.dataset.dev!,sc=t.getScreenCTM()?.a||1,lh=b0.height+2;
+   for(const t of texts){if(late())yield;const b0=boxes.get(t)!;if(!b0.width)continue;const id=t.dataset.dev!,sc=t.getScreenCTM()?.a||1,lh=b0.height+2;
     const cx=(labelDxRef.current.get(id)??0)*sc,cy=(labelDyRef.current.get(id)??0)*sc,b={left:b0.left-cx,right:b0.right-cx,top:b0.top-cy,bottom:b0.bottom-cy};
     let g:Element|null=t.parentElement;while(g&&g!==svg&&!g.querySelector('.faceplate,.far-face'))g=g.parentElement;const ownEl=g&&g!==svg?g.querySelector('.faceplate,.far-face'):null,own=ownEl?.getBoundingClientRect();
     if(!own)continue; /* no chassis drawn for this name: leave it exactly where it is */
@@ -3417,13 +3435,14 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
      /* the other side of its own chassis (same small gap) is a candidate too */
      const flip=own?(b.bottom<=own.top+2?own.bottom+(own.top-b.bottom)-b.top:b.top>=own.bottom-2?own.top-(b.top-own.bottom)-b.bottom:0):0;
      for(const dy of [0,-lh,lh,...(flip?[flip]:[]),-2*lh,2*lh])for(const dx of dxs){if(!dx&&!dy)continue;const q={left:b.left+dx,right:b.right+dx,top:b.top+dy,bottom:b.bottom+dy};if(!attached(q)||nameClash(q,t))continue;const n=cost(q);if(n<bestN){bestN=n;best=[dx,dy];if(!n)break;}}}
-    const nx=best[0]/sc,ny=best[1]/sc;if(Math.abs(nx-(labelDxRef.current.get(id)??0))>.01||Math.abs(ny-(labelDyRef.current.get(id)??0))>.01){if(nx)labelDxRef.current.set(id,nx);else labelDxRef.current.delete(id);if(ny)labelDyRef.current.set(id,ny);else labelDyRef.current.delete(id);changed=true;}
+    const nx=best[0]/sc,ny=best[1]/sc;if(Math.abs(nx-(labelDxRef.current.get(id)??0))>.01||Math.abs(ny-(labelDyRef.current.get(id)??0))>.01)moves.push([id,nx,ny]);
     const nb={...b0,left:b.left+best[0],right:b.right+best[0],top:b.top+best[1],bottom:b.bottom+best[1]} as DOMRect;boxes.set(t,nb);if(best[0]||best[1])boxGrid.add(nb,t);}
-   if(changed)setLabelFix(v=>v+1);};
+   for(const [id,nx,ny] of moves){if(nx)labelDxRef.current.set(id,nx);else labelDxRef.current.delete(id);if(ny)labelDyRef.current.set(id,ny);else labelDyRef.current.delete(id);}
+   if(moves.length)setLabelFix(v=>v+1);};
   // routes settle a frame after the devices render
   const r1=requestAnimationFrame(()=>{const r2=requestAnimationFrame(run);labelRaf.current=r2;});labelRaf.current=r1;
   /* and once more after the map has settled (a glide or the hand-off's fit can land after the first pass) */const t2=handoff?window.setTimeout(()=>{if(kScale<=1.5)run();},650):0; /* right after the World hand-off the map lands on a new zoom: measure again once it has settled */
-  return ()=>{cancelAnimationFrame(labelRaf.current);window.clearTimeout(t2);};
+  return ()=>{live=false;cancelAnimationFrame(labelRaf.current);window.clearTimeout(t2);window.clearTimeout(resume);if(!finished&&labelFixKey.current===key)labelFixKey.current='';/* cut short: the next render measures again */};
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[labelPlace,board.cables,board.devices,kq,cam2d.zoom,view,show2D,worldMode]);
  // v32: the compatible-port set is computed once per pickup (source endpoint + held cable/optic type) and reused for

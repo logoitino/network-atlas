@@ -13,7 +13,7 @@ import {buildHowTo,howToCards} from '../src/learn/howtos.ts';
 import {defaultRequest,planNetwork} from '../src/planner/index.ts';
 import {buildGuideHowTo} from '../src/ui/buildGuideHowTo.ts';
 import {learnerCables} from '../src/ui/optics/byHand.ts';
-import {fecDefault,withBreakoutMode} from '../src/net/optlink.ts';
+import {fecDefault,withPortModes} from '../src/net/optlink.ts';
 import {linkStateOf} from '../src/net/topology.ts';
 import {physicalPortForSlot} from '../src/physicalPorts.ts';
 import {portView} from '../src/portView.ts';
@@ -85,7 +85,7 @@ test('v72: the first suggestion always ends in a working link: every maker and c
   for(const p of ports(d)){const c=cageOf(d,p);if(!c||seen.has(c)||seatedModule(d,p)!=='empty')continue;seen.add(c);const k=`${m.brand}|${c}|${physicalPortForSlot(d,p)?.opticalRates?.join()}`;if(!reps.has(k))reps.set(k,{kind,key:m.key,p});}}
  let n=0;for(const m of [undefined,400,10000,80000])for(const x of reps.values())for(const y of reps.values()){const b=board([dev('a',x.kind,'A',0,0,{modelKey:x.key as never}),dev('z',y.kind,'Z',60,0,{modelKey:y.key as never})]),a=F('a',x.p),z=F('z',y.p),o=moduleOptions(b,a,{peer:z,distanceM:m}).fits[0];if(!o)continue;n++;
   let r;if(isCableEnd(o.kind))r=manualPlug(b,a,z,o.cable!);else{const s=seat(b,'a',x.p,o.kind),t=o.cable!;r=manualPlug(seat(s,'z',y.p,moduleOptions(s,z,{peer:a,type:t}).fits[0].kind),a,z,t);}
-  if(r.board)r.board=withBreakoutMode(r.board,r.board.cables[0])?.board??r.board; /* a split also needs breakout mode: the picker says so */
+  if(r.board)r.board=withPortModes(r.board,r.board.cables[0])?.board??r.board; /* a split also needs breakout mode: the picker says so */
   const st=r.board&&linkStateOf(m?{...r.board,cables:r.board.cables.map(c=>({...c,lengthM:m}))}:r.board,r.board.cables[0].id);assert.ok(st?.up,`${m??'no'} m, ${x.key} ${x.p} to ${y.key} ${y.p}: ${o.name}: ${st?.reason??r.reason}`);}
  assert.ok(n>3500,`${n} pairs`);
  const lr=seat(two(),'sw1','Fo1','LR');assert.equal(moduleOptions(lr,F('sw2','Fo1'),{peer:F('sw1','Fo1')}).fits[0].kind,'LR','the far end gets the same module, not a shorter one');

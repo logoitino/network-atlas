@@ -16,7 +16,7 @@ import {opticLinkIssues} from './optlink.ts';
 
 export type PhysKind='optic'|'breakout'|'fec'|'speed'|'duplex'|'optical'|'flap'|'copper'|'poe-cycle'|'thermal'|'airflow'|'power';
 export type PhysIssue={kind:PhysKind;severity:'error'|'warning';device:string;port?:string;peer?:string;cable?:string;title:string;detail:string;log:string;
- /** link verdict */down?:boolean;errDisabled?:boolean;/** share of line rate that survives (CRC retransmits, collisions, throttling) */eff?:number;crcPerMin?:number};
+ /** link verdict */down?:boolean;errDisabled?:boolean;/** share of line rate that survives (CRC retransmits, collisions, throttling) */eff?:number;crcPerMin?:number;/** breakout issues: what the port needs to run (1 leg: join the lanes again) */split?:{legs:number;leg:number}};
 type End={dev:Device;port:string};
 const cfg=(d:Device,p:string)=>(d.net?.ifaces?.[p]??{}) as {fec?:'auto'|'rs'|'fc'|'none';speed?:string;duplex?:'auto'|'full'|'half';lldp?:boolean};
 const isOptic=(c:Cable)=>c.media==='fiber'||/dac|aoc|sfp|qsfp/i.test(String(c.type??''));

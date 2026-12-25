@@ -302,6 +302,7 @@ with sync_playwright() as p:
  page.mouse.click(cx,cy,button='right');page.wait_for_timeout(300)
  ev=page.evaluate('()=>window.__ev');ctx=[d for n,d in ev if n=='atlas:3d-context']
  assert ctx and ctx[-1]['view']=='3d-bench' and ctx[-1]['id']=='r1' and abs(ctx[-1]['x']-cx)<2 and abs(ctx[-1]['y']-cy)<2,ev
+ page.keyboard.press('Escape');expect(page.locator('.context-menu')).to_have_count(0)  # the menu is tall: it would lie under the next presses
  x,y,w,h=L.rig_box();page.mouse.move(x+w*.5,y+h*.9);page.mouse.down(button='right');page.mouse.move(x+w*.5+80,y+h*.9-30,steps=6);page.mouse.up(button='right');page.wait_for_timeout(300)
  assert len([1 for n,d in page.evaluate('()=>window.__ev') if n=='atlas:3d-context'])==len(ctx),'a right-drag (pan) does not open the menu'
  pts=[q for q in page.evaluate('()=>window.__atlas3dPorts()') if q.get('visible') and q['device']=='r1']

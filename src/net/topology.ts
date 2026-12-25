@@ -1,6 +1,7 @@
 import {patchPartner,ocsPartner} from '../panels.ts';
 import {portTitle,portDisplayName} from '../portNames.ts';
 import {cassetteInfo,isMpoAdapter,mpoPartner,remapLane,trunkType,evaluatePath,type FiberPathReport} from './fiberPath.ts';
+import {portUse} from '../portUse.ts';
 import {cableLength as sharedCableLength} from '../path/lengths.ts';
 /* Board → simulation topology: logical links (through passive patch panels and stack backplanes),
    L3 interfaces, per-VLAN spanning tree, Layer 2 frame delivery, OSPF/BGP and the routing table.
@@ -27,8 +28,8 @@ function breakoutLanesRaw(b:Board):Map<string,Map<string,string[]>>{const m=new 
  // a parallel optic (SR4/DR4/SR8) whose MPO trunk lands on a breakout cassette's rear: each lane is its own interface
  const byId=new Map(b.devices.map(x=>[x.id,x] as [string,Device]));
  for(const c of b.cables){for(const [h,o] of [[c.a,c.b],[c.b,c.a]] as const){if(!/^Mpo\d+$/.test(o.port))continue;const hd=byId.get(h.device),od=byId.get(o.device);if(!hd||!od||hd.kind==='patch'||od.kind!=='patch')continue;
-  const ci=cassetteInfo(od);if(!ci?.breakoutLanes)continue;let dm=m.get(hd.id);if(!dm)m.set(hd.id,dm=new Map());dm.set(h.port,Array.from({length:ci.breakoutLanes},(_,i)=>`${h.port}/${i+1}`));
-  LANE_RATE.set(hd.id+'|'+h.port,Math.round(portSpeed(hd,h.port)/ci.breakoutLanes/1000));}}
+  const use=portUse(b,h),n=use&&use!=='whole'?use.legs:!isMpoAdapter(od)&&cassetteInfo(od)?.breakoutLanes;if(!n)continue;let dm=m.get(hd.id);if(!dm)m.set(hd.id,dm=new Map());dm.set(h.port,Array.from({length:n},(_,i)=>`${h.port}/${i+1}`));
+  LANE_RATE.set(hd.id+'|'+h.port,use&&use!=='whole'?use.leg:Math.round(portSpeed(hd,h.port)/n/1000));}} /* the module decides: a 40G SR4 has 10G lanes, also in a 100G cage */
  laneCache.set(b,m);return m;}
 const useLanes=(b:Board)=>{LANES=breakoutLanes(b);};
 /** Ports of a device with breakout heads expanded into their lane interfaces. */
@@ -383,7 +384,7 @@ function* buildLinksSteps(b:Board):Generator<string,Link[],void>{
    if(si===0){const d=at(b,end.device);if(!d){ok=false;break;}ends.push({dev:d,port:end.port});continue;}
    for(let guard=0;guard<64;guard++){
     const d=at(b,end.device);if(!d){ok=false;break;}
-    if(d.kind!=='patch'&&d.modelKey!=='polatis-7000n'){if(lane!==undefined){bko={lane,lanes:lastCas?.breakoutLanes??0};ends.push({dev:d,port:`${end.port}/${lane}`});}else ends.push({dev:d,port:end.port});break;}
+    if(d.kind!=='patch'&&d.modelKey!=='polatis-7000n'){if(lane!==undefined){bko={lane,lanes:lastCas?.breakoutLanes?LANES.get(d.id)?.get(end.port)?.length??lastCas.breakoutLanes:0};ends.push({dev:d,port:`${end.port}/${lane}`});}else ends.push({dev:d,port:end.port});break;}
     let other:string|undefined;const ci=d.kind==='patch'?cassetteInfo(d):undefined;
     if(d.modelKey==='polatis-7000n'){other=d.power!==false?ocsPartner(d as never,end.port):undefined;if(!other){ok=false;break;}crossed.push({d,kind:'lc'});}
     else if(ci){const fm=/^Fo(\d+)$/.exec(end.port),rm=/^Mpo(\d+)$/.exec(end.port);

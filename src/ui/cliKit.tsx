@@ -4,6 +4,7 @@
    blank-line Enter, multi-line paste, Tab completion that replaces only the last token (cycle / list),
    real-life `--More--` paging (`Space`/`PageDown` page, `Enter`/`ArrowDown` 1 line, `q`/`Esc`/`Ctrl+C` quit),
    a 5000-line log with windowed rendering, and per-flavor quick commands. */
+import {flushSync} from 'react-dom';
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import type {Board,Device} from '../board.ts';
 import {completions,autocompleteCli,completeLine,completeFlavorOf,type CliSession,type Completion} from '../manage.ts';
@@ -69,6 +70,10 @@ export function tabStep(d:Device,s:CliSession,cmd:string,board:Board|undefined,s
  if(pre.length>w.length){const lead=cmd.slice(0,cmd.length-w.length);return {cmd:lead+pre,state:{base:lead+pre,cands,idx:0,t:now,listed:false}};}
  return {cmd:cands[0].insert,state:{base:cmd,cands,idx:0,t:now,listed:false}};
 }
+
+/** An editing shortcut (Ctrl+U, Ctrl+W, Ctrl+A …) changes the line and puts the cursor where it belongs before the next key arrives. Doing the
+    second part a frame later moved the cursor under a fast typist, and letters came out in the wrong order. */
+export function setLineAndCaret(el:HTMLInputElement,cursor:number,change:()=>void){flushSync(change);try{el.setSelectionRange(cursor,cursor);}catch{/* a password input has no selection */}}
 
 /** Direct in-terminal prompt + input configuration synced with the bottom prompt bar. */
 export type CliDirectProps={

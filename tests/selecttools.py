@@ -85,7 +85,9 @@ def main():
         L.view('diagram'); pg.wait_for_timeout(1200); host = pg.locator('.dg-host').bounding_box()
         devs = pg.evaluate("[...document.querySelectorAll('svg.diagram-svg [data-dev]')].map(e=>{const r=e.querySelector('use').getBoundingClientRect();return [e.getAttribute('data-dev'),r.left,r.top,r.right,r.bottom]})")
         pcd = [d for d in devs if d[0] in (pcs[0]['id'], pcs[1]['id'])]
-        drag(min(d[1] for d in pcd) - 20, min(d[2] for d in pcd) - 20, max(d[3] for d in pcd) + 20, max(d[4] for d in pcd) + 20)
+        # start on empty paper: the order of the devices follows random ids, so a label can lie right where the box would start
+        start = pg.evaluate("([x,y,hx,hy])=>{const at=(a,b)=>document.elementFromPoint(a,b);for(let r=0;r<=240;r+=10)for(const [a,b] of [[x-r,y],[x,y-r],[x-r,y-r]]){if(a<hx+70||b<hy+60)continue;const e=at(a,b);if(e&&!e.closest('[data-dev],[data-link],[data-pill],text,button,.toolbar')&&e.closest('svg.diagram-svg'))return [a,b];}return null;}", [min(d[1] for d in pcd) - 20, min(d[2] for d in pcd) - 20, host['x'], host['y']]); assert start, 'empty paper up and left of the PCs'
+        drag(start[0], start[1], max(d[3] for d in pcd) + 20, max(d[4] for d in pcd) + 20)
         assert count() >= 2, ('diagram box select', count())
         d = pcd[0]; pg.mouse.move((d[1] + d[3]) / 2, (d[2] + d[4]) / 2); pg.mouse.down(); pg.mouse.move((d[1] + d[3]) / 2 + 80, (d[2] + d[4]) / 2 + 40, steps=8); pg.mouse.up(); pg.wait_for_timeout(500)
         dl = L.board().get('diagramLayout') or {}; assert pcs[0]['id'] in dl and pcs[1]['id'] in dl, dl

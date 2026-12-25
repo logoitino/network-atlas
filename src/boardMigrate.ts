@@ -6,7 +6,7 @@ import {isQsfpOptic,QSFP_OPTICS} from './optics.ts';
 
 type Obj=Record<string,any>;
 type End={device:string;port:string};
-export type Resolve={connector:(device:Obj,port:string)=>string|undefined;units:(device:Obj)=>number;/** the split this breakout cable needs on its fast port */split?:(j:Obj,cable:Obj)=>{device:string;port:string;legs:number;speed:string}|undefined;/** activity items whose checks name ports of this board */checks?:unknown};
+export type Resolve={connector:(device:Obj,port:string)=>string|undefined;units:(device:Obj)=>number;/** the split this breakout cable needs on its fast port */split?:(j:Obj,cable:Obj)=>{device:string;port:string;legs:number;speed:string}|undefined;/** every cabled port whose use is known: `want` is the split it needs, none when its cable takes the whole port */uses?:(j:Obj)=>{device:string;port:string;want?:{legs:number;speed:string};cassette?:boolean}[];/** activity items whose checks name ports of this board */checks?:unknown};
 const isObj=(v:unknown):v is Obj=>!!v&&typeof v==='object'&&!Array.isArray(v);
 /** Breakouts whose legs are SFP-class (the others end in QSFP legs). */
 const SFP_LEGS=new Set(['qsfp28-4x25g-dac','mpo12-lc-harness-om4','mpo12-lc-harness-os2']);
@@ -16,8 +16,9 @@ const isQsfpCage=(c?:string)=>/^(QSFP|OSFP)/.test(c??'');
     2 = same day: ASR 9902 with its real 48 ports and numbering.
     3 = Dec 24, 2026: SRX1500 with its real 12 × RJ-45 + 4 × SFP + 4 × SFP+ ports.
     4 = Dec 25, 2026: a breakout cable needs breakout mode on its fast port, as on real switches; Minipack with its real 8 fan trays.
+    5 = Dec 25, 2026: breakout mode must match the cable: off for a cable that needs the whole port, on behind a breakout cassette.
     Raise it with the next port-count, port-order, connector or height correction, and gate that step on the old number. */
-export const LAYOUT_REV=4;
+export const LAYOUT_REV=5;
 
 /** Every real save without a stamp was made on the old faceplates (or, for the two day-6 models, in the few hours v36 was live),
     so it is moved without guessing; a step only holds back when the board already holds a part the old faceplate could not take. */
@@ -43,6 +44,7 @@ export function migrateLayout(j:Obj,r:Resolve):void{
   for(const d of of('minipack'))moreFans(j,d,4,8);
   breakoutModes(j,r);
  }
+ if(rev<5)matchModes(j,r);
  j.layoutRev=LAYOUT_REV;
 }
 /** An activity carries an initial and an answer board, and checks that name ports: the checks describe the answer, so they move with it. */
@@ -56,7 +58,7 @@ export function dropStrayModuleSettings(j:Obj,portsOf:(device:Obj)=>readonly str
  if(!Array.isArray(j.devices))return;
  for(const d of j.devices){if(!isObj(d))continue;const list=portsOf(d);if(!list)continue;const has=new Set(list);
   if(Array.isArray(d.disabled))d.disabled=d.disabled.filter((p:unknown)=>has.has(p as string));
-  for(const k of ['optics','opticPn','portProfiles'])if(isObj(d[k]))d[k]=Object.fromEntries(Object.entries(d[k]).filter(([p])=>has.has(p)));
+  for(const k of ['optics','opticPn','autoOptics','portProfiles'])if(isObj(d[k]))d[k]=Object.fromEntries(Object.entries(d[k]).filter(([p])=>has.has(p)));
  }
 }
 
@@ -99,7 +101,7 @@ function movePorts(j:Obj,d:Obj,r:Resolve,to:Map<string,string|null>,names:Map<st
   if(OWN_KEYS.has(field))return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,typeof x==='string'?x:rename(x,'')]));
   return Object.fromEntries(Object.entries(v).filter(([k])=>slot(k)!==null).map(([k,x])=>[slot(k)??k,rename(x,slot(k)?'':k)]));
  };
- const device=(x:Obj)=>{for(const k of ['disabled','portProfiles','optics','opticPn','net','hw'])if(x[k]!==undefined)x[k]=rename(x[k],k);};
+ const device=(x:Obj)=>{for(const k of ['disabled','portProfiles','optics','opticPn','autoOptics','net','hw'])if(x[k]!==undefined)x[k]=rename(x[k],k);};
  const refs=(v:any):void=>{if(Array.isArray(v)){v.forEach(refs);return;}if(!isObj(v))return;if(v.device===d.id&&typeof v.port==='string'&&to.get(v.port))v.port=to.get(v.port);Object.values(v).forEach(refs);};
  const before=JSON.stringify(d.net??null);
  device(d);refs(j.cables);refs(j.goals);refs(j.handLinks); // links the learner is still connecting by hand wait on the board too
@@ -138,6 +140,17 @@ function breakoutModes(j:Obj,r:Resolve):void{
   for(const x of [d,...faultCopies(j,d)]){const net=isObj(x.net)?x.net:x.net=({});if(!isObj(net.breakout))net.breakout={};if(net.breakout[s.port])continue;net.breakout[s.port]={legs:s.legs,speed:s.speed};if(x===d)told.add(d);}}
  for(const d of told)note(j,d,'breakout',`${d.name}: a breakout cable now needs breakout mode on its fast port, as on a real switch. It was set for you, so links that were up stay up.${slower.has(d)?' Ports split toward a 10G port now hold a 40G SR4 module, so every leg of that split runs at 10G.':''}`);
  for(const d of slower)if(!told.has(d))note(j,d,'breakout',`${d.name}: ports split toward a 10G port now hold a 40G SR4 module, so every leg of that split runs at 10G. Links that were up stay up.`);
+}
+/** Until now a normal cable linked in a port that was still split, and lanes behind a breakout cassette came up without the split. Both
+    need the right mode now, so ports old boards already use this way get it, and their links stay up. A split port with nothing in it stays as it is. */
+function matchModes(j:Obj,r:Resolve):void{
+ for(const u of r.uses?.(j)??[]){const d=j.devices.find((x:Obj)=>x?.id===u.device);if(!d||u.want&&!u.cassette)continue;let told=false; /* a breakout cable whose mode is wrong was already down: that is for the learner to find */
+  for(const x of [d,...faultCopies(j,d)]){const bo=isObj(x.net?.breakout)?x.net.breakout:undefined,set=isObj(bo?.[u.port])&&Number(bo[u.port].legs)>1?bo[u.port]:undefined;
+   if(u.want){if(set&&set.legs===u.want.legs&&String(set.speed).toLowerCase()===u.want.speed)continue;const net=isObj(x.net)?x.net:x.net=({});net.breakout={...bo,[u.port]:{...u.want}};}
+   else{if(!bo?.[u.port])continue;delete bo[u.port];if(!Object.keys(bo).length)delete x.net.breakout;
+    if(/7368|arista|^dcs-/i.test(`${x.modelKey??''}${x.reference??''}`)){/* EOS keeps a split port's settings on lane 1 */const lane=`${u.port}/1`,mv=(o:unknown)=>{if(isObj(o)&&o[lane]!==undefined){o[u.port]=isObj(o[lane])?{...o[lane],...(isObj(o[u.port])?o[u.port]:{})}:o[u.port]??o[lane];delete o[lane];}};mv(x.net.ifaces);mv(x.portProfiles);}}
+   if(x===d)told=true;}
+  if(told)note(j,d,`mode-${u.port}`.replace('/','-'),u.want?`${d.name}: the breakout cassette behind this device splits one of its ports into ${u.want.legs} lanes, and the port now needs breakout mode for that. It was set for you, so links that were up stay up.`:`${d.name}: a port was still in breakout mode with a normal cable in it. A real switch would keep that link down, so breakout mode was turned off for you and the link stays up.`);}
 }
 /** Says on the map what a migration had to change (never silently drop or move the learner's work). */
 function note(j:Obj,d:Obj,id:string,text:string):void{

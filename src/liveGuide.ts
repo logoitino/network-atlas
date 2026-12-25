@@ -9,8 +9,8 @@ import {deviceUnits,at,portMedium,cableLabel,cableTypeProblem,cableTypesForPair,
 import {powerProfile} from './power.ts';
 import {withBoardCache,deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind,seatedPhrase} from './hardware.ts';
 import {physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
-import {withBreakoutMode,withWholePort} from './net/optlink.ts';
-import {interoperable,BREAKOUT,breakoutHead,cageClass,isBreakout,nextBreakoutLane,opticChoicesFor,isRj45Cable,breakoutOptic,isServiceCable} from './cabling.ts';
+import {withPortModes} from './net/optlink.ts';
+import {modulesPair,interoperable,BREAKOUT,breakoutHead,cageClass,isBreakout,nextBreakoutLane,opticChoicesFor,isRj45Cable,breakoutOptic,isServiceCable} from './cabling.ts';
 import {QSFP_ONLY_CABLES,QSFP_OPTICS,CAGE_RATE,apcMpoFor,isSfpOptic,sfpChoices,SFP_OPTICS,qsaInner,isQsfpOptic} from './optics.ts';
 import {portMaxRate} from './portTelemetry.ts';
 import {realPortName} from './references.ts';
@@ -209,16 +209,26 @@ function fitBreakoutHead(b:Board,a:Endpoint,z:Endpoint,type:CableType,ea:Accept,
   const rates=physicalPortForSlot(fd,far.port)?.opticalRates as readonly number[]|undefined,now=portOptic(d,e.port);if(!rates?.length)continue; /* the first leg decides, whatever module the port held before */
   const want:OpticKind=rates.includes(25)?'SR4-BO':'SR4-40';acc.optic=now===want?undefined:want;}
 }
-/** A 40G SR4 left in a faster port by a 10G split would hold the next cable at 40G: with no leg on it any more, it makes room for the right module. */
-function clearSplitModule(b:Board,a:Endpoint,z:Endpoint):Board{
- const left=(e:Endpoint)=>{const d=at(b,e.device),cls=d&&cageClass(d,e.port);return Boolean(d&&cls&&cls!=='QSFP+'&&portOptic(d,e.port)==='SR4-40'&&(d.net as {breakout?:Record<string,{speed:string}>}|undefined)?.breakout?.[e.port]?.speed==='10g'&&!cableAt(b,e));};
- const gone=[a,z].filter(left);return gone.length?{...b,devices:b.devices.map(d=>{const mine=gone.filter(e=>e.device===d.id);if(!mine.length)return d;const optics={...d.optics},pn={...d.opticPn};for(const e of mine){optics[e.port]='empty';delete pn[e.port];}return {...d,optics,...(d.opticPn?{opticPn:pn}:{})};})}:b;
+/** Forget a remembered module once someone took it out or changed it: one they fit later, even of the same kind, is their own choice. */
+export function forgetChanged(was:Board,now:Board):Board{if(was.devices===now.devices)return now;const old=new Map(was.devices.map(d=>[d.id,d]));let any=false;
+ const devices=now.devices.map(d=>{const auto=d.autoOptics,o=old.get(d.id);if(!auto||o===d)return d;
+  const keep=Object.entries(auto).filter(([p,k])=>d.optics?.[p]===k&&!(o&&o.autoOptics?.[p]===k&&(o.optics?.[p]!==k||o.opticPn?.[p]!==d.opticPn?.[p])));if(keep.length===Object.keys(auto).length)return d;any=true;
+  const {autoOptics:_drop,...rest}=d;void _drop;return keep.length?{...rest,autoOptics:Object.fromEntries(keep)}:rest;});
+ return any?{...now,devices}:now;}
+/** Automatic fits modules itself and remembers which (Device.autoOptics). Once the cable is gone, a module it fitted makes room for the next cable,
+    as if the port were new; a module the learner chose stays. (A 40G SR4 left behind would hold the next 100G link at 40G.) */
+function clearAutoModules(b:Board,a:Endpoint,z:Endpoint):Board{
+ const left=(e:Endpoint)=>{const d=at(b,e.device),o=d?.optics?.[e.port];if(!d||!o||o==='empty'||cableAt(b,e)||d.opticPn?.[e.port])return false; /* a part number was chosen by hand */
+  const f=e===a?z:a,fd=at(b,f.device),fo=fd?.optics?.[f.port];if(fd&&fo&&fo!=='empty'&&fd.autoOptics?.[f.port]!==fo&&modulesPair(o,fo))return false; /* it already matches the module the learner fitted at the other end */
+  return d.autoOptics?.[e.port]===o||o==='SR4-40'&&!['QSFP+',undefined].includes(cageClass(d,e.port))&&(d.net as {breakout?:Record<string,{speed:string}>}|undefined)?.breakout?.[e.port]?.speed==='10g'; /* boards saved before the memory existed: the module of a 10G split */};
+ const gone=[a,z].filter(left);if(!gone.length)return b;
+ return {...b,devices:b.devices.map(d=>{const mine=gone.filter(e=>e.device===d.id);if(!mine.length)return d;const optics={...d.optics},pn={...d.opticPn},auto={...d.autoOptics};for(const e of mine){delete optics[e.port];delete pn[e.port];delete auto[e.port];}return {...d,optics,...(d.opticPn?{opticPn:pn}:{}),...(d.autoOptics?{autoOptics:auto}:{})};})};
 }
 /** Seat optics for a typed cable then check the pair; returns the board to commit or the reason. */
 export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType,/** leave the switch configuration alone */byHand=false):{board?:Board;reason:string;seated:string[]}{
  if(isServiceCable(type)){const r=plugService(b,a,z,type);return r.board?{board:r.board,reason:r.reason,seated:[]}:{reason:r.reason,seated:[]};}
  if(a.device===z.device)return {reason:'Choose a port on a different device.',seated:[]};
- if(!byHand)b=clearSplitModule(b,a,z);
+ const was=b;if(!byHand)b=clearAutoModules(b,a,z);
  const ea=acceptsCable(b,a,type),ez=acceptsCable(b,z,type);
  if(!ea.ok)return {reason:ea.reason,seated:[]};if(!ez.ok)return {reason:ez.reason,seated:[]};
  fitBreakoutHead(b,a,z,type,ea,ez);
@@ -257,7 +267,8 @@ export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType,/** leave
  }
  for(const [e,acc] of [[a,ea],[z,ez]] as const){
   if(!acc.optic)continue;const d=at(next,e.device)!;
-  next={...next,devices:next.devices.map(v=>v.id===d.id?{...v,optics:{...v.optics,[e.port]:acc.optic!}}:v)};
+  next={...next,devices:next.devices.map(v=>v.id===d.id?{...v,optics:{...v.optics,[e.port]:acc.optic!},...(byHand?{}:{autoOptics:{...v.autoOptics,[e.port]:acc.optic!}})}:v)};
+  if(at(was,e.device)?.optics?.[e.port]===acc.optic)continue; /* the same module goes back in: nothing to report */
   const q=(QSFP_OPTICS as Record<string,{short:string;dom:boolean}>)[acc.optic];
   seated.push(`${acc.optic==='DAC'?'DAC plug':q?`${q.short} ${q.dom&&!acc.optic.startsWith('DAC')?'module':'plug'}`:seatedPhrase(acc.optic).replace(/^(a|an|the) /,'')} in ${d.name} ${portDisplayName(d,e.port)}`);
  }
@@ -267,8 +278,8 @@ export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType,/** leave
  // DAC/AOC/AEC/stack cables are fixed-length SKUs: order the shortest stocked length that spans the run.
  const draft:Cable={id:crypto.randomUUID(),a,b:z,media:CABLE_TYPES[type].media,type,createdAt:Date.now(),...(lane?{lane}:{})};
  // The SKU length is derived at check time (orderedLength) so moving gear later re-sizes it; only a length the learner picks is enforced.
- const done={...next,cables:[...next.cables,draft]},split=byHand||!lane?undefined:withBreakoutMode(done,draft),whole=byHand||lane?undefined:withWholePort(done,draft);if(split)seated.push(split.what);if(whole)seated.push(...whole.what);
- return {board:split?.board??whole?.board??done,reason:'',seated};
+ const done={...next,cables:[...next.cables,draft]},modes=byHand?undefined:withPortModes(done,draft);if(modes)seated.push(...modes.what);
+ return {board:modes?.board??done,reason:'',seated};
 }
 /** Automatic cabling between two devices, like a tech with a full tray: picks the best free port pair and cable
     (DAC inside one rack, fiber between racks, copper for RJ-45) and seats/swaps the optic or DAC plug at BOTH ends

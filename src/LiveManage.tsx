@@ -14,7 +14,7 @@ import {activeCliDeviceId,cliName,cliPrompt,consoleBanner,consoleStartCli,initia
 import {poeBudget} from './portTelemetry.ts';
 import {portProfile,type Hop} from './switching.ts';
 import {deviceModelLabel} from './references.ts';
-import {appendLog,splitPaste,paginate,pagerAction,supportsInlineQuestionHelp,editLineShortcut,tabStep,CliLog,quickCommands,type Pager,type TabState} from './ui/cliKit.tsx';
+import {appendLog,splitPaste,paginate,pagerAction,supportsInlineQuestionHelp,editLineShortcut,setLineAndCaret,tabStep,CliLog,quickCommands,type Pager,type TabState} from './ui/cliKit.tsx';
 import {ghostFor,GhostText,ModeCrumbs,helpBanner} from './ui/cliGuide.tsx';
 import {exitToExec as exitCmds} from './cli/guidance.ts';
 import {flavorOf} from './cli/common.ts';
@@ -284,7 +284,7 @@ export function LiveManageDrawer({
   }
   // Readline / IOS shortcuts: Ctrl+A, Ctrl+E, Ctrl+U, Ctrl+W, Ctrl+L
   {const inpEl=e.currentTarget;const sc=editLineShortcut(cmd,inpEl.selectionStart??cmd.length,inpEl.selectionEnd??cmd.length,e.key,e.ctrlKey,e.metaKey,e.altKey);
-   if(sc){e.preventDefault();e.stopPropagation();if(sc.kind==='clear'){setLog('');return;}setCmd(sc.cmd);setSugOpen(Boolean(sc.cmd));tabSt.current=null;window.requestAnimationFrame(()=>{try{inpEl.setSelectionRange(sc.cursor,sc.cursor);}catch{/* password input */}});return;}}
+   if(sc){e.preventDefault();e.stopPropagation();if(sc.kind==='clear'){setLog('');return;}setLineAndCaret(inpEl,sc.cursor,()=>{setCmd(sc.cmd);setSugOpen(Boolean(sc.cmd));});tabSt.current=null;return;}}
   if(e.key==='Enter'){e.preventDefault();e.stopPropagation();setSugOpen(false);exec(cmd);return;}
   const open=sugOpen&&sugs.length>0&&cmd.length>0;
   if(open&&(e.key==='ArrowDown'||e.key==='ArrowUp')){e.preventDefault();setSugIdx(i=>(i+(e.key==='ArrowDown'?1:-1)+sugs.length)%sugs.length);return;}

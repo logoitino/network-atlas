@@ -49,6 +49,15 @@ with sync_playwright() as p:
     pg.keyboard.press('Control+u')
     expect(bar_in).to_have_value('')
 
+    # v74: letters typed right after an editing shortcut keep their order, also on a slow machine
+    cdp = pg.context.new_cdp_session(pg); cdp.send('Emulation.setCPUThrottlingRate', {'rate': 4})
+    for before, keys in (('sh ip ', ('Control+u',)), ('foo', ('Control+w',)), ('', ('Control+a', 'Control+e'))):
+        pg.keyboard.type(before)
+        for k in keys: pg.keyboard.press(k)
+        pg.keyboard.type('show clock'); expect(bar_in).to_have_value('show clock')
+        pg.keyboard.press('Control+u'); expect(bar_in).to_have_value('')
+    cdp.send('Emulation.setCPUThrottlingRate', {'rate': 1})
+
     # Run `show running-config` directly in the CLI to trigger `--More--`
     pg.keyboard.type('enable')
     pg.keyboard.press('Enter')

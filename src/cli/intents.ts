@@ -8,7 +8,7 @@ import {flavorOf,resolveIf,orderedPorts} from './common.ts';
 import {portDisplayName} from '../portNames.ts';
 import {featureSupport,licenceOf} from '../specs/index.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
-import {cageLanes,eosBreakoutLines} from '../cageLanes.ts';
+import {cageLanes,eosBreakoutLines,unbreakLines} from '../cageLanes.ts';
 import {stpPriority} from '../net/topology.ts';
 import {stpPrioritySet} from '../net/stpSet.ts';
 import {exclPairs} from '../net/dhcpPool.ts';
@@ -796,10 +796,12 @@ function optics(d:Device,fam:Fam,i:Intent,p:IntentParams):Body{
   case 'eos':return p.key?[`service unsupported-transceiver ${p.customer??'LAB'} ${p.key}`]:{u:'EOS needs an Arista-issued key: service unsupported-transceiver <customer> <key> (pass customer + key) — otherwise use an Arista-qualified module'};
   case 'junos-sw':case 'junos-rt':case 'junos-fw':return {u:'Junos only raises a minor "unsupported optic" alarm and the link still comes up — nothing to unlock'};
   default:return {u:'this platform does not lock optics to its own vendor coding'};}
- const head=(p.port&&resolveIf(d,p.port))?.split('/')[0]/* with the cable in, EOS lists the port as its lanes */??ports(d).find(q=>/QSFP|OSFP/.test(String(physicalPortForSlot(d,q)?.connector??'')));
+ const whole={...d,net:{...d.net,breakout:undefined}} as Device; /* a split port is listed as its lanes only: look it up by the name of the whole port */
+ const head=(p.port&&(resolveIf(d,p.port)??resolveIf(whole,p.port)))?.split('/')[0]/* with the cable in, EOS lists the port as its lanes */??ports(d).find(q=>/QSFP|OSFP/.test(String(physicalPortForSlot(d,q)?.connector??'')));
  if(!head||!/QSFP|OSFP/.test(String(physicalPortForSlot(d,head)?.connector??'')))return {u:'no QSFP/OSFP port to break out on this model'};
  const conn=String(physicalPortForSlot(d,head)?.connector??''),cage=cageLanes(conn)!,rate=cage.gbps; /* one cage table (cageLanes.ts): OSFP 800G, QSFP-DD 400G, QSFP56 200G, QSFP28 100G, QSFP+ 40G */
  const legs=p.legs??4,leg=Number(String(p.speed??p.legSpeed??rate/legs).replace(/g$/i,''));const n=N(d,head);const k=n.match(/(\d+)\/(\d+)\/(\d+)$/)??n.match(/()(\d+)\/(\d+)$/);
+ if(legs===1){const L=unbreakLines(String(flavorOf(d)),n,(d.net as {breakout?:Record<string,{legs:number;speed:string}>}|undefined)?.breakout?.[head]??{legs:4,speed:`${rate/4}g`},rate);return L.length?fam==='eos'?[L[0],`   ${L[1]}`,'exit']:L:{u:'breakout on this platform is not modelled here'};}
  switch(fam){
   case 'ios-sw':return [`hw-module breakout ${n.match(/(\d+)$/)?.[1]}`];
   case 'nxos':return [`interface breakout module ${k?.[2]||1} port ${k?.[3]??1} map ${leg}g-${legs}x`];

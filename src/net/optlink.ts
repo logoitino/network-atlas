@@ -7,14 +7,16 @@
    Teaching-grade defaults modelled on IEEE 802.3 and vendor guides, not a certification reference. */
 import type {Board,Cable,Device} from '../board.ts';
 import {portDisplayName} from '../portNames.ts';
-import {portOptic,cageClass,BREAKOUT,breakoutHead,breakoutWant,cableLegRate} from '../cabling.ts';
+import {portOptic,cageClass,BREAKOUT,cableLegRate} from '../cabling.ts';
+import {isMpoPort} from './fiberPath.ts';
+import {portUse,runEnds} from '../portUse.ts';
 import {QSFP_OPTICS,SFP_OPTICS,isQsfpOptic,isSfpOptic} from '../optics.ts';
 import {slotModule,vendorCheck,moduleByPn,opticType} from '../opticsCatalog.ts';
 import {panelSpec} from '../panels.ts';
 import {flavorOf} from '../cli/common.ts';
 import {portMaxRate} from '../portTelemetry.ts';
 import {setOpticRateHook} from '../hardware.ts';
-import {cageLanes,eosBreakoutLines,moveLaneConfig} from '../cageLanes.ts';
+import {cageLanes,eosBreakoutLines,moveLaneConfig,unbreakLines} from '../cageLanes.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import type {PhysIssue} from './phys.ts';
 
@@ -44,31 +46,31 @@ const nm=(e:End)=>`${e.dev.name} ${portDisplayName(e.dev,e.port,'cli')}`;
 export function breakoutCommand(d:Device,port:string,legs:number,legGbps:number):string{const f=String(flavorOf(d)),n=portDisplayName(d,port,'cli');
  const mod=/(\d+)\/(\d+)/.exec(n);const cage=f==='eos'?cageLanes(physicalPortForSlot(d,port)?.connector):undefined;
  return f==='ios'?`hw-module breakout ${mod?.[2]??1}`:f==='nxos'?`interface breakout module ${mod?.[1]??1} port ${mod?.[2]??1} map ${legGbps}g-${legs}x`:f==='eos'?((cage&&eosBreakoutLines(n,cage,legs,legGbps))??[`interface ${n}`,`speed forced ${legGbps}gfull`]).join(' / '):f==='junos'?`set chassis fpc 0 pic 0 port ${mod?.[2]??0} channel-speed ${legGbps}g`:f==='nvue'||f==='cumulus'?`nv set interface ${n} link breakout ${legs}x${legGbps}G`:f==='sonic'?`sudo config interface breakout ${n} ${legs}x${legGbps}G -y`:f==='aoscx'?`interface ${n} / split ${legs}x${legGbps}G`:`breakout ${legs}x${legGbps}G on ${n}`;}
+/** The way back to one port, in the words of the platform. */
+const unbreakCommand=(d:Device,port:string,conf:{legs:number;speed:string})=>unbreakLines(String(flavorOf(d)),portDisplayName(d,port,'cli'),conf,portMaxRate(d,port)/1000).join(' / ');
 /** Platforms that keep a QSFP head as one port until breakout is configured. */
 const BREAKOUT_CFG=new Set(['nxos','eos','ios','junos','nvue','cumulus','sonic']); /* NX-OS, EOS, Catalyst hw-module breakout, Junos channel-speed, NVUE/SONiC breakout: all store net.breakout[head] */
-const BREAKOUT_OPTIC:Record<string,{legs:number;legGbps:number}>={'SR4-BO':{legs:4,legGbps:25},'DR4-BO':{legs:4,legGbps:100}};
 
-/** Automatic cabling also sets the fast port to breakout mode, as the technician would (Manual leaves that to the learner). */
-export function withBreakoutMode(b:Board,c:Cable):{board:Board;what:string}|undefined{
- const w=breakoutWant(b,c),d=w&&b.devices.find(x=>x.id===w.head.device);if(!w||!d||!BREAKOUT_CFG.has(String(flavorOf(d))))return;
- const set=(d.net as {breakout?:Record<string,{legs:number;speed:string}>}|undefined)?.breakout?.[w.head.port],at=(e:{device:string;port:string})=>e.device===w.head.device&&e.port===w.head.port;
- if(set&&(set.legs===w.legs&&(flavorOf(d)==='ios'||String(set.speed).toLowerCase()===`${w.legG}g`)||b.cables.some(x=>x!==c&&(at(x.a)||at(x.b)))))return; /* already right, or other legs are using it */
- const p=w.head.port,net=structuredClone(d.net??{}) as {ifaces?:Record<string,object>;breakout?:Record<string,{legs:number;speed:string}>};net.breakout={...net.breakout,[p]:{legs:w.legs,speed:`${w.legG}g`}};
- const moved=flavorOf(d)==='eos'&&!set?moveLaneConfig(net,d,p,`${p}/1`):{}; /* EOS keeps the port's config on lane 1 */
- return {board:{...b,devices:b.devices.map(x=>x.id===d.id?{...x,...moved,net:net as Device['net']}:x)},what:`${w.legs} × ${w.legG}G breakout mode on ${d.name} ${portDisplayName(d,p)}`};
-}
-
-/** The way back: a whole-port cable goes into a port that is still split, so automatic cabling joins its lanes again. A run into a patch
-    panel is left alone: a breakout cassette behind it may still need the split. */
-export function withWholePort(b:Board,c:Cable):{board:Board;what:string[]}|undefined{
- if(!c.type||BREAKOUT[c.type]||[c.a,c.b].some(e=>b.devices.find(x=>x.id===e.device)?.kind==='patch'))return;
- let next=b;const what:string[]=[];
- for(const e of [c.a,c.b]){const d=next.devices.find(x=>x.id===e.device);if(!d||!(d.net as {breakout?:Record<string,unknown>}|undefined)?.breakout?.[e.port])continue;
-  const net=structuredClone(d.net!) as {ifaces?:Record<string,object>;breakout?:Record<string,unknown>};delete net.breakout![e.port];if(!Object.keys(net.breakout!).length)delete net.breakout;
-  const moved=flavorOf(d)==='eos'?moveLaneConfig(net,d,`${e.port}/1`,e.port):{};
-  next={...next,devices:next.devices.map(x=>x.id===d.id?{...x,...moved,net:net as Device['net']}:x)};what.push(`breakout mode off on ${d.name} ${portDisplayName(next.devices.find(x=>x.id===d.id)!,e.port)}`);}
+type Bo={legs:number;speed:string};
+const splitConf=(d:Device|undefined,port:string)=>{const c=(d?.net as {breakout?:Record<string,Bo>}|undefined)?.breakout?.[port];return c&&c.legs>1?c:undefined;};
+/** Set or clear (`want` undefined) the breakout of a port. */
+export const setSplit=(b:Board,d:Device,port:string,want:Bo|undefined):Board=>{const net=structuredClone(d.net??{}) as {ifaces?:Record<string,object>;breakout?:Record<string,Bo>},had=Boolean(splitConf(d,port));
+ if(want)net.breakout={...net.breakout,[port]:want};else{delete net.breakout?.[port];if(net.breakout&&!Object.keys(net.breakout).length)delete net.breakout;}
+ const moved=flavorOf(d)==='eos'&&had!==Boolean(want)?want?moveLaneConfig(net,d,port,`${port}/1`):moveLaneConfig(net,d,`${port}/1`,port):{}; /* EOS keeps the port's config on lane 1 */
+ return {...b,devices:b.devices.map(x=>x.id===d.id?{...x,...moved,net:net as Device['net']}:x)};};
+/** Automatic cabling also sets breakout mode on the ports of the run this cable completes, as the technician would: on for a split, off
+    for a cable that needs the whole port. Manual leaves both to the learner. */
+export function withPortModes(b:Board,c:Cable):{board:Board;what:string[]}|undefined{let next=b;const what:string[]=[];
+ for(const e of runEnds(b,c)){const d=next.devices.find(x=>x.id===e.device)!,use=portUse(next,e),set=splitConf(d,e.port),name=`${d.name} ${portDisplayName(d,e.port)}`;if(!use)continue;
+  if(use==='whole'){if(!set)continue;next=setSplit(next,d,e.port,undefined);what.push(`breakout mode off on ${name}`);continue;}
+  if(!BREAKOUT_CFG.has(String(flavorOf(d)))||set&&(sameSplit(d,set,use)||b.cables.some(x=>x!==c&&[x.a,x.b].some(y=>y.device===e.device&&y.port===e.port))))continue; /* already right, or other legs are using it */
+  next=setSplit(next,d,e.port,{legs:use.legs,speed:`${use.leg}g`});what.push(`${use.legs} × ${use.leg}G breakout mode on ${name}`);}
  return what.length?{board:next,what}:undefined;
 }
+/** The same after the cassettes of a panel were changed: every trunk on its rear. */
+export function withPanelModes(b:Board,id:string):{board:Board;what:string[]}{let board=b;const what:string[]=[];
+ for(const c of b.cables)if([c.a,c.b].some(e=>e.device===id&&isMpoPort(e.port))){const r=withPortModes(board,c);if(r){board=r.board;what.push(...r.what);}}return {board,what};}
+const sameSplit=(d:Device,conf:Bo,want:{legs:number;leg:number})=>conf.legs===want.legs&&(flavorOf(d)==='ios'||String(conf.speed).toLowerCase()===`${want.leg}g`); /* Catalyst `hw-module breakout` names no speed: the module sets it */
 
 /** Power class a cage supplies by default (W); datasheets with high-power ports override via spec.optics.maxPortPowerW. */
 const CAGE_W:Record<string,number>={SFP:1.5,'SFP+':2.5,SFP28:2.5,SFP56:3.5,'QSFP+':3.5,QSFP28:5.5,QSFP56:10,'QSFP-DD':20,OSFP:30,OSFP1600:40};
@@ -120,11 +122,14 @@ export function opticLinkIssues(b:Board,a:End,z:End,c:Cable,speedMbps:number,len
  // ---- module power class vs cage
  for(const e of [a,z]){if(e.dev.kind==='patch')continue;const o=portOptic(e.dev,e.port),over=o?overPower(e.dev,e.port,String(o)):undefined;
   if(over){const {w,cap,cls}=over;out.push({kind:'optic',severity:'error',device:e.dev.id,port:e.port,peer:(e===a?z:a).dev.id,cable:c.id,down:true,title:`${o} draws ${w} W, above the ${cap} W power class of ${nm(e)}`,detail:`The ${cls} cage on ${e.dev.name} supplies up to ${cap} W; the module stays in low-power mode and the laser never turns on. Use a high-power port or a lower-power module.`,log:`%PHY-3-TRANSCEIVER_POWER: ${e.port}: module power class exceeds port capability, held in low-power mode`});}}
- // ---- breakout mode on the head port
- const req=breakoutRequirement(b,c,a,z);
- if(req&&BREAKOUT_CFG.has(String(flavorOf(req.e.dev)))){const headPort=req.e.port.split('/')[0];const H:End={dev:req.e.dev,port:headPort};const conf=((req.e.dev.net as {breakout?:Record<string,{legs:number;speed:string}>}|undefined)?.breakout)?.[headPort];const want=`${req.leg}g`;
-  if(!conf)out.push({kind:'breakout',severity:'error',device:req.e.dev.id,port:headPort,peer:(req.e===a?z:a).dev.id,cable:c.id,down:true,title:`${nm(H)} is not configured for breakout (${req.legs} × ${req.leg}G)`,detail:`A ${req.legs}-way breakout is fitted, but the port still runs as one ${req.legs*req.leg}G interface, so the legs never come up. Configure: ${breakoutCommand(req.e.dev,headPort,req.legs,req.leg)}.`,log:`%ETHPORT-5-IF_DOWN_LINK_FAILURE: Interface ${portDisplayName(req.e.dev,headPort,'cli')} is down (Link not connected: breakout cable on a non-breakout port)`});
-  else if(conf.legs!==req.legs||(flavorOf(req.e.dev)!=='ios'&&String(conf.speed).toLowerCase()!==want)/* Catalyst `hw-module breakout` names no speed: the module sets it */)out.push({kind:'breakout',severity:'error',device:req.e.dev.id,port:headPort,peer:(req.e===a?z:a).dev.id,cable:c.id,down:true,title:`Breakout mode on ${nm(H)} is ${conf.legs} × ${conf.speed}, the cable is ${req.legs} × ${req.leg}G`,detail:`The configured lanes do not match the fitted breakout. Configure: ${breakoutCommand(req.e.dev,headPort,req.legs,req.leg)}.`,log:`%ETHPORT-5-IF_DOWN_LINK_FAILURE: Interface ${portDisplayName(req.e.dev,headPort,'cli')} is down (breakout mode mismatch)`});}
+ // ---- breakout mode: the port and what is plugged into it must agree
+ for(const e of [a,z]){if(!BREAKOUT_CFG.has(String(flavorOf(e.dev))))continue;const port=e.port.split('/')[0],conf=splitConf(e.dev,port);
+  if(!conf&&!e.port.includes('/')&&!(c.type&&BREAKOUT[c.type]))continue; /* one port, one cable: the usual case, answered without walking the run */
+  const use=portUse(b,{device:e.dev.id,port});if(!use)continue;const H:End={dev:e.dev,port},far=(e===a?z:a).dev.id,n=portDisplayName(e.dev,port,'cli');
+  const push=(title:string,detail:string,log:string)=>out.push({kind:'breakout',severity:'error',device:e.dev.id,port,peer:far,cable:c.id,down:true,title,detail,log:`%ETHPORT-5-IF_DOWN_LINK_FAILURE: Interface ${n} is down (${log})`,split:use==='whole'?{legs:1,leg:0}:{legs:use.legs,leg:use.leg}});
+  if(use==='whole'){if(conf)push(`${nm(H)} is split into ${conf.legs} × ${conf.speed.toUpperCase()}, but the cable needs the whole port`,`The port is still in breakout mode, so it runs ${conf.legs} separate lanes and no single link comes up. Join the lanes again: ${unbreakCommand(e.dev,port,conf)}.`,'breakout mode on a port with a normal cable');continue;}
+  if(!conf)push(`${nm(H)} is not configured for breakout (${use.legs} × ${use.leg}G)`,`${use.cassette?`The breakout cassette in ${use.cassette} splits this port into ${use.legs} lanes`:`A ${use.legs}-way breakout is fitted`}, but the port still runs as one ${use.legs*use.leg}G interface, so the legs never come up. Configure: ${breakoutCommand(e.dev,port,use.legs,use.leg)}.`,`Link not connected: ${use.cassette?'lanes split':'breakout cable'} on a non-breakout port`);
+  else if(!sameSplit(e.dev,conf,use))push(`Breakout mode on ${nm(H)} is ${conf.legs} × ${conf.speed}, the ${use.cassette?'cassette':'cable'} is ${use.legs} × ${use.leg}G`,`The configured lanes do not match the fitted breakout. Configure: ${breakoutCommand(e.dev,port,use.legs,use.leg)}.`,'breakout mode mismatch');}
  // ---- FEC (25G and faster), per PMD
  if(speedMbps>=25000){const fa=fecEffective(a.dev,a.port,speedMbps,c,lengthM),fz=fecEffective(z.dev,z.port,speedMbps,c,lengthM);
   if(fa.mode!==fz.mode)out.push({kind:'fec',severity:'error',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,down:true,title:`FEC mismatch on ${nm(a)} ↔ ${nm(z)}`,detail:`${a.dev.name} runs ${FEC_LABEL[fa.mode]}${fa.configured==='auto'?' (auto)':''}, ${z.dev.name} runs ${FEC_LABEL[fz.mode]}${fz.configured==='auto'?' (auto)':''}: the receivers cannot find alignment markers, so the PCS never locks and the link stays down. ${fa.why}.`,log:`%ETHPORT-5-IF_DOWN_LINK_FAILURE: Interface ${a.port} is down (Link failure: FEC mismatch)`});
@@ -150,10 +155,4 @@ export function opticRateProblem(b:Board,c:Cable):string|undefined{if(!(c.media=
  const speed=Math.min(sp(A,c.a.port),sp(Z,c.b.port));const g=(m:number)=>m>=1000?`${m/1000} Gb/s`:`${m} Mb/s`;
  for(const [d,p] of [[A,c.a.port],[Z,c.b.port]] as const){if(/\/\d$/.test(p))continue;const r=opticRates(String(portOptic(d,p)??''),portMaxRate(d,p),(d as {opticPn?:Record<string,string>}).opticPn?.[p]);if(r&&!r.includes(speed))return `${d.name} ${portDisplayName(d,p)}: the ${r.map(g).join(' / ')} optic cannot run at ${g(speed)} — no common rate with the far end (link down).`;}
  return;}
-/** The breakout a cable/optic needs on its head port (legs × leg rate), if any. */
-export function breakoutRequirement(b:Board,c:Cable,a?:End,z?:End):{e:End;legs:number;leg:number}|undefined{
- const A=a??{dev:b.devices.find(d=>d.id===c.a.device)!,port:c.a.port},Z=z??{dev:b.devices.find(d=>d.id===c.b.device)!,port:c.b.port};if(!A.dev||!Z.dev)return;
- const bo=c.type?BREAKOUT[c.type]:undefined;const head=bo?breakoutHead(b,c):undefined;
- const optBo=[A,Z].map(e=>({e,spec:BREAKOUT_OPTIC[String(portOptic(e.dev,e.port))]})).find(x=>x.spec);
- return bo&&head?{e:head.device===A.dev.id&&head.port===A.port.replace(/\/\d$/,'')?A:Z,legs:bo.legs,leg:cableLegRate(b,c)??bo.legRate}:optBo?{e:optBo.e,legs:optBo.spec.legs,leg:optBo.spec.legGbps}:undefined;}
 setOpticRateHook(opticRateProblem);

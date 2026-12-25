@@ -43,10 +43,10 @@ test('design grade toggle: TIA-568.3-D maxima fail a 25G two-cassette channel; v
  const rt=fiberReports.get(link(g('tia-max'))!.id)!;assert.ok(rt.notes.some(n=>/TIA-568\.3-D/.test(n)));assert.ok(Math.abs(rt.lossDb-(4*0.75+0.108))<0.02,String(rt.lossDb));});
 
 /** S1 Fo45 (100G QSFP28 SR4) ⇢ MPO trunk ⇢ cassette P1 rear Mpo1; front LC 1–4 → four 25G SFP28 ports on S2. */
-function breakout(o:{kind?:'breakout-4xLC'|'pairwise';trunk?:'A'|'B';cord?:'A-B'|'A-A'}={}):Lab{const L=newLab();
+function breakout(o:{kind?:'breakout-4xLC'|'pairwise';trunk?:'A'|'B';cord?:'A-B'|'A-A';noMode?:boolean}={}):Lab{const L=newLab();
  place(L,'switch','S1','c9500-48y4c');place(L,'switch','S2','c9500-48y4c');place(L,'patch','P1','fhd-1u-4cas' as never);
  (L.b.devices.find(d=>d.id==='p1') as {hw?:object}).hw={cassetteKind:o.kind??'breakout-4xLC'};
- (L.b.devices.find(d=>d.id==='s1') as {optics?:object}).optics={Fo45:'SR4-BO'}; /* a QSFP28 cage holds a module only when one is seated: 100G-SR4 in breakout mode */
+ (L.b.devices.find(d=>d.id==='s1') as {optics?:object}).optics={Fo45:'SR4-BO'};if(!o.noMode)(L.b.devices.find(d=>d.id==='s1') as {net?:object}).net={...L.b.devices.find(d=>d.id==='s1')!.net,breakout:{Fo45:{legs:4,speed:'25g'}}}; /* a QSFP28 cage holds a module only when one is seated: 100G-SR4 in breakout mode */
  L.b={...L.b,cables:[fib('s1','Fo45','p1','Mpo1',{polarity:o.trunk??'B'}),...[1,2,3,4].map(j=>fib('p1',`Fo${j}`,'s2',`Fo${2+j}`,{cordPolarity:o.cord??'A-B'}))]};seatCabledOptics(L.b);return L;}
 const laneLinks=(L:Lab)=>buildCtx(L.b).links.filter(l=>[l.a,l.b].some(e=>e.dev.id==='s1'&&/^Fo45\/\d$/.test(e.port)));
 
@@ -55,6 +55,9 @@ test('parallel optic breakout through a cassette: a 100G SR4 port becomes four 2
  assert.ok(ls.every(l=>l.up&&l.speed===25000),JSON.stringify(ls.map(l=>[l.up,l.speed,l.reason])));
  assert.deepEqual(ls.map(l=>[l.a,l.b].find(e=>e.dev.id==='s1')!.port).sort(),['Fo45/1','Fo45/2','Fo45/3','Fo45/4']);
  assert.deepEqual(ls.map(l=>[l.a,l.b].find(e=>e.dev.id==='s2')!.port).sort(),['Fo3','Fo4','Fo5','Fo6']);});
+
+test('v75: the port behind a breakout cassette needs breakout mode, like one with a breakout cable',()=>{
+ const no=laneLinks(breakout({noMode:true}));assert.ok(no.length===4&&no.every(l=>!l.up&&/not configured for breakout \(4 × 25G\)/.test(l.reason)),JSON.stringify(no.map(l=>l.reason)));});
 
 test('breakout needs a breakout cassette and the matching polarity: a pair-wise 12-fibre cassette or an A-A cord on a Type-B trunk gives no light',()=>{
  const pw=laneLinks(breakout({kind:'pairwise'}));assert.ok(pw.length===4&&pw.every(l=>!l.up&&/pair-wise 12-fibre cassette/.test(l.reason)),JSON.stringify(pw.map(l=>l.reason)));

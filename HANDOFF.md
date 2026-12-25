@@ -4,9 +4,20 @@ _Last updated: 2026-12-25 by Metamate (v73 breakouts, light levels and saves tha
 
 **LIVE NOW:** artifact version 42, SHA-256 `6cddb574d067a7a1220c715cb39202086e4bd660120ae3034d81497a2e6b8afd` (v73; the commit that holds this line changes notes only). Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
 
+**Dec 25 · v75: breakout mode and the cable must agree (Ian: "Let's do it"):**
+- **`src/portUse.ts` is the one rule** for how a cabled port is used: split (legs × Gb/s), whole, or not known yet. The link verdict (`opticLinkIssues`), Automatic (`withPortModes`, `withPanelModes`), the lane list (`breakoutLanesRaw`) and the save upgrade (`matchModes`, `LAYOUT_REV` 5) all ask it. It must stay free of `cli/` and `net/optlink.ts` imports: `board.ts` uses it, and the import order breaks otherwise.
+- `withBreakoutMode`, `withWholePort` and `breakoutRequirement` are gone. `PhysIssue.split` carries what the port needs; `interface-breakout` with `legs: 1` types the way back; it finds a split port by the name of the whole port too, or it would act on the first fast port of the switch.
+- **Open:** a straight MPO trunk or DAC between two ports that are both split the same way is a down link here; real switches can run it as separate lanes.
+- A split port with no cable, an MPO run that ends nowhere yet, and a pair-wise cassette are left alone.
+
+**Dec 25 · v74: the open list of v73 (Ian: "Fix open"):**
+- **CLI:** `cli-direct-terminal` failed because the caret was set one frame after an editing shortcut (`requestAnimationFrame` + `setSelectionRange`), under the letters typed next. `setLineAndCaret` commits the line and sets the caret in the same event. The v73 note below blamed keys lost after `enable`; that was wrong.
+- **`Device.autoOptics`** (port → kind): written by `plugCable` in Automatic, read by `clearAutoModules`; an entry counts only while it equals `optics[port]`, so a module changed by hand is never replaced. `forgetChanged` (every edit goes through it in `update`) drops the entry when a module is taken out or gets a part number, so one of the same kind fitted by hand later counts as chosen; a remembered module that already matches the learner's module at the far end also stays. Boards saved before v74 have no memory: only the 40G SR4 of a 10G split is recognised there.
+- **Label pass (Builder, `runPass`):** a generator run in 30 ms slices; a moved map restarts it, offsets are applied only at the end. `routeMemo` keeps a cable's route while its ends, lane and every chassis box are unchanged (`bodyObs` keeps its identity).
+- **Browser tests:** `camera3d` closes the device menu before it presses on the canvas (the menu is tall and lay under the pointer); `selecttools` starts its box on empty paper.
+
 **Dec 25 · v73: breakouts, light at rated reach, five browser tests (Ian: "Let's fix them"):**
 - **Proof:** independent checker GO in round 4 on `2e29941`; 2,564/2,564 unit tests; 94 of 98 browser scripts (`bigworld`, `zoom`, `camera3d`, `cli-direct-terminal` fail there and on the version before).
-- **Open:** on a Ciena 8112, after a 10G split the next MPO trunk in that port runs at 40G; after a 40G link it does so on every brand. Choose the module again to get 100G.
 - **Breakout speed:** `breakoutLegRate` / `cableLegRate` (`src/cabling.ts`) are the only place that decides it: the module in the fast cage does. Use `cableLegRate`, never `BREAKOUT[...].legRate`, for a cable on a board. `fitBreakoutHead` (`src/liveGuide.ts`) picks 40G SR4 or 100G SR4 from the far port's speed.
 - **Breakout mode:** `breakoutRequirement` compared a lane name with the port name, so it blamed the slow end. `plugCable` now sets the mode through `withBreakoutMode`; its `byHand` argument (used by `manualPlug`) leaves the switch alone. `withWholePort` clears the mode when a normal cable goes in, and `clearSplitModule` takes out the 40G SR4 a 10G split left behind, so any order of use works. Tests that need an unconfigured port pass `true`.
 - **Light:** `spanAmplified` / `UNAMPLIFIED_DB` (`src/optics.ts`) for coherent modules; `fibreDbPerKm` in `src/dc/catalog.ts` where a reach is rated on better fiber; `opticOf` takes the link speed. `modulesPair` moved to `src/cabling.ts` and also decides the received light in `portStat`.
@@ -16,9 +27,7 @@ _Last updated: 2026-12-25 by Metamate (v73 breakouts, light levels and saves tha
 - **Map:** ports are drawn from zoom .40 (was .45): a dozen devices beside the docked tray land on .45, so their ports showed or not by chance.
 - **Project Studio on a phone:** the step heading takes the full width.
 - **Browser tests:** `cable-ux`, `navigation`, `diagram`, `portcard` and `builder` were out of date, not catching app faults, except one: Open layout JSON refused the app's own download (fixed).
-- **All 98 browser scripts were run, not only the usual 45.** Still failing, and failing on `82e0f77` too: `bigworld` (opening a CLI on a 2,000-device world blocks 1.1 s here, budget 0.8), `zoom` (at 1440 px beside the docked tray the GB300 rack view draws full faceplates, 22,000 nodes, budget 6,000), `camera3d` (now runs to line 310 of 3D bench hover), `selecttools` (now and then: the drag starts on a label, because the diagram order follows random device ids) `cli-direct-terminal` fails about one run in five on both: keys sent with no pause after `enable` + Enter are lost while the prompt changes.
-- **Open:** in Manual, a normal cable in a port still set to breakout mode links, while the CLI lists only lanes.
-- **Open:** a 100G SR4 behind a breakout cassette comes up without breakout mode (the check only covers breakout cables). It was so before.
+- **All 98 browser scripts were run, not only the usual 45.** Still failing, and failing on `82e0f77` too: `bigworld` (opening a CLI on a 2,000-device world blocks 1.1 s here, budget 0.8), `zoom` (at 1440 px beside the docked tray the GB300 rack view draws full faceplates, 22,000 nodes, budget 6,000), `camera3d` (now runs to line 310 of 3D bench hover), `selecttools` (now and then: the drag starts on a label, because the diagram order follows random device ids)
 
 **Dec 25 · Day-8 device-quality run (OCP/NVIDIA AI network, Denver 2026-12-25) — `meta-ai-network` DONE (10/10 perfected, total 10/217):**
 - **Group:** `wedge100s-32x`, `wedge400`, `wedge400c`, `minipack`, `minipack2`, `minipack3`, `backpack`, `sn5600`, `q3400`, `gb300-nvswitch-tray`. No earlier group was blocked/unverified (days 1–7 released), so today ran day 8. `LAYOUT_REV` stays 3: slot names, counts and RUs unchanged (checker-proven by cabled round-trip).
@@ -263,7 +272,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| _(none)_ | — | — | — |
+| Metamate (v74) | 2026-12-25 | `src/Builder.tsx`, `src/ui/cliKit.tsx`, `src/liveGuide.ts`, `src/service.ts`, `src/board.ts` | open list of v73 |
 
 ## Where to continue
 

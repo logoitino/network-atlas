@@ -2,6 +2,19 @@
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
+## v75 — Breakout mode and the cable must agree
+Follows from the two breakout-mode items left open in v74 (Ian, Dec 25: "Let's do it").
+- **A normal cable in a split port** is now a down link, as on a real switch, and the reason gives the command that joins the port again (`no hw-module breakout`, `no interface breakout …`, `no speed`, `delete chassis … channel-speed`, `nv unset … link breakout`, SONiC `1x100G`). Automatic turns the mode off for you; in Manual, you do.
+- **A breakout cassette** (fiber enclosure, MPO trunk on the back) now needs breakout mode on the port at the other end of the trunk, also through an MPO adapter panel. Automatic sets it when you plug the trunk or change the cassette. The lanes run at the speed of the module, so a 40G SR4 gives 10G lanes.
+- **Saved boards (`LAYOUT_REV` 5):** the mode is matched to the cable when an old board opens, so links that were up stay up, and a note on the map says what was changed.
+
+## v74 — Typing that keeps up, and big labs that stay smooth
+Follows from the open list of v73 (Ian, Dec 25: "Fix open"). Released together with v75.
+- **CLI typing (`setLineAndCaret` in `src/ui/cliKit.tsx`):** letters typed right after Ctrl+U, Ctrl+W, Ctrl+A or Ctrl+E came out in the wrong order on a slow computer ("w clocksho"), because the cursor moved a moment too late. It now moves before the next key arrives, in every terminal of the app.
+- **Modules Automatic fitted (`Device.autoOptics`):** Automatic remembers which modules it put in. Once the cable is gone, such a module makes room for the next cable, so a port last used at 40G no longer holds the next 100G link at 40G. A module you chose yourself always stays.
+- **Very large worlds:** the freeze when you open a CLI in a world of 2,000 devices is about half as long, and changing a port on a core switch is quicker. Device names are placed in short steps, cable routes are kept when only a port changes, and power cords are looked up once.
+- **Rack elevation:** a big pod beside the docked tray opens as simple silhouettes (3,100 shapes instead of 22,500). Faceplates come back when you zoom in.
+
 ## v73 — Breakouts at the right speed, light at the rated reach, and five more browser tests that run
 Released 2026-12-25. Follows from the open list of v72 (Ian: "Let's fix them"). 2,564 unit tests pass and 94 of 98 browser scripts pass; `bigworld`, `zoom`, `camera3d` and `cli-direct-terminal` fail, as they did on the version before.
 - **Breakout speeds (`src/cabling.ts`, `src/liveGuide.ts`, `src/net/optlink.ts`):** the module sets the speed of the legs, not the harness. A 40G SR4 feeds 10G ports, a 100G SR4 feeds 25G ports, a 400G DR4 feeds 100G ports. A leg of another speed is refused with the module to use. Automatic cabling picks the right one, so a 100G port can now feed 10G ports.
