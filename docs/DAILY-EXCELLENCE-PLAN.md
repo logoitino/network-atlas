@@ -1,6 +1,6 @@
 # Network Atlas — Continuous Daily Excellence Plan (All 179 Devices · CLI ↔ Engine ↔ UI · UX & Learning)
 
-This plan turns ongoing improvement of Network Atlas into a deterministic, measurable daily loop across **every device in the catalog (`179` specs in `src/specs/index.ts`, grouped into 14 daily cohorts in `src/deviceRotation.ts`)**, **every vendor CLI OS (`24` active CLI flavors across `129` selectable models)**, **two-way UI reflection**, and **Apple-grade UX & memorable learning**.
+This plan turns ongoing improvement of Network Atlas into a deterministic, measurable daily loop across **every device in the catalog (`179` specs in `src/specs/index.ts`, grouped into 14 device days in `src/deviceRotation.ts`, followed by 4 module days and a 6-day exam section)**, **every vendor CLI OS (`24` active CLI flavors across `129` selectable models)**, **two-way UI reflection**, and **Apple-grade UX & memorable learning**.
 
 ---
 
@@ -26,9 +26,9 @@ Every daily pass picks today's deterministic device group via `groupForDate(denv
 
 ---
 
-## 2. The 14-Day All-Device + UX + Learning Cycle
+## 2. The 24-Day Device + Module + Exam Cycle
 
-Each day combines one deterministic hardware/CLI cohort (`src/deviceRotation.ts`) with one paired UX/Learning focus so the entire 179-device catalog and every screen is audited and improved every two weeks:
+Each day combines one deterministic hardware/CLI cohort (`src/deviceRotation.ts`) with one paired UX/Learning focus so the entire 179-device catalog and every screen is audited and improved every cycle. Days 15–18 add and correct modules, days 19–24 are the exam section; their checklists are in `docs/DEVICE-ROTATION.md`:
 
 | Cycle Day | Device Cohort (`src/deviceRotation.ts`) | Models | CLI & Logical Focus | Paired UX & Learning Focus |
 |---:|---|---:|---|---|

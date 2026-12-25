@@ -60,6 +60,7 @@ There are **no more versioned download folders**. Network Atlas is one package t
 ```
 
 - **Work in `repo/` on `main`.** Commit each finished, checked piece of work (checker GO and green `npm test`), with a message that says what changed and how it was proven.
+- **Do not fix what is not broken** (Ian, Dec 24, 2026). Work toward the finish line in docs/DEVICE-ROTATION.md: check first, fix only a failed check or a reported problem, with evidence, then sign the unit off in docs/PERFECTED.json and leave it alone.
 - **Always publish live** (Ian, Dec 24, 2026: "any updates should be published live all to the main network atlas"). Every verified update goes to `main` and then, in place, to the one live app, `https://artifacts.internalmeta.com/a/2224816004774405`, without a separate approval. Verified = typecheck, build, full unit suite, browser checks, and an independent checker GO on that exact commit. Re-read `base_version_id` and pass it as `--if-match`; if the live file holds something that is not in `main`, stop and tell Ian. Download the served file, compare its SHA-256, open old saves in it, and note the commit and artifact version in HANDOFF.md. No previews, no second link, no sharing changes. Unverified work never goes live.
 - **After committing, run `scripts/package.sh`** so `release/` matches. Never while a browser run is going; the script refuses.
 - **Milestone notes go at the top of `README.md`** as `## vNN — …` (v53 is the first milestone of the single package). A milestone is a heading in the changelog, not a new folder.

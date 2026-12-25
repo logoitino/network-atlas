@@ -1,8 +1,15 @@
-/* Device quality rotation (Ian, 2026-12-17): every catalog device belongs to exactly one group; one group is improved
-   per day and the list cycles. The group is derived from the date, so a scheduled run needs no saved cursor and two runs
+/* Daily quality rotation (Ian, 2026-12-17; module and exam slots added 2026-12-24): one slot is improved per day and the list cycles.
+   Device slots come first (every catalog device is in exactly one), then module slots, then the exam section. The group is derived from the date, so a scheduled run needs no saved cursor and two runs
    on the same day pick the same group. Adding a device to src/specs without assigning it here fails tests/device-rotation.test.ts. */
 
+import type {ExamTrackId} from './learn/examCenter.ts';
+
 export type DeviceGroup={id:string;title:string;devices:readonly string[]};
+/** Module day: seat, correct and ADD real modules for chassis and cages the app already has. A module added here is listed in `devices`. */
+export type ModuleSlot=DeviceGroup&{kind:'modules';/** devices whose bays take the modules */hosts:readonly string[];/** pluggable optics by line rate, in Gb/s */speedsG:readonly number[]};
+/** Exam day: one certification track, or the Exam Center itself. */
+export type ExamSlot=DeviceGroup&{kind:'exam';track:ExamTrackId|'exam-center'};
+export type RotationSlot=(DeviceGroup&{kind:'devices'})|ModuleSlot|ExamSlot;
 
 /** Day 1 of the cycle, America/Denver. */
 export const ROTATION_START='2026-12-18';
@@ -24,13 +31,33 @@ export const DEVICE_GROUPS:readonly DeviceGroup[]=[
  {id:'cabling-rack-power',title:'Structured cabling, rack accessories and PDUs',devices:['cch-01u','fap-ose-4u','cat6a-24-stp','cat6-48-utp','fhd-1u-4cas','mpo-2u-adapter','cat6-24-fixed','vcm-6in','vcm-10in','blank-1u-toolless','blank-2u-toolless','shelf-1u-cantilever','hcm-1u','hcm-2u','pdu-1u-c13c19','pdu-1u-nema','pdu-0u-ap8868']},
 ];
 
+export const MODULE_SLOTS:readonly ModuleSlot[]=[
+ {kind:'modules',id:'modules-campus-edge',title:'Uplink, extension and WAN interface modules for campus switches and edge routers',devices:[],speedsG:[],hosts:['c9300-48p','c9300x-48hx','c9200-48p','ex4300-48p','ex4400-48p','c8300-2n2s-4t2x','srx1500']},
+ {kind:'modules',id:'modules-chassis',title:'Supervisors, line cards and fabric modules for modular chassis',devices:[],speedsG:[],hosts:['c9407r','nexus-9508','cisco-8808','arista-7804r4','arista-7808r3','arista-7304x3','arista-7368x4','arista-7388x5','ptx10008','mx304','minipack','minipack2','backpack','ciena-rls','ciena-waveserver-5']},
+ {kind:'modules',id:'modules-optics-to-100g',title:'Pluggable optics and cables, 1G to 100G, and PON',devices:[],speedsG:[1,2.5,10,25,40,100],hosts:[]},
+ {kind:'modules',id:'modules-optics-200g-up',title:'Pluggable optics and cables, 200G to 1.6T, breakouts and coherent',devices:[],speedsG:[200,400,800,1600],hosts:[]},
+];
+
+/** The exam section: one day per certification track, then the Exam Center screens and scoring. */
+export const EXAM_SLOTS:readonly ExamSlot[]=[
+ {kind:'exam',id:'exam-ccna',title:'Exam: CCNA 200-301',devices:[],track:'ccna-200-301'},
+ {kind:'exam',id:'exam-encor',title:'Exam: CCNP Enterprise ENCOR 350-401',devices:[],track:'ccnp-encor-350-401'},
+ {kind:'exam',id:'exam-enarsi',title:'Exam: CCNP Enterprise ENARSI 300-410',devices:[],track:'ccnp-enarsi-300-410'},
+ {kind:'exam',id:'exam-ace-a',title:'Exam: Arista ACE-A',devices:[],track:'arista-ace-a'},
+ {kind:'exam',id:'exam-ace-p',title:'Exam: Arista ACE-P',devices:[],track:'arista-ace-p'},
+ {kind:'exam',id:'exam-center',title:'Exam Center: timer, scoring, review, pause and resume, phone layout',devices:[],track:'exam-center'},
+];
+
+/** The whole cycle in order. Append new slots at the end: inserting one changes what every later date means. */
+export const ROTATION:readonly RotationSlot[]=[...DEVICE_GROUPS.map(g=>({...g,kind:'devices' as const})),...MODULE_SLOTS,...EXAM_SLOTS];
+
 const DAY=86_400_000;
 const dayNumber=(isoDate:string)=>{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);if(!m)throw new Error(`Expected YYYY-MM-DD, got ${isoDate}`);return Date.UTC(+m[1],+m[2]-1,+m[3])/DAY;};
 /** Calendar date in America/Denver, so a 1 AM run is never counted as the previous UTC day. */
 export const denverDate=(at:Date)=>{const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Denver',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(at).map(x=>[x.type,x.value]));return `${p.year}-${p.month}-${p.day}`;};
 
-/** Group for a Denver calendar date; cycles forever and also works for dates before the start. */
-export function groupForDate(isoDate:string):{group:DeviceGroup;index:number;cycle:number;day:number}{
- const elapsed=dayNumber(isoDate)-dayNumber(ROTATION_START),n=DEVICE_GROUPS.length,index=((elapsed%n)+n)%n;
- return {group:DEVICE_GROUPS[index],index,cycle:Math.floor(elapsed/n)+1,day:index+1};
+/** Slot for a Denver calendar date; cycles forever and also works for dates before the start. */
+export function groupForDate(isoDate:string):{group:RotationSlot;index:number;cycle:number;day:number}{
+ const elapsed=dayNumber(isoDate)-dayNumber(ROTATION_START),n=ROTATION.length,index=((elapsed%n)+n)%n;
+ return {group:ROTATION[index],index,cycle:Math.floor(elapsed/n)+1,day:index+1};
 }
