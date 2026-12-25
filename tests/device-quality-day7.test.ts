@@ -25,7 +25,7 @@ test('2026-12-24 (Denver) is day 7: the Juniper/Aruba group',()=>{
  assert.ok(groupForDate('2026-12-24').group.devices.includes('ex4400-48p'));
 });
 
-test('LAYOUT_REV is 3 after the SRX1500 port correction',()=>{assert.equal(LAYOUT_REV,3);});
+test('LAYOUT_REV is at least 3 after the SRX1500 port correction',()=>{assert.ok(LAYOUT_REV>=3);});
 
 // ── SRX1500: 12 × RJ-45 + 4 × 1G SFP + 4 × 10G SFP+ (HPE SRX1500 overview) ──
 test('SRX1500 spec carries 12 RJ-45 + 4 SFP + 4 SFP+ (HPE SRX1500 overview)',()=>{

@@ -20,6 +20,7 @@ def run(page):
  errors,requests=[],[]
  page.on('pageerror',lambda e:errors.append(str(e)))
  page.on('request',lambda r:requests.append(r.url))
+ page.add_init_script('delete window.showSaveFilePicker')  # no native Save dialog in a headless browser: the app then downloads the file
  page.goto(URL+'#network')
  def button(name): return page.get_by_role('button',name=name,exact=True)
  def click(name):
@@ -205,7 +206,7 @@ def free_build(page):
  with_file.set_input_files({'name':'invalid.json','mimeType':'application/json','buffer':b'{"version":99}'})
  expect(page.get_by_text('Unsupported layout version 99',exact=False).first).to_be_visible()
  with page.expect_download() as item:click('Download layout')
- snapshot=item.value.path().read_bytes();assert len(json.loads(snapshot)['cables'])==2
+ snapshot=item.value.path().read_bytes();assert len(json.loads(snapshot)['board']['cables'])==2
  with_file.set_input_files({'name':'layout.json','mimeType':'application/json','buffer':snapshot});click('Apply imported layout')
  assert len(snap()['devices'])==3
  assert not errors,errors
@@ -339,7 +340,7 @@ def library(page):
  click('Hide tools')
  cats=page.get_by_role('tablist',name='Device categories').get_by_role('tab');n=0
  for c in range(cats.count()):
-  if cats.nth(c).get_attribute('aria-label') in ('Connections','Labs'):continue
+  if cats.nth(c).get_attribute('aria-label') in ('Connections','Modules','Labs'):continue
   cats.nth(c).click();tiles=page.locator('.dtray-tile:not(.dtray-cable)')
   for i in range(tiles.count()):tiles.nth(i).click();n+=1
  assert n>=20,n
@@ -524,6 +525,7 @@ def deep_ports(page):
  expect(page.locator('[data-device="practice-access"] .fp-legend').first).to_be_visible()
  page.screenshot(path=str(ART/'atlas-v18-zoom.png'))
  # hovering a port shows live telemetry
+ click('Fit map');page.wait_for_timeout(500)  # that close up, the uplinks are off the edge of the map
  port('practice-access','Fo1').hover()
  tip=page.locator('.port-card.pc-tip');expect(tip).to_contain_text('TenGigabitEthernet1/1/1');expect(tip).to_contain_text('10 Gb/s');expect(tip).to_contain_text('Rx')  # v40 PortCard: status line + DOM bars
  page.screenshot(path=str(ART/'atlas-v18-porttip.png'))
@@ -547,6 +549,7 @@ def deep_ports(page):
  page.keyboard.press('Escape')
  # device health matrix in the device card
  page.get_by_role('button',name='Select Access switch',exact=True).click(position={'x':40,'y':20})
+ page.get_by_role('tab',name='Physical',exact=True).click()  # the panel stays on the tab the learner was using
  h=page.get_by_role('region',name='Device health');expect(h).to_contain_text('up');expect(h.locator('.dh-jack')).to_have_count(58)  # C9300 front: 52 sim ports + console + mgmt + 2 USB (v30)
  h.locator('.dh-jack.sim').first.click();expect(page.get_by_role('region',name='Port details')).to_be_visible()
  page.keyboard.press('Escape')
@@ -664,9 +667,10 @@ def menus_and_context(page):
  page.mouse.move(5,5);cab.dispatch_event('contextmenu',{'clientX':cb['x']+cb['width']/2,'clientY':cb['y']+cb['height']/2,'button':2})
  page.get_by_role('menuitem',name='Explain this cable').click();expect(page.get_by_role('dialog',name='Connection explainer')).to_contain_text('Why it')
  page.get_by_role('button',name='Close connection explainer').click()
- # hover pop-ups disappear after a couple of seconds
+ # hover pop-ups disappear after a couple of seconds (the light's own explainer stays: it has a button to reach)
+ tips=page.locator('[role=tooltip]:not(.led-tip),.port-card.pc-tip')
  pb=port('practice-access','Cu5').bounding_box();page.mouse.move(pb['x']+pb['width']/2,pb['y']+pb['height']/2)
- expect(page.get_by_role('tooltip')).to_be_visible();page.wait_for_timeout(2900);expect(page.get_by_role('tooltip')).to_have_count(0)
+ expect(tips.first).to_be_visible();page.wait_for_timeout(2900);expect(tips).to_have_count(0)
  assert not errors,errors
 
 

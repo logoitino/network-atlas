@@ -4,7 +4,7 @@ import {cableLength as routeLength} from './path/lengths.ts';
 import {psuSpec,psuSpec as psuSpecOf,defaultPsuPid} from './psuSpec.ts';
 import type {Board,Cable,Device,Endpoint,Kind} from './board.ts';
 import {at} from './board.ts';
-import {cableLabel,inspectCableCompatibility,portOptic} from './cabling.ts';
+import {cableLabel,cableLegRate,inspectCableCompatibility,portOptic} from './cabling.ts';
 import {endpointConnectorText,physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
 import {FIXED_PSU,powerProfile} from './power.ts';
 import {panelSpec,modSig} from './panels.ts';
@@ -149,7 +149,7 @@ export function cableReachM(b:Board,c:Cable):{reachM:number;what:string}|undefin
  if(c.type.includes('dac')){const r=[ox,oy].map(o=>isQsfpOptic(o)?QSFP_OPTICS[o].reachM:o==='DAC'?5:Infinity);const m=Math.min(...r);return Number.isFinite(m)?{reachM:m,what:cableLabel(c)}:undefined;}
  if(c.type==='qsfp28-aoc')return {reachM:QSFP_OPTICS.AOC100.reachM,what:'100G AOC'};
  const top=(d:Device,p:string,o:string)=>{const ph=physicalPortForSlot(d,p),cls=ph?.connector;const cage=isCageClass(cls)?CAGE_RATE[cls]:Math.max(...(ph?.opticalRates??[10]));const so=isSfpOptic(o)?Math.max(...SFP_OPTICS[o].rates):isQsfpOptic(o)?QSFP_OPTICS[o].rate:cage;return Math.min(cage,so);};
- const rate=Math.min(top(x,c.a.port,ox),top(y,c.b.port,oy));
+ const rate=Math.min(top(x,c.a.port,ox),top(y,c.b.port,oy),cableLegRate(b,c)??Infinity);
  const rs=[[ox,x,c.a],[oy,y,c.b]].map(([o])=>opticReachOn(o as string,fibre,rate)).filter((v):v is number=>v!==undefined);
  if(!rs.length)return;const m=Math.min(...rs);const s=opticSpec(ox)??opticSpec(oy);
  return {reachM:m,what:`${s?.short??ox}${fibre?` on ${fibre}`:''}`};

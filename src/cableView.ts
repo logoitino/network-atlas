@@ -9,7 +9,7 @@ import {portDisplayName} from './portNames.ts';
 import {cableLength} from './path/lengths.ts';
 import {acceptsCable,plugCable} from './liveGuide.ts';
 import {patchPartner} from './panels.ts';
-import {isMpoTrunk,BREAKOUT,breakoutHead} from './cabling.ts';
+import {isMpoTrunk,BREAKOUT,breakoutHead,cableLegRate} from './cabling.ts';
 import {cableFibre} from './optics.ts';
 import {servicePort,serviceProblem,plugService,unplugService,syncPowerFeeds,isPdu} from './service.ts';
 
@@ -43,7 +43,7 @@ export function mpoLine(c:Cable):string|undefined{
 /** Breakout description for one leg: "QSFP-DD head → 4 legs · leg 2 of 4". */
 export function breakoutLine(b:Board,c:Cable):string|undefined{
  const bo=c.type?BREAKOUT[c.type]:undefined;if(!bo)return;const h=breakoutHead(b,c);const n=b.cables.filter(x=>x.type===c.type&&h&&((x.a.device===h.device&&x.a.port===h.port)||(x.b.device===h.device&&x.b.port===h.port))).length;
- return `${bo.head.join('/')} head → ${bo.legs} × ${bo.leg.join('/')} legs at ${bo.legRate}G · leg ${c.lane??1} of ${bo.legs}${n<bo.legs?` (${n} plugged)`:''}`;
+ return `${bo.head.join('/')} head → ${bo.legs} × ${bo.leg.join('/')} legs at ${cableLegRate(b,c)??bo.legRate}G · leg ${c.lane??1} of ${bo.legs}${n<bo.legs?` (${n} plugged)`:''}`;
 }
 export function cableView(b:Board,id:string):CableView|undefined{
  const c=b.cables.find(x=>x.id===id)??b.serviceCables?.find(x=>x.id===id);if(!c)return;

@@ -141,7 +141,7 @@ with sync_playwright() as p:
  card=page.locator('.cable-card.pc-pinned');expect(card).to_be_visible();assert page.evaluate('()=>window.__atlas3dCables.selected()')==hov
  for name in ['Trace path','Unplug A','Unplug B','Re-plug A…','Re-plug B…']:expect(card.get_by_role('button',name=name)).to_be_visible()
  expect(card.get_by_label('Cable type')).to_be_visible()
- card.get_by_label('Cable label').fill('QA-LBL-01');card.get_by_role('button',name='Save').click();page.wait_for_timeout(300)
+ card.get_by_role('textbox',name='Cable label').fill('QA-LBL-01');card.get_by_role('button',name='Save').click();page.wait_for_timeout(300)
  assert any(c.get('label')=='QA-LBL-01' for c in L.board()['cables']),'label saved on the board'
  card.get_by_role('button',name='Trace path').click();page.wait_for_timeout(200)
  page.keyboard.press('Escape');page.wait_for_timeout(300);expect(page.locator('.cable-card.pc-pinned')).to_have_count(0)

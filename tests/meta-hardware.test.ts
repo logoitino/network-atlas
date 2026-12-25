@@ -1,3 +1,4 @@
+import {linkDetail} from '../src/hardware.ts';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {blank,carrier,make,mountIssue,parseBoard,ports,type Board,type Device,type Kind,type Rack,dataPorts} from '../src/board.ts';
@@ -114,13 +115,16 @@ test('Meta meshes build with a socket for every simulated slot', ()=>{
  }
 });
 
-test('parseBoard rejects physically impossible QSFP cables (cableIssue agrees with inspectCableCompatibility)', ()=>{
+test('a cable that does not fit its cage or module never keeps a board from opening: it loads as a down link that says why', ()=>{
  const save=(a:string,b:string,pa:string,pb:string,type:string,oa?:Record<string,string>,ob?:Record<string,string>)=>{const board=pair(a,b,oa,ob);board.devices.forEach((d,i)=>{d.rack='';d.x=100+i*100;});return JSON.stringify({...board,cables:[{id:'c1',a:{device:'a',port:pa},b:{device:'b',port:pb},media:'fiber',type}]});};
- assert.throws(()=>parseBoard(save('wedge400','c9300-48p','Fo5','Fo1','qsfp28-dac')),/QSFP/);
- assert.throws(()=>parseBoard(save('wedge400','minipack2','Fo1','Fo1','mpo12-om4',{Fo1:'FR4-200'},{Fo1:'FR4-200'})),/mismatch/i);
- assert.throws(()=>parseBoard(save('wedge100s-32x','minipack2','Fo1','Fo1','qsfp56-dac')),/QSFP|fit/);
- assert.throws(()=>parseBoard(save('wedge100s-32x','minipack2','Fo1','Fo1','om4-lc-lc')),/cage/);
+ const why=(raw:string)=>{const b=parseBoard(raw);assert.equal(b.cables.length,1);const r=linkDetail(b,b.cables[0]);assert.equal(r.up,false);return r.reason;};
+ assert.match(why(save('wedge400','c9300-48p','Fo5','Fo1','qsfp28-dac')),/QSFP/);
+ assert.match(why(save('wedge400','minipack2','Fo1','Fo1','mpo12-om4',{Fo1:'FR4-200'},{Fo1:'FR4-200'})),/mismatch/i);
+ assert.match(why(save('wedge100s-32x','minipack2','Fo1','Fo1','qsfp56-dac')),/QSFP|fit/);
+ assert.ok(why(save('wedge100s-32x','minipack2','Fo1','Fo1','om4-lc-lc')));
  assert.equal(parseBoard(save('wedge100s-32x','minipack2','Fo5','Fo1','os2-lc-lc',{Fo5:'CWDM4'},{Fo1:'CWDM4'})).cables.length,1);
+ /* a port that does not exist, or is taken twice, is still a broken file */
+ assert.throws(()=>parseBoard(save('wedge400','minipack2','Fo99','Fo1','os2-lc-lc')),/valid ports/);
 });
 
 test('full port maps: legacy slots keep their jacks, every faceplate data port is simulated', ()=>{

@@ -92,3 +92,5 @@ main.studio{overflow:hidden}.st-hb{overflow:hidden;min-height:0;height:100%}
 .st-mode-seg button{min-height:28px;padding:0 8px;border:0;border-radius:7px;background:transparent;color:#33454d;font:600 12px system-ui,sans-serif;cursor:pointer}
 .st-mode-seg button[aria-pressed=true]{background:#fff;color:#0b6b4f;box-shadow:0 1px 2px rgba(15,30,38,.08)}
 .st-mode-seg button:hover:not([aria-pressed=true]){background:#e3ecee}
+/* phone: title and text take the full width; the filter shares the next row with the tip */
+@media (max-width:760px){.st-head{flex-wrap:wrap;padding:14px 16px 10px}.st-head>div:first-child{flex:1 1 100%}.st-head>div:nth-child(2){min-width:0!important;max-width:none!important;flex:1 1 0!important}}

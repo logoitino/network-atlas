@@ -18,6 +18,14 @@ def clear_of(pg, r):
 def bb(loc):
     b = loc.bounding_box(); return [b['x'], b['y'], b['x'] + b['width'], b['y'] + b['height']]
 
+def diagram_zoom(pg, notches=4):
+    """Port names, trunk VLANs and host details appear in the Diagram once it is zoomed in (the panel says so)."""
+    box = pg.locator('.dg-host').bounding_box(); pg.mouse.move(box['x'] + box['width'] * .5, box['y'] + box['height'] * .45)
+    for _ in range(notches):
+        if pg.locator('svg.diagram-svg [data-pill]').count(): break
+        pg.mouse.wheel(0, -120); pg.wait_for_timeout(500)
+    expect(pg.locator('svg.diagram-svg [data-pill]').first).to_be_attached()
+
 def main():
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=CHROME, args=['--no-sandbox', '--use-gl=swiftshader', '--enable-unsafe-swiftshader'])
@@ -77,7 +85,10 @@ def main():
         pg.mouse.down(); pg.mouse.up(); pg.wait_for_timeout(200)
         # Diagram view: port pills (hover, keyboard focus, Esc, Enter opens the port)
         L.view('diagram'); pg.wait_for_timeout(1200)
-        pill = pg.locator('svg.diagram-svg [data-pill][role=button]').nth(4); r = bb(pill); pill.hover(); pg.wait_for_timeout(400); clear_of(pg, r)
+        diagram_zoom(pg)
+        # a pill the pointer can reach: not off the drawing or under a panel
+        n = pg.evaluate("[...document.querySelectorAll('svg.diagram-svg [data-pill][role=button]')].findIndex(e=>{const r=e.getBoundingClientRect(),h=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return h&&e.contains(h)})"); assert n >= 0, 'a port name in reach'
+        pill = pg.locator('svg.diagram-svg [data-pill][role=button]').nth(n); r = bb(pill); pill.hover(); pg.wait_for_timeout(400); clear_of(pg, r)
         pg.mouse.move(5, 520); pg.wait_for_timeout(300); expect(pg.locator('.dg-tip-layer')).to_have_count(0)
         pill.focus(); pg.wait_for_timeout(300); clear_of(pg, bb(pill))
         pg.keyboard.press('Escape'); pg.wait_for_timeout(200); expect(pg.locator('.dg-tip-layer')).to_have_count(0)

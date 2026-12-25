@@ -796,7 +796,7 @@ function optics(d:Device,fam:Fam,i:Intent,p:IntentParams):Body{
   case 'eos':return p.key?[`service unsupported-transceiver ${p.customer??'LAB'} ${p.key}`]:{u:'EOS needs an Arista-issued key: service unsupported-transceiver <customer> <key> (pass customer + key) — otherwise use an Arista-qualified module'};
   case 'junos-sw':case 'junos-rt':case 'junos-fw':return {u:'Junos only raises a minor "unsupported optic" alarm and the link still comes up — nothing to unlock'};
   default:return {u:'this platform does not lock optics to its own vendor coding'};}
- const head=(p.port&&resolveIf(d,p.port))??ports(d).find(q=>/QSFP|OSFP/.test(String(physicalPortForSlot(d,q)?.connector??'')));
+ const head=(p.port&&resolveIf(d,p.port))?.split('/')[0]/* with the cable in, EOS lists the port as its lanes */??ports(d).find(q=>/QSFP|OSFP/.test(String(physicalPortForSlot(d,q)?.connector??'')));
  if(!head||!/QSFP|OSFP/.test(String(physicalPortForSlot(d,head)?.connector??'')))return {u:'no QSFP/OSFP port to break out on this model'};
  const conn=String(physicalPortForSlot(d,head)?.connector??''),cage=cageLanes(conn)!,rate=cage.gbps; /* one cage table (cageLanes.ts): OSFP 800G, QSFP-DD 400G, QSFP56 200G, QSFP28 100G, QSFP+ 40G */
  const legs=p.legs??4,leg=Number(String(p.speed??p.legSpeed??rate/legs).replace(/g$/i,''));const n=N(d,head);const k=n.match(/(\d+)\/(\d+)\/(\d+)$/)??n.match(/()(\d+)\/(\d+)$/);

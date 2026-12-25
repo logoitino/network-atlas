@@ -6,7 +6,7 @@ import {isQsfpOptic,QSFP_OPTICS} from './optics.ts';
 
 type Obj=Record<string,any>;
 type End={device:string;port:string};
-export type Resolve={connector:(device:Obj,port:string)=>string|undefined;units:(device:Obj)=>number;/** activity items whose checks name ports of this board */checks?:unknown};
+export type Resolve={connector:(device:Obj,port:string)=>string|undefined;units:(device:Obj)=>number;/** the split this breakout cable needs on its fast port */split?:(j:Obj,cable:Obj)=>{device:string;port:string;legs:number;speed:string}|undefined;/** activity items whose checks name ports of this board */checks?:unknown};
 const isObj=(v:unknown):v is Obj=>!!v&&typeof v==='object'&&!Array.isArray(v);
 /** Breakouts whose legs are SFP-class (the others end in QSFP legs). */
 const SFP_LEGS=new Set(['qsfp28-4x25g-dac','mpo12-lc-harness-om4','mpo12-lc-harness-os2']);
@@ -15,8 +15,9 @@ const isQsfpCage=(c?:string)=>/^(QSFP|OSFP)/.test(c??'');
 /** Stamped into every save (serializeBoard). 1 = Dec 23, 2026: SUP-2 4 + 4, 720XP-48TXH with its SFP28 uplinks, 7808R3 at 16U.
     2 = same day: ASR 9902 with its real 48 ports and numbering.
     3 = Dec 24, 2026: SRX1500 with its real 12 × RJ-45 + 4 × SFP + 4 × SFP+ ports.
+    4 = Dec 25, 2026: a breakout cable needs breakout mode on its fast port, as on real switches; Minipack with its real 8 fan trays.
     Raise it with the next port-count, port-order, connector or height correction, and gate that step on the old number. */
-export const LAYOUT_REV=3;
+export const LAYOUT_REV=4;
 
 /** Every real save without a stamp was made on the old faceplates (or, for the two day-6 models, in the few hours v36 was live),
     so it is moved without guessing; a step only holds back when the board already holds a part the old faceplate could not take. */
@@ -37,6 +38,10 @@ export function migrateLayout(j:Obj,r:Resolve):void{
  }
  if(rev<3){
   for(const d of of('srx1500')){srx1500Ports(j,d,r);moreFans(j,d,3,4);}
+ }
+ if(rev<4){
+  for(const d of of('minipack'))moreFans(j,d,4,8);
+  breakoutModes(j,r);
  }
  j.layoutRev=LAYOUT_REV;
 }
@@ -118,6 +123,22 @@ function movePorts(j:Obj,d:Obj,r:Resolve,to:Map<string,string|null>,names:Map<st
 }
 /** The copies of a device kept inside injected faults: clearing the fault puts them back on the board, so they change with it. */
 const faultCopies=(j:Obj,d:Obj):Obj[]=>(Array.isArray(j.netFaults)?j.netFaults:[]).map((f:Obj)=>f?.snap?.devices?.[d.id]).filter(isObj);
+/** The lab used to bring breakout legs up on a port that was never set to breakout mode. Now it asks for the mode, as real switches do,
+    so the ports old boards already split get it, and their links stay up. */
+function breakoutModes(j:Obj,r:Resolve):void{
+ const waiting=(Array.isArray(j.handLinks)?j.handLinks:[]).flatMap((h:Obj)=>Array.isArray(h?.cables)?h.cables:[]),told=new Set<Obj>(),slower=new Set<Obj>();
+ /* a 100G SR4 used to link with 10G ports; its lanes run at 25G, so those splits get the 40G SR4, whose lanes run at 10G */
+ for(const d of j.devices)if(isObj(d)&&isObj(d.optics))for(const [p,o] of Object.entries(d.optics)){if(o!=='SR4-BO')continue;
+  const legs=[...j.cables,...waiting].filter((c:Obj)=>isObj(c)&&c.type==='mpo12-lc-harness-om4').flatMap((c:Obj)=>c.a?.device===d.id&&c.a.port===p?[c.b]:c.b?.device===d.id&&c.b.port===p?[c.a]:[]) as End[];
+  const cages=legs.map(e=>{const x=j.devices.find((y:Obj)=>y?.id===e?.device);return x?r.connector(x,e.port):undefined;});if(!cages.includes('SFP+')||!cages.every(k=>k==='SFP+'||k==='SFP28'))continue; /* one 10G-only leg: the whole split runs at 10G, which an SFP28 port does too */
+  for(const x of [d,...faultCopies(j,d)])if(x.optics?.[p]==='SR4-BO'){x.optics[p]='SR4-40';if(isObj(x.opticPn))delete x.opticPn[p];if(isObj(x.net?.breakout?.[p]))x.net.breakout[p].speed='10g';}
+  for(const h of Array.isArray(j.handLinks)?j.handLinks:[])for(const m of Array.isArray(h?.modules)?h.modules:[])if(m?.end?.device===d.id&&m.end.port===p){m.module='SR4-40';delete m.pn;}
+  slower.add(d);}
+ for(const c of [...j.cables,...waiting]){const s=isObj(c)?r.split?.(j,c):undefined,d=s&&j.devices.find((x:Obj)=>x?.id===s.device);if(!s||!d)continue;
+  for(const x of [d,...faultCopies(j,d)]){const net=isObj(x.net)?x.net:x.net=({});if(!isObj(net.breakout))net.breakout={};if(net.breakout[s.port])continue;net.breakout[s.port]={legs:s.legs,speed:s.speed};if(x===d)told.add(d);}}
+ for(const d of told)note(j,d,'breakout',`${d.name}: a breakout cable now needs breakout mode on its fast port, as on a real switch. It was set for you, so links that were up stay up.${slower.has(d)?' Ports split toward a 10G port now hold a 40G SR4 module, so every leg of that split runs at 10G.':''}`);
+ for(const d of slower)if(!told.has(d))note(j,d,'breakout',`${d.name}: ports split toward a 10G port now hold a 40G SR4 module, so every leg of that split runs at 10G. Links that were up stay up.`);
+}
 /** Says on the map what a migration had to change (never silently drop or move the learner's work). */
 function note(j:Obj,d:Obj,id:string,text:string):void{
  const n={id:`${id}-${d.id}`.slice(0,80),x:Number(d.x)||0,y:(Number(d.y)||0)-40,text,view:'network'};

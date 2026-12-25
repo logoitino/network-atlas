@@ -3,11 +3,11 @@
    budgets from src/dc/catalog.ts where it has them. Anything not in a standard or the catalogue is marked
    `assumption`. Teaching values — not a certification test. */
 import {at,type Board,type Cable,type Device} from '../board.ts';
-import {CABLE_TYPES,portOptic,type CableType} from '../cabling.ts';
+import {CABLE_TYPES,cableLegRate,portOptic,type CableType} from '../cabling.ts';
 import {FIBRE_REACH,FIBRES,LOSS_DEFAULTS,OPTICS,opticForSim,opticReach,type FibreType,type OpticSpec} from '../dc/catalog.ts';
 import {portMaxRate,portStat,poePort,boardCopperRate} from '../portTelemetry.ts';
 import {linkDetail} from '../hardware.ts';
-import {QSFP_OPTICS,isQsfpOptic,qsaInner} from '../optics.ts';
+import {QSFP_OPTICS,isQsfpOptic,qsaInner,spanAmplified} from '../optics.ts';
 import {cableLength,ACCESS_LABEL,type AccessKind,type CableLength} from './lengths.ts';
 import {CAT8_REACH_M} from '../linkRate.ts';
 
@@ -69,13 +69,14 @@ export const SPLITTER_DB:Record<number,number>={2:3.7,4:7.3,8:10.5,16:13.8,32:17
 export const DESIGN_MARGIN_DB=3;
 export type BudgetItem={label:string;db:number};
 export type OpticalBudget={standard:string;wavelengthNm:number;fibre:FibreType;lengthM:number;txMinDbm?:number;rxSensDbm?:number;budgetDb:number;items:BudgetItem[];lossDb:number;marginDb:number;requiredMarginDb:number;verdict:Verdict;notes:string[];assumptions:string[]};
-export type BudgetInput={standard:string;wavelengthNm:number;budgetDb:number;txMinDbm?:number;rxSensDbm?:number;fibre:FibreType;lengthM:number;connectors?:number;mpoConnectors?:number;splices?:number;splitter?:number;requiredMarginDb?:number;assumptions?:string[]};
+export type BudgetInput={standard:string;wavelengthNm:number;budgetDb:number;txMinDbm?:number;rxSensDbm?:number;fibre:FibreType;lengthM:number;connectors?:number;mpoConnectors?:number;splices?:number;splitter?:number;/** loss per MPO pair, when the standard assumes low-loss connectors */mpoDb?:number;/** fibre loss the module's reach is rated on */fibreDbPerKm?:number;/** optical amplifiers make up the fibre loss */amplified?:boolean;requiredMarginDb?:number;assumptions?:string[]};
 /** Loss total vs power budget. Short-reach IEEE optics publish a channel insertion-loss allowance that already includes
     penalties (required margin 0); long-reach / outside-plant links keep a 3 dB design margin for repairs and ageing. */
 export function opticalBudget(i:BudgetInput):OpticalBudget{
- const km=i.lengthM/1000,att=dbPerKm(i.fibre,i.wavelengthNm),items:BudgetItem[]=[{label:`Fibre ${km<1?`${r1(i.lengthM)} m`:`${r2(km)} km`} × ${att} dB/km @ ${i.wavelengthNm} nm`,db:km*att}];
+ const km=i.lengthM/1000,att=i.fibreDbPerKm??dbPerKm(i.fibre,i.wavelengthNm),items:BudgetItem[]=[{label:`Fibre ${km<1?`${r1(i.lengthM)} m`:`${r2(km)} km`} × ${att} dB/km @ ${i.wavelengthNm} nm`,db:km*att}];
+ if(i.amplified)items.push({label:'Optical amplifiers in the line (they make up the fibre loss)',db:-km*att});
  if(i.connectors)items.push({label:`${i.connectors} × LC/SC connector pair @ ${CONNECTOR_DB} dB`,db:i.connectors*CONNECTOR_DB});
- if(i.mpoConnectors)items.push({label:`${i.mpoConnectors} × MPO pair @ ${MPO_DB} dB (low-loss ${MPO_LOW_DB})`,db:i.mpoConnectors*MPO_DB});
+ if(i.mpoConnectors)items.push({label:`${i.mpoConnectors} × MPO pair @ ${i.mpoDb??MPO_DB} dB${i.mpoDb?' (low-loss type)':` (low-loss ${MPO_LOW_DB})`}`,db:i.mpoConnectors*(i.mpoDb??MPO_DB)});
  if(i.splices)items.push({label:`${i.splices} × fusion splice @ ${SPLICE_DB} dB`,db:i.splices*SPLICE_DB});
  if(i.splitter)items.push({label:`1:${i.splitter} splitter`,db:SPLITTER_DB[i.splitter]??10*Math.log10(i.splitter)+2.5});
  const loss=items.reduce((s,x)=>s+x.db,0),req=i.requiredMarginDb??(i.budgetDb>=6?DESIGN_MARGIN_DB:0),margin=i.budgetDb-loss;
@@ -92,7 +93,10 @@ export function opticBudget(o:OpticSpec,fibre:FibreType,lengthM:number,extra:{co
  const sim=o.simKey&&isQsfpOptic(o.simKey)?QSFP_OPTICS[o.simKey]:undefined;
  const assumptions:string[]=[];if(o.approx)assumptions.push(`${o.standard} budget is a representative class value (catalogue approx).`);
  if(sim)assumptions.push('Tx / Rx levels: module typical Tx and DOM low-alarm threshold used as sensitivity proxy.');
- return opticalBudget({standard:o.standard,wavelengthNm:o.wavelengthNm||850,budgetDb:o.budgetDb,fibre,lengthM,connectors:extra.connectors??(mpo?0:2),mpoConnectors:extra.mpoConnectors??(mpo?2:0),splices:extra.splices??0,assumptions,...(sim?{txMinDbm:sim.tx,rxSensDbm:sim.lowAlarm}:{})});
+ /* IEEE 802.3ba gives 40GBASE-SR4 150 m of OM4 with 1.0 dB of connector loss (1.5 dB channel); on OM3 it is 100 m with 1.5 dB (1.9 dB channel). Corning LAN-1379. */
+ const low=o.standard==='40GBASE-SR4'&&fibre!=='OM3';if(low)assumptions.push('40GBASE-SR4 on OM4 assumes low-loss MPO connectors (1.0 dB in total) to reach 150 m.');
+ const amplified=spanAmplified(o.simKey??'',lengthM);if(amplified)assumptions.push(`${o.standard} needs optical amplifiers over this distance. The lab assumes they are in the line.`);
+ return opticalBudget({standard:o.standard,wavelengthNm:o.wavelengthNm||850,budgetDb:low?1.5:o.budgetDb,...(low?{mpoDb:.5}:{}),...(o.fibreDbPerKm?{fibreDbPerKm:o.fibreDbPerKm}:{}),...(amplified?{amplified}:{}),fibre,lengthM,connectors:extra.connectors??(mpo?0:2),mpoConnectors:extra.mpoConnectors??(mpo?2:0),splices:extra.splices??0,assumptions,...(sim?{txMinDbm:sim.tx,rxSensDbm:sim.lowAlarm}:{})});
 }
 
 // ─────────────────────────────── GPON access network (ITU-T G.984.2)
@@ -173,11 +177,12 @@ export function mediumOfType(t:CableType|undefined,media:'copper'|'fiber',simOpt
  return simOptic&&/^(LR|LX|ZX|ER|ZR|CWDM4|PSM4)$/.test(simOptic)?'os2':simOptic==='DAC'?'dac':'om4';
 }
 /** Catalogue optic seated at an active end of a fibre cable (SR/LR resolve by port rate). */
-export function opticOf(d:Device,port:string):OpticSpec|undefined{
+/** `linkMbps`: the speed the link runs at, when the far end is slower than this port (a 25G port with an SR facing a 10G port is 10GBASE-SR). */
+export function opticOf(d:Device,port:string,linkMbps=Infinity):OpticSpec|undefined{
  const sim0=portOptic(d,port);if(sim0==='empty')return;
  const inner=qsaInner(sim0);if(inner)return opticForSim(inner,25); /* QSA28: the SFP28 inside sets the standard */
  const sim=sim0;
- const rate=portMaxRate(d,port)/1000;
+ const rate=Math.min(portMaxRate(d,port),linkMbps)/1000;
  if(sim==='SR'&&rate<=1)return OPTICS['sfp-1g-sx'];
  if(sim==='LR'&&rate<=1)return OPTICS['sfp-1g-lx'];
  if((sim==='LX'||sim==='ZX')||(sim==='ER'||sim==='ZR'))return opticForSim(sim,rate);
@@ -188,14 +193,15 @@ const worst=(vs:Verdict[]):Verdict=>vs.includes('fail')?'fail':vs.includes('warn
 export function linkBudget(b:Board,c:Cable,len:CableLength=cableLength(b,c)):LinkBudget{
  const x=at(b,c.a.device),y=at(b,c.b.device);
  const active=[[x,c.a.port],[y,c.b.port]].filter(([d])=>d&&(d as Device).kind!=='patch') as [Device,string][];
- const opt=active.map(([d,p])=>CABLE_TYPES[c.type??'cat6-ethernet']?.material==='fiber'||c.media==='fiber'?opticOf(d,p):undefined).find(Boolean);
  const simOptic=active.map(([d,p])=>{const o=portOptic(d,p);return qsaInner(o)??o;})[0];
  const m=mediumOfType(c.type,c.media==='fiber'?'fiber':'copper',simOptic);
+ const leg=(cableLegRate(b,c)??Infinity)*1000;
  // Negotiated speed = slower end's line rate (same rule as portStat), without the per-port telemetry cost.
  const up=linkDetail(b,c).up,rates=active.map(([d,p])=>portMaxRate(d,p));
+ const opt=active.map(([d,p])=>CABLE_TYPES[c.type??'cat6-ethernet']?.material==='fiber'||c.media==='fiber'?opticOf(d,p,Math.min(...rates,leg)):undefined).find(Boolean);
  // Twisted pair: mGig / NBASE-T negotiates down to the rate the category carries over this length (IEEE 802.3bz).
  const cr=active.length===2?boardCopperRate(b,c,active[0][0],active[0][1],active[1][0],active[1][1]):undefined;
- const speed=cr?cr.mbps:rates.length?Math.min(...rates):1000;
+ const speed=cr?cr.mbps:rates.length?Math.min(...rates,leg):1000;
  const duplex=up?'full':'—';
  const poeEnd=c.media==='copper'?active.find(([d,p])=>d.kind==='switch'&&poePort(d,p)):undefined;
  const stats=poeEnd?[(()=>{try{return portStat(b,poeEnd[0],poeEnd[1]);}catch{return undefined;}})()]:[];

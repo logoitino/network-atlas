@@ -4,7 +4,7 @@
    The hop order comes from the traffic engine's real forwarding decision (VLAN/STP/routing/ECMP, src/net/traffic.ts);
    when forwarding fails the report falls back to a topology BFS over cables and says so. */
 import {at,type Board,type Cable,type Device} from '../board.ts';
-import {CABLE_TYPES,CABLE_STYLE,inspectCableCompatibility,cageClass,portOptic,type CableType} from '../cabling.ts';
+import {CABLE_TYPES,CABLE_STYLE,inspectCableCompatibility,cableLegRate,cageClass,portOptic,type CableType} from '../cabling.ts';
 import {transceivers,type OpticKind} from '../hardware.ts';
 import {QSFP_OPTICS,QSFP_OPTIC_KEYS,opticFitsCage} from '../optics.ts';
 import {linkDetail,deviceOnline} from '../hardware.ts';
@@ -178,7 +178,7 @@ export function pathReport(b:Board,fromDeviceId:string,toTarget:'internet'|strin
  for(const h of hops.slice(1,-1)){const d=at(b,h.deviceId)!;if(!['switch','router','firewall'].includes(d.kind)||!h.outPort)continue;
   const me=tierRank(b,d);let up=0,acc=0,hasEndpoint=false,hasServer=false;
   for(const c of cablesOf(b,d.id)){if(!linkDetail(b,c).up)continue;const e=myEnd(c,d.id),f=otherEnd(c,d.id),fd=at(b,f.device);if(!fd||fd.kind==='patch'||fd.kind===POWER_KIND)continue;
-   const s=Math.min(portMaxRate(d,e.port),portMaxRate(fd,f.port)),r=tierRank(b,fd);
+   const s=Math.min(portMaxRate(d,e.port),portMaxRate(fd,f.port),(cableLegRate(b,c)??Infinity)*1000),r=tierRank(b,fd);
    if(r>me)up+=s;else if(r<me){acc+=s;if(ENDPOINT_ROLES.has(deviceRole(fd,b)))hasEndpoint=true;if(fd.kind==='server')hasServer=true;}}
   if(up>0&&acc>0){const role=deviceRole(d,b),tier:Oversub['tier']=role==='rsw'||(env==='datacenter'&&hasServer)?'leaf':hasEndpoint?'access':'other';
    oversub.push({deviceId:d.id,name:d.name,accessMbps:acc,uplinkMbps:up,ratio:r1(acc/up),tier,...(tier==='leaf'?{limit:3}:tier==='access'?{limit:20}:{})});}}

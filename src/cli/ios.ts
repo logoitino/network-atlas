@@ -4,7 +4,7 @@ import {stpModeName} from '../net/stpMode.ts';
 import type {QosClassMap,QosAction} from '../net/types.ts';
 /* Cisco IOS-XE / NX-OS / Arista EOS command line (Packet Tracer-style behaviour). */
 import {reloadLog,needsSetup} from './boot.ts';
-import {cageClass as cageClassOf,BREAKOUT,breakoutHead} from '../cabling.ts';import {cageLanes,laneRates,eosLegSpeed,moveLaneConfig} from '../cageLanes.ts';import {isQsfpOptic as isQsfpOpt} from '../optics.ts';
+import {cageClass as cageClassOf,BREAKOUT,breakoutHead,cableLegRate} from '../cabling.ts';import {cageLanes,laneRates,eosLegSpeed,moveLaneConfig} from '../cageLanes.ts';import {isQsfpOptic as isQsfpOpt} from '../optics.ts';
 import {notSimulatedMessage} from '../features.ts';
 import {registerFw,fwConfirm,type FwApi} from './fwcli.ts';
 import {runningImage,shortVer,imagesFor,flashFiles,fwState,imageByFile,compatible,serverFiles,bootSelect,fsName,type FwState} from './firmware.ts';
@@ -869,7 +869,7 @@ confG.add('service unsupported-transceiver <WORD> <WORD>',(c,a)=>c.f!=='eos'?ok(
 for(const cause of ['gbic-invalid','xcvr-unsupported'])confG.add(`no errdisable detect cause ${cause}`,c=>(cause==='gbic-invalid')===(c.f==='eos')?ok(caretFor(c,c.raw.indexOf(cause))):edit(c,n=>{const x=n as NetExt&OptX;(x.errdisableDetect??={})[camel(cause)]=false;})).add(`errdisable detect cause ${cause}`,c=>edit(c,n=>{const x=n as NetExt&OptX;if(x.errdisableDetect){delete x.errdisableDetect[camel(cause)];if(!Object.keys(x.errdisableDetect).length)delete x.errdisableDetect;}}));
 /* Catalyst 9500/9300X: `hw-module breakout <port>` splits a 40/100G QSFP port into 4 × 10/25G (stored like EOS/NX-OS breakout) */
 confG.add('hw-module breakout <N>',(c,a)=>{if(c.f!=='ios'||c.d.kind!=='switch')return ok(caretFor(c,0));const head=ports(c.d).find(p=>qsfpHead(c.d,p)&&cliName(c.d,p).endsWith('/'+a[0]));if(!head)return ok(`% Breakout not supported on port ${a[0]}`);
- const leg=/100|QSFP28/.test(String(portStat({version:1,devices:[c.d],racks:[],cables:[]} as never,c.d,head).connector??''))?'25g':'10g';return edit(c,n=>{const bx=n as BoX;bx.breakout??={};bx.breakout[head]={legs:4,speed:leg};});})
+ const leg=c.d.optics?.[head]!=='SR4-40'&&/100|QSFP28/.test(String(portStat({version:1,devices:[c.d],racks:[],cables:[]} as never,c.d,head).connector??''))?'25g':'10g';return edit(c,n=>{const bx=n as BoX;bx.breakout??={};bx.breakout[head]={legs:4,speed:leg};});})
  .add('no hw-module breakout <N>',(c,a)=>{const head=ports(c.d).find(p=>cliName(c.d,p).endsWith('/'+a[0]));return edit(c,n=>{if(head)delete (n as BoX).breakout?.[head];});});
 confG.add('errdisable detect cause link-flap',c=>edit(c,n=>{(n as NetExt&{errdisable?:{linkFlap?:boolean}}).errdisable={linkFlap:true};})).add('no errdisable detect cause link-flap',c=>edit(c,n=>{delete (n as NetExt&{errdisable?:unknown}).errdisable;}));
 for(const cause of ['psecure-violation','bpduguard','link-flap','gbic-invalid','xcvr-unsupported','all'])confG.add(`errdisable recovery cause ${cause}`,c=>edit(c,n=>{const x=((n as NetExt&{errRec?:{causes:string[];interval?:number}}).errRec??={causes:[]});if(!x.causes.includes(cause))x.causes.push(cause);})).add(`no errdisable recovery cause ${cause}`,c=>edit(c,n=>{const x=(n as NetExt&{errRec?:{causes:string[]}}).errRec;if(x)x.causes=x.causes.filter(y=>y!==cause);}));
@@ -1855,7 +1855,7 @@ type BoX=NetExt&{breakout?:Record<string,BoRec>};
 const qsfpHead=(d:Device,p:string)=>portMedium(d,p)==='fiber'&&/QSFP|OSFP/i.test(String((portStat as unknown as (b:Board,d:Device,p:string)=>{connector?:string})({version:1,devices:[d],racks:[],cables:[]} as never,d,p).connector??''));
 /* NX-OS `interface breakout module 1 port 49[-50] map 25g-4x` and EOS `speed forced 25gfull` per lane: the legs exist (and keep their own config) before the breakout cable is fitted */
 confG.add('interface breakout module <N> port <WORD> map <WORD>',(c,a)=>{if(c.f!=='nxos')return ok(caretFor(c,0));const m=a[2].match(/^(10g|25g|50g|100g)-([24])x$/);if(!m)return ok(caretFor(c,c.raw.indexOf(a[2])));const [x,y]=a[1].split('-').map(Number);const nums=Array.from({length:(y??x)-x+1},(_,i)=>x+i);
- const slots=nums.map(k=>resolveIf(c.d,`Ethernet${a[0]}/${k}`)?.split('/')[0]);if(slots.some(p=>!p||!qsfpHead(c.d,p!)))return ok(`ERROR: Invalid port ${a[1]} for breakout (QSFP ports only)`);
+ const slots=nums.map(k=>(resolveIf(c.d,`Ethernet${a[0]}/${k}`)??resolveIf(c.d,`Ethernet${a[0]}/${k}/1`))?.split('/')[0]); /* with the breakout cable already in, the port is listed as its lanes */if(slots.some(p=>!p||!qsfpHead(c.d,p!)))return ok(`ERROR: Invalid port ${a[1]} for breakout (QSFP ports only)`);
  return edit(c,n=>{const bx=n as BoX;bx.breakout??={};for(const p of slots)bx.breakout[p!]={legs:Number(m[2]),speed:m[1]};});});
 confG.add('no interface breakout module <N> port <WORD>',(c,a)=>{const [x,y]=a[1].split('-').map(Number);return edit(c,n=>{const bx=n as BoX;for(let k=x;k<=(y??x);k++){const p=resolveIf(c.d,`Ethernet${a[0]}/${k}/1`)?.split('/')[0]??resolveIf(c.d,`Ethernet${a[0]}/${k}`);if(p)delete bx.breakout?.[p];}});});
 /* EOS breakout (Meta fleet Arista configs): a QSFP/OSFP head breaks out when its legs each use fewer lanes than the cage has. Legs of 50G and
@@ -1866,7 +1866,7 @@ confG.add('no interface breakout module <N> port <WORD>',(c,a)=>{const [x,y]=a[1
 const EOS_LANE=new Set([10,25,50,100,200]),EOS_RATE=new Set([10,25,40,50,100,200,400,800]);
 const headCage=(d:Device,p:string)=>cageLanes((portStat as unknown as (b:Board,d:Device,p:string)=>{connector?:string})({version:1,devices:[d],racks:[],cables:[]} as never,d,p).connector);
 /** the breakout cable fitted on a head, if any: its legs decide how many legs a forced lane rate makes (a 2 × 100G DAC in a QSFP-DD) */
-const fittedBreakout=(b:Board,d:Device,head:string)=>{for(const c of b.cables){const s=c.type?BREAKOUT[c.type]:undefined;if(!s)continue;const h=breakoutHead(b,c);if(h&&h.device===d.id&&h.port===head)return s;}return undefined;};
+const fittedBreakout=(b:Board,d:Device,head:string)=>{for(const c of b.cables){const s=c.type?BREAKOUT[c.type]:undefined;if(!s)continue;const h=breakoutHead(b,c);if(h&&h.device===d.id&&h.port===head)return {...s,legRate:cableLegRate(b,c)??s.legRate};}return undefined;};
 /** legs and lanes per interface for an EOS speed typed on a head. `-N` typed: N lanes per interface, legs = cage lanes ÷ N. A forced / bare rate
     takes the fewest lanes that carry it, with NRZ (≤ 25G) lanes counted on a 4-lane module's worth (a 4 × 25G or 4 × 10G cable in an 8-lane
     QSFP-DD is 4 legs, not 16), and the fitted breakout cable's legs when its leg rate is the one typed. */

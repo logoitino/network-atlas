@@ -37,7 +37,7 @@ test('FEC per PMD: defaults (25G-SR RS, 100G-LR4 off, 400G KP4); a mismatch hold
  assert.equal(link(nrz).up,true);assert.ok(buildCtx(nrz).phys.some(i=>i.kind==='fec'&&(i.crcPerMin??0)>0),'NRZ without required FEC: CRC errors');});
 
 test('breakout: an NX-OS head with a 4 × 25G DAC stays down until breakout is configured (exact command in the reason); wrong mode is down; the fix configures it',()=>{
- const mk=(net:object)=>{const r=plugCable({...blank(),devices:[SW('a',N,{net} as never),SW('z','arista-7280sr3-48yc8')],cables:[]},{device:'z',port:'Fo1'},{device:'a',port:'Fo1'},'qsfp28-4x25g-dac');assert.ok(r.board,r.reason);r.board!.cables[0].id='c';return r.board!;};
+ const mk=(net:object)=>{const r=plugCable({...blank(),devices:[SW('a',N,{net} as never),SW('z','arista-7280sr3-48yc8')],cables:[]},{device:'z',port:'Fo1'},{device:'a',port:'Fo1'},'qsfp28-4x25g-dac',true);assert.ok(r.board,r.reason);r.board!.cables[0].id='c';return r.board!;};
  const no=mk({});assert.equal(link(no).up,false);assert.match(link(no).reason,/not configured for breakout \(4 × 25G\)/);
  assert.match(buildCtx(no).phys.find(i=>i.kind==='breakout')!.detail,/interface breakout module 1 port 1 map 25g-4x/);
  const f=fixUp(no);assert.deepEqual(f.fix!.intents[0],{device:'a',intent:'interface-breakout',params:{port:'Fo1',legs:4,speed:'25g'}});

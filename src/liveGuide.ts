@@ -9,6 +9,7 @@ import {deviceUnits,at,portMedium,cableLabel,cableTypeProblem,cableTypesForPair,
 import {powerProfile} from './power.ts';
 import {withBoardCache,deviceOnline,hasDualPsu,linkDetail,portOptic,psuPair,type OpticKind,seatedPhrase} from './hardware.ts';
 import {physicalPortForSlot,portSupportsSfp28Dac} from './physicalPorts.ts';
+import {withBreakoutMode,withWholePort} from './net/optlink.ts';
 import {interoperable,BREAKOUT,breakoutHead,cageClass,isBreakout,nextBreakoutLane,opticChoicesFor,isRj45Cable,breakoutOptic,isServiceCable} from './cabling.ts';
 import {QSFP_ONLY_CABLES,QSFP_OPTICS,CAGE_RATE,apcMpoFor,isSfpOptic,sfpChoices,SFP_OPTICS,qsaInner,isQsfpOptic} from './optics.ts';
 import {portMaxRate} from './portTelemetry.ts';
@@ -144,7 +145,7 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
   const isHead=Boolean(cls0&&bo.head.includes(cls0)),isLeg=Boolean((cls0??conn)&&bo.leg.includes((cls0??conn)!));
   if(!isHead&&!isLeg)return {ok:false,reason:`${CABLE_TYPES[type].label} plugs into a ${bo.head.join('/')} head port or a ${bo.leg.join('/')} leg port; ${name} is ${conn??'not a cage'}.`};
   if(on.length&&!(isHead&&on.every(c=>c.type===type)&&on.length<bo.legs))return {ok:false,reason:`${name} already has a cable.`};
-  const want=breakoutOptic(type,(cls0??conn)!,isHead);
+  const want=breakoutOptic(type,(cls0??conn)!,isHead,portOptic(d,e.port));
   if(!want)return {ok:false,reason:`${CABLE_TYPES[type].label} has no module for ${name} (${cls0??conn}).`};
   return {ok:true,reason:'',optic:portOptic(d,e.port)===want?undefined:want};
  }
@@ -200,12 +201,27 @@ export function acceptsCable(b:Board,e:Endpoint,type:CableType):Accept{
  if(!choices.length)return {ok:false,reason:`${name} has no modeled optic for ${CABLE_TYPES[type].label} at ${p.opticalRates.join('/')} Gb/s.`};
  return {ok:true,reason:'',optic:cur===choices[0]?undefined:choices[0],choices};
 }
+/** The harness takes the module whose lanes run at the far port's speed: 40G SR4 (10G lanes) for a 10G port, 100G SR4 (25G lanes) otherwise.
+    Once other legs are plugged the module stays, and a port of another speed is refused by the link check. */
+function fitBreakoutHead(b:Board,a:Endpoint,z:Endpoint,type:CableType,ea:Accept,ez:Accept):void{
+ if(type!=='mpo12-lc-harness-om4')return;
+ for(const [acc,e,far] of [[ea,a,z],[ez,z,a]] as const){const d=at(b,e.device)!,fd=at(b,far.device)!,cls=cageClass(d,e.port);if(!cls||cls==='QSFP+'||cageClass(fd,far.port)||cableAt(b,e))continue;
+  const rates=physicalPortForSlot(fd,far.port)?.opticalRates as readonly number[]|undefined,now=portOptic(d,e.port);if(!rates?.length)continue; /* the first leg decides, whatever module the port held before */
+  const want:OpticKind=rates.includes(25)?'SR4-BO':'SR4-40';acc.optic=now===want?undefined:want;}
+}
+/** A 40G SR4 left in a faster port by a 10G split would hold the next cable at 40G: with no leg on it any more, it makes room for the right module. */
+function clearSplitModule(b:Board,a:Endpoint,z:Endpoint):Board{
+ const left=(e:Endpoint)=>{const d=at(b,e.device),cls=d&&cageClass(d,e.port);return Boolean(d&&cls&&cls!=='QSFP+'&&portOptic(d,e.port)==='SR4-40'&&(d.net as {breakout?:Record<string,{speed:string}>}|undefined)?.breakout?.[e.port]?.speed==='10g'&&!cableAt(b,e));};
+ const gone=[a,z].filter(left);return gone.length?{...b,devices:b.devices.map(d=>{const mine=gone.filter(e=>e.device===d.id);if(!mine.length)return d;const optics={...d.optics},pn={...d.opticPn};for(const e of mine){optics[e.port]='empty';delete pn[e.port];}return {...d,optics,...(d.opticPn?{opticPn:pn}:{})};})}:b;
+}
 /** Seat optics for a typed cable then check the pair; returns the board to commit or the reason. */
-export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType):{board?:Board;reason:string;seated:string[]}{
+export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType,/** leave the switch configuration alone */byHand=false):{board?:Board;reason:string;seated:string[]}{
  if(isServiceCable(type)){const r=plugService(b,a,z,type);return r.board?{board:r.board,reason:r.reason,seated:[]}:{reason:r.reason,seated:[]};}
  if(a.device===z.device)return {reason:'Choose a port on a different device.',seated:[]};
+ if(!byHand)b=clearSplitModule(b,a,z);
  const ea=acceptsCable(b,a,type),ez=acceptsCable(b,z,type);
  if(!ea.ok)return {reason:ea.reason,seated:[]};if(!ez.ok)return {reason:ez.reason,seated:[]};
+ fitBreakoutHead(b,a,z,type,ea,ez);
  const seated:string[]=[];let next=b;
  if(type==='os2-sc-apc'){
   const da=at(b,a.device)!,dz=at(b,z.device)!;
@@ -251,7 +267,8 @@ export function plugCable(b:Board,a:Endpoint,z:Endpoint,type:CableType):{board?:
  // DAC/AOC/AEC/stack cables are fixed-length SKUs: order the shortest stocked length that spans the run.
  const draft:Cable={id:crypto.randomUUID(),a,b:z,media:CABLE_TYPES[type].media,type,createdAt:Date.now(),...(lane?{lane}:{})};
  // The SKU length is derived at check time (orderedLength) so moving gear later re-sizes it; only a length the learner picks is enforced.
- return {board:{...next,cables:[...next.cables,draft]},reason:'',seated};
+ const done={...next,cables:[...next.cables,draft]},split=byHand||!lane?undefined:withBreakoutMode(done,draft),whole=byHand||lane?undefined:withWholePort(done,draft);if(split)seated.push(split.what);if(whole)seated.push(...whole.what);
+ return {board:split?.board??whole?.board??done,reason:'',seated};
 }
 /** Automatic cabling between two devices, like a tech with a full tray: picks the best free port pair and cable
     (DAC inside one rack, fiber between racks, copper for RJ-45) and seats/swaps the optic or DAC plug at BOTH ends

@@ -12,6 +12,14 @@ from playwright.sync_api import sync_playwright, expect
 CHROME = os.environ.get('CHROMIUM_EXECUTABLE', '/usr/lib64/chromium-browser/chromium-browser')
 ART = Path(os.environ.get('ATLAS_QA_DIR', str(Path(__file__).resolve().parents[1])))
 
+def diagram_zoom(pg, notches=4):
+    """Port names, trunk VLANs and host details appear in the Diagram once it is zoomed in (the panel says so)."""
+    box = pg.locator('.dg-host').bounding_box(); pg.mouse.move(box['x'] + box['width'] * .5, box['y'] + box['height'] * .45)
+    for _ in range(notches):
+        if pg.locator('svg.diagram-svg [data-pill]').count(): break
+        pg.mouse.wheel(0, -120); pg.wait_for_timeout(500)
+    expect(pg.locator('svg.diagram-svg [data-pill]').first).to_be_attached()
+
 def main():
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=CHROME, args=['--no-sandbox'])
@@ -26,6 +34,7 @@ def main():
         # symbols: routers, L3 switches, switches, PCs, a server and clouds
         for icon in ['router', 'l3switch', 'switch', 'pc', 'server', 'cloud']:
             assert svg.locator(f'use[href="#dg-{icon}"]').count() > 0, icon
+        hint = pg.locator('.dg-hint', has_text='Zoom in for port names'); expect(hint).to_have_count(1); diagram_zoom(pg); expect(hint).to_have_count(0)
         text = svg.inner_text() if False else pg.evaluate("document.querySelector('svg.diagram-svg').textContent")
         # addressing is the centrepiece: subnets on routed links, interface host parts in pills, SVIs + VIPs, host addresses
         assert re.search(r'\b\d+\.\d+\.\d+\.0/\d+\b', text), 'subnet labels'

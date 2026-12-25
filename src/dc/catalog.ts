@@ -265,7 +265,7 @@ export const CABLE_OD_MM:Record<string,number>={'LC-duplex':2*1.6,'MPO-12':3.0,'
 
 // ───────────────────────────── optics (aligned with src/hardware.ts + src/optics.ts names)
 export type FormFactor='SFP'|'SFP+'|'SFP28'|'QSFP+'|'QSFP28'|'QSFP56'|'QSFP-DD'|'OSFP'|'OSFP1600';
-export type OpticSpec={key:string;/** Key in src/hardware.ts transceivers / src/optics.ts QSFP_OPTICS when the simulator already models it. */simKey?:string;
+export type OpticSpec={key:string;/** fibre loss the rated reach is given for, when it is not the usual one */fibreDbPerKm?:number;/** Key in src/hardware.ts transceivers / src/optics.ts QSFP_OPTICS when the simulator already models it. */simKey?:string;
  formFactor:FormFactor;speed:Speed;standard:string;reach:string;fibre:FibreType|'copper';connector:Connector|'twinax';reachM:number;wavelengthNm:number;powerW:number;
  /** Optical power budget (dB): minimum Tx OMA/avg minus Rx sensitivity, per the standard's link budget. */budgetDb:number;notes?:string;approx?:boolean};
 const O=(key:string,formFactor:FormFactor,speed:Speed,standard:string,fibre:OpticSpec['fibre'],connector:OpticSpec['connector'],reachM:number,wavelengthNm:number,powerW:number,budgetDb:number,extra:Partial<OpticSpec>={}):OpticSpec=>({key,formFactor,speed,standard,reach:standard.split(/[-\s]/).pop()!,fibre,connector,reachM,wavelengthNm,powerW,budgetDb,...extra});
@@ -289,9 +289,9 @@ export const OPTICS:Record<string,OpticSpec>=Object.fromEntries([
  O('qsfp28-100g-dr','QSFP28',100,'100GBASE-DR','OS2','LC',500,1311,3.5,3.0,{simKey:'DR1'}),
  O('qsfp28-100g-fr','QSFP28',100,'100GBASE-FR1','OS2','LC',2000,1311,3.5,4.0,{simKey:'FR1'}),
  O('qsfp28-100g-lr4','QSFP28',100,'100GBASE-LR4','OS2','LC',10000,1310,4.5,6.3,{simKey:'LR4'}),
- O('qsfp28-100g-er4','QSFP28',100,'100GBASE-ER4','OS2','LC',40000,1310,5.5,15,{approx:true}),
+ O('qsfp28-100g-er4','QSFP28',100,'100GBASE-ER4','OS2','LC',40000,1310,5.5,18,{approx:true}),
  O('qsfp28-100g-er4-lite','QSFP28',100,'100G-ER4-Lite','OS2','LC',40000,1310,4.5,17.1,{simKey:'ER4L',approx:true,notes:'30 km without FEC / 40 km with KR4 FEC.'}),
- O('qsfp28-100g-zr4','QSFP28',100,'100G-ZR4','OS2','LC',80000,1310,5.5,28,{simKey:'ZR4',approx:true,notes:'SOA-amplified QSFP28; vendor optics, no IEEE PMD.'}),
+ O('qsfp28-100g-zr4','QSFP28',100,'100G-ZR4','OS2','LC',80000,1310,5.5,29,{simKey:'ZR4',fibreDbPerKm:.35,approx:true,notes:'80 km is an engineered link: 0.35 dB/km fiber and 1 dB of connectors (Cisco Q100-ZR4-S-EA). SOA-amplified receiver, no IEEE PMD.'}),
  O('qsfp-40g-bidi','QSFP+',40,'40G-SR-BD (BiDi)','OM4','LC',150,850,3.5,2.0,{simKey:'BIDI40',approx:true,notes:'100 m OM3 / 150 m OM4 over duplex LC.'}),
  O('sfp-1g-t','SFP',1,'1000BASE-T','copper','twinax' as never,100,0,1.1,0,{simKey:'T1G',notes:'Copper SFP, RJ-45, 100 m Cat5e/6.'}),
  O('sfpp-10g-t','SFP+',10,'10GBASE-T','copper','twinax' as never,30,0,2.5,0,{simKey:'T10G',approx:true,notes:'Copper SFP+, RJ-45, 30 m Cat6A; ~2.5 W, runs hot.'}),
@@ -321,13 +321,13 @@ export const OPTICS:Record<string,OpticSpec>=Object.fromEntries([
  O('qsfp28-100g-dac','QSFP28',100,'100GBASE-CR4','copper','twinax',QSFP_OPTICS.DAC100.reachM,0,.1,0,{simKey:'DAC100'}),
  O('qsfp28-100g-aoc','QSFP28',100,'100G AOC','OM4','twinax',QSFP_OPTICS.AOC100.reachM,850,2.5,0,{simKey:'AOC100',notes:'Integrated fibre; no field connectors.'}),
  O('qsfp56-200g-fr4','QSFP56',200,'200GBASE-FR4','OS2','LC',2000,1311,6,4.0,{simKey:'FR4-200'}),
- O('qsfp56-200g-sr4','QSFP56',200,'200GBASE-SR4','OM4','MPO-12',100,850,5,1.9),
+ O('qsfp56-200g-sr4','QSFP56',200,'200GBASE-SR4','OM4','MPO-12',100,850,5,1.9,{simKey:'SR4-200'}),
  O('qsfp56-200g-dac','QSFP56',200,'200GBASE-CR4','copper','twinax',QSFP_OPTICS.DAC200.reachM,0,.2,0,{simKey:'DAC200'}),
  O('qsfpdd-400g-sr8','QSFP-DD',400,'400GBASE-SR8','OM4','MPO-16',100,850,10,1.9,{simKey:'SR8-400'}),
  O('qsfpdd-400g-dr4','QSFP-DD',400,'400GBASE-DR4','OS2','MPO-12',500,1311,10,3.0,{simKey:'DR4-400'}),
  O('qsfpdd-400g-fr4','QSFP-DD',400,'400GBASE-FR4','OS2','LC',2000,1311,12,4.0,{simKey:'FR4-400'}),
  O('qsfpdd-400g-lr4','QSFP-DD',400,'400GBASE-LR4-10','OS2','LC',10000,1311,12,6.3,{simKey:'LR4-400'}),
- O('qsfpdd-400g-zr','QSFP-DD',400,'400ZR (coherent DWDM)','OS2','LC',120000,1550,20,20,{simKey:'ZR-400',approx:true,notes:'Amplified DCI; budget is OSNR-limited.'}),
+ O('qsfpdd-400g-zr','QSFP-DD',400,'400ZR (coherent DWDM)','OS2','LC',120000,1550,20,11,{simKey:'ZR-400',approx:true,notes:'11 dB without amplifiers; 80 to 120 km is for an amplified DWDM line (OIF 400ZR).'}),
  O('qsfpdd-400g-dac','QSFP-DD',400,'400GBASE-CR8','copper','twinax',QSFP_OPTICS.DAC400.reachM,0,.2,0,{simKey:'DAC400'}),
  O('osfp-400g-dr4','OSFP',400,'400GBASE-DR4','OS2','MPO-12',500,1311,9,3.0),
  O('osfp-800g-2xdr4','OSFP',800,'800G-2xDR4','OS2','MPO-12',500,1311,15,3.0,{simKey:'2xDR4-800',approx:true,notes:'Twin-port OSFP: 2 × MPO-12 APC.'}),

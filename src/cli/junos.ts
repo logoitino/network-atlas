@@ -2,7 +2,7 @@
    `set` statements. The candidate is applied to Device.net only on `commit`. */
 import {portMedium as __pm} from '../board.ts';
 import {junos45Parse,junos45Set,junos45Show,junos45FixGroups,junos45Mop,type J45Api} from './junos45.ts';
-import {physicalPortForSlot} from '../physicalPorts.ts';
+import {physicalPortForSlot} from '../physicalPorts.ts';import {cageLanes} from '../cageLanes.ts';
 import {portShow} from './portshow.ts';
 import type {Ip6If} from '../net/types.ts';
 import {junosFw} from './fwvendors.ts';
@@ -145,10 +145,10 @@ function parseSet(d:Device,lines:string[]):{ok:true;v:Applied}|{ok:false;err:str
   else if((m=l.match(/^set interfaces (ae\d+) unit 0 family ethernet-switching interface-mode (access|trunk)/)))modes[m[1]]=m[2] as 'access'|'trunk';
   else if((m=l.match(/^set interfaces (ae\d+) unit 0 family ethernet-switching vlan members (\S+)/)))(members[m[1]]??=[]).push(m[2]);
   /* v42 breakout: `set chassis fpc F pic P port N channel-speed 10g|25g|50g|100g` → net.breakout[head] (same shape as EOS / NX-OS) */
-  else if((m=l.match(/^set chassis fpc (\d+) pic (\d+) port (\d+) channel-speed (10g|25g|50g|100g)$/))){const head=resolveIf(d,`et-${m[1]}/${m[2]}/${m[3]}`)??resolveIf(d,`xe-${m[1]}/${m[2]}/${m[3]}`);
+  else if((m=l.match(/^set chassis fpc (\d+) pic (\d+) port (\d+) channel-speed (10g|25g|50g|100g)$/))){const at0=`${m[1]}/${m[2]}/${m[3]}`,head=(resolveIf(d,`et-${at0}`)??resolveIf(d,`xe-${at0}`)??resolveIf(d,`et-${at0}:0`)??resolveIf(d,`xe-${at0}:0`))?.split('/')[0]; /* with the breakout cable already in, the port is listed as its lanes */
    if(!head||__pm(d,head)!=='fiber')return {ok:false,err:`[edit chassis fpc ${m[1]} pic ${m[2]} port ${m[3]}]\n  'channel-speed'\n    error: port ${m[3]} does not support channelization\nerror: configuration check-out failed`};
-   const rate=/QSFP28|100/.test(String(physicalPortForSlot(d,head)?.connector??''))?100:/QSFP-DD|400/.test(String(physicalPortForSlot(d,head)?.connector??''))?400:40;const leg=Number(m[4].replace('g',''));if(leg>=rate||rate%leg)return {ok:false,err:`[edit chassis fpc ${m[1]} pic ${m[2]} port ${m[3]}]\n  'channel-speed ${m[4]}'\n    error: invalid channel speed for a ${rate}G port\nerror: configuration check-out failed`};
-   const bx=n as NetExt&{breakout?:Record<string,{legs:number;speed:string}>};bx.breakout??={};bx.breakout[head]={legs:rate/leg,speed:m[4]};}
+   const cage=cageLanes(physicalPortForSlot(d,head)?.connector)??{gbps:40,lanes:4},rate=cage.gbps;const leg=Number(m[4].replace('g',''));if(leg>=rate||(leg<=25?leg>rate/cage.lanes:rate%leg))return {ok:false,err:`[edit chassis fpc ${m[1]} pic ${m[2]} port ${m[3]}]\n  'channel-speed ${m[4]}'\n    error: invalid channel speed for a ${rate}G port\nerror: configuration check-out failed`};
+   const bx=n as NetExt&{breakout?:Record<string,{legs:number;speed:string}>};bx.breakout??={};bx.breakout[head]={legs:leg<=25?4:rate/leg,speed:m[4]};}
   else if(/^set interfaces ae\d+ /.test(l)||/^set chassis /.test(l))continue;
   else if((m=l.match(/^set interfaces (\S+) (?:ether|gigether)-options 802\.3ad (ae\d+)/))){const p=resolveIf(d,m[1]);if(!p)return {ok:false,err:`[edit interfaces]\n  '${m[1]}'\n    error: device ${m[1]} not found\nerror: configuration check-out failed`};aeOf[p]=m[2];}
   else if((m=l.match(/^set routing-options autonomous-system (\d+)/)))asn=Number(m[1]);

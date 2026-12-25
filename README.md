@@ -2,6 +2,17 @@
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
+## v73 — Breakouts at the right speed, light at the rated reach, and five more browser tests that run
+Follows from the open list of v72 (Ian, Dec 25: "Let's fix them").
+- **Breakout speeds (`src/cabling.ts`, `src/liveGuide.ts`, `src/net/optlink.ts`):** the module sets the speed of the legs, not the harness. A 40G SR4 feeds 10G ports, a 100G SR4 feeds 25G ports, a 400G DR4 feeds 100G ports. A leg of another speed is refused with the module to use. Automatic cabling picks the right one, so a 100G port can now feed 10G ports.
+- **Breakout mode:** the lab asked the wrong device for it when the slow end was a switch, and not at all when it was a server. Now the fast port needs it, as on a real switch. Automatic cabling and Quick link set it and say so; by hand, you do. NX-OS, Junos and EOS take the command with the cable already in.
+- **Light levels:** every module now links cleanly at the reach it is rated for, on every fiber it is rated for. This fixes 100G ZR4 at 80 km, 40G SR4 at 150 m, 200G SR4 at 100 m, 10G SR at 400 m from a 25G port, and 400ZR / 800ZR on long spans. Past what a coherent module can do alone, the lab assumes optical amplifiers in the line and says so. 25G BiDi pairs and other matching modules of different types no longer show "no light" while the link is up.
+- **Saved boards (`LAYOUT_REV` 4):** old boards with a breakout keep their links; the map says what was set.
+- **Workspaces that would not open:** changing a module on a cabled port, or some cables on OCP switches, could make the saved workspace refuse to open after a reload. It now opens, and the cable shows as a down link with the reason. A workspace lost this way is restored from its recovery copy.
+- **Phone and map:** the Project Studio heading no longer runs off a phone screen; ports no longer disappear by chance when a mid-size lab is fitted to the window.
+- **Open layout JSON** reads the file that Download layout saves. It used to refuse it.
+- **Lesson and table** on splitting a port now teach both splits.
+
 ## v72 — Optics & Fiber lessons, and modules you can fit by hand
 Released 2026-12-23 after Ian's approval. 2,521 unit tests pass and 40 of 45 browser tests pass; `cable-ux`, `builder`, `navigation`, `diagram` and `portcard` fail, as they did on the version before. Open lab errors are listed in `HANDOFF.md`.
 - **Automatic or Manual fitting (`src/fitMode.ts`, `src/fitting.ts`, `src/ui/optics/`):** Automatic works as before: plug a cable and the right modules are fitted. In Manual a cable does not go into an empty cage. The module picker opens with the modules that cage takes, the suggested one and why, what was ruled out and why, and the cable to plug next. Nothing here decides compatibility itself: `acceptsCable`, `plugCable` and `opticsForPort` still do. "Automatic connection" and Quick link stay automatic in both modes.

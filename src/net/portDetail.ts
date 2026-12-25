@@ -147,8 +147,10 @@ export function portDetail(b:Board,rt:NetRuntime|undefined,devId:string,port:str
     ...(spec?.reachByFibre?{reachM:Math.max(...Object.values(spec.reachByFibre))}:{})};
    if(noDom)transceiver.dom={supported:false,temperature:reading(0,'C',{ha:75,hw:70,lw:0,la:-5}),voltage:reading(0,'V',{ha:3.63,hw:3.46,lw:3.13,la:2.97}),lanes:[]};
    else if(dom){const sm=(spec?.wavelength??850)>1000;const T=(q:[number,number,number,number]|undefined)=>q?{la:q[0],lw:q[1],hw:q[2],ha:q[3]}:undefined;const cd=ct?.dom;
-    const txT=T(cd?.txDbm)??{ha:Math.round(((spec?.txMax??0)+2)*10)/10,hw:spec?.txMax??0,lw:spec?.txMin??-8,la:Math.round(((spec?.txMin??-8)-2)*10)/10};
-    const rxT=T(cd?.rxDbm)??{ha:Math.round((dom.highWarn+2)*10)/10,hw:dom.highWarn,lw:dom.lowWarn,la:dom.lowAlarm};const biasT=T(cd?.biasMa)??(sm?{ha:100,hw:90,lw:10,la:5}:{ha:13,hw:12,lw:3,la:2});
+    /* the catalogue's limits are per family; a long-reach module works outside them, so its own levels widen them (as the port card shows) */
+    type Th={la:number;lw:number;hw:number;ha:number};const span=(c:Th|undefined,o:Th):Th=>c?{la:Math.min(c.la,o.la),lw:Math.min(c.lw,o.lw),hw:Math.max(c.hw,o.hw),ha:Math.max(c.ha,o.ha)}:o;
+    const txT=span(T(cd?.txDbm),{ha:Math.round(((spec?.txMax??0)+2)*10)/10,hw:spec?.txMax??0,lw:spec?.txMin??-8,la:Math.round(((spec?.txMin??-8)-2)*10)/10});
+    const rxT=span(T(cd?.rxDbm),{ha:Math.round((dom.highWarn+2)*10)/10,hw:dom.highWarn,lw:dom.lowWarn,la:dom.lowAlarm});const biasT=T(cd?.biasMa)??(sm?{ha:100,hw:90,lw:10,la:5}:{ha:13,hw:12,lw:3,la:2});
     const lanes=(dom.lanes??[{tx:dom.tx,rx:dom.rx,bias:dom.bias}]).map((x,i)=>({lane:i+1,txBiasMa:reading(x.bias,'mA',biasT),txPowerDbm:reading(x.tx,'dBm',txT),rxPowerDbm:reading(x.rx,'dBm',rxT)}));
     transceiver.dom={supported:true,temperature:reading(dom.temp,'C',T(cd?.tempC)??{ha:75,hw:70,lw:0,la:-5}),voltage:reading(dom.volt,'V',T(cd?.vcc)??{ha:3.63,hw:3.46,lw:3.13,la:2.97}),lanes};}}}
  // --- FEC

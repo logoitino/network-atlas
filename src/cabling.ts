@@ -136,8 +136,24 @@ export const BREAKOUT:Partial<Record<CableType,BreakoutSpec>>={
  'mpo12-lc-harness-om4':{legs:4,head:['QSFP+','QSFP28','QSFP56','QSFP-DD'],leg:['SFP28','SFP+'],legRate:25,headOptic:{'QSFP+':'SR4-40',QSFP28:'SR4-BO',QSFP56:'SR4-BO','QSFP-DD':'SR4-BO'},legOptic:{SFP28:'SR','SFP+':'SR'}},
  'mpo12-lc-harness-os2':{legs:4,head:['QSFP-DD'],leg:['QSFP28','QSFP56'],legRate:100,headOptic:{'QSFP-DD':'DR4-BO'},legOptic:{QSFP28:'DR1',QSFP56:'DR1'}},
 };
-/** Module a breakout end needs (head or leg) in this cage. */
-export function breakoutOptic(type:CableType,cls:string,head:boolean):OpticKind|undefined{const bo=BREAKOUT[type];if(!bo)return;const m=head?bo.headOptic:bo.legOptic;if(m)return m[cls];return head?(cls==='QSFP-DD'?'DAC400':'DAC100'):cls==='QSFP28'||cls==='QSFP56'?'DAC100':'DAC';}
+/** Gb/s each leg runs. The lanes belong to the module, not to the harness: a 40G SR4 has 10G lanes, a 100G SR4 has 25G lanes
+    (Cisco whitepaper c11-744077: QSFP-40G-SR4 to 4 × SFP-10G-SR, QSFP-100G-SR4 to 4 × SFP-25G-SR). */
+export function breakoutLegRate(type:CableType|undefined,headOptic:string|undefined):number|undefined{const bo=type?BREAKOUT[type]:undefined;return bo&&(type==='mpo12-lc-harness-om4'&&headOptic==='SR4-40'?10:bo.legRate);}
+/** The same for a cable on the board. */
+export function cableLegRate(b:Board,c:Pick<Cable,'a'|'b'|'type'>):number|undefined{const h=breakoutHead(b,c),d=h&&at(b,h.device);return d?breakoutLegRate(c.type,portOptic(d,h.port)):undefined;}
+/** The split a breakout cable needs on its fast port: legs × Gb/s. */
+export function breakoutWant(b:Board,c:Pick<Cable,'a'|'b'|'type'>):{head:Endpoint;legs:number;legG:number}|undefined{const bo=c.type?BREAKOUT[c.type]:undefined,head=bo&&breakoutHead(b,c),legG=head&&cableLegRate(b,c);return bo&&head&&legG?{head,legs:bo.legs,legG}:undefined;}
+/** The OM4 harness also takes a 40G SR4 module in a 100G or faster cage: that is how such a port feeds 10G ports. */
+const headTakes=(type:CableType,cls:string,seated:string):boolean=>type==='mpo12-lc-harness-om4'&&seated==='SR4-40'&&isCageClass(cls)&&opticFitsCage('SR4-40',cls);
+/** A leg only links with a port that runs the speed of the lanes. '' or the reason. */
+function legRateProblem(hd:Device,head:Endpoint,ld:Device,legE:Endpoint,type:CableType):string{
+ const g=breakoutLegRate(type,portOptic(hd,head.port))!,own=physicalPortForSlot(ld,legE.port)?.opticalRates;
+ if(!SFP_FAMILY_LEG.has(String(physicalPortForSlot(ld,legE.port)?.connector))||!own?.length||(own as readonly number[]).includes(g))return '';
+ return `Each lane of the ${g===10?'40G':'100G'} module in ${title(hd,head)} runs at ${g}G; ${title(ld,legE)} runs at ${own.join('/')}G. ${g===25?'For 10G ports, use a 40G SR4 module, which has 10G lanes.':'For 25G ports, use a 100G SR4 module, which has 25G lanes.'}`;
+}
+const SFP_FAMILY_LEG=new Set(['SFP','SFP+','SFP28','SFP56']);
+/** Module a breakout end needs (head or leg) in this cage; a head keeps the 40G SR4 it already holds. */
+export function breakoutOptic(type:CableType,cls:string,head:boolean,seated=''):OpticKind|undefined{const bo=BREAKOUT[type];if(!bo)return;if(head&&headTakes(type,cls,seated))return 'SR4-40';const m=head?bo.headOptic:bo.legOptic;if(m)return m[cls];return head?(cls==='QSFP-DD'?'DAC400':'DAC100'):cls==='QSFP28'||cls==='QSFP56'?'DAC100':'DAC';}
 export const isBreakout=(t:CableType|undefined):boolean=>Boolean(t&&BREAKOUT[t]);
 /** Which end of a breakout cable is the head (the high-speed cage). */
 export function breakoutHead(b:Board,c:Pick<Cable,'a'|'b'|'type'>):Endpoint|undefined{
@@ -181,29 +197,17 @@ function takenProblem(b:Board,a:Endpoint,z:Endpoint,type?:CableType):string{
  return busy(a)||busy(z)?'One of these ports already has a cable.':'';
 }
 /** Typed cables follow the physical port (portMedium); untyped legacy cables keep the v1 slot-lane rule. */
-function laneProblem(a:Endpoint,z:Endpoint,media:Cable['media'],b?:Board,typed=false):string{
+function laneProblem(a:Endpoint,z:Endpoint,media:Cable['media'],b?:Board,typed=false,/** reading a save */loading=false):string{
  // Lenient on purpose: either the v1 slot lane or the physical port medium may match (old saves keep loading;
  // physical plug checks then decide carrier).
- const ok=(e:Endpoint)=>{if(medium(e.port)===media)return true;const d=typed&&b?at(b,e.device):undefined;return Boolean(d&&(portMedium(d,e.port)===media||(media==='copper'&&SFP_OPTICS[portOptic(d,e.port) as SfpOptic]?.mode==='copper')));};
+ const ok=(e:Endpoint)=>{if(medium(e.port)===media)return true;const d=typed&&b?at(b,e.device):undefined;return Boolean(d&&(portMedium(d,e.port)===media||(media==='copper'&&(SFP_OPTICS[portOptic(d,e.port) as SfpOptic]?.mode==='copper'||loading&&SFP_FAMILY_LEG.has(String(physicalPortForSlot(d,e.port)?.connector))))/* in a save, any SFP cage: its copper module may have been swapped under the cable */));};
  return ok(a)&&ok(z)?'':'Cable medium must match both simulator slot lanes.';
 }
-/** Only the v1 save shape: model or optic changes may leave these endpoints incompatible at runtime. */
+/** What makes a saved cable unreadable: ports that do not exist, or a port that is already taken. A cable that does not fit its module or
+    cage loads as a down link with the reason (inspectCableCompatibility): the app lets a learner change a module under a plugged cable, and
+    one such cable must never keep the whole workspace from opening. */
 export function cableIssue(b:Board,a:Endpoint,z:Endpoint,media:Cable['media'],type?:CableType):string{
- return endpointProblem(b,a,z)||laneProblem(a,z,media,b,Boolean(type))||takenProblem(b,a,z,type)||(type?plugShapeProblem(b,a,z,type):'');
-}
-/** Physically impossible plugs for QSFP-era hardware, rejected at import (same verdict as inspectCableCompatibility).
-   Legacy SFP/RJ-45 combinations stay loadable as down links, as before. */
-function plugShapeProblem(b:Board,a:Endpoint,z:Endpoint,type:CableType):string{
- const x=at(b,a.device)!,y=at(b,z.device)!;
- if(QSFP_ONLY_CABLES.has(type))return qsfpEndProblem(x,a,type)||qsfpEndProblem(y,z,type)||qsfpPairProblem(x,a,y,z);
- for(const [d,e] of [[x,a],[y,z]] as const){
-  const cls=cageClass(d,e.port);
-  // Older models' cages accept any legacy cable record at import (it loads as a down link); Meta/OCP gear and SFP28 DAC are strict.
-  if(!cls||(type!=='sfp28-dac'&&!(d.modelKey&&Object.hasOwn(META_SLOTS,d.modelKey))))continue;
-  const why=type==='os2-lc-lc'?qsfpEndProblem(d,e,type):`${CABLE_TYPES[type].label} cannot plug into ${title(d,e)}: it is a ${CAGE_TXT[cls]} cage. Use a QSFP optic with LC OS2 or MPO-12, or a QSFP DAC.`;
-  if(why)return why;
- }
- return '';
+ return endpointProblem(b,a,z)||laneProblem(a,z,media,b,Boolean(type),true)||takenProblem(b,a,z,type);
 }
 
 function dacProblem(d:Device,e:Endpoint):string{
@@ -265,7 +269,10 @@ function breakoutProblem(b:Board,c:Cable):string{
  if(!cls||!bo.leg.includes(cls))return `The leg of ${label} plugs into a ${bo.leg.join('/')} cage; ${title(ld,legE)} is ${endpointConnectorText(ld,legE.port)}.`;
  if(c.lane!==undefined&&(c.lane<1||c.lane>bo.legs))return `${label} has ${bo.legs} legs; lane ${c.lane} does not exist.`;
  if(bo.headOptic||bo.legOptic){const hd=at(b,head.device)!,hc=cageClass(hd,head.port)!;
-  for(const [d,e,want] of [[hd,head,breakoutOptic(c.type!,hc,true)],[ld,legE,breakoutOptic(c.type!,cls,false)]] as const)if(want&&portOptic(d,e.port)!==want)return `${label}: ${title(d,e)} needs ${QSFP_OPTICS[want as QsfpOptic]?.short??want} (it has ${portOptic(d,e.port)}).`;}
+  for(const [d,e,want] of [[hd,head,breakoutOptic(c.type!,hc,true,portOptic(hd,head.port))],[ld,legE,breakoutOptic(c.type!,cls,false)]] as const)if(want&&portOptic(d,e.port)!==want)return `${label}: ${title(d,e)} needs ${QSFP_OPTICS[want as QsfpOptic]?.short??want} (it has ${portOptic(d,e.port)}).`;
+  const slow=legRateProblem(hd,head,ld,legE,c.type!);if(slow)return slow;}
+ /* a DAC or AOC has its plugs built in, so there is no separate module in either port */
+ if(!/harness/.test(c.type!))for(const e of [head,legE]){const d=at(b,e.device)!,o=portOptic(d,e.port);if(o!=='empty'&&!/^(DAC|AEC|AOC|ACC)/.test(o))return `${label} has its own plugs, but ${title(d,e)} holds a ${QSFP_OPTICS[o as QsfpOptic]?.short??SFP_OPTICS[o as SfpOptic]?.short??o} module. Take the module out, or use a cable that fits it.`;}
  return '';
 }
 /** Direct MPO trunk between two parallel optics needs Type B (key-up to key-up): Type A lands Tx on Tx, Type C swaps pairs. */
@@ -330,6 +337,13 @@ function qsaPairOk(b:Board,ends:Endpoint[]):boolean{
 /** PMDs that interoperate end to end (same lanes, wavelengths and modulation; the link reach is the shorter module's). */
 const INTEROP:readonly (readonly string[])[]=[['CWDM4','CWDM4-2K'],['DR1','FR1','LR1'],['DR4-400','DR4P-400','XDR4-400','DR4-BO','DR4-400R'],['2xDR4-800','2xDR4-800R'],['DR8-800','DR8-800R'],['SR4','SR4-BO'],['ZR-400','ZRP-400']];
 export const interoperable=(a:string,b:string)=>a===b||INTEROP.some(g=>g.includes(a)&&g.includes(b));
+/** The module on a leg of each parallel module that splits. */
+export const BO_LEG:Record<string,string>={'SR4-BO':'SR','SR4-40':'SR','DR4-BO':'DR1'};
+/** Two modules that form a working link: the same type, an interoperable one, a BiDi pair, an SFP facing its QSA adapter, or a breakout leg. */
+export function modulesPair(a:string,z:string):boolean{
+ const bo=(x:string,y:string)=>BO_LEG[x]===y;if(bo(a,z)||bo(z,a))return true; /* a breakout module and the module on one of its legs */
+ const pon=/^(X?GS?PON|GPON)-(OLT|ONT|ONU)$/,x=pon.exec(a),y=pon.exec(z);if(x||y)return Boolean(x&&y&&x[1]===y[1]&&(x[2]==='OLT')!==(y[2]==='OLT')); /* PON: the provider side only talks to a subscriber side */
+ const pair=(SFP_OPTICS as Record<string,{pair?:string}>)[a]?.pair;return pair?pair===z:interoperable(a,z)||qsaInner(a)===z||qsaInner(z)===a;}
 function qsfpPairProblem(x:Device,a:Endpoint,y:Device,z:Endpoint):string{
  if(x.kind==='patch'||y.kind==='patch')return ''; // structured MPO: optics are compared end to end by the engine (fiberPath)
  const ox=portOptic(x,a.port),oy=portOptic(y,z.port);

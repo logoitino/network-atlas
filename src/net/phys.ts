@@ -5,6 +5,7 @@
 import type {Board,Cable,Device} from '../board.ts';
 import {portDisplayName} from '../portNames.ts';
 import {at} from '../board.ts';
+import {cableLegRate} from '../cabling.ts';
 import {fanBays,psuBays,scopeMemo} from '../hardware.ts';
 import {SPECS} from '../specs/data.ts';
 import {portMaxRate,boardCopperRate} from '../portTelemetry.ts';
@@ -30,7 +31,7 @@ export function linkPhys(b:Board,a:End,z:End,c:Cable,speedMbps:number,errFlapDet
  // ---- speed / duplex
  const sa=cfg(a.dev,a.port),sz=cfg(z.dev,z.port),fixed=(s?:string)=>s&&s!=='auto'?Number(s):undefined;
  const fa=fixed(sa.speed),fz=fixed(sz.speed);
- const nat=Math.min(portMaxRate(a.dev,a.port),portMaxRate(z.dev,z.port))||speedMbps;void speedMbps;
+ const nat0=Math.min(portMaxRate(a.dev,a.port),portMaxRate(z.dev,z.port))||speedMbps,leg=cableLegRate(b,c),nat=leg?Math.min(nat0,leg*1000):nat0;void speedMbps;
  if(isOptic(c)){if((fa&&fz&&fa!==fz)||(fa&&!fz&&fa!==nat)||(fz&&!fa&&fz!==nat))out.push({kind:'speed',severity:'error',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,down:true,title:`Speed mismatch on ${nm(a)} ↔ ${nm(z)}`,detail:`Optics do not auto-negotiate speed: ${a.dev.name} is fixed at ${(fa??nat)/1000}G, ${z.dev.name} at ${(fz??nat)/1000}G.`,log:`%LINK-3-UPDOWN: Interface ${a.port}, changed state to down (speed mismatch)`});}
  else{if(fa&&fz&&fa!==fz)out.push({kind:'speed',severity:'error',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,down:true,title:`Speed mismatch on ${nm(a)} ↔ ${nm(z)}`,detail:`Both ends are hard-set to different speeds (${fa} vs ${fz} Mb/s): no carrier.`,log:`%LINK-3-UPDOWN: Interface ${a.port}, changed state to down`});
   else{// a hard-set end does not negotiate; the auto end parallel-detects speed but must assume half duplex

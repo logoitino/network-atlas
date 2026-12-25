@@ -96,7 +96,7 @@ test('finding 7: SFP refuses lane forms; a 100G speed on lane 3 does not wipe th
 test('checker round 2 (1): the diagnose "apply" breakout moves the head\'s config onto lane 1 on EOS, as typing the speed does',()=>{
  let b=board([dev('switch','x','X1','arista-7050cx3-32s'),dev('server','s','S1','r760')]);
  b=typeCfg(b,['interface Ethernet1/1','description uplink','no switchport','ip address 10.0.0.1/31']).b;assert.equal(b.devices[0].net?.ifaces?.Fo1?.ip,'10.0.0.1');
- const r=plugCable(b,{device:'s',port:'Fo1'},{device:'x',port:'Fo1'},'qsfp28-4x25g-dac' as CableType);assert.ok(r.board,r.reason);b=r.board!;
+ const r=plugCable(b,{device:'s',port:'Fo1'},{device:'x',port:'Fo1'},'qsfp28-4x25g-dac' as CableType,true);assert.ok(r.board,r.reason);b=r.board!; /* by hand: the switch is not configured yet */
  const g={kind:'linkUp' as const,a:{device:'s',port:'Fo1'},b:{device:'x'}};const dg=diagnoseGoal(b,undefined,g);const f=dg.faults.find(x=>/breakout/.test(x.title));assert.ok(f?.fix?.apply,JSON.stringify(dg.faults.map(x=>x.title)));
  const ap=f!.fix!.apply!(b);const x=ap.devices.find(d=>d.id==='x')!;assert.equal(bo(ap).Fo1?.legs,4);assert.equal(x.net?.ifaces?.['Fo1/1']?.ip,'10.0.0.1');assert.equal(x.net?.ifaces?.Fo1,undefined);
  assert.match(runningConfig(x),/interface Ethernet1\/1\n description uplink\n speed forced 25gfull\n no switchport\n ip address 10\.0\.0\.1\/31/);

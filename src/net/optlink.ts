@@ -7,25 +7,25 @@
    Teaching-grade defaults modelled on IEEE 802.3 and vendor guides, not a certification reference. */
 import type {Board,Cable,Device} from '../board.ts';
 import {portDisplayName} from '../portNames.ts';
-import {portOptic,cageClass,BREAKOUT,breakoutHead} from '../cabling.ts';
+import {portOptic,cageClass,BREAKOUT,breakoutHead,breakoutWant,cableLegRate} from '../cabling.ts';
 import {QSFP_OPTICS,SFP_OPTICS,isQsfpOptic,isSfpOptic} from '../optics.ts';
 import {slotModule,vendorCheck,moduleByPn,opticType} from '../opticsCatalog.ts';
 import {panelSpec} from '../panels.ts';
 import {flavorOf} from '../cli/common.ts';
 import {portMaxRate} from '../portTelemetry.ts';
 import {setOpticRateHook} from '../hardware.ts';
-import {cageLanes,eosBreakoutLines} from '../cageLanes.ts';
+import {cageLanes,eosBreakoutLines,moveLaneConfig} from '../cageLanes.ts';
 import {physicalPortForSlot} from '../physicalPorts.ts';
 import type {PhysIssue} from './phys.ts';
 
 type End={dev:Device;port:string};
 export type FecMode='none'|'fc'|'rs'|'rs544';
 export const FEC_LABEL:Record<FecMode,string>={none:'off',fc:'FC-FEC / BASE-R (CL74)',rs:'RS-FEC RS(528,514) (CL91/CL108)',rs544:'RS-FEC RS(544,514) "KP4" (CL119)'};
-const PAM4_100=new Set(['DR1','FR1','LR1']);
+const PAM4_100=/^(DR1|FR1|LR1|DR4-BO|X?DR4P?-(400|800)|DR4-400R|DR8-800R?|2xDR4-800R?|SR4-400|VR4-400|2x[SV]R4-800|[SV]R8-800)$/; /* 100G lanes: the single-lambda modules, and one lane of a 400G/800G parallel module */
 /** Default FEC of a PMD at a lane rate: what `fec auto` resolves to, and whether the PMD's error budget needs it. */
 export function fecDefault(optic:string|undefined,rateMbps:number,cable?:Cable,lengthM=2):{mode:FecMode;required:boolean;why:string}{const o=String(optic??''),g=rateMbps/1000,t=String(cable?.type??'');
  const twinax=/dac|cr|twinax/i.test(t)||/^DAC/.test(o);
- if(g>=200||g===50||PAM4_100.has(o)||/^DR4-BO$/.test(o))return {mode:'rs544',required:true,why:`${g}G${PAM4_100.has(o)?` ${o}`:''} uses PAM4 lanes: RS(544,514) "KP4" FEC (IEEE 802.3 cl119/cl91) is mandatory`};
+ if(g>=200||g===50||PAM4_100.test(o))return {mode:'rs544',required:true,why:`${g}G${PAM4_100.test(o)?` ${o}`:''} uses PAM4 lanes: RS(544,514) "KP4" FEC (IEEE 802.3 cl119/cl91) is mandatory`};
  if(g>=100){if(o==='LR4'||o==='LR4-40')return {mode:'none',required:false,why:'100GBASE-LR4 meets its BER without FEC (off by default; RS-FEC optional)'};
   return {mode:'rs',required:true,why:`100G ${twinax?'CR4 twinax':o||'4-lane NRZ'}: RS(528,514) FEC (cl91) is required by the PMD`};}
  if(g>=40)return {mode:'none',required:false,why:'40G (4 × 10G NRZ) runs without FEC'};
@@ -34,7 +34,7 @@ export function fecDefault(optic:string|undefined,rateMbps:number,cable?:Cable,l
  return {mode:'none',required:false,why:'10G and slower: no FEC'};}
 /** Effective FEC on a port: explicit config wins (`fec rs|fc|off`; `rs` on a PAM4 port means KP4), else the PMD default. */
 export function fecEffective(d:Device,port:string,rateMbps:number,cable?:Cable,lengthM?:number):{mode:FecMode;configured:'auto'|'off'|'rs'|'fc';required:boolean;why:string}{
- const f=String((d.net?.ifaces?.[port] as {fec?:string}|undefined)?.fec??'auto');const def=fecDefault(portOptic(d,port),rateMbps,cable,lengthM);
+ const f=String((d.net?.ifaces?.[port] as {fec?:string}|undefined)?.fec??'auto');const def=fecDefault(portOptic(d,port.replace(/\/\d$/,'')),rateMbps,cable,lengthM); /* a lane ('Fo1/2') runs the FEC of the module in its cage */
  const cfg=f==='none'||f==='off'?'off':f==='rs'||f==='rs-fec'||f==='cl91'||f==='cl108'||f==='kp4'?'rs':f==='fc'||f==='fc-fec'||f==='cl74'||f==='base-r'?'fc':'auto';
  const mode:FecMode=cfg==='auto'?def.mode:cfg==='off'?'none':cfg==='fc'?'fc':def.mode==='rs544'?'rs544':'rs';return {mode,configured:cfg,required:def.required,why:def.why};}
 
@@ -47,6 +47,28 @@ export function breakoutCommand(d:Device,port:string,legs:number,legGbps:number)
 /** Platforms that keep a QSFP head as one port until breakout is configured. */
 const BREAKOUT_CFG=new Set(['nxos','eos','ios','junos','nvue','cumulus','sonic']); /* NX-OS, EOS, Catalyst hw-module breakout, Junos channel-speed, NVUE/SONiC breakout: all store net.breakout[head] */
 const BREAKOUT_OPTIC:Record<string,{legs:number;legGbps:number}>={'SR4-BO':{legs:4,legGbps:25},'DR4-BO':{legs:4,legGbps:100}};
+
+/** Automatic cabling also sets the fast port to breakout mode, as the technician would (Manual leaves that to the learner). */
+export function withBreakoutMode(b:Board,c:Cable):{board:Board;what:string}|undefined{
+ const w=breakoutWant(b,c),d=w&&b.devices.find(x=>x.id===w.head.device);if(!w||!d||!BREAKOUT_CFG.has(String(flavorOf(d))))return;
+ const set=(d.net as {breakout?:Record<string,{legs:number;speed:string}>}|undefined)?.breakout?.[w.head.port],at=(e:{device:string;port:string})=>e.device===w.head.device&&e.port===w.head.port;
+ if(set&&(set.legs===w.legs&&(flavorOf(d)==='ios'||String(set.speed).toLowerCase()===`${w.legG}g`)||b.cables.some(x=>x!==c&&(at(x.a)||at(x.b)))))return; /* already right, or other legs are using it */
+ const p=w.head.port,net=structuredClone(d.net??{}) as {ifaces?:Record<string,object>;breakout?:Record<string,{legs:number;speed:string}>};net.breakout={...net.breakout,[p]:{legs:w.legs,speed:`${w.legG}g`}};
+ const moved=flavorOf(d)==='eos'&&!set?moveLaneConfig(net,d,p,`${p}/1`):{}; /* EOS keeps the port's config on lane 1 */
+ return {board:{...b,devices:b.devices.map(x=>x.id===d.id?{...x,...moved,net:net as Device['net']}:x)},what:`${w.legs} × ${w.legG}G breakout mode on ${d.name} ${portDisplayName(d,p)}`};
+}
+
+/** The way back: a whole-port cable goes into a port that is still split, so automatic cabling joins its lanes again. A run into a patch
+    panel is left alone: a breakout cassette behind it may still need the split. */
+export function withWholePort(b:Board,c:Cable):{board:Board;what:string[]}|undefined{
+ if(!c.type||BREAKOUT[c.type]||[c.a,c.b].some(e=>b.devices.find(x=>x.id===e.device)?.kind==='patch'))return;
+ let next=b;const what:string[]=[];
+ for(const e of [c.a,c.b]){const d=next.devices.find(x=>x.id===e.device);if(!d||!(d.net as {breakout?:Record<string,unknown>}|undefined)?.breakout?.[e.port])continue;
+  const net=structuredClone(d.net!) as {ifaces?:Record<string,object>;breakout?:Record<string,unknown>};delete net.breakout![e.port];if(!Object.keys(net.breakout!).length)delete net.breakout;
+  const moved=flavorOf(d)==='eos'?moveLaneConfig(net,d,`${e.port}/1`,e.port):{};
+  next={...next,devices:next.devices.map(x=>x.id===d.id?{...x,...moved,net:net as Device['net']}:x)};what.push(`breakout mode off on ${d.name} ${portDisplayName(next.devices.find(x=>x.id===d.id)!,e.port)}`);}
+ return what.length?{board:next,what}:undefined;
+}
 
 /** Power class a cage supplies by default (W); datasheets with high-power ports override via spec.optics.maxPortPowerW. */
 const CAGE_W:Record<string,number>={SFP:1.5,'SFP+':2.5,SFP28:2.5,SFP56:3.5,'QSFP+':3.5,QSFP28:5.5,QSFP56:10,'QSFP-DD':20,OSFP:30,OSFP1600:40};
@@ -102,7 +124,7 @@ export function opticLinkIssues(b:Board,a:End,z:End,c:Cable,speedMbps:number,len
  const req=breakoutRequirement(b,c,a,z);
  if(req&&BREAKOUT_CFG.has(String(flavorOf(req.e.dev)))){const headPort=req.e.port.split('/')[0];const H:End={dev:req.e.dev,port:headPort};const conf=((req.e.dev.net as {breakout?:Record<string,{legs:number;speed:string}>}|undefined)?.breakout)?.[headPort];const want=`${req.leg}g`;
   if(!conf)out.push({kind:'breakout',severity:'error',device:req.e.dev.id,port:headPort,peer:(req.e===a?z:a).dev.id,cable:c.id,down:true,title:`${nm(H)} is not configured for breakout (${req.legs} × ${req.leg}G)`,detail:`A ${req.legs}-way breakout is fitted, but the port still runs as one ${req.legs*req.leg}G interface, so the legs never come up. Configure: ${breakoutCommand(req.e.dev,headPort,req.legs,req.leg)}.`,log:`%ETHPORT-5-IF_DOWN_LINK_FAILURE: Interface ${portDisplayName(req.e.dev,headPort,'cli')} is down (Link not connected: breakout cable on a non-breakout port)`});
-  else if(conf.legs!==req.legs||String(conf.speed).toLowerCase()!==want)out.push({kind:'breakout',severity:'error',device:req.e.dev.id,port:headPort,peer:(req.e===a?z:a).dev.id,cable:c.id,down:true,title:`Breakout mode on ${nm(H)} is ${conf.legs} × ${conf.speed}, the cable is ${req.legs} × ${req.leg}G`,detail:`The configured lanes do not match the fitted breakout. Configure: ${breakoutCommand(req.e.dev,headPort,req.legs,req.leg)}.`,log:`%ETHPORT-5-IF_DOWN_LINK_FAILURE: Interface ${portDisplayName(req.e.dev,headPort,'cli')} is down (breakout mode mismatch)`});}
+  else if(conf.legs!==req.legs||(flavorOf(req.e.dev)!=='ios'&&String(conf.speed).toLowerCase()!==want)/* Catalyst `hw-module breakout` names no speed: the module sets it */)out.push({kind:'breakout',severity:'error',device:req.e.dev.id,port:headPort,peer:(req.e===a?z:a).dev.id,cable:c.id,down:true,title:`Breakout mode on ${nm(H)} is ${conf.legs} × ${conf.speed}, the cable is ${req.legs} × ${req.leg}G`,detail:`The configured lanes do not match the fitted breakout. Configure: ${breakoutCommand(req.e.dev,headPort,req.legs,req.leg)}.`,log:`%ETHPORT-5-IF_DOWN_LINK_FAILURE: Interface ${portDisplayName(req.e.dev,headPort,'cli')} is down (breakout mode mismatch)`});}
  // ---- FEC (25G and faster), per PMD
  if(speedMbps>=25000){const fa=fecEffective(a.dev,a.port,speedMbps,c,lengthM),fz=fecEffective(z.dev,z.port,speedMbps,c,lengthM);
   if(fa.mode!==fz.mode)out.push({kind:'fec',severity:'error',device:a.dev.id,port:a.port,peer:z.dev.id,cable:c.id,down:true,title:`FEC mismatch on ${nm(a)} ↔ ${nm(z)}`,detail:`${a.dev.name} runs ${FEC_LABEL[fa.mode]}${fa.configured==='auto'?' (auto)':''}, ${z.dev.name} runs ${FEC_LABEL[fz.mode]}${fz.configured==='auto'?' (auto)':''}: the receivers cannot find alignment markers, so the PCS never locks and the link stays down. ${fa.why}.`,log:`%ETHPORT-5-IF_DOWN_LINK_FAILURE: Interface ${a.port} is down (Link failure: FEC mismatch)`});
@@ -123,7 +145,7 @@ export function opticRates(o:string,cageMbps:number,pn?:string):number[]|undefin
  const q=isQsfpOptic(o)?(QSFP_OPTICS[o as keyof typeof QSFP_OPTICS] as {rate?:number}|undefined)?.rate:undefined;return q?[q*1000]:undefined;}
 /** The line rate a direct link negotiates (the slower end's configured or maximum rate) and whether an end's optic cannot run it. */
 export function opticRateProblem(b:Board,c:Cable):string|undefined{if(!(c.media==='fiber'||/sfp|qsfp|osfp/i.test(String(c.type??''))))return;
- const A=b.devices.find(d=>d.id===c.a.device),Z=b.devices.find(d=>d.id===c.b.device);if(!A||!Z||A.kind==='patch'||Z.kind==='patch')return;
+ const A=b.devices.find(d=>d.id===c.a.device),Z=b.devices.find(d=>d.id===c.b.device);if(!A||!Z||A.kind==='patch'||Z.kind==='patch'||cableLegRate(b,c))return; /* a breakout: each lane has its own rate (cabling.ts checks the leg) */
  const sp=(d:Device,p:string)=>{const s=d.net?.ifaces?.[p]?.speed;if(s&&s!=='auto')return Number(s);try{return portMaxRate(d,p)||1000;}catch{return 1000;}};
  const speed=Math.min(sp(A,c.a.port),sp(Z,c.b.port));const g=(m:number)=>m>=1000?`${m/1000} Gb/s`:`${m} Mb/s`;
  for(const [d,p] of [[A,c.a.port],[Z,c.b.port]] as const){if(/\/\d$/.test(p))continue;const r=opticRates(String(portOptic(d,p)??''),portMaxRate(d,p),(d as {opticPn?:Record<string,string>}).opticPn?.[p]);if(r&&!r.includes(speed))return `${d.name} ${portDisplayName(d,p)}: the ${r.map(g).join(' / ')} optic cannot run at ${g(speed)} — no common rate with the far end (link down).`;}
@@ -133,5 +155,5 @@ export function breakoutRequirement(b:Board,c:Cable,a?:End,z?:End):{e:End;legs:n
  const A=a??{dev:b.devices.find(d=>d.id===c.a.device)!,port:c.a.port},Z=z??{dev:b.devices.find(d=>d.id===c.b.device)!,port:c.b.port};if(!A.dev||!Z.dev)return;
  const bo=c.type?BREAKOUT[c.type]:undefined;const head=bo?breakoutHead(b,c):undefined;
  const optBo=[A,Z].map(e=>({e,spec:BREAKOUT_OPTIC[String(portOptic(e.dev,e.port))]})).find(x=>x.spec);
- return bo&&head?{e:head.device===A.dev.id&&head.port===A.port?A:Z,legs:bo.legs,leg:bo.legRate}:optBo?{e:optBo.e,legs:optBo.spec.legs,leg:optBo.spec.legGbps}:undefined;}
+ return bo&&head?{e:head.device===A.dev.id&&head.port===A.port.replace(/\/\d$/,'')?A:Z,legs:bo.legs,leg:cableLegRate(b,c)??bo.legRate}:optBo?{e:optBo.e,legs:optBo.spec.legs,leg:optBo.spec.legGbps}:undefined;}
 setOpticRateHook(opticRateProblem);

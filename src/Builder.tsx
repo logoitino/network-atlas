@@ -3332,7 +3332,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     </div>
  </>;
  live.current={connecting,view,multi,pick,toolMode,cam2d,board,pendingCable,autoCable,showChassis,toolTap,selectOnCanvas,shift,removeById,point,onCtx,anchorFromDom,portTap,cablePortClick,routeDragStart,mapCableDrag,openLink,cordCarry,seatHeld};
- const farRef=useRef<number|undefined>(undefined),farTier=zoomTier(kScale,farRef.current,[.45]);farRef.current=farTier;
+ const farRef=useRef<number|undefined>(undefined),farTier=zoomTier(kScale,farRef.current,[.4]); /* was .45: a dozen devices fitted beside the docked tray land right there, so their ports were drawn or not by chance */farRef.current=farTier;
  // v36: the rack elevation gets a far tier too — at fit on big pods (GB300: ~0.25 px per mm) each device is one cached
  // silhouette with its linked jacks (≈4 nodes instead of ~200); faceplates, port targets and LEDs come back as you zoom in
  const dcFarRef=useRef<number|undefined>(undefined),dcFarTier=zoomTier(kScale,dcFarRef.current,[.3]);dcFarRef.current=dcFarTier;
@@ -4199,7 +4199,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
        <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>replace(unoverlap(stackStarter()),'Loaded a 3-switch stack and 2-server stack across Network Builder and Data Center.')}>Load stacked lab &amp; rack</button>
        {(board.devices.length>0||board.racks.length>0)&&<button className="danger-btn" onClick={()=>replace(blank(),'Cleared workspace. Ctrl+Z (or File ▸ Restore previous workspace) brings it back.','new')}>Clear workspace</button>}
        <button onClick={exportBoard}>Download layout</button>
-       <label>Open layout JSON<input type="file" accept=".json,application/json" onChange={async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;const n=++ticket.current;setFile(null);try{if(f.size>4_000_000)throw new Error('Layout is larger than 4 MB.');const next=parseBoard(await f.text());if(n!==ticket.current)return;setFile(next);setFileMessage(`${next.devices.length} devices, ${next.racks.length} racks. Apply to replace this local workspace.`);}catch(err){if(n===ticket.current)setFileMessage(err instanceof Error?err.message:'Unable to read layout.');}}}/></label>
+       <label>Open layout JSON<input type="file" accept=".json,application/json" onChange={async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;const n=++ticket.current;setFile(null);try{if(f.size>6_000_000)throw new Error('Layout is larger than 6 MB.');const next=parseProjectFile(await f.text(),f.name).board; /* reads what Download layout saves, and a plain layout */if(n!==ticket.current)return;setFile(next);setFileMessage(`${next.devices.length} devices, ${next.racks.length} racks. Apply to replace this local workspace.`);}catch(err){if(n===ticket.current)setFileMessage(err instanceof Error?err.message:'Unable to read layout.');}}}/></label>
        <p className="fine" aria-live="polite">{fileMessage}</p>
        {file&&<button onClick={()=>replace(file,'Imported layout. No data was sent from the browser.','open')}>Apply imported layout</button>}
       </details>

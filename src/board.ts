@@ -6,7 +6,7 @@ import {parsePlanBook,type PlanBook} from './plans/types.ts';
 import {isReference,references,isApplianceModel,modelUnits,modelMount,type Reference,type ApplianceModel} from './references.ts';
 import {MODULE_BAYS,META_SLOTS,MODEL_SLOTS,panelSlots,type RackStandard} from './panels.ts';
 import {isOptic,hasDualPsu,linkDetail,type OpticKind} from './hardware.ts';
-import {CABLE_TYPES,cableIssue,cableTypeIsValid,type CableType} from './cabling.ts';
+import {breakoutWant,CABLE_TYPES,cableIssue,cableTypeIsValid,type CableType} from './cabling.ts';
 export {CABLE_TYPES,cableIssue,cableTypeIsValid,cableTypesForPair,cableTypeProblem,cableCompatibilityProblem,cableLabel,cableMaterial,type CableType} from './cabling.ts';
 export {endpointConnectorText} from './physicalPorts.ts';
 import {physicalPortForSlot} from './physicalPorts.ts';
@@ -190,7 +190,7 @@ function parseHw(v:unknown,dev:string):HwState{
     implied seated explicitly (src/opticsSeat.ts), so old saves link exactly as they did. */
 export function parseBoard(raw:string):Board{return seatCabledOptics(parseBoardRaw(raw));}
 /** What the layout migrations need to know about today's faceplates. */
-export const migrateResolve:Resolve={connector:(d:Record<string,any>,p:string)=>{try{return physicalPortForSlot(d as Device,p)?.connector;}catch{return undefined;}},units:(d:Record<string,any>)=>{try{return deviceUnits(d as Device);}catch{return 0;}}};
+export const migrateResolve:Resolve={connector:(d:Record<string,any>,p:string)=>{try{return physicalPortForSlot(d as Device,p)?.connector;}catch{return undefined;}},split:(j:Record<string,any>,c:Record<string,any>)=>{try{const w=breakoutWant(j as Board,c as Cable);return w&&{device:w.head.device,port:w.head.port,legs:w.legs,speed:`${w.legG}g`};}catch{return undefined;}},units:(d:Record<string,any>)=>{try{return deviceUnits(d as Device);}catch{return 0;}}};
 function parseBoardRaw(raw:string):Board{
  if(typeof raw!=='string'||!raw.trim())fail('The layout file is empty.');
  if(raw.length>MAX_LAYOUT_BYTES)fail(`Layout is ${(raw.length/1e6).toFixed(1)} MB; the limit is ${MAX_LAYOUT_BYTES/1e6} MB.`);

@@ -125,7 +125,7 @@ with sync_playwright() as p:
     }''')
     page.mouse.click(dg_pt['x'], dg_pt['y'])
     page.wait_for_timeout(200)
-    expect(page.locator('svg.diagram-svg [data-cable-id] line[stroke="#1677ff"][stroke-opacity="0.28"]')).to_have_count(1)
+    expect(page.locator('svg.diagram-svg [data-cable-id][aria-pressed="true"] line[stroke="#1677ff"]')).to_have_count(1)  # the wide halo, whatever its exact opacity
     expect(page.get_by_role('toolbar', name='Manage selected cable')).to_be_visible()
     page.keyboard.press('Delete')
     page.wait_for_timeout(250)

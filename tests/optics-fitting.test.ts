@@ -13,7 +13,7 @@ import {buildHowTo,howToCards} from '../src/learn/howtos.ts';
 import {defaultRequest,planNetwork} from '../src/planner/index.ts';
 import {buildGuideHowTo} from '../src/ui/buildGuideHowTo.ts';
 import {learnerCables} from '../src/ui/optics/byHand.ts';
-import {fecDefault} from '../src/net/optlink.ts';
+import {fecDefault,withBreakoutMode} from '../src/net/optlink.ts';
 import {linkStateOf} from '../src/net/topology.ts';
 import {physicalPortForSlot} from '../src/physicalPorts.ts';
 import {portView} from '../src/portView.ts';
@@ -50,7 +50,7 @@ test('v72: whatever the picker offers with a known far end, the link engine then
  const models=['c9300-48p','c9500-48y4c','c9500-32c','ms120-48lp','arista-7060dx4-32','sn5600','qfx10002-72q','ciena-8112','arista-7050cx4-24d8'],ds=models.map((m,i)=>dev(`d${i}`,'switch',m,i*200,0,{modelKey:m as never}));ds.push(dev('pa','firewall','PA',0,300,{modelKey:'pa-3220'}),dev('srv','server','SRV',300,300,{modelKey:'r660'}));
  const b=board(ds),cages=ds.flatMap(d=>{const by=new Map<string,string>();for(const p of ports(d)){const c=cageOf(d,p);if(c&&!by.has(c+(/HSCI/.test(p)?p:'')))by.set(c,p);}return [...by.values()].map(p=>F(d.id,p));});let n=0,none=0;
  for(const a of cages)for(const z of cages){if(a.device===z.device)continue;const o=moduleOptions(b,a,{peer:z});if(!o.fits.length){none++;assert.ok(o.ruledOut.length&&o.ruledOut.every(x=>x.why),'says why');}
-  for(const x of o.fits){n++;const cable=cableForModule(x.kind)!;if(isCableEnd(x.kind)){const r=manualPlug(b,a,z,cable);assert.ok(r.board,`${x.kind} ${a.device}/${a.port} to ${z.device}/${z.port}: ${r.reason}`);continue;}
+  for(const x of o.fits){n++;const cable=x.cable!;if(isCableEnd(x.kind)){const r=manualPlug(b,a,z,cable);assert.ok(r.board,`${x.kind} ${a.device}/${a.port} to ${z.device}/${z.port}: ${r.reason}`);continue;}
    const s=seat(b,a.device,a.port,x.kind),far=moduleOptions(s,z,{peer:a,type:cable}).fits;assert.ok(far.length,`${x.kind} at ${a.device}/${a.port}: the far end ${z.device}/${z.port} has a match`);
    const r=manualPlug(seat(s,z.device,z.port,far[0].kind),a,z,cable);assert.ok(r.board,`${x.kind} + ${far[0].kind}: ${r.reason}`);}}
  assert.ok(n>300&&none>0,`${n} offers, ${none} pairs with nothing to offer`);
@@ -61,9 +61,9 @@ test('v72: breakout harnesses work by hand from either end, and restored legs ta
  for(const [h,l,t,hk,lk] of [[F('sw','Fo45'),F('s1','Fo1'),'mpo12-lc-harness-om4','SR4-BO','SR'],[F('dd','Fo1'),F('q','Fo1'),'mpo12-lc-harness-os2','DR4-BO','DR1']] as const)for(const [a,z,ak,zk] of [[h,l,hk,lk],[l,h,lk,hk]] as const){
   const s=seat(b,a.device,a.port,ak),need=fitNeed(s,z,t,a);assert.equal(need?.want,zk,`${ak}: the other end needs ${zk}`);assert.equal(moduleOptions(s,z,{type:t,peer:a}).fits[0]?.kind,zk);assert.ok(moduleOptions(s,z,{peer:a}).fits.some(o=>o.kind===zk),'also without the harness in hand');assert.equal(linkCable(s,zk,a),t);
   assert.ok(manualPlug(seat(s,z.device,z.port,zk),a,z,t).board);assert.ok(moduleOptions(b,a,{type:t,peer:z}).fits.some(o=>o.kind===ak));}
- /* 100G SR4 lanes are 25G: never suggested toward a 10G port, from either end */
+ /* 100G SR4 lanes run at 25G: a 10G port gets the 40G SR4, whose lanes run at 10G, from either end */
  const t10=dev('t10','switch','T10',900,0,{modelKey:'c9300-48p'}),wb=board([...b.devices,t10,dev('q56','switch','Q56',900,300,{modelKey:'arista-7050cx4-24d8'})]);
- for(const q of [F('sw','Fo45'),F('q56','Fo1'),F('dd','Fo1')]){assert.equal(moduleOptions(wb,q,{peer:F('t10','Fo1')}).fits.length,0);assert.equal(moduleOptions(wb,F('t10','Fo1'),{peer:q}).fits.length,0);}
+ for(const q of [F('sw','Fo45'),F('q56','Fo1'),F('dd','Fo1')]){const o=moduleOptions(wb,q,{peer:F('t10','Fo1')});assert.deepEqual(o.fits.map(x=>x.kind),['SR4-40']);assert.equal(o.fits[0].cable,'mpo12-lc-harness-om4');assert.match(whyFirst(o),/breakout mode/);assert.deepEqual(moduleOptions(wb,F('t10','Fo1'),{peer:q}).fits.map(x=>x.kind),['SR']);}
  assert.equal(moduleOptions(wb,F('sw','Fo45'),{peer:F('s1','Fo1')}).fits.some(o=>o.kind==='SR4-BO'),true);
  let x=b;for(const i of [1,2,3,4])x=plugCable(x,F('sw','Fo45'),F(`s${i}`,'Fo1'),'qsfp28-4x25g-dac').board!;
  const {board:open,taken}=takeApart(x,x.cables);let y=open;for(const i of [1,3])y=manualPlug(y,F('sw','Fo45'),F(`s${i}`,'Fo1'),'qsfp28-4x25g-dac').board!;
@@ -84,8 +84,8 @@ test('v72: the first suggestion always ends in a working link: every maker and c
  for(const [kind,list] of Object.entries(applianceModels) as [Kind,{key:string;brand:string}[]][])for(const m of list){if(kind==='patch')continue;const d=dev('x',kind,'X',0,0,{modelKey:m.key as never}),seen=new Set<string>();
   for(const p of ports(d)){const c=cageOf(d,p);if(!c||seen.has(c)||seatedModule(d,p)!=='empty')continue;seen.add(c);const k=`${m.brand}|${c}|${physicalPortForSlot(d,p)?.opticalRates?.join()}`;if(!reps.has(k))reps.set(k,{kind,key:m.key,p});}}
  let n=0;for(const m of [undefined,400,10000,80000])for(const x of reps.values())for(const y of reps.values()){const b=board([dev('a',x.kind,'A',0,0,{modelKey:x.key as never}),dev('z',y.kind,'Z',60,0,{modelKey:y.key as never})]),a=F('a',x.p),z=F('z',y.p),o=moduleOptions(b,a,{peer:z,distanceM:m}).fits[0];if(!o)continue;n++;
-  if(m===80000&&/^(ZR4|ZR-800)$/.test(o.kind))continue; /* no light left at their very limit in the lab; the picker says to check it */
-  let r;if(isCableEnd(o.kind))r=manualPlug(b,a,z,o.cable!);else{const s=seat(b,'a',x.p,o.kind),t=linkCable(s,o.kind,z)!;r=manualPlug(seat(s,'z',y.p,moduleOptions(s,z,{peer:a,type:t}).fits[0].kind),a,z,t);}
+  let r;if(isCableEnd(o.kind))r=manualPlug(b,a,z,o.cable!);else{const s=seat(b,'a',x.p,o.kind),t=o.cable!;r=manualPlug(seat(s,'z',y.p,moduleOptions(s,z,{peer:a,type:t}).fits[0].kind),a,z,t);}
+  if(r.board)r.board=withBreakoutMode(r.board,r.board.cables[0])?.board??r.board; /* a split also needs breakout mode: the picker says so */
   const st=r.board&&linkStateOf(m?{...r.board,cables:r.board.cables.map(c=>({...c,lengthM:m}))}:r.board,r.board.cables[0].id);assert.ok(st?.up,`${m??'no'} m, ${x.key} ${x.p} to ${y.key} ${y.p}: ${o.name}: ${st?.reason??r.reason}`);}
  assert.ok(n>3500,`${n} pairs`);
  const lr=seat(two(),'sw1','Fo1','LR');assert.equal(moduleOptions(lr,F('sw2','Fo1'),{peer:F('sw1','Fo1')}).fits[0].kind,'LR','the far end gets the same module, not a shorter one');

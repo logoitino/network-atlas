@@ -8,7 +8,7 @@ import {cableLength as sharedCableLength} from '../path/lengths.ts';
    state (MAC/ARP caches) is passed in by the engine. */
 import type {Board,Device} from '../board.ts';
 import {at,ports as basePorts} from '../board.ts';
-import {BREAKOUT,breakoutHead,isSerialCable,serialDce} from '../cabling.ts';
+import {BREAKOUT,breakoutHead,cableLegRate,isSerialCable,serialDce} from '../cabling.ts';
 import {computeBgp,type BgpSession,type BgpPrefix} from './bgp.ts';
 import {computeLdp,lspTo,vrfBase,vrfOspf,vpnExchange,pickBest,vrfsOf,type VpnState,type VrfNode} from './l3vpn.ts';
 import {breakoutPortName} from '../references.ts';
@@ -23,7 +23,7 @@ const laneRev=new WeakMap<readonly unknown[],{devices:readonly unknown[];m:Map<s
 export function breakoutLanes(b:Board):Map<string,Map<string,string[]>>{const h=laneRev.get(b.cables);if(h&&h.devices===b.devices)return h.m;const m=breakoutLanesRaw(b);laneRev.set(b.cables,{devices:b.devices,m});return m;}
 function breakoutLanesRaw(b:Board):Map<string,Map<string,string[]>>{const m=new Map<string,Map<string,string[]>>();
  for(const c of b.cables){const bo=c.type?BREAKOUT[c.type]:undefined;if(!bo)continue;const h=breakoutHead(b,c);if(!h)continue;let dm=m.get(h.device);if(!dm)m.set(h.device,dm=new Map());
-  dm.set(h.port,Array.from({length:bo.legs},(_,i)=>`${h.port}/${i+1}`));LANE_RATE.set(h.device+'|'+h.port,bo.legRate);}
+  dm.set(h.port,Array.from({length:bo.legs},(_,i)=>`${h.port}/${i+1}`));LANE_RATE.set(h.device+'|'+h.port,cableLegRate(b,c)??bo.legRate);}
  // a parallel optic (SR4/DR4/SR8) whose MPO trunk lands on a breakout cassette's rear: each lane is its own interface
  const byId=new Map(b.devices.map(x=>[x.id,x] as [string,Device]));
  for(const c of b.cables){for(const [h,o] of [[c.a,c.b],[c.b,c.a]] as const){if(!/^Mpo\d+$/.test(o.port))continue;const hd=byId.get(h.device),od=byId.get(o.device);if(!hd||!od||hd.kind==='patch'||od.kind!=='patch')continue;
@@ -411,7 +411,7 @@ function* buildLinksSteps(b:Board):Generator<string,Link[],void>{
   const bo=c.type?BREAKOUT[c.type]:undefined,head=bo?breakoutHead(b,c):undefined;
   if(bo&&head){const lane=`${head.port}/${c.lane??1}`;for(const e of ends)if(e.dev.id===head.device&&e.port===head.port)e.port=lane;}
   if(fiberRep)fiberReports.set(c.id,fiberRep);
-  links.push({...(fiberRep?{fiber:fiberRep}:{}),id:c.id,cables:segs.map(s=>s.id),a:ends[0],b:ends[1],up:!bad&&!hw&&!fiberRep?.reason,reason:hw||(bad?bad.reason:fiberRep?.reason?fiberRep.reason:fiberRep&&fiberRep.marginDb<0.5?`${det[0].reason} Low optical margin through the cassettes (${fiberRep.marginDb} dB).`:det[0].reason),...(fiberRep&&!fiberRep.reason&&fiberRep.marginDb<0.5?{eff:0.97}:{}),speed:bo?bo.legRate*1000:bko?Math.min(spd(ends[0]),spd(ends[1])):Math.min(portSpeed(ends[0].dev,ends[0].port),portSpeed(ends[1].dev,ends[1].port),segs.length===1?boardCopperRate(b,c,ends[0].dev,ends[0].port,ends[1].dev,ends[1].port)?.mbps??Infinity:Infinity) /* twisted pair: NBASE-T down-shift by category and length */,stack:false});
+  links.push({...(fiberRep?{fiber:fiberRep}:{}),id:c.id,cables:segs.map(s=>s.id),a:ends[0],b:ends[1],up:!bad&&!hw&&!fiberRep?.reason,reason:hw||(bad?bad.reason:fiberRep?.reason?fiberRep.reason:fiberRep&&fiberRep.marginDb<0.5?`${det[0].reason} Low optical margin through the cassettes (${fiberRep.marginDb} dB).`:det[0].reason),...(fiberRep&&!fiberRep.reason&&fiberRep.marginDb<0.5?{eff:0.97}:{}),speed:bo?(cableLegRate(b,c)??bo.legRate)*1000:bko?Math.min(spd(ends[0]),spd(ends[1])):Math.min(portSpeed(ends[0].dev,ends[0].port),portSpeed(ends[1].dev,ends[1].port),segs.length===1?boardCopperRate(b,c,ends[0].dev,ends[0].port,ends[1].dev,ends[1].port)?.mbps??Infinity:Infinity) /* twisted pair: NBASE-T down-shift by category and length */,stack:false});
  }
  yield 'links: copper';
  // copper: category/length auto-negotiation (down-shift; >100 m no link)

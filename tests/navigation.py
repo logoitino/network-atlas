@@ -47,9 +47,15 @@ with sync_playwright() as p:
  page.mouse.move(cx,cy);page.mouse.down()
  for k in range(30):page.mouse.move(cx,cy-12*k)
  page.mouse.up();page.wait_for_timeout(1000);r=L.rig();assert r['cam'][1]>=-1e-3 and r['phi']<=1.56,r
+ # zoom: over bare floor the view closes in on what it already looks at; over a device it closes in on that device
+ near=lambda a,b:max(abs(p-q) for p,q in zip(a,b))<1e-3
  r0=L.rig()
- for _ in range(5):page.mouse.move(x+w*.62,y+h*.72);page.mouse.wheel(0,-240);page.wait_for_timeout(80)  # over the floor/gear: dolly toward the surface under the cursor
- page.wait_for_timeout(900);r1=L.rig();assert r1['dist']<r0['dist'] and r1['tgt']!=r0['tgt'] and r1['cam'][1]>0,(r0,r1)
+ for _ in range(2):page.mouse.move(x+w*.62,y+h*.72);page.mouse.wheel(0,-240);page.wait_for_timeout(80)
+ page.wait_for_timeout(900);r1=L.rig();assert r1['dist']<r0['dist'] and near(r1['tgt'],r0['tgt']) and r1['cam'][1]>0,(r0,r1)
+ pts=page.evaluate("(window.__atlas3dPorts?.()||[]).filter(p=>p.visible&&p.scene==='network')");assert pts,'sockets on screen'
+ far=max(pts,key=lambda p:abs(p['x']-cx))
+ for _ in range(2):page.mouse.move(far['x'],far['y']);page.mouse.wheel(0,-240);page.wait_for_timeout(80)
+ page.wait_for_timeout(900);r2=L.rig();assert r2['dist']<r1['dist'] and not near(r2['tgt'],r1['tgt']) and r2['cam'][1]>0,(r1,r2)
  page.evaluate("()=>{const r=(window.__atlasRigs||[]).filter(x=>x.dom.isConnected&&x.dom.offsetParent!==null).at(-1);r.dom.focus()}")
  t0=L.rig()['theta']
  for k in ['ArrowRight','ArrowRight','ArrowUp']:page.keyboard.press(k);page.wait_for_timeout(120)
