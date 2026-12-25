@@ -1,10 +1,12 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-25 by Metamate (day-8 OCP/NVIDIA device quality, released). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
+_Last updated: 2026-12-25 by Metamate (v73 breakouts, light levels and saves that reopen, released). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
 
-**LIVE NOW:** artifact version 41, SHA-256 `2de234e60ee78986dc201b79a2553d1a887fc0ce48a0e447717b29d242a6dfeb`, built from `8e4ccf6` (day 8). Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+**LIVE NOW:** artifact version 42, SHA-256 `6cddb574d067a7a1220c715cb39202086e4bd660120ae3034d81497a2e6b8afd` (v73; the commit that holds this line changes notes only). Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
 
 **Dec 25 · v73: breakouts, light at rated reach, five browser tests (Ian: "Let's fix them"):**
+- **Proof:** independent checker GO in round 4 on `2e29941`; 2,564/2,564 unit tests; 94 of 98 browser scripts (`bigworld`, `zoom`, `camera3d`, `cli-direct-terminal` fail there and on the version before).
+- **Open:** on a Ciena 8112, after a 10G split the next MPO trunk in that port runs at 40G; after a 40G link it does so on every brand. Choose the module again to get 100G.
 - **Breakout speed:** `breakoutLegRate` / `cableLegRate` (`src/cabling.ts`) are the only place that decides it: the module in the fast cage does. Use `cableLegRate`, never `BREAKOUT[...].legRate`, for a cable on a board. `fitBreakoutHead` (`src/liveGuide.ts`) picks 40G SR4 or 100G SR4 from the far port's speed.
 - **Breakout mode:** `breakoutRequirement` compared a lane name with the port name, so it blamed the slow end. `plugCable` now sets the mode through `withBreakoutMode`; its `byHand` argument (used by `manualPlug`) leaves the switch alone. `withWholePort` clears the mode when a normal cable goes in, and `clearSplitModule` takes out the 40G SR4 a 10G split left behind, so any order of use works. Tests that need an unconfigured port pass `true`.
 - **Light:** `spanAmplified` / `UNAMPLIFIED_DB` (`src/optics.ts`) for coherent modules; `fibreDbPerKm` in `src/dc/catalog.ts` where a reach is rated on better fiber; `opticOf` takes the link speed. `modulesPair` moved to `src/cabling.ts` and also decides the received light in `portStat`.
@@ -261,7 +263,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate (v73) | 2026-12-25 | `src/cabling.ts`, `src/liveGuide.ts`, `src/boardMigrate.ts` (`LAYOUT_REV` 4), `src/net/{optlink,phys,topology}.ts`, `src/portTelemetry.ts`, `src/path/budget.ts`, `tests/{cable-ux,builder,navigation,diagram,portcard}.py` | Breakout speeds, light levels at rated reach, five failing browser tests |
+| _(none)_ | — | — | — |
 
 ## Where to continue
 
