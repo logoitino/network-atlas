@@ -282,7 +282,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate day-9 run | 2026-12-26 | `src/specs/other.ts`, `src/specs/nvidia.ts`, `src/panels.ts`, `src/boardMigrate.ts`, `tests/device-quality-day9.*`, `docs/PERFECTED.json`, `HANDOFF.md` | Day-9 ai-compute-power quality (8 devices) |
+| Metamate day-9 run | 2026-12-26 | `src/specs/other.ts`, `src/specs/nvidia.ts`, `src/panels.ts`, `src/boardMigrate.ts`, `tests/device-quality-day9.*`, `HANDOFF.md` | Day-9 ai-compute-power quality (8 devices) |
 
 ## Where to continue
 
