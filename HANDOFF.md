@@ -1,10 +1,12 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-25 by Metamate (v73 breakouts, light levels and saves that reopen, released). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
+_Last updated: 2026-12-25 by Metamate (v75 breakout mode, with v74, released). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
 
-**LIVE NOW:** artifact version 42, SHA-256 `6cddb574d067a7a1220c715cb39202086e4bd660120ae3034d81497a2e6b8afd` (v73; the commit that holds this line changes notes only). Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+**LIVE NOW:** artifact version 43, SHA-256 `942490aab0eb27a0a73d08abcdf86fd367d106b66ac44f6b2854cdc47efc733f` (v75 with v74; the commit that holds this line changes notes only). Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
 
 **Dec 25 · v75: breakout mode and the cable must agree (Ian: "Let's do it"):**
+- **Proof:** independent checker, last round on `98eed62` with its one-line NVUE fix pre-approved, which is exactly what `4b14234` adds; 2,573/2,573 unit tests; 98 of 98 browser scripts on `4b14234`, the first time all pass.
+- **Open:** on the SN5600 the `interface-breakout` helper types `breakout 4x`, which the lab reads as 4 × 200G on an 800G port (the hint shown for the port, `4x100G`, is right); a setting on one lane (`nv set interface swp3s1 …`) is refused there. Both are older than v74.
 - **`src/portUse.ts` is the one rule** for how a cabled port is used: split (legs × Gb/s), whole, or not known yet. The link verdict (`opticLinkIssues`), Automatic (`withPortModes`, `withPanelModes`), the lane list (`breakoutLanesRaw`) and the save upgrade (`matchModes`, `LAYOUT_REV` 5) all ask it. It must stay free of `cli/` and `net/optlink.ts` imports: `board.ts` uses it, and the import order breaks otherwise.
 - `withBreakoutMode`, `withWholePort` and `breakoutRequirement` are gone. `PhysIssue.split` carries what the port needs; `interface-breakout` with `legs: 1` types the way back; it finds a split port by the name of the whole port too, or it would act on the first fast port of the switch.
 - **Open:** a straight MPO trunk or DAC between two ports that are both split the same way is a down link here; real switches can run it as separate lanes.
@@ -272,7 +274,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate (v74) | 2026-12-25 | `src/Builder.tsx`, `src/ui/cliKit.tsx`, `src/liveGuide.ts`, `src/service.ts`, `src/board.ts` | open list of v73 |
+| _(none)_ | — | — | — |
 
 ## Where to continue
 

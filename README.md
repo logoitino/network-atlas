@@ -3,7 +3,7 @@
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
 ## v75 — Breakout mode and the cable must agree
-Follows from the two breakout-mode items left open in v74 (Ian, Dec 25: "Let's do it").
+Released 2026-12-25, together with v74. Follows from the two breakout-mode items left open in v74 (Ian, Dec 25: "Let's do it"). 2,573 unit tests and all 98 browser scripts pass.
 - **A normal cable in a split port** is now a down link, as on a real switch, and the reason gives the command that joins the port again (`no hw-module breakout`, `no interface breakout …`, `no speed`, `delete chassis … channel-speed`, `nv unset … link breakout`, SONiC `1x100G`). Automatic turns the mode off for you; in Manual, you do.
 - **A breakout cassette** (fiber enclosure, MPO trunk on the back) now needs breakout mode on the port at the other end of the trunk, also through an MPO adapter panel. Automatic sets it when you plug the trunk or change the cassette. The lanes run at the speed of the module, so a 40G SR4 gives 10G lanes.
 - **Saved boards (`LAYOUT_REV` 5):** the mode is matched to the cable when an old board opens, so links that were up stay up, and a note on the map says what was changed.
