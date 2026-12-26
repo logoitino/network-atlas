@@ -17,8 +17,9 @@ const isQsfpCage=(c?:string)=>/^(QSFP|OSFP)/.test(c??'');
     3 = Dec 24, 2026: SRX1500 with its real 12 × RJ-45 + 4 × SFP + 4 × SFP+ ports.
     4 = Dec 25, 2026: a breakout cable needs breakout mode on its fast port, as on real switches; Minipack with its real 8 fan trays.
     5 = Dec 25, 2026: breakout mode must match the cable: off for a cable that needs the whole port, on behind a breakout cassette.
+    6 = Dec 26, 2026: GB300 compute tray gained Cu2 (OS management) and Cu3 (BlueField-3 DPU OOB) beside the BMC port.
     Raise it with the next port-count, port-order, connector or height correction, and gate that step on the old number. */
-export const LAYOUT_REV=5;
+export const LAYOUT_REV=6;
 
 /** Every real save without a stamp was made on the old faceplates (or, for the two day-6 models, in the few hours v36 was live),
     so it is moved without guessing; a step only holds back when the board already holds a part the old faceplate could not take. */
@@ -45,6 +46,7 @@ export function migrateLayout(j:Obj,r:Resolve):void{
   breakoutModes(j,r);
  }
  if(rev<5)matchModes(j,r);
+ if(rev<6)gb300TrayMgmt(j);
  j.layoutRev=LAYOUT_REV;
 }
 /** An activity carries an initial and an answer board, and checks that name ports: the checks describe the answer, so they move with it. */
@@ -151,6 +153,15 @@ function matchModes(j:Obj,r:Resolve):void{
     if(/7368|arista|^dcs-/i.test(`${x.modelKey??''}${x.reference??''}`)){/* EOS keeps a split port's settings on lane 1 */const lane=`${u.port}/1`,mv=(o:unknown)=>{if(isObj(o)&&o[lane]!==undefined){o[u.port]=isObj(o[lane])?{...o[lane],...(isObj(o[u.port])?o[u.port]:{})}:o[u.port]??o[lane];delete o[lane];}};mv(x.net.ifaces);mv(x.portProfiles);}}
    if(x===d)told=true;}
   if(told)note(j,d,`mode-${u.port}`.replace('/','-'),u.want?`${d.name}: the breakout cassette behind this device splits one of its ports into ${u.want.legs} lanes, and the port now needs breakout mode for that. It was set for you, so links that were up stay up.`:`${d.name}: a port was still in breakout mode with a normal cable in it. A real switch would keep that link down, so breakout mode was turned off for you and the link stays up.`);}
+}
+/** Day-9 (Dec 26, 2026): the GB300 compute tray gained Cu2 (OS management) and Cu3 (BlueField-3 DPU OOB)
+    beside the BMC port (Lenovo GB300-NVL72 tech specs). Added ports need no move: no rev-5 board can reference
+    slots that did not exist, and every existing slot kept its name and faceplate order, so cables, settings,
+    injected faults, activities and handLinks come across untouched — the step only drops a stray Cu2/Cu3 entry
+    (defensive: none can exist) and the rev gate above stamps the board. */
+function gb300TrayMgmt(j:Obj):void{
+ for(const d of j.devices){if(!isObj(d)||d.modelKey!=='gb300-compute-tray')continue;
+  for(const k of ['optics','opticPn','autoOptics','portProfiles'])if(isObj(d[k]))for(const p of ['Cu2','Cu3'])delete d[k][p];}
 }
 /** Says on the map what a migration had to change (never silently drop or move the learner's work). */
 function note(j:Obj,d:Obj,id:string,text:string):void{

@@ -4,6 +4,14 @@ _Last updated: 2026-12-25 by Metamate (v75 breakout mode, with v74, released). H
 
 **LIVE NOW:** artifact version 43, SHA-256 `942490aab0eb27a0a73d08abcdf86fd367d106b66ac44f6b2854cdc47efc733f` (v75 with v74; the commit that holds this line changes notes only). Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
 
+**Dec 26 · Day-9 device-quality run (AI/OCP compute, storage, rack power, Denver 2026-12-26) — IN REVIEW (checker + release pending):**
+- **Group:** `ai-compute-power` (day 9 of 24): grand-teton, yosemite-v3, tioga-pass, bryce-canyon, gb300-compute-tray, gb300-power-shelf, orv3-power-shelf, orv3-bbu-shelf. No earlier group was blocked/unverified (days 1–8 released, day 8 perfected 10/10), so today ran day 9.
+- **Fixed (each with a test in `tests/device-quality-day9.test.ts`, 12/12):** Tioga Pass DIMM slots 24→12 (LinuxBoot TiogaPass: 12 slots, 768 GB DDR4); Yosemite V3 CPU → single-socket Cooper Lake-SP Delta Lake (coreboot docs; was "Xeon D"); Grand Teton GPUs → 8 × H100 SXM5 80 GB (NVIDIA blog + STH floor report; matches the lab's own host shell); Bryce Canyon → up to 2 × Mono Lake single-socket modules (Meta engineering); ORv3 power shelf PSUs → 97.5% peak (Delta 18 kW shelf news); BBU shelf note → 6 × 3 kW 5+1, 240 s ride-through (OCP spec reporting + Meta engineering); GB300 compute tray → OS-management (Cu2) + BlueField-3 DPU OOB (Cu3) RJ-45 beside BMC (Lenovo GB300-NVL72 tech specs), spec + faceplate + note.
+- **`LAYOUT_REV` = 6** (`src/boardMigrate.ts`): added tray ports need no move — no rev-5 board can reference Cu2/Cu3 and every existing slot kept its name/order, so cables, settings, fault copies, activities and handLinks come across untouched (`gb300TrayMgmt` is defensive only). Old-save test round-trips the full rev-5 NVL72 preset (18 trays, all cables) plus a fault copy and an activity.
+- **Proof so far:** full suite 2585/2585; `tsc --noEmit` clean; `npm run build` + `scripts/offline.py` green; Chromium `device-quality-day9` (8 devices × front/rear × desktop/390 px, 32 screenshots, zero JS errors), `old-saves`, `browser` pass. Screenshots: all desktop fronts/rears reviewed; phone fronts reviewed, phone rears covered by the passing no-hscroll assertions.
+- **Limits (stay approx):** Grand Teton NIC population varies by build (STH counts 10+ OCP NIC 3.0 on the front vs 9 modeled); Yosemite/Tioga/Bryce weights, power and fan counts unverified; tray DPU ports stay 2 × 200G per the BlueField-3 adapter (Lenovo's "400 Gb/s QSFP" is the connector rating).
+- **Left:** independent checker GO; then publish (main fast-forward + live artifact).
+
 **Dec 25 · v75: breakout mode and the cable must agree (Ian: "Let's do it"):**
 - **Proof:** independent checker, last round on `98eed62` with its one-line NVUE fix pre-approved, which is exactly what `4b14234` adds; 2,573/2,573 unit tests; 98 of 98 browser scripts on `4b14234`, the first time all pass.
 - **Open:** on the SN5600 the `interface-breakout` helper types `breakout 4x`, which the lab reads as 4 × 200G on an 800G port (the hint shown for the port, `4x100G`, is right); a setting on one lane (`nv set interface swp3s1 …`) is refused there. Both are older than v74.
@@ -274,7 +282,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| _(none)_ | — | — | — |
+| Metamate day-9 run | 2026-12-26 | `src/specs/other.ts`, `src/specs/nvidia.ts`, `src/panels.ts`, `src/boardMigrate.ts`, `tests/device-quality-day9.*`, `docs/PERFECTED.json`, `HANDOFF.md` | Day-9 ai-compute-power quality (8 devices) |
 
 ## Where to continue
 
