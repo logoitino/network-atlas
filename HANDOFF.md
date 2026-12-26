@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-25 by Metamate (v75 breakout mode, with v74, released). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
 
-**LIVE NOW:** artifact version 43, SHA-256 `942490aab0eb27a0a73d08abcdf86fd367d106b66ac44f6b2854cdc47efc733f` (v75 with v74; the commit that holds this line changes notes only). Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+**LIVE NOW:** artifact version 44, SHA-256 `6c47bd751ddbe5378558d7a3091f0af0324886570656e8a9f5e68b093c8bd592` (day-9 ai-compute-power, `981ea89` on `main`). Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
 
 **Dec 26 · Day-9 device-quality run (AI/OCP compute, storage, rack power, Denver 2026-12-26) — DONE (8/8 perfected, total 18/217):**
 - **Group:** `ai-compute-power` (day 9 of 24): grand-teton, yosemite-v3, tioga-pass, bryce-canyon, gb300-compute-tray, gb300-power-shelf, orv3-power-shelf, orv3-bbu-shelf. No earlier group was blocked/unverified (days 1–8 released, day 8 perfected 10/10), so today ran day 9.
@@ -11,7 +11,7 @@ _Last updated: 2026-12-25 by Metamate (v75 breakout mode, with v74, released). H
 - **Proof so far:** full suite 2585/2585; `tsc --noEmit` clean; `npm run build` + `scripts/offline.py` green; Chromium `device-quality-day9` (8 devices × front/rear × desktop/390 px, 32 screenshots, zero JS errors), `old-saves`, `browser` pass. Screenshots: all desktop fronts/rears reviewed; phone fronts reviewed, phone rears covered by the passing no-hscroll assertions.
 - **Checker:** round 1 NO-GO on two nits (stale front-I/O comment, claim row overclaiming PERFECTED.json) — both fixed in review commit; round 2 **GO** on `78ba55a` (targeted: exact 2-line diff, day-9 12/12, tsc clean). All 8 units signed in `docs/PERFECTED.json` (`scripts/rotation.ts sign … --commit=78ba55a`, total 18/217).
 - **Limits (stay approx):** Grand Teton NIC population varies by build (STH counts 10+ OCP NIC 3.0 on the front vs 9 modeled); Yosemite/Tioga/Bryce weights, power and fan counts unverified; tray DPU ports stay 2 × 200G per the BlueField-3 adapter (Lenovo's "400 Gb/s QSFP" is the connector rating).
-- **Left:** publish (main fast-forward + live artifact).
+- **Release (same run):** `main` fast-forwarded to `981ea89`; artifact version 44 published in place (SHA-256 `6c47bd75…b093c8bd592`); served file re-downloaded, same SHA-256, `old-saves` + `browser` + `device-quality-day9` pass on it. Day-10 (`servers-security-endpoints`) is next.
 
 **Dec 25 · v75: breakout mode and the cable must agree (Ian: "Let's do it"):**
 - **Proof:** independent checker, last round on `98eed62` with its one-line NVUE fix pre-approved, which is exactly what `4b14234` adds; 2,573/2,573 unit tests; 98 of 98 browser scripts on `4b14234`, the first time all pass.
@@ -283,7 +283,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate day-9 run | 2026-12-26 | `src/specs/other.ts`, `src/specs/nvidia.ts`, `src/panels.ts`, `src/boardMigrate.ts`, `tests/device-quality-day9.*`, `HANDOFF.md` | Day-9 ai-compute-power quality (8 devices) |
+| _(none)_ | — | — | — |
 
 ## Where to continue
 
