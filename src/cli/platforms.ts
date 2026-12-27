@@ -77,7 +77,7 @@ export function runF5(b:Board,d:Device,s0:CliSession,raw0:string,rt?:NetRuntime)
 
  const cmd=raw.replace(/^tmsh\s+/i,'').trim();
  if(/^show\s+\/?sys\s+version$/i.test(cmd)){const fw=runningImage(d);return out(`Sys::Version\nMain Package\n  Product     BIG-IP\n  Version     ${fw?.version??'17.1.1.4'}\n  Build       0.0.9\n  Edition     Point Release 4\n  Platform    F5 rSeries r2800 (F5OS-A 1.8.0)\n  Serial      ${serialOf(d,'F5S')}\n  Uptime      ${uptimeOf(d).text}`);}
- if(/^show\s+\/?sys\s+hardware$/i.test(cmd))return out(`Sys::Hardware\nPlatform\n  Name           BIG-IP r2800 (1RU)\n  Ports          8x 10/25G SFP28 (1.1-1.8), 2x 40/100G QSFP28 (2.1-2.2)\n  PSU            Dual 850W Hot-Swap Redundant`);
+ if(/^show\s+\/?sys\s+hardware$/i.test(cmd))return out(`Sys::Hardware\nPlatform\n  Name           BIG-IP r2800 (1RU)\n  Ports          4x 10G/1G RJ45 (1.1-1.4), 4x 25/10/1G SFP28 (2.1-2.4)\n  PSU            Single 250W AC + blank (dual DC optional)`);
  if(/^show\s+\/?sys\s+cpu$/i.test(cmd))return out('Sys::System CPU Information\n  Utilization (5s / 1m / 5m):  3% / 4% / 3%\n  TMM CPU Cores             :  8 Dedicated x86_64 Cores');
  if(/^show\s+\/?sys\s+memory$/i.test(cmd))return out('Sys::System Memory Information\n  Memory Used (bytes)  Total     Used      Available\n  TMM Allocator        24.0G     4.2G      19.8G\n  Linux Host           32.0G     8.4G      23.6G');
  if(/^show\s+\/?sys\s+clock$/i.test(cmd))return out(`Sys::Clock\n${new Date().toUTCString()}`);
