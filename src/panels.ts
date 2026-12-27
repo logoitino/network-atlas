@@ -1777,8 +1777,8 @@ function siteHardwareSpec(m:string|undefined):PanelSpec|undefined{
     extras:[...ledCol(-158,-12,3,7),{kind:'module',x:-140,y:-11,w:36,h:22,fill:'#0f172a',text:'F5 LCD',label:'Front LCD status panel'},{kind:'module',x:8,y:-9,w:30,h:18,fill:'#2b3035',text:'SSD',label:'M.2 SSD assembly (removable)'}],
     // Rear (F5 r2000/r4000 platform guide): one PSU, one power blank, and the chassis ground terminal.
     rearFull:true,rearNote:'Rear: single 250 W AC PSU + power blank and the chassis ground terminal (dual DC PSUs optional).',
-    rearJacks:[{x:64,y:-4,w:9,h:9,type:'blank',conn:'management',label:'PSU · C14 AC inlet (250 W, single + blank)'}],
-    rearExtras:[{kind:'psu',x:60,y:-15,w:44,h:30,fill:'#8d969c',text:'PSU',label:'PSU · 250 W AC (hot-swap)'},{kind:'module',x:108,y:-15,w:44,h:30,fill:'#2b3034',text:'BLANK',label:'Power blank (second PSU bay; fitted on dual-DC builds)'},{kind:'ground',x:158,y:-3,w:6,h:6,fill:'#b87333',text:'⏚',label:'Chassis ground terminal'}],
+    rearJacks:[{x:-56,y:-4,w:9,h:9,type:'blank',conn:'management',label:'PSU · C14 AC inlet (250 W, single + blank)'}],
+    rearExtras:[{kind:'psu',x:-60,y:-15,w:44,h:30,fill:'#8d969c',text:'PSU',label:'PSU · 250 W AC (hot-swap)'},{kind:'module',x:-8,y:-15,w:44,h:30,fill:'#2b3034',text:'BLANK',label:'Power blank (second PSU bay; fitted on dual-DC builds)'},{kind:'ground',x:150,y:-3,w:6,h:6,fill:'#b87333',text:'⏚',label:'Chassis ground terminal'}],
     fans:4,
     note:'1RU F5 rSeries BIG-IP r2800 ADC (TMOS tmsh CLI): 4 × 10G/1G RJ45 (1.1–1.4) + 4 × 25/10/1G SFP28 (2.1–2.4), single 250 W AC PSU.'});
   }
