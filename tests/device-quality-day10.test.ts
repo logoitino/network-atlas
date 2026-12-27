@@ -13,6 +13,8 @@ import {panelSpec} from '../src/panels.ts';
 import {groupForDate} from '../src/deviceRotation.ts';
 import {faceplateCounts,SPECS} from '../src/specs/index.ts';
 import {LAYOUT_REV} from '../src/boardMigrate.ts';
+import {initialCli,runLiveCli} from '../src/manage.ts';
+import {at} from '../src/board.ts';
 
 const fw=(modelKey:string)=>({...make('firewall',0),id:'dut',name:'DUT',modelKey}) as Device;
 const srv=(modelKey:string)=>({...make('server',0),id:'dut',name:'DUT',modelKey}) as Device;
@@ -52,6 +54,19 @@ test('r2800 faceplate draws 4 × RJ45 (1.1–1.4) + 4 × SFP28 (2.1–2.4) with 
 test('r2800 spec and faceplate agree on port counts',()=>{
  const {spec:sc,panel}=faceplateCounts(fw('f5-r2800'));
  assert.equal(panel.RJ45,sc.RJ45);assert.equal(panel.SFP28,sc.SFP28);
+});
+test('r2800 CLI names its real ports: 1.1–1.4 are RJ45 (Cu), 2.1–2.4 are SFP28 (Fo)',()=>{
+ let b={...live(),devices:[{...make('firewall',0),id:'f5',name:'F5',modelKey:'f5-r2800'} as Device]},s={...initialCli};
+ const l=runLiveCli(b,'f5',s,'show /net interface');b=l.board;s=l.session;
+ assert.ok(!/Syntax Error/i.test(l.output),l.output.slice(0,120));
+ assert.match(l.output,/1\.1/);assert.match(l.output,/2\.1/);assert.doesNotMatch(l.output,/1\.8/);
+ const r=runLiveCli(b,'f5',s,'show /sys hardware');
+ assert.match(r.output,/4x 10G\/1G RJ45/);assert.match(r.output,/4x 25\/10\/1G SFP28/);assert.match(r.output,/250W/);
+ assert.doesNotMatch(r.output,/850W|QSFP28/);
+ const w=runLiveCli(b,'f5',s,'modify net interface 2.1 description UPLINK');
+ assert.equal(at(w.board,'f5')!.net?.ifaces?.Fo1?.description,'UPLINK');
+ const v=runLiveCli(w.board,'f5',w.session,'modify net interface 1.1 description EXT');
+ assert.equal(at(v.board,'f5')!.net?.ifaces?.Cu1?.description,'EXT');
 });
 
 // ── SNS-3615: no SFP+ (10G is BASE-T on LAN1–2), 24 DIMM sockets ──
