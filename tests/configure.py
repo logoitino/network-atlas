@@ -83,7 +83,7 @@ with sync_playwright() as p:
             pg.mouse.click(x, y, button='right'); pg.wait_for_timeout(250)
             t = pg.locator('.context-menu .cm-title')
             if t.count() and pg.locator('.context-menu > ul.menu-list > li > [role=menuitem]').filter(has_text=re.compile(r'^Configure…')).count(): hit = (t.inner_text(), x, y); break
-            if t.count(): pg.keyboard.press('Escape'); pg.wait_for_timeout(100)
+            if t.count() or pg.get_by_role('button', name='Unplug A').count(): pg.keyboard.press('Escape'); pg.wait_for_timeout(100)  # a cable's card would cover the devices behind it
         if hit: break
     assert hit, 'a device under the pointer in 3D'
     configure_from_menu(pg, hit[0], hit[1], hit[2], '3d-bench', opened=True)

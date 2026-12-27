@@ -141,7 +141,7 @@ with sync_playwright() as p:
     pg.keyboard.press('Escape')
 
     # 3. Bottom Dock Console direct-click typing + Explain + Execute
-    L.menu('View', 'CLI', 'In the side panel, with a second console at the bottom'); pg.wait_for_timeout(300)
+    L.menu('View', 'CLI', 'In the side panel'); pg.wait_for_timeout(300)
     pg.keyboard.press('Control+j')
     dock = pg.locator('.bottom-dock')
     expect(dock).to_be_visible()

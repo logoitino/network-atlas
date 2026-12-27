@@ -50,7 +50,7 @@ def resume_flow(browser, sandbox=False):
     expect(selector).to_have_attribute('aria-selected','true')
     assert not errors,errors
     if not sandbox:
-        lab.menu('View', 'CLI', 'In the side panel, with a second console at the bottom'); page.wait_for_timeout(300)
+        lab.menu('View', 'CLI', 'In the side panel'); page.wait_for_timeout(300)
         # The Console dock is a separate destination and restores even after minimizing.
         page.keyboard.press('Control+j')
         dock = page.get_by_role('region', name='Bottom dock')

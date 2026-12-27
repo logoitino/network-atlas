@@ -149,6 +149,8 @@ export function LiveManageDrawer({
  const activeTarget=useRef<'direct'|'bar'>('bar'),[activeSrc,setActiveSrc]=useState<'direct'|'bar'>('bar');
  const markTarget=(src:'direct'|'bar')=>{activeTarget.current=src;setActiveSrc(src);};
  const focusCliInput=()=>{const el=activeTarget.current==='direct'?(directRef.current??inRef.current):(inRef.current??directRef.current);if(el&&document.activeElement!==el)el.focus({preventScroll:true});};
+ /** after a command: back to the prompt, unless the learner has already gone to the map or another panel */
+ const backToInput=()=>{const a=document.activeElement;if(inDockPanel&&a&&a!==document.body&&!a.closest('.bottom-dock'))return;focusCliInput();};
  const acceptSug=(c?:Completion)=>{if(!c||!c.word)return;setCmd(c.insert.replace(/ {2,}$/,' '));setSugIdx(0);focusCliInput();};
  const [pager,setPager]=useState<Pager|null>(null),tabSt=useRef<TabState>(null),[pasteOpen,setPasteOpen]=useState(false),[pasteText,setPasteText]=useState('');
  const [history,setHistory]=useState<string[]>(()=>initSaved.current?.history??[]);
@@ -189,8 +191,9 @@ export function LiveManageDrawer({
  const inDockPanel=Boolean(dock),focusKey=dock?.focusKey??0;
  useEffect(()=>{if(inDockPanel)return;const h=window.setTimeout(()=>inRef.current?.focus({preventScroll:true}),0);return()=>window.clearTimeout(h);},[device.id,inDockPanel]); /* keyboard focus in the command box when the console opens */
  /* at the bottom a click on the map only shows the device: Delete, P and the arrow keys still belong to the map until the learner clicks in the CLI, presses Enter or opens it with a CLI button */
- useEffect(()=>{if(inDockPanel&&takeFocus(focusKey))window.setTimeout(()=>focusCliInput(),0);},[focusKey,inDockPanel,device.id]); // eslint-disable-line react-hooks/exhaustive-deps
- useEffect(()=>{if(dock&&history.length)dock.onUsed();},[history.length,device.id]); // eslint-disable-line react-hooks/exhaustive-deps
+ const shownDev=useRef(device.id);
+ useEffect(()=>{const moved=shownDev.current!==device.id;shownDev.current=device.id;if(!inDockPanel)return;if(takeFocus(focusKey))window.setTimeout(()=>focusCliInput(),0);
+  else if(moved){const a=document.activeElement;if(a===inRef.current||a===directRef.current)(a as HTMLElement).blur();} /* the map showed another device: what is typed next must not land in its CLI by surprise */},[focusKey,inDockPanel,device.id]); // eslint-disable-line react-hooks/exhaustive-deps
  const [strip,setStripRaw]=useState<CliStrip>(readStrip),setStrip=(s:CliStrip)=>{setStripRaw(s);try{localStorage.setItem('atlas.cli.strip',s);}catch{/* private mode */}};
  // Like a console session with logging on: new syslog lines appear as the network changes.
  const seenLogs=useRef<{dev:string;last:string}>({dev:'',last:''});
@@ -222,7 +225,7 @@ export function LiveManageDrawer({
 
  /** several lines at once (a paste or the paste area): each runs in the session the previous one left, with its own echo and output;
      an error doesn't stop the rest — like pasting into a terminal */
- function execLines(lines:string[]){let b=board,sess=session,out='',errs=0,trace:ReturnType<typeof runLiveCli>['trace'];const hist:string[]=[];
+ function execLines(lines:string[]){dock?.onUsed();let b=board,sess=session,out='',errs=0,trace:ReturnType<typeof runLiveCli>['trace'];const hist:string[]=[];
   for(const line of lines){const execId=activeCliDeviceId(device.id,sess),pr=cliPrompt(b.devices.find(x=>x.id===device.id)??device,sess); /* a pasted `hostname` changes the next prompt */const secret=sess.confirm==='password'||sess.confirm==='conpass'||(sess.pending as {stage?:string}|undefined)?.stage==='pass';const res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);
    const st=(res as {stream?:{lines:string[]}}).stream;const body=st?st.lines.join('\n'):res.output;
    if(!secret&&line.trim())emitCommand(execId,line,body);
@@ -230,10 +233,10 @@ export function LiveManageDrawer({
    out+=`\n${pr} ${secret?'':line}${body?`\n${body}`:''}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;if(!secret&&line.trim())hist.unshift(line);}
   setSession(sess);setPager(null);setLog(prev=>appendLog(prev,'\n'+out));setHistory(h=>[...hist,...h].slice(0,50));setHistIdx(-1);tabSt.current=null;
   if(b!==board)onUpdateBoard(b,`Live CLI on ${device.name}: pasted ${lines.length} line${lines.length===1?'':'s'}${errs?` (${errs} with errors)`:''}`,Boolean(trace));if(trace)onTraceResult(trace.links,trace.hops,trace.message);
-  window.setTimeout(()=>focusCliInput(),0);}
+  window.setTimeout(backToInput,0);}
  const secret=session.confirm==='password'||session.confirm==='conpass'||(session.pending as {stage?:string}|undefined)?.stage==='pass';
  const ghostTxt=useMemo(()=>pager||booting||secret?'':ghostFor(device,session,cmd,board),[device,session,cmd,board,pager,booting,secret]);
- function exec(raw:string,baseSession=session){
+ function exec(raw:string,baseSession=session){dock?.onUsed();
   if(!raw.trim()&&!baseSession.confirm&&!baseSession.setup&&!baseSession.pending){setLog(prev=>appendLog(prev,`\n${cliPrompt(device,baseSession)}`));window.setTimeout(()=>focusCliInput(),0);return;} /* Enter on an empty line: a fresh prompt; at a [confirm]/[default] prompt it answers it */
   const prompt=cliPrompt(device,baseSession);tabSt.current=null;
   const isSecret=baseSession.confirm==='password'||baseSession.confirm==='conpass'||(baseSession.pending as {stage?:string}|undefined)?.stage==='pass'; /* passwords are not echoed on a console */
@@ -253,7 +256,7 @@ export function LiveManageDrawer({
   setCmd('');
   if(res.board!==board)onUpdateBoard(res.board,`Live CLI on ${device.name}: ${raw}`,Boolean(res.trace));
   if(res.trace)onTraceResult(res.trace.links,res.trace.hops,res.trace.message);
-  window.setTimeout(()=>focusCliInput(),0); // stay in the active CLI input (direct terminal or bottom prompt) after every command
+  window.setTimeout(backToInput,0); // stay in the active CLI input (direct terminal or bottom prompt) after every command
  }
  const handleInputChange=(val:string)=>{if(pager)quitPager();setCmd(val);setSugOpen(true);setSugIdx(0);tabSt.current=null;};
  const handlePaste=(e:React.ClipboardEvent<HTMLInputElement>)=>{const sp=splitPaste(cmd,e.clipboardData.getData('text'));if(!sp)return;e.preventDefault();setSugOpen(false);execLines(sp.lines);setCmd(sp.rest);};

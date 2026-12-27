@@ -586,8 +586,8 @@ def pt_workflow(page):
  # Desktop: Windows command prompt on PC1
  dev_click(page,page.locator(f'[data-device="{ids["PC1"]}"] [role=button]').first)
  page.get_by_role('tab',name='Desktop').click();page.get_by_role('tab',name='Command Prompt').click()
- cmd=page.get_by_label('Command prompt input');cmd.fill('ipconfig');cmd.press('Enter');cmd.fill('ping 10.0.20.12');cmd.press('Enter')
- log=page.get_by_role('log',name='Command output');expect(log).to_contain_text('10.0.10.11');expect(log).to_contain_text('Reply from 10.0.20.12')
+ cmd=page.locator('.desktop-tab').get_by_label('Command prompt input');cmd.fill('ipconfig');cmd.press('Enter');cmd.fill('ping 10.0.20.12');cmd.press('Enter')
+ log=page.locator('.desktop-tab').get_by_role('log',name='Command output');expect(log).to_contain_text('10.0.10.11');expect(log).to_contain_text('Reply from 10.0.20.12')
  page.screenshot(path=str(ART/'atlas-v19-desktop.png'))
  # Config tab on the switch: add a VLAN, see the IOS equivalent
  page.keyboard.press('Escape')

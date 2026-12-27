@@ -274,7 +274,7 @@ import {HandbookPanel} from './ui/studio/HandbookPanel';
 import {ProTip} from './ui/studio/ProTip';
 import {consumeStudioOpen,rememberBuilder,resumeBuilder,readGuideSession,clearGuideSession} from './ui/builderSession.ts';
 import {PlansView} from './plans/PlansView.tsx';
-import {boardGeneration,readHostPrompt,resetBoardSurfaceState,writeHostPrompt} from './ui/surfaceState.ts';
+import {boardGeneration,readCliState,readHostPrompt,resetBoardSurfaceState,writeHostPrompt} from './ui/surfaceState.ts';
 import {clearRecentWork,pruneWork,rememberWork,type WorkTarget} from './ui/recentWork.ts';
 import {takeRun,takeLink,newProject,type StudioOpen,type StudioRun,type HandbookLinkReq} from './ui/studio/bridge'; // v43: last — it pulls in ledMeaning, whose imports must not run before the CLI registry
 import {workspaceLoadError,recoveryToTry} from './ui/workspaceLoad.ts'; // v55: silence sandboxed-iframe fresh-load storage warning (only warn when stored bytes failed)
@@ -815,13 +815,16 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   window.addEventListener('pointerover',over,true);return()=>{window.clearTimeout(t);window.removeEventListener('pointerover',over,true);};
  },[view,net3d,three]);
  /* v43 QA P2-15: cards that float over the map (coach, live guide) stack above the device tray on narrow screens */
+ const trayObs=useRef<{tr:HTMLElement|null;rail:HTMLElement|null;ro:ResizeObserver}|null>(null);
  useEffect(()=>{const m=document.querySelector('main.builder') as HTMLElement|null,tr=document.querySelector('main.builder .device-tray') as HTMLElement|null;if(!m)return;
   const rail=document.querySelector('main.builder .tool-rail') as HTMLElement|null;
   const measure=()=>{m.style.setProperty('--atlas-tray-h',tr?`${Math.round(tr.getBoundingClientRect().height)}px`:'0px');
    /* a horizontal rail (phone) that sits just above the tray also has to be cleared */
    let rh=0;if(rail&&tr){const r=rail.getBoundingClientRect(),t=tr.getBoundingClientRect();if(r.width>r.height*2&&r.bottom<=t.top+4&&t.top-r.bottom<80)rh=Math.round(t.top-r.top);}m.style.setProperty('--atlas-rail-h',`${rh}px`);};
-  measure();const ro=new ResizeObserver(measure);if(tr)ro.observe(tr);if(rail)ro.observe(rail);return()=>ro.disconnect();
+  /* the observer reports the first size and every later one after layout; measuring here, in every commit, forced a layout of the whole map each time (300 ms on 2,000 devices) */
+  const c=trayObs.current;if(c&&c.tr===tr&&c.rail===rail)return;c?.ro.disconnect();const ro=new ResizeObserver(measure);if(tr)ro.observe(tr);if(rail)ro.observe(rail);trayObs.current={tr,rail,ro};if(!tr&&!rail)measure();
  });
+ useEffect(()=>()=>{trayObs.current?.ro.disconnect();trayObs.current=null;},[]);
  const dockSaved:{open:boolean;tab:DockTab;min?:boolean}=resume?restoredDock({open:resume.dockOpen,tab:resume.dockTab}):(()=>{let j:{open?:boolean;tab?:DockTab;v?:number}|null=null;try{j=JSON.parse(localStorage.getItem('atlas.dock.open')??'null');}catch{/* private mode */}
   /* v77: the CLI bar is pinned at the bottom from the first visit. Phones keep the full-screen CLI sheet and no bar */
   const d=savedDock(j),r=restoredDock({open:d.open,tab:d.tab as DockTab,min:d.min});return r.min?{...r,open:typeof window==='undefined'||!window.matchMedia||window.matchMedia('(min-width: 601px)').matches}:r;})(),dockMin0=useRef(Boolean(dockSaved.min)||(dockSaved.tab==='console'&&!resume?.cliSt?.dev)); /* task 0: a dock saved on Test & tools comes back closed (the instrument isn't saved) */
@@ -839,7 +842,9 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const [cliSt,setCliSt]=useState<{gen:number;tabs:CliTab[];dev?:string}>(()=>resume?.cliSt??{gen:boardGen,tabs:[]});
  /* devices of an earlier lab, or deleted ones, never keep a tab */
  const cliTabs=cliSt.gen===boardGen?pruneTabs(cliSt.tabs,id=>cliKindOf(at(board,id))):[],cliDevId=cliSt.gen!==boardGen?undefined:cliTabs.some(t=>t.id===cliSt.dev)?cliSt.dev:cliTabs[cliTabs.length-1]?.id;
- const putCli=(id:string,keep:boolean)=>setCliSt({gen:boardGen,tabs:showTab(cliTabs,id,keep),dev:id});
+ /** a device whose CLI was used before keeps its tab when it is shown again */
+ const usedBefore=(id:string)=>Boolean(readCliState(id)?.history.length||readHostPrompt(id)?.hist.length);
+ const putCli=(id:string,keep:boolean)=>setCliSt({gen:boardGen,tabs:showTab(cliTabs,id,keep||usedBefore(id)),dev:id});
  /** the CLI of this device at the bottom. `typing`: opened on purpose, so it takes the keyboard and its tab stays */
  function showCli(id:string,typing=true){putCli(id,typing);setDockTab('console');setDockOpen(true);setDockRestore(x=>x+1);if(typing)setCliFocus(n=>n+1);}
  /** "Move the CLI": bottom of the screen, or the Configure panel with a second console in the dock (the arrangement before v77) */
@@ -1413,16 +1418,18 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  function glideCamera(to:{x:number;y:number;zoom:number},duration=320){
   window.cancelAnimationFrame(camTween.current);camTw.current?.cancel();
   if(reduceMotion||!diagram.current){clearLive();setCam2d(to);return;}
-  const from=camNow();setLive(from,true);
+  const from=camNow();glideTo.current=to;setLive(from,true);
   const tw=animate(k=>setLive({x:from.x+(to.x-from.x)*k,y:from.y+(to.y-from.y)*k,zoom:from.zoom+(to.zoom-from.zoom)*k},k<1),{ease:motionEase.outCubic,duration});
   camTw.current=tw;tw.done.then(()=>{if(camTw.current!==tw)return;const L=camLive.current;if(L){L.glide=false;L.cam=to;markInput();scheduleSettle(220);}}); // repeated zoom clicks / keys stay one gesture
  }
  /* v46: a press during a camera glide (lab-load fit, Fit, zoom to device) stops the glide at the current pose and lands on
     what is under the pointer — the map never swallows an early click. The glide's layer is committed synchronously, then the
     press (and its click) is re-targeted to the element now under the pointer. */
+ const glideTo=useRef<Cam|null>(null);
  function interruptGlide():boolean{const L=camLive.current;if(!L||!(L.glide||camTw.current)||panDrag.current?.moved||pinch.current)return false;
   camTw.current?.cancel();camTw.current=null;window.cancelAnimationFrame(camTween.current);
   const c={x:Number(L.cam.x.toFixed(2)),y:Number(L.cam.y.toFixed(2)),zoom:Number(L.cam.zoom.toFixed(4))};
+  if(glideTo.current&&glideTo.current===lastFit.current)lastFit.current=c; /* a press cut the fit short: the learner did not choose this camera, so the next size change finishes the fit */
   clearLive();flushSync(()=>setCam2d(c));flushSettled();return true;}
  const interruptRef=useRef(interruptGlide);interruptRef.current=interruptGlide;
  useEffect(()=>{let retarget:{el:Element;until:number}|null=null;
@@ -1608,7 +1615,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
      unit per pixel, so even a single device is framed with its neighbourhood */
   const oneToOne=mapSize.w>0?effW/mapSize.w:1;
   const z=Math.max(ZMIN(),Math.min(opt?.maxZoom!==undefined?Math.min(opt.maxZoom,oneToOne):1.6,Math.min(effW/spanW,effH/spanH)));
-  const fitTo={zoom:Number(z.toFixed(3)),x:Math.round((left+maxX)/2-(BASE_W/z)/2),y:Math.round((minYf+maxY)/2-(BASE_H/z)/2)};lastFit.current=fitTo;if(siteFit.current?.instant&&sf){siteFit.current.instant=false;clearLive();setCam2d(fitTo);}else if(opt?.instant){window.cancelAnimationFrame(camTween.current);camTw.current?.cancel();camTw.current=null;clearLive();setCam2d(fitTo);}else glideCamera(fitTo);
+  const fitTo={zoom:Number(z.toFixed(3)),x:Math.round((left+maxX)/2-(BASE_W/z)/2),y:Math.round((minYf+maxY)/2-(BASE_H/z)/2)};lastFit.current=fitTo;if(siteFit.current?.instant&&sf){siteFit.current.instant=false;clearLive();setCam2d(fitTo);}else if(opt?.instant){window.cancelAnimationFrame(camTween.current);camTw.current?.cancel();camTw.current=null;clearLive();setCam2d(fitTo);window.requestAnimationFrame(()=>setTbRemeasure(x=>x+1)); /* the selection toolbar dodges the devices where they were drawn last: place it again on the new picture */}else glideCamera(fitTo);
  }
  const lastFit=useRef<Cam|null>(null);
  // v37 N14: opening / closing the bottom dock resizes the map — refit, unless the learner has moved the camera since the last fit
@@ -1624,6 +1631,12 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   if(m.fit)fitRef.current(undefined,{instant:true});
   else if(dockShown&&dockTab==='console'&&cliDevId)keepOnMap(cliDevId); /* the learner's own camera is kept, but the device whose CLI just opened never ends up under the panel */
  },[dockSig,mapSize.h]); // eslint-disable-line react-hooks/exhaustive-deps
+ /* with the panel open the map is wide and low: the Configure panel opening or closing beside it changes which side is the tight one, and a
+    fitted map would lose its top row. Refit then too (after the double-click time), if the learner has not chosen the camera. */
+ const mapW=useRef(mapSize.w);
+ useEffect(()=>{const was=mapW.current;mapW.current=mapSize.w;const f=lastFit.current;if(was===mapSize.w||dockSig!=='docked'||!show2D||!f)return;
+  const t=window.setTimeout(()=>{const c=camRef.current,g=lastFit.current;if(g&&!camLive.current&&Math.abs(g.zoom-c.zoom)<.002&&Math.abs(g.x-c.x)<2&&Math.abs(g.y-c.y)<2)fitRef.current(undefined,{instant:true});},330);return()=>window.clearTimeout(t);
+ },[mapSize.w,dockSig]); // eslint-disable-line react-hooks/exhaustive-deps
  /* v44 QA P1-1: each workspace keeps its own 2D camera — 2D → Data Center → 2D comes back to the same viewBox (as 2D → 3D → 2D
     does); only a workspace seen for the first time, or a site just opened from the city, is fitted */
  const viewCams=useRef(resume?.viewCams??new Map<string,{x:number;y:number;zoom:number}>()),camView=useRef(view);
@@ -3021,7 +3034,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     {label:ws.inspector.maximized?'Restore configure':'Maximize configure',checked:Boolean(ws.inspector.maximized),run:()=>{setWs(l=>({...l,inspector:{...l.inspector,maximized:!l.inspector.maximized,collapsed:false}}));if(!mountTools)setTools(true);}},'-',
     {label:'Reset layout',run:()=>{const l=defaultLayout();setWs(()=>l);note(`Workspace layout reset: devices ${l.tray.edge==='left'?'on the left':'along the bottom'}, tools beside the map, Configure on the right.`);}},
    ]} as MenuItem]:[]),
-   {label:'Workflow',children:[{label:'Workflow dock',checked:mountTools,run:()=>{setTools(!tools);dismissHoverNow();}},'-',...workflow.map(([k,l])=>({label:l,checked:mountTools&&tool===k,run:()=>setStep(k as Step)}) as MenuItem)]},{label:'Bottom dock',checked:dockShown,run:toggleDock},{label:'CLI',children:[{label:'At the bottom',checked:cliPlace==='bottom',run:()=>moveCli('bottom')},{label:'In the side panel, with a second console at the bottom',checked:cliPlace==='side',run:()=>moveCli('side')},'-',{label:'Open the CLI when I click a device',checked:cliClick&&cliPlace==='bottom',disabled:cliPlace!=='bottom',run:()=>{writeCliClick(!cliClick);setCliClick(!cliClick);note(cliClick?'A click only selects a device. Its CLI button, or Enter, opens the CLI.':'A click on a device opens its CLI at the bottom.');}}]},{label:'Device tray',checked:trayOpen,run:()=>setTrayOpen(o=>!o)},{label:'Wide inspector',checked:wideDock,run:()=>setWideDock(w=>!w)},{label:'Live guide card',checked:!guideHidden,run:()=>setGuideHidden(h=>!h)},'-',{label:'Legend',checked:showLegend,run:()=>setShowLegend(s=>!s)},{label:'Device role colors',checked:roleTint,run:()=>setRoleTint(r=>!r)},{label:'3D labels',checked:labels3d,run:()=>setLabels3d(l=>!l)},{label:'3D X-ray (see optics inside)',checked:xray,run:()=>setXray(x=>!x)}]},
+   {label:'Workflow',children:[{label:'Workflow dock',checked:mountTools,run:()=>{setTools(!tools);dismissHoverNow();}},'-',...workflow.map(([k,l])=>({label:l,checked:mountTools&&tool===k,run:()=>setStep(k as Step)}) as MenuItem)]},{label:'Bottom dock',checked:dockShown,run:toggleDock},{label:'CLI',children:[{label:'At the bottom',checked:cliPlace==='bottom',run:()=>moveCli('bottom')},{label:'In the side panel',title:'The CLI in the Configure panel, and a second console at the bottom',checked:cliPlace==='side',run:()=>moveCli('side')},'-',{label:'Open the CLI when I click a device',checked:cliClick&&cliPlace==='bottom',disabled:cliPlace!=='bottom',run:()=>{writeCliClick(!cliClick);setCliClick(!cliClick);note(cliClick?'A click only selects a device. Its CLI button, or Enter, opens the CLI.':'A click on a device opens its CLI at the bottom.');}}]},{label:'Device tray',checked:trayOpen,run:()=>setTrayOpen(o=>!o)},{label:'Wide inspector',checked:wideDock,run:()=>setWideDock(w=>!w)},{label:'Live guide card',checked:!guideHidden,run:()=>setGuideHidden(h=>!h)},'-',{label:'Legend',checked:showLegend,run:()=>setShowLegend(s=>!s)},{label:'Device role colors',checked:roleTint,run:()=>setRoleTint(r=>!r)},{label:'3D labels',checked:labels3d,run:()=>setLabels3d(l=>!l)},{label:'3D X-ray (see optics inside)',checked:xray,run:()=>setXray(x=>!x)}]},
   {label:'Insert',items:[{label:'Device',children:addItems},{label:'Add many at once…',run:()=>setBulkFor({hub:sel?.kind==='switch'?sel.id:undefined})},{label:'Cable',children:cableItems},{label:'Automatic cable',checked:autoCable!==undefined,run:()=>{setPendingCable(null);setAutoCable(autoCable===undefined?null:undefined);}},{label:'Optics tray (drag an optic into a cage)',checked:opticsTray,run:()=>setOpticsTray(o=>!o)},'-',{label:'19-inch rack (42U)',run:()=>quickRack()},{label:'19-inch rack (48U)',run:()=>quickRack('eia19',48)},{label:'Open Rack V3',run:()=>quickRack('orv3')},{label:'1U vented rack shelf',run:()=>addDevice('patch',undefined,'shelf-1u-cantilever')},{label:'Auto-rack staged gear',disabled:!board.racks.length,run:autoRack},'-',{label:'Place note',shortcut:altKey('N'),checked:toolMode==='note',run:()=>chooseTool('note')}]},
   {label:'Simulate',items:[{label:'Realtime',checked:simMode==='realtime',run:()=>switchSim('realtime')},{label:'Simulation',checked:simMode==='simulation',run:()=>switchSim('simulation')},'-',{label:simPlaying?'Pause':'Play',disabled:simMode!=='simulation'||!simEvents.length,run:()=>setSimPlaying(p=>!p)},{label:'Step forward',disabled:simMode!=='simulation'||!simEvents.length,run:()=>{setSimPlaying(false);setSimCursor(c=>Math.min(simEvents.length-1,c+1));}},{label:'Reset playback',disabled:!simEvents.length,run:()=>{setSimPlaying(false);setSimCursor(-1);}},'-',{label:'Send test ping',shortcut:altKey('P'),checked:toolMode==='pdu',run:()=>chooseTool('pdu')},{label:'Complex PDU…',run:()=>{setComplexPdu({});}},{label:'Capture protocol hellos',run:()=>captureHellos()},{label:'Scenario',children:scenarioItems},{label:'Delete all PDUs',disabled:!pdus.length,run:()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}},'-',{label:'Event log',checked:dockOpen&&dockTab==='events',run:()=>openDock('events')},{label:'Event list & filters',checked:dockOpen&&dockTab==='sim',run:()=>openDock('sim')},{label:'PDU list',checked:dockOpen&&dockTab==='pdus',run:()=>openDock('pdus')}]},
   {label:'Analyze',items:[{label:'Check my setup — what fails and how to fix it',shortcut:altKey('C'),run:openCheck},{label:'Ask: can this device reach that one?',run:()=>setAskOpen(true)},'-',{label:`Health check${healthCount?` (${healthCount})`:''}`,shortcut:altKey('K'),run:()=>{setAssistTab('health');setPlannerOpen(true);}},{label:'Path, lengths & budgets…',run:()=>setPathFrom(sel?.id??'')},{label:'Test & tools',children:instrumentItems(undefined,chosenCable||undefined)},{label:'Capacity & limits',run:()=>{setAssistTab('capacity');setPlannerOpen(true);}},{label:'Traffic generator',shortcut:altKey('T'),checked:trafficOpen,run:()=>setTrafficOpen(o=>!o)},{label:'OSI layers…',shortcut:altKey('O'),checked:Boolean(osiOpen),run:()=>setOsiOpen(o=>o?null:{from:sel?.id})},{label:'Inspect tables',shortcut:altKey('I'),checked:toolMode==='inspect',run:()=>chooseTool('inspect')},{label:'Explain selected connection',disabled:!(focus?.kind==='port'||chosenCable),run:()=>{if(focus?.kind==='port')setExplain({kind:'port',e:{device:focus.device,port:focus.port}});else if(chosenCable)setExplain({kind:'cable',id:chosenCable});}},{label:'Check results',checked:dockOpen&&dockTab==='check',run:()=>openDock('check')},'-',{label:'Assistant: health, suggestions & skills…',shortcut:altKey('L'),checked:plannerOpen,run:()=>{setAssistTab(undefined);setPlannerOpen(o=>!o);}}]},
@@ -3548,7 +3561,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const slimCli=!cliBottom?undefined:cliDev?<button type="button" className="bd-slim" title={`Open the CLI of ${cliDev.name}`} onClick={()=>cliTab(cliDev.id)}><span aria-hidden="true">&gt;_</span>{cliDev.name}</button>:<span className="bd-hint">Click a device to open its CLI</span>;
  return <main ref={mainRef} className={`builder full-lab${calm?' calm':''}${board.devices.length?'':' board-empty'}${typedHow||buildHow||buildGuide||missionRef?' in-guide':''}`} data-tool={spacePan?'pan':toolMode} data-tier={ob.tier} data-first-run={ob.firstRun&&!ob.firstRun.done?'on':undefined}>
   {!worldMode&&<WorldCrumb fadeOnly onBack={()=>onNavigate?.('world')}/>} {/* v44: the builder breadcrumb carries World › site; WorldCrumb keeps only its cross-fade */}
-  <div className={`lab-stage workflow-stage${wideDock?' wide-dock':''}${mountTools?'':' tools-closed'}${chassisOpen?' is-chassis':''}${desk&&!chassisOpen?` ws-on ws-tray-${floorMode?'none':ws.tray.mode==='float'?'float':ws.tray.edge} ws-rail-${ws.rail.mode==='float'?'float':ws.rail.edge} ws-insp-${ws.inspector.maximized?'max':ws.inspector.mode==='float'?'float':ws.inspector.edge}${ws.inspector.collapsed?' ws-insp-collapsed':''}${trayOpen?'':' ws-tray-collapsed'}`:''}`} style={desk?{['--ws-tray' as string]:`${ws.tray.size}px`,['--ws-insp' as string]:`${ws.inspector.size}px`}:undefined}>
+  <div className={`lab-stage workflow-stage${dockShown&&dockMode==='docked'&&!chassisOpen?' dock-up':''}${wideDock?' wide-dock':''}${mountTools?'':' tools-closed'}${chassisOpen?' is-chassis':''}${desk&&!chassisOpen?` ws-on ws-tray-${floorMode?'none':ws.tray.mode==='float'?'float':ws.tray.edge} ws-rail-${ws.rail.mode==='float'?'float':ws.rail.edge} ws-insp-${ws.inspector.maximized?'max':ws.inspector.mode==='float'?'float':ws.inspector.edge}${ws.inspector.collapsed?' ws-insp-collapsed':''}${trayOpen?'':' ws-tray-collapsed'}`:''}`} style={desk?{['--ws-tray' as string]:`${ws.tray.size}px`,['--ws-insp' as string]:`${ws.inspector.size}px`}:undefined}>
    {desk&&<div className="ws-layer" ref={wsLayer}><SnapOverlay/></div>}
    <input ref={fileRef} type="file" accept=".atlas.json,.json,application/json" hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void openFile(f);}}/>
    <header className="lab-hud-top workflow-hud v31-hud">

@@ -2,6 +2,17 @@
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
+## v77 — the CLI at the bottom, opened by a click (Dec 27, 2026)
+
+Ian: "the cli is by default pinned down at the bottom and opened to cli when the user clicks on different network devices … make sure we're not removing functionality … good amount of tabs … nice and tidy."
+
+- **One bar across the whole window**, under the device tray and the Configure panel. At rest it is 36 px. A click on a switch, router, firewall or access point opens its CLI there; a computer or server gets its Command Prompt / Terminal, the same session as its Desktop tab.
+- **Tabs, reorganised, none removed:** CLI first, then Events, Simulation, PDUs / Scenarios, Check results, Test & tools. Inside the CLI: one tab per device (a clicked device is a preview, a used one stays; sessions and half-typed lines are kept) and four tools, one row at a time: Quick commands, Ports, Paste config, Device.
+- **A click never takes the keyboard:** Delete and the arrow keys still act on the map. Enter on the selected device, a click in the CLI or a CLI button starts typing. Drags, double-clicks, armed tools, held cables and Simulation mode do not open it.
+- **View ▸ CLI**: at the bottom (default), or in the side panel with a second console at the bottom (the arrangement before v77, whole), and "Open the CLI when I click a device". × hides the bar, Ctrl/⌘ J brings it back. Phones keep the full-screen CLI.
+- The map refits when the panel opens or closes, unless the learner chose the camera; then the clicked device is only kept in view. The Configure panel scrolls as a whole while the panel is open.
+- **Also fixed:** a double-click on a device in the 2D map opens its 360° view again (the drag capture swallowed it); the floating device card no longer lands a tray's width to the right of the free spot it chose; a press during the opening fit no longer leaves the map half-fitted.
+
 ## v76 — real places: a bank, a hospital and an airport (Dec 26, 2026)
 
 Ian asked for whatever a competitor's reel ("Let's build a network for a bank") shows that Atlas did not have. The buildings, room plans, addressing and wording are our own.

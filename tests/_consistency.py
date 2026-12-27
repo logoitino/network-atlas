@@ -34,7 +34,7 @@ def run(b, Lab, ART):
     # 2D map: buttons, breadcrumb
     buttons_ok(pg, '2D map'); assert crumbs(pg)[:2] == ['Network Builder', '2D map'], crumbs(pg)
     n0 = vt()
-    L.select_device('access-1'); pg.wait_for_timeout(300); vb = pg.locator('svg.builder-diagram').get_attribute('viewBox'); c2d = chrome()
+    L.select_device('access-1'); pg.wait_for_timeout(1500); vb = pg.locator('svg.builder-diagram').get_attribute('viewBox'); c2d = chrome()
     assert 'access-1' in crumbs(pg), crumbs(pg)
     # Diagram / 3D: through the shared transition, chrome does not move, selection kept, breadcrumb follows
     L.view('diagram'); pg.wait_for_timeout(700); assert vt() > n0; assert crumbs(pg)[1] == 'Diagram', crumbs(pg); buttons_ok(pg, 'Diagram')
@@ -72,6 +72,7 @@ def run(b, Lab, ART):
     assert ring == ['solid', '2px', 'rgb(37, 99, 235)'], ring
     # inspector + a destructive config edit → the shared Undo button
     # right-click the chassis edge, not its centre: with the device library docked left the map zooms so the centre can land on a port (port menu)
+    pg.keyboard.press('Alt+0'); pg.wait_for_timeout(1500)  # v77: the camera came back unchanged to a wider, lower map (the CLI is open), so the top row can be out of view
     dv = L.dev('access-1'); pg.locator(f'[data-device="{dv["id"]}"] > [role=button]').first.click(button='right', position={'x': 12, 'y': 6}); pg.wait_for_timeout(300)
     pg.locator('.context-menu').get_by_role('menuitem', name='Configure…').click(); pg.wait_for_timeout(700); buttons_ok(pg, 'Configure')
     pg.locator('.cfg-nav button', has_text='VLAN database').first.click(); pg.wait_for_timeout(300)

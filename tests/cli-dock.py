@@ -48,6 +48,10 @@ with sync_playwright() as p:
     body(pg, 'access-2'); settle(pg, 700); assert active(pg) == 'access-2' and pg.locator('.cd-tab').count() == 2; expect(cli(pg)).to_have_value('')
     assert not pg.evaluate("document.activeElement.matches('input,textarea')"), 'an earlier typed-in CLI does not hand the keyboard to the next device'
     pg.locator('.cd-tab [role=tab]').filter(has_text='core-1').click(); pg.wait_for_timeout(400); expect(cli(pg)).to_have_value('show vlan br'); expect(pg.locator('.live-cli-form label')).to_have_text('core-1#')
+    # the Configure panel opens and closes beside it: a fitted map stays whole
+    allin = "()=>{const m=document.querySelector('.map-stage').getBoundingClientRect();return [...document.querySelectorAll('svg.builder-diagram g.schematic-device > [role=button]')].every(e=>{const r=e.getBoundingClientRect();return r.top>=m.top-2&&r.bottom<=m.bottom+2&&r.left>=m.left-2&&r.right<=m.right+2})}"
+    pg.locator('.sel-toolbar button', has_text='Configure').first.click(); settle(pg, 1200); assert pg.evaluate(allin), 'Configure open'
+    pg.locator('.dock-inspector').get_by_role('button', name='Close inspector').click(); settle(pg, 1200); assert pg.evaluate(allin), 'Configure closed'
     # E) the tools
     tools = pg.locator('.cd-tools')
     tools.get_by_role('button', name='Quick commands').click(); assert pg.locator('.live-cli-chips button').count() >= 6
@@ -94,7 +98,8 @@ with sync_playwright() as p:
     pg.get_by_role('button', name='Close the bottom dock').click(); pg.wait_for_timeout(200); settle(pg); body(pg, 'access-2'); settle(pg, 900); assert pg.locator(DOCK).count() == 0, 'closed on purpose'
     pg.locator('.sel-toolbar button', has_text='CLI').first.click(); pg.wait_for_timeout(500); assert mode(pg) == 'docked' and active(pg) == 'access-2' and pg.evaluate("document.activeElement.id") == 'live-cli-input'
     # H) the side panel, whole
-    L.menu('View', 'CLI', 'In the side panel, with a second console at the bottom'); pg.wait_for_timeout(600)
+    settle(pg, 900)
+    L.menu('View', 'CLI', 'In the side panel'); pg.wait_for_timeout(600)
     side = pg.get_by_role('region', name='Live device management'); expect(side).to_be_visible(); assert mode(pg) == 'minimized'
     pg.keyboard.press('Control+j'); pg.locator(DOCK).get_by_role('tab', name='Console', exact=True).click(); expect(pg.locator(f'{DOCK} .dock-console')).to_be_visible()
     side.get_by_role('button', name='Move to the bottom').click(); pg.wait_for_timeout(500); assert pg.locator('.in-dock').count() == 1 and side.count() == 0 and active(pg) == 'access-2'

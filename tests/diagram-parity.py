@@ -56,7 +56,7 @@ with sync_playwright() as p:
  assert mid,'New cable should have a reachable stroke'
  for q in mid:
   pg.mouse.click(*q,button='right');pg.wait_for_timeout(200)
-  if pg.get_by_role('menuitem',name='Inspect link',exact=True).count():break
+  if pg.get_by_role('menuitem',name='Inspect link',exact=True).count():mid=q;break
   pg.keyboard.press('Escape')  # a port pill's own hit area reaches a few pixels past it
  pg.get_by_role('menuitem',name='Inspect link',exact=True).click();pg.wait_for_timeout(450)
  assert next(c for c in L.board()['cables'] if c['id']==added['id'])==added

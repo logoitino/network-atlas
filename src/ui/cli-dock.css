@@ -1,7 +1,7 @@
 /* v77: the bottom panel spans the whole window, under the device tray and the Configure panel, and the CLI is its first tab.
    Class prefix cd- (CLI dock); bd- is the dock itself. */
 .lab-stage.workflow-stage > .bottom-dock:not(.dock-floating){grid-column:1/-1;grid-row:9;min-width:0}
-.bottom-dock:has(.in-dock,.host-cli,.cd-empty) .bd-body{overflow:hidden;padding:4px 10px 6px;display:flex;flex-direction:column}
+.bottom-dock.on-cli .bd-body{overflow:hidden;padding:4px 10px 6px;display:flex;flex-direction:column}
 .bottom-dock .bd-slim{display:inline-flex;align-items:center;gap:6px;align-self:center;min-height:28px;margin-left:8px;padding:0 10px;border:1px solid #bfd9cf;border-radius:7px;background:#0f1c22;color:#c8f3e2;font:600 12px ui-monospace,monospace;max-width:28ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
 .bottom-dock .bd-slim:hover{background:#17303a}
 .bottom-dock .bd-slim span{color:#57c8a0}
@@ -60,11 +60,14 @@
 .bottom-dock .bd-win{align-items:center;align-self:center}
 .bottom-dock .bd-win :is(.bd-btn,.bd-close){width:28px;height:28px;min-width:28px!important;min-height:28px!important;padding:0;border-radius:7px;font-size:15px;line-height:1}
 .bottom-dock .bd-win .bd-close:hover{background:#e8eef1}
-/* the bar at rest is one slim row */
+/* the bar at rest is one slim row, a whole number of pixels high: half a pixel here would put the map's cursor-anchored zoom off by two */
+.lab-stage.workflow-stage > .bottom-dock.dock-minimized{height:36px!important;box-sizing:border-box;overflow:hidden}
+.bottom-dock.dock-minimized .bd-tabs{height:35px;box-sizing:border-box}
 .bottom-dock.dock-minimized .bd-tabs{border-bottom:0}
 .bottom-dock.dock-minimized .bd-tabs [role=tab]{padding-block:4px;min-height:32px}
+/* classes, not :has(): on a 2,000-device map every style recalculation re-checks a :has() */
 /* with the panel open the Configure panel is shorter: all of it scrolls under the device's name, or its tips would leave the settings a sliver */
-.lab-stage.workflow-stage:has(> .bottom-dock.dock-docked) .dock-inspector:not(.is-cli){overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
-.lab-stage.workflow-stage:has(> .bottom-dock.dock-docked) .dock-inspector:not(.is-cli)>*{flex-shrink:0}
-.lab-stage.workflow-stage:has(> .bottom-dock.dock-docked) .dock-inspector:not(.is-cli)>.inspector-body{flex:0 0 auto;overflow:visible;max-height:none}
+.lab-stage.workflow-stage.dock-up .dock-inspector:not(.is-cli){overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.lab-stage.workflow-stage.dock-up .dock-inspector:not(.is-cli)>*{flex-shrink:0}
+.lab-stage.workflow-stage.dock-up .dock-inspector:not(.is-cli)>.inspector-body{flex:0 0 auto;overflow:visible;max-height:none}
 .bottom-dock .bd-tabs [role=tab]{font-size:12px}
