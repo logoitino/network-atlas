@@ -4328,7 +4328,7 @@ export const AUDIT_CLAIMS:AuditClaim[]=[
 {
 "id": "A305",
 "area": "Planner — PoE classes and budgets",
-"claim": "AP draw: HPE Aruba AP-635 21.6 W; UniFi U6 Pro 13 W; FortiAP 231F 18.5 W.",
+"claim": "AP draw: HPE Aruba AP-635 21.6 W; UniFi U6 Pro 13 W; FortiAP 231F 17 W.",
 "targets": [
 [
 "file",

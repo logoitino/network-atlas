@@ -42,7 +42,7 @@ export const POE_HEADROOM_WHY=`a design choice: ${Math.round(HEADROOM*100)} % le
 
 /** PD draw (watts at the device) for the powered models this lab plans with, from each vendor's data sheet.
     The budget uses the PSE allocation for the class these fall into, never these numbers directly. */
-export const PD_W:Record<string,number>={cw9166i:25.5,'ap-635':21.6,'u6-pro':13,'fap-231f':18.5,'cp-8841':6.5};
+export const PD_W:Record<string,number>={cw9166i:25.5,'ap-635':21.6,'u6-pro':13,'fap-231f':17,'cp-8841':6.5};
 /** The class the vendor states, where the data sheet gives one (audit A303, A304). */
 export const PD_CLASS:Record<string,number>={cw9166i:4,'cp-8841':2};
 
