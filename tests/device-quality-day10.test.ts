@@ -204,7 +204,8 @@ test('day-10 migration fires on handLinks-only and fault-only removed-cage state
  const b1=parseBoard(rev6({...blank(),devices:[devSns('sns'),peer()],cables:[],handLinks:[h]}));
  assert.ok(!(b1.handLinks??[]).some(x=>(x.cables??[]).some(c=>[c?.a,c?.b].some(e=>e?.port==='Fo1'))),'waiting link on a removed cage dropped');
  assert.ok(b1.notes?.some(n=>/no SFP\+ cages/.test(n.text)),'note fires on handLinks-only state');
- const snap={devices:{f5a:devF5('f5a')},cables:[cable('s1','Fo9','Fo9','os2-lc-lc','f5a','f5a')]};
- const b2=parseBoard(rev6({...blank(),devices:[devF5('f5a'),peer()],cables:[],netFaults:[{id:'f1',snap}]}));
+ const snap={devices:{f5a:devF5('f5a')},cables:{s1:cable('s1','Fo9','Fo9','os2-lc-lc','f5a','f5a')}};
+ const b2=parseBoard(rev6({...blank(),devices:[devF5('f5a'),peer()],cables:[],netFaults:[{id:'f1',cause:'dirty-connector',target:{device:'f5a',port:'Fo9'},snap}]}));
  assert.ok(b2.notes?.some(n=>/r2800 has 4 × RJ45/.test(n.text)),'note fires on fault-only state');
+ assert.ok((b2 as Board&{netFaults?:{id:string}[]}).netFaults?.some(f=>f.id==='f1'),'fault itself survives the move');
 });
