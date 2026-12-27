@@ -297,7 +297,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| _(none)_ | — | — | — |
+| Metamate (v77 CLI at the bottom) | 2026-12-27 10:50 MT | `src/ui/BottomDock.tsx`, `src/ui/CliDock.tsx`, `src/ui/cliDock.ts`, `src/ui/cli-dock.css`, `src/LiveManage.tsx`, `src/ui/DesktopTab.tsx` (Prompt export), `src/ui/contextSwitch.ts`, `src/Builder.tsx` | the CLI opens in the bottom panel when a device is clicked; tabs reorganised, nothing removed (Ian, Dec 27) |
 
 ## Where to continue
 
