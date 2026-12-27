@@ -26,8 +26,8 @@ def configure_from_menu(pg, name, x, y, tag, where=None, opened=False):
         if where: x, y = where()  # the panel opened: the map may have moved
         m2, _ = menu_at(pg, x, y); assert name in m2.inner_text(), (tag, m2.inner_text()[:80])
         m2.get_by_role('menuitem', name='Open CLI').first.click(); pg.wait_for_timeout(600)
-    expect(pg.get_by_role('dialog', name=re.compile('Device CLI'))).to_be_visible()
-    expect(pg.get_by_role('tab', name=re.compile(re.escape('CLI — ' + name)))).to_be_visible()
+    expect(pg.get_by_role('region', name=re.compile('Device CLI'))).to_be_visible()
+    expect(pg.locator('.cd-tab.on')).to_contain_text(name)
 with sync_playwright() as p:
     b = launch(p); pg = b.new_page(viewport={'width': 1440, 'height': 900}); L = Lab(pg); pg.set_default_timeout(12000)
     L.load('Campus core / access'); pg.wait_for_timeout(800)
@@ -77,8 +77,8 @@ with sync_playwright() as p:
     L.view('3d'); pg.wait_for_timeout(2500); expect(pg.locator('.dock-inspector .di-head')).to_contain_text('core-1')
     # 3D bench: right-click a device (the hovered one)
     cv = pg.locator('main.builder canvas').last.bounding_box(); hit = None
-    for fy in (.35, .45, .55, .65):
-        for fx in (.2, .35, .5, .65, .8):
+    for fy in (.35, .45, .55, .65, .25, .4, .5, .6, .75):
+        for fx in (.2, .35, .5, .65, .8, .28, .42, .58, .72):
             x, y = cv['x'] + cv['width'] * fx, cv['y'] + cv['height'] * fy; pg.mouse.move(x, y); pg.wait_for_timeout(120)
             pg.mouse.click(x, y, button='right'); pg.wait_for_timeout(250)
             t = pg.locator('.context-menu .cm-title')

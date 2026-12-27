@@ -24,10 +24,10 @@ test('left/right docked tray uses a 2-column grid so stage and Simulation bottom
  const css=readFileSync(new URL('../src/ui/layout/workspace.css',import.meta.url),'utf8');
  assert.ok(/ws-tray-left\s+\.scene\.full-canvas\{[^}]*display:grid/.test(css),'left tray must use CSS grid on .scene.full-canvas');
  assert.ok(/ws-tray-right\s+\.scene\.full-canvas\{[^}]*display:grid/.test(css),'right tray must use CSS grid on .scene.full-canvas');
- assert.ok(/\.bottom-dock:not\(\.dock-floating\)\{[^}]*grid-row:2/.test(css),'bottom dock must sit in grid row 2 below the stage');
- assert.ok(/--ws-dock/.test(css),'bottom-docked overlays (rail/guide) must clear --ws-dock');
- const dock=readFileSync(new URL('../src/ui/BottomDock.tsx',import.meta.url),'utf8');
- assert.ok(dock.includes('--ws-dock'),'BottomDock must publish live --ws-dock height');
+ /* v77: the dock left the stage column. It is a full-width row of the workspace, under the tray and the Configure panel, so nothing inside the stage needs to clear it */
+ const cd=readFileSync(new URL('../src/ui/cli-dock.css',import.meta.url),'utf8'),b=readFileSync(new URL('../src/Builder.tsx',import.meta.url),'utf8');
+ assert.match(cd,/\.lab-stage\.workflow-stage > \.bottom-dock:not\(\.dock-floating\)\{grid-column:1\/-1;/);
+ assert.ok(b.indexOf('<BottomDock ')>b.indexOf('id="builder-workflow"'),'the dock is drawn after the stage and the Configure panel, not inside the stage');
 });
 
 

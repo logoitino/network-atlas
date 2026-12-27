@@ -31,9 +31,9 @@ with sync_playwright() as p:
  page.screenshot(path=str(ROOT/'pilot-hover-tools.png'))
  palette.get_by_role('button',name='Live manage',exact=True).click()
 
- drawer=page.get_by_role('region',name='Live device management')
+ drawer=page.get_by_role('region',name="Device CLI")
  drawer.wait_for()
- drawer.get_by_role('button',name='Optics DOM',exact=True).click()
+ drawer.get_by_role('button',name='Quick commands',exact=True).click();drawer.get_by_role('button',name='Optics DOM',exact=True).click()
  dom=drawer.get_by_role('log').inner_text();l49=next(l for l in dom.splitlines() if l.startswith('Ethernet1/49'))
  assert '-40.0 --' in l49,l49  # NX-OS DOM table: no light on the mismatched optic (Rx low alarm = LOS)
 
@@ -46,7 +46,7 @@ with sync_playwright() as p:
  assert 'changed state to up' in log_txt and 'Leaf-2' in log_txt,log_txt[-800:]  # optic swap brings the link up; LLDP sees the peer
  assert L.dev('Leaf-1 · Nexus')['optics']['Fo1']=='CWDM4'
  page.screenshot(path=str(ROOT/'pilot-live-manage.png'))
- click('Close live console')
+ click('Minimize the bottom dock')
  page.keyboard.press('Escape');L.tools(False);page.mouse.click(700,560)  # clear the selection (its action bar replaces hover tools)
 
  ws_pal=hover('Ops Workstation')

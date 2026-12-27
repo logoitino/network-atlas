@@ -31,7 +31,7 @@ def auto_checked(L):
 def exercise_in_front(pg, why):
     panel = pg.get_by_role('dialog', name='Exercise panel'); expect(panel.locator('.lg-tasks')).to_be_visible()
     assert pg.get_by_role('region', name='Cable certifier').count() == 0, (why, 'the certifier is put away')
-    assert pg.locator(DOCK).count() == 0, (why, 'the dock is closed')
+    assert pg.locator(DOCK).get_attribute('data-dock-mode') == 'minimized', (why, 'the dock is back to its slim bar')
     assert pg.locator('main.builder .path-host').count() == 0, (why, 'no right-side panel covers the exercise')
     hits = pg.evaluate("""()=>{const g=document.querySelector('.lab-guide');if(!g)return ['no panel'];const bad=[];
       for(const sel of ['header','.lg-body']){const e=g.querySelector(sel);if(!e){bad.push('missing '+sel);continue;}const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+Math.min(r.height/2,200);
@@ -97,7 +97,7 @@ with sync_playwright() as p:
     pg.locator(DOCK).get_by_role('button', name='Pop out the bottom dock').click(); pg.wait_for_timeout(300)
     open_panel(L)
     assert pg.get_by_role('region', name='Cable certifier').count() == 0, 'A5: an exercise left behind is not resumed: the certifier goes'
-    assert pg.locator(DOCK).count() == 0, 'A5: the floating dock no longer covers the exercise panel'
+    assert pg.locator(DOCK).get_attribute('data-dock-mode') == 'minimized', 'A5: the floating dock no longer covers the exercise panel'
     errors += L.errors; ctx.close()
 
     # A6) reopening the panel during a running exercise only uncovers it: the learner's certifier stays
@@ -118,7 +118,7 @@ with sync_playwright() as p:
     ctx, pg, L = fresh(); certifier(L); L.menu('Insert', 'Automatic cable'); pg.wait_for_timeout(200)
     assert auto_checked(L) == 'true', 'Automatic cable is armed'
     L.menu('File', 'New workspace'); pg.wait_for_timeout(400)
-    assert pg.locator(DOCK).count() == 0, 'C: New workspace closes the dock'
+    assert pg.locator(DOCK).get_attribute('data-dock-mode') == 'minimized', 'C: New workspace puts the dock back to its bar'
     assert auto_checked(L) == 'false', 'C: New workspace disarms Automatic cable'
     errors += L.errors; ctx.close()
 
@@ -126,7 +126,7 @@ with sync_playwright() as p:
     ctx, pg, L = fresh(); certifier(L); L.menu('File', 'New project… (Project Studio)'); pg.wait_for_timeout(800)
     assert pg.locator('main.builder').count() == 0, 'D: Project Studio is showing'
     pg.get_by_role('navigation', name='Lab workspaces').get_by_role('button', name='Network Builder', exact=True).click(); pg.wait_for_selector('main.builder'); pg.wait_for_timeout(700)
-    assert pg.locator(DOCK).count() == 0, 'D: the Builder comes back without the old toolbox'
+    assert pg.locator(DOCK).get_attribute('data-dock-mode') == 'minimized', 'D: the Builder comes back without the old toolbox'
     errors += L.errors; ctx.close()
 
     # E) certifier + Path panel + Automatic cable → Data Center: armed tools and the covering panel go; the dock may stay (light switch)

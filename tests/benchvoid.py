@@ -76,7 +76,7 @@ with sync_playwright() as p:
     rail = pg.evaluate(BOX, '.ws-rail.ws-dock'); bare2 = pg.evaluate(BARE)
     pg.screenshot(path=str(ART / 'benchvoid-3d-sim-left-tray.png'))
     assert dock and stage2 and rail, (dock, stage2, rail)
-    assert abs(dock['x'] - tray['r']) <= 2 and abs(dock['r'] - 1440) <= 2, ('Simulation dock must span full width beside left tray', tray, dock)
+    assert abs(dock['x']) <= 2 and abs(dock['r'] - 1440) <= 2 and abs(pg.evaluate(BOX, '.ws-tray.ws-dock')['b'] - dock['y']) <= 2, ('v77: the dock spans the whole window, under the tray', tray, dock)
     assert abs(dock['b'] - 900) <= 2, ('Simulation dock must sit at the bottom', dock)
     assert abs(stage2['b'] - dock['y']) <= 2 and stage2['h'] >= 250 and stage2['w'] >= 800, ('3D bench stays full-width above Simulation dock', stage2, dock)
     assert rail['b'] <= dock['y'] + 2, ('bottom tool rail must lift above Simulation dock', rail, dock)
@@ -86,7 +86,7 @@ with sync_playwright() as p:
     L.menu('View', 'Workspace', 'Dock tray right'); pg.wait_for_timeout(500)
     trayR = pg.evaluate(BOX, '.ws-tray.ws-dock'); dockR = pg.evaluate(BOX, '.bottom-dock'); stageR = pg.evaluate(BOX, '.scene.full-canvas > .stage-fill')
     assert abs(stageR['x']) <= 2 and abs(stageR['r'] - trayR['x']) <= 2, (trayR, stageR)
-    assert abs(dockR['x']) <= 2 and abs(dockR['r'] - trayR['x']) <= 2 and abs(dockR['b'] - 900) <= 2, (trayR, dockR)
+    assert abs(dockR['x']) <= 2 and abs(dockR['r'] - 1440) <= 2 and abs(dockR['b'] - 900) <= 2, (trayR, dockR)
     assert not L.errors, L.errors
     b.close()
 print('benchvoid: 3D bench fills flush beside left/right tray (0% void); Simulation dock spans bottom below 3D bench; tool rail clears dock: passed')

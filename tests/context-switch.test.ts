@@ -39,10 +39,9 @@ test('nothing is both a tool overlay and kept',()=>{
 });
 
 test('a dock saved open on Test & tools comes back closed; other tabs come back as saved',()=>{
- assert.deepEqual(restoredDock({open:true,tab:'tools'}),{open:false,tab:'events'});
+ assert.deepEqual(restoredDock({open:true,tab:'tools'}),{open:true,tab:'console',min:true});
  assert.deepEqual(restoredDock({open:true,tab:'sim'}),{open:true,tab:'sim'});
  assert.deepEqual(restoredDock({open:true,tab:'check'}),{open:true,tab:'check'});
- assert.equal(restoredDock(null),null);
 });
 
 test('Builder.tsx: replace() puts the tools away, and closeTool closes every overlay',()=>{

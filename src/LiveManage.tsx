@@ -18,6 +18,7 @@ import {appendLog,splitPaste,paginate,pagerAction,supportsInlineQuestionHelp,edi
 import {ghostFor,GhostText,ModeCrumbs,helpBanner} from './ui/cliGuide.tsx';
 import {exitToExec as exitCmds} from './cli/guidance.ts';
 import {flavorOf} from './cli/common.ts';
+import {takeFocus} from './ui/cliDock.ts';
 
 export type HoverAnchor={id:string;x:number;y:number;topEdge:number;bottomEdge:number};
 
@@ -185,10 +186,10 @@ export function LiveManageDrawer({
  /* scrolling: CliLog sticks to the newest output unless the user scrolled up */
  /** leaving --More-- without paging to the end: the transcript keeps a marker that the output was cut */
  const quitPager=()=>{setPager(null);setLog(prev=>appendLog(prev,'\n --More-- (output truncated)'));};
- const inDockPanel=Boolean(dock),focusKey=dock?.focusKey??0,focusedKey=useRef(0);
+ const inDockPanel=Boolean(dock),focusKey=dock?.focusKey??0;
  useEffect(()=>{if(inDockPanel)return;const h=window.setTimeout(()=>inRef.current?.focus({preventScroll:true}),0);return()=>window.clearTimeout(h);},[device.id,inDockPanel]); /* keyboard focus in the command box when the console opens */
  /* at the bottom a click on the map only shows the device: Delete, P and the arrow keys still belong to the map until the learner clicks in the CLI, presses Enter or opens it with a CLI button */
- useEffect(()=>{if(!inDockPanel||focusKey===focusedKey.current)return;focusedKey.current=focusKey;if(!focusKey)return;const h=window.setTimeout(()=>focusCliInput(),0);return()=>window.clearTimeout(h);},[focusKey,inDockPanel,device.id]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(inDockPanel&&takeFocus(focusKey))window.setTimeout(()=>focusCliInput(),0);},[focusKey,inDockPanel,device.id]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(dock&&history.length)dock.onUsed();},[history.length,device.id]); // eslint-disable-line react-hooks/exhaustive-deps
  const [strip,setStripRaw]=useState<CliStrip>(readStrip),setStrip=(s:CliStrip)=>{setStripRaw(s);try{localStorage.setItem('atlas.cli.strip',s);}catch{/* private mode */}};
  // Like a console session with logging on: new syslog lines appear as the network changes.

@@ -52,10 +52,11 @@ export function nextExerciseLive(live:boolean,kind:SwitchKind):boolean{
  return kind==='exercise'?true:kind==='view'||kind==='exercise-panel'||kind==='exercise-resume'?live:false;
 }
 
-/** The dock as restored from localStorage: the instrument isn't saved, so a dock saved open on Test & tools would come back as an
-    empty "Pick an instrument" picker over whatever opens next (an exercise from the catalog, a project). It comes back closed. */
-export function restoredDock<T extends {open?:boolean;tab?:DockTab}>(saved:T|null):T|{open:false;tab:DockTab}|null{
- return saved&&saved.open&&saved.tab==='tools'?{open:false,tab:'events'}:saved;
+/** The dock as restored (from localStorage, or after another workspace): the instrument isn't saved, so a dock left open on Test & tools
+    would come back as an empty "Pick an instrument" picker over whatever opens next (an exercise from the catalog, a project). It comes
+    back as the slim bar on the CLI (v77; before that it came back closed). */
+export function restoredDock<T extends {open?:boolean;tab?:DockTab}>(saved:T):T|{open:true;tab:DockTab;min:true}{
+ return saved.open&&saved.tab==='tools'?{open:true,tab:'console',min:true}:saved;
 }
 
 /* Task 0 follow-up (Ian: "toolboxes automatically minimize or exit and shows … whatever the next toolbox i open"). Tool to tool:

@@ -24,8 +24,8 @@ with sync_playwright() as p:
     L.load('Campus core / access')
     pg.wait_for_timeout(500)
     L.select_device('core-1')
-    pg.get_by_role('tab', name='CLI').click()
-    cli_dlg = pg.get_by_role('dialog', name='Device CLI')
+    pg.locator('.dock-inspector').get_by_role('tab',name='CLI').click()
+    cli_dlg = pg.get_by_role('region',name='Device CLI')
     expect(cli_dlg).to_be_visible()
 
     log_pre = cli_dlg.locator('.live-cli-log')
@@ -131,8 +131,8 @@ with sync_playwright() as p:
     pg.wait_for_timeout(700)
     rsw_name = next(d['name'] for d in L.board()['devices'] if d['name'].startswith('rsw001'))
     L.select_device(rsw_name)
-    pg.get_by_role('tab', name='CLI').click()
-    cli_dlg = pg.get_by_role('dialog', name='Device CLI')
+    pg.locator('.dock-inspector').get_by_role('tab',name='CLI').click()
+    cli_dlg = pg.get_by_role('region',name='Device CLI')
     cli_dlg.locator('.live-cli-log').click(position={'x': 100, 'y': 50})
     pg.keyboard.type('show interfaces status | no-more')
     pg.keyboard.press('Enter')
@@ -141,6 +141,7 @@ with sync_playwright() as p:
     pg.keyboard.press('Escape')
 
     # 3. Bottom Dock Console direct-click typing + Explain + Execute
+    L.menu('View', 'CLI', 'In the side panel, with a second console at the bottom'); pg.wait_for_timeout(300)
     pg.keyboard.press('Control+j')
     dock = pg.locator('.bottom-dock')
     expect(dock).to_be_visible()

@@ -75,8 +75,6 @@ body.ws-resizing,body.ws-resizing *{user-select:none!important}
 .lab-stage.ws-on.ws-tray-right .scene.full-canvas > .ws-tray.ws-dock{grid-column:2;grid-row:1 / -1}
 .lab-stage.ws-on.ws-tray-left .scene.full-canvas > .stage-fill{grid-column:2;grid-row:1;min-width:0;min-height:0}
 .lab-stage.ws-on.ws-tray-right .scene.full-canvas > .stage-fill{grid-column:1;grid-row:1;min-width:0;min-height:0}
-.lab-stage.ws-on.ws-tray-left .scene.full-canvas > .bottom-dock:not(.dock-floating){grid-column:2;grid-row:2;min-width:0}
-.lab-stage.ws-on.ws-tray-right .scene.full-canvas > .bottom-dock:not(.dock-floating){grid-column:1;grid-row:2;min-width:0}
 .lab-stage.ws-on .ws-tray.ws-dock:is(.edge-left,.edge-right){flex-direction:column;border-right:1px solid #cfd9de}
 .lab-stage.ws-on .ws-tray.ws-dock.edge-left{order:-1}
 .lab-stage.ws-on .ws-tray.ws-dock.edge-right{order:2;border-right:0;border-left:1px solid #cfd9de}

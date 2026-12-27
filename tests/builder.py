@@ -386,8 +386,8 @@ def arrange_and_inspect(page):
  port('practice-access','Cu1').click()
  ins=page.get_by_role('dialog',name='Port settings');expect(ins).to_be_visible()
  m=page.locator('svg.builder-diagram').bounding_box();b=ins.bounding_box();assert b['x']>=m['x']+m['width']-1,(m,b)
- page.get_by_role('tab',name='CLI').click()
- cli=page.get_by_role('dialog',name='Device CLI');expect(cli).to_be_visible()
+ page.locator('.dock-inspector').get_by_role('tab',name='CLI').click()
+ cli=page.get_by_role('region',name='Device CLI');expect(cli).to_be_visible()
  box=cli.locator('.live-cli-form input');box.fill('show interfaces status');box.press('Enter')
  expect(cli.locator('.live-cli-log')).to_contain_text('Gi1/0/1')
  page.screenshot(path=str(ART/'atlas-v16-cli.png'))
@@ -471,7 +471,7 @@ def guide_and_tray(page):
  ns=page.get_by_label('Suggested next step');expect(ns).to_contain_text('VLAN 20')
  expect(ns.get_by_role('button',name='Do it in the CLI').first).to_have_attribute('title',re.compile('switchport access vlan 20'))
  ns.get_by_role('button',name='Do it in the CLI').first.click()
- cli=page.get_by_role('dialog',name='Device CLI');expect(cli.locator('.live-cli-log')).to_contain_text('switchport access vlan')
+ cli=page.get_by_role('region',name='Device CLI');expect(cli.locator('.live-cli-log')).to_contain_text('switchport access vlan')
  sp=next(d for d in snap()['devices'] if d['id']==sw)['portProfiles']['Cu1'];ws_v=next(d for d in snap()['devices'] if d['id']==ws)['vlan'];assert sp=={'mode':'access','vlan':ws_v},sp
  page.screenshot(path=str(ART/'atlas-v17-cli.png'))
  # clicking a device shows a setup checklist with one-click fixes
@@ -479,7 +479,9 @@ def guide_and_tray(page):
  page.get_by_role('tab',name='Physical').click();page.wait_for_timeout(200);page.keyboard.press('Escape')
  b2=page.get_by_role('button',name=f'Select {nm[sw]}',exact=True).bounding_box();page.mouse.click(b2['x']+8,b2['y']+b2['height']/2)
  page.wait_for_timeout(300)
- if not page.get_by_role('region',name='Setup checklist').is_visible():page.get_by_role('tab',name='Physical').click();page.wait_for_timeout(300)  # queued CLI lines may re-open the console tab
+ if not page.get_by_role('region',name='Setup checklist').is_visible():
+  if not page.get_by_role('tab',name='Physical').count():page.locator('.sel-toolbar button',has_text='Configure').first.click()  # v77: the CLI is at the bottom, the Configure panel is closed
+  page.get_by_role('tab',name='Physical').click();page.wait_for_timeout(300)
  chk=page.get_by_role('region',name='Setup checklist')
  try: expect(chk).to_contain_text(f'Set up {nm[sw]}')
  except Exception:
@@ -542,7 +544,7 @@ def deep_ports(page):
  page.reload();click('Hide tools');port('practice-access','Fo1').click()
  deep=page.get_by_role('region',name='Port details');deep.get_by_role('tab',name='Optics').click();expect(deep).to_contain_text('Loss of signal')
  # CLI detail commands
- page.get_by_role('tab',name='CLI').click();cli=page.get_by_role('dialog',name='Device CLI')
+ page.locator('.dock-inspector').get_by_role('tab',name='CLI').click();cli=page.get_by_role('region',name='Device CLI')
  box=cli.locator('.live-cli-form input')
  for c,want in [('show interfaces Gi1/0/1','GigabitEthernet1/0/1 is up'),('show interfaces Te1/1/1 transceiver detail','High Alarm'),('show mac address-table','Mac Address Table'),('show power inline','Available')]:
   box.fill(c);box.press('Enter');expect(cli.locator('.live-cli-log')).to_contain_text(want)
@@ -595,7 +597,7 @@ def pt_workflow(page):
  cfg.get_by_role('button',name='Add',exact=True).click();expect(cfg.get_by_label('Equivalent IOS commands')).to_contain_text('vlan 30')
  assert '30' in next(d for d in snap()['devices'] if d['id']==ids['SW1'])['net']['vlans']
  # CLI sees it
- page.get_by_role('tab',name='CLI').click();cli=page.get_by_role('dialog',name='Device CLI');box=cli.locator('.live-cli-form input')
+ page.locator('.dock-inspector').get_by_role('tab',name='CLI').click();cli=page.get_by_role('region',name='Device CLI');box=cli.locator('.live-cli-form input')
  box.fill('show vlan brief');box.press('Enter')
  for _ in range(6):  # page through --More-- like a user (Space), as on a real console
   if '--More--' not in (cli.locator('.live-cli-form label').inner_text() or ''):break
@@ -609,8 +611,8 @@ def pt_workflow(page):
  # OCP pod: SONiC CLI on a rack switch
  page.get_by_role('tab',name='Labs').click();click('Load OCP 4-plane Clos pod');page.wait_for_timeout(900)
  rsw=next(d for d in snap()['devices'] if d['name'].startswith('rsw001'))
- dev_click(page,page.locator(f'[data-device="{rsw["id"]}"] [role=button]').first);page.get_by_role('tab',name='CLI').click()
- cli=page.get_by_role('dialog',name='Device CLI');box=cli.locator('.live-cli-form input');box.fill('show interfaces status');box.press('Enter')
+ dev_click(page,page.locator(f'[data-device="{rsw["id"]}"] [role=button]').first);page.locator('.dock-inspector').get_by_role('tab',name='CLI').click()
+ cli=page.get_by_role('region',name='Device CLI');box=cli.locator('.live-cli-form input');box.fill('show interfaces status');box.press('Enter')
  expect(cli.locator('.live-cli-log')).to_contain_text('Ethernet0');page.screenshot(path=str(ART/'atlas-v19-sonic.png'))
  assert not errors,errors
 

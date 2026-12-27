@@ -27,7 +27,7 @@ with sync_playwright() as p:
  pill=svg.locator('[data-pill]').filter(has=pg.locator('rect')).first
  expect(pill).to_be_visible();pill.click();expect(pg.get_by_role('dialog',name='Port settings')).to_be_visible();pg.keyboard.press('Escape')
  # Context and explicit per-port wiring are available without leaving Diagram.
- sym.click(button='right');expect(pg.get_by_role('menuitem',name='Configure…',exact=True)).to_be_visible();pg.keyboard.press('Escape')
+ pg.keyboard.press('Escape');sym.click(button='right');expect(pg.get_by_role('menuitem',name='Configure…',exact=True)).to_be_visible();pg.keyboard.press('Escape')
  hits=svg.locator('[data-cable-id] line[stroke="transparent"]');assert hits.count()>0
  hit=hits.first; box=hit.evaluate('e=>{const p=new DOMPoint((+e.getAttribute("x1")+ +e.getAttribute("x2"))/2,(+e.getAttribute("y1")+ +e.getAttribute("y2"))/2).matrixTransform(e.getScreenCTM());return [p.x,p.y]}');pg.mouse.click(*box)
  expect(svg.locator('[data-cable-id][aria-pressed="true"]').first).to_be_attached()
@@ -52,9 +52,13 @@ with sync_playwright() as p:
  new_hit=svg.locator(f'[data-cable-id="{added["id"]}"] line[stroke="transparent"]')
  pg.keyboard.press('Alt+d')
  # A port pill can cover the geometric midpoint. Pick a visible SVG stroke coordinate as a user would.
- mid=new_hit.evaluate('e=>{for(const t of [.5,.38,.62,.28,.72,.18,.82,.1,.9]){const a=k=>Number(e.getAttribute(k)),p=new DOMPoint(a("x1")+(a("x2")-a("x1"))*t,a("y1")+(a("y2")-a("y1"))*t).matrixTransform(e.getScreenCTM());if(document.elementFromPoint(p.x,p.y)===e)return [p.x,p.y]}return null}')
+ mid=new_hit.evaluate('e=>{const out=[];for(const t of [.5,.38,.62,.28,.72,.18,.82,.1,.9]){const a=k=>Number(e.getAttribute(k)),p=new DOMPoint(a("x1")+(a("x2")-a("x1"))*t,a("y1")+(a("y2")-a("y1"))*t).matrixTransform(e.getScreenCTM());if(document.elementFromPoint(p.x,p.y)===e)out.push([p.x,p.y])}return out}')
  assert mid,'New cable should have a reachable stroke'
- pg.mouse.click(*mid,button='right');pg.get_by_role('menuitem',name='Inspect link',exact=True).click();pg.wait_for_timeout(450)
+ for q in mid:
+  pg.mouse.click(*q,button='right');pg.wait_for_timeout(200)
+  if pg.get_by_role('menuitem',name='Inspect link',exact=True).count():break
+  pg.keyboard.press('Escape')  # a port pill's own hit area reaches a few pixels past it
+ pg.get_by_role('menuitem',name='Inspect link',exact=True).click();pg.wait_for_timeout(450)
  assert next(c for c in L.board()['cables'] if c['id']==added['id'])==added
  pg.keyboard.press('Escape');pg.keyboard.press('Alt+v');pg.mouse.click(*mid,button='right')
  swap=pg.get_by_role('menuitem',name='Change cable type',exact=True);swap.hover();pg.get_by_role('menuitem',name='Cat5e',exact=False).first.click();pg.wait_for_timeout(600)

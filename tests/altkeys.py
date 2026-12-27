@@ -25,7 +25,7 @@ with sync_playwright() as p:
     pg.keyboard.type('show vlan brief hidden ping'); pg.wait_for_timeout(200)
     assert inp.input_value().startswith('show vlan brief hidden ping'), inp.input_value()
     assert tool() == t0 and panels() == p0, ('typing switched a tool / opened a panel', tool(), panels())
-    inp.fill(''); pg.mouse.click(700, 760); pg.wait_for_timeout(200)
+    inp.fill(''); pg.mouse.click(700, 560); pg.wait_for_timeout(200)
     # Alt + letter does
     pg.keyboard.press('Alt+n'); pg.wait_for_timeout(200); assert 'note' in tool().lower(), tool()
     pg.keyboard.press('Alt+v'); pg.wait_for_timeout(200); assert 'Select' in tool(), tool()

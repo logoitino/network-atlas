@@ -34,7 +34,7 @@ with sync_playwright() as p:
         if width == 1440:
             # Open R1 CLI via Show me and run `write memory` directly -> must hit "1 of 1 done · 1 by you"!
             save_step.get_by_role('button', name='Show me', exact=True).click()
-            cli_dlg = page.get_by_role('dialog', name='Device CLI')
+            cli_dlg = page.get_by_role('region',name='Device CLI')
             expect(cli_dlg).to_be_visible()
             cli_in = cli_dlg.locator('#live-cli-input')
             cli_in.fill('enable')

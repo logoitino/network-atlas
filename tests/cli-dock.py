@@ -1,0 +1,112 @@
+"""v77 (Ian, Dec 27): "the cli is by default pinned down at the bottom and opened to cli when the user clicks on different network devices",
+"make sure we're not removing functionality". A) first visit: a slim CLI bar across the whole window; B) a click opens that device's CLI there,
+the map keeps the keyboard, the next click changes the device; C) tabs, sessions and half-typed lines are kept; D) a computer gets its Command
+Prompt, shared with its Desktop tab; E) everything the side CLI has is in the tools (quick commands, ports, paste, device); F) a drag, a
+double-click, Simulation mode and the switched-off setting do not open it; G) blank click and Esc go back to the bar, reload keeps it closed;
+H) View ▸ CLI ▸ In the side panel is the old arrangement, whole; I) a phone keeps its full-screen CLI and has no bar."""
+import json, re, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _legacy import launch, Lab
+from playwright.sync_api import sync_playwright, expect
+
+DOCK = 'main.builder .bottom-dock'
+def mode(pg): return pg.locator(DOCK).get_attribute('data-dock-mode')
+def settle(pg, ms=900): pg.wait_for_timeout(ms); pg.wait_for_function("()=>!document.querySelector('.builder-diagram.cam-live')", timeout=20000)
+def active(pg): return pg.locator('.cd-tab.on [role=tab]').inner_text()
+def cli(pg): return pg.locator('#live-cli-input')
+def body(pg, name, dbl=False):
+    """press the device's own plate, not one of its ports (a port opens its settings)"""
+    pt = pg.evaluate("""n=>{const g=document.querySelector(`svg.builder-diagram [aria-label="Select ${n}"]`),r=g.getBoundingClientRect();
+      for(let y=r.top+2;y<r.bottom-2;y+=2)for(let x=r.left+3;x<r.right-3;x+=5){const e=document.elementFromPoint(x,y);if(e&&g.contains(e)&&!e.closest('[data-port],[data-service-port]'))return [x,y];}return null}""", name)
+    assert pt, name
+    (pg.mouse.dblclick if dbl else pg.mouse.click)(*pt); return pt
+
+with sync_playwright() as p:
+    b = launch(p)
+    pg = b.new_page(viewport={'width': 1440, 'height': 900}); L = Lab(pg)
+    # A) pinned, slim, edge to edge
+    settle(pg)
+    box = pg.locator(DOCK).bounding_box(); assert mode(pg) == 'minimized' and box['height'] < 48 and box['x'] == 0 and abs(box['width'] - 1440) < 2 and abs(box['y'] + box['height'] - 900) < 2, box
+    expect(pg.locator(DOCK)).to_contain_text('Click a device to open its CLI')
+    assert pg.locator(f'{DOCK} .bd-tabs [role=tab]').all_inner_texts()[0] == 'CLI'
+    L.load('Campus core / access'); settle(pg, 1500); assert mode(pg) == 'minimized', 'loading a lab leaves the bar'
+    # B) click → CLI, without taking the keyboard
+    body(pg, 'access-1'); settle(pg, 1200)
+    assert mode(pg) == 'docked' and active(pg) == 'access-1'; box = pg.locator(DOCK).bounding_box()
+    assert box['x'] == 0 and abs(box['width'] - 1440) < 2 and 225 <= box['height'] <= 300, box
+    assert not pg.evaluate("document.activeElement.matches('input,textarea')"), 'the map keeps the keyboard'
+    assert pg.evaluate("""()=>{const m=document.querySelector('.map-stage').getBoundingClientRect();return [...document.querySelectorAll('svg.builder-diagram [data-device] > [role=button]')].every(e=>{const r=e.getBoundingClientRect();return r.top>=m.top-2&&r.bottom<=m.bottom+2})}"""), 'the map refits: every device is still in view'
+    body(pg, 'core-1'); settle(pg, 700); assert active(pg) == 'core-1' and pg.locator('.cd-tab').count() == 1, 'a clicked device is a preview'
+    expect(pg.locator(f'{DOCK} .bd-link .link-chip')).to_have_text('core-1')
+    # Enter on the selected device types into its CLI
+    pg.get_by_role('button', name='Select core-1', exact=True).focus(); pg.keyboard.press('Enter'); pg.wait_for_timeout(300)
+    assert pg.evaluate("document.activeElement.id") == 'live-cli-input'
+    pg.keyboard.type('enable'); pg.keyboard.press('Enter'); pg.keyboard.type('show vlan br')
+    expect(pg.locator('.in-dock .live-cli-log')).to_contain_text('core-1#')
+    # C) another device and back: session and draft kept
+    body(pg, 'access-2'); settle(pg, 700); assert active(pg) == 'access-2' and pg.locator('.cd-tab').count() == 2; expect(cli(pg)).to_have_value('')
+    assert not pg.evaluate("document.activeElement.matches('input,textarea')"), 'an earlier typed-in CLI does not hand the keyboard to the next device'
+    pg.locator('.cd-tab [role=tab]').filter(has_text='core-1').click(); pg.wait_for_timeout(400); expect(cli(pg)).to_have_value('show vlan br'); expect(pg.locator('.live-cli-form label')).to_have_text('core-1#')
+    # E) the tools
+    tools = pg.locator('.cd-tools')
+    tools.get_by_role('button', name='Quick commands').click(); assert pg.locator('.live-cli-chips button').count() >= 6
+    pg.locator('.live-cli-chips button').first.click(); pg.wait_for_timeout(300); pg.keyboard.press('q')
+    tools.get_by_role('button', name='Ports', exact=True).click(); assert pg.locator('.live-port-strip .port-chip').count() > 20 and pg.locator('.live-cli-chips').count() == 0, 'one tool at a time'
+    tools.get_by_role('button', name='Paste config').click(); ta = pg.get_by_label('Paste commands, one per line'); ta.fill('configure terminal\nvlan 77\n name DOCK\nend'); pg.get_by_role('button', name='Run lines').click(); pg.wait_for_timeout(500)
+    assert '77' in json.dumps(L.dev('core-1').get('net', {})), 'pasted config reached the board'; assert ta.count() == 0
+    tools.get_by_role('button', name='Device', exact=True).click(); d = pg.locator('.cd-device')
+    for n in ('3D & Teardown', 'Delete device', 'Move the CLI to the side panel'): expect(d.get_by_role('button', name=n)).to_be_visible()
+    expect(d).to_contain_text('Online'); tools.get_by_role('button', name='Device', exact=True).click()
+    pg.get_by_label('Managed device').select_option(label=next(o for o in pg.get_by_label('Managed device').locator('option').all_inner_texts() if o.startswith('access-1'))); pg.wait_for_timeout(400); assert active(pg) == 'access-1'
+    h = pg.evaluate("()=>{const l=document.querySelector('.in-dock .live-cli-log');return l.clientHeight/parseFloat(getComputedStyle(l).lineHeight)}"); assert h >= 7, ('lines of terminal', h)
+    # D) a computer
+    body(pg, 'pc-1f-01'); settle(pg, 700); term = pg.locator('.host-cli'); expect(term).to_be_visible()
+    assert not pg.evaluate("document.activeElement.matches('input,textarea')"), 'nor to a computer'
+    term.locator('.term-row input').fill('ipconfig'); term.locator('.term-row input').press('Enter'); expect(term.locator('.term-log')).to_contain_text('IPv4 Address')
+    L.menu('View', 'Workspace', 'Dock tray right') if False else None
+    term.get_by_role('button', name='IP Configuration').click(); pg.wait_for_timeout(400); desk = pg.locator('.desktop-tab'); expect(desk.get_by_label('IPv4 Address')).to_be_visible()
+    desk.get_by_role('tab', name='Command Prompt').click(); expect(desk.locator('.term-log')).to_contain_text('IPv4 Address')
+    desk.locator('.term-row input').fill('ping 10.10.10.1'); desk.locator('.term-row input').press('Enter'); expect(term.locator('.term-log')).to_contain_text('Pinging 10.10.10.1'), 'one session, two windows'
+    # a PDU has no CLI: the terminal stays on the computer
+    pg.keyboard.press('Escape')
+    # G) blank click → bar; ⌘J opens it again on the same device; Esc → bar
+    pg.locator('.dock-inspector').get_by_role('button', name='Close inspector').click(); settle(pg, 600)
+    pt = pg.evaluate('''()=>{const s=document.querySelector('svg.builder-diagram'),r=document.querySelector('.map-stage').getBoundingClientRect();for(let y=r.top+90;y<r.bottom-60;y+=12)for(let x=r.right-120;x>r.left+120;x-=12){if(document.elementFromPoint(x,y)===s)return [x,y]}return null}''')
+    if pt:
+        pg.mouse.click(*pt); pg.wait_for_timeout(500); assert mode(pg) == 'minimized', 'a blank click tucks the CLI away'
+        expect(pg.locator('.bd-slim')).to_have_text(re.compile('pc-1f-01')); pg.locator('.bd-slim').click(); pg.wait_for_timeout(500); assert mode(pg) == 'docked'
+    pg.locator('.host-cli .term-log').click(); pg.keyboard.press('Control+j'); pg.wait_for_timeout(300); assert mode(pg) == 'minimized'
+    pg.keyboard.press('Control+j'); pg.wait_for_timeout(300); assert mode(pg) == 'docked'; pg.keyboard.press('Control+j'); settle(pg, 500)
+    # F) not a click: a drag, a double-click, Simulation
+    pt = body(pg, 'access-1', True); pg.wait_for_timeout(900); assert pg.locator('.lab-stage.is-chassis').count() == 1, 'a double-click still opens the hardware view'
+    pg.get_by_role('button', name='Back to workspace').first.click(); settle(pg, 900); assert mode(pg) == 'minimized', 'and not the CLI'
+    r = pg.get_by_role('button', name='Select core-1', exact=True).bounding_box(); x0 = L.dev('core-1')['x']; pt = [r['x'] + 4, r['y'] + 4]
+    pg.mouse.move(*pt); pg.mouse.down(); pg.wait_for_timeout(260); pg.mouse.move(pt[0] + 60, pt[1] + 20, steps=8); pg.mouse.up(); settle(pg, 900)
+    assert mode(pg) == 'minimized', 'moving a device does not open its CLI'
+    pg.get_by_role('button', name='Simulation', exact=True).last.click(); settle(pg, 700); body(pg, 'access-1'); settle(pg, 700)
+    assert pg.locator(f'{DOCK} [role=tab][aria-selected=true]').inner_text().startswith('Simulation'), 'the playback stays'
+    pg.get_by_role('button', name='Realtime', exact=True).last.click(); settle(pg, 700); assert mode(pg) == 'minimized', 'Realtime puts the bar back'
+    L.menu('View', 'CLI', 'Open the CLI when I click a device'); pg.wait_for_timeout(300); body(pg, 'access-2'); settle(pg, 900); assert mode(pg) == 'minimized', 'switched off'
+    L.menu('View', 'CLI', 'Open the CLI when I click a device'); pg.wait_for_timeout(300); body(pg, 'access-1'); settle(pg, 900); assert mode(pg) == 'docked'
+    # reload: the bar, not a half-open panel over a map with nothing selected; closed with × stays closed
+    pg.reload(); pg.wait_for_selector('main.builder'); pg.wait_for_timeout(1200); assert mode(pg) == 'minimized'
+    pg.get_by_role('button', name='Close the bottom dock').click(); pg.wait_for_timeout(200); settle(pg); body(pg, 'access-2'); settle(pg, 900); assert pg.locator(DOCK).count() == 0, 'closed on purpose'
+    pg.locator('.sel-toolbar button', has_text='CLI').first.click(); pg.wait_for_timeout(500); assert mode(pg) == 'docked' and active(pg) == 'access-2' and pg.evaluate("document.activeElement.id") == 'live-cli-input'
+    # H) the side panel, whole
+    L.menu('View', 'CLI', 'In the side panel, with a second console at the bottom'); pg.wait_for_timeout(600)
+    side = pg.get_by_role('region', name='Live device management'); expect(side).to_be_visible(); assert mode(pg) == 'minimized'
+    pg.keyboard.press('Control+j'); pg.locator(DOCK).get_by_role('tab', name='Console', exact=True).click(); expect(pg.locator(f'{DOCK} .dock-console')).to_be_visible()
+    side.get_by_role('button', name='Move to the bottom').click(); pg.wait_for_timeout(500); assert pg.locator('.in-dock').count() == 1 and side.count() == 0 and active(pg) == 'access-2'
+    # popped out, it is the same CLI in a window
+    pg.locator(DOCK).get_by_role('button', name='Pop out the bottom dock').click(); pg.wait_for_timeout(300); assert mode(pg) == 'floating' and pg.locator('.in-dock').count() == 1
+    board = L.board(); assert not L.errors, L.errors; pg.close()
+    # I) phone
+    ph = b.new_page(viewport={'width': 390, 'height': 844}, has_touch=True)
+    ph.add_init_script("if(!sessionStorage.s){sessionStorage.s=1;localStorage.setItem('network-atlas-builder-v1'," + json.dumps(json.dumps(board)) + ")}"); L = Lab(ph); settle(ph, 1200)
+    assert ph.locator(DOCK).count() == 0, 'no bar on a phone'
+    ph.evaluate("document.querySelector('[aria-label=\"Select core-1\"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))"); ph.wait_for_timeout(700)
+    ph.locator('.sel-toolbar button', has_text='CLI').first.click(); ph.wait_for_timeout(700)
+    s = ph.locator('.dock-inspector.is-cli').bounding_box(); assert s and s['height'] > 700, s
+    assert not L.errors, L.errors; b.close()
+print('cli-dock: pinned bar, click to open, tabs, tools, computers, side panel and phone: passed')

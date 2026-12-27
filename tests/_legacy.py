@@ -46,7 +46,9 @@ class Lab:
   # (on a slow machine the fit can start a second after the load: wait until the device is on the map, too)
   s.page.wait_for_function('''n=>{if(document.querySelector('.builder-diagram.cam-live'))return false;const e=document.querySelector(`[aria-label="Select ${n}"]`),m=document.querySelector('.map-stage')?.getBoundingClientRect();if(!e||!m)return true;const r=e.getBoundingClientRect(),y=r.top+r.height/2;return r.left+6>m.left&&r.left+6<m.right&&y>m.top&&y<m.bottom;}''',arg=name,timeout=9000)
   b=s.page.get_by_role('button',name=f'Select {name}',exact=True).bounding_box()
-  s.page.mouse.click(b['x']+6,b['y']+b['height']/2);s.page.wait_for_timeout(250)
+  # on a narrow map the tool rail can cover the device's left edge: press the first spot along it that really is this device
+  x=s.page.evaluate('''([n,x,w,y])=>{const g=document.querySelector(`[aria-label="Select ${n}"]`);for(let d=6;d<w-2;d+=8){const e=document.elementFromPoint(x+d,y);if(e&&g&&g.contains(e))return x+d;}return x+6;}''',[name,b['x'],b['width'],b['y']+b['height']/2])
+  s.page.mouse.click(x,b['y']+b['height']/2);s.page.wait_for_timeout(250)
  def path_check(s,src,dst):
   s.step('Verify');s.page.get_by_label('Source',exact=True).select_option(label=src);s.page.get_by_label('Destination',exact=True).select_option(label=dst)
   s.click('Layer 2 (frame path)');s.click('Check Layer 2 path');s.page.wait_for_timeout(200)

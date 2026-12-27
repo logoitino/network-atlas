@@ -64,3 +64,8 @@ export function savedDock<T extends {open?:boolean;tab?:string;v?:number}>(saved
 }
 /** first height of the dock: about 30 % of the window, so the CLI shows about ten lines and the map keeps the rest */
 export const dockStartHeight=(vh:number)=>Math.max(230,Math.min(300,Math.round(vh*.3)));
+
+/** The CLI takes the keyboard once per deliberate opening. Kept outside the components: another device's terminal mounts fresh, and must
+    not take the opening that was already used for the first one. */
+let focusTaken=0;
+export function takeFocus(key:number):boolean{const fresh=key!==focusTaken&&key>0;focusTaken=key;return fresh;}

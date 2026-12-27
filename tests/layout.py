@@ -46,7 +46,7 @@ def main():
         seen = drag(pg, grip, (700, 890), mid=lambda: pg.evaluate("[...document.querySelectorAll('.ws-snap-zone.on')].map(z=>z.textContent)"))
         assert seen == ['Dock bottom'], seen
         t, m = box(pg, '.ws-tray'), box(pg, '.map-stage')
-        assert abs(t['b'] - 900) < 2 and abs(m['b'] - t['y']) < 2, (t, m)
+        bar = pg.locator('.bottom-dock').bounding_box(); assert abs(bar['y'] + bar['height'] - 900) < 2 and abs(t['b'] - bar['y']) < 2 and abs(m['b'] - t['y']) < 2, (t, m, bar)  # v77: the CLI bar is under the tray
         pg.wait_for_timeout(500); assert devices_inside_map(pg), 'map refits above the docked tray'
 
         # 3. back to the left; resize the docked tray by its inner border: wider tray, tiles reflow into more columns
@@ -61,7 +61,7 @@ def main():
         f = box(pg, '.ws-tray.ws-float'); assert f and f['x'] > 300, f
         c = box(pg, '.ws-tray.ws-float > .ws-resize.h-se'); pg.mouse.move(c['x'] + 7, c['y'] + 7); pg.mouse.down(); pg.mouse.move(c['x'] + 127, c['y'] + 87, steps=6); pg.mouse.up(); pg.wait_for_timeout(300)
         f2 = box(pg, '.ws-tray.ws-float'); assert f2['w'] > f['w'] + 100 and f2['h'] > f['h'] + 60, (f, f2)
-        assert box(pg, '.map-stage')['b'] > 890, 'a floating tray gives the map the whole height'
+        assert abs(box(pg, '.map-stage')['b'] - pg.locator('.bottom-dock').bounding_box()['y']) < 2, 'a floating tray gives the map the whole height, down to the CLI bar'
         pg.screenshot(path=str(ART / 'atlas-v38-tray-float.png'))
 
         # 5. keyboard: the grip's menu → Move with arrow keys → arrows move the window, Enter finishes

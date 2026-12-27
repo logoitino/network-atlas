@@ -48,8 +48,8 @@ with sync_playwright() as p:
     ]
     for dev_name, cmd, needle in checks:
         L.select_device(dev_name)
-        pg.get_by_role('tab', name='CLI').click()
-        cli = pg.get_by_role('dialog', name='Device CLI')
+        pg.locator('.dock-inspector').get_by_role('tab',name='CLI').click()
+        cli = pg.get_by_role('region',name='Device CLI')
         inp = cli.locator('.live-cli-form input')
         inp.fill(cmd); inp.press('Enter')
         expect(cli.locator('.live-cli-log')).to_contain_text(needle)

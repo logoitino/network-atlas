@@ -26,8 +26,8 @@ with sync_playwright() as p:
     names = [d['name'] for d in bd['devices']]
     assert any(n.startswith('node101') for n in names) and not any('twshared' in n for n in names), names
     L.select_device('rsw001.p001.f01.lab1')
-    pg.get_by_role('tab', name='CLI').click()
-    cli = pg.get_by_role('dialog', name='Device CLI')
+    pg.locator('.dock-inspector').get_by_role('tab',name='CLI').click()
+    cli = pg.get_by_role('region',name='Device CLI')
     expect(cli).to_be_visible()
     chips = cli.locator('.cli-quick button, .quick-cmds button').all_inner_texts()
     assert not any('fboss' in c.lower() for c in chips), chips
@@ -68,8 +68,8 @@ with sync_playwright() as p:
     ]
     for dev_name, cmd, needle in checks:
         L.select_device(dev_name)
-        pg.get_by_role('tab', name='CLI').click()
-        cli = pg.get_by_role('dialog', name='Device CLI')
+        pg.locator('.dock-inspector').get_by_role('tab',name='CLI').click()
+        cli = pg.get_by_role('region',name='Device CLI')
         inp = cli.locator('.live-cli-form input')
         inp.fill(cmd); inp.press('Enter')
         expect(cli.locator('.live-cli-log')).to_contain_text(needle)

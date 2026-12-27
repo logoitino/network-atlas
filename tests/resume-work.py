@@ -28,9 +28,10 @@ def resume_flow(browser, sandbox=False):
     cli.fill('configure terminal'); cli.press('Enter')
     cli.fill('interface vlan 99')
     inspector = pg.locator('.dock-inspector')
-    expect(inspector.locator('.live-drawer')).to_contain_text('configure terminal')
+    expect(pg.locator('.live-drawer')).to_contain_text('configure terminal')
     selector = inspector.get_by_role('tab', name='Config', exact=True)
-    selector.click(); expect(cli).to_have_count(0)
+    if not selector.count(): pg.locator('.sel-toolbar button', has_text='Configure').first.click()
+    selector.click(); expect(selector).to_have_attribute('aria-selected', 'true')
     nav = pg.get_by_role('navigation', name='Lab workspaces')
     resume = nav.get_by_role('button', name='Resume work', exact=True)
     nav.get_by_role('button', name='Project Studio', exact=True).click()
@@ -39,9 +40,9 @@ def resume_flow(browser, sandbox=False):
     resume.click()
     nav.get_by_role('button', name='CLI · SW1', exact=True).click()
     expect(cli).to_have_value('interface vlan 99'); expect(cli).to_be_focused()
-    expect(inspector.locator('.live-cli-form label')).to_contain_text('(config)#')
-    expect(inspector.locator('.live-drawer')).to_contain_text('configure terminal')
-    expect(inspector.locator('.live-drawer [role=log]')).not_to_contain_text('interface vlan 99')
+    expect(pg.locator('.live-cli-form label')).to_contain_text('(config)#')
+    expect(pg.locator('.live-drawer')).to_contain_text('configure terminal')
+    expect(pg.locator('.live-drawer [role=log]')).not_to_contain_text('interface vlan 99')
     if not sandbox: page.set_viewport_size({'width':1440,'height':900})
     # Dismissing the disclosure must not invoke Builder's Escape handler or close the CLI.
     resume.click(); resume.press('Escape'); expect(cli).to_be_visible()
@@ -49,6 +50,7 @@ def resume_flow(browser, sandbox=False):
     expect(selector).to_have_attribute('aria-selected','true')
     assert not errors,errors
     if not sandbox:
+        lab.menu('View', 'CLI', 'In the side panel, with a second console at the bottom'); page.wait_for_timeout(300)
         # The Console dock is a separate destination and restores even after minimizing.
         page.keyboard.press('Control+j')
         dock = page.get_by_role('region', name='Bottom dock')

@@ -117,17 +117,17 @@ def run_flow(browser, sandbox=False):
     pg.locator('.sel-toolbar button', has_text='Configure').first.click()
     pg.get_by_role('tab', name='Desktop', exact=True).click()
     pg.get_by_role('tab', name='Command Prompt', exact=True).click()
-    cmd_in = pg.get_by_label('Command prompt input', exact=True)
+    cmd_in = pg.locator('.desktop-tab').get_by_label('Command prompt input', exact=True)
     cmd_in.fill('ipconfig')
     cmd_in.press('Enter')
-    expect(pg.get_by_label('Command output', exact=True)).to_contain_text('ipconfig')
+    expect(pg.locator('.desktop-tab').get_by_label('Command output', exact=True)).to_contain_text('ipconfig')
     cmd_in.fill('ping 10.0.10.1')
 
     nav.get_by_role('button', name='Exam Center', exact=True).click()
     expect(pg.locator('main.exam-center, .exam-lobby').first).to_be_visible()
     back.click()
-    expect(pg.get_by_label('Command output', exact=True)).to_contain_text('ipconfig')
-    expect(pg.get_by_label('Command prompt input', exact=True)).to_have_value('ping 10.0.10.1')
+    expect(pg.locator('.desktop-tab').get_by_label('Command output', exact=True)).to_contain_text('ipconfig')
+    expect(pg.locator('.desktop-tab').get_by_label('Command prompt input', exact=True)).to_have_value('ping 10.0.10.1')
 
     # 6. 360° Chassis open & Back to workspace both route through shared view transitions.
     n0 = page.evaluate('window.__atlasViewChanges.n')

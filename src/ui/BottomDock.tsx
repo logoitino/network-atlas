@@ -39,6 +39,7 @@ export function BottomDock({consoleLabel,startMin,stow,onMode,slim,tab,setTab,on
  const setWin=(f:(w:DockWin)=>DockWin)=>setWinRaw(w=>{const n=clampWin(f(w));try{localStorage.setItem(winKey(),JSON.stringify(n));}catch{/* private mode */}return n;});
  useEffect(()=>{if((restore??0)===restored)return;restored=restore??0;if(restore)setWin(restoreWin);},[restore]); // eslint-disable-line react-hooks/exhaustive-deps
  const minSeen=useRef(minimize);useEffect(()=>{if(minimize===minSeen.current)return;minSeen.current=minimize;setWin(w=>w.mode==='floating'?minimizeWin(w):w);},[minimize]); /* only a bump after mount: the dock remounts with the old count */ // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(startMin)setWin(w=>w);},[]); /* remember it: a second mount must not find the old, open state */ // eslint-disable-line react-hooks/exhaustive-deps
  const stowSeen=useRef(stow);useEffect(()=>{if(stow===stowSeen.current)return;stowSeen.current=stow;setWin(minimizeWin);},[stow]); // eslint-disable-line react-hooks/exhaustive-deps
  useLayoutEffect(()=>{onMode?.(win.mode);},[win.mode]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{const mv=(e:PointerEvent)=>{const d=drag.current;if(!d)return;setHeight(Math.max(120,Math.min(dockCap(),d.h+(d.y-e.clientY))));};const up=()=>{drag.current=null;};
@@ -52,15 +53,17 @@ export function BottomDock({consoleLabel,startMin,stow,onMode,slim,tab,setTab,on
    setWinRaw(()=>clampWin(m.kind==='move'?{...m.w,x:m.w.x+dx,y:m.w.y+dy}:{...m.w,w:m.w.w+dx,h:m.w.h+dy}));};
   const up=(e:PointerEvent)=>{const m=move.current;if(!m)return;move.current=null;if(m.kind==='move'&&e.clientY>window.innerHeight-24){setWin(w=>({...w,mode:'docked'}));return;}setWin(w=>w);};
   window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);return ()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);};},[]);// eslint-disable-line react-hooks/exhaustive-deps
+ const minRef=useRef(false);minRef.current=win.mode==='minimized';
  const mode=win.mode,floating=mode==='floating',minimized=mode==='minimized';
  const style=floating?{position:'fixed' as const,left:win.x,top:win.y,width:win.w,height:win.h}:minimized?{height:'auto'}:{height:`max(120px, min(${Math.round(height)}px, 50vh, calc(100vh - 360px)))`};
  /* Esc minimizes the dock when it is what you are working in (focus inside it, or your last click was in it) */
  const ref=useRef<HTMLElement|null>(null),lastIn=useRef(false),escIdleRef=useRef(escIdle);escIdleRef.current=escIdle;
  useEffect(()=>{const down=(e:PointerEvent)=>{lastIn.current=Boolean(ref.current&&e.target instanceof Node&&ref.current.contains(e.target));};
-  const key=(e:KeyboardEvent)=>{if(e.key!=='Escape'||!ref.current)return;const el=document.activeElement;const inside=el&&ref.current.contains(el);
+  const key=(e:KeyboardEvent)=>{if(e.key!=='Escape'||!ref.current||minRef.current)return;/* the pinned bar has nothing to put away: Esc goes on to the map, the city or the open panel */const el=document.activeElement;const inside=el&&ref.current.contains(el);
    const onMap=!inside&&!lastIn.current&&(!el||el===document.body||Boolean((el as HTMLElement).closest?.('.map-stage,.builder-diagram,.scene,main.builder'))&&!(el as HTMLElement).closest?.('input,textarea,select,[contenteditable],.terminal,.xterm,.dock-inspector'));
    if(!(inside||lastIn.current||(onMap&&escIdleRef.current?.())))return;
    if(el&&(el as HTMLElement).closest?.('input,textarea,select')&&(el as HTMLInputElement).value)return;if(ref.current.querySelector('.cli-more-pill,.cli-direct-input.is-pager'))return;if(document.querySelector('[role=dialog][aria-modal=true]'))return;
+   if(document.querySelector('.explain-card'))return; /* a card opened from a line of the console closes first */
    e.stopPropagation();lastIn.current=false;setWin(minimizeWin);};
   window.addEventListener('pointerdown',down,true);window.addEventListener('keydown',key,true);return ()=>{window.removeEventListener('pointerdown',down,true);window.removeEventListener('keydown',key,true);};},[]);// eslint-disable-line react-hooks/exhaustive-deps
  return <section ref={ref} className={`bottom-dock dock-${mode}${linked&&tab==='console'?' is-linked':''}`} style={style} aria-label="Bottom dock" data-dock-mode={mode}>

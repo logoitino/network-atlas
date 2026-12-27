@@ -18,7 +18,7 @@ with sync_playwright() as p:
     page.wait_for_timeout(400)
     L.select_device('core-1')
     page.get_by_role('toolbar', name=re.compile(r'core-1 quick actions')).get_by_role('button', name='CLI').click()
-    cli_dlg = page.get_by_role('dialog', name=re.compile(r'Device CLI'))
+    cli_dlg = page.get_by_role('region', name=re.compile(r'Device CLI'))
     expect(cli_dlg).to_be_visible()
     term_in = cli_dlg.locator('input').first
     for cmd in [

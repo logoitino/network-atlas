@@ -223,8 +223,6 @@
    not show the tray, so that margin left a large empty dark column (the scene background) beside the city. */
 .lab-stage .scene.full-canvas > .world-host{margin:0!important;inset:0!important}
 /* When a bottom dock instrument (Cable certifier, OTDR, etc.) pops open in World, pin it cleanly to the bottom full-width and keep the city above it */
-.lab-stage .scene.full-canvas:has(> .world-host) > .bottom-dock:not(.dock-floating){margin-top:auto;grid-column:1 / -1!important;grid-row:2}
-.lab-stage:has(.bottom-dock:not(.dock-floating)) .scene.full-canvas > .world-host{bottom:var(--ws-dock,0px)!important}
 /* v51: while the Configure panel / inspector is open, the World's own site summary card steps aside (the inspector already shows
    the selection; both together squeezed the city to a narrow strip) */
 /* While Configure OR any right-side learning/tool overlay is open over World, World's right-side cards & lighting pill step aside cleanly so no toolbox hides another */

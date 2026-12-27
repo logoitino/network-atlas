@@ -60,7 +60,7 @@ def sandbox_flows(browser):
         dialog.get_by_role('button',name=label,exact=False).click()
         assert 'Clipboard regression fixture' in selected(dialog.get_by_label('Formatted feedback report'))
         assert domain in page.frames[-1].evaluate('window.copyPopup')
-    expect(app.locator('#live-cli-input')).to_have_count(0)
+    expect(app.locator('.live-cli-log')).not_to_contain_text('% ')  # copying ran nothing in the CLI
     assert not errors,errors
     page.close()
 
@@ -104,7 +104,7 @@ with sync_playwright() as p:
         else:
             selected(block.get_by_role('textbox',name='Commands to copy'),text)
             expect(block.get_by_role('button',name='Copied',exact=True)).to_have_count(0)
-        expect(page.locator('#live-cli-input')).to_have_count(0)
+        expect(page.locator('.dock-inspector.is-cli')).to_have_count(0)
         assert not lab.errors,lab.errors
         page.close()
     guide_flows(browser)

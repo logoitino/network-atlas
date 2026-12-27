@@ -8,6 +8,7 @@ import {WebBrowser} from './WebBrowser.tsx';
 import './wifi-app.css';
 import {mailAccount,setMailAccount,sendMail,receiveMail,inboxOf,deleteMail,type MailAccount} from '../net/mailClient.ts';
 import {hostOs,hostPrompt,hasWifiNic,wifiScan,wifiConnect,wifiForget,wifiStatus} from '../hostShell.ts';
+import {takeFocus} from './cliDock.ts';
 import {CliLog,paginate,pagerAction,supportsInlineQuestionHelp,editLineShortcut,setLineAndCaret,splitPaste,type Pager} from './cliKit.tsx';
 import {abortHostPending} from './runtime.ts';
 import {exitToExec as exitCmds} from '../cli/guidance.ts';
@@ -137,8 +138,8 @@ export function Prompt({device,run,onBoard,onEvents,linux,dock}:{dock?:{focusKey
  useEffect(()=>{const f=(e:Event)=>{const dt=(e as CustomEvent<{device:string;from?:number}>).detail;if(dt?.device!==device.id||dt.from===me)return;const s=readHostPrompt(device.id);if(!s)return;setLog(s.log);setCmd(s.cmd);setHist(s.hist);setRemotePs(s.remotePs);setPager(null);};window.addEventListener('atlas:host-prompt',f);return()=>window.removeEventListener('atlas:host-prompt',f);},[device.id]);
  /* a command typed here also shows in the other open prompt of this computer */
  const ran=useRef(0),told=useRef(0);useEffect(()=>{if(ran.current===told.current)return;told.current=ran.current;window.dispatchEvent(new CustomEvent('atlas:host-prompt',{detail:{device:device.id,from:me}}));},[log,hist,remotePs,device.id,me]);
- const focusKey=dock?.focusKey??0,focusedKey=useRef(0);
- useEffect(()=>{if(focusKey===focusedKey.current)return;focusedKey.current=focusKey;if(!focusKey)return;const h=window.setTimeout(()=>focusTermInput(),0);return()=>window.clearTimeout(h);},[focusKey]); // eslint-disable-line react-hooks/exhaustive-deps
+ const focusKey=dock?.focusKey??0;
+ useEffect(()=>{if(dock&&takeFocus(focusKey))window.setTimeout(()=>focusTermInput(),0);},[focusKey]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(dock&&hist.length)dock.onUsed();},[hist.length]); // eslint-disable-line react-hooks/exhaustive-deps
  const isSecret=/^(Password|password):?$/.test(ps.trim());
  const isLoginPrompt=isSecret||/^Username:?$/i.test(ps.trim());

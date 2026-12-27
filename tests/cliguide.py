@@ -22,7 +22,7 @@ with sync_playwright() as p:
    if t.count():break
   t.wait_for(timeout=4000);return t
  hover('Leaf-1 · Nexus').get_by_role('button',name='Live manage',exact=True).click()
- drawer=page.get_by_role('region',name='Live device management');drawer.wait_for()
+ drawer=page.get_by_role('region',name="Device CLI");drawer.wait_for()
  cli=page.locator('#live-cli-input');crumbs=drawer.get_by_label('Where you are in the CLI');log=drawer.get_by_role('log')
  expect(crumbs).to_contain_text('exec')
  cli.fill('conf t');cli.press('Enter');expect(crumbs).to_contain_text('config')

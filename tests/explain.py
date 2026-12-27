@@ -91,7 +91,8 @@ def main():
         p2 = b.new_page(viewport={'width': 1280, 'height': 720}); L2 = Lab(p2); p2.set_default_timeout(8000); L2.load('Dual ISP · HSRP · EtherChannel campus'); p2.wait_for_timeout(700)
         a1 = next(d for d in L2.board()['devices'] if d['name'] == 'A-SW1'); p2.locator(f'[data-device="{a1["id"]}"]').first.click(button='right'); p2.wait_for_timeout(300)
         p2.locator('.context-menu').get_by_role('menuitem', name='Open CLI').click(); p2.wait_for_timeout(1000)
-        assert p2.locator('.live-port-strip').bounding_box()['height'] >= 30 and p2.locator('.live-cli-chips').bounding_box()['height'] >= 26
+        for tool, sel, hmin in (('Ports', '.live-port-strip', 30), ('Quick commands', '.live-cli-chips', 26)):
+            p2.locator('.cd-tools').get_by_role('button', name=tool, exact=True).click(); assert p2.locator(sel).bounding_box()['height'] >= hmin
         assert p2.evaluate("Math.max(...[...document.querySelectorAll('.dock-inspector .inspector-bar > *')].map(e=>e.getBoundingClientRect().right))") <= 1280
         p2.close()
         # v43 QA P2-15: on a phone the floating coach / live-guide card stacks above the device tray

@@ -27,7 +27,7 @@ with sync_playwright() as p:
                     assert s['stage'] >= min(200, h * .25), (w, h, saved, view, mode, i, s)
                     assert s['dock'] <= max(122, min(h * .6, h - 360)) + 2, (w, h, saved, view, mode, i, s)
             if view == '2d': assert pg.locator('svg.builder-diagram g[data-device]').count() >= 5, 'the map is drawn'
-            assert pg.locator('main.builder .bottom-dock').count() == 0, 'Realtime puts the dock back as it was (closed)'
+            assert pg.locator('main.builder .bottom-dock').get_attribute('data-dock-mode') == 'minimized', 'Realtime puts the dock back as it was (the slim bar)'
         assert not errs, errs[:3]
         ctx.close()
     # v49 dock window: minimize / pop out / move / resize / dock back / close / ⌘J, persisted; Simulation opens it at most 40 %
@@ -77,7 +77,7 @@ with sync_playwright() as p:
             assert dk.get_attribute('data-dock-mode') == 'minimized', 'Esc from the map minimizes the dock when nothing else is pending'
             dk.get_by_role('button', name='Restore the bottom dock').click(); pg.wait_for_timeout(200)
         dk.get_by_role('button', name='Close the bottom dock').click(); pg.wait_for_timeout(200); assert dk.count() == 0
-        pg.keyboard.press('Control+j'); pg.wait_for_timeout(200); assert dk.count() == 1; pg.keyboard.press('Control+j'); pg.wait_for_timeout(200); assert dk.count() == 0
+        pg.keyboard.press('Control+j'); pg.wait_for_timeout(200); assert dk.count() == 1 and dk.get_attribute('data-dock-mode') == 'docked'; pg.keyboard.press('Control+j'); pg.wait_for_timeout(200); assert dk.get_attribute('data-dock-mode') == 'minimized', '⌘J: panel ↔ bar'
         ctx.close()
     b.close()
 print('Realtime ↔ Simulation ×3 from 2D (lab loaded), 3D bench and Data Center at 1840/1280/1024 px, incl. an oversized saved dock height: the map stays visible and the dock ≤ 60 % of the view; dock window minimize / Esc / pop out / move / resize within the viewport / persist / dock / close / ⌘J, Simulation ≤ 40 % at 1280×720 and 1840×1000: passed')

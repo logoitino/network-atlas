@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {cliKindOf,clickOpensCli,closeTab,dockStartHeight,MAX_CLI_TABS,pruneTabs,savedDock,showTab,type CliTab} from '../src/ui/cliDock.ts';
+import {cliKindOf,clickOpensCli,closeTab,dockStartHeight,MAX_CLI_TABS,pruneTabs,savedDock,showTab,takeFocus,type CliTab} from '../src/ui/cliDock.ts';
 import {workLinks,linkSentence} from '../src/ui/workLinks.ts';
 import type {Device} from '../src/board.ts';
 import {SPECS} from '../src/specs/index.ts';
@@ -55,4 +55,8 @@ test('saved docks: pinned for everyone at first, then as the learner leaves it',
 test('the device the bottom CLI acts on is marked, beside the panel on the right',()=>{
  const l=workLinks({focus:{device:'a'},tab:'config',bottomCli:'b'});assert.deepEqual(l.map(x=>[x.panel,x.device,x.label]),[['configure','a','Configure'],['bottomcli','b','CLI']]);
  assert.equal(linkSentence('SW1',[l[1]]),'SW1 is open in the CLI at the bottom.');
+});
+
+test('the keyboard is taken once per deliberate opening, not by every terminal that mounts',()=>{
+ assert.equal(takeFocus(0),false);assert.equal(takeFocus(1),true);assert.equal(takeFocus(1),false,'another device mounts');assert.equal(takeFocus(2),true);assert.equal(takeFocus(0),false,'a new session');assert.equal(takeFocus(1),true);
 });

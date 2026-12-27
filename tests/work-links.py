@@ -30,6 +30,7 @@ with sync_playwright() as p:
         pg.close()
 
     pg = browser.new_page(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce'); pg.set_default_timeout(8000)
+    pg.add_init_script("localStorage.setItem('atlas.cli.place','side')")  # the CLI in the side panel with a second console: the arrangement before v77 (cli-dock.py covers the default)
     L = Lab(pg); L.load('Inter-VLAN routing'); pg.wait_for_timeout(500)
     # until the learner places the tray it follows the window: bottom when narrow, back to the left when wide again
     pg.set_viewport_size({'width': 1100, 'height': 900}); pg.wait_for_timeout(400); assert rect(pg, '.ws-tray.ws-dock.edge-bottom'), rect(pg, '.ws-tray')
@@ -52,7 +53,7 @@ with sync_playwright() as p:
     chip.hover()
     expect(pg.locator('.work-link.is-hot')).to_have_count(1)
     pg.mouse.move(5, 500); expect(pg.locator('.work-link.is-hot')).to_have_count(0)
-    pg.get_by_role('button', name='Select SW1', exact=True).hover(position={'x': 6, 'y': 6}); pg.wait_for_timeout(400)
+    pg.get_by_role('button', name='Select SW1', exact=True).hover(position={'x': 6, 'y': pg.get_by_role('button', name='Select SW1', exact=True).bounding_box()['height'] / 2}); pg.wait_for_timeout(400)
     expect(pg.locator('.link-chip.is-hot')).to_have_count(1)
     # the CLI takes the Configure slot; the bottom-dock console adds its own teal tag and chip
     pg.get_by_role('tab', name='CLI', exact=False).first.click()
