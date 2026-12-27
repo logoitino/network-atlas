@@ -2,7 +2,12 @@
 
 _Last updated: 2026-12-25 by Metamate (v75 breakout mode, with v74, released). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
 
-**LIVE NOW:** artifact version 44, SHA-256 `6c47bd751ddbe5378558d7a3091f0af0324886570656e8a9f5e68b093c8bd592` (day-9 ai-compute-power, `981ea89` on `main`). Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+**LIVE NOW:** artifact version 45, SHA-256 `0679c8f2af4c3e03308698f1cdd23bf8c5d6be54389aaef83f2ddb168f25b98a` (v76 real places, `2bcb774` on `main`). Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+
+**Dec 26 · v76 real places (Metamate) — LIVE:** bank, hospital and airport in nine steps (`src/places/`), rooms tied to VLANs, plain-question tests (`ask.ts`), add many at once (`bulk.ts`). Independent review: NO-GO twice, then GO on `2bcb774`. Unit 2,637 of 2,638 on the container (planner speed check fails there on the previous version too; 2,638 of 2,638 on the reviewer's). Browser 99 of 100: `camera3d` ("Home not deterministic") fails on the previous version too. Open:
+- DC-FW uncabled (not switched off) in the hospital or airport: Ask still says a reply came back from the internet.
+- DC-EDGE made passive by mistake: Ask and the diagnosis name a missing route, not the passive interface.
+- A device given a data-center server's address by hand keeps it, and so does the server; the guide says so.
 
 **Dec 26 · Day-9 device-quality run (AI/OCP compute, storage, rack power, Denver 2026-12-26) — DONE (8/8 perfected, total 18/217):**
 - **Group:** `ai-compute-power` (day 9 of 24): grand-teton, yosemite-v3, tioga-pass, bryce-canyon, gb300-compute-tray, gb300-power-shelf, orv3-power-shelf, orv3-bbu-shelf. No earlier group was blocked/unverified (days 1–8 released, day 8 perfected 10/10), so today ran day 9.
@@ -283,7 +288,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate (v76 places) | 2026-12-26 20:40 MT | `src/places/*`, `src/world/World3D.tsx`, `src/world/zoom.ts`, `src/world/sites.ts`, `src/board.ts` (Site.theme, SiteZone.use, Board.place), `src/Builder.tsx`, `src/ui/PlacePanel.tsx`, `src/ui/BulkAddDialog.tsx` | real places, bulk add, plain-question tests (Ian, Dec 26) |
+| _(none)_ | — | — | — |
 
 ## Where to continue
 

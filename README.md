@@ -12,7 +12,7 @@ Ian asked for whatever a competitor's reel ("Let's build a network for a bank") 
 - **Plain questions**: "Can a guest reach the vault?" sends real traffic, draws the way in 3D or on the map, stops where it was stopped and names the exact line. **Analyze ▸ Ask** does it on any map.
 - **Break something**: switch off EDGE-1 or CORE-1 and ask again; OSPF and HSRP find the other way.
 - **Add many devices at once** (Insert, a switch's menu, Search): named, cabled, in a VLAN, addressed by DHCP, in rings around the switch.
-- The 2D map zooms out further on boards of 121 to 400 devices, so all of it fits. A running-config no longer prints a `transceiver dac…` line its own CLI refuses. The multi-site plan text said IKEv2 where the lab types IKEv1. Check my setup no longer calls a passive OSPF interface a fault when the two routers are neighbors over another link, and no longer fails on a tunnel whose far side is gone.
+- The 2D map zooms out further on boards of 121 to 400 devices, so all of it fits. A running-config no longer prints a `transceiver dac…` line its own CLI refuses. The multi-site plan text said IKEv2 where the lab types IKEv1. The diagnosis no longer calls a passive OSPF interface a fault when the two routers are neighbors over another link, and no longer crashes on a tunnel whose far side is gone.
 
 ## v75 — Breakout mode and the cable must agree
 Released 2026-12-25, together with v74. Follows from the two breakout-mode items left open in v74 (Ian, Dec 25: "Let's do it"). 2,573 unit tests and all 98 browser scripts pass.
