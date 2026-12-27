@@ -57,12 +57,6 @@ with sync_playwright() as p:
     tools.get_by_role('button', name='Quick commands').click(); assert pg.locator('.live-cli-chips button').count() >= 6
     pg.locator('.live-cli-chips button').first.click(); pg.wait_for_timeout(300); pg.keyboard.press('q')
     tools.get_by_role('button', name='Ports', exact=True).click(); assert pg.locator('.live-port-strip .port-chip').count() > 20 and pg.locator('.live-cli-chips').count() == 0, 'one tool at a time'
-    for vh in (720, 900):  # the command line is never cut off, whatever tool is open
-        pg.set_viewport_size({'width': 1440, 'height': vh}); pg.wait_for_timeout(500)
-        for t in ('Quick commands', 'Ports', 'Paste config', 'Device'):
-            b0 = tools.get_by_role('button', name=t, exact=True)
-            if b0.get_attribute('aria-pressed') != 'true': b0.click(); pg.wait_for_timeout(150)
-            f = pg.locator('.cd-foot').bounding_box(); lg = pg.locator('.in-dock .live-cli-log').bounding_box(); assert f['y'] + f['height'] <= vh + 1 and lg['height'] >= 40, (vh, t, f, lg)
     tools.get_by_role('button', name='Paste config').click(); ta = pg.get_by_label('Paste commands, one per line'); ta.fill('configure terminal\nvlan 77\n name DOCK\nend'); pg.get_by_role('button', name='Run lines').click(); pg.wait_for_timeout(500)
     assert '77' in json.dumps(L.dev('core-1').get('net', {})), 'pasted config reached the board'; assert ta.count() == 0
     tools.get_by_role('button', name='Device', exact=True).click(); d = pg.locator('.cd-device')
@@ -122,6 +116,13 @@ with sync_playwright() as p:
     # popped out, it is the same CLI in a window
     pg.locator(DOCK).get_by_role('button', name='Pop out the bottom dock').click(); pg.wait_for_timeout(300); assert mode(pg) == 'floating' and pg.locator('.in-dock').count() == 1
     board = L.board(); assert not L.errors, L.errors; pg.close()
+    # E2) the command line is never cut off, whatever tool is open (a fresh start at each size: a height carried over from a taller window hid this)
+    for vw, vh in ((1440, 900), (1280, 720), (1024, 768), (820, 1100)):
+        c = b.new_context(viewport={'width': vw, 'height': vh}); q = c.new_page(); L = Lab(q); L.load('Campus core / access'); settle(q, 1500); body(q, 'core-1'); settle(q, 900)
+        for t in ('', 'Quick commands', 'Ports', 'Paste config', 'Device'):
+            if t: q.locator('.cd-tools').get_by_role('button', name=t, exact=True).click(); q.wait_for_timeout(200)
+            f = q.locator('.cd-foot').bounding_box(); lg = q.locator('.in-dock .live-cli-log').bounding_box(); assert f['y'] + f['height'] <= vh + 1 and f['x'] + f['width'] <= vw and lg['height'] >= 46, (vw, vh, t, f, lg)
+        c.close()
     # J) Configure open, over to the Data Center and back: the device being worked on is still on the map
     q = b.new_page(viewport={'width': 1440, 'height': 900}); L = Lab(q); L.load('Campus core / access'); settle(q, 1500); body(q, 'core-1'); settle(q, 1200)
     q.mouse.move(1000, 500); q.wait_for_timeout(600)  # off the device: its tip hides the toolbar
