@@ -283,7 +283,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| _(none)_ | — | — | — |
+| Metamate (v76 places) | 2026-12-26 20:40 MT | `src/places/*`, `src/world/World3D.tsx`, `src/world/zoom.ts`, `src/world/sites.ts`, `src/board.ts` (Site.theme, SiteZone.use, Board.place), `src/Builder.tsx`, `src/ui/PlacePanel.tsx`, `src/ui/BulkAddDialog.tsx` | real places, bulk add, plain-question tests (Ian, Dec 26) |
 
 ## Where to continue
 
