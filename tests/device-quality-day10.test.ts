@@ -13,8 +13,9 @@ import {panelSpec} from '../src/panels.ts';
 import {groupForDate} from '../src/deviceRotation.ts';
 import {faceplateCounts,SPECS} from '../src/specs/index.ts';
 import {LAYOUT_REV} from '../src/boardMigrate.ts';
-import {initialCli,runLiveCli} from '../src/manage.ts';
+import {initialCli,runLiveCli,consoleStartCli} from '../src/manage.ts';
 import {at} from '../src/board.ts';
+import {createNetRuntime} from '../src/net/engine.ts';
 
 const fw=(modelKey:string)=>({...make('firewall',0),id:'dut',name:'DUT',modelKey}) as Device;
 const srv=(modelKey:string)=>({...make('server',0),id:'dut',name:'DUT',modelKey}) as Device;
@@ -182,4 +183,28 @@ test('day-10 migration: a board with nothing on the removed cages reopens silent
  const b=parseBoard(raw);
  assert.equal(b.cables.length,1);
  assert.ok(!(b.notes??[]).some(n=>/r2800 has|no SFP\+ cages/.test(n.text)),'no note when nothing changed');
+});
+test('SNS-3615 CLI refuses TenGigabitEthernet 6/7 and never shows them (phantom cages)',()=>{
+ let b={...live(),devices:[{...make('server',0),id:'sns',name:'SNS',modelKey:'cisco-sns-3615'} as Device]};
+ const d0=b.devices[0];let s=consoleStartCli(d0);
+ if(s.mode==='user'){const e=runLiveCli(b,'sns',s,'enable',createNetRuntime());b=e.board;s=e.session;}
+ const cfg=runLiveCli(b,'sns',s,'configure terminal');b=cfg.board;s=cfg.session;
+ const bad=runLiveCli(b,'sns',s,'interface TenGigabitEthernet 6');
+ assert.match(bad.output,/does not exist/);
+ assert.equal(at(b,'sns')!.net?.ifaces?.Fo1,undefined,'nothing provisioned on the phantom cage');
+ const ok=runLiveCli(b,'sns',s,'interface GigabitEthernet 1');
+ assert.ok(!/does not exist|Invalid/i.test(ok.output),'GE1 still enters if-mode');
+ for(const line of ['show interface','show ip route','show running-config']){
+  const r=runLiveCli(b,'sns',s,line);
+  assert.doesNotMatch(r.output,/TenGigabit/,`${line} never shows phantom ports`);
+ }
+});
+test('day-10 migration fires on handLinks-only and fault-only removed-cage state, with a note',()=>{
+ const h={cables:[{a:{device:'sns',port:'Fo1'},b:{device:'peer',port:'Fo1'}}],modules:[]};
+ const b1=parseBoard(rev6({...blank(),devices:[devSns('sns'),peer()],cables:[],handLinks:[h]}));
+ assert.ok(!(b1.handLinks??[]).some(x=>(x.cables??[]).some(c=>[c?.a,c?.b].some(e=>e?.port==='Fo1'))),'waiting link on a removed cage dropped');
+ assert.ok(b1.notes?.some(n=>/no SFP\+ cages/.test(n.text)),'note fires on handLinks-only state');
+ const snap={devices:{f5a:devF5('f5a')},cables:[cable('s1','Fo9','Fo9','os2-lc-lc','f5a','f5a')]};
+ const b2=parseBoard(rev6({...blank(),devices:[devF5('f5a'),peer()],cables:[],netFaults:[{id:'f1',snap}]}));
+ assert.ok(b2.notes?.some(n=>/r2800 has 4 × RJ45/.test(n.text)),'note fires on fault-only state');
 });

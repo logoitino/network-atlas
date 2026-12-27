@@ -110,7 +110,7 @@ export function runF5(b:Board,d:Device,s0:CliSession,raw0:string,rt?:NetRuntime)
  m=cmd.match(/^modify\s+\/?sys\s+dns\s+name-servers\s+(?:add|replace-all-with)\s*\{\s*([^}]+)\}$/i);
  if(m){const ns=m[1].trim().split(/\s+/).filter(Boolean);const n=cloneNet(d);n.nameServers=ns;return out('',patchDevice(b,d.id,{net:n}));}
  if(/^show\s+\/?net\s+interface$/i.test(cmd)){
-  const rows=ports(d).filter(p=>p!=='Mgmt0').map(p=>`${cliName(d,p).padEnd(8)} ${(d.disabled.includes(p)?'disabled':linkUp(b,d,p)?'up':'down').padEnd(10)} ${p.startsWith('Fo9')||p.startsWith('Fo10')?'100G':'25G'}   0      0`);
+  const rows=ports(d).filter(p=>p!=='Mgmt0').map(p=>`${cliName(d,p).padEnd(8)} ${(d.disabled.includes(p)?'disabled':linkUp(b,d,p)?'up':'down').padEnd(10)} ${p.startsWith('Cu')?'10G':'25G'}   0      0`);
   return out(['-----------------------------------------------------','Net::Interface','Name     Status     Speed  PktsIn PktsOut','-----------------------------------------------------',...rows].join('\n'));
  }
  if(/^show\s+\/?net\s+self$/i.test(cmd)||/^list\s+\/?net\s+self$/i.test(cmd)){
@@ -154,7 +154,7 @@ export function runF5(b:Board,d:Device,s0:CliSession,raw0:string,rt?:NetRuntime)
  // modify /net interface <1.1> [description "<text>"|<word>] [disabled|enabled]
  m=cmd.match(/^modify\s+\/?net\s+interface\s+(\S+)\s+(.+)$/i);
  if(m){
-  const p=resolveIf(d,m[1]);if(!p)return out(`01070712:3: Interface "${m[1]}" not found (use 1.1..1.8 or 2.1..2.2).`);
+  const p=resolveIf(d,m[1]);if(!p)return out(`01070712:3: Interface "${m[1]}" not found (use 1.1..1.4 or 2.1..2.4).`);
   const tail=m[2].trim();const n=cloneNet(d);n.ifaces??={};const ic={...(n.ifaces[p]??{})};
   const dm=tail.match(/\bdescription\s+(?:"([^"]*)"|(\S+))/i);
   if(dm)ic.description=(dm[1]??dm[2])||undefined;
@@ -179,7 +179,7 @@ export function runF5(b:Board,d:Device,s0:CliSession,raw0:string,rt?:NetRuntime)
   const n=cloneNet(d) as ReturnType<typeof cloneNet>&{f5?:F5Extra};
   const vIf=n.f5?.vlans?.[m[3]]?.iface;
   const p=resolveIf(d,vIf??m[3]);
-  if(!p)return out(`01070712:3: Interface or VLAN "${m[3]}" not found (use 1.1..1.8 or 2.1..2.2).`);
+  if(!p)return out(`01070712:3: Interface or VLAN "${m[3]}" not found (use 1.1..1.4 or 2.1..2.4).`);
   n.ifaces??={};n.ifaces[p]={...(n.ifaces[p]??{}),ip:cd.ip,mask:cd.mask};
   return out('',patchDevice(b,d.id,{net:n,disabled:d.disabled.filter(x=>x!==p)}));
  }
@@ -273,7 +273,6 @@ export function iseRunning(d:Device):string{
  const gi0Ip=n.ifaces?.Cu2?.ip??h?.ip,gi0Mask=n.ifaces?.Cu2?.mask??h?.mask,gi0Desc=n.ifaces?.Cu2?.description;
  L.push('interface GigabitEthernet 0',...(gi0Desc?[`  description ${gi0Desc}`]:[]),...(gi0Ip&&gi0Mask?[`  ip address ${gi0Ip} ${gi0Mask}`]:['  no ip address']),...(d.disabled.includes('Cu2')?['  shutdown']:[]),'!');
  for(let i=1;i<=5;i++){const sl=`Cu${i+2}`,ic=n.ifaces?.[sl],dis=d.disabled.includes(sl);if((ic?.ip&&ic?.mask)||ic?.description||dis)L.push(`interface GigabitEthernet ${i}`,...(ic?.description?[`  description ${ic.description}`]:[]),...(ic?.ip&&ic.mask?[`  ip address ${ic.ip} ${ic.mask}`]:[]),...(dis?['  shutdown']:[]),'!');}
- for(let i=6;i<=7;i++){const sl=`Fo${i-5}`,ic=n.ifaces?.[sl],dis=d.disabled.includes(sl);if((ic?.ip&&ic?.mask)||ic?.description||dis)L.push(`interface TenGigabitEthernet ${i}`,...(ic?.description?[`  description ${ic.description}`]:[]),...(ic?.ip&&ic.mask?[`  ip address ${ic.ip} ${ic.mask}`]:[]),...(dis?['  shutdown']:[]),'!');}
  if(h?.gateway)L.push(`ip default-gateway ${h.gateway}`);
  if(n.nameServers?.length)L.push(`ip name-server ${n.nameServers.join(' ')}`);
  for(const s of n.services?.ntp?.servers??[])L.push(`ntp server ${s}`);
@@ -336,7 +335,7 @@ export function runIse(b:Board,d:Device,s0:CliSession,raw0:string,rt?:NetRuntime
   m=raw.match(/^interface\s+(?:GigabitEthernet|Gi)\s*([0-5])$/i);
   if(m)return out('',b,{...s,mode:'if',port:`Cu${Number(m[1])+2}`});
   m=raw.match(/^interface\s+(?:TenGigabitEthernet|Te)\s*([67])$/i);
-  if(m)return out('',b,{...s,mode:'if',port:`Fo${Number(m[1])-5}`});
+  if(m)return out(`% Interface TenGigabitEthernet ${m[1]} does not exist on SNS-3615: its 10G is BASE-T on LAN1–2 (GigabitEthernet 0–1), the quad is GigabitEthernet 2–5`);
   m=raw.match(/^ip\s+default-gateway\s+(\S+)$/i);
   if(m){if(!isIp(m[1]))return out('% Invalid gateway IP');const n=cloneNet(d);n.host={...(n.host??{mode:'static'}),gateway:m[1]};return out('',patchDevice(b,d.id,{net:n}));}
   m=raw.match(/^ip\s+name-server\s+(\S+)$/i);
@@ -392,7 +391,6 @@ export function runIse(b:Board,d:Device,s0:CliSession,raw0:string,rt?:NetRuntime
   const gi0Ip=n.ifaces?.Cu2?.ip??h?.ip,gi0Mask=n.ifaces?.Cu2?.mask??h?.mask;
   rows.push(`GigabitEthernet 0: flags=${flg('Cu2')}  mtu 1500\n        inet ${gi0Ip??'unassigned'}  netmask ${gi0Mask??'0.0.0.0'}`);
   for(let i=1;i<=5;i++){const sl=`Cu${i+2}`,ic=n.ifaces?.[sl];if(ic?.ip||d.disabled.includes(sl))rows.push(`GigabitEthernet ${i}: flags=${flg(sl)}  mtu 1500\n        inet ${ic?.ip??'unassigned'}  netmask ${ic?.mask??'0.0.0.0'}`);}
-  for(let i=6;i<=7;i++){const sl=`Fo${i-5}`,ic=n.ifaces?.[sl];if(ic?.ip||d.disabled.includes(sl))rows.push(`TenGigabitEthernet ${i}: flags=${flg(sl)}  mtu 1500\n        inet ${ic?.ip??'unassigned'}  netmask ${ic?.mask??'0.0.0.0'}`);}
   return out(rows.join('\n'));
  }
  if(/^show\s+ip\s+route$/i.test(raw)){
@@ -400,7 +398,6 @@ export function runIse(b:Board,d:Device,s0:CliSession,raw0:string,rt?:NetRuntime
   const gi0Ip=n.ifaces?.Cu2?.ip??h?.ip,gi0Mask=n.ifaces?.Cu2?.mask??h?.mask;
   if(gi0Ip&&gi0Mask&&!d.disabled.includes('Cu2'))addressed.push(['GigabitEthernet0',gi0Ip,gi0Mask]);
   for(let i=1;i<=5;i++){const sl=`Cu${i+2}`,ic=n.ifaces?.[sl];if(ic?.ip&&ic?.mask&&!d.disabled.includes(sl))addressed.push([`GigabitEthernet${i}`,ic.ip,ic.mask]);}
-  for(let i=6;i<=7;i++){const sl=`Fo${i-5}`,ic=n.ifaces?.[sl];if(ic?.ip&&ic?.mask&&!d.disabled.includes(sl))addressed.push([`TenGigabitEthernet${i}`,ic.ip,ic.mask]);}
   for(const [devNm,ip,mk] of addressed)rLines.push(`${netOf(ip,mk)}/${mask2len(mk)} dev ${devNm} proto kernel scope link src ${ip}`);
   if(!rLines.length)rLines.push('(no IPv4 address)');
   if(h?.gateway){const gwDev=addressed.find(([,ip,mk])=>netOf(ip,mk)===netOf(h.gateway!,mk))?.[0]??addressed[0]?.[0]??'GigabitEthernet0';rLines.push(`default via ${h.gateway} dev ${gwDev}`);}
@@ -418,9 +415,9 @@ export function runIse(b:Board,d:Device,s0:CliSession,raw0:string,rt?:NetRuntime
  if(/^show\s+clock$/i.test(raw))return out(new Date().toUTCString());
  if(/^show\s+uptime$/i.test(raw))return out(uptimeOf(d).text);
  if(/^show\s+timezone$/i.test(raw))return out('UTC');
- if(/^show\s+cpu$/i.test(raw))return out('Processor 0: Intel(R) Xeon(R) Silver 4314 CPU @ 2.40GHz (16 cores / 32 threads)\nCPU utilization: user 4.1%, system 1.8%, idle 94.1%');
- if(/^show\s+memory$/i.test(raw))return out('Total memory:   65536 MB\nUsed memory:    18432 MB (28%)\nFree memory:    47104 MB (72%)');
- if(/^show\s+disks$/i.test(raw))return out('disk: /dev/sda (RAID-1 2x 600GB SAS)\n  /           64 GB   24% used\n  /opt       480 GB   19% used (ISE DB & Logs)');
+ if(/^show\s+cpu$/i.test(raw))return out('Processor 0: Intel(R) Xeon(R) Silver 4110 CPU @ 2.10GHz (8 cores / 16 threads)\nCPU utilization: user 4.1%, system 1.8%, idle 94.1%');
+ if(/^show\s+memory$/i.test(raw))return out('Total memory:   32768 MB\nUsed memory:     9216 MB (28%)\nFree memory:    23552 MB (72%)');
+ if(/^show\s+disks$/i.test(raw))return out('disk: /dev/sda (600 GB SAS, RAID-0)\n  /           64 GB   24% used\n  /opt       480 GB   19% used (ISE DB & Logs)');
  if(/^show\s+inventory$/i.test(raw))return out(`NAME: "SNS-3615-K9 chassis", DESCR: "Cisco Secure Network Server 3615"\nPID: SNS-3615-K9, VID: V02, SN: ${serialOf(d,'FCH')}`);
  if(/^show\s+udi$/i.test(raw))return out(`PID: SNS-3615-K9\nSN:  ${serialOf(d,'FCH')}`);
  if(/^show\s+ports$/i.test(raw))return out(['tcp 0.0.0.0:22   LISTEN (sshd)','tcp 0.0.0.0:443  LISTEN (ise-admin-https)','tcp 0.0.0.0:49   LISTEN (ise-tacacs+)','udp 0.0.0.0:1812 UNCONN (ise-radius-auth)','udp 0.0.0.0:1813 UNCONN (ise-radius-acct)','tcp 0.0.0.0:8910 LISTEN (pxgrid)'].join('\n'));

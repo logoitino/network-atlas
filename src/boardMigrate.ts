@@ -173,20 +173,29 @@ function gb300TrayMgmt(j:Obj):void{
     slot move with the slot, and the note tells the learner the new numbers. */
 function day10Ports(j:Obj,d:Obj,r:Resolve):void{
  const f5=d.modelKey==='f5-r2800',gone=f5?['Fo5','Fo6','Fo7','Fo8','Fo9','Fo10']:['Fo1','Fo2'];
+ const on=(s:string,e:unknown)=>isObj(e)&&e.device===d.id&&e.port===s;
  const used=(s:string)=>endsAt(j,d,s).length>0||configured(d,s)||d.disabled?.includes?.(s)||d.optics?.[s]!==undefined;
- if(!gone.some(used))return;
+ // links the learner is still connecting by hand, and the frozen copies inside injected faults, also hold removed-cage
+ // state: validation would drop them silently, so their presence alone must trigger the move and its note
+ const waitingOn=(s:string)=>(Array.isArray(j.handLinks)?j.handLinks:[]).some(h=>isObj(h)&&[...(Array.isArray(h.cables)?h.cables as Obj[]:[]),...(Array.isArray(h.modules)?h.modules as Obj[]:[])].some(c=>[c?.a,c?.b,c?.end].some(e=>on(s,e))));
+ const faultOn=(s:string)=>faultCopies(j,d).some(x=>configured(x,s)||x.disabled?.includes?.(s)||x.optics?.[s]!==undefined)
+  ||(Array.isArray(j.netFaults)?j.netFaults:[]).some(f=>isObj(f?.snap)&&[...(Array.isArray(f.snap.cables)?f.snap.cables as Obj[]:[]),...Object.values(f.snap.devices??{})].some(c=>isObj(c)&&([c.a,c.b].some(e=>on(s,e))||configured(c,s)||c.disabled?.includes?.(s)||c.optics?.[s]!==undefined)));
+ if(!gone.some(s=>used(s)||waitingOn(s)||faultOn(s)))return;
  const lost=new Set<Obj>();for(const s of gone)for(const [c] of endsAt(j,d,s))lost.add(c);
  if(lost.size)j.cables=j.cables.filter((c:Obj)=>!lost.has(c));
  // links the learner is still connecting by hand cannot land on a removed cage either
  let waiting=0;
  if(Array.isArray(j.handLinks))for(const h of j.handLinks){if(!isObj(h))continue;
-  if(Array.isArray(h.cables)){const was=h.cables.length;h.cables=(h.cables as Obj[]).filter(c=>![c?.a,c?.b].some(e=>e?.device===d.id&&gone.includes(e?.port)));waiting+=was-h.cables.length;}
-  if(Array.isArray(h.modules)){const was=h.modules.length;h.modules=(h.modules as Obj[]).filter(m=>!(m?.end?.device===d.id&&gone.includes(m?.end?.port)));waiting+=was-h.modules.length;}}
+  if(Array.isArray(h.cables)){const was=h.cables.length;h.cables=(h.cables as Obj[]).filter(c=>![c?.a,c?.b].some(e=>on(e?.port,e)));waiting+=was-h.cables.length;}
+  if(Array.isArray(h.modules)){const was=h.modules.length;h.modules=(h.modules as Obj[]).filter(m=>!on(m?.end?.port,m?.end));waiting+=was-h.modules.length;}}
+ // frozen fault copies come back onto the board when the fault clears, so their removed-cage cables go too
+ let snapped=0;
+ for(const f of (Array.isArray(j.netFaults)?j.netFaults:[]) as Obj[]){if(!isObj(f?.snap)||!Array.isArray(f.snap.cables))continue;const was=(f.snap.cables as Obj[]).length;f.snap.cables=(f.snap.cables as Obj[]).filter(c=>!isObj(c)||![c.a,c.b].some(e=>on(e?.port,e)));snapped+=was-(f.snap.cables as Obj[]).length;}
  movePorts(j,d,r,new Map(gone.map(s=>[s,null] as [string,null])));
  // a task that asks for a cable these cages cannot take any more could never be passed
  if(Array.isArray(r.checks))for(const c of lost)for(const it of [...linkChecks(r,c),...pastPanels(j,d,c).flatMap(x=>linkChecks(r,x).filter(t=>t.check.up))])r.checks.splice(r.checks.indexOf(it),1);
  const n=lost.size;
- note(j,d,f5?'f5r2800':'sns3615',f5?`${d.name}: the BIG-IP r2800 has 4 × RJ45 (1.1–1.4) + 4 × SFP28 (2.1–2.4), not 8 × SFP28 + 2 × QSFP28. Cables on its four SFP28 cages stayed; the old 1.1–1.4 numbers now name the RJ45 ports, the SFP28 cages are 2.1–2.4.${n?` ${n} cable${n>1?'s':''} unplugged: those cages do not exist.`:''}${waiting?` ${waiting} half-connected link${waiting>1?'s':''} removed.`:''}`:`${d.name}: the SNS-3615 has no SFP+ cages (its 10G is BASE-T on LAN1–2), so its two 10G cages are gone.${n?` ${n} cable${n>1?'s':''} unplugged: a fibre optic cannot go in an RJ-45 port.`:''}${waiting?` ${waiting} half-connected link${waiting>1?'s':''} removed.`:''} Its six RJ-45, CIMC, console and settings are unchanged.`);
+ note(j,d,f5?'f5r2800':'sns3615',f5?`${d.name}: the BIG-IP r2800 has 4 × RJ45 (1.1–1.4) + 4 × SFP28 (2.1–2.4), not 8 × SFP28 + 2 × QSFP28. Cables on its four SFP28 cages stayed; the old 1.1–1.4 numbers now name the RJ45 ports, the SFP28 cages are 2.1–2.4.${n?` ${n} cable${n>1?'s':''} unplugged: those cages do not exist.`:''}${waiting?` ${waiting} half-connected link${waiting>1?'s':''} removed.`:''}${snapped?` ${snapped} cable${snapped>1?'s':''} inside an injected fault removed.`:''}`:`${d.name}: the SNS-3615 has no SFP+ cages (its 10G is BASE-T on LAN1–2), so its two 10G cages are gone.${n?` ${n} cable${n>1?'s':''} unplugged: a fibre optic cannot go in an RJ-45 port.`:''}${waiting?` ${waiting} half-connected link${waiting>1?'s':''} removed.`:''}${snapped?` ${snapped} cable${snapped>1?'s':''} inside an injected fault removed.`:''} Its six RJ-45, CIMC, console and settings are unchanged.`);
 }
 /** Says on the map what a migration had to change (never silently drop or move the learner's work). */
 function note(j:Obj,d:Obj,id:string,text:string):void{
