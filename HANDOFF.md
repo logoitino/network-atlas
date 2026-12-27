@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-25 by Metamate (v75 breakout mode, with v74, released). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
 
-**LIVE NOW:** artifact version 45, SHA-256 `0679c8f2af4c3e03308698f1cdd23bf8c5d6be54389aaef83f2ddb168f25b98a` (v76 real places, `2bcb774` on `main`). Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+**LIVE NOW:** artifact version 46, SHA-256 `3e61c255ce74ad45da2cfc4510d7f1e617a79276e84dfea2c17cf353707cb750` (day-10 servers-security-endpoints, `98136ae` on `main`). Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
 
 **Dec 27 · Day-10 device-quality run (servers, endpoints, Fortinet, Palo Alto, Denver 2026-12-27) — DONE (11/11 perfected, total 29/217):**
 - **Group:** `servers-security-endpoints` (day 10 of 24): r760, r660, dl380-g11, precision-5680, optiplex-7010t, fs-148f-poe, fortigate-100f, fap-231f, pa-3220, f5-r2800, cisco-sns-3615. No earlier group was blocked/unverified (days 8–9 perfected, days 1–7 released), so today ran day 10.
@@ -11,7 +11,7 @@ _Last updated: 2026-12-25 by Metamate (v75 breakout mode, with v74, released). H
 - **Proof so far:** full suite green except pre-existing container timing bounds (planNetwork fails on the clean tree too; the rest pass solo); `tsc --noEmit` clean; `npm run build` + `scripts/offline.py` green; Chromium `device-quality-day10` (11 devices × front/rear × desktop/390 px, 44 screenshots, zero JS errors), `old-saves`, `browser`, `chassis`, `hardware`, `cli-vendor-truth` pass. Every screenshot reviewed.
 - **Checker:** round 1 NO-GO (SNS phantom CLI bricked saves; migration missed handLinks/fault-only state) + 3 nits, round 2 NO-GO (record-form snap cables), round 3 **GO** on `f28120e`. All 11 units signed in `docs/PERFECTED.json` (total 29/217).
 - **Limits (stay approx):** r760 PSU options/PCIe/GPU; r660 PSU options/depth; dl380 drive bays/PSU options; precision + optiplex whole-spec approx; fs-148f-poe jumboMtu; pa-3220 threat prevention; f5-r2800 fans.
-- **Release:** PENDING (below). Day-11 (`unifi-gateways-switches`) is next.
+- **Release (same run):** `main` fast-forwarded to `98136ae`; artifact version 46 published in place (SHA-256 `3e61c255…1e86aa1540`); served file re-downloaded, same SHA-256, `old-saves` + `browser` pass on it. Day-11 (`unifi-gateways-switches`) is next.
 
 **Dec 26 · v76 real places (Metamate) — LIVE:** bank, hospital and airport in nine steps (`src/places/`), rooms tied to VLANs, plain-question tests (`ask.ts`), add many at once (`bulk.ts`). Independent review: NO-GO twice, then GO on `2bcb774`. Unit 2,637 of 2,638 on the container (planner speed check fails there on the previous version too; 2,638 of 2,638 on the reviewer's). Browser 99 of 100: `camera3d` ("Home not deterministic") fails on the previous version too. Open:
 - DC-FW uncabled (not switched off) in the hospital or airport: Ask still says a reply came back from the internet.
@@ -297,7 +297,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate (day-10 quality run) | 2026-12-27 | src/specs/{added,other,network}.ts, src/{panels,physical,power,portTelemetry,boardMigrate}.ts, tests/device-quality-day10.*, docs/PERFECTED.json, HANDOFF.md | Day-10 servers-security-endpoints: F5/SNS/Fortinet/Palo Alto fixes + LAYOUT_REV 7 |
+| _(none)_ | — | — | — |
 
 ## Where to continue
 
