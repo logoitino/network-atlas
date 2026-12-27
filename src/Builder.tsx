@@ -1632,7 +1632,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  /* the map's new size arrives a render later (its observer): act on it then, or the fit is computed for the box that just went away */
  const dockMoved=useRef<{fit:boolean}|null>(null),dockRoom=(sig:string)=>sig==='minimized'||sig==='docked'?sig:''; /* closed and popped out take no room */
  useEffect(()=>{if(dockSeen.current!==dockSig){const same=dockRoom(dockSeen.current)===dockRoom(dockSig);dockSeen.current=dockSig;if(same||!show2D||!board.devices.length)return;const f=lastFit.current;
-   dockMoved.current={fit:!f||Boolean(camLive.current?.glide)||Math.abs(f.zoom-cam2d.zoom)<.002&&Math.abs(f.x-cam2d.x)<2&&Math.abs(f.y-cam2d.y)<2||dockSig==='docked'&&allSeen()};return;}
+   dockMoved.current={fit:!f||Boolean(camLive.current?.glide)||Math.abs(f.zoom-cam2d.zoom)<.002&&Math.abs(f.x-cam2d.x)<2&&Math.abs(f.y-cam2d.y)<2};return;}
   const m=dockMoved.current;if(!m)return;dockMoved.current=null; /* no time limit: on a slow computer the new size can take seconds to arrive */
   if(m.fit)fitRef.current(undefined,{instant:true});
   else if(dockShown&&dockTab==='console'&&cliDevId)keepOnMap(cliDevId); /* the learner's own camera is kept, but the device whose CLI just opened never ends up under the panel */
@@ -1654,10 +1654,15 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  /* v44 QA P1-1: each workspace keeps its own 2D camera — 2D → Data Center → 2D comes back to the same viewBox (as 2D → 3D → 2D
     does); only a workspace seen for the first time, or a site just opened from the city, is fitted */
  const viewCams=useRef(resume?.viewCams??new Map<string,{x:number;y:number;zoom:number}>()),camView=useRef(view);
- useEffect(()=>{const prev=camView.current;if(prev!==view){viewCams.current.set(prev,camRef.current);camView.current=view;}
+ /** the size of the map each workspace's camera was fitted to; none when the learner chose the camera */
+ const viewFits=useRef(new Map<string,{w:number;h:number}>(resume?.camFit?[['network',resume.camFit]]:[]));
+ const atFit=()=>{const f=lastFit.current,c=camRef.current;return Boolean(f&&Math.abs(f.zoom-c.zoom)<.002&&Math.abs(f.x-c.x)<2&&Math.abs(f.y-c.y)<2);};
+ useEffect(()=>{const prev=camView.current;if(prev!==view){if(atFit())viewFits.current.set(prev,{w:mapSize.w,h:mapSize.h});else viewFits.current.delete(prev);viewCams.current.set(prev,camRef.current);camView.current=view;}
   const saved=viewCams.current.get(view),fresh=siteFit.current?.view===view&&Date.now()<siteFit.current.until;
   if(prev===view&&saved&&!fresh)return; // seeded synchronously; never replay it over a queued Open
-  const t=window.setTimeout(()=>{if(saved&&!fresh)setCam2d(saved);else fitMap();},0);return()=>window.clearTimeout(t);},[view]);
+  const t=window.setTimeout(()=>{if(!saved||fresh){fitMap();return;}
+   /* a camera the learner chose comes back untouched; a fit is a fit again when the map's box is another one (the Configure panel closed beside the open CLI) */
+   const f=viewFits.current.get(view),n=liveMap();setCam2d(saved);if(!f)return;if(Math.abs(f.w-n.w)>2||Math.abs(f.h-n.h)>2)fitRef.current(undefined,{instant:true});else lastFit.current=saved;},0);return()=>window.clearTimeout(t);},[view]);
  // Refit on a real rack-layout edit, not on navigation back to an already framed DC workspace.
  const rackSig=board.racks.map(r=>r.id+':'+r.units).join(','),rackSigSeen=useRef(rackSig);
  useEffect(()=>{const changed=rackSigSeen.current!==rackSig;rackSigSeen.current=rackSig;if(!changed||view!=='dc'||!rackSig)return;const t=window.setTimeout(()=>fitMap(),60);return()=>window.clearTimeout(t);},[rackSig,view]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -2834,8 +2839,6 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   siteFit.current=a.surface==='2d-map'?{ids:a.ids,siteId:a.siteId,view:a.page==='datacenter'?'dc':'network',until:Date.now()+8000,instant:true}:null;
   setWorldArrival(a);setWorldPlace(a);onNavigate?.(a.page);
  }
- /** every device was on screen (mapSize is still the size before the dock moved): then they all stay on screen */
- const allSeen=()=>board.devices.length<=400&&board.devices.every(v=>{const [x,y]=nodeCoords(v),s=panelSpec(v),[ax,ay]=toScreen(x-s.w/2,y-s.h/2),[bx,by]=toScreen(x+s.w/2,y+s.h/2);return ax>=-4&&ay>=-4&&bx<=mapSize.w+4&&by<=mapSize.h+4;});
  /** pan the map just enough to bring a device back into view (the camera keeps its zoom) */
  function keepOnMap(id:string){const r=document.querySelector(`svg.builder-diagram [data-device="${CSS.escape(id)}"] > [role=button]`)?.getBoundingClientRect(),m=mapStage.current?.getBoundingClientRect(),c=camRef.current;if(!r||!m||!r.width)return;
   const k=Math.min(m.width/(BASE_W/c.zoom),m.height/(BASE_H/c.zoom)),pad=28,off=(a:number,b:number,lo:number,hi:number)=>b-a>hi-lo-2*pad?(a+b-lo-hi)/2:b>hi-pad?b-hi+pad:a<lo+pad?a-lo-pad:0,dx=off(r.left,r.right,m.left,m.right),dy=off(r.top,r.bottom,m.top,m.bottom);
@@ -3126,7 +3129,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   board,projectId,projectName,projectNotes,saved,exportedBoard:exportedBoard.current,stockLab:stockLab.current,
   history:hist.current,undoBoard,undoAfter:undoAfter.current,undoKind:undoKind.current,
   viewProp,cam2d,viewCams:viewCams.current,net3d,diagramOn,three,dcFloor,dcSide,dcSitePick,worldIn3D,worldPlace,
-  pick,focus,multi,portSel,selCables,chosenCable,traceId,highlight,configPort,liveOpen,inspTab,tools,tool,toolMode,trayOpen,ws,dockOpen,dockTab,cliSt,camFit:view!=='network'||!show2D?resume?.camFit:lastFit.current&&Math.abs(lastFit.current.zoom-cam2d.zoom)<.002&&Math.abs(lastFit.current.x-cam2d.x)<2&&Math.abs(lastFit.current.y-cam2d.y)<2?{w:mapSize.w,h:mapSize.h}:undefined,
+  pick,focus,multi,portSel,selCables,chosenCable,traceId,highlight,configPort,liveOpen,inspTab,tools,tool,toolMode,trayOpen,ws,dockOpen,dockTab,cliSt,camFit:view!=='network'||!show2D?viewFits.current.get('network'):lastFit.current&&Math.abs(lastFit.current.zoom-cam2d.zoom)<.002&&Math.abs(lastFit.current.x-cam2d.x)<2&&Math.abs(lastFit.current.y-cam2d.y)<2?{w:mapSize.w,h:mapSize.h}:undefined,
   simMode,pdus,pduSeq:pduSeq.current,simEvents,simCursor,scenarios,scenario,scenarioPdus:scenarioPdus.current,flows,trafficOn,
   progress,level,experience:ob.experience,guideOpen,exLive:exLive.current,guideHidden,howto,buildGuide,lastGuide,guideAssist:guideAssist.current,walk,missionRef,
  });});

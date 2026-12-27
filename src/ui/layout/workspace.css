@@ -35,7 +35,7 @@ body.ws-resizing,body.ws-resizing *{user-select:none!important}
 .ws-menu button:hover,.ws-menu button:focus-visible{background:#eef3f5;outline:none}
 .ws-menu button[aria-checked=true]::before{content:'✓';position:absolute;left:9px;color:#0e7a5b;font-weight:700}
 .ws-menu-sep{height:1px;margin:4px 6px;background:#e2e9ec}
-.ws-resize{position:absolute;z-index:6;touch-action:none}
+.ws-resize{position:absolute;z-index:9;touch-action:none}
 .ws-resize.h-n,.ws-resize.h-s{left:8px;right:8px;height:7px;cursor:ns-resize}.ws-resize.h-n{top:-3px}.ws-resize.h-s{bottom:-3px}
 .ws-resize.h-e,.ws-resize.h-w{top:8px;bottom:8px;width:7px;cursor:ew-resize}.ws-resize.h-e{right:-3px}.ws-resize.h-w{left:-3px}
 .ws-resize.h-ne,.ws-resize.h-nw,.ws-resize.h-se,.ws-resize.h-sw{width:14px;height:14px}

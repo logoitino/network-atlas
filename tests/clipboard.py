@@ -1,4 +1,5 @@
 """Clipboard checks through the real app, including the suggested-commands panel."""
+import re
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 from playwright.sync_api import sync_playwright, expect

@@ -26,6 +26,8 @@ class Lab:
  def menu(s,*path):
   bar=s.page.get_by_role('menubar',name='Builder menu');bar.get_by_role('menuitem',name=path[0],exact=True).click()
   for i,item in enumerate(path[1:]):
+   # a menu still springing open moves its items under a resting pointer, which closes the submenu just opened
+   s.page.wait_for_function("()=>[...document.querySelectorAll('.menu-list')].every(m=>m.getAnimations().every(a=>a.playState!=='running'))")
    s.page.locator('.menu-list').last.get_by_role('menuitem',name=item,exact=True).click()
  def load(s,lab):s.menu('File','Load lab',lab);s.page.wait_for_timeout(400)
  def tools(s,open_=True):

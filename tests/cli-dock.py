@@ -129,6 +129,12 @@ with sync_playwright() as p:
     q.locator('.sel-toolbar button', has_text='Configure').first.click(); settle(q, 1200); nav = q.get_by_role('navigation', name='Lab workspaces')
     for ws in ('Data Center', 'World', 'Project Studio'):
         nav.get_by_role('button', name=ws, exact=True).click(); q.wait_for_timeout(1800); nav.get_by_role('button', name='Network Builder', exact=True).click(); settle(q, 1800); assert q.evaluate(allin), ws
+    # …and a camera the learner chose is theirs: the CLI, Configure and a trip to the Data Center leave it alone
+    vb = lambda: q.locator('svg.builder-diagram').get_attribute('viewBox')
+    q.locator('.bottom-dock').get_by_role('button', name='Minimize the bottom dock').click(); settle(q, 700); q.mouse.move(700, 400)
+    for _ in range(4): q.mouse.wheel(0, 240); q.wait_for_timeout(60)  # out, so every device stays in view
+    settle(q, 1200); v0 = vb(); q.keyboard.press('Control+j'); settle(q, 900); q.keyboard.press('Control+j'); settle(q, 900); assert vb() == v0, 'CLI'
+    nav.get_by_role('button', name='Data Center', exact=True).click(); q.wait_for_timeout(1500); nav.get_by_role('button', name='Network Builder', exact=True).click(); settle(q, 1500); assert vb() == v0, 'Data Center'
     assert not L.errors, L.errors; q.close()
     # K) saves from before v77 with a popped-out dock come back as the bar, not as an empty window over the map
     for old in ('{"open":false,"tab":"events"}', '{"open":true,"tab":"tools"}'):
