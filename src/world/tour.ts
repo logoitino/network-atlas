@@ -7,7 +7,8 @@ export interface TourHost{
  name:string;
  focusDevice(id:string):Promise<TourResult>;
  /** `'__outside'` frames the devices that are in no building */focusBuilding(siteId:string):Promise<TourResult>;
- focusPath(deviceIds:readonly string[]):Promise<TourResult>;
+ /** `blocked`: the traffic stopped at the last device */focusPath(deviceIds:readonly string[],o?:{blocked?:boolean}):Promise<TourResult>;
+ /** v76: one room of a building */focusRoom?(siteId:string,zoneId:string):Promise<TourResult>;
  clear():void;
  /** false while the host's view is hidden (another tab) */visible?():boolean;
 }
@@ -28,7 +29,8 @@ function withHost(run:(h:TourHost)=>Promise<TourResult>,{timeoutMs=4000,host,sig
 export const tour={
  focusDevice:(id:string,o?:TourOptions)=>withHost(h=>h.focusDevice(id),o),
  focusBuilding:(siteId:string,o?:TourOptions)=>withHost(h=>h.focusBuilding(siteId),o),
- focusPath:(ids:readonly string[],o?:TourOptions)=>withHost(h=>h.focusPath(ids),o),
+ focusPath:(ids:readonly string[],o?:TourOptions&{blocked?:boolean})=>withHost(h=>h.focusPath(ids,{blocked:o?.blocked}),o),
+ focusRoom:(siteId:string,zoneId:string,o?:TourOptions)=>withHost(h=>h.focusRoom?h.focusRoom(siteId,zoneId):h.focusBuilding(siteId),o),
  clear:()=>{for(const h of hosts)h.clear();},
  hosts:()=>hosts.map(h=>h.name),
 };

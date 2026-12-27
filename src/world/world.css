@@ -12,7 +12,7 @@
 .wv-toolbar{position:relative;z-index:3;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 12px;background:rgba(255,255,255,.92);border-bottom:1px solid #e3e6e3;backdrop-filter:blur(6px)}
 .wv-group{display:flex;align-items:center;gap:6px}
 .wv-right{margin-left:auto}
-.wv-seg{display:inline-flex;border:1px solid #d3d9dc;border-radius:9px;overflow:hidden}
+.wv-seg{flex:none;display:inline-flex;border:1px solid #d3d9dc;border-radius:9px;overflow:hidden}
 .world-view .wv-seg button{border:0;border-radius:0;min-height:30px}
 .world-view .wv-seg button.on{background:#14232b;color:#fff}
 .wv-level{font:600 11px ui-monospace,SFMono-Regular,monospace;letter-spacing:.06em;text-transform:uppercase;color:#5c6f78;padding:4px 8px;border-radius:6px;background:#eef1ef}

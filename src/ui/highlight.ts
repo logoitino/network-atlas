@@ -69,9 +69,9 @@ let active:{ring:HTMLElement;mark:HTMLElement;off:()=>void}|null=null;
 export function clearHighlight(){if(!active)return;active.off();active.ring.remove();active.mark.remove();active=null;}
 
 /** Draw a ring + coach mark over an element; it follows the element (scroll, camera moves) until cleared. */
-export function ringElement(el:Element,label:string,ms=6000){
+export function ringElement(el:Element,label:string,ms=6000,/** v76: a red ring that leaves the rest of the screen as it is */stop=false){
  clearHighlight();
- const ring=document.createElement('div'),mark=document.createElement('div');ring.className='hl-ring';mark.className='hl-mark';mark.setAttribute('role','status');mark.textContent=label;
+ const ring=document.createElement('div'),mark=document.createElement('div');ring.className='hl-ring';mark.className='hl-mark';mark.setAttribute('role','status');mark.textContent=label;if(stop){ring.classList.add('is-stop');mark.classList.add('is-stop');}
  const reduce=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;if(reduce)ring.classList.add('still');
  document.body.append(ring,mark);
  let raf=0;const place=()=>{if(!el.isConnected){clearHighlight();return;}const r=el.getBoundingClientRect(),pad=6;

@@ -176,7 +176,7 @@ export function runningConfig(d:Device):string{
   L.push(...physLines(f,c as IfExt&typeof c));
   {const x=c.portSecurity;if(x){L.push(' switchport port-security');if(x.max!==1)L.push(` switchport port-security maximum ${x.max}`);if(x.violation!=='shutdown')L.push(` switchport port-security violation ${x.violation}`);if(x.sticky)L.push(' switchport port-security mac-address sticky');for(const m of x.macs??[])L.push(x.sticky?` switchport port-security mac-address sticky ${fmtMac(m,'cisco')}`:` switchport port-security mac-address ${fmtMac(m,'cisco')}`);}}
   if(c.portfast)L.push(f==='nxos'?'  spanning-tree port type edge':' spanning-tree portfast');if(c.bpduguard)L.push(' spanning-tree bpduguard enable');
-  if(portMedium(d,p)==='fiber'&&d.optics?.[p])L.push(` transceiver ${String(portOptic(d,p)).toLowerCase()}`);
+  if(portMedium(d,p)==='fiber'&&d.optics?.[p]&&!/^DAC/.test(String(portOptic(d,p))))/* a direct-attach cable is not a module setting: no line for it, and none the CLI would refuse */L.push(` transceiver ${String(portOptic(d,p)).toLowerCase()}`);
   if(d.disabled.includes(p))L.push(' shutdown');else if(f==='nxos')L.push(' no shutdown');
   L.push('!');
   for(const [k,s] of Object.entries(c.sub??{}))L.push(`interface ${f==='ios'?longIf(d,p):cliName(d,p)}.${k}`,` encapsulation dot1Q ${s.vlan}`,...(s.ip?[` ip address ${s.ip} ${s.mask}`]:[]),...((s as IfExt).nat?[` ip nat ${(s as IfExt).nat}`]:[]),...((s as IfExt).aclIn?[` ip access-group ${(s as IfExt).aclIn} in`]:[]),...((s as IfExt).aclOut?[` ip access-group ${(s as IfExt).aclOut} out`]:[]),'!');

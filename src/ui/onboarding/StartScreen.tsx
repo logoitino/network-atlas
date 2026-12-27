@@ -8,6 +8,7 @@ import {
 } from '../projects.ts';
 import type {Board} from '../../board.ts';
 import {searchStartHub,type QuickSearchHit} from '../../search.ts';
+import {PLACES} from '../../places/specs.ts';
 import {SearchBar} from '../SearchBar.tsx';
 import './onboarding.css';
 import '../projects-feedback.css';
@@ -112,6 +113,10 @@ export function StartScreen({onDone,onOpenProject,onQuickStart,onLaunchHit,onOpe
     <span className="ss-tpl-label">Or jump into a starter topology:</span>
     <div className="ss-tpl-grid">{QUICK_TEMPLATES.map(t=><button key={t.id} type="button" className="ss-tpl-btn" onClick={()=>{if(!ob.experience)chooseExperience('some');onQuickStart(t);}}>
      <strong>{t.title}</strong><small>{t.sub}</small>
+    </button>)}</div>
+    <span className="ss-tpl-label">Or build the network of a real place:</span>
+    <div className="ss-tpl-grid ss-places">{PLACES.map(p=><button key={p.id} type="button" className="ss-tpl-btn" onClick={()=>{if(!ob.experience)chooseExperience('some');onQuickStart({id:`place-${p.id}`,kind:'lab',labId:`place-${p.id}`,title:p.title,sub:p.blurb});}}>
+     <strong>{p.site.name}</strong><small>{p.learn.slice(0,3).join(' · ')}</small>
     </button>)}</div>
    </section>}
 

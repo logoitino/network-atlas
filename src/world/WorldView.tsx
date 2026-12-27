@@ -10,6 +10,7 @@ import {hostAddressOf} from '../net/engine.ts';
 import {deviceModelLabel} from '../references.ts';
 import {MIN_K,MAX_K,PANEL,fitView,sitesBounds} from './viewMath.ts';
 import {BANDS,WALL_DB,heatmap,rssiColor,rssiLabel,signalAt,siteInfra,siteWarnings,type Band,type Material,type SiteInfra,type WhatIf,type Wall} from './infra.ts';
+import {PLACES} from '../places/specs.ts';
 import {SITE_STYLE,ZONE_STYLE,addSite,connectSiteToIsp,freeSpot,siteCode,assignToSite,autoAssignSites,cityPlan,deleteSite,devicesIn,interSiteCables,layoutWorld,siteSummary,updateSite,zoneGroup,zonesOnFloor} from './sites.ts';
 import {addFloorToSite,addOpening,addRoom,addSiteWall,attachFloorPlan,calibrateScale,compressFloorImage,copyFloorRooms,deleteOpening,deleteRoom,deleteSiteWall,feetToMeters,floorPlanBounds,removeFloorPlan,rotateFloorPlanImage,snapRect,snapUnit,stampVerticalCore,updateFloorPlan,updateRoom} from './floorplan.ts';
 import {visibleOutsideDevices} from './siteFrames.ts';
@@ -652,6 +653,7 @@ export function EmptyWorld({deviceCount,onAdd,onAuto}:{deviceCount:number;onAdd:
   <p>A <em>site</em> is a real place — a home, an office building or a data center. Everything inside it forms one network, drawn with a dashed boundary; zoom in to see its rooms, closets, racks and devices.</p>
   <div className="wv-starters">{([['home','A house with a fibre ONT, Wi-Fi router and a few rooms of devices.'],['commercial','An office building: MDF, an IDF on every floor, ceiling APs and badge readers.'],['datacenter','A campus with a meet-me room, data halls, power and cooling plants.']] as [SiteKind,string][]).map(([k,why])=>
    <button key={k} className="wv-starter" onClick={()=>onAdd(k)}><StarterArt kind={k}/><span><b>{SITE_STYLE[k].label}</b><small>{why}</small></span></button>)}</div>
+  <div className="wv-places"><b>Or build a real place, step by step</b><span>{PLACES.map(p=><button key={p.id} type="button" onClick={()=>window.dispatchEvent(new CustomEvent('atlas:place',{detail:p.id}))}>{p.site.name}</button>)}</span></div>
   <ol className="wv-steps"><li><b>Add a building</b> (above), or build one with the Planner and choose <em>Add to world</em>.</li><li><b>Double-click it</b> to go inside: drag devices into rooms, turn on Wi-Fi and cabling overlays.</li><li><b>Add a second site.</b> Each site's internet edge plugs into the shared <em>ISP POP</em>, which gives it a public address — that is how separate networks reach the internet and each other.</li></ol>
   {deviceCount>0&&<p className="wv-hint">You already have {deviceCount} devices on the network map. <button className="wv-link" onClick={onAuto}>Turn them into sites automatically</button> (groups are split at ISP/WAN nodes).</p>}
  </div>;

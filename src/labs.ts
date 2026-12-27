@@ -1,3 +1,6 @@
+import {PLACES} from './places/specs.ts';
+import {stageBoard} from './places/build.ts';
+import type {PlaceId} from './places/types.ts';
 import {parseBoard,deviceUnits,type Board,type Device} from './board.ts';
 import {seatCabledOptics} from './opticsSeat.ts';
 import {powerProfile,rackPower} from './power.ts';
@@ -40,7 +43,7 @@ export function withRackPower(b:Board):Board{
 /** The reference campus of the v39 diagram, built by the planner scenario of the same name (one source of truth for
     the topology, its addressing and its verification). */
 export const dualIspCampusLab=(vendor?:'arista'|'juniper'|'aruba'):Board=>planScenario('dual-isp-campus',vendor?{vendor} as never:{}).board;
-export type LabPreset={id:string;label:string;sub:string;make:()=>Board;message:string;/** the preset carries its own Network Builder layout (rack columns): loading it must not auto-tidy by role */keepLayout?:boolean};
+export type LabPreset={id:string;label:string;sub:string;make:()=>Board;message:string;/** the preset carries its own Network Builder layout (rack columns): loading it must not auto-tidy by role */keepLayout?:boolean;/** v76: a place, built step by step from the empty building (src/places); `make` is the finished one */place?:PlaceId};
 export const LAB_PRESETS:LabPreset[]=[
  {id:'meta-pod',label:'OCP 4-plane Clos pod',sub:'Wedge RSWs · Minipack2 fabric · SONiC · ORv3',keepLayout:true,make:()=>rackColumns(withRackPower(metaPodPreset())),message:'Loaded an OCP 4-plane Clos pod: 2 Open Rack V3 racks with Wedge SONiC rack switches and Yosemite V3 sleds, uplinked to four Minipack2 SONiC fabric planes in a 19-inch network rack. The racks are in Data Center → Rack elevation.'},
  {id:'gb300',label:'NVIDIA GB300 NVL72 AI rack',sub:'72 Blackwell Ultra GPUs · NVLink · 800G Spectrum-X · liquid-cooled',keepLayout:true,make:()=>rackColumns(withRackPower(gb300Nvl72Preset())),message:'Loaded a GB300 NVL72 AI rack: 18 compute trays and 9 NVLink switch trays on a liquid-cooled busbar rack (≈120–135 kW, approx), each tray’s four ConnectX-8 SuperNICs cabled at 800G to two Spectrum-X SN5600 leaves. Open a tray to see GPUs, cold plates and NICs; Data Center → Monitor shows power and coolant.'},
@@ -57,6 +60,7 @@ export const LAB_PRESETS:LabPreset[]=[
  {id:'dot1x-nac',label:'Campus 802.1X NAC',sub:'802.1X · MAB · RADIUS VLANs · guest + critical VLAN',make:()=>planScenario('dot1x-nac').board,message:'Loaded the 802.1X lab: PC-1 authenticates by 802.1X, the phone and printer by MAB, PC-2 fails into the guest / auth-fail VLAN 900. Run show authentication sessions on ACC-1, then power off RADIUS-1 and re-authenticate a port to see the critical VLAN.'},
  {id:'multicast-video',label:'Live multicast video',sub:'PIM-SM · static RP · IGMP snooping · joined vs unjoined',make:()=>planScenario('multicast-video').board,message:'Loaded the multicast lab: SRC-1 streams to 239.1.1.1, RX-1 and RX-2 have joined, PC-NOJOIN has not. Run iperf -c 239.1.1.1 -u -T 32 on SRC-1 (-T 32 sets the multicast TTL: the default of 1 never leaves the first router), then show ip mroute on R2 and show ip igmp snooping groups on SW-2.'},
  {id:'routing',label:'Inter-VLAN routing',sub:'Router-on-a-stick · VLAN 10 & 20 · ping across',make:routingLab,message:'Loaded an inter-VLAN routing lab. Press P (send a test ping), click PC1 then PC2; switch to Simulation to watch every frame.'},
+ ...PLACES.map((p):LabPreset=>({id:`place-${p.id}`,label:p.title,sub:p.blurb,place:p.id,keepLayout:true,make:()=>stageBoard(p.id,'rules'),message:`${p.site.name}: the empty building. The guide on the right builds the network step by step.`})),
 ];
 // Every lab seats the transceivers its cabling uses (cages are empty unless a module is seated).
 for(const l of LAB_PRESETS){const mk=l.make;l.make=()=>seatCabledOptics(mk());}

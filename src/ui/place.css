@@ -1,0 +1,48 @@
+/* The place guide: same edge, width and material as the other guides; on a phone a sheet that leaves the building in view. */
+main.builder aside.place-host{position:absolute;right:var(--sp-2);top:var(--sp-2);width:min(340px,calc(100% - 16px));max-height:calc(100% - 16px);z-index:20;display:flex;flex-direction:column;overflow:hidden;border-radius:14px;background:var(--mat-bg-strong);-webkit-backdrop-filter:var(--mat-blur);backdrop-filter:var(--mat-blur);border:1px solid var(--mat-border);box-shadow:var(--mat-shadow);color:#14232b;font-size:var(--t-body);line-height:1.45;animation:atlas-slide-r var(--dur-spring) var(--spring) backwards}
+.place-host p{margin:0}.place-host button{font:inherit;color:#14232b;cursor:pointer}.place-host button:focus-visible{outline:2px solid var(--atlas-primary);outline-offset:2px}
+.plc-head{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--sp-2);padding:var(--sp-3) var(--sp-3) 0 var(--sp-4)}
+.plc-head h3{margin:0;font-size:var(--t-head);font-weight:650;line-height:1.25}
+.plc-count{display:inline-flex;align-items:baseline;gap:5px;margin-top:2px}.plc-count b{font-size:26px;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--atlas-primary)}.plc-count small{font-size:var(--t-dense);color:#4a5a62}
+.plc-head-btns{display:flex;gap:2px}.plc-head-btns button{width:28px;height:28px;border:0;border-radius:7px;background:none;font-size:18px;line-height:1;color:#34444c}.plc-head-btns button:hover{background:var(--atlas-ghost-hover)}
+.plc-tabs{display:flex;gap:2px;margin:var(--sp-2) var(--sp-4) 0;padding:3px;background:#e8eef0;border-radius:9px}
+.place-host .plc-tabs button{flex:1;min-height:28px;border:0;border-radius:7px;background:none;color:#34444c}.place-host .plc-tabs button[aria-selected=true]{background:#fff;color:#14232b;font-weight:600;box-shadow:0 1px 2px rgba(20,35,43,.14)}
+.plc-body{display:flex;flex-direction:column;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4) var(--sp-4);overflow:auto;min-height:0}
+.plc-body h4{margin:0;font-size:var(--t-head);font-weight:650}.plc-body h5{margin:0 0 4px;font-size:var(--t-dense);font-weight:600;color:#4a5a62}
+.plc-steps{display:flex;gap:4px;list-style:none;margin:0;padding:0}.plc-steps li{flex:1;height:4px;border-radius:2px;background:#d8e1e5}.plc-steps li.done{background:#7cc1a6}.plc-steps li.now{background:var(--atlas-primary)}
+.plc-acts{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
+.place-host .plc-btn,.plc-ask .plc-btn{min-height:32px;padding:4px var(--sp-3);border:1px solid #cfd9de;border-radius:8px;background:#fff;text-align:left}.place-host .plc-btn:hover{border-color:#9fb1b9}.place-host .plc-btn.primary,.plc-ask .plc-btn.primary{background:var(--atlas-primary);border-color:var(--atlas-primary);color:#fff;font-weight:600}.place-host .plc-btn[aria-pressed=true]{background:#fdecec;border-color:#e2a3a3;color:#8a1f1f}
+.plc-link{align-self:flex-start;justify-self:start;border:0;background:none;padding:2px 0;color:#1d5fa8!important;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.plc-muted{color:#4a5a62}.plc-muted:empty{display:none}.plc-walk{color:var(--atlas-primary);font-weight:600}
+.plc-notes summary,.plc-room summary{cursor:pointer;color:#4a5a62}.plc-notes ul{margin:6px 0 0;padding-left:18px;color:#4a5a62;display:grid;gap:4px}
+.plc-rooms,.plc-qs,.plc-gear{list-style:none;margin:0;padding:0}
+.place-host .plc-rooms button{display:flex;align-items:center;gap:var(--sp-2);width:100%;min-height:40px;padding:4px 8px;margin-left:-8px;border:0;border-radius:8px;background:none;text-align:left}.plc-rooms button:hover{background:var(--atlas-ghost-hover)}
+.plc-rooms i,.plc-vlan i{flex:none;width:10px;height:10px;border-radius:3px;background:#c3ced4}.plc-rooms span{flex:1;display:grid}.plc-rooms b{font-weight:500}.plc-rooms small{font-size:var(--t-meta);color:#4a5a62}.plc-rooms em{font-style:normal;color:#4a5a62;font-variant-numeric:tabular-nums}
+.plc-room{display:flex;flex-direction:column;gap:var(--sp-2);align-items:flex-start}.plc-vlan{display:flex;align-items:center;gap:var(--sp-2);flex-wrap:wrap}.plc-vlan span{color:#4a5a62}
+.plc-gear{width:100%}.plc-gear li{display:flex;justify-content:space-between;padding:4px 0;border-top:1px solid #e3eaed}.plc-gear em{font-style:normal;font-variant-numeric:tabular-nums;color:#4a5a62}
+.plc-qs{display:grid;gap:var(--sp-2)}.place-host .plc-q{display:flex;justify-content:space-between;align-items:center;gap:var(--sp-3);width:100%;min-height:44px;padding:6px 10px 6px 12px;border:1px solid #d6dfe4;border-radius:10px;background:#fff;text-align:left}.place-host .plc-q:hover{border-color:#9fb1b9}
+.plc-q b{flex:none;font-weight:600;color:#1d5fa8}.plc-q b.yes{color:#1d6b35}.plc-q b.no{color:#a32020}
+.plc-answer{display:grid;gap:6px;padding:8px 12px;margin-top:4px;border-radius:10px;background:#eef6f1}.plc-answer.no{background:#f3f5f7}.plc-answer.bad{background:#fff4e0}.plc-answer strong{font-weight:600}.plc-why{color:#34444c}.plc-rule-by{color:#34444c}
+.plc-rule{display:block;margin:0;padding:6px 8px;border-radius:6px;background:#fff;color:#14232b;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.plc-path{font-size:var(--t-dense);color:#4a5a62;overflow-wrap:anywhere}
+.plc-break{display:grid;gap:var(--sp-2);padding-top:var(--sp-3);border-top:1px solid #dfe7ea}
+.plc-ask{display:grid;gap:var(--sp-2);margin-top:var(--sp-2)}.plc-ask label{display:grid;grid-template-columns:48px 1fr;align-items:center;gap:var(--sp-2)}.plc-ask select{min-width:0;width:100%;min-height:32px;border:1px solid #cfd9de;border-radius:8px;background:#fff;color:#14232b;font:inherit;padding:0 8px}.plc-ask .plc-btn{justify-self:start}
+main.builder aside.place-host.is-folded{width:auto;max-height:none}.plc-unfold{display:flex;gap:var(--sp-3);align-items:baseline;min-height:40px;padding:0 var(--sp-4);border:0;background:none}.plc-unfold span{color:#4a5a62;font-size:var(--t-dense)}
+@media (max-width:600px){main.builder aside.place-host{left:0;right:0;top:auto;bottom:0;width:auto;max-height:48%;border-radius:16px 16px 0 0}main.builder aside.place-host.is-folded{left:8px;right:8px;bottom:8px;border-radius:12px}.plc-unfold{width:100%;justify-content:space-between}.plc-count b{font-size:20px}.plc-head>div{display:flex;align-items:baseline;gap:var(--sp-3)}}
+@media (prefers-reduced-motion:reduce){main.builder aside.place-host{animation:none}}
+/* room names carry their VLAN */
+.w3d-room .w3d-vlan{margin-left:6px;padding-left:6px;border-left:2px solid var(--vlan);color:var(--vlan);font-weight:700}
+/* add many */
+.bulk{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-3);padding:var(--sp-4)}.bulk .wide{grid-column:1/-1}.bulk label{display:grid;gap:4px;font-size:var(--t-dense);color:#34444c}.bulk :is(input,select){min-height:36px;min-width:0;width:100%;box-sizing:border-box;border:1px solid #cfd9de;border-radius:8px;background:#fff;color:#14232b;font:inherit;font-size:var(--t-body);padding:0 10px}
+.bulk-what{margin:0;color:#4a5a62;font-size:var(--t-body)}.bulk-err{margin:0;padding:8px 12px;border-radius:8px;background:#fdecec;color:#8a1f1f}.bulk-none{padding:var(--sp-4);margin:0}
+.bulk-act{display:flex;justify-content:flex-end;gap:var(--sp-2)}.bulk-act button{min-height:36px;padding:0 var(--sp-4);border-radius:8px;border:1px solid #cfd9de;background:#fff;color:#14232b;font:inherit;cursor:pointer}.bulk-act .primary{background:var(--atlas-primary);border-color:var(--atlas-primary);color:#fff;font-weight:600}
+.ask-dlg{padding:var(--sp-4)}
+.wv-places{display:grid;gap:6px;margin:10px 0}.wv-places span{display:flex;flex-wrap:wrap;gap:8px}.wv-places button{min-height:36px;padding:0 14px;border:1px solid #cfd9de;border-radius:8px;background:#fff;color:#14232b;font:inherit;cursor:pointer}.wv-places button:hover{border-color:#0b7a5a}
+.place-host .plc-link:hover{background:none;color:#134377!important}.place-host .plc-q:hover{background:#fff;color:#14232b}.place-host .plc-btn:hover{background:#fff;color:#14232b}.place-host .plc-btn.primary:hover,.plc-ask .plc-btn.primary:hover{background:#096a4e;color:#fff}.place-host .plc-btn[aria-pressed=true]:hover{background:#fdecec;color:#8a1f1f}.place-host .plc-rooms button:hover{background:#e9f0f2;color:#14232b}.place-host .plc-tabs button:hover{color:#14232b;background:#f4f7f8}.place-host .plc-tabs button[aria-selected=true]:hover{background:#fff}.place-host .plc-unfold:hover{background:none;color:#14232b}
+/* the building's own light and floor buttons stay reachable under the guide */
+@media (min-width:601px){main.builder aside.place-host.in-3d{max-height:calc(100% - 100px)}}
+/* the building's toolbar keeps clear of the guide; on a phone the guide's own buttons do the looking around until it is folded */
+@media (min-width:601px){main.builder .world-host:has(~ .place-host:not(.is-folded)) .w3d .w3d-tools{right:364px}}
+@media (max-width:600px){main.builder .world-host:has(~ .place-host:not(.is-folded)) .w3d :is(.w3d-tools>button,.w3d-tools-pop,.w3d-hint){display:none}main.builder .world-host:has(~ .place-host:not(.is-folded)) .w3d .w3d-light{display:none}}
+@media (max-width:600px){main.builder .world-view.wv-3d .wv-level{display:none}}
+.plc-note{padding:8px 12px;border-radius:8px;background:#fff4e0;color:#4a3200}

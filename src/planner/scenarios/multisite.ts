@@ -103,7 +103,7 @@ export function planMultisiteVpn(req:PlanRequest):Draft{
  dr.config.push(
   'HQ firewall: WAN address and default route, one phase-1/phase-2 (VTI) per site, a route to each site subnet over its tunnel, NAT for HQ.',
   'Site router: WAN address and default route, one IPsec VTI to HQ, a route for 10.40.0.0/16 and for the other sites over the tunnel, NAT overload on the WAN for local breakout.',
-  'Both ends use IKEv2 with AES-256/SHA-256/DH 14 and clamp TCP MSS to 1360 so large transfers do not stall behind the tunnel MTU.');
+  'Both ends use IKEv1 (crypto isakmp, which is what this lab types; prefer IKEv2 for a real deployment) with AES-256/SHA-256/DH 14 and clamp TCP MSS to 1360 so large transfers do not stall behind the tunnel MTU.');
  dr.warnings.push(
   'HQ and the sites are Catalyst 8300s so every tunnel is typed and verified here; a FortiGate or UniFi gateway carries the same design through its own UI.',
   'DMVPN (dynamic spoke-to-spoke) is not simulated: a site reaching another site always goes through HQ here.',

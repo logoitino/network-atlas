@@ -1,0 +1,116 @@
+/* The three places. Rooms are in metres inside the building; furniture follows `use`. The numbers are typical for a large site of that kind,
+   not a survey of a real one. */
+import type {PlaceSpec} from './types.ts';
+
+const PC='optiplex-7010t' as const,LAPTOP='precision-5680' as const,PHONE='cp-8841' as const,AP='cw9166i' as const;
+const STANDIN='Cash machines, pumps, kiosks, cameras and door locks are drawn as PCs: the lab has no such models, and the network treats them the same way.';
+const POWER='Power strips and their cords are left out, so the map shows the network only.';
+const SINGLE='The data center has one router and one firewall, and that firewall has one power supply. A real one would have two of each, and so would the building\'s own edge, which has no firewall here.';
+const IKE='The tunnel is typed with IKEv1 (crypto isakmp), which is what the lab\'s IOS command line knows. For a real one, choose IKEv2.';
+
+export const PLACES:PlaceSpec[]=[
+ {id:'bank',title:'Build a network for a bank',a:'a bank',net:20,
+  blurb:'A downtown branch with tellers, cash machines, a vault and offices, joined to the bank\'s data center.',
+  learn:['VLANs for each room','Access lists','IPsec VPN','OSPF and a backup router'],
+  site:{name:'Downtown bank',kind:'commercial',w:640,h:420,floors:3,address:'1 Market Square',yard:{name:'Parking',h:190}},dc:{name:'Bank data center',distanceKm:40},
+  vlans:[
+   {id:10,name:'TELLERS',who:'the teller counters',color:'#2563eb'},
+   {id:20,name:'ATMS',who:'the cash machines',color:'#c2410c',only:[{server:'PAYMENT-SRV',port:443}]},
+   {id:30,name:'VAULT',who:'the vault locks and cameras',color:'#7c3aed',only:[{server:'CAMERA-SRV',port:443}]},
+   {id:40,name:'OFFICES',who:'the staff upstairs',color:'#0f766e'},
+   {id:45,name:'VOICE',who:'the desk phones',color:'#be185d'},
+   {id:60,name:'GUEST',who:'customers on the guest Wi-Fi',color:'#a16207',only:'internet'}],
+  servers:[{name:'CAMERA-SRV',what:'records every camera',at:'here',ports:[443]},{name:'BRANCH-SRV',what:'files and logins for the branch',at:'here',ports:[443]},
+   {name:'PAYMENT-SRV',what:'approves cash withdrawals',at:'dc',ports:[443]},{name:'ACCOUNTS-SRV',what:'the account records',at:'dc',ports:[443]}],
+  rooms:[
+   {id:'atm',name:'ATM lobby',use:'atm',zone:'lobby',floor:1,x:1,y:27,w:20,h:14,vlan:20,gear:[{name:'ATM',kind:'workstation',model:PC,count:12,fixed:true}]},
+   {id:'lobby',name:'Main lobby',use:'reception',zone:'lobby',floor:1,x:21.4,y:27,w:22,h:14,vlan:60,gear:[{name:'AP-LOBBY',kind:'ap',model:AP,count:3},{name:'GUEST',kind:'workstation',model:LAPTOP,count:18,wifi:true}]},
+   {id:'teller',name:'Teller counters',use:'teller',zone:'office',floor:1,x:43.8,y:27,w:19.2,h:14,vlan:10,gear:[{name:'TELLER',kind:'workstation',model:PC,count:16}]},
+   {id:'vault',name:'Vault',use:'vault',zone:'room',floor:1,x:1,y:1,w:29,h:25.6,vlan:30,gear:[{name:'LOCK',kind:'workstation',model:PC,count:6,fixed:true},{name:'CAMERA',kind:'workstation',model:PC,count:10,fixed:true}]},
+   {id:'comms',name:'Server room',use:'comms',zone:'mdf',floor:1,x:30.4,y:1,w:10,h:25.6,gear:[]},
+   {id:'security',name:'Security room',use:'security',zone:'noc',floor:1,x:40.8,y:1,w:22.2,h:25.6,vlan:40,gear:[{name:'GUARD',kind:'workstation',model:PC,count:4}]},
+   {id:'loans',name:'Loan offices',use:'office',zone:'office',floor:2,x:1,y:1,w:52.6,h:40,vlan:40,gear:[{name:'LOAN',kind:'workstation',model:PC,count:32},{name:'PHONE-LOAN',kind:'phone',model:PHONE,count:12}]},
+   {id:'idf2',name:'Comms closet 2',use:'comms',zone:'idf',floor:2,x:54,y:1,w:9,h:40,gear:[]},
+   {id:'managers',name:'Managers',use:'office',zone:'office',floor:3,x:1,y:1,w:52.6,h:40,vlan:40,gear:[{name:'MANAGER',kind:'workstation',model:PC,count:28},{name:'PHONE-MGR',kind:'phone',model:PHONE,count:12}]},
+   {id:'idf3',name:'Comms closet 3',use:'comms',zone:'idf',floor:3,x:54,y:1,w:9,h:40,gear:[]}],
+  fill:[{title:'The lobby',say:'Plug in the tellers and the cash machines, and give customers guest Wi-Fi.',rooms:['atm','lobby','teller']},
+   {title:'The vault',say:'Door locks and cameras get a network of their own. The guards watch from the security room.',rooms:['vault','security']},
+   {title:'The offices upstairs',say:'Loan officers and managers: a PC on every desk, and phones.',rooms:['loans','managers']}],
+  tests:[
+   {id:'atm-pay',question:'Can a cash machine reach the payment server?',from:'ATM-01',to:'PAYMENT-SRV',port:443,expect:'reach',since:'tunnel',why:'No approval, no cash. The request crosses the encrypted tunnel to the data center.'},
+   {id:'guest-vault',question:'Can a customer on the guest Wi-Fi reach the vault?',from:'GUEST-01',to:'CAMERA-01',expect:'block',since:'rooms-2',why:'VLANs split the rooms, but the core still routes between them. Only a rule stops a guest.'},
+   {id:'atm-accounts',question:'Can a cash machine open the account records?',from:'ATM-01',to:'ACCOUNTS-SRV',port:443,expect:'block',since:'tunnel',why:'A cash machine needs one server. If someone breaks into it, the rest of the bank stays out of reach.'},
+   {id:'guest-web',question:'Can a customer on the guest Wi-Fi use the internet?',from:'GUEST-01',to:'8.8.8.8',expect:'reach',since:'rooms-1',why:'Guests should get the internet and nothing else.'},
+   {id:'teller-accounts',question:'Can a teller open the account records?',from:'TELLER-01',to:'ACCOUNTS-SRV',port:443,expect:'reach',since:'tunnel',why:'Tellers work in those records all day, so the rules must let them through.'}],
+  notes:[STANDIN,SINGLE,POWER,IKE]},
+ {id:'hospital',title:'Build a network for a hospital',a:'a hospital',net:30,
+  blurb:'Wards, operating theatres, imaging and a pharmacy, with the patient records kept in a data center.',
+  learn:['Keeping medical devices apart','Least-privilege rules','IPsec VPN','Failover'],
+  site:{name:'City hospital',kind:'commercial',w:760,h:480,floors:4,address:'200 Care Avenue',yard:{name:'Parking',h:210}},dc:{name:'Health data center',distanceKm:60},
+  vlans:[
+   {id:10,name:'CLINICAL',who:'doctors and nurses',color:'#2563eb'},
+   {id:20,name:'MEDICAL',who:'pumps, monitors and scanners',color:'#dc2626',only:[{server:'MONITOR-SRV',port:443},{server:'RECORDS-SRV',port:443}]},
+   {id:30,name:'PHARMACY',who:'the medicine cabinets',color:'#7c3aed',only:[{server:'RECORDS-SRV',port:443}]},
+   {id:40,name:'OFFICES',who:'reception and administration',color:'#0f766e'},
+   {id:45,name:'VOICE',who:'the phones',color:'#be185d'},
+   {id:60,name:'GUEST',who:'visitors on the guest Wi-Fi',color:'#a16207',only:'internet'}],
+  servers:[{name:'MONITOR-SRV',what:'collects the bedside monitors',at:'here',ports:[443]},{name:'HOSPITAL-SRV',what:'files and logins',at:'here',ports:[443]},
+   {name:'RECORDS-SRV',what:'the patient records',at:'dc',ports:[443]},{name:'BILLING-SRV',what:'insurance and billing',at:'dc',ports:[443]}],
+  rooms:[
+   {id:'reception',name:'Reception',use:'reception',zone:'lobby',floor:1,x:1,y:31,w:32,h:16,vlan:60,gear:[{name:'AP-RECEPTION',kind:'ap',model:AP,count:3},{name:'VISITOR',kind:'workstation',model:LAPTOP,count:18,wifi:true}]},
+   {id:'pharmacy',name:'Pharmacy',use:'pharmacy',zone:'room',floor:1,x:33.4,y:31,w:20,h:16,vlan:30,gear:[{name:'CABINET',kind:'workstation',model:PC,count:8,fixed:true}]},
+   {id:'imaging',name:'Imaging',use:'imaging',zone:'room',floor:1,x:53.8,y:31,w:21.2,h:16,vlan:20,gear:[{name:'SCANNER',kind:'workstation',model:PC,count:6,fixed:true}]},
+   {id:'comms',name:'Server room',use:'comms',zone:'mdf',floor:1,x:1,y:1,w:12,h:29.6,gear:[]},
+   {id:'admin',name:'Administration',use:'office',zone:'office',floor:1,x:13.4,y:1,w:61.6,h:29.6,vlan:40,gear:[{name:'ADMIN',kind:'workstation',model:PC,count:30},{name:'PHONE-ADMIN',kind:'phone',model:PHONE,count:10}]},
+   {id:'theatres',name:'Operating theatres',use:'theatre',zone:'room',floor:2,x:1,y:1,w:63.6,h:46,vlan:20,gear:[{name:'THEATRE',kind:'workstation',model:PC,count:24,fixed:true}]},
+   {id:'idf2',name:'Comms closet 2',use:'comms',zone:'idf',floor:2,x:65,y:1,w:10,h:46,gear:[]},
+   {id:'ward3',name:'Ward A',use:'ward',zone:'room',floor:3,x:1,y:1,w:63.6,h:30,vlan:20,gear:[{name:'PUMP',kind:'workstation',model:PC,count:20,fixed:true},{name:'MONITOR',kind:'workstation',model:PC,count:20,fixed:true}]},
+   {id:'nurses3',name:'Nurses A',use:'office',zone:'office',floor:3,x:1,y:31.4,w:63.6,h:15.6,vlan:10,gear:[{name:'NURSE',kind:'workstation',model:PC,count:16},{name:'PHONE-WARD-A',kind:'phone',model:PHONE,count:6}]},
+   {id:'idf3',name:'Comms closet 3',use:'comms',zone:'idf',floor:3,x:65,y:1,w:10,h:46,gear:[]},
+   {id:'doctors',name:'Doctors',use:'office',zone:'office',floor:4,x:1,y:1,w:63.6,h:46,vlan:10,gear:[{name:'DOCTOR',kind:'workstation',model:PC,count:30},{name:'PHONE-DR',kind:'phone',model:PHONE,count:10}]},
+   {id:'idf4',name:'Comms closet 4',use:'comms',zone:'idf',floor:4,x:65,y:1,w:10,h:46,gear:[]}],
+  fill:[{title:'The ground floor',say:'Reception with visitor Wi-Fi, the pharmacy, imaging and administration.',rooms:['reception','pharmacy','imaging','admin']},
+   {title:'The operating theatres',say:'Equipment that keeps people alive gets its own network, away from everything else.',rooms:['theatres']},
+   {title:'The wards',say:'A pump and a monitor at every bed, with nurses and doctors close by.',rooms:['ward3','nurses3','doctors']}],
+  tests:[
+   {id:'pump-records',question:'Can an infusion pump read the patient record?',from:'PUMP-01',to:'RECORDS-SRV',port:443,expect:'reach',since:'tunnel',why:'The pump checks the dose against the record, across the encrypted tunnel.'},
+   {id:'visitor-pump',question:'Can a visitor on the guest Wi-Fi reach an infusion pump?',from:'VISITOR-01',to:'PUMP-01',expect:'block',since:'rooms-3',why:'Until a rule says no, the core routes a visitor straight to the bedside.'},
+   {id:'pump-internet',question:'Can an infusion pump reach the internet?',from:'PUMP-01',to:'8.8.8.8',expect:'block',since:'rooms-3',why:'A pump has no reason to. What cannot reach the internet is much harder to infect from it.'},
+   {id:'doctor-records',question:'Can a doctor open the patient record?',from:'DOCTOR-01',to:'RECORDS-SRV',port:443,expect:'reach',since:'tunnel',why:'The rules protect the devices without getting in the way of care.'},
+   {id:'visitor-web',question:'Can a visitor use the internet?',from:'VISITOR-01',to:'8.8.8.8',expect:'reach',since:'rooms-1',why:'Visitors get the internet and nothing else.'}],
+  notes:[STANDIN,SINGLE,POWER,IKE]},
+ {id:'airport',title:'Build a network for an airport',a:'an airport',net:40,
+  blurb:'Check-in, gates, baggage and the control tower, with bookings kept in a data center.',
+  learn:['Large networks by area','Separating passengers from operations','IPsec VPN','Failover'],
+  site:{name:'City airport',kind:'commercial',w:1100,h:460,floors:2,address:'Airport Road',yard:{name:'Apron',h:420}},dc:{name:'Airline data center',distanceKm:90},
+  vlans:[
+   {id:10,name:'CHECKIN',who:'the check-in desks and kiosks',color:'#2563eb',only:[{server:'BOOKING-SRV',port:443},{server:'BAGGAGE-SRV',port:443}]},
+   {id:20,name:'BAGGAGE',who:'the baggage belts and scanners',color:'#c2410c',only:[{server:'BAGGAGE-SRV',port:443}]},
+   {id:30,name:'TOWER',who:'the control tower',color:'#7c3aed'},
+   {id:40,name:'GATES',who:'the gate desks and screens',color:'#0f766e'},
+   {id:45,name:'VOICE',who:'the phones',color:'#be185d'},
+   {id:60,name:'GUEST',who:'passengers on the free Wi-Fi',color:'#a16207',only:'internet'}],
+  servers:[{name:'BAGGAGE-SRV',what:'steers every bag',at:'here',ports:[443]},{name:'FLIGHT-SRV',what:'feeds the departure screens',at:'here',ports:[443]},
+   {name:'BOOKING-SRV',what:'tickets and passengers',at:'dc',ports:[443]},{name:'CREW-SRV',what:'crew rosters',at:'dc',ports:[443]}],
+  rooms:[
+   {id:'checkin',name:'Check-in hall',use:'checkin',zone:'lobby',floor:1,x:1,y:25,w:54,h:20,vlan:10,gear:[{name:'KIOSK',kind:'workstation',model:PC,count:20,fixed:true},{name:'DESK',kind:'workstation',model:PC,count:16}]},
+   {id:'arrivals',name:'Arrivals',use:'reception',zone:'lobby',floor:1,x:55.4,y:25,w:53.6,h:20,vlan:60,gear:[{name:'AP-ARRIVALS',kind:'ap',model:AP,count:4},{name:'PASSENGER',kind:'workstation',model:LAPTOP,count:24,wifi:true}]},
+   {id:'baggage',name:'Baggage hall',use:'baggage',zone:'hall',floor:1,x:1,y:1,w:54,h:23.6,vlan:20,gear:[{name:'BELT',kind:'workstation',model:PC,count:14,fixed:true},{name:'BAG-SCAN',kind:'workstation',model:PC,count:10,fixed:true}]},
+   {id:'comms',name:'Server room',use:'comms',zone:'mdf',floor:1,x:55.4,y:1,w:12,h:23.6,gear:[]},
+   {id:'tower',name:'Control tower',use:'tower',zone:'noc',floor:1,x:67.8,y:1,w:41.2,h:23.6,vlan:30,gear:[{name:'TOWER',kind:'workstation',model:PC,count:10,fixed:true},{name:'PHONE-TOWER',kind:'phone',model:PHONE,count:6}]},
+   {id:'gatesa',name:'Gates A1-A8',use:'gate',zone:'hall',floor:2,x:1,y:1,w:49,h:44,vlan:40,gear:[{name:'GATE-A',kind:'workstation',model:PC,count:28},{name:'PHONE-A',kind:'phone',model:PHONE,count:8}]},
+   {id:'idf2',name:'Comms closet 2',use:'comms',zone:'idf',floor:2,x:50.4,y:1,w:9,h:44,gear:[]},
+   {id:'gatesb',name:'Gates B1-B8',use:'gate',zone:'hall',floor:2,x:59.8,y:1,w:49.2,h:44,vlan:40,gear:[{name:'GATE-B',kind:'workstation',model:PC,count:28},{name:'PHONE-B',kind:'phone',model:PHONE,count:8}]}],
+  fill:[{title:'Check-in and arrivals',say:'Kiosks and desks on one side, free Wi-Fi for passengers on the other.',rooms:['checkin','arrivals']},
+   {title:'Baggage and the tower',say:'The belts and the control tower run the airport, so each gets its own network.',rooms:['baggage','tower']},
+   {title:'The gates',say:'Desks, screens and phones at sixteen gates.',rooms:['gatesa','gatesb']}],
+  tests:[
+   {id:'kiosk-booking',question:'Can a check-in kiosk find a booking?',from:'KIOSK-01',to:'BOOKING-SRV',port:443,expect:'reach',since:'tunnel',why:'No booking, no boarding pass. The request crosses the encrypted tunnel to the data center.'},
+   {id:'passenger-belt',question:'Can a passenger on the free Wi-Fi reach a baggage belt?',from:'PASSENGER-01',to:'BELT-01',expect:'block',since:'rooms-2',why:'Thousands of strangers use that Wi-Fi. Without a rule, the core routes them to the belts.'},
+   {id:'passenger-tower',question:'Can a passenger reach the control tower?',from:'PASSENGER-01',to:'TOWER-01',expect:'block',since:'rooms-2',why:'The same rule protects every network inside the airport at once.'},
+   {id:'belt-booking',question:'Can a baggage belt open the bookings?',from:'BELT-01',to:'BOOKING-SRV',port:443,expect:'block',since:'tunnel',why:'A belt needs the baggage server only. The bookings hold passenger names.'},
+   {id:'passenger-web',question:'Can a passenger use the internet?',from:'PASSENGER-01',to:'8.8.8.8',expect:'reach',since:'rooms-1',why:'Passengers get the internet and nothing else.'}],
+  notes:[STANDIN,SINGLE,POWER,IKE]},
+];
+export const place=(id:string|undefined):PlaceSpec|undefined=>PLACES.find(p=>p.id===id);
+export const gearCount=(p:PlaceSpec):number=>p.rooms.reduce((n,r)=>n+r.gear.reduce((m,g)=>m+g.count,0),0);

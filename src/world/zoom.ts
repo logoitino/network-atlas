@@ -4,6 +4,7 @@
    The reveal of each site is a continuous 0…1 value from the camera's distance to that site (relative to its size),
    smoothed with a critically damped follow so nothing pops; the level badge uses hysteresis so it never flickers.
    Also holds the hand-off between the city and the Network Builder ("Open in Network Builder" / "Back to city"). */
+import {asItems,roomProps,stationDev,stationFor} from '../places/furnish.ts';
 import {deviceUnits,type Board,type Device,type Site,type SiteZone} from '../board.ts';
 import {deviceRole,type Role} from '../roles.ts';
 import {devicesIn,zonesOnFloor} from './sites.ts';
@@ -62,7 +63,7 @@ export function interiorBudget(reveals:ReadonlyMap<string,number>,max=4,min=.01)
 }
 
 /* ------------------------------------------------------------------ furnishing (metres; 1 site unit = 0.1 m) */
-export type Item={kind:'desk'|'chair'|'table'|'sofa'|'bed'|'tvstand'|'shelf'|'rack'|'tray'|'wall'|'counter'|'rug'|'plant'|'elevator'|'stairs'|'riser'|'doorframe';floor?:number;x:number;y:number;z:number;w:number;h:number;d:number;rotY?:number;color:string};
+export type Item={kind:'desk'|'chair'|'table'|'sofa'|'bed'|'tvstand'|'shelf'|'rack'|'tray'|'wall'|'counter'|'rug'|'plant'|'elevator'|'stairs'|'riser'|'doorframe'|'prop';floor?:number;x:number;y:number;z:number;w:number;h:number;d:number;rotY?:number;color:string};
 export type DevPlace={id:string;role:Role;x:number;y:number;z:number;w:number;h:number;d:number;shape:'box'|'disc';zone?:string;floor:number};
 const S=.1,FLOOR_H=3.6;
 /** Exterior shell height (metres) for a site — scales multi-floor homes and custom buildings accurately. */
@@ -137,6 +138,7 @@ export function furnishSite(board:Board,site:Site):{items:Item[];devices:DevPlac
     const ox=(site.x+o.x)*S,oz=(site.y+o.y)*S;
     items.push({kind:'doorframe',x:ox,y:fy,z:oz,w:o.edge==='n'||o.edge==='s'?Math.min(w*.8,o.widthM):.16,h:fh,d:o.edge==='e'||o.edge==='w'?Math.min(d*.8,o.widthM):.16,color:fc});
    }
+   if(z.use)items.push(...asItems(roomProps(z,x0,z0,yb)));
    if(home){const k=homeRoom(z),cx=x0+w/2,cz=z0+d/2;
     if(k==='living'){items.push({kind:'rug',x:cx,y:yb+.13,z:cz,w:Math.min(3,w*.55),h:.02,d:Math.min(2.2,d*.45),color:'#b9837a'},{kind:'plant',x:x0+.5,y:yb+.45,z:z0+.5,w:.45,h:.9,d:.45,color:'#5f8f4a'});items.push({kind:'sofa',x:cx,y:yb+.4,z:z0+d*.72,w:Math.min(2.4,w*.5),h:.8,d:.9,color:'#8a9bb0'},{kind:'tvstand',x:cx,y:yb+.25,z:z0+.45,w:Math.min(1.8,w*.4),h:.5,d:.45,color:'#6b5a4b'});}
     else if(k==='bed')items.push({kind:'bed',x:cx,y:yb+.3,z:cz,w:Math.min(1.8,w*.5),h:.6,d:Math.min(2.1,d*.6),color:'#d9d2c5'});
@@ -159,6 +161,9 @@ export function furnishSite(board:Board,site:Site):{items:Item[];devices:DevPlac
   const zoneOf=(d:Device)=>site.zones?.find(z=>z.id===d.zone);
   for(const d of all){if(d.rack&&placed.rack.has(d.rack))continue;const q=placed.dev.get(d.id);if(!q||placed.hidden.has(d.id))continue;
    const zf=zoneOf(d)?.floor??1;if(zf!==f&&!(f===1&&!d.zone))continue;const role=deviceRole(d,board),x=q.x*S,z=q.y*S,zn=zoneOf(d);
+   /* v76: a place's rooms (a bank's ATM lobby, a ward …) stand their devices where such a room would */
+   const st=role==='pc'||role==='laptop'&&zn?.use==='reception'?stationFor(zn?.use,d.name):undefined;
+   if(st){items.push(...asItems(st.props,x,yb,z));devices.push({id:d.id,role,...stationDev(st,x,yb,z),shape:'box',zone:d.zone,floor:f});continue;}
    const tv=/\btv\b|television|roku|apple ?tv|chromecast/i.test(d.name);
    if(role==='ap'){devices.push({id:d.id,role,x,y:yb+ceil-.06,z,w:.36,h:.06,d:.36,shape:'disc',zone:d.zone,floor:f});continue;}
    if(tv){items.push({kind:'tvstand',x,y:yb+.25,z,w:1.3,h:.5,d:.4,color:'#6b5a4b'});devices.push({id:d.id,role,x,y:yb+.5+.4,z,w:1.2,h:.7,d:.06,shape:'box',zone:d.zone,floor:f});continue;}

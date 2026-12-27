@@ -125,3 +125,5 @@
 .g2-popquiz-ans p{margin:0}.g2-popquiz-ans code{font-family:ui-monospace,SFMono-Regular,monospace;font-size:11.5px;background:#fff;color:#14232b;padding:1px 5px;border-radius:4px}
 .g2-popquiz-acts{display:flex;flex-wrap:wrap;gap:6px}
 .guide2 .g2-popquiz-acts button{min-height:28px;padding:3px 10px;border-radius:7px;font:600 12px system-ui,sans-serif}
+
+.hl-ring.is-stop{border-color:#dc2626;box-shadow:0 0 0 5px rgba(220,38,38,.25);animation:none}.hl-mark.is-stop{background:#a32020;color:#fff}

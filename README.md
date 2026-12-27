@@ -2,6 +2,18 @@
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
+## v76 — real places: a bank, a hospital and an airport (Dec 26, 2026)
+
+Ian asked for whatever a competitor's reel ("Let's build a network for a bank") shows that Atlas did not have. The buildings, room plans, addressing and wording are our own.
+
+- **Three places, built step by step** (`src/places/`): start screen, **Labs ▸ Build a real place**, the empty World and Search. Each opens as an empty 3D building and grows in nine steps to 170–220 devices, with a device counter. The design is made once; a step patches only what it adds, so a learner's own edits stay.
+- **Buildings that look the part**: columns, an ambulance bay and helipad, a terminal with a tower and aircraft; rooms furnished for their use. The guide tours the rooms in 3D.
+- **Rooms tied to VLANs**: each room carries its VLAN and colour in 3D; the guide says what it may and may not reach, read from the device's own list.
+- **Plain questions**: "Can a guest reach the vault?" sends real traffic, draws the way in 3D or on the map, stops where it was stopped and names the exact line. **Analyze ▸ Ask** does it on any map.
+- **Break something**: switch off EDGE-1 or CORE-1 and ask again; OSPF and HSRP find the other way.
+- **Add many devices at once** (Insert, a switch's menu, Search): named, cabled, in a VLAN, addressed by DHCP, in rings around the switch.
+- The 2D map zooms out further on boards of 121 to 400 devices, so all of it fits. A running-config no longer prints a `transceiver dac…` line its own CLI refuses. The multi-site plan text said IKEv2 where the lab types IKEv1. Check my setup no longer calls a passive OSPF interface a fault when the two routers are neighbors over another link, and no longer fails on a tunnel whose far side is gone.
+
 ## v75 — Breakout mode and the cable must agree
 Released 2026-12-25, together with v74. Follows from the two breakout-mode items left open in v74 (Ian, Dec 25: "Let's do it"). 2,573 unit tests and all 98 browser scripts pass.
 - **A normal cable in a split port** is now a down link, as on a real switch, and the reason gives the command that joins the port again (`no hw-module breakout`, `no interface breakout …`, `no speed`, `delete chassis … channel-speed`, `nv unset … link breakout`, SONiC `1x100G`). Automatic turns the mode off for you; in Manual, you do.
