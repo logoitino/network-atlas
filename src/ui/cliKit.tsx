@@ -124,6 +124,9 @@ export function CliLog({
   else if(stick.current)el.scrollTop=el.scrollHeight;
  },[text,win,ref,direct?.cmd,direct?.pager,direct?.prompt]);
 
+ // the panel was resized or a tool strip opened: the newest line (the prompt, --More--) stays in view
+ useEffect(()=>{const el=ref.current;if(!el||typeof ResizeObserver==='undefined')return;const ro=new ResizeObserver(()=>{if(stick.current)el.scrollTop=el.scrollHeight;});ro.observe(el);return()=>ro.disconnect();},[ref]);
+
  // Submitting or typing in this console's inputs re-pins the log to the newest line, even after scrolling up
  useEffect(()=>{
   const host=ref.current?.closest('.live-drawer,.dock-console,.dock-inspector,.term,.terminal')??ref.current?.parentElement?.parentElement;

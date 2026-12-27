@@ -180,6 +180,8 @@ import {PT_FILES_SETTING} from './interop/menu';
 import {hostAddressOf} from './net/engine';
 import {isRouterDev} from './net/topology';
 import {deviceByIp} from './cli/remote';
+import {cliKindOf,showTab,closeTab,pruneTabs,clickOpensCli,savedDock,dockStartHeight,readCliPlace,writeCliPlace,readCliClick,writeCliClick,type CliPlace,type CliTab} from './ui/cliDock.ts';
+import {CliTabs,HostCli} from './ui/CliDock.tsx';
 import {BottomDock,ModeRibbon,EventLog,PduTable,ComplexPduDialog,DockConsole,CheckResults,classifyLog,type DockTab,type NetEvent,type ComplexSpec,type Scenario} from './ui/BottomDock';
 import {dismissFor,nextExerciseLive,restoredDock,frontFor,type SwitchKind,type ToolOverlay,type FrontPanel,type DockMode} from './ui/contextSwitch.ts';
 import {runChecks} from './planner/guide';
@@ -315,7 +317,7 @@ function trayPart(k:string,conn:string):string{
 function netRoute(x1:number,y1:number,x2:number,y2:number,i:number){const sag=46+Math.min(140,Math.abs(x2-x1)*.18+Math.abs(y2-y1)*.12)+6*(i%3);return `M${x1} ${y1} C ${x1} ${y1+sag}, ${x2} ${y2+sag}, ${x2} ${y2}`;}
 /** Latest state/functions device & port handlers read at event time (see the device element cache in Builder). */
 type LiveDeps={connecting:boolean;view:'network'|'dc';multi:string[];pick:string;toolMode:ToolMode;cam2d:{x:number;y:number;zoom:number};board:Board;pendingCable:{type:CableType;from:Endpoint|null;original?:Cable}|null;autoCable:Endpoint|null|undefined;
- showChassis:(id:string,explode?:number)=>void;toolTap:(id:string)=>boolean;selectOnCanvas:(id:string)=>void;shift:(id:string,x:number,y:number)=>void;removeById:(id:string)=>void;
+ showChassis:(id:string,explode?:number)=>void;typeInCli:(id:string)=>boolean;toolTap:(id:string)=>boolean;selectOnCanvas:(id:string)=>void;shift:(id:string,x:number,y:number)=>void;removeById:(id:string)=>void;
  point:(e:ReactPointerEvent<SVGElement>)=>{x:number;y:number};onCtx:(e:React.MouseEvent,c:{kind:'device'|'port'|'cable'|'canvas';id?:string;port?:string;pt?:{x:number;y:number}})=>void;anchorFromDom:(id:string,el:Element)=>void;portTap:(e:Endpoint)=>void;seatHeld:(kind:string,id:string,port?:string)=>void;cablePortClick:(e:Endpoint)=>void;routeDragStart:(ev:React.PointerEvent,id:string)=>void;cordCarry:(ev:React.PointerEvent,el:Element)=>void;mapCableDrag:(ev:React.PointerEvent,id:string)=>void;openLink:(id:string,opts?:{shift?:boolean;openPanel?:boolean})=>void};
 /** v32 perf: a faceplate's drawing depends on the device and on the board's *logic* (cables, configs, power), never on
  where devices sit on the map. `logic` is a version number that only moves when something other than x/y changed, so
@@ -818,14 +820,39 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
    let rh=0;if(rail&&tr){const r=rail.getBoundingClientRect(),t=tr.getBoundingClientRect();if(r.width>r.height*2&&r.bottom<=t.top+4&&t.top-r.bottom<80)rh=Math.round(t.top-r.top);}m.style.setProperty('--atlas-rail-h',`${rh}px`);};
   measure();const ro=new ResizeObserver(measure);if(tr)ro.observe(tr);if(rail)ro.observe(rail);return()=>ro.disconnect();
  });
- const dockSaved=resume?restoredDock({open:resume.dockOpen,tab:resume.dockTab}):(()=>{try{const j=JSON.parse(localStorage.getItem('atlas.dock.open')??'null');return restoredDock(j&&typeof j==='object'?j as {open?:boolean;tab?:DockTab}:null);}catch{return null;}})(); /* task 0: a dock saved on Test & tools comes back closed (the instrument isn't saved) */
- const [dockOpen,setDockOpen]=useState(()=>Boolean(dockSaved?.open)),[dockTab,setDockTab]=useState<DockTab>(()=>dockSaved?.tab??'events'),[dockH,setDockH]=useState(()=>{try{const v=Number(localStorage.getItem('atlas.dock.h'))||300;return Math.max(120,Math.min(v,Math.round(Math.min(window.innerHeight*.5,window.innerHeight-360))));}catch{return 300;}}); /* a saved height that no longer fits this window is clamped */
- useEffect(()=>{try{localStorage.setItem('atlas.dock.open',JSON.stringify({open:dockOpen,tab:dockTab}));}catch{/* private mode */}},[dockOpen,dockTab]);
+ const dockSaved=resume?restoredDock({open:resume.dockOpen,tab:resume.dockTab}):(()=>{let j:{open?:boolean;tab?:DockTab;v?:number}|null=null;try{j=JSON.parse(localStorage.getItem('atlas.dock.open')??'null');}catch{/* private mode */}
+  /* v77: the CLI bar is pinned at the bottom from the first visit. Phones keep the full-screen CLI sheet and no bar */
+  const d=savedDock(j);if(d.min)return {open:typeof window==='undefined'||!window.matchMedia||window.matchMedia('(min-width: 601px)').matches,tab:d.tab as DockTab,min:true};return restoredDock({open:d.open,tab:d.tab as DockTab});})(),dockMin0=useRef(Boolean((dockSaved as {min?:boolean}|null)?.min)||dockSaved?.tab==='tools'||(!resume&&dockSaved?.tab==='console')); /* task 0: a dock saved on Test & tools comes back closed (the instrument isn't saved) */
+ const [dockOpen,setDockOpen]=useState(()=>Boolean(dockSaved?.open)),[dockTab,setDockTab]=useState<DockTab>(()=>dockSaved?.tab??'console'),[dockH,setDockH]=useState(()=>{try{const raw=Number(localStorage.getItem('atlas.dock.h')),v=!raw||raw===300?dockStartHeight(window.innerHeight):raw;/* 300 was the default before v77, saved for everyone */return Math.max(120,Math.min(v,Math.round(Math.min(window.innerHeight*.5,window.innerHeight-360))));}catch{return 300;}}); /* a saved height that no longer fits this window is clamped */
+ useEffect(()=>{try{localStorage.setItem('atlas.dock.open',JSON.stringify({open:dockOpen,tab:dockTab,v:2}));}catch{/* private mode */}},[dockOpen,dockTab]);
  useEffect(()=>{try{localStorage.setItem('atlas.dock.h',String(Math.round(dockH)));}catch{/* private mode */}},[dockH]);
  const [dockRestore,setDockRestore]=useState(0),[dockMinimize,setDockMinimize]=useState(0),[guideCollapse,setGuideCollapse]=useState(0),[missionFolded,setMissionFolded]=useState(false),[tucked,setTucked]=useState<TuckedPanel|null>(null); /* bump to minimize floating dock / collapse guides without cancelling */
  /* v49: opening the dock for a tab (Simulation…) un-minimizes it and opens it at most 40 % of the window when docked */
  const openDock=(t:DockTab)=>{bringDockFront();setDockTab(t);setDockOpen(true);setDockRestore(x=>x+1);if(t==='sim'){const stg=document.querySelector('main.builder .stage-fill')?.getBoundingClientRect().height,dk=document.querySelector<HTMLElement>('main.builder .bottom-dock:not(.dock-floating)')?.getBoundingClientRect().height??0,col=stg!==undefined?stg+dk:window.innerHeight-150;setDockH(h=>Math.min(h,Math.round(window.innerHeight*.4),Math.round(col*.5)-4));} /* the stage (2D or 3D) keeps at least half of its column */};
- useEffect(()=>{const k=(e:KeyboardEvent)=>{if((e.metaKey||e.ctrlKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='j'){e.preventDefault();setDockOpen(o=>!o);setDockRestore(x=>x+1);}};window.addEventListener('keydown',k);return ()=>window.removeEventListener('keydown',k);},[]);
+ useEffect(()=>{const k=(e:KeyboardEvent)=>{if((e.metaKey||e.ctrlKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='j'){e.preventDefault();toggleDockRef.current();}};window.addEventListener('keydown',k);return ()=>window.removeEventListener('keydown',k);},[]);
+ /* ── v77: the CLI at the bottom (rules in ui/cliDock.ts) ── */
+ const [dockMode,setDockMode]=useState<DockMode>(dockMin0.current?'minimized':'docked'),dockShown=dockOpen&&dockMode!=='minimized',[dockStow,setDockStow]=useState(0),stowDock=()=>setDockStow(n=>n+1);
+ const toggleDock=()=>{if(dockShown)stowDock();else{setDockOpen(true);setDockRestore(x=>x+1);}},toggleDockRef=useRef(toggleDock);toggleDockRef.current=toggleDock;
+ const [cliPlace,setCliPlace]=useState<CliPlace>(readCliPlace),[cliClick,setCliClick]=useState(readCliClick),[cliFocus,setCliFocus]=useState(0);
+ const [cliSt,setCliSt]=useState<{gen:number;tabs:CliTab[];dev?:string}>(()=>resume?.cliSt??{gen:boardGen,tabs:[]});
+ /* devices of an earlier lab, or deleted ones, never keep a tab */
+ const cliTabs=cliSt.gen===boardGen?pruneTabs(cliSt.tabs,id=>cliKindOf(at(board,id))):[],cliDevId=cliSt.gen!==boardGen?undefined:cliTabs.some(t=>t.id===cliSt.dev)?cliSt.dev:cliTabs[cliTabs.length-1]?.id;
+ const putCli=(id:string,keep:boolean)=>setCliSt({gen:boardGen,tabs:showTab(cliTabs,id,keep),dev:id});
+ /** the CLI of this device at the bottom. `typing`: opened on purpose, so it takes the keyboard and its tab stays */
+ function showCli(id:string,typing=true){putCli(id,typing);setDockTab('console');setDockOpen(true);setDockRestore(x=>x+1);if(typing)setCliFocus(n=>n+1);}
+ /** "Move the CLI": bottom of the screen, or the Configure panel with a second console in the dock (the arrangement before v77) */
+ function moveCli(p:CliPlace){const id=cliDevId??pick,dv=at(board,id);writeCliPlace(p);setCliPlace(p);
+  if(p==='side'){stowDock();if(dv){select(dv.id);setFocus({kind:'device',id:dv.id});if(cliKindOf(dv)==='host'){setLiveOpen(false);setInspTab('desktop');}else setLiveOpen(true);revealInspector();}note('The CLI opens in the panel on the right. View ▸ CLI ▸ At the bottom brings it back.');}
+  else{setLiveOpen(false);const d2=at(board,pick)??dv;if(d2&&cliKindOf(d2)!=='none')showCli(d2.id);}}
+ /* A plain click on a device opens its CLI: decided once the pointer is up without dragging and no second click followed, because the
+    panel opening moves the map and a double-click (the 3D hardware view) must still land on the same device. */
+ const gest=useRef({down:false,moved:false,x:0,y:0}),cliArm=useRef(''),cliTimer=useRef(0),cliFire=useRef<(id:string)=>void>(()=>{});
+ const armCli=(id:string)=>{cliArm.current=id;if(!gest.current.down)settleCli();};
+ const settleCli=()=>{const id=cliArm.current;cliArm.current='';if(!id||gest.current.moved)return;window.clearTimeout(cliTimer.current);cliTimer.current=window.setTimeout(()=>cliFire.current(id),320);};
+ const settleCliRef=useRef(settleCli);settleCliRef.current=settleCli;
+ useEffect(()=>{const g=gest.current,dn=(e:PointerEvent)=>{window.clearTimeout(cliTimer.current);cliArm.current='';g.down=true;g.moved=e.button!==0||e.shiftKey||e.ctrlKey||e.metaKey;g.x=e.clientX;g.y=e.clientY;},mv=(e:PointerEvent)=>{if(g.down&&Math.hypot(e.clientX-g.x,e.clientY-g.y)>6)g.moved=true;},up=()=>{g.down=false;settleCliRef.current();},off=()=>{g.down=false;cliArm.current='';};
+  window.addEventListener('pointerdown',dn,true);window.addEventListener('pointermove',mv,true);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',off);
+  return()=>{window.clearTimeout(cliTimer.current);window.removeEventListener('pointerdown',dn,true);window.removeEventListener('pointermove',mv,true);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',off);};},[]);
  /** v36: field instruments (hardware agent's INSTRUMENTS) in the dock's "Test & tools" tab, one at a time; the selected cable / port pre-fills */
  const cableMediaOf=(c:Cable):'copper'|'fiber'=>c.media==='fiber'||/^(om\d|os\d|mpo|smf|mmf|lc|sc|fiber|fibre)/i.test(String(c.type??''))?'fiber':'copper';
  function openInstrument(id:string,cableId?:string,endpoint?:Endpoint){setInstr(v=>({id,cableId,endpoint,n:(v?.n??0)+1}));openDock('tools');}
@@ -940,6 +967,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const [worldArrival,setWorldArrival]=useState<WorkspaceArrival|null>(null),[worldPlace,setWorldPlace]=useState<WorkspaceArrival|null>(resume?.worldPlace??null),[dcSitePick,setDcSitePick]=useState<string|undefined>(resume?.dcSitePick),[worldIn3D,setWorldIn3D]=useState(resume?.worldIn3D??false);
  const dcSiteId=(board.sites?.find(s=>s.kind==='datacenter'&&s.id===dcSitePick)??board.sites?.find(s=>s.kind==='datacenter'))?.id,dcFloorId=dcSiteId??'dc-site',floorMode=worldMode||(view==='dc'&&dcFloor);
  function openDcFloor(){/* v39: view only — DcFloor's setup form creates the site on Build / Adopt */}
+ const cliBottom=cliPlace==='bottom'&&desk&&!(view==='dc'&&dcFloor); /* phones keep the full-screen CLI sheet; the DC floor plan has no bottom dock */
  const [diffFor,setDiffFor]=useState<string>(''),[portSel,setPortSel]=useState<string[]>(resume?.portSel??[]),shiftRef=useRef(false);
  const [anatomyOpen,setAnatomyOpen]=useState(true),[osiOpen,setOsiOpen]=useState<{from?:string;to?:string}|null>(null),[exportOpen,setExportOpen]=useState(false),[booting,setBooting]=useState<Record<string,number>>({});
  const [exZoom,setExZoom]=useState(false),[exTask,setExTask]=useState<ExerciseTask|null>(null),[labels3d,setLabels3d]=useState(true),[xray,setXray]=useState(false);
@@ -1208,7 +1236,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   if(dv&&!port){const used=new Set(board.cables.flatMap(c=>[c.a,c.b]).filter(e=>e.device===id).map(e=>e.port));port=ports(dv).find(p=>!used.has(p)&&!/mgmt|console|oob|idrac|ipmi|bmc/i.test(endpointConnectorText(dv,p)))??'';
    if(port)note(`Quick link from ${dv.name} ${realPortName(dv,port)}: click a highlighted port on the far device.`);}
   setStep('cables');setWireStart({device:id,port});setWireEnd(noEnd());}
- function openCLI(id:string){select(id);setFocus({kind:'device',id});setLiveOpen(true);dismissHoverNow();revealInspector();}
+ function openCLI(id:string){select(id);if(cliBottom&&cliKindOf(at(board,id))!=='none'){setFocus(f=>f?{kind:'device',id}:f);setLiveOpen(false);bringDockFront();showCli(id);return;}setFocus({kind:'device',id});setLiveOpen(true);dismissHoverNow();revealInspector();}
  const portActionRef=useRef<(a:PortAction)=>void>(()=>{});
  useEffect(()=>{const f=(e:Event)=>portActionRef.current((e as CustomEvent<PortAction>).detail);window.addEventListener('atlas:port-action',f);return()=>window.removeEventListener('atlas:port-action',f);},[]);
  /** v40 port card quick actions (shut / no shut / set access VLAN / locate LED / CLI on the interface; cable test runs in the card). */
@@ -1538,7 +1566,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const pendingGlide=useRef<Cam|null>(null),sheetSnapRef=useRef<'peek'|'half'|'full'>('half');
 
  const siteFit=useRef<{ids:string[];until:number;instant?:boolean;view:'network'|'dc';siteId?:string}|null>(null);
- function fitMap(only?:readonly string[],opt?:{maxZoom?:number}){
+ function fitMap(only?:readonly string[],opt?:{maxZoom?:number;/** land at once: the map's box itself just changed size, so there is nothing to glide from */instant?:boolean}){
   if(diagramShownRef.current&&diagramFit.current){diagramFit.current();return;}
   const arrival=siteFit.current?.view===view&&Date.now()<siteFit.current.until?siteFit.current:undefined;
   const sf=arrival?.ids;
@@ -1578,15 +1606,22 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
      unit per pixel, so even a single device is framed with its neighbourhood */
   const oneToOne=mapSize.w>0?effW/mapSize.w:1;
   const z=Math.max(ZMIN(),Math.min(opt?.maxZoom!==undefined?Math.min(opt.maxZoom,oneToOne):1.6,Math.min(effW/spanW,effH/spanH)));
-  const fitTo={zoom:Number(z.toFixed(3)),x:Math.round((left+maxX)/2-(BASE_W/z)/2),y:Math.round((minYf+maxY)/2-(BASE_H/z)/2)};lastFit.current=fitTo;if(siteFit.current?.instant&&sf){siteFit.current.instant=false;clearLive();setCam2d(fitTo);}else glideCamera(fitTo);
+  const fitTo={zoom:Number(z.toFixed(3)),x:Math.round((left+maxX)/2-(BASE_W/z)/2),y:Math.round((minYf+maxY)/2-(BASE_H/z)/2)};lastFit.current=fitTo;if(siteFit.current?.instant&&sf){siteFit.current.instant=false;clearLive();setCam2d(fitTo);}else if(opt?.instant){window.cancelAnimationFrame(camTween.current);camTw.current?.cancel();camTw.current=null;clearLive();setCam2d(fitTo);}else glideCamera(fitTo);
  }
  const lastFit=useRef<Cam|null>(null);
  // v37 N14: opening / closing the bottom dock resizes the map — refit, unless the learner has moved the camera since the last fit
  const wsSigNow=layoutSig(ws)+(trayOpen?'':'|tc'),wsSeen=useRef(wsSigNow);
  // v38: a panel docked, floated, resized or collapsed changes the map's box — refit when the camera is still at the last fit
  useEffect(()=>{if(wsSeen.current===wsSigNow)return;wsSeen.current=wsSigNow;if(!show2D||!board.devices.length)return;const f=lastFit.current;if(f&&!(Math.abs(f.zoom-cam2d.zoom)<.002&&Math.abs(f.x-cam2d.x)<2&&Math.abs(f.y-cam2d.y)<2))return;const t=window.setTimeout(()=>fitRef.current(),140);return()=>window.clearTimeout(t);},[wsSigNow]); // eslint-disable-line react-hooks/exhaustive-deps
- const dockSeen=useRef(dockOpen);
- useEffect(()=>{if(dockSeen.current===dockOpen)return;dockSeen.current=dockOpen;if(!show2D||!board.devices.length)return;const f=lastFit.current;if(f&&!(Math.abs(f.zoom-cam2d.zoom)<.002&&Math.abs(f.x-cam2d.x)<2&&Math.abs(f.y-cam2d.y)<2))return;const t=window.setTimeout(()=>fitRef.current(),120);return()=>window.clearTimeout(t);},[dockOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+ const dockSig=!dockOpen?'':dockMode,dockSeen=useRef(dockSig);
+ /* the map's new size arrives a render later (its observer): act on it then, or the fit is computed for the box that just went away */
+ const dockMoved=useRef<{until:number;fit:boolean}|null>(null);
+ useEffect(()=>{if(dockSeen.current!==dockSig){dockSeen.current=dockSig;if(!show2D||!board.devices.length)return;const f=lastFit.current;
+   dockMoved.current={until:performance.now()+1500,fit:!f||Boolean(camLive.current?.glide)||Math.abs(f.zoom-cam2d.zoom)<.002&&Math.abs(f.x-cam2d.x)<2&&Math.abs(f.y-cam2d.y)<2};return;}
+  const m=dockMoved.current;if(!m)return;dockMoved.current=null;if(performance.now()>m.until)return;
+  if(m.fit)fitRef.current(undefined,{instant:true});
+  else if(dockShown&&dockTab==='console'&&cliDevId)keepOnMap(cliDevId); /* the learner's own camera is kept, but the device whose CLI just opened never ends up under the panel */
+ },[dockSig,mapSize.h]); // eslint-disable-line react-hooks/exhaustive-deps
  /* v44 QA P1-1: each workspace keeps its own 2D camera — 2D → Data Center → 2D comes back to the same viewBox (as 2D → 3D → 2D
     does); only a workspace seen for the first time, or a site just opened from the city, is fitted */
  const viewCams=useRef(resume?.viewCams??new Map<string,{x:number;y:number;zoom:number}>()),camView=useRef(view);
@@ -1890,7 +1925,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  }
  function selectOnCanvas(id:string){
   if(!connecting&&toolTap(id))return;
-  if(!connecting){setSelCables([]);select(id);return;}
+  if(!connecting){setSelCables([]);select(id);armCli(id);return;}
   if(!wireStart.port||wireStart.device===id){if(wireStart.device!==id)setWireStart({device:id,port:''});}
   else if(wireEnd.device!==id)setWireEnd({device:id,port:''});
  }
@@ -1945,7 +1980,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  }
  function runCommands(c:GuideCommands){
   const dv=at(board,c.device);if(!dv)return;
-  select(dv.id);setFocus(f=>f&&('id' in f?f.id:f.device)===dv.id?f:{kind:'device',id:dv.id});setLiveOpen(true);setCliQueue({id:Date.now(),deviceId:dv.id,lines:c.lines});
+  select(dv.id);if(cliBottom&&cliKindOf(dv)==='cli'){setLiveOpen(false);showCli(dv.id);}else{setFocus(f=>f&&('id' in f?f.id:f.device)===dv.id?f:{kind:'device',id:dv.id});setLiveOpen(true);}setCliQueue({id:Date.now(),deviceId:dv.id,lines:c.lines});
  }
  /** Find a compatible, free 2D port tightly under `svgPt` (almost covering the port opening, with neighbor-pitch clamp and pull-out hysteresis). */
  function magneticTarget(svgPt:{x:number;y:number},type?:CableType,from?:Endpoint|null,b:Board=board):MagneticPortCandidate|null{
@@ -2223,10 +2258,14 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const practiceNext=nextPracticeLink(board);
  const toScreen=(sx:number,sy:number):[number,number]=>{const k=Math.min(mapSize.w/vw,mapSize.h/vh),ox=(mapSize.w-vw*k)/2,oy=(mapSize.h-vh*k)/2;return [ox+(sx-cam2d.x)*k,oy+(sy-cam2d.y)*k];};
  const focusDevice=focus?at(board,focus.kind==='device'?focus.id:focus.device):undefined;
+ /* v77: the CLI at the bottom follows the selection while it is open, and a plain click on a device opens it (armCli) */
+ cliFire.current=id=>{if(pick!==id||!clickOpensCli({place:cliPlace,onClick:cliClick,dockable:cliBottom&&!chassisOpen&&!worldMode,kind:cliKindOf(at(board,id)),dockOpen,dockShown,dockTab,tool:toolMode,busy:connecting||Boolean(pendingCable||heldOptic||ctx||diagramWiring)||autoCable!==undefined,simulating:simMode==='simulation',multi:multi.length}))return;
+  if(!(dockShown&&cliDevId===id))showCli(id,false);};
+ useEffect(()=>{if(!cliBottom||!dockShown||dockTab!=='console'||!pick||pick===cliDevId||cliKindOf(at(board,pick))==='none')return;putCli(pick,false);},[pick,dockShown,dockTab,cliBottom]); // eslint-disable-line react-hooks/exhaustive-deps
  /* "Working on" links: which open panel acts on which device (one accent per panel kind, shown on the map and in the panel) */
- const consoleDev=(()=>{if(!dockOpen||dockTab!=='console')return undefined;const id=focus?('id' in focus?focus.id:focus.device):pick;const d=id?at(board,id):undefined;return d&&!isHost(d)&&d.kind!=='patch'?d.id:undefined;})();
- const links=worldMode||chassisOpen?[]:workLinks({...(focusDevice?{focus:{device:focusDevice.id,...(focus?.kind==='port'?{port:focus.port}:{})}}:{}),cli:liveOpen,tab:inspTab,...(consoleDev?{console:consoleDev}:{})});
- const linkFor=(panel:'inspector'|'console')=>links.find(l=>panel==='console'?l.panel==='console':l.panel!=='console');
+ const consoleDev=(()=>{if(cliBottom||!dockShown||dockTab!=='console')return undefined;const id=focus?('id' in focus?focus.id:focus.device):pick;const d=id?at(board,id):undefined;return d&&!isHost(d)&&d.kind!=='patch'?d.id:undefined;})();
+ const links=worldMode||chassisOpen?[]:workLinks({...(focusDevice?{focus:{device:focusDevice.id,...(focus?.kind==='port'?{port:focus.port}:{})}}:{}),cli:liveOpen,tab:inspTab,...(consoleDev?{console:consoleDev}:{}),...(cliBottom&&dockShown&&dockTab==='console'&&cliDevId?{bottomCli:cliDevId}:{})});
+ const linkFor=(panel:'inspector'|'console')=>links.find(l=>(panel==='console')===(l.panel==='console'||l.panel==='bottomcli'));
  const linkKey=links.map(l=>l.device).join('|');
  useEffect(()=>{setHotLink(hoverDev&&linkKey.split('|').includes(hoverDev)?hoverDev:null);},[hoverDev,linkKey]);
  let focusCard:ReactNode=null;
@@ -2249,7 +2288,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  function selectDiagramDevice(id:string){const d=at(board,id);if(!d)return;
   if(diagramWiring){setDiagramPortDevice(id);return;}
   if(toolTap(id))return;
-  setSelCables([]);if(noNetCfg(d)){select(id);setFocus({kind:'device',id});setLiveOpen(false);setInspTab('physical');}else openConfig(id,'config');}
+  setSelCables([]);if(noNetCfg(d)){select(id);setFocus({kind:'device',id});setLiveOpen(false);setInspTab('physical');}else openConfig(id,'config');armCli(id);}
  function selectDiagramCable(id:string,shift:boolean,context=false){if(diagramWiring&&!context){note('Choose a far-end port or device, or press Esc to put the cable down.');return;}
   if(!serviceCables(board).some(c=>c.id===id)){openLink(id,{shift,openPanel:false});return;}
   if(!context&&toolMode==='delete'){removeSelection([],[id]);return;}
@@ -2514,7 +2553,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const academyOwn=useRef(false); /* the Academy's own ticket board is loading: its kept ticket stays */
  const exLive=useRef(resume?.exLive??false); /* an exercise is running on this board (nextExerciseLive): mid-exercise ⌥G only uncovers its panel */
  const closeTool:Record<ToolOverlay,()=>void>={instrument:()=>setInstr(null),traffic:()=>setTrafficOpen(false),osi:()=>setOsiOpen(null),path:()=>setPathFrom(null),explain:()=>setExplain(null),inspect:()=>setInspectId(''),planner:()=>setPlannerOpen(false),failureLab:()=>setFailOpen(false),aiJob:()=>setAiOpen(false),unifi:()=>setUnifiFor(null),configDiff:()=>setDiffFor(''),history:()=>setHistoryOpen(false),highlightSettings:()=>setHlOpen(false),complexPdu:()=>setComplexPdu(null),contextMenu:()=>setCtx(null),cable:()=>{setCable3d(null);setPinCable(null);setReplug(null);},pendingCable:()=>{setPendingCable(null);setCablePt(null);setCableGhost(null);clearMagSnap();setWhy3d('');},autoCable:()=>setAutoCable(undefined),toolMode:()=>{setToolMode('select');setPduFrom('');},heldOptic:()=>{setHeldOptic(null);setOptTarget('');},portSel:()=>setPortSel([]),swapJob:()=>{pickAfter.current=null;setSwapJob(null);}};
- function dismissToolboxes(k:SwitchKind){setTucked(null);exLive.current=nextExerciseLive(exLive.current,k);const r=dismissFor(k,{dockOpen,dockTab,simMode});r.overlays.forEach(o=>closeTool[o]());if(r.closeDock)setDockOpen(false);if(r.learnPanels){setHowtoOpen(false);setLearnHost(null);setCareerOpen(false);}if(r.closeExercisePanel&&guideOpen){setGuideOpen(false);if(exState)setExState({...exState,open:false});}if(r.forgetTicket&&!academyOwn.current)forgetTicket();}
+ function dismissToolboxes(k:SwitchKind){setTucked(null);exLive.current=nextExerciseLive(exLive.current,k);const r=dismissFor(k,{dockOpen,dockTab,simMode});r.overlays.forEach(o=>closeTool[o]());if(r.closeDock){stowDock();setDockTab('console');} /* v77: back to the slim bar, on the CLI */if(r.learnPanels){setHowtoOpen(false);setLearnHost(null);setCareerOpen(false);}if(r.closeExercisePanel&&guideOpen){setGuideOpen(false);if(exState)setExState({...exState,open:false});}if(r.forgetTicket&&!academyOwn.current)forgetTicket();}
  /** ⌥G / Learn ▸ Guided exercises / the welcome card: the exercise panel opens in front of a clean screen (closing it is a plain toggle) */
  function openExercisePanel(){dismissToolboxes(exState&&exLive.current?'exercise-resume':'exercise-panel');setGuideOpen(true);} /* mid-exercise ⌥G only uncovers the panel: the learner's dock, instrument and armed cable stay */
  // a World / Data Center / Network Builder switch clears armed tools and the right-side panels (not on mount: the restored dock stays)
@@ -2552,7 +2591,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   if(tools)setTools(false);
   setFocus(null);setLiveOpen(false);
   setMulti([]);setSelCables([]);setPinCable(null);setReplug(null);setTraceId('');
-  if(dockOpen)setDockMinimize(n=>n+1);
+  if(dockOpen)setDockMinimize(n=>n+1);if(cliBottom&&dockTab==='console'&&dockShown)stowDock(); /* the CLI goes back to its bar; the device, the session and a half-typed line are kept */
   if(typedHow||buildHow)setGuideCollapse(n=>n+1);
   if(missionRef&&!missionFolded)setMissionFolded(true);
   if(guideOpen)setGuideOpen(false);
@@ -2626,7 +2665,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  useLayoutEffect(()=>{pruneWork(t=>Boolean(workDevice(t)));},[board,boardGen]);
  const workView=view==='dc'?'datacenter':'network',lastWorkView=useRef(viewProp);
  const workDeviceId=focusDevice?.id,workPort=focus?.kind==='port'?focus.port:undefined;
- const workDockDevice=workDeviceId||pick,lastDockView=useRef(viewProp);
+ const workDockDevice=cliBottom?cliDevId??'':workDeviceId||pick,workDockKept=!cliBottom||cliTabs.some(t=>t.id===cliDevId&&t.keep),lastDockView=useRef(viewProp);
  useLayoutEffect(()=>{
   const changed=lastWorkView.current!==viewProp;lastWorkView.current=viewProp;
   if(changed||worldMode||career||chassisOpen)return;
@@ -2635,9 +2674,9 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  },[viewProp,career,chassisOpen,workDeviceId,workPort,liveOpen,inspTab,boardGen]);
  useLayoutEffect(()=>{
   const changed=lastDockView.current!==viewProp;lastDockView.current=viewProp;
-  if(changed||worldMode||career||floorMode||chassisOpen||!dockOpen||dockTab!=='console')return;
-  const d=at(board,workDockDevice);if(d&&!isHost(d)&&d.kind!=='patch')rememberWork({generation:boardGen,view:workView,device:d.id,name:d.name,pane:'dock-console'});
- },[viewProp,career,floorMode,chassisOpen,dockOpen,dockTab,workDockDevice,boardGen]);
+  if(changed||worldMode||career||floorMode||chassisOpen||(cliBottom?!dockShown:!dockOpen)||dockTab!=='console'||!workDockKept)return;
+  const d=at(board,workDockDevice);if(d&&(cliBottom||!isHost(d))&&d.kind!=='patch')rememberWork({generation:boardGen,view:workView,device:d.id,name:d.name,pane:cliBottom?'bottom-cli':'dock-console'});
+ },[viewProp,career,floorMode,chassisOpen,dockOpen,dockShown,dockTab,workDockDevice,workDockKept,cliBottom,boardGen]);
  useEffect(()=>{
   if(!workRequest||workRequest.view!==workView||worldMode||career)return;
   onWorkHandled?.(workRequest);
@@ -2645,14 +2684,16 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   // Do not replay a lab launch, a command, or a click. Restore UI only; close transient panels that cover it.
   panelFlags.forEach(([k,o,hide])=>{if(o&&k!=='learn'&&k!=='career')hide();});setLearnHostRaw(null);
   setCtx(null);setCheckOpen(false);select(d.id);
+  if(workRequest.pane==='bottom-cli'){if(view==='dc')setDcFloor(false);if(cliPlace==='bottom'&&desk){showCli(d.id);return;}}
   if(workRequest.pane==='dock-console'){
    if(view==='dc')setDcFloor(false);
    setFocus(null);setLiveOpen(false);openDock('console');return;
   }
   setFocus(workRequest.port?{kind:'port',device:d.id,port:workRequest.port}:{kind:'device',id:d.id});
   if(workRequest.port)setConfigPort(workRequest.port);
-  setLiveOpen(workRequest.pane==='cli');
-  if(workRequest.pane!=='cli')setInspTab(workRequest.pane);
+  if(workRequest.pane==='cli'&&cliBottom){setFocus(null);setLiveOpen(false);showCli(d.id);return;}
+  setLiveOpen(workRequest.pane==='cli'||workRequest.pane==='bottom-cli');
+  if(workRequest.pane!=='cli'&&workRequest.pane!=='bottom-cli')setInspTab(workRequest.pane);
   revealInspector(true);
  },[workRequest]); // one explicit request after the destination mounts
  function openConfig(id:string,tab:'physical'|'config'|'desktop'='config'){select(id);setFocus({kind:'device',id});setLiveOpen(false);setInspTab(tab);revealInspector();}
@@ -2700,8 +2741,8 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  }
  /** Realtime / Simulation from any control (menu, corner switch, keyboard) — always with the same feedback. */
  /* v48 re-check 2: Simulation opens the dock on its tab; Realtime puts the dock back the way it was (closed, or on its earlier tab) */
- const dockBeforeSim=useRef<{open:boolean;tab:DockTab}|null>(null);
- function switchSim(m:'realtime'|'simulation'){setSimMode(m);setSimPlaying(false);if(m==='simulation'){if(simMode!=='simulation')dockBeforeSim.current={open:dockOpen,tab:dockTab};setSimCursor(-1);openDock('sim');}else{const was=dockBeforeSim.current;dockBeforeSim.current=null;if(was){if(!was.open)setDockOpen(false);else setDockTab(was.tab);}setHighlight([]);setPdus(v=>v.map(x=>x.pending?{...x,pending:false}:x));}
+ const dockBeforeSim=useRef<{open:boolean;tab:DockTab;min:boolean}|null>(null);
+ function switchSim(m:'realtime'|'simulation'){setSimMode(m);setSimPlaying(false);if(m==='simulation'){if(simMode!=='simulation')dockBeforeSim.current={open:dockOpen,tab:dockTab,min:dockOpen&&!dockShown};setSimCursor(-1);openDock('sim');}else{const was=dockBeforeSim.current;dockBeforeSim.current=null;if(was){if(!was.open)setDockOpen(false);else{setDockTab(was.tab);if(was.min)stowDock();}}setHighlight([]);setPdus(v=>v.map(x=>x.pending?{...x,pending:false}:x));}
   note(m==='simulation'?'Simulation mode: traffic pauses at every hop. Use Send test ping (P), Simulate ▸ Complex PDU…, or ping from a device; step with ▶| in the Simulation tab.':'Realtime mode: traffic completes instantly; the event log keeps running.');}
  /** File ▸ Import / Export entries provided by the interop module when it is present (Packet Tracer XML, .pkt…). */
  const interopMods=import.meta.glob('./interop/menu.ts',{eager:true}) as Record<string,{interopMenu?:(k:'import'|'export',ctx:{board:Board;replace:(b:Board,m:string)=>void;note:(m:string)=>void})=>MenuItem[]}>;
@@ -2762,6 +2803,10 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   siteFit.current=a.surface==='2d-map'?{ids:a.ids,siteId:a.siteId,view:a.page==='datacenter'?'dc':'network',until:Date.now()+8000,instant:true}:null;
   setWorldArrival(a);setWorldPlace(a);onNavigate?.(a.page);
  }
+ /** pan the map just enough to bring a device back into view (the camera keeps its zoom) */
+ function keepOnMap(id:string){const r=document.querySelector(`svg.builder-diagram [data-device="${CSS.escape(id)}"] > [role=button]`)?.getBoundingClientRect(),m=mapStage.current?.getBoundingClientRect(),c=camRef.current;if(!r||!m||!r.width)return;
+  const k=Math.min(m.width/(BASE_W/c.zoom),m.height/(BASE_H/c.zoom)),pad=28,off=(a:number,b:number,lo:number,hi:number)=>b-a>hi-lo-2*pad?(a+b-lo-hi)/2:b>hi-pad?b-hi+pad:a<lo+pad?a-lo-pad:0,dx=off(r.left,r.right,m.left,m.right),dy=off(r.top,r.bottom,m.top,m.bottom);
+  if(Math.abs(dx)>1||Math.abs(dy)>1)glideCamera({zoom:c.zoom,x:Math.round(c.x+dx/k),y:Math.round(c.y+dy/k)});}
  function zoomToDevice(id:string){
   if(diagramShownRef.current){cameraApi.current?.focus(id);return;}
   const dv=at(board,id);if(!dv)return;const [cx,cy]=nodeCoords(dv),ps=panelSpec(dv);
@@ -2970,7 +3015,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     {label:ws.inspector.maximized?'Restore configure':'Maximize configure',checked:Boolean(ws.inspector.maximized),run:()=>{setWs(l=>({...l,inspector:{...l.inspector,maximized:!l.inspector.maximized,collapsed:false}}));if(!mountTools)setTools(true);}},'-',
     {label:'Reset layout',run:()=>{const l=defaultLayout();setWs(()=>l);note(`Workspace layout reset: devices ${l.tray.edge==='left'?'on the left':'along the bottom'}, tools beside the map, Configure on the right.`);}},
    ]} as MenuItem]:[]),
-   {label:'Workflow',children:[{label:'Workflow dock',checked:mountTools,run:()=>{setTools(!tools);dismissHoverNow();}},'-',...workflow.map(([k,l])=>({label:l,checked:mountTools&&tool===k,run:()=>setStep(k as Step)}) as MenuItem)]},{label:'Bottom dock',checked:dockOpen,run:()=>setDockOpen(o=>!o)},{label:'Device tray',checked:trayOpen,run:()=>setTrayOpen(o=>!o)},{label:'Wide inspector',checked:wideDock,run:()=>setWideDock(w=>!w)},{label:'Live guide card',checked:!guideHidden,run:()=>setGuideHidden(h=>!h)},'-',{label:'Legend',checked:showLegend,run:()=>setShowLegend(s=>!s)},{label:'Device role colors',checked:roleTint,run:()=>setRoleTint(r=>!r)},{label:'3D labels',checked:labels3d,run:()=>setLabels3d(l=>!l)},{label:'3D X-ray (see optics inside)',checked:xray,run:()=>setXray(x=>!x)}]},
+   {label:'Workflow',children:[{label:'Workflow dock',checked:mountTools,run:()=>{setTools(!tools);dismissHoverNow();}},'-',...workflow.map(([k,l])=>({label:l,checked:mountTools&&tool===k,run:()=>setStep(k as Step)}) as MenuItem)]},{label:'Bottom dock',checked:dockShown,run:toggleDock},{label:'CLI',children:[{label:'At the bottom',checked:cliPlace==='bottom',run:()=>moveCli('bottom')},{label:'In the side panel, with a second console at the bottom',checked:cliPlace==='side',run:()=>moveCli('side')},'-',{label:'Open the CLI when I click a device',checked:cliClick&&cliPlace==='bottom',disabled:cliPlace!=='bottom',run:()=>{writeCliClick(!cliClick);setCliClick(!cliClick);note(cliClick?'A click only selects a device. Its CLI button, or Enter, opens the CLI.':'A click on a device opens its CLI at the bottom.');}}]},{label:'Device tray',checked:trayOpen,run:()=>setTrayOpen(o=>!o)},{label:'Wide inspector',checked:wideDock,run:()=>setWideDock(w=>!w)},{label:'Live guide card',checked:!guideHidden,run:()=>setGuideHidden(h=>!h)},'-',{label:'Legend',checked:showLegend,run:()=>setShowLegend(s=>!s)},{label:'Device role colors',checked:roleTint,run:()=>setRoleTint(r=>!r)},{label:'3D labels',checked:labels3d,run:()=>setLabels3d(l=>!l)},{label:'3D X-ray (see optics inside)',checked:xray,run:()=>setXray(x=>!x)}]},
   {label:'Insert',items:[{label:'Device',children:addItems},{label:'Add many at once…',run:()=>setBulkFor({hub:sel?.kind==='switch'?sel.id:undefined})},{label:'Cable',children:cableItems},{label:'Automatic cable',checked:autoCable!==undefined,run:()=>{setPendingCable(null);setAutoCable(autoCable===undefined?null:undefined);}},{label:'Optics tray (drag an optic into a cage)',checked:opticsTray,run:()=>setOpticsTray(o=>!o)},'-',{label:'19-inch rack (42U)',run:()=>quickRack()},{label:'19-inch rack (48U)',run:()=>quickRack('eia19',48)},{label:'Open Rack V3',run:()=>quickRack('orv3')},{label:'1U vented rack shelf',run:()=>addDevice('patch',undefined,'shelf-1u-cantilever')},{label:'Auto-rack staged gear',disabled:!board.racks.length,run:autoRack},'-',{label:'Place note',shortcut:altKey('N'),checked:toolMode==='note',run:()=>chooseTool('note')}]},
   {label:'Simulate',items:[{label:'Realtime',checked:simMode==='realtime',run:()=>switchSim('realtime')},{label:'Simulation',checked:simMode==='simulation',run:()=>switchSim('simulation')},'-',{label:simPlaying?'Pause':'Play',disabled:simMode!=='simulation'||!simEvents.length,run:()=>setSimPlaying(p=>!p)},{label:'Step forward',disabled:simMode!=='simulation'||!simEvents.length,run:()=>{setSimPlaying(false);setSimCursor(c=>Math.min(simEvents.length-1,c+1));}},{label:'Reset playback',disabled:!simEvents.length,run:()=>{setSimPlaying(false);setSimCursor(-1);}},'-',{label:'Send test ping',shortcut:altKey('P'),checked:toolMode==='pdu',run:()=>chooseTool('pdu')},{label:'Complex PDU…',run:()=>{setComplexPdu({});}},{label:'Capture protocol hellos',run:()=>captureHellos()},{label:'Scenario',children:scenarioItems},{label:'Delete all PDUs',disabled:!pdus.length,run:()=>{setPdus([]);setSimEvents([]);setSimCursor(-1);setHighlight([]);}},'-',{label:'Event log',checked:dockOpen&&dockTab==='events',run:()=>openDock('events')},{label:'Event list & filters',checked:dockOpen&&dockTab==='sim',run:()=>openDock('sim')},{label:'PDU list',checked:dockOpen&&dockTab==='pdus',run:()=>openDock('pdus')}]},
   {label:'Analyze',items:[{label:'Check my setup — what fails and how to fix it',shortcut:altKey('C'),run:openCheck},{label:'Ask: can this device reach that one?',run:()=>setAskOpen(true)},'-',{label:`Health check${healthCount?` (${healthCount})`:''}`,shortcut:altKey('K'),run:()=>{setAssistTab('health');setPlannerOpen(true);}},{label:'Path, lengths & budgets…',run:()=>setPathFrom(sel?.id??'')},{label:'Test & tools',children:instrumentItems(undefined,chosenCable||undefined)},{label:'Capacity & limits',run:()=>{setAssistTab('capacity');setPlannerOpen(true);}},{label:'Traffic generator',shortcut:altKey('T'),checked:trafficOpen,run:()=>setTrafficOpen(o=>!o)},{label:'OSI layers…',shortcut:altKey('O'),checked:Boolean(osiOpen),run:()=>setOsiOpen(o=>o?null:{from:sel?.id})},{label:'Inspect tables',shortcut:altKey('I'),checked:toolMode==='inspect',run:()=>chooseTool('inspect')},{label:'Explain selected connection',disabled:!(focus?.kind==='port'||chosenCable),run:()=>{if(focus?.kind==='port')setExplain({kind:'port',e:{device:focus.device,port:focus.port}});else if(chosenCable)setExplain({kind:'cable',id:chosenCable});}},{label:'Check results',checked:dockOpen&&dockTab==='check',run:()=>openDock('check')},'-',{label:'Assistant: health, suggestions & skills…',shortcut:altKey('L'),checked:plannerOpen,run:()=>{setAssistTab(undefined);setPlannerOpen(o=>!o);}}]},
@@ -3048,7 +3093,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   board,projectId,projectName,projectNotes,saved,exportedBoard:exportedBoard.current,stockLab:stockLab.current,
   history:hist.current,undoBoard,undoAfter:undoAfter.current,undoKind:undoKind.current,
   viewProp,cam2d,viewCams:viewCams.current,net3d,diagramOn,three,dcFloor,dcSide,dcSitePick,worldIn3D,worldPlace,
-  pick,focus,multi,portSel,selCables,chosenCable,traceId,highlight,configPort,liveOpen,inspTab,tools,tool,toolMode,trayOpen,ws,dockOpen,dockTab,
+  pick,focus,multi,portSel,selCables,chosenCable,traceId,highlight,configPort,liveOpen,inspTab,tools,tool,toolMode,trayOpen,ws,dockOpen,dockTab,cliSt,
   simMode,pdus,pduSeq:pduSeq.current,simEvents,simCursor,scenarios,scenario,scenarioPdus:scenarioPdus.current,flows,trafficOn,
   progress,level,experience:ob.experience,guideOpen,exLive:exLive.current,guideHidden,howto,buildGuide,lastGuide,guideAssist:guideAssist.current,walk,missionRef,
  });});
@@ -3074,7 +3119,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const handOpen=useMemo(()=>!howto&&!buildGuide&&handWaiting(board).length>0,[board,howto,buildGuide]);
  const buildHow=useMemo(()=>{if(!buildGuide)return null;guideSessions.current=new Map();try{return buildGuideHowTo(buildGuide.title,buildGuide.steps,()=>rtRef.current,guideSessions.current);}catch{return null;}},[buildGuide]);
  const guideOpenCli=(dev:string,shell?:'console'|'host')=>{const d=at(board,dev);if(!d)return;select(dev);setFocus({kind:'device',id:dev});
-  if(shell==='host'||(['workstation','server','phone','ap'].includes(d.kind)&&!configurableByCli(d))){if(shell==='host')openDesktopApp(dev,'cmd');setLiveOpen(false);setInspTab('desktop');}else if(!configurableByCli(d)){setLiveOpen(false);setInspTab('config');}else setLiveOpen(true);};
+  if(shell==='host'||(['workstation','server','phone','ap'].includes(d.kind)&&!configurableByCli(d))){if(shell==='host')openDesktopApp(dev,'cmd');setLiveOpen(false);setInspTab('desktop');}else if(!configurableByCli(d)){setLiveOpen(false);setInspTab('config');}else if(cliBottom){setFocus(null);setLiveOpen(false);showCli(dev);}else setLiveOpen(true);};
  /** v38: the navigation "Show me" uses (ui/highlight.ts): map, inspector tabs, rack elevation, menus, data-center views */
  /** v38 QA P1-5: "Show me" frames a device with context — moderate zoom (the device ≈ a third of the free width, never
      closer than 2.2×), centred in the map area left of the guide panel and right of the tool rail. */
@@ -3167,7 +3212,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     {ip&&B('Layers','M4 5h16v3H4zM4 10.5h16v3H4zM4 16h16v3H4z',()=>setOsiOpen({from:sel.id}),'OSI layers from this device')}
     {B('Health','M12 21s-7-4.5-9.5-9A5 5 0 0 1 12 6a5 5 0 0 1 9.5 6C19 16.5 12 21 12 21z',()=>{setAssistTab('health');setPlannerOpen(true);},'Health check')}
    </div>;}}
- useEffect(()=>{const tm=window.setTimeout(()=>{const dev=focus?('id' in focus?focus.id:focus.device):pick||undefined;saveUi({at:Date.now(),device:dev,port:focus?.kind==='port'?focus.port:undefined,tab:liveOpen?'cli':inspTab==='facility'?'physical':inspTab,view,lastAction:notice});},800);return()=>window.clearTimeout(tm);},[focus,pick,liveOpen,inspTab,view,notice]);
+ useEffect(()=>{const tm=window.setTimeout(()=>{const dev=focus?('id' in focus?focus.id:focus.device):pick||undefined;saveUi({at:Date.now(),device:dev,port:focus?.kind==='port'?focus.port:undefined,tab:liveOpen||(cliBottom&&dockShown&&dockTab==='console'&&cliDevId===dev)?'cli':inspTab==='facility'?'physical':inspTab,view,lastAction:notice});},800);return()=>window.clearTimeout(tm);},[focus,pick,liveOpen,inspTab,view,notice]);
  useEffect(()=>{if(!welcome)return;const f=(e:PointerEvent)=>{if(!(e.target instanceof Element&&e.target.closest('.welcome-back')))setWelcome(null);};window.addEventListener('pointerdown',f,true);return()=>window.removeEventListener('pointerdown',f,true);},[welcome]);
  useEffect(()=>{setTeach(t0=>t0&&focus?t0:null);},[focus&&('id' in focus?focus.id:focus.device)]);
  const tryTeach=()=>{if(!teach)return;const m=teach.card.tryNext?.match(/ping\s+(\S+?)\s+from\s+([\w.-]+)/i);setTeach(null);if(!m){note(teach.card.tryNext??'');return;}const dv=board.devices.find(d=>d.name.toLowerCase()===m[2].toLowerCase());if(!dv){note(teach.card.tryNext??'');return;}if(isHost(dv)){const r=hostCommand(board,rt,dv.id,`ping ${m[1].replace(/[.,]$/,'')}`);update(r.board,`${dv.name}: ping ${m[1]} → ${r.output.split('\n').filter(Boolean).slice(-2).join(' ')}`);}else runCommands({device:dv.id,lines:[`ping ${m[1].replace(/[.,]$/,'')}`]});};
@@ -3219,7 +3264,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   onGoals:g=>{const nb={...board};if(g&&g.length)nb.goals=g as NonNullable<Board['goals']>;else delete nb.goals;update(nb,g&&g.length?`Expectations: ${g.length} (Check my setup checks these).`:'Expectations cleared — Check my setup infers them again.');setCheckToken(t=>t+1);}};
  keysRef.current.check=openCheck;
  const checkEl=checkOpen&&!chassisOpen?<CheckPanel board={board} rt={rt} level={level} host={checkHost} runToken={checkToken} compact={Boolean(typedHow||buildHow)} onClose={()=>{setCheckOpen(false);checkHost.onClearShow();}}/>:null;
- const frCtx:FirstRunCtx={devices:board.devices.filter(d=>d.kind!=='patch'&&d.kind!=='power').length,endpoints:board.devices.filter(d=>isHost(d)&&d.kind!=='ap').length,cables:board.cables.length,configOpen:Boolean(focusCard&&(inspTab==='config'||liveOpen)),pinged:pingedOk,trayOpen,addressed:board.devices.filter(d=>isHost(d)&&d.kind!=='ap'&&hostAddressOf(d).ip).length};
+ const frCtx:FirstRunCtx={devices:board.devices.filter(d=>d.kind!=='patch'&&d.kind!=='power').length,endpoints:board.devices.filter(d=>isHost(d)&&d.kind!=='ap').length,cables:board.cables.length,configOpen:Boolean(focusCard&&(inspTab==='config'||liveOpen))||(cliFocus>0&&dockShown&&dockTab==='console'),pinged:pingedOk,trayOpen,addressed:board.devices.filter(d=>isHost(d)&&d.kind!=='ap'&&hostAddressOf(d).ip).length};
  const firstRunCoach=view==='network'&&!chassisOpen&&!worldMode&&ob.firstRun&&!ob.firstRun.done?<FirstRunCoach ctx={frCtx} onAssist={firstRunAssist}/>:null;
  /* v43: the Academy's XP / level / streak / badges and the journal + drills, on the learning path card */
  const acad=(progress as LearnProgress&{learn?:{academy?:AcademyProgress}}).learn?.academy;
@@ -3264,7 +3309,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const welcomeCard=welcome&&board.devices.length>0&&!chassisOpen&&level!=='expert'?(()=>{const ex=exState?findEx(exState.id):undefined;const pr=ex?progress.exercises[ex.id]:undefined;let rec:{exercise:string;reason:string}|undefined;try{rec=recommend(progress)[0];}catch{rec=undefined;}const recEx=rec?findEx(rec.exercise):undefined;
   return <WelcomeBack board={board} mem={welcome} exercise={ex&&!pr?.completedAt?{title:ex.title,done:Math.round((pr?.best??0)*ex.tasks.length),total:ex.tasks.length}:undefined} next={recEx&&!ex?{title:recEx.title,why:rec!.reason}:undefined}
    onDismiss={()=>setWelcome(null)}
-   onResume={()=>{const m=welcome;setWelcome(null);if(!m.device||!at(board,m.device))return;select(m.device);setFocus(m.port?{kind:'port',device:m.device,port:m.port}:{kind:'device',id:m.device});if(m.tab==='cli')setLiveOpen(true);else{setLiveOpen(false);if(m.tab)setInspTab(m.tab);}window.setTimeout(()=>fitRef.current(),0);}}
+   onResume={()=>{const m=welcome;setWelcome(null);if(!m.device||!at(board,m.device))return;select(m.device);setFocus(m.port?{kind:'port',device:m.device,port:m.port}:{kind:'device',id:m.device});if(m.tab==='cli'){if(cliBottom){setFocus(null);showCli(m.device);}else setLiveOpen(true);}else{setLiveOpen(false);if(m.tab)setInspTab(m.tab);}window.setTimeout(()=>fitRef.current(),0);}}
    onExercise={()=>{setWelcome(null);openExercisePanel();}}
    onNext={()=>{setWelcome(null);if(recEx)startExercise(recEx);}}/>;})():null;
  // One guidance surface at a time: first-use coach mark > teaching message > Live guide.
@@ -3280,6 +3325,15 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     <span className="di-text"><strong className="di-name">{dv.name}<i className={`di-dot ${idState}`} title={idState==='up'?'Up':idState==='down'?'Down / powered off':'Not configured yet'} aria-label={idState==='up'?'up':idState==='down'?'down':'not configured'}/></strong>
      <span className="di-model">{[idModel,idStyle?.label].filter(Boolean).join(' · ')}</span>
      {(idSite||idIp)&&<span className="di-meta">{idSite?<span>{idSite.name}{idZone?` · ${idZone}`:''}</span>:null}{idIp?<span className="mono">{idIp}</span>:null}</span>}</span></button></header>;};
+ /** what a ping or trace typed in a CLI, or run by a Desktop app, adds to the PDU list (the same for the panel on the right and the one at the bottom) */
+ const cliEvents=(dv:Device)=>(ev:SimEvent[],line:string)=>{const m=line.match(/(?:ping|traceroute|tracert)\s+(\S+)/i);const dst=m?deviceByAddr(m[1],ev)?.id:undefined;recordTraffic(dv.id,dst??dv.id,/trace/i.test(line)?'TRACE':'ICMP',{events:ev,ok:ev.some(e=>e.action==='reply'||e.action==='receive'&&/reply/i.test(e.summary)),output:[]});};
+ const hostEvents=(dv:Device)=>(ev:SimEvent[],label:string,meta?:import('./ui/SimPanel.tsx').AppMeta)=>{
+       // v34 (P0-2): desktop apps say who they talked to and how it ended — never "PC1 → PC1: Successful"
+       if(meta?.app){const dstId=(meta.dst?deviceByAddr(meta.dst,ev)?.id:undefined)??meta.dst??dv.id;
+        const why=meta.ok?'':(meta.summary||ev.find(e=>e.action==='drop')?.reason||'no response');recordTraffic(dv.id,dstId,meta.app,{events:ev,ok:Boolean(meta.ok),output:[]},meta.summary);
+        note(`${meta.app} ${dv.name} → ${at(board,dstId)?.name??meta.dst}: ${meta.ok?'Successful':'Failed'}${why?` — ${why}`:''}`);return;}
+       const m=label.match(/(?:ping|traceroute|tracert|tracepath)\s+(\S+)/i),dst=m?deviceByAddr(m[1],ev)?.id??m[1]:dv.id;
+       recordTraffic(dv.id,dst,label.includes('DHCP')?'DHCP':/trac/i.test(label)?'TRACE':'ICMP',{events:ev,ok:ev.some(e=>/reply|ack/i.test(e.summary)&&e.action!=='drop'),output:[]});};
  if(focus&&focusDevice&&!chassisOpen){
   const patchFocus=(delta:Partial<Device>,msg:string)=>patch(focusDevice.id,delta,msg);
   const devCli=(()=>{try{return cliAccess(focusDevice);}catch{return 'cli';}})();
@@ -3296,7 +3350,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     <button role="tab" aria-selected={!cli&&tab==='physical'} onClick={()=>{setLiveOpen(false);setInspTab('physical');}}>Physical</button>
     {!noNetCfg(focusDevice)&&<button role="tab" aria-selected={!cli&&tab==='config'} onClick={()=>{setLiveOpen(false);setInspTab('config');}}>Config</button>}
     {facility&&<button role="tab" aria-selected={!cli&&tab==='facility'} onClick={()=>{setLiveOpen(false);setInspTab('facility');}}>{focusDevice.kind==='patch'?'Fiber map':'Facility'}</button>}
-    {cliOK&&!hasFacilityPanel(focusDevice)&&(!isHost(focusDevice)||devCli==='cli')&&<button role="tab" aria-selected={cli} onClick={()=>setLiveOpen(true)} title={devCli==='webui'?'Managed through its web interface — status only':devCli==='controller'?'Controller/cloud-managed — status shell only':`CLI — ${focusDevice.name}`}>{devCli==='webui'?'Status':devCli==='controller'?'Shell':'CLI'}<span className="di-tab-dev"> — {focusDevice.name}</span></button>}
+    {cliOK&&!hasFacilityPanel(focusDevice)&&(!isHost(focusDevice)||devCli==='cli')&&<button role="tab" aria-selected={cli} onClick={()=>{if(cliBottom)showCli(focusDevice.id);else setLiveOpen(true);}} title={cliBottom?`Open the CLI of ${focusDevice.name} at the bottom of the screen`:devCli==='webui'?'Managed through its web interface — status only':devCli==='controller'?'Controller/cloud-managed — status shell only':`CLI — ${focusDevice.name}`}>{devCli==='webui'?'Status':devCli==='controller'?'Shell':'CLI'}<span className="di-tab-dev"> — {focusDevice.name}</span></button>}
     {isHost(focusDevice)&&focusDevice.kind!=='ap'&&<button role="tab" aria-selected={!cli&&tab==='desktop'} onClick={()=>{setLiveOpen(false);setInspTab('desktop');}}>Desktop</button>}
     <button className="ghost insp-sec" onClick={()=>showChassis(focusDevice.id)} title="360° view of the hardware">360°</button>
     <button className="ghost insp-sec" onClick={()=>focusDeviceWithBeacon(focusDevice.id)} title="Zoom & highlight device (F)" aria-label="Zoom to device">Zoom</button>
@@ -3325,17 +3379,11 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
    <div className="inspector-body map-card">
     {cli?<LiveManageDrawer key={boardGen} board={board} device={focusDevice} onSelectDevice={id=>{select(id);setFocus({kind:'device',id});}} onUpdateBoard={update}
       onTraceResult={(links,nextHops,msg)=>{setHighlight(links);setHops(nextHops);setTraceMessage(msg);note(msg);}}
-      onOpenChassis={()=>showChassis(focusDevice.id)} onDeleteDevice={id=>{setFocus(null);setLiveOpen(false);removeById(id);}} onClose={()=>setLiveOpen(false)} queued={cliQueue} onQueueConsumed={id=>setCliQueue(q=>q?.id===id?null:q)} rt={rt} onEvents={(ev,line)=>{const m=line.match(/(?:ping|traceroute|tracert)\s+(\S+)/i);const dst=m?deviceByAddr(m[1],ev)?.id:undefined;recordTraffic(focusDevice.id,dst??focusDevice.id,/trace/i.test(line)?'TRACE':'ICMP',{events:ev,ok:ev.some(e=>e.action==='reply'||e.action==='receive'&&/reply/i.test(e.summary)),output:[]});}}/>
+      onOpenChassis={()=>showChassis(focusDevice.id)} onDeleteDevice={id=>{setFocus(null);setLiveOpen(false);removeById(id);}} onClose={()=>setLiveOpen(false)} queued={cliQueue} onQueueConsumed={id=>setCliQueue(q=>q?.id===id?null:q)} rt={rt} onEvents={cliEvents(focusDevice)} onBottom={desk?()=>moveCli('bottom'):undefined}/>
     :tab==='config'&&isUnifi(focusDevice)&&!(focusDevice.kind==='ap'&&(unifiStandalone||!unifiGatewayOf(board,focusDevice)))?<div className="unifi-wrap"><p className="fine">{focusDevice.name} is managed by the UniFi Network application, like the real gear.</p><div className="cfg-row"><button type="button" className="primary" onClick={()=>setUnifiFor(focusDevice.id)}>Open UniFi Network</button>{focusDevice.kind==='ap'&&<button type="button" onClick={()=>setUnifiStandalone(true)}>Standalone AP settings</button>}</div></div>
     :tab==='facility'?<FacilityPanel board={board} device={focusDevice} onChange={(nb,m)=>update(nb,m)}/>
     :tab==='config'?<>{isUnifi(focusDevice)&&focusDevice.kind==='ap'&&<div className="unifi-wrap"><p className="fine">{unifiGatewayOf(board,focusDevice)?`Editing ${focusDevice.name} standalone settings.`:`${focusDevice.name} is in standalone AP mode (no UniFi gateway detected — configure Wi-Fi SSIDs below without swapping your router).`}</p>{unifiGatewayOf(board,focusDevice)&&<button type="button" onClick={()=>setUnifiStandalone(false)}>Back to UniFi Network</button>}</div>}<ConfigTab key={`${focusDevice.id}:${svcNonce}`} rt={rt} board={board} device={focusDevice} onNet={setNet} onPatch={patchFocus} note={note} initialPort={focus.kind==='port'?focus.port:undefined} onRunCli={lines=>runCommands({device:focusDevice.id,lines})}/></>
-    :tab==='desktop'?<DesktopTab key={boardGen} board={board} device={focusDevice} rt={rt} onNet={(n,m)=>setNet(n,m)} onBoard={(b,m)=>update(b,m)} run={line=>hostCommand(board,rt,focusDevice.id,line)} onEvents={(ev,label,meta)=>{
-       // v34 (P0-2): desktop apps say who they talked to and how it ended — never "PC1 → PC1: Successful"
-       if(meta?.app){const dstId=(meta.dst?deviceByAddr(meta.dst,ev)?.id:undefined)??meta.dst??focusDevice.id;
-        const why=meta.ok?'':(meta.summary||ev.find(e=>e.action==='drop')?.reason||'no response');recordTraffic(focusDevice.id,dstId,meta.app,{events:ev,ok:Boolean(meta.ok),output:[]},meta.summary);
-        note(`${meta.app} ${focusDevice.name} → ${at(board,dstId)?.name??meta.dst}: ${meta.ok?'Successful':'Failed'}${why?` — ${why}`:''}`);return;}
-       const m=label.match(/(?:ping|traceroute|tracert|tracepath)\s+(\S+)/i),dst=m?deviceByAddr(m[1],ev)?.id??m[1]:focusDevice.id;
-       recordTraffic(focusDevice.id,dst,label.includes('DHCP')?'DHCP':/trac/i.test(label)?'TRACE':'ICMP',{events:ev,ok:ev.some(e=>/reply|ack/i.test(e.summary)&&e.action!=='drop'),output:[]});}}/>
+    :tab==='desktop'?<DesktopTab key={boardGen} board={board} device={focusDevice} rt={rt} onNet={(n,m)=>setNet(n,m)} onBoard={(b,m)=>update(b,m)} run={line=>hostCommand(board,rt,focusDevice.id,line)} onEvents={hostEvents(focusDevice)}/>
     :focus.kind==='device'?<><details className="anatomy-wrap ds-wrap"><summary>Datasheet — specs, limits &amp; licensed features</summary><DatasheetPanel board={board} device={focusDevice} rt={rt} catalog={Object.entries(SPECS).map(([k,v])=>({key:k,label:`${(v as {vendor?:string}).vendor??''} ${(v as {model?:string}).model??k}`.trim()})).sort((a,b)=>a.label.localeCompare(b.label))}/></details>{/^(fhd-|mpo-)/.test(focusDevice.modelKey??'')&&(()=>{const hw=(focusDevice.hw??{}) as {cassetteType?:'A'|'B'|'C';cassetteKind?:'pairwise'|'breakout-4xLC'|'breakout-8xLC'};const set=(d:Partial<typeof hw>,msg:string)=>patchFocus({hw:{...focusDevice.hw,...d} as Device['hw']},msg);
     /* a breakout cassette splits the port at the far end of its trunk: Automatic sets the mode there, Manual leaves it to the learner */
     const setKind=(cassetteKind:NonNullable<typeof hw.cassetteKind>,msg:string)=>{const nb={...board,devices:board.devices.map(x=>x.id===focusDevice.id?{...x,hw:{...x.hw,cassetteKind} as Device['hw']}:x)},r=getFitMode()==='manual'?{board:nb,what:[]}:withPanelModes(nb,focusDevice.id);update(r.board,[msg,...r.what.map(w=>w[0].toUpperCase()+w.slice(1)+'.')].join(' '));};
@@ -3356,7 +3404,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
      {undoBoard&&board===undoAfter.current&&<button className="undo-btn" title="Undo (Ctrl+Z)" onClick={()=>{setUndoBoard(null);undo();}}>{undoKind.current==='delete'?'Undo delete':'Restore previous workspace'}</button>} {/* v33 (B10): the button belongs to that delete only — any later change or an undo hides it */}
     </div>
  </>;
- live.current={connecting,view,multi,pick,toolMode,cam2d,board,pendingCable,autoCable,showChassis,toolTap,selectOnCanvas,shift,removeById,point,onCtx,anchorFromDom,portTap,cablePortClick,routeDragStart,mapCableDrag,openLink,cordCarry,seatHeld};
+ live.current={connecting,view,multi,pick,toolMode,cam2d,board,pendingCable,autoCable,showChassis,typeInCli:id=>{if(!cliBottom||cliKindOf(at(board,id))==='none')return false;showCli(id);return true;},toolTap,selectOnCanvas,shift,removeById,point,onCtx,anchorFromDom,portTap,cablePortClick,routeDragStart,mapCableDrag,openLink,cordCarry,seatHeld};
  const farRef=useRef<number|undefined>(undefined),farTier=zoomTier(kScale,farRef.current,[.4]); /* was .45: a dozen devices fitted beside the docked tray land right there, so their ports were drawn or not by chance */farRef.current=farTier;
  // v36: the rack elevation gets a far tier too — at fit on big pods (GB300: ~0.25 px per mm) each device is one cached
  // silhouette with its linked jacks (≈4 nodes instead of ~200); faceplates, port targets and LEDs come back as you zoom in
@@ -3483,6 +3531,15 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   for(const f of sc.querySelectorAll('.stage-fill'))t(f,'has-subbar',Boolean(f.querySelector(':scope > .scene-subbar')));
   for(const m of (ls??sc).querySelectorAll('.map-stage'))t(m,'has-swap',Boolean(m.querySelector(':scope > .dnd-swap')));
  });
+ const cliDev=at(board,cliDevId??''),cliTab=(id:string)=>{const d=at(board,id);if(!d)return;setSelCables([]);select(id);setFocus(f=>f?{kind:'device',id}:f);showCli(id);};
+ const cliBar=<CliTabs board={board} tabs={cliTabs} active={cliDev?.id} onShow={cliTab} onClose={id=>{const r=closeTab(cliTabs,id,cliDev?.id);setCliSt({gen:boardGen,tabs:r.tabs,dev:r.next});if(r.next&&r.next!==cliDev?.id)select(r.next);}}/>;
+ const usedCli=(id:string)=>{if(cliTabs.some(t=>t.id===id&&!t.keep))putCli(id,true);};
+ const cliPane=!cliDev?<div className="cd-empty"><div className="cd-bar">{cliBar}</div><p>Click a switch, router, firewall or computer on the map to open its command line here.</p></div>
+  :cliKindOf(cliDev)==='host'?<HostCli key={`${boardGen}:${cliDev.id}`} device={cliDev} bar={cliBar} dock={{focusKey:cliFocus,onUsed:()=>usedCli(cliDev.id)}} run={line=>hostCommand(board,rt,cliDev.id,line)} onBoard={(b,m)=>update(b,m)} onEvents={hostEvents(cliDev)} onDesktop={()=>openConfig(cliDev.id,'desktop')} onSide={()=>moveCli('side')}/>
+  :<LiveManageDrawer key={boardGen} dock={{bar:cliBar,focusKey:cliFocus,onSide:()=>moveCli('side'),onUsed:()=>usedCli(cliDev.id)}} board={board} device={cliDev} onSelectDevice={cliTab} onUpdateBoard={update}
+    onTraceResult={(links,nextHops,msg)=>{setHighlight(links);setHops(nextHops);setTraceMessage(msg);note(msg);}} onOpenChassis={()=>showChassis(cliDev.id)} onDeleteDevice={removeById} onClose={stowDock} queued={cliQueue} onQueueConsumed={id=>setCliQueue(q=>q?.id===id?null:q)} rt={rt} onEvents={cliEvents(cliDev)}/>;
+ /* the slim bar: which device the CLI is on, one click from typing */
+ const slimCli=!cliBottom?undefined:cliDev?<button type="button" className="bd-slim" title={`Open the CLI of ${cliDev.name}`} onClick={()=>cliTab(cliDev.id)}><span aria-hidden="true">&gt;_</span>{cliDev.name}</button>:<span className="bd-hint">Click a device to open its CLI</span>;
  return <main ref={mainRef} className={`builder full-lab${calm?' calm':''}${board.devices.length?'':' board-empty'}${typedHow||buildHow||buildGuide||missionRef?' in-guide':''}`} data-tool={spacePan?'pan':toolMode} data-tier={ob.tier} data-first-run={ob.firstRun&&!ob.firstRun.done?'on':undefined}>
   {!worldMode&&<WorldCrumb fadeOnly onBack={()=>onNavigate?.('world')}/>} {/* v44: the builder breadcrumb carries World › site; WorldCrumb keeps only its cross-fade */}
   <div className={`lab-stage workflow-stage${wideDock?' wide-dock':''}${mountTools?'':' tools-closed'}${chassisOpen?' is-chassis':''}${desk&&!chassisOpen?` ws-on ws-tray-${floorMode?'none':ws.tray.mode==='float'?'float':ws.tray.edge} ws-rail-${ws.rail.mode==='float'?'float':ws.rail.edge} ws-insp-${ws.inspector.maximized?'max':ws.inspector.mode==='float'?'float':ws.inspector.edge}${ws.inspector.collapsed?' ws-insp-collapsed':''}${trayOpen?'':' ws-tray-collapsed'}`:''}`} style={desk?{['--ws-tray' as string]:`${ws.tray.size}px`,['--ws-insp' as string]:`${ws.inspector.size}px`}:undefined}>
@@ -3816,6 +3873,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
             best?.el.focus();}
            else if(e.key==='ContextMenu'||(e.key==='F10'&&e.shiftKey)){e.preventDefault();const r=e.currentTarget.getBoundingClientRect();live.current.onCtx({preventDefault(){},stopPropagation(){},clientX:r.left+r.width/2,clientY:r.top+r.height/2} as unknown as React.MouseEvent,{kind:'device',id:x.id});}
            else if(arrow[e.key]){e.preventDefault();const [dx,dy]=arrow[e.key];shift(base.id,base.x+dx,base.y+dy);}
+           else if(e.key==='Enter'&&pick===x.id&&!connecting&&toolMode==='select'&&live.current.typeInCli(x.id))e.preventDefault(); /* Enter on the selected device goes on into its CLI */
            else if(e.key==='Enter'||e.key===' '){e.preventDefault();selectOnCanvas(x.id);}
            else if((e.key==='Delete'||e.key==='Backspace')&&e.target===e.currentTarget){e.preventDefault();removeById(x.id);} /* keyboard delete on a focused device (Undo delete restores) */
           }}>
@@ -4090,24 +4148,6 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     {view==='dc'&&!chassisOpen&&!focusCard&&!(mountTools&&!ws.inspector.collapsed)&&pick&&at(board,pick)&&(()=>{const dv=at(board,pick)!;return <aside key={`${dcFloor?"floor":three?"3d":"2d"}:${dv.id}`} ref={placeFloat} className="di-float" aria-label="Device identity"><button type="button" className="di-pill-chip" aria-label={`${dv.name}: show the device card`} onClick={e=>{const a=(e.currentTarget as HTMLElement).parentElement;a?.classList.toggle('open');}}><i className="di-dot" aria-hidden="true"/>{dv.name} <span aria-hidden="true">▸</span></button><div className="di-float-body">{devHeader(dv)}
      <div className="di-float-acts">{!noNetCfg(dv)&&<button type="button" className="primary" onClick={()=>openConfig(dv.id,'config')}>Configure</button>}{hasFacilityPanel(dv)&&<button type="button" className="primary" onClick={()=>openConfig(dv.id,'config')}>Facility</button>}{!noNetCfg(dv)&&<button type="button" onClick={()=>openCLI(dv.id)}>CLI</button>}<button type="button" onClick={()=>openConfig(dv.id,'physical')}>Physical</button><button type="button" className="ghost" aria-label="Clear the selection" onClick={()=>setPick('')}>×</button></div></div></aside>;})()}
     {ctx&&ctxItems.length>0&&<ContextMenu x={ctx.x} y={ctx.y} title={ctxTitle} items={ctxItems} onClose={()=>setCtx(null)}/>}
-    {/* v34: bottom dock — below the map, never over its centre */}
-    {dockOpen&&!chassisOpen&&!(view==='dc'&&dcFloor)&&<BottomDock linked={(()=>{const l=linkFor('console');const d=l?at(board,l.device):undefined;return l&&d?<span className="bd-link">Console on<LinkChip link={l} name={d.name} onShow={zoomToDevice}/></span>:undefined;})()} tab={dockTab} setTab={t=>{setDockTab(t);if(t==='events')setEvUnread(0);if(t==='check'&&!board.activity){setActivityView(false);setActivityAuthor(false);}}} onClose={()=>setDockOpen(false)} height={dockH} setHeight={setDockH} escIdle={()=>escIdle.current()} restore={dockRestore} minimize={dockMinimize}
-     badges={{events:dockTab==='events'?0:evUnread,sim:simEvents.length||0,pdus:pdus.length||0,check:checkRows.length?`${checkRows.filter(r=>r.ok).length}/${checkRows.length}`:''}}>{{
-     events:<EventLog events={netEvents} names={id=>at(board,id)?.name??id} portName={(id,pt)=>{const dv=at(board,id);try{return dv&&ports(dv).includes(pt)?portDisplayName(dv,pt,'short'):pt;}catch{return pt;}}} onFocus={(id,port)=>{const dv=at(board,id);if(!dv)return;select(id);zoomToDevice(id);const norm=(x:string)=>x.toLowerCase().replace(/\s+/g,''),pid=port?ports(dv).find(q=>q===port||norm(realPortName(dv,q))===norm(port)||norm(portDisplayName(dv,q,'short'))===norm(port)||norm(portDisplayName(dv,q,'long'))===norm(port)):undefined;
-      const el=(pid&&document.querySelector(`[data-port="${id}:${pid}"]`))||document.querySelector(`[data-device="${id}"]`);if(el)window.setTimeout(()=>ringElement(el,`${dv.name}${port?` ${realPortName(dv,port)}`:''}`,5000),360);}} onClear={()=>{setNetEvents([]);setEvUnread(0);}} onExplain={(e,el)=>requestExplain(e.message??e.text,e.device,el)}/>,
-     sim:<SimPanel events={simEvents} names={id=>at(board,id)?.name??id} onHellos={captureHellos} roleOf={id=>{const d=at(board,id);return !d?'other':d.kind==='switch'?'switch':d.kind==='router'?'router':d.kind==='firewall'?'firewall':isHost(d)?'host':'other';}} cursor={simCursor} setCursor={setSimCursor} playing={simPlaying} setPlaying={setSimPlaying} onClose={()=>switchSim('realtime')} onReset={()=>setHighlight([])}/>,
-     pdus:<PduTable pdus={pdus} scenarios={scenarios} scenario={scenario} setScenario={switchScenario} onNewScenario={()=>{const id='s'+Date.now().toString(36);setScenarios(v=>[...v,{id,name:`Scenario ${v.length}`}]);switchScenario(id);}}
-      onDeleteScenario={()=>{if(scenarios.length<2)return;const rest=scenarios.filter(x=>x.id!==scenario);for(const p of pdus)deletePdu(p.id);scenarioPdus.current.delete(scenario);setScenarios(rest);setScenario(rest[0].id);setPdus(scenarioPdus.current.get(rest[0].id)??[]);}}
-      onFire={fireAgain} onEdit={id=>{const p=pdus.find(x=>x.id===id) as (PduRecord&{spec?:ComplexSpec})|undefined;if(p)setComplexPdu({...(p.spec??{proto:p.kind==='TRACE'||p.kind==='DHCP'?'ICMP':p.kind,src:p.src,dst:at(board,p.dst)?.name??p.dst,ttl:32,size:32}),edit:id});}}
-      onDelete={deletePdu} onClear={()=>{for(const p of pdus)deletePdu(p.id);setSimEvents([]);setSimCursor(-1);setHighlight([]);}} onComplex={()=>setComplexPdu({})} selected={selPdu}
-      onSelect={id=>{setSelPdu(id);const r=pdus.find(x=>x.id===id);if(r){showEvents(r.events);setHighlight([...new Set(r.events.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))]);}}}/>,
-     tools:<div className="dock-tools">
-      <div className="dock-tools-pick" role="group" aria-label="Instruments">{INSTRUMENTS.map(t=><button key={t.id} type="button" aria-pressed={instr?.id===t.id} onClick={()=>openInstrument(t.id,instr?.cableId??(chosenCable||undefined),instr?.endpoint)}>{t.title}{t.media!=='any'&&<small>{t.media}</small>}</button>)}</div>
-      {(()=>{const t=INSTRUMENTS.find(x=>x.id===instr?.id);if(!t||!instr)return <p className="fine">Pick an instrument — or right-click a cable or port → Test with. Results are simulated from the board's cables and optics.</p>;const C=t.Component;
-       return <C key={`${t.id}:${instr.n}`} board={board} cableId={instr.cableId} endpoint={instr.endpoint} onBoard={(nb,m)=>update(nb,m)} onClose={()=>setInstr(null)}/>;})()}
-     </div>,
-     console:<DockConsole key={boardGen} board={board} deviceId={(()=>{const id=focus?('id' in focus?focus.id:focus.device):pick;const d=id?at(board,id):undefined;return d&&!isHost(d)&&d.kind!=='patch'?d.id:undefined;})()} rt={rt} names={id=>at(board,id)?.name??id} onBoard={(b,m)=>update(b,m)}/>,
-     check:board.activity||activityAuthor||activityView?<ActivityPanel board={board} activity={board.activity} author={activityAuthor} onActivity={a=>{pendingActivity.current=a??null;update({...board,activity:a},a?`Activity: ${a.title}.`:'Activity removed from this board.');}} onBoard={(b,m)=>{/* the panel sets the activity then resets the board to its initial network in one gesture: keep the activity just set */const a=pendingActivity.current!==undefined?pendingActivity.current??undefined:board.activity;pendingActivity.current=undefined;replace({...b,activity:b.activity??a},m,'activity');setActivityAuthor(false);}}/>:<CheckResults rows={checkRows} onFocus={id=>{if(at(board,id)){select(id);zoomToDevice(id);}}}/>}}</BottomDock>}
     {settingsOpen&&<DialogShell label="Settings" className="settings-dlg" onClose={()=>{setSettingsOpen(false);setPtAsk(false);}}>
      <h5>Sound</h5>
      <UiSoundsToggle/>
@@ -4244,6 +4284,24 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     </section>
     </>}
    </aside>)}
+   {/* v34: bottom dock — below the map, never over its centre. v77: across the whole window, under the device tray and the Configure panel too */}
+   {dockOpen&&!chassisOpen&&!(view==='dc'&&dcFloor)&&<BottomDock consoleLabel={cliBottom?'CLI':'Console'} startMin={dockMin0.current} stow={dockStow} onMode={m=>{dockMin0.current=false;setDockMode(m);}} slim={slimCli} linked={(()=>{const l=linkFor('console');const d=l?at(board,l.device):undefined;return l&&d?<span className="bd-link">{cliBottom?'CLI on':'Console on'}<LinkChip link={l} name={d.name} onShow={zoomToDevice}/></span>:undefined;})()} tab={dockTab} setTab={t=>{setDockTab(t);if(t==='events')setEvUnread(0);if(t==='check'&&!board.activity){setActivityView(false);setActivityAuthor(false);}}} onClose={()=>setDockOpen(false)} height={dockH} setHeight={setDockH} escIdle={()=>escIdle.current()} restore={dockRestore} minimize={dockMinimize}
+    badges={{events:dockTab==='events'?0:evUnread,sim:simEvents.length||0,pdus:pdus.length||0,check:checkRows.length?`${checkRows.filter(r=>r.ok).length}/${checkRows.length}`:''}}>{{
+    events:<EventLog events={netEvents} names={id=>at(board,id)?.name??id} portName={(id,pt)=>{const dv=at(board,id);try{return dv&&ports(dv).includes(pt)?portDisplayName(dv,pt,'short'):pt;}catch{return pt;}}} onFocus={(id,port)=>{const dv=at(board,id);if(!dv)return;select(id);zoomToDevice(id);const norm=(x:string)=>x.toLowerCase().replace(/\s+/g,''),pid=port?ports(dv).find(q=>q===port||norm(realPortName(dv,q))===norm(port)||norm(portDisplayName(dv,q,'short'))===norm(port)||norm(portDisplayName(dv,q,'long'))===norm(port)):undefined;
+     const el=(pid&&document.querySelector(`[data-port="${id}:${pid}"]`))||document.querySelector(`[data-device="${id}"]`);if(el)window.setTimeout(()=>ringElement(el,`${dv.name}${port?` ${realPortName(dv,port)}`:''}`,5000),360);}} onClear={()=>{setNetEvents([]);setEvUnread(0);}} onExplain={(e,el)=>requestExplain(e.message??e.text,e.device,el)}/>,
+    sim:<SimPanel events={simEvents} names={id=>at(board,id)?.name??id} onHellos={captureHellos} roleOf={id=>{const d=at(board,id);return !d?'other':d.kind==='switch'?'switch':d.kind==='router'?'router':d.kind==='firewall'?'firewall':isHost(d)?'host':'other';}} cursor={simCursor} setCursor={setSimCursor} playing={simPlaying} setPlaying={setSimPlaying} onClose={()=>switchSim('realtime')} onReset={()=>setHighlight([])}/>,
+    pdus:<PduTable pdus={pdus} scenarios={scenarios} scenario={scenario} setScenario={switchScenario} onNewScenario={()=>{const id='s'+Date.now().toString(36);setScenarios(v=>[...v,{id,name:`Scenario ${v.length}`}]);switchScenario(id);}}
+     onDeleteScenario={()=>{if(scenarios.length<2)return;const rest=scenarios.filter(x=>x.id!==scenario);for(const p of pdus)deletePdu(p.id);scenarioPdus.current.delete(scenario);setScenarios(rest);setScenario(rest[0].id);setPdus(scenarioPdus.current.get(rest[0].id)??[]);}}
+     onFire={fireAgain} onEdit={id=>{const p=pdus.find(x=>x.id===id) as (PduRecord&{spec?:ComplexSpec})|undefined;if(p)setComplexPdu({...(p.spec??{proto:p.kind==='TRACE'||p.kind==='DHCP'?'ICMP':p.kind,src:p.src,dst:at(board,p.dst)?.name??p.dst,ttl:32,size:32}),edit:id});}}
+     onDelete={deletePdu} onClear={()=>{for(const p of pdus)deletePdu(p.id);setSimEvents([]);setSimCursor(-1);setHighlight([]);}} onComplex={()=>setComplexPdu({})} selected={selPdu}
+     onSelect={id=>{setSelPdu(id);const r=pdus.find(x=>x.id===id);if(r){showEvents(r.events);setHighlight([...new Set(r.events.filter(e=>e.cable&&e.action!=='drop').map(e=>e.cable!))]);}}}/>,
+    tools:<div className="dock-tools">
+     <div className="dock-tools-pick" role="group" aria-label="Instruments">{INSTRUMENTS.map(t=><button key={t.id} type="button" aria-pressed={instr?.id===t.id} onClick={()=>openInstrument(t.id,instr?.cableId??(chosenCable||undefined),instr?.endpoint)}>{t.title}{t.media!=='any'&&<small>{t.media}</small>}</button>)}</div>
+     {(()=>{const t=INSTRUMENTS.find(x=>x.id===instr?.id);if(!t||!instr)return <p className="fine">Pick an instrument — or right-click a cable or port → Test with. Results are simulated from the board's cables and optics.</p>;const C=t.Component;
+      return <C key={`${t.id}:${instr.n}`} board={board} cableId={instr.cableId} endpoint={instr.endpoint} onBoard={(nb,m)=>update(nb,m)} onClose={()=>setInstr(null)}/>;})()}
+    </div>,
+    console:cliBottom?cliPane:<DockConsole key={boardGen} board={board} deviceId={(()=>{const id=focus?('id' in focus?focus.id:focus.device):pick;const d=id?at(board,id):undefined;return d&&!isHost(d)&&d.kind!=='patch'?d.id:undefined;})()} rt={rt} names={id=>at(board,id)?.name??id} onBoard={(b,m)=>update(b,m)}/>,
+    check:board.activity||activityAuthor||activityView?<ActivityPanel board={board} activity={board.activity} author={activityAuthor} onActivity={a=>{pendingActivity.current=a??null;update({...board,activity:a},a?`Activity: ${a.title}.`:'Activity removed from this board.');}} onBoard={(b,m)=>{/* the panel sets the activity then resets the board to its initial network in one gesture: keep the activity just set */const a=pendingActivity.current!==undefined?pendingActivity.current??undefined:board.activity;pendingActivity.current=undefined;replace({...b,activity:b.activity??a},m,'activity');setActivityAuthor(false);}}/>:<CheckResults rows={checkRows} onFocus={id=>{if(at(board,id)){select(id);zoomToDevice(id);}}}/>}}</BottomDock>}
   </div>
  </main>;
 }

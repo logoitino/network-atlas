@@ -1,0 +1,59 @@
+/* v77: the bottom panel spans the whole window, under the device tray and the Configure panel, and the CLI is its first tab.
+   Class prefix cd- (CLI dock); bd- is the dock itself. */
+.lab-stage.workflow-stage > .bottom-dock:not(.dock-floating){grid-column:1/-1;grid-row:9;min-width:0}
+.bottom-dock:has(.in-dock,.host-cli,.cd-empty) .bd-body{overflow:hidden;padding:4px 10px 6px;display:flex;flex-direction:column}
+.bottom-dock .bd-slim{display:inline-flex;align-items:center;gap:6px;align-self:center;min-height:26px;margin-left:8px;padding:0 10px;border:1px solid #bfd9cf;border-radius:7px;background:#0f1c22;color:#c8f3e2;font:600 12px ui-monospace,monospace;max-width:28ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.bottom-dock .bd-slim:hover{background:#17303a}
+.bottom-dock .bd-slim span{color:#57c8a0}
+.bottom-dock .bd-hint{align-self:center;margin-left:10px;color:#4a5d66;font:12px system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bottom-dock .in-dock,.bottom-dock .host-cli,.bottom-dock .cd-empty{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;gap:4px;padding:0!important;border:0;background:none;backdrop-filter:none;color:#14232b}
+.cd-empty p{margin:10px 4px;color:#4a5d66;font-size:13px}
+/* one row: the devices on the left, the mode in the middle, the tools on the right */
+.cd-bar{flex:0 0 auto;display:flex;align-items:center;gap:8px;min-width:0;min-height:28px}
+.cd-tabs{flex:0 1 auto;display:flex;align-items:center;gap:4px;min-width:0}
+.cd-tablist{display:flex;gap:4px;min-width:0;overflow-x:auto;scrollbar-width:none}
+.cd-tablist::-webkit-scrollbar{display:none}
+.cd-tab{flex:0 0 auto;display:inline-flex;align-items:center;border:1px solid #d3dee3;border-radius:7px;background:#f4f7f8}
+.cd-tab button{border:0!important;background:none!important;box-shadow:none!important;color:#33454d!important;min-height:26px;font:600 12px system-ui,sans-serif;cursor:pointer}
+.cd-tab [role=tab]{display:inline-flex;align-items:center;gap:6px;max-width:22ch;padding:0 2px 0 9px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cd-tab [role=tab] i{flex:none;width:7px;height:7px;border-radius:50%;background:#8a99a1}.cd-tab [role=tab] i.up{background:#12915f}
+.cd-tab.preview [role=tab]{font-style:italic;font-weight:500}
+.cd-tab.on{background:#e3f4ec;border-color:#5fb891}.cd-tab.on [role=tab]{color:#0b5f45!important}
+.cd-tab .cd-x{min-width:24px;padding:0;color:#5b6d76!important;font-size:14px}.cd-tab .cd-x:hover{color:#b3261e!important}
+.cd-add{position:relative;flex:none;display:grid;place-items:center;width:28px;height:28px;border:1px dashed #b4c4cb;border-radius:7px;color:#33454d;font:600 16px system-ui}
+.cd-add:hover,.cd-add:focus-within{border-style:solid;border-color:#0b7a5a;color:#0b5f45}.cd-add:focus-within{outline:2px solid #0b7a5a;outline-offset:1px}
+.cd-add select{position:absolute;inset:0;width:100%;height:100%;min-height:0!important;opacity:0;cursor:pointer}
+.bottom-dock .cd-bar .cli-crumbs{flex:0 1 auto;width:auto;margin:0;padding:0;flex-wrap:nowrap;overflow:hidden;white-space:nowrap}
+.cd-tools{flex:0 0 auto;margin-left:auto;display:flex;gap:4px}
+.cd-tools button,.cd-device button{min-height:26px;padding:0 10px;border:1px solid #d3dee3;border-radius:7px;background:#fff;color:#24363f;font:600 12px system-ui,sans-serif;white-space:nowrap;cursor:pointer}
+.cd-tools button:hover,.cd-device button:hover{border-color:#0b7a5a}
+.cd-tools button[aria-pressed=true]{background:#e3f4ec;border-color:#5fb891;color:#0b5f45}
+/* the open tool: one row that scrolls sideways, so the terminal keeps its height */
+.bottom-dock .in-dock :is(.live-port-strip,.live-cli-chips),.cd-device{flex:0 0 auto;display:flex;flex-wrap:nowrap;align-items:center;gap:4px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;padding-bottom:2px}
+.bottom-dock .in-dock :is(.live-port-strip,.live-cli-chips)>*{flex:0 0 auto}
+.bottom-dock .in-dock .live-cli-chips button{min-height:26px;padding:1px 10px;border:1px solid #d3dee3;border-radius:13px;background:#f7fafb;color:#14232b;font-size:12px}
+.bottom-dock .in-dock .live-cli-chips button:hover{border-color:#0b7a5a;color:#0b5f45}
+.bottom-dock .in-dock .port-inline-ops{order:-1;display:flex;align-items:center;gap:4px;position:sticky;left:0;z-index:1;background:#fff;padding-right:6px;margin:0}
+.bottom-dock .in-dock .port-inline-ops button{min-height:28px;padding:0 9px;border:1px solid #d3dee3;border-radius:7px;background:#fff;color:#24363f;font-size:12px}
+.bottom-dock .in-dock .port-chip{min-height:0;padding:3px 7px;font-size:11px;line-height:1.2;background:#f3f6f8;color:#14232b;border:1px solid #c0ccd2}
+.bottom-dock .in-dock .port-chip.link-up{background:#e9f7f0;border-color:#7fcaa6}.bottom-dock .in-dock .port-chip.link-down{background:#fff1f0;border-color:#e6b0ab}.bottom-dock .in-dock .port-chip small{color:#51636b}
+.cd-device{font-size:12.5px;gap:8px}.cd-device b{white-space:nowrap}.cd-device .hover-pill:not(.up):not(.off){color:#33454d;border-color:#b9c9cf}.cd-device .danger-btn{color:#a3241c;border-color:#e6b0ab;margin-left:auto}
+.bottom-dock .in-dock .cli-paste-area{flex:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start}
+.bottom-dock .in-dock .cli-paste-area textarea{height:84px;min-height:0;resize:none}
+.bottom-dock .in-dock .cli-paste-area .lg-actions{flex-direction:column;align-items:stretch;max-width:190px;margin:0}
+/* the terminal takes all the height that is left */
+.bottom-dock :is(.in-dock,.host-cli) .cli-log-wrap{flex:1 1 0;min-height:48px;display:flex;flex-direction:column}
+.bottom-dock :is(.in-dock,.host-cli) :is(.live-cli-log,.term-log){flex:1 1 0;min-height:0!important;max-height:none!important;margin:0;overflow:auto;padding:6px 10px;background:#0f1c22;color:#c8f3e2;border:0;border-radius:7px;font:12.5px/1.35 ui-monospace,monospace;white-space:pre;overflow-wrap:normal}
+.bottom-dock .in-dock .cli-wide-hint{display:none}
+.cd-foot{flex:0 0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-width:0}
+.cd-foot .live-cli-form{flex:1 1 420px;display:flex;flex-wrap:nowrap;align-items:center;gap:6px;min-width:0;position:relative}
+.cd-foot .live-cli-form label{flex:none;color:#0b5f45;font:600 12px ui-monospace,monospace;white-space:nowrap;margin:0}
+.cd-foot .live-cli-form input{width:100%;min-width:0;min-height:28px;padding:3px 8px;background:#f6f9fa;color:#14232b;border:1px solid #b6c4cb;border-radius:6px;font:12.5px ui-monospace,monospace}
+.cd-foot .live-cli-form input::placeholder{color:#5b6d76}
+.cd-foot .live-cli-form>button{flex:none;min-height:28px;border-radius:7px;padding:0 10px;font-size:12px}
+.cd-foot .cli-next{flex:0 1 auto;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:0}.cd-foot .cli-next button{flex:none;min-height:26px}
+.host-cli>.term{flex:1;min-height:0;display:flex;flex-direction:column;gap:4px;height:auto!important;padding:0!important;border:0;background:none}
+.host-cli .term-row{flex:0 0 auto;border:0;padding:0}
+.host-cli .term-row label{color:#0b5f45!important}
+.host-cli .term-row input{background:#f6f9fa;color:#14232b;border-color:#b6c4cb}.host-cli .term-row input::placeholder{color:#5b6d76}
+@media (max-width:860px){.bottom-dock .cd-bar .cli-crumbs{display:none}.cd-bar{overflow-x:auto;scrollbar-width:none}.cd-foot .cli-next{display:none}}

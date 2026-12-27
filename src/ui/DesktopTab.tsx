@@ -120,7 +120,9 @@ function IpConfig({board,device,rt,onNet,onBoard,onEvents}:{board:Board;device:D
  </div>;
 }
 
-function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[];prompt?:string;pagerSession?:CliSession;remoteDev?:Device;execDevId?:string;noMore?:boolean};onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel.tsx').AppMeta)=>void;linux:boolean}){
+let promptN=0;
+/** `dock`: the same prompt at the bottom of the screen. Two can be open on one computer (Desktop tab and bottom panel): they share one session. */
+export function Prompt({device,run,onBoard,onEvents,linux,dock}:{dock?:{focusKey:number;onUsed:()=>void};device:Device;run?:(line:string)=>{board:Board;output:string;events?:SimEvent[];prompt?:string;pagerSession?:CliSession;remoteDev?:Device;execDevId?:string;noMore?:boolean};onBoard:(b:Board,msg:string)=>void;onEvents?:(e:SimEvent[],label:string,meta?:import('./SimPanel.tsx').AppMeta)=>void;linux:boolean}){
  const ps0=linux?hostPrompt(device)+(hostPrompt(device).endsWith(' ')?'':' '):'C:\\>';
  const saved=useRef(readHostPrompt(device.id));
  const [remotePs,setRemotePs]=useState<string|null>(()=>saved.current?.remotePs??null),ps=remotePs??ps0;
@@ -131,11 +133,17 @@ function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:st
  const focusTermInput=()=>{const el=activeTarget.current==='direct'?(directRef.current??barRef.current):(barRef.current??directRef.current);if(el&&document.activeElement!==el)el.focus({preventScroll:true});};
  const gen=useRef(boardGeneration()).current;
  useLayoutEffect(()=>{writeHostPrompt(device.id,{log,cmd,hist,remotePs},gen);},[device.id,log,cmd,hist,remotePs,gen]);
- useEffect(()=>{const f=(e:Event)=>{if((e as CustomEvent<{device:string}>).detail?.device!==device.id)return;const s=readHostPrompt(device.id);if(!s)return;setLog(s.log);setCmd(s.cmd);setHist(s.hist);setRemotePs(s.remotePs);setPager(null);};window.addEventListener('atlas:host-prompt',f);return()=>window.removeEventListener('atlas:host-prompt',f);},[device.id]);
+ const [me]=useState(()=>++promptN);
+ useEffect(()=>{const f=(e:Event)=>{const dt=(e as CustomEvent<{device:string;from?:number}>).detail;if(dt?.device!==device.id||dt.from===me)return;const s=readHostPrompt(device.id);if(!s)return;setLog(s.log);setCmd(s.cmd);setHist(s.hist);setRemotePs(s.remotePs);setPager(null);};window.addEventListener('atlas:host-prompt',f);return()=>window.removeEventListener('atlas:host-prompt',f);},[device.id]);
+ /* a command typed here also shows in the other open prompt of this computer */
+ const ran=useRef(0),told=useRef(0);useEffect(()=>{if(ran.current===told.current)return;told.current=ran.current;window.dispatchEvent(new CustomEvent('atlas:host-prompt',{detail:{device:device.id,from:me}}));},[log,hist,remotePs,device.id,me]);
+ const focusKey=dock?.focusKey??0,focusedKey=useRef(0);
+ useEffect(()=>{if(focusKey===focusedKey.current)return;focusedKey.current=focusKey;if(!focusKey)return;const h=window.setTimeout(()=>focusTermInput(),0);return()=>window.clearTimeout(h);},[focusKey]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(dock&&hist.length)dock.onUsed();},[hist.length]); // eslint-disable-line react-hooks/exhaustive-deps
  const isSecret=/^(Password|password):?$/.test(ps.trim());
  const isLoginPrompt=isSecret||/^Username:?$/i.test(ps.trim());
  const execLine=(rawLine:string,paged=true,keepCmd=false)=>{
-  const line=rawLine.trim();const prevRemote=remoteDev.current;if(!keepCmd){setCmd('');setHi(-1);draftBeforeHist.current='';}
+  ran.current++;const line=rawLine.trim();const prevRemote=remoteDev.current;if(!keepCmd){setCmd('');setHi(-1);draftBeforeHist.current='';}
   if(!line&&!isLoginPrompt&&ps.trim()!==''){setLog(l=>l+ps+'\n');window.setTimeout(()=>focusTermInput(),0);return;}
   if(!isSecret&&!keepCmd&&line)setHist(h=>[line,...h.filter(x=>x!==line)].slice(0,30));
   if((line==='cls'||line==='clear')&&!remotePs){setLog('');setPager(null);window.setTimeout(()=>focusTermInput(),0);return;}
@@ -204,6 +212,6 @@ function Prompt({device,run,onBoard,onEvents,linux}:{device:Device;run?:(line:st
     onMoreClick:advancePager,
    }}
   />
-  <div className="term-row" role="group" aria-label={linux?'Terminal command':'Command prompt'}><label htmlFor={`term-${device.id}`}>{pager?'--More--':ps}</label><input ref={barRef} id={`term-${device.id}`} value={cmd} autoComplete="off" spellCheck={false} type={isSecret?'password':'text'} aria-label={linux?'Terminal input':'Command prompt input'} onFocus={()=>{activeTarget.current='bar';}} onChange={e=>{if(pager)setPager(null);setCmd(e.target.value);}} onPaste={onTermPaste} onKeyDown={onTermKeyDown} placeholder={pager?'Space: next page · Enter: next line · q: quit':appl?'show ip · ip address dhcp · ping 10.0.10.1 …':linux?'ip addr · ping -c 3 10.0.10.1 · traceroute …':'ipconfig · ping 10.0.10.1 · tracert …'}/><button type="button" className="term-run" onClick={()=>{if(pager&&!cmd.trim()){advancePager();focusTermInput();return;}execLine(cmd,true);}}>Run</button></div>
+  <div className="term-row" role="group" aria-label={linux?'Terminal command':'Command prompt'}><label htmlFor={`term-${dock?'dock-':''}${device.id}`}>{pager?'--More--':ps}</label><input ref={barRef} id={`term-${dock?'dock-':''}${device.id}`} value={cmd} autoComplete="off" spellCheck={false} type={isSecret?'password':'text'} aria-label={linux?'Terminal input':'Command prompt input'} onFocus={()=>{activeTarget.current='bar';}} onChange={e=>{if(pager)setPager(null);setCmd(e.target.value);}} onPaste={onTermPaste} onKeyDown={onTermKeyDown} placeholder={pager?'Space: next page · Enter: next line · q: quit':appl?'show ip · ip address dhcp · ping 10.0.10.1 …':linux?'ip addr · ping -c 3 10.0.10.1 · traceroute …':'ipconfig · ping 10.0.10.1 · tracert …'}/><button type="button" className="term-run" onClick={()=>{if(pager&&!cmd.trim()){advancePager();focusTermInput();return;}execLine(cmd,true);}}>Run</button></div>
  </div>;
 }

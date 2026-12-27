@@ -11,11 +11,15 @@ import {ghostFor,GhostText,ModeCrumbs,helpBanner} from './cliGuide.tsx';
 import {exitToExec as exitCmds} from '../cli/guidance.ts';
 import {flavorOf} from '../cli/common.ts';
 import {minimizeWin,restoreWin} from './contextSwitch.ts';
+import {dockStartHeight} from './cliDock.ts';
 
 /** v34: one bottom dock, like Packet Tracer's lower workspace — Events (always-on log) · Simulation · PDUs/Scenarios ·
     Console · Check results. Resizable by its top edge; it sits below the map (never over its centre). */
 export type DockTab='events'|'sim'|'pdus'|'console'|'check'|'tools';
-const TABS:[DockTab,string][]=[['events','Events'],['sim','Simulation'],['pdus','PDUs / Scenarios'],['console','Console'],['check','Check results'],['tools','Test & tools']];
+/* v77: the CLI comes first. It is what the panel opens on, and the bar stays pinned at the bottom when it is minimized */
+const TABS:[DockTab,string][]=[['console','CLI'],['events','Events'],['sim','Simulation'],['pdus','PDUs / Scenarios'],['check','Check results'],['tools','Test & tools']];
+/** the restore request already carried out: a dock that remounts (the 3D hardware view closed) keeps the state it was left in */
+let restored=0;
 
 /** v49 dock window state — docked (below the map), minimized (tab strip only) or floating (a movable, resizable panel) —
     remembered per window-size class and clamped to the viewport on load and on every resize. */
@@ -29,12 +33,14 @@ function loadWin():DockWin{const d:DockWin={mode:'docked',x:Math.round(window.in
 /** docked height cap: the map keeps at least half of the column */
 export const dockCap=()=>Math.max(120,Math.round(Math.min(window.innerHeight*.5,window.innerHeight-360)));
 
-export function BottomDock({tab,setTab,onClose,height,setHeight,badges,children,restore,minimize,escIdle,linked}:{/** the "working on" chip for the device the console acts on */linked?:ReactNode;/** v51: true when Esc on the map has nothing else to do (no menu, dialog or selection pending) */escIdle?:()=>boolean;tab:DockTab;setTab:(t:DockTab)=>void;onClose:()=>void;height:number;setHeight:(h:number)=>void;badges?:Partial<Record<DockTab,string|number>>;children:Partial<Record<DockTab,ReactNode>>;/** bump to un-minimize (e.g. Simulation opened) */restore?:number;/** bump to minimize a floating dock (a panel opened in front of it, task 0 follow-up) */minimize?:number}){
+export function BottomDock({consoleLabel,startMin,stow,onMode,slim,tab,setTab,onClose,height,setHeight,badges,children,restore,minimize,escIdle,linked}:{/** 'Console' when the CLI lives in the side panel */consoleLabel?:string;/** come up as the slim bar */startMin?:boolean;/** bump: down to the slim bar, wherever the dock is */stow?:number;onMode?:(m:DockWin['mode'])=>void;/** what the slim bar shows: the CLI's device and prompt */slim?:ReactNode;/** the "working on" chip for the device the console acts on */linked?:ReactNode;/** v51: true when Esc on the map has nothing else to do (no menu, dialog or selection pending) */escIdle?:()=>boolean;tab:DockTab;setTab:(t:DockTab)=>void;onClose:()=>void;height:number;setHeight:(h:number)=>void;badges?:Partial<Record<DockTab,string|number>>;children:Partial<Record<DockTab,ReactNode>>;/** bump to un-minimize (e.g. Simulation opened) */restore?:number;/** bump to minimize a floating dock (a panel opened in front of it, task 0 follow-up) */minimize?:number}){
  const drag=useRef<{y:number;h:number}|null>(null);
- const [win,setWinRaw]=useState<DockWin>(loadWin);
+ const [win,setWinRaw]=useState<DockWin>(()=>{const w=loadWin();return startMin&&w.mode==='docked'?minimizeWin(w):w;});
  const setWin=(f:(w:DockWin)=>DockWin)=>setWinRaw(w=>{const n=clampWin(f(w));try{localStorage.setItem(winKey(),JSON.stringify(n));}catch{/* private mode */}return n;});
- useEffect(()=>{if(restore)setWin(restoreWin);},[restore]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if((restore??0)===restored)return;restored=restore??0;if(restore)setWin(restoreWin);},[restore]); // eslint-disable-line react-hooks/exhaustive-deps
  const minSeen=useRef(minimize);useEffect(()=>{if(minimize===minSeen.current)return;minSeen.current=minimize;setWin(w=>w.mode==='floating'?minimizeWin(w):w);},[minimize]); /* only a bump after mount: the dock remounts with the old count */ // eslint-disable-line react-hooks/exhaustive-deps
+ const stowSeen=useRef(stow);useEffect(()=>{if(stow===stowSeen.current)return;stowSeen.current=stow;setWin(minimizeWin);},[stow]); // eslint-disable-line react-hooks/exhaustive-deps
+ useLayoutEffect(()=>{onMode?.(win.mode);},[win.mode]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{const mv=(e:PointerEvent)=>{const d=drag.current;if(!d)return;setHeight(Math.max(120,Math.min(dockCap(),d.h+(d.y-e.clientY))));};const up=()=>{drag.current=null;};
   window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);return()=>{window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);};},[setHeight]);
  /* owner bug (v47/v48): a saved height that no longer fits is clamped back on load and on every resize; the floating panel too */
@@ -50,11 +56,6 @@ export function BottomDock({tab,setTab,onClose,height,setHeight,badges,children,
  const style=floating?{position:'fixed' as const,left:win.x,top:win.y,width:win.w,height:win.h}:minimized?{height:'auto'}:{height:`max(120px, min(${Math.round(height)}px, 50vh, calc(100vh - 360px)))`};
  /* Esc minimizes the dock when it is what you are working in (focus inside it, or your last click was in it) */
  const ref=useRef<HTMLElement|null>(null),lastIn=useRef(false),escIdleRef=useRef(escIdle);escIdleRef.current=escIdle;
- /* publish live docked height as --ws-dock so bottom-anchored overlays (tool rail, guide pill) lift cleanly above the dock */
- useEffect(()=>{const el=ref.current,m=el?.closest('main.builder') as HTMLElement|null;if(!el||!m)return;
-  const sync=()=>m.style.setProperty('--ws-dock',floating?'0px':`${Math.round(el.getBoundingClientRect().height)}px`);
-  sync();const ro=new ResizeObserver(sync);ro.observe(el);
-  return()=>{ro.disconnect();m.style.setProperty('--ws-dock','0px');};},[floating]);
  useEffect(()=>{const down=(e:PointerEvent)=>{lastIn.current=Boolean(ref.current&&e.target instanceof Node&&ref.current.contains(e.target));};
   const key=(e:KeyboardEvent)=>{if(e.key!=='Escape'||!ref.current)return;const el=document.activeElement;const inside=el&&ref.current.contains(el);
    const onMap=!inside&&!lastIn.current&&(!el||el===document.body||Boolean((el as HTMLElement).closest?.('.map-stage,.builder-diagram,.scene,main.builder'))&&!(el as HTMLElement).closest?.('input,textarea,select,[contenteditable],.terminal,.xterm,.dock-inspector'));
@@ -63,18 +64,18 @@ export function BottomDock({tab,setTab,onClose,height,setHeight,badges,children,
    e.stopPropagation();lastIn.current=false;setWin(minimizeWin);};
   window.addEventListener('pointerdown',down,true);window.addEventListener('keydown',key,true);return ()=>{window.removeEventListener('pointerdown',down,true);window.removeEventListener('keydown',key,true);};},[]);// eslint-disable-line react-hooks/exhaustive-deps
  return <section ref={ref} className={`bottom-dock dock-${mode}${linked&&tab==='console'?' is-linked':''}`} style={style} aria-label="Bottom dock" data-dock-mode={mode}>
-  {!floating&&!minimized&&<div className="bd-resize" role="separator" aria-orientation="horizontal" aria-label="Resize the bottom dock" title="Drag to resize · double-click to reset" tabIndex={0} onDoubleClick={()=>setHeight(300)} onPointerDown={e=>{drag.current={y:e.clientY,h:Math.min(height,dockCap())};e.preventDefault();}}
+  {!floating&&!minimized&&<div className="bd-resize" role="separator" aria-orientation="horizontal" aria-label="Resize the bottom dock" title="Drag to resize · double-click to reset" tabIndex={0} onDoubleClick={()=>setHeight(dockStartHeight(window.innerHeight))} onPointerDown={e=>{drag.current={y:e.clientY,h:Math.min(height,dockCap())};e.preventDefault();}}
    onKeyDown={e=>{if(e.key==='ArrowUp'){setHeight(Math.min(dockCap(),height+24));e.preventDefault();}if(e.key==='ArrowDown'){setHeight(Math.max(120,height-24));e.preventDefault();}}}/>}
   <header className="bd-tabs" role="tablist" aria-label="Bottom dock tabs" onPointerDown={e=>{if(!floating||(e.target as HTMLElement).closest('button'))return;move.current={kind:'move',px:e.clientX,py:e.clientY,w:win};e.preventDefault();}} onDoubleClick={e=>{if((e.target as HTMLElement).closest('button'))return;setWin(w=>w.mode==='minimized'?restoreWin(w):minimizeWin(w));}}>
    {floating&&<span className="bd-grip" aria-hidden="true" title="Drag to move · drag to the bottom edge to dock">⠿</span>}
-   {TABS.map(([k,l])=><button key={k} type="button" role="tab" aria-selected={tab===k} onClick={()=>{setTab(k);if(minimized)setWin(restoreWin);}}>{l}{badges?.[k]!==undefined&&badges[k]!==0&&badges[k]!==''?<span className="bd-badge">{badges[k]}</span>:null}</button>)}
-   {tab==='console'&&linked}
+   {TABS.map(([k,l0])=>{const l=k==='console'?consoleLabel??l0:l0;return <button key={k} type="button" role="tab" aria-selected={tab===k} onClick={()=>{setTab(k);if(minimized)setWin(restoreWin);}}>{l}{badges?.[k]!==undefined&&badges[k]!==0&&badges[k]!==''?<span className="bd-badge">{badges[k]}</span>:null}</button>;})}
+   {minimized?slim:tab==='console'&&linked}
    <span className="lg-spacer"/>
    <span className="bd-win" role="group" aria-label="Dock window">
-    <button type="button" className="bd-btn" aria-label={minimized?'Restore the bottom dock':'Minimize the bottom dock'} title={minimized?'Restore':'Minimize (Esc)'} onClick={()=>setWin(minimized?restoreWin:minimizeWin)}>{minimized?'▴':'▾'}</button>
+    <button type="button" className="bd-btn" aria-label={minimized?'Restore the bottom dock':'Minimize the bottom dock'} title={minimized?'Restore (⌘J / Ctrl+J)':'Minimize to the bar (Esc or ⌘J / Ctrl+J)'} onClick={()=>setWin(minimized?restoreWin:minimizeWin)}>{minimized?'▴':'▾'}</button>
     {floating?<button type="button" className="bd-btn" aria-label="Dock the panel" title="Dock below the map" onClick={()=>setWin(w=>({...w,mode:'docked'}))}>⤓</button>
      :<button type="button" className="bd-btn" aria-label="Pop out the bottom dock" title="Pop out as a floating panel" onClick={()=>setWin(w=>({...w,mode:'floating'}))}>⧉</button>}
-    <button type="button" className="bd-close" aria-label="Close the bottom dock" title="Close (⌘J / Ctrl+J toggles)" onClick={onClose}>×</button>
+    <button type="button" className="bd-close" aria-label="Close the bottom dock" title="Close and hide the bar (⌘J / Ctrl+J brings it back)" onClick={onClose}>×</button>
    </span>
   </header>
   {!minimized&&<div className="bd-body" role="tabpanel" aria-label={TABS.find(t=>t[0]===tab)?.[1]}>{children[tab]??null}</div>}

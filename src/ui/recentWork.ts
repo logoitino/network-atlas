@@ -1,8 +1,8 @@
 /* Same-page return addresses, not a second copy of the board. No drafts, commands or credentials are stored here. */
 export type WorkView='network'|'datacenter';
 export type InspectorView='cli'|'config'|'desktop'|'physical'|'facility';
-export type WorkTarget={id:string;generation:number;view:WorkView;device:string;name:string;pane:InspectorView|'dock-console';port?:string};
-export const WORK_PANE:Record<WorkTarget['pane'],string>={cli:'CLI',config:'Config',desktop:'Desktop',physical:'Physical',facility:'Facility','dock-console':'Console dock'};
+export type WorkTarget={id:string;generation:number;view:WorkView;device:string;name:string;pane:InspectorView|'dock-console'|'bottom-cli';port?:string};
+export const WORK_PANE:Record<WorkTarget['pane'],string>={cli:'CLI',config:'Config',desktop:'Desktop',physical:'Physical',facility:'Facility','dock-console':'Console dock','bottom-cli':'CLI'};
 export const workLabel=(t:WorkTarget)=>`${WORK_PANE[t.pane]} · ${t.name}${t.port?` · ${t.port}`:''}`;
 const MAX=5;
 let recent:readonly WorkTarget[]=[];

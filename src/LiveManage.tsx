@@ -6,7 +6,7 @@ import {consoleSource} from './service.ts';
 /** CLI header: a cabled console names its terminal server / laptop (service plane). */
 const consoleHead=(b:Board,d:Device)=>{const c=consoleSource(b,d);return c?`Connected via console from ${c.via} to ${d.name}`:`Connected to ${d.name}`;};
 import type {NetRuntime,SimEvent} from './net/types.ts';
-import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {boardGeneration,readCliState,writeCliState} from './ui/surfaceState.ts';
 import {at,carrier,medium,ports,type Board,type Device} from './board.ts';
 import {deviceOnline,hasDualPsu,portOptic,psuPair,transceivers,type OpticKind} from './hardware.ts';
@@ -118,7 +118,12 @@ export function LiveManageDrawer({
  onQueueConsumed,
  rt,
  onEvents,
+ dock,
+ onBottom,
 }:{
+ /** v77: drawn as the CLI tab of the bottom panel: device tabs on the left, one tool strip at a time, the terminal gets the rest */
+ dock?:{bar:ReactNode;/** bumped when the CLI was opened on purpose: only then does it take the keyboard */focusKey:number;onSide:()=>void;onUsed:()=>void};
+ /** in the side panel: move the CLI back to the bottom */onBottom?:()=>void;
  queued?:{id:number;deviceId?:string;lines:string[]}|null;
  onQueueConsumed?:(id:number)=>void;
  rt?:NetRuntime;
@@ -132,7 +137,7 @@ export function LiveManageDrawer({
  onDeleteDevice:(id:string)=>void;
  onClose:()=>void;
 }){
- const defaultLog=()=>`${consoleHead(board,device)} (${deviceModelLabel(device)}). Type ? or click a telemetry chip.`+(consoleBanner(device)?`\n\n${consoleBanner(device)}`:'');
+ const defaultLog=()=>`${consoleHead(board,device)} (${deviceModelLabel(device)}). Type ? for help.`+(consoleBanner(device)?`\n\n${consoleBanner(device)}`:'');
  const initSaved=useRef(readCliState(device.id));
  const [session,setSession]=useState<CliSession>(()=>initSaved.current?.session??consoleStartCli(device));
  const [cmd,setCmd]=useState(()=>initSaved.current?.draft??'');
@@ -180,7 +185,12 @@ export function LiveManageDrawer({
  /* scrolling: CliLog sticks to the newest output unless the user scrolled up */
  /** leaving --More-- without paging to the end: the transcript keeps a marker that the output was cut */
  const quitPager=()=>{setPager(null);setLog(prev=>appendLog(prev,'\n --More-- (output truncated)'));};
- useEffect(()=>{const h=window.setTimeout(()=>inRef.current?.focus({preventScroll:true}),0);return()=>window.clearTimeout(h);},[device.id]); /* keyboard focus in the command box when the console opens */
+ const inDockPanel=Boolean(dock),focusKey=dock?.focusKey??0,focusedKey=useRef(0);
+ useEffect(()=>{if(inDockPanel)return;const h=window.setTimeout(()=>inRef.current?.focus({preventScroll:true}),0);return()=>window.clearTimeout(h);},[device.id,inDockPanel]); /* keyboard focus in the command box when the console opens */
+ /* at the bottom a click on the map only shows the device: Delete, P and the arrow keys still belong to the map until the learner clicks in the CLI, presses Enter or opens it with a CLI button */
+ useEffect(()=>{if(!inDockPanel||focusKey===focusedKey.current)return;focusedKey.current=focusKey;if(!focusKey)return;const h=window.setTimeout(()=>focusCliInput(),0);return()=>window.clearTimeout(h);},[focusKey,inDockPanel,device.id]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(dock&&history.length)dock.onUsed();},[history.length,device.id]); // eslint-disable-line react-hooks/exhaustive-deps
+ const [strip,setStripRaw]=useState<CliStrip>(readStrip),setStrip=(s:CliStrip)=>{setStripRaw(s);try{localStorage.setItem('atlas.cli.strip',s);}catch{/* private mode */}};
  // Like a console session with logging on: new syslog lines appear as the network changes.
  const seenLogs=useRef<{dev:string;last:string}>({dev:'',last:''});
  /* v48 re-check: reading the device's log builds an engine context (~0.4 s on a 2000-device world) — do it once the edit has
@@ -305,24 +315,24 @@ export function LiveManageDrawer({
  const selectedPortCable=board.cables.find(c=>xPortMatch(c,device.id,selectedPortValid));
  const selectedPortUp=selectedPortCable?carrier(board,selectedPortCable):false;
 
- return <section className="live-drawer" aria-label="Live device management">
-  <header className="live-drawer-head">
+ const status=<><span className={online?'hover-pill up':'hover-pill off'}>{online?'Online':'Offline'}</span>
+    {hasDualPsu(device.kind)&&<span className="hover-pill">PSU {Number(p1)+Number(p2)}/2</span>}</>;
+ const head=<header className="live-drawer-head">
    <div className="live-drawer-title">
     <span className="tag">LIVE MANAGEMENT</span>
     <select aria-label="Managed device" value={device.id} onChange={e=>onSelectDevice(e.target.value)}>
      {board.devices.filter(x=>x.kind!=='patch').map(x=><option key={x.id} value={x.id}>{x.name} · {deviceModelLabel(x)}</option>)}
     </select>
-    <span className={online?'hover-pill up':'hover-pill off'}>{online?'Online':'Offline'}</span>
-    {hasDualPsu(device.kind)&&<span className="hover-pill">PSU {Number(p1)+Number(p2)}/2</span>}
+    {status}
    </div>
    <div className="live-drawer-btns">
     <button onClick={onOpenChassis}>3D &amp; Teardown</button>
     <button className="danger-btn" onClick={()=>onDeleteDevice(device.id)}>Delete device</button>
+    {onBottom&&<button onClick={onBottom} title="Show the CLI across the bottom of the screen instead">Move to the bottom</button>}
     <button onClick={onClose}>Close live console</button>
    </div>
-  </header>
-
-  <div className="live-port-strip scroll-menu" role="group" aria-label="Live port telemetry matrix">
+  </header>;
+ const portStrip=<div className="live-port-strip scroll-menu" role="group" aria-label="Live port telemetry matrix">
    {ports(device).map(p=>{
     const c=board.cables.find(x=>xPortMatch(x,device.id,p));
     const up=c?carrier(board,c):false;
@@ -347,20 +357,19 @@ export function LiveManageDrawer({
     }}>Cycle optic ({portOptic(device,selectedPortValid)})</button>}
     <span className="fine">{selectedPortCable?(selectedPortUp?'Carrier up':'Carrier down'):'Uncabled'}</span>
    </div>}
-  </div>
-
-  <div className="live-cli-chips scroll-menu" role="group" aria-label="Quick diagnostic commands">
+  </div>;
+ const chips=<div className="live-cli-chips scroll-menu" role="group" aria-label="Quick diagnostic commands">
    {quickCommands(device,selectedPortValid?cliName(device,selectedPortValid):undefined).map(q=><button key={q.label} title={q.cmd} onClick={()=>exec(q.cmd,['ios','nxos','eos'].includes(flavorOf(device))?initialCli:session)}>{q.label}</button>)}
    {poeBudget(device)&&flavorOf(device)==='ios'&&<button title="show power inline" onClick={()=>exec('show power inline',initialCli)}>PoE</button>}
    {/* v41: ping a peer's address in this device's own syntax (execute ping, ping host, ping -c …) — no DNS in the lab */}
    {(()=>{const pr=peers.find(x=>deviceIp(x)!=='0.0.0.0');if(!pr)return null;const r=commandsFor(device,'ping',{target:deviceIp(pr)});if(r.kind!=='cli'||!r.body.length)return null;const cmd=r.body[0];
     return <button title={cmd} onClick={()=>exec(cmd,['ios','nxos','eos'].includes(flavorOf(device))?initialCli:session)}>Ping {pr.name}</button>;})()}
-   <button type="button" className="cli-paste-btn" aria-expanded={pasteOpen} onClick={()=>setPasteOpen(v=>!v)}>Paste config…</button>
-  </div>
-  {pasteOpen&&<div className="cli-paste-area"><textarea aria-label="Paste commands, one per line" value={pasteText} onChange={e=>setPasteText(e.target.value)} placeholder={'configure terminal\nhostname R1\ninterface Gi0/0/1\n description uplink\nend'} rows={6} spellCheck={false}/>
-   <div className="lg-actions"><span className="fine">{pasteText.split(/\r?\n/).filter(l=>l.trim()).length} lines · each runs in order, like pasting into a terminal</span><button type="button" onClick={()=>{setPasteOpen(false);setPasteText('');}}>Cancel</button><button type="button" className="primary" disabled={!pasteText.trim()} onClick={()=>{execLines(pasteText.replace(/\r\n?/g,'\n').replace(/\n+$/,'').split('\n'));setPasteText('');setPasteOpen(false);}}>Run lines</button></div></div>}
-
-  <CliLog
+   {!dock&&<button type="button" className="cli-paste-btn" aria-expanded={pasteOpen} onClick={()=>setPasteOpen(v=>!v)}>Paste config…</button>}
+  </div>;
+ const donePaste=()=>{setPasteText('');if(dock)setStrip('');else setPasteOpen(false);};
+ const pasteArea=<div className="cli-paste-area"><textarea aria-label="Paste commands, one per line" value={pasteText} onChange={e=>setPasteText(e.target.value)} placeholder={'configure terminal\nhostname R1\ninterface Gi0/0/1\n description uplink\nend'} rows={6} spellCheck={false}/>
+   <div className="lg-actions"><span className="fine">{pasteText.split(/\r?\n/).filter(l=>l.trim()).length} lines · each runs in order, like pasting into a terminal</span><button type="button" onClick={donePaste}>Cancel</button><button type="button" className="primary" disabled={!pasteText.trim()} onClick={()=>{execLines(pasteText.replace(/\r\n?/g,'\n').replace(/\n+$/,'').split('\n'));donePaste();}}>Run lines</button></div></div>;
+ const terminal=<CliLog
    preRef={outRef}
    className="live-cli-log"
    label="Live console output"
@@ -382,9 +391,9 @@ export function LiveManageDrawer({
     onPaste:handlePaste,
     onMoreClick:advancePagerPage,
    }}
-  />
-  <ModeCrumbs d={device} s={session} onExit={ls=>execLines(ls)}/>
-  <div className="live-cli-form" role="group" aria-label="CLI command input">
+  />;
+ const crumbs=<ModeCrumbs d={device} s={session} onExit={ls=>execLines(ls)}/>;
+ const form=<div className="live-cli-form" role="group" aria-label="CLI command input">
    {sugOpen&&cmd.length>0&&sugs.length>0&&<ul className="cli-sugs" role="listbox" aria-label="Command suggestions">{sugs.slice(0,8).map((c,i)=><li key={c.word+i} role="option" aria-selected={i===sugIdx} className={i===sugIdx?'on':''} onMouseDown={ev=>{ev.preventDefault();acceptSug(c);}}><b className={`k-${c.kind}`}>{c.word}</b><span>{c.help}</span></li>)}<li className="cli-sugs-foot">↑↓ choose · Tab accept · Esc close</li></ul>}
    {booting&&<button type="button" className="cli-skip" onClick={finishPlay} title="Show the rest of the boot output now">Booting… skip ⏭</button>}
    <label htmlFor="live-cli-input">{booting?'':pager?'--More--':cliPrompt(device,session)}</label>
@@ -405,10 +414,32 @@ export function LiveManageDrawer({
    /></span>
    <button type="button" className="cli-explain-btn" title="Explain this command in plain English" onClick={()=>{const line=cmd.trim()||history[0]||'';if(line)setLog(prev=>appendLog(prev,`\n\n# ${line}\n# ${explainCommand(device,line).replace(/\n/g,'\n# ')}`));focusCliInput();}}>Explain</button>
    <button type="button" onClick={()=>{setSugOpen(false);if(pager&&!cmd.trim()){advancePagerPage();focusCliInput();return;}exec(cmd);}}>Execute</button>
-  </div>
-  {(()=>{let nx:{cmd:string;why:string}[]=[];try{nx=nextCommands(board,device.id,session);}catch{nx=[];}return nx.length>0&&<div className="cli-next" role="group" aria-label="Suggested next commands"><span>Next:</span>{nx.map(n=><button key={n.cmd} title={n.why} onClick={()=>{if(pager)setPager(null);setCmd(n.cmd.replace(/…$/,''));focusCliInput();}}>{n.cmd}</button>)}</div>;})()}
+  </div>;
+ const next=(()=>{let nx:{cmd:string;why:string}[]=[];try{nx=nextCommands(board,device.id,session);}catch{nx=[];}return nx.length>0&&<div className="cli-next" role="group" aria-label="Suggested next commands"><span>Next:</span>{nx.map(n=><button key={n.cmd} title={n.why} onClick={()=>{if(pager)setPager(null);setCmd(n.cmd.replace(/…$/,''));focusCliInput();}}>{n.cmd}</button>)}</div>;})();
+ if(dock)return <section className="live-drawer in-dock" aria-label={`Device CLI — ${device.name}`}>
+  <div className="cd-bar">{dock.bar}{crumbs}
+   <div className="cd-tools" role="group" aria-label="CLI tools">{CLI_STRIPS.map(([k,l,t])=><button key={k} type="button" aria-pressed={strip===k} title={t} onClick={()=>setStrip(strip===k?'':k)}>{l}</button>)}</div></div>
+  {strip==='quick'?chips:strip==='ports'?portStrip:strip==='paste'?pasteArea:strip==='device'?<div className="cd-device" role="group" aria-label={`${device.name} actions`}><b>{deviceModelLabel(device)}</b>{status}
+   <button type="button" onClick={onOpenChassis}>3D &amp; Teardown</button><button type="button" onClick={dock.onSide} title="Put the CLI in the Configure panel on the right, with a second console down here">Move the CLI to the side panel</button><button type="button" className="danger-btn" onClick={()=>onDeleteDevice(device.id)}>Delete device</button></div>:null}
+  {terminal}
+  <div className="cd-foot">{form}{next}</div>
+ </section>;
+ return <section className="live-drawer" aria-label="Live device management">
+  {head}
+  {portStrip}
+  {chips}
+  {pasteOpen&&pasteArea}
+  {terminal}
+  {crumbs}
+  {form}
+  {next}
  </section>;
 }
+
+/** The tools beside the terminal in the bottom panel. Everything the side panel stacks above its terminal is here, one strip at a time. */
+type CliStrip=''|'quick'|'ports'|'paste'|'device';
+const CLI_STRIPS:[Exclude<CliStrip,''>,string,string][]=[['quick','Quick commands','Run the common show commands with one click'],['ports','Ports','Every port with its state: shut, no shut, change the optic'],['paste','Paste config','Paste many lines; each runs in order'],['device','Device','Power, 3D view, delete, and where the CLI sits']];
+const readStrip=():CliStrip=>{try{const v=localStorage.getItem('atlas.cli.strip');return v==='quick'||v==='ports'||v==='device'?v:'';}catch{return '';}};
 
 function xPortMatch(c:{a:{device:string;port:string};b:{device:string;port:string}},devId:string,port:string){
  return (c.a.device===devId&&c.a.port===port)||(c.b.device===devId&&c.b.port===port);
