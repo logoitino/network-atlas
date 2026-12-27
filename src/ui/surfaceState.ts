@@ -2,12 +2,15 @@
    Board-scoped: resetBoardSurfaceState() clears every entry when a new lab/project replaces the board.
    No storage dependency — works identically inside sandboxed iframes (Meta Artifacts). */
 import type {CliSession} from '../manage.ts';
+import type {Device} from '../board.ts';
+import type {Pager} from './cliKit.tsx';
 import type {Cam} from '../motion/mapCamera.ts';
 
 export type LiveCliSnapshot={session:CliSession;log:string;history:string[];draft:string;activePort:string};
 export type DockCliSnapshot={session:CliSession;log:string;history:string[];draft:string};
 export type DesktopAppId='ip'|'wifi'|'cmd'|'web'|'mail';
-export type HostPromptSnapshot={log:string;cmd:string;hist:string[];remotePs:string|null};
+export type HostPromptSnapshot={log:string;cmd:string;hist:string[];remotePs:string|null;
+ /** where the session is: a page waiting at --More--, and the device it is logged in to (both prompts of one computer show the same) */pager?:Pager|null;pgSes?:CliSession;remoteDev?:Device};
 export type DiagramSnapshot={base:{w:number;h:number};cam:Cam;vlan?:number;plan:boolean;grp:boolean;panel:boolean};
 export type DcFloorSnapshot={
  hallId?:string;view:{s:number;x:number;y:number};layers:string[];show3D:boolean;

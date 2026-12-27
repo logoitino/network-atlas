@@ -7,6 +7,7 @@
 .bottom-dock .bd-slim span{color:#57c8a0}
 .bottom-dock .bd-hint{align-self:center;margin-left:10px;color:#4a5d66;font:12px system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bottom-dock .in-dock,.bottom-dock .host-cli,.bottom-dock .cd-empty{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;gap:4px;padding:0!important;border:0;background:none;backdrop-filter:none;color:#14232b}
+.bottom-dock .in-dock{overflow-y:auto} /* a panel dragged very low scrolls instead of cutting the command line off */
 .cd-empty p{margin:10px 4px;color:#4a5d66;font-size:13px}
 /* one row: the devices on the left, the mode in the middle, the tools on the right */
 .cd-bar{flex:0 0 auto;display:flex;align-items:center;gap:8px;min-width:0;min-height:28px}
@@ -39,8 +40,10 @@
 .bottom-dock .in-dock .port-chip.link-up{background:#e9f7f0;border-color:#7fcaa6}.bottom-dock .in-dock .port-chip.link-down{background:#fff1f0;border-color:#e6b0ab}.bottom-dock .in-dock .port-chip small{color:#51636b}
 .cd-device{font-size:12px;gap:8px}.cd-device b{white-space:nowrap}.cd-device .hover-pill:not(.up):not(.off){color:#33454d;border-color:#b9c9cf}.cd-device .danger-btn{color:#a3241c;border-color:#e6b0ab;margin-left:auto}
 .bottom-dock .in-dock .cli-paste-area{flex:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start}
-.bottom-dock .in-dock .cli-paste-area textarea{height:84px;min-height:0;resize:none}
-.bottom-dock .in-dock .cli-paste-area .lg-actions{flex-direction:column;align-items:stretch;max-width:190px;margin:0}
+.bottom-dock .in-dock .cli-paste-area textarea{height:60px;min-height:0;resize:none}
+.bottom-dock .in-dock .cli-paste-area .lg-actions{display:grid;grid-template-columns:auto;gap:4px;margin:0;max-width:none}
+.bottom-dock .in-dock .cli-paste-area .lg-actions button{min-height:28px;padding:0 12px}.bottom-dock .in-dock .cli-paste-area .lg-actions .primary{order:-1}
+.bottom-dock .in-dock .cli-paste-area .lg-actions .fine{display:none} /* the placeholder shows how; the height goes to the terminal */
 /* the terminal takes all the height that is left */
 .bottom-dock :is(.in-dock,.host-cli) .cli-log-wrap{flex:1 1 0;min-height:48px;display:flex;flex-direction:column}
 .bottom-dock :is(.in-dock,.host-cli) :is(.live-cli-log,.term-log){flex:1 1 0;min-height:0!important;max-height:none!important;margin:0;overflow:auto;padding:6px 10px;background:#0f1c22;color:#c8f3e2;border:0;border-radius:7px;font:12px/1.35 ui-monospace,monospace;white-space:pre;overflow-wrap:normal}
@@ -66,8 +69,9 @@
 .bottom-dock.dock-minimized .bd-tabs{border-bottom:0}
 .bottom-dock.dock-minimized .bd-tabs [role=tab]{padding-block:4px;min-height:32px}
 /* classes, not :has(): on a 2,000-device map every style recalculation re-checks a :has() */
-/* with the panel open the Configure panel is shorter: all of it scrolls under the device's name, or its tips would leave the settings a sliver */
+/* with the panel open the Configure panel is shorter: all of it scrolls, under the device's name, or its tips would leave the settings a sliver */
 .lab-stage.workflow-stage.dock-up .dock-inspector:not(.is-cli){overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .lab-stage.workflow-stage.dock-up .dock-inspector:not(.is-cli)>*{flex-shrink:0}
+.lab-stage.workflow-stage.dock-up .dock-inspector:not(.is-cli)>.di-head{z-index:8;background:#fff} /* above the settings card (5) and solid: nothing shows through while the panel scrolls */
 .lab-stage.workflow-stage.dock-up .dock-inspector:not(.is-cli)>.inspector-body{flex:0 0 auto;overflow:visible;max-height:none}
 .bottom-dock .bd-tabs [role=tab]{font-size:12px}

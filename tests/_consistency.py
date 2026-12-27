@@ -49,7 +49,9 @@ def run(b, Lab, ART):
     assert vt() > n1 and crumbs(pg)[0] == 'Data Center', crumbs(pg); buttons_ok(pg, 'Data Center')
     pg.get_by_role('navigation', name='Lab workspaces').get_by_role('button', name='Network Builder').click(); pg.wait_for_timeout(1200)
     assert 'access-1' in crumbs(pg), ('selection survives Network ↔ DC', crumbs(pg))
-    assert pg.locator('svg.builder-diagram').get_attribute('viewBox') == vb, '2D camera survives Network ↔ DC (v44 QA P1-1)'
+    # v44 QA P1-1: the camera survives. v77: a camera that was a fit is a fit again when the map's box is another one (the Configure panel closed beside the open CLI)
+    pg.wait_for_timeout(600); allin = "()=>{const m=document.querySelector('.map-stage').getBoundingClientRect();return [...document.querySelectorAll('svg.builder-diagram g.schematic-device > [role=button]')].every(e=>{const r=e.getBoundingClientRect();return r.top>=m.top-2&&r.bottom<=m.bottom+2})}"
+    assert pg.evaluate(allin), 'back from the Data Center every device is still on the map'
     cur = pg.locator('nav.breadcrumb [aria-current=location]').first.evaluate("e=>getComputedStyle(e).color"); assert cur in ('rgb(248, 250, 252)',), ('current crumb contrast', cur)
     # panels: the open panel is the last crumb; one panel-title style; one close button
     L.menu('Learn', 'Troubleshooting Academy — tickets, coach, review…'); pg.wait_for_timeout(600)
@@ -72,7 +74,6 @@ def run(b, Lab, ART):
     assert ring == ['solid', '2px', 'rgb(37, 99, 235)'], ring
     # inspector + a destructive config edit → the shared Undo button
     # right-click the chassis edge, not its centre: with the device library docked left the map zooms so the centre can land on a port (port menu)
-    pg.keyboard.press('Alt+0'); pg.wait_for_timeout(1500)  # v77: the camera came back unchanged to a wider, lower map (the CLI is open), so the top row can be out of view
     dv = L.dev('access-1'); pg.locator(f'[data-device="{dv["id"]}"] > [role=button]').first.click(button='right', position={'x': 12, 'y': 6}); pg.wait_for_timeout(300)
     pg.locator('.context-menu').get_by_role('menuitem', name='Configure…').click(); pg.wait_for_timeout(700); buttons_ok(pg, 'Configure')
     pg.locator('.cfg-nav button', has_text='VLAN database').first.click(); pg.wait_for_timeout(300)

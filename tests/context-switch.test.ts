@@ -169,14 +169,14 @@ test('BottomDock minimizes on the counter and restores to where it was; panels c
  assert.match(css,/\.path-host\{[^}]*bottom:calc\(10px \+ var\(--ws-below,0px\)\)/);
  assert.match(css,/\.dnd-proc-host\{[^}]*bottom:calc\(10px \+ var\(--ws-below,0px\)\)/);
  /* checker re-check 1: a bottom device tray sits under the dock, so the panels clear tray + dock (the tool rail's terms) */
- assert.match(css,/\.lab-stage\.ws-on\.ws-tray-bottom:not\(\.ws-tray-collapsed\) \.scene\.full-canvas\{--ws-below:calc\(var\(--ws-tray\) \+ var\(--ws-dock,0px\)\)\}/);
- assert.match(css,/\.lab-stage\.ws-on\.ws-tray-bottom\.ws-tray-collapsed \.scene\.full-canvas\{--ws-below:calc\(40px \+ var\(--ws-dock,0px\)\)\}/);
+ assert.match(css,/\.lab-stage\.ws-on\.ws-tray-bottom:not\(\.ws-tray-collapsed\) \.scene\.full-canvas\{--ws-below:calc\(var\(--ws-tray\)\)\}/);
+ assert.match(css,/\.lab-stage\.ws-on\.ws-tray-bottom\.ws-tray-collapsed \.scene\.full-canvas\{--ws-below:calc\(40px\)\}/);
  /* checker re-check 2: Traffic's cap matches its 144px bottom, so its top never goes above the stage */
- assert.match(css,/\n\.traffic-panel\{position:absolute;[^}]*max-height:min\(56%,480px,calc\(100% - 154px - var\(--ws-dock,0px\)\)\)/);
+ assert.match(css,/\n\.traffic-panel\{position:absolute;[^}]*max-height:min\(56%,480px,calc\(100% - 154px\)\)/);
  /* checker NO-GO 4: Traffic and Inspect (z 7, drawn before the dock) went under it; the z 9 panels covered it */
- for(const sel of ['inspect-panel','traffic-panel','explain-panel','planner','osi-lens','history-panel'])
+ for(const sel of ['inspect-panel','explain-panel','planner','osi-lens','history-panel'])
   assert.match(css,new RegExp(`\\n\\.${sel}\\{position:absolute;[^}]*var\\(--ws-(dock|below),0px\\)`),`${sel} ends above a docked dock`);
- assert.match(css,/\n\.traffic-panel\{bottom:calc\(144px \+ var\(--ws-dock,0px\)\)\}/);
+ assert.match(css,/\n\.traffic-panel\{bottom:calc\(144px\)\}/);assert.match(css,/\.lab-stage\.ws-on \.traffic-panel\{bottom:calc\(12px \+ var\(--ws-below,0px\)\)/,'Traffic ends above a bottom tray');
  assert.doesNotMatch(readFileSync(new URL('../src/ui/system.css',import.meta.url),'utf8'),/\.osi-panel/);
  const ac=readFileSync(new URL('../src/ui/Academy.tsx',import.meta.url),'utf8');
  assert.match(ac,/useState<[^>]*>\(\(\)=>kept\.run\)/,'the running ticket survives the panel closing');

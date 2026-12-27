@@ -372,7 +372,7 @@ export function LiveManageDrawer({
   </div>;
  const donePaste=()=>{setPasteText('');if(dock)setStrip('');else setPasteOpen(false);};
  const pasteArea=<div className="cli-paste-area"><textarea aria-label="Paste commands, one per line" value={pasteText} onChange={e=>setPasteText(e.target.value)} placeholder={'configure terminal\nhostname R1\ninterface Gi0/0/1\n description uplink\nend'} rows={6} spellCheck={false}/>
-   <div className="lg-actions"><span className="fine">{pasteText.split(/\r?\n/).filter(l=>l.trim()).length} lines · each runs in order, like pasting into a terminal</span><button type="button" onClick={donePaste}>Cancel</button><button type="button" className="primary" disabled={!pasteText.trim()} onClick={()=>{execLines(pasteText.replace(/\r\n?/g,'\n').replace(/\n+$/,'').split('\n'));donePaste();}}>Run lines</button></div></div>;
+   <div className="lg-actions"><span className="fine">{pasteText.split(/\r?\n/).filter(l=>l.trim()).length} lines · each runs in order, like pasting into a terminal</span><button type="button" onClick={donePaste}>Cancel</button><button type="button" className="primary" disabled={!pasteText.trim()} title={`${pasteText.split(/\r?\n/).filter(l=>l.trim()).length} lines, run in order like pasting into a terminal`} onClick={()=>{execLines(pasteText.replace(/\r\n?/g,'\n').replace(/\n+$/,'').split('\n'));donePaste();}}>Run lines</button></div></div>;
  const terminal=<CliLog
    preRef={outRef}
    className="live-cli-log"

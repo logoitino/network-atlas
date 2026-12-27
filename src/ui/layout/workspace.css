@@ -167,13 +167,13 @@ body.ws-resizing,body.ws-resizing *{user-select:none!important}
 .lab-stage.ws-on .scene.full-canvas > .ws-rail.ws-dock.edge-left{left:10px;right:auto;top:10px;bottom:auto;transform:none}
 .lab-stage.ws-on .scene.full-canvas > .ws-rail.ws-dock.edge-right{left:auto;right:10px;top:10px;bottom:auto;transform:none}
 .lab-stage.ws-on .scene.full-canvas > .ws-rail.ws-dock.edge-top{left:50%;right:auto;top:8px;bottom:auto;transform:translateX(-50%);flex-direction:row;height:auto}
-.lab-stage.ws-on .scene.full-canvas > .ws-rail.ws-dock.edge-bottom{left:50%;right:auto;top:auto;bottom:calc(var(--ws-dock,0px) + 12px);transform:translateX(-50%);flex-direction:row;height:auto}
-.lab-stage.ws-on.ws-tray-bottom:not(.ws-tray-collapsed) .scene.full-canvas > .ws-rail.ws-dock.edge-bottom{bottom:calc(var(--ws-tray) + var(--ws-dock,0px) + 12px)}
-.lab-stage.ws-on.ws-tray-bottom.ws-tray-collapsed .scene.full-canvas > .ws-rail.ws-dock.edge-bottom{bottom:calc(50px + var(--ws-dock,0px))}
+.lab-stage.ws-on .scene.full-canvas > .ws-rail.ws-dock.edge-bottom{left:50%;right:auto;top:auto;bottom:calc(12px);transform:translateX(-50%);flex-direction:row;height:auto}
+.lab-stage.ws-on.ws-tray-bottom:not(.ws-tray-collapsed) .scene.full-canvas > .ws-rail.ws-dock.edge-bottom{bottom:calc(var(--ws-tray) + 12px)}
+.lab-stage.ws-on.ws-tray-bottom.ws-tray-collapsed .scene.full-canvas > .ws-rail.ws-dock.edge-bottom{bottom:calc(50px)}
 .lab-stage.ws-on.ws-tray-left.ws-tray-collapsed .ws-rail.ws-dock:is(.edge-top,.edge-bottom){margin-left:22px}
 .lab-stage.ws-on.ws-tray-right .ws-rail.ws-dock:is(.edge-top,.edge-bottom){margin-left:calc(var(--ws-tray) / -2)}
 .lab-stage.ws-on.ws-tray-right.ws-tray-collapsed .ws-rail.ws-dock:is(.edge-top,.edge-bottom){margin-left:-22px}
-.lab-stage.ws-on .scene.full-canvas > :is(.guide-pill,.live-guide:not(.at-tr)){margin-bottom:var(--ws-dock,0px)}
+.lab-stage.ws-on .scene.full-canvas > :is(.guide-pill,.live-guide:not(.at-tr)){margin-bottom:0px}
 .lab-stage.ws-on.ws-tray-top .scene.full-canvas > .ws-rail.ws-dock.edge-top{top:calc(var(--ws-tray) + 8px)}
 .lab-stage.ws-on.ws-tray-left .scene.full-canvas > .ws-rail.ws-dock.edge-left{left:calc(var(--ws-tray) + 10px)}
 .lab-stage.ws-on.ws-tray-right .scene.full-canvas > .ws-rail.ws-dock.edge-right{right:calc(var(--ws-tray) + 10px)}

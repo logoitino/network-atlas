@@ -61,7 +61,7 @@ export function restoredDock<T extends {open?:boolean;tab?:DockTab}>(saved:T):T|
 
 /* Task 0 follow-up (Ian: "toolboxes automatically minimize or exit and shows … whatever the next toolbox i open"). Tool to tool:
    the panel just opened is in front and nothing covers it. Ian's calls (2026-12-10): the strict v33 rule (any panel closes every
-   other one, even where they don't overlap), panels are lifted above a docked dock (CSS --ws-dock), a floating dock (z 40, over
+   other one, even where they don't overlap), panels end above a docked dock (it is a row of its own below the stage), a floating dock (z 40, over
    everything) is minimized, and the Academy closes like any panel but keeps its running ticket (Academy.tsx `kept`). */
 /** tool panels: the right-side .path-host ones (path, fail, ai, unifi), the top-left box (explain, inspect, osi, history), the
     Assistant (planner), Traffic and the procedure library. Keys match panelFlags in Builder.tsx. */

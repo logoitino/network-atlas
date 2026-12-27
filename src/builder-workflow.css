@@ -665,8 +665,8 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 /* traffic */
 .traffic-load{fill:none;stroke-linecap:round;opacity:.85;pointer-events:stroke}
 .traffic-dot{pointer-events:none;stroke:#fff;stroke-width:1}
-/* task 0 follow-up: Traffic, Inspect and the top-left / Assistant panels end above a docked bottom dock (--ws-dock), like .path-host */
-.traffic-panel{position:absolute;z-index:7;left:60px;bottom:calc(100px + var(--ws-dock,0px));width:min(560px,calc(100% - 80px));max-height:min(56%,480px,calc(100% - 154px - var(--ws-dock,0px))); /* 154 = the 144px bottom below + 10px, so the header never leaves the stage */display:flex;flex-direction:column;background:#fff;color:#14232b;border:1px solid #cfd9de;border-top:4px solid #e07a1f;border-radius:12px;box-shadow:0 14px 36px rgba(15,30,38,.22);font-size:12px}
+/* task 0 follow-up: Traffic, Inspect and the top-left / Assistant panels stay inside the stage, like .path-host; the bottom dock is a row of its own below the stage (v77) */
+.traffic-panel{position:absolute;z-index:7;left:60px;bottom:calc(100px);width:min(560px,calc(100% - 80px));max-height:min(56%,480px,calc(100% - 154px)); /* 154 = the 144px bottom below + 10px, so the header never leaves the stage */display:flex;flex-direction:column;background:#fff;color:#14232b;border:1px solid #cfd9de;border-top:4px solid #e07a1f;border-radius:12px;box-shadow:0 14px 36px rgba(15,30,38,.22);font-size:12px}
 .traffic-panel header{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid #e3eaee}
 .traffic-panel header button{min-height:26px;padding:0 10px;font-size:11.5px}
 .tg-state{font-size:11px;color:#6b7c84}.tg-state.on{color:#178a52;font-weight:650}
@@ -778,7 +778,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .full-canvas.has-tray .live-guide{bottom:144px}
 .sim-panel{bottom:144px}
 .full-canvas.has-tray-collapsed .live-guide,.full-canvas.has-tray-collapsed .sim-panel,.full-canvas.has-tray-collapsed .cable-legend{bottom:96px}
-.traffic-panel{bottom:calc(144px + var(--ws-dock,0px))}
+.traffic-panel{bottom:calc(144px)}
 .lab-stage.ws-on .traffic-panel{bottom:calc(12px + var(--ws-below,0px));max-height:min(56%,480px,calc(100% - 70px - var(--ws-below,0px)))}
 /* B4 checker r1: the bottom tray resizes to 380 px, so on the desktop workspace the live guide, the cable legend and its closed pill sit on
    --ws-below (tray + docked dock) instead of a fixed 144 px: 66 = 144 − the default 78 px tray, 56 = the 96 px collapsed bottom − the 40 px strip.
@@ -1070,12 +1070,10 @@ div.tour[role=dialog]{position:fixed;inset:0;z-index:80;pointer-events:none} /* 
 .dc-floor-host input,.dc-floor-host select,.dc-floor-host textarea{background:#fff!important;color:#14232b!important;border:1px solid #c8d3d8!important}
 .dc-floor-host{z-index:3}
 .world-host{position:absolute;inset:0;overflow:hidden;z-index:3;background:#eef3ee}
-/* task 0 follow-up: right-side panels end above a docked bottom dock (--ws-dock, published by BottomDock; 0 when floating or closed) so a panel
-   and the dock's instrument are both visible. --ws-below adds a bottom device tray, which sits under the dock (same terms as the tool rail,
-   ui/layout/workspace.css). */
-.scene.full-canvas{--ws-below:var(--ws-dock,0px)}
-.lab-stage.ws-on.ws-tray-bottom:not(.ws-tray-collapsed) .scene.full-canvas{--ws-below:calc(var(--ws-tray) + var(--ws-dock,0px))}
-.lab-stage.ws-on.ws-tray-bottom.ws-tray-collapsed .scene.full-canvas{--ws-below:calc(40px + var(--ws-dock,0px))}
+/* --ws-below: the height of the device tray when it is docked at the bottom of the stage; floating panels end above it. (The bottom dock is a row of its own below the stage since v77, so nothing here has to clear it.) */
+.scene.full-canvas{--ws-below:0px}
+.lab-stage.ws-on.ws-tray-bottom:not(.ws-tray-collapsed) .scene.full-canvas{--ws-below:calc(var(--ws-tray))}
+.lab-stage.ws-on.ws-tray-bottom.ws-tray-collapsed .scene.full-canvas{--ws-below:calc(40px)}
 .path-host{position:absolute;z-index:12;top:10px;right:10px;bottom:calc(10px + var(--ws-below,0px));width:min(1000px,calc(100% - 80px));overflow:auto;background:#fff;border:1px solid #cfd9de;border-radius:12px;box-shadow:0 18px 44px rgba(15,30,38,.22)}
 /* v27 build guide */
 .guide-host{position:absolute;z-index:11;top:10px;left:64px;bottom:10px;width:min(420px,calc(100% - 120px));display:flex}

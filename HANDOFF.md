@@ -9,6 +9,8 @@ _Last updated: 2026-12-25 by Metamate (v75 breakout mode, with v74, released). H
 - **One CLI per device at a time**: `cliBottom` (placement `bottom`, a desktop width, not the DC floor plan) decides; an effect moves any `liveOpen` to the bottom. In `side` placement everything is as before v77, `DockConsole` included.
 - **The dock is a child of `.lab-stage`**, no longer of `.scene`. `--ws-dock` is no longer published: nothing inside the stage has to clear the dock.
 - **Never use `:has()` in the dock's CSS**: on a 1,979-device board it doubled the cost of a switch edit (700 → 1,350 ms).
+- `Prompt` (`DesktopTab.tsx`): one session per computer. `HostPromptSnapshot` carries the page, the session and the remote device; every change is announced (`atlas:host-prompt` with `from`), the half-typed line is not shared.
+- `camFit` in the builder session: a 2D camera that was a fit is fitted again when the map's box differs on return.
 - `dockSig` / `dockMoved` in `Builder.tsx`: the refit waits for the map's new size; a timer fitted it to the old one.
 - Tests: `tests/cli-dock.test.ts`, `tests/cli-dock.py`. `work-links.py` and part of `resume-work.py` and `cli-direct-terminal.py` run in side placement on purpose.
 

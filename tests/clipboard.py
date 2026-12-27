@@ -60,7 +60,7 @@ def sandbox_flows(browser):
         dialog.get_by_role('button',name=label,exact=False).click()
         assert 'Clipboard regression fixture' in selected(dialog.get_by_label('Formatted feedback report'))
         assert domain in page.frames[-1].evaluate('window.copyPopup')
-    expect(app.locator('.live-cli-log')).not_to_contain_text('% ')  # copying ran nothing in the CLI
+    assert re.search(r'Type \? for help\.\s*SW1>\s*$',app.locator('.live-cli-log').inner_text()),app.locator('.live-cli-log').inner_text()  # copying ran nothing: only the banner and an empty prompt
     assert not errors,errors
     page.close()
 

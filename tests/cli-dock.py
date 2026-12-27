@@ -57,6 +57,12 @@ with sync_playwright() as p:
     tools.get_by_role('button', name='Quick commands').click(); assert pg.locator('.live-cli-chips button').count() >= 6
     pg.locator('.live-cli-chips button').first.click(); pg.wait_for_timeout(300); pg.keyboard.press('q')
     tools.get_by_role('button', name='Ports', exact=True).click(); assert pg.locator('.live-port-strip .port-chip').count() > 20 and pg.locator('.live-cli-chips').count() == 0, 'one tool at a time'
+    for vh in (720, 900):  # the command line is never cut off, whatever tool is open
+        pg.set_viewport_size({'width': 1440, 'height': vh}); pg.wait_for_timeout(500)
+        for t in ('Quick commands', 'Ports', 'Paste config', 'Device'):
+            b0 = tools.get_by_role('button', name=t, exact=True)
+            if b0.get_attribute('aria-pressed') != 'true': b0.click(); pg.wait_for_timeout(150)
+            f = pg.locator('.cd-foot').bounding_box(); lg = pg.locator('.in-dock .live-cli-log').bounding_box(); assert f['y'] + f['height'] <= vh + 1 and lg['height'] >= 40, (vh, t, f, lg)
     tools.get_by_role('button', name='Paste config').click(); ta = pg.get_by_label('Paste commands, one per line'); ta.fill('configure terminal\nvlan 77\n name DOCK\nend'); pg.get_by_role('button', name='Run lines').click(); pg.wait_for_timeout(500)
     assert '77' in json.dumps(L.dev('core-1').get('net', {})), 'pasted config reached the board'; assert ta.count() == 0
     tools.get_by_role('button', name='Device', exact=True).click(); d = pg.locator('.cd-device')
@@ -68,15 +74,25 @@ with sync_playwright() as p:
     body(pg, 'pc-1f-01'); settle(pg, 700); term = pg.locator('.host-cli'); expect(term).to_be_visible()
     assert not pg.evaluate("document.activeElement.matches('input,textarea')"), 'nor to a computer'
     term.locator('.term-row input').fill('ipconfig'); term.locator('.term-row input').press('Enter'); expect(term.locator('.term-log')).to_contain_text('IPv4 Address')
-    L.menu('View', 'Workspace', 'Dock tray right') if False else None
     term.get_by_role('button', name='IP Configuration').click(); pg.wait_for_timeout(400); desk = pg.locator('.desktop-tab'); expect(desk.get_by_label('IPv4 Address')).to_be_visible()
     desk.get_by_role('tab', name='Command Prompt').click(); expect(desk.locator('.term-log')).to_contain_text('IPv4 Address')
     desk.locator('.term-row input').fill('ping 10.10.10.1'); desk.locator('.term-row input').press('Enter'); expect(term.locator('.term-log')).to_contain_text('Pinging 10.10.10.1'), 'one session, two windows'
+    # …for --More--, a login and Ctrl+C too; the half-typed line stays where it was typed
+    bot = term.locator('.term-row input'); top = desk.locator('.term-row input'); pl, dl = term.locator('.term-row label'), desk.locator('.term-row label')
+    bot.fill('half'); top.fill('ipconfig /all'); top.press('Enter'); expect(term.locator('.term-log')).to_contain_text('Physical Address'); expect(bot).to_have_value('half'); bot.fill('')
+    bot.fill('ssh -l admin 10.10.10.1'); bot.press('Enter'); pg.wait_for_timeout(400); assert pl.inner_text() == dl.inner_text(), (pl.inner_text(), dl.inner_text())
+    bot.press('Control+c'); pg.wait_for_timeout(300); assert pl.inner_text() == dl.inner_text() and pl.inner_text().startswith('C:'), (pl.inner_text(), dl.inner_text())
+    # Configure scrolls as a whole, and nothing shows through its device header
+    pg.locator('.dock-inspector').get_by_role('tab', name='Physical').click(); pg.wait_for_timeout(300)
+    for dy in (150, 330, 600):
+        pg.evaluate("y=>{document.querySelector('.dock-inspector').scrollTop=y}", dy); pg.wait_for_timeout(120)
+        bad = pg.evaluate("()=>{const h=document.querySelector('.dock-inspector .di-head'),r=h.getBoundingClientRect(),o=[];for(let x=r.left+6;x<r.right-6;x+=24)for(let y=r.top+3;y<r.bottom-3;y+=8){const e=document.elementFromPoint(x,y);if(!h.contains(e))o.push(e&&e.className)}return [o.length,getComputedStyle(h).backgroundColor]}"); assert bad == [0, 'rgb(255, 255, 255)'], (dy, bad)
     # a PDU has no CLI: the terminal stays on the computer
     pg.keyboard.press('Escape')
     # G) blank click → bar; ⌘J opens it again on the same device; Esc → bar
-    pg.locator('.dock-inspector').get_by_role('button', name='Close inspector').click(); settle(pg, 600)
-    pt = pg.evaluate('''()=>{const s=document.querySelector('svg.builder-diagram'),r=document.querySelector('.map-stage').getBoundingClientRect();for(let y=r.top+90;y<r.bottom-60;y+=12)for(let x=r.right-120;x>r.left+120;x-=12){if(document.elementFromPoint(x,y)===s)return [x,y]}return null}''')
+    if pg.locator('.dock-inspector').count(): pg.locator('.dock-inspector').get_by_role('button', name='Close inspector').click()
+    settle(pg, 600); pt = pg.evaluate('''()=>{const s=document.querySelector('svg.builder-diagram'),r=document.querySelector('.map-stage').getBoundingClientRect();for(let y=r.top+90;y<r.bottom-60;y+=12)for(let x=r.right-120;x>r.left+120;x-=12){const e=document.elementFromPoint(x,y);if(e===s||e?.dataset.bg)return [x,y]}return null}''')
+    assert pt, 'a blank spot on the map'
     if pt:
         pg.mouse.click(*pt); pg.wait_for_timeout(500); assert mode(pg) == 'minimized', 'a blank click tucks the CLI away'
         expect(pg.locator('.bd-slim')).to_have_text(re.compile('pc-1f-01')); pg.locator('.bd-slim').click(); pg.wait_for_timeout(500); assert mode(pg) == 'docked'
@@ -106,10 +122,26 @@ with sync_playwright() as p:
     # popped out, it is the same CLI in a window
     pg.locator(DOCK).get_by_role('button', name='Pop out the bottom dock').click(); pg.wait_for_timeout(300); assert mode(pg) == 'floating' and pg.locator('.in-dock').count() == 1
     board = L.board(); assert not L.errors, L.errors; pg.close()
+    # J) Configure open, over to the Data Center and back: the device being worked on is still on the map
+    q = b.new_page(viewport={'width': 1440, 'height': 900}); L = Lab(q); L.load('Campus core / access'); settle(q, 1500); body(q, 'core-1'); settle(q, 1200)
+    q.mouse.move(1000, 500); q.wait_for_timeout(600)  # off the device: its tip hides the toolbar
+    q.locator('.sel-toolbar button', has_text='Configure').first.click(); settle(q, 1200); nav = q.get_by_role('navigation', name='Lab workspaces')
+    for ws in ('Data Center', 'World', 'Project Studio'):
+        nav.get_by_role('button', name=ws, exact=True).click(); q.wait_for_timeout(1800); nav.get_by_role('button', name='Network Builder', exact=True).click(); settle(q, 1800); assert q.evaluate(allin), ws
+    assert not L.errors, L.errors; q.close()
+    # K) saves from before v77 with a popped-out dock come back as the bar, not as an empty window over the map
+    for old in ('{"open":false,"tab":"events"}', '{"open":true,"tab":"tools"}'):
+        c = b.new_context(viewport={'width': 1440, 'height': 900}); q = c.new_page()
+        q.add_init_script("if(!sessionStorage.s){sessionStorage.s=1;localStorage.setItem('atlas.dock.open'," + json.dumps(old) + ");localStorage.setItem(`atlas.dock.win.${Math.round(innerWidth/320)}x${Math.round(innerHeight/240)}`,JSON.stringify({mode:'floating',x:400,y:300,w:640,h:320}))}"); L = Lab(q); q.wait_for_timeout(1200)
+        assert mode(q) == 'minimized' and q.locator(DOCK).bounding_box()['height'] < 48, old; c.close()
     # I) phone
     ph = b.new_page(viewport={'width': 390, 'height': 844}, has_touch=True)
     ph.add_init_script("if(!sessionStorage.s){sessionStorage.s=1;localStorage.setItem('network-atlas-builder-v1'," + json.dumps(json.dumps(board)) + ")}"); L = Lab(ph); settle(ph, 1200)
     assert ph.locator(DOCK).count() == 0, 'no bar on a phone'
+    ph.get_by_role('button', name='Menu', exact=True).click(); ph.get_by_role('menuitem', name='View', exact=True).click(); ph.locator('.menu-list').last.get_by_role('menuitem', name='Bottom dock', exact=True).click(); ph.wait_for_timeout(500)
+    tabs = ph.locator(f'{DOCK} .bd-tabs [role=tab]'); assert tabs.count() == 6, 'a phone still has every tab'
+    for t in ('Events', 'Console'): tabs.filter(has_text=t).click(); ph.wait_for_timeout(200); assert ph.locator(f'{DOCK} .bd-body').count() == 1, t
+    ph.screenshot(path='/tmp/phone-dock.png'); ph.get_by_role('button', name='Close the bottom dock').click(); ph.wait_for_timeout(200)
     ph.evaluate("document.querySelector('[aria-label=\"Select core-1\"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))"); ph.wait_for_timeout(700)
     ph.locator('.sel-toolbar button', has_text='CLI').first.click(); ph.wait_for_timeout(700)
     s = ph.locator('.dock-inspector.is-cli').bounding_box(); assert s and s['height'] > 700, s

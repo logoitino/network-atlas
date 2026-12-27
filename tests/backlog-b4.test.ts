@@ -95,7 +95,7 @@ test('B4-8 Explain / Assistant / OSI lens / History / Traffic end above the tray
  const tr=rule('.lab-stage.ws-on .traffic-panel')[0];assert.match(tr,/bottom:calc\(\d+px \+ var\(--ws-below,0px\)\)/,'Traffic sits on --ws-below on the desktop workspace');
  assert.match(tr,/max-height:min\([^;]*var\(--ws-below,0px\)\)/,'and its height cap moves with it');
  // --ws-below is the tray (any size up to 380 px) plus the docked dock
- assert.match(css,/\.lab-stage\.ws-on\.ws-tray-bottom:not\(\.ws-tray-collapsed\) \.scene\.full-canvas\{--ws-below:calc\(var\(--ws-tray\) \+ var\(--ws-dock,0px\)\)\}/);
+ assert.match(css,/\.lab-stage\.ws-on\.ws-tray-bottom:not\(\.ws-tray-collapsed\) \.scene\.full-canvas\{--ws-below:calc\(var\(--ws-tray\)\)\}/);
  // no 140–170 px bottom constant left on these panels (the pre-follow-up values)
  for(const sel of ['.explain-panel','.planner','.osi-lens','.history-panel'])for(const r of rule(sel))assert.doesNotMatch(r,/100% - 1[4-7]\dpx(?! - var)/,`${sel}: ${r.slice(0,80)}`);
 });

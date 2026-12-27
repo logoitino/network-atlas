@@ -23,7 +23,7 @@ type BuilderSession={
  history:{past:HistEntry[];future:HistEntry[];last:Board;skip:boolean};undoBoard:Board|null;undoAfter:Board|null;undoKind:'delete'|'replace';
  viewProp:View;cam2d:Cam;viewCams:Map<string,Cam>;net3d:boolean;diagramOn:boolean;three:boolean;dcFloor:boolean;dcSide:'front'|'rear';dcSitePick?:string;worldIn3D:boolean;worldPlace:WorkspaceArrival|null;
  pick:string;focus:MapFocus|null;multi:string[];portSel:string[];selCables?:string[];chosenCable?:string;traceId?:string;highlight?:string[];configPort:string;liveOpen:boolean;inspTab:'physical'|'config'|'desktop'|'facility';
- tools:boolean;tool:'device'|'configure'|'stack'|'cables'|'test'|'inspect'|'guide';toolMode?:string;trayOpen:boolean;ws:WorkspaceLayout;dockOpen:boolean;dockTab:DockTab;cliSt?:{gen:number;tabs:CliTab[];dev?:string};
+ tools:boolean;tool:'device'|'configure'|'stack'|'cables'|'test'|'inspect'|'guide';toolMode?:string;trayOpen:boolean;ws:WorkspaceLayout;dockOpen:boolean;dockTab:DockTab;/** the 2D camera was a fit, for a map of this size */camFit?:{w:number;h:number};cliSt?:{gen:number;tabs:CliTab[];dev?:string};
  simMode:'realtime'|'simulation';pdus:PduRecord[];pduSeq:number;simEvents:SimEvent[];simCursor:number;scenarios:Scenario[];scenario:string;scenarioPdus:Map<string,PduRecord[]>;
  flows:Flow[];trafficOn:boolean;progress:Progress;level:'beginner'|'intermediate'|'expert';experience?:string|null;guideOpen:boolean;exLive:boolean;guideHidden:boolean;
  howto:HowTo|null;buildGuide:BuildGuide|null;lastGuide:BuildGuide|null;guideAssist?:{assistedSteps:number;totalSteps:number;verified?:boolean};
