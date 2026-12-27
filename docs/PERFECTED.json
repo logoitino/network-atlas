@@ -31,6 +31,106 @@
     "proof"
    ]
   },
+  "device:cisco-sns-3615": {
+   "status": "perfected",
+   "date": "2026-12-27",
+   "commit": "f28120e",
+   "fingerprint": "1396fcfc12f1398b",
+   "checker": "GO on f28120e (independent checker, settlement run 2502)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:dl380-g11": {
+   "status": "perfected",
+   "date": "2026-12-27",
+   "commit": "f28120e",
+   "fingerprint": "0f6ccab5dc12b37a",
+   "checker": "GO on f28120e (independent checker, settlement run 2502)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "server.driveBays",
+    "psu.options"
+   ]
+  },
+  "device:f5-r2800": {
+   "status": "perfected",
+   "date": "2026-12-27",
+   "commit": "f28120e",
+   "fingerprint": "994f0dbc46690861",
+   "checker": "GO on f28120e (independent checker, settlement run 2502)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "fans"
+   ]
+  },
+  "device:fap-231f": {
+   "status": "perfected",
+   "date": "2026-12-27",
+   "commit": "f28120e",
+   "fingerprint": "b6424d098dfe0c20",
+   "checker": "GO on f28120e (independent checker, settlement run 2502)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:fortigate-100f": {
+   "status": "perfected",
+   "date": "2026-12-27",
+   "commit": "f28120e",
+   "fingerprint": "5f08608181a99a6b",
+   "checker": "GO on f28120e (independent checker, settlement run 2502)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:fs-148f-poe": {
+   "status": "perfected",
+   "date": "2026-12-27",
+   "commit": "f28120e",
+   "fingerprint": "ca71f4088c193beb",
+   "checker": "GO on f28120e (independent checker, settlement run 2502)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "jumboMtu"
+   ]
+  },
   "device:gb300-compute-tray": {
    "status": "perfected",
    "date": "2026-12-26",
@@ -142,6 +242,24 @@
     "proof"
    ]
   },
+  "device:optiplex-7010t": {
+   "status": "perfected",
+   "date": "2026-12-27",
+   "commit": "f28120e",
+   "fingerprint": "962c81bf75d664f0",
+   "checker": "GO on f28120e (independent checker, settlement run 2502)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "spec approximate (manual figures unverified)"
+   ]
+  },
   "device:orv3-bbu-shelf": {
    "status": "perfected",
    "date": "2026-12-26",
@@ -172,6 +290,42 @@
     "proof"
    ]
   },
+  "device:pa-3220": {
+   "status": "perfected",
+   "date": "2026-12-27",
+   "commit": "f28120e",
+   "fingerprint": "3f9adaad033896f6",
+   "checker": "GO on f28120e (independent checker, settlement run 2502)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "firewall.threatProtectionGbps"
+   ]
+  },
+  "device:precision-5680": {
+   "status": "perfected",
+   "date": "2026-12-27",
+   "commit": "f28120e",
+   "fingerprint": "e787a99b36d8f56d",
+   "checker": "GO on f28120e (independent checker, settlement run 2502)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "spec approximate (owner manual figures unverified)"
+   ]
+  },
   "device:q3400": {
    "status": "perfected",
    "date": "2026-12-25",
@@ -185,6 +339,45 @@
     "interaction",
     "names",
     "proof"
+   ]
+  },
+  "device:r660": {
+   "status": "perfected",
+   "date": "2026-12-27",
+   "commit": "f28120e",
+   "fingerprint": "71dbc50d93e35d05",
+   "checker": "GO on f28120e (independent checker, settlement run 2502)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "psu.options",
+    "dimensionsMm.d"
+   ]
+  },
+  "device:r760": {
+   "status": "perfected",
+   "date": "2026-12-27",
+   "commit": "f28120e",
+   "fingerprint": "d2eeb93c86f94f5f",
+   "checker": "GO on f28120e (independent checker, settlement run 2502)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "psu.options",
+    "server.pcieSlots",
+    "server.gpus"
    ]
   },
   "device:sn5600": {
