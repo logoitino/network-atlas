@@ -77,8 +77,8 @@ test('F5 BIG-IP r2800 TMOS tmsh CLI configures L4/L7 pools, health monitors and 
  ]);
  assert.match(cliPrompt(lb,consoleStartCli(lb)),/tmos|LB-1/i);
  const r=runLines(b,'lb',[
-  'tmsh create /net self SELF_EXT address 203.0.113.1/24 interface 1.1',
-  'tmsh create /net self SELF_DMZ address 10.20.1.1/24 interface 1.2',
+  'tmsh create /net self SELF_EXT address 203.0.113.1/24 interface 2.1',
+  'tmsh create /net self SELF_DMZ address 10.20.1.1/24 interface 2.2',
   'tmsh create /ltm pool WEB_POOL members add { 10.20.1.11:80 10.20.1.12:80 } monitor http load-balancing-mode round-robin',
   'tmsh create /ltm virtual VS_WEB destination 203.0.113.10:80 ip-protocol tcp pool WEB_POOL source-address-translation { type automap }',
   'tmsh save /sys config',

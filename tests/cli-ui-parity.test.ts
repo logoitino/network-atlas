@@ -91,7 +91,7 @@ test('two-way CLI <-> UI sync across FortiOS, PAN-OS, RouterOS, F5 & NetCloud (i
   // F5 BIG-IP r2800 (TMOS tmsh)
   {
    let b=board([{...dev('f5','firewall','f5-1',0,0),modelKey:'f5-r2800'}],[]),s={...initialCli};
-   for(const l of ['modify sys global-settings hostname F5-ADC-PROD','modify net interface 1.1 description VIP-TRUNK disabled','create net vlan external interfaces add { 1.1 } tag 20']){
+   for(const l of ['modify sys global-settings hostname F5-ADC-PROD','modify net interface 2.1 description VIP-TRUNK disabled','create net vlan external interfaces add { 2.1 } tag 20']){
     const r=runLiveCli(b,'f5',s,l);b=r.board;s=r.session;
     assert.ok(!/Syntax Error/i.test(r.output),r.output);
    }
