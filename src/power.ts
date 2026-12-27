@@ -21,7 +21,7 @@ export const POWER:Record<string,PowerProfile>={
  'nexus-93180yc-fx3':P(260,425,2,650),'qfx5120-48y':P(250,360,2,650),'cx-8325-jl625a':P(270,470,2,800,'ac',true),
  'c8300-2n2s-4t2x':P(120,500,2,650,'ac',true),'mx204':P(290,400,2,650),
  'r660':P(350,1100,2,1100,'ac',true),'r760':P(450,1400,2,1400,'ac',true),'dl380-g11':P(450,1600,2,1000,'ac',true),
- 'fpr-1140':P(70,150,1,250,'ac',true),'pa-3220':P(160,260,2,650,'ac',true),'fortigate-100f':P(35,55,2,150,'ac',true),
+ 'fpr-1140':P(70,150,1,250,'ac',true),'pa-3220':P(195,240,2,650,'ac',true),'fortigate-100f':P(35.3,39.1,2,150,'ac',true),
  'cch-01u':P(0,0,0,0,'none'),
  'pdu-1u-c13c19':P(12,18,0,0,'none',true),'pdu-0u-ap8868':P(14,20,0,0,'none'),'pdu-1u-nema':P(2,4,0,0,'none',true),'opengear-cm8148':P(25,40,2,100,'ac',true),
  'arista-7060x6-64pe':P(1100,2400,2,3000,'ac',true),'arista-7050dx4-32s':P(450,900,2,1100,'ac',true),'arista-7050cx4-24d8':P(420,850,2,1100,'ac',true),'arista-7280cr3a-32d4':P(400,700,2,800,'ac',true),'arista-7804r4':P(4000,6801,8,3000,'ac'),'arista-720xp-48zc2':P(141,2006,2,1050,'ac'),'arista-722xpm-48zy8':P(134,2026,2,1050,'ac'),'arista-710p-16p':P(25,300,0,0,'adapter',true),'nexus-9508':P(3200,9500,8,3000,'ac',true),
@@ -30,7 +30,7 @@ export const POWER:Record<string,PowerProfile>={
  'cw9166i':P(20,25.5,0,0,'poe'),'ap-635':P(17,21.6,0,0,'poe'),'cp-8841':P(5,6.5,0,0,'poe'),
  'c9200-48p':P(110,1000,2,1000,'ac',true),'ex4400-48p':P(160,1600,2,1600,'ac',true),'mx68':P(15,100,0,0,'adapter',true),'ms120-48lp':P(45,450,1,500,'ac',true),'c9407r':P(1200,9000,8,3200,'ac',true),
  'archer-ax55':P(10,18,0,0,'adapter',true),'nokia-g-010g-p':P(5,7,0,0,'adapter',true),'udm-pro':P(20,50,1,100,'ac',true),'usw-pro-24-poe':P(40,450,1,500,'ac',true),'u6-pro':P(10.5,13,0,0,'poe'),
- 'c9300x-48hx':P(260,2100,2,1900,'ac',true),'cx6100-48g':P(60,480,1,500,'ac',true),'ex2300-48p':P(75,880,1,920,'ac',true),'fs-148f-poe':P(50,476,1,500,'ac',true),'fap-231f':P(12,18.5,0,0,'poe',true),
+ 'c9300x-48hx':P(260,2100,2,1900,'ac',true),'cx6100-48g':P(60,480,1,500,'ac',true),'ex2300-48p':P(75,880,1,920,'ac',true),'fs-148f-poe':P(50,476,1,500,'ac',true),'fap-231f':P(12,17,0,0,'poe',true),
  'arista-7050cx3-32s':P(280,450,2,500,'ac',true),'arista-7280sr3-48yc8':P(330,500,2,600,'ac',true),'nexus-9336c-fx2':P(380,550,2,1100,'ac',true),
  'wedge100s-32x':P(250,400,2,650,'ac',true),'wedge400':P(650,1100,2,1500,'ac',true),
  'minipack':P(1300,3000,4,1500,'ac',true),'minipack2':P(1600,2600,4,2000,'ac',true),'backpack':P(2200,3400,4,2000,'ac',true),'arista-7368x4':P(1100,2000,4,1900,'ac',true),
@@ -45,7 +45,7 @@ export const POWER:Record<string,PowerProfile>={
  'c9800-40':P(150,350,2,750,'ac',true),'c9500-32c':P(350,750,2,1600,'ac',true),'arista-720xp-48txh':P(180,1974,2,1050,'ac',true),
  'arista-7010tx-48':P(48,85,2,150,'ac',true),'arista-7050sx3-48yc8':P(195,390,2,500,'ac',true),'arista-7304x3':P(1600,3200,4,3000,'ac',true),
  'ptx10008':P(4200,8800,6,5500,'ac',true),'cisco-8808':P(4800,9600,8,4800,'ac',true),'polatis-7000n':P(90,150,2,200,'ac',true),'fap-ose-4u':P(0,0,0,0,'none'),
- 'f5-r2800':P(210,380,2,850,'ac',true),'cisco-sns-3615':P(180,450,2,770,'ac',true),'cradlepoint-e3000':P(28,130,1,180,'ac',true),'mikrotik-ccr2004-16g-2s':P(32,48,2,150,'ac',true),
+ 'f5-r2800':P(95,115,1,250,'ac',true),'cisco-sns-3615':P(180,450,2,770,'ac',true),'cradlepoint-e3000':P(28,130,1,180,'ac',true),'mikrotik-ccr2004-16g-2s':P(32,48,2,150,'ac',true),
 };
 /* One fact, one source: overlay the datasheet figures from specs/ onto POWER, so the power card and the Datasheet tab show one number
    (PoE switches too, B4-2). A PoE switch whose datasheet figures leave out the PoE load (`powerW.excludesPoe`, e.g. CX 6300M) keeps the
@@ -59,7 +59,7 @@ for(const [k,p] of Object.entries(POWER)){
 }
 export const KIND_MODEL:Record<Device['kind'],string>={switch:'c9300-48p',router:'c8300-2n2s-4t2x',server:'r760',firewall:'fpr-1140',patch:'cch-01u',workstation:'precision-5680',ap:'cw9166i',phone:'cp-8841',power:'orv3-power-shelf'};
 /** Models whose PSU is internal and fixed (not field-replaceable, no hot-swap bays). */
-export const FIXED_PSU=new Set(['cradlepoint-e3000','udr7','ex2300-48p','cx6100-48g','opengear-cm8148','zpe-nodegrid-t48r','ciena-3803-mtl','fpr-1140','udm-pro-max','usw-pro-aggregation','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-lite-16-poe','unvr','unvr-pro']);
+export const FIXED_PSU=new Set(['cradlepoint-e3000','udr7','ex2300-48p','cx6100-48g','opengear-cm8148','zpe-nodegrid-t48r','ciena-3803-mtl','fpr-1140','udm-pro-max','usw-pro-aggregation','usw-pro-max-24-poe','usw-pro-max-48-poe','usw-enterprise-24-poe','usw-lite-16-poe','unvr','unvr-pro','fs-148f-poe']);
 /** Default PSU part number per model (datasheet). */
 export const PSU_PID:Record<string,string>={'c9200l-24p-4x':'PWR-C5-600WAC','c9200-48p':'PWR-C6-1KWAC','c9300-48p':'PWR-C1-715WAC-P','c9300x-48hx':'PWR-C1-1900WAC-P'};
 export const powerProfile=(d:Pick<Device,'kind'|'reference'|'modelKey'>):PowerProfile=>POWER[d.reference??d.modelKey??KIND_MODEL[d.kind]]??POWER[KIND_MODEL[d.kind]];

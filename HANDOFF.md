@@ -288,7 +288,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| _(none)_ | — | — | — |
+| Metamate (day-10 quality run) | 2026-12-27 | src/specs/{added,other,network}.ts, src/{panels,physical,power,portTelemetry,boardMigrate}.ts, tests/device-quality-day10.*, docs/PERFECTED.json, HANDOFF.md | Day-10 servers-security-endpoints: F5/SNS/Fortinet/Palo Alto fixes + LAYOUT_REV 7 |
 
 ## Where to continue
 

@@ -18,8 +18,10 @@ const isQsfpCage=(c?:string)=>/^(QSFP|OSFP)/.test(c??'');
     4 = Dec 25, 2026: a breakout cable needs breakout mode on its fast port, as on real switches; Minipack with its real 8 fan trays.
     5 = Dec 25, 2026: breakout mode must match the cable: off for a cable that needs the whole port, on behind a breakout cassette.
     6 = Dec 26, 2026: GB300 compute tray gained Cu2 (OS management) and Cu3 (BlueField-3 DPU OOB) beside the BMC port.
+    7 = Dec 27, 2026: BIG-IP r2800 corrected to 4 × RJ45 + 4 × SFP28 (was 8 × SFP28 + 2 × QSFP28); SNS-3615 lost the
+    two SFP+ cages it never had (its 10G is BASE-T on LAN1–2).
     Raise it with the next port-count, port-order, connector or height correction, and gate that step on the old number. */
-export const LAYOUT_REV=6;
+export const LAYOUT_REV=7;
 
 /** Every real save without a stamp was made on the old faceplates (or, for the two day-6 models, in the few hours v36 was live),
     so it is moved without guessing; a step only holds back when the board already holds a part the old faceplate could not take. */
@@ -47,6 +49,7 @@ export function migrateLayout(j:Obj,r:Resolve):void{
  }
  if(rev<5)matchModes(j,r);
  if(rev<6)gb300TrayMgmt(j);
+ if(rev<7)for(const d of j.devices){if(!isObj(d))continue;if(d.modelKey==='f5-r2800'||d.modelKey==='cisco-sns-3615')day10Ports(j,d,r);}
  j.layoutRev=LAYOUT_REV;
 }
 /** An activity carries an initial and an answer board, and checks that name ports: the checks describe the answer, so they move with it. */
@@ -162,6 +165,28 @@ function matchModes(j:Obj,r:Resolve):void{
 function gb300TrayMgmt(j:Obj):void{
  for(const d of j.devices){if(!isObj(d)||d.modelKey!=='gb300-compute-tray')continue;
   for(const k of ['optics','opticPn','autoOptics','portProfiles'])if(isObj(d[k]))for(const p of ['Cu2','Cu3'])delete d[k][p];}
+}
+/** Day-10 (Dec 27, 2026): the BIG-IP r2800 was corrected to its real 4 × 10G/1G RJ45 (1.1–1.4) + 4 × 25/10/1G
+    SFP28 (2.1–2.4), and the SNS-3615 lost the two SFP+ cages it never had (its 10G is BASE-T on LAN1–2). Cables on
+    cages that still exist stay put; cables on removed cages are unplugged, and a note on the map says what changed.
+    F5 interface numbers are plain digits (1.1, not Ethernet1/1), so no CLI-name rename applies: settings keyed by
+    slot move with the slot, and the note tells the learner the new numbers. */
+function day10Ports(j:Obj,d:Obj,r:Resolve):void{
+ const f5=d.modelKey==='f5-r2800',gone=f5?['Fo5','Fo6','Fo7','Fo8','Fo9','Fo10']:['Fo1','Fo2'];
+ const used=(s:string)=>endsAt(j,d,s).length>0||configured(d,s)||d.disabled?.includes?.(s)||d.optics?.[s]!==undefined;
+ if(!gone.some(used))return;
+ const lost=new Set<Obj>();for(const s of gone)for(const [c] of endsAt(j,d,s))lost.add(c);
+ if(lost.size)j.cables=j.cables.filter((c:Obj)=>!lost.has(c));
+ // links the learner is still connecting by hand cannot land on a removed cage either
+ let waiting=0;
+ if(Array.isArray(j.handLinks))for(const h of j.handLinks){if(!isObj(h))continue;
+  if(Array.isArray(h.cables)){const was=h.cables.length;h.cables=(h.cables as Obj[]).filter(c=>![c?.a,c?.b].some(e=>e?.device===d.id&&gone.includes(e?.port)));waiting+=was-h.cables.length;}
+  if(Array.isArray(h.modules)){const was=h.modules.length;h.modules=(h.modules as Obj[]).filter(m=>!(m?.end?.device===d.id&&gone.includes(m?.end?.port)));waiting+=was-h.modules.length;}}
+ movePorts(j,d,r,new Map(gone.map(s=>[s,null] as [string,null])));
+ // a task that asks for a cable these cages cannot take any more could never be passed
+ if(Array.isArray(r.checks))for(const c of lost)for(const it of [...linkChecks(r,c),...pastPanels(j,d,c).flatMap(x=>linkChecks(r,x).filter(t=>t.check.up))])r.checks.splice(r.checks.indexOf(it),1);
+ const n=lost.size;
+ note(j,d,f5?'f5r2800':'sns3615',f5?`${d.name}: the BIG-IP r2800 has 4 × RJ45 (1.1–1.4) + 4 × SFP28 (2.1–2.4), not 8 × SFP28 + 2 × QSFP28. Cables on its four SFP28 cages stayed; the old 1.1–1.4 numbers now name the RJ45 ports, the SFP28 cages are 2.1–2.4.${n?` ${n} cable${n>1?'s':''} unplugged: those cages do not exist.`:''}${waiting?` ${waiting} half-connected link${waiting>1?'s':''} removed.`:''}`:`${d.name}: the SNS-3615 has no SFP+ cages (its 10G is BASE-T on LAN1–2), so its two 10G cages are gone.${n?` ${n} cable${n>1?'s':''} unplugged: a fibre optic cannot go in an RJ-45 port.`:''}${waiting?` ${waiting} half-connected link${waiting>1?'s':''} removed.`:''} Its six RJ-45, CIMC, console and settings are unchanged.`);
 }
 /** Says on the map what a migration had to change (never silently drop or move the learner's work). */
 function note(j:Obj,d:Obj,id:string,text:string):void{

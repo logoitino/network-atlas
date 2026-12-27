@@ -45,8 +45,8 @@ export const PHYSICAL:Record<string,P>={
  // Fortinet / Palo Alto / Meraki
  'fortigate-100f':{kg:3.43,d:254,ru:1,rails:'Rack ears included (2-post)'},
  'fs-148f-poe':{kg:4.68,d:310,ru:1,rails:'Rack ears included (2-post)'},
- 'fap-231f':{kg:0.98,d:210,w:210,h:57,ru:0,rails:'Ceiling / T-rail / wall kit',a:true},
- 'pa-3220':{kg:13.2,d:521,ru:2,rails:'2-post/4-post front or mid-mount brackets (included); 4-post rail kit optional',note:'PA-3220 is a 2RU appliance (3.5 in tall) — the lab panel draws it as 1U.'},
+ 'fap-231f':{kg:0.543,d:153.2,w:153.2,h:53,ru:0,rails:'Ceiling / T-rail / wall kit',a:true},
+ 'pa-3220':{kg:13.2,d:521,ru:2,rails:'2-post/4-post front or mid-mount brackets (included); 4-post rail kit optional',note:'PA-3220 is a 2RU appliance (3.5 in H × 20.53 in D × 17.34 in W per the PA-3200 datasheet).'},
  'mx68':{kg:1.12,d:178,w:284,h:27,ru:0,rails:DESK},
  'ms120-48lp':{kg:5.76,d:340,ru:1,rails:'Rack ears included (2-post)',a:true},
  // Arista
@@ -136,7 +136,7 @@ export const PHYSICAL:Record<string,P>={
  'cisco-8808':{kg:195,d:894,ru:16,rails:'4-post heavy chassis rails (mechanical lift required)',a:true},
  'polatis-7000n':{kg:18,d:480,ru:4,rails:'4-post rail kit (two-person lift)',a:true},
  'fap-ose-4u':{kg:12,d:380,ru:4,rails:'19-in / 23-in brackets',a:true},
- 'f5-r2800':{kg:10.2,d:546,ru:1,rails:'F5 4-post rack-mount rail kit included'},
+ 'f5-r2800':{kg:9.07,d:475,ru:1,rails:'F5 4-post rack-mount rail kit included'},
  'cisco-sns-3615':{kg:13.6,d:756,ru:1,rails:'Cisco UCS C220 M5 4-post slide rail kit'},
  'cradlepoint-e3000':{kg:1.98,d:160,ru:1,rails:'19-in rack-mount brackets included'},
  'mikrotik-ccr2004-16g-2s':{kg:2.9,d:210,ru:1,rails:'19-in rack-mount ears included'},

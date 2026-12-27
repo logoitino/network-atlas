@@ -848,7 +848,8 @@ function newSpec(m:string|undefined):PanelSpec|undefined{
    return rack({u:1,body:'#2f3236',bezel:'#50555a',ink:'#f2f5f6',brand:'Fortinet',model:'FortiSwitch 148F-POE',view:'Front',jacks:[...rj,...up],extras:leds(-158),fans:2,note:'48 × GE (ports 1–24 PoE/PoE+, 370 W budget; ports 25–48 data only), 4 × 10GE SFP+ (Fortinet datasheet); managed from FortiGate via FortiLink.'});
   }
   case 'fap-231f':
-   return {w:150,h:150,u:0,shape:'ap',body:'#f4f6f7',bezel:'#c8d0d4',ink:'#1f2a2f',brand:'Fortinet',model:'FortiAP 231F · Wi-Fi 6 AP',view:'Ceiling AP',jacks:[{x:-6,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'lan1 · LAN1 GbE (802.3at PoE in)'}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#3fd27c'}],note:'PoE-powered (802.3at); radios not simulated. Other rear connectors are not modeled.'};
+   // 231F quick-start guide: LAN1/PoE + LAN2 (both 1 GbE), console RJ-45, USB, DC input. Only the two LAN ports are lab ports.
+   return {w:150,h:150,u:0,shape:'ap',body:'#f4f6f7',bezel:'#c8d0d4',ink:'#1f2a2f',brand:'Fortinet',model:'FortiAP 231F · Wi-Fi 6 AP',view:'Ceiling AP',jacks:[{x:-14,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'lan1 · LAN1 GbE (802.3at PoE in)'},{x:2,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'lan2 · LAN2 GbE'}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#3fd27c'}],note:'Tri-radio Wi-Fi 6 (2×2 + scan); LAN1 is the 802.3at PoE-in port, LAN2 is data only. PoE-powered (17 W max); radios not simulated. Console, USB and DC input not modeled.'};
   case 'arista-7050cx3-32s':{
    // Real layout: status LEDs at the far left, 32 QSFP28 (odd top / even bottom), then the two SFP+ ports at the right.
    const q=grid(32,{x0:-152,y0:-15,pitch:18.2,rowGap:16,w:16,h:12,conn:'QSFP28',name:p=>`Ethernet${p}/1`});
@@ -1767,21 +1768,32 @@ function siteHardwareSpec(m:string|undefined):PanelSpec|undefined{
     note:'Unpowered 4RU MPOE fiber entrance / optical splice enclosure (OSE / FAP): terminates outside-plant trunks (3456-SMFO → 96-SMFO) as passive LC duplex pairs (Fo1↔Fo2 …).'});
   }
   case 'f5-r2800':{
-   const sfp:Jack[]=Array.from({length:8},(_,i)=>({x:-92+Math.floor(i/2)*14,y:i%2?2:-9,w:10,h:7,type:'sfp',conn:'SFP28',label:`1.${i+1} · 10/25G SFP28`,legend:`1.${i+1}`}));
-   const qsfp:Jack[]=Array.from({length:2},(_,i)=>({x:-18+i*22,y:-4,w:16,h:11,type:'qsfp',conn:'QSFP28',label:`2.${i+1} · 40/100G QSFP28`,legend:`2.${i+1}`}));
-   const svc:Jack[]=[{x:48,y:-9,w:9,h:8,type:'rj45',conn:'management',label:'mgmt · OOB management RJ-45',slot:'Mgmt0'},{x:48,y:2,w:9,h:8,type:'rj45',conn:'management',label:'Console · RJ-45'},{x:64,y:-4,w:8,h:5,type:'usb',conn:'USB',label:'USB 3.0'}];
-   return rack({u:1,body:'#1f252c',bezel:'#c8102e',ink:'#f1f5f9',brand:'F5',model:'BIG-IP r2800 · L4–L7 Load Balancer / ADC',view:'Front',jacks:[...sfp,...qsfp,...svc],
-    extras:[...ledCol(-158,-12,3,7),{kind:'module',x:-140,y:-11,w:36,h:22,fill:'#0f172a',text:'F5 LCD',label:'Front LCD status panel'}],fans:4,
-    note:'1RU F5 rSeries BIG-IP r2800 ADC (TMOS tmsh CLI): 8 × 10/25G SFP28 (1.1–1.8) + 2 × 40/100G QSFP28 (2.1–2.2), dual 850 W PSUs.'});
+   // r2000 series front (F5 platform guide): 4 × 10G/1G RJ45 (1.1–1.4), 4 × 25/10/1G SFP28 (2.1–2.4), mgmt, USB 3.0,
+   // serial console + failover, removable M.2 SSD, LCD. Rear: single 250 W AC PSU + blank (dual DC optional).
+   const rj:Jack[]=Array.from({length:4},(_,i)=>({x:-92+Math.floor(i/2)*14,y:i%2?2:-9,w:10,h:8,type:'rj45',conn:'RJ45',label:`1.${i+1} · 10G/1G RJ45`,legend:`1.${i+1}`}));
+   const sfp:Jack[]=Array.from({length:4},(_,i)=>({x:-30+Math.floor(i/2)*14,y:i%2?2:-9,w:10,h:7,type:'sfp',conn:'SFP28',label:`2.${i+1} · 25/10/1G SFP28`,legend:`2.${i+1}`}));
+   const svc:Jack[]=[{x:48,y:-9,w:9,h:8,type:'rj45',conn:'management',label:'mgmt · OOB management RJ-45',slot:'Mgmt0'},{x:48,y:2,w:9,h:8,type:'rj45',conn:'management',label:'Console · serial console (RJ-45)'},{x:62,y:2,w:9,h:8,type:'rj45',conn:'management',label:'Failover · serial failover (RJ-45)'},{x:64,y:-9,w:8,h:5,type:'usb',conn:'USB',label:'USB 3.0'}];
+   return rack({u:1,body:'#1f252c',bezel:'#c8102e',ink:'#f1f5f9',brand:'F5',model:'BIG-IP r2800 · L4–L7 Load Balancer / ADC',view:'Front',jacks:[...rj,...sfp,...svc],
+    extras:[...ledCol(-158,-12,3,7),{kind:'module',x:-140,y:-11,w:36,h:22,fill:'#0f172a',text:'F5 LCD',label:'Front LCD status panel'},{kind:'module',x:8,y:-9,w:30,h:18,fill:'#2b3035',text:'SSD',label:'M.2 SSD assembly (removable)'}],
+    // Rear (F5 r2000/r4000 platform guide): one PSU, one power blank, and the chassis ground terminal.
+    rearFull:true,rearNote:'Rear: single 250 W AC PSU + power blank and the chassis ground terminal (dual DC PSUs optional).',
+    rearJacks:[{x:110,y:-5,w:9,h:9,type:'blank',conn:'management',label:'PSU · C14 AC inlet (250 W, single + blank)'}],
+    rearExtras:[{kind:'psu',x:60,y:-15,w:44,h:30,fill:'#8d969c',text:'PSU',label:'PSU · 250 W AC (hot-swap)'},{kind:'module',x:108,y:-15,w:44,h:30,fill:'#2b3034',text:'BLANK',label:'Power blank (second PSU bay; fitted on dual-DC builds)'},{kind:'ground',x:158,y:-3,w:6,h:6,fill:'#b87333',text:'⏚',label:'Chassis ground terminal'}],
+    fans:4,
+    note:'1RU F5 rSeries BIG-IP r2800 ADC (TMOS tmsh CLI): 4 × 10G/1G RJ45 (1.1–1.4) + 4 × 25/10/1G SFP28 (2.1–2.4), single 250 W AC PSU.'});
   }
   case 'cisco-sns-3615':{
+   // Rear (SNS 3600 install guide): LAN1–2 dual 1/10G BASE-T (GE0–1, speed follows the link partner), quad 1G
+   // (GE2–5), dedicated CIMC mgmt, serial, VGA, 2 × USB 3.0, UID, 2 PSUs. No SFP+ cages: 10G is BASE-T.
    const cimc:Jack={x:-104,y:-4,w:9,h:8,type:'rj45',conn:'management',label:'CIMC · Cisco IMC OOB management RJ-45'};
-   const ge:Jack[]=Array.from({length:6},(_,i)=>({x:-86+i*13,y:-4,w:9,h:8,type:'rj45',conn:'RJ45',label:`GigabitEthernet${i} · 1GbE RADIUS/TACACS+`,legend:`GE${i}`}));
-   const te:Jack[]=Array.from({length:2},(_,i)=>({x:4+i*15,y:-4,w:10,h:7,type:'sfp',conn:'SFP+',label:`TenGigabitEthernet${i+6} · 10G SFP+`,legend:`TE${i+6}`}));
+   const lan:Jack[]=Array.from({length:2},(_,i)=>({x:-86+i*13,y:-4,w:9,h:8,type:'rj45',conn:'RJ45',rate:10,label:`GigabitEthernet${i} · 1/10G BASE-T LAN${i+1} (ISE RADIUS)`,legend:`GE${i}`}));
+   const quad:Jack[]=Array.from({length:4},(_,i)=>({x:-60+i*13,y:-4,w:9,h:8,type:'rj45',conn:'RJ45',label:`GigabitEthernet${i+2} · 1GbE (PCIe quad, ISE RADIUS)`,legend:`GE${i+2}`}));
    const con:Jack={x:42,y:-4,w:9,h:8,type:'rj45',conn:'management',label:'Console · RJ-45'};
-   return rack({u:1,...CIS,hostNamed:true,model:'SNS-3615 · Identity Services Engine (ISE 3.3)',view:'Rear I/O',jacks:[cimc,...ge,...te,con],
-    extras:[...ledCol(-118,-10,3,8),{kind:'psu',x:-166,y:-18,w:42,h:36,fill:'#8d969c',text:'PSU 1'},{kind:'psu',x:124,y:-18,w:42,h:36,fill:'#8d969c',text:'PSU 2'},{kind:'text',x:58,y:-4,w:60,h:8,text:'CISCO ISE AAA'}],fans:7,
-    note:'1RU Cisco Secure Network Server SNS-3615 running ISE 3.3 (ADE-OS CLI): dual 770 W hot-swap PSUs, CIMC + GigabitEthernet0–5 + TenGigabitEthernet6–7 for 802.1X RADIUS, MAB and TACACS+.'});
+   const usb:Jack[]=[{x:12,y:-4,w:8,h:5,type:'usb',conn:'USB',label:'USB 3.0 (1)'},{x:22,y:-4,w:8,h:5,type:'usb',conn:'USB',label:'USB 3.0 (2)'}];
+   const vga:Jack={x:-6,y:-4,w:12,h:7,type:'blank',conn:'USB',label:'VGA · DB-15 video'};
+   return rack({u:1,...CIS,hostNamed:true,model:'SNS-3615 · Identity Services Engine (ISE 3.3)',view:'Rear I/O',jacks:[cimc,...lan,...quad,vga,...usb,con],
+    extras:[...ledCol(-118,-10,3,8),{kind:'led',x:-108,y:-10,w:3,h:3,fill:'#3b82f6',label:'UID'},{kind:'button',x:-108,y:-4,w:5,h:5,fill:'#c9d1d6',label:'UID button'},{kind:'psu',x:-166,y:-18,w:42,h:36,fill:'#8d969c',text:'PSU 1'},{kind:'psu',x:124,y:-18,w:42,h:36,fill:'#8d969c',text:'PSU 2'},{kind:'text',x:58,y:-4,w:60,h:8,text:'CISCO ISE AAA'}],fans:7,
+    note:'1RU Cisco Secure Network Server SNS-3615 running ISE 3.3 (ADE-OS CLI): dual 770 W hot-swap PSUs, CIMC + GigabitEthernet0–1 (dual 1/10G BASE-T) + GigabitEthernet2–5 (quad 1G) for 802.1X RADIUS, MAB and TACACS+; serial, VGA, 2 × USB, UID.'});
   }
   case 'cradlepoint-e3000':{
    // Data sheet: 9 × GbE + 1 × 2.5GbE RJ-45 and 1 × SFP+, every one LAN/WAN switchable, all on the rear. The Cat 18 LTE modem is inside:
