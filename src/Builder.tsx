@@ -827,7 +827,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  useEffect(()=>()=>{trayObs.current?.ro.disconnect();trayObs.current=null;},[]);
  const dockSaved:{open:boolean;tab:DockTab;min?:boolean}=resume?restoredDock({open:resume.dockOpen,tab:resume.dockTab}):(()=>{let j:{open?:boolean;tab?:DockTab;v?:number}|null=null;try{j=JSON.parse(localStorage.getItem('atlas.dock.open')??'null');}catch{/* private mode */}
   /* v77: the CLI bar is pinned at the bottom from the first visit. Phones keep the full-screen CLI sheet and no bar */
-  const d=savedDock(j),r=restoredDock({open:d.open,tab:d.tab as DockTab,min:d.min});return r.min?{...r,open:typeof window==='undefined'||!window.matchMedia||window.matchMedia('(min-width: 601px)').matches}:r;})(),dockMin0=useRef(Boolean(dockSaved.min)||(dockSaved.tab==='console'&&!resume?.cliSt?.dev)); /* task 0: a dock saved on Test & tools comes back closed (the instrument isn't saved) */
+  const d=savedDock(j),r=restoredDock({open:d.open,tab:d.tab as DockTab,min:d.min});const wide=typeof window==='undefined'||!window.matchMedia||window.matchMedia('(min-width: 601px)').matches;return !wide&&(r.min||r.tab==='console'&&readCliPlace()==='bottom')?{open:false,tab:'console',min:true}:r;})(),dockMin0=useRef(Boolean(dockSaved.min)||(dockSaved.tab==='console'&&!resume?.cliSt?.dev)); /* task 0: a dock saved on Test & tools comes back closed (the instrument isn't saved) */
  const [dockOpen,setDockOpen]=useState(()=>dockSaved.open),[dockTab,setDockTab]=useState<DockTab>(()=>dockSaved.tab),[dockH,setDockH]=useState(()=>{try{const raw=Number(localStorage.getItem('atlas.dock.h')),v=!raw||raw===300?dockStartHeight(window.innerHeight):raw;/* 300 was the default before v77, saved for everyone */return Math.max(120,Math.min(v,Math.round(Math.min(window.innerHeight*.5,window.innerHeight-360))));}catch{return 300;}}); /* a saved height that no longer fits this window is clamped */
  useEffect(()=>{if(window.matchMedia?.('(max-width: 600px)').matches)return;/* a narrow window's dock is not the wide window's choice */try{localStorage.setItem('atlas.dock.open',JSON.stringify({open:dockOpen,tab:dockTab,v:2}));}catch{/* private mode */}},[dockOpen,dockTab]);
  useEffect(()=>{try{if(dockH===dockStartHeight(window.innerHeight))localStorage.removeItem('atlas.dock.h');/* the default follows the window */else localStorage.setItem('atlas.dock.h',String(Math.round(dockH)));}catch{/* private mode */}},[dockH]);
@@ -849,6 +849,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  function showCli(id:string,typing=true){putCli(id,typing);setDockTab('console');setDockOpen(true);setDockRestore(x=>x+1);if(typing)setCliFocus(n=>n+1);}
  /** "Move the CLI": bottom of the screen, or the Configure panel with a second console in the dock (the arrangement before v77) */
  function moveCli(p:CliPlace){const id=cliDevId??pick,dv=at(board,id);writeCliPlace(p);setCliPlace(p);
+  {const h=id?readHostPrompt(id):undefined;if(h)writeHostPrompt(id!,p==='side'?{...h,cmd:h.dockCmd??''}:{...h,dockCmd:h.cmd},boardGeneration());} /* a computer's half-typed line moves along */
   if(p==='side'){stowDock();if(dv){select(dv.id);setFocus({kind:'device',id:dv.id});if(cliKindOf(dv)==='host'){setLiveOpen(false);setInspTab('desktop');}else setLiveOpen(true);revealInspector();}note('The CLI opens in the panel on the right. View ▸ CLI ▸ At the bottom brings it back.');}
   else{setLiveOpen(false);const d2=at(board,pick)??dv;if(d2&&cliKindOf(d2)!=='none')showCli(d2.id);}}
  /* A plain click on a device opens its CLI: decided once the pointer is up without dragging and no second click followed, because the
@@ -899,7 +900,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const [desk,setDesk]=useState(()=>typeof window==='undefined'||!window.matchMedia||window.matchMedia('(min-width: 601px)').matches);
  useEffect(()=>{const m=window.matchMedia?.('(min-width: 601px)');if(!m)return;const f=()=>setDesk(m.matches);m.addEventListener?.('change',f);return()=>m.removeEventListener?.('change',f);},[]);
  /* a window narrowed to phone size: the CLI there is the full-screen sheet, so its bar goes, and comes back with the width (View ▸ Bottom dock still opens every tab on a phone) */
- const deskWas=useRef(desk),barAway=useRef(false);
+ const deskWas=useRef(desk),barAway=useRef(!desk&&Boolean(dockSaved.min)&&!resume);
  useEffect(()=>{if(deskWas.current===desk)return;deskWas.current=desk;if(!desk){if(dockOpen&&dockTab==='console'&&cliPlace==='bottom'){barAway.current=true;setDockOpen(false);}}else if(barAway.current){barAway.current=false;setDockOpen(true);}},[desk]); // eslint-disable-line react-hooks/exhaustive-deps
  useLayoutEffect(()=>{setWsLayerOn(Boolean(wsLayer.current));const st=wsLayer.current?.parentElement,hud=st?.querySelector<HTMLElement>(':scope > .v31-hud, :scope > .lab-hud-top');if(st&&hud){const t=hud.offsetTop+hud.offsetHeight+'px';if(st.style.getPropertyValue('--ws-top')!==t)st.style.setProperty('--ws-top',t);}});
  // the configure window remembers its floating rect per workspace view (network map / data center)
@@ -1632,7 +1633,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  /* the map's new size arrives a render later (its observer): act on it then, or the fit is computed for the box that just went away */
  const dockMoved=useRef<{fit:boolean}|null>(null),dockRoom=(sig:string)=>sig==='minimized'||sig==='docked'?sig:''; /* closed and popped out take no room */
  useEffect(()=>{if(dockSeen.current!==dockSig){const same=dockRoom(dockSeen.current)===dockRoom(dockSig);dockSeen.current=dockSig;if(same||!show2D||!board.devices.length)return;const f=lastFit.current;
-   dockMoved.current={fit:!f||Boolean(camLive.current?.glide)||Math.abs(f.zoom-cam2d.zoom)<.002&&Math.abs(f.x-cam2d.x)<2&&Math.abs(f.y-cam2d.y)<2};return;}
+   dockMoved.current={fit:!f?!resume/* back from another screen with a camera that was not a fit: the learner's */:Boolean(camLive.current?.glide)||Math.abs(f.zoom-cam2d.zoom)<.002&&Math.abs(f.x-cam2d.x)<2&&Math.abs(f.y-cam2d.y)<2};return;}
   const m=dockMoved.current;if(!m)return;dockMoved.current=null; /* no time limit: on a slow computer the new size can take seconds to arrive */
   if(m.fit)fitRef.current(undefined,{instant:true});
   else if(dockShown&&dockTab==='console'&&cliDevId)keepOnMap(cliDevId); /* the learner's own camera is kept, but the device whose CLI just opened never ends up under the panel */
@@ -1649,7 +1650,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  },[mapSize.w,mapSize.h]); // eslint-disable-line react-hooks/exhaustive-deps
  const mapW=useRef(mapSize.w);
  useEffect(()=>{const was=mapW.current;mapW.current=mapSize.w;const f=lastFit.current;if(was===mapSize.w||dockSig!=='docked'||!show2D||!f)return;
-  const t=window.setTimeout(()=>{const c=camRef.current,g=lastFit.current;if(g&&!camLive.current&&Math.abs(g.zoom-c.zoom)<.002&&Math.abs(g.x-c.x)<2&&Math.abs(g.y-c.y)<2)fitRef.current(undefined,{instant:true});},330);return()=>window.clearTimeout(t);
+  const t=window.setTimeout(()=>{const c=camRef.current,g=lastFit.current;if(g&&!camLive.current&&Math.abs(g.zoom-c.zoom)<.002&&Math.abs(g.x-c.x)<2&&Math.abs(g.y-c.y)<2)fitRef.current(undefined,{instant:true});},mapSize.w>was?0:330);return()=>window.clearTimeout(t); /* wider: Configure closed, nobody is mid-double-click */
  },[mapSize.w,dockSig]); // eslint-disable-line react-hooks/exhaustive-deps
  /* v44 QA P1-1: each workspace keeps its own 2D camera — 2D → Data Center → 2D comes back to the same viewBox (as 2D → 3D → 2D
     does); only a workspace seen for the first time, or a site just opened from the city, is fitted */
@@ -3227,6 +3228,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   // obstacles: the drawn device bodies as laid out last frame (real faceplate / far-zoom shapes); model boxes on huge boards
   const domBoxes=(():number[][]|null=>{const host=diagram.current;if(!host||board.devices.length>300)return null;const o=host.getBoundingClientRect(),out:number[][]=[];
    for(const g of host.querySelectorAll<SVGGElement>('[data-device]')){if(g.getAttribute('data-device')===sel.id)continue;const f=g.querySelector(':scope > [role=button] .faceplate, :scope > [role=button] .far-face')??g.querySelector(':scope > [role=button]');if(!f)continue;const r=f.getBoundingClientRect();if(!r.width)continue;out.push([r.left-o.left,r.top-o.top-14,r.right-o.left,r.bottom-o.top]);}
+   for(const c of document.querySelectorAll('.live-guide')){const r=c.getBoundingClientRect();if(r.width)out.push([r.left-o.left,r.top-o.top,r.right-o.left,r.bottom-o.top]);}
    return out.length?out:null;})();
   const boxes=domBoxes??board.devices.filter(d=>d.id!==sel.id).map(d=>{const [qx,qy]=toScreen(...nodeCoords(d)),ps=panelSpec(d);return [qx-ps.w/2*k,qy-ps.h/2*k-14,qx+ps.w/2*k,qy+ps.h/2*k];});
   const fsU=kScale>1.5?11*1.5/kScale:kScale<.95?Math.min(lblCap*11,11/kScale):11,scU=kScale>1.5?1.5/kScale:kScale<.95?Math.min(lblCap,1/kScale):1,nmW=(20*scU+(sel.name.length+2)*fsU*.6)*k,selBox0=[sx-w2-4,sy-h-22*k,Math.max(sx+w2+4,sx-w2+nmW),sy+h+4]; /* chassis + its name row */

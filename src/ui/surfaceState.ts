@@ -9,7 +9,7 @@ import type {Cam} from '../motion/mapCamera.ts';
 export type LiveCliSnapshot={session:CliSession;log:string;history:string[];draft:string;activePort:string};
 export type DockCliSnapshot={session:CliSession;log:string;history:string[];draft:string};
 export type DesktopAppId='ip'|'wifi'|'cmd'|'web'|'mail';
-export type HostPromptSnapshot={log:string;cmd:string;hist:string[];remotePs:string|null;
+export type HostPromptSnapshot={log:string;/** the half-typed line of the Desktop tab's prompt */cmd:string;/** …and of the one in the bottom panel */dockCmd?:string;hist:string[];remotePs:string|null;
  /** where the session is: a page waiting at --More--, and the device it is logged in to (both prompts of one computer show the same) */pager?:Pager|null;pgSes?:CliSession;remoteDev?:Device};
 export type DiagramSnapshot={base:{w:number;h:number};cam:Cam;vlan?:number;plan:boolean;grp:boolean;panel:boolean};
 export type DcFloorSnapshot={

@@ -41,9 +41,11 @@ export function GuidePanel({s,armed,onAction,onRun,onCancelCable,tight=false}:{/
  const card=useRef<HTMLElement>(null),[corner,setCorner]=useState<'br'|'bl'|'tr'>('br'),[inTheWay,setInTheWay]=useState(false),wanted=useRef(false);
  useEffect(()=>{if(!tight){setInTheWay(false);wanted.current=false;}},[tight]);
  useLayoutEffect(()=>{const el=card.current;if(!el||off)return;const host=el.parentElement?.getBoundingClientRect(),r=el.getBoundingClientRect();if(!host)return;
-  const devs=[...document.querySelectorAll('svg.builder-diagram [data-device] > [role=button], canvas')].map(x=>x.getBoundingClientRect()).filter(b=>b.width>0&&b.width<host.width*.9);
-  const cs=getComputedStyle(el),ml=parseFloat(cs.marginLeft)||0,mr=parseFloat(cs.marginRight)||0; /* a docked device tray pushes the card in by its width */
-  const at=(c:'br'|'bl'|'tr')=>{const x0=c==='bl'?host.left+12+ml:host.right-12-mr-r.width,y0=c==='tr'?host.top+60:host.bottom-50-r.height;return devs.reduce((a,b)=>a+Math.max(0,Math.min(x0+r.width,b.right)-Math.max(x0,b.left))*Math.max(0,Math.min(y0+r.height,b.bottom)-Math.max(y0,b.top)),0);};
+  const cs=getComputedStyle(el),ml=parseFloat(cs.marginLeft)||0,mr=parseFloat(cs.marginRight)||0,room=host.width-ml-mr; /* a docked device tray pushes the card in by its width */
+  /* a 3D stage: its gear is not in the page to measure. Bottom left, clear of the view cube and of the sockets that face the camera */
+  if([...document.querySelectorAll('.scene canvas')].some(c=>c.getBoundingClientRect().width>=room*.9)){if(corner!=='bl')setCorner('bl');return;}
+  const devs=[...document.querySelectorAll('svg.builder-diagram [data-device] > [role=button], canvas')].map(x=>x.getBoundingClientRect()).filter(b=>b.width>0&&b.width<room*.9);
+    const at=(c:'br'|'bl'|'tr')=>{const x0=c==='bl'?host.left+12+ml:host.right-12-mr-r.width,y0=c==='tr'?host.top+60:host.bottom-50-r.height;return devs.reduce((a,b)=>a+Math.max(0,Math.min(x0+r.width,b.right)-Math.max(x0,b.left))*Math.max(0,Math.min(y0+r.height,b.bottom)-Math.max(y0,b.top)),0);};
   const cur=at(corner);if(cur<1)return;const best=(['br','bl','tr'] as const).map(c=>[c,at(c)] as const).sort((a,b)=>a[1]-b[1])[0];if(best[1]<cur*.6)setCorner(best[0]);else if(tight&&!wanted.current)setInTheWay(true);});
  if(!open||inTheWay)return <button className={`guide-pill tone-${s.tone}`} onClick={()=>{setOpen(true);setInTheWay(false);wanted.current=true;}} aria-label="Open live guide"><span className="guide-dot"/>Guide · {s.title}</button>;
  return <section ref={card} className={`live-guide tone-${s.tone} at-${corner}`} aria-label="Live guide" aria-live="polite" style={off?{transform:`translate(${off.x}px,${off.y}px)`}:undefined} onPointerDown={e=>e.stopPropagation()}>

@@ -135,6 +135,11 @@ with sync_playwright() as p:
     for _ in range(4): q.mouse.wheel(0, 240); q.wait_for_timeout(60)  # out, so every device stays in view
     settle(q, 1200); v0 = vb(); q.keyboard.press('Control+j'); settle(q, 900); q.keyboard.press('Control+j'); settle(q, 900); assert vb() == v0, 'CLI'
     nav.get_by_role('button', name='Data Center', exact=True).click(); q.wait_for_timeout(1500); nav.get_by_role('button', name='Network Builder', exact=True).click(); settle(q, 1500); assert vb() == v0, 'Data Center'
+    # …nor after the Project Studio, which mounts the builder anew: the first click there opens the CLI and leaves the camera
+    for _ in range(3): q.mouse.move(700, 400); q.mouse.wheel(0, -300); q.wait_for_timeout(60)
+    settle(q, 1200); v0 = vb(); nav.get_by_role('button', name='Project Studio', exact=True).click(); q.wait_for_timeout(1200); nav.get_by_role('button', name='Network Builder', exact=True).click(); settle(q, 1500); assert vb() == v0, 'Project Studio'
+    n = q.evaluate("()=>{const m=document.querySelector('.map-stage').getBoundingClientRect();for(const e of document.querySelectorAll('svg.builder-diagram g.schematic-device > [role=button]')){const r=e.getBoundingClientRect();if(r.top>m.top+110&&r.bottom<m.bottom-290&&r.left>m.left+70&&r.right<m.right-20)return e.getAttribute('aria-label').slice(7)}return null}")
+    assert n, 'a device well inside the map'; body(q, n); settle(q, 1200); v1 = vb(); assert mode(q) == 'docked' and v1.split()[2:] == v0.split()[2:], ('the first click after it keeps the zoom; the map only slides to keep the device in view', n, v1, v0)
     assert not L.errors, L.errors; q.close()
     # K) saves from before v77 with a popped-out dock come back as the bar, not as an empty window over the map
     for old in ('{"open":false,"tab":"events"}', '{"open":true,"tab":"tools"}'):

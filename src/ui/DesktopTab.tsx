@@ -128,24 +128,25 @@ export function Prompt({device,run,onBoard,onEvents,linux,dock}:{dock?:{focusKey
  const saved=useRef(readHostPrompt(device.id));
  const [remotePs,setRemotePs]=useState<string|null>(()=>saved.current?.remotePs??null),ps=remotePs??ps0;
  const appl=hostOs(device)==='appliance';
- const [log,setLog]=useState(()=>saved.current?.log??(appl?`Embedded Appliance Shell (${device.name}) — type 'show ip' or 'help'\n`:linux?`Last login: lab console\n`:`Network Atlas PC Command Line 1.0\n`)),[cmd,setCmd]=useState(()=>saved.current?.cmd??''),[hist,setHist]=useState<string[]>(()=>saved.current?.hist??[]),[hi,setHi]=useState(-1);
+ const [log,setLog]=useState(()=>saved.current?.log??(appl?`Embedded Appliance Shell (${device.name}) — type 'show ip' or 'help'\n`:linux?`Last login: lab console\n`:`Network Atlas PC Command Line 1.0\n`)),[cmd,setCmd]=useState(()=>(dock?saved.current?.dockCmd:saved.current?.cmd)??''),[hist,setHist]=useState<string[]>(()=>saved.current?.hist??[]),[hi,setHi]=useState(-1);
  const [pager,setPager]=useState<Pager|null>(()=>saved.current?.pager??null),pgSes=useRef<CliSession|undefined>(saved.current?.pgSes),remoteDev=useRef<Device|undefined>(saved.current?.remoteDev),draftBeforeHist=useRef('');
  const barRef=useRef<HTMLInputElement>(null),directRef=useRef<HTMLInputElement>(null),activeTarget=useRef<'direct'|'bar'>('bar');
  const focusTermInput=()=>{const el=activeTarget.current==='direct'?(directRef.current??barRef.current):(barRef.current??directRef.current);if(el&&document.activeElement!==el)el.focus({preventScroll:true});};
+ const inDock=Boolean(dock),atPassword=useRef(false);
  const gen=useRef(boardGeneration()).current;
- useLayoutEffect(()=>{writeHostPrompt(device.id,{log,cmd,hist,remotePs,pager,pgSes:pgSes.current,remoteDev:remoteDev.current},gen);},[device.id,log,cmd,hist,remotePs,pager,gen]);
+ useLayoutEffect(()=>{const o=readHostPrompt(device.id);writeHostPrompt(device.id,{log,cmd:inDock?o?.cmd??'':cmd,dockCmd:inDock?cmd:o?.dockCmd,hist,remotePs,pager,pgSes:pgSes.current,remoteDev:remoteDev.current},gen);},[device.id,log,cmd,hist,remotePs,pager,gen,inDock]);
  const [me]=useState(()=>++promptN);
  /* One session, however many prompts show it: output, prompt, --More-- page and login travel to the other one on every change (a command,
     a page, Ctrl+C). The half-typed line does not: it belongs to the prompt it was typed in. */
  const seen=useRef({log,hist,remotePs,pager});
  useEffect(()=>{const f=(e:Event)=>{const dt=(e as CustomEvent<{device:string;from?:number}>).detail;if(dt?.device!==device.id||dt.from===me)return;const s=readHostPrompt(device.id);if(!s)return;
-   pgSes.current=s.pgSes;remoteDev.current=s.remoteDev;seen.current={log:s.log,hist:s.hist,remotePs:s.remotePs,pager:s.pager??null};setLog(s.log);setHist(s.hist);setRemotePs(s.remotePs);setPager(s.pager??null);if(dt.from===undefined)setCmd(s.cmd);};
+   pgSes.current=s.pgSes;remoteDev.current=s.remoteDev;seen.current={log:s.log,hist:s.hist,remotePs:s.remotePs,pager:s.pager??null};setLog(s.log);setHist(s.hist);setRemotePs(s.remotePs);setPager(s.pager??null);if(dt.from===undefined)setCmd(s.cmd);else if(atPassword.current)setCmd('');/* a half-typed password never turns into a visible line */};
   window.addEventListener('atlas:host-prompt',f);return()=>window.removeEventListener('atlas:host-prompt',f);},[device.id,me]);
  useEffect(()=>{const o=seen.current;if(o.log===log&&o.hist===hist&&o.remotePs===remotePs&&o.pager===pager)return;seen.current={log,hist,remotePs,pager};window.dispatchEvent(new CustomEvent('atlas:host-prompt',{detail:{device:device.id,from:me}}));},[log,hist,remotePs,pager,device.id,me]);
  const focusKey=dock?.focusKey??0;
  useEffect(()=>{if(dock&&takeFocus(focusKey))window.setTimeout(()=>focusTermInput(),0);},[focusKey]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(dock&&hist.length)dock.onUsed();},[hist.length]); // eslint-disable-line react-hooks/exhaustive-deps
- const isSecret=/^(Password|password):?$/.test(ps.trim());
+ const isSecret=/^(Password|password):?$/.test(ps.trim());atPassword.current=isSecret;
  const isLoginPrompt=isSecret||/^Username:?$/i.test(ps.trim());
  const execLine=(rawLine:string,paged=true,keepCmd=false)=>{
   const line=rawLine.trim();const prevRemote=remoteDev.current;if(!keepCmd){setCmd('');setHi(-1);draftBeforeHist.current='';}
