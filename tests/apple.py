@@ -34,6 +34,7 @@ def main():
         L.load('Campus core / access'); pg.wait_for_timeout(900)
         assert any('Check my setup' in t for t in pg.evaluate(PRIMARY))
         expect(pg.locator('.hud-status.ok')).to_have_count(1)
+        L.menu('View', 'CLI', 'Open the CLI when I click a device'); pg.wait_for_timeout(300)  # v77: off for the glide checks (a click that opens the CLI refits the map on purpose, cli-dock.py)
         # a press during a camera glide stops it at the current pose and lands on what is under the pointer
         for _ in range(6): pg.mouse.move(700, 450); pg.mouse.wheel(0, -400); pg.wait_for_timeout(60)
         pg.wait_for_timeout(900); pg.keyboard.press('Alt+0'); pg.wait_for_timeout(90)

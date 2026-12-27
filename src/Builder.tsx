@@ -1575,8 +1575,10 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const pendingGlide=useRef<Cam|null>(null),sheetSnapRef=useRef<'peek'|'half'|'full'>('half');
 
  const siteFit=useRef<{ids:string[];until:number;instant?:boolean;view:'network'|'dc';siteId?:string}|null>(null);
+ const liveMap=()=>({w:diagram.current?.clientWidth||mapSize.w,h:diagram.current?.clientHeight||mapSize.h});
  function fitMap(only?:readonly string[],opt?:{maxZoom?:number;/** land at once: the map's box itself just changed size, so there is nothing to glide from */instant?:boolean}){
   if(diagramShownRef.current&&diagramFit.current){diagramFit.current();return;}
+  const mapSize=liveMap(); /* the box as it is now: the state copy is a render behind while a panel opens */
   const arrival=siteFit.current?.view===view&&Date.now()<siteFit.current.until?siteFit.current:undefined;
   const sf=arrival?.ids;
   const keep=Array.isArray(only)&&only.length?new Set(only):sf?.length?new Set(sf):undefined;
@@ -1615,7 +1617,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
      unit per pixel, so even a single device is framed with its neighbourhood */
   const oneToOne=mapSize.w>0?effW/mapSize.w:1;
   const z=Math.max(ZMIN(),Math.min(opt?.maxZoom!==undefined?Math.min(opt.maxZoom,oneToOne):1.6,Math.min(effW/spanW,effH/spanH)));
-  const fitTo={zoom:Number(z.toFixed(3)),x:Math.round((left+maxX)/2-(BASE_W/z)/2),y:Math.round((minYf+maxY)/2-(BASE_H/z)/2)};lastFit.current=fitTo;if(siteFit.current?.instant&&sf){siteFit.current.instant=false;clearLive();setCam2d(fitTo);}else if(opt?.instant){window.cancelAnimationFrame(camTween.current);camTw.current?.cancel();camTw.current=null;clearLive();setCam2d(fitTo);window.requestAnimationFrame(()=>setTbRemeasure(x=>x+1)); /* the selection toolbar dodges the devices where they were drawn last: place it again on the new picture */}else glideCamera(fitTo);
+  const fitTo={zoom:Number(z.toFixed(3)),x:Math.round((left+maxX)/2-(BASE_W/z)/2),y:Math.round((minYf+maxY)/2-(BASE_H/z)/2)};lastFit.current=fitTo;if(siteFit.current?.instant&&sf){siteFit.current.instant=false;clearLive();setCam2d(fitTo);}else if(opt?.instant){window.cancelAnimationFrame(camTween.current);camTw.current?.cancel();camTw.current=null;clearLive();setCam2d(fitTo);}else glideCamera(fitTo);
  }
  const lastFit=useRef<Cam|null>(null);
  // v37 N14: opening / closing the bottom dock resizes the map — refit, unless the learner has moved the camera since the last fit
@@ -1624,15 +1626,17 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  useEffect(()=>{if(wsSeen.current===wsSigNow)return;wsSeen.current=wsSigNow;if(!show2D||!board.devices.length)return;const f=lastFit.current;if(f&&!(Math.abs(f.zoom-cam2d.zoom)<.002&&Math.abs(f.x-cam2d.x)<2&&Math.abs(f.y-cam2d.y)<2))return;const t=window.setTimeout(()=>fitRef.current(),140);return()=>window.clearTimeout(t);},[wsSigNow]); // eslint-disable-line react-hooks/exhaustive-deps
  const dockSig=!dockOpen?'':dockMode,dockSeen=useRef(dockSig);
  /* the map's new size arrives a render later (its observer): act on it then, or the fit is computed for the box that just went away */
- const dockMoved=useRef<{until:number;fit:boolean}|null>(null);
- useEffect(()=>{if(dockSeen.current!==dockSig){dockSeen.current=dockSig;if(!show2D||!board.devices.length)return;const f=lastFit.current;
-   dockMoved.current={until:performance.now()+1500,fit:!f||Boolean(camLive.current?.glide)||Math.abs(f.zoom-cam2d.zoom)<.002&&Math.abs(f.x-cam2d.x)<2&&Math.abs(f.y-cam2d.y)<2||dockSig==='docked'&&allSeen()};return;}
-  const m=dockMoved.current;if(!m)return;dockMoved.current=null;if(performance.now()>m.until)return;
+ const dockMoved=useRef<{fit:boolean}|null>(null),dockRoom=(sig:string)=>sig==='minimized'||sig==='docked'?sig:''; /* closed and popped out take no room */
+ useEffect(()=>{if(dockSeen.current!==dockSig){const same=dockRoom(dockSeen.current)===dockRoom(dockSig);dockSeen.current=dockSig;if(same||!show2D||!board.devices.length)return;const f=lastFit.current;
+   dockMoved.current={fit:!f||Boolean(camLive.current?.glide)||Math.abs(f.zoom-cam2d.zoom)<.002&&Math.abs(f.x-cam2d.x)<2&&Math.abs(f.y-cam2d.y)<2||dockSig==='docked'&&allSeen()};return;}
+  const m=dockMoved.current;if(!m)return;dockMoved.current=null; /* no time limit: on a slow computer the new size can take seconds to arrive */
   if(m.fit)fitRef.current(undefined,{instant:true});
   else if(dockShown&&dockTab==='console'&&cliDevId)keepOnMap(cliDevId); /* the learner's own camera is kept, but the device whose CLI just opened never ends up under the panel */
  },[dockSig,mapSize.h]); // eslint-disable-line react-hooks/exhaustive-deps
  /* with the panel open the map is wide and low: the Configure panel opening or closing beside it changes which side is the tight one, and a
     fitted map would lose its top row. Refit then too (after the double-click time), if the learner has not chosen the camera. */
+ /* the selection toolbar dodges the devices where they were drawn last: after the camera or the map's box changed, place it once more on the new picture */
+ useEffect(()=>{if(!pick||board.devices.length>300)return;const h=window.requestAnimationFrame(()=>setTbRemeasure(x=>x+1));return()=>window.cancelAnimationFrame(h);},[cam2d.x,cam2d.y,cam2d.zoom,mapSize.w,mapSize.h]); // eslint-disable-line react-hooks/exhaustive-deps
  const mapW=useRef(mapSize.w);
  useEffect(()=>{const was=mapW.current;mapW.current=mapSize.w;const f=lastFit.current;if(was===mapSize.w||dockSig!=='docked'||!show2D||!f)return;
   const t=window.setTimeout(()=>{const c=camRef.current,g=lastFit.current;if(g&&!camLive.current&&Math.abs(g.zoom-c.zoom)<.002&&Math.abs(g.x-c.x)<2&&Math.abs(g.y-c.y)<2)fitRef.current(undefined,{instant:true});},330);return()=>window.clearTimeout(t);
@@ -3215,10 +3219,12 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   const fsU=kScale>1.5?11*1.5/kScale:kScale<.95?Math.min(lblCap*11,11/kScale):11,scU=kScale>1.5?1.5/kScale:kScale<.95?Math.min(lblCap,1/kScale):1,nmW=(20*scU+(sel.name.length+2)*fsU*.6)*k,selBox0=[sx-w2-4,sy-h-22*k,Math.max(sx+w2+4,sx-w2+nmW),sy+h+4]; /* chassis + its name row */
   const selBox=(()=>{const host=diagram.current,g=host?.querySelector(`[data-device="${CSS.escape(sel.id)}"]`);const f=g?.querySelector(':scope > [role=button] .faceplate, :scope > [role=button] .far-face')??g?.querySelector(':scope > [role=button]');if(!host||!f)return selBox0;const o=host.getBoundingClientRect(),r=f.getBoundingClientRect();if(!r.width)return selBox0;
    return [Math.min(selBox0[0],r.left-o.left-4),Math.min(selBox0[1],r.top-o.top-22*k),Math.max(selBox0[2],r.right-o.left+4),Math.max(selBox0[3],r.bottom-o.top+4)];})();
-  const cover=(cx:number,t:number)=>[...boxes,selBox].reduce((a,[x0,y0,x1,y1])=>a+Math.max(0,Math.min(x1,cx+tbW/2)-Math.max(x0,cx-tbW/2))*Math.max(0,Math.min(y1,t+tbH)-Math.max(y0,t)),0)+(t<8||t+tbH>mapH-8?1e9:0);
+  /* on a phone the tool rail lies across the top of the map: the toolbar goes below it, never under it */
+  const topIn=(()=>{const r=mapW<=600?document.querySelector('main.builder .tool-rail')?.getBoundingClientRect():undefined,o=r&&diagram.current?.getBoundingClientRect();return r&&o&&r.width>r.height&&r.top<o.top+60?Math.max(8,r.bottom-o.top+6):8;})();
+  const cover=(cx:number,t:number)=>[...boxes,selBox].reduce((a,[x0,y0,x1,y1])=>a+Math.max(0,Math.min(x1,cx+tbW/2)-Math.max(x0,cx-tbW/2))*Math.max(0,Math.min(y1,t+tbH)-Math.max(y0,t)),0)+(t<topIn||t+tbH>mapH-8?1e9:0);
   // candidates: above, below, then beside the device (right / left); first with the least overlap wins
   // above / below / beside the device, then the free corners of the visible map (short maps with the dock open)
-  const cands:[number,number,boolean][]=[[clampX(sx),sy-h-60,false],[clampX(sx),sy+h+12,true],[clampX(sx+w2+tbW/2+14),sy-tbH/2,false],[clampX(sx-w2-tbW/2-14),sy-tbH/2,false],[lo,10,false],[hi,10,false],[lo,mapH-tbH-10,true],[hi,mapH-tbH-10,true]];
+  const cands:[number,number,boolean][]=[[clampX(sx),sy-h-60,false],[clampX(sx),sy+h+12,true],[clampX(sx+w2+tbW/2+14),sy-tbH/2,false],[clampX(sx-w2-tbW/2-14),sy-tbH/2,false],[lo,topIn+2,false],[hi,topIn+2,false],[lo,mapH-tbH-10,true],[hi,mapH-tbH-10,true]];
   const best=cands.map(c=>({c,v:cover(c[0],c[1])})).reduce((a,b)=>b.v<a.v-1?b:a),[cx0,y,below]=best.c;
   if(sx>40&&sx<mapSize.w-40&&sy>-h&&sy<mapSize.h+h){const host=isHost(sel),many=ports(sel).length>2&&sel.kind!=='patch'&&!host;const ip=hasIp(sel.id);
    const B=(label:string,icon:string,run:()=>void,title?:string)=><button key={label} onClick={e=>{e.stopPropagation();run();}} title={title??label} aria-label={title??label}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon}/></svg><span>{label}</span></button>;
