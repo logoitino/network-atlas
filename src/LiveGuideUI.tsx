@@ -1,7 +1,7 @@
 import {hasFacilityPanel} from './dc/devicePower';
 import {CopyButton} from './ui/CopyButton';
 import {powerProfile} from './power';
-import {useLayoutEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {at,carrier,CABLE_TYPES,ports,type Board,type CableType,type Device} from './board';
 import {deviceOnline,hasDualPsu,psuPair,psuBays} from './hardware';
 import {deviceModelLabel} from './references';
@@ -29,7 +29,7 @@ export function CommandBlock({cmds,onRun}:{cmds:GuideCommands;onRun:(c:GuideComm
 }
 
 /** Floating, non-blocking live guide for 2D and 3D. Collapses to a pill. */
-export function GuidePanel({s,armed,onAction,onRun,onCancelCable}:{s:Suggestion;armed?:string;onAction:(a:GuideAction)=>void;onRun:(c:GuideCommands)=>void;onCancelCable:()=>void}){
+export function GuidePanel({s,armed,onAction,onRun,onCancelCable,tight=false}:{/** the bottom panel is open, so the map is low: a card that cannot help covering a device waits as its pill */tight?:boolean;s:Suggestion;armed?:string;onAction:(a:GuideAction)=>void;onRun:(c:GuideCommands)=>void;onCancelCable:()=>void}){
  const [open,setOpen]=useState(true),[cmds,setCmds]=useState(false);
  // v37 DC-7: drag the card by its header to uncover what it sits on (racks, the 3D canvas); double-click the header to put it back
  const [off,setOff]=useState<{x:number;y:number}|null>(null),dragG=useRef<{sx:number;sy:number;ox:number;oy:number;id:number}|null>(null);
@@ -38,12 +38,14 @@ export function GuidePanel({s,armed,onAction,onRun,onCancelCable}:{s:Suggestion;
   let x=g.ox+e.clientX-g.sx,y=g.oy+e.clientY-g.sy;if(host&&card){const bx=card.left-(off?.x??0),by=card.top-(off?.y??0);x=Math.max(host.left-bx+4,Math.min(host.right-bx-card.width-4,x));y=Math.max(host.top-by+4,Math.min(host.bottom-by-card.height-4,y));}setOff({x,y});};
  const onHeadUp=(e:React.PointerEvent<HTMLElement>)=>{if(dragG.current?.id===e.pointerId)dragG.current=null;};
  // v37 N10: the card picks the corner that covers the fewest devices (bottom-right, bottom-left, top-right), unless dragged
- const card=useRef<HTMLElement>(null),[corner,setCorner]=useState<'br'|'bl'|'tr'>('br');
+ const card=useRef<HTMLElement>(null),[corner,setCorner]=useState<'br'|'bl'|'tr'>('br'),[inTheWay,setInTheWay]=useState(false),wanted=useRef(false);
+ useEffect(()=>{if(!tight){setInTheWay(false);wanted.current=false;}},[tight]);
  useLayoutEffect(()=>{const el=card.current;if(!el||off)return;const host=el.parentElement?.getBoundingClientRect(),r=el.getBoundingClientRect();if(!host)return;
   const devs=[...document.querySelectorAll('svg.builder-diagram [data-device] > [role=button], canvas')].map(x=>x.getBoundingClientRect()).filter(b=>b.width>0&&b.width<host.width*.9);
-  const at=(c:'br'|'bl'|'tr')=>{const x0=c==='bl'?host.left+12:host.right-12-r.width,y0=c==='tr'?host.top+60:host.bottom-50-r.height;return devs.reduce((a,b)=>a+Math.max(0,Math.min(x0+r.width,b.right)-Math.max(x0,b.left))*Math.max(0,Math.min(y0+r.height,b.bottom)-Math.max(y0,b.top)),0);};
-  const cur=at(corner);if(cur<1)return;const best=(['br','bl','tr'] as const).map(c=>[c,at(c)] as const).sort((a,b)=>a[1]-b[1])[0];if(best[1]<cur*.6)setCorner(best[0]);});
- if(!open)return <button className={`guide-pill tone-${s.tone}`} onClick={()=>setOpen(true)} aria-label="Open live guide"><span className="guide-dot"/>Guide · {s.title}</button>;
+  const cs=getComputedStyle(el),ml=parseFloat(cs.marginLeft)||0,mr=parseFloat(cs.marginRight)||0; /* a docked device tray pushes the card in by its width */
+  const at=(c:'br'|'bl'|'tr')=>{const x0=c==='bl'?host.left+12+ml:host.right-12-mr-r.width,y0=c==='tr'?host.top+60:host.bottom-50-r.height;return devs.reduce((a,b)=>a+Math.max(0,Math.min(x0+r.width,b.right)-Math.max(x0,b.left))*Math.max(0,Math.min(y0+r.height,b.bottom)-Math.max(y0,b.top)),0);};
+  const cur=at(corner);if(cur<1)return;const best=(['br','bl','tr'] as const).map(c=>[c,at(c)] as const).sort((a,b)=>a[1]-b[1])[0];if(best[1]<cur*.6)setCorner(best[0]);else if(tight&&!wanted.current)setInTheWay(true);});
+ if(!open||inTheWay)return <button className={`guide-pill tone-${s.tone}`} onClick={()=>{setOpen(true);setInTheWay(false);wanted.current=true;}} aria-label="Open live guide"><span className="guide-dot"/>Guide · {s.title}</button>;
  return <section ref={card} className={`live-guide tone-${s.tone} at-${corner}`} aria-label="Live guide" aria-live="polite" style={off?{transform:`translate(${off.x}px,${off.y}px)`}:undefined} onPointerDown={e=>e.stopPropagation()}>
   <header className="guide-drag" title="Drag to move · double-click to dock" onPointerDown={onHeadDown} onPointerMove={onHeadMove} onPointerUp={onHeadUp} onPointerCancel={onHeadUp} onDoubleClick={()=>setOff(null)}><span className="guide-dot"/><strong>{armed??s.title}</strong><button className="guide-min" aria-label="Minimize live guide" onClick={()=>setOpen(false)}>–</button></header>
   {armed?<><p>Click or drop on a highlighted port to finish. Ports that can't take this cable are dimmed; the right optic is seated for you.</p><div className="guide-actions"><button onClick={onCancelCable}>Cancel cable (Esc)</button></div></>:<>
