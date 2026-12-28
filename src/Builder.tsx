@@ -401,7 +401,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const logicVersion=useLogicVersion(board);
  const linkedSig=useMemo(()=>{const m=new Map<string,string>();for(const c of board.cables)for(const e of [c.a,c.b])m.set(e.device,(m.get(e.device)??'|')+e.port+'|');return m;},[board.cables]);
  const mapBoard=useMemo(()=>dragPos?{...board,devices:board.devices.map(d=>{const q=dragPos.get(d.id);return q?{...d,x:q.x,y:q.y}:d;})}:board,[board,dragPos]);
- const [,setTbRemeasure]=useState(0);
+ const [,setTbRemeasure]=useState(0),guideWanted=useRef(false),willOpen=useRef<(id:string)=>boolean>(()=>false);
  const undoKind=useRef<'delete'|'replace'>(resume?.undoKind??'delete'),denseHint=useRef(false),selTbW=useRef(0),guideAssist=useRef<{assistedSteps:number;totalSteps:number;verified?:boolean}|undefined>(resume?.guideAssist??undefined),cordActive=useRef(false),refocusToggle=useRef(false),undoAfter=useRef<Board|null>(resume?.undoAfter??null),hoverIntent=useRef(0),portIntent=useRef(0),dragRaf=useRef(0),dragPt=useRef<{cx:number;cy:number}|null>(null),prevLogic=useRef(-1),cabCache=useRef(new Map<string,{c:Cable;a?:Device;b?:Device;cj?:string;aj?:string;bj?:string;lanes:unknown;obs:unknown;k:string;el:ReactNode}>());
  const live=useRef<LiveDeps>(null as unknown as LiveDeps),devCache=useRef(new Map<string,{dev:Device;gk:string;el:ReactNode}>());
  const guideKey=useRef('[]'),guideLayer=useRef<SVGGElement>(null);
@@ -1053,7 +1053,8 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  useEffect(()=>()=>window.clearTimeout(hoverTimer.current),[]);
  useEffect(()=>{
   const el=diagram.current;if(!el)return;
-  const sync=()=>setMapSize({w:el.clientWidth||1100,h:el.clientHeight||520});
+  /* a panel beside the map closed: the wider map is drawn and fitted in this same frame, or its top devices are off it for a moment */
+  let wasW=0;const sync=()=>{const w=el.clientWidth||1100,h=el.clientHeight||520,wide=wasW>0&&w-wasW>120;wasW=w;if(wide)flushSync(()=>setMapSize({w,h}));else setMapSize({w,h});};
   const ro=new ResizeObserver(sync);ro.observe(el);sync();
   return()=>ro.disconnect();
  },[viewProp,net3d,three,chassisOpen,tools,dcFloor]);
@@ -1143,7 +1144,13 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   if(card){const k=card.title.replace(/[\w.-]*\d[\w./-]*/g,'#');const seen=teachSeen.current.get(k)??0;if(seen>=2)return;teachSeen.current.set(k,seen+1);teachN.current++;setTeach({card,n:teachN.current,quiz:teachN.current>3&&shouldQuiz(level,teachN.current)});}},[board]);
  /** Undo/redo of a pure move (drag, tidy, align) glides the gear back instead of jumping; anything else swaps at once. */
  const gliding=useRef(false),glideTw=useRef<Tween|null>(null);
+ /** Undo or redo that swaps one lab for another: a camera set on the other lab's map says nothing about this one, so it is fitted. */
+ const swapFit=useRef(false);
+ /** most of either board is not on the other: another lab. Gear moved, renamed, deleted or added, however much, is a step and leaves the camera. */
+ const otherLab=(from:Board,to:Board)=>{if(!from.devices.length){const c=camRef.current;return to.devices.length>0&&c.zoom===1&&!c.x&&!c.y;}/* back from New workspace, which put the camera at its start; an emptied map kept its own */const now=new Map(from.devices.map(d=>[d.id,d])),kept=to.devices.filter(d=>{const f=now.get(d.id);return Boolean(f&&f.name===d.name&&f.kind===d.kind&&Math.abs(f.x-d.x)<1&&Math.abs(f.y-d.y)<1);}).length*2;return kept<to.devices.length&&kept<from.devices.length&&to.devices.some(d=>now.get(d.id)?.kind!==d.kind)/* a small board that only moved has all its gear */;};
+ useEffect(()=>{if(!swapFit.current)return;swapFit.current=false;if(show2D&&board.devices.length)fitRef.current(undefined,{instant:true});},[board]); // eslint-disable-line react-hooks/exhaustive-deps
  function swapBoard(target:Board){const h=hist.current,from=board;glideTw.current?.cancel();
+  swapFit.current=otherLab(from,target);
   const strip=(b:Board)=>JSON.stringify({...b,devices:b.devices.map(d=>({...d,x:0,y:0}))});
   const moveOnly=view==='network'&&from.devices.length===target.devices.length&&from.devices.every((d,i)=>target.devices[i]?.id===d.id)&&from.devices.some((d,i)=>d.x!==target.devices[i].x||d.y!==target.devices[i].y)&&from.devices.length<=120&&strip(from)===strip(target);
   if(!moveOnly||motionReduced()){h.skip=true;setBoard(target);return;}
@@ -1157,7 +1164,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const jumpHistory=(kind:'past'|'future',i:number)=>{const h=hist.current;let cur=board,last='';
   if(kind==='past')while(h.past.length>i){const e=h.past.pop()!;h.future.push({b:cur,label:e.label,t:Date.now()});cur=e.b;last=e.label;}
   else while(h.future.length>i){const e=h.future.pop()!;h.past.push({b:cur,label:e.label,t:Date.now()});cur=e.b;last=e.label;}
-  if(cur===board)return;h.skip=true;setBoard(cur);setHistTick(x=>x+1);note(kind==='past'?`Went back to before: ${last||'change'}`:`Redid up to: ${last||'change'}`);};
+  if(cur===board)return;h.skip=true;swapFit.current=otherLab(board,cur);setBoard(cur);setHistTick(x=>x+1);note(kind==='past'?`Went back to before: ${last||'change'}`:`Redid up to: ${last||'change'}`);};
  void histTick;
  function update(next0:Board,message?:string,keepPath=false,replacing=false){
   setMoveUndo(null); // any other edit: "Undo move" would undo that edit instead
@@ -1363,7 +1370,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   if([...target].every(([id,t])=>{const d=at(board,id);return !d||Math.round(d.x)===Math.round(t[0])&&Math.round(d.y)===Math.round(t[1]);})){if(!quiet)note('Already tidy — nothing moved.');return;}
   setLayoutUndo(board);
   const start=new Map(board.devices.map(v=>[v.id,[v.x,v.y] as [number,number]]));
-  const apply=(t:number)=>setBoard(old=>({...old,devices:old.devices.map(v=>{const to=target.get(v.id),from=start.get(v.id);if(!to||!from)return v;return {...v,x:Math.round(from[0]+(to[0]-from[0])*t),y:Math.round(from[1]+(to[1]-from[1])*t)};})}));
+  const apply=(t:number)=>{if(quiet)hist.current.skip=true;/* part of loading the lab, not a step of its own: one Undo goes back to the board before */setBoard(old=>({...old,devices:old.devices.map(v=>{const to=target.get(v.id),from=start.get(v.id);if(!to||!from)return v;return {...v,x:Math.round(from[0]+(to[0]-from[0])*t),y:Math.round(from[1]+(to[1]-from[1])*t)};})}));};
   window.cancelAnimationFrame(tween.current);layoutTw.current?.cancel();
   // Shared motion library glide, transform-only (v32): the groups slide on their own layer, the board is written once at the end.
   const a=new Map<string,{x:number;y:number}>(),z=new Map<string,{x:number;y:number}>();
@@ -1573,7 +1580,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const rackSlot=useMemo(()=>{const o=rackLay?.order;return board.racks.map((r,i)=>{const k=o?o.indexOf(r.id):-1;return k<0?i:k;});},[rackLay,board.racks]);
  const rackX=(i:number)=>60+(rackSlot[i]??i)*(RACK_W+RACK_GAP);
  const rackTitle=(id:string)=>rackLay?.racks.get(id)?.label??rackLabel(board,id);
- const ZMIN=()=>view==='dc'?.06:board.devices.length>120&&board.devices.length<=400?.07:.16,ZMAX=6; /* v76: a map of a few hundred devices has to fit the screen too; beyond that, showing every device at once costs seconds (map-labels.py, bigworld.py) */
+ const ZMIN=()=>view==='dc'?.06:board.devices.length<=400?.07:.16,ZMAX=6; /* v76, v77.2: a map of up to a few hundred devices has to fit the screen (a rack drawn as one tall column does not at .16); beyond that, showing every device at once costs seconds (map-labels.py, bigworld.py) */
  /** zoom buttons / keys: centre-anchored, a 180 ms ease on the compositor layer, one commit */
  function zoomMap(factor:number){if(diagramShownRef.current){cameraApi.current?.zoom(factor);return;}const b=camBox(),target=camLive.current?.glide&&camTw.current?pendingGlide.current??camNow():camNow();
   const to=zoomAt(target,b,factor,b.W/2,b.H/2,ZMIN(),ZMAX);pendingGlide.current=to;glideCamera(to,180);}
@@ -1598,13 +1605,25 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
    for(const f of siteFramesRef.current)if(f.empty)boxes.push([f.bounds.x0-24,f.bounds.y0-24,f.bounds.x1+24,f.bounds.y1+24]);
   }
   if(!boxes.length){glideCamera({x:0,y:0,zoom:1});return;}
+  /* v77.2: names keep their size on screen, so in map units they grow as the map zooms out: a first pass gives the zoom, the next ones make room for
+     the names at that zoom (the two ISP routers of the Dual ISP lab lost theirs above the edge) */
+  const named=view==='network'&&!emptyTarget?board.devices.filter(v=>!keep||keep.has(v.id)):[],stacked=new Set(board.devices.flatMap(v=>v.stackOn?[v.id,v.stackOn]:[])),body=boxes.slice(),
+   chars=(v:Device)=>{const p=plannedNameOf(v);return v.name.length+(p&&p!==v.name?p.length+3:0)+(stacked.has(v.id)?12/* · stack 1/2 */:0);};
+  let fitTo:Cam={x:0,y:0,zoom:1},railGap=0;
+  for(let pass=0;pass<(named.length?5:1);pass++){
+  if(pass){const k=Math.min(mapSize.w*fitTo.zoom/BASE_W,mapSize.h*fitTo.zoom/BASE_H),sc=k>1.5?1.5/k:k<.95?Math.min(mapSize.w<=600?3.6:2.7,1/k):1;
+   boxes.length=0;boxes.push(...body);
+   for(const v of named){const [x,y]=nodeCoords(v),s=panelSpec(v),[kx,ky]=devScale2(v),w=s.w*kx,h=s.h*ky,low=labelPlace.get(v.id)==='bottom';boxes.push([x-w/2,low?y:y-h/2-12-29*sc/* its line, and one more: a name a cable crosses moves up a line */,x-w/2+(24+chars(v)*6.6)*sc,low?y+h/2+8+15*sc:y]);}}
   const minX=Math.min(...boxes.map(b=>b[0])),minY=Math.min(...boxes.map(b=>b[1])),maxX0=Math.max(...boxes.map(b=>b[2])),maxY0=Math.max(...boxes.map(b=>b[3]));
   // Keep gear clear of the tool rail and, when the build guide is docked on the left, of the guide too.
   // v37 UX-14: on a phone the guide is a bottom sheet — no left inset; fit above the sheet instead
   const phone=mapSize.w<=600,sheetUp=phone&&Boolean(buildGuide||howto||careerOpen||failOpen||plannerOpen);
   const leftInset=0,padL=leftInset&&mapSize.w>leftInset+300?(maxX0-minX)*leftInset/(mapSize.w-leftInset):0;
   const railPx=!phone&&!leftInset&&view==='dc'?64:0,padRail=railPx&&mapSize.w>railPx+300?(maxX0-minX)*railPx/(mapSize.w-railPx):0; /* v37 N4: keep rack A01 clear of the tool rail */
-  const left=minX-(show2D?60:30)-padL-padRail;
+  /* the network map: gear at the far left never lies under the tool rail (only a wide lab comes that close) */
+  if(pass&&view==='network'){const k=Math.min(mapSize.w*fitTo.zoom/BASE_W,mapSize.h*fitTo.zoom/BASE_H),r=document.querySelector('main.builder .tool-rail')?.getBoundingClientRect(),o=diagram.current?.getBoundingClientRect(),
+    edge=r&&o&&r.height>r.width&&r.left<o.left+60?r.right-o.left+8:0;if(edge&&(railGap||mapSize.w/2+(minX-fitTo.x-BASE_W/fitTo.zoom/2)*k<edge))railGap=Math.max(railGap,edge/k);}
+  const left=minX-Math.max(railGap,show2D?60:30)-padL-padRail;
   const minYf=minY-(phone?(maxY0-minY)*.22+24:dockShown?30:16)-(keep&&keep.size>1&&!phone?(maxY0-minY)*64/Math.max(200,mapSize.h-64)+24:0) /* v48 QA P2-2: room for the selection bar (≈64 px on screen) above the framed group's name plates */; // phone: the tool rail sits over the top strip · v46 QA P2-15: a framed group gets room for the selection bar above it
   // Keep gear clear of floating panels on the right and the legend/guide at the bottom.
   /* v48: a docked Mission Guide (or any right dock) is measured, so framed gear lands in the map area you can actually see */
@@ -1622,7 +1641,9 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
      unit per pixel, so even a single device is framed with its neighbourhood */
   const oneToOne=mapSize.w>0?effW/mapSize.w:1;
   const z=Math.max(ZMIN(),Math.min(opt?.maxZoom!==undefined?Math.min(opt.maxZoom,oneToOne):1.6,Math.min(effW/spanW,effH/spanH)));
-  const fitTo={zoom:Number(z.toFixed(3)),x:Math.round((left+maxX)/2-(BASE_W/z)/2),y:Math.round((minYf+maxY)/2-(BASE_H/z)/2)};lastFit.current=fitTo;if(siteFit.current?.instant&&sf){siteFit.current.instant=false;clearLive();setCam2d(fitTo);}else if(opt?.instant){window.cancelAnimationFrame(camTween.current);camTw.current?.cancel();camTw.current=null;clearLive();setCam2d(fitTo);}else glideCamera(fitTo);
+  const next={zoom:Number(z.toFixed(3)),x:Math.round((left+maxX)/2-(BASE_W/z)/2),y:Math.round((minYf+maxY)/2-(BASE_H/z)/2)},same=next.zoom===fitTo.zoom&&next.x===fitTo.x&&next.y===fitTo.y;fitTo=next;if(same)break;
+  }
+  lastFit.current=fitTo;if(siteFit.current?.instant&&sf){siteFit.current.instant=false;clearLive();setCam2d(fitTo);}else if(opt?.instant){window.cancelAnimationFrame(camTween.current);camTw.current?.cancel();camTw.current=null;clearLive();setCam2d(fitTo);}else glideCamera(fitTo);
  }
  const lastFit=useRef<Cam|null>(null);
  // v37 N14: opening / closing the bottom dock resizes the map — refit, unless the learner has moved the camera since the last fit
@@ -1648,10 +1669,15 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  useEffect(()=>{const f=camWasFit.current,el=diagram.current;if(!f||!show2D||!el||mapSize.w!==el.clientWidth||mapSize.h!==el.clientHeight)return;camWasFit.current=null;
   if(Math.abs(f.w-mapSize.w)>2||Math.abs(f.h-mapSize.h)>2)fitRef.current(undefined,{instant:true});else lastFit.current=camRef.current;
  },[mapSize.w,mapSize.h]); // eslint-disable-line react-hooks/exhaustive-deps
- const mapW=useRef(mapSize.w);
- useEffect(()=>{const was=mapW.current;mapW.current=mapSize.w;const f=lastFit.current;if(was===mapSize.w||dockSig!=='docked'||!show2D||!f)return;
-  const t=window.setTimeout(()=>{const c=camRef.current,g=lastFit.current;if(g&&!camLive.current&&Math.abs(g.zoom-c.zoom)<.002&&Math.abs(g.x-c.x)<2&&Math.abs(g.y-c.y)<2)fitRef.current(undefined,{instant:true});},mapSize.w>was?0:330);return()=>window.clearTimeout(t); /* wider: Configure closed, nobody is mid-double-click */
- },[mapSize.w,dockSig]); // eslint-disable-line react-hooks/exhaustive-deps
+ const mapW=useRef(mapSize.w),mapH=useRef(mapSize.h);
+ /* wider (Configure closed): in the same paint, or the top device is off the map for a moment. Narrower: after the time a double-click takes. */
+ useLayoutEffect(()=>{const was=mapW.current,low=mapH.current!==mapSize.h;mapW.current=mapSize.w;mapH.current=mapSize.h;const f=lastFit.current;if(was===mapSize.w&&!low/* …or the bottom panel was dragged taller */||dockSig!=='docked'||!show2D||!f)return;
+  const go=()=>{const c=camRef.current,g=lastFit.current;if(g&&!camLive.current&&Math.abs(g.zoom-c.zoom)<.002&&Math.abs(g.x-c.x)<2&&Math.abs(g.y-c.y)<2)fitRef.current(undefined,{instant:true});};
+  if(mapSize.w>was){go();return;}const t=window.setTimeout(go,330);return()=>window.clearTimeout(t);
+ },[mapSize.w,mapSize.h,dockSig]); // eslint-disable-line react-hooks/exhaustive-deps
+ /* while the panels around the map open or close, the selection toolbar would hop from spot to spot: it shows again once the map stands still */
+ const [tbHold,setTbHold]=useState(false),opensSoon=Boolean(pick)&&!dockShown&&willOpen.current(pick)/* the click that selects also opens the CLI */,tbSeen=useRef(`${mapSize.w}x${mapSize.h}`);
+ useLayoutEffect(()=>{const k=`${mapSize.w}x${mapSize.h}${opensSoon?'+':''}`;if(tbSeen.current===k)return;const narrower=mapSize.w<parseInt(tbSeen.current);tbSeen.current=k;setTbHold(true);const t=window.setTimeout(()=>setTbHold(false),narrower||opensSoon?420/* the refit after a narrower map waits for a double-click */:180);return()=>window.clearTimeout(t);},[mapSize.w,mapSize.h,opensSoon]);
  /* v44 QA P1-1: each workspace keeps its own 2D camera — 2D → Data Center → 2D comes back to the same viewBox (as 2D → 3D → 2D
     does); only a workspace seen for the first time, or a site just opened from the city, is fitted */
  const viewCams=useRef(resume?.viewCams??new Map<string,{x:number;y:number;zoom:number}>()),camView=useRef(view);
@@ -2294,7 +2320,9 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const toScreen=(sx:number,sy:number):[number,number]=>{const k=Math.min(mapSize.w/vw,mapSize.h/vh),ox=(mapSize.w-vw*k)/2,oy=(mapSize.h-vh*k)/2;return [ox+(sx-cam2d.x)*k,oy+(sy-cam2d.y)*k];};
  const focusDevice=focus?at(board,focus.kind==='device'?focus.id:focus.device):undefined;
  /* v77: the CLI at the bottom follows the selection while it is open, and a plain click on a device opens it (armCli) */
- cliFire.current=id=>{if(pick!==id||!clickOpensCli({place:cliPlace,onClick:cliClick,dockable:cliBottom&&!chassisOpen&&!worldMode,kind:cliKindOf(at(board,id)),dockOpen,dockShown,dockTab,tool:toolMode,busy:connecting||Boolean(pendingCable||heldOptic||ctx||diagramWiring)||autoCable!==undefined,simulating:simMode==='simulation',multi:multi.length}))return;
+ const clickOpens=(id:string)=>clickOpensCli({place:cliPlace,onClick:cliClick,dockable:cliBottom&&!chassisOpen&&!worldMode,kind:cliKindOf(at(board,id)),dockOpen,dockShown,dockTab,tool:toolMode,busy:connecting||Boolean(pendingCable||heldOptic||ctx||diagramWiring)||autoCable!==undefined,simulating:simMode==='simulation',multi:multi.length});
+ willOpen.current=clickOpens;
+ cliFire.current=id=>{if(pick!==id||!clickOpens(id))return;
   if(!(dockShown&&cliDevId===id))showCli(id,false);};
  useEffect(()=>{if(!cliBottom||!dockShown||dockTab!=='console'||!pick||pick===cliDevId||cliKindOf(at(board,pick))==='none')return;putCli(pick,false);},[pick,dockShown,dockTab,cliBottom]); // eslint-disable-line react-hooks/exhaustive-deps
  /* "Working on" links: which open panel acts on which device (one accent per panel kind, shown on the map and in the panel) */
@@ -2494,6 +2522,8 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const placeItems:MenuItem[]=[...PLACES.map(p=>({label:p.title,run:()=>openPlace(p.id)}) as MenuItem),...(board.place&&placeUi!=='open'?['-' as MenuItem,{label:`Show the guide for ${placeSpec(board.place.id)?.site.name??'this place'}`,run:()=>setPlaceUi('open')} as MenuItem]:[])];
  const openPlaceRef=useRef(openPlace);openPlaceRef.current=openPlace;
  useEffect(()=>{const f=(e:Event)=>openPlaceRef.current((e as CustomEvent<PlaceId>).detail);window.addEventListener('atlas:place',f);return()=>window.removeEventListener('atlas:place',f);},[]);
+ /** the small sample boards: drawn where they were made, and fitted like the labs */
+ function loadSample(b:Board,message:string){swapFit.current=true;replace(unoverlap(b),message);}
  function loadLab(id:string){const l=LAB_PRESETS.find(x=>x.id===id);if(!l)return;if(l.place){openPlace(l.place);return;} /* v37 UX-21: a built-in lab can always be reloaded — edits are "modified", not "not exported" */const msg=view==='dc'?l.message.replace(/\s*The racks are in Data Center → Rack elevation\./,''):l.message; /* already there */tidyNext.current=view==='network'&&!l.keepLayout;if((l.keepLayout&&view==='network')||view==='dc')window.setTimeout(()=>fitRef.current(),120); /* DC elevation: fit every rack on load */replace(l.make(),msg+(board.devices.length?' Ctrl+Z (or File ▸ Restore previous workspace) brings back your previous workspace.':''));setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();stockLab.current=true;}
  boardRef.current=board;
  const poseStore=useRef(createStore<Scene3dPose|null>(null)).current,drag3d=useRef(createStore<number|null>(null)).current;
@@ -3021,10 +3051,10 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const cableItems:MenuItem[]=[{label:'Automatic (picks the right cable)',checked:autoCable!==undefined,run:()=>{setPendingCable(null);setAutoCable(autoCable===undefined?null:undefined);}},...trayItems.map(it=>({label:it.label,checked:pendingCable?.type===it.type,run:()=>{setAutoCable(undefined);setPendingCable({type:it.type,from:null});setCablePt(null);note(`Holding ${it.label}: click a highlighted port, then the far-end port.`);}}))];
  const labItems:MenuItem[]=[...LAB_PRESETS.filter(l=>!l.place).map(l=>({label:l.label,run:()=>loadLab(l.id)}) as MenuItem),'-',
   // v31: the starter labs were only reachable inside the (now closed-by-default) tools panel — every function is in the top menu
-  {label:'Sample: laptop + server',run:()=>replace(unoverlap(starter()),'Sample loaded. The laptop and rack server share a switch.')},
-  {label:'VLAN trunk challenge',run:()=>replace(unoverlap(trunkStarter()),'Loaded a two-switch trunk lab with a fault. Check the path from the workstation to the server.')},
-  {label:'Optics & PSU lab',run:()=>replace(unoverlap(opticsStarter()),'Loaded two racked switches with an optical mismatch and unseated PSU. Inspect in 3D or Path check.')},
-  {label:'Stacked lab & rack',run:()=>replace(unoverlap(stackStarter()),'Loaded a 3-switch stack and 2-server stack across Network Builder and Data Center.')}];
+  {label:'Sample: laptop + server',run:()=>loadSample(starter(),'Sample loaded. The laptop and rack server share a switch.')},
+  {label:'VLAN trunk challenge',run:()=>loadSample(trunkStarter(),'Loaded a two-switch trunk lab with a fault. Check the path from the workstation to the server.')},
+  {label:'Optics & PSU lab',run:()=>loadSample(opticsStarter(),'Loaded two racked switches with an optical mismatch and unseated PSU. Inspect in 3D or Path check.')},
+  {label:'Stacked lab & rack',run:()=>loadSample(stackStarter(),'Loaded a 3-switch stack and 2-server stack across Network Builder and Data Center.')}];
  const menus:Menu[]=[
   // v34 IA (§3): File · Edit · View · Insert · Simulate · Analyse · Labs · Learn — each action lives in exactly one menu
   {label:'File',items:[{label:'New workspace',run:()=>{setProjectId(undefined);setProjectName('My Network');setProjectNotes('');replace(blank(),'New empty workspace. Ctrl+Z brings back the previous one.','new');}},{label:'New project… (Project Studio)',run:()=>{dismissToolboxes('project');newProject();onNavigate?.('studio');}},'-',
@@ -3245,10 +3275,10 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   // candidates: above, below, then beside the device (right / left); first with the least overlap wins
   // above / below / beside the device, then the free corners of the visible map (short maps with the dock open)
   const cands:[number,number,boolean][]=[[clampX(sx),sy-h-60,false],[clampX(sx),sy+h+12,true],[clampX(sx+w2+tbW/2+14),sy-tbH/2,false],[clampX(sx-w2-tbW/2-14),sy-tbH/2,false],[lo,topIn+2,false],[hi,topIn+2,false],[lo,mapH-tbH-10,true],[hi,mapH-tbH-10,true]];
-  const best=cands.map(c=>({c,v:cover(c[0],c[1])})).reduce((a,b)=>b.v<a.v-1?b:a),[cx0,y,below]=best.c;
+  const best=cands.map(c=>({c,v:cover(c[0],c[1])})).reduce((a,b)=>b.v<a.v-1?b:a),phoneCard=mapW<=600&&Boolean(document.querySelector('.scene > .live-guide.over-bar')),[cx0,y,below]=phoneCard?[clampX(mapW/2),mapH-tbH-10,true] as [number,number,boolean]/* the learner opened the guide: it stands above the toolbar */:best.c;
   if(sx>40&&sx<mapSize.w-40&&sy>-h&&sy<mapSize.h+h){const host=isHost(sel),many=ports(sel).length>2&&sel.kind!=='patch'&&!host;const ip=hasIp(sel.id);
    const B=(label:string,icon:string,run:()=>void,title?:string)=><button key={label} onClick={e=>{e.stopPropagation();run();}} title={title??label} aria-label={title??label}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon}/></svg><span>{label}</span></button>;
-   selToolbar=<div ref={el=>{if(el){const w=el.offsetWidth;if(w&&Math.abs(w-selTbW.current)>4){selTbW.current=w;window.requestAnimationFrame(()=>setTbRemeasure(x=>x+1)); /* re-place with the real width (toolbars differ by device kind) */}}}} className={`sel-toolbar${below?' below':''}${hoverDev&&hoverDev!==sel.id?' dim':''}`} style={{left:cx0,top:y}} role="toolbar" aria-label={`${sel.name} quick actions`} onPointerDown={e=>e.stopPropagation()}>
+   selToolbar=<div ref={el=>{if(el){const w=el.offsetWidth;if(w&&Math.abs(w-selTbW.current)>4){selTbW.current=w;window.requestAnimationFrame(()=>setTbRemeasure(x=>x+1)); /* re-place with the real width (toolbars differ by device kind) */}}}} className={`sel-toolbar${tbHold?' is-held':''}${below?' below':''}${hoverDev&&hoverDev!==sel.id?' dim':''}`} style={{left:cx0,top:y}} role="toolbar" aria-label={`${sel.name} quick actions`} onPointerDown={e=>e.stopPropagation()}>
     {B(hasFacilityPanel(sel)?'Facility':'Configure','M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4',()=>{revealInspector();setFocus({kind:'device',id:sel.id});setLiveOpen(false);setInspTab('config');},hasFacilityPanel(sel)?`Facility panel for ${sel.name} (setpoints, monitoring, supply, alarms)`:`Configure ${sel.name}`)}
     {!noNetCfg(sel)&&(host?B('Desktop','M3 5h18v11H3zM8 20h8M12 16v4',()=>{revealInspector();setFocus({kind:'device',id:sel.id});setLiveOpen(false);setInspTab('desktop');},'Open the desktop (IP settings, command prompt, browser)'):B('CLI','M4 6l5 5-5 5M11 17h9',()=>openCLI(sel.id),`Open ${sel.name} CLI`))}
     {sel.kind==='server'&&!noNetCfg(sel)&&B('Services','M4 5h16v4H4zM4 11h16v4H4zM4 17h16v3H4zM7 7h.01M7 13h.01',()=>{revealInspector();setFocus({kind:'device',id:sel.id});setLiveOpen(false);setInspTab('config');setSvcNonce(n=>n+1);},'Open the server services (HTTP, DHCP, DNS, TFTP/FTP, AAA, e-mail…)')}
@@ -3358,7 +3388,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
    onExercise={()=>{setWelcome(null);openExercisePanel();}}
    onNext={()=>{setWelcome(null);if(recEx)startExercise(recEx);}}/>;})():null;
  // One guidance surface at a time: first-use coach mark > teaching message > Live guide.
- const guide=!chassisOpen&&!floorMode&&!buildGuide&&!careerOpen&&learnHost!=='academy'&&!missionRef&&!(calm&&!board.devices.length&&view==='network')&&/* calm: the empty state already says it *//* v43: no live hints that give the ticket away */!dndCoach&&!teach&&!swapJob&&!walk&&portSel.length<2&&!(focus&&!(exState&&guideOpen)&&level!=='expert'&&allAdvice.some(a=>a.target.device===('id' in focus?focus.id:focus.device)&&!adviceDone.has(a.id)))&&!(quiet&&!pendingCable)&&<GuidePanel tight={dockShown&&dockMode==='docked'||!desk&&Boolean(pick)} s={suggestion} armed={pendingCable?`Holding ${CABLE_TYPES[pendingCable.type].label}${pendingCable.from?` from ${endpointLabel(board,pendingCable.from)}`:''}`:undefined} onAction={runAction} onRun={runCommands} onCancelCable={()=>{setPendingCable(null);setCablePt(null);}}/>;
+ const guide=!chassisOpen&&!floorMode&&!buildGuide&&!careerOpen&&learnHost!=='academy'&&!missionRef&&!(calm&&!board.devices.length&&view==='network')&&/* calm: the empty state already says it *//* v43: no live hints that give the ticket away */!dndCoach&&!teach&&!swapJob&&!walk&&portSel.length<2&&!(focus&&!(exState&&guideOpen)&&level!=='expert'&&allAdvice.some(a=>a.target.device===('id' in focus?focus.id:focus.device)&&!adviceDone.has(a.id)))&&!(quiet&&!pendingCable)&&<GuidePanel tight={dockShown&&dockMode==='docked'||!desk&&Boolean(pick)} phoneBar={!desk&&Boolean(pick)} wanted={guideWanted} onMoved={()=>setTbRemeasure(x=>x+1)} s={suggestion} armed={pendingCable?`Holding ${CABLE_TYPES[pendingCable.type].label}${pendingCable.from?` from ${endpointLabel(board,pendingCable.from)}`:''}`:undefined} onAction={runAction} onRun={runCommands} onCancelCable={()=>{setPendingCable(null);setCablePt(null);}}/>;
  /* v50/51: the device identity header — the Configure panel's top, and on its own wherever a device is selected without the panel (Data Center) */
  const devHeader=(dv:Device)=>{
   const idRole=deviceRole(dv,board),idStyle=ROLE_STYLE[idRole as Role],idModel=(()=>{try{return deviceModelLabel(dv);}catch{return '';}})();
@@ -3389,7 +3419,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   const setNet=(net:NetConfig,cmds:string[]|string)=>patch(focusDevice.id,{net},Array.isArray(cmds)?`${focusDevice.name}: ${cmds.filter(c=>!c.startsWith(' ')&&!/^(Destination|Building|\[OK)/.test(c)).slice(-1)[0]??'configuration updated'}`:cmds);
   /* v50: which device this is — always visible at the top of the panel (sticky), in the selection colour; click to find it on the map */
   const idCard=devHeader(focusDevice);
-  focusCard=<section className={`dock-inspector${cli?' is-cli':''}`} role="dialog" aria-modal="false" aria-label={`${cli?'Device CLI':focus.kind==='port'?'Port settings':'Device settings'} — ${focusDevice.name}`}>
+  focusCard=<section className={`dock-inspector${cli?' is-cli':!desk&&inspTab==='desktop'&&focus.kind!=='port'?' is-sheet':''}`} role="dialog" aria-modal="false" aria-label={`${cli?'Device CLI':focus.kind==='port'?'Port settings':'Device settings'} — ${focusDevice.name}`}>
    {idCard}
    <div className="inspector-bar" role="tablist" aria-label="Inspector views">
     <button role="tab" aria-selected={!cli&&tab==='physical'} onClick={()=>{setLiveOpen(false);setInspTab('physical');}}>Physical</button>
@@ -3401,7 +3431,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     <button className="ghost insp-sec" onClick={()=>focusDeviceWithBeacon(focusDevice.id)} title="Zoom & highlight device (F)" aria-label="Zoom to device">Zoom</button>
     <button className="ghost insp-sec" aria-pressed={wideDock} onClick={()=>setWideDock(w=>!w)} title="Widen the inspector (more room for the CLI)" aria-label="Widen inspector"><span aria-hidden="true">⇔</span> Wider</button>
     <span className="inspector-spacer"/>
-    <button className="inspector-close" aria-label="Close inspector" onClick={()=>{setFocus(null);setLiveOpen(false);}}>Done</button>
+    <button className="inspector-close" aria-label="Close inspector" onClick={()=>{setFocus(null);setLiveOpen(false);if(!desk)setTools(false);/* a phone goes back to the map, not to a tools panel that leaves it a strip */}}>Done</button>
    </div>
    {/* v44: the device's site (building) in the World, with a picker to move it — same API as the World device card (assignToSite) */}
    {board.sites?.length?(()=>{const st=board.sites!.find(x=>x.id===focusDevice.site);const zones=(st?.zones??[]).filter(z=>z.kind!=='yard');
@@ -4317,10 +4347,10 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
       <label className="workflow-check"><input type="checkbox" checked={quickTools} onChange={e=>{setQuickTools(e.target.checked);if(!e.target.checked)dismissHoverNow();}}/> Enable device hover shortcuts</label>
       <details><summary>Sample, save and import</summary>
        <div className="lab-presets">{LAB_PRESETS.map(l=><button key={l.id} onClick={()=>loadLab(l.id)} title={l.sub}>Load {l.label}</button>)}</div>
-       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>replace(unoverlap(starter()),'Sample loaded. The laptop and rack server share a switch.')}>Load sample into empty workspace</button>
-       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>replace(unoverlap(trunkStarter()),'Loaded a two-switch trunk lab with a fault. Check the path from the workstation to the server.')}>Load VLAN trunk challenge</button>
-       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>replace(unoverlap(opticsStarter()),'Loaded two racked switches with an optical mismatch and unseated PSU. Inspect in 3D or Path check.')}>Load optics &amp; PSU lab</button>
-       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>replace(unoverlap(stackStarter()),'Loaded a 3-switch stack and 2-server stack across Network Builder and Data Center.')}>Load stacked lab &amp; rack</button>
+       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>loadSample(starter(),'Sample loaded. The laptop and rack server share a switch.')}>Load sample into empty workspace</button>
+       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>loadSample(trunkStarter(),'Loaded a two-switch trunk lab with a fault. Check the path from the workstation to the server.')}>Load VLAN trunk challenge</button>
+       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>loadSample(opticsStarter(),'Loaded two racked switches with an optical mismatch and unseated PSU. Inspect in 3D or Path check.')}>Load optics &amp; PSU lab</button>
+       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>loadSample(stackStarter(),'Loaded a 3-switch stack and 2-server stack across Network Builder and Data Center.')}>Load stacked lab &amp; rack</button>
        {(board.devices.length>0||board.racks.length>0)&&<button className="danger-btn" onClick={()=>replace(blank(),'Cleared workspace. Ctrl+Z (or File ▸ Restore previous workspace) brings it back.','new')}>Clear workspace</button>}
        <button onClick={exportBoard}>Download layout</button>
        <label>Open layout JSON<input type="file" accept=".json,application/json" onChange={async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;const n=++ticket.current;setFile(null);try{if(f.size>6_000_000)throw new Error('Layout is larger than 6 MB.');const next=parseProjectFile(await f.text(),f.name).board; /* reads what Download layout saves, and a plain layout */if(n!==ticket.current)return;setFile(next);setFileMessage(`${next.devices.length} devices, ${next.racks.length} racks. Apply to replace this local workspace.`);}catch(err){if(n===ticket.current)setFileMessage(err instanceof Error?err.message:'Unable to read layout.');}}}/></label>

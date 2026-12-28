@@ -29,7 +29,7 @@ export function CommandBlock({cmds,onRun}:{cmds:GuideCommands;onRun:(c:GuideComm
 }
 
 /** Floating, non-blocking live guide for 2D and 3D. Collapses to a pill. */
-export function GuidePanel({s,armed,onAction,onRun,onCancelCable,tight=false}:{/** the bottom panel is open, or a phone shows a device's toolbar, so there is little map: a card that cannot help covering a device waits as its pill */tight?:boolean;s:Suggestion;armed?:string;onAction:(a:GuideAction)=>void;onRun:(c:GuideCommands)=>void;onCancelCable:()=>void}){
+export function GuidePanel({s,armed,onAction,onRun,onCancelCable,tight=false,phoneBar=false,wanted,onMoved}:{/** a phone shows a device's toolbar: a card the learner opens stands above it */phoneBar?:boolean;/** the learner opened the card from its pill; kept by the builder, so it holds when the card comes and goes with the selection */wanted:{current:boolean};onMoved?:()=>void;/** the bottom panel is open, or a phone shows a device's toolbar, so there is little map: a card that cannot help covering a device waits as its pill */tight?:boolean;s:Suggestion;armed?:string;onAction:(a:GuideAction)=>void;onRun:(c:GuideCommands)=>void;onCancelCable:()=>void}){
  const [open,setOpen]=useState(true),[cmds,setCmds]=useState(false);
  // v37 DC-7: drag the card by its header to uncover what it sits on (racks, the 3D canvas); double-click the header to put it back
  const [off,setOff]=useState<{x:number;y:number}|null>(null),dragG=useRef<{sx:number;sy:number;ox:number;oy:number;id:number}|null>(null);
@@ -38,19 +38,24 @@ export function GuidePanel({s,armed,onAction,onRun,onCancelCable,tight=false}:{/
   let x=g.ox+e.clientX-g.sx,y=g.oy+e.clientY-g.sy;if(host&&card){const bx=card.left-(off?.x??0),by=card.top-(off?.y??0);x=Math.max(host.left-bx+4,Math.min(host.right-bx-card.width-4,x));y=Math.max(host.top-by+4,Math.min(host.bottom-by-card.height-4,y));}setOff({x,y});};
  const onHeadUp=(e:React.PointerEvent<HTMLElement>)=>{if(dragG.current?.id===e.pointerId)dragG.current=null;};
  // v37 N10: the card picks the corner that covers the fewest devices (bottom-right, bottom-left, top-right), unless dragged
- const card=useRef<HTMLElement>(null),[corner,setCorner]=useState<'br'|'bl'|'tr'>('br'),[inTheWay,setInTheWay]=useState(false),wanted=useRef(false);
+ const card=useRef<HTMLElement>(null),[corner,setCorner]=useState<'br'|'bl'|'tr'>('br'),[inTheWay,setInTheWay]=useState(false),[pastRail,setPastRail]=useState(false);
  useEffect(()=>{if(!tight){setInTheWay(false);wanted.current=false;}},[tight]);
+ const overBar=phoneBar&&wanted.current&&open&&!inTheWay;
+ useEffect(()=>{onMoved?.();},[overBar]); // eslint-disable-line react-hooks/exhaustive-deps
  useLayoutEffect(()=>{const el=card.current;if(!el||off)return;const host=el.parentElement?.getBoundingClientRect(),r=el.getBoundingClientRect();if(!host)return;
-  const cs=getComputedStyle(el),ml=parseFloat(cs.marginLeft)||0,mr=parseFloat(cs.marginRight)||0,room=host.width-ml-mr; /* a docked device tray pushes the card in by its width */
+  const cs=getComputedStyle(el),ml=parseFloat(cs.marginLeft)||0,mr=parseFloat(cs.marginRight)||0,room=host.width-ml-mr;
+  /* bottom left on a low window: the tool rail reaches down beside the card, which then starts past it */
+  const rail=document.querySelector('main.builder .tool-rail')?.getBoundingClientRect(),low=Boolean(rail&&rail.height>rail.width&&rail.left<host.left+ml+40&&rail.bottom>host.bottom-50-r.height),rw=low?Math.round(rail!.right-host.left-ml):0;if(low!==pastRail)setPastRail(low);
+  /* a docked device tray pushes the card in by its width */
   /* a 3D stage: its gear is not in the page to measure. Bottom left, clear of the view cube and of the sockets that face the camera */
   if([...document.querySelectorAll('.scene canvas')].some(c=>c.getBoundingClientRect().width>=room*.9)){if(corner!=='bl')setCorner('bl');return;}
   const devs=[...document.querySelectorAll('svg.builder-diagram [data-device] > [role=button], canvas')].map(x=>x.getBoundingClientRect()).filter(b=>b.width>0&&b.width<room*.9);
-    const at=(c:'br'|'bl'|'tr')=>{const x0=c==='bl'?host.left+12+ml:host.right-12-mr-r.width,y0=c==='tr'?host.top+60:host.bottom-50-r.height;return devs.reduce((a,b)=>a+Math.max(0,Math.min(x0+r.width,b.right)-Math.max(x0,b.left))*Math.max(0,Math.min(y0+r.height,b.bottom)-Math.max(y0,b.top)),0);};
+    const at=(c:'br'|'bl'|'tr')=>{const x0=c==='bl'?host.left+12+ml+rw:host.right-12-mr-r.width,y0=c==='tr'?host.top+60:host.bottom-50-r.height;return devs.reduce((a,b)=>a+Math.max(0,Math.min(x0+r.width,b.right)-Math.max(x0,b.left))*Math.max(0,Math.min(y0+r.height,b.bottom)-Math.max(y0,b.top)),0);};
   /* a phone pins the card at the bottom whatever the corner: what counts is where it is */
   if(host.width<=600){if(tight&&!wanted.current&&devs.some(b=>Math.min(r.right,b.right)-Math.max(r.left,b.left)>1&&Math.min(r.bottom,b.bottom)-Math.max(r.top,b.top)>1))setInTheWay(true);return;}
   const cur=at(corner);if(cur<1)return;const best=(['br','bl','tr'] as const).map(c=>[c,at(c)] as const).sort((a,b)=>a[1]-b[1])[0];if(best[1]<cur*.6)setCorner(best[0]);else if(tight&&!wanted.current)setInTheWay(true);});
  if(!open||inTheWay)return <button className={`guide-pill tone-${s.tone}`} onClick={()=>{setOpen(true);setInTheWay(false);wanted.current=true;}} aria-label="Open live guide"><span className="guide-dot"/>Guide<span className="guide-pill-t"> · {s.title}</span></button>;
- return <section ref={card} className={`live-guide tone-${s.tone} at-${corner}`} aria-label="Live guide" aria-live="polite" style={off?{transform:`translate(${off.x}px,${off.y}px)`}:undefined} onPointerDown={e=>e.stopPropagation()}>
+ return <section ref={card} className={`live-guide tone-${s.tone} at-${corner}${pastRail?' past-rail':''}${overBar?' over-bar':''}`} aria-label="Live guide" aria-live="polite" style={off?{transform:`translate(${off.x}px,${off.y}px)`}:undefined} onPointerDown={e=>e.stopPropagation()}>
   <header className="guide-drag" title="Drag to move · double-click to dock" onPointerDown={onHeadDown} onPointerMove={onHeadMove} onPointerUp={onHeadUp} onPointerCancel={onHeadUp} onDoubleClick={()=>setOff(null)}><span className="guide-dot"/><strong>{armed??s.title}</strong><button className="guide-min" aria-label="Minimize live guide" onClick={()=>setOpen(false)}>–</button></header>
   {armed?<><p>Click or drop on a highlighted port to finish. Ports that can't take this cable are dimmed; the right optic is seated for you.</p><div className="guide-actions"><button onClick={onCancelCable}>Cancel cable (Esc)</button></div></>:<>
    <p>{s.body}</p>
