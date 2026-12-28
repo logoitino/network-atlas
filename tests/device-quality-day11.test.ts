@@ -130,7 +130,7 @@ test('usw-pro-aggregation cites the vendor datasheet PDF, mirrored in references
 });
 
 // ── Lite 8/16: buffer/MAC/ACL/VLAN are not in the vendor datasheets, marked approx ──
-test('usw-lite-8-poe cites its datasheet and marks unverified figures approx',()=>{
+test('usw-lite-8-poe cites a reseller mirror of its datasheet and marks unverified figures approx',()=>{
  assert.ok((src('usw-lite-8-poe').url??'').length>0);
  assert.equal(refSrc('usw-lite-8-poe'),src('usw-lite-8-poe').url);
  for(const f of ['bufferMB','macEntries','aclEntries','vlansMax'])assert.ok((spec('usw-lite-8-poe').approx??[]).includes(f),f);
