@@ -319,7 +319,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| _(none)_ | — | — | — |
+| Metamate (v77.3 last small items) | 2026-12-28 08:35 MT | `src/Builder.tsx`, `tests/fit.py`, `README.md` | PC Desktop from a port on a phone; undo / redo of the first device keeps the camera (Ian: "let's do it") |
 
 ## Where to continue
 
