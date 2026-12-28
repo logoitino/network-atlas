@@ -410,6 +410,216 @@
     "proof"
    ]
   },
+  "device:ucg-max": {
+   "status": "perfected",
+   "date": "2026-12-28",
+   "commit": "5232d20f43815406ed0acc7d2991997f5dce79bc",
+   "fingerprint": "d5b60f6b332577c4",
+   "checker": "GO day-11 independent checker: 20/20, tsc clean, build green, contradiction sweep clean, stash-proven tests; re-verified 2687/2687 + 11 browser suites on merged tree",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:ucg-ultra": {
+   "status": "perfected",
+   "date": "2026-12-28",
+   "commit": "5232d20f43815406ed0acc7d2991997f5dce79bc",
+   "fingerprint": "883e6a28bef11a45",
+   "checker": "GO day-11 independent checker: 20/20, tsc clean, build green, contradiction sweep clean, stash-proven tests; re-verified 2687/2687 + 11 browser suites on merged tree",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:udm-pro": {
+   "status": "perfected",
+   "date": "2026-12-28",
+   "commit": "5232d20f43815406ed0acc7d2991997f5dce79bc",
+   "fingerprint": "f10dd930de499a34",
+   "checker": "GO day-11 independent checker: 20/20, tsc clean, build green, contradiction sweep clean, stash-proven tests; re-verified 2687/2687 + 11 browser suites on merged tree",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:udm-pro-max": {
+   "status": "perfected",
+   "date": "2026-12-28",
+   "commit": "5232d20f43815406ed0acc7d2991997f5dce79bc",
+   "fingerprint": "a3161db6742df2fa",
+   "checker": "GO day-11 independent checker: 20/20, tsc clean, build green, contradiction sweep clean, stash-proven tests; re-verified 2687/2687 + 11 browser suites on merged tree",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:udr7": {
+   "status": "perfected",
+   "date": "2026-12-28",
+   "commit": "5232d20f43815406ed0acc7d2991997f5dce79bc",
+   "fingerprint": "0de8c66c0bbcb440",
+   "checker": "GO day-11 independent checker: 20/20, tsc clean, build green, contradiction sweep clean, stash-proven tests; re-verified 2687/2687 + 11 browser suites on merged tree",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:usw-enterprise-24-poe": {
+   "status": "perfected",
+   "date": "2026-12-28",
+   "commit": "5232d20f43815406ed0acc7d2991997f5dce79bc",
+   "fingerprint": "754ec46a4d2042ef",
+   "checker": "GO day-11 independent checker: 20/20, tsc clean, build green, contradiction sweep clean, stash-proven tests; re-verified 2687/2687 + 11 browser suites on merged tree",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:usw-flex-2.5g-8-poe": {
+   "status": "perfected",
+   "date": "2026-12-28",
+   "commit": "5232d20f43815406ed0acc7d2991997f5dce79bc",
+   "fingerprint": "1577653b49cfcd0c",
+   "checker": "GO day-11 independent checker: 20/20, tsc clean, build green, contradiction sweep clean, stash-proven tests; re-verified 2687/2687 + 11 browser suites on merged tree",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:usw-lite-16-poe": {
+   "status": "perfected",
+   "date": "2026-12-28",
+   "commit": "5232d20f43815406ed0acc7d2991997f5dce79bc",
+   "fingerprint": "a983542751e19344",
+   "checker": "GO day-11 independent checker: 20/20, tsc clean, build green, contradiction sweep clean, stash-proven tests; re-verified 2687/2687 + 11 browser suites on merged tree",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:usw-lite-8-poe": {
+   "status": "perfected",
+   "date": "2026-12-28",
+   "commit": "5232d20f43815406ed0acc7d2991997f5dce79bc",
+   "fingerprint": "b0f9cc13b11d1234",
+   "checker": "GO day-11 independent checker: 20/20, tsc clean, build green, contradiction sweep clean, stash-proven tests; re-verified 2687/2687 + 11 browser suites on merged tree",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:usw-pro-24-poe": {
+   "status": "perfected",
+   "date": "2026-12-28",
+   "commit": "5232d20f43815406ed0acc7d2991997f5dce79bc",
+   "fingerprint": "36d2f3051503d541",
+   "checker": "GO day-11 independent checker: 20/20, tsc clean, build green, contradiction sweep clean, stash-proven tests; re-verified 2687/2687 + 11 browser suites on merged tree",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:usw-pro-aggregation": {
+   "status": "perfected",
+   "date": "2026-12-28",
+   "commit": "5232d20f43815406ed0acc7d2991997f5dce79bc",
+   "fingerprint": "29d65879db3cf2cf",
+   "checker": "GO day-11 independent checker: 20/20, tsc clean, build green, contradiction sweep clean, stash-proven tests; re-verified 2687/2687 + 11 browser suites on merged tree",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:usw-pro-max-24-poe": {
+   "status": "perfected",
+   "date": "2026-12-28",
+   "commit": "5232d20f43815406ed0acc7d2991997f5dce79bc",
+   "fingerprint": "91aab10d88183dd3",
+   "checker": "GO day-11 independent checker: 20/20, tsc clean, build green, contradiction sweep clean, stash-proven tests; re-verified 2687/2687 + 11 browser suites on merged tree",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:usw-pro-max-48-poe": {
+   "status": "perfected",
+   "date": "2026-12-28",
+   "commit": "5232d20f43815406ed0acc7d2991997f5dce79bc",
+   "fingerprint": "417dbec7c8b7e814",
+   "checker": "GO day-11 independent checker: 20/20, tsc clean, build green, contradiction sweep clean, stash-proven tests; re-verified 2687/2687 + 11 browser suites on merged tree",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:ux7": {
+   "status": "perfected",
+   "date": "2026-12-28",
+   "commit": "5232d20f43815406ed0acc7d2991997f5dce79bc",
+   "fingerprint": "c857bd3050319d35",
+   "checker": "GO day-11 independent checker: 20/20, tsc clean, build green, contradiction sweep clean, stash-proven tests; re-verified 2687/2687 + 11 browser suites on merged tree",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
   "device:wedge100s-32x": {
    "status": "perfected",
    "date": "2026-12-25",
