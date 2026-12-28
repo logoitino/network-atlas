@@ -78,3 +78,7 @@
 .bottom-dock .bd-tabs [role=tab]{font-size:12px}
 /* on a phone the guide's pill sits above the device tray (it used to lie behind it), short, beside the device's toolbar */
 @media (max-width:600px){main.builder .scene.full-canvas > .guide-pill{bottom:calc(var(--atlas-tray-h,0px) + 10px)}.guide-pill .guide-pill-t{display:none}}
+/* …and the card opened from it stands above that toolbar */
+@media (max-width:600px){main.builder .scene.full-canvas > .live-guide.over-bar{margin-bottom:56px!important}}
+.sel-toolbar.is-held{visibility:hidden}
+main.builder .scene.full-canvas > .live-guide.at-bl.past-rail{left:calc(var(--atlas-rail-w,56px) + 12px)}
