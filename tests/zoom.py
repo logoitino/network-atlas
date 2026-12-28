@@ -17,7 +17,7 @@ def main():
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=CHROME, args=['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'])
         pg = b.new_page(viewport={'width': 1440, 'height': 900}); L = Lab(pg); pg.set_default_timeout(10000)
-        L.load('Campus core / access'); pg.wait_for_timeout(1500); pg.evaluate(PROBE); pg.wait_for_timeout(300)
+        L.load('Campus core / access'); pg.wait_for_timeout(1500); pg.wait_for_function("()=>!document.querySelector('.builder-diagram.cam-live')", timeout=20000); pg.wait_for_timeout(700); pg.evaluate(PROBE); pg.wait_for_timeout(300)  # the opening fit has landed
         vb = lambda: [float(x) for x in pg.evaluate("document.querySelector('svg.builder-diagram').getAttribute('viewBox')").split()]
         tf = lambda: pg.evaluate("document.querySelector('svg.builder-diagram').style.transform")
         def settled(ms=4000):  # the camera commits once the gesture rests (longer on a slow / loaded machine)
@@ -70,11 +70,14 @@ def main():
         assert st['tf'] and abs(z0 / vb()[2] - 1.2) < .01 and st['vb'] <= 2, f'zoom button: glided on the layer {st["tf"]}, ×{z0 / vb()[2]:.3f}, {st["vb"]} commits'
 
         # 6. a wheel notch during a pan drag composes with it (no jump back, no lost pan)
-        bb = pg.locator('svg.builder-diagram').bounding_box(); v1 = vb()
-        pg.mouse.move(bb['x'] + 40, bb['y'] + bb['height'] - 50); pg.mouse.down()
-        for i in range(8): pg.mouse.move(bb['x'] + 40 + i * 20, bb['y'] + bb['height'] - 50); pg.wait_for_timeout(16)
+        v1 = vb()
+        # an empty stretch of map, 240 px wide: a press on a device would move the device
+        sx, sy = pg.evaluate('''()=>{const s=document.querySelector('svg.builder-diagram'),r=s.getBoundingClientRect(),blank=(x,y)=>{const e=document.elementFromPoint(x,y);return e===s||Boolean(e?.dataset?.bg)};
+          for(let y=r.bottom-50;y>r.top+40;y-=10)for(let x=r.left+60;x<r.right-280;x+=10){let ok=true;for(let d=0;d<=240&&ok;d+=20)ok=blank(x+d,y);if(ok)return [x,y]}return [r.left+40,r.bottom-50]}''')
+        pg.mouse.move(sx, sy); pg.mouse.down()
+        for i in range(8): pg.mouse.move(sx + i * 20, sy); pg.wait_for_timeout(16)
         pg.mouse.wheel(0, -100); pg.wait_for_timeout(40)
-        for i in range(8, 12): pg.mouse.move(bb['x'] + 40 + i * 20, bb['y'] + bb['height'] - 50); pg.wait_for_timeout(16)
+        for i in range(8, 12): pg.mouse.move(sx + i * 20, sy); pg.wait_for_timeout(16)
         pg.mouse.up(); settled(); v2 = vb()
         assert v2[2] < v1[2] * .95, f'wheel during pan was dropped: {v1} -> {v2}'
         assert tf() == '', 'transform left behind after pan+wheel'
