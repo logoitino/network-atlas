@@ -41,19 +41,23 @@ with sync_playwright() as p:
         L.load(a); pg.wait_for_timeout(900); still(pg); A = ids(); L.load(z); pg.wait_for_timeout(900); still(pg); Z = ids(); assert A != Z
         pg.keyboard.press('Control+z'); pg.wait_for_timeout(700); still(pg); assert ids() == A and not pg.evaluate(OFF), (a, z, ids(), pg.evaluate(OFF))
         pg.keyboard.press('Control+y'); pg.wait_for_timeout(700); still(pg); assert ids() == Z and not pg.evaluate(OFF), (a, z, ids(), pg.evaluate(OFF))
-        # an ordinary step undone leaves the learner's camera alone
+        # an ordinary step undone leaves the learner's camera alone, even when it was the whole board
         if z.startswith('Campus'):
             vb = lambda: pg.locator('svg.builder-diagram').get_attribute('viewBox')
             pg.mouse.move(800, 420)
             for _ in range(3): pg.mouse.wheel(0, -200); pg.wait_for_timeout(60)
-            pg.wait_for_timeout(800); still(pg); v = vb(); pg.keyboard.press('Control+a'); pg.wait_for_timeout(300); pg.keyboard.press('Delete'); pg.wait_for_timeout(700); n0 = len(L.board()['devices'])
-            if n0 == 0: pg.keyboard.press('Control+z'); pg.wait_for_timeout(700); assert ids() == Z
+            pg.wait_for_timeout(800); still(pg); v = vb(); pg.keyboard.press('Control+a'); pg.wait_for_timeout(300); pg.keyboard.press('Delete'); pg.wait_for_timeout(700); assert len(L.board()['devices']) == 0 and vb() == v
+            pg.keyboard.press('Control+z'); pg.wait_for_timeout(900); still(pg); assert ids() == Z and vb() == v, ('the zoom is kept', v, vb())
         c.close()
 
     # C) the phone
     c = b.new_context(viewport={'width': 1440, 'height': 900}); pg = c.new_page(); L = Lab(pg); L.load('Campus core / access'); pg.wait_for_timeout(900); still(pg); board = L.board(); c.close()
     R = "q=>{const r=document.querySelector(q)?.getBoundingClientRect();return r&&r.width?[r.left,r.top,r.right,r.bottom]:null}"
     apart = lambda x, y: x[2] <= y[0] + 1 or y[2] <= x[0] + 1 or x[3] <= y[1] + 1 or y[3] <= x[1] + 1
+    # a stack on a phone: its long names are on the map too
+    c = b.new_context(viewport={'width': 1440, 'height': 900}); pg = c.new_page(); L = Lab(pg); L.load('Stacked lab & rack'); pg.wait_for_timeout(900); still(pg); stack = L.board(); c.close()
+    c = b.new_context(viewport={'width': 390, 'height': 844}, has_touch=True); ph = c.new_page(); ph.add_init_script("localStorage.setItem('network-atlas-builder-v1'," + json.dumps(json.dumps(stack)) + ")"); Lab(ph); ph.wait_for_timeout(1200); still(ph)
+    ph.keyboard.press('Alt+0'); ph.wait_for_timeout(500); still(ph); assert not ph.evaluate(OFF), ph.evaluate(OFF); c.close()
     for w, h in ((390, 844), (360, 740)):
         c = b.new_context(viewport={'width': w, 'height': h}, has_touch=True); ph = c.new_page(); ph.add_init_script("if(!sessionStorage.s){sessionStorage.s=1;localStorage.setItem('network-atlas-builder-v1'," + json.dumps(json.dumps(board)) + ")}"); L = Lab(ph); ph.wait_for_timeout(1200); still(ph)
         r = ph.get_by_role('button', name='Select core-1', exact=True).locator('.faceplate, .far-face').first.bounding_box(); ph.touchscreen.tap(r['x'] + r['width'] / 2, r['y'] + r['height'] / 2); ph.wait_for_timeout(900)
@@ -69,6 +73,13 @@ with sync_playwright() as p:
         ph.evaluate("()=>{const s=document.querySelector('.dock-inspector.is-cli');s.scrollTop=s.scrollHeight}"); ph.wait_for_timeout(200)
         assert ph.evaluate("()=>{const e=document.querySelector('.dock-inspector.is-cli .inspector-close'),r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}"), 'Done stays in reach when the sheet is scrolled down'
         done.click(); ph.wait_for_timeout(900); assert ph.locator('.map-stage').bounding_box()['height'] > 250, 'Done goes back to the map'
+        # a computer: its Desktop is a sheet too, with the command prompt in view
+        if ph.locator('.guide-min').count(): ph.locator('.guide-min').first.tap(); ph.wait_for_timeout(300)  # the guide card can lie over the computer
+        r = ph.get_by_role('button', name='Select pc-1f-01', exact=True).locator('.faceplate, .far-face').first.bounding_box(); ph.touchscreen.tap(r['x'] + r['width'] / 2, r['y'] + 6); ph.wait_for_timeout(900)
+        ph.locator('.dock-inspector').get_by_role('tab', name='Desktop').click(); ph.wait_for_timeout(500); ph.locator('.desktop-tab').get_by_role('tab', name='Command Prompt').click(); ph.wait_for_timeout(500)
+        sheet = ph.evaluate(R, '.dock-inspector.is-sheet'); assert sheet and inside(ph.evaluate(R, '.dock-inspector.is-sheet .inspector-close')) and inside(ph.evaluate(R, '.dock-inspector.is-sheet .term-row')), (w, sheet, ph.evaluate(R, '.dock-inspector.is-sheet .term-row'))
+        i = ph.locator('.desktop-tab .term-row input'); i.fill('ipconfig'); i.press('Enter'); ph.wait_for_timeout(300); assert '10.10.10.11' in ph.locator('.desktop-tab .term-log').inner_text()
+        done.click(); ph.wait_for_timeout(900); assert ph.locator('.map-stage').bounding_box()['height'] > 250
         assert not L.errors, L.errors; c.close()
     b.close()
 print(f'fit: {len(labs)} labs whole on opening and after Fit, one Undo per lab load, phone guide card and CLI sheet: passed')

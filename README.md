@@ -16,10 +16,10 @@ Ian: "the cli is by default pinned down at the bottom and opened to cli when the
 ### v77.2 (Dec 27, 2026)
 
 - Fit shows every device of every lab, with its name: names keep their size on screen, so the fit leaves room for them; the tall GB300 racks fit too; nothing lies under the tool rail. The four sample boards open fitted as well.
-- One Undo after loading a lab goes back to the board before, fitted; it took two (the lab's own tidy was a step).
-- Phones: the guide card opened from its **Guide** button stands above the device's toolbar. The CLI sheet has a real terminal (it was three lines), its tips below, readable tabs, and in Safari the device's card on top again. **Done** goes back to the map. The welcome-back card starts below the tool rail.
-- Desktop: the selection toolbar no longer hops while panels open or close; closing Configure draws the wider map in the same frame; the guide card starts past the tool rail; opened by hand, it stays open for the next device.
-- Tried on an iPhone 17 Pro simulator (iOS 26.2, WebKit) with real taps and the on-screen keyboard.
+- One Undo after loading a lab goes back to the board before, fitted; it took two (the lab's own tidy was a step). Undo of an ordinary step, however big, keeps the camera. Jumping to another lab in the change history fits it too.
+- Phones: the guide card opened from its **Guide** button stands above the device's toolbar. The CLI sheet has a real terminal (it was three lines), its tips below, readable tabs with **Done** always in reach, and in Safari the device's card on top again. A computer's Desktop (command prompt, IP settings, browser) is a sheet of the same size; it opened under the device tray, below the fold. **Done** goes back to the map. The welcome-back card starts below the tool rail.
+- Desktop: the selection toolbar no longer hops while panels open or close; closing Configure draws the wider map in the same frame; dragging the bottom panel taller keeps a fitted map fitted; the guide card starts past the tool rail; opened by hand, it stays open for the next device.
+- Tried on an iPhone 17 Pro simulator (iOS 26.2, WebKit) with real taps and the on-screen keyboard, in the same engine at 1440×900, and in an Android 14 WebView.
 
 ### v77.1 (Dec 27, 2026)
 
