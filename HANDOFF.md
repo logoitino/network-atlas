@@ -308,7 +308,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| _(none)_ | — | — | — |
+| Metamate (v77.2 open items: Fit, phone guide card) | 2026-12-27 20:15 MT | `src/Builder.tsx`, `src/LiveGuideUI.tsx`, `src/ui/cli-dock.css`, `tests/cli-dock.py` | Fit shows every device in every lab; the phone guide card clear of the toolbar; Undo after a lab load; toolbar hops (Ian: "Finish the open") |
 
 ## Where to continue
 
