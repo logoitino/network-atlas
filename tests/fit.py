@@ -61,7 +61,10 @@ with sync_playwright() as p:
     def undone(what, before, after):
         v = zoomed(); pg.keyboard.press('Control+z'); pg.wait_for_timeout(1200); still(pg); assert pos() == before and vb() == v, (what, 'undo', vb(), v)
         pg.keyboard.press('Control+y'); pg.wait_for_timeout(1200); still(pg); assert pos() == after and vb() == v, (what, 'redo', vb(), v)
-    p0 = pos(); pg.keyboard.press('Control+a'); pg.wait_for_timeout(300); r = face('core-1'); pg.mouse.move(r['x'] + 3, r['y'] + r['height'] / 2); pg.mouse.down(); pg.wait_for_timeout(200); pg.mouse.move(r['x'] + 63, r['y'] + r['height'] / 2 + 40, steps=8); pg.mouse.up(); pg.wait_for_timeout(900)
+    p0 = pos(); pg.keyboard.press('Control+a')
+    # the selection bar slides in over the top of the map: wait until it stands still, then press a device well below it
+    pg.wait_for_function("()=>{const e=document.querySelector('.sel-bar');if(!e)return false;const r=e.getBoundingClientRect(),k=[r.left,r.top,r.width,r.height].join();window.__bn=window.__bk===k?(window.__bn||0)+1:0;window.__bk=k;return window.__bn>=4}", polling=100, timeout=10000)
+    r = face('pc-1f-01'); pg.mouse.move(r['x'] + 3, r['y'] + r['height'] / 2); pg.mouse.down(); pg.wait_for_timeout(200); pg.mouse.move(r['x'] + 63, r['y'] + r['height'] / 2 + 40, steps=8); pg.mouse.up(); pg.wait_for_timeout(900)
     p1 = pos(); assert sum(x != y for x, y in zip(p0, p1)) >= 7, (p0, p1); pg.keyboard.press('Escape'); undone('group move', p0, p1)
     pg.keyboard.press('Alt+0'); pg.wait_for_timeout(700); still(pg); r = face('pc-1f-01'); pg.mouse.move(r['x'] + 3, r['y'] + r['height'] / 2); pg.mouse.down(); pg.wait_for_timeout(200); pg.mouse.move(r['x'] + 3, r['y'] + 150, steps=8); pg.mouse.up(); pg.wait_for_timeout(900)
     p2 = pos(); pg.keyboard.press('Control+k'); pg.wait_for_timeout(400); pg.keyboard.type('Tidy layout'); pg.wait_for_timeout(500); pg.keyboard.press('Enter'); pg.wait_for_timeout(1500); still(pg); p3 = pos(); assert p3 != p2, 'the tidy moved something'; undone('tidy', p2, p3)

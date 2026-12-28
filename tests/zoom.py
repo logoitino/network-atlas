@@ -63,7 +63,11 @@ def main():
         # 5. zoom buttons glide (compositor transform mid-way) and land on ×1.2, one commit each
         if not pg.get_by_role('button', name='Zoom in', exact=True).count(): pg.get_by_role('button', name='More map tools').click()
         for _ in range(3): pg.get_by_role('button', name='Zoom out', exact=True).last.click(); pg.wait_for_timeout(300)  # steps 2 and 3 can end at the closest zoom
-        settled(); z0 = vb()[2]; pg.evaluate('window.__z.start()'); pg.get_by_role('button', name='Zoom in', exact=True).last.click()
+        settled(); z0 = vb()[2]; same = 0  # the last click's glide can start late on a busy machine: the start is where the map has stood for 0.6 s
+        for _ in range(80):
+            pg.wait_for_timeout(100); z = vb()[2]; same = same + 1 if z == z0 and tf() == '' else 0; z0 = z
+            if same >= 6: break
+        pg.evaluate('window.__z.start()'); pg.get_by_role('button', name='Zoom in', exact=True).last.click()
         # on a loaded machine the glide can start a few frames after the click: wait for the camera to land, then for the settle
         pg.wait_for_function("w=>Math.abs(w/parseFloat(document.querySelector('svg.builder-diagram').getAttribute('viewBox').split(' ')[2])-1.2)<.01", arg=z0, timeout=8000)
         settled(); st = pg.evaluate('window.__z.stop()')
