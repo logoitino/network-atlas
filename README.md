@@ -13,9 +13,17 @@ Ian: "the cli is by default pinned down at the bottom and opened to cli when the
 - The map refits when the panel opens or closes, also after a trip to the Data Center, unless the learner chose the camera; then the clicked device is only kept in view. The Configure panel scrolls as a whole while the panel is open.
 - **Also fixed:** a double-click on a device in the 2D map opens its 360° view again (the drag capture swallowed it); the floating device card no longer lands a tray's width to the right of the free spot it chose; a press during the opening fit no longer leaves the map half-fitted.
 
+### v77.2 (Dec 27, 2026)
+
+- Fit shows every device of every lab, with its name: names keep their size on screen, so the fit leaves room for them; the tall GB300 racks fit too; nothing lies under the tool rail. The four sample boards open fitted as well.
+- One Undo after loading a lab goes back to the board before, fitted; it took two (the lab's own tidy was a step).
+- Phones: the guide card opened from its **Guide** button stands above the device's toolbar. The CLI sheet has a real terminal (it was three lines), its tips below, readable tabs, and in Safari the device's card on top again. **Done** goes back to the map. The welcome-back card starts below the tool rail.
+- Desktop: the selection toolbar no longer hops while panels open or close; closing Configure draws the wider map in the same frame; the guide card starts past the tool rail; opened by hand, it stays open for the next device.
+- Tried on an iPhone 17 Pro simulator (iOS 26.2, WebKit) with real taps and the on-screen keyboard.
+
 ### v77.1 (Dec 27, 2026)
 
-- A lab opens on the Fit view: the opening fit could frame the spots the gear was sliding away from, and left devices below the map's edge. (Fit itself still cuts something in some larger labs, for example the two ISP routers in Dual ISP.)
+- A lab opens on the Fit view: the opening fit could frame the spots the gear was sliding away from, and left devices below the map's edge.
 - Phones: the guide card makes room for a device's toolbar, and its **Guide** pill sits above the device tray instead of behind it.
 - A password half typed in a PC prompt that is then closed goes away when the login ends. A CLI bar closed with × stays closed when a page loaded narrow is widened.
 

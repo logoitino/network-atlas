@@ -82,3 +82,22 @@
 @media (max-width:600px){main.builder .scene.full-canvas > .live-guide.over-bar{margin-bottom:56px!important}}
 .sel-toolbar.is-held{visibility:hidden}
 main.builder .scene.full-canvas > .live-guide.at-bl.past-rail{left:calc(var(--atlas-rail-w,56px) + 12px)}
+/* the phone's CLI sheet scrolls as one: the terminal gets a real height (it was three lines), and the device's card stays on top — in a sheet that
+   does not scroll itself, Safari put that sticky card at the bottom, behind the rest. The sheet is white, so its quiet buttons are dark. */
+@media (max-width:600px){
+ main.builder .dock-inspector.is-cli{overflow-y:auto!important;overscroll-behavior:contain}
+ main.builder .dock-inspector.is-cli>*{flex-shrink:0}
+ main.builder .dock-inspector.is-cli>:is(.insp-protip,.insp-why,.insp-tips){order:1} /* tabs, terminal, then the tips */
+ main.builder .dock-inspector.is-cli>.di-head{z-index:8;background:#fff}
+ main.builder .dock-inspector.is-cli>.inspector-body{flex:0 0 auto;overflow:visible!important;max-height:none!important}
+ main.builder .dock-inspector.is-cli .inspector-body>.live-drawer{flex:0 0 auto}
+ main.builder .dock-inspector.is-cli .live-drawer>.cli-log-wrap{flex:0 0 auto;height:clamp(170px,31vh,300px)}
+ /* one row that stays under the device's card, with Done always in reach: a small phone scrolls to the command line when its keyboard opens */
+ main.builder .dock-inspector.is-cli .inspector-bar{position:sticky;top:79px;z-index:7;background:#fff;border-bottom-color:#dfe7ea;flex-wrap:nowrap!important;overflow-x:auto!important;scrollbar-width:none;padding-right:0}
+ main.builder .dock-inspector.is-cli .inspector-bar>.inspector-close{position:sticky;right:8px;margin-left:auto;flex:0 0 auto;box-shadow:-10px 0 10px 4px #fff}
+ main.builder .dock-inspector.is-cli .insp-why{border-bottom-color:#dfe7ea}
+ main.builder .dock-inspector.is-cli .inspector-bar .insp-sec{color:#22353d;opacity:1}
+ main.builder .dock-inspector.is-cli .insp-why .why-more{color:#3b5560}
+}
+/* a phone's tool rail lies across the top of the map: the welcome-back card starts below it, so its title and × are in reach */
+@media (max-width:600px){main.builder .welcome-back{top:62px;width:calc(100% - 24px)}}

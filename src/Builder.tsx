@@ -2518,6 +2518,8 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const placeItems:MenuItem[]=[...PLACES.map(p=>({label:p.title,run:()=>openPlace(p.id)}) as MenuItem),...(board.place&&placeUi!=='open'?['-' as MenuItem,{label:`Show the guide for ${placeSpec(board.place.id)?.site.name??'this place'}`,run:()=>setPlaceUi('open')} as MenuItem]:[])];
  const openPlaceRef=useRef(openPlace);openPlaceRef.current=openPlace;
  useEffect(()=>{const f=(e:Event)=>openPlaceRef.current((e as CustomEvent<PlaceId>).detail);window.addEventListener('atlas:place',f);return()=>window.removeEventListener('atlas:place',f);},[]);
+ /** the small sample boards: drawn where they were made, and fitted like the labs */
+ function loadSample(b:Board,message:string){swapFit.current=true;replace(unoverlap(b),message);}
  function loadLab(id:string){const l=LAB_PRESETS.find(x=>x.id===id);if(!l)return;if(l.place){openPlace(l.place);return;} /* v37 UX-21: a built-in lab can always be reloaded — edits are "modified", not "not exported" */const msg=view==='dc'?l.message.replace(/\s*The racks are in Data Center → Rack elevation\./,''):l.message; /* already there */tidyNext.current=view==='network'&&!l.keepLayout;if((l.keepLayout&&view==='network')||view==='dc')window.setTimeout(()=>fitRef.current(),120); /* DC elevation: fit every rack on load */replace(l.make(),msg+(board.devices.length?' Ctrl+Z (or File ▸ Restore previous workspace) brings back your previous workspace.':''));setPdus([]);setSimEvents([]);setSimCursor(-1);rt.clearArp();stockLab.current=true;}
  boardRef.current=board;
  const poseStore=useRef(createStore<Scene3dPose|null>(null)).current,drag3d=useRef(createStore<number|null>(null)).current;
@@ -3045,10 +3047,10 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const cableItems:MenuItem[]=[{label:'Automatic (picks the right cable)',checked:autoCable!==undefined,run:()=>{setPendingCable(null);setAutoCable(autoCable===undefined?null:undefined);}},...trayItems.map(it=>({label:it.label,checked:pendingCable?.type===it.type,run:()=>{setAutoCable(undefined);setPendingCable({type:it.type,from:null});setCablePt(null);note(`Holding ${it.label}: click a highlighted port, then the far-end port.`);}}))];
  const labItems:MenuItem[]=[...LAB_PRESETS.filter(l=>!l.place).map(l=>({label:l.label,run:()=>loadLab(l.id)}) as MenuItem),'-',
   // v31: the starter labs were only reachable inside the (now closed-by-default) tools panel — every function is in the top menu
-  {label:'Sample: laptop + server',run:()=>replace(unoverlap(starter()),'Sample loaded. The laptop and rack server share a switch.')},
-  {label:'VLAN trunk challenge',run:()=>replace(unoverlap(trunkStarter()),'Loaded a two-switch trunk lab with a fault. Check the path from the workstation to the server.')},
-  {label:'Optics & PSU lab',run:()=>replace(unoverlap(opticsStarter()),'Loaded two racked switches with an optical mismatch and unseated PSU. Inspect in 3D or Path check.')},
-  {label:'Stacked lab & rack',run:()=>replace(unoverlap(stackStarter()),'Loaded a 3-switch stack and 2-server stack across Network Builder and Data Center.')}];
+  {label:'Sample: laptop + server',run:()=>loadSample(starter(),'Sample loaded. The laptop and rack server share a switch.')},
+  {label:'VLAN trunk challenge',run:()=>loadSample(trunkStarter(),'Loaded a two-switch trunk lab with a fault. Check the path from the workstation to the server.')},
+  {label:'Optics & PSU lab',run:()=>loadSample(opticsStarter(),'Loaded two racked switches with an optical mismatch and unseated PSU. Inspect in 3D or Path check.')},
+  {label:'Stacked lab & rack',run:()=>loadSample(stackStarter(),'Loaded a 3-switch stack and 2-server stack across Network Builder and Data Center.')}];
  const menus:Menu[]=[
   // v34 IA (§3): File · Edit · View · Insert · Simulate · Analyse · Labs · Learn — each action lives in exactly one menu
   {label:'File',items:[{label:'New workspace',run:()=>{setProjectId(undefined);setProjectName('My Network');setProjectNotes('');replace(blank(),'New empty workspace. Ctrl+Z brings back the previous one.','new');}},{label:'New project… (Project Studio)',run:()=>{dismissToolboxes('project');newProject();onNavigate?.('studio');}},'-',
@@ -3425,7 +3427,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     <button className="ghost insp-sec" onClick={()=>focusDeviceWithBeacon(focusDevice.id)} title="Zoom & highlight device (F)" aria-label="Zoom to device">Zoom</button>
     <button className="ghost insp-sec" aria-pressed={wideDock} onClick={()=>setWideDock(w=>!w)} title="Widen the inspector (more room for the CLI)" aria-label="Widen inspector"><span aria-hidden="true">⇔</span> Wider</button>
     <span className="inspector-spacer"/>
-    <button className="inspector-close" aria-label="Close inspector" onClick={()=>{setFocus(null);setLiveOpen(false);}}>Done</button>
+    <button className="inspector-close" aria-label="Close inspector" onClick={()=>{setFocus(null);setLiveOpen(false);if(!desk)setTools(false);/* a phone goes back to the map, not to a tools panel that leaves it a strip */}}>Done</button>
    </div>
    {/* v44: the device's site (building) in the World, with a picker to move it — same API as the World device card (assignToSite) */}
    {board.sites?.length?(()=>{const st=board.sites!.find(x=>x.id===focusDevice.site);const zones=(st?.zones??[]).filter(z=>z.kind!=='yard');
@@ -4341,10 +4343,10 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
       <label className="workflow-check"><input type="checkbox" checked={quickTools} onChange={e=>{setQuickTools(e.target.checked);if(!e.target.checked)dismissHoverNow();}}/> Enable device hover shortcuts</label>
       <details><summary>Sample, save and import</summary>
        <div className="lab-presets">{LAB_PRESETS.map(l=><button key={l.id} onClick={()=>loadLab(l.id)} title={l.sub}>Load {l.label}</button>)}</div>
-       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>replace(unoverlap(starter()),'Sample loaded. The laptop and rack server share a switch.')}>Load sample into empty workspace</button>
-       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>replace(unoverlap(trunkStarter()),'Loaded a two-switch trunk lab with a fault. Check the path from the workstation to the server.')}>Load VLAN trunk challenge</button>
-       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>replace(unoverlap(opticsStarter()),'Loaded two racked switches with an optical mismatch and unseated PSU. Inspect in 3D or Path check.')}>Load optics &amp; PSU lab</button>
-       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>replace(unoverlap(stackStarter()),'Loaded a 3-switch stack and 2-server stack across Network Builder and Data Center.')}>Load stacked lab &amp; rack</button>
+       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>loadSample(starter(),'Sample loaded. The laptop and rack server share a switch.')}>Load sample into empty workspace</button>
+       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>loadSample(trunkStarter(),'Loaded a two-switch trunk lab with a fault. Check the path from the workstation to the server.')}>Load VLAN trunk challenge</button>
+       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>loadSample(opticsStarter(),'Loaded two racked switches with an optical mismatch and unseated PSU. Inspect in 3D or Path check.')}>Load optics &amp; PSU lab</button>
+       <button disabled={board.devices.length>0||board.racks.length>0} onClick={()=>loadSample(stackStarter(),'Loaded a 3-switch stack and 2-server stack across Network Builder and Data Center.')}>Load stacked lab &amp; rack</button>
        {(board.devices.length>0||board.racks.length>0)&&<button className="danger-btn" onClick={()=>replace(blank(),'Cleared workspace. Ctrl+Z (or File ▸ Restore previous workspace) brings it back.','new')}>Clear workspace</button>}
        <button onClick={exportBoard}>Download layout</button>
        <label>Open layout JSON<input type="file" accept=".json,application/json" onChange={async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;const n=++ticket.current;setFile(null);try{if(f.size>6_000_000)throw new Error('Layout is larger than 6 MB.');const next=parseProjectFile(await f.text(),f.name).board; /* reads what Download layout saves, and a plain layout */if(n!==ticket.current)return;setFile(next);setFileMessage(`${next.devices.length} devices, ${next.racks.length} racks. Apply to replace this local workspace.`);}catch(err){if(n===ticket.current)setFileMessage(err instanceof Error?err.message:'Unable to read layout.');}}}/></label>
