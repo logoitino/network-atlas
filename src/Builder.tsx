@@ -3228,7 +3228,6 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   // obstacles: the drawn device bodies as laid out last frame (real faceplate / far-zoom shapes); model boxes on huge boards
   const domBoxes=(():number[][]|null=>{const host=diagram.current;if(!host||board.devices.length>300)return null;const o=host.getBoundingClientRect(),out:number[][]=[];
    for(const g of host.querySelectorAll<SVGGElement>('[data-device]')){if(g.getAttribute('data-device')===sel.id)continue;const f=g.querySelector(':scope > [role=button] .faceplate, :scope > [role=button] .far-face')??g.querySelector(':scope > [role=button]');if(!f)continue;const r=f.getBoundingClientRect();if(!r.width)continue;out.push([r.left-o.left,r.top-o.top-14,r.right-o.left,r.bottom-o.top]);}
-   for(const c of document.querySelectorAll('.live-guide')){const r=c.getBoundingClientRect();if(r.width)out.push([r.left-o.left,r.top-o.top,r.right-o.left,r.bottom-o.top]);}
    return out.length?out:null;})();
   const boxes=domBoxes??board.devices.filter(d=>d.id!==sel.id).map(d=>{const [qx,qy]=toScreen(...nodeCoords(d)),ps=panelSpec(d);return [qx-ps.w/2*k,qy-ps.h/2*k-14,qx+ps.w/2*k,qy+ps.h/2*k];});
   const fsU=kScale>1.5?11*1.5/kScale:kScale<.95?Math.min(lblCap*11,11/kScale):11,scU=kScale>1.5?1.5/kScale:kScale<.95?Math.min(lblCap,1/kScale):1,nmW=(20*scU+(sel.name.length+2)*fsU*.6)*k,selBox0=[sx-w2-4,sy-h-22*k,Math.max(sx+w2+4,sx-w2+nmW),sy+h+4]; /* chassis + its name row */
@@ -3236,7 +3235,9 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
    return [Math.min(selBox0[0],r.left-o.left-4),Math.min(selBox0[1],r.top-o.top-22*k),Math.max(selBox0[2],r.right-o.left+4),Math.max(selBox0[3],r.bottom-o.top+4)];})();
   /* on a phone the tool rail lies across the top of the map: the toolbar goes below it, never under it */
   const topIn=(()=>{const r=mapW<=600?document.querySelector('main.builder .tool-rail')?.getBoundingClientRect():undefined,o=r&&diagram.current?.getBoundingClientRect();return r&&o&&r.width>r.height&&r.top<o.top+60?Math.max(8,r.bottom-o.top+6):8;})();
-  const cover=(cx:number,t:number)=>[...boxes,selBox].reduce((a,[x0,y0,x1,y1])=>a+Math.max(0,Math.min(x1,cx+tbW/2)-Math.max(x0,cx-tbW/2))*Math.max(0,Math.min(y1,t+tbH)-Math.max(y0,t)),0)+(t<topIn||t+tbH>mapH-8?1e9:0);
+  const guideBox=(()=>{const c=document.querySelector('.scene > .live-guide')?.getBoundingClientRect(),o=diagram.current?.getBoundingClientRect();return c&&o&&c.width?[c.left-o.left,c.top-o.top,c.right-o.left,c.bottom-o.top]:null;})(); /* the guide card decides only between spots that cover no device */
+  const over=(cx:number,t:number,[x0,y0,x1,y1]:number[])=>Math.max(0,Math.min(x1,cx+tbW/2)-Math.max(x0,cx-tbW/2))*Math.max(0,Math.min(y1,t+tbH)-Math.max(y0,t));
+  const cover=(cx:number,t:number)=>[...boxes,selBox].reduce((a,b)=>a+over(cx,t,b),0)+(guideBox?Math.min(1,over(cx,t,guideBox))*1.5:0)+(t<topIn||t+tbH>mapH-8?1e9:0);
   // candidates: above, below, then beside the device (right / left); first with the least overlap wins
   // above / below / beside the device, then the free corners of the visible map (short maps with the dock open)
   const cands:[number,number,boolean][]=[[clampX(sx),sy-h-60,false],[clampX(sx),sy+h+12,true],[clampX(sx+w2+tbW/2+14),sy-tbH/2,false],[clampX(sx-w2-tbW/2-14),sy-tbH/2,false],[lo,topIn+2,false],[hi,topIn+2,false],[lo,mapH-tbH-10,true],[hi,mapH-tbH-10,true]];

@@ -63,6 +63,8 @@ def toolbar_clear(browser):
    L.load(lab);page.wait_for_timeout(1200);L.menu('View','Bottom dock');expect(page.locator('.bottom-dock')).to_be_visible();page.wait_for_timeout(300)
    checked=0
    for d in L.board()['devices']:
+    # Escape below closes the panels, and the map refits: read positions once it stands still (three equal reads)
+    page.wait_for_function("""()=>{const s=document.querySelector('svg.builder-diagram'),m=document.querySelector('.map-stage').getBoundingClientRect(),k=s.getAttribute('viewBox')+m.width+m.height+s.classList.contains('cam-live');window.__still=window.__lastK===k&&!s.classList.contains('cam-live')?(window.__still||0)+1:0;window.__lastK=k;return window.__still>=3}""",polling=120,timeout=20000)
     btn=page.get_by_role('button',name=f"Select {d['name']}",exact=True)
     if not btn.count():continue
     bb=btn.first.bounding_box()
@@ -73,8 +75,13 @@ def toolbar_clear(browser):
     for _ in range(12):
      cur=page.evaluate("(()=>{const t=document.querySelector('.sel-toolbar'),m=document.querySelector('.map-stage');if(!t||!m)return null;const a=t.getBoundingClientRect(),b=m.getBoundingClientRect();return [a.x,a.y,a.width,b.width,b.height].map(Math.round).join(',')})()")
      if cur==prev:break
-     prev=cur;page.wait_for_timeout(150)
-    bad=page.evaluate(TB_JS)
+     prev=cur;page.wait_for_timeout(300)
+    # v77: the map refits 0.33 s after the Configure panel opens beside the dock (a double-click must still land): judge the toolbar where it comes to rest
+    page.wait_for_timeout(450);bad=page.evaluate(TB_JS)
+    for _ in range(4):
+     if bad==[]:break
+     page.wait_for_timeout(250);bad=page.evaluate(TB_JS)
+    if bad==[]:page.wait_for_timeout(250);bad=page.evaluate(TB_JS)  # and it stays there
     if bad is None:continue
     assert not bad,f"{vw}x{vh} {lab}: toolbar for {d['name']} overlaps {bad}"
     checked+=1;page.keyboard.press('Escape')

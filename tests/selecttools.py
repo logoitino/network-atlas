@@ -16,7 +16,7 @@ def main():
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path=CHROME, args=['--no-sandbox'])
         pg = b.new_page(viewport={'width': 1440, 'height': 900}); L = Lab(pg); pg.set_default_timeout(8000)
-        L.load('Campus core / access'); pg.wait_for_timeout(900)
+        L.load('Campus core / access'); pg.wait_for_timeout(900); pg.wait_for_function("()=>!document.querySelector('.builder-diagram.cam-live')", timeout=20000); pg.wait_for_timeout(300)  # the opening fit has landed
         rail = pg.get_by_role('navigation', name='Tools')
         sel_btn, hand_btn = rail.get_by_role('button', name='Select / move'), rail.get_by_role('button', name='Pan the view')
         assert 'drag on empty space to box-select' in sel_btn.get_attribute('title') and 'never move' in hand_btn.get_attribute('title')
