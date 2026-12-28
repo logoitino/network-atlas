@@ -322,7 +322,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| _(none)_ | — | — | — |
+| Metamate (v77.4 open items) | 2026-12-28 13:55 MT | `src/Builder.tsx`, `src/ui/builderSession.ts`, `tests/fit.py`, `tests/device-quality-days2-5.py`, `README.md` | Delete-all -> New workspace / Load lab -> Undo twice fits; Restore previous workspace fits; fix flaky device press in device-quality-days2-5.py |
 
 ## Where to continue
 
