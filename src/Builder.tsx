@@ -1082,6 +1082,8 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  }
 
  // Undo/redo for every board change (coalesces rapid edits such as drags into one step).
+ /** set by `replace`: the board change about to be recorded is another board, not an edit */
+ const boardSwap=useRef(false);
  const hist=useRef<{past:HistEntry[];future:HistEntry[];last:Board;skip:boolean}>(resume?.history??{past:[],future:[],last:board,skip:false});
  const [histTick,setHistTick]=useState(0),[historyOpen,setHistoryOpen]=useState(false);
  // v33 (B1): side panels are exclusive — opening one closes the others — and Escape closes the most recent one. Task 0 follow-up:
@@ -1133,9 +1135,10 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const dockModeNow=()=>(document.querySelector('main.builder .bottom-dock')?.getAttribute('data-dock-mode')??null) as DockMode|null;
  /** an instrument or a dock tab opened from outside the dock comes to the front: the tool panels go (the learning panels sit above it; from inside the dock nothing goes) */
  function bringDockFront(){frontFor('dock',{dockOpen,dockMode:dockModeNow(),dockTab,simMode,fromDock:inDock.current}).close.forEach(k=>panelClose.current.get(k)?.());}
- useEffect(()=>{const h=hist.current;if(board===h.last||gliding.current)return;if(h.skip){h.skip=false;h.last=board;return;}
+ useEffect(()=>{const h=hist.current;if(board===h.last||gliding.current)return;if(h.skip){h.skip=false;boardSwap.current=false;h.last=board;return;}
+  const swap=boardSwap.current;boardSwap.current=false;
   const now=Date.now(),top=h.past[h.past.length-1],wasEmpty=!h.past.length,hadFuture=h.future.length>0;
-  if(top&&now-top.t<600&&top.label===notice)top.t=now;else h.past.push({b:h.last,label:notice,t:now});
+  if(top&&now-top.t<600&&top.label===notice&&!swap)top.t=now;else h.past.push({b:h.last,label:notice,t:now,swap});
   // v32 perf: a second full render only when something history-driven on screen changes (Undo/Redo enablement, the panel)
   if(h.past.length>150)h.past.shift();h.future=[];h.last=board;if(wasEmpty||hadFuture||historyOpen)setHistTick(x=>x+1);},[board]);
  useEffect(()=>{const prev=prevBoard.current;prevBoard.current=board;const pl=prevLogic.current;prevLogic.current=logicVersion;if(prev===board||!levelPolicy(level).explainToasts)return;
@@ -1147,10 +1150,10 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  /** Undo or redo that swaps one lab for another: a camera set on the other lab's map says nothing about this one, so it is fitted. */
  const swapFit=useRef(false);
  /** most of either board is not on the other: another lab. Gear moved, renamed, deleted or added, however much, is a step and leaves the camera. */
- const otherLab=(from:Board,to:Board)=>{if(!from.devices.length){const c=camRef.current;return c.zoom===1&&!c.x&&!c.y&&to.devices.some(d=>{const [x,y]=nodeCoords(d),s=panelSpec(d);return x-s.w/2<0||x+s.w/2>BASE_W||y-s.h/2-30<0||y+s.h/2>BASE_H;});}/* back from New workspace, which put the camera at its start, to gear that is not on it: fit. Gear that is on it stays as it was placed (the first device, undone and redone); an emptied map kept its own camera */const now=new Map(from.devices.map(d=>[d.id,d])),kept=to.devices.filter(d=>{const f=now.get(d.id);return Boolean(f&&f.name===d.name&&f.kind===d.kind&&Math.abs(f.x-d.x)<1&&Math.abs(f.y-d.y)<1);}).length*2;return kept<to.devices.length&&kept<from.devices.length&&to.devices.some(d=>now.get(d.id)?.kind!==d.kind)/* a small board that only moved has all its gear */;};
+ const otherLab=(from:Board,to:Board,swap=false)=>{if(!from.devices.length)return swap&&to.devices.length>0;/* from an empty map nothing can be compared: the step says whether it changed boards (New workspace, a lab) or was an edit (the first device, delete all) */const now=new Map(from.devices.map(d=>[d.id,d])),kept=to.devices.filter(d=>{const f=now.get(d.id);return Boolean(f&&f.name===d.name&&f.kind===d.kind&&Math.abs(f.x-d.x)<1&&Math.abs(f.y-d.y)<1);}).length*2;return kept<to.devices.length&&kept<from.devices.length&&to.devices.some(d=>now.get(d.id)?.kind!==d.kind)/* a small board that only moved has all its gear */;};
  useEffect(()=>{if(!swapFit.current)return;swapFit.current=false;if(show2D&&board.devices.length)fitRef.current(undefined,{instant:true});},[board]); // eslint-disable-line react-hooks/exhaustive-deps
- function swapBoard(target:Board){const h=hist.current,from=board;glideTw.current?.cancel();
-  swapFit.current=otherLab(from,target);
+ function swapBoard(target:Board,swap=false){const h=hist.current,from=board;glideTw.current?.cancel();
+  swapFit.current=otherLab(from,target,swap);
   const strip=(b:Board)=>JSON.stringify({...b,devices:b.devices.map(d=>({...d,x:0,y:0}))});
   const moveOnly=view==='network'&&from.devices.length===target.devices.length&&from.devices.every((d,i)=>target.devices[i]?.id===d.id)&&from.devices.some((d,i)=>d.x!==target.devices[i].x||d.y!==target.devices[i].y)&&from.devices.length<=120&&strip(from)===strip(target);
   if(!moveOnly||motionReduced()){h.skip=true;setBoard(target);return;}
@@ -1159,12 +1162,12 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   for(const d of target.devices){const f=fm.get(d.id)!;if(f.x!==d.x||f.y!==d.y){a.set(d.id,{x:f.x,y:f.y});z.set(d.id,{x:d.x,y:d.y});}}
   gliding.current=true;glideTw.current=glideDom(a,z,360,()=>{gliding.current=false;h.skip=true;setBoard(target);});
  }
- const undo=()=>{const h=hist.current,top=h.past[h.past.length-1];const e=h.past.pop();if(!e){note('Nothing to undo.');return;}h.future.push({b:board,label:e.label,t:Date.now()});swapBoard(e.b);setHistTick(x=>x+1);note(`Undid: ${e.label||'last change'} — Ctrl+Y redoes it.`);};
- const redo=()=>{const h=hist.current,e=h.future.pop();if(!e){note('Nothing to redo.');return;}h.past.push({b:board,label:e.label,t:Date.now()});swapBoard(e.b);setHistTick(x=>x+1);note(`Redid: ${e.label||'change'}`);};
- const jumpHistory=(kind:'past'|'future',i:number)=>{const h=hist.current;let cur=board,last='';
-  if(kind==='past')while(h.past.length>i){const e=h.past.pop()!;h.future.push({b:cur,label:e.label,t:Date.now()});cur=e.b;last=e.label;}
-  else while(h.future.length>i){const e=h.future.pop()!;h.past.push({b:cur,label:e.label,t:Date.now()});cur=e.b;last=e.label;}
-  if(cur===board)return;h.skip=true;swapFit.current=otherLab(board,cur);setBoard(cur);setHistTick(x=>x+1);note(kind==='past'?`Went back to before: ${last||'change'}`:`Redid up to: ${last||'change'}`);};
+ const undo=()=>{const h=hist.current,top=h.past[h.past.length-1];const e=h.past.pop();if(!e){note('Nothing to undo.');return;}h.future.push({b:board,label:e.label,t:Date.now(),swap:e.swap});swapBoard(e.b,e.swap);setHistTick(x=>x+1);note(`Undid: ${e.label||'last change'} — Ctrl+Y redoes it.`);};
+ const redo=()=>{const h=hist.current,e=h.future.pop();if(!e){note('Nothing to redo.');return;}h.past.push({b:board,label:e.label,t:Date.now(),swap:e.swap});swapBoard(e.b,e.swap);setHistTick(x=>x+1);note(`Redid: ${e.label||'change'}`);};
+ const jumpHistory=(kind:'past'|'future',i:number)=>{const h=hist.current;let cur=board,last='',swap=false;
+  if(kind==='past')while(h.past.length>i){const e=h.past.pop()!;h.future.push({b:cur,label:e.label,t:Date.now(),swap:e.swap});cur=e.b;last=e.label;swap||=Boolean(e.swap);}
+  else while(h.future.length>i){const e=h.future.pop()!;h.past.push({b:cur,label:e.label,t:Date.now(),swap:e.swap});cur=e.b;last=e.label;swap||=Boolean(e.swap);}
+  if(cur===board)return;h.skip=true;swapFit.current=otherLab(board,cur,swap);setBoard(cur);setHistTick(x=>x+1);note(kind==='past'?`Went back to before: ${last||'change'}`:`Redid up to: ${last||'change'}`);};
  void histTick;
  function update(next0:Board,message?:string,keepPath=false,replacing=false){
   setMoveUndo(null); // any other edit: "Undo move" would undo that edit instead
@@ -2003,7 +2006,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   setGuide(null);setHowto(null);setWalk(null);setMissionRef(null);guideAssist.current=undefined;if(careerOpen)setCareerOpen(false);
   setFocus(null);setMulti([]);setSelCables([]);setTucked(null);setMissionFolded(false);viewCams.current.clear();clearRecentWork();resetBoardSurfaceState();setBoardGen(boardGeneration());setCliQueue(null);
   setWorldArrival(null);setWorldPlace(null);setDcSitePick(undefined);siteFit.current=null;worldReturn.set(undefined);
-  update(next,message,false,true);setUndoBoard(board.devices.length||board.racks.length?board:null);undoAfter.current=next;undoKind.current='replace';
+  boardSwap.current=true;update(next,message,false,true);setUndoBoard(board.devices.length||board.racks.length?board:null);undoAfter.current=next;undoKind.current='replace';
   setPick('');setConfigPort('');setChassisOpen(false);setLiveOpen(false);dismissHoverNow();clearLive();setCam2d({x:0,y:0,zoom:1});setPlacement('');setStackTarget('');setFile(null);setFileMessage('');setWireStart(noEnd());setWireEnd(noEnd());setTraceFrom('');setTraceTo('');setChosenCable('');
   if(kind==='open')keepLessonOnOpen(next); // every project open (dialog, recent, file, import) keeps the lesson tasks
  }

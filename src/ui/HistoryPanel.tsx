@@ -1,6 +1,6 @@
 import type {Board} from '../board';
 
-export type HistEntry={b:Board;label:string;t:number};
+export type HistEntry={b:Board;label:string;t:number;/** this step put another board in place (New workspace, a lab, a file), it did not edit one */swap?:boolean};
 /** Change history: every board change with what it was; revert to any point (itself undoable). */
 export function HistoryPanel({past,future,onJump,onClose}:{past:HistEntry[];future:HistEntry[];onJump:(kind:'past'|'future',index:number)=>void;onClose:()=>void}){
  const ago=(t:number)=>{const s=Math.round((Date.now()-t)/1000);return s<60?`${s}s ago`:s<3600?`${Math.round(s/60)} min ago`:`${Math.round(s/3600)} h ago`;};

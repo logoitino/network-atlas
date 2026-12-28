@@ -86,13 +86,19 @@ with sync_playwright() as p:
     pg.mouse.move(r['x'] + 3, r['y'] + r['height'] / 2); pg.mouse.down(); pg.wait_for_timeout(200); pg.mouse.move(r['x'] + 83, r['y'] + r['height'] / 2 + 60, steps=8); pg.mouse.up(); pg.wait_for_timeout(900); assert at() != p0
     v1 = vb(); pg.keyboard.press('Control+z'); pg.wait_for_timeout(1200); still(pg); assert at() == p0 and vb() == v1, ('a move undone', at(), p0, vb(), v1); c.close()
 
-    # the first device on an empty map, undone and redone: the camera stays where it was
-    c = b.new_context(viewport={'width': 1440, 'height': 900}); pg = c.new_page(); L = Lab(pg); L.load('Campus core / access'); pg.wait_for_timeout(900); still(pg); L.menu('File', 'New workspace'); pg.wait_for_timeout(700); assert not L.board()['devices']
+    # the first device on an empty map, dropped in the middle or near an edge, undone and redone: the camera stays where it was
     vb = lambda: pg.locator('svg.builder-diagram').get_attribute('viewBox')
-    pg.get_by_role('button', name='Add Catalyst C9300-48P', exact=True).click(); pg.wait_for_timeout(900)
-    assert len(L.board()['devices']) == 1, 'one device placed'; pg.wait_for_timeout(700); v = vb()
-    pg.keyboard.press('Escape'); pg.keyboard.press('Control+z'); pg.wait_for_timeout(900); assert not L.board()['devices'] and vb() == v, ('undo', vb(), v)
-    pg.keyboard.press('Control+y'); pg.wait_for_timeout(1200); assert len(L.board()['devices']) == 1 and vb() == v, ('redo keeps the camera', vb(), v); assert not L.errors, L.errors; c.close()
+    def drop(fx, fy):
+        t = pg.get_by_role('button', name='Add Catalyst C9300-48P', exact=True).first.bounding_box(); m = pg.locator('.map-stage').bounding_box()
+        pg.mouse.move(t['x'] + t['width'] / 2, t['y'] + 20); pg.mouse.down(); pg.wait_for_timeout(150); pg.mouse.move(m['x'] + m['width'] * fx, m['y'] + m['height'] * fy, steps=12); pg.wait_for_timeout(200); pg.mouse.up(); pg.wait_for_timeout(1000)
+        assert len(L.board()['devices']) == 1, ('one device placed', fx, fy)
+    for fx, fy in ((.5, .5), (.06, .55), (.96, .4), (.5, .06)):
+        c = b.new_context(viewport={'width': 1280, 'height': 720}); pg = c.new_page(); L = Lab(pg); pg.wait_for_timeout(1000); drop(fx, fy); v = vb()
+        pg.keyboard.press('Escape'); pg.keyboard.press('Control+z'); pg.wait_for_timeout(900); assert not L.board()['devices'] and vb() == v, ('undo', fx, fy, vb(), v)
+        pg.keyboard.press('Control+y'); pg.wait_for_timeout(1200); assert len(L.board()['devices']) == 1 and vb() == v, ('redo keeps the camera', fx, fy, vb(), v)
+        # New workspace, undone: that device is back whole, not under the tool rail or cut at the edge
+        pg.keyboard.press('Alt+0'); pg.wait_for_timeout(900); assert not pg.evaluate(OFF), (fx, fy, pg.evaluate(OFF)); L.menu('File', 'New workspace'); pg.wait_for_timeout(900); assert not L.board()['devices']
+        pg.keyboard.press('Control+z'); pg.wait_for_timeout(1200); assert len(L.board()['devices']) == 1 and not pg.evaluate(OFF), ('New workspace undone', fx, fy, vb(), pg.evaluate(OFF)); assert not L.errors, L.errors; c.close()
 
     # C) the phone
     c = b.new_context(viewport={'width': 1440, 'height': 900}); pg = c.new_page(); L = Lab(pg); L.load('Campus core / access'); pg.wait_for_timeout(900); still(pg); board = L.board(); c.close()
