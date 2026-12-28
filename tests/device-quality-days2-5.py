@@ -32,12 +32,27 @@ with sync_playwright() as p:
      return (d.hw?.modules??[]).some(m=>m.slot===s&&m.model===p&&m.installed)}''',arg=[name,slot,pid],timeout=8000)
    q.locator('.dnd-swap footer button').click()
    q.screenshot(path=str(OUT/f'{key}-{pid}-2d.png'))
+ def select_chassis(name):
+  # wait for the 2D diagram and desktop map box to finish resizing / refitting after 360° or a 390 -> 1440 change
+  q.wait_for_function('''n=>{if(document.querySelector('.chassis-canvas,.is-chassis,.builder-diagram.cam-live'))return false;
+    const s=document.querySelector('svg.builder-diagram'),m=document.querySelector('.map-stage')?.getBoundingClientRect(),
+     e=document.querySelector(`[aria-label="Select ${n}"]`),f=e?.querySelector('.faceplate,.far-face')||e,r=f?.getBoundingClientRect();
+    if(!s||!m||!r||m.width<600||r.width<20)return false;
+    const k=[s.getAttribute('viewBox'),Math.round(m.width),Math.round(m.height),Math.round(r.left),Math.round(r.top),Math.round(r.right),Math.round(r.bottom)].join('|');
+    window.__dqn=window.__dqk===k?(window.__dqn||0)+1:0;window.__dqk=k;return window.__dqn>=4;}''',arg=name,timeout=20000)
+  pt=q.evaluate('''n=>{const g=document.querySelector(`[aria-label="Select ${n}"]`),f=g.querySelector('.faceplate,.far-face')||g,r=f.getBoundingClientRect();
+    for(const yf of [.5,.25,.75,.15,.85])for(let x=r.left+8;x<r.right-4;x+=10){
+     const y=r.top+r.height*yf,el=document.elementFromPoint(x,y);
+     if(el&&g.contains(el)&&!el.closest('[data-port]'))return [x,y];}
+    return [r.left+8,r.top+r.height/2];}''',name)
+  q.mouse.click(pt[0],pt[1]);q.wait_for_timeout(250)
+  expect(dlg).to_be_visible(timeout=8000);assert name in (dlg.get_attribute('aria-label') or ''),(name,'selected wrong dialog',dlg.get_attribute('aria-label'))
  def views(tag):
   for (search,key,_),name in zip(REFS,names):
    # three chassis share a phone-width map, so a tap there can land on a neighbour: select at desktop width, then narrow
-   if tag=='390':q.set_viewport_size({'width':1440,'height':900});q.wait_for_timeout(400)
-   L.select_device(name)
-   if tag=='390':q.set_viewport_size({'width':390,'height':844});q.wait_for_timeout(400);assert L.no_hscroll()
+   if tag=='390':q.set_viewport_size({'width':1440,'height':900})
+   select_chassis(name)
+   if tag=='390':q.set_viewport_size({'width':390,'height':844});q.wait_for_function('()=>innerWidth<=400',timeout=8000);q.wait_for_timeout(400);assert L.no_hscroll()
    dlg.get_by_role('button',name='360°').first.click()
    expect(q.locator('.chassis-canvas, .scene').first).to_be_visible();assert HEAD[key] in q.locator('main.builder').inner_text(),(tag,name,'wrong chassis on the stage')
    c=q.locator('.chassis-canvas canvas, .scene canvas').first;c.wait_for();assert c.evaluate('e=>!!e.getContext("webgl2")')

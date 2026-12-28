@@ -1084,7 +1084,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  // Undo/redo for every board change (coalesces rapid edits such as drags into one step).
  /** set by `replace`: the board change about to be recorded is another board, not an edit */
  const boardSwap=useRef(false);
- const hist=useRef<{past:HistEntry[];future:HistEntry[];last:Board;skip:boolean}>(resume?.history??{past:[],future:[],last:board,skip:false});
+ const hist=useRef<{past:HistEntry[];future:HistEntry[];last:Board;skip:boolean;orphan?:boolean}>(resume?.history??{past:[],future:[],last:board,skip:false});
  const [histTick,setHistTick]=useState(0),[historyOpen,setHistoryOpen]=useState(false);
  // v33 (B1): side panels are exclusive — opening one closes the others — and Escape closes the most recent one. Task 0 follow-up:
  // every panel is in the list (tool panels and learning panels), and frontFor (ui/contextSwitch.ts) says what goes and when a floating dock is minimized.
@@ -1136,7 +1136,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  /** an instrument or a dock tab opened from outside the dock comes to the front: the tool panels go (the learning panels sit above it; from inside the dock nothing goes) */
  function bringDockFront(){frontFor('dock',{dockOpen,dockMode:dockModeNow(),dockTab,simMode,fromDock:inDock.current}).close.forEach(k=>panelClose.current.get(k)?.());}
  useEffect(()=>{const h=hist.current;if(board===h.last||gliding.current)return;if(h.skip){h.skip=false;boardSwap.current=false;h.last=board;return;}
-  const swap=boardSwap.current;boardSwap.current=false;
+  const swap=boardSwap.current;boardSwap.current=false;h.orphan=false;
   const now=Date.now(),top=h.past[h.past.length-1],wasEmpty=!h.past.length,hadFuture=h.future.length>0;
   if(top&&now-top.t<600&&top.label===notice&&!swap)top.t=now;else h.past.push({b:h.last,label:notice,t:now,swap});
   // v32 perf: a second full render only when something history-driven on screen changes (Undo/Redo enablement, the panel)
@@ -1153,7 +1153,9 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const otherLab=(from:Board,to:Board,swap=false)=>{if(!from.devices.length)return swap&&to.devices.length>0;/* from an empty map nothing can be compared: the step says whether it changed boards (New workspace, a lab) or was an edit (the first device, delete all) */const now=new Map(from.devices.map(d=>[d.id,d])),kept=to.devices.filter(d=>{const f=now.get(d.id);return Boolean(f&&f.name===d.name&&f.kind===d.kind&&Math.abs(f.x-d.x)<1&&Math.abs(f.y-d.y)<1);}).length*2;return kept<to.devices.length&&kept<from.devices.length&&to.devices.some(d=>now.get(d.id)?.kind!==d.kind)/* a small board that only moved has all its gear */;};
  useEffect(()=>{if(!swapFit.current)return;swapFit.current=false;if(show2D&&board.devices.length)fitRef.current(undefined,{instant:true});},[board]); // eslint-disable-line react-hooks/exhaustive-deps
  function swapBoard(target:Board,swap=false){const h=hist.current,from=board;glideTw.current?.cancel();
-  swapFit.current=otherLab(from,target,swap);
+  const crossed=swap||Boolean(h.orphan);
+  swapFit.current=otherLab(from,target,crossed);
+  h.orphan=!target.devices.length&&crossed;
   const strip=(b:Board)=>JSON.stringify({...b,devices:b.devices.map(d=>({...d,x:0,y:0}))});
   const moveOnly=view==='network'&&from.devices.length===target.devices.length&&from.devices.every((d,i)=>target.devices[i]?.id===d.id)&&from.devices.some((d,i)=>d.x!==target.devices[i].x||d.y!==target.devices[i].y)&&from.devices.length<=120&&strip(from)===strip(target);
   if(!moveOnly||motionReduced()){h.skip=true;setBoard(target);return;}
@@ -1167,7 +1169,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const jumpHistory=(kind:'past'|'future',i:number)=>{const h=hist.current;let cur=board,last='',swap=false;
   if(kind==='past')while(h.past.length>i){const e=h.past.pop()!;h.future.push({b:cur,label:e.label,t:Date.now(),swap:e.swap});cur=e.b;last=e.label;swap||=Boolean(e.swap);}
   else while(h.future.length>i){const e=h.future.pop()!;h.past.push({b:cur,label:e.label,t:Date.now(),swap:e.swap});cur=e.b;last=e.label;swap||=Boolean(e.swap);}
-  if(cur===board)return;h.skip=true;swapFit.current=otherLab(board,cur,swap);setBoard(cur);setHistTick(x=>x+1);note(kind==='past'?`Went back to before: ${last||'change'}`:`Redid up to: ${last||'change'}`);};
+  if(cur===board)return;const crossed=swap||Boolean(h.orphan);h.skip=true;swapFit.current=otherLab(board,cur,crossed);h.orphan=!cur.devices.length&&crossed;setBoard(cur);setHistTick(x=>x+1);note(kind==='past'?`Went back to before: ${last||'change'}`:`Redid up to: ${last||'change'}`);};
  void histTick;
  function update(next0:Board,message?:string,keepPath=false,replacing=false){
   setMoveUndo(null); // any other edit: "Undo move" would undo that edit instead
@@ -1350,9 +1352,11 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  },[]);
  function undoDelete(){
   if(!undoBoard)return;
+  const swap=undoKind.current==='replace'&&otherLab(board,undoBoard,true);
+  if(swap){boardSwap.current=true;swapFit.current=true;}
   setBoard(undoBoard);
   setUndoBoard(null);
-  note('Restored deleted equipment and cables.');
+  note(swap?'Restored previous workspace.':'Restored deleted equipment and cables.');
  }
 
  function point(e:ReactPointerEvent<SVGElement>){const svg=diagram.current!,p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const m=svg.getScreenCTM();return m?p.matrixTransform(m.inverse()):p;}

@@ -104,6 +104,24 @@ with sync_playwright() as p:
         pg.keyboard.press('Alt+0'); pg.wait_for_timeout(900); assert not pg.evaluate(OFF), (fx, fy, pg.evaluate(OFF)); L.menu('File', 'New workspace'); pg.wait_for_timeout(900); assert not L.board()['devices']
         pg.keyboard.press('Control+z'); pg.wait_for_timeout(1200); assert len(L.board()['devices']) == 1 and not pg.evaluate(OFF), ('New workspace undone', fx, fy, vb(), pg.evaluate(OFF)); assert not L.errors, L.errors; c.close()
 
+    # delete everything, then New workspace (or another lab), then Undo twice: the first lab comes back whole; and Restore previous workspace fits too
+    c = b.new_context(viewport={'width': 1440, 'height': 900}); pg = c.new_page(); L = Lab(pg); L.load('Campus core / access'); pg.wait_for_timeout(900); still(pg); n_cam = len(L.board()['devices'])
+    pg.keyboard.press('Control+a'); pg.wait_for_timeout(300); pg.keyboard.press('Delete'); pg.wait_for_timeout(600); assert not L.board()['devices']
+    L.menu('File', 'New workspace'); pg.wait_for_timeout(700); assert not L.board()['devices']
+    pg.keyboard.press('Control+z'); pg.wait_for_timeout(600); assert not L.board()['devices']
+    pg.keyboard.press('Control+z'); pg.wait_for_timeout(900); still(pg); assert len(L.board()['devices']) == n_cam and not pg.evaluate(OFF), ('delete all -> New workspace -> Undo x2', vb(), pg.evaluate(OFF))
+    # delete everything, load another lab, then Undo twice: Campus core comes back whole (not in the second lab's camera)
+    pg.keyboard.press('Control+a'); pg.wait_for_timeout(300); pg.keyboard.press('Delete'); pg.wait_for_timeout(600); assert not L.board()['devices']
+    L.load('Inter-VLAN routing'); pg.wait_for_timeout(900); still(pg); assert len(L.board()['devices']) == 4
+    pg.keyboard.press('Control+z'); pg.wait_for_timeout(600); assert not L.board()['devices']
+    pg.keyboard.press('Control+z'); pg.wait_for_timeout(900); still(pg); assert len(L.board()['devices']) == n_cam and not pg.evaluate(OFF), ('delete all -> load lab -> Undo x2', vb(), pg.evaluate(OFF))
+    # New workspace -> File > Restore previous workspace -> Ctrl+Z -> Ctrl+Y: whole after Restore and whole after Redo
+    L.menu('File', 'New workspace'); pg.wait_for_timeout(700); assert not L.board()['devices']
+    L.menu('File', 'Restore previous workspace'); pg.wait_for_timeout(900); still(pg); assert len(L.board()['devices']) == n_cam and not pg.evaluate(OFF), ('Restore previous workspace', vb(), pg.evaluate(OFF))
+    pg.keyboard.press('Control+z'); pg.wait_for_timeout(600); assert not L.board()['devices']
+    pg.keyboard.press('Control+y'); pg.wait_for_timeout(900); still(pg); assert len(L.board()['devices']) == n_cam and not pg.evaluate(OFF), ('Restore -> Undo -> Redo', vb(), pg.evaluate(OFF))
+    assert not L.errors, L.errors; c.close()
+
     # C) the phone
     c = b.new_context(viewport={'width': 1440, 'height': 900}); pg = c.new_page(); L = Lab(pg); L.load('Campus core / access'); pg.wait_for_timeout(900); still(pg); board = L.board(); c.close()
     R = "q=>{const r=document.querySelector(q)?.getBoundingClientRect();return r&&r.width?[r.left,r.top,r.right,r.bottom]:null}"

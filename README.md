@@ -13,6 +13,12 @@ Ian: "the cli is by default pinned down at the bottom and opened to cli when the
 - The map refits when the panel opens or closes, also after a trip to the Data Center, unless the learner chose the camera; then the clicked device is only kept in view. The Configure panel scrolls as a whole while the panel is open.
 - **Also fixed:** a double-click on a device in the 2D map opens its 360° view again (the drag capture swallowed it); the floating device card no longer lands a tray's width to the right of the free spot it chose; a press during the opening fit no longer leaves the map half-fitted.
 
+### v77.4 (Dec 28, 2026)
+
+- Undoing past **New workspace** or another lab after deleting everything brings the previous lab back fitted (`hist.orphan`), instead of leaving devices off the starting view or in the other lab's camera.
+- **File ▸ Restore previous workspace** fits the restored lab too, and carries its swap flag into Undo / Redo.
+- Repaired `tests/device-quality-days2-5.py`: waits for the map and device box to stand still after resizing back from phone width, clicks the chassis faceplate clear of ports, and verifies the opened dialog matches the device.
+
 ### v77.3 (Dec 28, 2026)
 
 - Phones: a computer's Desktop opened from one of its ports is the full-height sheet too.
