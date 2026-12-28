@@ -129,7 +129,7 @@ function otherFace(d:D,s:PanelSpec,side:PanelSide):PanelSpec{
  if(s.brand==='Ubiquiti'&&s.u>0){
   // DC input per model, from each model's UI tech specs / user guide ("Power method").
   const DC_IN:Record<string,string>={'usw-pro-24-poe':'USP-RPS DC input (52 V / 11.5 V)','usw-pro-max-24-poe':'USP-RPS DC input','usw-pro-max-48-poe':'USP-RPS DC input','usw-enterprise-24-poe':'USP-RPS DC input',
-   'usw-pro-aggregation':'USP-RPS DC input','unvr':'USP-RPS DC input','unvr-pro':'USP-RPS DC input (11.5 V)','udm-pro':'USP Connect DC input (reserved for future use)','udm-pro-max':'UniFi Power Backup DC input'};
+   'usw-pro-aggregation':'USP-RPS DC input','unvr':'USP-RPS DC input','unvr-pro':'USP-RPS DC input (11.5 V)','udm-pro':'USP-RPS DC input','udm-pro-max':'USP-RPS DC input (11.5 V)'};
   const dcLabel=DC_IN[d.modelKey??''],dcIn=Boolean(dcLabel);
   const jk:Jack[]=[{x:W/2-ear-30,y:-5,w:12,h:9,type:'blank',conn:'management',label:'AC power inlet (IEC C14, 100–240 V)'},...(dcIn?[{x:W/2-ear-56,y:-4,w:14,h:7,type:'blank' as const,conn:'management' as const,label:dcLabel}]:[])];
   const ex:Extra[]=[{kind:'vent',x:-W/2+ear+10,y:-H/2+5,w:W*.42,h:H-10},...(prof.psuCount>0?[{kind:'psu' as const,x:W/2-ear-34,y:-H/2+4,w:30,h:H-8,fill:'#d5dbde',text:'',label:'Internal PSU (fixed, not field-replaceable)'}]:[])];
@@ -1414,26 +1414,26 @@ function v30Spec(m:string|undefined):PanelSpec|undefined{
    return desk({w:170,h:42,...UBQ,model:'UniFi Cloud Gateway Max (UCG-Max)',view:'Ports (back)',jacks:[...[1,2,3,4].map((n,i):Jack=>({x:-66+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${n} (LAN, 2.5 GbE)`,rate:2.5})),{x:-10,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 5 (WAN, 2.5 GbE)',rate:2.5},{x:14,y:-4,w:10,h:6,type:'usb',conn:'USB',label:'USB-C power (5 V / 5 A, adapter included)'}],
     extras:[{kind:'led',x:68,y:-2,w:3,h:3,fill:'#3b82f6'},UBQ_RESET(76,-1),{kind:'module',x:30,y:10,w:30,h:6,fill:'#c9d1d6',text:'',label:'M.2 NVMe slot (internal; 512 GB pre-installed, none on UCG-Max-NS)'}],otherFace:UBQ_FRONT(),legend:['STATUS'],fans:0,note:'5 × 2.5 GbE (1 WAN + 4 LAN), USB-C power 5 V / 5 A, 0.96" status display (front), factory-reset button, internal M.2 NVMe for UniFi Protect, fanless (Ubiquiti UCG-Max datasheet).'});
   case 'udr7':
-   return desk({w:170,h:46,...UBQ,model:'UniFi Dream Router 7 (UDR7)',view:'Ports (back)',jacks:[...[1,2,3].map((n,i):Jack=>({x:-70+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${n} (LAN, 2.5 GbE${n===3?', PoE out':''})`,rate:2.5})),{x:-28,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 4 (WAN, 2.5 GbE)',rate:2.5},{x:-10,y:-5,w:11,h:7,type:'sfp',conn:'SFP+',label:'Port 5 (WAN 2, 10G SFP+)'},{x:26,y:-5,w:9,h:8,type:'blank',conn:'management',label:'AC power inlet (internal 50 W PSU, 100–240 V)'}],
+   return desk({w:170,h:46,...UBQ,model:'UniFi Dream Router 7 (UDR7)',view:'Ports (back)',jacks:[...[1,2,3].map((n,i):Jack=>({x:-70+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${n} (LAN, 2.5 GbE${n===3?', PoE out 15.4 W (802.3af)':''})`,rate:2.5})),{x:-28,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 4 (WAN, 2.5 GbE)',rate:2.5},{x:-10,y:-5,w:11,h:7,type:'sfp',conn:'SFP+',label:'Port 5 (WAN 2, 10G SFP+)'},{x:26,y:-5,w:9,h:8,type:'blank',conn:'management',label:'AC power inlet (internal 50 W PSU, 100–240 V)'}],
     extras:[{kind:'module',x:8,y:-3,w:9,h:3,fill:'#2b3035',text:'',label:'microSD slot (64 GB pre-installed, UniFi Protect)'},UBQ_RESET(40,-1),{kind:'led',x:72,y:-2,w:4,h:4,fill:'#3b82f6'}],otherFace:UBQ_FRONT(),legend:['STATUS'],fans:0,note:'Wi-Fi 7 router: 4 × 2.5 GbE (one PoE out, 15.4 W; one WAN) and a 10G SFP+ WAN; internal 50 W AC/DC PSU (AC cord, no adapter); pre-installed 64 GB microSD; 0.96" status display; factory-reset button; no USB (Ubiquiti tech specs). PoE-out port number approximated; the status display is on the front face.'});
   case 'ux7':
    return desk({w:120,h:40,...UBQ,model:'UniFi Express 7 (UX7)',view:'Ports (back)',jacks:[{x:-40,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 1 (WAN, 10 GbE)',rate:10},{x:-24,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:'Port 2 (LAN, 2.5 GbE)',rate:2.5},{x:-6,y:-4,w:10,h:6,type:'usb',conn:'USB',label:'USB-C power (5 V / 5 A)'}],
     extras:[UBQ_RESET(10,-1),{kind:'led',x:38,y:-2,w:4,h:4,fill:'#3b82f6'}],otherFace:UBQ_FRONT(),legend:['STATUS'],fans:0,note:'Wi-Fi 7 gateway: 10 GbE WAN, 2.5 GbE LAN, USB-C power (5 V / 5 A), factory-reset button at the back; 0.96" status display on the front (Ubiquiti tech specs).'});
   // ── UniFi switches ──
   case 'usw-pro-max-24-poe':{
-   const r=ubqRow(24,{x0:-112,name:n=>`Port ${n} (${n>16?'2.5 GbE PoE++ 60 W':n>8?'GbE PoE++ 60 W':'GbE PoE+ 30 W'})`,rate:n=>n>16?2.5:undefined});
+   const r=ubqRow(24,{x0:-112,name:n=>`Port ${n} (${n>16?'2.5 GbE PoE++ 60 W':n>8?'GbE PoE++ 60 W':'GbE PoE+ 32 W'})`,rate:n=>n>16?2.5:undefined});
    return rack({u:1,...UBQ,model:'USW-Pro-Max-24-PoE',view:'Front',jacks:[...r,...sfps(2,{x0:62,conn:'SFP+',name:i=>`Port ${24+i} (10G SFP+)`,pitch:12})],extras:[...ubqDisplay(-150),UBQ_RESET(-122,5),{kind:'text',x:-112,y:12,w:60,h:6,text:'ETHERLIGHTING',label:'Etherlighting: per-port colour light ring (VLAN / speed / PoE indication)'}],legend:['STATUS'],fans:2,
-    note:'8 × 2.5 GbE PoE++ (60 W, ports 17–24), 8 × GbE PoE++ (60 W, ports 9–16), 8 × GbE PoE+ (30 W, ports 1–8), 2 × 10G SFP+, 400 W PoE budget, Etherlighting per-port light rings, factory-reset button (Ubiquiti tech specs; PoE++ on ports 9–24; reset position approximated).'});
+    note:'8 × 2.5 GbE PoE++ (60 W, ports 17–24), 8 × GbE PoE++ (60 W, ports 9–16), 8 × GbE PoE+ (32 W, ports 1–8), 2 × 10G SFP+, 400 W PoE budget, Etherlighting per-port light rings, factory-reset button (Ubiquiti tech specs; PoE++ on ports 9–24; reset position approximated).'});
   }
   case 'usw-pro-max-48-poe':{
-   const r=ubqRow(48,{x0:-128,pitch:8.9,name:n=>`Port ${n} (${n>32?'2.5 GbE PoE++':'GbE PoE+'})`,rate:n=>n>32?2.5:undefined});
+   const r=ubqRow(48,{x0:-128,pitch:8.9,name:n=>`Port ${n} (${n>40?'2.5 GbE PoE++ 64 W':n>32?'2.5 GbE PoE+ 32 W':n>24?'GbE PoE++ 64 W':'GbE PoE+ 32 W'})`,rate:n=>n>32?2.5:undefined});
    return rack({u:1,...UBQ,model:'USW-Pro-Max-48-PoE',view:'Front',jacks:[...r,...sfps(4,{x0:112,conn:'SFP+',name:i=>`Port ${48+i} (10G SFP+)`,pitch:12})],extras:ubqDisplay(-160).map(e=>({...e,x:e.x+(e.kind==='screen'?2:0)})),legend:['STATUS'],fans:2,
-    note:'32 × GbE PoE+, 16 × 2.5 GbE PoE++, 4 × 10G SFP+, 720 W PoE budget (Ubiquiti). 2.5 GbE ports drawn as 33–48 (approximated).'});
+    note:'1–24 GbE PoE+ (32 W), 25–32 GbE PoE++ (64 W), 33–40 2.5 GbE PoE+ (32 W), 41–48 2.5 GbE PoE++ (64 W), 4 × 10G SFP+, 720 W PoE budget (Ubiquiti tech specs; the PoE block split follows the vendor group order, as on the Pro Max 24).'});
   }
   case 'usw-enterprise-24-poe':{
-   const r=ubqRow(24,{x0:-112,name:n=>`Port ${n} (${n<=12?'2.5 GbE':'GbE'} PoE+)`,rate:n=>n<=12?2.5:undefined});
+   const r=ubqRow(24,{x0:-112,name:n=>`Port ${n} (${n<=12?'GbE':'2.5 GbE'} PoE+)`,rate:n=>n>12?2.5:undefined});
    return rack({u:1,...UBQ,model:'USW-Enterprise-24-PoE',view:'Front',jacks:[...r,...sfps(2,{x0:62,conn:'SFP+',name:i=>`Port ${24+i} (10G SFP+)`,pitch:12})],extras:ubqDisplay(-150),legend:['STATUS'],fans:2,
-    note:'12 × 2.5 GbE PoE+, 12 × GbE PoE+, 2 × 10G SFP+, 400 W PoE budget, Layer 3 (Ubiquiti).'});
+    note:'1–12 GbE PoE+, 13–24 2.5 GbE PoE+, 2 × 10G SFP+, 400 W PoE budget, Layer 3 (Ubiquiti; 1G block first per the vendor port order and the Pro Max family convention).'});
   }
   case 'usw-pro-aggregation':{
    const a=cages(28,{x0:-120,y0:-9,pitch:11.2,rowGap:10.5,w:9,h:6.6,type:'sfp',conn:'SFP+',name:i=>`Port ${i} (10G SFP+)`,slot:()=>undefined});
@@ -1447,10 +1447,10 @@ function v30Spec(m:string|undefined):PanelSpec|undefined{
     extras:[UBQ_RESET(25,-1),{kind:'led',x:40,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'8 × 2.5 GbE, all PoE++ out (up to 64 W per port); 10G uplink as RJ-45 (takes PoE+++ to power the switch: 76 W PoE out) or SFP+; 196 W PoE with the optional adapter; recessed reset button beside the power input (Ubiquiti spec table via Techolam / StorageReview).'});
   case 'usw-lite-8-poe':
    return desk({w:170,h:40,...UBQ,model:'UniFi Switch Lite 8 PoE (USW-Lite-8-PoE)',view:'Ports',jacks:[...[1,2,3,4,5,6,7,8].map((n,i):Jack=>({x:-70+i*13,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`Port ${n} (GbE${n<=4?' PoE+':''})`})),{x:38,y:-5,w:9,h:8,type:'blank',conn:'management',label:'DC power input (52 V adapter)'}],
-    extras:[{kind:'led',x:56,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'8 × GbE, ports 1–4 PoE+ (52 W budget), external adapter (Ubiquiti).'});
+    extras:[{kind:'led',x:56,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'8 × GbE, ports 1–4 PoE+ (52 W budget), external adapter (Ubiquiti datasheet; PoE ports drawn as 1–4, positions approximated).'});
   case 'usw-lite-16-poe':
    return desk({w:240,h:44,...UBQ,model:'UniFi Switch Lite 16 PoE (USW-Lite-16-PoE)',view:'Front',jacks:[...ubqRow(16,{x0:-100,pitch:11,name:n=>`Port ${n} (GbE${n<=8?' PoE+':''})`})],
-    extras:[{kind:'led',x:-112,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'16 × GbE, ports 1–8 PoE+ (45 W budget), fanless (Ubiquiti).'});
+    extras:[{kind:'led',x:-112,y:-2,w:4,h:4,fill:'#3b82f6'}],legend:['STATUS'],fans:0,note:'16 × GbE, ports 1–8 PoE+ (45 W budget), fanless (Ubiquiti datasheet; PoE ports drawn as 1–8, positions approximated).'});
   // ── UniFi Wi-Fi 7 APs ──
   case 'u7-pro':case 'u7-pro-max':
    return {w:150,h:150,u:0,shape:'disk',body:'#f4f6f7',bezel:'#d5dbde',ink:'#1f2a2f',brand:'Ubiquiti',model:m==='u7-pro'?'UniFi U7 Pro · Wi-Fi 7 (6 GHz)':'UniFi U7 Pro Max · Wi-Fi 7 (6 GHz)',view:'Ceiling AP',jacks:[{x:-6,y:62,w:12,h:9,type:'rj45',conn:'RJ45',label:'PoE In · Ethernet 2.5 GbE (802.3at PoE+ in)',rate:2.5}],extras:[{kind:'led',x:-3,y:-3,w:6,h:6,fill:'#3b82f6'}],note:m==='u7-pro'?'Tri-band Wi-Fi 7 (2.4/5/6 GHz), 2.5 GbE PoE+ uplink, ~21 W (Ubiquiti).':'Tri-band Wi-Fi 7 with spectral scanning radio, 2.5 GbE PoE+ uplink, 25 W max (Ubiquiti tech specs). Radios not simulated.'};
