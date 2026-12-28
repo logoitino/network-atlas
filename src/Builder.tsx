@@ -1147,7 +1147,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  /** Undo or redo that swaps one lab for another: a camera set on the other lab's map says nothing about this one, so it is fitted. */
  const swapFit=useRef(false);
  /** most of either board is not on the other: another lab. Gear moved, renamed, deleted or added, however much, is a step and leaves the camera. */
- const otherLab=(from:Board,to:Board)=>{if(!from.devices.length){const c=camRef.current;return to.devices.length>0&&c.zoom===1&&!c.x&&!c.y;}/* back from New workspace, which put the camera at its start; an emptied map kept its own */const now=new Map(from.devices.map(d=>[d.id,d])),kept=to.devices.filter(d=>{const f=now.get(d.id);return Boolean(f&&f.name===d.name&&f.kind===d.kind&&Math.abs(f.x-d.x)<1&&Math.abs(f.y-d.y)<1);}).length*2;return kept<to.devices.length&&kept<from.devices.length&&to.devices.some(d=>now.get(d.id)?.kind!==d.kind)/* a small board that only moved has all its gear */;};
+ const otherLab=(from:Board,to:Board)=>{if(!from.devices.length){const c=camRef.current;return c.zoom===1&&!c.x&&!c.y&&to.devices.some(d=>{const [x,y]=nodeCoords(d),s=panelSpec(d);return x-s.w/2<0||x+s.w/2>BASE_W||y-s.h/2-30<0||y+s.h/2>BASE_H;});}/* back from New workspace, which put the camera at its start, to gear that is not on it: fit. Gear that is on it stays as it was placed (the first device, undone and redone); an emptied map kept its own camera */const now=new Map(from.devices.map(d=>[d.id,d])),kept=to.devices.filter(d=>{const f=now.get(d.id);return Boolean(f&&f.name===d.name&&f.kind===d.kind&&Math.abs(f.x-d.x)<1&&Math.abs(f.y-d.y)<1);}).length*2;return kept<to.devices.length&&kept<from.devices.length&&to.devices.some(d=>now.get(d.id)?.kind!==d.kind)/* a small board that only moved has all its gear */;};
  useEffect(()=>{if(!swapFit.current)return;swapFit.current=false;if(show2D&&board.devices.length)fitRef.current(undefined,{instant:true});},[board]); // eslint-disable-line react-hooks/exhaustive-deps
  function swapBoard(target:Board){const h=hist.current,from=board;glideTw.current?.cancel();
   swapFit.current=otherLab(from,target);
@@ -3419,7 +3419,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   const setNet=(net:NetConfig,cmds:string[]|string)=>patch(focusDevice.id,{net},Array.isArray(cmds)?`${focusDevice.name}: ${cmds.filter(c=>!c.startsWith(' ')&&!/^(Destination|Building|\[OK)/.test(c)).slice(-1)[0]??'configuration updated'}`:cmds);
   /* v50: which device this is — always visible at the top of the panel (sticky), in the selection colour; click to find it on the map */
   const idCard=devHeader(focusDevice);
-  focusCard=<section className={`dock-inspector${cli?' is-cli':!desk&&inspTab==='desktop'&&focus.kind!=='port'?' is-sheet':''}`} role="dialog" aria-modal="false" aria-label={`${cli?'Device CLI':focus.kind==='port'?'Port settings':'Device settings'} — ${focusDevice.name}`}>
+  focusCard=<section className={`dock-inspector${cli?' is-cli':!desk&&tab==='desktop'/* whatever was selected, the PC or one of its ports: the Desktop is what shows */?' is-sheet':''}`} role="dialog" aria-modal="false" aria-label={`${cli?'Device CLI':focus.kind==='port'?'Port settings':'Device settings'} — ${focusDevice.name}`}>
    {idCard}
    <div className="inspector-bar" role="tablist" aria-label="Inspector views">
     <button role="tab" aria-selected={!cli&&tab==='physical'} onClick={()=>{setLiveOpen(false);setInspTab('physical');}}>Physical</button>

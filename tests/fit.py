@@ -86,6 +86,14 @@ with sync_playwright() as p:
     pg.mouse.move(r['x'] + 3, r['y'] + r['height'] / 2); pg.mouse.down(); pg.wait_for_timeout(200); pg.mouse.move(r['x'] + 83, r['y'] + r['height'] / 2 + 60, steps=8); pg.mouse.up(); pg.wait_for_timeout(900); assert at() != p0
     v1 = vb(); pg.keyboard.press('Control+z'); pg.wait_for_timeout(1200); still(pg); assert at() == p0 and vb() == v1, ('a move undone', at(), p0, vb(), v1); c.close()
 
+    # the first device on an empty map, undone and redone: the camera stays where it was
+    c = b.new_context(viewport={'width': 1440, 'height': 900}); pg = c.new_page(); L = Lab(pg); L.load('Campus core / access'); pg.wait_for_timeout(900); still(pg); L.menu('File', 'New workspace'); pg.wait_for_timeout(700); assert not L.board()['devices']
+    vb = lambda: pg.locator('svg.builder-diagram').get_attribute('viewBox')
+    pg.get_by_role('button', name='Add Catalyst C9300-48P', exact=True).click(); pg.wait_for_timeout(900)
+    assert len(L.board()['devices']) == 1, 'one device placed'; pg.wait_for_timeout(700); v = vb()
+    pg.keyboard.press('Escape'); pg.keyboard.press('Control+z'); pg.wait_for_timeout(900); assert not L.board()['devices'] and vb() == v, ('undo', vb(), v)
+    pg.keyboard.press('Control+y'); pg.wait_for_timeout(1200); assert len(L.board()['devices']) == 1 and vb() == v, ('redo keeps the camera', vb(), v); assert not L.errors, L.errors; c.close()
+
     # C) the phone
     c = b.new_context(viewport={'width': 1440, 'height': 900}); pg = c.new_page(); L = Lab(pg); L.load('Campus core / access'); pg.wait_for_timeout(900); still(pg); board = L.board(); c.close()
     R = "q=>{const r=document.querySelector(q)?.getBoundingClientRect();return r&&r.width?[r.left,r.top,r.right,r.bottom]:null}"
@@ -114,6 +122,11 @@ with sync_playwright() as p:
         r = ph.get_by_role('button', name='Select pc-1f-01', exact=True).locator('.faceplate, .far-face').first.bounding_box(); ph.touchscreen.tap(r['x'] + r['width'] / 2, r['y'] + 6); ph.wait_for_timeout(900)
         ph.locator('.dock-inspector').get_by_role('tab', name='Desktop').click(); ph.wait_for_timeout(500); ph.locator('.desktop-tab').get_by_role('tab', name='Command Prompt').click(); ph.wait_for_timeout(500)
         sheet = ph.evaluate(R, '.dock-inspector.is-sheet'); assert sheet and inside(ph.evaluate(R, '.dock-inspector.is-sheet .inspector-close')) and inside(ph.evaluate(R, '.dock-inspector.is-sheet .term-row')), (w, sheet, ph.evaluate(R, '.dock-inspector.is-sheet .term-row'))
+        # …and the same sheet when the Desktop is opened from one of its ports; the port's own settings keep the normal panel
+        ph.locator('.dock-inspector').get_by_role('tab', name='Physical').click(); ph.wait_for_timeout(400); ph.locator('.dock-inspector button', has_text='→ access-1').first.click(); ph.wait_for_timeout(700)
+        assert ph.get_by_role('dialog', name='Port settings').count() == 1 and ph.locator('.dock-inspector.is-sheet').count() == 0, 'port settings: the normal panel'
+        ph.locator('.dock-inspector').get_by_role('tab', name='Desktop').click(); ph.wait_for_timeout(500); ph.locator('.desktop-tab').get_by_role('tab', name='Command Prompt').click(); ph.wait_for_timeout(500)
+        sheet = ph.evaluate(R, '.dock-inspector.is-sheet'); assert sheet and inside(ph.evaluate(R, '.dock-inspector.is-sheet .inspector-close')) and inside(ph.evaluate(R, '.dock-inspector.is-sheet .term-row')), ('from a port', w, sheet)
         i = ph.locator('.desktop-tab .term-row input'); i.fill('ipconfig'); i.press('Enter'); ph.wait_for_timeout(300); assert '10.10.10.11' in ph.locator('.desktop-tab .term-log').inner_text()
         done.click(); ph.wait_for_timeout(900); assert ph.locator('.map-stage').bounding_box()['height'] > 250
         assert not L.errors, L.errors; c.close()
