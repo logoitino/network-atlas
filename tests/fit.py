@@ -58,9 +58,13 @@ with sync_playwright() as p:
         pg.mouse.move(820, 400)
         for _ in range(2): pg.mouse.wheel(0, -200); pg.wait_for_timeout(60)
         pg.wait_for_timeout(800); still(pg); return vb()
+    def until(want):  # a move glides and is saved when it lands: up to 1.6 s on a busy machine
+        for _ in range(50):
+            if pos() == want: return
+            pg.wait_for_timeout(100)
     def undone(what, before, after):
-        v = zoomed(); pg.keyboard.press('Control+z'); pg.wait_for_timeout(1200); still(pg); assert pos() == before and vb() == v, (what, 'undo', vb(), v)
-        pg.keyboard.press('Control+y'); pg.wait_for_timeout(1200); still(pg); assert pos() == after and vb() == v, (what, 'redo', vb(), v)
+        v = zoomed(); pg.keyboard.press('Control+z'); until(before); pg.wait_for_timeout(500); still(pg); assert pos() == before and vb() == v, (what, 'undo', vb(), v)
+        pg.keyboard.press('Control+y'); until(after); pg.wait_for_timeout(500); still(pg); assert pos() == after and vb() == v, (what, 'redo', vb(), v)
     p0 = pos(); pg.keyboard.press('Control+a')
     # the selection bar slides in over the top of the map: wait until it stands still, then press a device well below it
     pg.wait_for_function("()=>{const e=document.querySelector('.sel-bar');if(!e)return false;const r=e.getBoundingClientRect(),k=[r.left,r.top,r.width,r.height].join();window.__bn=window.__bk===k?(window.__bn||0)+1:0;window.__bk=k;return window.__bn>=4}", polling=100, timeout=10000)

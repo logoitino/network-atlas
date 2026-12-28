@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-27 by Metamate (v77 CLI at the bottom, released). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
 
-**LIVE NOW:** artifact version 50, SHA-256 `75c454c48d2b98959370666e5f57d02563821ac5819e393dada0e90abb132d70` (day-11 `09e9c69` on `main`; next `--if-match` base `2238489493407056`, always re-read). Checker GO ×2 on the day-11 diff (rounds on `0b85ce7` and merged `fab91bf`); served file re-downloaded, same SHA-256, `old-saves` + `browser` + `device-quality-day11` pass on it. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+**LIVE NOW:** artifact version 51, SHA-256 `60ffdbae2e0bbd774f765083c63cb399c932c330e35361875615a2ffb073b5f7` (v77.3, `d879cc7` on `main`, on top of day 11; next `--if-match` base `2238946426694696`, always re-read). Checker GO on that exact commit; later commits change tests and notes only. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
 
 **Dec 28 · Day-11 device-quality run (UniFi gateways and switches, Denver 2026-12-28) — LIVE (artifact version 50, `09e9c69` on `main`; 14/14 perfected, total 43/217):**
 - **Group:** `unifi-gateways-switches` (day 11 of 24): udm-pro, udm-pro-max, ucg-ultra, ucg-max, udr7, ux7, usw-pro-24-poe, usw-pro-max-24-poe, usw-pro-max-48-poe, usw-enterprise-24-poe, usw-pro-aggregation, usw-flex-2.5g-8-poe, usw-lite-8-poe, usw-lite-16-poe. No earlier group was blocked/unverified (days 8–10 perfected and live, days 1–7 released), so today ran day 11.
@@ -22,6 +22,8 @@ _Last updated: 2026-12-27 by Metamate (v77 CLI at the bottom, released). Honorin
 - `dockSig` / `dockMoved` in `Builder.tsx`: the refit waits for the map's new size; a timer fitted it to the old one.
 - **Checker: GO on `282c0da`** (after release). Its notes, fixed in v77.1: the opening fit (`tidyFit` in `Builder.tsx`, the cause of the flaky `selecttools`), the phone toolbar over the guide card, a half-typed password in a closed prompt, the × bar on a widened page. Its open items are done in **v77.2** (`fitMap` in `Builder.tsx` iterates with room for the names; `otherLab` / `swapFit` fit after Undo, Redo and history jumps between labs; `tbHold` hides the selection toolbar while the map's box changes; phone sheets `.is-cli` / `.is-sheet` in `cli-dock.css`; `tests/fit.py`).
 - iPhone check without a real phone: rent a simulator (`node__device_provision`, `iPhone 17 Pro.iOS 26.2`), build a 30-line WKWebView app on its host with `swiftc`, load the offline file from the bundle and drive it with `idb ui tap`. Safari itself refuses local addresses there. A git worktree with a symlinked `node_modules`: `.gitignore` now covers the link too (it once got into a commit and replaced the real folder on checkout).
+- Rare, new in v77.3: delete everything, then New workspace, then Undo twice brings the lab back at the starting view (Alt+0 fits it): the step that returns the gear is the delete, which has no `swap`. The same after File ▸ Restore previous workspace, Undo, Redo. Fix idea: when undoing a `swap` step lands on an empty map, remember that a fit is due at the next undo that brings gear back. Older: Restore previous workspace itself does not fit.
+- `device-quality-days2-5` failed 5 of 5 for the checker on this version and 3 of 3 on the one before: its device press needs fixing before it protects anything.
 - Flaky on a busy machine, on the version before too: `device-quality-days2-5` (the press lands on the neighbouring device after a resize) and `bigworld` (time limits).
 - **v77.3:** a PC's Desktop from a port is the phone sheet too (`is-sheet` follows the tab that shows); redo of the first device keeps the camera (history steps made by `replace`, i.e. New workspace, a lab or a file, carry `swap`; from an empty board only those are fitted).
 - Open: an edit within 0.4 s of a lab load can merge into the load's Undo step; minimizing the guide card is forgotten when it comes and goes with the selection. Not tried: a physical phone, Safari on macOS itself, a screen reader.
@@ -320,7 +322,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate (v77.3 last small items) | 2026-12-28 08:35 MT | `src/Builder.tsx`, `tests/fit.py`, `README.md` | PC Desktop from a port on a phone; undo / redo of the first device keeps the camera (Ian: "let's do it") |
+| _(none)_ | — | — | — |
 
 ## Where to continue
 
