@@ -32,7 +32,7 @@ def main():
         pg.wait_for_timeout(500)
 
         # 2. cursor-anchored wheel zoom, one commit for the whole burst, transform cleared after the settle
-        cx, cy = centre('access-1'); pg.mouse.move(cx, cy); w0 = vb()[2]
+        cx, cy = (float(int(v)) for v in centre('access-1')); pg.mouse.move(cx, cy); w0 = vb()[2]  # whole pixels: a wheel event carries no fraction, and the zoom would multiply it
         to_map = "([x,y])=>{const sv=document.querySelector('svg.builder-diagram'),p=sv.createSVGPoint();p.x=x;p.y=y;const q=p.matrixTransform(sv.getScreenCTM().inverse());return [q.x,q.y];}"
         to_scr = "([x,y])=>{const sv=document.querySelector('svg.builder-diagram'),p=sv.createSVGPoint();p.x=x;p.y=y;const q=p.matrixTransform(sv.getScreenCTM());return [q.x,q.y];}"
         anchor = pg.evaluate(to_map, [cx, cy])
@@ -41,7 +41,7 @@ def main():
         assert 'scale' in tf(), 'the gesture is painted on the compositor layer'
         settled(); st = pg.evaluate('window.__z.stop()')
         nx, ny = pg.evaluate(to_scr, anchor); drift = math.hypot(nx - cx, ny - cy)  # the map point that was under the pointer
-        assert drift < 2, f'zoom not anchored at the cursor: {drift:.1f}px'
+        assert drift < 0.5, f'zoom not anchored at the cursor: {drift:.1f}px'
         assert st['vb'] <= 2, f'a wheel burst committed {st["vb"]} times (want 1)'
         assert tf() == '', 'transform left behind after settle'
         assert w0 / vb()[2] > 2, f'8 notches should zoom > ×2 (got ×{w0 / vb()[2]:.2f})'

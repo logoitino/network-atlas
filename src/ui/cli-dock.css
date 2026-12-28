@@ -64,7 +64,7 @@
 .bottom-dock .bd-win{align-items:center;align-self:center}
 .bottom-dock .bd-win :is(.bd-btn,.bd-close){width:28px;height:28px;min-width:28px!important;min-height:28px!important;padding:0;border-radius:7px;font-size:15px;line-height:1}
 .bottom-dock .bd-win .bd-close:hover{background:#e8eef1}
-/* the bar at rest is one slim row, a whole number of pixels high: half a pixel here would put the map's cursor-anchored zoom off by two */
+/* the bar at rest is one slim row, a whole number of pixels high, so the map above it is too */
 .lab-stage.workflow-stage > .bottom-dock.dock-minimized{height:36px!important;box-sizing:border-box;overflow:hidden}
 .bottom-dock.dock-minimized .bd-tabs{height:35px;box-sizing:border-box}
 .bottom-dock.dock-minimized .bd-tabs{border-bottom:0}
