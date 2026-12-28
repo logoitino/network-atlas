@@ -1,8 +1,8 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-25 by Metamate (v75 breakout mode, with v74, released). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
+_Last updated: 2026-12-27 by Metamate (v77 CLI at the bottom, released). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
 
-**LIVE NOW:** artifact version 46, SHA-256 `3e61c255ce74ad45da2cfc4510d7f1e617a79276e84dfea2c17cf353707cb750` (day-10 servers-security-endpoints, `98136ae` on `main`). Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+**LIVE NOW:** artifact version 47, SHA-256 `d0f2efa2fec9d4a6f3b44b8775956b28fb5bcff07f1dfcb32724a763d2c7996f` (v77 CLI at the bottom, `282c0da` on `main`; next `--if-match` base `2238154060107266`, always re-read). Published Dec 27 17:57 MT on Ian's "Publish live", before the independent checker's last verdict on `282c0da` was in; its three earlier rounds were NO-GO and every blocker is fixed. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
 
 **Dec 27 · v77: the CLI at the bottom (Ian: "pinned down at the bottom and opened to cli when the user clicks on different network devices", "make sure we're not removing functionality"):**
 - **Rules** in `src/ui/cliDock.ts` (no JSX, unit-tested): `cliKindOf`, `clickOpensCli`, preview/kept tabs, `savedDock` (pre-v77 saves come back pinned; `v:2` saves keep a closed dock closed), `takeFocus`. UI: `src/ui/CliDock.tsx`, the `dock` variant of `LiveManageDrawer`, `Prompt` exported from `DesktopTab.tsx`, `src/ui/cli-dock.css`.
@@ -307,7 +307,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate (v77 CLI at the bottom) | 2026-12-27 10:50 MT | `src/ui/BottomDock.tsx`, `src/ui/CliDock.tsx`, `src/ui/cliDock.ts`, `src/ui/cli-dock.css`, `src/LiveManage.tsx`, `src/ui/DesktopTab.tsx` (Prompt export), `src/ui/contextSwitch.ts`, `src/Builder.tsx` | the CLI opens in the bottom panel when a device is clicked; tabs reorganised, nothing removed (Ian, Dec 27) |
+| _(none)_ | — | — | — |
 
 ## Where to continue
 
