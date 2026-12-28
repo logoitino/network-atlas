@@ -76,3 +76,5 @@
 .lab-stage.workflow-stage.dock-up .dock-inspector:not(.is-cli)>.di-head{z-index:8;background:#fff} /* above the settings card (5) and solid: nothing shows through while the panel scrolls */
 .lab-stage.workflow-stage.dock-up .dock-inspector:not(.is-cli)>.inspector-body{flex:0 0 auto;overflow:visible;max-height:none}
 .bottom-dock .bd-tabs [role=tab]{font-size:12px}
+/* on a phone the guide's pill sits above the device tray (it used to lie behind it), short, beside the device's toolbar */
+@media (max-width:600px){main.builder .scene.full-canvas > .guide-pill{bottom:calc(var(--atlas-tray-h,0px) + 10px)}.guide-pill .guide-pill-t{display:none}}

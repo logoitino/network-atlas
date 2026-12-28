@@ -7,7 +7,7 @@ H) View ▸ CLI ▸ In the side panel is the old arrangement, whole; I) a phone 
 import json, re, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _legacy import launch, Lab
+from _legacy import launch, Lab, URL as L_URL
 from playwright.sync_api import sync_playwright, expect
 
 DOCK = 'main.builder .bottom-dock'
@@ -123,6 +123,22 @@ with sync_playwright() as p:
             if t: q.locator('.cd-tools').get_by_role('button', name=t, exact=True).click(); q.wait_for_timeout(200)
             f = q.locator('.cd-foot').bounding_box(); lg = q.locator('.in-dock .live-cli-log').bounding_box(); assert f['y'] + f['height'] <= vh + 1 and f['x'] + f['width'] <= vw and lg['height'] >= 46, (vw, vh, t, f, lg)
         c.close()
+    # J0) a lab opens whole, every time: the fit used to frame the spots the gear was sliding away from
+    for _ in range(4):
+        c = b.new_context(viewport={'width': 1440, 'height': 900}); q = c.new_page(); L = Lab(q); L.load('Campus core / access'); settle(q, 3000)
+        assert q.evaluate("()=>{const m=document.querySelector('.map-stage').getBoundingClientRect();return [...document.querySelectorAll('svg.builder-diagram g.schematic-device > [role=button]')].every(e=>{const r=e.getBoundingClientRect();return r.top>=m.top-2&&r.bottom<=m.bottom+2})}"), q.locator('svg.builder-diagram').get_attribute('viewBox')
+        c.close()
+    # J1) a password half typed in a prompt that is then closed goes away with the login
+    q = b.new_page(viewport={'width': 1440, 'height': 900}); L = Lab(q); L.load('Campus core / access'); settle(q, 1500); body(q, 'core-1'); settle(q, 900)
+    q.locator('.cd-tools').get_by_role('button', name='Paste config').click(); q.get_by_label('Paste commands, one per line').fill('enable\nconfigure terminal\nip domain-name lab.test\ncrypto key generate rsa modulus 2048\nusername admin privilege 15 secret Cisco123\nline vty 0 4\nlogin local\ntransport input ssh\nend'); q.get_by_role('button', name='Run lines').click(); q.wait_for_timeout(600)
+    body(q, 'pc-1f-01'); settle(q, 900); bot = q.locator('.host-cli .term-row input'); bot.fill('ssh -l admin 10.10.10.1'); bot.press('Enter'); q.wait_for_timeout(500); assert bot.get_attribute('type') == 'password', q.locator('.host-cli .term-log').inner_text()[-300:]
+    bot.fill('Cis'); q.locator('.host-cli').get_by_role('button', name='IP Configuration').click(); q.wait_for_timeout(400); q.locator('.desktop-tab').get_by_role('tab', name='Command Prompt').click(); q.wait_for_timeout(300)
+    q.get_by_role('button', name='Minimize the bottom dock').click(); q.wait_for_timeout(200); top = q.locator('.desktop-tab .term-row input'); top.click(); top.press('Control+c'); q.wait_for_timeout(300)
+    q.locator('.bd-slim').click(); q.wait_for_timeout(500); assert q.locator('.host-cli .term-row input').input_value() == '' and q.locator('.host-cli .term-row input').get_attribute('type') == 'text'
+    assert not L.errors, L.errors; q.close()
+    # J2) the bar the learner closed stays closed when a page loaded narrow is widened
+    c = b.new_context(viewport={'width': 390, 'height': 844}); q = c.new_page(); q.add_init_script("localStorage.setItem('atlas.dock.open'," + json.dumps('{"open":false,"tab":"console","v":2}') + ")"); q.goto(L_URL + '#network'); q.wait_for_selector('main.builder'); q.wait_for_timeout(1000)
+    q.set_viewport_size({'width': 1440, 'height': 900}); q.wait_for_timeout(900); assert q.locator(DOCK).count() == 0; c.close()
     # J) Configure open, over to the Data Center and back: the device being worked on is still on the map
     q = b.new_page(viewport={'width': 1440, 'height': 900}); L = Lab(q); L.load('Campus core / access'); settle(q, 1500); body(q, 'core-1'); settle(q, 1200)
     q.mouse.move(1000, 500); q.wait_for_timeout(600)  # off the device: its tip hides the toolbar
@@ -155,6 +171,12 @@ with sync_playwright() as p:
     for t in ('Events', 'Console'): tabs.filter(has_text=t).click(); ph.wait_for_timeout(200); assert ph.locator(f'{DOCK} .bd-body').count() == 1, t
     ph.screenshot(path='/tmp/phone-dock.png'); ph.get_by_role('button', name='Close the bottom dock').click(); ph.wait_for_timeout(200)
     ph.evaluate("document.querySelector('[aria-label=\"Select core-1\"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))"); ph.wait_for_timeout(700)
+    # the guide card makes room for the device's toolbar and its pill can be tapped (it used to lie behind the device tray)
+    if ph.locator('.guide-pill').count():
+        g, tb = ph.locator('.guide-pill').bounding_box(), ph.locator('.sel-toolbar').bounding_box()
+        assert ph.evaluate("()=>{const e=document.querySelector('.guide-pill'),r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}"), g
+        assert g['x'] >= tb['x'] + tb['width'] or tb['x'] >= g['x'] + g['width'] or g['y'] >= tb['y'] + tb['height'] or tb['y'] >= g['y'] + g['height'], (g, tb)
+    else: assert ph.locator('.live-guide').count() == 0 or ph.evaluate("()=>{const a=document.querySelector('.live-guide').getBoundingClientRect(),b=document.querySelector('.sel-toolbar').getBoundingClientRect();return a.bottom<=b.top||b.bottom<=a.top||a.right<=b.left||b.right<=a.left}")
     ph.locator('.sel-toolbar button', has_text='CLI').first.click(); ph.wait_for_timeout(700)
     s = ph.locator('.dock-inspector.is-cli').bounding_box(); assert s and s['height'] > 700, s
     assert not L.errors, L.errors; b.close()

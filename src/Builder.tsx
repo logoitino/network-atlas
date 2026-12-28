@@ -825,9 +825,9 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   const c=trayObs.current;if(c&&c.tr===tr&&c.rail===rail)return;c?.ro.disconnect();const ro=new ResizeObserver(measure);if(tr)ro.observe(tr);if(rail)ro.observe(rail);trayObs.current={tr,rail,ro};if(!tr&&!rail)measure();
  });
  useEffect(()=>()=>{trayObs.current?.ro.disconnect();trayObs.current=null;},[]);
- const dockSaved:{open:boolean;tab:DockTab;min?:boolean}=resume?restoredDock({open:resume.dockOpen,tab:resume.dockTab}):(()=>{let j:{open?:boolean;tab?:DockTab;v?:number}|null=null;try{j=JSON.parse(localStorage.getItem('atlas.dock.open')??'null');}catch{/* private mode */}
+ const dockSaved:{open:boolean;tab:DockTab;min?:boolean;/** a narrow window: the bar comes with the width, unless the learner had closed it */away?:boolean}=resume?restoredDock({open:resume.dockOpen,tab:resume.dockTab}):(()=>{let j:{open?:boolean;tab?:DockTab;v?:number}|null=null;try{j=JSON.parse(localStorage.getItem('atlas.dock.open')??'null');}catch{/* private mode */}
   /* v77: the CLI bar is pinned at the bottom from the first visit. Phones keep the full-screen CLI sheet and no bar */
-  const d=savedDock(j),r=restoredDock({open:d.open,tab:d.tab as DockTab,min:d.min});const wide=typeof window==='undefined'||!window.matchMedia||window.matchMedia('(min-width: 601px)').matches;return !wide&&(r.min||r.tab==='console'&&readCliPlace()==='bottom')?{open:false,tab:'console',min:true}:r;})(),dockMin0=useRef(Boolean(dockSaved.min)||(dockSaved.tab==='console'&&!resume?.cliSt?.dev)); /* task 0: a dock saved on Test & tools comes back closed (the instrument isn't saved) */
+  const d=savedDock(j),r=restoredDock({open:d.open,tab:d.tab as DockTab,min:d.min});const wide=typeof window==='undefined'||!window.matchMedia||window.matchMedia('(min-width: 601px)').matches;return !wide&&(r.min||r.tab==='console'&&readCliPlace()==='bottom')?{open:false,tab:'console',min:true,away:r.open}:r;})(),dockMin0=useRef(Boolean(dockSaved.min)||(dockSaved.tab==='console'&&!resume?.cliSt?.dev)); /* task 0: a dock saved on Test & tools comes back closed (the instrument isn't saved) */
  const [dockOpen,setDockOpen]=useState(()=>dockSaved.open),[dockTab,setDockTab]=useState<DockTab>(()=>dockSaved.tab),[dockH,setDockH]=useState(()=>{try{const raw=Number(localStorage.getItem('atlas.dock.h')),v=!raw||raw===300?dockStartHeight(window.innerHeight):raw;/* 300 was the default before v77, saved for everyone */return Math.max(120,Math.min(v,Math.round(Math.min(window.innerHeight*.5,window.innerHeight-360))));}catch{return 300;}}); /* a saved height that no longer fits this window is clamped */
  useEffect(()=>{if(window.matchMedia?.('(max-width: 600px)').matches)return;/* a narrow window's dock is not the wide window's choice */try{localStorage.setItem('atlas.dock.open',JSON.stringify({open:dockOpen,tab:dockTab,v:2}));}catch{/* private mode */}},[dockOpen,dockTab]);
  useEffect(()=>{try{if(dockH===dockStartHeight(window.innerHeight))localStorage.removeItem('atlas.dock.h');/* the default follows the window */else localStorage.setItem('atlas.dock.h',String(Math.round(dockH)));}catch{/* private mode */}},[dockH]);
@@ -900,7 +900,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  const [desk,setDesk]=useState(()=>typeof window==='undefined'||!window.matchMedia||window.matchMedia('(min-width: 601px)').matches);
  useEffect(()=>{const m=window.matchMedia?.('(min-width: 601px)');if(!m)return;const f=()=>setDesk(m.matches);m.addEventListener?.('change',f);return()=>m.removeEventListener?.('change',f);},[]);
  /* a window narrowed to phone size: the CLI there is the full-screen sheet, so its bar goes, and comes back with the width (View ▸ Bottom dock still opens every tab on a phone) */
- const deskWas=useRef(desk),barAway=useRef(!desk&&Boolean(dockSaved.min)&&!resume);
+ const deskWas=useRef(desk),barAway=useRef(!desk&&Boolean(dockSaved.away)&&!resume);
  useEffect(()=>{if(deskWas.current===desk)return;deskWas.current=desk;if(!desk){if(dockOpen&&dockTab==='console'&&cliPlace==='bottom'){barAway.current=true;setDockOpen(false);}}else if(barAway.current){barAway.current=false;setDockOpen(true);}},[desk]); // eslint-disable-line react-hooks/exhaustive-deps
  useLayoutEffect(()=>{setWsLayerOn(Boolean(wsLayer.current));const st=wsLayer.current?.parentElement,hud=st?.querySelector<HTMLElement>(':scope > .v31-hud, :scope > .lab-hud-top');if(st&&hud){const t=hud.offsetTop+hud.offsetHeight+'px';if(st.style.getPropertyValue('--ws-top')!==t)st.style.setProperty('--ws-top',t);}});
  // the configure window remembers its floating rect per workspace view (network map / data center)
@@ -2527,7 +2527,11 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  // The coach belongs to the carry: it stays while something is held, then leaves shortly after the drop so it never sits over the work.
  const carrying=Boolean(ghost||cableGhost||pendingCable||wireDrag);
  useEffect(()=>{if(!dndCoach)return;const id=window.setTimeout(()=>whenSettled(()=>setDndCoach(null)),carrying?16000:1400);return ()=>window.clearTimeout(id);},[dndCoach,carrying]);
- useEffect(()=>{if(tidyNext.current&&board.devices.length){tidyNext.current=false;tidyLayout(true);window.setTimeout(()=>fitRef.current(),420);}});
+ /* The lab's own tidy slides the gear and writes the new spots when it lands. The fit below can run before that (its timer and the slide both take
+    420 ms), and then frames the old spots: some gear opened off the map. So the map is fitted again on the spots that were written. */
+ const tidyFit=useRef(false);
+ useEffect(()=>{if(!tidyFit.current||layoutTw.current)return;tidyFit.current=false;if(show2D&&board.devices.length&&(()=>{const L=camLive.current,f=lastFit.current,c=L?.cam;return L?Boolean(L.glide||c&&f&&Math.abs(f.zoom-c.zoom)<.002&&Math.abs(f.x-c.x)<2&&Math.abs(f.y-c.y)<2)/* a fit that has arrived but is not committed yet */:atFit();})())fitRef.current();});
+ useEffect(()=>{if(tidyNext.current&&board.devices.length){tidyNext.current=false;tidyLayout(true);tidyFit.current=true;window.setTimeout(()=>fitRef.current(),420);}});
  // Simulation: light the cables the PDU has crossed so far, and reveal the outcome only when playback reaches the end.
  useEffect(()=>{
   if(simMode!=='simulation')return;
@@ -3235,7 +3239,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
    return [Math.min(selBox0[0],r.left-o.left-4),Math.min(selBox0[1],r.top-o.top-22*k),Math.max(selBox0[2],r.right-o.left+4),Math.max(selBox0[3],r.bottom-o.top+4)];})();
   /* on a phone the tool rail lies across the top of the map: the toolbar goes below it, never under it */
   const topIn=(()=>{const r=mapW<=600?document.querySelector('main.builder .tool-rail')?.getBoundingClientRect():undefined,o=r&&diagram.current?.getBoundingClientRect();return r&&o&&r.width>r.height&&r.top<o.top+60?Math.max(8,r.bottom-o.top+6):8;})();
-  const guideBox=(()=>{const c=document.querySelector('.scene > .live-guide')?.getBoundingClientRect(),o=diagram.current?.getBoundingClientRect();return c&&o&&c.width?[c.left-o.left,c.top-o.top,c.right-o.left,c.bottom-o.top]:null;})(); /* the guide card decides only between spots that cover no device */
+  const guideBox=(()=>{const c=document.querySelector('.scene > :is(.live-guide,.guide-pill)')?.getBoundingClientRect(),o=diagram.current?.getBoundingClientRect();return c&&o&&c.width?[c.left-o.left,c.top-o.top,c.right-o.left,c.bottom-o.top]:null;})(); /* the guide card decides only between spots that cover no device */
   const over=(cx:number,t:number,[x0,y0,x1,y1]:number[])=>Math.max(0,Math.min(x1,cx+tbW/2)-Math.max(x0,cx-tbW/2))*Math.max(0,Math.min(y1,t+tbH)-Math.max(y0,t));
   const cover=(cx:number,t:number)=>[...boxes,selBox].reduce((a,b)=>a+over(cx,t,b),0)+(guideBox?Math.min(1,over(cx,t,guideBox))*1.5:0)+(t<topIn||t+tbH>mapH-8?1e9:0);
   // candidates: above, below, then beside the device (right / left); first with the least overlap wins
@@ -3354,7 +3358,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
    onExercise={()=>{setWelcome(null);openExercisePanel();}}
    onNext={()=>{setWelcome(null);if(recEx)startExercise(recEx);}}/>;})():null;
  // One guidance surface at a time: first-use coach mark > teaching message > Live guide.
- const guide=!chassisOpen&&!floorMode&&!buildGuide&&!careerOpen&&learnHost!=='academy'&&!missionRef&&!(calm&&!board.devices.length&&view==='network')&&/* calm: the empty state already says it *//* v43: no live hints that give the ticket away */!dndCoach&&!teach&&!swapJob&&!walk&&portSel.length<2&&!(focus&&!(exState&&guideOpen)&&level!=='expert'&&allAdvice.some(a=>a.target.device===('id' in focus?focus.id:focus.device)&&!adviceDone.has(a.id)))&&!(quiet&&!pendingCable)&&<GuidePanel tight={dockShown&&dockMode==='docked'} s={suggestion} armed={pendingCable?`Holding ${CABLE_TYPES[pendingCable.type].label}${pendingCable.from?` from ${endpointLabel(board,pendingCable.from)}`:''}`:undefined} onAction={runAction} onRun={runCommands} onCancelCable={()=>{setPendingCable(null);setCablePt(null);}}/>;
+ const guide=!chassisOpen&&!floorMode&&!buildGuide&&!careerOpen&&learnHost!=='academy'&&!missionRef&&!(calm&&!board.devices.length&&view==='network')&&/* calm: the empty state already says it *//* v43: no live hints that give the ticket away */!dndCoach&&!teach&&!swapJob&&!walk&&portSel.length<2&&!(focus&&!(exState&&guideOpen)&&level!=='expert'&&allAdvice.some(a=>a.target.device===('id' in focus?focus.id:focus.device)&&!adviceDone.has(a.id)))&&!(quiet&&!pendingCable)&&<GuidePanel tight={dockShown&&dockMode==='docked'||!desk&&Boolean(pick)} s={suggestion} armed={pendingCable?`Holding ${CABLE_TYPES[pendingCable.type].label}${pendingCable.from?` from ${endpointLabel(board,pendingCable.from)}`:''}`:undefined} onAction={runAction} onRun={runCommands} onCancelCable={()=>{setPendingCable(null);setCablePt(null);}}/>;
  /* v50/51: the device identity header — the Configure panel's top, and on its own wherever a device is selected without the panel (Data Center) */
  const devHeader=(dv:Device)=>{
   const idRole=deviceRole(dv,board),idStyle=ROLE_STYLE[idRole as Role],idModel=(()=>{try{return deviceModelLabel(dv);}catch{return '';}})();

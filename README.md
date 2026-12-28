@@ -13,6 +13,12 @@ Ian: "the cli is by default pinned down at the bottom and opened to cli when the
 - The map refits when the panel opens or closes, also after a trip to the Data Center, unless the learner chose the camera; then the clicked device is only kept in view. The Configure panel scrolls as a whole while the panel is open.
 - **Also fixed:** a double-click on a device in the 2D map opens its 360° view again (the drag capture swallowed it); the floating device card no longer lands a tray's width to the right of the free spot it chose; a press during the opening fit no longer leaves the map half-fitted.
 
+### v77.1 (Dec 27, 2026)
+
+- A lab opens whole: the opening fit could frame the spots the gear was sliding away from, and left devices below the map's edge.
+- Phones: the guide card makes room for a device's toolbar, and its **Guide** pill sits above the device tray instead of behind it.
+- A password half typed in a PC prompt that is then closed goes away when the login ends. A CLI bar closed with × stays closed when a page loaded narrow is widened.
+
 ## v76 — real places: a bank, a hospital and an airport (Dec 26, 2026)
 
 Ian asked for whatever a competitor's reel ("Let's build a network for a bank") shows that Atlas did not have. The buildings, room plans, addressing and wording are our own.

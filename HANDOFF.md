@@ -12,6 +12,7 @@ _Last updated: 2026-12-27 by Metamate (v77 CLI at the bottom, released). Honorin
 - `Prompt` (`DesktopTab.tsx`): one session per computer. `HostPromptSnapshot` carries the page, the session and the remote device; every change is announced (`atlas:host-prompt` with `from`), the half-typed line is not shared.
 - `camFit` in the builder session: a 2D camera that was a fit is fitted again when the map's box differs on return.
 - `dockSig` / `dockMoved` in `Builder.tsx`: the refit waits for the map's new size; a timer fitted it to the old one.
+- **Checker: GO on `282c0da`** (after release). Its notes, fixed in v77.1: the opening fit (`tidyFit` in `Builder.tsx`, the cause of the flaky `selecttools`), the phone toolbar over the guide card, a half-typed password in a closed prompt, the × bar on a widened page. Open: the selection toolbar moves through 3 or 4 spots in about a second when Configure opens beside the CLI; closing Configure shows the top device off the map for 0.2 s on a slow computer; the guide pill folds again when another device is selected; the 3D bench tool rail covers the start of the guide card's title on low windows.
 - Tests: `tests/cli-dock.test.ts`, `tests/cli-dock.py`. `work-links.py` and part of `resume-work.py` and `cli-direct-terminal.py` run in side placement on purpose.
 
 **Dec 27 · Day-10 device-quality run (servers, endpoints, Fortinet, Palo Alto, Denver 2026-12-27) — DONE (11/11 perfected, total 29/217):**

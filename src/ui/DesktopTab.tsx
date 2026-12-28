@@ -134,7 +134,8 @@ export function Prompt({device,run,onBoard,onEvents,linux,dock}:{dock?:{focusKey
  const focusTermInput=()=>{const el=activeTarget.current==='direct'?(directRef.current??barRef.current):(barRef.current??directRef.current);if(el&&document.activeElement!==el)el.focus({preventScroll:true});};
  const inDock=Boolean(dock),atPassword=useRef(false);
  const gen=useRef(boardGeneration()).current;
- useLayoutEffect(()=>{const o=readHostPrompt(device.id);writeHostPrompt(device.id,{log,cmd:inDock?o?.cmd??'':cmd,dockCmd:inDock?cmd:o?.dockCmd,hist,remotePs,pager,pgSes:pgSes.current,remoteDev:remoteDev.current},gen);},[device.id,log,cmd,hist,remotePs,pager,gen,inDock]);
+ useLayoutEffect(()=>{const o=readHostPrompt(device.id),secret=(s?:string|null)=>/^password:?$/i.test((s??'').trim()),gone=secret(o?.remotePs)&&!secret(remotePs); /* the login ended here: a password half typed in the other, closed prompt goes with it */
+  writeHostPrompt(device.id,{log,cmd:inDock?(gone?'':o?.cmd??''):cmd,dockCmd:inDock?cmd:gone?'':o?.dockCmd,hist,remotePs,pager,pgSes:pgSes.current,remoteDev:remoteDev.current},gen);},[device.id,log,cmd,hist,remotePs,pager,gen,inDock]);
  const [me]=useState(()=>++promptN);
  /* One session, however many prompts show it: output, prompt, --More-- page and login travel to the other one on every change (a command,
     a page, Ctrl+C). The half-typed line does not: it belongs to the prompt it was typed in. */
