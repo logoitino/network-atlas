@@ -14,9 +14,9 @@ OFF = """()=>{const m=document.querySelector('.map-stage').getBoundingClientRect
 
 
 def still(pg, ms=20000):
-    """the map stands still: four equal reads"""
+    """the map stands still: four equal reads, once it has left its starting view (on a busy machine the opening fit begins seconds late)"""
     pg.wait_for_function("""()=>{const s=document.querySelector('svg.builder-diagram'),k=s?s.getAttribute('viewBox')+s.clientWidth+s.clientHeight+s.classList.contains('cam-live')+s.querySelectorAll('[data-device]').length:'';
-      window.__n=window.__k===k&&s&&!s.classList.contains('cam-live')?(window.__n||0)+1:0;window.__k=k;return window.__n>=4}""", polling=150, timeout=ms)
+      window.__n=window.__k===k&&s&&!s.classList.contains('cam-live')&&(s.getAttribute('viewBox')!=='0 0 1120 520'||!s.querySelector('[data-device]'))?(window.__n||0)+1:0;window.__k=k;return window.__n>=4}""", polling=150, timeout=ms)
 
 
 with sync_playwright() as p:
@@ -49,6 +49,28 @@ with sync_playwright() as p:
             pg.wait_for_timeout(800); still(pg); v = vb(); pg.keyboard.press('Control+a'); pg.wait_for_timeout(300); pg.keyboard.press('Delete'); pg.wait_for_timeout(700); assert len(L.board()['devices']) == 0 and vb() == v
             pg.keyboard.press('Control+z'); pg.wait_for_timeout(900); still(pg); assert ids() == Z and vb() == v, ('the zoom is kept', v, vb())
         c.close()
+
+    # ordinary steps that touch most of the gear, undone and redone after a zoom: a group move and a tidy
+    c = b.new_context(viewport={'width': 1440, 'height': 900}); pg = c.new_page(); L = Lab(pg); L.load('Campus core / access'); pg.wait_for_timeout(900); still(pg)
+    vb = lambda: pg.locator('svg.builder-diagram').get_attribute('viewBox'); pos = lambda: [(d['x'], d['y']) for d in L.board()['devices']]
+    face = lambda n: pg.get_by_role('button', name=f'Select {n}', exact=True).locator('.faceplate, .far-face').first.bounding_box()
+    def zoomed():
+        pg.mouse.move(820, 400)
+        for _ in range(2): pg.mouse.wheel(0, -200); pg.wait_for_timeout(60)
+        pg.wait_for_timeout(800); still(pg); return vb()
+    def undone(what, before, after):
+        v = zoomed(); pg.keyboard.press('Control+z'); pg.wait_for_timeout(1200); still(pg); assert pos() == before and vb() == v, (what, 'undo', vb(), v)
+        pg.keyboard.press('Control+y'); pg.wait_for_timeout(1200); still(pg); assert pos() == after and vb() == v, (what, 'redo', vb(), v)
+    p0 = pos(); pg.keyboard.press('Control+a'); pg.wait_for_timeout(300); r = face('core-1'); pg.mouse.move(r['x'] + 3, r['y'] + r['height'] / 2); pg.mouse.down(); pg.wait_for_timeout(200); pg.mouse.move(r['x'] + 63, r['y'] + r['height'] / 2 + 40, steps=8); pg.mouse.up(); pg.wait_for_timeout(900)
+    p1 = pos(); assert sum(x != y for x, y in zip(p0, p1)) >= 7, (p0, p1); pg.keyboard.press('Escape'); undone('group move', p0, p1)
+    pg.keyboard.press('Alt+0'); pg.wait_for_timeout(700); still(pg); r = face('pc-1f-01'); pg.mouse.move(r['x'] + 3, r['y'] + r['height'] / 2); pg.mouse.down(); pg.wait_for_timeout(200); pg.mouse.move(r['x'] + 3, r['y'] + 150, steps=8); pg.mouse.up(); pg.wait_for_timeout(900)
+    p2 = pos(); pg.keyboard.press('Control+k'); pg.wait_for_timeout(400); pg.keyboard.type('Tidy layout'); pg.wait_for_timeout(500); pg.keyboard.press('Enter'); pg.wait_for_timeout(1500); still(pg); p3 = pos(); assert p3 != p2, 'the tidy moved something'; undone('tidy', p2, p3)
+    # New workspace, undone: the lab is back whole
+    n = len(p3); L.menu('File', 'New workspace'); pg.wait_for_timeout(600)
+    for k in ('Start new', 'New workspace', 'Clear', 'Start fresh'):
+        q = pg.get_by_role('dialog').get_by_role('button', name=k)
+        if q.count(): q.first.click(); break
+    pg.wait_for_timeout(900); assert not L.board()['devices']; pg.keyboard.press('Control+z'); pg.wait_for_timeout(900); still(pg); assert len(L.board()['devices']) == n and not pg.evaluate(OFF), pg.evaluate(OFF); assert not L.errors, L.errors; c.close()
 
     # a move undone on a board of one device: its gear is all there, so the camera stays
     c = b.new_context(viewport={'width': 1440, 'height': 900}); pg = c.new_page(); L = Lab(pg); L.load('Campus core / access'); pg.wait_for_timeout(900); still(pg); one = L.board(); c.close()

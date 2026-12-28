@@ -1147,7 +1147,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
  /** Undo or redo that swaps one lab for another: a camera set on the other lab's map says nothing about this one, so it is fitted. */
  const swapFit=useRef(false);
  /** most of either board is not on the other: another lab. Gear moved, renamed, deleted or added, however much, is a step and leaves the camera. */
- const otherLab=(from:Board,to:Board)=>{const now=new Map(from.devices.map(d=>[d.id,d])),kept=to.devices.filter(d=>{const f=now.get(d.id);return Boolean(f&&f.name===d.name&&f.kind===d.kind&&Math.abs(f.x-d.x)<1&&Math.abs(f.y-d.y)<1);}).length*2;return kept<to.devices.length&&kept<from.devices.length&&to.devices.some(d=>now.get(d.id)?.kind!==d.kind)/* a small board that only moved has all its gear */;};
+ const otherLab=(from:Board,to:Board)=>{if(!from.devices.length){const c=camRef.current;return to.devices.length>0&&c.zoom===1&&!c.x&&!c.y;}/* back from New workspace, which put the camera at its start; an emptied map kept its own */const now=new Map(from.devices.map(d=>[d.id,d])),kept=to.devices.filter(d=>{const f=now.get(d.id);return Boolean(f&&f.name===d.name&&f.kind===d.kind&&Math.abs(f.x-d.x)<1&&Math.abs(f.y-d.y)<1);}).length*2;return kept<to.devices.length&&kept<from.devices.length&&to.devices.some(d=>now.get(d.id)?.kind!==d.kind)/* a small board that only moved has all its gear */;};
  useEffect(()=>{if(!swapFit.current)return;swapFit.current=false;if(show2D&&board.devices.length)fitRef.current(undefined,{instant:true});},[board]); // eslint-disable-line react-hooks/exhaustive-deps
  function swapBoard(target:Board){const h=hist.current,from=board;glideTw.current?.cancel();
   swapFit.current=otherLab(from,target);
