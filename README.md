@@ -15,7 +15,7 @@ Ian: "the cli is by default pinned down at the bottom and opened to cli when the
 
 ### v77.1 (Dec 27, 2026)
 
-- A lab opens whole: the opening fit could frame the spots the gear was sliding away from, and left devices below the map's edge.
+- A lab opens on the Fit view: the opening fit could frame the spots the gear was sliding away from, and left devices below the map's edge. (Fit itself still cuts something in some larger labs, for example the two ISP routers in Dual ISP.)
 - Phones: the guide card makes room for a device's toolbar, and its **Guide** pill sits above the device tray instead of behind it.
 - A password half typed in a PC prompt that is then closed goes away when the login ends. A CLI bar closed with × stays closed when a page loaded narrow is widened.
 
