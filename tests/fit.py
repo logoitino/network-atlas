@@ -50,6 +50,17 @@ with sync_playwright() as p:
             pg.keyboard.press('Control+z'); pg.wait_for_timeout(900); still(pg); assert ids() == Z and vb() == v, ('the zoom is kept', v, vb())
         c.close()
 
+    # a move undone on a board of one device: its gear is all there, so the camera stays
+    c = b.new_context(viewport={'width': 1440, 'height': 900}); pg = c.new_page(); L = Lab(pg); L.load('Campus core / access'); pg.wait_for_timeout(900); still(pg); one = L.board(); c.close()
+    one['devices'] = [d for d in one['devices'] if d['name'] == 'core-1']; one['cables'] = []
+    c = b.new_context(viewport={'width': 1440, 'height': 900}); pg = c.new_page(); pg.add_init_script("if(!sessionStorage.s){sessionStorage.s=1;localStorage.setItem('network-atlas-builder-v1'," + json.dumps(json.dumps(one)) + ")}"); L = Lab(pg); pg.wait_for_timeout(1500); still(pg)
+    vb = lambda: pg.locator('svg.builder-diagram').get_attribute('viewBox'); at = lambda: (lambda d: (d['x'], d['y']))(L.board()['devices'][0])
+    r = pg.get_by_role('button', name='Select core-1', exact=True).locator('.faceplate, .far-face').first.bounding_box(); pg.mouse.move(r['x'] + 60, r['y'] + 60)
+    for _ in range(2): pg.mouse.wheel(0, 200); pg.wait_for_timeout(60)
+    pg.wait_for_timeout(800); still(pg); v, p0 = vb(), at(); r = pg.get_by_role('button', name='Select core-1', exact=True).locator('.faceplate, .far-face').first.bounding_box()
+    pg.mouse.move(r['x'] + 3, r['y'] + r['height'] / 2); pg.mouse.down(); pg.wait_for_timeout(200); pg.mouse.move(r['x'] + 83, r['y'] + r['height'] / 2 + 60, steps=8); pg.mouse.up(); pg.wait_for_timeout(900); assert at() != p0
+    v1 = vb(); pg.keyboard.press('Control+z'); pg.wait_for_timeout(1200); still(pg); assert at() == p0 and vb() == v1, ('a move undone', at(), p0, vb(), v1); c.close()
+
     # C) the phone
     c = b.new_context(viewport={'width': 1440, 'height': 900}); pg = c.new_page(); L = Lab(pg); L.load('Campus core / access'); pg.wait_for_timeout(900); still(pg); board = L.board(); c.close()
     R = "q=>{const r=document.querySelector(q)?.getBoundingClientRect();return r&&r.width?[r.left,r.top,r.right,r.bottom]:null}"
