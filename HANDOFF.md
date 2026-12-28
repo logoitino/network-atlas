@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-27 by Metamate (v77 CLI at the bottom, released). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
 
-**LIVE NOW:** artifact version 51, SHA-256 `60ffdbae2e0bbd774f765083c63cb399c932c330e35361875615a2ffb073b5f7` (v77.3, `d879cc7` on `main`, on top of day 11; next `--if-match` base `2238946426694696`, always re-read). Checker GO on that exact commit; later commits change tests and notes only. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+**LIVE NOW:** artifact version 52, SHA-256 `d8d5b1f3101948937f0e53760aa5657700c10d110804a79398075a472b5cf5bb` (v77.4, `75d15c1` on `main`; next `--if-match` base `2239079566681382`, always re-read). Checker GO on that exact commit; served file re-downloaded, same SHA-256, `fit` + `device-quality-days2-5` + `cli-dock` + `browser` + `old-saves` pass on it. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
 
 **Dec 28 · Day-11 device-quality run (UniFi gateways and switches, Denver 2026-12-28) — LIVE (artifact version 50, `09e9c69` on `main`; 14/14 perfected, total 43/217):**
 - **Group:** `unifi-gateways-switches` (day 11 of 24): udm-pro, udm-pro-max, ucg-ultra, ucg-max, udr7, ux7, usw-pro-24-poe, usw-pro-max-24-poe, usw-pro-max-48-poe, usw-enterprise-24-poe, usw-pro-aggregation, usw-flex-2.5g-8-poe, usw-lite-8-poe, usw-lite-16-poe. No earlier group was blocked/unverified (days 8–10 perfected and live, days 1–7 released), so today ran day 11.
@@ -25,7 +25,7 @@ _Last updated: 2026-12-27 by Metamate (v77 CLI at the bottom, released). Honorin
 - **v77.4:** undoing/redoing across a `swap` onto an empty map sets `hist.orphan`, so the next undo/redo back to gear fits it (covers delete-all → New workspace / load lab → Undo ×2, and survives Project Studio via `builderSession.ts`); `undoDelete` (`File ▸ Restore previous workspace`) marks `boardSwap` + `swapFit` when restoring another board. Repaired `tests/device-quality-days2-5.py` (waits for the 390 → 1440 map resize/refit to stand still, clicks the faceplate clear of ports, asserts the opened dialog).
 - Flaky on a busy machine, on the version before too: `bigworld` (time limits).
 - **v77.3:** a PC's Desktop from a port is the phone sheet too (`is-sheet` follows the tab that shows); redo of the first device keeps the camera (history steps made by `replace`, i.e. New workspace, a lab or a file, carry `swap`; from an empty board only those are fitted).
-- Open: an edit within 0.4 s of a lab load can merge into the load's Undo step; minimizing the guide card is forgotten when it comes and goes with the selection. Not tried: a physical phone, Safari on macOS itself, a screen reader.
+- Open (minor, also on main): New workspace → switch to Data Center → Undo or Restore there leaves the 2D map unfitted when returning to Network Builder (Alt+0 fits it); delete all → New workspace → Undo → place a device + zoom → Undo ×2 returns the lab in that zoomed camera (Alt+0 fits it); an edit within 0.4 s of a lab load can merge into the load's Undo step; minimizing the guide card is forgotten when it comes and goes with the selection. Not tried: a physical phone, Safari on macOS itself, a screen reader.
 - Tests: `tests/cli-dock.test.ts`, `tests/cli-dock.py`. `work-links.py` and part of `resume-work.py` and `cli-direct-terminal.py` run in side placement on purpose.
 
 **Dec 27 · Day-10 device-quality run (servers, endpoints, Fortinet, Palo Alto, Denver 2026-12-27) — DONE (11/11 perfected, total 29/217):**
@@ -321,7 +321,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate (v77.4 open items) | 2026-12-28 13:55 MT | `src/Builder.tsx`, `src/ui/builderSession.ts`, `tests/fit.py`, `tests/device-quality-days2-5.py`, `README.md` | Delete-all -> New workspace / Load lab -> Undo twice fits; Restore previous workspace fits; fix flaky device press in device-quality-days2-5.py |
+| _(none)_ | — | — | — |
 
 ## Where to continue
 
