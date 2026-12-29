@@ -1,6 +1,24 @@
 {
  "about": "Written by scripts/rotation.ts (sign, open). See docs/DEVICE-ROTATION.md, \"Finish line\".",
  "units": {
+  "device:archer-ax55": {
+   "status": "perfected",
+   "date": "2026-12-29",
+   "commit": "181f63b80eb724729b3c77b9c4746c9b1bb681ce",
+   "fingerprint": "a7e6a58457bea8ff",
+   "checker": "GO on 181f63b (independent checker: 18/18 day-12, tsc clean, subset 103/103, browser 44/44 reviewed)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "wireless.radios"
+   ]
+  },
   "device:backpack": {
    "status": "perfected",
    "date": "2026-12-25",
@@ -131,6 +149,44 @@
     "jumboMtu"
    ]
   },
+  "device:g5-bullet": {
+   "status": "perfected",
+   "date": "2026-12-29",
+   "commit": "181f63b80eb724729b3c77b9c4746c9b1bb681ce",
+   "fingerprint": "2209e22ec247f5c1",
+   "checker": "GO on 181f63b (independent checker: 18/18 day-12, tsc clean, subset 103/103, browser 44/44 reviewed)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "pd.class",
+    "endpoint.codecs"
+   ]
+  },
+  "device:g5-dome": {
+   "status": "perfected",
+   "date": "2026-12-29",
+   "commit": "181f63b80eb724729b3c77b9c4746c9b1bb681ce",
+   "fingerprint": "89b86bbc82b843cb",
+   "checker": "GO on 181f63b (independent checker: 18/18 day-12, tsc clean, subset 103/103, browser 44/44 reviewed)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "pd.class",
+    "endpoint.codecs"
+   ]
+  },
   "device:gb300-compute-tray": {
    "status": "perfected",
    "date": "2026-12-26",
@@ -240,6 +296,24 @@
     "interaction",
     "names",
     "proof"
+   ]
+  },
+  "device:nokia-g-010g-p": {
+   "status": "perfected",
+   "date": "2026-12-29",
+   "commit": "181f63b80eb724729b3c77b9c4746c9b1bb681ce",
+   "fingerprint": "ec2dc342a6776c2c",
+   "checker": "GO on 181f63b (independent checker: 18/18 day-12, tsc clean, subset 103/103, browser 44/44 reviewed)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "whole spec approx (vendor datasheet not opened; reseller sources only)"
    ]
   },
   "device:optiplex-7010t": {
@@ -410,6 +484,84 @@
     "proof"
    ]
   },
+  "device:u6-pro": {
+   "status": "perfected",
+   "date": "2026-12-29",
+   "commit": "181f63b80eb724729b3c77b9c4746c9b1bb681ce",
+   "fingerprint": "7c13ab80ee6055e3",
+   "checker": "GO on 181f63b (independent checker: 18/18 day-12, tsc clean, subset 103/103, browser 44/44 reviewed)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "wireless.maxClients (vendor quotes 250+)"
+   ]
+  },
+  "device:u7-outdoor": {
+   "status": "perfected",
+   "date": "2026-12-29",
+   "commit": "181f63b80eb724729b3c77b9c4746c9b1bb681ce",
+   "fingerprint": "adc7c4e8ce85bccf",
+   "checker": "GO on 181f63b (independent checker: 18/18 day-12, tsc clean, subset 103/103, browser 44/44 reviewed)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:u7-pro": {
+   "status": "perfected",
+   "date": "2026-12-29",
+   "commit": "181f63b80eb724729b3c77b9c4746c9b1bb681ce",
+   "fingerprint": "16f5d317f524abae",
+   "checker": "GO on 181f63b (independent checker: 18/18 day-12, tsc clean, subset 103/103, browser 44/44 reviewed)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:u7-pro-max": {
+   "status": "perfected",
+   "date": "2026-12-29",
+   "commit": "181f63b80eb724729b3c77b9c4746c9b1bb681ce",
+   "fingerprint": "70baa1e28e269a6c",
+   "checker": "GO on 181f63b (independent checker: 18/18 day-12, tsc clean, subset 103/103, browser 44/44 reviewed)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:u7-pro-wall": {
+   "status": "perfected",
+   "date": "2026-12-29",
+   "commit": "181f63b80eb724729b3c77b9c4746c9b1bb681ce",
+   "fingerprint": "b776ae2c19d652e5",
+   "checker": "GO on 181f63b (independent checker: 18/18 day-12, tsc clean, subset 103/103, browser 44/44 reviewed)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
   "device:ucg-max": {
    "status": "perfected",
    "date": "2026-12-28",
@@ -483,6 +635,42 @@
     "interaction",
     "names",
     "proof"
+   ]
+  },
+  "device:unvr": {
+   "status": "perfected",
+   "date": "2026-12-29",
+   "commit": "181f63b80eb724729b3c77b9c4746c9b1bb681ce",
+   "fingerprint": "c4b30bc8f15720dc",
+   "checker": "GO on 181f63b (independent checker: 18/18 day-12, tsc clean, subset 103/103, browser 44/44 reviewed)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "ports (GbE+SFP+ per family convention)"
+   ]
+  },
+  "device:unvr-pro": {
+   "status": "perfected",
+   "date": "2026-12-29",
+   "commit": "181f63b80eb724729b3c77b9c4746c9b1bb681ce",
+   "fingerprint": "6e6e5193f7df6653",
+   "checker": "GO on 181f63b (independent checker: 18/18 day-12, tsc clean, subset 103/103, browser 44/44 reviewed)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "ports (GbE+SFP+ per family convention)"
    ]
   },
   "device:usw-enterprise-24-poe": {
