@@ -433,7 +433,7 @@ export function sdwanDrills(target:Board):GuideStep[]{
  const mk=String(br1.modelKey??'');
  const isForti=/^fortigate/i.test(mk),isMeraki=/^mx\d/i.test(mk);
  const mech=isForti?'FortiGate SD-WAN health-check & backup route':isMeraki?'Meraki Auto VPN uplink selection':'IP SLA & tracked routes';
- const rtCheck=isForti?'get router info routing-table all':isMeraki?'Security & SD-WAN ▸ SD-WAN & traffic shaping':'show ip route 10.40.0.0';
+ const rtCheck=isForti?'get router info routing-table all':isMeraki?'Security & SD-WAN ▸ Appliance status ▸ Uplink':'show ip route 10.40.0.0';
  const cut=(a:string,z:string)=>(b:Board):Board=>({...b,cables:b.cables.filter(c=>!((c.a.device===a&&c.b.device===z)||(c.a.device===z&&c.b.device===a)))});
  return [
   {id:'drill:sdwan-ispa-cut',phase:'failover',title:'Drill: cut BR1-FW’s ISP-A uplink — traffic fails over to Tunnel2 (ISP-B)',

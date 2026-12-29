@@ -149,8 +149,8 @@ test('v78: Clone & tweak catches conflicts on IOS, Junos, FortiOS, PAN-OS and ba
  const warns=checkClonePaste(bWithC1,c2Live,at(bWithC1,c1.id)!,rawC1,c2Target);
  assert.ok(warns.some(w=>/Hostname is still "CORE-1"/i.test(w.message)));
  assert.ok(warns.some(w=>/already used by CORE-1/i.test(w.message)));
- assert.ok(warns.some(w=>/HSRP still has priority/i.test(w.message)));
- assert.ok(warns.some(w=>/Spanning Tree still has primary priority/i.test(w.message)));
+ assert.ok(warns.some(w=>/HSRP\/VRRP mismatch/i.test(w.message)));
+ assert.ok(warns.some(w=>/Spanning Tree priority/i.test(w.message)));
  assert.ok(warns.some(w=>/ip dhcp pool/i.test(w.message)));
 
  // Junos unchanged copy MUST trigger hostname + IP warnings
@@ -263,7 +263,7 @@ test('v79: 4-Site Remote WAN Ring builds across Cisco/Arista/Juniper, fails over
   assert.ok(tw.some(t=>t.id==='ospf-passive'),`${vendor}: missing ospf-passive tweak`);
   const ws=checkClonePaste(b,rB,rA,cloneConfigScript(rA),rB);
   assert.ok(ws.some(w=>/passive-interface/i.test(w.message)),`${vendor}: missing extra passive-interface warning: ${JSON.stringify(ws)}`);
-  assert.ok(ws.some(w=>/Missing SITEB-RTR interface IP/i.test(w.message)),`${vendor}: missing target interface IP warning`);
+  assert.ok(ws.some(w=>/Update SITEB-RTR interface IP/i.test(w.message)),`${vendor}: missing target interface IP warning`);
   if(vendor==='cisco'){
    assert.ok(tw.some(t=>t.id==='ospf-net'&&t.suggested?.includes('10.52.0.0')),`missing ospf-net tweak: ${JSON.stringify(tw)}`);
    assert.ok(ws.some(w=>/10\.52\.0\.0/.test(w.message)),`missing Site B OSPF warning: ${JSON.stringify(ws)}`);
@@ -297,9 +297,59 @@ test('v79: SD-WAN dual-ISP branch fails over bidirectionally on ISP-A link cut A
   assert.ok(tw.some(t=>t.id==='routes'),`${vendor}: SD-WAN tweakChecklist must list static route next-hops`);
   const ws=checkClonePaste(b,br2,br1,cloneConfigScript(br1),br2);
   assert.ok(ws.some(w=>/Static route/i.test(w.message)),`${vendor}: SD-WAN checkClonePaste must warn on stale BR1 static routes: ${JSON.stringify(ws)}`);
+  if(vendor==='cisco'){
+   // Even after fixing hostname, IPs & next-hops, keeping BR1's peer-branch route (10.42.0.0) or NAT ACL (10.41.0.0) MUST still warn!
+   const own=cloneConfigScript(br2);
+   assert.deepEqual(checkClonePaste(b,br2,br1,own,br2),[],'BR2-FW own config must have 0 warnings');
+   const wrongNat=own.replace('permit 10.42.0.0 0.0.0.255','permit 10.41.0.0 0.0.0.255');
+   assert.ok(checkClonePaste(b,br2,br1,wrongNat,br2).some(w=>/NAT access list/i.test(w.message)),'stale BR1 NAT ACL must warn');
+   const wrongDest=own.replace(/ip route 10\.41\.0\.0/g,'ip route 10.42.0.0');
+   assert.ok(checkClonePaste(b,br2,br1,wrongDest,br2).some(w=>/Static route/i.test(w.message)),'stale BR2-self static route destination must warn');
+  }
   const cut={...b,cables:b.cables.filter(c=>!((c.a.device===br1.id&&c.b.device===ispA.id)||(c.a.device===ispA.id&&c.b.device===br1.id)))};
   assert.equal(ask(cut,pc1.id,srv1.id).yes,true,`${vendor}: SD-WAN link cut failed to reach HQ-SRV-1 over Tunnel2`);
   const off={...b,devices:b.devices.map(d=>d.id===ispA.id?{...d,power:false}:d)};
   assert.equal(ask(off,pc1.id,srv1.id).yes,true,`${vendor}: SD-WAN full ISP-A outage failed to reach HQ-SRV-1 over ISP-B`);
  }
+});
+
+test('v79: Invariants across ALL 18 scenarios & multi-vendor variants — own config gives 0 warnings, unmodified source ALWAYS warns, and Multi-site VPN catches stale PSK/NAT/routes',()=>{
+ const runs:[string,Record<string,string>|undefined][]=[
+  ...SCENARIOS.map(s=>[s.id,undefined] as [string,undefined]),
+  ['remote-ring',{vendor:'arista'}],
+  ['remote-ring',{vendor:'juniper'}],
+  ['sdwan-branch',{vendor:'fortinet'}],
+  ['dual-isp-campus',{vendor:'arista'}],
+  ['dual-isp-campus',{vendor:'juniper'}],
+  ['dual-isp-campus',{vendor:'aruba'}],
+ ];
+ let checked=0;
+ const badOwn:string[]=[],badSrc:string[]=[];
+ for(const [sid,opts] of runs){
+  const plan=planScenario(sid as never,opts as never);
+  const start=planScenario(sid as never,opts as never,{unconfigured:true});
+  for(const td of plan.board.devices){
+   const src=suggestCloneSource(plan.board.devices,td);
+   if(!src)continue;
+   checked++;
+   // Build board where source is configured and target is still factory-blank
+   const liveBoard={...start.board,devices:start.board.devices.map(d=>d.id===src.id?src:d)};
+   const blankTarget=liveBoard.devices.find(d=>d.id===td.id)!;
+   const ownWarns=checkClonePaste(liveBoard,blankTarget,src,cloneConfigScript(td),td);
+   if(ownWarns.length)badOwn.push(`${sid}${opts?`(${opts.vendor})`:''} ${src.name}->${td.name}: ${ownWarns.map(w=>w.message).join(' | ')}`);
+   const srcWarns=checkClonePaste(liveBoard,blankTarget,src,cloneConfigScript(src),td);
+   if(!srcWarns.length)badSrc.push(`${sid}${opts?`(${opts.vendor})`:''} ${src.name}->${td.name} gave 0 warnings on unmodified source!`);
+  }
+ }
+ assert.ok(checked>=40,`expected >=40 sibling pairs, checked ${checked}`);
+ assert.deepEqual(badOwn,[],`Own config produced false warnings (${badOwn.length}):\n${badOwn.slice(0,10).join('\n')}`);
+ assert.deepEqual(badSrc,[],`Unmodified source produced 0 warnings (${badSrc.length}):\n${badSrc.slice(0,10).join('\n')}`);
+
+ // Multi-site VPN SITE1-RTR -> SITE2-RTR: stale PSK alone must still warn!
+ const ms=planScenario('multisite-vpn').board;
+ const s1=ms.devices.find(d=>d.name==='SITE1-RTR')!,s2=ms.devices.find(d=>d.name==='SITE2-RTR')!;
+ const s2Own=cloneConfigScript(s2);
+ assert.deepEqual(checkClonePaste(ms,s2,s1,s2Own,s2),[],'SITE2-RTR own config must be clean');
+ const stalePsk=s2Own.replace('Str0ng!Lab-S2S-2','Str0ng!Lab-S2S-1');
+ assert.ok(checkClonePaste(ms,s2,s1,stalePsk,s2).some(w=>/PSK/i.test(w.message)),'stale SITE1 PSK on SITE2 must warn');
 });

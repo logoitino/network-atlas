@@ -1,11 +1,11 @@
-/* "Load & tweak from another device" (v78, hardened v79): real-world rollout workflow.
-   Pulls a clean, pasteable config from an already-configured peer, highlights EVERY line that
-   must change for the new device's role/floor/site (hostname, Loopback0/router-ID, ALL routed/SVI/tunnel
-   ports, extra source-only ports, static route next-hops, default gateway, OSPF networks & passive ports,
-   BGP neighbours, department VLAN, HSRP/STP priority, duplicate DHCP pools), and shows "✓ Ready"
-   ONLY when none of those still collide or stay wrong across IOS/EOS/NX-OS/Aruba/Junos/FortiOS/PAN-OS. */
-import type {Board,Device} from '../board.ts';
+/* "Load & tweak from another device" (v78, simulation-backed v79): real-world rollout workflow.
+   Pulls a clean, pasteable config from an already-configured peer, lists EVERY setting that differs
+   for the target device, and verifies the learner's edited paste by executing it on a fast 1-device
+   scratch copy through the real vendor CLI engine — eliminating port-name (Gi0/0/0 vs GigabitEthernet0/0/0)
+   and multi-vendor syntax blind spots across IOS, EOS, NX-OS, Aruba, Junos, FortiOS, and PAN-OS. */
+import {blank,type Board,type Device} from '../board.ts';
 import {cliName,flavorOf} from '../cli/common.ts';
+import {consoleStartCli,runLiveCli} from '../manage.ts';
 import {cliKindOf} from './cliDock.ts';
 import {deviceCommandBook} from '../learn/deviceCommands.ts';
 
@@ -16,6 +16,7 @@ export type CloneWarning={severity:'warn'|'info';message:string};
 /** Find the canonical "Device #1" template for a sibling/twin device in a multi-site build
     (e.g. SITEB/C/D-RTR -> SITEA-RTR, BR2-FW -> BR1-FW, SITE2-RTR -> SITE1-RTR, CORE-2 -> CORE-1, D-SW2 -> D-SW1). */
 export function suggestCloneSource(devices:readonly Device[],target:Device):Device|undefined{
+ if(target.kind!=='router'&&target.kind!=='switch'&&target.kind!=='firewall')return undefined;
  const tf=flavorOf(target);
  const ok=(d:Device)=>d.id!==target.id&&d.kind===target.kind&&flavorOf(d)===tf&&cliKindOf(d)==='cli'&&!deviceCommandBook(d).guiManaged;
  const findBy=(name:string)=>devices.find(d=>d.name.toLowerCase()===name.toLowerCase()&&ok(d));
@@ -50,7 +51,7 @@ export function cloneConfigScript(source:Device):string{
 /** Collect every unicast IPv4 assigned to a device (interfaces, SVIs, loopbacks, tunnels, router-id). */
 function ownIps(d:Device):Map<string,string>{
  const out=new Map<string,string>(),n=d.net;if(!n)return out;
- for(const [p,c] of Object.entries(n.ifaces??{}))if(c.ip)out.set(c.ip,p);
+ for(const [p,c] of Object.entries(n.ifaces??{}))if(c.ip)out.set(c.ip,cliName(d,p)||p);
  for(const [v,s] of Object.entries(n.svis??{}))if(s.ip)out.set(s.ip,`Vlan${v}`);
  for(const [k,l] of Object.entries(n.loopbacks??{}))if(l.ip)out.set(l.ip,`Loopback${k}`);
  for(const t of n.vpn?.ipsec??[])if(t.tunnelIp?.ip)out.set(t.tunnelIp.ip,t.name);
@@ -68,78 +69,37 @@ function deptVlan(d:Device):number|undefined{
  return [...counts].sort((a,b)=>b[1]-a[1])[0]?.[0];
 }
 
-/** Extract configured hostname from a pasted config across IOS/EOS/NX-OS/Aruba, Junos, FortiOS, and PAN-OS. */
-function extractHostname(lines:readonly string[]):string|undefined{
- for(const l of lines){
-  let m:RegExpMatchArray|null;
-  if((m=l.match(/^hostname\s+"?([^"\s;]+)"?/i)))return m[1];
-  if((m=l.match(/^set system host-name\s+"?([^"\s;]+)"?/i)))return m[1];
-  if((m=l.match(/^set hostname\s+"?([^"\s;]+)"?/i)))return m[1];
-  if((m=l.match(/^set deviceconfig system hostname\s+"?([^"\s;]+)"?/i)))return m[1];
- }
- return undefined;
-}
-
-/** Extract interface / loopback / router-id IPv4 addresses configured by a pasted script across all supported vendors. */
-function extractAssignedIps(lines:readonly string[]):string[]{
- const out:string[]=[],seen=new Set<string>();
- const add=(ip?:string)=>{if(ip&&!seen.has(ip)){seen.add(ip);out.push(ip);}};
- for(const l of lines){
-  let m:RegExpMatchArray|null;
-  if((m=l.match(/^ip address\s+(\d+\.\d+\.\d+\.\d+)/i)))add(m[1]);
-  else if((m=l.match(/^(?:bgp\s+)?router-id\s+(\d+\.\d+\.\d+\.\d+)/i)))add(m[1]);
-  else if((m=l.match(/^set interfaces\s+\S+.*\bfamily inet address\s+(\d+\.\d+\.\d+\.\d+)/i)))add(m[1]);
-  else if((m=l.match(/^set routing-options router-id\s+(\d+\.\d+\.\d+\.\d+)/i)))add(m[1]);
-  else if((m=l.match(/^set ip\s+(\d+\.\d+\.\d+\.\d+)/i)))add(m[1]);
-  else if((m=l.match(/^set router-id\s+(\d+\.\d+\.\d+\.\d+)/i)))add(m[1]);
-  else if((m=l.match(/^set network interface\s+\S+.*\bip\s+(\d+\.\d+\.\d+\.\d+)/i)))add(m[1]);
- }
- return out;
-}
-
-/** Extract static-route next-hop IPv4s from a pasted script across IOS/EOS/NX-OS, Junos, FortiOS, and PAN-OS. */
-function extractRouteNextHops(lines:readonly string[]):string[]{
- const out:string[]=[],seen=new Set<string>();
- const add=(ip?:string)=>{if(ip&&!seen.has(ip)){seen.add(ip);out.push(ip);}};
- for(const l of lines){
-  let m:RegExpMatchArray|null;
-  if((m=l.match(/^ip route\s+\S+\s+\S+\s+(\d+\.\d+\.\d+\.\d+)/i)))add(m[1]);
-  else if((m=l.match(/^ip route\s+\S+\s+\S+\s+\S+\s+(\d+\.\d+\.\d+\.\d+)/i)))add(m[1]);
-  else if((m=l.match(/^set gateway\s+(\d+\.\d+\.\d+\.\d+)/i)))add(m[1]);
-  else if((m=l.match(/^set routing-options static route\s+\S+\s+(?:qualified-)?next-hop\s+(\d+\.\d+\.\d+\.\d+)/i)))add(m[1]);
-  else if((m=l.match(/^set network virtual-router\b.*\bnexthop ip-address\s+(\d+\.\d+\.\d+\.\d+)/i)))add(m[1]);
- }
- return out;
-}
-
-/** Extract BGP neighbour IPv4s from a pasted script across IOS/EOS/NX-OS and Junos. */
-function extractBgpPeers(lines:readonly string[]):string[]{
- const out:string[]=[],seen=new Set<string>();
- const add=(ip?:string)=>{if(ip&&!seen.has(ip)){seen.add(ip);out.push(ip);}};
- for(const l of lines){
-  let m:RegExpMatchArray|null;
-  if((m=l.match(/^neighbor\s+(\d+\.\d+\.\d+\.\d+)\s+remote-as/i)))add(m[1]);
-  else if((m=l.match(/^set protocols bgp\b.*\bneighbor\s+(\d+\.\d+\.\d+\.\d+)/i)))add(m[1]);
- }
- return out;
-}
-
-/** Extract OSPF passive interface CLI names from a pasted script across IOS/EOS/NX-OS and Junos. */
-function extractPassiveIfaces(lines:readonly string[]):string[]{
- const out:string[]=[],seen=new Set<string>();
- const add=(nm?:string)=>{if(nm&&!seen.has(nm.toLowerCase())){seen.add(nm.toLowerCase());out.push(nm);}};
- for(const l of lines){
-  let m:RegExpMatchArray|null;
-  if((m=l.match(/^passive-interface\s+(\S+)/i))&&m[1].toLowerCase()!=='default')add(m[1]);
-  else if((m=l.match(/^set protocols ospf\b.*\binterface\s+(\S+?)(?:\.0)?\s+passive$/i))&&!/^lo0/i.test(m[1]))add(m[1]);
- }
- return out;
-}
-
-/** Canonical CLI names of OSPF passive interfaces on a device. */
+/** Canonical CLI names of OSPF passive interfaces on a device (excluding loopback). */
 function passiveCliNames(d:Device):string[]{
  return (d.net?.ospf?.passive??[]).map(p=>cliName(d,p)||p).filter(x=>!/^lo(?:opback)?0$/i.test(x));
 }
+
+/** Build a clean 1-device scratch copy of `base` and run `lines` through its real vendor CLI engine. */
+function simulatePaste(base:Device,lines:readonly string[],startBlank=false):{dev:Device;errs:string[]}{
+ const {portProfiles:_pp,...rest}=structuredClone(base);
+ const d0:Device=startBlank
+  ?{...rest,...(base.kind==='switch'?{portProfiles:{}}:{}) ,net:base.kind==='router'||base.kind==='firewall'?{ipRouting:true}:{}}
+  :structuredClone(base);
+ let b:Board={...blank(),devices:[d0]};
+ let s=consoleStartCli(d0);
+ const errs:string[]=[];
+ const ERR_RE=/% ?(Invalid|Incomplete|Unknown|Ambiguous)|syntax error|Unknown command|Command fail|^Error:|Validation Error|Commit failed/i;
+ for(const raw of lines){
+  const line=raw.trim();if(!line)continue;
+  const tl=line.toLowerCase();
+  if(tl==='enable'&&s.mode!=='user')continue;
+  if(tl==='system support diagnostic-cli'&&s.ftd==='diag')continue;
+  const r=runLiveCli(b,d0.id,s,raw,undefined);
+  b=r.board;s=r.session;
+  if(ERR_RE.test(r.output))errs.push(`"${line}" → ${r.output.split('\n').find(x=>x.trim())?.trim()??'rejected'}`);
+ }
+ return {dev:b.devices[0],errs};
+}
+
+/** Key identifying a static route by destination + next-hop. */
+const routeKey=(r:{prefix:string;mask:string;nextHop:string})=>`${r.prefix}/${r.mask}->${r.nextHop}`;
+/** Key identifying an ACL rule's source/action for NAT ACL comparison. */
+const natRulesOf=(d:Device)=>d.net?.acls?.NAT?.rules?.map(r=>`${r.action} ${r.src}${r.srcWild?` ${r.srcWild}`:''}`)??[];
 
 /** Every line the learner needs to tweak when copying `source`'s config onto `target` (with exact suggestions when `targetRef` is known). */
 export function tweakChecklist(source:Device,target:Device,targetRef?:Device):TweakItem[]{
@@ -195,7 +155,7 @@ export function tweakChecklist(source:Device,target:Device,targetRef?:Device):Tw
    why:'The primary core holds higher HSRP priority and lower STP priority so traffic flows predictably.',
   });
  }
- // ALL routed physical / WAN interface IPs (never truncated) + any extra source-only port to remove
+ // ALL routed physical / WAN interface IPs + any extra source-only port to remove
  const sRouted=Object.entries(sn.ifaces??{}).filter(([,c])=>c.ip);
  const tRouted=Object.entries(tn.ifaces??{}).filter(([,c])=>c.ip);
  if(sRouted.length){
@@ -216,42 +176,56 @@ export function tweakChecklist(source:Device,target:Device,targetRef?:Device):Tw
    });
   }
  }
- // IPsec tunnel IPs
+ // IPsec tunnel IPs, sources & pre-shared keys
  const sTuns=sn.vpn?.ipsec??[],tTuns=tn.vpn?.ipsec??[];
- if(sTuns.length){
+ if(sTuns.length&&flavor!=='fortios'){
+  const pskDiff=targetRef&&tTuns.some((tt,i)=>sTuns[i]?.psk&&tt.psk&&sTuns[i].psk!==tt.psk);
   items.push({
-   id:'tunnel',field:`IPsec tunnel IPs & sources (${sTuns.length})`,
-   current:sTuns.map(t=>`${t.name}: ${t.tunnelIp?.ip??'—'} (src ${t.local.replace(/^ip:/,'')})`).join(', '),
-   suggested:tTuns.length?tTuns.map(t=>`${t.name}: ${t.tunnelIp?.ip??'—'} (src ${t.local.replace(/^ip:/,'')})`).join(', '):'Update every tunnel IP, source IP and PSK for this device',
-   why:'Each edge router terminates its own IPsec tunnel(s) on its own public address and /30 tunnel subnet.',
+   id:'tunnel',field:`IPsec tunnel IPs, sources${pskDiff?' & PSK':''} (${sTuns.length})`,
+   current:sTuns.map(t=>`${t.name}: ${t.tunnelIp?.ip??'—'} (src ${t.local.replace(/^ip:/,'')}${pskDiff?`, key ${t.psk}`:''})`).join(', '),
+   suggested:tTuns.length?tTuns.map(t=>`${t.name}: ${t.tunnelIp?.ip??'—'} (src ${t.local.replace(/^ip:/,'')}${pskDiff?`, key ${t.psk}`:''})`).join(', '):'Update every tunnel IP, source IP and PSK for this device',
+   why:'Each edge router terminates its own IPsec tunnel(s) on its own public IP, /30 tunnel subnet and PSK.',
   });
  }
- // Static routes (e.g. SD-WAN ISP gateways, tunnel next-hops, peer branch prefixes)
+ // Static routes — BOTH destination prefixes (e.g. peer branch 10.42.0.0 -> 10.41.0.0) AND next-hops!
  const sRoutes=sn.routes??[],tRoutes=tn.routes??[];
- const sHops=[...new Set(sRoutes.map(r=>r.nextHop).filter(Boolean))];
- const tHops=[...new Set(tRoutes.map(r=>r.nextHop).filter(Boolean))];
- const sOnlyHops=sHops.filter(h=>!tHops.includes(h));
- const tOnlyHops=tHops.filter(h=>!sHops.includes(h));
- if(sHops.length&&(!targetRef||sOnlyHops.length||tOnlyHops.length)){
+ const sRKeys=new Set(sRoutes.map(routeKey)),tRKeys=new Set(tRoutes.map(routeKey));
+ const sOnlyR=sRoutes.filter(r=>!tRKeys.has(routeKey(r)));
+ const tOnlyR=tRoutes.filter(r=>!sRKeys.has(routeKey(r)));
+ if(sRoutes.length&&(!targetRef||sOnlyR.length||tOnlyR.length)){
+  const fmt=(rs:typeof sRoutes)=>[...new Set(rs.map(r=>`${r.prefix} → ${r.nextHop}`))].join(', ');
   items.push({
-   id:'routes',field:'Static route next-hops',
-   current:(sOnlyHops.length?sOnlyHops:sHops).join(', '),
-   suggested:tOnlyHops.length?tOnlyHops.join(', '):tHops.length?tHops.join(', '):'Update each static route’s gateway / next-hop for this device',
-   why:'Static routes still pointing at the source device’s ISP or tunnel next-hops black-hole traffic.',
+   id:'routes',field:'Static routes (destinations & next-hops)',
+   current:fmt(sOnlyR.length?sOnlyR:sRoutes),
+   suggested:tOnlyR.length?fmt(tOnlyR):tRoutes.length?fmt(tRoutes):'Update each static route’s destination prefix and next-hop for this device',
+   why:'Routes still pointing at the source’s gateways—or routing this site’s own LAN back into a tunnel—break branch-to-HQ and branch-to-branch traffic.',
   });
  }
- // OSPF local site networks & passive interfaces
- const sOspf=sn.ospf?.networks??[],tOspf=tn.ospf?.networks??[];
- const sOnlyOspf=sOspf.filter(x=>!tOspf.some(y=>y.net===x.net&&y.wildcard===x.wildcard));
- const tOnlyOspf=tOspf.filter(x=>!sOspf.some(y=>y.net===x.net&&y.wildcard===x.wildcard));
- if(sOnlyOspf.length&&tOnlyOspf.length){
+ // NAT ACL subnet (e.g. SD-WAN / Multi-site VPN: permit 10.41.0.0 -> permit 10.42.0.0)
+ const sNat=natRulesOf(source),tNat=targetRef?natRulesOf(targetRef):[];
+ if(sNat.length&&targetRef&&tNat.length&&sNat.join('|')!==tNat.join('|')){
   items.push({
-   id:'ospf-net',field:flavor==='junos'?'OSPF local site interfaces':'OSPF local site network',
-   current:sOnlyOspf.map(x=>x.net).join(', '),
-   suggested:tOnlyOspf.map(x=>x.net).join(', '),
-   why:flavor==='junos'?'Advertise this site’s own LAN interfaces in OSPF instead of the source site’s.':'Advertise this site’s own LAN subnet in OSPF instead of the source site’s LAN.',
+   id:'nat-acl',field:'NAT access list (local LAN subnet)',
+   current:sNat.join(', '),
+   suggested:tNat.join(', '),
+   why:`The NAT list still matches ${source.name}’s LAN—update it to ${targetName}’s LAN so local internet breakout works.`,
   });
  }
+ // OSPF local site networks (IOS/EOS/NX-OS/Aruba only — Junos configures OSPF by interface, not network statements)
+ if(flavor!=='junos'){
+  const sOspf=sn.ospf?.networks??[],tOspf=tn.ospf?.networks??[];
+  const sOnlyOspf=sOspf.filter(x=>!tOspf.some(y=>y.net===x.net&&y.wildcard===x.wildcard));
+  const tOnlyOspf=tOspf.filter(x=>!sOspf.some(y=>y.net===x.net&&y.wildcard===x.wildcard));
+  if(sOnlyOspf.length&&tOnlyOspf.length){
+   items.push({
+    id:'ospf-net',field:'OSPF local site network',
+    current:sOnlyOspf.map(x=>x.net).join(', '),
+    suggested:tOnlyOspf.map(x=>x.net).join(', '),
+    why:'Advertise this site’s own LAN subnet in OSPF instead of the source site’s LAN.',
+   });
+  }
+ }
+ // OSPF passive interfaces
  if(targetRef){
   const sPas=passiveCliNames(source),tPas=passiveCliNames(targetRef);
   const extraPas=sPas.filter(p=>!tPas.some(x=>x.toLowerCase()===p.toLowerCase()));
@@ -299,103 +273,162 @@ export function tweakChecklist(source:Device,target:Device,targetRef?:Device):Tw
  return items;
 }
 
-/** Pre-paste safety check: flags forgotten source hostname, IP collisions across IOS/Junos/FortiOS/PAN-OS,
-    missing target interface IPs, stale static route next-hops, wrong default gateway, extra OSPF passive ports,
-    stale BGP peers, wrong department VLAN, backup HSRP/STP priorities, or duplicate DHCP pools. */
+/** Simulation-backed pre-paste check: executes `text` on a 1-device scratch copy through the real vendor CLI
+    and compares the resulting device state against the board (for IP collisions) and against `refSim`
+    (the exact state produced by running `targetRef`'s own command book). Guarantees:
+    1) Pasting `targetRef`'s own command book ALWAYS yields 0 warnings across every vendor and guide.
+    2) Any leftover hostname, IP collision, missing/extra port IP, wrong static route prefix/next-hop,
+       stale NAT ACL subnet, stale IPsec tunnel/PSK, wrong OSPF network/passive port, stale BGP peer,
+       wrong department VLAN, primary HSRP/STP priority, or duplicate DHCP pool produces a clear warning. */
 export function checkClonePaste(board:Board,target:Device,source:Device|undefined,text:string,targetRef?:Device):CloneWarning[]{
  const warnings:CloneWarning[]=[];
  const targetName=targetRef?.name??target.name;
- const flavor=flavorOf(targetRef??target);
- const lines=text.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+ const lines=text.split(/\r?\n/).map(l=>l.trimEnd()).filter(l=>l.trim());
  if(!lines.length)return warnings;
 
- // 1. Forgotten hostname from source (all vendors)
- if(source&&source.id!==target.id){
-  const val=extractHostname(lines);
-  if(val&&val.toLowerCase()===source.name.toLowerCase()){
-   warnings.push({severity:'warn',message:`Hostname is still "${val}" (same as ${source.name}). Change it to "${targetName}".`});
-  }
+ // Run the pasted lines on a blank scratch copy (so we inspect exactly what this paste configures)
+ const sim=simulatePaste(target,lines,true);
+ const simDev=sim.dev,ln=simDev.net??{};
+ const flavor=flavorOf(targetRef??target);
+
+ // 0. Any CLI syntax error in the pasted lines
+ if(sim.errs.length){
+  warnings.push({severity:'warn',message:`CLI error in pasted config: ${sim.errs[0]}${sim.errs.length>1?` (+${sim.errs.length-1} more)`:''}`});
  }
 
- // 2. Duplicate IP addresses / router-IDs against other devices on the board (all vendors)
- const assignedIps=extractAssignedIps(lines);
- const assignedSet=new Set(assignedIps);
+ // 1. Forgotten hostname from source (or wrong hostname vs targetRef)
+ if(source&&source.id!==target.id&&simDev.name.toLowerCase()===source.name.toLowerCase()){
+  warnings.push({severity:'warn',message:`Hostname is still "${simDev.name}" (same as ${source.name}). Change it to "${targetName}".`});
+ }else if(targetRef&&simDev.name.toLowerCase()!==targetRef.name.toLowerCase()){
+  warnings.push({severity:'warn',message:`Hostname is "${simDev.name}" — set it to "${targetRef.name}".`});
+ }
+
+ // 2. Duplicate IP addresses / router-IDs against other devices on the live board
+ // (skip intentional VXLAN EVPN / VARP anycast gateway IPs that targetRef itself is supposed to own!)
+ const refDev=targetRef?simulatePaste(target,deviceCommandBook(targetRef).script,true).dev:undefined;
+ const refIps=refDev?ownIps(refDev):new Map<string,string>();
  const others=new Map<string,string>();
  for(const d of board.devices){
   if(d.id===target.id)continue;
   for(const [ip,where] of ownIps(d))others.set(ip,`${d.name} (${where})`);
  }
- for(const ip of assignedIps){
+ for(const [ip] of ownIps(simDev)){
+  if(refIps.has(ip))continue;
   const owner=others.get(ip);
   if(owner)warnings.push({severity:'warn',message:`IP ${ip} is already used by ${owner} — tweak it before running.`});
  }
 
- // 3. Target-aware completeness & safety checks
- if(targetRef){
-  const sn=source?.net??{},tn=targetRef.net??{};
-  // 3a. Every target routed interface IP must be present
-  const missingIfs=Object.entries(tn.ifaces??{}).filter(([,c])=>c.ip&&!assignedSet.has(c.ip));
-  if(missingIfs.length){
-   warnings.push({severity:'warn',message:`Missing ${targetName} interface IP(s): ${missingIfs.map(([p,c])=>`${cliName(targetRef,p)} ${c.ip}`).join(', ')}.`});
+ // 3. Target-aware state comparison against what targetRef's own command book produces
+ if(targetRef&&refDev){
+  const rn=refDev.net??{};
+
+  // 3a. Routed interface IPs (missing/wrong AND extra leftover ports from source)
+  const missingIfs:string[]=[],extraIfs:string[]=[];
+  for(const [p,rc] of Object.entries(rn.ifaces??{})){
+   if(!rc.ip)continue;
+   const lc=ln.ifaces?.[p];
+   if(!lc||lc.ip!==rc.ip||lc.mask!==rc.mask)missingIfs.push(`${cliName(targetRef,p)} ${rc.ip}`);
   }
-  // 3b. Static route next-hops (prevents SD-WAN BR2 still routing via BR1's ISP/tunnel gateways!)
-  const sHops=new Set((sn.routes??[]).map(r=>r.nextHop).filter(Boolean));
-  const tHops=new Set((tn.routes??[]).map(r=>r.nextHop).filter(Boolean));
-  const pastedHops=new Set(extractRouteNextHops(lines));
-  const staleHops=[...pastedHops].filter(h=>sHops.has(h)&&!tHops.has(h));
-  const missingHops=[...tHops].filter(h=>!pastedHops.has(h)&&!sHops.has(h));
-  if(staleHops.length){
-   warnings.push({severity:'warn',message:`Static route(s) still point at ${source?.name??'source'} next-hop ${staleHops.join(', ')} — update to ${[...tHops].join(', ')}.`});
-  }else if(missingHops.length){
-   warnings.push({severity:'warn',message:`Static route next-hop(s) missing for ${targetName}: ${missingHops.join(', ')}.`});
+  for(const [p,lc] of Object.entries(ln.ifaces??{})){
+   if(!lc.ip)continue;
+   if(!rn.ifaces?.[p]?.ip)extraIfs.push(`${cliName(targetRef,p)} (${lc.ip})`);
   }
-  // 3c. Switch default-gateway
-  if(tn.defaultGateway&&sn.defaultGateway&&tn.defaultGateway!==sn.defaultGateway){
-   if(lines.some(l=>new RegExp(`^ip default-gateway\\s+${sn.defaultGateway!.replace(/\./g,'\\.')}\\b`,'i').test(l))){
-    warnings.push({severity:'warn',message:`Default gateway is still ${sn.defaultGateway} (from ${source?.name}) — change it to ${tn.defaultGateway}.`});
+  if(missingIfs.length)warnings.push({severity:'warn',message:`Update ${targetName} interface IP(s): ${missingIfs.join(', ')}.`});
+  if(extraIfs.length)warnings.push({severity:'warn',message:`Remove extra interface IP(s) not used on ${targetName}: ${extraIfs.join(', ')}.`});
+
+  // 3b. Loopback0
+  if(rn.loopbacks?.['0']?.ip&&ln.loopbacks?.['0']?.ip!==rn.loopbacks['0'].ip){
+   warnings.push({severity:'warn',message:`Loopback0 should be ${rn.loopbacks['0'].ip} on ${targetName} (currently ${ln.loopbacks?.['0']?.ip??'unset'}).`});
+  }
+
+  // 3c. SVIs & HSRP/VRRP priorities + STP priority
+  const badSvis:string[]=[],badHsrp:string[]=[];
+  for(const [v,rs] of Object.entries(rn.svis??{})){
+   const ls=ln.svis?.[v];
+   if(rs.ip&&ls?.ip!==rs.ip)badSvis.push(`Vlan${v} (${rs.ip})`);
+   for(const [g,rh] of Object.entries(rs.standby??{})){
+    const lh=ls?.standby?.[g];
+    if(!lh||lh.ip!==rh.ip||(lh.priority??100)!==(rh.priority??100))badHsrp.push(`Vlan${v} priority ${rh.priority??100}`);
    }
   }
-  // 3d. OSPF passive interfaces (prevents copied passive-interface from silencing a WAN/ring link!)
-  const tPas=new Set(passiveCliNames(targetRef).map(p=>p.toLowerCase()));
-  const pastedPas=extractPassiveIfaces(lines);
-  const badPas=pastedPas.filter(p=>!tPas.has(p.toLowerCase()));
-  if(badPas.length){
-   warnings.push({severity:'warn',message:`Remove extra passive-interface ${badPas.join(', ')} — on ${targetName} that port is not a passive LAN.`});
+  if(badSvis.length)warnings.push({severity:'warn',message:`Update SVI IP(s) for ${targetName}: ${badSvis.slice(0,3).join(', ')}${badSvis.length>3?` (+${badSvis.length-3})`:''}.`});
+  if(badHsrp.length)warnings.push({severity:'warn',message:`HSRP/VRRP mismatch for ${targetName}: set ${badHsrp[0]}${badHsrp.length>1?` (+${badHsrp.length-1} VLANs)`:''}.`});
+  const rStp=Object.entries(rn.stpVlan??{});
+  if(rStp.length&&rStp.some(([v,p])=>ln.stpVlan?.[v]!==p)){
+   warnings.push({severity:'warn',message:`Spanning Tree priority should be ${rStp[0][1]} on ${targetName}.`});
   }
-  // 3e. OSPF local site subnet (IOS/EOS network statement vs Junos interface)
-  if(flavor!=='junos'){
-   const sOspf=sn.ospf?.networks??[],tOspf=tn.ospf?.networks??[];
-   const tOnly=tOspf.filter(x=>!sOspf.some(y=>y.net===x.net&&y.wildcard===x.wildcard));
-   if(tOnly.length&&sOspf.length&&!tOnly.some(x=>lines.some(l=>l.includes(x.net)))){
-    warnings.push({severity:'warn',message:`OSPF is missing ${targetName}'s local subnet (${tOnly.map(x=>x.net).join(', ')}) — update the copied OSPF network statement.`});
+
+  // 3d. Switch default-gateway
+  if(rn.defaultGateway&&ln.defaultGateway!==rn.defaultGateway){
+   warnings.push({severity:'warn',message:`Default gateway should be ${rn.defaultGateway} on ${targetName} (currently ${ln.defaultGateway??'unset'}).`});
+  }
+
+  // 3e. Static routes — checks BOTH destination prefix/mask AND next-hop!
+  const refRoutes=rn.routes??[],liveRoutes=ln.routes??[];
+  const liveRSet=new Set(liveRoutes.map(routeKey)),refRSet=new Set(refRoutes.map(routeKey));
+  const missingR=refRoutes.filter(r=>!liveRSet.has(routeKey(r)));
+  const staleR=liveRoutes.filter(r=>!refRSet.has(routeKey(r)));
+  if(missingR.length||staleR.length){
+   const desc=missingR.length?`update to ${missingR.slice(0,3).map(r=>`${r.prefix} → ${r.nextHop}`).join(', ')}${missingR.length>3?` (+${missingR.length-3})`:''}`:`remove extra route ${staleR[0].prefix} → ${staleR[0].nextHop}`;
+   warnings.push({severity:'warn',message:`Static routes do not match ${targetName} — ${desc}.`});
+  }
+
+  // 3f. NAT ACL subnet (catches BR2 / SITE2 still NATing BR1 / SITE1's LAN!)
+  const rNat=natRulesOf(refDev),lNat=natRulesOf(simDev);
+  if(rNat.length&&rNat.join('|')!==lNat.join('|')){
+   warnings.push({severity:'warn',message:`NAT access list should match ${targetName}’s LAN (${rNat.join(', ')}).`});
+  }
+
+  // 3g. IPsec tunnels (tunnel IP, local source, remote peer, and pre-shared key!)
+  const rTuns=rn.vpn?.ipsec??[],lTuns=ln.vpn?.ipsec??[];
+  for(const rt of rTuns){
+   const lt=lTuns.find(x=>x.name===rt.name);
+   if(!lt||lt.tunnelIp?.ip!==rt.tunnelIp?.ip||lt.local.replace(/^ip:/,'')!==rt.local.replace(/^ip:/,'')||lt.peer!==rt.peer||lt.psk!==rt.psk){
+    warnings.push({severity:'warn',message:`Update IPsec ${rt.name} for ${targetName}: IP ${rt.tunnelIp?.ip??'—'}, source ${rt.local.replace(/^ip:/,'')}, peer ${rt.peer}${lt?.psk!==rt.psk?`, PSK ${rt.psk}`:''}.`});
    }
   }
-  // 3f. BGP neighbour IPs
-  const sBgp=new Set((sn.bgp?.neighbors??[]).map(x=>x.ip));
-  const tBgp=new Set((tn.bgp?.neighbors??[]).map(x=>x.ip));
-  const pastedBgp=new Set(extractBgpPeers(lines));
-  const staleBgp=[...pastedBgp].filter(ip=>sBgp.has(ip)&&!tBgp.has(ip));
-  const missingBgp=[...tBgp].filter(ip=>!pastedBgp.has(ip)&&!sBgp.has(ip));
-  if(staleBgp.length){
-   warnings.push({severity:'warn',message:`BGP still points at ${source?.name??'source'} neighbour ${staleBgp.join(', ')} — update to ${[...tBgp].join(', ')}.`});
-  }else if(missingBgp.length){
-   warnings.push({severity:'warn',message:`BGP is missing ${targetName}'s neighbour(s): ${missingBgp.join(', ')}.`});
+
+  // 3h. OSPF router-id, networks & passive interfaces (compared by canonical port key, never Gi0/0/0 vs GigabitEthernet0/0/0!)
+  if(rn.ospf){
+   if(rn.ospf.routerId&&ln.ospf?.routerId!==rn.ospf.routerId){
+    warnings.push({severity:'warn',message:`OSPF router-id should be ${rn.ospf.routerId} on ${targetName}.`});
+   }
+   if(flavor!=='junos'){
+    const missNet=rn.ospf.networks.filter(tw=>!(ln.ospf?.networks??[]).some(lw=>lw.net===tw.net&&lw.wildcard===tw.wildcard&&lw.area===tw.area));
+    if(missNet.length){
+     warnings.push({severity:'warn',message:`OSPF is missing ${targetName}’s network ${missNet.map(x=>x.net).join(', ')} — update the OSPF network statement.`});
+    }
+   }
+   const rPas=new Set((rn.ospf.passive??[]).filter(p=>!/^lo(?:opback)?0$/i.test(p)));
+   const lPas=new Set((ln.ospf?.passive??[]).filter(p=>!/^lo(?:opback)?0$/i.test(p)));
+   const badPas=[...lPas].filter(p=>!rPas.has(p));
+   const missPas=[...rPas].filter(p=>!lPas.has(p));
+   if(badPas.length){
+    warnings.push({severity:'warn',message:`Remove extra passive-interface ${badPas.map(p=>cliName(targetRef,p)||p).join(', ')} — on ${targetName} that port is not a passive LAN.`});
+   }
+   if(missPas.length){
+    warnings.push({severity:'warn',message:`Mark ${missPas.map(p=>cliName(targetRef,p)||p).join(', ')} passive in OSPF on ${targetName}.`});
+   }
   }
-  // 3g. Department access VLAN, backup HSRP/STP priorities, duplicate DHCP pools
-  const tVlan=deptVlan(targetRef),sVlan=source?deptVlan(source):undefined;
-  if(tVlan&&sVlan&&tVlan!==sVlan&&!lines.some(l=>new RegExp(`switchport\\s+access\\s+vlan\\s+${tVlan}\\b`,'i').test(l))){
-   warnings.push({severity:'warn',message:`This switch needs access VLAN ${tVlan} (not just VLAN ${sVlan}). Update the switchport access vlan lines.`});
+
+  // 3i. BGP router-id & neighbour IPs
+  if(rn.bgp){
+   if(rn.bgp.routerId&&ln.bgp?.routerId!==rn.bgp.routerId){
+    warnings.push({severity:'warn',message:`BGP router-id should be ${rn.bgp.routerId} on ${targetName}.`});
+   }
+   const rPeers=new Set(rn.bgp.neighbors.map(x=>x.ip)),lPeers=new Set((ln.bgp?.neighbors??[]).map(x=>x.ip));
+   const missPeers=[...rPeers].filter(ip=>!lPeers.has(ip)),stalePeers=[...lPeers].filter(ip=>!rPeers.has(ip));
+   if(missPeers.length||stalePeers.length){
+    warnings.push({severity:'warn',message:`BGP neighbours should be ${[...rPeers].join(', ')} on ${targetName}.`});
+   }
   }
-  const tPrio=Object.values(tn.svis??{}).flatMap(s=>Object.values(s.standby??{})).map(h=>h.priority).find(p=>p!==undefined);
-  const sPrio=source?Object.values(sn.svis??{}).flatMap(s=>Object.values(s.standby??{})).map(h=>h.priority).find(p=>p!==undefined):undefined;
-  if(tPrio!==undefined&&sPrio!==undefined&&tPrio!==sPrio&&lines.some(l=>new RegExp(`standby\\s+\\d+\\s+priority\\s+${sPrio}\\b`,'i').test(l))){
-   warnings.push({severity:'warn',message:`HSRP still has priority ${sPrio} from ${source!.name} — change it to ${tPrio} so ${targetName} stays the backup gateway.`});
+
+  // 3j. Department access VLAN & duplicate DHCP pools
+  const rVlan=deptVlan(refDev),lVlan=deptVlan(simDev);
+  if(rVlan!==undefined&&lVlan!==rVlan){
+   warnings.push({severity:'warn',message:`This switch needs access VLAN ${rVlan}${lVlan?` (currently VLAN ${lVlan})`:''}. Update the switchport access vlan lines.`});
   }
-  const tStp=Object.values(tn.stpVlan??{})[0],sStp=source?Object.values(sn.stpVlan??{})[0]:undefined;
-  if(tStp!==undefined&&sStp!==undefined&&tStp!==sStp&&lines.some(l=>new RegExp(`spanning-tree\\s+vlan\\S*\\s+\\S+\\s+priority\\s+${sStp}\\b`,'i').test(l))){
-   warnings.push({severity:'warn',message:`Spanning Tree still has primary priority ${sStp} from ${source!.name} — change it to ${tStp} for the backup core.`});
-  }
-  if((sn.dhcpPools?.length??0)>0&&!(tn.dhcpPools?.length)&&lines.some(l=>/^ip dhcp pool\b/i.test(l))){
+  if(!(rn.dhcpPools?.length)&&(ln.dhcpPools?.length??0)>0){
    warnings.push({severity:'warn',message:`Remove the copied \`ip dhcp pool\` blocks so ${targetName} does not hand out duplicate leases.`});
   }
  }
