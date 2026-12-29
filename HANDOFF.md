@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-27 by Metamate (v77 CLI at the bottom, released). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
 
-**LIVE NOW:** artifact version 52, SHA-256 `d8d5b1f3101948937f0e53760aa5657700c10d110804a79398075a472b5cf5bb` (v77.4, `75d15c1` on `main`; next `--if-match` base `2239079566681382`, always re-read). Checker GO on that exact commit; served file re-downloaded, same SHA-256, `fit` + `device-quality-days2-5` + `cli-dock` + `browser` + `old-saves` pass on it. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+**LIVE NOW:** artifact version 53, SHA-256 `8435709e271cd7a01f7f00e68eb424a05eabdde30f6ffb8046de2076dc07dc94` (day 12, `f3a4c24` on `main`; next `--if-match` base `2239465656642773`, always re-read). Checker GO on that exact commit; served file re-downloaded, same SHA-256, `old-saves` + `browser` pass on it. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
 
 **Dec 29 · Day-12 device-quality run (UniFi wireless/Protect/home, Denver 2026-12-29) — DONE (11/11 perfected, total 54/217):**
 - **Group:** `unifi-wireless-home` (day 12 of 24): u6-pro, u7-pro, u7-pro-max, u7-pro-wall, u7-outdoor, unvr, unvr-pro, g5-bullet, g5-dome, archer-ax55, nokia-g-010g-p. No earlier group was blocked/unverified (days 8–11 perfected and live), so today ran day 12.
@@ -12,7 +12,7 @@ _Last updated: 2026-12-27 by Metamate (v77 CLI at the bottom, released). Honorin
 - **Proof:** full suite 2705/2705 (`ATLAS_TIME_SCALE=3`, concurrency 4); `tsc --noEmit` clean; `npm run build` + `scripts/offline.py` green; Chromium `device-quality-day12` (11 devices × front/rear × desktop/390 px, 44 screenshots, zero JS errors), `old-saves`, `browser` pass. Every screenshot reviewed (contact sheets; phone rears of unchanged units covered by the passing no-hscroll assertions).
 - **Checker: GO on `181f63b`** (reran 18/18 + tsc + 103/103 subset itself; its plain-`npm test` showed 9 timing-only flakes in unrelated perf tests, each proven timing-only — one rerun 21/21 with `ATLAS_TIME_SCALE=3` — the documented flake class, also seen on day 10). Nits left: HANDOFF claim-row file list (fixed below); UNVR citations stay at `/cameras-nvrs/` (both pages open and current — no action).
 - **Limits (stay approx):** u6-pro maxClients (250+); unvr/unvr-pro ports; g5 pd.class/codecs; archer radios; nokia whole spec (vendor datasheet never opened; reseller sources only).
-- **Release:** below (merge to `main` + publish live). Day-13 (`optical-oob`) is next.
+- **Release (same run):** `main` fast-forwarded to `f3a4c24`; artifact version 53 published in place (SHA-256 `8435709e…dc07dc94`); served file re-downloaded, same SHA-256, `old-saves` + `browser` pass on it. Day-13 (`optical-oob`) is next.
 
 **Dec 28 · Day-11 device-quality run (UniFi gateways and switches, Denver 2026-12-28) — LIVE (artifact version 50, `09e9c69` on `main`; 14/14 perfected, total 43/217):**
 - **Group:** `unifi-gateways-switches` (day 11 of 24): udm-pro, udm-pro-max, ucg-ultra, ucg-max, udr7, ux7, usw-pro-24-poe, usw-pro-max-24-poe, usw-pro-max-48-poe, usw-enterprise-24-poe, usw-pro-aggregation, usw-flex-2.5g-8-poe, usw-lite-8-poe, usw-lite-16-poe. No earlier group was blocked/unverified (days 8–10 perfected and live, days 1–7 released), so today ran day 11.
@@ -332,7 +332,6 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 | Claimed by | Since | Files | For |
 |---|---|---|---|
 | Metamate (v78 real-world hands-on builds) | 2026-12-28 22:30 MT | `src/learn/deviceCommands.ts`, `src/ui/configClone.ts`, `src/places/handsOn.ts`, `src/ui/DeviceCommandsView.tsx`, `src/ui/PlacePanel.tsx`, `src/ui/HowToLibrary.tsx`, `src/ui/GuidePanel2.tsx`, `src/LiveManage.tsx`, `src/ui/navOrder.ts`, `src/main.tsx`, `src/Builder.tsx`, `README.md` | v78: Unified Real-world builds, full explained per-device Commands tab, hands-on Build from scratch on Bank/Hospital/Airport, Load & tweak from another device in CLI |
-| Metamate (day-12 device-quality run) | 2026-12-29 01:00 MT | `src/specs/v28.ts`, `src/specs/other.ts`, `src/specs/network.ts`, `src/panels.ts`, `src/references.ts`, `tests/device-quality-day12.*`, `docs/PERFECTED.json`, `HANDOFF.md` | Day 12 (`unifi-wireless-home`, 11 units): check-then-fix; no LAYOUT_REV change |
 
 ## Where to continue
 
