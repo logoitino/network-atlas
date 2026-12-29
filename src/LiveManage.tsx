@@ -390,7 +390,7 @@ export function LiveManageDrawer({
  const cloneList=useMemo(()=>pasteVisible?clonePeers(board,device):[],[pasteVisible,board,device]);
  const cloneSrc=cloneSrcId?at(board,cloneSrcId):undefined;
  const cloneTweaks=useMemo(()=>cloneSrc?tweakChecklist(cloneSrc,device,cloneTargetRef):[],[cloneSrc,device,cloneTargetRef]);
- const cloneWarnings=useMemo(()=>pasteVisible&&pasteText.trim()?checkClonePaste(board,device,cloneSrc,pasteText,cloneTargetRef):[],[pasteVisible,board,device,cloneSrc,pasteText,cloneTargetRef]);
+ const cloneWarnings=useMemo(()=>pasteVisible&&(cloneSrc||cloneTargetRef)&&pasteText.trim()?checkClonePaste(board,device,cloneSrc,pasteText,cloneTargetRef):[],[pasteVisible,board,device,cloneSrc,pasteText,cloneTargetRef]);
  useEffect(()=>{
   if(!pastePreset||pastePreset.deviceId!==device.id)return;
   const src=pastePreset.sourceId?at(board,pastePreset.sourceId):undefined;

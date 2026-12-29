@@ -5,7 +5,7 @@
    and multi-vendor syntax blind spots across IOS, EOS, NX-OS, Aruba, Junos, FortiOS, and PAN-OS. */
 import {blank,type Board,type Device} from '../board.ts';
 import {cliName,flavorOf} from '../cli/common.ts';
-import {consoleStartCli,runLiveCli} from '../manage.ts';
+import {consoleStartCli,initialCli,runLiveCli} from '../manage.ts';
 import {cliKindOf} from './cliDock.ts';
 import {deviceCommandBook} from '../learn/deviceCommands.ts';
 
@@ -13,11 +13,14 @@ export type ClonePeer={id:string;name:string;role:string;sameKind:boolean;sameOs
 export type TweakItem={id:string;field:string;current:string;suggested?:string;why:string};
 export type CloneWarning={severity:'warn'|'info';message:string};
 
+const NO_CFG_CLI=new Set(['ftd','meraki','unifi','webui','ap','none','host']);
+
 /** Find the canonical "Device #1" template for a sibling/twin device in a multi-site build
     (e.g. SITEB/C/D-RTR -> SITEA-RTR, BR2-FW -> BR1-FW, SITE2-RTR -> SITE1-RTR, CORE-2 -> CORE-1, D-SW2 -> D-SW1). */
 export function suggestCloneSource(devices:readonly Device[],target:Device):Device|undefined{
  if(target.kind!=='router'&&target.kind!=='switch'&&target.kind!=='firewall')return undefined;
  const tf=flavorOf(target);
+ if(NO_CFG_CLI.has(tf))return undefined;
  const ok=(d:Device)=>d.id!==target.id&&d.kind===target.kind&&flavorOf(d)===tf&&cliKindOf(d)==='cli'&&!deviceCommandBook(d).guiManaged;
  const findBy=(name:string)=>devices.find(d=>d.name.toLowerCase()===name.toLowerCase()&&ok(d));
  let m:RegExpMatchArray|null;
@@ -30,9 +33,10 @@ export function suggestCloneSource(devices:readonly Device[],target:Device):Devi
 /** Other configurable devices on the board worth cloning from, best matches first (same OS & kind). */
 export function clonePeers(board:Board,target:Device):ClonePeer[]{
  const tf=flavorOf(target);
+ if(NO_CFG_CLI.has(tf))return [];
  const out:ClonePeer[]=[];
  for(const d of board.devices){
-  if(d.id===target.id||cliKindOf(d)!=='cli')continue;
+  if(d.id===target.id||cliKindOf(d)!=='cli'||NO_CFG_CLI.has(flavorOf(d)))continue;
   const book=deviceCommandBook(d);
   if(book.guiManaged)continue;
   const lineCount=book.sections.reduce((n,s)=>n+s.lines.length,0);
@@ -77,23 +81,48 @@ function passiveCliNames(d:Device):string[]{
 /** Build a clean 1-device scratch copy of `base` and run `lines` through its real vendor CLI engine. */
 function simulatePaste(base:Device,lines:readonly string[],startBlank=false):{dev:Device;errs:string[]}{
  const {portProfiles:_pp,...rest}=structuredClone(base);
+ const active=lines.map(l=>l.trim()).filter(l=>l&&!l.startsWith('!')&&!l.startsWith('#'));
+ // Detect explicit `enable` + `<password>` + `configure terminal` paste vs standard `enable` + `configure terminal`
+ const hasExplicitPass=active[0]?.toLowerCase()==='enable'&&active.length>=3&&!/^conf/i.test(active[1]);
+ const keepSecret=hasExplicitPass&&base.net?.enableSecret?{enableSecret:base.net.enableSecret}:{};
  const d0:Device=startBlank
-  ?{...rest,...(base.kind==='switch'?{portProfiles:{}}:{}) ,net:base.kind==='router'||base.kind==='firewall'?{ipRouting:true}:{}}
+  ?{...rest,...(base.kind==='switch'?{portProfiles:{}}:{}) ,net:{...(base.kind==='router'||base.kind==='firewall'?{ipRouting:true}:{}),...keepSecret}}
   :structuredClone(base);
  let b:Board={...blank(),devices:[d0]};
- let s=consoleStartCli(d0);
+ let s=hasExplicitPass?consoleStartCli(d0):initialCli;
  const errs:string[]=[];
- const ERR_RE=/% ?(Invalid|Incomplete|Unknown|Ambiguous)|syntax error|Unknown command|Command fail|^Error:|Validation Error|Commit failed/i;
+ const ERR_RE=/% ?(Invalid|Incomplete|Unknown|Ambiguous)|syntax error|Unknown command|Command fail|^Error:|Validation Error|Commit failed|Translating /i;
  for(const raw of lines){
-  const line=raw.trim();if(!line)continue;
+  const line=raw.trim();
+  if(!line||line.startsWith('!')||line.startsWith('#'))continue;
   const tl=line.toLowerCase();
   if(tl==='enable'&&s.mode!=='user')continue;
   if(tl==='system support diagnostic-cli'&&s.ftd==='diag')continue;
+  const wasPass=s.confirm==='password'||s.confirm==='conpass'||(s.pending as {stage?:string}|undefined)?.stage==='pass';
   const r=runLiveCli(b,d0.id,s,raw,undefined);
   b=r.board;s=r.session;
-  if(ERR_RE.test(r.output))errs.push(`"${line}" → ${r.output.split('\n').find(x=>x.trim())?.trim()??'rejected'}`);
+  if(!wasPass&&ERR_RE.test(r.output))errs.push(`"${line}" → ${r.output.split('\n').find(x=>x.trim())?.trim()??'rejected'}`);
  }
  return {dev:b.devices[0],errs};
+}
+
+/** Normalized canonical config lines of a device, ignoring pure descriptions/names/passwords so structural
+    differences (VRF BGP peers, VXLAN flood VTEP, HA priority, per-port VLANs, etc.) never slip past Ready. */
+const META_LINE=/^(?:description |set description |set interfaces \S+ description |hostname |set system host-name |set hostname |set deviceconfig system hostname |enable (?:secret|password) |username |set password |name |no shutdown$|exit$|end$|next$|exit-address-family$)/i;
+function canonicalBookLines(d:Device):string[]{
+ const bk=deviceCommandBook(d);
+ const out:string[]=[];
+ for(const sec of bk.sections){
+  let ctx='';
+  for(const l of sec.lines){
+   const t=l.cmd.trim();
+   if(!l.indent)ctx=t;
+   if(!t||META_LINE.test(t))continue;
+   // Tag indented lines with their parent header (e.g. `interface Gi1/0/3 :: switchport access vlan 20`) so per-port differences are caught accurately!
+   out.push(l.indent&&ctx?`${ctx} :: ${t}`:t);
+  }
+ }
+ return out;
 }
 
 /** Key identifying a static route by destination + next-hop. */
@@ -270,6 +299,23 @@ export function tweakChecklist(source:Device,target:Device,targetRef?:Device):Tw
    why:'Running identical unsplit DHCP pools on two switches hands out duplicate IP addresses.',
   });
  }
+ // Universal fallback: catch any remaining structural line differences (VRF BGP peers, VXLAN flood VTEP, HA priority, per-port VLANs, etc.)
+ if(targetRef&&!NO_CFG_CLI.has(flavor)){
+  const sSet=new Set(canonicalBookLines(source)),tSet=new Set(canonicalBookLines(targetRef));
+  const covered=/^(?:interface (?:Loopback|Vlan|Tunnel)|ip address |standby |vrrp |spanning-tree |ip route |ip default-gateway |router-id |bgp router-id |network |passive-interface |ip dhcp |crypto isakmp key |tunnel |set ip |set gateway |set router-id |set interfaces .* address |set routing-options (?:router-id|static) )/i;
+  const leaf=(x:string)=>x.includes(' :: ')?x.split(' :: ')[1]:x;
+  const extraDiff=[...tSet].filter(x=>!sSet.has(x)&&!covered.test(leaf(x)));
+  const srcDiff=[...sSet].filter(x=>!tSet.has(x)&&!covered.test(leaf(x)));
+  if(extraDiff.length||srcDiff.length){
+   const fmt=(arr:string[])=>arr.slice(0,3).map(x=>x.replace(' :: ',' → ')).join('; ')+(arr.length>3?` (+${arr.length-3})`:'');
+   items.push({
+    id:'other-lines',field:'Additional device-specific lines',
+    current:srcDiff.length?fmt(srcDiff):'(none on source)',
+    suggested:extraDiff.length?fmt(extraDiff):'Remove source-only lines',
+    why:`Update these remaining ${targetName}-specific settings (e.g. VRF peers, VXLAN VTEPs, HA priority or per-port VLANs) so nothing from ${source.name} leaks over.`,
+   });
+  }
+ }
  return items;
 }
 
@@ -282,6 +328,9 @@ export function tweakChecklist(source:Device,target:Device,targetRef?:Device):Tw
        wrong department VLAN, primary HSRP/STP priority, or duplicate DHCP pool produces a clear warning. */
 export function checkClonePaste(board:Board,target:Device,source:Device|undefined,text:string,targetRef?:Device):CloneWarning[]{
  const warnings:CloneWarning[]=[];
+ const flavor=flavorOf(targetRef??target);
+ // Ordinary manual Paste config (no Load-from source and no targetRef) or cloud/dashboard-managed gear: show no clone warnings
+ if((!source&&!targetRef)||NO_CFG_CLI.has(flavor))return warnings;
  const targetName=targetRef?.name??target.name;
  const lines=text.split(/\r?\n/).map(l=>l.trimEnd()).filter(l=>l.trim());
  if(!lines.length)return warnings;
@@ -289,7 +338,6 @@ export function checkClonePaste(board:Board,target:Device,source:Device|undefine
  // Run the pasted lines on a blank scratch copy (so we inspect exactly what this paste configures)
  const sim=simulatePaste(target,lines,true);
  const simDev=sim.dev,ln=simDev.net??{};
- const flavor=flavorOf(targetRef??target);
 
  // 0. Any CLI syntax error in the pasted lines
  if(sim.errs.length){
@@ -430,6 +478,17 @@ export function checkClonePaste(board:Board,target:Device,source:Device|undefine
   }
   if(!(rn.dhcpPools?.length)&&(ln.dhcpPools?.length??0)>0){
    warnings.push({severity:'warn',message:`Remove the copied \`ip dhcp pool\` blocks so ${targetName} does not hand out duplicate leases.`});
+  }
+
+  // 3k. Universal canonical command-book diff fallback: catches EVERY remaining structural difference
+  // (VRF BGP peers on MPLS PE-2, VXLAN flood VTEP on Capstone DC-LEAF-2, HA priority on EDGE-FW-2, per-port VLANs on A-SW4, etc.)
+  const simCan=new Set(canonicalBookLines(simDev)),refCan=new Set(canonicalBookLines(refDev));
+  const missingCan=[...refCan].filter(x=>!simCan.has(x));
+  const extraCan=[...simCan].filter(x=>!refCan.has(x));
+  if((missingCan.length||extraCan.length)&&warnings.length===0){
+   const sample=missingCan.length?`needs \`${missingCan[0].replace(' :: ',' → ')}\``:`leftover \`${extraCan[0].replace(' :: ',' → ')}\``;
+   const more=missingCan.length+extraCan.length-1;
+   warnings.push({severity:'warn',message:`Still different from ${targetName}: ${sample}${more>0?` (+${more} more)`:''}.`});
   }
  }
  return warnings;

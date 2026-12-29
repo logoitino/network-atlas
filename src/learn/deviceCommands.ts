@@ -330,10 +330,27 @@ function iosBlockToScript(block:string[],flavor:Flavor):string[]{
  return out;
 }
 
+const CLOUD_MANAGED=new Set<Flavor>(['meraki','unifi','webui']);
+
 /** Build the grouped, plain-English command book for a device (live or target). */
 export function deviceCommandBook(d:Device,opts:{includeUnused?:boolean}={}):DeviceCommandBook{
  const flavor=flavorOf(d);
  if(flavor==='ftd')return buildFtdBook(d);
+ if(CLOUD_MANAGED.has(flavor)){
+  const label=flavor==='meraki'?'Cisco Meraki Dashboard':flavor==='unifi'?'UniFi Network controller':'its web interface';
+  const n=d.net??{};
+  const guiLines:ExplainedLine[]=[];
+  for(const p of ports(d)){const c=n.ifaces?.[p];if(c?.ip)guiLines.push({cmd:`Configure ▸ Interfaces ▸ ${cliName(d,p)} → ${c.ip} / ${c.mask}`,indent:0,explain:`Configure IPv4 address ${c.ip} in ${label}.`});}
+  for(const s of n.ssids??[])guiLines.push({cmd:`Configure ▸ Wi-Fi ▸ SSID "${s.name}" (VLAN ${s.vlan}, ${s.security.toUpperCase()})`,indent:0,explain:`Broadcast wireless network "${s.name}" on VLAN ${s.vlan}.`});
+  if(n.sdwan?.enabled)guiLines.push({cmd:`Configure ▸ SD-WAN & traffic shaping ▸ ${n.sdwan.members.length} uplinks, ${n.sdwan.rules.length} rule(s)`,indent:0,explain:'Manage SD-WAN uplink selection and health checks in the dashboard.'});
+  if(!guiLines.length)guiLines.push({cmd:`Open the Configure tab on ${d.name}`,indent:0,explain:`All settings on ${d.name} are managed through ${label} rather than CLI.`});
+  return {
+   deviceId:d.id,deviceName:d.name,flavor,guiManaged:true,
+   note:`${d.name} is managed from ${label} (open the Configure tab in Network Atlas) — it has no configuration CLI.`,
+   sections:[{id:'interfaces',title:`1. Configure in ${label}`,accomplishes:`${d.name} has no configuration CLI; use the Configure tab to apply these settings.`,lines:guiLines,script:[]}],
+   script:[],raw:'',
+  };
+ }
  let raw='';
  try{
   raw=flavor==='junos'?junosSet(d).join('\n')

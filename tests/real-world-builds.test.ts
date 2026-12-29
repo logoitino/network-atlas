@@ -352,4 +352,43 @@ test('v79: Invariants across ALL 18 scenarios & multi-vendor variants — own co
  assert.deepEqual(checkClonePaste(ms,s2,s1,s2Own,s2),[],'SITE2-RTR own config must be clean');
  const stalePsk=s2Own.replace('Str0ng!Lab-S2S-2','Str0ng!Lab-S2S-1');
  assert.ok(checkClonePaste(ms,s2,s1,stalePsk,s2).some(w=>/PSK/i.test(w.message)),'stale SITE1 PSK on SITE2 must warn');
+
+ // Blocker 1: Ordinary manual Paste config (no Load-from source) never emits false CLI error warnings (comments, sub-mode lines, enable password)
+ const bankCore=stageBoard('bank','core');
+ const sw=bankCore.devices.find(d=>d.name==='CORE-1')!;
+ assert.deepEqual(checkClonePaste(bankCore,sw,undefined,'! my notes\ndescription uplink\nno shutdown'),[],'ordinary paste must give 0 warnings');
+ assert.deepEqual(checkClonePaste(bankCore,sw,undefined,'enable\nLab123\nconfigure terminal\nhostname CORE-1\nend'),[],'ordinary enable+password paste must give 0 warnings');
+ // Comments and enable password inside a clone paste also never trigger false CLI errors
+ const e1=bankCore.devices.find(d=>d.name==='EDGE-1')!,e2=bankCore.devices.find(d=>d.name==='EDGE-2')!;
+ const e2WithComments=`! tweaked for EDGE-2\n${cloneConfigScript(e2)}`;
+ assert.deepEqual(checkClonePaste(bankCore,e2,e1,e2WithComments,e2),[],'clone paste with ! comments must give 0 warnings');
+
+ // Blocker 2: MPLS PE-2 VRF BGP peers, Capstone DC-LEAF-2 VXLAN flood VTEP, App Hosting EDGE-FW-2 HA priority, Dual-ISP A-SW4 port VLAN
+ const mpls=planScenario('mpls-l3vpn').board;
+ const pe1=mpls.devices.find(d=>d.name==='PE-1')!,pe2=mpls.devices.find(d=>d.name==='PE-2')!;
+ const pe2Own=cloneConfigScript(pe2);
+ assert.deepEqual(checkClonePaste(mpls,pe2,pe1,pe2Own,pe2),[],'PE-2 own config must be clean');
+ const pe2BadVrf=pe2Own.replace('172.16.2.2','172.16.1.2');
+ assert.ok(checkClonePaste(mpls,pe2,pe1,pe2BadVrf,pe2).length>0,'PE-2 with PE-1 VRF BGP peer must warn');
+
+ const cap=planScenario('capstone').board;
+ const lf1=cap.devices.find(d=>d.name==='DC-LEAF-1')!,lf2=cap.devices.find(d=>d.name==='DC-LEAF-2')!;
+ const lf2Own=cloneConfigScript(lf2);
+ assert.deepEqual(checkClonePaste(cap,lf2,lf1,lf2Own,lf2),[],'DC-LEAF-2 own config must be clean');
+ const lf2BadVtep=lf2Own.replace('vxlan flood vtep 10.255.2.10','vxlan flood vtep 10.255.2.11');
+ assert.ok(checkClonePaste(cap,lf2,lf1,lf2BadVtep,lf2).length>0,'DC-LEAF-2 with stale VXLAN flood vtep must warn');
+
+ const di=planScenario('dual-isp-campus').board;
+ const asw1=di.devices.find(d=>d.name==='A-SW1')!,asw4=di.devices.find(d=>d.name==='A-SW4')!;
+ const asw4Own=cloneConfigScript(asw4);
+ assert.deepEqual(checkClonePaste(di,asw4,asw1,asw4Own,asw4),[],'A-SW4 own config must be clean');
+ const asw4BadPort=asw4Own.replace('switchport access vlan 40','switchport access vlan 10');
+ assert.ok(checkClonePaste(di,asw4,asw1,asw4BadPort,asw4).length>0,'A-SW4 with one leftover VLAN 10 port must warn');
+
+ // Blocker 3: Cloud-managed Meraki MX68 must NOT be offered in suggestCloneSource or clonePeers
+ const mkPlan=planScenario('sdwan-branch',{vendor:'meraki'}).board;
+ const mx1=mkPlan.devices.find(d=>d.name==='BR1-FW')!,mx2=mkPlan.devices.find(d=>d.name==='BR2-FW')!;
+ assert.equal(suggestCloneSource(mkPlan.devices,mx2),undefined,'Meraki MX68 must not suggest Load & tweak');
+ assert.deepEqual(clonePeers(mkPlan,mx2),[],'Meraki MX68 must have no clonePeers');
+ assert.equal(deviceCommandBook(mx1).guiManaged,true,'Meraki MX68 command book must be guiManaged');
 });
