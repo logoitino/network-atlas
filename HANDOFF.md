@@ -346,7 +346,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| _(none)_ | | | |
+| Metamate (session f2b62fd5) | 2026-12-29 12:58 MT | `src/learn/exam*.ts`, new `src/learn/situations*.ts` + `examples.ts`, `src/ui/ExamCenter.tsx`, `ExamQuickCard.tsx`, `SituationFigure.tsx`, `exam-center.css`, `LabGuide.tsx` (finish card only), `src/deviceRotation.ts`, `scripts/{rotation,perfected}.ts`, `docs/LEARNING-PLAN.md`, `docs/DEVICE-ROTATION.md` | v80: situations with a picture for exam questions, worked examples, missed-question review, learning days in the rotation (Ian, Dec 29) |
 
 ## Where to continue
 
