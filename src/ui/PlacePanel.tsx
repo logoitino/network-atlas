@@ -56,8 +56,8 @@ export function PlacePanel({board,in3D,folded,initialHandsOn=false,onFold,onBoar
  const [notes,setNotes]=useState<string[]>([]),[of,setOf]=useState<string>(); /* the step `added` and `notes` are about: an undo leaves it */
  const [tab,setTab]=useState<Tab>('build'),[room,setRoom]=useState<string>(),[answers,setAnswers]=useState<Record<string,Answer>>({}),[walking,setWalking]=useState<string>(),[added,setAdded]=useState(0),[own,setOwn]=useState(false);
  const [cmdFocus,setCmdFocus]=useState<string|undefined>();
- /* Mode lives on board.place.handsOn so reload & Project Studio trips keep it; Quick tour omits the key so existing saves/tests stay identical. */
- const handsOn=Boolean(board.place?.handsOn??initialHandsOn);
+ /* Mode lives solely on board.place.handsOn so Quick tour toggle, reload & Project Studio trips all stay in sync; Quick tour omits the key so existing saves/tests stay identical. */
+ const handsOn=Boolean(board.place?.handsOn);
  const setHandsOn=(v:boolean)=>{if(!board.place)return;const nextPlace=v?{id:board.place.id,stage:board.place.stage,handsOn:true}:{id:board.place.id,stage:board.place.stage};onBoard({...board,place:nextPlace},v?'Switched to Build from scratch (hands-on CLI).':'Switched to Quick tour.');};
  const walk=useRef(0),body=useRef<HTMLDivElement>(null);
  const stop=()=>{walk.current++;setWalking(undefined);};

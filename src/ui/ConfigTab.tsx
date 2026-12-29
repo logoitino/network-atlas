@@ -41,6 +41,7 @@ export function ConfigTab({board,device,onNet,onPatch,note,initialPort,onRunCli,
   ...(ports(d).length>1?[{id:'interfaces',label:`All interfaces (${ports(d).length})`,group:'Interface'}]:[]),
   ...ports(d).filter(p=>{const mgTop=p==='Mgmt0'?(net as {mgmt?:{ip?:string;description?:string}}).mgmt:undefined;return showAllPorts||ports(d).length<=12||p===initialPort||Boolean(cableAt(board,{device:d.id,port:p}))||Boolean(net.ifaces?.[p]?.ip||net.ifaces?.[p]?.description||net.ifaces?.[p]?.sub)||Boolean(mgTop?.ip||mgTop?.description);}).map(p=>({id:'if:'+p,label:hostPortName(board,d,p).replace(/^TenGigabitEthernet/,'Te').replace(/^TwentyFiveGigE/,'Twe').replace(/^HundredGigE/,'Hu').replace(/^GigabitEthernet/,'Gi').replace(/^Ethernet/,'Eth'),group:'Interface'})),
   ...Object.keys(net.loopbacks??{}).map(k=>({id:'lo:'+k,label:`Loopback${k}`,group:'Interface'})),
+  ...(rl&&!net.loopbacks?.['0']?[{id:'lo:0',label:'Loopback0',group:'Interface'}]:[]),
   ...(sw?Object.keys(net.svis??{}).map(v=>({id:'svi:'+v,label:`Vlan${v}`,group:'Interface'})):[]),
  ];
  const [sec,setSec]=useState(initialPort?'if:'+initialPort:d.kind==='server'?'srv':wifiCap&&(d.kind==='ap'||d.modelKey==='archer-ax55')?'wifi':'global');

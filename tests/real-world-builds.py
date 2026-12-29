@@ -35,11 +35,15 @@ with sync_playwright() as p:
     assert 'Configure EDGE-1 by hand' in plc.inner_text()
     assert 'Clone EDGE-1 → EDGE-2 and tweak' in plc.inner_text()
     assert '0/4' in plc.locator('.plc-tasks-head').inner_text()
-    # Wait for autosave, then reload page and confirm hands-on build + Build-from-scratch mode survive reload intact!
+    # Wait for autosave, then reload -> Quick tour toggle MUST actually switch out of Build from scratch and back cleanly
     pg.wait_for_timeout(700)
     pg.reload()
     expect(pg.locator('.place-host .plc-tasks')).to_be_visible(timeout=15000)
     assert '0/4' in pg.locator('.place-host .plc-tasks-head').inner_text()
+    pg.locator('.place-host .plc-mode').get_by_role('button', name='Quick tour').click()
+    expect(pg.locator('.place-host .plc-tasks')).to_be_hidden()
+    pg.locator('.place-host .plc-mode').get_by_role('button', name='Build from scratch').click()
+    expect(pg.locator('.place-host .plc-tasks')).to_be_visible()
     pg.screenshot(path=str(OUT / 'v78-bank-handson.png'))
 
     # 3. Inspect EDGE-1's full explained Commands tab and run its sections via the Commands tab / CLI
@@ -99,6 +103,31 @@ with sync_playwright() as p:
     pg.wait_for_timeout(600)
     assert '2/4' in plc.locator('.plc-tasks-head').inner_text(), plc.locator('.plc-tasks-head').inner_text()
     assert '✓ Clone EDGE-1 → EDGE-2' in edge2_card.inner_text()
+
+    # 4b. Stage next -> reload again (must NOT lose workspace with "One of these ports already has a cable.")
+    plc.locator('.plc-acts button.primary').click()
+    pg.wait_for_timeout(800)
+    pg.reload()
+    expect(pg.locator('.place-host .plc-tasks')).to_be_visible(timeout=15000)
+    assert 'could not be opened' not in pg.locator('body').inner_text()
+
+    # 4c. Side-panel CLI Load & tweak: warnings button must NOT be covered and Run lines must stay inside 1440x900 viewport
+    L.menu('View', 'CLI', 'In the side panel')
+    pg.wait_for_timeout(300)
+    plc.locator('.plc-task').filter(has_text='Clone CORE-1 → CORE-2').get_by_role('button', name='Open CORE-2 CLI').click()
+    pg.wait_for_timeout(300)
+    side = pg.locator('.dock-inspector')
+    side.get_by_role('button', name='Paste config').click()
+    side.get_by_label('Load config from another device').select_option(label='EDGE-1 (router · 29 lines)')
+    pg.wait_for_timeout(200)
+    swarn = side.locator('.cli-clone-warn')
+    expect(swarn).to_be_visible()
+    srun = side.get_by_role('button', name='Run lines')
+    expect(srun).to_be_visible()
+    wb, tb, rb = swarn.bounding_box(), side.get_by_label('Paste commands, one per line').bounding_box(), srun.bounding_box()
+    assert wb and tb and rb and wb['y'] + wb['height'] <= tb['y'] + 2 and rb['y'] + rb['height'] <= 900, (wb, tb, rb)
+    L.menu('View', 'CLI', 'At the bottom')
+    pg.wait_for_timeout(250)
 
     # 5. Open SD-WAN branch How-To guide, switch to BR1-FW and run section 1 (enable secret) then section 2 cleanly
     pg.get_by_role('button', name='Learn ▾').click()

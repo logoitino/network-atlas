@@ -245,8 +245,7 @@ export function LiveManageDrawer({
    const st=(res as {stream?:{lines:string[]}}).stream;const body=st?st.lines.join('\n'):res.output;
    if(!secret&&line.trim())emitCommand(execId,line,body);
    if(/% ?(Invalid|Incomplete|Unknown|Ambiguous)|syntax error|Unknown command|^Error:/im.test(body))errs++;
-   out+=`\n${pr} ${secret?'':line}${body?`\n${body}`:''}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;if(!secret&&line.trim())hist.unshift(line);
-   if((sess as {confirm?:string}).confirm==='password'){const sec=labEnableSecret(b.devices.find(x=>x.id===device.id)??device);if(sec){const r2=runLiveCli(b,device.id,sess,sec,rt);out+=`${'*'.repeat(Math.min(8,sec.length))}   (enable secret supplied from the lab)${r2.output?`\n${r2.output}`:''}`;b=r2.board;sess=r2.session;}}}
+   out+=`\n${pr} ${secret?'':line}${body?`\n${body}`:''}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;if(!secret&&line.trim())hist.unshift(line);}
   setSession(sess);setPager(null);setLog(prev=>appendLog(prev,'\n'+out));setHistory(h=>[...hist,...h].slice(0,50));setHistIdx(-1);tabSt.current=null;
   if(b!==board)onUpdateBoard(b,`Live CLI on ${device.name}: pasted ${lines.length} line${lines.length===1?'':'s'}${errs?` (${errs} with errors)`:''}`,Boolean(trace));if(trace)onTraceResult(trace.links,trace.hops,trace.message);
   window.setTimeout(backToInput,0);}

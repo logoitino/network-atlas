@@ -2,7 +2,9 @@
    Each stage places the real gear unconfigured (physical racks, optics and cables staged so the learner
    builds CLI muscle memory), walks through Device #1 by hand, then teaches the real-life rollout habit
    of loading & tweaking that config onto Device #2, #3, #4… with live checks against the target stage. */
-import {at,type Board,type Device} from '../board.ts';
+import {at,ports,type Board,type Cable,type Device} from '../board.ts';
+import {acceptsCable} from '../liveGuide.ts';
+import {physicalPortForSlot} from '../physicalPorts.ts';
 import type {PlaceId,StageId} from './types.ts';
 import {place} from './specs.ts';
 import {STAGE_IDS,fullPlace,stageBoard} from './build.ts';
@@ -38,10 +40,26 @@ function mergeStageOptics(old:Device,td:Device):Device{
  return {...old,...(optics&&Object.keys(optics).length?{optics}:{}),...(autoOptics&&Object.keys(autoOptics).length?{autoOptics}:{}),...(opticPn&&Object.keys(opticPn).length?{opticPn}:{})};
 }
 
+/** Canonical undirected key for a cable's two endpoints (survives page reloads that regenerate cable ids). */
+const endKey=(e:{device:string;port:string})=>`${e.device}|${e.port}`;
+const pairKey=(a:{device:string;port:string},b:{device:string;port:string})=>{const x=endKey(a),y=endKey(b);return x<y?`${x}<>${y}`:`${y}<>${x}`;};
+
+/** Merge newly-introduced ISP circuits/routes/optics onto the live ISP device without clobbering position, name or power. */
+function refreshIsp(old:Device,td:Device):Device{
+ const base=mergeStageOptics(old,td);
+ const on=old.net??{},tn=td.net??{};
+ const ifaces={...(tn.ifaces??{}),...(on.ifaces??{})};
+ const routes=[...(on.routes??[])];
+ for(const r of tn.routes??[])if(!routes.some(x=>x.prefix===r.prefix&&x.mask===r.mask&&x.nextHop===r.nextHop))routes.push(r);
+ return {...base,net:{...tn,...on,ifaces,routes}};
+}
+
 /** Advance a Place board to `nextStage` in Hands-on mode:
-    - preserves learner edits on already-placed infrastructure devices (while seating any new stage optics on newly cabled ports),
-    - refreshes pre-staged non-learner gear (`ISP`, servers, endpoints) so new ISP circuits (e.g. DC Cu3) arrive,
+    - preserves learner edits on EVERY already-placed device (infra AND PCs/phones/APs/servers!),
+    - refreshes only `ISP` with new stage circuits (e.g. DC Cu3) without clobbering its position/power,
+    - seats newly cabled stage optics on kept infrastructure devices,
     - preserves any extra devices & cables the learner added on their own,
+    - matches existing cables by endpoint pair (not random id) and never plugs a second cable into a busy port,
     - drops newly introduced switches/routers/firewalls unconfigured for CLI reps. */
 export function stageUnconfigured(id:PlaceId,cur:Board,nextStage:StageId):Board{
  const target=stageBoard(id,nextStage);
@@ -49,17 +67,46 @@ export function stageUnconfigured(id:PlaceId,cur:Board,nextStage:StageId):Board{
  const targetIds=new Set(target.devices.map(d=>d.id));
  const devices=target.devices.map(td=>{
   const old=have.get(td.id);
-  if(!isLearnerInfra(td))return td; // ISP & pre-staged hosts/servers always get the stage's live circuits & addresses
-  if(old)return mergeStageOptics(old,td); // keep learner's live CLI config and seat newly cabled optics
-  return blankInfraDevice(td);
+  if(old){
+   if(td.name==='ISP')return refreshIsp(old,td);
+   if(isLearnerInfra(td))return mergeStageOptics(old,td);
+   return old;
+  }
+  return isLearnerInfra(td)?blankInfraDevice(td):structuredClone(td);
  });
- // Keep any extra devices the learner added themselves (along with their cables)
  const extra=cur.devices.filter(d=>!targetIds.has(d.id));
- const existingCables=new Set(cur.cables.map(c=>c.id));
- const cables=[...cur.cables,...target.cables.filter(c=>!existingCables.has(c.id))];
+ const allDevices=[...devices,...extra];
+ const devById=new Map(allDevices.map(d=>[d.id,d]));
+
+ const existingPairs=new Set(cur.cables.map(c=>pairKey(c.a,c.b)));
+ const busy=new Set(cur.cables.flatMap(c=>[endKey(c.a),endKey(c.b)]));
+ const nextBoardForCheck:Board={...cur,devices:allDevices,cables:[...cur.cables]};
+ const targetById=new Map(target.devices.map(d=>[d.id,d]));
+ const addedCables:Cable[]=[];
+ const pickFree=(e:{device:string;port:string},c:Cable):{device:string;port:string}|undefined=>{
+  const k=endKey(e);
+  if(!busy.has(k))return e;
+  const liveDev=devById.get(e.device),tDev=targetById.get(e.device);
+  if(!liveDev||!tDev||!c.type)return undefined;
+  const wantConn=String(physicalPortForSlot(tDev,e.port)?.connector);
+  const alt=ports(liveDev).find(q=>!busy.has(`${e.device}|${q}`)&&!liveDev.disabled.includes(q)&&String(physicalPortForSlot(liveDev,q)?.connector)===wantConn&&acceptsCable(nextBoardForCheck,{device:e.device,port:q},c.type!).ok);
+  return alt?{device:e.device,port:alt}:undefined;
+ };
+ for(const c of target.cables){
+  if(!devById.has(c.a.device)||!devById.has(c.b.device))continue;
+  if(existingPairs.has(pairKey(c.a,c.b)))continue;
+  const a=pickFree(c.a,c),b=pickFree(c.b,c);
+  if(!a||!b)continue;
+  busy.add(endKey(a));busy.add(endKey(b));
+  existingPairs.add(pairKey(a,b));
+  addedCables.push({...c,a,b});
+ }
  const existingRacks=new Set(cur.racks.map(r=>r.id));
- const racks=[...cur.racks,...target.racks.filter(r=>!existingRacks.has(r.id))];
- return {...cur,devices:[...devices,...extra],cables,racks,sites:target.sites,place:{id,stage:nextStage,handsOn:true}};
+ const existingRackNames=new Set(cur.racks.map(r=>`${r.site??''}|${r.name}`));
+ const racks=[...cur.racks,...target.racks.filter(r=>!existingRacks.has(r.id)&&!existingRackNames.has(`${r.site??''}|${r.name}`))];
+ const existingSites=new Set((cur.sites??[]).map(s=>s.id));
+ const sites=[...(cur.sites??[]),...(target.sites??[]).filter(s=>!existingSites.has(s.id))];
+ return {...cur,devices:allDevices,cables:[...cur.cables,...addedCables],racks,sites,place:{id,stage:nextStage,handsOn:true}};
 }
 
 /** Apply the stage's finished target config (and stage optics) to one specific device (optional assist without leaving Hands-on mode). */
@@ -119,13 +166,24 @@ export function checkDeviceAgainstTarget(live:Device|undefined,target:Device):Ta
   checks.push({label:`SVI gateways (${hit}/${tSvis.length})`,ok:hit===tSvis.length});
   const tHsrp=tSvis.filter(([,s])=>s.standby&&Object.keys(s.standby).length);
   if(tHsrp.length){
-   const hh=tHsrp.filter(([v,s])=>Object.entries(s.standby??{}).every(([k,h])=>ln.svis?.[v]?.standby?.[k]?.ip===h.ip)).length;
-   checks.push({label:`HSRP virtual IPs (${hh}/${tHsrp.length})`,ok:hh===tHsrp.length});
+   const hh=tHsrp.filter(([v,s])=>Object.entries(s.standby??{}).every(([k,h])=>{
+    const lh=ln.svis?.[v]?.standby?.[k];
+    if(!lh||lh.ip!==h.ip)return false;
+    return (lh.priority??100)===(h.priority??100);
+   })).length;
+   checks.push({label:`HSRP virtual IPs & priority (${hh}/${tHsrp.length})`,ok:hh===tHsrp.length});
   }
  }
- // 6. Routing (OSPF, default route, NAT inside/outside + overload)
+ // 5b. Spanning Tree root/secondary priorities (backup core must not keep primary root priority)
+ const tStp=Object.entries(tn.stpVlan??{});
+ if(tStp.length){
+  const ok=tStp.every(([v,p])=>ln.stpVlan?.[v]===p);
+  checks.push({label:`Spanning Tree priority (${tStp[0][1]})`,ok});
+ }
+ // 6. Routing (OSPF networks + router-ID, default route, NAT inside/outside + overload)
  if(tn.ospf){
-  const ok=Boolean(ln.ospf&&ln.ospf.routerId===tn.ospf.routerId&&ln.ospf.networks.length>0&&(!tn.ospf.defaultOriginate||ln.ospf.defaultOriginate));
+  const netsOk=tn.ospf.networks.every(tw=>(ln.ospf?.networks??[]).some(lw=>lw.net===tw.net&&lw.wildcard===tw.wildcard&&lw.area===tw.area));
+  const ok=Boolean(ln.ospf&&ln.ospf.routerId===tn.ospf.routerId&&netsOk&&(!tn.ospf.defaultOriginate||ln.ospf.defaultOriginate));
   checks.push({label:`OSPF (router-id ${tn.ospf.routerId??'set'})`,ok});
  }
  if(tn.routes?.length){
@@ -140,26 +198,33 @@ export function checkDeviceAgainstTarget(live:Device|undefined,target:Device):Ta
  if(tn.defaultGateway){
   checks.push({label:`Default gateway (${tn.defaultGateway})`,ok:ln.defaultGateway===tn.defaultGateway});
  }
- // 7. DHCP pools
+ // 7. DHCP pools (and on backup cores with no pools, verify copied pools were removed)
  if(tn.dhcpPools?.length){
   const hit=tn.dhcpPools.filter(p=>(ln.dhcpPools??[]).some(x=>x.name===p.name&&x.network===p.network)).length;
   checks.push({label:`DHCP pools (${hit}/${tn.dhcpPools.length})`,ok:hit===tn.dhcpPools.length});
+ }else if(target.name==='CORE-2'&&tSvis.length>1&&(ln.dhcpPools?.length??0)>0){
+  checks.push({label:'No duplicate DHCP pools on backup core',ok:false});
  }
  // 8. IPsec tunnels
  if(tn.vpn?.ipsec?.length){
   const hit=tn.vpn.ipsec.filter(t=>(ln.vpn?.ipsec??[]).some(x=>x.name===t.name&&x.tunnelIp?.ip===t.tunnelIp?.ip&&x.peer===t.peer)).length;
   checks.push({label:`IPsec tunnel (${hit}/${tn.vpn.ipsec.length})`,ok:hit===tn.vpn.ipsec.length});
  }
- // 9. Security ACLs: defined with real rules (including deny when target denies) AND applied on target SVIs/interfaces
+ // 9. Security ACLs: defined with real ordered rules (never blanket permit/deny any any first) AND applied on target SVIs/interfaces
  const tAcls=Object.entries(tn.acls??{}).filter(([k])=>k!=='NAT');
  if(tAcls.length){
+  const isBlanket=(r?:{proto?:string;src?:string;dst?:string;dport?:number})=>Boolean(r&&(!r.proto||r.proto==='ip')&&(!r.src||r.src==='any')&&(!r.dst||r.dst==='any')&&!r.dport);
   const tSviBound=Object.entries(tn.svis??{}).filter(([,s])=>(s as {aclIn?:string}).aclIn);
   const tIfBound=Object.entries(tn.ifaces??{}).filter(([,c])=>c.aclIn||c.aclOut);
   const defsOk=tAcls.every(([k,tAcl])=>{
    const lAcl=ln.acls?.[k];if(!lAcl?.rules?.length)return false;
+   const tFirstBlanket=isBlanket(tAcl.rules[0]);
+   if(!tFirstBlanket&&isBlanket(lAcl.rules[0]))return false;
    const tHasDeny=tAcl.rules.some(r=>r.action==='deny');
    const lHasDeny=lAcl.rules.some(r=>r.action==='deny');
-   return (!tHasDeny||lHasDeny)&&lAcl.rules.length>=Math.min(2,tAcl.rules.length);
+   const tSpecific=tAcl.rules.filter(r=>!isBlanket(r));
+   const lSpecific=lAcl.rules.filter(r=>!isBlanket(r));
+   return (!tHasDeny||lHasDeny)&&lSpecific.length>=Math.min(tSpecific.length,2)&&lAcl.rules.length>=Math.min(2,tAcl.rules.length);
   });
   const boundOk=tSviBound.every(([v,s])=>(ln.svis?.[v] as {aclIn?:string}|undefined)?.aclIn===(s as {aclIn?:string}).aclIn)
    &&tIfBound.every(([p,c])=>(!c.aclIn||ln.ifaces?.[p]?.aclIn===c.aclIn)&&(!c.aclOut||ln.ifaces?.[p]?.aclOut===c.aclOut));

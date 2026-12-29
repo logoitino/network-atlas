@@ -197,6 +197,20 @@ export function explainConfigLine(d:Device,rawLine:string,parentHeader=''):strin
  if(/^login local$/i.test(t))return 'Requires a locally configured username and password to log in.';
  if(/^login$/i.test(t))return 'Enables login authentication on these terminal lines.';
  if((m=t.match(/^stopbits\s+(\d+)/i)))return `Sets serial console framing to ${m[1]} stop bit${m[1]==='1'?'':'s'}.`;
+ if((m=t.match(/^vrf\s+(?:definition|instance|context)\s+(\S+)/i)))return `Creates Virtual Routing and Forwarding (VRF) table "${m[1]}" to isolate its routes.`;
+ if((m=t.match(/^(?:ip )?vrf\s+(?:forwarding|member)\s+(\S+)/i)))return `Binds this interface into VRF "${m[1]}".`;
+ if(/^mpls ip$/i.test(t))return 'Turns on MPLS label switching on this routed link.';
+ if((m=t.match(/^mpls ldp router-id\s+(\S+)/i)))return `Uses ${m[1]} as the stable MPLS LDP router-ID.`;
+ if((m=t.match(/^ipv6 address\s+(\S+)/i)))return `Assigns IPv6 address ${m[1]} to this interface.`;
+ if((m=t.match(/^ip pim\s+(.+)/i)))return `Enables PIM multicast routing (${m[1]}) on this interface.`;
+ if((m=t.match(/^ntp server\s+(\S+)/i)))return `Synchronizes the device clock with NTP time server ${m[1]}.`;
+ if((m=t.match(/^logging\s+(?:host|server)\s+(\S+)/i)))return `Ships system logs (syslog) to collector ${m[1]}.`;
+ if((m=t.match(/^snmp-server community\s+(\S+)\s+(\S+)/i)))return `Configures SNMP community "${m[1]}" with ${m[2].toUpperCase()} access for monitoring.`;
+ if(/^aaa new-model$/i.test(t))return 'Enables AAA (Authentication, Authorization, Accounting) framework.';
+ if(/^dot1x system-auth-control$/i.test(t))return 'Turns on 802.1X network access control globally on the switch.';
+ if((m=t.match(/^radius server\s+(\S+)/i)))return `Defines RADIUS authentication server "${m[1]}".`;
+ if((m=t.match(/^switchport trunk encapsulation\s+(\S+)/i)))return `Uses ${m[1].toUpperCase()} VLAN tagging on this trunk port.`;
+ if(/^exit-address-family$/i.test(t))return 'Leaves the current address-family sub-mode.';
  if(/^exit$/i.test(t))return 'Returns up one configuration sub-mode level.';
  // Junos `set …`
  if((m=t.match(/^set system host-name\s+(\S+)/i)))return `Sets this Junos device's hostname to ${m[1]}.`;
@@ -223,6 +237,14 @@ export function explainConfigLine(d:Device,rawLine:string,parentHeader=''):strin
  if((m=t.match(/^set dst\s+(\S+)\s+(\S+)/i)))return `Matches destination prefix ${m[1]} (mask ${m[2]}).`;
  if((m=t.match(/^set remote-gw\s+(\S+)/i)))return `Sets remote IPsec VPN gateway peer to ${m[1]}.`;
  if((m=t.match(/^set psksecret\s+/i)))return 'Sets the pre-shared key used to authenticate this IPsec tunnel.';
+ if((m=t.match(/^set schedule\s+(.+)/i)))return `Applies this rule during schedule ${m[1]}.`;
+ if((m=t.match(/^set service\s+(.+)/i)))return `Matches TCP/UDP service(s) ${m[1]}.`;
+ if((m=t.match(/^set description\s+(.+)/i)))return `Documents this entry as ${m[1]}.`;
+ if((m=t.match(/^set name\s+(.+)/i)))return `Names this FortiOS rule or object ${m[1]}.`;
+ if((m=t.match(/^set accprofile\s+(.+)/i)))return `Assigns admin permission profile ${m[1]}.`;
+ if((m=t.match(/^set password\s+/i)))return 'Sets the encrypted password for this account.';
+ if((m=t.match(/^set trusthost\d+\s+(.+)/i)))return `Restricts admin login to trusted subnet ${m[1]}.`;
+ if((m=t.match(/^set (?:interface|proposal|dhgrp|subnet)\s+(.+)/i)))return `Sets FortiOS parameter "${t}".`;
  // PAN-OS `set …`
  if((m=t.match(/^set deviceconfig system hostname\s+(\S+)/i)))return `Sets this Palo Alto firewall's hostname to ${m[1]}.`;
  if((m=t.match(/^set network interface\s+\S+\s+(\S+)\s+.*ip\s+(\S+)/i)))return `Assigns IPv4 address ${m[2]} to PAN-OS interface ${m[1]}.`;

@@ -18,6 +18,7 @@ export function clonePeers(board:Board,target:Device):ClonePeer[]{
  for(const d of board.devices){
   if(d.id===target.id||cliKindOf(d)!=='cli')continue;
   const book=deviceCommandBook(d);
+  if(book.guiManaged)continue;
   const lineCount=book.sections.reduce((n,s)=>n+s.lines.length,0);
   if(lineCount<2)continue;
   const sameOs=flavorOf(d)===tf,sameKind=d.kind===target.kind;

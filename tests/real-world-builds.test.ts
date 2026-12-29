@@ -56,8 +56,8 @@ test('v78: end-to-end hands-on rollout of Bank, Hospital AND Airport from empty 
 
   for(const st of STAGE_IDS.slice(1)){
    b=stageUnconfigured(id,b,st);
-   // 1. Reload / project-file round-trip MUST succeed and preserve handsOn: true
-   const saved=serializeBoard(b);
+   // 1. Reload / project-file round-trip with regenerated cable ids (matching a fresh browser load!) MUST succeed and preserve handsOn: true
+   const saved=serializeBoard({...b,cables:b.cables.map((c,i)=>({...c,id:`reloaded-${st}-${i}`}))});
    const reloaded=parseBoard(saved);
    assert.equal(reloaded.place?.id,id);
    assert.equal(reloaded.place?.stage,st);
@@ -65,6 +65,15 @@ test('v78: end-to-end hands-on rollout of Bank, Hospital AND Airport from empty 
    b=reloaded;
    // 2. Learner-added device survived Stage next
    assert.ok(b.devices.some(d=>d.id===extra.id),`extra device dropped at ${id}/${st}`);
+   // 2b. Edit a pre-staged endpoint in rooms-1 and verify subsequent Stage next never resets its IP or name
+   if(id==='bank'&&st==='rooms-1'){
+    const atm=b.devices.find(d=>d.name.startsWith('ATM-'));
+    if(atm)b={...b,devices:b.devices.map(d=>d.id===atm.id?{...d,name:'ATM-CUSTOM',net:{...d.net,host:{...(d.net?.host??{}),ip:'10.20.20.77',mask:'255.255.255.0',gateway:'10.20.20.1'}}}:d)};
+   }
+   if(id==='bank'&&st==='rooms-2'){
+    const atm=b.devices.find(d=>d.name==='ATM-CUSTOM');
+    assert.ok(atm&&atm.net?.host?.ip==='10.20.20.77','Stage next reset learner-edited endpoint ATM-CUSTOM!');
+   }
 
    // 3. Configure every stage task strictly by executing its explained command book from consoleStartCli
    const tasks=placeStageTasks(id,st,b);
@@ -167,12 +176,18 @@ test('v78: Clone & tweak catches conflicts on IOS, Junos, FortiOS, PAN-OS and ba
  const pWarns=checkClonePaste(paPlan.board,pa2,pa1,cloneConfigScript(pa1),pa2);
  assert.ok(pWarns.some(w=>/Hostname is still "BR1-FW"/i.test(w.message)),`PAN-OS hostname missed: ${JSON.stringify(pWarns)}`);
  assert.ok(pWarns.some(w=>/already used by BR1-FW/i.test(w.message)),`PAN-OS IP missed: ${JSON.stringify(pWarns)}`);
+ // GUI-managed firewall (DC-FW / FTD) must NOT be offered as a clone source for switches
+ const dc=stageBoard('bank','datacenter');
+ const dcSw=dc.devices.find(d=>d.name==='DC-SW')!;
+ const dcFw=dc.devices.find(d=>d.name==='DC-FW')!;
+ assert.ok(!clonePeers(dc,dcSw).some(p=>p.id===dcFw.id),'DC-FW should not be offered as a clone peer');
 });
 
-test('v78: checkDeviceAgainstTarget rejects wrong hostname, shut ports, missing NAT inside, unapplied ACLs and permit-any ACLs',()=>{
+test('v78: checkDeviceAgainstTarget rejects wrong hostname, shut ports, missing NAT inside, unapplied/blanket ACLs, bad OSPF and CORE-2 backup mismatches',()=>{
  const rules=stageBoard('bank','rules');
  const e1=rules.devices.find(d=>d.name==='EDGE-1')!;
  const c1=rules.devices.find(d=>d.name==='CORE-1')!;
+ const c2=rules.devices.find(d=>d.name==='CORE-2')!;
 
  // Wrong hostname -> fails
  assert.ok(!checkDeviceAgainstTarget({...e1,name:'WRONG'},e1).every(c=>c.ok));
@@ -181,11 +196,23 @@ test('v78: checkDeviceAgainstTarget rejects wrong hostname, shut ports, missing 
  // Missing `ip nat inside` -> fails
  const noNatIn=structuredClone(e1);delete noNatIn.net!.ifaces!.Fo1.nat;
  assert.ok(!checkDeviceAgainstTarget(noNatIn,e1).every(c=>c.ok));
+ // OSPF covering only 1.1.1.1 -> fails
+ const badOspf=structuredClone(e1);badOspf.net!.ospf!.networks=[{net:'1.1.1.1',wildcard:'0.0.0.0',area:0}];
+ assert.ok(!checkDeviceAgainstTarget(badOspf,e1).every(c=>c.ok));
  // Unapplied ACL (defined but not bound to SVI) -> fails
  const unbound=structuredClone(c1);for(const s of Object.values(unbound.net!.svis!))delete (s as {aclIn?:string}).aclIn;
  assert.ok(!checkDeviceAgainstTarget(unbound,c1).every(c=>c.ok));
- // `permit ip any any` only ACL (missing deny rules) -> fails
- const permAny=structuredClone(c1);
- for(const [k,a] of Object.entries(permAny.net!.acls!))if(k!=='NAT')a.rules=[{action:'permit',proto:'ip',src:'any',dst:'any'}];
- assert.ok(!checkDeviceAgainstTarget(permAny,c1).every(c=>c.ok));
+ // `permit ip any any` or `deny ip any any` as first line -> fails
+ for(const act of ['permit','deny'] as const){
+  const blanket=structuredClone(c1);
+  for(const [k,a] of Object.entries(blanket.net!.acls!))if(k!=='NAT')a.rules=[{action:act,proto:'ip',src:'any',dst:'any'},...a.rules];
+  assert.ok(!checkDeviceAgainstTarget(blanket,c1).every(c=>c.ok),`blanket ${act} ip any any first should fail`);
+ }
+ // CORE-2 keeping CORE-1's primary HSRP priority, STP priority or DHCP pools -> fails
+ const badHsrp=structuredClone(c2);for(const s of Object.values(badHsrp.net!.svis!))for(const h of Object.values(s.standby??{}))h.priority=110;
+ assert.ok(!checkDeviceAgainstTarget(badHsrp,c2).every(c=>c.ok),'CORE-2 with HSRP priority 110 should fail');
+ const badStp=structuredClone(c2);for(const k of Object.keys(badStp.net!.stpVlan??{}))badStp.net!.stpVlan![k]=24576;
+ assert.ok(!checkDeviceAgainstTarget(badStp,c2).every(c=>c.ok),'CORE-2 with STP priority 24576 should fail');
+ const badDhcp=structuredClone(c2);badDhcp.net!.dhcpPools=structuredClone(c1.net!.dhcpPools);
+ assert.ok(!checkDeviceAgainstTarget(badDhcp,c2).every(c=>c.ok),'CORE-2 with copied DHCP pools should fail');
 });
