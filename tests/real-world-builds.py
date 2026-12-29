@@ -94,7 +94,7 @@ with sync_playwright() as p:
     pg.set_viewport_size({'width': 1440, 'height': 900})
     pg.wait_for_timeout(150)
     pg.screenshot(path=str(OUT / 'v78-clone-tweak.png'))
-    # Close the tweaks drawer, tweak the config to EDGE-2's values, verify conflict clears, and Run lines
+    # Close the tweaks drawer, tweak the config to EDGE-2's values (including backup OSPF cost 100), verify conflict clears, and Run lines
     pop.get_by_role('button', name='Close checklist').click()
     tweaked = (
         ta.input_value()
@@ -102,8 +102,8 @@ with sync_playwright() as p:
         .replace('10.254.20.1', '10.254.20.2')
         .replace('198.51.100.2', '198.51.100.6')
         .replace('198.51.100.1', '198.51.100.5')
-        .replace('10.242.0.0 255.255.255.254', '10.242.0.4 255.255.255.254')
-        .replace('10.242.0.2 255.255.255.254', '10.242.0.6 255.255.255.254')
+        .replace('10.242.0.0 255.255.255.254', '10.242.0.4 255.255.255.254\n ip ospf cost 100')
+        .replace('10.242.0.2 255.255.255.254', '10.242.0.6 255.255.255.254\n ip ospf cost 100')
     )
     ta.fill(tweaked)
     pg.wait_for_timeout(250)
