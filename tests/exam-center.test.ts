@@ -18,6 +18,7 @@ import {
 } from '../src/learn/examContext.ts';
 import {blank,make,type Board} from '../src/board.ts';
 import {EXERCISES} from '../src/exercises/index.ts';
+import {examItemsForExercise} from '../src/learn/examContext.ts';
 import {DAY_ONE} from '../src/learn/dayOne.ts';
 import {PROTOCOL_LAB} from '../src/learn/protocolLab.ts';
 import {DRILL_DECKS} from '../src/learn/drills.ts';
@@ -71,6 +72,13 @@ test('all 5 certification tracks (CCNA 200-301, CCNP ENCOR/ENARSI, Arista ACE-A 
  assert.equal(examItemsForTrack('arista-ace-p').length,51);
  assert.equal(ALL_EXAM_ITEMS.length,399);
  assert.ok(examItemsForTrack('ccna-200-301').filter(x=>x.exhibit).length>=10,'CCNA has >=10 CLI exhibits');
+});
+
+test('an exercise ends with up to five questions about it, at its own level',()=>{
+ for(const e of EXERCISES){const q=examItemsForExercise(e);assert.ok(q.length>=1&&q.length<=5,`${e.id}: ${q.length}`);assert.equal(new Set(q).size,q.length);if(e.level==='Starter')assert.ok(q.some(x=>examItemById(x)!.track==='ccna-200-301'),e.id);}
+ const topics=(id:string)=>examItemsForExercise(EXERCISES.find(e=>e.id===id)!).map(x=>examItemById(x)!);
+ for(const id of ['rip-v2','eigrp-basics','dhcp-snooping'])assert.ok(topics(id).every(q=>!q.track.startsWith('arista-')),id);
+ assert.ok(topics('ospf-single-area').every(q=>q.topic==='ospf'));
 });
 
 test('randomized question rotation prioritizes unseen items first and choice shuffling preserves exact grading',()=>{

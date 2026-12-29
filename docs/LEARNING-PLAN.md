@@ -22,7 +22,7 @@ This plan is finite. It says what good looks like, what was measured on Dec 29, 
 | Questions that say why each wrong answer is wrong | 0 | all new ones; 302 old ones left |
 | Wrong answers remembered for later practice | no | done, per track |
 | A topic drill always gave the same first 12 questions | yes | fixed: situations and unseen questions first |
-| An exercise ends without checking what was learned | yes | fixed: "Check yourself: 5 questions" |
+| An exercise ends without checking what was learned | yes | fixed: "Check yourself", up to five questions |
 | The right answer is the longest choice (chance is about 25%) | 230 of 281 | open, exam days |
 | Banks short of 120 questions at blueprint weight | 4 of 5 tracks | open, exam days |
 | Cisco starts CCNA v2.0 on February 3, 2027 | no track yet | open, day 31 |
@@ -39,7 +39,7 @@ This plan is finite. It says what good looks like, what was measured on Dec 29, 
 
 A day that does not finish leaves its open points in the ledger and the next cycle takes them up. The CCNA v2.0 track has a fixed date: if day 31 does not finish it, the following runs do it first.
 
-**CCNA v2.0** ([Cisco's topic list](https://learningnetwork.cisco.com/s/ccna-v2-exam-topics)) has five domains and asks mostly for troubleshooting from real output, so most of its questions should be situations. New next to v1.1: OSPFv3, reading HSRP and VRRP status, DNS record types, AAA with TACACS+ and RADIUS, SFTP and SCP, storm control, RA guard, Ansible, and agentic AI in operations. Take the domain weights from Cisco's PDF, not from a blog.
+**CCNA v2.0** ([Cisco's topic list](https://learningnetwork.cisco.com/s/ccna-v2-exam-topics)) has five domains and asks mostly for troubleshooting from real output, so most of its questions should be situations. New next to v1.1: OSPFv3, reading HSRP and VRRP status, DNS record types, AAA with TACACS+ and RADIUS, SFTP and SCP, storm control, RA guard, Ansible, and agentic AI in operations. A copy of Cisco's PDF gives the weights 25, 25, 20, 20 and 10 percent; confirm them on Cisco's own site when the track is built.
 
 **Arista** now certifies by learning track with the levels Associate, Specialist, Professional and Expert ([overview](https://www.training.arista.com/hubfs/Guides/Arista%20Academy%20Enhanced%20Certification%20%26%20Recertification%20Overview.pdf)); its older level exams ended on December 31, 2025. The two Arista tracks say so. On days 22 and 23, check whether Arista publishes topic lists for the new exams and match the domains to them. If it does not, say that the domains are ours.
 
@@ -50,7 +50,7 @@ A day that does not finish leaves its open points in the ledger and the next cyc
 - `truth`: commands, output and claims match the vendor's documentation, and the lab does what the text says.
 - `works`: every task can be finished by hand and with the model answer; a wrong attempt gets a message that names what is wrong.
 - `help`: the hint points to the next thing to look at without giving the answer; the model answer explains why.
-- `check-yourself`: the five questions at the end are about this exercise.
+- `check-yourself`: the questions at the end (three to five) are about this exercise and at its level. Some exercises have only one or two today; write the missing ones.
 - `keyboard-phone`: usable by keyboard and at 390 px.
 - `proof`: unit test, Chromium at both sizes, checker GO.
 

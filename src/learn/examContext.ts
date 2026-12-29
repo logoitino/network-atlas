@@ -149,9 +149,23 @@ export function requestExamTrack(id:ExamTrackId):void{
 export function consumeExamTrack():ExamTrackId|null{const out=pendingTrack;pendingTrack=null;return out;}
 export function subscribeExamTrack(fn:(id:ExamTrackId)=>void):()=>void{trackSubs.add(fn);return()=>{trackSubs.delete(fn);};}
 
-/** Topics to ask about after a guided exercise: those of the questions that send the learner to it, else the ones that fit its skills. */
 const SKILL_TOPICS:Partial<Record<SkillId,string[]>>={hardware:['hardware'],management:['security','services'],'services-l7':['services'],cabling:['cabling','optics'],optics:['optics'],racking:['hardware'],power:['hardware'],switching:['vlan','trunk'],vlans:['vlan','trunk'],stp:['stp'],etherchannel:['etherchannel'],routing:['routing'],ospf:['ospf'],services:['dhcp','nat'],security:['acl','security'],troubleshooting:['routing','trunk'],traffic:['qos'],datacenter:['vxlan','hardware']};
-export function examTopicsForExercise(exerciseId:string):string[]{
- const linked=[...new Set(ALL_EXAM_ITEMS.filter(i=>i.labLink?.kind==='exercise'&&i.labLink.ref===exerciseId).map(i=>i.topic))];
- return linked.length?linked:[...new Set((EXERCISE_SKILLS[exerciseId]??[]).flatMap(s=>SKILL_TOPICS[s]??[]))];
+/** What an exercise is about, where its skills are wider or its questions sit under a broader topic: topics, or words the question must contain. */
+const EXERCISE_TOPICS:Record<string,string[]|RegExp>={
+ 'meet-your-switch':['hardware','cabling'],'first-boot':/\bSSH\b|Telnet|VTY/i,'mgmt-address':/\bSSH\b|Telnet|VTY|gateway's address|same subnet/i,'secure-ssh':/\bSSH\b|Telnet|VTY|TACACS/i,'switch-basics':/\bSSH\b|VTY|access switch|MAC address/i,
+ 'name-things':/\bDNS\b/,'time-and-logs':/\bNTP\b|syslog/i,'web-page':/\bDNS\b|HTTPS?\b|\bTCP\b/,'seven-layers':/\bOSI\b|Layer [1-4]\b|\bTCP\b/,'rack-and-stack':['hardware','cabling'],
+ 'vtp-basics':/\bVTP\b|trunk/i,'mst-vlan-loadbalance':['stp'],'iosxe-vxlan-evpn':['vxlan'],'router-on-a-stick':['vlan','trunk'],'l3-switch-svi':/\bSVI|Layer 3 switch|interface Vlan/i,'rip-v2':['routing'],'eigrp-basics':['eigrp'],'eigrp-summary-variance':['eigrp'],'ppp-chap':['routing'],
+ 'ebgp-peering':['bgp'],'bgp-te-rr':['bgp'],'dual-isp-campus':['bgp','nat'],'hsrp-tracking':['hsrp','fhrp'],'isis-sp-core':/IS-IS|Router.ID|link-state/i,'ipv6-ospfv3-dualstack':['ipv6','ospf'],'vrf-lite-segmentation':['vrf'],'vrf-mpls-l3vpn':['mpls','vrf'],'multicast-pim-igmp':/multicast packet|IGMP|\bPIM\b/i,'wan-5g-bfd-failover':/\bBFD\b|floating|IP SLA/i,'pppoe-dialer':['nat','routing'],
+ 'ipv6-slaac':['ipv6'],'dai-arp-security':/\bARP\b/,'port-security':/port security/i,'dhcp-snooping':/snooping|ARP Inspection/i,'load-balancer-vip':['load-balancing'],'ipsec-gre-vpn':['vpn','ipsec'],'gre-over-ipsec-ospf':['vpn'],'firewall-zones':['acl','nat'],'ise-dot1x-nac':/802\.1X|RADIUS|\bISE\b/i,'wlc-wpa3-enterprise':['wireless'],
+ 'ts-host-gateway':['arp'],'ts-fiber-down':['optics','cabling'],'traffic-bottleneck':/QoS|queue|How fast|oversubscription/i,'traffic-voice':/voice|VoIP|\bEF\b/i,'qos-voice':/voice|VoIP|\bEF\b/i,'ccie-ei-capstone':['ospf','bgp','stp','vpn'],
+ 'orv3-sled-install':['hardware','optics'],'dc-rack-power':['hardware'],'dc-orv3-rack':['hardware','optics'],'dc-rsw-bringup':['optics','hardware'],'dc-fboss-dark-optic':['optics','cabling'],'vxlan-evpn-leaf-spine':['vxlan'],
+};
+const EASY_FIRST=['ccna-200-301','ccnp-encor-350-401','ccnp-enarsi-300-410','arista-ace-a','arista-ace-p'];
+/** Up to `max` questions to end an exercise with: those that send the learner to it, then its subject. Fewer when only a few fit. */
+export function examItemsForExercise(ex:{id:string;level:string},max=5):string[]{
+ const about=EXERCISE_TOPICS[ex.id]??(EXERCISE_SKILLS[ex.id]??[]).flatMap(s=>SKILL_TOPICS[s]??[]),dc=(EXERCISE_SKILLS[ex.id]??[]).includes('datacenter'),easy=ex.level==='Starter'||ex.level==='Core';
+ const own=(i:ExamItem)=>i.labLink?.kind==='exercise'&&i.labLink.ref===ex.id,fits=(i:ExamItem)=>Array.isArray(about)?about.includes(i.topic):about.test([i.q,...(i.answer!==undefined?[i.choices![i.answer]]:(i.answers??[]).map(k=>i.choices![k])),...(i.pairs??[]).flatMap(p=>[p.left,p.right])].join(' ')) /* the question and its answer; a word in a wrong choice does not make it the subject */;
+ const seen=new Set([...new Set(ALL_EXAM_ITEMS.map(i=>i.track))].flatMap(t=>loadSeenExamIds(t))),level=(i:ExamItem)=>easy?EASY_FIRST.indexOf(i.track):0;
+ return ALL_EXAM_ITEMS.filter(i=>own(i)||(fits(i)&&(dc||!i.track.startsWith('arista-'))))
+  .sort((a,b)=>Number(own(b))-Number(own(a))||Number(seen.has(a.id))-Number(seen.has(b.id))||level(a)-level(b)||Number(Boolean(b.situation))-Number(Boolean(a.situation))||(Array.isArray(about)?about.indexOf(a.topic)-about.indexOf(b.topic):0)).slice(0,max).map(i=>i.id);
 }

@@ -110,7 +110,8 @@ export function showIpRoute(b:Board,d:Device,rt?:NetRuntime,filter?:(r:RouteEntr
   const cl=Number(k.split('/')[1]);const allClassful=list.every(r=>mask2len(r.mask)===cl);
   if(allClassful){emit('    ');continue;}
   const masks=new Set(list.map(r=>r.mask)).size,subnets=new Set(list.map(r=>r.prefix+'/'+r.mask)).size;
-  lines.push(`      ${k} is ${masks>1?`variably subnetted, ${subnets} subnets, ${masks} masks`:`subnetted, ${subnets} subnets`}`);
+  /* one mask for the whole group: IOS prints that mask on the heading (10.0.0.0/24 is subnetted), else the classful one */
+  lines.push(`      ${masks>1?k:`${k.split('/')[0]}/${mask2len(list[0].mask)}`} is ${masks>1?`variably subnetted, ${subnets} subnets, ${masks} masks`:`subnetted, ${subnets} subnets`}`);
   emit('       ');
  }
  return lines.join('\n');

@@ -39,7 +39,7 @@ test('every exhibit of a situation question is real output of its board',()=>{
   assert.ok(prompt.endsWith(i.shows!.cmd),`${i.id}: ${prompt}`);
   // the ping number is chosen per run; what matters is that the two differ
   for(const l of lines.map(norm).filter(Boolean)){
-   const ok=/^icmp /.test(l)?out.some(o=>o.replace(/:\d+/g,'')===l.replace(/:\d+/g,'')):/^[23] 10\./.test(l)?out.some(o=>o.startsWith(l[0])&&o.endsWith(l.slice(2))):/^C:|^1 /.test(l)?out.some(o=>o.startsWith(l[0])):out.some(o=>o===l||(l.length>25&&o.startsWith(l))||o.endsWith(l));
+   const ok=/^icmp /.test(l)?out.some(o=>o.replace(/:\d+/g,'')===l.replace(/:\d+/g,'')):/^\d .* 10\./.test(l)?out.some(o=>o.replace(/<?\d+ ms|\*/g,'T')===l.replace(/<?\d+ ms|\*/g,'T')):out.some(o=>o===l||(l.length>25&&o.startsWith(l))||o.endsWith(l));
    assert.ok(ok,`${i.id}: "${l}" is not in the output of ${i.shows!.cmd}:\n${out.join('\n')}`);
   }
  }
@@ -54,7 +54,7 @@ test('situation questions explain every wrong answer and do not give the right o
   for(const t of Object.values(i.tips))for(const k of right)assert.ok(!t.includes(i.choices![k]),`${i.id}: a tip names the answer`);
  }
  const singles=items.filter(i=>i.format==='single'),longest=singles.filter(i=>i.choices!.every((c,k)=>k===i.answer||c.length<=i.choices![i.answer!].length)).length;
- assert.ok(longest/singles.length<=0.42,`the right answer is the longest in ${longest} of ${singles.length}`);
+ assert.ok(longest/singles.length<=0.4,`the right answer is the longest in ${longest} of ${singles.length}`);
 });
 
 /* The older banks still have this weakness; docs/LEARNING-PLAN.md gives the finish line (40%). These numbers may only go down. */

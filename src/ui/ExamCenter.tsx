@@ -162,7 +162,7 @@ export function ExamCenter({
 
  const [pendingFocus,setPendingFocus]=useState<ExamFocusHandoff|null>(null);
  function beginFocus(f:ExamFocusHandoff){
-  const rawFocused=f.itemIds?f.itemIds.map(examItemById).filter((x):x is ExamItem=>Boolean(x)).slice(0,f.max??20):examItemsForTopics(f.topics,f.max??12);
+  const rawFocused=f.itemIds?f.itemIds.map(examItemById).filter((x):x is ExamItem=>Boolean(x)).slice(0,f.max??60):examItemsForTopics(f.topics,f.max??12);
   if(!rawFocused.length)return;
   const seed=randomExamSeed();
   const orders=buildChoiceOrders(rawFocused,seed);
@@ -612,7 +612,7 @@ export function ExamCenter({
 
   {stage==='active'&&active&&<>
    {focusBanner&&<div className="exam-focus-banner" role="status">
-    <span><strong>{focusBanner.itemIds?'Practice again:':'Focused practice:'}</strong> {focusBanner.deviceName?`${focusBanner.deviceName} · `:''}{focusBanner.label} ({items.length} {items.length===1?'question':'questions'})</span>
+    <span>{!focusBanner.itemIds&&<strong>Focused practice: </strong>}{focusBanner.deviceName?`${focusBanner.deviceName} · `:''}{focusBanner.label} ({items.length} {items.length===1?'question':'questions'})</span>
     <button type="button" onClick={pauseToLobby}>← Exam Home</button>
    </div>}
    {scratchOpen&&<section className="exam-scratch" aria-label="Subnetting and Wildcard Scratchpad">

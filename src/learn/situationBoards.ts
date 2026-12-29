@@ -71,7 +71,7 @@ export const SITUATIONS:Situation[]=[
    [wire('u1','d1','Fo1','a1','Fo1',MM),wire('u2','d1','Fo2','a2','Fo1',MM),wire('u3','a1','Fo2','a2','Fo2',MM),wire('c1','pc1','Cu1','a1','Cu1',CAT),wire('c2','pc2','Cu1','a2','Cu1',CAT)]),Object.fromEntries((['d1','a1','a2'] as const).map(id=>[id,`configure terminal\nvlan 10\nname USERS\nexit\n${id==='d1'?'spanning-tree vlan 10 priority 24576\n':'interface gi1/0/1\nswitchport mode access\nswitchport access vlan 10\n'}interface range te1/1/1 - 2\nswitchport mode trunk\nend`])))},
  {id:'dhcp-far-server',title:'The DHCP server is in another network',
   story:'Phones and PCs in the user VLAN should get addresses automatically from the router R1, which also hands out addresses for the whole site. A new PC in the user VLAN never gets one.',
-  facts:['Users are in VLAN 10 (10.1.10.0/24); their gateway is the switch DSW1 at 10.1.10.1.','R1 has a DHCP pool for 10.1.10.0/24, but it sits in 10.1.0.0/24, behind DSW1.'],
+  facts:['Users are in VLAN 10 (10.1.10.0/24), and so is the port of NEW-PC. Their gateway is the switch DSW1 at 10.1.10.1.','R1 has a DHCP pool for 10.1.10.0/24, but it sits in 10.1.0.0/24, behind DSW1.'],
   build:()=>configure(board([pc('pc1','NEW-PC',0,0),sw('ds','DSW1',1,0),rtr('r1','R1',2,0)],[wire('c1','pc1','Cu1','ds','Cu1',CAT),wire('c2','ds','Cu24','r1','Cu1',CAT)]),{
    ds:'configure terminal\nip routing\nvlan 10\nname USERS\ninterface gi1/0/1\nswitchport mode access\nswitchport access vlan 10\ninterface vlan 10\nip address 10.1.10.1 255.255.255.0\nno shutdown\ninterface gi1/0/24\nno switchport\nip address 10.1.0.2 255.255.255.0\nno shutdown\nend',
    r1:'configure terminal\ninterface gi0/0/0\nip address 10.1.0.1 255.255.255.0\nno shutdown\nexit\nip dhcp excluded-address 10.1.10.1 10.1.10.10\nip dhcp pool USERS\nnetwork 10.1.10.0 255.255.255.0\ndefault-router 10.1.10.1\ndns-server 10.1.0.53\nexit\nip route 10.1.10.0 255.255.255.0 10.1.0.2\nend'})},
@@ -90,7 +90,7 @@ export const SITUATIONS:Situation[]=[
    isp:'configure terminal\ninterface gi0/0/0\nip address 203.0.113.1 255.255.255.252\nno shutdown\ninterface loopback 0\nip address 198.51.100.1 255.255.255.255\nend'})},
  {id:'hsrp-uplink',title:'The gateway that forgets to step aside',
   story:'Two routers share one gateway address for the users, 10.10.10.1, with HSRP. R1 normally does the work and R2 waits. Last week R1 lost its internet link, yet users stayed on R1 and lost the internet, although R2 was fine.',
-  facts:['R1 has priority 110, R2 the default 100. Both have preempt.','R1 does not watch its own uplink: no tracking is configured.'],
+  facts:['R1 has priority 110, R2 the default 100. Both have preempt.','Each router has its own link to the provider, on Gi0/0/1.'],
   build:()=>configure(board([pc('pc1','PC1',0,0,'10.10.10.50','10.10.10.1'),sw('sw1','SW1',1,0),rtr('r1','R1',2,0),rtr('r2','R2',2,1),rtr('isp','ISP',3,0)],
    [wire('c1','pc1','Cu1','sw1','Cu1',CAT),wire('c2','sw1','Cu23','r1','Cu1',CAT),wire('c3','sw1','Cu24','r2','Cu1',CAT),wire('c4','r1','Cu2','isp','Cu1',CAT),wire('c5','r2','Cu2','isp','Cu2',CAT)]),{
    r1:'configure terminal\ninterface gi0/0/0\nip address 10.10.10.2 255.255.255.0\nstandby 10 ip 10.10.10.1\nstandby 10 priority 110\nstandby 10 preempt\nno shutdown\ninterface gi0/0/1\nip address 203.0.113.2 255.255.255.252\nno shutdown\nexit\nip route 0.0.0.0 0.0.0.0 203.0.113.1\nend',
@@ -98,7 +98,7 @@ export const SITUATIONS:Situation[]=[
    isp:'configure terminal\ninterface gi0/0/0\nip address 203.0.113.1 255.255.255.252\nno shutdown\ninterface gi0/0/1\nip address 203.0.113.5 255.255.255.252\nno shutdown\nexit\nip route 10.10.10.0 255.255.255.0 203.0.113.2\nend'})},
  {id:'bundle-uplink',title:'Two cables acting as one',
   story:'Two switches are joined with two 1 Gb/s cables. Without a bundle, Spanning Tree would block one of them. The engineer wants both to carry traffic as one logical link (an EtherChannel) agreed with LACP.',
-  facts:['SW1 is set to "passive": it answers LACP but never starts it.','SW2 is set to "active": it starts LACP.'],
+  facts:['Both ports of SW1 are set to mode passive, both ports of SW2 to mode active.','All four ports run at 1 Gb/s and carry the same VLANs.'],
   build:()=>configure(board([pc('pc1','PC1',0,0,'10.0.0.11'),sw('sw1','SW1',1,0),sw('sw2','SW2',2,0),pc('pc2','PC2',3,0,'10.0.0.12')],
    [wire('c1','pc1','Cu1','sw1','Cu1',CAT),wire('c2','sw1','Cu23','sw2','Cu23',CAT),wire('c3','sw1','Cu24','sw2','Cu24',CAT),wire('c4','sw2','Cu1','pc2','Cu1',CAT)]),{
    sw1:'configure terminal\ninterface range gi1/0/23 - 24\nchannel-group 1 mode passive\ninterface port-channel 1\nswitchport mode trunk\nend',
@@ -170,7 +170,7 @@ export const SITUATIONS:Situation[]=[
  ...(['eos-vxlan','eos-vni'] as const).map((id):Situation=>({id,title:id==='eos-vxlan'?'One VLAN stretched over a routed network':'A stretched VLAN that stops at the second leaf',
   story:id==='eos-vxlan'?'Two servers in different racks must be in the same VLAN, but the racks are joined by routed links. VXLAN wraps the VLAN 10 frames in ordinary IP packets between the two leaf switches, and EVPN tells each leaf which servers sit behind the other.'
    :'The same design as many others in this data center: VLAN 10 is carried between two racks with VXLAN and EVPN. The BGP session between the leaves is up, the underlay is fine, yet the two servers cannot reach each other.',
-  facts:id==='eos-vxlan'?['The tunnel endpoints are the Loopback1 addresses: 10.255.0.11 on LEAF-1 and 10.255.0.12 on LEAF-2.','VLAN 10 uses VXLAN network number (VNI) 10010 on both leaves. SPINE-1 only routes.']
+  facts:id==='eos-vxlan'?['LEAF-1 uses its own Loopback1, 10.255.0.11, as its end of the tunnel.','VLAN 10 uses VXLAN network number (VNI) 10010 on both leaves. The server addresses are in 10.10.10.0/24.']
    :['The tunnel endpoints are 10.255.0.11 and 10.255.0.12, and they can ping each other.','LEAF-2 was configured by hand from a printed sheet.'],
   build:()=>configure(board([srv('a','SRV-A',0,2,'10.10.10.11',undefined,{optics:{Fo1:'SR'}}),leaf('l1','LEAF-1',0,1),spine('sp','SPINE-1',1,0),leaf('l2','LEAF-2',2,1),srv('b','SRV-B',2,2,'10.10.10.12',undefined,{optics:{Fo1:'SR'}})],
    [wire('c1','a','Fo1','l1','Fo1',MM),wire('c2','l1','Fo49','sp','Fo1','mpo12-om4'),wire('c3','sp','Fo2','l2','Fo49','mpo12-om4'),wire('c4','l2','Fo1','b','Fo1',MM)]),{

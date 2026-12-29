@@ -237,6 +237,8 @@ export function planCapstone(req:PlanRequest):Draft&{extra:(b:Board)=>Check[]}{
  void fhrpEntry;
 
  for(const rk of k.b.racks)k.powerRack(rk.id);
+ /* EOS uses one BGP path unless told otherwise: the spine shares traffic over both leaves */
+ for(const d of k.b.devices)if(d.modelKey?.startsWith('arista-')){const bg=d.net?.bgp as {neighbors:unknown[];maxPaths?:number}|undefined;if(bg&&bg.neighbors.length>1)bg.maxPaths=bg.neighbors.length;}
  k.finishPower();k.opticItems();
  k.item('Provider router (ISP)','router',mk(ISP),2,'ISP-A and ISP-B: two independent providers that also peer with each other.');
  k.item('HQ edge router','router',mk(RTR),2,'One per provider: NAT, the traffic-engineering policy and iBGP to its partner.');

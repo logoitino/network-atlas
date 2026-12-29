@@ -169,7 +169,8 @@ with sync_playwright() as p:
     expect(guide.locator('.lg-done')).to_be_visible()
     if SHOTS:
         guide.screenshot(path=str(SHOTS / 'exercise-done.png'))
-    guide.get_by_role('button', name='Check yourself: 5 questions').click()
-    expect(page.locator('.exam-counter')).to_have_text('Question 1 of 5')
+    guide.get_by_role('button', name='Check yourself').click()
+    expect(page.locator('.exam-counter')).to_contain_text('Question 1 of ')
+    expect(page.locator('.exam-focus-banner')).to_contain_text('After the exercise')
     print('exercise check: ok')
     browser.close()
