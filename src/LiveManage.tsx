@@ -226,10 +226,12 @@ export function LiveManageDrawer({
   if(queued.deviceId&&queued.deviceId!==device.id)return;
   lastQueued.current=queued.id;onQueueConsumed?.(queued.id);
   // Batches run from privileged EXEC (an implicit `enable`), like pasting after logging in.
-  let b=board,sess=queued.lines[0]?.trim()==='enable'?consoleStartCli(device):initialCli,out='',trace:ReturnType<typeof runLiveCli>['trace'];
-  for(const line of queued.lines){const execId=activeCliDeviceId(device.id,sess),pr=cliPrompt(device,sess),res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);emitCommand(execId,line,res.output);out+=`\n\n${pr} ${line}\n${res.output}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;
+  const first0=queued.lines[0]?.trim().toLowerCase();
+  let b=board,sess=first0==='system support diagnostic-cli'||(first0==='enable'&&queued.lines.length===1)?consoleStartCli(device):initialCli,out='',trace:ReturnType<typeof runLiveCli>['trace'];
+  for(const line of queued.lines){const trimmed=line.trim().toLowerCase();if(trimmed==='enable'&&sess.mode!=='user')continue;if(trimmed==='system support diagnostic-cli'&&sess.ftd==='diag')continue;
+   const curDev=b.devices.find(x=>x.id===device.id)??device,execId=activeCliDeviceId(device.id,sess),pr=cliPrompt(curDev,sess),res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);emitCommand(execId,line,res.output);out+=`\n\n${pr} ${line}\n${res.output}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;
    /* v41 P1-7: `enable` on a device with an enable secret prompts Password: — the lab knows the secret and supplies it, visibly */
-   if((sess as {confirm?:string}).confirm==='password'){const sec=labEnableSecret(device);if(sec){const r2=runLiveCli(b,device.id,sess,sec,rt);out+=`${'*'.repeat(Math.min(8,sec.length))}   (enable secret supplied from the lab)${r2.output?`\n${r2.output}`:''}`;b=r2.board;sess=r2.session;}}}
+   if((sess as {confirm?:string}).confirm==='password'){const sec=labEnableSecret(b.devices.find(x=>x.id===device.id)??device);if(sec){const r2=runLiveCli(b,device.id,sess,sec,rt);out+=`${'*'.repeat(Math.min(8,sec.length))}   (enable secret supplied from the lab)${r2.output?`\n${r2.output}`:''}`;b=r2.board;sess=r2.session;}}}
   setSession(sess);setLog(prev=>appendLog(prev,out));setHistory(h=>[...queued.lines.slice().reverse(),...h].slice(0,25));
   if(b!==board){const key=queued.lines.filter(l=>!/^(configure terminal|conf t|end|exit|enable|write memory)$/i.test(l.trim())&&!l.startsWith(' '));const ifs=key.filter(l=>/^interface /i.test(l)).map(l=>l.replace(/^interface\s+/i,'').replace(/GigabitEthernet/,'Gi').replace(/TenGigabitEthernet/,'Te'));const what=ifs.length?`${ifs.length>3?`${ifs.slice(0,3).join(', ')} +${ifs.length-3}`:ifs.join(', ')}: ${queued.lines.filter(l=>l.startsWith(' ')).map(l=>l.trim()).filter((v,i,a)=>a.indexOf(v)===i).slice(0,2).join('; ')}`:key.slice(0,2).join('; ');onUpdateBoard(b,`${device.name}: ${what||`${queued.lines.length} commands`}`,Boolean(trace));}
   if(trace)onTraceResult(trace.links,trace.hops,trace.message);
@@ -238,11 +240,13 @@ export function LiveManageDrawer({
  /** several lines at once (a paste or the paste area): each runs in the session the previous one left, with its own echo and output;
      an error doesn't stop the rest — like pasting into a terminal */
  function execLines(lines:string[]){dock?.onUsed();let b=board,sess=session,out='',errs=0,trace:ReturnType<typeof runLiveCli>['trace'];const hist:string[]=[];
-  for(const line of lines){const execId=activeCliDeviceId(device.id,sess),pr=cliPrompt(b.devices.find(x=>x.id===device.id)??device,sess); /* a pasted `hostname` changes the next prompt */const secret=sess.confirm==='password'||sess.confirm==='conpass'||(sess.pending as {stage?:string}|undefined)?.stage==='pass';const res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);
+  for(const line of lines){const trimmed=line.trim().toLowerCase();if(trimmed==='enable'&&sess.mode!=='user')continue;if(trimmed==='system support diagnostic-cli'&&sess.ftd==='diag')continue;
+   const curDev=b.devices.find(x=>x.id===device.id)??device,execId=activeCliDeviceId(device.id,sess),pr=cliPrompt(curDev,sess); /* a pasted `hostname` changes the next prompt */const secret=sess.confirm==='password'||sess.confirm==='conpass'||(sess.pending as {stage?:string}|undefined)?.stage==='pass';const res=runLiveCli(b,device.id,sess,line,rt);if(res.events?.length)onEvents?.(res.events,line);
    const st=(res as {stream?:{lines:string[]}}).stream;const body=st?st.lines.join('\n'):res.output;
    if(!secret&&line.trim())emitCommand(execId,line,body);
    if(/% ?(Invalid|Incomplete|Unknown|Ambiguous)|syntax error|Unknown command|^Error:/im.test(body))errs++;
-   out+=`\n${pr} ${secret?'':line}${body?`\n${body}`:''}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;if(!secret&&line.trim())hist.unshift(line);}
+   out+=`\n${pr} ${secret?'':line}${body?`\n${body}`:''}`;b=res.board;sess=res.session;if(res.trace)trace=res.trace;if(!secret&&line.trim())hist.unshift(line);
+   if((sess as {confirm?:string}).confirm==='password'){const sec=labEnableSecret(b.devices.find(x=>x.id===device.id)??device);if(sec){const r2=runLiveCli(b,device.id,sess,sec,rt);out+=`${'*'.repeat(Math.min(8,sec.length))}   (enable secret supplied from the lab)${r2.output?`\n${r2.output}`:''}`;b=r2.board;sess=r2.session;}}}
   setSession(sess);setPager(null);setLog(prev=>appendLog(prev,'\n'+out));setHistory(h=>[...hist,...h].slice(0,50));setHistIdx(-1);tabSt.current=null;
   if(b!==board)onUpdateBoard(b,`Live CLI on ${device.name}: pasted ${lines.length} line${lines.length===1?'':'s'}${errs?` (${errs} with errors)`:''}`,Boolean(trace));if(trace)onTraceResult(trace.links,trace.hops,trace.message);
   window.setTimeout(backToInput,0);}
@@ -420,7 +424,7 @@ export function LiveManageDrawer({
    {cloneWarnings.map((w,i)=><p key={`w${i}`} className={`cli-cw ${w.severity}`}>⚠ {w.message}</p>)}
    {cloneTweaks.length>0&&<ul>{cloneTweaks.map(t=><li key={t.id}><b>{t.field}:</b> <code>{t.current}</code>{t.suggested?<> → <code>{t.suggested}</code></>:null} <span className="cli-cw-why">— {t.why}</span></li>)}</ul>}
   </div>}
-  <textarea aria-label="Paste commands, one per line" value={pasteText} onChange={e=>setPasteText(e.target.value)} placeholder={'configure terminal\nhostname R1\ninterface Gi0/0/1\n description uplink\nend'} rows={6} spellCheck={false}/>
+  <textarea aria-label="Paste commands, one per line" value={pasteText} onChange={e=>setPasteText(e.target.value)} placeholder={'configure terminal\nhostname R1\ninterface Gi0/0/1\n description uplink\nend'} rows={dock?3:4} spellCheck={false}/>
   <div className="lg-actions"><span className="fine">{pasteText.split(/\r?\n/).filter(l=>l.trim()).length} lines · each runs in order, like pasting into a terminal</span><button type="button" onClick={donePaste}>Cancel</button><button type="button" className="primary" disabled={!pasteText.trim()} title={`${pasteText.split(/\r?\n/).filter(l=>l.trim()).length} lines, run in order like pasting into a terminal`} onClick={()=>{execLines(pasteText.replace(/\r\n?/g,'\n').replace(/\n+$/,'').split('\n'));donePaste();}}>Run lines</button></div></div>;
  const terminal=<CliLog
    preRef={outRef}

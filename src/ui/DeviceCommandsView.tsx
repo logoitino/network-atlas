@@ -54,12 +54,13 @@ export function DeviceCommandsView({devices,focusDeviceId,onOpenCli,onLoadIntoPa
   </div>}
 
   <div className="dcv-acts">
-   {onOpenCli&&cur.placed!==false&&<button type="button" className="primary" onClick={()=>onOpenCli(cur.id)}>Open {cur.name} CLI</button>}
-   {onLoadIntoPaste&&cur.placed!==false&&cur.cloneFrom&&<button type="button" title={`Load ${cur.cloneFrom.name}'s running config into ${cur.name}'s Paste config box so you can tweak what changes`} onClick={()=>onLoadIntoPaste(cur.id,cur.cloneFrom!.id,undefined,cur.device)}>Load &amp; tweak from {cur.cloneFrom.name}</button>}
-   {onLoadIntoPaste&&cur.placed!==false&&<button type="button" title={`Load ${cur.name}'s full target script into Paste config to inspect or run`} onClick={()=>onLoadIntoPaste(cur.id,undefined,fullText,cur.device)}>Load in Paste config</button>}
-   <CopyButton text={fullText} label={`${cur.name} full commands`}/>
+   {onOpenCli&&cur.placed!==false&&<button type="button" className="primary" onClick={()=>onOpenCli(cur.id)}>{book.guiManaged?`Open ${cur.name} CLISH`:`Open ${cur.name} CLI`}</button>}
+   {!book.guiManaged&&onLoadIntoPaste&&cur.placed!==false&&cur.cloneFrom&&<button type="button" title={`Load ${cur.cloneFrom.name}'s running config into ${cur.name}'s Paste config box so you can tweak what changes`} onClick={()=>onLoadIntoPaste(cur.id,cur.cloneFrom!.id,undefined,cur.device)}>Load &amp; tweak from {cur.cloneFrom.name}</button>}
+   {!book.guiManaged&&onLoadIntoPaste&&cur.placed!==false&&<button type="button" title={`Load ${cur.name}'s full target script into Paste config to inspect or run`} onClick={()=>onLoadIntoPaste(cur.id,undefined,fullText,cur.device)}>Load in Paste config</button>}
+   <CopyButton text={fullText} label={book.guiManaged?`${cur.name} CLISH verify commands`:`${cur.name} full commands`}/>
   </div>
 
+  {book.note&&<p className="dcv-note">{book.note}</p>}
   {!book.sections.length?<p className="dcv-empty">No CLI configuration lines on {cur.name} at this stage.</p>
    :<div className="dcv-secs">{book.sections.map(sec=><details key={sec.id} className="dcv-sec" open>
     <summary><strong>{sec.title}</strong><span className="dcv-sec-meta">{sec.lines.length} line{sec.lines.length===1?'':'s'}</span></summary>
@@ -69,7 +70,7 @@ export function DeviceCommandsView({devices,focusDeviceId,onOpenCli,onLoadIntoPa
      {showWhy&&<span className="dcv-exp">{ln.explain}</span>}
     </li>)}</ul>
     {onRunLines&&cur.placed!==false&&sec.script.length>0&&<div className="dcv-sec-acts">
-     <button type="button" onClick={()=>onRunLines(cur.id,sec.script)}>Run section on {cur.name}</button>
+     <button type="button" onClick={()=>onRunLines(cur.id,sec.script)}>{book.guiManaged?`Run verify on ${cur.name}`:`Run section on ${cur.name}`}</button>
      <CopyButton text={sec.script.join('\n')} label={`${cur.name} ${sec.title}`}/>
     </div>}
    </details>)}</div>}

@@ -13,6 +13,7 @@
 .howto-level.lvl-place{background:#dff5e9;color:#0b6b4c;font-weight:600}
 .howto-card-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto}
 main.builder .howto-card-acts button:not(.primary){background:#f0f4f6;color:#14232b;border:1px solid #b9c7ce}
+main.builder .howto-card-acts button:not(.primary):hover{background:#e2eaee;color:#14232b;border-color:#98abb4}
 .howto-card p{margin:0;font-size:13px;line-height:1.4}
 .howto-card button{align-self:flex-start}
 .howto-top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}

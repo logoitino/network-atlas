@@ -35,6 +35,11 @@ with sync_playwright() as p:
     assert 'Configure EDGE-1 by hand' in plc.inner_text()
     assert 'Clone EDGE-1 → EDGE-2 and tweak' in plc.inner_text()
     assert '0/4' in plc.locator('.plc-tasks-head').inner_text()
+    # Wait for autosave, then reload page and confirm hands-on build + Build-from-scratch mode survive reload intact!
+    pg.wait_for_timeout(700)
+    pg.reload()
+    expect(pg.locator('.place-host .plc-tasks')).to_be_visible(timeout=15000)
+    assert '0/4' in pg.locator('.place-host .plc-tasks-head').inner_text()
     pg.screenshot(path=str(OUT / 'v78-bank-handson.png'))
 
     # 3. Inspect EDGE-1's full explained Commands tab and run its sections via the Commands tab / CLI
@@ -71,6 +76,10 @@ with sync_playwright() as p:
     expect(pop).to_be_visible()
     pop_txt = pop.inner_text()
     assert 'EDGE-1' in pop_txt and 'already used by EDGE-1' in pop_txt, pop_txt
+    # Verify checklist popover floats BELOW the paste textarea (never covering what the user is editing)
+    ta_box = ta.bounding_box()
+    pop_box = pop.bounding_box()
+    assert ta_box and pop_box and pop_box['y'] >= ta_box['y'] + ta_box['height'] - 2, (ta_box, pop_box)
     pg.screenshot(path=str(OUT / 'v78-clone-tweak.png'))
     # Close the tweaks drawer, tweak the config to EDGE-2's values, verify conflict clears, and Run lines
     pop.get_by_role('button', name='Close checklist').click()
@@ -91,7 +100,7 @@ with sync_playwright() as p:
     assert '2/4' in plc.locator('.plc-tasks-head').inner_text(), plc.locator('.plc-tasks-head').inner_text()
     assert '✓ Clone EDGE-1 → EDGE-2' in edge2_card.inner_text()
 
-    # 5. Open SD-WAN branch How-To guide and verify the new Commands tab shows explained per-device commands
+    # 5. Open SD-WAN branch How-To guide, switch to BR1-FW and run section 1 (enable secret) then section 2 cleanly
     pg.get_by_role('button', name='Learn ▾').click()
     pg.get_by_role('menuitem', name='Real-world builds — Bank, Airport, SD-WAN…').click()
     expect(lib).to_be_visible()
@@ -102,6 +111,13 @@ with sync_playwright() as p:
     expect(g2.locator('.dcv')).to_be_visible()
     assert len(g2.locator('.dcv-sec').all()) >= 1
     assert 'is not a command this' not in g2.locator('.dcv').inner_text()
+    g2.locator('.dcv-pill', has_text='BR1-FW').click()
+    pg.wait_for_timeout(200)
+    run_btns = g2.locator('.dcv-sec-acts button', has_text='Run section on BR1-FW')
+    run_btns.nth(0).click(); pg.wait_for_timeout(350)
+    run_btns.nth(1).click(); pg.wait_for_timeout(350)
+    cli_txt = pg.locator('.bottom-dock .live-cli-log').inner_text()
+    assert '% Invalid' not in cli_txt and 'Bad secrets' not in cli_txt, cli_txt[-300:]
     pg.screenshot(path=str(OUT / 'v78-sdwan-commands.png'))
     assert not L.errors, L.errors
     ctx.close()

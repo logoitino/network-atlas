@@ -708,7 +708,7 @@ const listOf=(v?:string)=>!v?[]:v.startsWith('[')?v.slice(1,-1).trim().split(/\s
     docs.paloaltonetworks.com 11.1 DHCP addressing). The bare `… server lease …` form older lab builds wrote is still accepted, but stored (and shown) as the
     option form, so a typed line, an Apply and an older saved board all hold the identical line */
 export const panosLeaseLine=(l:string)=>l.replace(/^(set network dhcp interface \S+ server )lease(?= |$)/,'$1option lease');
-const panosCommitted=(d:Device)=>{const n=(d.net??{}) as NetExt&{panos?:string[];panosSig?:string};if(!n.panos)return decompilePanos(d);const now=cfgSig(n,d),was=storedSig(n.panosSig);const S=n.panos.map(panosLeaseLine);return was===undefined||was===now||!(JSON.parse(was) as Facts|null)?.ifs?[...new Set(S)]:panosMerge(S,decompilePanos(d),JSON.parse(was) as Facts,JSON.parse(now) as Facts,d);};
+export const panosCommitted=(d:Device)=>{const n=(d.net??{}) as NetExt&{panos?:string[];panosSig?:string};if(!n.panos)return decompilePanos(d);const now=cfgSig(n,d),was=storedSig(n.panosSig);const S=n.panos.map(panosLeaseLine);return was===undefined||was===now||!(JSON.parse(was) as Facts|null)?.ifs?[...new Set(S)]:panosMerge(S,decompilePanos(d),JSON.parse(was) as Facts,JSON.parse(now) as Facts,d);};
 /** stale stored PAN-OS lines (a later Apply; checker rounds 1-2): what the Apply changed wins, everything else stays as typed. A changed routing table / OSPF
     / BGP / pool list / admin list / loopback list is the current one (never doubled, a removal stays removed); a changed interface gets its current lines,
     a removed one leaves its zone, a new one joins the zone the decompiler gives it. A decompiled rule joins only if it names a zone that new interface

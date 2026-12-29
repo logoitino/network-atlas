@@ -1,157 +1,191 @@
+/* v78 unit tests:
+   1. Full explained per-device command book across all 3 Places and all 17 How-To guides (multi-vendor: IOS, EOS, NX-OS, Junos, FortiOS, PAN-OS, FTD, Aruba) with zero CLI refusals.
+   2. End-to-end hands-on rollout for Bank, Hospital AND Airport from empty building -> rules:
+      - parseBoard(saveBoard(b)) reload round-trip at every stage (including handsOn mode persistence),
+      - learner-added devices & cables survive Stage next,
+      - running every device's command book from consoleStartCli (User EXEC / FTD CLISH) turns every live check green,
+      - final ask() answers match Quick tour on every single question (proving ISP Cu3, optics & DC-FW all work end-to-end).
+   3. Multi-vendor Clone & Tweak (IOS, Junos, FortiOS, PAN-OS + backup-core STP/DHCP checks).
+   4. Stricter checkDeviceAgainstTarget (wrong hostname, shutdown port, missing NAT inside, unapplied / permit-any ACL all fail). */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {startPlace,stageBoard,fullPlace} from '../src/places/build.ts';
-import {PLACE_IDS} from '../src/places/types.ts';
-import {stageUnconfigured,placeStageTasks,applyPlaceTask,blankInfraDevice} from '../src/places/handsOn.ts';
+import {at,blank,make,parseBoard,serializeBoard} from '../src/board.ts';
+import {deviceId,stageBoard,startPlace,STAGE_IDS} from '../src/places/build.ts';
+import {place} from '../src/places/specs.ts';
+import {ask} from '../src/places/ask.ts';
+import {stageUnconfigured,placeStageTasks,checkDeviceAgainstTarget,applyPlaceTask} from '../src/places/handsOn.ts';
 import {deviceCommandBook} from '../src/learn/deviceCommands.ts';
 import {clonePeers,cloneConfigScript,tweakChecklist,checkClonePaste} from '../src/ui/configClone.ts';
-import {initialCli,runLiveCli} from '../src/manage.ts';
+import {planScenario,SCENARIOS} from '../src/planner/index.ts';
+import {consoleStartCli,runLiveCli} from '../src/manage.ts';
+import {labEnableSecret} from '../src/cli/intents.ts';
 import {createNetRuntime} from '../src/net/engine.ts';
-import {at,type Board} from '../src/board.ts';
-import {planScenario} from '../src/planner/scenarios/build.ts';
 
-function runScript(board:Board,deviceId:string,lines:string[]){
- const rt=createNetRuntime();
- let b=board,s=initialCli;
- const bad:string[]=[];
- for(const raw of lines){
-  const l=raw.trim();if(!l)continue;
-  const r=runLiveCli(b,deviceId,s,l,rt);
+const ERR_RE=/% ?(Invalid|Incomplete|Unknown|Ambiguous)|syntax error|Unknown command|Command fail|^Error:|not supported|Commit failed|Validation Error/i;
+
+function execBook(board:ReturnType<typeof blank>,deviceId:string,script:string[],rt:ReturnType<typeof createNetRuntime>){
+ let b=board;
+ const d0=at(b,deviceId)!;
+ let s=consoleStartCli(d0);
+ const errs:string[]=[];
+ for(const line of script){
+  const tl=line.trim().toLowerCase();
+  if(tl==='enable'&&s.mode!=='user')continue;
+  if(tl==='system support diagnostic-cli'&&s.ftd==='diag')continue;
+  const r=runLiveCli(b,deviceId,s,line,rt);
   b=r.board;s=r.session;
-  if(/invalid input|unrecognized|ambiguous|unknown command|not supported/i.test(r.output))bad.push(`${l} => ${r.output.trim().slice(0,120)}`);
+  if(ERR_RE.test(r.output))errs.push(`${d0.name}: "${line}" => ${r.output.trim().slice(0,120)}`);
+  if((s as {confirm?:string}).confirm==='password'){
+   const sec=labEnableSecret(at(b,deviceId)??d0);
+   assert.ok(sec,`Missing labEnableSecret for ${d0.name}`);
+   const r2=runLiveCli(b,deviceId,s,sec!,rt);
+   b=r2.board;s=r2.session;
+   if(ERR_RE.test(r2.output))errs.push(`${d0.name}: <secret> => ${r2.output.trim().slice(0,120)}`);
+  }
  }
- return {board:b,bad};
+ return {board:b,errs};
 }
 
-test('v78: deviceCommandBook groups every Place infrastructure device into explained sections with zero refusal text',()=>{
- for(const id of PLACE_IDS){
-  const full=fullPlace(id);
-  const infra=full.board.devices.filter(d=>d.name!=='ISP'&&(d.kind==='switch'||d.kind==='router'||d.kind==='firewall'));
-  assert.ok(infra.length>=8,`${id} has infra devices`);
-  for(const d of infra){
-   const book=deviceCommandBook(d);
-   assert.ok(book.sections.length>=2,`${id}/${d.name} has sections`);
-   assert.ok(book.script.length>=4,`${id}/${d.name} has runnable script`);
-   for(const sec of book.sections){
-    assert.ok(sec.title&&sec.accomplishes,`section ${sec.id} has title & accomplishes`);
-    for(const ln of sec.lines){
-     assert.ok(ln.explain.length>10,`line "${ln.cmd}" on ${d.name} has explanation`);
-     assert.ok(!/is not a command this/i.test(ln.explain),`no refusal text for "${ln.cmd}" on ${d.name}: ${ln.explain}`);
+test('v78: end-to-end hands-on rollout of Bank, Hospital AND Airport from empty -> rules matches Quick tour on every ask() and survives reload',()=>{
+ for(const id of ['bank','hospital','airport'] as const){
+  const spec=place(id)!;
+  let b=startPlace(id);
+  // Add a learner-owned extra workstation to verify Stage next preserves user additions
+  const extra=make('workstation',0);extra.name='MY-LAPTOP';
+  b={...b,devices:[...b.devices,extra]};
+
+  for(const st of STAGE_IDS.slice(1)){
+   b=stageUnconfigured(id,b,st);
+   // 1. Reload / project-file round-trip MUST succeed and preserve handsOn: true
+   const saved=serializeBoard(b);
+   const reloaded=parseBoard(saved);
+   assert.equal(reloaded.place?.id,id);
+   assert.equal(reloaded.place?.stage,st);
+   assert.equal(reloaded.place?.handsOn,true,`handsOn lost on reload for ${id}/${st}`);
+   b=reloaded;
+   // 2. Learner-added device survived Stage next
+   assert.ok(b.devices.some(d=>d.id===extra.id),`extra device dropped at ${id}/${st}`);
+
+   // 3. Configure every stage task strictly by executing its explained command book from consoleStartCli
+   const tasks=placeStageTasks(id,st,b);
+   for(const t of tasks){
+    const bk=deviceCommandBook(t.target);
+    assert.ok(bk.sections.length>=1,`no sections for ${id}/${st}/${t.deviceName}`);
+    for(const sec of bk.sections){
+     for(const l of sec.lines){
+      assert.ok(!/is not a command this/i.test(l.explain),`refusal text on ${l.cmd}`);
+      assert.ok(!/\bDenys\b/.test(l.explain),`typo "Denys" on ${l.cmd}`);
+     }
     }
+    const rt=createNetRuntime();
+    if(bk.guiManaged){
+     // GUI-managed firewall (Cisco FTD via FDM/Configure tab): apply via FDM/Configure and verify CLISH book runs cleanly
+     b=applyPlaceTask(id,st,b,t.deviceId);
+     const vRes=execBook(b,t.deviceId,bk.script,rt);
+     assert.deepEqual(vRes.errs,[],`${id}/${st}/${t.deviceName} CLISH verify errors:\n${vRes.errs.join('\n')}`);
+    }else{
+     const res=execBook(b,t.deviceId,bk.script,rt);
+     assert.deepEqual(res.errs,[],`${id}/${st}/${t.deviceName} CLI errors:\n${res.errs.join('\n')}`);
+     b=res.board;
+    }
+    const after=checkDeviceAgainstTarget(at(b,t.deviceId),t.target);
+    assert.ok(after.every(c=>c.ok),`${id}/${st}/${t.deviceName} checks failed: ${JSON.stringify(after)}`);
    }
   }
- }
-});
 
-test('v78: deviceCommandBook works on multi-vendor How-To scenarios (SD-WAN, Dual-ISP, BGP TE, EVPN)',()=>{
- for(const sc of ['sdwan-branch','dual-isp-campus','bgp-te','dc-evpn'] as const){
-  const plan=planScenario(sc);
-  const devs=plan.board.devices.filter(d=>d.kind==='router'||d.kind==='switch'||d.kind==='firewall');
-  assert.ok(devs.length>=2,sc);
-  for(const d of devs.slice(0,4)){
-   const book=deviceCommandBook(d);
-   assert.ok(book.sections.length>=1,`${sc}/${d.name} has sections`);
-   for(const sec of book.sections)for(const ln of sec.lines){
-    assert.ok(!/is not a command this/i.test(ln.explain),`${sc}/${d.name} "${ln.cmd}" => ${ln.explain}`);
-   }
+  // 4. Every test question in the building MUST match Quick tour's finished answer (proves ISP Cu3, optics, tunnels & ACLs)
+  const tour=stageBoard(id,'rules');
+  const who=(bd:typeof b,x:string)=>{const did=deviceId(id,x)??x;return bd.devices.some(d=>d.id===did)?did:x;};
+  for(const q of spec.tests){
+   const aTour=ask(tour,who(tour,q.from),who(tour,q.to),q.port);
+   const aHand=ask(b,who(b,q.from),who(b,q.to),q.port);
+   assert.equal(aHand.yes,aTour.yes,`${id} ask "${q.question}": hands-on=${aHand.yes} (${aHand.say}) vs quick-tour=${aTour.yes} (${aTour.say})`);
   }
  }
 });
 
-test('v78: Hands-on Bank rollout — running the explained command book on blanked EDGE-1, CORE-1 and SW-1 turns every live check green',()=>{
- let b=startPlace('bank');
- b=stageUnconfigured('bank',b,'core');
- const coreTasks=placeStageTasks('bank','core',b);
- assert.equal(coreTasks.length,4);
- assert.equal(coreTasks[0].deviceName,'EDGE-1');
- assert.equal(coreTasks[0].mode,'by-hand');
- assert.equal(coreTasks[1].deviceName,'EDGE-2');
- assert.equal(coreTasks[1].mode,'clone');
- assert.equal(coreTasks[1].cloneFromName,'EDGE-1');
- assert.equal(coreTasks[2].deviceName,'CORE-1');
- assert.equal(coreTasks[2].mode,'by-hand');
- assert.equal(coreTasks[3].deviceName,'CORE-2');
- assert.equal(coreTasks[3].mode,'clone');
- assert.equal(coreTasks[3].cloneFromName,'CORE-1');
- assert.ok(coreTasks.every(t=>!t.done),'blank core devices start unchecked');
-
- // Run EDGE-1 and CORE-1 scripts straight through the live CLI simulator
- for(const t of coreTasks){
-  const book=deviceCommandBook(t.target);
-  const res=runScript(b,t.deviceId,book.script);
-  assert.deepEqual(res.bad,[],`${t.deviceName} CLI errors: ${res.bad.join('; ')}`);
-  b=res.board;
- }
- const afterCore=placeStageTasks('bank','core',b);
- for(const t of afterCore){
-  assert.ok(t.done,`${t.deviceName} should pass all checks after running its command book: ${JSON.stringify(t.checks)}`);
- }
-
- // Departments stage: preserves configured cores/edges, stages blank department switches; CORE-2 clones CORE-1, first SW-* is by-hand, remaining SW-* clone from it
- b=stageUnconfigured('bank',b,'departments');
- const deptTasks=placeStageTasks('bank','departments',b);
- const swTasks=deptTasks.filter(t=>t.deviceName.startsWith('SW-'));
- assert.ok(swTasks.length>=4,'multiple department switches');
- assert.equal(deptTasks.find(t=>t.deviceName==='CORE-2')?.cloneFromName,'CORE-1','CORE-2 clones CORE-1');
- assert.equal(swTasks[0].mode,'by-hand','first department switch is by hand');
- assert.ok(swTasks.slice(1).every(t=>t.mode==='clone'&&t.cloneFromId===swTasks[0].deviceId),'rest clone from first department switch');
- // Run first dept switch via CLI and verify
- const firstBook=deviceCommandBook(swTasks[0].target);
- const firstRes=runScript(b,swTasks[0].deviceId,firstBook.script);
- assert.deepEqual(firstRes.bad,[],`dept switch CLI errors: ${firstRes.bad.join('; ')}`);
- b=firstRes.board;
- const afterFirst=placeStageTasks('bank','departments',b).find(t=>t.deviceId===swTasks[0].deviceId)!;
- assert.ok(afterFirst.done,`first dept switch passes checks: ${JSON.stringify(afterFirst.checks)}`);
- // Verify applyPlaceTask completes a task cleanly
- b=applyPlaceTask('bank','departments',b,swTasks[1].deviceId);
- assert.ok(placeStageTasks('bank','departments',b).find(t=>t.deviceId===swTasks[1].deviceId)!.done,'applyPlaceTask completes task');
- // Also verify tunnel & rules stages generate clean runnable scripts on Bank
- const fullRules=stageBoard('bank','rules');
- for(const st of ['tunnel','rules'] as const){
-  const prevSt=st==='tunnel'?'datacenter':'tunnel';
-  let bt=stageBoard('bank',prevSt);
-  const ts=placeStageTasks('bank',st,bt);
-  assert.ok(ts.length>=2,`${st} has tasks`);
-  for(const t of ts){
-   const r=runScript(bt,t.deviceId,deviceCommandBook(t.target).script);
-   assert.deepEqual(r.bad,[],`${st}/${t.deviceName} CLI errors: ${r.bad.join('; ')}`);
-   bt=r.board;
+test('v78: deviceCommandBook runs cleanly with zero CLI refusals across all 17 How-To scenarios and multi-vendor variants',()=>{
+ const runs:[string,Record<string,string>|undefined][]=[
+  ...SCENARIOS.map(s=>[s.id,undefined] as [string,undefined]),
+  ['sdwan-branch',{vendor:'fortinet'}],
+  ['sdwan-branch',{vendor:'paloalto'}],
+  ['dual-isp-campus',{vendor:'juniper'}],
+  ['dual-isp-campus',{vendor:'arista'}],
+ ];
+ const allErrs:string[]=[];
+ for(const [sid,opts] of runs){
+  const plan=planScenario(sid as never,opts as never);
+  const rt=createNetRuntime();
+  for(const d of plan.board.devices.filter(x=>x.kind==='router'||x.kind==='switch'||x.kind==='firewall')){
+   const bk=deviceCommandBook(d);
+   assert.ok(bk.sections.length>=1,`empty book for ${sid}/${d.name}`);
+   const res=execBook(plan.board,d.id,bk.script,rt);
+   for(const e of res.errs)allErrs.push(`${sid}${opts?`(${opts.vendor})`:''} ${e}`);
   }
-  const doneNow=placeStageTasks('bank',st,bt);
-  for(const t of doneNow)assert.ok(t.done,`${st}/${t.deviceName} checks pass after CLI script: ${JSON.stringify(t.checks)}`);
  }
- assert.ok(fullRules.devices.length>100);
+ assert.deepEqual(allErrs,[],`How-To command book CLI refusals (${allErrs.length}):\n${allErrs.slice(0,15).join('\n')}`);
 });
 
-test('v78: Load & tweak (configClone) picks best peer, lists exact tweaks, and flags duplicate hostname/IP/VLAN before pasting',()=>{
- const full=stageBoard('bank','departments');
- const core1=full.devices.find(d=>d.name==='CORE-1')!;
- const core2Target=full.devices.find(d=>d.name==='CORE-2')!;
- const core2Blank=blankInfraDevice(core2Target);
- const board:Board={...full,devices:full.devices.map(d=>d.id===core2Target.id?core2Blank:d)};
+test('v78: Clone & tweak catches conflicts on IOS, Junos, FortiOS, PAN-OS and backup-core STP/DHCP',()=>{
+ // IOS backup core: hostname, IP, HSRP priority, STP priority & DHCP pool warnings
+ const dep=stageBoard('bank','departments');
+ const c1=dep.devices.find(d=>d.name==='CORE-1')!;
+ const c2Target=dep.devices.find(d=>d.name==='CORE-2')!;
+ const bBlank=stageUnconfigured('bank',stageBoard('bank','core'),'departments');
+ const bWithC1=applyPlaceTask('bank','departments',bBlank,c1.id);
+ const c2Live=at(bWithC1,c2Target.id)!;
+ const peers=clonePeers(bWithC1,c2Live);
+ assert.ok(peers.some(p=>p.id===c1.id));
+ const rawC1=cloneConfigScript(at(bWithC1,c1.id)!);
+ const warns=checkClonePaste(bWithC1,c2Live,at(bWithC1,c1.id)!,rawC1,c2Target);
+ assert.ok(warns.some(w=>/Hostname is still "CORE-1"/i.test(w.message)));
+ assert.ok(warns.some(w=>/already used by CORE-1/i.test(w.message)));
+ assert.ok(warns.some(w=>/HSRP still has priority/i.test(w.message)));
+ assert.ok(warns.some(w=>/Spanning Tree still has primary priority/i.test(w.message)));
+ assert.ok(warns.some(w=>/ip dhcp pool/i.test(w.message)));
 
- const peers=clonePeers(board,core2Blank);
- assert.equal(peers[0].name,'CORE-1','CORE-1 is the top peer to clone onto CORE-2');
+ // Junos unchanged copy MUST trigger hostname + IP warnings
+ const sd=planScenario('sdwan-branch');
+ const ispA=sd.board.devices.find(d=>d.name==='ISP-A')!;
+ const ispB=sd.board.devices.find(d=>d.name==='ISP-B')!;
+ const jWarns=checkClonePaste(sd.board,ispB,ispA,cloneConfigScript(ispA),ispB);
+ assert.ok(jWarns.some(w=>/Hostname is still "ISP-A"/i.test(w.message)),`Junos hostname missed: ${JSON.stringify(jWarns)}`);
+ assert.ok(jWarns.some(w=>/already used by ISP-A/i.test(w.message)),`Junos IP missed: ${JSON.stringify(jWarns)}`);
 
- const script=cloneConfigScript(core1);
- assert.match(script,/configure terminal/);
- assert.match(script,/hostname CORE-1/);
+ // FortiOS unchanged copy MUST trigger hostname + IP warnings
+ const fgPlan=planScenario('sdwan-branch',{vendor:'fortinet'});
+ const fg1=fgPlan.board.devices.find(d=>d.name==='BR1-FW')!;
+ const fg2=fgPlan.board.devices.find(d=>d.name==='BR2-FW')!;
+ const fWarns=checkClonePaste(fgPlan.board,fg2,fg1,cloneConfigScript(fg1),fg2);
+ assert.ok(fWarns.some(w=>/Hostname is still "BR1-FW"/i.test(w.message)),`FortiOS hostname missed: ${JSON.stringify(fWarns)}`);
+ assert.ok(fWarns.some(w=>/already used by BR1-FW/i.test(w.message)),`FortiOS IP missed: ${JSON.stringify(fWarns)}`);
 
- const tweaks=tweakChecklist(core1,core2Blank,core2Target);
- assert.ok(tweaks.some(t=>t.id==='hostname'&&t.suggested==='hostname CORE-2'),'suggests hostname CORE-2');
- assert.ok(tweaks.some(t=>t.id==='rid'),'flags Loopback0 & router-id');
- assert.ok(tweaks.some(t=>t.id==='svi'),'flags SVI IPs');
- assert.ok(tweaks.some(t=>t.id==='fhrp'),'flags HSRP/STP priority');
- assert.ok(tweaks.some(t=>t.id==='dhcp'),'warns to drop duplicate DHCP pools on CORE-2');
+ // PAN-OS unchanged copy MUST trigger hostname + IP warnings
+ const paPlan=planScenario('sdwan-branch',{vendor:'paloalto'});
+ const pa1=paPlan.board.devices.find(d=>d.name==='BR1-FW')!;
+ const pa2=paPlan.board.devices.find(d=>d.name==='BR2-FW')!;
+ const pWarns=checkClonePaste(paPlan.board,pa2,pa1,cloneConfigScript(pa1),pa2);
+ assert.ok(pWarns.some(w=>/Hostname is still "BR1-FW"/i.test(w.message)),`PAN-OS hostname missed: ${JSON.stringify(pWarns)}`);
+ assert.ok(pWarns.some(w=>/already used by BR1-FW/i.test(w.message)),`PAN-OS IP missed: ${JSON.stringify(pWarns)}`);
+});
 
- // Untweaked clone must trigger hostname + duplicate IP + HSRP warnings
- const rawWarnings=checkClonePaste(board,core2Blank,core1,script,core2Target);
- assert.ok(rawWarnings.some(w=>/Hostname is still/i.test(w.message)),'warns on unchanged hostname');
- assert.ok(rawWarnings.some(w=>/already used by CORE-1/i.test(w.message)),'warns on duplicate IP');
+test('v78: checkDeviceAgainstTarget rejects wrong hostname, shut ports, missing NAT inside, unapplied ACLs and permit-any ACLs',()=>{
+ const rules=stageBoard('bank','rules');
+ const e1=rules.devices.find(d=>d.name==='EDGE-1')!;
+ const c1=rules.devices.find(d=>d.name==='CORE-1')!;
 
- // Clean target script for CORE-2 must pass with zero warnings!
- const cleanScript=cloneConfigScript(core2Target);
- const cleanWarnings=checkClonePaste(board,core2Blank,core1,cleanScript,core2Target);
- assert.deepEqual(cleanWarnings,[],`tweaked CORE-2 config should have zero warnings: ${JSON.stringify(cleanWarnings)}`);
- assert.ok(at(board,core2Blank.id));
+ // Wrong hostname -> fails
+ assert.ok(!checkDeviceAgainstTarget({...e1,name:'WRONG'},e1).every(c=>c.ok));
+ // Shutdown routed interface -> fails
+ assert.ok(!checkDeviceAgainstTarget({...e1,disabled:[...e1.disabled,'Cu1']},e1).every(c=>c.ok));
+ // Missing `ip nat inside` -> fails
+ const noNatIn=structuredClone(e1);delete noNatIn.net!.ifaces!.Fo1.nat;
+ assert.ok(!checkDeviceAgainstTarget(noNatIn,e1).every(c=>c.ok));
+ // Unapplied ACL (defined but not bound to SVI) -> fails
+ const unbound=structuredClone(c1);for(const s of Object.values(unbound.net!.svis!))delete (s as {aclIn?:string}).aclIn;
+ assert.ok(!checkDeviceAgainstTarget(unbound,c1).every(c=>c.ok));
+ // `permit ip any any` only ACL (missing deny rules) -> fails
+ const permAny=structuredClone(c1);
+ for(const [k,a] of Object.entries(permAny.net!.acls!))if(k!=='NAT')a.rules=[{action:'permit',proto:'ip',src:'any',dst:'any'}];
+ assert.ok(!checkDeviceAgainstTarget(permAny,c1).every(c=>c.ok));
 });

@@ -15,6 +15,7 @@ type Props={
  board:Board;in3D:boolean;folded:boolean;initialHandsOn?:boolean;
  onFold:(f:boolean)=>void;onBoard:(b:Board,msg:string)=>void;onView:(v:'world'|'network')=>void;onClose:()=>void;
  onOpenCli?:(deviceId:string)=>void;
+ onOpenConfig?:(deviceId:string)=>void;
  onLoadIntoPaste?:(deviceId:string,sourceId?:string,script?:string,targetRef?:Device)=>void;
  onRunLines?:(deviceId:string,lines:string[])=>void;
 };
@@ -50,12 +51,14 @@ export function AskBox({board,onAsk,onShow}:{board:Board;/** called with every a
   {a&&<AnswerCard board={board} a={a} onShow={()=>onShow(a)}/>}</div>;
 }
 
-export function PlacePanel({board,in3D,folded,initialHandsOn=false,onFold,onBoard,onView,onClose,onOpenCli,onLoadIntoPaste,onRunLines}:Props){
+export function PlacePanel({board,in3D,folded,initialHandsOn=false,onFold,onBoard,onView,onClose,onOpenCli,onOpenConfig,onLoadIntoPaste,onRunLines}:Props){
  const p=place(board.place?.id),n=board.place?STAGE_IDS.indexOf(board.place.stage):0;
  const [notes,setNotes]=useState<string[]>([]),[of,setOf]=useState<string>(); /* the step `added` and `notes` are about: an undo leaves it */
  const [tab,setTab]=useState<Tab>('build'),[room,setRoom]=useState<string>(),[answers,setAnswers]=useState<Record<string,Answer>>({}),[walking,setWalking]=useState<string>(),[added,setAdded]=useState(0),[own,setOwn]=useState(false);
- const [handsOn,setHandsOn]=useState(initialHandsOn),[cmdFocus,setCmdFocus]=useState<string|undefined>();
- useEffect(()=>{setHandsOn(initialHandsOn);},[initialHandsOn,board.place?.id]);
+ const [cmdFocus,setCmdFocus]=useState<string|undefined>();
+ /* Mode lives on board.place.handsOn so reload & Project Studio trips keep it; Quick tour omits the key so existing saves/tests stay identical. */
+ const handsOn=Boolean(board.place?.handsOn??initialHandsOn);
+ const setHandsOn=(v:boolean)=>{if(!board.place)return;const nextPlace=v?{id:board.place.id,stage:board.place.stage,handsOn:true}:{id:board.place.id,stage:board.place.stage};onBoard({...board,place:nextPlace},v?'Switched to Build from scratch (hands-on CLI).':'Switched to Quick tour.');};
  const walk=useRef(0),body=useRef<HTMLDivElement>(null);
  const stop=()=>{walk.current++;setWalking(undefined);};
  useEffect(()=>()=>{walk.current++;},[]);
@@ -107,12 +110,13 @@ export function PlacePanel({board,in3D,folded,initialHandsOn=false,onFold,onBoar
     {handsOn&&tasks.length>0&&<section className="plc-tasks" aria-label="Hands-on CLI tasks">
      <div className="plc-tasks-head"><strong>Devices to configure ({doneTasks}/{tasks.length})</strong><span className="plc-muted">Type Device #1 by hand, then load &amp; tweak onto the rest</span></div>
      <ul className="plc-task-list">{tasks.map(t=>{const okCount=t.checks.filter(c=>c.ok).length;const canClone=Boolean(t.cloneFromId&&board.devices.some(d=>d.id===t.cloneFromId));return <li key={t.deviceId} className={`plc-task${t.done?' done':''}`}>
-      <div className="plc-task-top"><strong>{t.done?'✓ ':''}{t.title}</strong><span className={`plc-badge ${t.mode}`}>{t.mode==='clone'?'Load & tweak':'By hand'}</span></div>
+      <div className="plc-task-top"><strong>{t.done?'✓ ':''}{t.title}</strong><span className={`plc-badge ${t.mode}`}>{t.mode==='clone'?'Load & tweak':t.mode==='gui'?'FDM / Configure':'By hand'}</span></div>
       <p className="plc-task-say">{t.say}</p>
       <ul className="plc-checks">{t.checks.map(c=><li key={c.label} className={c.ok?'ok':''}>{c.ok?'✓':'○'} {c.label}</li>)}</ul>
       <div className="plc-task-acts">
+       {t.mode==='gui'&&onOpenConfig&&<button type="button" className="plc-btn primary" onClick={()=>{if(in3D)onView('network');onOpenConfig(t.deviceId);}}>Open {t.deviceName} Configure</button>}
        {t.mode==='clone'&&canClone&&onLoadIntoPaste&&<button type="button" className="plc-btn primary" onClick={()=>{if(in3D)onView('network');onLoadIntoPaste(t.deviceId,t.cloneFromId,undefined,t.target);}}>Load &amp; tweak from {t.cloneFromName}</button>}
-       {onOpenCli&&<button type="button" className={`plc-btn${t.mode==='by-hand'||!canClone?' primary':''}`} onClick={()=>{if(in3D)onView('network');onOpenCli(t.deviceId);}}>Open {t.deviceName} CLI</button>}
+       {onOpenCli&&<button type="button" className={`plc-btn${t.mode==='by-hand'||(t.mode==='clone'&&!canClone)?' primary':''}`} onClick={()=>{if(in3D)onView('network');onOpenCli(t.deviceId);}}>{t.mode==='gui'?`Open ${t.deviceName} CLISH`:`Open ${t.deviceName} CLI`}</button>}
        <button type="button" className="plc-btn" onClick={()=>openDeviceCmds(t.deviceId)}>Commands</button>
        {!t.done&&<button type="button" className="plc-link" title={`Apply ${t.deviceName}'s target configuration automatically (${okCount}/${t.checks.length} done)`} onClick={()=>onBoard(applyPlaceTask(p.id,st.id,board,t.deviceId),`${t.deviceName}: applied target configuration.`)}>Apply device</button>}
       </div>

@@ -10,8 +10,8 @@ import {STAGE_IDS,fullPlace,stageBoard} from './build.ts';
 export type TaskCheck={label:string;ok:boolean};
 export type PlaceTask={
  deviceId:string;deviceName:string;role:string;
- /** 'by-hand' for the first device of a kind; 'clone' for twins & additional floor/department switches */
- mode:'by-hand'|'clone';
+ /** 'by-hand' for Device #1; 'clone' for twins & extra switches; 'gui' for GUI-managed gear like Cisco FTD (FDM/FMC) */
+ mode:'by-hand'|'clone'|'gui';
  cloneFromId?:string;cloneFromName?:string;
  title:string;say:string;
  target:Device;
@@ -22,40 +22,64 @@ export type PlaceTask={
 /** Configurable infrastructure devices in a Place (ISP & endpoints/servers are pre-staged; learners configure the building & DC gear). */
 const isLearnerInfra=(d:Device)=>d.name!=='ISP'&&(d.kind==='switch'||d.kind==='router'||d.kind==='firewall');
 
-/** Strip a target infrastructure device's network config to factory-fresh while keeping physical hardware, rack, position and optics. */
+/** Strip a target infrastructure device's network config to factory-fresh while keeping physical hardware, rack, position and optics.
+    Never puts `portProfiles` on routers or firewalls (`parseBoard` allows `portProfiles` on switches only). */
 export function blankInfraDevice(target:Device):Device{
+ const {portProfiles:_pp,...rest}=target;
  const baseNet=target.kind==='router'||target.kind==='firewall'?{ipRouting:true}:{};
- return {...target,portProfiles:{},net:baseNet};
+ return {...rest,...(target.kind==='switch'?{portProfiles:{}}:{}) ,net:baseNet};
 }
 
-/** Advance a Place board to `nextStage` in Hands-on mode: preserves everything the learner already configured,
-    stages new endpoints/servers/ISP ready to test, and drops new switches/routers/firewalls unconfigured for CLI reps. */
+/** Merge newly-seated stage optics onto an existing learner device without overwriting any optic the learner explicitly changed. */
+function mergeStageOptics(old:Device,td:Device):Device{
+ const optics=td.optics||old.optics?{...(td.optics??{}),...(old.optics??{})}:undefined;
+ const autoOptics=td.autoOptics||old.autoOptics?{...(td.autoOptics??{}),...(old.autoOptics??{})}:undefined;
+ const opticPn=td.opticPn||old.opticPn?{...(td.opticPn??{}),...(old.opticPn??{})}:undefined;
+ return {...old,...(optics&&Object.keys(optics).length?{optics}:{}),...(autoOptics&&Object.keys(autoOptics).length?{autoOptics}:{}),...(opticPn&&Object.keys(opticPn).length?{opticPn}:{})};
+}
+
+/** Advance a Place board to `nextStage` in Hands-on mode:
+    - preserves learner edits on already-placed infrastructure devices (while seating any new stage optics on newly cabled ports),
+    - refreshes pre-staged non-learner gear (`ISP`, servers, endpoints) so new ISP circuits (e.g. DC Cu3) arrive,
+    - preserves any extra devices & cables the learner added on their own,
+    - drops newly introduced switches/routers/firewalls unconfigured for CLI reps. */
 export function stageUnconfigured(id:PlaceId,cur:Board,nextStage:StageId):Board{
  const target=stageBoard(id,nextStage);
  const have=new Map(cur.devices.map(d=>[d.id,d]));
+ const targetIds=new Set(target.devices.map(d=>d.id));
  const devices=target.devices.map(td=>{
   const old=have.get(td.id);
-  if(old)return old; // keep the learner's own live configuration on already-placed devices
-  return isLearnerInfra(td)?blankInfraDevice(td):td;
+  if(!isLearnerInfra(td))return td; // ISP & pre-staged hosts/servers always get the stage's live circuits & addresses
+  if(old)return mergeStageOptics(old,td); // keep learner's live CLI config and seat newly cabled optics
+  return blankInfraDevice(td);
  });
+ // Keep any extra devices the learner added themselves (along with their cables)
+ const extra=cur.devices.filter(d=>!targetIds.has(d.id));
  const existingCables=new Set(cur.cables.map(c=>c.id));
  const cables=[...cur.cables,...target.cables.filter(c=>!existingCables.has(c.id))];
  const existingRacks=new Set(cur.racks.map(r=>r.id));
  const racks=[...cur.racks,...target.racks.filter(r=>!existingRacks.has(r.id))];
- return {...cur,devices,cables,racks,sites:target.sites,place:{id,stage:nextStage}};
+ return {...cur,devices:[...devices,...extra],cables,racks,sites:target.sites,place:{id,stage:nextStage,handsOn:true}};
 }
 
-/** Apply the stage's finished target config to one specific device (optional assist without leaving Hands-on mode). */
+/** Apply the stage's finished target config (and stage optics) to one specific device (optional assist without leaving Hands-on mode). */
 export function applyPlaceTask(id:PlaceId,stage:StageId,cur:Board,deviceId:string):Board{
  const target=stageBoard(id,stage),td=at(target,deviceId);
  if(!td)return cur;
- return {...cur,devices:cur.devices.map(d=>d.id===deviceId?{...d,name:td.name,portProfiles:structuredClone(td.portProfiles??{}),net:structuredClone(td.net??{})}:d)};
+ return {...cur,devices:cur.devices.map(d=>{
+  if(d.id!==deviceId)return d;
+  const {portProfiles:_pp,...base}=mergeStageOptics(d,td);
+  return {...base,name:td.name,disabled:[...td.disabled],...(td.kind==='switch'&&td.portProfiles?{portProfiles:structuredClone(td.portProfiles)}:{}),net:structuredClone(td.net??{})};
+ })};
 }
 
 /** Live checks comparing the learner's device `live` against its stage target `target`. */
 export function checkDeviceAgainstTarget(live:Device|undefined,target:Device):TaskCheck[]{
  const checks:TaskCheck[]=[];
  const ln=live?.net??{},tn=target.net??{};
+ const down=new Set(live?.disabled??[]);
+ // 0. Hostname
+ checks.push({label:`Hostname (${target.name})`,ok:live?.name===target.name});
  // 1. VLANs
  const tVlans=Object.keys(tn.vlans??{}).filter(v=>v!=='1');
  if(tVlans.length){
@@ -63,35 +87,35 @@ export function checkDeviceAgainstTarget(live:Device|undefined,target:Device):Ta
   const hit=tVlans.filter(v=>lVlans.has(v)).length;
   checks.push({label:`VLANs (${hit}/${tVlans.length})`,ok:hit===tVlans.length});
  }
- // 2. Trunks / EtherChannel
+ // 2. Trunks / EtherChannel (must also be administratively up)
  const tTrunks=Object.entries(target.portProfiles??{}).filter((e):e is [string,{mode:'trunk';allowed:number[]}]=>e[1].mode==='trunk');
  if(tTrunks.length){
-  const hit=tTrunks.filter(([p,pf])=>{const l=live?.portProfiles?.[p];return l?.mode==='trunk'&&pf.allowed.every(v=>l.allowed.includes(v));}).length;
+  const hit=tTrunks.filter(([p,pf])=>{const l=live?.portProfiles?.[p];return !down.has(p)&&l?.mode==='trunk'&&pf.allowed.every(v=>l.allowed.includes(v));}).length;
   checks.push({label:`Trunk uplinks (${hit}/${tTrunks.length})`,ok:hit===tTrunks.length});
  }
  const tPc=Object.entries(tn.ifaces??{}).filter(([,c])=>c.channelGroup);
  if(tPc.length){
-  const hit=tPc.filter(([p,c])=>ln.ifaces?.[p]?.channelGroup?.id===c.channelGroup?.id).length;
+  const hit=tPc.filter(([p,c])=>!down.has(p)&&ln.ifaces?.[p]?.channelGroup?.id===c.channelGroup?.id).length;
   checks.push({label:`LACP Port-channel (${hit}/${tPc.length})`,ok:hit===tPc.length});
  }
- // 3. Access ports in department VLAN
+ // 3. Access ports in department VLAN (and up)
  const tAcc=Object.entries(target.portProfiles??{}).filter((e):e is [string,{mode:'access';vlan:number}]=>e[1].mode==='access'&&e[1].vlan>1);
  if(tAcc.length){
-  const hit=tAcc.filter(([p,pf])=>{const l=live?.portProfiles?.[p];return l?.mode==='access'&&l.vlan===pf.vlan;}).length;
+  const hit=tAcc.filter(([p,pf])=>{const l=live?.portProfiles?.[p];return !down.has(p)&&l?.mode==='access'&&l.vlan===pf.vlan;}).length;
   checks.push({label:`Access ports (${hit}/${tAcc.length})`,ok:hit===tAcc.length});
  }
- // 4. Loopback0 & routed interface IPs
+ // 4. Loopback0 & routed interface IPs (and up)
  const tLo=tn.loopbacks?.['0']?.ip;
  if(tLo)checks.push({label:`Loopback0 (${tLo})`,ok:ln.loopbacks?.['0']?.ip===tLo});
  const tIfIps=Object.entries(tn.ifaces??{}).filter(([,c])=>c.ip);
  if(tIfIps.length){
-  const hit=tIfIps.filter(([p,c])=>ln.ifaces?.[p]?.ip===c.ip).length;
+  const hit=tIfIps.filter(([p,c])=>!down.has(p)&&ln.ifaces?.[p]?.ip===c.ip&&ln.ifaces?.[p]?.mask===c.mask).length;
   checks.push({label:`Routed interface IPs (${hit}/${tIfIps.length})`,ok:hit===tIfIps.length});
  }
  // 5. SVIs & HSRP
  const tSvis=Object.entries(tn.svis??{}).filter(([,s])=>s.ip);
  if(tSvis.length){
-  const hit=tSvis.filter(([v,s])=>ln.svis?.[v]?.ip===s.ip).length;
+  const hit=tSvis.filter(([v,s])=>!ln.svis?.[v]?.shutdown&&ln.svis?.[v]?.ip===s.ip).length;
   checks.push({label:`SVI gateways (${hit}/${tSvis.length})`,ok:hit===tSvis.length});
   const tHsrp=tSvis.filter(([,s])=>s.standby&&Object.keys(s.standby).length);
   if(tHsrp.length){
@@ -99,7 +123,7 @@ export function checkDeviceAgainstTarget(live:Device|undefined,target:Device):Ta
    checks.push({label:`HSRP virtual IPs (${hh}/${tHsrp.length})`,ok:hh===tHsrp.length});
   }
  }
- // 6. Routing (OSPF, default route, NAT)
+ // 6. Routing (OSPF, default route, NAT inside/outside + overload)
  if(tn.ospf){
   const ok=Boolean(ln.ospf&&ln.ospf.routerId===tn.ospf.routerId&&ln.ospf.networks.length>0&&(!tn.ospf.defaultOriginate||ln.ospf.defaultOriginate));
   checks.push({label:`OSPF (router-id ${tn.ospf.routerId??'set'})`,ok});
@@ -109,7 +133,9 @@ export function checkDeviceAgainstTarget(live:Device|undefined,target:Device):Ta
   checks.push({label:`Default / static routes (${hit}/${tn.routes.length})`,ok:hit===tn.routes.length});
  }
  if(tn.nat?.overload){
-  checks.push({label:'Internet NAT overload',ok:Boolean(ln.nat?.overload?.acl&&ln.nat?.overload?.iface)});
+  const natIfs=Object.entries(tn.ifaces??{}).filter(([,c])=>c.nat);
+  const ifsOk=natIfs.every(([p,c])=>ln.ifaces?.[p]?.nat===c.nat);
+  checks.push({label:'Internet NAT (inside/outside + overload)',ok:Boolean(ln.nat?.overload?.acl&&ln.nat?.overload?.iface&&ifsOk)});
  }
  if(tn.defaultGateway){
   checks.push({label:`Default gateway (${tn.defaultGateway})`,ok:ln.defaultGateway===tn.defaultGateway});
@@ -124,11 +150,20 @@ export function checkDeviceAgainstTarget(live:Device|undefined,target:Device):Ta
   const hit=tn.vpn.ipsec.filter(t=>(ln.vpn?.ipsec??[]).some(x=>x.name===t.name&&x.tunnelIp?.ip===t.tunnelIp?.ip&&x.peer===t.peer)).length;
   checks.push({label:`IPsec tunnel (${hit}/${tn.vpn.ipsec.length})`,ok:hit===tn.vpn.ipsec.length});
  }
- // 9. Security ACLs
- const tAcls=Object.keys(tn.acls??{}).filter(k=>k!=='NAT');
+ // 9. Security ACLs: defined with real rules (including deny when target denies) AND applied on target SVIs/interfaces
+ const tAcls=Object.entries(tn.acls??{}).filter(([k])=>k!=='NAT');
  if(tAcls.length){
-  const hit=tAcls.filter(k=>Boolean(ln.acls?.[k]?.rules?.length)).length;
-  checks.push({label:`Security ACLs (${hit}/${tAcls.length})`,ok:hit===tAcls.length});
+  const tSviBound=Object.entries(tn.svis??{}).filter(([,s])=>(s as {aclIn?:string}).aclIn);
+  const tIfBound=Object.entries(tn.ifaces??{}).filter(([,c])=>c.aclIn||c.aclOut);
+  const defsOk=tAcls.every(([k,tAcl])=>{
+   const lAcl=ln.acls?.[k];if(!lAcl?.rules?.length)return false;
+   const tHasDeny=tAcl.rules.some(r=>r.action==='deny');
+   const lHasDeny=lAcl.rules.some(r=>r.action==='deny');
+   return (!tHasDeny||lHasDeny)&&lAcl.rules.length>=Math.min(2,tAcl.rules.length);
+  });
+  const boundOk=tSviBound.every(([v,s])=>(ln.svis?.[v] as {aclIn?:string}|undefined)?.aclIn===(s as {aclIn?:string}).aclIn)
+   &&tIfBound.every(([p,c])=>(!c.aclIn||ln.ifaces?.[p]?.aclIn===c.aclIn)&&(!c.aclOut||ln.ifaces?.[p]?.aclOut===c.aclOut));
+  checks.push({label:`Security ACLs defined & applied (${tAcls.length})`,ok:defsOk&&boundOk});
  }
  return checks;
 }
@@ -150,18 +185,17 @@ export function placeStageTasks(id:PlaceId,stage:StageId,board:Board):PlaceTask[
   return JSON.stringify(pd.net)!==JSON.stringify(td.net)||JSON.stringify(pd.portProfiles)!==JSON.stringify(td.portProfiles);
  };
  const devs=target.devices.filter(changed);
- // Put EDGE-1 before EDGE-2, CORE-1 before CORE-2, first dept switch before the rest
  const rank=(d:Device)=>d.name==='EDGE-1'?0:d.name==='EDGE-2'?1:d.name==='CORE-1'?2:d.name==='CORE-2'?3:d.name==='DC-EDGE'?4:d.name==='DC-FW'?5:d.name==='DC-SW'?6:10;
  devs.sort((a,b)=>rank(a)-rank(b)||a.name.localeCompare(b.name,undefined,{numeric:true}));
 
  const firstDeptSw=target.devices.find(d=>d.kind==='switch'&&d.name.startsWith('SW-')&&isLearnerInfra(d));
  const edge1=byId(target,full.edge[0]),core1=byId(target,full.cores[0]);
 
- return devs.map((td,idx)=>{
+ return devs.map((td)=>{
   const live=at(board,td.id);
   const checks=checkDeviceAgainstTarget(live,td);
   const done=checks.length>0&&checks.every(c=>c.ok);
-  let mode:'by-hand'|'clone'='by-hand',cloneFrom:Device|undefined;
+  let mode:'by-hand'|'clone'|'gui'='by-hand',cloneFrom:Device|undefined;
   let title=`Configure ${td.name}`,say=`Configure ${td.name} in the bottom CLI to match the ${p.a} design.`;
 
   if(stage==='core'){
@@ -181,7 +215,7 @@ export function placeStageTasks(id:PlaceId,stage:StageId,board:Board):PlaceTask[
    else{mode='clone';cloneFrom=src;title=`Load & tweak ports on ${td.name}`;say=`Copy ${src.name}'s config, tweak the hostname, management IP and department access VLAN for ${td.name}, then paste.`;}
   }else if(stage==='datacenter'){
    if(td.name==='DC-EDGE'&&edge1){mode='clone';cloneFrom=edge1;title='Clone EDGE-1 → DC-EDGE and tweak';say='Reuse EDGE-1\'s router template on DC-EDGE: update hostname, Loopback0, data-center circuit IP and inside link to DC-FW.';}
-   else if(td.name==='DC-FW'){title='Configure DC-FW by hand';say='Set up the data-center firewall: inside/outside IPs, OSPF and the TO-SERVERS access list allowing HTTPS (443) from the building.';}
+   else if(td.name==='DC-FW'){mode='gui';title='Configure DC-FW in FDM (Configure tab)';say='Real Cisco Firepower (FTD) is managed in FDM/FMC — its CLI is read-only. Set inside/outside IPs, Loopback0, OSPF and the TO-SERVERS access rule in Configure (or click Apply device), then verify in CLISH.';}
    else if(td.name==='DC-SW'){title='Configure DC-SW by hand';say='Create VLAN 50 (SERVERS) on DC-SW and place the server ports in VLAN 50.';}
   }else if(stage==='tunnel'){
    if(td.name==='EDGE-1'){title='Build IPsec Tunnel0 on EDGE-1';say='Configure IKE/IPsec policy and Tunnel0 from EDGE-1 to DC-EDGE so OSPF learns the data-center server subnet.';}
