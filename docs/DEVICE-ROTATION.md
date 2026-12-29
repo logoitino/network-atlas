@@ -28,13 +28,20 @@
 | 22 | **Exam:** Arista ACE-A | |
 | 23 | **Exam:** Arista ACE-P | |
 | 24 | **Exam:** Exam Center (timer, scoring, review, pause and resume, phone layout) | |
+| 25 | **Learning:** exercises, first steps, services, racking and cabling | 13 |
+| 26 | **Learning:** exercises, switching and first routing | 13 |
+| 27 | **Learning:** exercises, advanced routing and WAN | 14 |
+| 28 | **Learning:** exercises, services and security | 13 |
+| 29 | **Learning:** exercises, troubleshooting, traffic and data center | 14 |
+| 30 | **Learning:** Day one, build guides, Protocol Lab, Academy, drills, Memory Arcade | 6 |
+| 31 | **Learning:** new exam track CCNA v2.0, live before February 3, 2027 | 1 |
 
 ## Finish line: get it right, then leave it alone
 
 Ian, Dec 24, 2026: updates should "get to a point … at a perfected stage. This way we're not just fixing things that don't need fixing."
 
 - **Units.** Every device, every module host, every optic speed, every exam track and the Exam Center is one unit in `docs/PERFECTED.json`. `scripts/rotation.ts` lists only the units that are not perfected; when a day's units are all done it moves to the next day with work.
-- **Perfected** means every check for that kind of unit passes, with proof, and the independent checker says GO on that commit. The checks are fixed (`CHECKS` in `scripts/perfected.ts`); do not add new ones to find more to do. Record it with `scripts/rotation.ts sign`.
+- **Perfected** means every check for that kind of unit passes, with proof, and the independent checker says GO on that commit. The checks are fixed (`CHECKS` in `scripts/perfected.ts`); do not add new ones to find more to do. (`situations` and `no-giveaway` were added on Dec 29, 2026, before any exam unit was signed off, because Ian asked for them.) Record it with `scripts/rotation.ts sign`.
 - **Check first, then fix.** Go through the checks before editing anything. If they all pass, sign the unit off with no change to the app. That is a good result, not an empty run.
 - **Only fix a failed check, with evidence:** a vendor page that disagrees, a failing test, a screenshot that shows a defect, or a user's report. No restyling, rewording, refactoring or "improving" something that passes.
 - **If a check cannot pass today,** record exactly what is wrong with `scripts/rotation.ts open`; the next pass works on those points only. A fact no vendor document gives, after a real search, is marked approximate in the app, listed under `--limits`, and does not block the sign-off.
@@ -46,7 +53,10 @@ Ian, Dec 24, 2026: updates should "get to a point … at a perfected stage. This
 | Device | truth, faceplate, model3d, interaction, names, proof |
 | Module host | scope, facts, fit, works, old-saves, proof |
 | Optic speed | scope, facts, fit, works, proof |
-| Exam track | blueprint, existing, coverage, original, blind-check, proof |
+| Exam track | blueprint, existing, coverage, original, situations, no-giveaway, blind-check, proof |
+| Exercise | story, truth, works, help, check-yourself, keyboard-phone, proof |
+| Lessons | truth, works, next-step, keyboard-phone, proof |
+| New exam track | blueprint, coverage, original, situations, no-giveaway, blind-check, proof |
 | Exam Center | timed, study, scoring, review, resume, keyboard-phone, proof |
 
 ## Device days: what a run checks, for each device in the group
@@ -78,8 +88,13 @@ New modules may be added on these days, for chassis and cages the app already ha
 3. **Add questions only up to the finish line:** a 120-question bank with every domain at its blueprint weight (`scripts/rotation.ts` lists the shortfall), about 10 to 20 a day. A domain at the line gets none. Favour exhibits, choose-several and matching, not only single choice.
 4. **Original work only.** Never copy, paraphrase or look up real exam questions or dumps. Write each one from vendor documentation and open the page that proves the answer. No claim of being official or of guaranteeing a pass.
 5. **Never rename, reuse or delete a question id:** paused exams, history and "seen" lists on learners' machines refer to them.
-6. Answer positions and lengths must not give the answer away. Link a question to a lab in the app when one exists.
+6. **`no-giveaway`:** answer positions and lengths must not give the answer away; the right answer may be the longest choice in at most 40% of one-choice questions (`scripts/rotation.ts` measures it). Fix it by making the wrong choices as specific as the right one, never by changing which choice is right, and never by reordering or removing choices: a paused exam stores their positions.
+   **`situations`:** new questions follow the writing rules in `docs/LEARNING-PLAN.md`. Link a question to a lab in the app when one exists.
 7. **Exam Center day:** timed and study modes, scoring, review, pause and resume, backtracking rules, keyboard use, and the 390 px layout, each in Chromium.
 8. **Proof:** unit tests, `tests/exam-center.py`, the full suite, and an independent checker that answers the questions without seeing the key, then compares. For the sign-off it must have answered every question in the track once, with no disagreement left.
+
+## Learning days: exercises and lessons
+
+The goal, the checks and the writing rules are in `docs/LEARNING-PLAN.md`.
 
 Runs work on the `device-quality` branch, with the latest `main` merged in at the start of each run. Since Dec 24, 2026 every verified run is released the same day: pushed to `main` and published to the live app (see "Always publish live" in AGENTS.md). Ian does not need to approve each one. Unverified work stays on the branch and is finished first in the next run.

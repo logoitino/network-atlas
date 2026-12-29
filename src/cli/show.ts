@@ -99,7 +99,7 @@ export function showIpRoute(b:Board,d:Device,rt?:NetRuntime,filter?:(r:RouteEntr
  const lines=[IOS_CODES,'',filter?'':def?`Gateway of last resort is ${def.nextHop??'0.0.0.0'} to network 0.0.0.0`:'Gateway of last resort is not set',''];
  const groups=new Map<string,RouteEntry[]>();
  for(const r of rs){const cl=classfulLen(r.prefix),k=r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'?'default':`${netOf(r.prefix,len2mask(cl))}/${cl}`;groups.set(k,[...(groups.get(k)??[]),r]);}
- const line=(r:RouteEntry,indent:string)=>{const dflt=r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0';const code=(r.code==='O'&&dflt?'O*E2':r.code==='O'&&r.ia?'O IA':r.code==='B'&&dflt?'B*':r.code).padEnd(2);const pfx=`${r.prefix}/${mask2len(r.mask)}`;const sp=code.length>2&&indent.length>code.length-2?indent.slice(code.length-2):indent;
+ const line=(r:RouteEntry,indent:string)=>{const dflt=r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0';const code=(r.code==='O'&&dflt?(r.ia?'O*IA':'O*E2'):r.code==='O'&&r.ia?'O IA':r.code==='B'&&dflt?'B*':r.code).padEnd(2);const pfx=`${r.prefix}/${mask2len(r.mask)}`;const sp=code.length>2&&indent.length>code.length-2?indent.slice(code.length-2):indent;
   if(r.code==='C'||r.code==='L')return `${code}${sp}${pfx} is directly connected, ${nm(r.iface)}`;
   if(!r.nextHop&&r.iface==='Null0')return r.code==='D'?`${code}${sp}${pfx} is a summary, 00:01:12, Null0`:`${code}${sp}${pfx} is directly connected, Null0`;
   return `${code}${sp}${pfx} [${r.ad}/${r.metric}] via ${r.nextHop}${r.code==='O'||r.code.startsWith('i')?', 00:01:12':''}${r.iface&&r.code!=='S'&&r.code!=='S*'?`, ${nm(r.iface)}`:''}`;};

@@ -127,6 +127,9 @@ test('ip helper-address relays DISCOVER to a remote DHCP server',()=>{
  const {b,a,r1,r2}=chain3();a.net={host:{mode:'dhcp'}};
  (r1.net!.ifaces!.Cu1 as {helper?:string[]}).helper=['10.0.12.2'];r1.net!.routes=[{prefix:'0.0.0.0',mask:'0.0.0.0',nextHop:'10.0.12.2'}];
  r2.net!.dhcpPools=[{name:'REMOTE',network:'192.168.1.0',mask:'255.255.255.0',gateway:'192.168.1.1',excluded:['192.168.1.1']}];
+ // the server answers to giaddr, so it needs a route back to the client network
+ const lost=createNetRuntime().dhcpRenew(b,a.id).result;assert.equal(lost.ok,false);assert.match(lost.output.join('\n'),/no route back to giaddr 192\.168\.1\.1/);
+ r2.net!.routes=[{prefix:'192.168.1.0',mask:'255.255.255.0',nextHop:'10.0.12.1'}];
  const rt=createNetRuntime(),{board,result}=rt.dhcpRenew(b,a.id);assert.equal(result.ok,true,result.output.join('\n'));
  assert.equal(board.devices.find(d=>d.id===a.id)!.net!.lease!.ip,'192.168.1.2');assert.match(result.output[1],/via relay 192\.168\.1\.1/);
 });

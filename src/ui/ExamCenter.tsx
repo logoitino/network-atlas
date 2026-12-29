@@ -1,6 +1,6 @@
 /* Full-screen Certification Exam Center workspace (#exams) for:
-   - Cisco CCNA 200-301 (120 items), CCNP ENCOR 350-401 (65 items), CCNP ENARSI 300-410 (55 items)
-   - Arista ACE-A EOS Foundations (40 items) & Arista ACE-P DC EVPN-VXLAN & Automation (40 items)
+   - Cisco CCNA 200-301, CCNP ENCOR 350-401, CCNP ENARSI 300-410
+   - Arista ACE-A EOS Foundations & Arista ACE-P DC EVPN-VXLAN & Automation
    Features persistent active-exam pause/resume (survives Exam Home, workspace switches, and browser Back until
    explicitly Submitted or Cancelled), Fisher-Yates unseen-first question & A/B/C/D choice randomization,
    3-step Tips & Tricks Dissection Coach, and 300–1000 Scaled Score Reports. */
@@ -29,8 +29,10 @@ import {
 import {
  clearActiveExam,
  loadActiveExam,
+ loadMissedExamIds,
  loadSeenExamIds,
  pauseActiveExam,
+ recordExamResults,
  recordSeenExamIds,
  resetSeenExamIds,
  saveActiveExam,
@@ -42,6 +44,8 @@ import type {CcnaLabItem} from '../learn/ccna.ts';
 import {withViewTransition} from '../motion/viewTransition.ts';
 import {matchSearch,searchExamBank} from '../search.ts';
 import {SearchBar} from './SearchBar.tsx';
+import {SituationCard} from './SituationFigure.tsx';
+import {exampleFor} from '../learn/workedExamples.ts';
 import './exam-center.css';
 
 const CIDR_REF:[string,string,string,string,string][]=[
@@ -54,7 +58,7 @@ const CIDR_REF:[string,string,string,string,string][]=[
  ['/30','255.255.255.252','0.0.0.3','4','2'],
 ];
 
-type FormatFilter='all'|'exhibit'|'multi'|'match';
+type FormatFilter='all'|'situation'|'exhibit'|'multi'|'match';
 type ExamStage='lobby'|'active'|'report';
 
 function fmtClock(sec:number):string{
@@ -78,14 +82,45 @@ function hydrateItems(snap:ActiveExamSnapshot):ExamItem[]{
   .map(it=>applyChoiceOrder(it,snap.choiceOrders[it.id]));
 }
 
+/** A similar problem, solved. Offered before answering in study mode; closed until the learner asks. */
+export function WorkedExampleCard({item}:{item:ExamItem}){
+ const e=exampleFor(item);if(!e)return null;
+ return <details className="exam-example">
+  <summary><strong>New to this? See a worked example first</strong><small>{e.title}</small></summary>
+  <div>
+   <p>{e.setup}</p>
+   {e.show&&<pre className="exam-exhibit">{e.show}</pre>}
+   <ol>{e.steps.map(s=><li key={s}>{s}</li>)}</ol>
+   <p><strong>Answer:</strong> {e.answer}</p>
+   <p className="exam-example-rule"><strong>Remember:</strong> {e.remember}</p>
+  </div>
+ </details>;
+}
+/** The right answer, why it is right, and why each other choice is wrong. The learner's own pick comes first. */
+function AnswerReview({item,resp}:{item:ExamItem;resp?:ExamResponse}){
+ const right=item.format==='single'?[item.answer!]:item.answers??[],L=(i:number)=>String.fromCharCode(65+i);
+ const picked=resp?.format==='single'?[resp.choice]:resp?.format==='multi'?resp.choices:[];
+ const wrong=(item.choices??[]).map((c,i)=>({c,i,why:item.whyNot?.[i]})).filter(x=>x.why&&!right.includes(x.i)),mine=wrong.filter(x=>picked.includes(x.i)),rest=wrong.filter(x=>!picked.includes(x.i));
+ return <>
+  {item.format==='single'&&item.choices&&item.answer!==undefined&&<p><strong>Correct answer ({L(item.answer)}):</strong> {item.choices[item.answer]}</p>}
+  {item.format==='multi'&&item.choices&&item.answers&&<p><strong>Correct answers:</strong> {item.answers.map(i=>`${L(i)}) ${item.choices![i]}`).join(' · ')}</p>}
+  {item.format==='match'&&item.pairs&&<ul>{item.pairs.map(p=><li key={p.left}><strong>{p.left}</strong> → {p.right}</li>)}</ul>}
+  <p><strong>Why:</strong> {item.explain}</p>
+  {mine.map(x=><p key={x.i} className="exam-whynot"><strong>You chose {L(x.i)}:</strong> {x.why}</p>)}
+  {rest.length>0&&<details className="exam-others"><summary>Why {mine.length?'the others are':rest.length===1?'the other one is':'the others are'} wrong</summary><ul>{rest.map(x=><li key={x.i}><strong>{L(x.i)}) {x.c}</strong><br/>{x.why}</li>)}</ul></details>}
+ </>;
+}
+
 export function ExamCenter({
  running,onRoute,
  onOpenLab,
+ onOpenSituation,
  onBack,
 }:{
  running:boolean;
  onRoute:(run:boolean,replace?:boolean)=>void;
  onOpenLab:(lab:CcnaLabItem)=>void;
+ onOpenSituation:(id:string)=>void;
  onBack:()=>void;
 }){
  const savedBoot=useMemo(()=>loadActiveExam(),[]);
@@ -127,11 +162,13 @@ export function ExamCenter({
 
  const [pendingFocus,setPendingFocus]=useState<ExamFocusHandoff|null>(null);
  function beginFocus(f:ExamFocusHandoff){
-  const rawFocused=examItemsForTopics(f.topics,12);
+  const rawFocused=f.itemIds?f.itemIds.map(examItemById).filter((x):x is ExamItem=>Boolean(x)).slice(0,f.max??20):examItemsForTopics(f.topics,f.max??12);
   if(!rawFocused.length)return;
   const seed=randomExamSeed();
   const orders=buildChoiceOrders(rawFocused,seed);
   const focused=rawFocused.map(it=>applyChoiceOrder(it,orders[it.id]));
+  for(const t of new Set(focused.map(x=>x.track)))recordSeenExamIds(t,focused.filter(x=>x.track===t).map(x=>x.id),examItemsForTrack(t).length);
+  stageRef.current='active';
   const sid=`ex-${Date.now().toString(36)}`;
   const now=Date.now();
   setSessionId(sid);
@@ -158,7 +195,7 @@ export function ExamCenter({
   setScratchText('');setPendingFocus(null);setConfirmCancel(false);setConfirmReplace(false);
  }
  useEffect(()=>{
-  const f=consumeExamFocus();if(!f?.topics.length)return;
+  const f=consumeExamFocus();if(!f||!(f.topics.length||f.itemIds?.length))return;
   if(loadActiveExam())setPendingFocus(f);else beginFocus(f);
  },[]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -208,9 +245,12 @@ export function ExamCenter({
  const track=useMemo(()=>examTrackById(trackId),[trackId]);
  const fullBank=useMemo(()=>examItemsForTrack(trackId),[trackId]);
  const seenCount=useMemo(()=>loadSeenExamIds(trackId).length,[trackId,seenTick]);
+ const missedIds=useMemo(()=>loadMissedExamIds(trackId).filter(id=>examItemById(id)),[trackId,seenTick,stage]);
+ const practiseMissed=(ids:string[],label:string)=>{const f:ExamFocusHandoff={topics:[],label,itemIds:ids};if(loadActiveExam())setPendingFocus(f);else beginFocus(f);};
  const filteredPool=useMemo(()=>{
   const base=topicQuery.trim()?searchExamBank(topicQuery,trackId):fullBank;
   if(fmtFilter==='all')return base;
+  if(fmtFilter==='situation')return base.filter(x=>Boolean(x.situation));
   if(fmtFilter==='exhibit')return base.filter(x=>Boolean(x.exhibit));
   return base.filter(x=>x.format===fmtFilter);
  },[fullBank,fmtFilter,topicQuery,trackId]);
@@ -329,6 +369,8 @@ export function ExamCenter({
  const finishExam=()=>{
   stageRef.current='report';
   const res=scoreExam(trackId,items,responses);
+  recordExamResults(items.filter(it=>revealed[it.id]||hasAnswer(it,responses[it.id])).map(it=>({trackId:it.track,id:it.id,right:!revealed[it.id]&&gradeExamItem(it,responses[it.id])})));
+  setSeenTick(t=>t+1);
   if(!focusBanner){
    const rec:ExamAttemptRecord={
     id:`ex-${Date.now().toString(36)}`,
@@ -451,9 +493,9 @@ export function ExamCenter({
 
   {stage==='lobby'&&<div className="exam-shell">
    {pendingFocus&&<section className="exam-notice" aria-label="Device practice request">
-    <strong>{pendingFocus.deviceName} · {pendingFocus.label}</strong>
-    <p>{activeSnap?'Starting this drill will discard your paused attempt. Resume it below to keep working instead.':'Start a focused practice session for this device.'}</p>
-    <button type="button" className={activeSnap?'exam-danger-btn':'primary'} onClick={()=>beginFocus(pendingFocus)}>{activeSnap?'Replace paused exam with device practice':'Start device practice'}</button>{' '}
+    <strong>{pendingFocus.deviceName?`${pendingFocus.deviceName} · `:''}{pendingFocus.label}</strong>
+    <p>{activeSnap?'Starting this drill will discard your paused attempt. Resume it below to keep working instead.':'Start a focused practice session.'}</p>
+    <button type="button" className={activeSnap?'exam-danger-btn':'primary'} onClick={()=>beginFocus(pendingFocus)}>{activeSnap?(pendingFocus.deviceName?'Replace paused exam with device practice':'Replace paused exam with this practice'):(pendingFocus.deviceName?'Start device practice':'Start practice')}</button>{' '}
     <button type="button" onClick={()=>setPendingFocus(null)}>Dismiss</button>
    </section>}
    {activeSnap&&<section className="exam-resume-banner" role="region" aria-label="Paused exam in progress">
@@ -481,6 +523,11 @@ export function ExamCenter({
     <SearchBar value={topicQuery} onChange={setTopicQuery} ariaLabel="Search exam topics and questions" placeholder="Filter exam questions by protocol, command, or domain (OSPF, BGP, EVPN, STP, IPv6, ACL, NAT)…" count={filteredPool.length} total={fullBank.length}/>
    </div>
 
+   {missedIds.length>0&&<section className="exam-missed-banner" aria-label="Practise what you missed">
+    <div><strong>{missedIds.length===1?'1 question':`${missedIds.length} questions`} to practise again in {track.code}</strong><small>These are the ones you got wrong or looked up. A question leaves this list when you answer it right.</small></div>
+    <button type="button" className="primary" onClick={()=>practiseMissed(missedIds,`Practise again · ${track.code}`)}>Practise what I missed ▸</button>
+   </section>}
+
    <section className="exam-tracks" aria-label="Certification tracks">
     {EXAM_TRACKS.map(t=>{
      const n=topicQuery.trim()?searchExamBank(topicQuery,t.id).length:examItemsForTrack(t.id).length;
@@ -490,6 +537,7 @@ export function ExamCenter({
       <div className="exam-track-head"><span className="exam-badge">{t.level} · {t.code}</span><small>{topicQuery.trim()?`${n} matching`:`${n} questions`}</small></div>
       <h2>{t.title}</h2>
       <p>{t.subtitle}</p>
+      {t.note&&<p className="exam-track-note">{t.note}</p>}
       <div className="exam-dom-chips">{t.domains.map(d=><span key={d.id}>{d.number}. {d.title} ({d.weightPct}%)</span>)}</div>
      </button>;
     })}
@@ -512,8 +560,8 @@ export function ExamCenter({
        {[10,20,40,fullBank.length].filter((v,i,a)=>v<=fullBank.length&&a.indexOf(v)===i).map(n=><button key={n} type="button" className={count===n?'is-on':''} onClick={()=>setCount(n)}>{n===fullBank.length?`Full Bank (${n})`:`${n} Questions`}</button>)}
       </div>
       <div className="exam-seg" role="group" aria-label="Question format filter">
-       {([['all','All formats'],['exhibit','CLI Exhibits'],['multi','Choose Two'],['match','Drag & Drop']] as [FormatFilter,string][]).map(([k,lbl])=>{
-        const avail=k==='all'?fullBank.length:k==='exhibit'?fullBank.filter(x=>x.exhibit).length:fullBank.filter(x=>x.format===k).length;
+       {([['all','All formats'],['situation','With a situation'],['exhibit','CLI Exhibits'],['multi','Choose Two'],['match','Drag & Drop']] as [FormatFilter,string][]).map(([k,lbl])=>{
+        const avail=k==='all'?fullBank.length:k==='situation'?fullBank.filter(x=>x.situation).length:k==='exhibit'?fullBank.filter(x=>x.exhibit).length:fullBank.filter(x=>x.format===k).length;
         return <button key={k} type="button" disabled={!avail} className={fmtFilter===k?'is-on':''} onClick={()=>setFmtFilter(k)}>{lbl} ({avail})</button>;
        })}
       </div>
@@ -564,7 +612,7 @@ export function ExamCenter({
 
   {stage==='active'&&active&&<>
    {focusBanner&&<div className="exam-focus-banner" role="status">
-    <span><strong>Focused from Network Builder:</strong> {focusBanner.deviceName?`${focusBanner.deviceName} · `:''}{focusBanner.label} ({items.length} matching questions)</span>
+    <span><strong>{focusBanner.itemIds?'Practice again:':'Focused practice:'}</strong> {focusBanner.deviceName?`${focusBanner.deviceName} · `:''}{focusBanner.label} ({items.length} {items.length===1?'question':'questions'})</span>
     <button type="button" onClick={pauseToLobby}>← Exam Home</button>
    </div>}
    {scratchOpen&&<section className="exam-scratch" aria-label="Subnetting and Wildcard Scratchpad">
@@ -594,9 +642,13 @@ export function ExamCenter({
      })}
     </nav>}
 
+    {active.situation&&<SituationCard id={active.situation}/>}
+
     <p className="exam-prompt">{active.q}</p>
 
     {active.exhibit&&<pre className="exam-exhibit" aria-label="CLI output exhibit">{active.exhibit}</pre>}
+
+    {mode==='study'&&!isChecked&&<WorkedExampleCard item={active}/>}
 
     {active.format==='single'&&active.choices&&<div className="exam-choices" role="radiogroup" aria-label="Answer choices">
      {active.choices.map((c,i)=>{
@@ -649,11 +701,9 @@ export function ExamCenter({
 
     {mode==='study'&&isChecked&&<div className={`exam-feedback ${isRight||revealed[active.id]?'ok':'bad'}`} role="status">
      <p className="exam-verdict">{revealed[active.id]?'Answer revealed — study why it works:':isRight?'✓ Correct!':'✕ Not quite — review the exact reasoning:'}</p>
-     {active.format==='single'&&active.choices&&active.answer!==undefined&&<p><strong>Correct answer ({String.fromCharCode(65+active.answer)}):</strong> {active.choices[active.answer]}</p>}
-     {active.format==='multi'&&active.choices&&active.answers&&<p><strong>Correct answers:</strong> {active.answers.map(i=>`${String.fromCharCode(65+i)}) ${active.choices![i]}`).join(' · ')}</p>}
-     {active.format==='match'&&active.pairs&&<ul>{active.pairs.map(p=><li key={p.left}><strong>{p.left}</strong> → {p.right}</li>)}</ul>}
-     <p><strong>Why:</strong> {active.explain}</p>
+     <AnswerReview item={active} resp={revealed[active.id]?undefined:activeResp}/>
      {active.verifyCmd&&<p><strong>Verify CLI:</strong> <code>{active.verifyCmd}</code></p>}
+     {active.situation&&<div className="exam-lab-cta"><button type="button" onClick={()=>{pauseActiveExam();onOpenSituation(active.situation!);}}>Open this network and try it (your exam stays paused) ▸</button></div>}
      {active.labLink&&<div className="exam-lab-cta"><button type="button" onClick={()=>{pauseActiveExam();onOpenLab(active.labLink!);}}>Practice this in Live Lab (Exam stays paused): {active.labLink.label} ▸</button></div>}
     </div>}
 
@@ -702,7 +752,8 @@ export function ExamCenter({
      <p>{report.correct} of {report.total} correct ({report.pct}%) · Target passing score: {report.passScaled} / 1000 <small>(original simulator practice, not an official vendor score)</small></p>
     </div>
     <div className="exam-score-btns">
-     <button type="button" className="primary" onClick={startExamNow}>Take Fresh Randomized Shuffle ↻</button>
+     {report.missed.length>0&&<button type="button" className="primary" onClick={()=>practiseMissed(report.missed.map(m=>m.id),'Questions from your last session')}>Practise {report.missed.length===1?'this one':`these ${report.missed.length}`} again ▸</button>}
+     <button type="button" className={report.missed.length?undefined:'primary'} onClick={startExamNow}>Take Fresh Randomized Shuffle ↻</button>
      <button type="button" onClick={()=>withViewTransition(()=>{setFocusBanner(null);setStage('lobby');},{kind:'screen'})}>← Exam Home / Switch Track</button>
     </div>
    </section>
@@ -720,13 +771,12 @@ export function ExamCenter({
    {report.missed.length>0&&<section className="exam-missed" aria-label="Missed questions review">
     <h3>Review Missed Questions ({report.missed.length})</h3>
     {report.missed.map(m=><article key={m.id} className="exam-missed-card">
+     {m.situation&&<SituationCard id={m.situation}/>}
      <h4>{m.q}</h4>
      {m.exhibit&&<pre className="exam-exhibit">{m.exhibit}</pre>}
-     {m.format==='single'&&m.choices&&m.answer!==undefined&&<p><strong>Correct answer ({String.fromCharCode(65+m.answer)}):</strong> {m.choices[m.answer]}</p>}
-     {m.format==='multi'&&m.choices&&m.answers&&<p><strong>Correct answers:</strong> {m.answers.map(i=>`${String.fromCharCode(65+i)}) ${m.choices![i]}`).join(' · ')}</p>}
-     {m.format==='match'&&m.pairs&&<ul>{m.pairs.map(p=><li key={p.left}><strong>{p.left}</strong> → {p.right}</li>)}</ul>}
-     <p><strong>Why:</strong> {m.explain}</p>
+     <AnswerReview item={m} resp={responses[m.id]}/>
      <p className="exam-missed-tip"><strong>Fast dissection tip:</strong> {m.tips.speedRule}</p>
+     {m.situation&&<button type="button" onClick={()=>onOpenSituation(m.situation!)}>Open this network and try it ▸</button>}
      {m.labLink&&<button type="button" onClick={()=>onOpenLab(m.labLink!)}>Practice in Live Lab: {m.labLink.label} ▸</button>}
     </article>)}
    </section>}

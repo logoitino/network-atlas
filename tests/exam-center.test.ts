@@ -63,13 +63,13 @@ test('all 5 certification tracks (CCNA 200-301, CCNP ENCOR/ENARSI, Arista ACE-A 
    }
   }
  }
- // Verify expanded track counts: 120 CCNA + 65 ENCOR + 55 ENARSI + 40 Arista ACE-A + 40 Arista ACE-P = 320 original items
- assert.equal(examItemsForTrack('ccna-200-301').length,120);
- assert.equal(examItemsForTrack('ccnp-encor-350-401').length,65);
- assert.equal(examItemsForTrack('ccnp-enarsi-300-410').length,55);
- assert.equal(examItemsForTrack('arista-ace-a').length,40);
- assert.equal(examItemsForTrack('arista-ace-p').length,40);
- assert.equal(ALL_EXAM_ITEMS.length,320);
+ // Verify expanded track counts: 132 CCNA + 88 ENCOR + 74 ENARSI + 54 Arista ACE-A + 51 Arista ACE-P = 399 original items
+ assert.equal(examItemsForTrack('ccna-200-301').length,132);
+ assert.equal(examItemsForTrack('ccnp-encor-350-401').length,88);
+ assert.equal(examItemsForTrack('ccnp-enarsi-300-410').length,74);
+ assert.equal(examItemsForTrack('arista-ace-a').length,54);
+ assert.equal(examItemsForTrack('arista-ace-p').length,51);
+ assert.equal(ALL_EXAM_ITEMS.length,399);
  assert.ok(examItemsForTrack('ccna-200-301').filter(x=>x.exhibit).length>=10,'CCNA has >=10 CLI exhibits');
 });
 

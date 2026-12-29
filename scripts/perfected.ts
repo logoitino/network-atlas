@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {make,type Device} from '../src/board.ts';
 import {ROTATION,groupForDate,type RotationSlot} from '../src/deviceRotation.ts';
+import {EXERCISES} from '../src/exercises/index.ts';
 import {EXAM_TRACKS,examItemsForTrack} from '../src/learn/examCenter.ts';
 import {OPTIC_MODULES,OPTIC_TYPES} from '../src/opticsCatalog.ts';
 import {MODULE_BAYS,MODULE_CARDS,panelSpec} from '../src/panels.ts';
@@ -16,7 +17,10 @@ export const CHECKS={
  device:['truth','faceplate','model3d','interaction','names','proof'],
  modules:['scope','facts','fit','works','old-saves','proof'],
  optics:['scope','facts','fit','works','proof'],
- exam:['blueprint','existing','coverage','original','blind-check','proof'],
+ exam:['blueprint','existing','coverage','original','situations','no-giveaway','blind-check','proof'],
+ exercise:['story','truth','works','help','check-yourself','keyboard-phone','proof'],
+ lessons:['truth','works','next-step','keyboard-phone','proof'],
+ 'new-track':['blueprint','coverage','original','situations','no-giveaway','blind-check','proof'],
  'exam-center':['timed','study','scoring','review','resume','keyboard-phone','proof'],
 } as const;
 export type UnitKind=keyof typeof CHECKS;
@@ -31,6 +35,7 @@ const writeLedger=(l:Ledger)=>writeFileSync(LEDGER,JSON.stringify({about:'Writte
 /** The units one slot works on. */
 export function unitsOf(s:RotationSlot):string[]{
  if(s.kind==='exam')return [s.track==='exam-center'?'exam-center:all':`exam:${s.track}`];
+ if(s.kind==='learning')return [...s.units];
  // a module added on a module day is part of its host's unit
  if(s.kind==='modules')return [...s.hosts.map(h=>`modules:${h}`),...s.speedsG.map(g=>`optics:${g}`)];
  return s.devices.map(d=>`device:${d}`);
@@ -38,7 +43,8 @@ export function unitsOf(s:RotationSlot):string[]{
 export const ALL_UNITS=():string[]=>ROTATION.flatMap(unitsOf);
 export const unitKind=(u:string)=>u.split(':')[0] as UnitKind;
 
-const EXAM_CENTER_FILES=['src/ui/ExamCenter.tsx','src/ui/ExamQuickCard.tsx','src/ui/exam-center.css','src/learn/examState.ts'];
+const EXAM_CENTER_FILES=['src/ui/ExamCenter.tsx','src/ui/ExamQuickCard.tsx','src/ui/SituationFigure.tsx','src/ui/exam-center.css','src/learn/examState.ts'];
+const LESSON_FILES:Record<string,string[]>={'day-one':['src/learn/dayOne.ts'],builds:['src/learn/howtos.ts','src/learn/howto.ts'],'protocol-lab':['src/learn/protocolLab.ts'],academy:['src/learn/academy.ts'],drills:['src/learn/drills.ts'],arcade:['src/learn/memoryArcade.ts']};
 /** What the learner is told about a device: spec, and both faces' ports and parts. Positions are left out, so a drawing tweak elsewhere reopens nothing. */
 function deviceFacts(key:string):unknown{
  const kind=Object.entries(applianceModels).find(([,l])=>l.some(m=>m.key===key))?.[0] as Device['kind']|undefined,ref=Object.hasOwn(references,key);
@@ -52,6 +58,9 @@ export function fingerprint(unit:string):string{
  if(kind==='device')facts=deviceFacts(id);
  else if(kind==='modules')facts=(MODULE_BAYS[id]??[]).map(b=>[b.bay,b.def,b.options.map(p=>[p,MODULE_CARDS[p],SPECS[p.toLowerCase()]])]);
  else if(kind==='optics')facts=Object.values(OPTIC_TYPES).filter(t=>t.speedG===Number(id)).map(t=>[t,OPTIC_MODULES.filter(m=>m.type===t.id)]);
+ else if(kind==='exercise'){const e=EXERCISES.find(x=>x.id===id)!;facts=[e,e.setup()];}
+ else if(kind==='lessons')facts=LESSON_FILES[id].map(f=>readFileSync(new URL(`../${f}`,import.meta.url),'utf8'));
+ else if(kind==='new-track')facts=EXAM_TRACKS.filter(t=>t.id===('ccna-200-301-v2' as never)).map(t=>[t,examItemsForTrack(t.id)]);
  else if(kind==='exam')facts=[EXAM_TRACKS.find(t=>t.id===id),examItemsForTrack(id as never)];
  else facts=EXAM_CENTER_FILES.map(f=>readFileSync(new URL(`../${f}`,import.meta.url),'utf8'));
  return createHash('sha256').update(JSON.stringify(facts,(_,v)=>typeof v==='function'?String(v):v)).digest('hex').slice(0,16);

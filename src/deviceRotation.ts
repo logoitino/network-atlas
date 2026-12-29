@@ -1,5 +1,5 @@
-/* Daily quality rotation (Ian, 2026-12-17; module and exam slots added 2026-12-24): one slot is improved per day and the list cycles.
-   Device slots come first (every catalog device is in exactly one), then module slots, then the exam section. The group is derived from the date, so a scheduled run needs no saved cursor and two runs
+/* Daily quality rotation (Ian, 2026-12-17; module and exam slots added 2026-12-24, learning slots 2026-12-29): one slot is improved per day and the list cycles.
+   Device slots come first (every catalog device is in exactly one), then module slots, the exam section, and the learning section. The group is derived from the date, so a scheduled run needs no saved cursor and two runs
    on the same day pick the same group. Adding a device to src/specs without assigning it here fails tests/device-rotation.test.ts. */
 
 import type {ExamTrackId} from './learn/examCenter.ts';
@@ -9,7 +9,9 @@ export type DeviceGroup={id:string;title:string;devices:readonly string[]};
 export type ModuleSlot=DeviceGroup&{kind:'modules';/** devices whose bays take the modules */hosts:readonly string[];/** pluggable optics by line rate, in Gb/s */speedsG:readonly number[]};
 /** Exam day: one certification track, or the Exam Center itself. */
 export type ExamSlot=DeviceGroup&{kind:'exam';track:ExamTrackId|'exam-center'};
-export type RotationSlot=(DeviceGroup&{kind:'devices'})|ModuleSlot|ExamSlot;
+/** Learning day: the exercises and lessons themselves, not the devices in them. `units` are entries of docs/PERFECTED.json. */
+export type LearnSlot=DeviceGroup&{kind:'learning';units:readonly string[]};
+export type RotationSlot=(DeviceGroup&{kind:'devices'})|ModuleSlot|ExamSlot|LearnSlot;
 
 /** Day 1 of the cycle, America/Denver. */
 export const ROTATION_START='2026-12-18';
@@ -48,8 +50,20 @@ export const EXAM_SLOTS:readonly ExamSlot[]=[
  {kind:'exam',id:'exam-center',title:'Exam Center: timer, scoring, review, pause and resume, phone layout',devices:[],track:'exam-center'},
 ];
 
+const ex=(ids:string)=>ids.split(' ').map(i=>`exercise:${i}`);
+/** Learning days (Ian, 2026-12-29: "continue to perfecting the learning environment"). The checklist is in docs/LEARNING-PLAN.md. */
+export const LEARN_SLOTS:readonly LearnSlot[]=[
+ {kind:'learning',id:'learn-first-steps',title:'Exercises: first steps, services, racking and cabling',devices:[],units:ex('meet-your-switch first-boot mgmt-address secure-ssh switch-basics name-things time-and-logs web-page seven-layers rack-and-stack cable-small-office optics-101 patch-panel-cabling')},
+ {kind:'learning',id:'learn-switching-routing',title:'Exercises: switching and first routing',devices:[],units:ex('vlans-access trunk-native stp-root-portfast etherchannel-lacp vtp-basics mst-vlan-loadbalance iosxe-vxlan-evpn router-on-a-stick l3-switch-svi static-routes rip-v2 eigrp-basics ppp-chap')},
+ {kind:'learning',id:'learn-advanced-routing',title:'Exercises: advanced routing and WAN',devices:[],units:ex('ospf-single-area ebgp-peering hsrp-tracking ospf-multi-area eigrp-summary-variance ipv6-ospfv3-dualstack isis-sp-core bgp-te-rr vrf-lite-segmentation vrf-mpls-l3vpn multicast-pim-igmp dual-isp-campus wan-5g-bfd-failover pppoe-dialer')},
+ {kind:'learning',id:'learn-services-security',title:'Exercises: services and security',devices:[],units:ex('dhcp-relay ipv6-slaac dai-arp-security nat-pat acl-extended port-security dhcp-snooping load-balancer-vip ipsec-gre-vpn gre-over-ipsec-ospf firewall-zones ise-dot1x-nac wlc-wpa3-enterprise')},
+ {kind:'learning',id:'learn-troubleshooting-dc',title:'Exercises: troubleshooting, traffic and data center',devices:[],units:ex('ts-trunk-vlans ts-host-gateway ts-fiber-down traffic-bottleneck traffic-voice qos-voice ccie-ei-capstone orv3-sled-install dc-rack-power dc-orv3-rack dc-rsw-bringup vxlan-evpn-leaf-spine dc-ecmp-plane-failure dc-fboss-dark-optic')},
+ {kind:'learning',id:'learn-lessons',title:'Lessons: Day one, build guides, Protocol Lab, Academy, drills, Memory Arcade',devices:[],units:['lessons:day-one','lessons:builds','lessons:protocol-lab','lessons:academy','lessons:drills','lessons:arcade']},
+ {kind:'learning',id:'learn-ccna-v2',title:'New exam track: CCNA v2.0, live before Cisco starts it on February 3, 2027',devices:[],units:['new-track:ccna-v2.0']},
+];
+
 /** The whole cycle in order. Append new slots at the end: inserting one changes what every later date means. */
-export const ROTATION:readonly RotationSlot[]=[...DEVICE_GROUPS.map(g=>({...g,kind:'devices' as const})),...MODULE_SLOTS,...EXAM_SLOTS];
+export const ROTATION:readonly RotationSlot[]=[...DEVICE_GROUPS.map(g=>({...g,kind:'devices' as const})),...MODULE_SLOTS,...EXAM_SLOTS,...LEARN_SLOTS];
 
 const DAY=86_400_000;
 const dayNumber=(isoDate:string)=>{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);if(!m)throw new Error(`Expected YYYY-MM-DD, got ${isoDate}`);return Date.UTC(+m[1],+m[2]-1,+m[3])/DAY;};

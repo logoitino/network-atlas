@@ -75,7 +75,7 @@ export const isRouterDev=(d:Device)=>d.kind==='router'||d.kind==='firewall'||(d.
 export const pk=(id:string,p:string)=>id+'|'+p;
 export const MAX_PATHS=4;
 /** BGP maximum-paths: configured value, else 64 on fabric switches (Spectrum/Nexus/Arista/FBOSS fabrics run wide ECMP), else 4. */
-export const bgpMaxPaths=(d:Device)=>(d.net?.bgp as {maxPaths?:number}|undefined)?.maxPaths??(d.kind==='switch'?64:MAX_PATHS);
+export const bgpMaxPaths=(d:Device)=>(d.net?.bgp as {maxPaths?:number}|undefined)?.maxPaths??(d.modelKey?.startsWith('arista-')?1 /* EOS 4.37 manual: the default is one route */:d.kind==='switch'?64:MAX_PATHS);
 const mergeHops=(a:Adj[],b:Adj[])=>{const m=[...a];for(const x of b)if(!m.some(y=>y.nbr.key===x.nbr.key))m.push(x);return m.sort((x,y)=>ip2n(x.nbr.ip!)-ip2n(y.nbr.ip!)).slice(0,MAX_PATHS);};
 
 export type Ep={dev:Device;port:string};
@@ -1111,6 +1111,11 @@ function ospfExternals(c:Ctx,routers:Device[],pre:Map<string,RouteEntry[]>,spf:M
   const l:RouteEntry[]=[];const extAd=cliFlavor(d)==='junos'?150:110;for(const [k,b] of best){const [p,m]=k.split('/');for(const h of b.hops)l.push({code:b.type===1?'O E1':'O E2',prefix:p,mask:m,nextHop:h.nbr.ip,iface:h.me.name,ad:extAd,metric:b.m});}
   if(l.length)out.set(d.id,l);void devById;}
  return out;}
+/** Hello/dead seconds this end sends; dead follows Hello x 4 until it is set by hand. */
+export const ospfHelloDead=(i:L3If):[number,number]=>{const x=ifCfgOf(i) as {ospfHello?:number;ospfDead?:number}|undefined,h=x?.ospfHello??10;return [h,x?.ospfDead??h*4];};
+const ospfTimers=(i:L3If)=>ospfHelloDead(i).join('/');
+/** What a router calls an area: both ends of a link must agree. `no-summary` is the ABR's own business and is not compared. */
+const areaKind=(d:Device,area:number)=>{const a=d.net?.ospf?.areas?.[String(area)];return a?.nssa?'nssa':a?.stub?'stub':'';};
 type RouteHit={vpn?:Ctx['vpn'];bgpTable?:Ctx['bgpTable'];rip?:Ctx['rip'];eigrp?:Ctx['eigrp'];rid:Map<string,string>;adj:Map<string,Adj[]>;rib:Map<string,RouteEntry[]>;ribOverflow:Ctx['ribOverflow'];bgpUp:Map<string,string[]>;bgpInfo:Ctx['bgpInfo']};
 const ROUTE_MEMO=new Map<string,RouteHit>();
 /** Incremental topology switch (property tests compare it against full rebuilds). */
@@ -1138,7 +1143,8 @@ function buildRouting(c:Ctx){
  for(const d of (hit?[]:routers))c.rid.set(d.id,routerId(d,c.ifs.get(d.id)!));
  const prio=(i:L3If)=>i.dev.net?.ifaces?.[i.port??'']?.ospfPriority??1;
  const mtuOf=(x:L3If)=>{const v=/^Vlan(\d+)$/i.exec(x.name)?.[1];return (v?(x.dev.net?.svis?.[v] as {mtu?:number}|undefined)?.mtu:x.port?(x.dev.net?.ifaces?.[x.port] as {mtu?:number}|undefined)?.mtu:undefined)??1500;};
- const compatible=(i:L3If,me:{i:L3If;area:number},k:string)=>{const o=oif.get(k);return !!o&&o.i.dev!==i.dev&&mtuOf(o.i)===mtuOf(i)&&!isPassive(o.i.dev,o.i)&&o.area===me.area&&o.i.mask===i.mask&&sameNet(o.i.ip!,i.ip!,i.mask!)&&!!hears.get(k)?.has(i.key);};
+ /* RFC 2328 10.5: a Hello is ignored when its Hello or dead interval, or its stub-area flag, differs (v80: the CLI took these settings, the engine did not) */
+ const compatible=(i:L3If,me:{i:L3If;area:number},k:string)=>{const o=oif.get(k);return !!o&&ospfTimers(o.i)===ospfTimers(i)&&areaKind(o.i.dev,o.area)===areaKind(i.dev,me.area)&&o.i.dev!==i.dev&&mtuOf(o.i)===mtuOf(i)&&!isPassive(o.i.dev,o.i)&&o.area===me.area&&o.i.mask===i.mask&&sameNet(o.i.ip!,i.ip!,i.mask!)&&!!hears.get(k)?.has(i.key);};
  for(const d of (hit?[]:routers)){
   const adj:Adj[]=[];
   for(const i of c.ifs.get(d.id)!){const me=oif.get(i.key);if(!me||isPassive(d,i))continue;
@@ -1152,6 +1158,9 @@ function buildRouting(c:Ctx){
    for(const n of nbrs){if(lost(d.id,n.dev.id,4))continue; /* CPU overload: every hello of the dead interval missed */const mr=role(i),nr=role(n);adj.push({me:i,nbr:n,area:me.area,state:p2p||mr!=='DROTHER'||nr!=='DROTHER'?'FULL':'2WAY',role:ospfP2pCfg(i)?'-':nr /* a point-to-point interface lists no DR role, even when its neighbour runs broadcast (B5) */,myRole:mr,dr:dr?.ip??'0.0.0.0',bdr:bdr?.ip??'0.0.0.0',priority:prio(n)});}}
   c.adj.set(d.id,adj.sort((x,y)=>ip2n(x.nbr.ip!)-ip2n(y.nbr.ip!)));
  }
+ /* stub areas: an internal router gets a default route from its ABR; it hears no external routes, and with `no-summary` on the ABR no other area's either */
+ const stubOf=(d:Device):number|undefined=>{const as=[...new Set((oifByDev.get(d.id)??[]).map(x=>x.area))];return as.length===1&&as[0]!==0&&areaKind(d,as[0])==='stub'?as[0]:undefined;};
+ const isAbr=(id:string,area:number)=>{const as=new Set((oifByDev.get(id)??[]).map(x=>x.area));return as.size>1&&as.has(area);};
  const spfOf=new Map<string,{dist:Map<string,number>;first:Map<string,Adj[]>}>();const ospfRoutes=new Map<string,RouteEntry[]>(),oifByDev=new Map<string,{i:L3If;area:number}[]>();for(const x of oif.values()){const l=oifByDev.get(x.i.dev.id)??[];l.push(x);oifByDev.set(x.i.dev.id,l);}
  const devById=new Map(c.b.devices.map(d=>[d.id,d] as [string,Device]));
  for(const s of (hit?[]:routers)){
@@ -1180,11 +1189,16 @@ function buildRouting(c:Ctx){
     if(!myAreas.has(area)){const hitRg=abrRangesFor(area).find(rg=>sameNet(pfx,rg.prefix,rg.mask)&&maskLen(rg.mask)<=maskLen(mk));if(hitRg){pfx=hitRg.prefix;msk=hitRg.mask;}}
     const k=pfx+'/'+msk;if(own.includes(k))continue;const m=dd+ospfCostOf(i),prev=best.get(k);
     if(!prev||m<prev.metric)best.set(k,{prefix:pfx,mask:msk,metric:m,hops:[...fhs],...(myAreas.has(area)?{}:{ia:true})});else if(m===prev.metric)prev.hops=mergeHops(prev.hops,fhs);}}
+  const stub=stubOf(s),abrs=stub===undefined?[]:[...dist.keys()].filter(t=>t!==s.id&&isAbr(t,stub));
+  if(abrs.length){
+   if(abrs.every(t=>devById.get(t)?.net?.ospf?.areas?.[String(stub)]?.noSummary))for(const [k,r] of best)if(r.ia)best.delete(k);
+   for(const t of abrs){const m=dist.get(t)!+1,prev=best.get('0.0.0.0/0.0.0.0');if(!prev||m<prev.metric)best.set('0.0.0.0/0.0.0.0',{prefix:'0.0.0.0',mask:'0.0.0.0',metric:m,hops:[...first.get(t)!],ia:true});else if(m===prev.metric)prev.hops=mergeHops(prev.hops,first.get(t)!);}
+  }
   // default-information originate: an ASBR with a default route (or `always`) advertises 0.0.0.0/0 into OSPF.
-  for(const [t,dd] of dist){if(t===s.id)continue;const td=devById.get(t);const o=td?.net?.ospf;if(!o?.defaultOriginate)continue;const hasDef=o.defaultOriginate==='always'||(td!.net!.routes??[]).some(r=>r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0');if(!hasDef||s.net?.ospf?.defaultOriginate&&(s.net.routes??[]).some(r=>r.prefix==='0.0.0.0'))continue;
+  if(!abrs.length)for(const [t,dd] of dist){if(t===s.id)continue;const td=devById.get(t);const o=td?.net?.ospf;if(!o?.defaultOriginate)continue;const hasDef=o.defaultOriginate==='always'||(td!.net!.routes??[]).some(r=>r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0');if(!hasDef||s.net?.ospf?.defaultOriginate&&(s.net.routes??[]).some(r=>r.prefix==='0.0.0.0'))continue;
    const m=dd+1,prev=best.get('0.0.0.0/0.0.0.0');if(!prev||m<prev.metric)best.set('0.0.0.0/0.0.0.0',{prefix:'0.0.0.0',mask:'0.0.0.0',metric:m,hops:[...first.get(t)!]});else if(m===prev.metric)prev.hops=mergeHops(prev.hops,first.get(t)!);}
   const ospfAd=cliFlavor(s)==='junos'?10:110;
-  ospfRoutes.set(s.id,[...best.values()].flatMap(r=>r.hops.map(h=>({code:'O' as const,...(r.ia?{ia:true}:{}),prefix:r.prefix,mask:r.mask,nextHop:h.nbr.ip,iface:h.me.name,ad:r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'&&cliFlavor(s)==='junos'?150:ospfAd,metric:r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'?1:r.metric})))); /* external type-2 default: metric 1 (E2), path cost only breaks ties */
+  ospfRoutes.set(s.id,[...best.values()].flatMap(r=>r.hops.map(h=>({code:'O' as const,...(r.ia?{ia:true}:{}),prefix:r.prefix,mask:r.mask,nextHop:h.nbr.ip,iface:h.me.name,ad:r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'&&cliFlavor(s)==='junos'?150:ospfAd,metric:r.prefix==='0.0.0.0'&&r.mask==='0.0.0.0'&&!r.ia?1:r.metric})))); /* external type-2 default: metric 1 (E2), path cost only breaks ties */
  }
  const connected=(d:Device)=>{const r:RouteEntry[]=[];for(const i of c.ifs.get(d.id)!){if(!i.ip||!i.mask||!i.up||i.vip||i.vrf)continue; /* VRF interfaces live in their own table */r.push({code:'C',prefix:netOf(i.ip,i.mask),mask:i.mask,iface:i.name,ad:0,metric:0});if(i.mask!=='255.255.255.255')r.push({code:'L',prefix:i.ip,mask:'255.255.255.255',iface:i.name,ad:0,metric:0});}return r;};
  const viaIf=(list:RouteEntry[],nh:string)=>{let best:RouteEntry|undefined;for(const r of list)if(r.code!=='L'&&sameNet(nh,r.prefix,r.mask)&&(!best||maskLen(r.mask)>maskLen(best.mask)))best=r;return best?.iface;};
@@ -1239,7 +1253,7 @@ function buildRouting(c:Ctx){
    c.isis=isisRes;
    for(const [id,l] of isisRes.routes){const cur=pre.get(id);if(cur)cur.push(...l);}
   }
-  for(const [id,l] of ospfExternals(c,routers,pre,spfOf,devById)){const cur=pre.get(id);if(cur)cur.push(...l);}}
+  for(const [id,l] of ospfExternals(c,routers.filter(d=>stubOf(d)===undefined),pre,spfOf,devById)){const cur=pre.get(id);if(cur)cur.push(...l);}}
  // ---- VRF tables, LDP and the per-VRF BGP speakers (l3vpn.ts) ----
  const VRFX=(d:Device)=>Object.keys(vrfsOf(d)).length>0||Object.values(d.net?.ifaces??{}).some(f=>(f as {mpls?:boolean;vrf?:string}).mpls||(f as {vrf?:string}).vrf)||Object.values(d.net?.svis??{}).some(f=>(f as {vrf?:string}).vrf)||Object.values(d.net?.loopbacks??{}).some(f=>(f as {vrf?:string}).vrf)||(d.net?.routes??[]).some(r=>(r as {vrf?:string}).vrf);
  const vpnOn=!hit&&routers.some(VRFX);

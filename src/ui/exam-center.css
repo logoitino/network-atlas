@@ -177,3 +177,46 @@
 .exam-quick-fb.ok{background:#f0fdf4;border:1px solid #86efac}.exam-quick-fb.bad{background:#fef2f2;border:1px solid #fca5a5}
 .exam-quick-fb p{margin:0}.exam-quick-fb code{padding:1px 4px;border-radius:4px;background:#e6eef2;font:11px ui-monospace,SFMono-Regular,monospace}
 .exam-quick-acts{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end}
+
+/* v80: the situation of a question, a worked example, reasons per choice, and what to practise again */
+.exam-sit{padding:14px 16px;border:1px solid #cfe0ea;border-radius:11px;background:#f6fafd;display:grid;gap:8px}
+.exam-sit h3{margin:0;font-size:15px;font-weight:650;color:#14232b}
+.exam-sit p{margin:0;font-size:13.5px;line-height:1.55;color:#24363f;max-width:74ch}
+.exam-sit ul{margin:0;padding-left:18px;display:grid;gap:3px;font-size:13px;color:#33454f}
+.exam-sit-fig{display:block;width:100%;height:auto;margin:2px auto}
+.exam-sit-fig line{stroke:#5b6b73;stroke-width:2}
+.exam-sit-fig line.fiber{stroke:#0e7a9b;stroke-width:3}
+.exam-sit-fig rect{stroke-width:1.5}
+.exam-sit-fig text{font:11px system-ui,-apple-system,Inter,sans-serif;fill:#3b4d56;paint-order:stroke;stroke:#f6fafd;stroke-width:3px}
+.exam-sit-fig text.n{font-size:13px;font-weight:650;fill:#14232b;stroke:none}
+.exam-sit-fig text.s{font-size:11px;fill:#4a5d66;stroke:none}
+.exam-sit.is-compact{padding:7px 9px;gap:4px;border-radius:7px}
+.exam-sit.is-compact h3{font-size:12px}.exam-sit.is-compact p,.exam-sit.is-compact ul{font-size:11px;line-height:1.4}
+
+.exam-example{border:1px solid #d9d3ee;border-radius:10px;background:#faf8ff}
+.exam-example summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:9px 13px;cursor:pointer;font-size:13px;color:#3f2f73}
+.exam-example summary small{color:#5d5478;font-size:12px}
+.exam-example summary:focus-visible,.exam-others summary:focus-visible{outline:2px solid #2563eb;outline-offset:2px;border-radius:8px}
+.exam-example>div{padding:0 13px 12px;display:grid;gap:8px;font-size:13px;line-height:1.55;color:#24363f}
+.exam-example p,.exam-example ol{margin:0}
+.exam-example ol{padding-left:20px;display:grid;gap:5px}
+.exam-example-rule{padding:7px 10px;border-radius:8px;background:#f0ebfd}
+
+.exam-feedback ul{padding-left:18px}
+.exam-whynot{padding:7px 10px;border-radius:8px;background:#fff;border:1px solid #fca5a5}
+.exam-others summary{cursor:pointer;font-weight:600}
+.exam-others ul{margin-top:6px;padding-left:18px;display:grid;gap:6px}
+.exam-missed-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-radius:12px;background:#fff;border:1px solid #f3c77a;border-left:5px solid #f59e0b}
+.exam-missed-banner>div{display:grid;gap:2px}
+.exam-missed-banner small{font-size:12px;color:#4a5d66}
+.exam-track-card p.exam-track-note{padding:6px 9px;border-radius:7px;background:#fff8e8;color:#6b4708;font-size:12px}
+.exam-missed-card .exam-sit{background:#fff}
+@media (max-width:640px){
+ .exam-stage,.exam-shell{width:calc(100% - 20px)}
+ .exam-q-card{padding:13px}
+ .exam-sit{padding:11px 12px}
+ .exam-center .exam-choice,.exam-example summary{min-height:44px!important}
+}
+/* after answering, the choices are reading matter: do not fade them like buttons that cannot be used */
+.exam-center .exam-choice:disabled{opacity:.82;cursor:default}
+.exam-center .exam-choice.ok:disabled,.exam-center .exam-choice.bad:disabled{opacity:1}

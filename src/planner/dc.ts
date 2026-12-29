@@ -228,6 +228,8 @@ export function planDataCenter(req:PlanRequest):Draft&{extra:(b:import('../board
  const pduRacks=k.b.racks.filter(rk=>(rk as {standard?:string}).standard!=='orv3');
  let pduN=0;for(const rk of pduRacks)pduN+=k.powerRack(rk.id).length;
  if(pduN)k.item('Rack PDU (A/B feed)','power',{modelKey:'pdu-0u-ap8868'},pduN,'Two per 19-inch rack, one per feed: every dual-PSU device takes a cord from each, so losing a feed loses nothing.');
+ /* EOS uses one BGP path unless told otherwise, so an Arista switch with several fabric neighbors needs `maximum-paths` for the equal-cost paths this plan promises */
+ for(const d of k.b.devices)if(d.modelKey?.startsWith('arista-')){const bg=d.net?.bgp as {neighbors:unknown[];maxPaths?:number}|undefined;if(bg&&bg.neighbors.length>1)bg.maxPaths=bg.neighbors.length;}
  k.finishPower();
 
  // ---------------- BOM

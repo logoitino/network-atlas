@@ -1,7 +1,7 @@
 /* Shared pure-TypeScript search & ranking engine across all Network Atlas screens:
    Guided Exercises (67), CCIE EI 16-technology track, Day-One Guided Lessons (12), Learning Path chapters,
    Built-in Lab Topologies, Protocol Labs (16), Troubleshooting Academy tickets, Career Path levels,
-   Skill Drill decks, Certification Exam Center (320 items), How-To guides, Missions, and Field Handbook. */
+   Skill Drill decks, Certification Exam Center, How-To guides, Missions, and Field Handbook. */
 import type {Exercise} from './exercises/types.ts';
 import {EXERCISES} from './exercises/index.ts';
 import {CCIE_EI_TECHNOLOGIES,type CcieTechItem} from './exercises/ccieTrack.ts';
@@ -248,7 +248,7 @@ export function globalLearningPaletteItems(H:GlobalPaletteHandlers){
   {id:'ws-plans',group:'Go to',label:'Plans — blueprint takeoff & cabling',hint:'workspace',run:()=>H.goWorkspace('plans')},
   {id:'ws-dc',group:'Go to',label:'Data Center — racks, power, cooling & optics',hint:'workspace',run:()=>H.goWorkspace('datacenter')},
   {id:'ws-studio',group:'Go to',label:'Project Studio — scope, BOM estimating, logistics & PDF export',hint:'workspace',run:()=>H.goWorkspace('studio')},
-  {id:'ws-exams',group:'Go to',label:'Certification Exam Center (CCNA, CCNP & Arista)',hint:'320 questions',run:()=>H.openExams()},
+  {id:'ws-exams',group:'Go to',label:'Certification Exam Center (CCNA, CCNP & Arista)',hint:`${ALL_EXAM_ITEMS.length} questions`,run:()=>H.openExams()},
   {id:'ws-projects',group:'Go to',label:'Projects — save, open .atlas.json & recent projects',hint:isMac?'⌘S':'Ctrl S',run:()=>H.openProjects()},
   {id:'ws-start',group:'Go to',label:'Start screen — choose experience level',hint:'Home',run:()=>H.openStart()},
 

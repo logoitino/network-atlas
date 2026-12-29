@@ -1,11 +1,13 @@
 /* Dedicated Certification Exam Simulator engine & original question bank for:
-   - CCNA 200-301 v1.1 (120 items across all 6 official blueprint domains)
+   - CCNA 200-301 v1.1 (all 6 official blueprint domains)
    - CCNP Enterprise ENCOR 350-401 (65 items across all 6 blueprint domains)
    - CCNP Enterprise ENARSI 300-410 (55 troubleshooting-focused items across all 4 blueprint domains)
    - Arista ACE-A (40 EOS Foundations, MLAG, VARP, Routing, VXLAN & CloudVision items across 5 domains)
    - Arista ACE-P (40 DC Leaf-Spine, BGP EVPN-VXLAN, DCI, AI/RDMA QoS & AVD/Automation items across 5 domains)
    Every item includes a 3-step "Tips & Tricks" fast-dissection guide (lookFirst, eliminate, speedRule).
    100% original simulator practice — not real copyrighted Cisco or Arista exam dumps. */
+import {CCNA_SITUATION_ITEMS,ENARSI_SITUATION_ITEMS,ENCOR_SITUATION_ITEMS} from './examSituationsCisco.ts';
+import {ACE_A_SITUATION_ITEMS,ACE_P_SITUATION_ITEMS} from './examSituationsArista.ts';
 import {CCNA_QUESTIONS,type CcnaLabItem,type CcnaQuestion} from './ccna.ts';
 import {CCNA_EXPANDED_ITEMS,CCNP_ENCOR_EXPANDED_ITEMS,CCNP_ENARSI_EXPANDED_ITEMS} from './examBankExpanded.ts';
 import {ARISTA_ACE_A_ITEMS,ARISTA_ACE_P_ITEMS} from './examBankArista.ts';
@@ -38,6 +40,8 @@ export interface ExamTrack{
  minutesFull:number;
  passScaled:number;
  domains:ExamDomainDef[];
+ /** Something the learner should know before choosing this track, e.g. a new exam version. */
+ note?:string;
 }
 
 export interface ExamMatchPair{
@@ -67,6 +71,12 @@ export interface ExamItem{
  verifyCmd?:string;
  tips:ExamDissection;
  labLink?:CcnaLabItem;
+ /** The network this question is about (situationBoards.ts): shown as a story and a picture, and can be opened in the builder. */
+ situation?:string;
+ /** Where the exhibit comes from: a real command on the situation's board, after optional changes and commands. Checked by tests/situations.test.ts. */
+ shows?:{device:string;cmd:string;after?:Record<string,string>;run?:[string,string][]};
+ /** For each choice, why it is wrong ('' for a right one). Same order as `choices`. */
+ whyNot?:string[];
 }
 
 export type ExamResponse=
@@ -91,6 +101,7 @@ export const EXAM_TRACKS:ExamTrack[]=[
   id:'ccna-200-301',code:'200-301',level:'Associate',title:'CCNA 200-301 (v1.1)',
   subtitle:'Network Fundamentals, Access, IP Connectivity, IP Services, Security & Automation',
   minutesFull:120,passScaled:825,
+  note:'Cisco starts testing CCNA v2.0 on February 3, 2027. These questions follow v1.1, the version before that date.',
   domains:[
    {id:'fundamentals',number:1,title:'Network Fundamentals',weightPct:20},
    {id:'access',number:2,title:'Network Access',weightPct:20},
@@ -128,6 +139,7 @@ export const EXAM_TRACKS:ExamTrack[]=[
   id:'arista-ace-a',code:'ACE-A',level:'Associate',title:'Arista Network Engineering (ACE-A)',
   subtitle:'Arista EOS Architecture, MLAG & VARP, EOS Routing (OSPF/BGP/VRF), VXLAN Foundations & CloudVision Telemetry',
   minutesFull:120,passScaled:800,
+  note:'Arista now certifies by learning track: Associate, Specialist, Professional and Expert. Use this as practice for those exams.',
   domains:[
    {id:'eos-arch',number:1,title:'EOS Architecture & Operations',weightPct:20},
    {id:'l2-mlag',number:2,title:'Layer 2 Switching & MLAG',weightPct:25},
@@ -140,6 +152,7 @@ export const EXAM_TRACKS:ExamTrack[]=[
   id:'arista-ace-p',code:'ACE-P',level:'Professional',title:'Arista DC EVPN-VXLAN & Automation (ACE-P)',
   subtitle:'Clos eBGP Underlay (RFC 7938), BGP EVPN-VXLAN & Symmetric IRB, DCI, AI/RDMA QoS (ECN/PFC) & AVD/ANTA Automation',
   minutesFull:120,passScaled:800,
+  note:'Arista now certifies by learning track: Associate, Specialist, Professional and Expert. Use this as practice for those exams.',
   domains:[
    {id:'underlay',number:1,title:'Clos Leaf-Spine Underlay',weightPct:20},
    {id:'evpn',number:2,title:'BGP EVPN-VXLAN Overlay',weightPct:30},
@@ -774,6 +787,11 @@ export const ALL_EXAM_ITEMS:ExamItem[]=[
  ...CCNP_ENARSI_EXPANDED_ITEMS,
  ...ARISTA_ACE_A_ITEMS,
  ...ARISTA_ACE_P_ITEMS,
+ ...CCNA_SITUATION_ITEMS,
+ ...ENCOR_SITUATION_ITEMS,
+ ...ENARSI_SITUATION_ITEMS,
+ ...ACE_A_SITUATION_ITEMS,
+ ...ACE_P_SITUATION_ITEMS,
 ];
 
 const ITEM_BY_ID=new Map<string,ExamItem>(ALL_EXAM_ITEMS.map(x=>[x.id,x]));
@@ -820,6 +838,7 @@ function fisherYates<T>(arr:readonly T[],rand:()=>number):T[]{
 export function applyChoiceOrder(item:ExamItem,order?:readonly number[]):ExamItem{
  if(!order||!item.choices||order.length!==item.choices.length)return item;
  const choices=order.map(origIdx=>item.choices![origIdx]);
+ if(item.whyNot)item={...item,whyNot:order.map(origIdx=>item.whyNot![origIdx])};
  if(item.format==='single'&&typeof item.answer==='number'){
   const answer=order.indexOf(item.answer);
   return answer>=0?{...item,choices,answer}:item;

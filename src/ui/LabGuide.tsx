@@ -21,7 +21,8 @@ function runCheck(t:ExerciseTask,board:Board,rt:NetRuntime){try{return t.check({
 const fmtTime=(ms:number)=>{const s=Math.max(0,Math.floor(ms/1000));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;};
 
 /** Floating Packet-Tracer-style activity panel inside the Network Builder. */
-export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,onClose,onApplyBoard,onTask,onShow3D,in3D,onProgress}:{
+export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,onClose,onApplyBoard,onTask,onShow3D,in3D,onProgress,onCheckYourself}:{
+ /** After the exercise: a few exam questions about what was just done. */onCheckYourself?:(ex:Exercise)=>void;
  onApplyBoard:(b:Board,msg:string)=>void;onTask?:(t:ExerciseTask|null)=>void;onShow3D?:(t:ExerciseTask)=>void;in3D?:boolean;onProgress?:(id:string,p:{best:number;completed:boolean;hintsUsed:number;answersShown:number;timeS:number})=>void;
  board:Board;rt:NetRuntime;state:ExerciseState|null;setState:(s:ExerciseState|null)=>void;
  onStart:(ex:Exercise)=>void;onRunSolution:(sol:NonNullable<ExerciseTask['solution']>[number])=>void;onFocus:(f:NonNullable<ExerciseTask['focus']>)=>void;onClose:()=>void;
@@ -75,7 +76,7 @@ export function LabGuide({board,rt,state,setState,onStart,onRunSolution,onFocus,
   </div>:<div className="lg-body">
    <div className="lg-progress" aria-label={`Completion ${pct}%`}><div><span style={{width:`${pct}%`}}/></div><b>{pct}%</b><small>{got}/{total} pts</small></div>
    {ex.concept&&pct===0&&<p className="lg-concept"><b>What you'll learn:</b> {ex.concept}</p>}
-   {done&&<div className="lg-done" role="status"><strong>Activity complete</strong><p>{ex.debrief??'Every check passes. Nice work.'}</p>{(()=>{const i=EXERCISES.indexOf(ex),n=EXERCISES[i+1];return n?<button className="primary" onClick={()=>onStart(n)}>Next: {n.title}</button>:null;})()}</div>}
+   {done&&<div className="lg-done" role="status"><strong>Activity complete</strong><p>{ex.debrief??'Every check passes. Nice work.'}</p>{(()=>{const i=EXERCISES.indexOf(ex),n=EXERCISES[i+1];return n?<button className="primary" onClick={()=>onStart(n)}>Next: {n.title}</button>:null;})()}{onCheckYourself&&<button onClick={()=>onCheckYourself(ex)}>Check yourself: 5 questions</button>}</div>}
    <ol className="lg-tasks">{results.map(({t,r},i)=>{const open=t.id===selId,hinted=state?.hints?.includes(t.id),shown=state?.revealed?.includes(t.id);return <li key={t.id} className={`${r.ok?'ok':''}${open?' open':''}${flash===t.id?' flash':''}`}>
     <button className="lg-task-head" onClick={()=>{if(state)setState({...state,selected:open?undefined:t.id});if(t.focus)onFocus(t.focus);}} aria-expanded={open}><span className="lg-check" aria-hidden="true">{r.ok?'✓':i+1}</span><span>{t.title}</span></button>
     {open&&<div className="lg-task-body">

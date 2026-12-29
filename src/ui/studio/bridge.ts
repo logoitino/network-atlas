@@ -7,7 +7,7 @@ export function takeRun():StudioRun|null{const p=pending;pending=null;return p;}
 /** The Handbook panel opens on one card (from a Materials row, a design check or a Pro tip). */
 export function openHandbook(cardId?:string){if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('atlas:handbook',{detail:cardId??''}));}
 /** "Open in Network Builder / Diagram / Data Center / World" from the Studio: what to load once the Builder is showing. */
-export type StudioOpen={lab?:string|import('../../board').Board;diagram?:boolean;name?:string};
+export type StudioOpen={lab?:string|import('../../board').Board;diagram?:boolean;name?:string;/** says where the board came from; without it the message names Project Studio */note?:string};
 let pendingOpen:StudioOpen|null=null;
 export function requestOpen(o:StudioOpen){pendingOpen=o;if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('atlas:studio-open',{detail:o}));}
 export function takeOpen():StudioOpen|null{const p=pendingOpen;pendingOpen=null;return p;}

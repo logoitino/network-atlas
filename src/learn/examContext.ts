@@ -2,6 +2,8 @@
    Inspects the active device's live running configuration (strictly typed against NetConfig & Device),
    cables, and role to surface immediately relevant CCNA & CCNP exam questions right beside the user's work,
    and manages clean Builder -> Exam Center handoff. Pure. */
+import {EXERCISE_SKILLS,type SkillId} from '../exercises/skills.ts';
+import {loadSeenExamIds} from './examState.ts';
 import type {Board,Device} from '../board.ts';
 import {ALL_EXAM_ITEMS,type ExamItem,type ExamTrackId} from './examCenter.ts';
 
@@ -15,6 +17,10 @@ export interface ExamFocusHandoff{
  topics:string[];
  label:string;
  deviceName?:string;
+ /** Practise exactly these questions (what was missed), instead of the topics. */
+ itemIds?:string[];
+ /** How many questions; 12 when not given. */
+ max?:number;
 }
 
 const TOPIC_LABELS:Record<string,string>={
@@ -124,7 +130,9 @@ export function suggestExamItemsForDevice(
 export function examItemsForTopics(topics:readonly string[],max=12):ExamItem[]{
  const set=new Set(topics);
  const matched=ALL_EXAM_ITEMS.filter(it=>set.has(it.topic));
- return matched.slice(0,Math.max(1,max));
+ // questions with a situation teach the most, and ones not asked lately come before repeats (a drill used to be the same first 12 every time)
+ const seen=new Set([...new Set(matched.map(it=>it.track))].flatMap(t=>loadSeenExamIds(t)));
+ return [...matched].sort((a,b)=>Number(seen.has(a.id))-Number(seen.has(b.id))||Number(Boolean(b.situation))-Number(Boolean(a.situation))).slice(0,Math.max(1,max));
 }
 
 // One-shot handoff store: Network Builder Inspector / Search -> Exam Center (#exams)
@@ -140,3 +148,10 @@ export function requestExamTrack(id:ExamTrackId):void{
 }
 export function consumeExamTrack():ExamTrackId|null{const out=pendingTrack;pendingTrack=null;return out;}
 export function subscribeExamTrack(fn:(id:ExamTrackId)=>void):()=>void{trackSubs.add(fn);return()=>{trackSubs.delete(fn);};}
+
+/** Topics to ask about after a guided exercise: those of the questions that send the learner to it, else the ones that fit its skills. */
+const SKILL_TOPICS:Partial<Record<SkillId,string[]>>={hardware:['hardware'],management:['security','services'],'services-l7':['services'],cabling:['cabling','optics'],optics:['optics'],racking:['hardware'],power:['hardware'],switching:['vlan','trunk'],vlans:['vlan','trunk'],stp:['stp'],etherchannel:['etherchannel'],routing:['routing'],ospf:['ospf'],services:['dhcp','nat'],security:['acl','security'],troubleshooting:['routing','trunk'],traffic:['qos'],datacenter:['vxlan','hardware']};
+export function examTopicsForExercise(exerciseId:string):string[]{
+ const linked=[...new Set(ALL_EXAM_ITEMS.filter(i=>i.labLink?.kind==='exercise'&&i.labLink.ref===exerciseId).map(i=>i.topic))];
+ return linked.length?linked:[...new Set((EXERCISE_SKILLS[exerciseId]??[]).flatMap(s=>SKILL_TOPICS[s]??[]))];
+}

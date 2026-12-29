@@ -5,6 +5,7 @@ import {useEffect,useMemo,useState} from 'react';
 import type {Board,Device} from '../board';
 import {applyChoiceOrder,buildChoiceOrders,randomExamSeed} from '../learn/examCenter';
 import {requestExamFocus,suggestExamItemsForDevice} from '../learn/examContext';
+import {SituationCard} from './SituationFigure.tsx';
 import './exam-center.css';
 
 export function ExamQuickCard({
@@ -55,6 +56,7 @@ export function ExamQuickCard({
     <small>{lead.reason} · Q{(idx%items.length)+1}/{items.length}</small>
     <button type="button" className={showTips?'is-on':undefined} onClick={()=>setShowTips(v=>!v)}>{showTips?'Hide tips':'Tips & tricks'}</button>
    </div>
+   {q.situation&&<SituationCard id={q.situation} compact/>}
    <p className="exam-quick-q">{q.q}</p>
    {q.exhibit&&<pre className="exam-exhibit exam-quick-exhibit">{q.exhibit}</pre>}
    {showTips&&<div className="exam-quick-tips" role="note">
@@ -73,6 +75,7 @@ export function ExamQuickCard({
    {done&&<div className={`exam-quick-fb ${ok||revealed?'ok':'bad'}`} role="status">
     <p><strong>{revealed?'Answer:':ok?'✓ Correct!':'✕ Not quite:'}</strong> {q.choices?.[q.answer??0]}</p>
     <p>{q.explain}</p>
+    {picked!==undefined&&q.whyNot?.[picked]&&<p><strong>You chose {String.fromCharCode(65+picked)}:</strong> {q.whyNot[picked]}</p>}
     {q.verifyCmd&&<p><strong>CLI:</strong> <code>{q.verifyCmd}</code></p>}
    </div>}
    <div className="exam-quick-acts">

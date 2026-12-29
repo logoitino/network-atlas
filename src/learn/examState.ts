@@ -145,3 +145,24 @@ export function resetSeenExamIds(trackId?:string):void{
  else for(const k of Object.keys(memSeen))delete memSeen[k];
  try{localStorage.setItem(SEEN_KEY,JSON.stringify(memSeen));}catch{/* sandboxed */}
 }
+
+/* Questions the learner got wrong, per track, so they can be practised again. A question leaves the list as soon as it is answered right.
+   Skipped questions are not misses. */
+const MISSED_KEY='atlas.exams.missed.v1';
+let memMissed:Record<string,string[]>|null=null;
+function missed():Record<string,string[]>{
+ if(memMissed)return memMissed;
+ const out:Record<string,string[]>={};
+ try{const raw=JSON.parse(localStorage.getItem(MISSED_KEY)??'{}') as unknown;
+  if(raw&&typeof raw==='object'&&!Array.isArray(raw))for(const [k,v] of Object.entries(raw as Record<string,unknown>))if(Array.isArray(v))out[k]=[...new Set(v.filter((x):x is string=>typeof x==='string'))].slice(-MAX_SEEN_PER_TRACK);
+ }catch{/* sandboxed */}
+ return memMissed=out;
+}
+export function loadMissedExamIds(trackId:string):string[]{return [...(missed()[trackId]??[])];}
+export function recordExamResults(results:readonly {trackId:string;id:string;right:boolean}[]):void{
+ const m=missed();
+ for(const r of results){const rest=(m[r.trackId]??[]).filter(x=>x!==r.id);m[r.trackId]=r.right?rest:[...rest,r.id].slice(-MAX_SEEN_PER_TRACK);}
+ try{localStorage.setItem(MISSED_KEY,JSON.stringify(m));}catch{/* sandboxed */}
+}
+/** Test helper and "start over". */
+export function resetMissedExamIds():void{memMissed={};try{localStorage.removeItem(MISSED_KEY);}catch{/* sandboxed */}}

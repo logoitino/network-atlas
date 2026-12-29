@@ -5,7 +5,7 @@ import {hash} from '../portTelemetry.ts';
 import type {Board,Device} from '../board.ts';
 import {at} from '../board.ts';
 import type {Acl,AclRule} from './types.ts';
-import {buildCtx,ospfArea,isPassive,ospfCostOf,ospfP2pCfg,shortIf,ifName,type Ctx,type L3If} from './topology.ts';
+import {buildCtx,ospfArea,isPassive,ospfCostOf,ospfHelloDead,ospfP2pCfg,shortIf,ifName,type Ctx,type L3If} from './topology.ts';
 import {isIp,ip2n,netOf,wildcardMatch,maskLen} from './ip.ts';
 
 export type AclPkt={src:string;dst:string;proto:'icmp'|'tcp'|'udp';dport?:number};
@@ -39,7 +39,7 @@ export type EtherChannelRow={id:number;protocol:'LACP'|'PAgP'|'none';members:{po
 export function etherChannels(board:Board,device:string):EtherChannelRow[]{const c=buildCtx(board),d=at(board,device);if(!d)return [];
  return c.channels.filter(ch=>ch.dev===device).sort((a,b)=>a.id-b.id).map(ch=>({id:ch.id,protocol:ch.protocol,layer:ch.layer,up:ch.up,...(ch.peer?{peer:ch.peer}:{}),members:ch.members.map(m=>({...m,name:shortIf(ifName(d,m.port))}))}));}
 
-export type OspfIfRow={iface:string;area:number;ipCidr:string;cost:number;state:'DR'|'BDR'|'DROTHER'|'P2P'|'LOOP'|'DOWN';neighbors:{full:number;total:number};helloS:10;deadS:40;priority:number;passive:boolean};
+export type OspfIfRow={iface:string;area:number;ipCidr:string;cost:number;state:'DR'|'BDR'|'DROTHER'|'P2P'|'LOOP'|'DOWN';neighbors:{full:number;total:number};helloS:number;deadS:number;priority:number;passive:boolean};
 export function ospfInterfaces(board:Board,device:string):OspfIfRow[]{const c=buildCtx(board),d=at(board,device);if(!d?.net?.ospf)return [];
  const out:OspfIfRow[]=[];const adj=c.adj.get(device)??[];
  for(const i of c.ifs.get(device)??[]){if(!i.ip||!i.mask)continue;const area=ospfArea(d,{...i,up:true});if(area===undefined)continue;
@@ -49,7 +49,7 @@ export function ospfInterfaces(board:Board,device:string):OspfIfRow[]{const c=bu
      The engine still runs that one-sided link as broadcast with a DR for its routes (B5; was checker F7: both ends showed BROADCAST) */
   const p2p=i.mask==='255.255.255.254'||i.mask==='255.255.255.255'||ospfP2pCfg(i);
   const state=i.kind==='loop'?'LOOP':!i.up?'DOWN':p2p?'P2P':mine[0]?.myRole&&mine[0].myRole!=='-'?mine[0].myRole:prio>0?'DR':'DROTHER';
-  out.push({iface:i.name,area,ipCidr:`${i.ip}/${maskLen(i.mask)}`,cost:ospfCostOf(i),state:state as OspfIfRow['state'],neighbors:{full:mine.filter(a=>a.state==='FULL').length,total:mine.length},helloS:10,deadS:40,priority:prio,passive});}
+  out.push({iface:i.name,area,ipCidr:`${i.ip}/${maskLen(i.mask)}`,cost:ospfCostOf(i),state:state as OspfIfRow['state'],neighbors:{full:mine.filter(a=>a.state==='FULL').length,total:mine.length},helloS:ospfHelloDead(i)[0],deadS:ospfHelloDead(i)[1],priority:prio,passive});}
  return out;}
 
 export type OspfLsa={type:'router'|'network';linkId:string;advRouter:string;seq:string;links?:number;age:number};

@@ -23,6 +23,11 @@ export function examGaps(track:ExamTrackId,target=120):{domain:string;weightPct:
  return EXAM_TRACKS.find(t=>t.id===track)!.domains.map(d=>{const have=items.filter(i=>i.domain===d.id).length;return {domain:d.id,weightPct:d.weightPct,have,add:Math.max(0,Math.round(target*d.weightPct/100)-have)};});
 }
 
+/** How often the right answer of a one-choice question is the longest choice. By chance it would be about 25%; the finish line is 40%. */
+export function longestIsRight(track:ExamTrackId):{n:number;of:number}{
+ const s=examItemsForTrack(track).filter(i=>i.format==='single');return {n:s.filter(i=>i.choices!.every((c,k)=>k===i.answer||c.length<=i.choices![i.answer!].length)).length,of:s.length};
+}
+
 const arg=(name:string)=>process.argv.find(a=>a.startsWith(`--${name}=`))?.slice(name.length+3);
 const list=(s?:string)=>(s??'').split('|').map(x=>x.trim()).filter(Boolean);
 
@@ -52,7 +57,8 @@ function show(date:string,ledger:Ledger){
  if(g.kind==='exam'){
   console.log('Measured now:');
   for(const t of EXAM_TRACKS.filter(t=>g.track==='exam-center'||t.id===g.track)){const it=examItemsForTrack(t.id),n=(f:string)=>it.filter(i=>i.format===f).length;
-   console.log(`${t.title}: ${it.length} questions (${n('single')} single, ${n('multi')} choose-several, ${n('match')} matching, ${it.filter(i=>i.exhibit).length} with an exhibit)`);
+   console.log(`${t.title}: ${it.length} questions (${n('single')} single, ${n('multi')} choose-several, ${n('match')} matching, ${it.filter(i=>i.exhibit).length} with an exhibit, ${it.filter(i=>i.situation).length} with a situation)`);
+   const l=longestIsRight(t.id);console.log(`- the right answer is the longest choice in ${l.n} of ${l.of} (${Math.round(100*l.n/l.of)}%, finish line 40% or less); reasons for the wrong answers are missing in ${it.filter(i=>i.choices&&!i.whyNot).length} questions`);
    for(const r of examGaps(t.id))console.log(`- ${r.domain}: ${r.have} questions, ${r.weightPct}% of the exam, ${r.add?`${r.add} short of the finish line`:'at the finish line: add none'}`);}
  }
 }

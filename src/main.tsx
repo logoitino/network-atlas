@@ -11,6 +11,7 @@ import {MemoryArcade} from './ui/MemoryArcade.tsx';
 import {OpticsGuide} from './ui/optics/OpticsGuide.tsx';
 import {requestOpticsLesson} from './learn/opticsGuide.ts';
 import {requestOpen} from './ui/studio/bridge.ts';
+import {situationBoard,situationById} from './learn/situationBoards.ts';
 import {StartScreen,type QuickTemplate} from './ui/onboarding/StartScreen.tsx';
 import {onboarding,useOnboarding,workspaceShown,setTier,chooseExperience} from './ui/onboarding/onboarding.ts';
 import {requestOpenProject,useActiveProject} from './ui/projects.ts';
@@ -312,7 +313,7 @@ function Workspace(){
    {page==='guided'&&<div className="guided-lab"><App/></div>}
   </div>
   {page==='studio'&&<ProjectStudio phase={route.startsWith('studio/')?route.slice(7) as Phase:route==='studio'?initial.phase:undefined} onPhase={phase=>visit(`studio/${phase}`)} onOpenPlans={()=>go('plans')} onNavigate={(to,o)=>{requestOpen({...(o?.lab?{lab:o.lab}:{}),...(o?.diagram?{diagram:true}:{}),...(o?.name?{name:o.name}:{})});go(to);}}/>}
-  {page==='exams'&&!start&&<ExamCenter running={route==='exams/run'} onRoute={(run,replace)=>visit(run?'exams/run':'exams',false,replace)} onBack={()=>go('network')} onOpenLab={l=>{
+  {page==='exams'&&!start&&<ExamCenter running={route==='exams/run'} onRoute={(run,replace)=>visit(run?'exams/run':'exams',false,replace)} onBack={()=>go('network')} onOpenSituation={id=>{const s=situationById(id);if(!s)return;requestOpen({lab:situationBoard(s),name:s.title,note:`Exam situation: ${s.title}. Try things out; your exam is paused in Exam Center. Ctrl+Z restores your previous workspace.`});go('network');}} onOpenLab={l=>{
    if(l.kind==='exercise'){saveExerciseState({id:l.ref,startedAt:Date.now(),fresh:true,open:true});go('network');}
    else if(l.kind==='protolab'){requestLearnScreen({kind:'protolab',scenario:l.ref});go('network');}
    else if(l.kind==='drills'){requestLearnScreen({kind:'drills',deck:l.ref});go('network');}

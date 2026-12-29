@@ -754,6 +754,8 @@ export function createNetRuntime():NetRuntimeX{
     let o=relay(1);if(o.status!=='delivered'&&/while ARP completes/.test(o.reason??'')){rec.t+=1000;o=relay(2);} // client retransmits DISCOVER
     if(o.status!=='delivered'||!o.dev){notes.push(`relay ${r.dev.name} ${r.name} → ${h} failed: ${o.reason}`);continue;}
     const sp=(isHostDev(o.dev)&&!dhcpServes(o.dev)?[]:poolsOf(o.dev)).find(p=>isIp(p.network)&&isIp(p.mask)&&sameNet(r.ip!,p.network,p.mask));
+    // the OFFER goes back to giaddr: without a route from the server to the client network it is lost (v80)
+    if(sp&&o.dev!==r.dev&&isRouterDev(o.dev)&&!routesFor(c.b,o.dev.id).some(x=>x.code!=='L'&&sameNet(r.ip!,x.prefix,x.mask))){notes.push(`${o.dev.name} has no route back to giaddr ${r.ip}`);continue;}
     if(sp){off={server:o.dev,relay:r,pool:sp,serverIp:h};break;}notes.push(`${o.dev.name} has no pool for giaddr ${r.ip}`);}
    if(off)break;
   }

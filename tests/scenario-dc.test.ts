@@ -56,7 +56,7 @@ test('data center: SONiC/EOS/NX-OS spine-leaf with eBGP underlay, ECMP and link-
  assert.match(show(b,'lf3','show ip bgp summary',rt),/10\.1\.1\.4\s+4\s+65000[\s\S]*10\.1\.2\.4\s+4\s+65000\s+\S+\s+\S+\s+\S+\s+0\s+0\s+\S+\s+3/);
  assert.match(show(b,'lf4','show ip bgp summary',rt),/BGP router identifier 10\.0\.1\.4, local AS number 65104[\s\S]*10\.1\.2\.6\s+4\s+65000/);
  // ECMP: each leaf reaches every remote rack via both spines
- const r3=show(b,'lf3','show ip route',rt);assert.match(r3,/B E\s+10\.10\.1\.0\/24 \[20\/0\] via 10\.1\.1\.4, \S+\n\s+via 10\.1\.2\.4, /); /* EOS ECMP format */
+ const r3=show(b,'lf3','show ip route',rt);assert.match(r3,/B E\s+10\.10\.1\.0\/24 \[200\/0] via 10\.1\.1\.4, \S+\n\s+via 10\.1\.2\.4, /); /* EOS ECMP format */
  assert.match(show(b,'lf1','show ip route',rt),/B>\*\s+10\.10\.4\.0\/24 \[20\/0\] via 10\.1\.1\.0, Ethernet0[\s\S]*\*\s+via 10\.1\.2\.0, Ethernet4/);
  assert.match(show(b,'lf3','show ip bgp',rt),/\*>\s+10\.10\.3\.0\/24\s+0\.0\.0\.0/);
  assert.match(show(b,'lf4','show running-config',rt),/router bgp 65104\n  router-id 10\.0\.1\.4\n  neighbor 10\.1\.1\.6\n    remote-as 65000/);

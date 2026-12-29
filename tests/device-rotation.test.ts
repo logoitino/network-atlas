@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {SPECS,specByKey} from '../src/specs/index.ts';
 import {applianceModels} from '../src/references.ts';
-import {DEVICE_GROUPS,EXAM_SLOTS,MODULE_SLOTS,ROTATION,ROTATION_START,denverDate,groupForDate} from '../src/deviceRotation.ts';
+import {DEVICE_GROUPS,EXAM_SLOTS,LEARN_SLOTS,MODULE_SLOTS,ROTATION,ROTATION_START,denverDate,groupForDate} from '../src/deviceRotation.ts';
+import {EXERCISES} from '../src/exercises/index.ts';
 import {EXAM_TRACKS} from '../src/learn/examCenter.ts';
 import {OPTIC_TYPES} from '../src/opticsCatalog.ts';
 import {MODULE_BAYS} from '../src/panels.ts';
@@ -27,8 +28,9 @@ test('the daily group comes from the Denver calendar date and cycles',()=>{
  assert.equal(groupForDate('2026-12-31').group.id,'cabling-rack-power','the first 14 days keep the dates they had');
  assert.deepEqual(['2027-01-01','2027-01-04'].map(d=>groupForDate(d).group.kind),['modules','modules']);
  assert.deepEqual(['2027-01-05','2027-01-10'].map(d=>groupForDate(d).group.id),['exam-ccna','exam-center']);
- const last=groupForDate('2027-01-10');assert.equal(last.index,n-1);assert.equal(last.cycle,1);
- const wrap=groupForDate('2027-01-11');assert.equal(wrap.index,0);assert.equal(wrap.cycle,2);
+ assert.deepEqual(['2027-01-11','2027-01-16','2027-01-17'].map(d=>groupForDate(d).group.id),['learn-first-steps','learn-lessons','learn-ccna-v2']);
+ const last=groupForDate('2027-01-17');assert.equal(last.index,n-1);assert.equal(last.cycle,1);
+ const wrap=groupForDate('2027-01-18');assert.equal(wrap.index,0);assert.equal(wrap.cycle,2);
  assert.equal(groupForDate('2026-12-17').index,n-1,'dates before the start still map into the cycle');
  // 1 AM Mountain on Dec 18 is still Dec 18 in Denver while UTC is already Dec 18 08:00; 10 PM Dec 18 is Dec 19 UTC.
  assert.equal(denverDate(new Date('2026-12-18T08:00:00Z')),'2026-12-18');
@@ -44,6 +46,10 @@ test('module days cover every device that takes modules and every optic speed ex
  assert.deepEqual([...needs].filter(k=>!hosts.includes(k)),[],'give this device a module day');
  assert.deepEqual([...speeds].sort((a,b)=>a-b),[...new Set(Object.values(OPTIC_TYPES).map(t=>t.speedG))].sort((a,b)=>a-b));
  assert.deepEqual([...tracks].sort(),[...EXAM_TRACKS.map(t=>t.id),'exam-center'].sort());
+});
+test('learning days cover every guided exercise exactly once, a few per day',()=>{
+ const u=LEARN_SLOTS.flatMap(s=>s.units),e=u.filter(x=>x.startsWith('exercise:')).map(x=>x.slice(9));
+ assert.deepEqual([...e].sort(),EXERCISES.map(x=>x.id).sort(),'give a new exercise a learning day');for(const s of LEARN_SLOTS)assert.ok(s.units.length<=14,s.id);
 });
 test('the run list is measured from the app: modules a spec lists but no bay takes, and questions short of the blueprint weight',()=>{
  const gaps=Object.fromEntries(moduleGaps(MODULE_SLOTS.flatMap(s=>s.hosts)).map(g=>[g.host,g]));
