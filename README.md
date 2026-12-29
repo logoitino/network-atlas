@@ -2,6 +2,15 @@
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
+## v79 — 4-Site Remote WAN Ring, Bidirectional SD-WAN Failover & Guide Load-and-Tweak (Dec 29, 2026)
+
+Release 2 of Ian’s real-world hands-on builds request ("let’s build an sdwan network or let’s build a ring for our 4 remote locations … load commands from an already configured switch and tweak it"):
+
+- **New scenario: 4-Site Remote WAN Ring (`remote-ring`, `src/planner/scenarios/ring.ts`):** four remote locations (`Site A North`, `Site B East`, `Site C South`, `Site D West`) wired in a closed single-mode fiber ring (`A ↔ B ↔ C ↔ D ↔ A`) with `/30` WAN links, Loopback0 router-IDs (`10.255.5.1–.4`), OSPF Area 0, passive LAN interfaces, opposite-side primary & DR servers (`Site A` + `Site C`, ECMP), and multi-vendor builds (**Cisco IOS-XE**, **Arista EOS**, **Juniper Junos**). Includes live ring-break and router-loss failover drills proving traffic reroutes automatically around the surviving arc.
+- **Bidirectional SD-WAN failover fixed (`src/net/topology.ts`, `src/planner/scenarios/sdwan.ts`, `src/learn/howtos.ts`):** `tunSrcUp` now checks the actual physical interface owning an IP-sourced tunnel (`tunnel source <ip>`) instead of "any port up", and `HQ-FW` tracks each branch’s primary tunnel with IP SLA so cutting `BR1-FW ↔ ISP-A` or powering off `ISP-A` fails over cleanly in both directions over `Tunnel2` / `ISP-B`. Added a live ISP-A failover drill to the SD-WAN guide.
+- **Load & tweak across multi-site How-To guides (`src/ui/configClone.ts`, `GuidePanel2`, `HowToLibrary`):** `suggestCloneSource` pairs sibling devices (`SITEB/C/D-RTR → SITEA-RTR`, `BR2-FW → BR1-FW`, `SITE2-RTR → SITE1-RTR`, `CORE-2 → CORE-1`, `D-SW2 → D-SW1`, etc.) and surfaces **Load & tweak from `<peer>`** on both the **Commands** tab and **Steps** cards once the template device is configured, with OSPF local-site subnet tweak/conflict checks. Featured **4-Site Remote WAN Ring** and **SD-WAN** right at the top of the Real-world builds library.
+- **DC-FW ACL check tightened (`src/places/handsOn.ts`):** verifies target destination subnet and port (e.g. TCP 443 → `10.21.50.0`) so wrong ports or open-to-`any` rules stay red.
+
 ## v78 — Real-world hands-on builds, explained Commands tab & Clone-and-Tweak CLI (Dec 28, 2026)
 
 Ian: "I want the user to be guided to build [the bank / airport / real-life situations] from scratch so it becomes muscle memory … full commands for each device and what they accomplish … how they can load commands from an already configured switch and tweak it to match its department and needs."

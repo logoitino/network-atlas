@@ -19,7 +19,12 @@ export function HowToLibrary({onStart,onStartPlace,onStartDc,onClose}:{
  const cards=useMemo(()=>howToCards(),[]);
  const [pick,setPick]=useState<Record<string,HowToVendor>>({});
  const [level,setLevel]=useState<HowToLevel|''>(''),[vendor,setVendor]=useState(''),[cat,setCat]=useState<CatFilter>(''),[q,setQ]=useState(''),[mode,setMode]=useState<'simple'|'expert'>('simple');
- const shown=cat==='3D Buildings'?[]:filterCards(cards,{level,vendor,category:cat,q});
+ const FEATURED:Record<string,number>={'remote-ring':0,'sdwan-branch':1};
+ const shown=useMemo(()=>{
+  if(cat==='3D Buildings')return [];
+  const list=filterCards(cards,{level,vendor,category:cat,q});
+  return [...list].sort((a,b)=>(FEATURED[a.id]??99)-(FEATURED[b.id]??99));
+ },[cards,level,vendor,cat,q]);
  const placesShown=useMemo(()=>{
   if(!onStartPlace)return [];
   if(cat&&cat!=='3D Buildings')return [];
@@ -33,7 +38,7 @@ export function HowToLibrary({onStart,onStartPlace,onStartDc,onClose}:{
   <header><h3>Real-world builds &amp; how-to guides</h3><p className="fine">Build real networks from scratch for muscle memory—configure the first switch by hand, clone &amp; tweak onto the rest, and inspect every device’s full explained command set.</p>
    <button className="howto-close" onClick={onClose} aria-label="Close how-to guides">×</button></header>
   <div className="howto-filters" role="group" aria-label="Filters">
-   <input type="search" placeholder="Search builds (bank, airport, SD-WAN, BGP…)" aria-label="Search guides" value={q} onChange={e=>setQ(e.target.value)}/>
+   <input type="search" placeholder="Search builds (bank, airport, ring, SD-WAN, BGP…)" aria-label="Search guides" value={q} onChange={e=>setQ(e.target.value)}/>
    <select aria-label="Level" value={level} onChange={e=>setLevel(e.target.value as HowToLevel|'')}>{LEVELS.map(x=><option key={x.v} value={x.v}>{x.l}</option>)}</select>
    <select aria-label="Vendor" value={vendor} onChange={e=>setVendor(e.target.value)}><option value="">All vendors</option>{HOWTO_VENDORS.map(v=><option key={v}>{v}</option>)}</select>
    <select aria-label="Scenario" value={cat} onChange={e=>setCat(e.target.value as CatFilter)}>{CATS.map(c=><option key={c.v} value={c.v}>{c.l}</option>)}</select>

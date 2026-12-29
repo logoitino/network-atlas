@@ -11,6 +11,22 @@ export type ClonePeer={id:string;name:string;role:string;sameKind:boolean;sameOs
 export type TweakItem={id:string;field:string;current:string;suggested?:string;why:string};
 export type CloneWarning={severity:'warn'|'info';message:string};
 
+/** Find the canonical "Device #1" template for a sibling/twin device in a multi-site build
+    (e.g. SITEB/C/D-RTR -> SITEA-RTR, BR2-FW -> BR1-FW, SITE2-RTR -> SITE1-RTR, CORE-2 -> CORE-1, D-SW2 -> D-SW1). */
+export function suggestCloneSource(devices:readonly Device[],target:Device):Device|undefined{
+ const tf=flavorOf(target);
+ const ok=(d:Device)=>d.id!==target.id&&d.kind===target.kind&&flavorOf(d)===tf&&cliKindOf(d)==='cli'&&!deviceCommandBook(d).guiManaged;
+ const findBy=(name:string)=>devices.find(d=>d.name.toLowerCase()===name.toLowerCase()&&ok(d));
+ let m:RegExpMatchArray|null;
+ // SITEB-RTR / SITEC-SW / SITED-RTR -> SITEA-RTR / SITEA-SW
+ if((m=target.name.match(/^(SITE)([B-Z])(-.+)$/i))){const hit=findBy(`${m[1]}A${m[3]}`);if(hit)return hit;}
+ // BR2-FW / BR2-SW / SITE2-RTR -> BR1-FW / BR1-SW / SITE1-RTR
+ if((m=target.name.match(/^(BR|SITE)([2-9]\d*)(-.+)$/i))){const hit=findBy(`${m[1]}1${m[3]}`);if(hit)return hit;}
+ // Trailing number: CORE-2 -> CORE-1, D-SW2 -> D-SW1, leaf-02 -> leaf-01, R2 -> R1
+ if((m=target.name.match(/^(.+?)(0?)([2-9]\d*)$/))){const hit=findBy(`${m[1]}${m[2]}1`);if(hit)return hit;}
+ return undefined;
+}
+
 /** Other configurable devices on the board worth cloning from, best matches first (same OS & kind). */
 export function clonePeers(board:Board,target:Device):ClonePeer[]{
  const tf=flavorOf(target);
@@ -89,9 +105,10 @@ function extractAssignedIps(lines:readonly string[]):string[]{
 /** Lines the learner needs to tweak when copying `source`'s config onto `target` (with exact suggestions when `targetRef` is known). */
 export function tweakChecklist(source:Device,target:Device,targetRef?:Device):TweakItem[]{
  const items:TweakItem[]=[];
+ const targetName=targetRef?.name??target.name;
  const sn=source.net??{},tn=targetRef?.net??{};
  items.push({
-  id:'hostname',field:'Hostname',current:source.name,suggested:target.name,
+  id:'hostname',field:'Hostname',current:source.name,suggested:targetName,
   why:'Every device needs its own hostname so prompts, syslog and LLDP/CDP identify it cleanly.',
  });
  // Loopback0 / OSPF router-id
@@ -162,6 +179,18 @@ export function tweakChecklist(source:Device,target:Device,targetRef?:Device):Tw
    why:`This switch serves ${name}—change the access port VLAN so its endpoints land in the right subnet.`,
   });
  }
+ // OSPF site-specific LAN network statement (e.g. Site A 10.51.0.0 -> Site B 10.52.0.0 in 4-Site Remote Ring)
+ const sOspf=sn.ospf?.networks??[],tOspf=tn.ospf?.networks??[];
+ const sOnly=sOspf.filter(x=>!tOspf.some(y=>y.net===x.net&&y.wildcard===x.wildcard));
+ const tOnly=tOspf.filter(x=>!sOspf.some(y=>y.net===x.net&&y.wildcard===x.wildcard));
+ if(sOnly.length&&tOnly.length){
+  items.push({
+   id:'ospf-net',field:'OSPF local site network',
+   current:sOnly.map(x=>`${x.net}`).join(', '),
+   suggested:tOnly.map(x=>`${x.net}`).join(', '),
+   why:'Advertise this site’s own LAN subnet in OSPF instead of the source site’s LAN.',
+  });
+ }
  // DHCP pools on primary core shouldn't be duplicated blindly onto secondary core
  if((sn.dhcpPools?.length??0)>0&&targetRef&&(tn.dhcpPools?.length??0)===0){
   items.push({
@@ -178,6 +207,7 @@ export function tweakChecklist(source:Device,target:Device,targetRef?:Device):Tw
     wrong department VLAN, backup HSRP/STP priorities, or duplicate DHCP pools. */
 export function checkClonePaste(board:Board,target:Device,source:Device|undefined,text:string,targetRef?:Device):CloneWarning[]{
  const warnings:CloneWarning[]=[];
+ const targetName=targetRef?.name??target.name;
  const lines=text.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
  if(!lines.length)return warnings;
 
@@ -185,7 +215,7 @@ export function checkClonePaste(board:Board,target:Device,source:Device|undefine
  if(source&&source.id!==target.id){
   const val=extractHostname(lines);
   if(val&&val.toLowerCase()===source.name.toLowerCase()){
-   warnings.push({severity:'warn',message:`Hostname is still "${val}" (same as ${source.name}). Change it to "${target.name}".`});
+   warnings.push({severity:'warn',message:`Hostname is still "${val}" (same as ${source.name}). Change it to "${targetName}".`});
   }
  }
 
@@ -209,14 +239,19 @@ export function checkClonePaste(board:Board,target:Device,source:Device|undefine
   const tPrio=Object.values(targetRef.net?.svis??{}).flatMap(s=>Object.values(s.standby??{})).map(h=>h.priority).find(p=>p!==undefined);
   const sPrio=source?Object.values(source.net?.svis??{}).flatMap(s=>Object.values(s.standby??{})).map(h=>h.priority).find(p=>p!==undefined):undefined;
   if(tPrio!==undefined&&sPrio!==undefined&&tPrio!==sPrio&&lines.some(l=>new RegExp(`standby\\s+\\d+\\s+priority\\s+${sPrio}\\b`,'i').test(l))){
-   warnings.push({severity:'warn',message:`HSRP still has priority ${sPrio} from ${source!.name} — change it to ${tPrio} so ${target.name} stays the backup gateway.`});
+   warnings.push({severity:'warn',message:`HSRP still has priority ${sPrio} from ${source!.name} — change it to ${tPrio} so ${targetName} stays the backup gateway.`});
   }
   const tStp=Object.values(targetRef.net?.stpVlan??{})[0],sStp=source?Object.values(source.net?.stpVlan??{})[0]:undefined;
   if(tStp!==undefined&&sStp!==undefined&&tStp!==sStp&&lines.some(l=>new RegExp(`spanning-tree\\s+vlan\\S*\\s+\\S+\\s+priority\\s+${sStp}\\b`,'i').test(l))){
    warnings.push({severity:'warn',message:`Spanning Tree still has primary priority ${sStp} from ${source!.name} — change it to ${tStp} for the backup core.`});
   }
   if((source?.net?.dhcpPools?.length??0)>0&&!(targetRef.net?.dhcpPools?.length)&&lines.some(l=>/^ip dhcp pool\b/i.test(l))){
-   warnings.push({severity:'warn',message:`Remove the copied \`ip dhcp pool\` blocks so ${target.name} does not hand out duplicate leases.`});
+   warnings.push({severity:'warn',message:`Remove the copied \`ip dhcp pool\` blocks so ${targetName} does not hand out duplicate leases.`});
+  }
+  const sOspf=source?.net?.ospf?.networks??[],tOspf=targetRef.net?.ospf?.networks??[];
+  const tOnly=tOspf.filter(x=>!sOspf.some(y=>y.net===x.net&&y.wildcard===x.wildcard));
+  if(tOnly.length&&sOspf.length&&!tOnly.some(x=>lines.some(l=>l.includes(x.net)))){
+   warnings.push({severity:'warn',message:`OSPF is missing ${targetName}'s local subnet (${tOnly.map(x=>x.net).join(', ')}) — update the copied OSPF network statement.`});
   }
  }
  return warnings;

@@ -13,7 +13,7 @@ import type {Board} from '../src/board.ts';
 const CATALOG=new Set([...Object.values(applianceModels).flat().map(m=>(m as {key:string}).key),...Object.keys(references)]);
 
 test('every scenario builds a verified network from catalog hardware',()=>{
- assert.equal(SCENARIOS.length,17);
+ assert.equal(SCENARIOS.length,18);
  for(const s of SCENARIOS){
   const plan=planScenario(s.id);
   const bad=plan.checks.filter(c=>!c.ok);

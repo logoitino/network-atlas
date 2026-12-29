@@ -11,6 +11,7 @@ import {planHome,planSmall,planCampus} from '../campus.ts';
 import {planDataCenter} from '../dc.ts';
 import {SCENARIO_INFO,scenarioInfo,type ScenarioId,type ScenarioInfo} from './index.ts';
 import {planSdwanBranch} from './sdwan.ts';
+import {planRemoteRing} from './ring.ts';
 import {planAppHosting} from './apphosting.ts';
 import {planMultisiteVpn} from './multisite.ts';
 import {planColoMmr} from './colo.ts';
@@ -32,6 +33,7 @@ const BUILDERS:Record<ScenarioId,Builder>={
  'small-office':req=>planSmall(req),
  'campus':req=>planCampus(req,true),
  'sdwan-branch':planSdwanBranch,
+ 'remote-ring':planRemoteRing,
  'app-hosting':planAppHosting,
  'multisite-vpn':planMultisiteVpn,
  'colo-mmr':planColoMmr,

@@ -27,7 +27,7 @@
 import type {Plan,PlanRequest,NetworkTier} from '../types.ts';
 import type {Draft} from '../campus.ts';
 
-export type ScenarioId='home'|'small-office'|'sdwan-branch'|'app-hosting'|'campus'|'multisite-vpn'|'dc-evpn'|'ai-pod'|'colo-mmr'|'dr-pair'|'dual-isp-campus'|'bgp-te'|'mpls-l3vpn'|'dot1x-nac'|'multicast-video'|'capstone'|'full-build';
+export type ScenarioId='home'|'small-office'|'sdwan-branch'|'remote-ring'|'app-hosting'|'campus'|'multisite-vpn'|'dc-evpn'|'ai-pod'|'colo-mmr'|'dr-pair'|'dual-isp-campus'|'bgp-te'|'mpls-l3vpn'|'dot1x-nac'|'multicast-video'|'capstone'|'full-build';
 export type ScenarioInfo={
  id:ScenarioId;
  title:string;
@@ -54,6 +54,10 @@ export const SCENARIO_INFO:ScenarioInfo[]=[
   teaches:['IPsec VTI tunnels over two different ISPs','IP SLA probes and tracked routes','Failover without user action','Local internet breakout with NAT','QoS for voice on a tunnel'],
   request:req('commercial',{users:60,wiredDevices:60,sites:3,servers:2,internetMbps:1000,redundancy:'basic',scenario:'sdwan-branch'}),
   engineGaps:['FortiOS `config system sdwan` member selection is not simulated: the lab fails over with IP SLA and tracked routes instead.','Per-application steering (NBAR) is partial.','DMVPN / NHRP spoke-to-spoke is not simulated.']},
+ {id:'remote-ring',title:'4-Site Remote WAN Ring (OSPF failover)',goal:'Four remote locations wired in a closed fiber ring so cutting any link automatically reroutes traffic the other way around.',
+  teaches:['Closed 4-site WAN ring topology','OSPF Area 0 dynamic routing & ECMP','Passive LAN interfaces','Automatic ring-break failover','Load & tweak rollout across sites'],
+  request:req('commercial',{users:80,wiredDevices:80,sites:4,servers:2,internetMbps:1000,redundancy:'high',scenario:'remote-ring'}),
+  engineGaps:['Sub-second optical protection (SONET/SDH or BFD timers below 50 ms) is simplified to OSPF reconvergence on link cut.']},
  {id:'app-hosting',title:'App hosting: web, app and database tiers',goal:'Publish a web site through a firewall DMZ, with app and database tiers that only talk to their neighbour.',
   teaches:['DMZ, app and database segmentation','Destination NAT (a published VIP)','A tiered security policy matrix','Two web servers sharing one address with ECMP','Firewall HA'],
   request:req('commercial',{users:0,wiredDevices:0,wifi:false,voip:false,guestWifi:false,servers:6,redundancy:'high',internetMbps:1000,scenario:'app-hosting'}),

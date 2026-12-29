@@ -408,7 +408,7 @@ export function LiveManageDrawer({
   const src=at(board,id);if(src)setPasteText(cloneConfigScript(src));
  };
  const clonePop=tweaksOpen&&(cloneWarnings.length>0||cloneTweaks.length>0)?<div className="cli-clone-pop" role="region" aria-label="What to change before pasting">
-   <div className="cli-clone-pop-head"><strong>Before running on {device.name}</strong><button type="button" aria-label="Close checklist" onClick={()=>setTweaksOpen(false)}>×</button></div>
+   <div className="cli-clone-pop-head"><strong>Before running on {cloneTargetRef?.name??device.name}</strong><button type="button" aria-label="Close checklist" onClick={()=>setTweaksOpen(false)}>×</button></div>
    {cloneWarnings.map((w,i)=><p key={`w${i}`} className={`cli-cw ${w.severity}`}>⚠ {w.message}</p>)}
    {cloneTweaks.length>0&&<ul>{cloneTweaks.map(t=><li key={t.id}><b>{t.field}:</b> <code>{t.current}</code>{t.suggested?<> → <code>{t.suggested}</code></>:null} <span className="cli-cw-why">— {t.why}</span></li>)}</ul>}
   </div>:null;
@@ -421,7 +421,7 @@ export function LiveManageDrawer({
    {cloneTweaks.length>0&&<button type="button" className="cli-clone-btn" aria-expanded={tweaksOpen} onClick={()=>setTweaksOpen(v=>!v)}>What to change ({cloneTweaks.length})</button>}
    {pasteText.trim()&&(cloneWarnings.length>0
     ?<button type="button" className="cli-clone-warn" aria-expanded={tweaksOpen} title={cloneWarnings.map(w=>w.message).join('\n')} onClick={()=>setTweaksOpen(v=>!v)}>⚠ {cloneWarnings.length} check{cloneWarnings.length===1?'':'s'}</button>
-    :cloneSrc&&<span className="cli-clone-ok" role="status">✓ Ready for {device.name}</span>)}
+    :cloneSrc&&<span className="cli-clone-ok" role="status">✓ Ready for {cloneTargetRef?.name??device.name}</span>)}
   </div>}
   {!dock&&clonePop}
   <textarea aria-label="Paste commands, one per line" value={pasteText} onChange={e=>setPasteText(e.target.value)} placeholder={'configure terminal\nhostname R1\ninterface Gi0/0/1\n description uplink\nend'} rows={dock?3:4} spellCheck={false}/>

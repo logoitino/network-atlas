@@ -15,7 +15,7 @@ import {place} from '../src/places/specs.ts';
 import {ask} from '../src/places/ask.ts';
 import {stageUnconfigured,placeStageTasks,checkDeviceAgainstTarget,applyPlaceTask} from '../src/places/handsOn.ts';
 import {deviceCommandBook} from '../src/learn/deviceCommands.ts';
-import {clonePeers,cloneConfigScript,tweakChecklist,checkClonePaste} from '../src/ui/configClone.ts';
+import {clonePeers,cloneConfigScript,suggestCloneSource,tweakChecklist,checkClonePaste} from '../src/ui/configClone.ts';
 import {planScenario,SCENARIOS} from '../src/planner/index.ts';
 import {consoleStartCli,runLiveCli} from '../src/manage.ts';
 import {labEnableSecret} from '../src/cli/intents.ts';
@@ -215,9 +215,70 @@ test('v78: checkDeviceAgainstTarget rejects wrong hostname, shut ports, missing 
  assert.ok(!checkDeviceAgainstTarget(badStp,c2).every(c=>c.ok),'CORE-2 with STP priority 24576 should fail');
  const badDhcp=structuredClone(c2);badDhcp.net!.dhcpPools=structuredClone(c1.net!.dhcpPools);
  assert.ok(!checkDeviceAgainstTarget(badDhcp,c2).every(c=>c.ok),'CORE-2 with copied DHCP pools should fail');
- // DC-FW working 2-rule TO-SERVERS list (permit tcp 443 + deny ip any any, applied on Cu1) MUST pass
+ // DC-FW working 2-rule TO-SERVERS list (permit tcp 443 -> 10.21.50.0 + deny ip any any, applied on Cu1) MUST pass
  const dcFw=stageBoard('bank','datacenter').devices.find(d=>d.name==='DC-FW')!;
  const twoRule=structuredClone(dcFw);
  twoRule.net!.acls!['TO-SERVERS'].rules=[{seq:10,action:'permit',proto:'tcp',src:'10.20.0.0',srcWild:'0.0.255.255',dst:'10.21.50.0',dstWild:'0.0.0.255',dport:443},{seq:20,action:'deny',proto:'ip',src:'any',dst:'any'}];
  assert.ok(checkDeviceAgainstTarget(twoRule,dcFw).every(c=>c.ok),'DC-FW working 2-rule TO-SERVERS ACL should pass');
+ // Wrong port (80) or open destination (`any`) MUST fail
+ const wrongPort=structuredClone(twoRule);wrongPort.net!.acls!['TO-SERVERS'].rules[0].dport=80;
+ assert.ok(!checkDeviceAgainstTarget(wrongPort,dcFw).every(c=>c.ok),'DC-FW ACL allowing port 80 instead of 443 should fail');
+ const openDst=structuredClone(twoRule);openDst.net!.acls!['TO-SERVERS'].rules[0].dst='any';delete openDst.net!.acls!['TO-SERVERS'].rules[0].dstWild;
+ assert.ok(!checkDeviceAgainstTarget(openDst,dcFw).every(c=>c.ok),'DC-FW ACL allowing 443 to any destination should fail');
+});
+
+test('v79: 4-Site Remote WAN Ring builds across Cisco/Arista/Juniper, fails over on link cut & router loss, and supports Load & tweak',()=>{
+ for(const vendor of ['cisco','arista','juniper'] as const){
+  const plan=planScenario('remote-ring',vendor==='cisco'?{}:{vendor});
+  const b=plan.board;
+  const rA=b.devices.find(d=>d.name==='SITEA-RTR')!;
+  const rB=b.devices.find(d=>d.name==='SITEB-RTR')!;
+  const rC=b.devices.find(d=>d.name==='SITEC-RTR')!;
+  const pcB=b.devices.find(d=>d.name==='SITEB-PC')!;
+  const pcC=b.devices.find(d=>d.name==='SITEC-PC')!;
+  const pcD=b.devices.find(d=>d.name==='SITED-PC')!;
+  const srvA=b.devices.find(d=>d.name==='SITEA-SRV')!;
+  const srvC=b.devices.find(d=>d.name==='SITEC-SRV')!;
+  assert.ok(rA&&rB&&rC&&pcB&&pcC&&pcD&&srvA&&srvC,`missing ring devices on ${vendor}`);
+  // Normal ring reachability
+  assert.equal(ask(b,pcB.id,srvA.id).yes,true,`${vendor}: SITEB-PC -> SITEA-SRV`);
+  assert.equal(ask(b,pcC.id,srvA.id).yes,true,`${vendor}: SITEC-PC -> SITEA-SRV (ECMP)`);
+  assert.equal(ask(b,pcD.id,srvC.id).yes,true,`${vendor}: SITED-PC -> SITEC-SRV`);
+  // Cut SITEA <-> SITEB fiber -> OSPF reroutes B -> C -> D -> A automatically!
+  const cutAB={...b,cables:b.cables.filter(c=>!((c.a.device===rA.id&&c.b.device===rB.id)||(c.a.device===rB.id&&c.b.device===rA.id)))};
+  assert.equal(ask(cutAB,pcB.id,srvA.id).yes,true,`${vendor}: SITEB-PC -> SITEA-SRV after A<->B cut`);
+  // Power off SITEC-RTR -> Sites B & D still reach Site A!
+  const offC={...b,devices:b.devices.map(d=>d.id===rC.id?{...d,power:false}:d)};
+  assert.equal(ask(offC,pcB.id,srvA.id).yes,true,`${vendor}: SITEB-PC -> SITEA-SRV with SITEC-RTR off`);
+  assert.equal(ask(offC,pcD.id,srvA.id).yes,true,`${vendor}: SITED-PC -> SITEA-SRV with SITEC-RTR off`);
+  // Canonical clone suggestions + OSPF site-subnet tweak/warning
+  assert.equal(suggestCloneSource(b.devices,rB)?.id,rA.id,`${vendor}: SITEB-RTR should clone from SITEA-RTR`);
+  if(vendor==='cisco'){
+   const tw=tweakChecklist(rA,rB,rB);
+   assert.ok(tw.some(t=>t.id==='ospf-net'&&t.suggested?.includes('10.52.0.0')),`missing ospf-net tweak: ${JSON.stringify(tw)}`);
+   const ws=checkClonePaste(b,rB,rA,cloneConfigScript(rA),rB);
+   assert.ok(ws.some(w=>/10\.52\.0\.0/.test(w.message)),`missing Site B OSPF warning: ${JSON.stringify(ws)}`);
+  }
+  // Every ring device command book executes cleanly from consoleStartCli
+  const rt=createNetRuntime();
+  for(const d of b.devices.filter(x=>x.kind==='router'||x.kind==='switch')){
+   const bk=deviceCommandBook(d);
+   const res=execBook(b,d.id,bk.script,rt);
+   assert.deepEqual(res.errs,[],`${vendor} ${d.name} CLI errors: ${res.errs.join('\n')}`);
+  }
+ }
+});
+
+test('v79: SD-WAN dual-ISP branch fails over bidirectionally on ISP-A link cut AND full ISP-A outage + suggests BR1 -> BR2 clone',()=>{
+ const b=planScenario('sdwan-branch').board;
+ const br1=b.devices.find(d=>d.name==='BR1-FW')!;
+ const br2=b.devices.find(d=>d.name==='BR2-FW')!;
+ const ispA=b.devices.find(d=>d.name==='ISP-A')!;
+ const pc1=b.devices.find(d=>d.name==='BR1-PC-1')!;
+ const srv1=b.devices.find(d=>d.name==='HQ-SRV-1')!;
+ assert.equal(suggestCloneSource(b.devices,br2)?.id,br1.id,'BR2-FW should suggest cloning from BR1-FW');
+ const cut={...b,cables:b.cables.filter(c=>!((c.a.device===br1.id&&c.b.device===ispA.id)||(c.a.device===ispA.id&&c.b.device===br1.id)))};
+ assert.equal(ask(cut,pc1.id,srv1.id).yes,true,'SD-WAN link cut failed to reach HQ-SRV-1 over Tunnel2');
+ const off={...b,devices:b.devices.map(d=>d.id===ispA.id?{...d,power:false}:d)};
+ assert.equal(ask(off,pc1.id,srv1.id).yes,true,'SD-WAN full ISP-A outage failed to reach HQ-SRV-1 over ISP-B');
 });

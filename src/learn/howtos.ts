@@ -61,6 +61,14 @@ export const HOWTO_META:HowToMeta[]=[
    {title:'Meraki Auto VPN uplink selection',vendor:'meraki',why:'Dashboard-only feature.',how:['Security & SD-WAN → SD-WAN & traffic shaping → Uplink selection: VoIP prefers WAN 1 with SLA']},
    {title:'Application-aware routing with a Catalyst SD-WAN controller',vendor:'cisco',why:'Controller-mode SD-WAN (vManage/vSmart) is not in the catalog; the lab steers with IP SLA, tracked routes and PBR in autonomous IOS-XE.',how:['Onboard the C8300 to SD-WAN Manager (controller mode)','Policies → Application-aware routing: VoIP SLA class 150 ms / 30 ms / 2 %, preferred color biz-internet']}],
   verify:['Both tunnels up at every branch','Branch reaches the HQ server','Shut ISP-A: traffic moves to the backup tunnel','Guest breaks out locally and cannot reach HQ']},
+ {id:'remote-ring',level:'intermediate',category:'WAN & sites',vendors:['Cisco','Arista','Juniper'],minutes:75,
+  routing:'Four remote sites connected in a closed fiber ring (A ↔ B ↔ C ↔ D ↔ A) on /30 point-to-point links in 10.250.0.0/28. OSPF Area 0 runs on all four ring segments with Loopback0 router-IDs (10.255.5.1–.4) and passive LAN ports; Site A and Site C sit on opposite sides with equal-cost paths.',
+  security:'SSH v2 management restricted to the dedicated SERVERS subnets (10.51.10.0/24 and 10.53.10.0/24); user LANs are passive in OSPF so end devices cannot inject rogue routes.',
+  faults:[{title:'Duplicate OSPF router-ID after cloning Site A',symptom:'Adjacency flaps or routes disappear between two ring sites.',fix:'Change Loopback0 and OSPF router-id on each site (10.255.5.1–.4) before running the pasted config.',layer:3},
+   {title:'Missing passive-interface on user LAN',symptom:'OSPF sends hellos into the user VLAN.',fix:'Mark each site LAN interface passive under router ospf 1.',layer:3},
+   {title:'Ring fiber cut between Site A and Site B',symptom:'Direct link drops, but OSPF reconverges around C and D.',fix:'Verify show ip ospf neighbor and show ip route on SITEB-RTR; repair the A↔B fiber.',layer:1}],
+  realGear:[{title:'BFD for sub-second ring failover',why:'OSPF dead timers default to 40 seconds; real WAN rings pair OSPF with BFD (50 ms × 3) so a dark-fiber cut fails over in ~150 ms.',how:['interface <ring-port>',' bfd interval 50 min_rx 50 multiplier 3','router ospf 1',' bfd all-interfaces']}],
+  verify:['Every site router has 2 FULL OSPF neighbours','SITEB-PC reaches SITEA-SRV (10.51.10.10)','SITEC-PC reaches SITEA-SRV with ECMP','Cut the SITEA↔SITEB fiber: SITEB-PC still reaches SITEA-SRV via C and D']},
  {id:'app-hosting',level:'intermediate',category:'Applications',vendors:['Palo Alto Networks','Fortinet','Arista','Dell','Opengear'],minutes:90,
   routing:'The edge firewall publishes the site with destination NAT; the two web servers announce the same address with BGP so the leaves load-share (ECMP); app and database tiers route through the internal firewall.',
   security:'Internet → web on 443 only; web → app on 8443; app → database on 5432; everyone → DNS/NTP; SSH only from the bastion; everything else denied and logged; firewall HA.',
@@ -207,7 +215,7 @@ export type HowToVendor='cisco'|'fortinet'|'meraki'|'arista'|'juniper'|'aruba'|'
 /** The planner request for a variant (the complete-network build picks its PAN-OS firewall through the high budget). */
 export const requestFor=(v?:HowToVendor):Record<string,unknown>=>!v?{}:v==='paloalto'?{budget:'high'}:v==='windows'?{server:'windows'}:{vendor:v};
 /** Vendor variants a scenario offers (the library's vendor filter picks one). */
-export const HOWTO_VARIANTS:Partial<Record<ScenarioId,{vendor:HowToVendor;label:string}[]>>={'full-build':[{vendor:'cisco',label:'Cisco edge router + FortiGate'},{vendor:'arista',label:'Arista routed edge + FortiGate'},{vendor:'juniper',label:'Juniper routed edge + FortiGate'},{vendor:'paloalto',label:'Cisco edge router + Palo Alto PA-3220'},{vendor:'windows',label:'Cisco + FortiGate, Windows Server (DHCP/DNS roles, NIC team)'}],'bgp-te':[{vendor:'cisco',label:'Cisco (C8300 / Catalyst)'},{vendor:'arista',label:'Arista (720XP core and reflectors)'}],'multicast-video':[{vendor:'cisco',label:'Cisco (C8300)'},{vendor:'arista',label:'Arista (720XP)'},{vendor:'juniper',label:'Juniper (EX4300)'}],'dot1x-nac':[{vendor:'cisco',label:'Cisco (Catalyst 9300)'},{vendor:'juniper',label:'Juniper (EX4300 access)'}],'dual-isp-campus':[{vendor:'cisco',label:'Cisco (Catalyst, HSRP)'},{vendor:'arista',label:'Arista (7280, VRRP)'},{vendor:'juniper',label:'Juniper (EX4400, VRRP)'},{vendor:'aruba',label:'HPE Aruba (CX, VRRP)'}],'sdwan-branch':[{vendor:'cisco',label:'Cisco C8300 (IP SLA + tracked routes, PBR)'},{vendor:'fortinet',label:'FortiGate SD-WAN (config system sdwan)'},{vendor:'meraki',label:'Meraki MX (SD-WAN & traffic shaping)'}]};
+export const HOWTO_VARIANTS:Partial<Record<ScenarioId,{vendor:HowToVendor;label:string}[]>>={'full-build':[{vendor:'cisco',label:'Cisco edge router + FortiGate'},{vendor:'arista',label:'Arista routed edge + FortiGate'},{vendor:'juniper',label:'Juniper routed edge + FortiGate'},{vendor:'paloalto',label:'Cisco edge router + Palo Alto PA-3220'},{vendor:'windows',label:'Cisco + FortiGate, Windows Server (DHCP/DNS roles, NIC team)'}],'bgp-te':[{vendor:'cisco',label:'Cisco (C8300 / Catalyst)'},{vendor:'arista',label:'Arista (720XP core and reflectors)'}],'multicast-video':[{vendor:'cisco',label:'Cisco (C8300)'},{vendor:'arista',label:'Arista (720XP)'},{vendor:'juniper',label:'Juniper (EX4300)'}],'dot1x-nac':[{vendor:'cisco',label:'Cisco (Catalyst 9300)'},{vendor:'juniper',label:'Juniper (EX4300 access)'}],'dual-isp-campus':[{vendor:'cisco',label:'Cisco (Catalyst, HSRP)'},{vendor:'arista',label:'Arista (7280, VRRP)'},{vendor:'juniper',label:'Juniper (EX4400, VRRP)'},{vendor:'aruba',label:'HPE Aruba (CX, VRRP)'}],'sdwan-branch':[{vendor:'cisco',label:'Cisco C8300 (IP SLA + tracked routes, PBR)'},{vendor:'fortinet',label:'FortiGate SD-WAN (config system sdwan)'},{vendor:'meraki',label:'Meraki MX (SD-WAN & traffic shaping)'}],'remote-ring':[{vendor:'cisco',label:'Cisco C8300 (OSPF Area 0 ring)'},{vendor:'arista',label:'Arista EOS (OSPF Area 0 ring)'},{vendor:'juniper',label:'Juniper Junos (OSPF Area 0 ring)'}]};
 /** Library vendor name → variant. */
 export const variantFor=(id:ScenarioId,vendor?:string):HowToVendor|undefined=>{const v=HOWTO_VARIANTS[id];if(!v||!vendor)return;const k=vendor.toLowerCase();return v.find(x=>k.includes(x.vendor)||(x.vendor==='fortinet'&&/forti/.test(k))||(x.vendor==='aruba'&&/hpe|aruba/.test(k)))?.vendor;};
 export function buildHowTo(id:ScenarioId,mode:GuideMode='simple',o:{vendor?:HowToVendor}={}):HowTo&{facts:ReturnType<typeof howToFacts>;meta:HowToMeta;vendor?:HowToVendor}{
@@ -224,10 +232,12 @@ export function buildHowTo(id:ScenarioId,mode:GuideMode='simple',o:{vendor?:HowT
   // P2-8: the address steps use `ip link`/`ip addr` (gone after a reboot) — follow each Linux server's with the persistent NetworkManager version
   for(const sv of target.board.devices.filter(d=>d.kind==='server'&&(d.net?.host as {os?:string}|undefined)?.os!=='windows')){const at=steps.findIndex(x=>x.do.cli?.device===sv.id&&/static address/.test(x.title));if(at<0)continue;const p=persistStep(target.board,sv,steps[at].do.cli!.lines);if(p)steps.splice(at+1,0,p);}}
  if(id==='dual-isp-campus'){const at=steps.map(x=>x.phase).lastIndexOf('l3');const nat=perEgressNatSteps(target.board,bsteps,sessions);steps.splice(at<0?steps.length:at+1,0,...nat.filter(x=>x.phase!=='failover'));steps.push(...dualIspDrills(target.board),...nat.filter(x=>x.phase==='failover'));}
- // SD-WAN on the branch edges the variant actually built: a real, checked step (FortiOS CLI / Meraki dashboard)
+ if(id==='remote-ring')steps.push(...remoteRingDrills(target.board));
+ // SD-WAN on the branch edges the variant actually built: a real, checked step (FortiOS CLI / Meraki dashboard) + live ISP-failover drill
  const sd=id==='sdwan-branch'?sdwanSteps(target.board):[];
  const done=new Set(sd.map(x=>x.covers));
  if(sd.length){const at=steps.map(x=>x.phase).lastIndexOf('l3');steps.splice(at<0?steps.length:at+1,0,...sd.map(x=>x.step));}
+ if(id==='sdwan-branch')steps.push(...sdwanDrills(target.board));
  const variant=o.vendor??(HOWTO_VARIANTS[id]?'cisco':undefined);
  const real:GuideStep[]=meta.realGear.filter(r=>!done.has(r.title)&&(!r.vendor||r.vendor===variant)).map((r,i)=>({id:`${id}:real${i}`,phase:'real-gear',title:r.title,why:r.why,do:{cli:undefined,ui:r.how},realGear:true,expertOnly:mode==='simple'?false:undefined,source:'howto' as const}));
  const all=[...steps,...real];const phases:{id:string;title:string}[]=[];for(const s of all)if(!phases.some(p=>p.id===s.phase))phases.push({id:s.phase,title:phaseTitle(s.phase)});
@@ -384,6 +394,52 @@ export function dualIspDrills(target:Board):GuideStep[]{
    [`Keep the ping from PC1 running`,`Select R1 → Physical → power off`,`Watch replies resume via R2 (${onOs(D1,'show ip route 0.0.0.0',{junos:verifyFor(D1,'default-route')[0],aoscx:verifyFor(D1,'default-route')[0]})} on D-SW1 shows the backup route)`,'Power R1 back on'],{kind:'device',deviceId:R1.id},off(R1.id),'R1 powered off'),
   mk2('asw1','Drill: cut A-SW1’s uplink to D-SW1 — spanning tree unblocks the other uplink','A-SW1 is dual-homed: spanning tree blocks one uplink to stop a loop and opens it when the forwarding uplink fails.',
    [`Keep the ping from PC1 running`,`Unplug the cable between A-SW1 and D-SW1 (select it → Delete, or pull it on the faceplate)`,`Watch: ${onOs(A1,'show spanning-tree',{junos:'show spanning-tree interface'})} on A-SW1 moves the other uplink to forwarding`,'Plug the cable back in'],{kind:'device',deviceId:A1.id},cut(A1.id,D1.id),'A-SW1’s D-SW1 uplink cut'),
+ ];
+}
+
+/** v79: Live link-break & router-outage failover drills for the 4-Site Remote WAN Ring. */
+export function remoteRingDrills(target:Board):GuideStep[]{
+ const rA=named(target,'SITEA-RTR'),rB=named(target,'SITEB-RTR'),rC=named(target,'SITEC-RTR'),pcB=named(target,'SITEB-PC'),pcD=named(target,'SITED-PC'),srvA=named(target,'SITEA-SRV');
+ if(!rA||!rB||!rC||!pcB||!srvA)return [];
+ const srvIp=srvA.net?.host?.ip??'10.51.10.10';
+ const cut=(a:string,z:string)=>(b:Board):Board=>({...b,cables:b.cables.filter(c=>!((c.a.device===a&&c.b.device===z)||(c.a.device===z&&c.b.device===a)))});
+ const off=(id:string)=>(b:Board):Board=>({...b,devices:b.devices.map(d=>d.id===id?{...d,power:false}:d)});
+ const showNbr=onOs(rB,'show ip ospf neighbor',{junos:'show ospf neighbor'});
+ const showRt=onOs(rB,'show ip route 10.51.10.0',{junos:'show route 10.51.10.0/24'});
+ return [
+  {id:'drill:ring-cut-ab',phase:'failover',title:'Drill: cut the Site A ↔ Site B ring fiber — traffic reroutes around C and D',
+   why:'In a closed OSPF ring every site has two physical paths. Cutting the direct A↔B fiber makes OSPF reroute Site B through Site C and Site D automatically.',
+   source:'howto',onDemand:true,target:{kind:'device',deviceId:rB.id},
+   do:{ui:[`Ping ${srvIp} from SITEB-PC (1 hop clockwise via SITEA-RTR)`,`Cut or shut the fiber link between SITEA-RTR and SITEB-RTR`,`Run ${showNbr} and ${showRt} on SITEB-RTR — next hop flips to SITEC-RTR`,`Ping ${srvIp} from SITEB-PC again: replies continue the other way around the ring`]},
+   check:(b:Board)=>pingOk(cut(rA.id,rB.id)(b),pcB.id,srvIp)
+    ?{ok:true,detail:`With SITEA↔SITEB cut, SITEB-PC still reaches ${srvIp} around the ring (B → C → D → A).`}
+    :{ok:false,detail:`With SITEA↔SITEB cut, SITEB-PC cannot reach ${srvIp} — check OSPF Area 0 on all 4 ring links (A↔B↔C↔D↔A).`},
+   expect:`Replies from ${srvIp} continue via SITEC-RTR → SITED-RTR → SITEA-RTR`},
+  ...(pcD?[{id:'drill:ring-off-c',phase:'failover',title:'Drill: power off SITEC-RTR — Sites A, B and D stay connected',
+   why:'Even losing an entire remote location’s router leaves the remaining three sites reachable through the surviving arc of the ring.',
+   source:'howto' as const,onDemand:true,target:{kind:'device' as const,deviceId:rC.id},
+   do:{ui:['Select SITEC-RTR → Physical → power off',`Ping ${srvIp} from SITEB-PC and SITED-PC — both still reach Site A directly`,'Power SITEC-RTR back on to close the ring']},
+   check:(b:Board)=>{const t=off(rC.id)(b);const ok=pingOk(t,pcB.id,srvIp)&&pingOk(t,pcD.id,srvIp);
+    return ok?{ok:true,detail:`With SITEC-RTR off, both SITEB-PC and SITED-PC still reach ${srvIp}.`}:{ok:false,detail:`With SITEC-RTR off, SITEB-PC or SITED-PC lost ${srvIp} — check OSPF on A↔B and A↔D.`};},
+   expect:`SITEB-PC and SITED-PC both still reach ${srvIp}`}]:[]),
+ ];
+}
+
+/** v79: Live ISP-A outage failover drill for SD-WAN Dual-ISP Branch. */
+export function sdwanDrills(target:Board):GuideStep[]{
+ const ispA=named(target,'ISP-A'),br1=named(target,'BR1-FW'),pc1=named(target,'BR1-PC-1'),srv1=named(target,'HQ-SRV-1');
+ if(!ispA||!br1||!pc1||!srv1)return [];
+ const srvIp=srv1.net?.host?.ip??'10.40.10.10';
+ const cut=(a:string,z:string)=>(b:Board):Board=>({...b,cables:b.cables.filter(c=>!((c.a.device===a&&c.b.device===z)||(c.a.device===z&&c.b.device===a)))});
+ return [
+  {id:'drill:sdwan-ispa-cut',phase:'failover',title:'Drill: cut BR1-FW’s ISP-A uplink — traffic fails over to Tunnel2 (ISP-B)',
+   why:'IP SLA watches the hub loopback through Tunnel1. When ISP-A drops, the tracked route is withdrawn and the backup route through Tunnel2 (ISP-B) takes over automatically.',
+   source:'howto',onDemand:true,target:{kind:'device',deviceId:br1.id},
+   do:{ui:[`Ping ${srvIp} from BR1-PC-1 (rides Tunnel1 over ISP-A)`,`Unplug or shut the ISP-A circuit on BR1-FW`,`Check the routing table on BR1-FW — 10.40.0.0/16 now points out Tunnel2`,`Ping ${srvIp} from BR1-PC-1 again: HQ stays reachable over ISP-B`]},
+   check:(b:Board)=>pingOk(cut(br1.id,ispA.id)(b),pc1.id,srvIp)
+    ?{ok:true,detail:`With BR1-FW’s ISP-A link down, BR1-PC-1 still reaches ${srvIp} automatically via Tunnel2 (ISP-B).`}
+    :{ok:false,detail:`With ISP-A cut, BR1-PC-1 lost ${srvIp} — check Tunnel2, the backup static route (AD 10), and HQ-FW’s return route.`},
+   expect:`Replies from ${srvIp} continue over Tunnel2 (ISP-B)`},
  ];
 }
 

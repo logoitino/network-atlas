@@ -5,6 +5,8 @@
 import {ProTip} from './studio/ProTip.tsx';
 import {CopyButton,CopySelection} from './CopyButton.tsx';
 import {DeviceCommandsView,type CommandDeviceEntry} from './DeviceCommandsView.tsx';
+import {suggestCloneSource} from './configClone.ts';
+import {deviceCommandBook} from '../learn/deviceCommands.ts';
 import {copyText} from './clipboard.ts';
 import {WhyChips} from './LearnPath.tsx';
 import {restMessage,useGuide} from './useGuide.ts';
@@ -65,7 +67,12 @@ export function GuidePanel2({fit,extra,completion,howTo:howToIn,board,level,onBo
  const cmdDevices=useMemo<CommandDeviceEntry[]>(()=>{
   const src=howToIn.targetBoard??board;
   const liveIds=new Set(board.devices.map(d=>d.id));
-  return src.devices.filter(d=>d.kind==='router'||d.kind==='switch'||d.kind==='firewall').map(d=>({id:d.id,name:d.name,role:d.kind,device:d,placed:liveIds.has(d.id)}));
+  return src.devices.filter(d=>d.kind==='router'||d.kind==='switch'||d.kind==='firewall').map(d=>{
+   const peer=suggestCloneSource(src.devices,d);
+   const peerLive=peer?board.devices.find(x=>x.id===peer.id):undefined;
+   const peerReady=Boolean(peerLive&&deviceCommandBook(peerLive).sections.reduce((n,s)=>n+s.lines.length,0)>=2);
+   return {id:d.id,name:d.name,role:d.kind,device:d,placed:liveIds.has(d.id),...(peer&&peerReady?{cloneFrom:{id:peer.id,name:peer.name}}:undefined)};
+  });
  },[howToIn.targetBoard,board]);
  const [checklistCopy,setChecklistCopy]=useState<{text:string;copied:boolean;id:number}|null>(null);
  const [popOn,setPopOn]=useState<boolean>(()=>loadPopQuizEnabled()),[popIdx,setPopIdx]=useState(0),[popPick,setPopPick]=useState<number|undefined>(undefined),[popShow,setPopShow]=useState(false);
@@ -255,6 +262,7 @@ export function GuidePanel2({fit,extra,completion,howTo:howToIn,board,level,onBo
     {built.length>0&&<section className="fit-plan" aria-label="Connect it yourself"><h4>Already connected for you</h4><p>{built.length} link{built.length===1?' is':'s are'} in place. For practice, unplug {built.length===1?'it':'them'} and fit {built.length===1?'it':'each one'} yourself.</p><div><button type="button" onClick={()=>connectMyself(shown)}>Connect {built.length===1?'it':'them'} myself</button></div></section>}
     <div className="g2-actions">
      <button type="button" className="guide2-showme" onClick={()=>void showMe(shown)}>Show me</button>
+     {(()=>{const cid=shown.do.cli?.device;const entry=cid?cmdDevices.find(x=>x.id===cid):undefined;return onLoadIntoPaste&&entry?.cloneFrom?<button type="button" title={`Load ${entry.cloneFrom.name}'s running config into ${entry.name}'s Paste config box and tweak what changes`} onClick={()=>onLoadIntoPaste(entry.id,entry.cloneFrom!.id,undefined,entry.device)}>Load &amp; tweak from {entry.cloneFrom.name}</button>:null;})()}
      {walkId===shown.id?<button type="button" onClick={()=>setWalkId(null)}>Exit walk-through</button>:<button type="button" onClick={()=>startWalk(shown)}>Walk me through</button>}
      {shown.apply&&!p?.done.has(shown.id)&&<button type="button" onClick={()=>g.doIt(shown.id)}>Do it for me</button>}
      {shown.check||(runCheck&&shown.do.cli&&!shown.apply)?<button type="button" className="primary" onClick={()=>checkStep(shown)}>{shown.check?'Check':'Run the check'}</button>

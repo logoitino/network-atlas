@@ -32,7 +32,7 @@ function ios(k:Kit,id:string,s:DeviceSpec):string[]{
  for(const p of s.policies??[])L.push(`route-map ${p.name} permit 10`,...(p.localPref?[`set local-preference ${p.localPref}`]:[]),...(p.prepend?.length?[`set as-path prepend ${p.prepend.join(' ')}`]:[]),...(p.med!==undefined?[`set metric ${p.med}`]:[]),'exit');
  if(s.loopback)L.push('interface Loopback0',`ip address ${s.loopback} 255.255.255.255`,...(s.multicast?['ip pim sparse-mode']:[]),'exit');
  for(const f of s.ifaces)L.push(`interface ${ifName(k,id,f.port)}`,...(f.desc?[`description ${f.desc}`]:[]),`ip address ${f.ip} ${mask(f.len)}`,...(f.pim?['ip pim sparse-mode']:[]),...(f.igmp?['ip igmp version 2']:[]),...(f.mpls?['mpls ip']:[]),'no shutdown','exit');
- if(s.ospf)L.push('router ospf 1',`router-id ${s.ospf.routerId}`,...s.ospf.networks.map(n=>`network ${n.prefix} ${wild(n.len)} area 0`),'exit');
+ if(s.ospf)L.push('router ospf 1',`router-id ${s.ospf.routerId}`,...s.ospf.networks.map(n=>`network ${n.prefix} ${wild(n.len)} area 0`),...(s.ospf.passiveIfaces?.map(p=>`passive-interface ${ifName(k,id,p)}`)??[]),'exit');
  if(s.bgp){const b=s.bgp;L.push(`router bgp ${b.asn}`,`bgp router-id ${b.routerId}`,...(b.clusterId?[`bgp cluster-id ${b.clusterId}`]:[]));
   for(const n of b.neighbors)L.push(`neighbor ${n.ip} remote-as ${n.remoteAs}`,...(n.updateSource?[`neighbor ${n.ip} update-source Loopback0`]:[]),...(n.rrClient?[`neighbor ${n.ip} route-reflector-client`]:[]),...(n.nextHopSelf?[`neighbor ${n.ip} next-hop-self`]:[]),
    ...(n.policyIn?[`neighbor ${n.ip} route-map ${n.policyIn} in`]:[]),...(n.policyOut?[`neighbor ${n.ip} route-map ${n.policyOut} out`]:[]));
@@ -47,7 +47,7 @@ function eos(k:Kit,id:string,s:DeviceSpec):string[]{
   const sw=k.d(id).kind==='switch';
   for(const f of s.ifaces)L.push(`interface ${ifName(k,id,f.port)}`,...(f.desc?[`description ${f.desc}`]:[]),...(sw?['no switchport']:[]),`ip address ${f.ip}/${f.len}`,...(f.pim?['pim ipv4 sparse-mode']:[]),...(f.igmp?['ip igmp version 2']:[]),'no shutdown','exit');
  if(s.multicast)L.push('router multicast','ipv4','routing','exit','exit','router pim sparse-mode','ipv4',`rp address ${s.multicast.rp}`,'exit','exit');
- if(s.ospf)L.push('router ospf 1',`router-id ${s.ospf.routerId}`,...s.ospf.networks.map(n=>`network ${n.prefix}/${n.len} area 0.0.0.0`),'exit');
+ if(s.ospf)L.push('router ospf 1',`router-id ${s.ospf.routerId}`,...s.ospf.networks.map(n=>`network ${n.prefix}/${n.len} area 0.0.0.0`),...(s.ospf.passiveIfaces?.map(p=>`passive-interface ${ifName(k,id,p)}`)??[]),'exit');
  if(s.bgp){const b=s.bgp;L.push(`router bgp ${b.asn}`,`router-id ${b.routerId}`,...(b.clusterId?[`bgp cluster-id ${b.clusterId}`]:[]));
   for(const n of b.neighbors)L.push(`neighbor ${n.ip} remote-as ${n.remoteAs}`,...(n.updateSource?[`neighbor ${n.ip} update-source Loopback0`]:[]),...(n.rrClient?[`neighbor ${n.ip} route-reflector-client`]:[]),...(n.nextHopSelf?[`neighbor ${n.ip} next-hop-self`]:[]),
    ...(n.policyIn?[`neighbor ${n.ip} route-map ${n.policyIn} in`]:[]),...(n.policyOut?[`neighbor ${n.ip} route-map ${n.policyOut} out`]:[]));

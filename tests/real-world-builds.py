@@ -157,6 +157,36 @@ with sync_playwright() as p:
     cli_txt = pg.locator('.bottom-dock .live-cli-log').inner_text()
     assert '% Invalid' not in cli_txt and 'Bad secrets' not in cli_txt, cli_txt[-300:]
     pg.screenshot(path=str(OUT / 'v78-sdwan-commands.png'))
+
+    # 5b. Open the brand-new 4-Site Remote WAN Ring from Real-world builds, verify it is featured, configure SITEA-RTR, then Load & tweak onto SITEB-RTR!
+    pg.get_by_role('button', name='Learn ▾').click()
+    pg.get_by_role('menuitem', name='Real-world builds — Bank, Airport, SD-WAN…').click()
+    expect(lib).to_be_visible()
+    assert '4-Site Remote WAN Ring' in lib.inner_text()
+    lib.get_by_role('button', name='Start 4-Site Remote WAN Ring (OSPF failover)').click()
+    g2 = pg.locator('aside.guide2')
+    expect(g2).to_be_visible(timeout=15000)
+    g2.get_by_role('tab', name='Commands', exact=False).click()
+    expect(g2.locator('.dcv')).to_be_visible()
+    # Run SITEA-RTR's identity & routing sections so SITEA-RTR is configured on the live board
+    g2.locator('.dcv-pill', has_text='SITEA-RTR').click()
+    pg.wait_for_timeout(150)
+    for btn in g2.locator('.dcv-sec-acts button', has_text='Run section on SITEA-RTR').all():
+        btn.click(); pg.wait_for_timeout(200)
+    # Switch to SITEB-RTR -> Load & tweak from SITEA-RTR must appear and flag hostname + IP + Site B OSPF subnet!
+    g2.locator('.dcv-pill', has_text='SITEB-RTR').click()
+    pg.wait_for_timeout(200)
+    clone_btn = g2.get_by_role('button', name='Load & tweak from SITEA-RTR')
+    expect(clone_btn).to_be_visible()
+    clone_btn.click()
+    pg.wait_for_timeout(300)
+    dock = pg.locator('.bottom-dock')
+    expect(dock.locator('.cli-clone-warn')).to_be_visible()
+    dock.locator('.cli-clone-warn').click()
+    pg.wait_for_timeout(150)
+    pop_txt = dock.locator('.cli-clone-pop').inner_text()
+    assert 'SITEA-RTR' in pop_txt and 'SITEB-RTR' in pop_txt and '10.52.0.0' in pop_txt, pop_txt
+    pg.screenshot(path=str(OUT / 'v79-remote-ring.png'))
     assert not L.errors, L.errors
     ctx.close()
 

@@ -115,8 +115,11 @@ export function planSdwanBranch(req:PlanRequest):Draft{
   BR.forEach((other,j)=>{if(j===i)return;
    addRoute(k,edge,other.network,other.mask,ta.gw,{iface:'Tunnel1',track:1});
    addRoute(k,edge,other.network,other.mask,tb.gw,{iface:'Tunnel2',ad:10});});
-  // the hub routes the branch back over the same two overlays
-  addRoute(k,hqFw,sn.network,sn.mask,ta.gw2,{iface:`Tunnel1${i+1}`});
+  // the hub routes the branch back over the same two overlays, tracking the primary tunnel so return traffic fails over too!
+  const hubSla=i+1;
+  (fwNet.ipSla??={})[String(hubSla)]={type:'icmp-echo',target:ta.gw2,frequencyS:5,scheduled:true};
+  (fwNet.track??={})[String(hubSla)]={type:'ip-sla',sla:hubSla,what:'reachability'};
+  addRoute(k,hqFw,sn.network,sn.mask,ta.gw2,{iface:`Tunnel1${i+1}`,track:hubSla});
   addRoute(k,hqFw,sn.network,sn.mask,tb.gw2,{iface:`Tunnel2${i+1}`,ad:10});
   dr.probes.push(
    {label:`${b.pc} reaches the HQ application server over the primary overlay`,from:pc,to:{dev:srv[0]},expect:'reach'},
