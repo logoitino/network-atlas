@@ -322,6 +322,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 | Claimed by | Since | Files | For |
 |---|---|---|---|
 | Metamate (v78 real-world hands-on builds) | 2026-12-28 22:30 MT | `src/learn/deviceCommands.ts`, `src/ui/configClone.ts`, `src/places/handsOn.ts`, `src/ui/DeviceCommandsView.tsx`, `src/ui/PlacePanel.tsx`, `src/ui/HowToLibrary.tsx`, `src/ui/GuidePanel2.tsx`, `src/LiveManage.tsx`, `src/ui/navOrder.ts`, `src/main.tsx`, `src/Builder.tsx`, `README.md` | v78: Unified Real-world builds, full explained per-device Commands tab, hands-on Build from scratch on Bank/Hospital/Airport, Load & tweak from another device in CLI |
+| Metamate (day-12 device-quality run) | 2026-12-29 01:00 MT | `src/specs/v28.ts`, `src/specs/other.ts`, `src/specs/network.ts`, `src/specs/physical.ts`, `src/panels.ts`, `src/references.ts`, `src/power.ts`, `tests/device-quality-day12.*`, `docs/PERFECTED.json`, `HANDOFF.md` | Day 12 (`unifi-wireless-home`, 11 units): check-then-fix; no LAYOUT_REV change |
 
 ## Where to continue
 
