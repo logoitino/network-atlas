@@ -2,14 +2,17 @@
 
 _Last updated: 2026-12-29 by Metamate (v80 learning: situations, worked examples, practise again, learning days). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
 
-**LIVE NOW:** artifact version 55, SHA-256 `71b082586b00e2088879909667981dcb1db0b39e8863d3da7a648f5657d0dcc7` (v79, `d752b4d` on `main`; next `--if-match` base `2239995706589768`, always re-read). Checker GO on that exact commit (2,712/2,712 unit, 106/106 browser); served file re-downloaded, same SHA-256, `old-saves`, `browser`, and `real-world-builds` pass on it. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+**LIVE NOW:** artifact version 56, SHA-256 `8bad51cd7f2f95d3211b3e4a87e4b0997414eae7de6e4870c05636707a9448ae` (v80, `1cc8bd5` on `main`; next `--if-match` base `2240073986581940`, always re-read). Checker GO on that exact commit (2,724/2,724 unit, 106/106 browser, `bigworld` measured apart); served file re-downloaded, same SHA-256, `old-saves`, `browser` and `exam-situations` pass on it. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
 
-**Dec 29 · v80: learning (Ian: "continue to perfecting the learning environment … add a good amount of questions and having them show an example so users can understand the situation"):**
+**Dec 29 · v80: learning — LIVE (artifact version 56, `1cc8bd5`) (Ian: "continue to perfecting the learning environment … add a good amount of questions and having them show an example so users can understand the situation"):**
 - **Plan:** `docs/LEARNING-PLAN.md` (loop, what was measured, dated work, checks, how to write a question). Seven learning days added at the end of the rotation (`LEARN_SLOTS`, days 25 to 31), so the cycle is 31 days and 291 units. Exam tracks gained the checks `situations` and `no-giveaway`.
 - **Questions:** 79 original ones on 20 networks (`src/learn/situationBoards.ts`, `examSituationsCisco.ts`, `examSituationsArista.ts`), 399 in all. Every exhibit is output of its board and the repairs and failures the answers claim are done in `tests/situations.test.ts`. `whyNot` gives a reason per wrong choice and moves with the shuffle.
 - **Worked examples:** `src/learn/workedExamples.ts`, 37, one per topic, so every question old and new has one. Study mode only, closed until asked for.
 - **Exam Center:** situation card with a drawing (`SituationFigure.tsx`), "With a situation" filter, "Open this network and try it" (`requestOpen` with a `note`; the exam stays paused), practise what was missed (`atlas.exams.missed.v1`), topic drills take unseen and situation questions first. Exercises end with "Check yourself: 5 questions".
 - **Simulator corrected** (found because the answers are tested): Arista BGP distance is 200 for external routes too, and EOS uses one BGP path unless `maximum-paths` says more (the data center planner now writes it); OSPF Hello and dead timers and the stub flag must match, stub areas get `O*IA` and `no-summary` works; `show mlag` counts active-partial; a relayed DHCP offer needs a route back. **Saved Arista boards without `maximum-paths` now show one path**, as the switch would.
+- **Checker:** GO on `250c05d`, then on `1cc8bd5`. It answered all 79 questions without the key: 79 of 79. 231 boards compared with v79, fresh and as old saves: no neighbor, route, lease or ping lost.
+- **`bigworld.py`:** its 1,200 ms limit for a core-switch edit fails now and then on the shared container for v79 as well (1,258 ms against 1,247 to 1,515 ms with other jobs running); the route calculation itself takes the same time in both.
+- **Left for the learning days:** some exercise questions are off topic (first-boot, mgmt-address and secure-ssh match on the word SSH; ppp-chap has none on PPP; ccie-ei-capstone gets only OSPF); the finish card's two buttons touch; practise-again takes 60 at most; a DHCP relay does not check that a static next hop exists; a static supernet prints an `is subnetted` heading.
 - **Found, not fixed:** EOS running-config prints `neighbor … send-community` inside the `vlan` block of `router bgp`; `show bgp evpn route-type mac-ip` is refused on EOS; IOS `ip ospf network point-to-point` on a loopback still advertises a /32; `show ip ospf database` on an area 0 router lists router LSAs of other areas; `show spanning-tree` lists the member port, not `Po1`; Cisco switches use many BGP paths without `maximum-paths` (IOS default is 1).
 
 **Dec 29 · v79 (Release 2): 4-Site Remote WAN Ring, Bidirectional SD-WAN Failover & Simulation-Backed Load-and-Tweak — LIVE (artifact version 55, `d752b4d` on `main`, SHA-256 `71b08258…dcc7`; Ian: "let's build an sdwan network or let's build a ring for our 4 remote locations … load commands from an already configured switch and tweak it"):**
@@ -354,7 +357,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate (session f2b62fd5) | 2026-12-29 12:58 MT | `src/learn/exam*.ts`, new `src/learn/situations*.ts` + `examples.ts`, `src/ui/ExamCenter.tsx`, `ExamQuickCard.tsx`, `SituationFigure.tsx`, `exam-center.css`, `LabGuide.tsx` (finish card only), `src/deviceRotation.ts`, `scripts/{rotation,perfected}.ts`, `docs/LEARNING-PLAN.md`, `docs/DEVICE-ROTATION.md` | v80: situations with a picture for exam questions, worked examples, missed-question review, learning days in the rotation (Ian, Dec 29) |
+| _(none)_ | | | |
 
 ## Where to continue
 
