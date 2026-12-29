@@ -338,7 +338,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| _(none)_ | | | |
+| Metamate (v79 Release 2: 4-site ring + SD-WAN upgrade) | 2026-12-29 09:07 MT | `src/planner/scenarios/ring.ts`, `src/planner/scenarios/index.ts`, `src/planner/scenarios/build.ts`, `src/planner/mission.ts`, `src/learn/howtos.ts`, `src/ui/configClone.ts`, `src/ui/GuidePanel2.tsx`, `src/ui/HowToLibrary.tsx`, `src/places/handsOn.ts`, `README.md`, `tests/planner-scenarios.test.ts` | v79 Release 2: 4-Site Remote WAN Ring scenario + upgraded SD-WAN hands-on failover & Load-and-tweak in How-To guides |
 
 ## Where to continue
 
