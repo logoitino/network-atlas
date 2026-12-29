@@ -65,9 +65,9 @@ export const HOWTO_META:HowToMeta[]=[
   routing:'Four remote sites connected in a closed fiber ring (A ↔ B ↔ C ↔ D ↔ A) on /30 point-to-point links in 10.250.0.0/28. OSPF Area 0 runs on all four ring segments with Loopback0 router-IDs (10.255.5.1–.4) and passive LAN ports; Site A and Site C sit on opposite sides with equal-cost paths.',
   security:'SSH v2 management restricted to the dedicated SERVERS subnets (10.51.10.0/24 and 10.53.10.0/24); user LANs are passive in OSPF so end devices cannot inject rogue routes.',
   faults:[{title:'Duplicate OSPF router-ID after cloning Site A',symptom:'Adjacency flaps or routes disappear between two ring sites.',fix:'Change Loopback0 and OSPF router-id on each site (10.255.5.1–.4) before running the pasted config.',layer:3},
-   {title:'Missing passive-interface on user LAN',symptom:'OSPF sends hellos into the user VLAN.',fix:'Mark each site LAN interface passive under router ospf 1.',layer:3},
-   {title:'Ring fiber cut between Site A and Site B',symptom:'Direct link drops, but OSPF reconverges around C and D.',fix:'Verify show ip ospf neighbor and show ip route on SITEB-RTR; repair the A↔B fiber.',layer:1}],
-  realGear:[{title:'BFD for sub-second ring failover',why:'OSPF dead timers default to 40 seconds; real WAN rings pair OSPF with BFD (50 ms × 3) so a dark-fiber cut fails over in ~150 ms.',how:['interface <ring-port>',' bfd interval 50 min_rx 50 multiplier 3','router ospf 1',' bfd all-interfaces']}],
+   {title:'Missing passive-interface on user LAN',symptom:'OSPF sends hellos into the user VLAN.',fix:'Mark each site LAN port passive in OSPF (IOS/EOS: passive-interface <port>; Junos: set protocols ospf area 0.0.0.0 interface <port>.0 passive).',layer:3},
+   {title:'Ring fiber cut between Site A and Site B',symptom:'Direct link drops, but OSPF reconverges around C and D.',fix:'Verify OSPF neighbours and routes on SITEB-RTR (IOS/EOS: show ip ospf neighbor / show ip route; Junos: show ospf neighbor / show route); repair the A↔B fiber.',layer:1}],
+  realGear:[{title:'BFD for sub-second ring failover',why:'OSPF dead timers default to 40 seconds; real WAN rings pair OSPF with BFD (50 ms × 3) so a dark-fiber cut fails over in ~150 ms.',how:['IOS/EOS: bfd interval 50 min_rx 50 multiplier 3 on ring ports + bfd all-interfaces under OSPF','Junos: set protocols ospf area 0.0.0.0 interface <ring>.0 bfd-liveness-detection minimum-interval 50 multiplier 3']}],
   verify:['Every site router has 2 FULL OSPF neighbours','SITEB-PC reaches SITEA-SRV (10.51.10.10)','SITEC-PC reaches SITEA-SRV with ECMP','Cut the SITEA↔SITEB fiber: SITEB-PC still reaches SITEA-SRV via C and D']},
  {id:'app-hosting',level:'intermediate',category:'Applications',vendors:['Palo Alto Networks','Fortinet','Arista','Dell','Opengear'],minutes:90,
   routing:'The edge firewall publishes the site with destination NAT; the two web servers announce the same address with BGP so the leaves load-share (ECMP); app and database tiers route through the internal firewall.',
@@ -425,17 +425,21 @@ export function remoteRingDrills(target:Board):GuideStep[]{
  ];
 }
 
-/** v79: Live ISP-A outage failover drill for SD-WAN Dual-ISP Branch. */
+/** v79: Live ISP-A outage failover drill for SD-WAN Dual-ISP Branch (vendor-accurate wording for Cisco / Fortinet / Meraki). */
 export function sdwanDrills(target:Board):GuideStep[]{
  const ispA=named(target,'ISP-A'),br1=named(target,'BR1-FW'),pc1=named(target,'BR1-PC-1'),srv1=named(target,'HQ-SRV-1');
  if(!ispA||!br1||!pc1||!srv1)return [];
  const srvIp=srv1.net?.host?.ip??'10.40.10.10';
+ const mk=String(br1.modelKey??'');
+ const isForti=/^fortigate/i.test(mk),isMeraki=/^mx\d/i.test(mk);
+ const mech=isForti?'FortiGate SD-WAN health-check & backup route':isMeraki?'Meraki Auto VPN uplink selection':'IP SLA & tracked routes';
+ const rtCheck=isForti?'get router info routing-table all':isMeraki?'Security & SD-WAN ▸ SD-WAN & traffic shaping':'show ip route 10.40.0.0';
  const cut=(a:string,z:string)=>(b:Board):Board=>({...b,cables:b.cables.filter(c=>!((c.a.device===a&&c.b.device===z)||(c.a.device===z&&c.b.device===a)))});
  return [
   {id:'drill:sdwan-ispa-cut',phase:'failover',title:'Drill: cut BR1-FW’s ISP-A uplink — traffic fails over to Tunnel2 (ISP-B)',
-   why:'IP SLA watches the hub loopback through Tunnel1. When ISP-A drops, the tracked route is withdrawn and the backup route through Tunnel2 (ISP-B) takes over automatically.',
+   why:`${mech} detects that the primary path over ISP-A is down and moves HQ traffic onto Tunnel2 (ISP-B) automatically.`,
    source:'howto',onDemand:true,target:{kind:'device',deviceId:br1.id},
-   do:{ui:[`Ping ${srvIp} from BR1-PC-1 (rides Tunnel1 over ISP-A)`,`Unplug or shut the ISP-A circuit on BR1-FW`,`Check the routing table on BR1-FW — 10.40.0.0/16 now points out Tunnel2`,`Ping ${srvIp} from BR1-PC-1 again: HQ stays reachable over ISP-B`]},
+   do:{ui:[`Ping ${srvIp} from BR1-PC-1 (rides Tunnel1 over ISP-A)`,`Unplug or shut the ISP-A circuit on BR1-FW`,`Check ${rtCheck} on BR1-FW — 10.40.0.0/16 now points out Tunnel2`,`Ping ${srvIp} from BR1-PC-1 again: HQ stays reachable over ISP-B`]},
    check:(b:Board)=>pingOk(cut(br1.id,ispA.id)(b),pc1.id,srvIp)
     ?{ok:true,detail:`With BR1-FW’s ISP-A link down, BR1-PC-1 still reaches ${srvIp} automatically via Tunnel2 (ISP-B).`}
     :{ok:false,detail:`With ISP-A cut, BR1-PC-1 lost ${srvIp} — check Tunnel2, the backup static route (AD 10), and HQ-FW’s return route.`},

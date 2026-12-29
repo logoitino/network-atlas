@@ -39,17 +39,17 @@ export function planRemoteRing(req:PlanRequest):Draft{
  const SRV:M={kind:'server',modelKey:'r660',label:'Dell PowerEdge R660'};
  const PC:M={kind:'workstation',modelKey:'optiplex-7010t',label:'Dell OptiPlex 7010 Tower'};
 
- const rtrs:string[]=[],pcs:string[]=[],srvs:Record<string,string>={};
+ const rtrs:string[]=[],sws:string[]=[],pcs:string[]=[],srvs:Record<string,string>={};
  const specs:DeviceSpec[]=[];
 
- // ---- Create the 4 remote site racks, routers, switches, PCs and central/DR servers
+ // ---- Step 1: Create the 4 remote site racks, routers, switches, user LANs and PCs (uniform port 1 = user LAN on every site!)
  for(let i=0;i<SITES.length;i++){
   const s=SITES[i],rk=k.rack(`SITE${s.key}-TR`,{units:24});
   const rtr=k.add(RTR.kind,`SITE${s.key}-RTR`,s.rx,s.ry,{...mk(RTR),rack:rk});
   const sw=k.add('switch',`SITE${s.key}-SW`,s.sx,s.sy,{...mk(SW),rack:rk});
-  rtrs.push(rtr);
+  rtrs.push(rtr);sws.push(sw);
 
-  // Router ↔ Switch LAN link (VLAN 10 users)
+  // Router ↔ Switch user LAN link (port 1 on every site so Load & tweak port maps match across A/B/C/D!)
   const lan=k.link(rtr,sw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});
   k.access(sw,lan.pz,10);
   const swNet=k.net(sw);
@@ -62,40 +62,39 @@ export function planRemoteRing(req:PlanRequest):Draft{
   k.access(sw,pl.pz,10);
   pcs.push(pc);
 
-  const ifaces:IfSpec[]=[{port:lan.pa,ip:s.lan.gw,len:24,desc:`Site ${s.key} user LAN`}];
-  const passiveIfaces:string[]=[lan.pa];
-  const ospfNets:{prefix:string;len:number}[]=[
-   {prefix:'10.250.0.0',len:24},
-   {prefix:'10.255.5.0',len:24},
-   {prefix:s.lan.network,len:24},
-  ];
-
-  // Site A (primary app/DNS) and Site C (opposite-side DR server) each get a dedicated SERVERS VLAN 20 leg
-  if('srvNet' in s&&s.srvNet){
-   const sl=k.link(rtr,sw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});
-   k.access(sw,sl.pz,20);
-   ifaces.push({port:sl.pa,ip:s.srvNet.gw,len:24,desc:`Site ${s.key} SERVERS VLAN 20`});
-   passiveIfaces.push(sl.pa);
-   ospfNets.push({prefix:s.srvNet.network,len:24});
-   const srv=k.add('server',`SITE${s.key}-SRV`,s.vx,s.vy,{...mk(SRV),rack:rk,vlan:20,net:{
-    host:{mode:'static',ip:s.srvNet.host(10),mask:M24,gateway:s.srvNet.gw},
-    services:{dns:{enabled:s.key==='A',records:[{name:'ring.ops.lab',type:'A',value:'10.51.10.10'},{name:'dr.ops.lab',type:'A',value:'10.53.10.10'}]},http:{enabled:true}},
-   }});
-   const pSrv=k.link(srv,sw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});
-   k.access(sw,pSrv.pz,20);
-   srvs[s.key]=srv;
-  }
-
-  specs.push({ifaces,loopback:s.lo,ospf:{routerId:s.lo,networks:ospfNets,passiveIfaces}});
+  specs.push({
+   ifaces:[{port:lan.pa,ip:s.lan.gw,len:24,desc:`Site ${s.key} user LAN`}],
+   loopback:s.lo,
+   ospf:{routerId:s.lo,networks:[{prefix:'10.250.0.0',len:24},{prefix:'10.255.5.0',len:24},{prefix:s.lan.network,len:24}],passiveIfaces:[lan.pa]},
+  });
  }
 
- // ---- Wire the 4 closed WAN ring links (A↔B, B↔C, C↔D, D↔A) on single-mode fiber (or copper fallback)
+ // ---- Step 2: Wire the 4 closed WAN ring links BEFORE optional SERVERS ports so ring ports are identical on Sites A, B, C & D!
  for(const [ia,ib,_net,ipA,ipB] of RING_LINKS){
   const sa=SITES[ia],sb=SITES[ib];
   const l=k.link(rtrs[ia],rtrs[ib],['os2-lc-lc','om4-lc-lc','cat6-ethernet'],{conA:['SFP+','SFP','RJ45'],conZ:['SFP+','SFP','RJ45']});
   specs[ia].ifaces.push({port:l.pa,ip:ipA,len:30,desc:`Ring WAN to SITE${sb.key}-RTR`});
   specs[ib].ifaces.push({port:l.pz,ip:ipB,len:30,desc:`Ring WAN to SITE${sa.key}-RTR`});
   k.run(`SITE${sa.key}-RTR`,`SITE${sb.key}-RTR`,l.type,`WAN ring segment ${sa.key}↔${sb.key} (${_net}/30): closed loop gives every site two physical paths.`);
+ }
+
+ // ---- Step 3: Wire dedicated SERVERS VLAN 20 legs on Site A (primary app/DNS) and Site C (opposite-side DR)
+ for(let i=0;i<SITES.length;i++){
+  const s=SITES[i];
+  if(!('srvNet' in s&&s.srvNet))continue;
+  const rk=k.d(rtrs[i]).rack,sw=sws[i];
+  const sl=k.link(rtrs[i],sw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});
+  k.access(sw,sl.pz,20);
+  specs[i].ifaces.push({port:sl.pa,ip:s.srvNet.gw,len:24,desc:`Site ${s.key} SERVERS VLAN 20`});
+  specs[i].ospf!.passiveIfaces!.push(sl.pa);
+  specs[i].ospf!.networks.push({prefix:s.srvNet.network,len:24});
+  const srv=k.add('server',`SITE${s.key}-SRV`,s.vx,s.vy,{...mk(SRV),rack:rk,vlan:20,net:{
+   host:{mode:'static',ip:s.srvNet.host(10),mask:M24,gateway:s.srvNet.gw},
+   services:{dns:{enabled:s.key==='A',records:[{name:'ring.ops.lab',type:'A',value:'10.51.10.10'},{name:'dr.ops.lab',type:'A',value:'10.53.10.10'}]},http:{enabled:true}},
+  }});
+  const pSrv=k.link(srv,sw,['cat6-ethernet'],{conA:['RJ45'],conZ:['RJ45']});
+  k.access(sw,pSrv.pz,20);
+  srvs[s.key]=srv;
  }
 
  // ---- Apply vendor-native CLI configuration on every site router

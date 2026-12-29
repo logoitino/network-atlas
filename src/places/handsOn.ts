@@ -226,9 +226,16 @@ export function checkDeviceAgainstTarget(live:Device|undefined,target:Device):Ta
    const tDataSpecific=tSpecific.filter(r=>r.proto!=='ospf');
    const lSpecific=lAcl.rules.filter(r=>!isBlanket(r));
    const minSpecific=Math.min(tDataSpecific.length||tSpecific.length,2);
-   // When target explicitly permits a specific port/destination (e.g. DC-FW HTTPS 443 -> 10.21.50.0), reject wrong port or open-to-any destination
+   // When target explicitly permits a specific port/destination (e.g. DC-FW HTTPS 443 -> 10.21.50.0 0.0.0.255),
+   // normalize both split ({dst, dstWild}) and ConfigTab combined ("10.21.50.0 0.0.0.255") forms and compare both IP and wildcard.
+   const normDst=(d?:string,w?:string)=>{const t=(d??'').trim().split(/\s+/);return {ip:t[0]||'',wild:w?.trim()||t[1]||''};};
    const tPortRules=tDataSpecific.filter(r=>r.action==='permit'&&r.dport);
-   const portDstOk=tPortRules.every(tr=>lAcl.rules.some(lr=>lr.action==='permit'&&lr.dport===tr.dport&&(!tr.dst||tr.dst==='any'||(lr.dst&&lr.dst!=='any'&&lr.dst===tr.dst))));
+   const portDstOk=tPortRules.every(tr=>{const td=normDst(tr.dst,tr.dstWild);return lAcl.rules.some(lr=>{
+    if(lr.action!=='permit'||lr.dport!==tr.dport)return false;
+    if(!td.ip||td.ip==='any')return true;
+    const ld=normDst(lr.dst,lr.dstWild);
+    return ld.ip===td.ip&&(!td.wild||ld.wild===td.wild);
+   });});
    return (!tHasDeny||lHasDeny)&&lSpecific.length>=minSpecific&&lAcl.rules.length>=Math.min(2,tAcl.rules.length)&&portDstOk;
   });
   const boundOk=tSviBound.every(([v,s])=>(ln.svis?.[v] as {aclIn?:string}|undefined)?.aclIn===(s as {aclIn?:string}).aclIn)
