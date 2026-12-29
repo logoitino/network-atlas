@@ -80,10 +80,19 @@ with sync_playwright() as p:
     expect(pop).to_be_visible()
     pop_txt = pop.inner_text()
     assert 'EDGE-1' in pop_txt and 'already used by EDGE-1' in pop_txt, pop_txt
-    # Verify checklist popover floats BELOW the paste textarea (never covering what the user is editing)
-    ta_box = ta.bounding_box()
-    pop_box = pop.bounding_box()
-    assert ta_box and pop_box and pop_box['y'] >= ta_box['y'] + ta_box['height'] - 2, (ta_box, pop_box)
+    # Verify checklist popover sits strictly between paste textarea and command line (never covering either or overflowing window) across 1440x900, 1440x800 and 1366x768!
+    for vw, vh in [(1440, 900), (1440, 800), (1366, 768)]:
+        pg.set_viewport_size({'width': vw, 'height': vh})
+        pg.wait_for_timeout(150)
+        ta_box = ta.bounding_box()
+        pop_box = pop.bounding_box()
+        foot_box = dock.locator('.cd-foot').bounding_box()
+        assert ta_box and pop_box and foot_box, (vw, vh, ta_box, pop_box, foot_box)
+        assert pop_box['y'] >= ta_box['y'] + ta_box['height'] - 1, (vw, vh, 'covers textarea', ta_box, pop_box)
+        assert pop_box['y'] + pop_box['height'] <= foot_box['y'] + 1, (vw, vh, 'covers command line', pop_box, foot_box)
+        assert pop_box['y'] + pop_box['height'] <= vh, (vw, vh, 'overflows window', pop_box)
+    pg.set_viewport_size({'width': 1440, 'height': 900})
+    pg.wait_for_timeout(150)
     pg.screenshot(path=str(OUT / 'v78-clone-tweak.png'))
     # Close the tweaks drawer, tweak the config to EDGE-2's values, verify conflict clears, and Run lines
     pop.get_by_role('button', name='Close checklist').click()

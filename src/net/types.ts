@@ -84,7 +84,7 @@ export type QosClassMap={matchAll?:boolean;match:({dscp:(string|number)[]}|{prec
 export type QosAction={priorityKbps?:number;priorityPct?:number;bandwidthKbps?:number;bandwidthPct?:number;bandwidthRemainingPct?:number;
  police?:{cirBps:number;bcBytes?:number;exceed:'drop'|'transmit'|'set-dscp-transmit';exceedDscp?:string|number};set?:{dscp?:string|number;cos?:number;precedence?:number};shape?:{averageBps:number};queueLimit?:number;fairQueue?:boolean;randomDetect?:boolean};
 export type TrackObj={type:'interface';iface:string;what:'line-protocol'|'ip-routing'}|{type:'ip-sla';sla:number;what:'reachability'|'state'}|{type:'route';prefix:string;mask:string};
-export type AclRule={seq:number;action:'permit'|'deny';proto?:'ip'|'icmp'|'tcp'|'udp';src:string;srcWild?:string;dst?:string;dstWild?:string;dport?:number;log?:boolean};
+export type AclRule={seq:number;action:'permit'|'deny';proto?:'ip'|'icmp'|'tcp'|'udp'|'ospf';src:string;srcWild?:string;dst?:string;dstWild?:string;dport?:number;log?:boolean};
 export type Acl={type:'standard'|'extended';rules:AclRule[];stateful?:boolean /*zone-firewall policy: return traffic of permitted sessions passes*/};
 export type StaticRoute={prefix:string;mask:string;nextHop:string;ad?:number;/** `ip route … track N`: installed only while the object is up */track?:number;/** route via a tunnel interface (Tunnel0, FortiOS phase1 name, st0.0, wg0) */iface?:string};
 export type NetPrefix={prefix:string;mask:string};

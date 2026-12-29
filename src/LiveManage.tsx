@@ -407,6 +407,11 @@ export function LiveManageDrawer({
   if(!id)return;
   const src=at(board,id);if(src)setPasteText(cloneConfigScript(src));
  };
+ const clonePop=tweaksOpen&&(cloneWarnings.length>0||cloneTweaks.length>0)?<div className="cli-clone-pop" role="region" aria-label="What to change before pasting">
+   <div className="cli-clone-pop-head"><strong>Before running on {device.name}</strong><button type="button" aria-label="Close checklist" onClick={()=>setTweaksOpen(false)}>×</button></div>
+   {cloneWarnings.map((w,i)=><p key={`w${i}`} className={`cli-cw ${w.severity}`}>⚠ {w.message}</p>)}
+   {cloneTweaks.length>0&&<ul>{cloneTweaks.map(t=><li key={t.id}><b>{t.field}:</b> <code>{t.current}</code>{t.suggested?<> → <code>{t.suggested}</code></>:null} <span className="cli-cw-why">— {t.why}</span></li>)}</ul>}
+  </div>:null;
  const pasteArea=<div className="cli-paste-area">
   {cloneList.length>0&&<div className="cli-clone-bar">
    <label><span>Load from:</span><select aria-label="Load config from another device" value={cloneSrcId} onChange={e=>loadFromPeer(e.target.value)}>
@@ -418,11 +423,7 @@ export function LiveManageDrawer({
     ?<button type="button" className="cli-clone-warn" aria-expanded={tweaksOpen} title={cloneWarnings.map(w=>w.message).join('\n')} onClick={()=>setTweaksOpen(v=>!v)}>⚠ {cloneWarnings.length} check{cloneWarnings.length===1?'':'s'}</button>
     :cloneSrc&&<span className="cli-clone-ok" role="status">✓ Ready for {device.name}</span>)}
   </div>}
-  {tweaksOpen&&(cloneWarnings.length>0||cloneTweaks.length>0)&&<div className="cli-clone-pop" role="region" aria-label="What to change before pasting">
-   <div className="cli-clone-pop-head"><strong>Before running on {device.name}</strong><button type="button" aria-label="Close checklist" onClick={()=>setTweaksOpen(false)}>×</button></div>
-   {cloneWarnings.map((w,i)=><p key={`w${i}`} className={`cli-cw ${w.severity}`}>⚠ {w.message}</p>)}
-   {cloneTweaks.length>0&&<ul>{cloneTweaks.map(t=><li key={t.id}><b>{t.field}:</b> <code>{t.current}</code>{t.suggested?<> → <code>{t.suggested}</code></>:null} <span className="cli-cw-why">— {t.why}</span></li>)}</ul>}
-  </div>}
+  {!dock&&clonePop}
   <textarea aria-label="Paste commands, one per line" value={pasteText} onChange={e=>setPasteText(e.target.value)} placeholder={'configure terminal\nhostname R1\ninterface Gi0/0/1\n description uplink\nend'} rows={dock?3:4} spellCheck={false}/>
   <div className="lg-actions"><span className="fine">{pasteText.split(/\r?\n/).filter(l=>l.trim()).length} lines · each runs in order, like pasting into a terminal</span><button type="button" onClick={donePaste}>Cancel</button><button type="button" className="primary" disabled={!pasteText.trim()} title={`${pasteText.split(/\r?\n/).filter(l=>l.trim()).length} lines, run in order like pasting into a terminal`} onClick={()=>{execLines(pasteText.replace(/\r\n?/g,'\n').replace(/\n+$/,'').split('\n'));donePaste();}}>Run lines</button></div></div>;
  const terminal=<CliLog
@@ -477,7 +478,7 @@ export function LiveManageDrawer({
    <div className="cd-tools" role="group" aria-label="CLI tools">{CLI_STRIPS.map(([k,l,t])=><button key={k} type="button" aria-pressed={strip===k} title={t} onClick={()=>setStrip(strip===k?'':k)}>{l}</button>)}</div></div>
   {strip==='quick'?chips:strip==='ports'?portStrip:strip==='paste'?pasteArea:strip==='device'?<div className="cd-device" role="group" aria-label={`${device.name} actions`}><b>{deviceModelLabel(device)}</b>{status}
    <button type="button" onClick={onOpenChassis}>3D &amp; Teardown</button><button type="button" onClick={dock.onSide} title="Put the CLI in the Configure panel on the right, with a second console down here">Move the CLI to the side panel</button><button type="button" className="danger-btn" onClick={()=>onDeleteDevice(device.id)}>Delete device</button></div>:null}
-  {terminal}
+  <div className="cd-term-slot">{terminal}{strip==='paste'&&clonePop}</div>
   <div className="cd-foot">{form}{next}</div>
  </section>;
  return <section className="live-drawer" aria-label="Live device management">

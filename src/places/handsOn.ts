@@ -223,8 +223,10 @@ export function checkDeviceAgainstTarget(live:Device|undefined,target:Device):Ta
    const tHasDeny=tAcl.rules.some(r=>r.action==='deny');
    const lHasDeny=lAcl.rules.some(r=>r.action==='deny');
    const tSpecific=tAcl.rules.filter(r=>!isBlanket(r));
+   const tDataSpecific=tSpecific.filter(r=>r.proto!=='ospf');
    const lSpecific=lAcl.rules.filter(r=>!isBlanket(r));
-   return (!tHasDeny||lHasDeny)&&lSpecific.length>=Math.min(tSpecific.length,2)&&lAcl.rules.length>=Math.min(2,tAcl.rules.length);
+   const minSpecific=Math.min(tDataSpecific.length||tSpecific.length,2);
+   return (!tHasDeny||lHasDeny)&&lSpecific.length>=minSpecific&&lAcl.rules.length>=Math.min(2,tAcl.rules.length);
   });
   const boundOk=tSviBound.every(([v,s])=>(ln.svis?.[v] as {aclIn?:string}|undefined)?.aclIn===(s as {aclIn?:string}).aclIn)
    &&tIfBound.every(([p,c])=>(!c.aclIn||ln.ifaces?.[p]?.aclIn===c.aclIn)&&(!c.aclOut||ln.ifaces?.[p]?.aclOut===c.aclOut));

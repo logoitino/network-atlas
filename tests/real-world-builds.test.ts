@@ -215,4 +215,9 @@ test('v78: checkDeviceAgainstTarget rejects wrong hostname, shut ports, missing 
  assert.ok(!checkDeviceAgainstTarget(badStp,c2).every(c=>c.ok),'CORE-2 with STP priority 24576 should fail');
  const badDhcp=structuredClone(c2);badDhcp.net!.dhcpPools=structuredClone(c1.net!.dhcpPools);
  assert.ok(!checkDeviceAgainstTarget(badDhcp,c2).every(c=>c.ok),'CORE-2 with copied DHCP pools should fail');
+ // DC-FW working 2-rule TO-SERVERS list (permit tcp 443 + deny ip any any, applied on Cu1) MUST pass
+ const dcFw=stageBoard('bank','datacenter').devices.find(d=>d.name==='DC-FW')!;
+ const twoRule=structuredClone(dcFw);
+ twoRule.net!.acls!['TO-SERVERS'].rules=[{seq:10,action:'permit',proto:'tcp',src:'10.20.0.0',srcWild:'0.0.255.255',dst:'10.21.50.0',dstWild:'0.0.0.255',dport:443},{seq:20,action:'deny',proto:'ip',src:'any',dst:'any'}];
+ assert.ok(checkDeviceAgainstTarget(twoRule,dcFw).every(c=>c.ok),'DC-FW working 2-rule TO-SERVERS ACL should pass');
 });
