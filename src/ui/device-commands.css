@@ -26,4 +26,5 @@
 .dcv-lines code{font:600 11.5px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#0f2b36;white-space:pre-wrap;word-break:break-word}
 .dcv-exp{font-size:11px;line-height:1.35;color:#4a5f69}
 .dcv-sec-acts{display:flex;flex-wrap:wrap;gap:6px;padding:6px 10px;background:#f9fbfc;border-top:1px solid #e7eff2}
-.dcv-sec-acts button{padding:3px 8px;border-radius:6px;border:1px solid #b9c7ce;background:#fff;color:#14232b;font-size:11px;cursor:pointer;min-height:26px}
+main.builder .dcv-sec-acts button,main.builder .dcv-acts button:not(.primary){padding:3px 8px;border-radius:6px;border:1px solid #b9c7ce;background:#fff;color:#14232b;font-size:11px;cursor:pointer;min-height:26px}
+main.builder .dcv-sec-acts button:hover,main.builder .dcv-acts button:not(.primary):hover{background:#edf4f7;color:#14232b;border-color:#93a9b4}
