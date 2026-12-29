@@ -18,6 +18,7 @@ export type LearnMenuItem=
  |{id:string;label:string;kind:'page';page:LabPage}
  |{id:string;label:string;kind:'panel';panel:Panel}
  |{id:string;label:string;kind:'procedures'}
+ |{id:string;label:string;kind:'builds'}
  |{id:string;label:string;kind:'start'}
  |{id:string;label:string;kind:'feedback'};
 
@@ -37,6 +38,7 @@ export const LEARN_SECTIONS:readonly LearnMenuSection[]=[
  {
   stage:'02 · Hands-On Labs & Practice',
   items:[
+   {id:'builds',label:'Real-world builds — Bank, Airport, SD-WAN…',kind:'builds'},
    {id:'exercises',label:'Guided exercises',kind:'page',page:'exercises'},
    {id:'academy',label:'Troubleshooting Academy — fix real tickets',kind:'panel',panel:'academy'},
    {id:'protolab',label:'Protocol Lab — which protocol and why?',kind:'panel',panel:'protolab'},

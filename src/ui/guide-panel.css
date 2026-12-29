@@ -127,3 +127,7 @@
 .guide2 .g2-popquiz-acts button{min-height:28px;padding:3px 10px;border-radius:7px;font:600 12px system-ui,sans-serif}
 
 .hl-ring.is-stop{border-color:#dc2626;box-shadow:0 0 0 5px rgba(220,38,38,.25);animation:none}.hl-mark.is-stop{background:#a32020;color:#fff}
+/* v78: Steps | Commands tab switcher inside GuidePanel2 */
+.g2-subtabs{display:flex;gap:3px;margin:6px 12px 0;padding:3px;background:#e8eef0;border-radius:8px;flex:0 0 auto}
+main.builder .guide2 .g2-subtabs button{flex:1;min-height:26px;border:0;border-radius:6px;background:transparent!important;color:#34444c!important;font-size:12px;cursor:pointer;box-shadow:none}
+main.builder .guide2 .g2-subtabs button[aria-selected="true"],main.builder .guide2 .g2-subtabs button[aria-selected="true"]:hover{background:#fff!important;color:#0b5f45!important;font-weight:600;box-shadow:0 1px 2px rgba(20,35,43,.14)}

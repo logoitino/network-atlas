@@ -1,0 +1,188 @@
+/* "Load & tweak from another device" (v78): real-world rollout workflow.
+   Pulls a clean, pasteable config from an already-configured peer, highlights the exact lines that
+   must change for the new device's role/floor/department, and warns before pasting if a hostname or
+   IP address still collides with another device on the board. */
+import type {Board,Device} from '../board.ts';
+import {flavorOf} from '../cli/common.ts';
+import {cliKindOf} from './cliDock.ts';
+import {deviceCommandBook} from '../learn/deviceCommands.ts';
+
+export type ClonePeer={id:string;name:string;role:string;sameKind:boolean;sameOs:boolean;lines:number};
+export type TweakItem={id:string;field:string;current:string;suggested?:string;why:string};
+export type CloneWarning={severity:'warn'|'info';message:string};
+
+/** Other configurable devices on the board worth cloning from, best matches first (same OS & kind). */
+export function clonePeers(board:Board,target:Device):ClonePeer[]{
+ const tf=flavorOf(target);
+ const out:ClonePeer[]=[];
+ for(const d of board.devices){
+  if(d.id===target.id||cliKindOf(d)!=='cli')continue;
+  const book=deviceCommandBook(d);
+  const lineCount=book.sections.reduce((n,s)=>n+s.lines.length,0);
+  if(lineCount<2)continue;
+  const sameOs=flavorOf(d)===tf,sameKind=d.kind===target.kind;
+  out.push({id:d.id,name:d.name,role:d.kind,sameKind,sameOs,lines:lineCount});
+ }
+ return out.sort((a,b)=>Number(b.sameOs&&b.sameKind)-Number(a.sameOs&&a.sameKind)||Number(b.sameOs)-Number(a.sameOs)||Number(b.sameKind)-Number(a.sameKind)||b.lines-a.lines||a.name.localeCompare(b.name,undefined,{numeric:true}));
+}
+
+/** Clean pasteable script extracted from `source` for loading into another device's Paste config box. */
+export function cloneConfigScript(source:Device):string{
+ return deviceCommandBook(source).script.join('\n');
+}
+
+/** Collect every unicast IPv4 assigned to a device (interfaces, SVIs, loopbacks, tunnels, router-id). */
+function ownIps(d:Device):Map<string,string>{
+ const out=new Map<string,string>(),n=d.net;if(!n)return out;
+ for(const [p,c] of Object.entries(n.ifaces??{}))if(c.ip)out.set(c.ip,p);
+ for(const [v,s] of Object.entries(n.svis??{}))if(s.ip)out.set(s.ip,`Vlan${v}`);
+ for(const [k,l] of Object.entries(n.loopbacks??{}))if(l.ip)out.set(l.ip,`Loopback${k}`);
+ for(const t of n.vpn?.ipsec??[])if(t.tunnelIp?.ip)out.set(t.tunnelIp.ip,t.name);
+ if(n.ospf?.routerId)out.set(n.ospf.routerId,'OSPF router-id');
+ if(n.bgp?.routerId)out.set(n.bgp.routerId,'BGP router-id');
+ return out;
+}
+
+/** Dominant non-default access VLAN on a switch (the department VLAN), if any. */
+function deptVlan(d:Device):number|undefined{
+ const counts=new Map<number,number>();
+ for(const pf of Object.values(d.portProfiles??{})){
+  if(pf.mode==='access'&&pf.vlan&&pf.vlan!==1&&pf.vlan!==45&&pf.vlan!==99)counts.set(pf.vlan,(counts.get(pf.vlan)??0)+1);
+ }
+ return [...counts].sort((a,b)=>b[1]-a[1])[0]?.[0];
+}
+
+/** Lines the learner needs to tweak when copying `source`'s config onto `target` (with exact suggestions when `targetRef` is known). */
+export function tweakChecklist(source:Device,target:Device,targetRef?:Device):TweakItem[]{
+ const items:TweakItem[]=[];
+ const sn=source.net??{},tn=targetRef?.net??{};
+ items.push({
+  id:'hostname',field:'Hostname',current:`hostname ${source.name}`,suggested:`hostname ${target.name}`,
+  why:'Every device needs its own hostname so prompts, syslog and LLDP/CDP identify it cleanly.',
+ });
+ // Loopback0 / OSPF router-id
+ const sLo=sn.loopbacks?.['0']?.ip,tLo=tn.loopbacks?.['0']?.ip;
+ const sRid=sn.ospf?.routerId,tRid=tn.ospf?.routerId;
+ if(sLo||sRid){
+  items.push({
+   id:'rid',field:'Loopback0 & Router-ID',
+   current:[sLo?`Loopback0 ${sLo}`:'',sRid&&sRid!==sLo?`router-id ${sRid}`:''].filter(Boolean).join(' · '),
+   suggested:tLo||tRid?[tLo?`Loopback0 ${tLo}`:'',tRid&&tRid!==tLo?`router-id ${tRid}`:''].filter(Boolean).join(' · '):'Change to a unique loopback / router-ID',
+   why:'Duplicate router-IDs or Loopback0 IPs break OSPF/BGP neighbourships.',
+  });
+ }
+ // Management / SVI IPs
+ const sSvis=Object.entries(sn.svis??{}).filter(([,v])=>v.ip);
+ if(sSvis.length){
+  const tSvis=tn.svis??{};
+  const first=sSvis[0],tFirst=tSvis[first[0]];
+  items.push({
+   id:'svi',field:sSvis.length===1?`Management SVI (Vlan${first[0]})`:`SVI gateway IPs (${sSvis.length} VLANs)`,
+   current:sSvis.length===1?`Vlan${first[0]}: ${first[1].ip}`:`e.g. Vlan${first[0]}: ${first[1].ip}`,
+   suggested:tFirst?.ip?(sSvis.length===1?`Vlan${first[0]}: ${tFirst.ip}`:`e.g. Vlan${first[0]}: ${tFirst.ip} (increment each SVI host IP)`):'Assign unique SVI host IP(s) for this switch',
+   why:'Two switches sharing the same SVI IP collide on every VLAN—only the HSRP/VRRP virtual IP stays the same.',
+  });
+ }
+ // HSRP / VRRP & STP priorities (primary vs backup core)
+ const sPrio=Object.values(sn.svis??{}).flatMap(s=>Object.values(s.standby??{})).map(h=>h.priority).find(p=>p!==undefined);
+ const tPrio=Object.values(tn.svis??{}).flatMap(s=>Object.values(s.standby??{})).map(h=>h.priority).find(p=>p!==undefined);
+ if(sPrio!==undefined&&(tPrio===undefined||tPrio!==sPrio)){
+  items.push({
+   id:'fhrp',field:'HSRP/VRRP & STP priority',
+   current:`priority ${sPrio}`,
+   suggested:tPrio!==undefined?`priority ${tPrio}${tn.stpVlan?' · STP '+Object.values(tn.stpVlan)[0]:''}`:'Lower HSRP priority (e.g. 100) and raise STP priority (28672) on the backup',
+   why:'The primary core holds higher HSRP priority and lower STP priority so traffic flows predictably.',
+  });
+ }
+ // Routed physical / WAN interface IPs
+ const sRouted=Object.entries(sn.ifaces??{}).filter(([,c])=>c.ip);
+ if(sRouted.length){
+  const tRouted=Object.entries(tn.ifaces??{}).filter(([,c])=>c.ip);
+  items.push({
+   id:'routed',field:`Routed / WAN interface IPs (${sRouted.length})`,
+   current:sRouted.slice(0,2).map(([p,c])=>`${p}: ${c.ip}`).join(', '),
+   suggested:tRouted.length?tRouted.slice(0,2).map(([p,c])=>`${p}: ${c.ip}`).join(', '):'Update each routed interface to this device\'s own point-to-point subnet',
+   why:'Each circuit and core uplink has its own /30 subnet (and backup edges raise OSPF cost).',
+  });
+ }
+ // Tunnel IPs
+ const sTun=sn.vpn?.ipsec?.[0],tTun=tn.vpn?.ipsec?.[0];
+ if(sTun){
+  const sl=sTun.local.replace(/^ip:/,''),tl=tTun?.local.replace(/^ip:/,'');
+  items.push({
+   id:'tunnel',field:'IPsec tunnel IP & source',
+   current:`${sTun.name}: ${sTun.tunnelIp?.ip??'—'} (source ${sl})`,
+   suggested:tTun?`${tTun.name}: ${tTun.tunnelIp?.ip??'—'} (source ${tl})`:'Update tunnel IP, source IP and PSK for this edge router',
+   why:'Each edge router terminates its own IPsec tunnel on its own ISP public address.',
+  });
+ }
+ // Department access VLAN
+ const sVlan=deptVlan(source),tVlan=targetRef?deptVlan(targetRef):undefined;
+ if(sVlan!==undefined&&tVlan!==undefined&&sVlan!==tVlan){
+  const name=tn.vlans?.[String(tVlan)]??`VLAN ${tVlan}`;
+  items.push({
+   id:'vlan',field:'Department access VLAN',
+   current:`switchport access vlan ${sVlan}`,
+   suggested:`switchport access vlan ${tVlan} (${name})`,
+   why:`This switch serves ${name}—change the access port VLAN so its endpoints land in the right subnet.`,
+  });
+ }
+ // DHCP pools on primary core shouldn't be duplicated blindly onto secondary core
+ if((sn.dhcpPools?.length??0)>0&&targetRef&&(tn.dhcpPools?.length??0)===0){
+  items.push({
+   id:'dhcp',field:'DHCP pools',
+   current:`${sn.dhcpPools!.length} DHCP pool(s) copied from ${source.name}`,
+   suggested:'Remove the ip dhcp pool / excluded-address blocks on the backup switch',
+   why:'Running identical unsplit DHCP pools on two switches hands out duplicate IP addresses.',
+  });
+ }
+ return items;
+}
+
+/** Pre-paste safety check: flags forgotten source hostname, IP collisions with existing devices, or missing target tweaks. */
+export function checkClonePaste(board:Board,target:Device,source:Device|undefined,text:string,targetRef?:Device):CloneWarning[]{
+ const warnings:CloneWarning[]=[];
+ const lines=text.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+ if(!lines.length)return warnings;
+
+ // 1. Forgotten hostname from source
+ if(source&&source.id!==target.id){
+  const hn=lines.find(l=>/^hostname\s+/i.test(l));
+  const val=hn?.replace(/^hostname\s+/i,'').trim();
+  if(val&&val.toLowerCase()===source.name.toLowerCase()){
+   warnings.push({severity:'warn',message:`Hostname is still "${val}" (same as ${source.name}). Change it to "hostname ${target.name}".`});
+  }
+ }
+
+ // 2. Duplicate IP addresses / router-IDs against other devices on the board
+ const others=new Map<string,string>();
+ for(const d of board.devices){
+  if(d.id===target.id)continue;
+  for(const [ip,where] of ownIps(d))others.set(ip,`${d.name} (${where})`);
+ }
+ const seenIps=new Set<string>();
+ for(const l of lines){
+  let ip:string|undefined;
+  const m1=l.match(/^ip address\s+(\d+\.\d+\.\d+\.\d+)/i);
+  const m2=l.match(/^(?:bgp\s+)?router-id\s+(\d+\.\d+\.\d+\.\d+)/i);
+  if(m1)ip=m1[1];else if(m2)ip=m2[1];
+  if(!ip||seenIps.has(ip))continue;
+  seenIps.add(ip);
+  const owner=others.get(ip);
+  if(owner)warnings.push({severity:'warn',message:`IP ${ip} is already used by ${owner} — tweak it before running.`});
+ }
+
+ // 3. Expected department VLAN or backup HSRP priority when a Place target is known
+ if(targetRef){
+  const tVlan=deptVlan(targetRef),sVlan=source?deptVlan(source):undefined;
+  if(tVlan&&sVlan&&tVlan!==sVlan&&!lines.some(l=>new RegExp(`switchport\\s+access\\s+vlan\\s+${tVlan}\\b`,'i').test(l))){
+   warnings.push({severity:'warn',message:`This switch needs access VLAN ${tVlan} (not just VLAN ${sVlan}). Update the switchport access vlan lines.`});
+  }
+  const tPrio=Object.values(targetRef.net?.svis??{}).flatMap(s=>Object.values(s.standby??{})).map(h=>h.priority).find(p=>p!==undefined);
+  const sPrio=source?Object.values(source.net?.svis??{}).flatMap(s=>Object.values(s.standby??{})).map(h=>h.priority).find(p=>p!==undefined):undefined;
+  if(tPrio!==undefined&&sPrio!==undefined&&tPrio!==sPrio&&lines.some(l=>new RegExp(`standby\\s+\\d+\\s+priority\\s+${sPrio}\\b`,'i').test(l))){
+   warnings.push({severity:'info',message:`HSRP still has priority ${sPrio} from ${source!.name} — change it to ${tPrio} so ${target.name} stays the backup gateway.`});
+  }
+ }
+ return warnings;
+}

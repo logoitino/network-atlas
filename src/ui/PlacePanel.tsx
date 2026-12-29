@@ -1,15 +1,23 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
-import type {Board} from '../board';
-import {place} from '../places/specs';
-import {STAGE_IDS,advance,deviceId,stagesOf} from '../places/build';
-import {ask,type Answer} from '../places/ask';
-import {roomVlans,vlanReach} from '../places/rooms';
-import {tour} from '../world/tour';
-import {reducedMotion} from '../motion/index';
+import type {Board,Device} from '../board.ts';
+import {place} from '../places/specs.ts';
+import {STAGE_IDS,advance,deviceId,fullPlace,stageBoard,stagesOf} from '../places/build.ts';
+import {applyPlaceTask,placeStageTasks,stageUnconfigured} from '../places/handsOn.ts';
+import {ask,type Answer} from '../places/ask.ts';
+import {roomVlans,vlanReach} from '../places/rooms.ts';
+import {tour} from '../world/tour.ts';
+import {reducedMotion} from '../motion/index.ts';
+import {DeviceCommandsView,type CommandDeviceEntry} from './DeviceCommandsView.tsx';
 import './place.css';
 
-type Tab='build'|'rooms'|'test';
-type Props={board:Board;in3D:boolean;folded:boolean;onFold:(f:boolean)=>void;onBoard:(b:Board,msg:string)=>void;onView:(v:'world'|'network')=>void;onClose:()=>void};
+type Tab='build'|'rooms'|'test'|'commands';
+type Props={
+ board:Board;in3D:boolean;folded:boolean;initialHandsOn?:boolean;
+ onFold:(f:boolean)=>void;onBoard:(b:Board,msg:string)=>void;onView:(v:'world'|'network')=>void;onClose:()=>void;
+ onOpenCli?:(deviceId:string)=>void;
+ onLoadIntoPaste?:(deviceId:string,sourceId?:string,script?:string,targetRef?:Device)=>void;
+ onRunLines?:(deviceId:string,lines:string[])=>void;
+};
 const plural=(n:number,one:string,many=one+'s')=>`${n} ${n===1?one:many}`;
 /** The number climbs to its new value instead of jumping. */
 function Counter({n}:{n:number}){const [v,setV]=useState(n),from=useRef(n);
@@ -42,10 +50,12 @@ export function AskBox({board,onAsk,onShow}:{board:Board;/** called with every a
   {a&&<AnswerCard board={board} a={a} onShow={()=>onShow(a)}/>}</div>;
 }
 
-export function PlacePanel({board,in3D,folded,onFold,onBoard,onView,onClose}:Props){
+export function PlacePanel({board,in3D,folded,initialHandsOn=false,onFold,onBoard,onView,onClose,onOpenCli,onLoadIntoPaste,onRunLines}:Props){
  const p=place(board.place?.id),n=board.place?STAGE_IDS.indexOf(board.place.stage):0;
  const [notes,setNotes]=useState<string[]>([]),[of,setOf]=useState<string>(); /* the step `added` and `notes` are about: an undo leaves it */
  const [tab,setTab]=useState<Tab>('build'),[room,setRoom]=useState<string>(),[answers,setAnswers]=useState<Record<string,Answer>>({}),[walking,setWalking]=useState<string>(),[added,setAdded]=useState(0),[own,setOwn]=useState(false);
+ const [handsOn,setHandsOn]=useState(initialHandsOn),[cmdFocus,setCmdFocus]=useState<string|undefined>();
+ useEffect(()=>{setHandsOn(initialHandsOn);},[initialHandsOn,board.place?.id]);
  const walk=useRef(0),body=useRef<HTMLDivElement>(null);
  const stop=()=>{walk.current++;setWalking(undefined);};
  useEffect(()=>()=>{walk.current++;},[]);
@@ -53,25 +63,62 @@ export function PlacePanel({board,in3D,folded,onFold,onBoard,onView,onClose}:Pro
  const sig=useMemo(()=>board.devices.map(d=>`${d.id}${d.power?1:0}`).join()+board.cables.length+JSON.stringify(board.devices.filter(d=>d.net?.acls||d.net?.ospf||d.net?.svis).map(d=>[d.net?.acls,d.net?.ospf,d.net?.svis,d.net?.vpn,d.disabled])),[board.devices,board.cables]);
  const keep=useRef<string|undefined>(undefined);useEffect(()=>{if(keep.current===sig)return;keep.current=undefined;setAnswers({});},[sig]);
  const site=board.sites?.find(s=>s.id===p?.id),vlans=useMemo(()=>site?roomVlans(board,site):new Map(),[board,site]);
+ const tasks=useMemo(()=>p&&board.place?placeStageTasks(p.id,board.place.stage,board):[],[p,board]);
+ // Full explained device list for the Commands tab: current stage targets (or full place preview when still on the empty building)
+ const cmdDevices=useMemo<CommandDeviceEntry[]>(()=>{
+  if(!p||!board.place)return [];
+  const refBoard=board.place.stage==='building'?fullPlace(p.id).board:stageBoard(p.id,board.place.stage);
+  const taskBy=new Map(tasks.map(t=>[t.deviceId,t]));
+  const liveIds=new Set(board.devices.map(d=>d.id));
+  const list=refBoard.devices.filter(d=>d.name!=='ISP'&&(d.kind==='router'||d.kind==='switch'||d.kind==='firewall'));
+  const rank=(d:Device)=>d.name==='EDGE-1'?0:d.name==='EDGE-2'?1:d.name==='CORE-1'?2:d.name==='CORE-2'?3:d.name==='DC-EDGE'?4:d.name==='DC-FW'?5:d.name==='DC-SW'?6:10;
+  return [...list].sort((a,b)=>rank(a)-rank(b)||a.name.localeCompare(b.name,undefined,{numeric:true})).map(td=>{
+   const t=taskBy.get(td.id);
+   return {id:td.id,name:td.name,role:td.kind,device:td,placed:liveIds.has(td.id),done:t?.done,cloneFrom:t?.cloneFromId&&t.cloneFromName&&liveIds.has(t.cloneFromId)?{id:t.cloneFromId,name:t.cloneFromName}:undefined};
+  });
+ },[p,board,tasks]);
+
  if(!p||!board.place)return null;
  const stages=stagesOf(p),st=stages[n],next=stages[n+1],qs=p.tests.filter(t=>STAGE_IDS.indexOf(t.since)<=n);
  const look=(ids:string[])=>{const me=++walk.current;void (async()=>{for(const id of ids){if(walk.current!==me)return;const r=p.rooms.find(x=>x.id===id);setWalking(r?.name??p.dc.name);const res=id==='dc'?await tour.focusBuilding('dc'):await tour.focusRoom(p.id,id);if(walk.current!==me)return;if(!res.ok)break;await new Promise(f=>window.setTimeout(f,ids.length>1?1900:300));}if(walk.current===me)setWalking(undefined);})();};
  const show=(a:Answer)=>{stop();if(a.path.length>1)void tour.focusPath(a.path,{blocked:!a.yes});};
- const go=()=>{stop();const r=advance(board);if(!r||!next)return;if('error' in r){setNotes([r.error]);setAdded(0);setOf(st.id);return;}setNotes(r.notes);const more=r.devices.length;setAdded(more);setOf(next.id);setAnswers({});onBoard(r.board,r.devices.length?`${next.title}: ${plural(more,'device')} added.`:`${next.title}: ${plural(r.changed.length,'device')} configured.`);body.current?.scrollTo({top:0});if(next.look?.length)window.setTimeout(()=>look(next.look!.slice(0,3)),500);};
+ const go=()=>{stop();if(handsOn&&next){const nb=stageUnconfigured(p.id,board,next.id),more=nb.devices.length-board.devices.length;setNotes([]);setAdded(Math.max(0,more));setOf(next.id);setAnswers({});onBoard(nb,more>0?`${next.title}: ${plural(more,'device')} staged for hands-on CLI.`:`${next.title}: ready to configure in the CLI.`);body.current?.scrollTo({top:0});if(in3D)onView('network');return;}const r=advance(board);if(!r||!next)return;if('error' in r){setNotes([r.error]);setAdded(0);setOf(st.id);return;}setNotes(r.notes);const more=r.devices.length;setAdded(more);setOf(next.id);setAnswers({});onBoard(r.board,r.devices.length?`${next.title}: ${plural(more,'device')} added.`:`${next.title}: ${plural(r.changed.length,'device')} configured.`);body.current?.scrollTo({top:0});if(next.look?.length)window.setTimeout(()=>look(next.look!.slice(0,3)),500);};
  const putQ=(id:string)=>{const t=p.tests.find(x=>x.id===id)!;keep.current=sig;const who=(x:string)=>deviceId(p.id,x)??x,has=(x:string)=>board.devices.some(d=>d.id===who(x)),a=ask(board,has(t.from)?who(t.from):t.from,has(t.to)?who(t.to):t.to,t.port);setAnswers(x=>({...x,[id]:a}));return a;};
  const dev=(name:string)=>{const x=deviceId(p.id,name);return board.devices.find(d=>d.id===x);},label=(name:string)=>dev(name)?.name??name,power=(name:string)=>dev(name)?.power!==false;
  const flip=(name:string)=>{const on=!power(name);onBoard({...board,devices:board.devices.map(d=>d.id===dev(name)?.id?{...d,power:on}:d)},`${label(name)}: power ${on?'on':'off'}.`);};
  const down=['EDGE-1','CORE-1'].filter(x=>!power(x)),key=p.tests[0],keyOn=STAGE_IDS.indexOf(key.since)<=n;
  if(folded)return <aside className="place-host is-folded" aria-label={p.title}><button type="button" className="plc-unfold" aria-expanded={false} onClick={()=>onFold(false)}><strong>{p.site.name}</strong><span>Step {n+1} of {stages.length}</span></button></aside>;
  const cur=room?p.rooms.find(r=>r.id===room):undefined,v=cur?vlans.get(cur.id):undefined,reach=v?vlanReach(board,v.id):undefined;
+ const tabList:[Tab,string][]=[['build','Build'],['rooms','Rooms'],['test','Test'],['commands','Commands']];
+ const openDeviceCmds=(id:string)=>{setCmdFocus(id);setTab('commands');body.current?.scrollTo({top:0});};
+ const doneTasks=tasks.filter(t=>t.done).length;
+
  return <aside className={`place-host${in3D?' in-3d':''}`} aria-label={p.title}>
   <header className="plc-head"><div><h3>{p.site.name}</h3><Counter n={board.devices.length}/></div>
    <span className="plc-head-btns"><button type="button" aria-label="Fold the place guide" title="Fold" onClick={()=>onFold(true)}>–</button><button type="button" aria-label="Close the place guide" title="Close (Labs ▸ Build a real place opens it again)" onClick={()=>{stop();onClose();}}>×</button></span></header>
-  <div className="plc-tabs" role="tablist" aria-label="Place guide">{([['build','Build'],['rooms','Rooms'],['test','Test']] as [Tab,string][]).map(([id,l])=><button key={id} type="button" role="tab" aria-selected={tab===id} tabIndex={tab===id?0:-1} onClick={()=>{setTab(id);stop();}} onKeyDown={e=>{const l:Tab[]=['build','rooms','test'],i=l.indexOf(id)+(e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:9);if(i>5)return;e.preventDefault();const t=l[(i+3)%3];setTab(t);stop();(e.currentTarget.parentElement?.children[l.indexOf(t)] as HTMLElement|undefined)?.focus();}}>{l}</button>)}</div>
+  <div className="plc-tabs" role="tablist" aria-label="Place guide">{tabList.map(([id,l])=><button key={id} type="button" role="tab" aria-selected={tab===id} tabIndex={tab===id?0:-1} onClick={()=>{setTab(id);stop();}} onKeyDown={e=>{const ls:Tab[]=['build','rooms','test','commands'],i=ls.indexOf(id)+(e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:9);if(i>6)return;e.preventDefault();const t=ls[(i+ls.length)%ls.length];setTab(t);stop();(e.currentTarget.parentElement?.children[ls.indexOf(t)] as HTMLElement|undefined)?.focus();}}>{l}</button>)}</div>
   <div className="plc-body" ref={body}>
    {tab==='build'&&<><ol className="plc-steps" aria-label={`Step ${n+1} of ${stages.length}`}>{stages.map((s,i)=><li key={s.id} className={i<n?'done':i===n?'now':''} title={s.title}/>)}</ol>
-    <h4>{st.title}</h4><p>{st.say}</p>{of===st.id&&added>0&&n>0&&<p className="plc-muted">{plural(added,'device')} added in this step.</p>}{of===st.id&&notes.map(x=><p key={x} className="plc-note" role="status">{x}</p>)}
-    <div className="plc-acts">{next?<button type="button" className="plc-btn primary" onClick={go}>Next: {next.title}</button>:<button type="button" className="plc-btn primary" onClick={()=>setTab('test')}>Test it</button>}
+    <div className="plc-mode" role="group" aria-label="Build mode">
+     <button type="button" aria-pressed={!handsOn} onClick={()=>setHandsOn(false)}>Quick tour</button>
+     <button type="button" aria-pressed={handsOn} onClick={()=>setHandsOn(true)}>Build from scratch</button>
+    </div>
+    <h4>{st.title}</h4><p>{st.say}</p>{of===st.id&&added>0&&n>0&&<p className="plc-muted">{plural(added,'device')} {handsOn?'staged unconfigured for CLI practice':'added in this step'}.</p>}{of===st.id&&notes.map(x=><p key={x} className="plc-note" role="status">{x}</p>)}
+    {handsOn&&tasks.length>0&&<section className="plc-tasks" aria-label="Hands-on CLI tasks">
+     <div className="plc-tasks-head"><strong>Devices to configure ({doneTasks}/{tasks.length})</strong><span className="plc-muted">Type Device #1 by hand, then load &amp; tweak onto the rest</span></div>
+     <ul className="plc-task-list">{tasks.map(t=>{const okCount=t.checks.filter(c=>c.ok).length;const canClone=Boolean(t.cloneFromId&&board.devices.some(d=>d.id===t.cloneFromId));return <li key={t.deviceId} className={`plc-task${t.done?' done':''}`}>
+      <div className="plc-task-top"><strong>{t.done?'✓ ':''}{t.title}</strong><span className={`plc-badge ${t.mode}`}>{t.mode==='clone'?'Load & tweak':'By hand'}</span></div>
+      <p className="plc-task-say">{t.say}</p>
+      <ul className="plc-checks">{t.checks.map(c=><li key={c.label} className={c.ok?'ok':''}>{c.ok?'✓':'○'} {c.label}</li>)}</ul>
+      <div className="plc-task-acts">
+       {t.mode==='clone'&&canClone&&onLoadIntoPaste&&<button type="button" className="plc-btn primary" onClick={()=>{if(in3D)onView('network');onLoadIntoPaste(t.deviceId,t.cloneFromId,undefined,t.target);}}>Load &amp; tweak from {t.cloneFromName}</button>}
+       {onOpenCli&&<button type="button" className={`plc-btn${t.mode==='by-hand'||!canClone?' primary':''}`} onClick={()=>{if(in3D)onView('network');onOpenCli(t.deviceId);}}>Open {t.deviceName} CLI</button>}
+       <button type="button" className="plc-btn" onClick={()=>openDeviceCmds(t.deviceId)}>Commands</button>
+       {!t.done&&<button type="button" className="plc-link" title={`Apply ${t.deviceName}'s target configuration automatically (${okCount}/${t.checks.length} done)`} onClick={()=>onBoard(applyPlaceTask(p.id,st.id,board,t.deviceId),`${t.deviceName}: applied target configuration.`)}>Apply device</button>}
+      </div>
+     </li>;})}</ul>
+    </section>}
+    <div className="plc-acts">{next?<button type="button" className="plc-btn primary" onClick={go}>{handsOn?`Stage next: ${next.title}`:`Next: ${next.title}`}</button>:<button type="button" className="plc-btn primary" onClick={()=>setTab('test')}>Test it</button>}
      {walking?<button type="button" className="plc-btn" onClick={stop}>Stop the tour</button>:st.look?.length?<button type="button" className="plc-btn" onClick={()=>look(st.look!)}>{st.look.length>1?'Tour the rooms':'Look inside'}</button>:null}</div>
     {walking&&<p className="plc-walk" aria-live="polite">Now looking at {walking}</p>}
     {next&&qs.length>0&&<p className="plc-muted">{qs.some(t=>t.since===board.place!.stage)?'There is something new to try under Test.':''}</p>}
@@ -88,6 +135,10 @@ export function PlacePanel({board,in3D,folded,onFold,onBoard,onView,onClose}:Pro
     {keyOn&&<section className="plc-break"><h5>Break something</h5><p>{down.length?`${down.map(label).join(' and ')} ${down.length>1?'are':'is'} off. ${key.question.replace(/\?$/,'')} now? Ask again above.`:'Switch off a main device, then ask again. Its twin should take over by itself.'}</p>
      <div className="plc-acts">{['EDGE-1','CORE-1'].filter(x=>dev(x)).map(x=><button key={x} type="button" className="plc-btn" aria-pressed={!power(x)} onClick={()=>flip(x)}>{power(x)?`Switch off ${label(x)}`:`Switch ${label(x)} back on`}</button>)}</div></section>}
     {board.devices.some(d=>d.kind==='workstation')&&<section><button type="button" className="plc-link" aria-expanded={own} onClick={()=>setOwn(o=>!o)}>Ask your own question</button>{own&&<AskBox board={board} onAsk={show} onShow={show}/>}</section>}</>}
+   {tab==='commands'&&<DeviceCommandsView devices={cmdDevices} focusDeviceId={cmdFocus}
+     onOpenCli={onOpenCli?id=>{if(in3D)onView('network');onOpenCli(id);}:undefined}
+     onLoadIntoPaste={onLoadIntoPaste?(id,src,sc,ref)=>{if(in3D)onView('network');onLoadIntoPaste(id,src,sc,ref);}:undefined}
+     onRunLines={onRunLines?(id,ls)=>{if(in3D)onView('network');onRunLines(id,ls);}:undefined}/>}
   </div></aside>;
 }
 function RoomGear({board,site,zone}:{board:Board;site:string;zone:string}){

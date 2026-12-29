@@ -2,6 +2,15 @@
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
+## v78 — Real-world hands-on builds, explained Commands tab & Clone-and-Tweak CLI (Dec 28, 2026)
+
+Ian: "I want the user to be guided to build [the bank / airport / real-life situations] from scratch so it becomes muscle memory … full commands for each device and what they accomplish … how they can load commands from an already configured switch and tweak it to match its department and needs."
+
+- **Unified "Real-world builds & how-to guides" library** (`Learn ▾ ▸ Real-world builds — Bank, Airport, SD-WAN…` and `Learn ▸ How-to guides…`): brings the 3D Real Places (**Downtown bank**, **City hospital**, **City airport**) together with all 17 multi-vendor architecture builds (**SD-WAN**, Multi-site VPN, Dual-ISP, BGP TE, MPLS L3VPN, EVPN, AI Pod, Complete network build, Capstone, etc.).
+- **Build from scratch (Hands-on) mode on Bank, Hospital, and Airport** (`src/places/handsOn.ts`, `PlacePanel`): each stage stages the switches/routers/firewalls unconfigured on the 2D map with live checks (`VLANs`, `Trunk uplinks`, `LACP`, `SVIs & HSRP`, `OSPF`, `NAT`, `DHCP`, `IPsec tunnels`, `ACLs`). Guides **Device #1 by hand** for muscle memory (`EDGE-1`, `CORE-1`, first department switch) and **Load & tweak** for twins and extra department switches (`EDGE-2`, `CORE-2`, remaining floor/department switches). **Quick tour** (one-click 3D auto-build) stays right beside it.
+- **Full explained `Commands` tab per device** (`src/learn/deviceCommands.ts`, `DeviceCommandsView`): added to `PlacePanel` (**Build / Rooms / Test / Commands**) and to all 17 How-To guides in `GuidePanel2` (**Steps / Commands**). Groups every device's vendor-true configuration (IOS/IOS-XE, Junos `set`, EOS, NX-OS, FortiOS, PAN-OS, Aruba) by networking job with what each section and command line accomplishes in plain words, plus **Open CLI**, **Load & tweak**, **Run section**, and **Copy**.
+- **"Load & tweak from another device" inside the bottom CLI** (`src/ui/configClone.ts`, `LiveManage`): in `Paste config`, pick any already-configured peer (`Load from:`) to pull its clean config script, inspect **What to change** (hostname, Loopback0/router-ID, SVI/routed/tunnel IPs, HSRP/STP priority, department access VLAN, duplicate DHCP pools), and get live **pre-paste conflict warnings** before running lines.
+
 ## v77 — the CLI at the bottom, opened by a click (Dec 27, 2026)
 
 Ian: "the cli is by default pinned down at the bottom and opened to cli when the user clicks on different network devices … make sure we're not removing functionality … good amount of tabs … nice and tidy."

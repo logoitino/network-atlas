@@ -19,6 +19,9 @@ import {ghostFor,GhostText,ModeCrumbs,helpBanner} from './ui/cliGuide.tsx';
 import {exitToExec as exitCmds} from './cli/guidance.ts';
 import {flavorOf} from './cli/common.ts';
 import {takeFocus} from './ui/cliDock.ts';
+import {clonePeers,cloneConfigScript,tweakChecklist,checkClonePaste} from './ui/configClone.ts';
+
+export type PastePreset={nonce:number;deviceId:string;sourceId?:string;script?:string;targetRef?:Device};
 
 export type HoverAnchor={id:string;x:number;y:number;topEdge:number;bottomEdge:number};
 
@@ -121,10 +124,15 @@ export function LiveManageDrawer({
  onEvents,
  dock,
  onBottom,
+ pastePreset,
+ onPastePresetConsumed,
 }:{
  /** v77: drawn as the CLI tab of the bottom panel: device tabs on the left, one tool strip at a time, the terminal gets the rest */
  dock?:{bar:ReactNode;/** bumped when the CLI was opened on purpose: only then does it take the keyboard */focusKey:number;onSide:()=>void;onUsed:()=>void};
  /** in the side panel: move the CLI back to the bottom */onBottom?:()=>void;
+ /** v78: pre-fill Paste config (e.g. "Load & tweak from CORE-1" in a Real-world build) */
+ pastePreset?:PastePreset|null;
+ onPastePresetConsumed?:(nonce:number)=>void;
  queued?:{id:number;deviceId?:string;lines:string[]}|null;
  onQueueConsumed?:(id:number)=>void;
  rt?:NetRuntime;
@@ -153,6 +161,7 @@ export function LiveManageDrawer({
  const backToInput=()=>{const a=document.activeElement;if(inDockPanel&&a&&a!==document.body&&!a.closest('.bottom-dock'))return;focusCliInput();};
  const acceptSug=(c?:Completion)=>{if(!c||!c.word)return;setCmd(c.insert.replace(/ {2,}$/,' '));setSugIdx(0);focusCliInput();};
  const [pager,setPager]=useState<Pager|null>(null),tabSt=useRef<TabState>(null),[pasteOpen,setPasteOpen]=useState(false),[pasteText,setPasteText]=useState('');
+ const [cloneSrcId,setCloneSrcId]=useState(''),[cloneTargetRef,setCloneTargetRef]=useState<Device|undefined>(),[tweaksOpen,setTweaksOpen]=useState(false);
  const [history,setHistory]=useState<string[]>(()=>initSaved.current?.history??[]);
  const [histIdx,setHistIdx]=useState(-1),draftBeforeHist=useRef('');
  const [activePort,setActivePort]=useState<string>(()=>initSaved.current?.activePort??(ports(device)[0]||'Cu1'));
@@ -179,6 +188,9 @@ export function LiveManageDrawer({
   setCmd(saved?.draft??'');
   setHistIdx(-1);
   setPager(null);
+  setCloneSrcId('');
+  setCloneTargetRef(undefined);
+  setTweaksOpen(false);
  },[device.id]);
  useLayoutEffect(()=>{
   if(ownerId.current!==device.id)return;
@@ -370,9 +382,46 @@ export function LiveManageDrawer({
     return <button title={cmd} onClick={()=>exec(cmd,['ios','nxos','eos'].includes(flavorOf(device))?initialCli:session)}>Ping {pr.name}</button>;})()}
    {!dock&&<button type="button" className="cli-paste-btn" aria-expanded={pasteOpen} onClick={()=>setPasteOpen(v=>!v)}>Paste config…</button>}
   </div>;
- const donePaste=()=>{setPasteText('');if(dock)setStrip('');else setPasteOpen(false);};
- const pasteArea=<div className="cli-paste-area"><textarea aria-label="Paste commands, one per line" value={pasteText} onChange={e=>setPasteText(e.target.value)} placeholder={'configure terminal\nhostname R1\ninterface Gi0/0/1\n description uplink\nend'} rows={6} spellCheck={false}/>
-   <div className="lg-actions"><span className="fine">{pasteText.split(/\r?\n/).filter(l=>l.trim()).length} lines · each runs in order, like pasting into a terminal</span><button type="button" onClick={donePaste}>Cancel</button><button type="button" className="primary" disabled={!pasteText.trim()} title={`${pasteText.split(/\r?\n/).filter(l=>l.trim()).length} lines, run in order like pasting into a terminal`} onClick={()=>{execLines(pasteText.replace(/\r\n?/g,'\n').replace(/\n+$/,'').split('\n'));donePaste();}}>Run lines</button></div></div>;
+ const donePaste=()=>{setPasteText('');setCloneSrcId('');setCloneTargetRef(undefined);setTweaksOpen(false);if(dock)setStrip('');else setPasteOpen(false);};
+ const pasteVisible=dock?strip==='paste':pasteOpen;
+ const cloneList=useMemo(()=>pasteVisible?clonePeers(board,device):[],[pasteVisible,board,device]);
+ const cloneSrc=cloneSrcId?at(board,cloneSrcId):undefined;
+ const cloneTweaks=useMemo(()=>cloneSrc?tweakChecklist(cloneSrc,device,cloneTargetRef):[],[cloneSrc,device,cloneTargetRef]);
+ const cloneWarnings=useMemo(()=>pasteVisible&&pasteText.trim()?checkClonePaste(board,device,cloneSrc,pasteText,cloneTargetRef):[],[pasteVisible,board,device,cloneSrc,pasteText,cloneTargetRef]);
+ useEffect(()=>{
+  if(!pastePreset||pastePreset.deviceId!==device.id)return;
+  const src=pastePreset.sourceId?at(board,pastePreset.sourceId):undefined;
+  const txt=pastePreset.script??(src?cloneConfigScript(src):'');
+  setCloneSrcId(src?.id??'');
+  setCloneTargetRef(pastePreset.targetRef);
+  setPasteText(txt);
+  setTweaksOpen(false);
+  if(dock)setStrip('paste');else setPasteOpen(true);
+  onPastePresetConsumed?.(pastePreset.nonce);
+ },[pastePreset,device.id,board]); // eslint-disable-line react-hooks/exhaustive-deps
+ const loadFromPeer=(id:string)=>{
+  setCloneSrcId(id);setTweaksOpen(false);
+  if(!id)return;
+  const src=at(board,id);if(src)setPasteText(cloneConfigScript(src));
+ };
+ const pasteArea=<div className="cli-paste-area">
+  {cloneList.length>0&&<div className="cli-clone-bar">
+   <label><span>Load from:</span><select aria-label="Load config from another device" value={cloneSrcId} onChange={e=>loadFromPeer(e.target.value)}>
+    <option value="">Choose a configured device…</option>
+    {cloneList.map(p=><option key={p.id} value={p.id}>{p.name} ({p.role} · {p.lines} lines)</option>)}
+   </select></label>
+   {cloneTweaks.length>0&&<button type="button" className="cli-clone-btn" aria-expanded={tweaksOpen} onClick={()=>setTweaksOpen(v=>!v)}>What to change ({cloneTweaks.length})</button>}
+   {pasteText.trim()&&(cloneWarnings.length>0
+    ?<button type="button" className="cli-clone-warn" aria-expanded={tweaksOpen} title={cloneWarnings.map(w=>w.message).join('\n')} onClick={()=>setTweaksOpen(v=>!v)}>⚠ {cloneWarnings.length} check{cloneWarnings.length===1?'':'s'}</button>
+    :cloneSrc&&<span className="cli-clone-ok" role="status">✓ Ready for {device.name}</span>)}
+  </div>}
+  {tweaksOpen&&(cloneWarnings.length>0||cloneTweaks.length>0)&&<div className="cli-clone-pop" role="region" aria-label="What to change before pasting">
+   <div className="cli-clone-pop-head"><strong>Before running on {device.name}</strong><button type="button" aria-label="Close checklist" onClick={()=>setTweaksOpen(false)}>×</button></div>
+   {cloneWarnings.map((w,i)=><p key={`w${i}`} className={`cli-cw ${w.severity}`}>⚠ {w.message}</p>)}
+   {cloneTweaks.length>0&&<ul>{cloneTweaks.map(t=><li key={t.id}><b>{t.field}:</b> <code>{t.current}</code>{t.suggested?<> → <code>{t.suggested}</code></>:null} <span className="cli-cw-why">— {t.why}</span></li>)}</ul>}
+  </div>}
+  <textarea aria-label="Paste commands, one per line" value={pasteText} onChange={e=>setPasteText(e.target.value)} placeholder={'configure terminal\nhostname R1\ninterface Gi0/0/1\n description uplink\nend'} rows={6} spellCheck={false}/>
+  <div className="lg-actions"><span className="fine">{pasteText.split(/\r?\n/).filter(l=>l.trim()).length} lines · each runs in order, like pasting into a terminal</span><button type="button" onClick={donePaste}>Cancel</button><button type="button" className="primary" disabled={!pasteText.trim()} title={`${pasteText.split(/\r?\n/).filter(l=>l.trim()).length} lines, run in order like pasting into a terminal`} onClick={()=>{execLines(pasteText.replace(/\r\n?/g,'\n').replace(/\n+$/,'').split('\n'));donePaste();}}>Run lines</button></div></div>;
  const terminal=<CliLog
    preRef={outRef}
    className="live-cli-log"

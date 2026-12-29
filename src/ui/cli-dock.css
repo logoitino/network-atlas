@@ -39,11 +39,26 @@
 .bottom-dock .in-dock .port-chip{min-height:0;padding:3px 7px;font-size:11px;line-height:1.2;background:#f3f6f8;color:#14232b;border:1px solid #c0ccd2}
 .bottom-dock .in-dock .port-chip.link-up{background:#e9f7f0;border-color:#7fcaa6}.bottom-dock .in-dock .port-chip.link-down{background:#fff1f0;border-color:#e6b0ab}.bottom-dock .in-dock .port-chip small{color:#51636b}
 .cd-device{font-size:12px;gap:8px}.cd-device b{white-space:nowrap}.cd-device .hover-pill:not(.up):not(.off){color:#33454d;border-color:#b9c9cf}.cd-device .danger-btn{color:#a3241c;border-color:#e6b0ab;margin-left:auto}
-.bottom-dock .in-dock .cli-paste-area{flex:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start;margin:0;padding:0;border:0;background:none}
-.bottom-dock .in-dock .cli-paste-area textarea{width:100%;height:60px;min-height:0;box-sizing:border-box;margin:0;padding:5px 9px;resize:none;background:#f6f9fa;color:#14232b;border:1px solid #b6c4cb;border-radius:7px;font:12px/1.4 ui-monospace,monospace}
+.bottom-dock .in-dock .cli-paste-area{position:relative;flex:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:start;margin:0;padding:0;border:0;background:none}
+.bottom-dock .in-dock .cli-paste-area textarea{width:100%;height:36px;min-height:0;box-sizing:border-box;margin:0;padding:4px 9px;resize:none;background:#f6f9fa;color:#14232b;border:1px solid #b6c4cb;border-radius:7px;font:12px/1.3 ui-monospace,monospace}
+.cli-paste-area{position:relative}
+.cli-clone-bar{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;font-size:11.5px;color:#22353d;min-height:22px}
+.bottom-dock .in-dock .cli-clone-bar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;height:22px}
+.bottom-dock .in-dock .cli-clone-bar>*{flex:0 0 auto}
+.cli-clone-bar label{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.cli-clone-bar select{max-width:220px;min-height:20px;height:20px;padding:0 6px;border:1px solid #b6c4cb;border-radius:6px;background:#fff;color:#14232b;font-size:11px}
+main.builder .cli-paste-area .cli-clone-btn{min-height:20px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;cursor:pointer;border:1px solid #c5d1d7;background:#f4f8fa;color:#14232b;white-space:nowrap}
+main.builder .cli-paste-area .cli-clone-warn{min-height:20px;height:20px;padding:0 8px;border-radius:999px;font-size:11px;cursor:pointer;border:1px solid #e4be73;background:#fff4e0;color:#7a4e00;font-weight:600;white-space:nowrap}
+.cli-clone-ok{font-size:11px;font-weight:600;color:#0b6b4c;background:#e9f8f0;padding:1px 8px;border-radius:999px;white-space:nowrap}
+.cli-clone-pop{position:absolute;top:24px;left:0;right:0;z-index:25;max-height:125px;overflow:auto;padding:7px 10px;border:1px solid #c5d1d7;border-radius:9px;background:#fff;box-shadow:0 8px 24px rgba(15,30,38,.2);font-size:11.5px;line-height:1.4;color:#14232b}
+.cli-clone-pop-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;font-size:11.5px}
+main.builder .cli-clone-pop-head button{min-height:20px;width:20px;height:20px;padding:0;border:0;border-radius:5px;background:transparent;color:#4a5f69;font-size:15px;line-height:1;cursor:pointer}
+.cli-clone-pop p{margin:0 0 4px}.cli-clone-pop .cli-cw.warn{color:#8a4300;font-weight:600}.cli-clone-pop .cli-cw.info{color:#1d5fa8}
+.cli-clone-pop ul{margin:3px 0 0;padding-left:16px}.cli-clone-pop li{margin-bottom:2px}.cli-clone-pop code{font:600 11px ui-monospace,Menlo,monospace;background:#eef3f6;padding:0 4px;border-radius:3px}
+.cli-cw-why{color:#4a5f69}
 .bottom-dock .in-dock .cli-paste-area textarea::placeholder{color:#5b6d76}
-.bottom-dock .in-dock .cli-paste-area .lg-actions{display:grid;grid-template-columns:auto;gap:4px;margin:0;max-width:none}
-.bottom-dock .in-dock .cli-paste-area .lg-actions button{min-height:28px;padding:0 12px}.bottom-dock .in-dock .cli-paste-area .lg-actions .primary{order:-1}
+.bottom-dock .in-dock .cli-paste-area .lg-actions{display:flex;gap:4px;margin:0;max-width:none;align-items:center;height:36px}
+.bottom-dock .in-dock .cli-paste-area .lg-actions button{min-height:28px;height:28px;padding:0 10px;font-size:11.5px}.bottom-dock .in-dock .cli-paste-area .lg-actions .primary{order:-1}
 .bottom-dock .in-dock .cli-paste-area .lg-actions .fine{display:none} /* the placeholder shows how; the height goes to the terminal */
 /* the terminal takes all the height that is left */
 .bottom-dock :is(.in-dock,.host-cli) .cli-log-wrap{flex:1 1 0;min-height:48px;display:flex;flex-direction:column}

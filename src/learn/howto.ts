@@ -51,6 +51,7 @@ export type GuideMode='simple'|'expert';
 export type HowTo={id:string;title:string;scenario:string;level:'beginner'|'intermediate'|'expert';mode:GuideMode;summary:string;
  phases:{id:string;title:string}[];steps:GuideStep[];
  /** Fresh starting board (undoable replace). */start?:()=>Board;
+ /** Finished configured board for the full per-device Commands tab (v78). */targetBoard?:Board;
  /** Preserve intentional unsaved running-config changes on start() (e.g. Day One Lesson 10 teaching write memory). */keepUnsaved?:boolean};
 
 // ------------------------------------------------------------------------------------------------ adapters

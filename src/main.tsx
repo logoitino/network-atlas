@@ -150,6 +150,7 @@ function LearnMenu({page,go,learn,onOpenStart,onFeedback}:{page:LabPage;go:(p:La
   if(it.kind==='page'){go(it.page);return;}
   if(it.kind==='panel'){if(it.panel==='handbook'&&page==='studio'){window.dispatchEvent(new CustomEvent('atlas:handbook',{detail:''}));return;}learn(it.panel);return;}
   if(it.kind==='procedures'){requestLearnScreen({kind:'procedures'});go('network');return;}
+  if(it.kind==='builds'){requestLearnScreen({kind:'builds'});go('network');return;}
   if(it.kind==='start'){onOpenStart();return;}
   onFeedback();
  };

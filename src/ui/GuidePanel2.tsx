@@ -4,6 +4,7 @@
    State and checks come from useGuide (learn agent); "Show me" goes through ui/highlight.ts. */
 import {ProTip} from './studio/ProTip.tsx';
 import {CopyButton,CopySelection} from './CopyButton.tsx';
+import {DeviceCommandsView,type CommandDeviceEntry} from './DeviceCommandsView.tsx';
 import {copyText} from './clipboard.ts';
 import {WhyChips} from './LearnPath.tsx';
 import {restMessage,useGuide} from './useGuide.ts';
@@ -41,12 +42,13 @@ function Ring({done,total,size=34}:{done:number;total:number;size?:number}){
   <text x="50%" y="54%" textAnchor="middle" dominantBaseline="middle">{done}</text></svg>;
 }
 
-export function GuidePanel2({fit,extra,completion,howTo:howToIn,board,level,onBoard,onClose,onProgress,hosts,onTypeCli,onComplete,runCheck,openCli,label='Guide',onScore,resetToken,collapseSignal}:{/** v72: fit modules and cables by hand from a step */fit?:FitHandlers;/** v41: extra content under the step card (Check my setup results while a guide is open) */extra?:import('react').ReactNode;howTo:HowTo;
+export function GuidePanel2({fit,extra,completion,howTo:howToIn,board,level,onBoard,onClose,onProgress,hosts,onTypeCli,onComplete,runCheck,openCli,onLoadIntoPaste,label='Guide',onScore,resetToken,collapseSignal}:{/** v72: fit modules and cables by hand from a step */fit?:FitHandlers;/** v41: extra content under the step card (Check my setup results while a guide is open) */extra?:import('react').ReactNode;howTo:HowTo;
  /** career scoring (recordLevel shape) on every progress change */onScore?:(s:{assistedSteps:number;totalSteps:number;verified:boolean;mine:number})=>void;
  /** a new build: progress from an earlier run of the same guide is dropped once per token */resetToken?:object;board:Board;level?:LearnerLevel;
  /** bump when blank canvas is clicked to tuck the guide to its slim progress rail without cancelling */collapseSignal?:number;
  /** on-demand check for steps without a board check (planner verify / acceptance probes) */runCheck?:(s:GuideStep)=>GuideCheck|undefined;
  /** open the device's CLI or Desktop (the step's shell) */openCli?:(device:string,shell?:'console'|'host')=>void;
+ /** v78: open a device's Paste config box pre-loaded with a config or another device to clone & tweak */onLoadIntoPaste?:(deviceId:string,sourceId?:string,script?:string,targetRef?:import('../board.ts').Device)=>void;
  /** kicker shown above the title ('Build guide', 'How-to', 'Career level') */label?:string;
  onBoard:(b:Board,msg:string)=>void;onClose:()=>void;onProgress?:(c:{mine:number;assisted:number;total:number;done:number;all:number})=>void;
  hosts:HighlightHosts;/** type a CLI step into the device's console (or the host's shell) so the learner sees it */onTypeCli?:(device:string,lines:string[],shell?:'console'|'host')=>void;onComplete?:()=>void;
@@ -59,6 +61,12 @@ export function GuidePanel2({fit,extra,completion,howTo:howToIn,board,level,onBo
  useEffect(()=>{if(!onScore)return;const sc=g.careerScore?.();if(sc)onScore(sc);},[g.progress]); // eslint-disable-line react-hooks/exhaustive-deps
  const [place,setPlaceRaw]=useState<Place>(loadPlace),[menu,setMenu]=useState(false),[result,setResult]=useState<{id:string;ok:boolean;detail:string}|null>(null);
  const [openPhase,setOpenPhase]=useState<string|null>(null),[viewId,setViewId]=useState<string|null>(null),[stepQ,setStepQ]=useState('');
+ const [g2Tab,setG2Tab]=useState<'steps'|'commands'>('steps');
+ const cmdDevices=useMemo<CommandDeviceEntry[]>(()=>{
+  const src=howToIn.targetBoard??board;
+  const liveIds=new Set(board.devices.map(d=>d.id));
+  return src.devices.filter(d=>d.kind==='router'||d.kind==='switch'||d.kind==='firewall').map(d=>({id:d.id,name:d.name,role:d.kind,device:d,placed:liveIds.has(d.id)}));
+ },[howToIn.targetBoard,board]);
  const [checklistCopy,setChecklistCopy]=useState<{text:string;copied:boolean;id:number}|null>(null);
  const [popOn,setPopOn]=useState<boolean>(()=>loadPopQuizEnabled()),[popIdx,setPopIdx]=useState(0),[popPick,setPopPick]=useState<number|undefined>(undefined),[popShow,setPopShow]=useState(false);
  const panel=useRef<HTMLElement>(null);
@@ -212,7 +220,12 @@ export function GuidePanel2({fit,extra,completion,howTo:howToIn,board,level,onBo
    </div>}
   </header>
   {checklistCopy&&<div className="g2-checklist-copy">{checklistCopy.copied?<span role="status">Checklist copied to clipboard.</span>:<CopySelection key={checklistCopy.id} text={checklistCopy.text} label="Checklist to copy"/>}<button type="button" onClick={()=>setChecklistCopy(null)}>Dismiss</button></div>}
+  {cmdDevices.length>0&&<div className="g2-subtabs" role="tablist" aria-label="Guide view">
+   <button type="button" role="tab" aria-selected={g2Tab==='steps'} onClick={()=>setG2Tab('steps')}>Steps</button>
+   <button type="button" role="tab" aria-selected={g2Tab==='commands'} onClick={()=>setG2Tab('commands')}>Commands ({cmdDevices.length})</button>
+  </div>}
   <div className="g2-body">
+   {g2Tab==='commands'&&cmdDevices.length>0?<DeviceCommandsView devices={cmdDevices} focusDeviceId={shown?.do.cli?.device} onOpenCli={openCli?id=>openCli(id,'console'):undefined} onLoadIntoPaste={onLoadIntoPaste} onRunLines={onTypeCli?(id,ls)=>onTypeCli(id,ls,'console'):undefined}/>:<>
    <nav className="g2-phases" aria-label="Steps">
     {core.length>=6&&<div style={{marginBottom:6}}><SearchBar value={stepQ} onChange={setStepQ} ariaLabel="Filter guide steps" placeholder="Filter steps or devices…" compact/></div>}
     {phases.map(ph=>{const psAll=steps.filter(s=>s.phase===ph.id&&!s.extra),ps=stepQ.trim()?psAll.filter(s=>matchSearch(stepQ,s.title,`${s.why} ${s.do.cli?.device??''} ${(s.do.cli?.lines??[]).join(' ')}`)>=0):psAll,d=psAll.filter(s=>p?.done.has(s.id)).length,open=Boolean(stepQ.trim())||openPhase===ph.id;
@@ -276,7 +289,7 @@ export function GuidePanel2({fit,extra,completion,howTo:howToIn,board,level,onBo
      </div>}
     </details>}
    </article>:<article className="g2-card g2-done"><h3>All steps done</h3><p>Everything in this guide checks out.</p></article>}
-   {extra}
+   {extra}</>}
   </div>
   {walkId&&wi>=0
    ?<footer className="g2-foot g2-walk"><span>Walking through · {wi+1} of {word.length}</span><button type="button" disabled={wi<=0} onClick={()=>stepWalk(-1)}>← Back</button><button type="button" disabled={wi>=word.length-1} onClick={()=>stepWalk(1)}>Next step →</button><button type="button" onClick={()=>setWalkId(null)}>Exit</button></footer>
