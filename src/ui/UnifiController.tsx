@@ -8,7 +8,7 @@ import {portStat} from '../portTelemetry';
 import {SIGNATURES} from '../net/ips';
 
 type Tab='devices'|'networks'|'wifi'|'ports'|'security'|'internet';
-const BLUE='#006fff',INK='#1a1d21',MUTED='#6b7280',LINE='#e5e7eb',BG='#f6f7f9';
+const BLUE='#0062e0',INK='#1a1d21',MUTED='#6b7280',LINE='#e5e7eb',BG='#f6f7f9';
 const S:Record<string,CSSProperties>={
  root:{display:'flex',minHeight:420,background:BG,color:INK,font:'13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif',borderRadius:10,overflow:'hidden',border:`1px solid ${LINE}`},
  nav:{width:168,background:'#fff',borderRight:`1px solid ${LINE}`,padding:'12px 8px',display:'flex',flexDirection:'column',gap:2},

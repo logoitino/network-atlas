@@ -149,6 +149,27 @@ class Crawl:
                 s.pg.get_by_label('Flow application').select_option(v); s.pg.get_by_label('Flow destination').select_option(index=1); s.pg.get_by_role('button', name='Add flow', exact=True).click()
             assert s.pg.locator('.tg-app').count() >= 5, 'every kind of traffic is listed'
             s.deep('traffic flows'); s.pg.get_by_role('button', name='Start', exact=True).click(); s.pg.wait_for_timeout(900); s.deep('traffic running')
+        elif kind == 'press':   # every button of a screen, once each: what does it open, and can it be read?
+            screen, b, step, of = a; seed = boards[b] if b is not None else None
+            q = ('button:not(nav.workspaces *):not(.menu-bar *):not([role=tab]):visible')
+            def start():
+                s.fresh('network' if screen in ('diagram', 'unifi') else screen, seed)
+                if screen == 'network': s.pick('core-1') if s.tag == 'desktop' else None
+                if screen == 'diagram': s.pg.locator('.v31-hud select, .workflow-hud select').first.select_option(label='Diagram'); s.pg.wait_for_selector('.dg-host')
+                if screen == 'unifi':
+                    s.pg.locator('.tray-search').first.fill('UDM'); s.pg.wait_for_timeout(500); s.pg.locator('.palette-tile, .dtray-tile').first.click(); s.pg.wait_for_timeout(900)
+                    name = json.loads(s.pg.evaluate("()=>localStorage.getItem('network-atlas-builder-v1')"))['devices'][0]['name']; s.pick(name); s.pg.get_by_role('tab', name='Config', exact=True).first.click(); s.pg.locator('.unifi-wrap button').first.click(); s.pg.wait_for_timeout(500)
+                s.pg.wait_for_timeout(300)
+            start(); count = min(s.pg.locator(q).count(), 140)
+            if step == 0: s.deep(f'{screen} (buttons)')
+            for i in range(step, count, of):
+                if i != step: start()
+                try:
+                    x = s.pg.locator(q).nth(i); lab = ((x.get_attribute('aria-label') or '') or x.inner_text(timeout=2000)).strip()[:40].replace('\n', ' ')
+                    if x.is_disabled() or lab.startswith(SKIP + ('Download', 'Delete', 'Copy')): continue
+                    x.click(timeout=2500)
+                except Exception: continue   # covered or gone: a person could not press it either
+                s.pg.wait_for_timeout(450); s.audit(f'{screen}: {lab}')
         elif kind == 'bootcamp':
             s.fresh('network'); s.top('Learn'); s.pg.locator('.menu-list button', has_text='Live Bootcamp').first.click(); s.deep('bootcamp lobby')
             s.pg.locator('.bc-card .bc-btn.primary').nth(a[0]).click(); s.pg.wait_for_selector('.bc-panel'); s.deep(f'bootcamp {a[0]}'); s.tabs(f'bootcamp {a[0]}', '.bc-panel')
@@ -222,6 +243,9 @@ def main():
         js = [('screen', x, '', 0) for x in SCREENS] + [('screen', 'datacenter', 'a pod', 1), ('screen', 'world', 'a campus', 0), ('screen', 'studio/design', 'a campus', 0)]
         js += [('lesson', x) for x in ('What is a network?', 'VLANs and access ports')] + [('exam', x) for x in ('CCNA 200-301', 'ACE-A')]
         js += menus + [('traffic',), ('bell',), ('bootcamp', 0), ('bootcamp', 2), ('world-site', 'DC-East'), ('world-site', 'Smith House')]
+        for x, b in (('network', 0), ('diagram', 0), ('datacenter', 1), ('world', 2), ('plans', None), ('studio/plan', 0), ('studio/design', 0), ('studio/materials', 0), ('studio/build', 0), ('studio/execute', 0), ('studio/handover', 0), ('exams', None), ('exercises', None),
+                     ('arcade', None), ('optics', None), ('career', None), ('network/path', None), ('network/protolab', None), ('network/academy', None), ('network/handbook', None), ('network/drills', None), ('network/coach', None), ('network/ccna', None)) + ((('unifi', None),) if tag == 'desktop' else ()):
+            js += [('press', x, b, k, 5) for k in range(5)]
         if tag == 'desktop': js += [('learn-menu',), ('context',)] + [('device', d, 0) for d in ('core-1', 'access-1', 'ap-1f-01', 'pc-1f-01', 'phone-1f-01')] + [('device', 'rsw001.p001.f01.lab1', 1), ('device', 'node101.p001.lab1', 1)]
         jobs += [(j, tag, w, h, boards) for j in js if ONLY.lower() in f'{tag} {" ".join(map(str, j))}'.lower()]
     found, n, trouble = {}, [0, 0], []

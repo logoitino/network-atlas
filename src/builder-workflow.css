@@ -301,7 +301,7 @@ main.builder aside.mission-host[hidden]{display:none!important}
 .builder-diagram .cable-route.verified-cable{stroke-width:3.6px}
 .builder-diagram .cable-hit{stroke-width:14px}
 .builder-diagram .fp-selected{stroke-width:2px}
-.workflow-stage .builder-diagram .dev-name{paint-order:stroke;stroke:#eef2f4;stroke-width:3px;stroke-linejoin:round}
+.workflow-stage .builder-diagram .dev-name{paint-order:stroke;stroke:#eef2f4;stroke-width:max(3px,.2em);stroke-linejoin:round}
 .builder-diagram .schematic-device{transition:filter var(--atlas-dur-ui) ease}
 .builder-diagram .schematic-device:hover .role-accent{stroke-opacity:1} /* v32: hover lift without a filter (filters re-rasterised whole faceplates) */
 /* v32: no drop-shadow filter while dragging (it re-rasterised big faceplates every frame); the drag layer draws a
@@ -867,7 +867,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .lg-level{}.lg-meta{color:#4f626b}.dtray-tile .tile-text small{color:#4f6470}
 .ex-card{align-content:start}
 .sim-panel header{flex-wrap:nowrap;white-space:nowrap}.sim-count{white-space:nowrap}.sim-filters{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
-.builder-diagram .dev-name .dev-sub{font-size:1em;font-weight:400;opacity:.65}
+.builder-diagram .dev-name .dev-sub{font-size:1em;font-weight:400;opacity:.92}
 @media (max-width:600px){.live-guide{max-height:22vh}.tool-rail button{width:30px;height:28px}}
 /* v24 anatomy, OSI lens, export, services, browser */
 .anatomy{display:grid;gap:8px}
@@ -1171,7 +1171,7 @@ div.tour[role=dialog]{position:fixed;inset:0;z-index:80;pointer-events:none} /* 
 .dnd-swap{position:absolute;z-index:10;left:70px;bottom:14px;width:min(440px,calc(100% - 90px));padding:10px 12px;border-radius:12px;background:#fff;border:1px solid #cbd5e1;box-shadow:0 18px 40px rgba(15,23,42,.22);font-size:12px;color:#0f172a;will-change:transform;animation:dnd-coach-in var(--atlas-dur-settle) var(--atlas-ease-out) both}
 .dnd-swap header{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:4px}.dnd-swap header small{color:#64748b}
 .dnd-swap-art{width:100%;height:120px;background:linear-gradient(#f8fafc,#eef2f7);border-radius:8px}
-.dnd-swap-art .bay{fill:#1f2937;stroke:#0f172a}.dnd-swap-art .cap{font-size:8px;fill:#64748b}
+.dnd-swap-art .bay{fill:#1f2937;stroke:#0f172a}.dnd-swap-art .cap{font-size:8px;fill:#475569}
 .dnd-swap-art .part{fill:#9aa5b1;stroke:#475569;stroke-width:1}.dnd-swap-art .part-optic{fill:#cbd5e1}.dnd-swap-art .part-psu{fill:#4b5563}.dnd-swap-art .part-fan{fill:#374151}
 .dnd-swap-art .vent{stroke:#1f2937;stroke-width:3}.dnd-swap-art .vent-ring{fill:#111827;stroke:#4b5563}.dnd-swap-art .blade{fill:#6b7280}
 .dnd-swap-art .rotor.spin{animation:dnd-spin .25s linear infinite}@keyframes dnd-spin{to{transform:rotate(360deg)}}
@@ -1222,7 +1222,7 @@ svg.builder-diagram.is-panning{background:transparent!important}
 .dnd-optics-tray button:active{cursor:grabbing}.dnd-optics-tray button.close{flex-direction:row;font-size:15px;padding:2px 8px;cursor:pointer}
 .dnd-optic-ghost{position:absolute;z-index:12;pointer-events:none;transform:translate(-90%,-50%);filter:drop-shadow(0 6px 6px rgba(15,23,42,.35));will-change:transform}
 .dnd-swap-art .dnd-swap-part.draggable{cursor:grab}.dnd-swap-art .dnd-swap-part.draggable:active{cursor:grabbing}
-.dnd-swap-art .cap.hint{fill:#0e8f6a;font-weight:700}
+.dnd-swap-art .cap.hint{fill:#0b6b4c;font-weight:700}
 .dnd-swap-art .part-module{fill:#334155}.dnd-swap-art .cage{fill:#0f172a;stroke:#94a3b8;stroke-width:.6}.dnd-swap-art .latch-ejector{fill:#f97316;stroke:#9a3412}
 @media (prefers-reduced-motion:reduce){.dnd-optics-tray{animation:none}}
 /* Swap bench over the 3D views (chassis 360°, 3D racks, 3D bench): same card, pinned over the canvas */
@@ -1473,7 +1473,7 @@ svg.builder-diagram:not(.drag-layer){will-change:transform}
    drag frame (8–13 ms). The remaining :has() rules are scoped to small subtrees (menus, tray, one device). */
 /* v32 labels: crowded device names fade out (back on hover / selection); leader from a moved cable label to its cord */
 /* v33 (B4): names never fade — a crowded name keeps a white halo so it reads over neighbouring cords */
-.builder-diagram .dev-name.is-crowded{paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round}
+.builder-diagram .dev-name.is-crowded{paint-order:stroke;stroke:#fff;stroke-width:max(3px,.2em);stroke-linejoin:round}
 .builder-diagram .cable-label-leader{fill:none;stroke:#7d8b93;stroke-width:1;stroke-dasharray:2 2;vector-effect:non-scaling-stroke}
 .map-stage>svg.carry-layer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:6;overflow:visible;will-change:contents}
 .map-stage>svg.carry-layer .wire-rubber{fill:none!important;stroke:#2563eb;stroke-width:3.4px;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:none;vector-effect:non-scaling-stroke;opacity:.96;filter:drop-shadow(0 1px 2px rgba(15,23,42,.38))}
@@ -1498,7 +1498,7 @@ svg.builder-diagram:not(.drag-layer){will-change:transform}
 .dock-inspector .live-cli-form button{flex:0 0 auto}
 .builder-diagram .dnd-neg-ring{fill:none;stroke:#f59e0b;stroke-width:1.4;stroke-linecap:round;vector-effect:non-scaling-stroke}
 .builder-diagram .dnd-led-why{paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round;fill:#9a3412;font-weight:600}
-.builder-diagram .dev-name{paint-order:stroke;stroke:rgba(255,255,255,.88);stroke-width:3px;stroke-linejoin:round}
+.builder-diagram .dev-name{paint-order:stroke;stroke:rgba(255,255,255,.92);stroke-width:max(3px,.2em);stroke-linejoin:round}
 /* B12: empty state as fixed-size HTML */
 .map-stage>.empty-workbench-html{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:6px;max-width:min(520px,86%);text-align:center;pointer-events:none;z-index:1}
 .empty-workbench-html strong{font:600 16px/1.3 system-ui,sans-serif;color:#2c3e47}
