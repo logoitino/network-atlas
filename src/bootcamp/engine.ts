@@ -7,6 +7,7 @@
 import {at,type Board,type Device} from '../board.ts';
 import {flavorOf} from '../cli/common.ts';
 import {createNetRuntime} from '../net/engine.ts';
+import {wildcardMatch} from '../net/ip.ts';
 import {ask} from '../places/ask.ts';
 import {deviceCommandBook} from '../learn/deviceCommands.ts';
 import {suggestCloneSource} from '../ui/configClone.ts';
@@ -76,10 +77,7 @@ export function checkBootcampDevice(live:Device|undefined,target:Device,moduleId
   checks.push({label:`L3 SVI/IRB gateways (${hit}/${tSvis.length})`,ok:hit===tSvis.length});
   const tHsrp=tSvis.filter(([,s])=>s.standby&&Object.keys(s.standby).length);
   if(tHsrp.length){
-   const hh=tHsrp.filter(([v,s])=>Object.entries(s.standby??{}).every(([k,h])=>{
-    const lh=ln.svis?.[v]?.standby?.[k];
-    return Boolean(lh&&lh.ip===h.ip&&(lh.priority??100)===(h.priority??100));
-   })).length;
+   const hh=tHsrp.filter(([v,s])=>Object.values(s.standby??{}).every(h=>Object.values(ln.svis?.[v]?.standby??{}).some(lh=>lh.ip===h.ip&&(lh.priority??100)===(h.priority??100)))).length;
    checks.push({label:`HSRP/VRRP VIPs & priority (${hh}/${tHsrp.length})`,ok:hh===tHsrp.length});
   }
  }
@@ -99,12 +97,18 @@ export function checkBootcampDevice(live:Device|undefined,target:Device,moduleId
  if(tn.ospf){
   const ridOk=!tn.ospf.routerId||ln.ospf?.routerId===tn.ospf.routerId;
   const defOk=!tn.ospf.defaultOriginate||Boolean(ln.ospf?.defaultOriginate);
-  // Require every target OSPF network (on IOS/EOS) or every OSPF-enabled interface/area (on Junos/Aruba) to match so bogus `network 1.1.1.1 area 9` fails!
+  // Accept ANY valid Area 0 coverage: textbook per-link `network 10.60.250.0 0.0.0.3 area 0`, summary `network`,
+  // interface-mode `ip ospf 1 area 0`, or Junos/Aruba per-interface OSPF — while rejecting bogus `network 1.1.1.1 area 9`!
+  const oaNum=(v:unknown)=>typeof v==='number'?v:v&&typeof v==='object'&&'area' in v?Number((v as {area:number}).area):undefined;
   const lNets=ln.ospf?.networks??[];
-  const netOk=fl==='junos'||fl==='aruba'
-   ?Object.entries(tn.ifaces??{}).filter(([,c])=>c.ip&&c.routed&&tn.ospf!.networks.some(tw=>c.ip!.startsWith(tw.net.split('.').slice(0,3).join('.')+'.'))).every(([p,c])=>Boolean(ln.ifaces?.[p]?.ospfArea!==undefined)||lNets.some(lw=>lw.area===0&&lw.net===c.ip))
-   :tn.ospf.networks.every(tw=>lNets.some(lw=>lw.net===tw.net&&lw.wildcard===tw.wildcard&&lw.area===tw.area));
-  checks.push({label:`OSPF Area 0 (RID ${tn.ospf.routerId??'set'})`,ok:Boolean(ln.ospf&&ridOk&&defOk&&netOk)});
+  const inArea0=(ip:string,ifOa?:unknown)=>oaNum(ifOa)===0||lNets.some(lw=>lw.area===0&&wildcardMatch(ip,lw.net,lw.wildcard));
+  const wantIfs=Object.entries(tn.ifaces??{}).filter(([,c])=>c.ip&&c.routed&&tn.ospf!.networks.some(tw=>wildcardMatch(c.ip!,tw.net,tw.wildcard)));
+  const wantSvis=Object.entries(tn.svis??{}).filter(([,s])=>s.ip&&tn.ospf!.networks.some(tw=>wildcardMatch(s.ip!,tw.net,tw.wildcard)));
+  const wantLo=tn.loopbacks?.['0']?.ip&&tn.ospf.networks.some(tw=>wildcardMatch(tn.loopbacks!['0'].ip!,tw.net,tw.wildcard))?tn.loopbacks['0'].ip:undefined;
+  const ifsOk=wantIfs.every(([p,c])=>inArea0(c.ip!,(ln.ifaces?.[p] as {ospfArea?:unknown}|undefined)?.ospfArea));
+  const svisOk=wantSvis.every(([v,s])=>inArea0(s.ip!,(ln.svis?.[v] as {ospfArea?:unknown}|undefined)?.ospfArea));
+  const loOk=!wantLo||inArea0(wantLo,(ln.loopbacks?.['0'] as {ospfArea?:unknown}|undefined)?.ospfArea);
+  checks.push({label:`OSPF Area 0 (RID ${tn.ospf.routerId??'set'})`,ok:Boolean(ln.ospf&&ridOk&&defOk&&ifsOk&&svisOk&&loOk)});
  }
  if(tn.routes?.length){
   const hit=tn.routes.filter(r=>(ln.routes??[]).some(x=>x.prefix===r.prefix&&x.mask===r.mask&&x.nextHop===r.nextHop)).length;

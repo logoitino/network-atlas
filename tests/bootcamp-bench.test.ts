@@ -119,4 +119,33 @@ test('v80: Jump-to-module checkpointing & Load-and-tweak clone checks work acros
  const noNat={...ciscoFull,devices:ciscoFull.devices.map(d=>d.name==='R1'||d.name==='R2'?{...d,net:{...d.net,nat:undefined}}:d)};
  const natVerify=runBootcampVerifies('cisco-ccna',8,noNat);
  assert.equal(natVerify[0].ok,false,'Cisco PC-1 -> 8.8.8.8 must fail without NAT/PAT');
+
+ // Equivalent textbook OSPF & HSRP configs MUST pass checkBootcampDevice:
+ // 1) Per-link /30 `network 10.60.250.0 0.0.0.3 area 0` (Cisco & Arista)
+ const ciscoMod7=bootcampJumpTo('cisco-ccna',7);
+ const c1Mod7Target=bootcampModuleTasks('cisco-ccna',7,ciscoMod7).find(t=>t.deviceName==='CORE-SW1')!.target;
+ const perLink=structuredClone(c1Mod7Target);
+ perLink.net!.ospf!.networks=[
+  {net:'10.60.250.0',wildcard:'0.0.0.3',area:0},{net:'10.60.250.8',wildcard:'0.0.0.3',area:0},
+  {net:'10.255.60.11',wildcard:'0.0.0.0',area:0},
+  {net:'10.60.10.0',wildcard:'0.0.0.255',area:0},{net:'10.60.20.0',wildcard:'0.0.0.255',area:0},
+  {net:'10.60.30.0',wildcard:'0.0.0.255',area:0},{net:'10.60.99.0',wildcard:'0.0.0.255',area:0},
+ ];
+ assert.ok(checkBootcampDevice(perLink,c1Mod7Target,7).every(c=>c.ok),'Per-link /30 OSPF networks must pass');
+ // 2) Interface-mode `ip ospf 1 area 0` (no `network` lines at all!)
+ const ifMode=structuredClone(c1Mod7Target);
+ ifMode.net!.ospf!.networks=[];
+ for(const c of Object.values(ifMode.net!.ifaces??{}))if(c.ip&&c.routed)(c as {ospfArea?:unknown}).ospfArea={pid:1,area:0};
+ for(const s of Object.values(ifMode.net!.svis??{}))if(s.ip)(s as {ospfArea?:unknown}).ospfArea={pid:1,area:0};
+ (ifMode.net!.loopbacks!['0'] as {ospfArea?:unknown}).ospfArea={pid:1,area:0};
+ assert.ok(checkBootcampDevice(ifMode,c1Mod7Target,7).every(c=>c.ok),'Interface-mode ip ospf 1 area 0 must pass');
+ // 3) HSRP group 1 (`standby 1 ip ...`) on every VLAN instead of group == VLAN id
+ const ciscoMod6=bootcampJumpTo('cisco-ccna',6);
+ const c1Mod6Target=bootcampModuleTasks('cisco-ccna',6,ciscoMod6).find(t=>t.deviceName==='CORE-SW1')!.target;
+ const hsrpGrp1=structuredClone(c1Mod6Target);
+ for(const s of Object.values(hsrpGrp1.net!.svis??{})){
+  const first=Object.values(s.standby??{})[0];
+  if(first)s.standby={'1':first};
+ }
+ assert.ok(checkBootcampDevice(hsrpGrp1,c1Mod6Target,6).every(c=>c.ok),'HSRP group 1 on every VLAN must pass');
 });
