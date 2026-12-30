@@ -21,6 +21,7 @@ export type LearnMenuItem=
  |{id:string;label:string;kind:'builds'}
  |{id:string;label:string;kind:'bootcamp'}
  |{id:string;label:string;kind:'start'}
+ |{id:string;label:string;kind:'look'}
  |{id:string;label:string;kind:'feedback'};
 
 export type LearnMenuSection={stage:string;items:readonly LearnMenuItem[]};
@@ -62,6 +63,7 @@ export const LEARN_SECTIONS:readonly LearnMenuSection[]=[
    {id:'ccna',label:'CCNA 200-301 Study Plan (Labs + Pop Quizzes)',kind:'panel',panel:'ccna'},
    {id:'exams',label:'Certification Exam Center (CCNA, CCNP & Arista)',kind:'page',page:'exams'},
    {id:'start',label:'Choose level / Start screen…',kind:'start'},
+   {id:'look',label:'Appearance: switch light / dark',kind:'look'},
    {id:'feedback',label:'Report a bug / Feedback…',kind:'feedback'},
   ],
  },

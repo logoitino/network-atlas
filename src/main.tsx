@@ -5,7 +5,7 @@ import type {Phase} from './ui/studio/studioData.ts';
 import {useSessionField} from './motion/useSessionField.ts';
 import {withViewTransition} from './motion/viewTransition.ts';
 import {initHighlight} from './ui/highlightTokens.ts';
-import {initTheme} from './ui/theme.ts';
+import {initTheme,isDark,setTheme} from './ui/theme.ts';
 import './ui/highlight.css';
 import {ExamCenter} from './ui/ExamCenter.tsx';
 import {MemoryArcade} from './ui/MemoryArcade.tsx';
@@ -156,6 +156,7 @@ function LearnMenu({page,go,learn,onOpenStart,onFeedback}:{page:LabPage;go:(p:La
   if(it.kind==='builds'){requestLearnScreen({kind:'builds'});go('network');return;}
   if(it.kind==='bootcamp'){requestLearnScreen({kind:'bootcamp'});go('network');return;}
   if(it.kind==='start'){onOpenStart();return;}
+  if(it.kind==='look'){setTheme(isDark()?'light':'dark');return;}
   onFeedback();
  };
  return <div className="learn-menu" ref={ref}><button type="button" aria-haspopup="menu" aria-expanded={open} aria-pressed={learning} onClick={()=>setOpen(o=>!o)}>Learn ▾</button>

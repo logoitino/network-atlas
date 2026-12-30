@@ -87,7 +87,7 @@ function lightStage(scene:T.Scene,renderer:T.WebGLRenderer,span:number,redraw?:(
  const floor=new T.Mesh(new T.PlaneGeometry(span*14,span*14),new T.MeshStandardMaterial({map:tile,color:0x809097,roughness:.94,metalness:0,envMapIntensity:.2}));
  floor.rotation.x=-Math.PI/2;floor.position.y=-.002;floor.receiveShadow=true;floor.raycast=()=>{};floor.name='light floor';scene.add(floor);
  // the dark look: the same studio with the lights down behind the gear, a step lighter than the panels so black hardware keeps its edge
- const look=()=>{const d=isDark(),c=d?0x2a3840:BACKGROUND;(scene.background as T.Color|null)?.set?.(c);fog.color.set(c);(floor.material as T.MeshStandardMaterial).color.set(d?0x141b1f:0x809097);redraw?.();};
+ const look=()=>{const d=isDark(),c=d?0x2a3840:BACKGROUND;(scene.background as T.Color|null)?.set?.(c);fog.color.set(c);{const m=floor.material as T.MeshStandardMaterial;m.color.set(d?0x2c363c:0x809097);m.envMapIntensity=d?0:.2;m.metalness=d?1:0;/* as metal it takes no white sheen from the key light, which turned a dark floor grey */};redraw?.();};
  look();const unlook=onTheme(look);
  return {fit:(box:T.Box3)=>box.getBoundingSphere(bounds),clear:(cam:T.Camera)=>keepGearClear(fog,cam.position,bounds,span),dispose:()=>{unlook();tile?.dispose();st.dispose();}};
 }

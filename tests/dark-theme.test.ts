@@ -10,7 +10,7 @@ import {PAPER,darkOf,darkTheme,themed,themedMarkup} from '../scripts/darkTheme.m
 const postcss=createRequire(import.meta.url)('postcss'),root=new URL('..',import.meta.url).pathname;
 const files=globSync('src/**/*.css',{cwd:root}).filter(f=>!f.endsWith('dark.css')).sort();
 const build=(css:string,from='x.css')=>postcss([darkTheme()]).process(css,{from}).css as string;
-const norm=(css:string)=>{const r=postcss.parse(css);r.walkComments((c:{remove():void})=>c.remove());r.walkRules(/^:root\[data-theme=dark\]$/,(n:{remove():void})=>n.remove());return r.toString().replace(/\s+/g,' ').replace(/ ?([{};,]) ?/g,'$1').replace(/;}/g,'}').trim();};
+const norm=(css:string)=>{const r=postcss.parse(css);r.walkComments((c:{remove():void})=>c.remove());r.walkRules(/^:root\[data-theme=dark\]$/,(n:{remove():void;parent:{remove():void}})=>n.parent.remove());return r.toString().replace(/\s+/g,' ').replace(/ ?([{};,]) ?/g,'$1').replace(/;}/g,'}').trim();};
 const back=(s:string)=>s.replace(/var\(--d-scheme,light\)/g,'light');
 
 test('the light look is the source, colour for colour: without the dark names every stylesheet reads as it was written',()=>{

@@ -1,4 +1,5 @@
 /* The dark look, where the automatic partners (scripts/darkTheme.mjs) need a hand. Everything here is under [data-theme=dark]. */
+@media screen{
 :root[data-theme=dark]{color-scheme:dark;--d-mint:#14604a}
 :where([data-theme=dark]) :where(input,textarea)::placeholder{color:#a9bcc4}
 [data-theme=dark] .st-logistics-entry-toggle[aria-expanded=true] .st-logistics-entry-copy>strong{color:#8fd9bd}
@@ -9,3 +10,4 @@
 [data-theme=dark] .builder-diagram .service-cable>path:first-of-type,[data-theme=dark] .builder-diagram .cable-route:not(.down-cable,.verified-cable){stroke:var(--kd)!important}
 /* the logical diagram is the page you print; on screen the same drawing is shown on dark paper */
 [data-theme=dark] .dg-host svg.diagram-svg{filter:invert(.9) hue-rotate(180deg)}
+}

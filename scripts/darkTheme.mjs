@@ -80,8 +80,8 @@ const ROOT=new URL('../',import.meta.url);
 export const darkMarkup=()=>({name:'atlas-dark-markup',enforce:'pre',transform(code,id){const p=id.replace(/\\/g,'/').split('?')[0];if(PAPER.some(x=>p.endsWith('/'+x)))return{code:themedMarkup(code,new Map()),map:null};}});
 
 /** PostCSS plugin */
-export function darkTheme(){return{postcssPlugin:'atlas-dark',Once(root,{Rule,Declaration}){
- const file=(root.source?.input?.file??'').replace(/\\/g,'/'),add=defs=>{if(defs.size)root.append(new Rule({selector:':root[data-theme=dark]',nodes:[...defs].map(([prop,value])=>new Declaration({prop,value}))}));};
+export function darkTheme(){return{postcssPlugin:'atlas-dark',Once(root,{Rule,Declaration,AtRule}){
+ const file=(root.source?.input?.file??'').replace(/\\/g,'/'),add=defs=>{if(defs.size)root.append(new AtRule({name:'media',params:'screen'/* paper is always white */,nodes:[new Rule({selector:':root[data-theme=dark]',nodes:[...defs].map(([prop,value])=>new Declaration({prop,value}))})]}));};
  if(/\/dark\.css$/.test(file)){add(paperDefs(ROOT));return;}const defs=new Map();
  root.walkRules(rule=>{
   for(let p=rule.parent;p;p=p.parent)if(p.type==='atrule'&&(/keyframes/.test(p.name)?false:p.name==='media'&&/print/.test(p.params)))return;
