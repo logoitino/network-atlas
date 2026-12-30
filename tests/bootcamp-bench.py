@@ -92,6 +92,25 @@ with sync_playwright() as p:
     expect(panel).to_be_visible()
     assert '2/6' in panel.inner_text()
 
+    # Zoom-preservation check: zooming in, folding, and unfolding BootcampPanel MUST keep the learner's chosen zoom!
+    svg_box = pg.locator('svg.builder-diagram').bounding_box()
+    assert svg_box is not None
+    pg.mouse.move(svg_box['x'] + svg_box['width'] * 0.35, svg_box['y'] + svg_box['height'] * 0.5)
+    pg.keyboard.down('Control')
+    for _ in range(4):
+        pg.mouse.wheel(0, -180)
+        pg.wait_for_timeout(60)
+    pg.keyboard.up('Control')
+    pg.wait_for_function("()=>!document.querySelector('.builder-diagram.cam-live')", timeout=5000)
+    pg.wait_for_timeout(150)
+    vb_before = pg.locator('svg.builder-diagram').get_attribute('viewBox')
+    panel.get_by_role('button', name='Fold bootcamp panel').click()
+    pg.wait_for_timeout(250)
+    pg.locator('aside.bc-panel.is-folded button').click()
+    pg.wait_for_timeout(450)
+    vb_after = pg.locator('svg.builder-diagram').get_attribute('viewBox')
+    assert vb_before == vb_after, f'Fold/unfold threw away learner zoom: {vb_before} -> {vb_after}'
+
     # Reload page -> Bootcamp track + Module 1 + 2/6 progress MUST survive reload!
     pg.wait_for_timeout(700)
     pg.reload()
