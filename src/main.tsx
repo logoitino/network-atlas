@@ -5,6 +5,7 @@ import type {Phase} from './ui/studio/studioData.ts';
 import {useSessionField} from './motion/useSessionField.ts';
 import {withViewTransition} from './motion/viewTransition.ts';
 import {initHighlight} from './ui/highlightTokens.ts';
+import {initTheme} from './ui/theme.ts';
 import './ui/highlight.css';
 import {ExamCenter} from './ui/ExamCenter.tsx';
 import {MemoryArcade} from './ui/MemoryArcade.tsx';
@@ -326,5 +327,6 @@ function Workspace(){
   {page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams'&&page!=='arcade'&&page!=='optics'&&<Builder workRequest={!start&&route===workRequest?.view?workRequest:null} onWorkHandled={t=>setWorkRequest(v=>v===t?null:v)} panel={panel} onPanel={showPanel} view={page==='datacenter'?'dc':page==='world'?'world':page==='plans'?'plans':'network'} career={page==='career'} onNavigate={p=>go(p as LabPage)}/>}
  </>;
 }
+initTheme();
 initHighlight(); /* v49: the saved highlight settings before the first paint */
 createRoot(document.getElementById('root')!).render(<Workspace/>);

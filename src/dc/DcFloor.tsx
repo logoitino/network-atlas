@@ -1,6 +1,7 @@
 /* 2D data-center floor-plan builder: halls on a 600 mm tile grid, cabinet rows with cold/hot aisles and containment,
    cages, CRAH units, PDUs/busway, overhead trays and fibre raceway, trunks, MMR carriers; layers for power, cooling,
    cabling, airflow heat map and weight. Labels are drawn in screen pixels so they stay a constant size at any zoom. */
+import {paper} from '../ui/theme.ts';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type PointerEvent as RPE,type ReactNode} from 'react';
 import {MAX_RACKS,deviceUnits,ports,type Board} from '../board.ts';
 import {CABINETS,CABINET_KEYS,COOLING_TYPES,COOLING_UNITS,TOPOLOGIES,TRAYS,TRAY_FILL_MAX_PCT,type CoolingType,type Topology,type TrayKind} from './catalog.ts';
@@ -92,12 +93,12 @@ function SetupPreview({o}:{o:{halls:number;rowsPerHall:number;racksPerRow:number
  const pv=useMemo(()=>{const {site}=newDcSite('preview',{...o,maxBoardRacks:0,id:'preview'});return {site,m:readDc(site)!};},[o.halls,o.rowsPerHall,o.racksPerRow,o.rackModel,o.kWPerRack,o.containment,o.redundancy,o.coolingType]); // eslint-disable-line react-hooks/exhaustive-deps
  const {site,m}=pv,W=Math.max(1,site.w),H=Math.max(1,site.h),slots=allSlots(m),itKW=slots.reduce((a,p)=>a+p.slot.kWDesign,0);
  const ups=m.electrical.ups,gen=m.electrical.generator,crahs=m.halls.reduce((a,h)=>a+h.crah.length,0),cdus=m.halls.reduce((a,h)=>a+(h.cdus?.length??0),0);
- const zoneCol:Record<string,string>={mmr:'#dbeafe',noc:'#ede9fe',power:'#fee2e2',cooling:'#cffafe',yard:'#f1f5f9',room:'#fef9c3'};
+ const zoneCol:Record<string,string>={mmr:paper('#dbeafe'),noc:paper('#ede9fe'),power:paper('#fee2e2'),cooling:paper('#cffafe'),yard:paper('#f1f5f9'),room:paper('#fef9c3')};
  return <figure className="dc-preview" aria-label="Preview of the hall this builds">
   <svg viewBox={`-1 -1 ${W+2} ${H+2}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${o.halls} hall(s), ${o.rowsPerHall} rows of ${o.racksPerRow} cabinets`}>
    <defs><pattern id="dcpv-grid" width={.6} height={.6} patternUnits="userSpaceOnUse"><path d="M .6 0 L 0 0 0 .6" fill="none" stroke="#e2e8f0" strokeWidth={.03}/></pattern></defs>
    <rect x={0} y={0} width={W} height={H} fill="#fbfcfd" stroke="#cbd5e1" strokeWidth={.12} rx={.4}/>
-   {(site.zones??[]).filter(z=>z.kind!=='hall'&&z.kind!=='row').map(z=><g key={z.id}><rect x={z.x} y={z.y} width={z.w} height={z.h} fill={zoneCol[z.kind]??'#f8fafc'} stroke="#94a3b8" strokeWidth={.06} rx={.2}/>{(()=>{const t=pvShort(z.name),fs=Math.min(1.1,(z.w-.5)/(t.length*.58));return fs>=.5?<text x={z.x+z.w/2} y={z.y+z.h/2} className="pv-zl" style={{fontSize:fs}}>{t}</text>:null;})()}</g>)}
+   {(site.zones??[]).filter(z=>z.kind!=='hall'&&z.kind!=='row').map(z=><g key={z.id}><rect x={z.x} y={z.y} width={z.w} height={z.h} fill={zoneCol[z.kind]??paper('#f8fafc')} stroke="#94a3b8" strokeWidth={.06} rx={.2}/>{(()=>{const t=pvShort(z.name),fs=Math.min(1.1,(z.w-.5)/(t.length*.58));return fs>=.5?<text x={z.x+z.w/2} y={z.y+z.h/2} className="pv-zl" style={{fontSize:fs}}>{t}</text>:null;})()}</g>)}
    {m.halls.map(h=><g key={h.id}><rect x={h.x} y={h.y} width={h.w} height={h.d} fill="url(#dcpv-grid)" stroke="#475569" strokeWidth={.14} rx={.2}/>
     {h.rows.map((r,i)=>{const rr=rowRect(r),cold=r.facing==='south'?{y:rr.y+rr.d,d:1.2}:{y:rr.y-1.2,d:1.2},hot=r.facing==='south'?{y:rr.y-1.2,d:1.2}:{y:rr.y+rr.d,d:1.2},cont=o.containment==='hot'?hot:o.containment==='cold'?cold:null;
      return <g key={r.id}>{cont&&i%2===(o.containment==='hot'?1:0)&&<rect x={rr.x-.3} y={cont.y} width={rr.w+.6} height={cont.d} fill={o.containment==='hot'?'rgba(239,68,68,.14)':'rgba(59,130,246,.14)'} stroke={o.containment==='hot'?'#ef4444':'#3b82f6'} strokeWidth={.06} strokeDasharray=".3 .2"/>}

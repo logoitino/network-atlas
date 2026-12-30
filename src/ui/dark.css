@@ -1,0 +1,8 @@
+/* The dark look, where the automatic partners (scripts/darkTheme.mjs) need a hand. Everything here is under [data-theme=dark]. */
+:root[data-theme=dark]{color-scheme:dark}
+/* the map: a step lighter than the panels, so black switches and servers keep their edge */
+[data-theme=dark] .workflow-stage .builder-diagram{background:linear-gradient(180deg,#36444c,#2c3940)}
+[data-theme=dark] .map-stage.sim-mode>svg.builder-diagram{background:linear-gradient(180deg,#3f3f3c,#33342f)}
+[data-theme=dark] .workflow-stage .builder-diagram .dev-name,[data-theme=dark] .builder-diagram .dev-name.is-crowded,[data-theme=dark] .builder-diagram .dev-name{stroke:#27333a}
+/* the logical diagram is the page you print; on screen the same drawing is shown on dark paper */
+[data-theme=dark] .dg-host svg.diagram-svg{filter:invert(.9) hue-rotate(180deg)}

@@ -3,7 +3,8 @@ Report of 2026-12-29 (#network-atlas-feedback): the lesson names in the learning
 light-on-dark, so a light panel that clears a button's background without setting a text colour makes it unreadable.
 
 Limits: 4.5:1 for text (3:1 when large or bold large), 3:1 for controls that cannot be used right now. Checked at rest and with the pointer
-on it. Usage: python3 tests/readable-text.py [screenshot-dir]  ·  ATLAS_READ=desktop|phone runs one size, ATLAS_ONLY=<text> matching states."""
+on it. Usage: python3 tests/readable-text.py [screenshot-dir]  ·  ATLAS_THEME=dark measures the dark look,
+ATLAS_READ=desktop|phone runs one size, ATLAS_ONLY=<text> matching states."""
 import json, os, subprocess, sys, time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -13,6 +14,7 @@ from playwright.sync_api import sync_playwright
 
 SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 ONLY = os.environ.get('ATLAS_ONLY', '')
+THEME = os.environ.get('ATLAS_THEME', 'light')   # ATLAS_THEME=dark measures the dark look
 
 AUDIT = r"""(hover)=>{
  const P=c=>{const m=c.match(/[\d.]+(?:e-?\d+)?/g);if(!m)return[0,0,0,0];let v=m.map(Number);if(/^color\(srgb/.test(c))v=[v[0]*255,v[1]*255,v[2]*255,v[3]??1];return[v[0],v[1],v[2],v[3]??1];};
@@ -71,6 +73,7 @@ class Crawl:
         if s.ctx: s.ctx.close()
         s.ctx = s.b.new_context(viewport=s.size, reduced_motion='reduce'); s.pg = pg = s.ctx.new_page(); pg.set_default_timeout(15000); pg.on('dialog', lambda d: d.dismiss())
         s.errors = []; pg.on('pageerror', lambda e: s.errors.append(str(e)))
+        pg.add_init_script("if(!localStorage.getItem('atlas.theme'))localStorage.setItem('atlas.theme','%s')" % THEME)
         if store: pg.add_init_script("if(!sessionStorage.q){sessionStorage.q=1;for(const [k,v] of Object.entries(%s))localStorage.setItem(k,v)}" % store)
         pg.goto(URL + '#' + hash_, timeout=60000); pg.wait_for_function("()=>document.querySelector('#root')?.childElementCount>0", timeout=60000); pg.wait_for_timeout(600)
         return pg

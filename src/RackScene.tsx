@@ -1,5 +1,6 @@
 /** Port LEDs blink at their counter-driven activity rate (userData.blinkHz); status LEDs at 2 Hz; unlit LEDs stay hidden. */
 const ledVisible=(o:T.Object3D,ts:number,reduced:boolean):boolean=>{const u=o.userData;if(u.portLed){if(u.ledColor==='off')return false;const hz=u.blinkHz as number|undefined;return reduced||!hz||Math.floor(ts*hz*2/1000)%2===0;}const sh=(u.blinkHz as number|undefined)||(u.ledDev&&u.statusLed?(u.blinkHz=ledTableHz(u.ledDev,String(u.statusLed),String(u.ledLook??''))):0)||2;return reduced||Math.floor(ts*sh*2/1000)%2===0;}; /* v43: status LEDs at their table rate (ledMeaning) */
+import {isDark,onTheme} from './ui/theme.ts';
 import {registerTourHost,type TourResult} from './world/tour';
 import {SceneHint} from './ui/SceneHint';
 import {surfacePrint,keepGearClear} from './graphics/precision.ts';
@@ -72,7 +73,7 @@ type CableCurves=Map<string,T.Curve<T.Vector3>>;
 const BACKGROUND=0xe6ecef,PORT_HOVER=0xf59e0b,PORT_SELECTED=0x12b76a,/* same green as the 2D selection (.fp-selected #0e8f6a) */DEVICE_SELECTED=0x0e8f6a,DEVICE_HOVER=0x5aa9e6,PULSE=0xff9f1a,STACK_CABLE=0x26324a;
 
 /** Light studio: pale backdrop and floor with a subtle grid, soft sky light, one shadow-casting key light. */
-function lightStage(scene:T.Scene,renderer:T.WebGLRenderer,span:number){
+function lightStage(scene:T.Scene,renderer:T.WebGLRenderer,span:number,redraw?:()=>void){
  scene.background=new T.Color(BACKGROUND);
  const fog=new T.Fog(BACKGROUND,span*2.8,span*6.6);scene.fog=fog;
  const bounds=new T.Sphere(new T.Vector3(),0);
@@ -85,7 +86,10 @@ function lightStage(scene:T.Scene,renderer:T.WebGLRenderer,span:number){
  if(tile){tile.repeat.set(span*7,span*7);tile.offset.set(-span*3.5,-span*3.5);tile.needsUpdate=true;}
  const floor=new T.Mesh(new T.PlaneGeometry(span*14,span*14),new T.MeshStandardMaterial({map:tile,color:0x809097,roughness:.94,metalness:0,envMapIntensity:.2}));
  floor.rotation.x=-Math.PI/2;floor.position.y=-.002;floor.receiveShadow=true;floor.raycast=()=>{};floor.name='light floor';scene.add(floor);
- return {fit:(box:T.Box3)=>box.getBoundingSphere(bounds),clear:(cam:T.Camera)=>keepGearClear(fog,cam.position,bounds,span),dispose:()=>{tile?.dispose();st.dispose();}};
+ // the dark look: the same studio with the lights down behind the gear, a step lighter than the panels so black hardware keeps its edge
+ const look=()=>{const d=isDark(),c=d?0x2a3840:BACKGROUND;(scene.background as T.Color|null)?.set?.(c);fog.color.set(c);(floor.material as T.MeshStandardMaterial).color.set(d?0x141b1f:0x809097);redraw?.();};
+ look();const unlook=onTheme(look);
+ return {fit:(box:T.Box3)=>box.getBoundingSphere(bounds),clear:(cam:T.Camera)=>keepGearClear(fog,cam.position,bounds,span),dispose:()=>{unlook();tile?.dispose();st.dispose();}};
 }
 
 /** Shadows: real geometry casts; invisible pick boxes and overlays never do. */
@@ -554,7 +558,7 @@ export function RackScene({
   const scene=new T.Scene();scene.matrixAutoUpdate=false; // the root never moves: no forced world-matrix cascade through every part each frame
   // the ISP / provider cloud is not hardware in the hall: it never stands on the staging bench (QA37 DC-4)
   const offRack=board.devices.filter(d=>!d.rack&&!(deviceRole(d)==='internet'&&d.modelKey!=='nokia-g-010g-p'));
-  const studioFloor=lightStage(scene,renderer,Math.max(6,(board.racks.length+(offRack.length?1:0))*.87+3));
+  const studioFloor=lightStage(scene,renderer,Math.max(6,(board.racks.length+(offRack.length?1:0))*.87+3),()=>{demandRef.current.at=-1;});
   const cam=new T.PerspectiveCamera(42,1,.1,200),defaultTarget=new T.Vector3(0,1.25,0);
   const zDist=Math.max(5.8,(board.racks.length+(offRack.length?1.2:0))*1.48)+(new Set(board.racks.map(rackRow)).size-1)*1.6;
   cam.position.set(5.2,3.8,zDist);
@@ -1134,7 +1138,7 @@ export function NetworkScene({
   try{renderer=new T.WebGLRenderer({antialias:!softwareGL(),powerPreference:'high-performance'});}catch{setFallback(true);return;}
   quietShaders(renderer);
   const scene=new T.Scene();scene.matrixAutoUpdate=false; // the root never moves: no forced world-matrix cascade through every part each frame
-  const studioFloor=lightStage(scene,renderer,12);
+  const studioFloor=lightStage(scene,renderer,12,()=>{demandRef.current.at=-1;});
 
   const cam=new T.PerspectiveCamera(40,1,.1,240),defaultTarget=new T.Vector3(0,.3,0);
   cam.position.set(0,6.8,10.2);

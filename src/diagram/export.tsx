@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import type {Board} from '../board';
 import type {NetRuntime} from '../net/types';
+import {plainColours} from '../ui/theme.ts';
 import {buildModel,groupSimilar} from './model';
 import {autoLayout,placed} from './layout';
 import {DiagramSvg,geometry,footprint,DEFAULT_LAYERS,type DiagramLayers} from './DiagramSvg';
@@ -13,7 +14,7 @@ export function svgDocument(svg:SVGSVGElement,opts:{title?:string}={}):string{
  c.setAttribute('xmlns','http://www.w3.org/2000/svg');c.setAttribute('xmlns:xlink','http://www.w3.org/1999/xlink');c.setAttribute('width',String(Math.round(w)));c.setAttribute('height',String(Math.round(h)));c.removeAttribute('style');
  c.querySelectorAll('use').forEach(u=>{const v=u.getAttribute('href');if(v)u.setAttribute('xlink:href',v);});
  if(opts.title&&!c.querySelector('title')){const t=document.createElementNS('http://www.w3.org/2000/svg','title');t.textContent=opts.title;c.insertBefore(t,c.firstChild);}
- return '<?xml version="1.0" encoding="UTF-8"?>\n'+new XMLSerializer().serializeToString(c);
+ return '<?xml version="1.0" encoding="UTF-8"?>\n'+plainColours(new XMLSerializer().serializeToString(c));
 }
 /** Rasterise an SVG document to PNG (2× by default) on a white canvas. */
 export async function svgToPng(svgText:string,scale=2):Promise<Blob>{

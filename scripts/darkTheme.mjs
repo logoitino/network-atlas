@@ -5,6 +5,7 @@
    Where the automatic partner is wrong, write a rule for `[data-theme=dark]` in src/ui/dark.css (that file is left alone), or put the
    comment `dark: keep` inside the rule. Checked by tests/dark-theme.test.ts and, on every screen, tests/readable-text.py with ATLAS_THEME=dark. */
 
+import {globSync,readFileSync} from 'node:fs';
 const hex2=(v)=>Math.max(0,Math.min(255,Math.round(v))).toString(16).padStart(2,'0');
 const lin=v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;},gam=v=>255*(v<=.0031308?12.92*v:1.055*Math.max(0,v)**(1/2.4)-.055);
 /** '#rgb', '#rrggbb', '#rrggbbaa', 'rgb()', 'rgba()', 'white', 'black' → [r,g,b,a]; undefined for anything else */
@@ -60,16 +61,35 @@ export function roleOf(prop,selector,rule){
  if(prop==='stroke')return rule.some(d=>d.prop==='paint-order')?'bg':'ln';
  if(prop.startsWith('--')){if(/^--(?:hl|atlas-hl|wl|vlan|site|lc|c|d|map|role)\b/.test(prop)||/shadow|blur|spring|dur/.test(prop))return;if(/ink|muted|text|fg\b/.test(prop))return'fg';if(/line|border/.test(prop))return'ln';if(/bg|panel|surface|soft|paper/.test(prop))return'bg';}
 }
+/* ---- drawings whose colours are written in the components: the World map, the hall floor, floor plans ---- */
+export const PAPER=['src/world/WorldView.tsx','src/dc/DcFloor.tsx','src/dc/DcBuildSeq.tsx','src/dc/DcFacility.tsx','src/plans/PlansView.tsx','src/path/PathInspector.tsx'];
+/** colours that are data; the components wrap them in paper() */
+const PAPER_DATA=['src/world/sites.ts'];
+const tagBefore=(code,at)=>/<([A-Za-z][\w.]*)[^<]*$/.exec(code.slice(Math.max(0,at-900),at))?.[1]??'';
+/** fill="#…", stroke="#…", fill={cond?'#…':'#…'} → the same with var(name,#…) */
+export function themedMarkup(code,defs){
+ const role=(attr,at)=>attr==='stroke'?'ln':/^(?:text|tspan|T)$/.test(tagBefore(code,at))?'fg':'bg';
+ return code.replace(/\b(fill|stroke)=(?:"(#[0-9a-fA-F]{3,8}|white)"|\{((?:[^{}]|\{[^{}]*\})*)\})/g,(m,attr,hex,expr,at)=>{const r=role(attr,at);
+  if(hex)return`${attr}="${themed(hex,r,defs)}"`;return`${attr}={${expr.replace(/(['"])(#[0-9a-fA-F]{3,8}|white)\1/g,(_,q,h)=>q+themed(h,r,defs)+q)}}`;});
+}
+function paperDefs(root){const defs=new Map();for(const p of PAPER)themedMarkup(readFileSync(new URL(p,root),'utf8'),defs);
+ for(const p of PAPER_DATA)for(const m of readFileSync(new URL(p,root),'utf8').matchAll(/\b(fill|stroke|color):'(#[0-9a-fA-F]{6})'/g))themed(m[2],m[1]==='stroke'?'ln':m[1]==='color'?'fg':'bg',defs);
+ for(const p of globSync('src/**/*.tsx',{cwd:root.pathname}).sort())for(const m of readFileSync(new URL(p,root),'utf8').matchAll(/\bpaper\('(#[0-9a-fA-F]{6})'(?:,'(bg|ln|fg)')?\)/g))themed(m[1],m[2]??'bg',defs);return defs;}
+const ROOT=new URL('../',import.meta.url);
+/** Vite plugin for the components above */
+export const darkMarkup=()=>({name:'atlas-dark-markup',enforce:'pre',transform(code,id){const p=id.replace(/\\/g,'/').split('?')[0];if(PAPER.some(x=>p.endsWith('/'+x)))return{code:themedMarkup(code,new Map()),map:null};}});
+
 /** PostCSS plugin */
 export function darkTheme(){return{postcssPlugin:'atlas-dark',Once(root,{Rule,Declaration}){
- const file=(root.source?.input?.file??'').replace(/\\/g,'/');if(/\/dark\.css$/.test(file))return;const defs=new Map();
+ const file=(root.source?.input?.file??'').replace(/\\/g,'/'),add=defs=>{if(defs.size)root.append(new Rule({selector:':root[data-theme=dark]',nodes:[...defs].map(([prop,value])=>new Declaration({prop,value}))}));};
+ if(/\/dark\.css$/.test(file)){add(paperDefs(ROOT));return;}const defs=new Map();
  root.walkRules(rule=>{
   for(let p=rule.parent;p;p=p.parent)if(p.type==='atrule'&&(/keyframes/.test(p.name)?false:p.name==='media'&&/print/.test(p.params)))return;
   if(/data-theme/.test(rule.selector)||rule.some(n=>n.type==='comment'&&/dark:\s*keep/.test(n.text)))return;
   const decls=rule.nodes.filter(n=>n.type==='decl'),hw=rule.selectors.every(s=>HARDWARE.test(s));if(hw)return;
   const list=decls.map(d=>({prop:d.prop.toLowerCase(),value:d.value}));
   // dark words on a signal colour that stays: the words stay dark too
-  const ground=list.filter(d=>/^background(?:-color)?$/.test(d.prop)).flatMap(d=>d.value.match(COLOR)??[]).map(parse).filter(c=>c&&c[3]>.6),bright=ground.length>0&&ground.every(c=>{const[L,C]=toLch(c);return L>=.62&&L<.86&&C>.115;});
+  const ground=list.filter(d=>/^background(?:-color)?$/.test(d.prop)).flatMap(d=>d.value.match(COLOR)??[]).map(parse).filter(c=>c&&c[3]>.6),bright=list.some(d=>/^background/.test(d.prop)&&/var\(--mint\)/.test(d.value))||ground.length>0&&ground.every(c=>{const[L,C]=toLch(c);return L>=.62&&L<.86&&C>.115;});
   for(const d of decls){const prop=d.prop.toLowerCase();
    if(prop==='color-scheme'){if(/^light$/.test(d.value.trim())){defs.set('--d-scheme','dark');d.value='var(--d-scheme,light)';}continue;}
    const role=roleOf(prop,rule.selector,list);if(!role||(role==='fg'&&prop==='color'&&bright))continue;
@@ -77,6 +97,6 @@ export function darkTheme(){return{postcssPlugin:'atlas-dark',Once(root,{Rule,De
    d.value=themed(d.value,role,defs);
   }
  });
- if(defs.size)root.append(new Rule({selector:':root[data-theme=dark]',nodes:[...defs].map(([prop,value])=>new Declaration({prop,value}))}));
+ add(defs);
 }};}
 darkTheme.postcss=true;

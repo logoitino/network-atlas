@@ -4,6 +4,7 @@
 import * as T from 'three';
 
 /* ------------------------------------------------------------------ lighting */
+import {isDark} from '../ui/theme.ts';
 export type LightMode='day'|'dusk'|'night';
 export type LightPreset={label:string;sky:string;fog:string;hemiSky:string;hemiGround:string;hemi:number;sun:string;sunI:number;sunDir:[number,number,number];windows:number;street:number;arcs:number;pulses:number;exposure:number};
 export const LIGHTING:Record<LightMode,LightPreset>={
@@ -13,7 +14,9 @@ export const LIGHTING:Record<LightMode,LightPreset>={
 };
 export const LIGHT_MODES:LightMode[]=['day','dusk','night'];
 const LKEY='atlas.world.light';
-export function savedLight():LightMode{try{const v=localStorage.getItem(LKEY);return v==='dusk'||v==='night'?v:'day';}catch{return 'day';}}
+/** the learner's own choice, else day in the light look and night in the dark one */
+export const chosenLight=():LightMode|undefined=>{try{const v=localStorage.getItem(LKEY);return v==='day'||v==='dusk'||v==='night'?v:undefined;}catch{return undefined;}};
+export function savedLight():LightMode{return chosenLight()??(isDark()?'night':'day');}
 export function saveLight(m:LightMode){try{localStorage.setItem(LKEY,m);}catch{/* private mode */}}
 
 /* ------------------------------------------------------------------ street furniture (metres, ground x/z) */

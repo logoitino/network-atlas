@@ -12,6 +12,8 @@ import {plannedNameOf} from './learn/mission';
 import {flushSync} from 'react-dom';
 import {watchStageFlags} from './ui/stageFlags';
 import {UiSoundsToggle} from './ui/UiSoundsToggle';
+import {ThemeSetting} from './ui/ThemeSetting';
+import {isDark,paper,setTheme} from './ui/theme';
 import {actionPhrase,portAdminPhrase,familyOf,commandsFor} from './cli/intents';
 import {syncPowerFeeds,serviceCables,servicePort,servicePorts,serviceTypesFor,serviceTargets,plugService} from './service';
 import {CABLE_STYLE,BREAKOUT,breakoutHead,isServiceCable} from './cabling';
@@ -3043,6 +3045,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
   }),
   ...((()=>{const pd=pick?at(board,pick):undefined;if(!pd||noNetCfg(pd))return [];let qs:{label:string;cmd:string}[]=[];try{qs=quickCommands(cliFlavorOf(pd),pd);}catch{qs=[];}return qs.map(q=>({id:`q-${pd.id}-${q.label}`,group:`CLI on ${pd.name}`,label:`${q.label} — ${q.cmd}`,hint:'runs on the live board',run:()=>runCommands({device:pd.id,lines:[q.cmd]})}));})()),
   ...PLACES.map(p=>({id:`place-${p.id}`,group:'Actions',label:p.title,hint:p.blurb,run:()=>openPlace(p.id)})),{id:'a-many',group:'Actions',label:'Add many devices at once',hint:'cabled, in a VLAN, with addresses',run:()=>setBulkFor({})},{id:'a-ask',group:'Actions',label:'Ask: can this device reach that one?',hint:'yes or no, and the rule that stopped it',run:()=>setAskOpen(true)},
+  {id:'a-look',group:'Actions',label:isDark()?'Light mode':'Dark mode',hint:'appearance',run:()=>setTheme(isDark()?'light':'dark')},
   {id:'a-tidy',group:'Actions',label:'Tidy layout',hint:'arrange by role',run:()=>tidyLayout()},
   {id:'a-fit',group:'Actions',label:'Fit map',hint:altKey('0'),run:fitMap},
   {id:'a-view',group:'Actions',label:show2D?(view==='network'?'Switch to 3D bench':'Switch to 3D racks'):'Switch to 2D',run:()=>withViewTransition(()=>{if(view==='network')setNet3d(!net3d);else setThree(!three);},{kind:'view'})},
@@ -3900,7 +3903,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
        onLostPointerCapture={()=>{if(pinch.current){pinch.current=null;settleLive();}touchPts.current.clear();commitPan(panDrag.current);if(dragPosRef.current)commitDrag();setDcDrag(null);setGuides([]);setDragId('');setMarquee(null);marqueeRef.current=null;drag.current=null;panDrag.current=null;abortWire();}}
        onPointerCancel={e=>{touchPts.current.delete(e.pointerId);if(pinch.current&&touchPts.current.size<2){pinch.current=null;settleLive();}if(dragPosRef.current)commitDrag();drag.current=null;panDrag.current=null;abortWire();}}
       >
-       <defs><pattern id="board-grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.1" fill="#c3ced4"/></pattern></defs>
+       <defs><pattern id="board-grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.1" fill={paper('#c3ced4')}/></pattern></defs>
        <rect data-bg="1" x={cam2d.x-2000} y={cam2d.y-2000} width={vw+4000} height={vh+4000} fill="url(#board-grid)"/>
        {view==='dc'&&board.racks.map((r,i)=>{const x0=rackX0(r,i),U_H=uhOf(r),uFs={fontSize:`${Math.min(U_H*.85,Math.max(8,7.5/Math.max(kScale,.05))).toFixed(1)}px`},RACK_FACE_W=fwOf(r),RW=RACK_FACE_W+RAIL*2,h=r.units*U_H;if(cullRect&&(x0+RW+160<cullRect.x0||x0-160>cullRect.x1||RACK_TOP+h<cullRect.y0||RACK_TOP-60>cullRect.y1))return null;return <g key={r.id} className="rack-frame">
         {(()=>{/* rack header readable at fit: at least 9 px on screen, shrunk to the rack width; the long form only when it still fits */
@@ -4251,6 +4254,9 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
      <div className="di-float-acts">{!noNetCfg(dv)&&<button type="button" className="primary" onClick={()=>openConfig(dv.id,'config')}>Configure</button>}{hasFacilityPanel(dv)&&<button type="button" className="primary" onClick={()=>openConfig(dv.id,'config')}>Facility</button>}{!noNetCfg(dv)&&<button type="button" onClick={()=>openCLI(dv.id)}>CLI</button>}<button type="button" onClick={()=>openConfig(dv.id,'physical')}>Physical</button><button type="button" className="ghost" aria-label="Clear the selection" onClick={()=>setPick('')}>×</button></div></div></aside>;})()}
     {ctx&&ctxItems.length>0&&<ContextMenu x={ctx.x} y={ctx.y} title={ctxTitle} items={ctxItems} onClose={()=>setCtx(null)}/>}
     {settingsOpen&&<DialogShell label="Settings" className="settings-dlg" onClose={()=>{setSettingsOpen(false);setPtAsk(false);}}>
+     <h5>Appearance</h5>
+     <ThemeSetting/>
+     <p className="fine">Exports and printed pages stay on white paper.</p>
      <h5>Sound</h5>
      <UiSoundsToggle/>
      <p className="fine">Off by default. Quiet cues for a seated module, a link coming up and an error — generated in the browser, no audio files.</p>

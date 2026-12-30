@@ -7,6 +7,7 @@
    - Orbit or Walk mode (first-person: WASD/arrows + drag to look; reduced motion: one tile per key press);
    - "Watch it get built" in 3D: the same 9 steps as the 2D sequence, scrubbable, cabinets rolling in from the dock.
    Props: {board, siteId, hallId?, heatMap?, onPickRack?, onOpenRack?} (onOpenRack wins over onPickRack: open the elevation). */
+import {useDark} from '../ui/theme.ts';
 import {hlTokens} from '../graphics/hlTokens';
 import {studioEnvironment} from '../graphics/studioEnv';
 import {useEffect,useMemo,useRef,useState} from 'react';
@@ -56,6 +57,7 @@ function mergeStatic(scene:T.Scene,root:T.Object3D,exclude:Set<T.Object3D>,chunk
  return merged;
 }
 export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onOpenRack,onPortHover,fixedPixelRatio}:DcHall3DProps){
+ const dark=useDark();
  const host=useRef<HTMLDivElement>(null),[overlay,setOverlay]=useState<Overlay>(heat0?'heat':'none'),[fallback,setFallback]=useState(false);
  const [view,setView]=useState<'orbit'|'walk'>('orbit'),[buildT,setBuildT]=useState<number|null>(null),[play,setPlay]=useState(false),[hint,setHint]=useState('');
  const reduced=useMemo(()=>typeof matchMedia!=='undefined'&&matchMedia('(prefers-reduced-motion: reduce)').matches,[]);
@@ -80,7 +82,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   const c=calc(board,siteId),rc=new Map(c?.racks.map(r=>[r.slotId,r])),tel=overlay==='ir'?dcimTelemetry(board,siteId,{t:14*3600}):undefined,ir=tel?irTemps(tel):undefined;
   let renderer:T.WebGLRenderer;try{renderer=new T.WebGLRenderer({antialias:view!=='walk'&&!isSoftwareGL(),powerPreference:'high-performance'});}catch{setFallback(true);return;}
   const maxPr=fixedPixelRatio??Math.min(view==='walk'?(isSoftwareGL()?.75:1.25):2,window.devicePixelRatio||1);let pr=maxPr;renderer.setPixelRatio(pr);el.appendChild(renderer.domElement);
-  const IR=overlay==='ir',scene=new T.Scene();scene.background=new T.Color(IR?0x05060a:0xe9eef2);
+  const IR=overlay==='ir',scene=new T.Scene();scene.background=new T.Color(IR?0x05060a:dark?0x202c33:0xe9eef2);
   if(!IR){scene.environment=studioEnvironment(renderer);(scene as T.Scene&{environmentIntensity?:number}).environmentIntensity=.32;} // v45: soft studio reflections on rack steel / doors (light touch; IR stays flat)
   scene.add(new T.HemisphereLight(IR?0xffffff:0xf3f8ff,IR?0xc5ced3:0xabbacf,IR?.4:1.55));const key=new T.DirectionalLight(IR?0xffffff:0xfff5e7,IR?.3:1.85);key.position.set(20,40,25);scene.add(key);
   if(!IR){const rim=new T.DirectionalLight(0xc9e4ff,.8);rim.position.set(-12,6,-9);scene.add(rim);}
@@ -95,7 +97,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
   const stage=(o:T.Object3D,step:number,frac=0)=>{staged.push({o,at:step+Math.min(.95,frac)});return o;};
   const box=(w:number,h:number,d:number,x:number,y:number,z:number,mt:T.Material,parent:T.Object3D=g)=>{const b=new T.Mesh(new T.BoxGeometry(w,h,d),mt);b.position.set(x+w/2,y+h/2,z+d/2);parent.add(b);return b;};
   // ── 0 slab, grid, mesh bonding ──
-  const floor=IR?mat(0xf4f6f8):new T.MeshLambertMaterial({map:keep(hallFloor(hall.w,hall.d))});
+  const floor=IR?mat(0xf4f6f8):new T.MeshLambertMaterial({map:keep(hallFloor(hall.w,hall.d)),...(dark?{color:0x5b6a72}:{})});
   stage(box(hall.w,.02,hall.d,hall.x,-.02,hall.y,floor),0);
   if(IR){const pts:number[]=[];for(let x=0;x<=hall.w+1e-6;x+=.6)pts.push(hall.x+x,.002,hall.y,hall.x+x,.002,hall.y+hall.d);for(let z=0;z<=hall.d+1e-6;z+=.6)pts.push(hall.x,.002,hall.y+z,hall.x+hall.w,.002,hall.y+z);
    const gg=new T.BufferGeometry();gg.setAttribute('position',new T.Float32BufferAttribute(pts,3));stage(g.add(new T.LineSegments(gg,new T.LineBasicMaterial({color:0x1e293b}))).children.at(-1)!,0);}
@@ -321,7 +323,7 @@ export function DcHall3D({board,siteId,hallId,heatMap:heat0=false,onPickRack,onO
    /** walk pose standing `dist` m in front of a cabinet, facing it */standBefore:(rackId:string,dist=1.1)=>{const q=slots.find(x=>x.slot.rackId===rackId);if(!q)return false;const south=q.row.facing==='south';walker.x=q.rect.x+q.rect.w/2;walker.z=south?q.rect.y+q.rect.d+dist:q.rect.y-dist;walker.yaw=south?0:Math.PI;walker.pitch=-.15;nfT=0;needRender=true;return true;}};
   return()=>{cv.removeEventListener('contextmenu',ctxMenu);if((window as unknown as {__atlasHallPorts?:unknown}).__atlasHallPorts===hallPorts)delete (window as unknown as {__atlasHallPorts?:unknown}).__atlasHallPorts;emitHover(null);cancelAnimationFrame(hovRaf);cv.removeEventListener('pointermove',hover);cv.removeEventListener('pointerleave',leave);window.removeEventListener('blur',blurK);if(rig)pose.cam=rig.getPose();el.removeEventListener('wheel',wh);shell?.removeEventListener('wheel',whShell);cancelAnimationFrame(raf);ro.disconnect();rig?.dispose();rigRef.current=undefined;window.removeEventListener('pointermove',pmove);window.removeEventListener('pointerup',pup);window.removeEventListener('keydown',kd);window.removeEventListener('keyup',ku);
    scene.traverse(o=>{const mm=o as T.Mesh;mm.geometry?.dispose();const ms=mm.material;if(Array.isArray(ms))ms.forEach(x=>x.dispose());else (ms as T.Material|undefined)?.dispose();});finishes.forEach(t=>t.dispose());renderer.dispose();cv.remove();};
- },[buildKey,overlay,view,reduced,buildT!==null]); // eslint-disable-line react-hooks/exhaustive-deps
+ },[buildKey,overlay,view,reduced,buildT!==null,dark]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!hint)return;const t=setTimeout(()=>setHint(''),6000);return()=>clearTimeout(t);},[hint]);
  const cur=buildT===null?0:Math.min(8,Math.floor(buildT)),tileTxt=hall&&perfTilesOf(hall)?`${perfTilesOf(hall)!.perRack} × ${TILE_AIRFLOW[perfTilesOf(hall)!.openPct].label} per cabinet`:'';
  return <div className="dc3-root">
