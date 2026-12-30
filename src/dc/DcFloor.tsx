@@ -286,7 +286,7 @@ function DcEditor({board,siteId,model,onChange,onOpenRack,onOpenDevice,render3D,
  const cabLayer=useMemo(()=>new Map(model.halls.map(h=>[h.id,<>
             {h.rows.map(row=>{const rr=rowRect(row);return <g key={row.id}>
        <text x={X(Math.min(rr.x,...(h.cdus??[]).filter(c=>c.row===row.name).map(c=>c.x)))-8} y={Y(rr.y+rr.d/2)+4} textAnchor="end" className="dc-rowlabel">{row.name}</text>
-       {row.racks.map(s=>{const rc=rackCalc.get(s.id)!,r=rc.rect,cab=CABINETS[s.cabinet],fill=layers.has('heat')&&!isLive?heat(rc.inletC):layers.has('weight')?weightCol(rc.floorKgM2,c.floorLimitKgM2):s.rackId?(cab?.standard==='orv3'?'#eef2ff':'#ffffff'):'#f1f5f9';
+       {row.racks.map(s=>{const rc=rackCalc.get(s.id)!,r=rc.rect,cab=CABINETS[s.cabinet],fill=layers.has('heat')&&!isLive?heat(rc.inletC):layers.has('weight')?weightCol(rc.floorKgM2,c.floorLimitKgM2):s.rackId?(cab?.standard==='orv3'?paper('#eef2ff'):paper('#ffffff')):paper('#f1f5f9');
         const fy=row.facing==='south'?r.y+r.d:r.y,flip=s.orientation==='front-hot';
         return <g key={s.id} data-slot={s.id} onContextMenu={e=>{e.preventDefault();e.stopPropagation();setCabMenu({slotId:s.id,x:e.clientX,y:e.clientY});}} className={`dc-cab${sel===s.id?' sel':''}${msel.has(s.id)?' msel':''}${!isLive&&issueSlots.has(s.id)?' bad':''}${s.rackId?'':' planned'}`} onPointerDown={e=>{if(e.button!==0){e.stopPropagation();return;}/* right button: the cabinet menu (contextmenu), no select / move */if(tool!=='select'||nav==='pan'||mode!=='design')return;e.stopPropagation();hover.set({id:s.id,press:true});
           if(e.shiftKey){setMsel(m0=>{const n=new Set(m0);n.add(s.id);return n;});return;}if(e.altKey||e.ctrlKey||e.metaKey){setMsel(m0=>{const n=new Set(m0);n.delete(s.id);return n;});return;}

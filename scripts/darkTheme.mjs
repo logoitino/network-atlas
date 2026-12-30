@@ -1,8 +1,8 @@
 /* Dark mode for every stylesheet, made at build time.
    The source keeps its plain light colours. The build writes each one as `var(--d-…, <the same light colour>)`, and only
-   `:root[data-theme=dark]` gives those names a value. So in the light look every name is undefined, the fallback is used, and nothing can change;
+   `:root[data-look=dark]` gives those names a value. So in the light look every name is undefined, the fallback is used, and nothing can change;
    in the dark look each colour gets a partner chosen by its job (surface, line, words). A colour added later gets one too, by itself.
-   Where the automatic partner is wrong, write a rule for `[data-theme=dark]` in src/ui/dark.css (that file is left alone), or put the
+   Where the automatic partner is wrong, write a rule for `[data-look=dark]` in src/ui/dark.css (that file is left alone), or put the
    comment `dark: keep` inside the rule. Checked by tests/dark-theme.test.ts and, on every screen, tests/readable-text.py with ATLAS_THEME=dark. */
 
 import {globSync,readFileSync} from 'node:fs';
@@ -50,14 +50,14 @@ const name=(c,role)=>`--d-${role}-${c.toLowerCase().replace(/[^0-9a-z.]+/g,'_').
 export function themed(value,role,defs){return value.replace(COLOR,(c,at,all)=>{if(/url\([^)]*$/.test(all.slice(0,at)))return c;const d=darkOf(c,role);if(!d)return c;const n=name(c,role);defs.set(n,d);return`var(${n},${c})`;});}
 
 /** drawings of real hardware, terminals and dark tools: their colours are what the thing looks like */
-export const HARDWARE=/\.fp-|\.faceplate|\.an-svg|\.an-hot|\.dnd-swap-art|\.dnd-carry|\.dnd-scope|\.dnd-led\b|\.dnd-optic|\.dh-jack|\.rack-(?:cabinet|bay|rail|cagenut|u)\b|\.port-pin|\.cable-(?:copper|fiber|os2|dac|route)|\.terminal|\.term(?![\w-])|\.desk-apps|\.ss-art|\.role-badge|\.led-(?:green|amber|red|off|blue|up|down|neg)\b/;
+export const HARDWARE=/\.fp-(?!tick)|\.faceplate|\.an-svg|\.an-hot|\.dnd-swap-art|\.dnd-carry|\.dnd-scope|\.dnd-led\b|\.dnd-optic(?!s)|\.dh-jack|\.rack-(?:cabinet|bay|rail|cagenut|u)\b|\.port-pin|\.cable-(?:copper|fiber|os2|dac|route)|\.terminal|\.term(?![\w-])|\.desk-apps|\.ss-art|\.role-badge|\.led-(?:green|amber|red|off|blue|up|down|neg)\b/;
 const SHAPE=/\b(?:rect|path|circle|polygon|ellipse|line)\b|area|zone|tile|track|-bg\b/;
 export function roleOf(prop,selector,rule){
  if(/^(?:color|caret-color|text-decoration(?:-color)?|-webkit-text-fill-color)$/.test(prop))return'fg';
  if(/^background(?:-color|-image)?$/.test(prop))return'bg';
  if(/^(?:border|outline|column-rule)/.test(prop)&&!/radius|width|style/.test(prop))return'ln';
  if(prop==='box-shadow')return'shadow';
- if(prop==='fill'){if(/\btext\b|title|label|-name|-sub|kind|caption|\.cap\b|tspan/.test(selector.split(/[\s>]+/).pop())&&!/\b(?:rect|circle|path)\b[^ ]*$/.test(selector))return'fg';return rule.some(d=>/^font/.test(d.prop))?'fg':'bg';}
+ if(prop==='fill'){if(/\btext\b|title|label|tag|-name|-sub|kind|caption|\.cap\b|tspan/.test(selector.split(/[\s>]+/).pop())&&!/\b(?:rect|circle|path)\b[^ ]*$/.test(selector))return'fg';return rule.some(d=>/^font/.test(d.prop))?'fg':'bg';}
  if(prop==='stroke')return rule.some(d=>d.prop==='paint-order')?'bg':'ln';
  if(prop.startsWith('--')){if(/^--(?:hl|atlas-hl|wl|vlan|site|lc|c|d|map|role)\b/.test(prop)||/shadow|blur|spring|dur/.test(prop))return;if(/-ink$/.test(prop)&&/primary|selected/.test(prop))return;if(/ink|muted|text|fg\b|help|danger$|danger-hover|pass|warn|fail|accent/.test(prop))return'fg';if(/line|border/.test(prop))return'ln';if(/hover$/.test(prop))return;if(/bg|panel|surface|soft|paper/.test(prop))return'bg';}
 }
@@ -81,11 +81,11 @@ export const darkMarkup=()=>({name:'atlas-dark-markup',enforce:'pre',transform(c
 
 /** PostCSS plugin */
 export function darkTheme(){return{postcssPlugin:'atlas-dark',Once(root,{Rule,Declaration,AtRule}){
- const file=(root.source?.input?.file??'').replace(/\\/g,'/'),add=defs=>{if(defs.size)root.append(new AtRule({name:'media',params:'screen'/* paper is always white */,nodes:[new Rule({selector:':root[data-theme=dark]',nodes:[...defs].map(([prop,value])=>new Declaration({prop,value}))})]}));};
+ const file=(root.source?.input?.file??'').replace(/\\/g,'/'),add=defs=>{if(defs.size)root.append(new AtRule({name:'media',params:'screen'/* paper is always white */,nodes:[new Rule({selector:':root[data-look=dark]',nodes:[...defs].map(([prop,value])=>new Declaration({prop,value}))})]}));};
  if(/\/dark\.css$/.test(file)){add(paperDefs(ROOT));return;}const defs=new Map();
  root.walkRules(rule=>{
   for(let p=rule.parent;p;p=p.parent)if(p.type==='atrule'&&(/keyframes/.test(p.name)?false:p.name==='media'&&/print/.test(p.params)))return;
-  if(/data-theme/.test(rule.selector)||rule.some(n=>n.type==='comment'&&/dark:\s*keep/.test(n.text)))return;
+  if(/data-look/.test(rule.selector)||rule.some(n=>n.type==='comment'&&/dark:\s*keep/.test(n.text)))return;
   const decls=rule.nodes.filter(n=>n.type==='decl'),hw=rule.selectors.every(s=>HARDWARE.test(s));if(hw)return;
   const list=decls.map(d=>({prop:d.prop.toLowerCase(),value:d.value}));
   // dark words on a signal colour that stays: the words stay dark too
@@ -93,7 +93,8 @@ export function darkTheme(){return{postcssPlugin:'atlas-dark',Once(root,{Rule,De
   for(const d of decls){const prop=d.prop.toLowerCase();
    if(prop==='color-scheme'){if(/^light$/.test(d.value.trim())){defs.set('--d-scheme','dark');d.value='var(--d-scheme,light)';}continue;}
    const role=roleOf(prop,rule.selector,list);if(!role||(role==='fg'&&prop==='color'&&bright))continue;
-   if(role==='shadow'){d.value=d.value.replace(/((?:^|,)\s*(?:inset\s+)?0(?:px)?\s+0(?:px)?\s+0(?:px)?\s+[\d.]+(?:px|vmax)\s+)(#[0-9a-fA-F]{3,8}|white)/g,(_,x,c)=>x+themed(c,'bg',defs));continue;}
+   if(role==='shadow'){d.value=d.value.replace(COLOR,c=>{const p=parse(c);if(!p||p[3]<.6)return c;const[L,C]=toLch(p);return L>.86&&C<.1?themed(c,'bg',defs):c;});continue;}
+   if(role==='fg'&&/^var\(--atlas-(primary|selected)\)( ?!important)?$/.test(d.value.trim())){defs.set('--d-fg-primary','#7fd8b8');d.value=d.value.trim().replace(/^(var\(--atlas-(?:primary|selected)\))/,'var(--d-fg-primary,$1)');continue;}
    d.value=themed(d.value,role,defs);
   }
  });

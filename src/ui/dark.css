@@ -1,16 +1,27 @@
-/* The dark look, where the automatic partners (scripts/darkTheme.mjs) need a hand. Everything here is under [data-theme=dark]. */
+/* The dark look, where the automatic partners (scripts/darkTheme.mjs) need a hand. Everything here is under [data-look=dark]. */
 @media screen{
-:root[data-theme=dark]{color-scheme:dark;--d-mint:#14604a}
-:where([data-theme=dark]) :where(input,textarea)::placeholder{color:#a9bcc4}
+:root[data-look=dark]{color-scheme:dark;--d-mint:#14604a;--atlas-focus:#7db0ff;--atlas-focus-ring:0 0 0 2px #1b262c,0 0 0 4px #7db0ff}
+[data-look=dark] :where(input,select,textarea,progress){color-scheme:dark}
+/* an empty bar must look empty: the browser's own track is nearly white */
+[data-look=dark] progress{appearance:none;border:0;border-radius:99px;overflow:hidden;background:#3b4950}
+[data-look=dark] progress::-webkit-progress-bar{background:#3b4950}
+[data-look=dark] progress::-webkit-progress-value{background:#2fb58a}
+[data-look=dark] progress::-moz-progress-bar{background:#2fb58a}
+/* a switch that is off is still a switch */
+[data-look=dark] .srv-toggle input[role=switch]:not(:checked){background:#64757e}
+[data-look=dark] .srv-toggle input[role=switch]::after{background:#eef4f6}
+/* cabinet names are read over any overlay colour (heat, floor weight) */
+[data-look=dark] .dc-cablabel{paint-order:stroke;stroke:#1b262c;stroke-width:3px;stroke-linejoin:round}
+:where([data-look=dark]) :where(input,textarea)::placeholder{color:#a9bcc4}
 /* the UniFi console is drawn as the real product shows it: white */
-[data-theme=dark] .unifi-wrap :is(input,textarea)::placeholder{color:#5b6b73}
-[data-theme=dark] nav.workspaces .ws-sub-pill{opacity:1;color:#d9f3e8}
-[data-theme=dark] .st-logistics-entry-toggle[aria-expanded=true] .st-logistics-entry-copy>strong{color:#8fd9bd}
+[data-look=dark] .unifi-wrap :is(input,textarea)::placeholder{color:#5b6b73}
+[data-look=dark] nav.workspaces .ws-sub-pill{opacity:1;color:#d9f3e8}
+[data-look=dark] .st-logistics-entry-toggle[aria-expanded=true] .st-logistics-entry-copy>strong{color:#8fd9bd}
 /* the map: a step lighter than the panels, so black switches and servers keep their edge */
-[data-theme=dark] .workflow-stage .builder-diagram{background:linear-gradient(180deg,#36444c,#2c3940)}
-[data-theme=dark] .map-stage.sim-mode>svg.builder-diagram{background:linear-gradient(180deg,#3f3f3c,#33342f)}
-[data-theme=dark] .workflow-stage .builder-diagram .dev-name,[data-theme=dark] .builder-diagram .dev-name.is-crowded,[data-theme=dark] .builder-diagram .dev-name{stroke:#27333a}
-[data-theme=dark] .builder-diagram .service-cable>path:first-of-type,[data-theme=dark] .builder-diagram .cable-route:not(.down-cable,.verified-cable){stroke:var(--kd)!important}
+[data-look=dark] .workflow-stage .builder-diagram{background:linear-gradient(180deg,#36444c,#2c3940)}
+[data-look=dark] .map-stage.sim-mode>svg.builder-diagram{background:linear-gradient(180deg,#3f3f3c,#33342f)}
+[data-look=dark] .workflow-stage .builder-diagram .dev-name,[data-look=dark] .builder-diagram .dev-name.is-crowded,[data-look=dark] .builder-diagram .dev-name{stroke:#27333a}
+[data-look=dark] .builder-diagram .service-cable>path:first-of-type,[data-look=dark] .builder-diagram .cable-route:not(.down-cable,.verified-cable){stroke:var(--kd)!important}
 /* the logical diagram is the page you print; on screen the same drawing is shown on dark paper */
-[data-theme=dark] .dg-host svg.diagram-svg{filter:invert(.9) hue-rotate(180deg)}
+[data-look=dark] .dg-host svg.diagram-svg{filter:invert(.9) hue-rotate(180deg)}
 }

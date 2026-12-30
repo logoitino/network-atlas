@@ -4259,7 +4259,6 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
     {settingsOpen&&<DialogShell label="Settings" className="settings-dlg" onClose={()=>{setSettingsOpen(false);setPtAsk(false);}}>
      <h5>Appearance</h5>
      <ThemeSetting/>
-     <p className="fine">Exports and printed pages stay on white paper.</p>
      <h5>Sound</h5>
      <UiSoundsToggle/>
      <p className="fine">Off by default. Quiet cues for a seated module, a link coming up and an error — generated in the browser, no audio files.</p>

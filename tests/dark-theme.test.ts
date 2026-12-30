@@ -5,12 +5,12 @@ import {globSync,readFileSync} from 'node:fs';
 import {contrast} from '../src/ui/readableInk.ts';
 import {paper,plainColours} from '../src/ui/theme.ts';
 // @ts-expect-error build script without types
-import {PAPER,darkOf,darkTheme,themed,themedMarkup} from '../scripts/darkTheme.mjs';
+import {HARDWARE,PAPER,darkOf,toLch,parse,darkTheme,themed,themedMarkup} from '../scripts/darkTheme.mjs';
 
 const postcss=createRequire(import.meta.url)('postcss'),root=new URL('..',import.meta.url).pathname;
 const files=globSync('src/**/*.css',{cwd:root}).filter(f=>!f.endsWith('dark.css')).sort();
 const build=(css:string,from='x.css')=>postcss([darkTheme()]).process(css,{from}).css as string;
-const norm=(css:string)=>{const r=postcss.parse(css);r.walkComments((c:{remove():void})=>c.remove());r.walkRules(/^:root\[data-theme=dark\]$/,(n:{remove():void;parent:{remove():void}})=>n.parent.remove());return r.toString().replace(/\s+/g,' ').replace(/ ?([{};,]) ?/g,'$1').replace(/;}/g,'}').trim();};
+const norm=(css:string)=>{const r=postcss.parse(css);r.walkComments((c:{remove():void})=>c.remove());r.walkRules(/^:root\[data-look=dark\]$/,(n:{remove():void;parent:{remove():void}})=>n.parent.remove());return r.toString().replace(/\s+/g,' ').replace(/ ?([{};,]) ?/g,'$1').replace(/;}/g,'}').trim();};
 const back=(s:string)=>s.replace(/var\(--d-scheme,light\)/g,'light');
 
 test('the light look is the source, colour for colour: without the dark names every stylesheet reads as it was written',()=>{
@@ -35,4 +35,19 @@ test('strong buttons, signal colours, hardware and shadows are left alone',()=>{
 test('drawings made for a file or a printer lose the names and keep the light colours',()=>{
  assert.equal(plainColours(`<rect fill="${paper('#F1F4F7')}"/>`),'<rect fill="#F1F4F7"/>');assert.equal(plainColours('var(--d-ln-rgba_0_0_0_p2,rgba(0,0,0,.2))'),'rgba(0,0,0,.2)');
  const d=new Map();assert.equal(themed('#dbeafe','bg',d),paper('#dbeafe'));
+});
+
+test('dark.css touches nothing in the light look',()=>{
+ const r=postcss.parse(readFileSync(root+'src/ui/dark.css','utf8'));let n=0;
+ r.walkRules((x:{selectors:string[];parent:{params?:string}})=>{n++;assert.equal(x.parent.params,'screen');for(const s of x.selectors)assert.match(s,/^(?::root\[data-look=dark\]|\[data-look=dark\] |:where\(\[data-look=dark\]\) )/,s);});assert.ok(n>10);
+});
+test('no light panel hides behind the list of real hardware',()=>{
+ const left:string[]=[];
+ for(const f of files)postcss.parse(readFileSync(root+f,'utf8')).walkRules((x:{selectors:string[];nodes:{type:string;prop:string;value:string}[]})=>{if(!x.selectors.every(s=>HARDWARE.test(s)))return;
+  for(const d of x.nodes)if(d.type==='decl'&&/^background(-color)?$/.test(d.prop)){const c=parse(d.value);if(c&&c[3]>.5&&toLch(c)[0]>.86)left.push(`${f}: ${x.selectors[0]} ${d.value}`);}});
+ assert.deepEqual(left.filter(x=>!x.includes('.desk-apps')/* the PC's own blue desktop */),[]);
+});
+test('the mark is our own: the page that hosts the live app writes data-theme itself',()=>{
+ const html=readFileSync(root+'index.html','utf8'),built=files.map(f=>build(readFileSync(root+f,'utf8'),root+f)).join('');
+ assert.match(html,/dataset\.look=/);assert.doesNotMatch(html,/dataset\.theme/);assert.doesNotMatch(built,/data-theme/);
 });
