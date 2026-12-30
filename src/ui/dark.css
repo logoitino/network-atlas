@@ -17,7 +17,7 @@
 [data-look=dark] .dc-cablabel{paint-order:stroke;stroke:#1b262c;stroke-width:3px;stroke-linejoin:round}
 :where([data-look=dark]) :where(input,textarea)::placeholder{color:#a9bcc4}
 /* the UniFi console is drawn as the real product shows it: white */
-[data-look=dark] .unifi-wrap :is(input,textarea)::placeholder{color:#5b6b73}
+[data-look=dark] :is(.unifi-wrap,.unifi-host) :is(input,textarea)::placeholder{color:#5b6b73}
 [data-look=dark] nav.workspaces .ws-sub-pill{opacity:1;color:#d9f3e8}
 [data-look=dark] .st-logistics-entry-toggle[aria-expanded=true] .st-logistics-entry-copy>strong{color:#8fd9bd}
 /* the map: a step lighter than the panels, so black switches and servers keep their edge */

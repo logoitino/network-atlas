@@ -50,7 +50,7 @@
 .dc-trunk{fill:none;stroke:#8e44ad;stroke-width:2;stroke-dasharray:1 0;opacity:.85}
 .dc-rubber{fill:rgba(31,95,191,.08);stroke:#1f5fbf;stroke-dasharray:4 3}
 .dc-tray-draft{fill:none;stroke:#e8b400;stroke-width:3;stroke-dasharray:5 3}
-.dc-legend{position:absolute;right:10px;top:8px;z-index:2;background:rgba(255,255,255,.97);border:1px solid #e3e8ee;border-radius:10px;box-shadow:0 4px 14px rgba(15,23,42,.06);font-size:12px;max-width:280px}
+.dc-legend{color-scheme:light;position:absolute;right:10px;top:8px;z-index:2;background:rgba(255,255,255,.97);border:1px solid #e3e8ee;border-radius:10px;box-shadow:0 4px 14px rgba(15,23,42,.06);font-size:12px;max-width:280px}
 .dc-legend .dc-legend-h{display:flex;align-items:center;gap:8px;border:none!important;background:transparent!important;font-weight:700;color:#334155!important;padding:5px 10px!important;width:100%}
 .dc-legend-dots{display:flex;gap:3px;flex:1}.dc-legend-dots i{width:10px;height:6px;border-radius:2px;display:inline-block}
 .dc-caret{color:#566870}
