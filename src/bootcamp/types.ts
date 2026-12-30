@@ -11,11 +11,15 @@ export type BootcampLevel='associate'|'professional';
 export type BootcampVerifySpec={
  id:string;
  label:string;
- from:string; // device name on the rack (e.g. 'PC-1', 'PC-3')
- to:string;   // device name or IP (e.g. 'SRV-1', '8.8.8.8')
+ /** 'ask' = reachability check (default); 'stp-root' = verify STP root election; 'ospf-nbrs' = verify FULL OSPF adjacencies */
+ kind?:'ask'|'stp-root'|'ospf-nbrs';
+ from:string; // device name on the rack (e.g. 'PC-1', 'CORE-SW1')
+ to:string;   // device name or IP (e.g. 'SRV-1', '8.8.8.8', or min neighbor count)
  expect:'reach'|'block';
  /** optional live failure simulation (power off a device on a scratch copy to prove redundancy!) */
  powerOff?:string;
+ /** optional link cuts on a scratch copy (e.g. force traffic across the LACP core bundle) */
+ cutLinks?:[string,string][];
  why:string;
 };
 

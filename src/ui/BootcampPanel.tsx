@@ -44,12 +44,14 @@ export function BootcampPanel({board,folded,onFold,onBoard,onOpenLobby,onClose,o
  const mod=spec.modules[idx];
  const trackId:BootcampTrackId=spec.id;
 
- const tasks=useMemo(()=>bootcampModuleTasks(trackId,idx,board),[trackId,idx,board]);
+ // Memoize on device config signature (excluding x/y positions!) so dragging devices on the map never re-runs all modules' checks
+ const cfgSig=useMemo(()=>board.devices.map(d=>`${d.id}:${d.name}:${d.power}:${d.disabled.join(',')}:${JSON.stringify(d.portProfiles)}:${JSON.stringify(d.net)}`).join('|'),[board.devices]);
+ const tasks=useMemo(()=>bootcampModuleTasks(trackId,idx,board),[trackId,idx,cfgSig]); // eslint-disable-line react-hooks/exhaustive-deps
  const doneTasks=tasks.filter(t=>t.done).length;
- const modDoneFlags=useMemo(()=>spec.modules.map((_,i)=>isBootcampModuleDone(trackId,i,board)),[spec,trackId,board]);
- const cmdDevices=useMemo(()=>bootcampCommandDevices(trackId,idx,board),[trackId,idx,board]);
- const sig=`${trackId}:${idx}:${board.devices.map(d=>d.name+JSON.stringify(d.net)+JSON.stringify(d.portProfiles)).join('|')}`;
- const liveVerifies=useMemo(()=>tab==='verify'?runBootcampVerifies(trackId,idx,board):verifyOut?.sig===sig?verifyOut.results:[],[tab,trackId,idx,board,verifyOut,sig]);
+ const modDoneFlags=useMemo(()=>spec.modules.map((_,i)=>isBootcampModuleDone(trackId,i,board)),[spec,trackId,cfgSig]); // eslint-disable-line react-hooks/exhaustive-deps
+ const cmdDevices=useMemo(()=>tab==='commands'?bootcampCommandDevices(trackId,idx,board):[],[tab,trackId,idx,cfgSig]); // eslint-disable-line react-hooks/exhaustive-deps
+ const sig=`${trackId}:${idx}:${cfgSig}`;
+ const liveVerifies=useMemo(()=>tab==='verify'?runBootcampVerifies(trackId,idx,board):verifyOut?.sig===sig?verifyOut.results:[],[tab,trackId,idx,verifyOut,sig]); // eslint-disable-line react-hooks/exhaustive-deps
 
  if(folded){
   return <aside className="bc-panel is-folded" aria-label={spec.title}>

@@ -41,8 +41,26 @@ with sync_playwright() as p:
     lobby.get_by_role('button', name='Start Cisco CCNA 200-301 Live Bootcamp').click()
     panel = pg.locator('aside.bc-panel')
     expect(panel).to_be_visible()
+    pg.wait_for_timeout(600)
     assert '1. Cisco IOS CLI, Hostnames & SSH Hardening' in panel.inner_text()
     assert '0/6' in panel.inner_text()
+    # Blocker 1 check: EVERY one of the 11 network/host devices MUST sit clear of BootcampPanel (never hidden under it!)
+    pbox = panel.bounding_box()
+    assert pbox is not None
+    covered = pg.evaluate('''(pb) => {
+      const names = new Set(['ISP','R1','R2','CORE-SW1','CORE-SW2','ACC-SW1','ACC-SW2','SRV-1','PC-1','PC-2','PC-3']);
+      const bad = [];
+      for (const g of document.querySelectorAll('svg.builder-diagram g.device-node')) {
+        const lbl = (g.textContent || '').trim();
+        const hit = [...names].find(n => lbl.includes(n));
+        if (!hit) continue;
+        const r = g.getBoundingClientRect();
+        const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+        if (cx >= pb.x && cx <= pb.x + pb.width && cy >= pb.y && cy <= pb.y + pb.height) bad.push([hit, r.x, r.y, pb.x, pb.y]);
+      }
+      return bad;
+    }''', pbox)
+    assert not covered, f'Devices hidden under BootcampPanel at 1440x900: {covered}'
     pg.screenshot(path=str(OUT / 'v80-cisco-mod1.png'))
 
     # Configure CORE-SW1 via Apply device, then click Load & tweak from CORE-SW1 onto CORE-SW2
@@ -62,6 +80,16 @@ with sync_playwright() as p:
     expect(dock.locator('.cli-clone-ok')).to_be_visible()
     dock.get_by_role('button', name='Run lines').click()
     pg.wait_for_timeout(400)
+    assert '2/6' in panel.inner_text()
+
+    # Blocker 2 check: Close panel with ×, reopen Live Bootcamp Bench, and click Resume without losing 2/6 progress!
+    panel.get_by_role('button', name='Close bootcamp panel').click()
+    expect(panel).to_be_hidden()
+    pg.get_by_role('button', name='Learn ▾').click()
+    pg.get_by_role('menuitem', name='Live Bootcamp Bench — CCNA, Arista, Juniper, Aruba').click()
+    expect(lobby).to_be_visible()
+    lobby.get_by_role('button', name='Resume active bootcamp (keep my rack)').click()
+    expect(panel).to_be_visible()
     assert '2/6' in panel.inner_text()
 
     # Reload page -> Bootcamp track + Module 1 + 2/6 progress MUST survive reload!

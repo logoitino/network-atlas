@@ -4,6 +4,7 @@
    Each module index `k` layers ONLY Fundamental `k` cleanly on top of Fundamentals `0..k-1`, with
    deterministic device/rack/cable IDs so reloads, Jump-to-module, and live CLI checks never drift. */
 import type {Board,Device} from '../board.ts';
+import {flavorOf} from '../cli/common.ts';
 import type {NetConfig} from '../net/types.ts';
 import {Kit} from '../planner/kit.ts';
 import {mk,subnet,natAcl,M24,M30,type M} from '../planner/scenarios/common.ts';
@@ -98,7 +99,7 @@ export function bootcampStageBoard(trackId:BootcampTrackId,upToModule:number):Bo
  const pc1=k.add('workstation','PC-1',340,730,{...mk(m.pc),vlan:10,net:{host:{mode:'static',ip:'10.60.10.10',mask:M24,gateway:'10.60.10.1',dns:'10.60.20.10'}}});
  const srv1=k.add('server','SRV-1',620,730,{...mk(m.srv),rack:mdf,vlan:20,net:{host:{mode:'static',ip:'10.60.20.10',mask:M24,gateway:'10.60.20.1'},services:{dns:{enabled:true,records:[{name:'app.bootcamp.lab',type:'A',value:'10.60.20.10'}]},http:{enabled:true},ntp:{master:true},syslog:{server:true}}}});
  const pc2=k.add('workstation','PC-2',920,730,{...mk(m.pc),vlan:10,net:{host:{mode:'static',ip:'10.60.10.11',mask:M24,gateway:'10.60.10.1',dns:'10.60.20.10'}}});
- const pc3=k.add('workstation','PC-3',1200,730,{...mk(m.pc),vlan:30,net:{host:{mode:'static',ip:'10.60.30.10',mask:M24,gateway:'10.60.30.1',dns:'10.60.20.10'}}});
+ const pc3=k.add('workstation','PC-3',1200,730,{...mk(m.pc),vlan:30,net:{host:{mode:'static',ip:'10.60.30.10',mask:M24,gateway:'10.60.30.1',dns:'8.8.8.8'}}});
 
  const slugById=new Map<string,string>([
   [isp,'isp'],[r1,'r1'],[r2,'r2'],[c1,'core-sw1'],[c2,'core-sw2'],[a1,'acc-sw1'],[a2,'acc-sw2'],
@@ -108,13 +109,16 @@ export function bootcampStageBoard(trackId:BootcampTrackId,upToModule:number):Bo
  // ---- 2. Cable every link upfront so the entire physical rack sits right in front of the learner from Module 1!
  const lIsp1=k.link(isp,r1,['os2-lc-lc','cat6-ethernet'],{conA:['SFP+','RJ45'],conZ:['SFP+','SFP28','RJ45']});
  const lIsp2=k.link(isp,r2,['os2-lc-lc','cat6-ethernet'],{conA:['SFP+','RJ45'],conZ:['SFP+','SFP28','RJ45']});
- // ISP side is always pre-configured (provider-owned)
+ // ISP side is always pre-configured (provider-owned).
+ // On Cisco CCNA, ISP deliberately has NO route to private 10.60.0.0/16 so NAT/PAT on R1/R2 is genuinely required!
  Object.assign(k.iface(isp,lIsp1.pa),{ip:'198.51.100.1',mask:M30,routed:true,description:'to R1'});
  Object.assign(k.iface(isp,lIsp2.pa),{ip:'198.51.100.5',mask:M30,routed:true,description:'to R2'});
- k.net(isp).routes=[
-  {prefix:'10.60.0.0',mask:'255.255.0.0',nextHop:'198.51.100.2',ad:1},
-  {prefix:'10.60.0.0',mask:'255.255.0.0',nextHop:'198.51.100.6',ad:10},
- ];
+ if(brand!=='cisco'){
+  k.net(isp).routes=[
+   {prefix:'10.60.0.0',mask:'255.255.0.0',nextHop:'198.51.100.2',ad:1},
+   {prefix:'10.60.0.0',mask:'255.255.0.0',nextHop:'198.51.100.6',ad:10},
+  ];
+ }
 
  // Edge <-> Core routed uplinks (4 links: full redundant mesh)
  const lR1C1=k.link(r1,c1,['om4-lc-lc','cat6-ethernet'],{conA:['SFP+','SFP28','RJ45'],conZ:['SFP+','SFP28','RJ45']});
@@ -156,7 +160,7 @@ export function bootcampStageBoard(trackId:BootcampTrackId,upToModule:number):Bo
    n.domain='bootcamp.lab';
    n.users=[{name:'admin',privilege:15,secret:'Admin-2026!'}];
    n.services={...n.services,ssh:{enabled:true,version:2}};
-   if(brand==='cisco'||brand==='arista'){n.rsaKeyBits=2048;n.vty={transport:['ssh'],login:'local'};}
+   if(flavorOf(k.d(id))==='ios'||flavorOf(k.d(id))==='eos'){n.rsaKeyBits=2048;n.vty={transport:['ssh'],login:'local'};}
   }
  }
 

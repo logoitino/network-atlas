@@ -45,6 +45,11 @@ for(const track of BOOTCAMP_TRACKS){
 
   for(let idx=0;idx<track.modules.length;idx++){
    b=bootcampAdvanceModule(b,track.id,idx);
+   // Blocker 5: Modules 3 (LACP), 4 (STP root), 7 (OSPF FULL neighbors), 8 (Cisco NAT) MUST FAIL verify BEFORE being configured!
+   if(idx===3||idx===4||idx===7||idx===8){
+    const beforeVs=runBootcampVerifies(track.id,idx,b);
+    assert.ok(beforeVs.some(v=>!v.ok),`${track.id} mod ${idx} verify should NOT already pass before configuring module ${idx}: ${JSON.stringify(beforeVs)}`);
+   }
    const tasks=bootcampModuleTasks(track.id,idx,b);
    assert.ok(tasks.length>=2,`${track.id} mod ${idx}: expected >=2 tasks`);
 
@@ -57,6 +62,11 @@ for(const track of BOOTCAMP_TRACKS){
     b=res.board;
     const after=checkBootcampDevice(at(b,t.deviceId),t.target,idx);
     assert.ok(after.every(c=>c.ok),`${track.id} mod ${idx} ${t.deviceName} checks failed: ${JSON.stringify(after)}`);
+    // Blocker 3: On Cisco CCNA Mod 0, `show ip ssh` MUST report SSH Enabled (with RSA key generated!)
+    if(track.id==='cisco-ccna'&&idx===0&&t.deviceName==='CORE-SW1'){
+     const out=runLiveCli(b,t.deviceId,consoleStartCli(at(b,t.deviceId)!),'show ip ssh',rt).output;
+     assert.match(out,/SSH Enabled - version 2\.0/i,`Cisco show ip ssh must say Enabled after Mod 0: ${out}`);
+    }
    }
 
    // Reload round-trip after every module preserves state & board.bootcamp
@@ -95,4 +105,18 @@ test('v80: Jump-to-module checkpointing & Load-and-tweak clone checks work acros
    assert.ok(checkClonePaste(full,at(full,t.deviceId)!,src,cloneConfigScript(src),t.target).length>0,`${track.id}: unmodified ${src.name} -> ${t.deviceName} should warn`);
   }
  }
+
+ // Strict negative checks: Cisco without RSA key, bogus OSPF network 1.1.1.1 area 9, Cisco internet without NAT, Guest ACL permit-first MUST ALL FAIL
+ const ciscoFull=bootcampJumpTo('cisco-ccna',9);
+ const c1Target=bootcampModuleTasks('cisco-ccna',9,ciscoFull).find(t=>t.deviceName==='CORE-SW1')!.target;
+ const noRsa=structuredClone(c1Target);delete noRsa.net!.rsaKeyBits;
+ assert.ok(!checkBootcampDevice(noRsa,c1Target,0).every(c=>c.ok),'Cisco without RSA key must fail SSH check');
+ const badOspf=structuredClone(c1Target);badOspf.net!.ospf!.networks=[{net:'1.1.1.1',wildcard:'0.0.0.0',area:9}];
+ assert.ok(!checkBootcampDevice(badOspf,c1Target,7).every(c=>c.ok),'Bogus OSPF network 1.1.1.1 area 9 must fail');
+ const permFirst=structuredClone(c1Target);permFirst.net!.acls!['GUEST-ONLY'].rules.reverse();
+ assert.ok(!checkBootcampDevice(permFirst,c1Target,9).every(c=>c.ok),'GUEST-ONLY with permit ip any any first must fail');
+ // Cisco Module 8 without NAT on R1/R2 must fail internet reachability (proves ISP has no private route on Cisco!)
+ const noNat={...ciscoFull,devices:ciscoFull.devices.map(d=>d.name==='R1'||d.name==='R2'?{...d,net:{...d.net,nat:undefined}}:d)};
+ const natVerify=runBootcampVerifies('cisco-ccna',8,noNat);
+ assert.equal(natVerify[0].ok,false,'Cisco PC-1 -> 8.8.8.8 must fail without NAT/PAT');
 });

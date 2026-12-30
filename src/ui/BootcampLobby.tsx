@@ -1,6 +1,6 @@
 import {useState} from 'react';
-import {BOOTCAMP_TRACKS} from '../bootcamp/tracks.ts';
-import type {BootcampBrand,BootcampTrackId} from '../bootcamp/types.ts';
+import {BOOTCAMP_TRACKS,bootcampTrack} from '../bootcamp/tracks.ts';
+import type {BootcampBoardState,BootcampBrand,BootcampTrackId} from '../bootcamp/types.ts';
 import './bootcamp.css';
 
 const BRANDS:{v:BootcampBrand|'';l:string}[]=[
@@ -14,13 +14,16 @@ const BRANDS:{v:BootcampBrand|'';l:string}[]=[
 /** Learn ▾ ▸ Live Bootcamp Bench (v80):
     Choose a certification brand track (Cisco CCNA, Arista ACE-A, Juniper JNCIA-Junos, HPE Aruba ACSA).
     Every track puts one persistent enterprise rack in front of the learner and teaches each fundamental step by step. */
-export function BootcampLobby({onStart,onClose}:{
+export function BootcampLobby({activeBootcamp,onResume,onStart,onClose}:{
+ activeBootcamp?:BootcampBoardState;
+ onResume?:()=>void;
  onStart:(trackId:BootcampTrackId,startModuleIdx:number)=>void;
  onClose:()=>void;
 }){
  const [brand,setBrand]=useState<BootcampBrand|''>('');
  const [startMod,setStartMod]=useState<Record<string,number>>({});
  const shown=BOOTCAMP_TRACKS.filter(t=>!brand||t.brand===brand);
+ const activeSpec=activeBootcamp?bootcampTrack(activeBootcamp.trackId):undefined;
 
  return <section className="bc-lobby" aria-label="Live Bootcamp Bench">
   <header className="bc-lobby-head">
@@ -30,6 +33,11 @@ export function BootcampLobby({onStart,onClose}:{
    </div>
    <button type="button" className="bc-close" aria-label="Close Live Bootcamp Bench" onClick={onClose}>×</button>
   </header>
+
+  {activeBootcamp&&activeSpec&&onResume&&<div className="bc-resume-bar" role="status">
+   <div><strong>Active bootcamp on your rack:</strong> {activeSpec.title} · Module {activeBootcamp.moduleIdx+1} of {activeSpec.modules.length}</div>
+   <button type="button" className="bc-btn primary" onClick={onResume}>Resume active bootcamp (keep my rack)</button>
+  </div>}
 
   <div className="bc-brand-bar" role="group" aria-label="Filter bootcamps by brand">
    {BRANDS.map(b=><button key={b.v||'all'} type="button" className="bc-brand-pill" aria-pressed={brand===b.v} onClick={()=>setBrand(b.v)}>{b.l}</button>)}

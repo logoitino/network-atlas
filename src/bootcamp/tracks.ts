@@ -9,7 +9,7 @@ import type {BootcampBrand,BootcampModuleSpec,BootcampTrackId,BootcampTrackSpec}
 function coreModules(brand:BootcampBrand):BootcampModuleSpec[]{
  const isCisco=brand==='cisco',isJunos=brand==='juniper',isArista=brand==='arista',isAruba=brand==='aruba';
  const fhrp=isCisco?'HSRP':'VRRP';
- const lag=isCisco?'LACP EtherChannel (Port-channel 1)':isJunos?'LACP Aggregated Ethernet (ae0)':isAruba?'LACP Link Aggregation (LAG 1)':'LACP Port-Channel (Port-Channel1)';
+ const lag=isCisco?'LACP EtherChannel (Port-channel 1)':isJunos?'LACP Aggregated Ethernet (ae1)':isAruba?'LACP Link Aggregation (LAG 1)':'LACP Port-Channel (Port-Channel1)';
  const svi=isJunos?'IRB Layer-3 Gateways (irb.10–99)':'Layer-3 SVIs (Vlan10–99)';
  const stp=isJunos?'RSTP Root Bridge Election':isCisco?'Rapid PVST+ Spanning Tree & PortFast':'Rapid PVST+ Spanning Tree';
 
@@ -54,7 +54,7 @@ function coreModules(brand:BootcampBrand):BootcampModuleSpec[]{
    why:'A trunk carries tagged frames for multiple VLANs over a single fiber or copper uplink so staff on ACC-SW1 and ACC-SW2 share VLAN 10 seamlessly.',
    keyFacts:[
     'Allow only the VLANs that actually need to cross each uplink (10,20,30,99).',
-    isJunos?'Junos uses interface-mode trunk and vlan members [ STAFF SERVERS GUEST MGMT ].':isAruba?'AOS-CX uses vlan trunk allowed 10,20,30,99 on each uplink port.':'Match trunk mode and allowed VLANs on both ends of every uplink.',
+    isJunos?'Junos uses interface-mode trunk with one vlan members line per VLAN (vlan members STAFF, vlan members SERVERS, etc.).':isAruba?'AOS-CX uses vlan trunk allowed 10,20,30,99 on each uplink port.':'Match trunk mode and allowed VLANs on both ends of every uplink.',
     'Verify right after: PC-1 (on ACC-SW1) can now ping PC-2 (on ACC-SW2) at Layer 2!',
    ],
    focusDevices:['ACC-SW1','ACC-SW2','CORE-SW1','CORE-SW2'],
@@ -70,26 +70,28 @@ function coreModules(brand:BootcampBrand):BootcampModuleSpec[]{
    why:'Without LACP bundling, Spanning Tree blocks one of the two core-to-core cables—leaving half your inter-core bandwidth idle.',
    keyFacts:[
     'LACP active + active negotiates a single logical link that load-shares traffic and survives a single cable cut.',
-    isJunos?'Junos binds member ports with ether-options 802.3ad ae0 and configures trunking on ae0.':isAruba?'AOS-CX creates interface lag 1 (lacp mode active) and binds members with lag 1.':'Member ports must match speed and trunk allowed VLANs on both switches.',
+    isJunos?'Junos binds member ports with ether-options 802.3ad ae1 and configures trunking on ae1.':isAruba?'AOS-CX creates interface lag 1 (lacp mode active) and binds members with lag 1.':'Member ports must match speed and trunk allowed VLANs on both switches.',
    ],
    focusDevices:['CORE-SW1','CORE-SW2'],
    verifies:[
-    {id:'v-lacp-l2',label:'PC-1 still reaches PC-2 across the LACP core bundle',from:'PC-1',to:'PC-2',expect:'reach',why:'Confirms the bundled inter-core trunk forwards VLAN 10 traffic cleanly.'},
+    {id:'v-lacp-l2',label:'Cross-links cut: PC-1 reaches PC-2 across the CORE-SW1 ↔ CORE-SW2 LACP bundle',from:'PC-1',to:'PC-2',expect:'reach',cutLinks:[['ACC-SW1','CORE-SW2'],['ACC-SW2','CORE-SW1']],why:'Cutting the diagonal access uplinks forces VLAN 10 traffic across the core LACP peer bundle (fails before LACP is configured).'},
    ],
   },
   {
    id:'stp',index:4,
    title:`5. ${stp}`,
    domain:'Network Access',
-   concept:`Pin CORE-SW1 as the Spanning Tree Root Bridge (priority 24576) and CORE-SW2 as the deterministic secondary root (priority 28672)${isCisco?' with PortFast & BPDU Guard on access ports':''}.`,
+   concept:isAruba
+    ?'Pin CORE-SW1 as the Spanning Tree Root Bridge (AOS-CX priority 6 = 24576) and CORE-SW2 as the deterministic secondary root (priority 7 = 28672).'
+    :`Pin CORE-SW1 as the Spanning Tree Root Bridge (priority 24576) and CORE-SW2 as the deterministic secondary root (priority 28672)${isCisco?' with PortFast & BPDU Guard on access ports':''}.`,
    why:'Leaving default priority (32768) lets the oldest access switch with the lowest MAC become Root Bridge and pull traffic through a closet.',
    keyFacts:[
-    'Lower bridge priority wins Root Bridge: primary core = 24576, backup core = 28672 (default = 32768).',
+    isAruba?'AOS-CX enters priority in 4096 increments: priority 6 = 24576 (primary root), priority 7 = 28672 (backup root), default 8 = 32768.':'Lower bridge priority wins Root Bridge: primary core = 24576, backup core = 28672 (default = 32768).',
     isCisco?'Enable spanning-tree portfast and bpduguard enable on user access ports so PCs come online immediately without loop risk.':'Pinning primary and backup root keeps traffic flowing straight through the core pair.',
    ],
    focusDevices:['CORE-SW1','CORE-SW2',...(isCisco?['ACC-SW1','ACC-SW2']:[])],
    verifies:[
-    {id:'v-stp-l2',label:'VLAN 10 stays loop-free and reachable after pinning STP root',from:'PC-1',to:'PC-2',expect:'reach',why:'Confirms deterministic Spanning Tree convergence with CORE-SW1 as root.'},
+    {id:'v-stp-root',kind:'stp-root',label:'CORE-SW1 is elected Spanning Tree Root Bridge (priority 24576)',from:'CORE-SW1',to:'24576',expect:'reach',why:'Proves live Spanning Tree actually elected CORE-SW1 as Root Bridge instead of an access switch.'},
    ],
   },
   {
@@ -135,7 +137,7 @@ function coreModules(brand:BootcampBrand):BootcampModuleSpec[]{
    ],
    focusDevices:['CORE-SW1','CORE-SW2','R1','R2'],
    verifies:[
-    {id:'v-ospf-srv',label:'PC-1 reaches SRV-1 with OSPF active across core & edge',from:'PC-1',to:'SRV-1',expect:'reach',why:'Confirms core/edge routing additions keep internal VLANs healthy.'},
+    {id:'v-ospf-nbrs',kind:'ospf-nbrs',label:'CORE-SW1 forms FULL OSPF Area 0 adjacencies with both R1 and R2',from:'CORE-SW1',to:'2',expect:'reach',why:'Proves real OSPF Area 0 hellos, subnets and router-IDs converged between the core and both edge routers.'},
    ],
   },
   {
@@ -143,12 +145,14 @@ function coreModules(brand:BootcampBrand):BootcampModuleSpec[]{
    title:isCisco?'9. Edge WAN Uplinks, Default Routes & NAT/PAT Breakout':'9. Edge WAN Uplinks & Default Route Failover',
    domain:'IP Connectivity & Services',
    concept:isCisco
-    ?'Connect R1 and R2 to ISP (198.51.100.0/30 and .4/30), add default routes to ISP, originate the default route into OSPF (default-information originate), and configure NAT/PAT overload so private RFC 1918 subnets reach the internet.'
-    :'Connect R1 and R2 to ISP (198.51.100.0/30 and .4/30), configure default routes to ISP, and advertise the default route into OSPF so internal subnets reach 8.8.8.8—and automatically fail over to R2 if R1 goes down.',
-   why:'Dual edge routers eliminate a single point of failure to the internet while OSPF default origination steers traffic away from a dead edge automatically.',
+    ?'Connect R1 and R2 to ISP (198.51.100.0/30 and .4/30), add default routes to ISP, originate the default route into OSPF (default-information originate), and configure NAT/PAT overload so private 10.60.x.x subnets reach the internet (ISP has no private return route—NAT is required!).'
+    :isJunos
+    ?'Connect R1 and R2 to ISP (198.51.100.0/30 and .4/30) with static default routes to ISP, and configure primary/backup static default routes on CORE-SW1 & CORE-SW2 (next-hop R1 preference 5, qualified-next-hop R2 preference 10). In this lab ISP routes 10.60.0.0/16 directly so you focus on Junos routing & failover.'
+    :'Connect R1 and R2 to ISP (198.51.100.0/30 and .4/30), configure default routes to ISP, and advertise the default route into OSPF so internal subnets reach 8.8.8.8—and automatically fail over to R2 if R1 goes down. (In this lab ISP routes 10.60.0.0/16 directly so you focus on OSPF default failover.)',
+   why:'Dual edge routers eliminate a single point of failure to the internet while redundant default routing steers traffic away from a dead edge automatically.',
    keyFacts:[
     'R1 uses 198.51.100.2/30 → ISP .1; R2 uses 198.51.100.6/30 → ISP .5.',
-    isCisco?'Mark the ISP port ip nat outside, core uplinks ip nat inside, and enable ip nat inside source list NAT interface … overload.':'Both R1 and R2 originate a default route into OSPF Area 0.',
+    isCisco?'Mark the ISP port ip nat outside, core uplinks ip nat inside, and enable ip nat inside source list NAT interface … overload.':isJunos?'CORE-SW1 & CORE-SW2 use static route 0.0.0.0/0 next-hop R1 with qualified-next-hop R2 preference 10.':'Both R1 and R2 originate a default route into OSPF Area 0.',
     'Run Verify to prove PC-1 reaches 8.8.8.8 AND stays online even with R1 powered off!',
    ],
    focusDevices:isJunos?['R1','R2','CORE-SW1','CORE-SW2']:['R1','R2'],
@@ -205,7 +209,7 @@ export const BOOTCAMP_TRACKS:readonly BootcampTrackSpec[]=[
   id:'juniper-jncia',brand:'juniper',brandLabel:'Juniper',certCode:'JNCIA-Junos',
   title:'Juniper JNCIA-Junos Live Bootcamp',level:'associate',
   osLabel:'Juniper Junos OS',fhrpLabel:'VRRP',minutes:105,
-  summary:'Master Junos set and commit on one live rack from step 1: system & SSH, VLANs, trunks, ae0 LACP, RSTP, IRB gateways, VRRP failover, OSPF Area 0, and dual-edge WAN routing.',
+  summary:'Master Junos set and commit on one live rack from step 1: system & SSH, VLANs, trunks, ae1 LACP, RSTP, IRB gateways, VRRP failover, OSPF Area 0, and dual-edge WAN routing.',
   hardwareNote:'2× Juniper MX204 · 2× Juniper EX4400 · 2× Juniper EX2300 · Server & 3 PCs',
   modules:coreModules('juniper'),
  },

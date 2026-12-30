@@ -6,6 +6,7 @@
    - Runs live end-to-end verification tests (pings, HSRP/VRRP failover with CORE-SW1 off, WAN failover with R1 off, ACL blocks). */
 import {at,type Board,type Device} from '../board.ts';
 import {flavorOf} from '../cli/common.ts';
+import {createNetRuntime} from '../net/engine.ts';
 import {ask} from '../places/ask.ts';
 import {deviceCommandBook} from '../learn/deviceCommands.ts';
 import {suggestCloneSource} from '../ui/configClone.ts';
@@ -19,10 +20,12 @@ export function checkBootcampDevice(live:Device|undefined,target:Device,moduleId
  const ln=live?.net??{},tn=target.net??{};
  const down=new Set(live?.disabled??[]);
 
- // Mod 0: Hostname, domain, local admin & SSH (Arista EOS enables SSH by default and configures `dns domain`)
+ // Mod 0: Hostname, domain, local admin & SSH (Cisco IOS requires RSA host keys before SSH actually accepts logins; EOS enables SSH by default)
+ const fl=flavorOf(target);
  checks.push({label:`Hostname (${target.name})`,ok:live?.name===target.name});
  if(tn.users?.length)checks.push({label:'Local admin user configured',ok:Boolean(ln.users?.length)});
- if(flavorOf(target)==='eos'&&tn.domain)checks.push({label:`DNS domain (${tn.domain})`,ok:ln.domain===tn.domain});
+ if(fl==='eos'&&tn.domain)checks.push({label:`DNS domain (${tn.domain})`,ok:ln.domain===tn.domain});
+ else if(fl==='ios'&&tn.services?.ssh?.enabled)checks.push({label:'SSH v2 enabled (with RSA key)',ok:Boolean(ln.rsaKeyBits&&(ln.services?.ssh?.enabled||ln.services?.ssh?.version===2||ln.vty?.transport?.includes('ssh')))});
  else if(tn.services?.ssh?.enabled)checks.push({label:'SSH v2 enabled',ok:Boolean(ln.services?.ssh?.enabled||ln.services?.ssh?.version===2||ln.vty?.transport?.includes('ssh'))});
 
  // Mod 1: VLANs & access ports
@@ -96,7 +99,11 @@ export function checkBootcampDevice(live:Device|undefined,target:Device,moduleId
  if(tn.ospf){
   const ridOk=!tn.ospf.routerId||ln.ospf?.routerId===tn.ospf.routerId;
   const defOk=!tn.ospf.defaultOriginate||Boolean(ln.ospf?.defaultOriginate);
-  const netOk=(ln.ospf?.networks?.length??0)>0;
+  // Require every target OSPF network (on IOS/EOS) or every OSPF-enabled interface/area (on Junos/Aruba) to match so bogus `network 1.1.1.1 area 9` fails!
+  const lNets=ln.ospf?.networks??[];
+  const netOk=fl==='junos'||fl==='aruba'
+   ?Object.entries(tn.ifaces??{}).filter(([,c])=>c.ip&&c.routed&&tn.ospf!.networks.some(tw=>c.ip!.startsWith(tw.net.split('.').slice(0,3).join('.')+'.'))).every(([p,c])=>Boolean(ln.ifaces?.[p]?.ospfArea!==undefined)||lNets.some(lw=>lw.area===0&&lw.net===c.ip))
+   :tn.ospf.networks.every(tw=>lNets.some(lw=>lw.net===tw.net&&lw.wildcard===tw.wildcard&&lw.area===tw.area));
   checks.push({label:`OSPF Area 0 (RID ${tn.ospf.routerId??'set'})`,ok:Boolean(ln.ospf&&ridOk&&defOk&&netOk)});
  }
  if(tn.routes?.length){
@@ -109,13 +116,14 @@ export function checkBootcampDevice(live:Device|undefined,target:Device,moduleId
   checks.push({label:'NAT/PAT overload',ok:Boolean(ln.nat?.overload?.acl&&ln.nat?.overload?.iface&&ifsOk)});
  }
 
- // Mod 9 (Cisco): GUEST-ONLY ACL + NTP/Syslog
+ // Mod 9 (Cisco): GUEST-ONLY ACL (must deny before permit — reject blanket `permit ip any any` first!) + NTP/Syslog
  if(tn.acls?.['GUEST-ONLY']){
-  const lAcl=ln.acls?.['GUEST-ONLY'];
-  const hasDeny=Boolean(lAcl?.rules?.some(r=>r.action==='deny'));
-  const hasPermit=Boolean(lAcl?.rules?.some(r=>r.action==='permit'));
+  const rules=ln.acls?.['GUEST-ONLY']?.rules??[];
+  const denyIdx=rules.findIndex(r=>r.action==='deny');
+  const permitIdx=rules.findIndex(r=>r.action==='permit');
+  const orderOk=denyIdx>=0&&permitIdx>denyIdx;
   const bound=(ln.svis?.['30'] as {aclIn?:string}|undefined)?.aclIn==='GUEST-ONLY';
-  checks.push({label:'GUEST-ONLY ACL defined & bound to Vlan30',ok:Boolean(hasDeny&&hasPermit&&bound)});
+  checks.push({label:'GUEST-ONLY ACL defined & bound to Vlan30',ok:Boolean(orderOk&&bound)});
  }
  if(tn.services?.ntp?.servers?.length){
   checks.push({label:`NTP server (${tn.services.ntp.servers[0]})`,ok:Boolean(ln.services?.ntp?.servers?.includes(tn.services.ntp.servers[0]))});
@@ -142,7 +150,8 @@ export function bootcampModuleTasks(trackId:BootcampTrackId,moduleIdx:number,liv
   const done=checks.length>0&&checks.every(c=>c.ok);
   const peer=suggestCloneSource(targetBoard.devices,td);
   const mode:'by-hand'|'clone'=peer?'clone':'by-hand';
-  const title=mode==='clone'?`Load & tweak ${peer!.name} → ${td.name}`:`Configure ${td.name} by hand`;
+  const edgeNote=spec.brand==='aruba'&&td.kind==='router'?' (Cisco C8300 edge router)':'';
+  const title=mode==='clone'?`Load & tweak ${peer!.name} → ${td.name}${edgeNote}`:`Configure ${td.name}${edgeNote} by hand`;
   const say=mode==='clone'
    ?`Load ${peer!.name}’s running config into ${td.name}’s Paste config box, tweak hostname and ${td.name}-specific IPs/priorities, and run it.`
    :`Configure ${td.name} in the bottom CLI for ${mod.title.replace(/^\d+\.\s*/,'')}.`;
@@ -198,17 +207,38 @@ export function bootcampAdvanceModule(cur:Board,trackId:BootcampTrackId,nextModu
  return {...cur,bootcamp:{trackId,moduleIdx:clamped}};
 }
 
-/** Run the live end-to-end verification tests for `moduleIdx` on `liveBoard` (including power-off failover tests on a scratch copy). */
+/** Run the live end-to-end verification tests for `moduleIdx` on `liveBoard` (including link-cut LACP, STP root, OSPF FULL neighbours, power-off failover & ACL blocks). */
 export function runBootcampVerifies(trackId:BootcampTrackId,moduleIdx:number,liveBoard:Board):BootcampVerifyResult[]{
  const spec=bootcampTrack(trackId),mod=spec?.modules[moduleIdx];
  if(!mod)return [];
+ const rt=createNetRuntime();
  return mod.verifies.map(v=>{
-  const testBoard=v.powerOff
-   ?{...liveBoard,devices:liveBoard.devices.map(d=>d.name===v.powerOff?{...d,power:false}:d)}
-   :liveBoard;
+  let testBoard=liveBoard;
+  if(v.powerOff){
+   testBoard={...testBoard,devices:testBoard.devices.map(d=>d.name===v.powerOff?{...d,power:false}:d)};
+  }
+  if(v.cutLinks?.length){
+   const cutPairs=v.cutLinks.map(([a,b])=>[testBoard.devices.find(d=>d.name===a)?.id,testBoard.devices.find(d=>d.name===b)?.id]);
+   testBoard={...testBoard,cables:testBoard.cables.filter(c=>!cutPairs.some(([a,b])=>a&&b&&((c.a.device===a&&c.b.device===b)||(c.a.device===b&&c.b.device===a))))};
+  }
   const src=testBoard.devices.find(d=>d.name===v.from);
-  const dstDev=testBoard.devices.find(d=>d.name===v.to);
   if(!src)return {id:v.id,label:v.label,ok:false,detail:`Device ${v.from} is missing from the board.`};
+  if(v.kind==='stp-root'){
+   const wantPrio=Number(v.to)||24576;
+   const st=rt.stp(testBoard);
+   const rootFor10=st.rootBridge[10]??st.rootBridge[1];
+   const myPrio=src.net?.stpVlan?.['10']??src.net?.stp?.priority??32768;
+   const isRoot=rootFor10===src.id&&myPrio===wantPrio;
+   const curRootName=testBoard.devices.find(d=>d.id===rootFor10)?.name??rootFor10??'unknown';
+   return {id:v.id,label:v.label,ok:isRoot,detail:isRoot?`Confirmed: ${src.name} is elected Root Bridge for VLAN 10–99 (priority ${myPrio}).`:`Root Bridge for VLAN 10 is ${curRootName} (${src.name} priority is ${myPrio}, target ${wantPrio}).`};
+  }
+  if(v.kind==='ospf-nbrs'){
+   const minCount=Number(v.to)||2;
+   const nbrs=rt.ospfNeighbors(testBoard,src.id).filter(n=>/FULL/i.test(n.state));
+   const ok=nbrs.length>=minCount;
+   return {id:v.id,label:v.label,ok,detail:ok?`${src.name} has ${nbrs.length} FULL OSPF Area 0 neighbour(s): ${nbrs.map(n=>n.routerId).join(', ')}.`:`${src.name} has only ${nbrs.length}/${minCount} FULL OSPF neighbour(s) — check Area 0 networks, /30 links and router-IDs.`};
+  }
+  const dstDev=testBoard.devices.find(d=>d.name===v.to);
   const a=ask(testBoard,src.id,dstDev?dstDev.id:v.to);
   const ok=v.expect==='reach'?a.yes:!a.yes;
   return {id:v.id,label:v.label,ok,detail:a.say};

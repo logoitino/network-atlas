@@ -103,6 +103,7 @@ export function explainConfigLine(d:Device,rawLine:string,parentHeader=''):strin
  if(/^enable password\b/i.test(t))return 'Sets a password for entering privileged EXEC (#) mode.';
  if((m=t.match(/^username\s+(\S+)\s+privilege\s+(\d+)/i)))return `Creates local login account "${m[1]}" at privilege level ${m[2]}.`;
  if((m=t.match(/^(?:ip domain[- ]name|dns domain)\s+(\S+)/i)))return `Sets the DNS domain to ${m[1]} (required before generating SSH keys).`;
+ if((m=t.match(/^crypto key generate rsa modulus\s+(\d+)/i)))return `Generates a ${m[1]}-bit RSA host key so SSH v2 can actually accept encrypted logins.`;
  if(/^no ip domain[- ]lookup$/i.test(t))return 'Stops mistyped console commands from pausing while trying DNS lookups.';
  if((m=t.match(/^feature\s+(\S+)/i)))return `Turns on the NX-OS "${m[1]}" protocol module.`;
  if((m=t.match(/^spanning-tree mode\s+(\S+)/i)))return `Runs ${m[1].toUpperCase()} Spanning Tree to prevent switching loops with fast failover.`;
@@ -429,6 +430,19 @@ export function deviceCommandBook(d:Device,opts:{includeUnused?:boolean}={}):Dev
    tBlocks.push(tb);
   }
   buckets.set('tunnels',[...(buckets.get('tunnels')??[]),...tBlocks]);
+ }
+
+ // On Cisco IOS, `running-config` never prints RSA host keys, yet SSH v2 stays disabled until `crypto key generate rsa` runs.
+ // Emit it right after `ip domain name` when the target device enables SSH with an RSA key so pasting enables real SSH logins!
+ if(flavor==='ios'&&d.net?.rsaKeyBits&&(d.net.services?.ssh?.enabled||d.net.vty?.transport?.includes('ssh'))){
+  const idList=buckets.get('identity')??[];
+  if(!idList.some(b=>/^crypto key generate rsa/i.test(b[0]))){
+   const domIdx=idList.findIndex(b=>/^ip domain[- ]name\b/i.test(b[0]));
+   const keyBlk=[`crypto key generate rsa modulus ${d.net.rsaKeyBits}`];
+   const nextId=[...idList];
+   nextId.splice(domIdx>=0?domIdx+1:nextId.length,0,keyBlk);
+   buckets.set('identity',nextId);
+  }
  }
 
  const sections:CommandSection[]=[];
