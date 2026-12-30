@@ -10,6 +10,9 @@
 /* a switch that is off is still a switch */
 [data-look=dark] .srv-toggle input[role=switch]:not(:checked){background:#64757e}
 [data-look=dark] .srv-toggle input[role=switch]::after{background:#eef4f6}
+/* the strip that shows which side of a cabinet is its front, and its legend mark: dark on white cabinets, light on dark ones */
+[data-look=dark] .dc-front{fill:#dce6ea}
+[data-look=dark] .dc-legend i.k.front{background:#dce6ea}
 /* cabinet names are read over any overlay colour (heat, floor weight) */
 [data-look=dark] .dc-cablabel{paint-order:stroke;stroke:#1b262c;stroke-width:3px;stroke-linejoin:round}
 :where([data-look=dark]) :where(input,textarea)::placeholder{color:#a9bcc4}

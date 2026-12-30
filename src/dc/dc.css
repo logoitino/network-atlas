@@ -118,7 +118,7 @@
 .dc-chips span{font-size:11px;color:#566870}
 .dc-door{stroke-width:3}.dc-door.hot{stroke:#dc2626}.dc-door.cold{stroke:#2563eb}
 @media (max-width:1100px){.dc-side{width:300px}.dc-kpi b{font-size:17px}}
-i.k.cold{background:#dbeafe}i.k.hot{background:#fee2e2}i.k.front{background:#1f2937}i.k.fibre{background:#e8b400}i.k.ladder{background:#7a8794}i.k.trunk{background:#8e44ad}i.k.bus{background:#d0473b}i.k.pa{background:#2563eb}i.k.pb{background:#ea580c}
+i.k.cold{background:#dbeafe}i.k.hot{background:#fee2e2}i.k.front{background:#1f2937}i.k.fibre{background:#e8b400}i.k.ladder-rack{background:#7a8794}i.k.trunk{background:#8e44ad}i.k.bus{background:#d0473b}i.k.pa{background:#2563eb}i.k.pb{background:#ea580c}
 /* ── Monitor mode */
 .dc-crah.failed rect{fill:#fee2e2;stroke:#dc2626;stroke-dasharray:3 2}.dc-crah.failed text{fill:#b91c1c}
 .dcm-clock{position:absolute;left:10px;top:8px;z-index:2;display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.97);border:1px solid #e3e8ee;border-radius:10px;padding:4px 10px;box-shadow:0 4px 14px rgba(15,23,42,.06);max-width:calc(100% - 330px);flex-wrap:wrap}
