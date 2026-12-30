@@ -2,6 +2,22 @@
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
+## v80 — Multi-Brand Live Bootcamp Bench: Cisco CCNA, Arista ACE-A, Juniper JNCIA-Junos & HPE Aruba ACSA (Dec 29, 2026)
+
+Ian: "For Cisco bootcamps in networking ccna and ccnp, is it possible to have some sort of dynamic like that where all devices are in front of the users and each fundamental of networking is being taught they go step by step in configuring and learning the different aspects of the fundamentals in the bootcamp setting? And add don’t just limit it to Cisco but also if the user just wants a specific brand focus for their certification…"
+
+- **Live Bootcamp Bench (`Learn ▾ ▸ Live Bootcamp Bench — CCNA, Arista, Juniper, Aruba`):** puts ONE persistent 11-device enterprise rack (`ISP`, `R1/R2`, `CORE-SW1/2`, `ACC-SW1/2`, `SRV-1`, `PC-1/2/3`) live in front of the learner from Module 1 through the final module—layering each networking fundamental onto the same gear instead of wiping the board between exercises.
+- **4 Brand-Focused Associate Certification Tracks (`src/bootcamp/`):**
+  - **Cisco CCNA 200-301** (IOS-XE · HSRP · 10 modules: CLI/SSH → VLANs → 802.1Q Trunks → LACP → Rapid PVST+/PortFast/BPDU Guard → SVIs → HSRP + live failover → OSPF Area 0 → Edge WAN + NAT/PAT failover → Extended Guest ACL & NTP/Syslog)
+  - **Arista ACE-A** (Arista EOS · VRRP · 9 modules in real EOS syntax)
+  - **Juniper JNCIA-Junos** (Junos `set`/`commit` · VRRP · 9 modules in real Junos syntax)
+  - **HPE Aruba ACSA** (ArubaOS-CX · VRRP · 9 modules in real AOS-CX syntax)
+- **Bootcamp Instructor Panel (`BootcampPanel.tsx`) & Reload-Safe Progress (`board.bootcamp`):**
+  - **Learn & Build** (concept brief, why, key facts, Device #1 **By hand** + twin #2 **Load & tweak**, live check ticks, optional Apply device/module),
+  - **Commands** (full brand-native explained commands per device with Open CLI, Load & tweak, Run section & Copy),
+  - **Verify** (live end-to-end ping, `CORE-SW1`-off HSRP/VRRP failover, `R1`-off WAN failover, and Guest ACL block tests),
+  - **"Start at any module"** checkpointing (pre-configures earlier modules cleanly as baseline so learners can start at Module 1 or jump straight to HSRP/VRRP, OSPF, or ACLs), plus **Switch brand (`⇄`)** anytime.
+
 ## v79 — 4-Site Remote WAN Ring, Bidirectional SD-WAN Failover & Guide Load-and-Tweak (Dec 29, 2026)
 
 Release 2 of Ian’s real-world hands-on builds request ("let’s build an sdwan network or let’s build a ring for our 4 remote locations … load commands from an already configured switch and tweak it"):

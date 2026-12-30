@@ -214,6 +214,9 @@ export function explainConfigLine(d:Device,rawLine:string,parentHeader=''):strin
  if(/^exit$/i.test(t))return 'Returns up one configuration sub-mode level.';
  // Junos `set …`
  if((m=t.match(/^set system host-name\s+(\S+)/i)))return `Sets this Junos device's hostname to ${m[1]}.`;
+ if((m=t.match(/^set system domain-name\s+(\S+)/i)))return `Sets the Junos DNS domain name to ${m[1]}.`;
+ if(/^set system services ssh$/i.test(t))return 'Enables SSH v2 remote management on this Junos device.';
+ if((m=t.match(/^set system login user\s+(\S+)\s+class\s+(\S+)/i)))return `Creates local Junos login account "${m[1]}" with "${m[2]}" privileges.`;
  if((m=t.match(/^set interfaces\s+(\S+)\s+unit\s+\S+\s+family inet address\s+(\S+)/i)))return `Assigns IPv4 address ${m[2]} to Junos interface ${m[1]}.`;
  if((m=t.match(/^set interfaces\s+(\S+)\s+description\s+(.+)/i)))return `Labels Junos interface ${m[1]} with description ${m[2]}.`;
  if((m=t.match(/^set routing-options router-id\s+(\S+)/i)))return `Sets unique Junos routing router-ID ${m[1]}.`;
@@ -313,16 +316,20 @@ function buildFtdBook(d:Device):DeviceCommandBook{
 function iosBlockToScript(block:string[],flavor:Flavor):string[]{
  const head=block[0].trim();
  const out:string[]=[head];
- let inBgpVlan=false;
+ let inBgpVlan=false,inArubaVrrp=false;
  for(let i=1;i<block.length;i++){
   const cmd=block[i].trim();
   if(/^router bgp\b/i.test(head)&&flavor==='eos'){
    if(/^vlan\s+\d+$/i.test(cmd)){if(inBgpVlan)out.push('exit');inBgpVlan=true;out.push(` ${cmd}`);continue;}
    if(inBgpVlan&&!/^(rd |route-target |redistribute )/i.test(cmd)){out.push('exit');inBgpVlan=false;}
   }
+  if(/^interface vlan\b/i.test(head)&&flavor==='aruba'){
+   if(/^vrrp \d+ address-family ipv4$/i.test(cmd)){if(inArubaVrrp)out.push('exit');inArubaVrrp=true;out.push(` ${cmd}`);continue;}
+   if(inArubaVrrp&&!/^(address |priority |no preempt|preempt|timers |version |shutdown|no shutdown)/i.test(cmd)){out.push('exit');inArubaVrrp=false;}
+  }
   out.push(` ${cmd}`);
  }
- if(inBgpVlan)out.push('exit');
+ if(inBgpVlan||inArubaVrrp)out.push('exit');
  const last=out[out.length-1]?.trim().toLowerCase()??'';
  // Single-line sub-mode openers (e.g. `vrf instance MGMT` on EOS, `vrf context management` on NX-OS) still enter a sub-mode and need `exit`
  const opensSubMode=/^(vrf (instance|context|definition)|interface |router |vlan \d|ip access-list |ip dhcp pool |line |crypto (isakmp policy|ipsec (transform-set|profile))|management |ip sla \d)/i.test(head);

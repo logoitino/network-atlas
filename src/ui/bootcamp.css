@@ -1,0 +1,90 @@
+/* Multi-Brand Live Bootcamp Bench (v80): light Apple-polished lobby + right-docked instructor panel.
+   Uses unique `.bc-` prefix to prevent any collision with PlacePanel (`.plc-`), Plans (`.pl-`) or GuidePanel2 (`.g2-`). */
+.bc-lobby{padding:18px 22px 24px;color:#14232b;display:flex;flex-direction:column;gap:14px}
+.bc-lobby-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.bc-lobby-head h3{margin:0 0 4px;font-size:19px;font-weight:700;letter-spacing:-.01em}
+.bc-lobby-head p{margin:0;color:#4a5f69;font-size:13px;line-height:1.45;max-width:66ch}
+main.builder .bc-close{min-width:30px;min-height:30px;width:30px;height:30px;padding:0;border:1px solid #ccd7dd;border-radius:8px;background:#fff;color:#32454f;font-size:18px;line-height:1;cursor:pointer}
+main.builder .bc-close:hover{background:#eef4f6;color:#14232b}
+
+.bc-brand-bar{display:flex;flex-wrap:wrap;gap:6px}
+main.builder .bc-brand-pill{min-height:30px;padding:4px 12px;border-radius:999px;border:1px solid #c7d4da;background:#f5f8fa;color:#233741;font-size:12.5px;font-weight:600;cursor:pointer}
+main.builder .bc-brand-pill:hover{background:#e9f1f4;color:#14232b}
+main.builder .bc-brand-pill[aria-pressed="true"]{background:#0b6b4c;border-color:#0b6b4c;color:#fff}
+
+.bc-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px}
+.bc-card{display:flex;flex-direction:column;gap:9px;padding:15px 16px;border:1px solid #d5e0e5;border-radius:13px;background:#fff;box-shadow:0 2px 8px rgba(15,30,38,.05)}
+.bc-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.bc-brand-tag{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:#e6f4ee;color:#0b6b4c}
+.bc-os-tag{font-size:11px;color:#526670;font-weight:600}
+.bc-card h4{margin:0;font-size:15px;font-weight:700;color:#14232b}
+.bc-card-sum{margin:0;font-size:12.5px;line-height:1.45;color:#344953}
+.bc-card-hw{margin:0;font-size:11.5px;color:#556a75}
+.bc-mod-details{border:1px solid #e3ecef;border-radius:8px;background:#f8fbfc;padding:6px 10px;font-size:12px}
+.bc-mod-details summary{cursor:pointer;font-weight:600;color:#1d3540}
+.bc-mod-details ol{margin:6px 0 2px;padding-left:18px;display:flex;flex-direction:column;gap:3px;color:#354a54;font-size:11.5px}
+.bc-jump-row{display:flex;align-items:center;gap:6px;font-size:12px;color:#354a54}
+.bc-jump-row select{flex:1;min-width:0;min-height:28px;padding:2px 6px;border:1px solid #c5d3da;border-radius:7px;background:#fff;color:#14232b;font-size:12px}
+.bc-card-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto}
+main.builder .bc-btn{min-height:30px;padding:4px 11px;border-radius:8px;border:1px solid #b9c7ce;background:#f2f6f8;color:#14232b;font-size:12px;font-weight:600;cursor:pointer}
+main.builder .bc-btn:hover{background:#e4edf1;color:#14232b;border-color:#96aab4}
+main.builder .bc-btn.primary{background:#0b6b4c;border-color:#0b6b4c;color:#fff}
+main.builder .bc-btn.primary:hover{background:#09583e;border-color:#09583e;color:#fff}
+main.builder .bc-link{background:none;border:0;padding:2px 4px;color:#155a9c;font-size:12px;font-weight:600;cursor:pointer;text-decoration:underline}
+main.builder .bc-link:hover{color:#0e3d6b}
+
+/* Right-docked Live Bootcamp Panel: anchored inside .scene (strictly above .bottom-dock so it never covers the bottom CLI or Run lines!) */
+.bc-panel{position:absolute;top:10px;right:10px;bottom:10px;width:368px;max-width:calc(100% - 20px);z-index:34;display:flex;flex-direction:column;background:#fff;border:1px solid #cbd7dd;border-radius:14px;box-shadow:0 12px 32px rgba(15,30,38,.16);color:#14232b;overflow:hidden}
+.bc-panel.is-folded{bottom:auto;width:auto;max-width:calc(100vw - 24px);border-radius:999px;padding:0}
+main.builder .bc-unfold{display:inline-flex;align-items:center;gap:8px;min-height:34px;padding:4px 14px;border:0;border-radius:999px;background:#fff;color:#14232b;font-size:12.5px;font-weight:600;cursor:pointer}
+.bc-panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:11px 13px 8px;border-bottom:1px solid #e6eef2;background:#f8fbfc}
+.bc-kicker{font-size:11px;font-weight:700;color:#0b6b4c;text-transform:uppercase;letter-spacing:.03em}
+.bc-panel-head h3{margin:2px 0 0;font-size:14.5px;font-weight:700;line-height:1.25}
+.bc-head-acts{display:flex;align-items:center;gap:4px;flex:none}
+main.builder .bc-icon{min-width:26px;min-height:26px;width:26px;height:26px;padding:0;border:1px solid #d1dde2;border-radius:7px;background:#fff;color:#344953;font-size:14px;line-height:1;cursor:pointer}
+main.builder .bc-icon:hover{background:#edf4f6;color:#14232b}
+
+.bc-stepper{display:flex;gap:4px;padding:7px 12px 5px;overflow-x:auto;scrollbar-width:thin;border-bottom:1px solid #edf3f6;background:#fbfdfe;flex:0 0 auto}
+main.builder .bc-step-pill{flex:0 0 auto;min-width:28px;min-height:26px;padding:2px 8px;border-radius:999px;border:1px solid #cbd7dd;background:#fff;color:#354a54;font-size:11.5px;font-weight:600;cursor:pointer}
+main.builder .bc-step-pill.done{background:#e7f6ee;border-color:#98d3b5;color:#0b6b4c}
+main.builder .bc-step-pill[aria-current="step"]{background:#0b6b4c;border-color:#0b6b4c;color:#fff}
+
+.bc-tabs{display:flex;gap:3px;margin:8px 12px 0;padding:3px;background:#e8eef0;border-radius:9px;flex:0 0 auto}
+main.builder .bc-tabs button{flex:1;min-height:28px;padding:4px 4px;border:0;border-radius:7px;background:transparent!important;color:#34444c!important;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+main.builder .bc-tabs button[aria-selected="true"],main.builder .bc-tabs button[aria-selected="true"]:hover{background:#fff!important;color:#0b5f45!important;box-shadow:0 1px 2px rgba(20,35,43,.14)}
+
+.bc-body{flex:1 1 auto;overflow:auto;padding:10px 12px 14px;display:flex;flex-direction:column;gap:10px}
+.bc-concept{padding:10px 11px;border:1px solid #d9e7e2;border-radius:10px;background:#f2faf6;display:flex;flex-direction:column;gap:5px}
+.bc-concept h4{margin:0;font-size:13.5px;font-weight:700;color:#112730}
+.bc-concept p{margin:0;font-size:12px;line-height:1.45;color:#273c46}
+.bc-concept .bc-why{color:#0e533e;font-weight:500}
+.bc-facts{margin:2px 0 0;padding-left:16px;font-size:11.5px;line-height:1.4;color:#2a404a;display:flex;flex-direction:column;gap:2px}
+
+.bc-tasks-head{display:flex;justify-content:space-between;align-items:baseline;gap:6px;flex-wrap:wrap;font-size:12px}
+.bc-muted{color:#526670;font-size:11.5px}
+.bc-task-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.bc-task{padding:9px 10px;border:1px solid #d7e2e7;border-radius:10px;background:#fff;display:flex;flex-direction:column;gap:5px}
+.bc-task.done{border-color:#9bd6b8;background:#f6fcf9}
+.bc-task-top{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.bc-task-top strong{font-size:12.5px}
+.bc-badge{font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:999px;white-space:nowrap}
+.bc-badge.by-hand{background:#e7f1fb;color:#165491}
+.bc-badge.clone{background:#fff3dd;color:#7a4b00}
+.bc-task-say{margin:0;font-size:11.5px;line-height:1.4;color:#3d535e}
+.bc-checks{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11.5px;color:#526670}
+.bc-checks li.ok{color:#0b6b4c;font-weight:600}
+.bc-task-acts{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:2px}
+
+.bc-foot{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-top:4px;border-top:1px solid #eaf0f3}
+.bc-verify-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
+.bc-verify-card{padding:9px 10px;border:1px solid #d7e2e7;border-radius:10px;background:#fff;display:flex;flex-direction:column;gap:4px;font-size:12px}
+.bc-verify-card.ok{border-color:#93d2b1;background:#f3fbf7}
+.bc-verify-card.fail{border-color:#e8b5b5;background:#fdf6f6}
+.bc-verify-card strong{font-size:12.5px}
+.bc-verify-card p{margin:0;font-size:11.5px;color:#3d535e;line-height:1.4}
+
+@media (max-width:600px){
+ .bc-lobby{padding:12px 14px 18px}
+ .bc-grid{grid-template-columns:1fr}
+ .bc-panel{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:58vh}
+}
