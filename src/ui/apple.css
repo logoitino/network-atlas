@@ -10,7 +10,8 @@
  --spring:linear(0,.096 4.3%,.36 9.6%,.69 16.4%,.92 23.4%,1.04 30.6%,1.075 37.4%,1.06 45%,1.02 55%,.995 68%,1);--dur-spring:320ms;
  --spring-gentle:linear(0,.06 4%,.24 10%,.5 18%,.75 27%,.92 36%,1.01 46%,1.03 56%,1.01 70%,1);--dur-gentle:520ms;
  /* material */
- --mat-bg:rgba(255,255,255,.78);--mat-bg-strong:rgba(255,255,255,.9);--mat-blur:saturate(180%) blur(20px);--mat-border:rgba(15,30,38,.08);
+ /* pop-ups carry text: nearly opaque, so the map or a dimmed page behind them never mixes with the words (2026-12-29: were .78 and .9) */
+ --mat-bg:rgba(255,255,255,.95);--mat-bg-strong:rgba(255,255,255,.985);--mat-blur:saturate(180%) blur(20px);--mat-border:rgba(15,30,38,.08);
  --mat-shadow:0 1px 1px rgba(15,30,38,.04),0 8px 28px rgba(15,30,38,.12);
 }
 
@@ -28,6 +29,7 @@ main.builder.calm .insp-why:not(.all) .why-chips>.why-chip:nth-child(n+2):not([o
 main.builder .insp-why:not(:has(.why-chip:nth-child(2))) .why-more{display:none}
 main.builder .dock-inspector .inspector-bar .insp-sec{background:transparent!important;border-color:transparent!important;opacity:.85}
 main.builder .dock-inspector .inspector-bar .insp-sec:hover{opacity:1;background:rgba(255,255,255,.08)!important}
+main.builder .dock-inspector .inspector-bar :is(.insp-sec,.inspector-close):hover{color:#e3eef1}
 main.builder .insp-why .why-more{min-height:var(--atlas-btn-xs,24px);padding:0 var(--sp-2);border:0;background:transparent;color:#a9c0c7;font-size:var(--t-meta);cursor:pointer}
 main.builder:not(.calm) .insp-why .why-more{display:none}
 

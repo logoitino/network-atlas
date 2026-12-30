@@ -1,5 +1,5 @@
 /* Path Inspector — light, clean, constant-size labels. Scoped under .pi so the app's dark globals do not leak in. */
-.pi{--pi-ink:#0f172a;--pi-muted:#64748b;--pi-line:#e2e8f0;--pi-soft:#f8fafc;--pi-pass:#16a34a;--pi-warn:#d97706;--pi-fail:#dc2626;--pi-accent:#2563eb;
+.pi{--pi-ink:#0f172a;--pi-muted:#53627a;--pi-line:#e2e8f0;--pi-soft:#f8fafc;--pi-pass:#15803d;--pi-warn:#b45309;--pi-fail:#dc2626;--pi-accent:#2563eb;
  color-scheme:light;color:var(--pi-ink);background:#fff;font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column;height:100%;min-height:0;border-left:1px solid var(--pi-line);box-shadow:-8px 0 24px rgba(15,23,42,.06)}
 .pi *{box-sizing:border-box}
 .pi h2{font-size:16px;font-weight:650;letter-spacing:-.01em;margin:0}
@@ -9,7 +9,7 @@
 .pi .pi-sub{font-weight:450;color:var(--pi-muted);margin-left:4px}
 .pi button{min-height:28px;font:inherit;font-size:12px;border:1px solid var(--pi-line);border-radius:6px;background:#fff;color:var(--pi-ink);padding:3px 10px;cursor:pointer}
 .pi button:hover:not([disabled]){background:#f1f5f9}
-.pi button:disabled{opacity:.5;cursor:not-allowed}
+.pi button:disabled{opacity:.72;cursor:not-allowed}
 .pi button:focus-visible,.pi select:focus-visible,.pi input:focus-visible{outline:2px solid var(--pi-accent);outline-offset:1px}
 .pi select,.pi input{font:inherit;font-size:13px;color:var(--pi-ink);background:#fff;border:1px solid #cbd5e1;border-radius:6px;padding:5px 8px;min-height:32px}
 .pi-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:14px 16px 10px;border-bottom:1px solid var(--pi-line)}

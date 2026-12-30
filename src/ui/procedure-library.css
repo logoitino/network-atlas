@@ -1,6 +1,6 @@
 .proc-lib{--panel:#fff;--panel-2:#f3f5f9;--ink:#0f172a;--line:#d6dbe3;--muted:#5b6475;display:flex;flex-direction:column;gap:8px;padding:12px 14px;font-size:13px;color:var(--ink);background:var(--panel)}
 /* Self-contained light palette: host themes (dark inspector, dark buttons) must never leak in and make text dark-on-dark. */
-.proc-lib button{color:var(--ink);font:inherit}.proc-lib .proc-search{background:#fff;color:var(--ink)}.proc-lib .proc-search::placeholder{color:#8a93a3}
+.proc-lib button{color:var(--ink);font:inherit}.proc-lib .proc-search{background:#fff;color:var(--ink)}.proc-lib .proc-search::placeholder{color:#566870}
 .proc-head{display:flex;align-items:center;justify-content:space-between}
 .proc-head h4{margin:0;font-size:15px}
 .proc-close{border:none;background:none;font-size:18px;cursor:pointer;color:inherit}

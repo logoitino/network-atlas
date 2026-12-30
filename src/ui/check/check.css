@@ -5,7 +5,7 @@
 .ck-head{display:flex;align-items:center;gap:8px}.ck-head strong{font-size:var(--fs-lg,15px)}.ck-spacer{flex:1}
 .ck-head button{min-height:28px;padding:0 10px}.ck-x{min-width:28px;border:0!important;background:none!important;font-size:16px}
 .ck-score{font-size:var(--fs-xs,11px);font-weight:650;border-radius:999px;padding:1px 8px}.ck-score.bad{background:#fee2e2;color:#991b1b}.ck-score.ok{background:#dcfce7;color:#14532d}
-.ck-sub{margin:0;color:#5b6b73}.ck-link{border:0;background:none;color:#1d4ed8;padding:0;cursor:pointer;font:inherit;text-decoration:underline}
+.ck-sub{margin:0;color:#4a5a63}.ck-link{border:0;background:none;color:#1d4ed8;padding:0;cursor:pointer;font:inherit;text-decoration:underline}
 .ck-list{margin:0;padding:0;list-style:none;display:grid;gap:4px}
 .ck-ok{display:flex;gap:8px;align-items:center;color:#33454d;padding:3px 4px}
 .ck-dot{flex:0 0 18px;height:18px;border-radius:999px;display:grid;place-items:center;background:#dcfce7;color:#14532d;font-size:11px;font-weight:700}.ck-dot.bad{background:#fee2e2;color:#b91c1c}

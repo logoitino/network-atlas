@@ -11,7 +11,7 @@
 .career-node.locked .career-dot svg{fill:none;stroke-width:1.8}
 .career-node.current .career-dot{border-color:#2563eb;color:#2563eb;box-shadow:0 0 0 4px rgba(37,99,235,.15)}
 .career-node.complete .career-dot{background:#16a34a;border-color:#16a34a;color:#fff}
-.career-node.locked .career-node-text{opacity:.6}
+.career-node.locked .career-node-text{opacity:1}
 .career-node-text{display:flex;flex-direction:column}
 .career-node-text small{color:var(--muted,#6b7280)}
 .career-card{margin:6px 0 4px 44px;padding:12px;border:1px solid var(--line,#d6dbe3);border-radius:12px;background:var(--panel,#fff);display:flex;flex-direction:column;gap:8px}
@@ -46,5 +46,5 @@
 .career-complete header{display:flex;align-items:center;gap:8px}.career-complete header h4{flex:1;margin:0}.career-complete svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7}
 .career-next .primary{margin-left:8px}
 /* v39 (B-10): honest disabled states; on first run the "Start Home" card is the one primary call to action */
-.career-drill button:disabled,.career-quiz button:disabled{opacity:.45;cursor:not-allowed;background:#eef2f4!important;color:#5b6b73!important;border-color:#d5dde1!important}
+.career-drill button:disabled,.career-quiz button:disabled{opacity:.85;cursor:not-allowed;background:#eef2f4!important;color:#5b6b73!important;border-color:#d5dde1!important}
 .career-newbie ~ * .career-card-head button.primary,.career-newbie ~ .career-card .career-card-head button.primary{background:#fff!important;color:#14532d!important;border:1px solid #9ac9ad!important}

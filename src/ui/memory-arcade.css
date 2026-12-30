@@ -1,9 +1,11 @@
 /* Memory Arcade (#arcade) — calm, tactile Apple-grade learning & recall workspace.
    All explicit pixel font sizes stay strictly on the 6-step scale (11/12/13/15/18/22px);
    buttons use 28/32/34px heights and 7px/999px radii. */
-.mem-arcade{max-width:1360px;margin:0 auto;padding:18px 20px 44px;color:#14232b;font:400 13px/1.45 system-ui,-apple-system,sans-serif;box-sizing:border-box}
+.mem-arcade{max-width:1360px;margin:0 auto;padding:18px 20px 44px;color:#14232b;font:400 13px/1.45 system-ui,-apple-system,sans-serif;box-sizing:border-box;
+ /* a light page like the other learning screens: words that stand outside a card were dark on the app's dark root */
+ min-height:calc(100dvh - 40px);background:#f4f7f9;box-shadow:0 0 0 100vmax #f4f7f9;clip-path:inset(0 -100vmax)}
 .mem-arcade :is(button,input,select):focus-visible{outline:2px solid #2563eb;outline-offset:2px}
-.mem-arcade button:disabled{opacity:.45;cursor:not-allowed}
+.mem-arcade button:disabled{opacity:.72;cursor:not-allowed}
 .ma-hero{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:18px 20px;border-radius:14px;background:linear-gradient(135deg,#f3faf7 0%,#eef5f8 100%);border:1px solid #cde0da;margin-bottom:14px}
 .ma-hero-copy{max-width:680px}
 .ma-kicker{display:inline-block;font:600 11px/1.2 system-ui;letter-spacing:.06em;color:#0f6e50;margin-bottom:4px}

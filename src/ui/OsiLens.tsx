@@ -1,3 +1,4 @@
+import {readableInk} from './readableInk.ts';
 import {useMemo,useState} from 'react';
 import type {Board} from '../board';
 import {osiView} from '../net/engine';
@@ -26,7 +27,7 @@ export function OsiLens({board,initialFrom,initialTo,onHighlight,onClose}:{board
   </div>
   <div className="osi-body">
    {err&&<p className="lg-detail">{err}</p>}
-   {view&&!err&&(view as {layers:{n:number;name:string;summary:string;hops:{device:string;detail:string}[]}[]}).layers.slice().sort((a,b)=>b.n-a.n).map(l=><div key={l.n} className={`osi-row${open===l.n?' open':''}`} style={{['--lc' as string]:LAYER_COL[l.n]}}>
+   {view&&!err&&(view as {layers:{n:number;name:string;summary:string;hops:{device:string;detail:string}[]}[]}).layers.slice().sort((a,b)=>b.n-a.n).map(l=><div key={l.n} className={`osi-row${open===l.n?' open':''}`} style={{['--lc' as string]:readableInk(LAYER_COL[l.n])}}>
     <button className="osi-head" onClick={()=>setOpen(open===l.n?0:l.n)} aria-expanded={open===l.n}><span className="osi-n">L{l.n}</span><span className="osi-name">{l.name}</span><span className="osi-sum">{l.summary}</span></button>
     {open===l.n&&<ol className="osi-hops">{l.hops.map((h,i)=><li key={i} onClick={()=>onHighlight(h.device)}><b>{name(h.device)}</b> — {h.detail}</li>)}</ol>}
    </div>)}

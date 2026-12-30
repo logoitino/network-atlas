@@ -23,12 +23,12 @@
 .g2-body{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column}
 .g2-phases{padding:6px 8px;border-bottom:1px solid #eef2f4}
 .g2-phase-head{display:flex;align-items:center;gap:6px;width:100%;min-height:30px;padding:2px 6px;border:0;border-radius:6px;background:none;font:650 12.5px system-ui,sans-serif;color:#22343c;text-align:left}
-.g2-phase-head small{margin-left:auto;color:#6b7c84;font-weight:500}
+.g2-phase-head small{margin-left:auto;color:#566870;font-weight:500}
 .g2-phase-head:hover{background:#f3f7f8}
 .g2-phase.done > .g2-phase-head{color:#0e5e47}
 .g2-phases ol{list-style:none;margin:0 0 4px;padding:0 0 0 18px}
 .g2-step{display:flex;align-items:center;gap:6px;width:100%;min-height:26px;padding:2px 6px;border:0;border-radius:6px;background:none;font:500 12.5px system-ui,sans-serif;color:#33454d;text-align:left}
-.g2-step:hover{background:#f3f7f8}.g2-step.on{background:#e6f5ee;color:#0e3d2e;font-weight:650}.g2-step.done{color:#6b7c84}
+.g2-step:hover{background:#f3f7f8}.g2-step.on{background:#e6f5ee;color:#0e3d2e;font-weight:650}.g2-step.done{color:#566870}
 .g2-check{flex:0 0 16px;height:16px;display:grid;place-items:center;border:1.5px solid #b6c4cb;border-radius:50%;font-size:10px;color:#fff}
 .g2-step.done .g2-check,.g2-phase.done > .g2-phase-head .g2-check{background:#0e7a5b;border-color:#0e7a5b}
 .g2-real{margin-left:auto;font:600 10.5px system-ui,sans-serif;font-style:normal;color:#5b6b73;background:#eef1f3;border-radius:999px;padding:1px 7px}
@@ -76,7 +76,7 @@
 .g2-kicker{font:700 10px system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#0e7a5b}
 .g2-foot{display:flex;align-items:center;gap:8px}.g2-foot span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .g2-foot .g2-rest{flex:0 0 auto;min-height:28px;padding:2px 10px;border:1px solid #9cc0e8;border-radius:7px;background:#f3f8ff;color:#1d4fa8;font:600 12px system-ui,sans-serif}
-.g2-walk button:disabled{opacity:.4;cursor:default}
+.g2-walk button:disabled{opacity:.72;cursor:default}
 .guide2 .g2-card{align-content:start}
 .guide2 :is(.g2-actions,.g2-cli-head,.g2-foot,.g2-popquiz-acts) button:not(.primary):not(.g2-rest){background:#fff;color:#14232b;border:1px solid #c9d5db}
 .guide2 :is(.g2-phase-head,.g2-step,.g2-icon,.g2-rail,.g2-mode button,.g2-menu button){border:0;background:none;color:inherit}

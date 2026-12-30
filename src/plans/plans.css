@@ -3,11 +3,11 @@
 .plans{position:absolute;inset:0;display:grid;grid-template-columns:220px minmax(0,1fr) 340px;grid-template-rows:auto minmax(0,1fr);color:#14232b;font:13px/1.4 system-ui,sans-serif;outline:none}
 .pl-bar{grid-column:1/-1;display:flex;align-items:flex-end;gap:10px;padding:6px 10px;background:#fff;border-bottom:1px solid #d6dfe4;overflow-x:auto;scrollbar-width:thin}
 .pl-group{display:inline-flex;align-items:center;gap:2px;flex:none;position:relative;padding-top:12px}
-.pl-group small{position:absolute;top:-1px;left:2px;font:600 9.5px system-ui;letter-spacing:.04em;text-transform:uppercase;color:#6b7c84}
+.pl-group small{position:absolute;top:-1px;left:2px;font:600 9.5px system-ui;letter-spacing:.04em;text-transform:uppercase;color:#566870}
 .pl-bar button,.pl-sheets button,.pl-side button,.pl-ask button,.pl-built button,.pl-csv button{min-height:30px;padding:0 10px;border:1px solid #c9d5db;border-radius:7px;background:#fff;color:#14232b;font:500 12.5px system-ui;cursor:pointer;white-space:nowrap}
 .pl-bar button[aria-pressed=true]{background:#e6f5ee;border-color:#0e7a5b;color:#0e3d2e;font-weight:650}
 .plans button.primary{background:#0e7a5b;border-color:#0e7a5b;color:#fff;font-weight:650}
-.plans button:disabled{opacity:.5;cursor:default}
+.plans button:disabled{opacity:.72;cursor:default}
 .plans button:focus-visible,.plans input:focus-visible,.plans select:focus-visible,.plans textarea:focus-visible{outline:2px solid #1d6fd6;outline-offset:1px}
 .pl-opt{display:inline-flex;align-items:center;gap:4px;font:600 11.5px system-ui;color:#33454d;flex:none}
 .plans select,.plans input,.plans textarea{min-height:28px;border:1px solid #c9d5db;border-radius:6px;background:#fff;color:#14232b;font:13px system-ui;padding:0 6px;box-sizing:border-box}

@@ -1,0 +1,201 @@
+"""Is all text readable? Opens every screen, menu and pop-up and measures each piece of visible text against what is really behind it.
+Report of 2026-12-29 (#network-atlas-feedback): the lesson names in the learning path were near-white on white. The app's base button is
+light-on-dark, so a light panel that clears a button's background without setting a text colour makes it unreadable.
+
+Limits: 4.5:1 for text (3:1 when large or bold large), 3:1 for controls that cannot be used right now. Checked at rest and with the pointer
+on it. Usage: python3 tests/readable-text.py [screenshot-dir]  ·  ATLAS_READ=desktop|phone runs one size, ATLAS_ONLY=<text> matching states."""
+import json, os, sys, time
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _legacy import launch, URL
+from playwright.sync_api import sync_playwright
+
+SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+ONLY = os.environ.get('ATLAS_ONLY', '')
+
+AUDIT = r"""(hover)=>{
+ const P=c=>{const m=c.match(/[\d.]+(?:e-?\d+)?/g);if(!m)return[0,0,0,0];let v=m.map(Number);if(/^color\(srgb/.test(c))v=[v[0]*255,v[1]*255,v[2]*255,v[3]??1];return[v[0],v[1],v[2],v[3]??1];};
+ const over=(a,b)=>{const k=a[3]+b[3]*(1-a[3]);if(!k)return[0,0,0,0];return[0,1,2].map(i=>(a[i]*a[3]+b[i]*b[3]*(1-a[3]))/k).concat(k);};
+ const L=c=>{const f=c.slice(0,3).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;});return .2126*f[0]+.7152*f[1]+.0722*f[2];};
+ const R=(a,b)=>{const x=L(a),y=L(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
+ const opa=e=>{let o=1;for(let x=e;x;x=x.parentElement)o*=+getComputedStyle(x).opacity;return o;};
+ if(!window.__still){window.__still=1;document.head.appendChild(Object.assign(document.createElement('style'),{textContent:'*,*::before,*::after{transition:none!important}'}));}
+ // every way :hover can look, without moving the pointer
+ if(hover&&!window.__fh){window.__fh=1;for(const s of [...document.styleSheets]){let rs;try{rs=s.cssRules}catch{continue}const walk=(o)=>{const r=o.cssRules;for(let i=r.length-1;i>=0;i--){if(r[i].cssRules&&!r[i].selectorText){walk(r[i]);continue;}if(r[i].selectorText?.includes(':hover'))try{o.insertRule(r[i].cssText.replaceAll(':hover','.fh'),i+1)}catch{}}};walk(s);}}
+ const ctl='button,a,summary,[role=button],[role=option],[role=menuitem],[role=tab],tr,li';
+ document.querySelectorAll('.fh').forEach(e=>e.classList.remove('fh'));if(hover)document.querySelectorAll(ctl).forEach(e=>e.classList.add('fh'));
+ const back=(x,y,el)=>{ // paint from the back: everything under this point, then up to the text's own element
+  const st=document.elementsFromPoint(x,y);if(!st.some(e=>e===el||el.contains(e))&&getComputedStyle(el).pointerEvents!=='none')return null; // scrolled or cut out of view
+  if(!st.length)return null;
+  for(let x=el,at=0;x&&x!==document.body;x=x.parentElement){const i=st.indexOf(x);if(i<0)st.splice(at++,0,x);else at=i+1;} // elements that ignore the pointer still paint
+  const top=st[0];if(!(top===el||el.contains(top)||top.contains(el)))return null; // covered by something else
+  let bg=[255,255,255,1],soft=false;const root=getComputedStyle(document.documentElement).backgroundColor,body=getComputedStyle(document.body).backgroundColor;bg=over(P(body),over(P(root),bg));
+  for(const e of st.slice().reverse()){if(e===document.documentElement||e===document.body)continue;const s=getComputedStyle(e);
+   if(/^(CANVAS|IMG|VIDEO)$/i.test(e.tagName)){soft=true;continue;}
+   let c;if(e instanceof SVGElement&&!(e instanceof SVGSVGElement)){if(/^(text|tspan|g|a)$/i.test(e.tagName))continue;if(/^line$/i.test(e.tagName))continue;if(/image/i.test(e.tagName)){soft=true;continue;}if(s.fill.startsWith('url')){soft=true;continue;}c=P(s.fill);c[3]*=+s.fillOpacity;}
+   else{c=P(s.backgroundColor);if(s.backgroundImage!=='none'){const g=s.backgroundImage.match(/rgba?\([^)]*\)|color\([^)]*\)/g);if(g&&!/url\(/.test(s.backgroundImage)){if(e===el||e.contains(el)||el.contains(e)){const m=g.map(P);const a=m.reduce((q,v)=>q+v[3],0)/m.length;if(a>.5)c=over([0,1,2].map(k=>m.reduce((q,v)=>q+v[k],0)/m.length).concat(a),c);}}else soft=true;}}
+   c[3]*=opa(e);bg=over(c,bg);if(e===el)break;}
+  return{bg,soft};};
+ const sel=e=>{const n=x=>x.tagName.toLowerCase()+(typeof x.className==='string'?x.className:x.className?.baseVal??'').trim().split(/\s+/).filter(c=>c&&c!=='fh').map(c=>'.'+c).join('');const a=[];for(let x=e;x&&x!==document.body&&a.length<4;x=x.parentElement)a.unshift(n(x));return a.join(' > ');};
+ const out=[],check=(el,text,r,fg0,cs)=>{
+  if(r.width<2||r.height<4||r.right<0||r.bottom<0||r.left>innerWidth||r.top>innerHeight)return;
+  let b=null;for(const [fx,fy] of [[.5,.5],[.15,.5],[.85,.5]]){const x=Math.min(innerWidth-1,Math.max(0,r.left+r.width*fx)),y=Math.min(innerHeight-1,Math.max(0,r.top+r.height*fy));b=back(x,y,el);if(b)break;}
+  if(!b)return;const o=opa(el);if(o<.05)return;const svg=el instanceof SVGElement;if(svg&&r.height<9)return; // print on a drawing of the hardware
+  if(svg&&/stroke/.test(cs.paintOrder)&&parseFloat(cs.strokeWidth)>=2&&cs.stroke!=='none')b.bg=over(P(cs.stroke),b.bg);const fg=over([fg0[0],fg0[1],fg0[2],fg0[3]*o],b.bg),ratio=R(fg,b.bg),size=parseFloat(cs.fontSize),bold=+cs.fontWeight>=700;
+  const off=!!el.closest(':disabled,[aria-disabled=true]'),need=off||size>=24||(size>=18.66&&bold)?3:4.5;
+  if(ratio<need)out.push({ratio:+ratio.toFixed(2),need,text:text.slice(0,60),sel:sel(el),fg:fg.slice(0,3).map(Math.round).join(),bg:b.bg.slice(0,3).map(Math.round).join(),size,off,soft:b.soft,hover:!!hover});};
+ const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);let n,count=0;
+ while(n=w.nextNode()){const t=n.data.trim(),el=n.parentElement;if(!t||!el||/^(SCRIPT|STYLE|TITLE|DESC|OPTION|NOSCRIPT)$/i.test(el.tagName))continue;if(hover&&!el.closest(ctl))continue;const cs=getComputedStyle(el);if(cs.visibility!=='visible'||cs.display==='none')continue;
+  if(!/[\p{L}\p{N}]/u.test(t))continue; // arrows and bullets are decoration next to words
+  const g=document.createRange();g.selectNodeContents(n);const r=[...g.getClientRects()].find(q=>q.width>1)??g.getBoundingClientRect();count++;
+  check(el,t,r,P(el instanceof SVGElement?cs.fill:cs.color),cs);}
+ if(!hover)for(const e of document.querySelectorAll('input,textarea,select')){const r=e.getBoundingClientRect(),cs=getComputedStyle(e);if(cs.visibility!=='visible'||/checkbox|radio|range|color|file/.test(e.type))continue;
+  if(e.tagName==='SELECT'){check(e,'select: '+(e.selectedOptions[0]?.text??''),r,P(cs.color),cs);continue;}
+  if(e.value)check(e,'value: '+e.value,r,P(cs.color),cs);else if(e.placeholder)check(e,'placeholder: '+e.placeholder,r,P(getComputedStyle(e,'::placeholder').color),cs);}
+ document.querySelectorAll('.fh').forEach(e=>e.classList.remove('fh'));
+ return{count,out};}"""
+
+SCREENS = ['start', 'network', 'datacenter', 'world', 'plans', 'studio', 'studio/plan', 'studio/design', 'studio/materials', 'studio/build', 'studio/execute', 'studio/handover', 'exams', 'exercises', 'guided', 'arcade', 'optics', 'career',
+           'network/path', 'network/protolab', 'network/academy', 'network/handbook', 'network/drills', 'network/coach', 'network/ccna']
+SKIP = ('Import', 'Export', 'Atlas project', 'Save', 'Open project', 'Print')   # file pickers and downloads
+CAMPUS, POD = 'Campus core / access', 'OCP 4-plane Clos pod'
+
+class Crawl:
+    def __init__(s, browser, tag, w, h):
+        s.tag, s.b, s.size, s.found, s.n, s.skipped = tag, browser, {'width': w, 'height': h}, {}, [0, 0], []
+        s.ctx = s.pg = None
+    def fresh(s, hash_, store=None):
+        if s.ctx: s.ctx.close()
+        s.ctx = s.b.new_context(viewport=s.size, reduced_motion='reduce'); s.pg = pg = s.ctx.new_page(); pg.set_default_timeout(15000); pg.on('dialog', lambda d: d.dismiss())
+        s.errors = []; pg.on('pageerror', lambda e: s.errors.append(str(e)))
+        if store: pg.add_init_script("if(!sessionStorage.q){sessionStorage.q=1;for(const [k,v] of Object.entries(%s))localStorage.setItem(k,v)}" % store)
+        pg.goto(URL + '#' + hash_, timeout=60000); pg.wait_for_function("()=>document.querySelector('#root')?.childElementCount>0", timeout=60000); pg.wait_for_timeout(600)
+        return pg
+    def audit(s, name):
+        s.n[0] += 1; new = 0
+        for hover in (False, True):
+            r = s.pg.evaluate(AUDIT, hover); s.n[1] += r['count']
+            for x in r['out']:
+                k = '|'.join(map(str, (x['sel'], x['fg'], x['bg'], x['hover'], x['off'])))
+                if k not in s.found: s.found[k] = {**x, 'where': f'{s.tag}: {name}'}; new += 1
+        if new and SHOTS: SHOTS.mkdir(parents=True, exist_ok=True); s.pg.screenshot(path=str(SHOTS / (f'{s.tag}-{name}'.replace('/', '_').replace(' ', '-')[:90] + '.png')))
+    def deep(s, name):
+        """This state, then every folded section open, and scrolled to the end."""
+        pg = s.pg; pg.wait_for_timeout(350); s.audit(name)
+        if pg.evaluate("()=>{const d=[...document.querySelectorAll('details:not([open])')];d.forEach(e=>e.open=true);return d.length}"): pg.wait_for_timeout(120); s.audit(name + ' unfolded')
+        for i in range(1, 9):
+            if not pg.evaluate("""i=>{let m=false;for(const e of document.querySelectorAll('*'))if(e.scrollHeight>e.clientHeight+30&&e.clientHeight>120&&/auto|scroll/.test(getComputedStyle(e).overflowY)){const y=e.scrollTop;e.scrollTop=i*e.clientHeight*.9;if(e.scrollTop!==y)m=true;}const y=scrollY;scrollTo(0,i*innerHeight*.9);return m||scrollY!==y}""", i): break
+            pg.wait_for_timeout(60); s.audit(name + ' scrolled')
+        pg.evaluate("()=>{scrollTo(0,0);for(const e of document.querySelectorAll('*'))if(e.scrollTop)e.scrollTop=0}")
+    def tabs(s, name, within=''):
+        q = (within + ' [role=tab]:visible').strip()
+        for i in range(min(s.pg.locator(q).count(), 24)):
+            try: t = s.pg.locator(q).nth(i); lab = (t.inner_text() or t.get_attribute('aria-label') or str(i)).strip()[:24].replace('\n', ' '); t.click(timeout=1500)
+            except Exception: continue
+            s.deep(f'{name} › {lab}')
+    # ---- builder menus
+    def top(s, t): s.pg.get_by_role('menubar', name='Builder menu').get_by_role('menuitem', name=t, exact=True).click(); s.pg.wait_for_timeout(150)
+    def items(s): return s.pg.locator('.menu-list').last.locator(':scope > li > button')
+    def load(s, lab):
+        s.top('File'); s.pg.locator('.menu-list').last.get_by_role('menuitem', name='Load lab', exact=True).click(); s.pg.wait_for_timeout(200); s.pg.locator('.menu-list').last.get_by_role('menuitem', name=lab, exact=True).click(); s.pg.wait_for_timeout(900)
+    def store(s): return s.pg.evaluate("()=>JSON.stringify({...localStorage})")
+    def spot(s, name):
+        """A point on the device that is not a port or covered by a panel."""
+        s.pg.wait_for_function("()=>!document.querySelector('.builder-diagram.cam-live')", timeout=8000)
+        for _ in range(12):
+          p = s.pg.evaluate("""n=>{const g=document.querySelector(`[aria-label="Select ${n}"]`);if(!g)return null;const r=g.getBoundingClientRect();for(let y=r.top+3;y<r.bottom;y+=4)for(let x=r.left+3;x<r.right;x+=5){const e=document.elementFromPoint(x,y);if(e&&g.contains(e)&&!e.closest('[data-port]'))return[x,y];}return null}""", name)
+          if p: break
+          s.pg.wait_for_timeout(400)
+        assert p, f'{name} is not on the map'
+        return p
+    def pick(s, name, button='left'): s.pg.mouse.click(*s.spot(name), button=button); s.pg.wait_for_timeout(350)
+
+    def run(s, job, boards):
+        kind, a = job[0], job[1:]; campus, pod = boards
+        if kind == 'screen': s.fresh(a[0], a[1] and boards[a[2]]); n = f'screen {a[0]}' + (f' with {a[1]}' if a[1] else ''); s.deep(n); s.tabs(n, '.learn-host-wrap' if a[0].startswith('network/') and s.pg.locator('.learn-host-wrap [role=tab]').count() else '')
+        elif kind == 'menu':
+            t, i = a; s.fresh('network', campus)
+            if s.tag == 'desktop': s.pick('core-1')
+            s.top(t)
+            if i < 0: s.audit(f'menu {t}'); return
+            it = s.items().nth(i); label = it.inner_text().split('\n')[0].strip(); n = f'menu {t} › {label}'
+            if it.is_disabled() or label.startswith(SKIP): return
+            it.click(); s.pg.wait_for_timeout(300)
+            if s.pg.locator('.menu-list').count() > 1:
+                s.audit(n); subs = s.items().count()
+                if t in ('File', 'Insert') or label in ('Load lab', 'Build a real place', 'Colour cables by', '3D cables', 'Workspace', 'Device', 'Cable'): return
+                for j in range(min(subs, 12)):
+                    s.fresh('network', campus)
+                    s.pick('core-1'); s.top(t); s.items().nth(i).click(); s.pg.wait_for_timeout(200); it = s.items().nth(j)
+                    if it.is_disabled(): continue
+                    m = it.inner_text().split('\n')[0]; it.click(); s.audit(f'{n} › {m}') if s.pg.locator('.menu-list').count() > 2 else s.deep(f'{n} › {m}')
+                return
+            s.deep(n); s.tabs(n)
+        elif kind == 'learn-menu':
+            s.fresh('network', campus); s.pg.get_by_role('button', name='Learn ▾', exact=True).click(); s.pg.wait_for_timeout(200); s.audit('Learn ▾')
+            for x in ('Procedures library', 'Real-world builds'):
+                s.fresh('network', campus); s.pg.get_by_role('button', name='Learn ▾', exact=True).click(); s.pg.locator('.learn-pop button', has_text=x).first.click(); s.deep('Learn ▾ › ' + x)
+        elif kind == 'device':
+            s.fresh('network', boards[a[1]]); s.pick(a[0]); s.deep('device ' + a[0])
+            b = s.pg.get_by_role('button', name='Show tools', exact=True)
+            if b.count(): b.click(); s.deep(f'device {a[0]}, tools shown')
+            s.tabs(f'device {a[0]}')
+        elif kind == 'context':
+            s.fresh('network', campus); s.pick('core-1', 'right'); s.audit('right-click core-1')
+            for i in range(s.items().count() if s.pg.locator('.menu-list').count() else s.pg.locator('.context-menu button').count()):
+                try:
+                    s.fresh('network', campus); s.pick('core-1', 'right'); b = s.pg.locator('.context-menu button:visible').nth(i); m = b.inner_text().split('\n')[0]
+                    if b.is_disabled() or m.startswith('Delete'): continue
+                    b.click(); s.deep('right-click core-1 › ' + m)
+                except Exception as e: s.skipped.append(f'right-click {i}: ' + str(e).split('\n')[0][:80])
+        elif kind == 'lesson':
+            s.fresh('network/path'); s.pg.evaluate("()=>document.querySelectorAll('.lpath-stages details').forEach(d=>d.open=true)"); s.pg.locator('.lpath-stages ul button', has_text=a[0]).first.click(); s.pg.wait_for_timeout(600); s.deep('lesson ' + a[0]); s.tabs('lesson ' + a[0], '.guide-panel2')
+        elif kind == 'exam':
+            s.fresh('exams'); pg = s.pg; pg.locator('.exam-track-card', has_text=a[0]).first.click(); pg.locator('.exam-start-btn').click(); pg.wait_for_timeout(300)
+            for q in range(6):
+                s.deep(f'exam {a[0]} question')
+                if pg.locator('.exam-choice').count():
+                    for k in range(2 if 'Choose' in pg.locator('.exam-badge').first.inner_text() else 1): pg.locator('.exam-choice').nth(k).click()
+                    pg.get_by_role('button', name='Check answer', exact=True).click()
+                else: pg.get_by_role('button', name='I don’t know — show me the answer').click()
+                s.deep(f'exam {a[0]} answer'); pg.get_by_role('button', name='Next question ▸').click()
+            pg.get_by_role('button', name='Finish & Score', exact=True).click(); s.deep(f'exam {a[0]} report')
+
+def work(arg):
+    job, tag, w, h, boards = arg; name = f'{tag} {" ".join(map(str, job))}'
+    with sync_playwright() as p:
+        b = launch(p); c = Crawl(b, tag, w, h); err = ''
+        try: c.run(job, boards)
+        except Exception as e: err = str(e).split('\n')[0][:140]
+        b.close()
+    return name, c.found, c.n, c.skipped + ([err] if err else []), getattr(c, 'errors', [])
+
+def main():
+    t0 = time.time(); sizes = [s for s in (('desktop', 1440, 900), ('phone', 390, 844)) if os.environ.get('ATLAS_READ', s[0]) == s[0]]
+    with sync_playwright() as p:
+        b = launch(p); c = Crawl(b, 'desktop', 1440, 900); boards = []; menus = []
+        for lab in (CAMPUS, POD): c.fresh('network'); c.load(lab); boards.append(c.store())
+        c.fresh('network', boards[0]); tops = c.pg.locator('[role=menubar] > .menu-top > [role=menuitem]').all_inner_texts()
+        for t in tops:
+            c.top(t); k = c.items().count(); c.pg.keyboard.press('Escape'); menus += [('menu', t, i) for i in range(-1, k)]
+        b.close()
+    jobs = []
+    for tag, w, h in sizes:
+        js = [('screen', x, '', 0) for x in SCREENS] + [('screen', 'datacenter', 'a pod', 1), ('screen', 'world', 'a campus', 0), ('screen', 'studio/design', 'a campus', 0)]
+        js += [('lesson', x) for x in ('What is a network?', 'VLANs and access ports')] + [('exam', x) for x in ('CCNA 200-301', 'ACE-A')]
+        if tag == 'desktop': js += menus + [('learn-menu',), ('context',)] + [('device', d, 0) for d in ('core-1', 'access-1', 'ap-1f-01', 'pc-1f-01', 'phone-1f-01')] + [('device', 'rsw001.p001.f01.lab1', 1), ('device', 'node101.p001.lab1', 1)]
+        jobs += [(j, tag, w, h, boards) for j in js if ONLY.lower() in f'{tag} {" ".join(map(str, j))}'.lower()]
+    found, n, trouble = {}, [0, 0], []
+    with ProcessPoolExecutor(int(os.environ.get('ATLAS_JOBS', 10))) as ex:
+        for name, fnd, k, skipped, errors in ex.map(work, jobs):
+            for key, x in fnd.items(): found.setdefault(key, x)
+            n[0] += k[0]; n[1] += k[1]; trouble += [f'{name}: {x}' for x in skipped] + [f'{name}: page error {x[:100]}' for x in errors]
+    rows = sorted(found.values(), key=lambda x: x['ratio'])
+    if SHOTS: SHOTS.mkdir(parents=True, exist_ok=True); (SHOTS / 'findings.json').write_text(json.dumps(rows, indent=1, ensure_ascii=False))
+    for x in trouble: print('  not checked:', x)
+    for x in rows[:150]: print(f"{x['ratio']:5} (needs {x['need']}) {'hover ' if x['hover'] else ''}{'off ' if x['off'] else ''}{'~ ' if x['soft'] else ''}{x['size']:g}px {x['fg']} on {x['bg']} | {x['text']!r} | {x['sel']} | {x['where']}")
+    print(f'{len(jobs)} jobs, {n[0]} states, {n[1]} texts, {time.time()-t0:.0f}s:', f'{len(rows)} kinds of text are hard to read' if rows else 'all text is readable')
+    sys.exit(1 if rows or trouble or not n[0] else 0)
+
+if __name__ == '__main__': main()

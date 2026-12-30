@@ -131,7 +131,7 @@ main.builder .scene.full-canvas > .live-guide.at-bl.past-rail{left:calc(var(--at
  main.builder .dock-inspector:is(.is-cli,.is-sheet) .inspector-bar{position:sticky;top:79px;z-index:7;background:#fff;border-bottom-color:#dfe7ea;flex-wrap:nowrap!important;overflow-x:auto!important;scrollbar-width:none;padding-right:0}
  main.builder .dock-inspector:is(.is-cli,.is-sheet) .inspector-bar>.inspector-close{position:sticky;right:8px;margin-left:auto;flex:0 0 auto;box-shadow:-10px 0 10px 4px #fff,9px 0 0 4px #fff}
  main.builder .dock-inspector:is(.is-cli,.is-sheet) .insp-why{border-bottom-color:#dfe7ea}
- main.builder .dock-inspector:is(.is-cli,.is-sheet) .inspector-bar .insp-sec{color:#22353d;opacity:1}
+ main.builder .dock-inspector:is(.is-cli,.is-sheet) .inspector-bar .insp-sec,main.builder .dock-inspector:is(.is-cli,.is-sheet) .inspector-bar .insp-sec:hover{color:#22353d;opacity:1}
  main.builder .dock-inspector:is(.is-cli,.is-sheet) .insp-why .why-more{color:#3b5560}
 }
 /* a phone's tool rail lies across the top of the map: the welcome-back card starts below it, so its title and × are in reach */
