@@ -357,6 +357,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
+| Metamate (session f2b62fd5, readable text) | 2026-12-29 20:15 MT | existing `src/**/*.css` (not `bootcamp.css`), new `tests/readable-text.py`, `tests/readable-text.test.ts` | Text that is hard to read on every screen, menu and pop-up (James Reid's report in #network-atlas-feedback, Ian) |
 | Metamate (v80: Multi-Brand Live Bootcamp Bench) | 2026-12-29 18:54 MT | `src/bootcamp/*`, `src/board.ts`, `src/motion/navTarget.ts`, `src/ui/navOrder.ts`, `src/main.tsx`, `src/Builder.tsx`, `src/ui/BootcampLobby.tsx`, `src/ui/BootcampPanel.tsx`, `src/ui/bootcamp.css`, `src/ui/AskCoach.tsx`, `README.md`, `tests/progressive-menus.test.ts` | v80: Multi-Brand Live Bootcamp Bench (Cisco CCNA, Arista ACE-A, Juniper JNCIA-Junos, HPE Aruba ACSA) on one persistent rack per track |
 
 ## Where to continue
