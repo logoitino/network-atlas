@@ -37,6 +37,10 @@ test('drawings made for a file or a printer lose the names and keep the light co
  const d=new Map();assert.equal(themed('#dbeafe','bg',d),paper('#dbeafe'));
 });
 
+test('words and surfaces in drawings are told apart by where the class is used, not by its name',()=>{
+ for(const [css,want] of [['.builder-diagram .staging-area{fill:#ffffff}','bg'],['.dc-fac-l.g{fill:#15803d}','fg'],['.dc-role.r-ai{fill:#7c3aed}','fg'],['.dc-spacetag.k-MDA{fill:#0b5f58}','fg'],['.dc-mantrap{fill:#ede9fe}','bg']])assert.match(build(css),new RegExp(`fill:var\\(--d-${want}-`),css);
+ for(const c of ['#2563eb','#1d4fa8','#0e6a54'])assert.ok(contrast(darkOf(c,'ring'),'#26313a')>=4,c);
+});
 test('dark.css touches nothing in the light look',()=>{
  const r=postcss.parse(readFileSync(root+'src/ui/dark.css','utf8'));let n=0;
  r.walkRules((x:{selectors:string[];parent:{params?:string}})=>{n++;assert.equal(x.parent.params,'screen');for(const s of x.selectors)assert.match(s,/^(?::root\[data-look=dark\]|\[data-look=dark\] |:where\(\[data-look=dark\]\) )/,s);});assert.ok(n>10);

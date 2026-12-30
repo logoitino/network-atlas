@@ -33,6 +33,7 @@ export function darkOf(color,role){
   const t=Math.max(0,Math.min(1,(L-.86)/.14));  // white is the top surface, greys sit a little lower
   return out(fromLch(grey?.215+.06*t:.3+.035*(1-t),grey?.014:Math.min(.075,C*1.25+.012),grey?BASE_H:h),a);
  }
+ if(role==='ring')return L<.68&&!grey?out(fromLch(.76,Math.min(C,.12),h),a):darkOf(color,'ln');   // a focus ring has to be seen: 3:1 on every dark surface
  if(role==='ln'){
   if(L>=.62){if(C>.115&&L<.86)return;return out(fromLch(.36+(1-Math.min(1,L))*.42,grey?.018:Math.min(.09,C*1.1),grey?BASE_H:h),a);}
   if(a<.5)return out(fromLch(.95,.01,BASE_H),Math.min(.5,a*1.1));   // a hairline of dark ink becomes one of light ink
@@ -52,12 +53,19 @@ export function themed(value,role,defs){return value.replace(COLOR,(c,at,all)=>{
 /** drawings of real hardware, terminals and dark tools: their colours are what the thing looks like */
 export const HARDWARE=/\.fp-(?!tick|draw|erase)|\.faceplate|\.an-svg|\.an-hot|\.dnd-swap-art|\.dnd-carry|\.dnd-scope|\.dnd-led\b|\.dnd-optic(?!s)|\.dh-jack|\.rack-(?:cabinet|bay|rail|cagenut|u)\b|\.port-pin|\.cable-(?:copper|fiber|os2|dac|route)|\.terminal|\.term(?![\w-])|\.desk-apps|\.ss-art|\.role-badge|\.led-(?:green|amber|red|off|blue|up|down|neg)\b/;
 const SHAPE=/\b(?:rect|path|circle|polygon|ellipse|line)\b|area|zone|tile|track|-bg\b/;
+/** what each class is really used on: words (<text>, <tspan>) or a shape, read from the components instead of guessed from the name */
+export const USED=(()=>{const words=new Set(),shapes=new Set(),root=new URL('../',import.meta.url);
+ for(const p of globSync('src/**/*.tsx',{cwd:root.pathname}))for(const m of readFileSync(new URL(p,root),'utf8').matchAll(/<(text|tspan|rect|path|circle|polygon|polyline|ellipse|line)\b((?:[^<>]|=>|<(?![A-Za-z/]))*?)className=(?:"([^"]*)"|\{`([^`]*)`\}|\{'([^']*)'\})/g))
+  for(const c of (m[3]??m[4]??m[5]).replace(/\$\{[^}]*\}/g,' ').split(/\s+/))if(/^[a-z][\w-]*$/i.test(c)&&!c.endsWith('-'))(m[1]==='text'||m[1]==='tspan'?words:shapes).add(c);
+ return{words,shapes};})();
+const usedOn=selector=>{const cls=[...selector.split(/[\s>+~]+/).pop().matchAll(/\.([\w-]+)/g)].map(m=>m[1]),w=cls.some(c=>USED.words.has(c)&&!USED.shapes.has(c)),s=cls.some(c=>USED.shapes.has(c)&&!USED.words.has(c));return w===s?undefined:w?'fg':'bg';};
 export function roleOf(prop,selector,rule){
  if(/^(?:color|caret-color|text-decoration(?:-color)?|-webkit-text-fill-color)$/.test(prop))return'fg';
  if(/^background(?:-color|-image)?$/.test(prop))return'bg';
- if(/^(?:border|outline|column-rule)/.test(prop)&&!/radius|width|style/.test(prop))return'ln';
+ if(/^outline(?:-color)?$/.test(prop))return'ring';
+ if(/^(?:border|column-rule)/.test(prop)&&!/radius|width|style/.test(prop))return'ln';
  if(prop==='box-shadow')return'shadow';
- if(prop==='fill'){if(/\btext\b|title|label|tag|-name|-sub|kind|caption|\.cap\b|tspan/.test(selector.split(/[\s>]+/).pop())&&!/\b(?:rect|circle|path)\b[^ ]*$/.test(selector))return'fg';return rule.some(d=>/^font/.test(d.prop))?'fg':'bg';}
+ if(prop==='fill'){const used=usedOn(selector.split(',')[0]);if(used)return used;if(/\btext\b|title|label|-name|-sub|kind|caption|\.cap\b|tspan/.test(selector.split(/[\s>]+/).pop())&&!/\b(?:rect|circle|path)\b[^ ]*$/.test(selector))return'fg';return rule.some(d=>/^font/.test(d.prop))?'fg':'bg';}
  if(prop==='stroke')return rule.some(d=>d.prop==='paint-order')?'bg':'ln';
  if(prop.startsWith('--')){if(/^--(?:hl|atlas-hl|wl|vlan|site|lc|c|d|map|role)\b/.test(prop)||/shadow|blur|spring|dur/.test(prop))return;if(/-ink$/.test(prop)&&/primary|selected/.test(prop))return;if(/ink|muted|text|fg\b|help|danger$|danger-hover|pass|warn|fail|accent/.test(prop))return'fg';if(/line|border/.test(prop))return'ln';if(/hover$/.test(prop))return;if(/bg|panel|surface|soft|paper/.test(prop))return'bg';}
 }

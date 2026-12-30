@@ -62,9 +62,9 @@ with sync_playwright() as p:
     fr.get_by_role('radio', name='Dark').click(); assert f3.evaluate(LOOK) == 'dark' and lum(f3.evaluate(BG, '.device-tray')) < .2; assert not bad, bad
     # 10. no glaring patches: hardly anything on a dark screen is near white
     from PIL import Image; import io
-    def bright(q): im = Image.open(io.BytesIO(q.screenshot())).convert('L').resize((480, 300)); h = im.histogram(); return sum(h[215:]) / sum(h)
+    def bright(q, over=215): im = Image.open(io.BytesIO(q.screenshot())).convert('L').resize((480, 300)); h = im.histogram(); return sum(h[over:]) / sum(h)
     p4 = b.new_context(viewport={'width': 1440, 'height': 900}).new_page(); p4.add_init_script("localStorage.setItem('atlas.theme','dark')"); L4 = Lab(p4); L4.load('Campus core / access'); p4.wait_for_timeout(700); L4.menu('Insert', 'Optics tray (drag an optic into a cage)'); p4.wait_for_selector('.dnd-optics-tray'); p4.wait_for_timeout(400)
-    seen = {'optics tray': bright(p4)}
+    seen = {'optics tray': bright(p4)}; p4.wait_for_timeout(700); p4.evaluate("location.hash='datacenter'"); p4.wait_for_timeout(1500); slab = p4.locator('.staging-area').first.evaluate('e=>getComputedStyle(e).fill'); assert lum(slab) < .4, ('the staging bench is a dark surface', slab)
     for h in ('datacenter', 'world', 'plans', 'studio', 'studio/materials', 'exams', 'exercises', 'arcade', 'optics', 'career', 'network/path', 'network/academy'):
         p4.goto('about:blank'); p4.goto(URL + '#' + h); p4.wait_for_timeout(1500); seen[h] = bright(p4)
     assert max(seen.values()) < .045, {k: round(v, 3) for k, v in seen.items() if v >= .045}

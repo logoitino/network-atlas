@@ -186,6 +186,9 @@ class Crawl:
             s.pg.locator('.dc-setup-wrap button', has_text='Build a new hall').or_(s.pg.locator('.dc-setup-wrap button', has_text='Build data center')).first.evaluate('e=>e.click()'); s.pg.wait_for_selector('.dc-cab'); s.pg.wait_for_timeout(900); s.deep('hall floor')
             more = s.pg.locator('.dc-more:visible')
             if more.count(): more.first.click(); s.pg.wait_for_timeout(300); s.audit('hall floor, all tools')
+            s.pg.locator('.dc-legend button, .dc-legend summary').first.evaluate('e=>e.click()'); s.pg.wait_for_timeout(300)
+            on = s.pg.evaluate("()=>{const b=[...document.querySelectorAll('.dc-floor-host input[type=checkbox]')];b.forEach(e=>{if(!e.checked)e.click()});return b.length}"); assert on >= 5, f'layers: {on}'
+            s.pg.wait_for_timeout(500); s.audit('hall floor, every layer on')
             q = '.dc-floor-host button:not(.atlas-cscroll *):visible'
             for lab in dict.fromkeys(s.pg.locator(q).evaluate_all("e=>e.map(x=>(x.getAttribute('aria-label')||x.innerText).trim())")):
                 if not lab or lab.startswith(SKIP) or lab in ('2D', '3D'): continue
