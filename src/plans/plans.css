@@ -33,7 +33,7 @@
 .pl-svg.tool-select{cursor:default}.pl-svg.tool-pan{cursor:grab}
 .pl-paper{fill:#fff;filter:drop-shadow(0 2px 6px rgba(15,30,38,.18))}
 .pl-label.pl-tag{text-anchor:start}
-.pl-label{font-family:system-ui,sans-serif;font-weight:600;paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round;text-anchor:middle;pointer-events:none}
+.pl-label{font-family:system-ui,sans-serif;font-weight:600;paint-order:stroke;stroke:#fff;stroke-width:max(3px,.2em);stroke-linejoin:round;text-anchor:middle;pointer-events:none}
 .pl-note{font-family:system-ui,sans-serif;font-weight:600;paint-order:stroke;stroke:#fff8e6;stroke-width:4px}
 .pl-room{fill:rgba(29,79,168,.04);stroke:#33454d}
 .pl-room.k-idf,.pl-room.k-mdf{fill:rgba(180,35,24,.08)}

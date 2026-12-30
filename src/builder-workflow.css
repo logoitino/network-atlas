@@ -180,7 +180,7 @@ main.builder aside.mission-host[hidden]{display:none!important}
 .workflow-stage .builder-diagram{background:linear-gradient(180deg,#f2f5f7,#e4eaee)}
 .workflow-stage .builder-diagram text{fill:#1d2b33}
 .workflow-stage .builder-diagram .dev-name{font:600 11px system-ui,sans-serif;fill:#14232b}
-.workflow-stage .builder-diagram .dev-name .dev-sub{font:500 9.5px system-ui,sans-serif;fill:#5a6c75}
+.workflow-stage .builder-diagram .dev-name .dev-sub{font:500 9.5px system-ui,sans-serif;fill:#465962}
 .workflow-stage .builder-diagram .dev-dot.on{fill:#17a35f}.workflow-stage .builder-diagram .dev-dot.off{fill:#d23b3b}.workflow-stage .builder-diagram .dev-dot.passive{fill:#7f9099}
 .builder-diagram .fp-brand{font:600 5.6px system-ui,sans-serif;letter-spacing:.04em}
 .workflow-stage .builder-diagram .fp-module{font:500 4.8px system-ui,sans-serif;fill:#c9d1d6}
@@ -871,7 +871,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 @media (max-width:600px){.live-guide{max-height:22vh}.tool-rail button{width:30px;height:28px}}
 /* v24 anatomy, OSI lens, export, services, browser */
 .anatomy{display:grid;gap:8px}
-.an-toolbar{display:flex;gap:6px;align-items:center}.an-side{flex:0 0 auto;margin:0}.an-toolbar>button{min-height:26px;padding:0 10px;font-size:11.5px}
+.an-toolbar{display:flex;gap:6px;align-items:center}.an-side{flex:0 0 auto;margin:0}.an-toolbar>button{min-height:26px;padding:0 10px;font-size:11.5px}.an-toolbar>button[aria-pressed=true]:hover{background:#0b654b!important;color:#fff!important}
 .an-svg{width:100%;height:auto;max-height:220px;background:linear-gradient(180deg,#f7fafb,#eef3f5);border:1px solid #dbe4e8;border-radius:9px}
 .an-hot rect{fill:rgba(224,69,123,.08);stroke:#e0457b;stroke-width:.6;stroke-dasharray:2 1.2;cursor:pointer}
 .an-hot:hover rect,.an-hot.sel rect{fill:rgba(224,69,123,.22);stroke-width:1.2;stroke-dasharray:none}
