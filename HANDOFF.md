@@ -1,8 +1,15 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-30 by Metamate (v81 readable text; dark mode in progress). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
+_Last updated: 2026-12-30 by Metamate (v82 dark mode). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
 
-**LIVE NOW:** artifact version 59, SHA-256 `3e71d1d58031c3e353c59fe5b81ad9905ce166d21a199f7b90713f1a032009cd` (v81 readable text, `6503c2a` on `main`; next `--if-match` base `2240949546494384`, always re-read). Checker GO on that exact commit; full proof on `7e220e8` (107/107 browser, 2,761/2,761 unit), four text colours changed after it (2,761/2,761 unit, 8 browser suites, readability). Served file re-downloaded, same SHA-256, `old-saves` + `browser` pass on it. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+**LIVE NOW:** artifact version 60, SHA-256 `8c5968326e53b440c3ff1035d6195277ff75182efd52acb2e13198e07d4bf368` (v82 dark mode, `77af66d` on `main`; next `--if-match` base `2241144193141586`, always re-read). Checker GO on that exact commit; full proof on `b79a630` (108/108 browser, 2,770/2,770 unit, readability in both looks), small colour fixes after it (2,770/2,770 unit, 11 browser suites, readability of every screen in both looks). Served file re-downloaded, same SHA-256, `old-saves` + `browser` + `dark-mode` pass on it. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+
+**Dec 30 · v82: dark mode — LIVE (artifact version 60, `77af66d`) (James Reid: "Dark mode would also be a nice feature"; Ian: yes):**
+- **Use:** File ▸ Settings ▸ Appearance (Light, the default / Dark / Same as my computer), Learn ▾ ▸ Appearance on every screen, "Dark mode" in the command palette.
+- **How:** write plain light colours. `scripts/darkTheme.mjs` gives each a dark partner at build time (`var(--d-…, light colour)`), so light cannot change. Exceptions go in `src/ui/dark.css`; colours written in a component go through `paper()` (`src/ui/theme.ts`).
+- **The mark is `data-look`, never `data-theme`:** Meta Artifacts writes `data-theme` on the page itself.
+- **Limit:** the live page may not save settings, so it opens in light each time; Settings says so.
+- **Checks:** `tests/dark-theme.test.ts`, `tests/dark-mode.py`, `ATLAS_THEME=dark python3 tests/readable-text.py`.
 
 **Dec 30 · v81: readable text everywhere — LIVE (artifact version 59, `6503c2a`) (James Reid in #network-atlas-feedback, Dec 29: "Text for each step in the learning path is incredibly hard to read"; Ian: make the lesson names seen first and fix every text that is hard to read, especially in pop-ups):**
 - **Learning path:** lessons first, as numbered rows, the next one marked; "What you'll prove" after them.
@@ -10,7 +17,6 @@ _Last updated: 2026-12-30 by Metamate (v81 readable text; dark mode in progress)
 - **Check:** `python3 tests/readable-text.py` (about 30 minutes, `ATLAS_ONLY=<text>` for one screen) must say `all text is readable`. 21,304 states on the release.
 - **Phone fixes found on the way:** the Assistant's last tab slid the whole map sideways; the packet pop-up's title and × were behind the top bar.
 - **Found, not fixed:** a failed traffic flow names its destination by internal id; the ladder tray crosses rack names A02 and A03 in the rack view.
-- **Next: dark mode** (James asked, Ian said yes Dec 30), branch `v82-dark`. Colours get their dark partner at build time (`scripts/darkTheme.mjs`), so write plain light colours as before.
 
 **Dec 29 · v80.1: Multi-Brand Live Bootcamp Bench (Release 1 — Associate tracks) — LIVE (artifact version 57, `f865614` on `main`, SHA-256 `5714e682…974f`; Ian: "Cisco bootcamps in networking ccna and ccnp … all devices in front of the users and each fundamental step by step … don't just limit it to Cisco"):**
 - **4 Brand-Focused Associate Certification Tracks (`src/bootcamp/types.ts`, `tracks.ts`, `build.ts`, `engine.ts`):** **Cisco CCNA 200-301** (10 modules, IOS-XE, HSRP, real RSA key for SSH, NAT-required internet breakout, Guest ACL), **Arista ACE-A** (9 modules, Arista EOS, VRRP), **Juniper JNCIA-Junos** (9 modules, Junos `set`/`commit`, VRRP, `ae1` LACP, per-VLAN trunk `vlan members`, static default routes), and **HPE Aruba ACSA** (9 modules, ArubaOS-CX, VRRP, nested Aruba `vrrp` exit in `deviceCommands.ts`).
@@ -372,7 +378,6 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate (session f2b62fd5, dark mode) | 2026-12-30 11:15 MT | `scripts/darkTheme.mjs`, `vite.config.mjs`, `index.html`, `src/ui/theme*.ts*`, `src/ui/dark.css`, small edits in `src/Builder.tsx`, `src/RackScene.tsx`, `src/dc/DcHall3D.tsx`, `src/world/*` | Dark look on branch `v82-dark` |
 
 ## Where to continue
 
