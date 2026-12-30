@@ -50,7 +50,7 @@ const name=(c,role)=>`--d-${role}-${c.toLowerCase().replace(/[^0-9a-z.]+/g,'_').
 export function themed(value,role,defs){return value.replace(COLOR,(c,at,all)=>{if(/url\([^)]*$/.test(all.slice(0,at)))return c;const d=darkOf(c,role);if(!d)return c;const n=name(c,role);defs.set(n,d);return`var(${n},${c})`;});}
 
 /** drawings of real hardware, terminals and dark tools: their colours are what the thing looks like */
-export const HARDWARE=/\.fp-(?!tick)|\.faceplate|\.an-svg|\.an-hot|\.dnd-swap-art|\.dnd-carry|\.dnd-scope|\.dnd-led\b|\.dnd-optic(?!s)|\.dh-jack|\.rack-(?:cabinet|bay|rail|cagenut|u)\b|\.port-pin|\.cable-(?:copper|fiber|os2|dac|route)|\.terminal|\.term(?![\w-])|\.desk-apps|\.ss-art|\.role-badge|\.led-(?:green|amber|red|off|blue|up|down|neg)\b/;
+export const HARDWARE=/\.fp-(?!tick|draw|erase)|\.faceplate|\.an-svg|\.an-hot|\.dnd-swap-art|\.dnd-carry|\.dnd-scope|\.dnd-led\b|\.dnd-optic(?!s)|\.dh-jack|\.rack-(?:cabinet|bay|rail|cagenut|u)\b|\.port-pin|\.cable-(?:copper|fiber|os2|dac|route)|\.terminal|\.term(?![\w-])|\.desk-apps|\.ss-art|\.role-badge|\.led-(?:green|amber|red|off|blue|up|down|neg)\b/;
 const SHAPE=/\b(?:rect|path|circle|polygon|ellipse|line)\b|area|zone|tile|track|-bg\b/;
 export function roleOf(prop,selector,rule){
  if(/^(?:color|caret-color|text-decoration(?:-color)?|-webkit-text-fill-color)$/.test(prop))return'fg';

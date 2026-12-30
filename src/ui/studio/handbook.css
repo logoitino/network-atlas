@@ -29,7 +29,7 @@
 .pro-tip-pop{position:absolute;z-index:60;top:calc(100% + 6px);right:0;width:min(300px,80vw);display:grid;gap:4px;padding:10px 12px;background:#fff;color:#14232b;border:1px solid #f2d36b;border-radius:10px;box-shadow:0 10px 26px rgba(15,30,38,.2);font:var(--fs-sm,12px)/1.45 system-ui,sans-serif;text-align:left;animation:ex-in var(--atlas-dur-hover,120ms) var(--atlas-ease-out,ease-out)}
 .pro-tip-pop .pt-more{color:#33454d}
 .pro-tip-pop .pt-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.pro-tip-pop button{justify-self:start;min-height:var(--atlas-btn-xs,24px);padding:0 8px;font-size:var(--fs-xs,11px);border:1px solid transparent;background:transparent;color:#0b7a5a}
+.pro-tip-pop button{justify-self:start;min-height:var(--atlas-btn-xs,24px);padding:0 8px;font-size:var(--fs-xs,11px);border:1px solid transparent;background:transparent;color:#0a6549}
 
 .handbook>header .plab-close{position:static!important;inset:auto!important;min-width:28px;min-height:28px;width:28px;height:28px;padding:0;display:grid;place-items:center;font-size:18px;line-height:1;border-radius:7px;background:transparent;border:1px solid transparent;color:#33454d;cursor:pointer;flex:0 0 auto}
 .handbook>header .plab-close:hover{background:rgba(15,30,38,.07)}

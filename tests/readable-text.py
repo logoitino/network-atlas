@@ -181,14 +181,20 @@ class Crawl:
             s.fresh('network', campus); s.top('Simulate'); s.pg.locator('.menu-list button', has_text='Capture protocol').first.click(); s.pg.wait_for_selector('.sim-events td button'); s.pg.wait_for_timeout(500)
             s.pg.locator('.sim-events td button').first.dispatch_event('click'); s.pg.wait_for_selector('.pdu-detail'); s.deep('PDU information'); s.tabs('PDU information', '.pdu-detail')
             for b in s.pg.locator('.pdu-detail .pdu-tabs button').all(): b.click(); s.deep('PDU information ' + b.inner_text())
-        elif kind == 'hall':   # the data hall with cabinets in it: every overlay, and the views beside the floor plan
-            s.fresh('datacenter', campus); s.top('View'); s.pg.locator('.menu-list button', has_text='Data hall floor plan').first.click(); s.pg.locator('button', has_text='Adopt the').first.click(); s.pg.wait_for_selector('.dc-cab'); s.pg.wait_for_timeout(900); s.deep('hall floor')
-            q = '.dc-toolbar button:visible, .dc-toolbar summary:visible'; n = min(s.pg.locator(q).count(), 60)
-            for i in range(n):
-                try: b = s.pg.locator(q).nth(i); lab = (b.get_attribute('aria-label') or b.inner_text(timeout=1500)).strip()[:30]; b.click(timeout=1500)
+        elif kind == 'hall':   # a data hall full of cabinets: the floor plan in each mode, every tool and layer, and the 3D hall
+            s.fresh('datacenter', campus); s.top('View'); s.pg.locator('.menu-list button', has_text='Data hall floor plan').first.click()
+            s.pg.locator('.dc-setup-wrap button', has_text='Build a new hall').or_(s.pg.locator('.dc-setup-wrap button', has_text='Build data center')).first.evaluate('e=>e.click()'); s.pg.wait_for_selector('.dc-cab'); s.pg.wait_for_timeout(900); s.deep('hall floor')
+            more = s.pg.locator('.dc-more:visible')
+            if more.count(): more.first.click(); s.pg.wait_for_timeout(300); s.audit('hall floor, all tools')
+            q = '.dc-floor-host button:not(.atlas-cscroll *):visible'
+            for lab in dict.fromkeys(s.pg.locator(q).evaluate_all("e=>e.map(x=>(x.getAttribute('aria-label')||x.innerText).trim())")):
+                if not lab or lab.startswith(SKIP) or lab in ('2D', '3D'): continue
+                try: s.pg.locator(q).filter(has_text=lab.split('\n')[0]).first.click(timeout=1500)
                 except Exception: continue
-                s.pg.wait_for_timeout(350); s.audit(f'hall floor: {lab}')
-            s.pg.locator('.dc-cab').first.click(force=True); s.pg.wait_for_timeout(400); s.deep('hall cabinet')
+                s.pg.wait_for_timeout(350); s.audit('hall floor: ' + lab[:30].replace('\n', ' '))
+            for m in ('Design', 'Monitor'):
+                s.pg.locator('.dc-seg button', has_text=m).first.evaluate('e=>e.click()'); s.pg.wait_for_timeout(700); s.deep('hall ' + m)
+            s.pg.locator('.dc-seg button', has_text='3D').first.evaluate('e=>e.click()'); s.pg.wait_for_timeout(2500); s.deep('hall 3D')
         elif kind == 'bell': s.fresh('network', campus); s.pg.locator('.bell').first.click(); s.deep('notifications')
         elif kind == 'world-site':
             pg = s.fresh('world', boards[2]); site = json.loads(json.loads(boards[2])['network-atlas-builder-v1'])['sites']; sid = next(x['id'] for x in site if x['name'] == a[0])

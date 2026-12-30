@@ -6,7 +6,7 @@ Offline TypeScript / React / Three.js networking practice. The Network Builder a
 
 James Reid in #network-atlas-feedback: "Dark mode would also be a nice feature." Ian: yes.
 
-- **File ▸ Settings ▸ Appearance:** Light (the default), Dark, or Same as my computer. Also `Learn ▾ ▸ Appearance` on every screen, and "Dark mode" in the command palette. The choice is kept, and set before the first paint.
+- **File ▸ Settings ▸ Appearance:** Light (the default), Dark, or Same as my computer. Also `Learn ▾ ▸ Appearance` on every screen, and "Dark mode" in the command palette. The choice is set before the first paint and kept wherever the browser lets the page save. The live app runs in a frame that may not save, so there it opens in light each time, and Settings says so.
 - **How it works:** stylesheets keep their plain light colours. The build (`scripts/darkTheme.mjs`) writes each as `var(--d-…, light colour)`, and only the dark look gives those names a value, so the light look cannot change. A colour added later gets its dark partner by itself; exceptions go in `src/ui/dark.css`. Drawings with colours in the component use `paper()` (`src/ui/theme.ts`).
 - **Everything follows:** maps, World (the city turns to night unless you chose a time of day), Data Center, floor plans, the diagram and the 3D views. Hardware, cable and LED colours stay true; the UniFi console stays white like the real one. Exports and printed pages stay on white paper.
 - **Checks:** `tests/dark-theme.test.ts` (the light look equals the source, colour for colour), `tests/dark-mode.py`, and `ATLAS_THEME=dark python3 tests/readable-text.py`.
