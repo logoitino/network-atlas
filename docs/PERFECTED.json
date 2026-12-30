@@ -49,6 +49,81 @@
     "proof"
    ]
   },
+  "device:ciena-3803-mtl": {
+   "status": "perfected",
+   "date": "2026-12-30",
+   "commit": "b5e761e",
+   "fingerprint": "d2d0a6d58a437fe0",
+   "checker": "GO on b5e761e (independent checker: 27/27 day-13 + 90/90 migrate/rev-pin + tsc + 2753/2753 full + old-save attack on rev 8)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "PSU watts 12 derived from shared 120W chassis adapter"
+   ]
+  },
+  "device:ciena-8112": {
+   "status": "perfected",
+   "date": "2026-12-30",
+   "commit": "b5e761e",
+   "fingerprint": "e18c8e906b1c01ba",
+   "checker": "GO on b5e761e (independent checker: 27/27 day-13 + 90/90 migrate/rev-pin + tsc + 2753/2753 full + old-save attack on rev 8)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "psu watts 650 unverified",
+    "powerW typical/max approx"
+   ]
+  },
+  "device:ciena-rls": {
+   "status": "perfected",
+   "date": "2026-12-30",
+   "commit": "b5e761e",
+   "fingerprint": "cff68c9f7e75370a",
+   "checker": "GO on b5e761e (independent checker: 27/27 day-13 + 90/90 migrate/rev-pin + tsc + 2753/2753 full + old-save attack on rev 8)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "drawn 16+4 complement stands for R4 photonic slots",
+    "psu watts and powerW approx"
+   ]
+  },
+  "device:ciena-waveserver-5": {
+   "status": "perfected",
+   "date": "2026-12-30",
+   "commit": "b5e761e",
+   "fingerprint": "e83643e931b53617",
+   "checker": "GO on b5e761e (independent checker: 27/27 day-13 + 90/90 migrate/rev-pin + tsc + 2753/2753 full + old-save attack on rev 8)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "64xQSFP28 client side not drawn",
+    "powerW typical approx"
+   ]
+  },
   "device:cisco-sns-3615": {
    "status": "perfected",
    "date": "2026-12-27",
@@ -316,6 +391,24 @@
     "whole spec approx (vendor datasheet not opened; reseller sources only)"
    ]
   },
+  "device:opengear-cm8148": {
+   "status": "perfected",
+   "date": "2026-12-30",
+   "commit": "b5e761e",
+   "fingerprint": "39b773b0cce17e13",
+   "checker": "GO on b5e761e (independent checker: 27/27 day-13 + 90/90 migrate/rev-pin + tsc + 2753/2753 full + old-save attack on rev 8)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "psu watts 100 illustrative"
+   ]
+  },
   "device:optiplex-7010t": {
    "status": "perfected",
    "date": "2026-12-27",
@@ -380,6 +473,43 @@
    ],
    "limits": [
     "firewall.threatProtectionGbps"
+   ]
+  },
+  "device:polatis-7000n": {
+   "status": "perfected",
+   "date": "2026-12-30",
+   "commit": "b5e761e",
+   "fingerprint": "91a6040805d90937",
+   "checker": "GO on b5e761e (independent checker: 27/27 day-13 + 90/90 migrate/rev-pin + tsc + 2753/2753 full + old-save attack on rev 8)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "LC/MTP bulkheads drawn as cages for lab cabling",
+    "psu watts approx"
+   ]
+  },
+  "device:pon-splitter-1x32": {
+   "status": "perfected",
+   "date": "2026-12-30",
+   "commit": "b5e761e",
+   "fingerprint": "f1f6c28b68b85d9b",
+   "checker": "GO on b5e761e (independent checker: 27/27 day-13 + 90/90 migrate/rev-pin + tsc + 2753/2753 full + old-save attack on rev 8)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "generic passive part: whole spec approx per ITU reference"
    ]
   },
   "device:precision-5680": {
@@ -866,6 +996,24 @@
     "interaction",
     "names",
     "proof"
+   ]
+  },
+  "device:zpe-nodegrid-t48r": {
+   "status": "perfected",
+   "date": "2026-12-30",
+   "commit": "b5e761e",
+   "fingerprint": "9fa7f961c770d3d3",
+   "checker": "GO on b5e761e (independent checker: 27/27 day-13 + 90/90 migrate/rev-pin + tsc + 2753/2753 full + old-save attack on rev 8)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "powerW max and fans approx"
    ]
   }
  }
