@@ -2,7 +2,7 @@
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
-## v80 — Multi-Brand Live Bootcamp Bench: Cisco CCNA, Arista ACE-A, Juniper JNCIA-Junos & HPE Aruba ACSA (Dec 29, 2026)
+## v80.1 — Multi-Brand Live Bootcamp Bench: Cisco CCNA, Arista ACE-A, Juniper JNCIA-Junos & HPE Aruba ACSA (Dec 29, 2026)
 
 Ian: "For Cisco bootcamps in networking ccna and ccnp, is it possible to have some sort of dynamic like that where all devices are in front of the users and each fundamental of networking is being taught they go step by step in configuring and learning the different aspects of the fundamentals in the bootcamp setting? And add don’t just limit it to Cisco but also if the user just wants a specific brand focus for their certification…"
 
