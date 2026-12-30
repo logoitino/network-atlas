@@ -46,5 +46,5 @@
 .career-complete header{display:flex;align-items:center;gap:8px}.career-complete header h4{flex:1;margin:0}.career-complete svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7}
 .career-next .primary{margin-left:8px}
 /* v39 (B-10): honest disabled states; on first run the "Start Home" card is the one primary call to action */
-.career-drill button:disabled,.career-quiz button:disabled{opacity:.85;cursor:not-allowed;background:#eef2f4!important;color:#5b6b73!important;border-color:#d5dde1!important}
+.career-drill button:disabled,.career-quiz button:disabled{opacity:.85;cursor:not-allowed;background:#eef2f4!important;color:#36454c!important;border-color:#d5dde1!important}
 .career-newbie ~ * .career-card-head button.primary,.career-newbie ~ .career-card .career-card-head button.primary{background:#fff!important;color:#14532d!important;border:1px solid #9ac9ad!important}

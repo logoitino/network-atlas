@@ -51,7 +51,7 @@ function netOf(ip:string,prefix:number):string{const n=ip.split('.').reduce((a,o
 /** ".1" for an address inside a /24 or longer, else the last two octets. */
 export function hostPart(ip:string,prefix?:number):string{const o=ip.split('.');if(o.length!==4)return ip;return (prefix??24)>=24?`.${o[3]}`:`.${o[2]}.${o[3]}`;}
 /** Stable, readable VLAN colours (the same VLAN is the same colour everywhere). */
-const PALETTE=['#d62839','#1f77b4','#2ca02c','#9467bd','#ff7f0e','#17becf','#8c564b','#e377c2','#bcbd22','#7f7f7f'];
+export const PALETTE=['#d62839','#1f77b4','#2ca02c','#9467bd','#ff7f0e','#17becf','#8c564b','#e377c2','#bcbd22','#7f7f7f'];
 export const vlanColor=(v:number)=>{if(v===1)return '#6b7c84';const n=v%100;/* 10,20,30… (the usual lab plan) map to distinct colours */const i=n%10===0?(n/10)%PALETTE.length:(Math.imul(v,2654435761)>>>0)%PALETTE.length;return PALETTE[i];};
 
 /** Level of detail for large builds: devices of the same kind and model with exactly the same neighbours (the 9 compute

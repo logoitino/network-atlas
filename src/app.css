@@ -1,7 +1,7 @@
 :root{font:14px/1.45 system-ui,-apple-system,sans-serif;color:#e8f2f2;background:#0b141a;color-scheme:dark;--border:#2f454f;--panel:#15232c;--muted:#adc3c9;--mint:#a2eed3}
 *{box-sizing:border-box}
 /* The page is dark at the root, for the classic lab and the tools dock. These panels are light: quiet text, scrollbars and plain form fields follow. */
-:is(.learn-host-wrap,.cmd-palette,.context-menu,.menu-list,.lab-guide,.history-panel,.traffic-panel,.osi-lens,.check-panel,.sim-panel,.explain-panel,.inspect-panel,.bottom-dock,.planner,.ex-page,.ex-catalog,.guided-drawer,.exam-center,.mem-arcade,.plans,.pi,.device-tray,.proc-lib){--muted:#4f626b;color-scheme:light}
+:is(.learn-host-wrap,.welcome-back,.cmd-palette,.context-menu,.menu-list,.lab-guide,.history-panel,.traffic-panel,.osi-lens,.check-panel,.sim-panel,.explain-panel,.inspect-panel,.bottom-dock,.planner,.ex-page,.ex-catalog,.guided-drawer,.exam-center,.mem-arcade,.plans,.pi,.device-tray,.proc-lib){--muted:#4f626b;color-scheme:light}
 html,body,#root{margin:0;min-height:100dvh}
 button,input,select{font:inherit}
 button,select{min-height:38px;border:1px solid #48646f;border-radius:7px;color:#eff9fa;background:#1e323d;padding:5px 11px}

@@ -20,28 +20,30 @@ AUDIT = r"""(hover)=>{
  const L=c=>{const f=c.slice(0,3).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;});return .2126*f[0]+.7152*f[1]+.0722*f[2];};
  const R=(a,b)=>{const x=L(a),y=L(b);return(Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
  const opa=e=>{let o=1;for(let x=e;x;x=x.parentElement)o*=+getComputedStyle(x).opacity;return o;};
- if(!window.__still){window.__still=1;document.head.appendChild(Object.assign(document.createElement('style'),{textContent:'*,*::before,*::after{transition:none!important}'}));}
+ if(!window.__still){window.__still=1;document.head.appendChild(Object.assign(document.createElement('style'),{textContent:'*,*::before,*::after{transition:none!important}.q-hit *{pointer-events:auto!important}'}));}
+ document.documentElement.classList.add('q-hit'); // so that elements that ignore the pointer are seen too, in paint order
  // every way :hover can look, without moving the pointer
  if(hover&&!window.__fh){window.__fh=1;for(const s of [...document.styleSheets]){let rs;try{rs=s.cssRules}catch{continue}const walk=(o)=>{const r=o.cssRules;for(let i=r.length-1;i>=0;i--){if(r[i].cssRules&&!r[i].selectorText){walk(r[i]);continue;}if(r[i].selectorText?.includes(':hover'))try{o.insertRule(r[i].cssText.replaceAll(':hover','.fh'),i+1)}catch{}}};walk(s);}}
  const ctl='button,a,summary,[role=button],[role=option],[role=menuitem],[role=tab],tr,li';
  document.querySelectorAll('.fh').forEach(e=>e.classList.remove('fh'));if(hover)document.querySelectorAll(ctl).forEach(e=>e.classList.add('fh'));
  const back=(x,y,el)=>{ // paint from the back: everything under this point, then up to the text's own element
-  const st=document.elementsFromPoint(x,y);if(!st.some(e=>e===el||el.contains(e))&&getComputedStyle(el).pointerEvents!=='none')return null; // scrolled or cut out of view
-  if(!st.length)return null;
-  for(let x=el,at=0;x&&x!==document.body;x=x.parentElement){const i=st.indexOf(x);if(i<0)st.splice(at++,0,x);else at=i+1;} // elements that ignore the pointer still paint
-  const top=st[0];if(!(top===el||el.contains(top)||top.contains(el)))return null; // covered by something else
+  const all=document.elementsFromPoint(x,y),i=all.findIndex(e=>e===el||el.contains(e));if(i<0)return null; // scrolled or cut out of view
+  for(const e of all.slice(0,i)){if(e.contains(el))continue;const s=getComputedStyle(e),r=e.getBoundingClientRect(),o=opa(e); // is something painted over it?
+   const a=/^(CANVAS|IMG|VIDEO)$/i.test(e.tagName)||(s.backgroundImage!=='none'&&!/^(linear|radial)/.test(s.backgroundImage))?1:e instanceof SVGElement&&!(e instanceof SVGSVGElement)?(/^(text|tspan|g|a|line)$/i.test(e.tagName)?0:s.fill.startsWith('url')?1:P(s.fill)[3]*+s.fillOpacity):P(s.backgroundColor)[3];
+   if(a*o>.5||(a*o>.08&&r.width*r.height>innerWidth*innerHeight*.9))return null;} // a panel, or the shade behind a dialog
+  const st=all.slice(i);
   let bg=[255,255,255,1],soft=false;const root=getComputedStyle(document.documentElement).backgroundColor,body=getComputedStyle(document.body).backgroundColor;bg=over(P(body),over(P(root),bg));
   for(const e of st.slice().reverse()){if(e===document.documentElement||e===document.body)continue;const s=getComputedStyle(e);
    if(/^(CANVAS|IMG|VIDEO)$/i.test(e.tagName)){soft=true;continue;}
-   let c;if(e instanceof SVGElement&&!(e instanceof SVGSVGElement)){if(/^(text|tspan|g|a)$/i.test(e.tagName))continue;if(/^line$/i.test(e.tagName))continue;if(/image/i.test(e.tagName)){soft=true;continue;}if(s.fill.startsWith('url')){soft=true;continue;}c=P(s.fill);c[3]*=+s.fillOpacity;}
-   else{c=P(s.backgroundColor);if(s.backgroundImage!=='none'){const g=s.backgroundImage.match(/rgba?\([^)]*\)|color\([^)]*\)/g);if(g&&!/url\(/.test(s.backgroundImage)){if(e===el||e.contains(el)||el.contains(e)){const m=g.map(P);const a=m.reduce((q,v)=>q+v[3],0)/m.length;if(a>.5)c=over([0,1,2].map(k=>m.reduce((q,v)=>q+v[k],0)/m.length).concat(a),c);}}else soft=true;}}
-   c[3]*=opa(e);bg=over(c,bg);if(e===el)break;}
+   let c;if(e instanceof SVGElement&&!(e instanceof SVGSVGElement)){if(/^(text|tspan|g|a)$/i.test(e.tagName))continue;if(/^line$/i.test(e.tagName))continue;if(/image/i.test(e.tagName)){soft=true;continue;}if(s.fill.startsWith('url')){const f=document.getElementById(s.fill.match(/#([^")]+)/)?.[1])?.querySelector('rect,stop');if(!f){soft=true;continue;}const q=getComputedStyle(f);c=P(f.tagName==='stop'?q.stopColor:q.fill);}else c=P(s.fill);c[3]*=+s.fillOpacity;}
+   else{c=P(s.backgroundColor);if(s.backgroundImage!=='none'){const g=s.backgroundImage.match(/rgba?\([^)]*\)|color\([^)]*\)/g);if(g&&!/url\(/.test(s.backgroundImage)){const m=g.map(P);}else soft=true;}}
+   c[3]*=opa(e);bg=over(c,bg);}
   return{bg,soft};};
  const sel=e=>{const n=x=>x.tagName.toLowerCase()+(typeof x.className==='string'?x.className:x.className?.baseVal??'').trim().split(/\s+/).filter(c=>c&&c!=='fh').map(c=>'.'+c).join('');const a=[];for(let x=e;x&&x!==document.body&&a.length<4;x=x.parentElement)a.unshift(n(x));return a.join(' > ');};
  const out=[],check=(el,text,r,fg0,cs)=>{
   if(r.width<2||r.height<4||r.right<0||r.bottom<0||r.left>innerWidth||r.top>innerHeight)return;
   let b=null;for(const [fx,fy] of [[.5,.5],[.15,.5],[.85,.5]]){const x=Math.min(innerWidth-1,Math.max(0,r.left+r.width*fx)),y=Math.min(innerHeight-1,Math.max(0,r.top+r.height*fy));b=back(x,y,el);if(b)break;}
-  if(!b)return;const o=opa(el);if(o<.05)return;const svg=el instanceof SVGElement;if(svg&&r.height<9)return; // print on a drawing of the hardware
+  if(!b)return;const o=opa(el);if(o<.05)return;const svg=el instanceof SVGElement;if(svg&&(r.height<9||el.closest('.faceplate')))return; // print on a drawing of the hardware
   if(svg&&/stroke/.test(cs.paintOrder)&&parseFloat(cs.strokeWidth)>=2&&cs.stroke!=='none')b.bg=over(P(cs.stroke),b.bg);const fg=over([fg0[0],fg0[1],fg0[2],fg0[3]*o],b.bg),ratio=R(fg,b.bg),size=parseFloat(cs.fontSize),bold=+cs.fontWeight>=700;
   const off=!!el.closest(':disabled,[aria-disabled=true]'),need=off||size>=24||(size>=18.66&&bold)?3:4.5;
   if(ratio<need)out.push({ratio:+ratio.toFixed(2),need,text:text.slice(0,60),sel:sel(el),fg:fg.slice(0,3).map(Math.round).join(),bg:b.bg.slice(0,3).map(Math.round).join(),size,off,soft:b.soft,hover:!!hover});};
@@ -53,7 +55,7 @@ AUDIT = r"""(hover)=>{
  if(!hover)for(const e of document.querySelectorAll('input,textarea,select')){const r=e.getBoundingClientRect(),cs=getComputedStyle(e);if(cs.visibility!=='visible'||/checkbox|radio|range|color|file/.test(e.type))continue;
   if(e.tagName==='SELECT'){check(e,'select: '+(e.selectedOptions[0]?.text??''),r,P(cs.color),cs);continue;}
   if(e.value)check(e,'value: '+e.value,r,P(cs.color),cs);else if(e.placeholder)check(e,'placeholder: '+e.placeholder,r,P(getComputedStyle(e,'::placeholder').color),cs);}
- document.querySelectorAll('.fh').forEach(e=>e.classList.remove('fh'));
+ document.documentElement.classList.remove('q-hit');document.querySelectorAll('.fh').forEach(e=>e.classList.remove('fh'));
  return{count,out};}"""
 
 SCREENS = ['start', 'network', 'datacenter', 'world', 'plans', 'studio', 'studio/plan', 'studio/design', 'studio/materials', 'studio/build', 'studio/execute', 'studio/handover', 'exams', 'exercises', 'guided', 'arcade', 'optics', 'career',

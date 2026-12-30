@@ -29,7 +29,7 @@ main.builder.calm .insp-why:not(.all) .why-chips>.why-chip:nth-child(n+2):not([o
 main.builder .insp-why:not(:has(.why-chip:nth-child(2))) .why-more{display:none}
 main.builder .dock-inspector .inspector-bar .insp-sec{background:transparent!important;border-color:transparent!important;opacity:.85}
 main.builder .dock-inspector .inspector-bar .insp-sec:hover{opacity:1;background:rgba(255,255,255,.08)!important}
-main.builder .dock-inspector .inspector-bar :is(.insp-sec,.inspector-close):hover{color:#e3eef1}
+main.builder .dock-inspector .inspector-bar :is(.insp-sec,.inspector-close):hover{color:#e3eef1!important}
 main.builder .insp-why .why-more{min-height:var(--atlas-btn-xs,24px);padding:0 var(--sp-2);border:0;background:transparent;color:#a9c0c7;font-size:var(--t-meta);cursor:pointer}
 main.builder:not(.calm) .insp-why .why-more{display:none}
 

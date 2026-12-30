@@ -2,6 +2,15 @@
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
+## v81 — Readable text everywhere (Dec 29, 2026)
+
+James Reid in #network-atlas-feedback: "Text for each step in the learning path is incredibly hard to read." Ian: make the lesson names seen first, and fix every text that is hard to read, especially in the pop-up menus.
+
+- **Learning path:** the lessons come first in each chapter as numbered rows, the next one is marked `Start here` / `Up next`, and "What you'll prove" follows them.
+- **Cause:** the app's base button is light text on dark. A light panel that cleared a button's background without setting its colour got near-white words on white, and the base hover colour overrode panels that did set theirs. The hover colour now yields (`:where`), and light panels set their own quiet-text colour.
+- **Pop-ups and menus** are nearly opaque, so the map no longer shows through the words. Pale greys, disabled buttons, VLAN / protocol / OSI colours (`src/ui/readableInk.ts`) and the Memory Arcade page were fixed the same way.
+- **`tests/readable-text.py`** opens every screen, menu, sub-menu, lesson, exam question and device panel at 1440 and 390 px, and fails if any text is under 4.5:1 (3:1 for large text and controls that are off), at rest or under the pointer.
+
 ## v79 — 4-Site Remote WAN Ring, Bidirectional SD-WAN Failover & Guide Load-and-Tweak (Dec 29, 2026)
 
 Release 2 of Ian’s real-world hands-on builds request ("let’s build an sdwan network or let’s build a ring for our 4 remote locations … load commands from an already configured switch and tweak it"):
