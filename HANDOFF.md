@@ -357,7 +357,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| _(none)_ | | | |
+| Metamate (v80: Multi-Brand Live Bootcamp Bench) | 2026-12-29 18:54 MT | `src/bootcamp/*`, `src/board.ts`, `src/motion/navTarget.ts`, `src/ui/navOrder.ts`, `src/main.tsx`, `src/Builder.tsx`, `src/ui/BootcampLobby.tsx`, `src/ui/BootcampPanel.tsx`, `src/ui/bootcamp.css`, `src/ui/AskCoach.tsx`, `README.md`, `tests/progressive-menus.test.ts` | v80: Multi-Brand Live Bootcamp Bench (Cisco CCNA, Arista ACE-A, Juniper JNCIA-Junos, HPE Aruba ACSA) on one persistent rack per track |
 
 ## Where to continue
 
