@@ -32,12 +32,14 @@ test('every light panel sets a text colour, or is listed in light-panels.css',()
  const rules:{file:string;sels:string[];body:string}[]=[],split=(s:string)=>{const out=[''];let d=0;for(const c of s){if(c==='(')d++;if(c===')')d--;if(c===','&&!d)out.push('');else out[out.length-1]+=c;}return out.map(x=>x.trim());};
  for(const file of globSync('src/**/*.css',{cwd:new URL('..',import.meta.url).pathname}).sort()){
   const css=readFileSync(new URL('../'+file,import.meta.url),'utf8').replace(/\/\*[\s\S]*?\*\//g,'');
-  for(const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)){const s=m[1].trim();if(s.startsWith('@'))continue;rules.push({file,sels:file.endsWith('light-panels.css')?split(s.replace(/^:where\(([\s\S]*)\)$/,'$1')):split(s),body:m[2]});}
+  for(const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)){const s=m[1].trim();if(s.startsWith('@'))continue;rules.push({file,sels:file.endsWith('light-panels.css')?split(s).map(x=>x.replace(/^:where\((.*)\)$/,'$1')):split(s),body:m[2]});}
  }
- const coloured=new Set(rules.filter(r=>/(?:^|;)\s*color:/.test(r.body)).flatMap(r=>r.sels)),last=(s:string)=>s.split(/\s+/).at(-1)!,colouredLast=new Set([...coloured].map(last));
+ const coloured=new Set(rules.filter(r=>/(?:^|;)\s*color:/.test(r.body)).flatMap(r=>r.sels)),last=(s:string)=>s.replace(/:(?:not|is|has)\([^)]*\)/g,'').split(/[\s>]+/).at(-1)!,colouredLast=new Set([...coloured].map(last));
+ /* not listed there on purpose: a cover without words, rows whose buttons set their own colours, and .world-host (see light-panels.css) */
  const missing:string[]=[];
  for(const r of rules){const b=/(?:^|;)\s*background(?:-color)?:\s*(?:(#[0-9a-f]{3,8})|rgba?\(([\d., ]+)\)|(white|var\(--(?:panel|mat-bg)[^)]*\)))/i.exec(r.body);if(!b||!/position:(absolute|fixed|sticky)|z-index|box-shadow:0 /.test(r.body))continue;
   const c=b[2]?.split(',').map(Number),light=b[3]||(b[1]?lum(b[1])>.6:c&&(c[0]+c[1]+c[2])/3>190&&(c[3]??1)>.6);
-  if(light)for(const s of r.sels)if(!coloured.has(s)&&!colouredLast.has(last(s))&&!/svg|canvas|::|\bi$|:hover|\.meter-zone|\.w3d-xfade/.test(s))missing.push(`${r.file}: ${s}`);}
+  if(light)for(const s of r.sels)if(!coloured.has(s)&&!colouredLast.has(last(s))&&!/svg|canvas|::|\bi$|:hover|\.meter-zone|\.w3d-xfade|\.live-cli-form|\.port-inline-ops|\.inspector-bar|\.world-host|>h3/.test(s))missing.push(`${r.file}: ${s}`);}
+ assert.ok(!rules.some(r=>r.file.endsWith('light-panels.css')&&r.sels.includes('.world-host')),'a colour on .world-host makes every change of workspace slow');
  assert.deepEqual(missing,[],'give these panels color:#14232b, or add them to src/ui/light-panels.css');
 });
