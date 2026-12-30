@@ -35,6 +35,7 @@ import {CliLog,editLineShortcut,setLineAndCaret} from './ui/cliKit.tsx';
 import {TOP_BAR_WORKSPACES,LEARN_SECTIONS,isWorkspaceActive,type LearnMenuItem} from './ui/navOrder.ts';
 import './app.css';import './ui/light-panels.css';
 import './ui/workspace-navigation.css';
+import './ui/dark.css';
 
 const nodes:{id:NodeId;name:string;detail:string;x:number}[]=[{id:'host',name:'Laptop',detail:'192.0.2.20',x:90},{id:'access',name:'Access switch',detail:'Te1/1/1 · uplink',x:310},{id:'core',name:'Core gateway',detail:'192.0.2.1 · VLAN 10',x:530}];
 const names=Object.fromEntries(nodes.map(n=>[n.id,n.name]));
