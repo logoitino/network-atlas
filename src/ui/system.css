@@ -37,7 +37,8 @@ main.builder .dg-panel header button{min-height:var(--atlas-btn-sm)}
 /* ---- one close button: 28×28, the same × glyph size, ghost style, top-right of its header ---- */
 :is(main.builder,.workspaces,body) :is(.plab-close,.howto-close,.scene-hint-x,.ns-x,.lg-close,.ck-close,.world-crumb-x,.gf-close,.check-close,.career-head>button[aria-label^="Close"],header>button[aria-label^="Close"],header>button[aria-label^="Hide"]):not(svg *){
  min-width:var(--atlas-btn-sm)!important;min-height:var(--atlas-btn-sm)!important;width:var(--atlas-btn-sm);height:var(--atlas-btn-sm);padding:0!important;
- display:inline-grid;place-items:center;font-size:18px!important;line-height:1!important;border-radius:var(--atlas-btn-r)!important;background:transparent!important;border:1px solid transparent!important;flex:0 0 auto}
+ display:inline-grid;place-items:center;font-size:18px!important;line-height:1!important;border-radius:var(--atlas-btn-r)!important;background:transparent!important;border:1px solid transparent!important;flex:0 0 auto;
+ color:inherit} /* the header's own ink: without it the × kept the base button's near-white on light panels */
 :is(main.builder,.workspaces,body) :is(.plab-close,.howto-close,.scene-hint-x,.ns-x,.lg-close,.ck-close,.world-crumb-x,.gf-close,.check-close,.career-head>button[aria-label^="Close"],header>button[aria-label^="Close"],header>button[aria-label^="Hide"]):not(svg *):hover{background:var(--atlas-ghost-hover)!important}
 
 /* ---- panel headers: one title size/weight everywhere ---- */

@@ -4,7 +4,7 @@ light-on-dark, so a light panel that clears a button's background without settin
 
 Limits: 4.5:1 for text (3:1 when large or bold large), 3:1 for controls that cannot be used right now. Checked at rest and with the pointer
 on it. Usage: python3 tests/readable-text.py [screenshot-dir]  ·  ATLAS_READ=desktop|phone runs one size, ATLAS_ONLY=<text> matching states."""
-import json, os, sys, time
+import json, os, subprocess, sys, time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -49,7 +49,7 @@ AUDIT = r"""(hover)=>{
   if(ratio<need)out.push({ratio:+ratio.toFixed(2),need,text:text.slice(0,60),sel:sel(el),fg:fg.slice(0,3).map(Math.round).join(),bg:b.bg.slice(0,3).map(Math.round).join(),size,off,soft:b.soft,hover:!!hover});};
  const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);let n,count=0;
  while(n=w.nextNode()){const t=n.data.trim(),el=n.parentElement;if(!t||!el||/^(SCRIPT|STYLE|TITLE|DESC|OPTION|NOSCRIPT)$/i.test(el.tagName))continue;if(hover&&!el.closest(ctl))continue;const cs=getComputedStyle(el);if(cs.visibility!=='visible'||cs.display==='none')continue;
-  if(!/[\p{L}\p{N}]/u.test(t))continue; // arrows and bullets are decoration next to words
+  if(!/[\p{L}\p{N}]/u.test(t)&&/[\p{L}\p{N}]/u.test(el.closest('button,a,summary,[role=button]')?.textContent??'a'))continue; // arrows and bullets next to words are decoration; a × alone on a button is its label
   const g=document.createRange();g.selectNodeContents(n);const r=[...g.getClientRects()].find(q=>q.width>1)??g.getBoundingClientRect();count++;
   check(el,t,r,P(el instanceof SVGElement?cs.fill:cs.color),cs);}
  if(!hover)for(const e of document.querySelectorAll('input,textarea,select')){const r=e.getBoundingClientRect(),cs=getComputedStyle(e);if(cs.visibility!=='visible'||/checkbox|radio|range|color|file/.test(e.type))continue;
@@ -97,7 +97,10 @@ class Crawl:
             except Exception: continue
             s.deep(f'{name} › {lab}')
     # ---- builder menus
-    def top(s, t): s.pg.get_by_role('menubar', name='Builder menu').get_by_role('menuitem', name=t, exact=True).click(); s.pg.wait_for_timeout(150)
+    def top(s, t):
+        g = s.pg.locator('.menu-burger')   # phones fold the menus behind one button
+        if g.is_visible() and g.get_attribute('aria-expanded') == 'false': g.click(); s.pg.wait_for_timeout(200)
+        s.pg.get_by_role('menubar', name='Builder menu').get_by_role('menuitem', name=t, exact=True).click(); s.pg.wait_for_timeout(150)
     def items(s): return s.pg.locator('.menu-list').last.locator(':scope > li > button')
     def load(s, lab):
         s.top('File'); s.pg.locator('.menu-list').last.get_by_role('menuitem', name='Load lab', exact=True).click(); s.pg.wait_for_timeout(200); s.pg.locator('.menu-list').last.get_by_role('menuitem', name=lab, exact=True).click(); s.pg.wait_for_timeout(900)
@@ -105,16 +108,21 @@ class Crawl:
     def spot(s, name):
         """A point on the device that is not a port or covered by a panel."""
         s.pg.wait_for_function("()=>!document.querySelector('.builder-diagram.cam-live')", timeout=8000)
-        for _ in range(50):
-          p = s.pg.evaluate("""n=>{const g=document.querySelector(`[aria-label="Select ${n}"]`);if(!g)return null;const r=g.getBoundingClientRect();for(let y=r.top+3;y<r.bottom;y+=4)for(let x=r.left+3;x<r.right;x+=5){const e=document.elementFromPoint(x,y);if(e&&g.contains(e)&&!e.closest('[data-port]'))return[x,y];}return null}""", name)
+        for _ in range(15):
+          p = s.pg.evaluate("""n=>{const g=document.querySelector(`[aria-label="Select ${n}"]`);if(!g)return null;const r=g.getBoundingClientRect();for(let y=r.top+3;y<r.bottom;y+=2)for(let x=r.left+3;x<r.right;x+=2){const e=document.elementFromPoint(x,y);if(e&&g.contains(e)&&!e.closest('[data-port]'))return[x,y];}return null}""", name)
           if p: break
           s.pg.wait_for_timeout(400)
-        assert p, f'{name} is not on the map'
         return p
-    def pick(s, name, button='left'): s.pg.mouse.click(*s.spot(name), button=button); s.pg.wait_for_timeout(350)
+    def pick(s, name, button='left'): 
+        for x in s.pg.locator('.welcome-back button[aria-label^="Close"], .welcome-back button[aria-label^="Hide"], .welcome-back header button').all()[:1]: x.click()   # shown when the saved lab is a few minutes old; it covers the map
+        p = s.spot(name)
+        if p: s.pg.mouse.click(*p, button=button)
+        else:   # zoomed out, ports can cover a whole switch: address the device itself
+            g = s.pg.locator(f'[aria-label="Select {name}"]').first; r = g.bounding_box(); g.dispatch_event('contextmenu' if button == 'right' else 'click', {'clientX': r['x'] + 5, 'clientY': r['y'] + 5, 'bubbles': True})
+        s.pg.wait_for_function("n=>[...document.querySelectorAll('.context-menu,.dock-inspector,[aria-pressed=true]')].some(e=>(e.textContent+(e.getAttribute('aria-label')??'')).includes(n))", arg=name, timeout=8000); s.pg.wait_for_timeout(350)
 
     def run(s, job, boards):
-        kind, a = job[0], job[1:]; campus, pod = boards
+        kind, a = job[0], job[1:]; campus = boards[0]
         if kind == 'screen': s.fresh(a[0], a[1] and boards[a[2]]); n = f'screen {a[0]}' + (f' with {a[1]}' if a[1] else ''); s.deep(n); s.tabs(n, '.learn-host-wrap' if a[0].startswith('network/') and s.pg.locator('.learn-host-wrap [role=tab]').count() else '')
         elif kind == 'menu':
             t, i = a; s.fresh('network', campus)
@@ -134,6 +142,23 @@ class Crawl:
                     m = it.inner_text().split('\n')[0]; it.click(); s.audit(f'{n} › {m}') if s.pg.locator('.menu-list').count() > 2 else s.deep(f'{n} › {m}')
                 return
             s.deep(n); s.tabs(n)
+        elif kind == 'traffic':
+            s.fresh('network', campus); s.top('Analyze'); s.pg.locator('.menu-list').last.get_by_role('menuitem', name='Traffic generator').or_(s.pg.locator('.menu-list button', has_text='Traffic generator')).first.click()
+            for v in s.pg.get_by_label('Flow application').locator('option').evaluate_all('o=>o.map(x=>x.value)'):
+                s.pg.get_by_label('Flow application').select_option(v); s.pg.get_by_label('Flow destination').select_option(index=1); s.pg.get_by_role('button', name='Add flow', exact=True).click()
+            assert s.pg.locator('.tg-app').count() >= 5, 'every kind of traffic is listed'
+            s.deep('traffic flows'); s.pg.get_by_role('button', name='Start', exact=True).click(); s.pg.wait_for_timeout(900); s.deep('traffic running')
+        elif kind == 'bell': s.fresh('network', campus); s.pg.locator('.bell').first.click(); s.deep('notifications')
+        elif kind == 'world-site':
+            pg = s.fresh('world', boards[2]); site = json.loads(json.loads(boards[2])['network-atlas-builder-v1'])['sites']; sid = next(x['id'] for x in site if x['name'] == a[0])
+            for n in range(pg.locator('.wv-site-label').count()): pg.locator('.wv-site-label').nth(n).dispatch_event('pointerdown', {'bubbles': True, 'button': 0}); pg.wait_for_timeout(300); s.audit(f'world 2D site {n}')
+            pg.get_by_role('button', name='3D city', exact=True).click(); pg.wait_for_selector('canvas.w3d-canvas', timeout=30000); pg.wait_for_timeout(1500); s.audit('world 3D city')
+            pg.evaluate('i=>window.__atlasTour.focusBuilding(i)', sid); pg.wait_for_timeout(1800); s.deep(f'world 3D {a[0]}')
+            c = pg.locator('canvas.w3d-canvas').bounding_box(); pg.mouse.move(c['x'] + c['width'] / 2, c['y'] + c['height'] / 2)
+            for z in range(14):   # keep zooming in: cutaway, then inside
+                pg.mouse.wheel(0, -260); pg.wait_for_timeout(900); s.audit(f'world 3D {a[0]}, zoom {z}')
+                if (pg.evaluate('()=>window.__worldZoom') or {}).get('level') == 'building': break
+            pg.wait_for_timeout(1500); s.deep(f'world 3D inside {a[0]}')
         elif kind == 'learn-menu':
             s.fresh('network', campus); s.pg.get_by_role('button', name='Learn ▾', exact=True).click(); s.pg.wait_for_timeout(200); s.audit('Learn ▾')
             for x in ('Procedures library', 'Real-world builds'):
@@ -170,7 +195,9 @@ def work(arg):
         b = launch(p); c = Crawl(b, tag, w, h); err = ''
         for _ in range(3):   # a busy machine can be slow to draw the page; a real problem fails every time
             try: c.run(job, boards); err = ''; break
-            except Exception as e: err = str(e).split('\n')[0][:140]
+            except Exception as e:
+                err = str(e).split('\n')[0][:140]
+                if SHOTS: SHOTS.mkdir(parents=True, exist_ok=True); c.pg.screenshot(path=str(SHOTS / ('stuck-' + name.replace('/', '_').replace(' ', '-') + '.png')))
         b.close()
     return name, c.found, c.n, c.skipped + ([err] if err else []), getattr(c, 'errors', [])
 
@@ -178,8 +205,10 @@ def main():
     t0 = time.time(); sizes = [s for s in (('desktop', 1440, 900), ('phone', 390, 844)) if os.environ.get('ATLAS_READ', s[0]) == s[0]]
     with sync_playwright() as p:
         b = launch(p); c = Crawl(b, 'desktop', 1440, 900); boards = []; menus = []
-        for lab in (CAMPUS, POD): c.fresh('network'); c.load(lab); boards.append(c.store())
-        c.fresh('network', boards[0]); tops = c.pg.locator('[role=menubar] > .menu-top > [role=menuitem]').all_inner_texts()
+        for lab, dev in ((CAMPUS, 'core-1'), (POD, 'rsw001.p001.f01.lab1')):   # wait for the autosave, or every later page opens an empty map
+            c.fresh('network'); c.load(lab); c.pg.wait_for_function("d=>(localStorage.getItem('network-atlas-builder-v1')??'').includes(d)", arg=dev, timeout=30000); boards.append(c.store())
+        made = subprocess.run(['node', '--experimental-strip-types', str(Path(__file__).with_name('world-sites-board.ts'))], capture_output=True, text=True, check=True).stdout
+        boards.append(json.dumps({'network-atlas-builder-v1': made})); c.fresh('network', boards[0]); tops = c.pg.locator('[role=menubar] > .menu-top > [role=menuitem]').all_inner_texts()
         for t in tops:
             c.top(t); k = c.items().count(); c.pg.keyboard.press('Escape'); menus += [('menu', t, i) for i in range(-1, k)]
         b.close()
@@ -187,7 +216,8 @@ def main():
     for tag, w, h in sizes:
         js = [('screen', x, '', 0) for x in SCREENS] + [('screen', 'datacenter', 'a pod', 1), ('screen', 'world', 'a campus', 0), ('screen', 'studio/design', 'a campus', 0)]
         js += [('lesson', x) for x in ('What is a network?', 'VLANs and access ports')] + [('exam', x) for x in ('CCNA 200-301', 'ACE-A')]
-        if tag == 'desktop': js += menus + [('learn-menu',), ('context',)] + [('device', d, 0) for d in ('core-1', 'access-1', 'ap-1f-01', 'pc-1f-01', 'phone-1f-01')] + [('device', 'rsw001.p001.f01.lab1', 1), ('device', 'node101.p001.lab1', 1)]
+        js += menus + [('traffic',), ('bell',), ('world-site', 'DC-East'), ('world-site', 'Smith House')]
+        if tag == 'desktop': js += [('learn-menu',), ('context',)] + [('device', d, 0) for d in ('core-1', 'access-1', 'ap-1f-01', 'pc-1f-01', 'phone-1f-01')] + [('device', 'rsw001.p001.f01.lab1', 1), ('device', 'node101.p001.lab1', 1)]
         jobs += [(j, tag, w, h, boards) for j in js if ONLY.lower() in f'{tag} {" ".join(map(str, j))}'.lower()]
     found, n, trouble = {}, [0, 0], []
     with ProcessPoolExecutor(int(os.environ.get('ATLAS_JOBS', 10))) as ex:
@@ -198,7 +228,7 @@ def main():
     if SHOTS: SHOTS.mkdir(parents=True, exist_ok=True); (SHOTS / 'findings.json').write_text(json.dumps(rows, indent=1, ensure_ascii=False))
     for x in trouble: print('  not checked:', x)
     for x in rows[:150]: print(f"{x['ratio']:5} (needs {x['need']}) {'hover ' if x['hover'] else ''}{'off ' if x['off'] else ''}{'~ ' if x['soft'] else ''}{x['size']:g}px {x['fg']} on {x['bg']} | {x['text']!r} | {x['sel']} | {x['where']}")
-    print(f'{len(jobs)} jobs, {n[0]} states, {n[1]} texts, {time.time()-t0:.0f}s:', f'{len(rows)} kinds of text are hard to read' if rows else 'all text is readable')
+    print(f'{len(jobs)} jobs, {n[0]} states, {n[1]} texts, {time.time()-t0:.0f}s:', f'{len(rows)} kinds of text are hard to read' if rows else 'INCOMPLETE: no hard-to-read text in what was opened' if trouble else 'all text is readable')
     sys.exit(1 if rows or trouble or not n[0] else 0)
 
 if __name__ == '__main__': main()

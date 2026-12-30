@@ -673,7 +673,7 @@ void 0;
      place(lab,(v.x+1)/2*r.width,(1-v.y)/2*r.height,'bottom',PLATE,pin,[],true);lab.classList.toggle('sel',id===selId);lab.classList.toggle('hl',m.hl>.5);}
     if(outsideEl){v.copy(outsidePos).project(cam);if(!onScreen())outsideEl.style.display='none';else place(outsideEl,(v.x+1)/2*r.width,(1-v.y)/2*r.height,'bottom',PLATE);}
     // device tags + room names of the focused building (tags first: they name the gear; rooms step aside or fade)
-    for(const [id,m] of metas){const it=m.interior;if(!it)continue;const a=id===focus&&it.group.visible?layerMix(m.reveal).labels:0;
+    for(const [id,m] of metas){const it=m.interior;if(!it)continue;const a=id===focus&&it.group.visible?Math.min(1,layerMix(m.reveal).labels*3):0; /* the camera can settle at a third of the reveal: the names must be fully readable there */
      for(const q of it.pins){if(a<.02||q.place.floor!==it.floor){q.el.style.display='none';continue;}tmp.copy(q.p);tmp.y+=it.group.position.y;tmp.project(cam);if(tmp.z>=1||Math.abs(tmp.x)>1.02||Math.abs(tmp.y)>1.02){q.el.style.display='none';continue;}
       const sx=(tmp.x+1)/2*r.width,sy=(1-tmp.y)/2*r.height,star=q.place.id===hoverDev||tourDevs.has(q.place.id);
       if(place(q.el,sx,sy,'bottom',[[0,0],[0,-20],[0,20]],star)){q.el.style.opacity=a.toFixed(2);q.el.classList.toggle('w3d-tour',tourDevs.has(q.place.id));q.el.classList.toggle('hov',q.place.id===hoverDev);}}
