@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-29 by Metamate (v80 learning: situations, worked examples, practise again, learning days). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
 
-**LIVE NOW:** artifact version 57, SHA-256 `5714e682061c29e45d930f59f58735a23d20696cce4709c72e1ae74cc38d974f` (v80.1 Multi-Brand Live Bootcamp Bench on top of v80 learning, `f865614` on `main`; next `--if-match` base `2240328193223186`, always re-read). Checker GO on that exact commit (2,729/2,729 unit, 108/108 browser); served file re-downloaded, same SHA-256, `old-saves`, `browser`, and `bootcamp-bench` pass on it. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+**LIVE NOW:** artifact version 58, SHA-256 `5b4d5803a947fe12b6fa78211f24dfdbbca9ea25045b6c8a82f1c4e4e458b869` (day-13 optical-oob, `b5e761e` on `main`; next `--if-match` base `2240480266541312`, always re-read). Checker GO on that exact commit (2,756/2,756 unit, day-13 32 screenshots, `old-saves` + `browser`); served file re-downloaded, same SHA-256, `old-saves` + `browser` pass on it. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
 
 **Dec 29 · v80.1: Multi-Brand Live Bootcamp Bench (Release 1 — Associate tracks) — LIVE (artifact version 57, `f865614` on `main`, SHA-256 `5714e682…974f`; Ian: "Cisco bootcamps in networking ccna and ccnp … all devices in front of the users and each fundamental step by step … don't just limit it to Cisco"):**
 - **4 Brand-Focused Associate Certification Tracks (`src/bootcamp/types.ts`, `tracks.ts`, `build.ts`, `engine.ts`):** **Cisco CCNA 200-301** (10 modules, IOS-XE, HSRP, real RSA key for SSH, NAT-required internet breakout, Guest ACL), **Arista ACE-A** (9 modules, Arista EOS, VRRP), **Juniper JNCIA-Junos** (9 modules, Junos `set`/`commit`, VRRP, `ae1` LACP, per-VLAN trunk `vlan members`, static default routes), and **HPE Aruba ACSA** (9 modules, ArubaOS-CX, VRRP, nested Aruba `vrrp` exit in `deviceCommands.ts`).
@@ -365,7 +365,6 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 | Claimed by | Since | Files | For |
 |---|---|---|---|
 | Metamate (session f2b62fd5, readable text) | 2026-12-29 20:15 MT | existing `src/**/*.css` (not `bootcamp.css`), new `tests/readable-text.py`, `tests/readable-text.test.ts` | Text that is hard to read on every screen, menu and pop-up (James Reid's report in #network-atlas-feedback, Ian) |
-| Metamate (session 714b9c25, day-13 optical-oob) | 2026-12-30 01:05 MT | `src/specs/siteHardware.ts`, `src/specs/v28.ts`, `src/specs/physical.ts`, `src/references.ts`, `src/panels.ts`, `src/boardMigrate.ts`, `tests/device-quality-day13.test.ts`, `docs/PERFECTED.json` | Day-13 device-quality: optical-oob (8 devices) |
 
 ## Where to continue
 
