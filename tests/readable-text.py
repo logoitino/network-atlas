@@ -174,6 +174,10 @@ class Crawl:
             s.fresh('network'); s.top('Learn'); s.pg.locator('.menu-list button', has_text='Live Bootcamp').first.click(); s.deep('bootcamp lobby')
             s.pg.locator('.bc-card .bc-btn.primary').nth(a[0]).click(); s.pg.wait_for_selector('.bc-panel'); s.deep(f'bootcamp {a[0]}'); s.tabs(f'bootcamp {a[0]}', '.bc-panel')
             for n in range(1, min(4, s.pg.locator('.bc-step-pill').count())): s.pg.locator('.bc-step-pill').nth(n).click(); s.deep(f'bootcamp {a[0]} module {n + 1}')
+        elif kind == 'pdu':
+            s.fresh('network', campus); s.top('Simulate'); s.pg.locator('.menu-list button', has_text='Capture protocol').first.click(); s.pg.wait_for_selector('.sim-events td button'); s.pg.wait_for_timeout(500)
+            s.pg.locator('.sim-events td button').first.dispatch_event('click'); s.pg.wait_for_selector('.pdu-detail'); s.deep('PDU information'); s.tabs('PDU information', '.pdu-detail')
+            for b in s.pg.locator('.pdu-detail .pdu-tabs button').all(): b.click(); s.deep('PDU information ' + b.inner_text())
         elif kind == 'bell': s.fresh('network', campus); s.pg.locator('.bell').first.click(); s.deep('notifications')
         elif kind == 'world-site':
             pg = s.fresh('world', boards[2]); site = json.loads(json.loads(boards[2])['network-atlas-builder-v1'])['sites']; sid = next(x['id'] for x in site if x['name'] == a[0])
@@ -242,7 +246,7 @@ def main():
     for tag, w, h in sizes:
         js = [('screen', x, '', 0) for x in SCREENS] + [('screen', 'datacenter', 'a pod', 1), ('screen', 'world', 'a campus', 0), ('screen', 'studio/design', 'a campus', 0)]
         js += [('lesson', x) for x in ('What is a network?', 'VLANs and access ports')] + [('exam', x) for x in ('CCNA 200-301', 'ACE-A')]
-        js += menus + [('traffic',), ('bell',), ('bootcamp', 0), ('bootcamp', 2), ('world-site', 'DC-East'), ('world-site', 'Smith House')]
+        js += menus + [('traffic',), ('bell',), ('pdu',), ('bootcamp', 0), ('bootcamp', 2), ('world-site', 'DC-East'), ('world-site', 'Smith House')]
         for x, b in (('network', 0), ('diagram', 0), ('datacenter', 1), ('world', 2), ('plans', None), ('studio/plan', 0), ('studio/design', 0), ('studio/materials', 0), ('studio/build', 0), ('studio/execute', 0), ('studio/handover', 0), ('exams', None), ('exercises', None),
                      ('arcade', None), ('optics', None), ('career', None), ('network/path', None), ('network/protolab', None), ('network/academy', None), ('network/handbook', None), ('network/drills', None), ('network/coach', None), ('network/ccna', None)) + ((('unifi', None),) if tag == 'desktop' else ()):
             js += [('press', x, b, k, 5) for k in range(5)]

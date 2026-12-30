@@ -222,7 +222,7 @@ main.builder aside.mission-host[hidden]{display:none!important}
 .map-card label{color:#33474f}
 .map-card :is(input,select){background:#f6f9fa;color:#14232b;border-color:#b6c4cb}
 .map-card button{background:#f0f4f6;color:#14232b;border-color:#b9c7ce}
-.map-card button:hover:not([disabled]){background:#e2f3ec}
+.map-card button:hover:not([disabled]):where(:not([aria-pressed=true],[aria-selected=true])){background:#e2f3ec}
 .map-card button.primary,.map-card button[aria-pressed=true]{background:#0b7a5a;color:#fff;border-color:#0b7a5a}
 .map-card .danger-btn{background:#fff1f0;color:#a52a24;border-color:#e6b0ab}
 .map-card-kicker,.map-card-ok{color:#0b7a5a}
@@ -286,7 +286,7 @@ main.builder aside.mission-host[hidden]{display:none!important}
 /* arranging */
 .align-bar{position:absolute;z-index:4;top:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:5px;padding:5px 8px;background:#ffffff;border:1px solid #c5d1d7;border-radius:10px;box-shadow:0 8px 20px rgba(20,40,50,.15);font-size:12px;color:#14232b}
 .align-bar button{min-height:30px;padding:2px 9px;font-size:12px;background:#f3f6f8;color:#14232b;border-color:#c0ccd2}
-.align-bar button:hover:not([disabled]){background:#e2f3ec;border-color:#0e8f6a}
+.align-bar button:hover:not([disabled]):where(:not([aria-pressed=true],[aria-selected=true])){background:#e2f3ec;border-color:#0e8f6a}
 .builder-diagram .snap-guide{stroke:#e0457b;stroke-width:1;stroke-dasharray:4 4;vector-effect:non-scaling-stroke;pointer-events:none}
 .builder-diagram .marquee{fill:rgba(22,119,255,.08);stroke:#1677ff;stroke-width:1;stroke-dasharray:5 3;vector-effect:non-scaling-stroke;pointer-events:none}
 .builder-diagram .slot-preview rect{fill:rgba(25,195,125,.22);stroke:#0fa968;stroke-width:1.5;stroke-dasharray:6 3;vector-effect:non-scaling-stroke;pointer-events:none}
@@ -592,7 +592,7 @@ kbd{display:inline-block;min-width:18px;padding:1px 5px;margin:0 2px;border:1px 
 .pdu-tabs{margin:8px 16px 0;border:1px solid #d3dee3;border-radius:8px}
 .pdu-tabs button{flex:1;min-height:30px;font-size:12px;background:transparent;border-color:transparent;color:#30454f}
 .pdu-tabs button[aria-selected=true]{background:#fff;border-color:#c5d1d7;color:#0e6e50;font-weight:650}
-.osi li{display:grid;gap:2px;opacity:.45}.osi li.on{opacity:1;border-color:#9fd3b8;background:#f2fbf6}.osi li b{font-size:10.5px;color:#53656e}.osi li span{font-size:12px}
+.osi li{display:grid;gap:2px;opacity:.92}.osi li.on{opacity:1;border-color:#9fd3b8;background:#f2fbf6}.osi li b{font-size:10.5px;color:#53656e}.osi li span{font-size:12px}
 .pdu-formats{display:grid;gap:8px;padding:10px 16px;max-height:50vh;overflow:auto}.pdu-formats h4{margin:0 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#4f626b}
 .hdr-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));border:1px solid #cfdae0;border-radius:6px;overflow:hidden}
 .hdr-grid>div{display:grid;padding:4px 7px;border-right:1px solid #e3eaee;border-bottom:1px solid #e3eaee;background:#fbfdfe}.hdr-grid small{font-size:10px;color:#566870}.hdr-grid b{font:600 12px ui-monospace,monospace;overflow-wrap:anywhere}
