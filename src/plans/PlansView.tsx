@@ -1,6 +1,8 @@
 /* Plans: construction drawings for the network build — a calm, Bluebeam-style sheet viewer with calibrate, measure,
    trace, telecom stamps, pathways and cable runs, a live markups list, quantity takeoff, design checks that explain
    the rule behind them, and Build in World. Everything edits board.plans through the board's undo history. */
+import {paper} from '../ui/theme.ts';
+/* words the label() calls colour: paper('#14232b','fg') paper('#1d4fa8','fg') paper('#b42318','fg') paper('#5b6b73','fg') */
 import {useEffect,useMemo,useRef,useState,type PointerEvent as RPointerEvent,type ReactNode} from 'react';
 import type {Board} from '../board.ts';
 import type {Markup,NewMarkup,MarkupKind,MarkupStatus,PathwayKind,PlanBook,PlanLayer,PlanPt,PlanSheet,RoomKind,SymbolKind,WallMaterial} from './types.ts';
@@ -169,7 +171,7 @@ export function PlansView({board,onChange,onOpenWorld,onOpenStudio}:{board:Board
  const show=(m:Markup)=>layers.has(m.layer);
  const off=(m:Markup)=>drag&&drag.id===m.id?`translate(${drag.dx} ${drag.dy})`:undefined;
  function draw(m:Markup):ReactNode{
-  const on=m.id===sel,stroke=on?'#e8590c':undefined,label=(p:PlanPt,t:string,c='#14232b')=><text x={p.x} y={p.y} fontSize={font} className="pl-label" fill={c}>{t}</text>;
+  const on=m.id===sel,stroke=on?'#e8590c':undefined,label=(p:PlanPt,t:string,c='#14232b')=><text x={p.x} y={p.y} fontSize={font} className="pl-label" fill={paper(c,'fg')}>{t}</text>;
   const txt=measureText(m,sheet,unit);
   switch(m.kind){
    case 'room':{const b=bbox(m.pts),pad=6/k;/* room tag in the top-left corner, as on architectural plans, so stamps never cover it */

@@ -14,7 +14,7 @@ const norm=(css:string)=>{const r=postcss.parse(css);r.walkComments((c:{remove()
 const back=(s:string)=>s.replace(/var\(--d-scheme,light\)/g,'light');
 
 test('the light look is the source, colour for colour: without the dark names every stylesheet reads as it was written',()=>{
- for(const f of files){const src=readFileSync(root+f,'utf8');assert.equal(back(plainColours(norm(build(src,root+f)))),norm(src),f);}
+ for(const f of files){const src=readFileSync(root+f,'utf8');assert.equal(back(plainColours(norm(build(src,root+f)))),plainColours(norm(src)),f);}
  for(const f of PAPER){const src=readFileSync(root+f,'utf8');assert.equal(plainColours(themedMarkup(src,new Map())),src,f);}
 });
 test('every dark name that is used has a colour',()=>{

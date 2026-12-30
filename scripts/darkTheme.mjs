@@ -50,7 +50,7 @@ const name=(c,role)=>`--d-${role}-${c.toLowerCase().replace(/[^0-9a-z.]+/g,'_').
 export function themed(value,role,defs){return value.replace(COLOR,(c,at,all)=>{if(/url\([^)]*$/.test(all.slice(0,at)))return c;const d=darkOf(c,role);if(!d)return c;const n=name(c,role);defs.set(n,d);return`var(${n},${c})`;});}
 
 /** drawings of real hardware, terminals and dark tools: their colours are what the thing looks like */
-export const HARDWARE=/\.fp-|\.faceplate|\.an-svg|\.an-hot|\.dnd-swap-art|\.dnd-carry|\.dnd-scope|\.dnd-led\b|\.dnd-optic|\.dh-jack|\.rack-(?:cabinet|bay|rail|cagenut|u)\b|\.port-pin|\.cable-(?:copper|fiber|os2|dac|route)|\.terminal|\.term\b|\.desk-apps|\.ss-art|\.role-badge|\.led-/;
+export const HARDWARE=/\.fp-|\.faceplate|\.an-svg|\.an-hot|\.dnd-swap-art|\.dnd-carry|\.dnd-scope|\.dnd-led\b|\.dnd-optic|\.dh-jack|\.rack-(?:cabinet|bay|rail|cagenut|u)\b|\.port-pin|\.cable-(?:copper|fiber|os2|dac|route)|\.terminal|\.term(?![\w-])|\.desk-apps|\.ss-art|\.role-badge|\.led-(?:green|amber|red|off|blue|up|down|neg)\b/;
 const SHAPE=/\b(?:rect|path|circle|polygon|ellipse|line)\b|area|zone|tile|track|-bg\b/;
 export function roleOf(prop,selector,rule){
  if(/^(?:color|caret-color|text-decoration(?:-color)?|-webkit-text-fill-color)$/.test(prop))return'fg';
@@ -59,10 +59,10 @@ export function roleOf(prop,selector,rule){
  if(prop==='box-shadow')return'shadow';
  if(prop==='fill'){if(/\btext\b|title|label|-name|-sub|kind|caption|\.cap\b|tspan/.test(selector.split(/[\s>]+/).pop())&&!/\b(?:rect|circle|path)\b[^ ]*$/.test(selector))return'fg';return rule.some(d=>/^font/.test(d.prop))?'fg':'bg';}
  if(prop==='stroke')return rule.some(d=>d.prop==='paint-order')?'bg':'ln';
- if(prop.startsWith('--')){if(/^--(?:hl|atlas-hl|wl|vlan|site|lc|c|d|map|role)\b/.test(prop)||/shadow|blur|spring|dur/.test(prop))return;if(/ink|muted|text|fg\b/.test(prop))return'fg';if(/line|border/.test(prop))return'ln';if(/bg|panel|surface|soft|paper/.test(prop))return'bg';}
+ if(prop.startsWith('--')){if(/^--(?:hl|atlas-hl|wl|vlan|site|lc|c|d|map|role)\b/.test(prop)||/shadow|blur|spring|dur/.test(prop))return;if(/-ink$/.test(prop)&&/primary|selected/.test(prop))return;if(/ink|muted|text|fg\b|help|danger$|danger-hover|pass|warn|fail|accent/.test(prop))return'fg';if(/line|border/.test(prop))return'ln';if(/hover$/.test(prop))return;if(/bg|panel|surface|soft|paper/.test(prop))return'bg';}
 }
 /* ---- drawings whose colours are written in the components: the World map, the hall floor, floor plans ---- */
-export const PAPER=['src/world/WorldView.tsx','src/dc/DcFloor.tsx','src/dc/DcBuildSeq.tsx','src/dc/DcFacility.tsx','src/plans/PlansView.tsx','src/path/PathInspector.tsx'];
+export const PAPER=['src/world/WorldView.tsx','src/dc/DcFloor.tsx','src/dc/DcBuildSeq.tsx','src/dc/DcFacility.tsx','src/plans/PlansView.tsx','src/path/PathInspector.tsx','src/world/WorldCrumb.tsx'];
 /** colours that are data; the components wrap them in paper() */
 const PAPER_DATA=['src/world/sites.ts'];
 const tagBefore=(code,at)=>/<([A-Za-z][\w.]*)[^<]*$/.exec(code.slice(Math.max(0,at-900),at))?.[1]??'';
@@ -74,7 +74,7 @@ export function themedMarkup(code,defs){
 }
 function paperDefs(root){const defs=new Map();for(const p of PAPER)themedMarkup(readFileSync(new URL(p,root),'utf8'),defs);
  for(const p of PAPER_DATA)for(const m of readFileSync(new URL(p,root),'utf8').matchAll(/\b(fill|stroke|color):'(#[0-9a-fA-F]{6})'/g))themed(m[2],m[1]==='stroke'?'ln':m[1]==='color'?'fg':'bg',defs);
- for(const p of globSync('src/**/*.tsx',{cwd:root.pathname}).sort())for(const m of readFileSync(new URL(p,root),'utf8').matchAll(/\bpaper\('(#[0-9a-fA-F]{6})'(?:,'(bg|ln|fg)')?\)/g))themed(m[1],m[2]??'bg',defs);return defs;}
+ for(const p of globSync('src/**/*.tsx',{cwd:root.pathname}).sort())for(const m of readFileSync(new URL(p,root),'utf8').matchAll(/\bpaper\('(#[0-9a-fA-F]{3,6})'(?:,'(bg|ln|fg)')?\)/g))themed(m[1],m[2]??'bg',defs);return defs;}
 const ROOT=new URL('../',import.meta.url);
 /** Vite plugin for the components above */
 export const darkMarkup=()=>({name:'atlas-dark-markup',enforce:'pre',transform(code,id){const p=id.replace(/\\/g,'/').split('?')[0];if(PAPER.some(x=>p.endsWith('/'+x)))return{code:themedMarkup(code,new Map()),map:null};}});
@@ -89,11 +89,11 @@ export function darkTheme(){return{postcssPlugin:'atlas-dark',Once(root,{Rule,De
   const decls=rule.nodes.filter(n=>n.type==='decl'),hw=rule.selectors.every(s=>HARDWARE.test(s));if(hw)return;
   const list=decls.map(d=>({prop:d.prop.toLowerCase(),value:d.value}));
   // dark words on a signal colour that stays: the words stay dark too
-  const ground=list.filter(d=>/^background(?:-color)?$/.test(d.prop)).flatMap(d=>d.value.match(COLOR)??[]).map(parse).filter(c=>c&&c[3]>.6),bright=list.some(d=>/^background/.test(d.prop)&&/var\(--mint\)/.test(d.value))||ground.length>0&&ground.every(c=>{const[L,C]=toLch(c);return L>=.62&&L<.86&&C>.115;});
+  const ground=list.filter(d=>/^background(?:-color)?$/.test(d.prop)).flatMap(d=>d.value.match(COLOR)??[]).map(parse).filter(c=>c&&c[3]>.6),bright=ground.length>0&&ground.every(c=>{const[L,C]=toLch(c);return L>=.62&&L<.86&&C>.115;});
   for(const d of decls){const prop=d.prop.toLowerCase();
    if(prop==='color-scheme'){if(/^light$/.test(d.value.trim())){defs.set('--d-scheme','dark');d.value='var(--d-scheme,light)';}continue;}
    const role=roleOf(prop,rule.selector,list);if(!role||(role==='fg'&&prop==='color'&&bright))continue;
-   if(role==='shadow'){d.value=d.value.replace(/((?:^|,)\s*(?:inset\s+)?0(?:px)?\s+0(?:px)?\s+0(?:px)?\s+[\d.]+px\s+)(#[0-9a-fA-F]{3,8}|white)/g,(_,x,c)=>x+themed(c,'bg',defs));continue;}
+   if(role==='shadow'){d.value=d.value.replace(/((?:^|,)\s*(?:inset\s+)?0(?:px)?\s+0(?:px)?\s+0(?:px)?\s+[\d.]+(?:px|vmax)\s+)(#[0-9a-fA-F]{3,8}|white)/g,(_,x,c)=>x+themed(c,'bg',defs));continue;}
    d.value=themed(d.value,role,defs);
   }
  });

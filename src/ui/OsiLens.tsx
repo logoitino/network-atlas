@@ -1,4 +1,5 @@
-import {readableInk} from './readableInk.ts';
+import {readableInk,readableOnDark} from './readableInk.ts';
+import {useDark} from './theme.ts';
 import {useMemo,useState} from 'react';
 import type {Board} from '../board';
 import {osiView} from '../net/engine';
@@ -8,6 +9,7 @@ const APPS=['icmp','dns','http','https','ssh','ntp','snmp','syslog'];
 
 /** OSI lens: what happens at each of the 7 layers for a flow between two devices, from the real configuration. */
 export function OsiLens({board,initialFrom,initialTo,onHighlight,onClose}:{board:Board;initialFrom?:string;initialTo?:string;onHighlight:(device:string)=>void;onClose:()=>void}){
+ const dark=useDark();
  const hosts=board.devices.filter(d=>d.kind!=='patch'&&(d.kind as string)!=='power');
  const ipOk=(id?:string)=>{const d=board.devices.find(x=>x.id===id);return Boolean(d?.net&&/"ip":"\d/.test(JSON.stringify(d.net)));};
  if(initialFrom&&!ipOk(initialFrom))initialFrom=undefined;
@@ -27,7 +29,7 @@ export function OsiLens({board,initialFrom,initialTo,onHighlight,onClose}:{board
   </div>
   <div className="osi-body">
    {err&&<p className="lg-detail">{err}</p>}
-   {view&&!err&&(view as {layers:{n:number;name:string;summary:string;hops:{device:string;detail:string}[]}[]}).layers.slice().sort((a,b)=>b.n-a.n).map(l=><div key={l.n} className={`osi-row${open===l.n?' open':''}`} style={{['--lc' as string]:readableInk(LAYER_COL[l.n])}}>
+   {view&&!err&&(view as {layers:{n:number;name:string;summary:string;hops:{device:string;detail:string}[]}[]}).layers.slice().sort((a,b)=>b.n-a.n).map(l=><div key={l.n} className={`osi-row${open===l.n?' open':''}`} style={{['--lc' as string]:(dark?readableOnDark:readableInk)(LAYER_COL[l.n])}}>
     <button className="osi-head" onClick={()=>setOpen(open===l.n?0:l.n)} aria-expanded={open===l.n}><span className="osi-n">L{l.n}</span><span className="osi-name">{l.name}</span><span className="osi-sum">{l.summary}</span></button>
     {open===l.n&&<ol className="osi-hops">{l.hops.map((h,i)=><li key={i} onClick={()=>onHighlight(h.device)}><b>{name(h.device)}</b> — {h.detail}</li>)}</ol>}
    </div>)}

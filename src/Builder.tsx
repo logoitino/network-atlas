@@ -14,6 +14,7 @@ import {watchStageFlags} from './ui/stageFlags';
 import {UiSoundsToggle} from './ui/UiSoundsToggle';
 import {ThemeSetting} from './ui/ThemeSetting';
 import {isDark,paper,setTheme} from './ui/theme';
+import {readableOnDark} from './ui/readableInk';
 import {actionPhrase,portAdminPhrase,familyOf,commandsFor} from './cli/intents';
 import {syncPowerFeeds,serviceCables,servicePort,servicePorts,serviceTypesFor,serviceTargets,plugService} from './service';
 import {CABLE_STYLE,BREAKOUT,breakoutHead,isServiceCable} from './cabling';
@@ -380,6 +381,8 @@ const routeSamples=new WeakMap<SVGPathElement,{d:string;u:number[]}>();
 const blankBoardRef={current:blank()};
 const unsavedMemo=new WeakMap<Device,number>();
 import type {Panel as LearnPanel} from './motion/workspaceHistory.ts';
+/** a cable's colour on the dark map: the same colour, lighter only when it would not be seen (black power cords, dark blue copper) */
+const cableDark=new Map<string,string>(),cableOnDark=(hex:string)=>{let v=cableDark.get(hex);if(v===undefined){v=readableOnDark(hex,'#36444c',2.4);cableDark.set(hex,v);}return v;};
 export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workRequest,onWorkHandled}:{view:'network'|'dc'|'world'|'plans';career?:boolean;panel?:LearnPanel;onPanel?:(p:LearnPanel|null)=>void;onNavigate?:(p:'network'|'datacenter'|'world'|'plans'|'studio'|'exams'|'arcade'|'optics'|'career'|'exercises')=>void;workRequest?:WorkTarget|null;onWorkHandled?:(t:WorkTarget)=>void}){
  /* Plans shares the World host: a full-canvas workspace on the same board, with no 2D/3D map selection */
  const plansMode=viewProp==='plans',worldMode=viewProp==='world'||plansMode,view:'network'|'dc'=worldMode?'network':viewProp as 'network'|'dc';
@@ -2434,7 +2437,7 @@ export function Builder({view:viewProp,onNavigate,career,panel,onPanel,workReque
          <path d={route} className="cable-hit"/>
          {/* v49: a selected cable gets a wider translucent stroke along its own path (no box) */}{(tool==='inspect'&&chosenCable===c.id)||selCables.includes(c.id)?<path d={route} className={`cable-halo${selCables.includes(c.id)?' multi':''}`}/>:null}
          {/* cable label drawn in the label layer above devices */}
-         <path d={route} style={(()=>{const k=cableColor(board,c,cableMode,cableMode==='speed'?portStatFn(board,at(board,c.a.device)!,c.a.port).speed/1000:undefined);return {stroke:down||verified?undefined:k.color,strokeDasharray:down?undefined:k.dash};})()} data-seg={cableMode==='vlan'||cableMode==='subnet'||cableMode==='vrf'?cableColor(board,c,cableMode).label:undefined} className={`cable-route cable-${cableLegend(c)}${down?' down-cable':verified?' verified-cable':''}${tool==='inspect'&&chosenCable===c.id?' cable-selected':''}${selCables.includes(c.id)?' cable-multi':''}${traceSet.has(c.id)?' trace-run':''}${walkCableId===c.id?' walk-cable':''}${[hoverDev,focusDevice?.id].some(id=>id&&(c.a.device===id||c.b.device===id))?' cable-related':''}`}/>
+         <path d={route} style={(()=>{const k=cableColor(board,c,cableMode,cableMode==='speed'?portStatFn(board,at(board,c.a.device)!,c.a.port).speed/1000:undefined);return {stroke:down||verified?undefined:k.color,strokeDasharray:down?undefined:k.dash,...(down||verified?{}:{['--kd' as string]:cableOnDark(k.color)})};})()} data-seg={cableMode==='vlan'||cableMode==='subnet'||cableMode==='vrf'?cableColor(board,c,cableMode).label:undefined} className={`cable-route cable-${cableLegend(c)}${down?' down-cable':verified?' verified-cable':''}${tool==='inspect'&&chosenCable===c.id?' cable-selected':''}${selCables.includes(c.id)?' cable-multi':''}${traceSet.has(c.id)?' trace-run':''}${walkCableId===c.id?' walk-cable':''}${[hoverDev,focusDevice?.id].some(id=>id&&(c.a.device===id||c.b.device===id))?' cable-related':''}`}/>
          {view==='network'&&c.type&&Math.min(mapSize.w/vw,mapSize.h/vh)>=.7&&(()=>{const m=cableMech(c.type),w=Math.max(1.6,m.diameterMm*.42),bw=w*(m.medium==='fibre'||m.medium==='aoc'?1.9:1.5),L=m.medium==='dac'?9:m.medium==='copper'?11:13,col=cableColor(board,c,cableMode,cableMode==='speed'?portStatFn(board,at(board,c.a.device)!,c.a.port).speed/1000:undefined).color;
           /* the cable leaves each seated connector through its strain-relief boot, straight out of the jack, before it curves away */
           const chY=cableMid(c,x1,y1,x2,y2)[1],rp=routePts.get(c.id);return <g className="cable-boots" pointerEvents="none">{[[x1,y1],[x2,y2]].map(([bx,by],k)=>{const nb=rp&&rp.length>=3?(k===0?rp[1]:rp[rp.length-2])[1]:chY;const L2=(nb<by?-1:1)*L;return <g key={k}><path d={`M${bx} ${by} L${bx} ${by+L2}`} stroke="#0b0e10" strokeOpacity=".55" strokeWidth={bw+1.2} strokeLinecap="round"/><path d={`M${bx} ${by} L${bx} ${by+L2}`} stroke={col} strokeWidth={bw} strokeLinecap="round"/>{(m.connector==='lc-duplex'||m.connector==='mpo')&&<path d={`M${bx-bw*.22} ${by+L2*.35} L${bx-bw*.22} ${by+L2} M${bx+bw*.22} ${by+L2*.35} L${bx+bw*.22} ${by+L2}`} stroke="#fff" strokeOpacity=".45" strokeWidth=".6"/>}</g>;})}</g>;})()}
