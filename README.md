@@ -2,6 +2,15 @@
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
+## v82 — Dark mode (Dec 30, 2026)
+
+James Reid in #network-atlas-feedback: "Dark mode would also be a nice feature." Ian: yes.
+
+- **File ▸ Settings ▸ Appearance:** Light (the default), Dark, or Same as my computer. Also `Learn ▾ ▸ Appearance` on every screen, and "Dark mode" in the command palette. The choice is kept, and set before the first paint.
+- **How it works:** stylesheets keep their plain light colours. The build (`scripts/darkTheme.mjs`) writes each as `var(--d-…, light colour)`, and only the dark look gives those names a value, so the light look cannot change. A colour added later gets its dark partner by itself; exceptions go in `src/ui/dark.css`. Drawings with colours in the component use `paper()` (`src/ui/theme.ts`).
+- **Everything follows:** maps, World (the city turns to night unless you chose a time of day), Data Center, floor plans, the diagram and the 3D views. Hardware, cable and LED colours stay true; the UniFi console stays white like the real one. Exports and printed pages stay on white paper.
+- **Checks:** `tests/dark-theme.test.ts` (the light look equals the source, colour for colour), `tests/dark-mode.py`, and `ATLAS_THEME=dark python3 tests/readable-text.py`.
+
 ## v81 — Readable text everywhere (Dec 29, 2026)
 
 James Reid in #network-atlas-feedback: "Text for each step in the learning path is incredibly hard to read." Ian: make the lesson names seen first, and fix every text that is hard to read, especially in the pop-up menus.
