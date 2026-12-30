@@ -285,7 +285,10 @@ const linkChecks=(r:Resolve,c:Obj):Obj[]=>(Array.isArray(r.checks)?r.checks:[]).
 function c8112Ports(j:Obj,d:Obj,r:Resolve):void{
  const old=['Fo33','Fo34','Fo35','Fo36'],used=(s:string)=>endsAt(j,d,s).length>0||configured(d,s)||d.disabled?.includes?.(s)||d.optics?.[s]!==undefined;
  const waitingOn=(s:string)=>(Array.isArray(j.handLinks)?j.handLinks:[]).some(h=>isObj(h)&&[...(Array.isArray(h.cables)?h.cables as Obj[]:[]),...(Array.isArray(h.modules)?h.modules as Obj[]:[])].some(c=>[c?.a,c?.b,c?.end].some(e=>isObj(e)&&e.device===d.id&&e.port===s)));
- if(!old.some(s=>used(s)||waitingOn(s)))return;
+ // frozen fault snapshots also hold old-slot state: their presence alone must trigger the move and its note
+ const snapOn=(s:string)=>faultCopies(j,d).some(x=>configured(x,s))
+  ||(Array.isArray(j.netFaults)?j.netFaults:[]).some(f=>isObj(f?.snap)&&((Array.isArray((f.snap as Obj).cables)?(f.snap as Obj).cables as Obj[]:isObj((f.snap as Obj).cables)?Object.values((f.snap as Obj).cables as Obj):[]) as Obj[]).some(c=>isObj(c)&&[c.a,c.b].some(e=>isObj(e)&&e.device===d.id&&e.port===s)));
+ if(!old.some(s=>used(s)||waitingOn(s)||snapOn(s)))return;
  const to=new Map(old.map((s,i)=>[s,`Fo${37+i}`] as [string,string]));
  const names=new Map([33,34,35,36].map(n=>[`Ethernet${n}`,`Ethernet${n+4}`] as [string,string]));
  const renamed=movePorts(j,d,r,to,names);

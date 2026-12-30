@@ -256,7 +256,7 @@ export function runCiena(b:Board,d:Device,session:CliSession,raw:string,rt?:NetR
  }
  if(line==='chassis show'){
   return out(boxTable('CHASSIS CAPABILITIES & HEALTH',['Unit','Model','Serial','Temp (C)','Admin','Oper'],[
-   ['Chassis','8112 (1RU 100G/XGS-PON)',serialOf(d,'CNA'),'33.8','Enabled','Enabled'],
+   ['Chassis','8112 (1RU 400G/XGS-PON)',serialOf(d,'CNA'),'33.8','Enabled','Enabled'],
    ['PSU-A','AC/DC Redundant Feed',serialOf({...d,id:d.id+'pa'},'PSU'),'29.0','Enabled','Enabled'],
    ['PSU-B','AC/DC Redundant Feed',serialOf({...d,id:d.id+'pb'},'PSU'),'29.4','Enabled','Enabled'],
   ]));

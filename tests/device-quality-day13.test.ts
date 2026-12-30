@@ -18,6 +18,9 @@ import {groupForDate} from '../src/deviceRotation.ts';
 import {faceplateCounts,SPECS} from '../src/specs/index.ts';
 import {PHYSICAL} from '../src/specs/physical.ts';
 import {LAYOUT_REV} from '../src/boardMigrate.ts';
+import {powerProfile} from '../src/power.ts';
+import {initialCli,runLiveCli} from '../src/manage.ts';
+import {at} from '../src/board.ts';
 
 const rt=(modelKey:string)=>({...make('router',0),id:'dut',name:'DUT',modelKey}) as Device;
 const sw=(modelKey:string)=>({...make('switch',0),id:'dut',name:'DUT',modelKey}) as Device;
@@ -191,8 +194,7 @@ test('day-13 migration: 8112 SFP cables stay, QSFP uplinks move Fo33–36 to Fo3
  assert.ok((b.notes??[]).some(n=>/8112/.test(n.text??'')),'map note explains the move');
 });
 
-test('day-13 migration: an untouched 8112 board and other optical-oob boards reopen unchanged',()=>{
- const raw=rev7({...blank(),devices:[dev8112('olt'),peer()],cables:[cable('c1','Fo5','Fo1','os2-lc-lc')]});
+test('day-13 migration: an untouched 8112 board and other optical-oob boards reopen unchanged',()=>{ const raw=rev7({...blank(),devices:[dev8112('olt'),peer()],cables:[cable('c1','Fo5','Fo1','os2-lc-lc')]});
  const b=parseBoard(raw);
  assert.ok(b.cables.some(c=>c.id==='c1'&&c.a.port==='Fo5'),'untouched cable stays');
  assert.ok(!(b.notes??[]).some(n=>/8112/.test(n.text??'')),'no note when nothing moved');
@@ -200,4 +202,23 @@ test('day-13 migration: an untouched 8112 board and other optical-oob boards reo
  const raw2=rev7({...blank(),devices:[rls,peer()],cables:[{id:'c9',a:{device:'rls',port:'Fo20'},b:{device:'peer',port:'Fo1'},media:'fiber',type:'os2-lc-lc'} as never]});
  const b2=parseBoard(raw2);
  assert.ok(b2.cables.some(c=>c.id==='c9'),'rls board unaffected by rev 8');
+});
+
+test('day-13 migration: a fault-only rev-7 board still triggers the 8112 move',()=>{
+ const snap={devices:{olt:{optics:{Fo36:'SR4'}}},cables:[{id:'c8',a:{device:'olt',port:'Fo36'},b:{device:'peer',port:'Fo1'},media:'fiber',type:'mpo12-om4'}]};
+ const raw=rev7({...blank(),devices:[dev8112('olt'),peer()],cables:[],netFaults:[{id:'f1',cause:'dirty-connector',target:{device:'olt',port:'Fo36'},snap}]});
+ const b=parseBoard(raw);
+ assert.ok((b.notes??[]).some(n=>/8112/.test(n.text??'')),'note when only a fault names the old slot');
+});
+
+test('day-13 power card agrees with the corrected specs (no stale illustrative figures)',()=>{
+ const pairs:[Device,number,number][]=[[srv('opengear-cm8148'),20,39],[sw('ciena-3803-mtl'),7,8.5],[srv('zpe-nodegrid-t48r'),45,55],[sw('polatis-7000n'),100,140]];
+ for(const [d,typ,max] of pairs){const p=powerProfile(d);assert.equal(p.typicalW,typ,d.modelKey);assert.equal(p.maxW,max,d.modelKey);}
+ const ws=powerProfile(rt('ciena-waveserver-5'));assert.equal(ws.maxW,2000);assert.equal(ws.psuW,2000);
+});
+
+test('8112 CLI chassis line names 400G uplinks (was 100G)',()=>{
+ const b={...live(),devices:[{...make('switch',0),id:'olt',name:'OLT',modelKey:'ciena-8112'} as Device]};
+ const l=runLiveCli(b,'olt',{...initialCli},'chassis show');
+ assert.match(l.output,/1RU 400G\/XGS-PON/);
 });
