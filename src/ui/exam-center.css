@@ -149,7 +149,7 @@
 .exam-nav-pill.is-ans{background:#e6f6ec!important;border-color:#17a35f!important;color:#0e5c3a!important}
 .exam-nav-pill.is-flag{border-color:#f59e0b!important;background:#fef3c7!important;color:#92400e!important}
 .exam-nav-pill.is-on{background:#14232b!important;border-color:#14232b!important;color:#fff!important}
-.exam-kb-hint{font-size:11px;color:#5b6b73}
+.exam-kb-hint{font-size:11px;color:#4f626b}
 
 /* Compact inline Exam Coach inside Builder's Device Inspector */
 .exam-quick{margin:4px 8px 6px;border:1px solid #cfe0d8;border-radius:9px;background:#f7fbf9;color:#14232b;font-size:12px}

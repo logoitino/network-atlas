@@ -251,7 +251,7 @@
 .w3d-addbar select{border:0;background:transparent;font:600 11.5px Inter,system-ui,sans-serif;color:#14232b;padding:2px 4px;max-width:128px}
 .w3d-addbar button{font-size:11.5px;padding:3px 8px;border-radius:7px}
 .wv-fp-panel{max-height:calc(100% - 24px);overflow-y:auto;gap:10px}
-.wv-fp-panel header{position:relative}.wv-fp-x{margin-left:auto;border:0;background:none;font-size:18px;line-height:1;color:#5b6d76;cursor:pointer;padding:0 4px}
+.wv-fp-panel header{position:relative}.wv-fp-x{margin-left:auto;border:0;background:none;font-size:18px;line-height:1;color:#4f626b;cursor:pointer;padding:0 4px}
 .wv-fp-sec{display:grid;gap:6px;padding-top:8px;border-top:1px solid #e7edf0}
 .wv-fp-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .wv-fp-floors,.wv-fp-tools{display:flex;flex-wrap:wrap;gap:4px}
@@ -260,7 +260,7 @@
 .wv-fp-check{display:flex;align-items:center;gap:6px;font-size:11.5px;color:#475569;cursor:pointer}
 .wv-fp-imgopts{display:grid;gap:6px}
 .wv-fp-imgopts label{display:grid;gap:3px;font-size:11.5px;color:#475569}
-.wv-fp-nudge{display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-size:11px;color:#5b6d76}
+.wv-fp-nudge{display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-size:11px;color:#4f626b}
 .wv-fp-nudge button{padding:2px 7px;font-size:11.5px}
 .wv-fp-scale{display:grid;gap:5px}
 .wv-fp-calrow{display:flex;align-items:center;gap:4px}
@@ -268,7 +268,7 @@
 .wv-fp-calrow select{padding:3px 5px;border:1px solid #cfd9de;border-radius:6px;font-size:12px}
 .wv-fp-sub{display:grid;gap:5px;padding:7px 8px;background:#f7fafb;border:1px solid #e2eaee;border-radius:8px}
 .wv-fp-sub :is(select,input[type=text]){padding:4px 7px;border:1px solid #cfd9de;border-radius:6px;font-size:12px}
-.wv-fp-sub small{font-size:11px;color:#5b6d76}
+.wv-fp-sub small{font-size:11px;color:#4f626b}
 .wv-3d .wv-toolbar{flex-wrap:nowrap}
 .wv-unassigned-toggle{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:2px 9px;border:1px solid #d3d9dc;border-radius:8px;background:#fff;font:600 12px Inter,system-ui,sans-serif;color:#24363f;cursor:pointer;white-space:nowrap}
 .world-view .wv-unassigned-toggle input{accent-color:#17a35f;cursor:pointer;min-height:0;height:14px;width:14px;padding:0;margin:0;border:0}

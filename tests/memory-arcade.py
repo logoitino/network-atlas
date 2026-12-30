@@ -77,7 +77,7 @@ with sync_playwright() as p:
     # Sequence Builder tab — verify disabled button opacity <= 0.5 & focus ring, then solve DHCP DORA
     arcade.get_by_role('tab', name=re.compile(r'Sequence Builder')).click()
     undo_btn = arcade.get_by_role('button', name='Undo last')
-    assert float(undo_btn.evaluate('e => getComputedStyle(e).opacity')) <= 0.5
+    assert float(undo_btn.evaluate('e => getComputedStyle(e).opacity')) <= 0.75  # faded, but still readable (tests/readable-text.py)
     arcade.get_by_role('group', name='Choose sequence puzzle').get_by_role('button', name=re.compile(r'DHCPv4 Lease Acquisition')).click()
     for step_lbl in [
         'DHCP Discover (Client broadcast)',

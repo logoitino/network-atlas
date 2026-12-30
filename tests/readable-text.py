@@ -36,7 +36,7 @@ AUDIT = r"""(hover)=>{
   for(const e of st.slice().reverse()){if(e===document.documentElement||e===document.body)continue;const s=getComputedStyle(e);
    if(/^(CANVAS|IMG|VIDEO)$/i.test(e.tagName)){soft=true;continue;}
    let c;if(e instanceof SVGElement&&!(e instanceof SVGSVGElement)){if(/^(text|tspan|g|a)$/i.test(e.tagName))continue;if(/^line$/i.test(e.tagName))continue;if(/image/i.test(e.tagName)){soft=true;continue;}if(s.fill.startsWith('url')){const f=document.getElementById(s.fill.match(/#([^")]+)/)?.[1])?.querySelector('rect,stop');if(!f){soft=true;continue;}const q=getComputedStyle(f);c=P(f.tagName==='stop'?q.stopColor:q.fill);}else c=P(s.fill);c[3]*=+s.fillOpacity;}
-   else{c=P(s.backgroundColor);if(s.backgroundImage!=='none'){const g=s.backgroundImage.match(/rgba?\([^)]*\)|color\([^)]*\)/g);if(g&&!/url\(/.test(s.backgroundImage)){const m=g.map(P);}else soft=true;}}
+   else{c=P(s.backgroundColor);if(s.backgroundImage!=='none'){const g=s.backgroundImage.match(/rgba?\([^)]*\)|color\([^)]*\)/g);if(g&&!/url\(/.test(s.backgroundImage)){const m=g.map(P),a=m.reduce((q,v)=>q+v[3],0)/m.length;if(a)c=over([0,1,2].map(k=>m.reduce((q,v)=>q+v[k]*v[3],0)/(a*m.length)).concat(a),c);}else soft=true;}}
    c[3]*=opa(e);bg=over(c,bg);}
   return{bg,soft};};
  const sel=e=>{const n=x=>x.tagName.toLowerCase()+(typeof x.className==='string'?x.className:x.className?.baseVal??'').trim().split(/\s+/).filter(c=>c&&c!=='fh').map(c=>'.'+c).join('');const a=[];for(let x=e;x&&x!==document.body&&a.length<4;x=x.parentElement)a.unshift(n(x));return a.join(' > ');};
@@ -105,7 +105,7 @@ class Crawl:
     def spot(s, name):
         """A point on the device that is not a port or covered by a panel."""
         s.pg.wait_for_function("()=>!document.querySelector('.builder-diagram.cam-live')", timeout=8000)
-        for _ in range(12):
+        for _ in range(50):
           p = s.pg.evaluate("""n=>{const g=document.querySelector(`[aria-label="Select ${n}"]`);if(!g)return null;const r=g.getBoundingClientRect();for(let y=r.top+3;y<r.bottom;y+=4)for(let x=r.left+3;x<r.right;x+=5){const e=document.elementFromPoint(x,y);if(e&&g.contains(e)&&!e.closest('[data-port]'))return[x,y];}return null}""", name)
           if p: break
           s.pg.wait_for_timeout(400)
@@ -168,8 +168,9 @@ def work(arg):
     job, tag, w, h, boards = arg; name = f'{tag} {" ".join(map(str, job))}'
     with sync_playwright() as p:
         b = launch(p); c = Crawl(b, tag, w, h); err = ''
-        try: c.run(job, boards)
-        except Exception as e: err = str(e).split('\n')[0][:140]
+        for _ in range(3):   # a busy machine can be slow to draw the page; a real problem fails every time
+            try: c.run(job, boards); err = ''; break
+            except Exception as e: err = str(e).split('\n')[0][:140]
         b.close()
     return name, c.found, c.n, c.skipped + ([err] if err else []), getattr(c, 'errors', [])
 

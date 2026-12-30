@@ -10,7 +10,7 @@
 .port-chooser .pc-best:focus-visible{outline:2px solid #0b2a6b;outline-offset:2px}
 .port-chooser .pc-search{margin:0 12px 6px;padding:6px 10px;border:1px solid #cfd9de;border-radius:8px;font:inherit;background:#fff;color:#14232b}
 .port-chooser .pc-list{overflow:auto;padding:0 6px 6px;min-height:0}
-.port-chooser .pc-group h4{margin:8px 6px 2px;font:600 11px system-ui;letter-spacing:.04em;text-transform:uppercase;color:#5e6e76}
+.port-chooser .pc-group h4{margin:8px 6px 2px;font:600 11px system-ui;letter-spacing:.04em;text-transform:uppercase;color:#4f626b}
 .port-chooser .pc-port{display:grid;grid-template-columns:10px minmax(0,auto) minmax(0,1fr);align-items:center;gap:8px;width:100%;min-height:32px!important;padding:4px 8px;border:0;border-radius:8px;background:transparent;text-align:left;color:#14232b;cursor:pointer}
 .port-chooser .pc-port:hover,.port-chooser .pc-port:focus-visible{background:#eef4ff;outline:none}
 .port-chooser .pc-port[aria-disabled=true]{cursor:not-allowed;color:#566870}

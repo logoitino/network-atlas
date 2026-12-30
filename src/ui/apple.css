@@ -72,7 +72,7 @@ main.builder .empty-state .es-action,main.studio .empty-state .es-action{margin-
 
 /* ---- 10. contrast fixes (real ≥ 4.5:1) ---- */
 main.builder .hud-status.stale{color:#33454d}
-main.studio .st-src{color:#5b6b73}
+main.studio .st-src{color:#4f626b}
 main.builder .empty-workbench-html :is(p,.ew-fine,.ew-touch){color:#3d4f57}
 
 /* ---- calm toggle chip in View menu is a menu item; nothing else here ---- */
@@ -91,7 +91,7 @@ main.builder .mission-host :is(.msn-actions,.msn-foot,.msn-check) button{min-hei
 main.builder .mission-host :is(.msn-actions,.msn-foot) button.primary{background:var(--atlas-primary)!important;border-color:var(--atlas-primary)!important;color:#fff!important}
 main.builder .mission-host .msn-x{width:28px;height:28px;border-radius:7px;display:grid;place-items:center}
 main.builder .mission-host .msn-x:hover{background:var(--atlas-ghost-hover)}
-main.builder .mission-host .msn-vendor{display:flex;align-items:center;gap:var(--sp-1);flex-wrap:wrap;flex:0 0 auto;padding:var(--sp-3) var(--sp-4) 0;font-size:var(--t-meta);color:#5b6b73}
+main.builder .mission-host .msn-vendor{display:flex;align-items:center;gap:var(--sp-1);flex-wrap:wrap;flex:0 0 auto;padding:var(--sp-3) var(--sp-4) 0;font-size:var(--t-meta);color:#4f626b}
 main.builder .mission-host .msn-vendor button{min-height:var(--atlas-btn-xs,24px);padding:0 var(--sp-2);border-radius:999px;border:1px solid #d6dfe4;background:#fff;color:#33454d;font-size:var(--t-meta)}
 main.builder .mission-host .msn-vendor button[aria-pressed=true]{background:#0b7a5a;border-color:#0b7a5a;color:#fff}
 /* type scale: the remaining off-scale sizes (10 / 10.5 / 11.5 / 14) snap to 11 / 12 / 15 */
@@ -101,7 +101,7 @@ main.builder :is(.port-card .pc-title strong,.map-card-head strong){font-size:va
 .cmd-palette li[role=option] span{font-size:var(--t-dense)}.cmd-palette li[role=option] small,.cmd-palette .cp-group,.cmd-palette footer{font-size:var(--t-meta)!important}
 main.studio .st-head h2{font-size:var(--t-title)}main.studio :is(small,.st-num,.field-help,.field-unit){font-size:var(--t-meta)}
 main.builder .viewcube-face{font-size:var(--t-meta)!important}
-.cmd-palette .cp-group,.cmd-palette li[role=option] small,.cmd-palette footer{color:#5b6b73!important}
+.cmd-palette .cp-group,.cmd-palette li[role=option] small,.cmd-palette footer{color:#4f626b!important}
 .menu-list.sub{animation:none!important}
 /* v46 QA P1-3: Mission Guide controls inherited the dark-theme button text (#eff9fa) on its white card — readable, one primary */
 main.builder .mission-host .msn{color:#14232b}

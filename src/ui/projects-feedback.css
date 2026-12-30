@@ -34,7 +34,7 @@ nav.workspaces .ws-util .ws-dirty-dot{width:7px;height:7px;border-radius:999px;b
 .start-screen .ss-tpl-btn{display:grid;align-content:start;gap:2px;min-height:34px;padding:10px 12px;text-align:left;border-radius:10px;border:1px solid #d3dee3;background:rgba(255,255,255,.92);color:#14232b;cursor:pointer;transition:border-color 120ms ease,transform 150ms ease,box-shadow 150ms ease}
 .start-screen .ss-tpl-btn:hover:not([disabled]){border-color:#0b7a5a;background:#f4fbf8;color:#14232b;transform:translateY(-1px);box-shadow:0 6px 14px rgba(15,30,38,.08)}
 .start-screen .ss-tpl-btn strong{font-size:12px;color:#14232b}
-.start-screen .ss-tpl-btn small{font-size:11px;color:#5b6b73;line-height:1.35}
+.start-screen .ss-tpl-btn small{font-size:11px;color:#4f626b;line-height:1.35}
 .pf-dropzone.is-drag{border:2px dashed #0b7a5a!important;background:#eefbf5!important}
 .pf-drop-hint{margin:0;padding:8px 10px;border-radius:8px;background:#dcfce7;color:#065f46;font-size:12px;font-weight:600;text-align:center}
 .pf-note{font-size:11px;color:#3b525c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -53,7 +53,7 @@ nav.workspaces .ws-util .ws-dirty-dot{width:7px;height:7px;border-radius:999px;b
 .start-screen .ss-proj-item:hover{border-color:#9cc7d4;box-shadow:0 6px 16px rgba(15,30,38,.08)}
 .start-screen .ss-proj-item .ssp-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 .start-screen .ss-proj-item strong{font-size:13px;color:#14232b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.start-screen .ss-proj-item time{font-size:11px;color:#5b6b73;flex:0 0 auto}
+.start-screen .ss-proj-item time{font-size:11px;color:#4f626b;flex:0 0 auto}
 .start-screen .ss-proj-item .ssp-meta{font-size:11px;color:#4a5d66}
 .start-screen .ss-proj-item .ssp-btns{display:flex;gap:6px;flex-wrap:wrap}
 .start-screen .ss-proj-item .ssp-btns button{min-height:24px;padding:0 9px;border-radius:6px;border:1px solid #cfd9de;background:#fff;color:#14232b;font-size:11px;cursor:pointer}
@@ -86,7 +86,7 @@ nav.workspaces .ws-util .ws-dirty-dot{width:7px;height:7px;border-radius:999px;b
 .cmd-palette.pf-dlg .pf-item.active{border-color:#0b7a5a;background:#f3fbf7}
 .cmd-palette.pf-dlg .pf-item-info{display:grid;gap:2px;min-width:0;flex:1 1 200px}
 .cmd-palette.pf-dlg .pf-item-info strong{font-size:13px;color:#14232b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cmd-palette.pf-dlg .pf-item-info small{font-size:11px;color:#5b6b73}
+.cmd-palette.pf-dlg .pf-item-info small{font-size:11px;color:#4f626b}
 .cmd-palette.pf-dlg .pf-item-btns{display:flex;gap:6px;flex-wrap:wrap}
 .cmd-palette.pf-dlg .pf-item-btns button{min-height:28px;padding:0 9px;border-radius:7px;border:1px solid #cfd9de;background:#fff;color:#14232b;font-size:11px;cursor:pointer}
 .cmd-palette.pf-dlg .pf-item-btns button:hover:not([disabled]){background:#eef4f7;border-color:#9bb6c2;color:#14232b}
@@ -180,7 +180,7 @@ nav.workspaces .ws-util .ws-dirty-dot{width:7px;height:7px;border-radius:999px;b
 .cmd-palette.pf-dlg .fb-thumb-open img{width:100%;height:100%;object-fit:cover;display:block}
 .cmd-palette.pf-dlg .fb-thumb-meta{display:grid;gap:1px;min-width:0}
 .cmd-palette.pf-dlg .fb-thumb-meta span{font-size:11px;color:#14232b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cmd-palette.pf-dlg .fb-thumb-meta small{font-size:11px;color:#5b6b73}
+.cmd-palette.pf-dlg .fb-thumb-meta small{font-size:11px;color:#4f626b}
 .cmd-palette.pf-dlg .fb-thumb-x{position:absolute;top:4px;right:4px;width:24px;height:24px;min-height:24px;padding:0;border-radius:999px!important;border:1px solid #cfd9de;background:rgba(255,255,255,.94);color:#14232b;font-size:13px;line-height:1;cursor:pointer;display:grid;place-items:center}
 .cmd-palette.pf-dlg .fb-thumb-x:hover:not([disabled]){background:#fef2f2;border-color:#f0a39d;color:#b42318}
 .cmd-palette.pf-dlg .fb-thumb-dl{min-height:24px;padding:0 8px;border-radius:6px;border:1px solid #cfd9de;background:#fff;color:#14232b;font-size:11px;cursor:pointer}
@@ -194,7 +194,7 @@ nav.workspaces .ws-util .ws-dirty-dot{width:7px;height:7px;border-radius:999px;b
 .fb-lightbox .fb-lightbox-card{max-width:min(860px,92vw);max-height:88vh;display:grid;grid-template-rows:auto minmax(0,1fr);gap:8px;padding:12px;border-radius:12px;background:#fff;box-shadow:0 20px 50px rgba(0,0,0,.35);font:13px/1.4 system-ui,-apple-system,sans-serif}
 .fb-lightbox .fb-lightbox-card header{display:flex;align-items:center;gap:8px}
 .fb-lightbox .fb-lightbox-card header strong{font-size:13px;color:#14232b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fb-lightbox .fb-lightbox-card header small{font-size:11px;color:#5b6b73}
+.fb-lightbox .fb-lightbox-card header small{font-size:11px;color:#4f626b}
 .fb-lightbox .fb-lightbox-card header button{min-height:28px;padding:0 10px;border-radius:7px;border:1px solid #cfd9de;background:#fff;color:#14232b;font-size:12px;cursor:pointer}
 .fb-lightbox .fb-lightbox-card header button:hover:not([disabled]){background:#eef4f7;border-color:#9bb6c2;color:#14232b}
 .fb-lightbox .fb-lightbox-card img{max-width:100%;max-height:76vh;object-fit:contain;border-radius:8px;background:#101820}

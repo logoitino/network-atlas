@@ -9,7 +9,7 @@
 .g2-rail-title{writing-mode:vertical-rl;font:600 12px system-ui,sans-serif;max-height:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .g2-head{display:flex;align-items:center;gap:8px;padding:8px 8px 8px 10px;border-bottom:1px solid #e2e9ec;cursor:grab;position:relative;user-select:none;touch-action:none}
 .g2-float .g2-head{border-radius:12px 12px 0 0}
-.g2-title{flex:1;min-width:0;display:grid}.g2-title strong{font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.g2-title small{color:#5b6b73}
+.g2-title{flex:1;min-width:0;display:grid}.g2-title strong{font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.g2-title small{color:#4f626b}
 .g2-ring-track{fill:none;stroke:#e2e9ec;stroke-width:4}.g2-ring-fill{fill:none;stroke:#0e7a5b;stroke-width:4;stroke-linecap:round;transition:stroke-dasharray var(--atlas-dur-settle) var(--atlas-ease-out)}
 .g2-ring text{font:700 11px system-ui,sans-serif;fill:#0e5e47}
 .g2-mode{display:flex;padding:2px;gap:2px;background:#eef3f5;border-radius:8px}
@@ -31,8 +31,8 @@
 .g2-step:hover{background:#f3f7f8}.g2-step.on{background:#e6f5ee;color:#0e3d2e;font-weight:650}.g2-step.done{color:#566870}
 .g2-check{flex:0 0 16px;height:16px;display:grid;place-items:center;border:1.5px solid #b6c4cb;border-radius:50%;font-size:10px;color:#fff}
 .g2-step.done .g2-check,.g2-phase.done > .g2-phase-head .g2-check{background:#0e7a5b;border-color:#0e7a5b}
-.g2-real{margin-left:auto;font:600 10.5px system-ui,sans-serif;font-style:normal;color:#5b6b73;background:#eef1f3;border-radius:999px;padding:1px 7px}
-.g2-extras{margin:4px 6px}.g2-extras summary{cursor:pointer;color:#5b6b73;font-size:12px}
+.g2-real{margin-left:auto;font:600 10.5px system-ui,sans-serif;font-style:normal;color:#4f626b;background:#eef1f3;border-radius:999px;padding:1px 7px}
+.g2-extras{margin:4px 6px}.g2-extras summary{cursor:pointer;color:#4f626b;font-size:12px}
 .g2-card{padding:10px 12px;display:grid;gap:8px}
 .g2-card h3{margin:0;font-size:15px;display:flex;align-items:center;gap:8px}
 .g2-why{margin:0;color:#33454d}
@@ -45,7 +45,7 @@
 .g2-expect{margin:0;color:#0e5e47;font-size:12px}
 .g2-actions{display:flex;flex-wrap:wrap;gap:6px}.g2-actions button{min-height:32px}
 .g2-result{margin:0;padding:6px 9px;border-radius:7px;font-weight:600}.g2-result.ok{background:#e6f5ee;color:#0e5e47}.g2-result.bad{background:#fdecec;color:#8a1f1f}
-.g2-foot{padding:8px 12px;border-top:1px solid #e2e9ec;color:#5b6b73;font-size:12px}
+.g2-foot{padding:8px 12px;border-top:1px solid #e2e9ec;color:#4f626b;font-size:12px}
 .g2-foot button{border:0;background:none;color:#0e5e47;font-weight:650;padding:0}
 @media (max-width:860px){
  .guide2,.guide2.g2-dock,.guide2.g2-float{position:fixed;left:0!important;right:0!important;top:auto!important;bottom:0!important;width:auto;max-height:46vh;border-radius:14px 14px 0 0;border-width:1px 0 0}
