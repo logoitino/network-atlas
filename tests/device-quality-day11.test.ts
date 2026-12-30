@@ -27,7 +27,7 @@ test('2026-12-28 (Denver) is day 11: the unifi-gateways-switches group',()=>{
   assert.ok(groupForDate('2026-12-28').group.devices.includes(d),d);
 });
 
-test('LAYOUT_REV stays 7: no port count, order, connector or RU changed',()=>{assert.equal(LAYOUT_REV,7);});
+test('LAYOUT_REV is 8 after the day-13 8112 port correction',()=>{assert.equal(LAYOUT_REV,8);});
 
 // ── UDM-Pro: 33 W max draw, MAC 4000, citation lives under /switching/ ──
 test('udm-pro draws 33 W max on its 50 W PSU and learns 4000 MACs (was max 50)',()=>{

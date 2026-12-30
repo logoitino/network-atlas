@@ -20,8 +20,9 @@ const isQsfpCage=(c?:string)=>/^(QSFP|OSFP)/.test(c??'');
     6 = Dec 26, 2026: GB300 compute tray gained Cu2 (OS management) and Cu3 (BlueField-3 DPU OOB) beside the BMC port.
     7 = Dec 27, 2026: BIG-IP r2800 corrected to 4 × RJ45 + 4 × SFP28 (was 8 × SFP28 + 2 × QSFP28); SNS-3615 lost the
     two SFP+ cages it never had (its 10G is BASE-T on LAN1–2).
+    8 = Dec 30, 2026: Ciena 8112 corrected to its real 36 × SFP28 + 4 × QSFP-DD (was 32 × SFP28 + 4 × QSFP28).
     Raise it with the next port-count, port-order, connector or height correction, and gate that step on the old number. */
-export const LAYOUT_REV=7;
+export const LAYOUT_REV=8;
 
 /** Every real save without a stamp was made on the old faceplates (or, for the two day-6 models, in the few hours v36 was live),
     so it is moved without guessing; a step only holds back when the board already holds a part the old faceplate could not take. */
@@ -50,6 +51,7 @@ export function migrateLayout(j:Obj,r:Resolve):void{
  if(rev<5)matchModes(j,r);
  if(rev<6)gb300TrayMgmt(j);
  if(rev<7)for(const d of j.devices){if(!isObj(d))continue;if(d.modelKey==='f5-r2800'||d.modelKey==='cisco-sns-3615')day10Ports(j,d,r);}
+ if(rev<8)for(const d of of('ciena-8112'))c8112Ports(j,d,r);
  j.layoutRev=LAYOUT_REV;
 }
 /** An activity carries an initial and an answer board, and checks that name ports: the checks describe the answer, so they move with it. */
@@ -276,6 +278,22 @@ function pastPanels(j:Obj,d:Obj,c:Obj):Obj[]{
 }
 /** The activity items that ask for this cable. */
 const linkChecks=(r:Resolve,c:Obj):Obj[]=>(Array.isArray(r.checks)?r.checks:[]).filter((it:Obj)=>it?.check?.kind==='link'&&[[c.a,c.b],[c.b,c.a]].some(([x,y])=>it.check.a?.device===x?.device&&it.check.a?.port===x?.port&&it.check.b?.device===y?.device&&it.check.b?.port===y?.port));
+/** Ciena 8112: drawn with 32 × SFP28 + 4 × QSFP28 until its data sheet corrected it (Dec 30, 2026) to
+    36 × 1/10/25G SFP28 + 4 × 100/200/400G QSFP-DD. The 32 SFP28 cages keep their slots; the four QSFP
+    uplinks move from Fo33–36 to Fo37–40 behind the new cages. QSFP-DD takes the old QSFP28 optics, so
+    cables and modules ride along; only the slot ids and the Ethernet33–36 interface names change. */
+function c8112Ports(j:Obj,d:Obj,r:Resolve):void{
+ const old=['Fo33','Fo34','Fo35','Fo36'],used=(s:string)=>endsAt(j,d,s).length>0||configured(d,s)||d.disabled?.includes?.(s)||d.optics?.[s]!==undefined;
+ const waitingOn=(s:string)=>(Array.isArray(j.handLinks)?j.handLinks:[]).some(h=>isObj(h)&&[...(Array.isArray(h.cables)?h.cables as Obj[]:[]),...(Array.isArray(h.modules)?h.modules as Obj[]:[])].some(c=>[c?.a,c?.b,c?.end].some(e=>isObj(e)&&e.device===d.id&&e.port===s)));
+ // frozen fault snapshots also hold old-slot state: their presence alone must trigger the move and its note
+ const snapOn=(s:string)=>faultCopies(j,d).some(x=>configured(x,s))
+  ||(Array.isArray(j.netFaults)?j.netFaults:[]).some(f=>isObj(f?.snap)&&((Array.isArray((f.snap as Obj).cables)?(f.snap as Obj).cables as Obj[]:isObj((f.snap as Obj).cables)?Object.values((f.snap as Obj).cables as Obj):[]) as Obj[]).some(c=>isObj(c)&&[c.a,c.b].some(e=>isObj(e)&&e.device===d.id&&e.port===s)));
+ if(!old.some(s=>used(s)||waitingOn(s)||snapOn(s)))return;
+ const to=new Map(old.map((s,i)=>[s,`Fo${37+i}`] as [string,string]));
+ const names=new Map([33,34,35,36].map(n=>[`Ethernet${n}`,`Ethernet${n+4}`] as [string,string]));
+ const renamed=movePorts(j,d,r,to,names);
+ note(j,d,'c8112',`${d.name}: the Ciena 8112 now has its real 36 × SFP28 + 4 × QSFP-DD ports (was 32 + 4 × QSFP28), so its four QSFP uplinks moved from Fo33–36 to Fo37–40 as Ethernet37–40.${renamed?' Settings that name an interface were updated to match.':' Your cables are unchanged.'}`);
+}
 /** ASR 9902: drawn with 16 SFP+, 4 QSFP28 and 2 × 400G until its data sheet corrected it (Dec 23, 2026) to 48 ports. The slot ids of the
     old ports still hold the same kind of cage, so cables stay put; only the interface names change, and the two QSFP-DD cages stop at 100G. */
 function asr9902Ports(j:Obj,d:Obj,r:Resolve):void{

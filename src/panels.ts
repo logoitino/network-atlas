@@ -1500,10 +1500,10 @@ function v30Spec(m:string|undefined):PanelSpec|undefined{
     note:'Office / edge power: NEMA 5-15R (120 V) for adapter and C14 gear via NEMA 5-15P → C13 cords; L6-30R (208 V 30 A) for C20 inlets via L6-30P → C19 cords (illustrative).'});
   }
   case 'opengear-cm8148':{
-   const ser:Jack[]=[];for(let i=0;i<48;i++)ser.push({x:-130+Math.floor(i/2)*9.4,y:i%2?1.5:-9,w:7.8,h:7.4,type:'rj45',conn:'management',label:`ports-${i+1} · Serial ${i+1} (RS-232 console, Cisco rolled)`,legend:String(i+1)});
-   const net:Jack[]=[{x:100,y:-9,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'net1 · GbE'},{x:100,y:1.5,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'net2 · GbE'},{x:112,y:-8,w:9,h:6.6,type:'sfp',conn:'SFP+',label:'net3 · SFP+ (10G)'},{x:112,y:2,w:9,h:6.6,type:'sfp',conn:'SFP+',label:'net4 · SFP+ (10G)'},{x:126,y:-9,w:7.8,h:7.4,type:'rj45',conn:'management',label:'Console (local RJ-45)'},{x:126,y:2,w:8,h:5,type:'usb',conn:'USB',label:'USB'}];
-   return rack({u:1,body:'#1f2a33',bezel:'#3b4a56',ink:'#e9eef0',brand:'Opengear',model:'CM8148 console server · 48 × serial',view:'Front',jacks:[...ser,...net],extras:ledCol(-160,-10,3,7),legend:['POWER','STATUS','ALARM'],fans:1,
-    note:'Out-of-band console server: 48 RJ-45 serial ports (Cisco rolled pinout, straight Cat6 or rollover to device consoles), 2 × 1000BASE-T + 2 × 10G SFP+ uplinks (CM8148-10G); dual internal PSUs (2 × C14), fixed fans.'});
+   const ser:Jack[]=[];for(let i=0;i<48;i++)ser.push({x:-130+Math.floor(i/2)*9.4,y:i%2?1.5:-9,w:7.8,h:7.4,type:'rj45',conn:'management',label:`ports-${i+1} · Serial ${i+1} (RS-232 console, straight/rollover)`,legend:String(i+1)});
+   const net:Jack[]=[{x:100,y:-9,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'net1 · GbE'},{x:100,y:1.5,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'net2 · GbE'},{x:112,y:-8,w:9,h:6.6,type:'sfp',conn:'SFP+',label:'net3 · SFP+ (10G)'},{x:112,y:2,w:9,h:6.6,type:'sfp',conn:'SFP+',label:'net4 · SFP+ (10G)'},{x:126,y:-9,w:7.8,h:7.4,type:'rj45',conn:'management',label:'Console · local RJ-45 (Cisco rolled X1)'},{x:126,y:2,w:8,h:5,type:'usb',conn:'USB',label:'USB 3.0 host 1'},{x:136,y:2,w:8,h:5,type:'usb',conn:'USB',label:'USB 3.0 host 2'}];
+   return rack({u:1,body:'#1f2a33',bezel:'#3b4a56',ink:'#e9eef0',brand:'Opengear',model:'CM8148-10G console server · 48 × serial',view:'Front',jacks:[...ser,...net],extras:ledCol(-160,-10,3,7),legend:['POWER','STATUS','ALARM'],fans:0,
+    note:'Out-of-band console server (CM8148-10G): 48 RJ-45 serial ports (software-selectable straight/rollover, 50–230400 bps), 2 × 1000BASE-T + 2 × 10G SFP+ uplinks; dual AC PSUs (2 × C14), passive cooling, 20/39 W.'});
   }
  }
  return undefined;
@@ -1527,19 +1527,19 @@ const CIS={body:'#38424a',bezel:'#5c6973',ink:'#eef2f4',brand:'Cisco'};
 function siteHardwareSpec(m:string|undefined):PanelSpec|undefined{
  switch(m){
   case 'ciena-8112':{
-   const s=cages(32,{x0:-148,y0:-10,pitch:13.8,rowGap:12,w:11,h:7,type:'sfp',conn:'SFP28',name:i=>`Ethernet${i} · SFP28 / XGS-PON uOLT`,slot:()=>undefined});
-   const q=grid(4,{x0:82,y0:-12,pitch:18,rowGap:13,w:14,h:10,conn:'QSFP28',name:i=>`Ethernet${32+i} · 100G QSFP28`});
-   const svc:Jack[]=[{x:130,y:-10,w:9,h:7.5,type:'rj45',conn:'management',label:'Mgmt · 1GbE RJ-45'},{x:130,y:2,w:9,h:7.5,type:'rj45',conn:'management',label:'Console · RJ-45'}];
-   return rack({u:1,...CIENA,model:'8112 · XGS-PON OLT Aggregator (32 × SFP28/uOLT + 4 × 100G)',view:'Front',jacks:[...s,...q,...svc],extras:ledCol(-162,-12,4,7),fans:4,
-    note:'1RU SAOS 10 OLT aggregator: 32 × SFP+/SFP28 cages accept 10G XGS-PON Micro-OLT pluggables (XGSPON-OLT) + 4 × 100G QSFP28 uplinks; 1+1 PSUs, 4 hot-swap fans.'});
+   const s=cages(36,{x0:-148,y0:-10,pitch:12.4,rowGap:12,w:10.5,h:7,type:'sfp',conn:'SFP28',name:i=>`Ethernet${i} · 1/10/25G SFP28 / XGS-PON uOLT`,slot:()=>undefined});
+   const q=grid(4,{x0:84,y0:-12,pitch:18,rowGap:13,w:14,h:10,conn:'QSFP-DD',name:i=>`Ethernet${36+i} · 100/200/400G QSFP-DD`});
+   const svc:Jack[]=[{x:132,y:-10,w:9,h:7.5,type:'rj45',conn:'management',label:'Mgmt · 1GbE RJ-45'},{x:132,y:2,w:8,h:5,type:'usb',conn:'USB',label:'Console · USB-C'}];
+   return rack({u:1,...CIENA,model:'8112 · XGS-PON OLT Aggregator (36 × SFP28/uOLT + 4 × QSFP-DD)',view:'Front',jacks:[...s,...q,...svc],extras:ledCol(-162,-12,4,7),fans:4,
+    note:'1RU SAOS 10 OLT aggregator: 36 × 1/10/25G SFP28 cages accept 10G XGS-PON Micro-OLT pluggables (XGSPON-OLT) + 4 × 100/200/400G QSFP-DD uplinks (2 grey + 2 grey/coherent); 1+1 PSUs, 4 hot-swap fans.'});
   }
   case 'ciena-3803-mtl':{
-   const lan:Jack[]=Array.from({length:4},(_,i)=>({x:-50+i*14,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`ETH ${i+1} · 1GbE OOB`,legend:String(i+1)}));
-   const usb:Jack[]=[{x:14,y:-4,w:8,h:5,type:'usb',conn:'USB',label:'USB-Serial 1 · Ciena 0473 adapter'},{x:26,y:-4,w:8,h:5,type:'usb',conn:'USB',label:'USB-Serial 2 · Ciena 0473 adapter'}];
-   return desk({w:176,h:40,...CIENA,model:'3803-MTL · 4-Port XGS-PON ONU',view:'Front (canopy mount)',
+   const lan:Jack[]=Array.from({length:4},(_,i)=>({x:-50+i*14,y:-6,w:11,h:9,type:'rj45',conn:'RJ45',label:`ETH ${i+1} · 10/100/1000BASE-T OOB`,legend:String(i+1)}));
+   const usb:Jack[]=[{x:18,y:-4,w:8,h:5,type:'usb',conn:'USB',label:'USB-C 2.0 host · data + power to 0473 console server'}];
+   return desk({w:176,h:40,...CIENA,model:'3803-MTL · DCOM 4-Port XGS-PON ONU',view:'Front (canopy slot)',
     jacks:[{x:-76,y:-6,w:12,h:12,type:'lc',conn:'PON',label:'XGS-PON · SC/APC (10G sym, Rx 1577 nm / Tx 1270 nm)',slot:'Fo1',legend:'PON'},...lan,...usb],
     extras:ledRow(46,-1,3,12),fans:0,
-    note:'Compact rack-top XGS-PON ONU (mounts in Ciena 0480 canopy): 1 × SC/APC XGS-PON uplink, 4 × 1GbE RJ-45 OOB ports, 2 × USB ports for 0473 serial console adapters. OMCI-managed by parent 8112 OLT.'});
+    note:'Fanless DCOM XGS-PON ONU module (48 VDC, 7/8.5 W) for the Ciena 0480 canopy: 1 × SC/APC XGS-PON uplink, 4 × 10/100/1000BASE-T RJ-45 OOB ports, 1 × USB-C host for the 0473 console server (4 × RS-232). OMCI-managed by parent 8112 OLT.'});
   }
   case 'pon-splitter-1x32':{
    const trunk:Jack={x:-154,y:-6,w:12,h:12,type:'lc',conn:'PON',label:'PON Trunk · SC/APC (from OLT)',slot:'Fo1',legend:'IN'};
@@ -1553,8 +1553,8 @@ function siteHardwareSpec(m:string|undefined):PanelSpec|undefined{
    const qsfp:Jack[]=Array.from({length:4},(_,i)=>({x:84,y:-64+i*34,w:22,h:12,type:'qsfp',conn:'QSFP28',label:`Express-${i+1} · ROADM optical trunk`,legend:`E${i+1}`,slot:`Fo${17+i}`}));
    const svc:Jack[]=[{x:-152,y:-64,w:10,h:9,type:'rj45',conn:'management',label:'CTM Mgmt · RJ-45'},{x:-152,y:-48,w:10,h:9,type:'rj45',conn:'management',label:'CTM Console · RJ-45'}];
    const slots:Extra[]=[{kind:'module',x:-158,y:-74,w:36,h:148,fill:'#26303a',text:'CTM',label:'CTM controller card'},{kind:'module',x:-116,y:-74,w:188,h:148,fill:'#222c35',text:'',label:'RLA / CCMD / DLM optical slots'},{kind:'module',x:78,y:-74,w:78,h:148,fill:'#26303a',text:'',label:'Express optical mux'},...ledCol(-150,10,4,10)];
-   return rack({u:4,...CIENA,model:'6500 RLS · 4-Slot DWDM Reconfigurable Line System',view:'Front',jacks:[...sfp,...qsfp,...svc],extras:slots,fans:3,
-    note:'4RU modular DWDM line system (ROADM / ILA): CTM controller, RLA amplifiers, CCMD add/drop and express trunks; NETCONF / SSH / serial management.'});
+   return rack({u:4,...CIENA,model:'6500 RLS · R4 8-Slot DWDM Reconfigurable Line System',view:'Front',jacks:[...sfp,...qsfp,...svc],extras:slots,fans:3,
+    note:'4RU R4 8-slot modular DWDM line system (ROADM / ILA, C+L-band, 60+ Tb/s per fiber): CTM controller, RLA amplifiers, CCMD add/drop and express trunks; ZTP, bi-directional OTDR, open APIs; NETCONF / SSH / serial management.'});
   }
   case 'ciena-waveserver-5':{
    const cl=grid(16,{x0:-144,y0:-28,pitch:17.5,rowGap:24,w:14,h:12,conn:'QSFP-DD',name:i=>`Client-${Math.ceil(i/4)}/${((i-1)%4)+1} · 400G QSFP-DD`});
@@ -1562,7 +1562,7 @@ function siteHardwareSpec(m:string|undefined):PanelSpec|undefined{
    const svc:Jack[]=[{x:118,y:-26,w:10,h:9,type:'rj45',conn:'management',label:'Mgmt · RJ-45'},{x:118,y:-10,w:10,h:9,type:'rj45',conn:'management',label:'Console · RJ-45'}];
    return rack({u:2,...CIENA,model:'Waveserver 5 · 16 × 400G Client + 8 × Coherent DWDM Line',view:'Front',jacks:[...cl,...ln,...svc],
     extras:[...ledCol(-160,-24,4,10),{kind:'text',x:-144,y:26,w:120,h:10,text:'4 × WAVELOGIC 5e/6e SLEDS'},{kind:'text',x:8,y:26,w:90,h:10,text:'DWDM LINE'}],fans:4,
-    note:'2RU compact DCI transponder: 4 hot-swap WaveLogic 5e/6e sleds, 16 × 400G QSFP-DD client ports and 8 × coherent 400G-ZR+ DWDM line ports.'});
+    note:'2RU compact DCI transponder (up to 12.8 Tb/s): 4 double-width traffic modules drawn, 16 × 400G QSFP-DD client ports and 8 × coherent DWDM line ports (tunable 200–800G); the 64 × QSFP28 client side is not drawn. Redundant field-replaceable PSUs, fan unit, ZTP.'});
   }
   case 'wedge400c':{
    const jacks:Jack[]=[...mgmt(-161,-32),...grid(32,{x0:-136,y0:-20,pitch:12.4,rowGap:21,w:11,h:15,conn:'QSFP56',name:sonicWedge400,slots:{1:'Fo1',2:'Fo2',3:'Fo3',4:'Fo4'}}),
@@ -1620,9 +1620,9 @@ function siteHardwareSpec(m:string|undefined):PanelSpec|undefined{
   }
   case 'zpe-nodegrid-t48r':{
    const ser:Jack[]=[];for(let i=0;i<48;i++)ser.push({x:-130+Math.floor(i/2)*9.4,y:i%2?1.5:-9,w:7.8,h:7.4,type:'rj45',conn:'management',label:`ttyS${i+1} · Serial ${i+1} (RS-232 console)`,legend:String(i+1)});
-   const net:Jack[]=[{x:100,y:-9,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'eth0 · GbE'},{x:100,y:1.5,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'eth1 · GbE'},{x:112,y:-8,w:9,h:6.6,type:'sfp',conn:'SFP',label:'sfp0 · 1G SFP'},{x:112,y:2,w:9,h:6.6,type:'sfp',conn:'SFP',label:'sfp1 · 1G SFP'},{x:126,y:-9,w:7.8,h:7.4,type:'rj45',conn:'management',label:'Console · local RJ-45'},{x:126,y:2,w:8,h:5,type:'usb',conn:'USB',label:'USB'}];
+   const net:Jack[]=[{x:100,y:-9,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'eth0 · GbE'},{x:100,y:1.5,w:7.8,h:7.4,type:'rj45',conn:'RJ45',label:'eth1 · GbE'},{x:112,y:-8,w:9,h:6.6,type:'sfp',conn:'SFP+',label:'sfp0 · SFP+ (1/2.5/10G)'},{x:112,y:2,w:9,h:6.6,type:'sfp',conn:'SFP+',label:'sfp1 · SFP+ (1/2.5/10G)'},{x:126,y:-9,w:7.8,h:7.4,type:'rj45',conn:'management',label:'Console · local RJ-45'},{x:126,y:2,w:8,h:5,type:'usb',conn:'USB',label:'USB 3.0 host'},{x:136,y:2,w:8,h:5,type:'usb',conn:'USB',label:'USB 2.0 host 1'},{x:136,y:-9,w:8,h:5,type:'usb',conn:'USB',label:'USB 2.0 host 2'}];
    return rack({u:1,body:'#1c252c',bezel:'#3a4956',ink:'#e9eef0',brand:'ZPE Systems',model:'Nodegrid Serial Console T48R · 48 × serial (OOB)',view:'Front',jacks:[...ser,...net],extras:ledCol(-160,-10,3,7),fans:2,
-    note:'1RU out-of-band console server: 48 × RJ-45 RS-232 serial ports, 2 × GbE + 2 × SFP uplinks, dual AC PSUs.'});
+    note:'1RU out-of-band console server (NSC-T48R-STND-DAC-SFP): 48 × RJ-45 RS-232 serial ports @ 230.4 Kb/s, 2 × GbE + 2 × SFP+ uplinks, 1 × USB 3.0 + 2 × USB 2.0, HDMI; dual AC PSUs, 45 W typical.'});
   }
   case 'qfx10002-72q':{
    const q:Jack[]=[];
@@ -1759,7 +1759,7 @@ function siteHardwareSpec(m:string|undefined):PanelSpec|undefined{
    const svc:Jack[]=[{x:116,y:-64,w:10,h:9,type:'rj45',conn:'management',label:'Mgmt · RJ-45'},{x:116,y:-48,w:10,h:9,type:'rj45',conn:'management',label:'Console · RJ-45'}];
    return rack({u:4,body:'#1a242b',bezel:'#3a4c59',ink:'#eef4f7',brand:'Polatis',model:'Series 7000n · All-Optical Circuit Switch (MPOE OCS)',view:'Front',jacks:[...opt,...trk,...svc],
     extras:[...ledCol(-160,-60,3,10),{kind:'text',x:-142,y:66,w:160,h:10,text:'DIRECTLIGHT ALL-OPTICAL MATRIX'}],fans:2,
-    note:'4RU all-optical beam-steering Optical Circuit Switch (up to 384×384 dark-fiber matrix, ≈1 dB loss, protocol/rate agnostic).'});
+    note:'4RU all-optical beam-steering Optical Circuit Switch (up to 384×384 dark-fiber matrix, 1.5 dB typical / 2.7 dB max loss, 50 ms switch, protocol/rate agnostic to 400G+).'});
   }
   case 'fap-ose-4u':{
    const jacks:Jack[]=Array.from({length:48},(_,i)=>({x:-144+(i%12)*24,y:-62+Math.floor(i/12)*34,w:14,h:12,type:'lc',conn:'LC',label:`FAP-${i+1} · OS2 LC duplex (pairs Fo${i%2?i:i+1}↔Fo${i%2?i+1:i+2})`,legend:String(i+1),slot:`Fo${i+1}`}));

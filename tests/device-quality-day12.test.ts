@@ -28,7 +28,7 @@ test('2026-12-29 (Denver) is day 12: the unifi-wireless-home group',()=>{
   assert.ok(groupForDate('2026-12-29').group.devices.includes(d),d);
 });
 
-test('LAYOUT_REV stays 7: no port count, order, connector or RU changed',()=>{assert.equal(LAYOUT_REV,7);});
+test('LAYOUT_REV is 8 after the day-13 8112 port correction',()=>{assert.equal(LAYOUT_REV,8);});
 
 // ── U6 Pro: the vendor quotes 250+ clients, not 300 ──
 test('u6-pro caps at 250 clients (was 300) with 250 recommended',()=>{
