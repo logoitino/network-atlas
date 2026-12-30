@@ -13,7 +13,9 @@ button:hover:not([disabled]){background-image:linear-gradient(#6f93a126,#6f93a12
 button:disabled,select:disabled{opacity:.72;cursor:not-allowed}
 button:focus-visible,input:focus-visible,select:focus-visible,g:focus-visible rect{outline:3px solid var(--mint);outline-offset:2px}
 button[aria-pressed=true],.primary{background:var(--mint);color:#102e24;border-color:var(--mint);font-weight:650}
-.primary:hover:not([disabled]),button[aria-pressed=true]:hover{background:#c0f6e2;color:#14382b}
+.primary:hover:not([disabled]),button:where([aria-pressed=true]:hover){background:#c0f6e2;color:#14382b}
+:is(.cmd-palette,.dnd-walk) button.primary:disabled:not(svg *){opacity:1!important;background:#dfe7ea!important;border-color:#c3d0d6!important;color:#53656d!important}
+.live-cli-form input::placeholder{color:color-mix(in srgb,currentColor 78%,transparent)}
 .tag,.hardware-tools .form-label,.terminal header{font:11px ui-monospace,monospace;letter-spacing:.05em}
 .tag{color:var(--mint)}
 h1,h2,h3,p{margin:0}

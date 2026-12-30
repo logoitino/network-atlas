@@ -44,7 +44,7 @@ AUDIT = r"""(hover)=>{
   if(r.width<2||r.height<4||r.right<0||r.bottom<0||r.left>innerWidth||r.top>innerHeight)return;
   let b=null;for(const [fx,fy] of [[.5,.5],[.15,.5],[.85,.5]]){const x=Math.min(innerWidth-1,Math.max(0,r.left+r.width*fx)),y=Math.min(innerHeight-1,Math.max(0,r.top+r.height*fy));b=back(x,y,el);if(b)break;}
   if(!b)return;const o=opa(el);if(o<.05)return;const svg=el instanceof SVGElement;if(svg&&(r.height<9||el.closest('.faceplate')))return; // print on a drawing of the hardware
-  if(svg&&/stroke/.test(cs.paintOrder)&&parseFloat(cs.strokeWidth)>=2&&cs.stroke!=='none')b.bg=over(P(cs.stroke),b.bg);const fg=over([fg0[0],fg0[1],fg0[2],fg0[3]*o],b.bg),ratio=R(fg,b.bg),size=parseFloat(cs.fontSize),bold=+cs.fontWeight>=700;
+  if(svg&&/stroke/.test(cs.paintOrder)&&parseFloat(cs.strokeWidth)>=parseFloat(cs.fontSize)*.15&&cs.stroke!=='none')b.bg=over(P(cs.stroke),b.bg);const fg=over([fg0[0],fg0[1],fg0[2],fg0[3]*o],b.bg),ratio=R(fg,b.bg),size=parseFloat(cs.fontSize),bold=+cs.fontWeight>=700;
   const off=!!el.closest(':disabled,[aria-disabled=true]'),need=off||size>=24||(size>=18.66&&bold)?3:4.5;
   if(ratio<need)out.push({ratio:+ratio.toFixed(2),need,text:text.slice(0,60),sel:sel(el),fg:fg.slice(0,3).map(Math.round).join(),bg:b.bg.slice(0,3).map(Math.round).join(),size,off,soft:b.soft,hover:!!hover});};
  const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);let n,count=0;
@@ -129,6 +129,7 @@ class Crawl:
             if s.tag == 'desktop': s.pick('core-1')
             s.top(t)
             if i < 0: s.audit(f'menu {t}'); return
+            if i >= s.items().count(): return   # a phone has fewer entries
             it = s.items().nth(i); label = it.inner_text().split('\n')[0].strip(); n = f'menu {t} › {label}'
             if it.is_disabled() or label.startswith(SKIP): return
             it.click(); s.pg.wait_for_timeout(300)
