@@ -31,7 +31,7 @@ test('2026-12-27 (Denver) is day 10: the servers-security-endpoints group',()=>{
   assert.ok(groupForDate('2026-12-27').group.devices.includes(d),d);
 });
 
-test('LAYOUT_REV is 7 after the r2800 and SNS-3615 port corrections',()=>{assert.equal(LAYOUT_REV,7);});
+test('LAYOUT_REV is 8 after the day-13 8112 port correction (r2800/SNS-3615 were rev 7)',()=>{assert.equal(LAYOUT_REV,8);});
 
 // ── BIG-IP r2800: 4 × 10G/1G RJ45 + 4 × 25/10/1G SFP28 (was 8 × SFP28 + 2 × QSFP28) ──
 test('r2800 spec names 4 × RJ45 + 4 × SFP28 with a single 250 W AC PSU (was 8 × SFP28 + 2 × QSFP28, dual 850 W)',()=>{

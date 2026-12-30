@@ -365,6 +365,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 | Claimed by | Since | Files | For |
 |---|---|---|---|
 | Metamate (session f2b62fd5, readable text) | 2026-12-29 20:15 MT | existing `src/**/*.css` (not `bootcamp.css`), new `tests/readable-text.py`, `tests/readable-text.test.ts` | Text that is hard to read on every screen, menu and pop-up (James Reid's report in #network-atlas-feedback, Ian) |
+| Metamate (session 714b9c25, day-13 optical-oob) | 2026-12-30 01:05 MT | `src/specs/siteHardware.ts`, `src/specs/v28.ts`, `src/specs/physical.ts`, `src/references.ts`, `src/panels.ts`, `src/boardMigrate.ts`, `tests/device-quality-day13.test.ts`, `docs/PERFECTED.json` | Day-13 device-quality: optical-oob (8 devices) |
 
 ## Where to continue
 
