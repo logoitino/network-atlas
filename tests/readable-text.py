@@ -148,6 +148,10 @@ class Crawl:
                 s.pg.get_by_label('Flow application').select_option(v); s.pg.get_by_label('Flow destination').select_option(index=1); s.pg.get_by_role('button', name='Add flow', exact=True).click()
             assert s.pg.locator('.tg-app').count() >= 5, 'every kind of traffic is listed'
             s.deep('traffic flows'); s.pg.get_by_role('button', name='Start', exact=True).click(); s.pg.wait_for_timeout(900); s.deep('traffic running')
+        elif kind == 'bootcamp':
+            s.fresh('network'); s.top('Learn'); s.pg.locator('.menu-list button', has_text='Live Bootcamp').first.click(); s.deep('bootcamp lobby')
+            s.pg.locator('.bc-card .bc-btn.primary').nth(a[0]).click(); s.pg.wait_for_selector('.bc-panel'); s.deep(f'bootcamp {a[0]}'); s.tabs(f'bootcamp {a[0]}', '.bc-panel')
+            for n in range(1, min(4, s.pg.locator('.bc-step-pill').count())): s.pg.locator('.bc-step-pill').nth(n).click(); s.deep(f'bootcamp {a[0]} module {n + 1}')
         elif kind == 'bell': s.fresh('network', campus); s.pg.locator('.bell').first.click(); s.deep('notifications')
         elif kind == 'world-site':
             pg = s.fresh('world', boards[2]); site = json.loads(json.loads(boards[2])['network-atlas-builder-v1'])['sites']; sid = next(x['id'] for x in site if x['name'] == a[0])
@@ -216,7 +220,7 @@ def main():
     for tag, w, h in sizes:
         js = [('screen', x, '', 0) for x in SCREENS] + [('screen', 'datacenter', 'a pod', 1), ('screen', 'world', 'a campus', 0), ('screen', 'studio/design', 'a campus', 0)]
         js += [('lesson', x) for x in ('What is a network?', 'VLANs and access ports')] + [('exam', x) for x in ('CCNA 200-301', 'ACE-A')]
-        js += menus + [('traffic',), ('bell',), ('world-site', 'DC-East'), ('world-site', 'Smith House')]
+        js += menus + [('traffic',), ('bell',), ('bootcamp', 0), ('bootcamp', 2), ('world-site', 'DC-East'), ('world-site', 'Smith House')]
         if tag == 'desktop': js += [('learn-menu',), ('context',)] + [('device', d, 0) for d in ('core-1', 'access-1', 'ap-1f-01', 'pc-1f-01', 'phone-1f-01')] + [('device', 'rsw001.p001.f01.lab1', 1), ('device', 'node101.p001.lab1', 1)]
         jobs += [(j, tag, w, h, boards) for j in js if ONLY.lower() in f'{tag} {" ".join(map(str, j))}'.lower()]
     found, n, trouble = {}, [0, 0], []

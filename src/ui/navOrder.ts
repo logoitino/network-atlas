@@ -19,6 +19,7 @@ export type LearnMenuItem=
  |{id:string;label:string;kind:'panel';panel:Panel}
  |{id:string;label:string;kind:'procedures'}
  |{id:string;label:string;kind:'builds'}
+ |{id:string;label:string;kind:'bootcamp'}
  |{id:string;label:string;kind:'start'}
  |{id:string;label:string;kind:'feedback'};
 
@@ -30,6 +31,7 @@ export const LEARN_SECTIONS:readonly LearnMenuSection[]=[
  {
   stage:'01 · Start & Guided Path',
   items:[
+   {id:'bootcamp',label:'Live Bootcamp Bench — CCNA, Arista, Juniper, Aruba',kind:'bootcamp'},
    {id:'path',label:'Learning path (Day one → Expert)',kind:'panel',panel:'path'},
    {id:'career',label:'Career path',kind:'page',page:'career'},
    {id:'coach',label:'Ask Network Atlas — BGP, Home build & Q&A',kind:'panel',panel:'coach'},

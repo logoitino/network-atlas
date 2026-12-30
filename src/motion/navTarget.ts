@@ -15,7 +15,8 @@ export type LearnScreenTarget=
  |{kind:'drills';deck?:string}
  |{kind:'coach';tab?:'ask'|'ccna';query?:string}
  |{kind:'procedures';procId?:string}
- |{kind:'builds'};
+ |{kind:'builds'}
+ |{kind:'bootcamp'};
 
 let pending:LearnScreenTarget|null=null;
 const listeners=new Set<(t:LearnScreenTarget)=>void>();
