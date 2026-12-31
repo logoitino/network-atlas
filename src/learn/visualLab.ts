@@ -1,6 +1,6 @@
 /** v83: Visual Lab — Synchronized Interactive Topology + Expanding Packet/Frame Inspector + Live Vendor Config Studio.
  *  Inspired by Video 1.mp4 ("Access vs Trunk vs Native VLAN — Where does the VLAN tag go?"),
- *  generalized into 6 interactive networking fundamentals modules with Cisco IOS, Arista EOS, Juniper Junos & HPE Aruba AOS-CX configs. */
+ *  generalized into 6 interactive networking fundamentals modules with verified Cisco IOS, Arista EOS, Juniper Junos & HPE Aruba AOS-CX configs. */
 
 export type VisualVendor='cisco'|'arista'|'juniper'|'aruba';
 
@@ -17,9 +17,7 @@ export type FrameField={
  id:string;
  label:string;
  sub?:string;
- /** semantic color token for the packet header block */
  tone:'dst'|'src'|'tag'|'ip'|'type'|'data'|'nat'|'tcp'|'err';
- /** true = newly inserted / rewritten / highlighted in this step (animates open / pulses!) */
  emphasis?:boolean;
 };
 
@@ -30,7 +28,6 @@ export type VisualNode={
  kind:'vlan-chip'|'switch'|'router'|'host'|'cloud'|'server';
  x:number;
  y:number;
- /** optional color accent for VLAN chips or active/down states */
  tone?:'cyan'|'amber'|'violet'|'coral'|'slate'|'green'|'red';
 };
 
@@ -39,7 +36,6 @@ export type VisualLink={
  from:string;
  to:string;
  label?:string;
- sub?:string;
  style?:'solid'|'trunk'|'dashed';
 };
 
@@ -47,30 +43,25 @@ export type VisualStep={
  id:string;
  headline:string;
  headlineTone?:'info'|'ok'|'warn'|'danger';
- /** brief 1-sentence takeaway for learners */
  caption:string;
- /** animated packet path across node ids, e.g. ['v10-l','sw1','sw2','v10-r'] */
  path:string[];
- /** which hop index in `path` (0 = path[0]->path[1], etc.) is the highlighted focal link right now */
  focusHop:number;
- /** label shown on the moving packet badge */
  packetLabel:string;
  packetSub?:string;
  packetTone:'cyan'|'amber'|'violet'|'coral'|'green'|'red';
- /** optional floating callout badge on the topology stage (e.g. "SW2 puts it in VLAN 1 ✕" or "BLK → FWD") */
+ /** optional stage alert banner rendered cleanly beneath the SVG (never overlapping nodes) */
  stageAlert?:{text:string;tone:'ok'|'warn'|'danger'};
- /** optional node overrides for this step (e.g. SW2 native 1, SW1 powered off, port amber BLK) */
  nodeOverrides?:Record<string,{sub?:string;tone?:'cyan'|'amber'|'violet'|'coral'|'slate'|'green'|'red';down?:boolean}>;
- /** optional link overrides for this step (e.g. cut link, amber blocked link, active trunk highlight) */
  linkOverrides?:Record<string,{label?:string;tone?:'active'|'amber'|'danger'|'cut'|'muted'}>;
- /** exact Ethernet/IP/TCP frame blocks displayed in "PACKET / FRAME ON THE HIGHLIGHTED LINK" */
  frameCaption:string;
  frameFields:FrameField[];
  framePill:{text:string;tone:'cyan'|'gold'|'coral'|'green'|'red'};
- /** 1-based line numbers highlighted in the vendor config window (keyed per vendor, or shared array) */
+ /** optional alternate frame shown while the moving packet is still on hop < focusHop (e.g. untagged on access link before hitting SW1 trunk!) */
+ preHopFrame?:{frameCaption:string;frameFields:FrameField[];framePill:{text:string;tone:'cyan'|'gold'|'coral'|'green'|'red'}};
+ /** optional vendor-specific frame/status overrides (e.g. Cisco HSRPv2 virtual MAC 0000.0c9f.f00a vs VRRP 0000.5e00.010a) */
+ vendorOverrides?:Partial<Record<VisualVendor,{frameFields?:FrameField[];framePill?:{text:string;tone:'cyan'|'gold'|'coral'|'green'|'red'};statusNote?:string}>>;
  highlightLines:Record<VisualVendor,number[]>;
  highlightTone?:'info'|'ok'|'warn'|'danger';
- /** crisp telemetry footer shown inside the config terminal */
  statusNote:string;
 };
 
@@ -87,85 +78,15 @@ export type VisualTopic={
  subtitle:string;
  category:'Switching'|'Routing'|'Security & HA';
  configHost:string;
- /** optional jump into a matching hands-on practice screen */
- practice?:{kind:'bootcamp';trackId:'cisco-ccna';moduleIdx:number;label:string}|{kind:'exercise';exerciseId:string;label:string};
+ /** device model key used by unit tests to verify every runnable vendor config executes with zero CLI refusals */
+ cliModels:Record<VisualVendor,string>;
+ /** vendors whose tab intentionally displays an explanatory hardware note instead of runnable CLI (e.g., L3 switches that do not run NAT) */
+ nonRunnable?:Partial<Record<VisualVendor,boolean>>;
+ practice?:{kind:'bootcamp';trackId:'cisco-ccna';moduleIdx:number;label:string};
  nodes:VisualNode[];
  links:VisualLink[];
  configs:Record<VisualVendor,string[]>;
  modes:VisualMode[];
-};
-
-/* ============================================================================
- * 1. ACCESS vs TRUNK vs NATIVE VLAN (Video 1.mp4 — exact interactive edition!)
- * ========================================================================== */
-const VLAN_NODES:VisualNode[]=[
- {id:'v10-l',label:'VLAN 10',kind:'vlan-chip',x:74,y:44,tone:'cyan'},
- {id:'v20-l',label:'VLAN 20',kind:'vlan-chip',x:74,y:106,tone:'amber'},
- {id:'v30-l',label:'VLAN 30',kind:'vlan-chip',x:74,y:168,tone:'violet'},
- {id:'v99-l',label:'VLAN 99',kind:'vlan-chip',x:74,y:230,tone:'coral'},
- {id:'sw1',label:'SW1',sub:'native 99',kind:'switch',x:268,y:137,tone:'cyan'},
- {id:'sw2',label:'SW2',sub:'native 99',kind:'switch',x:512,y:137,tone:'cyan'},
- {id:'v10-r',label:'VLAN 10',kind:'vlan-chip',x:706,y:44,tone:'cyan'},
- {id:'v20-r',label:'VLAN 20',kind:'vlan-chip',x:706,y:106,tone:'amber'},
- {id:'v30-r',label:'VLAN 30',kind:'vlan-chip',x:706,y:168,tone:'violet'},
- {id:'v99-r',label:'VLAN 99',kind:'vlan-chip',x:706,y:230,tone:'coral'},
-];
-
-const VLAN_LINKS:VisualLink[]=[
- {id:'l-v10',from:'v10-l',to:'sw1',label:'Fa0/1 = access'},
- {id:'l-v20',from:'v20-l',to:'sw1'},
- {id:'l-v30',from:'v30-l',to:'sw1'},
- {id:'l-v99',from:'v99-l',to:'sw1'},
- {id:'l-trunk',from:'sw1',to:'sw2',label:'TRUNK · Gi0/1',style:'trunk'},
- {id:'r-v10',from:'sw2',to:'v10-r'},
- {id:'r-v20',from:'sw2',to:'v20-r'},
- {id:'r-v30',from:'sw2',to:'v30-r'},
- {id:'r-v99',from:'sw2',to:'v99-r'},
-];
-
-const VLAN_CONFIGS:Record<VisualVendor,string[]>={
- cisco:[
-  'interface fa0/1',
-  ' switchport mode access',
-  ' switchport access vlan 10',
-  ' spanning-tree portfast',
-  '!',
-  'interface gi0/1',
-  ' switchport mode trunk',
-  ' switchport trunk native vlan 99',
-  ' switchport trunk allowed vlan 10,20,30,99',
- ],
- arista:[
-  'interface Ethernet1',
-  ' switchport mode access',
-  ' switchport access vlan 10',
-  ' spanning-tree portfast',
-  '!',
-  'interface Ethernet24',
-  ' switchport mode trunk',
-  ' switchport trunk native vlan 99',
-  ' switchport trunk allowed vlan 10,20,30,99',
- ],
- juniper:[
-  'set interfaces ge-0/0/1 unit 0 family ethernet-switching interface-mode access',
-  'set interfaces ge-0/0/1 unit 0 family ethernet-switching vlan members VLAN10',
-  'set protocols rstp interface ge-0/0/1 edge',
-  '# Trunk uplink to SW2',
-  'set interfaces ge-0/0/24 unit 0 family ethernet-switching interface-mode trunk',
-  'set interfaces ge-0/0/24 native-vlan-id 99',
-  'set interfaces ge-0/0/24 unit 0 family ethernet-switching vlan members [ VLAN10 VLAN20 VLAN30 VLAN99 ]',
- ],
- aruba:[
-  'interface 1/1/1',
-  ' no routing',
-  ' vlan access 10',
-  ' spanning-tree admin-edge',
-  '!',
-  'interface 1/1/24',
-  ' no routing',
-  ' vlan trunk native 99',
-  ' vlan trunk allowed 10,20,30,99',
- ],
 };
 
 const ETH_UNTAGGED:FrameField[]=[
@@ -183,16 +104,93 @@ const ethTagged=(vlan:number):FrameField[]=>[
  {id:'data',label:'Data',sub:'Payload',tone:'data'},
 ];
 
+/* ============================================================================
+ * 1. ACCESS vs TRUNK vs NATIVE VLAN (Video 1.mp4 — exact interactive edition!)
+ * ========================================================================== */
 const VLAN_TOPIC:VisualTopic={
  id:'vlan-tags',
  title:'Access vs Trunk vs Native VLAN',
  subtitle:'Where does the 802.1Q VLAN tag go—and why does a Native VLAN mismatch break isolation?',
  category:'Switching',
  configHost:'SW1',
+ cliModels:{cisco:'c9300-48p',arista:'arista-720xp-48zc2',juniper:'ex4400-48p',aruba:'cx-8325-jl625a'},
  practice:{kind:'bootcamp',trackId:'cisco-ccna',moduleIdx:2,label:'Practice Trunks & VLANs in Live Bootcamp'},
- nodes:VLAN_NODES,
- links:VLAN_LINKS,
- configs:VLAN_CONFIGS,
+ nodes:[
+  {id:'v10-l',label:'VLAN 10',kind:'vlan-chip',x:78,y:44,tone:'cyan'},
+  {id:'v20-l',label:'VLAN 20',kind:'vlan-chip',x:78,y:106,tone:'amber'},
+  {id:'v30-l',label:'VLAN 30',kind:'vlan-chip',x:78,y:168,tone:'violet'},
+  {id:'v99-l',label:'VLAN 99',kind:'vlan-chip',x:78,y:230,tone:'coral'},
+  {id:'sw1',label:'SW1',sub:'native 99',kind:'switch',x:282,y:137,tone:'cyan'},
+  {id:'sw2',label:'SW2',sub:'native 99',kind:'switch',x:538,y:137,tone:'cyan'},
+  {id:'v10-r',label:'VLAN 10',kind:'vlan-chip',x:742,y:44,tone:'cyan'},
+  {id:'v20-r',label:'VLAN 20',kind:'vlan-chip',x:742,y:106,tone:'amber'},
+  {id:'v30-r',label:'VLAN 30',kind:'vlan-chip',x:742,y:168,tone:'violet'},
+  {id:'v99-r',label:'VLAN 99',kind:'vlan-chip',x:742,y:230,tone:'coral'},
+ ],
+ links:[
+  {id:'l-v10',from:'v10-l',to:'sw1',label:'Access port'},
+  {id:'l-v20',from:'v20-l',to:'sw1'},
+  {id:'l-v30',from:'v30-l',to:'sw1'},
+  {id:'l-v99',from:'v99-l',to:'sw1'},
+  {id:'l-trunk',from:'sw1',to:'sw2',label:'802.1Q TRUNK',style:'trunk'},
+  {id:'r-v10',from:'sw2',to:'v10-r'},
+  {id:'r-v20',from:'sw2',to:'v20-r'},
+  {id:'r-v30',from:'sw2',to:'v30-r'},
+  {id:'r-v99',from:'sw2',to:'v99-r'},
+ ],
+ configs:{
+  cisco:[
+   'vlan 10,20,30,99',
+   'interface GigabitEthernet1/0/1',
+   ' switchport mode access',
+   ' switchport access vlan 10',
+   ' spanning-tree portfast',
+   '!',
+   'interface TenGigabitEthernet1/1/1',
+   ' switchport mode trunk',
+   ' switchport trunk native vlan 99',
+   ' switchport trunk allowed vlan 10,20,30,99',
+  ],
+  arista:[
+   'vlan 10,20,30,99',
+   'interface Ethernet1',
+   ' switchport mode access',
+   ' switchport access vlan 10',
+   ' spanning-tree portfast',
+   '!',
+   'interface Ethernet49',
+   ' switchport mode trunk',
+   ' switchport trunk native vlan 99',
+   ' switchport trunk allowed vlan 10,20,30,99',
+  ],
+  juniper:[
+   'set vlans VLAN10 vlan-id 10',
+   'set vlans VLAN20 vlan-id 20',
+   'set vlans VLAN30 vlan-id 30',
+   'set vlans VLAN99 vlan-id 99',
+   'set interfaces ge-0/0/0 unit 0 family ethernet-switching interface-mode access',
+   'set interfaces ge-0/0/0 unit 0 family ethernet-switching vlan members VLAN10',
+   'set protocols rstp interface ge-0/0/0 edge',
+   'set interfaces xe-0/2/0 unit 0 family ethernet-switching interface-mode trunk',
+   'set interfaces xe-0/2/0 native-vlan-id 99',
+   'set interfaces xe-0/2/0 unit 0 family ethernet-switching vlan members VLAN10',
+   'set interfaces xe-0/2/0 unit 0 family ethernet-switching vlan members VLAN20',
+   'set interfaces xe-0/2/0 unit 0 family ethernet-switching vlan members VLAN30',
+   'set interfaces xe-0/2/0 unit 0 family ethernet-switching vlan members VLAN99',
+  ],
+  aruba:[
+   'vlan 10,20,30,99',
+   'interface 1/1/1',
+   ' no routing',
+   ' vlan access 10',
+   ' spanning-tree port-type admin-edge',
+   '!',
+   'interface 1/1/49',
+   ' no routing',
+   ' vlan trunk native 99',
+   ' vlan trunk allowed 10,20,30,99',
+  ],
+ },
  modes:[
   {
    id:'access',
@@ -209,18 +207,18 @@ const VLAN_TOPIC:VisualTopic={
      packetLabel:'10',
      packetTone:'cyan',
      linkOverrides:{'l-v10':{tone:'active'}},
-     frameCaption:'ETHERNET FRAME ON ACCESS LINK (PC → SW1 Fa0/1)',
+     frameCaption:'ETHERNET FRAME ON ACCESS LINK (PC → SW1)',
      frameFields:ETH_UNTAGGED,
      framePill:{text:'UNTAGGED · PC → SW1',tone:'cyan'},
-     highlightLines:{cisco:[1,2],arista:[1,2],juniper:[1],aruba:[1,2]},
+     highlightLines:{cisco:[2,3],arista:[2,3],juniper:[5],aruba:[2,3]},
      highlightTone:'info',
-     statusNote:'Fa0/1 · mode=access · vlan=10 · tag=none',
+     statusNote:'mode=access · vlan=10 · tag=none',
     },
     {
      id:'acc-2',
      headline:'Frames stay untagged',
      headlineTone:'info',
-     caption:'SW1 stamps VLAN 10 inside its switch fabric only. On the copper cable to the PC, zero 802.1Q bytes are added.',
+     caption:'SW1 classifies the frame into VLAN 10 inside its switch fabric only. On the copper wire to the PC, zero 802.1Q bytes are added.',
      path:['v10-l','sw1'],
      focusHop:0,
      packetLabel:'10',
@@ -229,7 +227,7 @@ const VLAN_TOPIC:VisualTopic={
      frameCaption:'ETHERNET FRAME ON ACCESS LINK (STAYS UNTAGGED)',
      frameFields:ETH_UNTAGGED,
      framePill:{text:'UNTAGGED · PC → SW1',tone:'cyan'},
-     highlightLines:{cisco:[3],arista:[3],juniper:[2],aruba:[3]},
+     highlightLines:{cisco:[4],arista:[4],juniper:[6],aruba:[4]},
      highlightTone:'info',
      statusNote:'access · tag=none · assigned to VLAN 10 internally',
     },
@@ -237,18 +235,18 @@ const VLAN_TOPIC:VisualTopic={
      id:'acc-3',
      headline:'Built for PCs, phones, printers',
      headlineTone:'ok',
-     caption:'PortFast (edge port) skips the 30-second STP listening/learning wait so workstations get DHCP right when plugged in.',
+     caption:'PortFast / admin-edge skips the 30-second STP listening/learning wait so workstations get DHCP right when plugged in.',
      path:['v10-l','sw1'],
      focusHop:0,
      packetLabel:'10',
      packetTone:'cyan',
      linkOverrides:{'l-v10':{tone:'active'}},
-     frameCaption:'ETHERNET FRAME ON ACCESS LINK (PORTFAST ACTIVE)',
+     frameCaption:'ETHERNET FRAME ON ACCESS LINK (EDGE PORT ACTIVE)',
      frameFields:ETH_UNTAGGED,
-     framePill:{text:'UNTAGGED · PORTFAST EDGE',tone:'green'},
-     highlightLines:{cisco:[4],arista:[4],juniper:[3],aruba:[4]},
+     framePill:{text:'UNTAGGED · EDGE PORT',tone:'green'},
+     highlightLines:{cisco:[5],arista:[5],juniper:[7],aruba:[5]},
      highlightTone:'ok',
-     statusNote:'Fa0/1 · vlan=10 · portfast=on · immediate forwarding',
+     statusNote:'vlan=10 · edge port=on · immediate forwarding',
     },
    ],
   },
@@ -261,34 +259,36 @@ const VLAN_TOPIC:VisualTopic={
      id:'trk-1',
      headline:'SW1 adds an 802.1Q tag',
      headlineTone:'ok',
-     caption:'Before sending VLAN 10 onto TRUNK Gi0/1, SW1 inserts a 4-byte 802.1Q tag right between Src MAC and Type.',
+     caption:'Before sending VLAN 10 onto the 802.1Q trunk, SW1 inserts a 4-byte 802.1Q tag right between Src MAC and Type.',
      path:['v10-l','sw1','sw2'],
      focusHop:1,
      packetLabel:'10',
      packetSub:'TAG 10',
      packetTone:'cyan',
      linkOverrides:{'l-v10':{tone:'active'},'l-trunk':{tone:'active'}},
-     frameCaption:'ETHERNET FRAME ON TRUNK · Gi0/1 (4-BYTE 802.1Q INSERTED)',
+     preHopFrame:{frameCaption:'ETHERNET FRAME ON ACCESS LINK (UNTAGGED UNTIL SW1)',frameFields:ETH_UNTAGGED,framePill:{text:'UNTAGGED · PC → SW1',tone:'cyan'}},
+     frameCaption:'ETHERNET FRAME ON 802.1Q TRUNK (4-BYTE TAG INSERTED)',
      frameFields:ethTagged(10),
      framePill:{text:'TAGGED · SW1 → SW2',tone:'gold'},
-     highlightLines:{cisco:[6,7],arista:[6,7],juniper:[5],aruba:[6,7]},
+     highlightLines:{cisco:[7,8],arista:[7,8],juniper:[8],aruba:[7,8]},
      highlightTone:'ok',
-     statusNote:'Gi0/1 · mode=trunk · 802.1Q tag=10 added on egress',
+     statusNote:'mode=trunk · 802.1Q tag=10 added on trunk egress',
     },
     {
      id:'trk-2',
      headline:'SW2 reads the tag and strips it',
      headlineTone:'ok',
-     caption:'SW2 sees VLAN 10 in the 802.1Q header, removes the 4-byte tag before the access port, and delivers a clean untagged frame to the destination PC.',
+     caption:'SW2 reads VLAN 10 from the 802.1Q header, strips the 4-byte tag before the access port, and delivers a clean untagged frame to the PC.',
      path:['sw1','sw2','v10-r'],
      focusHop:1,
      packetLabel:'10',
      packetTone:'cyan',
      linkOverrides:{'l-trunk':{tone:'active'},'r-v10':{tone:'active'}},
+     preHopFrame:{frameCaption:'ETHERNET FRAME ON 802.1Q TRUNK (CARRYING VLAN 10 TAG)',frameFields:ethTagged(10),framePill:{text:'TAGGED · SW1 → SW2',tone:'gold'}},
      frameCaption:'ETHERNET FRAME ON EGRESS ACCESS LINK (TAG STRIPPED)',
      frameFields:ETH_UNTAGGED,
      framePill:{text:'UNTAGGED · SW2 → VLAN 10 PC',tone:'cyan'},
-     highlightLines:{cisco:[9],arista:[9],juniper:[7],aruba:[9]},
+     highlightLines:{cisco:[10],arista:[10],juniper:[10],aruba:[10]},
      highlightTone:'ok',
      statusNote:'SW2 stripped 802.1Q tag · delivered untagged to VLAN 10',
     },
@@ -296,37 +296,39 @@ const VLAN_TOPIC:VisualTopic={
      id:'trk-3',
      headline:'The tag keeps VLANs apart (VLAN 20)',
      headlineTone:'ok',
-     caption:'Multiple VLANs share one physical fiber trunk. Tagging VLAN 20 guarantees SW2 forwards it ONLY to VLAN 20 ports.',
+     caption:'Multiple VLANs share one physical trunk. Tagging VLAN 20 guarantees SW2 forwards it ONLY to VLAN 20 ports.',
      path:['v20-l','sw1','sw2','v20-r'],
      focusHop:1,
      packetLabel:'20',
      packetSub:'TAG 20',
      packetTone:'amber',
      linkOverrides:{'l-v20':{tone:'active'},'l-trunk':{tone:'active'},'r-v20':{tone:'active'}},
-     frameCaption:'ETHERNET FRAME ON TRUNK · Gi0/1 (VLAN 20 TAGGED)',
+     preHopFrame:{frameCaption:'ETHERNET FRAME ON ACCESS LINK (UNTAGGED)',frameFields:ETH_UNTAGGED,framePill:{text:'UNTAGGED · ACCESS LINK',tone:'cyan'}},
+     frameCaption:'ETHERNET FRAME ON 802.1Q TRUNK (VLAN 20 TAGGED)',
      frameFields:ethTagged(20),
      framePill:{text:'TAGGED · VLAN 20 ON TRUNK',tone:'gold'},
-     highlightLines:{cisco:[9],arista:[9],juniper:[7],aruba:[9]},
+     highlightLines:{cisco:[10],arista:[10],juniper:[11],aruba:[10]},
      highlightTone:'ok',
-     statusNote:'Gi0/1 · allowed=10,20,30,99 · carrying VLAN 20 tagged',
+     statusNote:'allowed=10,20,30,99 · carrying VLAN 20 tagged',
     },
     {
      id:'trk-4',
      headline:'The tag keeps VLANs apart (VLAN 30)',
      headlineTone:'ok',
-     caption:'VLAN 30 rides the exact same Gi0/1 wire with an 802.1Q VLAN 30 tag—zero bleed between Staff (10), Servers (20), and Guest (30).',
+     caption:'VLAN 30 rides the exact same fiber trunk with an 802.1Q VLAN 30 tag—zero bleed between Staff (10), Servers (20), and Guest (30).',
      path:['v30-l','sw1','sw2','v30-r'],
      focusHop:1,
      packetLabel:'30',
      packetSub:'TAG 30',
      packetTone:'violet',
      linkOverrides:{'l-v30':{tone:'active'},'l-trunk':{tone:'active'},'r-v30':{tone:'active'}},
-     frameCaption:'ETHERNET FRAME ON TRUNK · Gi0/1 (VLAN 30 TAGGED)',
+     preHopFrame:{frameCaption:'ETHERNET FRAME ON ACCESS LINK (UNTAGGED)',frameFields:ETH_UNTAGGED,framePill:{text:'UNTAGGED · ACCESS LINK',tone:'cyan'}},
+     frameCaption:'ETHERNET FRAME ON 802.1Q TRUNK (VLAN 30 TAGGED)',
      frameFields:ethTagged(30),
      framePill:{text:'TAGGED · VLAN 30 ON TRUNK',tone:'gold'},
-     highlightLines:{cisco:[9],arista:[9],juniper:[7],aruba:[9]},
+     highlightLines:{cisco:[10],arista:[10],juniper:[12],aruba:[10]},
      highlightTone:'ok',
-     statusNote:'Gi0/1 · allowed=10,20,30,99 · carrying VLAN 30 tagged',
+     statusNote:'allowed=10,20,30,99 · carrying VLAN 30 tagged',
     },
    ],
   },
@@ -339,24 +341,24 @@ const VLAN_TOPIC:VisualTopic={
      id:'nat-1',
      headline:'Native VLAN crosses untagged',
      headlineTone:'warn',
-     caption:'One VLAN on an 802.1Q trunk is designated the Native VLAN (here VLAN 99). SW1 sends VLAN 99 frames across Gi0/1 with NO 802.1Q tag.',
+     caption:'One VLAN on an 802.1Q trunk is designated the Native VLAN (here VLAN 99). SW1 sends VLAN 99 frames across the trunk with NO 802.1Q tag.',
      path:['v99-l','sw1','sw2'],
      focusHop:1,
      packetLabel:'99',
      packetTone:'coral',
      linkOverrides:{'l-v99':{tone:'amber'},'l-trunk':{tone:'amber'}},
-     frameCaption:'ETHERNET FRAME ON TRUNK · Gi0/1 (NATIVE VLAN 99 = UNTAGGED)',
+     frameCaption:'ETHERNET FRAME ON 802.1Q TRUNK (NATIVE VLAN 99 = UNTAGGED)',
      frameFields:ETH_UNTAGGED,
      framePill:{text:'NO TAG · NATIVE VLAN 99',tone:'coral'},
-     highlightLines:{cisco:[8],arista:[8],juniper:[6],aruba:[8]},
+     highlightLines:{cisco:[9],arista:[9],juniper:[9],aruba:[9]},
      highlightTone:'warn',
-     statusNote:'native=99 · tag=none · untagged on trunk Gi0/1',
+     statusNote:'native=99 · tag=none · untagged on trunk',
     },
     {
      id:'nat-2',
      headline:'Matching native VLAN lands in VLAN 99',
      headlineTone:'ok',
-     caption:'Because SW2 is also set to native 99, it assigns every untagged frame arriving on Gi0/1 straight back into VLAN 99.',
+     caption:'Because SW2 is also set to native 99, it assigns every untagged trunk frame straight back into VLAN 99.',
      path:['sw1','sw2','v99-r'],
      focusHop:1,
      packetLabel:'99',
@@ -365,7 +367,7 @@ const VLAN_TOPIC:VisualTopic={
      frameCaption:'ETHERNET FRAME DELIVERED TO VLAN 99 ON SW2',
      frameFields:ETH_UNTAGGED,
      framePill:{text:'NO TAG · NATIVE VLAN 99 ✓',tone:'green'},
-     highlightLines:{cisco:[8],arista:[8],juniper:[6],aruba:[8]},
+     highlightLines:{cisco:[9],arista:[9],juniper:[9],aruba:[9]},
      highlightTone:'ok',
      statusNote:'SW1 native=99 · SW2 native=99 ✓ · clean match',
     },
@@ -387,10 +389,10 @@ const VLAN_TOPIC:VisualTopic={
      packetTone:'coral',
      nodeOverrides:{sw2:{sub:'native 1 ✕',tone:'red'}},
      linkOverrides:{'l-v99':{tone:'amber'},'l-trunk':{tone:'danger'}},
-     frameCaption:'ETHERNET FRAME ON TRUNK · Gi0/1 (UNTAGGED FROM SW1 NATIVE 99)',
+     frameCaption:'ETHERNET FRAME ON TRUNK (UNTAGGED FROM SW1 NATIVE 99)',
      frameFields:ETH_UNTAGGED,
      framePill:{text:'SAME FRAME · NO TAG ON WIRE',tone:'red'},
-     highlightLines:{cisco:[8],arista:[8],juniper:[6],aruba:[8]},
+     highlightLines:{cisco:[9],arista:[9],juniper:[9],aruba:[9]},
      highlightTone:'danger',
      statusNote:'SW1 native=99 · SW2 native=1 ✕ · mismatch warning',
     },
@@ -403,10 +405,10 @@ const VLAN_TOPIC:VisualTopic={
      focusHop:0,
      packetLabel:'1',
      packetTone:'red',
-     stageAlert:{text:'SW2 puts it in VLAN 1 ✕',tone:'danger'},
+     stageAlert:{text:'SW2 puts it in VLAN 1 ✕ — native VLAN mismatch lets traffic hop VLANs!',tone:'danger'},
      nodeOverrides:{sw2:{sub:'native 1 ✕',tone:'red'}},
      linkOverrides:{'l-trunk':{tone:'danger'}},
-     frameCaption:'ETHERNET FRAME ON TRUNK · Gi0/1 (VLAN HOPPING BUG)',
+     frameCaption:'ETHERNET FRAME ON TRUNK (VLAN HOPPING BUG)',
      frameFields:[
       {id:'dst',label:'Dst MAC',sub:'6B',tone:'dst'},
       {id:'src',label:'Src MAC',sub:'6B',tone:'src'},
@@ -414,7 +416,7 @@ const VLAN_TOPIC:VisualTopic={
       {id:'data',label:'Data',sub:'Now in VLAN 1!',tone:'err',emphasis:true},
      ],
      framePill:{text:'SAME FRAME · WRONG VLAN',tone:'red'},
-     highlightLines:{cisco:[8],arista:[8],juniper:[6],aruba:[8]},
+     highlightLines:{cisco:[9],arista:[9],juniper:[9],aruba:[9]},
      highlightTone:'danger',
      statusNote:'SW1 native=99 · SW2 native=1 ✕ · CDP/LLDP native VLAN mismatch!',
     },
@@ -432,26 +434,27 @@ const L2L3_TOPIC:VisualTopic={
  subtitle:'Watch Layer-2 MAC addresses rewrite at the router while Layer-3 IP addresses stay locked end-to-end.',
  category:'Routing',
  configHost:'R1',
+ cliModels:{cisco:'c8300-2n2s-4t2x',arista:'arista-7280sr3-48yc8',juniper:'mx204',aruba:'cx-8325-jl625a'},
  practice:{kind:'bootcamp',trackId:'cisco-ccna',moduleIdx:5,label:'Practice Inter-VLAN Routing in Live Bootcamp'},
  nodes:[
-  {id:'pc1',label:'PC-1',sub:'10.60.10.10 · AA:10',kind:'host',x:92,y:137,tone:'cyan'},
-  {id:'sw1',label:'SW1',sub:'L2 Switch',kind:'switch',x:268,y:137,tone:'slate'},
-  {id:'r1',label:'R1',sub:'GW .10.1 | .20.1',kind:'router',x:476,y:137,tone:'amber'},
-  {id:'srv1',label:'SRV-1',sub:'10.60.20.10 · BB:20',kind:'server',x:682,y:137,tone:'green'},
+  {id:'pc1',label:'PC-1',sub:'10.60.10.10 · AA:10',kind:'host',x:108,y:137,tone:'cyan'},
+  {id:'sw1',label:'SW1',sub:'L2 Switch',kind:'switch',x:300,y:137,tone:'slate'},
+  {id:'r1',label:'R1',sub:'GW .10.1 | .20.1',kind:'router',x:508,y:137,tone:'amber'},
+  {id:'srv1',label:'SRV-1',sub:'10.60.20.10 · BB:20',kind:'server',x:712,y:137,tone:'green'},
  ],
  links:[
   {id:'l-pc-sw',from:'pc1',to:'sw1',label:'VLAN 10'},
-  {id:'l-sw-r1',from:'sw1',to:'r1',label:'Gi0/0 · R1:00'},
-  {id:'l-r1-srv',from:'r1',to:'srv1',label:'Gi0/1 · R1:01'},
+  {id:'l-sw-r1',from:'sw1',to:'r1',label:'LAN · R1:00'},
+  {id:'l-r1-srv',from:'r1',to:'srv1',label:'SRV · R1:01'},
  ],
  configs:{
   cisco:[
-   'interface GigabitEthernet0/0',
+   'interface GigabitEthernet0/0/0',
    ' description LAN VLAN 10 Gateway',
    ' ip address 10.60.10.1 255.255.255.0',
    ' no shutdown',
    '!',
-   'interface GigabitEthernet0/1',
+   'interface GigabitEthernet0/0/1',
    ' description Server VLAN 20 Gateway',
    ' ip address 10.60.20.1 255.255.255.0',
    ' no shutdown',
@@ -466,8 +469,8 @@ const L2L3_TOPIC:VisualTopic={
    ' ip address 10.60.20.1/24',
   ],
   juniper:[
-   'set interfaces ge-0/0/0 unit 0 family inet address 10.60.10.1/24',
-   'set interfaces ge-0/0/1 unit 0 family inet address 10.60.20.1/24',
+   'set interfaces xe-0/1/0 unit 0 family inet address 10.60.10.1/24',
+   'set interfaces xe-0/1/1 unit 0 family inet address 10.60.20.1/24',
    'commit',
   ],
   aruba:[
@@ -491,13 +494,13 @@ const L2L3_TOPIC:VisualTopic={
      id:'hop-1',
      headline:'Hop 1: PC-1 targets its gateway MAC, NOT SRV-1’s MAC',
      headlineTone:'info',
-     caption:'10.60.20.10 is on a different subnet, so PC-1 sets Dst MAC = R1’s Gi0/0 MAC (R1:00) while keeping Dst IP = 10.60.20.10.',
+     caption:'10.60.20.10 is on a different subnet, so PC-1 sets Dst MAC = R1’s LAN MAC (R1:00) while keeping Dst IP = 10.60.20.10.',
      path:['pc1','sw1','r1'],
      focusHop:1,
-     packetLabel:'L2: → R1:00',
+     packetLabel:'→ R1:00',
      packetTone:'cyan',
      linkOverrides:{'l-pc-sw':{tone:'active'},'l-sw-r1':{tone:'active'}},
-     frameCaption:'FRAME ON HOP 1 (PC-1 → SW1 → R1 Gi0/0)',
+     frameCaption:'FRAME ON HOP 1 (PC-1 → SW1 → R1)',
      frameFields:[
       {id:'dst',label:'Dst MAC',sub:'R1:00 (GW)',tone:'dst',emphasis:true},
       {id:'src',label:'Src MAC',sub:'AA:10 (PC-1)',tone:'src'},
@@ -508,7 +511,7 @@ const L2L3_TOPIC:VisualTopic={
      framePill:{text:'L2 = GATEWAY MAC · L3 = END-TO-END IP',tone:'cyan'},
      highlightLines:{cisco:[1,3],arista:[1,3],juniper:[1],aruba:[1,3]},
      highlightTone:'info',
-     statusNote:'SW1 forwards unchanged at L2 · R1 strips L2 header on Gi0/0',
+     statusNote:'SW1 forwards unchanged at L2 · R1 strips L2 header on ingress',
     },
     {
      id:'hop-2',
@@ -517,11 +520,11 @@ const L2L3_TOPIC:VisualTopic={
      caption:'R1 looks up 10.60.20.10 in its routing table, decrements TTL, and builds a BRAND-NEW L2 header (Src=R1:01, Dst=BB:20). The IPs NEVER change.',
      path:['r1','srv1'],
      focusHop:0,
-     packetLabel:'L2: R1:01 → BB:20',
+     packetLabel:'R1:01 → BB:20',
      packetTone:'green',
-     stageAlert:{text:'MACs rewritten · IPs unchanged ✓',tone:'ok'},
+     stageAlert:{text:'L2 MACs rewritten at router · L3 IPs unchanged end-to-end ✓',tone:'ok'},
      linkOverrides:{'l-r1-srv':{tone:'active'}},
-     frameCaption:'FRAME ON HOP 2 (R1 Gi0/1 → SRV-1)',
+     frameCaption:'FRAME ON HOP 2 (R1 → SRV-1)',
      frameFields:[
       {id:'dst',label:'Dst MAC',sub:'BB:20 (SRV-1)',tone:'tag',emphasis:true},
       {id:'src',label:'Src MAC',sub:'R1:01 (R1)',tone:'tag',emphasis:true},
@@ -567,7 +570,7 @@ const L2L3_TOPIC:VisualTopic={
      id:'arp-2',
      headline:'ARP Unicast Reply: "10.60.10.1 is at R1:00"',
      headlineTone:'ok',
-     caption:'R1 replies directly (unicast) with its Gi0/0 MAC. PC-1 caches 10.60.10.1 → R1:00 in its ARP table and sends the packet.',
+     caption:'R1 replies directly (unicast) with its LAN MAC. PC-1 caches 10.60.10.1 → R1:00 in its ARP table and sends the packet.',
      path:['r1','sw1','pc1'],
      focusHop:1,
      packetLabel:'ARP REPLY',
@@ -599,51 +602,48 @@ const NAT_TOPIC:VisualTopic={
  subtitle:'Watch R1 translate RFC 1918 10.60.10.10:51422 into its public WAN IP—and see why ISP drops packets without NAT.',
  category:'Routing',
  configHost:'R1',
+ cliModels:{cisco:'c8300-2n2s-4t2x',arista:'arista-7280sr3-48yc8',juniper:'srx1500',aruba:'cx-8325-jl625a'},
+ nonRunnable:{arista:true,aruba:true},
  practice:{kind:'bootcamp',trackId:'cisco-ccna',moduleIdx:8,label:'Practice Edge NAT/PAT in Live Bootcamp'},
  nodes:[
-  {id:'pc1',label:'PC-1',sub:'10.60.10.10 (Private)',kind:'host',x:108,y:137,tone:'cyan'},
-  {id:'r1',label:'R1 Edge',sub:'in: .10.1 | out: 198.51.100.2',kind:'router',x:390,y:137,tone:'amber'},
-  {id:'isp',label:'ISP / 8.8.8.8',sub:'Public Internet',kind:'cloud',x:672,y:137,tone:'green'},
+  {id:'pc1',label:'PC-1',sub:'10.60.10.10 (Private)',kind:'host',x:116,y:137,tone:'cyan'},
+  {id:'r1',label:'R1 Edge',sub:'in .10.1 | out 198.51.100.2',kind:'router',x:410,y:137,tone:'amber'},
+  {id:'isp',label:'ISP / 8.8.8.8',sub:'Public Internet',kind:'cloud',x:704,y:137,tone:'green'},
  ],
  links:[
-  {id:'l-in',from:'pc1',to:'r1',label:'ip nat inside'},
-  {id:'l-out',from:'r1',to:'isp',label:'ip nat outside'},
+  {id:'l-in',from:'pc1',to:'r1',label:'Inside LAN'},
+  {id:'l-out',from:'r1',to:'isp',label:'Outside WAN'},
  ],
  configs:{
   cisco:[
-   'ip access-list standard NAT-LAN',
-   ' permit 10.60.0.0 0.0.255.255',
+   'access-list 1 permit 10.60.0.0 0.0.255.255',
    '!',
-   'interface GigabitEthernet0/0',
+   'interface GigabitEthernet0/0/0',
+   ' ip address 10.60.10.1 255.255.255.0',
    ' ip nat inside',
-   'interface GigabitEthernet0/1',
+   'interface GigabitEthernet0/0/1',
    ' ip address 198.51.100.2 255.255.255.252',
    ' ip nat outside',
    '!',
-   'ip nat inside source list NAT-LAN interface Gi0/1 overload',
+   'ip nat inside source list 1 interface GigabitEthernet0/0/1 overload',
   ],
   arista:[
-   'ip access-list standard NAT-LAN',
-   ' permit 10.60.0.0/16',
-   'interface Ethernet1',
-   ' ip address 10.60.10.1/24',
-   'interface Ethernet2',
-   ' ip address 198.51.100.2/30',
-   ' ip nat source dynamic access-list NAT-LAN overload',
+   '! Note: Arista EOS data-center switches route L3 at line rate',
+   '! and do not run IOS-style edge NAT/PAT overload in Network Atlas.',
+   '! Deploy NAT/PAT on a border router or firewall (Cisco IOS-XE,',
+   '! Juniper SRX, Palo Alto, or FortiGate) at the internet edge.',
   ],
   juniper:[
    'set security nat source rule-set LAN-TO-ISP from zone trust',
    'set security nat source rule-set LAN-TO-ISP to zone untrust',
    'set security nat source rule-set LAN-TO-ISP rule PAT match source-address 10.60.0.0/16',
    'set security nat source rule-set LAN-TO-ISP rule PAT then source-nat interface',
+   'commit',
   ],
   aruba:[
-   'ip access-list standard NAT-LAN',
-   ' 10 permit 10.60.0.0/16',
-   'interface 1/1/24',
-   ' ip address 198.51.100.2/30',
-   ' ip nat outside',
-   'ip nat inside source list NAT-LAN interface 1/1/24 overload',
+   '! Note: HPE Aruba AOS-CX switches do not perform NAT/PAT.',
+   '! Edge NAT/PAT overload runs on a dedicated edge router or firewall',
+   '! (e.g., Cisco IOS-XE, Juniper SRX, Palo Alto, or FortiGate).',
   ],
  },
  modes:[
@@ -669,9 +669,9 @@ const NAT_TOPIC:VisualTopic={
       {id:'data',label:'Data',sub:'HTTPS Request',tone:'data'},
      ],
      framePill:{text:'PRIVATE RFC 1918 · INSIDE LOCAL',tone:'cyan'},
-     highlightLines:{cisco:[4,5],arista:[3,4],juniper:[1],aruba:[1,2]},
+     highlightLines:{cisco:[3,5],arista:[1,2],juniper:[1],aruba:[1]},
      highlightTone:'info',
-     statusNote:'Packet arrived on ip nat inside · matched ACL NAT-LAN',
+     statusNote:'Packet arrived on inside LAN · matched private 10.60.0.0/16',
     },
     {
      id:'nat-out-2',
@@ -682,7 +682,7 @@ const NAT_TOPIC:VisualTopic={
      focusHop:0,
      packetLabel:'198.51.100.2:1024',
      packetTone:'green',
-     stageAlert:{text:'PAT Table: 10.60.10.10:51422 ↔ 198.51.100.2:1024',tone:'ok'},
+     stageAlert:{text:'PAT Table: 10.60.10.10:51422 ↔ 198.51.100.2:1024 ✓',tone:'ok'},
      linkOverrides:{'l-out':{tone:'active'}},
      frameCaption:'IP PACKET ON OUTSIDE LINK (TRANSLATED BY PAT)',
      frameFields:[
@@ -691,7 +691,7 @@ const NAT_TOPIC:VisualTopic={
       {id:'data',label:'Data',sub:'HTTPS Request',tone:'data'},
      ],
      framePill:{text:'TRANSLATED · INSIDE GLOBAL (OVERLOAD)',tone:'gold'},
-     highlightLines:{cisco:[8,10],arista:[6,7],juniper:[3,4],aruba:[5,6]},
+     highlightLines:{cisco:[8,10],arista:[3,4],juniper:[3,4],aruba:[2,3]},
      highlightTone:'ok',
      statusNote:'PAT entry created · ISP sees routable public IP 198.51.100.2',
     },
@@ -719,7 +719,7 @@ const NAT_TOPIC:VisualTopic={
       {id:'data',label:'Data',sub:'HTTPS Reply ✓',tone:'data'},
      ],
      framePill:{text:'MATCHED PORT 1024 → DELIVERED TO PC-1',tone:'green'},
-     highlightLines:{cisco:[10],arista:[7],juniper:[4],aruba:[6]},
+     highlightLines:{cisco:[10],arista:[3,4],juniper:[4],aruba:[2,3]},
      highlightTone:'ok',
      statusNote:'Reverse PAT succeeded · PC-1 receives reply cleanly',
     },
@@ -737,10 +737,10 @@ const NAT_TOPIC:VisualTopic={
      caption:'Private RFC 1918 addresses are never routed on the public internet. Without NAT/PAT on R1, the reply is blackholed at the ISP.',
      path:['pc1','r1','isp'],
      focusHop:1,
-     packetLabel:'10.60.10.10 (DROPPED)',
+     packetLabel:'10.60.10.10 ✕',
      packetTone:'red',
-     stageAlert:{text:'ISP drops private 10.60.10.10 ✕',tone:'danger'},
-     nodeOverrides:{isp:{sub:'No route to 10.60.0.0/16 ✕',tone:'red'}},
+     stageAlert:{text:'ISP drops RFC 1918 private 10.60.10.10 — no public return route ✕',tone:'danger'},
+     nodeOverrides:{isp:{sub:'No route to 10.60/16 ✕',tone:'red'}},
      linkOverrides:{'l-out':{tone:'danger'}},
      frameCaption:'UNTRANSLATED PACKET ON PUBLIC WAN LINK',
      frameFields:[
@@ -749,7 +749,7 @@ const NAT_TOPIC:VisualTopic={
       {id:'data',label:'Result',sub:'Return dropped ✕',tone:'err'},
      ],
      framePill:{text:'UNROUTABLE PRIVATE IP · NO RETURN PATH',tone:'red'},
-     highlightLines:{cisco:[10],arista:[7],juniper:[4],aruba:[6]},
+     highlightLines:{cisco:[10],arista:[3,4],juniper:[4],aruba:[2,3]},
      highlightTone:'danger',
      statusNote:'Missing NAT overload · ISP drops RFC 1918 return traffic',
     },
@@ -767,11 +767,12 @@ const STP_TOPIC:VisualTopic={
  subtitle:'See how Root Bridge election turns one redundant uplink amber (BLK) to prevent broadcast storms—and flips to green on failover.',
  category:'Switching',
  configHost:'CORE-SW1',
+ cliModels:{cisco:'c9300-48p',arista:'arista-720xp-48zc2',juniper:'ex4400-48p',aruba:'cx-8325-jl625a'},
  practice:{kind:'bootcamp',trackId:'cisco-ccna',moduleIdx:4,label:'Practice STP Root Bridge in Live Bootcamp'},
  nodes:[
-  {id:'c1',label:'CORE-SW1',sub:'Priority 24576 · ROOT',kind:'switch',x:210,y:76,tone:'green'},
-  {id:'c2',label:'CORE-SW2',sub:'Priority 28672 · Backup',kind:'switch',x:570,y:76,tone:'cyan'},
-  {id:'a1',label:'ACC-SW1',sub:'Priority 32768',kind:'switch',x:390,y:212,tone:'amber'},
+  {id:'c1',label:'CORE-SW1',sub:'Priority 24576 · ROOT',kind:'switch',x:210,y:74,tone:'green'},
+  {id:'c2',label:'CORE-SW2',sub:'Priority 28672 · Backup',kind:'switch',x:610,y:74,tone:'cyan'},
+  {id:'a1',label:'ACC-SW1',sub:'Priority 32768',kind:'switch',x:410,y:212,tone:'amber'},
  ],
  links:[
   {id:'l-core',from:'c1',to:'c2',label:'DP ↔ RP (FWD)'},
@@ -783,7 +784,7 @@ const STP_TOPIC:VisualTopic={
    'spanning-tree mode rapid-pvst',
    'spanning-tree vlan 10,20,30,99 priority 24576',
    '! On CORE-SW2: priority 28672 (backup root)',
-   'interface range fa0/1 - 24',
+   'interface GigabitEthernet1/0/1',
    ' spanning-tree portfast',
    ' spanning-tree bpduguard enable',
   ],
@@ -797,16 +798,16 @@ const STP_TOPIC:VisualTopic={
   ],
   juniper:[
    'set protocols rstp bridge-priority 24k',
-   '# On CORE-SW2: bridge-priority 28k',
-   'set protocols rstp interface ge-0/0/1 edge',
+   'set protocols rstp interface ge-0/0/0 edge',
    'set protocols rstp bpdu-block-on-edge',
+   'commit',
   ],
   aruba:[
    'spanning-tree',
    'spanning-tree priority 6',
    '! AOS-CX priority 6 = 6 * 4096 = 24576 (backup = 7)',
    'interface 1/1/1',
-   ' spanning-tree admin-edge',
+   ' spanning-tree port-type admin-edge',
    ' spanning-tree bpdu-guard',
   ],
  },
@@ -823,7 +824,7 @@ const STP_TOPIC:VisualTopic={
      caption:'All switches exchange BPDUs every 2 seconds. CORE-SW1 advertises priority 24576 (beating 28672 and default 32768), winning Root Bridge.',
      path:['c1','a1'],
      focusHop:0,
-     packetLabel:'BPDU · Prio 24576',
+     packetLabel:'BPDU 24576',
      packetTone:'green',
      linkOverrides:{'l-core':{tone:'active'},'l-left':{tone:'active'},'l-right':{tone:'amber'}},
      frameCaption:'802.1D / 802.1W RSTP BPDU FRAME',
@@ -852,18 +853,18 @@ const STP_TOPIC:VisualTopic={
      caption:'ACC-SW1 reaches Root directly in 1 hop via CORE-SW1 (Root Port = Green FWD). Its longer path via CORE-SW2 is set to Alternate Blocking (Amber BLK).',
      path:['c2','a1'],
      focusHop:0,
-     packetLabel:'BLK (No Loop)',
+     packetLabel:'BLK',
      packetTone:'amber',
-     stageAlert:{text:'Amber BLK breaks the broadcast storm ✓',tone:'warn'},
+     stageAlert:{text:'Amber BLK breaks the broadcast storm while keeping the cable ready as backup ✓',tone:'warn'},
      linkOverrides:{'l-core':{tone:'active'},'l-left':{tone:'active'},'l-right':{label:'Alternate · AMBER BLK',tone:'amber'}},
      frameCaption:'SPANNING TREE PORT ROLES ON ACC-SW1',
      frameFields:[
       {id:'rp',label:'Uplink → CORE-SW1',sub:'Root Port · FWD',tone:'nat'},
       {id:'alt',label:'Uplink → CORE-SW2',sub:'Alternate · BLK',tone:'tag',emphasis:true},
-      {id:'edge',label:'PC Ports',sub:'PortFast · FWD',tone:'dst'},
+      {id:'edge',label:'PC Ports',sub:'Edge · FWD',tone:'dst'},
      ],
      framePill:{text:'LOOP-FREE TOPOLOGY · BACKUP READY',tone:'gold'},
-     highlightLines:{cisco:[2,5,6],arista:[2,5,6],juniper:[1,3,4],aruba:[2,5,6]},
+     highlightLines:{cisco:[2,5,6],arista:[2,5,6],juniper:[1,2,3],aruba:[2,5,6]},
      highlightTone:'warn',
      statusNote:'ACC-SW1: uplink 1 = FWD (Root Port) · uplink 2 = BLK (Alternate)',
     },
@@ -883,7 +884,7 @@ const STP_TOPIC:VisualTopic={
      focusHop:1,
      packetLabel:'BLK → FWD!',
      packetTone:'green',
-     stageAlert:{text:'RSTP failover: Alternate → Forwarding ✓',tone:'ok'},
+     stageAlert:{text:'RSTP failover: Alternate port promoted to Forwarding (<1s) ✓',tone:'ok'},
      linkOverrides:{'l-left':{label:'LINK CUT ✕',tone:'cut'},'l-core':{tone:'active'},'l-right':{label:'NEW Root Port (FWD)',tone:'active'}},
      frameCaption:'RSTP FAST CONVERGENCE ON LINK FAILURE',
      frameFields:[
@@ -910,12 +911,13 @@ const FHRP_TOPIC:VisualTopic={
  subtitle:'Watch PC-1 keep sending to virtual gateway 10.60.10.1 even when CORE-SW1 loses power.',
  category:'Security & HA',
  configHost:'CORE-SW1',
+ cliModels:{cisco:'c9300-48p',arista:'arista-720xp-48zc2',juniper:'ex4400-48p',aruba:'cx-8325-jl625a'},
  practice:{kind:'bootcamp',trackId:'cisco-ccna',moduleIdx:6,label:'Practice HSRP/VRRP Failover in Live Bootcamp'},
  nodes:[
-  {id:'pc1',label:'PC-1',sub:'GW: 10.60.10.1 (VIP)',kind:'host',x:88,y:137,tone:'cyan'},
-  {id:'c1',label:'CORE-SW1',sub:'Active · Prio 110 (.2)',kind:'switch',x:386,y:66,tone:'green'},
-  {id:'c2',label:'CORE-SW2',sub:'Standby · Prio 100 (.3)',kind:'switch',x:386,y:208,tone:'slate'},
-  {id:'srv1',label:'SRV-1',sub:'10.60.20.10',kind:'server',x:688,y:137,tone:'green'},
+  {id:'pc1',label:'PC-1',sub:'GW: 10.60.10.1 (VIP)',kind:'host',x:108,y:137,tone:'cyan'},
+  {id:'c1',label:'CORE-SW1',sub:'Active · Prio 110 (.2)',kind:'switch',x:410,y:68,tone:'green'},
+  {id:'c2',label:'CORE-SW2',sub:'Standby · Prio 100 (.3)',kind:'switch',x:410,y:206,tone:'slate'},
+  {id:'srv1',label:'SRV-1',sub:'10.60.20.10',kind:'server',x:712,y:137,tone:'green'},
  ],
  links:[
   {id:'l-pc-c1',from:'pc1',to:'c1',label:'Primary → .1'},
@@ -925,6 +927,7 @@ const FHRP_TOPIC:VisualTopic={
  ],
  configs:{
   cisco:[
+   'vlan 10',
    'interface Vlan10',
    ' ip address 10.60.10.2 255.255.255.0',
    ' standby version 2',
@@ -933,6 +936,7 @@ const FHRP_TOPIC:VisualTopic={
    ' standby 10 preempt',
   ],
   arista:[
+   'vlan 10',
    'interface Vlan10',
    ' ip address 10.60.10.2/24',
    ' vrrp 10 ipv4 10.60.10.1',
@@ -940,17 +944,23 @@ const FHRP_TOPIC:VisualTopic={
    ' vrrp 10 preempt',
   ],
   juniper:[
+   'set vlans VLAN10 vlan-id 10',
+   'set vlans VLAN10 l3-interface irb.10',
    'set interfaces irb unit 10 family inet address 10.60.10.2/24 vrrp-group 10 virtual-address 10.60.10.1',
    'set interfaces irb unit 10 family inet address 10.60.10.2/24 vrrp-group 10 priority 110',
    'set interfaces irb unit 10 family inet address 10.60.10.2/24 vrrp-group 10 preempt',
+   'commit',
   ],
   aruba:[
+   'vlan 10',
+   'router vrrp enable',
    'interface vlan 10',
    ' ip address 10.60.10.2/24',
    ' vrrp 10 address-family ipv4',
    '  address 10.60.10.1 primary',
    '  priority 110',
    '  preempt',
+   '  no shutdown',
   ],
  },
  modes:[
@@ -966,18 +976,23 @@ const FHRP_TOPIC:VisualTopic={
      caption:'Both switches share VIP 10.60.10.1 and one virtual MAC. Higher priority (110 vs 100) makes CORE-SW1 Active; CORE-SW2 listens for hellos.',
      path:['pc1','c1','srv1'],
      focusHop:0,
-     packetLabel:'→ VIP .1 (SW1)',
+     packetLabel:'→ VIP .1',
      packetTone:'green',
      linkOverrides:{'l-pc-c1':{tone:'active'},'l-c1-s':{tone:'active'},'l-pc-c2':{tone:'muted'},'l-c2-s':{tone:'muted'}},
      frameCaption:'FRAME TO VIRTUAL GATEWAY 10.60.10.1 (NORMAL)',
      frameFields:[
-      {id:'dst',label:'Dst MAC',sub:'Virtual MAC (.ac0a)',tone:'tag',emphasis:true},
+      {id:'dst',label:'Dst MAC',sub:'0000.0c9f.f00a (HSRPv2)',tone:'tag',emphasis:true},
       {id:'gw',label:'Next Hop',sub:'10.60.10.1 (VIP)',tone:'nat'},
       {id:'owner',label:'Active Owner',sub:'CORE-SW1 (Prio 110)',tone:'dst'},
       {id:'data',label:'Data',sub:'PC-1 → SRV-1',tone:'data'},
      ],
+     vendorOverrides:{
+      arista:{frameFields:[{id:'dst',label:'Dst MAC',sub:'0000.5e00.010a (VRRP)',tone:'tag',emphasis:true},{id:'gw',label:'Next Hop',sub:'10.60.10.1 (VIP)',tone:'nat'},{id:'owner',label:'Master',sub:'CORE-SW1 (Prio 110)',tone:'dst'},{id:'data',label:'Data',sub:'PC-1 → SRV-1',tone:'data'}]},
+      juniper:{frameFields:[{id:'dst',label:'Dst MAC',sub:'0000.5e00.010a (VRRP)',tone:'tag',emphasis:true},{id:'gw',label:'Next Hop',sub:'10.60.10.1 (VIP)',tone:'nat'},{id:'owner',label:'Master',sub:'CORE-SW1 (Prio 110)',tone:'dst'},{id:'data',label:'Data',sub:'PC-1 → SRV-1',tone:'data'}]},
+      aruba:{frameFields:[{id:'dst',label:'Dst MAC',sub:'0000.5e00.010a (VRRP)',tone:'tag',emphasis:true},{id:'gw',label:'Next Hop',sub:'10.60.10.1 (VIP)',tone:'nat'},{id:'owner',label:'Owner/Master',sub:'CORE-SW1 (Prio 110)',tone:'dst'},{id:'data',label:'Data',sub:'PC-1 → SRV-1',tone:'data'}]},
+     },
      framePill:{text:'CORE-SW1 ACTIVE · CORE-SW2 STANDBY',tone:'green'},
-     highlightLines:{cisco:[4,5],arista:[3,4],juniper:[1,2],aruba:[4,5]},
+     highlightLines:{cisco:[4,5,6],arista:[4,5],juniper:[3,4],aruba:[2,6,7,9]},
      highlightTone:'ok',
      statusNote:'VIP=10.60.10.1 · Active=CORE-SW1 (110) · Standby=CORE-SW2 (100)',
     },
@@ -995,20 +1010,25 @@ const FHRP_TOPIC:VisualTopic={
      caption:'Hold timer expires when CORE-SW1 stops sending hellos. CORE-SW2 claims VIP 10.60.10.1 & the SAME virtual MAC—PC-1 never changes its gateway!',
      path:['pc1','c2','srv1'],
      focusHop:0,
-     packetLabel:'→ VIP .1 (SW2!)',
+     packetLabel:'→ VIP .1 (SW2)',
      packetTone:'amber',
-     stageAlert:{text:'CORE-SW2 is now ACTIVE for .1 ✓',tone:'ok'},
+     stageAlert:{text:'CORE-SW2 is now ACTIVE for 10.60.10.1 — zero PC changes needed ✓',tone:'ok'},
      nodeOverrides:{c1:{sub:'POWER OFF ✕',tone:'red',down:true},c2:{sub:'ACTIVE · Took over .1 ✓',tone:'green'}},
      linkOverrides:{'l-pc-c1':{tone:'cut'},'l-c1-s':{tone:'cut'},'l-pc-c2':{label:'ACTIVE → .1',tone:'active'},'l-c2-s':{tone:'active'}},
      frameCaption:'FRAME TO SAME VIRTUAL GATEWAY 10.60.10.1 (FAILOVER)',
      frameFields:[
-      {id:'dst',label:'Dst MAC',sub:'SAME Virtual MAC!',tone:'tag',emphasis:true},
+      {id:'dst',label:'Dst MAC',sub:'0000.0c9f.f00a (SAME!)',tone:'tag',emphasis:true},
       {id:'gw',label:'Next Hop',sub:'10.60.10.1 (VIP)',tone:'nat'},
       {id:'owner',label:'New Active',sub:'CORE-SW2 (GARP sent)',tone:'nat',emphasis:true},
       {id:'data',label:'Data',sub:'Zero PC changes ✓',tone:'data'},
      ],
+     vendorOverrides:{
+      arista:{frameFields:[{id:'dst',label:'Dst MAC',sub:'0000.5e00.010a (SAME!)',tone:'tag',emphasis:true},{id:'gw',label:'Next Hop',sub:'10.60.10.1 (VIP)',tone:'nat'},{id:'owner',label:'New Master',sub:'CORE-SW2 (GARP sent)',tone:'nat',emphasis:true},{id:'data',label:'Data',sub:'Zero PC changes ✓',tone:'data'}]},
+      juniper:{frameFields:[{id:'dst',label:'Dst MAC',sub:'0000.5e00.010a (SAME!)',tone:'tag',emphasis:true},{id:'gw',label:'Next Hop',sub:'10.60.10.1 (VIP)',tone:'nat'},{id:'owner',label:'New Master',sub:'CORE-SW2 (GARP sent)',tone:'nat',emphasis:true},{id:'data',label:'Data',sub:'Zero PC changes ✓',tone:'data'}]},
+      aruba:{frameFields:[{id:'dst',label:'Dst MAC',sub:'0000.5e00.010a (SAME!)',tone:'tag',emphasis:true},{id:'gw',label:'Next Hop',sub:'10.60.10.1 (VIP)',tone:'nat'},{id:'owner',label:'New Master',sub:'CORE-SW2 (GARP sent)',tone:'nat',emphasis:true},{id:'data',label:'Data',sub:'Zero PC changes ✓',tone:'data'}]},
+     },
      framePill:{text:'FAILOVER COMPLETE · PC-1 STILL ONLINE',tone:'gold'},
-     highlightLines:{cisco:[3,4],arista:[3],juniper:[1],aruba:[3,4]},
+     highlightLines:{cisco:[4,5],arista:[4],juniper:[3],aruba:[5,6,9]},
      highlightTone:'warn',
      statusNote:'CORE-SW1 offline · CORE-SW2 promoted to Active (VIP 10.60.10.1)',
     },
@@ -1036,7 +1056,7 @@ const FHRP_TOPIC:VisualTopic={
       {id:'owner',label:'Active Owner',sub:'CORE-SW1 Restored',tone:'dst'},
      ],
      framePill:{text:'PRIMARY CORE RESTORED VIA PREEMPT',tone:'cyan'},
-     highlightLines:{cisco:[5,6],arista:[4,5],juniper:[2,3],aruba:[5,6]},
+     highlightLines:{cisco:[6,7],arista:[5,6],juniper:[4,5],aruba:[7,8]},
      highlightTone:'info',
      statusNote:'CORE-SW1 (110) preempted CORE-SW2 (100) · normal traffic path',
     },
@@ -1051,52 +1071,80 @@ const FHRP_TOPIC:VisualTopic={
 const TCP_ACL_TOPIC:VisualTopic={
  id:'tcp-acl',
  title:'TCP 3-Way Handshake & Extended ACL',
- subtitle:'Step through SYN / SYN-ACK / ACK—then see top-down ACL evaluation permit Staff while blocking Guest from Servers.',
+ subtitle:'Step through SYN / SYN-ACK / ACK on Staff VLAN 10—then see top-down ACL evaluation block Guest VLAN 30 from Servers.',
  category:'Security & HA',
  configHost:'CORE-SW1',
+ cliModels:{cisco:'c9300-48p',arista:'arista-720xp-48zc2',juniper:'ex4400-48p',aruba:'cx-8325-jl625a'},
  practice:{kind:'bootcamp',trackId:'cisco-ccna',moduleIdx:9,label:'Practice Guest ACL Isolation in Live Bootcamp'},
  nodes:[
-  {id:'staff',label:'PC-1 (Staff)',sub:'10.60.10.10',kind:'host',x:92,y:76,tone:'cyan'},
-  {id:'guest',label:'PC-3 (Guest)',sub:'10.60.30.10',kind:'host',x:92,y:200,tone:'coral'},
-  {id:'core',label:'CORE-SW1',sub:'Vlan30 ACL: GUEST-ONLY',kind:'switch',x:390,y:137,tone:'amber'},
-  {id:'srv',label:'SRV-1',sub:'10.60.20.10:443',kind:'server',x:688,y:137,tone:'green'},
+  {id:'staff',label:'PC-1 (Staff)',sub:'10.60.10.10',kind:'host',x:108,y:76,tone:'cyan'},
+  {id:'guest',label:'PC-3 (Guest)',sub:'10.60.30.10',kind:'host',x:108,y:202,tone:'coral'},
+  {id:'core',label:'CORE-SW1',sub:'Vlan30: GUEST-ONLY',kind:'switch',x:410,y:137,tone:'amber'},
+  {id:'srv',label:'SRV-1',sub:'10.60.20.10:443',kind:'server',x:712,y:137,tone:'green'},
  ],
  links:[
-  {id:'l-stf',from:'staff',to:'core',label:'VLAN 10'},
+  {id:'l-stf',from:'staff',to:'core',label:'VLAN 10 (no ACL)'},
   {id:'l-gst',from:'guest',to:'core',label:'VLAN 30 (acl in)'},
   {id:'l-srv',from:'core',to:'srv',label:'VLAN 20'},
  ],
  configs:{
   cisco:[
+   'vlan 10,20,30',
+   'interface Vlan10',
+   ' ip address 10.60.10.1 255.255.255.0',
+   'interface Vlan20',
+   ' ip address 10.60.20.1 255.255.255.0',
    'ip access-list extended GUEST-ONLY',
    ' 10 deny ip 10.60.30.0 0.0.0.255 10.60.20.0 0.0.0.255',
    ' 20 deny ip 10.60.30.0 0.0.0.255 10.60.10.0 0.0.0.255',
    ' 30 permit ip any any',
-   '!',
    'interface Vlan30',
+   ' ip address 10.60.30.1 255.255.255.0',
    ' ip access-group GUEST-ONLY in',
   ],
   arista:[
+   'vlan 10,20,30',
+   'interface Vlan10',
+   ' ip address 10.60.10.1/24',
+   'interface Vlan20',
+   ' ip address 10.60.20.1/24',
    'ip access-list GUEST-ONLY',
    ' 10 deny ip 10.60.30.0/24 10.60.20.0/24',
    ' 20 deny ip 10.60.30.0/24 10.60.10.0/24',
    ' 30 permit ip any any',
    'interface Vlan30',
+   ' ip address 10.60.30.1/24',
    ' ip access-group GUEST-ONLY in',
   ],
   juniper:[
+   'set vlans VLAN10 vlan-id 10 l3-interface irb.10',
+   'set interfaces irb unit 10 family inet address 10.60.10.1/24',
+   'set vlans VLAN20 vlan-id 20 l3-interface irb.20',
+   'set interfaces irb unit 20 family inet address 10.60.20.1/24',
    'set firewall family inet filter GUEST-ONLY term NO-SRV from source-address 10.60.30.0/24',
    'set firewall family inet filter GUEST-ONLY term NO-SRV from destination-address 10.60.20.0/24',
    'set firewall family inet filter GUEST-ONLY term NO-SRV then discard',
+   'set firewall family inet filter GUEST-ONLY term NO-STAFF from source-address 10.60.30.0/24',
+   'set firewall family inet filter GUEST-ONLY term NO-STAFF from destination-address 10.60.10.0/24',
+   'set firewall family inet filter GUEST-ONLY term NO-STAFF then discard',
    'set firewall family inet filter GUEST-ONLY term ALLOW-NET then accept',
+   'set vlans VLAN30 vlan-id 30 l3-interface irb.30',
+   'set interfaces irb unit 30 family inet address 10.60.30.1/24',
    'set interfaces irb unit 30 family inet filter input GUEST-ONLY',
+   'commit',
   ],
   aruba:[
+   'vlan 10,20,30',
+   'interface vlan 10',
+   ' ip address 10.60.10.1/24',
+   'interface vlan 20',
+   ' ip address 10.60.20.1/24',
    'access-list ip GUEST-ONLY',
    ' 10 deny any 10.60.30.0/24 10.60.20.0/24',
    ' 20 deny any 10.60.30.0/24 10.60.10.0/24',
    ' 30 permit any any any',
    'interface vlan 30',
+   ' ip address 10.60.30.1/24',
    ' apply access-list ip GUEST-ONLY in',
   ],
  },
@@ -1110,10 +1158,10 @@ const TCP_ACL_TOPIC:VisualTopic={
      id:'tcp-1',
      headline:'Step 1: SYN — PC-1 proposes starting sequence number 100',
      headlineTone:'info',
-     caption:'Before sending a byte of HTTPS data, TCP sets the SYN flag so both ends synchronize sequence numbers.',
+     caption:'PC-1 (VLAN 10) routes straight through Vlan10 → Vlan20 (no ACL on Vlan10) with the TCP SYN flag set to synchronize sequence numbers.',
      path:['staff','core','srv'],
      focusHop:1,
-     packetLabel:'SYN · seq=100',
+     packetLabel:'SYN seq=100',
      packetTone:'cyan',
      linkOverrides:{'l-stf':{tone:'active'},'l-srv':{tone:'active'}},
      frameCaption:'TCP HEADER — STEP 1 (SYN)',
@@ -1123,10 +1171,10 @@ const TCP_ACL_TOPIC:VisualTopic={
       {id:'flags',label:'Flags',sub:'[SYN]',tone:'tcp',emphasis:true},
       {id:'seq',label:'Seq / Ack',sub:'seq=100 · ack=0',tone:'tag'},
      ],
-     framePill:{text:'1/3 · CLIENT SYN SENT',tone:'cyan'},
-     highlightLines:{cisco:[4],arista:[4],juniper:[4],aruba:[4]},
+     framePill:{text:'1/3 · CLIENT SYN SENT (VLAN 10 → 20)',tone:'cyan'},
+     highlightLines:{cisco:[2,3,4,5],arista:[2,3,4,5],juniper:[2,4],aruba:[2,3,4,5]},
      highlightTone:'info',
-     statusNote:'Staff VLAN 10 permitted · TCP state: SYN-SENT',
+     statusNote:'Vlan10 → Vlan20 routed without Guest ACL · TCP state: SYN-SENT',
     },
     {
      id:'tcp-2',
@@ -1135,7 +1183,7 @@ const TCP_ACL_TOPIC:VisualTopic={
      caption:'SRV-1 confirms it received seq 100 (ack=101) and advertises its own initial sequence number (seq=500).',
      path:['srv','core','staff'],
      focusHop:0,
-     packetLabel:'SYN,ACK · ack=101',
+     packetLabel:'SYN,ACK 101',
      packetTone:'amber',
      linkOverrides:{'l-srv':{tone:'active'},'l-stf':{tone:'active'}},
      frameCaption:'TCP HEADER — STEP 2 (SYN, ACK)',
@@ -1146,7 +1194,7 @@ const TCP_ACL_TOPIC:VisualTopic={
       {id:'seq',label:'Seq / Ack',sub:'seq=500 · ack=101',tone:'tag'},
      ],
      framePill:{text:'2/3 · SERVER SYN-ACK SENT',tone:'gold'},
-     highlightLines:{cisco:[4],arista:[4],juniper:[4],aruba:[4]},
+     highlightLines:{cisco:[4,5,2,3],arista:[4,5,2,3],juniper:[4,2],aruba:[4,5,2,3]},
      highlightTone:'info',
      statusNote:'TCP state: SYN-RECEIVED · waiting for client ACK',
     },
@@ -1157,9 +1205,9 @@ const TCP_ACL_TOPIC:VisualTopic={
      caption:'PC-1 confirms SRV-1’s sequence (ack=501). Both endpoints enter ESTABLISHED and begin TLS/HTTPS transfer.',
      path:['staff','core','srv'],
      focusHop:1,
-     packetLabel:'ACK · ESTABLISHED',
+     packetLabel:'ACK · ESTAB',
      packetTone:'green',
-     stageAlert:{text:'TCP 3-Way Handshake ESTABLISHED ✓',tone:'ok'},
+     stageAlert:{text:'TCP 3-Way Handshake ESTABLISHED — encrypted HTTPS data now flows ✓',tone:'ok'},
      linkOverrides:{'l-stf':{tone:'active'},'l-srv':{tone:'active'}},
      frameCaption:'TCP HEADER — STEP 3 (ACK → ESTABLISHED)',
      frameFields:[
@@ -1169,7 +1217,7 @@ const TCP_ACL_TOPIC:VisualTopic={
       {id:'seq',label:'Seq / Ack',sub:'seq=101 · ack=501',tone:'tag'},
      ],
      framePill:{text:'3/3 · ESTABLISHED ✓',tone:'green'},
-     highlightLines:{cisco:[4],arista:[4],juniper:[4],aruba:[4]},
+     highlightLines:{cisco:[2,3,4,5],arista:[2,3,4,5],juniper:[2,4],aruba:[2,3,4,5]},
      highlightTone:'ok',
      statusNote:'TCP ESTABLISHED · reliable ordered stream active',
     },
@@ -1184,12 +1232,12 @@ const TCP_ACL_TOPIC:VisualTopic={
      id:'acl-deny-1',
      headline:'Rule 10 matches top-down: Guest → Servers DENIED!',
      headlineTone:'danger',
-     caption:'ACLs evaluate top-to-bottom and stop at the FIRST match. Rule 10 blocks 10.60.30.0/24 → 10.60.20.0/24 before Rule 30 (permit any) is ever reached!',
+     caption:'ACLs evaluate top-to-bottom and stop at the FIRST match. On Vlan30 inbound, Rule 10 blocks 10.60.30.0/24 → 10.60.20.0/24 before Rule 30 (permit any) is ever reached!',
      path:['guest','core'],
      focusHop:0,
-     packetLabel:'DENIED (Rule 10 ✕)',
+     packetLabel:'DENIED ✕',
      packetTone:'red',
-     stageAlert:{text:'Dropped at Vlan30 inbound ACL ✕',tone:'danger'},
+     stageAlert:{text:'Dropped at Vlan30 inbound ACL (Rule 10) — Guest cannot reach Servers ✕',tone:'danger'},
      nodeOverrides:{core:{sub:'Rule 10 HIT: DENY ✕',tone:'red'}},
      linkOverrides:{'l-gst':{tone:'danger'},'l-srv':{tone:'muted'}},
      frameCaption:'PACKET BLOCKED AT CORE-SW1 VLAN 30 INBOUND ACL',
@@ -1199,7 +1247,7 @@ const TCP_ACL_TOPIC:VisualTopic={
       {id:'rule',label:'ACL Match',sub:'Rule 10: DENY ✕',tone:'err'},
      ],
      framePill:{text:'DROPPED BY RULE 10 · FIRST-MATCH WINS',tone:'red'},
-     highlightLines:{cisco:[2,7],arista:[2,6],juniper:[1,2,3,5],aruba:[2,6]},
+     highlightLines:{cisco:[7,12],arista:[7,12],juniper:[5,6,7,14],aruba:[7,12]},
      highlightTone:'danger',
      statusNote:'Rule 10 matched · packet discarded · internet (Rule 30) still allowed',
     },
@@ -1222,5 +1270,13 @@ export function visualTopicById(id:string|undefined):VisualTopic{
 }
 
 let pendingTopic:VisualTopicId|undefined;
-export function requestVisualTopic(id?:VisualTopicId){pendingTopic=id;}
-export function consumeVisualTopic():VisualTopicId|undefined{const t=pendingTopic;pendingTopic=undefined;return t;}
+let lastTopic:VisualTopicId='vlan-tags';
+export function requestVisualTopic(id?:VisualTopicId){
+ pendingTopic=id;
+ if(id){
+  lastTopic=id;
+  try{if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('atlas:visual-topic',{detail:id}));}catch{/* non-DOM */}
+ }
+}
+export function consumeVisualTopic():VisualTopicId{const t=pendingTopic??lastTopic;pendingTopic=undefined;return t;}
+export function setLastVisualTopic(id:VisualTopicId){lastTopic=id;}

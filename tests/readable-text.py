@@ -60,7 +60,7 @@ AUDIT = r"""(hover)=>{
  document.documentElement.classList.remove('q-hit');document.querySelectorAll('.fh').forEach(e=>e.classList.remove('fh'));
  return{count,out};}"""
 
-SCREENS = ['start', 'network', 'datacenter', 'world', 'plans', 'studio', 'studio/plan', 'studio/design', 'studio/materials', 'studio/build', 'studio/execute', 'studio/handover', 'exams', 'exercises', 'guided', 'arcade', 'optics', 'career',
+SCREENS = ['start', 'network', 'datacenter', 'world', 'plans', 'studio', 'studio/plan', 'studio/design', 'studio/materials', 'studio/build', 'studio/execute', 'studio/handover', 'exams', 'exercises', 'guided', 'arcade', 'optics', 'visuals', 'career',
            'network/path', 'network/protolab', 'network/academy', 'network/handbook', 'network/drills', 'network/coach', 'network/ccna']
 SKIP = ('Import', 'Export', 'Atlas project', 'Save', 'Open project', 'Print')   # file pickers and downloads
 CAMPUS, POD = 'Campus core / access', 'OCP 4-plane Clos pod'
@@ -268,7 +268,7 @@ def main():
         js += [('lesson', x) for x in ('What is a network?', 'VLANs and access ports')] + [('exam', x) for x in ('CCNA 200-301', 'ACE-A')]
         js += menus + [('traffic',), ('bell',), ('hall',), ('pdu',), ('bootcamp', 0), ('bootcamp', 2), ('world-site', 'DC-East'), ('world-site', 'Smith House')]
         for x, b in (('network', 0), ('diagram', 0), ('datacenter', 1), ('world', 2), ('plans', None), ('studio/plan', 0), ('studio/design', 0), ('studio/materials', 0), ('studio/build', 0), ('studio/execute', 0), ('studio/handover', 0), ('exams', None), ('exercises', None),
-                     ('arcade', None), ('optics', None), ('career', None), ('network/path', None), ('network/protolab', None), ('network/academy', None), ('network/handbook', None), ('network/drills', None), ('network/coach', None), ('network/ccna', None)) + ((('unifi', None),) if tag == 'desktop' else ()):
+                     ('arcade', None), ('optics', None), ('visuals', None), ('career', None), ('network/path', None), ('network/protolab', None), ('network/academy', None), ('network/handbook', None), ('network/drills', None), ('network/coach', None), ('network/ccna', None)) + ((('unifi', None),) if tag == 'desktop' else ()):
             js += [('press', x, b, k, 5) for k in range(5)]
         if tag == 'desktop': js += [('learn-menu',), ('context',)] + [('device', d, 0) for d in ('core-1', 'access-1', 'ap-1f-01', 'pc-1f-01', 'phone-1f-01')] + [('device', 'rsw001.p001.f01.lab1', 1), ('device', 'node101.p001.lab1', 1)]
         jobs += [(j, tag, w, h, boards) for j in js if ONLY.lower() in f'{tag} {" ".join(map(str, j))}'.lower()]

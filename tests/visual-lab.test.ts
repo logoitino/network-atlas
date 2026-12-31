@@ -2,6 +2,59 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {VISUAL_TOPICS,VISUAL_VENDORS,visualTopicById,requestVisualTopic,consumeVisualTopic} from '../src/learn/visualLab.ts';
 import {bootcampTrack} from '../src/bootcamp/tracks.ts';
+import {make,type Board,type Kind} from '../src/board.ts';
+import {consoleStartCli,runLiveCli} from '../src/manage.ts';
+import {createNetRuntime} from '../src/net/engine.ts';
+import {flavorOf} from '../src/cli/common.ts';
+
+function devForModel(modelKey:string){
+ if(modelKey==='cx-8325-jl625a')return {...make('switch',0),id:'vl-test-dev',name:'TEST-DEV',modelKey:undefined,reference:'cx-8325-jl625a' as const};
+ const kind:Kind=/srx|forti|pa-/i.test(modelKey)?'firewall':/c8300|mx204|isr|asr/i.test(modelKey)?'router':'switch';
+ return {...make(kind,0),id:'vl-test-dev',name:'TEST-DEV',modelKey};
+}
+
+function runConfigInRealCli(modelKey:string,lines:string[]):string[]{
+ const dev0=devForModel(modelKey);
+ let b:Board={version:2,devices:[dev0],cables:[],racks:[]};
+ const id=dev0.id;
+ const dev=b.devices[0];
+ const fl=flavorOf(dev);
+ const rt=createNetRuntime();
+ let sess=consoleStartCli(dev);
+ const errs:string[]=[];
+ const run=(line:string)=>{
+  const r=runLiveCli(b,id,sess,line,rt);
+  b=r.board;
+  sess=r.session;
+  if(/(invalid|incomplete|unknown|syntax error|refused|not recognized|error:|% )/i.test(r.output)&&!/^%SYS-5-CONFIG_I/i.test(r.output.trim())){
+   errs.push(`[${modelKey}/${fl}] ${line} => ${r.output.trim().slice(0,180)}`);
+  }
+ };
+ if(fl==='junos'){
+  run('configure');
+  for(const raw of lines){
+   const t=raw.trim();
+   if(!t||t.startsWith('#'))continue;
+   run(t);
+  }
+  if(!lines.some(l=>l.trim()==='commit'))run('commit');
+ }else{
+  run('enable');
+  run('configure terminal');
+  for(const raw of lines){
+   const t=raw.trim();
+   if(!t||t.startsWith('!'))continue;
+   // Exit sub-mode cleanly before a new top-level block on Aruba/IOS/EOS
+   if((fl==='aruba'||fl==='ios'||fl==='eos')&&/^(interface |vlan |router |ip access-list |access-list |spanning-tree|ip nat )/.test(t)&&!raw.startsWith(' ')){
+    if(sess.mode==='hsrp')run('exit');
+    if(sess.mode!=='config')run('exit');
+   }
+   run(t);
+  }
+  run('end');
+ }
+ return errs;
+}
 
 test('v83: all 6 Visual Lab topics have valid topology nodes, links, multi-vendor configs & in-bounds highlight lines',()=>{
  assert.equal(VISUAL_TOPICS.length,6);
@@ -46,7 +99,21 @@ test('v83: all 6 Visual Lab topics have valid topology nodes, links, multi-vendo
  }
 });
 
-test('v83: Access vs Trunk vs Native VLAN topic matches Video 1.mp4 semantics (untagged access, 802.1Q trunk tag, native 99 & mismatch -> VLAN 1)',()=>{
+test('v83: EVERY runnable Visual Lab config executes cleanly in Network Atlas real CLIs with ZERO refusals',()=>{
+ const vendorIds=VISUAL_VENDORS.map(v=>v.id);
+ for(const topic of VISUAL_TOPICS){
+  for(const v of vendorIds){
+   if(topic.nonRunnable?.[v]){
+    assert.ok(topic.configs[v].every(l=>l.trim().startsWith('!')),`${topic.id}/${v}: nonRunnable tab must be clear comment notes`);
+    continue;
+   }
+   const errs=runConfigInRealCli(topic.cliModels[v],topic.configs[v]);
+   assert.deepEqual(errs,[],`${topic.id}/${v} CLI refused commands:\n${errs.join('\n')}`);
+  }
+ }
+});
+
+test('v83: technical truths — Video 1.mp4 VLAN semantics, HSRPv2 0000.0c9f.f00a vs VRRP 0000.5e00.010a, TCP highlights Vlan10/20 not GUEST-ONLY',()=>{
  const vlan=visualTopicById('vlan-tags');
  assert.deepEqual(vlan.modes.map(m=>m.id),['access','trunk','native','mismatch']);
  const acc=vlan.modes.find(m=>m.id==='access')!;
@@ -60,7 +127,24 @@ test('v83: Access vs Trunk vs Native VLAN topic matches Video 1.mp4 semantics (u
  const mis=vlan.modes.find(m=>m.id==='mismatch')!;
  assert.ok(mis.steps.some(s=>s.stageAlert?.text.includes('VLAN 1')&&s.framePill.tone==='red'),'Mismatch mode must flag VLAN 1 landing');
 
+ // HSRPv2 group 10 MAC = 0000.0c9f.f00a; VRRP group 10 MAC = 0000.5e00.010a
+ const fhrp=visualTopicById('fhrp-failover');
+ const fhrpNormal=fhrp.modes[0].steps[0];
+ assert.ok(fhrpNormal.frameFields.some(f=>f.sub?.includes('0000.0c9f.f00a')),'Cisco HSRPv2 group 10 must show 0000.0c9f.f00a');
+ for(const v of ['arista','juniper','aruba'] as const){
+  assert.ok(fhrpNormal.vendorOverrides?.[v]?.frameFields?.some(f=>f.sub?.includes('0000.5e00.010a')),`${v} VRRP group 10 must show 0000.5e00.010a`);
+ }
+
+ // TCP 3-way handshake must highlight Vlan10/Vlan20, NEVER GUEST-ONLY
+ const tcp=visualTopicById('tcp-acl');
+ const hs=tcp.modes.find(m=>m.id==='handshake')!;
+ for(const s of hs.steps){
+  for(const ln of s.highlightLines.cisco){
+   assert.ok(!/GUEST-ONLY|deny|permit/.test(tcp.configs.cisco[ln-1]),`TCP handshake must not highlight GUEST-ONLY line ${ln}: ${tcp.configs.cisco[ln-1]}`);
+  }
+ }
+
  requestVisualTopic('nat-pat');
  assert.equal(consumeVisualTopic(),'nat-pat');
- assert.equal(consumeVisualTopic(),undefined);
+ assert.equal(consumeVisualTopic(),'nat-pat','remembers last topic for Back/Forward');
 });

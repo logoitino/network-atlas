@@ -39,7 +39,7 @@ main.vl-page .vl-mode-btn:hover{background:#213248;color:#fff;border-color:#5373
 main.vl-page .vl-mode-btn[aria-pressed="true"].tone-cyan{background:#0ea5e9;border-color:#38bdf8;color:#06131f /* dark: keep */}
 main.vl-page .vl-mode-btn[aria-pressed="true"].tone-green{background:#10b981;border-color:#34d399;color:#051d15 /* dark: keep */}
 main.vl-page .vl-mode-btn[aria-pressed="true"].tone-amber{background:#f59e0b;border-color:#fbbf24;color:#1f1303 /* dark: keep */}
-main.vl-page .vl-mode-btn[aria-pressed="true"].tone-red{background:#ef4444;border-color:#f87171;color:#fff /* dark: keep */}
+main.vl-page .vl-mode-btn[aria-pressed="true"].tone-red{background:#b91c1c;border-color:#f87171;color:#fff /* dark: keep */}
 
 .vl-headline-row{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:6px 12px;border-radius:10px;background:#152030;border:1px solid #25364c /* dark: keep */}
 .vl-headline{margin:0;font-size:15.5px;font-weight:700;color:#7dd3fc /* dark: keep */}
@@ -48,13 +48,14 @@ main.vl-page .vl-mode-btn[aria-pressed="true"].tone-red{background:#ef4444;borde
 .vl-headline.tone-danger{color:#fca5a5 /* dark: keep */}
 .vl-caption{margin:3px 0 0;font-size:12.5px;line-height:1.45;color:#cbd9e6 /* dark: keep */}
 
-/* SVG animated topology */
-.vl-svg-wrap{position:relative;border-radius:12px;background:#0b111a;border:1px solid #1e2d40;overflow:hidden /* dark: keep */}
+/* SVG animated topology — scrolls smoothly inside its own container on narrow phones so SVG text stays readable (>=10px) with zero page hscroll */
+.vl-svg-wrap{border-radius:12px;background:#0b111a;border:1px solid #1e2d40;overflow:hidden;display:flex;flex-direction:column /* dark: keep */}
+.vl-svg-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .vl-svg{display:block;width:100%;height:auto;max-height:310px}
-.vl-stage-alert{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);padding:5px 14px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.35) /* dark: keep */}
-.vl-stage-alert.tone-ok{background:#064e3b;border:1px solid #34d399;color:#d1fae5 /* dark: keep */}
-.vl-stage-alert.tone-warn{background:#451a03;border:1px solid #fbbf24;color:#fef3c7 /* dark: keep */}
-.vl-stage-alert.tone-danger{background:#450a0a;border:1px solid #f87171;color:#fee2e2 /* dark: keep */}
+.vl-stage-alert{padding:7px 14px;font-size:12px;font-weight:700;text-align:center;border-top:1px solid #24364d /* dark: keep */}
+.vl-stage-alert.tone-ok{background:#064e3b;border-top-color:#34d399;color:#d1fae5 /* dark: keep */}
+.vl-stage-alert.tone-warn{background:#451a03;border-top-color:#fbbf24;color:#fef3c7 /* dark: keep */}
+.vl-stage-alert.tone-danger{background:#450a0a;border-top-color:#f87171;color:#fee2e2 /* dark: keep */}
 
 /* Live synchronized Ethernet / IP / TCP Frame Inspector */
 .vl-frame-box{padding:11px 14px 13px;border-radius:12px;background:#131d2b;border:1px solid #24364d;display:flex;flex-direction:column;align-items:center;gap:9px /* dark: keep */}
@@ -108,7 +109,7 @@ main.vl-page .vl-vtab[aria-selected="true"]{background:#10b981;border-color:#34d
 
 .vl-code{margin:0;padding:10px 0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.55;overflow-x:auto;list-style:none}
 .vl-code li{display:flex;gap:12px;padding:2px 14px;border-left:3px solid transparent;white-space:pre}
-.vl-code li .ln{width:20px;text-align:right;color:#748ca3;user-select:none;flex:none /* dark: keep */}
+.vl-code li .ln{width:20px;text-align:right;color:#9bb3c9;user-select:none;flex:none /* dark: keep */}
 .vl-code li .tx{color:#d8e6f2 /* dark: keep */}
 .vl-code li.vl-hl-info{background:#12304b;border-left-color:#38bdf8 /* dark: keep */}
 .vl-code li.vl-hl-ok{background:#0c3a2d;border-left-color:#34d399 /* dark: keep */}
@@ -124,6 +125,7 @@ main.vl-page .vl-vtab[aria-selected="true"]{background:#10b981;border-color:#34d
 @media (max-width:640px){
  main.vl-page{padding:12px 10px 28px}
  .vl-stage-card{padding:12px 12px 14px}
+ .vl-svg{min-width:640px}
  .vl-field{min-width:74px;padding:6px 8px}
  .vl-field strong{font-size:11.5px}
 }

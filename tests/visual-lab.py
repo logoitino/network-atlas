@@ -69,13 +69,58 @@ with sync_playwright() as p:
     main.get_by_role('tab', name='Arista EOS').click()
     assert 'switchport trunk native vlan 99' in main.locator('.vl-code li.vl-hl-danger').inner_text()
 
-    # Switch across remaining topics
-    for title in ['L2 Switching vs L3 Routing', 'NAT / PAT Overload', 'Spanning Tree (RSTP)', 'HSRP / VRRP Gateway Redundancy', 'TCP 3-Way Handshake']:
+    # Switch across remaining topics and verify ZERO SVG text overflows its node box on ALL 6 topics!
+    check_overflow = '''() => {
+      const bad = [];
+      for (const g of document.querySelectorAll('svg.vl-svg g.vl-node')) {
+        const rect = g.querySelector('rect');
+        if (!rect) continue;
+        const rb = rect.getBoundingClientRect();
+        for (const t of g.querySelectorAll('text')) {
+          const tb = t.getBoundingClientRect();
+          if (tb.left < rb.left - 2 || tb.right > rb.right + 2 || tb.top < rb.top - 2 || tb.bottom > rb.bottom + 2) {
+            bad.push([t.textContent, Math.round(tb.width), Math.round(rb.width)]);
+          }
+        }
+      }
+      return bad;
+    }'''
+    for title in ['Access vs Trunk vs Native VLAN', 'L2 Switching vs L3 Routing', 'NAT / PAT Overload', 'Spanning Tree (RSTP)', 'HSRP / VRRP Gateway Redundancy', 'TCP 3-Way Handshake']:
         main.locator('.vl-topic-strip button').filter(has_text=title).click()
         expect(main.locator('.vl-stage-card h2')).to_contain_text(title)
+        ov = pg.evaluate(check_overflow)
+        assert not ov, f'SVG node text overflow on {title}: {ov}'
     pg.screenshot(path=str(OUT / 'v83-tcp-acl.png'))
 
-    # Toggle Dark mode via Learn ▾ -> Appearance -> verify visual stage + chrome in dark look
+    # Blocker 4 check: ⌘K Universal Search switches topic LIVE while Visual Lab is already open!
+    pg.get_by_role('button', name='Search', exact=False).click()
+    pg.get_by_role('dialog', name='Command palette').locator('input').fill('Visual Lab: NAT')
+    pg.wait_for_timeout(150)
+    pg.get_by_role('option', name='Visual Lab: NAT / PAT Overload', exact=False).first.click()
+    expect(main.locator('.vl-stage-card h2')).to_contain_text('NAT / PAT Overload')
+
+    # Back -> Forward restores the exact topic (NAT / PAT Overload)
+    pg.get_by_role('button', name='Back', exact=True).click()
+    pg.wait_for_timeout(200)
+    pg.get_by_role('button', name='Forward', exact=True).click()
+    expect(main.locator('.vl-stage-card h2')).to_contain_text('NAT / PAT Overload')
+
+    # Play works even under reduced_motion='reduce' (advances steps on timer!)
+    main.locator('.vl-topic-strip button').filter(has_text='Access vs Trunk vs Native VLAN').click()
+    main.get_by_role('button', name='1.5×', exact=True).click()
+    main.get_by_role('button', name='▶ Play', exact=True).click()
+    pg.wait_for_timeout(1900)
+    assert 'Frames stay untagged' in main.inner_text(), 'Play must advance steps even under reduced motion'
+    main.get_by_role('button', name='⏸ Pause', exact=True).click()
+
+    # Verify HSRPv2 MAC on Cisco vs VRRP MAC on Arista/Juniper/Aruba
+    main.locator('.vl-topic-strip button').filter(has_text='HSRP / VRRP Gateway Redundancy').click()
+    main.get_by_role('tab', name='Cisco IOS').click()
+    assert '0000.0c9f.f00a' in main.locator('.vl-frame-strip').inner_text()
+    main.get_by_role('tab', name='Arista EOS').click()
+    assert '0000.5e00.010a' in main.locator('.vl-frame-strip').inner_text()
+
+    # Toggle Dark mode -> verify visual stage + chrome in dark look
     pg.evaluate("document.documentElement.dataset.look = 'dark'")
     main.locator('.vl-topic-strip button').filter(has_text='Access vs Trunk vs Native VLAN').click()
     main.get_by_role('button', name='TRUNK', exact=True).click()

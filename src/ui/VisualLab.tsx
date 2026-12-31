@@ -3,6 +3,7 @@ import {
  VISUAL_TOPICS,
  VISUAL_VENDORS,
  consumeVisualTopic,
+ setLastVisualTopic,
  visualTopicById,
  type VisualNode,
  type VisualTopicId,
@@ -39,38 +40,53 @@ type Props={
 
 /** v83: Visual Lab (#visuals) — Interactive Synchronized Topology + Expanding Frame Inspector + Live Vendor Config Studio. */
 export function VisualLab({onBack,onOpenBootcamp}:Props){
- const [topicId,setTopicId]=useState<VisualTopicId>(()=>consumeVisualTopic()??'vlan-tags');
+ const [topicId,setTopicId]=useState<VisualTopicId>(()=>consumeVisualTopic());
  const topic=useMemo(()=>visualTopicById(topicId),[topicId]);
  const [modeId,setModeId]=useState<string>(topic.modes[0].id);
  const [stepIdx,setStepIdx]=useState<number>(0);
  const [vendor,setVendor]=useState<VisualVendor>('cisco');
  const [playing,setPlaying]=useState<boolean>(()=>!reducedMotion());
  const [speed,setSpeed]=useState<number>(1);
- const [phase,setPhase]=useState<number>(0.55);
+ const [phase,setPhase]=useState<number>(0);
  const [copied,setCopied]=useState<boolean>(false);
 
  // Atomically switch topic + reset mode & step in one batch (never race with a delayed useEffect!)
  const selectTopic=(id:VisualTopicId)=>{
   const next=visualTopicById(id);
+  setLastVisualTopic(id);
   setTopicId(id);
   setModeId(next.modes[0].id);
   setStepIdx(0);
   setPhase(0);
  };
 
+ // Allow ⌘K Universal Search to switch Visual Lab topics live while already on #visuals!
+ useEffect(()=>{
+  const onReq=(e:Event)=>{
+   const id=(e as CustomEvent<VisualTopicId>).detail;
+   if(id)selectTopic(id);
+  };
+  window.addEventListener('atlas:visual-topic',onReq);
+  return ()=>window.removeEventListener('atlas:visual-topic',onReq);
+ },[]);
+
  const mode=useMemo(()=>topic.modes.find(m=>m.id===modeId)??topic.modes[0],[topic,modeId]);
  const safeIdx=Math.max(0,Math.min(mode.steps.length-1,stepIdx));
  const step=mode.steps[safeIdx];
 
- // Smooth packet animation along the step's path; when paused or reduced-motion, pin the packet dead-center on `step.focusHop`!
  const restingPhase=useMemo(()=>{
   const segs=Math.max(1,step.path.length-1);
   const fh=Math.max(0,Math.min(segs-1,step.focusHop));
   return (fh+0.5)/segs;
  },[step.path.length,step.focusHop]);
 
+ // Playback: smooth rAF animation normally; clean discrete step timer under prefers-reduced-motion so Play ALWAYS advances steps!
  useEffect(()=>{
-  if(!playing||reducedMotion()){setPhase(restingPhase);return;}
+  if(!playing)return;
+  if(reducedMotion()){
+   const id=window.setInterval(()=>setStepIdx(cur=>(cur+1)%mode.steps.length),Math.round(2400/speed));
+   return ()=>window.clearInterval(id);
+  }
   let raf=0,last=performance.now(),p=0;
   const stepMs=3200/speed;
   const tick=(now:number)=>{
@@ -86,7 +102,7 @@ export function VisualLab({onBack,onOpenBootcamp}:Props){
   };
   raf=requestAnimationFrame(tick);
   return ()=>cancelAnimationFrame(raf);
- },[playing,speed,mode.id,mode.steps.length,restingPhase]);
+ },[playing,speed,mode.id,mode.steps.length]);
 
  const nodeMap=useMemo(()=>{
   const m=new Map<string,VisualNode>();
@@ -94,11 +110,10 @@ export function VisualLab({onBack,onOpenBootcamp}:Props){
   return m;
  },[topic.nodes]);
 
- // Interpolate moving packet position & active hop index along `step.path`
  const displayPhase=!playing||reducedMotion()?restingPhase:phase;
  const pktState=useMemo(()=>{
   const pts=step.path.map(id=>nodeMap.get(id)).filter((n):n is VisualNode=>Boolean(n));
-  if(pts.length<2)return {x:pts[0]?.x??390,y:pts[0]?.y??137,hop:0};
+  if(pts.length<2)return {x:pts[0]?.x??410,y:pts[0]?.y??137,hop:0};
   const segs=pts.length-1;
   const scaled=Math.max(0,Math.min(0.999,displayPhase))*segs;
   const i=Math.min(segs-1,Math.floor(scaled));
@@ -106,6 +121,14 @@ export function VisualLab({onBack,onOpenBootcamp}:Props){
   const a=pts[i],b=pts[i+1];
   return {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,hop:i};
  },[step.path,nodeMap,displayPhase]);
+
+ // Dynamic frame strip: if playing and packet hasn't reached focusHop yet, show preHopFrame (e.g. untagged on access link -> 802.1Q pops open on trunk!)
+ const usePreHop=Boolean(step.preHopFrame)&&playing&&!reducedMotion()&&pktState.hop<step.focusHop;
+ const vOv=step.vendorOverrides?.[vendor];
+ const activeCaption=usePreHop?step.preHopFrame!.frameCaption:step.frameCaption;
+ const activeFields=usePreHop?step.preHopFrame!.frameFields:(vOv?.frameFields??step.frameFields);
+ const activePill=usePreHop?step.preHopFrame!.framePill:(vOv?.framePill??step.framePill);
+ const activeStatus=vOv?.statusNote??step.statusNote;
 
  const cfgLines=topic.configs[vendor];
  const hlSet=useMemo(()=>new Set(step.highlightLines[vendor]??[]),[step,vendor]);
@@ -123,7 +146,7 @@ export function VisualLab({onBack,onOpenBootcamp}:Props){
     <p>Watch frames move across the topology, see headers like 802.1Q tags and NAT translations expand in real time, and follow the exact CLI line driving every hop—across Cisco, Arista, Juniper, and HPE Aruba.</p>
    </div>
    <div className="vl-head-acts">
-    {topic.practice?.kind==='bootcamp'&&onOpenBootcamp&&<button type="button" className="vl-btn primary" onClick={()=>onOpenBootcamp(topic.practice!.kind==='bootcamp'?topic.practice!.trackId:'cisco-ccna',topic.practice!.kind==='bootcamp'?topic.practice!.moduleIdx:0)}>
+    {topic.practice?.kind==='bootcamp'&&onOpenBootcamp&&<button type="button" className="vl-btn primary" onClick={()=>onOpenBootcamp(topic.practice!.trackId,topic.practice!.moduleIdx)}>
      {topic.practice.label} →
     </button>}
     <button type="button" className="vl-btn" onClick={onBack}>← Network Builder</button>
@@ -159,88 +182,89 @@ export function VisualLab({onBack,onOpenBootcamp}:Props){
     </div>
 
     <div className="vl-svg-wrap">
-     <svg className="vl-svg" viewBox="0 0 780 274" role="img" aria-label={`${topic.title} — ${mode.label}: ${step.headline}`}>
-      {/* Subtle blueprint grid */}
-      <defs>
-       <pattern id="vl-grid" width="28" height="28" patternUnits="userSpaceOnUse">
-        <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#162231" strokeWidth="1"/>
-       </pattern>
-      </defs>
-      <rect width="780" height="274" fill="url(#vl-grid)"/>
+     <div className="vl-svg-scroll">
+      <svg className="vl-svg" viewBox="0 0 820 278" role="img" aria-label={`${topic.title} — ${mode.label}: ${step.headline}`}>
+       <defs>
+        <pattern id="vl-grid" width="28" height="28" patternUnits="userSpaceOnUse">
+         <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#162231" strokeWidth="1"/>
+        </pattern>
+       </defs>
+       <rect width="820" height="278" fill="url(#vl-grid)"/>
 
-      {/* Topology links */}
-      {topic.links.map(lk=>{
-       const a=nodeMap.get(lk.from),b=nodeMap.get(lk.to);
-       if(!a||!b)return null;
-       const ov=step.linkOverrides?.[lk.id];
-       const tone=ov?.tone??'default';
-       const stroke=LINK_COLOR[tone]??LINK_COLOR.default;
-       const isWide=lk.style==='trunk'||tone==='active'||tone==='danger'||tone==='amber';
-       const dash=tone==='cut'||lk.style==='dashed'?'6 5':undefined;
-       const mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
-       const lbl=ov?.label??lk.label;
-       return <g key={lk.id}>
-        <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={stroke} strokeWidth={isWide?3.2:1.8} strokeDasharray={dash} opacity={tone==='muted'?0.35:0.95}/>
-        {lbl&&<g transform={`translate(${mx},${my+(lk.style==='trunk'?18:-12)})`}>
-         <rect x={-Math.max(46,lbl.length*3.4+10)} y="-10" width={Math.max(92,lbl.length*6.8+20)} height="18" rx="6" fill="#0d1622" stroke={stroke} strokeWidth="1"/>
-         <text textAnchor="middle" y="3" fill={tone==='danger'||tone==='cut'?'#fca5a5':tone==='amber'?'#fde68a':'#cfe4f7'} fontSize="10.5" fontWeight="700" fontFamily="ui-monospace,Menlo,monospace">{lbl}</text>
-        </g>}
-       </g>;
-      })}
-
-      {/* Topology nodes */}
-      {topic.nodes.map(n=>{
-       const ov=step.nodeOverrides?.[n.id];
-       const tone=TONE_HEX[ov?.tone??n.tone??'slate']??TONE_HEX.slate;
-       const sub=ov?.sub??n.sub;
-       const down=Boolean(ov?.down);
-       if(n.kind==='vlan-chip'){
-        return <g key={n.id} transform={`translate(${n.x},${n.y})`}>
-         <rect x="-46" y="-16" width="92" height="32" rx="9" fill={tone.fill} stroke={tone.stroke} strokeWidth="1.8"/>
-         <text textAnchor="middle" y="4" fill={tone.text} fontSize="12" fontWeight="700" fontFamily="ui-monospace,Menlo,monospace">{n.label}</text>
+       {/* Topology links — labels placed cleanly below links so moving packets above never cover them */}
+       {topic.links.map(lk=>{
+        const a=nodeMap.get(lk.from),b=nodeMap.get(lk.to);
+        if(!a||!b)return null;
+        const ov=step.linkOverrides?.[lk.id];
+        const tone=ov?.tone??'default';
+        const stroke=LINK_COLOR[tone]??LINK_COLOR.default;
+        const isWide=lk.style==='trunk'||tone==='active'||tone==='danger'||tone==='amber';
+        const dash=tone==='cut'||lk.style==='dashed'?'6 5':undefined;
+        const mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
+        const lbl=ov?.label??lk.label;
+        const lw=lbl?Math.max(88,lbl.length*6.8+18):0;
+        return <g key={lk.id}>
+         <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={stroke} strokeWidth={isWide?3.2:1.8} strokeDasharray={dash} opacity={tone==='muted'?0.35:0.95}/>
+         {lbl&&<g transform={`translate(${mx},${my+22})`}>
+          <rect x={-lw/2} y="-10" width={lw} height="19" rx="6" fill="#0d1622" stroke={stroke} strokeWidth="1"/>
+          <text textAnchor="middle" y="3.5" fill={tone==='danger'||tone==='cut'?'#fca5a5':tone==='amber'?'#fde68a':'#cfe4f7'} fontSize="11" fontWeight="700" fontFamily="ui-monospace,Menlo,monospace">{lbl}</text>
+         </g>}
         </g>;
-       }
-       const w=n.kind==='switch'||n.kind==='router'?104:112;
-       const h=54;
-       return <g key={n.id} transform={`translate(${n.x},${n.y})`} opacity={down?0.55:1}>
-        <rect x={-w/2} y={-h/2} width={w} height={h} rx="12" fill={tone.fill} stroke={tone.stroke} strokeWidth="2.2"/>
-        {/* Switch port icon strip */}
-        {n.kind==='switch'&&<g transform="translate(-26,-16)">
-         {[0,1,2,3,4,5].map(i=><rect key={i} x={i*9} y="0" width="6" height="5" rx="1" fill={down?'#f87171':tone.stroke} opacity="0.9"/>)}
-        </g>}
-        <text textAnchor="middle" y={n.kind==='switch'?7:-2} fill="#f8fafc" fontSize="13.5" fontWeight="700">{n.label}</text>
-        {sub&&<text textAnchor="middle" y={21} fill={down?'#fca5a5':tone.text} fontSize="10.5" fontWeight="600" fontFamily="ui-monospace,Menlo,monospace">{sub}</text>}
-       </g>;
-      })}
+       })}
 
-      {/* Live animated packet/frame chip gliding across `step.path` (tag pill appears only on the tagged trunk hop!) */}
-      {(()=>{
-       const pt=TONE_HEX[step.packetTone]??TONE_HEX.cyan;
-       const bw=Math.max(40,step.packetLabel.length*7.4+18);
-       const showSub=Boolean(step.packetSub)&&pktState.hop===step.focusHop;
-       return <g transform={`translate(${pktState.x},${pktState.y-18})`}>
-        {showSub&&<g transform="translate(0,-18)">
-         <rect x="-30" y="-9" width="60" height="17" rx="5" fill="#f59e0b" stroke="#fde68a" strokeWidth="1.2"/>
-         <text textAnchor="middle" y="3" fill="#1c1102" fontSize="9.5" fontWeight="800" fontFamily="ui-monospace,Menlo,monospace">{step.packetSub}</text>
-        </g>}
-        <rect x={-bw/2} y="-12" width={bw} height="24" rx="7" fill="#f8fafc" stroke={pt.stroke} strokeWidth="2.4"/>
-        <text textAnchor="middle" y="4" fill="#0b1320" fontSize="11.5" fontWeight="800" fontFamily="ui-monospace,Menlo,monospace">{step.packetLabel}</text>
-       </g>;
-      })()}
-     </svg>
+       {/* Topology nodes — dynamically sized to fit both label and sub with generous padding (zero text overflow!) */}
+       {topic.nodes.map(n=>{
+        const ov=step.nodeOverrides?.[n.id];
+        const tone=TONE_HEX[ov?.tone??n.tone??'slate']??TONE_HEX.slate;
+        const sub=ov?.sub??n.sub;
+        const down=Boolean(ov?.down);
+        if(n.kind==='vlan-chip'){
+         return <g key={n.id} className="vl-node" transform={`translate(${n.x},${n.y})`}>
+          <rect x="-48" y="-17" width="96" height="34" rx="9" fill={tone.fill} stroke={tone.stroke} strokeWidth="1.8"/>
+          <text textAnchor="middle" y="4.5" fill={tone.text} fontSize="12.5" fontWeight="700" fontFamily="ui-monospace,Menlo,monospace">{n.label}</text>
+         </g>;
+        }
+        const w=Math.max(118,Math.ceil(Math.max(n.label.length*10.2,(sub?.length??0)*8.8)+34));
+        const h=58;
+        return <g key={n.id} className="vl-node" transform={`translate(${n.x},${n.y})`} opacity={down?0.58:1}>
+         <rect x={-w/2} y={-h/2} width={w} height={h} rx="12" fill={tone.fill} stroke={tone.stroke} strokeWidth="2.2"/>
+         {n.kind==='switch'&&<g transform="translate(-26,-19)">
+          {[0,1,2,3,4,5].map(i=><rect key={i} x={i*9} y="0" width="6" height="5" rx="1" fill={down?'#f87171':tone.stroke} opacity="0.9"/>)}
+         </g>}
+         <text textAnchor="middle" y={n.kind==='switch'?4:-4} fill="#f8fafc" fontSize="14" fontWeight="700">{n.label}</text>
+         {sub&&<text textAnchor="middle" y={20} fill={down?'#fca5a5':tone.text} fontSize="11" fontWeight="600" fontFamily="ui-monospace,Menlo,monospace">{sub}</text>}
+        </g>;
+       })}
+
+       {/* Moving packet chip positioned cleanly above the wire so it never covers link labels below */}
+       {(()=>{
+        const pt=TONE_HEX[step.packetTone]??TONE_HEX.cyan;
+        const bw=Math.max(42,Math.ceil(step.packetLabel.length*7.8+18));
+        const showSub=Boolean(step.packetSub)&&pktState.hop===step.focusHop;
+        return <g transform={`translate(${pktState.x},${pktState.y-26})`}>
+         {showSub&&<g transform="translate(0,-19)">
+          <rect x="-32" y="-9" width="64" height="17" rx="5" fill="#f59e0b" stroke="#fde68a" strokeWidth="1.2"/>
+          <text textAnchor="middle" y="3" fill="#1c1102" fontSize="10" fontWeight="800" fontFamily="ui-monospace,Menlo,monospace">{step.packetSub}</text>
+         </g>}
+         <rect x={-bw/2} y="-12" width={bw} height="24" rx="7" fill="#f8fafc" stroke={pt.stroke} strokeWidth="2.4"/>
+         <text textAnchor="middle" y="4" fill="#0b1320" fontSize="11.5" fontWeight="800" fontFamily="ui-monospace,Menlo,monospace">{step.packetLabel}</text>
+        </g>;
+       })()}
+      </svg>
+     </div>
      {step.stageAlert&&<div className={`vl-stage-alert tone-${step.stageAlert.tone}`} role="status">{step.stageAlert.text}</div>}
     </div>
 
     {/* Synchronized Ethernet / IP / TCP Frame Inspector */}
     <div className="vl-frame-box" aria-label="Live frame inspector">
-     <div className="vl-frame-kicker">{step.frameCaption}</div>
+     <div className="vl-frame-kicker">{activeCaption}</div>
      <div className="vl-frame-strip">
-      {step.frameFields.map(f=><div key={f.id} className={`vl-field tone-${f.tone}${f.emphasis?' is-emphasis':''}`}>
+      {activeFields.map(f=><div key={f.id} className={`vl-field tone-${f.tone}${f.emphasis?' is-emphasis':''}`}>
        <strong>{f.label}</strong>
        {f.sub&&<span>{f.sub}</span>}
       </div>)}
      </div>
-     <div className={`vl-frame-pill tone-${step.framePill.tone}`}>{step.framePill.text}</div>
+     <div className={`vl-frame-pill tone-${activePill.tone}`}>{activePill.text}</div>
     </div>
 
     {/* Playback & Step Controls */}
@@ -279,7 +303,7 @@ export function VisualLab({onBack,onOpenBootcamp}:Props){
      })}
     </ol>
     <div className={`vl-cfg-foot tone-${step.highlightTone??'info'}`}>
-     <span>{step.statusNote}</span>
+     <span>{activeStatus}</span>
      <span>Step {safeIdx+1}/{mode.steps.length} · {vMeta.label}</span>
     </div>
    </section>
