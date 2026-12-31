@@ -2,7 +2,13 @@
 
 _Last updated: 2026-12-30 by Metamate (v82 dark mode). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
 
-**LIVE NOW:** artifact version 60, SHA-256 `8c5968326e53b440c3ff1035d6195277ff75182efd52acb2e13198e07d4bf368` (v82 dark mode, `77af66d` on `main`; next `--if-match` base `2241144193141586`, always re-read). Checker GO on that exact commit; full proof on `b79a630` (108/108 browser, 2,770/2,770 unit, readability in both looks), small colour fixes after it (2,770/2,770 unit, 11 browser suites, readability of every screen in both looks). Served file re-downloaded, same SHA-256, `old-saves` + `browser` + `dark-mode` pass on it. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+**LIVE NOW:** artifact version 61, SHA-256 `08b7170d175c0d80652ae6f0324d6597fcef09361e117158f561576e48c33022` (v83 Visual Lab, `c852df9` on `main`; next `--if-match` base `2241526739769998`, always re-read). Checker GO on that exact commit (2,773/2,773 unit, 111/111 browser, light/dark `readable-text` on Visual Lab); served file re-downloaded, same SHA-256, `old-saves`, `browser`, and `visual-lab` pass on it. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+
+**Dec 31 · v83: Visual Lab — Interactive Frame, Topology & Config Studio — LIVE (artifact version 61, `c852df9` on `main`, SHA-256 `08b7170d…3022`; Ian: "Please add a feature like this video Video 1.mp4"):**
+- **Dedicated `#visuals` workspace (`Learn ▾ ▸ Visual Lab — Access/Trunk, NAT, STP, HSRP, ACL`, Builder `Learn` menubar, `⌘K` Universal Search):** 6 interactive visual topics with animated SVG topology (`920×300`, zero box/label/packet overlaps across all 29 steps, auto-scrolling 390px phone viewport keeping the active packet in view on all 29 steps), expanding live packet/frame header inspector (`802.1Q` tag popping open on trunk hop, L2 MAC rewrite vs fixed L3 IP, NAT/PAT translation, RSTP port states, HSRPv2 `0000.0c9f.f00a` vs VRRP `0000.5e00.010a` virtual MAC, TCP flags & ACL deny), and synchronized multi-vendor config terminal (**Cisco IOS**, **Arista EOS**, **Juniper Junos**, **HPE Aruba AOS-CX**).
+- **Real-CLI verified (`tests/visual-lab.test.ts`):** all 22 runnable topic × vendor configs paste into Network Atlas's own real CLIs (`c9300-48p`, `c8300-2n2s-4t2x`, `arista-720xp-48zc2`, `arista-7280sr3-48yc8`, `ex4400-48p`, `mx204`, `srx1500`, `cx-8325-jl625a`) with **0 refusals**; Arista & Aruba NAT tabs display honest switch-only notes.
+- **Proof & checker:** Independent checker **GO on `c852df9`** (2,773/2,773 unit, 111/111 browser with 0 reruns, `readable-text` light & dark pass on `#visuals`, all 29 steps clear & visible at 1440/1120/700/390/360 px). Served live Artifact v61 re-downloaded, SHA-256 verified, `old-saves`, `browser`, and `visual-lab` pass on it.
+- **Non-blocking polish for next pass:** align remaining VRRP Master/Backup node labels & failover footers on non-Cisco tabs; align Arista/Aruba NAT footers on Return/No-NAT modes; confirm before replacing an active bootcamp rack from Visual Lab's Practice button.
 
 **Dec 30 · v82: dark mode — LIVE (artifact version 60, `77af66d`) (James Reid: "Dark mode would also be a nice feature"; Ian: yes):**
 - **Use:** File ▸ Settings ▸ Appearance (Light, the default / Dark / Same as my computer), Learn ▾ ▸ Appearance on every screen, "Dark mode" in the command palette.
@@ -378,7 +384,6 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate (v83: Visual Lab — Synced Frame, Topology & Config Studio) | 2026-12-30 22:16 MT | `src/learn/visualLab.ts`, `src/ui/VisualLab.tsx`, `src/ui/visual-lab.css`, `src/motion/workspaceHistory.ts`, `src/ui/navOrder.ts`, `src/main.tsx`, `src/Builder.tsx`, `src/search.ts`, `README.md`, `tests/progressive-menus.test.ts`, `tests/visual-lab.test.ts`, `tests/visual-lab.py` | v83: Interactive Visual Lab inspired by Video 1.mp4 (Access/Trunk/Native VLAN + Mismatch, ARP/Routing, NAT/PAT, STP, HSRP/VRRP, TCP/ACL) |
 
 ## Where to continue
 
