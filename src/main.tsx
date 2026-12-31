@@ -11,6 +11,7 @@ import {ExamCenter} from './ui/ExamCenter.tsx';
 import {MemoryArcade} from './ui/MemoryArcade.tsx';
 import {OpticsGuide} from './ui/optics/OpticsGuide.tsx';
 import {requestOpticsLesson} from './learn/opticsGuide.ts';
+import {VisualLab} from './ui/VisualLab.tsx';
 import {requestOpen} from './ui/studio/bridge.ts';
 import {situationBoard,situationById} from './learn/situationBoards.ts';
 import {StartScreen,type QuickTemplate} from './ui/onboarding/StartScreen.tsx';
@@ -147,7 +148,7 @@ const FIRST_KEY='network-atlas-visited';
 function LearnMenu({page,go,learn,onOpenStart,onFeedback}:{page:LabPage;go:(p:LabPage)=>void;learn:(p:Panel)=>void;onOpenStart:()=>void;onFeedback:()=>void}){
  const [open,setOpen]=useState(false),ref=useRef<HTMLDivElement>(null);
  useEffect(()=>{if(!open)return;const off=(e:PointerEvent)=>{if(!ref.current?.contains(e.target as Node))setOpen(false);};const k=(e:KeyboardEvent)=>{if(e.key==='Escape')setOpen(false);};window.addEventListener('pointerdown',off);window.addEventListener('keydown',k);return()=>{window.removeEventListener('pointerdown',off);window.removeEventListener('keydown',k);};},[open]);
- const learning=page==='career'||page==='exercises'||page==='guided'||page==='arcade'||page==='optics';
+ const learning=page==='career'||page==='exercises'||page==='guided'||page==='arcade'||page==='optics'||page==='visuals';
  const runItem=(it:LearnMenuItem)=>{
   setOpen(false);
   if(it.kind==='page'){go(it.page);return;}
@@ -167,7 +168,7 @@ function LearnMenu({page,go,learn,onOpenStart,onFeedback}:{page:LabPage;go:(p:La
    </div>)}
   </div>}</div>;
 }
-function labPage():LabPage{let hash='';try{hash=location.hash.slice(1);}catch{/* sandboxed */}if(hash.startsWith('studio/'))return 'studio';if(hash==='exams/run')return 'exams';if(hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='plans'||hash==='career'||hash==='network'||hash==='studio'||hash==='exams'||hash==='arcade'||hash==='optics')return hash;
+function labPage():LabPage{let hash='';try{hash=location.hash.slice(1);}catch{/* sandboxed */}if(hash.startsWith('studio/'))return 'studio';if(hash==='exams/run')return 'exams';if(hash==='guided'||hash==='exercises'||hash==='datacenter'||hash==='world'||hash==='plans'||hash==='career'||hash==='network'||hash==='studio'||hash==='exams'||hash==='arcade'||hash==='optics'||hash==='visuals')return hash;
  try{const first=!localStorage.getItem(FIRST_KEY)&&!localStorage.getItem('network-atlas-builder-v1');localStorage.setItem(FIRST_KEY,'1');if(first&&!hash)return 'career';}catch{/* private mode */}
  return 'network';}
 /* Always open on the level-select Start screen when visiting without a deep link (including inside sandboxed iframes like Meta Artifacts); automated Playwright runs (navigator.webdriver) still jump straight to the hash/workspace. */
@@ -190,7 +191,7 @@ function Workspace(){
  const ob=useOnboarding();
  const activeProj=useActiveProject();
  const activeExam=useActiveExam();
- const onBuilder=page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams'&&page!=='arcade'&&page!=='optics';
+ const onBuilder=page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams'&&page!=='arcade'&&page!=='optics'&&page!=='visuals';
  const [drawer,setDrawer]=useState(()=>innerWidth>=1100);
  function go(to:LabPage){if(!start&&page===to&&to==='studio')return;visit(to==='studio'?`studio/${lastStudioPhase()}`:to);}
  const panel=route.startsWith('network/')?route.slice(8) as Panel:undefined;
@@ -325,7 +326,8 @@ function Workspace(){
   }}/>}
   {page==='arcade'&&!start&&<MemoryArcade onOpenExercise={id=>{saveExerciseState({id,startedAt:Date.now(),fresh:true,open:true});go('network');}} onBackToBuilder={()=>go('network')}/>}
   {page==='optics'&&!start&&<OpticsGuide onBack={()=>go('network')} onLab={id=>{saveExerciseState({id,startedAt:Date.now(),fresh:true,open:true});go('network');}}/>}
-  {page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams'&&page!=='arcade'&&page!=='optics'&&<Builder workRequest={!start&&route===workRequest?.view?workRequest:null} onWorkHandled={t=>setWorkRequest(v=>v===t?null:v)} panel={panel} onPanel={showPanel} view={page==='datacenter'?'dc':page==='world'?'world':page==='plans'?'plans':'network'} career={page==='career'} onNavigate={p=>go(p as LabPage)}/>}
+  {page==='visuals'&&!start&&<VisualLab onBack={()=>go('network')} onOpenBootcamp={(trackId,moduleIdx)=>{requestLearnScreen({kind:'bootcamp',trackId,moduleIdx});go('network');}}/>}
+  {page!=='guided'&&page!=='exercises'&&page!=='studio'&&page!=='exams'&&page!=='arcade'&&page!=='optics'&&page!=='visuals'&&<Builder workRequest={!start&&route===workRequest?.view?workRequest:null} onWorkHandled={t=>setWorkRequest(v=>v===t?null:v)} panel={panel} onPanel={showPanel} view={page==='datacenter'?'dc':page==='world'?'world':page==='plans'?'plans':'network'} career={page==='career'} onNavigate={p=>go(p as LabPage)}/>}
  </>;
 }
 initTheme();

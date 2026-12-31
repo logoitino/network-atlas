@@ -32,6 +32,7 @@ export const LEARN_SECTIONS:readonly LearnMenuSection[]=[
  {
   stage:'01 · Start & Guided Path',
   items:[
+   {id:'visuals',label:'Visual Lab — Access/Trunk, NAT, STP, HSRP, ACL',kind:'page',page:'visuals'},
    {id:'bootcamp',label:'Live Bootcamp Bench — CCNA, Arista, Juniper, Aruba',kind:'bootcamp'},
    {id:'path',label:'Learning path (Day one → Expert)',kind:'panel',panel:'path'},
    {id:'career',label:'Career path',kind:'page',page:'career'},

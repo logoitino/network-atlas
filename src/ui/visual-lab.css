@@ -1,0 +1,129 @@
+/* v83 Visual Lab — Interactive Synchronized Topology, Frame Inspector & Vendor Config Studio.
+   Prefix: `.vl-`. Light-look base colours auto-adapt via scripts/darkTheme.mjs;
+   intentionally dark stage & terminal surfaces carry `dark: keep` with >=7:1 contrast in BOTH looks. */
+
+main.vl-page{min-height:calc(100vh - 44px);padding:18px 20px 36px;background:#f4f7f9;color:#14232b;display:flex;flex-direction:column;gap:14px;max-width:1280px;margin:0 auto;box-sizing:border-box}
+.vl-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.vl-head h1{margin:0 0 4px;font-size:21px;font-weight:700;letter-spacing:-.015em;color:#12242d}
+.vl-head p{margin:0;font-size:13px;color:#415660;max-width:68ch;line-height:1.45}
+.vl-head-acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+
+main.vl-page .vl-btn{min-height:32px;padding:5px 12px;border-radius:9px;border:1px solid #c0cfd6;background:#fff;color:#14232b;font-size:12.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+main.vl-page .vl-btn:hover{background:#eaf1f4;color:#0f1f26;border-color:#9bb0ba}
+main.vl-page .vl-btn.primary{background:#0b6b4c;border-color:#0b6b4c;color:#fff}
+main.vl-page .vl-btn.primary:hover{background:#08553c;border-color:#08553c;color:#fff}
+
+.vl-topic-strip{display:flex;flex-wrap:wrap;gap:7px}
+main.vl-page .vl-topic-pill{min-height:34px;padding:6px 12px;border-radius:10px;border:1px solid #cad7dd;background:#fff;color:#1e323c;font-size:12.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:7px}
+main.vl-page .vl-topic-pill:hover{background:#edf4f7;color:#11222b;border-color:#9db2bc}
+main.vl-page .vl-topic-pill[aria-pressed="true"]{background:#0d4f7c;border-color:#0d4f7c;color:#fff}
+.vl-cat-badge{font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:999px;background:#e6f0f5;color:#1d4558}
+main.vl-page .vl-topic-pill[aria-pressed="true"] .vl-cat-badge{background:#1c6ca1;color:#fff /* dark: keep */}
+
+.vl-shell{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start}
+@media (min-width:1120px){
+ .vl-shell{grid-template-columns:minmax(0,1.52fr) minmax(370px,.98fr)}
+ .vl-cfg-win{position:sticky;top:54px}
+}
+
+/* Primary interactive visual canvas — sleek high-contrast midnight stage matching Video 1.mp4 in BOTH light & dark modes */
+.vl-stage-card{background:#0f1722;border:1px solid #243347;border-radius:16px;padding:16px 18px 18px;color:#e8f1f8;box-shadow:0 10px 28px rgba(10,18,28,.16);display:flex;flex-direction:column;gap:12px /* dark: keep */}
+
+.vl-stage-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.vl-title-block h2{margin:0;font-size:19px;font-weight:700;color:#f3f8fc;letter-spacing:-.01em /* dark: keep */}
+.vl-title-block p{margin:2px 0 0;font-size:12px;color:#9eb5c9 /* dark: keep */}
+
+.vl-mode-bar{display:flex;flex-wrap:wrap;gap:6px}
+main.vl-page .vl-mode-btn{min-height:32px;padding:5px 14px;border-radius:999px;border:1px solid #354b63;background:#172334;color:#d6e5f3;font-size:12px;font-weight:700;letter-spacing:.03em;cursor:pointer /* dark: keep */}
+main.vl-page .vl-mode-btn:hover{background:#213248;color:#fff;border-color:#537394 /* dark: keep */}
+main.vl-page .vl-mode-btn[aria-pressed="true"].tone-cyan{background:#0ea5e9;border-color:#38bdf8;color:#06131f /* dark: keep */}
+main.vl-page .vl-mode-btn[aria-pressed="true"].tone-green{background:#10b981;border-color:#34d399;color:#051d15 /* dark: keep */}
+main.vl-page .vl-mode-btn[aria-pressed="true"].tone-amber{background:#f59e0b;border-color:#fbbf24;color:#1f1303 /* dark: keep */}
+main.vl-page .vl-mode-btn[aria-pressed="true"].tone-red{background:#ef4444;border-color:#f87171;color:#fff /* dark: keep */}
+
+.vl-headline-row{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:6px 12px;border-radius:10px;background:#152030;border:1px solid #25364c /* dark: keep */}
+.vl-headline{margin:0;font-size:15.5px;font-weight:700;color:#7dd3fc /* dark: keep */}
+.vl-headline.tone-ok{color:#6ee7b7 /* dark: keep */}
+.vl-headline.tone-warn{color:#fcd34d /* dark: keep */}
+.vl-headline.tone-danger{color:#fca5a5 /* dark: keep */}
+.vl-caption{margin:3px 0 0;font-size:12.5px;line-height:1.45;color:#cbd9e6 /* dark: keep */}
+
+/* SVG animated topology */
+.vl-svg-wrap{position:relative;border-radius:12px;background:#0b111a;border:1px solid #1e2d40;overflow:hidden /* dark: keep */}
+.vl-svg{display:block;width:100%;height:auto;max-height:310px}
+.vl-stage-alert{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);padding:5px 14px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.35) /* dark: keep */}
+.vl-stage-alert.tone-ok{background:#064e3b;border:1px solid #34d399;color:#d1fae5 /* dark: keep */}
+.vl-stage-alert.tone-warn{background:#451a03;border:1px solid #fbbf24;color:#fef3c7 /* dark: keep */}
+.vl-stage-alert.tone-danger{background:#450a0a;border:1px solid #f87171;color:#fee2e2 /* dark: keep */}
+
+/* Live synchronized Ethernet / IP / TCP Frame Inspector */
+.vl-frame-box{padding:11px 14px 13px;border-radius:12px;background:#131d2b;border:1px solid #24364d;display:flex;flex-direction:column;align-items:center;gap:9px /* dark: keep */}
+.vl-frame-kicker{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#93adc4;text-align:center /* dark: keep */}
+.vl-frame-strip{display:flex;flex-wrap:wrap;justify-content:center;align-items:stretch;gap:6px;width:100%}
+.vl-field{min-width:92px;padding:7px 11px;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border:1.5px solid transparent;transition:transform .22s ease,box-shadow .22s ease /* dark: keep */}
+.vl-field strong{font-size:12.5px;font-weight:700;line-height:1.2}
+.vl-field span{font-size:11px;font-weight:600;opacity:.92}
+.vl-field.tone-dst{background:#0c3a52;border-color:#38bdf8;color:#e0f2fe /* dark: keep */}
+.vl-field.tone-src{background:#0b4232;border-color:#34d399;color:#d1fae5 /* dark: keep */}
+.vl-field.tone-tag{background:#f59e0b;border-color:#fde68a;color:#1c1102 /* dark: keep */}
+.vl-field.tone-ip{background:#2e1f5e;border-color:#a78bfa;color:#ede9fe /* dark: keep */}
+.vl-field.tone-type{background:#4b231d;border-color:#fb923c;color:#ffedd5 /* dark: keep */}
+.vl-field.tone-data{background:#3c1d4a;border-color:#e879f9;color:#fae8ff /* dark: keep */}
+.vl-field.tone-nat{background:#065f46;border-color:#6ee7b7;color:#ecfdf5 /* dark: keep */}
+.vl-field.tone-tcp{background:#1e3a8a;border-color:#60a5fa;color:#dbeafe /* dark: keep */}
+.vl-field.tone-err{background:#7f1d1d;border-color:#fca5a5;color:#fee2e2 /* dark: keep */}
+.vl-field.is-emphasis{transform:translateY(-2px);box-shadow:0 0 0 3px rgba(251,191,36,.35)}
+
+.vl-frame-pill{padding:4px 14px;border-radius:999px;font-size:11.5px;font-weight:700;letter-spacing:.04em;border:1px solid transparent /* dark: keep */}
+.vl-frame-pill.tone-cyan{background:#0b2f45;border-color:#38bdf8;color:#bae6fd /* dark: keep */}
+.vl-frame-pill.tone-gold{background:#452c05;border-color:#fbbf24;color:#fef3c7 /* dark: keep */}
+.vl-frame-pill.tone-coral{background:#4a1d11;border-color:#fb923c;color:#ffedd5 /* dark: keep */}
+.vl-frame-pill.tone-green{background:#063d2d;border-color:#34d399;color:#d1fae5 /* dark: keep */}
+.vl-frame-pill.tone-red{background:#4c0f15;border-color:#f87171;color:#fee2e2 /* dark: keep */}
+
+/* Playback & step controls bar */
+.vl-controls{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:2px}
+.vl-ctrl-group{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+main.vl-page .vl-ctrl-btn{min-height:30px;padding:4px 11px;border-radius:8px;border:1px solid #354b63;background:#172436;color:#e2edf7;font-size:12px;font-weight:600;cursor:pointer /* dark: keep */}
+main.vl-page .vl-ctrl-btn:hover{background:#23364f;color:#fff /* dark: keep */}
+main.vl-page .vl-ctrl-btn[aria-pressed="true"]{background:#0ea5e9;border-color:#38bdf8;color:#05131f /* dark: keep */}
+.vl-step-dots{display:flex;align-items:center;gap:5px}
+main.vl-page .vl-dot{min-width:26px;min-height:26px;padding:0 7px;border-radius:999px;border:1px solid #3a5068;background:#162334;color:#c9d9e8;font-size:11.5px;font-weight:700;cursor:pointer /* dark: keep */}
+main.vl-page .vl-dot[aria-current="step"]{background:#38bdf8;border-color:#7dd3fc;color:#06131f /* dark: keep */}
+
+/* Synchronized Vendor Config Terminal Window (SW1.cfg) */
+.vl-cfg-win{border-radius:14px;background:#0c131d;border:1px solid #243448;overflow:hidden;box-shadow:0 8px 24px rgba(10,18,28,.14);color:#dce8f2 /* dark: keep */}
+.vl-cfg-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 14px;background:#141f2e;border-bottom:1px solid #243448 /* dark: keep */}
+.vl-cfg-title{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:#e2eef8;font-family:ui-monospace,SFMono-Regular,Menlo,monospace /* dark: keep */}
+.vl-dots{display:inline-flex;gap:5px}
+.vl-dots i{width:9px;height:9px;border-radius:999px;display:inline-block}
+.vl-dots i:nth-child(1){background:#f87171}
+.vl-dots i:nth-child(2){background:#fbbf24}
+.vl-dots i:nth-child(3){background:#34d399}
+
+.vl-vendor-tabs{display:flex;flex-wrap:wrap;gap:4px}
+main.vl-page .vl-vtab{min-height:26px;padding:3px 9px;border-radius:7px;border:1px solid #334860;background:#182638;color:#c7d8e8;font-size:11.5px;font-weight:600;cursor:pointer /* dark: keep */}
+main.vl-page .vl-vtab:hover{background:#23374f;color:#fff /* dark: keep */}
+main.vl-page .vl-vtab[aria-selected="true"]{background:#10b981;border-color:#34d399;color:#051e15 /* dark: keep */}
+
+.vl-code{margin:0;padding:10px 0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.55;overflow-x:auto;list-style:none}
+.vl-code li{display:flex;gap:12px;padding:2px 14px;border-left:3px solid transparent;white-space:pre}
+.vl-code li .ln{width:20px;text-align:right;color:#748ca3;user-select:none;flex:none /* dark: keep */}
+.vl-code li .tx{color:#d8e6f2 /* dark: keep */}
+.vl-code li.vl-hl-info{background:#12304b;border-left-color:#38bdf8 /* dark: keep */}
+.vl-code li.vl-hl-ok{background:#0c3a2d;border-left-color:#34d399 /* dark: keep */}
+.vl-code li.vl-hl-warn{background:#422c09;border-left-color:#fbbf24 /* dark: keep */}
+.vl-code li.vl-hl-danger{background:#4a131a;border-left-color:#f87171 /* dark: keep */}
+.vl-code li.vl-hl-info .tx,.vl-code li.vl-hl-ok .tx,.vl-code li.vl-hl-warn .tx,.vl-code li.vl-hl-danger .tx{color:#fff;font-weight:600 /* dark: keep */}
+
+.vl-cfg-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 14px;background:#111b29;border-top:1px solid #223246;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:#93c5fd /* dark: keep */}
+.vl-cfg-foot.tone-ok{color:#6ee7b7 /* dark: keep */}
+.vl-cfg-foot.tone-warn{color:#fcd34d /* dark: keep */}
+.vl-cfg-foot.tone-danger{color:#fca5a5 /* dark: keep */}
+
+@media (max-width:640px){
+ main.vl-page{padding:12px 10px 28px}
+ .vl-stage-card{padding:12px 12px 14px}
+ .vl-field{min-width:74px;padding:6px 8px}
+ .vl-field strong{font-size:11.5px}
+}

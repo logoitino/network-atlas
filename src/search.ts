@@ -7,6 +7,7 @@ import {EXERCISES} from './exercises/index.ts';
 import {CCIE_EI_TECHNOLOGIES,type CcieTechItem} from './exercises/ccieTrack.ts';
 import {EXERCISE_SKILLS,SKILLS} from './exercises/skills.ts';
 import {DAY_ONE,LADDER,type LadderItem} from './learn/dayOne.ts';
+import {VISUAL_TOPICS,requestVisualTopic} from './learn/visualLab.ts';
 import {LAB_PRESETS,type LabPreset} from './labs.ts';
 import {PROTOCOL_LAB} from './learn/protocolLab.ts';
 import {TICKETS,type Ticket} from './learn/academy.ts';
@@ -232,7 +233,7 @@ export type GlobalPaletteHandlers={
  openExams:(trackId?:ExamTrackId)=>void;
  openLearnPath:()=>void;
  openCoach:(tab?:'ask'|'ccna',query?:string)=>void;
- goWorkspace:(page:'career'|'exercises'|'guided'|'world'|'plans'|'network'|'datacenter'|'studio'|'exams'|'arcade'|'optics')=>void;
+ goWorkspace:(page:'career'|'exercises'|'guided'|'world'|'plans'|'network'|'datacenter'|'studio'|'exams'|'arcade'|'optics'|'visuals')=>void;
  openProjects:()=>void;
  openStart:()=>void;
 };
@@ -253,6 +254,8 @@ export function globalLearningPaletteItems(H:GlobalPaletteHandlers){
   {id:'ws-start',group:'Go to',label:'Start screen — choose experience level',hint:'Home',run:()=>H.openStart()},
 
   // Learning hubs
+  {id:'ws-visuals',group:'Learn',label:'Visual Lab — Access/Trunk/Native VLAN, NAT, STP, HSRP, ACL',hint:'6 interactive frame & config animations',run:()=>H.goWorkspace('visuals')},
+  ...VISUAL_TOPICS.map(t=>({id:`vl-${t.id}`,group:'Learn',label:`Visual Lab: ${t.title}`,hint:`${t.category} · synced frame & CLI`,run:()=>{requestVisualTopic(t.id);H.goWorkspace('visuals');}})),
   {id:'ws-arcade',group:'Learn',label:'Memory Arcade — mnemonics, Match Blitz & CLI Rosetta games',hint:'16 hooks · 3 recall games',run:()=>H.goWorkspace('arcade')},
   {id:'ws-optics',group:'Learn',label:'Optics & Fiber — modules, cables and speeds',hint:'12 short lessons · which module?',run:()=>H.goWorkspace('optics')},
   {id:'l-path',group:'Learn',label:'Guided lessons & Learning path (Day one → Expert)',hint:'12 Day-one lessons · 8 chapters',run:()=>H.openLearnPath()},

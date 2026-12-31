@@ -2,6 +2,19 @@
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
+## v83 — Visual Lab: Interactive Frame, Topology & Config Studio (Dec 30, 2026)
+
+Ian shared an animated visual explainer (`Video 1.mp4`: "Access vs Trunk vs Native VLAN — where does the VLAN tag go?") showing an animated topology synchronized with a live expanding Ethernet frame strip and a live line-highlighted switch configuration window.
+
+- **Visual Lab (`#visuals`, `Learn ▾ ▸ Visual Lab — Access/Trunk, NAT, STP, HSRP, ACL`, and `⌘K` search):** brings that exact synchronized visual-learning experience interactively to Network Atlas across **6 networking fundamentals**:
+  1. **Access vs Trunk vs Native VLAN** (`ACCESS` | `TRUNK` | `NATIVE` | `MISMATCH!`): watch frames glide untagged on access links, watch the 4-byte **`802.1Q VLAN 10/20/30`** header slide open on the trunk and strip at SW2, watch Native VLAN 99 cross untagged, and trigger **`MISMATCH!`** (`SW1 native 99` vs `SW2 native 1`) to see traffic jump into VLAN 1 (`SW2 puts it in VLAN 1 ✕`).
+  2. **L2 Switching vs L3 Routing (MAC vs IP):** `ARP REQUEST / REPLY` and `ACROSS ROUTER (L3)` showing L2 MAC headers rewriting at `R1` while L3 IPs stay locked end-to-end.
+  3. **NAT / PAT Overload:** `OUTBOUND PAT`, `RETURN TRAFFIC`, and `NO NAT (DROPPED!)` showing private `10.60.10.10:51422` translating to public `198.51.100.2:1024` (and ISP dropping untranslated RFC 1918 replies).
+  4. **Spanning Tree (RSTP) Loop Prevention:** `ROOT ELECTION`, `AMBER BLK PORT`, and `LINK FAILOVER` (`BLK → FWD`).
+  5. **HSRP / VRRP Gateway Redundancy:** `NORMAL (ACTIVE)`, `SW1 FAILS!` (`CORE-SW2` takes over `.1` & virtual MAC), and `PREEMPT RECOVERY`.
+  6. **TCP 3-Way Handshake & Extended ACL:** `SYN → SYN-ACK → ACK` and `GUEST ACL DENY ✕` showing first-match top-down ACL evaluation.
+- **Multi-vendor live config sync:** switch the synchronized config terminal between **Cisco IOS**, **Arista EOS**, **Juniper Junos**, and **HPE Aruba AOS-CX**—every step highlights the exact driving CLI lines for that vendor, with Play/Pause, Prev/Next step, `0.75× / 1× / 1.5×` speed, Copy config, and one-click **"Practice … in Live Bootcamp →"** handoff directly to the matching Bootcamp module.
+
 ## v82 — Dark mode (Dec 30, 2026)
 
 James Reid in #network-atlas-feedback: "Dark mode would also be a nice feature." Ian: yes.
