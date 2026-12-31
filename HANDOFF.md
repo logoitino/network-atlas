@@ -384,6 +384,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
+| Metamate (day-14 cabling-rack-power) | 2026-12-31 01:05 MT | `src/panels.ts`, `src/specs/*`, `src/references.ts`, `tests/device-quality-day14.*` | Day-14 device-quality: cabling-rack-power (17 devices) |
 
 ## Where to continue
 

@@ -978,7 +978,9 @@ function patchSpec2(m:string|undefined):PanelSpec|undefined{
   }
   case 'cat6-48-utp':{
    const jacks:Jack[]=Array.from({length:48},(_,i):Jack=>{const row=Math.floor(i/24),c=i%24;return {x:-134+c*10.6+Math.floor(c/6)*5,y:row?6:-16,w:8.4,h:8,type:'rj45',conn:'RJ45',label:`Port ${String(i+1).padStart(2,'0')} · Cat6 U/UTP keystone (T568B)`,legend:String(i+1)};});
-   return rack({u:2,body:'#25292d',bezel:'#454b51',ink:'#e9eef0',brand:'Keystone',model:'48-port Cat6 patch panel',view:'Front',jacks,extras:[{kind:'text',x:-152,y:-4,w:14,h:6,text:'CAT6'}],fans:0,note:PATCH_SPEC['cat6-48-utp'].note});
+   const rearExtras:Extra[]=Array.from({length:8},(_,k):Extra=>({kind:'module',x:-140+(k%4)*72,y:k<4?-12:10,w:64,h:20,fill:'#e8e6df',text:'',label:`110-style punch-down block, ports ${k*6+1}–${k*6+6} (T568A/B colour code)`}));
+   return rack({u:2,body:'#25292d',bezel:'#454b51',ink:'#e9eef0',brand:'Keystone',model:'48-port Cat6 patch panel',view:'Front',jacks,extras:[{kind:'text',x:-152,y:-4,w:14,h:6,text:'CAT6'}],fans:0,note:PATCH_SPEC['cat6-48-utp'].note,
+    rearFull:true,rearJacks:[],rearExtras:[...rearExtras,{kind:'module',x:-150,y:34,w:300,h:3,fill:'#9aa3a9',text:'',label:'rear cable-support bar'}],rearNote:'Rear: 110-style IDC punch-down blocks (T568A/B colour-coded) and a cable-support bar.'});
   }
   case 'fhd-1u-4cas':{
    const jacks:Jack[]=[],extras:Extra[]=[];
@@ -1026,7 +1028,7 @@ function patchSpec2(m:string|undefined):PanelSpec|undefined{
   }
   case 'cat6-24-fixed':{
    const jacks:Jack[]=Array.from({length:24},(_,i):Jack=>({x:-134+i*10.6+Math.floor(i/6)*5,y:-2,w:8.4,h:8,type:'rj45',conn:'RJ45',label:`Port ${String(i+1).padStart(2,'0')} · Cat6 fixed (110 IDC rear, T568B)`,legend:String(i+1)}));
-   const extras:Extra[]=[{kind:'text',x:-150,y:-14,w:30,h:6,text:'CAT6'},{kind:'module',x:-134,y:-14,w:270,h:6,fill:'#f2f2ee',text:'',label:'write-on port label strip'}];
+   const extras:Extra[]=[{kind:'text',x:-150,y:-14,w:30,h:6,text:'CAT6'},{kind:'module',x:-134,y:-20.5,w:270,h:4,fill:'#f2f2ee',text:'',label:'write-on port label strip'}];
    const rearExtras:Extra[]=Array.from({length:4},(_,k):Extra=>({kind:'module',x:-140+k*72,y:-12,w:64,h:22,fill:'#e8e6df',text:'',label:`110-style punch-down block, ports ${k*6+1}–${k*6+6} (T568A/B colour code)`}));
    return rack({u:1,body:'#24282c',bezel:'#454b51',ink:'#e9eef0',brand:'Generic',model:'24-port Cat6 fixed punch-down panel',view:'Front',jacks,extras,fans:0,note:PATCH_SPEC['cat6-24-fixed'].note,rearFull:true,rearJacks:[],rearExtras:[...rearExtras,{kind:'module',x:-150,y:14,w:300,h:3,fill:'#9aa3a9',text:'',label:'rear cable-support bar'}],rearNote:'Rear: 110-style IDC punch-down blocks (T568A/B colour-coded) and a cable-support bar.'});
   }
