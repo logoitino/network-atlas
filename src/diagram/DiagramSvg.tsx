@@ -1,5 +1,6 @@
 /* v39 Diagram view: the logical diagram itself — pure SVG (presentation attributes only, white background), drawn from the
    render model and the placed positions. Used live (DiagramView, with its camera) and for SVG / PNG / design-package export. */
+import {readableInk} from '../ui/readableInk.ts';
 import {Fragment,type ReactNode} from 'react';
 import {DiagramSymbolDefs,SYMBOL_BOX,SYMBOL_NAMES} from './symbols.tsx';
 import {hostPart,vlanColor,type RModel,type RLink,type REnd,type RDevice} from './model.ts';
@@ -25,7 +26,7 @@ export function pillText(e:REnd,l:RLink,layers:DiagramLayers):{text:string;color
   else if(mode==='trunk')parts.push('trunk');}
  if(layers.ips!=='off'&&e.ip)parts.push(layers.ips==='full'?`${e.ip}${e.prefix!==undefined?'/'+e.prefix:''}`:hostPart(e.ip,e.prefix));
  const v=e.mode==='access'||l.type==='access'?(e.accessVlan??l.vlan):undefined;
- return {text:parts.join(' · '),...(v!==undefined&&layers.vlans?{color:vlanColor(v)}:{})};
+ return {text:parts.join(' · '),...(v!==undefined&&layers.vlans?{color:readableInk(vlanColor(v))}:{})};
 }
 function compact(v:number[]):string{const s=[...new Set(v)].sort((a,b)=>a-b),out:string[]=[];for(let i=0;i<s.length;i++){let j=i;while(j+1<s.length&&s[j+1]===s[j]+1)j++;out.push(j>i+1?`${s[i]}-${s[j]}`:j===i+1?`${s[i]},${s[j]}`:`${s[i]}`);i=j;}return out.join(',');}
 /** Distance from a symbol's centre to its outline along a direction. */
@@ -55,7 +56,7 @@ export function subLines(d:RDevice,layers:DiagramLayers,name:(id:string)=>string
  if(d.range)return [{t:d.range,fill:'#5b6b73',w:400}];
  if(!layers.hosts||!d.host||!detail)return [];const h=d.host,a=h.ip?`${h.ip}${h.prefix!==undefined?'/'+h.prefix:''}`:'no address',out=[{t:`${h.mode==='dhcp'?'DHCP ':''}${a}`,fill:h.ip?'#1d4f63':RED,w:600}];
  if(h.gateway)out.push({t:`gw ${h.gateway}`,fill:'#1d4f63',w:400});
- if(h.vlan!==undefined&&layers.vlans)out.push({t:`VLAN ${h.vlan}${h.via?` · ${name(h.via.device)} ${h.via.portName}`:''}`,fill:vlanColor(h.vlan),w:700});
+ if(h.vlan!==undefined&&layers.vlans)out.push({t:`VLAN ${h.vlan}${h.via?` · ${name(h.via.device)} ${h.via.portName}`:''}`,fill:readableInk(vlanColor(h.vlan)),w:700});
  return out;
 }
 type Rect={x:number;y:number;w:number;h:number};

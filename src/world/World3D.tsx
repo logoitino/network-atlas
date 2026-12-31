@@ -8,6 +8,7 @@
    Camera: the shared CameraRig (orbit about the press point, dolly to the cursor, eased glides, reduced motion snaps).
    LOD: interiors are built lazily and drawn only for the 4 most-revealed sites, each as a handful of instanced meshes.
    1 three.js unit = 1 metre (site units / 10). */
+import {onTheme} from '../ui/theme.ts';
 import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
 import {avenueTrees,bounce,detailItems,falloff,glazing,mechanicalUnit,roomPlane} from './worldGraphics.ts';
@@ -21,7 +22,7 @@ import {deviceModelLabel} from '../references.ts';
 const mgmtAddress=(d:{net?:{ifaces?:Record<string,unknown>;svis?:Record<string,unknown>}}):string|undefined=>[...Object.values(d.net?.svis??{}),...Object.values(d.net?.ifaces??{})].map(x=>(x as {ip?:string}).ip).find(v=>typeof v==='string'&&/^\d+\.\d+\.\d+\.\d+$/.test(v));
 import {CameraRig,framingDistance,type CameraPose} from '../motion/camera.ts';
 import {reducedMotion} from '../motion/index.ts';
-import {arcApex,fitBoxDistance,LIGHTING,LIGHT_MODES,crossings,facadeTextures,hash01,pulsePhases,saveLight,savedLight,streetlights,surfaceTexture,type Facade,type LightMode} from './cityArt.ts';
+import {arcApex,fitBoxDistance,LIGHTING,LIGHT_MODES,crossings,facadeTextures,hash01,pulsePhases,chosenLight,saveLight,savedLight,streetlights,surfaceTexture,type Facade,type LightMode} from './cityArt.ts';
 import {withViewTransition} from '../motion/viewTransition.ts';
 import {registerTourHost,type TourResult} from './tour.ts';
 import {placeExterior} from '../places/exterior.ts';
@@ -476,6 +477,7 @@ export default function World3D(p:WorldViewProps&{showUnassigned?:boolean;onEdit
   const setTags=(on:boolean)=>{tagsOn=on;try{localStorage.setItem('atlas.world.wanTags',on?'1':'0');}catch{/* private */}applyTags();setTagsUi(on);};
   api.current={setTags,setLight,setPulses,flyTo,focusDevice:id=>{void tourHost.focusDevice(id);},setFloor,setSel:(id?:string)=>{selId=id;setSel(id);needs=true;},open,zoomOut,fitAll:()=>fitAll()};
   build();applyLight(light);applyTags();
+  const unlook=onTheme(()=>{if(chosenLight())return;const m=savedLight();applyLight(m);setLightUi(m);needs=true;});
   // returning from the Builder ("Back to city"): start inside that building and pull back out to where the user was
   const back=worldReturn.get();worldReturnActive=Boolean(back&&metas.has(back.siteId));
   if(back&&metas.has(back.siteId)){rig.setPose(back.inside);worldReturn.set(undefined);selId=back.siteId;setSel(back.siteId);
@@ -673,7 +675,7 @@ void 0;
      place(lab,(v.x+1)/2*r.width,(1-v.y)/2*r.height,'bottom',PLATE,pin,[],true);lab.classList.toggle('sel',id===selId);lab.classList.toggle('hl',m.hl>.5);}
     if(outsideEl){v.copy(outsidePos).project(cam);if(!onScreen())outsideEl.style.display='none';else place(outsideEl,(v.x+1)/2*r.width,(1-v.y)/2*r.height,'bottom',PLATE);}
     // device tags + room names of the focused building (tags first: they name the gear; rooms step aside or fade)
-    for(const [id,m] of metas){const it=m.interior;if(!it)continue;const a=id===focus&&it.group.visible?layerMix(m.reveal).labels:0;
+    for(const [id,m] of metas){const it=m.interior;if(!it)continue;const a=id===focus&&it.group.visible?Math.min(1,layerMix(m.reveal).labels*3):0; /* the camera can settle at a third of the reveal: the names must be fully readable there */
      for(const q of it.pins){if(a<.02||q.place.floor!==it.floor){q.el.style.display='none';continue;}tmp.copy(q.p);tmp.y+=it.group.position.y;tmp.project(cam);if(tmp.z>=1||Math.abs(tmp.x)>1.02||Math.abs(tmp.y)>1.02){q.el.style.display='none';continue;}
       const sx=(tmp.x+1)/2*r.width,sy=(1-tmp.y)/2*r.height,star=q.place.id===hoverDev||tourDevs.has(q.place.id);
       if(place(q.el,sx,sy,'bottom',[[0,0],[0,-20],[0,20]],star)){q.el.style.opacity=a.toFixed(2);q.el.classList.toggle('w3d-tour',tourDevs.has(q.place.id));q.el.classList.toggle('hov',q.place.id===hoverDev);}}
@@ -697,7 +699,7 @@ void 0;
    if(now-fpsT>1000){window.__world3d={fps:Math.round(frames*1000/(now-fpsT)),drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};frames=0;fpsT=now;}};
   raf=requestAnimationFrame(loop);
   rebuild.current=()=>{build();applyLight(light);applyTags();selArc=-1;setSelWan(null);discCache=discs();needs=true;};fit.current=()=>{fitAll();needs=true;};
-  return ()=>{offHl();devSil.geometry.dispose();devSilMat.dispose();offTour();clearTour();cancelAnimationFrame(raf);ro.disconnect();rig.dispose();timers.forEach(x=>clearTimeout(x));window.removeEventListener('pointermove',onWinMove);window.removeEventListener('pointerup',onWinUp);wanEls.forEach(w=>w.el.remove());outsideEl?.remove();
+  return ()=>{unlook();offHl();devSil.geometry.dispose();devSilMat.dispose();offTour();clearTour();cancelAnimationFrame(raf);ro.disconnect();rig.dispose();timers.forEach(x=>clearTimeout(x));window.removeEventListener('pointermove',onWinMove);window.removeEventListener('pointerup',onWinUp);wanEls.forEach(w=>w.el.remove());outsideEl?.remove();
    labelsRef.current?.removeEventListener('wheel',fwdWheel);cv.removeEventListener('pointerdown',onDown);cv.removeEventListener('pointerup',onUp);cv.removeEventListener('pointermove',onMove);cv.removeEventListener('pointerleave',onLeave);cv.removeEventListener('dblclick',onDbl);cv.removeEventListener('keydown',onKey);
    for(const m of metas.values()){m.interior?.rooms.forEach(r=>r.el.remove());m.interior?.pins.forEach(r=>r.el.remove());}
    buildGen++;while(buildDisposables.length)buildDisposables.pop()!.dispose();

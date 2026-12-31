@@ -20,7 +20,7 @@
 .cd-tab [role=tab] i{flex:none;width:7px;height:7px;border-radius:50%;background:#8a99a1}.cd-tab [role=tab] i.up{background:#12915f}
 .cd-tab.preview [role=tab]{font-style:italic;font-weight:500}
 .cd-tab.on{background:#e3f4ec;border-color:#5fb891}.cd-tab.on [role=tab]{color:#0b5f45!important}
-.cd-tab .cd-x{width:28px;min-width:28px;height:28px;min-height:28px;padding:0;color:#5b6d76!important;font-size:15px}.cd-tab .cd-x:hover{color:#b3261e!important}
+.cd-tab .cd-x{width:28px;min-width:28px;height:28px;min-height:28px;padding:0;color:#4f626b!important;font-size:15px}.cd-tab .cd-x:hover{color:#b3261e!important}
 .cd-add{position:relative;flex:none;display:grid;place-items:center;width:28px;height:28px;border:1px dashed #b4c4cb;border-radius:7px;color:#33454d;font:600 15px system-ui}
 .cd-add:hover,.cd-add:focus-within{border-style:solid;border-color:#0b7a5a;color:#0b5f45}.cd-add:focus-within{outline:2px solid #0b7a5a;outline-offset:1px}
 .cd-add select{position:absolute;inset:0;width:100%;height:100%;min-height:0!important;opacity:0;cursor:pointer}
@@ -71,7 +71,7 @@ main.builder .cli-clone-pop-head button{min-height:20px;width:20px;height:20px;p
 .cli-clone-pop p{margin:0 0 4px}.cli-clone-pop .cli-cw.warn{color:#8a4300;font-weight:600}.cli-clone-pop .cli-cw.info{color:#1d5fa8}
 .cli-clone-pop ul{margin:3px 0 0;padding-left:16px}.cli-clone-pop li{margin-bottom:2px}.cli-clone-pop code{font:600 11px ui-monospace,Menlo,monospace;background:#eef3f6;padding:0 4px;border-radius:3px}
 .cli-cw-why{color:#4a5f69}
-.bottom-dock .in-dock .cli-paste-area textarea::placeholder{color:#5b6d76}
+.bottom-dock .in-dock .cli-paste-area textarea::placeholder{color:#4f626b}
 .bottom-dock .in-dock .cli-paste-area .lg-actions{display:flex;gap:4px;margin:0;max-width:none;align-items:center;height:40px}
 .bottom-dock .in-dock .cli-paste-area .lg-actions button{min-height:28px;height:28px;padding:0 10px;font-size:11.5px}.bottom-dock .in-dock .cli-paste-area .lg-actions .primary{order:-1}
 .bottom-dock .in-dock .cli-paste-area .lg-actions .fine{display:none} /* the placeholder shows how; the height goes to the terminal */
@@ -83,13 +83,13 @@ main.builder .cli-clone-pop-head button{min-height:20px;width:20px;height:20px;p
 .cd-foot .live-cli-form{flex:1 0 min(420px,100%);display:flex;flex-wrap:nowrap;align-items:center;gap:6px;min-width:0;position:relative}
 .cd-foot .live-cli-form label{flex:none;color:#0b5f45;font:600 12px ui-monospace,monospace;white-space:nowrap;margin:0}
 .cd-foot .live-cli-form input{width:100%;min-width:0;min-height:28px;padding:3px 8px;background:#f6f9fa;color:#14232b;border:1px solid #b6c4cb;border-radius:6px;font:12px ui-monospace,monospace}
-.cd-foot .live-cli-form input::placeholder{color:#5b6d76}
+.cd-foot .live-cli-form input::placeholder{color:#4f626b}
 .cd-foot .live-cli-form>button{flex:none;min-height:28px;border-radius:7px;padding:0 10px;font-size:12px}
 .cd-foot .cli-next{flex:0 1 auto;min-width:0;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:0}.cd-foot .cli-next button{flex:none;min-height:28px}
 .host-cli>.term{flex:1;min-height:0;display:flex;flex-direction:column;gap:4px;height:auto!important;padding:0!important;border:0;background:none}
 .host-cli .term-row{flex:0 0 auto;border:0;padding:0}
 .host-cli .term-row label{color:#0b5f45!important}
-.host-cli .term-row input{background:#f6f9fa;color:#14232b;border-color:#b6c4cb}.host-cli .term-row input::placeholder{color:#5b6d76}
+.host-cli .term-row input{background:#f6f9fa;color:#14232b;border-color:#b6c4cb}.host-cli .term-row input::placeholder{color:#4f626b}
 @media (max-width:860px){.bottom-dock .cd-bar .cli-crumbs{display:none}.cd-bar{overflow-x:auto;scrollbar-width:none}.cd-foot .cli-next{display:none}}
 .bottom-dock .bd-win{align-items:center;align-self:center}
 .bottom-dock .bd-win :is(.bd-btn,.bd-close){width:28px;height:28px;min-width:28px!important;min-height:28px!important;padding:0;border-radius:7px;font-size:15px;line-height:1}
@@ -131,7 +131,7 @@ main.builder .scene.full-canvas > .live-guide.at-bl.past-rail{left:calc(var(--at
  main.builder .dock-inspector:is(.is-cli,.is-sheet) .inspector-bar{position:sticky;top:79px;z-index:7;background:#fff;border-bottom-color:#dfe7ea;flex-wrap:nowrap!important;overflow-x:auto!important;scrollbar-width:none;padding-right:0}
  main.builder .dock-inspector:is(.is-cli,.is-sheet) .inspector-bar>.inspector-close{position:sticky;right:8px;margin-left:auto;flex:0 0 auto;box-shadow:-10px 0 10px 4px #fff,9px 0 0 4px #fff}
  main.builder .dock-inspector:is(.is-cli,.is-sheet) .insp-why{border-bottom-color:#dfe7ea}
- main.builder .dock-inspector:is(.is-cli,.is-sheet) .inspector-bar .insp-sec{color:#22353d;opacity:1}
+ main.builder .dock-inspector:is(.is-cli,.is-sheet) .inspector-bar .insp-sec,main.builder .dock-inspector:is(.is-cli,.is-sheet) .inspector-bar .insp-sec:hover{color:#22353d!important;opacity:1}
  main.builder .dock-inspector:is(.is-cli,.is-sheet) .insp-why .why-more{color:#3b5560}
 }
 /* a phone's tool rail lies across the top of the map: the welcome-back card starts below it, so its title and × are in reach */

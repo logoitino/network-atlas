@@ -22,3 +22,5 @@
 .sim-panel .sim-edit-filters[aria-expanded=true]{background:#eef4ff;border-color:#9db8ef}
 /* batch 2b: Capture protocol hellos (secondary action beside Show all / Show none; inline in the empty state) */
 .sim-panel .link-btn{border:0;background:none;padding:0;font:inherit;color:#1d4ed8;text-decoration:underline;cursor:pointer}
+/* the pop-up lives in the bottom panel, which sits under the top bar: on a phone its title, tabs and × were hidden behind the bar */
+main.builder .bottom-dock:has(.pdu-detail){z-index:260!important}main.builder .sim-panel:has(.pdu-detail){z-index:auto}

@@ -1,3 +1,4 @@
+import {readableInk} from './readableInk.ts';
 import {gestureActive} from '../motion/mapCamera';
 import {useEffect,useRef,useState} from 'react';
 import type {SimEvent} from '../net/types';
@@ -80,7 +81,7 @@ export function SimPanel({events,names,roleOf,onHellos,cursor,setCursor,playing,
    <table className="sim-events"><thead><tr><th>Time (ms)</th><th>Last device</th><th>At device</th><th>Type</th><th>Info</th><th/></tr></thead>
     <tbody>{shown.map(e=>{const idx=events.indexOf(e);return <tr key={e.seq} aria-current={idx===cursor} className={`${idx<=cursor?'seen':''} act-${e.action}`} onClick={()=>{setPlaying(false);setCursor(idx);}}>
      <td>{e.time.toFixed(2)}</td><td>{e.lastDevice?names(e.lastDevice):e.action==='send'?'—':names(eventPrev(events,idx))}</td><td>{names(e.device)}</td>
-     <td><span className="pdu-chip" style={{background:PDU_COLOR[e.kind]}}>{e.kind}</span>{e.action==='drop'&&<span className="drop-x" title={e.reason}>✕</span>}</td>
+     <td><span className="pdu-chip" style={{background:readableInk(PDU_COLOR[e.kind]??'#5b6b73')}}>{e.kind}</span>{e.action==='drop'&&<span className="drop-x" title={e.reason}>✕</span>}</td>
      <td className="sim-info" title={e.summary}>{e.summary}{e.action==='drop'&&e.reason?` — ${e.reason}`:''}</td>
      <td><button onClick={ev=>{ev.stopPropagation();setDetail(e);}} aria-label={`Details for event ${e.seq}`}>i</button></td></tr>;})}</tbody></table>}
   </div>
@@ -107,7 +108,7 @@ export function PduDetail({e,events,names,roleOf,onClose}:{e:SimEvent;events?:Si
    <header><strong>PDU information at device: {names(e.device)}</strong><button onClick={onClose} aria-label="Close PDU information">×</button></header>
    <div className="pd-tabs pdu-tabs" role="tablist" aria-label="PDU information views" onKeyDown={ev=>{if(ev.key!=='ArrowRight'&&ev.key!=='ArrowLeft')return;ev.preventDefault();const k=tabs.findIndex(([t])=>t===tab),n=tabs[(k+(ev.key==='ArrowRight'?1:tabs.length-1))%tabs.length][0];setTab(n);(ev.currentTarget.querySelectorAll<HTMLElement>('[role=tab]')[tabs.findIndex(([t])=>t===n)])?.focus();}}>
     {tabs.map(([t,l])=><button key={t} role="tab" aria-selected={tab===t} tabIndex={tab===t?0:-1} onClick={()=>setTab(t)}>{l}</button>)}</div>
-   <p className="pdu-sum"><span className="pdu-chip" style={{background:PDU_COLOR[e.kind]}}>{e.kind}</span> {e.summary}</p>
+   <p className="pdu-sum"><span className="pdu-chip" style={{background:readableInk(PDU_COLOR[e.kind]??'#5b6b73')}}>{e.kind}</span> {e.summary}</p>
    {tab==='osi'?<div className="osi">
     <div><h4>In layers</h4><ol>{[7,6,5,4,3,2,1].map(n=><li key={n} className={inL.has(n)?'on':''}><b>Layer {n}</b>{(inL.get(n)??[]).map((t,i)=><span key={i}>{t}</span>)}</li>)}</ol></div>
     <div><h4>Out layers</h4><ol>{[7,6,5,4,3,2,1].map(n=><li key={n} className={outL.has(n)?'on':''}><b>Layer {n}</b>{(outL.get(n)??[]).map((t,i)=><span key={i}>{t}</span>)}</li>)}</ol></div>

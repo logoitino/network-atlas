@@ -10,7 +10,8 @@
  --spring:linear(0,.096 4.3%,.36 9.6%,.69 16.4%,.92 23.4%,1.04 30.6%,1.075 37.4%,1.06 45%,1.02 55%,.995 68%,1);--dur-spring:320ms;
  --spring-gentle:linear(0,.06 4%,.24 10%,.5 18%,.75 27%,.92 36%,1.01 46%,1.03 56%,1.01 70%,1);--dur-gentle:520ms;
  /* material */
- --mat-bg:rgba(255,255,255,.78);--mat-bg-strong:rgba(255,255,255,.9);--mat-blur:saturate(180%) blur(20px);--mat-border:rgba(15,30,38,.08);
+ /* pop-ups carry text: nearly opaque, so the map or a dimmed page behind them never mixes with the words (2026-12-29: were .78 and .9) */
+ --mat-bg:rgba(255,255,255,.95);--mat-bg-strong:rgba(255,255,255,.985);--mat-blur:saturate(180%) blur(20px);--mat-border:rgba(15,30,38,.08);
  --mat-shadow:0 1px 1px rgba(15,30,38,.04),0 8px 28px rgba(15,30,38,.12);
 }
 
@@ -28,6 +29,8 @@ main.builder.calm .insp-why:not(.all) .why-chips>.why-chip:nth-child(n+2):not([o
 main.builder .insp-why:not(:has(.why-chip:nth-child(2))) .why-more{display:none}
 main.builder .dock-inspector .inspector-bar .insp-sec{background:transparent!important;border-color:transparent!important;opacity:.85}
 main.builder .dock-inspector .inspector-bar .insp-sec:hover{opacity:1;background:rgba(255,255,255,.08)!important}
+main.builder .dock-inspector .inspector-bar :is(.insp-sec,.inspector-close):hover{color:#e3eef1!important}
+main.builder .dock-inspector .inspector-bar .insp-sec[aria-pressed=true]{color:#a2eed3!important}
 main.builder .insp-why .why-more{min-height:var(--atlas-btn-xs,24px);padding:0 var(--sp-2);border:0;background:transparent;color:#a9c0c7;font-size:var(--t-meta);cursor:pointer}
 main.builder:not(.calm) .insp-why .why-more{display:none}
 
@@ -70,7 +73,7 @@ main.builder .empty-state .es-action,main.studio .empty-state .es-action{margin-
 
 /* ---- 10. contrast fixes (real ≥ 4.5:1) ---- */
 main.builder .hud-status.stale{color:#33454d}
-main.studio .st-src{color:#5b6b73}
+main.studio .st-src{color:#4f626b}
 main.builder .empty-workbench-html :is(p,.ew-fine,.ew-touch){color:#3d4f57}
 
 /* ---- calm toggle chip in View menu is a menu item; nothing else here ---- */
@@ -89,7 +92,7 @@ main.builder .mission-host :is(.msn-actions,.msn-foot,.msn-check) button{min-hei
 main.builder .mission-host :is(.msn-actions,.msn-foot) button.primary{background:var(--atlas-primary)!important;border-color:var(--atlas-primary)!important;color:#fff!important}
 main.builder .mission-host .msn-x{width:28px;height:28px;border-radius:7px;display:grid;place-items:center}
 main.builder .mission-host .msn-x:hover{background:var(--atlas-ghost-hover)}
-main.builder .mission-host .msn-vendor{display:flex;align-items:center;gap:var(--sp-1);flex-wrap:wrap;flex:0 0 auto;padding:var(--sp-3) var(--sp-4) 0;font-size:var(--t-meta);color:#5b6b73}
+main.builder .mission-host .msn-vendor{display:flex;align-items:center;gap:var(--sp-1);flex-wrap:wrap;flex:0 0 auto;padding:var(--sp-3) var(--sp-4) 0;font-size:var(--t-meta);color:#4f626b}
 main.builder .mission-host .msn-vendor button{min-height:var(--atlas-btn-xs,24px);padding:0 var(--sp-2);border-radius:999px;border:1px solid #d6dfe4;background:#fff;color:#33454d;font-size:var(--t-meta)}
 main.builder .mission-host .msn-vendor button[aria-pressed=true]{background:#0b7a5a;border-color:#0b7a5a;color:#fff}
 /* type scale: the remaining off-scale sizes (10 / 10.5 / 11.5 / 14) snap to 11 / 12 / 15 */
@@ -99,7 +102,7 @@ main.builder :is(.port-card .pc-title strong,.map-card-head strong){font-size:va
 .cmd-palette li[role=option] span{font-size:var(--t-dense)}.cmd-palette li[role=option] small,.cmd-palette .cp-group,.cmd-palette footer{font-size:var(--t-meta)!important}
 main.studio .st-head h2{font-size:var(--t-title)}main.studio :is(small,.st-num,.field-help,.field-unit){font-size:var(--t-meta)}
 main.builder .viewcube-face{font-size:var(--t-meta)!important}
-.cmd-palette .cp-group,.cmd-palette li[role=option] small,.cmd-palette footer{color:#5b6b73!important}
+.cmd-palette .cp-group,.cmd-palette li[role=option] small,.cmd-palette footer{color:#4f626b!important}
 .menu-list.sub{animation:none!important}
 /* v46 QA P1-3: Mission Guide controls inherited the dark-theme button text (#eff9fa) on its white card — readable, one primary */
 main.builder .mission-host .msn{color:#14232b}

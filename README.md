@@ -2,6 +2,37 @@
 
 Offline TypeScript / React / Three.js networking practice. The Network Builder and Data Center share a locally saved lab; the separate Guided Exercises still teach uplink and VLAN fault repair. No real device, vendor OS, or production network is contacted.
 
+## v83 — Visual Lab: Interactive Frame, Topology & Config Studio (Dec 30, 2026)
+
+Ian shared an animated visual explainer (`Video 1.mp4`: "Access vs Trunk vs Native VLAN — where does the VLAN tag go?") showing an animated topology synchronized with a live expanding Ethernet frame strip and a live line-highlighted switch configuration window.
+
+- **Visual Lab (`#visuals`, `Learn ▾ ▸ Visual Lab — Access/Trunk, NAT, STP, HSRP, ACL`, and `⌘K` search):** brings that exact synchronized visual-learning experience interactively to Network Atlas across **6 networking fundamentals**:
+  1. **Access vs Trunk vs Native VLAN** (`ACCESS` | `TRUNK` | `NATIVE` | `MISMATCH!`): watch frames glide untagged on access links, watch the 4-byte **`802.1Q VLAN 10/20/30`** header slide open on the trunk and strip at SW2, watch Native VLAN 99 cross untagged, and trigger **`MISMATCH!`** (`SW1 native 99` vs `SW2 native 1`) to see traffic jump into VLAN 1 (`SW2 puts it in VLAN 1 ✕`).
+  2. **L2 Switching vs L3 Routing (MAC vs IP):** `ARP REQUEST / REPLY` and `ACROSS ROUTER (L3)` showing L2 MAC headers rewriting at `R1` while L3 IPs stay locked end-to-end.
+  3. **NAT / PAT Overload:** `OUTBOUND PAT`, `RETURN TRAFFIC`, and `NO NAT (DROPPED!)` showing private `10.60.10.10:51422` translating to public `198.51.100.2:1024` (and ISP dropping untranslated RFC 1918 replies).
+  4. **Spanning Tree (RSTP) Loop Prevention:** `ROOT ELECTION`, `AMBER BLK PORT`, and `LINK FAILOVER` (`BLK → FWD`).
+  5. **HSRP / VRRP Gateway Redundancy:** `NORMAL (ACTIVE)`, `SW1 FAILS!` (`CORE-SW2` takes over `.1` & virtual MAC), and `PREEMPT RECOVERY`.
+  6. **TCP 3-Way Handshake & Extended ACL:** `SYN → SYN-ACK → ACK` and `GUEST ACL DENY ✕` showing first-match top-down ACL evaluation.
+- **Multi-vendor live config sync:** switch the synchronized config terminal between **Cisco IOS**, **Arista EOS**, **Juniper Junos**, and **HPE Aruba AOS-CX**—every step highlights the exact driving CLI lines for that vendor, with Play/Pause, Prev/Next step, `0.75× / 1× / 1.5×` speed, Copy config, and one-click **"Practice … in Live Bootcamp →"** handoff directly to the matching Bootcamp module.
+
+## v82 — Dark mode (Dec 30, 2026)
+
+James Reid in #network-atlas-feedback: "Dark mode would also be a nice feature." Ian: yes.
+
+- **File ▸ Settings ▸ Appearance:** Light (the default), Dark, or Same as my computer. Also `Learn ▾ ▸ Appearance` on every screen, and "Dark mode" in the command palette. The choice is set before the first paint and kept wherever the browser lets the page save. The live app runs in a frame that may not save, so there it opens in light each time, and Settings says so.
+- **How it works:** stylesheets keep their plain light colours. The build (`scripts/darkTheme.mjs`) writes each as `var(--d-…, light colour)`, and only the dark look gives those names a value, so the light look cannot change. A colour added later gets its dark partner by itself; exceptions go in `src/ui/dark.css`. Drawings with colours in the component use `paper()` (`src/ui/theme.ts`).
+- **Everything follows:** maps, World (the city turns to night unless you chose a time of day), Data Center, floor plans, the diagram and the 3D views. Hardware, cable and LED colours stay true; the UniFi console stays white like the real one. Exports and printed pages stay on white paper.
+- **Checks:** `tests/dark-theme.test.ts` (the light look equals the source, colour for colour), `tests/dark-mode.py`, and `ATLAS_THEME=dark python3 tests/readable-text.py`.
+
+## v81 — Readable text everywhere (Dec 29, 2026)
+
+James Reid in #network-atlas-feedback: "Text for each step in the learning path is incredibly hard to read." Ian: make the lesson names seen first, and fix every text that is hard to read, especially in the pop-up menus.
+
+- **Learning path:** the lessons come first in each chapter as numbered rows, the next one is marked `Start here` / `Up next`, and "What you'll prove" follows them.
+- **Cause:** the app's base button is light text on dark. A light panel that cleared a button's background without setting its colour got near-white words on white, and the base hover colour overrode panels that did set theirs. The hover colour now yields (`:where`), and light panels set their own quiet-text colour.
+- **Pop-ups and menus** are nearly opaque, so the map no longer shows through the words. Pale greys, disabled buttons, VLAN / protocol / OSI colours (`src/ui/readableInk.ts`) and the Memory Arcade page were fixed the same way.
+- **`tests/readable-text.py`** opens every screen, presses every button on it once, and opens the menu entries (not file pickers, exports or printing) at 1440 and 390 px. It also covers World buildings from the city to the inside, running traffic, two lessons and the first questions of two exams, and (1440 px only) the right-click menu and device panels. It fails if any text is under 4.5:1 (3:1 for large text and controls that are off), at rest or under the pointer, and also if a screen could not be opened. It does not judge text drawn inside pictures of hardware.
+
 ## v80.1 — Multi-Brand Live Bootcamp Bench: Cisco CCNA, Arista ACE-A, Juniper JNCIA-Junos & HPE Aruba ACSA (Dec 29, 2026)
 
 Ian: "For Cisco bootcamps in networking ccna and ccnp, is it possible to have some sort of dynamic like that where all devices are in front of the users and each fundamental of networking is being taught they go step by step in configuring and learning the different aspects of the fundamentals in the bootcamp setting? And add don’t just limit it to Cisco but also if the user just wants a specific brand focus for their certification…"

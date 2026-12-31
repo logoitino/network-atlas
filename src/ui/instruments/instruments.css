@@ -11,7 +11,7 @@
 .instr-pick select,.instr-row select{font:inherit;font-weight:400;padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px}
 .instr-row{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
 .instr-go{background:#0f766e;color:#fff;border:0;border-radius:6px;padding:6px 12px;font-weight:600;cursor:pointer;align-self:flex-start}
-.instr-go:disabled{opacity:.45;cursor:default}
+.instr-go:disabled{opacity:.72;cursor:default}
 .instr-meta{margin:0;color:#475569}
 .instr-pick-wrap{display:flex;flex-direction:column;gap:6px}
 .instr-guide{margin:0;padding:6px 8px;border-radius:7px;background:#f5fafd;border:1px solid #d5e4ed;color:#24363f;font-size:12px;line-height:1.4}

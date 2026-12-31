@@ -65,7 +65,7 @@
 .pc-actions{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 2px}
 .pc-actions button{font:600 11px system-ui;padding:3px 8px;border-radius:6px;border:1px solid #33515c;background:#17323c;color:var(--pc-ink);cursor:pointer}
 .pc-actions button:hover:not(:disabled),.pc-actions button:focus-visible{background:#1f4452;outline:none;box-shadow:0 0 0 2px #38bdf855}
-.pc-actions button:disabled{opacity:.45;cursor:default}
+.pc-actions button:disabled{opacity:.72;cursor:default}
 .pc-deep .pc-actions button{background:#f2f7f8;border-color:#cfdde2;color:#14232a}.pc-deep .pc-actions button:hover:not(:disabled){background:#e3eef1}
 .pc-vlan{display:inline-flex;gap:2px}.pc-vlan input{width:46px;font:11px ui-monospace,monospace;padding:2px 4px;border-radius:5px;border:1px solid #33515c;background:#0b171c;color:var(--pc-ink)}
 .pc-deep .pc-vlan input{background:#fff;border-color:#cfdde2;color:#14232a}

@@ -21,6 +21,7 @@ export type LearnMenuItem=
  |{id:string;label:string;kind:'builds'}
  |{id:string;label:string;kind:'bootcamp'}
  |{id:string;label:string;kind:'start'}
+ |{id:string;label:string;kind:'look'}
  |{id:string;label:string;kind:'feedback'};
 
 export type LearnMenuSection={stage:string;items:readonly LearnMenuItem[]};
@@ -31,6 +32,7 @@ export const LEARN_SECTIONS:readonly LearnMenuSection[]=[
  {
   stage:'01 · Start & Guided Path',
   items:[
+   {id:'visuals',label:'Visual Lab — Access/Trunk, NAT, STP, HSRP, ACL',kind:'page',page:'visuals'},
    {id:'bootcamp',label:'Live Bootcamp Bench — CCNA, Arista, Juniper, Aruba',kind:'bootcamp'},
    {id:'path',label:'Learning path (Day one → Expert)',kind:'panel',panel:'path'},
    {id:'career',label:'Career path',kind:'page',page:'career'},
@@ -62,6 +64,7 @@ export const LEARN_SECTIONS:readonly LearnMenuSection[]=[
    {id:'ccna',label:'CCNA 200-301 Study Plan (Labs + Pop Quizzes)',kind:'panel',panel:'ccna'},
    {id:'exams',label:'Certification Exam Center (CCNA, CCNP & Arista)',kind:'page',page:'exams'},
    {id:'start',label:'Choose level / Start screen…',kind:'start'},
+   {id:'look',label:'Appearance: switch light / dark',kind:'look'},
    {id:'feedback',label:'Report a bug / Feedback…',kind:'feedback'},
   ],
  },

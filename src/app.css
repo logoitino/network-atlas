@@ -1,14 +1,21 @@
 :root{font:14px/1.45 system-ui,-apple-system,sans-serif;color:#e8f2f2;background:#0b141a;color-scheme:dark;--border:#2f454f;--panel:#15232c;--muted:#adc3c9;--mint:#a2eed3}
 *{box-sizing:border-box}
+/* The page is dark at the root, for the classic lab and the tools dock. These panels are light: quiet text, scrollbars and plain form fields follow. */
+:is(.learn-host-wrap,.welcome-back,.cmd-palette,.context-menu,.menu-list,.lab-guide,.history-panel,.traffic-panel,.osi-lens,.check-panel,.sim-panel,.explain-panel,.inspect-panel,.bottom-dock,.planner,.ex-page,.ex-catalog,.guided-drawer,.exam-center,.mem-arcade,.plans,.pi,.device-tray,.proc-lib){--muted:#4f626b;color-scheme:light}
 html,body,#root{margin:0;min-height:100dvh}
 button,input,select{font:inherit}
 button,select{min-height:38px;border:1px solid #48646f;border-radius:7px;color:#eff9fa;background:#1e323d;padding:5px 11px}
 button{cursor:pointer}
-button:hover:not([disabled]){background:#2c4853}
-button:disabled,select:disabled{opacity:.55;cursor:not-allowed}
+/* The base button is light text on dark. Its hover colour must lose to any panel that styles its own buttons: until 2026-12-29 it won, and
+   turned buttons on light panels dark under dark text. The pointer cue for those is a tint over whatever colour the button has. */
+button:where(:hover:not([disabled])){background:#2c4853}
+button:hover:not([disabled]){background-image:linear-gradient(#6f93a126,#6f93a126)}
+button:disabled,select:disabled{opacity:.72;cursor:not-allowed}
 button:focus-visible,input:focus-visible,select:focus-visible,g:focus-visible rect{outline:3px solid var(--mint);outline-offset:2px}
-button[aria-pressed=true],.primary{background:var(--mint);color:#102e24;border-color:var(--mint);font-weight:650}
-.primary:hover:not([disabled]),button[aria-pressed=true]:hover{background:#c0f6e2;color:#14382b}
+button[aria-pressed=true],.primary{background:var(--d-mint,var(--mint));color:#102e24;border-color:var(--mint);font-weight:650}
+.primary:hover:not([disabled]),button:where([aria-pressed=true]:hover){background:#c0f6e2;color:#14382b}
+:is(.cmd-palette,.dnd-walk,.cli-paste-area) button.primary:disabled:not(svg *){opacity:1!important;background:#dfe7ea!important;border-color:#c3d0d6!important;color:#53656d!important}
+.live-cli-form input::placeholder{color:color-mix(in srgb,currentColor 78%,transparent)}
 .tag,.hardware-tools .form-label,.terminal header{font:11px ui-monospace,monospace;letter-spacing:.05em}
 .tag{color:var(--mint)}
 h1,h2,h3,p{margin:0}

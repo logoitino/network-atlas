@@ -44,7 +44,7 @@
 .port-chip small{font:10px ui-monospace,monospace;color:var(--muted)}
 .port-chip.link-up{border-color:#489977;background:#153129}
 .port-chip.link-down{border-color:#945353;background:#2e1d20}
-.port-chip.admin-off{border-color:#525f66;background:#192227;opacity:.8}
+.port-chip.admin-off{border-color:#525f66;background:#192227;opacity:.95}
 .port-chip.selected-chip{box-shadow:0 0 0 2px var(--mint)}
 .port-inline-ops{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-left:4px}
 .port-inline-ops button{min-height:32px;padding:3px 8px;font-size:11.5px}

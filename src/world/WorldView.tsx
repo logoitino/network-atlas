@@ -12,6 +12,7 @@ import {MIN_K,MAX_K,PANEL,fitView,sitesBounds} from './viewMath.ts';
 import {BANDS,WALL_DB,heatmap,rssiColor,rssiLabel,signalAt,siteInfra,siteWarnings,type Band,type Material,type SiteInfra,type WhatIf,type Wall} from './infra.ts';
 import {PLACES} from '../places/specs.ts';
 import {SITE_STYLE,ZONE_STYLE,addSite,connectSiteToIsp,freeSpot,siteCode,assignToSite,autoAssignSites,cityPlan,deleteSite,devicesIn,interSiteCables,layoutWorld,siteSummary,updateSite,zoneGroup,zonesOnFloor} from './sites.ts';
+import {paper} from '../ui/theme.ts';
 import {addFloorToSite,addOpening,addRoom,addSiteWall,attachFloorPlan,calibrateScale,compressFloorImage,copyFloorRooms,deleteOpening,deleteRoom,deleteSiteWall,feetToMeters,floorPlanBounds,removeFloorPlan,rotateFloorPlanImage,snapRect,snapUnit,stampVerticalCore,updateFloorPlan,updateRoom} from './floorplan.ts';
 import {visibleOutsideDevices} from './siteFrames.ts';
 
@@ -493,7 +494,7 @@ function BuildingArt({site:s,px}:{site:Site;px:number}){
  const depth=Math.min(40,6+(s.floors??st.art.floors)*5);
  const trees=(r:Rect,n:number,seed:number)=>Array.from({length:n},(_,i)=>{const a=(Math.sin(seed*13+i*7.3)+1)/2,b=(Math.cos(seed*7+i*3.1)+1)/2;return <g key={i}><circle cx={r.x+8+a*(r.w-16)} cy={r.y+8+b*(r.h-16)} r={Math.min(10,r.w*0.08)} fill="#7fb069"/><circle cx={r.x+6+a*(r.w-16)} cy={r.y+6+b*(r.h-16)} r={Math.min(6,r.w*0.05)} fill="#9cc987"/></g>;});
  return <g className="wv-art">
-  <rect x={s.x} y={s.y} width={s.w} height={s.h} rx={6} fill={st.fill} opacity={.75}/>
+  <rect x={s.x} y={s.y} width={s.w} height={s.h} rx={6} fill={paper(st.fill)} opacity={.75}/>
   {yard.map(y=>{const r={x:s.x+y.x,y:s.y+y.y,w:y.w,h:y.h};
    if(/garden|quad/i.test(y.name))return <g key={y.id}><rect {...r} rx={6} fill="url(#wv-grass)"/>{trees(r,s.kind==='home'?3:8,r.x)}</g>;
    if(/parking/i.test(y.name))return <g key={y.id}><rect {...r} rx={4} fill="#dcdcd6"/>{Array.from({length:Math.floor(r.w/26)},(_,i)=><line key={i} x1={r.x+8+i*26} y1={r.y+3} x2={r.x+8+i*26} y2={r.y+r.h*0.45} stroke="#fff" strokeWidth={1.5}/>)}{Array.from({length:Math.floor(r.w/70)},(_,i)=><rect key={'c'+i} x={r.x+11+i*70} y={r.y+5} width={18} height={Math.min(r.h*0.38,30)} rx={4} fill={['#6b8bbd','#d1d5db','#b45a5a','#3f4c58'][i%4]}/>)}</g>;
@@ -550,7 +551,7 @@ function SiteInterior({board,site:s,floor,px,sel,hoverZone,onionSkin,drag,onDevD
   {floor1Zones.length>0&&<g className="wv-onion" opacity={0.34} pointerEvents="none">{floor1Zones.map(z=><rect key={'on'+z.id} x={s.x+z.x} y={s.y+z.y} width={z.w} height={z.h} fill={z.shaftId?'rgba(71,85,105,.22)':'none'} stroke={z.shaftId?'#334155':'#64748b'} strokeWidth={1.4*px} strokeDasharray={`${5*px} ${3*px}`}/>)}</g>}
   {[...groups.values()].map((r,i)=><rect key={i} x={s.x+r.x-3} y={s.y+r.y-3} width={r.w+6} height={r.h+6} fill="none" stroke="#14232b" strokeWidth={Math.max(1.5,2.5*px)}/>)}
   {zones.map(z=>{const zs=ZONE_STYLE[z.kind],hov=hoverZone===z.id,hasOpen=opens.some(o=>o.zoneId===z.id);return <g key={z.id}>
-   <rect className={`wv-zone k-${z.kind}${hov?' drop':''}`} x={s.x+z.x} y={s.y+z.y} width={z.w} height={z.h} fill={hov?'#d5f2e2':zs.fill} fillOpacity={fp?0.62:1} stroke={hov?'#17a35f':zs.stroke} strokeWidth={(hov?2.5:1.2)*px}><title>{`${z.name} (${zs.label})`}</title></rect>
+   <rect className={`wv-zone k-${z.kind}${hov?' drop':''}`} x={s.x+z.x} y={s.y+z.y} width={z.w} height={z.h} fill={hov?paper('#d5f2e2'):paper(zs.fill)} fillOpacity={fp?0.62:1} stroke={hov?'#17a35f':paper(zs.stroke,'ln')} strokeWidth={(hov?2.5:1.2)*px}><title>{`${z.name} (${zs.label})`}</title></rect>
    {z.kind==='row'&&<g opacity={.5}>{Array.from({length:Math.max(1,Math.floor(z.w/16))},(_,i)=><rect key={i} x={s.x+z.x+4+i*16} y={s.y+z.y+z.h*0.15} width={12} height={z.h*0.7} fill="#cdd5dd" stroke="#8a98a6" strokeWidth={0.6*px}/>)}</g>}
    {z.kind==='elevator'&&<g pointerEvents="none" stroke="#475569" strokeWidth={1.1*px} fill="none"><rect x={s.x+z.x+2} y={s.y+z.y+2} width={Math.max(2,z.w-4)} height={Math.max(2,z.h-4)}/><line x1={s.x+z.x+2} y1={s.y+z.y+2} x2={s.x+z.x+z.w-2} y2={s.y+z.y+z.h-2}/><line x1={s.x+z.x+z.w-2} y1={s.y+z.y+2} x2={s.x+z.x+2} y2={s.y+z.y+z.h-2}/></g>}
    {z.kind==='stairs'&&<g pointerEvents="none" stroke="#6d28d9" strokeWidth={0.9*px}>{Array.from({length:6},(_,i)=>z.h>=z.w?<line key={i} x1={s.x+z.x+2} y1={s.y+z.y+(i+1)*z.h/7} x2={s.x+z.x+z.w-2} y2={s.y+z.y+(i+1)*z.h/7}/>:<line key={i} x1={s.x+z.x+(i+1)*z.w/7} y1={s.y+z.y+2} x2={s.x+z.x+(i+1)*z.w/7} y2={s.y+z.y+z.h-2}/>)}</g>}

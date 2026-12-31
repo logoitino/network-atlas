@@ -1,5 +1,6 @@
 /* The situation of an exam question: what is going on, a picture of the network, and the facts to know. The picture is drawn from the same
    board the question's output comes from. On a phone a wide drawing is turned, so that names stay readable. */
+import {paper} from './theme.ts';
 import {useMemo,useSyncExternalStore,type JSX} from 'react';
 import type {Board,Device} from '../board.ts';
 import {shortPortLabel,situationById,situationBoard} from '../learn/situationBoards.ts';
@@ -7,7 +8,7 @@ import {shortPortLabel,situationById,situationBoard} from '../learn/situationBoa
 const NARROW='(max-width: 640px)';
 const useNarrow=()=>useSyncExternalStore(cb=>{const m=window.matchMedia(NARROW);m.addEventListener('change',cb);return()=>m.removeEventListener('change',cb);},()=>window.matchMedia(NARROW).matches,()=>false);
 const KIND:Partial<Record<Device['kind'],string>>={router:'Router',switch:'Switch',server:'Server',workstation:'PC'};
-const FILL:Partial<Record<Device['kind'],[string,string]>>={router:['#e8f1fd','#2f6fb8'],switch:['#e6f4ef','#0e7a5b'],server:['#f3eefb','#6b46b8'],workstation:['#fff','#5b6b73']};
+const FILL:Partial<Record<Device['kind'],[string,string]>>={router:[paper('#e8f1fd'),paper('#2f6fb8','ln')],switch:[paper('#e6f4ef'),paper('#0e7a5b','ln')],server:[paper('#f3eefb'),paper('#6b46b8','ln')],workstation:[paper('#fff'),paper('#5b6b73','ln')]};
 const H=46;
 
 export function layoutOf(b:Board,narrow:boolean){
@@ -40,7 +41,7 @@ export function SituationFigure({board,title}:{board:Board;title:string}){
     labels.push(<text key={c.id+dev+port} x={spot.x} y={spot.y} textAnchor={spot.anchor} className="p">{text}</text>);};
    end(a,1,c.a.port,c.a.device);end(z,-1,c.b.port,c.b.device);
    return <line key={c.id} x1={a.x+ox} y1={a.y+oy} x2={z.x+ox} y2={z.y+oy} className={c.media==='fiber'?'fiber':''}/>;})}
-  {board.devices.map(d=>{const p=pos.get(d.id)!,[bg,line]=FILL[d.kind]??['#fff','#5b6b73'],ip=d.net?.host?.ip;
+  {board.devices.map(d=>{const p=pos.get(d.id)!,[bg,line]=FILL[d.kind]??[paper('#fff'),paper('#5b6b73','ln')],ip=d.net?.host?.ip;
    return <g key={d.id} transform={`translate(${p.x-W/2} ${p.y-H/2})`}><rect width={W} height={H} rx="9" fill={bg} stroke={line}/><text x={W/2} y="20" textAnchor="middle" className="n">{d.name}</text><text x={W/2} y="36" textAnchor="middle" className="s">{ip??KIND[d.kind]??d.kind}</text></g>;})}
   {labels}
  </svg>;
