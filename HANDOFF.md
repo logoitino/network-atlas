@@ -1,8 +1,18 @@
 # HANDOFF — read this first, update it before you stop
 
-_Last updated: 2026-12-30 by Metamate (v82 dark mode). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
+_Last updated: 2026-12-31 by Metamate (day-14 cabling-rack-power, 17/17 perfected, total 79/291; release pending below). Honoring Ian's single-URL rule (`https://artifacts.internalmeta.com/a/2224816004774405` — never create separate preview links)._
 
 **LIVE NOW:** artifact version 61, SHA-256 `08b7170d175c0d80652ae6f0324d6597fcef09361e117158f561576e48c33022` (v83 Visual Lab, `c852df9` on `main`; next `--if-match` base `2241526739769998`, always re-read). Checker GO on that exact commit (2,773/2,773 unit, 111/111 browser, light/dark `readable-text` on Visual Lab); served file re-downloaded, same SHA-256, `old-saves`, `browser`, and `visual-lab` pass on it. Update this line at every release. **Standing rule (Ian, Dec 24):** every verified update is published live the same day, see "Always publish live" in AGENTS.md.
+
+**Dec 31 · Day-14 device-quality run (structured cabling, rack accessories, PDUs, Denver 2026-12-31) — DONE (17/17 perfected, total 79/291):**
+- **Group:** `cabling-rack-power` (day 14 of 31): cch-01u, fap-ose-4u, cat6a-24-stp, cat6-48-utp, fhd-1u-4cas, mpo-2u-adapter, cat6-24-fixed, vcm-6in, vcm-10in, blank-1u-toolless, blank-2u-toolless, shelf-1u-cantilever, hcm-1u, hcm-2u, pdu-1u-c13c19, pdu-1u-nema, pdu-0u-ap8868. No earlier group was blocked/unverified (days 8–13 perfected and live), so today ran day 14.
+- **Fixed (each with a test in `tests/device-quality-day14.test.ts`, 15/15):** cch-01u source was the generic corning.com homepage — now the CCH-01U spec (1U, holds 2 CCH panels; reseller mirror of the Corning sheet, day-11 precedent) and the patch catalog entry carries u:1 like every sibling; cat6-48-utp drew a blank 2D rear while cat6a-24-stp/cat6-24-fixed draw 110 IDC blocks + support bar — now eight 110 blocks (ports 1–48) + bar; cat6-24-fixed write-on strip covered the CAT6 mark (screenshot) — moved to the top edge like cat6a-24-stp.
+- **Checked, no change (signed as perfected):** fap-ose-4u, cat6a-24-stp, fhd-1u-4cas, mpo-2u-adapter, managers/blanks/shelf/hcm/vcm and all three PDUs match their sources throughout (counts, RU, connectors, power); AP8868 stays datasheet.
+- **`LAYOUT_REV` stays 8:** no port count, order, connector or RU changed (checker-verified from the diff; old-saves pass).
+- **Proof:** full suite 2788/2788 (`ATLAS_TIME_SCALE=3`, concurrency 4); `tsc --noEmit` clean; `npm run build` + `scripts/offline.py` green; Chromium `device-quality-day14` (17 devices × front/rear × desktop/390 px, 68 screenshots, zero JS errors), `old-saves` pass. Every desktop-front screenshot reviewed; remaining rears/phone covered by the passing no-hscroll assertions (day-9 precedent).
+- **Checker: GO on `dfdd1ac`** (reran 15/15 + tsc + 2788/2788 itself + day14 browser 17×4 + old-saves; 1 trivial non-blocking note: suite count 2788 vs claimed 2787, zero failures either way).
+- **Limits (stay approx):** all 16 generic/passive specs keep physical estimates (weight, depth); AP8868 is datasheet.
+- **Release:** PENDING — merged to `main` and published live below. Day-15 (`modules-campus-edge`) is next.
 
 **Dec 31 · v83: Visual Lab — Interactive Frame, Topology & Config Studio — LIVE (artifact version 61, `c852df9` on `main`, SHA-256 `08b7170d…3022`; Ian: "Please add a feature like this video Video 1.mp4"):**
 - **Dedicated `#visuals` workspace (`Learn ▾ ▸ Visual Lab — Access/Trunk, NAT, STP, HSRP, ACL`, Builder `Learn` menubar, `⌘K` Universal Search):** 6 interactive visual topics with animated SVG topology (`920×300`, zero box/label/packet overlaps across all 29 steps, auto-scrolling 390px phone viewport keeping the active packet in view on all 29 steps), expanding live packet/frame header inspector (`802.1Q` tag popping open on trunk hop, L2 MAC rewrite vs fixed L3 IP, NAT/PAT translation, RSTP port states, HSRPv2 `0000.0c9f.f00a` vs VRRP `0000.5e00.010a` virtual MAC, TCP flags & ACL deny), and synchronized multi-vendor config terminal (**Cisco IOS**, **Arista EOS**, **Juniper Junos**, **HPE Aruba AOS-CX**).
@@ -384,7 +394,6 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
-| Metamate (day-14 cabling-rack-power) | 2026-12-31 01:05 MT | `src/panels.ts`, `src/specs/*`, `src/references.ts`, `tests/device-quality-day14.*` | Day-14 device-quality: cabling-rack-power (17 devices) |
 
 ## Where to continue
 

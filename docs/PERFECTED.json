@@ -34,6 +34,42 @@
     "proof"
    ]
   },
+  "device:blank-1u-toolless": {
+   "status": "perfected",
+   "date": "2026-12-31",
+   "commit": "dfdd1ac4065a7646dcfd7a60f06f3b7cd7c95dad",
+   "fingerprint": "57e5d54c9dbd6f1a",
+   "checker": "GO on dfdd1ac (independent checker: 15/15 day-14 + tsc clean + 2788/2788 full + day14 browser 17x4 screenshots + old-saves)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "physical estimates (weight, depth)"
+   ]
+  },
+  "device:blank-2u-toolless": {
+   "status": "perfected",
+   "date": "2026-12-31",
+   "commit": "dfdd1ac4065a7646dcfd7a60f06f3b7cd7c95dad",
+   "fingerprint": "1f3f1ac07b65115f",
+   "checker": "GO on dfdd1ac (independent checker: 15/15 day-14 + tsc clean + 2788/2788 full + day14 browser 17x4 screenshots + old-saves)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "physical estimates (weight, depth)"
+   ]
+  },
   "device:bryce-canyon": {
    "status": "perfected",
    "date": "2026-12-26",
@@ -47,6 +83,78 @@
     "interaction",
     "names",
     "proof"
+   ]
+  },
+  "device:cat6-24-fixed": {
+   "status": "perfected",
+   "date": "2026-12-31",
+   "commit": "dfdd1ac4065a7646dcfd7a60f06f3b7cd7c95dad",
+   "fingerprint": "0c3a8c0f59382486",
+   "checker": "GO on dfdd1ac (independent checker: 15/15 day-14 + tsc clean + 2788/2788 full + day14 browser 17x4 screenshots + old-saves)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "physical estimates (weight, depth)"
+   ]
+  },
+  "device:cat6-48-utp": {
+   "status": "perfected",
+   "date": "2026-12-31",
+   "commit": "dfdd1ac4065a7646dcfd7a60f06f3b7cd7c95dad",
+   "fingerprint": "5b070294c96c6e84",
+   "checker": "GO on dfdd1ac (independent checker: 15/15 day-14 + tsc clean + 2788/2788 full + day14 browser 17x4 screenshots + old-saves)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "physical estimates (weight, depth)"
+   ]
+  },
+  "device:cat6a-24-stp": {
+   "status": "perfected",
+   "date": "2026-12-31",
+   "commit": "dfdd1ac4065a7646dcfd7a60f06f3b7cd7c95dad",
+   "fingerprint": "1eadecef6d3dc003",
+   "checker": "GO on dfdd1ac (independent checker: 15/15 day-14 + tsc clean + 2788/2788 full + day14 browser 17x4 screenshots + old-saves)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "physical estimates (weight, depth)"
+   ]
+  },
+  "device:cch-01u": {
+   "status": "perfected",
+   "date": "2026-12-31",
+   "commit": "dfdd1ac4065a7646dcfd7a60f06f3b7cd7c95dad",
+   "fingerprint": "e033f0e71476fc3f",
+   "checker": "GO on dfdd1ac (independent checker: 15/15 day-14 + tsc clean + 2788/2788 full + day14 browser 17x4 screenshots + old-saves)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "physical estimates (weight, depth)"
    ]
   },
   "device:ciena-3803-mtl": {
@@ -191,6 +299,42 @@
     "proof"
    ]
   },
+  "device:fap-ose-4u": {
+   "status": "perfected",
+   "date": "2026-12-31",
+   "commit": "dfdd1ac4065a7646dcfd7a60f06f3b7cd7c95dad",
+   "fingerprint": "e973eaa388d30256",
+   "checker": "GO on dfdd1ac (independent checker: 15/15 day-14 + tsc clean + 2788/2788 full + day14 browser 17x4 screenshots + old-saves)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "physical estimates (weight, depth)"
+   ]
+  },
+  "device:fhd-1u-4cas": {
+   "status": "perfected",
+   "date": "2026-12-31",
+   "commit": "dfdd1ac4065a7646dcfd7a60f06f3b7cd7c95dad",
+   "fingerprint": "3a6862287cda2910",
+   "checker": "GO on dfdd1ac (independent checker: 15/15 day-14 + tsc clean + 2788/2788 full + day14 browser 17x4 screenshots + old-saves)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "physical estimates (weight, depth)"
+   ]
+  },
   "device:fortigate-100f": {
    "status": "perfected",
    "date": "2026-12-27",
@@ -328,6 +472,42 @@
     "NIC"
    ]
   },
+  "device:hcm-1u": {
+   "status": "perfected",
+   "date": "2026-12-31",
+   "commit": "dfdd1ac4065a7646dcfd7a60f06f3b7cd7c95dad",
+   "fingerprint": "c94899e64d80ad04",
+   "checker": "GO on dfdd1ac (independent checker: 15/15 day-14 + tsc clean + 2788/2788 full + day14 browser 17x4 screenshots + old-saves)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "physical estimates (weight, depth)"
+   ]
+  },
+  "device:hcm-2u": {
+   "status": "perfected",
+   "date": "2026-12-31",
+   "commit": "dfdd1ac4065a7646dcfd7a60f06f3b7cd7c95dad",
+   "fingerprint": "c45a1a75d34a4083",
+   "checker": "GO on dfdd1ac (independent checker: 15/15 day-14 + tsc clean + 2788/2788 full + day14 browser 17x4 screenshots + old-saves)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "physical estimates (weight, depth)"
+   ]
+  },
   "device:minipack": {
    "status": "perfected",
    "date": "2026-12-25",
@@ -371,6 +551,24 @@
     "interaction",
     "names",
     "proof"
+   ]
+  },
+  "device:mpo-2u-adapter": {
+   "status": "perfected",
+   "date": "2026-12-31",
+   "commit": "dfdd1ac4065a7646dcfd7a60f06f3b7cd7c95dad",
+   "fingerprint": "223a033bfb9f4728",
+   "checker": "GO on dfdd1ac (independent checker: 15/15 day-14 + tsc clean + 2788/2788 full + day14 browser 17x4 screenshots + old-saves)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "physical estimates (weight, depth)"
    ]
   },
   "device:nokia-g-010g-p": {
@@ -473,6 +671,57 @@
    ],
    "limits": [
     "firewall.threatProtectionGbps"
+   ]
+  },
+  "device:pdu-0u-ap8868": {
+   "status": "perfected",
+   "date": "2026-12-31",
+   "commit": "dfdd1ac4065a7646dcfd7a60f06f3b7cd7c95dad",
+   "fingerprint": "e9b4cc6672409c59",
+   "checker": "GO on dfdd1ac (independent checker: 15/15 day-14 + tsc clean + 2788/2788 full + day14 browser 17x4 screenshots + old-saves)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ]
+  },
+  "device:pdu-1u-c13c19": {
+   "status": "perfected",
+   "date": "2026-12-31",
+   "commit": "dfdd1ac4065a7646dcfd7a60f06f3b7cd7c95dad",
+   "fingerprint": "35dc7504719f3170",
+   "checker": "GO on dfdd1ac (independent checker: 15/15 day-14 + tsc clean + 2788/2788 full + day14 browser 17x4 screenshots + old-saves)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "physical estimates (weight, depth)"
+   ]
+  },
+  "device:pdu-1u-nema": {
+   "status": "perfected",
+   "date": "2026-12-31",
+   "commit": "dfdd1ac4065a7646dcfd7a60f06f3b7cd7c95dad",
+   "fingerprint": "5a8b774c67b23847",
+   "checker": "GO on dfdd1ac (independent checker: 15/15 day-14 + tsc clean + 2788/2788 full + day14 browser 17x4 screenshots + old-saves)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "physical estimates (weight, depth)"
    ]
   },
   "device:polatis-7000n": {
@@ -582,6 +831,24 @@
     "psu.options",
     "server.pcieSlots",
     "server.gpus"
+   ]
+  },
+  "device:shelf-1u-cantilever": {
+   "status": "perfected",
+   "date": "2026-12-31",
+   "commit": "dfdd1ac4065a7646dcfd7a60f06f3b7cd7c95dad",
+   "fingerprint": "5e75d295dd91f384",
+   "checker": "GO on dfdd1ac (independent checker: 15/15 day-14 + tsc clean + 2788/2788 full + day14 browser 17x4 screenshots + old-saves)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "physical estimates (weight, depth)"
    ]
   },
   "device:sn5600": {
@@ -936,6 +1203,42 @@
     "interaction",
     "names",
     "proof"
+   ]
+  },
+  "device:vcm-10in": {
+   "status": "perfected",
+   "date": "2026-12-31",
+   "commit": "dfdd1ac4065a7646dcfd7a60f06f3b7cd7c95dad",
+   "fingerprint": "54e62869701ad8ea",
+   "checker": "GO on dfdd1ac (independent checker: 15/15 day-14 + tsc clean + 2788/2788 full + day14 browser 17x4 screenshots + old-saves)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "physical estimates (weight, depth)"
+   ]
+  },
+  "device:vcm-6in": {
+   "status": "perfected",
+   "date": "2026-12-31",
+   "commit": "dfdd1ac4065a7646dcfd7a60f06f3b7cd7c95dad",
+   "fingerprint": "d554af000e1dad90",
+   "checker": "GO on dfdd1ac (independent checker: 15/15 day-14 + tsc clean + 2788/2788 full + day14 browser 17x4 screenshots + old-saves)",
+   "checks": [
+    "truth",
+    "faceplate",
+    "model3d",
+    "interaction",
+    "names",
+    "proof"
+   ],
+   "limits": [
+    "physical estimates (weight, depth)"
    ]
   },
   "device:wedge100s-32x": {
