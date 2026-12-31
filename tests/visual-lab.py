@@ -69,27 +69,63 @@ with sync_playwright() as p:
     main.get_by_role('tab', name='Arista EOS').click()
     assert 'switchport trunk native vlan 99' in main.locator('.vl-code li.vl-hl-danger').inner_text()
 
-    # Switch across remaining topics and verify ZERO SVG text overflows its node box on ALL 6 topics!
-    check_overflow = '''() => {
+    # Exhaustive ALL-29-STEPS SVG geometry check at 1440x900:
+    # 1) ZERO text overflows its own box, 2) ZERO node boxes overlap each other, 3) ZERO node boxes overlap ANY link label, 4) ZERO resting packets overlap ANY link label!
+    check_geometry = '''() => {
       const bad = [];
-      for (const g of document.querySelectorAll('svg.vl-svg g.vl-node')) {
-        const rect = g.querySelector('rect');
-        if (!rect) continue;
-        const rb = rect.getBoundingClientRect();
-        for (const t of g.querySelectorAll('text')) {
-          const tb = t.getBoundingClientRect();
-          if (tb.left < rb.left - 2 || tb.right > rb.right + 2 || tb.top < rb.top - 2 || tb.bottom > rb.bottom + 2) {
-            bad.push([t.textContent, Math.round(tb.width), Math.round(rb.width)]);
-          }
+      const hit = (a, b, pad = 0) => !(a.right <= b.left + pad || a.left >= b.right - pad || a.bottom <= b.top + pad || a.top >= b.bottom - pad);
+      const nodes = [...document.querySelectorAll('svg.vl-svg g.vl-node')].map(g => ({
+        name: g.textContent || '',
+        rect: g.querySelector('rect').getBoundingClientRect(),
+        texts: [...g.querySelectorAll('text')].map(t => ({txt: t.textContent, r: t.getBoundingClientRect()}))
+      }));
+      const labels = [...document.querySelectorAll('svg.vl-svg g.vl-link-label')].map(g => ({
+        name: g.textContent || '',
+        rect: g.querySelector('rect').getBoundingClientRect(),
+        texts: [...g.querySelectorAll('text')].map(t => ({txt: t.textContent, r: t.getBoundingClientRect()}))
+      }));
+      const pkts = [...document.querySelectorAll('svg.vl-svg g.vl-pkt > rect')].map(r => r.getBoundingClientRect());
+      for (const n of nodes) {
+        for (const t of n.texts) {
+          if (t.r.left < n.rect.left - 2 || t.r.right > n.rect.right + 2 || t.r.top < n.rect.top - 2 || t.r.bottom > n.rect.bottom + 2)
+            bad.push(['node-overflow', t.txt]);
+        }
+      }
+      for (const l of labels) {
+        for (const t of l.texts) {
+          if (t.r.left < l.rect.left - 2 || t.r.right > l.rect.right + 2) bad.push(['label-overflow', t.txt]);
+        }
+      }
+      for (let i = 0; i < nodes.length; i++) {
+        for (let j = i + 1; j < nodes.length; j++) {
+          if (hit(nodes[i].rect, nodes[j].rect, 1)) bad.push(['node-node', nodes[i].name, nodes[j].name]);
+        }
+        for (const l of labels) {
+          if (hit(nodes[i].rect, l.rect, 1)) bad.push(['node-label', nodes[i].name, l.name]);
+        }
+      }
+      for (const p of pkts) {
+        for (const l of labels) {
+          if (hit(p, l.rect, 1)) bad.push(['pkt-label', l.name]);
         }
       }
       return bad;
     }'''
+    total_steps = 0
     for title in ['Access vs Trunk vs Native VLAN', 'L2 Switching vs L3 Routing', 'NAT / PAT Overload', 'Spanning Tree (RSTP)', 'HSRP / VRRP Gateway Redundancy', 'TCP 3-Way Handshake']:
         main.locator('.vl-topic-strip button').filter(has_text=title).click()
         expect(main.locator('.vl-stage-card h2')).to_contain_text(title)
-        ov = pg.evaluate(check_overflow)
-        assert not ov, f'SVG node text overflow on {title}: {ov}'
+        mode_btns = main.locator('.vl-mode-bar button').all()
+        for mb in mode_btns:
+            mname = mb.inner_text()
+            mb.click()
+            dots = main.locator('.vl-step-dots button').all()
+            for di, db in enumerate(dots):
+                db.click()
+                total_steps += 1
+                ov = pg.evaluate(check_geometry)
+                assert not ov, f'SVG overlap/overflow on {title} / {mname} step {di+1}: {ov}'
+    assert total_steps >= 29, f'Expected >=29 visual steps checked, got {total_steps}'
     pg.screenshot(path=str(OUT / 'v83-tcp-acl.png'))
 
     # Blocker 4 check: ⌘K Universal Search switches topic LIVE while Visual Lab is already open!
@@ -135,13 +171,29 @@ with sync_playwright() as p:
     assert not L.errors, L.errors
     ctx.close()
 
-    # 2. Phone (390x844): open via mobile menu, verify zero horizontal scroll
+    # 2. Phone (390x844): open via mobile menu, verify zero horizontal scroll AND active packet stays IN VIEW across ALL 29 steps!
     pctx = b.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, reduced_motion='reduce')
     ph = pctx.new_page(); LP = Lab(ph); ph.set_default_timeout(12000)
     ph.locator('.menu-burger').click()
     LP.menu('Learn', 'Visual Lab — Access/Trunk, NAT, STP, HSRP, ACL…')
     expect(ph.locator('main.vl-page')).to_be_visible()
-    ph.get_by_role('button', name='TRUNK', exact=True).click()
+    pmain = ph.locator('main.vl-page')
+    check_phone_pkt = '''() => {
+      const sc = document.querySelector('.vl-svg-scroll')?.getBoundingClientRect();
+      const pkt = document.querySelector('svg.vl-svg g.vl-pkt > rect')?.getBoundingClientRect();
+      if (!sc || !pkt) return 'missing';
+      if (pkt.left < sc.left - 2 || pkt.right > sc.right + 2) return [Math.round(pkt.left), Math.round(pkt.right), Math.round(sc.left), Math.round(sc.right)];
+      return null;
+    }'''
+    for title in ['Access vs Trunk vs Native VLAN', 'L2 Switching vs L3 Routing', 'NAT / PAT Overload', 'Spanning Tree (RSTP)', 'HSRP / VRRP Gateway Redundancy', 'TCP 3-Way Handshake']:
+        pmain.locator('.vl-topic-strip button').filter(has_text=title).click()
+        for mb in pmain.locator('.vl-mode-bar button').all():
+            mb.click()
+            for di, db in enumerate(pmain.locator('.vl-step-dots button').all()):
+                db.click()
+                ph.wait_for_timeout(40)
+                miss = ph.evaluate(check_phone_pkt)
+                assert not miss, f'Phone 390px packet clipped/offscreen on {title} step {di+1}: {miss}'
     assert LP.no_hscroll(), 'phone horizontal scroll in Visual Lab'
     ph.screenshot(path=str(OUT / 'v83-phone.png'))
     assert not LP.errors, LP.errors

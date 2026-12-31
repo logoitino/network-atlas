@@ -108,7 +108,7 @@ main.vl-page .vl-vtab:hover{background:#23374f;color:#fff /* dark: keep */}
 main.vl-page .vl-vtab[aria-selected="true"]{background:#10b981;border-color:#34d399;color:#051e15 /* dark: keep */}
 
 .vl-code{margin:0;padding:10px 0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.55;overflow-x:auto;list-style:none}
-.vl-code li{display:flex;gap:12px;padding:2px 14px;border-left:3px solid transparent;white-space:pre}
+.vl-code li{display:flex;gap:12px;padding:2px 14px;border-left:3px solid transparent;white-space:pre-wrap;overflow-wrap:anywhere}
 .vl-code li .ln{width:20px;text-align:right;color:#9bb3c9;user-select:none;flex:none /* dark: keep */}
 .vl-code li .tx{color:#d8e6f2 /* dark: keep */}
 .vl-code li.vl-hl-info{background:#12304b;border-left-color:#38bdf8 /* dark: keep */}
