@@ -378,6 +378,7 @@ More than one AI works in this repo (Claude Code and Metamate were both active o
 
 | Claimed by | Since | Files | For |
 |---|---|---|---|
+| Metamate (v83: Visual Lab — Synced Frame, Topology & Config Studio) | 2026-12-30 22:16 MT | `src/learn/visualLab.ts`, `src/ui/VisualLab.tsx`, `src/ui/visual-lab.css`, `src/motion/workspaceHistory.ts`, `src/ui/navOrder.ts`, `src/main.tsx`, `src/Builder.tsx`, `src/search.ts`, `README.md`, `tests/progressive-menus.test.ts`, `tests/visual-lab.test.ts`, `tests/visual-lab.py` | v83: Interactive Visual Lab inspired by Video 1.mp4 (Access/Trunk/Native VLAN + Mismatch, ARP/Routing, NAT/PAT, STP, HSRP/VRRP, TCP/ACL) |
 
 ## Where to continue
 
